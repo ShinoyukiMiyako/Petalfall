@@ -12,18 +12,18 @@ describe("须知的文首约定", () => {
     const version = randomVersion();
     const marker = Math.random().toString(36).slice(2);
     const text = `# 使用须知\n\n版本：${version}\n\n第一段 ${marker}。\n\n## 1. 小节\n\n- 一项\n`;
-    expect(parseLegalNotice(text, "使用须知")).toEqual({ version, body: `第一段 ${marker}。\n\n## 1. 小节\n\n- 一项` });
+    expect(parseLegalNotice(text, "usageNotice")).toEqual({ version, body: `第一段 ${marker}。\n\n## 1. 小节\n\n- 一项` });
   });
 
   // Windows 上检出的工作区是 CRLF，构建时原样写进产物
   it("CRLF 与 CR 行尾一样认，正文的行尾统一成 \\n", () => {
     const version = randomVersion();
-    expect(parseLegalNotice(`# 标题\r\n\r\n版本：${version}\r\n\r\n正文一\r\n正文二\r\n`, "隐私说明")).toEqual({ version, body: "正文一\n正文二" });
-    expect(parseLegalNotice(`# 标题\r版本：${version}\r正文`, "隐私说明")).toEqual({ version, body: "正文" });
+    expect(parseLegalNotice(`# 标题\r\n\r\n版本：${version}\r\n\r\n正文一\r\n正文二\r\n`, "privacyNotice")).toEqual({ version, body: "正文一\n正文二" });
+    expect(parseLegalNotice(`# 标题\r版本：${version}\r正文`, "privacyNotice")).toEqual({ version, body: "正文" });
   });
 
   it("标题与版本行紧挨着也认", () => {
-    expect(parseLegalNotice("# 标题\n版本：12\n正文", "使用须知")).toEqual({ version: 12, body: "正文" });
+    expect(parseLegalNotice("# 标题\n版本：12\n正文", "usageNotice")).toEqual({ version: 12, body: "正文" });
   });
 
   it.each([
@@ -37,11 +37,11 @@ describe("须知的文首约定", () => {
     ["第一行不是一级标题", "## 标题\n\n版本：1\n\n正文\n"],
     ["文首有空行", "\n# 标题\n\n版本：1\n\n正文\n"],
   ])("%s时报错，不猜一个版本号：算这份文件读不出来，整句带上文件的称呼，原因单独一份不带称呼", (_name, text) => {
-    const what = Math.random() < 0.5 ? "使用须知" : "隐私说明";
+    const [which, what] = Math.random() < 0.5 ? (["usageNotice", "使用须知"] as const) : (["privacyNotice", "隐私说明"] as const);
     const reason = "文首应为一行「# 标题」，下一行为「版本：N」（N 为从 1 起的整数）";
     let thrown: unknown = null;
     try {
-      parseLegalNotice(text, what);
+      parseLegalNotice(text, which);
     } catch (error) {
       thrown = error;
     }

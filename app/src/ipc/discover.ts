@@ -2,7 +2,7 @@
 
 import type { Platform } from "../domain/types";
 import { invoke } from "./bridge";
-import type { ModLoader, ModVersionInfo } from "./mods";
+import type { ModLoader, ModVersionInfo, SkipNoteDto } from "./mods";
 
 // 版本视图在 Mod 管理与发现两侧是同一个后端类型，只在 mods 定义一份，免得两边字段漂移。
 export type { DependencyKind, ModDependency, ModVersionInfo, ReleaseChannel } from "./mods";
@@ -72,8 +72,8 @@ export interface SearchResultDto {
   hits: SearchEntry[];
   /** 参与平台报告的总数之和（合并前计数，界面写「约」）。 */
   total: number;
-  /** 部分平台失败时，其余平台的结果照常返回，失败原因在这里。 */
-  errors: { platform: PlatformId; message: string }[];
+  /** 部分平台失败时，其余平台的结果照常返回，失败原因在这里：码、正文与细节同命令错误。 */
+  errors: { platform: PlatformId; code: string; message: string; detail?: unknown }[];
   skipped: SkippedPlatform[];
   /** 下一页游标；null 表示到底。 */
   next_cursor: SearchCursor | null;
@@ -142,8 +142,8 @@ export interface ModInstallOutcomeDto {
   file_name: string;
   path: string;
   platform: PlatformId;
-  /** 这个版本要的必需前置里没有照办的，每条一句中文。 */
-  skipped: string[];
+  /** 这个版本要的必需前置里没有照办的。 */
+  skipped: SkipNoteDto[];
 }
 
 export interface ResourceInstallOutcomeDto {

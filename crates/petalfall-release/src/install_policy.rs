@@ -37,7 +37,7 @@ use std::cmp::Ordering;
 
 use semver::Version;
 
-use crate::data_format::{StampVerdict, TrustedWrittenBy, trusted_written_by};
+use crate::data_format::{StampProblem, StampVerdict, TrustedWrittenBy, trusted_written_by};
 use crate::order::{Channel, compare_versions};
 
 /// 带容错的版本先后，比卸载项里的 DisplayVersion 与安装包的版本用：两侧都能解析时按 [`compare_versions`] 比，
@@ -233,8 +233,8 @@ pub enum DataBlock {
     },
     /// 记号读不懂。
     Unreadable {
-        /// 读不懂的原因原文，不含路径。
-        reason: String,
+        /// 读不懂的原因，不含路径。
+        reason: StampProblem,
     },
 }
 
@@ -646,7 +646,9 @@ mod tests {
 
     /// 数据关的结论连同拦下时应交出的原因。放行一栏用两种：记号等于安装包的号，和记号更低（引导程序不写记号，同样放行）。
     fn data_cases() -> Vec<(DataClass, StampVerdict, Option<DataBlock>)> {
-        let reason = "不是 JSON：expected value at line 1 column 1".to_owned();
+        let reason = StampProblem::NotJson {
+            error: "expected value at line 1 column 1".to_owned(),
+        };
         vec![
             (DataClass::Pass, StampVerdict::Pass, None),
             (DataClass::Pass, StampVerdict::Raise, None),
@@ -1154,7 +1156,9 @@ mod tests {
             };
             let read = match tier {
                 Tier::Unreadable => StampRead::Unreadable {
-                    reason: "data_format 不是 1 到 4294967295 之间的整数：0".to_owned(),
+                    reason: StampProblem::OutOfRange {
+                        found: "0".to_owned(),
+                    },
                 },
                 _ => StampRead::Valid(Stamp {
                     data_format: recorded,

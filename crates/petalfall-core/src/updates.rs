@@ -7,22 +7,29 @@
 //! 反查不到不算错误。本地自制 Mod、私有构建本就没有平台来源，报错只会把「我有几个私货」变成「更新
 //! 检查整个不能用」。这类文件安静跳过。
 //!
+//! 反查只认得出文件是谁，认不出它当初是不是被依赖带进来的。卷宗记为主动装的条目里，平台归为库、又被本地
+//! 已识别的 Mod 当成必需前置的，随后补上「被谁带入」，孤儿前置清理才认得出整合包里的库。
+//!
 //! 原版实例（未装任何 Mod 加载器）直接返回空：没有加载器就不会有 Mod 在跑，扫它纯属浪费一轮网络请求。
 //!
 //! 请求量是这里的头号约束：一个实例几十上百个 Mod，逐个问平台立刻撞上限流。Modrinth 侧是一次按哈希
 //! 取当前版本，加上按当前发布通道分组、每组一次的按哈希取最新版本（全是正式版时就是一次）；借着别家跑的
 //! 实例上，组里有只标被借那一家的结果时，这一组再按实例自己那一家多问一次，问出有自家构建的那几个 Mod 改走
 //! 版本列表；回的本身标着实例那一家、又比当前版本新的也改走版本列表。CurseForge 侧与锁定了版本的 Mod 逐工程查
-//! 版本列表，有界并发且走版本列表缓存。
+//! 版本列表，有界并发且走版本列表缓存。Forge、NeoForge 实例里经 Connector 运行的 Fabric Mod 同样逐工程查，只看
+//! Fabric 构建：批量端点按实例的加载器下推，给不出它的 Fabric 构建，多加载器的工程还会回一份原生构建，换过去就
+//! 换了加载器。
 //!
 //! 玩家的更新设置在这里生效：忽略更新的 Mod 不进任何查询；锁定版本的只报不晚于锁定版本的更新；推给
 //! 玩家的候选只能与当前装的同一发布通道或更稳定（装正式版只报正式版）。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 
+use petalfall_modplatform::depcheck::check_dependencies;
 use petalfall_modplatform::{
     BodyFormat, CurseForgeClient, CurseForgeFile, CurseForgeFingerprintMatch, InstalledMod,
-    ModHashes, ModVersionInfo, ModrinthVersion, Platform, ReleaseChannel, hash_mod_file,
+    ModHashes, ModLoader, ModVersionInfo, ModrinthVersion, Platform, ReleaseChannel, hash_mod_file,
 };
 use serde::Serialize;
 
@@ -30,6 +37,7 @@ use crate::compat::{
     RunnableLoaders, instance_mc_version, instance_mod_loaders, is_borrowed_twin,
     prefer_own_builds, release_dates,
 };
+use crate::connector;
 use crate::data_format::GuardMode;
 use crate::deps::project_gone;
 use crate::error::{CoreError, Result};
@@ -40,6 +48,10 @@ use crate::modfs::{
 };
 use crate::mods::{InstanceDirs, mod_file_path, scan_installed};
 use crate::modversions::sort_by_published_desc;
+use crate::pack_landing::fold_case;
+use crate::pack_signed::read_binding;
+use crate::pack_sync::policy::{is_mod_path, strip_disabled};
+use crate::pack_sync::store::load_state;
 
 /// 一个可更新项。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -69,6 +81,24 @@ pub struct ModChangelog {
 
 /// 一组批量查更新的目标：SHA-1 -> (启用态文件名, 卷宗条目)。
 type BatchTargets = HashMap<String, (String, LedgerEntry)>;
+
+/// 读取签名整合包实例账本（`sync-state.json`）里受管 Mod 的启用态文件名集合（不区分大小写折叠）。
+/// 非签名档实例或尚未建立账本时返回空集合。
+async fn signed_pack_managed_mods(version_dir: &Path) -> Result<HashSet<String>> {
+    if read_binding(version_dir).await?.is_none() {
+        return Ok(HashSet::new());
+    }
+    let Some(state) = load_state(version_dir).await? else {
+        return Ok(HashSet::new());
+    };
+    Ok(state
+        .files
+        .iter()
+        .filter(|file| !file.kept_away && is_mod_path(&file.path))
+        .filter_map(|file| file.path.split_once('/').map(|(_, name)| name))
+        .map(|name| fold_case(strip_disabled(name)))
+        .collect())
+}
 
 /// 走 Modrinth 批量查更新的条目：按哈希一次问完，平台按通道过滤。
 ///
@@ -127,7 +157,11 @@ impl Petalfall {
             return Ok(Vec::new());
         };
         let dirs = self.instance_dirs(&instance).await?;
-        let installed = scan_installed(&dirs).await?;
+        let mut installed = scan_installed(&dirs).await?;
+        let managed = signed_pack_managed_mods(&instance.dir).await?;
+        if !managed.is_empty() {
+            installed.retain(|item| !managed.contains(&fold_case(strip_disabled(&item.file_name))));
+        }
         if installed.is_empty() {
             return Ok(Vec::new());
         }
@@ -157,6 +191,17 @@ impl Petalfall {
                 .entry(ledger_key(&item.file_name).to_owned())
                 .or_insert(item);
         }
+        // 桥接 Mod（Forge、NeoForge 实例里经 Connector 运行的 Fabric Mod）只认 Fabric 构建。Fabric、Quilt 实例
+        // 本来就跑 Fabric Mod，按实例的加载器查即可，不单列。
+        let bridged: HashSet<String> = if connector::native_loader(&loaders.all).is_some() {
+            files
+                .iter()
+                .filter(|(_, item)| connector::is_fabric_mod(item))
+                .map(|(key, _)| key.clone())
+                .collect()
+        } else {
+            HashSet::new()
+        };
 
         // 要现算哈希的只有两类：卷宗里没有身份的（反查用），以及卷宗没记 SHA-1、要走批量查更新的 Modrinth
         // 条目（批量查更新按 SHA-1 索引）。已有身份的文件不重算，忽略更新与锁定版本的也用不着哈希。
@@ -222,6 +267,9 @@ impl Petalfall {
                 .record_identities(version_id, &dirs.mods_dir, identified)
                 .await?;
         }
+        ledger = self
+            .backfill_dependency_sources(version_id, &dirs.mods_dir, installed, &files, ledger)
+            .await?;
 
         // 按当前发布通道分组：同组的放行通道相同，一次请求即可下推过滤。组按通道从稳到不稳排列，请求
         // 顺序因此固定。
@@ -247,6 +295,14 @@ impl Petalfall {
                 listed_targets.push((key.clone(), entry.clone(), None));
                 continue;
             };
+            // 批量端点只能按实例的加载器下推，查不到桥接 Mod 的 Fabric 构建；改走版本列表，带上当前版本供比新旧。
+            if bridged.contains(key) {
+                let current = by_hash
+                    .get(&sha1)
+                    .and_then(ModrinthVersion::to_version_info);
+                listed_targets.push((key.clone(), entry.clone(), current));
+                continue;
+            }
             let channel = current_channel(by_hash.get(&sha1));
             let slot = match modrinth_groups.iter().position(|(c, _)| *c == channel) {
                 Some(index) => index,
@@ -362,17 +418,19 @@ impl Petalfall {
             let petalfall = self.clone();
             let found = bounded_map(listed_targets, NETWORK_CONCURRENCY, move |target| {
                 let (key, entry, current) = target;
+                let bridged = bridged.contains(&key);
                 let petalfall = petalfall.clone();
                 let mc_version = mc_version.clone();
                 let loaders = loaders.clone();
                 async move {
+                    // 按实例的加载器筛会把桥接 Mod 推成原生构建（换了加载器），或一份构建都筛不出来。
+                    let filter: &[ModLoader] = if bridged {
+                        &[ModLoader::Fabric]
+                    } else {
+                        &loaders.all
+                    };
                     let listed = petalfall
-                        .list_mod_versions(
-                            entry.platform,
-                            &entry.project_id,
-                            &[mc_version],
-                            &loaders.all,
-                        )
+                        .list_mod_versions(entry.platform, &entry.project_id, &[mc_version], filter)
                         .await;
                     let mut versions = match listed {
                         Ok(versions) => versions,
@@ -396,7 +454,10 @@ impl Petalfall {
                         versions.push(current);
                         sort_by_published_desc(&mut versions);
                     }
-                    prefer_own_builds(&mut versions, &loaders.borrowed);
+                    // 列表里只有 Fabric 构建，与实例的借用关系无关，不按自家构建重排。
+                    if !bridged {
+                        prefer_own_builds(&mut versions, &loaders.borrowed);
+                    }
                     Ok(
                         pick_update(&versions, &entry.version_id, entry.update_hold.as_ref()).map(
                             |latest| UpdateCandidate {
@@ -592,6 +653,85 @@ impl Petalfall {
         Ok(ledger)
     }
 
+    /// 给卷宗里记为玩家主动装的前置补上「被谁带入」，返回回填后的卷宗。
+    ///
+    /// 哈希反查只认得出文件是谁，`installed_as_dependency_of` 一律记 `None`：整合包导入或手动放进来的库类 Mod
+    /// 因此都算成玩家主动装的，孤儿前置清理对它们无效。这里按「平台把工程归为库，且本地有已识别的 Mod 以它为
+    /// 必需前置」补上。只问候选的工程信息；锁外联网、锁内只写，同 [`Self::record_identities`]。
+    async fn backfill_dependency_sources(
+        &self,
+        version_id: &str,
+        mods_dir: &std::path::Path,
+        installed: &[InstalledMod],
+        on_disk: &BTreeMap<String, &InstalledMod>,
+        ledger: crate::ledger::Ledger,
+    ) -> Result<crate::ledger::Ledger> {
+        let mut candidates = source_candidates(installed, on_disk, &ledger);
+        if candidates.is_empty() {
+            return Ok(ledger);
+        }
+        // 平台枚举不可哈希，(平台, 工程) 用线性表；候选通常只有几个。
+        let mut libraries: Vec<(Platform, String)> = Vec::new();
+        for platform in [Platform::Modrinth, Platform::CurseForge] {
+            let mut ids: Vec<String> = candidates
+                .iter()
+                .filter(|candidate| candidate.platform == platform)
+                .map(|candidate| candidate.project_id.clone())
+                .collect();
+            if ids.is_empty() {
+                continue;
+            }
+            ids.sort();
+            ids.dedup();
+            let infos = match self.project_infos(platform, &ids).await {
+                Ok(infos) => infos,
+                // 与指纹反查同一约定：缺一把可选的钥匙只少回填 CurseForge 来源的那几个，不连累整个更新检查。
+                Err(CoreError::ModPlatform(petalfall_modplatform::Error::CurseForgeKeyMissing)) => {
+                    tracing::info!("未配置 CurseForge API key，跳过 CurseForge 来源前置的来源回填");
+                    continue;
+                }
+                Err(other) => return Err(other),
+            };
+            libraries.extend(
+                infos
+                    .into_iter()
+                    .filter(|(_, info)| info.library)
+                    .map(|(id, _)| (platform, id)),
+            );
+        }
+        candidates.retain(|candidate| {
+            libraries.iter().any(|(platform, id)| {
+                *platform == candidate.platform && *id == candidate.project_id
+            })
+        });
+        if candidates.is_empty() {
+            return Ok(ledger);
+        }
+
+        let _guard = lock_mods_dir(mods_dir).await;
+        let store = self.ledger_store(version_id);
+        let mut ledger = store.load().await?;
+        let mut changed = false;
+        for candidate in candidates {
+            // 持着锁再看一眼：锁外那段时间里文件可能已被移除，来源也可能已被别的操作写上，这两种都不动。
+            if !present(mods_dir, &candidate.key).await? {
+                continue;
+            }
+            let Some(entry) = ledger
+                .find_mut(&candidate.key)
+                .filter(|entry| entry.installed_as_dependency_of.is_none())
+            else {
+                continue;
+            };
+            entry.installed_as_dependency_of = Some(candidate.required_by);
+            changed = true;
+        }
+        if changed {
+            store.save(&ledger).await?;
+        }
+        Ok(ledger)
+    }
+
     /// 批量指纹反查，返回「指纹 -> 命中文件」。
     ///
     /// 未配置 CurseForge API key 时这条反查通道整体停用，返回空表：缺一把可选的钥匙不该连带毁掉
@@ -615,6 +755,67 @@ impl Petalfall {
             client.fingerprint_matches(fingerprints).await?,
         ))
     }
+}
+
+/// 一个可能要回填来源的卷宗条目：卷宗记为玩家主动装，却有已识别的 Mod 以它为必需前置。
+struct SourceCandidate {
+    /// 启用态文件名，即卷宗的键。
+    key: String,
+    platform: Platform,
+    project_id: String,
+    /// 依赖它、且卷宗里有身份的 Mod 中磁盘文件名最小的那个的工程。
+    required_by: String,
+}
+
+/// 从扫描结果的依赖关系图里挑出回填候选，每个启用态文件名至多一条。`on_disk` 是此刻仍在盘上的文件（键为
+/// 启用态文件名）。
+fn source_candidates(
+    installed: &[InstalledMod],
+    on_disk: &BTreeMap<String, &InstalledMod>,
+    ledger: &crate::ledger::Ledger,
+) -> Vec<SourceCandidate> {
+    let check = check_dependencies(installed);
+    // 同一个 Mod 的启用与停用副本是两个节点、共用一条卷宗：留依赖方文件名更小的那一个，结果不随扫描顺序变。
+    let mut picked: BTreeMap<&str, (&str, SourceCandidate)> = BTreeMap::new();
+    for node in &check.nodes {
+        let key = ledger_key(&node.file_name);
+        if !on_disk.contains_key(key) {
+            continue;
+        }
+        let Some(entry) = ledger
+            .find(key)
+            .filter(|entry| entry.installed_as_dependency_of.is_none())
+        else {
+            continue;
+        };
+        // required_by 按文件名排好了序，第一个在卷宗里有身份的就是文件名最小的那个。
+        let Some((requirer, source)) = node.required_by.iter().find_map(|file| {
+            ledger
+                .find(ledger_key(file))
+                .map(|source| (file.as_str(), source))
+        }) else {
+            continue;
+        };
+        if picked.get(key).is_some_and(|(kept, _)| *kept <= requirer) {
+            continue;
+        }
+        picked.insert(
+            key,
+            (
+                requirer,
+                SourceCandidate {
+                    key: key.to_owned(),
+                    platform: entry.platform,
+                    project_id: entry.project_id.clone(),
+                    required_by: source.project_id.clone(),
+                },
+            ),
+        );
+    }
+    picked
+        .into_values()
+        .map(|(_, candidate)| candidate)
+        .collect()
 }
 
 /// 算一个文件的双通道哈希；文件已经不在了返回 `None`。
@@ -756,7 +957,7 @@ mod tests {
     use petalfall_release::data_format::{StampFile, StampRead, parse_stamp};
     use sha1::{Digest, Sha1};
     use std::path::{Path, PathBuf};
-    use wiremock::matchers::{body_partial_json, method, path};
+    use wiremock::matchers::{body_partial_json, method, path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     /// Fabric 实例：inheritsFrom 给出 MC 版本，fabric-loader 库触发加载器探测。
@@ -1703,6 +1904,116 @@ mod tests {
         assert_eq!(found, Vec::new());
     }
 
+    /// Forge 1.20.1 实例：forge 库触发加载器探测。
+    const FORGE_1_20_1_JSON: &str = r#"{"id":"1.20.1-forge","inheritsFrom":"1.20.1","type":"release",
+        "mainClass":"cpw.mods.bootstraplauncher.BootstrapLauncher",
+        "libraries":[{"name":"net.minecraftforge:forge:1.20.1-47.2.0"}]}"#;
+
+    /// 只含一份描述文件的 jar：`entry` 是它在 jar 里的路径。
+    fn jar_with(entry: &str, descriptor: &str) -> Vec<u8> {
+        use std::io::Write;
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file(entry, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(descriptor.as_bytes()).unwrap();
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// Forge 1.20.1 实例上跑一次更新检查：装着 `jar`，卷宗记 Modrinth 来源，当前版本是 `current`（参数是装着的文件
+    /// 的 SHA-1）。工程在 1.20.1 上有比它新的 fabric 构建 `1.1.0-fabric` 与 forge 构建 `1.1.0-forge`，只下推 forge 的
+    /// 批量查更新回那份 forge 构建。返回候选与批量查更新的请求次数。
+    async fn forge_1_20_1_updates(
+        jar: Vec<u8>,
+        current: impl Fn(&str) -> String,
+    ) -> (Vec<UpdateCandidate>, usize) {
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_version(mc, "1.20.1-forge", FORGE_1_20_1_JSON).await;
+        let (_, sha1) = put_mod(mc, "1.20.1-forge", "installed.jar", &jar).await;
+        let fabric = build_on("1.1.0-fabric", "2026-01-01T00:00:00Z", "fabric");
+        let forge = build_on("1.1.0-forge", "2026-01-01T00:05:00Z", "forge");
+
+        let server = MockServer::start().await;
+        mount_post(
+            &server,
+            "/version_files",
+            format!(r#"{{"{sha1}":{}}}"#, current(&sha1)),
+        )
+        .await;
+        mount_update(
+            &server,
+            serde_json::json!(["forge"]),
+            format!(r#"{{"{sha1}":{forge}}}"#),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/project/AANobbMI/version"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_string(format!("[{forge},{fabric},{}]", current(&sha1))),
+            )
+            .mount(&server)
+            .await;
+
+        let petalfall = petalfall_at(mc, &server.uri());
+        save_ledger(
+            &petalfall,
+            "1.20.1-forge",
+            vec![ledger_entry(
+                "installed.jar",
+                "AANobbMI",
+                "current",
+                Some(&sha1),
+            )],
+        )
+        .await;
+        let found = petalfall.check_updates("1.20.1-forge").await.unwrap();
+        let requests = server.received_requests().await.unwrap();
+        (found, count_requests(&requests, "/version_files/update"))
+    }
+
+    /// Forge 实例里经 Connector 运行的 Fabric Mod 只在 Fabric 构建里找更新：工程更晚传的 forge 构建换过去就换了加载器，
+    /// 不报它；也不走只能按实例加载器下推的批量查更新。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bridged_fabric_mod_on_forge_is_updated_to_the_fabric_build() {
+        let jar = jar_with(
+            "fabric.mod.json",
+            r#"{"schemaVersion":1,"id":"bridged","version":"1.0.0"}"#,
+        );
+        let current = current_on("1.0.0-fabric", "2025-01-01T00:00:00Z", "fabric");
+
+        let (found, batch) = forge_1_20_1_updates(jar, current).await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].current_version_id, "current");
+        assert_eq!(found[0].latest.version_id, "1.1.0-fabric");
+        assert_eq!(batch, 0);
+    }
+
+    /// 同一实例里的原生 Forge Mod 照旧按实例的加载器批量查，候选是 forge 构建，不是更早传的 fabric 构建。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn native_forge_mod_on_forge_still_gets_the_forge_build() {
+        let jar = jar_with(
+            "META-INF/mods.toml",
+            r#"modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="native"
+version="1.0.0"
+"#,
+        );
+        let current = current_on("1.0.0-forge", "2025-01-01T00:00:00Z", "forge");
+
+        let (found, batch) = forge_1_20_1_updates(jar, current).await;
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].current_version_id, "current");
+        assert_eq!(found[0].latest.version_id, "1.1.0-forge");
+        assert_eq!(batch, 1);
+    }
+
     /// 1.20.1 的 NeoForge 实例上 60 个 Mod 的新版只标 forge：整次检查只多一次批量请求，只带 neoforge、只问这 60
     /// 个，这 60 个一个版本列表都不问；新版标着 neoforge 的两个不进这次请求，各取一次版本列表后照常报。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2237,6 +2548,234 @@ mod tests {
             .await
             .unwrap();
         assert!(ledger.find("mystery.jar").is_none());
+    }
+
+    /// 往实例的 mods 目录放一个只含 fabric.mod.json 的 jar，`depends` 是它的必需前置。
+    async fn put_fabric_mod(mc: &Path, file_name: &str, mod_id: &str, depends: &[&str]) {
+        use std::io::Write;
+        let depends: serde_json::Map<String, serde_json::Value> = depends
+            .iter()
+            .map(|id| ((*id).to_owned(), serde_json::json!("*")))
+            .collect();
+        let manifest = serde_json::json!({
+            "schemaVersion": 1, "id": mod_id, "version": "1.0.0", "depends": depends
+        });
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(manifest.to_string().as_bytes()).unwrap();
+        let bytes = zip.finish().unwrap().into_inner();
+        put_mod(mc, "1.20.1-fabric", file_name, &bytes).await;
+    }
+
+    /// 卷宗条目，`dependency_of` 为被谁带入。
+    fn sourced_entry(
+        file_name: &str,
+        project_id: &str,
+        dependency_of: Option<&str>,
+    ) -> LedgerEntry {
+        LedgerEntry {
+            installed_as_dependency_of: dependency_of.map(str::to_owned),
+            ..ledger_entry(file_name, project_id, "v1", None)
+        }
+    }
+
+    /// 更新检查里与来源回填无关的请求一律答「查无结果」。
+    async fn mount_no_updates(server: &MockServer) {
+        mount_post(server, "/version_files", "{}".to_owned()).await;
+        mount_post(server, "/version_files/update", "{}".to_owned()).await;
+        // 测试机若配了 CurseForge key，本地文件的指纹反查也会走到这里。
+        mount_post(
+            server,
+            "/v1/fingerprints",
+            r#"{"data":{"exactMatches":[]}}"#.to_owned(),
+        )
+        .await;
+    }
+
+    fn modrinth_project(id: &str, categories: &[&str]) -> serde_json::Value {
+        serde_json::json!({
+            "id": id, "title": id, "description": "d", "project_type": "mod", "downloads": 1,
+            "categories": categories
+        })
+    }
+
+    fn dependency_of(ledger: &Ledger, file_name: &str) -> Option<String> {
+        ledger
+            .find(file_name)
+            .unwrap()
+            .installed_as_dependency_of
+            .clone()
+    }
+
+    /// 被已识别的 Mod 依赖、平台归为库的补上来源，取依赖方里文件名最小的那个有身份的；不是库的（被 Iris 依赖的
+    /// Sodium）不补，已有来源的不覆盖，只被本地文件依赖的不算候选、不问平台。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn library_dependencies_get_the_dependent_recorded_as_their_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_version(mc, "1.20.1-fabric", FABRIC_JSON).await;
+        put_fabric_mod(mc, "a-local.jar", "a-local", &["cloth-config", "lib-local"]).await;
+        put_fabric_mod(mc, "appleskin.jar", "appleskin", &["cloth-config"]).await;
+        put_fabric_mod(
+            mc,
+            "rei.jar.disabled",
+            "roughlyenoughitems",
+            &["cloth-config", "architectury"],
+        )
+        .await;
+        put_fabric_mod(mc, "cloth-config.jar", "cloth-config", &[]).await;
+        put_fabric_mod(mc, "architectury.jar", "architectury", &[]).await;
+        put_fabric_mod(mc, "iris.jar", "iris", &["sodium"]).await;
+        put_fabric_mod(mc, "sodium.jar", "sodium", &[]).await;
+        put_fabric_mod(mc, "lib-local.jar", "lib-local", &[]).await;
+
+        let server = MockServer::start().await;
+        mount_no_updates(&server).await;
+        Mock::given(method("GET"))
+            .and(path("/projects"))
+            .and(query_param("ids", r#"["9s6osm5g","AANobbMI"]"#))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                modrinth_project("9s6osm5g", &["library", "fabric"]),
+                modrinth_project("AANobbMI", &["optimization", "fabric"]),
+            ])))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let petalfall = petalfall_at(mc, &server.uri());
+        save_ledger(
+            &petalfall,
+            "1.20.1-fabric",
+            vec![
+                sourced_entry("appleskin.jar", "EsAfCjCV", None),
+                sourced_entry("rei.jar", "nfn13YXA", None),
+                sourced_entry("cloth-config.jar", "9s6osm5g", None),
+                sourced_entry("architectury.jar", "lhGA9TYQ", Some("P7dR8mSH")),
+                sourced_entry("iris.jar", "YL57xq9U", None),
+                sourced_entry("sodium.jar", "AANobbMI", None),
+                sourced_entry("lib-local.jar", "LibLocal", None),
+            ],
+        )
+        .await;
+
+        petalfall.check_updates("1.20.1-fabric").await.unwrap();
+
+        let ledger = petalfall
+            .ledger_store("1.20.1-fabric")
+            .load()
+            .await
+            .unwrap();
+        // 依赖它的有本地的 a-local、appleskin 与停用的 rei：a-local 没有身份，取 appleskin。
+        assert_eq!(
+            dependency_of(&ledger, "cloth-config.jar").as_deref(),
+            Some("EsAfCjCV")
+        );
+        assert_eq!(dependency_of(&ledger, "sodium.jar"), None);
+        assert_eq!(
+            dependency_of(&ledger, "architectury.jar").as_deref(),
+            Some("P7dR8mSH")
+        );
+        assert_eq!(dependency_of(&ledger, "lib-local.jar"), None);
+        assert_eq!(dependency_of(&ledger, "iris.jar"), None);
+    }
+
+    /// 没有候选（被依赖的都已有来源，或只被本地文件依赖）时不为回填发工程信息请求，也不动卷宗。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn no_backfill_candidates_means_no_project_request() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_version(mc, "1.20.1-fabric", FABRIC_JSON).await;
+        put_fabric_mod(mc, "a-local.jar", "a-local", &["lib-local"]).await;
+        put_fabric_mod(mc, "lib-local.jar", "lib-local", &[]).await;
+        put_fabric_mod(mc, "iris.jar", "iris", &["sodium"]).await;
+        put_fabric_mod(mc, "sodium.jar", "sodium", &[]).await;
+
+        let server = MockServer::start().await;
+        mount_no_updates(&server).await;
+
+        let petalfall = petalfall_at(mc, &server.uri());
+        let entries = vec![
+            sourced_entry("lib-local.jar", "LibLocal", None),
+            sourced_entry("iris.jar", "YL57xq9U", None),
+            sourced_entry("sodium.jar", "AANobbMI", Some("YL57xq9U")),
+        ];
+        save_ledger(&petalfall, "1.20.1-fabric", entries.clone()).await;
+
+        petalfall.check_updates("1.20.1-fabric").await.unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(count_requests(&requests, "/projects"), 0);
+        let ledger = petalfall
+            .ledger_store("1.20.1-fabric")
+            .load()
+            .await
+            .unwrap();
+        assert_eq!(ledger.entries, entries);
+    }
+
+    /// 问平台的那段时间里文件被移除、来源被别的操作写上：持锁重读后都不动。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn backfill_rechecks_disk_and_ledger_under_the_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_version(mc, "1.20.1-fabric", FABRIC_JSON).await;
+        put_fabric_mod(
+            mc,
+            "rei.jar",
+            "roughlyenoughitems",
+            &["cloth-config", "architectury"],
+        )
+        .await;
+        put_fabric_mod(mc, "cloth-config.jar", "cloth-config", &[]).await;
+        put_fabric_mod(mc, "architectury.jar", "architectury", &[]).await;
+
+        let server = MockServer::start().await;
+        mount_no_updates(&server).await;
+        let petalfall = petalfall_at(mc, &server.uri());
+        save_ledger(
+            &petalfall,
+            "1.20.1-fabric",
+            vec![
+                sourced_entry("rei.jar", "nfn13YXA", None),
+                sourced_entry("cloth-config.jar", "9s6osm5g", None),
+                sourced_entry("architectury.jar", "lhGA9TYQ", None),
+            ],
+        )
+        .await;
+        let mods_dir = mc.join("versions").join("1.20.1-fabric").join("mods");
+        let ledger_path = petalfall.ledger_store("1.20.1-fabric").path().to_path_buf();
+        Mock::given(method("GET"))
+            .and(path("/projects"))
+            .respond_with(move |_: &wiremock::Request| {
+                std::fs::remove_file(mods_dir.join("cloth-config.jar")).unwrap();
+                let mut ledger: Ledger =
+                    serde_json::from_slice(&std::fs::read(&ledger_path).unwrap()).unwrap();
+                ledger
+                    .find_mut("architectury.jar")
+                    .unwrap()
+                    .installed_as_dependency_of = Some("P7dR8mSH".to_owned());
+                std::fs::write(&ledger_path, serde_json::to_vec(&ledger).unwrap()).unwrap();
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                    modrinth_project("9s6osm5g", &["library"]),
+                    modrinth_project("lhGA9TYQ", &["library"]),
+                ]))
+            })
+            .mount(&server)
+            .await;
+
+        petalfall.check_updates("1.20.1-fabric").await.unwrap();
+
+        let ledger = petalfall
+            .ledger_store("1.20.1-fabric")
+            .load()
+            .await
+            .unwrap();
+        assert_eq!(dependency_of(&ledger, "cloth-config.jar"), None);
+        assert_eq!(
+            dependency_of(&ledger, "architectury.jar").as_deref(),
+            Some("P7dR8mSH")
+        );
     }
 
     /// 两条通道都认不出（本地自制 Mod）：不报更新，且不为此凭空生成卷宗文件。
@@ -3806,5 +4345,144 @@ mod tests {
         }
         assert_eq!(disk_state(&game), before);
         assert_eq!(server.received_requests().await.unwrap().len(), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn signed_pack_skips_update_checks_for_managed_mods_only() {
+        use crate::pack_signed::{BINDING_SCHEMA, SignedBinding, SignedMode, write_binding};
+        use crate::pack_sync::hash::Checksum;
+        use crate::pack_sync::policy::FilePolicy;
+        use crate::pack_sync::store::{
+            Established, FileOrigin, HashSource, LedgerFile, Lenient, PackRecord, Provenance,
+            SYNC_STATE_FORMAT, SyncState, save_state,
+        };
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_version(mc, "1.20.1-fabric", FABRIC_JSON).await;
+        let version_dir = mc.join("versions").join("1.20.1-fabric");
+
+        let binding = SignedBinding {
+            schema: BINDING_SCHEMA,
+            manifest_url: "https://pack.example.com/manifest.json".into(),
+            signer: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into(),
+            epoch: 1,
+            next_key: None,
+            backup_keys: Vec::new(),
+            mode: SignedMode::Auto,
+            groups: Vec::new(),
+            known_groups: Vec::new(),
+            confirmed_hosts: vec!["pack.example.com".into()],
+            allow_lan: false,
+            paused: false,
+            applied: None,
+            recommended_memory_mb: Some(4096),
+            java_major: Some(21),
+            subscribed_at: 1_767_225_600,
+        };
+        write_binding(&version_dir, &binding).await.unwrap();
+
+        let ledger_file = |path: &str, kept_away: bool| LedgerFile {
+            path: path.to_owned(),
+            origin: Lenient::Known(FileOrigin::Remote),
+            policy: Lenient::Known(FilePolicy::Managed),
+            pack: Checksum::sha1("0123456789abcdef0123456789abcdef01234567"),
+            pack_size: 16,
+            written: Checksum::sha1("0123456789abcdef0123456789abcdef01234567"),
+            size: 16,
+            mtime_ms: None,
+            sha512: None,
+            sha1: None,
+            provenance: Lenient::Known(Provenance::Platform),
+            project_id: None,
+            version_id: None,
+            from_version: None,
+            kept_away,
+            extra: Default::default(),
+        };
+        let state = SyncState {
+            format: SYNC_STATE_FORMAT,
+            established: Lenient::Known(Established::Import),
+            established_at: 1_767_225_600_000,
+            pack: PackRecord {
+                platform: None,
+                project_id: None,
+                version: None,
+                sha512: None,
+                size: None,
+                hash_source: Lenient::Known(HashSource::Computed),
+                minecraft: "1.20.1".into(),
+                loader: None,
+                extra: Default::default(),
+            },
+            files: vec![
+                ledger_file("mods/sodium.jar", false),
+                ledger_file("mods/extra-kept-away.jar", true),
+            ],
+            extra: Default::default(),
+        };
+        save_state(&version_dir, &state).await.unwrap();
+
+        // 1. 盘上仅有签名档受管 Mod（含大小写与停用后缀变化）：整轮跳过，不发任何平台请求。
+        let (_, _managed_sha1) = put_mod(
+            mc,
+            "1.20.1-fabric",
+            "SODIUM.jar.disabled",
+            b"managed-sodium",
+        )
+        .await;
+        let server = MockServer::start().await;
+        let petalfall = petalfall_at(mc, &server.uri());
+        let candidates = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        assert!(candidates.is_empty());
+        assert_eq!(server.received_requests().await.unwrap().len(), 0);
+
+        // 2. 玩家额外放入一个不在账本受管集合里的 Mod：受管 Mod 仍被跳过，玩家自装 Mod 正常报出更新。
+        let (_, extra_sha1) = put_mod(mc, "1.20.1-fabric", "lithium.jar", b"extra-lithium").await;
+        mount_post(
+            &server,
+            "/version_files",
+            format!(
+                r#"{{"{extra_sha1}":{}}}"#,
+                modrinth_version(
+                    "lit-old",
+                    "gvQqBUqZ",
+                    "0.11.2",
+                    "2025-01-01T00:00:00Z",
+                    "lithium.jar",
+                    &extra_sha1
+                )
+            ),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/projects"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(
+                r#"[{"id":"gvQqBUqZ","title":"Lithium","description":"d","project_type":"mod",
+                     "downloads":1,"icon_url":null}]"#,
+            ))
+            .mount(&server)
+            .await;
+        mount_post(
+            &server,
+            "/version_files/update",
+            format!(
+                r#"{{"{extra_sha1}":{}}}"#,
+                modrinth_version(
+                    "lit-new",
+                    "gvQqBUqZ",
+                    "0.11.3",
+                    "2025-02-01T00:00:00Z",
+                    "lithium-0.11.3.jar",
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                )
+            ),
+        )
+        .await;
+
+        let candidates = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].file_name, "lithium.jar");
+        assert_eq!(candidates[0].latest.version_id, "lit-new");
     }
 }

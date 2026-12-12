@@ -22,6 +22,22 @@ use crate::version::{ModDependency, ModVersionInfo, ReleaseChannel, parse_loader
 /// Modrinth v2 API 根地址。
 pub const MODRINTH_BASE: &str = "https://api.modrinth.com/v2";
 
+/// 按哈希反查版本时用的算法，对应请求体里的 `algorithm`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HashAlgorithm {
+    Sha1,
+    Sha512,
+}
+
+impl HashAlgorithm {
+    fn api_name(self) -> &'static str {
+        match self {
+            Self::Sha1 => "sha1",
+            Self::Sha512 => "sha512",
+        }
+    }
+}
+
 /// Modrinth v2 客户端。
 #[derive(Debug, Clone)]
 pub struct ModrinthClient {
@@ -185,6 +201,27 @@ impl ModrinthClient {
         }
     }
 
+    /// 按工程（id 或 slug）与版本（id 或版本号）取单个版本；平台上不存在返回 `None`。
+    ///
+    /// 对应 `GET /v2/project/{id|slug}/version/{id|number}`。版本号可能含空格或保留字符，
+    /// 经路径段拼接转义，避免截断或改写请求路径。
+    pub async fn project_version(
+        &self,
+        project: &str,
+        id_or_number: &str,
+    ) -> Result<Option<ModrinthVersion>> {
+        let url = build_project_version_url(&self.base_url, project, id_or_number);
+        let result = send_json(&self.retry, "modrinth.project_version", || {
+            self.http.get(url.as_str())
+        })
+        .await;
+        match result {
+            Ok(version) => Ok(Some(version)),
+            Err(Error::Status { status: 404, .. }) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     /// 取单个版本的更新日志；版本不存在返回 `None`。
     ///
     /// 与 [`Self::version`] 同一个端点，但只解析日志相关的几个字段：更新预览里玩家展开哪一项才取哪一项，
@@ -210,7 +247,19 @@ impl ModrinthClient {
         &self,
         sha1s: &[String],
     ) -> Result<std::collections::HashMap<String, ModrinthVersion>> {
-        if sha1s.is_empty() {
+        self.versions_by_hashes_with(sha1s, HashAlgorithm::Sha1)
+            .await
+    }
+
+    /// 按一批哈希反查版本（POST /version_files），返回「哈希 -> 版本」；只回平台上看得见的版本，查不到的哈希缺席。
+    ///
+    /// 整合包清单里的远程文件同时给了 SHA-1 与 SHA-512，按 SHA-512 查撞车的余地更小。空批次不发请求。
+    pub async fn versions_by_hashes_with(
+        &self,
+        hashes: &[String],
+        algorithm: HashAlgorithm,
+    ) -> Result<std::collections::HashMap<String, ModrinthVersion>> {
+        if hashes.is_empty() {
             return Ok(std::collections::HashMap::new());
         }
         #[derive(serde::Serialize)]
@@ -219,8 +268,8 @@ impl ModrinthClient {
             algorithm: &'a str,
         }
         let body = HashList {
-            hashes: sha1s,
-            algorithm: "sha1",
+            hashes,
+            algorithm: algorithm.api_name(),
         };
         let url = format!("{}/version_files", self.base_url);
         send_json(&self.retry, "modrinth.version_files", || {
@@ -375,6 +424,21 @@ fn build_facets(query: &SearchQuery) -> Result<String> {
         context: "modrinth facets".to_string(),
         source,
     })
+}
+
+/// 拼接 `/project/{project}/version/{id_or_number}` 路径，确保每段按路径段转义。
+fn build_project_version_url(base_url: &str, project: &str, id_or_number: &str) -> String {
+    if let Ok(mut parsed) = reqwest::Url::parse(base_url) {
+        if let Ok(mut segments) = parsed.path_segments_mut() {
+            segments
+                .pop_if_empty()
+                .extend(["project", project, "version", id_or_number]);
+        } else {
+            return format!("{base_url}/project/{project}/version/{id_or_number}");
+        }
+        return parsed.to_string();
+    }
+    format!("{base_url}/project/{project}/version/{id_or_number}")
 }
 
 /// 把字符串切片序列化为 JSON 数组串（Modrinth 的 `loaders` / `game_versions` 查询参数格式）。
@@ -637,6 +701,9 @@ pub struct ModrinthProject {
     /// 维基地址。
     #[serde(default)]
     pub wiki_url: Option<String>,
+    /// 工程状态（`approved`、`unlisted` 等原样字符串）。
+    #[serde(default)]
+    pub status: Option<String>,
 }
 
 impl ModrinthProject {
@@ -688,6 +755,13 @@ pub struct ModrinthVersion {
     pub downloads: u64,
     /// 文件列表。
     pub files: Vec<ModrinthFile>,
+    /// 版本状态：listed、archived、draft、unlisted、scheduled、unknown。响应里没有这一项时为 `None`，
+    /// 整合包的新版本检查按不可用处理。
+    #[serde(default)]
+    pub status: Option<String>,
+    /// 上传这个版本的账户 id；响应里没有为 None。
+    #[serde(default)]
+    pub author_id: Option<String>,
 }
 
 impl ModrinthVersion {
@@ -1225,6 +1299,59 @@ mod tests {
         assert!(!got.contains_key("hash-b"));
     }
 
+    /// 按 SHA-512 反查：请求体的 algorithm 为 sha512，上传者 id 随版本读回，缺这一项的为 None。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn versions_by_hashes_with_sha512_sends_sha512_algorithm() {
+        let server = MockServer::start().await;
+        let file = serde_json::json!([{ "hashes": {"sha512": "h512"}, "url": "https://cdn/a.jar", "filename": "a.jar", "primary": true, "size": 1 }]);
+        let body = serde_json::json!({
+            "h512-a": {
+                "id": "verA",
+                "project_id": "AANobbMI",
+                "name": "Sodium 0.6.5",
+                "version_number": "0.6.5",
+                "version_type": "release",
+                "date_published": "2026-03-04T05:06:07Z",
+                "author_id": "u1",
+                "files": file.clone()
+            },
+            "h512-c": {
+                "id": "verC",
+                "project_id": "P7dR8mSH",
+                "name": "Lithium 0.14",
+                "version_number": "0.14",
+                "version_type": "release",
+                "date_published": "2026-03-04T05:06:07Z",
+                "files": file
+            }
+        });
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .and(body_partial_json(serde_json::json!({
+                "hashes": ["h512-a", "h512-b", "h512-c"],
+                "algorithm": "sha512"
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let hashes = vec![
+            "h512-a".to_owned(),
+            "h512-b".to_owned(),
+            "h512-c".to_owned(),
+        ];
+        let got = client(&server)
+            .versions_by_hashes_with(&hashes, HashAlgorithm::Sha512)
+            .await
+            .unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got["h512-a"].id, "verA");
+        assert_eq!(got["h512-a"].author_id.as_deref(), Some("u1"));
+        assert_eq!(got["h512-c"].author_id, None);
+        assert!(!got.contains_key("h512-b"));
+    }
+
     /// 批量查更新：一次请求带走整批哈希与实例条件，平台没给回的哈希不出现在结果里（未收录，或这组条件下没有任何版本）。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn latest_versions_by_hashes_posts_batch_and_maps_by_hash() {
@@ -1547,5 +1674,157 @@ mod tests {
         assert_eq!(info.file_size, Some(7));
         // 该文件没给 sha1，不能伪造一个空串。
         assert_eq!(info.sha1, None);
+    }
+
+    #[test]
+    fn version_status_is_read_when_present_and_none_when_absent() {
+        let without = version_json(
+            "release",
+            serde_json::json!(["fabric"]),
+            serde_json::json!([]),
+        );
+        assert_eq!(without.status, None);
+
+        let with: ModrinthVersion = serde_json::from_value(serde_json::json!({
+            "id": "IZskiJmZ",
+            "project_id": "AANobbMI",
+            "name": "Sodium 0.5.3",
+            "version_number": "mc1.20.1-0.5.3",
+            "version_type": "release",
+            "date_published": "2026-01-02T03:04:05Z",
+            "files": [],
+            "status": "listed"
+        }))
+        .unwrap();
+        assert_eq!(with.status.as_deref(), Some("listed"));
+    }
+
+    #[test]
+    fn project_status_is_read_when_present_and_none_when_absent() {
+        let without: ModrinthProject = serde_json::from_value(serde_json::json!({
+            "id": "1KVo5zza",
+            "title": "Fabulously Optimized",
+            "description": "优化整合包",
+            "project_type": "modpack",
+            "downloads": 100
+        }))
+        .unwrap();
+        assert_eq!(without.status, None);
+
+        for status in ["approved", "unlisted"] {
+            let with: ModrinthProject = serde_json::from_value(serde_json::json!({
+                "id": "1KVo5zza",
+                "title": "Fabulously Optimized",
+                "description": "优化整合包",
+                "project_type": "modpack",
+                "downloads": 100,
+                "status": status
+            }))
+            .unwrap();
+            assert_eq!(with.status.as_deref(), Some(status));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn project_version_fetches_by_number_or_id_and_maps_404_to_none() {
+        let server = MockServer::start().await;
+        let body = serde_json::json!({
+            "id": "ver12345",
+            "project_id": "1KVo5zza",
+            "name": "5.4.1+1.20.1",
+            "version_number": "5.4.1+1.20.1",
+            "version_type": "release",
+            "date_published": "2026-03-01T00:00:00Z",
+            "status": "listed",
+            "author_id": "user42",
+            "files": [{
+                "hashes": {"sha1": "aaa", "sha512": "bbb"},
+                "url": "https://cdn.modrinth.com/fo.mrpack",
+                "filename": "fo.mrpack",
+                "primary": true,
+                "size": 1024
+            }]
+        });
+        Mock::given(method("GET"))
+            .and(path("/project/fabulously-optimized/version/5.4.1+1.20.1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/project/1KVo5zza/version/ver12345"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/project/fabulously-optimized/version/missing"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let c = client(&server);
+        let by_number = c
+            .project_version("fabulously-optimized", "5.4.1+1.20.1")
+            .await
+            .unwrap()
+            .expect("应按版本号命中");
+        assert_eq!(by_number.id, "ver12345");
+        assert_eq!(by_number.version_number, "5.4.1+1.20.1");
+        assert_eq!(by_number.status.as_deref(), Some("listed"));
+        assert_eq!(by_number.author_id.as_deref(), Some("user42"));
+
+        let by_id = c
+            .project_version("1KVo5zza", "ver12345")
+            .await
+            .unwrap()
+            .expect("应按版本 id 命中");
+        assert_eq!(by_id.id, "ver12345");
+
+        assert!(
+            c.project_version("fabulously-optimized", "missing")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn project_version_encodes_reserved_segment_characters() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/project/my-pack/version/1.0%20beta%232%3Fv=1"))
+            .respond_with(ResponseTemplate::new(404))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let got = client(&server)
+            .project_version("my-pack", "1.0 beta#2?v=1")
+            .await
+            .unwrap();
+        assert!(got.is_none());
+        let reqs = server.received_requests().await.unwrap();
+        assert_eq!(reqs.len(), 1);
+        assert_eq!(reqs[0].url.query(), None);
+        assert_eq!(reqs[0].url.fragment(), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn project_version_client_error_bubbles_instead_of_none() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/project/my-pack/version/boom"))
+            .respond_with(ResponseTemplate::new(400))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let err = client(&server)
+            .project_version("my-pack", "boom")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Status { status: 400, .. }));
     }
 }

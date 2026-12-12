@@ -1108,7 +1108,7 @@ describe("发现页：失败与离线", () => {
   });
 
   it("只有一个平台失败：照常列出另一个平台的结果并说明", async () => {
-    pages = () => result([entry("A")], { errors: [{ platform: "curseforge", message: "503" }] });
+    pages = () => result([entry("A")], { errors: [{ platform: "curseforge", code: "mod_platform_failed", message: "503" }] });
     await mount();
     expect(cardTitles()).toEqual(["资源 A，查看详情"]);
     expect(document.body.textContent).toContain("CurseForge 暂无响应，下方只显示 Modrinth 的结果。");
@@ -1116,7 +1116,7 @@ describe("发现页：失败与离线", () => {
 
   it("一个平台失败、另一个平台确实一条都没有：空状态上方照样说明失败的平台并可重试，不让人以为两个平台都没有", async () => {
     let fail = true;
-    pages = () => (fail ? result([], { errors: [{ platform: "modrinth", message: "502" }] }) : result([entry("A")]));
+    pages = () => (fail ? result([], { errors: [{ platform: "modrinth", code: "mod_platform_failed", message: "502" }] }) : result([entry("A")]));
     await mount();
     expect(document.body.textContent).toContain("Modrinth 暂无响应，下方只显示 CurseForge 的结果。");
     expect(document.body.textContent).toContain("暂无符合条件的资源");
@@ -1156,7 +1156,7 @@ describe("发现页：资源详情与安装", () => {
     ipc.overrides.set("list_mod_versions", () => ({ versions: [v], truncated: false }));
     ipc.overrides.set("match_instances", () => [
       match("生存", { best_version: v }),
-      match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: "需要 1.20.1" }, best_version: null }),
+      match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: "1.21.1" } }, best_version: null }),
     ]);
     ipc.overrides.set("install_resource", (args) => ({ file_name: "rp.zip", path: "x", platform: "modrinth", resource_type: "resource_pack", world: args.world }));
   });
@@ -1203,6 +1203,7 @@ describe("发现页：资源详情与安装", () => {
         },
         { version: modVersion("kept1", { project_id: "D2", version_number: "1.2.0" }), title: "线团", icon_url: null, required_by: "M1", already_satisfied: true },
       ],
+      optional: [],
       skipped: [],
     }));
     await mount();
@@ -1212,6 +1213,76 @@ describe("发现页：资源详情与安装", () => {
     expect(rows).toEqual(["织布机钠 的前置已安装，平台上未找到此版本", "线团钠 的前置已满足，跳过"]);
     expect(dialog().textContent).not.toContain("0.9.1");
     expect(dialog().textContent).toContain("已选 1 个实例 · 共 1 个文件待下载");
+  });
+
+  it("经 Sinytra Connector 安装：勾上后原生装不了的 Forge 实例可勾选，预览说明会一并安装 Connector 与 1.20.1 版已停止维护", async () => {
+    const mod = entry("M1", { title: "钠" });
+    const main = modVersion("main2", { project_id: "M1" });
+    const fabric = modVersion("fabric-1201", { project_id: "M1", version_number: "0.5.3", game_versions: ["1.20.1"], loaders: ["fabric"] });
+    pages = () => result([mod]);
+    bootOverrides(ipc, {
+      instances: [instanceDto("生存", { loaders: [{ kind: "fabric", version: "0.16.5" }] }), instanceDto("创造", { mc_version: "1.20.1", loaders: [{ kind: "forge", version: "47.3.0" }] })],
+      config: configDto({ selected_version: "生存" }),
+    });
+    ipc.overrides.set("project_detail", () => detailOf(mod, { latest_version: main }));
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [main, fabric], truncated: false }));
+    ipc.overrides.set("match_instances", () => [
+      match("生存", { best_version: main }),
+      match("创造", {
+        mc_version: "1.20.1",
+        loaders: ["forge"],
+        state: "incompatible",
+        compatibility: { kind: "mismatch", reason: { kind: "loader_mismatch", needed: ["fabric"], installed: ["forge"] } },
+        best_version: null,
+        bridge: { version: fabric, connector_installed: false },
+      }),
+    ]);
+    ipc.overrides.set("plan_install", (args: IpcArgs) => ({
+      items: [{ version: args.modVersionId === fabric.version_id ? fabric : main, title: "钠", icon_url: null, required_by: null, already_satisfied: false }],
+      optional: [],
+      skipped: [],
+    }));
+    const withConnector = "经 Sinytra Connector 安装到 Forge、NeoForge 实例";
+    const connectorBox = () => [...dialog().querySelectorAll<HTMLElement>('[role="checkbox"]')].find((el) => el.textContent === withConnector);
+    const creative = () => {
+      const el = dialog().querySelector<HTMLElement>('[role="checkbox"][aria-label^="创造，"]');
+      if (el === null) throw new Error("目标列表里缺少实例「创造」");
+      return el;
+    };
+    await mount();
+    act(() => card("钠").click());
+    await flush();
+
+    expect(creative().getAttribute("aria-label")).toBe("创造，不兼容，需要 Fabric，该实例安装的是 Forge");
+    expect(creative().hasAttribute("disabled")).toBe(true);
+    const box = connectorBox();
+    if (box === undefined) throw new Error("没有出现「经 Sinytra Connector 安装」");
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(liveText(dialog())).toContain("Sinytra Connector 让 Forge、NeoForge 加载 Fabric Mod，目前仍是测试版，部分 Mod 无法运行。");
+
+    act(() => box.click());
+    await flush();
+    expect(creative().getAttribute("aria-label")).toBe("创造，可能可行，经 Sinytra Connector 运行，可能无法正常工作");
+    expect(creative().hasAttribute("disabled")).toBe(false);
+    // 勾上后复选框自己不消失
+    expect(connectorBox()?.getAttribute("aria-checked")).toBe("true");
+
+    act(() => creative().click());
+    await flush();
+    expect(creative().getAttribute("aria-checked")).toBe("true");
+    expect(callsOf(ipc, "plan_install")).toContainEqual(expect.objectContaining({ versionId: "创造", modVersionId: "fabric-1201" }));
+    const preview = liveText(dialog());
+    expect(preview).toContain("将同时安装 Sinytra Connector 与 Forgified Fabric API。出现问题时，请先移除这个 Mod；Connector 环境下的问题请勿报告给 Mod 作者。");
+    expect(preview).toContain("Connector 的 1.20.1 版本已停止维护。");
+    expect(preview).not.toContain("「创造」只是可能可行");
+    expect(dialog().textContent).toContain("已选 2 个实例");
+
+    // 取消勾选后桥接行回到不兼容，已勾的那一行自动去掉
+    act(() => box.click());
+    await flush();
+    expect(creative().hasAttribute("disabled")).toBe(true);
+    expect(creative().getAttribute("aria-checked")).toBe("false");
+    expect(dialog().textContent).toContain("已选 1 个实例");
   });
 
   it("版本列表截断时，安装面板的版本下拉与版本标签都说明列表不全", async () => {
@@ -1533,6 +1604,7 @@ describe("发现页：整合包", () => {
       remote_bytes: 0,
       override_files: 0,
       override_bytes: 0,
+      bundled_jars: [],
       mods: [],
       optional_extras: [],
       blocked_files: [],
@@ -1619,6 +1691,7 @@ describe("发现页：整合包", () => {
         remote_bytes: 9 * 1_048_576,
         override_files: 3,
         override_bytes: 512,
+        bundled_jars: [],
       });
       await settle();
     });
@@ -1644,6 +1717,7 @@ describe("发现页：整合包", () => {
         remote_bytes: 3 * 1024 * 1024,
         override_files: 8,
         override_bytes: 4096,
+        bundled_jars: [],
         mods: packMods(96),
         optional_extras: [],
         blocked_files: [],
@@ -1699,6 +1773,7 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
     remote_bytes: 9 * 1_048_576,
     override_files: 3,
     override_bytes: 512,
+    bundled_jars: [],
     ...overrides,
   });
 
@@ -1927,6 +2002,7 @@ describe("发现页：本地整合包的三种入口", () => {
     remote_bytes: 2048,
     override_files: 3,
     override_bytes: 512,
+    bundled_jars: [],
     mods: packMods(10),
     optional_extras: [],
     blocked_files: [],
@@ -2773,6 +2849,46 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "无网络连接", "请在网络恢复后安装"]);
   });
 
+  it("以 distribution_blocked 失败后换了游戏目录：「查看这些文件」置灰、聚焦写明发起于哪个目录，点了不开清单；切回去后照常打开", async () => {
+    const { IpcError } = await import("../../ipc/errors");
+    const other = "E:\\HMCL\\.minecraft";
+    const pack = entry("M1", { title: "生存", resource_type: "modpack", loaders: ["fabric"] });
+    const v = modVersion("mp-1", { project_id: "M1", version_number: "2.0.0", loaders: ["fabric"], game_versions: ["1.20.1"] });
+    pages = () => result([pack]);
+    ipc.overrides.set("project_detail", () => detailOf(pack, { latest_version: v }));
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [v], truncated: false }));
+    ipc.overrides.set("summarize_platform_modpack", () => new Promise(() => {}));
+    ipc.overrides.set("install_modpack", () => {
+      throw new IpcError("distribution_blocked", "这些文件的作者不允许启动器直接下载，请在 CurseForge 网页手动下载：blocked-a.jar、blocked-b.jar", { files: FILES });
+    });
+    await mount();
+    act(() => card("生存").click());
+    await flush();
+    await clickIn(dialog(), "安装为新实例");
+    const origin = launcher.state.tasks.find((t) => t.spec.command === "install_modpack")?.gameDir;
+    if (origin === undefined || origin === null) throw new Error("导入任务没有记下发起时的游戏目录");
+    expect(buttonByText("查看这些文件", dialog()).getAttribute("aria-disabled")).toBeNull();
+
+    ipc.overrides.set("set_game_directory", () => null);
+    ipc.overrides.set("get_config", () => configDto({ game_dir: other }));
+    await act(() => launcher.actions.setGameDirectory(other));
+    await flush();
+    const view = buttonByText("查看这些文件", dialog());
+    expect(view.getAttribute("aria-disabled")).toBe("true");
+    focusByKeyboard(view);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(`此任务发起于游戏目录 ${origin}，请切换回该目录后重试`);
+    await clickIn(dialog(), "查看这些文件");
+    expect(openDialogs()).toHaveLength(1);
+    expect(() => blockedDialog()).toThrow("需要手动下载的文件清单没有打开");
+
+    ipc.overrides.set("get_config", () => configDto({ game_dir: origin }));
+    await act(() => launcher.actions.setGameDirectory(origin));
+    await flush();
+    expect(buttonByText("查看这些文件", dialog()).getAttribute("aria-disabled")).toBeNull();
+    await clickIn(dialog(), "查看这些文件");
+    expect(blockedDialog().textContent).toContain("blocked-a.jar");
+  });
+
   it("作者不允许启动器下载的 Mod：说明块里的「打开网页」用系统浏览器打开工程页，打不开时报出来；安装按钮禁用", async () => {
     const { IpcError } = await import("../../ipc/errors");
     vi.stubGlobal("open", vi.fn());
@@ -2808,9 +2924,9 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     ipc.overrides.set("list_mod_versions", () => ({ versions: [main], truncated: false }));
     ipc.overrides.set("match_instances", () => [
       match("生存", { best_version: main }),
-      match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: "需要 1.20.1" }, best_version: null }),
+      match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: "1.21.1" } }, best_version: null }),
     ]);
-    ipc.overrides.set("plan_install", () => ({ items: [{ version: main, title: "受限 Mod", icon_url: null, required_by: null, already_satisfied: false }], skipped: [] }));
+    ipc.overrides.set("plan_install", () => ({ items: [{ version: main, title: "受限 Mod", icon_url: null, required_by: null, already_satisfied: false }], optional: [], skipped: [] }));
     // 下载一直在跑：只看发出去的参数
     ipc.overrides.set("install_mod", () => new Promise(() => undefined));
     await mount();
@@ -2833,7 +2949,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
     await clickIn(dialog(), "安装");
     await flush();
     // 预览算一次，点安装时按计划排任务再算一次
-    const plan = { versionId: "生存", platform: "curseforge", projectId: "M1", modVersionId: "cf-7001" };
+    const plan = { versionId: "生存", platform: "curseforge", projectId: "M1", modVersionId: "cf-7001", optional: [] };
     expect(callsOf(ipc, "plan_install")).toEqual([plan, plan]);
     expect(callsOf(ipc, "install_mod")).toMatchObject([{ gameDir: "D:/Games/.minecraft", versionId: "生存", platform: "curseforge", projectId: "M1", modVersionId: "cf-7001" }]);
     expect(launcher.state.tasks.map((t) => [t.spec.command, t.instanceId, t.status])).toEqual([["install_mods", "生存", "running"]]);
@@ -2934,6 +3050,7 @@ describe("发现页：需要手动下载的文件与可选文件", () => {
       remote_bytes: 4096,
       override_files: 0,
       override_bytes: 0,
+      bundled_jars: [],
     };
 
     const blockedSummary = async () => {

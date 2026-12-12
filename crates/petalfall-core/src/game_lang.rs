@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CoreError, Result};
 use crate::launch::read_asset_index;
 
-const OPTIONS_FILE: &str = "options.txt";
+pub(crate) const OPTIONS_FILE: &str = "options.txt";
 const UTF8_BOM: &[u8] = b"\xef\xbb\xbf";
 const LANG_KEY: &[u8] = b"lang:";
 const ONBOARDING_KEY: &[u8] = b"onboardAccessibility:";
@@ -77,7 +77,7 @@ const DEFAULT_LANGUAGES: [(&str, &str); 26] = [
 ///
 /// Default Options 有两处：自己的 options.txt，和 1.18 起的 `extra/`（里面的文件按相对路径整份铺到游戏
 /// 目录）。两处谁先铺随模组版本而变，先铺的那份成为 options.txt，所以两份都要补。
-const MOD_DEFAULT_OPTIONS: [&str; 3] = [
+pub(crate) const MOD_DEFAULT_OPTIONS: [&str; 3] = [
     "config/yosbr/options.txt",
     "config/defaultoptions/options.txt",
     "config/defaultoptions/extra/options.txt",
@@ -299,7 +299,7 @@ fn first_line_len(bytes: &[u8]) -> usize {
 
 /// 去掉写着游戏默认语言的 `lang:` 行后的完整内容，其余逐字节保留；没有 `lang:` 行、或文件里还写着别的语言时
 /// 返回 `None`。缺 `lang:` 时游戏用的就是默认语言，所以去掉这些行不改变游戏读到的结果。
-fn without_default_language(options: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn without_default_language(options: &[u8]) -> Option<Vec<u8>> {
     if !has_line(options, LANG_KEY) || names_another_language(options) {
         return None;
     }
@@ -313,6 +313,44 @@ fn without_default_language(options: &[u8]) -> Option<Vec<u8>> {
         rest = tail;
     }
     Some(kept)
+}
+
+/// 导入时会改写的文件：options.txt 与 [`MOD_DEFAULT_OPTIONS`]。`relative` 是相对工作目录的正斜杠路径，不分大小写
+/// （Windows 上只差大小写的是同一个文件）。
+pub(crate) fn is_rewrite_target(relative: &str) -> bool {
+    std::iter::once(OPTIONS_FILE)
+        .chain(MOD_DEFAULT_OPTIONS)
+        .any(|known| known.eq_ignore_ascii_case(relative))
+}
+
+/// 导入那两步（[`drop_pack_default_language`]、[`remove_blank_options_file`]）把一份文件改成了什么。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Rewritten {
+    /// 原样留着。
+    Same,
+    /// 改成这些字节。
+    Changed(Vec<u8>),
+    /// 删掉。只有 options.txt 会这样。
+    Removed,
+}
+
+/// `relative` 是改写集合里的文件（[`is_rewrite_target`]）时，导入那两步会把这份字节改成什么：`drop_language` 为真
+/// （配置里的 `follow_system_game_language`）时去掉写着默认语言的 `lang:` 行；options.txt 去完后没有内容（见
+/// [`has_content`]）为 `Removed`，这一条不看 `drop_language`。模组的默认设置空了也不删。不在集合里的为 `Same`。
+///
+/// 导入落盘的两步就按它改；就地更新拿整合包里的字节按它算出落盘后该是什么。两边走同一个函数，结果才不会对不上。
+pub(crate) fn rewrite_pack_bytes(relative: &str, bytes: &[u8], drop_language: bool) -> Rewritten {
+    if !is_rewrite_target(relative) {
+        return Rewritten::Same;
+    }
+    let dropped = drop_language
+        .then(|| without_default_language(bytes))
+        .flatten();
+    let content = dropped.as_deref().unwrap_or(bytes);
+    if relative.eq_ignore_ascii_case(OPTIONS_FILE) && !has_content(content) {
+        return Rewritten::Removed;
+    }
+    dropped.map_or(Rewritten::Same, Rewritten::Changed)
 }
 
 /// 文件的内容，不存在时为 `None`。
@@ -346,8 +384,15 @@ pub(crate) async fn drop_pack_default_language(working_dir: &Path) -> Result<Vec
         let Some(options) = read_optional(&path).await? else {
             continue;
         };
-        let Some(content) = without_default_language(&options) else {
-            continue;
+        let content = match rewrite_pack_bytes(relative, &options, true) {
+            Rewritten::Same => continue,
+            Rewritten::Changed(content) => content,
+            // 这一步只去语言行：去完变空的 options.txt 照样写回，由 remove_blank_options_file 接着删；本来就空、
+            // 没有语言行可去的不动。
+            Rewritten::Removed => match without_default_language(&options) {
+                Some(content) => content,
+                None => continue,
+            },
         };
         petalfall_base::fs::atomic_write(&path, &content).await?;
         changed.push(relative);
@@ -367,7 +412,8 @@ pub(crate) async fn remove_blank_options_file(working_dir: &Path) -> Result<bool
     let Some(options) = read_optional(&path).await? else {
         return Ok(false);
     };
-    if has_content(&options) {
+    // 语言行已在上一步按开关处理过，这里只看空不空。
+    if rewrite_pack_bytes(OPTIONS_FILE, &options, false) != Rewritten::Removed {
         return Ok(false);
     }
     tokio::fs::remove_file(&path)
@@ -775,6 +821,23 @@ pub(crate) async fn record_filled_lines(
         }
     }
     if !changed {
+        return Ok(());
+    }
+    let bytes = serde_json::to_vec_pretty(&record).map_err(CoreError::JsonSerialize)?;
+    petalfall_base::fs::atomic_write(filled_lines_path(working_dir), &bytes).await?;
+    Ok(())
+}
+
+/// 去掉记账里这份文件（`relative` 不分大小写）名下的行，没有记录时不写。整合包换掉这份模组默认设置之后，旧记录里的
+/// 行已不是启动器补的：留着的话，导出与比对会把新文件里碰巧相同的作者的行当成补的去掉。读不懂的记账照实报错。
+pub(crate) async fn forget_filled_lines(working_dir: &Path, relative: &str) -> Result<()> {
+    let _turn = FILLED_LINES_LOCK.lock().await;
+    let mut record = read_filled_lines(working_dir).await?;
+    let before = record.files.len();
+    record
+        .files
+        .retain(|recorded, _| !recorded.eq_ignore_ascii_case(relative));
+    if record.files.len() == before {
         return Ok(());
     }
     let bytes = serde_json::to_vec_pretty(&record).map_err(CoreError::JsonSerialize)?;
@@ -3201,5 +3264,112 @@ mod tests {
         ] {
             assert_eq!(record.lines_for(relative), None, "{relative}");
         }
+    }
+
+    /// 按字节算出的改写结果与导入落盘那两步在盘上做出来的一样：两个开关位置、options.txt 与模组默认设置、空的与
+    /// 只剩 BOM 的都对得上。不在改写集合里的文件原样。
+    #[tokio::test]
+    async fn byte_rewrite_matches_what_the_import_steps_leave_on_disk() {
+        let samples: [&[u8]; 7] = [
+            b"lang:en_us\n",
+            b"fov:70\nlang:en_us\r\nlang:EN_US\n",
+            b"lang:en_us\nlang:zh_cn\n",
+            b"fov:70\n",
+            b"",
+            b"\xef\xbb\xbf\n",
+            b"\xef\xbb\xbflang:en_us\n",
+        ];
+        for relative in std::iter::once(OPTIONS_FILE).chain(MOD_DEFAULT_OPTIONS) {
+            for bytes in samples {
+                for drop_language in [true, false] {
+                    let tmp = tempfile::tempdir().unwrap();
+                    let path = tmp.path().join(relative);
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(&path, bytes).unwrap();
+                    if drop_language {
+                        drop_pack_default_language(tmp.path()).await.unwrap();
+                    }
+                    remove_blank_options_file(tmp.path()).await.unwrap();
+                    let on_disk = std::fs::read(&path).ok();
+
+                    let expected = match on_disk {
+                        None => Rewritten::Removed,
+                        Some(written) if written == bytes => Rewritten::Same,
+                        Some(written) => Rewritten::Changed(written),
+                    };
+                    let spelled = relative.to_ascii_uppercase();
+                    for spelling in [relative, spelled.as_str()] {
+                        assert_eq!(
+                            rewrite_pack_bytes(spelling, bytes, drop_language),
+                            expected,
+                            "{spelling} {bytes:?} drop_language={drop_language}"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            rewrite_pack_bytes("config/yosbr/options.txt", b"lang:en_us\n", true),
+            Rewritten::Changed(Vec::new()),
+            "模组默认设置空了也不删"
+        );
+        for other in ["optionsof.txt", "config/options.txt", "options.txt.bak"] {
+            assert!(!is_rewrite_target(other), "{other}");
+            assert_eq!(rewrite_pack_bytes(other, b"", true), Rewritten::Same);
+        }
+    }
+
+    /// 只去掉这份文件名下的记账（不分大小写），别的文件照记；没有它的记录时不写文件；读不懂的记账照实报错。
+    #[tokio::test]
+    async fn forgetting_filled_lines_drops_only_that_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let working_dir = tmp.path();
+        record_filled_lines(
+            working_dir,
+            &[
+                ("config/yosbr/options.txt", lines(&["lang:zh_cn"])),
+                (
+                    "config/defaultoptions/options.txt",
+                    lines(&["onboardAccessibility:false"]),
+                ),
+            ],
+        )
+        .await
+        .unwrap();
+
+        forget_filled_lines(working_dir, "Config/YOSBR/options.txt")
+            .await
+            .unwrap();
+        let record = read_filled_lines(working_dir).await.unwrap();
+        assert_eq!(
+            record.files,
+            BTreeMap::from([(
+                "config/defaultoptions/options.txt".to_owned(),
+                lines(&["onboardAccessibility:false"])
+            )])
+        );
+
+        let path = filled_lines_path(working_dir);
+        std::fs::write(&path, b"{\"files\":{}} ").unwrap();
+        forget_filled_lines(working_dir, "config/yosbr/options.txt")
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            b"{\"files\":{}} ",
+            "没有这份的记录：不重写"
+        );
+
+        let fresh = tempfile::tempdir().unwrap();
+        forget_filled_lines(fresh.path(), "config/yosbr/options.txt")
+            .await
+            .unwrap();
+        assert!(!filled_lines_path(fresh.path()).exists());
+
+        std::fs::write(&path, b"not json").unwrap();
+        assert!(matches!(
+            forget_filled_lines(working_dir, "config/yosbr/options.txt").await,
+            Err(CoreError::JsonFileInvalid { .. })
+        ));
     }
 }

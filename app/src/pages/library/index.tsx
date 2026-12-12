@@ -8,6 +8,7 @@ import { AnimatePresence, motion, useAnimate, useReducedMotionConfig, type Varia
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../art/Icon";
 import { ACTION_ERROR, GAME_DIR_SWITCH_COPY, gameDirSwitchReason, LOADER_NAME, lockReason, REPAIR_EXIT_COPY, SLOW_LOADING_HINT } from "../../copy/flows";
+import { PACK_LINK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf } from "../../domain/instance-locks";
 import { instanceNameError } from "../../domain/rules";
@@ -18,9 +19,10 @@ import { observeReflow, REFLOW_PAUSED_ATTR } from "../../lib/reflow";
 import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { describeError, gameDirDataRejectionOf } from "../../state/errors";
-import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
+import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { useGameDirectories, type GameDirectoryDto } from "../../state/queries/catalog";
-import { busyInstanceId, gameDirectoryBusy } from "../../state/selectors";
+import type { PageProps } from "../../state/route";
+import { activeSessions, gameDirectoryBusy } from "../../state/selectors";
 import { useUiShape } from "../../state/ui-shape";
 import { Appear } from "../../ui/Appear";
 import { Banner, BannerSlot } from "../../ui/Banner";
@@ -37,8 +39,12 @@ import { Skeleton } from "../../ui/Skeleton";
 import { HERO_COPY } from "../instance/copy";
 import { useDeleteInstance } from "../instance/delete";
 import { switchSuggestion } from "../shared/switch-suggestion";
+import { isSignedSubscriptionLink } from "../shared/subscribe-signed/model";
+import { SubscribeSigned } from "../shared/subscribe-signed/SubscribeSigned";
 import { useSwitchDirectory } from "../shared/useSwitchDirectory";
 import { LIBRARY_COPY, type UnrepairableLine } from "./copy";
+import { ImportLauncherDialog } from "./ImportLauncherDialog";
+import { SubscribeDialog } from "./SubscribeDialog";
 import { CARD_COVER_HEIGHT, InstanceCard } from "./InstanceCard";
 import styles from "./library.module.css";
 import {
@@ -84,15 +90,18 @@ const cellFade: Variants = {
   leave: (crowded: boolean) => ({ opacity: 0, transition: crowded ? fade.none : fade.out }),
 };
 
-export default function LibraryPage() {
+export default function LibraryPage({ route }: Partial<PageProps<"library">> = {}) {
   // 只订阅实例列表、它的读取状态与固定个数：下载进度与游戏日志不让整页与每张卡跟着重渲染
   const all = useLauncherSelector((s) => s.instances);
   const slice = useLauncherSelector((s) => s.status.instances);
   const pinCount = useLauncherSelector((s) => s.sidebarPins.length);
-  const sessionInstance = useLauncherSelector(busyInstanceId);
+  // 加载或运行中的各局的实例 id：只随开局与结束变
+  const activeIds = useLauncherSelector((s) => activeSessions(s).map((session) => session.instanceId), shallowArrayEqual);
   const directoryBusy = useLauncherSelector(gameDirectoryBusy);
   const actions = useLauncherActions();
-  const { go } = useNav();
+  const { route: navRoute, go, replace } = useNav();
+  const activeRoute = route ?? (navRoute.page === "library" ? navRoute : undefined);
+  const routeSubscribe = activeRoute?.subscribe;
   const { tier, openCreateInstance, registerFind } = useShell();
   const run = useRunner();
   const now = useNow(30_000);
@@ -105,6 +114,29 @@ export default function LibraryPage() {
   const { shape, report } = useUiShape();
   const [rescanning, setRescanning] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [importingLauncher, setImportingLauncher] = useState(false);
+  const [subscribeDialog, setSubscribeDialog] = useState<{ open: boolean; initialUrl: string | null }>(() =>
+    routeSubscribe === undefined || isSignedSubscriptionLink(routeSubscribe)
+      ? { open: false, initialUrl: null }
+      : { open: true, initialUrl: routeSubscribe },
+  );
+  const [signedSubscribe, setSignedSubscribe] = useState<{ open: boolean; link: string | null }>(() =>
+    routeSubscribe !== undefined && isSignedSubscriptionLink(routeSubscribe)
+      ? { open: true, link: routeSubscribe }
+      : { open: false, link: null },
+  );
+  // 路由带入待订阅链接（如窗口拖入链接）：按链接种类分流至平台订阅弹窗或签名档确认页，再用 replace 去掉参数，避免后退重开
+  useEffect(() => {
+    if (routeSubscribe === undefined) return;
+    if (isSignedSubscriptionLink(routeSubscribe)) {
+      setSubscribeDialog((prev) => (prev.open ? { ...prev, open: false } : prev));
+      setSignedSubscribe({ open: true, link: routeSubscribe });
+    } else {
+      setSignedSubscribe((prev) => (prev.open ? { ...prev, open: false } : prev));
+      setSubscribeDialog({ open: true, initialUrl: routeSubscribe });
+    }
+    replace({ page: "library" });
+  }, [routeSubscribe, replace]);
   // 横幅上的动作回来时页面可能已经离开：卸载之后不再写状态
   const alive = useRef(false);
   useEffect(() => {
@@ -166,7 +198,7 @@ export default function LibraryPage() {
   const sortOptions = SORT_KEYS.map((key) => ({ value: key, label: LIBRARY_COPY.sort[key] }));
 
   // 只为补全修得好的排；被基底占用、备份或改动占着的这轮也不排：补全排上也只会被 instance_busy 拒绝，留下一个失败的任务
-  const repairReason = (inst: InstanceSummary) => lockReason(locksOf(inst, inst.id === sessionInstance).repair, "repair");
+  const repairReason = (inst: InstanceSummary) => lockReason(locksOf(inst, activeIds.includes(inst.id)).repair, "repair");
   const queueable = broken.repairable.filter((inst) => repairReason(inst) === undefined);
   const repairAll = () => {
     for (const inst of queueable) void run(() => actions.repairInstance(inst.id), ACTION_ERROR.repair);
@@ -204,7 +236,7 @@ export default function LibraryPage() {
     switch (exit.kind) {
       case "delete":
         return (
-          <Button key="delete" size="sm" variant="danger" icon="trash" disabledReason={lockReason(locksOf(inst, inst.id === sessionInstance).delete, "delete")} onClick={() => void deleteInstance(inst)}>
+          <Button key="delete" size="sm" variant="danger" icon="trash" disabledReason={lockReason(locksOf(inst, activeIds.includes(inst.id)).delete, "delete")} onClick={() => void deleteInstance(inst)}>
             {LIBRARY_COPY.menu.remove}
           </Button>
         );
@@ -214,7 +246,7 @@ export default function LibraryPage() {
         // 就地改名，不带去详情页：概览一次只画一条横幅，有启动失败或上次崩溃时画的是那一条，带改名按钮的横幅不在。
         // 改不成时带原因禁用：名字校验排在锁前面，它是状态容器发请求之前先拒的，锁放开了照样改不成
         const nameError = instanceNameError(exit.to, ids, inst.id);
-        const reason = nameError !== null ? nameError : lockReason(locksOf(inst, inst.id === sessionInstance).rename, "rename");
+        const reason = nameError !== null ? nameError : lockReason(locksOf(inst, activeIds.includes(inst.id)).rename, "rename");
         return (
           <Button key="rename" size="sm" icon="edit" loading={renaming} disabledReason={reason} onClick={() => rename(inst.id, exit.to)}>
             {REPAIR_EXIT_COPY.rename(exit.to)}
@@ -259,8 +291,14 @@ export default function LibraryPage() {
         subtitle={<SubtitleSwap view={gate.view} text={subtitle} />}
         actions={
           <>
+            <Button variant="ghost" icon="link" onClick={() => setSubscribeDialog({ open: true, initialUrl: null })}>
+              {PACK_LINK_COPY.entryButton}
+            </Button>
             <Button variant="ghost" icon="compass" onClick={() => go({ page: "discover", kind: "modpack" })}>
               {LIBRARY_COPY.importModpack}
+            </Button>
+            <Button variant="ghost" icon="upload" onClick={() => setImportingLauncher(true)}>
+              {LIBRARY_COPY.importLauncher}
             </Button>
             <Button variant="primary" icon="plus" onClick={() => openCreateInstance()}>
               {LIBRARY_COPY.create}
@@ -425,6 +463,19 @@ export default function LibraryPage() {
           </p>
         )}
       </Appear>
+      {/* 弹窗经浮层根画在页面之外，放在最后：不挤占前面各区块的入场序号 */}
+      <ImportLauncherDialog open={importingLauncher} onClose={() => setImportingLauncher(false)} />
+      <SubscribeDialog
+        open={subscribeDialog.open}
+        initialUrl={subscribeDialog.initialUrl}
+        onClose={() => setSubscribeDialog((prev) => ({ ...prev, open: false }))}
+        onSignedLink={(link) => setSignedSubscribe({ open: true, link })}
+      />
+      <SubscribeSigned
+        open={signedSubscribe.open}
+        link={signedSubscribe.link}
+        onClose={() => setSignedSubscribe((prev) => ({ ...prev, open: false }))}
+      />
     </Page>
   );
 }

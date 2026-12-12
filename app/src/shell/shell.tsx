@@ -16,13 +16,13 @@ import { invalidate as invalidateResources } from "../state/resource";
 import type { CreateInstancePreset } from "../state/flows";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { LIBRARY_ROUTE, routeInstanceId, routeKey, sameRoute, type Route } from "../state/route";
-import { activeDownloads, activeTasks, pinnedInstances } from "../state/selectors";
+import { activeDownloads, activeTasks, pinnedInstances, sessionOf } from "../state/selectors";
 import { gameDirDataRejectionOf } from "../state/errors";
-import { launchPromptCopy, type SliceStatus } from "../state/store";
+import { launchPromptCopy, type LauncherState, type SliceStatus } from "../state/store";
 import type { Toast } from "../state/toasts";
-import { phaseUpdate } from "../state/updater/machine";
+import { isSwitchPhase, phaseUpdate } from "../state/updater/machine";
 import { UpdaterProvider, useUpdater, type UpdaterApi } from "../state/updater/useUpdater";
-import { DROP_COPY, FILE_PICK_COPY, FILE_SAVE_COPY, SHELL_ACTION_ERROR } from "../copy/shell";
+import { DROP_COPY, FILE_PICK_COPY, FILE_SAVE_COPY, FOLDER_PICK_COPY, SHELL_ACTION_ERROR } from "../copy/shell";
 import { UPDATE_COPY } from "../copy/updater";
 import { holdScroll } from "../lib/scroll-hold";
 import { isTypingTarget } from "../lib/util";
@@ -47,13 +47,24 @@ import {
   type NavHistory,
 } from "./nav";
 import { OverlayProvider, useOverlayControls, useScrimOpen } from "./overlay";
-import { pickFile as pickNativeFile, pickSaveFile as saveNativeFile, SAVE_FILE_KINDS, withExtension, type SaveFileDialog, type SaveFileKind } from "./platform";
+import {
+  pickFile as pickNativeFile,
+  pickFolder as pickNativeFolder,
+  pickSaveFile as saveNativeFile,
+  SAVE_FILE_KINDS,
+  withExtension,
+  type SaveFileDialog,
+  type SaveFileKind,
+} from "./platform";
 import { useTier, type Tier } from "./tier";
 import { useUpdaterAutoCheck } from "./update-check";
 import { useRunner } from "./useRunner";
 import { useWindowPort } from "./window";
 
 export type { ConfirmOptions } from "../launch/host";
+
+/** 选择文件夹对话框的用途，决定对话框标题。 */
+export type FolderKind = keyof typeof FOLDER_PICK_COPY;
 
 /** 最近一次导航是怎么来的：boot 应用启动后还没导航过，go 压入新项，back / forward 在历史里移动，replace 替换当前项。 */
 export type NavArrival = "boot" | "go" | "back" | "forward" | "replace";
@@ -110,9 +121,14 @@ export interface ShellApi {
    * 没有可查看的版本时调用属于调用方的错误，直接抛出。
    */
   openUpdatePanel(): void;
+  /**
+   * 关闭启动器更新面板（稍后、关闭键、Esc、点遮罩都走这里）。切换目标在可下载、下载失败时只在界面这一侧，后端没有切换包：
+   * 关面板就是放弃它，回到点「切换到…」之前的阶段，不调后端；再点「切换到…」会重新判定。
+   */
   closeUpdatePanel(): void;
   /**
-   * 「重启并安装」：有活动任务时先确认会中断它们；安装会关闭启动器，动手前把任务表写盘，重启后能看到被中断的任务并重试。
+   * 「重启并安装」与「重启并切换」：有活动任务时先确认会中断它们；安装会关闭启动器，动手前把任务表写盘，重启后能看到被中断的任务并重试。
+   * 已下载的是切换包时，确认框与安装没能拉起的通知写明切换到哪条线。
    * 游戏会话进行中不允许安装，由入口自己禁用。失败经统一错误处理提示，永不 reject。
    */
   installUpdate(): Promise<void>;
@@ -136,6 +152,8 @@ export interface ShellApi {
   fileDropHint: FileDropHint;
   /** 系统选择文件对话框，按文件种类给出标题与扩展名过滤；用户取消为 null。浏览器预览里没有这个对话框，如实拒绝。 */
   pickFile(kind: FileKind): Promise<string | null>;
+  /** 系统选择文件夹对话框，标题按用途取；用户取消为 null。浏览器预览里没有这个对话框，如实拒绝。 */
+  pickFolder(kind: FolderKind): Promise<string | null>;
   /**
    * 系统保存文件对话框：标题与类型过滤按文件种类取，或由页面直接给出（标题里要写存档名这类）；文件名框预填 defaultName，用户取消为 null。
    * 给回的路径一定带要求的扩展名（类型过滤的第一个）。浏览器预览里没有这个对话框，如实拒绝。页面要保存文件都经这里。
@@ -277,6 +295,12 @@ function UpdaterBridge({ bind }: { bind: (api: UpdaterApi) => void }) {
   return null;
 }
 
+/** 运行呼吸窗口跟着最后进入运行的那一局：它的运行起点换了才重新开始；没有在运行的局为 null。 */
+function lastRunningSince(state: LauncherState): number | null {
+  const last = state.sessions.filter((s) => s.phase === "running").at(-1);
+  return last === undefined ? null : last.runningSince;
+}
+
 function ShellCore({ children }: { children: ReactNode }) {
   // 外壳根只订阅自己用到的几片：每 100 ms 的下载进度与每批游戏日志都不让它重渲染
   const lastRename = useLauncherSelector((s) => s.lastRename);
@@ -284,8 +308,7 @@ function ShellCore({ children }: { children: ReactNode }) {
   const instancesKnown = useLauncherSelector((s) => instanceListKnown(s.status.instances));
   const dirRefused = useLauncherSelector((s) => gameDirRefused(s.status.instances));
   const ids = useLauncherSelector((s) => s.instances.map((i) => i.id), shallowArrayEqual);
-  const crashedId = useLauncherSelector((s) => (s.session !== null && s.session.phase === "crashed" ? s.session.instanceId : null));
-  const runningSince = useLauncherSelector((s) => (s.session !== null && s.session.phase === "running" ? s.session.runningSince : null));
+  const runningSince = useLauncherSelector(lastRunningSince);
   const launchPrompt = useLauncherSelector((s) => s.launchPrompt);
   const firstRun = useLauncherSelector((s) => s.firstRun);
   const pins = useLauncherSelector(pinnedInstances, shallowArrayEqual);
@@ -417,9 +440,14 @@ function ShellCore({ children }: { children: ReactNode }) {
   }, [current.seq, current.scrollTop, viewHistory.index]);
 
   // 打开该实例的崩溃诊断页即收起它的崩溃会话：诊断已经在页面上，状态岛不必再停着
-  const crashedHere = crashedId !== null && route.page === "instance" && route.tab === "crash" && route.id === crashedId;
+  const crashRouteId = route.page === "instance" && route.tab === "crash" ? route.id : null;
+  const crashedHere = useLauncherSelector((s) => {
+    if (crashRouteId === null) return null;
+    const session = sessionOf(s, crashRouteId);
+    return session !== null && session.phase === "crashed" ? session.taskId : null;
+  });
   useEffect(() => {
-    if (crashedHere) actions.dismissSession();
+    if (crashedHere !== null) actions.dismissSession(crashedHere);
   }, [actions, crashedHere]);
 
   // 人已经在错误通知指向的页面上：要说的页面都说了，错误通知又不自动消失，留着只会挡住页面上的控件
@@ -482,14 +510,14 @@ function ShellCore({ children }: { children: ReactNode }) {
 
   const confirm = useCallback((options: ConfirmOptions) => openConfirm(options).result, [openConfirm]);
 
-  // 另一实例占着游戏进程时再点启动：状态容器挂出 launchPrompt，这里弹替换确认并把回答交回
+  // 要用的账户正被另一局用着时再点启动：状态容器挂出 launchPrompt，这里弹同号确认并把回答交回
   const promptRef = useRef<typeof launchPrompt>(null);
   useEffect(() => {
     if (launchPrompt === null || promptRef.current === launchPrompt) return;
     promptRef.current = launchPrompt;
     const copy = launchPromptCopy(launchPrompt);
     void confirm(copy).then((ok) => {
-      // 确认框改过口时旧的这次按取消结算，它的回答不算数，别把新的那次也收走
+      // 新挂出的同号确认顶掉了这一个时，旧的这次按取消结算，它的回答不算数，别把新的那次也收走
       if (promptRef.current !== launchPrompt) return;
       return run(() => actions.resolveLaunchPrompt(ok), ACTION_ERROR.launch(launchPrompt.instanceId));
     });
@@ -529,16 +557,27 @@ function ShellCore({ children }: { children: ReactNode }) {
     api.markSeen(update.version);
     setUpdatePanelOpen(true);
   }, [updater]);
-  const closeUpdatePanel = useCallback(() => setUpdatePanelOpen(false), []);
+  const closeUpdatePanel = useCallback(() => {
+    const api = updater();
+    const { phase } = api.snapshot();
+    // 这两个阶段的切换目标是这次点「切换到…」现取的判定，后端没有切换包：关面板即放弃，下次再点重新判定，
+    // 不拿可能已经过时的版本去下载。下载中关面板只是放到后台，已下载的包另有「取消切换」
+    if (isSwitchPhase(phase) && (phase.kind === "available" || phase.kind === "download_failed")) api.abandonSwitch();
+    setUpdatePanelOpen(false);
+  }, [updater]);
   const installUpdate = useCallback(async () => {
+    const update = phaseUpdate(updater().snapshot().phase);
+    // 两种包走同一条安装命令，后端按已下载的包的用意装；界面只在说法上分开
+    const target = update !== null && update.switch ? update.channel : null;
     const { tasks, downloads } = pendingWorkRef.current;
     if (tasks > 0) {
-      const ok = await confirm({ ...UPDATE_COPY.restartConfirm(tasks, downloads), tone: "danger" });
+      const copy = target === null ? UPDATE_COPY.restartConfirm(tasks, downloads) : UPDATE_COPY.switchRestartConfirm(target, tasks, downloads);
+      const ok = await confirm({ ...copy, tone: "danger" });
       if (!ok) return;
     }
     // 任务记录写不进去（数据目录只读、盘满、文件被占用）不该拦住更新：与关窗、启动后自动退出一致，单独报错后照常安装
     await run(() => actions.flushTaskJournal(), ACTION_ERROR.saveJournal);
-    await run(() => updater().install(), UPDATE_COPY.installFailed);
+    await run(() => updater().install(), target === null ? UPDATE_COPY.installFailed : UPDATE_COPY.switchInstallFailed(target));
   }, [actions, confirm, run, updater]);
   useUpdaterAutoCheck(openUpdatePanel, updater);
 
@@ -666,6 +705,8 @@ function ShellCore({ children }: { children: ReactNode }) {
     const copy = FILE_PICK_COPY[kind];
     return pickNativeFile({ title: copy.title, filter: { name: copy.filter, extensions: FILE_KINDS[kind].extensions } });
   }, []);
+
+  const pickFolder = useCallback((kind: FolderKind) => pickNativeFolder(FOLDER_PICK_COPY[kind].title), []);
 
   const saveFile = useCallback(async (target: SaveFileKind | SaveFileDialog, defaultName: string) => {
     const dialog: SaveFileDialog =
@@ -841,6 +882,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       registerJarDrop: fileDrop.registerJarDrop,
       fileDropHint: fileDrop.hint,
       pickFile,
+      pickFolder,
       saveFile,
       runToastAction,
       copyText,
@@ -867,6 +909,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       openUpdatePanel,
       palette,
       pickFile,
+      pickFolder,
       registerFind,
       registerShortcut,
       runToastAction,

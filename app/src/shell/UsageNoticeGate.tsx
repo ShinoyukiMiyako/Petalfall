@@ -2,7 +2,7 @@
 //
 // 挂在状态容器之内、外壳核心之外：须知展示期间状态容器照常读本机的几片数据（不联网），同意时首次启动与否已经知道，
 // 向导或主界面一次就挂对；外壳核心（全局快捷键、文件拖放）、启动器更新检查、主页的资讯与服务器状态都在关口后面，
-// 同意之前一样都不挂。须知文件与确认记录启动时与外观偏好一起读（见 main.tsx），读不出来进启动失败页，不在这里兜底。
+// 同意之前一样都不挂。须知文件与确认记录启动时与外观偏好一起读（见 boot.tsx），读不出来进启动失败页，不在这里兜底。
 //
 // 同意之后整页淡出、面板轻微放大，向导或主界面已经挂在它底下，淡出即露出，它们按应用启动时的那一屏处理，不另播入场。
 // 外壳的通知容器在关口后面还没挂上，这一页的失败（记不下同意、窗口操作、打开链接）写在底栏上方。
@@ -14,7 +14,7 @@ import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
 import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { Logo } from "../art/Logo";
 import { ACTION_ERROR } from "../copy/flows";
-import { NOTICE_DIALOG_COPY, SHELL_ACTION_ERROR, USAGE_NOTICE_COPY } from "../copy/shell";
+import { NOTICE_DIALOG_COPY, SHELL_ACTION_ERROR, USAGE_NOTICE_COPY, USAGE_NOTICE_LANGUAGE_NOTE } from "../copy/shell";
 import { acceptUsageNotice } from "../ipc/system";
 import type { LegalNotice } from "../lib/legal-notice";
 import { fade } from "../lib/motion";
@@ -121,10 +121,14 @@ function NoticeScreen({ notice, updated, onAgreed }: { notice: LegalNotice; upda
               {USAGE_NOTICE_COPY.title}
             </h1>
             <p className={s.lead}>{updated ? USAGE_NOTICE_COPY.leadUpdated : USAGE_NOTICE_COPY.lead}</p>
+            {USAGE_NOTICE_LANGUAGE_NOTE !== null && <p className={s.lead}>{USAGE_NOTICE_LANGUAGE_NOTE}</p>}
           </div>
           <ExternalLinkProvider open={openLink}>
             <div className={s.scroll} role="region" aria-label={USAGE_NOTICE_COPY.title} tabIndex={0}>
-              <RichText blocks={blocks} />
+              {/* 正文只有简体中文，别的界面语言下标明，字体与读屏按简体来 */}
+              <div lang="zh-CN">
+                <RichText blocks={blocks} />
+              </div>
             </div>
           </ExternalLinkProvider>
           {failure !== null && (

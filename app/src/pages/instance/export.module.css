@@ -88,6 +88,11 @@
   opacity: var(--sk-disabled);
 }
 
+/* 统计也属于左边的复选框：复选框禁用时同样降到禁用不透明度，不比变淡的标签还深 */
+.extraStat[data-disabled] {
+  opacity: var(--sk-disabled);
+}
+
 .disabledBlock {
   display: flex;
   flex-direction: column;

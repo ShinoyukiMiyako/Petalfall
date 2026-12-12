@@ -1,5 +1,6 @@
 // 设置分区导航：图标底座 + 名称 + 一行说明；选中项背后一块胶囊在项间滑动。
-// 「关于」的说明写当前版本，有没看过的新版本或已下好的更新时改写新版本号并挂提示点。
+// 「关于」的说明写当前版本，有没看过的新版本或已下好的更新时改写新版本号并挂提示点；已下好的是切换包时
+// 不写「新版」（它比当前旧），改写等待切换到哪个通道。
 //
 // 胶囊只有一块，常驻在导航里，换分区时沿 settle 弹簧滑到新选中项，位移交给合成线程（lib/slide）。
 // 不用 layoutId 在各项之间传递：旧项里那一块卸载时 framer-motion 当场量一次布局，而那一刻旧分区面板已经拿掉、
@@ -9,14 +10,16 @@ import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../art/Icon";
 import { SETTINGS_SECTION_LABEL } from "../../copy/flows";
+import { pluginsAvailable } from "../../domain/plugins";
+import { buildInfo } from "../../lib/app-info";
 import { fade } from "../../lib/motion";
 import { playTween, Slide } from "../../lib/slide";
 import { useLauncherSelector } from "../../state/launcher";
 import { SETTINGS_SECTIONS, type SettingsSection } from "../../state/route";
 import { Badge } from "../../ui/Badge";
 import { Card } from "../../ui/Card";
-import { aboutHint, aboutUpdateHint, SECTION_META, SETTINGS_NAV_LABEL, UPDATE_DOT_LABEL } from "./copy";
-import { phaseUpdate, showsUpdateDot, type UpdaterState } from "../../state/updater/machine";
+import { aboutHint, aboutNavLabel, aboutSwitchHint, aboutUpdateHint, SECTION_META, SETTINGS_NAV_LABEL, UPDATE_DOT_LABEL } from "./copy";
+import { phaseUpdate, showsUpdateDot, type UpdateInfo, type UpdaterState } from "../../state/updater/machine";
 import { useUpdaterSelector } from "../../state/updater/useUpdater";
 import s from "./settings.module.css";
 
@@ -32,18 +35,31 @@ function phaseVersion(state: UpdaterState): string | null {
   return update === null ? null : update.version;
 }
 
+/** 阶段里带着的切换目标所属的通道；阶段里的版本不是切换目标时为 null。 */
+function phaseSwitchTarget(state: UpdaterState): UpdateInfo["channel"] | null {
+  const update = phaseUpdate(state.phase);
+  return update !== null && update.switch ? update.channel : null;
+}
+
 const currentVersionOf = (state: UpdaterState): string | null => state.currentVersion;
 
-function useAboutHint(): { text: string; accent: boolean; dot: boolean } {
+/** dotLabel：提示点亮着时读屏在「关于」之后念的那半句。 */
+function useAboutHint(): { text: string; accent: boolean; dot: boolean; dotLabel: string } {
   const loaded = useLauncherSelector((s) => s.settings !== null);
   const skipped = useLauncherSelector((s) => (s.settings === null ? null : s.settings.skippedUpdateVersion));
   // 只取说明行与提示点要的几样：下载更新时每条进度事件都换一次状态，这些都不变，这一项就不跟着重渲染
   const dot = useUpdaterSelector((state) => loaded && showsUpdateDot(state, skipped));
   const version = useUpdaterSelector(phaseVersion);
+  const switchTarget = useUpdaterSelector(phaseSwitchTarget);
   const currentVersion = useUpdaterSelector(currentVersionOf);
-  if (dot && version !== null) return { text: aboutUpdateHint(version), accent: true, dot };
-  if (currentVersion === null) return { text: "", accent: false, dot };
-  return { text: aboutHint(currentVersion), accent: false, dot };
+  // 切换目标只在下好之后亮点，点亮着又带切换目标就是已下好的切换包
+  if (dot && switchTarget !== null) {
+    const hint = aboutSwitchHint(switchTarget);
+    return { text: hint, accent: true, dot, dotLabel: hint };
+  }
+  if (dot && version !== null) return { text: aboutUpdateHint(version), accent: true, dot, dotLabel: UPDATE_DOT_LABEL };
+  if (currentVersion === null) return { text: "", accent: false, dot, dotLabel: UPDATE_DOT_LABEL };
+  return { text: aboutHint(currentVersion), accent: false, dot, dotLabel: UPDATE_DOT_LABEL };
 }
 
 /**
@@ -110,7 +126,7 @@ function AboutButton({ on, onSelect }: { on: boolean; onSelect: (section: Settin
       id="about"
       on={on}
       onSelect={onSelect}
-      ariaLabel={about.dot ? `${label}，${UPDATE_DOT_LABEL}` : undefined}
+      ariaLabel={about.dot ? aboutNavLabel(label, about.dotLabel) : undefined}
       hint={<AboutHint text={about.text} accent={about.accent} />}
       trailing={
         // 提示点自己弹入；包一层才有退场。挂载时就在的点跟着页面入场，不单独弹
@@ -130,6 +146,8 @@ export function SettingsNav({ section, onSelect }: { section: SettingsSection; o
   const placedAt = useRef<SettingsSection | null>(null);
   const fadeIn = useRef<Animation | null>(null);
   const reduced = useReducedMotionConfig() === true;
+  // 不含插件系统的构建（测试版、正式版）不列「插件」
+  const sections = SETTINGS_SECTIONS.filter((id) => id !== "plugins" || pluginsAvailable(buildInfo()));
 
   useLayoutEffect(() => {
     const nav = navRef.current;
@@ -159,7 +177,7 @@ export function SettingsNav({ section, onSelect }: { section: SettingsSection; o
     <Card padding="none" className={s.navCard}>
       <nav ref={navRef} className={s.nav} aria-label={SETTINGS_NAV_LABEL}>
         <span ref={pillRef} className={s.navPill} aria-hidden="true" />
-        {SETTINGS_SECTIONS.map((id) =>
+        {sections.map((id) =>
           id === "about" ? (
             <AboutButton key={id} on={id === section} onSelect={onSelect} />
           ) : (

@@ -286,7 +286,7 @@ describe("删除一份备份", () => {
 });
 
 describe("游戏退出后的自动备份", () => {
-  const event = (over: Partial<WorldBackupEvent>): WorldBackupEvent => ({ instance_id: "生存", backed_up: [], failed: [], ...over });
+  const event = (over: Partial<WorldBackupEvent>): WorldBackupEvent => ({ session_id: "launch-生存", instance_id: "生存", backed_up: [], failed: [], ...over });
 
   it("都备份成了：列表失效、实例重扫（清掉 backing_up），不弹通知", async () => {
     const list = cacheProbe(worldBackupsKey("生存", "w1"));

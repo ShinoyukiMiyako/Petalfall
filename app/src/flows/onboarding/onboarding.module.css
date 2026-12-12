@@ -207,7 +207,9 @@
   min-height: 0;
 }
 
+/* 定位基准：第一步的语言下拉摆在页头右上角 */
 .head {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-6);
@@ -234,6 +236,30 @@
   margin: 0;
   font-size: var(--sk-fs-small);
   line-height: 1.6;
+  color: var(--sk-text-2);
+}
+
+/* 语言下拉脱离布局摆在计数那一行的右端：它比计数行高，占布局的话第一步的标题会比别的步低一截 */
+.language {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.languageField {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  color: var(--sk-text-2);
+}
+
+.languagePending {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-12);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
 }
 

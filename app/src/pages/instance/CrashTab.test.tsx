@@ -17,11 +17,14 @@ import type { InstalledMod } from "../../ipc/mods";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
 import { setMockGpuAdapters } from "../../ipc/mock/handlers/java";
 import { endMockGame, mockCrashReport, setMockLaunchWarnings } from "../../ipc/mock/handlers/launch";
+import { APP_NAME_EN } from "../../lib/app-info";
 import { OverlayRoot } from "../../shell/overlay";
+import { pickSaveFile } from "../../shell/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { routeKey, type InstanceTab } from "../../state/route";
+import { sessionOf } from "../../state/selectors";
 import { render, stubMatchMedia, stubResizeObserver, stubSpanAnimations, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { callsOf, deferred, emit, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
@@ -30,6 +33,11 @@ import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
+// 系统保存文件对话框的替身：导出诊断包的用例按需改写返回值
+vi.mock("../../shell/platform", async (orig) => {
+  const actual = await orig<typeof import("../../shell/platform")>();
+  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile) };
+});
 
 /** mock 的种子实例，原版、没有 Mod。 */
 const ID = "1.21";
@@ -100,6 +108,13 @@ function textOf(node: Node): string {
 
 const text = () => textOf(document.body);
 
+/** 这个实例此刻那条会话的 id：退出事件按它投递。 */
+function sessionIdOf(id: string): string {
+  const session = sessionOf(launcher.state, id);
+  if (session === null) throw new Error(`「${id}」没有会话`);
+  return session.taskId;
+}
+
 function buttons(name: string): HTMLButtonElement[] {
   return [...document.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.getAttribute("aria-label") === name || b.textContent === name);
 }
@@ -159,11 +174,12 @@ describe("崩溃诊断：停在本页重新运行", () => {
       await launcher.actions.launch(ID);
       await settle(20);
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
   }
 
   function exit(crashed: boolean) {
-    act(() => emit(GAME_EXIT_EVENT, { version_id: ID, exit_code: crashed ? 1 : 0, crashed, killed: false, duration_ms: 60_000 }));
+    const sessionId = sessionIdOf(ID);
+    act(() => emit(GAME_EXIT_EVENT, { session_id: sessionId, version_id: ID, exit_code: crashed ? 1 : 0, crashed, killed: false, duration_ms: 60_000 }));
   }
 
   it("正常退出后、实例列表还没报上新的上次游玩：说明直接换成过期态，不先撤走", async () => {
@@ -181,7 +197,7 @@ describe("崩溃诊断：停在本页重新运行", () => {
       vi.advanceTimersByTime(2000);
     });
     await flush();
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
     expect(notes()).toEqual([STALE]);
   });
 
@@ -209,6 +225,33 @@ describe("崩溃诊断：停在本页重新运行", () => {
     await flush();
     expect(launcher.state.instances.find((i) => i.id === ID)?.lastPlayedAt).toBe(NOW);
     expect(notes()).toEqual([]);
+  });
+});
+
+describe("崩溃诊断：进页收起崩溃会话", () => {
+  it("崩溃后另一个实例开了一局，再进本实例的诊断页：只收起本实例那条崩溃会话，另一局照常在跑", async () => {
+    const OTHER = "樱花生存";
+    ipc.overrides.set("launch_game", () => ({ pid: 42 }));
+    await open("overview");
+    await act(async () => {
+      await launcher.actions.launch(ID);
+      await settle(20);
+    });
+    const crashedId = sessionIdOf(ID);
+    act(() => emit(GAME_EXIT_EVENT, { session_id: crashedId, version_id: ID, exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+    await flush();
+    await act(async () => {
+      await launcher.actions.launch(OTHER);
+      await settle(20);
+    });
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      [ID, "crashed"],
+      [OTHER, "running"],
+    ]);
+
+    act(() => nav.go({ page: "instance", id: ID, tab: "crash" }));
+    await flush();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([[OTHER, "running"]]);
   });
 });
 
@@ -478,6 +521,73 @@ describe("崩溃诊断：日志路径", () => {
   });
 });
 
+describe("崩溃诊断：导出诊断包", () => {
+  const DEST = "E:\\分享\\诊断.zip";
+  const DIALOG = { title: "导出诊断包", filter: { name: "诊断包（*.zip）", extensions: ["zip"] }, defaultPath: `${APP_NAME_EN}-diagnostics-${ID}-20261031-120000.zip` };
+  const pick = () => vi.mocked(pickSaveFile);
+
+  beforeEach(() => {
+    pick().mockReset();
+    pick().mockRejectedValue(new Error("这个用例不该弹保存对话框"));
+  });
+
+  /** 按钮所在的卡片。 */
+  function cardOf(el: HTMLElement): HTMLElement {
+    const card = el.closest<HTMLElement>("[data-pad]");
+    if (card === null) throw new Error("按钮不在卡片里");
+    return card;
+  }
+
+  it("从没崩溃过：空状态里「查看启动日志」旁有「导出诊断包」，选定位置后按实例 id 导出并通知", async () => {
+    await open("crash");
+    expect(text()).toContain("暂无崩溃记录");
+    const exportButton = button("导出诊断包");
+    expect(cardOf(exportButton).contains(button("查看启动日志"))).toBe(true);
+
+    pick().mockResolvedValueOnce(DEST);
+    click(exportButton);
+    await flush();
+    expect(pick().mock.calls).toEqual([[DIALOG]]);
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([{ versionId: ID, dest: DEST }]);
+    expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["success", "已导出诊断包", DEST]);
+  });
+
+  it("摘要卡：「完整日志」旁有「导出诊断包」；对话框取消时不导出，导出期间按钮忙碌；悬停说明隐藏了哪些信息", async () => {
+    await crashWith(1);
+    await open("crash");
+    const exportButton = button("导出诊断包");
+    expect(cardOf(exportButton).contains(button("完整日志"))).toBe(true);
+
+    pick().mockResolvedValueOnce(null);
+    click(exportButton);
+    await flush();
+    expect(pick().mock.calls).toEqual([[DIALOG]]);
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([]);
+
+    const exported = deferred<{ path: string; size_bytes: number; skipped: string[] }>();
+    ipc.overrides.set("export_diagnostic_bundle", () => exported.promise);
+    pick().mockResolvedValueOnce(DEST);
+    click(exportButton);
+    await flush();
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([{ versionId: ID, dest: DEST }]);
+    expect(exportButton.getAttribute("aria-busy")).toBe("true");
+
+    exported.resolve({ path: DEST, size_bytes: 2048, skipped: [] });
+    await flush();
+    expect(exportButton.getAttribute("aria-busy")).toBeNull();
+
+    act(() => {
+      exportButton.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = exportButton.getAttribute("aria-describedby");
+    if (tipId === null) throw new Error("「导出诊断包」悬停后没有关联提示气泡");
+    expect(document.getElementById(tipId)?.textContent).toBe("打包此实例的日志、崩溃报告与 Mod 列表，令牌、玩家名、用户目录与 IP 地址已隐藏。分享前请检查文件内容");
+  });
+});
+
 describe("崩溃诊断：退出码兜底", () => {
   it("访问冲突且日志没有命中：一条进程异常退出线索，页头括注退出码说明，线索卡写退出码而不画日志框", async () => {
     await crashWith(-1073741819);
@@ -494,7 +604,7 @@ describe("崩溃诊断：退出码兜底", () => {
     expect(text()).not.toContain("命中的日志行");
     // 一键尝试与显卡驱动共用处理办法，行标题是这条线索的类别
     expect(button("查看处理办法").getAttribute("aria-expanded")).toBe("false");
-    expect(text()).toContain("进程异常退出无法自动修复，请按以下三步排查");
+    expect(text()).toContain("进程异常退出无法自动修复，请按以下步骤排查");
   });
 
   it("紧急中止同样兜底；退出码 1 保留内存耗尽线索，只括注通用短语，行号不写来源名", async () => {
@@ -579,6 +689,15 @@ describe("崩溃诊断：手动触发的崩溃", () => {
     await open("overview");
     expect(text()).toContain("此崩溃由按住 F3+C 十秒手动触发，游戏本身没有问题。");
     expect(text()).not.toContain("诊断中有可一键尝试的处理办法");
+  });
+
+  it("只剩摘要卡也有「导出诊断包」，点了按此实例导出", async () => {
+    vi.mocked(pickSaveFile).mockReset();
+    vi.mocked(pickSaveFile).mockResolvedValueOnce("E:\\分享\\手动崩溃.zip");
+    await open("crash");
+    click(button("导出诊断包"));
+    await flush();
+    expect(callsOf(ipc, "export_diagnostic_bundle")).toEqual([{ versionId: ID, dest: "E:\\分享\\手动崩溃.zip" }]);
   });
 });
 
@@ -789,7 +908,7 @@ describe("崩溃诊断：本次启动时的提醒", () => {
       await launcher.actions.launch(ID);
       await settle(20);
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
     const rename = button("重命名实例");
     expect(rename.dataset.disabled).toBe("true");
     click(rename);
@@ -812,6 +931,18 @@ describe("崩溃诊断：本次启动时的提醒", () => {
     await open("crash");
     expect(buttons("重命名实例")).toHaveLength(2);
     expect(buttons("更换游戏目录")).toHaveLength(0);
+  });
+
+  it("资源文件没下完：补全按钮直接开始补全这个实例", async () => {
+    setMockLaunchWarnings(["assets_incomplete"]);
+    await crashWith(-1073741819);
+    await open("crash");
+    const repair = vi.fn(() => new Promise(() => undefined));
+    ipc.overrides.set("repair_instance", repair);
+    click(button("补全游戏文件"));
+    await settle();
+    expect(repair).toHaveBeenCalledTimes(1);
+    expect(launcher.state.tasks.filter((t) => t.spec.command === "repair_instance").map((t) => [t.instanceId, t.status])).toEqual([[ID, "running"]]);
   });
 
   it("角色名过长去账户页，JVM 内存写法去实例的设置标签", async () => {
@@ -971,7 +1102,7 @@ describe("崩溃诊断：改用独立显卡", () => {
 
     expect(callsOf(ipc, "gpu_adapters")).toHaveLength(1);
     expect(buttons("改用独立显卡")).toHaveLength(0);
-    expect(text()).toContain("无法自动修复，请按以下三步排查");
+    expect(text()).toContain("无法自动修复，请按以下步骤排查");
     click(button("查看处理办法"));
     await flush();
     expect(text()).toContain(MANUAL_STEP);

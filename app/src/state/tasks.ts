@@ -9,6 +9,10 @@ import type { InstanceSummary } from "../domain/adapt";
 import { MAX_PARALLEL_TASKS, TASK_HISTORY_LIMIT } from "../domain/limits";
 import { sameGameDir } from "../domain/paths";
 import type { InstallPhase, Task, TaskKind, TaskPhase, TaskSpec } from "../domain/types";
+import { FINISH_MODPACK_UPDATE_COMMAND, MODPACK_SYNC_ERROR, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND } from "../ipc/modpack-sync";
+import { PACK_SIGNED_ERROR, PUBLISH_PACK_COMMAND, SUBSCRIBE_SIGNED_COMMAND } from "../ipc/pack-signed";
+
+export { PUBLISH_PACK_COMMAND, SUBSCRIBE_SIGNED_COMMAND };
 
 export interface TaskDraft {
   id: string;
@@ -66,6 +70,14 @@ export function taskDedupeKey(spec: TaskSpec): string {
       return `install_version|${String(a.targetName).toLowerCase()}`;
     case "install_modpack":
       return `install_modpack|${String(a.name).toLowerCase()}`;
+    case SUBSCRIBE_SIGNED_COMMAND: {
+      const target = typeof a.name === "string" && a.name !== "" ? a.name.toLowerCase() : String(a.link);
+      return `${SUBSCRIBE_SIGNED_COMMAND}|${target}`;
+    }
+    case PUBLISH_PACK_COMMAND:
+      return `${PUBLISH_PACK_COMMAND}|${String(a.id).toLowerCase()}`;
+    case "import_foreign_instance":
+      return `import_foreign_instance|${String(a.name).toLowerCase()}`;
     case "repair_instance":
       return `repair_instance|${String(a.id).toLowerCase()}`;
     case "install_java":
@@ -78,6 +90,15 @@ export function taskDedupeKey(spec: TaskSpec): string {
       return `update_mod|${String(a.versionId).toLowerCase()}|${String(a.fileName)}`;
     case "update_mods":
       return `update_mods|${String(a.versionId).toLowerCase()}`;
+    // 同一实例同时只排一个整合包的更新、回滚或收尾：后两者的目标取决于前一个做完之后的状态
+    case UPDATE_MODPACK_COMMAND:
+    case ROLLBACK_MODPACK_COMMAND:
+    case FINISH_MODPACK_UPDATE_COMMAND:
+      return `modpack_sync|${String(a.id).toLowerCase()}`;
+    case CLONE_TASK_COMMAND:
+      return `clone_instance|${String(a.id).toLowerCase()}|${String(a.newName).toLowerCase()}`;
+    case UPGRADE_TASK_COMMAND:
+      return `upgrade_instance|${String(a.id).toLowerCase()}`;
     default:
       return `${spec.command}|${JSON.stringify(a)}`;
   }
@@ -139,8 +160,8 @@ export function newTask(draft: TaskDraft, now: number): Task {
 }
 
 /**
- * 这一类任务运行时是不是在下载。导出整合包是本地打包，备份与恢复存档、移到别的游戏目录是本地读写，只是同走一条队列；
- * 修复补的是游戏文件，算下载。逐类写全：以后加类别时由类型逼着定它算不算。
+ * 这一类任务运行时是不是在下载。导出整合包是本地打包，备份与恢复存档、移到别的游戏目录、复制实例是本地读写，只是同走一条
+ * 队列；修复补的是游戏文件，升级游戏版本要下载目标版本与新的 Mod，都算下载。逐类写全：以后加类别时由类型逼着定它算不算。
  */
 export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
   game: true,
@@ -156,10 +177,48 @@ export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
   world_restore: false,
   modpack_export: false,
   instance_move: false,
+  instance_clone: false,
+  instance_upgrade: true,
 };
 
-/** 写整个实例目录的命令（新建、导入、补全）：期间实例算「安装中」，后端的实例锁里它与这个实例上的任何别的事都互斥。 */
-export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set(["install_version", "install_modpack", "repair_instance"]);
+/**
+ * 升级游戏版本的任务命令，带着 id、target、migrations、disable 与 backupWorlds。后端记为 upgrading，与这个实例上的一切
+ * 互斥；它重写版本 JSON、客户端 jar 与 Mod，期间实例算「安装中」，所以也在 INSTANCE_TASK_COMMANDS 里。
+ */
+export const UPGRADE_TASK_COMMAND = "upgrade_instance";
+
+/**
+ * 写整个实例目录的命令（新建、导入、从其他启动器导入、补全、升级游戏版本，以及整合包的就地更新、回滚与中断后的收尾）：
+ * 期间实例算「安装中」，后端的实例锁里它与这个实例上的任何别的事都互斥。
+ */
+export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set([
+  "install_version",
+  "install_modpack",
+  SUBSCRIBE_SIGNED_COMMAND,
+  "repair_instance",
+  "import_foreign_instance",
+  UPGRADE_TASK_COMMAND,
+  UPDATE_MODPACK_COMMAND,
+  ROLLBACK_MODPACK_COMMAND,
+  FINISH_MODPACK_UPDATE_COMMAND,
+]);
+
+/** 整合包就地更新的三条任务命令：任务类别同导入（modpack），入队上下文与界面说法另算，见 modpackTaskOp。 */
+export const MODPACK_SYNC_COMMANDS: ReadonlySet<string> = new Set([UPDATE_MODPACK_COMMAND, ROLLBACK_MODPACK_COMMAND, FINISH_MODPACK_UPDATE_COMMAND]);
+
+/**
+ * 整合包任务在界面上算更新还是回滚，不是就地更新的任务为 null。中断后的收尾按方向算：继续完成（complete）是更新，
+ * 回到中断前的版本（revert）是回滚。启动入口、取消确认等处都只经它判断，只看命令与参数，重启后从任务日志恢复的任务同样认得。
+ */
+export function modpackTaskOp(task: Pick<Task, "spec">): "update" | "rollback" | null {
+  const { command, args } = task.spec;
+  if (command === UPDATE_MODPACK_COMMAND) return "update";
+  if (command === ROLLBACK_MODPACK_COMMAND) return "rollback";
+  if (command !== FINISH_MODPACK_UPDATE_COMMAND) return null;
+  if (args.mode === "complete") return "update";
+  if (args.mode === "revert") return "rollback";
+  throw new Error(`${FINISH_MODPACK_UPDATE_COMMAND} 任务的参数 mode 不认识：${JSON.stringify(args.mode)}`);
+}
 
 /** 备份、导出与恢复存档的任务命令；它们都带着 id（实例）与 world（存档文件夹名）两个参数。 */
 export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world", "export_world", "restore_world_backup"]);
@@ -170,8 +229,24 @@ export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world",
  */
 export const MOVE_TASK_COMMAND = "move_instance";
 
-/** 会报步骤的任务命令（新建、导入整合包、补全与移动实例，导出整合包，恢复存档备份）。开工到第一条步骤事件之间 phase 还是 null，只能靠命令认出它分步。 */
-export const PHASED_TASK_COMMANDS: ReadonlySet<string> = new Set([...INSTANCE_TASK_COMMANDS, MOVE_TASK_COMMAND, "export_modpack", "restore_world_backup"]);
+/**
+ * 复制实例的任务命令，带着 id（源实例）与 newName（新实例名）两个参数。后端记为 cloning，只与另一份复制、被当作基底并行；
+ * 前端让它与同一实例上的一切排开（另一份复制也排队），新实例名上排着的任务（在副本上升级）也等它做完。
+ */
+export const CLONE_TASK_COMMAND = "clone_instance";
+
+/**
+ * 会报步骤的任务命令（新建、导入整合包、从其他启动器导入、补全、移动、复制与升级实例，导出与就地更新整合包，恢复存档备份）。
+ * 开工到第一条步骤事件之间 phase 还是 null，只能靠命令认出它分步。
+ */
+export const PHASED_TASK_COMMANDS: ReadonlySet<string> = new Set([
+  ...INSTANCE_TASK_COMMANDS,
+  MOVE_TASK_COMMAND,
+  CLONE_TASK_COMMAND,
+  "export_modpack",
+  PUBLISH_PACK_COMMAND,
+  "restore_world_backup",
+]);
 
 export function isPhasedTask(task: Pick<Task, "spec">): boolean {
   return PHASED_TASK_COMMANDS.has(task.spec.command);
@@ -194,10 +269,19 @@ function savesConflict(a: Task, b: Task): boolean {
   return (dataPack && (WORLD_TASK_COMMANDS.has(a.spec.command) || a.spec.command === "export_modpack")) || (WORLD_TASK_COMMANDS.has(a.spec.command) && b.spec.command === "export_modpack");
 }
 
+/** 复制任务要建的新实例的锁键（小写的 newName）；别的任务为 null。 */
+function cloneTargetKey(task: Task): string | null {
+  if (task.spec.command !== CLONE_TASK_COMMAND) return null;
+  const newName = task.spec.args.newName;
+  if (typeof newName !== "string") throw new Error(`复制任务 ${task.id} 的参数 newName 应为字符串`);
+  return newName.toLowerCase();
+}
+
 /**
- * 两个任务后端不让同时进行。挂在同一实例（不分大小写，与后端的锁键一致）上时：至少一个要写整个目录或把它移走；或都是存档任务
- * （backing_up 彼此互斥）；或在抢存档（savesConflict）。
- * 挂在共用存档的两个实例上时只有最后一种：实例锁只管各自的实例，后端另外看共用存档的实例有没有在备份、恢复、读写存档。
+ * 两个任务后端不让同时进行。挂在同一实例（不分大小写，与后端的锁键一致）上时：至少一个要写整个目录、把它移走或整份复制它；
+ * 或都是存档任务（backing_up 彼此互斥）；或在抢存档（savesConflict）。
+ * 复制要建的新实例名与另一个任务挂的实例同名时也排开：在副本上升级排在复制后面，要等副本建好才有实例可升级。
+ * 挂在共用存档的两个实例上时只有抢存档一种：实例锁只管各自的实例，后端另外看共用存档的实例有没有在备份、恢复、读写存档。
  */
 function excludes(a: Task, b: Task, sharedSaves: ReadonlySet<string>): boolean {
   if (a.instanceId === null || b.instanceId === null) return false;
@@ -206,9 +290,11 @@ function excludes(a: Task, b: Task, sharedSaves: ReadonlySet<string>): boolean {
   const saves = savesConflict(a, b) || savesConflict(b, a);
   const keyA = a.instanceId.toLowerCase();
   const keyB = b.instanceId.toLowerCase();
+  if (cloneTargetKey(a) === keyB || cloneTargetKey(b) === keyA) return true;
   if (keyA !== keyB) return saves && sharedSaves.has(keyA) && sharedSaves.has(keyB);
   if (INSTANCE_TASK_COMMANDS.has(a.spec.command) || INSTANCE_TASK_COMMANDS.has(b.spec.command)) return true;
   if (a.spec.command === MOVE_TASK_COMMAND || b.spec.command === MOVE_TASK_COMMAND) return true;
+  if (a.spec.command === CLONE_TASK_COMMAND || b.spec.command === CLONE_TASK_COMMAND) return true;
   return (worldA && worldB) || saves;
 }
 
@@ -359,6 +445,17 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   restore_verify: 1,
   restore_extract: 8,
   restore_commit: 1,
+  modpack_sync_plan: 1,
+  modpack_sync_fetch: 10,
+  modpack_sync_apply: 2,
+  modpack_sync_restore: 2,
+  modpack_sync_resume: 2,
+  foreign_read: 1,
+  foreign_copy: 8,
+  clone_copy: 6,
+  clone_commit: 1,
+  upgrade_backup: 3,
+  upgrade_mods: 8,
 };
 
 function phaseProgress(phase: TaskPhase, fraction: number): number {
@@ -601,20 +698,46 @@ export function settledOnRestart(task: Task): boolean {
 }
 
 /**
- * 原样再跑一次结果必然相同的错误码，都只有导入整合包会报，结果只取决于包的字节与实例名：重试带的是同一份参数，本地的包
+ * 原样再跑一次结果必然相同的错误码。整合包的几个只有导入整合包会报，结果只取决于包的字节与实例名：重试带的是同一份参数，本地的包
  * 读的是同一个路径，平台的包重新下载后核对过大小与哈希，还是同一份字节。
  * - modpack_unsafe_path：包里的路径不安全、有符号链接条目，或包里的文件落在实例自己的版本文件上（这一种换一个实例名就能导入）。
  * - modpack_manifest_missing、modpack_unsupported_extension、modpack_unsupported_compression：包里没有清单、文件不是
  *   认得的扩展名、要解的条目用了不支持的压缩方式。平台的包每次重试都要把整包再下一遍。
+ * - foreign_instance_unsupported：从其他启动器导入时来源读得懂但导入不了（加载器不支持、来源文件夹里有与新实例版本文件
+ *   同名的项等）。重试按同一份来源引用与实例名重读来源，来源原样时结论相同；与版本文件同名的一种换一个实例名就能导入。
  * 不在内的：modpack_manifest_invalid，导出整合包也会报它，导出的重试按那一刻盘上的文件重新规划；modpack_corrupt，读盘的
  * 暂时故障也报它，平台的包重新下载正是它的出路；modpack_base_occupied，玩家照原文处理完占着那个版本目录名的版本（改名；
  * 有别的版本继承它时先把它们移走或删掉）之后，原样重试就能成。
+ * 其余十个是整合包就地更新的：任务参数里带着确认过的计划摘要、备份 id 或收尾方式，实例与平台的状态变了之后同一份参数只会
+ * 再被拒一次，要回到整合包卡重新取计划或处理未完成的那次。隔离关闭、路径别名、空间不足、网络与校验类不在内：玩家改了设置
+ * 或环境之后原样重试就能成。
  */
 export const REPEATS_ON_RETRY_CODES: ReadonlySet<string> = new Set([
   "modpack_unsafe_path",
   "modpack_manifest_missing",
   "modpack_unsupported_extension",
   "modpack_unsupported_compression",
+  MODPACK_SYNC_ERROR.planChanged,
+  MODPACK_SYNC_ERROR.backfillUnavailable,
+  MODPACK_SYNC_ERROR.pending,
+  MODPACK_SYNC_ERROR.nothingPending,
+  MODPACK_SYNC_ERROR.noBackup,
+  MODPACK_SYNC_ERROR.rollbackUnlisted,
+  MODPACK_SYNC_ERROR.versionMismatch,
+  MODPACK_SYNC_ERROR.notPlatform,
+  MODPACK_SYNC_ERROR.platformUnsupported,
+  MODPACK_SYNC_ERROR.protectedPath,
+  "foreign_instance_unsupported",
+  PACK_SIGNED_ERROR.linkInvalid,
+  PACK_SIGNED_ERROR.needsNewerLauncher,
+  PACK_SIGNED_ERROR.signerRevoked,
+  PACK_SIGNED_ERROR.previewStale,
+  PACK_SIGNED_ERROR.hostRefused,
+  PACK_SIGNED_ERROR.notSubscribed,
+  PACK_SIGNED_ERROR.passphraseWrong,
+  PACK_SIGNED_ERROR.backupRequired,
+  PACK_SIGNED_ERROR.backupInvalid,
+  PACK_SIGNED_ERROR.keyMismatch,
 ]);
 
 /**
@@ -752,8 +875,8 @@ export function trimHistory(tasks: readonly Task[]): Task[] {
   return tasks.filter((t) => isActiveTask(t) || keep.has(t.id));
 }
 
-/** 新建与导入整合包：按名字在当前目录里建一个新实例，不找已有的实例。 */
-const CREATES_INSTANCE: ReadonlySet<string> = new Set(["install_version", "install_modpack"]);
+/** 新建、导入整合包、订阅签名整合包与从其他启动器导入：按名字在当前目录里建一个新实例，不找已有的实例。 */
+const CREATES_INSTANCE: ReadonlySet<string> = new Set(["install_version", "install_modpack", "import_foreign_instance", SUBSCRIBE_SIGNED_COMMAND]);
 
 /** 任务挂在 key（小写的实例名，与后端的锁键一致）这个实例上、开工时在当前目录里按名字找它。新建与导入不算，见 CREATES_INSTANCE。 */
 function actsOnInstance(task: Task, key: string): boolean {
@@ -772,6 +895,18 @@ export function strandedByMove(tasks: readonly Task[], move: Task): Task[] {
   const key = move.instanceId.toLowerCase();
   const source = originGameDir(move);
   return tasks.filter((t) => t.status === "queued" && t.id !== move.id && actsOnInstance(t, key) && inGameDir(t, source));
+}
+
+/**
+ * 复制失败或取消时排在队里、挂在新实例名上（不分大小写，与后端的锁键一致）、与复制同一游戏目录发起的任务（在副本上升级）。
+ * 副本没建成，它们一开工就报 version_not_installed；复制与它们互斥（见 excludes），只可能排在复制后面、复制期间不会开工，
+ * 所以在复制失败或取消的这一刻取消掉。复制成功时它们照常开工。别的游戏目录里发起的同名任务（见 inGameDir）与新建、导入不算。
+ */
+export function strandedByClone(tasks: readonly Task[], clone: Task): Task[] {
+  const key = cloneTargetKey(clone);
+  if (key === null) throw new Error(`任务 ${clone.id} 不是复制实例`);
+  const origin = originGameDir(clone);
+  return tasks.filter((t) => t.status === "queued" && t.id !== clone.id && actsOnInstance(t, key) && inGameDir(t, origin));
 }
 
 /**
@@ -816,7 +951,14 @@ export function clearFinished(tasks: readonly Task[], landing: readonly string[]
 /** 写到玩家选的目录里的导出任务的落点；别的任务、或记录里读不出落点时为 null。 */
 export function exportDestination(spec: TaskSpec): string | null {
   const { command, args } = spec;
-  const dest = command === "export_world" ? args.dest : command === "export_modpack" && typeof args.options === "object" && args.options !== null ? (args.options as Record<string, unknown>).destination : null;
+  const dest =
+    command === "export_world"
+      ? args.dest
+      : command === PUBLISH_PACK_COMMAND
+        ? args.destination
+        : command === "export_modpack" && typeof args.options === "object" && args.options !== null
+          ? (args.options as Record<string, unknown>).destination
+          : null;
   return typeof dest === "string" ? dest : null;
 }
 

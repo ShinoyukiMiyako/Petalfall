@@ -44,8 +44,10 @@ describe("导出整合包弹窗里的说明文字", () => {
     expect(declarationOf(css, ".kvHint", "color")).toBe("var(--sk-text-2)");
   });
 
-  it("所属的复选框禁用时，说明与复选框降到同一个禁用不透明度，不比变淡的标签还深", () => {
-    expect(declarationOf(css, ".extraHint[data-disabled]", "opacity")).toBe(declarationOf(checkboxCss, ".root[data-disabled]", "opacity"));
+  it("所属的复选框禁用时，说明、右侧统计与复选框降到同一个禁用不透明度，不比变淡的标签还深", () => {
+    const disabled = declarationOf(checkboxCss, ".root[data-disabled]", "opacity");
+    expect(declarationOf(css, ".extraHint[data-disabled]", "opacity")).toBe(disabled);
+    expect(declarationOf(css, ".extraStat[data-disabled]", "opacity")).toBe(disabled);
   });
 
   it.each(EXPECTED)("%s：勾选项说明对弹窗正文 %f、统计说明对 Inset %f，都不低于 4.5:1", (appearance, onDialog, onPanel) => {

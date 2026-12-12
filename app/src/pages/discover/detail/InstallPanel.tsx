@@ -13,6 +13,7 @@ import { useReflow } from "../../../lib/reflow";
 import { cx } from "../../../lib/util";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
+import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import {
   useInstallPlan,
@@ -22,6 +23,7 @@ import {
   type InstanceMatch,
   type ModVersionInfo,
   type ModVersionList,
+  type OptionalDependency,
   type PlannedItem,
   type ProjectDetail,
 } from "../../../state/queries/discover";
@@ -37,6 +39,7 @@ import { Loadable } from "../../../ui/Loadable";
 import { SearchInput } from "../../../ui/SearchInput";
 import { Select, type SelectOption } from "../../../ui/Select";
 import { Tag } from "../../../ui/Tag";
+import { Tooltip } from "../../../ui/Tooltip";
 import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, SEARCH_COPY } from "../copy";
 import { PROBE_CONCURRENCY, probeWindow, useCollected, WorldsProbe, worldsProgress } from "../probes";
 import {
@@ -91,6 +94,15 @@ export function versionOptions(versions: readonly ModVersionInfo[]): SelectOptio
 }
 
 const AUTO = "auto";
+
+/** 没有勾选可选前置时给出的同一份空集合。 */
+const NO_OPTIONAL: readonly string[] = [];
+
+/** 一个实例上勾选的可选前置，连同勾选时这个实例要装的版本：换了版本（含换来源）这份就不再作数。 */
+interface OptionalPick {
+  versionId: string;
+  ids: readonly string[];
+}
 
 /**
  * 主按钮的文案：按最长的「安装到 n 个实例」（n 取实例总数）占宽，勾选数变化、换成「更新」时按钮不变宽，不挤动左边的「取消」。
@@ -169,7 +181,9 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const [filter, setFilter] = useState("");
   const [worldChoice, setWorldChoice] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [optionalPicks, setOptionalPicks] = useState<ReadonlyMap<string, OptionalPick>>(() => new Map());
   const [withIris, setWithIris] = useState(true);
+  const [withConnector, setWithConnector] = useState(false);
   const [plans, reportPlan] = useCollected<PlanSummary>();
   const [submitting, setSubmitting] = useState(false);
   const panelReflow = useReflow<HTMLDivElement>();
@@ -197,11 +211,12 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   const covered = missingKey === "" || (reloadedFor === missingKey && !matches.refreshing);
 
   const irisRows = iris === null ? null : iris.status === "ready" ? iris.rows : null;
+  // 光影自己的矩阵按 mod_id 认出实例能不能加载光影（Forge 上是 Oculus，不是 Iris 项目），矩阵还没覆盖到这个实例时未知
   const shaderLoaderOf = (inst: InstanceSummary): ShaderLoaderState => {
-    if (inst.extraLoaders.some((l) => l.kind === "optifine")) return true;
-    if (irisRows === null) return null;
-    const row = irisRows.find((r) => r.version_id === inst.id);
-    return row !== undefined && row.state === "installed";
+    const match = matchOf(inst.id);
+    if (match === null) return null;
+    if (match.shader_loader === null) throw new Error(`光影的落位矩阵没有给出实例 ${inst.id} 能否加载光影`);
+    return match.shader_loader;
   };
   const irisInstallable = (inst: InstanceSummary): ModVersionInfo | null => {
     if (irisRows === null || (inst.loader !== "fabric" && inst.loader !== "quilt")) return null;
@@ -230,9 +245,25 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
         resourceType: type,
         worlds: type === "data_pack" ? worldsOf(instance.id) : undefined,
         shaderLoader: type === "shader" ? shaderLoaderOf(instance) : undefined,
+        bridging: withConnector,
       }),
     })),
   );
+  // 按不勾时的判定决定出不出现，勾上后它自己不跟着消失。实例里已经启用着 Connector 的行不勾也按桥接判，不算在内
+  const connectorOffered =
+    type === "mod" &&
+    instances.some((instance) => {
+      const match = matchOf(instance.id);
+      if (match === null || match.bridge === null || match.bridge.connector_installed) return false;
+      return targetVerdict({ instance, match, resourceType: type, bridging: false }).kind === "incompatible";
+    });
+  // 经桥接的行在预览里怎么说明要看实例里有没有 Connector，判定只带出了要装的版本
+  const connectorInstalledOf = (row: TargetRow): boolean | null => {
+    if (!row.verdict.bridged) return null;
+    const match = matchOf(row.instance.id);
+    if (match === null || match.bridge === null) throw new Error(`实例 ${row.instance.id} 判为经 Connector 安装，落位矩阵却没有可桥接的版本`);
+    return match.bridge.connector_installed;
+  };
   const worldsRead = type !== "data_pack" || instances.every((i) => i.status !== "ready" || worldsOf(i.id).status !== "loading");
   // 数据包的存档是两个两个陆续读回来的，每回来一个，那一行的判定就变一次：照判定排序的话行一轮轮换位，
   // 可见的那段跟着一轮轮滑，正要勾的那一行也会从指针下面挪走。全部读完之前按上一次显示的顺序排，判定与标签原地换，
@@ -270,6 +301,23 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     return defaultWorld(w.worlds, m === null || m.installed === null ? null : m.installed.world);
   };
 
+  // 勾选只对记下时这一行要装的那个版本作数：换版本、换来源后上一份自然作废，不必另行清理
+  const pickedOptional = (row: TargetRow): readonly string[] => {
+    const pick = optionalPicks.get(row.instance.id);
+    const version = row.verdict.version;
+    if (pick === undefined || version === null || pick.versionId !== version.version_id || pick.ids.length === 0) return NO_OPTIONAL;
+    return pick.ids;
+  };
+  const toggleOptional = (row: TargetRow, projectId: string, next: boolean) => {
+    const version = row.verdict.version;
+    if (version === null) throw new Error(`实例 ${row.instance.id} 没有要装的版本，不能勾选可选前置`);
+    setOptionalPicks((prev) => {
+      const pick = prev.get(row.instance.id);
+      const rest = pick === undefined || pick.versionId !== version.version_id ? [] : pick.ids.filter((id) => id !== projectId);
+      return new Map(prev).set(row.instance.id, { versionId: version.version_id, ids: next ? [...rest, projectId] : rest });
+    });
+  };
+
   const irisTargets = type === "shader" && withIris ? selected.filter((r) => r.verdict.kind === "maybe" && shaderLoaderOf(r.instance) === false && irisInstallable(r.instance) !== null) : [];
   const irisOffered = type === "shader" && selected.some((r) => shaderLoaderOf(r.instance) === false && irisInstallable(r.instance) !== null);
   const coveredByIris = new Set(irisTargets.map((r) => r.instance.id));
@@ -290,12 +338,12 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     const targets = selected.map((r) => {
       const version = r.verdict.version;
       if (version === null) throw new Error(`已勾选的实例 ${r.instance.id} 没有要装的版本`);
-      return { instanceId: r.instance.id, fileVersionId: version.version_id, world: worldOf(r.instance.id) };
+      return { instanceId: r.instance.id, fileVersionId: version.version_id, world: worldOf(r.instance.id), optional: type === "mod" ? pickedOptional(r) : NO_OPTIONAL };
     });
     const irisSpec = irisTargets.map((r) => {
       const v = irisInstallable(r.instance);
       if (v === null) throw new Error(`实例 ${r.instance.id} 没有可装的 Iris 版本`);
-      return { instanceId: r.instance.id, fileVersionId: v.version_id, world: null };
+      return { instanceId: r.instance.id, fileVersionId: v.version_id, world: null, optional: NO_OPTIONAL };
     });
     setSubmitting(true);
     const result = await run(async () => {
@@ -319,13 +367,13 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   // 会先试着直接下载的说明不挡安装，排在它们之后；没有实例时列表本来就是空的
   const notices: PanelNotice[] = [];
   if (matches.status === "error") {
-    notices.push({ key: "matches-failed", tone: "danger", text: INSTALL_COPY.matchesFailed, reason: matches.error.message, action: { label: SEARCH_COPY.retry, run: matches.reload } });
+    notices.push({ key: "matches-failed", tone: "danger", text: INSTALL_COPY.matchesFailed, reason: errorText(matches.error), action: { label: SEARCH_COPY.retry, run: matches.reload } });
   }
   if (blockedByAuthor) {
     notices.push({ key: "blocked", tone: "warn", text: INSTALL_COPY.blocked, reason: null, action: openWeb });
   }
   if (type === "shader" && iris !== null && iris.status === "error" && iris.error !== null) {
-    notices.push({ key: "iris-failed", tone: "warn", text: INSTALL_COPY.irisFailed, reason: iris.error.message, action: { label: SEARCH_COPY.retry, run: iris.reload } });
+    notices.push({ key: "iris-failed", tone: "warn", text: INSTALL_COPY.irisFailed, reason: errorText(iris.error), action: { label: SEARCH_COPY.retry, run: iris.reload } });
   }
   if (!detail.distribution_allowed && restrictedDownloads) {
     notices.push({ key: "restricted", tone: "info", text: INSTALL_COPY.blockedAutoTry, reason: null, action: openWeb });
@@ -388,6 +436,15 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
 
         <PanelNotices notices={notices} />
 
+        <Appear>
+          {connectorOffered && (
+            <div key="connector" className={styles.connectorOption}>
+              <Checkbox checked={withConnector} onChange={setWithConnector} label={INSTALL_COPY.withConnector} />
+              <span className={styles.panelHint}>{INSTALL_COPY.withConnectorHint}</span>
+            </div>
+          )}
+        </Appear>
+
         {instances.length > 0 && (
           <>
             {rows.length > TARGET_FILTER_THRESHOLD && <SearchInput size="sm" value={filter} onChange={setFilter} placeholder={INSTALL_COPY.filterInstances} aria-label={INSTALL_COPY.filterInstances} />}
@@ -415,7 +472,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
                       <Select<string>
                         size="sm"
                         block
-                        ariaLabel={`${row.instance.name}：${INSTALL_COPY.worldSelect}`}
+                        ariaLabel={INSTALL_COPY.worldSelect(row.instance.name)}
                         value={world}
                         onChange={(dir) => setWorldChoice((prev) => new Map(prev).set(row.instance.id, dir))}
                         options={w.worlds.map((item) => ({ value: item.dir_name, label: item.name === null ? item.dir_name : item.name, hint: item.name === null ? undefined : item.dir_name }))}
@@ -435,9 +492,29 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
               <Appear>
                 {selected.map((row) =>
                   type === "mod" ? (
-                    <ModPlanGroup key={row.instance.id} row={row} detail={detail} showHead={selected.length > 1} coveredByIris={coveredByIris.has(row.instance.id)} onReport={reportPlan} verdictStale={matchesStale} />
+                    <ModPlanGroup
+                      key={row.instance.id}
+                      row={row}
+                      detail={detail}
+                      showHead={selected.length > 1}
+                      coveredByIris={coveredByIris.has(row.instance.id)}
+                      connectorInstalled={connectorInstalledOf(row)}
+                      onReport={reportPlan}
+                      verdictStale={matchesStale}
+                      optional={pickedOptional(row)}
+                      onToggleOptional={(projectId, next) => toggleOptional(row, projectId, next)}
+                    />
                   ) : (
-                    <FilePlanGroup key={row.instance.id} row={row} detail={detail} showHead={selected.length > 1} coveredByIris={coveredByIris.has(row.instance.id)} onReport={reportPlan} verdictStale={matchesStale} />
+                    <FilePlanGroup
+                      key={row.instance.id}
+                      row={row}
+                      detail={detail}
+                      showHead={selected.length > 1}
+                      coveredByIris={coveredByIris.has(row.instance.id)}
+                      connectorInstalled={null}
+                      onReport={reportPlan}
+                      verdictStale={matchesStale}
+                    />
                   ),
                 )}
               </Appear>
@@ -458,6 +535,7 @@ function TargetItem({ row, checked, onToggle }: { row: TargetRow; checked: boole
   const label = INSTALL_COPY.verdict[verdict.kind];
   return (
     <ListRow
+      className={styles.target}
       title={instance.name}
       meta={
         verdict.reason === null ? (
@@ -474,7 +552,7 @@ function TargetItem({ row, checked, onToggle }: { row: TargetRow; checked: boole
             checked={checked}
             onChange={onToggle}
             disabled={!verdict.selectable}
-            ariaLabel={`${instance.name}，${label}${verdict.reason === null ? "" : `，${verdict.reason}`}`}
+            ariaLabel={INSTALL_COPY.targetLabel(instance.name, label, verdict.reason)}
           />
           <InstanceAvatar instance={instance} size={32} />
         </span>
@@ -496,9 +574,17 @@ interface PlanGroupProps {
   showHead: boolean;
   /** 光影的「一并安装 Iris」覆盖了这个实例的「可能可行」。 */
   coveredByIris: boolean;
+  /** 经 Sinytra Connector 安装的行：实例里是否已启用着 Connector；不经桥接的行为 null。 */
+  connectorInstalled: boolean | null;
   onReport: (id: string, summary: PlanSummary | null) => void;
   /** 判定沿用上一份矩阵（换版本、换来源后新矩阵还没到）：行上的版本是上一份给的，换来源时属于另一个平台的工程。 */
   verdictStale: boolean;
+}
+
+interface ModPlanGroupProps extends PlanGroupProps {
+  /** 这个实例上勾选的可选前置（工程标识），随计划请求一起发出。 */
+  optional: readonly string[];
+  onToggleOptional: (projectId: string, next: boolean) => void;
 }
 
 /** 可能可行的实例要提醒的话；不用提醒（判定确定，或光影已一并装 Iris）为 null。 */
@@ -520,18 +606,37 @@ function GroupHead({ row, showHead }: { row: TargetRow; showHead: boolean }) {
   );
 }
 
-/** 可能可行的提醒：勾上或去掉「一并安装 Iris」时出没，淡入淡出。 */
-function MaybeNote({ row, coveredByIris }: { row: TargetRow; coveredByIris: boolean }) {
-  const warning = maybeWarning(row, coveredByIris);
+/**
+ * 经 Sinytra Connector 安装的行的说明，取代通用的「可能可行」提醒：实例里还没有 Connector 时说清会一并装什么、出了问题找谁，
+ * 已有时与「可能可行」同一句。
+ */
+function bridgeWarning(row: TargetRow, connectorInstalled: boolean): string {
+  return connectorInstalled ? INSTALL_COPY.maybeWarn(row.instance.name, INSTALL_COPY.viaConnector) : INSTALL_COPY.connectorNote;
+}
+
+/** Forge 1.20.1 上的 Connector 不再更新，出了问题等不来修复。 */
+function connectorEnded(inst: InstanceSummary): boolean {
+  return inst.loader === "forge" && inst.mcVersion === "1.20.1";
+}
+
+/** 可能可行的提醒：勾上或去掉「一并安装 Iris」时出没，淡入淡出。经 Connector 安装的行换成桥接的说明。 */
+function MaybeNote({ row, coveredByIris, connectorInstalled }: { row: TargetRow; coveredByIris: boolean; connectorInstalled: boolean | null }) {
+  const warning = connectorInstalled === null ? maybeWarning(row, coveredByIris) : bridgeWarning(row, connectorInstalled);
   return (
     <Appear>
       {warning !== null && (
-        <Callout key="maybe" tone="warn" fullText>
+        <Callout key={connectorInstalled === null ? "maybe" : "bridge"} tone="warn" fullText>
           {warning}
+          {connectorInstalled !== null && connectorEnded(row.instance) && <span className={styles.errorText}>{INSTALL_COPY.connectorEol}</span>}
         </Callout>
       )}
     </Appear>
   );
+}
+
+/** 计划行的名称：平台没给标题时用版本名。 */
+function itemName(item: PlannedItem): string {
+  return item.title === null ? item.version.name : item.title;
 }
 
 /** 计划行右端：待下载的给版本号；已满足的说明跳过，平台上已下架的那一版另行说明，版本号只是卷宗里记的。 */
@@ -544,12 +649,12 @@ function planItemNote(item: PlannedItem): string {
  * 一个实例的计划：很快算出来的直接出现；慢的先在一行里写「正在计算」，到达后这行淡出、计划各行淡入，
  * 组变高时后面的说明块与组从原位置滑下去。换了版本重算时接着显示上一份计划，不先缩回一行再撑开。
  */
-function ModPlanGroup({ row, detail, showHead, coveredByIris, onReport, verdictStale }: PlanGroupProps) {
+function ModPlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled, onReport, verdictStale, optional, onToggleOptional }: ModPlanGroupProps) {
   const version = row.verdict.version;
   if (version === null) throw new Error(`已勾选的实例 ${row.instance.id} 没有要装的版本`);
   // 判定沿用上一份矩阵时，行上的版本是上一份给的：换来源时它属于另一个平台的工程，和 detail 的平台、工程拼成的请求后端认不出，
   // 只会先闪一下失败。这段时间不发请求，接着显示上一份计划；新矩阵到了再按它给的版本算
-  const plan = useInstallPlan(verdictStale ? null : row.instance.id, detail.platform, detail.project_id, version.version_id);
+  const plan = useInstallPlan(verdictStale ? null : row.instance.id, detail.platform, detail.project_id, version.version_id, optional);
   // 底栏的文件数与大小只认这一版的计划；显示可以先用上一份
   const data = plan.status === "ready" ? plan.data : null;
   const shown = useKept(plan);
@@ -571,14 +676,43 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, onReport, verdictS
     const titleOf = (projectId: string): string => {
       const owner = planned.items.find((item) => item.version.project_id === projectId);
       if (owner === undefined) return projectId;
-      return owner.title === null ? owner.version.name : owner.title;
+      return itemName(owner);
     };
-    return (
-      <>
-        {planned.items.map((item) => (
-          <div key={item.version.version_id} className={styles.previewRow} data-satisfied={item.already_satisfied || undefined}>
-            <span className={styles.previewDot} aria-hidden="true" />
-            <span className={styles.previewName}>{item.title === null ? item.version.name : item.title}</span>
+    const declaredOptional = new Map(planned.optional.map((dep) => [dep.project_id, dep]));
+    const plannedIds = new Set(planned.items.map((item) => item.version.project_id));
+    // 复选框取自勾选集合而不取自计划：新计划到达之前它就已经变了。在计划里时右端照常写版本，不在时留空
+    const optionalRow = (dep: OptionalDependency, item: PlannedItem | null) => {
+      const name = item === null ? (dep.title === null ? dep.project_id : dep.title) : itemName(item);
+      return (
+        <div key={dep.project_id} className={styles.previewRow} data-satisfied={(item !== null && item.already_satisfied) || undefined}>
+          <span className={styles.previewLead}>
+            <Checkbox
+              checked={optional.includes(dep.project_id)}
+              onChange={(next) => onToggleOptional(dep.project_id, next)}
+              ariaLabel={INSTALL_COPY.optionalPick(row.instance.name, name)}
+            />
+          </span>
+          <span className={styles.previewName}>{name}</span>
+          <Tooltip content={INSTALL_COPY.optionalOf(titleOf(dep.declared_by))}>
+            <Tag size="sm" tone="outline">
+              {INSTALL_COPY.optionalTag}
+            </Tag>
+          </Tooltip>
+          <span className={styles.previewVersion}>{item === null ? null : planItemNote(item)}</span>
+        </div>
+      );
+    };
+    // 整份列表按工程 id 作 key 放在同一个数组里：勾选前后同一条可选前置是同一个元素，从列表末尾进到计划里时不重挂，焦点不丢
+    const rows = [
+      ...planned.items.map((item) => {
+        const dep = declaredOptional.get(item.version.project_id);
+        if (dep !== undefined) return optionalRow(dep, item);
+        return (
+          <div key={item.version.project_id} className={styles.previewRow} data-satisfied={item.already_satisfied || undefined}>
+            <span className={styles.previewLead} aria-hidden="true">
+              <span className={styles.previewDot} />
+            </span>
+            <span className={styles.previewName}>{itemName(item)}</span>
             {item.required_by !== null && (
               <Tag size="sm" tone="outline">
                 {INSTALL_COPY.requiredBy(titleOf(item.required_by))}
@@ -586,7 +720,13 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, onReport, verdictS
             )}
             <span className={styles.previewVersion}>{planItemNote(item)}</span>
           </div>
-        ))}
+        );
+      }),
+      ...planned.optional.filter((dep) => !plannedIds.has(dep.project_id)).map((dep) => optionalRow(dep, null)),
+    ];
+    return (
+      <>
+        {rows}
         {planned.skipped.length > 0 && (
           <Callout tone="warn" fullText>
             <span className={styles.errorTitle}>{INSTALL_COPY.skipped}</span>
@@ -611,18 +751,18 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, onReport, verdictS
           return (
             <Callout tone="danger" fullText action={<Button size="sm" variant="ghost" onClick={plan.reload}>{SEARCH_COPY.retry}</Button>}>
               <span className={styles.errorTitle}>{INSTALL_COPY.planFailed}</span>
-              <span className={styles.errorText}>{plan.error.message}</span>
+              <span className={styles.errorText}>{errorText(plan.error)}</span>
             </Callout>
           );
         }}
       </Loadable>
-      <MaybeNote row={row} coveredByIris={coveredByIris} />
+      <MaybeNote row={row} coveredByIris={coveredByIris} connectorInstalled={connectorInstalled} />
     </div>
   );
 }
 
 /** 资源包、光影、数据包没有前置：要下载的就是所选版本这一个文件。 */
-function FilePlanGroup({ row, detail, showHead, coveredByIris, onReport, verdictStale }: PlanGroupProps) {
+function FilePlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled, onReport, verdictStale }: PlanGroupProps) {
   const version = row.verdict.version;
   if (version === null) throw new Error(`已勾选的实例 ${row.instance.id} 没有要装的版本`);
   const id = row.instance.id;
@@ -637,11 +777,13 @@ function FilePlanGroup({ row, detail, showHead, coveredByIris, onReport, verdict
     <div ref={reflow} className={styles.previewGroup}>
       <GroupHead row={row} showHead={showHead} />
       <div className={styles.previewRow}>
-        <span className={styles.previewDot} aria-hidden="true" />
+        <span className={styles.previewLead} aria-hidden="true">
+          <span className={styles.previewDot} />
+        </span>
         <span className={styles.previewName}>{detail.title}</span>
         <span className={styles.previewVersion}>{size === null ? version.version_number : `${version.version_number} · ${formatBytes(size)}`}</span>
       </div>
-      <MaybeNote row={row} coveredByIris={coveredByIris} />
+      <MaybeNote row={row} coveredByIris={coveredByIris} connectorInstalled={connectorInstalled} />
     </div>
   );
 }

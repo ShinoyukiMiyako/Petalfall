@@ -164,6 +164,11 @@ impl InstallRecordStore {
         }
     }
 
+    /// 安装记录文件的路径（升级前要把它存进快照）。
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     /// 读取记录；这份记录出现之前装的实例没有，返回 `None`。
     pub async fn load(&self) -> Result<Option<InstallSpec>> {
         match tokio::fs::read(&self.path).await {

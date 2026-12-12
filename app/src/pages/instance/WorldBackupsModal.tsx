@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { ACTION_ERROR, CONFIRM_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
-import { clock, formatBytes, formatDate, formatRelative } from "../../domain/format";
+import { clock, formatBytes, formatDateShort, formatRelativeLabel } from "../../domain/format";
 import { autoBackupOutcome, type AutoBackupOutcome } from "../../domain/rules";
 import { useReflow } from "../../lib/reflow";
 import { useNav, useShell } from "../../shell/shell";
@@ -15,6 +15,7 @@ import type { WorldDto } from "../../state/queries/instance";
 import { useResource, type ResourceResult } from "../../state/resource";
 import { activeTasks, busyWorlds, savesExported } from "../../state/selectors";
 import { worldBackupsKey, type LauncherState, type WorldBackupDto, type WorldBackupListDto } from "../../state/store";
+import { UPGRADE_TASK_COMMAND } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
@@ -45,7 +46,7 @@ export function worldRef(world: WorldDto): WorldRef {
 
 /** 备份时刻：绝对日期到分钟，「2026年10月31日 14:02」。 */
 export function backupMoment(ts: number): string {
-  return `${formatDate(ts)} ${clock(ts).slice(0, 5)}`;
+  return COPY.dateTime(formatDateShort(ts), clock(ts).slice(0, 5));
 }
 
 export interface WorldLockInput {
@@ -56,6 +57,8 @@ export interface WorldLockInput {
   sessionActive: boolean;
   /** 本实例有排队或进行中的补全任务（后端还没报 repairing 时由前端任务表得知）。 */
   repairTask: boolean;
+  /** 本实例有排队或进行中的升级游戏版本任务（后端还没报 upgrading 时由前端任务表得知）。 */
+  upgradeTask: boolean;
   /** 本实例有排队或进行中的备份、导出或恢复任务。 */
   worldTask: boolean;
   /** 本实例有勾了存档的导出整合包任务在排队或进行中：只挡恢复，备份与导出存档只读、照常。 */
@@ -77,16 +80,20 @@ export function worldLockReasons(input: WorldLockInput): { backup: string | unde
     input.status === "installing"
       ? input.activity === "repairing" || input.repairTask
         ? WORLD_BLOCKER_LABEL.repairing
-        : WORLD_BLOCKER_LABEL.installing
+        : input.activity === "upgrading" || input.upgradeTask
+          ? WORLD_BLOCKER_LABEL.upgrading
+          : WORLD_BLOCKER_LABEL.installing
       : input.activity === "renaming"
         ? WORLD_BLOCKER_LABEL.renaming
         : input.activity === "deleting"
           ? WORLD_BLOCKER_LABEL.deleting
           : input.activity === "moving"
             ? WORLD_BLOCKER_LABEL.moving
-            : input.activity === "backing_up" || input.worldTask
-              ? WORLD_BLOCKER_LABEL.backing_up
-              : null;
+            : input.activity === "cloning"
+              ? WORLD_BLOCKER_LABEL.cloning
+              : input.activity === "backing_up" || input.worldTask
+                ? WORLD_BLOCKER_LABEL.backing_up
+                : null;
   if (blocker === null) {
     return { backup: undefined, restore: input.savesExport ? COPY.blocked(input.name, WORLD_BLOCKER_LABEL.exporting) : undefined };
   }
@@ -120,6 +127,7 @@ export function useWorldOps(inst: InstanceSummary, ops: InstanceOps): WorldOps {
   const id = inst.id;
   const worlds = useLauncherSelector((s) => busyWorlds(s, id), shallowArrayEqual);
   const repairTask = useLauncherSelector((s) => activeTasks(s).some((t) => t.instanceId === id && t.spec.command === "repair_instance"));
+  const upgradeTask = useLauncherSelector((s) => activeTasks(s).some((t) => t.instanceId === id && t.spec.command === UPGRADE_TASK_COMMAND));
   const savesExport = useLauncherSelector((s) => savesExported(s, id));
   const autoBackup = useLauncherSelector(selectAutoBackup) === "runs";
   const reasons = worldLockReasons({
@@ -128,6 +136,7 @@ export function useWorldOps(inst: InstanceSummary, ops: InstanceOps): WorldOps {
     activity: inst.activity,
     sessionActive: ops.busy,
     repairTask,
+    upgradeTask,
     worldTask: worlds.length > 0,
     savesExport,
     autoBackup,
@@ -369,7 +378,7 @@ function BackupRows({
                 <Tag tone={b.kind === "manual" ? "accent" : "neutral"} size="sm">
                   {COPY.kindLabel[b.kind]}
                 </Tag>
-                <span className={styles.ellipsis}>{COPY.moment(moment, formatRelative(b.created_at, now))}</span>
+                <span className={styles.ellipsis}>{COPY.moment(moment, formatRelativeLabel(b.created_at, now))}</span>
               </span>
             }
             meta={formerName}

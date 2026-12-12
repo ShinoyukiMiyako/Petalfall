@@ -86,6 +86,9 @@ pub struct ModrinthFile {
     pub urls: Vec<String>,
     /// 小写 sha1。
     pub sha1: String,
+    /// 小写 sha512；清单没写或不是 128 位十六进制时为 `None`。只有 sha1 是必需的：现有的包与导入都只靠它，
+    /// sha512 写坏了不拒收。
+    pub sha512: Option<String>,
     /// 字节数。
     pub size: u64,
     /// 客户端可选（`env.client` 为 `optional`）。默认照装，调用方可以用
@@ -214,6 +217,9 @@ struct RawIndexFile {
 #[derive(Deserialize)]
 struct RawHashes {
     sha1: String,
+    /// 先收成任意 JSON 值：这一项以前不读，写成别的类型的包一直照装，现在也不能因为它拒收。
+    #[serde(default)]
+    sha512: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -340,10 +346,18 @@ impl PackManifest {
                     format!("{} 的 sha1 不是 40 位十六进制", file.path),
                 ));
             }
+            let sha512 = file
+                .hashes
+                .sha512
+                .as_ref()
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_ascii_lowercase)
+                .filter(|hex| hex.len() == 128 && hex.bytes().all(|b| b.is_ascii_hexdigit()));
             files.push(ModrinthFile {
                 path,
                 urls: file.downloads,
                 sha1,
+                sha512,
                 size: file.file_size,
                 optional,
             });
@@ -614,6 +628,12 @@ mod tests {
             "mods/BetterGrassify-1.8.7+fabric.26.2.jar"
         );
         assert_eq!(files[0].sha1, "0f4a890d07402280686a518579fa9fa02309e315");
+        assert_eq!(
+            files[0].sha512.as_deref(),
+            Some(
+                "7b70e796cea2ee57a6022108092517b6aa39d5a19b8da1de26685ae53b8fbb4717cd91ee1d232c54efa8e210ebe9b760d3dab79bf9a5fdb5ae75d97b461a1fab"
+            )
+        );
         assert_eq!(files[0].size, 88858);
         assert!(!files[0].optional);
         assert_eq!(
@@ -712,6 +732,51 @@ mod tests {
             ]
         );
         assert_eq!(pack.loader, None, "只有 minecraft 依赖即原版整合包");
+    }
+
+    /// sha512 转小写；缺、为 null、长度不对、不是十六进制、写成别的类型都记 None，整份清单照收。
+    #[test]
+    fn modrinth_sha512_is_lowercased_and_malformed_values_are_dropped_not_rejected() {
+        let with_sha512 = |path: &str, sha512: serde_json::Value| {
+            let mut value = file(path, None, CDN);
+            value["hashes"]["sha512"] = sha512;
+            value
+        };
+        let mut missing = file("mods/missing.jar", None, CDN);
+        missing["hashes"].as_object_mut().unwrap().remove("sha512");
+        let pack = PackManifest::parse_modrinth(&index(
+            serde_json::json!([
+                with_sha512("mods/upper.jar", serde_json::json!("AB".repeat(64))),
+                with_sha512("mods/short.jar", serde_json::json!("ab".repeat(63))),
+                with_sha512("mods/not-hex.jar", serde_json::json!("zz".repeat(64))),
+                with_sha512("mods/number.jar", serde_json::json!(512)),
+                with_sha512("mods/null.jar", serde_json::Value::Null),
+                missing,
+                file("mods/placeholder.jar", None, CDN)
+            ]),
+            serde_json::json!({"minecraft": "1.21.1"}),
+        ))
+        .unwrap();
+        let RemoteFiles::Modrinth(files) = pack.remote else {
+            panic!("应为 Modrinth 文件")
+        };
+        let lower = "ab".repeat(64);
+        let sha512: Vec<_> = files
+            .iter()
+            .map(|f| (f.path.as_str(), f.sha512.as_deref()))
+            .collect();
+        assert_eq!(
+            sha512,
+            vec![
+                ("mods/upper.jar", Some(lower.as_str())),
+                ("mods/short.jar", None),
+                ("mods/not-hex.jar", None),
+                ("mods/number.jar", None),
+                ("mods/null.jar", None),
+                ("mods/missing.jar", None),
+                ("mods/placeholder.jar", None),
+            ]
+        );
     }
 
     fn optional_pack() -> RemoteFiles {

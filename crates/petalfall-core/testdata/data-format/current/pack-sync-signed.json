@@ -1,0 +1,62 @@
+[
+  {
+    "schema": 1,
+    "manifest_url": "https://pack.lotus.example.org/manifest.json",
+    "signer": "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+    "epoch": 2,
+    "next_key": "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+    "backup_keys": [
+      "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3"
+    ],
+    "mode": "auto",
+    "groups": [
+      "shaders"
+    ],
+    "known_groups": [
+      "shaders",
+      "minimap"
+    ],
+    "confirmed_hosts": [
+      "files.lotus.example.org"
+    ],
+    "allow_lan": true,
+    "paused": true,
+    "applied": {
+      "epoch": 2,
+      "serial": 5
+    },
+    "recommended_memory_mb": 6144,
+    "java_major": 21,
+    "subscribed_at": 1767225600
+  },
+  {
+    "schema": 1,
+    "manifest_url": "https://pack.lotus.example.org/manifest.json",
+    "signer": "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+    "epoch": 2,
+    "next_key": "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+    "backup_keys": [
+      "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3"
+    ],
+    "mode": "ask",
+    "groups": [
+      "shaders"
+    ],
+    "known_groups": [
+      "shaders",
+      "minimap"
+    ],
+    "confirmed_hosts": [
+      "files.lotus.example.org"
+    ],
+    "allow_lan": true,
+    "paused": true,
+    "applied": {
+      "epoch": 2,
+      "serial": 5
+    },
+    "recommended_memory_mb": 6144,
+    "java_major": 21,
+    "subscribed_at": 1767225600
+  }
+]

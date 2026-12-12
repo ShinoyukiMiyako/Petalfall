@@ -689,6 +689,39 @@ describe("微软设备码弹窗", () => {
     expect(dialog()?.querySelector("[inert]")).toBeNull();
   });
 
+  it("代码格下方常驻防骗提示：获取代码时就在，代码到了还是同一个节点；登录成功换成功区之后不再显示", async () => {
+    const login = deferred<AccountDto>();
+    ipc.overrides.set("microsoft_login", () => login.promise);
+    ipc.overrides.set("skin_info", () => null);
+    const sakura = accountDto({ uuid: "0f3c5a7e9b1d4f6a8c2e4a6b8d0f2a4c", name: "Sakura", account_type: "microsoft" });
+    await mount();
+    act(() => void launcher.actions.startMicrosoftLogin());
+    await flush();
+    const note = () => [...(dialog()?.querySelectorAll("p") ?? [])].find((p) => p.textContent === DEVICE_DIALOG_COPY.scamNote && live(p));
+    const first = note();
+    if (first === undefined) throw new Error("获取代码时没有防骗提示");
+    expect(first.closest("li")?.textContent).toContain(MICROSOFT_LOGIN_COPY.stepCode);
+
+    act(() => emit(DEVICE_CODE_EVENT, code));
+    await flush();
+    const cells = dialog()?.querySelector(`[aria-label="${DEVICE_DIALOG_COPY.codeLabel("PF7Q-X2LM")}"]`);
+    if (cells === null || cells === undefined) throw new Error("代码没有显示");
+    expect(note()).toBe(first);
+    // 排在代码格之后，同在第二步那一格里
+    expect(cells.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(cells.closest("li")).toBe(first.closest("li"));
+
+    bootOverrides(ipc, { accounts: [accountDto({ name: "Alex" }), sakura], current: sakura });
+    await act(async () => {
+      login.resolve(sakura);
+      await settle();
+    });
+    await flush();
+    expect(title()).toBe(DEVICE_DIALOG_COPY.doneTitle);
+    expect(note()).toBeUndefined();
+    expect(liveText()).not.toContain(DEVICE_DIALOG_COPY.scamNote);
+  });
+
   it("复制失败就不打开网页，并报「复制失败」", async () => {
     pendingLogin();
     writeText.mockRejectedValueOnce(new Error("剪贴板被占用"));

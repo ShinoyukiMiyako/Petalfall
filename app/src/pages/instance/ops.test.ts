@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { instanceFromDto, type InstanceSummary } from "../../domain/adapt";
 import { locksOf } from "../../domain/instance-locks";
 import type { InstanceDto } from "../../ipc/instances";
-import { instanceDto } from "../../test/launcher";
-import { brokenBlockReason, exportReason, moveReason, repairReason } from "./ops";
+import { instanceDto, unreadableJson } from "../../test/launcher";
+import { brokenBlockReason, exportReason, moveReason, publishReason, repairReason } from "./ops";
 
 const idle = { pins: [] as string[], busyTaskInstanceIds: new Set<string>() };
 const LOST = "缺少版本 JSON，且未记录原先安装的内容";
@@ -18,16 +18,16 @@ const INSTALL_PENDING: InstanceDto["incomplete"] = {
   error: null,
 };
 const UNREADABLE = "无法读取版本 JSON：文件 IO 失败: D:\\Games\\.minecraft\\versions\\生存\\生存.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)";
+const LOCKED = unreadableJson("D:\\Games\\.minecraft\\versions\\生存\\生存.json", "另一个程序正在使用此文件，进程无法访问。 (os error 32)");
 const RENAMABLE = `${LOST}。目录中有名为 1.20.1-NeoForge.json 的版本文件，将实例重命名为 1.20.1-NeoForge 后即可识别`;
 
 const of = (over: Partial<InstanceDto>): InstanceSummary => instanceFromDto(instanceDto("生存", over), idle);
-const lost = (reason: string, renameTo: string | null = null) =>
-  of({ status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", rename_to: renameTo, mc_version: null });
+const lost = () => of({ status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null });
 // 读不出来的带着记下安装内容的安装标记：有记录也修不好
 const unreadable = () =>
-  of({ status: "broken", broken_reason: UNREADABLE, unrepairable_reason: UNREADABLE, unrepairable_kind: "unreadable", incomplete: INSTALL_PENDING, mc_version: null });
+  of({ status: "broken", broken_reason: LOCKED, unrepairable: { kind: "unreadable" }, incomplete: INSTALL_PENDING, mc_version: null });
 const renamable = () =>
-  of({ status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: RENAMABLE, unrepairable_kind: "no_record", rename_to: "1.20.1-NeoForge", mc_version: null });
+  of({ status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: "1.20.1-NeoForge" }, mc_version: null });
 const reasons = (inst: InstanceSummary) => ({
   enter: brokenBlockReason(inst, "实例需要先修复"),
   export: exportReason(inst, null),
@@ -36,7 +36,7 @@ const reasons = (inst: InstanceSummary) => ({
 
 describe("损坏实例被挡住的原因", () => {
   it("补全修得好的照旧说修复后才能做", () => {
-    expect(reasons(of({ status: "broken", broken_reason: "缺少客户端 jar" }))).toEqual({
+    expect(reasons(of({ status: "broken", broken_reason: { kind: "missing_json" } }))).toEqual({
       enter: "实例需要先修复",
       export: "实例文件不完整，修复后才能导出",
       move: "实例文件不完整，修复后才能移动",
@@ -45,16 +45,15 @@ describe("损坏实例被挡住的原因", () => {
 
   it("后端说补全修不好的不承诺修复，写明后端给的原因", () => {
     const line = `实例文件不完整，无法通过补全修复：${LOST}`;
-    expect(reasons(lost(LOST))).toEqual({ enter: line, export: line, move: line });
+    expect(reasons(lost())).toEqual({ enter: line, export: line, move: line });
   });
 
-  it("后端原因已带句末标点或后面跟着一句提示：原样接在末尾，不改写也不补句号", () => {
-    const hinted = `${LOST}。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别`;
-    expect(reasons(lost(hinted, "1.20.1")).enter).toBe(`实例文件不完整，无法通过补全修复：${hinted}`);
+  it("原因已带句末标点或后面跟着一句提示：原样接在末尾，不改写也不补句号", () => {
+    expect(reasons(renamable()).enter).toBe(`实例文件不完整，无法通过补全修复：${RENAMABLE}`);
     // 句末标点随机取一种（含没有）：有没有都照原文，不多也不少
     const tail = ["", "。", ".", "！", "?"][Math.floor(Math.random() * 5)];
     const reason = `Version JSON is missing ${Math.floor(Math.random() * 1000)}${tail}`;
-    expect(reasons(lost(reason)).export).toBe(`实例文件不完整，无法通过补全修复：${reason}`);
+    expect(reasons({ ...lost(), unrepairableReason: reason }).export).toBe(`实例文件不完整，无法通过补全修复：${reason}`);
   });
 
   it("无法读取版本 JSON的不说文件不完整：直接用后端原因，不冠「补全修不好」的前缀", () => {
@@ -68,44 +67,52 @@ describe("损坏实例被挡住的原因", () => {
 
   it("整合包没导入完的指向重新导入；后端同时报了原因也先说重新导入，与页面上给的入口一致", () => {
     expect(reasons(of({ incomplete: MODPACK_PENDING }))).toEqual({ enter: REIMPORT, export: REIMPORT, move: REIMPORT });
-    const both = of({ status: "broken", broken_reason: "整合包没有导入完", unrepairable_reason: LOST, unrepairable_kind: "no_record", incomplete: MODPACK_PENDING });
+    const both = of({ status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, incomplete: MODPACK_PENDING });
     expect(reasons(both)).toEqual({ enter: REIMPORT, export: REIMPORT, move: REIMPORT });
   });
 
   it("补全按钮的原因：整合包没导入完、后端也给了它的那句原因时，同样先说前端的重新导入说明", () => {
-    const backendPack = "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入";
-    const pack = of({ status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: backendPack, unrepairable_kind: "modpack", incomplete: MODPACK_PENDING, mc_version: null });
+    const pack = of({ status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "modpack" }, incomplete: MODPACK_PENDING, mc_version: null });
     expect(repairReason(pack, locksOf(pack, false))).toBe(REIMPORT);
     // 版本 JSON 还在、后端没报原因的同一种情况：说的是同一句
     const intact = of({ incomplete: MODPACK_PENDING });
     expect(repairReason(intact, locksOf(intact, false))).toBe(REIMPORT);
-    expect(repairReason(lost(LOST), locksOf(lost(LOST), false))).toBe(LOST);
-    const repairable = of({ status: "broken", broken_reason: "缺少客户端 jar" });
+    expect(repairReason(lost(), locksOf(lost(), false))).toBe(LOST);
+    const repairable = of({ status: "broken", broken_reason: { kind: "missing_json" } });
     expect(repairReason(repairable, locksOf(repairable, false))).toBeUndefined();
   });
 
   it("同一实例的补全原因与被挡住的原因取自同一判定：修不好的那句一字不差，只按出路决定冠不冠前缀", () => {
-    const backendPack = "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入";
     const cases: [string, InstanceSummary, { repair: string | undefined; blocked: string }][] = [
-      ["修得好", of({ status: "broken", broken_reason: "缺少客户端 jar" }), { repair: undefined, blocked: "实例需要先修复" }],
+      ["修得好", of({ status: "broken", broken_reason: { kind: "missing_json" } }), { repair: undefined, blocked: "实例需要先修复" }],
       // 后端那句与前端的重新导入说明措辞不同：两边都得是前端那句，任何一边自己另判先后都会在这里分叉
       [
         "整合包没导入完、后端也报了原因",
-        of({ status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: backendPack, unrepairable_kind: "modpack", incomplete: MODPACK_PENDING, mc_version: null }),
+        of({ status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "modpack" }, incomplete: MODPACK_PENDING, mc_version: null }),
         { repair: REIMPORT, blocked: REIMPORT },
       ],
       ["读不出来", unreadable(), { repair: UNREADABLE, blocked: UNREADABLE }],
       ["带改名目标", renamable(), { repair: RENAMABLE, blocked: `实例文件不完整，无法通过补全修复：${RENAMABLE}` }],
-      ["没有记录", lost(LOST), { repair: LOST, blocked: `实例文件不完整，无法通过补全修复：${LOST}` }],
+      ["没有记录", lost(), { repair: LOST, blocked: `实例文件不完整，无法通过补全修复：${LOST}` }],
     ];
     for (const [name, inst, expected] of cases) {
       expect({ name, repair: repairReason(inst, locksOf(inst, false)), blocked: brokenBlockReason(inst, "实例需要先修复") }).toEqual({ name, ...expected });
     }
   });
 
-  it("没坏的实例导出与移动照常可用", () => {
+  it("没坏的实例导出、发布与移动照常可用", () => {
     const ready = of({});
     expect(exportReason(ready, null)).toBeUndefined();
+    expect(publishReason(ready, null)).toBeUndefined();
     expect(moveReason(ready, locksOf(ready, false))).toBeUndefined();
+  });
+
+  it("发布为服务器整合包的不可用原因：占位、工作锁与损坏实例", () => {
+    const ready = of({});
+    expect(publishReason({ ...ready, placeholder: true }, null)).toBe("新建的实例尚未安装完成，完成后才能发布");
+    expect(publishReason(ready, "installing")).toBe("安装任务正在写入此实例的文件夹，完成后才能发布");
+    expect(publishReason(ready, "renaming")).toBe("正在重命名此实例，完成后才能发布");
+    expect(publishReason(of({ status: "broken", broken_reason: { kind: "missing_json" } }), null)).toBe("实例文件不完整，修复后才能发布");
+    expect(publishReason(lost(), null)).toBe(`实例文件不完整，无法通过补全修复：${LOST}`);
   });
 });

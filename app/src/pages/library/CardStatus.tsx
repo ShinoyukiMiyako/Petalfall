@@ -6,23 +6,28 @@
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from "framer-motion";
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { Icon } from "../../art/Icon";
+import { Spinner } from "../../art/Spinner";
 import { LAUNCH_COPY, lockReason, MODPACK_REIMPORT_COPY, SESSION_COPY, TASK_STATUS_LABEL } from "../../copy/flows";
+import { PACK_CHECK_COPY } from "../../copy/pack-follow";
+import { failureToastLabel, type FailureFix } from "../../copy/session";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf } from "../../domain/instance-locks";
-import { canRepair, needsReimport } from "../../domain/rules";
+import { needsReimport } from "../../domain/rules";
 import { sessionPhaseLabel, stageLabel, type LaunchView } from "../../launch/launchView";
 import { useLaunch, type LaunchEntry } from "../../launch/useLaunch";
 import { useMounted } from "../../lib/useMounted";
 import { capsuleSwap, fade, springs } from "../../lib/motion";
+import { cx } from "../../lib/util";
 import { useNav } from "../../shell/shell";
 import { useNow } from "../../state/launcher";
 import { reimportRoute } from "../../state/route";
-import { progressTrack } from "../../state/tasks";
+import { modpackTaskOp, progressTrack } from "../../state/tasks";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { ProgressBar } from "../../ui/ProgressBar";
 import { SmoothPercent } from "../../ui/SmoothPercent";
 import { useDeleteInstance } from "../instance/delete";
+import { LIBRARY_COPY } from "./copy";
 import styles from "./library.module.css";
 
 /** 底栏上的面：启动视图的种类，整合包没导入完的损坏实例另算一种（按钮完全不同）。 */
@@ -99,9 +104,19 @@ function FaceContent({ view, entry, inst, reimport }: { view: LaunchView; entry:
           <Button size="sm" icon="play" disabledReason={entry.blocked === null ? undefined : entry.blocked} onClick={entry.launch}>
             {LAUNCH_COPY.launchShort}
           </Button>
-          {view.busyElsewhere && <span className={styles.statusHint}>{LAUNCH_COPY.busyElsewhere}</span>}
+          {view.admission !== null ? (
+            <span className={styles.statusHint}>{LAUNCH_COPY.admission(view.admission)}</span>
+          ) : (
+            entry.hint !== null && (
+              <span className={styles.statusHint} title={entry.hint} aria-label={LIBRARY_COPY.packHint(entry.hint)}>
+                <span className={styles.ellipsis}>{entry.hint}</span>
+              </span>
+            )
+          )}
         </>
       );
+    case "checking":
+      return <CheckingStatus entry={entry} />;
     case "loading":
       return <LoadingStatus view={view} entry={entry} />;
     case "running":
@@ -118,9 +133,9 @@ function FaceContent({ view, entry, inst, reimport }: { view: LaunchView; entry:
       if (failure === null) throw new Error("启动失败的入口缺少失败文案");
       return (
         <>
-          <span className={styles.statusDanger}>{LAUNCH_COPY.failedTitle}</span>
+          <span className={styles.statusDanger}>{LIBRARY_COPY.card.failed}</span>
           <Button size="sm" onClick={() => entry.fix(failure.fix.kind)}>
-            {failure.fix.label}
+            {fixLabel(failure.fix)}
           </Button>
         </>
       );
@@ -128,7 +143,7 @@ function FaceContent({ view, entry, inst, reimport }: { view: LaunchView; entry:
     case "crashed":
       return (
         <>
-          <span className={styles.statusDanger}>{LAUNCH_COPY.crashedTitle}</span>
+          <span className={styles.statusDanger}>{LIBRARY_COPY.card.crashed}</span>
           <Button
             size="sm"
             onClick={() => {
@@ -145,22 +160,25 @@ function FaceContent({ view, entry, inst, reimport }: { view: LaunchView; entry:
     case "broken":
       if (reimport) return <ReimportStatus inst={inst} />;
       return (
-        <Button size="sm" icon="wrench" disabledReason={repairBlockedReason(inst)} onClick={entry.launch}>
+        <Button size="sm" icon="wrench" disabledReason={entry.repairBlocked === null ? undefined : entry.repairBlocked} onClick={entry.launch}>
           {LAUNCH_COPY.repairAndLaunch}
         </Button>
       );
   }
 }
 
-/**
- * 底栏「修复并启动」点不了的原因。补全修不好的写明后端给的原因，排在锁之前：锁放开了也修不好。
- * 视图是 broken 说明本实例没有活动的会话；补全被基底占用、备份、改动挡住时不让点了才报 instance_busy。
- */
-function repairBlockedReason(inst: InstanceSummary): string | undefined {
-  if (canRepair(inst)) return lockReason(locksOf(inst, false).repair, "repair");
-  // 整合包没导入完的已换成重新导入的面，canRepair 为 false 的只剩后端报了修不好的
-  if (inst.unrepairableReason === null) throw new Error(`实例 ${inst.id} 补全修不好，却没有原因`);
-  return inst.unrepairableReason;
+/** 底栏里的修复按钮：几种写得长的用短写法，其余与失败通知上的按钮同一句。 */
+function fixLabel(fix: FailureFix): string {
+  switch (fix.kind) {
+    case "auto_default_java":
+      return LIBRARY_COPY.card.defaultJava;
+    case "launch_offline_once":
+      return LIBRARY_COPY.card.playOffline;
+    case "open_game_dir":
+      return LIBRARY_COPY.card.openDirectory;
+    default:
+      return failureToastLabel(fix);
+  }
 }
 
 /** 整合包没导入完：补全补不回来，底栏不给「修复并启动」，改给重新导入与删除。 */
@@ -170,11 +188,26 @@ function ReimportStatus({ inst }: { inst: InstanceSummary }) {
   return (
     <>
       <Button size="sm" icon="modpack" onClick={() => go(reimportRoute(inst))}>
-        {MODPACK_REIMPORT_COPY.reimport}
+        {LIBRARY_COPY.card.reimport}
       </Button>
-      <Button size="sm" variant="danger" icon="trash" disabledReason={lockReason(locksOf(inst, false).delete, "delete")} onClick={() => void deleteInstance(inst)}>
+      <Button size="sm" variant="danger" disabledReason={lockReason(locksOf(inst, false).delete, "delete")} onClick={() => void deleteInstance(inst)}>
         {MODPACK_REIMPORT_COPY.delete}
       </Button>
+    </>
+  );
+}
+
+function CheckingStatus({ entry }: { entry: LaunchEntry }) {
+  return (
+    <>
+      <span className={cx(styles.statusHint, styles.grow)} role="status" title={PACK_CHECK_COPY.checking}>
+        <Spinner size={16} decorative />
+        <span className={styles.ellipsis}>{LIBRARY_COPY.card.checking}</span>
+      </span>
+      <Button size="sm" variant="ghost" aria-label={PACK_CHECK_COPY.skip} onClick={entry.skipCheck}>
+        {LIBRARY_COPY.card.skipCheck}
+      </Button>
+      <IconButton icon="x" label={PACK_CHECK_COPY.cancel} size="sm" onClick={entry.cancelCheck} />
     </>
   );
 }
@@ -210,8 +243,8 @@ function RunningStatus({ view, entry }: { view: Extract<LaunchView, { kind: "run
         <span className={styles.runningDot} aria-hidden="true" />
         <span className={styles.ellipsis}>{stopping ? SESSION_COPY.stopping : LAUNCH_COPY.runningTitle(now - since)}</span>
       </span>
-      <Button size="sm" variant="ghost" icon="stop" loading={stopping} onClick={entry.stop}>
-        {LAUNCH_COPY.stopGame}
+      <Button size="sm" variant="ghost" aria-label={LAUNCH_COPY.stopGame} loading={stopping} onClick={entry.stop}>
+        {LIBRARY_COPY.card.stop}
       </Button>
     </>
   );
@@ -226,12 +259,19 @@ function aroundPercent(text: string): readonly [string, string] {
   return [parts[0], parts[1]];
 }
 
-const [INSTALLING_BEFORE, INSTALLING_AFTER] = aroundPercent(LAUNCH_COPY.installingTitle(PERCENT_SLOT));
+/** 安装中的标题按任务分三种：整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，换成各自的说法。 */
+const INSTALLING_TITLE: Readonly<Record<"install" | "update" | "rollback", readonly [string, string]>> = {
+  install: aroundPercent(LAUNCH_COPY.installingTitle(PERCENT_SLOT)),
+  update: aroundPercent(LAUNCH_COPY.updatingTitle(PERCENT_SLOT)),
+  rollback: aroundPercent(LAUNCH_COPY.rollingBackTitle(PERCENT_SLOT)),
+};
 
 function InstallingStatus({ view }: { view: Extract<LaunchView, { kind: "installing" }> }) {
   const task = view.task;
   // 排队（或后端在装、本次运行没有对应任务）时不画进度段：排队可能很久，不定进度条不允许常驻
   const queued = task === null || task.status === "queued";
+  const op = queued ? null : modpackTaskOp(task);
+  const [before, after] = INSTALLING_TITLE[op === null ? "install" : op];
   return (
     <div className={styles.statusProgress}>
       <span className={styles.statusLine}>
@@ -241,9 +281,9 @@ function InstallingStatus({ view }: { view: Extract<LaunchView, { kind: "install
           ) : (
             // 百分数与下面的进度条同一条平滑；平滑只在真有进度时挂上，排队的卡不多带一条弹簧
             <>
-              {INSTALLING_BEFORE}
+              {before}
               <SmoothPercent value={task.progress} track={progressTrack(task)} />
-              {INSTALLING_AFTER}
+              {after}
             </>
           )}
         </span>

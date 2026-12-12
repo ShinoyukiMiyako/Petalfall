@@ -1,4 +1,5 @@
-// 外观偏好：明暗、强调色、花瓣、全景、减少动画、实例卡面的默认背景。偏好持久化在后端配置，不用 localStorage。
+// 外观偏好：明暗、强调色、花瓣、全景、减少动画、实例卡面的默认背景、性能模式与界面缩放。偏好持久化在后端配置，
+// 不用 localStorage。界面缩放不在前端应用，由后端在写入成功后设到 WebView。
 //
 // 切换时先改 <html> 上的属性（同一帧生效，颜色不做过渡），再写后端；写入失败把属性还原成后端最后确认的值，
 // 并把错误原样抛给调用方，由外层统一提示。连续快速切换时只有最后一次请求的结果决定界面，
@@ -12,11 +13,14 @@
 
 import { MotionConfig } from "framer-motion";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ACCENT_NAMES, APPEARANCE_MODES, COVER_STYLES, type AccentName, type Appearance, type AppearanceMode, type CoverStyle, type ResolvedMode } from "../domain/types";
+import { ACCENT_NAMES, APPEARANCE_MODES, COVER_STYLES, UI_SCALES, type AccentName, type Appearance, type AppearanceMode, type CoverStyle, type ResolvedMode, type UiScale } from "../domain/types";
 import { getAppearance, setAppearance as persistAppearance, type AppearanceDto, type AppearancePatchDto } from "../ipc/appearance";
 import { rootTransition } from "../lib/motion";
 
-export const DEFAULT_APPEARANCE: Appearance = { mode: "day", accent: "sakura", petals: true, panorama: false, reduceMotion: false, coverBackground: "texture" };
+export const DEFAULT_APPEARANCE: Appearance = { mode: "day", accent: "sakura", petals: true, panorama: false, reduceMotion: false, coverBackground: "texture", performanceMode: false, uiScale: "100" };
+
+/** 性能模式挂在 <html> 上的属性：styles/tokens.css 的 :root[data-sk-lite] 块据此换掉阴影与半透明底。 */
+export const LITE_ATTR = "data-sk-lite";
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const DARK_SCHEME_QUERY = "(prefers-color-scheme: dark)";
@@ -44,6 +48,11 @@ function assertCoverStyle(value: unknown): CoverStyle {
   return value as CoverStyle;
 }
 
+function assertUiScale(value: unknown): UiScale {
+  if (!UI_SCALES.includes(value as UiScale)) throw new Error(`未知的界面缩放：${String(value)}`);
+  return value as UiScale;
+}
+
 function assertBoolean(name: string, value: unknown): boolean {
   if (typeof value !== "boolean") throw new Error(`外观字段 ${name} 应为布尔值，实为 ${String(value)}`);
   return value;
@@ -57,6 +66,8 @@ export function appearanceFromDto(dto: AppearanceDto): Appearance {
     panorama: assertBoolean("panorama", dto.panorama),
     reduceMotion: assertBoolean("reduce_motion", dto.reduce_motion),
     coverBackground: assertCoverStyle(dto.cover_background),
+    performanceMode: assertBoolean("performance_mode", dto.performance_mode),
+    uiScale: assertUiScale(dto.ui_scale),
   };
 }
 
@@ -69,6 +80,8 @@ export function appearancePatchToDto(patch: Partial<Appearance>): AppearancePatc
   if ("panorama" in patch) dto.panorama = assertBoolean("panorama", patch.panorama);
   if ("reduceMotion" in patch) dto.reduce_motion = assertBoolean("reduce_motion", patch.reduceMotion);
   if ("coverBackground" in patch) dto.cover_background = assertCoverStyle(patch.coverBackground);
+  if ("performanceMode" in patch) dto.performance_mode = assertBoolean("performance_mode", patch.performanceMode);
+  if ("uiScale" in patch) dto.ui_scale = assertUiScale(patch.uiScale);
   return dto;
 }
 
@@ -84,9 +97,9 @@ export function readSystemPreferences(): SystemPreferences {
   return { reducedMotion: systemPrefersReducedMotion(), dark: systemPrefersDark() };
 }
 
-/** 减少动画的生效值：应用设置或系统偏好任一开启。应用设置不能把系统偏好改回完整动画。 */
+/** 减少动画的生效值：应用设置、性能模式或系统偏好任一开启。应用设置不能把系统偏好改回完整动画。 */
 export function effectiveReducedMotion(appearance: Appearance, systemReduced: boolean): boolean {
-  return appearance.reduceMotion || systemReduced;
+  return appearance.reduceMotion || appearance.performanceMode || systemReduced;
 }
 
 /** 实际画出来的明暗：跟随系统时按系统此刻的明暗，否则就是选中的那一档。 */
@@ -96,23 +109,27 @@ export function resolveMode(mode: AppearanceMode, systemDark: boolean): Resolved
   return chosen;
 }
 
-/** 换明暗或强调色的那一刻挂在 <html> 上：全部过渡暂时关掉（规则在 styles/base.css）。 */
+/** 换明暗、强调色或开关性能模式的那一刻挂在 <html> 上：全部过渡暂时关掉（规则在 styles/base.css）。 */
 export const INSTANT_THEME_ATTR = "data-sk-instant";
 
 /**
  * 把外观写到 <html>：data-sk-mode 与 data-sk-accent 永远显式写出，不依赖「不写等于默认」。data-sk-mode 只写画出来的
- * 日樱或夜樱，跟随系统不是一套令牌。
+ * 日樱或夜樱，跟随系统不是一套令牌。性能模式按有无写 data-sk-lite。
  */
 export function applyAppearance(appearance: Appearance, system: SystemPreferences, root: HTMLElement = document.documentElement): void {
   const mode = resolveMode(appearance.mode, system.dark);
   const accent = assertAccent(appearance.accent);
-  // 页面底色一帧切完，按钮、开关轨道、选择卡描边却按自己的颜色过渡拖后约 150 ms 追上。换明暗或强调色时
-  // 先关掉全部过渡再改属性，读一次布局让样式在过渡关着时结算到新颜色，再撤掉：之后没有「旧色到新色」可供过渡，
-  // 悬停这类过渡照常。启动时第一次写入没有旧颜色，不用关
-  const switching = changes(root, "data-sk-mode", mode) || changes(root, "data-sk-accent", accent);
+  // 页面底色一帧切完，按钮、开关轨道、选择卡描边却按自己的颜色过渡拖后约 150 ms 追上。换明暗、强调色或开关性能模式
+  // （卡片底在半透明与不透明之间换）时先关掉全部过渡再改属性，读一次布局让样式在过渡关着时结算到新颜色，再撤掉：
+  // 之后没有「旧色到新色」可供过渡，悬停这类过渡照常。启动时第一次写入没有旧颜色，不用关
+  const switching =
+    changes(root, "data-sk-mode", mode) ||
+    changes(root, "data-sk-accent", accent) ||
+    (root.hasAttribute("data-sk-mode") && root.hasAttribute(LITE_ATTR) !== appearance.performanceMode);
   if (switching) root.setAttribute(INSTANT_THEME_ATTR, "");
   root.setAttribute("data-sk-mode", mode);
   root.setAttribute("data-sk-accent", accent);
+  root.toggleAttribute(LITE_ATTR, appearance.performanceMode);
   if (effectiveReducedMotion(appearance, system.reducedMotion)) root.setAttribute("data-sk-reduced", "");
   else root.removeAttribute("data-sk-reduced");
   if (switching) {

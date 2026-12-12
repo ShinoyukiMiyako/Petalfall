@@ -1,9 +1,14 @@
-// 诊断的假后端：崩溃报告与启动日志取自启动 mock 的会话记录；前端诊断日志记在内存里供测试检查。
+// 诊断的假后端：崩溃报告与启动日志取自启动 mock 的会话记录；前端诊断日志记在内存里供测试检查；
+// 导出诊断包只校验参数、记下导出的路径（「打开所在文件夹」据此放行），不写文件。
 
-import type { DiagnosticLevel } from "../../diagnostics";
+import type { DiagnosticBundleDto, DiagnosticLevel } from "../../diagnostics";
 import { IpcError } from "../../errors";
 import type { MockArgs, MockHandlers } from "../types";
+import { recordMockExport, requireMockInstanceId } from "./instances";
 import { mockCrashReport, mockLaunchLog } from "./launch";
+
+/** 假诊断包的大小。 */
+const MOCK_BUNDLE_BYTES = 2_516_582;
 
 const LEVELS: readonly DiagnosticLevel[] = ["debug", "info", "warn", "error"];
 
@@ -42,6 +47,20 @@ export const handlers: MockHandlers = {
       throw new IpcError("invalid_argument", `诊断日志级别 ${level} 无效，只支持 debug / info / warn / error`, { level });
     }
     diagnosticLog.push({ level: level as DiagnosticLevel, message, fields: { ...(fields as Record<string, unknown>) } });
+  },
+  export_diagnostic_bundle: (args): DiagnosticBundleDto => {
+    const versionId = args.versionId;
+    if (versionId !== null && typeof versionId !== "string") throw argError("export_diagnostic_bundle", "versionId");
+    const dest = stringArg("export_diagnostic_bundle", args, "dest");
+    if (!/^([A-Za-z]:[\\/]|\\\\)/.test(dest)) {
+      throw new IpcError("invalid_argument", `导出位置须是绝对路径：${dest}`, { field: "dest", reason: "not_absolute" });
+    }
+    if (!dest.toLowerCase().endsWith(".zip")) {
+      throw new IpcError("invalid_argument", `导出文件须是 .zip：${dest}`, { field: "dest", reason: "not_zip" });
+    }
+    if (versionId !== null) requireMockInstanceId(versionId);
+    recordMockExport(dest);
+    return { path: dest, size_bytes: MOCK_BUNDLE_BYTES, skipped: [] };
   },
 };
 

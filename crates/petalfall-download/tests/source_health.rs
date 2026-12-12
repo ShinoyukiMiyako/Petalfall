@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use petalfall_base::retry::RetryPolicy;
 use petalfall_download::{
-    ChunkConfig, DownloadConfig, DownloadTask, Downloader, MirrorSource, SourceHealth, SourcePlan,
-    SourceResolver, WatchdogConfig,
+    ChunkConfig, DownloadConfig, DownloadTask, Downloader, Error, MirrorSource, SourceHealth,
+    SourcePlan, SourceResolver, WatchdogConfig,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -137,6 +137,154 @@ async fn tripped_source_stops_costing_retries_for_later_files() {
         THRESHOLD as usize * attempts,
         "没有熔断时会是 {} 次",
         FILES * attempts
+    );
+}
+
+/// 镜像的地址后面跟着一份副本。
+struct MirrorWithBackup {
+    hosts: SplitHostResolver,
+    backup: String,
+}
+
+impl SourceResolver for MirrorWithBackup {
+    fn resolve(&self, url: &str, source: MirrorSource) -> petalfall_download::Result<String> {
+        self.hosts.resolve(url, source)
+    }
+
+    fn backup(
+        &self,
+        _url: &str,
+        source: MirrorSource,
+    ) -> petalfall_download::Result<Option<String>> {
+        Ok((source == MirrorSource::BmclApi).then(|| format!("{}/file", self.backup)))
+    }
+}
+
+/// 镜像回 500 时由它的副本交付，不落到排在后面的官方源；故障只记在镜像头上。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn backup_of_the_mirror_delivers_before_the_next_source() {
+    let official = MockServer::start().await;
+    let mirror = MockServer::start().await;
+    let backup = MockServer::start().await;
+    let body = "library-from-backup";
+    let sha1 = sha1_of(body.as_bytes()).await;
+    let ok = || ResponseTemplate::new(200).set_body_string(body);
+    let official_hits = mount_counting(&official, ok()).await;
+    let mirror_hits = mount_counting(&mirror, ResponseTemplate::new(500)).await;
+    let backup_hits = mount_counting(&backup, ok()).await;
+
+    let config = DownloadConfig {
+        chunk: ChunkConfig::default(),
+        retry: fast_policy(),
+        sources: SourcePlan::with_resolver(
+            vec![MirrorSource::BmclApi, MirrorSource::Official],
+            Arc::new(MirrorWithBackup {
+                hosts: SplitHostResolver {
+                    primary: official.uri(),
+                    mirror: mirror.uri(),
+                },
+                backup: backup.uri(),
+            }),
+        ),
+        watchdog: WatchdogConfig::default(),
+    };
+    let health = Arc::new(SourceHealth::with_policy(1, Duration::from_secs(60)));
+    let downloader = Downloader::with_health(client(), config, health.clone());
+
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["first.jar", "second.jar"] {
+        let dest = dir.path().join(name);
+        let task = DownloadTask::new("https://official.example/whatever", &dest).with_sha1(&sha1);
+        downloader.download(&task).await.expect("应由副本交付");
+        assert_eq!(tokio::fs::read(&dest).await.unwrap(), body.as_bytes());
+    }
+
+    assert_eq!(
+        mirror_hits.load(Ordering::SeqCst),
+        fast_policy().max_attempts as usize,
+        "镜像只在第一个文件上赔一轮重试，之后已熔断沉底"
+    );
+    assert_eq!(backup_hits.load(Ordering::SeqCst), 2);
+    assert_eq!(official_hits.load(Ordering::SeqCst), 0);
+    assert!(health.is_tripped(&format!("{}/file", mirror.uri())));
+    assert!(!health.is_tripped(&format!("{}/file", backup.uri())));
+}
+
+/// 官方、镜像、副本依次回这三种应答时，下载一个文件得到的错误。`blocked_temp` 为真时临时文件写不了。
+async fn fail_everywhere(
+    official: ResponseTemplate,
+    mirror: ResponseTemplate,
+    backup: ResponseTemplate,
+    blocked_temp: bool,
+) -> Error {
+    let servers = [
+        MockServer::start().await,
+        MockServer::start().await,
+        MockServer::start().await,
+    ];
+    for (server, answer) in servers.iter().zip([official, mirror, backup]) {
+        mount_counting(server, answer).await;
+    }
+    let config = DownloadConfig {
+        chunk: ChunkConfig::default(),
+        retry: fast_policy(),
+        sources: SourcePlan::with_resolver(
+            vec![MirrorSource::Official, MirrorSource::BmclApi],
+            Arc::new(MirrorWithBackup {
+                hosts: SplitHostResolver {
+                    primary: servers[0].uri(),
+                    mirror: servers[1].uri(),
+                },
+                backup: servers[2].uri(),
+            }),
+        ),
+        watchdog: WatchdogConfig::default(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("library.jar");
+    if blocked_temp {
+        // 同名的目录占着临时文件的位置，收到响应后一建文件就失败。
+        tokio::fs::create_dir(dir.path().join("library.jar.petalfall-tmp"))
+            .await
+            .unwrap();
+    }
+    Downloader::new(client(), config)
+        .download(&DownloadTask::new(
+            "https://official.example/whatever",
+            &dest,
+        ))
+        .await
+        .expect_err("每个地址都失败")
+}
+
+/// 全部失败时报的是最后一个源的原因，排在它后面的副本没有这个文件或连不上都不顶替：否则源连不上会被说成
+/// 404，上层认不出离线，批量池也不再收尾重试；源都说没有文件时又会被说成网络故障。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failing_backup_does_not_replace_the_reason_of_the_last_source() {
+    let status = ResponseTemplate::new;
+    let unreachable = fail_everywhere(status(502), status(503), status(404), false).await;
+    assert_eq!(unreachable.http_status(), Some(503));
+    let missing = fail_everywhere(status(404), status(404), status(503), false).await;
+    assert_eq!(missing.http_status(), Some(404));
+}
+
+/// 副本送来了文件、写盘却失败：原因在本机，要如实报出来，不能说成前面的源连不上。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_disk_failure_on_the_backup_is_reported() {
+    let status = ResponseTemplate::new;
+    let err = fail_everywhere(
+        status(503),
+        status(503),
+        status(200).set_body_string("library"),
+        true,
+    )
+    .await;
+    let Error::AllSourcesExhausted { last, .. } = err else {
+        panic!("应归口为多源耗尽，实际：{err:?}");
+    };
+    assert!(
+        matches!(*last, Error::Base(petalfall_base::Error::Io { .. })),
+        "实际：{last:?}"
     );
 }
 

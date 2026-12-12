@@ -89,6 +89,9 @@ const brandSource = "crates/petalfall-base/src/brand.rs";
 const authSource = "crates/petalfall-core/src/auth.rs";
 const configSource = "crates/petalfall-core/src/config.rs";
 const reattachSource = "crates/petalfall-core/src/reattach.rs";
+const pluginPathsSource = "crates/petalfall-plugin/src/paths.rs";
+const revocationSource = "crates/petalfall-core/src/revocation.rs";
+const pluginRevocationSource = "crates/petalfall-core/src/plugin_revocation.rs";
 const stampFile = rustConst("crates/petalfall-release/src/data_format.rs", "STAMP_FILE");
 
 describe("卸载钩子的删除名单", () => {
@@ -133,6 +136,13 @@ describe("卸载钩子的删除名单", () => {
     expect(readSource("crates/petalfall-core/src/art/mod.rs")).toContain(`self.data_dir().join("${cacheDir}")`);
     // 移实例的日志目录挂在数据根下；游戏目录里的中间产物另在 .petalfall/moving，不归这里删
     expect(readSource("crates/petalfall-core/src/move_journal.rs")).toContain("data_dir.join(MOVES_DIR)");
+    // 多出来的接回记录与旧位置那一份一样挂在数据根下
+    expect(readSource(reattachSource)).toContain("self.data_dir().join(RUNNING_GAMES_DIR)");
+    expect(readSource(pluginPathsSource)).toContain("data_dir.join(ROOT)");
+    // 整合包与插件各有一份吊销列表的读写，缓存放在同一个目录
+    expect(readSource(revocationSource)).toContain("self.data_dir().join(REVOCATION_DIR)");
+    expect(readSource(pluginRevocationSource)).toContain("self.data_dir().join(REVOCATION_DIR)");
+    expect(rustConst(pluginRevocationSource, "REVOCATION_DIR")).toBe(rustConst(revocationSource, "REVOCATION_DIR"));
     expect(targets(body, "RMDir /r")).toEqual(
       [
         rustConst("app/src-tauri/src/logging.rs", "LOGS_DIR"),
@@ -141,6 +151,9 @@ describe("卸载钩子的删除名单", () => {
         rustConst("crates/petalfall-core/src/authlib.rs", "AGENT_DIR"),
         rustConst("crates/petalfall-core/src/template.rs", "TEMPLATES_DIR"),
         rustConst("crates/petalfall-core/src/move_journal.rs", "MOVES_DIR"),
+        rustConst(reattachSource, "RUNNING_GAMES_DIR"),
+        rustConst(pluginPathsSource, "ROOT"),
+        rustConst(revocationSource, "REVOCATION_DIR"),
       ].sort(),
     );
     // 上面只数了带子目录名的写法，这里确认整份脚本没有别的递归删除
@@ -151,6 +164,15 @@ describe("卸载钩子的删除名单", () => {
     const gameDir = rustConst("crates/petalfall-instance/src/lib.rs", "MINECRAFT_DIR_NAME");
     const code = hooks.split("\n").filter((line) => !line.trim().startsWith(";"));
     expect(code.filter((line) => line.includes(gameDir))).toEqual([]);
+  });
+
+  it("服主的发布私钥目录不在任何一条删除里", () => {
+    const publisherDir = rustConst("crates/petalfall-core/src/pack_signed/mod.rs", "PUBLISHER_DIR");
+    expect(readSource("crates/petalfall-core/src/pack_signed/publisher_store.rs")).toContain(
+      "data_dir.join(PUBLISHER_DIR).join(pack_id)",
+    );
+    const code = hooks.split("\n").filter((line) => !line.trim().startsWith(";"));
+    expect(code.filter((line) => line.includes(publisherDir))).toEqual([]);
   });
 
   it("根目录本身只做非递归删除，放在具名删除之后", () => {

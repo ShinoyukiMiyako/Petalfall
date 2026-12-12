@@ -1,0 +1,13 @@
+{
+  "type": "kv",
+  "items": [
+    {
+      "label": "地址",
+      "value": "play.example.org"
+    },
+    {
+      "label": "人数",
+      "value": "12 / 40"
+    }
+  ]
+}

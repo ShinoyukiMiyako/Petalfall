@@ -20,9 +20,12 @@ import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { routeKey, type InstanceTab } from "../../state/route";
+import { sessionOf } from "../../state/selectors";
+import type { SessionState } from "../../state/session";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle } from "../../test/launcher";
+import { MORE_MENU_LABEL } from "../../ui/MoreMenu";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { HERO_COPY, OVERVIEW_COPY } from "./copy";
 import InstancePage from "./index";
@@ -192,17 +195,25 @@ async function launch(id: string) {
     await launcher.actions.launch(id);
     await settle(20);
   });
-  expect(launcher.state.session).toMatchObject({ instanceId: id, phase: "running" });
+  expect(sessionOf(launcher.state, id)).toMatchObject({ instanceId: id, phase: "running" });
 }
 
-/** 20 批日志，每批一行；之后会话里正好 20 行。 */
+/** 这个实例此刻那条会话；没有就抛错。 */
+function sessionFor(id: string): SessionState {
+  const session = sessionOf(launcher.state, id);
+  if (session === null) throw new Error(`「${id}」没有会话`);
+  return session;
+}
+
+/** 给这个实例的那一局推 20 批日志，每批一行；之后它的会话里正好 20 行。 */
 function logs(id: string) {
+  const sessionId = sessionFor(id).taskId;
   for (let i = 1; i <= 20; i++) {
     act(() => {
-      emit(GAME_LOG_EVENT, { version_id: id, lines: [{ level: i % 5 === 0 ? "warn" : "info", source: "game", text: `第 ${i} 行` }] });
+      emit(GAME_LOG_EVENT, { session_id: sessionId, version_id: id, lines: [{ level: i % 5 === 0 ? "warn" : "info", source: "game", text: `第 ${i} 行` }] });
     });
   }
-  expect(launcher.state.session?.logs).toHaveLength(20);
+  expect(sessionFor(id).logs).toHaveLength(20);
 }
 
 function mod(fileName: string, name: string): InstalledMod {
@@ -303,7 +314,7 @@ beforeEach(() => {
   ipc.overrides.set("last_crash", () => crash);
   ipc.overrides.set("last_launch_log", () => null);
   ipc.overrides.set("list_history", () => history);
-  ipc.overrides.set("rollback_checks", () => history.map((e) => ({ event_id: e.id, can_rollback: e.kind === "update", reason: e.kind === "update" ? null : "安装事件不支持回滚" })));
+  ipc.overrides.set("rollback_checks", () => history.map((e) => ({ event_id: e.id, can_rollback: e.kind === "update", reason: e.kind === "update" ? null : { kind: e.kind } })));
 });
 
 afterEach(() => {
@@ -464,18 +475,17 @@ describe("实例详情：本实例的进度在走", () => {
     await open("overview");
     act(() => void launcher.actions.launch(ID));
     await flush();
-    const session = launcher.state.session;
-    if (session === null) throw new Error("启动后应有会话");
+    const session = sessionFor(ID);
     const step = (finished: number) =>
       act(() => {
         emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 4, download: { finished, total: 100, bytes: 0, total_bytes: null, speed: 2048 } });
       });
     step(0);
     await flush();
-    expect(launcher.state.session?.phase).toBe("downloading");
+    expect(sessionFor(ID).phase).toBe("downloading");
     const before = { ...renders };
     for (let i = 1; i <= 20; i++) step(i);
-    expect(launcher.state.session?.download?.done).toBe(20);
+    expect(sessionFor(ID).download?.done).toBe(20);
     expect(document.body.textContent).toContain(SESSION_COPY.downloadProgress(20, 100, 2048));
     expect(renders).toEqual(before);
   });
@@ -486,21 +496,20 @@ describe("实例详情：本实例的进度在走", () => {
     await open("logs");
     act(() => void launcher.actions.launch(ID));
     await flush();
-    const session = launcher.state.session;
-    if (session === null) throw new Error("启动后应有会话");
+    const session = sessionFor(ID);
     const step = (finished: number) =>
       act(() => {
         emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 4, download: { finished, total: 100, bytes: 0, total_bytes: null, speed: 2048 } });
       });
     step(0);
     await flush();
-    expect(launcher.state.session?.phase).toBe("downloading");
+    expect(sessionFor(ID).phase).toBe("downloading");
     expect(renders.LogConsole).toBeGreaterThan(0);
-    const logsBefore = launcher.state.session?.logs;
+    const logsBefore = sessionFor(ID).logs;
     const before = { ...renders };
     for (let i = 1; i <= 20; i++) step(i);
-    expect(launcher.state.session?.download?.done).toBe(20);
-    expect(launcher.state.session?.logs).toBe(logsBefore);
+    expect(sessionFor(ID).download?.done).toBe(20);
+    expect(sessionFor(ID).logs).toBe(logsBefore);
     expect(renders).toEqual(before);
   });
 });
@@ -582,7 +591,7 @@ describe("实例详情的弹窗：本实例运行中、另一个实例在补全"
     }));
     await open("overview");
     const taskId = await busyAround();
-    act(() => control("button", HERO_COPY.more).click());
+    act(() => control("button", MORE_MENU_LABEL).click());
     act(() => control('[role="menuitem"]', HERO_COPY.exportModpack).click());
     await flush();
     expect((dialogTitled("导出整合包").querySelector('input[value="1.0.0"]') as HTMLInputElement | null)?.value).toBe("1.0.0");

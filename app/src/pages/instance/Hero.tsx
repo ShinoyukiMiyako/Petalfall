@@ -1,12 +1,13 @@
 // 实例头图：代码绘制的实例封面为底，左侧等距方块与名称，右侧图钉、更多菜单与启动胶囊（本页唯一的主按钮）。
 // 名称就地改名：点改名或按 F2，回车保存、Esc 只取消改名；校验与新建、设置页共用一套规则。
-// 更多菜单的「导出整合包」「移动到其他游戏目录」各打开一个弹窗，弹窗只在打开期间挂载。
+// 更多菜单的「导出整合包」「移动到其他游戏目录」「复制实例」「升级游戏版本」「回滚升级」各打开一个弹窗，弹窗只在打开期间挂载。
 
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from "framer-motion";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import { Icon } from "../../art/Icon";
 import { InstanceBlock } from "../../art/iso/InstanceBlock";
 import { EXTRA_LOADER_NAME, lockReason, MODPACK_REIMPORT_COPY, modpackLabel, TOAST_COPY } from "../../copy/flows";
+import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
 import { percent } from "../../domain/format";
 import { needsReimport, repairExit } from "../../domain/rules";
@@ -18,9 +19,13 @@ import { LaunchCapsule } from "../../launch/LaunchCapsule";
 import type { LaunchView } from "../../launch/launchView";
 import { useMounted } from "../../lib/useMounted";
 import { useNav, useShell } from "../../shell/shell";
+import { errorText } from "../../state/errors";
 import { useLauncherSelector } from "../../state/launcher";
+import { useUpgradeRecord } from "../../state/queries/clone-upgrade";
+import { useModpackUpdate } from "../../state/queries/modpack-follow";
 import { reimportRoute } from "../../state/route";
 import { canPinMore, installTask } from "../../state/selectors";
+import { MODPACK_SYNC_COMMANDS, modpackTaskOp, UPGRADE_TASK_COMMAND } from "../../state/tasks";
 import { Card } from "../../ui/Card";
 import { Cover } from "../../ui/Cover";
 import { IconButton } from "../../ui/IconButton";
@@ -30,12 +35,18 @@ import type { MenuEntry } from "../../ui/Menu";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { Tag } from "../../ui/Tag";
 import { TextInput } from "../../ui/TextInput";
+import { CloneInstanceModal } from "./CloneInstanceModal";
 import { HERO_COPY, SOURCE_LABEL } from "./copy";
 import { ExportModpackModal } from "./ExportModpackModal";
 import styles from "./instance.module.css";
 import { CREATE_COMMANDS } from "./model";
+import { MODPACK_CARD_COPY } from "./modpack/copy";
 import { MoveInstanceModal } from "./MoveInstanceModal";
 import type { InstanceOps } from "./ops";
+import { PUBLISH_MENU_COPY } from "./publish-copy";
+import { PublishPackModal } from "./PublishPackModal";
+import { RevertUpgradeDialog } from "./RevertUpgradeDialog";
+import { UpgradeInstanceModal } from "./UpgradeInstanceModal";
 
 /** 头图高度：wide 档多给 20，方块 compact 档缩到 64。 */
 const HERO_HEIGHT = { compact: 164, regular: 164, wide: 184 } as const;
@@ -63,10 +74,20 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
   const deleteReason = lockReason(ops.locks.delete, "delete");
   const folderReason = ops.folderReason("instance");
   const exportReason = ops.exportReason;
+  const publishReason = ops.publishReason;
   const moveReason = ops.moveReason;
+  const cloneReason = ops.cloneReason;
+  const upgradeReason = ops.upgradeReason;
   const compact = tier === "compact";
   const [exporting, setExporting] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [cloning, setCloning] = useState(false);
+  const [upgrading, setUpgrading] = useState(false);
+  const [reverting, setReverting] = useState(false);
+  // 有升级记录才给「回滚升级」；占位项的目录还没落盘，不问。记录读不出来时菜单项照样在、禁用并说明原因
+  const upgradeRecord = useUpgradeRecord(inst.placeholder ? null : inst.id);
+  const record = upgradeRecord.status === "ready" ? upgradeRecord.data : null;
   // 方块、文字列、图钉、更多钮与启动胶囊同在一行，整行挂让位，走胶囊同一条 morph 弹簧：胶囊换面变宽变窄（自己按布局动画形变）时，
   // 图钉与更多钮跟着它的左缘滑过去，不再一帧瞬移、也不被还没缩回的胶囊盖住；文字列变高变矮时滑到新的居中位置。
   // 行本身是定宽的：只挂在动作那一小段上不行，那一段随胶囊变宽，让位会把它当成容器尺寸变化而不动。
@@ -81,6 +102,10 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
   // 改过一次名之后名称再回来时淡入，不和输入行在同一帧硬切；页面挂载时的名称跟着页面入场
   const [edited, setEdited] = useState(false);
   if (editing && !edited) setEdited(true);
+  // 头图在实例页的每个标签下都在，整合包的新版本检查由它在打开页面时发起（与 Mod 更新检查同一时刻）；
+  // 概览的整合包卡订阅同一个 key，不再另发。只认这一次查到的结果：重查失败时不拿上一次的结论接着亮
+  const modpackUpdate = useModpackUpdate(inst);
+  const modpackNewer = modpackUpdate.status === "ready" && modpackUpdate.data.kind === "checked" && modpackUpdate.data.newer !== null;
 
   // 侧栏满了：点了由状态层弹上限提示，所以图钉只标 aria-disabled、名称换成上限那一句
   const pinLabel = pinBlocked ? TOAST_COPY.pinLimit : inst.pinned ? HERO_COPY.unpin : HERO_COPY.pin;
@@ -97,6 +122,14 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
     { label: HERO_COPY.openFolder, icon: "folder", disabled: folderReason !== undefined, disabledReason: folderReason, onSelect: () => ops.openFolder("instance") },
     { label: HERO_COPY.exportModpack, icon: "modpack", disabled: exportReason !== undefined, disabledReason: exportReason, onSelect: () => setExporting(true) },
     { label: HERO_COPY.moveInstance, icon: "folder-open", disabled: moveReason !== undefined, disabledReason: moveReason, onSelect: () => setMoving(true) },
+    { label: HERO_COPY.cloneInstance, icon: "copy", disabled: cloneReason !== undefined, disabledReason: cloneReason, onSelect: () => setCloning(true) },
+    { label: HERO_COPY.upgradeInstance, icon: "arrow-up", disabled: upgradeReason !== undefined, disabledReason: upgradeReason, onSelect: () => setUpgrading(true) },
+    ...(upgradeRecord.status === "error"
+      ? [{ label: HERO_COPY.revertUpgrade, icon: "rollback" as const, disabled: true, disabledReason: errorText(upgradeRecord.error), onSelect: () => setReverting(true) }]
+      : record !== null
+        ? [{ label: HERO_COPY.revertUpgrade, icon: "rollback" as const, disabled: upgradeReason !== undefined, disabledReason: upgradeReason, onSelect: () => setReverting(true) }]
+        : []),
+    { label: PUBLISH_MENU_COPY.menuLabel, icon: "upload", disabled: publishReason !== undefined, disabledReason: publishReason, onSelect: () => setPublishing(true) },
     { kind: "separator" },
     needsReimport(inst)
       ? { label: MODPACK_REIMPORT_COPY.menuReimport, icon: "modpack", onSelect: () => go(reimportRoute(inst)) }
@@ -151,6 +184,13 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
                 {inst.modpack !== null && <Tag icon="layers">{modpackLabel(inst.modpack)}</Tag>}
                 {/* 随状态出现、消失的标签：消失时立即让出位置、原地淡出，后面的标签与（折行变化时）整个文字列滑到新位置 */}
                 <AnimatePresence mode="popLayout">
+                  {modpackNewer && (
+                    <StatusChip key="modpack-newer" appear={mounted.current}>
+                      <Tag tone="accent" icon="sparkle">
+                        {MODPACK_CARD_COPY.newerTag}
+                      </Tag>
+                    </StatusChip>
+                  )}
                   {view.kind === "broken" && (
                     <StatusChip key="broken" appear={mounted.current}>
                       <Tag tone="warn" icon="alert">
@@ -161,6 +201,13 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
                   {view.kind === "installing" && (
                     <StatusChip key="installing" appear={mounted.current}>
                       <InstallingTag instanceId={inst.id} />
+                    </StatusChip>
+                  )}
+                  {view.kind === "checking" && (
+                    <StatusChip key="checking" appear={mounted.current}>
+                      <Tag tone="info" icon="refresh">
+                        {PACK_CHECK_COPY.shortStatus}
+                      </Tag>
                     </StatusChip>
                   )}
                   {inst.activity === "backing_up" && (
@@ -174,6 +221,13 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
                     <StatusChip key="moving" appear={mounted.current}>
                       <Tag tone="info" icon="folder">
                         {HERO_COPY.moving}
+                      </Tag>
+                    </StatusChip>
+                  )}
+                  {inst.activity === "cloning" && (
+                    <StatusChip key="cloning" appear={mounted.current}>
+                      <Tag tone="info" icon="copy">
+                        {HERO_COPY.cloning}
                       </Tag>
                     </StatusChip>
                   )}
@@ -199,12 +253,13 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
               />
             )}
             <MoreMenu items={menu} size="lg" />
-            <LaunchCapsule instanceId={inst.id} size="lg" onMorphStart={row.sync} />
+            <LaunchCapsule instanceId={inst.id} size="lg" className={styles.heroCapsule} onMorphStart={row.sync} />
           </div>
         </Cover>
       </div>
       <AnimatePresence>
         {exporting && <ExportModpackModal key="export" inst={inst} lockReason={exportReason} savesReason={ops.exportSavesReason} onClose={() => setExporting(false)} />}
+        {publishing && <PublishPackModal key="publish" inst={inst} lockReason={publishReason} onClose={() => setPublishing(false)} />}
         {moving && (
           <MoveInstanceModal
             key="move"
@@ -217,6 +272,9 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
             onClose={() => setMoving(false)}
           />
         )}
+        {cloning && <CloneInstanceModal key="clone" inst={inst} lockReason={cloneReason} onClose={() => setCloning(false)} />}
+        {upgrading && <UpgradeInstanceModal key="upgrade" inst={inst} lockReason={upgradeReason} onClose={() => setUpgrading(false)} />}
+        {reverting && record !== null && <RevertUpgradeDialog key="revert" inst={inst} record={record} lockReason={upgradeReason} onClose={() => setReverting(false)} />}
       </AnimatePresence>
     </Card>
   );
@@ -237,15 +295,24 @@ function StatusChip({ ref, appear, children }: { ref?: Ref<HTMLSpanElement>; app
   );
 }
 
+/** 安装标签的模板：整合包的就地更新与回滚（含中断后的收尾）以及升级游戏版本借安装中的占用，标签按任务换说法。 */
+const INSTALLING_LABEL = { install: HERO_COPY.installing, update: HERO_COPY.updating, rollback: HERO_COPY.rollingBack, upgrade: HERO_COPY.upgrading } as const;
+
 /** 头图上的安装标签：自己订阅本实例任务的百分比文字，进度怎么走都只换这一枚标签，头图其余部分不重渲染。 */
 function InstallingTag({ instanceId }: { instanceId: string }) {
+  const mode = useLauncherSelector((s) => {
+    const task = installTask(s, instanceId);
+    if (task === null) return "install" as const;
+    if (task.spec.command === UPGRADE_TASK_COMMAND) return "upgrade" as const;
+    return modpackTaskOp(task) ?? ("install" as const);
+  });
   const pct = useLauncherSelector((s) => {
     const task = installTask(s, instanceId);
     if (task === null) return null;
     if (task.status === "running") return percent(task.progress);
-    // 新建、导入装好之后到落地重扫回来之前，实例还是安装中：写满格，与概览推满的横幅、「正在刷新」的说明卡一致，
-    // 不翻回「等待安装」（那会在同一格里换成另一宽度的字）。补全不在其中
-    return task.status === "done" && CREATE_COMMANDS.has(task.spec.command) ? percent(1) : null;
+    // 新建、导入与升级做完之后到落地重扫回来之前，实例还是安装中：写满格，与概览推满的横幅、「正在刷新」的说明卡一致，
+    // 不翻回「等待安装」（那会在同一格里换成另一宽度的字）。整合包的更新与回滚同样留到重扫回来，也写满格；补全不在其中
+    return task.status === "done" && (CREATE_COMMANDS.has(task.spec.command) || MODPACK_SYNC_COMMANDS.has(task.spec.command) || task.spec.command === UPGRADE_TASK_COMMAND) ? percent(1) : null;
   });
   // 排队时就按「等待安装」本身的宽度，不为还没开始的百分比在胶囊里留白；开始之后等宽数字、按最宽的「100%」占住并居中，
   // 百分比逐次变化时标签不变宽，个位数时留白分在两侧。排队换成安装中是换了一件事，标签变宽由标签行的让位接住
@@ -255,10 +322,11 @@ function InstallingTag({ instanceId }: { instanceId: string }) {
         {HERO_COPY.installingQueued}
       </Tag>
     );
-  const text = HERO_COPY.installing(pct);
+  const label = INSTALLING_LABEL[mode];
+  const text = label(pct);
   return (
     <Tag tone="info" icon="download" className={styles.num}>
-      <LabelSlot current={text} options={[text, HERO_COPY.installing(percent(1))]} />
+      <LabelSlot current={text} options={[text, label(percent(1))]} />
     </Tag>
   );
 }

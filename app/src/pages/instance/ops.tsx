@@ -1,17 +1,19 @@
-// 头图菜单、设置页「实例管理」与崩溃页共用的一组实例操作：重命名、固定、打开文件夹、导出整合包、移到别的游戏目录、补全与删除。
+// 头图菜单、设置页「实例管理」与崩溃页共用的一组实例操作：重命名、固定、打开文件夹、导出整合包、移到别的游戏目录、复制、
+// 升级游戏版本、补全与删除。
 // 几处入口的锁定判断与反馈都从这里出，保证完全一致（删除确认与实例库共用 delete.tsx）。动作一律经外层统一错误处理执行。
 
-import { ACTION_ERROR, lockReason } from "../../copy/flows";
+import { ACTION_ERROR, LAUNCH_COPY, lockReason } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf, type InstanceLocks } from "../../domain/instance-locks";
 import { instanceNameError, repairExit, repairRefusal } from "../../domain/rules";
 import { useRunner } from "../../shell/useRunner";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
-import { busyInstanceId } from "../../state/selectors";
+import { activeSession } from "../../state/selectors";
 import type { LauncherActions } from "../../state/store";
 import { HERO_COPY, LOCK_REASON, OVERVIEW_COPY } from "./copy";
 import { useDeleteInstance } from "./delete";
 import { workLock, type WorkLock } from "./model";
+import { PUBLISH_LOCK_REASON } from "./publish-copy";
 
 /** 打开文件夹的目标，与状态层动作的入参同一类型。 */
 export type FolderTarget = Parameters<LauncherActions["openFolder"]>[0];
@@ -37,12 +39,23 @@ export interface InstanceOps {
   settingsReason: string | undefined;
   /** 此刻不能导出整合包的原因；能导出为 undefined。菜单项与导出弹窗的主按钮共用它。 */
   exportReason: string | undefined;
+  /** 此刻不能发布为服务器整合包的原因；能发布为 undefined。菜单项与发布弹窗共用它。 */
+  publishReason: string | undefined;
   /** 此刻不能把存档带进整合包的原因；能带为 undefined。 */
   exportSavesReason: string | undefined;
   /** 此刻不能移到别的游戏目录的原因；能移为 undefined。菜单项与移动弹窗的主按钮共用它。 */
   moveReason: string | undefined;
+  /** 此刻不能复制的原因；能复制为 undefined。菜单项与复制弹窗的主按钮共用它。 */
+  cloneReason: string | undefined;
+  /** 此刻不能升级游戏版本（或回滚升级）的原因；能升级为 undefined。菜单项、升级弹窗与回滚确认框的主按钮共用它。 */
+  upgradeReason: string | undefined;
   /** 此刻不能补全的原因；能补全为 undefined。头图菜单、概览横幅、设置页与崩溃页的补全入口共用它。 */
   repairReason: string | undefined;
+  /**
+   * 此刻不能更新或回滚整合包的原因；能做为 undefined。整合包卡的更新、回到上一版、继续完成与回到中断前的版本，
+   * 以及差异摘要与回滚确认的主按钮共用它。跟随级别与清除备份只写记录，用 settingsReason。
+   */
+  modpackUpdateReason: string | undefined;
   /** 更新检查设置此刻改不了的原因：只写卷宗不碰 jar，游戏运行不挡；但要占住实例，安装、补全、改名、删除挡着。能改为 undefined。 */
   updateHoldReason: string | undefined;
   /** 此刻不能改动 Mod 的原因（启停、更新、移除、回滚）：既要换 jar（游戏运行、补全挡着），也要占住实例（改名、删除挡着）。能改动为 undefined。 */
@@ -77,6 +90,17 @@ export function exportReason(inst: InstanceSummary, work: WorkLock | null): stri
 }
 
 /**
+ * 发布为服务器整合包：只读实例目录，与导出整合包同级占用（Modifying）；游戏运行、存档备份与 Mod 改动不挡，
+ * 安装、补全、改名、删除、移动与复制挡住；占位项与损坏实例不可发布。
+ */
+export function publishReason(inst: InstanceSummary, work: WorkLock | null): string | undefined {
+  if (inst.placeholder) return PUBLISH_LOCK_REASON.placeholder;
+  if (work !== null) return PUBLISH_LOCK_REASON[work];
+  if (inst.status === "broken") return brokenBlockReason(inst, PUBLISH_LOCK_REASON.broken);
+  return undefined;
+}
+
+/**
  * 带上存档要把存档整份读走，后端在存档会变的时候以 instance_busy 拒绝：游戏启动或运行中，或者正在备份、恢复。
  * 这里提前禁用那一项；共用存档时别的实例挡住的情况要看隔离，这里不判，由后端报。
  */
@@ -97,6 +121,28 @@ export function moveReason(inst: InstanceSummary, locks: InstanceLocks): string 
 }
 
 /**
+ * 复制：整份读实例目录，游戏、安装、移动、改动与备份挡它，被当作基底、另一份复制不挡（见 InstanceLocks.clone）。
+ * 占位项的目录还没落盘；损坏的实例后端按未就绪拦下。
+ */
+export function cloneReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
+  if (inst.placeholder) return LOCK_REASON.clone.placeholder;
+  const locked = lockReason(locks.clone, "clone");
+  if (locked !== undefined) return locked;
+  return inst.status === "broken" ? brokenBlockReason(inst, LOCK_REASON.clone.broken) : undefined;
+}
+
+/**
+ * 升级游戏版本与回滚升级：重写版本 JSON、客户端 jar 与 Mod，与实例上的一切互斥（见 InstanceLocks.upgrade）。
+ * 占位项的目录还没落盘；损坏的实例后端按未就绪拦下。
+ */
+export function upgradeReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
+  if (inst.placeholder) return LOCK_REASON.upgrade.placeholder;
+  const locked = lockReason(locks.upgrade, "upgrade");
+  if (locked !== undefined) return locked;
+  return inst.status === "broken" ? brokenBlockReason(inst, LOCK_REASON.upgrade.broken) : undefined;
+}
+
+/**
  * 补全：修不好的实例后端一律拒绝，不管此刻排不排得上，说法取 rules 的 repairRefusal（整合包半成品说重新导入，其余照后端原文）；
  * 修得好的才看实例与基底的锁。整合包半成品在头图、概览与设置页先给重新导入，只有崩溃页的补全按钮不分这一支。
  */
@@ -105,12 +151,21 @@ export function repairReason(inst: InstanceSummary, locks: InstanceLocks): strin
   return refusal === null ? lockReason(locks.repair, "repair") : refusal;
 }
 
+/**
+ * 整合包的就地更新、回滚与中断后的收尾：后端按安装中占住实例连同基底链，挡它的与补全同一套锁（InstanceLocks.repair）。
+ * 占位项（新建、导入还没装完）的状态就是安装中，由这把锁挡住。损坏的实例要先修复，修不好的照 repairRefusal 说。
+ */
+export function modpackUpdateReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
+  if (inst.status === "broken") return brokenBlockReason(inst, LAUNCH_COPY.needsRepair);
+  return lockReason(locks.repair, "modpackUpdate");
+}
+
 export function useInstanceOps(inst: InstanceSummary): InstanceOps {
   const actions = useLauncherActions();
   const run = useRunner();
   const deleteInstance = useDeleteInstance();
   const id = inst.id;
-  const busy = useLauncherSelector((s) => busyInstanceId(s) === id);
+  const busy = useLauncherSelector((s) => activeSession(s, id) !== null);
   // 改名校验要全部实例名；只订阅名字，别的实例的进度与状态变化不让页面重渲染
   const ids = useLauncherSelector((s) => s.instances.map((i) => i.id), shallowArrayEqual);
   const installing = inst.status === "installing";
@@ -173,9 +228,13 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
     folderReason,
     settingsReason,
     exportReason: exportReason(inst, work),
+    publishReason: publishReason(inst, work),
     exportSavesReason: exportSavesReason(inst, busy),
     moveReason: moveReason(inst, locks),
+    cloneReason: cloneReason(inst, locks),
+    upgradeReason: upgradeReason(inst, locks),
     repairReason: repairReason(inst, locks),
+    modpackUpdateReason: modpackUpdateReason(inst, locks),
     updateHoldReason,
     modsReason: modsLock !== undefined ? modsLock : updateHoldReason,
     repair,

@@ -787,8 +787,8 @@ describe("新建实例：版本与加载器的联动", () => {
     ipc.overrides.set("list_manifest", async () => ({
       ...(await mockInvoke<ManifestDto>("list_manifest")),
       loader_errors: [
-        { loader: "forge", message: offline },
-        { loader: "neoforge", message: offline },
+        { loader: "forge", code: "install_failed", message: offline, detail: { network: "timeout" } },
+        { loader: "neoforge", code: "install_failed", message: offline, detail: { network: "timeout" } },
       ],
     }));
     await mount();

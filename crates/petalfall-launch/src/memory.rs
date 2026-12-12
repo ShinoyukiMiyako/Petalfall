@@ -1,10 +1,12 @@
 //! 内存配置：本机内存探测、按实例配置估算的自动分配，产出 `-Xmx` / `-Xms`。
 //!
 //! 自动分配分两步：先按实例的事实（加载器、启用的 Mod 数、整合包作者写的推荐值、Distant Horizons）
-//! 估出「这个实例需要多少」，再按「这台机器最多给多少」封顶：物理内存的一半，32 位 Java 另封 1 GB。
-//! 不按此刻的空闲内存缩小：`-Xmx` 只是上限，不会一开始就占满；给少了整合包会内存溢出崩溃、进度直接丢，
-//! 空闲不够只会卡一阵、关掉别的程序就恢复，所以空闲不足交给界面与启动日志提醒。
-//! 物理内存一半这条线同时是设置页滑杆的警示线与崩溃诊断里「调大内存」的上限，几处必须是同一个数。
+//! 估出「这个实例需要多少」，再按「这台机器最多给多少」封顶：物理内存总量，32 位 Java 另封 1 GB。
+//! 不按此刻的空闲内存缩小，也不留出给系统的份额：`-Xmx` 只是上限，不会一开始就占满；给少了整合包会内存溢出崩溃、
+//! 进度直接丢，内存紧张只会卡一阵、关掉别的程序就恢复，所以空闲不足交给界面与启动日志提醒。8 GB 的机器跑推荐
+//! 6 GB 的整合包，就照 6 GB 给。
+//! 物理内存总量这条线同时是设置页内存滑杆的最大值与崩溃诊断里「调大内存」的上限，几处必须是同一个数；
+//! 滑杆超过物理内存一半时的警示色只是提醒，不是上限。
 //!
 //! 系数的出处：基数与前段的每 Mod 增量取 PCL「估计没啥问题」一档（`PageSetupLaunch.GetRam` 的 RamTarget2），
 //! 后段斜率与拐点由 75 个真实 CurseForge 整合包作者填写的 `recommendedRam` 校准。
@@ -105,9 +107,9 @@ pub enum NeedFactor {
 /// 本机上限由哪条线定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LimitReason {
-    /// 物理内存的一半。
-    #[serde(rename = "half_physical")]
-    HalfPhysical,
+    /// 物理内存总量。
+    #[serde(rename = "physical")]
+    Physical,
     /// 32 位 Java 最多 1 GB。
     #[serde(rename = "java_32bit")]
     Java32Bit,
@@ -141,9 +143,10 @@ pub struct SystemMemory {
 }
 
 impl SystemMemory {
-    /// 物理内存的一半，向下取整到 1024 MB。推荐值与崩溃后「调大内存」的目标都不越过这条线。
-    pub fn half_cap_mb(self) -> u32 {
-        self.total_mb / 2 / 1024 * 1024
+    /// 物理内存总量，向下取整到 512 MB，即内存滑杆的最大值。推荐值与崩溃后「调大内存」的目标都不越过这条线：
+    /// 推荐值要画成滑杆上的标记，越过最大值就落到轨道外面。
+    pub fn cap_mb(self) -> u32 {
+        self.total_mb / ALIGN_MB * ALIGN_MB
     }
 }
 
@@ -216,19 +219,19 @@ fn saturate(mb: u64) -> u32 {
     u32::try_from(mb).unwrap_or(u32::MAX / ALIGN_MB * ALIGN_MB)
 }
 
-/// 这台机器最多给游戏多少堆。物理内存的一半不足 512 MB 的机器（虚拟机、容器）退到 512 MB，
+/// 这台机器最多给游戏多少堆。物理内存不足 512 MB 的机器（虚拟机、容器）退到 512 MB，
 /// 那是 JVM 能把原版跑起来的最低值。
 pub fn memory_limit(system: SystemMemory, java_64bit: bool) -> MemoryLimit {
-    let half = system.half_cap_mb().max(MIN_HEAP_MB);
-    if !java_64bit && JAVA_32BIT_MAX_MB < half {
+    let physical = system.cap_mb().max(MIN_HEAP_MB);
+    if !java_64bit && JAVA_32BIT_MAX_MB < physical {
         MemoryLimit {
             mb: JAVA_32BIT_MAX_MB,
             reason: LimitReason::Java32Bit,
         }
     } else {
         MemoryLimit {
-            mb: half,
-            reason: LimitReason::HalfPhysical,
+            mb: physical,
+            reason: LimitReason::Physical,
         }
     }
 }
@@ -446,7 +449,7 @@ mod tests {
         };
         let estimate = estimate_memory(&broken, SIXTEEN_GB, true);
         assert_eq!(estimate.need_mb, u32::MAX / 512 * 512);
-        assert_eq!(estimate.recommended_mb, 8192);
+        assert_eq!(estimate.recommended_mb, 16384);
     }
 
     #[test]
@@ -483,29 +486,24 @@ mod tests {
     }
 
     #[test]
-    fn limit_is_half_of_physical_memory() {
+    fn limit_is_physical_memory_aligned_down() {
         assert_eq!(
             memory_limit(SIXTEEN_GB, true),
             MemoryLimit {
-                mb: 8192,
-                reason: LimitReason::HalfPhysical
+                mb: 16384,
+                reason: LimitReason::Physical
             }
         );
-        // 6 GB 一半 3 GB；7 GB 一半 3.5 GB 向下取整到 3 GB。
-        let six = SystemMemory {
-            total_mb: 6144,
-            available_mb: 6000,
+        // 标称 8 GB 的机器系统报出 7.8 GB（8079 MB），向下取整到 7680。
+        let eight = SystemMemory {
+            total_mb: 8079,
+            available_mb: 5000,
         };
-        assert_eq!(memory_limit(six, true).mb, 3072);
-        let seven = SystemMemory {
-            total_mb: 7168,
-            available_mb: 7000,
-        };
-        assert_eq!(memory_limit(seven, true).mb, 3072);
-        // 1 GB 的虚拟机：一半不足 1024，退到 512。
+        assert_eq!(memory_limit(eight, true).mb, 7680);
+        // 不足 512 MB 的虚拟机退到 512。
         let vm = SystemMemory {
-            total_mb: 1024,
-            available_mb: 900,
+            total_mb: 400,
+            available_mb: 300,
         };
         assert_eq!(memory_limit(vm, true).mb, 512);
     }
@@ -519,16 +517,16 @@ mod tests {
                 reason: LimitReason::Java32Bit
             }
         );
-        // 物理内存一半本来就不到 1 GB 时，原因仍是物理内存。
+        // 物理内存本来就不到 1 GB 时，原因仍是物理内存。
         let vm = SystemMemory {
-            total_mb: 1024,
-            available_mb: 900,
+            total_mb: 768,
+            available_mb: 600,
         };
         assert_eq!(
             memory_limit(vm, false),
             MemoryLimit {
                 mb: 512,
-                reason: LimitReason::HalfPhysical
+                reason: LimitReason::Physical
             }
         );
         let estimate = estimate_memory(&profile(LoaderClass::Vanilla, 0), SIXTEEN_GB, false);
@@ -545,18 +543,41 @@ mod tests {
         };
         let estimate = estimate_memory(&profile(LoaderClass::Modded, 120), busy, true);
         assert_eq!(estimate.recommended_mb, 5632);
-        // 500 个 Mod 需要 8192 + 235 × 6 = 9602 -> 9728，16 GB 的机器最多给 8192。
+        // 500 个 Mod 需要 8192 + 235 × 6 = 9602 -> 9728：超过物理内存的一半，16 GB 的机器照样给满。
         let estimate = estimate_memory(&profile(LoaderClass::Modded, 500), SIXTEEN_GB, true);
         assert_eq!(estimate.need_mb, 9728);
-        assert_eq!(estimate.limit.mb, 8192);
+        assert_eq!(estimate.limit.mb, 16384);
+        assert_eq!(estimate.recommended_mb, 9728);
+        // 8 GB 的机器跑推荐 6 GB 的整合包：照推荐给 6144，不再被物理内存的一半压到 4096。
+        let eight = SystemMemory {
+            total_mb: 8192,
+            available_mb: 4500,
+        };
+        let pack = MemoryProfile {
+            modpack_recommended_mb: Some(6144),
+            ..profile(LoaderClass::Modded, 230)
+        };
+        let estimate = estimate_memory(&pack, eight, true);
+        assert_eq!(estimate.need_mb, 6144);
+        assert_eq!(estimate.recommended_mb, 6144);
+        // 需求超过物理内存总量才封顶：650 个 Mod 需要 10752，8 GB 的机器最多给 8192。
+        let estimate = estimate_memory(&profile(LoaderClass::Modded, 650), eight, true);
+        assert_eq!(estimate.need_mb, 10752);
+        assert_eq!(
+            estimate.limit,
+            MemoryLimit {
+                mb: 8192,
+                reason: LimitReason::Physical
+            }
+        );
         assert_eq!(estimate.recommended_mb, 8192);
-        // 4 GB 的机器跑原版：需要 2560，最多给 2048。
+        // 4 GB 的机器跑原版：需要 2560，照需求给。
         let small = SystemMemory {
             total_mb: 4096,
             available_mb: 2500,
         };
         let estimate = estimate_memory(&profile(LoaderClass::Vanilla, 0), small, true);
-        assert_eq!(estimate.recommended_mb, 2048);
+        assert_eq!(estimate.recommended_mb, 2560);
     }
 
     #[test]
@@ -569,7 +590,7 @@ mod tests {
             serde_json::to_value(&advice.estimate).unwrap(),
             serde_json::json!({
                 "need_mb": 5632,
-                "limit": {"mb": 8192, "reason": "half_physical"},
+                "limit": {"mb": 16384, "reason": "physical"},
                 "recommended_mb": 5632,
                 "factors": [
                     {"kind": "base", "loader": "modded", "mb": 2765},

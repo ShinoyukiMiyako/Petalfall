@@ -1,4 +1,4 @@
-// dev 与 beta 通道的分发链路：三个存储桶的上传目标、对象键和公网地址，以及带 x-size、x-sources 的更新清单的生成与校验。
+// 三个通道的分发链路：三个存储桶的上传目标、对象键和公网地址，以及带 x-size、x-sources 的更新清单的生成与校验。
 // 通道由版本号推出，桶里的前缀和清单说明的来源都按它分：调用方不另传通道，版本号和前缀就不会对不上。
 // 上传、读回、清单都从这里取地址：传进哪个桶、从哪个主机读回、清单里写哪个地址，三者不会各算各的。
 // 源名、主机白名单与启动器编译进去的、香港机 put-manifest 校验的是同一份；改这里要同时改那两处。
@@ -22,7 +22,7 @@ const USAGE = [
   "upload-targets 带 --only 时只打印点名的桶，选中的桶里有 R2 时才要账户 ID。",
   "optional-mirrors 打印这个键所在通道上传不上也照样发版的桶，一行一个。",
   "上传记录是 upload-to-mirrors.sh 写的那份，清单只列它记为传上的桶。",
-  "build 的说明文件：beta 版本必须给，dev 版本不许给。compare 按 semver 优先级打印 -1、0 或 1。",
+  "build 的说明文件：beta 与 stable 版本必须给，dev 版本不许给。compare 按 semver 优先级打印 -1、0 或 1。",
   "next-beta 打印 tag 列表（每行一个）里 v<基础号>-beta.<N> 的最大 N 加 1，没有就打印 1。",
 ].join("\n");
 
@@ -31,10 +31,12 @@ const PLATFORM = "windows-x86_64";
 // 到客户端直接解析失败。用 [0-9] 不用 \d，与那边同一种写法。
 const NUM = "(?:0|[1-9][0-9]*)";
 const CORE = `${NUM}\\.${NUM}\\.${NUM}`;
-// 通道名就是桶里的前缀。没有 stable：正式版的流水线和桶上的保护规则都还没有，写进 stable/ 的对象没有任何规则管。
+// 通道名就是桶里的前缀，各前缀的保护规则（禁止覆盖写、保留锁、过期）设在桶上，见 docs/architecture.md「自更新的清单与下载源」。
+// 没有预发布标识的是正式版。
 const CHANNELS = Object.freeze({
   dev: new RegExp(`^${CORE}-dev\\.${NUM}$`),
   beta: new RegExp(`^${CORE}-beta\\.${NUM}$`),
+  stable: new RegExp(`^${CORE}$`),
 });
 const CHANNEL_NAMES = Object.freeze(Object.keys(CHANNELS));
 // 与 put-manifest 的 SEMVER 同一套形状；预发布里纯数字段的前导零另在 parseSemver 里拦
@@ -94,10 +96,11 @@ const MIRROR_NAMES = Object.freeze(MIRRORS.map(({ name }) => name));
 
 // 各通道上传不上也照样发版的桶：它们不进清单，其余源照发。dev 每次推送都自动发版、只给内部试用，托管机到杭州 OSS
 // 时快时慢（慢时一个包传二十多分钟，publish 撞上作业时限，这一版就谁都收不到），少了 cn 只是让大陆用户改走 hk；
-// beta 每版经人审批后发给测试用户，哪个桶传不上都停发、重跑。github 源不是桶，每份清单都有。键与 CHANNELS 一一对应。
+// beta 与 stable 每版经人审批后才发，哪个桶传不上都停发、重跑。github 源不是桶，每份清单都有。键与 CHANNELS 一一对应。
 const OPTIONAL_MIRRORS = Object.freeze({
   dev: Object.freeze(["cn"]),
   beta: Object.freeze([]),
+  stable: Object.freeze([]),
 });
 
 export function optionalMirrors(channel) {
@@ -152,7 +155,7 @@ function requireSegment(value, what) {
 export function channelOf(version) {
   const channel = typeof version === "string" ? CHANNEL_NAMES.find((name) => CHANNELS[name].test(version)) : undefined;
   if (channel === undefined) {
-    throw new Error(`认不出版本号的通道：应为 X.Y.Z-<通道>.N，通道只能是 ${CHANNEL_NAMES.join("、")}，数字段不带前导零：${JSON.stringify(version)}`);
+    throw new Error(`认不出版本号的通道：应为 X.Y.Z-dev.N、X.Y.Z-beta.N 或 X.Y.Z，数字段不带前导零：${JSON.stringify(version)}`);
   }
   return channel;
 }
@@ -160,8 +163,8 @@ export function channelOf(version) {
 // 目录带运行标识 <运行号>-<运行次数>（GITHUB_RUN_ID 与 GITHUB_RUN_ATTEMPT）：桶上禁止覆盖写，同一个键只能写一次。
 // 只带运行次数不够：beta 序号只数已建的 tag，stage 传完包、建 tag 之前失败的运行不占号，下一次运行算出同一个版本号，
 // 运行次数又从 1 起，键就撞上上次留在 beta/ 下、覆盖不了也删不掉的对象，stage 报错，白用一次签名审批。
-// 运行号每次运行都不同、重跑时不变，运行次数再把同一次运行的各次重跑分开。dev 的版本号本身带运行序号，
-// 两条通道仍用同一套键规则。
+// 运行号每次运行都不同、重跑时不变，运行次数再把同一次运行的各次重跑分开。正式版的版本号写死在 tauri.conf.json 里，
+// 重来一次同样是同一个号；dev 的版本号本身带运行序号，各通道仍用同一套键规则。
 const RUN = /^[1-9][0-9]*-[1-9][0-9]*$/;
 
 export function objectKey(version, run, fileName) {
@@ -175,7 +178,7 @@ export function objectKey(version, run, fileName) {
 }
 
 // 前缀只认通道表里的几个，不放宽成任意前缀：OSS 的 RAM 子用户各自只放行本通道的前缀，R2 的凭据却能写整个桶，
-// 这里是 R2 唯一的防线。写到别的前缀就落在桶的规则之外，dev/ 的 30 天过期、beta/ 的禁止覆盖写与锁都管不到它。
+// 这里是 R2 唯一的防线。写到别的前缀就落在桶的规则之外，dev/ 的 30 天过期、beta/ 与 stable/ 的禁止覆盖写与锁都管不到它。
 function requireObjectKey(key) {
   const parts = typeof key === "string" ? key.split("/") : [];
   if (parts.length !== 3 || !Object.hasOwn(CHANNELS, parts[0]) || !parts.slice(1).every((part) => SEGMENT.test(part))) {
@@ -183,11 +186,12 @@ function requireObjectKey(key) {
   }
 }
 
-// beta 每版一个永久保留的 Release，tag 是 v<版本>。传成别的（比如 dev 的滚动预发布 dev-build），github 源就指向那个
+// beta 与 stable 每版一个永久保留的 Release，tag 是 v<版本>。传成别的（比如 dev 的滚动预发布 dev-build），github 源就指向那个
 // tag 的附件，它下次重建时被删，清单的 url 和 github 源一起 404。dev 的 tag 由工作流定，这里不管。
 function requireReleaseTag(version, tag) {
-  if (channelOf(version) === "beta" && tag !== `v${version}`) {
-    throw new Error(`beta 版本 ${version} 的 tag 应为 v${version}，实际 ${JSON.stringify(tag)}`);
+  const channel = channelOf(version);
+  if (channel !== "dev" && tag !== `v${version}`) {
+    throw new Error(`${channel} 版本 ${version} 的 tag 应为 v${version}，实际 ${JSON.stringify(tag)}`);
   }
 }
 
@@ -214,7 +218,7 @@ function readNotes(path) {
   return text;
 }
 
-// dev 每次推送都自动发版、没人写说明，沿用提交号；beta 每版都经人审，说明取自晋级 PR 的「## 更新说明」，缺了就不发
+// dev 每次推送都自动发版、没人写说明，沿用提交号；beta 与 stable 每版都经人审，说明取自合并出这次推送的 PR 的「## 更新说明」，缺了就不发
 function releaseNotes(version, commit, notesFile) {
   const channel = channelOf(version);
   switch (channel) {
@@ -222,7 +226,8 @@ function releaseNotes(version, commit, notesFile) {
       if (notesFile !== undefined) throw new Error(`dev 版本的说明固定写提交号，不收说明文件：${notesFile}`);
       return `dev 分支 ${commit.slice(0, 8)} 的自动构建`;
     case "beta":
-      if (notesFile === undefined) throw new Error(`beta 版本 ${version} 必须给说明文件`);
+    case "stable":
+      if (notesFile === undefined) throw new Error(`${channel} 版本 ${version} 必须给说明文件`);
       return readNotes(notesFile);
     default:
       throw new Error(`通道 ${channel} 没有定义说明从哪来`);
@@ -328,7 +333,7 @@ export function sourceUrls({ version, run, fileName, repo, tag, mirrors }) {
 
 // url 是 dev.35 及更早的客户端唯一会用的源，取 github：三个桶里 dev/ 下的对象 30 天后被生命周期规则删掉，dev 停更
 // 超过 30 天时，指向桶的 url 会让旧客户端一直 404；github 附件跟着当前的滚动预发布走，预发布不重建就一直在、不会过期。
-// beta 没有旧客户端，照样取 github：每版一个永久保留的 Release，附件地址就是这一版的永久地址。
+// beta 与 stable 没有旧客户端，照样取 github：每版一个永久保留的 Release，附件地址就是这一版的永久地址。
 // x-sources 是新客户端的完整候选表，含 url 本身；新客户端按它换源，url 取哪个源不影响它们。
 // 它只列 mirrors 里的桶：客户端只在清单列出的源之间换，缺了 cn 就从剩下的源里挑。
 export function buildManifest({ version, notes, pubDate, signature, size, run, fileName, repo, tag, mirrors }) {

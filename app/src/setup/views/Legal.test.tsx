@@ -140,7 +140,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe.each(["zh", "en"] as const)("必须出现的声明（%s）", (lang) => {
+describe.each(["zh", "zh-TW", "en"] as const)("必须出现的声明（%s）", (lang) => {
   const { legal } = COPY[lang];
 
   it("标题和说明写明协议与无担保", async () => {
@@ -149,7 +149,7 @@ describe.each(["zh", "en"] as const)("必须出现的声明（%s）", (lang) => 
     const lead = document.querySelector("header p")?.textContent;
     expect(lead).toBe(legal.freeSoftware);
     expect(lead).toContain(APP_LICENSE);
-    expect(lead).toMatch(lang === "zh" ? /不提供任何担保/ : /no warranty/);
+    expect(lead).toMatch({ zh: /不提供任何担保/, "zh-TW": /不提供任何擔保/, en: /no warranty/ }[lang]);
   });
 
   it("协议全文只有英文版要说明", async () => {
@@ -181,7 +181,7 @@ describe.each(["zh", "en"] as const)("必须出现的声明（%s）", (lang) => 
   // 素材不按 AGPL 授权：只说代码可按协议转发和修改，素材的许可另起一句写明
   it("说明只讲程序代码，素材许可另有一句", async () => {
     await show({}, lang);
-    expect(legal.freeSoftware).toMatch(lang === "zh" ? /程序代码是自由软件/ : /program code is free software/);
+    expect(legal.freeSoftware).toMatch({ zh: /程序代码是自由软件/, "zh-TW": /程式碼是自由軟體/, en: /program code is free software/ }[lang]);
     expect(main()).toContain(legal.assets);
     expect(legal.assets).toContain(ASSET_LICENSE);
   });
@@ -258,7 +258,7 @@ describe("协议全文", () => {
 
   it("读失败时说明并带上原因（标题已点名是哪份，原因里不再说一遍），清单、源代码和商标声明都还在", async () => {
     const onOpenExternal = vi.fn();
-    await show({ loadLicenseText: () => Promise.reject(new BundledFileError("协议全文", "/LICENSE.txt 返回 404")), onOpenExternal });
+    await show({ loadLicenseText: () => Promise.reject(new BundledFileError("license", { kind: "status", url: "/LICENSE.txt", status: 404 })), onOpenExternal });
     const alert = document.querySelector('[role="alert"]');
     expect([...(alert?.children ?? [])].map((p) => p.textContent)).toEqual([COPY.zh.legal.licenseFailed, "/LICENSE.txt 返回 404"]);
     expect(licenseRegion()).toBeNull();
@@ -274,7 +274,7 @@ describe("协议全文", () => {
   });
 
   it("读失败记日志，不只是画在界面上：记的是整个错误，message 里看得出是哪份没读到", async () => {
-    const failure = new BundledFileError("协议全文", "/LICENSE.txt 返回 503");
+    const failure = new BundledFileError("license", { kind: "status", url: "/LICENSE.txt", status: 503 });
     await show({ loadLicenseText: () => Promise.reject(failure) });
     expect(console.error).toHaveBeenCalledWith("协议页读取失败", failure);
     expect(failure.message).toBe("无法读取协议全文：/LICENSE.txt 返回 503");
@@ -311,8 +311,8 @@ describe.each([
   });
 
   it("读失败时只在它自己的标签下说明并带上原文，协议全文、清单和声明都还在", async () => {
-    const path = prop === "loadAdditionalTerms" ? "/LICENSE-ADDITIONAL-TERMS.md" : "/LICENSE-ASSETS.md";
-    await show({ [prop]: () => Promise.reject(new BundledFileError(name, `${path} 返回 404`)) });
+    const [file, path] = prop === "loadAdditionalTerms" ? (["additionalTerms", "/LICENSE-ADDITIONAL-TERMS.md"] as const) : (["assetLicense", "/LICENSE-ASSETS.md"] as const);
+    await show({ [prop]: () => Promise.reject(new BundledFileError(file, { kind: "status", url: path, status: 404 })) });
     expect(document.querySelector('[role="alert"]')).toBeNull();
     expect(licenseRegion()?.textContent).toBe(LICENSE);
 

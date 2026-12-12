@@ -144,15 +144,16 @@ function validateUsername(name: string): string[] {
 export function normalizeServerUrl(input: string): string {
   const trimmed = input.trim();
   if (trimmed === "") throw new IpcError("invalid_argument", "验证服务器地址为空");
+  const detail = { field: "url", reason: "bad_auth_server", url: input };
   const withScheme = trimmed.includes("://") ? trimmed : `https://${trimmed}`;
   let url: URL;
   try {
     url = new URL(withScheme);
   } catch (e) {
-    throw new IpcError("invalid_argument", `网址无效：${input}（${String(e)}）`);
+    throw new IpcError("invalid_argument", `网址无效：${input}（${String(e)}）`, detail);
   }
   if ((url.protocol !== "http:" && url.protocol !== "https:") || url.hostname === "") {
-    throw new IpcError("invalid_argument", `网址无效：${input}`);
+    throw new IpcError("invalid_argument", `网址无效：${input}`, detail);
   }
   return url.href;
 }
@@ -373,6 +374,11 @@ export function changeMockAccountInBackground(uuid: string, patch: Partial<Pick<
 /** 给材质 mock 用：账户是否存在。 */
 export function hasMockAccount(uuid: string): boolean {
   return store.credential.some((a) => a.uuid === uuid) || store.offline.some((a) => a.uuid === uuid);
+}
+
+/** 给换皮肤 mock 判账户类型、状态与服务器地址：凭据账户（微软、外置）的记录；离线账户与不存在的账户为 undefined。 */
+export function mockCredentialAccount(uuid: string): AccountDto | undefined {
+  return store.credential.find((a) => a.uuid === uuid);
 }
 
 /** 给启动 mock 判定能否以离线方式进单人：账户名、是不是离线账户、登录是否已被判定失效。 */

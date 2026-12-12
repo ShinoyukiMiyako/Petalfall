@@ -15,6 +15,7 @@ import {
   setMockModFileBusy,
   setMockVersionChannel,
   setMockVersionDelisted,
+  setMockVersionDependencies,
   setMockVersionListTruncated,
 } from "./mock/handlers/mods";
 import { beginMockTask, endMockTask } from "./mock/handlers/tasks";
@@ -25,8 +26,10 @@ import {
   installedSources,
   listMods,
   matchInstances,
+  modDependencyReport,
   modUpdateChangelog,
   modVersionList,
+  planDependencyRepair,
   planInstall,
   removeMod,
   setModEnabled,
@@ -34,6 +37,8 @@ import {
   setModsEnabled,
   setModUpdateHold,
   updateMod,
+  type ModDependency,
+  type PlannedItem,
   type UpdateHold,
 } from "./mods";
 import { CORE_EVENT, cancelTask } from "./tasks";
@@ -126,9 +131,17 @@ describe("实例 Mod 列表", () => {
     const results = await addLocalMods(MOCK_MOD_INSTANCE, ["D:\\dl\\extra.jar", "D:\\dl\\handmade-1.0.jar", "D:\\dl\\Shout.JAR", "D:\\dl\\notes.txt"]);
     expect(results).toEqual([
       { status: "ok", source: "D:\\dl\\extra.jar", file_name: "extra.jar" },
-      { status: "error", source: "D:\\dl\\handmade-1.0.jar", error: { code: "local_mod_refused", message: "mods 目录中已有 handmade-1.0.jar。请先移除该文件再添加", detail: { path: "D:\\dl\\handmade-1.0.jar" } } },
+      {
+        status: "error",
+        source: "D:\\dl\\handmade-1.0.jar",
+        error: {
+          code: "local_mod_refused",
+          message: "mods 目录中已有 handmade-1.0.jar。请先移除该文件再添加",
+          detail: { path: "D:\\dl\\handmade-1.0.jar", reason: "name_taken", file_name: "handmade-1.0.jar" },
+        },
+      },
       { status: "ok", source: "D:\\dl\\Shout.JAR", file_name: "Shout.jar" },
-      { status: "error", source: "D:\\dl\\notes.txt", error: { code: "local_mod_refused", message: "notes.txt 不是 .jar 文件", detail: { path: "D:\\dl\\notes.txt" } } },
+      { status: "error", source: "D:\\dl\\notes.txt", error: { code: "local_mod_refused", message: "notes.txt 不是 .jar 文件", detail: { path: "D:\\dl\\notes.txt", reason: "not_jar", file_name: "notes.txt" } } },
     ]);
     expect(mockModFileCount(MOCK_MOD_INSTANCE)).toBe(before + 2);
     const listed = await listMods(MOCK_MOD_INSTANCE);
@@ -167,7 +180,7 @@ describe("移除", () => {
     expect((await rollbackChecks(MOCK_MOD_INSTANCE)).at(-1)).toEqual({
       event_id: history[history.length - 1].id,
       can_rollback: false,
-      reason: "移除事件不支持回滚，文件已从磁盘删除",
+      reason: { kind: "remove" },
     });
     // 卷宗条目已摘：同工程在落位矩阵里不再是「已安装」。
     const matrix = await matchInstances("modrinth", "AANobbMI", "mod", null);
@@ -258,7 +271,7 @@ describe("更新检查与更新", () => {
     const restored = await listMods(MOCK_MOD_INSTANCE);
     expect(restored[0]).toMatchObject({ file_name: "AANobbMI-0.5.3.jar", source: { version_id: "sodium-053", version_number: "0.5.3" } });
     const checks = await rollbackChecks(MOCK_MOD_INSTANCE);
-    expect(checks.find((c) => c.event_id === update.id)).toEqual({ event_id: update.id, can_rollback: false, reason: "该更新已回滚" });
+    expect(checks.find((c) => c.event_id === update.id)).toEqual({ event_id: update.id, can_rollback: false, reason: { kind: "reverted" } });
     const twice = await failure(rollback(MOCK_MOD_INSTANCE, update.id));
     expect(twice.detail).toEqual({ causes: [`事件 ${update.id} 已回滚，不能重复回滚`] });
   });
@@ -267,8 +280,8 @@ describe("更新检查与更新", () => {
     await installMod("task-forge", mockGameDir(), "1.20.1-Forge", "modrinth", "AANobbMI", "sodium-053");
     const outcome = await updateMod("task-forge-up", mockGameDir(), "1.20.1-Forge", "AANobbMI-0.5.3.jar", "sodium-060");
     expect(outcome.file_name).toBe("AANobbMI-0.6.0.jar");
-    expect(outcome.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划"]);
-    expect(Object.keys(await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060")).sort()).toEqual(["items", "skipped"]);
+    expect(outcome.skipped).toEqual([{ kind: "no_compatible_version", project: "Fabric API" }]);
+    expect(Object.keys(await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060", [])).sort()).toEqual(["items", "optional", "skipped"]);
   });
 
   it("停用的 Mod 更新后仍停用：落盘与返回都带 .disabled，卷宗与历史按启用态文件名记账", async () => {
@@ -600,16 +613,16 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
     expect(matrix[0].best_version?.version_id).toBe("sodium-121");
     expect(matrix[2].installed).toEqual({ file_name: "AANobbMI-0.5.3.jar", version_id: "sodium-053", version_number: "0.5.3", world: null });
     expect(matrix[2].best_version?.version_id).toBe("sodium-060");
-    expect(matrix[3].compatibility).toEqual({ kind: "mismatch", reason: "需要 Fabric/NeoForge，该实例安装的是 Forge" });
-    expect(matrix[4].compatibility).toEqual({ kind: "mismatch", reason: "该实例未安装 Mod 加载器" });
+    expect(matrix[3].compatibility).toEqual({ kind: "mismatch", reason: { kind: "loader_mismatch", needed: ["fabric", "neoforge"], installed: ["forge"] } });
+    expect(matrix[4].compatibility).toEqual({ kind: "mismatch", reason: { kind: "no_mod_loader" } });
     expect(matrix[4].best_version).toBeNull();
-    expect(matrix[6].compatibility).toEqual({ kind: "mismatch", reason: "需要 Fabric/NeoForge，该实例安装的是 Forge" });
+    expect(matrix[6].compatibility).toEqual({ kind: "mismatch", reason: { kind: "loader_mismatch", needed: ["fabric", "neoforge"], installed: ["forge"] } });
 
     // 1.20.1 的 Fabric 实例只认 1.20.1 的版本：只有 1.21.1 版本的工程判为不支持这个 MC 版本
     const create = await matchInstances("modrinth", "LNytGWDc", "mod", "create-604");
-    expect(create.find((m) => m.version_id === "1.21.1-Fabric")?.compatibility).toEqual({ kind: "mismatch", reason: "需要 NeoForge，该实例安装的是 Fabric" });
+    expect(create.find((m) => m.version_id === "1.21.1-Fabric")?.compatibility).toEqual({ kind: "mismatch", reason: { kind: "loader_mismatch", needed: ["neoforge"], installed: ["fabric"] } });
     const lithium = await matchInstances("modrinth", "gvQqBUqZ", "mod", "lith-0143");
-    expect(lithium.find((m) => m.version_id === "1.20.1-Fabric")?.compatibility).toEqual({ kind: "mismatch", reason: "不支持 MC 1.20.1" });
+    expect(lithium.find((m) => m.version_id === "1.20.1-Fabric")?.compatibility).toEqual({ kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: "1.20.1" } });
 
     // 指定版本：整个矩阵只按它判。
     const pinned = await matchInstances("modrinth", "mOgUt4GM", "mod", "mm-7");
@@ -622,30 +635,32 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
       ["RLCraft", "incompatible", "mismatch"],
       ["樱花生存", "incompatible", "mismatch"],
     ]);
-    expect(pinned[2].compatibility).toEqual({ kind: "mismatch", reason: "不支持 MC 1.21" });
+    expect(pinned[2].compatibility).toEqual({ kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: "1.21" } });
   });
 
   it("计划列出必需前置并跳过已装的；找不到适配版本的前置进跳过说明", async () => {
-    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060");
+    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", []);
     expect(plan.items.map((i) => [i.version.version_id, i.required_by, i.already_satisfied, i.title])).toEqual([
       ["sodium-060", null, false, "Sodium"],
       // 实例里已有 Fabric API（旧版）：沿用，不擅自升级。
       ["fapi-0922", "AANobbMI", true, "Fabric API"],
     ]);
-    expect(plan.skipped).toEqual(["可选前置 Mod Menu 未自动安装，需要时请手动添加"]);
+    // 可选前置 Mod Menu 列出来等玩家勾选，不再是一句跳过说明
+    expect(plan.optional).toEqual([{ project_id: "mOgUt4GM", title: "Mod Menu", declared_by: "AANobbMI" }]);
+    expect(plan.skipped).toEqual([]);
 
-    const forge = await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060");
+    const forge = await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060", []);
     expect(forge.items).toHaveLength(1);
-    expect(forge.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划", "可选前置 Mod Menu 未自动安装，需要时请手动添加"]);
+    expect(forge.skipped).toEqual([{ kind: "no_compatible_version", project: "Fabric API" }]);
 
-    const same = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "gvQqBUqZ", "lith-060");
+    const same = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "gvQqBUqZ", "lith-060", []);
     expect(same.items[0].already_satisfied).toBe(true);
-    expect(await failure(planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "nope"))).toMatchObject({ code: "mod_version_not_found" });
+    expect(await failure(planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "nope", []))).toMatchObject({ code: "mod_version_not_found" });
   });
 
   it("已装的前置在平台上下架后仍算已满足：计划照常列出并标明，装 Mod 继续，不换版本", async () => {
     setMockVersionDelisted("modrinth", "P7dR8mSH", "fapi-0922", true);
-    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060");
+    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", []);
     expect(plan.items).toHaveLength(2);
     expect(plan.items[0].delisted).toBeUndefined();
     expect("delisted" in plan.items[0]).toBe(false);
@@ -660,7 +675,7 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
       download_url: null,
       dependencies: [],
     });
-    expect(plan.skipped).toEqual(["可选前置 Mod Menu 未自动安装，需要时请手动添加"]);
+    expect(plan.skipped).toEqual([]);
 
     expect((await installMod("t-delisted", mockGameDir(), MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060")).file_name).toBe("AANobbMI-0.6.0.jar");
     // 只落下主项，下架的 Fabric API 原样留着、卷宗记录不变。
@@ -674,9 +689,112 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
 
     // 平台上还在的时候照旧取平台给的版本信息，不带这个标记。
     setMockVersionDelisted("modrinth", "P7dR8mSH", "fapi-0922", false);
-    const listed = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060");
+    const listed = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", []);
     expect(listed.items[1].delisted).toBeUndefined();
     expect(listed.items[1].version.file_size).not.toBeNull();
+  });
+});
+
+describe("安装计划里的可选前置", () => {
+  const SODIUM = "AANobbMI-0.5.3.jar";
+  const MOD_MENU = { project_id: "mOgUt4GM", title: "Mod Menu", declared_by: "AANobbMI" };
+  const rows = (plan: { items: PlannedItem[] }) => plan.items.map((i) => [i.version.version_id, i.required_by, i.already_satisfied]);
+  const dep = (project_id: string, kind: "required" | "optional"): ModDependency => ({ project_id, version_id: null, kind });
+
+  it("没勾选时列在 optional 里、不进跳过说明，declared_by 是声明它的那一项", async () => {
+    // 移走 Sodium 后装 Iris：Sodium 0.6.0 作为必需前置进计划，Mod Menu 是它声明的可选前置
+    await removeMod(MOCK_MOD_INSTANCE, SODIUM);
+    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "YL57xq9U", "iris-171", []);
+    expect(rows(plan)).toEqual([
+      ["iris-171", null, false],
+      ["sodium-060", "YL57xq9U", false],
+      ["fapi-0922", "AANobbMI", true],
+    ]);
+    expect(plan.optional).toEqual([MOD_MENU]);
+    expect(plan.skipped).toEqual([]);
+  });
+
+  it("勾选后与必需前置走同一条解析：进 items、记在声明它的那一项名下，并带出它自己的必需前置", async () => {
+    setMockVersionDependencies("modrinth", "mm-7", [dep("uXXizFIs", "required")]);
+    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", ["mOgUt4GM"]);
+    expect(plan.items.map((i) => [i.version.version_id, i.required_by, i.already_satisfied, i.title])).toEqual([
+      ["sodium-060", null, false, "Sodium"],
+      ["fapi-0922", "AANobbMI", true, "Fabric API"],
+      ["mm-7", "AANobbMI", false, "Mod Menu"],
+      ["fc-601", "mOgUt4GM", false, "FerriteCore"],
+    ]);
+    // 勾选了的仍列在 optional 里，玩家才能取消勾选
+    expect(plan.optional).toEqual([MOD_MENU]);
+    expect(plan.skipped).toEqual([]);
+  });
+
+  it("下一层的可选前置照样列出；上一层取消勾选后，留在集合里的下一层勾选不起作用", async () => {
+    setMockVersionDependencies("modrinth", "mm-7", [dep("uXXizFIs", "optional")]);
+    const both = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", ["mOgUt4GM", "uXXizFIs"]);
+    expect(rows(both)).toEqual([
+      ["sodium-060", null, false],
+      ["fapi-0922", "AANobbMI", true],
+      ["mm-7", "AANobbMI", false],
+      ["fc-601", "mOgUt4GM", false],
+    ]);
+    expect(both.optional).toEqual([MOD_MENU, { project_id: "uXXizFIs", title: "FerriteCore", declared_by: "mOgUt4GM" }]);
+
+    const none = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", []);
+    expect(await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", ["uXXizFIs", "nope"])).toEqual(none);
+    expect(none.optional).toEqual([MOD_MENU]);
+  });
+
+  it("实例里已装着的不列出，勾选了也不进计划", async () => {
+    await installMod("t-mm", mockGameDir(), MOCK_MOD_INSTANCE, "modrinth", "mOgUt4GM", "mm-7");
+    const plan = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", []);
+    expect(rows(plan)).toEqual([
+      ["sodium-060", null, false],
+      ["fapi-0922", "AANobbMI", true],
+    ]);
+    expect(plan.optional).toEqual([]);
+    expect(plan.skipped).toEqual([]);
+    expect(await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", ["mOgUt4GM"])).toEqual(plan);
+  });
+
+  it("被别处的必需声明带进计划的不列出：先进计划的不列，先列出、后被带进计划的也去掉", async () => {
+    // 先进计划：Iris 自己就要 Mod Menu，展开到 Sodium 声明的可选 Mod Menu 时它已在计划里
+    await removeMod(MOCK_MOD_INSTANCE, SODIUM);
+    setMockVersionDependencies("modrinth", "iris-171", [dep("AANobbMI", "required"), dep("mOgUt4GM", "required")]);
+    const iris = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "YL57xq9U", "iris-171", []);
+    expect(rows(iris)).toEqual([
+      ["iris-171", null, false],
+      ["sodium-060", "YL57xq9U", false],
+      ["fapi-0922", "AANobbMI", true],
+      ["mm-7", "YL57xq9U", false],
+    ]);
+    expect(iris.optional).toEqual([]);
+
+    // 后进计划：Sodium 先声明可选的 Mod Menu，之后展开的 Fabric API 把它当必需前置带进来
+    setMockVersionDependencies("modrinth", "fapi-0922", [dep("mOgUt4GM", "required")]);
+    const sodium = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "AANobbMI", "sodium-060", []);
+    expect(rows(sodium)).toEqual([
+      ["sodium-060", null, false],
+      ["fapi-0922", "AANobbMI", true],
+      ["mm-7", "P7dR8mSH", false],
+    ]);
+    expect(sodium.optional).toEqual([]);
+    expect(sodium.skipped).toEqual([]);
+  });
+
+  it("勾选了却没有适配版本：说明照必需前置的写法进 skipped，它仍留在 optional 里", async () => {
+    const bare = await planInstall("1.21", "modrinth", "AANobbMI", "sodium-060", []);
+    expect(bare.skipped).toEqual([{ kind: "no_compatible_version", project: "Fabric API" }]);
+    const picked = await planInstall("1.21", "modrinth", "AANobbMI", "sodium-060", ["mOgUt4GM"]);
+    expect(rows(picked)).toEqual([["sodium-060", null, false]]);
+    expect(picked.skipped).toEqual([{ kind: "no_compatible_version", project: "Fabric API" }, { kind: "no_compatible_version", project: "Mod Menu" }]);
+    expect(picked.optional).toEqual([MOD_MENU]);
+  });
+
+  it("optional 缺失或不是字符串数组时与真机一样报参数反序列化错误", async () => {
+    const args = { versionId: MOCK_MOD_INSTANCE, platform: "modrinth", projectId: "AANobbMI", modVersionId: "sodium-060" };
+    const message = "invalid args `optional` for command `plan_install`: expected a sequence of strings";
+    expect(await failure(invoke("plan_install", args))).toMatchObject({ code: "unknown", message });
+    expect(await failure(invoke("plan_install", { ...args, optional: [1] }))).toMatchObject({ code: "unknown", message });
   });
 });
 
@@ -735,5 +853,127 @@ describe("开局 Mod", () => {
       const empty = await failure(starterMods("fabric", blank));
       expect([empty.code, empty.detail]).toEqual(["invalid_argument", { field: "mc_version", reason: "empty" }]);
     }
+  });
+});
+
+describe("依赖体检", () => {
+  const SODIUM = "AANobbMI-0.5.3.jar";
+  const FABRIC_API = "P7dR8mSH-0.92.2.jar";
+
+  it("种子实例没有问题：节点与 list_mods 同序，Sodium 以 Fabric API 为前置，卷宗带入的 Fabric API 不是孤儿", async () => {
+    const report = await modDependencyReport(MOCK_MOD_INSTANCE);
+    expect(report.nodes.map((n) => n.file_name)).toEqual((await listMods(MOCK_MOD_INSTANCE)).map((m) => m.file_name));
+    expect(report.issues).toEqual([]);
+    expect(report.orphans).toEqual([]);
+    expect(report.nodes.find((n) => n.file_name === SODIUM)).toEqual({
+      file_name: SODIUM,
+      enabled: true,
+      mod_id: "sodium",
+      requires: [FABRIC_API],
+      required_by: [],
+      dependency_of: null,
+    });
+    expect(report.nodes.find((n) => n.file_name === FABRIC_API)).toMatchObject({ required_by: [SODIUM], dependency_of: "AANobbMI" });
+  });
+
+  it("前置被移除时报缺并点名要求方；停用时一并给出停用的文件，关系图仍连着它", async () => {
+    await setModEnabled(MOCK_MOD_INSTANCE, FABRIC_API, false);
+    const parked = await modDependencyReport(MOCK_MOD_INSTANCE);
+    expect(parked.issues).toEqual([{ kind: "missing", id: "fabric-api", required_by: [SODIUM], disabled_providers: [`${FABRIC_API}.disabled`] }]);
+    expect(parked.nodes.find((n) => n.file_name === SODIUM)?.requires).toEqual([`${FABRIC_API}.disabled`]);
+
+    await removeMod(MOCK_MOD_INSTANCE, `${FABRIC_API}.disabled`);
+    const gone = await modDependencyReport(MOCK_MOD_INSTANCE);
+    expect(gone.issues).toEqual([{ kind: "missing", id: "fabric-api", required_by: [SODIUM], disabled_providers: [] }]);
+  });
+
+  it("停用的要求方不报缺前置", async () => {
+    await setModEnabled(MOCK_MOD_INSTANCE, SODIUM, false);
+    await removeMod(MOCK_MOD_INSTANCE, FABRIC_API);
+    expect((await modDependencyReport(MOCK_MOD_INSTANCE)).issues).toEqual([]);
+  });
+
+  it("要求方移除后，卷宗带入的前置成为孤儿", async () => {
+    await removeMod(MOCK_MOD_INSTANCE, SODIUM);
+    const report = await modDependencyReport(MOCK_MOD_INSTANCE);
+    expect(report.orphans).toEqual([FABRIC_API]);
+    expect(report.issues).toEqual([]);
+  });
+
+  it("同一个 mod id 两个已启用的文件报重复，其中一个停用就不报；平台 id 不算", async () => {
+    const jar = (fileName: string, modId: string) => ({
+      file_name: fileName,
+      size: 1,
+      modified_ms: 0,
+      metadata: { mod_id: modId, name: null, version: "1.0.0", description: null, authors: [], depends: ["fabricloader"], minecraft_version: null, icon: null, loader: "fabric" as const, format: "fabric" as const },
+    });
+    mockInstance(MOCK_MOD_INSTANCE).files.push(jar("sodium-0.5.8.jar", "Sodium"), jar("mixinextras-a.jar", "mixinextras"), jar("mixinextras-b.jar", "mixinextras"));
+
+    expect((await modDependencyReport(MOCK_MOD_INSTANCE)).issues).toEqual([{ kind: "duplicate", id: "sodium", files: [SODIUM, "sodium-0.5.8.jar"] }]);
+
+    await setModEnabled(MOCK_MOD_INSTANCE, "sodium-0.5.8.jar", false);
+    expect((await modDependencyReport(MOCK_MOD_INSTANCE)).issues).toEqual([]);
+  });
+
+  it("未安装的实例报 version_not_installed", async () => {
+    expect(await failure(modDependencyReport("ghost"))).toMatchObject({ code: "version_not_installed" });
+  });
+});
+
+describe("补装计划", () => {
+  const SODIUM = "AANobbMI-0.5.3.jar";
+  const FABRIC_API = "P7dR8mSH-0.92.2.jar";
+  const LITHIUM = "gvQqBUqZ-0.11.2.jar";
+  const metadataOf = (fileName: string) => {
+    const file = mockInstance(MOCK_MOD_INSTANCE).files.find((f) => f.file_name === fileName);
+    if (file === undefined || file.metadata === null) throw new Error(`种子里没有 ${fileName} 的元数据`);
+    return file.metadata;
+  };
+
+  it("没有缺前置时计划为空", async () => {
+    expect(await planDependencyRepair(MOCK_MOD_INSTANCE)).toEqual({ targets: [], items: [], skipped: [], unresolved: [] });
+  });
+
+  it("前置被移除：按要求方当前版本重跑安装计划，只给缺的前置，主项不进 items", async () => {
+    await removeMod(MOCK_MOD_INSTANCE, FABRIC_API);
+    const plan = await planDependencyRepair(MOCK_MOD_INSTANCE);
+    expect(plan.targets).toEqual([
+      { platform: "modrinth", project_id: "AANobbMI", version_id: "sodium-053", file_name: SODIUM, title: "Sodium", download_bytes: 2_097_152 },
+    ]);
+    expect(plan.items.map((i) => [i.version.project_id, i.version.version_id, i.required_by, i.already_satisfied])).toEqual([["P7dR8mSH", "fapi-0927", "AANobbMI", false]]);
+    expect(plan.skipped).toEqual([]);
+    expect(plan.unresolved).toEqual([]);
+  });
+
+  it("前置只是停用了：不进计划，该做的是启用它", async () => {
+    await setModEnabled(MOCK_MOD_INSTANCE, FABRIC_API, false);
+    expect(await planDependencyRepair(MOCK_MOD_INSTANCE)).toEqual({ targets: [], items: [], skipped: [], unresolved: [] });
+  });
+
+  it("装不了的按 id 与原因合成一条：本地文件进 local_dependent，平台版本没声明进 not_declared", async () => {
+    metadataOf("handmade-1.0.jar").depends.push("cloth-config");
+    await setModEnabled(MOCK_MOD_INSTANCE, `${LITHIUM}.disabled`, true);
+    metadataOf(LITHIUM).depends.push("cloth-config");
+    const plan = await planDependencyRepair(MOCK_MOD_INSTANCE);
+    expect(plan.targets).toEqual([]);
+    expect(plan.unresolved).toEqual([
+      { id: "cloth-config", required_by: ["handmade-1.0.jar"], reason: "local_dependent" },
+      { id: "cloth-config", required_by: [LITHIUM], reason: "not_declared" },
+    ]);
+  });
+
+  it("要求方当前版本在平台上已下架进 version_gone", async () => {
+    await removeMod(MOCK_MOD_INSTANCE, FABRIC_API);
+    setMockVersionDelisted("modrinth", "AANobbMI", "sodium-053", true);
+    expect(await planDependencyRepair(MOCK_MOD_INSTANCE)).toEqual({
+      targets: [],
+      items: [],
+      skipped: [],
+      unresolved: [{ id: "fabric-api", required_by: [SODIUM], reason: "version_gone" }],
+    });
+  });
+
+  it("未安装的实例报 version_not_installed", async () => {
+    expect(await failure(planDependencyRepair("ghost"))).toMatchObject({ code: "version_not_installed" });
   });
 });

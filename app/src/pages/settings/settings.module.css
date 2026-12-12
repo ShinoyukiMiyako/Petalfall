@@ -908,3 +908,11 @@
 :global([data-sk-tier="compact"]) .channelSkeleton {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+
+/*
+ * 「立即切换到…」一行：上沿紧挨选项块的下边线，自己补一条下边线与「自动检查更新」隔开。它包在条件出现的那层里，
+ * 与下面的设置行不是相邻兄弟，设置行之间的分隔线规则够不到它。
+ */
+.switchRow {
+  border-bottom: 1px solid var(--sk-line);
+}

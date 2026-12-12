@@ -2,12 +2,12 @@
 //
 // 匹配等级（越小越靠前）：0 名称完全相同，1 名称以查询开头，2 名称里某个词以查询开头，
 // 3 名称包含查询，4 关键词（英文名、拼音、拼音首字母、版本号）以查询开头或包含查询。不区分大小写。
-// 分组顺序固定：实例、跳转、操作、账户、资源；组内按等级、等级相同保持构造顺序。
+// 分组顺序固定：实例、跳转、操作、插件、账户、资源；组内按等级、等级相同保持构造顺序。
 // 空查询：实例只列最近游玩的 5 个（从没玩过的排最后），其余各组全列，没有资源组。
 
-export type PaletteGroup = "instance" | "jump" | "action" | "account" | "resource";
+export type PaletteGroup = "instance" | "jump" | "action" | "plugin" | "account" | "resource";
 
-export const PALETTE_GROUPS: readonly PaletteGroup[] = ["instance", "jump", "action", "account", "resource"];
+export const PALETTE_GROUPS: readonly PaletteGroup[] = ["instance", "jump", "action", "plugin", "account", "resource"];
 
 /** 空查询时实例组只列这么多个。 */
 export const RECENT_INSTANCE_LIMIT = 5;

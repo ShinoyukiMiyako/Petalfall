@@ -3,24 +3,29 @@
 import { visualElementStore } from "framer-motion";
 import { act, useLayoutEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { stubCanvas } from "../art/illustrations/test-canvas";
 import { TOAST_COPY } from "../copy/flows";
 import { SHELL_ACTION_ERROR } from "../copy/shell";
-import { GAME_EXIT_EVENT } from "../ipc/launch";
+import { UPDATE_COPY } from "../copy/updater";
+import { IpcError } from "../ipc/errors";
+import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
 import type { ConfirmHandle } from "../launch/host";
 import type { ModpackExportOptions } from "../ipc/modpack";
-import type { UpdateDto } from "../ipc/system";
+import type { SwitchJudgmentDto, UpdateDto, UpdaterInfoDto } from "../ipc/system";
 import { CORE_EVENT } from "../ipc/tasks";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
-import { activeTasks } from "../state/selectors";
+import { activeTasks, sessionOf } from "../state/selectors";
+import type { SessionState } from "../state/session";
 import { useUpdater, type UpdaterApi } from "../state/updater/useUpdater";
-import { keydown, render, setRect, stubResizeObserver, type Rendered } from "../test/dom";
+import { keydown, render, setRect, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import { CONFIRM_CANCEL_LABEL } from "../ui/ConfirmDialog";
 import { NAV_ANCHOR_ATTR } from "../ui/Page";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, callsOf, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
+import { accountDto, bootOverrides, callsOf, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { OverlayRoot } from "./overlay";
-import { pickSaveFile } from "./platform";
+import { pickFolder, pickSaveFile } from "./platform";
 import { ShellProvider, useNav, usePetalsPaused, useShell, type NavApi, type ShellApi } from "./shell";
+import { UpdatePanelMount } from "./UpdatePanel";
 import { browserWindowPort, WindowPortProvider, type WindowPort } from "./window";
 
 const PACK: ModpackExportOptions = { destination: "D:/分享/包.mrpack", name: "包", version: "1.0.0", summary: null, extras: [], include_disabled: false };
@@ -29,7 +34,7 @@ const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }))
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
 vi.mock("./platform", async (orig) => {
   const actual = await orig<typeof import("./platform")>();
-  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile) };
+  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile), pickFolder: vi.fn(actual.pickFolder) };
 });
 /** 外壳核心每渲染一次调一次自动检查：数它的调用就是数外壳核心（连同自动检查自己的订阅）的渲染次数。 */
 const coreRenders = vi.hoisted(() => ({ count: 0 }));
@@ -83,6 +88,19 @@ const flush = () =>
   act(async () => {
     await settle();
   });
+
+/** 这个实例此刻的会话；没有时抛错。 */
+function sessionFor(instanceId: string): SessionState {
+  const found = sessionOf(launcher.state, instanceId);
+  if (found === null) throw new Error(`「${instanceId}」没有会话`);
+  return found;
+}
+
+/** 推送这个实例那一局的退出事件，缺省为正常退出。 */
+function exitGame(instanceId: string, patch: Partial<GameExitEvent> = {}): void {
+  const event: GameExitEvent = { session_id: sessionFor(instanceId).taskId, version_id: instanceId, exit_code: 0, crashed: false, killed: false, duration_ms: 1000, ...patch };
+  emit(GAME_EXIT_EVENT, event);
+}
 
 const dialogTitle = () => document.querySelector('[role="dialog"] h2')?.textContent;
 const button = (text: string) => {
@@ -152,7 +170,7 @@ describe("外壳：重启并安装更新", () => {
 });
 
 describe("外壳：启动器更新的下载进度", () => {
-  const UPDATE: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: null, date: null, channel: "stable" };
+  const UPDATE: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: null, date: null, channel: "stable", switch: false };
 
   it("下载更新的进度事件不让外壳核心重渲染（连同其中的自动检查）；打开更新面板仍按此刻的阶段取版本", async () => {
     ipc.overrides.set("updater_info", () => ({ current_version: "0.1.0", supported: true, unsupported_reason: null, available: UPDATE, downloaded_version: null, install_on_exit: false }));
@@ -216,6 +234,166 @@ describe("外壳：启动器更新的下载进度", () => {
     expect(shell.openUpdatePanel).toBe(before.openUpdatePanel);
     expect(shell.installUpdate).toBe(before.installUpdate);
     expect(shell).toBe(before.shell);
+  });
+});
+
+describe("外壳：立即切换到更慢的通道", () => {
+  const SWITCH: UpdateDto = { version: "1.0.0-beta.5", current_version: "1.0.0-dev.60", notes: null, date: null, channel: "beta", switch: true };
+  const READY: SwitchJudgmentDto = { target_channel: "beta", state: "ready", version: SWITCH.version, date: null };
+  const ENTRY = UPDATE_COPY.switchAction("beta");
+
+  // 面板头部的花瓣标记要画像素画、跟着屏幕像素比重画，jsdom 没有画布，也没有 matchMedia
+  beforeEach(() => {
+    stubCanvas();
+    stubMatchMedia(false);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  /** 包是预览版、偏好测试版，等待中。 */
+  const waiting = (overrides: Partial<UpdaterInfoDto> = {}): UpdaterInfoDto => ({
+    current_version: SWITCH.current_version,
+    supported: true,
+    unsupported_reason: null,
+    package_channel: "dev",
+    preference: "beta",
+    relation: "waiting",
+    available: null,
+    channel_heads: [],
+    refused: [],
+    downloaded_version: null,
+    downloaded_channel: null,
+    downloaded_intent: null,
+    install_on_exit: false,
+    switch: READY,
+    ...overrides,
+  });
+
+  // 经对象持有：闭包里给外层 let 赋值时 TypeScript 会把它收窄成 null
+  const probe: { api: UpdaterApi | null } = { api: null };
+  const api = (): UpdaterApi => {
+    if (probe.api === null) throw new Error("更新状态探针没有挂上");
+    return probe.api;
+  };
+
+  /** 站在设置卡里「切换到…」那个键的位置：判定为 ready 时打开更新面板。 */
+  function SwitchEntry() {
+    const updater = useUpdater();
+    probe.api = updater;
+    const { openUpdatePanel } = useShell();
+    return (
+      <button type="button" onClick={() => void updater.prepareSwitch().then(openUpdatePanel)}>
+        {ENTRY}
+      </button>
+    );
+  }
+
+  const entry = () => {
+    const el = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === ENTRY);
+    if (el === undefined) throw new Error("找不到「切换到…」");
+    return el;
+  };
+
+  async function mountSwitch(info: UpdaterInfoDto) {
+    ipc.overrides.set("updater_info", () => info);
+    ipc.overrides.set("prepare_channel_switch", () => ({ judgment: READY, candidate: SWITCH }));
+    view = render(
+      <LauncherProvider>
+        <ShellProvider>
+          <Probe />
+          <SwitchEntry />
+          <UpdatePanelMount />
+          <OverlayRoot />
+        </ShellProvider>
+      </LauncherProvider>,
+    );
+    await flush();
+  }
+
+  /** 键盘按下「切换到…」：焦点先落在它上面（jsdom 的 click() 不挪焦点），判定为 ready 后面板打开。 */
+  async function pressEntry() {
+    const el = entry();
+    el.focus();
+    act(() => el.click());
+    await flush();
+    expect([shell.updatePanelOpen, api().state.phase]).toEqual([true, { kind: "available", update: SWITCH }]);
+  }
+
+  it("可下载时按「稍后」：放弃切换目标，回到点「切换到…」之前的阶段（检查时间也是原来的），不调后端；焦点回到「切换到…」", async () => {
+    ipc.overrides.set("check_update", () => null);
+    await mountSwitch(waiting());
+    await act(() => api().check());
+    const before = api().state.phase;
+    expect(before.kind).toBe("up_to_date");
+    await pressEntry();
+
+    act(() => button(UPDATE_COPY.later).click());
+    await flush();
+    expect([shell.updatePanelOpen, api().state.phase, callsOf(ipc, "cancel_channel_switch")]).toEqual([false, before, []]);
+    expect(document.activeElement).toBe(entry());
+  });
+
+  it("Esc 关面板同样放弃", async () => {
+    await mountSwitch(waiting());
+    await pressEntry();
+    keydown(document.activeElement === null ? document.body : document.activeElement, "Escape");
+    await flush();
+    expect([shell.updatePanelOpen, api().state.phase.kind]).toEqual([false, "idle"]);
+    expect(document.activeElement).toBe(entry());
+  });
+
+  it("被拒的下载失败按「关闭」：同样放弃，回到之前的阶段", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    ipc.overrides.set("download_channel_switch", () => {
+      throw new IpcError("update_below_floor", "低于出厂底线");
+    });
+    await mountSwitch(waiting());
+    await pressEntry();
+    act(() => button(UPDATE_COPY.switchDownload).click());
+    await flush();
+    expect(api().state.phase).toMatchObject({ kind: "download_failed", refusal: "below_floor" });
+    act(() => button(UPDATE_COPY.close).click());
+    await flush();
+    expect([shell.updatePanelOpen, api().state.phase.kind]).toEqual([false, "idle"]);
+  });
+
+  it("下载中按「后台下载」：只收起面板，下载照常进行，不放弃也不取消", async () => {
+    ipc.overrides.set("download_channel_switch", () => new Promise(() => undefined));
+    await mountSwitch(waiting());
+    await pressEntry();
+    act(() => button(UPDATE_COPY.switchDownload).click());
+    await flush();
+    act(() => button(UPDATE_COPY.background).click());
+    await flush();
+    expect([shell.updatePanelOpen, api().state.phase.kind, callsOf(ipc, "cancel_task")]).toEqual([false, "downloading", []]);
+  });
+
+  it("切换包的重启确认：标题写明切换到哪条线，确认键是「重启并切换」；取消后不安装", async () => {
+    ipc.overrides.set("backup_world", () => new Promise(() => {}));
+    await mountSwitch(waiting({ downloaded_version: SWITCH.version, downloaded_channel: "beta", downloaded_intent: "switch" }));
+    expect(api().state.phase).toMatchObject({ kind: "ready", update: { version: SWITCH.version, switch: true } });
+    act(() => void launcher.actions.backupWorld("生存", "w1", "旧世界"));
+    await flush();
+    act(() => void shell.installUpdate());
+    await flush();
+    expect(dialogTitle()).toBe("重启并切换到测试版？");
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("仍有 1 个任务。重启将中断这些任务，中断后需要重新开始。");
+    expect(button("重启并切换").dataset.variant).toBe("danger");
+    act(() => button("取消").click());
+    await flush();
+    expect(callsOf(ipc, "install_update")).toHaveLength(0);
+  });
+
+  it("切换包的安装程序没能拉起：通知标题写「无法切换到测试版」", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    ipc.overrides.set("install_update", () => {
+      throw new IpcError("install_failed", "安装程序没有启动");
+    });
+    await mountSwitch(waiting({ downloaded_version: SWITCH.version, downloaded_channel: "beta", downloaded_intent: "switch" }));
+    await act(() => shell.installUpdate());
+    expect(callsOf(ipc, "install_update")).toHaveLength(1);
+    expect(launcher.state.toasts.filter((t) => t.tone === "error").map((t) => [t.title, t.body])).toEqual([["无法切换到测试版", "安装程序没有启动"]]);
   });
 });
 
@@ -450,16 +628,43 @@ describe("外壳：导航", () => {
     await act(async () => {
       await launcher.actions.launch("生存");
     });
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
+    act(() => exitGame("生存", { exit_code: 1, crashed: true }));
     await flush();
-    expect(launcher.state.session?.phase).toBe("crashed");
+    expect(sessionFor("生存").phase).toBe("crashed");
     act(() => nav.go({ page: "instance", id: "生存", tab: "crash" }));
     await flush();
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
+  });
+
+  it("两局并存：打开崩溃实例的诊断页只收起它那一条，另一个实例的会话留着；打开运行中实例的诊断页不收起", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    ipc.overrides.set("last_crash", () => null);
+    await mount();
+    await act(async () => {
+      await launcher.actions.launch("生存");
+    });
+    act(() => exitGame("生存", { exit_code: 1, crashed: true }));
+    await flush();
+    await act(async () => {
+      await launcher.actions.launch("创造");
+    });
+    await flush();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "crashed"],
+      ["创造", "running"],
+    ]);
+
+    act(() => nav.go({ page: "instance", id: "创造", tab: "crash" }));
+    await flush();
+    expect(launcher.state.sessions).toHaveLength(2);
+
+    act(() => nav.go({ page: "instance", id: "生存", tab: "crash" }));
+    await flush();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([["创造", "running"]]);
   });
 });
 
-describe("外壳：确认框与启动替换", () => {
+describe("外壳：确认框与同号确认", () => {
   it("新的确认顶掉尚未回答的旧请求，旧请求按取消结算", async () => {
     await mount();
     let first: Promise<boolean> | null = null;
@@ -577,72 +782,45 @@ describe("外壳：确认框与启动替换", () => {
     await expect(third).resolves.toBe(true);
   });
 
-  it("另一实例在运行时再点启动：弹替换确认，确认后结束旧的并启动新的", async () => {
-    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
-    ipc.overrides.set("stop_game", () => {
-      emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: true, duration_ms: 1000 });
-      return null;
-    });
-    await mount();
-    await act(async () => {
-      await launcher.actions.launch("生存");
-    });
-    expect(launcher.state.session).toMatchObject({ instanceId: "生存", phase: "running" });
-    await act(async () => {
-      await launcher.actions.launch("创造");
-    });
-    await flush();
-    expect(dialogTitle()).toBe("结束「生存」并启动「创造」？");
-    act(() => button("结束并启动").click());
-    await flush();
-    expect(callsOf(ipc, "stop_game")).toHaveLength(1);
-    expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
-    expect(launcher.state.launchPrompt).toBeNull();
-  });
-
-  it("替换确认开着时旧游戏自己退出：弹窗改口，确认后直接启动，不再发结束请求", async () => {
+  /** 两个隔离实例、当前账户是微软账户：「生存」在跑时再启动「创造」，弹出同号确认。 */
+  async function openSameAccountPrompt(): Promise<void> {
+    instances = [instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })];
+    bootOverrides(ipc, { instances, pins: ["创造"], accounts: [accountDto({ account_type: "microsoft" })] });
+    ipc.overrides.set("list_instances", () => instances);
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
     await mount();
     await act(async () => {
       await launcher.actions.launch("生存");
     });
+    expect(sessionFor("生存").phase).toBe("running");
     await act(async () => {
       await launcher.actions.launch("创造");
     });
     await flush();
-    expect(dialogTitle()).toBe("结束「生存」并启动「创造」？");
+    expect(dialogTitle()).toBe("用同一账户启动「创造」？");
+  }
 
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 1000 }));
-    await flush();
-    expect(dialogTitle()).toBe("启动「创造」？");
-    expect(launcher.state.launchPrompt).toMatchObject({ instanceId: "创造", occupantPhase: "gone" });
-
+  it("同一账户正被另一局用着时再点启动：弹同号确认，确认后照常启动，两局并存", async () => {
+    await openSameAccountPrompt();
     act(() => button("启动").click());
     await flush();
     expect(callsOf(ipc, "stop_game")).toEqual([]);
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "创造"]);
-    expect(launcher.state.session).toMatchObject({ instanceId: "创造", phase: "running" });
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "running"],
+      ["创造", "running"],
+    ]);
     expect(launcher.state.launchPrompt).toBeNull();
   });
 
-  it("改口后取消：不启动，弹窗关掉", async () => {
-    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
-    await mount();
-    await act(async () => {
-      await launcher.actions.launch("生存");
-    });
-    await act(async () => {
-      await launcher.actions.launch("创造");
-    });
-    await flush();
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 1000 }));
-    await flush();
-
+  it("同号确认点取消：不启动，弹窗关掉，在跑的那一局不动", async () => {
+    await openSameAccountPrompt();
     act(() => button(CONFIRM_CANCEL_LABEL).click());
     await flush();
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存"]);
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([["生存", "running"]]);
     expect(launcher.state.launchPrompt).toBeNull();
+    expect(document.querySelectorAll("[data-sk-modal-layer]:not([data-exiting])")).toHaveLength(0);
   });
 });
 
@@ -819,7 +997,7 @@ describe("外壳：通知动作", () => {
     await act(async () => {
       await launcher.actions.launch("生存");
     });
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
+    act(() => exitGame("生存", { exit_code: 1, crashed: true }));
     await flush();
 
     await act(async () => {
@@ -1347,5 +1525,24 @@ describe("外壳：选择文件", () => {
   it("浏览器预览里没有系统对话框：如实拒绝", async () => {
     await mount();
     await expect(shell.pickFile("modpack")).rejects.toThrow("浏览器预览里没有系统的选择文件对话框");
+  });
+});
+
+describe("外壳：选择文件夹", () => {
+  afterEach(() => {
+    vi.mocked(pickFolder).mockReset();
+  });
+
+  it("标题按用途取外壳的表；选中给出路径，取消为 null", async () => {
+    vi.mocked(pickFolder).mockResolvedValueOnce("D:\\游戏\\启动器数据").mockResolvedValueOnce(null);
+    await mount();
+    await expect(shell.pickFolder("foreignLauncher")).resolves.toBe("D:\\游戏\\启动器数据");
+    await expect(shell.pickFolder("foreignLauncher")).resolves.toBeNull();
+    expect(vi.mocked(pickFolder).mock.calls).toEqual([["选择其他启动器或实例所在的文件夹"], ["选择其他启动器或实例所在的文件夹"]]);
+  });
+
+  it("浏览器预览里没有系统对话框：如实拒绝", async () => {
+    await mount();
+    await expect(shell.pickFolder("foreignLauncher")).rejects.toThrow("浏览器预览里没有系统的选择文件夹对话框");
   });
 });

@@ -86,6 +86,7 @@ describe("mock 持久化", () => {
       "slug.mock.discover",
       "slug.mock.instances",
       "slug.mock.java",
+      "slug.mock.modpack-sync",
       "slug.mock.mods",
       "slug.mock.system",
       "slug.mock.ui-shape",
@@ -96,7 +97,7 @@ describe("mock 持久化", () => {
     expect(await second.mockInvoke("is_first_run")).toBe(true);
     second.enableMockPersistence(storage, PREFIX);
     expect(await second.mockInvoke("is_first_run")).toBe(false);
-    expect(await second.mockInvoke("get_appearance")).toEqual({ mode: "night", accent: "moss", petals: false, panorama: true, reduce_motion: true, cover_background: "texture" });
+    expect(await second.mockInvoke("get_appearance")).toEqual({ mode: "night", accent: "moss", petals: false, panorama: true, reduce_motion: true, cover_background: "texture", performance_mode: false, ui_scale: "100" });
     // 界面形状也接着上次：刷新后首帧按记下的形状占位，与冷启动读配置一样
     expect(await second.mockInvoke("get_ui_shape")).toEqual({ recent_cards: 3, repair_banner: true });
     expect(await second.mockInvoke<{ download_concurrency: number }>("get_config")).toMatchObject({ download_concurrency: 16 });
@@ -198,28 +199,33 @@ describe("mock 持久化", () => {
     expect(await third.mockInvoke("get_config")).toMatchObject({ check_updates: false, proxy_mode: "system" });
   });
 
-  it("自动下载受限的 CurseForge 文件：打开后刷新仍是开；早先的快照没有这个键时按默认关读入", async () => {
+  it("自动下载受限文件与自动识别下载文件夹：打开后刷新仍是开；早先的快照没有这两个键时按默认关读入", async () => {
     type StoredConfig = { data: { config: Record<string, unknown> } };
     const KEY = "slug.mock.config";
     const storage = new MemoryStorage();
     const first = await reload();
     first.enableMockPersistence(storage, PREFIX);
-    await first.mockInvoke("update_config", { downloadRestrictedCurseforgeFiles: true, downloadConcurrency: 24 });
+    await first.mockInvoke("update_config", { downloadRestrictedCurseforgeFiles: true, watchDownloadsForCurseforgeFiles: true, downloadConcurrency: 24 });
 
     const second = await reload();
     second.enableMockPersistence(storage, PREFIX);
-    const expected = { download_restricted_curseforge_files: true, download_concurrency: 24 };
+    const expected = { download_restricted_curseforge_files: true, watch_downloads_for_curseforge_files: true, download_concurrency: 24 };
     expect(await second.mockInvoke("get_config")).toMatchObject(expected);
 
     const raw = storage.getItem(KEY);
     if (raw === null) throw new Error(`存储里没有 ${KEY}`);
     const saved = JSON.parse(raw) as StoredConfig;
     delete saved.data.config.download_restricted_curseforge_files;
+    delete saved.data.config.watch_downloads_for_curseforge_files;
     storage.setItem(KEY, JSON.stringify(saved));
 
     const third = await reload();
     third.enableMockPersistence(storage, PREFIX);
-    expect(await third.mockInvoke("get_config")).toMatchObject({ ...expected, download_restricted_curseforge_files: false });
+    expect(await third.mockInvoke("get_config")).toMatchObject({
+      ...expected,
+      download_restricted_curseforge_files: false,
+      watch_downloads_for_curseforge_files: false,
+    });
   });
 
   it("使用须知的确认：同意后刷新仍记着；早先的快照没有这一项时按没确认过读入", async () => {
@@ -289,7 +295,7 @@ describe("mock 持久化", () => {
 
     const stale = new MemoryStorage();
     stale.setItem("slug.mock.appearance", JSON.stringify({ version: 0, data: {} }));
-    await expect(reload().then((core) => core.enableMockPersistence(stale, PREFIX))).rejects.toThrow("快照版本是 0，当前是 1");
+    await expect(reload().then((core) => core.enableMockPersistence(stale, PREFIX))).rejects.toThrow("快照版本是 0，当前是 2");
   });
 
   it("存下的数据读不出时，resetMockData 照样能清掉存储，刷新后从种子开始", async () => {

@@ -6,6 +6,7 @@ import { runtimeComplete } from "../../domain/rules";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
+import { errorText } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useJavaRuntimes, type JavaInstallationDto } from "../../state/queries/catalog";
 import { Button } from "../../ui/Button";
@@ -114,7 +115,7 @@ export function StepJava() {
                 }
               >
                 <span className={s.calloutTitle}>{JAVA_STEP_COPY.failed}</span>
-                <span className={s.errorText}>{java.error.message}</span>
+                <span className={s.errorText}>{errorText(java.error)}</span>
               </Callout>
             );
           }

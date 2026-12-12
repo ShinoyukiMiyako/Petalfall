@@ -9,7 +9,14 @@ import { resources } from "./resource";
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
 
-const exit = (versionId: string): GameExitEvent => ({ version_id: versionId, exit_code: 0, crashed: false, killed: false, duration_ms: 1_800_000 });
+const exit = (versionId: string, sessionId = `launch-${versionId}`): GameExitEvent => ({
+  session_id: sessionId,
+  version_id: versionId,
+  exit_code: 0,
+  crashed: false,
+  killed: false,
+  duration_ms: 1_800_000,
+});
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -178,6 +185,28 @@ describe("启动途中下载的托管运行时", () => {
     await settle();
 
     expect(await resources.read("java", detect)).toEqual(["runtime/8/bin/java.exe"]);
+    store.stop();
+  });
+});
+
+describe("退出事件按会话 id 投递", () => {
+  it("别的会话 id 的退出不动当前这一局；带上它自己的会话 id 才转为结束", async () => {
+    bootOverrides(ipc, { accounts: [accountDto()], instances: [instanceDto("生存")] });
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    const store = await startedStore();
+    await store.actions.launch("生存");
+    await settle();
+    const [running] = store.getState().sessions;
+    expect(running).toMatchObject({ instanceId: "生存", phase: "running" });
+
+    // 同一实例上一局（已被收起的那条）迟到的退出：实例相同，会话 id 不同
+    emit(GAME_EXIT_EVENT, exit("生存", "launch-earlier"));
+    await settle();
+    expect(store.getState().sessions).toEqual([running]);
+
+    emit(GAME_EXIT_EVENT, exit("生存", running.taskId));
+    await settle();
+    expect(store.getState().sessions).toMatchObject([{ taskId: running.taskId, instanceId: "生存", phase: "stopped" }]);
     store.stop();
   });
 });

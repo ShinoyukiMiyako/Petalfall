@@ -4,6 +4,7 @@
 // - 点遮罩不关（流程里有要抄的代码）；Esc、关闭按钮与「取消登录」都会请后端停掉轮询。
 // - 获取代码时按拿到代码后的样子画：两步说明照常显示，只有链接、代码格与倒计时条是骨架，代码到了原位交叉淡化，
 //   弹窗不变高。骨架过了加载门的延迟才出现、出现了至少停留同样久，代码很快回来时界面不闪。
+// - 代码格下方的防骗提示不经加载门：获取代码时就占着这一行，代码到了下面的倒计时不往下挪。
 // - 等待、成功、失败三种面在主体里交叉淡化，弹窗面板随之形变。
 // - 本机还没有原版材质时，成功区末尾顺带一行「下载原版材质」（与账户页同一个部件）：新账户没有自定义皮肤时默认皮肤画不出来。
 // 弹窗本身由 LoginFlow 渲染（各种登录共用一个），这里只算外框与主体交上去。
@@ -21,7 +22,7 @@ import { useLoadingGate, type LoadingView } from "../../lib/loading-gate";
 import { codeCell, successMark } from "../../lib/motion";
 import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { errorDetailOf } from "../../state/errors";
+import { errorDetailOf, errorRecordText } from "../../state/errors";
 import { onboardingActive } from "../../state/selectors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { deviceCodeExpired, deviceCodeRemaining, type DeviceLogin, type LoginState } from "../../state/login";
@@ -121,7 +122,7 @@ export const DeviceCodeDialog = memo(function DeviceCodeDialog({ login, report }
       );
       break;
     case "failed": {
-      const failure = microsoftLoginFailure(device.code, device.message, device.detail);
+      const failure = microsoftLoginFailure(device.code, errorRecordText(device), device.detail);
       const copy = onboarding ? withoutSettingsAction(failure) : failure;
       const act = (action: LoginFailureAction) => () => {
         switch (action.kind) {
@@ -240,6 +241,7 @@ function DeviceSteps({ view, device, expired, now, totalMs }: DeviceStepsProps) 
             <Loadable view={view} skeleton={<CodeSkeleton />}>
               {() => <CodeCells code={arrived().code.userCode} expired={expired} />}
             </Loadable>
+            <p className={styles.note}>{DEVICE_DIALOG_COPY.scamNote}</p>
           </div>
         </li>
       </ol>

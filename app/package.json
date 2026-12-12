@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "vite build",
     "dev:setup": "vite --mode setup",
-    "build:setup": "tsc && vite build --mode setup",
+    "build:setup": "vite build --mode setup",
     "preview": "vite preview",
     "tauri": "tauri",
     "typecheck": "tsc --noEmit",

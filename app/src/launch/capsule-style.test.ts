@@ -94,19 +94,37 @@ describe("文字行", () => {
   });
 });
 
-// 中性的胶囊内按钮（「完整日志」「查看诊断」）只出现在失败与崩溃面上，底色要对那一面看得出来
+// 中性的胶囊内按钮出现在失败、崩溃与检查面上，底色要对所在面看得出来
 describe("胶囊内按钮的底", () => {
-  function ratios(appearance: AppearanceName) {
+  function ratios(appearance: AppearanceName, layer: "danger" | "loading") {
     const tokens = tokensOf(appearance);
-    const face = resolveColor(declarationOf(css, '.layer[data-layer="danger"]', "background"), tokens, [0, 0, 0]);
+    const face = resolveColor(declarationOf(css, `.layer[data-layer="${layer}"]`, "background"), tokens, [0, 0, 0]);
     const on = (selector: string) => contrast(resolveColor(declarationOf(css, selector, "background"), tokens, face), face);
     return { rest: on(".pill"), hover: on('.pill:hover:not([aria-disabled="true"])') };
   }
 
-  it.each(Object.keys(APPEARANCES) as AppearanceName[])("%s：静止的底在失败面上看得出，悬停再深一档", (appearance) => {
-    const { rest, hover } = ratios(appearance);
-    expect(rest).toBeGreaterThanOrEqual(1.15);
-    expect(hover).toBeGreaterThan(rest);
+  it.each(Object.keys(APPEARANCES) as AppearanceName[])("%s：静止的底在失败面与检查面上看得出，悬停再深一档", (appearance) => {
+    for (const layer of ["danger", "loading"] as const) {
+      const { rest, hover } = ratios(appearance, layer);
+      expect(rest).toBeGreaterThanOrEqual(1.15);
+      expect(hover).toBeGreaterThan(rest);
+    }
+  });
+});
+
+describe("入口下方提示行", () => {
+  it("字号与行高取 caption 令牌（不低于 12px）", () => {
+    const hint = ruleOf(".hint");
+    expect(declaration(hint, "font-size")).toBe("var(--sk-fs-caption)");
+    expect(declaration(hint, "line-height")).toBe("var(--sk-lh-caption)");
+    expect(tokenPx("--sk-fs-caption")).toBeGreaterThanOrEqual(12);
+  });
+
+  it.each(Object.keys(APPEARANCES) as AppearanceName[])("%s：提示文字与警示淡底的对比度达到 4.5:1", (appearance) => {
+    const tokens = tokensOf(appearance);
+    const bg = resolveColor(declarationOf(css, ".hint", "background"), tokens, [0, 0, 0]);
+    const fg = resolveColor(declarationOf(css, ".hint", "color"), tokens, bg);
+    expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
   });
 });
 

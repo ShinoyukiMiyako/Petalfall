@@ -48,7 +48,7 @@ const GRAY_CHROMA: f64 = 0.1;
 
 /// 设置的读改写与图片目录的清理排队。导入先写图片文件、再把文件名写进设置，中间若有别的保存在清理，
 /// 刚写下、还没被引用的图片会被当成旧图删掉；读改写交错还会让后写的盖掉先写的字段。
-static SETTINGS_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static SETTINGS_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 导入卡面图片失败的原因。[`CoverImageError::code`] 是给前端分支用的稳定码。
 #[derive(Debug, thiserror::Error)]

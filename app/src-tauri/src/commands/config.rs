@@ -75,7 +75,7 @@ pub struct ConfigDto {
     pub skipped_update_version: Option<String>,
     /// 自动检查已提示过的启动器版本。
     pub notified_update_version: Option<String>,
-    /// 界面语言：`"zh-CN"` 或 `"en-US"`。
+    /// 生效的界面语言（选过的，或没选过时按系统显示语言推出）：`"zh-CN"`、`"en-US"` 或 `"zh-TW"`。
     pub language: UiLanguage,
     /// 手动添加的 java 可执行文件路径（java.exe），只经 add_java_path / remove_java_path 修改。
     pub extra_java_paths: Vec<String>,
@@ -89,6 +89,8 @@ pub struct ConfigDto {
     pub world_backup: WorldBackupSettings,
     /// 作者关掉了第三方分发的 CurseForge 文件拿不到下载地址时，是否拼出 CDN 地址直接下载。
     pub download_restricted_curseforge_files: bool,
+    /// 手动下载清单打开期间是否定期检查系统的下载文件夹，自动认领清单上的文件。
+    pub watch_downloads_for_curseforge_files: bool,
     /// 游戏语言是否跟随系统显示语言。
     pub follow_system_game_language: bool,
     /// 联网代理档位：`system`、`none`、`http`、`socks5`。
@@ -126,7 +128,7 @@ pub(crate) fn config_dto(petalfall: &Petalfall) -> ConfigDto {
         selected_version: config.selected_version.clone(),
         skipped_update_version: config.skipped_update_version.clone(),
         notified_update_version: config.notified_update_version.clone(),
-        language: config.language,
+        language: petalfall.ui_language(),
         extra_java_paths: config
             .extra_java_paths
             .iter()
@@ -137,6 +139,7 @@ pub(crate) fn config_dto(petalfall: &Petalfall) -> ConfigDto {
         new_instance_template: config.new_instance_template,
         world_backup: config.world_backup,
         download_restricted_curseforge_files: config.download_restricted_curseforge_files,
+        watch_downloads_for_curseforge_files: config.watch_downloads_for_curseforge_files,
         follow_system_game_language: config.follow_system_game_language,
         proxy_mode: config.proxy_mode,
         proxy_host: config.proxy_host.clone().unwrap_or_default(),
@@ -153,6 +156,13 @@ pub(crate) async fn read_config(facade: &Facade) -> ConfigDto {
 #[tauri::command]
 pub async fn get_config(facade: State<'_, Facade>) -> Result<ConfigDto, CommandError> {
     Ok(read_config(&facade).await)
+}
+
+/// 本次生效的界面语言（选过的，或没选过时按系统显示语言推出）。前端在加载任何文案之前读一次；只读内存，不会被
+/// 任何长任务挡住。
+#[tauri::command]
+pub async fn get_ui_language(facade: State<'_, Facade>) -> Result<UiLanguage, CommandError> {
+    Ok(facade.read().await.ui_language())
 }
 
 /// 内存设置入参：三个字段都必须给出。缺 `auto` 时若按默认值补上，界面上关掉的自动分配会被
@@ -199,6 +209,7 @@ pub(crate) struct ConfigPatch {
     new_instance_template: Option<bool>,
     world_backup: Option<WorldBackupSettings>,
     download_restricted_curseforge_files: Option<bool>,
+    watch_downloads_for_curseforge_files: Option<bool>,
     follow_system_game_language: Option<bool>,
     proxy_mode: Option<ProxyMode>,
     /// `Some(None)` 是清掉填过的主机（入参为空串）。
@@ -230,6 +241,7 @@ pub(crate) struct RawConfigPatch {
     pub new_instance_template: Option<bool>,
     pub world_backup: Option<WorldBackupInput>,
     pub download_restricted_curseforge_files: Option<bool>,
+    pub watch_downloads_for_curseforge_files: Option<bool>,
     pub follow_system_game_language: Option<bool>,
     pub proxy_mode: Option<String>,
     pub proxy_host: Option<String>,
@@ -263,6 +275,7 @@ pub async fn update_config(
     new_instance_template: Option<bool>,
     world_backup: Option<WorldBackupInput>,
     download_restricted_curseforge_files: Option<bool>,
+    watch_downloads_for_curseforge_files: Option<bool>,
     follow_system_game_language: Option<bool>,
     proxy_mode: Option<String>,
     proxy_host: Option<String>,
@@ -291,6 +304,7 @@ pub async fn update_config(
         new_instance_template,
         world_backup,
         download_restricted_curseforge_files,
+        watch_downloads_for_curseforge_files,
         follow_system_game_language,
         proxy_mode,
         proxy_host,
@@ -354,6 +368,7 @@ async fn parse_patch(raw: RawConfigPatch) -> Result<ConfigPatch, CommandError> {
         new_instance_template: raw.new_instance_template,
         world_backup: raw.world_backup.map(validate_world_backup).transpose()?,
         download_restricted_curseforge_files: raw.download_restricted_curseforge_files,
+        watch_downloads_for_curseforge_files: raw.watch_downloads_for_curseforge_files,
         follow_system_game_language: raw.follow_system_game_language,
         proxy_mode: raw
             .proxy_mode
@@ -432,6 +447,9 @@ fn apply_patch(petalfall: &mut Petalfall, patch: ConfigPatch) -> Result<(), Comm
     if let Some(enabled) = patch.download_restricted_curseforge_files {
         petalfall.set_download_restricted_curseforge_files(enabled);
     }
+    if let Some(enabled) = patch.watch_downloads_for_curseforge_files {
+        petalfall.set_watch_downloads_for_curseforge_files(enabled);
+    }
     if let Some(enabled) = patch.follow_system_game_language {
         petalfall.set_follow_system_game_language(enabled);
     }
@@ -490,8 +508,9 @@ fn parse_language(name: &str) -> Result<UiLanguage, CommandError> {
     match name {
         "zh-CN" => Ok(UiLanguage::ZhCn),
         "en-US" => Ok(UiLanguage::EnUs),
+        "zh-TW" => Ok(UiLanguage::ZhTw),
         other => Err(CommandError::invalid_argument(format!(
-            "未知的界面语言 {other}（支持 zh-CN/en-US）"
+            "未知的界面语言 {other}（支持 zh-CN、en-US、zh-TW）"
         ))),
     }
 }
@@ -509,7 +528,7 @@ fn parse_proxy_mode(name: &str) -> Result<ProxyMode, CommandError> {
 }
 
 /// 代理主机：去掉首尾空白，空串表示清掉；IPv6 可带方括号，存的时候去掉。只收主机名或 IP，协议、端口、路径、
-/// 账号都不收：拼代理地址时它们会拼出另一个地址。
+/// 账号都不收：拼代理地址时它们会拼出另一个地址。不合法的 detail 带 `reason`（`bad_proxy_host`）与 `host`。
 fn parse_proxy_host(raw: &str) -> Result<Option<String>, CommandError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -530,7 +549,10 @@ fn parse_proxy_host(raw: &str) -> Result<Option<String>, CommandError> {
     if malformed {
         return Err(CommandError::invalid_argument(format!(
             "代理主机 {trimmed} 不合法：请只填写主机名或 IP，端口单独填写"
-        )));
+        ))
+        .with_detail(
+            json!({ "field": "proxyHost", "reason": "bad_proxy_host", "host": trimmed }),
+        ));
     }
     Ok(Some(host.to_owned()))
 }
@@ -540,7 +562,8 @@ fn validate_proxy_port(value: u32) -> Result<u16, CommandError> {
         Ok(port) if port != 0 => Ok(port),
         _ => Err(CommandError::invalid_argument(format!(
             "代理端口须在 1 到 65535 之间，收到 {value}"
-        ))),
+        ))
+        .with_detail(json!({ "field": "proxyPort", "reason": "bad_proxy_port", "port": value }))),
     }
 }
 
@@ -634,7 +657,8 @@ fn validate_client_id(id: String) -> Result<String, CommandError> {
     Ok(trimmed.to_owned())
 }
 
-/// `"auto"` 为自动选择；否则必须是存在的 java 可执行文件的绝对路径。
+/// `"auto"` 为自动选择；否则必须是存在的 java 可执行文件的绝对路径。文件不在的 detail 带 `reason`
+/// （`java_missing`）与 `path`：列表是之前探测的，选中时 Java 可能已被卸载。
 async fn parse_default_java(value: &str) -> Result<Option<PathBuf>, CommandError> {
     if value == DEFAULT_JAVA_AUTO {
         return Ok(None);
@@ -649,9 +673,12 @@ async fn parse_default_java(value: &str) -> Result<Option<PathBuf>, CommandError
         .await
         .is_ok_and(|meta| meta.is_file());
     if !is_file {
-        return Err(CommandError::invalid_argument(format!(
-            "默认 Java 指向的文件不存在：{value}"
-        )));
+        return Err(
+            CommandError::invalid_argument(format!("默认 Java 指向的文件不存在：{value}"))
+                .with_detail(
+                    json!({ "field": "defaultJava", "reason": "java_missing", "path": value }),
+                ),
+        );
     }
     Ok(Some(path))
 }
@@ -885,11 +912,11 @@ mod tests {
             let name = serde_json::to_value(after).unwrap();
             assert_eq!(parse_after_launch(name.as_str().unwrap()).unwrap(), after);
         }
-        for language in [UiLanguage::ZhCn, UiLanguage::EnUs] {
+        for language in [UiLanguage::ZhCn, UiLanguage::EnUs, UiLanguage::ZhTw] {
             let name = serde_json::to_value(language).unwrap();
             assert_eq!(parse_language(name.as_str().unwrap()).unwrap(), language);
         }
-        for bad in ["zh-cn", "zh_CN", "en", "fr-FR", ""] {
+        for bad in ["zh-cn", "zh_CN", "zh-HK", "en", "fr-FR", ""] {
             assert_eq!(
                 parse_language(bad).unwrap_err().code,
                 code::INVALID_ARGUMENT,
@@ -1449,6 +1476,53 @@ mod tests {
         assert_eq!(raw["download_restricted_curseforge_files"], false);
     }
 
+    /// 自动识别下载文件夹中的 CurseForge 文件默认关；update_config 带 watchDownloadsForCurseforgeFiles 打开后
+    /// get_config 回读为开、落了盘、重载后仍是开，再关回去同样落盘。它与自动下载受限文件是两个键，互不带动。
+    #[tokio::test]
+    async fn watch_downloads_for_curseforge_files_patch_reads_back_and_persists() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let path = dir.path().join("config.json");
+        let initial = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(initial["watch_downloads_for_curseforge_files"], false);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                watch_downloads_for_curseforge_files: Some(true),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        let dto = serde_json::to_value(read_config(&facade).await).unwrap();
+        assert_eq!(dto["watch_downloads_for_curseforge_files"], true);
+        assert_eq!(dto["download_restricted_curseforge_files"], false);
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["watch_downloads_for_curseforge_files"], true);
+        let reloaded = petalfall_core::ConfigStore::at(&path).load().await.unwrap();
+        assert!(reloaded.watch_downloads_for_curseforge_files);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                watch_downloads_for_curseforge_files: Some(false),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(
+            !read_config(&facade)
+                .await
+                .watch_downloads_for_curseforge_files
+        );
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(raw["watch_downloads_for_curseforge_files"], false);
+    }
+
     /// 游戏语言默认跟随系统语言；update_config 带 followSystemGameLanguage 关掉后 get_config 回读为关，并落了盘。
     /// 同一补丁里别的参数非法时整体拒绝，这一项也不生效；不带这一项的补丁不动它。
     #[tokio::test]
@@ -1536,20 +1610,45 @@ mod tests {
         assert_eq!(dto["proxy_host"], "");
         assert_eq!(dto["proxy_port"], serde_json::Value::Null);
 
-        for rejected in [
-            proxy_patch(Some("http"), None, None),
-            proxy_patch(Some("socks5"), Some("127.0.0.1"), None),
-            proxy_patch(Some("http"), None, Some(7890)),
-            proxy_patch(Some("https"), Some("127.0.0.1"), Some(7890)),
-            proxy_patch(Some("http"), Some("127.0.0.1"), Some(0)),
-            proxy_patch(Some("http"), Some("127.0.0.1"), Some(65536)),
-            proxy_patch(Some("http"), Some("127.0.0.1:7890"), Some(7890)),
-            proxy_patch(Some("http"), Some("http://127.0.0.1"), Some(7890)),
-            proxy_patch(Some("http"), Some("user@proxy"), Some(7890)),
-            proxy_patch(Some("http"), Some("my proxy"), Some(7890)),
+        let incomplete = || Some(json!({ "reason": "proxy_incomplete" }));
+        let bad_host = |host: &str| {
+            Some(json!({ "field": "proxyHost", "reason": "bad_proxy_host", "host": host }))
+        };
+        let bad_port = |port: u32| {
+            Some(json!({ "field": "proxyPort", "reason": "bad_proxy_port", "port": port }))
+        };
+        for (mode, host, port, detail) in [
+            ("http", None, None, incomplete()),
+            ("socks5", Some("127.0.0.1"), None, incomplete()),
+            ("http", None, Some(7890), incomplete()),
+            ("https", Some("127.0.0.1"), Some(7890), None),
+            ("http", Some("127.0.0.1"), Some(0), bad_port(0)),
+            ("http", Some("127.0.0.1"), Some(65536), bad_port(65536)),
+            (
+                "http",
+                Some(" 127.0.0.1:7890 "),
+                Some(7890),
+                bad_host("127.0.0.1:7890"),
+            ),
+            (
+                "http",
+                Some("http://127.0.0.1"),
+                Some(7890),
+                bad_host("http://127.0.0.1"),
+            ),
+            (
+                "http",
+                Some("user@proxy"),
+                Some(7890),
+                bad_host("user@proxy"),
+            ),
+            ("http", Some("my proxy"), Some(7890), bad_host("my proxy")),
         ] {
-            let err = update_config_with(&facade, rejected).await.unwrap_err();
+            let err = update_config_with(&facade, proxy_patch(Some(mode), host, port))
+                .await
+                .unwrap_err();
             assert_eq!(err.code, code::INVALID_ARGUMENT);
+            assert_eq!(err.detail, detail, "{mode} {host:?} {port:?}");
         }
         let unchanged = serde_json::to_value(read_config(&facade).await).unwrap();
         assert_eq!(unchanged["proxy_mode"], "system");
@@ -1769,11 +1868,33 @@ mod tests {
         assert!(!dir.path().join("config.json").exists());
     }
 
+    /// 选默认 Java 时文件已经不在：说得出是哪个文件。
+    #[tokio::test]
+    async fn missing_default_java_names_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let java = dir.path().join("bin").join("java.exe");
+        let java = java.display().to_string();
+        let err = update_config_with(
+            &facade_in(dir.path()),
+            RawConfigPatch {
+                default_java: Some(java.clone()),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.message, format!("默认 Java 指向的文件不存在：{java}"));
+        assert_eq!(
+            err.detail,
+            Some(json!({ "field": "defaultJava", "reason": "java_missing", "path": java }))
+        );
+    }
+
     /// 前端 `ipc/config.ts` 里同样写着这几个语言标签（类型与取值表）；两边各写一份，改了一边这里就失败。
     #[test]
     fn front_end_language_tags_match_serde_names() {
         let ts = include_str!("../../../src/ipc/config.ts");
-        let quoted: Vec<String> = [UiLanguage::ZhCn, UiLanguage::EnUs]
+        let quoted: Vec<String> = [UiLanguage::ZhCn, UiLanguage::EnUs, UiLanguage::ZhTw]
             .into_iter()
             .map(|language| serde_json::to_value(language).unwrap().to_string())
             .collect();
@@ -1786,13 +1907,36 @@ mod tests {
         assert!(ts.contains(&table), "ipc/config.ts 里应有：{table}");
     }
 
+    /// 没选过语言：出参给的是按系统推出的语言，而不是空；改别的设置落盘也不会替用户定下语言。
+    #[tokio::test]
+    async fn unchosen_language_reads_as_the_effective_one_and_stays_unwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let effective = facade.read().await.ui_language();
+        assert_eq!(read_config(&facade).await.language, effective);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                check_updates: Some(false),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("config.json")).unwrap())
+                .unwrap();
+        assert_eq!(raw["check_updates"], false);
+        assert!(!raw.as_object().unwrap().contains_key("language"));
+        assert_eq!(read_config(&facade).await.language, effective);
+    }
+
     /// 语言补丁：出参是语言标签，切换后落盘；非法值整体拒绝，已设的语言不动。
     #[tokio::test]
     async fn language_patch_switches_persists_and_rejects_unknown_tags() {
         let dir = tempfile::tempdir().unwrap();
         let facade = facade_in(dir.path());
-        let initial = serde_json::to_value(read_config(&facade).await).unwrap();
-        assert_eq!(initial["language"], "zh-CN");
 
         update_config_with(
             &facade,
@@ -1810,7 +1954,8 @@ mod tests {
             .load()
             .await
             .unwrap();
-        assert_eq!(reloaded.language, UiLanguage::EnUs);
+        assert_eq!(reloaded.language, Some(UiLanguage::EnUs));
+        assert_eq!(facade.read().await.ui_language(), UiLanguage::EnUs);
 
         let err = update_config_with(
             &facade,
@@ -1831,13 +1976,13 @@ mod tests {
         update_config_with(
             &facade,
             RawConfigPatch {
-                language: Some("zh-CN".into()),
+                language: Some("zh-TW".into()),
                 ..RawConfigPatch::default()
             },
         )
         .await
         .unwrap();
-        assert_eq!(read_config(&facade).await.language, UiLanguage::ZhCn);
+        assert_eq!(read_config(&facade).await.language, UiLanguage::ZhTw);
     }
 
     /// 存盘失败：命令报错，门面里的配置保持原值，下载源、并发这类后续命令马上要读的值不会悄悄生效。
@@ -1961,7 +2106,7 @@ mod tests {
                 code::DATA_FORMAT_UNREADABLE,
                 serde_json::json!({
                     "path": broken.display().to_string(),
-                    "reason": "缺 data_format",
+                    "reason": { "kind": "no_number" },
                 }),
             ),
         ] {

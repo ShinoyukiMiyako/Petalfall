@@ -8,7 +8,7 @@
 //! 三态而非布尔是关键决策：平台元数据本来就不完整（CurseForge 早期文件常常既没标加载器也没标
 //! MC 版本），把「不知道」压成「不兼容」会让一大批本可正常使用的 Mod 在 UI 上凭空消失。
 //! 因此 [`Compatibility::Unknown`] 在界面上是软提示、仍然放行，只有确凿对不上才判
-//! [`Compatibility::Mismatch`]；两者都附一句给玩家看的中文原因——「装不了」与「拿不准」都必须
+//! [`Compatibility::Mismatch`]；两者都附原因（[`CompatReason`]）——「装不了」与「拿不准」都必须
 //! 同时说明「为什么」。
 //!
 //! 资源包、光影、数据包也走同一张矩阵，但只判 MC 版本一维（[`classify_game_version`]）：它们由游戏本体
@@ -26,11 +26,14 @@ use petalfall_modplatform::{
 use petalfall_version::identify_mc_version;
 use serde::Serialize;
 
+use crate::connector::{CONNECTOR_PROJECT, connector_supports, is_connector, native_loader};
 use crate::data_format::GuardMode;
+use crate::deps::project_gone;
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::instances::hide_base_versions;
 use crate::modfs::{bounded_map, ledger_key, local_concurrency, try_exists};
+use crate::mods::scan_installed;
 use crate::modversions::sort_by_published_desc;
 
 /// 某版本对某实例的兼容判定。
@@ -40,9 +43,32 @@ pub enum Compatibility {
     /// MC 版本与加载器都对上。
     Match,
     /// 平台没给足够元数据或认不出实例版本，无法判断（不等于不兼容，UI 上作软提示放行）。
-    Unknown { reason: String },
-    /// 明确对不上，`reason` 是给玩家看的一句中文说明。
-    Mismatch { reason: String },
+    Unknown { reason: CompatReason },
+    /// 明确对不上。
+    Mismatch { reason: CompatReason },
+}
+
+/// 拿不准或对不上的原因：哪一种情形加上它的参数，句子由界面按语言写（`app/src/copy/compat-reasons.ts`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CompatReason {
+    /// 这个版本要 Mod 加载器，实例没装。
+    NoModLoader,
+    /// 这个版本只给 `needed` 这几种加载器用，实例装的是 `installed`。
+    LoaderMismatch {
+        needed: Vec<ModLoader>,
+        installed: Vec<ModLoader>,
+    },
+    /// 不支持实例的 MC 版本。
+    GameVersionMismatch { mc_version: String },
+    /// 工程一个版本都没有。
+    NoVersions,
+    /// 平台没标这个版本支持的加载器。
+    LoadersUnlisted,
+    /// 平台没标这个版本支持的 MC 版本。
+    GameVersionsUnlisted,
+    /// 认不出实例基于哪个 MC 版本。
+    InstanceVersionUnknown,
 }
 
 /// 落位层的四态结论：在兼容判定之上叠加「这个工程是否已经装在该实例里」。
@@ -101,7 +127,27 @@ pub struct InstanceMatch {
     pub best_version: Option<ModVersionInfo>,
     /// 该工程已装在此实例里时给出已装的那份（据卷宗与磁盘 join）。
     pub installed: Option<InstalledCopy>,
+    /// 只在光影的矩阵里给出：实例能不能加载光影（版本带着 OptiFine，或启用着
+    /// [`SHADER_LOADER_MOD_IDS`] 里的 Mod）；其他资源类型为 `None`。
+    pub shader_loader: Option<bool>,
+    /// 只在 Modrinth 上 Mod 的矩阵里给出：原生构建一份都用不上、实例能经 Sinytra Connector 跑这个工程的
+    /// Fabric 构建时，经桥接要装的那一份（见 [`crate::connector`]）。判定（`state`、`compatibility`）仍按原生
+    /// 给，开不开桥接由玩家在界面上选。
+    pub bridge: Option<BridgeMatch>,
 }
+
+/// 经 Sinytra Connector 能装的 Fabric 构建。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BridgeMatch {
+    /// 经桥接要装的版本：调用方指定了版本时就是它，否则是该实例下最合适的 Fabric 构建。
+    pub version: ModVersionInfo,
+    /// 实例里启用着 Connector：玩家已经在这个实例上用着桥接，界面不必再问。
+    pub connector_installed: bool,
+}
+
+/// 能加载光影包的 Mod 的 mod_id：Iris（Fabric、Quilt，以及 NeoForge 上的官方版）、Oculus（Iris 的 Forge 移植）、
+/// OptiFabric（让 Fabric 加载 OptiFine）。
+pub const SHADER_LOADER_MOD_IDS: [&str; 3] = ["iris", "oculus", "optifabric"];
 
 /// 实例里一个已装 Mod 的平台来源。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -115,29 +161,6 @@ pub struct InstalledSource {
 pub struct InstanceSources {
     pub version_id: String,
     pub sources: Result<Vec<InstalledSource>>,
-}
-
-/// 加载器的展示名（专有名词，保留原文大小写）。
-///
-/// 判定结果里的实例加载器是小写技术名，直接塞进中文文案会读成「该实例装的是 neoforge」；
-/// 玩家在其它地方看到的一律是 NeoForge，两处不一致会让人怀疑是不是两个东西。
-pub(crate) fn loader_display_name(loader: ModLoader) -> &'static str {
-    match loader {
-        ModLoader::Fabric => "Fabric",
-        ModLoader::Quilt => "Quilt",
-        ModLoader::Forge => "Forge",
-        ModLoader::NeoForge => "NeoForge",
-        ModLoader::LiteLoader => "LiteLoader",
-    }
-}
-
-/// 把一组加载器拼成文案里的一段，如 `Fabric/Quilt`。
-fn join_loader_names(loaders: &[ModLoader]) -> String {
-    loaders
-        .iter()
-        .map(|l| loader_display_name(*l))
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 /// 实例借着自己装的加载器去跑的另一家：`own` 能加载为 `borrowed` 写的 Mod，反过来不行。
@@ -479,7 +502,7 @@ pub fn classify(
     if !version.loaders.is_empty() {
         if instance_kinds.is_empty() {
             return Compatibility::Mismatch {
-                reason: "该实例未安装 Mod 加载器".to_owned(),
+                reason: CompatReason::NoModLoader,
             };
         }
         let runnable = runnable_loaders(&instance_kinds, instance_mc_version).all;
@@ -489,11 +512,10 @@ pub fn classify(
             .any(|needed| runnable.contains(needed));
         if !intersects {
             return Compatibility::Mismatch {
-                reason: format!(
-                    "需要 {}，该实例安装的是 {}",
-                    join_loader_names(&version.loaders),
-                    join_loader_names(&instance_kinds)
-                ),
+                reason: CompatReason::LoaderMismatch {
+                    needed: version.loaders.clone(),
+                    installed: instance_kinds,
+                },
             };
         }
     }
@@ -502,7 +524,7 @@ pub fn classify(
     // 平台压根没给时，同样没有资格声称匹配。
     match classify_game_version(version, instance_mc_version) {
         Compatibility::Match if version.loaders.is_empty() => Compatibility::Unknown {
-            reason: "平台未标注此版本支持的加载器".to_owned(),
+            reason: CompatReason::LoadersUnlisted,
         },
         other => other,
     }
@@ -520,13 +542,13 @@ pub fn classify_game_version(
     // 认不出实例的 MC 版本：版本对不对无从判断，交给用户自行决定。
     let Some(instance_mc_version) = instance_mc_version else {
         return Compatibility::Unknown {
-            reason: "未能识别该实例基于的 MC 版本，无法确认是否适配".to_owned(),
+            reason: CompatReason::InstanceVersionUnknown,
         };
     };
     // 平台没给 MC 版本：不知道就不能声称匹配。
     if version.game_versions.is_empty() {
         return Compatibility::Unknown {
-            reason: "平台未标注此版本支持的 MC 版本".to_owned(),
+            reason: CompatReason::GameVersionsUnlisted,
         };
     }
     if !version
@@ -535,7 +557,9 @@ pub fn classify_game_version(
         .any(|v| v == instance_mc_version)
     {
         return Compatibility::Mismatch {
-            reason: format!("不支持 MC {instance_mc_version}"),
+            reason: CompatReason::GameVersionMismatch {
+                mc_version: instance_mc_version.to_owned(),
+            },
         };
     }
     Compatibility::Match
@@ -580,8 +604,8 @@ fn pick_best(
     instance_mc_version: Option<&str>,
     instance_loaders: &[String],
 ) -> (Compatibility, Option<ModVersionInfo>) {
-    let mut newest_unknown: Option<(&ModVersionInfo, String)> = None;
-    let mut newest_reason: Option<String> = None;
+    let mut newest_unknown: Option<(&ModVersionInfo, CompatReason)> = None;
+    let mut newest_reason: Option<CompatReason> = None;
 
     let kinds: Vec<ModLoader> = instance_loaders
         .iter()
@@ -622,7 +646,11 @@ fn pick_best(
             // 每个版本的原因只说它自己。工程在这个 MC 版本上一个文件都没有时，最新版的「需要某加载器」
             // 是误导：换了加载器也没得装。
             let reason = match instance_mc_version {
-                Some(mc) if !covers_game_version(versions, mc) => format!("不支持 MC {mc}"),
+                Some(mc) if !covers_game_version(versions, mc) => {
+                    CompatReason::GameVersionMismatch {
+                        mc_version: mc.to_owned(),
+                    }
+                }
                 _ => reason,
             };
             (Compatibility::Mismatch { reason }, None)
@@ -630,7 +658,7 @@ fn pick_best(
         // 工程一个版本都没有：没东西可装是确凿事实，如实说明，不含糊成「无法判断」。
         None => (
             Compatibility::Mismatch {
-                reason: "该工程暂无可用版本".to_owned(),
+                reason: CompatReason::NoVersions,
             },
             None,
         ),
@@ -662,6 +690,67 @@ fn judge_pinned(
         _ => Some(version.clone()),
     };
     (compatibility, best)
+}
+
+/// 实例能经 Connector 桥接时，它的原生加载器（Forge 或 NeoForge）与 MC 版本；不能时为 `None`。
+///
+/// 装着 OptiFine 的实例不桥接：Connector 官方说明与 OptiFine 不兼容。认不出 MC 版本时也不桥接：要拿 MC 版本去对
+/// Connector 的发布与 Fabric 构建。
+fn bridge_target<'m>(
+    instance_loaders: &[String],
+    mc_version: Option<&'m str>,
+) -> Option<(ModLoader, &'m str)> {
+    if instance_loaders.iter().any(|name| name == "optifine") {
+        return None;
+    }
+    let kinds: Vec<ModLoader> = instance_loaders
+        .iter()
+        .filter_map(|name| parse_loader_name(name))
+        .collect();
+    Some((native_loader(&kinds)?, mc_version?))
+}
+
+/// 纯函数：实例经 Connector 能装的 Fabric 构建；不该桥接时为 `None`。
+///
+/// 桥接只是兜底：`known`（工程的整份版本列表）里有一份原生判定不是 Mismatch 的版本，就是原生构建用得上，不桥接，
+/// 调用方指定了 Fabric 构建也一样。Connector 没有这个 MC 版本与加载器的发布时同样不桥接。候选取 `versions`
+/// （未指定版本时是整份列表，按发布时间倒序；指定了就是那一个）里标着 Fabric 的，按 Fabric 判：先取第一个确定
+/// 匹配的，没有再取第一个拿不准的，与 [`pick_best`] 同一口径。
+fn bridge_candidate(
+    versions: &[ModVersionInfo],
+    known: &[ModVersionInfo],
+    mc_version: Option<&str>,
+    instance_loaders: &[String],
+    connector: &[ModVersionInfo],
+) -> Option<ModVersionInfo> {
+    let (native, mc) = bridge_target(instance_loaders, mc_version)?;
+    if !connector_supports(connector, mc, native) {
+        return None;
+    }
+    let runs_natively = known.iter().any(|version| {
+        !matches!(
+            classify(version, Some(mc), instance_loaders),
+            Compatibility::Mismatch { .. }
+        )
+    });
+    if runs_natively {
+        return None;
+    }
+    let fabric = ["fabric".to_owned()];
+    let mut newest_unknown = None;
+    for version in versions
+        .iter()
+        .filter(|version| version.loaders.contains(&ModLoader::Fabric))
+    {
+        match classify(version, Some(mc), &fabric) {
+            Compatibility::Match => return Some(version.clone()),
+            Compatibility::Unknown { .. } if newest_unknown.is_none() => {
+                newest_unknown = Some(version);
+            }
+            _ => {}
+        }
+    }
+    newest_unknown.cloned()
 }
 
 /// 实例基于哪个 MC 版本；认不出返回 `None`。
@@ -758,10 +847,34 @@ impl Petalfall {
             ),
         };
         let versions = Arc::new(versions);
+        // 有实例可能经 Connector 跑 Fabric 构建时才去取 Connector 的版本列表：哪些 MC 版本与加载器能桥接按它判。
+        let bridging = resource_type == ResourceType::Mod
+            && platform == Platform::Modrinth
+            && scan.versions.iter().any(|discovered| {
+                bridge_target(
+                    &instance_loaders(discovered),
+                    instance_mc_version(discovered).as_deref(),
+                )
+                .is_some()
+            });
+        let connector = Arc::new(if bridging {
+            match self
+                .mod_version_list(Platform::Modrinth, CONNECTOR_PROJECT, &[], &[])
+                .await
+            {
+                Ok(listing) => listing.versions,
+                // 平台说 Connector 没有了，就是没有能桥接的发布；断网、限流这类「查不到」照常冒泡。
+                Err(err) if project_gone(&err) => Vec::new(),
+                Err(err) => return Err(err),
+            }
+        } else {
+            Vec::new()
+        });
         // 资源包、光影、数据包没有卷宗，只能拿盘上的文件去对平台的版本文件，认出装的是哪个版本。
         // 指定了版本时也要整份列表：盘上装的若是别的版本，前端要据此判「可更新」而不是「未安装」。
+        // 桥接同样要整份列表：指定的 Fabric 构建只在工程没有能用的原生构建时才经桥接装。
         // 版本下拉刚拉过这份列表，这里多半命中版本列表缓存。
-        let known = if pinned && resource_type != ResourceType::Mod {
+        let known = if pinned && (resource_type != ResourceType::Mod || bridging) {
             Arc::new(
                 self.match_candidates(platform, project_id, &mc_versions)
                     .await?,
@@ -776,6 +889,7 @@ impl Petalfall {
             let petalfall = petalfall.clone();
             let versions = versions.clone();
             let known = known.clone();
+            let connector = connector.clone();
             let project = project.clone();
             async move {
                 let mc_version = instance_mc_version(&discovered);
@@ -785,7 +899,29 @@ impl Petalfall {
                 } else {
                     pick_best(resource_type, &versions, mc_version.as_deref(), &loaders)
                 };
+                let bridge_version = match compatibility {
+                    Compatibility::Mismatch { .. } if bridging => bridge_candidate(
+                        &versions,
+                        &known,
+                        mc_version.as_deref(),
+                        &loaders,
+                        &connector,
+                    ),
+                    _ => None,
+                };
+                let bridge = match bridge_version {
+                    Some(version) => Some(BridgeMatch {
+                        version,
+                        connector_installed: petalfall.has_connector_enabled(&discovered).await?,
+                    }),
+                    None => None,
+                };
                 let id = discovered.id.clone();
+                let shader_loader = if resource_type == ResourceType::Shader {
+                    Some(petalfall.has_shader_loader(&discovered, &loaders).await?)
+                } else {
+                    None
+                };
                 let installed = petalfall
                     .installed_copy_of(discovered, platform, &project, resource_type, &known)
                     .await?;
@@ -803,6 +939,8 @@ impl Petalfall {
                     compatibility,
                     best_version,
                     installed,
+                    shader_loader,
+                    bridge,
                 })
             }
         })
@@ -862,9 +1000,38 @@ impl Petalfall {
         Ok(versions)
     }
 
+    /// 实例里是否启用着 Connector：按 mod_id 认，从哪个平台装的、手动放进来的都算。
+    async fn has_connector_enabled(&self, discovered: &DiscoveredVersion) -> Result<bool> {
+        let dirs = self.instance_dirs(discovered).await?;
+        Ok(scan_installed(&dirs)
+            .await?
+            .iter()
+            .any(|installed| installed.enabled && is_connector(installed)))
+    }
+
     /// 该工程是否已装在这个实例里，按资源类型去游戏读取它的位置找：Mod 在卷宗与 mods 目录，
     /// 资源包在 `resourcepacks/`，光影在 `shaderpacks/`，数据包在任一存档的 `datapacks/`。
     /// `known` 是该工程的版本列表（发布时间倒序），资源包这类没有卷宗的靠它认出盘上的文件。
+    /// 实例能不能加载光影：版本 JSON 带着 OptiFine，或 mods 目录里启用着能加载光影的 Mod。按 mod_id 认、不按平台
+    /// 项目认，从 CurseForge 装的、手动放进来的、整合包自带的都算；Forge 上装的是 Oculus 而不是 Iris。
+    async fn has_shader_loader(
+        &self,
+        discovered: &DiscoveredVersion,
+        loaders: &[String],
+    ) -> Result<bool> {
+        if loaders.iter().any(|loader| loader == "optifine") {
+            return Ok(true);
+        }
+        let dirs = self.instance_dirs(discovered).await?;
+        Ok(scan_installed(&dirs).await?.iter().any(|installed| {
+            installed.enabled
+                && installed
+                    .metadata
+                    .as_ref()
+                    .is_some_and(|meta| SHADER_LOADER_MOD_IDS.contains(&meta.mod_id.as_str()))
+        }))
+    }
+
     async fn installed_copy_of(
         &self,
         discovered: DiscoveredVersion,
@@ -1144,16 +1311,27 @@ mod tests {
         list.iter().map(|s| (*s).to_owned()).collect()
     }
 
-    fn unknown(reason: &str) -> Compatibility {
-        Compatibility::Unknown {
-            reason: reason.to_owned(),
-        }
+    fn unknown(reason: CompatReason) -> Compatibility {
+        Compatibility::Unknown { reason }
     }
 
-    fn mismatch(reason: &str) -> Compatibility {
-        Compatibility::Mismatch {
-            reason: reason.to_owned(),
-        }
+    fn mismatch(reason: CompatReason) -> Compatibility {
+        Compatibility::Mismatch { reason }
+    }
+
+    /// 版本只给 `needed` 用、实例装的是 `installed` 的判定。
+    fn needs(needed: &[ModLoader], installed: &[ModLoader]) -> Compatibility {
+        mismatch(CompatReason::LoaderMismatch {
+            needed: needed.to_vec(),
+            installed: installed.to_vec(),
+        })
+    }
+
+    /// 不支持这个 MC 版本的判定。
+    fn off_version(mc_version: &str) -> Compatibility {
+        mismatch(CompatReason::GameVersionMismatch {
+            mc_version: mc_version.to_owned(),
+        })
     }
 
     #[test]
@@ -1204,7 +1382,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["quilt"])),
-            mismatch("需要 Forge，该实例安装的是 Quilt")
+            needs(&[ModLoader::Forge], &[ModLoader::Quilt])
         );
     }
 
@@ -1214,7 +1392,7 @@ mod tests {
         let v = version(&[ModLoader::Quilt], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            mismatch("需要 Quilt，该实例安装的是 Fabric")
+            needs(&[ModLoader::Quilt], &[ModLoader::Fabric])
         );
     }
 
@@ -1239,7 +1417,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["neoforge"])),
-            mismatch("需要 Fabric，该实例安装的是 NeoForge")
+            needs(&[ModLoader::Fabric], &[ModLoader::NeoForge])
         );
     }
 
@@ -1250,7 +1428,7 @@ mod tests {
             let v = version(&[ModLoader::Forge], &[mc]);
             assert_eq!(
                 classify(&v, Some(mc), &names(&["neoforge"])),
-                mismatch("需要 Forge，该实例安装的是 NeoForge"),
+                needs(&[ModLoader::Forge], &[ModLoader::NeoForge]),
                 "MC {mc}"
             );
         }
@@ -1262,7 +1440,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.20.1"]);
         assert_eq!(
             classify(&v, None, &names(&["neoforge"])),
-            mismatch("需要 Forge，该实例安装的是 NeoForge")
+            needs(&[ModLoader::Forge], &[ModLoader::NeoForge])
         );
     }
 
@@ -1280,7 +1458,10 @@ mod tests {
                 Some("1.20.1"),
                 &both
             ),
-            mismatch("需要 Fabric，该实例安装的是 Forge/NeoForge")
+            needs(
+                &[ModLoader::Fabric],
+                &[ModLoader::Forge, ModLoader::NeoForge]
+            )
         );
         assert_eq!(
             runnable_loaders(&[ModLoader::Forge, ModLoader::NeoForge], Some("1.20.1")),
@@ -1296,7 +1477,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &[]),
-            mismatch("该实例未安装 Mod 加载器")
+            mismatch(CompatReason::NoModLoader)
         );
     }
 
@@ -1306,7 +1487,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["optifine"])),
-            mismatch("该实例未安装 Mod 加载器")
+            mismatch(CompatReason::NoModLoader)
         );
     }
 
@@ -1315,17 +1496,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric, ModLoader::Quilt], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["forge"])),
-            mismatch("需要 Fabric/Quilt，该实例安装的是 Forge")
-        );
-    }
-
-    #[test]
-    fn reason_uses_canonical_loader_spelling() {
-        let v = version(&[ModLoader::NeoForge], &["1.21"]);
-        // 文案里必须是 NeoForge / Forge 的规范写法，而非小写技术名。
-        assert_eq!(
-            classify(&v, Some("1.21"), &names(&["forge"])),
-            mismatch("需要 NeoForge，该实例安装的是 Forge")
+            needs(&[ModLoader::Fabric, ModLoader::Quilt], &[ModLoader::Forge])
         );
     }
 
@@ -1335,7 +1506,7 @@ mod tests {
         let v = version(&[ModLoader::Forge], &["1.19.2"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            mismatch("需要 Forge，该实例安装的是 Fabric")
+            needs(&[ModLoader::Forge], &[ModLoader::Fabric])
         );
     }
 
@@ -1344,7 +1515,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &["1.19.2", "1.19.4"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            mismatch("不支持 MC 1.20.1")
+            off_version("1.20.1")
         );
     }
 
@@ -1354,7 +1525,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &["1.20"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            mismatch("不支持 MC 1.20.1")
+            off_version("1.20.1")
         );
         let snapshot = version(&[ModLoader::Fabric], &["24w14a"]);
         assert_eq!(
@@ -1368,7 +1539,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &[]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["fabric"])),
-            unknown("平台未标注此版本支持的 MC 版本")
+            unknown(CompatReason::GameVersionsUnlisted)
         );
     }
 
@@ -1378,11 +1549,11 @@ mod tests {
         let v = version(&[], &["1.20.1"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["forge"])),
-            unknown("平台未标注此版本支持的加载器")
+            unknown(CompatReason::LoadersUnlisted)
         );
         assert_eq!(
             classify(&v, Some("1.20.1"), &[]),
-            unknown("平台未标注此版本支持的加载器")
+            unknown(CompatReason::LoadersUnlisted)
         );
     }
 
@@ -1392,7 +1563,7 @@ mod tests {
         let v = version(&[], &["1.19.2"]);
         assert_eq!(
             classify(&v, Some("1.20.1"), &names(&["forge"])),
-            mismatch("不支持 MC 1.20.1")
+            off_version("1.20.1")
         );
     }
 
@@ -1411,7 +1582,7 @@ mod tests {
         let v = version(&[ModLoader::Fabric], &["1.20.1"]);
         assert_eq!(
             classify(&v, None, &names(&["fabric"])),
-            unknown("未能识别该实例基于的 MC 版本，无法确认是否适配")
+            unknown(CompatReason::InstanceVersionUnknown)
         );
         // 加载器仍然照判：这一维不依赖 MC 版本。
         assert!(matches!(
@@ -1427,12 +1598,30 @@ mod tests {
             serde_json::json!({ "kind": "match" })
         );
         assert_eq!(
-            serde_json::to_value(unknown("x")).unwrap(),
-            serde_json::json!({ "kind": "unknown", "reason": "x" })
+            serde_json::to_value(unknown(CompatReason::LoadersUnlisted)).unwrap(),
+            serde_json::json!({ "kind": "unknown", "reason": { "kind": "loaders_unlisted" } })
         );
         assert_eq!(
-            serde_json::to_value(mismatch("不支持 MC 1.20.1")).unwrap(),
-            serde_json::json!({ "kind": "mismatch", "reason": "不支持 MC 1.20.1" })
+            serde_json::to_value(off_version("1.20.1")).unwrap(),
+            serde_json::json!({
+                "kind": "mismatch",
+                "reason": { "kind": "game_version_mismatch", "mc_version": "1.20.1" }
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(needs(
+                &[ModLoader::Fabric, ModLoader::Quilt],
+                &[ModLoader::NeoForge]
+            ))
+            .unwrap(),
+            serde_json::json!({
+                "kind": "mismatch",
+                "reason": {
+                    "kind": "loader_mismatch",
+                    "needed": ["fabric", "quilt"],
+                    "installed": ["neoforge"]
+                }
+            })
         );
         for (state, name) in [
             (MatchState::Compatible, "compatible"),
@@ -1459,6 +1648,8 @@ mod tests {
                 version_number: None,
                 world: None,
             }),
+            shader_loader: None,
+            bridge: None,
         };
         let json = serde_json::to_value(&entry).unwrap();
         assert_eq!(json["version_id"], "1.20.1-fabric");
@@ -1470,6 +1661,7 @@ mod tests {
         assert_eq!(json["installed"]["file_name"], "sodium.jar");
         assert_eq!(json["installed"]["version_id"], "old");
         assert_eq!(json["installed"]["version_number"], serde_json::Value::Null);
+        assert_eq!(json["shader_loader"], serde_json::Value::Null);
         // 键始终在：Mod 没有存档，给 null 而不是省掉。
         assert_eq!(json["installed"]["world"], serde_json::Value::Null);
         assert!(json["installed"].as_object().unwrap().contains_key("world"));
@@ -2091,7 +2283,7 @@ mod tests {
             Some("1.12.2"),
             &names(&["forge"]),
         );
-        assert_eq!(compat, mismatch("不支持 MC 1.12.2"));
+        assert_eq!(compat, off_version("1.12.2"));
         assert_eq!(best, None);
     }
 
@@ -2108,7 +2300,7 @@ mod tests {
             Some("1.12.2"),
             &names(&["forge"]),
         );
-        assert_eq!(compat, mismatch("需要 NeoForge，该实例安装的是 Forge"));
+        assert_eq!(compat, needs(&[ModLoader::NeoForge], &[ModLoader::Forge]));
     }
 
     /// 平台没标 MC 版本的不算「确实没有」：版本维度说不准，就别改口。
@@ -2121,7 +2313,7 @@ mod tests {
             Some("1.12.2"),
             &names(&["forge"]),
         );
-        assert_eq!(compat, mismatch("需要 NeoForge，该实例安装的是 Forge"));
+        assert_eq!(compat, needs(&[ModLoader::NeoForge], &[ModLoader::Forge]));
     }
 
     #[test]
@@ -2170,7 +2362,7 @@ mod tests {
             Some("1.20.1"),
             &names(&["fabric"]),
         );
-        assert_eq!(compat, unknown("平台未标注此版本支持的加载器"));
+        assert_eq!(compat, unknown(CompatReason::LoadersUnlisted));
         // 软提示也要给最新的那个候选。
         assert_eq!(best.unwrap().version_id, "no-loaders");
     }
@@ -2187,7 +2379,7 @@ mod tests {
             Some("1.20.1"),
             &names(&["fabric"]),
         );
-        assert_eq!(compat, mismatch("不支持 MC 1.20.1"));
+        assert_eq!(compat, off_version("1.20.1"));
         // 不兼容时不给候选版本：让 UI 无从把一个装不上的版本渲染成可安装项。
         assert!(best.is_none());
     }
@@ -2195,7 +2387,7 @@ mod tests {
     #[test]
     fn pick_best_on_empty_version_list_states_the_project_has_none() {
         let (compat, best) = pick_best(ResourceType::Mod, &[], Some("1.20.1"), &names(&["fabric"]));
-        assert_eq!(compat, mismatch("该工程暂无可用版本"));
+        assert_eq!(compat, mismatch(CompatReason::NoVersions));
         assert!(best.is_none());
     }
 
@@ -2228,7 +2420,7 @@ mod tests {
                 Some("1.20.1"),
                 &names(&["fabric"])
             ),
-            unknown("平台未标注此版本支持的加载器")
+            unknown(CompatReason::LoadersUnlisted)
         );
         // 同一个版本按 Mod 判仍然要加载器对上
         assert_eq!(
@@ -2238,7 +2430,7 @@ mod tests {
                 Some("1.20.1"),
                 &names(&["fabric"])
             ),
-            mismatch("需要 Forge，该实例安装的是 Fabric")
+            needs(&[ModLoader::Forge], &[ModLoader::Fabric])
         );
     }
 
@@ -2250,15 +2442,15 @@ mod tests {
         );
         assert_eq!(
             classify_game_version(&version(&[], &["1.20.1"]), Some("1.19.2")),
-            mismatch("不支持 MC 1.19.2")
+            off_version("1.19.2")
         );
         assert_eq!(
             classify_game_version(&version(&[], &[]), Some("1.20.1")),
-            unknown("平台未标注此版本支持的 MC 版本")
+            unknown(CompatReason::GameVersionsUnlisted)
         );
         assert_eq!(
             classify_game_version(&version(&[], &["1.20.1"]), None),
-            unknown("未能识别该实例基于的 MC 版本，无法确认是否适配")
+            unknown(CompatReason::InstanceVersionUnknown)
         );
     }
 
@@ -2279,7 +2471,7 @@ mod tests {
         let v = dated("pinned", 2020, &[ModLoader::Forge], &["1.20.1"]);
         let (compat, best) =
             judge_pinned(ResourceType::Mod, &v, Some("1.20.1"), &names(&["fabric"]));
-        assert_eq!(compat, mismatch("需要 Forge，该实例安装的是 Fabric"));
+        assert_eq!(compat, needs(&[ModLoader::Forge], &[ModLoader::Fabric]));
         assert!(best.is_none());
         let (compat, best) =
             judge_pinned(ResourceType::Mod, &v, Some("1.20.1"), &names(&["forge"]));
@@ -2434,7 +2626,7 @@ mod tests {
         assert_eq!(compat, Compatibility::Match);
         assert_eq!(best.unwrap().version_id, "forge");
         let (compat, best) = pick_best(ResourceType::Mod, &versions[..1], mc.as_deref(), &loaders);
-        assert_eq!(compat, mismatch("需要 Fabric，该实例安装的是 NeoForge"));
+        assert_eq!(compat, needs(&[ModLoader::Fabric], &[ModLoader::NeoForge]));
         assert!(best.is_none());
     }
 
@@ -2600,7 +2792,7 @@ mod tests {
         assert_eq!(matches[1].state, MatchState::Incompatible);
         assert_eq!(
             matches[1].compatibility,
-            mismatch("需要 Fabric，该实例安装的是 Forge")
+            needs(&[ModLoader::Fabric], &[ModLoader::Forge])
         );
     }
 
@@ -2692,7 +2884,7 @@ mod tests {
         // 可能可行：1.19.2 实例只有旧版能沾边，而旧版没标加载器 -> 软提示放行并说明原因。
         assert_eq!(
             matches[1].compatibility,
-            unknown("平台未标注此版本支持的加载器")
+            unknown(CompatReason::LoadersUnlisted)
         );
         assert_eq!(matches[1].best_version.as_ref().unwrap().version_id, "old");
 
@@ -2708,11 +2900,11 @@ mod tests {
         // 已装但判定不兼容：判定照实保留，结论按「已安装」。
         assert_eq!(
             matches[3].compatibility,
-            mismatch("需要 Fabric/Quilt，该实例安装的是 Forge")
+            needs(&[ModLoader::Fabric, ModLoader::Quilt], &[ModLoader::Forge])
         );
 
         // 不兼容：工程在 1.18.2 上一个文件都没有，说版本不说加载器，不给候选版本。
-        assert_eq!(matches[4].compatibility, mismatch("不支持 MC 1.18.2"));
+        assert_eq!(matches[4].compatibility, off_version("1.18.2"));
         assert!(matches[4].best_version.is_none());
         assert_eq!(matches[4].installed, None);
     }
@@ -2744,7 +2936,7 @@ mod tests {
         assert_eq!(matches[0].best_version.as_ref().unwrap().version_id, "old");
         assert_eq!(matches[1].version_id, "fabric-1.20.1");
         assert_eq!(matches[1].state, MatchState::Incompatible);
-        assert_eq!(matches[1].compatibility, mismatch("不支持 MC 1.20.1"));
+        assert_eq!(matches[1].compatibility, off_version("1.20.1"));
     }
 
     /// 发现页的「已装入 n 个实例」一次取齐全部实例的已装来源：卷宗与 mods 目录 join，禁用态也算，
@@ -3056,7 +3248,7 @@ mod tests {
                 (
                     "fabric-1.19.2",
                     MatchState::Incompatible,
-                    &mismatch("不支持 MC 1.19.2")
+                    &off_version("1.19.2")
                 ),
             ]
         );
@@ -3237,6 +3429,339 @@ mod tests {
         );
         // 光影文件放进了资源包目录：游戏不会把它当光影读，不算装了。
         assert_eq!(state_of(&shaders, "a-old").state, MatchState::Compatible);
+    }
+
+    /// 在 `path` 落一个只含一份描述文件的 jar。
+    fn put_descriptor_jar(path: &std::path::Path, descriptor: &str, content: &str) {
+        use std::io::Write;
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        zip.start_file(descriptor, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(content.as_bytes()).unwrap();
+        zip.finish().unwrap();
+    }
+
+    /// 光影的矩阵按 mod_id 认能加载光影的 Mod：Forge 上的 Oculus、Fabric 上的 Iris、版本里的 OptiFine 都算，
+    /// 停用的不算，没有卷宗也照样认；别的资源类型不给这一项。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shader_matrix_recognises_shader_loaders_by_mod_id() {
+        let server = MockServer::start().await;
+        mount_project(
+            &server,
+            "complementary",
+            serde_json::json!([pack_version(
+                "s1",
+                "complementary",
+                "2026-01-01T00:00:00Z",
+                "iris",
+                "Complementary_r5.3.zip",
+                "66",
+                6
+            )]),
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path().to_path_buf();
+        put_instance(&mc, "forge-oculus", "1.20.1", FORGE_LIB).await;
+        put_instance(&mc, "fabric-iris", "1.20.1", FABRIC_LIB).await;
+        put_instance(&mc, "fabric-iris-off", "1.20.1", FABRIC_LIB).await;
+        put_instance(&mc, "forge-plain", "1.20.1", FORGE_LIB).await;
+        put_instance(
+            &mc,
+            "optifine",
+            "1.20.1",
+            "optifine:OptiFine:1.20.1_HD_U_I6",
+        )
+        .await;
+        let mods = |id: &str| mc.join("versions").join(id).join("mods");
+        put_descriptor_jar(
+            &mods("forge-oculus").join("oculus-mc1.20.1-1.8.0.jar"),
+            "META-INF/mods.toml",
+            "modLoader=\"javafml\"
+loaderVersion=\"[47,)\"
+license=\"LGPL-3.0\"
+[[mods]]
+modId=\"oculus\"
+version=\"1.8.0\"
+",
+        );
+        let iris = r#"{"schemaVersion":1,"id":"iris","version":"1.8.1"}"#;
+        put_descriptor_jar(
+            &mods("fabric-iris").join("iris-1.8.1.jar"),
+            "fabric.mod.json",
+            iris,
+        );
+        put_descriptor_jar(
+            &mods("fabric-iris-off").join("iris-1.8.1.jar.disabled"),
+            "fabric.mod.json",
+            iris,
+        );
+        put_descriptor_jar(
+            &mods("forge-plain").join("jei.jar"),
+            "META-INF/mods.toml",
+            "modLoader=\"javafml\"
+loaderVersion=\"[47,)\"
+license=\"MIT\"
+[[mods]]
+modId=\"jei\"
+version=\"15.0.0\"
+",
+        );
+
+        let petalfall = isolated(&mc, server.uri());
+        let shaders = petalfall
+            .match_instances(
+                Platform::Modrinth,
+                "complementary",
+                ResourceType::Shader,
+                None,
+            )
+            .await
+            .unwrap();
+        for (id, expected) in [
+            ("forge-oculus", true),
+            ("fabric-iris", true),
+            ("fabric-iris-off", false),
+            ("forge-plain", false),
+            ("optifine", true),
+        ] {
+            assert_eq!(state_of(&shaders, id).shader_loader, Some(expected), "{id}");
+        }
+
+        let packs = petalfall
+            .match_instances(
+                Platform::Modrinth,
+                "complementary",
+                ResourceType::ResourcePack,
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(packs.iter().all(|m| m.shader_loader.is_none()));
+    }
+
+    /// Connector 的两条发布线：Forge 1.20.1 与 NeoForge 1.21.1。
+    fn connector_releases() -> Vec<ModVersionInfo> {
+        vec![
+            dated("cx-forge", 2026, &[ModLoader::Forge], &["1.20.1"]),
+            dated("cx-neo", 2026, &[ModLoader::NeoForge], &["1.21.1"]),
+        ]
+    }
+
+    #[test]
+    fn bridge_candidate_takes_the_newest_fabric_build_only_when_nothing_native_runs() {
+        let forge = names(&["forge"]);
+        let versions = vec![
+            dated("fabric-new", 2026, &[ModLoader::Fabric], &["1.20.1"]),
+            dated("fabric-old", 2025, &[ModLoader::Fabric], &["1.20.1"]),
+        ];
+        let picked = bridge_candidate(
+            &versions,
+            &versions,
+            Some("1.20.1"),
+            &forge,
+            &connector_releases(),
+        );
+        assert_eq!(picked.unwrap().version_id, "fabric-new");
+
+        // 平台没标 MC 版本的 Fabric 构建只是拿不准，有确定匹配的就不取它。
+        let unlabeled = vec![
+            dated("unlabeled", 2026, &[ModLoader::Fabric], &[]),
+            dated("labeled", 2025, &[ModLoader::Fabric], &["1.20.1"]),
+        ];
+        let picked = bridge_candidate(
+            &unlabeled,
+            &unlabeled,
+            Some("1.20.1"),
+            &forge,
+            &connector_releases(),
+        );
+        assert_eq!(picked.unwrap().version_id, "labeled");
+    }
+
+    #[test]
+    fn bridge_candidate_refuses_when_a_native_build_exists_even_for_a_pinned_fabric_build() {
+        let fabric = dated("fabric", 2026, &[ModLoader::Fabric], &["1.20.1"]);
+        let known = vec![
+            fabric.clone(),
+            dated("forge", 2024, &[ModLoader::Forge], &["1.20.1"]),
+        ];
+        assert_eq!(
+            bridge_candidate(
+                std::slice::from_ref(&fabric),
+                &known,
+                Some("1.20.1"),
+                &names(&["forge"]),
+                &connector_releases(),
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn bridge_candidate_needs_a_connector_release_a_native_loader_and_no_optifine() {
+        let versions = vec![dated(
+            "fabric",
+            2026,
+            &[ModLoader::Fabric],
+            &["1.20.1", "1.21.1", "1.21.4"],
+        )];
+        let pick = |mc: Option<&str>, loaders: &[&str]| {
+            bridge_candidate(
+                &versions,
+                &versions,
+                mc,
+                &names(loaders),
+                &connector_releases(),
+            )
+            .map(|v| v.version_id)
+        };
+        assert_eq!(
+            pick(Some("1.21.1"), &["neoforge"]).as_deref(),
+            Some("fabric")
+        );
+        // Connector 没有 NeoForge 1.20.1、NeoForge 1.21.4 的发布。
+        assert_eq!(pick(Some("1.20.1"), &["neoforge"]), None);
+        assert_eq!(pick(Some("1.21.4"), &["neoforge"]), None);
+        assert_eq!(pick(Some("1.20.1"), &["forge", "optifine"]), None);
+        assert_eq!(pick(Some("1.20.1"), &["fabric"]), None);
+        assert_eq!(pick(None, &["forge"]), None);
+    }
+
+    /// 只有 Fabric 构建的 Mod：Forge、NeoForge 实例照旧判不兼容，Connector 有发布的那几个另给出桥接的版本与
+    /// Connector 装没装；有原生构建的工程不给。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn match_instances_offers_the_connector_bridge_for_fabric_only_mods() {
+        let server = MockServer::start().await;
+        let release = |id: &str, project: &str, loaders: &[&str], games: &[&str]| {
+            serde_json::json!({
+                "id": id, "project_id": project, "name": id, "version_number": "1.0.0",
+                "version_type": "beta", "date_published": "2026-10-28T00:00:00Z",
+                "game_versions": games, "loaders": loaders,
+                "files": [{"hashes": {"sha1": "aa"}, "url": format!("https://example.invalid/{id}.jar"),
+                           "filename": format!("{id}.jar"), "primary": true, "size": 3}]
+            })
+        };
+        mount_project(
+            &server,
+            "axiom",
+            serde_json::json!([release(
+                "axiom-new",
+                "axiom",
+                &["fabric"],
+                &["1.20.1", "1.21.1", "1.21.4"]
+            )]),
+        )
+        .await;
+        mount_project(
+            &server,
+            "jei",
+            serde_json::json!([
+                release("jei-fabric", "jei", &["fabric"], &["1.20.1"]),
+                release("jei-forge", "jei", &["forge"], &["1.20.1"]),
+            ]),
+        )
+        .await;
+        Mock::given(method("GET"))
+            .and(path("/version/jei-fabric"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(release(
+                "jei-fabric",
+                "jei",
+                &["fabric"],
+                &["1.20.1"],
+            )))
+            .mount(&server)
+            .await;
+        mount_project(
+            &server,
+            CONNECTOR_PROJECT,
+            serde_json::json!([
+                release("cx-forge", CONNECTOR_PROJECT, &["forge"], &["1.20.1"]),
+                release("cx-neo", CONNECTOR_PROJECT, &["neoforge"], &["1.21.1"]),
+            ]),
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path().to_path_buf();
+        put_instance(&mc, "a-forge", "1.20.1", FORGE_LIB).await;
+        put_instance(&mc, "b-forge-connector", "1.20.1", FORGE_LIB).await;
+        put_instance(&mc, "c-neo", "1.21.1", "net.neoforged:neoforge:21.1.77").await;
+        put_instance(
+            &mc,
+            "d-neo-later",
+            "1.21.4",
+            "net.neoforged:neoforge:21.4.10",
+        )
+        .await;
+        put_instance(&mc, "e-fabric", "1.20.1", FABRIC_LIB).await;
+        put_descriptor_jar(
+            &mc.join("versions")
+                .join("b-forge-connector")
+                .join("mods")
+                .join("connector-1.0.0-beta.49+1.20.1.jar"),
+            "META-INF/mods.toml",
+            "modLoader=\"javafml\"
+loaderVersion=\"[47,)\"
+license=\"MIT\"
+[[mods]]
+modId=\"connectormod\"
+version=\"1.0.0-beta.49+1.20.1\"
+",
+        );
+
+        let petalfall = isolated(&mc, server.uri());
+        let axiom = petalfall
+            .match_instances(Platform::Modrinth, "axiom", ResourceType::Mod, None)
+            .await
+            .unwrap();
+        assert_eq!(state_of(&axiom, "c-neo").loaders, names(&["neoforge"]));
+        for (id, bridged, connector) in [
+            ("a-forge", true, false),
+            ("b-forge-connector", true, true),
+            ("c-neo", true, false),
+            ("d-neo-later", false, false),
+        ] {
+            let row = state_of(&axiom, id);
+            assert_eq!(row.state, MatchState::Incompatible, "{id}");
+            assert!(row.best_version.is_none(), "{id}");
+            match &row.bridge {
+                Some(bridge) => {
+                    assert!(bridged, "{id} 不该给桥接");
+                    assert_eq!(bridge.version.version_id, "axiom-new", "{id}");
+                    assert_eq!(bridge.connector_installed, connector, "{id}");
+                }
+                None => assert!(!bridged, "{id} 该给桥接"),
+            }
+        }
+        let fabric = state_of(&axiom, "e-fabric");
+        assert_eq!(fabric.state, MatchState::Compatible);
+        assert!(fabric.bridge.is_none());
+
+        let jei = petalfall
+            .match_instances(Platform::Modrinth, "jei", ResourceType::Mod, None)
+            .await
+            .unwrap();
+        let forge = state_of(&jei, "a-forge");
+        assert_eq!(forge.state, MatchState::Compatible);
+        assert_eq!(forge.best_version.as_ref().unwrap().version_id, "jei-forge");
+        assert!(forge.bridge.is_none());
+
+        // 指定了 Fabric 构建也一样：工程有能用的原生构建就不桥接。
+        let pinned = petalfall
+            .match_instances(
+                Platform::Modrinth,
+                "jei",
+                ResourceType::Mod,
+                Some("jei-fabric"),
+            )
+            .await
+            .unwrap();
+        let forge = state_of(&pinned, "a-forge");
+        assert_eq!(forge.state, MatchState::Incompatible);
+        assert!(forge.bridge.is_none());
     }
 
     /// 指定了版本时，盘上装着别的版本也要认出来：已装带出旧版，最佳版本是指定的那个。

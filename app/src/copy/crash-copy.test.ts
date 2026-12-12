@@ -80,7 +80,6 @@ describe("崩溃诊断文案", () => {
 
   it("未知类别直接抛错，不回落成「未知原因」", () => {
     expect(() => crashCategoryLabel("cosmic_ray")).toThrow("未知的崩溃诊断类别：cosmic_ray");
-    expect(() => CRASH_COPY.headline(["out_of_memory", "cosmic_ray"])).toThrow("未知的崩溃诊断类别：cosmic_ray");
   });
 
   it("解释缺少必要插值时抛错，给了就写进句子", () => {
@@ -134,10 +133,7 @@ describe("崩溃诊断文案", () => {
     expect(() => joinCrashLabels([])).toThrow("类别列表为空");
   });
 
-  it("头条与会话副行", () => {
-    expect(CRASH_COPY.headline([])).toBe("未匹配到已知原因");
-    expect(CRASH_COPY.headline(["out_of_memory"])).toBe("找到 1 条线索，日志指向内存不足");
-    expect(CRASH_COPY.headline(["optifine_incompatible", "native_crash"])).toBe("找到 2 条线索，日志指向 OptiFine 不兼容与进程异常退出");
+  it("会话副行", () => {
     expect(SESSION_COPY.crashClue(crashCategoryLabel("java_version_mismatch"))).toBe("日志指向 Java 版本不匹配");
   });
 
@@ -148,9 +144,8 @@ describe("崩溃诊断文案", () => {
     expect(crashClueLine("out_of_memory")).toBe("日志指向内存不足");
   });
 
-  it("只有退出码兜底这一条线索时写「退出码指向」，四处通用句式一致", () => {
+  it("只有退出码兜底这一条线索时写「退出码指向」，三处通用句式一致", () => {
     const label = crashCategoryLabel("native_crash");
-    expect(CRASH_COPY.headline(["native_crash"])).toBe("找到 1 条线索，退出码指向进程异常退出");
     expect(SESSION_COPY.crashClue(label)).toBe("退出码指向进程异常退出");
     expect(OVERVIEW_COPY.crashBody(label)).toBe("退出码指向进程异常退出，诊断中有可一键尝试的处理办法。");
     expect(CRASH_PAGE_COPY.clueTail([label])).toBe("，退出码指向进程异常退出");
@@ -190,7 +185,7 @@ describe("退出码说明", () => {
 });
 
 describe("启动提醒", () => {
-  it("每种提醒都有标题、正文与动作，动作只分四类去处", () => {
+  it("每种提醒都有标题、正文与动作", () => {
     expect([...LAUNCH_WARNING_CODES].sort()).toEqual(Object.keys(LAUNCH_WARNING).sort());
     expect(LAUNCH_WARNING.onedrive_folder).toEqual({
       title: "游戏目录位于 OneDrive 中",
@@ -211,6 +206,12 @@ describe("启动提醒", () => {
     expect(byAction("rename_instance")).toEqual(["instance_name"]);
     expect(byAction("manage_accounts")).toEqual(["long_player_name", "player_name_chars"]);
     expect(byAction("instance_settings")).toEqual(["jvm_memory_unit", "jvm_min_over_max", "jvm_max_too_low", "auto_memory_short"]);
+    expect(byAction("repair_instance")).toEqual(["assets_incomplete"]);
+    expect(LAUNCH_WARNING.assets_incomplete).toEqual({
+      title: "资源文件未下载完",
+      body: "少量资源文件未能下载，游戏中可能缺少部分声音或语言。下次启动前将再次补全，也可立即补全。",
+      action: { kind: "repair_instance", label: "补全游戏文件" },
+    });
     expect(LAUNCH_WARNING.jvm_max_too_low.action.label).toBe("打开实例设置");
     // 封顶与空闲不足共用一条：两种去处都要说到，32 位 Java 的出路也在
     expect(LAUNCH_WARNING.auto_memory_short).toEqual({
@@ -240,25 +241,33 @@ describe("启动提醒", () => {
 });
 
 describe("一键尝试：内存目标", () => {
-  it("当前 4096、本机 16384：加 2 GB 到 6144，上限 8192", () => {
-    expect(memoryTarget(4096, 16384)).toEqual({ kind: "raise", targetMb: 6144, capMb: 8192 });
+  it("当前 4096、本机 16384：加 2 GB 到 6144，上限 16384", () => {
+    expect(memoryTarget(4096, 16384)).toEqual({ kind: "raise", targetMb: 6144, capMb: 16384 });
     expect(CRASH_COPY.raiseMemory(6144)).toBe("调到 6 GB");
   });
 
-  it("当前 4096、本机 8192：上限就是 4096，不给调整按钮", () => {
-    expect(memoryTarget(4096, 8192)).toEqual({ kind: "at_cap", capMb: 4096 });
+  it("当前 4096、本机 8192：可以调到 6144，上限是物理内存总量 8192", () => {
+    expect(memoryTarget(4096, 8192)).toEqual({ kind: "raise", targetMb: 6144, capMb: 8192 });
+  });
+
+  it("当前已等于本机 8192：上限就是 8192，不给调整按钮，提示里写物理内存总量", () => {
+    expect(memoryTarget(8192, 8192)).toEqual({ kind: "at_cap", capMb: 8192 });
+    expect(CRASH_COPY.memoryAtCap(8192)).toBe("已达本机可分配的上限（物理内存共 8 GB）。请关闭其他程序，或减少 Mod 与高清资源包");
   });
 
   it("目标被上限截住但仍高于当前值时照常给出", () => {
-    expect(memoryTarget(7000, 16384)).toEqual({ kind: "raise", targetMb: 8192, capMb: 8192 });
+    expect(memoryTarget(7000, 8192)).toEqual({ kind: "raise", targetMb: 8192, capMb: 8192 });
+    // 物理内存不是整 GB 时截在向下取整到 512 MB 的上限
+    expect(memoryTarget(15000, 16000)).toEqual({ kind: "raise", targetMb: 15872, capMb: 15872 });
     // 非整 GB 的当前值先加 2 GB 再向上取整
-    expect(memoryTarget(3000, 32768)).toEqual({ kind: "raise", targetMb: 5120, capMb: 16384 });
+    expect(memoryTarget(3000, 32768)).toEqual({ kind: "raise", targetMb: 5120, capMb: 32768 });
   });
 
-  it("上限取物理内存一半并向下取整到整 GB", () => {
-    expect(memoryCapMb(16384)).toBe(8192);
-    expect(memoryCapMb(15000)).toBe(7168);
-    expect(memoryCapMb(1500)).toBe(0);
+  it("上限取物理内存总量并向下取整到 512 MB", () => {
+    expect(memoryCapMb(16384)).toBe(16384);
+    expect(memoryCapMb(15000)).toBe(14848);
+    expect(memoryCapMb(1500)).toBe(1024);
+    expect(memoryCapMb(500)).toBe(0);
   });
 
   it("堆分配不到时往下调 2 GB，不低于 2 GB", () => {

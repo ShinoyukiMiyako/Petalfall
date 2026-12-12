@@ -13,9 +13,12 @@ import {
   BOOT_SLICE_ERROR,
   CONFIRM_COPY,
   DEVICE_CODE_TIMEOUT_CODE,
+  DIAG_BUNDLE_COPY,
+  FOREIGN_TASK_TEXT,
   GAME_DIR_SWITCH_COPY,
   isCrashCategory,
   LAUNCH_COPY,
+  LOADER_NAME,
   MSA_CLIENT_ID_MISSING,
   NEXT_LAUNCH_SUFFIX,
   TASK_INTERRUPTED_CODE,
@@ -26,10 +29,19 @@ import {
   failureToastLabel,
   crashClueLine,
   taskFailureReason,
+  versionWithLoader,
   SESSION_COPY,
   type CrashCategoryName,
   type FailureFixKind,
 } from "../copy/flows";
+import { launchCauseText } from "../copy/backend-errors";
+import { skipNoteText } from "../copy/dep-notes";
+import { MODPACK_SYNC_COPY } from "../copy/modpack-sync";
+import { AUTO_FOLLOW_COPY, PACK_GATE_COPY } from "../copy/pack-follow";
+import { PLUGIN_COPY } from "../copy/plugins";
+import { SIGNED_NOTICE_COPY } from "../copy/signed-notices";
+import { STATE_ERROR_COPY } from "../copy/state-errors";
+import { formatDate } from "../domain/format";
 import {
   accountFromDto,
   accountKindFromDto,
@@ -64,15 +76,20 @@ import {
   DEVICE_CODE_FETCH_TIMEOUT_MS,
   TASK_JOURNAL_DEBOUNCE_MS,
 } from "../domain/limits";
+import { updateVersions } from "../domain/mod-history";
 import { sameGameDir } from "../domain/paths";
 import { instanceNameError, repairRefusal, validateOfflineName } from "../domain/rules";
+import { thirdPartyPlain } from "../domain/third-party-text";
 import type { FailureCode, LoaderKind, Platform, Task, TaskError, TaskKind } from "../domain/types";
 import * as accountsIpc from "../ipc/accounts";
+import type { LaunchCauseDto } from "../ipc/backend-reasons";
 import { invoke, type UnlistenFn } from "../ipc/bridge";
+import { revertInstanceUpgrade, type CloneOutcomeDto, type MigrationChoiceArg, type RevertOutcomeDto, type UpgradeOutcomeDto, type UpgradeTargetArg } from "../ipc/clone-upgrade";
 import * as configIpc from "../ipc/config";
-import { lastCrash, lastLaunchLog } from "../ipc/diagnostics";
+import { exportDiagnosticBundle, lastCrash, lastLaunchLog } from "../ipc/diagnostics";
 import { installMod, type InstallableResourceType, type ResourceInstallOutcomeDto } from "../ipc/discover";
 import { CANCELLED_ERROR_CODE, IpcError, isCancelled, isIpcError } from "../ipc/errors";
+import * as foreignIpc from "../ipc/foreign";
 import { listHistory, rollback as rollbackIpc, rollbackChecks } from "../ipc/history";
 import * as instancesIpc from "../ipc/instances";
 import type {
@@ -89,18 +106,32 @@ import type {
 import * as javaIpc from "../ipc/java";
 import type { InstalledRuntimeDto, JavaInstallationDto, RemoveJavaPathDto } from "../ipc/java";
 import * as launchIpc from "../ipc/launch";
-import { blockedFilesOf, claimBlockedFiles, downloadsFolder, parseBlockedFiles, type BlockedFileDto, type ClaimReportDto, type ModpackExportOptions, type ModpackExportOutcomeDto, type ModpackInstallOutcomeDto, type ModpackSource } from "../ipc/modpack";
+import { blockedFilesOf, claimBlockedFiles, claimBlockedFilesFromDownloads, downloadsFolder, parseBlockedFiles, type BlockedFileDto, type ClaimReportDto, type ModpackExportOptions, type ModpackExportOutcomeDto, type ModpackInstallOutcomeDto, type ModpackSource } from "../ipc/modpack";
+import * as modpackSyncIpc from "../ipc/modpack-sync";
+import { FINISH_MODPACK_UPDATE_COMMAND, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND, type FinishMode, type ModpackSyncOutcomeDto, type PlanChoicesDto, type SettableFollowLevel } from "../ipc/modpack-sync";
 import * as modsIpc from "../ipc/mods";
+import * as packGateIpc from "../ipc/pack-gate";
+import type { GateMode, PackGateNoticeDto, PackGateVerdictDto, SignedNotice } from "../ipc/pack-gate";
+import * as packSignedIpc from "../ipc/pack-signed";
+import * as pluginsIpc from "../ipc/plugins";
 import { completeFirstRun, isFirstRun, listPinnedServers, setPinnedServerInstance, setPinnedServers, type PinnedServerDto } from "../ipc/system";
 import * as tasksIpc from "../ipc/tasks";
 import type { CoreEvent } from "../ipc/tasks";
-import { describeError, errorRecord, gameDirDataRejectionOf, itemFailureReason } from "./errors";
+import { forgetBisectOutcome } from "./crash-bisect";
+import { describeError, errorRecord, errorRecordText, errorText, gameDirDataRejectionOf, itemFailureReason } from "./errors";
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type LoginState } from "./login";
 import { network as appNetwork, type NetworkMonitor } from "./online";
+import { askPackGate, cancelPackGateFor, renamePackGatePrompt, requestAutoFollow } from "./pack-gate";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
+import { LAUNCHER_SETTINGS_RESOURCE } from "./queries/foreign";
+import { MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "./queries/modpack";
+import { MODPACK_SYNC_STATUS_RESOURCE, MODPACK_UPDATE_RESOURCE, modpackSyncStatusKey } from "./queries/modpack-follow";
+import { requestModpackVersion } from "./queries/pack-link";
+import { SIGNED_STATUS_RESOURCE, signedStatusKey } from "./queries/pack-signed-card";
+import { invalidatePluginOverview, PLUGIN_PANEL_RESOURCE } from "./queries/plugins";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
-import { gameDirectoryBusy } from "./selectors";
+import { activeSession, gameDirectoryBusy, launchAdmission, sessionById, sessionOf } from "./selectors";
 import {
   appendSessionLogs,
   applyPhase,
@@ -125,6 +156,7 @@ import {
   attemptTaskId,
   batchRetryable,
   clearFinished,
+  CLONE_TASK_COMMAND,
   commandGameDir,
   completeCompositeStep,
   compositeProgress,
@@ -141,6 +173,8 @@ import {
   markFailed,
   markRunning,
   modFilesBeingUpdated,
+  MODPACK_SYNC_COMMANDS,
+  modpackTaskOp,
   MOVE_TASK_COMMAND,
   movingKeys,
   newTask,
@@ -150,10 +184,13 @@ import {
   retryTask,
   sharedSavesKeys,
   startComposite,
+  SUBSCRIBE_SIGNED_COMMAND,
+  strandedByClone,
   strandedByMove,
   taskByAttempt,
   tasksToStart,
   trimHistory,
+  UPGRADE_TASK_COMMAND,
   type CompositeProgress,
   WORLD_TASK_COMMANDS,
   type DownloadSnapshot,
@@ -177,6 +214,7 @@ import {
   type ToastTone,
   type ToastsState,
 } from "./toasts";
+import { wordedMoveBlocker, wordedMoveFollowUp, wordedRollbackCheck } from "./worded-reasons";
 
 // 页面不能引用 ipc/：需要手动下载的文件清单与认领结果的形状经这里给出
 export type { BlockedFileDto, ClaimReportDto, PackFileAvailability, PackModDto } from "../ipc/modpack";
@@ -195,14 +233,21 @@ export type { QuickPlayArg } from "../ipc/launch";
 export type Slice = "settings" | "accounts" | "instances" | "pins" | "tasks" | "firstRun";
 export type SliceStatus = { kind: "loading" } | { kind: "ready" } | { kind: "error"; error: Error };
 
-/** 另一实例占着游戏进程时再点启动：外壳据此弹替换确认，回答经 resolveLaunchPrompt 交回。 */
+/** 要用的账户正被另一局用着时再点启动：外壳据此弹同号确认，回答经 resolveLaunchPrompt 交回。 */
 export interface LaunchPrompt {
   instanceId: string;
-  occupantId: string;
-  /** gone：弹窗开着时占用的那局自己结束了，没有东西要替换，只剩这次启动本身。 */
-  occupantPhase: "loading" | "running" | "gone";
-  /** 确认替换后这次启动要直达的世界或服务器；普通启动为 null。 */
+  /** 正用着同一账户的那一局的实例（有几局时取最早开的）。 */
+  sharedWith: string;
+  accountName: string;
+  /** 确认后这次启动要直达的世界或服务器；普通启动为 null。 */
   quickPlay: launchIpc.QuickPlayArg | null;
+}
+
+/** 实例正在执行启动前整合包检查时的状态；不占游戏进程，不计入会话。 */
+export interface PackCheckState {
+  quickPlay: launchIpc.QuickPlayArg | null;
+  startedAt: number;
+  token: number;
 }
 
 /** 新实例就绪后接着装的一个开局 Mod（Modrinth 上的工程与挑好的版本）。 */
@@ -245,6 +290,40 @@ export interface InstallModpackSpec {
   loaderVersion: string | null;
   /** 不装的可选文件落点（本地 .mrpack 预览里取消勾选的）；原样进任务参数，重试照旧带上。 */
   excludedOptional: readonly string[];
+  /** 来自带校验片段的平台链接时，导入下载完后核对整包 sha512 前缀。 */
+  expectedPackHash?: string | null;
+  /** 工程链接导入完成后提示确认开启自动跟随；其余不传或为 null。 */
+  followAfter?: "auto" | null;
+}
+
+/** 从其他启动器导入的入参：名称就是新实例的 id，入队时即可拿到。 */
+export interface ImportForeignSpec {
+  source: foreignIpc.ForeignInstanceRef;
+  name: string;
+  cover: string;
+  /** 来源启动器的显示名（FOREIGN_LAUNCHER_LABEL），任务标题用。 */
+  launcherName: string;
+  mcVersion: string;
+  loader: LoaderKind;
+  loaderVersion: string | null;
+}
+
+/** 订阅自托管签名整合包的入参：名称就是新实例的 id，入队时即可拿到。 */
+export interface SubscribeSignedSpec {
+  link: string;
+  /** 确认页核对过的清单摘要：开工时清单已经换了，后端报 signed_preview_stale，不装玩家没看过的那一份。 */
+  digest: string;
+  name: string;
+  groups: readonly string[];
+  /** 勾选的固定服务器在清单服务器列表里的下标。 */
+  pinServers: readonly number[];
+  mode: packSignedIpc.SignedMode;
+  /** 整合包名与版本（已过滤，任务标题与详情用）。 */
+  packName: string;
+  packVersion: string;
+  mcVersion: string;
+  loader: LoaderKind;
+  loaderVersion: string | null;
 }
 
 export interface InstallResourceSpec {
@@ -253,8 +332,57 @@ export interface InstallResourceSpec {
   projectId: string;
   /** 资源名（任务标题、通知用）。 */
   name: string;
-  /** 每个目标实例各入队一个任务。fileVersionId 为该实例要装的版本（Modrinth 版本 id / CurseForge 文件 id）。 */
-  targets: { instanceId: string; fileVersionId: string; world: string | null }[];
+  /**
+   * 每个目标实例各入队一个任务。fileVersionId 为该实例要装的版本（Modrinth 版本 id / CurseForge 文件 id）；
+   * optional 为玩家在这个实例上勾选的可选前置（工程标识），只有 Mod 有，其余类型为空。
+   */
+  targets: { instanceId: string; fileVersionId: string; world: string | null; optional: readonly string[] }[];
+}
+
+/** 整合包就地更新的入参：摘要、确认过的理由与选择都取自玩家在差异摘要里确认过的那份计划。 */
+export interface ModpackUpdateSpec {
+  instanceId: string;
+  /** 整合包名、版本号是第三方文字：入队时经 thirdPartyPlain 过滤后写进任务标题与详情。 */
+  packName: string;
+  /** 当前版本号；导入时不知道为 null（写「版本未知」）。 */
+  fromVersion: string | null;
+  target: { versionId: string; versionNumber: string | null };
+  /** 计划的摘要，原样交回后端：开工时重算出的不同就拒绝。 */
+  planDigest: string;
+  /** 计划里全部需要确认的理由的 key。 */
+  confirmed: readonly string[];
+  choices: PlanChoicesDto;
+}
+
+/** 回到上一版的入参：backupId 取整合包状态的 rollback_target。 */
+export interface ModpackRollbackSpec {
+  instanceId: string;
+  packName: string;
+  fromVersion: string | null;
+  toVersion: string | null;
+  backupId: string;
+  /** 上一版已不在平台的版本列表中、或无法确认时，玩家勾了「仍然回到此版本」；后端据此不再向平台核对。 */
+  allowUnlisted: boolean;
+}
+
+/** 处理上次中断的整合包操作：complete 继续完成，revert 回到中断前的版本。 */
+export interface ModpackFinishSpec {
+  instanceId: string;
+  packName: string;
+  mode: FinishMode;
+  /** 中断的那次操作从哪版到哪版（整合包状态 pending 的 from、to 的版本号），不知道为 null；任务详情按 mode 定方向。 */
+  pendingFrom: string | null;
+  pendingTo: string | null;
+}
+
+/** 升级游戏版本的入参：预检之后玩家定下的目标与逐个 Mod 的选择。 */
+export interface UpgradePlan {
+  id: string;
+  target: UpgradeTargetArg;
+  migrations: MigrationChoiceArg[];
+  disable: string[];
+  /** 在副本上升级时副本的名字；就地升级为 null。 */
+  cloneAs: string | null;
 }
 
 export type AuthlibLoginOutcome =
@@ -291,6 +419,8 @@ type TaskMeta =
        * 这期间写进固定列表就留下一条指向不存在实例的固定，所以同样只在派生状态里固定，装好后再写。
        */
       autoPin: boolean;
+      /** 平台工程链接导入完成后提示确认开启自动跟随；其余为 null。 */
+      followAfter?: "auto" | null;
     }
   /** starter：失败的新建改排补全时接过来的开局 Mod，补全好了照样接着装，重启后从参数读回；别的补全为空。 */
   | { type: "repair"; launchAfter: boolean; starter: StarterPick[] }
@@ -299,6 +429,8 @@ type TaskMeta =
   | { type: "mods"; instanceId: string; name: string; dependencies: number }
   /** 新实例的开局 Mod：一个组合任务装好勾选的几个。 */
   | { type: "starter"; instanceId: string; count: number }
+  /** Mod 页的「安装缺少的前置」：对 count 个缺前置的 Mod 各重装一次当前版本，只补它们缺的前置。 */
+  | { type: "dep_repair"; instanceId: string; count: number }
   | { type: "resource"; instanceId: string; resourceType: InstallableResourceType; name: string }
   | { type: "update"; instanceId: string; name: string }
   | { type: "updates"; instanceId: string }
@@ -307,13 +439,33 @@ type TaskMeta =
   /** name：整合包名称（完成通知用），与命令参数 options.name 相同。 */
   | { type: "export"; name: string }
   /** 移到别的游戏目录。目标名与路径以命令的返回为准，这里只记挂在哪个实例上。 */
-  | { type: "move"; instanceId: string };
+  | { type: "move"; instanceId: string }
+  /**
+   * 整合包的就地更新、回滚与中断后的收尾。与导入同属 modpack 类别，但不是新建：不生占位实例，实例页也不换成安装视图。
+   * op 由命令与参数推出（见 tasks 的 modpackTaskOp），决定完成通知的说法。
+   * launchAfter：启动前自动对齐或回滚触发的任务，落地后以本地模式再核对一次并带着同一份直达目标启动。
+   */
+  | {
+      type: "modpack_update";
+      instanceId: string;
+      op: "update" | "rollback";
+      launchAfter?: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean };
+    }
+  /** 复制实例：instanceId 是源实例，newName 是新实例的名字。 */
+  | { type: "clone"; instanceId: string; newName: string }
+  /** 升级游戏版本：升级的目标（完成通知以后端返回的实际版本为准）。 */
+  | { type: "upgrade"; instanceId: string; mcVersion: string; loader: LoaderKind; loaderVersion: string | null };
 
 export type { WorldBackupDto, WorldBackupListDto } from "../ipc/instances";
 export type { CoverImageSlotDto } from "../ipc/instances";
 
 /** 存档备份列表的查询 key：world-backups:<实例 id>:<存档文件夹名>。共用存档的几个实例看到同一份，失效时按前缀整个失效。 */
 export const WORLD_BACKUPS_RESOURCE = "world-backups";
+
+/** 复制与升级的按需数据（见 queries/clone-upgrade）：<前缀>:<实例 id>…。 */
+const CLONE_PREVIEW_RESOURCE = "clone-preview";
+const UPGRADE_PREVIEW_RESOURCE = "upgrade-preview";
+const UPGRADE_RECORD_RESOURCE = "upgrade-record";
 
 /** 游戏目录列表的查询 key（见 queries/catalog）。按前缀失效，连带发现与检查的条目。 */
 const GAME_DIRS_RESOURCE = "game-dirs";
@@ -331,7 +483,7 @@ interface RawState {
   scanned: InstanceSummary[];
   pins: string[];
   firstRun: boolean | null;
-  session: SessionState | null;
+  sessions: readonly SessionState[];
   tasks: Task[];
   taskMeta: Readonly<Record<string, TaskMeta>>;
   /**
@@ -345,6 +497,8 @@ interface RawState {
   toasts: ToastsState;
   login: LoginState | null;
   launchPrompt: LaunchPrompt | null;
+  packChecks: Readonly<Record<string, PackCheckState>>;
+  packEntryHints: Readonly<Record<string, string>>;
   lastRename: { from: string; to: string; seq: number } | null;
   lastMove: { id: string; seq: number } | null;
 }
@@ -367,7 +521,8 @@ export interface LauncherState {
    */
   readonly unsavedPins: readonly string[];
   firstRun: boolean | null;
-  session: SessionState | null;
+  /** 按开局先后；同一实例最多一条（活动的，或已结束还停着的）。 */
+  sessions: readonly SessionState[];
   tasks: Task[];
   /**
    * 已结束、但结束触发的那次重扫还没落定的任务 id（RawState.landing）：新建与导入不论成败，以及成功的补全。
@@ -382,6 +537,10 @@ export interface LauncherState {
   toasts: Toast[];
   login: LoginState | null;
   launchPrompt: LaunchPrompt | null;
+  /** 正在做启动前检查的实例，键为实例 id。检查不是会话：不占游戏进程。 */
+  packChecks: Readonly<Record<string, PackCheckState>>;
+  /** 实例入口下方的一行提示（选了「仍然按现有文件启动」之后七天内），键为实例 id。 */
+  packEntryHints: Readonly<Record<string, string>>;
   /** 最近一次重命名：外壳据此把历史里的旧 id 换成新 id，而不是当成实例被删除。 */
   lastRename: { from: string; to: string; seq: number } | null;
   /**
@@ -429,6 +588,8 @@ export interface LauncherActions {
   setSidebarPins(ids: string[]): Promise<void>;
   createInstance(spec: CreateInstanceSpec): Promise<string>;
   installModpack(spec: InstallModpackSpec): Promise<string>;
+  /** 入队订阅任务，返回新实例名。名称不合规或重名时抛错。 */
+  subscribeSignedPack(spec: SubscribeSignedSpec): Promise<string>;
   /**
    * 把实例导出为 .mrpack：入队一个挂在实例上的任务，返回任务 id（同一份导出已在队列里时返回那个任务的 id）。
    * 期间实例算「改动中」，不挡启动。options.destination 由系统保存对话框给出。
@@ -445,6 +606,17 @@ export interface LauncherActions {
   importCoverImage(id: string, slot: instancesIpc.CoverImageSlotDto, path: string): Promise<InstanceSettings>;
   /** reinstallLoader：把加载器原样重装一遍，走同一个补全任务；游戏版本、Mod、配置与存档都不变。 */
   repairInstance(id: string, opts?: { launchAfter?: boolean; reinstallLoader?: boolean }): Promise<void>;
+  /**
+   * 整合包的就地更新、回到上一版、处理上次中断的操作：各入队一个挂在实例上的 modpack 类别任务，期间实例算「安装中」。
+   * 同一实例同时只排一个（重复时只提示）。完成通知带「查看」，跳到整合包卡的更新记录。
+   */
+  updateModpack(spec: ModpackUpdateSpec): Promise<void>;
+  rollbackModpack(spec: ModpackRollbackSpec): Promise<void>;
+  finishModpackUpdate(spec: ModpackFinishSpec): Promise<void>;
+  /** 整合包的跟随级别；写完让整合包状态失效重读。 */
+  setModpackFollow(id: string, level: SettableFollowLevel): Promise<void>;
+  /** 清除整合包更新留下的全部备份（旧版本与被换下的文件）；写完让整合包状态失效并通知。调用前由界面确认。 */
+  clearModpackBackups(id: string): Promise<void>;
   /** 把实例的设置文件存为新实例的默认设置；成功后默认设置的查询失效并通知。 */
   saveInstanceAsTemplate(id: string): Promise<void>;
   clearTemplate(): Promise<void>;
@@ -455,26 +627,37 @@ export interface LauncherActions {
   downloadsFolder(): Promise<string>;
   /** 从用户选的文件夹里认领需要手动下载的文件；不登记任务、不占实例。 */
   claimBlockedFiles(folder: string, files: readonly BlockedFileDto[]): Promise<ClaimOutcome>;
+  /**
+   * 自动识别：从系统的下载文件夹认领清单上的文件，不登记任务、不占实例。调用方只传还没找到的文件，所以认领到任何文件
+   * 都让整合包摘要缓存失效。失败原样抛出。
+   */
+  claimFromDownloads(files: readonly BlockedFileDto[]): Promise<ClaimReportDto>;
   refreshInstances(): Promise<void>;
   // 启动会话
   launch(id: string): Promise<void>;
   /**
-   * 启动并直达一个世界或一台服务器，与 launch 走同一条拦截（同实例已在加载或运行时不重复、别的实例占着时弹替换确认、
-   * 没有账户时先登录再继续）。损坏与安装中的实例不提供直达，入口应当禁用，调到这里直接抛错。
+   * 启动并直达一个世界或一台服务器，与 launch 走同一条拦截（同实例已在加载或运行时不重复、被准入规则挡住时抛错、
+   * 没有账户时先登录再继续、账户正被另一局用着时先确认）。损坏与安装中的实例不提供直达，入口应当禁用，调到这里直接抛错。
    */
   quickPlay(id: string, target: launchIpc.QuickPlayArg): Promise<void>;
-  stop(): Promise<void>;
-  dismissSession(): void;
+  /** 结束这一局：加载中的取消，运行中的结束游戏；查不到或已结束为空操作。 */
+  stop(sessionId: string): Promise<void>;
+  /** 收起一条已结束的会话；查不到或仍在加载、运行时为空操作。 */
+  dismissSession(sessionId: string): void;
   resolveLaunchPrompt(accept: boolean): Promise<void>;
-  /** 当前启动失败会话的修复动作落点；会话不是 failed 时抛错。 */
-  failureFix(kind: FailureFixKind): FailureFixTarget;
+  /** 跳过正在进行的启动前整合包检查，改用本地规则核对后继续启动。 */
+  skipPackCheck(id: string): Promise<void>;
+  /** 取消正在进行的启动前整合包检查。 */
+  cancelPackCheck(id: string): void;
+  /** 这一局启动失败后的修复动作落点；会话不存在或不是 failed 时抛错。 */
+  failureFix(sessionId: string, kind: FailureFixKind): FailureFixTarget;
   // Mod 与资源
   toggleMod(instanceId: string, fileName: string, enabled: boolean): Promise<void>;
   /**
    * 批量启用或停用：逐个文件，一个失败不中断其余的。全部成功给 info 通知，有失败给 warning 通知并写明原因；
-   * 整次被拒（实例忙碌等）照常抛出。
+   * 整次被拒（实例忙碌等）照常抛出。返回逐个文件的结果（顺序同入参），要按实际改成了哪些往下走的调用方看它。
    */
-  toggleMods(instanceId: string, fileNames: readonly string[], enabled: boolean): Promise<void>;
+  toggleMods(instanceId: string, fileNames: readonly string[], enabled: boolean): Promise<modsIpc.ModToggleResult[]>;
   /**
    * 把本地 jar 复制进实例：逐个文件，一个被拒不中断其余的。全部加成给 success 通知，有被拒的给 warning 通知并写明原因；
    * 整次被拒（实例忙碌等）照常抛出。
@@ -489,6 +672,11 @@ export interface LauncherActions {
   removeMod(instanceId: string, fileName: string, name: string): Promise<void>;
   /** 逐项移除；被拒的那几项记为失败、不中断其余的，结束后按结果给一条通知。 */
   removeMods(instanceId: string, files: readonly { fileName: string; name: string }[]): Promise<void>;
+  /**
+   * 安装缺少的前置：按补装计划排一个组合任务，对每个要求方按它当前版本调一次 install_missing_dependencies，只装它缺的前置，
+   * 前置以要求方工程记进卷宗；执行时要求方已不是这个版本的跳过并说明。plan.targets 为空时直接报错（界面在没有可装项时不调它）。
+   */
+  repairModDependencies(instanceId: string, plan: modsIpc.DependencyRepairPlan): Promise<void>;
   /** 忽略（或锁定）这个 Mod 的更新；hold 为 null 恢复检查。只改记录不碰文件，游戏运行中也可用。 */
   setModUpdateHold(instanceId: string, fileName: string, name: string, hold: modsIpc.UpdateHold | null): Promise<void>;
   installResource(spec: InstallResourceSpec): Promise<void>;
@@ -508,6 +696,12 @@ export interface LauncherActions {
    * 不去动新目录里同名的实例；targetName 只写进任务详情。期间实例算「移动中」，什么都做不了。
    */
   moveInstance(id: string, source: string, target: string, targetName: string): Promise<string>;
+  /** 复制实例：入队 clone_instance，返回任务 id；同样的任务已在队里时返回那一个。 */
+  cloneInstance(id: string, newName: string): Promise<string>;
+  /** 升级游戏版本：cloneAs 不为 null 时先入队复制、再在副本上入队升级（backupWorlds 为 false）；否则就地升级（backupWorlds 为 true）。返回升级任务的 id。 */
+  upgradeInstance(plan: UpgradePlan): Promise<string>;
+  /** 回滚最近一次升级：直接调后端，完成后重扫实例并失效该实例的 mods、history、mod-updates、content、upgrade-record。 */
+  revertUpgrade(id: string): Promise<RevertOutcomeDto>;
   /** 把一份备份移入回收站（不经任务队列，不确认）。 */
   deleteWorldBackup(instanceId: string, world: string, file: string): Promise<void>;
   listWorldBackups(instanceId: string, world: string): Promise<WorldBackupListDto>;
@@ -545,18 +739,30 @@ export interface LauncherActions {
   /** 记住（instance 为 id）或忘掉（null）某台固定服务器「加入」时用的实例；与固定的读改写排在同一条链上。 */
   setPinnedServerInstance(address: string, instance: string | null): Promise<void>;
   reload(slice: Slice): Promise<void>;
+  // 诊断包
+  /** 把诊断包写到 dest（保存对话框选定的 .zip）；instanceId 为 null 时只收落樱自身。成功后发通知，带「打开所在文件夹」。失败原样抛出。 */
+  exportDiagnosticBundle(instanceId: string | null, dest: string): Promise<void>;
+  // 从其他启动器导入
+  /** 入队导入任务，返回新实例名。名称不合规或重名时抛错。 */
+  importForeignInstance(spec: ImportForeignSpec): Promise<string>;
+  /** 把 PCL、HMCL 的版本设置写进当前游戏目录的这些实例，返回实际有改动的实例 id；写完重读实例列表、失效 foreign:launcher-settings。 */
+  applyLauncherSettings(ids: readonly string[]): Promise<string[]>;
 }
 
 // ---------------------------------------------------------------- 常量与工具
 
-/** 跑 Forge 系安装器时缺 Java 由后端自己下载，这些任务不管成败都可能多出一个运行时。 */
-const MAY_DOWNLOAD_JAVA = new Set(["install_version", "install_modpack", "repair_instance"]);
+/**
+ * 跑 Forge 系安装器时缺 Java 由后端自己下载，这些任务不管成败都可能多出一个运行时。整合包更新换了加载器版本时同样要跑安装器；
+ * 回滚与中断后的收尾只换回文件，不装加载器。
+ */
+const MAY_DOWNLOAD_JAVA = new Set(["install_version", "install_modpack", "repair_instance", "import_foreign_instance", SUBSCRIBE_SIGNED_COMMAND, UPDATE_MODPACK_COMMAND, UPGRADE_TASK_COMMAND]);
 
 /** 任务日志里允许重放的命令：防止损坏的日志让前端调用任意命令。install_mods 与 update_mods 是前端的组合任务。 */
 const TASK_COMMANDS = new Set([
   "install_version",
   "install_modpack",
   "repair_instance",
+  ...MODPACK_SYNC_COMMANDS,
   "install_java",
   "install_mod",
   "install_mods",
@@ -566,6 +772,10 @@ const TASK_COMMANDS = new Set([
   ...WORLD_TASK_COMMANDS,
   "export_modpack",
   MOVE_TASK_COMMAND,
+  "import_foreign_instance",
+  SUBSCRIBE_SIGNED_COMMAND,
+  CLONE_TASK_COMMAND,
+  UPGRADE_TASK_COMMAND,
 ]);
 
 /**
@@ -576,8 +786,8 @@ const LISTED_INSTANCE_SETTINGS = ["description", "cover", "coverImage", "backgro
 
 /** 前端的组合任务：逐项调后端命令，中途失败或取消时前面几项已经落盘。 */
 const COMPOSITE_TASKS = new Set(["install_mods", "update_mods"]);
-/** 运行期间占着继承链上基底版本的任务命令。 */
-const BASE_HOLDING_COMMANDS: ReadonlySet<string> = new Set(["repair_instance", "install_modpack"]);
+/** 运行期间占着继承链上基底版本的任务命令。整合包的更新、回滚与收尾连同目标的原版与加载器版本目录一起占住。 */
+const BASE_HOLDING_COMMANDS: ReadonlySet<string> = new Set(["repair_instance", "install_modpack", "import_foreign_instance", SUBSCRIBE_SIGNED_COMMAND, ...MODPACK_SYNC_COMMANDS]);
 
 /** opener 插件打开网址的命令（能力里已授予 opener:allow-open-url，默认作用域放行 http 与 https）。 */
 const OPEN_URL_COMMAND = "plugin:opener|open_url";
@@ -610,6 +820,21 @@ function freshId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${idSeq}`;
 }
 
+/** 把一条新会话排到末尾，先拿掉同一实例已结束还停着的那条：同一实例最多一条，再开一局时换掉它自己的结束态。 */
+function withSession(sessions: readonly SessionState[], session: SessionState): readonly SessionState[] {
+  return [...sessions.filter((s) => s.instanceId !== session.instanceId || isSessionActive(s)), session];
+}
+
+/**
+ * 用 account 启动时正用着同一账户的那一局（有几局时取最早开的）；没有为 null。离线账户不算：它不经验证服务器，
+ * 两局同名也不会互相顶下线。
+ */
+function sameAccountSession(state: Pick<RawState, "sessions">, account: Account): SessionState | null {
+  if (account.kind === "offline") return null;
+  const found = state.sessions.find((s) => isSessionActive(s) && s.accountUuid === account.uuid);
+  return found === undefined ? null : found;
+}
+
 const INITIAL_STATUS: Record<Slice, SliceStatus> = {
   settings: { kind: "loading" },
   accounts: { kind: "loading" },
@@ -628,7 +853,7 @@ function initialRaw(): RawState {
     scanned: [],
     pins: [],
     firstRun: null,
-    session: null,
+    sessions: [],
     tasks: [],
     taskMeta: {},
     landing: [],
@@ -636,6 +861,8 @@ function initialRaw(): RawState {
     toasts: EMPTY_TOASTS,
     login: null,
     launchPrompt: null,
+    packChecks: {},
+    packEntryHints: {},
     lastRename: null,
     lastMove: null,
   };
@@ -662,7 +889,7 @@ function failureRecord(error: unknown): TaskError {
   const record = errorRecord(error);
   const blocked = blockedFilesOf(error);
   const blocker = instancesIpc.moveBlockerOf(error);
-  return { ...record, ...(blocked === null ? {} : { blocked_files: blocked }), ...(blocker === null ? {} : { move_blocker: blocker }) };
+  return { ...record, ...(blocked === null ? {} : { blocked_files: blocked }), ...(blocker === null ? {} : { move_blocker: wordedMoveBlocker(blocker) }) };
 }
 
 /** 任务日志里读回的失败记录：带着清单或拦截项时逐项校验，形状不对按日志损坏报错；较早的日志没有它们，原样读入。 */
@@ -675,7 +902,7 @@ function journalTask(task: Task): Task {
     error: {
       ...error,
       ...(error.blocked_files === undefined ? {} : { blocked_files: parseBlockedFiles(error.blocked_files, `${where}.blocked_files`) }),
-      ...(error.move_blocker === undefined ? {} : { move_blocker: instancesIpc.parseMoveBlocker(error.move_blocker, `${where}.move_blocker`) }),
+      ...(error.move_blocker === undefined ? {} : { move_blocker: wordedMoveBlocker(instancesIpc.parseMoveBlocker(error.move_blocker, `${where}.move_blocker`)) }),
     },
   };
 }
@@ -711,6 +938,11 @@ function loaderOfArg(value: string | null): LoaderKind {
   return value === null ? "vanilla" : value;
 }
 
+/** 整合包版本号在任务详情与通知里的写法：第三方文字先过滤；导入时不知道（null）写「版本未知」。 */
+function packVersion(versionNumber: string | null): string {
+  return versionNumber === null ? MODPACK_SYNC_COPY.versionUnknown : thirdPartyPlain(versionNumber, "version");
+}
+
 /** 重启后恢复的任务没有入队时的上下文，按命令参数推出能推出的部分。 */
 function metaFromSpec(task: Task): TaskMeta | null {
   const { command, args } = task.spec;
@@ -740,6 +972,7 @@ function metaFromSpec(task: Task): TaskMeta | null {
     case "install_mods": {
       const items = modItems(args);
       if (args.starter === true) return { type: "starter", instanceId: strArg(args, "versionId", command), count: items.length };
+      if (args.depRepair === true) return { type: "dep_repair", instanceId: strArg(args, "versionId", command), count: items.length };
       return { type: "mods", instanceId: strArg(args, "versionId", command), name: items[0].title, dependencies: items.length - 1 };
     }
     case "update_mods":
@@ -759,6 +992,32 @@ function metaFromSpec(task: Task): TaskMeta | null {
     }
     case MOVE_TASK_COMMAND:
       return { type: "move", instanceId: strArg(args, "id", command) };
+    // 不能落进导入整合包那一支：那一支推出的是新建的上下文，会生出占位实例
+    case UPDATE_MODPACK_COMMAND:
+    case ROLLBACK_MODPACK_COMMAND:
+    case FINISH_MODPACK_UPDATE_COMMAND: {
+      const op = modpackTaskOp(task);
+      if (op === null) throw new Error(`任务 ${command} 推不出整合包操作的方向`);
+      return { type: "modpack_update", instanceId: strArg(args, "id", command), op };
+    }
+    case "import_foreign_instance":
+    case SUBSCRIBE_SIGNED_COMMAND:
+      // 与导入整合包同形：重启后不知道当时侧栏的余量，按「有空位就固定」处理
+      return { type: "modpack", name: strArg(args, "name", command), cover: null, modCount: null, mcVersion: null, loader: "vanilla", loaderVersion: null, autoPin: true };
+    case CLONE_TASK_COMMAND:
+      return { type: "clone", instanceId: strArg(args, "id", command), newName: strArg(args, "newName", command) };
+    case UPGRADE_TASK_COMMAND: {
+      const target = args.target;
+      if (typeof target !== "object" || target === null) throw new Error("任务 upgrade_instance 缺少 target");
+      const t = target as Record<string, unknown>;
+      return {
+        type: "upgrade",
+        instanceId: strArg(args, "id", command),
+        mcVersion: strArg(t, "mc_version", command),
+        loader: loaderOfArg(nullableStrArg(t, "loader", command)),
+        loaderVersion: nullableStrArg(t, "loader_version", command),
+      };
+    }
     default:
       return null;
   }
@@ -851,12 +1110,12 @@ function updateItems(args: Record<string, unknown>): UpdateItem[] {
 /** 「全部更新」这一次尝试实际换掉的 Mod（重试时只含这一次换的）与它们没有照办的前置。 */
 interface UpdatesOutcome {
   updated: UpdateItem[];
-  skipped: string[];
+  skipped: modsIpc.SkipNoteDto[];
 }
 
 /** 组合安装任务里各项没有照办的前置。 */
 interface InstallsOutcome {
-  skipped: string[];
+  skipped: modsIpc.SkipNoteDto[];
 }
 
 /**
@@ -924,11 +1183,20 @@ const INSTANCE_ARG: Readonly<Record<string, string>> = {
   restore_world_backup: "id",
   export_modpack: "id",
   move_instance: "id",
+  [UPDATE_MODPACK_COMMAND]: "id",
+  [ROLLBACK_MODPACK_COMMAND]: "id",
+  [FINISH_MODPACK_UPDATE_COMMAND]: "id",
+  // 与 install_modpack 同理
+  import_foreign_instance: "name",
+  [SUBSCRIBE_SIGNED_COMMAND]: "name",
+  clone_instance: "id",
+  upgrade_instance: "id",
 };
 
 /**
  * 换游戏目录后要重取的按需数据：实例 id 只在一个游戏目录里唯一，同名实例换了目录就是另一个；游玩统计按游戏目录分开记；
- * 多人游戏列表读的是该目录下的 servers.dat。
+ * 多人游戏列表读的是该目录下的 servers.dat；PCL、HMCL 版本设置的预览读的是该目录下的各实例，留着旧目录的预览再写入，
+ * 会按旧目录看到的结果写进新目录的同名实例。
  */
 const GAME_DIR_SCOPED_RESOURCES = [
   "mods",
@@ -946,6 +1214,14 @@ const GAME_DIR_SCOPED_RESOURCES = [
   "play-stats",
   "servers:known",
   WORLD_BACKUPS_RESOURCE,
+  MODPACK_UPDATE_RESOURCE,
+  MODPACK_SYNC_STATUS_RESOURCE,
+  SIGNED_STATUS_RESOURCE,
+  MODPACK_VERSIONS_RESOURCE,
+  MODPACK_PLAN_RESOURCE,
+  MODPACK_HISTORY_RESOURCE,
+  LAUNCHER_SETTINGS_RESOURCE,
+  UPGRADE_RECORD_RESOURCE,
 ] as const;
 
 /**
@@ -954,7 +1230,28 @@ const GAME_DIR_SCOPED_RESOURCES = [
  * 所以 id 一落到新实例上就丢掉它们。不在改名当时丢原 id 的：改名发起的页面那一刻还订阅着原 id，失效会让它按已经不在的
  * 实例重取、在缓存里留下一条报错。
  */
-const INSTANCE_SCOPED_RESOURCES = ["mods", "content", "history", "crash", "log", "settings", "mod-updates", "mod-changelog", "plan", "memory-advice", WORLD_BACKUPS_RESOURCE] as const;
+const INSTANCE_SCOPED_RESOURCES = [
+  "mods",
+  "content",
+  "history",
+  "crash",
+  "log",
+  "settings",
+  "mod-updates",
+  "mod-changelog",
+  "plan",
+  "memory-advice",
+  WORLD_BACKUPS_RESOURCE,
+  MODPACK_UPDATE_RESOURCE,
+  MODPACK_SYNC_STATUS_RESOURCE,
+  SIGNED_STATUS_RESOURCE,
+  MODPACK_VERSIONS_RESOURCE,
+  MODPACK_PLAN_RESOURCE,
+  MODPACK_HISTORY_RESOURCE,
+  CLONE_PREVIEW_RESOURCE,
+  UPGRADE_PREVIEW_RESOURCE,
+  UPGRADE_RECORD_RESOURCE,
+] as const;
 
 /** 批量动作里失败几项的通知正文：后端给的原因只有一种时照写原文，不止一种时不挑一条代表全部。 */
 function batchFailureReason(errors: readonly { code: string; message: string; detail?: unknown }[]): string {
@@ -998,10 +1295,12 @@ function renamedTo(err: IpcError): string {
 /**
  * 实例改名后任务里的实例 id 一并换掉：任务行的「查看实例」、重试时重新调用的命令参数都要指向新名字，行上写的实例名也一样。
  * 后端拒绝的是正占着实例的任务，这里换的是还没开始的（排队中）与已结束的（失败的可以重试）。
- * 标题只有补全与移动任务写的是实例：别的写 Mod 或存档名，存档与实例同名时也不能跟着改。
+ * 标题只有补全、移动、复制与升级任务写的是实例：别的写 Mod 或存档名，存档与实例同名时也不能跟着改。
  */
 function renamedTitle(task: Task, to: string): string {
   if (task.spec.command === MOVE_TASK_COMMAND) return TASK_TEXT.moveTitle(to);
+  if (task.spec.command === CLONE_TASK_COMMAND) return TASK_TEXT.cloneTitle(to);
+  if (task.spec.command === UPGRADE_TASK_COMMAND) return TASK_TEXT.upgradeTitle(to);
   if (task.spec.command !== "repair_instance") return task.title;
   return task.spec.args.reinstallLoader === true ? TASK_TEXT.reinstallLoaderTitle(to) : TASK_TEXT.repairTitle(to);
 }
@@ -1020,11 +1319,15 @@ function renamedMeta(meta: TaskMeta, from: string, to: string): TaskMeta {
   switch (meta.type) {
     case "mods":
     case "starter":
+    case "dep_repair":
     case "resource":
     case "update":
     case "updates":
     case "world":
     case "move":
+    case "modpack_update":
+    case "clone":
+    case "upgrade":
       return meta.instanceId === from ? { ...meta, instanceId: to } : meta;
     case "java":
       return meta.launchAfter === from || meta.pinFor === from ? { ...meta, launchAfter: swap(meta.launchAfter), pinFor: swap(meta.pinFor) } : meta;
@@ -1041,6 +1344,18 @@ function renamedMeta(meta: TaskMeta, from: string, to: string): TaskMeta {
 function renamedLogin(login: LoginState | null, from: string, to: string): LoginState | null {
   if (login === null || login.intent.kind !== "launch" || login.intent.instanceId !== from) return login;
   return { ...login, intent: { ...login.intent, instanceId: to } };
+}
+
+function renameRecordKey<T>(record: Readonly<Record<string, T>>, from: string, to: string): Readonly<Record<string, T>> {
+  if (!(from in record)) return record;
+  const { [from]: moved, ...rest } = record;
+  return { ...rest, [to]: moved };
+}
+
+function omitRecordKey<T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
+  if (!(key in record)) return record;
+  const { [key]: _removed, ...rest } = record;
+  return rest;
 }
 
 // ---------------------------------------------------------------- 派生
@@ -1069,8 +1384,8 @@ function prunedTaskRefs(raw: RawState): Partial<RawState> {
   };
 }
 
-/** 活动任务对一个已扫描实例的影响：整个目录在写（安装中）、正被移到别的游戏目录、在备份或恢复存档，或者只在改动 Mod 与资源。 */
-type TaskEffect = "installing" | "moving" | "backing_up" | "modifying" | null;
+/** 活动任务对一个已扫描实例的影响：整个目录在写（安装中）、正被移到别的游戏目录、正被复制、在备份或恢复存档，或者只在改动 Mod 与资源。 */
+type TaskEffect = "installing" | "moving" | "cloning" | "backing_up" | "modifying" | null;
 
 type CreationMeta = Extract<TaskMeta, { type: "create" | "modpack" }>;
 
@@ -1113,12 +1428,12 @@ function applyTaskEffect(base: InstanceSummary, pinned: boolean, effect: TaskEff
   if (effect === null) return { ...base, pinned };
   // 列表是任务开始前扫的，后端那时还没记下占用；后端报的活动（例如运行中）比前端推断的更准，留着它。
   // 排得比任务低的例外，与后端的排序一致：实例自己的事排在被当作基底前面，备份排在 Mod 改动前面。移动与一切互斥，
-  // 排着的移动要压过列表里扫到的改动与备份：它们一结束移动就开工，这期间再开别的事都会撞上它。
+  // 排着的移动要压过列表里扫到的改动与备份：它们一结束移动就开工，这期间再开别的事都会撞上它。排着的复制同理。
   const lower =
     base.activity === null ||
     base.activity === "inherited" ||
     (effect === "backing_up" && base.activity === "modifying") ||
-    (effect === "moving" && (base.activity === "modifying" || base.activity === "backing_up"));
+    ((effect === "moving" || effect === "cloning") && (base.activity === "modifying" || base.activity === "backing_up"));
   return { ...base, pinned, activity: lower ? effect : base.activity };
 }
 
@@ -1201,13 +1516,15 @@ class StateDeriver {
       sidebarPins,
       unsavedPins,
       firstRun: raw.firstRun,
-      session: raw.session,
+      sessions: raw.sessions,
       tasks: raw.tasks,
       landingTaskIds: raw.landing,
       unseenFailures: countUnseen(raw.tasks, raw.unseenFailures),
       toasts: raw.toasts.items,
       login: raw.login,
       launchPrompt: raw.launchPrompt,
+      packChecks: raw.packChecks,
+      packEntryHints: raw.packEntryHints,
       lastRename: raw.lastRename,
       lastMove: raw.lastMove,
     };
@@ -1246,13 +1563,23 @@ class StateDeriver {
   private compute(raw: RawState, active: readonly Task[]): InstancesView {
     const installing = new Set<string>();
     const moving = new Set<string>();
+    const cloning = new Set<string>();
     const backingUp = new Set<string>();
     const modifying = new Set<string>();
     const creating = new Map<string, CreationMeta>();
     for (const t of active) {
       if (t.instanceId === null) continue;
       const command = t.spec.command;
-      (INSTANCE_TASK_COMMANDS.has(command) ? installing : command === MOVE_TASK_COMMAND ? moving : WORLD_TASK_COMMANDS.has(command) ? backingUp : modifying).add(t.instanceId.toLowerCase());
+      (INSTANCE_TASK_COMMANDS.has(command)
+        ? installing
+        : command === MOVE_TASK_COMMAND
+          ? moving
+          : command === CLONE_TASK_COMMAND
+            ? cloning
+            : WORLD_TASK_COMMANDS.has(command)
+              ? backingUp
+              : modifying
+      ).add(t.instanceId.toLowerCase());
       const meta = raw.taskMeta[t.id];
       if (meta !== undefined && (meta.type === "create" || meta.type === "modpack")) creating.set(meta.name.toLowerCase(), meta);
     }
@@ -1287,7 +1614,17 @@ class StateDeriver {
     const scannedCache = new Map<string, { base: InstanceSummary; pinned: boolean; effect: TaskEffect; creation: CreationMeta | null; value: InstanceSummary }>();
     const instances: InstanceSummary[] = raw.scanned.map((base) => {
       const key = base.id.toLowerCase();
-      const effect: TaskEffect = installing.has(key) ? "installing" : moving.has(key) ? "moving" : backingUp.has(key) ? "backing_up" : modifying.has(key) ? "modifying" : null;
+      const effect: TaskEffect = installing.has(key)
+        ? "installing"
+        : moving.has(key)
+          ? "moving"
+          : cloning.has(key)
+            ? "cloning"
+            : backingUp.has(key)
+              ? "backing_up"
+              : modifying.has(key)
+                ? "modifying"
+                : null;
       const pinned = sidebarPins.includes(base.id);
       const found = creating.get(key);
       const creation = found === undefined ? null : found;
@@ -1339,13 +1676,14 @@ export class LauncherStore {
   private subscriptionGen = 0;
 
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
-  private lingerTimer: ReturnType<typeof setTimeout> | null = null;
+  /** 已结束（stopped）的会话各自的停留计时，按会话 id 记（见 scheduleLingers）。 */
+  private readonly lingerTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private deviceTimer: ReturnType<typeof setTimeout> | null = null;
   private journalTimer: ReturnType<typeof setTimeout> | null = null;
   private loginGen = 0;
   private lastScanAt = 0;
-  /** 已经为之重扫过的那次启动（见 onLaunchPhase）。 */
-  private launchScanned: string | null = null;
+  /** 已经为之重扫过的各次启动（见 onLaunchPhase）。 */
+  private readonly launchScanned = new Set<string>();
   /** 收到过几次游戏退出，以及每个实例最近一次退出是第几次（见 adoptRunningGame）。 */
   private exitSeq = 0;
   private readonly lastExitSeq = new Map<string, number>();
@@ -1367,7 +1705,12 @@ export class LauncherStore {
    * 写入没有返回整份配置，晚到的旧读取不能整份丢掉（里面可能有改设置之后读到的别的字段），只把当前实例按写入改正。
    */
   private selectionWrite: { id: string; readsIssued: number } | null = null;
-  private failureBatch: { toastId: string; startedAt: number; reasons: string[] } | null = null;
+  private failureBatch: { toastId: string; startedAt: number; reasons: string[]; taskIds: string[] } | null = null;
+  /**
+   * 任务失败通知报的是哪些任务：通知 id 到任务 id。这些任务都离开失败（重试排回队列、改排补全、被接替或中断前已装完而撤下、
+   * 被清除）之后撤下这条通知：它说的失败已经不成立，上面的「重试」再点会因任务不在失败态被拒。
+   */
+  private readonly failureToasts = new Map<string, Set<string>>();
   private renameSeq = 0;
   private moveSeq = 0;
   /** 这次运行里落盘过的改名，按先后：等着 IPC 的流程把手里的 id 跟到现在的名字（见 renamedSince）。 */
@@ -1405,6 +1748,16 @@ export class LauncherStore {
    * 用户在改设置）时，两次都读到改前的那份，后写的会把先写的那一项冲回去。所以同一实例（键不分大小写）的读改写排成一条链。
    */
   private readonly settingsChains = new Map<string, Promise<void>>();
+  /** 首次读取实例列表后触发一次后台预取；整个运行期只触发一次。 */
+  private packPrefetched = false;
+  /** 每次启动前整合包检查的自增令牌，用于丢弃已被取消或跳过的过时结果。 */
+  private packCheckSeq = 0;
+  /** 正在检查的实例对应的启动上下文，供「跳过检查」立刻切换为本地核对。 */
+  private readonly packCheckContext = new Map<string, { accountUuid: string; quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean }>();
+  /** 正在展示门禁卡或执行门禁后续动作的实例集合，防止等待期间同实例重入启动。 */
+  private readonly packGatePending = new Set<string>();
+  /** 平台连不上的放行通知，每个平台一次运行只提示一次。 */
+  private readonly notifiedUnreachablePlatforms = new Set<Platform>();
 
   readonly actions: LauncherActions;
   private readonly net: NetworkMonitor;
@@ -1440,7 +1793,7 @@ export class LauncherStore {
     // 任务只会经任务表与 landing 离开，它们变了才核对挂在任务 id 上的记录
     this.raw = next.tasks !== undefined || next.landing !== undefined ? { ...merged, ...prunedTaskRefs(merged) } : merged;
     if (next.toasts !== undefined && next.toasts !== before.toasts) this.scheduleToastExpiry();
-    if (next.session !== undefined && next.session !== before.session) this.scheduleLinger();
+    if (next.sessions !== undefined && next.sessions !== before.sessions) this.scheduleLingers();
     for (const listener of [...this.listeners]) listener();
   }
 
@@ -1463,6 +1816,7 @@ export class LauncherStore {
       launchIpc.onGameLog((e) => this.onGameLog(e)),
       launchIpc.onGameExit((e) => this.onGameExit(e)),
       launchIpc.onWorldBackup((e) => this.onWorldBackup(e)),
+      pluginsIpc.onPluginEvent((e) => this.onPluginEvent(e)),
     ];
     for (const sub of subscriptions) {
       sub.then(
@@ -1493,9 +1847,9 @@ export class LauncherStore {
     this.net.stop();
     if (this.unobserveResources !== null) this.unobserveResources();
     this.unobserveResources = null;
-    for (const timer of [this.toastTimer, this.lingerTimer, this.deviceTimer]) if (timer !== null) clearTimeout(timer);
+    for (const timer of [this.toastTimer, this.deviceTimer, ...this.lingerTimers.values()]) if (timer !== null) clearTimeout(timer);
     this.toastTimer = null;
-    this.lingerTimer = null;
+    this.lingerTimers.clear();
     this.deviceTimer = null;
   }
 
@@ -1517,29 +1871,31 @@ export class LauncherStore {
   }
 
   /**
-   * 会话只在内存里，开机与渲染进程重载后都是空的：问后端此刻有没有已经跑起来的游戏（关闭前启动、这次打开后接回的，
-   * 或这个后端进程自己启动的），有就建运行态会话。玩家在这期间点了启动、已有活动会话时不覆盖。
+   * 会话只在内存里，开机与渲染进程重载后都是空的：问后端此刻有哪些已经跑起来的游戏（关闭前启动、这次打开后接回的，
+   * 或这个后端进程自己启动的），逐局建运行态会话，会话 id 用后端给的。表里已有这个会话 id 的、玩家在这期间点了
+   * 同一实例的启动（已有活动会话）的、查询途中已经退出的，都跳过。
    */
   private async adoptRunningGame(): Promise<void> {
     const exitsBefore = this.exitSeq;
-    const { game, broken_record: broken } = await launchIpc.runningGame();
-    if (broken !== null) this.announceBrokenRecord(broken);
-    if (game === null) return;
-    // 查询在路上时这一局已经退出：退出事件到的时候还没有会话，只做了失效与崩溃通知；再建运行态就会一直卡在运行中
-    const exited = this.lastExitSeq.get(game.version_id);
-    if (exited !== undefined && exited > exitsBefore) return;
-    if (isSessionActive(this.raw.session)) return;
-    const account = { uuid: game.account.uuid, name: game.account.name, kind: accountKindFromDto(game.account.account_type) };
-    const taskId = freshId("reattach");
-    const session = reattachedSession(game.version_id, taskId, account, { startedAt: game.started_at, runningSince: game.running_since }, Date.now());
-    this.set({ session });
-    if (game.reattached) this.pushToast("info", TOAST_COPY.gameReattached(game.version_id));
-    this.background(ACTION_ERROR.backfillSessionLog, this.backfillReattachedLogs(game.version_id, taskId, game.started_at));
+    const { games, broken_records: broken } = await launchIpc.runningGame();
+    for (const record of broken) this.announceBrokenRecord(record);
+    // 账户类型不合契约是发布缺陷：先全部换算一遍，抛出时一局都不建，不留下只建了一半的列表
+    const found = games.map((game) => ({ game, account: { uuid: game.account.uuid, name: game.account.name, kind: accountKindFromDto(game.account.account_type) } }));
+    for (const { game, account } of found) {
+      // 查询在路上时这一局已经退出：退出事件到的时候还没有会话，只做了失效与崩溃通知；再建运行态就会一直卡在运行中
+      const exited = this.lastExitSeq.get(game.version_id);
+      if (exited !== undefined && exited > exitsBefore) continue;
+      if (sessionById(this.raw, game.session_id) !== null || activeSession(this.raw, game.version_id) !== null) continue;
+      const session = reattachedSession(game.version_id, game.session_id, account, { startedAt: game.started_at, runningSince: game.running_since }, Date.now());
+      this.set((raw) => ({ sessions: withSession(raw.sessions, session) }));
+      if (game.reattached) this.pushToast("info", TOAST_COPY.gameReattached(game.version_id));
+      this.background(ACTION_ERROR.backfillSessionLog, this.backfillReattachedLogs(game.version_id, game.session_id, game.started_at));
+    }
   }
 
   /**
    * 日志面板与状态岛只看会话里的日志，找回的会话是空的：读这一局的会话日志，把尾部垫在前面。
-   * 读回来时会话已换成别的一局就不写；读到的不是这一局的日志（开始时刻对不上）也不垫，免得把上一局的输出当成这一局的。
+   * 读回来时这一局已从列表里拿掉就不写；读到的不是这一局的日志（开始时刻对不上）也不垫，免得把上一局的输出当成这一局的。
    */
   private async backfillReattachedLogs(instanceId: string, taskId: string, startedAt: number): Promise<void> {
     const log = await lastLaunchLog(instanceId);
@@ -1549,13 +1905,24 @@ export class LauncherStore {
       return;
     }
     const lines = log.lines.slice(-SESSION_LOG_LIMIT).map(logLineFromDto);
-    const s = this.raw.session;
-    if (s === null) return;
-    const next = backfillSessionLogs(s, taskId, lines);
-    if (next !== s) this.set({ session: next });
+    this.updateSession(taskId, (s) => backfillSessionLogs(s, taskId, lines));
   }
 
-  /** 上次关闭前在跑的那局记录读不出来：这一局的时长与诊断补不上了。原文与两个路径交给「复制错误信息」。 */
+  /** 按会话 id 改那一条；查不到、或改完与原来是同一个对象时不动。 */
+  private updateSession(taskId: string, change: (s: SessionState) => SessionState): void {
+    const cur = sessionById(this.raw, taskId);
+    if (cur === null) return;
+    const next = change(cur);
+    if (next !== cur) this.set((raw) => ({ sessions: raw.sessions.map((s) => (s === cur ? next : s)) }));
+  }
+
+  /** 按会话 id 拿掉那一条；查不到时不动。 */
+  private removeSession(taskId: string): void {
+    if (sessionById(this.raw, taskId) === null) return;
+    this.set((raw) => ({ sessions: raw.sessions.filter((s) => s.taskId !== taskId) }));
+  }
+
+  /** 上次关闭前在跑的一局记录读不出来：这一局的时长与诊断补不上了。原文与两个路径交给「复制错误信息」。 */
   private announceBrokenRecord(broken: launchIpc.BrokenRecordDto): void {
     console.warn(broken.message, broken);
     const raw = [broken.message, broken.path, ...(broken.moved_to === null ? [] : [broken.moved_to])].join("\n");
@@ -1641,6 +2008,12 @@ export class LauncherStore {
     }
     const scanned = fresh ? { scanned: dtos.map((dto) => instanceFromDto(dto, { pins: [], busyTaskInstanceIds: new Set() })) } : {};
     this.set((raw) => ({ ...scanned, ...(fresh ? readyAgain(raw) : {}), ...(extra === undefined ? {} : extra(raw)) }));
+    if (fresh && !this.packPrefetched && !this.disposed) {
+      this.packPrefetched = true;
+      void packGateIpc.packGatePrefetch(null).catch((error: unknown) => {
+        console.warn("预取整合包更新失败", error);
+      });
+    }
   }
 
   /**
@@ -1748,6 +2121,9 @@ export class LauncherStore {
    */
   private onNetworkRecovered(): void {
     invalidateResources("skin");
+    void packGateIpc.packGateForgetUnreachable().catch((error: unknown) => {
+      console.warn("清除平台不可达记忆失败", error);
+    });
     this.announceRecovered();
   }
 
@@ -1810,19 +2186,30 @@ export class LauncherStore {
   }
 
   private sessionActiveFor(instanceId: string): boolean {
-    const s = this.raw.session;
-    return s !== null && s.instanceId === instanceId && isSessionActive(s);
+    return activeSession(this.raw, instanceId) !== null;
   }
 
   /**
    * 实例里的 Mod 变了：该实例的列表、历史、可更新项与安装计划失效。发现页的落位矩阵按「装没装、装的哪一版」判定可装与否，
    * 它的 key 按工程而不是按实例划分，装上的前置也会改变别的工程的判定，所以整个 match 前缀一起失效。
    * 「已安装到 n 个实例」一次读全部实例的已装来源，同样整个前缀失效。自动内存按启用的 Mod 估算，内存建议跟着失效。
+   * 整合包状态里记着整合包带来的 Mod 有没有被单独改过（Mod 页据此标注），也要重读。
    */
   private modsChanged(instanceId: string): void {
-    for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice"]) invalidateResources(`${prefix}:${instanceId}`);
+    for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE, SIGNED_STATUS_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
     invalidateResources("match");
     invalidateResources("installed-sources");
+  }
+
+  /**
+   * 实例升级过、升级被退回或回滚过：游戏版本、加载器、Mod 与历史都可能变了。Mod 一族照 modsChanged 失效，资源与存档列表、
+   * 升级记录与升级预检也一并失效。就地升级开工前给每个存档写了一份手动备份，无论升级成败都已在盘上，存档备份列表同样失效。
+   * 升到按全局档位不再隔离的版本时后端把实例的隔离设为开启，实例设置跟着重读。
+   */
+  private upgradeChanged(instanceId: string): void {
+    this.modsChanged(instanceId);
+    for (const prefix of ["content", "settings", UPGRADE_RECORD_RESOURCE, UPGRADE_PREVIEW_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
+    invalidateResources(WORLD_BACKUPS_RESOURCE);
   }
 
   /** 改名已照成功落地，只差存档备份没挪过来：原因留在控制台，提示备份还在哪里，给出打开那个文件夹。 */
@@ -1842,8 +2229,8 @@ export class LauncherStore {
 
   /** Mod 文件操作的锁：运行中（含加载中）JVM 占着文件，安装中任务在写目录。界面已禁用入口，这里是第二道防线。 */
   private assertModsEditable(instanceId: string): void {
-    if (this.sessionActiveFor(instanceId)) throw new Error(`「${instanceId}」的游戏正在运行，Mod 文件被占用`);
-    if (this.instance(instanceId).status === "installing") throw new Error(`「${instanceId}」正在补全文件`);
+    if (this.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.modsInUse(instanceId));
+    if (this.instance(instanceId).status === "installing") throw new Error(STATE_ERROR_COPY.completingFiles(instanceId));
   }
 
   // ---------------------------------------------------------------- 事件
@@ -1897,10 +2284,13 @@ export class LauncherStore {
     this.background(ACTION_ERROR.refreshInstances, this.fetchInstances());
   }
 
-  /** 移动同样占着基底，但只推步骤与下载、没有阶段事件：后端占住基底之后才报第一步，第一步一到重扫一次。 */
+  /**
+   * 移动同样占着基底，但只推步骤与下载、没有阶段事件：后端占住基底之后才报第一步，第一步一到重扫一次。整合包的更新、回滚
+   * 与收尾也是这样。
+   */
   private rescanMovingBases(attemptId: string): void {
     const task = taskByAttempt(this.raw.tasks, attemptId);
-    if (task === undefined || task.spec.command !== MOVE_TASK_COMMAND) return;
+    if (task === undefined || (task.spec.command !== MOVE_TASK_COMMAND && !MODPACK_SYNC_COMMANDS.has(task.spec.command))) return;
     this.background(ACTION_ERROR.refreshInstances, this.fetchInstances());
   }
 
@@ -1930,45 +2320,35 @@ export class LauncherStore {
   }
 
   private onLaunchPhase(event: launchIpc.LaunchPhaseEvent): void {
-    const s = this.raw.session;
-    if (s === null) return;
-    const next = applyPhase(
-      s,
-      {
-        taskId: event.task_id,
-        phase: event.phase,
-        stageIndex: event.stage_index,
-        download: event.download === undefined ? null : sessionDownloadFromDto(event.download),
-      },
-      Date.now(),
-    );
-    if (next !== s) this.set({ session: next });
+    const taskId = event.task_id;
+    if (sessionById(this.raw, taskId) === null) return;
+    const download = event.download === undefined ? null : sessionDownloadFromDto(event.download);
+    this.updateSession(taskId, (s) => applyPhase(s, { taskId, phase: event.phase, stageIndex: event.stage_index, download }, Date.now()));
     // 第一条阶段事件推出来时后端已占住实例与基底，一局游戏可能开几个小时，不重扫的话基底这段时间一直按空闲显示。
     // 下载进度也走这个事件，所以一次启动只扫一回；结束时退出事件与备份事件各自重扫，启动被拒时 startLaunch 重扫。
-    if (event.task_id !== this.launchScanned) {
-      this.launchScanned = event.task_id;
+    if (!this.launchScanned.has(taskId)) {
+      this.launchScanned.add(taskId);
       this.background(ACTION_ERROR.refreshInstances, this.fetchInstances());
     }
   }
 
+  /** 按会话 id 落进那一局；查不到（已收起、或不是这个渲染进程知道的局）的原样丢弃。 */
   private onGameLog(event: launchIpc.GameLogEvent): void {
-    const s = this.raw.session;
-    if (s === null) return;
-    const next = appendSessionLogs(s, event.version_id, event.lines.map(logLineFromDto));
-    if (next !== s) this.set({ session: next });
+    if (sessionById(this.raw, event.session_id) === null) return;
+    const lines = event.lines.map(logLineFromDto);
+    this.updateSession(event.session_id, (s) => appendSessionLogs(s, event.version_id, lines));
   }
 
   private onGameExit(event: launchIpc.GameExitEvent): void {
     const id = event.version_id;
     this.exitSeq += 1;
     this.lastExitSeq.set(id, this.exitSeq);
-    const s = this.raw.session;
+    const s = sessionById(this.raw, event.session_id);
     let crashedSession = false;
-    if (s !== null && s.instanceId === id && isSessionActive(s)) {
+    if (s !== null && isSessionActive(s)) {
       const next = sessionExited(s, { versionId: id, crashed: event.crashed, killed: event.killed }, Date.now());
-      this.set({ session: next });
+      this.set((raw) => ({ sessions: raw.sessions.map((cur) => (cur === s ? next : cur)) }));
       crashedSession = next.phase === "crashed";
-      this.markOccupantGone(id);
     }
     // 游玩时长、上次游玩与崩溃报告在推送前已由后端写好。这一局可能新建了存档，游玩统计也多了一段：
     // 没人订阅的缓存条目随之丢弃，之后重新挂载的页面会重取，不靠页面自己观察签名变化
@@ -1997,19 +2377,13 @@ export class LauncherStore {
     if (first === undefined) return;
     for (const failure of event.failed) console.error(`「${event.instance_id}」的存档 ${failure.world} 自动备份没有完成`, failure.error);
     const raw = event.failed
-      .map((f) => `${f.world}：${f.error.message}${f.error.detail === undefined ? "" : `\n${JSON.stringify(f.error.detail)}`}`)
+      .map((f) => `${STATE_ERROR_COPY.autoBackupRaw(f.world, f.error.message)}${f.error.detail === undefined ? "" : `\n${JSON.stringify(f.error.detail)}`}`)
       .join("\n");
-    const copy = TOAST_COPY.autoBackupFailed(event.instance_id, first.error.message);
+    const copy = TOAST_COPY.autoBackupFailed(event.instance_id, errorRecordText(first.error));
     this.pushToast("error", copy.title, copy.body, { label: TOAST_COPY.copyErrorAction, run: () => navigator.clipboard.writeText(raw), errorTitle: TOAST_COPY.copyFailed });
   }
 
-  /** 替换确认开着时占用的那局自己结束了：「会先结束它」不再成立，确认框随之改口。 */
-  private markOccupantGone(instanceId: string): void {
-    const prompt = this.raw.launchPrompt;
-    if (prompt !== null && prompt.occupantId === instanceId) this.set({ launchPrompt: { ...prompt, occupantPhase: "gone" } });
-  }
-
-  /** 读崩溃报告的主线索，写进会话并发崩溃通知。读不出时会话标为 unavailable，错误照常抛出。 */
+  /** 读崩溃报告的主线索，写进这个实例那条崩溃的会话并发崩溃通知。读不出时会话标为 unavailable，错误照常抛出。 */
   private async announceCrash(instanceId: string): Promise<void> {
     invalidateResources(`crash:${instanceId}`);
     // 读报告期间落盘的改名：这时通知还不存在，migrateRenamed 迁不到它，发的时候按当下的名字来
@@ -2017,8 +2391,8 @@ export class LauncherStore {
     const current = () => this.renamedSince(instanceId, mark);
     const toCrashPage = (): ToastAction => ({ label: TOAST_COPY.viewCrashAction, to: { page: "instance", id: current(), tab: "crash" } });
     const setClue = (crash: SessionCrash) => {
-      const s = this.raw.session;
-      if (s !== null) this.set({ session: sessionCrashClue(s, current(), crash) });
+      const s = sessionOf(this.raw, current());
+      if (s !== null) this.updateSession(s.taskId, (cur) => sessionCrashClue(cur, current(), crash));
     };
     const report = await resources.read(`crash:${instanceId}`, () => lastCrash(instanceId)).catch((error: unknown) => {
       setClue({ status: "unavailable" });
@@ -2036,30 +2410,72 @@ export class LauncherStore {
     this.pushToast("error", TOAST_COPY.crashed(current()), body, toCrashPage());
   }
 
+  /**
+   * 插件系统推来的事件，限流与第三方文字过滤已由后端做完。通知的标题只用落樱自己的文字，正文是插件给的：
+   * 过滤判为引导输入登录代码的不显示原文、换成警告；提到运行命令的原文照显示，警告放在原文前面，
+   * 通知正文只显示前几行，长原文挤不掉警告。宿主停用插件转成 warning 通知，插件状态随之重读。
+   */
+  private onPluginEvent(event: pluginsIpc.PluginEventDto): void {
+    switch (event.kind) {
+      case "notify": {
+        const title = PLUGIN_COPY.notifyTitle(event.plugin_name);
+        if (event.screened === "device_code") this.pushToast("warning", title, PLUGIN_COPY.screenedDeviceCode);
+        else if (event.screened === "run_command") this.pushToast("warning", title, PLUGIN_COPY.screenedRunCommandNotice(event.text));
+        else this.pushToast(event.tone, title, event.text);
+        return;
+      }
+      case "disabled":
+        this.pushToast("warning", PLUGIN_COPY.disabled[event.reason](event.plugin_name));
+        invalidatePluginOverview();
+        return;
+      // 面板不在这里失效：渲染时插件崩溃也会记进登记表，失效重渲染会连着崩到被停用。
+      // 索引也不在这里失效：关闭插件系统或远程停用同样会推 registry_changed，概览尚未重读完、
+      // 索引卡尚未卸载时立刻失效索引会发出已被禁止的 plugin_index 请求并闪现报错
+      case "registry_changed":
+        invalidatePluginOverview();
+        return;
+      case "panel_changed": {
+        // 不带实例的变更作用于这个面板在所有实例上的界面（资源键按冒号分段前缀失效）
+        const panel = `${PLUGIN_PANEL_RESOURCE}:${event.plugin_id}:${event.panel_id}`;
+        invalidateResources(event.instance_id === null ? panel : `${panel}:${event.instance_id}`);
+        return;
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- 会话计时
 
-  private scheduleLinger(): void {
-    if (this.lingerTimer !== null) clearTimeout(this.lingerTimer);
-    this.lingerTimer = null;
-    const s = this.raw.session;
-    if (s === null || s.phase !== "stopped") return;
-    const taskId = s.taskId;
-    this.lingerTimer = setTimeout(() => {
-      this.lingerTimer = null;
-      const cur = this.raw.session;
-      if (cur !== null && cur.taskId === taskId && cur.phase === "stopped") this.set({ session: null });
-    }, Math.max(0, s.phaseSince + STOPPED_LINGER_MS - Date.now()));
+  /**
+   * 每条 stopped 会话各自停留 STOPPED_LINGER_MS，到点只拿掉那一条；崩溃与失败的结束态留到玩家收起或同一实例再开一局。
+   * 已经不在列表里、或不再是 stopped 的会话，计时随之撤掉。
+   */
+  private scheduleLingers(): void {
+    const stopped = new Map(this.raw.sessions.filter((s) => s.phase === "stopped").map((s) => [s.taskId, s]));
+    for (const [taskId, timer] of this.lingerTimers) {
+      if (stopped.has(taskId)) continue;
+      clearTimeout(timer);
+      this.lingerTimers.delete(taskId);
+    }
+    for (const [taskId, s] of stopped) {
+      if (this.lingerTimers.has(taskId)) continue;
+      const timer = setTimeout(() => {
+        this.lingerTimers.delete(taskId);
+        const cur = sessionById(this.raw, taskId);
+        if (cur !== null && cur.phase === "stopped") this.removeSession(taskId);
+      }, Math.max(0, s.phaseSince + STOPPED_LINGER_MS - Date.now()));
+      this.lingerTimers.set(taskId, timer);
+    }
   }
 
   private waitSessionEnd(taskId: string): Promise<void> {
     return waitUntil(
       this.subscribe,
       () => {
-        const s = this.raw.session;
-        return s === null || s.taskId !== taskId || !isSessionActive(s);
+        const s = sessionById(this.raw, taskId);
+        return s === null || !isSessionActive(s);
       },
       STOP_TIMEOUT_MS,
-      () => new Error(`${STOP_TIMEOUT_MS / 1000} 秒内游戏进程没有结束`),
+      () => new Error(STATE_ERROR_COPY.stopTimeout(STOP_TIMEOUT_MS / 1000)),
     );
   }
 
@@ -2086,6 +2502,40 @@ export class LauncherStore {
   }
 
   /**
+   * 整合包的更新、回滚与收尾：同一实例同时只排一个，去重键不分这三条命令，撞上时提示的是已在队列里的那一个，不是这次想排的。
+   */
+  private enqueueModpackSync(
+    draft: Omit<TaskDraft, "id" | "gameDir">,
+    op: "update" | "rollback",
+    launchAfter?: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean },
+  ): Task | null {
+    const instanceId = draft.instanceId;
+    if (instanceId === null) throw new Error(`整合包任务 ${draft.spec.command} 没有挂在实例上`);
+    const existing = findDuplicate(this.raw.tasks, draft.spec);
+    return this.enqueue(
+      draft,
+      { type: "modpack_update", instanceId, op, ...(launchAfter === undefined ? {} : { launchAfter }) },
+      existing === undefined ? draft.title : existing.title,
+    );
+  }
+
+  /**
+   * 入队一次复制，返回任务 id；同样的复制已在队里时返回那一个（fresh 为 false，入队已提示过重复）。新名字先按命名规则校验：
+   * 界面已校验过，这里是第二道防线，后端开工前照样再校验。
+   */
+  private enqueueClone(id: string, newName: string): { id: string; fresh: boolean } {
+    const nameError = instanceNameError(newName, this.instanceIds());
+    if (nameError !== null) throw new Error(nameError);
+    const title = TASK_TEXT.cloneTitle(id);
+    const spec = { command: CLONE_TASK_COMMAND, args: { id, newName } };
+    const task = this.enqueue({ kind: "instance_clone", title, detail: TASK_TEXT.cloneDetail(newName), instanceId: id, spec }, { type: "clone", instanceId: id, newName }, title);
+    if (task !== null) return { id: task.id, fresh: true };
+    const existing = findDuplicate(this.raw.tasks, spec);
+    if (existing === undefined) throw new Error(`${title}没有入队，队列里也没有同样的任务`);
+    return { id: existing.id, fresh: false };
+  }
+
+  /**
    * 取消一个实例上的全部活动任务，等它们都落了结局再返回（删除实例前用）。
    * 排队的先一次性标为取消，再取消运行中的：反过来的话，运行中的一结束就空出通道，同实例排队的下一个会被立即拉起。
    * 排队的取消不逐条发通知，删除完成的那条通知已经交代了结果；运行中的仍按命令返回 cancelled 的常规路径落态。
@@ -2094,9 +2544,7 @@ export class LauncherStore {
     const pending = this.raw.tasks.filter((t) => isActiveTask(t) && t.instanceId === instanceId);
     if (pending.length === 0) return;
     const now = Date.now();
-    this.set((raw) => ({
-      tasks: trimHistory(pending.reduce((tasks, t) => (t.status === "queued" ? markCancelled(tasks, t.id, now) : tasks), raw.tasks)),
-    }));
+    this.set((raw) => ({ tasks: trimHistory(this.cancelQueued(raw.tasks, pending.filter((t) => t.status === "queued"), now)) }));
     this.tasksChanged();
     const ids = new Set(pending.map((t) => t.id));
     await Promise.all(this.raw.tasks.filter((t) => ids.has(t.id) && t.status === "running").map((t) => this.requestCancel(t)));
@@ -2104,14 +2552,24 @@ export class LauncherStore {
       this.subscribe,
       () => !this.raw.tasks.some((t) => ids.has(t.id) && isActiveTask(t)),
       STOP_TIMEOUT_MS,
-      () => new Error(`「${instanceId}」的 ${pending.length} 个任务没能及时取消`),
+      () => new Error(STATE_ERROR_COPY.cancelTimeout(instanceId, pending.length)),
     );
   }
 
-  /** 任务表变化后：防抖写日志、调度空出来的通道。 */
+  /**
+   * 把排着的任务标为取消。其中的复制还没开工，副本建不成，挂在副本名下排着的任务（在副本上升级）一并取消（见 strandedByClone）：
+   * 复制一取消就不再挡着它们，留着的话调度会接着把它们拉起来，升级一个不存在、或者此间被别的实例占了这个名字的实例。
+   */
+  private cancelQueued(tasks: Task[], queued: readonly Task[], now: number): Task[] {
+    const stranded = queued.flatMap((t) => (t.spec.command === CLONE_TASK_COMMAND ? strandedByClone(tasks, t) : []));
+    return [...queued, ...stranded].reduce((acc, t) => markCancelled(acc, t.id, now), tasks);
+  }
+
+  /** 任务表变化后：防抖写日志、调度空出来的通道、撤下所报任务都已离开失败的失败通知。 */
   private tasksChanged(): void {
     this.scheduleJournal();
     this.pump();
+    this.settleFailureToasts();
   }
 
   private scheduleJournal(): void {
@@ -2189,7 +2647,7 @@ export class LauncherStore {
     // 组合任务逐个调后端命令，复用同一个 taskId
     if (command === "install_mods") {
       const versionId = strArg(args, "versionId", command);
-      const skipped: string[] = [];
+      const skipped: modsIpc.SkipNoteDto[] = [];
       const dir = requiredGameDir(gameDir, command);
       try {
         await this.runSteps(
@@ -2197,13 +2655,18 @@ export class LauncherStore {
           modItems(args).map((item) => ({
             size: item.fileSize,
             run: async (step) => {
-              const outcome = await installMod(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step);
+              // 补装的一项只补要求方缺的前置：执行时它已不是计划里的版本（被更新或移除）就跳过，按 installMod 的口径会降级或装回来
+              const outcome =
+                args.depRepair === true
+                  ? await modsIpc.installMissingDependencies(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step)
+                  : await installMod(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step);
               skipped.push(...outcome.skipped);
             },
           })),
         );
       } catch (error) {
-        if (args.starter === true) this.reportSkippedDeps(task.id, versionId, skipped);
+        // 开局 Mod 与补装前置都不经发现页那样逐项列出的计划：停在中途时已经装上的几项没有照办的前置要在这里说
+        if (args.starter === true || args.depRepair === true) this.reportSkippedDeps(task.id, versionId, skipped);
         throw error;
       }
       const outcome: InstallsOutcome = { skipped };
@@ -2214,7 +2677,7 @@ export class LauncherStore {
       const dir = requiredGameDir(gameDir, command);
       const items = task.attempt > 1 ? await this.pendingUpdates(versionId, dir, updateItems(args)) : updateItems(args);
       const updated: UpdateItem[] = [];
-      const skipped: string[] = [];
+      const skipped: modsIpc.SkipNoteDto[] = [];
       try {
         await this.runSteps(
           taskId,
@@ -2265,8 +2728,8 @@ export class LauncherStore {
    * 更新不走确认计划，新版本要的必需前置没有照办时玩家没有别处可知：补一条通知，并把全文记进任务详情。
    * 通知正文最多三行、还会消失，全文要到下载任务页去看。几项撞上同一个前置时只说一次。
    */
-  private reportSkippedDeps(taskId: string, instanceId: string, skipped: readonly string[]): void {
-    const notes = [...new Set(skipped)];
+  private reportSkippedDeps(taskId: string, instanceId: string, skipped: readonly modsIpc.SkipNoteDto[]): void {
+    const notes = [...new Set(skipped.map(skipNoteText))];
     if (notes.length === 0) return;
     const copy = TASK_TOAST.updateDepsSkipped(instanceId, notes);
     this.set((raw) => ({ tasks: raw.tasks.map((t) => (t.id === taskId ? { ...t, detail: TASK_TEXT.updateDetailWithDeps(t.detail, copy.body) } : t)) }));
@@ -2299,8 +2762,10 @@ export class LauncherStore {
     const before = this.findTask(id);
     if (before.status !== "running" || before.attempt !== attempt) return;
     const repaired = before.spec.command === "repair_instance" ? before.instanceId : null;
-    // 补全成功没有占位项，也一样记进 landing：落地重扫回来之前实例照旧按安装中派生
-    const keep = this.keepsPlaceholder(before) || (repaired !== null && !this.discardLanding.has(id));
+    // 补全、整合包更新/回滚与升级成功没有占位项，也一样记进 landing：落地重扫回来之前实例照旧按安装中派生
+    const synced = MODPACK_SYNC_COMMANDS.has(before.spec.command);
+    const upgraded = before.spec.command === UPGRADE_TASK_COMMAND;
+    const keep = this.keepsPlaceholder(before) || ((repaired !== null || synced || upgraded) && !this.discardLanding.has(id));
     const moved = before.spec.command === MOVE_TASK_COMMAND;
     // 移走的实例上还排着的任务开始了也做不成（见 strandedByMove）：与完成记在同一次更新里取消，下面的调度才不会先把它们拉起来
     const stranded = moved ? strandedByMove(this.raw.tasks, before) : [];
@@ -2314,14 +2779,25 @@ export class LauncherStore {
     this.tasksChanged();
     this.rescanHeld(before.instanceId);
     if (this.discardLanding.has(id)) return;
+    const mark = this.renames.length;
+    const landed = this.landTask(before, result).then(() => this.reportMissingAssets(before, mark, result));
     this.background(
       ACTION_ERROR.landTask(before.title),
-      this.landTask(before, result).finally(() => {
+      landed.finally(() => {
         this.endLanding(id);
         // 排在完成通知与跟进提醒之后：先说移到了哪里，再说哪些任务因此取消；落地失败也照样说，任务已经取消了
         if (stranded.length > 0) this.reportStranded(before, stranded);
       }),
     );
+  }
+
+  /** 装游戏文件的任务成了、有少量资源文件先放过：完成通知之后补一条。只有这类任务的结果里有 missing_assets。 */
+  private reportMissingAssets(task: Task, mark: number, result: unknown): void {
+    if (typeof result !== "object" || result === null || !("missing_assets" in result)) return;
+    if (typeof result.missing_assets !== "number") throw new Error(`任务 ${task.spec.command} 的 missing_assets 应为数字`);
+    if (task.instanceId === null) throw new Error(`任务 ${task.id} 没有挂在实例上`);
+    const copy = TASK_TOAST.assetsMissing(this.renamedSince(task.instanceId, mark), result.missing_assets);
+    this.pushToast("info", copy.title, copy.body);
   }
 
   /** 移动完成时随之取消的排队任务：补一条通知列出它们，「查看」去下载任务的失败与取消。 */
@@ -2361,15 +2837,22 @@ export class LauncherStore {
     if (before.status !== "running" || before.attempt !== attempt) return;
     const keep = this.keepsPlaceholder(before);
     const landing = (raw: RawState): Partial<RawState> => (keep ? { landing: [...raw.landing, id] } : {});
+    // 副本没建成，挂在新实例名上排着的任务（在副本上升级）开工也做不成（见 strandedByClone）：与失败、取消记在同一次更新里
+    const stranded = before.spec.command === CLONE_TASK_COMMAND ? strandedByClone(this.raw.tasks, before) : [];
+    const withStranded = (tasks: Task[], now: number): Task[] => stranded.reduce((acc, t) => markCancelled(acc, t.id, now), tasks);
     if (isCancelled(error)) {
-      this.set((raw) => ({ tasks: trimHistory(markCancelled(raw.tasks, id, Date.now())), ...landing(raw) }));
+      this.set((raw) => {
+        const now = Date.now();
+        return { tasks: trimHistory(withStranded(markCancelled(raw.tasks, id, now), now)), ...landing(raw) };
+      });
       this.pushToast("info", TASK_TOAST.cancelled(before.title).title);
     } else {
       console.error(`任务失败：${before.title}`, error);
       this.net.reportFailure(error);
       const record = failureRecord(error);
+      const now = Date.now();
       this.set((raw) => ({
-        tasks: trimHistory(markFailed(raw.tasks, id, attempt, record, Date.now())),
+        tasks: trimHistory(withStranded(markFailed(raw.tasks, id, attempt, record, now), now)),
         unseenFailures: [...raw.unseenFailures, attemptTaskId(before)],
         ...landing(raw),
       }));
@@ -2394,12 +2877,21 @@ export class LauncherStore {
         Promise.all([this.fetchInstances((raw) => this.withoutLanding(raw, id)).finally(() => this.endLanding(id)), this.fetchPins()]),
       );
     }
+    // 升级失败或取消时后端已按升级记录退回，版本、Mod 与历史可能都动过又回来了，按盘上重读
+    if (before.spec.command === UPGRADE_TASK_COMMAND && before.instanceId !== null) this.upgradeChanged(before.instanceId);
     // 整合包导入删掉半成品、新建被取消删掉目录时，后端连同固定一起去掉了配置里对这个名字的当前选中与固定服务器记住的实例
     // （新建入队时就把它设成了当前实例）。手里的设置不重读，主页一直指着已删的名字；同一会话里再建同名实例后，选中它会因
     // 与旧值相同而跳过写入，后端记下的当前实例一直是空的
-    if (before.spec.command === "install_modpack" || (before.spec.command === "install_version" && isCancelled(error))) {
+    if (before.spec.command === "install_modpack" || before.spec.command === "import_foreign_instance" || before.spec.command === SUBSCRIBE_SIGNED_COMMAND || (before.spec.command === "install_version" && isCancelled(error))) {
       this.background(BOOT_SLICE_ERROR.settings, this.fetchSettings());
       invalidateResources("servers");
+    }
+    // 整合包操作在替换文件途中停下会留下未完成的状态（卡上给出继续完成与回到中断前的版本），收尾也会写记录。停下之前已经
+    // 换掉的文件不撤回，Mod 列表与资源、存档照盘上重读，不停在任务开始前（modsChanged 已含整合包状态）
+    if (MODPACK_SYNC_COMMANDS.has(before.spec.command) && before.instanceId !== null) {
+      this.modsChanged(before.instanceId);
+      invalidateResources(`content:${before.instanceId}`);
+      invalidateResources(modpackHistoryKey(before.instanceId));
     }
     // 组合任务停下之前做完的那几项已经落盘，Mod 列表与数目不能停在任务开始前
     if (COMPOSITE_TASKS.has(before.spec.command) && before.instanceId !== null) {
@@ -2411,7 +2903,10 @@ export class LauncherStore {
   /** 备份、导出、恢复存档失败：各自一条，不并进下载失败的合并通知（它们不是下载）。 */
   private worldFailureToast(task: Task, reason: string): void {
     const copy = TASK_TOAST.worldFailed(task.title, reason);
-    this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle: ACTION_ERROR.install });
+    this.trackFailureToast(
+      this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle: ACTION_ERROR.install }),
+      [task.id],
+    );
   }
 
   /**
@@ -2423,31 +2918,92 @@ export class LauncherStore {
     const now = Date.now();
     if (task.kind === "modpack_export") {
       const copy = TASK_TOAST.exportFailed(task.title, reason);
-      this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle: ACTION_ERROR.exportModpack });
+      this.trackFailureToast(
+        this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle: ACTION_ERROR.exportModpack }),
+        [task.id],
+      );
       return;
     }
-    if (task.kind === "instance_move") {
+    if (task.kind === "instance_move" || task.kind === "instance_clone") {
       const copy = TASK_TOAST.moveFailed(task.title, reason);
-      this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle: ACTION_ERROR.moveInstance });
+      const errorTitle = task.kind === "instance_move" ? ACTION_ERROR.moveInstance : ACTION_ERROR.cloneInstance;
+      this.trackFailureToast(this.pushToast("error", copy.title, copy.body, { label: TASK_TOAST.retryAction, run: () => this.actions.retryTask(task.id), errorTitle }), [task.id]);
       return;
     }
-    if (task.kind === "modpack") {
+    // 整合包的就地更新同属 modpack 类别，但不是导入：启动前自动更新/回滚失败或含需要手动下载的文件时单独成条
+    if (task.kind === "modpack" && MODPACK_SYNC_COMMANDS.has(task.spec.command)) {
+      const meta = this.raw.taskMeta[task.id];
+      if (meta?.type === "modpack_update" && meta.launchAfter !== undefined) {
+        if (meta.op === "rollback") {
+          const action: ToastAction = { label: PACK_GATE_COPY.rollbackFailed.viewDetail, to: { page: "tasks", filter: "failed" } };
+          this.trackFailureToast(this.pushToast("error", PACK_GATE_COPY.rollbackFailed.title(meta.instanceId), reason, action), [task.id]);
+          return;
+        }
+        const launchAfter = meta.launchAfter;
+        const action: ToastAction =
+          error.blocked_files !== undefined
+            ? { label: PACK_GATE_COPY.updateFailed.viewDetail, to: { page: "tasks", filter: "failed" } }
+            : instanceAction(meta.instanceId, (id) => ({
+                label: PACK_GATE_COPY.updateFailed.launchCurrent,
+                run: () => this.requestLaunch(id, launchAfter.quickPlay, launchAfter.sameAccountConfirmed, "local_only"),
+                errorTitle: ACTION_ERROR.launch(id),
+              }));
+        this.trackFailureToast(this.pushToast("error", PACK_GATE_COPY.updateFailed.title(meta.instanceId), reason, action), [task.id]);
+        return;
+      }
+      if (error.blocked_files !== undefined) {
+        const single = TASK_TOAST.failed(task.title, reason);
+        this.trackFailureToast(this.pushToast("error", single.title, single.body, this.failedTaskAction(task, error)), [task.id]);
+        return;
+      }
+    }
+    if (task.kind === "modpack" && !MODPACK_SYNC_COMMANDS.has(task.spec.command)) {
       const copy = TASK_TOAST.importFailed(strArg(task.spec.args, "name", task.spec.command), reason);
-      this.pushToast("error", copy.title, copy.body, this.failedTaskAction(task, error));
+      this.trackFailureToast(this.pushToast("error", copy.title, copy.body, this.failedTaskAction(task, error)), [task.id]);
       return;
     }
     const batch = this.failureBatch;
     if (batch !== null && now - batch.startedAt <= FAILURE_TOAST_MERGE_MS) {
+      this.failureToasts.delete(batch.toastId);
       this.set({ toasts: dismissToast(this.raw.toasts, batch.toastId) });
       const reasons = [...batch.reasons, reason];
+      const taskIds = [...batch.taskIds, task.id];
       const merged = TASK_TOAST.failedMany(reasons.length, reasons);
       const toastId = this.pushToast("error", merged.title, merged.body, { label: TASK_TOAST.viewAction, to: { page: "tasks", filter: "failed" } });
-      this.failureBatch = { toastId, startedAt: batch.startedAt, reasons };
+      this.trackFailureToast(toastId, taskIds);
+      this.failureBatch = { toastId, startedAt: batch.startedAt, reasons, taskIds };
       return;
     }
-    const single = task.kind === "repair" ? TASK_TOAST.repairFailed(task.title, reason) : TASK_TOAST.failed(task.title, reason);
+    const single = task.kind === "repair" || task.kind === "instance_upgrade" ? TASK_TOAST.repairFailed(task.title, reason) : TASK_TOAST.failed(task.title, reason);
     const toastId = this.pushToast("error", single.title, single.body, this.failedTaskAction(task, error));
-    this.failureBatch = { toastId, startedAt: now, reasons: [reason] };
+    this.trackFailureToast(toastId, [task.id]);
+    this.failureBatch = { toastId, startedAt: now, reasons: [reason], taskIds: [task.id] };
+  }
+
+  private trackFailureToast(toastId: string, taskIds: readonly string[]): void {
+    // 文案相同的通知会并进同一条（toasts.ts 的去重），同一个通知 id 可能先后对应几个任务
+    const tracked = this.failureToasts.get(toastId);
+    const set = tracked === undefined ? new Set<string>() : tracked;
+    for (const id of taskIds) set.add(id);
+    this.failureToasts.set(toastId, set);
+  }
+
+  /** 见 failureToasts。任务表变化之后调用；玩家自己关掉的、被挤出的通知顺手忘掉。 */
+  private settleFailureToasts(): void {
+    if (this.failureToasts.size === 0) return;
+    let toasts = this.raw.toasts;
+    for (const [toastId, taskIds] of this.failureToasts) {
+      if (!toasts.items.some((t) => t.id === toastId)) {
+        this.failureToasts.delete(toastId);
+        continue;
+      }
+      if ([...taskIds].some((id) => this.raw.tasks.some((t) => t.id === id && t.status === "failed"))) continue;
+      this.failureToasts.delete(toastId);
+      toasts = dismissToast(toasts, toastId);
+      // 合并窗口里的那条撤了，下一个失败另起一条，不把已经重试的原因并进去
+      if (this.failureBatch !== null && this.failureBatch.toastId === toastId) this.failureBatch = null;
+    }
+    if (toasts !== this.raw.toasts) this.set({ toasts });
   }
 
   /**
@@ -2570,7 +3126,7 @@ export class LauncherStore {
         tasks,
         taskMeta,
         // 已结束的失败、崩溃会话不算占用，允许改名；它的修复动作与「查看诊断」都按会话里的实例 id 走，必须一起迁过去
-        session: raw.session !== null && raw.session.instanceId === from ? { ...raw.session, instanceId: to } : raw.session,
+        sessions: raw.sessions.some((s) => s.instanceId === from) ? raw.sessions.map((s) => (s.instanceId === from ? { ...s, instanceId: to } : s)) : raw.sessions,
         toasts: retargetToasts(raw.toasts, from, to),
         login: renamedLogin(raw.login, from, to),
         launchPrompt:
@@ -2579,10 +3135,24 @@ export class LauncherStore {
             : {
                 ...raw.launchPrompt,
                 instanceId: raw.launchPrompt.instanceId === from ? to : raw.launchPrompt.instanceId,
-                occupantId: raw.launchPrompt.occupantId === from ? to : raw.launchPrompt.occupantId,
+                sharedWith: raw.launchPrompt.sharedWith === from ? to : raw.launchPrompt.sharedWith,
               },
+        packChecks: renameRecordKey(raw.packChecks, from, to),
+        packEntryHints: renameRecordKey(raw.packEntryHints, from, to),
       };
     });
+    const currentDir = this.raw.settings === null ? null : this.raw.settings.gameDir;
+    if (dir === null || currentDir === null || sameGameDir(dir, currentDir)) {
+      const ctx = this.packCheckContext.get(from);
+      if (ctx !== undefined) {
+        this.packCheckContext.delete(from);
+        this.packCheckContext.set(to, ctx);
+      }
+      if (this.packGatePending.delete(from)) {
+        this.packGatePending.add(to);
+      }
+      renamePackGatePrompt(from, to);
+    }
   }
 
   /** mark（当时的 renames.length）之后 id 改成了什么；没改过原样返回。 */
@@ -2649,7 +3219,10 @@ export class LauncherStore {
         return;
       }
       case "modpack": {
-        const id = (result as ModpackInstallOutcomeDto).version_id;
+        const subscribed = command === SUBSCRIBE_SIGNED_COMMAND;
+        const id = subscribed ? (result as packSignedIpc.SubscribeSignedOutcomeDto).instance_id : (result as ModpackInstallOutcomeDto).version_id;
+        // 订阅成功时后端已把勾选的服务器并进固定服务器
+        if (subscribed) invalidateResources("servers");
         const elsewhere = this.landedElsewhere(task);
         if (elsewhere !== null) {
           await this.fetchInstances((raw) => this.withoutLanding(raw, task.id));
@@ -2658,6 +3231,18 @@ export class LauncherStore {
           return;
         }
         await this.settleNewInstance(task.id, id, meta.cover, meta.autoPin);
+        if (meta.followAfter === "auto") {
+          requestAutoFollow(id);
+          this.pushToast("success", AUTO_FOLLOW_COPY.followAfterTitle(id), AUTO_FOLLOW_COPY.followAfterBody, {
+            label: AUTO_FOLLOW_COPY.followAfterAction,
+            to: { page: "instance", id, tab: "overview" },
+          });
+          return;
+        }
+        if (subscribed) {
+          this.pushToast("success", TASK_TOAST.subscribed(id).title, undefined, this.launchAction(id));
+          return;
+        }
         // 重启后恢复的导入任务不知道 Mod 数，正文省略
         const copy = TASK_TOAST.imported(id, meta.modCount);
         this.pushToast("success", copy.title, "body" in copy ? copy.body : undefined, this.launchAction(id));
@@ -2668,6 +3253,8 @@ export class LauncherStore {
         // 撤下 landing 与新的列表在同一次更新里：分两次的话中间那一拍实例又按补全前扫的那份画成损坏
         await this.fetchInstances((raw) => this.withoutLanding(raw, task.id));
         const id = this.renamedSince(strArg(task.spec.args, "id", command), mark);
+        // 补全会按未完成标记装回升级前的版本，升级记录对不对得上要重读
+        invalidateResources(`${UPGRADE_RECORD_RESOURCE}:${id}`);
         // 排在接着启动之前：启动可能停在登录弹窗上不换会话，失败卡留着的话入口只剩再修一次，和修好了对不上
         this.dismissRepairedFailure(id);
         if (meta.starter.length > 0) this.enqueueStarter(id, meta.starter, task.gameDir);
@@ -2677,7 +3264,8 @@ export class LauncherStore {
           this.pushToast("success", copy.title, copy.body);
           return;
         }
-        if (meta.launchAfter && !isSessionActive(this.raw.session)) {
+        // 被准入规则挡住时这次启动只会被拒，改为发带「启动」的通知，由玩家等挡路那一局之后再点
+        if (meta.launchAfter && activeSession(this.raw, id) === null && launchAdmission(this.getState(), this.instance(id)) === null) {
           // 接着的启动不并进落地：落地失败的标题是「补全已完成，后续设置未写入」，启动被拒或出错时与事实对不上。
           // 与登录后接着启动一样转到后台，失败按启动自己的标题报
           this.background(ACTION_ERROR.launch(id), this.actions.launch(id));
@@ -2718,6 +3306,14 @@ export class LauncherStore {
         await this.fetchInstances();
         this.pushToast("success", TASK_TOAST.starterInstalled(meta.instanceId, meta.count).title);
         // 发现页的安装在确认计划里已经列过，开局 Mod 没有这一步
+        this.reportSkippedDeps(task.id, meta.instanceId, (result as InstallsOutcome).skipped);
+        return;
+      }
+      case "dep_repair": {
+        this.modsChanged(meta.instanceId);
+        await this.fetchInstances();
+        this.pushToast("success", TASK_TOAST.depRepaired(meta.instanceId).title);
+        // 执行时按要求方重算的计划可能与确认时不同，以这一次实际没有照办的为准
         this.reportSkippedDeps(task.id, meta.instanceId, (result as InstallsOutcome).skipped);
         return;
       }
@@ -2806,7 +3402,54 @@ export class LauncherStore {
       case "move":
         await this.landMove(result as MoveOutcomeDto);
         return;
+      case "modpack_update":
+        await this.landModpackSync(task, meta, result as ModpackSyncOutcomeDto);
+        return;
+      case "clone": {
+        // 新实例与固定列表一起重读：后端在复制成功后去掉了配置里与新名字同名的旧固定
+        const outcome = result as CloneOutcomeDto;
+        this.instanceIdTaken(outcome.new_id);
+        await Promise.all([this.fetchInstances(), this.queueSidebarPins(() => this.fetchPins())]);
+        const copy = TASK_TOAST.cloned(outcome.new_id);
+        this.pushToast("success", copy.title, copy.body);
+        return;
+      }
+      case "upgrade": {
+        const outcome = result as UpgradeOutcomeDto;
+        this.upgradeChanged(meta.instanceId);
+        // 撤下 landing 与新的列表在同一次更新里：分两次的话中间那一拍实例按升级前扫的那份画成旧版本
+        await this.fetchInstances((raw) => this.withoutLanding(raw, task.id));
+        const to = versionWithLoader(outcome.to.mc_version, outcome.to.loader === null ? "vanilla" : outcome.to.loader, outcome.to.loader_version, " · ");
+        const copy = TASK_TOAST.upgraded(meta.instanceId, to, outcome.migrated.length, outcome.disabled.length, outcome.failed.length);
+        this.pushToast("success", copy.title, copy.body);
+        return;
+      }
     }
+  }
+
+  /**
+   * 整合包的更新、回滚或收尾做完：Mod、资源、整合包状态、版本表、更新记录与新版本检查都换了，一并失效；撤下 landing 与新的
+   * 列表在同一次更新里（同补全）。通知标题固定，正文里的版本号是第三方文字，先过滤；「查看」跳到整合包卡的更新记录。
+   * 做的途中切了游戏目录时不给「查看」：它按实例名跳，会落到当前目录里的同名实例上。
+   */
+  private async landModpackSync(task: Task, meta: Extract<TaskMeta, { type: "modpack_update" }>, outcome: ModpackSyncOutcomeDto): Promise<void> {
+    // modsChanged 已含整合包状态
+    this.modsChanged(meta.instanceId);
+    for (const prefix of ["content", MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_UPDATE_RESOURCE]) invalidateResources(`${prefix}:${meta.instanceId}`);
+    const mark = this.renames.length;
+    await this.fetchInstances((raw) => this.withoutLanding(raw, task.id));
+    const id = this.renamedSince(meta.instanceId, mark);
+    const elsewhere = this.landedElsewhere(task);
+    if (meta.launchAfter !== undefined && elsewhere === null && activeSession(this.raw, id) === null && launchAdmission(this.getState(), this.instance(id)) === null) {
+      const { quickPlay, sameAccountConfirmed } = meta.launchAfter;
+      this.background(ACTION_ERROR.launch(id), this.requestLaunch(id, quickPlay, sameAccountConfirmed, "local_only"));
+      if (outcome.unlinked.length === 0) return;
+    }
+    const version = packVersion(outcome.version.version_number);
+    const copy = meta.op === "update" ? TASK_TOAST.modpackUpdated(id, version) : TASK_TOAST.modpackRolledBack(id, version);
+    const body = outcome.unlinked.length === 0 ? copy.body : TASK_TOAST.modpackBodyWithUnlinked(copy.body, MODPACK_SYNC_COPY.unlinkedToast(outcome.unlinked.length));
+    const action: ToastAction | undefined = elsewhere === null ? { label: TASK_TOAST.viewAction, to: { page: "instance", id, tab: "overview", open: "modpack-history" } } : undefined;
+    this.pushToast("success", copy.title, body, action);
   }
 
   /**
@@ -2820,8 +3463,10 @@ export class LauncherStore {
     const seq = this.moveSeq;
     this.set((raw) => ({
       toasts: detachToasts(raw.toasts, id),
-      session: raw.session !== null && raw.session.instanceId === id ? null : raw.session,
+      sessions: raw.sessions.some((s) => s.instanceId === id) ? raw.sessions.filter((s) => s.instanceId !== id) : raw.sessions,
     }));
+    // 实例已不在这个目录里：之后在这里再建同名实例，不能挂上它的排查结论
+    forgetBisectOutcome(this.currentGameDir(), id);
     await Promise.all([this.fetchInstances(() => ({ lastMove: { id, seq } })), this.fetchPins(), this.fetchSettings()]);
     for (const prefix of INSTANCE_SCOPED_RESOURCES) invalidateResources(`${prefix}:${id}`);
     // 游玩记录随实例挪到了目标目录那本账下，记住它的固定服务器也忘掉了
@@ -2831,7 +3476,7 @@ export class LauncherStore {
     const copy = TASK_TOAST.moved(id, outcome.target_name);
     this.pushToast("success", copy.title, copy.body, { label: TASK_TOAST.switchAction, run: () => this.switchToMoved(outcome.target), errorTitle: ACTION_ERROR.gameDirectory });
     if (outcome.follow_ups.length > 0) {
-      const notes = TASK_TOAST.moveFollowUps(id, outcome.follow_ups);
+      const notes = TASK_TOAST.moveFollowUps(id, outcome.follow_ups.map(wordedMoveFollowUp));
       this.pushToast("warning", notes.title, notes.body);
     }
   }
@@ -2911,38 +3556,380 @@ export class LauncherStore {
 
   /**
    * 普通启动与直达共用的拦截链：同一实例已在加载或运行时直接返回；安装中抛错；损坏的：补全修不好的报出原因，
-   * 直达抛错；别的实例占着游戏进程时弹替换确认；修得好的损坏实例的普通启动转成「修复并启动」；没有账户先登录，
-   * 登录后带着同一个 quickPlay 继续。
+   * 直达抛错；被准入规则挡住（另一局在加载、与在跑的局共用工作目录）时抛错；修得好的损坏实例的普通启动转成
+   * 「修复并启动」；没有账户先登录，登录后带着同一个 quickPlay 继续；账户正被另一局用着时先弹同号确认。
+   * sameAccountConfirmed：玩家已在同号确认里点了启动，这一遍只跳过同号这一步，其余照判。
    */
-  private async requestLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null): Promise<void> {
+  /** 启动前通用前置拦截（同步执行，避免普通启动与门禁启动在切入加载/检查态前多出一拍微任务）：确认实例存在、无重入、非安装/损坏、准入通过、有活动账户且通过同号校验。 */
+  private launchPreflight(
+    id: string,
+    quickPlay: launchIpc.QuickPlayArg | null,
+    sameAccountConfirmed: boolean,
+    confirmedAccountUuid: string | null,
+  ): { kind: "ready"; inst: InstanceSummary; account: Account } | { kind: "repair" } | { kind: "stop" } {
     const inst = this.instance(id);
-    const s = this.raw.session;
-    const occupant = s !== null && isSessionActive(s) ? s : null;
-    // 同一实例在多个入口上点启动，只有第一次生效
-    if (occupant !== null && occupant.instanceId === id) return;
-    // 这几项拒绝与此刻谁占着游戏进程无关，排在替换确认之前：失败通知会一直留着，另一个实例在跑时点它的重试，
-    // 先问替换的话，玩家确认后那一局已被结束，这里才报出起不来，两头落空
+    // 同一实例在多个入口上点启动或正在做启动前检查/门禁确认，只有第一次生效
+    if (activeSession(this.raw, id) !== null || this.raw.packChecks[id] !== undefined || this.packGatePending.has(id)) {
+      return { kind: "stop" };
+    }
     const refusal = this.launchRefusal(inst, quickPlay);
     if (refusal !== null) throw new Error(refusal);
-    if (occupant !== null) {
-      this.set({ launchPrompt: { instanceId: id, occupantId: occupant.instanceId, occupantPhase: occupant.phase === "running" ? "running" : "loading", quickPlay } });
-      return;
-    }
-    if (inst.status === "broken") {
-      await this.actions.repairInstance(id, { launchAfter: true });
-      return;
-    }
+    // 排在转修复之前：被挡时玩家点的是启动，报出挡路的原因，不改成悄悄排一个补全
+    const admission = launchAdmission(this.getState(), inst);
+    if (admission !== null) throw new Error(LAUNCH_COPY.admission(admission));
+    if (inst.status === "broken") return { kind: "repair" };
     const account = this.currentAccount();
     if (account === null) {
       this.set({ login: { kind: "no_account", intent: { kind: "launch", instanceId: id, quickPlay } } });
+      return { kind: "stop" };
+    }
+    const confirmedForCurrentAccount = sameAccountConfirmed && (confirmedAccountUuid === null || account.uuid === confirmedAccountUuid);
+    if (!confirmedForCurrentAccount) {
+      const shared = sameAccountSession(this.raw, account);
+      if (shared !== null) {
+        this.set({ launchPrompt: { instanceId: id, sharedWith: shared.instanceId, accountName: account.name, quickPlay } });
+        return { kind: "stop" };
+      }
+    }
+    return { kind: "ready", inst, account };
+  }
+
+  private async requestLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null, sameAccountConfirmed = false, gateMode: GateMode = "full"): Promise<void> {
+    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, null);
+    if (pre.kind === "stop") return;
+    if (pre.kind === "repair") {
+      await this.actions.repairInstance(id, { launchAfter: true });
+      return;
+    }
+    const { inst, account } = pre;
+    if ((inst.modpack !== null && inst.modpack.platform !== null && inst.modpack.projectId !== null) || inst.signedPack === true) {
+      await this.runPackGate(id, account.uuid, quickPlay, sameAccountConfirmed, gateMode);
       return;
     }
     await this.startLaunch(id, account, quickPlay, false);
   }
 
+  /** 门禁检查或门禁卡等待结束后放行启动：重走实例存在/状态/准入/账户与同号校验，绝不沿用等待前的旧实例名或旧账户。 */
+  private async launchAfterPackGate(
+    id: string,
+    quickPlay: launchIpc.QuickPlayArg | null,
+    sameAccountConfirmed: boolean,
+    confirmedAccountUuid: string,
+  ): Promise<void> {
+    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, confirmedAccountUuid);
+    if (pre.kind === "stop") return;
+    if (pre.kind === "repair") {
+      await this.actions.repairInstance(id, { launchAfter: true });
+      return;
+    }
+    await this.startLaunch(pre.inst.id, pre.account, quickPlay, false);
+  }
+
+  /** 启动前整合包检查：以 token 隔离取消与跳过，以 renamedSince 追踪在途改名；结果落定后按结论放行、排更新或挂出门禁卡。 */
+  private async runPackGate(
+    id: string,
+    accountUuid: string,
+    quickPlay: launchIpc.QuickPlayArg | null,
+    sameAccountConfirmed: boolean,
+    mode: GateMode,
+  ): Promise<void> {
+    const renameMark = this.renames.length;
+    const currentId = () => this.renamedSince(id, renameMark);
+    const token = ++this.packCheckSeq;
+    const startedAt = Date.now();
+    this.packCheckContext.set(id, { accountUuid, quickPlay, sameAccountConfirmed });
+    this.set((raw) => ({ packChecks: { ...raw.packChecks, [id]: { quickPlay, startedAt, token } } }));
+    let verdict: PackGateVerdictDto;
+    try {
+      verdict = await packGateIpc.packGateCheck(id, mode);
+    } catch (error) {
+      const curId = currentId();
+      if (this.disposed || this.raw.packChecks[curId]?.token !== token) return;
+      this.clearPackCheck(curId, token);
+      throw error;
+    }
+    const curId = currentId();
+    if (this.disposed || this.raw.packChecks[curId]?.token !== token) return;
+    const needsPrompt = verdict.kind === "confirm" || verdict.kind === "takedown" || verdict.kind === "blocked";
+    // 进入门禁卡等待前先占住 packGatePending，再清 packChecks，保证重入拦截无空窗
+    if (needsPrompt) this.packGatePending.add(curId);
+    this.clearPackCheck(curId, token);
+    await this.applyPackGateVerdict(id, renameMark, accountUuid, quickPlay, sameAccountConfirmed, verdict);
+  }
+
+  private clearPackCheck(id: string, token?: number): void {
+    const current = this.raw.packChecks[id];
+    if (current === undefined) return;
+    if (token !== undefined && current.token !== token) return;
+    this.packCheckContext.delete(id);
+    this.set((raw) => ({ packChecks: omitRecordKey(raw.packChecks, id) }));
+  }
+
+  private cancelPackCheck(id: string): void {
+    this.clearPackCheck(id);
+  }
+
+  private async skipPackCheck(id: string): Promise<void> {
+    const ctx = this.packCheckContext.get(id);
+    if (this.raw.packChecks[id] === undefined || ctx === undefined) return;
+    await this.runPackGate(id, ctx.accountUuid, ctx.quickPlay, ctx.sameAccountConfirmed, "local_only");
+  }
+
+  private handlePackGateNotice(id: string, notice: PackGateNoticeDto | null): void {
+    if (notice === null) {
+      if (this.raw.packEntryHints[id] !== undefined) this.set((raw) => ({ packEntryHints: omitRecordKey(raw.packEntryHints, id) }));
+      return;
+    }
+    if (notice.kind !== "takedown_acknowledged" && this.raw.packEntryHints[id] !== undefined) {
+      this.set((raw) => ({ packEntryHints: omitRecordKey(raw.packEntryHints, id) }));
+    }
+    switch (notice.kind) {
+      case "unreachable": {
+        if (this.notifiedUnreachablePlatforms.has(notice.platform)) return;
+        this.notifiedUnreachablePlatforms.add(notice.platform);
+        const version = thirdPartyPlain(notice.version_label, "version");
+        this.pushToast(
+          "warning",
+          PACK_GATE_COPY.notice.unreachableTitle(notice.platform),
+          PACK_GATE_COPY.notice.unreachableBody(notice.platform, notice.reason, version),
+        );
+        return;
+      }
+      case "not_verified": {
+        const version = thirdPartyPlain(notice.version_label, "version");
+        this.pushToast("warning", PACK_GATE_COPY.notice.notVerifiedTitle, PACK_GATE_COPY.notice.notVerifiedBody(version));
+        return;
+      }
+      case "updates_paused":
+        this.pushToast("info", PACK_GATE_COPY.notice.updatesPausedTitle, PACK_GATE_COPY.notice.updatesPausedBody[notice.scope]);
+        return;
+      case "deferred": {
+        const version = thirdPartyPlain(notice.version_label, "version");
+        this.pushToast("info", PACK_GATE_COPY.notice.deferredTitle, PACK_GATE_COPY.notice.deferredBody(version, formatDate(notice.apply_after_ms)));
+        return;
+      }
+      case "content_changed": {
+        const version = thirdPartyPlain(notice.version_label, "version");
+        this.pushToast("warning", PACK_GATE_COPY.notice.contentChangedTitle, PACK_GATE_COPY.notice.contentChangedBody(version));
+        return;
+      }
+      case "ownership_changed":
+        invalidateResources(modpackSyncStatusKey(id));
+        this.pushToast("warning", PACK_GATE_COPY.notice.ownershipChangedTitle, PACK_GATE_COPY.notice.ownershipChangedBody);
+        return;
+      case "takedown_acknowledged": {
+        const hint = PACK_GATE_COPY.notice.takedownAcknowledgedHint(formatDate(notice.until_ms));
+        this.set((raw) => ({ packEntryHints: { ...raw.packEntryHints, [id]: hint } }));
+        return;
+      }
+    }
+  }
+
+  private enqueueGateUpdate(
+    id: string,
+    versionId: string,
+    versionLabel: string,
+    planDigest: string,
+    confirmed: readonly string[],
+    launchAfter: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean },
+  ): void {
+    const inst = this.instance(id);
+    const packName = inst.modpack?.name ?? inst.name;
+    const fromVersion = inst.modpack?.version ?? null;
+    const pack = thirdPartyPlain(packName, "project_name");
+    const title = TASK_TEXT.modpackUpdateTitle(pack);
+    const detail = TASK_TEXT.modpackUpdateDetail(packVersion(fromVersion), packVersion(versionLabel), id);
+    const args = {
+      id,
+      versionId,
+      planDigest,
+      confirmed: [...confirmed],
+      choices: { restore_missing: [], keep_missing: [], adopt_pack: [] },
+    };
+    this.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: { command: UPDATE_MODPACK_COMMAND, args } }, "update", launchAfter);
+  }
+
+  private async enqueueGateRollback(id: string, renameMark: number, launchAfter: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean }): Promise<void> {
+    const beforeId = this.renamedSince(id, renameMark);
+    this.instance(beforeId);
+    if (this.sessionActiveFor(beforeId)) throw new Error(STATE_ERROR_COPY.gameRunning(beforeId));
+    const syncStatus = await modpackSyncIpc.modpackSyncStatus(beforeId);
+    if (this.disposed) return;
+    const curId = this.renamedSince(id, renameMark);
+    const inst = this.instance(curId);
+    if (this.sessionActiveFor(curId)) throw new Error(STATE_ERROR_COPY.gameRunning(curId));
+    const target = syncStatus.rollback_target;
+    if (target === null) throw new Error(STATE_ERROR_COPY.noModpackBackup(curId));
+    const packName = inst.modpack?.name ?? inst.name;
+    const title = TASK_TEXT.modpackRollbackTitle(thirdPartyPlain(packName, "project_name"));
+    const detail = TASK_TEXT.modpackUpdateDetail(packVersion(inst.modpack?.version ?? null), packVersion(target.version.version_number), curId);
+    const args = { id: curId, backupId: target.backup_id, allowUnlisted: true };
+    this.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: curId, spec: { command: ROLLBACK_MODPACK_COMMAND, args } }, "rollback", launchAfter);
+  }
+
+  private handleSignedGateNotices(id: string, notices: readonly SignedNotice[] | undefined): void {
+    if (notices === undefined || notices.length === 0) return;
+    for (const notice of notices) {
+      switch (notice.kind) {
+        case "unreachable": {
+          const copy = SIGNED_NOTICE_COPY.unreachable(notice.serial);
+          this.pushToast("warning", copy.title, copy.body);
+          break;
+        }
+        case "expired":
+          this.pushToast("warning", SIGNED_NOTICE_COPY.expired.title, SIGNED_NOTICE_COPY.expired.body);
+          break;
+        case "retired":
+          invalidateResources(signedStatusKey(id));
+          this.pushToast("info", SIGNED_NOTICE_COPY.retired.title, SIGNED_NOTICE_COPY.retired.body);
+          break;
+        case "moved":
+          invalidateResources(signedStatusKey(id));
+          this.pushToast("info", SIGNED_NOTICE_COPY.moved.title, SIGNED_NOTICE_COPY.moved.body);
+          break;
+        case "signer_rotated": {
+          invalidateResources(signedStatusKey(id));
+          const copy = SIGNED_NOTICE_COPY.signerRotated(notice.signer.fingerprint);
+          this.pushToast("info", copy.title, copy.body);
+          break;
+        }
+        case "new_groups":
+          invalidateResources(signedStatusKey(id));
+          this.pushToast("info", SIGNED_NOTICE_COPY.newGroups.title, SIGNED_NOTICE_COPY.newGroups.body);
+          break;
+      }
+    }
+  }
+
+  private async applyPackGateVerdict(
+    initialId: string,
+    renameMark: number,
+    accountUuid: string,
+    quickPlay: launchIpc.QuickPlayArg | null,
+    sameAccountConfirmed: boolean,
+    verdict: PackGateVerdictDto,
+  ): Promise<void> {
+    const currentId = () => this.renamedSince(initialId, renameMark);
+    switch (verdict.kind) {
+      case "proceed": {
+        const curId = currentId();
+        if (this.getState().instances.some((i) => i.id === curId)) {
+          this.handlePackGateNotice(curId, verdict.notice);
+          this.handleSignedGateNotices(curId, verdict.signed?.notices);
+        }
+        await this.launchAfterPackGate(curId, quickPlay, sameAccountConfirmed, accountUuid);
+        return;
+      }
+      case "update": {
+        const curId = currentId();
+        if (this.sessionActiveFor(curId)) return;
+        this.handleSignedGateNotices(curId, verdict.signed?.notices);
+        this.enqueueGateUpdate(curId, verdict.version_id, verdict.version_label, verdict.plan_digest, [], { quickPlay, sameAccountConfirmed });
+        return;
+      }
+      case "confirm":
+      case "takedown":
+      case "blocked": {
+        let holdingPending = true;
+        const releasePending = () => {
+          if (!holdingPending) return;
+          holdingPending = false;
+          this.packGatePending.delete(currentId());
+        };
+        try {
+          const choice = await askPackGate({ instanceId: currentId(), verdict });
+          const curId = currentId();
+          if (this.disposed || choice === "cancel") return;
+          if (choice === "update_and_launch" && verdict.kind === "confirm") {
+            if (this.sessionActiveFor(curId)) return;
+            this.enqueueGateUpdate(
+              curId,
+              verdict.version_id,
+              verdict.version_label,
+              verdict.plan_digest,
+              verdict.reasons.map((r) => r.key),
+              { quickPlay, sameAccountConfirmed },
+            );
+            return;
+          }
+          if (choice === "launch_current") {
+            releasePending();
+            await this.launchAfterPackGate(curId, quickPlay, sameAccountConfirmed, accountUuid);
+            return;
+          }
+          if (choice === "enable_restricted") {
+            await this.actions.updateSettings({ downloadRestrictedCurseforgeFiles: true });
+            if (this.disposed) return;
+            // 重跑的放行要过启动拦截链，占着会被当成重入挡掉；重跑同步占上 packChecks，放开与占上之间没有空窗
+            releasePending();
+            await this.runPackGate(currentId(), accountUuid, quickPlay, sameAccountConfirmed, "full");
+            return;
+          }
+          if (choice === "roll_back") {
+            await this.enqueueGateRollback(initialId, renameMark, { quickPlay, sameAccountConfirmed });
+            return;
+          }
+          if (choice === "use_latest") {
+            invalidateResources(`${MODPACK_UPDATE_RESOURCE}:${curId}`);
+            invalidateResources(`${MODPACK_VERSIONS_RESOURCE}:${curId}`);
+            if (verdict.kind === "takedown" && verdict.latest !== null) {
+              requestModpackVersion(curId, {
+                versionId: verdict.latest.version_id,
+                versionLabel: verdict.latest.version_label,
+                packHash: null,
+              });
+            }
+            return;
+          }
+          if (choice === "launch_anyway") {
+            this.instance(curId);
+            const untilMs = await packGateIpc.packGateAcknowledgeTakedown(curId);
+            if (this.disposed) return;
+            const afterAckId = currentId();
+            if (this.getState().instances.some((i) => i.id === afterAckId)) {
+              const hint = PACK_GATE_COPY.notice.takedownAcknowledgedHint(formatDate(untilMs));
+              this.set((raw) => ({ packEntryHints: { ...raw.packEntryHints, [afterAckId]: hint } }));
+            }
+            releasePending();
+            await this.launchAfterPackGate(afterAckId, quickPlay, sameAccountConfirmed, accountUuid);
+            return;
+          }
+          if (choice === "detach") {
+            const inst = this.instance(curId);
+            if (inst.signedPack === true || verdict.signed?.block?.kind === "signer_revoked") {
+              await packSignedIpc.unsubscribeSigned(curId, true);
+              if (this.disposed) return;
+              const afterDetachId = currentId();
+              this.modsChanged(afterDetachId);
+              invalidateResources(signedStatusKey(afterDetachId));
+              invalidateResources(modpackSyncStatusKey(afterDetachId));
+              this.set((raw) => ({ packEntryHints: omitRecordKey(raw.packEntryHints, afterDetachId) }));
+              await this.fetchInstances();
+              this.pushToast("success", SIGNED_NOTICE_COPY.unsubscribed.title, SIGNED_NOTICE_COPY.unsubscribed.body);
+              return;
+            }
+            const outcome = await packGateIpc.detachModpack(curId);
+            if (this.disposed) return;
+            const afterDetachId = currentId();
+            this.modsChanged(afterDetachId);
+            for (const prefix of [MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_UPDATE_RESOURCE]) {
+              invalidateResources(`${prefix}:${afterDetachId}`);
+            }
+            this.set((raw) => ({ packEntryHints: omitRecordKey(raw.packEntryHints, afterDetachId) }));
+            await this.fetchInstances();
+            this.pushToast("success", PACK_GATE_COPY.detached.title, PACK_GATE_COPY.detached.body(outcome.disabled));
+            return;
+          }
+        } finally {
+          releasePending();
+        }
+      }
+    }
+  }
+
   /**
-   * 启动拦截里与谁占着游戏进程无关的拒绝，能往下走为 null。替换确认挂出之前判一次，玩家点了确认、结束那一局之前
-   * 再判一次：确认框开着的工夫实例可能开始重装，或被重扫成修不好。
+   * 启动拦截里与别的局无关的拒绝，能往下走为 null。拦截链里判一次；失败通知上的重试、同号确认之后再走拦截链时都会
+   * 重新判：通知留着或确认框开着的工夫实例可能开始重装，或被重扫成修不好。
    */
   private launchRefusal(inst: InstanceSummary, quickPlay: launchIpc.QuickPlayArg | null): string | null {
     if (inst.status === "installing") return LAUNCH_COPY.stillInstalling;
@@ -2960,15 +3947,17 @@ export class LauncherStore {
   /** offlineFallback：失败卡上的「以离线方式进单人」，这一局不刷新登录；能否放行由后端凭它记下的上一次失败判定。 */
   private async startLaunch(instanceId: string, account: Account, quickPlay: launchIpc.QuickPlayArg | null, offlineFallback: boolean): Promise<void> {
     const taskId = freshId("launch");
-    this.set({ session: startSession(instanceId, taskId, account, Date.now(), quickPlay), launchPrompt: null });
+    // 会话在调 IPC 之前建好：launch_game 返回前推来的阶段、启动器提醒与游戏输出都按这个会话 id 落进这一局
+    const session = startSession(instanceId, taskId, account, Date.now(), quickPlay);
+    // 不动 launchPrompt：别处在后台接着开的另一局（登录后、补全后）不该收走此刻开着的同号确认
+    this.set((raw) => ({ sessions: withSession(raw.sessions, session) }));
     if (this.raw.settings !== null && this.raw.settings.selectedVersion !== instanceId) {
       this.background(ACTION_ERROR.selectInstance, this.actions.selectInstance(instanceId));
     }
-    // 启动的结局（失败码、取消）是会话状态的一部分，不是异常：在这里转成会话；其余错误清掉乐观会话后原样抛出
+    // 启动的结局（失败码、取消）是会话状态的一部分，不是异常：在这里转成会话；其余错误拿掉这一局的乐观会话后原样抛出
     await launchIpc.launchGame({ taskId, versionId: instanceId, accountUuid: account.uuid, offlineName: null, offlineFallback, quickPlay }).then(
       (launched) => {
-        const s = this.raw.session;
-        if (s !== null) this.set({ session: sessionLaunched(s, taskId, Date.now()) });
+        this.updateSession(taskId, (s) => sessionLaunched(s, taskId, Date.now()));
         // 启动途中自动下载的托管运行时不经过 Java 任务，本机 Java 列表要在这里失效
         invalidateResources("java");
         if (launched.offline) {
@@ -2979,11 +3968,10 @@ export class LauncherStore {
       (error: unknown) => {
         this.net.reportFailure(error);
         this.rescanHeld(instanceId);
-        const s = this.raw.session;
-        if (s === null || s.taskId !== taskId) throw error;
-        this.markOccupantGone(instanceId);
+        const s = sessionById(this.raw, taskId);
+        if (s === null) throw error;
         if (isCancelled(error)) {
-          this.set({ session: sessionCancelled(s, taskId, Date.now()) });
+          this.updateSession(taskId, (cur) => sessionCancelled(cur, taskId, Date.now()));
           return;
         }
         if (isIpcError(error) && isFailureCode(error.code)) {
@@ -2996,7 +3984,7 @@ export class LauncherStore {
           this.failLaunch(s, "account_relogin", { account: refusal.account });
           return;
         }
-        this.set({ session: null });
+        this.removeSession(taskId);
         // 直达的存档已被移走：入口手里的存档列表过时了，重读一遍，免得那一行留着让人再点
         if (quickPlay !== null && quickPlay.kind === "singleplayer" && isIpcError(error) && error.code === launchIpc.WORLD_NOT_FOUND_CODE) {
           invalidateResources(`content:${instanceId}`);
@@ -3012,10 +4000,10 @@ export class LauncherStore {
 
   /** 修好了失败横幅说的问题，横幅再留着就是过时的话。账户、网络这些修复管不到的失败下次启动还会撞上，留着。 */
   private dismissRepairedFailure(id: string): void {
-    const s = this.raw.session;
-    if (s === null || s.phase !== "failed" || s.instanceId !== id || s.failure === null) return;
+    const s = sessionOf(this.raw, id);
+    if (s === null || s.phase !== "failed" || s.failure === null) return;
     const { fix } = failureCopy(s.failure.code, s.failure.params, { accountName: s.accountName, accountKind: s.accountKind, javaPinned: false });
-    if (fix.kind === "repair" || fix.kind === "reinstall_loader") this.set({ session: null });
+    if (fix.kind === "repair" || fix.kind === "reinstall_loader") this.removeSession(s.taskId);
   }
 
   private failLaunch(s: SessionState, code: FailureCode, detail: unknown): void {
@@ -3023,10 +4011,12 @@ export class LauncherStore {
     if (typeof detail === "object" && detail !== null) {
       for (const [key, value] of Object.entries(detail as Record<string, unknown>)) {
         if (typeof value === "string" || typeof value === "number") params[key] = value;
+        // 文件没备齐、进程起不来的原因带着种类与参数，在这里按界面语言写成字符串
+        else if (typeof value === "object" && value !== null && "kind" in value) params[key] = launchCauseText(value as LaunchCauseDto);
       }
     }
     const failed = sessionFailed(s, s.taskId, { code, params }, Date.now());
-    this.set({ session: failed });
+    this.updateSession(s.taskId, () => failed);
     // 通知的操作是修复动作的第一个按钮。javaPinned 只影响第二个按钮，这里不读实例设置
     const copy = failureCopy(code, params, { accountName: s.accountName, accountKind: s.accountKind, javaPinned: false });
     const action = instanceAction(failed.instanceId, (instanceId) => ({ label: failureToastLabel(copy.fix), ...this.fixTarget({ ...failed, instanceId }, copy.fix.kind) }));
@@ -3090,13 +4080,7 @@ export class LauncherStore {
         return {
           // 用失败的那一局的账户，不看此刻的当前账户：降级判据是这个账户上一次的失败
           run: async () => {
-            // 失败通知会一直留着，点下去时可能已经有一局在跑：启动会先把会话换成新的，那一局就从界面上丢了。
-            // 替换确认接不上这条路（它按普通启动继续），所以另一个实例占着时让玩家自己先结束
-            const active = this.raw.session;
-            if (active !== null && isSessionActive(active)) {
-              if (active.instanceId === instanceId) return;
-              throw new Error(`「${active.instanceId}」的游戏正在运行，先结束游戏`);
-            }
+            if (activeSession(this.raw, instanceId) !== null) return;
             const inst = this.instance(instanceId);
             if (inst.status === "installing") throw new Error(LAUNCH_COPY.stillInstalling);
             if (inst.status === "broken") {
@@ -3104,6 +4088,10 @@ export class LauncherStore {
               const refusal = repairRefusal(inst);
               throw new Error(refusal === null ? LAUNCH_COPY.needsRepair : refusal);
             }
+            // 失败通知会一直留着，点下去时别的局可能正在加载或占着同一个工作目录。不走拦截链，所以在这里按同一条准入规则判；
+            // 也不弹同号确认：离线令牌只能进单人，不会与另一局在服务器上互相顶下线
+            const admission = launchAdmission(this.getState(), inst);
+            if (admission !== null) throw new Error(LAUNCH_COPY.admission(admission));
             const account = this.raw.accounts.find((a) => a.uuid === accountUuid);
             if (account === undefined) throw new Error(`账户 ${accountUuid} 不存在`);
             // 以离线方式进单人只能玩单人：失败的那一局是直达存档时照旧直达那个存档，直达服务器的目标丢掉，进标题画面
@@ -3358,13 +4346,23 @@ export class LauncherStore {
         const nameError = instanceNameError(spec.name, store.instanceIds());
         if (nameError !== null) throw new Error(nameError);
         const autoPin = store.getState().sidebarPins.length < SIDEBAR_PIN_LIMIT;
+        const expectedPackHash = spec.expectedPackHash ?? null;
+        const followAfter = spec.followAfter ?? null;
         store.enqueue(
           {
             kind: "modpack",
             title: TASK_TEXT.modpackTitle(spec.packName),
             detail: TASK_TEXT.modpackDetail(spec.packVersion, spec.modCount),
             instanceId: spec.name,
-            spec: { command: "install_modpack", args: { source: spec.source, name: spec.name, excludedOptional: [...spec.excludedOptional] } },
+            spec: {
+              command: "install_modpack",
+              args: {
+                source: spec.source,
+                name: spec.name,
+                excludedOptional: [...spec.excludedOptional],
+                ...(expectedPackHash === null ? {} : { expectedPackHash }),
+              },
+            },
           },
           {
             type: "modpack",
@@ -3375,7 +4373,29 @@ export class LauncherStore {
             loader: spec.loader,
             loaderVersion: spec.loaderVersion,
             autoPin,
+            followAfter,
           },
+          spec.packName,
+        );
+        return spec.name;
+      },
+      async subscribeSignedPack(spec) {
+        const nameError = instanceNameError(spec.name, store.instanceIds());
+        if (nameError !== null) throw new Error(nameError);
+        const autoPin = store.getState().sidebarPins.length < SIDEBAR_PIN_LIMIT;
+        // 任务种类沿用 modpack：任务日志按封闭集合校验种类，新种类会让旧版本整份读不了日志
+        store.enqueue(
+          {
+            kind: "modpack",
+            title: TASK_TEXT.subscribeTitle(spec.packName),
+            detail: TASK_TEXT.modpackDetail(spec.packVersion, null),
+            instanceId: spec.name,
+            spec: {
+              command: SUBSCRIBE_SIGNED_COMMAND,
+              args: { link: spec.link, digest: spec.digest, name: spec.name, groups: [...spec.groups], pinServers: [...spec.pinServers], mode: spec.mode },
+            },
+          },
+          { type: "modpack", name: spec.name, cover: null, modCount: null, mcVersion: spec.mcVersion, loader: spec.loader, loaderVersion: spec.loaderVersion, autoPin },
           spec.packName,
         );
         return spec.name;
@@ -3399,7 +4419,7 @@ export class LauncherStore {
         return task.id;
       },
       async moveInstance(id, source, target, targetName) {
-        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         const title = TASK_TEXT.moveTitle(id);
         const spec = { command: MOVE_TASK_COMMAND, args: { id, source, target } };
         const task = store.enqueue({ kind: "instance_move", title, detail: TASK_TEXT.moveDetail(targetName, target), instanceId: id, spec }, { type: "move", instanceId: id }, title);
@@ -3412,11 +4432,62 @@ export class LauncherStore {
         store.pushToast("info", copy.title, copy.body);
         return task.id;
       },
+      async cloneInstance(id, newName) {
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
+        const task = store.enqueueClone(id, newName);
+        if (task.fresh) {
+          const copy = TASK_TOAST.cloneStarted(id);
+          store.pushToast("info", copy.title, copy.body);
+        }
+        return task.id;
+      },
+      async upgradeInstance(plan) {
+        const target = plan.cloneAs === null ? plan.id : plan.cloneAs;
+        // 就地升级与复制都与运行中的游戏互斥
+        if (store.sessionActiveFor(plan.id)) throw new Error(STATE_ERROR_COPY.gameRunning(plan.id));
+        // 在副本上升级：复制排在前面，升级挂在副本名上，等复制做完才开工（见 tasks 的 excludes）；原实例的存档就是备份
+        if (plan.cloneAs !== null) store.enqueueClone(plan.id, plan.cloneAs);
+        const title = TASK_TEXT.upgradeTitle(target);
+        const loader: LoaderKind = plan.target.loader === null ? "vanilla" : plan.target.loader;
+        const spec = {
+          command: UPGRADE_TASK_COMMAND,
+          args: { id: target, target: plan.target, migrations: plan.migrations, disable: plan.disable, backupWorlds: plan.cloneAs === null },
+        };
+        const task = store.enqueue(
+          { kind: "instance_upgrade", title, detail: TASK_TEXT.upgradeDetail(plan.target.mc_version, loader, plan.target.loader_version), instanceId: target, spec },
+          { type: "upgrade", instanceId: target, mcVersion: plan.target.mc_version, loader, loaderVersion: plan.target.loader_version },
+          title,
+        );
+        if (task === null) {
+          const existing = findDuplicate(store.raw.tasks, spec);
+          if (existing === undefined) throw new Error(`${title}没有入队，队列里也没有同样的任务`);
+          return existing.id;
+        }
+        const copy = TASK_TOAST.upgradeStarted(target);
+        store.pushToast("info", copy.title, copy.body);
+        return task.id;
+      },
+      async revertUpgrade(id) {
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
+        const outcome = await revertInstanceUpgrade(id).catch((error: unknown) => {
+          // 回滚停在中途时可能已退回了一部分，按盘上重读
+          store.upgradeChanged(id);
+          store.background(ACTION_ERROR.refreshInstances, store.fetchInstances());
+          throw error;
+        });
+        store.upgradeChanged(id);
+        // 回滚已经落盘，之后读不出来不是回滚失败：照成功返回，读取的失败按刷新失败另发通知
+        await store.fetchInstances().catch((error: unknown) => store.report(ACTION_ERROR.refreshInstances, error));
+        return outcome;
+      },
       async previewInstanceDeletion(id) {
         return instancesIpc.previewInstanceDeletion(id);
       },
       async deleteInstance(id, worldCount) {
-        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
+        store.cancelPackCheck(id);
+        cancelPackGateFor(id);
+        store.packGatePending.delete(id);
         // 取消排队中的新建任务后占位项随之消失，先记下它是不是占位
         const placeholder = store.instance(id).placeholder;
         const doomed = store.raw.tasks.filter((t) => isActiveTask(t) && t.instanceId === id).map((t) => t.id);
@@ -3436,9 +4507,14 @@ export class LauncherStore {
         } finally {
           for (const taskId of doomed) store.discardLanding.delete(taskId);
         }
-        const s = store.raw.session;
-        if (s !== null && s.instanceId === id) store.set({ session: null });
-        store.set((raw) => ({ toasts: detachToasts(raw.toasts, id) }));
+        const ended = sessionOf(store.raw, id);
+        if (ended !== null) store.removeSession(ended.taskId);
+        store.cancelPackCheck(id);
+        cancelPackGateFor(id);
+        store.packGatePending.delete(id);
+        store.set((raw) => ({ toasts: detachToasts(raw.toasts, id), packEntryHints: omitRecordKey(raw.packEntryHints, id) }));
+        // 之后在这个目录里再建同名实例，不能挂上旧实例的排查结论
+        forgetBisectOutcome(store.currentGameDir(), id);
         await Promise.all([store.fetchInstances(), store.fetchPins(), store.fetchSettings()]);
         for (const prefix of INSTANCE_SCOPED_RESOURCES) invalidateResources(`${prefix}:${id}`);
         // 后端随删除清掉了它的游玩记录，日历与洞察不能还算着它；记住它的固定服务器也一并忘掉了
@@ -3466,6 +4542,8 @@ export class LauncherStore {
         invalidateResources("play-stats");
         invalidateResources("servers");
         store.migrateRenamed(id, newId, dir);
+        // 旧名字下的排查结论不跟过去，也不留给之后同名的新实例
+        forgetBisectOutcome(dir, id);
         store.scheduleJournal();
         if (lagged !== null && lagged.code === instancesIpc.WORLD_BACKUPS_NOT_MOVED_ERROR_CODE) store.backupsLagged(newId, lagged);
         else if (lagged !== null) store.playRecordsLagged(newId, lagged);
@@ -3493,8 +4571,46 @@ export class LauncherStore {
         return saved;
       },
       async repairInstance(id, opts = {}) {
-        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         store.enqueueRepair(id, opts.launchAfter === true, [], opts.reinstallLoader === true);
+      },
+      async updateModpack(spec) {
+        const id = spec.instanceId;
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
+        const pack = thirdPartyPlain(spec.packName, "project_name");
+        const title = TASK_TEXT.modpackUpdateTitle(pack);
+        const args = { id, versionId: spec.target.versionId, planDigest: spec.planDigest, confirmed: [...spec.confirmed], choices: spec.choices };
+        const detail = TASK_TEXT.modpackUpdateDetail(packVersion(spec.fromVersion), packVersion(spec.target.versionNumber), id);
+        store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: { command: UPDATE_MODPACK_COMMAND, args } }, "update");
+      },
+      async rollbackModpack(spec) {
+        const id = spec.instanceId;
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
+        const title = TASK_TEXT.modpackRollbackTitle(thirdPartyPlain(spec.packName, "project_name"));
+        const args = { id, backupId: spec.backupId, allowUnlisted: spec.allowUnlisted };
+        const detail = TASK_TEXT.modpackUpdateDetail(packVersion(spec.fromVersion), packVersion(spec.toVersion), id);
+        store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: { command: ROLLBACK_MODPACK_COMMAND, args } }, "rollback");
+      },
+      async finishModpackUpdate(spec) {
+        const id = spec.instanceId;
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
+        const pack = thirdPartyPlain(spec.packName, "project_name");
+        const complete = spec.mode === "complete";
+        const title = complete ? TASK_TEXT.modpackResumeTitle(pack) : TASK_TEXT.modpackRevertTitle(pack);
+        // 继续完成是去往中断时的目标，回到中断前的版本是反过来
+        const [from, to] = complete ? [spec.pendingFrom, spec.pendingTo] : [spec.pendingTo, spec.pendingFrom];
+        const detail = TASK_TEXT.modpackUpdateDetail(packVersion(from), packVersion(to), id);
+        const taskSpec = { command: FINISH_MODPACK_UPDATE_COMMAND, args: { id, mode: spec.mode } };
+        store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, complete ? "update" : "rollback");
+      },
+      async setModpackFollow(id, level) {
+        await modpackSyncIpc.setModpackFollowLevel(id, level);
+        invalidateResources(modpackSyncStatusKey(id));
+      },
+      async clearModpackBackups(id) {
+        await modpackSyncIpc.clearModpackBackups(id, "all");
+        invalidateResources(modpackSyncStatusKey(id));
+        store.pushToast("success", MODPACK_SYNC_COPY.cleared);
       },
       async saveInstanceAsTemplate(id) {
         await instancesIpc.saveInstanceAsTemplate(id);
@@ -3530,13 +4646,29 @@ export class LauncherStore {
             return { kind: "report", report };
           },
           (error: unknown): ClaimOutcome => {
-            if (isIpcError(error) && error.code === IO_ERROR_CODE) return { kind: "folder_error", message: error.message };
+            if (isIpcError(error) && error.code === IO_ERROR_CODE) return { kind: "folder_error", message: errorText(error) };
             throw error;
           },
         );
       },
+      async claimFromDownloads(files) {
+        const report = await claimBlockedFilesFromDownloads(files);
+        // 认领到的可能是整合包本体：之前因为它读不出来的摘要现在读得到了
+        if (report.claimed.length > 0) invalidateResources(MODPACK_SUMMARY_RESOURCE);
+        return report;
+      },
       async refreshInstances() {
         await store.fetchInstances();
+      },
+      async exportDiagnosticBundle(instanceId, dest) {
+        // 只读、不改实例：没有要更新的状态，也没有要失效的缓存
+        const outcome = await exportDiagnosticBundle(instanceId, dest);
+        const copy = DIAG_BUNDLE_COPY.exported(outcome.path, outcome.skipped.length);
+        store.pushToast("success", copy.title, copy.body, {
+          label: TASK_TOAST.revealAction,
+          run: () => store.actions.revealPath(outcome.path),
+          errorTitle: ACTION_ERROR.revealExport,
+        });
       },
 
       // ---- 启动会话
@@ -3546,41 +4678,42 @@ export class LauncherStore {
       async quickPlay(id, target) {
         await store.requestLaunch(id, target);
       },
-      async stop() {
-        const s = store.raw.session;
+      async stop(sessionId) {
+        const s = sessionById(store.raw, sessionId);
         if (s === null || !isSessionActive(s)) return;
         // 10 s 时限从发出请求起算，覆盖 IPC 本身与之后等待结局的整段
-        const ended = store.waitSessionEnd(s.taskId);
+        const ended = store.waitSessionEnd(sessionId);
         const request = (async () => {
-          if (!isLoadingPhase(s.phase)) return launchIpc.stopGame();
-          const wasRunning = await tasksIpc.cancelTask(s.taskId);
+          if (!isLoadingPhase(s.phase)) return launchIpc.stopGame(sessionId);
+          const wasRunning = await tasksIpc.cancelTask(sessionId);
           // 取消到达时启动刚好完成：此时游戏已在运行，改为结束游戏
-          const cur = store.raw.session;
-          if (!wasRunning && cur !== null && cur.taskId === s.taskId && cur.phase === "running") await launchIpc.stopGame();
+          const cur = sessionById(store.raw, sessionId);
+          if (!wasRunning && cur !== null && cur.phase === "running") await launchIpc.stopGame(sessionId);
         })();
         await Promise.all([request, ended]);
       },
-      dismissSession() {
-        const s = store.raw.session;
+      dismissSession(sessionId) {
+        const s = sessionById(store.raw, sessionId);
         if (s === null || isSessionActive(s)) return;
-        store.set({ session: null });
+        store.removeSession(sessionId);
       },
       async resolveLaunchPrompt(accept) {
         const prompt = store.raw.launchPrompt;
         if (prompt === null) return;
         store.set({ launchPrompt: null });
         if (!accept) return;
-        // 先结束那一局、再由启动拦截报起不来的话两头落空，所以结束之前按此刻的实例再判一次
-        const refusal = store.launchRefusal(store.instance(prompt.instanceId), prompt.quickPlay);
-        if (refusal !== null) throw new Error(refusal);
-        await actions.stop();
-        // 替换时不等已结束会话的 1500 ms 停留，直接开始新的
-        store.set({ session: null });
-        await store.requestLaunch(prompt.instanceId, prompt.quickPlay);
+        // 确认框开着的工夫别的局可能开始加载、实例可能开始重装：整条拦截链再走一遍，只跳过已经答过的同号这一步
+        await store.requestLaunch(prompt.instanceId, prompt.quickPlay, true);
       },
-      failureFix(kind) {
-        const s = store.raw.session;
-        if (s === null || s.phase !== "failed") throw new Error("当前没有启动失败的会话");
+      async skipPackCheck(id) {
+        await store.skipPackCheck(id);
+      },
+      cancelPackCheck(id) {
+        store.cancelPackCheck(id);
+      },
+      failureFix(sessionId, kind) {
+        const s = sessionById(store.raw, sessionId);
+        if (s === null || s.phase !== "failed") throw new Error(`会话 ${sessionId} 不是启动失败的会话`);
         return store.fixTarget(s, kind);
       },
 
@@ -3603,13 +4736,14 @@ export class LauncherStore {
         const failed = results.flatMap((r) => (r.status === "error" ? [r.error] : []));
         if (failed.length > 0) {
           store.pushToast("warning", TOAST_COPY.modsToggleFailed(failed.length, enabled), batchFailureReason(failed));
-          return;
+          return results;
         }
         if (enabled) store.pushToast("info", TOAST_COPY.modsEnabled(results.length));
         else {
           const copy = TOAST_COPY.modsDisabled(results.length);
           store.pushToast("info", copy.title, copy.body);
         }
+        return results;
       },
       async addLocalMods(instanceId, paths) {
         if (paths.length === 0) throw new Error("添加本地 Mod 至少要有一个文件");
@@ -3708,9 +4842,40 @@ export class LauncherStore {
         if (failed.length > 0) store.pushToast("warning", TOAST_COPY.modsRemoveFailed(failed.length), batchFailureReason(failed));
         else store.pushToast("info", TOAST_COPY.modsRemoved(files.length));
       },
+      async repairModDependencies(instanceId, plan) {
+        const { targets } = plan;
+        if (targets.length === 0) throw new Error("补装计划里没有可重装的要求方");
+        store.enqueue(
+          {
+            kind: "mod",
+            title: TASK_TEXT.depRepairTitle,
+            detail: TASK_TEXT.depRepairDetail(instanceId, targets.length),
+            instanceId,
+            spec: {
+              command: "install_mods",
+              args: {
+                versionId: instanceId,
+                platform: targets[0].platform,
+                projectId: targets[0].project_id,
+                depRepair: true,
+                items: targets.map((t) => ({
+                  platform: t.platform,
+                  projectId: t.project_id,
+                  modVersionId: t.version_id,
+                  title: t.title === null ? t.file_name.replace(/\.jar$/i, "") : t.title,
+                  // 主项已装、不再下载，这一项的下载量就是它缺的前置之和
+                  fileSize: t.download_bytes,
+                })),
+              },
+            },
+          },
+          { type: "dep_repair", instanceId, count: targets.length },
+          TASK_TEXT.depRepairTitle,
+        );
+      },
       async setModUpdateHold(instanceId, fileName, name, hold) {
         // 只写卷宗、不碰 jar，所以运行中照常可用；补全在写整个目录，界面已禁用入口，这里是第二道防线
-        if (store.instance(instanceId).status === "installing") throw new Error(`「${instanceId}」正在补全文件`);
+        if (store.instance(instanceId).status === "installing") throw new Error(STATE_ERROR_COPY.completingFiles(instanceId));
         await modsIpc.setModUpdateHold(instanceId, fileName, hold);
         invalidateResources(`mods:${instanceId}`);
         invalidateResources(`mod-updates:${instanceId}`);
@@ -3727,7 +4892,7 @@ export class LauncherStore {
         const failures: { instanceId: string; error: unknown }[] = [];
         for (const target of spec.targets) {
           if (spec.resourceType === "mod") {
-            const plan = await modsIpc.planInstall(target.instanceId, spec.platform, spec.projectId, target.fileVersionId).catch((error: unknown) => {
+            const plan = await modsIpc.planInstall(target.instanceId, spec.platform, spec.projectId, target.fileVersionId, target.optional).catch((error: unknown) => {
               failures.push({ instanceId: target.instanceId, error });
               return null;
             });
@@ -3795,13 +4960,14 @@ export class LauncherStore {
         // 只有一个没排上时原样抛出它的错误，错误码与联网判定照旧；几个时合成一句，逐个写明实例与原因
         if (failures.length === 1) throw failures[0].error;
         if (failures.length > 1) {
-          throw new Error(`${failures.length} 个实例无法加入下载队列：${failures.map((f) => `「${f.instanceId}」${describeError(f.error)}`).join("；")}`);
+          throw new Error(STATE_ERROR_COPY.enqueueFailed(failures.map((f) => ({ instance: f.instanceId, reason: describeError(f.error) }))));
         }
       },
       async rollback(instanceId, eventId) {
         store.assertModsEditable(instanceId);
-        const check = (await rollbackChecks(instanceId)).find((c) => c.event_id === eventId);
-        if (check === undefined) throw new Error(`变更历史里没有事件 ${eventId}`);
+        const found = (await rollbackChecks(instanceId)).find((c) => c.event_id === eventId);
+        if (found === undefined) throw new Error(`变更历史里没有事件 ${eventId}`);
+        const check = wordedRollbackCheck(found);
         if (!check.can_rollback) {
           store.pushToast("warning", TOAST_COPY.cannotRollback, check.reason === null ? undefined : check.reason);
           return;
@@ -3811,8 +4977,7 @@ export class LauncherStore {
         store.modsChanged(instanceId);
         if (event !== undefined && event.kind === "update") {
           const name = event.title === null ? event.file_name : event.title;
-          const from = event.from_version_number === null ? event.from_version : event.from_version_number;
-          const to = event.to_version_number === null ? event.to_version : event.to_version_number;
+          const { from, to } = updateVersions(event);
           const copy = TOAST_COPY.rolledBack(name, from, to);
           store.pushToast("success", copy.title, copy.body);
         }
@@ -3838,18 +5003,18 @@ export class LauncherStore {
 
       // ---- 存档备份
       async backupWorld(instanceId, world, name) {
-        if (store.sessionActiveFor(instanceId)) throw new Error(`「${instanceId}」的游戏正在运行，退出后再备份`);
+        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningBackup(instanceId));
         const task = store.enqueueWorld(instanceId, world, name, "backup", { command: "backup_world", args: { id: instanceId, world } });
         if (task === null) return;
         const copy = TASK_TOAST.backupStarted(name);
         store.pushToast("info", copy.title, copy.body);
       },
       async restoreWorldBackup(instanceId, world, name, file) {
-        if (store.sessionActiveFor(instanceId)) throw new Error(`「${instanceId}」的游戏正在运行，退出后再恢复`);
+        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningRestore(instanceId));
         store.enqueueWorld(instanceId, world, name, "restore", { command: "restore_world_backup", args: { id: instanceId, world, file } });
       },
       async exportWorld(instanceId, world, name, dest) {
-        if (store.sessionActiveFor(instanceId)) throw new Error(`「${instanceId}」的游戏正在运行，退出后再导出`);
+        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningExport(instanceId));
         store.enqueueWorld(instanceId, world, name, "export", { command: "export_world", args: { id: instanceId, world, dest } });
       },
       async deleteWorldBackup(instanceId, world, file) {
@@ -3865,7 +5030,7 @@ export class LauncherStore {
       async cancelTask(id) {
         const task = store.findTask(id);
         if (task.status === "queued") {
-          store.set((raw) => ({ tasks: trimHistory(markCancelled(raw.tasks, id, Date.now())) }));
+          store.set((raw) => ({ tasks: trimHistory(store.cancelQueued(raw.tasks, [task], Date.now())) }));
           store.pushToast("info", TASK_TOAST.cancelled(task.title).title);
           store.tasksChanged();
           return;
@@ -3876,7 +5041,8 @@ export class LauncherStore {
       },
       async cancelAllTasks() {
         const active = store.raw.tasks.filter(isActiveTask);
-        await Promise.all(active.map((t) => actions.cancelTask(t.id)));
+        // 取消排着的复制会连带取消副本名下排着的任务，轮到它们时已经结束，跳过
+        await Promise.all(active.map((t) => (store.raw.tasks.some((x) => x.id === t.id && isActiveTask(x)) ? actions.cancelTask(t.id) : undefined)));
       },
       retryTask(id) {
         const task = store.findTask(id);
@@ -3932,6 +5098,7 @@ export class LauncherStore {
       clearFinishedTasks() {
         store.set((raw) => ({ tasks: clearFinished(raw.tasks, raw.landing), unseenFailures: [] }));
         store.scheduleJournal();
+        store.settleFailureToasts();
       },
       markFailuresSeen() {
         if (store.raw.unseenFailures.length === 0) return;
@@ -4002,6 +5169,43 @@ export class LauncherStore {
       },
       async reload(slice) {
         await store.loadSlice(slice);
+      },
+      // 从其他启动器导入
+      async importForeignInstance(spec) {
+        const nameError = instanceNameError(spec.name, store.instanceIds());
+        if (nameError !== null) throw new Error(nameError);
+        const autoPin = store.getState().sidebarPins.length < SIDEBAR_PIN_LIMIT;
+        // 任务种类沿用 modpack：任务日志按封闭集合校验种类，新种类会让旧版本整份读不了日志
+        store.enqueue(
+          {
+            kind: "modpack",
+            title: FOREIGN_TASK_TEXT.title(spec.launcherName, spec.name),
+            detail: FOREIGN_TASK_TEXT.detail(spec.mcVersion, LOADER_NAME[spec.loader]),
+            instanceId: spec.name,
+            spec: { command: "import_foreign_instance", args: { source: spec.source, name: spec.name } },
+          },
+          { type: "modpack", name: spec.name, cover: spec.cover, modCount: null, mcVersion: spec.mcVersion, loader: spec.loader, loaderVersion: spec.loaderVersion, autoPin },
+          spec.name,
+        );
+        return spec.name;
+      },
+      async applyLauncherSettings(ids) {
+        const gameDir = store.currentGameDir();
+        if (gameDir === null) throw new Error("还没读到当前的游戏目录，不能写入版本设置");
+        let applied: string[];
+        try {
+          ({ applied } = await foreignIpc.applyLauncherSettings(gameDir, ids));
+        } catch (error) {
+          // 后端逐个写入、遇错即停并保留已落盘的实例：失败时不知道停在哪一个，提交过的实例设置、预览与实例列表一并按盘面重读
+          for (const id of ids) invalidateResources(`settings:${id}`);
+          invalidateResources(LAUNCHER_SETTINGS_RESOURCE);
+          await store.fetchInstances().catch((refreshError: unknown) => store.report(ACTION_ERROR.refreshInstances, refreshError));
+          throw error;
+        }
+        for (const id of applied) invalidateResources(`settings:${id}`);
+        invalidateResources(LAUNCHER_SETTINGS_RESOURCE);
+        await store.fetchInstances();
+        return applied;
       },
     };
     return actions;
@@ -4089,6 +5293,7 @@ export class LauncherStore {
   private retireTask(task: Task): void {
     this.set((raw) => ({ tasks: raw.tasks.filter((t) => t.id !== task.id) }));
     this.scheduleJournal();
+    this.settleFailureToasts();
   }
 
   /**
@@ -4131,9 +5336,7 @@ export class LauncherStore {
   }
 }
 
-/** 确认对话框里「替换运行中的游戏」两种文案，供外壳弹确认时用。 */
-export function launchPromptCopy(prompt: LaunchPrompt): { title: string; body: string; confirmLabel: string; tone: "primary" | "danger" } {
-  if (prompt.occupantPhase === "gone") return { ...CONFIRM_COPY.occupantGone(prompt.instanceId, prompt.occupantId), tone: "primary" };
-  if (prompt.occupantPhase === "loading") return { ...CONFIRM_COPY.replaceLoading(prompt.instanceId, prompt.occupantId), tone: "primary" };
-  return { ...CONFIRM_COPY.replaceRunning(prompt.instanceId, prompt.occupantId), tone: "danger" };
+/** 同号确认的文案，供外壳弹确认时用。 */
+export function launchPromptCopy(prompt: LaunchPrompt): { title: string; body: string; confirmLabel: string; tone: "primary" } {
+  return { ...CONFIRM_COPY.sameAccount(prompt.instanceId, prompt.sharedWith, prompt.accountName), tone: "primary" };
 }

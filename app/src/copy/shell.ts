@@ -1,240 +1,38 @@
 // 外壳自己的文案：标题栏、状态岛、下载快览、账户胶囊、侧栏、命令面板、通知容器与错误兜底。
-// 与流程共用的词（阶段名、按钮动词、任务状态）从 flows.ts 取，不在这里另写一份。
+// 文字在 shell.<语言>.ts，这里按界面语言选表；与流程共用的词（按钮动词、任务状态）从 session、tasks 取来补上，不在表里另写一份。
 
-import { joinMixed, LAUNCH_COPY, PAGE_LABEL, TASK_STATUS_LABEL, TASK_TOAST } from "./flows";
-import { MAX_PARALLEL_TASKS } from "../domain/limits";
-import { APP_NAME } from "../lib/app-info";
-import type { ConfigEnumField } from "../ipc/config";
+import { activeLanguage, selectCopy } from "../lib/i18n";
+import { LAUNCH_COPY } from "./session";
+import * as enUS from "./shell.en-US";
+import * as zhCN from "./shell.zh-CN";
+import * as zhTW from "./shell.zh-TW";
+import { TASK_STATUS_LABEL, TASK_TOAST } from "./tasks";
 
-export const TITLEBAR_COPY = {
-  back: "后退（Alt+←）",
-  forward: "前进（Alt+→）",
-  crumbSeparator: "/",
-  minimize: "最小化",
-  maximize: "最大化",
-  restore: "还原",
-  close: "关闭",
-  searchLabel: "搜索实例、页面与操作",
-  searchPlaceholder: "搜索实例、页面…",
-  searchTooltip: "搜索（Ctrl+K）",
-} as const;
+const copy = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
-export const ISLAND_COPY = {
-  label: (name: string, second: string) => `${name}：${second}，查看详情`,
-  /** 读屏只在阶段变化时播报这一句；每秒变化的计时与百分比不播报。 */
-  announce: (name: string, phase: string) => `${name}：${phase}`,
-  detailsLabel: (name: string) => `「${name}」的游戏会话`,
-  progressLabel: "启动进度",
-  stagesLabel: "启动阶段",
-  logLabel: "最新日志",
-  fullLog: "完整日志",
-  /** 阶段清单一行的右侧：这一阶段启动器写了几条提醒（不中断启动，也不弹通知）。 */
-  stageWarnings: (count: number) => `${count} 条提醒`,
-  /** compact 档第二段的短格式。 */
-  shortCancelled: "已取消",
-  shortEnded: "已结束",
-} as const;
+export const {
+  TITLEBAR_COPY,
+  ISLAND_COPY,
+  ACCOUNT_COPY,
+  TOASTS_COPY,
+  DROP_COPY,
+  FILE_PICK_COPY,
+  FOLDER_PICK_COPY,
+  FILE_SAVE_COPY,
+  PAGE_ERROR_COPY,
+  SHELL_CRASH_COPY,
+  SHELL_ACTION_ERROR,
+  STARTUP_NOTICE_COPY,
+  USAGE_NOTICE_COPY,
+  NOTICE_DIALOG_COPY,
+  SHELL_DEFECT_COPY,
+} = copy;
 
-export const PEEK_COPY = {
-  title: PAGE_LABEL.tasks,
-  /** 入口按钮的可访问名称：角标的计数与失败点并入名称，读屏不会念出孤零零的数字。 */
-  button: (active: number, failed: number) =>
-    [PAGE_LABEL.tasks, active > 0 ? `${active} 个进行中` : null, failed > 0 ? `${failed} 个任务失败` : null].filter((part) => part !== null).join("，"),
-  activeSummary: (count: number) => `${count} 个进行中 · 最多 ${MAX_PARALLEL_TASKS} 个同时进行`,
-  idle: "队列空闲",
-  cancel: "取消任务",
-  queued: TASK_STATUS_LABEL.queued,
-  progress: (pct: string, speed: string) => `${pct} · ${speed}`,
-  rowProgress: (title: string) => joinMixed(title, "的进度"),
-  totalProgress: "下载总进度",
-  failed: (count: number) => `${count} 个任务失败`,
-  view: TASK_TOAST.viewAction,
-  empty: "暂无进行中的下载。新建实例、导入整合包、安装 Mod 时，任务将在此处排队。",
-  clearFinished: (count: number) => `清除已结束（${count}）`,
-  allTasks: "全部任务",
-} as const;
+export const PEEK_COPY = { ...copy.PEEK_COPY, queued: TASK_STATUS_LABEL.queued, view: TASK_TOAST.viewAction } as const;
 
-export const ACCOUNT_COPY = {
-  add: "添加账户",
-  addLabel: "暂无账户，添加账户",
-  current: (name: string, kind: string) => `当前账户 ${name}，${kind}，切换账户`,
-  needsRelogin: "需要重新登录",
-  menuLabel: "切换账户",
-  manage: "管理账户",
-  manageHint: "添加微软、离线或外置登录账户，删除账户",
-} as const;
+export const SIDEBAR_COPY = { ...copy.SIDEBAR_COPY, waitingInstall: LAUNCH_COPY.queuedTitle } as const;
 
-export const SIDEBAR_COPY = {
-  nav: "主导航",
-  pins: "固定的实例",
-  create: "新建实例",
-  createShortcut: "Ctrl+N",
-  settingsShortcut: "Ctrl+,",
-  pageShortcut: (n: number) => `Ctrl+${n}`,
-  settingsWithUpdate: `${PAGE_LABEL.settings}，有可用更新`,
-  menuLabel: (name: string) => `「${name}」的操作`,
-  installing: "安装中",
-  openDetail: "打开实例详情",
-  openFolder: "打开实例文件夹",
-  moveUp: "上移",
-  moveDown: "下移",
-  unpin: "取消固定",
-  waitingInstall: LAUNCH_COPY.queuedTitle,
-} as const;
+export const PALETTE_COPY = { ...copy.PALETTE_COPY, stopGame: LAUNCH_COPY.stopGame, cancelLaunch: LAUNCH_COPY.cancel } as const;
 
-export const PALETTE_COPY = {
-  label: "命令面板",
-  inputLabel: "搜索",
-  placeholder: "搜索实例、页面与操作，或输入资源名在发现页搜索",
-  groups: { instance: "实例", jump: "跳转", action: "操作", account: "账户", resource: "资源" },
-  settingsSection: (section: string) => `${PAGE_LABEL.settings} · ${section}`,
-  createInstance: "新建实例",
-  toNight: "切换到夜樱",
-  toDay: "切换到日樱",
-  modeHint: "外观明暗",
-  currentHint: "当前实例",
-  stopGame: LAUNCH_COPY.stopGame,
-  cancelLaunch: LAUNCH_COPY.cancel,
-  viewCrash: "查看崩溃诊断",
-  openGameDir: "打开游戏目录",
-  switchAccount: (name: string) => `切换到 ${name}`,
-  addMicrosoft: "添加微软账户",
-  addOffline: "添加离线账户",
-  searchDiscover: (query: string) => `在发现中搜索「${query}」`,
-  footSelect: "选择",
-  footRun: "执行",
-  footOpen: "随时打开",
-} as const;
-
-export const TOASTS_COPY = {
-  region: "通知",
-} as const;
-
-/** 窗口级文件拖放：放置提示与松开了别的文件时的说明。 */
-export const DROP_COPY = {
-  modpackHint: "松开以导入整合包",
-  authServerHint: "松开以添加外置登录服务器",
-  modsHint: "松开以添加 Mod",
-  notModpack: { title: "拖入的不是整合包", body: "只支持 .mrpack 与 CurseForge 导出的 .zip" },
-  jarElsewhere: { title: "Mod 需要拖入实例的 Mod 页", body: "请打开实例，切换到 Mod 标签后再拖入" },
-  /** 正文是这个实例此刻改不了 Mod 的原因，与页面上按钮的禁用原因同一条。 */
-  modsLocked: "当前无法添加 Mod",
-} as const;
-
-/** 系统选择文件对话框：标题与文件类型下拉里的名称。 */
-export const FILE_PICK_COPY = {
-  modpack: { title: "选择整合包文件", filter: "整合包" },
-  java: { title: "选择 java.exe 或 javaw.exe", filter: "Java 可执行文件" },
-  image: { title: "选择一张图片", filter: "图片（PNG、JPEG、WebP）" },
-} as const;
-
-/** 系统保存对话框。Windows 的类型下拉原样显示过滤名，不会自己补「（*.mrpack）」，所以写进名字里。 */
-export const FILE_SAVE_COPY = {
-  mrpack: { title: "导出整合包", filter: "Modrinth 整合包（*.mrpack）" },
-} as const;
-
-/** 页面级错误边界：外壳之内只有这一处兜底，标题栏、侧栏、状态岛不受页面错误影响。 */
-export const PAGE_ERROR_COPY = {
-  title: "此页面出错",
-  body: "错误已写入日志。问题反复出现时，请在反馈中附上错误信息。",
-  reload: "重新加载",
-  copy: "复制错误信息",
-  copied: "已复制",
-  detail: "错误信息",
-} as const;
-
-/** 外壳本身渲染失败（Provider 或外壳布局抛错）时整屏错误页的文案。 */
-export const SHELL_CRASH_COPY = {
-  title: `${APP_NAME}出错`,
-  body: "界面遇到无法继续的错误，错误信息见下方。问题反复出现时，请在反馈中附上错误信息。",
-} as const;
-
-/** 经外层统一错误处理执行时的失败标题：说清「什么没成功」。 */
-export const SHELL_ACTION_ERROR = {
-  minimize: "无法最小化窗口",
-  maximize: "无法切换最大化",
-  close: "无法关闭窗口",
-  restore: "无法还原窗口",
-  attention: "无法提醒任务栏",
-  windowState: "无法读取窗口状态",
-  afterLaunch: "无法执行游戏启动后的窗口行为",
-  petalsLog: "花瓣降级未能写入诊断日志",
-  pageLog: "页面错误未能写入诊断日志",
-  copy: "复制失败",
-  appearance: "无法切换外观",
-  skin: "无法读取账户皮肤",
-  updater: "无法读取更新状态",
-  pagePreload: "无法预载页面模块",
-  fileDrop: "无法启用文件拖放",
-  startupNotices: "无法读取启动提示",
-  openDataDir: "无法打开数据目录",
-  openLink: "无法打开链接",
-} as const;
-
-/** 启动提示：后端在启动时遇到、但不妨碍继续运行的问题。标题说清出了什么事，正文说清结果。 */
-export const STARTUP_NOTICE_COPY = {
-  dataDirUnwritable: {
-    title: "数据仍在原处，但本次无法写入",
-    /** 通知正文只显示三行，最窄档一行十六个字。原因是这条提示的要点，前面只留半句，路径交给「打开目录」。 */
-    body: (reason: string) => `账户与实例均未丢失。原因：${reason}`,
-    action: "打开目录",
-  },
-  configReset: {
-    title: "配置文件损坏，已按默认设置启动",
-    body: "原文件已重命名，保留在数据目录中",
-    action: "打开目录",
-  },
-  configFieldsReset: {
-    title: (count: number) => `${count} 项设置已暂用默认值`,
-    body: (items: readonly string[]) => `当前版本无法识别原值：${items.join("、")}`,
-    item: (label: string, value: string) => (value === "" ? `${label}（空值）` : `${label} ${value}`),
-    /** 与设置页上的叫法一致；原值是这个版本不认识的，照原样显示。 */
-    fields: {
-      download_source: "文件下载源",
-      version_list_source: "版本列表源",
-      isolation_policy: "版本隔离",
-      "appearance.mode": "外观明暗",
-      "appearance.accent": "强调色",
-      "appearance.cover_background": "实例卡面默认背景",
-      after_launch: "游戏启动后",
-      language: "界面语言",
-      proxy_mode: "代理方式",
-    } satisfies Readonly<Record<ConfigEnumField, string>>,
-  },
-  credentialsReset: {
-    title: "无法读取账户登录信息",
-    body: "原文件已重命名，保留在数据目录中。微软与外置登录账户需要重新登录",
-    action: "打开目录",
-  },
-} as const;
-
-/** 首次启动与须知改版后的第一次启动，进向导或主界面之前整窗展示的使用须知。正文是随产物分发的须知原文，这里只有页面上的说法。 */
-export const USAGE_NOTICE_COPY = {
-  title: "使用须知",
-  /** 标题上方的一行：须知文首记的版本号，与关于页里须知弹窗的副标题同一说法。 */
-  version: (version: number) => `第 ${version} 版`,
-  lead: `开始使用${APP_NAME}前，请先完整阅读此须知。`,
-  /** 确认过旧的一版、须知改版之后。 */
-  leadUpdated: "使用须知已更新。请完整阅读后重新确认。",
-  agree: "我已阅读并同意",
-  refuse: "不同意并退出",
-  agreeFailed: "无法记录同意",
-  /** 底栏左侧的入口：须知里写着隐私另见「隐私说明」，同意之前就要能打开它的全文。 */
-  privacy: "查看隐私说明",
-} as const;
-
-const noticeVersion = (version: number) => `第 ${version} 版`;
-
-/**
- * 使用须知与隐私说明的弹窗：关于页的支持卡与使用须知页打开的是同一个弹窗，说法也只在这一处。
- * 标题也是正文区的名字；副标题是文首记的版本号；读不出来（含文首不合约定）时正文位是失败标题加原因与重试。
- */
-export const NOTICE_DIALOG_COPY = {
-  usage: { title: "使用须知", loading: "正在读取使用须知…", failed: "无法读取使用须知", retry: "重试", version: noticeVersion },
-  privacy: { title: "隐私说明", loading: "正在读取隐私说明…", failed: "无法读取隐私说明", retry: "重试", version: noticeVersion },
-} as const;
-
-/** 首次启动却缺少向导模块：构建产物不完整，外壳不能继续（错误原文进整屏错误页）。 */
-export const SHELL_DEFECT_COPY = {
-  missingOnboarding: "首次启动向导模块缺失：此构建不完整，无法完成首次设置",
-} as const;
+/** 使用须知页上说明正文只有简体中文的那一行；简体界面不用说，为 null。 */
+export const USAGE_NOTICE_LANGUAGE_NOTE: string | null = activeLanguage() === "zh-CN" ? null : USAGE_NOTICE_COPY.languageNote;

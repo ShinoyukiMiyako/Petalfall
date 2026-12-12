@@ -1,7 +1,8 @@
 // 新建实例流程的纯逻辑：步骤表、版本清单的整理与筛选、推荐加载器版本、回落规则、存放位置、确认步的 Java、「填过几项」与开局选项。
 // 状态由流程组件持有，这里只做推算，便于逐条测试。
 
-import { JAVA_AUTO, knownReleaseType, type ReleaseType } from "../../domain/adapt";
+import { JAVA_AUTO, type ReleaseType } from "../../domain/adapt";
+import { recommendedLoaderVersion, type GameVersion } from "../../domain/game-versions";
 import { samePath } from "../../domain/paths";
 import type { LoaderKind } from "../../domain/types";
 import { bestLocalRuntime, isolationByPolicy, type IsolationPolicyName } from "../../domain/rules";
@@ -22,30 +23,7 @@ export function visibleSteps(loader: LoaderKind): StepId[] {
 
 // ---------------------------------------------------------------- 版本清单
 
-export interface GameVersion {
-  id: string;
-  type: ReleaseType;
-  /** 发布时刻（毫秒时间戳）。 */
-  releasedAt: number;
-  /** 可装的加载器，按 Fabric、Quilt、Forge、NeoForge 的顺序；原版不在其中、恒可选。 */
-  loaders: readonly LoaderChoice[];
-}
-
-/** 官方清单新增的类型不能让新建流程打不开：归到快照，确认时多一句提醒，也不会被当成正式版推荐。 */
-function manifestReleaseType(id: string, value: string): ReleaseType {
-  const known = knownReleaseType(value);
-  if (known !== null) return known;
-  console.warn(`版本 ${id} 的类型 ${value} 没见过，按快照显示`);
-  return "snapshot";
-}
-
-export function gameVersionsFromManifest(manifest: ManifestDto): GameVersion[] {
-  return manifest.versions.map((v) => {
-    const releasedAt = Date.parse(v.release_time);
-    if (Number.isNaN(releasedAt)) throw new Error(`版本 ${v.id} 的发布时间读不出来：${v.release_time}`);
-    return { id: v.id, type: manifestReleaseType(v.id, v.release_type), releasedAt, loaders: v.loaders };
-  });
-}
+export { gameVersionsFromManifest, type GameVersion } from "../../domain/game-versions";
 
 /**
  * 版本清单整份不可用的原因：没有任何版本时（拉不到又没有缓存）给出后端的原因；可用时为 null。
@@ -95,12 +73,7 @@ export function loaderOptions(version: GameVersion): LoaderKind[] {
 
 // ---------------------------------------------------------------- 加载器版本
 
-/** 推荐版本：最新的稳定版；没有稳定版时取最新的；列表为空（没有适配这个游戏版本的）为 null。 */
-export function recommendedLoaderVersion(list: readonly LoaderVersionDto[]): string | null {
-  const stable = list.find((v) => v.stable);
-  if (stable !== undefined) return stable.version;
-  return list.length > 0 ? list[0].version : null;
-}
+export { recommendedLoaderVersion } from "../../domain/game-versions";
 
 /** 版本行的说明。列表第一行可能是比推荐版还新的测试版，「最新发布」要跟着推荐版走，不能看行号。 */
 export function loaderVersionNote(version: LoaderVersionDto, recommended: string | null): "newest" | "older" | "betaNote" {

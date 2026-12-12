@@ -8,3 +8,37 @@ members = ["crates/*", "app/src-tauri", "app/src-tauri-setup"]
 # 也编进两个外壳的产物，仍只按素材许可；写成 AND 表达式会误称每个 crate 的源码都受它约束。
 [workspace.package]
 license = "AGPL-3.0-only"
+
+# 插件运行时的 WASM 解释器。不优化时它跑内置 JS 引擎慢一个数量级：激活与面板渲染在 debug 测试里贴着
+# 2 秒的沙箱预算，CI 运行机稍慢就判超时。只对这几个 crate 开优化，别的依赖照旧不优化，调试信息不受影响。
+[profile.dev.package.wasmi]
+opt-level = 3
+
+[profile.dev.package.wasmi_core]
+opt-level = 3
+
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+
+[profile.dev.package.wasmi_collections]
+opt-level = 3
+
+# 发行构建不做 LTO。cargo 的默认值 lto = false 仍会在每个 crate 的代码生成单元之间做 thin LTO，外壳 crate 编得最久、
+# 排在冷构建的串行尾段，它的 thin LTO 又占去一大块；关掉后冷构建快约两成，代价是 Petalfall.exe 大了约 5%。
+[profile.release]
+lto = "off"
+
+# wasmi 的解释器在优化构建里靠尾调用分派（见 crates/petalfall-plugin/Cargo.toml 里 auto-dispatch 那条）。只关上面的 LTO、
+# wasmi 照默认分成多个代码生成单元时，插件首次激活就让工作线程栈溢出：release 跑 crates/petalfall-plugin/tests/gates.rs
+# 的门槛测试可以复现。这几个 crate 各编成一个单元，门槛测试通过，耗时与开着 thin LTO 时持平。
+[profile.release.package.wasmi]
+codegen-units = 1
+
+[profile.release.package.wasmi_core]
+codegen-units = 1
+
+[profile.release.package.wasmi_ir]
+codegen-units = 1
+
+[profile.release.package.wasmi_collections]
+codegen-units = 1

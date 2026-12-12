@@ -61,7 +61,13 @@ export type AuthErrorCode =
   | "CredentialDeserialize"
   | "Dpapi"
   | "OfflineStoreSerialize"
-  | "OfflineStoreDeserialize";
+  | "OfflineStoreDeserialize"
+  /** 换皮肤的写接口限流（429），没有重试；detail 为 { step: string; retry_after: number | null }，retry_after 是服务器给的秒数。冷却期内同一账户再换直接报它、不发请求。 */
+  | "RateLimited"
+  /** 皮肤服务拒绝了这次更换；detail 为 { status: number; error: string | null; error_message: string }，message 带服务器原文。 */
+  | "TextureRejected"
+  /** 外置验证服务器不允许从落樱上传这种材质；detail 为 { texture: "skin" | "cape" }。 */
+  | "TextureUploadNotAllowed";
 
 export const DEVICE_CODE_EVENT = "petalfall://device-code";
 

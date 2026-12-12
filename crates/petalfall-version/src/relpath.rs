@@ -5,8 +5,9 @@
 //! 这里的规则拒掉能走出目标目录的值，并说清是哪一种问题。规则按 Windows 的路径解析来定：反斜杠是分隔符，
 //! 冒号引出盘符或 NTFS 备用数据流，段尾的点与空格会被悄悄去掉，落盘名与声明的不一致。
 
-/// 一个相对路径或路径段为什么不能拼进目标目录。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+/// 一个相对路径或路径段为什么不能拼进目标目录。serde 名交给界面按语言取说法（`app/src/copy/backend-reasons.ts`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, thiserror::Error)]
+#[serde(rename_all = "snake_case")]
 pub enum UnsafePath {
     /// 整个路径是空串。
     #[error("路径为空")]

@@ -1,0 +1,699 @@
+{
+  "format": 1,
+  "entries": [
+    {
+      "id": "1767229200000-0",
+      "at": 1767229200000,
+      "kind": "update",
+      "from": {
+        "version_id": "Ver12345",
+        "version_number": "1.2.0",
+        "name": "樱花整合包 1.2.0",
+        "published_at": "2026-01-01T10:00:00.000000Z"
+      },
+      "to": {
+        "version_id": "Ver67890",
+        "version_number": "1.3.0",
+        "name": "樱花整合包 1.3.0",
+        "published_at": "2026-01-01T10:00:00.000000Z"
+      },
+      "minecraft_from": "1.21.1",
+      "minecraft_to": "1.21.4",
+      "loader_from": {
+        "kind": "fabric",
+        "version": "0.16.10"
+      },
+      "loader_to": {
+        "kind": "neoforge",
+        "version": "21.4.100"
+      },
+      "added": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "platform",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "project_id": "project-1",
+          "title": "Sodium",
+          "provenance": "bundled",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "project_id": "project-2",
+          "title": "Sodium",
+          "provenance": "unknown",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "updated": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "platform",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "project_id": "project-1",
+          "title": "Sodium",
+          "provenance": "bundled",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "project_id": "project-2",
+          "title": "Sodium",
+          "provenance": "unknown",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "removed": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "platform",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "project_id": "project-1",
+          "title": "Sodium",
+          "provenance": "bundled",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "project_id": "project-2",
+          "title": "Sodium",
+          "provenance": "unknown",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "bundled_changed": [
+        "config/pack-menu.json"
+      ],
+      "scripts_changed": 2,
+      "player_backed_up": [
+        "mods/sodium.jar"
+      ],
+      "soft_kept": [
+        "config/sodium-options.json"
+      ],
+      "not_placed": [
+        "tools/setup.exe"
+      ],
+      "unlinked": [
+        "config/old.json"
+      ],
+      "disabled_maybe_reenabled": [
+        "mods/iris.jar"
+      ],
+      "backup_ids": [
+        "1767229200000-pack",
+        "1767229200000-player"
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    {
+      "id": "1767229200000-1",
+      "at": 1767229200000,
+      "kind": "rollback",
+      "from": {
+        "version_id": "Ver12345",
+        "version_number": "1.2.0",
+        "name": "樱花整合包 1.2.0",
+        "published_at": "2026-01-01T10:00:00.000000Z"
+      },
+      "to": {
+        "version_id": "Ver67890",
+        "version_number": "1.3.0",
+        "name": "樱花整合包 1.3.0",
+        "published_at": "2026-01-01T10:00:00.000000Z"
+      },
+      "minecraft_from": "1.21.1",
+      "minecraft_to": "1.21.4",
+      "loader_from": {
+        "kind": "fabric",
+        "version": "0.16.10"
+      },
+      "loader_to": {
+        "kind": "neoforge",
+        "version": "21.4.100"
+      },
+      "added": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "platform",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "project_id": "project-1",
+          "title": "Sodium",
+          "provenance": "bundled",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "project_id": "project-2",
+          "title": "Sodium",
+          "provenance": "unknown",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "updated": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "platform",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "project_id": "project-1",
+          "title": "Sodium",
+          "provenance": "bundled",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "project_id": "project-2",
+          "title": "Sodium",
+          "provenance": "unknown",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "removed": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "platform",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "project_id": "project-1",
+          "title": "Sodium",
+          "provenance": "bundled",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "project_id": "project-2",
+          "title": "Sodium",
+          "provenance": "unknown",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "bundled_changed": [
+        "config/pack-menu.json"
+      ],
+      "scripts_changed": 2,
+      "player_backed_up": [
+        "mods/sodium.jar"
+      ],
+      "soft_kept": [
+        "config/sodium-options.json"
+      ],
+      "not_placed": [
+        "tools/setup.exe"
+      ],
+      "unlinked": [
+        "config/old.json"
+      ],
+      "disabled_maybe_reenabled": [
+        "mods/iris.jar"
+      ],
+      "backup_ids": [
+        "1767229200000-pack",
+        "1767229200000-player"
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    {
+      "id": "1767229200000-2",
+      "at": 1767229200000,
+      "kind": "finish",
+      "from": {
+        "version_id": "Ver12345",
+        "version_number": "1.2.0",
+        "name": "樱花整合包 1.2.0",
+        "published_at": "2026-01-01T10:00:00.000000Z"
+      },
+      "to": {
+        "version_id": "Ver67890",
+        "version_number": "1.3.0",
+        "name": "樱花整合包 1.3.0",
+        "published_at": "2026-01-01T10:00:00.000000Z"
+      },
+      "minecraft_from": "1.21.1",
+      "minecraft_to": "1.21.4",
+      "loader_from": {
+        "kind": "fabric",
+        "version": "0.16.10"
+      },
+      "loader_to": {
+        "kind": "neoforge",
+        "version": "21.4.100"
+      },
+      "added": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "platform",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "project_id": "project-1",
+          "title": "Sodium",
+          "provenance": "bundled",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "project_id": "project-2",
+          "title": "Sodium",
+          "provenance": "unknown",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "updated": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "platform",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "project_id": "project-1",
+          "title": "Sodium",
+          "provenance": "bundled",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "project_id": "project-2",
+          "title": "Sodium",
+          "provenance": "unknown",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "removed": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "platform",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "project_id": "project-1",
+          "title": "Sodium",
+          "provenance": "bundled",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "project_id": "project-2",
+          "title": "Sodium",
+          "provenance": "unknown",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "bundled_changed": [
+        "config/pack-menu.json"
+      ],
+      "scripts_changed": 2,
+      "player_backed_up": [
+        "mods/sodium.jar"
+      ],
+      "soft_kept": [
+        "config/sodium-options.json"
+      ],
+      "not_placed": [
+        "tools/setup.exe"
+      ],
+      "unlinked": [
+        "config/old.json"
+      ],
+      "disabled_maybe_reenabled": [
+        "mods/iris.jar"
+      ],
+      "backup_ids": [
+        "1767229200000-pack",
+        "1767229200000-player"
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    {
+      "id": "1767229200000-3",
+      "at": 1767229200000,
+      "kind": "revert",
+      "from": {
+        "version_id": "Ver12345",
+        "version_number": "1.2.0",
+        "name": "樱花整合包 1.2.0",
+        "published_at": "2026-01-01T10:00:00.000000Z"
+      },
+      "to": {
+        "version_id": "Ver67890",
+        "version_number": "1.3.0",
+        "name": "樱花整合包 1.3.0",
+        "published_at": "2026-01-01T10:00:00.000000Z"
+      },
+      "minecraft_from": "1.21.1",
+      "minecraft_to": "1.21.4",
+      "loader_from": {
+        "kind": "fabric",
+        "version": "0.16.10"
+      },
+      "loader_to": {
+        "kind": "neoforge",
+        "version": "21.4.100"
+      },
+      "added": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "platform",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "project_id": "project-1",
+          "title": "Sodium",
+          "provenance": "bundled",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "project_id": "project-2",
+          "title": "Sodium",
+          "provenance": "unknown",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "updated": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "platform",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "project_id": "project-1",
+          "title": "Sodium",
+          "provenance": "bundled",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "project_id": "project-2",
+          "title": "Sodium",
+          "provenance": "unknown",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "removed": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "platform",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-1.jar",
+          "project_id": "project-1",
+          "title": "Sodium",
+          "provenance": "bundled",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        },
+        {
+          "path": "mods/mod-2.jar",
+          "project_id": "project-2",
+          "title": "Sodium",
+          "provenance": "unknown",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "bundled_changed": [
+        "config/pack-menu.json"
+      ],
+      "scripts_changed": 2,
+      "player_backed_up": [
+        "mods/sodium.jar"
+      ],
+      "soft_kept": [
+        "config/sodium-options.json"
+      ],
+      "not_placed": [
+        "tools/setup.exe"
+      ],
+      "unlinked": [
+        "config/old.json"
+      ],
+      "disabled_maybe_reenabled": [
+        "mods/iris.jar"
+      ],
+      "backup_ids": [
+        "1767229200000-pack",
+        "1767229200000-player"
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    },
+    {
+      "id": "1767229200000-4",
+      "at": 1767229200000,
+      "kind": "future_value",
+      "from": {
+        "version_id": "Ver12345",
+        "version_number": "1.2.0",
+        "name": "樱花整合包 1.2.0",
+        "published_at": "2026-01-01T10:00:00.000000Z"
+      },
+      "to": {
+        "version_id": "Ver67890",
+        "version_number": "1.3.0",
+        "name": "樱花整合包 1.3.0",
+        "published_at": "2026-01-01T10:00:00.000000Z"
+      },
+      "minecraft_from": "1.21.1",
+      "minecraft_to": "1.21.4",
+      "loader_from": {
+        "kind": "fabric",
+        "version": "0.16.10"
+      },
+      "loader_to": {
+        "kind": "neoforge",
+        "version": "21.4.100"
+      },
+      "added": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "future_value",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "updated": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "future_value",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "removed": [
+        {
+          "path": "mods/mod-0.jar",
+          "project_id": "project-0",
+          "title": "Sodium",
+          "provenance": "future_value",
+          "future_field": {
+            "enabled": true,
+            "level": 3
+          }
+        }
+      ],
+      "bundled_changed": [
+        "config/pack-menu.json"
+      ],
+      "scripts_changed": 2,
+      "player_backed_up": [
+        "mods/sodium.jar"
+      ],
+      "soft_kept": [
+        "config/sodium-options.json"
+      ],
+      "not_placed": [
+        "tools/setup.exe"
+      ],
+      "unlinked": [
+        "config/old.json"
+      ],
+      "disabled_maybe_reenabled": [
+        "mods/iris.jar"
+      ],
+      "backup_ids": [
+        "1767229200000-pack",
+        "1767229200000-player"
+      ],
+      "future_field": {
+        "enabled": true,
+        "level": 3
+      }
+    }
+  ],
+  "future_field": {
+    "enabled": true,
+    "level": 3
+  }
+}

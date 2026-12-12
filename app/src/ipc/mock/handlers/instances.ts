@@ -1,9 +1,12 @@
+import type { MoveFollowUpReasonDto, StampProblemDto } from "../../backend-reasons";
+import type { ClonePreviewWire, NotReadyReasonDto } from "../../clone-upgrade";
 import { IpcError } from "../../errors";
 import {
   checkInstanceName,
   LOADER_CHOICES,
   type BackupKind,
   type BackupResultDto,
+  type BrokenReasonDto,
   type CoverImageSlotDto,
   type DeletionPreviewDto,
   type ExportResultDto,
@@ -15,15 +18,18 @@ import {
   type InstanceDto,
   type InstanceModpackDto,
   type InstanceSettingsDto,
+  type InstallSpecDto,
   type LoaderChoice,
   type LoaderVersionDto,
-  type ManifestDto,
+  type ManifestWire,
   type ManifestVersionDto,
   type NameRule,
+  type RepairRefusalDto,
   type RepairResultDto,
   type TemplateFileDto,
   type TemplateInfoDto,
   type TemplateOutcomeDto,
+  type UnrepairableDto,
   type VersionRequirementsDto,
   TEMPLATE_FILES,
   TEMPLATE_SOURCE_EMPTY_ERROR_CODE,
@@ -57,8 +63,10 @@ import {
   samePath,
   validateMockMoveTarget,
 } from "./config";
+import { forgetMockUpgradeRecord, renameMockUpgradeRecord } from "./instance-upgrade";
 import { forgetMockLaunchRecords, mockCrashReport, mockPlayRecordsError, mockPlaySummary, renameMockLaunchRecords, takeMockPlayRecordsFailure } from "./launch";
-import { forgetMockMods, mockModFileCount, renameMockMods } from "./mods";
+import { forgetMockModpackSync, renameMockModpackSync } from "./modpack-sync";
+import { forgetMockMods, mockInstance as mockModsInstance, mockModFileCount, renameMockMods } from "./mods";
 import { forgetMockPinnedInstance, renameMockPinnedInstance } from "./system";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
@@ -132,17 +140,18 @@ type DerivedField =
   | "isolated"
   | "modpack"
   | "modpack_error"
+  | "signed_pack"
   | "last_crash_at"
   | "last_crash_error"
-  | "unrepairable_reason"
-  | "unrepairable_kind"
-  | "rename_to";
+  | "unrepairable";
 
 interface MockInstance {
   dto: Omit<InstanceDto, DerivedField>;
   settings: InstanceSettingsDto;
   /** 从整合包导入时记下的整合包；手动新建的实例为 null。 */
   modpack: InstanceModpackDto | null;
+  /** 是否为自托管签名清单订阅的实例；缺省按 false 处理。 */
+  signedPack?: boolean;
   /** 传统布局的加载器版本经 inheritsFrom 指向的原版实例。 */
   inheritsFrom: string | null;
   content: InstanceContentDto;
@@ -364,7 +373,7 @@ function seedInstances(): MockInstance[] {
       dto: {
         id: "没装完",
         status: "broken",
-        broken_reason: "缺少版本 JSON",
+        broken_reason: { kind: "missing_json" },
         mc_version: null,
         loaders: [],
         release_type: null,
@@ -395,7 +404,7 @@ function seedInstances(): MockInstance[] {
       dto: {
         id: "旧电脑拷来的",
         status: "broken",
-        broken_reason: "缺少版本 JSON",
+        broken_reason: { kind: "missing_json" },
         mc_version: null,
         loaders: [],
         release_type: null,
@@ -420,7 +429,7 @@ function seedInstances(): MockInstance[] {
       dto: {
         id: "朋友发来的",
         status: "broken",
-        broken_reason: "缺少版本 JSON",
+        broken_reason: { kind: "missing_json" },
         mc_version: null,
         loaders: [],
         release_type: null,
@@ -441,12 +450,17 @@ function seedInstances(): MockInstance[] {
       misnamedJson: { name: "1.20.1-NeoForge", mcVersion: "1.20.1", loaders: [{ kind: "neoforge", version: "47.1.106" }], javaMajor: 17 },
     },
     // 实例放在网盘的同步文件夹里，同步程序正锁着版本 JSON：读不出来，记着当初装的是什么也修不好；文件可能完好，放开占用后重新扫描就读得出来；它还带着安装标记，扫描后还要再修复一次。
-    // 路径是种子所在的默认游戏目录，与后端 Io 错误的写法一致。
+    // 路径是种子所在的默认游戏目录，message 与后端 Io 错误的写法一致。
     {
       dto: {
         id: "网盘同步的",
         status: "broken",
-        broken_reason: "无法读取版本 JSON：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+        broken_reason: {
+          kind: "unreadable",
+          message: "文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+          path: "D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json",
+          cause: "另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+        },
         mc_version: null,
         loaders: [],
         release_type: null,
@@ -630,6 +644,11 @@ function activityOf(id: string): InstanceActivity | null {
   return primary.activity;
 }
 
+/** 版本 id 此刻在做的事，口径同列表的 activity。不在实例库里的依赖版本也从这张表上取，与后端共用一张占用表一致。 */
+export function mockVersionActivity(id: string): InstanceActivity | null {
+  return activityOf(id);
+}
+
 /** 正以它为基底的实例；有几个时报最早占到的那个，与 instance_busy 报的是同一个。 */
 function usedByOf(id: string): string | null {
   const held = holds.get(id.toLowerCase());
@@ -663,18 +682,21 @@ const ACTIVITY_LABELS: Record<InstanceActivity, string> = {
   inherited: "被其他实例使用",
   backing_up: "备份或恢复存档",
   moving: "移动到其他游戏目录",
+  cloning: "复制",
+  upgrading: "升级游戏版本",
 };
 
 /**
  * 两件事能否同时在一个实例上进行，与后端 InstanceActivity::compatible_with 同一张表：Mod、资源与设置的改动彼此兼容，
  * 也与启动、运行中的游戏、存档备份兼容；被别的实例当作基底时，基底照样能改动、备份存档，几个实例也能同时以它为基底，基底自己的
  * 启动、运行与之互斥（游戏映射着 natives，用它的实例写不了）；备份要读整个存档，游戏开着会边写边打包，所以与启动、运行互斥，
- * 同一实例也只备份一份，兼容集合比运行宽，游戏退出后才能原地转过去；新建、补全、改名、删除、移到其他游戏目录会挪走或重写整个目录，
- * 与任何事都互斥。
+ * 同一实例也只备份一份，兼容集合比运行宽，游戏退出后才能原地转过去；复制只整份读实例目录，只与另一份复制、被当作基底并行；
+ * 新建、补全、改名、删除、移到其他游戏目录、升级游戏版本会挪走或重写整个目录，与任何事都互斥。
  */
 function compatible(a: InstanceActivity, b: InstanceActivity): boolean {
   if (a === "modifying") return b === "modifying" || b === "launching" || b === "running" || b === "backing_up" || b === "inherited";
-  if (a === "inherited") return b === "modifying" || b === "backing_up" || b === "inherited";
+  if (a === "inherited") return b === "modifying" || b === "backing_up" || b === "inherited" || b === "cloning";
+  if (a === "cloning") return b === "cloning" || b === "inherited";
   if (a === "backing_up") return b === "modifying" || b === "inherited";
   return (a === "launching" || a === "running") && b === "modifying";
 }
@@ -884,12 +906,11 @@ function toDto(instance: MockInstance): InstanceDto {
     isolated: ready ? isolatedOf(instance) : null,
     modpack: instance.modpack,
     modpack_error: null,
+    signed_pack: instance.signedPack ?? false,
     last_crash_at: crash === null ? null : crash.at,
     last_crash_error: null,
     // 与后端一样只对版本 JSON 不可用的实例下结论：版本 JSON 还在的整合包半成品补全也会拒，由前端按未完成标记认出
-    unrepairable_reason: refusal === null ? null : refusal.reason,
-    unrepairable_kind: refusal === null ? null : refusal.kind,
-    rename_to: refusal === null ? null : refusal.renameTo,
+    unrepairable: refusal === null ? null : refusal.unrepairable,
     activity: activityOf(instance.dto.id),
     used_by: usedByOf(instance.dto.id),
     base_busy: ready ? baseBusyOf(instance.dto.id) : null,
@@ -907,12 +928,31 @@ export function mockInstanceFacts(id: string): { mc_version: string; loaders: st
   return { mc_version: found.dto.mc_version, loaders: found.dto.loaders.map((l) => l.kind) };
 }
 
+/** 实例导入时记下的整合包；手动新建的实例为 null。实例不存在时调用是用法错误。 */
+export function mockInstanceModpack(id: string): InstanceModpackDto | null {
+  const found = find(id);
+  if (found === undefined) throw new Error(`mock 实例 ${id} 不存在`);
+  return found.modpack;
+}
+
+/**
+ * 整合包就地更新、回到上一版之后实例换成另一个整合包版本：整合包记录与游戏版本、加载器一起换，与后端同时改写 modpack.json
+ * 与实例版本 JSON 一致；带加载器的照旧继承那个原版。整合包的版本号只经这里改。
+ */
+export function setMockInstanceModpack(id: string, modpack: InstanceModpackDto, runtime: { mcVersion: string; loader: { kind: LoaderChoice; version: string } | null }): void {
+  const instance = requireInstance(id);
+  instance.modpack = { ...modpack };
+  instance.dto = { ...instance.dto, mc_version: runtime.mcVersion, loaders: runtime.loader === null ? [] : [{ ...runtime.loader }], quick_play: quickPlayOf(runtime.mcVersion) };
+  instance.inheritsFrom = runtime.loader === null ? null : runtime.mcVersion;
+}
+
 /** 别的领域 mock 新建出的实例（整合包导入）记进实例列表，与后端「导入后 list_instances 能看到」一致。 */
 export function addMockInstance(
   id: string,
   mcVersion: string,
   loader: InstanceDto["loaders"][number] | null,
   modpack: InstanceModpackDto | null,
+  signedPack = false,
 ): void {
   if (find(id) !== undefined) throw new Error(`mock 实例 ${id} 已存在`);
   // 与新建一样，不继承已经不在的同名旧实例留下的记录。
@@ -922,6 +962,7 @@ export function addMockInstance(
     // 整合包导入的实例强制隔离，与后端写入的实例设置一致。
     settings: { ...defaultSettings(), isolation: "enabled" },
     modpack,
+    signedPack,
     // 与后端一样，带加载器的实例 JSON 继承原版：启动、补全它都要连带占住原版，原版也因此不能删、不能改名
     inheritsFrom: loader === null ? null : mcVersion,
     content: emptyContent(),
@@ -930,6 +971,10 @@ export function addMockInstance(
     coverFiles: [],
     misnamedJson: null,
   });
+}
+
+export function setMockInstanceSignedPack(id: string, signedPack: boolean): void {
+  requireInstance(id).signedPack = signedPack;
 }
 
 /** 模拟加载器自带的库被删后补全失败：留下与后端同形的未完成标记。 */
@@ -960,6 +1005,17 @@ export function requireMockInstanceId(id: string): void {
 /** 实例版本的直达能力，与 list_instances 给的同一份；实例不存在报 version_not_installed，与后端启动时一致。 */
 export function mockInstanceQuickPlay(id: string): InstanceDto["quick_play"] {
   return requireInstance(id).dto.quick_play;
+}
+
+/**
+ * 实例在游戏目录 gameDir 下启动时的工作目录，与后端 resolve_working_dir 同一口径：隔离时是它自己的版本目录，否则是
+ * gameDir。实例不在 mock 里或版本 JSON 不可用时为 null，与列表的 isolated 同一口径：后端这时在启动前就报错，mock 不模拟
+ * 这一步（状态层的测试常以只在列表覆盖里出现的实例启动），这一局不参与工作目录互斥。
+ */
+export function mockWorkingDir(id: string, gameDir: string): string | null {
+  const instance = find(id);
+  if (instance === undefined || instance.dto.status !== "ready") return null;
+  return isolatedOf(instance) ? `${gameDir.replace(/[\\/]+$/, "")}/versions/${id}` : gameDir;
 }
 
 /** 实例存档的目录名；实例不存在或损坏为 null。 */
@@ -994,6 +1050,67 @@ export function mockInstanceIds(): string[] {
   return instances.map((i) => i.dto.id);
 }
 
+/**
+ * 复制实例：实例记录、设置、存档列表与卡面图片随复制，创建时间取现在（实例库按复制时刻排序）；游玩记录与存档备份不随复制，
+ * 与后端一致。Mod 一侧由 mods mock 的 cloneMockMods 另行复制。to 已存在是用法错误。
+ */
+export function cloneMockInstance(from: string, to: string): void {
+  const source = requireInstance(from);
+  if (find(to) !== undefined) throw new Error(`mock 实例 ${to} 已存在`);
+  // 与新建一样，不继承已经不在的同名旧实例留下的记录
+  forgetMockLaunchRecords(to);
+  instances.push({
+    dto: { ...structuredClone(source.dto), id: to, created_at: Date.now() },
+    settings: structuredClone(source.settings),
+    modpack: structuredClone(source.modpack),
+    signedPack: source.signedPack,
+    inheritsFrom: source.inheritsFrom,
+    content: structuredClone(source.content),
+    sizeBytes: source.sizeBytes,
+    fileCount: source.fileCount,
+    coverFiles: [...source.coverFiles],
+    misnamedJson: null,
+  });
+}
+
+/**
+ * 复制前的预检，复制与升级两个 mock 共用一份算法：未完成或损坏的实例给 not_ready，大小按 mock 实例记下的数据估，
+ * 游戏目录所在盘的剩余空间不够（含 256 MiB 余量）给 insufficient_space。实例不存在报 version_not_installed。
+ */
+export function mockClonePreview(id: string): ClonePreviewWire {
+  const instance = requireInstance(id);
+  const blockers: ClonePreviewWire["blockers"] = [];
+  const { broken_reason: broken, incomplete } = instance.dto;
+  if (broken !== null) blockers.push({ kind: "not_ready", reason: broken });
+  else if (incomplete !== null) blockers.push({ kind: "not_ready", reason: { kind: "incomplete", incomplete } });
+  const available = freeBytesOf(mockGameDir());
+  const needed = instance.sizeBytes + MOVE_MARGIN_BYTES;
+  if (needed > available) blockers.push({ kind: "insufficient_space", needed, available });
+  return { id, bytes: instance.sizeBytes, files: instance.fileCount, available_bytes: available, isolated: isolatedOf(instance), blockers };
+}
+
+/** 升级后实例装的是 spec：版本、加载器与直达能力跟着换，Mod 一侧记下的游戏版本与加载器同步改。实例不存在报 version_not_installed。 */
+export function setMockInstanceVersion(id: string, spec: InstallSpecDto): void {
+  const instance = requireInstance(id);
+  if (spec.loader !== null && spec.loader_version === null) throw new Error(`mock：${spec.loader} 缺少加载器版本`);
+  const loaders: InstanceDto["loaders"] = spec.loader === null ? [] : [{ kind: spec.loader, version: spec.loader_version }];
+  instance.dto = { ...instance.dto, mc_version: spec.mc_version, loaders, quick_play: quickPlayOf(spec.mc_version) };
+  // 与 addMockInstance 一致：带加载器的实例 JSON 继承原版
+  instance.inheritsFrom = spec.loader === null ? null : spec.mc_version;
+  const mods = mockModsInstance(id);
+  mods.mc_version = spec.mc_version;
+  mods.loaders = spec.loader === null ? [] : [spec.loader];
+}
+
+/** 实例当前装的是什么，与后端 current_install_spec 同一口径：原版只有游戏版本。版本读不出来是用法错误。 */
+export function mockInstanceSpec(id: string): InstallSpecDto {
+  const instance = requireInstance(id);
+  const mc = instance.dto.mc_version;
+  if (mc === null) throw new Error(`mock 实例 ${id} 读不出游戏版本`);
+  const loader = instance.dto.loaders.find((l): l is { kind: LoaderChoice; version: string | null } => (LOADER_CHOICES as readonly string[]).includes(l.kind));
+  return { mc_version: mc, loader: loader === undefined ? null : loader.kind, loader_version: loader === undefined ? null : loader.version };
+}
+
 function loaderChoice(raw: string): LoaderChoice {
   const choice = LOADER_CHOICES.find((c) => c === raw);
   if (choice === undefined) throw invalid("loader", "unknown", `未知加载器 ${raw}（支持 fabric/quilt/forge/neoforge）`);
@@ -1016,7 +1133,7 @@ function stage(taskId: string, message: string): void {
  * 与后端 install_plan 同一份步骤表：Forge / NeoForge 先补齐原版，排到队（同一时刻只装一个）再准备 Java、装加载器，
  * 装好后照合并后的版本 JSON 再校验一遍。
  */
-function mockInstallPlan(loader: LoaderChoice | null, useTemplate: boolean): InstallPhase[] {
+export function mockInstallPlan(loader: LoaderChoice | null, useTemplate: boolean): InstallPhase[] {
   const plan: InstallPhase[] = ["metadata"];
   if (loader === "fabric" || loader === "quilt") plan.push("loader_profile", "libraries", "assets", "natives");
   else if (loader === "forge" || loader === "neoforge") plan.push("libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify");
@@ -1040,7 +1157,7 @@ function phasesAfterLibraries(taskId: string, plan: readonly InstallPhase[]): vo
 }
 
 /** 一段假下载：逐步推进度，期间被取消即以 cancelled 拒绝。 */
-async function fakeDownload(taskId: string, files: number, bytesPerFile: number): Promise<void> {
+export async function fakeDownload(taskId: string, files: number, bytesPerFile: number): Promise<void> {
   for (let step = 1; step <= MOCK_INSTALL_STEPS; step++) {
     await sleep(MOCK_STEP_MS);
     if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
@@ -1194,7 +1311,7 @@ function importCoverImage(args: MockArgs): InstanceSettingsDto {
 
 // ---------------------------------------------------------------- 命令
 
-function manifestDto(): ManifestDto {
+function manifestDto(): ManifestWire {
   const versions: ManifestVersionDto[] = MANIFEST.map((v, i) => ({
     id: v.id,
     release_type: v.type,
@@ -1278,7 +1395,7 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
     dto: {
       id: name,
       status: "broken",
-      broken_reason: "缺少版本 JSON",
+      broken_reason: { kind: "missing_json" },
       mc_version: null,
       loaders: [],
       release_type: null,
@@ -1372,56 +1489,96 @@ function reinstallLoaderArg(args: MockArgs): boolean {
   return value;
 }
 
-/** 能原样装回的加载器，与后端 reinstallable_loader 同一套判定；装不回时给写进不可补全原因的说明。 */
-function reinstallableMockLoader(loaders: InstanceDto["loaders"]): { kind: LoaderChoice; version: string } | string {
+/** 补全或重新安装加载器被拒：reason 进 detail，message 是错误消息里接在后面的中文原文。 */
+interface MockRefusal {
+  reason: RepairRefusalDto;
+  message: string;
+}
+
+const repairRefused = (id: string, refusal: MockRefusal): IpcError => new IpcError("instance_failed", `实例 ${id} 无法补全：${refusal.message}`, { id, reason: refusal.reason });
+
+/** 能原样装回的加载器，与后端 reinstallable_loader 同一套判定；装不回时给原因。 */
+function reinstallableMockLoader(loaders: InstanceDto["loaders"]): { kind: LoaderChoice; version: string } | MockRefusal {
   const external = loaders.find((l) => l.kind === "optifine" || l.kind === "liteloader");
-  if (external !== undefined) return `已安装 ${external.kind === "optifine" ? "OptiFine" : "LiteLoader"}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失`;
+  if (external !== undefined) {
+    const loader = external.kind === "optifine" ? "OptiFine" : "LiteLoader";
+    return { reason: { kind: "external_loader", loader }, message: `已安装 ${loader}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失` };
+  }
   const primary = (["neoforge", "forge", "fabric", "quilt"] as const).flatMap((kind) => {
     const found = loaders.find((l) => l.kind === kind);
     return found === undefined ? [] : [{ kind, version: found.version }];
   })[0];
-  if (primary === undefined) return "未安装加载器，无需重新安装";
-  if (primary.version === null) return `无法读取 ${LOADER_NAMES[primary.kind]} 的版本号，不能按原样重新安装`;
+  if (primary === undefined) return { reason: { kind: "no_loader" }, message: "未安装加载器，无需重新安装" };
+  if (primary.version === null) {
+    const loader = LOADER_NAMES[primary.kind];
+    return { reason: { kind: "loader_version", loader }, message: `无法读取 ${loader} 的版本号，不能按原样重新安装` };
+  }
   return { kind: primary.kind, version: primary.version };
 }
 
 /** 重新安装加载器要装回的内容，与后端 loader_reinstall_request 一致，定不出来时报同样的不可补全。 */
 function mockLoaderReinstallSpec(instance: MockInstance): NonNullable<IncompleteDto["spec"]> {
   const { id, loaders, mc_version: mcVersion } = instance.dto;
-  const refuse = (reason: string) => new IpcError("instance_failed", `实例 ${id} 无法补全：${reason}`, { id, reason });
   const loader = reinstallableMockLoader(loaders);
-  if (typeof loader === "string") throw refuse(loader);
-  if (mcVersion === null) throw refuse("无法读取游戏版本号，不能按原样重新安装");
+  if ("reason" in loader) throw repairRefused(id, loader);
+  if (mcVersion === null) throw repairRefused(id, { reason: { kind: "game_version" }, message: "无法读取游戏版本号，不能按原样重新安装" });
   return { mc_version: mcVersion, loader: loader.kind, loader_version: loader.version };
 }
 
-/** 后端 broken_reason_text 给读不出来的版本 JSON 的前缀；mock 的损坏原因只存了这句话，按它认出是哪一种损坏。 */
-const UNREADABLE_JSON_PREFIX = "无法读取版本 JSON：";
+/** 与后端 broken_reason_text 同文：错误消息是中文原文。 */
+export function brokenMessage(reason: BrokenReasonDto): string {
+  switch (reason.kind) {
+    case "missing_json":
+      return "缺少版本 JSON";
+    case "parse":
+      return `版本 JSON 损坏：${reason.message}`;
+    case "unreadable":
+      return `无法读取版本 JSON：${reason.message}`;
+  }
+}
 
-/** 补全会以 instance_failed 拒绝时的原因、种类与改名目标，即列实例时的 unrepairable_reason、unrepairable_kind 与 rename_to。 */
+/** 「实例需要先修复」的错误消息里接在后面的原因。 */
+export function notReadyMessage(reason: NotReadyReasonDto): string {
+  return reason.kind === "incomplete" ? "实例未完成安装" : brokenMessage(reason);
+}
+
+function brokenReasonOf(instance: MockInstance): BrokenReasonDto {
+  const reason = instance.dto.broken_reason;
+  if (reason === null) throw new Error(`mock 实例 ${instance.dto.id} 标为损坏却没有原因`);
+  return reason;
+}
+
+/** 要从版本 JSON 推出工作目录的操作遇上损坏的实例时报的错，与后端同文。 */
+function versionJsonUnusable(instance: MockInstance): IpcError {
+  const { id } = instance.dto;
+  const reason = brokenMessage(brokenReasonOf(instance));
+  return new IpcError("instance_failed", `实例 ${id} 的版本 JSON 不可用：${reason}`, { id, reason });
+}
+
+/** 补全会以 instance_failed 拒绝时的判定（列实例给的 unrepairable）与错误消息里的原因。 */
 interface MockRepairRefusal {
-  reason: string;
-  kind: NonNullable<InstanceDto["unrepairable_kind"]>;
-  renameTo: string | null;
+  message: string;
+  unrepairable: UnrepairableDto;
 }
 
 /**
- * 补全会以 instance_failed 拒绝时报的原因；修得好为 null。列实例给的三个字段与补全的拒绝都取这一份，与后端的判定同序：
+ * 补全会以 instance_failed 拒绝时的判定；修得好为 null。列实例给的判定与补全的拒绝都取这一份，与后端的判定同序：
  * 先看整合包标记，再看版本 JSON 是不是读不出来（读不出来时不看记下的安装内容：照着重装最后也要把版本 JSON 写回那个读不出的
  * 位置），最后看有没有记下当初装的是什么。mock 不记安装记录，记下的安装内容只看安装标记。
  */
 function mockRepairRefusal(instance: MockInstance): MockRepairRefusal | null {
-  if (instance.dto.incomplete?.kind === "modpack") return { reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入", kind: "modpack", renameTo: null };
+  if (instance.dto.incomplete?.kind === "modpack") return { message: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入", unrepairable: { kind: "modpack" } };
   if (instance.dto.status !== "broken") return null;
-  const broken = instance.dto.broken_reason;
-  if (broken === null) throw new Error(`mock 实例 ${instance.dto.id} 标为损坏却没有原因`);
-  if (broken.startsWith(UNREADABLE_JSON_PREFIX)) return { reason: broken, kind: "unreadable", renameTo: null };
+  const broken = brokenReasonOf(instance);
+  if (broken.kind === "unreadable") return { message: brokenMessage(broken), unrepairable: { kind: "unreadable" } };
   const marked = instance.dto.incomplete?.kind === "install" ? instance.dto.incomplete.spec : null;
   if (marked !== null) return null;
-  const reason = `${broken}，且未记录原先安装的内容`;
-  const renameTo = broken === "缺少版本 JSON" ? renamableMisnamed(instance) : null;
-  if (renameTo === null) return { reason, kind: "no_record", renameTo: null };
-  return { reason: `${reason}。目录中有名为 ${renameTo}.json 的版本文件，将实例重命名为 ${renameTo} 后即可识别`, kind: "no_record", renameTo };
+  const message = `${brokenMessage(broken)}，且未记录原先安装的内容`;
+  const renameTo = broken.kind === "missing_json" ? renamableMisnamed(instance) : null;
+  return {
+    message: renameTo === null ? message : `${message}。目录中有名为 ${renameTo}.json 的版本文件，将实例重命名为 ${renameTo} 后即可识别`,
+    unrepairable: { kind: "no_record", rename_to: renameTo },
+  };
 }
 
 /** 与后端 renamable_to 一致：名字对不上的那份版本 JSON 的名字过得了这个实例改名时的校验（含与别的实例不分大小写重名）才提。 */
@@ -1449,10 +1606,10 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
   }
   try {
     const refusal = mockRepairRefusal(instance);
-    if (refusal !== null) throw new IpcError("instance_failed", `实例 ${id} 无法补全：${refusal.reason}`, { id, reason: refusal.reason });
+    if (refusal !== null) throw repairRefused(id, { reason: { kind: "unrepairable", unrepairable: refusal.unrepairable, broken_reason: instance.dto.broken_reason }, message: refusal.message });
     const marked = instance.dto.incomplete?.kind === "install" ? instance.dto.incomplete.spec : null;
     // 与后端一样：上次补全败在加载器自带的库上时，不带参数的补全也走重装，否则只会原样失败；装不回的照旧补全
-    const stuck = instance.dto.incomplete?.error?.code === "loader_library_missing" && typeof reinstallableMockLoader(instance.dto.loaders) !== "string";
+    const stuck = instance.dto.incomplete?.error?.code === "loader_library_missing" && !("reason" in reinstallableMockLoader(instance.dto.loaders));
     const spec = marked !== null ? marked : reinstallLoader || stuck ? mockLoaderReinstallSpec(instance) : null;
     const startedAt = Date.now();
     instance.dto.incomplete = spec
@@ -1613,8 +1770,9 @@ function heldActivity(instance: MockInstance, wanted: readonly InstanceActivity[
 const GAME_ACTIVITIES: readonly InstanceActivity[] = ["launching", "running"];
 
 /**
- * 与后端 ensure_shared_world_free 一致：实例锁只管自己，可游戏同时只跑一个。另一个也不隔离的实例正开着游戏时，
- * 它可能正打开着这份共用存档，报 instance_busy，detail 为那个实例与它的启动或运行。
+ * 与后端 ensure_shared_world_free 一致：实例锁只管自己，共用存档要另查别的实例的游戏。逐个看在启动或运行的各个实例，
+ * 不能看到第一局就停：先遇到的那一局隔离时，后面还可能有共用存档的。任一与它同为不隔离的实例正开着游戏，就可能正打开着
+ * 这份共用存档，报 instance_busy，detail 为遇到的第一个这样的实例与它的启动或运行。
  */
 function ensureSharedWorldFree(id: string): void {
   const key = id.toLowerCase();
@@ -1623,7 +1781,6 @@ function ensureSharedWorldFree(id: string): void {
     const game = heldActivity(other, GAME_ACTIVITIES);
     if (game === null) continue;
     if (!isolatedOf(requireInstance(id)) && !isolatedOf(other)) throw busyError(other.dto.id, game);
-    return;
   }
 }
 
@@ -1768,12 +1925,27 @@ async function backupWorld(args: MockArgs): Promise<BackupResultDto> {
     const found = requireWorld(instance, world);
     stage(taskId, `正在打包「${world}」`);
     await fakePack(taskId, packedSize(found));
-    const entry = backupEntry(freshBackupTime(id, world), "manual", packedSize(found), found.name);
-    setWorldBackups(id, world, [...worldBackups(id, world), entry]);
-    // 与后端一致：自动备份关着时不清理，手动备份不借机删以前的自动备份
-    const pruned = mockWorldBackupSettings().auto ? pruneBackups({ scope: backupScope(id), world, file: entry.file }) : 0;
-    return { backup: entry, pruned };
+    return recordManualBackup(instance, found);
   });
+}
+
+/** 写进一份手动备份并按保留策略清理，与后端 backup_world 以手动方式写成之后的那一段一致。 */
+function recordManualBackup(instance: MockInstance, found: WorldDto): BackupResultDto {
+  const id = instance.dto.id;
+  const entry = backupEntry(freshBackupTime(id, found.dir_name), "manual", packedSize(found), found.name);
+  setWorldBackups(id, found.dir_name, [...worldBackups(id, found.dir_name), entry]);
+  // 与后端一致：自动备份关着时不清理，手动备份不借机删以前的自动备份
+  const pruned = mockWorldBackupSettings().auto ? pruneBackups({ scope: backupScope(id), world: found.dir_name, file: entry.file }) : 0;
+  return { backup: entry, pruned };
+}
+
+/**
+ * 升级前的存档备份：不占实例（升级已占着），只把一份手动备份记进备份表并按保留策略清理，打包的假进度由调用方推。
+ * 存档不在报 world_not_found，与后端同一处。
+ */
+export function recordMockManualBackup(id: string, world: string): WorldBackupDto {
+  const instance = requireInstance(id);
+  return recordManualBackup(instance, requireWorld(instance, world)).backup;
 }
 
 /**
@@ -1854,7 +2026,7 @@ async function exportWorld(args: MockArgs): Promise<ExportResultDto> {
  */
 export const mockRevealedPaths: string[] = [];
 
-/** 这次运行里导出存档、导出整合包写成的文件；与后端一样，「打开所在文件夹」只放行这些与备份区里的路径。 */
+/** 这次运行里导出存档、整合包与诊断包写成的文件；与后端一样，「打开所在文件夹」只放行这些与备份区里的路径。 */
 const exportedFiles = new Set<string>();
 
 export function recordMockExport(path: string): void {
@@ -1915,7 +2087,7 @@ const MOCK_DATA_FORMAT = 1;
 /** 假游戏目录里数据格式记号的问题：比这一版新（supported 取这一版的号），或记号读不懂。其余字段同对应的拦截项。 */
 export type MockGameDirDataProblem =
   | ({ kind: "data_too_new" } & Omit<GameDirDataTooNewDto, "path" | "supported">)
-  | ({ kind: "data_format_unreadable" } & Omit<DataFormatUnreadableDto, "path">);
+  | ({ kind: "data_format_unreadable" } & Omit<DataFormatUnreadableDto<StampProblemDto>, "path">);
 
 /** 登记过记号问题的假游戏目录；没登记的目录，记号与这一版相符或还没有记号。 */
 let gameDirDataProblems: { path: string; problem: MockGameDirDataProblem }[] = [];
@@ -1930,7 +2102,7 @@ export function setMockGameDirDataProblem(path: string, problem: MockGameDirData
 }
 
 /** 目标游戏目录的记号问题对应的拦截项；没登记过问题时为 null。 */
-function dataFormatBlocker(target: string): MoveBlockerDto | null {
+function dataFormatBlocker(target: string): MoveBlockerDto<StampProblemDto> | null {
   const entry = gameDirDataProblems.find((e) => samePath(e.path, target));
   if (entry === undefined) return null;
   const { problem } = entry;
@@ -1947,12 +2119,9 @@ function movedBackups(id: string): { count: number; bytes: number } {
   };
 }
 
-function previewMove(id: string, rawTarget: string): MovePreviewDto {
+function previewMove(id: string, rawTarget: string): MovePreviewDto<StampProblemDto> {
   const instance = requireInstance(id);
-  if (instance.dto.status === "broken") {
-    const reason = instance.dto.broken_reason ?? "版本 JSON 不可用";
-    throw new IpcError("instance_failed", `实例 ${id} 的版本 JSON 不可用：${reason}`, { id, reason });
-  }
+  if (instance.dto.status === "broken") throw versionJsonUnusable(instance);
   const target = validateMockMoveTarget(rawTarget);
   const source = mockGameDir();
   const sameVolume = volumeOf(source) === volumeOf(target);
@@ -1966,7 +2135,7 @@ function previewMove(id: string, rawTarget: string): MovePreviewDto {
   // 同卷只算补过去的共用文件；跨卷实例与备份也要复制一份
   const required = sameVolume ? dependencyTotal : dependencyTotal + instance.sizeBytes + moved.bytes;
   const available = freeBytesOf(target);
-  const blockers: MoveBlockerDto[] = [];
+  const blockers: MoveBlockerDto<StampProblemDto>[] = [];
   // 目标就是原处或在实例目录里面时，别的检查都无从谈起
   if (samePath(target, source)) blockers.push({ kind: "same_directory" });
   else if (isMockPathWithin(target, `${source}\\versions\\${id}`)) blockers.push({ kind: "target_inside_source" });
@@ -2071,17 +2240,21 @@ async function moveInstance(args: MockArgs): Promise<MoveOutcomeDto> {
     instances = instances.filter((i) => i.dto.id !== id);
     forgetMockMods(id);
     forgetMockLaunchRecords(id);
-    const followUps: MoveFollowUpDto[] = [];
+    // 整合包记录、备份与更新记录在实例目录里，随实例一起走
+    forgetMockModpackSync(id);
+    forgetMockUpgradeRecord(id);
+    const followUps: MoveFollowUpDto<MoveFollowUpReasonDto>[] = [];
+    const failed = (text: string): MoveFollowUpReasonDto => ({ kind: "failed", cause: { kind: "other", text } });
     // 与改名共用同一处失败注入：游玩记录、存档备份没跟过去时照成功返回，记成待提示的一项
     const lag = takeMockPlayRecordsFailure();
-    if (lag !== null) followUps.push({ kind: "play_records", reason: lag });
+    if (lag !== null) followUps.push({ kind: "play_records", reason: failed(lag) });
     const stuck = pendingBackupsMoveFailure;
     pendingBackupsMoveFailure = null;
     if (stuck === null) delete backups[id];
-    else followUps.push({ kind: "world_backups", reason: stuck });
+    else followUps.push({ kind: "world_backups", reason: failed(stuck) });
     const baseRecordFailure = pendingMoveBaseRecordFailure;
     pendingMoveBaseRecordFailure = null;
-    if (baseRecordFailure !== null) followUps.push({ kind: "base_record", reason: baseRecordFailure });
+    if (baseRecordFailure !== null) followUps.push({ kind: "base_record", reason: failed(baseRecordFailure) });
     recordMockMovedVersions(preview.target, [id, ...preview.bases_to_copy]);
     // 配置在文件与记录都移好之后才改、才存；存不上同样照成功返回，原目录里的引用与目录列表都还是移动前的样子
     const configFailure = pendingMoveConfigFailure;
@@ -2092,7 +2265,7 @@ async function moveInstance(args: MockArgs): Promise<MoveOutcomeDto> {
       forgetMockPinnedInstance(id);
       followMockSelection(id, null);
       if (registered) addExtraDirectory(preview.target_name, preview.target);
-    } else followUps.push({ kind: "config", reason: configFailure });
+    } else followUps.push({ kind: "config", reason: failed(configFailure) });
     return { id, source: preview.source, target: preview.target, target_name: preview.target_name, registered, follow_ups: followUps };
   } finally {
     endMockTask(taskId);
@@ -2127,10 +2300,7 @@ export const handlers: MockHandlers = {
   list_instance_content: (args) => {
     const id = str(args, "id");
     const instance = requireInstance(id);
-    if (instance.dto.status === "broken") {
-      const reason = instance.dto.broken_reason ?? "版本 JSON 不可用";
-      throw new IpcError("instance_failed", `实例 ${id} 的版本 JSON 不可用：${reason}`, { id, reason });
-    }
+    if (instance.dto.status === "broken") throw versionJsonUnusable(instance);
     return instance.content;
   },
 
@@ -2212,6 +2382,8 @@ export const handlers: MockHandlers = {
       }
       // 目录已不在时也清：残留的记录会被之后新建的同名实例继承
       forgetMockLaunchRecords(id);
+      forgetMockModpackSync(id);
+      forgetMockUpgradeRecord(id);
       pins = pins.filter((pin) => pin !== id);
       forgetMockPinnedInstance(id);
       followMockSelection(id, null);
@@ -2236,7 +2408,7 @@ export const handlers: MockHandlers = {
       if (id === newName) return { id };
       ensureNoDependents(id);
       const misnamed = instance.misnamedJson;
-      if (instance.dto.status === "broken" && instance.dto.broken_reason === "缺少版本 JSON" && misnamed !== null && misnamed.name === newName) {
+      if (instance.dto.broken_reason?.kind === "missing_json" && misnamed !== null && misnamed.name === newName) {
         // 改成那份版本 JSON 的名字后，后端按 <id>/<id>.json 就认得出它；未完成标记在实例目录里，照旧留着
         instance.dto = { ...readyDto(newName, misnamed.mcVersion, misnamed.loaders, misnamed.javaMajor, instance.dto.created_at), incomplete: instance.dto.incomplete };
         instance.misnamedJson = null;
@@ -2244,7 +2416,9 @@ export const handlers: MockHandlers = {
         instance.dto = { ...instance.dto, id: newName };
       }
       renameMockMods(id, newName);
+      renameMockUpgradeRecord(id, newName);
       renameMockLaunchRecords(id, newName);
+      renameMockModpackSync(id, newName);
       // 隔离实例的备份按实例 id 分目录，改名时并到新名字下；共用的那一层不动
       const stuck = pendingBackupsMoveFailure;
       pendingBackupsMoveFailure = null;
@@ -2346,12 +2520,9 @@ export const handlers: MockHandlers = {
     const resolve = () => {
       const instance = requireInstance(id);
       // 工作目录要从版本 JSON 推出来，版本 JSON 坏了的实例只能打开实例目录本身。
-      if (target !== "instance" && instance.dto.status === "broken") {
-        const reason = instance.dto.broken_reason ?? "版本 JSON 不可用";
-        throw new IpcError("instance_failed", `实例 ${id} 的版本 JSON 不可用：${reason}`, { id, reason });
-      }
+      if (target !== "instance" && instance.dto.status === "broken") throw versionJsonUnusable(instance);
       if (target === "world" && !instance.content.worlds.some((w) => w.dir_name === world)) {
-        throw invalid("world", "not_found", `存档 ${world} 不存在`);
+        throw invalid("world", "world_missing", `存档 ${world} 不存在`, { world });
       }
     };
     // 工作目录下的子目录不存在时后端会先建出来，建目录期间占住实例，免得改名、删除进行中按旧路径建出空目录。
@@ -2386,9 +2557,9 @@ interface InstancesSnapshot {
 
 // 实例此刻在做的事只在进程内有意义：刷新等于启动器重启，不存。默认设置在后端存于数据目录，跟着实例一起存。
 // 版本 4：实例多了直达能力，另存存档备份表与默认设置。版本 5：实例多了卡面图片目录里的文件。
-// 版本 6：实例多了目录里名字对不上的版本 JSON。
+// 版本 6：实例多了目录里名字对不上的版本 JSON。版本 7：损坏原因由一句话改成种类加参数。
 export const persist: MockPersist = {
-  version: 6,
+  version: 7,
   snapshot: (): InstancesSnapshot => ({ instances, pins, template, backups }),
   restore: (data) => {
     const saved = data as InstancesSnapshot;

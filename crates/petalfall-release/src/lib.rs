@@ -14,8 +14,12 @@
 //! - [`data_format`]：数据格式号与记号文件的读法。
 //! - [`handoff`]：安装引导程序交给启动器的换通道记录。
 //! - [`install_policy`]：安装引导程序的判定表。
+//!
+//! [`ui_language`] 与发布无关：系统显示语言对应哪种界面语言，启动器与安装引导程序也要用同一条规则，所以放在两边都
+//! 依赖的这个 crate 里。
 
 pub mod data_format;
 pub mod handoff;
 pub mod install_policy;
 pub mod order;
+pub mod ui_language;

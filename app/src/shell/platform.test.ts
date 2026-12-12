@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { callsOf, resetRecorder } from "../test/launcher";
-import { gameDirectoryCommands, launcherFolderCommands, pickDirectory, pickFile, pickSaveFile, withExtension } from "./platform";
+import { gameDirectoryCommands, launcherFolderCommands, pickDirectory, pickFile, pickFolder, pickSaveFile, withExtension } from "./platform";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 const dialog = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn() }));
@@ -63,6 +63,22 @@ describe("游戏目录与选择文件夹", () => {
       [{ directory: true, multiple: false, defaultPath: "C:\\Users\\a\\Downloads", title: "选择已下载文件所在的文件夹" }],
       [{ directory: true, multiple: false, defaultPath: "C:\\Users\\a\\.minecraft" }],
     ]);
+  });
+
+  it("不带默认位置的选择文件夹：只选一个文件夹，带上标题；取消为 null", async () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    dialog.open.mockResolvedValueOnce("D:\\游戏\\启动器数据").mockResolvedValueOnce(null);
+    await expect(pickFolder("选择其他启动器或实例所在的文件夹")).resolves.toBe("D:\\游戏\\启动器数据");
+    await expect(pickFolder("选择其他启动器或实例所在的文件夹")).resolves.toBeNull();
+    expect(dialog.open.mock.calls).toEqual([
+      [{ directory: true, multiple: false, title: "选择其他启动器或实例所在的文件夹" }],
+      [{ directory: true, multiple: false, title: "选择其他启动器或实例所在的文件夹" }],
+    ]);
+  });
+
+  it("不带默认位置的选择文件夹在浏览器预览里同样明确拒绝，也不去调对话框", async () => {
+    await expect(pickFolder("选择其他启动器或实例所在的文件夹")).rejects.toThrow("浏览器预览里没有系统的选择文件夹对话框");
+    expect(dialog.open).not.toHaveBeenCalled();
   });
 });
 

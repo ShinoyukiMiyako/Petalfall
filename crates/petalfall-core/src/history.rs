@@ -75,7 +75,7 @@ pub enum HistoryEvent {
         at: i64,
         reverted_event: String,
     },
-    /// 移除：`files` 为本次从磁盘删掉的文件名（磁盘上的原名，禁用态带 `.disabled`）。
+    /// 移除：`files` 为本次从 mods 目录移走的文件名（磁盘上的原名，禁用态带 `.disabled`）。
     Remove {
         id: String,
         at: i64,
@@ -211,14 +211,32 @@ pub struct RollbackCheck {
     pub event_id: String,
     /// 是否可回滚。
     pub can_rollback: bool,
-    /// 不可回滚时的中文原因；可回滚为 `None`。
-    pub reason: Option<String>,
+    /// 不可回滚的原因；可回滚为 `None`。
+    pub reason: Option<RollbackBlock>,
+}
+
+/// 一条事件不可回滚的原因：哪一种情形加上它的参数，句子由界面按语言写（`app/src/copy/backend-reasons.ts`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RollbackBlock {
+    /// 这次更新已回滚过。
+    Reverted,
+    /// 更新装上的 `file_name` 之后又更新过，要先回滚之后的那次。
+    Superseded { file_name: String },
+    /// 更新留下的备份文件 `backup` 已不在 mods 目录里。
+    BackupMissing { backup: String },
+    /// 安装事件没有备份可回滚。
+    Install,
+    /// 移除事件没有备份可回滚。
+    Remove,
+    /// 回滚事件本身不可再回滚。
+    Rollback,
 }
 
 /// 收集已被回滚撤销过的事件 id。
 ///
 /// 回滚过的更新不能再滚一次：备份此时已改回原名，重复回滚等于把「当前正在用的文件」当新文件删掉。
-fn reverted_event_ids(history: &History) -> HashSet<&str> {
+pub(crate) fn reverted_event_ids(history: &History) -> HashSet<&str> {
     history
         .events
         .iter()
@@ -364,7 +382,7 @@ impl Petalfall {
             .events
             .iter()
             .map(|event| {
-                let (can_rollback, reason) = match event {
+                let reason = match event {
                     HistoryEvent::Update {
                         id,
                         file_name,
@@ -374,33 +392,24 @@ impl Petalfall {
                     } => {
                         let backup = update_backup(old_file, backup_file.as_deref());
                         if reverted.contains(id.as_str()) {
-                            (false, Some("该更新已回滚".to_owned()))
+                            Some(RollbackBlock::Reverted)
                         } else if superseded.contains(id.as_str()) {
-                            (
-                                false,
-                                Some(format!("{file_name} 之后又更新过，请先回滚之后的那次更新")),
-                            )
+                            Some(RollbackBlock::Superseded {
+                                file_name: file_name.clone(),
+                            })
                         } else if backups.contains(&backup) {
-                            (true, None)
+                            None
                         } else {
-                            (false, Some(format!("备份文件 {backup} 已不在 mods 目录里")))
+                            Some(RollbackBlock::BackupMissing { backup })
                         }
                     }
-                    HistoryEvent::Install { .. } => (
-                        false,
-                        Some("安装事件不支持回滚，请直接移除对应文件".to_owned()),
-                    ),
-                    HistoryEvent::Remove { .. } => (
-                        false,
-                        Some("移除事件不支持回滚，文件已从磁盘删除".to_owned()),
-                    ),
-                    HistoryEvent::Rollback { .. } => {
-                        (false, Some("回滚事件本身不可再回滚".to_owned()))
-                    }
+                    HistoryEvent::Install { .. } => Some(RollbackBlock::Install),
+                    HistoryEvent::Remove { .. } => Some(RollbackBlock::Remove),
+                    HistoryEvent::Rollback { .. } => Some(RollbackBlock::Rollback),
                 };
                 RollbackCheck {
                     event_id: event.id().to_owned(),
-                    can_rollback,
+                    can_rollback: reason.is_none(),
                     reason,
                 }
             })
@@ -842,14 +851,16 @@ mod tests {
         let blocked = RollbackCheck {
             event_id: "2-001".to_owned(),
             can_rollback: false,
-            reason: Some("备份文件 sodium-0.5.3.jar.old 已不在 mods 目录里".to_owned()),
+            reason: Some(RollbackBlock::BackupMissing {
+                backup: "sodium-0.5.3.jar.old".to_owned(),
+            }),
         };
         let json = serde_json::to_value(&blocked).unwrap();
         assert_eq!(json["event_id"], "2-001");
         assert_eq!(json["can_rollback"], false);
         assert_eq!(
             json["reason"],
-            "备份文件 sodium-0.5.3.jar.old 已不在 mods 目录里"
+            serde_json::json!({ "kind": "backup_missing", "backup": "sodium-0.5.3.jar.old" })
         );
 
         let ok = RollbackCheck {
@@ -1119,7 +1130,7 @@ mod tests {
         let after = petalfall.rollback_checks(VERSION_ID).await.unwrap();
         assert_eq!(after.len(), 3);
         assert!(!after[1].can_rollback);
-        assert_eq!(after[1].reason.as_deref(), Some("该更新已回滚"));
+        assert_eq!(after[1].reason, Some(RollbackBlock::Reverted));
         let err = petalfall.rollback(VERSION_ID, "200-001").await.unwrap_err();
         let (path, reason) = refusal(&err);
         assert_eq!(path, store.path());
@@ -1179,8 +1190,10 @@ mod tests {
         let checks = petalfall.rollback_checks(VERSION_ID).await.unwrap();
         assert!(!checks[0].can_rollback);
         assert_eq!(
-            checks[0].reason.as_deref(),
-            Some("备份文件 sodium-0.5.3.jar.old 已不在 mods 目录里")
+            checks[0].reason,
+            Some(RollbackBlock::BackupMissing {
+                backup: "sodium-0.5.3.jar.old".to_owned()
+            })
         );
     }
 
@@ -1339,8 +1352,10 @@ mod tests {
         let checks = petalfall.rollback_checks(VERSION_ID).await.unwrap();
         assert!(!checks[1].can_rollback);
         assert_eq!(
-            checks[1].reason.as_deref(),
-            Some("lib-1.1.jar 之后又更新过，请先回滚之后的那次更新")
+            checks[1].reason,
+            Some(RollbackBlock::Superseded {
+                file_name: "lib-1.1.jar".to_owned()
+            })
         );
         assert!(checks[2].can_rollback);
 
@@ -1652,22 +1667,18 @@ mod tests {
         let event_ids: Vec<&str> = history.events.iter().map(HistoryEvent::id).collect();
         assert_eq!(check_ids, event_ids, "检查结果必须与历史逐条对齐");
 
-        assert_eq!(
-            checks[0].reason.as_deref(),
-            Some("安装事件不支持回滚，请直接移除对应文件")
-        );
+        assert_eq!(checks[0].reason, Some(RollbackBlock::Install));
         assert!(checks[1].can_rollback);
         assert_eq!(checks[1].reason, None);
         assert!(!checks[2].can_rollback);
         assert_eq!(
-            checks[2].reason.as_deref(),
-            Some("备份文件 gone-1.0.jar.old 已不在 mods 目录里")
+            checks[2].reason,
+            Some(RollbackBlock::BackupMissing {
+                backup: "gone-1.0.jar.old".to_owned()
+            })
         );
-        assert_eq!(
-            checks[3].reason.as_deref(),
-            Some("移除事件不支持回滚，文件已从磁盘删除")
-        );
-        assert_eq!(checks[4].reason.as_deref(), Some("回滚事件本身不可再回滚"));
+        assert_eq!(checks[3].reason, Some(RollbackBlock::Remove));
+        assert_eq!(checks[4].reason, Some(RollbackBlock::Rollback));
         assert_eq!(checks.iter().filter(|c| c.can_rollback).count(), 1);
     }
 

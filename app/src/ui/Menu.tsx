@@ -36,7 +36,7 @@ export interface MenuItem {
 export type MenuEntry = MenuItem | { kind: "separator" } | { kind: "group"; label: string };
 
 /** 一个菜单里可操作项的上限：再多就该拆成弹窗或分区。 */
-export const MENU_MAX_ACTIONS = 10;
+export const MENU_MAX_ACTIONS = 12;
 
 export type MenuOpenedBy = "keyboard" | "keyboard-last" | "pointer";
 

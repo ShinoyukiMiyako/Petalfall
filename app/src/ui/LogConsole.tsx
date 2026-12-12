@@ -16,12 +16,12 @@ import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "../art/Icon";
 import { clock } from "../domain/format";
-import { APP_NAME } from "../lib/app-info";
 import { fade, insertItemFade, popMark, scrollGlide, SPRING_PARAMS, springAt, springs, tweenAt } from "../lib/motion";
 import { cssVars, cx } from "../lib/util";
 import { Appear } from "./Appear";
 import { Button } from "./Button";
 import { CardHeader } from "./CardHeader";
+import { LOG_COPY } from "./copy";
 import { IconButton } from "./IconButton";
 import { CopyButton, type CopyHandler } from "./KV";
 import styles from "./LogConsole.module.css";
@@ -42,11 +42,11 @@ export interface LogConsoleLine {
 export type LogLevelFilter = "all" | "warn" | "error";
 export type LogSourceFilter = "all" | "launcher" | "game";
 
-export const LOG_LEVEL_FILTER_LABEL = { all: "全部", warn: "警告及以上", error: "错误" } as const satisfies Readonly<Record<LogLevelFilter, string>>;
-export const LOG_SOURCE_FILTER_LABEL = { all: "全部来源", launcher: APP_NAME, game: "游戏" } as const satisfies Readonly<Record<LogSourceFilter, string>>;
+export const LOG_LEVEL_FILTER_LABEL: Readonly<Record<LogLevelFilter, string>> = LOG_COPY.level;
+export const LOG_SOURCE_FILTER_LABEL: Readonly<Record<LogSourceFilter, string>> = LOG_COPY.source;
 
 const LEVEL_TEXT = { info: "INFO", warn: "WARN", error: "ERROR" } as const satisfies Readonly<Record<LogLevel, string>>;
-const SOURCE_TEXT = { launcher: APP_NAME, game: "Game" } as const satisfies Readonly<Record<LogSource, string>>;
+const SOURCE_TEXT = { launcher: LOG_COPY.source.launcher, game: "Game" } as const satisfies Readonly<Record<LogSource, string>>;
 
 /** 不换行时的固定行高：18 行高 + 上下各 2 内边距。 */
 export const LOG_ROW_HEIGHT = 22;
@@ -233,7 +233,7 @@ function useErrorAnnouncer(lines: readonly LogConsoleLine[]): { text: string; se
       lastAnnounced.current = Date.now();
       const count = pending.current;
       pending.current = 0;
-      setMessage((prev) => ({ text: `新增 ${count} 条错误`, seq: prev.seq + 1 }));
+      setMessage((prev) => ({ text: LOG_COPY.newErrors(count), seq: prev.seq + 1 }));
     };
     const wait = lastAnnounced.current + ERROR_ANNOUNCE_INTERVAL_MS - Date.now();
     if (wait <= 0) announce();
@@ -542,6 +542,7 @@ export function LogConsole({
   };
 
   const lastIndex = shown.length - 1;
+  const omittedNote = LOG_COPY.omitted(omitted);
   // 这一次渲染换了筛选或换行：说明条因此收起时，后面的行或说明在同一次提交里就整批换上、排到了条底下，
   // 条当帧撤掉，不在新内容上原地淡出。会话换了之类不是用户切换带出的收起照常淡出
   const userSwitched = committed.current.level !== level || committed.current.source !== source || committed.current.wrap !== wrap;
@@ -566,16 +567,16 @@ export function LogConsole({
             <>
               <CopyButton
                 text={() => formatLogLines(shown)}
-                label="复制当前显示的日志"
-                copiedLabel={`已复制 ${shown.length} 行`}
+                label={LOG_COPY.copy}
+                copiedLabel={LOG_COPY.copied(shown.length)}
                 onCopy={onCopy}
                 feedbackMs={copyFeedbackMs}
                 disabled={shown.length === 0}
               />
               {onOpenFolder !== undefined && (
-                <IconButton icon="folder" label="打开日志文件夹" size="sm" disabledReason={openFolderDisabledReason} onClick={onOpenFolder} />
+                <IconButton icon="folder" label={LOG_COPY.openFolder} size="sm" disabledReason={openFolderDisabledReason} onClick={onOpenFolder} />
               )}
-              <IconButton icon="list" label="自动换行" size="sm" pressed={wrap} onClick={() => setWrap((w) => !w)} />
+              <IconButton icon="list" label={LOG_COPY.wrap} size="sm" pressed={wrap} onClick={() => setWrap((w) => !w)} />
             </>
           }
         />
@@ -587,7 +588,7 @@ export function LogConsole({
           className={styles.scroller}
           role="log"
           aria-live="off"
-          aria-label="日志输出"
+          aria-label={LOG_COPY.region}
           tabIndex={0}
           onScroll={onScroll}
           onWheel={takeOver}
@@ -601,11 +602,13 @@ export function LogConsole({
             {omittedShown && (
               <div ref={omittedRef} className={styles.omitted}>
                 <span className={styles.omittedText}>
-                  较早的 <span className={styles.omittedCount}>{omitted}</span> 行已省略，完整日志见 latest.log
+                  {omittedNote.lead}
+                  <span className={styles.omittedCount}>{omitted}</span>
+                  {omittedNote.tail}
                 </span>
                 {onOpenLogFile !== undefined && (
                   <Button variant="ghost" size="sm" icon="file-text" onClick={onOpenLogFile}>
-                    打开日志文件
+                    {LOG_COPY.openFile}
                   </Button>
                 )}
               </div>
@@ -645,7 +648,7 @@ export function LogConsole({
           {!stuck && (
             <motion.button key="jump" type="button" className={styles.jump} onClick={stickToBottom} {...(reduced ? insertItemFade : JUMP_MOTION)}>
               <Icon name="chevron-down" size={16} />
-              跳到最新
+              {LOG_COPY.jumpToLatest}
             </motion.button>
           )}
         </AnimatePresence>

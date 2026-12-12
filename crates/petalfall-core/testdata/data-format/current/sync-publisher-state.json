@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "pack_id": "lotus-survival",
+  "signer": "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+  "backup_keys": [
+    "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3"
+  ],
+  "epoch": 2,
+  "serial": 5,
+  "manifest_url": "https://pack.lotus.example.org/manifest.json",
+  "files_base": "https://files.lotus.example.org/files/",
+  "published_files": [
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+  ],
+  "backup_exported_at": 1767225600
+}

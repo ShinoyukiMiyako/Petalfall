@@ -1,0 +1,42 @@
+{
+  "format": "petalfall-revocations",
+  "serial": 4,
+  "issued_at": "2026-12-21T08:00:00Z",
+  "entries": [
+    {
+      "kind": "future_entry_kind",
+      "action": "block",
+      "payload": 42
+    },
+    {
+      "kind": "project",
+      "action": "quarantine_future",
+      "platform": "modrinth",
+      "project_id": "ProjFuture"
+    },
+    {
+      "kind": "version",
+      "action": "warn_only_future",
+      "platform": "modrinth",
+      "project_id": "ProjV",
+      "version_id": "VerFuture"
+    },
+    {
+      "kind": "file",
+      "action": "flag_future",
+      "sha1": "1111111111111111111111111111111111111111"
+    },
+    {
+      "kind": "switch",
+      "action": "stop_future_mode",
+      "from": "not-a-semver",
+      "to": "2.0.0"
+    },
+    {
+      "kind": "switch",
+      "action": "stop_auto",
+      "from": "1.0.0",
+      "to": "also-bad-semver"
+    }
+  ]
+}

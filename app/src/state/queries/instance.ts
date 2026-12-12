@@ -6,13 +6,16 @@ import { lastCrash, lastLaunchLog, type CrashReportDto, type LaunchLogDto } from
 import { listHistory, rollbackChecks, type HistoryEvent, type RollbackCheck } from "../../ipc/history";
 import { getInstanceSettings, listInstanceContent, previewInstanceMove, type InstanceContentDto, type MovePreviewDto } from "../../ipc/instances";
 import { previewModpackExport, type ModpackExportPreviewDto } from "../../ipc/modpack";
-import { checkUpdates, listMods, modUpdateChangelog, type InstalledMod, type ModChangelog, type UpdateCandidate } from "../../ipc/mods";
+import { checkUpdates, listMods, modDependencyReport, modUpdateChangelog, type InstalledMod, type ModChangelog, type ModDependencyReport, type UpdateCandidate } from "../../ipc/mods";
 import { invalidate, resources, useResource, type ResourceResult } from "../resource";
+import { wordedMovePreview, wordedRollbackCheck } from "../worded-reasons";
 
 export type { CrashClueDto, CrashReportDto, CrashSuspectDto, LaunchLogDto } from "../../ipc/diagnostics";
 export type { HistoryEvent, RollbackCheck } from "../../ipc/history";
 export type { InstanceContentDto, MoveBlockerDto, MovePreviewDto, PackDto, ResourcePackDto, ShaderPackDto, WorldDto } from "../../ipc/instances";
-export type { InstalledMod, ModChangelog, ModMetadata, ModSource, UpdateCandidate, UpdateHold } from "../../ipc/mods";
+export type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyNode, ModDependencyReport, ModMetadata, ModSource, RepairTarget, UnresolvedRequirement, UpdateCandidate, UpdateHold } from "../../ipc/mods";
+/** 补装计划只在点「安装缺少的前置」时联网算一次，结果直接交给确认框，不进资源缓存。 */
+export { planDependencyRepair } from "../../ipc/mods";
 export { EXPORT_EXTRAS } from "../../ipc/modpack";
 export type { ExportBundledModDto, ExportExtra, ExportExtraStatDto, ModpackExportOptions, ModpackExportPreviewDto } from "../../ipc/modpack";
 
@@ -37,6 +40,11 @@ export function useInstanceMods(id: string | null): ResourceResult<InstalledMod[
   return useResource(key("mods", id), () => readMods(need(id)));
 }
 
+/** mods:<id>:deps —— 依赖体检；随 mods:<id> 前缀一起失效。Mod 页重读列表时要一并 refresh。 */
+export function useModDependencies(id: string | null): ResourceResult<ModDependencyReport> {
+  return useResource(key("mods", id, "deps"), () => modDependencyReport(need(id)));
+}
+
 /** content:<id> —— 资源包、光影、存档；装资源包、光影、数据包后与游戏退出后失效。 */
 export function useInstanceContent(id: string | null): ResourceResult<InstanceContentDto> {
   return useResource(key("content", id), () => listInstanceContent(need(id)));
@@ -54,7 +62,7 @@ export function useHistory(id: string | null): ResourceResult<HistoryEvent[]> {
 
 /** history:<id>:checks —— 与 useHistory 逐条对齐，决定回滚按钮可用与原因。 */
 export function useRollbackChecks(id: string | null): ResourceResult<RollbackCheck[]> {
-  return useResource(key("history", id, "checks"), () => rollbackChecks(need(id)));
+  return useResource(key("history", id, "checks"), async () => (await rollbackChecks(need(id))).map(wordedRollbackCheck));
 }
 
 /** crash:<id> —— 最近一次崩溃报告；没有崩溃过为 null。下一次崩溃时失效。 */
@@ -98,7 +106,7 @@ export function useInstanceMovePreview(id: string, target: string | null): Resou
     fresh.current = k;
     invalidate(k);
   }
-  return useResource(k, () => previewInstanceMove(id, need(target)));
+  return useResource(k, async () => wordedMovePreview(await previewInstanceMove(id, need(target))));
 }
 
 /**

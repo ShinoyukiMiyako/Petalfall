@@ -1,0 +1,56 @@
+{
+  "format": "petalfall-revocations",
+  "serial": 3,
+  "issued_at": "2026-12-20T08:00:00Z",
+  "future_top_level_key": {
+    "note": "ignored by older versions"
+  },
+  "entries": [
+    {
+      "kind": "project",
+      "action": "block",
+      "platform": "modrinth",
+      "project_id": "AANobbMI"
+    },
+    {
+      "kind": "version",
+      "action": "block",
+      "platform": "curseforge",
+      "project_id": "925200",
+      "version_id": "5512345"
+    },
+    {
+      "kind": "file",
+      "action": "block",
+      "sha1": "0123456789ABCDEF0123456789abcdef01234567",
+      "sha512": "CF83E1357EEFB8BDF1542850D66D8007D620E4050B5715DC83F4A921D36CE9CE47D0D13C5D85F2B0FF8318D2877EEC2F63B931BD47417A81A538327AF927DA3E"
+    },
+    {
+      "kind": "file",
+      "action": "block",
+      "sha1": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "kind": "file",
+      "action": "block",
+      "sha512": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "kind": "switch",
+      "action": "stop_auto",
+      "from": "1.0.0-beta.1",
+      "to": "1.0.2"
+    },
+    {
+      "kind": "switch",
+      "action": "stop_source",
+      "platform": "curseforge",
+      "from": "1.0.0"
+    },
+    {
+      "kind": "switch",
+      "action": "stop_apply",
+      "to": "0.9.9"
+    }
+  ]
+}

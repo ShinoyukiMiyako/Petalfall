@@ -12,7 +12,7 @@ import { useState } from "react";
 import { Icon, type IconName } from "../../art/Icon";
 import { ACTION_ERROR, lockReason, modpackLabel, TOAST_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
-import { formatPlaytimeShort, formatRelative } from "../../domain/format";
+import { formatPlaytimeShort, formatRelativeLabel } from "../../domain/format";
 import { locksOf } from "../../domain/instance-locks";
 import { useCoverBackdrop, useInstanceCover } from "../../launch/cover";
 import { InstanceAvatar } from "../../launch/InstanceAvatar";
@@ -21,7 +21,8 @@ import { popMark } from "../../lib/motion";
 import { useNav } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
-import { busyInstanceId, canPinMore, findInstance } from "../../state/selectors";
+import { checksModpackUpdate, useKnownModpackUpdate } from "../../state/queries/modpack-follow";
+import { activeSession, canPinMore, findInstance } from "../../state/selectors";
 import { Appear } from "../../ui/Appear";
 import { Card, CardTitleButton } from "../../ui/Card";
 import { Cover } from "../../ui/Cover";
@@ -33,6 +34,7 @@ import { Tag } from "../../ui/Tag";
 import { Tooltip } from "../../ui/Tooltip";
 import { LOCK_REASON } from "../instance/copy";
 import { useDeleteInstance } from "../instance/delete";
+import { MODPACK_CARD_COPY } from "../instance/modpack/copy";
 import { isCrashActive } from "../instance/model";
 import { MoveInstanceModal } from "../instance/MoveInstanceModal";
 import { moveReason } from "../instance/ops";
@@ -55,9 +57,13 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
   // 每张卡只订阅自己用到的几样判定结果（都是布尔值或字符串）：下载进度与游戏日志不让实例库的卡片跟着重渲染
   const live = useLauncherSelector((s) => findInstance(s, id) !== undefined);
   const current = useLauncherSelector((s) => s.selectedInstanceId === id);
-  // 「当前」标签：设为当前实例时弹出（标签出现本身就是消息），旧的那张卡上淡出，与卡片描边、选中外圈的过渡同时发生
-  const currentTag = useReducedMotionConfig() === true ? popMark.reduced : popMark.tag;
-  const busy = useLauncherSelector((s) => busyInstanceId(s) === id);
+  // 「当前」标签：设为当前实例时弹出（标签出现本身就是消息），旧的那张卡上淡出，与卡片描边、选中外圈的过渡同时发生。
+  // 「有新版本」标签同样进出场
+  const markMotion = useReducedMotionConfig() === true ? popMark.reduced : popMark.tag;
+  // 实例库不为它发请求、也不后台轮询：只看这次会话里打开实例页时查到的结果。与头图同一个判定，损坏或没装好的实例不标
+  const known = useKnownModpackUpdate(id);
+  const hasNewer = checksModpackUpdate(inst) && known !== undefined && known.kind === "checked" && known.newer !== null;
+  const busy = useLauncherSelector((s) => activeSession(s, id) !== null);
   const canPin = useLauncherSelector(canPinMore);
   // 崩溃报告不会被之后的正常启动清空：菜单项按「崩溃过」出现，提示只在之后没再正常玩过时给出；
   // 刚崩溃、列表还没重扫到崩溃时刻时，以会话的崩溃态为准
@@ -165,7 +171,9 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
       ? modpackLabel(inst.modpack)
       : inst.description !== null && inst.description.trim() !== ""
         ? inst.description
-        : LIBRARY_COPY.noDescription;
+        : inst.signedPack === true
+          ? LIBRARY_COPY.signedNoDescription
+          : LIBRARY_COPY.noDescription;
 
   return (
     <Card padding="none" clip selected={current} className={styles.card} as="article">
@@ -175,12 +183,26 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
         <div className={styles.coverOverlay}>
           <div className={styles.coverTop}>
             <LoaderTag loader={inst.loader} version={inst.loaderVersion} size="sm" className={styles.chip} />
+            {inst.signedPack === true && (
+              <span className={styles.markSlot}>
+                <Tag tone="outline" size="sm" className={styles.markTag}>
+                  {LIBRARY_COPY.signedPackTag}
+                </Tag>
+              </span>
+            )}
             {/* 标签是叶子，里面没有之后才挂载的动画元素：initial={false} 只让挂载时就在的不弹 */}
             <AnimatePresence initial={false}>
               {current && (
-                <motion.span key="current" className={styles.currentSlot} {...currentTag}>
-                  <Tag tone="accent" size="sm" className={styles.currentTag}>
+                <motion.span key="current" className={styles.markSlot} {...markMotion}>
+                  <Tag tone="accent" size="sm" className={styles.markTag}>
                     {LIBRARY_COPY.current}
+                  </Tag>
+                </motion.span>
+              )}
+              {hasNewer && (
+                <motion.span key="newer" className={styles.markSlot} {...markMotion}>
+                  <Tag tone="accent" size="sm" className={styles.markTag}>
+                    {MODPACK_CARD_COPY.newerTag}
                   </Tag>
                 </motion.span>
               )}
@@ -206,7 +228,7 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
             <BrokenReason key="broken" reason={inst.brokenReason} />
           ) : (
             <ul key="stats" className={styles.stats} aria-label={LIBRARY_COPY.statsLabel}>
-              <Stat icon="history" label={LIBRARY_COPY.lastPlayed} value={inst.playError === null ? formatRelative(inst.lastPlayedAt, now) : LIBRARY_COPY.playUnknown} />
+              <Stat icon="history" label={LIBRARY_COPY.lastPlayed} value={inst.playError === null ? formatRelativeLabel(inst.lastPlayedAt, now) : LIBRARY_COPY.playUnknown} />
               <Stat icon="clock" label={LIBRARY_COPY.playtime} value={inst.playtimeMin === null ? LIBRARY_COPY.playUnknown : formatPlaytimeShort(inst.playtimeMin)} />
               {inst.modCount !== null && inst.modCount > 0 && <Stat icon="mod" label={LIBRARY_COPY.modCount} value={String(inst.modCount)} />}
               {inst.worldCount !== null && <Stat icon="world" label={LIBRARY_COPY.worldCount} value={String(inst.worldCount)} />}

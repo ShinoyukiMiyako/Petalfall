@@ -19,8 +19,8 @@ use std::path::{Path, PathBuf};
 use petalfall_release::data_format::DATA_FORMAT;
 
 use crate::account::{
-    Account, AccountCredentials, AccountDatabase, AccountStatus, AccountType, MicrosoftCredentials,
-    SkinModel, SkinRef, YggdrasilCredentials,
+    Account, AccountCredentials, AccountDatabase, AccountStatus, AccountType, CapeRef,
+    MicrosoftCredentials, SkinModel, SkinRef, YggdrasilCredentials,
 };
 use crate::offline_store::{OfflineAccountDb, OfflineEntry};
 
@@ -140,6 +140,9 @@ fn credentials_sample() -> AccountDatabase {
                     url: "https://textures.example.invalid/texture/slim0001".to_owned(),
                     model: SkinModel::Slim,
                 }),
+                cape: Some(CapeRef {
+                    url: "https://textures.example.invalid/texture/cape0001".to_owned(),
+                }),
                 xuid: Some("2535400000000001".to_owned()),
             },
             Account {
@@ -155,6 +158,9 @@ fn credentials_sample() -> AccountDatabase {
                     url: "https://textures.example.invalid/texture/wide0002".to_owned(),
                     model: SkinModel::Wide,
                 }),
+                cape: Some(CapeRef {
+                    url: "https://textures.example.invalid/texture/cape0002".to_owned(),
+                }),
                 xuid: Some("2535400000000002".to_owned()),
             },
             Account {
@@ -169,6 +175,9 @@ fn credentials_sample() -> AccountDatabase {
                 skin: Some(SkinRef {
                     url: "https://textures.example.invalid/texture/wide0003".to_owned(),
                     model: SkinModel::Wide,
+                }),
+                cape: Some(CapeRef {
+                    url: "https://textures.example.invalid/texture/cape0003".to_owned(),
                 }),
                 xuid: Some("2535400000000003".to_owned()),
             },
@@ -199,6 +208,116 @@ fn credentials_plaintext_matches_snapshot() {
     // 与 AccountManager 落盘前的序列化一致：紧凑 JSON，随后才交给 DPAPI。
     let serialized = serde_json::to_vec(&credentials_sample()).expect("凭据库样本序列化");
     assert_matches_snapshot("credentials.bin", "credentials.bin.json", &serialized);
+}
+
+/// 号为 1、不认识 cape 的版本的结构，只用来证明旧版本读得了新凭据库。字段与 serde 属性照加披风之前的
+/// `account.rs` 原样抄，不能跟着现行类型改。
+mod before_cape {
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum AccountType {
+        Microsoft,
+        Offline,
+        AuthlibInjector,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum AccountStatus {
+        Ok,
+        Expired,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum SkinModel {
+        Wide,
+        Slim,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct SkinRef {
+        pub url: String,
+        pub model: SkinModel,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct MicrosoftCredentials {
+        pub refresh_token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub minecraft_token: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub minecraft_expires_at: Option<u64>,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct YggdrasilCredentials {
+        pub api_root: String,
+        pub access_token: String,
+        pub client_token: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub username: Option<String>,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(tag = "kind", rename_all = "snake_case")]
+    pub enum AccountCredentials {
+        Microsoft(MicrosoftCredentials),
+        Offline,
+        AuthlibInjector(YggdrasilCredentials),
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Account {
+        pub uuid: String,
+        pub name: String,
+        pub account_type: AccountType,
+        pub credentials: AccountCredentials,
+        pub added_at: u64,
+        pub status: AccountStatus,
+        pub last_verified_at: Option<u64>,
+        pub auth_server: Option<String>,
+        pub skin: Option<SkinRef>,
+        pub xuid: Option<String>,
+    }
+
+    #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct AccountDatabase {
+        #[serde(default)]
+        pub accounts: Vec<Account>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub current: Option<String>,
+    }
+}
+
+#[test]
+fn credentials_written_now_are_read_by_versions_without_cape() {
+    let sample = credentials_sample();
+    let written = serde_json::to_vec(&sample).expect("凭据库样本序列化");
+
+    // 旧版本读现在写出的凭据库：不认识的 cape 键被跳过，整份照常读出。
+    let read_by_old: before_cape::AccountDatabase =
+        serde_json::from_slice(&written).expect("不认识 cape 的版本读不了现在写出的凭据库");
+
+    // 旧版本保存一次（cape 随之丢掉）之后，现在的版本照常读出，每条账户的 cape 为 None，其余与样本相同。
+    let resaved = serde_json::to_vec(&read_by_old).expect("旧结构序列化");
+    let reread: AccountDatabase =
+        serde_json::from_slice(&resaved).expect("现在的版本读不了旧版本保存过的凭据库");
+    let mut expected = sample;
+    for account in &mut expected.accounts {
+        assert!(account.cape.is_some(), "样本的每条账户都带披风");
+        account.cape = None;
+    }
+    for account in &reread.accounts {
+        assert_eq!(
+            account.cape, None,
+            "旧版本保存过的账户 {} 不该还有披风",
+            account.uuid
+        );
+    }
+    assert_eq!(reread, expected);
 }
 
 #[test]

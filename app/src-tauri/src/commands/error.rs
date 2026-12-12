@@ -14,15 +14,20 @@
 use std::error::Error as StdError;
 use std::path::Path;
 
+use petalfall_core::data_format::StampProblem;
 use petalfall_core::instance_move::{BaseConflict, BaseConflictReason};
+use petalfall_core::pack_signed::{SignedSyncError, SyncManifestError};
+use petalfall_core::plugin::PluginError;
 use petalfall_core::{
-    AuthError, BaseError, CoreError, CoverImageError, CredentialRealm, DownloadError, InstallError,
-    InstanceError, JavaError, LaunchError, ModPlatformError, ModpackError, MoveBlocker,
-    VersionError, TEMPLATE_FILES,
+    AuthError, BaseError, CloneBlocker, CoreError, CoverImageError, CredentialRealm,
+    CurrentUnknownReason, DownloadError, InstallError, InstanceError, JavaError, LaunchError,
+    ModPlatformError, ModpackError, MoveBlocker, NotReadyReason, SkinFileError, SyncError,
+    UpgradeBlocker, VersionError, TEMPLATE_FILES,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use crate::commands::instances::{incomplete_dto, BrokenReasonDto, RepairRefusalDto};
 use crate::commands::modpack::BlockedFileDto;
 
 /// 命令层与门面错误映射用到的全部错误码（账户错误码见 [`auth_code`]）。
@@ -51,7 +56,8 @@ pub mod code {
     pub const LOADER_VERSION_NOT_FOUND: &str = "loader_version_not_found";
     /// 安装失败（原版补全、加载器安装器、处理器）。
     pub const INSTALL_FAILED: &str = "install_failed";
-    /// 实例目录、版本发现或隔离解析失败。
+    /// 实例目录、版本发现或隔离解析失败，以及补全、重新安装加载器被拒。被拒时 detail：`{ id, reason }`，reason 为
+    /// 种类加参数（[`RepairRefusalDto`](super::RepairRefusalDto)）。
     pub const INSTANCE_FAILED: &str = "instance_failed";
     /// Java 探测或运行时下载失败。
     pub const JAVA_FAILED: &str = "java_failed";
@@ -172,7 +178,14 @@ pub mod code {
     /// 下载并验过签的更新包认得的数据格式比正在运行的这一版旧（不带格式号的旧包按 0 算），装上读不了现有数据，
     /// 已丢弃。detail：`{ version, channel }`，是被拒的那一版与它所属的通道。
     pub const UPDATE_DATA_TOO_NEW: &str = "update_data_too_new";
-    /// 已有游戏在加载或运行，同一时间只跑一个游戏。detail：`{ version_id, phase: loading | running }`。
+    /// 立即切换的目标低于出厂底线或本机见过的版本，或这个构建没有出厂底线。
+    pub const UPDATE_BELOW_FLOOR: &str = "update_below_floor";
+    /// 立即切换的目标包载荷头没有切换能力位，已丢弃。
+    pub const UPDATE_SWITCH_TARGET_UNSUPPORTED: &str = "update_switch_target_unsupported";
+    /// 会话表不收这次启动，或开机接回上次的游戏还没做完。detail：`{ reason, version_id, phase }`，reason 为
+    /// limit（加载与运行中的局数到了上限）/ loading（另一局正在加载）/ reattaching（等开机接回到了时限）；
+    /// version_id 与 phase（loading | running）是挡住它的那一局，reattaching 时两项都为 null。会话 id（task_id）
+    /// 与表里某一局重复时不报这个码，报 invalid_argument，detail 为 `{ field: "taskId" }`。
     pub const BUSY: &str = "busy";
     /// 实例正在安装、补全、改名、删除、启动、运行、改动、备份或恢复存档，或正被别的实例当作基底，暂时不能做
     /// 这件事。detail：`{ id, activity, used_by? }`，used_by 只在 activity 为 inherited 时给出。
@@ -222,12 +235,151 @@ pub mod code {
     pub const INSTANCE_MOVE_BLOCKED: &str = "instance_move_blocked";
     /// 跨盘移动时复制出的文件读回比对不上，整次移动已回滚，原件没动。detail：`{ path }`，为对不上的副本。
     pub const INSTANCE_MOVE_VERIFY_FAILED: &str = "instance_move_verify_failed";
+    /// 复制被预检拦下。detail：`{ id, blocker }`，blocker 的形状同预检结果里的一项
+    /// （[`clone_blocker_json`](super::clone_blocker_json)）。
+    pub const INSTANCE_CLONE_BLOCKED: &str = "instance_clone_blocked";
+    /// 升级被拦下。detail：`{ id, blocker }`，blocker 的形状同预检结果里的一项
+    /// （[`upgrade_blocker_json`](super::upgrade_blocker_json)）。
+    pub const INSTANCE_UPGRADE_BLOCKED: &str = "instance_upgrade_blocked";
+    /// 回滚升级的前提不满足或记录读不懂。detail：`{ id, reason }`。
+    pub const UPGRADE_NOT_REVERTIBLE: &str = "upgrade_not_revertible";
     /// 实例的版本不支持这种直达方式。detail：`{ version_id, mode: "singleplayer" | "multiplayer" }`。
     pub const QUICK_PLAY_UNSUPPORTED: &str = "quick_play_unsupported";
     /// 任务发起时的游戏目录已经不是当前目录（切换目录之后重试）：同名实例在别的目录里是另一个实例，什么都没动。
     /// 写侧栏固定时校验完、写入前切换了目录也报它，什么都没写。detail：`{ expected, current }`，expected 是任务带来的
     /// 发起时目录（写固定时是校验时的目录），current 是此刻的当前目录。
     pub const GAME_DIR_CHANGED: &str = "game_dir_changed";
+    /// 实例不能做崩溃排查。detail：`{ id, reason }`，reason 为 no_loader / no_enabled_mods。
+    pub const BISECT_UNSUPPORTED: &str = "bisect_unsupported";
+    /// 游戏目录所在磁盘放不下排查副本。detail：`{ path, needed, available }`，单位字节。
+    pub const BISECT_NO_SPACE: &str = "bisect_no_space";
+    /// 已有一次崩溃排查在进行，同一时间只进行一次。detail：`{ task_id, version_id }`。
+    pub const BISECT_BUSY: &str = "bisect_busy";
+    /// 其他启动器的实例或数据无法解析（instance.cfg、mmc-pack.json、minecraftinstance.json、Modrinth App 的库、
+    /// PCL 与 HMCL 的版本设置）。detail：`{ path, reason }`，path 是那份文件或目录。
+    pub const FOREIGN_INSTANCE_INVALID: &str = "foreign_instance_invalid";
+    /// 其他启动器的实例读得懂但导入不了，或选的文件夹里认不出实例。detail：`{ dir, reason }`。
+    pub const FOREIGN_INSTANCE_UNSUPPORTED: &str = "foreign_instance_unsupported";
+    /// 实例不是从平台整合包导入的（没有 modpack.json），不能就地更新。detail：`{ id }`。
+    pub const MODPACK_SYNC_NOT_PLATFORM: &str = "modpack_sync_not_platform";
+    /// 来源平台这一版不支持就地更新（CurseForge）。detail：`{ platform }`。
+    pub const MODPACK_SYNC_PLATFORM_UNSUPPORTED: &str = "modpack_sync_platform_unsupported";
+    /// 实例没有开着版本隔离：就地更新会改到别的实例共用的文件。detail：`{ id }`。
+    pub const MODPACK_SYNC_ISOLATION_OFF: &str = "modpack_sync_isolation_off";
+    /// 要写的位置上有目录联接或符号链接，什么都没动。detail：`{ path }`，本机绝对路径。
+    pub const MODPACK_SYNC_ALIAS: &str = "modpack_sync_alias";
+    /// 整合包要写入存档、截图、日志或实例自己的版本文件，整次拒收。detail：`{ path }`，包里的落点（第三方文字）。
+    pub const MODPACK_SYNC_PROTECTED_PATH: &str = "modpack_sync_protected_path";
+    /// 实例带着上次没做完的更新（应用日志还在）。detail：`{ id, to_version }`。
+    pub const MODPACK_SYNC_PENDING: &str = "modpack_sync_pending";
+    /// 开工时重算的计划与确认时的不同，或有没确认的理由。detail：`{ digest, unconfirmed }`，digest 是新算的。
+    pub const MODPACK_SYNC_PLAN_CHANGED: &str = "modpack_sync_plan_changed";
+    /// 平台请求没有完整成功，核对不了，整次不更新。detail：`{ what }`。
+    pub const MODPACK_SYNC_UNVERIFIED: &str = "modpack_sync_unverified";
+    /// 版本不属于实例跟随的工程。detail：`{ version_id, project_id }`。
+    pub const MODPACK_SYNC_VERSION_MISMATCH: &str = "modpack_sync_version_mismatch";
+    /// 平台上取不到这个版本。detail：`{ version_id }`。
+    pub const MODPACK_SYNC_VERSION_UNAVAILABLE: &str = "modpack_sync_version_unavailable";
+    /// 下载的整合包与平台给的校验值不符。detail：`{ expected, actual }`。
+    pub const MODPACK_SYNC_PACK_MISMATCH: &str = "modpack_sync_pack_mismatch";
+    /// 老实例第一次更新要对着当初导入的那一版补账，那一版已取不回来。detail：`{ version_id }`。
+    pub const MODPACK_SYNC_BACKFILL_UNAVAILABLE: &str = "modpack_sync_backfill_unavailable";
+    /// 没有可以回到的上一版，或传来的备份不是此刻的回滚目标。无 detail。
+    pub const MODPACK_SYNC_NO_BACKUP: &str = "modpack_sync_no_backup";
+    /// 上一版已不在平台的版本列表中，没带确认就不回去。detail：`{ version_id }`。
+    pub const MODPACK_SYNC_ROLLBACK_UNLISTED: &str = "modpack_sync_rollback_unlisted";
+    /// 实例所在的盘放不下暂存与备份。detail：`{ needed, available }`，字节。
+    pub const MODPACK_SYNC_DISK_SPACE: &str = "modpack_sync_disk_space";
+    /// 要收尾的实例没有未完成的更新。detail：`{ id }`。
+    pub const MODPACK_SYNC_NOTHING_PENDING: &str = "modpack_sync_nothing_pending";
+    /// 此构建不含插件系统（测试版与正式版的官方构建）。
+    pub const PLUGIN_UNAVAILABLE: &str = "plugin_unavailable";
+    /// 插件系统未开启。
+    pub const PLUGIN_SYSTEM_DISABLED: &str = "plugin_system_disabled";
+    /// 插件运行时已被维护者的远程开关整体停用。
+    pub const PLUGIN_RUNTIME_OFF: &str = "plugin_runtime_off";
+    /// 旁加载、界面校验与插件日志要先开开发者模式。
+    pub const PLUGIN_DEVELOPER_MODE_REQUIRED: &str = "plugin_developer_mode_required";
+    /// 没装这个插件。detail：`{ id }`。
+    pub const PLUGIN_NOT_FOUND: &str = "plugin_not_found";
+    /// 插件已停用。detail：`{ id, reason }`，reason 是停用原因（crashed、revoked_defect 等），用户自己关的为 null。
+    pub const PLUGIN_DISABLED: &str = "plugin_disabled";
+    /// 插件没有获得这项权限。detail：`{ id, permission }`，permission 是权限键。
+    pub const PLUGIN_PERMISSION_DENIED: &str = "plugin_permission_denied";
+    /// 插件包不合规（结构、大小、清单）。detail：`{ reason }`。
+    pub const PLUGIN_PACKAGE_INVALID: &str = "plugin_package_invalid";
+    /// 插件包、索引或吊销列表的签名验不过。detail：`{ reason }`。
+    pub const PLUGIN_SIGNATURE_INVALID: &str = "plugin_signature_invalid";
+    /// 同一插件换了发布者密钥，拒装。detail：`{ id }`。
+    pub const PLUGIN_PUBLISHER_CHANGED: &str = "plugin_publisher_changed";
+    /// 插件要更高的接口级别、本构建不认的实验接口或不认识的贡献种类。detail：`{ reason }`。
+    pub const PLUGIN_NEEDS_NEWER_LAUNCHER: &str = "plugin_needs_newer_launcher";
+    /// 插件已被撤回。detail：`{ id, malicious }`。
+    pub const PLUGIN_REVOKED: &str = "plugin_revoked";
+    /// 插件调用失败。detail：`{ id, failure }`，failure 为 timeout / memory / exception / crashed / cancelled。
+    pub const PLUGIN_CALL_FAILED: &str = "plugin_call_failed";
+    /// 插件给出的界面无效。detail：`{ id, reason }`。
+    pub const PLUGIN_INVALID_VIEW: &str = "plugin_invalid_view";
+    /// 取不到插件索引且没有缓存。detail：`{ reason }`。
+    pub const PLUGIN_INDEX_UNAVAILABLE: &str = "plugin_index_unavailable";
+    /// 整合包的这一版引用了平台上已经不可用的文件。detail：`{ platform, project_id, file_id, state }`，
+    /// state 为 malware / withdrawn / unusable / missing。
+    pub const PACK_FILE_UNAVAILABLE: &str = "pack_file_unavailable";
+    /// 整合包平台链接无效或暂不支持。detail：`{ url, reason }`，reason 为
+    /// not_url / not_https / unknown_host / not_modpack / unrecognized / bad_pack_hash / signed_subscription。
+    pub const PACK_LINK_INVALID: &str = "pack_link_invalid";
+    /// 平台链接片段里的包哈希前缀与实际下载到的整合包不符。detail：`{ expected, actual }`。
+    pub const PACK_HASH_MISMATCH: &str = "pack_hash_mismatch";
+    /// 远程开关暂停了对应范围的整合包跟随或更新。detail：`{ scope, platform }`，scope 为 auto / apply / source，
+    /// platform 仅按平台停用时非空。
+    pub const PACK_UPDATES_SUSPENDED: &str = "pack_updates_suspended";
+    /// 开启自动更新时确认的预览内容与此刻重新计算的不一致。detail：`{ id }`。
+    pub const PACK_PREVIEW_STALE: &str = "pack_preview_stale";
+    /// 目标整合包工程、版本或文件命中吊销列表。detail：`{ id, scope }`，scope 为 project / version / file。
+    pub const PACK_REVOKED: &str = "pack_revoked";
+    /// 自托管签名整合包订阅链接无效（缺少公钥片段、协议不合法、路径以 `/` 结尾等）。detail：`{ reason }`。
+    pub const SIGNED_LINK_INVALID: &str = "signed_link_invalid";
+    /// 拉取自托管签名整合包清单或签名失败（网络不通、超时或非 2xx）。detail：`{ url, reason }`。
+    pub const SIGNED_MANIFEST_UNREACHABLE: &str = "signed_manifest_unreachable";
+    /// 自托管签名整合包清单不合规（缺字段、路径不合法或超限）。detail：`{ reason }`。
+    pub const SIGNED_MANIFEST_INVALID: &str = "signed_manifest_invalid";
+    /// 清单声明了当前版本不认识的能力，需要更新落樱。detail：`{ capabilities }`。
+    pub const SIGNED_NEEDS_NEWER_LAUNCHER: &str = "signed_needs_newer_launcher";
+    /// 清单签名验证失败或可信注释与清单字段不一致。
+    pub const SIGNED_SIGNATURE_INVALID: &str = "signed_signature_invalid";
+    /// 清单不是由当前固定签名者或已背书的换钥目标签发。detail：`{ key_id }`。
+    pub const SIGNED_UNKNOWN_SIGNER: &str = "signed_unknown_signer";
+    /// 签名整合包的当前签名公钥已命中吊销列表，禁止同步与启动。
+    pub const SIGNED_SIGNER_REVOKED: &str = "signed_signer_revoked";
+    /// 确认订阅或重新订阅时，远端清单与预览摘要已不一致。
+    pub const SIGNED_PREVIEW_STALE: &str = "signed_preview_stale";
+    /// 请求或跳转目标命中未允许的主机、协议、凭据或局域网地址守卫。detail：`{ reason }`。
+    pub const SIGNED_HOST_REFUSED: &str = "signed_host_refused";
+    /// 目标实例未订阅自托管签名整合包。detail：`{ id }`。
+    pub const SIGNED_NOT_SUBSCRIBED: &str = "signed_not_subscribed";
+    /// 所选内容里有作者不允许第三方分发的 CurseForge 文件，而「自动下载受限的 CurseForge 文件」关着。
+    /// detail：`{ count }`。
+    pub const SIGNED_RESTRICTED_FILES_DISABLED: &str = "signed_restricted_files_disabled";
+    /// 清单使用 HTTPS，所选内容里却有文件只给了不加密的 http 下载地址。detail：`{ path }`。
+    pub const SIGNED_HTTP_ONLY_DOWNLOADS: &str = "signed_http_only_downloads";
+    /// 解开服主发布私钥的口令不正确。detail 不含口令原文。
+    pub const PUBLISHER_PASSPHRASE_WRONG: &str = "publisher_passphrase_wrong";
+    /// 尚未导出并核验发布密钥备份文件，禁止发布。
+    pub const PUBLISHER_BACKUP_REQUIRED: &str = "publisher_backup_required";
+    /// 发布密钥备份文件无法解析或格式不合法。detail：`{ reason }`。
+    pub const PUBLISHER_BACKUP_INVALID: &str = "publisher_backup_invalid";
+    /// 备份文件中的公钥与当前托管清单或本机记录的签名者不匹配。
+    pub const PUBLISHER_KEY_MISMATCH: &str = "publisher_key_mismatch";
+    /// 本机已有该整合包标识的发布密钥，不能重复生成。detail：`{ pack_id }`。
+    pub const PUBLISHER_EXISTS: &str = "publisher_exists";
+    /// 发布纪元已到公开格式的上限，无法再换钥。
+    pub const PUBLISHER_EPOCH_EXHAUSTED: &str = "publisher_epoch_exhausted";
+    /// 发布密钥运算本身出错：生成时的随机数与 scrypt、签名，或解开私钥时口令与格式之外的失败。detail：`{ reason }`。
+    pub const PUBLISHER_KEY_FAILED: &str = "publisher_key_failed";
+    /// 本机保存的发布私钥（`signer.key`）已损坏，发布时无法解析。detail：`{ reason }`。
+    pub const PUBLISHER_SIGNER_CORRUPT: &str = "publisher_signer_corrupt";
+    /// 发布目标目录已存在且不为空。detail：`{ path }`。
+    pub const PUBLISH_DESTINATION_NOT_EMPTY: &str = "publish_destination_not_empty";
 }
 
 /// 序列化给前端的命令错误。
@@ -260,6 +412,10 @@ impl CommandError {
 
     pub fn invalid_argument(message: impl Into<String>) -> Self {
         Self::new(code::INVALID_ARGUMENT, message)
+    }
+
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::new(code::INTERNAL, message)
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -327,6 +483,90 @@ via_core_error!(
     VersionError,
 );
 
+/// 插件错误：读写与底层失败走门面错误的映射，与别处同一种失败同一个码；其余各取插件码，detail 带前端分支要的字段。
+impl From<PluginError> for CommandError {
+    fn from(err: PluginError) -> Self {
+        let message = err.to_string();
+        let causes = source_chain(&err);
+        let (code, mut detail) = match err {
+            PluginError::Base(base) => return base.into(),
+            PluginError::Io { path, source } => return BaseError::Io { path, source }.into(),
+            PluginError::Unavailable => (code::PLUGIN_UNAVAILABLE, Map::new()),
+            PluginError::SystemDisabled => (code::PLUGIN_SYSTEM_DISABLED, Map::new()),
+            PluginError::RuntimeSwitchedOff => (code::PLUGIN_RUNTIME_OFF, Map::new()),
+            PluginError::DeveloperModeRequired => {
+                (code::PLUGIN_DEVELOPER_MODE_REQUIRED, Map::new())
+            }
+            PluginError::NotFound { id } => (code::PLUGIN_NOT_FOUND, fields([("id", json!(id))])),
+            PluginError::Disabled { id, reason } => (
+                code::PLUGIN_DISABLED,
+                fields([("id", json!(id)), ("reason", json!(reason))]),
+            ),
+            PluginError::PermissionDenied { id, permission } => (
+                code::PLUGIN_PERMISSION_DENIED,
+                fields([("id", json!(id)), ("permission", json!(permission))]),
+            ),
+            PluginError::PackageInvalid { reason } => (
+                code::PLUGIN_PACKAGE_INVALID,
+                fields([("reason", json!(reason))]),
+            ),
+            PluginError::SignatureInvalid(sign) => (
+                code::PLUGIN_SIGNATURE_INVALID,
+                fields([("reason", json!(sign.to_string()))]),
+            ),
+            PluginError::PublisherChanged { id } => {
+                (code::PLUGIN_PUBLISHER_CHANGED, fields([("id", json!(id))]))
+            }
+            PluginError::NeedsNewerLauncher { reason } => (
+                code::PLUGIN_NEEDS_NEWER_LAUNCHER,
+                fields([("reason", json!(reason))]),
+            ),
+            PluginError::Revoked { id, malicious } => (
+                code::PLUGIN_REVOKED,
+                fields([("id", json!(id)), ("malicious", json!(malicious))]),
+            ),
+            PluginError::CallFailed { id, failure, .. } => (
+                code::PLUGIN_CALL_FAILED,
+                fields([("id", json!(id)), ("failure", json!(failure))]),
+            ),
+            PluginError::InvalidView { id, reason } => (
+                code::PLUGIN_INVALID_VIEW,
+                fields([("id", json!(id)), ("reason", json!(reason))]),
+            ),
+            PluginError::IndexUnavailable { reason } => (
+                code::PLUGIN_INDEX_UNAVAILABLE,
+                fields([("reason", json!(reason))]),
+            ),
+            PluginError::PreviewExpired => (
+                code::INVALID_ARGUMENT,
+                fields([("reason", json!("plugin_preview_expired"))]),
+            ),
+            PluginError::Changed { id } => (
+                code::INVALID_ARGUMENT,
+                fields([("reason", json!("plugin_changed")), ("id", json!(id))]),
+            ),
+            PluginError::InvalidArgument(_) => (code::INVALID_ARGUMENT, Map::new()),
+        };
+        if !causes.is_empty() {
+            detail.insert("causes".to_owned(), json!(causes));
+        }
+        let error = Self {
+            code,
+            message,
+            detail: (!detail.is_empty()).then_some(Value::Object(detail)),
+        };
+        tracing::warn!(code = error.code, message = %error.message, causes = ?causes, "命令失败");
+        error
+    }
+}
+
+fn fields<const N: usize>(pairs: [(&str, Value); N]) -> Map<String, Value> {
+    pairs
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value))
+        .collect()
+}
+
 /// 一个移动拦截项的 JSON：`{ kind, ... }`。预检结果的 blockers 与 instance_move_blocked 的 detail 共用这一种形状，
 /// 前端按 kind 分支取文案。
 pub(crate) fn move_blocker_json(blocker: &MoveBlocker) -> Value {
@@ -367,6 +607,61 @@ pub(crate) fn move_blocker_json(blocker: &MoveBlocker) -> Value {
     }
 }
 
+/// 复制与升级共用的「实例需要先修复」。`reason` 也是种类加参数：版本 JSON 用不了时同实例列表的 broken_reason，否则
+/// `{ kind: "incomplete", incomplete }`，`incomplete` 同实例列表的那一项；句子由界面按语言写。
+fn not_ready_json(reason: &NotReadyReason) -> Value {
+    let reason = match reason {
+        NotReadyReason::Broken(broken) => json!(BrokenReasonDto::from(broken)),
+        NotReadyReason::Incomplete(marker) => {
+            json!({ "kind": "incomplete", "incomplete": incomplete_dto(marker) })
+        }
+    };
+    json!({ "kind": "not_ready", "reason": reason })
+}
+
+/// 一个复制拦截项的 JSON：`{ kind, ... }`。预检结果的 blockers 与 instance_clone_blocked 的 detail 共用这一种
+/// 形状，前端按 kind 分支取文案。
+pub(crate) fn clone_blocker_json(blocker: &CloneBlocker) -> Value {
+    match blocker {
+        CloneBlocker::NotReady { reason } => not_ready_json(reason),
+        CloneBlocker::Links(paths) => json!({
+            "kind": "links",
+            "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        }),
+        CloneBlocker::InsufficientSpace { needed, available } => json!({
+            "kind": "insufficient_space",
+            "needed": needed,
+            "available": available,
+        }),
+    }
+}
+
+/// 一个升级拦截项的 JSON：`{ kind, ... }`。预检结果的 blockers 与 instance_upgrade_blocked 的 detail 共用这一种
+/// 形状，前端按 kind 分支取文案。
+pub(crate) fn upgrade_blocker_json(blocker: &UpgradeBlocker) -> Value {
+    match blocker {
+        UpgradeBlocker::NotReady { reason } => not_ready_json(reason),
+        UpgradeBlocker::NotIsolated => json!({ "kind": "not_isolated" }),
+        UpgradeBlocker::HasDependents(ids) => {
+            json!({ "kind": "has_dependents", "dependents": ids })
+        }
+        UpgradeBlocker::ExternalLoader { name } => {
+            json!({ "kind": "external_loader", "name": name })
+        }
+        UpgradeBlocker::CurrentUnknown { reason } => {
+            let reason = match reason {
+                CurrentUnknownReason::Broken(broken) => json!(BrokenReasonDto::from(broken)),
+                CurrentUnknownReason::LoaderVersion { loader } => {
+                    json!({ "kind": "loader_version", "loader": loader })
+                }
+                CurrentUnknownReason::GameVersion => json!({ "kind": "game_version" }),
+            };
+            json!({ "kind": "current_unknown", "reason": reason })
+        }
+        UpgradeBlocker::SameAsCurrent => json!({ "kind": "same_as_current" }),
+    }
+}
+
 /// base_conflict 里的一处：挡路的目录、为什么挡、目标的实例库列不列它、谁靠它运行，前端据此说清怎么处理。
 fn base_conflict_json(conflict: &BaseConflict) -> Value {
     let reason = match conflict.reason {
@@ -381,6 +676,14 @@ fn base_conflict_json(conflict: &BaseConflict) -> Value {
         "listed": conflict.listed,
         "dependents": conflict.dependents,
     })
+}
+
+/// 以 `reason` 作标签的原因枚举：种类与参数平铺进 detail。
+fn insert_reason(detail: &mut Map<String, Value>, reason: &impl Serialize) {
+    match json!(reason) {
+        Value::Object(fields) => detail.extend(fields),
+        other => unreachable!("带标签的枚举序列化出来不是对象：{other}"),
+    }
 }
 
 /// 两种数据格式拦截项与同名错误的 detail 只差一个 `kind`，字段由同一个函数给出。
@@ -414,7 +717,7 @@ fn data_too_new_fields(
 }
 
 /// 游戏目录的数据格式记号读不懂：data_format_unreadable 的 detail 与移动拦截项 data_format_unreadable 共用。
-fn data_format_unreadable_fields(path: &Path, reason: &str) -> Map<String, Value> {
+fn data_format_unreadable_fields(path: &Path, reason: &StampProblem) -> Map<String, Value> {
     let mut fields = Map::new();
     fields.insert("path".to_owned(), json!(path.display().to_string()));
     fields.insert("reason".to_owned(), json!(reason));
@@ -474,6 +777,7 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::InstanceNameInvalid { .. } => code::INSTANCE_NAME_INVALID,
         CoreError::BaseVersionOccupied { .. } => code::MODPACK_BASE_OCCUPIED,
         CoreError::JsonFileInvalid { .. } => code::JSON_FILE_INVALID,
+        CoreError::RecordFormatUnknown { .. } => code::INSTANCE_FAILED,
         CoreError::JsonSerialize(_) => code::INTERNAL,
         CoreError::SystemClock(_) => code::SYSTEM_CLOCK,
         CoreError::Fetch { .. } => code::NETWORK_FAILED,
@@ -487,7 +791,14 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::DataRootRefused(_) => code::INTERNAL,
         CoreError::GameDirDataTooNew { .. } => code::GAME_DIR_DATA_TOO_NEW,
         CoreError::DataFormatUnreadable { .. } => code::DATA_FORMAT_UNREADABLE,
+        CoreError::NotRepairable { .. } => code::INSTANCE_FAILED,
         CoreError::InstanceMoveBlocked { .. } => code::INSTANCE_MOVE_BLOCKED,
+        CoreError::InstanceCloneBlocked { .. } => code::INSTANCE_CLONE_BLOCKED,
+        CoreError::InstanceUpgradeBlocked { .. } => code::INSTANCE_UPGRADE_BLOCKED,
+        CoreError::UpgradeNotRevertible { .. } => code::UPGRADE_NOT_REVERTIBLE,
+        // 退回失败时原文已带上原错误与退回错误，前端按默认分支原样展示；不拆独立码，但绝不能沿用
+        // cause 的码（例如 cancelled 会被当成已取消，hash_mismatch 会被统一说法盖掉退回失败）。
+        CoreError::UpgradeRevertFailed { .. } => code::INSTANCE_FAILED,
         CoreError::InstanceMoveVerifyFailed { .. } => code::INSTANCE_MOVE_VERIFY_FAILED,
         CoreError::MemoryUnavailable => code::MEMORY_UNAVAILABLE,
         CoreError::JavaPathInvalid { .. } => code::JAVA_PATH_INVALID,
@@ -501,6 +812,196 @@ fn core_code(err: &CoreError) -> &'static str {
         // 重新编码失败不是玩家选错了图，是启动器自己的问题；其余都是传进来的那张图用不了。
         CoreError::CoverImage(CoverImageError::Encode(_)) => code::INTERNAL,
         CoreError::CoverImage(_) => code::INVALID_ARGUMENT,
+        // 与卡面图片同一个道理：重新编码失败是启动器自己的问题，其余都是玩家选的那张图用不了。
+        CoreError::SkinFile(SkinFileError::Encode { .. }) => code::INTERNAL,
+        CoreError::SkinFile(_) => code::INVALID_ARGUMENT,
+        // 传进来的账户不能换皮肤，按参数错误报；原因放在 detail 里供前端分支。
+        CoreError::SkinChangeRefused { .. } => code::INVALID_ARGUMENT,
+        CoreError::NotHiddenVersion { .. } => code::INVALID_ARGUMENT,
+        CoreError::BisectUnsupported { .. } => code::BISECT_UNSUPPORTED,
+        CoreError::BisectNoSpace { .. } => code::BISECT_NO_SPACE,
+        CoreError::ForeignInstanceInvalid { .. } => code::FOREIGN_INSTANCE_INVALID,
+        CoreError::ForeignInstanceUnsupported { .. } => code::FOREIGN_INSTANCE_UNSUPPORTED,
+        CoreError::PackSync(e) => pack_sync_code(e),
+        CoreError::PackFileUnavailable { .. } => code::PACK_FILE_UNAVAILABLE,
+        CoreError::PackLinkInvalid { .. } => code::PACK_LINK_INVALID,
+        CoreError::PackHashMismatch { .. } => code::PACK_HASH_MISMATCH,
+        CoreError::PackUpdatesSuspended { .. } => code::PACK_UPDATES_SUSPENDED,
+        CoreError::PackPreviewStale { .. } => code::PACK_PREVIEW_STALE,
+        CoreError::PackRevoked { .. } => code::PACK_REVOKED,
+        CoreError::SignedSync(e) => signed_sync_code(e),
+    }
+}
+
+/// 自托管签名整合包失败按码分流；隔离关闭复用默认档既有错误码，不另起重复码。
+fn signed_sync_code(err: &SignedSyncError) -> &'static str {
+    match err {
+        SignedSyncError::LinkInvalid(_) => code::SIGNED_LINK_INVALID,
+        SignedSyncError::Unreachable { .. } => code::SIGNED_MANIFEST_UNREACHABLE,
+        SignedSyncError::Manifest(SyncManifestError::Unsupported { .. }) => {
+            code::SIGNED_NEEDS_NEWER_LAUNCHER
+        }
+        SignedSyncError::Manifest(
+            SyncManifestError::Signature(_) | SyncManifestError::CommentMismatch(_),
+        ) => code::SIGNED_SIGNATURE_INVALID,
+        SignedSyncError::Manifest(SyncManifestError::Invalid(_)) | SignedSyncError::Publish(_) => {
+            code::SIGNED_MANIFEST_INVALID
+        }
+        SignedSyncError::UnknownSigner { .. } => code::SIGNED_UNKNOWN_SIGNER,
+        SignedSyncError::SignerRevoked => code::SIGNED_SIGNER_REVOKED,
+        SignedSyncError::PreviewStale => code::SIGNED_PREVIEW_STALE,
+        SignedSyncError::HostRefused(_) => code::SIGNED_HOST_REFUSED,
+        SignedSyncError::PassphraseWrong => code::PUBLISHER_PASSPHRASE_WRONG,
+        SignedSyncError::BackupRequired => code::PUBLISHER_BACKUP_REQUIRED,
+        SignedSyncError::BackupInvalid(_) => code::PUBLISHER_BACKUP_INVALID,
+        SignedSyncError::BackupPathMissing => code::INVALID_ARGUMENT,
+        SignedSyncError::PublisherExists(_) => code::PUBLISHER_EXISTS,
+        SignedSyncError::EpochExhausted => code::PUBLISHER_EPOCH_EXHAUSTED,
+        SignedSyncError::ClockOutOfRange => code::SYSTEM_CLOCK,
+        SignedSyncError::KeyOperationFailed(_) => code::PUBLISHER_KEY_FAILED,
+        SignedSyncError::SignerCorrupt(_) => code::PUBLISHER_SIGNER_CORRUPT,
+        SignedSyncError::DestinationNotEmpty(_) => code::PUBLISH_DESTINATION_NOT_EMPTY,
+        SignedSyncError::KeyMismatch => code::PUBLISHER_KEY_MISMATCH,
+        SignedSyncError::NotSubscribed(_) => code::SIGNED_NOT_SUBSCRIBED,
+        SignedSyncError::IsolationOff => code::MODPACK_SYNC_ISOLATION_OFF,
+        SignedSyncError::RestrictedFilesDisabled { .. } => code::SIGNED_RESTRICTED_FILES_DISABLED,
+        SignedSyncError::HttpOnlyDownloads { .. } => code::SIGNED_HTTP_ONLY_DOWNLOADS,
+    }
+}
+
+/// 自托管签名整合包失败的结构化 detail；口令绝不进入 detail。
+fn signed_sync_detail(err: &SignedSyncError, detail: &mut Map<String, Value>) {
+    match err {
+        SignedSyncError::LinkInvalid(reason)
+        | SignedSyncError::HostRefused(reason)
+        | SignedSyncError::BackupInvalid(reason)
+        | SignedSyncError::KeyOperationFailed(reason)
+        | SignedSyncError::SignerCorrupt(reason) => {
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        SignedSyncError::Unreachable { url, reason } => {
+            detail.insert("url".to_owned(), json!(url));
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        SignedSyncError::Manifest(SyncManifestError::Unsupported { capabilities }) => {
+            detail.insert("capabilities".to_owned(), json!(capabilities));
+        }
+        SignedSyncError::Manifest(
+            SyncManifestError::Invalid(reason) | SyncManifestError::CommentMismatch(reason),
+        ) => {
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        SignedSyncError::Manifest(SyncManifestError::Signature(_)) => {}
+        SignedSyncError::Publish(refusal) => insert_reason(detail, refusal),
+        SignedSyncError::UnknownSigner { key_id } => {
+            detail.insert("key_id".to_owned(), json!(key_id));
+        }
+        SignedSyncError::DestinationNotEmpty(path) => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+        }
+        SignedSyncError::NotSubscribed(id) => {
+            detail.insert("id".to_owned(), json!(id));
+        }
+        SignedSyncError::PublisherExists(pack_id) => {
+            detail.insert("pack_id".to_owned(), json!(pack_id));
+        }
+        SignedSyncError::RestrictedFilesDisabled { count } => {
+            detail.insert("count".to_owned(), json!(count));
+        }
+        SignedSyncError::HttpOnlyDownloads { path } => {
+            detail.insert("path".to_owned(), json!(path));
+        }
+        SignedSyncError::SignerRevoked
+        | SignedSyncError::PreviewStale
+        | SignedSyncError::PassphraseWrong
+        | SignedSyncError::BackupRequired
+        | SignedSyncError::BackupPathMissing
+        | SignedSyncError::EpochExhausted
+        | SignedSyncError::ClockOutOfRange
+        | SignedSyncError::KeyMismatch
+        | SignedSyncError::IsolationOff => {}
+    }
+}
+
+/// 就地更新的失败各自成码，前端按码给出路（重新导入、前往设置、重读状态）；跟随级别取值不对是调用方传错了参数。
+fn pack_sync_code(err: &SyncError) -> &'static str {
+    match err {
+        SyncError::NotPlatformPack { .. } => code::MODPACK_SYNC_NOT_PLATFORM,
+        SyncError::PlatformUnsupported { .. } => code::MODPACK_SYNC_PLATFORM_UNSUPPORTED,
+        SyncError::IsolationOff { .. } => code::MODPACK_SYNC_ISOLATION_OFF,
+        SyncError::AliasInPath { .. } => code::MODPACK_SYNC_ALIAS,
+        SyncError::ProtectedPath { .. } => code::MODPACK_SYNC_PROTECTED_PATH,
+        SyncError::ApplyPending { .. } => code::MODPACK_SYNC_PENDING,
+        SyncError::PlanChanged { .. } => code::MODPACK_SYNC_PLAN_CHANGED,
+        SyncError::Unverified { .. } => code::MODPACK_SYNC_UNVERIFIED,
+        SyncError::VersionNotInProject { .. } => code::MODPACK_SYNC_VERSION_MISMATCH,
+        SyncError::VersionUnavailable { .. } => code::MODPACK_SYNC_VERSION_UNAVAILABLE,
+        SyncError::PackHashMismatch { .. } => code::MODPACK_SYNC_PACK_MISMATCH,
+        SyncError::BackfillUnavailable { .. } => code::MODPACK_SYNC_BACKFILL_UNAVAILABLE,
+        SyncError::NoRollbackTarget => code::MODPACK_SYNC_NO_BACKUP,
+        SyncError::RollbackTargetUnlisted { .. } => code::MODPACK_SYNC_ROLLBACK_UNLISTED,
+        SyncError::DiskSpace { .. } => code::MODPACK_SYNC_DISK_SPACE,
+        SyncError::NothingPending { .. } => code::MODPACK_SYNC_NOTHING_PENDING,
+        SyncError::LevelUnsupported { .. } => code::INVALID_ARGUMENT,
+    }
+}
+
+/// 就地更新失败的 detail。原文不嵌整合包给出的文字，要点名的路径与版本只在这里给。
+fn pack_sync_detail(err: &SyncError, detail: &mut Map<String, Value>) {
+    match err {
+        SyncError::NotPlatformPack { id }
+        | SyncError::IsolationOff { id }
+        | SyncError::NothingPending { id } => {
+            detail.insert("id".to_owned(), json!(id));
+        }
+        SyncError::PlatformUnsupported { platform } => {
+            detail.insert("platform".to_owned(), json!(platform));
+        }
+        SyncError::AliasInPath { path } => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+        }
+        SyncError::ProtectedPath { path } => {
+            detail.insert("path".to_owned(), json!(path));
+        }
+        SyncError::ApplyPending { id, to_version } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert("to_version".to_owned(), json!(to_version));
+        }
+        SyncError::PlanChanged {
+            digest,
+            unconfirmed,
+        } => {
+            detail.insert("digest".to_owned(), json!(digest));
+            detail.insert("unconfirmed".to_owned(), json!(unconfirmed));
+        }
+        SyncError::Unverified { what } => {
+            detail.insert("what".to_owned(), json!(what));
+        }
+        SyncError::VersionNotInProject {
+            version_id,
+            project_id,
+        } => {
+            detail.insert("version_id".to_owned(), json!(version_id));
+            detail.insert("project_id".to_owned(), json!(project_id));
+        }
+        SyncError::VersionUnavailable { version_id }
+        | SyncError::BackfillUnavailable { version_id }
+        | SyncError::RollbackTargetUnlisted { version_id } => {
+            detail.insert("version_id".to_owned(), json!(version_id));
+        }
+        SyncError::PackHashMismatch { expected, actual } => {
+            detail.insert("expected".to_owned(), json!(expected));
+            detail.insert("actual".to_owned(), json!(actual));
+        }
+        SyncError::DiskSpace { needed, available } => {
+            detail.insert("needed".to_owned(), json!(needed));
+            detail.insert("available".to_owned(), json!(available));
+        }
+        SyncError::LevelUnsupported { level } => {
+            detail.insert("field".to_owned(), json!("level"));
+            detail.insert("value".to_owned(), json!(level));
+        }
+        SyncError::NoRollbackTarget => {}
     }
 }
 
@@ -612,6 +1113,9 @@ pub fn auth_code(err: &AuthError) -> &'static str {
         AuthError::NotYggdrasilServer { .. } => "NotYggdrasilServer",
         AuthError::OfflineStoreSerialize(_) => "OfflineStoreSerialize",
         AuthError::OfflineStoreDeserialize { .. } => "OfflineStoreDeserialize",
+        AuthError::RateLimited { .. } => "RateLimited",
+        AuthError::TextureRejected { .. } => "TextureRejected",
+        AuthError::TextureUploadNotAllowed { .. } => "TextureUploadNotAllowed",
     }
 }
 
@@ -684,6 +1188,23 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
                     detail.insert("step".to_owned(), json!(step));
                     detail.insert("status".to_owned(), json!(status));
                 }
+                // 同样没有 reqwest 错误：限流是服务器在拒绝，不是本机连不上网。
+                AuthError::RateLimited { step, retry_after } => {
+                    detail.insert("step".to_owned(), json!(step));
+                    detail.insert("retry_after".to_owned(), json!(retry_after));
+                }
+                AuthError::TextureRejected {
+                    status,
+                    error,
+                    message,
+                } => {
+                    detail.insert("status".to_owned(), json!(status));
+                    detail.insert("error".to_owned(), json!(error));
+                    detail.insert("error_message".to_owned(), json!(message));
+                }
+                AuthError::TextureUploadNotAllowed { texture } => {
+                    detail.insert("texture".to_owned(), json!(texture));
+                }
                 _ => {}
             }
         }
@@ -705,12 +1226,20 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("rule".to_owned(), json!(violation.code()));
             detail.insert("name".to_owned(), json!(name));
         }
-        CoreError::Instance(
-            InstanceError::InvalidSettings { field, reason }
-            | InstanceError::InvalidBackupArgument { field, reason },
-        ) => {
+        CoreError::Instance(InstanceError::InvalidSettings { field, reason }) => {
             detail.insert("field".to_owned(), json!(field));
             detail.insert("reason".to_owned(), json!(reason));
+        }
+        CoreError::Instance(InstanceError::InvalidBackupArgument { field, reason }) => {
+            detail.insert("field".to_owned(), json!(field));
+            detail.insert("reason".to_owned(), json!(reason.code()));
+        }
+        CoreError::ProxyIncomplete => {
+            detail.insert("reason".to_owned(), json!("proxy_incomplete"));
+        }
+        CoreError::Base(BaseError::InvalidProxy { url, .. }) => {
+            detail.insert("reason".to_owned(), json!("bad_proxy_address"));
+            detail.insert("url".to_owned(), json!(url));
         }
         CoreError::Instance(InstanceError::InvalidPins { reason, id }) => {
             detail.insert("field".to_owned(), json!("pins"));
@@ -858,9 +1387,12 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
         }
         CoreError::Base(BaseError::Io { path, .. })
-        | CoreError::GpuPreferenceWrite { path, .. }
-        | CoreError::LocalModRefused { path, .. } => {
+        | CoreError::GpuPreferenceWrite { path, .. } => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
+        }
+        CoreError::LocalModRefused { path, reason } => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+            insert_reason(&mut detail, reason);
         }
         CoreError::Fetch { url, .. }
         | CoreError::FeedParse { url, .. }
@@ -902,9 +1434,35 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         CoreError::DataFormatUnreadable { path, reason } => {
             detail.extend(data_format_unreadable_fields(path, reason));
         }
+        CoreError::NotRepairable { id, reason } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert(
+                "reason".to_owned(),
+                json!(RepairRefusalDto::from(reason.as_ref())),
+            );
+        }
         CoreError::InstanceMoveBlocked { id, blocker } => {
             detail.insert("id".to_owned(), json!(id));
             detail.insert("blocker".to_owned(), move_blocker_json(blocker));
+        }
+        CoreError::InstanceCloneBlocked { id, blocker } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert("blocker".to_owned(), clone_blocker_json(blocker));
+        }
+        CoreError::InstanceUpgradeBlocked { id, blocker } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert("blocker".to_owned(), upgrade_blocker_json(blocker));
+        }
+        CoreError::UpgradeNotRevertible { id, reason } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        CoreError::UpgradeRevertFailed { id, revert, .. } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert(
+                "revert".to_owned(),
+                json!(petalfall_base::error_with_causes(revert.as_ref())),
+            );
         }
         CoreError::InstanceMoveVerifyFailed { path } => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
@@ -918,6 +1476,16 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             | InstallError::LoaderOutputDirMissing { path },
         ) => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
+        }
+        // 版本清单、加载器列表、版本 JSON 这类元数据没取到。列版本时也会报，那时没有在安装什么，
+        // 界面的译文不能照 install_failed 的通用说法写成「安装未完成」。
+        CoreError::Install(
+            InstallError::Http { .. }
+            | InstallError::NoResponse { .. }
+            | InstallError::ResponseTooLarge { .. }
+            | InstallError::AllSourcesFailed { .. },
+        ) => {
+            detail.insert("stage".to_owned(), json!("metadata"));
         }
         CoreError::JavaPathInvalid { path, reason, .. } => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
@@ -937,6 +1505,79 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             }
             detail.insert("reason".to_owned(), json!(image.code()));
         }
+        CoreError::SkinFile(file) => {
+            if !matches!(file, SkinFileError::Encode { .. }) {
+                detail.insert("field".to_owned(), json!("path"));
+            }
+            detail.insert("reason".to_owned(), json!(file.code()));
+            if let SkinFileError::BadSize { width, height, .. } = file {
+                detail.insert("width".to_owned(), json!(width));
+                detail.insert("height".to_owned(), json!(height));
+            }
+        }
+        CoreError::SkinChangeRefused { uuid, reason } => {
+            detail.insert("field".to_owned(), json!("accountUuid"));
+            detail.insert("reason".to_owned(), json!(reason.as_str()));
+            detail.insert("uuid".to_owned(), json!(uuid));
+        }
+        CoreError::NotHiddenVersion { id } => {
+            detail.insert("field".to_owned(), json!("id"));
+            detail.insert("reason".to_owned(), json!("not_hidden_version"));
+            detail.insert("id".to_owned(), json!(id));
+        }
+        CoreError::BisectUnsupported { version_id, reason } => {
+            detail.insert("id".to_owned(), json!(version_id));
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        CoreError::BisectNoSpace {
+            path,
+            needed,
+            available,
+        } => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+            detail.insert("needed".to_owned(), json!(needed));
+            detail.insert("available".to_owned(), json!(available));
+        }
+        CoreError::ForeignInstanceInvalid { path, reason } => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        CoreError::ForeignInstanceUnsupported { dir, reason } => {
+            detail.insert("dir".to_owned(), json!(dir.display().to_string()));
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        CoreError::PackSync(sync) => pack_sync_detail(sync, &mut detail),
+        CoreError::PackFileUnavailable {
+            platform,
+            project_id,
+            file_id,
+            state,
+        } => {
+            detail.insert("platform".to_owned(), json!(platform));
+            detail.insert("project_id".to_owned(), json!(project_id));
+            detail.insert("file_id".to_owned(), json!(file_id));
+            detail.insert("state".to_owned(), json!(state));
+        }
+        CoreError::PackLinkInvalid { url, reason } => {
+            detail.insert("url".to_owned(), json!(url));
+            detail.insert("reason".to_owned(), json!(reason));
+        }
+        CoreError::PackHashMismatch { expected, actual } => {
+            detail.insert("expected".to_owned(), json!(expected));
+            detail.insert("actual".to_owned(), json!(actual));
+        }
+        CoreError::PackUpdatesSuspended { scope, platform } => {
+            detail.insert("scope".to_owned(), json!(scope));
+            detail.insert("platform".to_owned(), json!(platform));
+        }
+        CoreError::PackPreviewStale { id } => {
+            detail.insert("id".to_owned(), json!(id));
+        }
+        CoreError::PackRevoked { id, scope } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert("scope".to_owned(), json!(scope));
+        }
+        CoreError::SignedSync(signed) => signed_sync_detail(signed, &mut detail),
         _ => {}
     }
     detail
@@ -945,7 +1586,11 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use petalfall_core::OfflineFallbackRefusal;
+    use petalfall_core::data_format::JsonKind;
+    use petalfall_core::{
+        BrokenReason, DraftKind, IncompleteKind, IncompleteMarker, OfflineFallbackRefusal,
+        Readable, SkinChangeRefusal,
+    };
     use std::path::PathBuf;
 
     #[test]
@@ -1230,10 +1875,10 @@ mod tests {
             )),
             "app/src/ipc/mods.ts 里的错误码与后端不一致"
         );
-        let flows = include_str!("../../../src/copy/flows.ts");
+        let tasks = include_str!("../../../src/copy/tasks.ts");
         assert!(
-            flows.contains(&format!("case \"{}\":", code::MOD_FILE_UNSUPPORTED)),
-            "app/src/copy/flows.ts 的任务失败原因里没有这个码的说法"
+            tasks.contains(&format!("case \"{}\":", code::MOD_FILE_UNSUPPORTED)),
+            "app/src/copy/tasks.ts 的任务失败原因里没有这个码的说法"
         );
     }
 
@@ -1514,6 +2159,44 @@ mod tests {
     }
 
     #[test]
+    fn foreign_launcher_errors_map_to_codes_with_parameters() {
+        use petalfall_core::{ForeignInvalidReason, ForeignUnsupportedReason};
+
+        let invalid: CommandError = CoreError::ForeignInstanceInvalid {
+            path: PathBuf::from("D:/Prism/instances/生存/mmc-pack.json"),
+            reason: ForeignInvalidReason::PackFormat,
+        }
+        .into();
+        assert_eq!(invalid.code, code::FOREIGN_INSTANCE_INVALID);
+        assert_eq!(
+            invalid.message,
+            "无法解析 D:/Prism/instances/生存/mmc-pack.json：只支持格式版本 1"
+        );
+        assert_eq!(
+            invalid.detail,
+            Some(json!({
+                "path": "D:/Prism/instances/生存/mmc-pack.json",
+                "reason": { "kind": "pack_format" }
+            }))
+        );
+
+        let unsupported: CommandError = CoreError::ForeignInstanceUnsupported {
+            dir: PathBuf::from("D:/下载"),
+            reason: ForeignUnsupportedReason::Unrecognized,
+        }
+        .into();
+        assert_eq!(unsupported.code, code::FOREIGN_INSTANCE_UNSUPPORTED);
+        assert_eq!(
+            unsupported.message,
+            "无法导入 D:/下载：未识别出其他启动器的实例"
+        );
+        assert_eq!(
+            unsupported.detail,
+            Some(json!({ "dir": "D:/下载", "reason": { "kind": "unrecognized" } }))
+        );
+    }
+
+    #[test]
     fn system_variants_map_to_codes_with_parameters() {
         let dir: CommandError = CoreError::InvalidGameDirectory {
             path: PathBuf::from("D:/a!b/.minecraft"),
@@ -1765,6 +2448,7 @@ mod tests {
             last: Box::new(DownloadError::Request {
                 url: url.clone(),
                 source: refused,
+                remote: None,
             }),
         })
         .into();
@@ -1954,19 +2638,76 @@ mod tests {
         assert_eq!(detail["path"], json!("D:/g/saves/w"));
         assert_eq!(detail["staged"], json!("D:/g/saves/w.petalfall-restore"));
 
-        let dest: CommandError = InstanceError::InvalidBackupArgument {
-            field: "dest",
-            reason: "导出位置不能在存档文件夹里面".into(),
+        for (reason, name, message) in [
+            (
+                petalfall_core::BackupArgumentProblem::DestParentMissing,
+                "dest_parent_missing",
+                "导出位置所在的文件夹不存在",
+            ),
+            (
+                petalfall_core::BackupArgumentProblem::DestInsideWorld,
+                "dest_inside_world",
+                "不能导出到此存档自身的文件夹中",
+            ),
+        ] {
+            let dest: CommandError = InstanceError::InvalidBackupArgument {
+                field: "dest",
+                reason,
+            }
+            .into();
+            assert_eq!(dest.code, code::INVALID_ARGUMENT);
+            assert_eq!(dest.message, message);
+            assert_eq!(
+                dest.detail,
+                Some(json!({ "field": "dest", "reason": name }))
+            );
         }
-        .into();
-        assert_eq!(dest.code, code::INVALID_ARGUMENT);
-        assert_eq!(
-            dest.detail,
-            Some(json!({ "field": "dest", "reason": "导出位置不能在存档文件夹里面" }))
-        );
 
         let cancelled: CommandError = InstanceError::Cancelled.into();
         assert_eq!(cancelled, CommandError::cancelled());
+    }
+
+    /// 代理没填全、代理地址拼不成，以及插件预览过期、插件刚被改过：都是用户重填或重试就能过的，带上是哪一种。
+    #[test]
+    fn user_fixable_argument_errors_say_which_kind() {
+        use petalfall_base::proxy::{ManualProxy, ProxyProtocol};
+
+        let bad_proxy: CommandError = ManualProxy::new(ProxyProtocol::Http, "bad host", 8080)
+            .unwrap_err()
+            .into();
+        assert_eq!(bad_proxy.code, code::INVALID_ARGUMENT);
+        let detail = bad_proxy.detail.unwrap();
+        assert_eq!(detail["reason"], json!("bad_proxy_address"));
+        assert_eq!(detail["url"], json!("http://bad host:8080"));
+
+        let incomplete: CommandError = CoreError::ProxyIncomplete.into();
+        assert_eq!(incomplete.message, "指定代理时请同时填写主机与端口");
+        assert_eq!(
+            incomplete.detail,
+            Some(json!({ "reason": "proxy_incomplete" }))
+        );
+
+        let expired: CommandError = PluginError::PreviewExpired.into();
+        assert_eq!(expired.code, code::INVALID_ARGUMENT);
+        assert_eq!(expired.message, "参数无效：安装预览已过期，请重新选择插件");
+        assert_eq!(
+            expired.detail,
+            Some(json!({ "reason": "plugin_preview_expired" }))
+        );
+
+        let changed: CommandError = PluginError::Changed {
+            id: "clock-plus".into(),
+        }
+        .into();
+        assert_eq!(changed.code, code::INVALID_ARGUMENT);
+        assert_eq!(
+            changed.message,
+            "参数无效：插件 clock-plus 刚刚有变化，请重试"
+        );
+        assert_eq!(
+            changed.detail,
+            Some(json!({ "reason": "plugin_changed", "id": "clock-plus" }))
+        );
     }
 
     #[test]
@@ -2126,6 +2867,179 @@ mod tests {
         );
     }
 
+    /// 皮肤图片用不了同卡面图片：invalid_argument、detail.field 为 path、detail.reason 为原因码，尺寸不对另带
+    /// 宽高；重新编码失败报 internal，不指向参数。
+    #[test]
+    fn skin_file_errors_point_at_the_path_except_encoding() {
+        let path = PathBuf::from("D:/图片/skin.png");
+        let image_error = || image::ImageError::IoError(std::io::Error::other("磁盘出错"));
+        for (err, expected) in [
+            (
+                SkinFileError::Unreadable {
+                    path: path.clone(),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "拒绝访问"),
+                },
+                json!({ "field": "path", "reason": "unreadable", "causes": ["拒绝访问"] }),
+            ),
+            (
+                SkinFileError::TooLarge {
+                    path: path.clone(),
+                    size: 1024 * 1024 + 1,
+                },
+                json!({ "field": "path", "reason": "too_large" }),
+            ),
+            (
+                SkinFileError::UnsupportedFormat {
+                    path: path.clone(),
+                    kind: DraftKind::Skin,
+                },
+                json!({ "field": "path", "reason": "unsupported_format" }),
+            ),
+            (
+                SkinFileError::BadSize {
+                    path: path.clone(),
+                    kind: DraftKind::Skin,
+                    width: 128,
+                    height: 64,
+                },
+                json!({ "field": "path", "reason": "bad_size", "width": 128, "height": 64 }),
+            ),
+            (
+                SkinFileError::Decode {
+                    path: path.clone(),
+                    source: image_error(),
+                },
+                json!({ "field": "path", "reason": "decode_failed", "causes": ["磁盘出错"] }),
+            ),
+        ] {
+            let message = err.to_string();
+            let mapped: CommandError = CoreError::SkinFile(err).into();
+            assert_eq!(mapped.code, code::INVALID_ARGUMENT, "{expected}");
+            assert_eq!(mapped.message, message);
+            assert_eq!(mapped.detail, Some(expected));
+        }
+
+        let mapped: CommandError = CoreError::SkinFile(SkinFileError::Encode {
+            kind: DraftKind::Skin,
+            source: image_error(),
+        })
+        .into();
+        assert_eq!(mapped.code, code::INTERNAL);
+        assert_eq!(mapped.message, "皮肤图片重新编码失败");
+        assert_eq!(
+            mapped.detail,
+            Some(json!({ "reason": "encode_failed", "causes": ["磁盘出错"] }))
+        );
+    }
+
+    /// 离线、已失效与类型对不上的账户换皮肤或披风被门面拒绝：invalid_argument，detail 指向 accountUuid 并带原因码与
+    /// 账户。
+    #[test]
+    fn refused_skin_change_points_at_the_account() {
+        let uuid = "0123456789abcdef0123456789abcdef";
+        for (reason, wire, message) in [
+            (
+                SkinChangeRefusal::OfflineAccount,
+                "offline",
+                "离线账户不能更换皮肤或披风",
+            ),
+            (
+                SkinChangeRefusal::Expired,
+                "expired",
+                "账户登录已失效，请重新登录后再更换皮肤或披风",
+            ),
+            (
+                SkinChangeRefusal::UnsupportedAccount,
+                "unsupported_account",
+                "正版账户只能在已拥有的披风中切换，外置登录账户只能上传或清除披风",
+            ),
+        ] {
+            let err: CommandError = CoreError::SkinChangeRefused {
+                uuid: uuid.into(),
+                reason,
+            }
+            .into();
+            assert_eq!(err.code, code::INVALID_ARGUMENT);
+            assert_eq!(err.message, message);
+            assert_eq!(
+                err.detail,
+                Some(json!({ "field": "accountUuid", "reason": wire, "uuid": uuid }))
+            );
+        }
+    }
+
+    /// 换皮肤的三种账户错误取变体名，detail 带前端分支要的参数；限流不是本机连不上网，不带 network。
+    #[test]
+    fn skin_write_errors_map_to_variant_names_with_parameters() {
+        let limited: CommandError = AuthError::RateLimited {
+            step: "更换皮肤",
+            retry_after: Some(90),
+        }
+        .into();
+        assert_eq!(limited.code, "RateLimited");
+        assert_eq!(
+            limited.message,
+            "更换皮肤的请求过于频繁，服务器暂时拒绝，请稍后重试"
+        );
+        assert_eq!(
+            limited.detail,
+            Some(json!({ "step": "更换皮肤", "retry_after": 90 }))
+        );
+
+        let unannounced: CommandError = AuthError::RateLimited {
+            step: "恢复默认皮肤",
+            retry_after: None,
+        }
+        .into();
+        assert_eq!(
+            unannounced.detail,
+            Some(json!({ "step": "恢复默认皮肤", "retry_after": null }))
+        );
+
+        let rejected: CommandError = AuthError::TextureRejected {
+            status: 400,
+            error: Some("IllegalArgumentException".into()),
+            message: "Content is not an image".into(),
+        }
+        .into();
+        assert_eq!(rejected.code, "TextureRejected");
+        assert_eq!(
+            rejected.message,
+            "皮肤服务拒绝了这次更换（HTTP 400）：Content is not an image"
+        );
+        assert_eq!(
+            rejected.detail,
+            Some(json!({
+                "status": 400,
+                "error": "IllegalArgumentException",
+                "error_message": "Content is not an image"
+            }))
+        );
+
+        let bare: CommandError = AuthError::TextureRejected {
+            status: 403,
+            error: None,
+            message: "Forbidden".into(),
+        }
+        .into();
+        assert_eq!(
+            bare.detail,
+            Some(json!({ "status": 403, "error": null, "error_message": "Forbidden" }))
+        );
+
+        let not_allowed: CommandError =
+            AuthError::TextureUploadNotAllowed { texture: "skin" }.into();
+        assert_eq!(not_allowed.code, "TextureUploadNotAllowed");
+        assert_eq!(
+            not_allowed.message,
+            format!(
+                "验证服务器不允许从{}上传皮肤",
+                petalfall_base::brand::APP_NAME
+            )
+        );
+        assert_eq!(not_allowed.detail, Some(json!({ "texture": "skin" })));
+    }
+
     /// 移动的两种数据格式拦截项带目标游戏目录；data_too_new 的 written_by 只给形状核过的版本号与它的通道，记号里
     /// 没写或形状不对时两项都是 null。执行时被拦下，detail.blocker 与预检里的一项同形。
     #[test]
@@ -2166,12 +3080,14 @@ mod tests {
 
         let unreadable = MoveBlocker::DataFormatUnreadable {
             path: path.clone(),
-            reason: "expected value at line 1 column 1".into(),
+            reason: StampProblem::NotJson {
+                error: "expected value at line 1 column 1".into(),
+            },
         };
         let unreadable_json = json!({
             "kind": "data_format_unreadable",
             "path": r"D:\新家\.minecraft",
-            "reason": "expected value at line 1 column 1",
+            "reason": { "kind": "not_json", "error": "expected value at line 1 column 1" },
         });
         assert_eq!(move_blocker_json(&unreadable), unreadable_json);
 
@@ -2185,6 +3101,197 @@ mod tests {
             blocked.detail,
             Some(json!({ "id": "生存", "blocker": unreadable_json }))
         );
+    }
+
+    /// 复制与升级的拦截项按 kind 给出各自的字段，被拦下的错误把同一份形状放进 detail；回滚前提不满足带着 id 与原因。
+    #[test]
+    fn clone_and_upgrade_errors_carry_their_blockers() {
+        let parse = || BrokenReason::Parse {
+            message: "不是合法 UTF-8: invalid utf-8".into(),
+            cause: "invalid utf-8".into(),
+        };
+        let parse_json = json!({
+            "kind": "parse",
+            "message": "不是合法 UTF-8: invalid utf-8",
+            "cause": "invalid utf-8"
+        });
+        let interrupted = IncompleteMarker::pending(IncompleteKind::Repair, 1_700_000_000_000);
+        let clone_cases = [
+            (
+                CloneBlocker::NotReady {
+                    reason: NotReadyReason::Broken(parse()),
+                },
+                json!({ "kind": "not_ready", "reason": parse_json }),
+            ),
+            (
+                CloneBlocker::NotReady {
+                    reason: NotReadyReason::Incomplete(Box::new(Readable::Read(interrupted))),
+                },
+                json!({
+                    "kind": "not_ready",
+                    "reason": {
+                        "kind": "incomplete",
+                        "incomplete": {
+                            "kind": "repair",
+                            "outcome": "pending",
+                            "started_at": 1_700_000_000_000_u64,
+                            "spec": null,
+                            "error": null
+                        }
+                    }
+                }),
+            ),
+            (
+                CloneBlocker::Links(vec![PathBuf::from("saves/链接")]),
+                json!({ "kind": "links", "paths": ["saves/链接"] }),
+            ),
+            (
+                CloneBlocker::InsufficientSpace {
+                    needed: 300,
+                    available: 100,
+                },
+                json!({ "kind": "insufficient_space", "needed": 300, "available": 100 }),
+            ),
+        ];
+        for (blocker, expected) in clone_cases {
+            assert_eq!(clone_blocker_json(&blocker), expected);
+            let err: CommandError = CoreError::InstanceCloneBlocked {
+                id: "生存".into(),
+                blocker,
+            }
+            .into();
+            assert_eq!(err.code, code::INSTANCE_CLONE_BLOCKED);
+            assert_eq!(
+                err.detail,
+                Some(json!({ "id": "生存", "blocker": expected }))
+            );
+        }
+
+        let upgrade_cases = [
+            (
+                UpgradeBlocker::NotReady {
+                    reason: NotReadyReason::Broken(BrokenReason::MissingJson),
+                },
+                json!({ "kind": "not_ready", "reason": { "kind": "missing_json" } }),
+            ),
+            (
+                UpgradeBlocker::NotIsolated,
+                json!({ "kind": "not_isolated" }),
+            ),
+            (
+                UpgradeBlocker::HasDependents(vec!["樱花".into()]),
+                json!({ "kind": "has_dependents", "dependents": ["樱花"] }),
+            ),
+            (
+                UpgradeBlocker::ExternalLoader {
+                    name: "OptiFine".into(),
+                },
+                json!({ "kind": "external_loader", "name": "OptiFine" }),
+            ),
+            (
+                UpgradeBlocker::CurrentUnknown {
+                    reason: CurrentUnknownReason::Broken(parse()),
+                },
+                json!({ "kind": "current_unknown", "reason": parse_json }),
+            ),
+            (
+                UpgradeBlocker::CurrentUnknown {
+                    reason: CurrentUnknownReason::LoaderVersion {
+                        loader: "Forge".into(),
+                    },
+                },
+                json!({
+                    "kind": "current_unknown",
+                    "reason": { "kind": "loader_version", "loader": "Forge" }
+                }),
+            ),
+            (
+                UpgradeBlocker::CurrentUnknown {
+                    reason: CurrentUnknownReason::GameVersion,
+                },
+                json!({ "kind": "current_unknown", "reason": { "kind": "game_version" } }),
+            ),
+            (
+                UpgradeBlocker::SameAsCurrent,
+                json!({ "kind": "same_as_current" }),
+            ),
+        ];
+        for (blocker, expected) in upgrade_cases {
+            assert_eq!(upgrade_blocker_json(&blocker), expected);
+            let err: CommandError = CoreError::InstanceUpgradeBlocked {
+                id: "生存".into(),
+                blocker,
+            }
+            .into();
+            assert_eq!(err.code, code::INSTANCE_UPGRADE_BLOCKED);
+            assert_eq!(
+                err.detail,
+                Some(json!({ "id": "生存", "blocker": expected }))
+            );
+        }
+
+        let refused: CommandError = CoreError::UpgradeNotRevertible {
+            id: "生存".into(),
+            reason: "此实例没有可回滚的升级".into(),
+        }
+        .into();
+        assert_eq!(refused.code, code::UPGRADE_NOT_REVERTIBLE);
+        assert_eq!(
+            refused.message,
+            "无法回滚实例「生存」的升级：此实例没有可回滚的升级"
+        );
+        assert_eq!(
+            refused.detail,
+            Some(json!({ "id": "生存", "reason": "此实例没有可回滚的升级" }))
+        );
+
+        // 升级失败或取消后退回也失败：报 instance_failed（取消时也不报 cancelled），message 与 detail 同时保留两边。
+        let revert_io = || {
+            Box::new(
+                BaseError::Io {
+                    path: PathBuf::from("client.jar"),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "被占用"),
+                }
+                .into(),
+            )
+        };
+        let both: CommandError = CoreError::UpgradeRevertFailed {
+            id: "生存".into(),
+            cause: Box::new(
+                DownloadError::Status {
+                    url: "http://x/installer.jar".into(),
+                    status: 503,
+                }
+                .into(),
+            ),
+            revert: revert_io(),
+            reverted: false,
+        }
+        .into();
+        assert_eq!(both.code, code::INSTANCE_FAILED);
+        assert!(!both.is_cancelled());
+        assert!(both.message.contains("installer.jar"), "{}", both.message);
+        assert!(both.message.contains("client.jar"), "{}", both.message);
+        let detail = both.detail.unwrap();
+        assert_eq!(detail["id"], json!("生存"));
+        assert!(detail["revert"]
+            .as_str()
+            .is_some_and(|text| text.contains("client.jar") && text.contains("被占用")));
+        assert!(detail["causes"].as_array().is_some_and(|causes| causes
+            .iter()
+            .any(|c| c.as_str().is_some_and(|s| s.contains("installer.jar")))));
+
+        let cancelled_both: CommandError = CoreError::UpgradeRevertFailed {
+            id: "生存".into(),
+            cause: Box::new(InstanceError::Cancelled.into()),
+            revert: revert_io(),
+            reverted: false,
+        }
+        .into();
+        assert_eq!(cancelled_both.code, code::INSTANCE_FAILED);
+        assert!(!cancelled_both.is_cancelled());
+        assert!(cancelled_both.message.contains("已取消"));
+        assert!(cancelled_both.message.contains("client.jar"));
     }
 
     /// 游戏目录的两种数据格式错误，从盘上的记号经关卡一路到命令错误：detail 的 path 是游戏目录而不是记号文件；
@@ -2272,13 +3379,497 @@ mod tests {
         assert_eq!(err.code, code::DATA_FORMAT_UNREADABLE);
         let detail = json!({
             "path": dir.display().to_string(),
-            "reason": "不是 JSON 对象，而是数组",
+            "reason": { "kind": "not_object", "found": "array" },
         });
         assert_eq!(err.detail.as_ref(), Some(&detail));
         let blocker = MoveBlocker::DataFormatUnreadable {
             path: dir.clone(),
-            reason: "不是 JSON 对象，而是数组".into(),
+            reason: StampProblem::NotObject {
+                found: JsonKind::Array,
+            },
         };
         assert_eq!(without_kind(&blocker), detail);
+    }
+
+    #[test]
+    fn bisect_refusals_carry_their_codes_and_details() {
+        use petalfall_core::BisectUnsupportedReason;
+
+        let unsupported: CommandError = CoreError::BisectUnsupported {
+            version_id: "1.20.1-fabric".into(),
+            reason: BisectUnsupportedReason::NoEnabledMods,
+        }
+        .into();
+        assert_eq!(unsupported.code, code::BISECT_UNSUPPORTED);
+        assert_eq!(
+            unsupported.message,
+            "实例 1.20.1-fabric 无法排查崩溃：没有已启用的 Mod"
+        );
+        assert_eq!(
+            unsupported.detail.unwrap(),
+            json!({ "id": "1.20.1-fabric", "reason": "no_enabled_mods" })
+        );
+
+        let vanilla: CommandError = CoreError::BisectUnsupported {
+            version_id: "1.21.1".into(),
+            reason: BisectUnsupportedReason::NoLoader,
+        }
+        .into();
+        assert_eq!(vanilla.message, "实例 1.21.1 无法排查崩溃：未安装加载器");
+        assert_eq!(
+            vanilla.detail.unwrap(),
+            json!({ "id": "1.21.1", "reason": "no_loader" })
+        );
+
+        let path = PathBuf::from(r"D:\games\.minecraft");
+        let no_space: CommandError = CoreError::BisectNoSpace {
+            path: path.clone(),
+            needed: 3_758_096_384,
+            available: 1_073_741_824,
+        }
+        .into();
+        assert_eq!(no_space.code, code::BISECT_NO_SPACE);
+        assert_eq!(
+            no_space.message,
+            format!(
+                "磁盘空间不足：排查需复制约 3584 MB，{} 所在磁盘剩余 1024 MB",
+                path.display()
+            )
+        );
+        assert_eq!(
+            no_space.detail.unwrap(),
+            json!({
+                "path": path.display().to_string(),
+                "needed": 3_758_096_384_u64,
+                "available": 1_073_741_824_u64,
+            })
+        );
+    }
+
+    #[test]
+    fn modpack_sync_errors_map_to_their_codes_with_parameters() {
+        let alias = PathBuf::from(r"D:\Games\.minecraft\versions\Pack\config");
+        let cases: Vec<(SyncError, &str, Option<Value>)> = vec![
+            (
+                SyncError::NotPlatformPack { id: "Pack".into() },
+                code::MODPACK_SYNC_NOT_PLATFORM,
+                Some(json!({ "id": "Pack" })),
+            ),
+            (
+                SyncError::PlatformUnsupported {
+                    platform: "CurseForge",
+                },
+                code::MODPACK_SYNC_PLATFORM_UNSUPPORTED,
+                Some(json!({ "platform": "CurseForge" })),
+            ),
+            (
+                SyncError::IsolationOff { id: "Pack".into() },
+                code::MODPACK_SYNC_ISOLATION_OFF,
+                Some(json!({ "id": "Pack" })),
+            ),
+            (
+                SyncError::AliasInPath {
+                    path: alias.clone(),
+                },
+                code::MODPACK_SYNC_ALIAS,
+                Some(json!({ "path": alias.display().to_string() })),
+            ),
+            (
+                SyncError::ProtectedPath {
+                    path: "saves/world/level.dat".into(),
+                },
+                code::MODPACK_SYNC_PROTECTED_PATH,
+                Some(json!({ "path": "saves/world/level.dat" })),
+            ),
+            (
+                SyncError::ApplyPending {
+                    id: "Pack".into(),
+                    to_version: "Ver67890".into(),
+                },
+                code::MODPACK_SYNC_PENDING,
+                Some(json!({ "id": "Pack", "to_version": "Ver67890" })),
+            ),
+            (
+                SyncError::PlanChanged {
+                    digest: "ab12".into(),
+                    unconfirmed: vec!["mass_delete".into()],
+                },
+                code::MODPACK_SYNC_PLAN_CHANGED,
+                Some(json!({ "digest": "ab12", "unconfirmed": ["mass_delete"] })),
+            ),
+            (
+                SyncError::Unverified {
+                    what: "整合包文件的来源".into(),
+                },
+                code::MODPACK_SYNC_UNVERIFIED,
+                Some(json!({ "what": "整合包文件的来源" })),
+            ),
+            (
+                SyncError::VersionNotInProject {
+                    version_id: "Ver67890".into(),
+                    project_id: "Sakura01".into(),
+                },
+                code::MODPACK_SYNC_VERSION_MISMATCH,
+                Some(json!({ "version_id": "Ver67890", "project_id": "Sakura01" })),
+            ),
+            (
+                SyncError::VersionUnavailable {
+                    version_id: "Ver67890".into(),
+                },
+                code::MODPACK_SYNC_VERSION_UNAVAILABLE,
+                Some(json!({ "version_id": "Ver67890" })),
+            ),
+            (
+                SyncError::PackHashMismatch {
+                    expected: "aa".into(),
+                    actual: "bb".into(),
+                },
+                code::MODPACK_SYNC_PACK_MISMATCH,
+                Some(json!({ "expected": "aa", "actual": "bb" })),
+            ),
+            (
+                SyncError::BackfillUnavailable {
+                    version_id: "Ver12345".into(),
+                },
+                code::MODPACK_SYNC_BACKFILL_UNAVAILABLE,
+                Some(json!({ "version_id": "Ver12345" })),
+            ),
+            (
+                SyncError::NoRollbackTarget,
+                code::MODPACK_SYNC_NO_BACKUP,
+                None,
+            ),
+            (
+                SyncError::RollbackTargetUnlisted {
+                    version_id: "Ver12345".into(),
+                },
+                code::MODPACK_SYNC_ROLLBACK_UNLISTED,
+                Some(json!({ "version_id": "Ver12345" })),
+            ),
+            (
+                SyncError::DiskSpace {
+                    needed: 2048,
+                    available: 1024,
+                },
+                code::MODPACK_SYNC_DISK_SPACE,
+                Some(json!({ "needed": 2048, "available": 1024 })),
+            ),
+            (
+                SyncError::NothingPending { id: "Pack".into() },
+                code::MODPACK_SYNC_NOTHING_PENDING,
+                Some(json!({ "id": "Pack" })),
+            ),
+            (
+                SyncError::LevelUnsupported {
+                    level: "auto".into(),
+                },
+                code::INVALID_ARGUMENT,
+                Some(json!({ "field": "level", "value": "auto" })),
+            ),
+        ];
+        for (sync, expected_code, expected_detail) in cases {
+            let message = sync.to_string();
+            let err: CommandError = CoreError::from(sync).into();
+            assert_eq!(err.code, expected_code, "{message}");
+            assert_eq!(err.message, message);
+            assert_eq!(err.detail, expected_detail, "{message}");
+        }
+    }
+
+    /// 整合包给出的路径与版本只进 detail，不嵌进直接显示给玩家的原文。
+    #[test]
+    fn modpack_sync_messages_leave_pack_text_out() {
+        let protected: CommandError = CoreError::from(SyncError::ProtectedPath {
+            path: "saves/恶意/level.dat".into(),
+        })
+        .into();
+        assert!(!protected.message.contains("恶意"));
+        let pending: CommandError = CoreError::from(SyncError::ApplyPending {
+            id: "Pack".into(),
+            to_version: "Ver67890".into(),
+        })
+        .into();
+        assert!(!pending.message.contains("Ver67890"));
+        let unlisted: CommandError = CoreError::from(SyncError::RollbackTargetUnlisted {
+            version_id: "Ver12345".into(),
+        })
+        .into();
+        assert!(!unlisted.message.contains("Ver12345"));
+    }
+
+    #[test]
+    fn pack_gate_and_source_errors_map_codes_and_details() {
+        let cases = [
+            (
+                CoreError::PackFileUnavailable {
+                    platform: "curseforge",
+                    project_id: "925200".into(),
+                    file_id: "5512345".into(),
+                    state: "withdrawn",
+                },
+                code::PACK_FILE_UNAVAILABLE,
+                json!({
+                    "platform": "curseforge",
+                    "project_id": "925200",
+                    "file_id": "5512345",
+                    "state": "withdrawn",
+                }),
+            ),
+            (
+                CoreError::PackLinkInvalid {
+                    url: "https://example.com/pack".into(),
+                    reason: "unknown_host",
+                },
+                code::PACK_LINK_INVALID,
+                json!({
+                    "url": "https://example.com/pack",
+                    "reason": "unknown_host",
+                }),
+            ),
+            (
+                CoreError::PackHashMismatch {
+                    expected: "0123456789abcdef0123456789abcdef".into(),
+                    actual: "fedcba9876543210fedcba9876543210".into(),
+                },
+                code::PACK_HASH_MISMATCH,
+                json!({
+                    "expected": "0123456789abcdef0123456789abcdef",
+                    "actual": "fedcba9876543210fedcba9876543210",
+                }),
+            ),
+            (
+                CoreError::PackUpdatesSuspended {
+                    scope: "auto",
+                    platform: None,
+                },
+                code::PACK_UPDATES_SUSPENDED,
+                json!({
+                    "scope": "auto",
+                    "platform": null,
+                }),
+            ),
+            (
+                CoreError::PackUpdatesSuspended {
+                    scope: "source",
+                    platform: Some(petalfall_core::Platform::CurseForge),
+                },
+                code::PACK_UPDATES_SUSPENDED,
+                json!({
+                    "scope": "source",
+                    "platform": "curseforge",
+                }),
+            ),
+            (
+                CoreError::PackPreviewStale {
+                    id: "MyPack".into(),
+                },
+                code::PACK_PREVIEW_STALE,
+                json!({ "id": "MyPack" }),
+            ),
+            (
+                CoreError::PackRevoked {
+                    id: "MyPack".into(),
+                    scope: "version",
+                },
+                code::PACK_REVOKED,
+                json!({
+                    "id": "MyPack",
+                    "scope": "version",
+                }),
+            ),
+        ];
+
+        for (core_err, expected_code, expected_detail) in cases {
+            let message = core_err.to_string();
+            let err: CommandError = core_err.into();
+            assert_eq!(err.code, expected_code, "{message}");
+            assert_eq!(err.message, message);
+            assert_eq!(err.detail, Some(expected_detail), "{message}");
+        }
+    }
+
+    #[test]
+    fn signed_sync_errors_map_all_codes_and_details() {
+        use petalfall_base::minisign::SignatureError;
+        use petalfall_core::pack_signed::publish::PublishRefusal;
+
+        let cases = [
+            (
+                SignedSyncError::LinkInvalid("缺少公钥".into()),
+                code::SIGNED_LINK_INVALID,
+                Some(json!({ "reason": "缺少公钥" })),
+            ),
+            (
+                SignedSyncError::Unreachable {
+                    url: "https://pack.example/manifest.json".into(),
+                    reason: "HTTP 503".into(),
+                },
+                code::SIGNED_MANIFEST_UNREACHABLE,
+                Some(json!({
+                    "url": "https://pack.example/manifest.json",
+                    "reason": "HTTP 503",
+                })),
+            ),
+            (
+                SignedSyncError::Manifest(SyncManifestError::Invalid("缺少 format".into())),
+                code::SIGNED_MANIFEST_INVALID,
+                Some(json!({ "reason": "缺少 format" })),
+            ),
+            (
+                SignedSyncError::Publish(PublishRefusal::FileTooLarge {
+                    path: "resourcepacks/big.zip".into(),
+                    size: 5_000_000_000,
+                    max: 4_294_967_296,
+                }),
+                code::SIGNED_MANIFEST_INVALID,
+                Some(json!({
+                    "reason": "file_too_large",
+                    "path": "resourcepacks/big.zip",
+                    "size": 5_000_000_000_u64,
+                    "max": 4_294_967_296_u64,
+                })),
+            ),
+            (
+                SignedSyncError::Publish(PublishRefusal::FileChanged {
+                    path: PathBuf::from("D:/mc/config/a.toml"),
+                    expected_size: 1,
+                    expected_sha256: "aa".into(),
+                    actual_size: 2,
+                    actual_sha256: "bb".into(),
+                }),
+                code::SIGNED_MANIFEST_INVALID,
+                Some(json!({ "reason": "file_changed", "path": "D:/mc/config/a.toml" })),
+            ),
+            (
+                SignedSyncError::Manifest(SyncManifestError::Unsupported {
+                    capabilities: vec!["sync@2".into()],
+                }),
+                code::SIGNED_NEEDS_NEWER_LAUNCHER,
+                Some(json!({ "capabilities": ["sync@2"] })),
+            ),
+            (
+                SignedSyncError::Manifest(SyncManifestError::CommentMismatch(
+                    "serial 不一致".into(),
+                )),
+                code::SIGNED_SIGNATURE_INVALID,
+                Some(json!({ "reason": "serial 不一致" })),
+            ),
+            (
+                SignedSyncError::UnknownSigner {
+                    key_id: Some("0123456789abcdef".into()),
+                },
+                code::SIGNED_UNKNOWN_SIGNER,
+                Some(json!({ "key_id": "0123456789abcdef" })),
+            ),
+            (
+                SignedSyncError::SignerRevoked,
+                code::SIGNED_SIGNER_REVOKED,
+                None,
+            ),
+            (
+                SignedSyncError::PreviewStale,
+                code::SIGNED_PREVIEW_STALE,
+                None,
+            ),
+            (
+                SignedSyncError::HostRefused("不在允许表内".into()),
+                code::SIGNED_HOST_REFUSED,
+                Some(json!({ "reason": "不在允许表内" })),
+            ),
+            (
+                SignedSyncError::NotSubscribed("Lotus".into()),
+                code::SIGNED_NOT_SUBSCRIBED,
+                Some(json!({ "id": "Lotus" })),
+            ),
+            (
+                SignedSyncError::IsolationOff,
+                code::MODPACK_SYNC_ISOLATION_OFF,
+                None,
+            ),
+            (
+                SignedSyncError::RestrictedFilesDisabled { count: 3 },
+                code::SIGNED_RESTRICTED_FILES_DISABLED,
+                Some(json!({ "count": 3 })),
+            ),
+            (
+                SignedSyncError::HttpOnlyDownloads {
+                    path: "mods/a.jar".into(),
+                },
+                code::SIGNED_HTTP_ONLY_DOWNLOADS,
+                Some(json!({ "path": "mods/a.jar" })),
+            ),
+            (
+                SignedSyncError::PassphraseWrong,
+                code::PUBLISHER_PASSPHRASE_WRONG,
+                None,
+            ),
+            (
+                SignedSyncError::BackupRequired,
+                code::PUBLISHER_BACKUP_REQUIRED,
+                None,
+            ),
+            (
+                SignedSyncError::BackupInvalid("不是 JSON".into()),
+                code::PUBLISHER_BACKUP_INVALID,
+                Some(json!({ "reason": "不是 JSON" })),
+            ),
+            (
+                SignedSyncError::KeyMismatch,
+                code::PUBLISHER_KEY_MISMATCH,
+                None,
+            ),
+            (
+                SignedSyncError::BackupPathMissing,
+                code::INVALID_ARGUMENT,
+                None,
+            ),
+            (
+                SignedSyncError::PublisherExists("lotus-survival".into()),
+                code::PUBLISHER_EXISTS,
+                Some(json!({ "pack_id": "lotus-survival" })),
+            ),
+            (
+                SignedSyncError::EpochExhausted,
+                code::PUBLISHER_EPOCH_EXHAUSTED,
+                None,
+            ),
+            (SignedSyncError::ClockOutOfRange, code::SYSTEM_CLOCK, None),
+            (
+                SignedSyncError::KeyOperationFailed("随机数源不可用".into()),
+                code::PUBLISHER_KEY_FAILED,
+                Some(json!({ "reason": "随机数源不可用" })),
+            ),
+            (
+                SignedSyncError::SignerCorrupt("缺少私钥数据行".into()),
+                code::PUBLISHER_SIGNER_CORRUPT,
+                Some(json!({ "reason": "缺少私钥数据行" })),
+            ),
+            (
+                SignedSyncError::DestinationNotEmpty(PathBuf::from("D:/out/pack")),
+                code::PUBLISH_DESTINATION_NOT_EMPTY,
+                Some(json!({ "path": "D:/out/pack" })),
+            ),
+        ];
+
+        for (signed, expected_code, expected_detail) in cases {
+            let err: CommandError = CoreError::from(signed).into();
+            assert_eq!(err.code, expected_code);
+            if let Some(expected_obj) = expected_detail {
+                let actual = err.detail.expect("应携带 detail");
+                for (key, value) in expected_obj.as_object().unwrap() {
+                    assert_eq!(&actual[key], value, "码 {expected_code} 字段 {key}");
+                }
+            } else if let Some(actual) = &err.detail {
+                // 仅有 causes 链时允许保留，不应凭空插入额外字段。
+                assert!(actual.as_object().unwrap().keys().all(|k| k == "causes"));
+            }
+        }
+
+        // SignatureError 透传同样归到 signed_signature_invalid。
+        let sig_err: CommandError = CoreError::from(SignedSyncError::Manifest(
+            SyncManifestError::Signature(SignatureError::Invalid),
+        ))
+        .into();
+        assert_eq!(sig_err.code, code::SIGNED_SIGNATURE_INVALID);
     }
 }

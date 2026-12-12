@@ -4,11 +4,13 @@
 //   __sk.petals()            主页花瓣的运行状态：是否在跑 rAF、降级等级、数量与每帧耗时
 //   __sk.resetMockData()     纯浏览器里把模拟后端恢复到种子数据、清掉存下的状态并刷新页面
 //   __sk.mockLatency(400)    纯浏览器里给模拟后端的每条命令加 400ms 延迟并刷新页面，用来看数据晚到时界面跳不跳；传 0 关掉
+//   __sk.modpackFault({ kind: "interrupt" })  纯浏览器里给模拟后端的整合包就地更新注入故障，看界面在每种失败下有没有出路；传 null 清掉
 // 这些检查都是近似测量，口径写在各函数的注释里；它们不进生产构建。
 
 import { parseComputedColor, resolveColorToken, sameColor, type Rgba } from "../art/petals/color";
 import { currentPetalStats, type PetalStats } from "../art/petals/engine";
 import { inTauri } from "../ipc/bridge";
+import type { MockModpackFault } from "../ipc/mock/handlers/modpack-sync";
 
 export interface Box {
   left: number;
@@ -340,6 +342,11 @@ export interface SkDiagnostics {
   resetMockData(): Promise<void>;
   /** 给模拟后端的每条命令加延迟（毫秒，0 为关）并存下，随后刷新页面：冷启动也按这个延迟走。Tauri 窗口里直接报错。 */
   mockLatency(ms: number): Promise<void>;
+  /**
+   * 给模拟后端的整合包就地更新注入故障（null 为清掉），下一条相关命令起生效。只在内存里、不刷新页面：刷新即清，
+   * 正好用来看「重开落樱之后」的界面。Tauri 窗口里直接报错。
+   */
+  modpackFault(fault: MockModpackFault | null): Promise<void>;
 }
 
 declare global {
@@ -378,6 +385,11 @@ export function installDevDiagnostics(target: Window = window): SkDiagnostics {
       const mock = await import("../ipc/mock");
       mock.setMockLatency(ms);
       target.location.reload();
+    },
+    modpackFault: async (fault) => {
+      if (inTauri()) throw new Error("Tauri 窗口里走的是真实后端，没有模拟故障可注入");
+      const sync = await import("../ipc/mock/handlers/modpack-sync");
+      sync.setMockModpackFault(fault);
     },
   };
   target.__sk = api;

@@ -11,6 +11,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../../art/illustrations/test-canvas";
 import { LOADING_DELAY_MS } from "../../../domain/limits";
 import type { GameDirectoryDto } from "../../../ipc/config";
+import { IpcError } from "../../../ipc/errors";
+import type { InstanceDto } from "../../../ipc/instances";
 import { mockInvoke, resetMocks } from "../../../ipc/mock";
 import type { MemoryAdviceDto } from "../../../ipc/system";
 import { OverlayRoot } from "../../../shell/overlay";
@@ -115,9 +117,9 @@ beforeEach(() => {
 });
 
 describe("游戏 · 卡片之间的让位", () => {
-  it("五张卡片直接排在载入门的分区卡片栈里：一张变高时由那一层的让位把下面的卡片滑过去，分区不再自己包一层", async () => {
+  it("六张卡片直接排在载入门的分区卡片栈里：一张变高时由那一层的让位把下面的卡片滑过去，分区不再自己包一层", async () => {
     await mountGame();
-    const cards = ["内存", "版本隔离", "新实例", "游戏目录", "存档备份"].map(card);
+    const cards = ["内存", "版本隔离", "新实例", "游戏目录", "依赖版本", "存档备份"].map(card);
     const stack = cards[0].parentElement;
     if (stack === null) throw new Error("内存卡片没有父元素");
     expect(stack.classList.contains(s.sectionFlow)).toBe(true);
@@ -178,30 +180,74 @@ describe("游戏 · 内存卡的加载", () => {
     expect(memory.querySelector('[data-tone="danger"]')).toBeNull();
     expect(memory.querySelector('input[type="range"]')).not.toBeNull();
   });
+
+  describe("当前实例", () => {
+    /** 把 mock 里第一个实例设成当前实例；installing 为真时列表里它正在安装、按 id 估算会因缺版本 JSON 报错。 */
+    async function selectFirst(installing: boolean): Promise<string> {
+      const [target] = await mockInvoke<InstanceDto[]>("list_instances");
+      await mockInvoke("update_config", { selectedVersion: target.id });
+      ipc.overrides.set("list_instances", async () => {
+        const listed = await mockInvoke<InstanceDto[]>("list_instances");
+        return installing ? listed.map((i) => (i.id === target.id ? { ...i, activity: "installing" } : i)) : listed;
+      });
+      ipc.overrides.set("memory_advice", (args) => {
+        if (installing && args.versionId === target.id) throw new IpcError("instance_failed", `实例 ${target.id} 的版本 JSON 不可用：缺少版本 JSON`);
+        return mockInvoke("memory_advice", args);
+      });
+      return target.id;
+    }
+
+    it("就绪：按它的 id 估算", async () => {
+      const id = await selectFirst(false);
+      await mountGame();
+      expect(callsOf(ipc, "memory_advice").map((a) => a.versionId)).toEqual([id]);
+      expect(card("内存").querySelector('input[type="range"]')).not.toBeNull();
+    });
+
+    it("还在安装：不按它的 id 估算（版本 JSON 还没写好），改要不带 id 的原版估算，卡片不报读取失败", async () => {
+      await selectFirst(true);
+      await mountGame();
+      const memory = card("内存");
+      expect(callsOf(ipc, "memory_advice").map((a) => a.versionId)).toEqual([undefined]);
+      expect(memory.querySelector('[data-tone="danger"]')).toBeNull();
+      expect(memory.querySelector('input[type="range"]')).not.toBeNull();
+    });
+  });
 });
 
 describe("游戏 · 内存提醒的进出", () => {
-  it("开着自动分配被封顶时有封顶提示；关掉后它原地淡出（inert），超过空闲内存的提示作为后到的一项淡入", async () => {
-    await mockInvoke("update_config", { memory: { max_mb: 6144, min_mb: null, auto: true } });
+  it("开着自动分配被封顶到物理内存总量时有封顶提示，滑杆停在最大值、带着警示条；关掉后两条原地淡出（inert），超过空闲内存的提示作为后到的一项淡入", async () => {
+    // 8 GB 的机器需要 13 GB：自动分配封到物理内存总量 8 GB，滑杆停在最大值、在超过一半的警示区里，占用说明变警示色、下方有警示条。
+    // 手动的最大内存 4 GB 正好一半、不在警示区里，又超过空闲的 3 GB：关掉自动分配后滑杆退出警示区，只剩超过空闲内存的提示
+    await mockInvoke("update_config", { memory: { max_mb: 4096, min_mb: null, auto: true } });
     ipc.overrides.set("memory_advice", () =>
-      memoryAdviceDto({ total_mb: 16384, available_mb: 4096, need_mb: 13312, recommended_mb: 8192, limit: { mb: 8192, reason: "half_physical" } }),
+      memoryAdviceDto({ total_mb: 8192, available_mb: 3072, need_mb: 13312, recommended_mb: 8192, limit: { mb: 8192, reason: "physical" } }),
     );
     await mountGame();
     const memory = card("内存");
-    const notices = () => live<HTMLElement>(memory, '[data-tone="warn"]').map((el) => el.textContent);
-    expect(notices()).toEqual(["需要 13 GB，本机最多可分配 8 GB（物理内存的一半），内存可能不足。"]);
+    // 提醒是带 role="alert" 的提示条；进入警示区时滑杆本身与占用说明也带警示色（data-tone），不算提醒，另行断言
+    const alerts = () => live<HTMLElement>(memory, '[role="alert"][data-tone="warn"]');
+    const notices = () => alerts().map((el) => el.textContent);
+    const slider = () => memory.querySelector<HTMLInputElement>('input[type="range"]');
+    const CAP = "需要 13 GB，本机最多可分配 8 GB（物理内存总量），内存可能不足。";
+    const SLIDER_WARN = "超过物理内存一半，系统与浏览器可能因内存不足而卡顿";
+    expect(slider()?.value).toBe("8192");
+    expect(memory.querySelector("[data-warn]")?.querySelector('p[data-tone="warn"]')?.textContent).toBe("占系统内存 100%（共 8 GB） · 当前空闲 3 GB");
+    expect(notices()).toEqual([SLIDER_WARN, CAP]);
     // 封顶提示随估算晚到才出现，入场停在起点、等画出第一帧才起步；起步之前就撤掉的还看不见，不播退场、随即移除。
     // 要看它关掉自动分配后原地淡出，先推几帧让它起步
     await stepFrames(3);
-    const capped = live<HTMLElement>(memory, '[data-tone="warn"]')[0].parentElement;
-    if (capped === null) throw new Error("封顶提示没有包裹层");
+    const capped = alerts().find((el) => el.textContent === CAP)?.parentElement;
+    if (capped === undefined || capped === null) throw new Error("封顶提示没有包裹层");
     expect(Number(capped.style.opacity)).toBeGreaterThan(0);
 
     await click(toggle("自动分配"));
+    expect(slider()?.value).toBe("4096");
+    expect(memory.querySelector("[data-warn]")).toBeNull();
     const leaving = [...memory.querySelectorAll<HTMLElement>("[inert]")];
-    expect(leaving.map((el) => el.textContent)).toEqual(["需要 13 GB，本机最多可分配 8 GB（物理内存的一半），内存可能不足。"]);
-    expect(notices()).toEqual(["分配给游戏的 6 GB 已超过当前空闲内存 4 GB。浏览器、语音软件等开启过多时容易卡顿。"]);
-    const entering = live<HTMLElement>(memory, '[data-tone="warn"]')[0].parentElement;
+    expect(leaving.map((el) => el.textContent)).toEqual([SLIDER_WARN, CAP]);
+    expect(notices()).toEqual(["分配给游戏的 4 GB 已超过当前空闲内存 3 GB。浏览器、语音软件等开启过多时容易卡顿。"]);
+    const entering = alerts()[0].parentElement;
     expect(entering?.style.opacity).toBe("0");
   });
 });

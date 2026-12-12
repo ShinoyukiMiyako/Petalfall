@@ -108,7 +108,7 @@ describe("入队与进行中", () => {
     const inst = store.getState().instances.find((i) => i.id === "生存");
     if (inst === undefined) throw new Error("实例不见了");
     expect([inst.status, inst.activity]).toEqual(["ready", "moving"]);
-    expect(locksOf(inst, false)).toEqual({ mods: "moving", rename: "moving", repair: "moving", delete: "moving", launch: "moving", move: "moving" });
+    expect(locksOf(inst, false)).toEqual({ mods: "moving", rename: "moving", repair: "moving", delete: "moving", launch: "moving", move: "moving", clone: "moving", upgrade: "moving" });
     expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["info", "已开始移动「生存」", "进度见下载任务"]]);
     pending.resolve(outcome());
     await settle();
@@ -212,7 +212,7 @@ describe("完成", () => {
     ipc.overrides.set("backup_world", () => new Promise(() => undefined));
     await store.actions.moveInstance("生存", SOURCE, TARGET, "HMCL");
     await settle();
-    await store.actions.installResource({ resourceType: "resource_pack", platform: "modrinth", projectId: "faithful", name: "Faithful", targets: [{ instanceId: "生存", fileVersionId: "f1", world: null }] });
+    await store.actions.installResource({ resourceType: "resource_pack", platform: "modrinth", projectId: "faithful", name: "Faithful", targets: [{ instanceId: "生存", fileVersionId: "f1", world: null, optional: [] }] });
     await store.actions.backupWorld("生存", "w1", "樱花谷");
     await settle();
     expect(store.getState().tasks.map((t) => [t.spec.command, t.status])).toEqual([
@@ -285,8 +285,8 @@ describe("完成", () => {
     ipc.overrides.set("move_instance", () =>
       outcome({
         follow_ups: [
-          { kind: "play_records", reason: "记录文件被占用" },
-          { kind: "cleanup", path: "D:\\Games\\.minecraft\\.petalfall\\moving\\a1", reason: "拒绝访问。 (os error 5)" },
+          { kind: "play_records", reason: { kind: "failed", cause: { kind: "other", text: "记录文件被占用" } } },
+          { kind: "cleanup", path: "D:\\Games\\.minecraft\\.petalfall\\moving\\a1", reason: { kind: "failed", cause: { kind: "other", text: "拒绝访问。 (os error 5)" } } },
         ],
       }),
     );
@@ -303,7 +303,7 @@ describe("完成", () => {
   it("目标的依赖版本记录没改上：任务按完成落地，补一条 warning 点名这个实例、说切过去可能看不到它与下次打开时重试", async () => {
     ipc.overrides.set("move_instance", () => {
       instances = instances.filter((i) => i.id !== "生存");
-      return outcome({ follow_ups: [{ kind: "base_record", reason: `文件 IO 失败: ${TARGET}\\.petalfall\\base-versions.json：拒绝访问。 (os error 5)` }] });
+      return outcome({ follow_ups: [{ kind: "base_record", reason: { kind: "failed", cause: { kind: "io", path: `${TARGET}\\.petalfall\\base-versions.json`, error: "拒绝访问。 (os error 5)" } } }] });
     });
     const id = await store.actions.moveInstance("生存", SOURCE, TARGET, "HMCL");
     await settle();
@@ -322,7 +322,7 @@ describe("完成", () => {
   it("配置没存上：后端照成功返回、跟进项里多一项 config；任务按完成落地，补一条 warning 写清下次打开时补上", async () => {
     ipc.overrides.set("move_instance", () => {
       instances = instances.filter((i) => i.id !== "生存");
-      return outcome({ follow_ups: [{ kind: "config", reason: "拒绝访问。 (os error 5)" }] });
+      return outcome({ follow_ups: [{ kind: "config", reason: { kind: "failed", cause: { kind: "other", text: "拒绝访问。 (os error 5)" } } }] });
     });
     const id = await store.actions.moveInstance("生存", SOURCE, TARGET, "HMCL");
     await settle();
@@ -460,7 +460,7 @@ describe("移动与失败任务的重试", () => {
     ipc.overrides.set("install_resource", () => {
       throw new IpcError("io", "磁盘满了");
     });
-    await store.actions.installResource({ resourceType: "resource_pack", platform: "modrinth", projectId: "faithful", name: "Faithful", targets: [{ instanceId: "生存", fileVersionId: "f1", world: null }] });
+    await store.actions.installResource({ resourceType: "resource_pack", platform: "modrinth", projectId: "faithful", name: "Faithful", targets: [{ instanceId: "生存", fileVersionId: "f1", world: null, optional: [] }] });
     await settle();
     const failed = store.getState().tasks[0];
     expect([failed.spec.command, failed.status, failed.gameDir]).toEqual(["install_resource", "failed", SOURCE]);

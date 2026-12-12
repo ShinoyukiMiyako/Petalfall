@@ -36,6 +36,11 @@ describe("放置提示的读屏播报", () => {
     expect(region.textContent).toBe(DROP_COPY.authServerHint);
     expect(region.dataset.hint).toBe("auth_server");
 
+    view.rerender(ui("pack_link"));
+    expect(liveRegions()).toEqual([region]);
+    expect(region.textContent).toBe(DROP_COPY.packLinkHint);
+    expect(region.dataset.hint).toBe("pack_link");
+
     view.rerender(ui("mods"));
     expect(liveRegions()).toEqual([region]);
     expect(region.textContent).toBe(DROP_COPY.modsHint);

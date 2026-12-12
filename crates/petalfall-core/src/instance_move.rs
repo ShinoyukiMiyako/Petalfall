@@ -27,13 +27,15 @@ use petalfall_download::CancellationToken;
 use petalfall_instance::{
     VERSIONS_DIR, discover_versions, is_backup_file_name, is_safe_instance_id, list_version_dirs,
 };
+use serde::Serialize;
 use tokio::sync::{RwLock, RwLockReadGuard};
 
 use crate::InstanceError;
-use crate::data_format::{GameDirCheck, GuardMode};
+use crate::data_format::{GameDirCheck, GuardMode, StampProblem};
 use crate::error::{CoreError, Result};
 use crate::event::{CoreEvent, DownloadProgress, EventSink, InstallPhase, emit};
 use crate::facade::Petalfall;
+use crate::failure::{FailureReason, display_path};
 use crate::folders::{DIR_PROBE_TIMEOUT, same_path, validate_game_dir};
 use crate::instances::{
     blocking_dependents, forget_base_versions_in, forget_unlanded_base_versions_in,
@@ -81,7 +83,7 @@ pub enum MoveBlocker {
         written_by: Option<String>,
     },
     /// 目标游戏目录的数据格式记号读不懂。`path` 是目标游戏目录，`reason` 只描述出了什么错，不照抄文件内容。
-    DataFormatUnreadable { path: PathBuf, reason: String },
+    DataFormatUnreadable { path: PathBuf, reason: StampProblem },
 }
 
 impl fmt::Display for MoveBlocker {
@@ -205,20 +207,110 @@ pub struct MoveRequest {
     pub target_game_dir: PathBuf,
 }
 
-/// 移动已经完成，但没跟过去、要提示玩家的一项。带的字符串是人类可读的原因。
+/// 移动已经完成，但没跟过去、要提示玩家的一项。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MoveFollowUp {
     /// 游玩记录没挪过去：迁移出错时下次启动再迁；原游戏目录里已经有了同名的新实例时不再迁，原账下这个名字的记录
     /// 分不清是谁的，留给新实例。
-    PlayRecords(String),
+    PlayRecords(MoveFollowUpReason),
     /// 备份没全部挪过去：原备份按这次移动收在原游戏目录的 `.petalfall/moving/<token>/backups`（原因里带着路径），
     /// 没并过去之前不删。
-    WorldBackups(String),
+    WorldBackups(MoveFollowUpReason),
     /// 目标游戏目录的依赖版本记录里没能去掉它：那边同名的陈旧记录会把没有实例痕迹的它当成依赖版本、不在实例库里
     /// 列出。日志停在已提交，下次启动再去。
-    BaseRecord(String),
+    BaseRecord(MoveFollowUpReason),
     /// 移动留下的旧文件没删干净（路径），下次启动时再清。
-    Cleanup { path: PathBuf, reason: String },
+    Cleanup {
+        path: PathBuf,
+        reason: MoveFollowUpReason,
+    },
+}
+
+/// 一条跟进项的原因：种类加参数，界面按当前语言写成句子（`app/src/copy/backend-reasons.ts`）。`Display` 是简体中文的
+/// 同一句，日志也用它。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MoveFollowUpReason {
+    /// 这一步出了错。
+    #[error("{cause}")]
+    Failed { cause: FailureReason },
+    /// 原游戏目录里已经有了同名的新实例，`path` 是它的目录。
+    #[error(
+        "原游戏目录中已存在同名的新实例（{path}）。该名称下的游玩记录无法区分归属，已保留在原游戏目录"
+    )]
+    SourceReused {
+        #[serde(serialize_with = "display_path")]
+        path: PathBuf,
+    },
+    /// 同卷：原备份还有没并进目标的。
+    #[error("原备份未全部合并到目标，仍保留在 {original}{}", after_colon(cause))]
+    BackupsNotMerged {
+        #[serde(serialize_with = "display_path")]
+        original: PathBuf,
+        cause: Option<FailureReason>,
+    },
+    /// 跨卷：暂存里的副本还有没并进目标的，`staged` 是暂存里的备份目录。
+    #[error(
+        "暂存中仍有未合并到目标的备份（{staged}），原备份保留在 {original}{}",
+        after_colon(cause)
+    )]
+    StagedBackupsNotMerged {
+        #[serde(serialize_with = "display_path")]
+        staged: PathBuf,
+        #[serde(serialize_with = "display_path")]
+        original: PathBuf,
+        cause: Option<FailureReason>,
+    },
+    #[error("原备份未复制副本，保留在 {original}")]
+    BackupsNotCopied {
+        #[serde(serialize_with = "display_path")]
+        original: PathBuf,
+    },
+    /// `target` 是目标里它的备份目录。
+    #[error("目标中没有此备份（{target}），原备份保留在 {original}")]
+    BackupsMissing {
+        #[serde(serialize_with = "display_path")]
+        target: PathBuf,
+        #[serde(serialize_with = "display_path")]
+        original: PathBuf,
+    },
+    #[error("无法访问目标中的备份（{cause}），原备份保留在 {original}")]
+    BackupsUnreachable {
+        cause: FailureReason,
+        #[serde(serialize_with = "display_path")]
+        original: PathBuf,
+    },
+    #[error("目标中的备份未能写入磁盘，原备份将保留到下次启动时删除：{cause}")]
+    BackupsUnflushed { cause: FailureReason },
+    #[error("目标中的实例未能写入磁盘，原件将保留到下次启动时删除：{cause}")]
+    InstanceUnflushed { cause: FailureReason },
+    #[error("目标中没有此实例，已保留原件")]
+    InstanceMissing,
+    #[error("无法访问目标中的实例（{cause}），已保留原件")]
+    InstanceUnreachable { cause: FailureReason },
+    /// 目标里没有实例，暂存里的副本不删。
+    #[error("目标中没有此实例，暂存中的副本可能是唯一的一份，未删除")]
+    StagedMaybeOnly,
+    /// 目标看不了，暂存里的副本不删。
+    #[error("无法访问目标中的实例（{cause}），未删除暂存中的副本")]
+    StagedUndecided { cause: FailureReason },
+    #[error("不是本次移动放入的内容，未删除")]
+    NotFromMove,
+}
+
+impl From<&CoreError> for MoveFollowUpReason {
+    fn from(err: &CoreError) -> Self {
+        Self::Failed {
+            cause: FailureReason::from(err),
+        }
+    }
+}
+
+fn after_colon(cause: &Option<FailureReason>) -> String {
+    match cause {
+        Some(cause) => format!("：{cause}"),
+        None => String::new(),
+    }
 }
 
 /// 一次完成的移动。
@@ -264,7 +356,7 @@ pub enum MoveRecovery {
 // ---- 执行环境 ----
 
 /// 目标盘写完之后至少还要剩下的字节：盘写满时游戏的存档与日志都会写坏。
-const SPACE_MARGIN: u64 = 256 * 1024 * 1024;
+pub(crate) const SPACE_MARGIN: u64 = 256 * 1024 * 1024;
 /// 字节进度事件的最小间隔，与下载进度的节流一致。
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 /// 补共用文件时同时复制的文件数：资源对象是几千个小文件，每个都要落盘再读回比对，一个接一个太慢。
@@ -1077,7 +1169,7 @@ impl Petalfall {
                 Err(err) => {
                     // 目标那边陈旧的同名依赖版本记录会把移过去的实例藏起来；没去掉就停在已提交，下次启动再去。
                     // 玩家切过去可能在实例库里找不到它，所以与记录、备份一样记跟进项告诉他；日志仍因阶段停在已提交而留着。
-                    let error = error_with_causes(&err);
+                    let error = MoveFollowUpReason::from(&err);
                     tracing::warn!(id = %journal.id, %error, "目标的依赖版本记录没去掉它，下次启动再去");
                     follow_ups.push(MoveFollowUp::BaseRecord(error));
                     false
@@ -1105,10 +1197,11 @@ impl Petalfall {
             self.drop_journal(&journal).await;
         }
         prune_moving_dirs(&journal).await;
+        // 整份写进日志：归到「其余错误」的原因在英文与繁体界面上不显示原文，只请用户看日志。
         tracing::info!(
             id = %journal.id,
             stage = ?journal.stage,
-            follow_ups = follow_ups.len(),
+            ?follow_ups,
             unfinished = unfinished.len(),
             "实例移动收尾完成"
         );
@@ -1136,14 +1229,9 @@ impl Petalfall {
             return true;
         }
         if source_reused {
-            let reason = format!(
-                "原游戏目录中已存在同名的新实例（{}）。该名称下的游玩记录无法区分归属，已保留在原游戏目录",
-                journal
-                    .source_game_dir
-                    .join(VERSIONS_DIR)
-                    .join(&journal.id)
-                    .display()
-            );
+            let reason = MoveFollowUpReason::SourceReused {
+                path: journal.source_game_dir.join(VERSIONS_DIR).join(&journal.id),
+            };
             tracing::warn!(id = %journal.id, %reason, "游玩记录不迁");
             follow_ups.push(MoveFollowUp::PlayRecords(reason));
             return true;
@@ -1161,7 +1249,7 @@ impl Petalfall {
                 true
             }
             Err(err) => {
-                let reason = error_with_causes(&err);
+                let reason = MoveFollowUpReason::from(&err);
                 tracing::warn!(id = %journal.id, %reason, "游玩记录没挪过去，下次启动再迁");
                 follow_ups.push(MoveFollowUp::PlayRecords(reason));
                 false
@@ -1194,32 +1282,31 @@ async fn settle_backups(
         && (journal.same_volume || journal.backups_staged)
         && let Err(err) = merge_staged_backups(&pending, target, id).await
     {
-        let reason = error_with_causes(&err);
+        let reason = FailureReason::from(&err);
         tracing::warn!(id, %reason, "备份没全部并进目标");
         cause = Some(reason);
     }
     let left = match has_entries(&pending).await {
         Ok(left) => left,
         Err(err) => {
-            cause.get_or_insert_with(|| error_with_causes(&err));
+            cause.get_or_insert_with(|| FailureReason::from(&err));
             true
         }
     };
-    let with_cause = |what: String, cause: Option<String>| match cause {
-        Some(cause) => format!("{what}：{cause}"),
-        None => what,
-    };
     if left {
-        let what = if journal.same_volume {
-            format!("原备份未全部合并到目标，仍保留在 {}", pending.display())
+        let reason = if journal.same_volume {
+            MoveFollowUpReason::BackupsNotMerged {
+                original: pending,
+                cause,
+            }
         } else {
-            format!(
-                "暂存中仍有未合并到目标的备份（{}），原备份保留在 {}",
-                pending.display(),
-                original.display()
-            )
+            MoveFollowUpReason::StagedBackupsNotMerged {
+                staged: pending,
+                original,
+                cause,
+            }
         };
-        follow_ups.push(MoveFollowUp::WorldBackups(with_cause(what, cause)));
+        follow_ups.push(MoveFollowUp::WorldBackups(reason));
         return false;
     }
     if journal.same_volume {
@@ -1231,17 +1318,16 @@ async fn settle_backups(
         Err(err) => {
             follow_ups.push(MoveFollowUp::Cleanup {
                 path: original,
-                reason: error_with_causes(&err),
+                reason: MoveFollowUpReason::from(&err),
             });
             return true;
         }
     }
     if !journal.backups_staged {
         // 提交时核对过原备份在不在与有没有副本一致，到这里只能是盘面后来变过：没有副本的原备份不删。
-        follow_ups.push(MoveFollowUp::WorldBackups(format!(
-            "原备份未复制副本，保留在 {}",
-            original.display()
-        )));
+        follow_ups.push(MoveFollowUp::WorldBackups(
+            MoveFollowUpReason::BackupsNotCopied { original },
+        ));
         return true;
     }
     // 副本全部并过去了也可能不在目标里（目标那边被删过）：这时原备份是唯一的一份。
@@ -1249,19 +1335,21 @@ async fn settle_backups(
     match path_exists(&merged).await {
         Ok(true) => {}
         Ok(false) => {
-            follow_ups.push(MoveFollowUp::WorldBackups(format!(
-                "目标中没有此备份（{}），原备份保留在 {}",
-                merged.display(),
-                original.display()
-            )));
+            follow_ups.push(MoveFollowUp::WorldBackups(
+                MoveFollowUpReason::BackupsMissing {
+                    target: merged,
+                    original,
+                },
+            ));
             return true;
         }
         Err(err) => {
-            follow_ups.push(MoveFollowUp::WorldBackups(format!(
-                "无法访问目标中的备份（{}），原备份保留在 {}",
-                error_with_causes(&err),
-                original.display()
-            )));
+            follow_ups.push(MoveFollowUp::WorldBackups(
+                MoveFollowUpReason::BackupsUnreachable {
+                    cause: FailureReason::from(&err),
+                    original,
+                },
+            ));
             return true;
         }
     }
@@ -1280,10 +1368,9 @@ async fn settle_backups(
         .await
     };
     if let Err(err) = flushed {
-        let reason = format!(
-            "目标中的备份未能写入磁盘，原备份将保留到下次启动时删除：{}",
-            error_with_causes(&err)
-        );
+        let reason = MoveFollowUpReason::BackupsUnflushed {
+            cause: FailureReason::from(&err),
+        };
         tracing::warn!(id, %reason, "原备份先不删");
         follow_ups.push(MoveFollowUp::Cleanup {
             path: original,
@@ -1329,7 +1416,7 @@ async fn clean_up(
         let dest = versions.join(id);
         let dest_state = path_exists(&dest)
             .await
-            .map_err(|err| format!("无法访问目标中的实例（{}）", error_with_causes(&err)));
+            .map_err(|err| FailureReason::from(&err));
         let original = journal.old_instance();
         if present(&original, follow_ups).await {
             match &dest_state {
@@ -1348,10 +1435,9 @@ async fn clean_up(
                             remove_leftover(id, original, follow_ups).await;
                         }
                         Err(err) => {
-                            let reason = format!(
-                                "目标中的实例未能写入磁盘，原件将保留到下次启动时删除：{}",
-                                error_with_causes(&err)
-                            );
+                            let reason = MoveFollowUpReason::InstanceUnflushed {
+                                cause: FailureReason::from(&err),
+                            };
                             tracing::warn!(id, %reason, "原件先不删");
                             follow_ups.push(MoveFollowUp::Cleanup {
                                 path: original,
@@ -1362,11 +1448,13 @@ async fn clean_up(
                 }
                 Ok(false) => follow_ups.push(MoveFollowUp::Cleanup {
                     path: original,
-                    reason: "目标中没有此实例，已保留原件".to_owned(),
+                    reason: MoveFollowUpReason::InstanceMissing,
                 }),
-                Err(reason) => follow_ups.push(MoveFollowUp::Cleanup {
+                Err(cause) => follow_ups.push(MoveFollowUp::Cleanup {
                     path: original,
-                    reason: format!("{reason}，已保留原件"),
+                    reason: MoveFollowUpReason::InstanceUnreachable {
+                        cause: cause.clone(),
+                    },
                 }),
             }
         }
@@ -1377,11 +1465,13 @@ async fn clean_up(
                 }
                 Ok(false) => follow_ups.push(MoveFollowUp::Cleanup {
                     path: staged,
-                    reason: "目标中没有此实例，暂存中的副本可能是唯一的一份，未删除".to_owned(),
+                    reason: MoveFollowUpReason::StagedMaybeOnly,
                 }),
-                Err(reason) => follow_ups.push(MoveFollowUp::Cleanup {
+                Err(cause) => follow_ups.push(MoveFollowUp::Cleanup {
                     path: staged,
-                    reason: format!("{reason}，未删除暂存中的副本"),
+                    reason: MoveFollowUpReason::StagedUndecided {
+                        cause: cause.clone(),
+                    },
                 }),
             }
         }
@@ -1409,7 +1499,7 @@ async fn present(path: &Path, follow_ups: &mut Vec<MoveFollowUp>) -> bool {
         Err(err) => {
             follow_ups.push(MoveFollowUp::Cleanup {
                 path: path.to_path_buf(),
-                reason: error_with_causes(&err),
+                reason: MoveFollowUpReason::from(&err),
             });
             false
         }
@@ -1429,7 +1519,7 @@ async fn remove_container(
         Err(source) => {
             follow_ups.push(MoveFollowUp::Cleanup {
                 path: dir.to_path_buf(),
-                reason: error_with_causes(&io_error(dir, source)),
+                reason: MoveFollowUpReason::from(&io_error(dir, source)),
             });
             return true;
         }
@@ -1442,7 +1532,7 @@ async fn remove_container(
             Err(source) => {
                 follow_ups.push(MoveFollowUp::Cleanup {
                     path: dir.to_path_buf(),
-                    reason: error_with_causes(&io_error(dir, source)),
+                    reason: MoveFollowUpReason::from(&io_error(dir, source)),
                 });
                 return true;
             }
@@ -1455,7 +1545,7 @@ async fn remove_container(
             Err(err) => {
                 follow_ups.push(MoveFollowUp::Cleanup {
                     path: dir.to_path_buf(),
-                    reason: error_with_causes(&err),
+                    reason: MoveFollowUpReason::from(&err),
                 });
                 true
             }
@@ -1464,7 +1554,7 @@ async fn remove_container(
     for path in entries.into_iter().filter(|path| !known.contains(path)) {
         follow_ups.push(MoveFollowUp::Cleanup {
             path,
-            reason: "不是本次移动放入的内容，未删除".to_owned(),
+            reason: MoveFollowUpReason::NotFromMove,
         });
     }
     true
@@ -1476,7 +1566,7 @@ async fn remove_leftover(id: &str, dir: PathBuf, follow_ups: &mut Vec<MoveFollow
     match blocking(move || remove_tree(&target)).await {
         Ok(()) => true,
         Err(err) => {
-            let reason = error_with_causes(&err);
+            let reason = MoveFollowUpReason::from(&err);
             tracing::warn!(id, path = %dir.display(), %reason, "移动留下的目录没删干净，下次启动再删");
             follow_ups.push(MoveFollowUp::Cleanup { path: dir, reason });
             false
@@ -1906,7 +1996,7 @@ impl<'a> Steps<'a> {
 
 /// 一步里的文件进度，节流成下载事件：开始时先发一条从零起的，之后两条之间至少隔 100 ms，最后一条必发；速度按
 /// 从这一步开始算起的平均值。复制可能在几个线程上同时报进度，状态放在锁里。
-struct StepProgress {
+pub(crate) struct StepProgress {
     sink: Option<EventSink>,
     total: u64,
     total_bytes: u64,
@@ -1923,7 +2013,7 @@ struct ProgressState {
 }
 
 impl StepProgress {
-    fn start(sink: Option<&EventSink>, total: u64, total_bytes: u64) -> Arc<Self> {
+    pub(crate) fn start(sink: Option<&EventSink>, total: u64, total_bytes: u64) -> Arc<Self> {
         let progress = Arc::new(Self {
             sink: sink.cloned(),
             total,
@@ -1935,7 +2025,7 @@ impl StepProgress {
         progress
     }
 
-    fn advance(&self, bytes: u64, files: u64) {
+    pub(crate) fn advance(&self, bytes: u64, files: u64) {
         let mut state = self.lock();
         state.bytes += bytes;
         state.finished += files;
@@ -1949,7 +2039,7 @@ impl StepProgress {
         }
     }
 
-    fn finish(&self) {
+    pub(crate) fn finish(&self) {
         let mut state = self.lock();
         if state.unsent {
             self.send(&mut state, Instant::now());
@@ -2186,7 +2276,7 @@ impl Petalfall {
                             format!("{}（{reason}）", path.display())
                         }
                         MoveFollowUp::PlayRecords(reason) | MoveFollowUp::WorldBackups(reason) => {
-                            reason.clone()
+                            reason.to_string()
                         }
                         MoveFollowUp::BaseRecord(reason) => {
                             format!("目标的依赖版本记录里还记着它：{reason}")
@@ -2236,6 +2326,146 @@ mod tests {
     const ID: &str = "Pack";
     const BASE: &str = "1.21.1";
     const HOUR: u64 = 3_600_000;
+
+    /// 每种原因的说法与交给界面的形状。
+    #[test]
+    fn follow_up_reasons_read_as_sentences_and_carry_parameters() {
+        use MoveFollowUpReason::*;
+        let original = || PathBuf::from(r"C:\mc\backups");
+        let cause = || FailureReason::Io {
+            path: PathBuf::from(r"D:\mc"),
+            error: "拒绝访问。 (os error 5)".to_owned(),
+        };
+        let cause_text = r"文件 IO 失败: D:\mc：拒绝访问。 (os error 5)";
+        let cause_json = json!({
+            "kind": "io",
+            "path": r"D:\mc",
+            "error": "拒绝访问。 (os error 5)",
+        });
+        let cases = [
+            (
+                Failed { cause: cause() },
+                cause_text.to_owned(),
+                json!({ "kind": "failed", "cause": cause_json }),
+            ),
+            (
+                SourceReused { path: original() },
+                r"原游戏目录中已存在同名的新实例（C:\mc\backups）。该名称下的游玩记录无法区分归属，已保留在原游戏目录"
+                    .to_owned(),
+                json!({ "kind": "source_reused", "path": r"C:\mc\backups" }),
+            ),
+            (
+                BackupsNotMerged {
+                    original: original(),
+                    cause: None,
+                },
+                r"原备份未全部合并到目标，仍保留在 C:\mc\backups".to_owned(),
+                json!({
+                    "kind": "backups_not_merged",
+                    "original": r"C:\mc\backups",
+                    "cause": null,
+                }),
+            ),
+            (
+                BackupsNotMerged {
+                    original: original(),
+                    cause: Some(cause()),
+                },
+                format!(r"原备份未全部合并到目标，仍保留在 C:\mc\backups：{cause_text}"),
+                json!({
+                    "kind": "backups_not_merged",
+                    "original": r"C:\mc\backups",
+                    "cause": cause_json,
+                }),
+            ),
+            (
+                StagedBackupsNotMerged {
+                    staged: PathBuf::from(r"D:\mc\staged"),
+                    original: original(),
+                    cause: Some(cause()),
+                },
+                format!(
+                    r"暂存中仍有未合并到目标的备份（D:\mc\staged），原备份保留在 C:\mc\backups：{cause_text}"
+                ),
+                json!({
+                    "kind": "staged_backups_not_merged",
+                    "staged": r"D:\mc\staged",
+                    "original": r"C:\mc\backups",
+                    "cause": cause_json,
+                }),
+            ),
+            (
+                BackupsNotCopied {
+                    original: original(),
+                },
+                r"原备份未复制副本，保留在 C:\mc\backups".to_owned(),
+                json!({ "kind": "backups_not_copied", "original": r"C:\mc\backups" }),
+            ),
+            (
+                BackupsMissing {
+                    target: PathBuf::from(r"D:\mc\backups"),
+                    original: original(),
+                },
+                r"目标中没有此备份（D:\mc\backups），原备份保留在 C:\mc\backups".to_owned(),
+                json!({
+                    "kind": "backups_missing",
+                    "target": r"D:\mc\backups",
+                    "original": r"C:\mc\backups",
+                }),
+            ),
+            (
+                BackupsUnreachable {
+                    cause: cause(),
+                    original: original(),
+                },
+                format!(r"无法访问目标中的备份（{cause_text}），原备份保留在 C:\mc\backups"),
+                json!({
+                    "kind": "backups_unreachable",
+                    "cause": cause_json,
+                    "original": r"C:\mc\backups",
+                }),
+            ),
+            (
+                BackupsUnflushed { cause: cause() },
+                format!("目标中的备份未能写入磁盘，原备份将保留到下次启动时删除：{cause_text}"),
+                json!({ "kind": "backups_unflushed", "cause": cause_json }),
+            ),
+            (
+                InstanceUnflushed { cause: cause() },
+                format!("目标中的实例未能写入磁盘，原件将保留到下次启动时删除：{cause_text}"),
+                json!({ "kind": "instance_unflushed", "cause": cause_json }),
+            ),
+            (
+                InstanceMissing,
+                "目标中没有此实例，已保留原件".to_owned(),
+                json!({ "kind": "instance_missing" }),
+            ),
+            (
+                InstanceUnreachable { cause: cause() },
+                format!("无法访问目标中的实例（{cause_text}），已保留原件"),
+                json!({ "kind": "instance_unreachable", "cause": cause_json }),
+            ),
+            (
+                StagedMaybeOnly,
+                "目标中没有此实例，暂存中的副本可能是唯一的一份，未删除".to_owned(),
+                json!({ "kind": "staged_maybe_only" }),
+            ),
+            (
+                StagedUndecided { cause: cause() },
+                format!("无法访问目标中的实例（{cause_text}），未删除暂存中的副本"),
+                json!({ "kind": "staged_undecided", "cause": cause_json }),
+            ),
+            (
+                NotFromMove,
+                "不是本次移动放入的内容，未删除".to_owned(),
+                json!({ "kind": "not_from_move" }),
+            ),
+        ];
+        for (reason, text, wire) in cases {
+            assert_eq!(reason.to_string(), text);
+            assert_eq!(serde_json::to_value(&reason).unwrap(), wire, "{text}");
+        }
+    }
 
     /// 数据目录与两个游戏目录，都在一个临时目录里。
     struct Dirs {
@@ -3538,9 +3768,9 @@ mod tests {
             panic!("{recovered:?}");
         };
         assert!(
-            matches!(&outcome.follow_ups[..], [MoveFollowUp::WorldBackups(reason)]
-                if reason.contains(&dirs.backups_in(&dirs.target).display().to_string())
-                    && reason.contains(&journal.old_backups().display().to_string())),
+            matches!(&outcome.follow_ups[..], [MoveFollowUp::WorldBackups(
+                MoveFollowUpReason::BackupsMissing { target, original },
+            )] if *target == dirs.backups_in(&dirs.target) && *original == journal.old_backups()),
             "{:?}",
             outcome.follow_ups
         );
@@ -3903,8 +4133,9 @@ mod tests {
         assert!(!outcome.forget_source_refs);
         assert_eq!(outcome.token, journal.token);
         assert!(
-            matches!(&outcome.follow_ups[..], [MoveFollowUp::PlayRecords(reason)]
-                if reason.contains("同名的新实例")),
+            matches!(&outcome.follow_ups[..], [MoveFollowUp::PlayRecords(
+                MoveFollowUpReason::SourceReused { path },
+            )] if *path == dirs.instance_in(&dirs.source)),
             "{:?}",
             outcome.follow_ups
         );
@@ -4250,7 +4481,9 @@ mod tests {
         let original = journal.old_instance();
         assert!(
             matches!(&moved.follow_ups[..], [MoveFollowUp::Cleanup { path, reason }]
-                if *path == original && reason.contains("注入的刷盘失败")),
+                if *path == original
+                    && matches!(reason, MoveFollowUpReason::InstanceUnflushed { .. })
+                    && reason.to_string().contains("注入的刷盘失败")),
             "{:?}",
             moved.follow_ups
         );
@@ -4571,7 +4804,7 @@ mod tests {
         };
         assert!(
             matches!(&outcome.follow_ups[..], [MoveFollowUp::BaseRecord(reason)]
-                if reason.contains(&record.display().to_string())),
+                if reason.to_string().contains(&record.display().to_string())),
             "{:?}",
             outcome.follow_ups
         );
@@ -4719,9 +4952,9 @@ mod tests {
             panic!("{recovered:?}");
         };
         assert!(
-            matches!(&outcome.follow_ups[..], [MoveFollowUp::WorldBackups(reason)]
-                if reason.contains(&staged_backups.display().to_string())
-                    && reason.contains(&journal.old_backups().display().to_string())),
+            matches!(&outcome.follow_ups[..], [MoveFollowUp::WorldBackups(
+                MoveFollowUpReason::StagedBackupsNotMerged { staged, original, .. },
+            )] if *staged == staged_backups && *original == journal.old_backups()),
             "{:?}",
             outcome.follow_ups
         );
@@ -5081,7 +5314,7 @@ mod tests {
         game_dir.join(PETALFALL_META_DIR).join(STAMP_FILE)
     }
 
-    fn unreadable_reason() -> String {
+    fn unreadable_reason() -> StampProblem {
         match parse_stamp(StampFile::Contents(UNREADABLE_STAMP.as_bytes())) {
             StampRead::Unreadable { reason } => reason,
             other => panic!("夹具应当读不懂，实际是 {other:?}"),

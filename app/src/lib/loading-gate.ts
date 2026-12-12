@@ -91,3 +91,24 @@ export function useLoadingGate(loading: boolean, round?: string): LoadingGate {
   if (current.loading) return { view: current.shownAt === null ? "pending" : "skeleton", slow: current.slow };
   return { view: current.shownAt === null ? "content" : "skeleton", slow: false };
 }
+
+/** heldView 的结果：照什么画、摆着哪份结果，以及要不要标失败、压暗、在忙。 */
+export interface HeldView<T> {
+  view: LoadingView;
+  shown: T | null;
+  failed: boolean;
+  stale: boolean;
+  busy: boolean;
+}
+
+/**
+ * 换参数重新预检的区域此刻画什么。held 是上一份已经摆出来的结果：换参数后新结果回来之前继续摆着它（加载门亮出加载态后压暗），
+ * 不先塌成加载态再撑开。新结果、失败都要等加载门放行（骨架至少停留的那段时间）才换上。
+ * stale 只管压暗（等待期不压，回得快时不闪）；busy 从换参数那一刻起就标：摆着的是上一次的结果，读屏不能把它当成这一次的。
+ */
+export function heldView<T>(gate: LoadingView, fetched: { status: "loading" | "ready" | "error"; data?: T }, held: T | null): HeldView<T> {
+  const settled = gate === "content";
+  const shown = settled ? (fetched.status === "ready" && fetched.data !== undefined ? fetched.data : null) : held;
+  const failed = settled && fetched.status === "error";
+  return { view: shown !== null || failed ? "content" : gate, shown, failed, stale: gate === "skeleton" && shown !== null, busy: !settled && shown !== null };
+}

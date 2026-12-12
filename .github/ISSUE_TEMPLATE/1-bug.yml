@@ -1,0 +1,83 @@
+name: 错误报告
+description: 落樱的行为和预期不一样：报错、崩溃、卡住、显示不对
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交之前请先确认：
+
+        - 已经更新到所在通道的最新版本，问题仍然存在。
+        - 一个 issue 只写一个问题。
+        - 安全漏洞不要在这里公开报告，请按 [SECURITY.md](https://github.com/ShinoyukiMiyako/Petalfall/blob/dev/SECURITY.md) 私密报告。
+
+        提交后会由 Claude 自动做一次预诊并回复初步分析：issue 的内容和附带的诊断包会交给 Anthropic 的模型处理。预诊可能有误，以维护者的回复为准。
+  - type: input
+    id: version
+    attributes:
+      label: 落樱版本
+      description: 在「设置 · 关于」里看，例如 1.0.0-beta.5。
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出问题的地方
+      options:
+        - 安装、更新与更新通道
+        - 账户与登录
+        - 新建实例与安装游戏
+        - 启动游戏与崩溃
+        - 下载
+        - 整合包（导入、导出、订阅）
+        - Mod 与资源（发现、安装、更新）
+        - 存档与备份
+        - 界面与显示
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从打开落樱开始，一步一步写到问题出现。
+      placeholder: |
+        1. 打开……
+        2. 点击……
+        3. 出现……
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 看到了什么。有报错的话把原文贴上来，界面问题请附截图。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+      description: 本来应该是什么样。
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: 游戏版本与加载器
+      description: 问题与某个实例有关时填写，例如 1.20.1 Forge 47.4.16；是整合包的话写上名称与版本。
+  - type: textarea
+    id: bundle
+    attributes:
+      label: 诊断包
+      description: |
+        在「设置 · 关于」点「导出诊断包」；问题与某个实例有关时，改在这个实例的「崩溃诊断」页点「导出诊断包」，它会多带上这个实例的日志。把导出的 zip 拖进下面的输入框。
+
+        诊断包只保存到你选的位置，不会自动上传。导出时已经隐藏访问令牌、玩家名、UUID、邮箱、聊天内容、Windows 用户名、计算机名与 IP 地址；路径里的其他文字、服务器域名、实例与存档的名称没有处理，上传前请先看一眼包里的 summary.txt。
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我搜过现有的 issue，没有找到同样的问题
+          required: true

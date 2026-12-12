@@ -15,6 +15,7 @@
 //! 安装链路。
 
 use std::collections::HashMap;
+use std::fmt;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -28,10 +29,10 @@ use petalfall_install::{
     merge_for_instance, neoforge_installer_url, write_instance_json,
 };
 use petalfall_instance::{
-    BrokenReason, BrokenVersion, DiscoveredVersion, IncompleteKind, IncompleteMarker,
+    BrokenReason, BrokenVersion, DiscoveredVersion, FileFault, IncompleteKind, IncompleteMarker,
     IncompleteOutcome, InstallRecordStore, InstallSpec, MarkerError, MarkerStore, NameViolation,
-    PETALFALL_META_DIR, VersionProbe, check_instance_name, discover_versions, list_version_dirs,
-    probe_version,
+    PETALFALL_META_DIR, VERSIONS_DIR, VersionProbe, check_instance_name, discover_versions,
+    list_version_dirs, probe_version,
 };
 use petalfall_version::{LoaderInfo, LoaderKind, VersionJson, identify_mc_version, resolve};
 
@@ -44,9 +45,10 @@ use crate::install::LoaderChoice;
 use crate::instances::{LEGACY_JAVA_MAJOR, broken_reason_text, inheritance_root};
 use crate::launch::FailureCode;
 use crate::template::TemplateOutcome;
+use crate::workdir::version_json_path;
 
 /// 安装过程中原版 JSON 的暂存位置（实例元数据目录里）。合并后的 JSON 写好即删除。
-const STAGED_VANILLA_JSON: &str = "vanilla.json";
+pub(crate) const STAGED_VANILLA_JSON: &str = "vanilla.json";
 
 /// 新实例要装的东西。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,24 +75,21 @@ impl InstanceRequest {
 
     /// 从未完成标记里的安装内容还原；标记里的加载器键不认识时报不可补全。
     pub fn from_spec(id: &str, spec: &InstallSpec) -> Result<Self> {
-        Self::recognize(spec, SpecSource::Marker).map_err(|reason| {
-            InstanceError::NotRepairable {
-                id: id.to_owned(),
-                reason,
-            }
-            .into()
-        })
+        recorded_request(spec, SpecSource::Marker).map_err(|refusal| refusal.into_error(id, None))
     }
 
     /// 同 [`from_spec`](Self::from_spec)，加载器键不认识时只交回原因：补全定方案时要把它连同种类一起交给实例列表。
     /// `source` 是 `spec` 读自哪份文件，原因里照实点出它。
-    fn recognize(spec: &InstallSpec, source: SpecSource) -> std::result::Result<Self, String> {
+    fn recognize(
+        spec: &InstallSpec,
+        source: SpecSource,
+    ) -> std::result::Result<Self, UnknownLoader> {
         let loader = match spec.loader.as_deref() {
             None => None,
-            Some(key) => Some(
-                LoaderChoice::from_key(key)
-                    .ok_or_else(|| format!("{}中的加载器 {key} 无法识别", source.file_name()))?,
-            ),
+            Some(key) => Some(LoaderChoice::from_key(key).ok_or_else(|| UnknownLoader {
+                source,
+                loader: key.to_owned(),
+            })?),
         };
         Ok(Self {
             mc_version: spec.mc_version.clone(),
@@ -127,7 +126,7 @@ impl InstanceRequest {
 
 /// 记着当初安装内容的那份文件。两份都在实例的元数据目录里，加载器认不出来时原因里点出是哪一份，玩家才找得到。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SpecSource {
+pub enum SpecSource {
     /// 未完成标记：安装没有走完时留着。
     Marker,
     /// 安装记录：实例装好时留下。
@@ -140,6 +139,25 @@ impl SpecSource {
             SpecSource::Marker => "未完成标记",
             SpecSource::Record => "安装记录",
         }
+    }
+}
+
+/// 记着当初安装内容的文件里，加载器的键这一版不认识。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownLoader {
+    pub source: SpecSource,
+    /// 文件里写的键，原样。
+    pub loader: String,
+}
+
+impl fmt::Display for UnknownLoader {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}中的加载器 {} 无法识别",
+            self.source.file_name(),
+            self.loader
+        )
     }
 }
 
@@ -160,6 +178,8 @@ pub struct InstanceInstallOutcome {
     pub libraries: usize,
     /// 确保就绪的资源对象数。
     pub assets: usize,
+    /// 没下完、先放过的资源文件数（不超过总数的一成），启动前的补全会再下。
+    pub missing_assets: usize,
     /// natives 文件数。
     pub natives: u32,
     /// 套默认设置的结果；没请求套用时为 `None`。
@@ -183,6 +203,8 @@ pub struct RepairOutcome {
     pub reinstalled: bool,
     pub libraries: usize,
     pub assets: usize,
+    /// 同 [`InstanceInstallOutcome::missing_assets`]。
+    pub missing_assets: usize,
     pub natives: u32,
 }
 
@@ -262,12 +284,26 @@ impl Petalfall {
         request: &InstanceRequest,
         events: Option<&EventSink>,
     ) -> Result<InstanceInstallOutcome> {
+        let announcer = PhaseAnnouncer::new(events, install_plan(request));
+        self.install_instance_reporting(id, request, events, &announcer)
+            .await
+    }
+
+    /// [`install_instance`](Self::install_instance) 的本体，步骤经调用方给的 `announcer` 报：安装只是一份更长的
+    /// 任务里的几步时（升级游戏版本前后还有备份存档、更新 Mod），整个任务共用一张步骤表。`announcer` 的表里
+    /// 必须含 [`install_plan`] 排出的各步。
+    pub(crate) async fn install_instance_reporting(
+        &self,
+        id: &str,
+        request: &InstanceRequest,
+        events: Option<&EventSink>,
+        announcer: &PhaseAnnouncer,
+    ) -> Result<InstanceInstallOutcome> {
         request.validate()?;
         // 不看是不是「目录不在」：实例目录在，游戏目录就在；不在时下一步就报实例不存在。新建出来的游戏目录由
         // create_instance_dir 补记号。
         self.guard_game_dir(GuardMode::Use).await?;
         let dir = self.existing_instance_dir(id).await?;
-        let announcer = PhaseAnnouncer::new(events, install_plan(request));
         let report_phase = |phase| announcer.enter(phase);
         announcer.enter(InstallPhase::Metadata);
         self.prepare_sources().await?;
@@ -436,6 +472,7 @@ impl Petalfall {
             loader,
             libraries: report.libraries,
             assets: report.assets,
+            missing_assets: report.missing_assets,
             natives: report.natives,
             template,
         })
@@ -563,6 +600,7 @@ impl Petalfall {
                     reinstalled: true,
                     libraries: outcome.libraries,
                     assets: outcome.assets,
+                    missing_assets: outcome.missing_assets,
                     natives: outcome.natives,
                 })
             }
@@ -623,6 +661,7 @@ impl Petalfall {
                     reinstalled: false,
                     libraries: report.libraries,
                     assets: report.assets,
+                    missing_assets: report.missing_assets,
                     natives: report.natives,
                 })
             }
@@ -630,12 +669,12 @@ impl Petalfall {
     }
 }
 
-/// 补全修不好的判定：实例列表提前给出，对它发起补全时报的就是其中的原因。种类与原因由同一段判断一起定下，界面按
-/// 种类分支，不去解析原因的文字。
+/// 补全修不好的判定：实例列表提前给出，对它发起补全时报的就是其中的原因。种类与原因由同一段判断一起定下。界面只拿
+/// 种类与参数，按语言写自己的句子；简体中文那一份与 `reason` 逐字相同，改的时候两边一起改。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unrepairable {
     pub kind: UnrepairableKind,
-    /// 与补全报的 [`InstanceError::NotRepairable`] 里的 `reason` 逐字相同。
+    /// 与补全报的 [`CoreError::NotRepairable`] 里的原因逐字相同。
     pub reason: String,
 }
 
@@ -646,23 +685,60 @@ pub enum UnrepairableKind {
     /// 出来。不带未完成标记的到这里就恢复了；带着 install 或 repair 标记的扫完还得再修复一次，扫描只重读版本 JSON，
     /// 不动标记。
     Unreadable,
-    /// 版本 JSON 缺失或损坏，又没有安装记录可照着重装（记录里的加载器认不出来也算：照它装不回去）。
+    /// 版本 JSON 缺失或损坏，又没有安装记录可照着重装。
     NoRecord {
         /// 原因里点出的改名目标：实例目录里恰有一份名字对不上的版本 JSON、实例又改得成那个名字时才有，把实例改成
         /// 它就能认出那份文件。与原因里的提示出自同一处，两者同有同无。
         rename_to: Option<String>,
     },
+    /// 版本 JSON 缺失或损坏，未完成标记或安装记录里的加载器这一版又认不出来：照它装不回去。
+    UnknownLoader(UnknownLoader),
     /// 整合包没有导入完：缺的 Mod 与配置补不回来，只能删掉重新导入。
     Modpack,
 }
 
 impl Unrepairable {
-    fn into_error(self, id: &str) -> CoreError {
-        InstanceError::NotRepairable {
-            id: id.to_owned(),
-            reason: self.reason,
+    /// `broken` 是版本 JSON 为什么用不了；判定只看未完成标记、用不上它时为 `None`。
+    fn into_error(self, id: &str, broken: Option<BrokenReason>) -> CoreError {
+        not_repairable(
+            id,
+            RepairRefusal::Unrepairable {
+                verdict: self,
+                broken,
+            },
+        )
+    }
+}
+
+/// 补全或重新安装加载器为什么被拒。界面拿种类与参数按语言写句子，[`fmt::Display`] 是错误信息里的中文。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepairRefusal {
+    /// 版本 JSON 用不了，或整合包没导入完：判定与实例列表给的是同一个。
+    Unrepairable {
+        verdict: Unrepairable,
+        /// 版本 JSON 为什么用不了，读不出来与没有记录的两种判定一定带着。
+        broken: Option<BrokenReason>,
+    },
+    /// 加载器不能原样装回。
+    Loader(LoaderRefusal),
+    /// 游戏版本认不准，照它重装会装成另一个版本。
+    GameVersion,
+}
+
+impl fmt::Display for RepairRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RepairRefusal::Unrepairable { verdict, .. } => f.write_str(&verdict.reason),
+            RepairRefusal::Loader(refusal) => refusal.fmt(f),
+            RepairRefusal::GameVersion => f.write_str("无法读取游戏版本号，不能按原样重新安装"),
         }
-        .into()
+    }
+}
+
+fn not_repairable(id: &str, reason: RepairRefusal) -> CoreError {
+    CoreError::NotRepairable {
+        id: id.to_owned(),
+        reason: Box::new(reason),
     }
 }
 
@@ -690,20 +766,22 @@ pub(crate) async fn decide_repair(
             return broken_verdict(game_dir, id, marker, &broken)
                 .await
                 .map(RepairPlan::Reinstall)
-                .map_err(|refusal| refusal.into_error(id));
+                .map_err(|refusal| refusal.into_error(id, Some(broken.reason)));
         }
-        // 全量扫描把同样的读盘故障记成 `BrokenReason::Unreadable`，原因同样取 `error_with_causes`（见
-        // `discover_versions`）：照这个口径拼原因，列表上说的与这里报的才是同一句。
+        // 全量扫描把同样的读盘故障记成 `BrokenReason::Unreadable`，原因同样取 `FileFault`（见 `discover_versions`）：
+        // 照这个口径拼原因，列表上说的与这里报的才是同一句。
         Err(err) => {
-            let detail = error_with_causes(&err);
-            tracing::warn!(id, error = %detail, "版本 JSON 读不出来");
-            return Err(unreadable_verdict(marker, detail).into_error(id));
+            let json = version_json_path(&game_dir.join(VERSIONS_DIR), id);
+            let fault = FileFault::new(&json, &err);
+            tracing::warn!(id, error = %fault.message, "版本 JSON 读不出来");
+            return Err(unreadable_verdict(marker, fault.clone())
+                .into_error(id, Some(BrokenReason::Unreadable(fault))));
         }
     };
     if let Some(verdict) = marker_verdict(marker) {
         return verdict
             .map(RepairPlan::Reinstall)
-            .map_err(|refusal| refusal.into_error(id));
+            .map_err(|refusal| refusal.into_error(id, None));
     }
     if reinstall_loader || (stuck && reinstallable_loader(&version.loaders).is_ok()) {
         Ok(RepairPlan::Reinstall(
@@ -800,8 +878,8 @@ async fn broken_verdict(
     previous: Option<&IncompleteMarker>,
     broken: &BrokenVersion,
 ) -> std::result::Result<InstanceRequest, Unrepairable> {
-    if let BrokenReason::Unreadable(detail) = &broken.reason {
-        return Err(unreadable_verdict(previous, detail.clone()));
+    if let BrokenReason::Unreadable(fault) = &broken.reason {
+        return Err(unreadable_verdict(previous, fault.clone()));
     }
     if let Some(verdict) = marker_verdict(previous) {
         return verdict;
@@ -827,9 +905,9 @@ fn recorded_request(
     spec: &InstallSpec,
     source: SpecSource,
 ) -> std::result::Result<InstanceRequest, Unrepairable> {
-    InstanceRequest::recognize(spec, source).map_err(|reason| Unrepairable {
-        kind: UnrepairableKind::NoRecord { rename_to: None },
-        reason,
+    InstanceRequest::recognize(spec, source).map_err(|unknown| Unrepairable {
+        reason: unknown.to_string(),
+        kind: UnrepairableKind::UnknownLoader(unknown),
     })
 }
 
@@ -843,31 +921,31 @@ fn modpack_refusal() -> Unrepairable {
 /// 版本 JSON 读不出来（被占用、没有权限、那个位置是个目录）时补全的拒绝。不看安装记录：照记录重装最后也要把版本
 /// JSON 写回这个位置，读不出的位置多半也写不进去，白下一遍文件。
 ///
-/// 原因只由 `detail`（读盘错误连同系统给的原因）拼出，列表与补全都经这里。两边各读一次盘，系统给的原因在两次读取
+/// 原因只由 `fault`（读盘错误连同系统给的原因）拼出，列表与补全都经这里。两边各读一次盘，系统给的原因在两次读取
 /// 之间可能不同（这一刻被占用、下一刻没有权限），那时两句只差在冒号后面的那段，照实给出，不为凑成一句丢掉它。
-fn unreadable_refusal(detail: String) -> Unrepairable {
+fn unreadable_refusal(fault: FileFault) -> Unrepairable {
     Unrepairable {
         kind: UnrepairableKind::Unreadable,
-        reason: broken_reason_text(&BrokenReason::Unreadable(detail)),
+        reason: broken_reason_text(&BrokenReason::Unreadable(fault)),
     }
 }
 
 /// 版本 JSON 读不出来时修不好的判定。整合包没导入完的照旧报重新导入：那件事与版本 JSON 读不读得出无关，放开占用
 /// 以后照样修不好。其余不论未完成标记是不是 install、有没有安装记录都报读不出来（见 [`unreadable_refusal`]）：照
 /// 标记重装同样要下完整套文件，最后在写回版本 JSON 时失败。
-fn unreadable_verdict(previous: Option<&IncompleteMarker>, detail: String) -> Unrepairable {
+fn unreadable_verdict(previous: Option<&IncompleteMarker>, fault: FileFault) -> Unrepairable {
     match previous.map(|marker| &marker.kind) {
         Some(IncompleteKind::Modpack { .. }) => modpack_refusal(),
         Some(IncompleteKind::Install { .. } | IncompleteKind::Repair) | None => {
-            unreadable_refusal(detail)
+            unreadable_refusal(fault)
         }
     }
 }
 
 /// 补全开局读继承链时实例自己的版本 JSON 读盘出错（见 [`Petalfall::repair_chain`]）时的拒绝，与列表上给的同一句。
-/// `dir` 是实例目录，`detail` 是这一次读盘的错误连同系统给的原因；未完成标记照定补全怎么做时的口径读，读不出的
+/// `dir` 是实例目录，`fault` 是这一次读盘的错误连同系统给的原因；未完成标记照定补全怎么做时的口径读，读不出的
 /// 当作没有。
-pub(crate) async fn unreadable_repair_refusal(dir: &Path, id: &str, detail: String) -> CoreError {
+pub(crate) async fn unreadable_repair_refusal(dir: &Path, id: &str, fault: FileFault) -> CoreError {
     let previous = match MarkerStore::for_version_dir(dir).load().await {
         Ok(previous) => previous,
         Err(err) => {
@@ -875,7 +953,8 @@ pub(crate) async fn unreadable_repair_refusal(dir: &Path, id: &str, detail: Stri
             None
         }
     };
-    unreadable_verdict(previous.as_ref(), detail).into_error(id)
+    unreadable_verdict(previous.as_ref(), fault.clone())
+        .into_error(id, Some(BrokenReason::Unreadable(fault)))
 }
 
 /// 实例列表上一个版本 JSON 用不了的实例补全修不好的判定，原因与对它发起补全时报的逐字相同；修得好时为 `None`。
@@ -985,14 +1064,8 @@ async fn loader_reinstall_request(
     version: &DiscoveredVersion,
 ) -> Result<InstanceRequest> {
     let id = version.id.as_str();
-    let refuse = |reason: String| -> CoreError {
-        InstanceError::NotRepairable {
-            id: id.to_owned(),
-            reason,
-        }
-        .into()
-    };
-    let (loader, loader_version) = reinstallable_loader(&version.loaders).map_err(refuse)?;
+    let (loader, loader_version) = reinstallable_loader(&version.loaders)
+        .map_err(|refusal| not_repairable(id, RepairRefusal::Loader(refusal)))?;
     // 看继承链根而不是 inheritsFrom：加载器版本可能叠在另一个加载器版本上，改过名的原版基底 id 是玩家起的
     // 名字，版本号只在 clientVersion 里。基底已经不在时只剩 inheritsFrom 写的那个 id 可用。
     let scan = discover_versions(game_dir).await?;
@@ -1006,7 +1079,7 @@ async fn loader_reinstall_request(
     let mc_version = mc
         .value
         .filter(|_| mc.reliable)
-        .ok_or_else(|| refuse("无法读取游戏版本号，不能按原样重新安装".to_owned()))?;
+        .ok_or_else(|| not_repairable(id, RepairRefusal::GameVersion))?;
     let request = InstanceRequest {
         mc_version,
         loader: Some(loader),
@@ -1025,21 +1098,47 @@ fn lost_loader_library(marker: &IncompleteMarker) -> bool {
         .is_some_and(|error| error.code == FailureCode::LoaderLibraryMissing.as_str())
 }
 
-/// 能原样装回的加载器与它的版本号；装不回时给出写进不可补全原因的说明。
+/// 加载器为什么不能原样装回。[`fmt::Display`] 是写进不可补全原因的中文说明。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoaderRefusal {
+    /// 装着外部安装器写进来的加载器，重新安装会把它丢掉。
+    External(LoaderKind),
+    /// 一个加载器都没装。
+    NotInstalled,
+    /// 装着的加载器读不出版本号。
+    NoVersion(LoaderChoice),
+}
+
+impl fmt::Display for LoaderRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LoaderRefusal::External(kind) => write!(
+                f,
+                "已安装 {}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失",
+                kind.as_str()
+            ),
+            LoaderRefusal::NotInstalled => f.write_str("未安装加载器，无需重新安装"),
+            LoaderRefusal::NoVersion(choice) => write!(
+                f,
+                "无法读取 {} 的版本号，不能按原样重新安装",
+                choice.display_name()
+            ),
+        }
+    }
+}
+
+/// 能原样装回的加载器与它的版本号。
 ///
 /// OptiFine、LiteLoader 是外部安装器写进版本 JSON 的，这里装不了，叠在别的加载器上时重装也会把它们丢掉。
 /// 读不出版本号的同样不装：Fabric / Quilt 缺版本号时安装器会改装推荐版，版本号就变了。
-fn reinstallable_loader(
+pub(crate) fn reinstallable_loader(
     loaders: &[LoaderInfo],
-) -> std::result::Result<(LoaderChoice, String), String> {
+) -> std::result::Result<(LoaderChoice, String), LoaderRefusal> {
     if let Some(external) = loaders
         .iter()
         .find(|l| matches!(l.kind, LoaderKind::OptiFine | LoaderKind::LiteLoader))
     {
-        return Err(format!(
-            "已安装 {}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失",
-            external.kind.as_str()
-        ));
+        return Err(LoaderRefusal::External(external.kind));
     }
     // NeoForge 排在 Forge 前面，与界面取主加载器同序：1.20.1 的 NeoForge 探测时也会命中 Forge。
     let primary = [
@@ -1054,18 +1153,15 @@ fn reinstallable_loader(
         Some((choice, found.version.clone()))
     });
     match primary {
-        None => Err("未安装加载器，无需重新安装".to_owned()),
-        Some((choice, None)) => Err(format!(
-            "无法读取 {} 的版本号，不能按原样重新安装",
-            choice.display_name()
-        )),
+        None => Err(LoaderRefusal::NotInstalled),
+        Some((choice, None)) => Err(LoaderRefusal::NoVersion(choice)),
         Some((choice, Some(version))) => Ok((choice, version)),
     }
 }
 
 /// 新建要走的各步。Forge / NeoForge 的处理器要读实例目录里的客户端 jar，先把原版补齐；加载器装好后照合并后的
 /// 版本 JSON 再补一遍，这一遍合成「校验」一步报。
-fn install_plan(request: &InstanceRequest) -> Vec<InstallPhase> {
+pub(crate) fn install_plan(request: &InstanceRequest) -> Vec<InstallPhase> {
     use InstallPhase::*;
     let mut plan = vec![Metadata];
     match request.loader {
@@ -1385,6 +1481,88 @@ mod tests {
         assert_eq!(ready.mc_version.as_deref(), Some("1.21.1"));
         assert_eq!(ready.loaders[0].kind, petalfall_version::LoaderKind::Fabric);
         assert!(list[0].incomplete.is_none());
+    }
+
+    /// 十个资源文件里有一个下不动：新建照常完成并报出缺了几个；源上有了以后，补全把它补上。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_missing_asset_is_reported_and_filled_in_by_a_repair() {
+        use sha1::{Digest, Sha1};
+        let sha1_hex = |bytes: &[u8]| -> String {
+            Sha1::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        };
+        let server = MockServer::start().await;
+        let serve = |route: String, body: Vec<u8>| {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                .mount(&server)
+        };
+        let base = server.uri();
+        let mut objects = serde_json::Map::new();
+        let mut held_back = None;
+        for n in 0..10 {
+            let body = format!("sound-{n}").into_bytes();
+            let hash = sha1_hex(&body);
+            objects.insert(
+                format!("minecraft/sounds/{n}.ogg"),
+                serde_json::json!({"hash": hash, "size": body.len()}),
+            );
+            let route = format!("/{}/{hash}", &hash[..2]);
+            if n == 3 {
+                held_back = Some((route, hash, body));
+            } else {
+                serve(route, body).await;
+            }
+        }
+        let (route, hash, body) = held_back.unwrap();
+        let index = serde_json::json!({"objects": objects})
+            .to_string()
+            .into_bytes();
+        let mut version: serde_json::Value = serde_json::from_str(&vanilla_json("1.21.1")).unwrap();
+        version["assetIndex"] = serde_json::json!({
+            "id": "17", "sha1": sha1_hex(&index), "size": index.len(), "url": format!("{base}/17.json"),
+        });
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{"id": "1.21.1", "type": "release", "url": format!("{base}/1.21.1.json"),
+                "time": "t", "releaseTime": "t"}],
+        });
+        serve("/manifest.json".into(), manifest.to_string().into_bytes()).await;
+        serve("/1.21.1.json".into(), version.to_string().into_bytes()).await;
+        serve("/17.json".into(), index).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path())
+            .with_manifest_url(format!("{base}/manifest.json"))
+            .with_download_resolver(std::sync::Arc::new(crate::facade::AssetsToMock(base)));
+        let req = request("1.21.1", None, None);
+
+        let marker = petalfall.create_instance_dir("原版", &req).await.unwrap();
+        let installed = petalfall
+            .install_instance("原版", &req, None)
+            .await
+            .unwrap();
+        petalfall
+            .settle_instance_marker("原版", marker, MarkerSettlement::Succeeded)
+            .await
+            .unwrap();
+
+        assert_eq!((installed.assets, installed.missing_assets), (9, 1));
+        let object = petalfall.layout().asset_object_path(&hash);
+        assert!(!object.exists());
+
+        serve(route, body.clone()).await;
+        let (plan, _) = petalfall.begin_repair("原版").await.unwrap();
+        assert_eq!(plan, RepairPlan::Complete);
+        let repaired = petalfall
+            .repair_instance("原版", &plan, None)
+            .await
+            .unwrap();
+
+        assert_eq!((repaired.assets, repaired.missing_assets), (10, 0));
+        assert_eq!(std::fs::read(object).unwrap(), body);
     }
 
     fn put_template(petalfall: &Petalfall, files: &[(&str, &[u8])]) {
@@ -2333,9 +2511,9 @@ mod tests {
 
         let err = petalfall.begin_repair("整合包").await.unwrap_err();
         match err {
-            CoreError::Instance(InstanceError::NotRepairable { id, reason }) => {
+            CoreError::NotRepairable { id, reason } => {
                 assert_eq!(id, "整合包");
-                assert!(reason.contains("重新导入"), "{reason}");
+                assert!(reason.to_string().contains("重新导入"), "{reason}");
             }
             other => panic!("应报不可补全：{other:?}"),
         }
@@ -2349,10 +2527,7 @@ mod tests {
         std::fs::create_dir_all(petalfall.game_dir().join("versions").join("空的")).unwrap();
         let err = petalfall.begin_repair("空的").await.unwrap_err();
         assert!(
-            matches!(
-                err,
-                CoreError::Instance(InstanceError::NotRepairable { .. })
-            ),
+            matches!(err, CoreError::NotRepairable { .. }),
             "实际：{err:?}"
         );
     }
@@ -2364,7 +2539,7 @@ mod tests {
     ) -> std::result::Result<RepairPlan, String> {
         match petalfall.begin_repair(id).await {
             Ok((plan, _)) => Ok(plan),
-            Err(CoreError::Instance(InstanceError::NotRepairable { reason, .. })) => Err(reason),
+            Err(CoreError::NotRepairable { reason, .. }) => Err(reason.to_string()),
             Err(other) => panic!("{id} 应定出方案或报不可补全：{other:?}"),
         }
     }
@@ -2452,11 +2627,17 @@ mod tests {
             ),
             (
                 "认不出加载器",
-                Err(no_record("安装记录中的加载器 rift 无法识别")),
+                Err(unknown_loader(
+                    SpecSource::Record,
+                    "安装记录中的加载器 rift 无法识别",
+                )),
             ),
             (
                 "标记里认不出",
-                Err(no_record("未完成标记中的加载器 rift 无法识别")),
+                Err(unknown_loader(
+                    SpecSource::Marker,
+                    "未完成标记中的加载器 rift 无法识别",
+                )),
             ),
         ];
         assert_eq!(list.len(), expected.len());
@@ -2476,6 +2657,15 @@ mod tests {
             kind,
             reason: reason.to_owned(),
         }
+    }
+
+    /// `source` 里写的加载器是 rift 的那一种。
+    fn unknown_loader(source: SpecSource, reason: &str) -> Unrepairable {
+        let unknown = UnknownLoader {
+            source,
+            loader: "rift".to_owned(),
+        };
+        refusal(UnrepairableKind::UnknownLoader(unknown), reason)
     }
 
     /// 没有安装记录、原因里也不带改名提示的那一种。
@@ -2618,8 +2808,8 @@ mod tests {
                 "{id} 去补全"
             );
             match petalfall.begin_loader_reinstall(id).await {
-                Err(CoreError::Instance(InstanceError::NotRepairable { reason, .. })) => {
-                    assert_eq!(reason, unrepairable.reason, "{id} 重装加载器");
+                Err(CoreError::NotRepairable { reason, .. }) => {
+                    assert_eq!(reason.to_string(), unrepairable.reason, "{id} 重装加载器");
                 }
                 other => panic!("{id} 重装加载器应报不可补全：{other:?}"),
             }
@@ -2929,6 +3119,7 @@ mod tests {
                 reinstalled: true,
                 libraries: 1,
                 assets: 0,
+                missing_assets: 0,
                 natives: 0
             }
         );
@@ -3089,12 +3280,12 @@ mod tests {
             store.save(&earlier).await.unwrap();
 
             match petalfall.begin_loader_reinstall(id).await.unwrap_err() {
-                CoreError::Instance(InstanceError::NotRepairable {
+                CoreError::NotRepairable {
                     id: got,
                     reason: why,
-                }) => {
+                } => {
                     assert_eq!(got, id);
-                    assert!(why.contains(reason), "{id}：{why}");
+                    assert!(why.to_string().contains(reason), "{id}：{why}");
                 }
                 other => panic!("{id} 应报不可补全：{other:?}"),
             }
@@ -3161,8 +3352,8 @@ mod tests {
             .await
             .unwrap_err()
         {
-            CoreError::Instance(InstanceError::NotRepairable { reason, .. }) => {
-                assert!(reason.contains("重新导入"), "{reason}");
+            CoreError::NotRepairable { reason, .. } => {
+                assert!(reason.to_string().contains("重新导入"), "{reason}");
             }
             other => panic!("应报不可补全：{other:?}"),
         }
@@ -3453,15 +3644,15 @@ mod tests {
         assert!(
             matches!(
                 &err,
-                CoreError::Instance(InstanceError::NotRepairable { id, reason })
-                    if id == "x" && reason == "未完成标记中的加载器 rift 无法识别"
+                CoreError::NotRepairable { id, reason }
+                    if id == "x" && reason.to_string() == "未完成标记中的加载器 rift 无法识别"
             ),
             "{err:?}"
         );
     }
 
-    /// 加载器认不出来时原因照 spec 读自哪份文件说：未完成标记里的说未完成标记，安装记录里的说安装记录，种类都是
-    /// 照它装不回去的 no_record。
+    /// 加载器认不出来时原因照 spec 读自哪份文件说：未完成标记里的说未完成标记，安装记录里的说安装记录，种类里带着是哪份
+    /// 文件与里面写的键。
     #[test]
     fn an_unknown_loader_is_blamed_on_the_file_it_was_read_from() {
         let key = format!("未来的加载器-{}", fastrand::u32(..));
@@ -3471,14 +3662,21 @@ mod tests {
             loader_version: Some("1.0".into()),
             use_template: fastrand::bool(),
         };
-        assert_eq!(
-            recorded_request(&spec, SpecSource::Marker),
-            Err(no_record(&format!("未完成标记中的加载器 {key} 无法识别")))
-        );
-        assert_eq!(
-            recorded_request(&spec, SpecSource::Record),
-            Err(no_record(&format!("安装记录中的加载器 {key} 无法识别")))
-        );
+        for (source, file) in [
+            (SpecSource::Marker, "未完成标记"),
+            (SpecSource::Record, "安装记录"),
+        ] {
+            assert_eq!(
+                recorded_request(&spec, source),
+                Err(refusal(
+                    UnrepairableKind::UnknownLoader(UnknownLoader {
+                        source,
+                        loader: key.clone(),
+                    }),
+                    &format!("{file}中的加载器 {key} 无法识别"),
+                ))
+            );
+        }
     }
 
     /// 加载器版本号来自远端版本列表，会拼进安装器地址、缓存文件名与版本 id：不是单个安全路径段时在动手之前

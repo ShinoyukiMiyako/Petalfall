@@ -3,6 +3,7 @@ import {
   addGameDirectory,
   discoverGameDirectories,
   getConfig,
+  getUiLanguage,
   inspectGameDirectory,
   listGameDirectories,
   removeGameDirectory,
@@ -164,6 +165,18 @@ describe("自动下载受限的 CurseForge 文件", () => {
   });
 });
 
+describe("自动识别下载文件夹中的 CurseForge 文件", () => {
+  it("默认关，补丁改了读回一致；与自动下载受限文件各写各的键，互不带动", async () => {
+    expect(await getConfig()).toMatchObject({ watch_downloads_for_curseforge_files: false, download_restricted_curseforge_files: false });
+    await updateConfig({ watchDownloadsForCurseforgeFiles: true });
+    expect(await getConfig()).toMatchObject({ watch_downloads_for_curseforge_files: true, download_restricted_curseforge_files: false });
+    await updateConfig({ downloadRestrictedCurseforgeFiles: true });
+    expect(await getConfig()).toMatchObject({ watch_downloads_for_curseforge_files: true, download_restricted_curseforge_files: true });
+    await updateConfig({ watchDownloadsForCurseforgeFiles: false });
+    expect(await getConfig()).toMatchObject({ watch_downloads_for_curseforge_files: false, download_restricted_curseforge_files: true });
+  });
+});
+
 describe("代理", () => {
   const proxyOf = async () => {
     const { proxy_mode, proxy_host, proxy_port } = await getConfig();
@@ -202,6 +215,7 @@ describe("代理", () => {
       const error = await rejection(updateConfig({ ...patch, checkUpdates: false }));
       expect(error.code, JSON.stringify(patch)).toBe("invalid_argument");
       expect(error.message, JSON.stringify(patch)).toBe("指定代理时请同时填写主机与端口");
+      expect(error.detail, JSON.stringify(patch)).toEqual({ reason: "proxy_incomplete" });
     }
     expect(await getConfig()).toEqual(before);
   });
@@ -248,6 +262,7 @@ describe("代理", () => {
       const error = await rejection(updateConfig({ proxyMode: "http", proxyHost: host, proxyPort: 7890 }));
       expect(error.code, host).toBe("invalid_argument");
       expect(error.message, host).toBe(`代理主机 ${host.trim()} 不合法：请只填写主机名或 IP，端口单独填写`);
+      expect(error.detail, host).toEqual({ field: "proxyHost", reason: "bad_proxy_host", host: host.trim() });
     }
     expect(await getConfig()).toEqual(before);
 
@@ -269,6 +284,7 @@ describe("代理", () => {
       const error = await rejection(updateConfig({ proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: port, checkUpdates: false }));
       expect(error.code, String(port)).toBe("invalid_argument");
       expect(error.message, String(port)).toBe(`代理端口须在 1 到 65535 之间，收到 ${port}`);
+      expect(error.detail, String(port)).toEqual({ field: "proxyPort", reason: "bad_proxy_port", port });
     }
     for (const port of [80.5, -1, "7890"]) {
       const error = await rejection(invoke("update_config", { proxyMode: "http", proxyHost: "127.0.0.1", proxyPort: port }));
@@ -380,6 +396,13 @@ describe("界面语言", () => {
     expect((await getConfig()).language).toBe("en-US");
     await updateConfig({ language: "zh-CN" });
     expect((await getConfig()).language).toBe("zh-CN");
+  });
+
+  it("get_ui_language 单独给出生效的语言，跟着补丁变", async () => {
+    expect(await getUiLanguage()).toBe("zh-CN");
+    await updateConfig({ language: "zh-TW" });
+    expect(await getUiLanguage()).toBe("zh-TW");
+    expect((await getConfig()).language).toBe("zh-TW");
   });
 
   it("不认识的语言报 invalid_argument，同一补丁里别的字段也不生效", async () => {

@@ -5,6 +5,7 @@ import { invoke } from "../bridge";
 import { lastCrash, lastLaunchLog } from "../diagnostics";
 import { installMod, installResource } from "../discover";
 import { IpcError } from "../errors";
+import { deleteHiddenVersion, listHiddenVersions } from "../hidden-versions";
 import { rollback } from "../history";
 import {
   backupWorld,
@@ -130,9 +131,9 @@ describe("mock 的任务命令与后端一样核对发起时的游戏目录", ()
 });
 
 describe("mock 的实例占用与后端同一张兼容表", () => {
-  const ACTIVITIES = ["installing", "repairing", "renaming", "deleting", "launching", "running", "modifying", "inherited", "backing_up"] as const;
+  const ACTIVITIES = ["installing", "repairing", "renaming", "deleting", "launching", "running", "modifying", "inherited", "backing_up", "cloning", "upgrading"] as const;
   type Activity = (typeof ACTIVITIES)[number];
-  /** 已有 held 时还能再占的事：改名、删除、新建、补全与一切互斥。 */
+  /** 已有 held 时还能再占的事：改名、删除、新建、补全、升级与一切互斥；复制只与另一份复制、被当作基底并行。 */
   const COMPATIBLE: Readonly<Record<Activity, readonly Activity[]>> = {
     installing: [],
     repairing: [],
@@ -142,13 +143,15 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     running: ["modifying"],
     backing_up: ["modifying", "inherited"],
     modifying: ["modifying", "launching", "running", "backing_up", "inherited"],
-    inherited: ["modifying", "backing_up", "inherited"],
+    inherited: ["modifying", "backing_up", "inherited", "cloning"],
+    cloning: ["cloning", "inherited"],
+    upgrading: [],
   };
   /** inherited 只能经基底占用拿到：让另一个实例以 target 为基底。 */
   const take = (target: string, activity: Activity, user: string) =>
     activity === "inherited" ? acquireMockInstanceWithBases(user, "modifying", [target]) : acquireMockInstance(target, activity);
 
-  it.each(ACTIVITIES)("已占着 %s 时九种事逐一判定，与后端 compatible_with 的矩阵一致；被拒时 detail 报占着的那件事", (held) => {
+  it.each(ACTIVITIES)("已占着 %s 时十一种事逐一判定，与后端 compatible_with 的矩阵一致；被拒时 detail 报占着的那件事", (held) => {
     for (const wanted of ACTIVITIES) {
       const first = take("矩阵", held, "用它的甲");
       if (COMPATIBLE[held].includes(wanted)) {
@@ -193,6 +196,17 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     expect(await activityOf("1.21")).toBeNull();
   });
 
+  it("依赖版本与实例共用一张占用表：被导入当作基底占着时列表报 inherited，清理报 instance_busy 并写明是谁在用，放开后能清理", async () => {
+    const hiddenActivity = async (id: string) => (await listHiddenVersions()).find((v) => v.id === id)?.activity;
+    const importing = acquireMockInstanceWithBases("导入中的包", "installing", ["1.20.4"]);
+    expect(await hiddenActivity("1.20.4")).toBe("inherited");
+    expect(await busy(deleteHiddenVersion("1.20.4"))).toEqual(["实例 1.20.4 正在被实例 导入中的包 使用，请稍后重试", { id: "1.20.4", activity: "inherited", used_by: "导入中的包" }]);
+    importing.release();
+    expect(await hiddenActivity("1.20.4")).toBeNull();
+    await expect(deleteHiddenVersion("1.20.4")).resolves.toEqual({ existed: true });
+    expect((await listHiddenVersions()).map((v) => v.id)).not.toContain("1.20.4");
+  });
+
   it("基底开着自己的游戏时补全它上面的实例报基底在运行；反过来实例在用基底时基底启动不了，占用槽没被留下", async () => {
     addMockInstance("导入的包", "1.21", { kind: "fabric", version: "0.16.10" }, null);
     await launchGame(offline("1.21", "t-base"));
@@ -209,6 +223,20 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     endMockGame(0, MINUTE);
   });
 
+  it("多局并跑时基底与以它为基底的实例仍不能同开：两个方向都报 instance_busy，被拒的那一局不留占用，也不进会话表", async () => {
+    addMockInstance("导入的包", "1.21", { kind: "fabric", version: "0.16.10" }, null);
+    await launchGame(offline("1.21", "t-base"));
+    expect(await busy(launchGame(offline("导入的包", "t-pack")))).toEqual(["实例 1.21 正在运行，请稍后重试", { id: "1.21", activity: "running" }]);
+    expect(await activityOf("导入的包")).toBeNull();
+    endMockGame(0, MINUTE);
+
+    await launchGame(offline("导入的包", "t-pack-again"));
+    expect(await busy(launchGame(offline("1.21", "t-base-again")))).toEqual([`实例 1.21 正在被实例 导入的包 使用，请稍后重试`, { id: "1.21", activity: "inherited", used_by: "导入的包" }]);
+    // 会话表里只剩导入的包这一局：不指明实例也能结束它
+    endMockGame(0, MINUTE);
+    expect([await activityOf("导入的包"), await activityOf("1.21")]).toEqual([null, null]);
+  });
+
   it("移动只读基底：基底的游戏在跑时照样能占住它上面的实例去移，基底还在启动时不行；移动占着基底时基底启动不了", () => {
     const game = acquireMockInstance("1.21", "launching");
     expect(() => acquireMockInstanceWithBases("导入的包", "moving", ["1.21"])).toThrow(expect.objectContaining({ code: "instance_busy", detail: { id: "1.21", activity: "launching" } }));
@@ -219,6 +247,18 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     expect(() => acquireMockInstance("1.21", "launching")).toThrow(expect.objectContaining({ code: "instance_busy", detail: { id: "1.21", activity: "inherited", used_by: "导入的包" } }));
     moving.release();
     acquireMockInstance("1.21", "launching").release();
+  });
+
+  it("基底在复制时不算忙：复制只读，列表不报 base_busy；基底在升级时报 upgrading，补全被拒", async () => {
+    addMockInstance("导入的包", "1.21", { kind: "fabric", version: "0.16.10" }, null);
+    const cloning = acquireMockInstance("1.21", "cloning");
+    expect(await baseBusyOf("导入的包")).toBeNull();
+    expect(await activityOf("1.21")).toBe("cloning");
+    cloning.release();
+    const upgrading = acquireMockInstance("1.21", "upgrading");
+    expect(await baseBusyOf("导入的包")).toEqual({ id: "1.21", activity: "upgrading" });
+    expect(await busy(repairInstance("t-repair", mockGameDir(), "导入的包"))).toEqual(["实例 1.21 正在升级游戏版本，请稍后重试", { id: "1.21", activity: "upgrading" }]);
+    upgrading.release();
   });
 
   it("列表的 base_busy 与补全实际被拒的一致：基底只是在备份、改动时不算，基底自己与原版实例没有这一项", async () => {
@@ -466,7 +506,7 @@ describe("mock 的游戏退出后自动备份与后端同序", () => {
 
     finish();
     expect(await activityOf(ISOLATED)).toBeNull();
-    expect(events).toEqual([{ instance_id: ISOLATED, backed_up: [WORLD], failed: [] }]);
+    expect(events).toEqual([{ session_id: "t-auto", instance_id: ISOLATED, backed_up: [WORLD], failed: [] }]);
     expect((await listWorldBackups(ISOLATED, WORLD)).backups).toHaveLength(before + 1);
     expect((await listWorldBackups(ISOLATED, WORLD)).backups[0].kind).toBe("auto");
   });
@@ -490,7 +530,7 @@ describe("mock 的游戏退出后自动备份与后端同序", () => {
     const events = await backupEvents();
     await launchGame(offline(ISOLATED, "t-none"));
     endMockGame(0, MINUTE);
-    expect(events).toEqual([{ instance_id: ISOLATED, backed_up: [], failed: [] }]);
+    expect(events).toEqual([{ session_id: "t-none", instance_id: ISOLATED, backed_up: [], failed: [] }]);
     expect(await activityOf(ISOLATED)).toBeNull();
   });
 
@@ -537,6 +577,21 @@ describe("mock 的存档读写互斥与后端同序", () => {
     expect([written.message, written.detail]).toEqual([`实例 ${SHARED_B} 正在向存档安装数据包，请稍后重试`, { id: SHARED_B, activity: "modifying" }]);
     unmark();
     expect((await withSaves("t-settled", SHARED_A)).path).toBe(OPTIONS.destination);
+  });
+
+  it("两局在跑、其中一局共用存档：带存档导出与备份都被挡，detail 指向共用存档的那一局；在跑的都隔离时放行", async () => {
+    // 种子列表里隔离的樱花生存排在 1.21 前面：只看遇到的第一局就会漏掉后面共用存档的那一局。
+    const isolated = acquireMockInstance(ISOLATED, "running");
+    const shared = acquireMockInstance(SHARED_A, "running");
+    const expected = { id: SHARED_A, activity: "running" };
+    expect((await rejection(withSaves("t-two", SHARED_B))).detail).toEqual(expected);
+    expect(await busy(backupWorld("t-backup", mockGameDir(), SHARED_B, "共用存档"))).toEqual([`实例 ${SHARED_A} 正在运行，请稍后重试`, expected]);
+    shared.release();
+
+    const alsoIsolated = acquireMockInstance(FABRIC, "running");
+    expect((await withSaves("t-isolated", SHARED_B)).path).toBe(OPTIONS.destination);
+    alsoIsolated.release();
+    isolated.release();
   });
 
   it("装数据包：备份中报 backing_up；存档正被读进整合包时报 modifying 并写明在导出；没勾存档的导出不挡", async () => {

@@ -1,0 +1,37 @@
+// 设置页的文案：Java 与显卡、游戏、依赖版本与插件。按界面语言选表；挑句子的逻辑与选项的取值只写这一份。
+
+import { selectCopy } from "../../lib/i18n";
+import * as enUS from "./game-copy.en-US";
+import * as zhCN from "./game-copy.zh-CN";
+import * as zhTW from "./game-copy.zh-TW";
+
+const copy = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
+
+export const { JAVA_COPY, GPU_COPY, MEMORY_COPY, ISOLATION_COPY, NEW_INSTANCE_COPY, GAME_DIR_COPY, WORLD_BACKUP_COPY, PLUGINS_COPY } = copy;
+
+/** 「自动选择」的说明：majors 是实例要求的主版本，没有实例时为空；句尾随自动下载的开关换说法。 */
+export function autoJavaDesc(majors: readonly number[], autoDownload: boolean): string {
+  return autoDownload ? JAVA_COPY.autoDesc.download(majors) : JAVA_COPY.autoDesc.prompt(majors);
+}
+
+/** 隔离档位在下拉里的顺序：从不隔离到全部隔离。 */
+const ISOLATION_LEVELS = ["disabled", "mod_loaders_only", "non_release_only", "mod_loaders_and_non_release", "all"] as const;
+
+export const ISOLATION_OPTIONS = ISOLATION_LEVELS.map((value) => ({ value, ...copy.ISOLATION_LEVEL[value] }));
+
+export const RECOMMENDED_ISOLATION = "mod_loaders_and_non_release";
+
+/** 两个下拉的常用取值；配置里是别的值（手改过配置）时把它作为额外一项列出。 */
+export const KEEP_PER_WORLD_OPTIONS: readonly number[] = [3, 5, 10, 20];
+export const MAX_TOTAL_GB_OPTIONS: readonly number[] = [5, 10, 20, 50, 100];
+
+export const HIDDEN_VERSIONS_COPY = {
+  ...copy.HIDDEN_VERSIONS_TEXT,
+  /** 实例库里看得见、靠这个版本运行的实例，至多写出前两个的名字。 */
+  usedBy: (users: readonly string[]): string => {
+    if (users.length === 0) throw new Error("没有使用者时不写「使用中」");
+    if (users.length === 1) return copy.HIDDEN_VERSIONS_TEXT.usedByOne(users[0]);
+    if (users.length === 2) return copy.HIDDEN_VERSIONS_TEXT.usedByTwo(users[0], users[1]);
+    return copy.HIDDEN_VERSIONS_TEXT.usedByMany(users[0], users[1], users.length);
+  },
+} as const;

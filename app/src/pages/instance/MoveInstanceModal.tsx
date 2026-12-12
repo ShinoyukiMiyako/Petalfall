@@ -11,10 +11,10 @@ import { ACTION_ERROR, moveBlockerReason } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatBytes } from "../../domain/format";
 import { dirName, samePath } from "../../domain/paths";
-import { useLoadingGate, type LoadingView } from "../../lib/loading-gate";
+import { heldView, useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
-import { errorRecord } from "../../state/errors";
+import { errorText } from "../../state/errors";
 import { useLauncherActions } from "../../state/launcher";
 import { useGameDirectories, type GameDirectoryDto } from "../../state/queries/catalog";
 import { useInstanceMovePreview, type MovePreviewDto } from "../../state/queries/instance";
@@ -62,23 +62,6 @@ export function moveSubmitReason(target: string | null, preview: { status: "load
   return lockReason;
 }
 
-/**
- * 预检区此刻画什么。held 是上一份已经摆出来的结果：换目标后新结果回来之前继续摆着它（加载门亮出加载态后压暗），
- * 不先塌成加载态再撑开。新结果、失败都要等加载门放行（骨架至少停留的那段时间）才换上。
- * stale 只管压暗（等待期不压，回得快时不闪）；busy 从换目标那一刻起就标：摆着的是上一个目标的结果，
- * 读屏不能把它当成这一次的。
- */
-export function moveCheckView(
-  gate: LoadingView,
-  preview: { status: "loading" | "ready" | "error"; data?: MovePreviewDto },
-  held: MovePreviewDto | null,
-): { view: LoadingView; shown: MovePreviewDto | null; failed: boolean; stale: boolean; busy: boolean } {
-  const settled = gate === "content";
-  const shown = settled ? (preview.status === "ready" && preview.data !== undefined ? preview.data : null) : held;
-  const failed = settled && preview.status === "error";
-  return { view: shown !== null || failed ? "content" : gate, shown, failed, stale: gate === "skeleton" && shown !== null, busy: !settled && shown !== null };
-}
-
 export function MoveInstanceModal({ inst, lockReason, onRename, onClose }: MoveInstanceModalProps) {
   const run = useRunner();
   const actions = useLauncherActions();
@@ -92,7 +75,7 @@ export function MoveInstanceModal({ inst, lockReason, onRename, onClose }: MoveI
   // 还没选目标时不算在加载：否则选中的那一刻加载门早已过了等待期，骨架会立刻亮出来
   const checkGate = useLoadingGate(target !== null && preview.status === "loading");
   const [held, setHeld] = useState<MovePreviewDto | null>(null);
-  const check = moveCheckView(checkGate.view, preview, held);
+  const check = heldView(checkGate.view, preview, held);
   if (checkGate.view === "content" && held !== check.shown) setHeld(check.shown);
 
   // 让位：目录列表多出一行时「选择其他文件夹」滑下去；目标区变高时预检区滑下去
@@ -154,7 +137,7 @@ export function MoveInstanceModal({ inst, lockReason, onRename, onClose }: MoveI
                     </Button>
                   }
                 >
-                  {errorRecord(dirs.error).message}
+                  {errorText(dirs.error)}
                 </Callout>
               ) : (
                 <div ref={targetsReflow} className={styles.block}>
@@ -212,7 +195,7 @@ export function MoveInstanceModal({ inst, lockReason, onRename, onClose }: MoveI
                           </Button>
                         }
                       >
-                        {`${MOVE_COPY.previewError}：${errorRecord(preview.error).message}`}
+                        {MOVE_COPY.previewError(errorText(preview.error))}
                       </Callout>
                     );
                   }
@@ -277,8 +260,8 @@ function summaryRows(preview: MovePreviewDto): KVRow[] {
     { label: MOVE_COPY.backups, value: MOVE_COPY.backupsValue(preview.backup_count, preview.backup_bytes) },
     { label: MOVE_COPY.shared, value: MOVE_COPY.sharedValue(preview.dependency_files, preview.dependency_bytes) },
   ];
-  if (preview.bases_to_copy.length > 0) rows.push({ label: MOVE_COPY.bases, value: preview.bases_to_copy.join("、") });
-  if (preview.reused_bases.length > 0) rows.push({ label: MOVE_COPY.reused, value: preview.reused_bases.join("、") });
+  if (preview.bases_to_copy.length > 0) rows.push({ label: MOVE_COPY.bases, value: MOVE_COPY.versions(preview.bases_to_copy) });
+  if (preview.reused_bases.length > 0) rows.push({ label: MOVE_COPY.reused, value: MOVE_COPY.versions(preview.reused_bases) });
   rows.push({ label: MOVE_COPY.write, value: formatBytes(preview.required_bytes) }, { label: MOVE_COPY.free, value: formatBytes(preview.available_bytes) });
   return rows;
 }

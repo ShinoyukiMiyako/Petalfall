@@ -109,12 +109,13 @@ function StagePanel({ stage, banner }: { stage: InstallStageTabProps["stage"]; b
               <>
                 {files === undefined ? (
                   // 与下载任务页同一个口径：原样重试必然同样失败、游戏目录对不上、断网时重试必然又失败一次，都置灰并说明；
-                  // 前两种联网也不会变，先说它们
+                  // 前两种联网也不会变，先说它们。带清单的入口同样按 retryBlocked 置灰，断网不算：清单里看文件、认领文件
+                  // 不用联网，点重新安装时另有断网提示
                   <Button icon="refresh" disabledReason={retryBlocked !== null ? retryBlocked : online ? undefined : TASKS_COPY.offline.retryReason} onClick={() => void run(() => actions.retryTask(taskId), ACTION_ERROR.install)}>
                     {INSTALL_STAGE_COPY.retry}
                   </Button>
                 ) : (
-                  <Button icon="download" onClick={() => setBlocked({ open: true, files, taskId })}>
+                  <Button icon="download" disabledReason={retryBlocked !== null ? retryBlocked : undefined} onClick={() => setBlocked({ open: true, files, taskId })}>
                     {INSTALL_STAGE_COPY.viewBlocked}
                   </Button>
                 )}

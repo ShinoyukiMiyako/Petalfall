@@ -43,6 +43,7 @@ import { useLoadingGate } from "../lib/loading-gate";
 import { fade, insertItemFade, springs } from "../lib/motion";
 import { cx } from "../lib/util";
 import { useEscapeLayer, useFocusTrap, useOverlayRoot } from "../shell/overlay";
+import { CONTROL_COPY } from "./copy";
 import { FocusReturnPoint } from "./focus-return";
 import { IconButton } from "./IconButton";
 import styles from "./Modal.module.css";
@@ -52,7 +53,7 @@ import { Skeleton } from "./Skeleton";
 
 export type ModalSize = "sm" | "md" | "lg" | "xl";
 
-export const MODAL_CLOSE_LABEL = "关闭";
+export const MODAL_CLOSE_LABEL = CONTROL_COPY.close;
 
 /** 在弹窗里放上这个属性的元素在打开时获得焦点（开发构建的 StrictMode 会重放 effect 而不重放 autoFocus）。 */
 export const AUTOFOCUS_ATTR = "data-autofocus";

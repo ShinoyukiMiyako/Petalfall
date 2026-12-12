@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { Icon } from "../../art/Icon";
 import { hueOf } from "../../art/illustrations/seed";
 import { SLOW_LOADING_HINT } from "../../copy/flows";
-import { formatDate, formatRelative } from "../../domain/format";
+import { formatDate, formatRelativeLabel } from "../../domain/format";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useNav, useShell } from "../../shell/shell";
 import { describeError, describeErrorRecord } from "../../state/errors";
@@ -92,7 +92,7 @@ export function NewsCard({ span }: { span: ResponsiveValue }) {
                   <Tag tone={NEWS_TAG_TONE[item.tag]} size="sm">
                     {NEWS_TAG_LABEL[item.tag]}
                   </Tag>
-                  <span className={s.newsWhen}>{formatRelative(item.date, now)}</span>
+                  <span className={s.newsWhen}>{formatRelativeLabel(item.date, now)}</span>
                 </span>
               }
               onClick={() => {
@@ -138,7 +138,7 @@ export function NewsCard({ span }: { span: ResponsiveValue }) {
         {feed !== undefined && feed.launcher_error !== null && (
           <p key="launcher-error" className={s.newsNote} role="note">
             <span>
-              {HOME_COPY.launcherNewsError}：{describeErrorRecord(feed.launcher_error)}
+              {HOME_COPY.launcherNewsError(describeErrorRecord(feed.launcher_error))}
             </span>
             <Button variant="ghost" size="sm" icon="refresh" onClick={news.retry}>
               {HOME_COPY.retry}

@@ -3,7 +3,7 @@ import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { deferred } from "../test/launcher";
 import { render } from "../test/dom";
-import { matchesPrefix, ResourceCache, useResource, type ResourceResult } from "./resource";
+import { matchesPrefix, ResourceCache, usePeekResource, useResource, type ResourceResult } from "./resource";
 
 const tick = () => act(async () => undefined);
 
@@ -42,6 +42,45 @@ describe("资源缓存：同 key 共享一次请求", () => {
     await expect(cache.read("crash:A", fetcher)).resolves.toBe(7);
     expect(fetcher).toHaveBeenCalledTimes(1);
     off();
+  });
+
+  it.each([
+    ["关上（key 为 null）", null],
+    ["换看别的实例", "mods:创造"],
+  ])("组件%s之后，别的组件还在看的旧 key 失效重取仍取旧 key 的数据", async (_name, next) => {
+    const cache = new ResourceCache();
+    const calls: string[] = [];
+    const fetchFor = (key: string | null) => () => {
+      if (key === null) throw new Error("未启用的查询被调用");
+      calls.push(key);
+      return Promise.resolve(`${key} 的列表`);
+    };
+    function Probe({ k }: { k: string | null }) {
+      useResource(k, fetchFor(k), cache);
+      return null;
+    }
+    // 后订阅的那个登记了条目的取数函数，随后换了 key
+    const view = render(<Probe k="mods:生存" />);
+    view.rerender(
+      <>
+        <Probe k="mods:生存" />
+        <Probe k="mods:生存" />
+      </>,
+    );
+    await tick();
+    view.rerender(
+      <>
+        <Probe k="mods:生存" />
+        <Probe k={next} />
+      </>,
+    );
+    await tick();
+    calls.length = 0;
+    cache.invalidate("mods:生存");
+    await tick();
+    expect(calls).toEqual(["mods:生存"]);
+    expect(cache.snapshot("mods:生存")).toMatchObject({ status: "ready", data: "mods:生存 的列表", refreshing: false });
+    view.unmount();
   });
 
   it("key 为 null 时不请求，保持 loading", async () => {
@@ -284,6 +323,79 @@ describe("资源缓存：后台重读", () => {
     render(<Off />);
     await tick();
     expect(() => (result as unknown as ResourceResult<number>).refresh()).toThrow("未启用的查询不能重读");
+  });
+});
+
+describe("资源缓存：只看不取", () => {
+  /** 渲染一个只看 key 的组件，返回它每次渲染读到的值。 */
+  function peek(cache: ResourceCache, key: string) {
+    const seen: (string | undefined)[] = [];
+    function Peek() {
+      seen.push(usePeekResource<string>(key, cache));
+      return null;
+    }
+    const view = render(<Peek />);
+    return { seen, latest: () => seen[seen.length - 1], unmount: () => view.unmount() };
+  }
+
+  it("只看的一方不发请求、不建条目：没人取过时读到 undefined，之后第一个订阅者照常发起请求", async () => {
+    const cache = new ResourceCache();
+    const fetcher = vi.fn(() => Promise.resolve("有新版本 2.1"));
+    const looking = peek(cache, "modpack-update:生存");
+    await tick();
+    expect(looking.latest()).toBeUndefined();
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(() => cache.reload("modpack-update:生存")).toThrow("还没有被订阅过");
+
+    const off = cache.subscribe("modpack-update:生存", fetcher, () => undefined);
+    await tick();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    off();
+    looking.unmount();
+  });
+
+  it("别处取到数据后看的一方跟着收到；没人订阅了也照样留着可看", async () => {
+    const cache = new ResourceCache();
+    const looking = peek(cache, "modpack-update:生存");
+    await tick();
+    const off = cache.subscribe("modpack-update:生存", () => Promise.resolve("有新版本 2.1"), () => undefined);
+    await tick();
+    expect(looking.latest()).toBe("有新版本 2.1");
+    off();
+    await tick();
+    expect(looking.latest()).toBe("有新版本 2.1");
+    expect(cache.snapshot("modpack-update:生存")).toMatchObject({ status: "ready", data: "有新版本 2.1" });
+    looking.unmount();
+  });
+
+  it("失效后读到的是失效后的状态：没人订阅的条目丢掉、看的一方读到 undefined，且不因它重取；有人订阅的重取完换成新数据", async () => {
+    const cache = new ResourceCache();
+    let n = 0;
+    const fetcher = vi.fn(() => Promise.resolve(`第 ${++n} 次`));
+
+    const offIdle = cache.subscribe("modpack-update:生存", fetcher, () => undefined);
+    await tick();
+    offIdle();
+    const idle = peek(cache, "modpack-update:生存");
+    await tick();
+    expect(idle.latest()).toBe("第 1 次");
+    cache.invalidate("modpack-update");
+    await tick();
+    expect(idle.latest()).toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    idle.unmount();
+
+    const offWatched = cache.subscribe("modpack-update:创造", fetcher, () => undefined);
+    await tick();
+    const watched = peek(cache, "modpack-update:创造");
+    await tick();
+    expect(watched.latest()).toBe("第 2 次");
+    cache.invalidate("modpack-update");
+    await tick();
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(watched.latest()).toBe("第 3 次");
+    offWatched();
+    watched.unmount();
   });
 });
 

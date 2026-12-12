@@ -1,0 +1,115 @@
+/* 升级游戏版本弹窗 */
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-20);
+  min-width: 0;
+}
+
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 游戏版本、加载器、加载器版本并排；弹窗被窗口压窄时一行放不下就折行，不在格子里挤 */
+.targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--sk-space-12);
+  min-width: 0;
+}
+
+/* 「显示快照」接在下拉之后，像表单的附加项那样左对齐 */
+.snapshots {
+  align-self: flex-start;
+}
+
+.hint {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+/* 预检结果：拦截项与逐个 Mod 的结论 */
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-12);
+  min-width: 0;
+  /* 新结果换上时淡回：与全站「重取期间旧内容压暗」同一口径，恢复走入场时长 */
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+}
+
+/* 换了目标、新的预检还没回来（加载态已经亮出）：上一个目标的结果压暗摆着，不先塌掉再撑开；压暗走退场时长 */
+.preview[data-stale] {
+  opacity: var(--sk-disabled);
+  transition: opacity var(--sk-dur-out) var(--sk-ease-in);
+}
+
+/* 预检骨架里「正在检查」一行：与说明块同高，左右内边距与说明块相同 */
+.checking {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-10);
+  box-sizing: border-box;
+  min-height: calc(var(--sk-lh-small) + var(--sk-space-10) * 2 + 2px);
+  padding: 0 var(--sk-space-14);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
+/* 拦截项逐条列在说明块之后：说明块只容两行，几条原因写不下 */
+.blockers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-16);
+  min-width: 0;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
+.groupTitle {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text);
+}
+
+/* 行标题：名称单行省略，已停用、未核实两个标签紧跟其后不被挤掉 */
+.rowTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowTitle > :not(.ellipsis) {
+  flex-shrink: 0;
+}

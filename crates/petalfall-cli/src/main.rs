@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use clap::{Parser, Subcommand, ValueEnum};
 use petalfall_core::{
     CoreEvent, EventSink, LaunchAccount, LaunchEvent, LaunchFailed, LaunchRequest, LoaderChoice,
-    LogLine, LogStream, MemorySettings, ModLoader, Petalfall, SearchQuery,
+    LogLine, LogStream, MemorySettings, ModLoader, OtherSessions, Petalfall, SearchQuery,
 };
 use tokio::sync::mpsc;
 
@@ -295,6 +295,12 @@ async fn install(
         outcome.vanilla.assets,
         outcome.vanilla.natives
     );
+    if outcome.vanilla.missing_assets > 0 {
+        println!(
+            "  有 {} 个资源文件未下载完，启动游戏前会自动补全",
+            outcome.vanilla.missing_assets
+        );
+    }
     if let Some(loader) = outcome.loader {
         println!(
             "  加载器 {}：loader {}，新增库 {}",
@@ -418,6 +424,9 @@ async fn launch(
         launcher_version: env!("CARGO_PKG_VERSION").to_owned(),
         game_log: Some(log_tx),
         quick_play: None,
+        // 命令行一次只起一局、不经会话表：工作目录交给 core 自己解析，也没有别的局。
+        resolved_isolation: None,
+        others: OtherSessions::default(),
     };
     let launched = petalfall.launch(request, &events).await;
     drop(events);
@@ -427,7 +436,8 @@ async fn launch(
         Err(LaunchFailed::Failure(failure)) => {
             eprintln!("启动失败 [{}]：{}", failure.code.as_str(), failure.message);
             for (key, value) in &failure.params {
-                eprintln!("  {key} = {value}");
+                // 原因是对象，这里只打印其中的中文原文。
+                eprintln!("  {key} = {}", value.get("message").unwrap_or(value));
             }
             return Err(LaunchFailed::Failure(failure));
         }
@@ -514,6 +524,7 @@ fn spawn_event_printer() -> (EventSink, tokio::task::JoinHandle<()>) {
         while let Some(event) = rx.recv().await {
             match event {
                 CoreEvent::Stage(message) => println!("[进度] {message}"),
+                CoreEvent::Publish(stage) => println!("[进度] {stage}"),
                 CoreEvent::Warning(message) => eprintln!("[告警] {message}"),
                 CoreEvent::Phase { plan, index } => {
                     println!("[步骤] {}/{} {}", index + 1, plan.len(), plan[index].key());

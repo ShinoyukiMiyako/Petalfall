@@ -375,6 +375,13 @@ export function renameMockPackFiles(from: string, to: string): void {
   packFiles.set(to, known);
 }
 
+/** 复制实例时资源文件给新实例各记一份（后端随实例目录与存档整份复制），两边此后各改各的。 */
+export function cloneMockPackFiles(from: string, to: string): void {
+  const known = packFiles.get(from);
+  if (known === undefined) return;
+  packFiles.set(to, known.map((file) => ({ ...file })));
+}
+
 /** 实例删除时一并忘掉，免得同名新实例凭空带着旧的资源包。 */
 export function forgetMockPackFiles(versionId: string): void {
   packFiles.delete(versionId);

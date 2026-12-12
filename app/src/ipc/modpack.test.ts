@@ -9,12 +9,14 @@ import { resetMocks } from "./mock";
 import { clearMockEventListeners } from "./mock/events";
 import { acquireMockInstance } from "./mock/handlers/instances";
 import { reset as resetLaunchMock } from "./mock/handlers/launch";
-import { MOCK_DOWNLOADS_DIR, seedMockDownloads, setMockModpackPace } from "./mock/handlers/modpack";
+import { MOCK_DOWNLOADS_DIR, mockBundledJars, seedMockDownloads, setMockModpackPace } from "./mock/handlers/modpack";
 import { mockRevealedPaths } from "./mock/handlers/instances";
 import {
   EXPORT_EXTRAS,
   blockedFilesOf,
+  checkModpackUpdate,
   claimBlockedFiles,
+  claimBlockedFilesFromDownloads,
   downloadsFolder,
   exportModpack,
   installModpack,
@@ -22,6 +24,7 @@ import {
   previewModpackExport,
   summarizePlatformModpack,
   type BlockedFileDto,
+  type BundledJarDto,
   type ModpackExportOptions,
   type ModpackSource,
 } from "./modpack";
@@ -33,6 +36,13 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
 const local: ModpackSource = { kind: "file", path: "D:/下载/我的整合包.mrpack" };
+/** 假后端夹具覆盖层里的 jar：client-overrides 的 mods/pack-tweaks.jar 盖掉 overrides 的 mods/Pack-Tweaks.jar。 */
+const MOCK_PACK_JARS: BundledJarDto[] = [
+  { path: "kubejs/libs/Script-Utils.JAR", size: 30_720, loaded: false },
+  { path: "mods/config-helper.jar", size: 48_128, loaded: true },
+  { path: "mods/legacy/old-helper.jar", size: 20_480, loaded: false },
+  { path: "mods/pack-tweaks.jar", size: 13_312, loaded: true },
+];
 const platform: ModpackSource = { kind: "platform", platform: "modrinth", project_id: "1KVo5zza", version_id: "v14" };
 
 beforeEach(() => {
@@ -59,6 +69,13 @@ describe("Tauri 里参数键与 Rust 形参一致", () => {
       ["claim_blocked_files", { folder: "D:\\dl", files: [file] }],
       ["downloads_folder", undefined],
     ]);
+  });
+
+  it("自动识别下载文件夹：只传 files，文件夹由后端自己取", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce({ claimed: [], missing: [5] });
+    const file: BlockedFileDto = { project_id: 1, file_id: 5, file_name: "a.jar", web_url: "https://x/files/5", destination: "mods/a.jar", sha1: "ab", fingerprint: 0, size: 3 };
+    expect(await claimBlockedFilesFromDownloads([file])).toEqual({ claimed: [], missing: [5] });
+    expect(vi.mocked(tauriInvoke).mock.calls).toEqual([["claim_blocked_files_from_downloads", { files: [file] }]]);
   });
 
   it("导出：顶层键 camelCase，options 内部为 snake_case；在资源管理器里选中文件走后端命令，参数键为 path", async () => {
@@ -92,6 +109,12 @@ describe("Tauri 里参数键与 Rust 形参一致", () => {
       ["install_modpack", { taskId: "t-mp", gameDir: mockGameDir(), source: { kind: "platform", platform: "modrinth", project_id: "1KVo5zza", version_id: "v14" }, name: null, excludedOptional: ["mods/a.jar"] }],
     ]);
   });
+
+  it("新版本检查：以 versionId 调 check_modpack_update", async () => {
+    vi.mocked(tauriInvoke).mockResolvedValueOnce({ kind: "not_checked" });
+    await checkModpackUpdate("樱花整合包");
+    expect(vi.mocked(tauriInvoke).mock.calls).toEqual([["check_modpack_update", { versionId: "樱花整合包" }]]);
+  });
 });
 
 describe("整合包 mock", () => {
@@ -108,6 +131,7 @@ describe("整合包 mock", () => {
       remote_bytes: 96_468_992,
       override_files: 57,
       override_bytes: 364_233,
+      bundled_jars: MOCK_PACK_JARS,
     });
     // 同一个包的旧版本是另一份清单
     expect(await summarizePlatformModpack("modrinth", "1KVo5zza", "fo-5120")).toMatchObject({ version: "5.12.0", minecraft: "1.20.1", mod_files: 38 });
@@ -339,6 +363,30 @@ describe("整合包 mock：可选文件与需要手动下载的文件", () => {
     expect(zip.blocked_files).toEqual([]);
   });
 
+  it("随包自带的 jar：本地预览与平台摘要给出同一份清单，mods/ 直下的那几个与 Mod 清单里标「包内自带」的一一对应", async () => {
+    const mrpack = await previewModpack("D:\\Downloads\\生存.mrpack");
+    expect(mrpack.bundled_jars).toEqual(MOCK_PACK_JARS);
+    expect((await previewModpack("D:\\Downloads\\Pack.zip")).bundled_jars).toEqual(MOCK_PACK_JARS);
+    expect((await summarizePlatformModpack("curseforge", "396246", "5880001")).bundled_jars).toEqual(MOCK_PACK_JARS);
+    expect(mrpack.bundled_jars.filter((j) => j.loaded).map((j) => j.path)).toEqual(mrpack.mods.filter((m) => m.availability === "bundled").map((m) => m.path));
+  });
+
+  it("随包自带的 jar 与后端同一口径：任意深度、扩展名不分大小写，上层按落点不分大小写盖掉下层，只有 mods/ 直下的会加载", () => {
+    const jars = mockBundledJars([
+      { layer: "client-overrides/", path: "mods/A.jar", size: 4 },
+      { layer: "overrides/", path: "mods/a.jar", size: 1 },
+      { layer: "overrides/", path: "config/b.JAR", size: 2 },
+      { layer: "overrides/", path: "mods/sub/c.jar", size: 3 },
+      { layer: "overrides/", path: "README.md", size: 5 },
+      { layer: "overrides/", path: "mods/notes.txt", size: 6 },
+    ]);
+    expect(jars).toEqual([
+      { path: "config/b.JAR", size: 2, loaded: false },
+      { path: "mods/A.jar", size: 4, loaded: true },
+      { path: "mods/sub/c.jar", size: 3, loaded: false },
+    ]);
+  });
+
   it("带受限文件的包：两个文件进 blocked_files，Mod 清单里标 blocked；认领一个后只剩另一个，那一个标 claimed", async () => {
     const path = "D:\\Downloads\\Blocked-Pack.zip";
     const before = await previewModpack(path);
@@ -387,6 +435,43 @@ describe("整合包 mock：可选文件与需要手动下载的文件", () => {
     expect(await err(MOCK_DOWNLOADS_DIR, [FILE_A, { ...FILE_A, file_name: "other.jar" }])).toMatchObject({ code: "invalid_argument", message: "file_id 重复：5000001" });
     expect(await err(MOCK_DOWNLOADS_DIR, ["blocked-a.jar"])).toMatchObject({ code: "unknown" });
     expect(await downloadsFolder()).toBe(MOCK_DOWNLOADS_DIR);
+  });
+
+  it("自动识别下载文件夹：设置关着报 invalid_argument 且不认领；开着时下载文件夹里同名的被认领，来源是下载文件夹里的路径", async () => {
+    const files = (await previewModpack(BLOCKED.path)).blocked_files;
+    seedMockDownloads(["Blocked-A.jar"]);
+    expect(await claimBlockedFilesFromDownloads(files).catch((e: unknown) => e)).toMatchObject({
+      code: "invalid_argument",
+      message: "未开启 watch_downloads_for_curseforge_files",
+    });
+    // 关着时那一次没有认领：换到别的文件夹手动检查仍找不到
+    expect(await claimBlockedFiles("D:\\别处", files)).toEqual({ claimed: [], missing: [5000001, 5000002] });
+
+    await updateConfig({ watchDownloadsForCurseforgeFiles: true });
+    expect(await claimBlockedFilesFromDownloads(files)).toEqual({
+      claimed: [{ file_id: 5000001, source_path: `${MOCK_DOWNLOADS_DIR}\\blocked-a.jar` }],
+      missing: [5000002],
+    });
+    // 已认领的来源给暂存路径；下载文件夹里后来出现的另一个照常找到
+    seedMockDownloads(["blocked-b.jar"]);
+    expect(await claimBlockedFilesFromDownloads(files)).toEqual({
+      claimed: [
+        { file_id: 5000001, source_path: "D:\\Games\\Launcher\\cache\\modpacks\\claims\\curseforge-5000001\\blocked-a.jar" },
+        { file_id: 5000002, source_path: `${MOCK_DOWNLOADS_DIR}\\blocked-b.jar` },
+      ],
+      missing: [],
+    });
+  });
+
+  it("自动识别下载文件夹的参数校验：与手动认领同文，且先于开关判断", async () => {
+    const err = (files: unknown) => invoke("claim_blocked_files_from_downloads", { files }).catch((e: unknown) => e);
+    // 关着时入参不合法报的是入参错误
+    expect(await err([])).toMatchObject({ code: "invalid_argument", message: "files 不能为空" });
+    await updateConfig({ watchDownloadsForCurseforgeFiles: true });
+    expect(await err([])).toMatchObject({ code: "invalid_argument", message: "files 不能为空" });
+    expect(await err([{ ...FILE_A, file_name: "..\\x.jar" }])).toMatchObject({ code: "invalid_argument", message: "file_name 不是单个文件名：..\\x.jar" });
+    expect(await err([FILE_A, { ...FILE_A, file_name: "other.jar" }])).toMatchObject({ code: "invalid_argument", message: "file_id 重复：5000001" });
+    expect(await err(["blocked-a.jar"])).toMatchObject({ code: "unknown" });
   });
 
   it("导入带受限文件的包：还有没认领的就以 distribution_blocked 失败，清单只列没认领的；都认领后放入手动下载的文件并导入成功", async () => {
@@ -873,13 +958,13 @@ describe("导出整合包 mock", () => {
 
   it("参数非法时报 invalid_argument，detail 给出 field 与 rule，不登记任务也不占实例", async () => {
     const cases: [Partial<ModpackExportOptions>, Record<string, unknown>][] = [
-      [{ name: "   " }, { field: "name", rule: "empty" }],
-      [{ name: "樱".repeat(65) }, { field: "name", rule: "too_long" }],
-      [{ name: "a\tb" }, { field: "name", rule: "control_char" }],
+      [{ name: "   " }, { field: "pack_name", rule: "empty" }],
+      [{ name: "樱".repeat(65) }, { field: "pack_name", rule: "too_long", max: 64 }],
+      [{ name: "a\tb" }, { field: "pack_name", rule: "control_char" }],
       [{ version: "" }, { field: "version", rule: "empty" }],
-      [{ version: "1".repeat(33) }, { field: "version", rule: "too_long" }],
+      [{ version: "1".repeat(33) }, { field: "version", rule: "too_long", max: 32 }],
       [{ version: "1.0\u0007x" }, { field: "version", rule: "control_char" }],
-      [{ summary: "简".repeat(257) }, { field: "summary", rule: "too_long" }],
+      [{ summary: "简".repeat(257) }, { field: "summary", rule: "too_long", max: 256 }],
       [{ extras: ["config", "mods"] as never }, { field: "extras", rule: "unknown", value: "mods" }],
       [{ destination: "分享\\包.mrpack" }, { field: "destination", rule: "relative" }],
       [{ destination: "D:\\分享\\包.zip" }, { field: "destination", rule: "extension" }],

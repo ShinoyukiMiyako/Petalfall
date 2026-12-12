@@ -14,6 +14,15 @@ if (typeof window !== "undefined" && typeof window.requestIdleCallback !== "func
   window.cancelIdleCallback = (handle) => window.clearTimeout(handle);
 }
 
+// 构建信息由 vite 的 define 注入，vitest 不读 vite.config.ts。设置导航与命令面板按构建判定列不列「插件」，渲染它们的用例
+// 都要读构建信息：DOM 环境里每个用例先给一份本机构建（与没设 PETALFALL_OFFICIAL_BUILD 的构建一致），要别的通道的用例自己
+// stubGlobal 覆盖（测试文件的 beforeEach 排在这里之后）。node 环境不给：lib/app-info.test 在那里断言没注入就报错
+if (typeof window !== "undefined") {
+  beforeEach(() => {
+    vi.stubGlobal("__PETALFALL_BUILD__", { version: "1.0.0", channel: "local", builtAt: "2026-12-01T00:00:00.000Z" });
+  });
+}
+
 // 要赶在测试文件自己换回真实计时器之前：vitest.config.ts 把 sequence.hooks 设成 list，这里登记的 afterEach
 // 先于测试文件顶层的 afterEach 跑。describe 里的 afterEach 仍在它之前，在那里换计时器的要自己先卸载、再排空。
 afterEach(async () => {

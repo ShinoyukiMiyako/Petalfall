@@ -1,5 +1,6 @@
 // 新建实例、设置页用到的静态与本机数据：版本清单、加载器版本、Java、显卡、内存建议、游戏目录、启动器更新。
 
+import { manifestFromWire } from "../../domain/game-versions";
 import {
   discoverGameDirectories,
   inspectGameDirectory,
@@ -29,7 +30,7 @@ export type { MemoryAdviceDto, UpdaterInfoDto } from "../../ipc/system";
 
 /** manifest —— 每个版本附可装的加载器；断网时为缓存，stale_since 与 fetch_error 说明情况。 */
 export function useManifest(): ResourceResult<ManifestDto> {
-  return useResource("manifest", listManifest);
+  return useResource("manifest", async () => manifestFromWire(await listManifest()));
 }
 
 /** loader-versions:<loader>:<mc>；mcVersion 为 null 时不请求。 */

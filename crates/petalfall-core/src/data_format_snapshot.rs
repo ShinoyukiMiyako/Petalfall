@@ -1,13 +1,20 @@
 //! 落盘类型的快照守卫：改了写进数据目录或游戏目录的类型，却忘了判断要不要加数据格式号时，这里的测试会挂。
 //!
-//! 覆盖本 crate 写下的十一种文件，每种在 `testdata/data-format/current/` 下有一份样本：
+//! 覆盖本 crate 写下的二十一种文件，每种在 `testdata/data-format/current/` 下有一份样本：
 //! - 数据目录：全局配置 `config.json`、游玩记录 `playtime.json`、运行中游戏的记录 `running-game.json`、
 //!   模板元数据 `templates/default/template.json`、移动日志 `moves/<token>.json`（文件名随每次移动变，样本叫
-//!   `move-journal.json`）。
+//!   `move-journal.json`）、吊销列表拉取时刻 `revocations/fetched.json`（样本叫 `revocations-fetched.json`）、
+//!   自托管签名整合包服主发布状态 `sync-publisher/<pack_id>/state.json`（样本叫 `sync-publisher-state.json`）。
 //! - 游戏目录：依赖版本记录 `.petalfall/base-versions.json`；每个实例 `versions/<id>/.petalfall/` 下的最近一次
-//!   崩溃报告 `last-crash.json`、整合包信息 `modpack.json`、来源卷宗 `ledger.json`、变更历史 `history.json`；
-//!   工作目录 `.petalfall/` 下补进模组默认设置的行的记账 `filled-options.json`（隔离实例在实例目录下，不隔离的
-//!   在游戏目录下）。
+//!   崩溃报告 `last-crash.json`、整合包信息 `modpack.json`、来源卷宗 `ledger.json`、变更历史 `history.json`、
+//!   最近一次升级游戏版本的记录 `upgrade.json`，整合包就地更新的订阅 `subscription.json`、归属账本
+//!   `sync-state.json`、应用日志 `sync-journal.json`、更新记录 `sync-history.json`、备份记录
+//!   `sync-backups/<备份 id>/backup.json`（样本叫 `sync-backup.json`），以及自托管签名整合包的订阅绑定
+//!   `pack-sync-signed.json` 与实例发布选项 `publish.json`（样本叫 `instance-publish.json`）；工作目录
+//!   `.petalfall/` 下补进模组默认设置的行的记账 `filled-options.json`（隔离实例在实例目录下，不隔离的在游戏目录下）。
+//!
+//! 就地更新的五种文件各带自己的格式号、永远是 1，读到不认识的键与取值原样写回：样本里另放一份不认识的取值
+//! （`future_value`）与不认识的键，读回再写出要与盘上逐字节相同。
 //!
 //! 离线账户文件 `offline_accounts.json` 的文件名由本 crate 定，落盘类型与序列化却在 petalfall-auth，样本登记在
 //! 那边的快照守卫里，这里不重复。
@@ -18,7 +25,7 @@
 //! 导入流程中间够不着，按它的写法（pretty）直接序列化。
 //!
 //! 一份文件只装得下某个枚举的一个取值时（配置里的各个设置项、运行记录的账户类型、移动日志的阶段、整合包信息的
-//! 格式与加载器），样本是若干份完整内容组成的 JSON 数组：每份按生产代码写出后逐行缩进两格、以逗号隔开包进方括号，
+//! 格式与加载器、升级记录的阶段），样本是若干份完整内容组成的 JSON 数组：每份按生产代码写出后逐行缩进两格、以逗号隔开包进方括号，
 //! 与把这些内容当作数组整体 pretty 序列化的结果逐字节相同。
 //!
 //! 挂了怎么办：
@@ -35,15 +42,16 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use petalfall_auth::AccountType;
-use petalfall_instance::{IsolationPolicy, PETALFALL_META_DIR};
+use petalfall_instance::{InstallSpec, IsolationPolicy, PETALFALL_META_DIR};
 use petalfall_launch::{CrashCategory, ExitCodeKind, ExitCodeNote, ProcessIdentity};
+use petalfall_modpack::sync_manifest::{ReleaseStamp, SyncPolicy};
 use petalfall_modpack::{PackFormat, PackLoader, PackLoaderKind};
 use petalfall_modplatform::Platform;
 use petalfall_release::data_format::DATA_FORMAT;
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::appearance::{AccentColor, Appearance, AppearanceMode, CoverStyle};
+use crate::appearance::{AccentColor, Appearance, AppearanceMode, CoverStyle, UiScale};
 use crate::config::{
     AfterLaunch, CarriedOver, ConfigStore, DownloadSourcePolicy, MemorySettings, NamedDirectory,
     ParkedDirectory, PetalfallConfig, PinnedServer, ProxyMode, UiLanguage, WorldBackupSettings,
@@ -60,21 +68,59 @@ use crate::launch::LaunchWarning;
 use crate::ledger::{Ledger, LedgerEntry, LedgerStore, UpdateHold};
 use crate::modpack::{InstanceModpack, MODPACK_INFO_SCHEMA};
 use crate::move_journal::{MoveJournal, MoveStage};
+use crate::pack_signed::publisher_store::{
+    INSTANCE_PUBLISH_SCHEMA, InstancePublish, PUBLISHER_STATE_FILE, PUBLISHER_STATE_SCHEMA,
+    PublishGroup, PublishOptions, PublishServer, PublisherState, publisher_dir,
+    read_instance_publish, read_publisher, write_instance_publish, write_publisher,
+};
+use crate::pack_signed::{
+    BINDING_FILE, BINDING_SCHEMA, INSTANCE_PUBLISH_FILE, SignedBinding, SignedMode, read_binding,
+    write_binding,
+};
+use crate::pack_sync::hash::{Checksum, FileMark};
+use crate::pack_sync::model::VersionRef;
+use crate::pack_sync::policy::FilePolicy;
+use crate::pack_sync::steps::INSTANCE_JSON_TARGET;
+use crate::pack_sync::store::{
+    ApplyJournal, AutoConsent, BACKUP_RECORD_FILE, BackupClass, BackupFile, BackupOrigin,
+    BackupRecord, DelistKind, DelistSignal, Established, FileOrigin, FollowLevel, HashSource,
+    HistoryEntry, HistoryKind, HistoryMod, JournalKind, JournalStep, LedgerFile, Lenient,
+    ModifiedVersion, PackRecord, Pause, PauseReason, Provenance, SUBSCRIPTION_FILE,
+    SUBSCRIPTION_FORMAT, SYNC_BACKUP_FORMAT, SYNC_BACKUPS_DIR, SYNC_HISTORY_FILE,
+    SYNC_HISTORY_FORMAT, SYNC_JOURNAL_FILE, SYNC_JOURNAL_FORMAT, SYNC_STATE_FILE,
+    SYNC_STATE_FORMAT, SourceKind, StoredLine, Subscription, SyncHistory, SyncState,
+    append_history, list_backups, load_history, load_journal, load_state, load_subscription,
+    save_backup_record, save_journal, save_state, update_subscription,
+};
 use crate::playtime::{
     DayRecord, DirectoryBook, InstanceRecord, PLAYTIME_FILE, PLAYTIME_FORMAT, PlayBook, PlayLibrary,
 };
-use crate::reattach::{RECORD_FORMAT, RecordAccount, RunningRecord};
+use crate::reattach::{RECORD_FORMAT, RecordAccount, RecordSlot, RunningRecord};
+use crate::revocation::{REVOCATION_DIR, REVOCATION_FETCHED_FILE};
 use crate::session::JavaUsed;
 use crate::template::{TEMPLATE_META_FILE, TemplateMeta, fill_staging};
 use crate::ui_shape::UiShape;
+use crate::upgrade_record::{
+    RecordedBackup, SnapshotItem, UPGRADE_RECORD_FILE, UPGRADE_RECORD_VERSION, UpgradeRecord,
+    UpgradeStage, save_upgrade_record,
+};
 use crate::usage_notice::UsageNoticeAcceptance;
 
 /// 自带格式版本的常量与登记值：常量一改就与登记值对不上，逼改动的人同步判断数据格式号。
-const REGISTERED_FORMATS: [(&str, u32, u32); 4] = [
+const REGISTERED_FORMATS: [(&str, u32, u32); 13] = [
     ("PLAYTIME_FORMAT", PLAYTIME_FORMAT, 2),
     ("RECORD_FORMAT", RECORD_FORMAT, 1),
     ("CRASH_REPORT_FORMAT", CRASH_REPORT_FORMAT, 2),
     ("MODPACK_INFO_SCHEMA", MODPACK_INFO_SCHEMA, 1),
+    ("UPGRADE_RECORD_VERSION", UPGRADE_RECORD_VERSION, 1),
+    ("SUBSCRIPTION_FORMAT", SUBSCRIPTION_FORMAT, 1),
+    ("SYNC_STATE_FORMAT", SYNC_STATE_FORMAT, 1),
+    ("SYNC_JOURNAL_FORMAT", SYNC_JOURNAL_FORMAT, 1),
+    ("SYNC_HISTORY_FORMAT", SYNC_HISTORY_FORMAT, 1),
+    ("SYNC_BACKUP_FORMAT", SYNC_BACKUP_FORMAT, 1),
+    ("BINDING_SCHEMA", BINDING_SCHEMA, 1),
+    ("PUBLISHER_STATE_SCHEMA", PUBLISHER_STATE_SCHEMA, 1),
+    ("INSTANCE_PUBLISH_SCHEMA", INSTANCE_PUBLISH_SCHEMA, 1),
 ];
 
 /// 样本里的路径一律用正斜杠：反斜杠的 Windows 路径在不同平台上序列化出的样子不一样。
@@ -240,6 +286,17 @@ fn cover_style_spelling(value: CoverStyle) -> &'static str {
     }
 }
 
+const UI_SCALES: [UiScale; 4] = [UiScale::P100, UiScale::P110, UiScale::P125, UiScale::P150];
+
+fn ui_scale_spelling(value: UiScale) -> &'static str {
+    match value {
+        UiScale::P100 => "100",
+        UiScale::P110 => "110",
+        UiScale::P125 => "125",
+        UiScale::P150 => "150",
+    }
+}
+
 const AFTER_LAUNCHES: [AfterLaunch; 3] =
     [AfterLaunch::Keep, AfterLaunch::Minimize, AfterLaunch::Close];
 
@@ -251,12 +308,13 @@ fn after_launch_spelling(value: AfterLaunch) -> &'static str {
     }
 }
 
-const UI_LANGUAGES: [UiLanguage; 2] = [UiLanguage::ZhCn, UiLanguage::EnUs];
+const UI_LANGUAGES: [UiLanguage; 3] = [UiLanguage::ZhCn, UiLanguage::EnUs, UiLanguage::ZhTw];
 
 fn ui_language_spelling(value: UiLanguage) -> &'static str {
     match value {
         UiLanguage::ZhCn => "zh-CN",
         UiLanguage::EnUs => "en-US",
+        UiLanguage::ZhTw => "zh-TW",
     }
 }
 
@@ -290,7 +348,7 @@ fn account_type_spelling(value: AccountType) -> &'static str {
     }
 }
 
-const LAUNCH_WARNINGS: [LaunchWarning; 10] = [
+const LAUNCH_WARNINGS: [LaunchWarning; 14] = [
     LaunchWarning::GamePath,
     LaunchWarning::InstanceName,
     LaunchWarning::OnedriveFolder,
@@ -301,6 +359,10 @@ const LAUNCH_WARNINGS: [LaunchWarning; 10] = [
     LaunchWarning::JvmMinOverMax,
     LaunchWarning::JvmMaxTooLow,
     LaunchWarning::AutoMemoryShort,
+    LaunchWarning::ModMissingDependency,
+    LaunchWarning::ModDependencyVersion,
+    LaunchWarning::ModDuplicate,
+    LaunchWarning::AssetsIncomplete,
 ];
 
 fn launch_warning_spelling(value: LaunchWarning) -> &'static str {
@@ -315,6 +377,10 @@ fn launch_warning_spelling(value: LaunchWarning) -> &'static str {
         LaunchWarning::JvmMinOverMax => "jvm_min_over_max",
         LaunchWarning::JvmMaxTooLow => "jvm_max_too_low",
         LaunchWarning::AutoMemoryShort => "auto_memory_short",
+        LaunchWarning::ModMissingDependency => "mod_missing_dependency",
+        LaunchWarning::ModDependencyVersion => "mod_dependency_version",
+        LaunchWarning::ModDuplicate => "mod_duplicate",
+        LaunchWarning::AssetsIncomplete => "assets_incomplete",
     }
 }
 
@@ -389,6 +455,34 @@ fn move_stage_spelling(value: MoveStage) -> &'static str {
         MoveStage::Committing => "committing",
         MoveStage::Committed => "committed",
         MoveStage::Settled => "settled",
+    }
+}
+
+const UPGRADE_STAGES: [UpgradeStage; 3] = [
+    UpgradeStage::Installing,
+    UpgradeStage::Migrating,
+    UpgradeStage::Done,
+];
+
+fn upgrade_stage_spelling(value: UpgradeStage) -> &'static str {
+    match value {
+        UpgradeStage::Installing => "installing",
+        UpgradeStage::Migrating => "migrating",
+        UpgradeStage::Done => "done",
+    }
+}
+
+const SNAPSHOT_ITEMS: [SnapshotItem; 3] = [
+    SnapshotItem::VersionJson,
+    SnapshotItem::ClientJar,
+    SnapshotItem::InstallRecord,
+];
+
+fn snapshot_item_spelling(value: SnapshotItem) -> &'static str {
+    match value {
+        SnapshotItem::VersionJson => "version_json",
+        SnapshotItem::ClientJar => "client_jar",
+        SnapshotItem::InstallRecord => "install_record",
     }
 }
 
@@ -487,6 +581,174 @@ fn history_event_spelling(value: &HistoryEvent) -> &'static str {
     }
 }
 
+// 整合包就地更新的枚举落盘时都包在 Lenient 里：旧版本读到新取值不报错、原样写回。取值数组照样要齐，样本里每个
+// 取值都出现一次，另加一个 UNKNOWN_SPELLING。
+
+const UNKNOWN_SPELLING: &str = "future_value";
+
+const FOLLOW_LEVELS: [FollowLevel; 3] = [FollowLevel::None, FollowLevel::Prompt, FollowLevel::Auto];
+
+fn follow_level_spelling(value: FollowLevel) -> &'static str {
+    match value {
+        FollowLevel::None => "none",
+        FollowLevel::Prompt => "prompt",
+        FollowLevel::Auto => "auto",
+    }
+}
+
+const SOURCE_KINDS: [SourceKind; 2] = [SourceKind::Platform, SourceKind::Signed];
+
+fn source_kind_spelling(value: SourceKind) -> &'static str {
+    match value {
+        SourceKind::Platform => "platform",
+        SourceKind::Signed => "signed",
+    }
+}
+
+const PAUSE_REASONS: [PauseReason; 4] = [
+    PauseReason::Rollback,
+    PauseReason::Downgrade,
+    PauseReason::Delisted,
+    PauseReason::TeamChanged,
+];
+
+fn pause_reason_spelling(value: PauseReason) -> &'static str {
+    match value {
+        PauseReason::Rollback => "rollback",
+        PauseReason::Downgrade => "downgrade",
+        PauseReason::Delisted => "delisted",
+        PauseReason::TeamChanged => "team_changed",
+    }
+}
+
+const DELIST_KINDS: [DelistKind; 2] = [DelistKind::Version, DelistKind::Project];
+
+fn delist_kind_spelling(value: DelistKind) -> &'static str {
+    match value {
+        DelistKind::Version => "version",
+        DelistKind::Project => "project",
+    }
+}
+
+const ESTABLISHED: [Established; 2] = [Established::Import, Established::Backfill];
+
+fn established_spelling(value: Established) -> &'static str {
+    match value {
+        Established::Import => "import",
+        Established::Backfill => "backfill",
+    }
+}
+
+const HASH_SOURCES: [HashSource; 2] = [HashSource::Computed, HashSource::PlatformNow];
+
+fn hash_source_spelling(value: HashSource) -> &'static str {
+    match value {
+        HashSource::Computed => "computed",
+        HashSource::PlatformNow => "platform_now",
+    }
+}
+
+const FILE_ORIGINS: [FileOrigin; 2] = [FileOrigin::Remote, FileOrigin::Override];
+
+fn file_origin_spelling(value: FileOrigin) -> &'static str {
+    match value {
+        FileOrigin::Remote => "remote",
+        FileOrigin::Override => "override",
+    }
+}
+
+const FILE_POLICIES: [FilePolicy; 4] = [
+    FilePolicy::Managed,
+    FilePolicy::Soft,
+    FilePolicy::Seed,
+    FilePolicy::Other,
+];
+
+fn file_policy_spelling(value: FilePolicy) -> &'static str {
+    match value {
+        FilePolicy::Managed => "managed",
+        FilePolicy::Soft => "soft",
+        FilePolicy::Seed => "seed",
+        FilePolicy::Other => "other",
+    }
+}
+
+const PROVENANCES: [Provenance; 3] = [
+    Provenance::Platform,
+    Provenance::Bundled,
+    Provenance::Unknown,
+];
+
+fn provenance_spelling(value: Provenance) -> &'static str {
+    match value {
+        Provenance::Platform => "platform",
+        Provenance::Bundled => "bundled",
+        Provenance::Unknown => "unknown",
+    }
+}
+
+const JOURNAL_KINDS: [JournalKind; 2] = [JournalKind::Update, JournalKind::Rollback];
+
+fn journal_kind_spelling(value: JournalKind) -> &'static str {
+    match value {
+        JournalKind::Update => "update",
+        JournalKind::Rollback => "rollback",
+    }
+}
+
+const BACKUP_CLASSES: [BackupClass; 2] = [BackupClass::Pack, BackupClass::Player];
+
+fn backup_class_spelling(value: BackupClass) -> &'static str {
+    match value {
+        BackupClass::Pack => "pack",
+        BackupClass::Player => "player",
+    }
+}
+
+const BACKUP_ORIGINS: [BackupOrigin; 2] = [BackupOrigin::Update, BackupOrigin::Rollback];
+
+fn backup_origin_spelling(value: BackupOrigin) -> &'static str {
+    match value {
+        BackupOrigin::Update => "update",
+        BackupOrigin::Rollback => "rollback",
+    }
+}
+
+const HISTORY_KINDS: [HistoryKind; 4] = [
+    HistoryKind::Update,
+    HistoryKind::Rollback,
+    HistoryKind::Finish,
+    HistoryKind::Revert,
+];
+
+fn history_kind_spelling(value: HistoryKind) -> &'static str {
+    match value {
+        HistoryKind::Update => "update",
+        HistoryKind::Rollback => "rollback",
+        HistoryKind::Finish => "finish",
+        HistoryKind::Revert => "revert",
+    }
+}
+
+const SIGNED_MODES: [SignedMode; 2] = [SignedMode::Auto, SignedMode::Ask];
+
+fn signed_mode_spelling(value: SignedMode) -> &'static str {
+    match value {
+        SignedMode::Auto => "auto",
+        SignedMode::Ask => "ask",
+    }
+}
+
+const SYNC_POLICIES: [SyncPolicy; 3] = [SyncPolicy::Managed, SyncPolicy::Soft, SyncPolicy::Seed];
+
+fn sync_policy_spelling(value: SyncPolicy) -> &'static str {
+    match value {
+        SyncPolicy::Managed => "managed",
+        SyncPolicy::Soft => "soft",
+        SyncPolicy::Seed => "seed",
+    }
+}
+
 // ---- 样本 ----
 
 fn config_samples() -> Vec<PetalfallConfig> {
@@ -496,6 +758,7 @@ fn config_samples() -> Vec<PetalfallConfig> {
         APPEARANCE_MODES.len(),
         ACCENT_COLORS.len(),
         COVER_STYLES.len(),
+        UI_SCALES.len(),
         AFTER_LAUNCHES.len(),
         UI_LANGUAGES.len(),
         PROXY_MODES.len(),
@@ -531,6 +794,8 @@ fn config_samples() -> Vec<PetalfallConfig> {
                 panorama: true,
                 reduce_motion: true,
                 cover_background: pick(&COVER_STYLES, i),
+                performance_mode: true,
+                ui_scale: pick(&UI_SCALES, i),
             },
             sidebar_pins: vec![INSTANCE_ID.into(), "樱花生存".into()],
             after_launch: pick(&AFTER_LAUNCHES, i),
@@ -564,7 +829,7 @@ fn config_samples() -> Vec<PetalfallConfig> {
                     "version": "1.0.0-dev.41"
                 }
             })),
-            language: pick(&UI_LANGUAGES, i),
+            language: Some(pick(&UI_LANGUAGES, i)),
             extra_java_paths: vec![PathBuf::from("C:/Java/jdk-17/bin/java.exe")],
             prefer_dedicated_gpu: true,
             skip_accessibility_onboarding: false,
@@ -583,6 +848,7 @@ fn config_samples() -> Vec<PetalfallConfig> {
                 accepted_at: 1_763_200_000_000,
             }),
             download_restricted_curseforge_files: true,
+            watch_downloads_for_curseforge_files: true,
             follow_system_game_language: false,
             proxy_mode: pick(&PROXY_MODES, i),
             proxy_host: Some("127.0.0.1".into()),
@@ -746,6 +1012,47 @@ fn move_journal_samples() -> Vec<MoveJournal> {
         .collect()
 }
 
+/// 每份一个阶段；快照与 `absent` 互补，`absent` 每份轮一样，几份合起来两边都出现全部取值。
+fn upgrade_record_samples() -> Vec<UpgradeRecord> {
+    UPGRADE_STAGES
+        .iter()
+        .enumerate()
+        .map(|(i, &stage)| {
+            let absent = pick(&SNAPSHOT_ITEMS, i);
+            UpgradeRecord {
+                version: UPGRADE_RECORD_VERSION,
+                started_at: 1_767_225_600_000,
+                from: InstallSpec {
+                    mc_version: "1.20.1".into(),
+                    loader: Some("fabric".into()),
+                    loader_version: Some("0.16.9".into()),
+                    use_template: true,
+                },
+                to: InstallSpec {
+                    mc_version: "1.21.1".into(),
+                    loader: Some("neoforge".into()),
+                    loader_version: Some("21.1.77".into()),
+                    use_template: true,
+                },
+                stage,
+                history_mark: 12,
+                events: vec!["1767229200-001".into(), "1767229200-002".into()],
+                migrated: vec!["sodium-fabric-0.6.0.jar".into()],
+                disabled: vec!["iris-1.7.0.jar.disabled".into()],
+                snapshot: SNAPSHOT_ITEMS
+                    .into_iter()
+                    .filter(|&item| item != absent)
+                    .collect(),
+                absent: vec![absent],
+                world_backups: vec![RecordedBackup {
+                    world: "樱花生存".into(),
+                    file: "1767225000000-manual.zip".into(),
+                }],
+            }
+        })
+        .collect()
+}
+
 fn base_version_ids() -> Vec<String> {
     vec!["1.21.1".into(), "fabric-loader-0.16.10-1.21.1".into()]
 }
@@ -816,6 +1123,428 @@ fn filled_lines_sample() -> FilledLines {
     }
 }
 
+// 就地更新的五种文件：一份文件装不下某个枚举的全部取值时同样拼成数组，前几份按 pick 轮转出全部认得的取值，
+// 最后一份的取值全是 UNKNOWN_SPELLING。每个记录都带一个不认识的键。
+
+const PACK_SHA1: &str = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
+const PACK_SHA512: &str = "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce\
+                           47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e";
+
+/// 一个不认识的键：更新的版本加的字段。
+fn future_keys() -> BTreeMap<String, serde_json::Value> {
+    BTreeMap::from([(
+        "future_field".to_owned(),
+        json!({ "enabled": true, "level": 3 }),
+    )])
+}
+
+/// 第 i 份文件里这个枚举取什么：最后一份（`last`）是不认识的取值，其余按 pick 轮转。
+fn lenient<T: Copy>(values: &[T], i: usize, last: bool) -> Lenient<T> {
+    if last {
+        Lenient::Unknown(UNKNOWN_SPELLING.into())
+    } else {
+        Lenient::Known(pick(values, i))
+    }
+}
+
+/// 认得的取值要几份才轮转得完，再加一份装不认识的取值。
+fn lenient_document_count(lengths: &[usize]) -> usize {
+    lengths.iter().copied().max().expect("取值数组不空") + 1
+}
+
+fn version_ref(version_id: &str, number: &str) -> VersionRef {
+    VersionRef {
+        version_id: version_id.into(),
+        version_number: Some(number.into()),
+        name: Some(format!("樱花整合包 {number}")),
+        published_at: Some("2026-01-01T10:00:00.000000Z".into()),
+    }
+}
+
+fn subscription_samples() -> Vec<Subscription> {
+    let count = lenient_document_count(&[
+        SOURCE_KINDS.len(),
+        FOLLOW_LEVELS.len(),
+        PAUSE_REASONS.len(),
+        DELIST_KINDS.len(),
+        PACK_LOADER_KINDS.len(),
+    ]);
+    (0..count)
+        .map(|i| {
+            let last = i + 1 == count;
+            Subscription {
+                format: SUBSCRIPTION_FORMAT,
+                source: lenient(&SOURCE_KINDS, i, last),
+                level: lenient(&FOLLOW_LEVELS, i, last),
+                line: Some(StoredLine {
+                    minecraft: "1.21.1".into(),
+                    loader: Some(lenient(&PACK_LOADER_KINDS, i, last)),
+                }),
+                latest_seen_published_at: Some("2026-01-02T10:00:00.000000Z".into()),
+                paused: Some(Pause {
+                    reason: lenient(&PAUSE_REASONS, i, last),
+                    at: 1_767_229_200_000,
+                    extra: future_keys(),
+                }),
+                delisted: Some(DelistSignal {
+                    kind: lenient(&DELIST_KINDS, i, last),
+                    version_id: "Ver12345".into(),
+                    seen_at: 1_767_232_800_000,
+                    extra: future_keys(),
+                }),
+                modified_versions: vec![ModifiedVersion {
+                    version_id: "Ver12345".into(),
+                    recorded_sha512: PACK_SHA512.into(),
+                    seen_sha512: PACK_SHA512.replace('c', "d"),
+                    seen_at: 1_767_236_400_000,
+                    extra: future_keys(),
+                }],
+                auto_consent: Some(AutoConsent {
+                    at: 1_767_240_000_000,
+                    team_id: Some("Team0001".into()),
+                    organization_id: Some("Org00001".into()),
+                    members: vec!["User0001".into(), "User0002".into()],
+                    author_ids: vec![1001, 2002],
+                    extra: future_keys(),
+                }),
+                delay_24h: true,
+                takedown_ack_until_ms: Some(1_767_844_800_000),
+                takedown_ack_version_id: Some("Ver12345".into()),
+                launched_version_id: Some("Ver12345".into()),
+                platform_malware_version_id: Some("Ver99999".into()),
+                extra: future_keys(),
+            }
+        })
+        .collect()
+}
+
+fn pack_record(i: usize, last: bool) -> PackRecord {
+    PackRecord {
+        platform: Some(pick(&PLATFORMS, i)),
+        project_id: Some("Sakura01".into()),
+        version: Some(version_ref("Ver12345", "1.2.0")),
+        sha512: Some(PACK_SHA512.into()),
+        size: Some(52_428_800),
+        hash_source: lenient(&HASH_SOURCES, i, last),
+        minecraft: "1.21.1".into(),
+        loader: Some(PackLoader {
+            kind: pick(&PACK_LOADER_KINDS, i),
+            version: "0.16.10".into(),
+        }),
+        extra: future_keys(),
+    }
+}
+
+/// 认得的几份每份四个文件，轮转出来源、策略与归属的全部取值；装不认识取值的那份只放一个文件。
+fn ledger_files(last: bool) -> Vec<LedgerFile> {
+    let count = if last {
+        1
+    } else {
+        [FILE_ORIGINS.len(), FILE_POLICIES.len(), PROVENANCES.len()]
+            .into_iter()
+            .max()
+            .expect("取值数组不空")
+    };
+    (0..count)
+        .map(|j| LedgerFile {
+            path: format!("mods/mod-{j}.jar"),
+            origin: lenient(&FILE_ORIGINS, j, last),
+            policy: lenient(&FILE_POLICIES, j, last),
+            pack: Checksum::sha1(PACK_SHA1),
+            pack_size: 1_048_576,
+            written: Checksum::crc32(0x1234_abcd),
+            size: 1_048_577,
+            mtime_ms: Some(1_767_225_600_123),
+            sha512: Some(PACK_SHA512.into()),
+            sha1: Some(PACK_SHA1.into()),
+            provenance: lenient(&PROVENANCES, j, last),
+            project_id: Some(format!("project-{j}")),
+            version_id: Some(format!("version-{j}")),
+            from_version: Some("Ver12345".into()),
+            kept_away: true,
+            extra: future_keys(),
+        })
+        .collect()
+}
+
+fn sync_state(i: usize, last: bool) -> SyncState {
+    SyncState {
+        format: SYNC_STATE_FORMAT,
+        established: lenient(&ESTABLISHED, i, last),
+        established_at: 1_767_225_600_000,
+        pack: pack_record(i, last),
+        files: ledger_files(last),
+        extra: future_keys(),
+    }
+}
+
+fn sync_state_samples() -> Vec<SyncState> {
+    let count = lenient_document_count(&[
+        ESTABLISHED.len(),
+        HASH_SOURCES.len(),
+        PLATFORMS.len(),
+        PACK_LOADER_KINDS.len(),
+    ]);
+    (0..count).map(|i| sync_state(i, i + 1 == count)).collect()
+}
+
+fn history_mods(last: bool) -> Vec<HistoryMod> {
+    let count = if last { 1 } else { PROVENANCES.len() };
+    (0..count)
+        .map(|j| HistoryMod {
+            path: format!("mods/mod-{j}.jar"),
+            project_id: Some(format!("project-{j}")),
+            title: Some("Sodium".into()),
+            provenance: lenient(&PROVENANCES, j, last),
+            extra: future_keys(),
+        })
+        .collect()
+}
+
+fn history_entry(i: usize, last: bool) -> HistoryEntry {
+    HistoryEntry {
+        id: format!("1767229200000-{i}"),
+        at: 1_767_229_200_000,
+        kind: lenient(&HISTORY_KINDS, i, last),
+        from: Some(version_ref("Ver12345", "1.2.0")),
+        to: version_ref("Ver67890", "1.3.0"),
+        minecraft_from: Some("1.21.1".into()),
+        minecraft_to: Some("1.21.4".into()),
+        loader_from: Some(PackLoader {
+            kind: PackLoaderKind::Fabric,
+            version: "0.16.10".into(),
+        }),
+        loader_to: Some(PackLoader {
+            kind: PackLoaderKind::NeoForge,
+            version: "21.4.100".into(),
+        }),
+        added: history_mods(last),
+        updated: history_mods(last),
+        removed: history_mods(last),
+        bundled_changed: vec!["config/pack-menu.json".into()],
+        scripts_changed: 2,
+        player_backed_up: vec!["mods/sodium.jar".into()],
+        soft_kept: vec!["config/sodium-options.json".into()],
+        not_placed: vec!["tools/setup.exe".into()],
+        unlinked: vec!["config/old.json".into()],
+        disabled_maybe_reenabled: vec!["mods/iris.jar".into()],
+        backup_ids: vec!["1767229200000-pack".into(), "1767229200000-player".into()],
+        extra: future_keys(),
+    }
+}
+
+/// 一份记录装得下全部取值：认得的每种一条，最后一条是不认识的取值。顶层不认识的键另写，见测试。
+fn sync_history_entries() -> Vec<HistoryEntry> {
+    let count = lenient_document_count(&[HISTORY_KINDS.len()]);
+    (0..count)
+        .map(|i| history_entry(i, i + 1 == count))
+        .collect()
+}
+
+fn file_mark(sha1: &str, size: u64) -> FileMark {
+    FileMark {
+        sha1: sha1.into(),
+        size,
+    }
+}
+
+fn journal_steps() -> Vec<JournalStep> {
+    vec![
+        JournalStep {
+            target: "mods/sodium.jar".into(),
+            before: Some(file_mark(PACK_SHA1, 1_048_576)),
+            after: Some(file_mark(
+                "a9993e364706816aba3e25717850c26c9cd0d89d",
+                1_048_600,
+            )),
+            stash: Some("sync-backups/1767229200000-pack/blobs/0.bak".into()),
+            staged: Some("sync-staging/Ver67890-cf83e135/files/0123456789abcdef.bin".into()),
+            extra: future_keys(),
+        },
+        JournalStep {
+            target: INSTANCE_JSON_TARGET.into(),
+            before: Some(file_mark(PACK_SHA1, 2_048)),
+            after: Some(file_mark("a9993e364706816aba3e25717850c26c9cd0d89d", 2_100)),
+            stash: Some("sync-backups/1767229200000-pack/blobs/1.bak".into()),
+            staged: Some("sync-staging/Ver67890-cf83e135/instance.json".into()),
+            extra: future_keys(),
+        },
+    ]
+}
+
+fn journal_samples() -> Vec<ApplyJournal> {
+    let count = lenient_document_count(&[JOURNAL_KINDS.len()]);
+    let modpacks = modpack_samples();
+    (0..count)
+        .map(|i| {
+            let last = i + 1 == count;
+            ApplyJournal {
+                format: SYNC_JOURNAL_FORMAT,
+                update_id: "1767229200000".into(),
+                task_id: "task-1767229200000".into(),
+                kind: lenient(&JOURNAL_KINDS, i, last),
+                created_at: 1_767_229_200_000,
+                from_version: Some(version_ref("Ver12345", "1.2.0")),
+                to_version: version_ref("Ver67890", "1.3.0"),
+                steps: journal_steps(),
+                ledger_before: Some(sync_state(0, false)),
+                ledger_after: sync_state(1, last),
+                modpack_before: modpacks[0].clone(),
+                modpack_after: modpacks[1].clone(),
+                history: history_entry(i, last),
+                backup_ids: vec!["1767229200000-pack".into()],
+                refreshed_mod_defaults: vec!["config/yosbr/options.txt".into()],
+                restored_mod_defaults: BTreeMap::from([(
+                    "config/yosbr/options.txt".into(),
+                    vec!["lang:zh_cn".into()],
+                )]),
+                extra: future_keys(),
+            }
+        })
+        .collect()
+}
+
+fn backup_samples() -> Vec<BackupRecord> {
+    let count = lenient_document_count(&[BACKUP_CLASSES.len(), BACKUP_ORIGINS.len()]);
+    let modpacks = modpack_samples();
+    (0..count)
+        .map(|i| {
+            let last = i + 1 == count;
+            BackupRecord {
+                format: SYNC_BACKUP_FORMAT,
+                backup_id: "1767229200000-pack".into(),
+                update_id: "1767229200000".into(),
+                class: lenient(&BACKUP_CLASSES, i, last),
+                origin: lenient(&BACKUP_ORIGINS, i, last),
+                created_at: 1_767_229_200_000,
+                version: Some(version_ref("Ver12345", "1.2.0")),
+                replaced_by: Some("Ver67890".into()),
+                files: vec![BackupFile {
+                    path: "mods/sodium.jar".into(),
+                    blob: "blobs/0.bak".into(),
+                    mark: file_mark(PACK_SHA1, 1_048_576),
+                    disabled: true,
+                    extra: future_keys(),
+                }],
+                added: vec!["mods/iris.jar".into()],
+                ledger_before: Some(sync_state(0, false)),
+                modpack_before: Some(modpacks[0].clone()),
+                instance_json_blob: Some("blobs/1.bak".into()),
+                filled_lines_before: BTreeMap::from([(
+                    "config/yosbr/options.txt".into(),
+                    vec!["lang:zh_cn".into()],
+                )]),
+                extra: future_keys(),
+            }
+        })
+        .collect()
+}
+
+/// 读回再按 pretty 写一遍，与盘上的字节逐字节相同，读回的结构也与样本相同：不认识的键与取值原样保留。
+fn assert_round_trips<T>(disk_file: &str, written: &[u8], sample: &T)
+where
+    T: DeserializeOwned + serde::Serialize + PartialEq + std::fmt::Debug,
+{
+    let read: T = serde_json::from_slice(written)
+        .unwrap_or_else(|err| panic!("读不回刚写的 {disk_file}：{err}"));
+    assert_eq!(&read, sample, "{disk_file} 读回的内容与样本不同");
+    let rewritten = serde_json::to_vec_pretty(&read).expect("读回的内容能序列化");
+    assert_eq!(
+        String::from_utf8_lossy(&rewritten),
+        String::from_utf8_lossy(written),
+        "{disk_file} 读回再写出与原文不同：不认识的键或取值没有原样留下"
+    );
+}
+
+fn signed_binding_samples() -> Vec<SignedBinding> {
+    SIGNED_MODES
+        .iter()
+        .copied()
+        .map(|mode| SignedBinding {
+            schema: BINDING_SCHEMA,
+            manifest_url: "https://pack.lotus.example.org/manifest.json".into(),
+            signer: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into(),
+            epoch: 2,
+            next_key: Some("RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into()),
+            backup_keys: vec!["RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into()],
+            mode,
+            groups: vec!["shaders".into()],
+            known_groups: vec!["shaders".into(), "minimap".into()],
+            confirmed_hosts: vec!["files.lotus.example.org".into()],
+            allow_lan: true,
+            paused: true,
+            applied: Some(ReleaseStamp {
+                epoch: 2,
+                serial: 5,
+            }),
+            recommended_memory_mb: Some(6144),
+            java_major: Some(21),
+            subscribed_at: 1_767_225_600,
+        })
+        .collect()
+}
+
+fn publisher_state_sample() -> PublisherState {
+    PublisherState {
+        schema: PUBLISHER_STATE_SCHEMA,
+        pack_id: "lotus-survival".into(),
+        signer: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into(),
+        backup_keys: vec!["RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3".into()],
+        epoch: 2,
+        serial: 5,
+        manifest_url: Some("https://pack.lotus.example.org/manifest.json".into()),
+        files_base: Some("https://files.lotus.example.org/files/".into()),
+        published_files: BTreeSet::from([
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".into(),
+            "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210".into(),
+        ]),
+        backup_exported_at: 1_767_225_600,
+    }
+}
+
+fn instance_publish_sample() -> InstancePublish {
+    let policies = BTreeMap::from([
+        ("config".into(), SYNC_POLICIES[1]),
+        ("mods".into(), SYNC_POLICIES[0]),
+        ("options.txt".into(), SYNC_POLICIES[2]),
+    ]);
+    InstancePublish {
+        schema: INSTANCE_PUBLISH_SCHEMA,
+        options: PublishOptions {
+            pack_id: "lotus-survival".into(),
+            name: "莲华生存".into(),
+            summary: Some("面向好友的轻量化生存包".into()),
+            homepage: Some("https://pack.lotus.example.org".into()),
+            manifest_url: "https://pack.lotus.example.org/manifest.json".into(),
+            files_base: Some("https://files.lotus.example.org/files/".into()),
+            include: vec!["mods".into(), "config".into(), "options.txt".into()],
+            policies,
+            groups: vec![PublishGroup {
+                id: "shaders".into(),
+                name: "推荐光影".into(),
+                summary: Some("按显卡性能自行勾选".into()),
+                default: true,
+            }],
+            file_groups: BTreeMap::from([(
+                "shaderpacks/complementary.zip".into(),
+                "shaders".into(),
+            )]),
+            servers: vec![PublishServer {
+                name: "莲华主服".into(),
+                address: "mc.lotus.example.org:25565".into(),
+            }],
+            version: Some("1.4.0".into()),
+            notes: Some("更新性能优化模组".into()),
+            valid_days: Some(90),
+            retired: true,
+            moved_to: Some("https://new.lotus.example.org/manifest.json".into()),
+            memory_mb: Some(6144),
+            java_major: Some(21),
+            self_host_all: true,
+        },
+    }
+}
+
 // ---- 测试 ----
 
 #[tokio::test]
@@ -851,7 +1580,7 @@ async fn running_game_json_matches_snapshot() {
     let mut documents = Vec::new();
     for record in running_record_samples() {
         petalfall
-            .save_running_record(&record)
+            .save_running_record(RecordSlot::Legacy, &record)
             .await
             .expect("写运行记录");
         documents.push(read_written(&petalfall.running_record_path()));
@@ -993,7 +1722,7 @@ async fn format_1_versions_read_the_running_record_written_now() {
     for sample in running_record_samples() {
         assert!(sample.warnings.contains(&LaunchWarning::PlayerNameChars));
         petalfall
-            .save_running_record(&sample)
+            .save_running_record(RecordSlot::Legacy, &sample)
             .await
             .expect("写运行记录");
         let written = read_written(&petalfall.running_record_path());
@@ -1055,6 +1784,28 @@ async fn move_journal_matches_snapshot() {
     assert_matches_snapshot(
         "moves/<token>.json",
         "move-journal.json",
+        &json_array(&documents),
+    );
+}
+
+#[tokio::test]
+async fn upgrade_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    // 记录的位置也是落盘形状的一部分：回滚按这个位置找它。
+    let path = dir
+        .path()
+        .join(PETALFALL_META_DIR)
+        .join(UPGRADE_RECORD_FILE);
+    let mut documents = Vec::new();
+    for record in upgrade_record_samples() {
+        save_upgrade_record(dir.path(), &record)
+            .await
+            .expect("写升级记录");
+        documents.push(read_written(&path));
+    }
+    assert_matches_snapshot(
+        UPGRADE_RECORD_FILE,
+        UPGRADE_RECORD_FILE,
         &json_array(&documents),
     );
 }
@@ -1132,6 +1883,216 @@ async fn filled_options_json_matches_snapshot() {
     assert_matches_snapshot("filled-options.json", "filled-options.json", &written);
 }
 
+#[tokio::test]
+async fn subscription_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let path = dir.path().join(PETALFALL_META_DIR).join(SUBSCRIPTION_FILE);
+    let mut documents = Vec::new();
+    for sample in subscription_samples() {
+        let replacement = sample.clone();
+        update_subscription(dir.path(), move |stored| *stored = replacement)
+            .await
+            .expect("写订阅");
+        let written = read_written(&path);
+        assert_round_trips(SUBSCRIPTION_FILE, &written, &sample);
+        assert_eq!(
+            load_subscription(dir.path()).await.expect("读订阅"),
+            Some(sample)
+        );
+        documents.push(written);
+    }
+    assert_matches_snapshot(
+        SUBSCRIPTION_FILE,
+        "subscription.json",
+        &json_array(&documents),
+    );
+}
+
+#[tokio::test]
+async fn sync_state_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let path = dir.path().join(PETALFALL_META_DIR).join(SYNC_STATE_FILE);
+    let mut documents = Vec::new();
+    for sample in sync_state_samples() {
+        save_state(dir.path(), &sample).await.expect("写账本");
+        let written = read_written(&path);
+        assert_round_trips(SYNC_STATE_FILE, &written, &sample);
+        assert_eq!(load_state(dir.path()).await.expect("读账本"), Some(sample));
+        documents.push(written);
+    }
+    assert_matches_snapshot(SYNC_STATE_FILE, "sync-state.json", &json_array(&documents));
+}
+
+#[tokio::test]
+async fn sync_journal_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let path = dir.path().join(PETALFALL_META_DIR).join(SYNC_JOURNAL_FILE);
+    let mut documents = Vec::new();
+    for sample in journal_samples() {
+        save_journal(dir.path(), &sample).await.expect("写应用日志");
+        let written = read_written(&path);
+        assert_round_trips(SYNC_JOURNAL_FILE, &written, &sample);
+        assert_eq!(
+            load_journal(dir.path()).await.expect("读应用日志"),
+            Some(sample)
+        );
+        documents.push(written);
+    }
+    assert_matches_snapshot(
+        SYNC_JOURNAL_FILE,
+        "sync-journal.json",
+        &json_array(&documents),
+    );
+}
+
+#[tokio::test]
+async fn sync_history_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let path = dir.path().join(PETALFALL_META_DIR).join(SYNC_HISTORY_FILE);
+    // 先放一份只有不认识的顶层键的记录（更新的版本写的），再经追加函数写入各条：顶层的键要原样留下。
+    let seeded = SyncHistory {
+        format: SYNC_HISTORY_FORMAT,
+        entries: Vec::new(),
+        extra: future_keys(),
+    };
+    std::fs::create_dir_all(path.parent().expect("记录文件有上级目录")).expect("建元数据目录");
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(&seeded).expect("样本能序列化"),
+    )
+    .expect("放下旧记录");
+    let entries = sync_history_entries();
+    for entry in entries.clone() {
+        append_history(dir.path(), entry)
+            .await
+            .expect("追加更新记录");
+    }
+    let sample = SyncHistory { entries, ..seeded };
+    let written = read_written(&path);
+    assert_round_trips(SYNC_HISTORY_FILE, &written, &sample);
+    assert_eq!(load_history(dir.path()).await.expect("读更新记录"), sample);
+    assert_matches_snapshot(SYNC_HISTORY_FILE, "sync-history.json", &written);
+}
+
+#[tokio::test]
+async fn sync_backup_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let mut documents = Vec::new();
+    for sample in backup_samples() {
+        save_backup_record(dir.path(), &sample)
+            .await
+            .expect("写备份记录");
+        let written = read_written(
+            &dir.path()
+                .join(PETALFALL_META_DIR)
+                .join(SYNC_BACKUPS_DIR)
+                .join(&sample.backup_id)
+                .join(BACKUP_RECORD_FILE),
+        );
+        assert_round_trips(BACKUP_RECORD_FILE, &written, &sample);
+        assert_eq!(
+            list_backups(dir.path()).await.expect("列备份记录"),
+            vec![sample]
+        );
+        documents.push(written);
+    }
+    assert_matches_snapshot(
+        "sync-backups/<备份 id>/backup.json",
+        "sync-backup.json",
+        &json_array(&documents),
+    );
+}
+
+#[tokio::test]
+async fn revocations_fetched_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let petalfall = Petalfall::for_test(
+        PetalfallConfig::default(),
+        dir.path().to_path_buf(),
+        dir.path().to_path_buf(),
+    );
+    petalfall
+        .touch_revocations(1_767_225_600_000)
+        .await
+        .expect("写吊销列表拉取时刻");
+    let written = read_written(
+        &dir.path()
+            .join(REVOCATION_DIR)
+            .join(REVOCATION_FETCHED_FILE),
+    );
+    assert_matches_snapshot(
+        "revocations/fetched.json",
+        "revocations-fetched.json",
+        &written,
+    );
+}
+
+#[tokio::test]
+async fn pack_sync_signed_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let path = dir.path().join(PETALFALL_META_DIR).join(BINDING_FILE);
+    let mut documents = Vec::new();
+    for sample in signed_binding_samples() {
+        write_binding(dir.path(), &sample)
+            .await
+            .expect("写签名整合包绑定");
+        let written = read_written(&path);
+        assert_eq!(
+            read_binding(dir.path()).await.expect("读签名整合包绑定"),
+            Some(sample)
+        );
+        documents.push(written);
+    }
+    assert_matches_snapshot(
+        BINDING_FILE,
+        "pack-sync-signed.json",
+        &json_array(&documents),
+    );
+}
+
+#[tokio::test]
+async fn sync_publisher_state_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let sample = publisher_state_sample();
+    write_publisher(dir.path(), &sample)
+        .await
+        .expect("写服主发布状态");
+    let path = publisher_dir(dir.path(), &sample.pack_id).join(PUBLISHER_STATE_FILE);
+    let written = read_written(&path);
+    assert_eq!(
+        read_publisher(dir.path(), &sample.pack_id)
+            .await
+            .expect("读服主发布状态"),
+        Some(sample)
+    );
+    assert_matches_snapshot(
+        "sync-publisher/<pack_id>/state.json",
+        "sync-publisher-state.json",
+        &written,
+    );
+}
+
+#[tokio::test]
+async fn instance_publish_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let sample = instance_publish_sample();
+    write_instance_publish(dir.path(), &sample)
+        .await
+        .expect("写实例发布选项");
+    let path = dir
+        .path()
+        .join(PETALFALL_META_DIR)
+        .join(INSTANCE_PUBLISH_FILE);
+    let written = read_written(&path);
+    assert_eq!(
+        read_instance_publish(dir.path())
+            .await
+            .expect("读实例发布选项"),
+        Some(sample)
+    );
+    assert_matches_snapshot(INSTANCE_PUBLISH_FILE, "instance-publish.json", &written);
+}
+
 #[test]
 fn persisted_enum_arrays_cover_every_variant() {
     fn check(enum_name: &str, listed: Vec<&str>, declared: Vec<String>) {
@@ -1167,6 +2128,11 @@ fn persisted_enum_arrays_cover_every_variant() {
         "CoverStyle",
         COVER_STYLES.map(cover_style_spelling).to_vec(),
         declared_variants::<CoverStyle>(json!("")),
+    );
+    check(
+        "UiScale",
+        UI_SCALES.map(ui_scale_spelling).to_vec(),
+        declared_variants::<UiScale>(json!("")),
     );
     check(
         "AfterLaunch",
@@ -1209,6 +2175,16 @@ fn persisted_enum_arrays_cover_every_variant() {
         declared_variants::<MoveStage>(json!("")),
     );
     check(
+        "UpgradeStage",
+        UPGRADE_STAGES.map(upgrade_stage_spelling).to_vec(),
+        declared_variants::<UpgradeStage>(json!("")),
+    );
+    check(
+        "SnapshotItem",
+        SNAPSHOT_ITEMS.map(snapshot_item_spelling).to_vec(),
+        declared_variants::<SnapshotItem>(json!("")),
+    );
+    check(
         "PackFormat",
         PACK_FORMATS.map(pack_format_spelling).to_vec(),
         declared_variants::<PackFormat>(json!("")),
@@ -1235,6 +2211,81 @@ fn persisted_enum_arrays_cover_every_variant() {
             .map(history_event_spelling)
             .collect(),
         declared_variants::<HistoryEvent>(json!({ "kind": "" })),
+    );
+    check(
+        "FollowLevel",
+        FOLLOW_LEVELS.map(follow_level_spelling).to_vec(),
+        declared_variants::<FollowLevel>(json!("")),
+    );
+    check(
+        "SourceKind",
+        SOURCE_KINDS.map(source_kind_spelling).to_vec(),
+        declared_variants::<SourceKind>(json!("")),
+    );
+    check(
+        "PauseReason",
+        PAUSE_REASONS.map(pause_reason_spelling).to_vec(),
+        declared_variants::<PauseReason>(json!("")),
+    );
+    check(
+        "DelistKind",
+        DELIST_KINDS.map(delist_kind_spelling).to_vec(),
+        declared_variants::<DelistKind>(json!("")),
+    );
+    check(
+        "Established",
+        ESTABLISHED.map(established_spelling).to_vec(),
+        declared_variants::<Established>(json!("")),
+    );
+    check(
+        "HashSource",
+        HASH_SOURCES.map(hash_source_spelling).to_vec(),
+        declared_variants::<HashSource>(json!("")),
+    );
+    check(
+        "FileOrigin",
+        FILE_ORIGINS.map(file_origin_spelling).to_vec(),
+        declared_variants::<FileOrigin>(json!("")),
+    );
+    check(
+        "FilePolicy",
+        FILE_POLICIES.map(file_policy_spelling).to_vec(),
+        declared_variants::<FilePolicy>(json!("")),
+    );
+    check(
+        "Provenance",
+        PROVENANCES.map(provenance_spelling).to_vec(),
+        declared_variants::<Provenance>(json!("")),
+    );
+    check(
+        "JournalKind",
+        JOURNAL_KINDS.map(journal_kind_spelling).to_vec(),
+        declared_variants::<JournalKind>(json!("")),
+    );
+    check(
+        "BackupClass",
+        BACKUP_CLASSES.map(backup_class_spelling).to_vec(),
+        declared_variants::<BackupClass>(json!("")),
+    );
+    check(
+        "BackupOrigin",
+        BACKUP_ORIGINS.map(backup_origin_spelling).to_vec(),
+        declared_variants::<BackupOrigin>(json!("")),
+    );
+    check(
+        "HistoryKind",
+        HISTORY_KINDS.map(history_kind_spelling).to_vec(),
+        declared_variants::<HistoryKind>(json!("")),
+    );
+    check(
+        "SignedMode",
+        SIGNED_MODES.map(signed_mode_spelling).to_vec(),
+        declared_variants::<SignedMode>(json!("")),
+    );
+    check(
+        "SyncPolicy",
+        SYNC_POLICIES.map(sync_policy_spelling).to_vec(),
+        declared_variants::<SyncPolicy>(json!("")),
     );
 }
 

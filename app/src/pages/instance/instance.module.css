@@ -140,13 +140,20 @@
   margin-right: var(--sk-space-12);
 }
 
+/* 至少留出眉题与两枚标签的宽度：启动胶囊写着失败、崩溃的原因时可以很宽，由胶囊让 */
 .heroText {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
   gap: var(--sk-space-6);
-  min-width: 0;
+  min-width: 220px;
   margin-right: var(--sk-space-12);
+}
+
+/* 胶囊自己不收缩：放不下时在这一行里收窄，里面的说明行省略，按钮照常 */
+.heroInner > .heroCapsule {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .heroEyebrow {
@@ -293,11 +300,11 @@
   margin-top: var(--sk-space-14);
 }
 
-/* 实例信息里等加载的两格（Java、内存）：值落在加载层里的块上，KV 那一层的省略号管不到块里的文字，长值在这一层自己出省略号 */
+/* 实例信息里等加载的两格（Java、内存）：平时一行；Java 找不到、读取失败这些说明一行放不下，折行写全，不省略 */
 .kvLoaded {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-align: end;
+  white-space: normal;
 }
 
 /* 存档一个都没有时的占位：EmptyState compact 的几何（内边距、64 插画、标题一行、正文一行），读到后高度不变 */
@@ -532,6 +539,11 @@
   flex: 1 1 220px;
   min-width: 180px;
   max-width: 320px;
+}
+
+/* 默认窗口宽度下工具条排成一行：英文的筛选与按钮比中文宽，搜索框让到最窄 */
+.toolSearch:lang(en) {
+  flex-basis: 180px;
 }
 
 .toolRight {
@@ -788,10 +800,23 @@
 }
 
 /*
- * 「可更新到」里可截断的文字层：标签里的文字是匿名的 flex 项，省略号挂不上去。行高取标签高度，裁切框与标签同高，降部不被切掉；
+ * 「前置」带着 Mod 名，长短不定：先由后面的文件名让位，文件名让完还放不下才压标签，省略号落在里面的文字层上。
+ * 只写收缩比例会让两者一起变窄，文件名的比例取得足够大，标签分到的那一份不到一个布局单位。
+ */
+.modSub > .dependencyTag {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.modSub > .modFile {
+  flex-shrink: 100000;
+}
+
+/*
+ * 「可更新到」与「前置」里可截断的文字层：标签里的文字是匿名的 flex 项，省略号挂不上去。行高取标签高度，裁切框与标签同高，降部不被切掉；
  * 两者都在标签里居中，字的位置与不包这一层时相同。紧凑档的标签不收缩，这一层在那里不截。
  */
-.updateTagText {
+.tagText {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1491,6 +1516,31 @@
   min-width: 0;
 }
 
+/*
+ * 说明常比一行长，截断会丢掉后半句：折行写全，行上下补回单行时 52 高里留出的空。
+ * 一行有两三个按钮时会把文字挤成一竖条：文字至少留 150，放不下的按钮整组换到下一行、靠右。
+ */
+.fixRow .row {
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  row-gap: var(--sk-space-6);
+  padding: var(--sk-space-4) 0;
+}
+
+.fixRow .rowMain {
+  flex-basis: 150px;
+}
+
+.fixRow .rowSub {
+  white-space: normal;
+}
+
+.fixRow .rowActions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
 .fixIcon {
   display: inline-flex;
   flex: none;
@@ -1586,6 +1636,11 @@
   line-height: var(--sk-lh-caption);
 }
 
+/* 繁体的来源名最长七个字，按它留宽，几行路径才对得齐 */
+.scanKind:lang(zh-TW) {
+  min-width: 7.5em;
+}
+
 /* 中间省略：目录部分先缩并出省略号，文件名尽量留全 */
 .scanPath {
   display: flex;
@@ -1675,4 +1730,22 @@
 
 .confirmBody p {
   margin: 0;
+}
+
+/* ---------------------------------------------------------------- 崩溃诊断：导出诊断包 */
+
+/* 摘要卡第三列的两个按钮上下排、同宽，右缘与原来单个按钮对齐 */
+.crashActions {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sk-space-6);
+}
+
+/* 空状态里两个按钮并排；窄窗口放不下时折到下一行，仍居中 */
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sk-space-8);
 }

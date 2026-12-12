@@ -10,7 +10,7 @@ import { Checkbox } from "../../ui/Checkbox";
 import { Field } from "../../ui/Field";
 import { TextInput } from "../../ui/TextInput";
 import type { DirCheck } from "../contract";
-import { dataWriter, formatBytes, welcomeLead, type SetupCopy } from "../copy";
+import { dataWriter, formatBytes, type SetupCopy } from "../copy";
 import { Frame } from "../Frame";
 import { dirNotice, withAppFolder } from "../model";
 import shared from "../setup.module.css";
@@ -146,7 +146,7 @@ export function Location({ copy, dir, requiredBytes, desktopShortcut, initialChe
     <Frame
       title={text.title}
       lead={text.lead}
-      leadFloor={welcomeLead(copy)}
+      leadFloor={copy.welcome.lead}
       footerStart={
         <Button variant="ghost" disabled={busy} focusableWhenDisabled onClick={onUseDefault}>
           {text.useDefault}

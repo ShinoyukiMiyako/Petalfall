@@ -5,10 +5,12 @@
 import type { InstanceSummary } from "../domain/adapt";
 import type { Platform } from "../domain/types";
 
-export const INSTANCE_TABS = ["overview", "mods", "settings", "logs", "crash"] as const;
+/** extensions（插件的面板）只在插件系统开着、有可运行的插件声明了面板时出现在标签条上。 */
+export const INSTANCE_TABS = ["overview", "mods", "settings", "logs", "crash", "extensions"] as const;
 export type InstanceTab = (typeof INSTANCE_TABS)[number];
 
-export const SETTINGS_SECTIONS = ["general", "download", "java", "game", "appearance", "about"] as const;
+/** plugins 只在含插件系统的构建（预览版与本机构建）里列出。 */
+export const SETTINGS_SECTIONS = ["general", "download", "java", "game", "appearance", "plugins", "about"] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export type DiscoverKind = "all" | "mod" | "modpack" | "resourcepack" | "shader" | "datapack";
@@ -16,10 +18,31 @@ export type DiscoverKind = "all" | "mod" | "modpack" | "resourcepack" | "shader"
 /** 下载任务页的状态筛选：全部 / 进行中 / 已完成 / 失败与取消。 */
 export type TaskFilter = "all" | "active" | "done" | "failed";
 
+/** 从平台链接订阅进入发现页详情时的上下文：预选版本、包哈希前缀与安装后跟随方式。 */
+export interface DiscoverSubscribe {
+  url: string;
+  versionId: string | null;
+  packHash: string | null;
+  follow: "auto" | "prompt";
+}
+
 export type Route =
   | { page: "home" }
-  | { page: "library" }
-  | { page: "instance"; id: string; tab: InstanceTab }
+  | {
+      page: "library";
+      /** 进页后打开订阅对话框并预填该链接；页面接手后用 replace 去掉，后退、前进不会再次打开。 */
+      subscribe?: string;
+    }
+  | {
+      page: "instance";
+      id: string;
+      tab: InstanceTab;
+      /**
+       * 进页后直接打开整合包卡的更新记录（整合包更新、回滚完成通知的「查看」）。页面接手后用 replace 去掉它，
+       * 后退、前进不会再次打开。
+       */
+      open?: "modpack-history";
+    }
   | {
       page: "discover";
       query?: string;
@@ -34,6 +57,8 @@ export type Route =
        * 窗口级拖放与选择文件都经它带入；页面接手后用 replace 去掉它，后退、前进不会再次打开弹窗。
        */
       importFile?: string;
+      /** 经平台链接订阅进入详情时携带的上下文。 */
+      subscribe?: DiscoverSubscribe;
     }
   /** filter：多个下载失败合并成一条通知时，「查看」直接切到「失败与取消」。 */
   | { page: "tasks"; filter?: TaskFilter }
@@ -88,10 +113,18 @@ export function reimportRoute(inst: Pick<InstanceSummary, "modpack">): Route {
   return { page: "discover", kind: "modpack" };
 }
 
+function sameDiscoverSubscribe(a: DiscoverSubscribe | undefined, b: DiscoverSubscribe | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  return a.url === b.url && a.versionId === b.versionId && a.packHash === b.packHash && a.follow === b.follow;
+}
+
 export function sameRoute(a: Route, b: Route): boolean {
   switch (a.page) {
+    case "library":
+      return b.page === "library" && a.subscribe === b.subscribe;
     case "instance":
-      return b.page === "instance" && a.id === b.id && a.tab === b.tab;
+      return b.page === "instance" && a.id === b.id && a.tab === b.tab && a.open === b.open;
     case "discover":
       return (
         b.page === "discover" &&
@@ -100,7 +133,8 @@ export function sameRoute(a: Route, b: Route): boolean {
         a.forInstance === b.forInstance &&
         a.open?.platform === b.open?.platform &&
         a.open?.projectId === b.open?.projectId &&
-        a.importFile === b.importFile
+        a.importFile === b.importFile &&
+        sameDiscoverSubscribe(a.subscribe, b.subscribe)
       );
     case "tasks":
       return b.page === "tasks" && a.filter === b.filter;

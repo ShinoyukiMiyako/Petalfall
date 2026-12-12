@@ -77,8 +77,8 @@ if [ "${#only[@]}" -eq 0 ]; then
   require OSS_CI_ACCESS_KEY_ID OSS_CI_ACCESS_KEY_SECRET R2_CI_ACCESS_KEY_ID R2_CI_SECRET_ACCESS_KEY R2_ACCOUNT_ID
 fi
 test -f "$file"
-# 对象键必须是 <通道>/<目录>/<文件名>，通道只认 dev、beta：OSS 的 RAM 策略只放行本通道的前缀，R2 的凭据却能写整个桶，
-# 写偏了就落在桶的规则之外，dev/ 的 30 天过期、beta/ 的禁止覆盖写与锁都管不到它。
+# 对象键必须是 <通道>/<目录>/<文件名>，通道只认 dev、beta、stable：OSS 的 RAM 策略只放行本通道的前缀，R2 的凭据却能写整个桶，
+# 写偏了就落在桶的规则之外，dev/ 的 30 天过期、beta/ 与 stable/ 的禁止覆盖写与锁都管不到它。
 # mirror-urls 用的就是这条校验；它给出的公网地址留给下面每个桶传完后读回。
 public_urls="$(node "$script_dir/dev-distribution.mjs" mirror-urls "$key")"
 

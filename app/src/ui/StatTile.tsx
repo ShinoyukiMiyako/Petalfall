@@ -9,6 +9,7 @@ import { useState, type ReactNode } from "react";
 import { Icon, type IconName } from "../art/Icon";
 import { fade } from "../lib/motion";
 import { cx } from "../lib/util";
+import { READOUT_COPY } from "./copy";
 import styles from "./StatTile.module.css";
 
 export type DeltaDirection = "up" | "down" | "flat";
@@ -43,7 +44,7 @@ export interface StatTileProps {
 /** 读屏名称：「近 7 天 12.5 小时，较前 7 天 +18%」。环比还在等（null）时不念。 */
 export function statLabel(label: string, value: string, unit: string | undefined, delta: StatDelta | null | undefined): string {
   const amount = unit === undefined ? value : `${value} ${unit}`;
-  return delta === undefined || delta === null ? `${label} ${amount}` : `${label} ${amount}，${delta.text}`;
+  return delta === undefined || delta === null ? READOUT_COPY.stat(label, amount) : READOUT_COPY.statDelta(label, amount, delta.text);
 }
 
 export function StatTile({ label, icon, value, kind = "number", unit, delta, className }: StatTileProps) {

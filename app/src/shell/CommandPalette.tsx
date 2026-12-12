@@ -1,5 +1,5 @@
-// 命令面板（Ctrl+K）：一个输入框搜实例、页面、操作与账户；查询非空时末尾总有「在发现中搜索」。
-// 条目按当前状态现算，匹配与排序见 palette.ts。
+// 命令面板（Ctrl+K）：一个输入框搜实例、页面、操作、插件命令与账户；查询非空时末尾总有「在发现中搜索」。
+// 条目按当前状态现算，匹配与排序见 palette.ts。插件概览只在面板开着时订阅，外壳根部不因插件状态重渲染。
 //
 // - 浮层层级在弹窗之上；遮罩不加模糊（背后主页的花瓣逐帧更新），点遮罩关闭。
 // - 键盘：↑↓ 首尾循环移动高亮，Enter 执行，Tab 不做事（焦点留在输入框），输入法组字期间不响应；指针移动即高亮。
@@ -9,23 +9,31 @@
 //   插进来的淡入，被挤开的从旧位置滑到新位置。
 
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from "framer-motion";
-import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Icon, type IconName } from "../art/Icon";
 import { ACTION_ERROR, LAUNCH_COPY, LOADER_NAME, MSA_CLIENT_ID_MISSING, PAGE_LABEL, SETTINGS_SECTION_LABEL, accountKindLabel } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
+import { PLUGIN_COPY } from "../copy/plugins";
 import type { InstanceSummary } from "../domain/adapt";
+import { pluginsAvailable, runnablePlugins } from "../domain/plugins";
 import { InstanceAvatar } from "../launch/InstanceAvatar";
 import { brokenAction } from "../launch/launchView";
 import { useLaunch, type LaunchEntry } from "../launch/useLaunch";
+import { buildInfo } from "../lib/app-info";
 import { fade, insertItemFade, springs } from "../lib/motion";
 import { REFLOW_PAUSED_ATTR, useReflow } from "../lib/reflow";
 import { playTween } from "../lib/slide";
 import { isImeComposing } from "../lib/util";
+import { isCancelled, isIpcError } from "../ipc/errors";
 import { useAppearance } from "../state/appearance";
+import { describeError } from "../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
+import { openUrl, runCommand, type PluginCommandDto, type PluginSummaryDto } from "../state/plugins";
+import { usePluginOverview } from "../state/queries/plugins";
 import type { LauncherState } from "../state/store";
 import { SETTINGS_SECTIONS, sameRoute, type PageId, type Route } from "../state/route";
-import { activeAccount, findInstance, microsoftLoginUnavailable } from "../state/selectors";
+import { activeAccount, findInstance, focusSession, microsoftLoginUnavailable } from "../state/selectors";
 import { FocusReturnPoint, type FocusReturnHandle } from "../ui/focus-return";
 import { KeyHint } from "../ui/KeyHint";
 import { useOpenGeneration } from "../ui/Popover";
@@ -64,6 +72,7 @@ const SECTION_KEYWORDS: Readonly<Record<(typeof SETTINGS_SECTIONS)[number], read
   java: ["java", "jdk", "runtime"],
   game: ["game", "youxi", "yx"],
   appearance: ["appearance", "theme", "waiguan", "wg"],
+  plugins: ["plugins", "extensions", "chajian", "cj"],
   about: ["about", "version", "update", "guanyu", "gy"],
 };
 
@@ -95,10 +104,27 @@ export function CommandPalette() {
   );
 }
 
-/** 当前实例：有会话时是会话的实例（结束、取消、诊断总能从这里做），否则是选中的实例；都不在实例列表里时为 null。 */
-function currentInstanceId(state: LauncherState): string | null {
-  const sessionId = state.session === null ? null : state.session.instanceId;
-  const candidate = sessionId !== null && findInstance(state, sessionId) !== undefined ? sessionId : state.selectedInstanceId;
+/** 正在做启动前整合包检查的实例（多个并存时取最新开始的那个）；都不在实例列表里时为 null。 */
+function checkingInstanceId(state: LauncherState): string | null {
+  let picked: { id: string; startedAt: number } | null = null;
+  for (const [id, check] of Object.entries(state.packChecks)) {
+    if (findInstance(state, id) === undefined) continue;
+    if (picked === null || check.startedAt > picked.startedAt) picked = { id, startedAt: check.startedAt };
+  }
+  return picked === null ? null : picked.id;
+}
+
+/**
+ * 当前实例：有会话时是状态岛收起时显示的那一局的实例（结束、取消、诊断总能从这里做），
+ * 其次是正在做启动前检查的实例（便于直接跳过或取消检查），否则是选中的实例；都不在实例列表里时为 null。
+ */
+export function currentInstanceId(state: LauncherState): string | null {
+  const focused = focusSession(state);
+  const sessionId = focused === null ? null : focused.instanceId;
+  if (sessionId !== null && findInstance(state, sessionId) !== undefined) return sessionId;
+  const checkingId = checkingInstanceId(state);
+  if (checkingId !== null) return checkingId;
+  const candidate = state.selectedInstanceId;
   return candidate !== null && findInstance(state, candidate) !== undefined ? candidate : null;
 }
 
@@ -150,35 +176,98 @@ function WithLaunch({ id, children }: { id: string; children: (entry: LaunchEntr
   return children(useLaunch(id));
 }
 
-/** 当前实例的那一条启动类操作；视图里没有可做的启动动作（安装中，或存档备份、恢复进行中不能启动）时为 null。 */
-function currentInstanceEntry(entry: LaunchEntry): PaletteEntry | null {
+/** 当前实例的启动类操作；视图里没有可做的启动动作（安装中，或存档备份、恢复进行中不能启动）时为空数组。 */
+export function currentInstanceEntries(entry: LaunchEntry): PaletteEntry[] {
   const name = entry.instance.name;
   const base = { group: "action" as const, instance: null, hint: name, keywords: [entry.instance.id, "launch", "qidong", "qd"], lastPlayedAt: null };
   switch (entry.view.kind) {
     case "ready":
     case "stopped":
     case "failed":
-      if (entry.blocked !== null) return null;
-      return { ...base, id: "current:launch", label: LAUNCH_COPY.group(name), hint: PALETTE_COPY.currentHint, icon: "play", navigates: false, run: entry.launch };
+      if (entry.blocked !== null) return [];
+      return [{ ...base, id: "current:launch", label: LAUNCH_COPY.group(name), hint: PALETTE_COPY.currentHint, icon: "play", navigates: false, run: entry.launch }];
+    case "checking":
+      return [
+        {
+          ...base,
+          id: "current:skip-check",
+          label: PACK_CHECK_COPY.skipInstance(name),
+          hint: PACK_CHECK_COPY.shortStatus,
+          icon: "play",
+          keywords: [entry.instance.id, "skip", "tiaoguo", "tg", "launch", "qidong", "qd"],
+          navigates: false,
+          run: entry.skipCheck,
+        },
+        {
+          ...base,
+          id: "current:cancel-check",
+          label: PACK_CHECK_COPY.cancelInstance(name),
+          hint: PACK_CHECK_COPY.shortStatus,
+          icon: "x",
+          keywords: [entry.instance.id, "cancel", "quxiao", "qx", "check", "jiancha", "jc"],
+          navigates: false,
+          run: entry.cancelCheck,
+        },
+      ];
     case "broken": {
-      if (entry.repairBlocked !== null) return null;
+      if (entry.repairBlocked !== null) return [];
       const action = brokenAction(entry.view);
-      return { ...base, id: "current:repair", label: action.label, icon: action.icon, navigates: entry.view.reimport, run: entry.launch };
+      return [{ ...base, id: "current:repair", label: action.label, icon: action.icon, navigates: entry.view.reimport, run: entry.launch }];
     }
     case "loading":
-      return { ...base, id: "current:cancel", label: PALETTE_COPY.cancelLaunch, icon: "x", keywords: ["cancel", "quxiao"], navigates: false, run: entry.cancel };
+      return [{ ...base, id: "current:cancel", label: PALETTE_COPY.cancelLaunch, icon: "x", keywords: ["cancel", "quxiao"], navigates: false, run: entry.cancel }];
     case "running":
-      return { ...base, id: "current:stop", label: PALETTE_COPY.stopGame, icon: "stop", keywords: ["stop", "kill", "jieshu"], navigates: false, run: entry.stop };
+      return [{ ...base, id: "current:stop", label: PALETTE_COPY.stopGame, icon: "stop", keywords: ["stop", "kill", "jieshu"], navigates: false, run: entry.stop }];
     case "crashed":
-      return { ...base, id: "current:crash", label: PALETTE_COPY.viewCrash, icon: "bug", keywords: ["crash", "bengkui"], navigates: true, run: entry.openCrash };
+      return [{ ...base, id: "current:crash", label: PALETTE_COPY.viewCrash, icon: "bug", keywords: ["crash", "bengkui"], navigates: true, run: entry.openCrash }];
     case "installing":
-      return null;
+      return [];
   }
 }
 
 function instanceHint(inst: InstanceSummary): string | null {
   if (inst.mcVersion === null) return null;
   return inst.loader === "vanilla" ? inst.mcVersion : `${inst.mcVersion} · ${LOADER_NAME[inst.loader]}`;
+}
+
+/**
+ * 能出现在命令面板里的插件：本构建没有插件系统时不请求概览。读取失败经外层统一错误处理报告，
+ * 重读失败时沿用上一次读到的概览，从没读到过就不列插件命令。
+ */
+function useRunnablePlugins(): PluginSummaryDto[] {
+  const overview = usePluginOverview(pluginsAvailable(buildInfo()));
+  const run = useRunner();
+  const error = overview.status === "error" ? overview.error : null;
+  useEffect(() => {
+    if (error !== null) void run(() => Promise.reject(error), PALETTE_COPY.pluginsUnreadable);
+  }, [error, run]);
+  return runnablePlugins(overview.data === undefined ? null : overview.data);
+}
+
+/** 由宿主生成的插件调用失败种类：这些失败的正文不含不受信任的插件脚本异常文本。 */
+const HOST_CALL_FAILURES: ReadonlySet<string> = new Set(["timeout", "memory", "crashed", "cancelled"]);
+
+/**
+ * 插件命令执行失败的通知正文：脚本异常的正文来自不受信任的插件代码，不原样写进不自动消失的错误通知，
+ * 避免无通知权限的插件借抛异常绕过文字过滤与权限限制；仅在后端明确标出由宿主生成的失败种类时沿用原文。
+ */
+function pluginCommandErrorBody(error: unknown): string {
+  if (isIpcError(error) && error.code === "plugin_call_failed") {
+    const detail = typeof error.detail === "object" && error.detail !== null ? (error.detail as Record<string, unknown>) : null;
+    const failure = detail === null ? undefined : detail.failure;
+    if (typeof failure !== "string" || !HOST_CALL_FAILURES.has(failure)) return PALETTE_COPY.pluginCrashed;
+  }
+  return describeError(error);
+}
+
+/** 确认框里的完整网址：单独成行、在任意位置折行，长网址不被截断。 */
+function UrlConfirmBody({ url }: { url: string }) {
+  return (
+    <>
+      {PLUGIN_COPY.urlConfirmBody}
+      <span className={styles.confirmUrl}>{url}</span>
+    </>
+  );
 }
 
 function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteEntry[] {
@@ -189,14 +278,35 @@ function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteE
   const actions = useLauncherActions();
   const { go, route: here } = useNav();
   const chrome = useChrome();
-  const { openCreateInstance } = useShell();
+  const { openCreateInstance, confirm } = useShell();
   const { resolvedMode, setAppearance } = useAppearance();
   const run = useRunner();
   const switchAccount = useSwitchAccount();
+  const plugins = useRunnablePlugins();
 
   const entries: PaletteEntry[] = [];
   // 已经在那一页：不压历史，把内容区滚回顶部，与侧栏点当前项一致；否则面板收起后什么都不发生
   const goTo = (route: Route) => () => (sameRoute(here, route) ? chrome.scrollContentToTop() : go(route));
+  // 带代码的命令交给插件运行时；纯声明的命令只打开清单写定的网址，先让用户确认完整网址，后端再核对 https 与授权
+  const runPluginCommand = async (plugin: PluginSummaryDto, command: PluginCommandDto) => {
+    const failed = PLUGIN_COPY.commandFailed(plugin.name);
+    const url = command.open_url;
+    if (url === null) {
+      try {
+        await runCommand(plugin.id, command.id);
+      } catch (error) {
+        if (isCancelled(error)) {
+          console.info(`${failed}：已取消`);
+          return;
+        }
+        console.error(failed, error);
+        actions.toast("error", failed, pluginCommandErrorBody(error));
+      }
+      return;
+    }
+    const ok = await confirm({ title: PLUGIN_COPY.urlConfirmTitle(plugin.name), body: <UrlConfirmBody url={url} />, confirmLabel: PLUGIN_COPY.urlConfirmAction });
+    if (ok) await run(() => openUrl(plugin.id, url), failed);
+  };
 
   for (const inst of instances) {
     if (inst.placeholder) continue;
@@ -219,6 +329,8 @@ function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteE
     entries.push({ id: `jump:${page}`, group: "jump", label: PAGE_LABEL[page], keywords: PAGE_KEYWORDS[page], lastPlayedAt: null, icon: "arrow-right", instance: null, hint: null, navigates: true, run: goTo({ page }) });
   }
   for (const section of SETTINGS_SECTIONS) {
+    // 不含插件系统的构建（测试版、正式版）没有「插件」分区
+    if (section === "plugins" && !pluginsAvailable(buildInfo())) continue;
     entries.push({
       id: `jump:settings:${section}`,
       group: "jump",
@@ -259,10 +371,7 @@ function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteE
     navigates: false,
     run: () => void run(() => setAppearance({ mode: night ? "day" : "night" }), SHELL_ACTION_ERROR.appearance),
   });
-  if (current !== null) {
-    const launchEntry = currentInstanceEntry(current);
-    if (launchEntry !== null) entries.push(launchEntry);
-  }
+  if (current !== null) entries.push(...currentInstanceEntries(current));
   entries.push({
     id: "action:game-dir",
     group: "action",
@@ -275,6 +384,24 @@ function usePaletteEntries(query: string, current: LaunchEntry | null): PaletteE
     navigates: false,
     run: () => void run(() => actions.openFolder("game_dir"), ACTION_ERROR.openFolder),
   });
+
+  // 插件名同时作提示与关键词：搜插件名能找到它的全部命令
+  for (const plugin of plugins) {
+    for (const command of plugin.commands) {
+      entries.push({
+        id: `plugin:${plugin.id}:${command.id}`,
+        group: "plugin",
+        label: command.title,
+        keywords: [...command.keywords, plugin.name],
+        lastPlayedAt: null,
+        icon: "layers",
+        instance: null,
+        hint: plugin.name,
+        navigates: false,
+        run: () => void runPluginCommand(plugin, command),
+      });
+    }
+  }
 
   for (const account of accounts) {
     if (me !== null && account.uuid === me.uuid) continue;

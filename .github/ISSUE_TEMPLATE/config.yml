@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞
+    url: https://github.com/ShinoyukiMiyako/Petalfall/security/advisories/new
+    about: 请不要公开报告漏洞，用 GitHub 的私密漏洞报告，说明见 SECURITY.md
+  - name: 使用文档
+    url: https://petalfall.org/docs/
+    about: 整合包订阅与插件的使用说明

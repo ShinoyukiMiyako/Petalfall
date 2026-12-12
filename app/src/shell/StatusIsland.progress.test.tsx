@@ -8,9 +8,10 @@ import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { PHASE_LABEL } from "../copy/flows";
-import { LAUNCH_PHASE_EVENT } from "../ipc/launch";
+import { GAME_EXIT_EVENT, LAUNCH_PHASE_EVENT } from "../ipc/launch";
 import { COMPLETION_HOLD_S } from "../lib/progress-display";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import type { SessionState } from "../state/session";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, cancelledError, deferred, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
@@ -69,9 +70,14 @@ async function launch(): Promise<string> {
     void launcher.actions.launch("生存");
     await settle();
   });
-  const session = launcher.state.session;
-  if (session === null) throw new Error("启动后应有会话");
-  return session.taskId;
+  return soleSession().taskId;
+}
+
+/** 此刻唯一的那一局；同一实例再开一局时换掉它自己那条结束态，这里始终恰好一局。 */
+function soleSession(): SessionState {
+  const all = launcher.state.sessions;
+  if (all.length !== 1) throw new Error(`应恰好一条会话，实为 ${all.length} 条`);
+  return all[0];
 }
 
 function islandButton(): HTMLButtonElement {
@@ -146,7 +152,7 @@ it("加载走完进入运行：底边进度条与详情里的进度环推到满�
   expect(ring()?.textContent).toBe("91%");
 
   emitPhase(taskId, "running", 8);
-  expect(launcher.state.session?.phase).toBe("running");
+  expect(soleSession().phase).toBe("running");
   // 收尾这一拍里进度条还在原处、向满格走；没有收尾的话它在进入运行的那一刻就开始淡出，120 ms 后已经撤下
   const offsets: number[] = [];
   const holdFrames = Math.floor((COMPLETION_HOLD_S * 1000) / FRAME_MS) - 1;
@@ -288,10 +294,10 @@ it("停下的一局还留在岛上时再启动：新的一局从 0% 起步，字
   await stepFrames(40);
   expect(barPercent()).toBe(30);
   await act(async () => {
-    await launcher.actions.stop();
+    await launcher.actions.stop(a);
     await settle();
   });
-  expect(launcher.state.session).toMatchObject({ phase: "stopped", stopReason: "cancelled" });
+  expect(soleSession()).toMatchObject({ phase: "stopped", stopReason: "cancelled" });
   // 进度条淡出撤下；停下的这一局还要在岛上留一会儿，岛不退场
   await stepFrames(20);
   expect(barOffset()).toBeNull();
@@ -390,4 +396,59 @@ it("底边条的最少显示长度：目标比它还小时条从 0 沿弹簧长�
   expect(above.length).toBeGreaterThan(2);
   expect(above.filter((f) => Math.abs(f.bar - f.text) > 1e-6)).toEqual([]);
   expect(climb.at(-1)?.text).toBeCloseTo(target * 100, 6);
+});
+
+it("多局时列表里加载中那一行的百分数与胶囊上的读同一条平滑：逐帧同数，不随每次上报跳字", async () => {
+  bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造")] });
+  mount();
+  await act(async () => {
+    await settle();
+  });
+  // 先开一局并让它崩溃：崩溃卡不算活动会话，第二局照常启动，两局同在列表里
+  ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
+  await act(async () => {
+    await launcher.actions.launch("生存");
+    await settle();
+  });
+  const [first] = launcher.state.sessions;
+  act(() => emit(GAME_EXIT_EVENT, { session_id: first.taskId, version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+  ipc.overrides.set("launch_game", () => deferred<never>().promise);
+  await act(async () => {
+    void launcher.actions.launch("创造");
+    await settle();
+  });
+  const loading = launcher.state.sessions.find((s) => s.instanceId === "创造");
+  if (loading === undefined) throw new Error("第二局没有开起来");
+  emitPhase(loading.taskId, "downloading", 4, 0);
+  await stepFrames(40);
+  act(() => islandButton().click());
+  await stepFrames(30);
+  const row = () => {
+    const found = [...document.querySelectorAll<HTMLElement>(`[role="dialog"] .${styles.session}`)].find((el) => el.querySelector(`.${styles.sessionName}`)?.textContent === "创造");
+    if (found === undefined) throw new Error("列表里没有加载中的那一行");
+    return found;
+  };
+  const rowFace = () => {
+    const face = [...row().querySelectorAll<HTMLElement>(`.${styles.sessionFace}`)].at(-1);
+    if (face === undefined) throw new Error("那一行没有阶段文字");
+    return face;
+  };
+  const capsule = () => {
+    const face = faces().at(-1);
+    if (face === undefined) throw new Error("胶囊里没有第二段");
+    return face;
+  };
+  expect(rowFace().textContent).toBe(`${PHASE_LABEL.downloading} 30%`);
+  expect(facePercent(capsule())).toBe(30);
+
+  emitPhase(loading.taskId, "downloading", 4, 2);
+  const pairs: [number, number][] = [];
+  for (let i = 0; i < 40; i++) {
+    await stepFrames(1);
+    pairs.push([facePercent(rowFace()), facePercent(capsule())]);
+  }
+  // 中途有不是起点也不是终点的值，且每一帧两处同数
+  expect(pairs.filter(([r]) => r !== 30 && r !== 39).length).toBeGreaterThan(0);
+  expect(pairs.filter(([r, c]) => r !== c)).toEqual([]);
+  expect(pairs.at(-1)).toEqual([39, 39]);
 });

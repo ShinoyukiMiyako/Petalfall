@@ -146,4 +146,34 @@ describe("取消任务前的确认", () => {
   it("新建、修复任务没有目标实例是状态坏了，直接抛错", () => {
     expect(() => cancelTaskConfirm(stateWith([]), task("c", { kind: "game", instanceId: null }))).toThrow("没有目标实例");
   });
+
+  describe("整合包的就地更新与导入同属 modpack 类别，按命令分开说", () => {
+    const state = stateWith([{ id: "fo", name: "优化包" }]);
+    const syncTask = (command: string, args: Record<string, unknown>, title: string) =>
+      task("s", { kind: "modpack", title, instanceId: "fo", spec: { command, args: { id: "fo", ...args } } });
+
+    it("运行中的更新：说明替换开始后会做完，不说实例会被删除，取消键是「继续下载」", () => {
+      const update = syncTask("update_modpack", { versionId: "fo-650", planDigest: "d", confirmed: [], choices: { keep_missing: [] } }, "更新整合包 FO");
+      expect(cancelTaskConfirm(state, update)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("更新整合包 FO", "优化包"), cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" });
+      expect(cancelTaskConfirm(state, update)?.body).toBe("开始替换文件之前取消，「优化包」保持原样；替换一旦开始，会做完再结束。");
+    });
+
+    it("运行中的回滚：同一句说明，只从备份放回文件，取消键是「不取消」", () => {
+      const rollback = syncTask("rollback_modpack", { backupId: "b1", allowUnlisted: false }, "回滚整合包 FO");
+      expect(cancelTaskConfirm(state, rollback)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("回滚整合包 FO", "优化包"), cancelLabel: CONFIRM_COPY.keepTasks, tone: "danger" });
+    });
+
+    it("中断后的收尾：继续完成按更新、回到中断前的版本按回滚", () => {
+      const complete = syncTask("finish_modpack_update", { mode: "complete" }, "继续整合包 FO 中断的操作");
+      const revert = syncTask("finish_modpack_update", { mode: "revert" }, "回到整合包 FO 中断前的版本");
+      expect(cancelTaskConfirm(state, complete)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("继续整合包 FO 中断的操作", "优化包"), cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" });
+      expect(cancelTaskConfirm(state, revert)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("回到整合包 FO 中断前的版本", "优化包"), cancelLabel: CONFIRM_COPY.keepTasks, tone: "danger" });
+    });
+
+    it("排队中的更新直接取消；导入整合包仍写「将被删除」", () => {
+      expect(cancelTaskConfirm(state, { ...syncTask("rollback_modpack", { backupId: "b1", allowUnlisted: false }, "回滚整合包 FO"), status: "queued" })).toBeNull();
+      const importing = task("p", { kind: "modpack", title: "导入整合包 FO", instanceId: "fo", spec: { command: "install_modpack", args: { id: "fo" } } });
+      expect(cancelTaskConfirm(state, importing)?.body).toBe("「优化包」尚未安装完成，取消后此实例将被删除。");
+    });
+  });
 });

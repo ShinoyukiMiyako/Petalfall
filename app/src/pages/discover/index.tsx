@@ -10,6 +10,7 @@ import { useLoadingGate, type LoadingView } from "../../lib/loading-gate";
 import { fade, type PanelFrom } from "../../lib/motion";
 import { useReflow } from "../../lib/reflow";
 import { useNav, useShell } from "../../shell/shell";
+import { errorText } from "../../state/errors";
 import { useLauncherSelector, useNow } from "../../state/launcher";
 import { useInstalledSources, type SearchEntry } from "../../state/queries/discover";
 import { invalidate } from "../../state/resource";
@@ -59,7 +60,7 @@ import {
 import { ResultCard, SkeletonGrid } from "./ResultCard";
 import { readSnapshot, writeSnapshot } from "./session";
 import { SearchHero, Toolbar } from "./Toolbar";
-import { useResultPages, type ResultPages } from "./useResultPages";
+import { platformFailures, useResultPages, type ResultPages } from "./useResultPages";
 
 export default function DiscoverPage({ route }: PageProps<"discover">) {
   // 只订阅实例列表与它是否读到：装 Mod 期间下载进度每 100 ms 一次，整份订阅会让全部结果卡跟着重渲染
@@ -345,13 +346,13 @@ function Results({ filters, committedQuery, pages, online, now, instances, insta
   const failed = pages.firstError !== null || timedOut;
   // 失败与超时时说明行不写「搜索中」：下面的空状态已经说清了结局。
   // 首页等得久了，「搜索中…」原位换成慢提示：骨架下面的那一行在一整页骨架之后，几乎看不到
-  const count = failed ? null : gate.slow ? SLOW_LOADING_HINT : pages.loadingFirst || first === null ? SEARCH_COPY.searching : SEARCH_COPY.resultCount(first.total);
+  const count = failed ? null : gate.slow ? SEARCH_COPY.searchingSlow : pages.loadingFirst || first === null ? SEARCH_COPY.searching : SEARCH_COPY.resultCount(first.total);
   const info = (
     <div className={styles.infoLine} aria-live="polite">
       {/* 槽宽按几条候选里最宽的那条（慢提示）留住：换成慢提示、换成总数时后面的条件片段都不左右跳 */}
       {count !== null && (
         <span className={styles.infoCount}>
-          <LabelSlot current={count} options={[count, SEARCH_COPY.searching, SLOW_LOADING_HINT]} align="start" />
+          <LabelSlot current={count} options={[count, SEARCH_COPY.searching, SEARCH_COPY.searchingSlow]} align="start" />
         </span>
       )}
       {parts.map((p) => (
@@ -383,13 +384,13 @@ function Results({ filters, committedQuery, pages, online, now, instances, insta
           </Button>
         }
       >
-        {SEARCH_COPY.partialFailed(partial.failed, partial.other)}
+        {SEARCH_COPY.partialFailed(PLATFORM_LABEL[partial.failed], PLATFORM_LABEL[partial.other])}
       </Callout>
     ) : null;
 
   const outcome = (): { kind: string; node: ReactNode } => {
     if (failed) {
-      const message = pages.firstError === null ? SEARCH_COPY.timeoutBody : pages.firstError.message;
+      const message = pages.firstError === null ? SEARCH_COPY.timeoutBody : errorText(pages.firstError);
       return {
         kind: "failed",
         node: (
@@ -418,7 +419,7 @@ function Results({ filters, committedQuery, pages, online, now, instances, insta
           <EmptyState
             scene={online ? "error" : "offline"}
             title={online ? SEARCH_COPY.allFailed : SEARCH_COPY.offlineEmpty}
-            body={<span className={styles.selectable}>{first.errors.map((e) => `${PLATFORM_LABEL[e.platform]}：${e.message}`).join("\n")}</span>}
+            body={<span className={styles.selectable}>{platformFailures(first)}</span>}
             action={
               <Button variant="secondary" icon="refresh" onClick={pages.restart}>
                 {SEARCH_COPY.retry}
@@ -476,9 +477,7 @@ function Results({ filters, committedQuery, pages, online, now, instances, insta
                     </Button>
                   }
                 >
-                  <span className={styles.selectable}>
-                    {SEARCH_COPY.nextFailed}：{pages.nextError.message}
-                  </span>
+                  <span className={styles.selectable}>{SEARCH_COPY.nextFailed(errorText(pages.nextError))}</span>
                 </Callout>
               )}
               {pages.capped && (

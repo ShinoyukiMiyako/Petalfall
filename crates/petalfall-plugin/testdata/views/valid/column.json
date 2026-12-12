@@ -1,0 +1,18 @@
+{
+  "type": "column",
+  "gap": "loose",
+  "children": [
+    {
+      "type": "text",
+      "key": "title",
+      "text": "服务器状态",
+      "role": "heading"
+    },
+    {
+      "type": "text",
+      "key": "hint",
+      "text": "每 5 分钟刷新一次。",
+      "role": "secondary"
+    }
+  ]
+}

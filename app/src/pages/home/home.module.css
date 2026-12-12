@@ -449,11 +449,12 @@
   gap: var(--sk-space-10);
 }
 
+/* 压在底图上面、内容下面：启动胶囊写着崩溃或失败原因时会伸到方块这边，不能被它挡住按钮 */
 .heroBlock {
   position: absolute;
   top: 46%;
   right: var(--home-block-right);
-  z-index: 1;
+  z-index: 0;
   transform: translateY(-50%);
   pointer-events: none;
 }
@@ -1035,6 +1036,19 @@ button.weekDay:focus-visible {
   display: flex;
   align-items: center;
   gap: var(--sk-space-6);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 连不上的服务器没有 MOTD，空出的那一行留给它：一行放不下时折成两行，行高仍在恒定的三行之内 */
+.serverLastSeen {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
   font-variant-numeric: tabular-nums;
 }
 

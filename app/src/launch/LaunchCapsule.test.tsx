@@ -7,10 +7,14 @@ import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { ACTION_ERROR, CONFIRM_COPY, INSTANCE_IN_USE_COPY, LAUNCH_COPY, SESSION_COPY } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import { STOPPED_LINGER_MS } from "../domain/limits";
 import { IpcError } from "../ipc/errors";
+import type { InstanceDto } from "../ipc/instances";
 import { GAME_EXIT_EVENT, LAUNCH_PHASE_EVENT } from "../ipc/launch";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import { sessionOf } from "../state/selectors";
+import type { SessionState } from "../state/session";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { emulateFocusFixup } from "../test/focus-fixup";
@@ -21,11 +25,24 @@ import { ShellProvider } from "../shell/shell";
 import { assemblyExitMs } from "../art/iso/AssemblingBlock";
 import { assembly, capsuleSwap, fade } from "../lib/motion";
 import { feedSpeed, publishSpeed, SPEED_REFRESH_MS, startSpeed } from "../lib/progress-display";
-import { faceSwap, LaunchCapsule, TEXT_SLOTS } from "./LaunchCapsule";
+import { capsuleLayoutKey, faceKey, faceSwap, fillOf, holdFor, LaunchCapsule, TEXT_SLOTS } from "./LaunchCapsule";
 import { sessionPhaseLabel } from "./launchView";
+import { useLaunch, type LaunchEntry } from "./useLaunch";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+const launchOverride = vi.hoisted(() => ({ current: null as ((orig: LaunchEntry) => LaunchEntry) | null }));
+vi.mock("./useLaunch", async (orig) => {
+  const mod = await orig<typeof import("./useLaunch")>();
+  return {
+    ...mod,
+    useLaunch: (instanceId: string) => {
+      const entry = mod.useLaunch(instanceId);
+      return launchOverride.current === null ? entry : launchOverride.current(entry);
+    },
+  };
+});
 
 // 面上的按钮图标没有自己的状态，按图标名计数，数的就是面（连同胶囊）的渲染次数；方块自己的组装节拍不算在里面。计数外壳直接调用原组件函数
 const iconRenders = vi.hoisted(() => new Map<string, number>());
@@ -48,11 +65,24 @@ let showSecond: (on: boolean) => void = () => {
 };
 /** 交给第一枚胶囊的 onMorphStart；用例自己装，收尾清掉。 */
 let morphStart: ((startedAt: number) => void) | undefined;
+/** 另挂一个实例的胶囊与它的启动入口：看一局的加载或运行怎么挡住别的实例的入口。 */
+let showOther: (id: string | null) => void = () => {
+  throw new Error("Host 还没挂载");
+};
+/** 另一个实例的启动入口最近一次渲染时的禁用原因。胶囊只在就绪面上画它，失败、已结束的会话视图下从入口直接读。 */
+let otherBlocked: string | null = null;
+
+function BlockedProbe({ instanceId }: { instanceId: string }) {
+  otherBlocked = useLaunch(instanceId).blocked;
+  return null;
+}
 
 function Host() {
   launcher = useLauncher();
   const [second, setSecond] = useState(false);
+  const [other, setOther] = useState<string | null>(null);
   showSecond = setSecond;
+  showOther = setOther;
   return (
     <>
       <button type="button">别处</button>
@@ -60,6 +90,12 @@ function Host() {
       {second && (
         <div data-testid="second">
           <LaunchCapsule instanceId="生存" />
+        </div>
+      )}
+      {other !== null && (
+        <div data-testid="other">
+          <LaunchCapsule instanceId={other} />
+          <BlockedProbe instanceId={other} />
         </div>
       )}
     </>
@@ -112,6 +148,8 @@ afterEach(() => {
   view?.unmount();
   view = undefined;
   morphStart = undefined;
+  otherBlocked = null;
+  launchOverride.current = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -122,7 +160,7 @@ describe("启动胶囊换面时的焦点", () => {
     act(() => go.focus());
     act(() => go.click());
     await flush();
-    expect(launcher.state.session?.instanceId).toBe("生存");
+    expect(launcher.state.sessions.map((s) => s.instanceId)).toEqual(["生存"]);
     expect(document.activeElement).toBe(cancelButton());
   });
 
@@ -137,7 +175,9 @@ describe("启动胶囊换面时的焦点", () => {
     act(() => cancel.focus());
     act(() => cancel.click());
     await flush();
-    expect(callsOf(ipc, "cancel_task")).toHaveLength(1);
+    const session = sessionOf(launcher.state, "生存");
+    if (session === null) throw new Error("没有会话");
+    expect(callsOf(ipc, "cancel_task")).toEqual([{ taskId: session.taskId }]);
     expect(cancel.isConnected).toBe(true);
     expect(cancel.disabled).toBe(false);
     expect(cancel.getAttribute("aria-disabled")).toBe("true");
@@ -162,7 +202,7 @@ describe("启动胶囊换面时的焦点", () => {
       started.resolve({ pid: 4242 });
       await settle();
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("running");
     // 旧面留住演完坐定：取消启动此时不可用，但焦点不丢
     expect(cancel.isConnected).toBe(true);
     expect(cancel.getAttribute("aria-disabled")).toBe("true");
@@ -188,7 +228,7 @@ describe("启动胶囊换面时的焦点", () => {
       launched.reject(cancelledError());
       await settle();
     });
-    expect(launcher.state.session?.phase).toBe("stopped");
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("stopped");
     // 拆散的动画留住旧面一小会儿（最长是三面都落了的时候），之后换成已结束面；已结束面停留的计时还没到
     await act(async () => {
       await vi.advanceTimersByTimeAsync(assemblyExitMs("disassemble", 3) + 20);
@@ -206,7 +246,7 @@ describe("启动胶囊换面时的焦点", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(STOPPED_LINGER_MS);
     });
-    expect(launcher.state.session).toBeNull();
+    expect(launcher.state.sessions).toEqual([]);
     expect(document.activeElement).toBe(buttonByText(LAUNCH_COPY.launch));
   });
 
@@ -292,8 +332,8 @@ describe("被别的实例当作基底时的启动", () => {
 });
 
 describe("损坏面的带原因禁用", () => {
-  const refreshWith = async (over: { activity?: "backing_up" | "modifying" | "inherited" | null; used_by?: string | null; modpack_incomplete?: boolean; unrepairable_reason?: string | null; unrepairable_kind?: "unreadable" | "no_record" | "modpack" | null }) => {
-    ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "版本 JSON 不可用", activity: null, ...over })]);
+  const refreshWith = async (over: { activity?: "backing_up" | "modifying" | "inherited" | null; used_by?: string | null; modpack_incomplete?: boolean; unrepairable?: InstanceDto["unrepairable"] }) => {
+    ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, activity: null, ...over })]);
     await act(async () => {
       await launcher.actions.refreshInstances();
       await settle();
@@ -330,7 +370,7 @@ describe("损坏面的带原因禁用", () => {
     ["同时正在备份（修不好排在被占着之前说）", "backing_up" as const],
   ])("补全修不好、%s：「修复并启动」保持可聚焦、读出不可用，提示是后端给的原因，点了不发补全", async (_name, activity) => {
     const reason = "缺少版本 JSON，且未记录原先安装的内容";
-    await refreshWith({ activity, unrepairable_reason: reason, unrepairable_kind: "no_record" });
+    await refreshWith({ activity, unrepairable: { kind: "no_record", rename_to: null } });
     const go = repair();
     act(() => go.focus());
     expect(document.activeElement).toBe(go);
@@ -365,12 +405,12 @@ describe("失败面的「修复实例」", () => {
       await launcher.actions.launch("生存");
       await settle();
     });
-    ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", mc_version: null })]);
+    ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null })]);
     await act(async () => {
       await launcher.actions.refreshInstances();
       await settle();
     });
-    expect(launcher.state.session).toMatchObject({ phase: "failed", failure: { code: "version_broken" } });
+    expect(sessionOf(launcher.state, "生存")).toMatchObject({ phase: "failed", failure: { code: "version_broken" } });
     act(() => buttonByText("修复实例").click());
     await flush();
     expect(callsOf(ipc, "repair_instance")).toEqual([]);
@@ -378,6 +418,17 @@ describe("失败面的「修复实例」", () => {
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["error", ACTION_ERROR.repair, reason]);
   });
 });
+
+/** 打开着的确认框：关闭后在退场动画期间仍挂着，带 data-exiting 的不算。 */
+const openDialogs = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter((el) => el.closest("[data-exiting]") === null);
+
+const dialogButton = (text: string) => {
+  const [dialog] = openDialogs();
+  if (dialog === undefined) throw new Error("确认框没有打开");
+  const el = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text);
+  if (el === undefined) throw new Error(`确认框里找不到按钮 ${text}`);
+  return el;
+};
 
 describe("运行面「结束游戏」", () => {
   async function runningCapsule() {
@@ -392,20 +443,9 @@ describe("运行面「结束游戏」", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("running");
     return buttonByText(LAUNCH_COPY.stopGame);
   }
-
-  /** 打开着的确认框：关闭后在退场动画期间仍挂着，带 data-exiting 的不算。 */
-  const openDialogs = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter((el) => el.closest("[data-exiting]") === null);
-
-  const dialogButton = (text: string) => {
-    const [dialog] = openDialogs();
-    if (dialog === undefined) throw new Error("确认框没有打开");
-    const el = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text);
-    if (el === undefined) throw new Error(`确认框里找不到按钮 ${text}`);
-    return el;
-  };
 
   it("确认结束后焦点回到按钮并留在按钮上：正在结束期间读出不可用，再按不重复弹确认", async () => {
     onTestFinished(emulateFocusFixup());
@@ -416,7 +456,9 @@ describe("运行面「结束游戏」", () => {
     act(() => dialogButton(CONFIRM_COPY.stopGame("生存").confirmLabel).click());
     await flush();
 
-    expect(callsOf(ipc, "stop_game")).toHaveLength(1);
+    const session = sessionOf(launcher.state, "生存");
+    if (session === null) throw new Error("没有会话");
+    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: session.taskId }]);
     expect(stop.isConnected).toBe(true);
     expect(stop.textContent).toBe(LAUNCH_COPY.stopGame);
     expect(stop.disabled).toBe(false);
@@ -445,6 +487,235 @@ describe("运行面「结束游戏」", () => {
     expect(document.activeElement).toBe(stop);
     expect(stop.getAttribute("aria-disabled")).toBeNull();
     expect(stop.getAttribute("aria-busy")).toBeNull();
+  });
+});
+
+describe("别的实例也有会话时：入口只动自己这一局", () => {
+  const runToRunning = async (id: string) => {
+    await act(async () => {
+      await launcher.actions.launch(id);
+      await settle();
+    });
+    // 加载面坐定后才换成运行面
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    const session = sessionOf(launcher.state, id);
+    if (session === null || session.phase !== "running") throw new Error(`${id} 没有进入运行`);
+    return session;
+  };
+  const crash = async (session: SessionState) => {
+    act(() => emit(GAME_EXIT_EVENT, { session_id: session.taskId, version_id: session.instanceId, exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
+    await flush();
+  };
+  const phases = () => launcher.state.sessions.map((s) => [s.instanceId, s.phase]);
+
+  beforeEach(async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
+    ipc.overrides.set("last_crash", () => null);
+    ipc.overrides.set("list_instances", () => [instanceDto("生存"), instanceDto("创造")]);
+    await act(async () => {
+      await launcher.actions.refreshInstances();
+      await settle();
+    });
+  });
+
+  it("创造停在崩溃卡上、生存在跑：生存胶囊上确认结束，结束的是生存这一局，创造的崩溃卡还在", async () => {
+    ipc.overrides.set("stop_game", () => new Promise(() => undefined));
+    await crash(await runToRunning("创造"));
+    const survival = await runToRunning("生存");
+    expect(phases()).toEqual([
+      ["创造", "crashed"],
+      ["生存", "running"],
+    ]);
+    act(() => buttonByText(LAUNCH_COPY.stopGame).click());
+    await flush();
+    act(() => dialogButton(CONFIRM_COPY.stopGame("生存").confirmLabel).click());
+    await flush();
+    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: survival.taskId }]);
+    expect(phases()).toEqual([
+      ["创造", "crashed"],
+      ["生存", "running"],
+    ]);
+  });
+
+  it("生存停在崩溃卡上、创造在跑：生存胶囊上点收起只拿掉生存那一条，创造照常运行", async () => {
+    await crash(await runToRunning("生存"));
+    await runToRunning("创造");
+    const dismiss = document.querySelector<HTMLButtonElement>(`button[aria-label="${LAUNCH_COPY.dismiss}"]`);
+    if (dismiss === null) throw new Error("崩溃面上没有收起按钮");
+    act(() => dismiss.click());
+    await flush();
+    expect(phases()).toEqual([["创造", "running"]]);
+    expect(buttonByText(LAUNCH_COPY.launch).isConnected).toBe(true);
+  });
+});
+
+describe("别的局挡住启动时：入口带原因禁用，那一局的取消与结束照常", () => {
+  const capsuleOf = (id: string) => {
+    const el = document.querySelector<HTMLElement>(`[role="group"][aria-label="${LAUNCH_COPY.group(id)}"]`);
+    if (el === null) throw new Error(`找不到「${id}」的启动胶囊`);
+    return el;
+  };
+  const buttonIn = (root: HTMLElement, text: string) => {
+    const el = [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === text);
+    if (el === undefined) throw new Error(`找不到按钮 ${text}`);
+    return el;
+  };
+  /** 悬停后关联的提示气泡里的字。 */
+  const tipOf = async (el: HTMLElement) => {
+    act(() => {
+      el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = el.getAttribute("aria-describedby");
+    if (tipId === null) throw new Error("悬停后没有关联提示气泡");
+    return document.getElementById(tipId)?.textContent;
+  };
+  const errorToasts = () => launcher.state.toasts.filter((t) => t.tone === "error");
+
+  beforeEach(async () => {
+    // 两个实例都不隔离，工作目录都是游戏目录
+    ipc.overrides.set("list_instances", () => [instanceDto("生存"), instanceDto("创造")]);
+    await act(async () => {
+      await launcher.actions.refreshInstances();
+      await settle();
+    });
+    act(() => showOther("创造"));
+    await flush();
+  });
+
+  it("生存在加载：创造的「启动」保持可聚焦、读出不可用，提示写明生存正在启动，点了不启动；生存取消后放开且不换节点", async () => {
+    const launched = deferred<{ pid: number }>();
+    ipc.overrides.set("launch_game", () => launched.promise);
+    ipc.overrides.set("cancel_task", () => {
+      launched.reject(cancelledError());
+      return null;
+    });
+    const go = buttonIn(capsuleOf("创造"), LAUNCH_COPY.launch);
+    expect(go.getAttribute("aria-disabled")).toBeNull();
+    act(() => {
+      void launcher.actions.launch("生存");
+    });
+    await flush();
+
+    expect(buttonIn(capsuleOf("创造"), LAUNCH_COPY.launch)).toBe(go);
+    expect(go.getAttribute("aria-disabled")).toBe("true");
+    expect(await tipOf(go)).toBe(LAUNCH_COPY.admission({ kind: "loading", by: "生存" }));
+    const errorsBefore = errorToasts();
+    pressEnter(go);
+    await flush();
+    expect(callsOf(ipc, "launch_game")).toEqual([expect.objectContaining({ versionId: "生存" })]);
+    expect(launcher.state.launchPrompt).toBeNull();
+    expect(errorToasts()).toEqual(errorsBefore);
+
+    // 挡路的只是创造的启动：生存的取消照常可用，点了取消的是生存这一局
+    const session = sessionOf(launcher.state, "生存");
+    if (session === null) throw new Error("没有会话");
+    const cancel = cancelButton();
+    expect(cancel.getAttribute("aria-disabled")).toBeNull();
+    act(() => cancel.click());
+    await flush();
+    expect(callsOf(ipc, "cancel_task")).toEqual([{ taskId: session.taskId }]);
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("stopped");
+    expect(buttonIn(capsuleOf("创造"), LAUNCH_COPY.launch)).toBe(go);
+    expect(go.getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("生存在跑、与创造共用游戏目录：创造的「启动」写明共用工作目录与出路；生存的「结束游戏」照常", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
+    ipc.overrides.set("stop_game", () => new Promise(() => undefined));
+    await act(async () => {
+      await launcher.actions.launch("生存");
+      await settle();
+    });
+    // 加载面坐定后才换成运行面
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    const session = sessionOf(launcher.state, "生存");
+    if (session === null || session.phase !== "running") throw new Error("生存没有进入运行");
+
+    const go = buttonIn(capsuleOf("创造"), LAUNCH_COPY.launch);
+    expect(go.getAttribute("aria-disabled")).toBe("true");
+    expect(await tipOf(go)).toBe(LAUNCH_COPY.admission({ kind: "working_dir", by: "生存" }));
+
+    const stop = buttonIn(capsuleOf("生存"), LAUNCH_COPY.stopGame);
+    expect(stop.getAttribute("aria-disabled")).toBeNull();
+    act(() => stop.click());
+    await flush();
+    act(() => dialogButton(CONFIRM_COPY.stopGame("生存").confirmLabel).click());
+    await flush();
+    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: session.taskId }]);
+  });
+
+  it("创造停在失败卡上时生存开始加载：创造的「重新启动」同样带准入的原因，生存取消后放开", async () => {
+    const survival = deferred<{ pid: number }>();
+    ipc.overrides.set("launch_game", (args) => {
+      if (args.versionId === "创造") throw new IpcError("disk_full", "磁盘空间不足", { drive: "C:", needed_bytes: 1_073_741_824 });
+      return survival.promise;
+    });
+    await act(async () => {
+      await launcher.actions.launch("创造");
+      await settle();
+    });
+    expect(sessionOf(launcher.state, "创造")).toMatchObject({ phase: "failed", failure: { code: "disk_full" } });
+    expect(otherBlocked).toBeNull();
+
+    act(() => {
+      void launcher.actions.launch("生存");
+    });
+    await flush();
+    expect(sessionOf(launcher.state, "创造")?.phase).toBe("failed");
+    expect(otherBlocked).toBe(LAUNCH_COPY.admission({ kind: "loading", by: "生存" }));
+
+    await act(async () => {
+      survival.reject(cancelledError());
+      await settle();
+    });
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("stopped");
+    expect(otherBlocked).toBeNull();
+  });
+
+  it("生存在加载、创造是修得好的损坏实例：创造的「修复并启动」带准入的原因禁用，点了不排补全也不报错；生存取消后放开，点了才排补全", async () => {
+    ipc.overrides.set("list_instances", () => [instanceDto("生存"), instanceDto("创造", { status: "broken", broken_reason: { kind: "missing_json" } })]);
+    await act(async () => {
+      await launcher.actions.refreshInstances();
+      await settle();
+    });
+    const launched = deferred<{ pid: number }>();
+    ipc.overrides.set("launch_game", () => launched.promise);
+    ipc.overrides.set("cancel_task", () => {
+      launched.reject(cancelledError());
+      return null;
+    });
+    const repair = buttonIn(capsuleOf("创造"), LAUNCH_COPY.repairAndLaunch);
+    expect(repair.getAttribute("aria-disabled")).toBeNull();
+    act(() => {
+      void launcher.actions.launch("生存");
+    });
+    await flush();
+
+    expect(buttonIn(capsuleOf("创造"), LAUNCH_COPY.repairAndLaunch)).toBe(repair);
+    expect(repair.getAttribute("aria-disabled")).toBe("true");
+    expect(await tipOf(repair)).toBe(LAUNCH_COPY.admission({ kind: "loading", by: "生存" }));
+    const errorsBefore = errorToasts();
+    pressEnter(repair);
+    await flush();
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    expect(launcher.state.tasks).toEqual([]);
+    expect(errorToasts()).toEqual(errorsBefore);
+
+    act(() => cancelButton().click());
+    await flush();
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("stopped");
+    expect(buttonIn(capsuleOf("创造"), LAUNCH_COPY.repairAndLaunch)).toBe(repair);
+    expect(repair.getAttribute("aria-disabled")).toBeNull();
+    pressEnter(repair);
+    await flush();
+    expect(launcher.state.tasks.map((t) => t.spec.command)).toEqual(["repair_instance"]);
   });
 });
 
@@ -480,7 +751,7 @@ describe("换面与文字", () => {
       started.resolve({ pid: 4242 });
       await settle();
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("running");
     // 方块每落一面要提交一次才排下一面：按 10 ms 一步推进，每一步的重渲染都在 act 收尾时提交
     const advanceInSteps = async (ms: number) => {
       for (let passed = 0; passed < ms; passed += 10) {
@@ -511,7 +782,7 @@ describe("换面与文字", () => {
       void launcher.actions.launch("生存");
     });
     await flush();
-    const session = launcher.state.session;
+    const session = sessionOf(launcher.state, "生存");
     if (session === null) throw new Error("没有会话");
     const live = [...document.querySelectorAll<HTMLElement>("[aria-live='polite']")].filter((el) => el.closest('[role="group"]') !== null);
     expect(live.map((el) => [el.className, el.textContent])).toEqual([["sk-sr-only", sessionPhaseLabel(session)]]);
@@ -537,7 +808,7 @@ describe("换面与文字", () => {
       void launcher.actions.launch("生存");
     });
     await flush();
-    const session = launcher.state.session;
+    const session = sessionOf(launcher.state, "生存");
     if (session === null) throw new Error("没有会话");
     const titleLine = () => {
       const line = document.querySelector('[data-face="loading"] [data-slot]');
@@ -558,7 +829,7 @@ describe("换面与文字", () => {
       void launcher.actions.launch("生存");
     });
     await flush();
-    const session = launcher.state.session;
+    const session = sessionOf(launcher.state, "生存");
     if (session === null) throw new Error("没有会话");
     const MB = 1024 * 1024;
     const report = (finished: number, speed: number) =>
@@ -594,7 +865,7 @@ describe("换面与文字", () => {
       void launcher.actions.launch("生存");
     });
     await flush();
-    const session = launcher.state.session;
+    const session = sessionOf(launcher.state, "生存");
     if (session === null) throw new Error("没有会话");
     const MB = 1024 * 1024;
     const report = (finished: number, speed: number) =>
@@ -637,9 +908,11 @@ describe("换面与文字", () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
+    const session = sessionOf(launcher.state, "生存");
+    if (session === null) throw new Error("没有会话");
+    act(() => emit(GAME_EXIT_EVENT, { session_id: session.taskId, version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 }));
     await flush();
-    expect(launcher.state.session?.phase).toBe("crashed");
+    expect(sessionOf(launcher.state, "生存")?.phase).toBe("crashed");
     const subLine = () => {
       const line = document.querySelector('[data-face="crashed"] [data-slot]');
       if (line === null) throw new Error("崩溃面没有常驻的副行");
@@ -695,6 +968,49 @@ describe("换面与文字", () => {
   });
 });
 
+describe("安装中面：整合包的更新与回滚换说法", () => {
+  const PACK = { instanceId: "生存", packName: "Fabulously Optimized" };
+  const starts: [string, string, () => Promise<void>, (pct: string) => string][] = [
+    [
+      "更新",
+      "update_modpack",
+      () =>
+        launcher.actions.updateModpack({
+          ...PACK,
+          fromVersion: "6.4.1",
+          target: { versionId: "fo-650", versionNumber: "6.5.0" },
+          planDigest: "digest-1",
+          confirmed: [],
+          choices: { restore_missing: [], keep_missing: [], adopt_pack: [] },
+        }),
+      LAUNCH_COPY.updatingTitle,
+    ],
+    ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), LAUNCH_COPY.rollingBackTitle],
+    ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), LAUNCH_COPY.updatingTitle],
+    ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), LAUNCH_COPY.rollingBackTitle],
+    ["补全（照旧）", "repair_instance", () => launcher.actions.repairInstance("生存"), LAUNCH_COPY.installingTitle],
+  ];
+
+  it.each(starts)("%s在跑：标题按任务写，标题槽按三种说法的满格与等待安装占宽", async (_name, command, start, title) => {
+    ipc.overrides.set(command, () => new Promise(() => undefined));
+    await act(async () => {
+      await start();
+      await settle();
+    });
+    expect(launcher.state.tasks.map((t) => [t.spec.command, t.status])).toEqual([[command, "running"]]);
+    const line = document.querySelector('[data-face="installing"] [data-slot]');
+    if (line === null) throw new Error("安装中面没有标题槽");
+    const children = [...line.children];
+    expect(children.filter((c) => c.getAttribute("aria-hidden") !== "true").map((c) => c.textContent)).toEqual([title("0%")]);
+    expect(children.filter((c) => c.getAttribute("aria-hidden") === "true").map((c) => c.textContent)).toEqual([
+      LAUNCH_COPY.installingTitle("100%"),
+      LAUNCH_COPY.updatingTitle("100%"),
+      LAUNCH_COPY.rollingBackTitle("100%"),
+      LAUNCH_COPY.queuedTitle,
+    ]);
+  });
+});
+
 describe("形变起步的回调", () => {
   /**
    * jsdom 不做布局：胶囊的外框按展开与否给两种宽度（就绪 148、展开 312，同高 56）。
@@ -724,7 +1040,7 @@ describe("形变起步的回调", () => {
     });
     expect(calls).toBe(1);
 
-    const session = launcher.state.session;
+    const session = sessionOf(launcher.state, "生存");
     if (session === null) throw new Error("没有会话");
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "preparing", stage_index: 1 }));
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 4, download: { finished: 3, total: 100, bytes: 0, total_bytes: null, speed: 1024 } }));
@@ -760,5 +1076,90 @@ describe("形变起步的回调", () => {
     expect(call.processing).toBe(true);
     expect(call.startedAt).toBe(call.timestamp);
     expect(call.startedAt).toBeLessThan(call.readAfter);
+  });
+});
+
+describe("启动前整合包检查面与入口提示", () => {
+  const rerenderHost = () => {
+    if (view === undefined) throw new Error("Host 还没挂载");
+    view.rerender(
+      <LauncherProvider>
+        <ShellProvider>
+          <Host />
+          <OverlayRoot />
+        </ShellProvider>
+      </LauncherProvider>,
+    );
+  };
+
+  it("checking 面画成「检查整合包更新」，带跳过检查与取消，播报检查状态，且不画进度填充", async () => {
+    const skipCheck = vi.fn();
+    const cancelCheck = vi.fn();
+    launchOverride.current = (entry) =>
+      entry.instance.id === "生存" ? { ...entry, view: { kind: "checking", since: 1_720_000_000_000 }, skipCheck, cancelCheck } : entry;
+    rerenderHost();
+    await flush();
+
+    const capsule = document.querySelector<HTMLElement>(`[role="group"][aria-label="${LAUNCH_COPY.group("生存")}"]`);
+    if (capsule === null) throw new Error("找不到启动胶囊");
+    expect(capsule.hasAttribute("data-expanded")).toBe(true);
+    expect(capsule.querySelector('[data-layer="loading"]')?.hasAttribute("data-active")).toBe(true);
+    expect(capsule.querySelector("[data-fill]")).toBeNull();
+
+    const face = capsule.querySelector<HTMLElement>('[data-face="checking"]');
+    if (face === null) throw new Error("找不到检查中面");
+    expect(face.textContent).toContain(PACK_CHECK_COPY.title);
+    expect(capsule.querySelector('[aria-live="polite"]')?.textContent).toBe(PACK_CHECK_COPY.checking);
+
+    const skip = buttonByText(PACK_CHECK_COPY.skip);
+    const cancel = face.querySelector<HTMLButtonElement>(`button[aria-label="${PACK_CHECK_COPY.cancel}"]`);
+    if (cancel === null) throw new Error("检查中面缺少取消按钮");
+    act(() => skip.click());
+    act(() => cancel.click());
+    expect(skipCheck).toHaveBeenCalledTimes(1);
+    expect(cancelCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it("焦点在「启动」上切到 checking 后落到「跳过检查」，取消回到就绪后再交回「启动」", async () => {
+    const go = buttonByText(LAUNCH_COPY.launch);
+    act(() => go.focus());
+    expect(document.activeElement).toBe(go);
+
+    launchOverride.current = (entry) => (entry.instance.id === "生存" ? { ...entry, view: { kind: "checking", since: 1000 } } : entry);
+    rerenderHost();
+    expect(document.activeElement).toBe(buttonByText(PACK_CHECK_COPY.skip));
+
+    launchOverride.current = null;
+    rerenderHost();
+    expect(document.activeElement).toBe(buttonByText(LAUNCH_COPY.launch));
+  });
+
+  it("checking 的面身份、布局依据与留面判定稳定", () => {
+    const inst = launcher.state.instances.find((i) => i.id === "生存");
+    if (inst === undefined) throw new Error("缺少生存实例");
+    const early = { kind: "checking" as const, since: 1000 };
+    const late = { kind: "checking" as const, since: 5000 };
+    expect(faceKey(early)).toBe("checking");
+    expect(capsuleLayoutKey(early, { instance: inst, failure: null }, "lg", false, false)).toBe(capsuleLayoutKey(late, { instance: inst, failure: null }, "lg", false, false));
+    expect(capsuleLayoutKey(early, { instance: inst, failure: null }, "lg", false, false)).not.toBe(
+      capsuleLayoutKey({ kind: "ready", admission: null }, { instance: inst, failure: null }, "lg", false, false),
+    );
+    expect(fillOf(early, false)).toBeNull();
+    expect(holdFor(early, { kind: "ready", admission: null }, null, 0)).toBeNull();
+  });
+
+  it("hint 非空时在入口下方留出一行提示，清空后收起", () => {
+    expect(document.querySelector(`[role="note"][aria-label="${PACK_CHECK_COPY.hintLabel}"]`)).toBeNull();
+
+    const text = "当前版本已从平台撤下，2026-12-09 前不再提示";
+    launchOverride.current = (entry) => (entry.instance.id === "生存" ? { ...entry, hint: text } : entry);
+    rerenderHost();
+    const note = document.querySelector<HTMLElement>(`[role="note"][aria-label="${PACK_CHECK_COPY.hintLabel}"]`);
+    if (note === null) throw new Error("未在入口下方画出提示行");
+    expect(note.textContent).toBe(text);
+
+    launchOverride.current = null;
+    rerenderHost();
+    expect(document.querySelector(`[role="note"][aria-label="${PACK_CHECK_COPY.hintLabel}"]`)).toBeNull();
   });
 });

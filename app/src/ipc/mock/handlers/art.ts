@@ -45,7 +45,8 @@ export function fallbackSkin(uuid: string): Extract<SkinInfoDto, { kind: "defaul
   return defaultSkin(uuid, status.source?.legacy_skins === true);
 }
 
-async function sha1Hex(text: string): Promise<string> {
+/** 文本的 SHA-1（40 位小写十六进制），假后端拿它当缓存键与草稿键。 */
+export async function sha1Hex(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }

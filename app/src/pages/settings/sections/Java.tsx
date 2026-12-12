@@ -12,6 +12,7 @@ import { cssVars } from "../../../lib/util";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { ACTION_ERROR } from "../../../copy/flows";
+import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { useGpuAdapters, useJavaRuntimes, type JavaInstallationDto } from "../../../state/queries/catalog";
 import { Appear } from "../../../ui/Appear";
@@ -30,7 +31,7 @@ import { Skeleton } from "../../../ui/Skeleton";
 import { Tag } from "../../../ui/Tag";
 import { Toggle } from "../../../ui/Toggle";
 import { JAVA_SOURCE_LABEL } from "../../../copy/settings";
-import { GPU_COPY, JAVA_COPY, LOAD_COPY } from "../copy";
+import { autoJavaDesc, GPU_COPY, JAVA_COPY, LOAD_COPY } from "../copy";
 import { InstanceStack } from "../InstanceStack";
 import {
   defaultDownloadMajor,
@@ -115,10 +116,12 @@ function noteText(note: JavaNote): string {
  */
 function PinnedMissingNote({ path, onUseAuto, onPickAgain }: { path: string; onUseAuto(): void; onPickAgain: (() => void) | null }) {
   return (
+    // 英文的标题在窄窗口里要占两行，截成两行就把路径整行吞掉，所以不限行数
     <Callout
       tone="warn"
       icon="alert"
       announce
+      fullText
       action={
         <span className={s.calloutActions}>
           <Button size="sm" variant="ghost" onClick={onUseAuto}>
@@ -263,7 +266,7 @@ function RuntimeList({ runtimes, autoDownload }: { runtimes: readonly JavaInstal
                     </Tag>
                   </span>
                 ),
-                description: JAVA_COPY.autoDesc(majors, autoDownload),
+                description: autoJavaDesc(majors, autoDownload),
               },
               ...sorted.map((runtime) => ({
                 value: runtime.path,
@@ -423,7 +426,7 @@ function RuntimeCard() {
           }
         >
           <span className={s.calloutTitle}>{JAVA_COPY.scanFailed}</span>
-          <span className={s.errorText}>{java.error.message}</span>
+          <span className={s.errorText}>{errorText(java.error)}</span>
         </Callout>
       );
     }
@@ -541,7 +544,7 @@ function GpuCard() {
         }
       >
         <span className={s.calloutTitle}>{GPU_COPY.readFailed}</span>
-        <span className={s.errorText}>{gpu.error.message}</span>
+        <span className={s.errorText}>{errorText(gpu.error)}</span>
       </Callout>
     );
     description = GPU_COPY.descGeneric;
@@ -549,7 +552,8 @@ function GpuCard() {
     const summary = gpuSummary(gpu.data);
     if (summary.kind === "switchable") {
       notice = (
-        <Callout key="switchable" tone="info" icon="info">
+        // 显卡名长短不定，后半句才是要说的影响，所以不截断
+        <Callout key="switchable" tone="info" icon="info" fullText>
           {GPU_COPY.dualNote(summary.powerSaving.name, summary.highPerformance.name)}
         </Callout>
       );

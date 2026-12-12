@@ -5,11 +5,13 @@ use std::fs::{self, File};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use petalfall_release::ui_language::UiLanguage;
 use petalfall_setup_payload::Header;
 
-use crate::contract::{Failure, FailureCode};
+use crate::contract::FailureCode;
 use crate::existing::{APP_EXE, DISPLAY_VERSION, INSTALL_LOCATION, Registry, UNINSTALL_KEY};
 use crate::extract::{BACKOFF, hash_reader, hex, retry_transient};
+use crate::failure::{Detail, Failure};
 use crate::journal::Journal;
 
 pub const UNINSTALLER_NAME: &str = "uninstall.exe";
@@ -54,7 +56,7 @@ impl Expected {
     }
 }
 
-/// 核验没过的具体项。文案进 `Failure.detail`，失败页、日志和问题反馈都靠它定位。
+/// 核验没过的具体项，收进 [`Detail::Mismatches`]，失败页、日志和问题反馈都靠它定位。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mismatch {
     ExeMissing,
@@ -83,39 +85,78 @@ pub enum Mismatch {
     },
 }
 
-fn write_registry_value(
-    f: &mut fmt::Formatter<'_>,
+fn missing_text(file: &str, lang: UiLanguage) -> String {
+    match lang {
+        UiLanguage::ZhCn | UiLanguage::ZhTw => format!("{file} 不存在"),
+        UiLanguage::EnUs => format!("{file} is missing"),
+    }
+}
+
+fn empty_text(file: &str, lang: UiLanguage) -> String {
+    match lang {
+        UiLanguage::ZhCn => format!("{file} 是空文件"),
+        UiLanguage::EnUs => format!("{file} is empty"),
+        UiLanguage::ZhTw => format!("{file} 是空檔案"),
+    }
+}
+
+fn registry_value_text(
     name: &str,
     expected: &str,
     actual: Option<&str>,
-) -> fmt::Result {
-    match actual {
-        Some(actual) => write!(f, "{name} 是 {actual}，应为 {expected}"),
-        None => write!(f, "{name} 未写入，应为 {expected}"),
+    lang: UiLanguage,
+) -> String {
+    match (lang, actual) {
+        (UiLanguage::ZhCn, Some(actual)) => format!("{name} 是 {actual}，应为 {expected}"),
+        (UiLanguage::ZhCn, None) => format!("{name} 未写入，应为 {expected}"),
+        (UiLanguage::EnUs, Some(actual)) => {
+            format!("{name} is {actual}, but {expected} was expected")
+        }
+        (UiLanguage::EnUs, None) => format!("{name} wasn't written, but {expected} was expected"),
+        (UiLanguage::ZhTw, Some(actual)) => format!("{name} 是 {actual}，應為 {expected}"),
+        (UiLanguage::ZhTw, None) => format!("{name} 未寫入，應為 {expected}"),
+    }
+}
+
+impl Mismatch {
+    pub fn text(&self, lang: UiLanguage) -> String {
+        match self {
+            Mismatch::ExeMissing => missing_text(APP_EXE, lang),
+            Mismatch::ExeEmpty => empty_text(APP_EXE, lang),
+            Mismatch::ExeLength { expected, actual } => match lang {
+                UiLanguage::ZhCn => format!("{APP_EXE} 长度 {actual}，应为 {expected}"),
+                UiLanguage::EnUs => {
+                    format!("{APP_EXE} is {actual} bytes, but {expected} were expected")
+                }
+                UiLanguage::ZhTw => format!("{APP_EXE} 長度 {actual}，應為 {expected}"),
+            },
+            Mismatch::ExeHash { expected, actual } => match lang {
+                UiLanguage::ZhCn => format!("{APP_EXE} 的 SHA-256 是 {actual}，应为 {expected}"),
+                UiLanguage::EnUs => {
+                    format!("{APP_EXE}'s SHA-256 is {actual}, but {expected} was expected")
+                }
+                UiLanguage::ZhTw => format!("{APP_EXE} 的 SHA-256 是 {actual}，應為 {expected}"),
+            },
+            Mismatch::UninstallerMissing => missing_text(UNINSTALLER_NAME, lang),
+            Mismatch::UninstallerEmpty => empty_text(UNINSTALLER_NAME, lang),
+            Mismatch::Unreadable { item, reason } => match lang {
+                UiLanguage::ZhCn => format!("无法读取 {item}：{reason}"),
+                UiLanguage::EnUs => format!("couldn't read {item}: {reason}"),
+                UiLanguage::ZhTw => format!("無法讀取 {item}：{reason}"),
+            },
+            Mismatch::DisplayVersion { expected, actual } => {
+                registry_value_text(DISPLAY_VERSION, expected, actual.as_deref(), lang)
+            }
+            Mismatch::InstallLocation { expected, actual } => {
+                registry_value_text(INSTALL_LOCATION, expected, actual.as_deref(), lang)
+            }
+        }
     }
 }
 
 impl fmt::Display for Mismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Mismatch::ExeMissing => write!(f, "{APP_EXE} 不存在"),
-            Mismatch::ExeEmpty => write!(f, "{APP_EXE} 是空文件"),
-            Mismatch::ExeLength { expected, actual } => {
-                write!(f, "{APP_EXE} 长度 {actual}，应为 {expected}")
-            }
-            Mismatch::ExeHash { expected, actual } => {
-                write!(f, "{APP_EXE} 的 SHA-256 是 {actual}，应为 {expected}")
-            }
-            Mismatch::UninstallerMissing => write!(f, "{UNINSTALLER_NAME} 不存在"),
-            Mismatch::UninstallerEmpty => write!(f, "{UNINSTALLER_NAME} 是空文件"),
-            Mismatch::Unreadable { item, reason } => write!(f, "无法读取 {item}：{reason}"),
-            Mismatch::DisplayVersion { expected, actual } => {
-                write_registry_value(f, DISPLAY_VERSION, expected, actual.as_deref())
-            }
-            Mismatch::InstallLocation { expected, actual } => {
-                write_registry_value(f, INSTALL_LOCATION, expected, actual.as_deref())
-            }
-        }
+        f.write_str(&self.text(UiLanguage::ZhCn))
     }
 }
 
@@ -220,14 +261,10 @@ pub fn verify(expected: &Expected, registry: &dyn Registry) -> Vec<Mismatch> {
     found
 }
 
-pub fn failure(mismatches: &[Mismatch]) -> Failure {
-    let detail = mismatches
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>();
+pub fn failure(mismatches: Vec<Mismatch>) -> Failure {
     Failure {
         code: FailureCode::VerifyFailed,
-        detail: detail.join("；"),
+        detail: Detail::Mismatches(mismatches),
     }
 }
 
@@ -491,15 +528,12 @@ mod tests {
         let entry = install.entry();
         entry.set(DISPLAY_VERSION, "0.1.0");
 
-        let found = verify(&install.expected(), &entry);
+        let failure = failure(verify(&install.expected(), &entry));
 
+        assert_eq!(failure.code, FailureCode::VerifyFailed);
         assert_eq!(
-            failure(&found),
-            Failure {
-                code: FailureCode::VerifyFailed,
-                detail: "Petalfall.exe 不存在；uninstall.exe 不存在；DisplayVersion 是 0.1.0，应为 0.2.0-dev.7"
-                    .to_owned(),
-            }
+            failure.detail.to_string(),
+            "Petalfall.exe 不存在；uninstall.exe 不存在；DisplayVersion 是 0.1.0，应为 0.2.0-dev.7"
         );
     }
 

@@ -24,7 +24,7 @@ import { usePaintedOnce } from "../lib/usePaintedOnce";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { clearableFinishedCount, findInstance } from "../state/selectors";
 import type { LauncherState } from "../state/store";
-import { batchTrack, isActiveTask, progressTrack } from "../state/tasks";
+import { batchTrack, isActiveTask, modpackTaskOp, progressTrack } from "../state/tasks";
 import { Appear } from "../ui/Appear";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -120,7 +120,10 @@ export function peekLayoutKey(rows: readonly Task[], settled: number, failedCoun
 
 /**
  * 取消一个任务前要不要确认：排队中的直接取消；运行中的新建与导入取消后实例会被删除，
- * 修复取消后实例停在文件不完整的状态，这两类要确认；其余直接取消。
+ * 修复取消后实例停在文件不完整的状态，整合包的就地更新、回滚与中断后的收尾在替换文件开始之后不再理会取消，
+ * 这几类要确认；其余直接取消。
+ * 就地更新与导入同属 modpack 类别，只能按命令分（modpackTaskOp），否则会对更新任务说「实例将被删除」。
+ * 回滚只从本机备份放回文件，取消键不写「继续下载」。
  */
 export function cancelTaskConfirm(state: Pick<LauncherState, "instances">, task: Task): ConfirmOptions | null {
   if (task.status !== "running") return null;
@@ -129,6 +132,11 @@ export function cancelTaskConfirm(state: Pick<LauncherState, "instances">, task:
   // 新建中的实例可能还没进实例列表；实例 id 就是它的目录名，可以直接写进文案
   const inst = findInstance(state, task.instanceId);
   const name = inst === undefined ? task.instanceId : inst.name;
+  const op = task.kind === "modpack" ? modpackTaskOp(task) : null;
+  if (op !== null) {
+    const cancelLabel = op === "rollback" ? CONFIRM_COPY.keepTasks : CONFIRM_COPY.keepDownloading;
+    return { ...CONFIRM_COPY.cancelModpackUpdate(task.title, name), cancelLabel, tone: "danger" };
+  }
   const copy = task.kind === "repair" ? CONFIRM_COPY.cancelRepair(task.title, name) : CONFIRM_COPY.cancelCreate(task.title, name);
   return { ...copy, cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" };
 }

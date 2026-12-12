@@ -2,8 +2,8 @@
 
 use petalfall_core::{
     AggregateResult, EventSink, ModLoader, Platform, ProjectDetail, ResourceInstallOutcome,
-    ResourceTarget, ResourceType, SearchCursor, SearchEntry, SearchQuery, SkippedPlatform,
-    SortField,
+    ResourceTarget, ResourceType, SearchCursor, SearchEntry, SearchQuery, SkipNote,
+    SkippedPlatform, SortField,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -16,15 +16,16 @@ use crate::events::CoreEventForwarder;
 use crate::facade::Facade;
 use crate::tasks::TaskRegistry;
 
-/// 聚合搜索里某平台的失败记录 DTO。
+/// 聚合搜索里某平台的失败记录 DTO：平台加上与命令错误同形状的错误码、正文与细节，界面按码给出当前语言的说法。
 #[derive(Debug, Serialize)]
 pub struct PlatformErrorDto {
     pub platform: Platform,
-    pub message: String,
+    #[serde(flatten)]
+    pub error: CommandError,
 }
 
 /// 聚合搜索结果 DTO。条目直接复用已 Serialize 的 [`SearchEntry`]（合并卡带全部来源），
-/// 单个平台的失败摊平成平台 + 文案，不影响另一平台的结果；没参与的平台与原因单列在 `skipped`。
+/// 单个平台的失败摊平成平台 + 命令错误，不影响另一平台的结果；没参与的平台与原因单列在 `skipped`。
 #[derive(Debug, Serialize)]
 pub struct SearchResultDto {
     pub hits: Vec<SearchEntry>,
@@ -45,8 +46,8 @@ pub struct ModInstallOutcomeDto {
     pub file_name: String,
     pub path: String,
     pub platform: Platform,
-    /// 这个版本要的必需前置里没有照办的，每条一句中文。开局 Mod 不走确认计划，靠它告诉玩家。
-    pub skipped: Vec<String>,
+    /// 这个版本要的必需前置里没有照办的。开局 Mod 不走确认计划，靠它告诉玩家。
+    pub skipped: Vec<SkipNote>,
 }
 
 fn search_result_dto(result: AggregateResult) -> SearchResultDto {
@@ -60,7 +61,7 @@ fn search_result_dto(result: AggregateResult) -> SearchResultDto {
             .into_iter()
             .map(|e| PlatformErrorDto {
                 platform: e.platform,
-                message: e.error.to_string(),
+                error: CommandError::describe(&e.error.into()),
             })
             .collect(),
     }
@@ -491,9 +492,37 @@ fn parse_sort_field(name: &str) -> Result<SortField, CommandError> {
 
 #[cfg(test)]
 mod tests {
+    use petalfall_core::{ModPlatformError, PlatformError};
+
     use super::*;
     use crate::commands::error::code;
     use crate::commands::tasks::{assert_game_dir_changed, current_game_dir, disk_state};
+
+    // 平台失败的原因由前端按错误码给出当前语言的说法：只带正文的话，非中文界面无从翻译。
+    #[test]
+    fn platform_failure_carries_the_command_error_code() {
+        let dto = search_result_dto(AggregateResult {
+            hits: Vec::new(),
+            total: 0,
+            errors: vec![PlatformError {
+                platform: Platform::CurseForge,
+                error: ModPlatformError::Status {
+                    url: "https://api.curseforge.com/v1/mods/search".to_owned(),
+                    status: 503,
+                },
+            }],
+            skipped: Vec::new(),
+            next_cursor: None,
+        });
+        assert_eq!(
+            serde_json::to_value(&dto).unwrap()["errors"],
+            serde_json::json!([{
+                "platform": "curseforge",
+                "code": code::MOD_PLATFORM_FAILED,
+                "message": "HTTP 状态码 503: https://api.curseforge.com/v1/mods/search",
+            }])
+        );
+    }
 
     // 前端会把出参里的枚举值原样回传（搜索结果的平台、已装 Mod 的加载器），入参解析必须认得
     // 出参的序列化名，两边任何一处改名都要让这条测试挂掉。

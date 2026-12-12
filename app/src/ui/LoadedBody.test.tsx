@@ -17,8 +17,8 @@ const RETRY = "重试";
 
 /** 随机状态码的「文件不在」：显示的必须是这份错误里的原因。 */
 function missingFile(): { error: BundledFileError; reason: string } {
-  const reason = `/LICENSE.txt 返回 ${400 + Math.floor(Math.random() * 200)}`;
-  return { error: new BundledFileError("协议全文", reason), reason };
+  const status = 400 + Math.floor(Math.random() * 200);
+  return { error: new BundledFileError("license", { kind: "status", url: "/LICENSE.txt", status }), reason: `/LICENSE.txt 返回 ${status}` };
 }
 
 /** 读失败的一份资源画出来的那条提示。 */

@@ -36,6 +36,8 @@ export interface ModMetadata {
   icon: string | null;
   loader: ModLoader;
   format: MetadataFormat;
+  /** Forge / NeoForge 描述文件头声明的语言加载器（如 kotlinforforge）。加载器自带的不输出，Fabric、Quilt 没有这一项。 */
+  language_loader?: string;
 }
 
 /**
@@ -110,19 +112,52 @@ export interface UpdateCandidate {
   latest: ModVersionInfo;
 }
 
+/**
+ * 一条前置没有照办的说明：种类加参数，句子由 copy/dep-notes 按界面语言写。project 是工程标题，平台没给出标题时是工程标识；为 null 的是
+ * 声明里没有工程标识。file_name 是声明它的那个文件。requirer_changed 只出自补装前置：name 在动手之前已更换版本或已移除。
+ */
+export type SkipNoteDto =
+  | { kind: "missing_project_id"; file_name: string }
+  | { kind: "pinned_gone"; project: string; version_id: string }
+  | { kind: "no_compatible_version"; project: string }
+  | { kind: "project_gone"; project: string }
+  | { kind: "held_back"; project: string; file_name: string }
+  | { kind: "pin_older_than_installed"; project: string; file_name: string }
+  | { kind: "pin_incompatible"; project: string; file_name: string }
+  | { kind: "optional" }
+  | { kind: "incompatible"; file_name: string; project: string | null }
+  | { kind: "embedded"; file_name: string; project: string | null }
+  | { kind: "tool"; project: string | null }
+  | { kind: "requirer_changed"; name: string };
+
 export interface ModUpdateOutcomeDto {
   file_name: string;
   path: string;
   platform: PlatformId;
-  /** 新版本要的必需前置里没有照办的（被保留、已下架、没有适配版本），每条一句给玩家看的说明。更新不走确认计划，只有这里说得上。 */
-  skipped: string[];
+  /** 新版本要的必需前置里没有照办的（被保留、已下架、没有适配版本）。更新不走确认计划，只有这里说得上。 */
+  skipped: SkipNoteDto[];
 }
 
-export type Compatibility =
+/** 落位判定对不上或拿不准的原因；句子由 copy/compat-reasons 按界面语言写。 */
+export type CompatReasonDto =
+  | { kind: "no_mod_loader" }
+  /** needed 是这个版本支持的加载器，installed 是实例里装着的。 */
+  | { kind: "loader_mismatch"; needed: ModLoader[]; installed: ModLoader[] }
+  | { kind: "game_version_mismatch"; mc_version: string }
+  | { kind: "no_versions" }
+  | { kind: "loaders_unlisted" }
+  | { kind: "game_versions_unlisted" }
+  | { kind: "instance_version_unknown" };
+
+/** 后端给的兼容判定。 */
+export type CompatibilityWire =
   | { kind: "match" }
   /** 平台元数据不全或认不出实例版本：软提示，仍可安装。 */
-  | { kind: "unknown"; reason: string }
-  | { kind: "mismatch"; reason: string };
+  | { kind: "unknown"; reason: CompatReasonDto }
+  | { kind: "mismatch"; reason: CompatReasonDto };
+
+/** 界面用的兼容判定：reason 已按界面语言写成一句。 */
+export type Compatibility = { kind: "match" } | { kind: "unknown"; reason: string } | { kind: "mismatch"; reason: string };
 
 /** 落位矩阵的四态：兼容 / 可能可行 / 已安装 / 不兼容。数组已按这个顺序排好。 */
 export type MatchState = "compatible" | "maybe" | "installed" | "incompatible";
@@ -145,6 +180,25 @@ export interface InstanceMatch {
   compatibility: Compatibility;
   best_version: ModVersionInfo | null;
   installed: InstalledCopy | null;
+  /** 只在光影的矩阵里给出：实例能不能加载光影（版本带着 OptiFine，或启用着 Iris、Oculus、OptiFabric）；其他资源类型为 null。 */
+  shader_loader: boolean | null;
+  /**
+   * 只在 Modrinth 上 Mod 的矩阵里给出：原生构建一份都用不上、实例能经 Sinytra Connector 跑这个工程的 Fabric 构建时非 null，
+   * 其余为 null。非 null 时 state 与 compatibility 仍按原生给（通常是 incompatible，已装时是 installed），best_version 为 null；
+   * 经不经桥接由玩家在界面上选。
+   */
+  bridge: BridgeMatch | null;
+}
+
+/** 后端给的落位矩阵的一行，兼容判定的原因还是种类与参数。 */
+export type InstanceMatchWire = Omit<InstanceMatch, "compatibility"> & { compatibility: CompatibilityWire };
+
+/** 经 Sinytra Connector 能装的 Fabric 构建。主项是 Fabric 构建、实例是 Forge 或 NeoForge 时，安装计划自带 Connector 与 Forgified Fabric API。 */
+export interface BridgeMatch {
+  /** 经桥接要装的版本：指定了版本时就是它，否则是该实例下最合适的 Fabric 构建。 */
+  version: ModVersionInfo;
+  /** 实例里启用着 Connector：玩家已经在这个实例上用着桥接，不必再问。 */
+  connector_installed: boolean;
 }
 
 export interface PlannedItem {
@@ -162,11 +216,23 @@ export interface PlannedItem {
   delisted?: true;
 }
 
+/** 计划里某一项声明的可选前置：实例里还没有，装不装由玩家定。 */
+export interface OptionalDependency {
+  /** 工程标识；勾选后原样传回 planInstall。 */
+  project_id: string;
+  /** 工程标题；平台没返回为 null。 */
+  title: string | null;
+  /** 声明它的计划项（project_id）。 */
+  declared_by: string;
+}
+
 export interface InstallPlan {
-  /** items[0] 恒为玩家选的主项，其余为必需前置。 */
+  /** items[0] 恒为玩家选的主项，其余为必需前置与玩家勾选的可选前置。 */
   items: PlannedItem[];
-  /** 跳过的依赖，每条一句给玩家看的说明。 */
-  skipped: string[];
+  /** 计划里各项声明的可选前置，按声明顺序、按工程去重；勾选了的同时出现在 items 里，没有可用版本时说明在 skipped。 */
+  optional: OptionalDependency[];
+  /** 跳过的依赖。 */
+  skipped: SkipNoteDto[];
 }
 
 export const listMods = (versionId: string): Promise<InstalledMod[]> => invoke<InstalledMod[]>("list_mods", { versionId });
@@ -204,7 +270,7 @@ export type LocalModResult =
 
 /**
  * 把本地 jar 复制进实例的 mods 目录，结果与入参逐项对应、顺序一致。重名、同一个 Mod 已装、不是 jar 只拒那一项
- * （local_mod_refused，message 可以直接给玩家看）；整次调用只在实例解析与互斥失败时拒绝。
+ * （local_mod_refused，detail.reason 写明是哪一种）；整次调用只在实例解析与互斥失败时拒绝。
  */
 export const addLocalMods = (versionId: string, paths: readonly string[]): Promise<LocalModResult[]> =>
   invoke<LocalModResult[]>("add_local_mods", { versionId, paths });
@@ -260,7 +326,7 @@ export const matchInstances = (
   projectId: string,
   resourceType: InstallableResourceType,
   modVersionId: string | null,
-): Promise<InstanceMatch[]> => invoke<InstanceMatch[]>("match_instances", { platform, projectId, resourceType, modVersionId });
+): Promise<InstanceMatchWire[]> => invoke<InstanceMatchWire[]>("match_instances", { platform, projectId, resourceType, modVersionId });
 
 /** 实例里一个已装 Mod 的平台来源。 */
 export interface InstalledSource {
@@ -279,8 +345,9 @@ export type InstanceSources =
  */
 export const installedSources = (): Promise<InstanceSources[]> => invoke<InstanceSources[]>("installed_sources");
 
-export const planInstall = (versionId: string, platform: PlatformId, projectId: string, modVersionId: string): Promise<InstallPlan> =>
-  invoke<InstallPlan>("plan_install", { versionId, platform, projectId, modVersionId });
+/** optional 是玩家勾选的可选前置（工程标识），与必需前置一样解析进计划；不在这份计划的可选前置里的标识不起作用。 */
+export const planInstall = (versionId: string, platform: PlatformId, projectId: string, modVersionId: string, optional: readonly string[]): Promise<InstallPlan> =>
+  invoke<InstallPlan>("plan_install", { versionId, platform, projectId, modVersionId, optional });
 
 // ---------------------------------------------------------------- 开局 Mod
 
@@ -321,3 +388,96 @@ export interface StarterModsDto {
  * LiteLoader 为 unsupported，游戏版本去掉首尾空白后为空时 detail.field 为 mc_version、reason 为 empty。
  */
 export const starterMods = (loader: StarterLoader, mcVersion: string): Promise<StarterModsDto> => invoke<StarterModsDto>("starter_mods", { loader, mcVersion });
+
+// ---------------------------------------------------------------- 依赖体检与补装
+
+/** 依赖体检的一项问题。文件名都是 mods 目录里的磁盘文件名（停用态带 .disabled）。 */
+export type DependencyIssue =
+  /** 已启用的 Mod 需要的前置没有任何已启用的文件提供；disabled_providers 是能提供它、但已停用的文件。 */
+  | { kind: "missing"; id: string; required_by: string[]; disabled_providers: string[] }
+  /** 约束与版本都读得懂且判定不满足。version 是约束原文，found 是 provider 的版本。 */
+  | { kind: "version_unsatisfied"; id: string; version: string; found: string; provider: string; required_by: string }
+  /** 同一个 id 由两个及以上已启用的文件在顶层提供。 */
+  | { kind: "duplicate"; id: string; files: string[] };
+
+export interface ModDependencyNode {
+  file_name: string;
+  enabled: boolean;
+  /** 没有可识别元数据为 null，不参与依赖关系。 */
+  mod_id: string | null;
+  /** 它的必需前置由哪些已装文件提供（启用与停用都算）。 */
+  requires: string[];
+  /** 哪些已装文件（启用与停用都算）以它为必需前置。 */
+  required_by: string[];
+  /** 卷宗记为被谁带入的前置（project_id）；玩家主动装的与本地文件为 null。 */
+  dependency_of: string | null;
+}
+
+export interface ModDependencyReport {
+  /** 与 list_mods 同序。 */
+  nodes: ModDependencyNode[];
+  /** 缺前置在前，版本不符其次，重复在后。 */
+  issues: DependencyIssue[];
+  /** 孤儿前置：卷宗记为被带入、此刻没有任何已装文件以它为前置的文件名。 */
+  orphans: string[];
+}
+
+/** 只读本地：重扫 mods 目录（走元数据缓存）并读卷宗，不联网、不占实例。 */
+export const modDependencyReport = (versionId: string): Promise<ModDependencyReport> =>
+  invoke<ModDependencyReport>("mod_dependency_report", { versionId });
+
+/** 补装时要按当前版本补一次前置（installMissingDependencies）的要求方：它的当前版本已装，计划里只剩它缺的必需前置。 */
+export interface RepairTarget {
+  platform: PlatformId;
+  project_id: string;
+  version_id: string;
+  file_name: string;
+  title: string | null;
+  /** 它要补的前置的下载总量；有一项平台没给大小时为 null。 */
+  download_bytes: number | null;
+}
+
+/**
+ * 无法自动补装的原因：local_dependent 要求方没有平台来源；not_declared 要求方的平台版本没有声明这个前置；
+ * version_gone 要求方当前版本在平台上已不存在；curseforge_key_missing 没有 CurseForge API key。
+ */
+export type UnresolvedReason = "local_dependent" | "not_declared" | "version_gone" | "curseforge_key_missing";
+
+export interface UnresolvedRequirement {
+  id: string;
+  required_by: string[];
+  reason: UnresolvedReason;
+}
+
+export interface DependencyRepairPlan {
+  targets: RepairTarget[];
+  /** 将要安装的前置，按工程去重；required_by 是带它进来的要求方工程。 */
+  items: PlannedItem[];
+  /** 各计划里没有照办的必需前置说明，去重。 */
+  skipped: SkipNoteDto[];
+  unresolved: UnresolvedRequirement[];
+}
+
+/** 联网：对每个缺前置的要求方按它当前版本算一次安装计划。只读，不占实例。 */
+export const planDependencyRepair = (versionId: string): Promise<DependencyRepairPlan> =>
+  invoke<DependencyRepairPlan>("plan_dependency_repair", { versionId });
+
+export interface MissingDependenciesOutcomeDto {
+  /** 没有照办的必需前置；要求方在补装前已被更新或移除时只有说明这件事的一条。 */
+  skipped: SkipNoteDto[];
+}
+
+/**
+ * 长任务，「安装缺少的前置」组合任务的一项：按要求方在补装计划里的平台版本补它缺的必需前置，主项不动。这一版此刻已不在实例里
+ * （之后被更新或移除）时什么都不装，只在 skipped 里说明，不会把它降回计划时的版本或重新装回来。gameDir 与 step 的口径同 updateMod。
+ */
+export const installMissingDependencies = (
+  taskId: string,
+  gameDir: string,
+  versionId: string,
+  platform: PlatformId,
+  projectId: string,
+  modVersionId: string,
+  step: number,
+): Promise<MissingDependenciesOutcomeDto> =>
+  invoke<MissingDependenciesOutcomeDto>("install_missing_dependencies", { taskId, gameDir, versionId, platform, projectId, modVersionId, step });

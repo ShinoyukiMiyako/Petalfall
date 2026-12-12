@@ -6,6 +6,7 @@
 // 最多 PROBE_CONCURRENCY 个，前面的读完（成功或失败）后面的才挂上；读完的继续挂着，保持订阅、随失效重取。
 
 import { useCallback, useEffect, useState } from "react";
+import { errorText } from "../../state/errors";
 import { useInstanceContent } from "../../state/queries/instance";
 import type { WorldsState } from "./verdict";
 
@@ -61,7 +62,7 @@ export function WorldsProbe({ instanceId, onReport }: { instanceId: string; onRe
   const content = useInstanceContent(instanceId);
   const status = content.status;
   const worlds = status === "ready" ? content.data.worlds : null;
-  const message = status === "error" ? content.error.message : null;
+  const message = status === "error" ? errorText(content.error) : null;
   useEffect(() => {
     if (worlds !== null) onReport(instanceId, { status: "ready", worlds });
     else if (message !== null) onReport(instanceId, { status: "error", message });

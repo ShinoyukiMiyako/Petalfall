@@ -16,7 +16,11 @@ import type { InstanceMatch, ModVersionList, ProjectDetail } from "../../../stat
 import { render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, instanceDto, resetRecorder, settle, type Deferred } from "../../../test/launcher";
-import { DETAIL_COPY } from "../copy";
+import { DETAIL_COPY, MODPACK_COPY } from "../copy";
+import { PACK_LINK_COPY } from "../../../copy/pack-follow";
+import type { PackLinkPreviewDto } from "../../../ipc/pack-gate";
+import { resources } from "../../../state/resource";
+import type { DiscoverSubscribe } from "../../../state/route";
 import { match, modVersion } from "../fixtures";
 import styles from "./detail.module.css";
 import { ResourceDetail, type DetailTarget } from "./ResourceDetail";
@@ -198,7 +202,7 @@ beforeEach(() => {
   const version = (args: IpcArgs) => modVersion(`${String(args.platform)}-v1`, { platform: args.platform === "curseforge" ? "curseforge" : "modrinth", project_id: String(args.projectId) });
   ipc.overrides.set("list_mod_versions", (args: IpcArgs) => ({ versions: [version(args)], truncated: false }));
   ipc.overrides.set("match_instances", (args: IpcArgs) => [match("生存", { best_version: version(args) }), match("创造", { best_version: version(args) })]);
-  ipc.overrides.set("plan_install", () => ({ items: [], skipped: [] }));
+  ipc.overrides.set("plan_install", () => ({ items: [], optional: [], skipped: [] }));
 });
 
 afterEach(() => {
@@ -283,7 +287,7 @@ describe("资源详情：默认勾选", () => {
     const reloaded = deferred<InstanceMatch[]>();
     await reopenAfterCreating(reloaded);
     expect(checked("新世界")).toBe("false");
-    expect(dialog().textContent).toContain("请勾选右侧的实例后安装");
+    expect(dialog().textContent).toContain("请勾选实例后安装");
 
     await act(async () => {
       reloaded.resolve([match("生存", { best_version: best }), match("新世界", { best_version: best })]);
@@ -464,6 +468,7 @@ describe("资源详情：合并卡切换来源", () => {
           { version: main, title: "Sodium", icon_url: null, required_by: null, already_satisfied: false },
           { version: dep, title: `Fabric API（${platform}）`, icon_url: null, required_by: main.project_id, already_satisfied: false },
         ],
+        optional: [],
         skipped: [],
       };
     });
@@ -1304,6 +1309,7 @@ describe("资源详情：整合包清单", () => {
         remote_bytes: 9 * 1_048_576,
         override_files: 3,
         override_bytes: 512,
+        bundled_jars: [],
       });
       await settle();
     });
@@ -1315,9 +1321,13 @@ describe("资源详情：整合包清单", () => {
 });
 
 describe("资源详情：前置说明", () => {
-  it("计划里跳过的前置逐条照原文列出，提示框不截成两行", async () => {
-    const lines = ["可选前置 Roughly Enough Items (REI) 未自动安装，需要时请手动添加", "工具类关联 Mod Menu 未自动安装"];
-    ipc.overrides.set("plan_install", () => ({ items: [], skipped: lines }));
+  it("计划里跳过的前置逐条列出，提示框不截成两行", async () => {
+    const lines = ["前置 Roughly Enough Items (REI) 没有适配该实例的版本，未加入计划", "工具类关联 Mod Menu 未自动安装"];
+    const skipped = [
+      { kind: "no_compatible_version", project: "Roughly Enough Items (REI)" },
+      { kind: "tool", project: "Mod Menu" },
+    ];
+    ipc.overrides.set("plan_install", () => ({ items: [], optional: [], skipped }));
     await mount({ platform: "modrinth", projectId: "AANobbMI", sources: [], listedType: "mod" });
     expect(target("生存").getAttribute("aria-checked")).toBe("true");
 
@@ -1326,6 +1336,143 @@ describe("资源详情：前置说明", () => {
     const text = note.querySelector<HTMLElement>("[data-full]");
     if (text === null) throw new Error("前置说明仍按两行截断");
     expect([...text.children].map((line) => line.textContent)).toEqual(["前置说明：", ...lines]);
+  });
+});
+
+describe("资源详情：可选前置", () => {
+  const SINGLE: DetailTarget = { platform: "modrinth", projectId: "AANobbMI", sources: [], listedType: "mod" };
+  const REI = "nfn13YXA";
+  const V1 = modVersion("modrinth-v1", { project_id: "AANobbMI" });
+  const V2 = modVersion("modrinth-v2", { project_id: "AANobbMI" });
+  const REI_VERSION = modVersion("rei-16", { project_id: REI, file_size: 2048 });
+  /** 设上时计划请求等它放行才返回：看新计划到达之前的样子。 */
+  let hold: Deferred<void> | null;
+
+  beforeEach(() => {
+    hold = null;
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [V2, V1], truncated: false }));
+    ipc.overrides.set("match_instances", (args: IpcArgs) => {
+      const best = args.modVersionId === V1.version_id ? V1 : V2;
+      return [match("生存", { best_version: best }), match("创造", { best_version: best })];
+    });
+    // 与后端同一口径：声明的可选前置都列在 optional 里；勾选了的解析进 items，由声明它的那一项带出
+    ipc.overrides.set("plan_install", async (args: IpcArgs) => {
+      if (hold !== null) await hold.promise;
+      const main = args.modVersionId === V1.version_id ? V1 : V2;
+      const picked = (args.optional as string[]).includes(REI);
+      return {
+        items: [
+          { version: main, title: "Sodium", icon_url: null, required_by: null, already_satisfied: false },
+          ...(picked ? [{ version: REI_VERSION, title: "Roughly Enough Items", icon_url: null, required_by: "AANobbMI", already_satisfied: false }] : []),
+        ],
+        optional: [{ project_id: REI, title: "Roughly Enough Items", declared_by: "AANobbMI" }],
+        skipped: [],
+      };
+    });
+    // 下载一直在跑：只看发出去的参数
+    ipc.overrides.set("install_mod", () => new Promise(() => {}));
+  });
+
+  /** 预览里 REI 那一行的复选框，无障碍名带实例名：勾了几个实例时各组都有这一行；退场中的（inert）不算。 */
+  const optionalBox = () => {
+    const found = [...dialog().querySelectorAll<HTMLElement>('[role="checkbox"][aria-label="生存：一并安装 Roughly Enough Items"]')].filter((el) => el.closest("[inert]") === null);
+    if (found.length !== 1) throw new Error(`预览里应只有一个 REI 的复选框，实际有 ${found.length} 个`);
+    return found[0];
+  };
+  const rowOf = (el: HTMLElement) => {
+    const row = el.closest<HTMLElement>(`.${styles.previewRow}`);
+    if (row === null) throw new Error("复选框不在预览行里");
+    return row;
+  };
+  const rowText = (el: HTMLElement) => rowOf(el).textContent;
+  /** 悬停在这一行的标签上，取气泡里的字。 */
+  const tagTip = async (el: HTMLElement) => {
+    const tag = rowOf(el).querySelector<HTMLElement>('[data-tone="outline"]');
+    if (tag === null) throw new Error("这一行没有标签");
+    act(() => {
+      tag.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tip = [...document.querySelectorAll<HTMLElement>('[role="tooltip"]')].at(-1);
+    act(() => {
+      tag.dispatchEvent(new PointerEvent("pointerout", { bubbles: true, relatedTarget: document.body }));
+    });
+    if (tip === undefined) throw new Error("悬停后没有提示气泡");
+    return tip.textContent;
+  };
+  const footNote = () => {
+    const notes = [...dialog().querySelectorAll<HTMLElement>(`.${styles.footerHost} .${styles.footNote}`)];
+    if (notes.length !== 1) throw new Error(`底栏应只有一条说明，实际有 ${notes.length} 条`);
+    return notes[0].textContent;
+  };
+  const optionals = () => callsOf(ipc, "plan_install").map((a) => a.optional);
+
+  it("计划带可选前置时列成没勾上的复选框；勾上后带着它重算，到达后这一行写出版本、底栏把它算进去，焦点一直在复选框上；取消后恢复", async () => {
+    await mount(SINGLE);
+    expect(target("生存").getAttribute("aria-checked")).toBe("true");
+    const box = optionalBox();
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    // 标签只写「可选前置」：声明方的名字写进标签会把这一行的名称挤没，是谁的可选前置在提示里
+    expect(rowText(box)).toBe("Roughly Enough Items可选前置");
+    expect(await tagTip(box)).toBe("Sodium 的可选前置");
+    expect(liveText()).not.toContain("未自动安装");
+    expect(footNote()).toBe(`已选 1 个实例 · 共 1 个文件待下载 · 约 ${formatBytes(1024)}`);
+    expect(optionals()).toEqual([[]]);
+
+    const pending = deferred<void>();
+    hold = pending;
+    act(() => box.focus());
+    act(() => box.click());
+    await flush();
+    // 复选框取自勾选集合：新计划还没到，它已经勾上
+    expect(box.getAttribute("aria-checked")).toBe("true");
+    expect(optionals()).toEqual([[], [REI]]);
+    await act(async () => {
+      hold = null;
+      pending.resolve();
+      await settle();
+    });
+    expect(optionalBox()).toBe(box);
+    expect(document.activeElement).toBe(box);
+    expect(rowText(box)).toBe("Roughly Enough Items可选前置rei-16");
+    expect(footNote()).toBe(`已选 1 个实例 · 共 2 个文件待下载 · 约 ${formatBytes(1024 + 2048)}`);
+
+    act(() => box.click());
+    await flush();
+    expect(optionalBox()).toBe(box);
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(rowText(box)).toBe("Roughly Enough Items可选前置");
+    expect(footNote()).toBe(`已选 1 个实例 · 共 1 个文件待下载 · 约 ${formatBytes(1024)}`);
+  });
+
+  it("换版本后上一版的勾选不带进新请求；点安装时按计划排任务，用的是预览里同一份勾选", async () => {
+    await mount(SINGLE);
+    act(() => optionalBox().click());
+    await flush();
+    expect(optionals()).toEqual([[], [REI]]);
+
+    const versionsTab = [...dialog().querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "版本");
+    if (versionsTab === undefined) throw new Error("没有版本标签");
+    act(() => versionsTab.click());
+    await flush();
+    const row = [...dialog().querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent !== null && o.textContent.includes("modrinth-v1"));
+    if (row === undefined) throw new Error("版本列表里没有 modrinth-v1");
+    act(() => row.click());
+    await flush();
+    const plans = callsOf(ipc, "plan_install");
+    expect(plans[plans.length - 1]).toEqual({ versionId: "生存", platform: "modrinth", projectId: "AANobbMI", modVersionId: "modrinth-v1", optional: [] });
+    expect(optionalBox().getAttribute("aria-checked")).toBe("false");
+
+    act(() => optionalBox().click());
+    await flush();
+    const install = [...dialog().querySelectorAll<HTMLButtonElement>(`.${styles.footerHost} button`)].filter((b) => b.querySelector("[data-current]") !== null);
+    if (install.length !== 1) throw new Error(`底栏应只有一颗安装主按钮，实际有 ${install.length} 颗`);
+    const before = callsOf(ipc, "plan_install").length;
+    act(() => install[0].click());
+    await flush();
+    expect(callsOf(ipc, "plan_install").slice(before)).toEqual([{ versionId: "生存", platform: "modrinth", projectId: "AANobbMI", modVersionId: "modrinth-v1", optional: [REI] }]);
   });
 });
 
@@ -1355,6 +1502,16 @@ describe("资源详情：后端原文不截断", () => {
     expect(fullTextOf("danger", "无法加载版本列表").textContent).toBe(`无法加载版本列表${reason}`);
   });
 
+  it("面板上的提醒：标题后面的失败原因整句列出，提示框不截成两行", async () => {
+    const reason = "Modrinth 接口返回 503：服务暂时不可用，请稍后再试或检查网络代理设置是否拦截了 api.modrinth.com";
+    ipc.overrides.set("match_instances", () => {
+      throw new IpcError("network_failed", reason);
+    });
+    await mount(SINGLE);
+
+    expect(fullTextOf("danger", "无法判断可安装到哪些实例").textContent).toBe(`无法判断可安装到哪些实例${reason}`);
+  });
+
   it("安装计划没算出来：失败原因整句列出，提示框不截成两行", async () => {
     const reason = "前置 Fabric API 的版本 0.92.2 要求 Minecraft 1.20.1，与实例「生存」的 1.21.1 不符，平台上也没有找到任何一个同时满足其余前置约束的候选版本";
     ipc.overrides.set("plan_install", () => {
@@ -1367,10 +1524,9 @@ describe("资源详情：后端原文不截断", () => {
   });
 
   it("勾上只是可能可行的实例：后端给的原因整句列出，提示框不截成两行", async () => {
-    const reason = "平台未标注此版本支持的加载器，只能按文件名推断它可能是给 Fabric 用的，装进去后若游戏启动报错请到实例的 Mod 页把它停用";
     const best = modVersion("modrinth-v1", { project_id: "AANobbMI" });
     ipc.overrides.set("match_instances", () => [
-      match("生存", { state: "maybe", compatibility: { kind: "unknown", reason }, best_version: best }),
+      match("生存", { state: "maybe", compatibility: { kind: "unknown", reason: { kind: "instance_version_unknown" } }, best_version: best }),
       match("创造", { best_version: best }),
     ]);
     await mount(SINGLE);
@@ -1380,6 +1536,117 @@ describe("资源详情：后端原文不截断", () => {
     await flush();
     expect(target("生存").getAttribute("aria-checked")).toBe("true");
 
-    expect(fullTextOf("warn", "「生存」").textContent).toBe(`「生存」只是可能可行：${reason}`);
+    expect(fullTextOf("warn", "「生存」").textContent).toBe("「生存」只是可能可行：未能识别该实例基于的 MC 版本，无法确认是否适配");
+  });
+});
+
+describe("资源详情：平台链接订阅上下文", () => {
+  const PACK_TARGET: DetailTarget = { platform: "modrinth", projectId: "MP-SUB", sources: [], listedType: "modpack" };
+  const PACK_V2 = modVersion("mp-v2", { project_id: "MP-SUB", version_number: "2.0.0", loaders: ["fabric"], game_versions: ["1.21.1"] });
+  const PACK_V1 = modVersion("mp-v1", { project_id: "MP-SUB", version_number: "1.0.0", loaders: ["fabric"], game_versions: ["1.21.1"] });
+
+  const packDetail = (): ProjectDetail => ({
+    ...detail("modrinth", "MP-SUB", "樱落整合包"),
+    resource_type: "modpack",
+    latest_version: PACK_V2,
+  });
+
+  const linkPreview = (overrides: Partial<PackLinkPreviewDto> = {}): PackLinkPreviewDto => ({
+    platform: "modrinth",
+    project_id: "MP-SUB",
+    slug: "sakura-pack",
+    resolved_from_slug: true,
+    version_id: "mp-v1",
+    version_label: "1.0.0",
+    pack_hash_prefix: "0123456789abcdef0123456789abcdef",
+    pack_hash_matches: true,
+    title: "樱落整合包",
+    author: "作者",
+    members: ["作者"],
+    organization: null,
+    created_at: "2025-02-01T00:00:00Z",
+    downloads: 5_000,
+    page_url: "https://modrinth.com/modpack/sakura-pack",
+    input_url: "https://modrinth.com/modpack/sakura-pack/version/mp-v1#petalfall-pack=0123456789abcdef0123456789abcdef",
+    ...overrides,
+  });
+
+  it("挂载订阅核对面板并预选链接指定的版本", async () => {
+    resources.clear();
+    const sub: DiscoverSubscribe = {
+      url: "https://modrinth.com/modpack/sakura-pack/version/mp-v1#petalfall-pack=0123456789abcdef0123456789abcdef",
+      versionId: "mp-v1",
+      packHash: "0123456789abcdef0123456789abcdef",
+      follow: "prompt",
+    };
+    ipc.overrides.set("project_detail", () => packDetail());
+    ipc.overrides.set("list_mod_versions", (): ModVersionList => ({ versions: [PACK_V2, PACK_V1], truncated: false }));
+    ipc.overrides.set("summarize_platform_modpack", () => ({
+      minecraft: "1.21.1",
+      loader: { kind: "fabric", version: "0.16.10" },
+      mod_files: 12,
+      pack_bytes: 1024,
+      remote_bytes: 2048,
+      bundled_jars: [],
+    }));
+    ipc.overrides.set("resolve_pack_link", () => linkPreview());
+
+    view = render(
+      <MotionConfig reducedMotion="always">
+        <LauncherProvider>
+          <ShellProvider>
+            <ResourceDetail target={PACK_TARGET} onClose={() => undefined} fitInstance={null} online subscribe={sub} />
+            <OverlayRoot />
+          </ShellProvider>
+        </LauncherProvider>
+      </MotionConfig>,
+    );
+    await flush();
+
+    const text = liveText();
+    expect(text).toContain(PACK_LINK_COPY.factsTitle);
+    expect(text).toContain(PACK_LINK_COPY.slugNotice);
+    expect(text).toContain("MP-SUB");
+    expect(text).toContain("https://modrinth.com/modpack/sakura-pack");
+    // 预选链接里的 mp-v1（1.0.0）而非默认最新 mp-v2（2.0.0）
+    const versionTrigger = dialog().querySelector<HTMLButtonElement>(`[aria-label="${MODPACK_COPY.version}"]`);
+    expect(versionTrigger?.textContent).toContain("1.0.0");
+  });
+
+  it("包哈希不匹配时显示警告并禁用安装按钮", async () => {
+    resources.clear();
+    const sub: DiscoverSubscribe = {
+      url: "https://modrinth.com/modpack/sakura-pack/version/mp-v1#petalfall-pack=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      versionId: "mp-v1",
+      packHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      follow: "prompt",
+    };
+    ipc.overrides.set("project_detail", () => packDetail());
+    ipc.overrides.set("list_mod_versions", (): ModVersionList => ({ versions: [PACK_V2, PACK_V1], truncated: false }));
+    ipc.overrides.set("summarize_platform_modpack", () => ({
+      minecraft: "1.21.1",
+      loader: { kind: "fabric", version: "0.16.10" },
+      mod_files: 12,
+      pack_bytes: 1024,
+      remote_bytes: 2048,
+      bundled_jars: [],
+    }));
+    ipc.overrides.set("resolve_pack_link", () => linkPreview({ input_url: sub.url, pack_hash_matches: false }));
+
+    view = render(
+      <MotionConfig reducedMotion="always">
+        <LauncherProvider>
+          <ShellProvider>
+            <ResourceDetail target={PACK_TARGET} onClose={() => undefined} fitInstance={null} online subscribe={sub} />
+            <OverlayRoot />
+          </ShellProvider>
+        </LauncherProvider>
+      </MotionConfig>,
+    );
+    await flush();
+
+    expect(liveText()).toContain(PACK_LINK_COPY.hashMismatchTitle);
+    const installBtn = [...dialog().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === MODPACK_COPY.install);
+    expect(installBtn?.disabled).toBe(true);
   });
 });

@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { GalleryEntry } from "../dev/gallery-types";
 import { GalleryRow } from "../dev/GalleryKit";
+import { compareText } from "../lib/i18n";
 import { Button } from "./Button";
 import { Card } from "./Card";
 import { IconButton } from "./IconButton";
@@ -149,7 +150,7 @@ function Demo({ count, height }: { count: number; height?: number }) {
     if (sort === null) return mods;
     const dir = sort.direction === "asc" ? 1 : -1;
     const value = (m: DemoMod) => (sort.key === "source" ? m.source : sort.key === "enabled" ? String(m.enabled) : m.name);
-    return [...mods].sort((a, b) => value(a).localeCompare(value(b), "zh-CN") * dir);
+    return [...mods].sort((a, b) => compareText(value(a), value(b)) * dir);
   }, [mods, sort]);
 
   return (

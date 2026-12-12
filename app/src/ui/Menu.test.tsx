@@ -584,9 +584,9 @@ describe("菜单形状约束", () => {
     assertThrows([{ label: "重命名", disabledReason: "游戏正在运行", onSelect: noop }], "菜单项「重命名」给了禁用原因却没有禁用");
   });
 
-  it("可操作项不超过 10 个", () => {
-    const eleven = Array.from({ length: 11 }, (_, i) => ({ label: `动作 ${i}`, onSelect: noop }));
-    assertThrows(eleven, "不能超过 10 个，收到 11 个");
+  it("可操作项不超过 12 个", () => {
+    const thirteen = Array.from({ length: 13 }, (_, i) => ({ label: `动作 ${i}`, onSelect: noop }));
+    assertThrows(thirteen, "不能超过 12 个，收到 13 个");
   });
 
   it("勾选项输出 menuitemradio 与 aria-checked，已选项打勾", () => {

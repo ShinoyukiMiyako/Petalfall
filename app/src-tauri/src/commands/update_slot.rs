@@ -6,10 +6,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use petalfall_core::release::order::Channel;
+use petalfall_core::release::order::{compare_versions, Channel};
+use semver::Version;
 use tauri_plugin_updater::Update;
 
-use crate::commands::updater::{ChannelHeadDto, RefusalReason, RefusedUpdateDto, UpdateIntent};
+use crate::commands::updater::{
+    ChannelHeadDto, ChannelHeadState, RefusalReason, RefusedUpdateDto, UpdateIntent,
+};
 
 /// 槽位只关心版本号；抽成 trait 是为了单测不必构造插件的 `Update`（字段私有，外部造不出来）。
 pub(crate) trait ReleaseVersion {
@@ -149,9 +152,14 @@ impl<U: ReleaseVersion> UpdateSlot<U> {
         Ok(BusyGuard(Arc::clone(&self.busy)))
     }
 
-    /// 偏好的生效值变了：按旧偏好得来的候选、下好的包、各通道的结果，以及因为没能写下偏好而被拒的版本都作废，
-    /// 退出时不再安装；代号加一，之前取号的检查与下载都落不进来。因为包认不得现有数据而被拒的版本与偏好无关，
-    /// 留着，同一会话里不再白下一遍。
+    /// 有没有下载或安装正在进行，不置标记。prepare_channel_switch 用它报 update_busy。
+    pub(crate) fn is_busy(&self) -> bool {
+        self.busy.load(Ordering::SeqCst)
+    }
+
+    /// 偏好的生效值变了：按旧偏好得来的候选、下好的包（两种用意都算）、各通道的结果，以及因为没能写下偏好而被拒的
+    /// 版本都作废，退出时不再安装；代号加一，之前取号的检查与下载都落不进来。因为包认不得现有数据或不支持切换通道
+    /// 而被拒的版本与偏好无关，留着，同一会话里不再白下一遍。
     ///
     /// 调用方在生效值确实变了、且新偏好已写进配置之后调它。反过来先清后写的话，夹在两步之间开始的检查会拿着新号
     /// 读到旧偏好，把旧偏好的结果落进来；先写后清时，这样的检查拿的是旧号，只会被作废。
@@ -294,6 +302,114 @@ impl<U: ReleaseVersion> UpdateSlot<U> {
         Ok(())
     }
 
+    /// 切换包下载期间换源之前问：号没变（否则 Superseded），也没冒出自动更新候选（否则
+    /// Outdated { downloading, latest: Some(候选的版本) }）。
+    ///
+    /// 有了自动更新候选就已经有比当前新的版本可装，再装旧版本没有意义；下好也收不得（[`store_switch_download`]），
+    /// 换源前问一句就不必再从下一个源白下一遍。
+    ///
+    /// [`store_switch_download`]: Self::store_switch_download
+    pub(crate) fn ensure_switch_current(
+        &self,
+        ticket: Generation,
+        downloading: &str,
+    ) -> Result<(), SlotError> {
+        self.ensure_generation(ticket)?;
+        let Some(candidate) = &self.available else {
+            return Ok(());
+        };
+        let latest = candidate.update.release_version();
+        tracing::info!(
+            downloading,
+            latest,
+            "切换包下载期间检查到可用更新，这次下载的切换包作废"
+        );
+        Err(SlotError::Outdated {
+            downloading: downloading.to_owned(),
+            latest: Some(latest.to_owned()),
+        })
+    }
+
+    /// 收下验过签、过了包头关的切换包，意图 Switch，通道是目标通道。先过 [`ensure_switch_current`]；原有的已下载包
+    /// （只可能是更早的切换包：普通更新包只在有同一版的候选时才留在槽位里）被替换，退出时安装置否。
+    ///
+    /// [`ensure_switch_current`]: Self::ensure_switch_current
+    pub(crate) fn store_switch_download(
+        &mut self,
+        ticket: Generation,
+        update: U,
+        channel: Channel,
+        bytes: Vec<u8>,
+    ) -> Result<(), SlotError> {
+        self.ensure_switch_current(ticket, update.release_version())?;
+        self.downloaded = Some(Downloaded {
+            update,
+            channel,
+            intent: UpdateIntent::Switch,
+            bytes,
+        });
+        self.install_on_exit = false;
+        Ok(())
+    }
+
+    /// 记下本次会话被拒的切换目标（intent Switch），同一条只记一次；已下载的正是它时一并丢掉。号变了不记。
+    /// reason 只能是 DataTooNew 或 TargetUnsupported，传 PreferenceUnsaved 是调用方违约，assert。
+    pub(crate) fn refuse_switch(
+        &mut self,
+        ticket: Generation,
+        version: String,
+        channel: Channel,
+        reason: RefusalReason,
+    ) -> Result<(), SlotError> {
+        assert!(
+            matches!(
+                reason,
+                RefusalReason::DataTooNew | RefusalReason::TargetUnsupported
+            ),
+            "切换目标只会因数据格式或切换能力被拒，不会是 {reason:?}"
+        );
+        self.ensure_generation(ticket)?;
+        if self
+            .downloaded
+            .as_ref()
+            .is_some_and(|ready| ready.release() == (version.as_str(), channel))
+        {
+            self.downloaded = None;
+            self.install_on_exit = false;
+        }
+        tracing::info!(version, ?channel, ?reason, "本次会话不再切换到这一版");
+        let entry = RefusedUpdateDto {
+            version,
+            channel,
+            reason,
+            intent: UpdateIntent::Switch,
+        };
+        if !self.refused.contains(&entry) {
+            self.refused.push(entry);
+        }
+        Ok(())
+    }
+
+    /// cancel_channel_switch：丢掉意图 Switch 的已下载包并把退出时安装置否，返回丢没丢；意图 Update 的包不动。
+    pub(crate) fn discard_switch_download(&mut self) -> bool {
+        if !self
+            .downloaded
+            .as_ref()
+            .is_some_and(|ready| ready.intent == UpdateIntent::Switch)
+        {
+            return false;
+        }
+        if let Some(dropped) = self.downloaded.take() {
+            tracing::info!(
+                version = dropped.update.release_version(),
+                channel = dropped.channel.as_str(),
+                "取消切换，丢弃已下载的切换包"
+            );
+        }
+        self.install_on_exit = false;
+        true
+    }
+
     /// 下好的包；还没有时报 [`SlotError::NotReady`]。
     pub(crate) fn ready(&self) -> Result<&Downloaded<U>, SlotError> {
         self.downloaded.as_ref().ok_or(SlotError::NotReady)
@@ -323,28 +439,58 @@ impl<U: ReleaseVersion> UpdateSlot<U> {
         &self.refused
     }
 
-    /// 按结论更新候选。已下好的包只有与新候选是同一版才保留，否则丢弃并取消「退出时安装」，免得界面显示新版本、
-    /// 退出时却装上旧包。
+    /// 按结论更新候选，已下好的包按用意决定去留；丢掉时一并取消「退出时安装」，免得界面显示新版本、退出时却装上旧包。
+    ///
+    /// - 挑出了候选：普通更新包只有与新候选是同一版才保留；切换包丢掉，已有比当前新的版本，再装旧版本没有意义。
+    /// - 已是最新：普通更新包丢掉；切换包保留，除非刚记下的各通道结果里它所属的通道已发布、版本严格高于包的版本，
+    ///   那时目标已经变了，要重新切换。
+    /// - 还没有发布：都不动，说不清最新版本是哪个。
     fn record_check(&mut self, conclusion: CheckConclusion<U>) {
         let found = match conclusion {
             CheckConclusion::Found(candidate) => Some(candidate),
             CheckConclusion::UpToDate => None,
             CheckConclusion::NotPublished => return,
         };
-        let keep = matches!(
-            (&self.downloaded, &found),
-            (Some(ready), Some(found)) if ready.release() == found.release()
-        );
+        let keep = match (&self.downloaded, &found) {
+            (Some(ready), Some(found)) => {
+                ready.intent == UpdateIntent::Update && ready.release() == found.release()
+            }
+            (Some(ready), None) => {
+                ready.intent == UpdateIntent::Switch && !self.target_moved_past(ready)
+            }
+            (None, _) => true,
+        };
         if !keep {
             if let Some(stale) = self.downloaded.take() {
                 tracing::info!(
                     version = stale.update.release_version(),
+                    intent = ?stale.intent,
                     "已下载的更新包与最新检查结果不一致，丢弃"
                 );
                 self.install_on_exit = false;
             }
         }
         self.available = found;
+    }
+
+    /// 已下好的切换包 `ready` 所属的通道在刚记下的结果里已发布、版本严格高于包的版本。
+    fn target_moved_past(&self, ready: &Downloaded<U>) -> bool {
+        let package = Version::parse(ready.update.release_version())
+            .expect("槽位里包的版本由清单里解析出的 semver 转成");
+        self.channel_heads.iter().any(|head| {
+            head.channel == ready.channel
+                && head.state == ChannelHeadState::Published
+                && compare_versions(
+                    &Version::parse(
+                        head.version
+                            .as_deref()
+                            .expect("已发布的通道必带验过的清单头版本"),
+                    )
+                    .expect("清单头的版本由验过的 semver 版本转成"),
+                    &package,
+                )
+                .is_gt()
+        })
     }
 }
 
@@ -354,7 +500,6 @@ pub(crate) mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::commands::updater::ChannelHeadState;
 
     #[derive(Clone)]
     pub(crate) struct Fake(pub(crate) &'static str);
@@ -392,6 +537,27 @@ pub(crate) mod tests {
             reason,
             intent: UpdateIntent::Update,
         }
+    }
+
+    fn switch_refusal(version: &str, channel: Channel, reason: RefusalReason) -> RefusedUpdateDto {
+        RefusedUpdateDto {
+            intent: UpdateIntent::Switch,
+            ..refusal(version, channel, reason)
+        }
+    }
+
+    /// 按当前代号收下 `version` 的切换包。
+    fn store_switch(slot: &mut UpdateSlot<Fake>, version: &'static str, channel: Channel) {
+        let ticket = slot.generation();
+        slot.store_switch_download(ticket, Fake(version), channel, vec![6])
+            .unwrap();
+    }
+
+    /// 下好的包：版本、通道与用意。
+    fn downloaded(slot: &UpdateSlot<Fake>) -> Option<(&'static str, Channel, UpdateIntent)> {
+        slot.ready()
+            .ok()
+            .map(|ready| (ready.update.0, ready.channel, ready.intent))
     }
 
     /// 按当前代号落一次检查，各通道的结果为 `heads`。
@@ -799,6 +965,282 @@ pub(crate) mod tests {
         assert_eq!(available(&slot), None);
     }
 
+    /// 检查挑出了候选：切换包丢掉，退出时安装随之取消；普通更新包照旧只在与候选同一版时保留。
+    #[test]
+    fn a_found_candidate_drops_a_switch_package() {
+        let mut slot = UpdateSlot::<Fake>::default();
+        store_switch(&mut slot, "1.0.0-beta.4", Channel::Beta);
+        slot.set_install_on_exit(true).unwrap();
+
+        settle(&mut slot, found("1.0.0", Channel::Stable));
+        assert_eq!(downloaded(&slot), None);
+        assert!(!slot.install_on_exit);
+        assert_eq!(available(&slot), Some(("1.0.0", Channel::Stable)));
+
+        store(&mut slot, "1.0.0", Channel::Stable, vec![1]);
+        settle(&mut slot, found("1.0.0", Channel::Stable));
+        assert_eq!(
+            downloaded(&slot),
+            Some(("1.0.0", Channel::Stable, UpdateIntent::Update))
+        );
+    }
+
+    /// 已是最新：切换包保留，除非它所属通道刚记下的结果已发布、版本严格高于包；普通更新包照旧丢掉。
+    #[test]
+    fn up_to_date_keeps_a_switch_package_until_its_channel_moves_past_it() {
+        let beta = |state, version| vec![head(Channel::Beta, state, version)];
+        let mut slot = UpdateSlot::<Fake>::default();
+        store_switch(&mut slot, "1.0.0-beta.4", Channel::Beta);
+
+        for kept in [
+            beta(ChannelHeadState::Published, Some("1.0.0-beta.4")),
+            beta(ChannelHeadState::Published, Some("1.0.0-beta.3")),
+            beta(ChannelHeadState::Stale, Some("1.0.0-beta.9")),
+            beta(ChannelHeadState::Failed, None),
+            beta(ChannelHeadState::NotPublished, None),
+            vec![head(
+                Channel::Stable,
+                ChannelHeadState::Published,
+                Some("1.0.0"),
+            )],
+            Vec::new(),
+        ] {
+            settle_with(&mut slot, kept.clone(), CheckConclusion::UpToDate);
+            assert_eq!(
+                downloaded(&slot),
+                Some(("1.0.0-beta.4", Channel::Beta, UpdateIntent::Switch)),
+                "{kept:?}"
+            );
+        }
+
+        settle_with(
+            &mut slot,
+            beta(ChannelHeadState::Published, Some("1.0.0-beta.5")),
+            CheckConclusion::UpToDate,
+        );
+        assert_eq!(downloaded(&slot), None);
+
+        settle(&mut slot, found("1.0.0", Channel::Stable));
+        store(&mut slot, "1.0.0", Channel::Stable, vec![2]);
+        settle_with(
+            &mut slot,
+            beta(ChannelHeadState::Published, Some("1.0.0-beta.4")),
+            CheckConclusion::UpToDate,
+        );
+        assert_eq!(downloaded(&slot), None);
+    }
+
+    /// 还没有发布与整次检查失败：切换包都不动。
+    #[test]
+    fn not_published_and_failed_checks_keep_a_switch_package() {
+        let mut slot = UpdateSlot::<Fake>::default();
+        store_switch(&mut slot, "1.0.0-beta.4", Channel::Beta);
+        let newer = vec![head(
+            Channel::Beta,
+            ChannelHeadState::Published,
+            Some("1.0.0-beta.5"),
+        )];
+
+        settle_with(&mut slot, newer.clone(), CheckConclusion::NotPublished);
+        let ticket = slot.generation();
+        slot.settle_failed_check(ticket, newer).unwrap();
+
+        assert_eq!(
+            downloaded(&slot),
+            Some(("1.0.0-beta.4", Channel::Beta, UpdateIntent::Switch))
+        );
+    }
+
+    /// 号变了、或冒出了自动更新候选：切换包不收，换源前的询问同样拒绝；号没变也没有候选时照收，替换更早的切换包，
+    /// 退出时安装置否。
+    #[test]
+    fn a_switch_package_is_refused_after_a_preference_change_or_a_new_candidate() {
+        let mut slot = UpdateSlot::<Fake>::default();
+        let old = slot.generation();
+        slot.reset_for_new_preference();
+        assert_eq!(
+            slot.ensure_switch_current(old, "1.0.0-beta.4"),
+            Err(SlotError::Superseded)
+        );
+        assert_eq!(
+            slot.store_switch_download(old, Fake("1.0.0-beta.4"), Channel::Beta, vec![1]),
+            Err(SlotError::Superseded)
+        );
+        assert_eq!(downloaded(&slot), None);
+
+        settle(&mut slot, found("1.0.1-dev.3", Channel::Dev));
+        let ticket = slot.generation();
+        let outdated = SlotError::Outdated {
+            downloading: "1.0.0-beta.4".to_owned(),
+            latest: Some("1.0.1-dev.3".to_owned()),
+        };
+        assert_eq!(
+            slot.ensure_switch_current(ticket, "1.0.0-beta.4"),
+            Err(outdated.clone())
+        );
+        assert_eq!(
+            slot.store_switch_download(ticket, Fake("1.0.0-beta.4"), Channel::Beta, vec![1]),
+            Err(outdated)
+        );
+        assert_eq!(downloaded(&slot), None);
+
+        settle(&mut slot, CheckConclusion::UpToDate);
+        assert_eq!(slot.ensure_switch_current(ticket, "1.0.0-beta.4"), Ok(()));
+        store_switch(&mut slot, "1.0.0-beta.3", Channel::Beta);
+        slot.set_install_on_exit(true).unwrap();
+        slot.store_switch_download(ticket, Fake("1.0.0-beta.4"), Channel::Beta, vec![9])
+            .unwrap();
+        let ready = slot.ready().unwrap();
+        assert_eq!(
+            (
+                ready.update.0,
+                ready.channel,
+                ready.intent,
+                ready.bytes.clone()
+            ),
+            ("1.0.0-beta.4", Channel::Beta, UpdateIntent::Switch, vec![9])
+        );
+        assert!(!slot.install_on_exit);
+        assert_eq!(available(&slot), None);
+    }
+
+    /// 被拒的切换目标记 `switch`，同一条只记一次；下好的正是它时一并丢掉，别的切换包不动；号变了不记。
+    #[test]
+    fn a_refused_switch_target_is_recorded_once_with_intent_switch() {
+        let mut slot = UpdateSlot::<Fake>::default();
+        store_switch(&mut slot, "1.0.0-beta.4", Channel::Beta);
+        slot.set_install_on_exit(true).unwrap();
+        let ticket = slot.generation();
+
+        slot.refuse_switch(
+            ticket,
+            "1.0.0-beta.3".to_owned(),
+            Channel::Beta,
+            RefusalReason::TargetUnsupported,
+        )
+        .unwrap();
+        assert_eq!(
+            downloaded(&slot),
+            Some(("1.0.0-beta.4", Channel::Beta, UpdateIntent::Switch))
+        );
+        assert!(slot.install_on_exit);
+
+        for _ in 0..2 {
+            slot.refuse_switch(
+                ticket,
+                "1.0.0-beta.4".to_owned(),
+                Channel::Beta,
+                RefusalReason::DataTooNew,
+            )
+            .unwrap();
+        }
+        assert_eq!(downloaded(&slot), None);
+        assert!(!slot.install_on_exit);
+        assert_eq!(
+            slot.refused().to_vec(),
+            vec![
+                switch_refusal(
+                    "1.0.0-beta.3",
+                    Channel::Beta,
+                    RefusalReason::TargetUnsupported
+                ),
+                switch_refusal("1.0.0-beta.4", Channel::Beta, RefusalReason::DataTooNew),
+            ]
+        );
+
+        slot.reset_for_new_preference();
+        assert_eq!(slot.refused().len(), 2, "两种原因都与偏好无关，留着");
+        assert_eq!(
+            slot.refuse_switch(
+                ticket,
+                "1.0.0".to_owned(),
+                Channel::Stable,
+                RefusalReason::DataTooNew
+            ),
+            Err(SlotError::Superseded)
+        );
+        assert_eq!(slot.refused().len(), 2);
+    }
+
+    /// 同为读不了本机数据：普通更新被拒记 `update`，切换目标被拒记 `switch`，是两条。
+    #[test]
+    fn refusals_keep_their_intent() {
+        let mut slot = UpdateSlot::<Fake>::default();
+        let ticket = slot.generation();
+        slot.refuse_update(
+            ticket,
+            "1.1.0".to_owned(),
+            Channel::Stable,
+            RefusalReason::DataTooNew,
+        )
+        .unwrap();
+        slot.refuse_switch(
+            ticket,
+            "1.0.0".to_owned(),
+            Channel::Stable,
+            RefusalReason::DataTooNew,
+        )
+        .unwrap();
+        assert_eq!(
+            slot.refused().to_vec(),
+            vec![
+                refusal("1.1.0", Channel::Stable, RefusalReason::DataTooNew),
+                switch_refusal("1.0.0", Channel::Stable, RefusalReason::DataTooNew),
+            ]
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "切换目标只会因数据格式或切换能力被拒")]
+    fn a_switch_target_is_never_refused_for_an_unsaved_preference() {
+        let mut slot = UpdateSlot::<Fake>::default();
+        let ticket = slot.generation();
+        let _ = slot.refuse_switch(
+            ticket,
+            "1.0.0".to_owned(),
+            Channel::Stable,
+            RefusalReason::PreferenceUnsaved,
+        );
+    }
+
+    /// 取消切换只丢切换包，退出时安装随之置否；普通更新包与没有包时什么都不动。
+    #[test]
+    fn discarding_a_switch_leaves_update_packages_alone() {
+        let mut slot = UpdateSlot::<Fake>::default();
+        assert!(!slot.discard_switch_download());
+
+        settle(&mut slot, found("1.0.0", Channel::Stable));
+        store(&mut slot, "1.0.0", Channel::Stable, vec![3]);
+        slot.set_install_on_exit(true).unwrap();
+        assert!(!slot.discard_switch_download());
+        assert_eq!(
+            downloaded(&slot),
+            Some(("1.0.0", Channel::Stable, UpdateIntent::Update))
+        );
+        assert!(slot.install_on_exit);
+
+        settle(&mut slot, CheckConclusion::UpToDate);
+        store_switch(&mut slot, "1.0.0-beta.4", Channel::Beta);
+        slot.set_install_on_exit(true).unwrap();
+        assert!(slot.discard_switch_download());
+        assert_eq!(downloaded(&slot), None);
+        assert!(!slot.install_on_exit);
+        assert!(!slot.discard_switch_download());
+    }
+
+    /// 只看不占：忙碌时为真，守卫放掉之后为假。
+    #[test]
+    fn is_busy_reads_the_flag_without_taking_it() {
+        let slot = UpdateSlot::<Fake>::default();
+        assert!(!slot.is_busy());
+        let guard = slot.try_begin_busy().unwrap();
+        assert!(slot.is_busy());
+        assert!(slot.is_busy());
+        drop(guard);
+        assert!(!slot.is_busy());
+        assert!(slot.try_begin_busy().is_ok());
+    }
+
     enum Ending {
         Success,
         Failure,
@@ -889,8 +1331,9 @@ pub(crate) mod tests {
         )
     }
 
-    /// 固定种子随机地交替各种操作，含拿改偏好之前的旧号来落的。每一步之后核对：下好的包一定就是记着的候选；
-    /// 「退出时安装」打开时一定有下好的包；被拒的版本不重复；拿旧号的操作什么都不改；
+    /// 固定种子随机地交替各种操作（普通更新与切换包的收包、拒绝、丢弃都在内），含拿改偏好之前的旧号来落的。每一步
+    /// 之后核对：下好的普通更新包一定就是记着的候选，下好切换包时一定没有候选；「退出时安装」打开时一定有下好的包；
+    /// 被拒的版本不重复，没有切换能力的只随切换、没能保存偏好的只随普通更新；拿旧号的操作什么都不改；
     /// 代号从 0 起，只在改偏好时加一。
     #[test]
     fn random_operations_keep_the_slot_consistent() {
@@ -917,11 +1360,10 @@ pub(crate) mod tests {
             let heads: Vec<ChannelHeadDto> = (0..rng.usize(..=3))
                 .map(|_| {
                     let (version, channel) = RELEASES[rng.usize(..RELEASES.len())];
-                    head(
-                        channel,
-                        STATES[rng.usize(..STATES.len())],
-                        rng.bool().then_some(version),
-                    )
+                    let state = STATES[rng.usize(..STATES.len())];
+                    // 已发布的通道必带清单头版本，其余可有可无。
+                    let shown = state == ChannelHeadState::Published || rng.bool();
+                    head(channel, state, shown.then_some(version))
                 })
                 .collect();
             let reason = if rng.bool() {
@@ -929,15 +1371,32 @@ pub(crate) mod tests {
             } else {
                 RefusalReason::PreferenceUnsaved
             };
+            let switch_reason = if rng.bool() {
+                RefusalReason::DataTooNew
+            } else {
+                RefusalReason::TargetUnsupported
+            };
             let ticket = slot.generation();
-            match rng.u8(..9) {
+            match rng.u8(..12) {
                 0 => {
                     settle_with(&mut slot, heads.clone(), found(version, channel));
                     assert_eq!(slot.channel_heads(), heads.as_slice(), "第 {step} 步");
                 }
                 1 => {
+                    let switch =
+                        downloaded(&slot).filter(|(_, _, intent)| *intent == UpdateIntent::Switch);
                     settle_with(&mut slot, heads.clone(), CheckConclusion::UpToDate);
                     assert_eq!(available(&slot), None, "第 {step} 步");
+                    let moved_past = switch.is_some_and(|(kept, kept_channel, _)| {
+                        heads.iter().any(|head| {
+                            head.channel == kept_channel
+                                && head.state == ChannelHeadState::Published
+                                && Version::parse(head.version.as_deref().unwrap()).unwrap()
+                                    > Version::parse(kept).unwrap()
+                        })
+                    });
+                    let expected = switch.filter(|_| !moved_past);
+                    assert_eq!(downloaded(&slot), expected, "第 {step} 步");
                 }
                 2 => {
                     let before = available(&slot);
@@ -983,10 +1442,56 @@ pub(crate) mod tests {
                         "第 {step} 步"
                     );
                 }
+                8 => {
+                    let no_candidate = available(&slot).is_none();
+                    let stored = slot.store_switch_download(
+                        ticket,
+                        Fake(version),
+                        channel,
+                        vec![rng.u8(..)],
+                    );
+                    assert_eq!(stored.is_ok(), no_candidate, "第 {step} 步");
+                    if stored.is_ok() {
+                        assert_eq!(
+                            downloaded(&slot),
+                            Some((version, channel, UpdateIntent::Switch)),
+                            "第 {step} 步"
+                        );
+                        assert!(!slot.install_on_exit, "第 {step} 步");
+                    }
+                }
+                9 => {
+                    let before = available(&slot);
+                    slot.refuse_switch(ticket, version.to_owned(), channel, switch_reason)
+                        .unwrap();
+                    assert_eq!(available(&slot), before, "第 {step} 步");
+                    assert!(
+                        downloaded(&slot).is_none_or(|(kept, kept_channel, _)| (
+                            kept,
+                            kept_channel
+                        ) != (
+                            version, channel
+                        )),
+                        "第 {step} 步"
+                    );
+                    assert!(
+                        slot.refused()
+                            .contains(&switch_refusal(version, channel, switch_reason)),
+                        "第 {step} 步"
+                    );
+                }
+                10 => {
+                    let before = downloaded(&slot);
+                    let was_switch =
+                        before.is_some_and(|(_, _, intent)| intent == UpdateIntent::Switch);
+                    assert_eq!(slot.discard_switch_download(), was_switch, "第 {step} 步");
+                    let expected = if was_switch { None } else { before };
+                    assert_eq!(downloaded(&slot), expected, "第 {step} 步");
+                }
                 _ => {
                     let Some(old) = stale_ticket else { continue };
                     let before = view(&slot);
-                    let refused = match rng.u8(..5) {
+                    let refused = match rng.u8(..7) {
                         0 => slot.settle_check(old, heads, found(version, channel)).err(),
                         1 => slot.settle_failed_check(old, heads).err(),
                         2 => slot
@@ -994,6 +1499,12 @@ pub(crate) mod tests {
                             .err(),
                         3 => slot
                             .store_download(old, candidate(version, channel), vec![0])
+                            .err(),
+                        4 => slot
+                            .store_switch_download(old, Fake(version), channel, vec![0])
+                            .err(),
+                        5 => slot
+                            .refuse_switch(old, version.to_owned(), channel, switch_reason)
                             .err(),
                         _ => slot
                             .refuse_update(old, version.to_owned(), channel, reason)
@@ -1005,11 +1516,11 @@ pub(crate) mod tests {
             }
 
             if let Ok(ready) = slot.ready() {
-                assert_eq!(
-                    available(&slot),
-                    Some((ready.update.0, ready.channel)),
-                    "第 {step} 步"
-                );
+                let expected = match ready.intent {
+                    UpdateIntent::Update => Some((ready.update.0, ready.channel)),
+                    UpdateIntent::Switch => None,
+                };
+                assert_eq!(available(&slot), expected, "第 {step} 步");
             }
             if slot.install_on_exit {
                 assert!(slot.ready().is_ok(), "第 {step} 步");
@@ -1020,6 +1531,14 @@ pub(crate) mod tests {
                     .iter()
                     .enumerate()
                     .all(|(at, entry)| !refused[..at].contains(entry)),
+                "第 {step} 步"
+            );
+            assert!(
+                refused.iter().all(|entry| match entry.reason {
+                    RefusalReason::TargetUnsupported => entry.intent == UpdateIntent::Switch,
+                    RefusalReason::PreferenceUnsaved => entry.intent == UpdateIntent::Update,
+                    RefusalReason::DataTooNew => true,
+                }),
                 "第 {step} 步"
             );
             assert_eq!(slot.generation(), Generation(resets), "第 {step} 步");

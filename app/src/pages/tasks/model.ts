@@ -3,11 +3,11 @@
 
 import type { IconName } from "../../art/Icon";
 import { CONFIRM_COPY, TASK_STATUS_LABEL, TASK_TEXT, taskFailureReason, taskPhaseText } from "../../copy/flows";
-import { formatBytes, formatPlaytime, formatRelative, formatSpeed, percent } from "../../domain/format";
+import { formatBytes, formatPlaytime, formatRelativeLabel, formatSpeed, percent } from "../../domain/format";
 import { MAX_PARALLEL_TASKS } from "../../domain/limits";
 import type { Task, TaskKind } from "../../domain/types";
 import type { RouteOf, TaskFilter } from "../../state/route";
-import { attemptTaskId, batchTrack, DOWNLOADS_WHEN_RUNNING } from "../../state/tasks";
+import { attemptTaskId, batchTrack, DOWNLOADS_WHEN_RUNNING, modpackTaskOp, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import { CHART_CEILING_DECAY, CHART_MIN_CEILING_BPS, CHART_STEP, CHART_VIEW, ETA_WINDOW_SAMPLES, THROUGHPUT_KEPT, THROUGHPUT_SAMPLES } from "./constants";
 import { TASKS_COPY } from "./copy";
 
@@ -26,10 +26,12 @@ export const KIND_ICON: Readonly<Record<TaskKind, IconName>> = {
   world_restore: "world",
   modpack_export: "modpack",
   instance_move: "folder-open",
+  instance_clone: "copy",
+  instance_upgrade: "arrow-up",
 };
 
-/** 备份与恢复存档、移到别的游戏目录只碰本机文件，断网时重试照样能成；导出要向平台反查 Mod，其余都要下载。 */
-const OFFLINE_RETRY_KINDS: ReadonlySet<TaskKind> = new Set(["world_backup", "world_restore", "instance_move"]);
+/** 备份与恢复存档、移到别的游戏目录、复制实例只碰本机文件，断网时重试照样能成；导出要向平台反查 Mod，其余都要下载。 */
+const OFFLINE_RETRY_KINDS: ReadonlySet<TaskKind> = new Set(["world_backup", "world_restore", "instance_move", "instance_clone"]);
 
 export function retryNeedsNetwork(task: Task): boolean {
   return !OFFLINE_RETRY_KINDS.has(task.kind);
@@ -301,7 +303,7 @@ function runningMeta(task: Task, speedForEta: number, shownSpeed: number, shownB
   if (task.phase !== null && task.phase.batch === null) return { left: taskPhaseText(task.phase, "short"), right: "" };
   const total = task.totalBytes;
   const amount =
-    total === null ? (shownBytes > 0 ? TASKS_COPY.row.transfer(formatBytes(shownBytes), TASKS_COPY.row.sizePending) : TASKS_COPY.row.sizePending) : TASKS_COPY.row.transfer(formatBytes(shownBytes), formatBytes(total));
+    total === null ? (shownBytes > 0 ? TASKS_COPY.row.transferPending(formatBytes(shownBytes)) : TASKS_COPY.row.sizePending) : TASKS_COPY.row.transfer(formatBytes(shownBytes), formatBytes(total));
   const left = task.phase === null ? amount : `${taskPhaseText(task.phase, "short")} · ${amount}`;
   if (task.speedBps <= 0) return { left, right: TASKS_COPY.row.waitingData };
   // 总量未知时估不出剩余时间，只报速度
@@ -350,15 +352,15 @@ export function rowMeta(task: Task, ctx: RowMetaContext): RowMeta {
       break;
     }
     case "done":
-      meta = { left: doneSummary(task), right: formatRelative(finishedAtOf(task), ctx.now), danger: false };
+      meta = { left: doneSummary(task), right: formatRelativeLabel(finishedAtOf(task), ctx.now), danger: false };
       break;
     case "failed": {
       if (task.error === null) throw new Error(`失败的任务 ${task.id} 没有失败原因`);
-      meta = { left: TASKS_COPY.row.failed(taskFailureReason(task.error)), right: formatRelative(finishedAtOf(task), ctx.now), danger: true };
+      meta = { left: TASKS_COPY.row.failed(taskFailureReason(task.error)), right: formatRelativeLabel(finishedAtOf(task), ctx.now), danger: true };
       break;
     }
     case "cancelled":
-      meta = { left: TASKS_COPY.row.cancelledAt(percent(task.progress)), right: formatRelative(finishedAtOf(task), ctx.now), danger: false };
+      meta = { left: TASKS_COPY.row.cancelledAt(percent(task.progress)), right: formatRelativeLabel(finishedAtOf(task), ctx.now), danger: false };
       break;
   }
   if (task.attempt >= 2) meta = { ...meta, left: `${meta.left} · ${TASK_TEXT.attempt(task.attempt)}` };
@@ -463,7 +465,7 @@ export interface CancelConfirm {
 }
 
 /** 取消后会动到实例本体的任务：新建与导入（取消即撤掉实例）、修复（实例停在文件不完整）。 */
-const CREATE_COMMANDS = new Set(["install_version", "install_modpack"]);
+const CREATE_COMMANDS = new Set(["install_version", "install_modpack", "import_foreign_instance", SUBSCRIBE_SIGNED_COMMAND]);
 const REPAIR_COMMAND = "repair_instance";
 
 /** 实例级任务的实例名。实例 id 就是版本目录名，也是显示名。 */
@@ -475,12 +477,19 @@ function instanceNameOf(task: Task): string {
 /**
  * 取消单个任务前要不要确认、确认什么。只有运行中的实例级任务要确认：排队中的取消只是移出队列，
  * Mod、资源、Java 任务取消后只丢弃临时文件，代价都很小。
+ * 整合包的就地更新、回滚与中断后的收尾在替换文件开始之后不再理会取消，点了也会做完，要先说清楚；
+ * 回滚只从本机备份放回文件，取消键不写「继续下载」。
  */
 export function cancelConfirm(task: Task): CancelConfirm | null {
   if (task.status !== "running") return null;
   const tail = { cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" } as const;
   if (CREATE_COMMANDS.has(task.spec.command)) return { ...CONFIRM_COPY.cancelCreate(task.title, instanceNameOf(task)), ...tail };
   if (task.spec.command === REPAIR_COMMAND) return { ...CONFIRM_COPY.cancelRepair(task.title, instanceNameOf(task)), ...tail };
+  const op = modpackTaskOp(task);
+  if (op !== null) {
+    const cancelLabel = op === "rollback" ? CONFIRM_COPY.keepTasks : CONFIRM_COPY.keepDownloading;
+    return { ...CONFIRM_COPY.cancelModpackUpdate(task.title, instanceNameOf(task)), cancelLabel, tone: "danger" };
+  }
   return null;
 }
 

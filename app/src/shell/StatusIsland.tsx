@@ -1,5 +1,11 @@
-// 启动状态岛：标题栏中列的会话胶囊，任何页面都能看到当前游戏会话。会话出现即出现，清空即退场。
-// 点开是会话详情（阶段清单、最近 4 行日志、动作），动作经状态容器的会话动作与外层统一错误处理执行。
+// 启动状态岛：标题栏中列的会话胶囊，任何页面都能看到游戏会话。有会话即出现，会话全部清空才退场。
+// 收起时画 focusSession 选出的那一局，同时还有别的会话时旁边带「+N」。点开是详情：只有一局时直接是这一局
+// （阶段清单、最近 4 行日志、动作）；多于一局时先列各局，点一行进入那一局的详情。动作都带那一局的会话 id，
+// 经状态容器的会话动作与外层统一错误处理执行。
+//
+// 多局时的动效：收起时画的那一局换成另一个实例，胶囊里整面（方块、名字、第二段、状态点）按换行的口径交接，旧面上移淡出、
+// 新面从下方升入，外框照常沿 morph 形变；「+N」按有尺寸的小标记出没，数变了只换字。详情里列表与单局详情是上下两层：
+// 进到一局从右边滑入、回到列表从左边滑入，旧的一层同帧撤掉；列表的行增删留在流里淡入淡出，退场播完才离开布局、外框才形变。
 //
 // 退场动画期间外层拿到的会话是最后一帧的快照：显示按快照画；会话可能因为实例被删除而清空，
 // 所以这里只按 id 查实例、查不到时退回 id 显示，不读必然存在的实例。
@@ -8,7 +14,7 @@
 // 展开后的最近几行由 LatestLogs 自己订阅，只有它跟着换。
 
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig, useTransform, type MotionValue, type Variants } from "framer-motion";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type Ref } from "react";
 import { Icon } from "../art/Icon";
 import { InstanceBlock } from "../art/iso/InstanceBlock";
 import { ACTION_ERROR, CONFIRM_COPY, LAUNCH_COPY, LAUNCH_STAGES, PHASE_LABEL, SESSION_COPY, STOPPED_LABEL, failureCopy, type FailureFixKind } from "../copy/flows";
@@ -19,13 +25,15 @@ import { instanceCover } from "../launch/cover";
 import { useBlockCatalog } from "../mc/catalog";
 import { useLaunchHost } from "../launch/host";
 import { sessionDetail, sessionPhaseLabel } from "../launch/launchView";
-import { fade, faceSwap, lineSwap, lineSwapFade, popMark, shake, springs } from "../lib/motion";
+import { fade, faceSwap, lineSwap, lineSwapFade, popMark, shake, springs, stepPane, stepPaneFade } from "../lib/motion";
 import { useReflow } from "../lib/reflow";
 import { useCompletionHold, useDisplaySpeed, useFinishing, type FinishedItem } from "../lib/progress-display";
 import { playTween } from "../lib/slide";
+import { useInsertItem } from "../lib/useInsertItem";
+import { useMounted } from "../lib/useMounted";
 import { usePaintedOnce } from "../lib/usePaintedOnce";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
-import { findInstance } from "../state/selectors";
+import { findInstance, focusSession, sessionById } from "../state/selectors";
 import { DOWNLOAD_STAGE, isLoadingPhase, type SessionState } from "../state/session";
 import { Appear } from "../ui/Appear";
 import { Button } from "../ui/Button";
@@ -121,12 +129,12 @@ export function islandSlot(session: SessionState, tier: Tier, now: number, stopp
 }
 
 /**
- * 胶囊的宽度只取决于这几样：档位、名字、第二段的槽（候选文案与数字占位的位数）、尾部有没有圆点。
+ * 胶囊的宽度只取决于这几样：档位、名字、第二段的槽（候选文案与数字占位的位数）、尾部有没有圆点、「+N」的数。
  * 交给布局动画做 layoutDependency：下载进度、百分比、运行计时、同一槽里换阶段文字这类重渲染不再逐次量一遍布局，
  * 否则运行中每秒都要量一次、再跑一段弹簧。
  */
-export function islandLayoutKey(session: SessionState, tier: Tier, name: string, slot: readonly IslandSecond[]): string {
-  return JSON.stringify([tier, name, slot, islandTone(session), session.phase === "crashed"]);
+export function islandLayoutKey(session: SessionState, tier: Tier, name: string, slot: readonly IslandSecond[], others: number): string {
+  return JSON.stringify([tier, name, slot, islandTone(session), session.phase === "crashed", others]);
 }
 
 /**
@@ -141,10 +149,21 @@ function sameSessionExceptLogs(a: SessionState | null, b: SessionState | null): 
   return true;
 }
 
+function sameSessionsExceptLogs(a: readonly SessionState[], b: readonly SessionState[]): boolean {
+  return a.length === b.length && a.every((s, i) => sameSessionExceptLogs(s, b[i]));
+}
+
+/** 实例可能先于会话消失（刚被删除，会话还在退场）：查不到实例时退回 id 显示。 */
+function instanceName(session: SessionState, instance: InstanceSummary | undefined): string {
+  return instance === undefined ? session.instanceId : instance.name;
+}
+
 export function StatusIsland() {
-  // 只随会话的阶段、进度、时刻与结局变；日志与别的任务的下载进度都不让状态岛重渲染
-  const session = useLauncherSelector((s) => s.session, sameSessionExceptLogs);
-  return <AnimatePresence>{session !== null && <Island key="island" session={session} />}</AnimatePresence>;
+  // 只随收起时那一局的阶段、进度、时刻与结局变；日志与别的任务的下载进度都不让状态岛重渲染
+  const session = useLauncherSelector(focusSession, sameSessionExceptLogs);
+  // 别的会话只画个数：多一条少一条才重渲染
+  const others = useLauncherSelector((s) => s.sessions.length - 1);
+  return <AnimatePresence>{session !== null && <Island key="island" session={session} others={others} />}</AnimatePresence>;
 }
 
 /**
@@ -177,29 +196,71 @@ const FADE_OUT = { opacity: 0, transition: fade.out };
 const ISLAND_FROM = { opacity: 0, scale: 0.92 } as const;
 const ISLAND_SHOW = { opacity: 1, scale: 1, transition: { ...springs.base, opacity: fade.in } } as const;
 
-function Island({ session }: { session: SessionState }) {
+/**
+ * 列表与单局详情互换后焦点落在哪：点进一局落在「返回列表」，返回时落回刚才那一行；正在看的那一局被拿掉、自动退回列表时
+ * 那一行已经不在，落在列表的第一行。
+ */
+type SwapFocus = { to: "back" } | { to: "row"; taskId: string } | { to: "first" };
+
+/** 详情的哪一层：多于一局时的列表，或一局的详情。 */
+type DetailView = "list" | "detail";
+
+/** 新的一层从哪边进来：进到一局的详情为 1（从右边），回到列表为 -1（从左边），浮层打开时的第一层为 0（跟着浮层入场，不另外滑）。 */
+type LayerDir = 1 | -1 | 0;
+
+/**
+ * 换了一层时新的一层怎么进来，正文与动作行各挂一份、同起同停：按 stepPane 从来向一侧 16 px 处滑入并淡入，旧的一层同帧撤掉、不交叉。
+ * 减少动画时只淡入。来向为 0 时直接是成品。
+ */
+function layerMotion(dir: LayerDir, reduced: boolean) {
+  return { variants: reduced ? stepPaneFade : stepPane, custom: dir, initial: dir === 0 ? false : "enter", animate: "center" } as const;
+}
+
+type LayerMotion = ReturnType<typeof layerMotion>;
+
+function Island({ session, others }: { session: SessionState; others: number }) {
   const actions = useLauncherActions();
   const instance = useLauncherSelector((s) => findInstance(s, session.instanceId));
-  const catalog = useBlockCatalog();
   const { tier } = useShell();
   const host = useLaunchHost();
-  const now = useRunningNow(session.phase === "running");
   const present = useIsPresent();
   const reduced = useReducedMotionConfig() === true;
+  // 岛挂上之后才换上来的那一面与「+N」播入场；挂载时就在的跟着整座岛入场
+  const mounted = useMounted();
   // 入场等挂载后的第一帧画出来才起步：点击启动那次提交之后同一个任务里还有几十毫秒的工作，入场从提交就计时的话，
   // 第一帧画出来时淡入已走掉大半。键与 hold 都不变，一座岛只入场一次：换阶段、换一局都不重播
   const painted = usePaintedOnce("island", true);
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
-  // 「正在结束」是纯界面态：确认结束或点了取消、IPC 还没返回的这段时间；超时由动作本身以错误结束
-  const [stopping, setStopping] = useState(false);
-  const close = useCallback(() => setOpen(false), []);
-  const name = instance === undefined ? session.instanceId : instance.name;
+  // 「正在结束」是纯界面态，按会话 id 记：确认结束或点了取消、IPC 还没返回的这段时间；超时由动作本身以错误结束
+  const [stopping, setStopping] = useState<ReadonlySet<string>>(() => new Set());
+  const swapFocus = useRef<SwapFocus | null>(null);
+  const close = useCallback(() => {
+    swapFocus.current = null;
+    setOpen(false);
+  }, []);
+  const multi = others > 0;
+  // 多于一局时详情先是列表，点了哪一行才是哪一局；那一局被收起或停留到点拿掉了就回到列表。浮层关上即忘掉选过哪一局
+  const [picked, setPicked] = useState<string | null>(null);
+  const pickedSession = useLauncherSelector((s) => (picked === null ? null : sessionById(s, picked)), sameSessionExceptLogs);
+  if (picked !== null && (!open || pickedSession === null)) {
+    // 浮层开着、退回的是列表时，焦点原在那一局的详情里（多半是刚点的「收起」），跟着落到列表里，不掉回页面
+    if (open && multi) swapFocus.current = { to: "first" };
+    setPicked(null);
+  }
+  const shown = multi ? pickedSession : session;
+  const shownInstance = useLauncherSelector((s) => (shown === null ? undefined : findInstance(s, shown.instanceId)));
+  // 详情里画的那一局；为 null 时详情是列表
+  const detail = shown === null ? null : { session: shown, instance: shownInstance, name: instanceName(shown, shownInstance) };
+  // 计时只在有运行中的局要画时走：收起的胶囊在运行，或列表、选中的那一局里有运行中的
+  const anyRunning = useLauncherSelector((s) => s.sessions.some((x) => x.phase === "running"));
+  const now = useRunningNow(session.phase === "running" || (open && multi && anyRunning));
+  const name = instanceName(session, instance);
   const tone = islandTone(session);
-  const second = islandSecond(session, tier, now, stopping);
-  const slot = islandSlot(session, tier, now, stopping);
+  const second = islandSecond(session, tier, now, stopping.has(session.taskId));
+  const slot = islandSlot(session, tier, now, stopping.has(session.taskId));
   const loading = isLoadingPhase(session.phase);
-  const layoutKey = islandLayoutKey(session, tier, name, slot);
+  const layoutKey = islandLayoutKey(session, tier, name, slot, others);
   // 这座岛上画过加载的那一局。它进入运行时底边进度条与详情里的进度环先推满、留一拍再退场
   const [loadedTask, setLoadedTask] = useState(loading ? session.taskId : null);
   if (loading && loadedTask !== session.taskId) setLoadedTask(session.taskId);
@@ -209,41 +270,70 @@ function Island({ session }: { session: SessionState }) {
   // 只是进度刚离开 0 时条不短于 MIN_VISIBLE_PROGRESS、字照真实进度写，平滑过了这个下限之后两者才同数（见 useIslandProgress）。
   // 换了一局时平滑直接跳到新一局的进度，字与条一起跳，不从上一局停下的位置往回走
   const bar = useIslandProgress(session.progress, session.taskId);
-  // 详情在加载期间开着：加载结束（进入运行、失败、取消）后阶段清单留到浮层关闭，停在最终状态。
-  // 清单连间距两百多像素，加载一结束就抽走会让日志与动作行上跳、浮层底边骤缩；关掉再打开时不在加载期就不画
-  const [stagesHeld, setStagesHeld] = useState(false);
-  if (open && loading && !stagesHeld) setStagesHeld(true);
-  if (!open && stagesHeld) setStagesHeld(false);
-  const stages = loading || stagesHeld;
-  const detailKey = detailLayoutKey(session, stages);
+  // 详情在加载期间开着：加载结束（进入运行、失败、取消）后阶段清单留到浮层关闭，停在最终状态。按会话 id 记留的是哪一局的，
+  // 换看另一局时不沿用。清单连间距两百多像素，加载一结束就抽走会让日志与动作行上跳、浮层底边骤缩；关掉再打开时不在加载期就不画
+  const shownLoading = shown !== null && isLoadingPhase(shown.phase);
+  const [stagesFor, setStagesFor] = useState<string | null>(null);
+  if (open && shown !== null && shownLoading && stagesFor !== shown.taskId) setStagesFor(shown.taskId);
+  if (!open && stagesFor !== null) setStagesFor(null);
+  const stages = shown !== null && (shownLoading || stagesFor === shown.taskId);
+  // 列表里退场的行留在流里淡完才离开布局：那一刻记一笔，浮层的布局键在那次提交变，外框在真正变矮时形变
+  const [settled, markSettled] = useReducer((n: number) => n + 1, 0);
+  // 列表的结构只随行的增删变
+  const listKey = useLauncherSelector((s) => listLayoutKey(s.sessions, settled));
+  // 多局时的单局详情顶上多一行「返回列表」，与只有一局时的结构不同
+  const detailKey = shown === null ? listKey : multi ? `picked:${detailLayoutKey(shown, stages)}` : detailLayoutKey(shown, stages);
+  // 列表与单局详情互换时的来向：渲染时就定下，新的一层挂上的那次提交按它起步。浮层关着时归零，下次打开的第一层不滑
+  const view: DetailView = detail === null ? "list" : "detail";
+  const [layer, setLayer] = useState<{ view: DetailView; dir: LayerDir }>({ view, dir: 0 });
+  if (layer.view !== view || (!open && layer.dir !== 0)) setLayer({ view, dir: !open ? 0 : view === "detail" ? 1 : -1 });
+  const layerIn = layerMotion(layer.dir, reduced);
   // 清单出没时外框沿 morph 形变，被挤开的日志区要走同一条弹簧，否则先于外框下沿到位、与它分开动。
   // 这里的位移只来自清单的增删（Appear 的进出，正文里没有自己变尺寸的布局节点），增删观察报在提交后的微任务里，
   // 与外框的形变同一刻起步，不用在形变节点上补跑（sync）
   const detailReflow = useReflow<HTMLDivElement>("morph");
-  const dotRef = useRef<HTMLSpanElement>(null);
-  useBreathPhase(dotRef, tone === "running");
+  const countMark = reduced ? popMark.reduced : popMark.glyph;
 
-  const endSession = async () => {
-    setStopping(true);
-    await host.run(() => actions.stop(), ACTION_ERROR.stop);
-    setStopping(false);
+  const endSession = async (taskId: string) => {
+    setStopping((cur) => new Set(cur).add(taskId));
+    await host.run(() => actions.stop(taskId), ACTION_ERROR.stop);
+    setStopping((cur) => {
+      const next = new Set(cur);
+      next.delete(taskId);
+      return next;
+    });
   };
-  const controls: IslandControls = {
-    stopping,
-    cancel: () => void endSession(),
+  const controlsFor = (target: SessionState, targetName: string): IslandControls => ({
+    stopping: stopping.has(target.taskId),
+    cancel: () => void endSession(target.taskId),
     stop: () =>
       void (async () => {
-        if (await host.confirm({ ...CONFIRM_COPY.stopGame(name), tone: "danger" })) await endSession();
+        if (await host.confirm({ ...CONFIRM_COPY.stopGame(targetName), tone: "danger" })) await endSession(target.taskId);
       })(),
-    dismiss: () => actions.dismissSession(),
-    openLogs: () => host.go({ page: "instance", id: session.instanceId, tab: "logs" }),
-    openCrash: () => host.go({ page: "instance", id: session.instanceId, tab: "crash" }),
+    dismiss: () => actions.dismissSession(target.taskId),
+    openLogs: () => host.go({ page: "instance", id: target.instanceId, tab: "logs" }),
+    openCrash: () => host.go({ page: "instance", id: target.instanceId, tab: "crash" }),
     fix: (kind) =>
       void host.run(async () => {
-        const target = actions.failureFix(kind);
-        if ("to" in target) host.go(target.to);
-        else await host.run(target.run, target.errorTitle);
-      }, ACTION_ERROR.launch(name)),
+        const fix = actions.failureFix(target.taskId, kind);
+        if ("to" in fix) host.go(fix.to);
+        else await host.run(fix.run, fix.errorTitle);
+      }, ACTION_ERROR.launch(targetName)),
+  });
+  const pick = (taskId: string) => {
+    swapFocus.current = { to: "back" };
+    setPicked(taskId);
+  };
+  const back = () => {
+    if (picked !== null) swapFocus.current = { to: "row", taskId: picked };
+    setPicked(null);
+  };
+  /** 互换后的那次提交里，要的那个按钮挂上时把焦点给它，只给一次。 */
+  const focusOnSwap = (wanted: (want: SwapFocus) => boolean) => (el: HTMLButtonElement | null) => {
+    const want = swapFocus.current;
+    if (el === null || want === null || !wanted(want)) return;
+    swapFocus.current = null;
+    el.focus();
   };
 
   return (
@@ -258,7 +348,7 @@ function Island({ session }: { session: SessionState }) {
           className={styles.island}
           data-tone={tone}
           data-open={open || undefined}
-          aria-label={ISLAND_COPY.label(name, islandSecondText(second))}
+          aria-label={multi ? ISLAND_COPY.labelWithOthers(name, islandSecondText(second), others) : ISLAND_COPY.label(name, islandSecondText(second))}
           aria-expanded={open}
           aria-haspopup="dialog"
           style={{ borderRadius: ISLAND_RADIUS }}
@@ -275,43 +365,41 @@ function Island({ session }: { session: SessionState }) {
             // 与外框同一枚弹簧：不写就落到根部的 base，外框入场缩放未完时变宽，内容会和外框分开动
             transition={{ layout: springs.morph }}
           >
-            <span className={styles.blockFrame} aria-hidden="true">
-              {instance !== undefined && <InstanceBlock instanceId={instance.id} cover={instanceCover(instance, catalog)} width={20} />}
-            </span>
-            <span className={styles.name}>{name}</span>
-            <span className={styles.second}>
-              {/* 阶段文字一变整行换掉（旧行上移淡出、新行从下方升入，与启动胶囊的阶段名同一套），百分比与计时在行内原地走。
-                  新旧两行与占宽的候选叠在同一格里交接，格宽只取候选，换行时胶囊不变宽。
-                  首帧那一行跟着整座岛入场，不单独播；行里只有文字、没有之后才挂载的动画元素，initial={false} 封不住别的入场 */}
-              <AnimatePresence initial={false}>
-                <motion.span
-                  key={second.label === null ? "value-only" : `label:${second.label}`}
-                  className={styles.face}
-                  variants={reduced ? lineSwapFade : lineSwap}
-                  initial="enter"
-                  animate="show"
-                  exit="leave"
-                >
-                  <SecondText second={second} progress={loading ? bar.smooth : null} />
-                </motion.span>
-              </AnimatePresence>
-              {slot.map((candidate) => (
-                <span key={islandSecondText(candidate)} className={styles.reserve} aria-hidden="true">
-                  <SecondText second={candidate} progress={null} />
-                </span>
-              ))}
-            </span>
-            {/* 状态点退场时立即脱离布局：外框的宽度动画按没有它的宽度量，淡完那一帧不再跳一次。
-                出没走小标记的 dot 档：从 0 弹出并淡入，退场淡出缩到 0.6；减少动画只淡入淡出 */}
+            {/* 收起时画的那一局换了实例时整面交接：旧面抽出布局、叠在原处上移淡出，新面从下方升入；同一实例重新启动不换面。
+                行本身常驻：它是退场项的定位基准，也是减少动画时按下降透明度的那一层（面上的透明度归交接，样式表盖不过） */}
             <AnimatePresence mode="popLayout">
-              {tone === "running" && (
-                <motion.span key="running" className={styles.runningDot} {...(reduced ? popMark.reduced : popMark.dot)} aria-hidden="true">
-                  {/* 呼吸在里面这层：退场的透明度写在外层的内联样式上，CSS 动画要是也挂在外层会盖过它，只能在退场时撤掉呼吸，
-                      点就从呼吸中途跳回满亮再淡出。分两层后两者相乘，退场途中呼吸照常走 */}
-                  <span ref={dotRef} className={styles.breathing} />
+              <IslandFace
+                key={session.instanceId}
+                enter={mounted.current}
+                session={session}
+                instance={instance}
+                name={name}
+                second={second}
+                slot={slot}
+                tone={tone}
+                progress={loading ? bar.smooth : null}
+                reduced={reduced}
+              />
+            </AnimatePresence>
+            {/* 同时还有几条会话（含已结束还停着的）；数已并入胶囊的可访问名称。按有尺寸的小标记出没（从 0.8 弹出，退场原地淡出），
+                退场时立即脱离布局，外框按没有它的宽度形变；数变了只换字。换了一局、前面那一面变宽变窄时它沿 morph 滑到新位置，
+                与外框右沿同起同停，不先跳过去等外框追上 */}
+            <AnimatePresence mode="popLayout">
+              {multi && (
+                <motion.span
+                  key="more"
+                  className={styles.more}
+                  aria-hidden="true"
+                  layout="position"
+                  layoutDependency={layoutKey}
+                  transition={{ layout: springs.morph }}
+                  initial={mounted.current ? countMark.initial : false}
+                  animate={countMark.animate}
+                  exit={countMark.exit}
+                >
+                  {ISLAND_COPY.more(others)}
                 </motion.span>
               )}
-              {session.phase === "crashed" && <motion.span key="danger" className={styles.dangerDot} {...(reduced ? popMark.reduced : popMark.dot)} aria-hidden="true" />}
             </AnimatePresence>
           </motion.span>
           <AnimatePresence>{progressShown && <IslandBar key="bar" fill={bar.fill} />}</AnimatePresence>
@@ -320,26 +408,130 @@ function Island({ session }: { session: SessionState }) {
       <span className="sk-sr-only" aria-live="polite">
         {ISLAND_COPY.announce(name, sessionPhaseLabel(session))}
       </span>
-      {/* 内容结构变了（清单出没、动作行换一套按钮）时外框沿 morph 形变到新高度；动作行在底部那一层，跟着外框下沿走 */}
+      {/* 内容结构变了（清单出没、动作行换一套按钮、列表与单局互换）时外框沿 morph 形变到新高度；动作行在底部那一层，跟着外框下沿走 */}
       <Popover
         open={open && present}
         anchor={anchor}
         onClose={close}
         placement="bottom"
         autoFocus
-        aria-label={ISLAND_COPY.detailsLabel(name)}
+        aria-label={detail === null ? ISLAND_COPY.listLabel : ISLAND_COPY.detailsLabel(detail.name)}
         className={styles.detailPanel}
         layoutKey={detailKey}
-        footer={<DetailActions session={session} controls={controls} onClose={close} />}
+        footer={detail === null ? undefined : <DetailActions session={detail.session} controls={controlsFor(detail.session, detail.name)} onClose={close} layerIn={layerIn} />}
       >
-        <div ref={detailReflow} className={styles.detail}>
-          <DetailHead session={session} instance={instance} name={name} now={now} ring={progressShown} />
-          {/* 换了一次启动（taskId 变）时清单重新挂载，勾号按新的这次启动算 */}
-          <Appear>{stages && <StageList key={session.taskId} session={session} />}</Appear>
-          <LatestLogs instanceId={session.instanceId} />
-        </div>
+        {/* 列表与单局详情各是一层，按 view 换节点：新的一层从来向一侧滑入，旧的一层同帧撤掉 */}
+        <motion.div key={view} ref={detailReflow} className={styles.detail} {...layerIn}>
+          {detail === null ? (
+            <SessionList
+              now={now}
+              stopping={stopping}
+              controlsFor={controlsFor}
+              onPick={pick}
+              focusRow={(taskId) => focusOnSwap((want) => want.to === "first" || (want.to === "row" && want.taskId === taskId))}
+              loading={loading ? { taskId: session.taskId, progress: bar.smooth } : null}
+              onSettled={markSettled}
+            />
+          ) : (
+            <>
+              {/* 只剩一局时它随之退场（淡出并脱离布局），下面的内容由正文的让位接住 */}
+              <Appear itemClassName={styles.back}>
+                {multi && (
+                  <Button key="back" ref={focusOnSwap((want) => want.to === "back")} variant="ghost" size="sm" icon="chevron-left" onClick={back}>
+                    {ISLAND_COPY.backToList}
+                  </Button>
+                )}
+              </Appear>
+              {/* 收起时画的那一局才有底边进度条与推满的那一拍；别的局只在加载中画环（同一时刻只有一局在加载，它就是收起时画的那一局） */}
+              <DetailHead session={detail.session} instance={detail.instance} name={detail.name} now={now} ring={detail.session.taskId === session.taskId ? progressShown : isLoadingPhase(detail.session.phase)} />
+              {/* 换了一次启动（taskId 变）时清单重新挂载，勾号按新的这次启动算 */}
+              <Appear>{stages && <StageList key={detail.session.taskId} session={detail.session} />}</Appear>
+              <LatestLogs sessionId={detail.session.taskId} />
+            </>
+          )}
+        </motion.div>
       </Popover>
     </>
+  );
+}
+
+interface IslandFaceProps {
+  /** popLayout 把退场的那一面抽出布局时要量它，由 AnimatePresence 递进来。 */
+  ref?: Ref<HTMLSpanElement>;
+  /** 岛挂上之后才换上来的：播入场。挂载时就在的跟着整座岛入场。 */
+  enter: boolean;
+  session: SessionState;
+  instance: InstanceSummary | undefined;
+  name: string;
+  second: IslandSecond;
+  slot: readonly IslandSecond[];
+  tone: IslandTone;
+  /** 加载中时底边进度条的那条平滑，百分数直接读它。 */
+  progress: MotionValue<number> | null;
+  reduced: boolean;
+}
+
+/**
+ * 胶囊里画一局的那一面：方块、名字、第二段与状态点。收起时画的那一局换成另一个实例时整面换成新节点，与启动胶囊的阶段名换行同一口径
+ * （lineSwap，减少动画时 lineSwapFade）：旧面上移淡出，新面从下方升入。新面等画出第一帧才起步：换面多发生在点击启动的那次提交里，
+ * 那一帧可能很长，从提交就计时的话第一帧画出来时升入已走掉一截。
+ * 状态点的呼吸相位按这一面自己的点对齐：交接途中新旧两面各有一个点，共用一个引用的话旧面卸下时会把新面的引用清掉。
+ */
+function IslandFace({ ref, enter, session, instance, name, second, slot, tone, progress, reduced }: IslandFaceProps) {
+  const catalog = useBlockCatalog();
+  // 冻结挂载那一刻的值：岛挂上之后每次渲染给的都为真，已经显示着的这一面不能因此退回起点
+  const [entering] = useState(enter);
+  const painted = usePaintedOnce("face", entering);
+  const dotRef = useRef<HTMLSpanElement>(null);
+  useBreathPhase(dotRef, tone === "running");
+  return (
+    <motion.span
+      ref={ref}
+      className={styles.focus}
+      variants={reduced ? lineSwapFade : lineSwap}
+      initial={entering ? "enter" : false}
+      animate={painted ? "show" : "enter"}
+      exit="leave"
+    >
+      <span className={styles.blockFrame} aria-hidden="true">
+        {instance !== undefined && <InstanceBlock instanceId={instance.id} cover={instanceCover(instance, catalog)} width={20} />}
+      </span>
+      <span className={styles.name}>{name}</span>
+      <span className={styles.second}>
+        {/* 阶段文字一变整行换掉（旧行上移淡出、新行从下方升入，与启动胶囊的阶段名同一套），百分比与计时在行内原地走。
+            新旧两行与占宽的候选叠在同一格里交接，格宽只取候选，换行时胶囊不变宽。
+            首帧那一行跟着这一面入场，不单独播；行里只有文字、没有之后才挂载的动画元素，initial={false} 封不住别的入场 */}
+        <AnimatePresence initial={false}>
+          <motion.span
+            key={second.label === null ? "value-only" : `label:${second.label}`}
+            className={styles.face}
+            variants={reduced ? lineSwapFade : lineSwap}
+            initial="enter"
+            animate="show"
+            exit="leave"
+          >
+            <SecondText second={second} progress={progress} />
+          </motion.span>
+        </AnimatePresence>
+        {slot.map((candidate) => (
+          <span key={islandSecondText(candidate)} className={styles.reserve} aria-hidden="true">
+            <SecondText second={candidate} progress={null} />
+          </span>
+        ))}
+      </span>
+      {/* 状态点退场时立即脱离布局：外框的宽度动画按没有它的宽度量，淡完那一帧不再跳一次。
+          出没走小标记的 dot 档：从 0 弹出并淡入，退场淡出缩到 0.6；减少动画只淡入淡出 */}
+      <AnimatePresence mode="popLayout">
+        {tone === "running" && (
+          <motion.span key="running" className={styles.runningDot} {...(reduced ? popMark.reduced : popMark.dot)} aria-hidden="true">
+            {/* 呼吸在里面这层：退场的透明度写在外层的内联样式上，CSS 动画要是也挂在外层会盖过它，只能在退场时撤掉呼吸，
+                点就从呼吸中途跳回满亮再淡出。分两层后两者相乘，退场途中呼吸照常走 */}
+            <span ref={dotRef} className={styles.breathing} />
+          </motion.span>
+        )}
+        {session.phase === "crashed" && <motion.span key="danger" className={styles.dangerDot} {...(reduced ? popMark.reduced : popMark.dot)} aria-hidden="true" />}
+      </AnimatePresence>
+    </motion.span>
   );
 }
 
@@ -435,7 +627,11 @@ function HeadPhase({ session, now }: { session: SessionState; now: number }) {
   const shown = useShownSpeedSession(session);
   const detail = sessionDetail(shown, now);
   const phase = sessionPhaseLabel(shown);
-  return <p className={styles.headPhase}>{detail === null ? phase : `${phase} · ${detail}`}</p>;
+  return (
+    <p className={styles.headPhase} data-reason={shown.phase === "failed" || shown.phase === "crashed" || undefined}>
+      {detail === null ? phase : `${phase} · ${detail}`}
+    </p>
+  );
 }
 
 /** halted：加载已经结束（失败或取消）时停下的那一步，外观同未开始，不再画成进行中。 */
@@ -524,10 +720,13 @@ export const LOG_LINES = 4;
 /**
  * 详情里最近的几行日志：整座状态岛只有它订阅日志，详情收起时它不挂载。
  * 日志区常驻、高度固定为 LOG_LINES 行：首批日志常晚于详情打开才到、前几行逐批补齐，块要是随行数长高，下面的动作行会被一次次往下推。
- * 会话已清空（退场动画期间）或换成了别的实例时选择器拿不到日志：照旧画最后见过的几行，淡出途中内容不突然变空。
+ * 这一局已从列表里拿掉（退场动画期间）时选择器拿不到日志：照旧画最后见过的几行，淡出途中内容不突然变空。
  */
-function LatestLogs({ instanceId }: { instanceId: string }) {
-  const live = useLauncherSelector((s) => (s.session !== null && s.session.instanceId === instanceId ? s.session.logs : null));
+function LatestLogs({ sessionId }: { sessionId: string }) {
+  const live = useLauncherSelector((s) => {
+    const session = sessionById(s, sessionId);
+    return session === null ? null : session.logs;
+  });
   const seen = useRef<SessionState["logs"]>([]);
   if (live !== null) seen.current = live;
   const logs = seen.current;
@@ -576,6 +775,198 @@ type EndAction = "cancel" | "stop";
 function liveEndAction(phase: SessionState["phase"]): EndAction | null {
   if (isLoadingPhase(phase)) return "cancel";
   return phase === "running" ? "stop" : null;
+}
+
+/**
+ * 会话列表的布局键：行的增删时才换，浮层只在这时量布局、外框形变到新高度。行高不随阶段与行尾的按钮变：阶段文字、计时、
+ * 换一个动作按钮都在一行之内换，不换键。行退场时留在流里淡出、播完才移除，真正变矮在那次提交，settled 是那一刻记的一笔。
+ */
+export function listLayoutKey(sessions: readonly SessionState[], settled: number): string {
+  return JSON.stringify(["list", settled, ...sessions.map((s) => s.taskId)]);
+}
+
+/** 正在加载的那一局与底边进度条的那条平滑：列表里那一行的百分数直接读它，与胶囊上的同数。 */
+interface LoadingProgress {
+  taskId: string;
+  progress: MotionValue<number>;
+}
+
+/**
+ * 多于一局时详情里的列表：各局按开局先后，一行是实例名与阶段（运行中写已运行时长），点它进入那一局的详情；
+ * 行尾是这一局的动作。列表只在详情开着、且画列表时挂载，按各局除日志以外的字段订阅。
+ * 列表挂上时就在的行跟着这一层出现；之后来的行淡入并从略小处落到位，走掉的行留在流里淡出（不进 popLayout：抽出流外的末行
+ * 会挂在已经收上去的下沿之外），播完才离开布局，这时下面的行沿 morph 滑上来，与外框下沿同起同停。
+ */
+function SessionList({
+  now,
+  stopping,
+  controlsFor,
+  onPick,
+  focusRow,
+  loading,
+  onSettled,
+}: {
+  now: number;
+  stopping: ReadonlySet<string>;
+  controlsFor: (session: SessionState, name: string) => IslandControls;
+  onPick: (taskId: string) => void;
+  focusRow: (taskId: string) => (el: HTMLButtonElement | null) => void;
+  loading: LoadingProgress | null;
+  onSettled: () => void;
+}) {
+  const sessions = useLauncherSelector((s) => s.sessions, sameSessionsExceptLogs);
+  const mounted = useMounted();
+  const list = useReflow<HTMLUListElement>("morph");
+  return (
+    <>
+      <p className={styles.listTitle}>{ISLAND_COPY.listTitle(sessions.length)}</p>
+      <ul ref={list} className={styles.sessions} aria-label={ISLAND_COPY.listLabel}>
+        <AnimatePresence onExitComplete={onSettled}>
+          {sessions.map((s) => (
+            <SessionRow
+              key={s.taskId}
+              enter={mounted.current}
+              session={s}
+              now={now}
+              stopping={stopping.has(s.taskId)}
+              controlsFor={controlsFor}
+              onPick={onPick}
+              openRef={focusRow(s.taskId)}
+              progress={loading !== null && loading.taskId === s.taskId ? loading.progress : null}
+            />
+          ))}
+        </AnimatePresence>
+      </ul>
+    </>
+  );
+}
+
+/**
+ * 列表一行的阶段文字：与胶囊第二段同一套写法。加载中的那一行（同一时刻只有一局在加载，它就是胶囊上画的那一局）的百分数
+ * 读底边进度条的那条平滑，浮层开着时胶囊与这一行写同一个数。
+ */
+function RowPhaseText({ second, progress }: { second: IslandSecond; progress: MotionValue<number> | null }) {
+  if (progress === null || second.value === null) return islandSecondText(second);
+  return (
+    <>
+      {second.label !== null && `${second.label} `}
+      <PercentOf value={progress} />
+    </>
+  );
+}
+
+function SessionRow({
+  enter,
+  session,
+  now,
+  stopping,
+  controlsFor,
+  onPick,
+  openRef,
+  progress,
+}: {
+  /** 列表挂上之后才来的行：播入场。 */
+  enter: boolean;
+  session: SessionState;
+  now: number;
+  stopping: boolean;
+  controlsFor: (session: SessionState, name: string) => IslandControls;
+  onPick: (taskId: string) => void;
+  openRef: (el: HTMLButtonElement | null) => void;
+  progress: MotionValue<number> | null;
+}) {
+  const instance = useLauncherSelector((s) => findInstance(s, session.instanceId));
+  const catalog = useBlockCatalog();
+  const reduced = useReducedMotionConfig() === true;
+  // ul 的直接子项只能是 li，不能再包一层 Appear；减少动画时进出只留透明度
+  const insert = useInsertItem();
+  // 冻结挂载那一刻的值：列表挂上之后每次渲染给的都为真，已经显示着的行不能因此退回起点
+  const [entering] = useState(enter);
+  const painted = usePaintedOnce("row", entering);
+  // 退场时行留在流里淡出、播完才移除：这段时间带 inert，行里的按钮点不到、聚焦不到，读屏也不再读它
+  const present = useIsPresent();
+  const name = instanceName(session, instance);
+  const second = islandSecond(session, "wide", now, stopping);
+  const controls = controlsFor(session, name);
+  // 行尾的结束按钮与详情动作行同一规矩：结束后留在原位改为不可用，直到这一行随会话拿掉；留的是此前显示的那一个。
+  // 换成别的按钮的话，刚确认过「结束游戏」、焦点正停在它上面时按钮被抽走，焦点掉回页面
+  const live = liveEndAction(session.phase);
+  const [shownEnd, setShownEnd] = useState(live);
+  if (live !== null && live !== shownEnd) setShownEnd(live);
+  const end = live !== null ? live : session.phase === "stopped" ? shownEnd : null;
+  const ended = session.phase === "failed" || session.phase === "crashed";
+  return (
+    <motion.li
+      className={styles.session}
+      data-tone={islandTone(session)}
+      inert={!present}
+      initial={entering ? insert.initial : false}
+      animate={painted ? insert.animate : insert.initial}
+      exit={insert.exit}
+    >
+      <button ref={openRef} type="button" className={styles.sessionOpen} aria-label={ISLAND_COPY.label(name, islandSecondText(second))} onClick={() => onPick(session.taskId)}>
+        <span className={styles.blockFrame} aria-hidden="true">
+          {instance !== undefined && <InstanceBlock instanceId={instance.id} cover={instanceCover(instance, catalog)} width={20} />}
+        </span>
+        <span className={styles.sessionText}>
+          <span className={styles.sessionName}>{name}</span>
+          {/* 阶段文字一变整行换掉，与胶囊第二段同一套（lineSwap）；百分比与计时在行内原地走。新旧两行叠在同一格里交接 */}
+          <span className={styles.sessionPhase}>
+            <AnimatePresence initial={false}>
+              <motion.span
+                key={second.label === null ? "value-only" : `label:${second.label}`}
+                className={styles.sessionFace}
+                variants={reduced ? lineSwapFade : lineSwap}
+                initial="enter"
+                animate="show"
+                exit="leave"
+              >
+                <RowPhaseText second={second} progress={progress} />
+              </motion.span>
+            </AnimatePresence>
+          </span>
+        </span>
+      </button>
+      {/* 行尾换一个按钮（加载转运行、失败、崩溃）时新旧两个在原处交叉淡化，旧的脱离布局 */}
+      <Appear itemClassName={styles.rowAction}>
+        {end === "cancel" && (
+          <Button
+            key="cancel"
+            variant="secondary"
+            size="sm"
+            icon="x"
+            loading={live === "cancel" && stopping}
+            disabled={live !== "cancel"}
+            focusableWhenDisabled
+            aria-label={ISLAND_COPY.rowAction(LAUNCH_COPY.cancel, name)}
+            onClick={controls.cancel}
+          >
+            {LAUNCH_COPY.cancel}
+          </Button>
+        )}
+        {end === "stop" && (
+          <Button
+            key="stop"
+            variant="secondary"
+            size="sm"
+            icon="stop"
+            loading={live === "stop" && stopping}
+            disabled={live !== "stop"}
+            focusableWhenDisabled
+            aria-label={ISLAND_COPY.rowAction(LAUNCH_COPY.stopGame, name)}
+            onClick={controls.stop}
+          >
+            {LAUNCH_COPY.stopGame}
+          </Button>
+        )}
+        {ended && (
+          <Button key="dismiss" variant="ghost" size="sm" aria-label={ISLAND_COPY.rowAction(LAUNCH_COPY.dismiss, name)} onClick={controls.dismiss}>
+            {LAUNCH_COPY.dismiss}
+          </Button>
+        )}
+      </Appear>
+    </motion.li>
+  );
 }
 
 /** 动作行里一项的布局矩形（px），相对动作行，不含 transform 与 translate。 */
@@ -708,7 +1099,8 @@ function holdUntilClear(entering: readonly HTMLElement[], staying: readonly HTML
   });
 }
 
-function DetailActions({ session, controls, onClose }: { session: SessionState; controls: IslandControls; onClose: () => void }) {
+/** layerIn：动作行与详情正文是同一层，从列表点进来时与正文同起同停滑入。 */
+function DetailActions({ session, controls, onClose, layerIn }: { session: SessionState; controls: IslandControls; onClose: () => void; layerIn: LayerMotion }) {
   const phase = session.phase;
   // 「完整日志」「查看诊断」与修复动作先关浮层再执行
   const leave = (work: () => void) => () => {
@@ -770,7 +1162,7 @@ function DetailActions({ session, controls, onClose }: { session: SessionState; 
     requestAnimationFrame(() => holdUntilClear(entering, staying, leaving, vacating, performance.now()));
   });
   return (
-    <div ref={attach} className={styles.actions}>
+    <motion.div ref={attach} className={styles.actions} {...layerIn}>
       <Appear itemClassName={styles.action}>
         {showLogs && (
           <Button key="logs" variant="ghost" size="sm" onClick={leave(controls.openLogs)}>
@@ -803,6 +1195,6 @@ function DetailActions({ session, controls, onClose }: { session: SessionState; 
           </Button>
         )}
       </Appear>
-    </div>
+    </motion.div>
   );
 }

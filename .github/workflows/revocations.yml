@@ -1,0 +1,493 @@
+name: 吊销列表发布
+
+# 吊销列表与自更新安装包共用同一把发布公钥（.github/release-updater.pub），但签名绝不带 --app-version：
+# 可信注释里没有 version 字段、只有唯一的 file:revocations.json，使吊销签名与自更新清单签名相互隔离，互不冒充。
+# 与测试版发布流水线一样，各作业按凭据严格隔离：
+# validate 在一次性托管机上跑，不挂环境、不拿任何机密，校验格式、公网编号递增、脚本测试并生成审批摘要；
+# sign 挂 release-signing 环境（需维护者在网页上审批），只拿发布私钥，稀疏检出且不跑包管理器，签完立即回验；
+# publish-cn 只拿杭州 OSS 的 revocations 前缀凭据；publish-github 只拿仓库令牌更新固定 tag revocations；
+# publish-hk 只拿香港机的吊销推送 SSH 密钥；verify-all 不拿任何凭据，从公网三源统一读回比对字节并再次验签。
+
+# 仅手动触发，不加 push、pull_request 或 tag 触发：避免任意分支提交触及审批环境或发布渠道。
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 仅校验与构建，不签名、不发布
+        type: boolean
+        default: false
+
+# 吊销列表编号必须严格递增，同一时刻只允许一次发布运行，且不取消正在进行的发布以免三源停在半成品。
+concurrency:
+  group: revocations-publish
+  cancel-in-progress: false
+
+# 默认不给任何权限，每个作业按最小权限单独声明。
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      serial: ${{ steps.build.outputs.serial }}
+      issued-at: ${{ steps.build.outputs.issued-at }}
+      entries-count: ${{ steps.build.outputs.entries-count }}
+      list-sha256: ${{ steps.build.outputs.list-sha256 }}
+      cli-version: ${{ steps.cli-version.outputs.cli-version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 工作流脚本测试
+        run: node --test .github/scripts/*.test.mjs
+
+      - name: 校验吊销列表与公网编号递增
+        id: check
+        run: node .github/scripts/revocations.mjs validate .github/revocations/revocations.json .github/release-updater.pub
+
+      - name: 构建规范化吊销列表
+        id: build
+        run: |
+          out="$RUNNER_TEMP/revocations.json"
+          node .github/scripts/revocations.mjs build .github/revocations/revocations.json "$out"
+          echo "list=$out" >> "$GITHUB_OUTPUT"
+
+      - name: 读取锁定的签名 CLI 版本
+        id: cli-version
+        run: |
+          cli_version="$(node .github/scripts/revocations.mjs cli-version app/pnpm-lock.yaml)"
+          echo "cli-version=$cli_version" >> "$GITHUB_OUTPUT"
+
+      # 签名前维护者在 release-signing 审批界面核对的就是这份摘要：编号、签发时刻、条目数、公网旧编号与完整原文。
+      - name: 写审批摘要
+        env:
+          LIST: ${{ steps.build.outputs.list }}
+          SERIAL: ${{ steps.build.outputs.serial }}
+          ISSUED_AT: ${{ steps.build.outputs.issued-at }}
+          ENTRIES_COUNT: ${{ steps.build.outputs.entries-count }}
+          LIST_SHA256: ${{ steps.build.outputs.list-sha256 }}
+          ONLINE_MAX: ${{ steps.check.outputs.online-max-serial }}
+          CLI_VERSION: ${{ steps.cli-version.outputs.cli-version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          {
+            if [ "$DRY_RUN" = true ]; then
+              echo "## 吊销列表演练校验（不签名、不发布）"
+            else
+              echo "## 吊销列表待签发（编号 $SERIAL）"
+            fi
+            echo ""
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| 编号 serial | \`$SERIAL\` |"
+            echo "| 公网现有最高编号 | \`$ONLINE_MAX\` |"
+            echo "| 签发时刻 issued_at | \`$ISSUED_AT\` |"
+            echo "| 条目数 | \`$ENTRIES_COUNT\` |"
+            echo "| revocations.json SHA-256 | \`$LIST_SHA256\` |"
+            echo "| 签名 CLI | \`@tauri-apps/cli $CLI_VERSION\` |"
+            echo ""
+            echo "### 待签发的 revocations.json 原文"
+            echo ""
+            echo '```json'
+            cat "$LIST"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.build.outputs.list }}
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  # 发布私钥只在这个作业里出现，且仅限签名那一步。release-signing 环境要求维护者手动审批；
+  # 这里没有任何上传或推送凭据，也不跑包管理器，按锁文件 integrity 直接取出签名 CLI。
+  sign:
+    needs: validate
+    if: inputs.dry_run != true
+    runs-on: ubuntu-24.04
+    environment: release-signing
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      LIST: ${{ github.workspace }}/dist/revocations.json
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /.github/release-updater.pub
+            /.github/scripts/locked-cli.mjs
+            /.github/scripts/revocations.mjs
+            /app/pnpm-lock.yaml
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: revocations.json
+          path: dist
+
+      - name: 核对待签发列表
+        env:
+          WANT: ${{ needs.validate.outputs.list-sha256 }}
+        run: |
+          got="$(sha256sum "$LIST" | cut -d' ' -f1)"
+          if [ "$got" != "$WANT" ]; then
+            echo "::error::下载到的 revocations.json sha256 是 $got，validate 作业记下的是 $WANT"
+            exit 1
+          fi
+          echo "revocations.json sha256 $got"
+
+      - name: 按锁文件取签名 CLI
+        id: cli
+        env:
+          CLI_VERSION: ${{ needs.validate.outputs.cli-version }}
+        run: |
+          node .github/scripts/locked-cli.mjs app/pnpm-lock.yaml "$CLI_VERSION" > "$RUNNER_TEMP/tauri-cli.tsv"
+          cli_root="$RUNNER_TEMP/tauri-cli/node_modules/@tauri-apps"
+          while IFS=$'\t' read -r name integrity; do
+            tarball="$RUNNER_TEMP/$name-$CLI_VERSION.tgz"
+            curl --fail --silent --show-error --location --retry 3 --max-time 300 --output "$tarball" \
+              "https://registry.npmjs.org/@tauri-apps/$name/-/$name-$CLI_VERSION.tgz" < /dev/null
+            actual="sha512-$(openssl dgst -sha512 -binary "$tarball" | base64 -w0)"
+            if [ "$actual" != "$integrity" ]; then
+              echo "::error::@tauri-apps/$name@$CLI_VERSION 的 integrity 是 $actual，锁文件里记的是 $integrity"
+              exit 1
+            fi
+            mkdir -p "$cli_root/$name"
+            tar -xzf "$tarball" -C "$cli_root/$name" --strip-components=1
+            echo "@tauri-apps/$name@$CLI_VERSION 与锁文件一致：$integrity"
+          done < "$RUNNER_TEMP/tauri-cli.tsv"
+          test -f "$cli_root/cli/tauri.js"
+          test -f "$cli_root/cli-linux-x64-gnu/cli.linux-x64-gnu.node"
+          echo "tauri=$cli_root/cli/tauri.js" >> "$GITHUB_OUTPUT"
+
+      # 严禁传版本号参数：可信注释里不能有 version 字段，保证这份签名不能冒充自更新清单签名。
+      - name: 给吊销列表签名
+        env:
+          TAURI_CLI: ${{ steps.cli.outputs.tauri }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.RELEASE_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::环境 release-signing 里没有配置 RELEASE_UPDATER_PRIVATE_KEY" >&2
+            exit 1
+          fi
+          node "$TAURI_CLI" signer sign --password '' "$LIST"
+          test -s "$LIST.sig"
+
+      - name: 按发布公钥回验签名
+        run: node .github/scripts/revocations.mjs verify .github/release-updater.pub "$LIST" "$LIST.sig"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ env.LIST }}.sig
+          archive: false
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90
+
+  # 仅持有杭州 OSS 吊销前缀的上传凭据，覆盖写入 revocations/revocations.json 与 .sig 后从公网读回核对。
+  publish-cn:
+    needs: [validate, sign]
+    if: inputs.dry_run != true
+    runs-on: ubuntu-24.04
+    environment: revocations-cn
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      LIST: ${{ github.workspace }}/dist/revocations.json
+      SIG: ${{ github.workspace }}/dist/revocations.json.sig
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: revocations.json
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: revocations.json.sig
+          path: dist
+
+      - name: 核对列表与签名
+        env:
+          WANT: ${{ needs.validate.outputs.list-sha256 }}
+        run: |
+          got="$(sha256sum "$LIST" | cut -d' ' -f1)"
+          if [ "$got" != "$WANT" ]; then
+            echo "::error::revocations.json sha256 是 $got，期望 $WANT"
+            exit 1
+          fi
+          node .github/scripts/revocations.mjs verify .github/release-updater.pub "$LIST" "$SIG"
+
+      - name: 上传到杭州 OSS
+        env:
+          OSS_CN_ACCESS_KEY_ID: ${{ secrets.OSS_CN_ACCESS_KEY_ID }}
+          OSS_CN_ACCESS_KEY_SECRET: ${{ secrets.OSS_CN_ACCESS_KEY_SECRET }}
+        run: |
+          if [ -z "$OSS_CN_ACCESS_KEY_ID" ] || [ -z "$OSS_CN_ACCESS_KEY_SECRET" ]; then
+            echo "::error::环境 revocations-cn 里缺少 OSS_CN_ACCESS_KEY_ID 或 OSS_CN_ACCESS_KEY_SECRET" >&2
+            exit 1
+          fi
+          aws_version="$(aws --version 2>&1)"
+          if ! [[ "$aws_version" =~ ^aws-cli/2\. ]]; then
+            echo "::error::需要 aws-cli 2.x，实际是 $aws_version" >&2
+            exit 1
+          fi
+          export AWS_CONFIG_FILE="$RUNNER_TEMP/aws-config"
+          cat > "$AWS_CONFIG_FILE" <<'EOF'
+          [profile oss]
+          request_checksum_calculation = when_required
+          response_checksum_validation = when_required
+          retry_mode = standard
+          max_attempts = 5
+          s3 =
+            addressing_style = virtual
+          EOF
+          IFS=$'\t' read -r bucket endpoint region list_key sig_key < <(node .github/scripts/revocations.mjs cn-target)
+          upload_one() {
+            local file="$1" key="$2" content_type="$3" md5
+            md5="$(openssl md5 -binary "$file" | base64)"
+            AWS_PROFILE=oss AWS_ACCESS_KEY_ID="$OSS_CN_ACCESS_KEY_ID" AWS_SECRET_ACCESS_KEY="$OSS_CN_ACCESS_KEY_SECRET" \
+              aws s3api put-object \
+              --endpoint-url "$endpoint" \
+              --region "$region" \
+              --bucket "$bucket" \
+              --key "$key" \
+              --body "$file" \
+              --content-type "$content_type" \
+              --cache-control 'public, max-age=300, must-revalidate' \
+              --content-md5 "$md5" \
+              --cli-connect-timeout 30 \
+              --cli-read-timeout 120 \
+              --no-cli-pager
+          }
+          upload_one "$SIG" "$sig_key" "text/plain; charset=utf-8"
+          upload_one "$LIST" "$list_key" "application/json; charset=utf-8"
+
+      - name: 经公网读回杭州 OSS
+        run: node .github/scripts/revocations.mjs readback --only cn .github/release-updater.pub "$LIST" "$SIG"
+
+  # 仅持有仓库写权限令牌，将列表与签名更新到固定 tag revocations 的 Release 后从公网读回核对。
+  publish-github:
+    needs: [validate, sign]
+    if: inputs.dry_run != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      LIST: ${{ github.workspace }}/dist/revocations.json
+      SIG: ${{ github.workspace }}/dist/revocations.json.sig
+      SERIAL: ${{ needs.validate.outputs.serial }}
+      ISSUED_AT: ${{ needs.validate.outputs.issued-at }}
+      LIST_SHA256: ${{ needs.validate.outputs.list-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: revocations.json
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: revocations.json.sig
+          path: dist
+
+      - name: 核对列表与签名
+        run: |
+          got="$(sha256sum "$LIST" | cut -d' ' -f1)"
+          if [ "$got" != "$LIST_SHA256" ]; then
+            echo "::error::revocations.json sha256 是 $got，期望 $LIST_SHA256"
+            exit 1
+          fi
+          node .github/scripts/revocations.mjs verify .github/release-updater.pub "$LIST" "$SIG"
+
+      - name: 更新 GitHub Release 固定 tag revocations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          notes="$RUNNER_TEMP/revocations-notes.md"
+          {
+            echo "当前吊销列表编号：$SERIAL"
+            echo ""
+            echo "- 签发时刻：$ISSUED_AT"
+            echo "- revocations.json SHA-256：\`$LIST_SHA256\`"
+            echo "- 签名文件：\`revocations.json.sig\`"
+          } > "$notes"
+          if gh release view revocations >/dev/null 2>&1; then
+            gh release upload revocations "$SIG" "$LIST" --clobber
+            gh release edit revocations --title "吊销列表" --notes-file "$notes"
+          else
+            gh release create revocations "$SIG" "$LIST" \
+              --target "$GITHUB_SHA" \
+              --title "吊销列表" \
+              --notes-file "$notes"
+          fi
+
+      - name: 经公网读回 GitHub Release
+        run: node .github/scripts/revocations.mjs readback --only github .github/release-updater.pub "$LIST" "$SIG"
+
+  # 仅持有香港机吊销列表专用推送密钥（authorized_keys 绑定强制命令，只能原子替换 /updates/revocations/ 下两文件）。
+  publish-hk:
+    needs: [validate, sign]
+    if: inputs.dry_run != true
+    runs-on: ubuntu-24.04
+    environment: revocations-hk
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      LIST: ${{ github.workspace }}/dist/revocations.json
+      SIG: ${{ github.workspace }}/dist/revocations.json.sig
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: revocations.json
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: revocations.json.sig
+          path: dist
+
+      - name: 核对列表与签名
+        env:
+          WANT: ${{ needs.validate.outputs.list-sha256 }}
+        run: |
+          got="$(sha256sum "$LIST" | cut -d' ' -f1)"
+          if [ "$got" != "$WANT" ]; then
+            echo "::error::revocations.json sha256 是 $got，期望 $WANT"
+            exit 1
+          fi
+          node .github/scripts/revocations.mjs verify .github/release-updater.pub "$LIST" "$SIG"
+
+      - name: 推送到香港机
+        env:
+          HK_REVOCATIONS_SSH_KEY: ${{ secrets.HK_REVOCATIONS_SSH_KEY }}
+        run: |
+          if [ -z "$HK_REVOCATIONS_SSH_KEY" ]; then
+            echo "::error::环境 revocations-hk 里没有配置 HK_REVOCATIONS_SSH_KEY" >&2
+            exit 1
+          fi
+          known_hosts=".github/petalfall-hk.known_hosts"
+          test -f "$known_hosts"
+          bundle="$RUNNER_TEMP/hk-revocations-bundle.json"
+          node .github/scripts/revocations.mjs bundle "$LIST" "$SIG" "$bundle"
+          key_file="$RUNNER_TEMP/hk-revocations-key"
+          trap 'rm -f "$key_file"' EXIT
+          private_key="${HK_REVOCATIONS_SSH_KEY//$'\r'/}"
+          private_key="$(printf '%s' "$private_key")"
+          (umask 077 && printf '%s\n' "$private_key" > "$key_file")
+          unset private_key
+          chmod 600 "$key_file"
+
+          max_attempts=3
+          retry_delay=5
+          attempt=1
+          while :; do
+            status=0
+            remote_out="$(ssh -T \
+              -o IdentitiesOnly=yes \
+              -o IdentityAgent=none \
+              -o BatchMode=yes \
+              -o ConnectTimeout=30 \
+              -o ServerAliveInterval=15 \
+              -o ServerAliveCountMax=4 \
+              -o StrictHostKeyChecking=yes \
+              -o GlobalKnownHostsFile=/dev/null \
+              -o UserKnownHostsFile="$known_hosts" \
+              -i "$key_file" \
+              petalfall-pub@8.210.200.215 < "$bundle")" || status=$?
+            if [ "$status" -eq 0 ]; then
+              break
+            fi
+            if [ "$status" -ne 255 ]; then
+              echo "::error::香港机强制命令以 $status 退出，拒绝收下本次吊销列表" >&2
+              exit "$status"
+            fi
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              echo "::error::ssh 连了 $attempt 次都以 255 退出，香港机吊销列表未推送成功" >&2
+              exit "$status"
+            fi
+            echo "::warning::ssh 第 $attempt 次以 255 退出，${retry_delay} 秒后重试" >&2
+            sleep "$retry_delay"
+            attempt=$(( attempt + 1 ))
+          done
+          rm -f "$key_file"
+
+          want_list_sha="$(sha256sum < "$LIST" | cut -d' ' -f1)"
+          want_sig_sha="$(sha256sum < "$SIG" | cut -d' ' -f1)"
+          IFS=$'\t' read -r got_list_sha got_sig_sha <<< "$remote_out"
+          if [ "$got_list_sha" != "$want_list_sha" ] || [ "$got_sig_sha" != "$want_sig_sha" ]; then
+            echo "::error::香港机回显的摘要为 ${remote_out}，本地应为 ${want_list_sha}<TAB>${want_sig_sha}" >&2
+            exit 1
+          fi
+          echo "香港机已写入吊销列表：list $got_list_sha，sig $got_sig_sha"
+
+      - name: 经公网读回香港主源
+        run: node .github/scripts/revocations.mjs readback --only hk .github/release-updater.pub "$LIST" "$SIG"
+
+  # 三源全部发布后，在不带任何凭据的独立作业里从公网三处统一匿名读回比对字节并验签。
+  verify-all:
+    needs: [validate, sign, publish-cn, publish-github, publish-hk]
+    if: inputs.dry_run != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      LIST: ${{ github.workspace }}/dist/revocations.json
+      SIG: ${{ github.workspace }}/dist/revocations.json.sig
+      SERIAL: ${{ needs.validate.outputs.serial }}
+      LIST_SHA256: ${{ needs.validate.outputs.list-sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: revocations.json
+          path: dist
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: revocations.json.sig
+          path: dist
+
+      - name: 三源公网读回核对
+        run: |
+          got="$(sha256sum "$LIST" | cut -d' ' -f1)"
+          if [ "$got" != "$LIST_SHA256" ]; then
+            echo "::error::revocations.json sha256 是 $got，期望 $LIST_SHA256"
+            exit 1
+          fi
+          node .github/scripts/revocations.mjs readback .github/release-updater.pub "$LIST" "$SIG"
+          echo "吊销列表编号 $SERIAL 已在三处公网来源读回一致（sha256 $LIST_SHA256）。" >> "$GITHUB_STEP_SUMMARY"

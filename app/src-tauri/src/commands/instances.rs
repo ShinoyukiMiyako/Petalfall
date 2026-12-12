@@ -10,20 +10,24 @@
 //! 移动只读基底，基底的游戏已经跑起来时照样能移它上面的实例。
 
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use petalfall_core::folders::{same_path, validate_game_dir};
-use petalfall_core::instance_install::{Unrepairable, UnrepairableKind};
+use petalfall_core::instance_install::{
+    LoaderRefusal, RepairRefusal, SpecSource, UnknownLoader, UnrepairableKind,
+};
 use petalfall_core::{
-    is_safe_instance_id, BackupKind, CoreError, CoverBackground, CoverImageSlot, DeletionPreview,
-    Disposer, EventSink, GameSlot, IncompleteKind, IncompleteMarker, IncompleteOutcome,
-    InstanceContent, InstanceError, InstanceInstallOutcome, InstanceRequest, InstanceSummary,
-    InstanceVersion, IsolationOverride, JavaSelection, LevelInfo, LoaderChoice, LoaderKind,
-    ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp, MoveOutcome, MovePreview,
-    MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable, RecycleBin,
-    RepairOutcome, Resolution, TemplateInfo, TemplateOutcome, TemplateSkip, TextureService,
-    VersionSettings, WorldBackup, WorldBackupList, WorldEntry, WorldScope,
+    is_safe_instance_id, BackupKind, BrokenReason, CoreError, CoverBackground, CoverImageSlot,
+    DeletionPreview, Disposer, EventSink, FailureReason, FileFault, GameSessions, IncompleteKind,
+    IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent, InstanceError,
+    InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion, IsolationOverride,
+    JavaSelection, LevelInfo, LoaderChoice, LoaderKind, ManifestOverview, MarkerError,
+    MarkerSettlement, MoveFollowUp, MoveFollowUpReason, MoveOutcome, MovePreview, MoveRecovery,
+    MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable, RecycleBin, RepairOutcome,
+    Resolution, TemplateInfo, TemplateOutcome, TemplateSkip, TextureService, VersionSettings,
+    WorldBackup, WorldBackupList, WorldEntry, WorldScope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -68,6 +72,11 @@ pub enum InstanceActivity {
     /// 移到其他游戏目录：整个实例目录连同它的存档备份挪走。继承链上的基底以 inherited 一并占住，只读：要读它们的
     /// 版本 JSON 与客户端 jar 补到目标里。
     Moving,
+    /// 复制：整份读实例目录。只与另一份复制、被当作基底并行（基底占用只在启动、补全、导入时写 natives 与客户端 jar；
+    /// natives 不随复制，客户端 jar 写到一半时副本启动会照常核对并补下）。
+    Cloning,
+    /// 升级游戏版本或回滚升级：重写版本 JSON、客户端 jar 与 Mod，与一切互斥。
+    Upgrading,
 }
 
 impl InstanceActivity {
@@ -83,6 +92,8 @@ impl InstanceActivity {
             InstanceActivity::Inherited => "被其他实例使用",
             InstanceActivity::BackingUp => "备份或恢复存档",
             InstanceActivity::Moving => "移动到其他游戏目录",
+            InstanceActivity::Cloning => "复制",
+            InstanceActivity::Upgrading => "升级游戏版本",
         }
     }
 
@@ -93,16 +104,20 @@ impl InstanceActivity {
     /// 与任何事都互斥，否则改动会按旧路径把目录重新建出来。被别的实例当作基底时，基底照样能改动、备份，
     /// 几个实例也可以同时以它为基底；挪走或重写它的目录则会让那些实例丢掉客户端 jar 与 natives。基底自己的
     /// 启动与运行也与基底占用互斥：游戏映射着 natives，补全或导入要重写它们时会写到一半报 IO 错误，提前报
-    /// `instance_busy` 比让任务半路失败好。占用槽全局只跑一个游戏，「基底运行时启动加载器实例」本来就走不到，
-    /// 被挡住的只有补全与导入。移动只读基底的版本 JSON 与客户端 jar，基底的游戏已经跑起来时与它并行，
-    /// 这张表之外另行放行（[`Hold::admits`]）。
+    /// `instance_busy` 比让任务半路失败好。基底与以它为基底的实例同开由这张表本身挡住（Inherited 与
+    /// Launching、Running 不兼容），与会话表同时放几局无关。移动只读基底的版本 JSON 与客户端 jar，基底的游戏
+    /// 已经跑起来时与它并行，这张表之外另行放行（[`Hold::admits`]）。
     ///
     /// 备份与恢复只碰 saves 下的一个存档与游戏目录里的备份区，和 Mod 改动、基底占用都不相交；游戏开着时
     /// 存档随时在写，打包出来的是半截，恢复则会被游戏下次保存覆盖，所以与启动、运行互斥。它的兼容集合比
     /// 「运行」宽，游戏退出后可以原地从「运行」转成它。数据包写进存档目录，是改动里的例外，由
     /// [`InstanceLocks::write_saves`] 另记一笔，两边互相看。
+    ///
+    /// 复制只读实例目录，几份复制可以同时读同一个实例；被当作基底时别的实例只写 natives 与客户端 jar，natives 不随
+    /// 复制，客户端 jar 复制到半截时副本启动会照常核对并补下，所以也并行。其余的事会在复制途中改动要复制的文件，
+    /// 与它互斥。升级游戏版本与回滚升级重写版本 JSON、客户端 jar 与 Mod，与一切互斥。
     fn compatible_with(self, other: Self) -> bool {
-        use InstanceActivity::{BackingUp, Inherited, Launching, Modifying, Running};
+        use InstanceActivity::{BackingUp, Cloning, Inherited, Launching, Modifying, Running};
         matches!(
             (self, other),
             (
@@ -111,6 +126,8 @@ impl InstanceActivity {
             ) | (Launching | Running | BackingUp, Modifying)
                 | (Inherited, Modifying | BackingUp | Inherited)
                 | (BackingUp, Inherited)
+                | (Cloning, Cloning | Inherited)
+                | (Inherited, Cloning)
         )
     }
 
@@ -127,7 +144,9 @@ impl InstanceActivity {
             | InstanceActivity::Launching
             | InstanceActivity::Running
             | InstanceActivity::BackingUp
-            | InstanceActivity::Moving => 0,
+            | InstanceActivity::Moving
+            | InstanceActivity::Cloning
+            | InstanceActivity::Upgrading => 0,
         }
     }
 }
@@ -654,16 +673,14 @@ pub(crate) fn busy(id: &str, activity: InstanceActivity) -> CommandError {
 
 /// 实例领域的门面错误：依赖冲突单独成码，其余照通用映射（参数类问题在那里统一报 `invalid_argument`），
 /// 并补上实例 id 等定位信息。
-fn instance_error(err: CoreError) -> CommandError {
+pub(crate) fn instance_error(err: CoreError) -> CommandError {
     let message = err.to_string();
     let (code, detail) = match &err {
         CoreError::Instance(InstanceError::HasDependents { id, dependents }) => (
             code::INSTANCE_HAS_DEPENDENTS,
             json!({ "id": id, "dependents": dependents }),
         ),
-        CoreError::Instance(
-            InstanceError::NotRepairable { id, reason } | InstanceError::Broken { id, reason },
-        ) => {
+        CoreError::Instance(InstanceError::Broken { id, reason }) => {
             let extra = json!({ "id": id, "reason": reason });
             let mut mapped = CommandError::from(err);
             merge_detail(&mut mapped, extra);
@@ -691,7 +708,7 @@ fn merge_detail(err: &mut CommandError, extra: Value) {
     }
 }
 
-fn invalid_field(field: &str, reason: &str, message: impl Into<String>) -> CommandError {
+pub(crate) fn invalid_field(field: &str, reason: &str, message: impl Into<String>) -> CommandError {
     CommandError::invalid_argument(message).with_detail(json!({ "field": field, "reason": reason }))
 }
 
@@ -713,11 +730,141 @@ pub struct InstallSpecDto {
     pub loader_version: Option<String>,
 }
 
+/// 安装内容转给前端的形状；`use_template` 只在后端重装时用，不给前端。
+pub(crate) fn install_spec_dto(spec: &InstallSpec) -> InstallSpecDto {
+    InstallSpecDto {
+        mc_version: spec.mc_version.clone(),
+        loader: spec.loader.clone(),
+        loader_version: spec.loader_version.clone(),
+    }
+}
+
+/// 版本 JSON 为什么用不了：种类加参数，句子由界面按语言写。`message` 是后端的中文原文，`cause` 是其中不含中文的
+/// 那一层（解析器或系统给的原因），中文以外的语言拿它拼句子。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BrokenReasonDto {
+    /// 目录里没有与实例同名的版本 JSON。
+    MissingJson,
+    /// 不是合法的 UTF-8 或 JSON。
+    Parse { message: String, cause: String },
+    /// 读盘出错。
+    Unreadable {
+        message: String,
+        path: String,
+        cause: String,
+    },
+}
+
+impl From<&BrokenReason> for BrokenReasonDto {
+    fn from(reason: &BrokenReason) -> Self {
+        match reason {
+            BrokenReason::MissingJson => Self::MissingJson,
+            BrokenReason::Parse { message, cause } => Self::Parse {
+                message: message.clone(),
+                cause: cause.clone(),
+            },
+            BrokenReason::Unreadable(fault) => Self::Unreadable {
+                message: fault.message.clone(),
+                path: fault.path.display().to_string(),
+                cause: fault.cause.clone(),
+            },
+        }
+    }
+}
+
+/// 补全为什么修不好一个 broken 实例。界面按种类分支，句子由它与 `broken_reason` 拼出；对它发起补全时报的
+/// `detail.reason` 带着同一个判定（[`RepairRefusalDto::Unrepairable`]）。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UnrepairableDto {
+    /// 版本 JSON 读盘出错，文件可能完好：放开占用或修好权限后重新扫描就读得出来；没有未完成标记的就此恢复，带着
+    /// install 或 repair 标记的扫完还要再修复一次。
+    Unreadable,
+    /// 版本 JSON 缺失或损坏，又没有安装记录可照着重装。
+    NoRecord {
+        /// 把实例改成这个名字就能认出目录里的那份版本 JSON：只在目录里恰有一份名字对不上的版本 JSON、实例又改得成
+        /// 那个名字时非空。
+        rename_to: Option<String>,
+    },
+    /// 版本 JSON 缺失或损坏，记着当初安装内容的文件里，加载器又认不出来。
+    UnknownLoader {
+        /// marker（未完成标记）/ record（安装记录）。
+        source: &'static str,
+        /// 文件里写的加载器，原样。
+        loader: String,
+    },
+    /// 整合包没有导入完。
+    Modpack,
+}
+
+impl From<UnrepairableKind> for UnrepairableDto {
+    fn from(kind: UnrepairableKind) -> Self {
+        match kind {
+            UnrepairableKind::Unreadable => Self::Unreadable,
+            UnrepairableKind::NoRecord { rename_to } => Self::NoRecord { rename_to },
+            UnrepairableKind::UnknownLoader(UnknownLoader { source, loader }) => {
+                Self::UnknownLoader {
+                    source: match source {
+                        SpecSource::Marker => "marker",
+                        SpecSource::Record => "record",
+                    },
+                    loader,
+                }
+            }
+            UnrepairableKind::Modpack => Self::Modpack,
+        }
+    }
+}
+
+/// 补全或重新安装加载器为什么被拒（instance_failed 的 `detail.reason`）：种类加参数，句子由界面按语言写，中文原文在
+/// 错误的 `message` 里。`loader` 都是加载器显示名。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RepairRefusalDto {
+    /// 与实例列表的 `unrepairable`、`broken_reason` 同形状，句子也由两者拼出。
+    Unrepairable {
+        unrepairable: UnrepairableDto,
+        /// 判定只看未完成标记、用不上版本 JSON 时为 null。
+        broken_reason: Option<BrokenReasonDto>,
+    },
+    /// 装着外部安装器写进来的加载器，重新安装会把它丢掉。
+    ExternalLoader { loader: &'static str },
+    /// 一个加载器都没装。
+    NoLoader,
+    /// 读不出加载器的版本号。
+    LoaderVersion { loader: &'static str },
+    /// 读不出游戏版本号。
+    GameVersion,
+}
+
+impl From<&RepairRefusal> for RepairRefusalDto {
+    fn from(refusal: &RepairRefusal) -> Self {
+        match refusal {
+            RepairRefusal::Unrepairable { verdict, broken } => Self::Unrepairable {
+                unrepairable: verdict.kind.clone().into(),
+                broken_reason: broken.as_ref().map(BrokenReasonDto::from),
+            },
+            RepairRefusal::Loader(LoaderRefusal::External(kind)) => Self::ExternalLoader {
+                loader: kind.as_str(),
+            },
+            RepairRefusal::Loader(LoaderRefusal::NotInstalled) => Self::NoLoader,
+            RepairRefusal::Loader(LoaderRefusal::NoVersion(choice)) => Self::LoaderVersion {
+                loader: choice.display_name(),
+            },
+            RepairRefusal::GameVersion => Self::GameVersion,
+        }
+    }
+}
+
 /// 未完成标记里记下的错误。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MarkerErrorDto {
     pub code: String,
     pub message: String,
+    /// 只在 code 为 marker_unreadable 时有：`{ path, cause }`，标记文件与底层给的原因。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Value>,
 }
 
 /// 实例的未完成状态。
@@ -762,20 +909,11 @@ pub struct InstanceDto {
     /// ready：版本 JSON 可用；broken：缺失或损坏，见 broken_reason。只说版本 JSON，安装写到一半时也是 ready：
     /// 判断能不能用要同时看 incomplete 为空。
     pub status: &'static str,
-    pub broken_reason: Option<String>,
-    /// 补全修不好的原因，与对它发起补全时报的 `detail.reason` 逐字相同；只有 broken 且补全会被拒绝时非空，
-    /// 修得好的 broken 实例与 ready 实例为 null。版本 JSON 读不出来时一律非空：未完成标记是 modpack 的是重新导入
-    /// 那句，其余不论标记是不是 install、有没有安装记录都是「无法读取版本 JSON：」后接读盘错误与系统给的原因；
-    /// 补全时再读一次，系统给的原因可能与列表那一次不同，两边只在这一段可能差开。
-    pub unrepairable_reason: Option<String>,
-    /// 补全为什么修不好，与 unrepairable_reason 同有同无：unreadable（版本 JSON 读盘出错，文件可能完好，放开占用或
-    /// 修好权限后重新扫描就读得出来；没有未完成标记的就此恢复，带着 install 或 repair 标记的扫完还要再修复一次）/
-    /// no_record（版本 JSON 缺失或损坏，又没有安装记录可照着重装）/ modpack（整合包
-    /// 没有导入完）。界面按它分支，不解析原因的文字。
-    pub unrepairable_kind: Option<&'static str>,
-    /// 原因里点出的改名目标：只在 unrepairable_kind 为 no_record、实例目录里恰有一份名字对不上的版本 JSON、实例又
-    /// 改得成那个名字时非空，把实例改成它就能认出那份文件。
-    pub rename_to: Option<String>,
+    pub broken_reason: Option<BrokenReasonDto>,
+    /// 补全修不好的判定，只有 broken 且补全会被拒绝时非空，修得好的 broken 实例与 ready 实例为 null。版本 JSON
+    /// 读不出来时一律非空：未完成标记是 modpack 的是 modpack，其余不论标记是不是 install、有没有安装记录都是
+    /// unreadable。补全时再读一次，系统给的原因可能与列表那一次不同，两边只在这一段可能差开。
+    pub unrepairable: Option<UnrepairableDto>,
     /// 原版版本号；识别不出或 broken 时为 null。
     pub mc_version: Option<String>,
     pub loaders: Vec<LoaderDto>,
@@ -809,21 +947,23 @@ pub struct InstanceDto {
     /// 实例设置里的最大内存 MB；null 为跟随全局（或设置读不出）。
     pub memory_mb: Option<u32>,
     /// 实例设置文件读不出来的原因；此时 description、cover、memory_mb 为 null。
-    pub settings_error: Option<String>,
+    pub settings_error: Option<FailureReason>,
     /// 从整合包导入的实例记下的整合包；不是整合包实例或记录读不出时为 null。
     pub modpack: Option<InstanceModpackDto>,
     /// 整合包记录读不出来的原因。
-    pub modpack_error: Option<String>,
+    pub modpack_error: Option<FailureReason>,
+    /// 是否订阅了自托管签名整合包（实例 `.petalfall/pack-sync-signed.json` 存在）。
+    pub signed_pack: bool,
     /// 最近一次崩溃的 Unix 毫秒；没崩溃过或记录读不出时为 null。
     pub last_crash_at: Option<u64>,
     /// 崩溃记录读不出来的原因。
-    pub last_crash_error: Option<String>,
+    pub last_crash_error: Option<FailureReason>,
     pub incomplete: Option<IncompleteDto>,
     /// 实例目录的创建时刻（Unix 毫秒）；文件系统不记录或目录读不出时为 null。
     pub created_at: Option<u64>,
     /// 实例目录或工作目录读不出来的原因；此时 created_at 或 mod_count、world_count、resource_pack_count、
     /// isolated 为 null。
-    pub dir_error: Option<String>,
+    pub dir_error: Option<FailureReason>,
     /// 实例此刻在做的事；空闲为 null。
     pub activity: Option<InstanceActivity>,
     /// 正以它为基底的实例（有几个时为最早占到的那个）；没有被别的实例当作基底时为 null。
@@ -837,7 +977,7 @@ pub struct InstanceDto {
     /// 上次游玩结束的 Unix 毫秒；没玩过或游玩记录读不出时为 null。
     pub last_played_at: Option<u64>,
     /// 游玩记录读不出来的原因。
-    pub play_error: Option<String>,
+    pub play_error: Option<FailureReason>,
 }
 
 /// 挡着基底占用的基底：哪个版本、在做什么。形状与这时 `instance_busy` 的 detail 相同。
@@ -1030,20 +1170,23 @@ pub struct MovePreviewDto {
     pub blockers: Vec<Value>,
 }
 
-/// 移动完成后没跟过去、要提示玩家的一项。
+/// 移动完成后没跟过去、要提示玩家的一项。原因是种类加参数，前端按当前语言写成句子。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MoveFollowUpDto {
     /// 游玩记录没挪过去，已记下待补。
-    PlayRecords { reason: String },
+    PlayRecords { reason: MoveFollowUpReason },
     /// 存档备份没挪过去，留在原游戏目录。
-    WorldBackups { reason: String },
+    WorldBackups { reason: MoveFollowUpReason },
     /// 目标游戏目录的依赖版本记录里没能去掉它，那边的实例库可能不列它，下次启动再去。
-    BaseRecord { reason: String },
+    BaseRecord { reason: MoveFollowUpReason },
     /// 原游戏目录里的旧文件没删干净，下次启动再清。
-    Cleanup { path: String, reason: String },
+    Cleanup {
+        path: String,
+        reason: MoveFollowUpReason,
+    },
     /// 实例已经移好，配置没存上：原目录的侧栏固定与当前选中还在，目标也还没记进游戏目录列表，下次启动补上。
-    Config { reason: String },
+    Config { reason: MoveFollowUpReason },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1149,6 +1292,9 @@ pub struct InstallResultDto {
     pub natives: u32,
     /// 套默认设置的结果；没请求套用时为 null。
     pub template: Option<TemplateOutcomeDto>,
+    /// 没下完、先放过的资源文件数，启动前会再补；一个都没缺时不带这个键。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_assets: Option<NonZeroUsize>,
 }
 
 /// 补全的结果。
@@ -1159,6 +1305,9 @@ pub struct RepairResultDto {
     pub libraries: usize,
     pub assets: usize,
     pub natives: u32,
+    /// 没下完、先放过的资源文件数，启动前会再补；一个都没缺时不带这个键。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_assets: Option<NonZeroUsize>,
 }
 
 /// 一个可选的加载器版本。
@@ -1185,11 +1334,12 @@ pub struct LatestDto {
     pub snapshot: String,
 }
 
-/// 拉不到支持列表的加载器。
+/// 拉不到支持列表的加载器：加载器加上与命令错误同形状的错误码、正文与细节，界面按码给出当前语言的说法。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LoaderErrorDto {
     pub loader: &'static str,
-    pub message: String,
+    #[serde(flatten)]
+    pub error: CommandError,
 }
 
 /// 版本清单与各版本支持的加载器。
@@ -1201,11 +1351,11 @@ pub struct ManifestDto {
     pub loader_errors: Vec<LoaderErrorDto>,
     /// 有数据来自离线缓存时，最旧那份缓存的时刻（Unix 毫秒）；全部新鲜时为 null。
     pub stale_since: Option<u64>,
-    /// 退回缓存的原因。
-    pub fetch_error: Option<String>,
+    /// 退回缓存的原因，与命令错误同形状。
+    pub fetch_error: Option<CommandError>,
 }
 
-fn loader_kind_key(kind: LoaderKind) -> &'static str {
+pub(crate) fn loader_kind_key(kind: LoaderKind) -> &'static str {
     match kind {
         LoaderKind::Fabric => "fabric",
         LoaderKind::Quilt => "quilt",
@@ -1216,18 +1366,11 @@ fn loader_kind_key(kind: LoaderKind) -> &'static str {
     }
 }
 
-fn incomplete_dto(marker: Readable<IncompleteMarker>) -> IncompleteDto {
+pub(crate) fn incomplete_dto(marker: &Readable<IncompleteMarker, FileFault>) -> IncompleteDto {
     match marker {
         Readable::Read(marker) => {
-            let (kind, spec) = match marker.kind {
-                IncompleteKind::Install { spec } => (
-                    "install",
-                    Some(InstallSpecDto {
-                        mc_version: spec.mc_version,
-                        loader: spec.loader,
-                        loader_version: spec.loader_version,
-                    }),
-                ),
+            let (kind, spec) = match &marker.kind {
+                IncompleteKind::Install { spec } => ("install", Some(install_spec_dto(spec))),
                 IncompleteKind::Repair => ("repair", None),
                 IncompleteKind::Modpack { .. } => ("modpack", None),
             };
@@ -1240,20 +1383,25 @@ fn incomplete_dto(marker: Readable<IncompleteMarker>) -> IncompleteDto {
                 },
                 started_at: Some(marker.started_at),
                 spec,
-                error: marker.error.map(|e| MarkerErrorDto {
-                    code: e.code,
-                    message: e.message,
+                error: marker.error.as_ref().map(|e| MarkerErrorDto {
+                    code: e.code.clone(),
+                    message: e.message.clone(),
+                    detail: None,
                 }),
             }
         }
-        Readable::Unreadable(message) => IncompleteDto {
+        Readable::Unreadable(fault) => IncompleteDto {
             kind: "unknown",
             outcome: "unknown",
             started_at: None,
             spec: None,
             error: Some(MarkerErrorDto {
                 code: "marker_unreadable".to_owned(),
-                message,
+                message: fault.message.clone(),
+                detail: Some(json!({
+                    "path": fault.path.display().to_string(),
+                    "cause": fault.cause,
+                })),
             }),
         },
     }
@@ -1299,24 +1447,13 @@ fn instance_dto(
         ),
         Readable::Unreadable(error) => (None, None, Some(error)),
     };
-    let (unrepairable_reason, unrepairable_kind, rename_to) = match summary.unrepairable {
-        Some(Unrepairable { kind, reason }) => {
-            let (kind, rename_to) = match kind {
-                UnrepairableKind::Unreadable => ("unreadable", None),
-                UnrepairableKind::NoRecord { rename_to } => ("no_record", rename_to),
-                UnrepairableKind::Modpack => ("modpack", None),
-            };
-            (Some(reason), Some(kind), rename_to)
-        }
-        None => (None, None, None),
-    };
     let mut dto = InstanceDto {
         id: summary.id,
         status: "ready",
         broken_reason: None,
-        unrepairable_reason,
-        unrepairable_kind,
-        rename_to,
+        unrepairable: summary
+            .unrepairable
+            .map(|refused| UnrepairableDto::from(refused.kind)),
         mc_version: None,
         loaders: Vec::new(),
         release_type: None,
@@ -1338,9 +1475,10 @@ fn instance_dto(
         settings_error,
         modpack,
         modpack_error,
+        signed_pack: summary.signed_pack,
         last_crash_at,
         last_crash_error,
-        incomplete: summary.incomplete.map(incomplete_dto),
+        incomplete: summary.incomplete.as_ref().map(incomplete_dto),
         created_at: summary.created_at,
         dir_error: summary.dir_error,
         activity,
@@ -1375,7 +1513,7 @@ fn instance_dto(
         }
         InstanceVersion::Broken(reason) => {
             dto.status = "broken";
-            dto.broken_reason = Some(petalfall_core::broken_reason_text(&reason));
+            dto.broken_reason = Some(BrokenReasonDto::from(&reason));
         }
     }
     dto
@@ -1508,6 +1646,7 @@ fn install_result_dto(outcome: InstanceInstallOutcome) -> InstallResultDto {
         assets: outcome.assets,
         natives: outcome.natives,
         template: outcome.template.map(TemplateOutcomeDto::from),
+        missing_assets: NonZeroUsize::new(outcome.missing_assets),
     }
 }
 
@@ -1517,6 +1656,7 @@ fn repair_result_dto(outcome: RepairOutcome) -> RepairResultDto {
         libraries: outcome.libraries,
         assets: outcome.assets,
         natives: outcome.natives,
+        missing_assets: NonZeroUsize::new(outcome.missing_assets),
     }
 }
 
@@ -1548,17 +1688,17 @@ fn manifest_dto(overview: ManifestOverview) -> ManifestDto {
             .collect(),
         loader_errors: loader_errors
             .into_iter()
-            .map(|(choice, message)| LoaderErrorDto {
+            .map(|(choice, error)| LoaderErrorDto {
                 loader: choice.key(),
-                message,
+                error: CommandError::describe(&error),
             })
             .collect(),
         stale_since,
-        fetch_error,
+        fetch_error: fetch_error.as_ref().map(CommandError::describe),
     }
 }
 
-fn parse_loader_choice(name: &str) -> Result<LoaderChoice, CommandError> {
+pub(crate) fn parse_loader_choice(name: &str) -> Result<LoaderChoice, CommandError> {
     LoaderChoice::from_key(name).ok_or_else(|| {
         invalid_field(
             "loader",
@@ -1591,7 +1731,7 @@ pub(crate) async fn list_instances_with(
     let plays = match petalfall.play_summaries().await {
         Ok(plays) => Readable::Read(plays),
         Err(err) => {
-            let reason = petalfall_base::error_with_causes(&err);
+            let reason = FailureReason::from(&err);
             tracing::warn!(error = %reason, "游玩记录读不出来");
             Readable::Unreadable(reason)
         }
@@ -2167,7 +2307,7 @@ async fn run_repair(
     }
 }
 
-fn failed(err: &CommandError) -> MarkerSettlement {
+pub(crate) fn failed(err: &CommandError) -> MarkerSettlement {
     MarkerSettlement::Failed(MarkerError {
         code: err.code.to_owned(),
         message: err.message.clone(),
@@ -2175,7 +2315,7 @@ fn failed(err: &CommandError) -> MarkerSettlement {
 }
 
 /// 失败与取消后记结局：这时要返回给前端的是任务本身的错误，记结局再失败只能留日志。
-async fn settle_quietly(
+pub(crate) async fn settle_quietly(
     petalfall: &Petalfall,
     id: &str,
     marker: IncompleteMarker,
@@ -2584,7 +2724,7 @@ pub(crate) async fn move_instance_with(
     let registered = match saved {
         Ok(()) => refs.registered,
         Err(err) => {
-            let reason = petalfall_base::error_with_causes(&err);
+            let reason = MoveFollowUpReason::from(&err);
             tracing::warn!(id = outcome.id, %reason, "实例已移好，配置没存上，下次启动补");
             follow_ups.push(MoveFollowUpDto::Config { reason });
             false
@@ -2829,7 +2969,7 @@ pub async fn open_folder(
     })
 }
 
-/// 这次运行里导出存档、导出整合包写成的文件（managed state）。「打开所在文件夹」只放行这些与存档备份区里的路径。
+/// 这次运行里导出存档、导出整合包、导出诊断包写成的文件（managed state）。「打开所在文件夹」只放行这些与存档备份区里的路径。
 /// 只在进程内有意义：重启后导出完成的通知已经不在，没有入口再要求定位它们。
 #[derive(Default)]
 pub struct ExportedFiles(Mutex<HashSet<PathBuf>>);
@@ -2848,7 +2988,7 @@ impl ExportedFiles {
 }
 
 /// 在系统文件管理器里定位并选中一个启动器自己产出的文件或文件夹：当前游戏目录存档备份区里的路径（备份列表给的
-/// 目录、改名后没挪过来的旧备份目录），或这次运行里导出存档、导出整合包写成的文件。别的路径报 `invalid_argument`
+/// 目录、改名后没挪过来的旧备份目录），或这次运行里导出存档、导出整合包、导出诊断包写成的文件。别的路径报 `invalid_argument`
 /// （detail.reason 为 `relative` 或 `not_launcher_output`），系统打不开报 `open_failed`。
 ///
 /// opener 插件的 reveal_item_in_dir 不受路径范围约束，授予前端的话，页面里注入的脚本就能让资源管理器定位到任意
@@ -2872,7 +3012,7 @@ pub async fn reveal_in_folder(
 
 /// 定位目标是否是启动器自己产出的路径。导出写成的文件按记下的原样比；备份区里的按真实路径比，挡住 `..` 与
 /// 链接绕出备份区。路径或备份区不在时它不可能在备份区里。
-fn reveal_target(
+pub(crate) fn reveal_target(
     path: &str,
     backups_root: &Path,
     exports: &ExportedFiles,
@@ -2992,11 +3132,10 @@ pub(crate) async fn folder_path(
                 .map_err(instance_error)?;
             let dir = resolved.working_dir.join("saves").join(world);
             if !dir.is_dir() {
-                return Err(invalid_field(
-                    "world",
-                    "not_found",
-                    format!("存档 {world} 不存在"),
-                ));
+                let mut err =
+                    invalid_field("world", "world_missing", format!("存档 {world} 不存在"));
+                merge_detail(&mut err, json!({ "world": world }));
+                return Err(err);
             }
             Ok(dir)
         }
@@ -3145,7 +3284,7 @@ fn check_backup_file(file: &str) -> Result<(), CommandError> {
 }
 
 /// 导出位置来自系统保存对话框，这里先挡住词法上就不对的：父目录在不在、是否落在存档里面由门面判断。
-fn check_export_dest(dest: &str) -> Result<PathBuf, CommandError> {
+pub(crate) fn check_export_dest(dest: &str) -> Result<PathBuf, CommandError> {
     let path = PathBuf::from(dest);
     if !path.is_absolute() {
         return Err(invalid_field(
@@ -3167,37 +3306,44 @@ fn check_export_dest(dest: &str) -> Result<PathBuf, CommandError> {
     Ok(path)
 }
 
-/// 共用存档的跨实例检查。实例锁只管自己这个实例，可游戏同时只跑一个：另一个也不隔离的实例正开着游戏时，
-/// 它可能正打开着这份共用存档，打包会拿到半截、恢复会被它下次保存盖掉。
+/// 共用存档的跨实例检查。实例锁只管自己这个实例：同一个游戏目录里另一个也不隔离的实例正开着游戏（加载或运行）
+/// 时，它可能正打开着这份共用存档，打包会拿到半截、恢复会被它下次保存盖掉。会话表里各局逐一看；别的游戏目录里
+/// 的局用的是那个目录的共用存档，按当前目录解析它的实例名得到的是另一个实例，不看。
 async fn ensure_shared_world_free(
     petalfall: &Petalfall,
-    game: &GameSlot,
+    sessions: &GameSessions,
     id: &str,
 ) -> Result<(), CommandError> {
-    let Some((other, running)) = game.occupant() else {
-        return Ok(());
-    };
-    // 占着游戏的就是自己时，实例锁已经拦下了。
-    if lock_key(&other) == lock_key(id) {
+    let others: Vec<_> = sessions
+        .occupants()
+        .into_iter()
+        // 占着游戏的就是自己时，实例锁已经拦下了。
+        .filter(|other| lock_key(&other.version_id) != lock_key(id))
+        .filter(|other| same_path(&other.game_dir, petalfall.game_dir()))
+        .collect();
+    // 没有别的局时不碰盘：每次备份、恢复都会经过这里。
+    if others.is_empty() {
         return Ok(());
     }
     if petalfall.world_scope(id).await.map_err(instance_error)? != WorldScope::Shared {
         return Ok(());
     }
-    if petalfall
-        .world_scope(&other)
-        .await
-        .map_err(instance_error)?
-        != WorldScope::Shared
-    {
-        return Ok(());
+    for other in others {
+        if petalfall
+            .world_scope(&other.version_id)
+            .await
+            .map_err(instance_error)?
+            == WorldScope::Shared
+        {
+            let activity = if other.running {
+                InstanceActivity::Running
+            } else {
+                InstanceActivity::Launching
+            };
+            return Err(busy(&other.version_id, activity));
+        }
     }
-    let activity = if running {
-        InstanceActivity::Running
-    } else {
-        InstanceActivity::Launching
-    };
-    Err(busy(&other, activity))
+    Ok(())
 }
 
 /// 启动前的共用存档检查，与 [`ensure_shared_world_free`] 方向相反：另一个也不隔离的实例正在备份、恢复或
@@ -3239,7 +3385,7 @@ pub(crate) async fn ensure_shared_worlds_settled(
 pub(crate) async fn ensure_saves_settled_for_reading(
     petalfall: &Petalfall,
     locks: &InstanceLocks,
-    game: &GameSlot,
+    sessions: &GameSessions,
     id: &str,
 ) -> Result<(), CommandError> {
     if let (
@@ -3253,7 +3399,7 @@ pub(crate) async fn ensure_saves_settled_for_reading(
     {
         return Err(busy(id, activity));
     }
-    ensure_shared_world_free(petalfall, game, id).await?;
+    ensure_shared_world_free(petalfall, sessions, id).await?;
     ensure_shared_worlds_settled(petalfall, locks, id).await?;
     ensure_saves_not_written(petalfall, locks, id).await
 }
@@ -3357,7 +3503,7 @@ pub(crate) struct WorldTaskEnv<'a> {
     pub facade: &'a Facade,
     pub tasks: &'a TaskRegistry,
     pub locks: &'a InstanceLocks,
-    pub game: &'a GameSlot,
+    pub sessions: &'a GameSessions,
 }
 
 /// 三个长任务共同的开头（参数已由调用方校验过）：取快照核对游戏目录还是发起时的 `game_dir`，占住实例，
@@ -3375,7 +3521,7 @@ async fn begin_world_task<'a>(
         .locks
         .in_dir(snapshot.game_dir())
         .acquire(id, InstanceActivity::BackingUp)?;
-    ensure_shared_world_free(&snapshot, env.game, id).await?;
+    ensure_shared_world_free(&snapshot, env.sessions, id).await?;
     // 备份与导出存档只读，可以和读存档的导出整合包并行；恢复要替换存档，得等它读完。
     if replaces_saves {
         ensure_saves_not_read(&snapshot, env.locks, id).await?;
@@ -3412,7 +3558,7 @@ pub async fn backup_world(
         facade: &facade,
         tasks: &tasks,
         locks: &locks,
-        game: running.slot(),
+        sessions: running.sessions(),
     };
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
     let outcome = backup_world_with(&env, &task_id, &game_dir, &id, &world, events.sink()).await;
@@ -3495,7 +3641,7 @@ pub async fn restore_world_backup(
         facade: &facade,
         tasks: &tasks,
         locks: &locks,
-        game: running.slot(),
+        sessions: running.sessions(),
     };
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
     let outcome = restore_world_backup_with(
@@ -3602,7 +3748,7 @@ pub async fn export_world(
         facade: &facade,
         tasks: &tasks,
         locks: &locks,
-        game: running.slot(),
+        sessions: running.sessions(),
     };
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
     let outcome =
@@ -3649,8 +3795,9 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::time::{Duration, Instant};
 
+    use petalfall_core::instance_install::Unrepairable;
     use petalfall_core::{
-        ConfigStore, CoreEvent, DownloadSourcePolicy, MoveBlocker, PetalfallConfig,
+        ConfigStore, CoreEvent, DownloadSourcePolicy, InstallError, MoveBlocker, PetalfallConfig,
     };
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -4739,7 +4886,7 @@ mod tests {
         );
         assert_eq!(
             err.detail.unwrap()["reason"],
-            json!("未安装加载器，无需重新安装")
+            json!({ "kind": "no_loader" })
         );
         assert!(!petalfall_core::MarkerStore::for_version_dir(&dir)
             .path()
@@ -5469,12 +5616,15 @@ mod tests {
         for entry in &list {
             assert_eq!(entry.playtime_min, None, "{}", entry.id);
             assert_eq!(entry.last_played_at, None, "{}", entry.id);
-            let reason = entry.play_error.as_deref().unwrap();
-            assert!(reason.contains("playtime.json"), "{reason}");
-            assert!(reason.contains("line 1 column 3"), "{reason}");
+            let Some(FailureReason::PlayRecords { path, error }) = &entry.play_error else {
+                panic!("应报游玩记录读不懂：{:?}", entry.play_error);
+            };
+            assert!(path.ends_with("playtime.json"), "{}", path.display());
+            assert!(error.contains("line 1 column 3"), "{error}");
         }
         let value = serde_json::to_value(&list[0]).unwrap();
         assert_eq!(value["playtime_min"], json!(null));
+        assert_eq!(value["play_error"]["kind"], json!("play_records"));
 
         write_playtime(
             &env,
@@ -5503,8 +5653,13 @@ mod tests {
             .unwrap();
 
         assert_eq!(list[0].playtime_min, None);
-        let reason = list[0].play_error.as_deref().unwrap();
-        assert!(reason.contains("格式版本是 9"), "{reason}");
+        let reason = list[0].play_error.as_ref().unwrap();
+        assert!(
+            reason
+                .to_string()
+                .ends_with("：格式版本是 9，当前只能识别 1 与 2"),
+            "{reason}"
+        );
     }
 
     /// 游玩记录读不出来：改名、删除照样把文件与配置里的侧栏固定、当前选中改完（磁盘与门面都改），命令以
@@ -5945,6 +6100,7 @@ mod tests {
             created_at: Some(1),
             dir_error: None,
             modpack,
+            signed_pack: false,
             last_crash_at,
             unrepairable: None,
         };
@@ -5986,6 +6142,7 @@ mod tests {
             })
         );
         assert_eq!(value["modpack_error"], json!(null));
+        assert_eq!(value["signed_pack"], json!(false));
         assert_eq!(value["last_crash_at"], json!(1_700_000_000_000_u64));
         assert_eq!(value["last_crash_error"], json!(null));
         assert_eq!(value["world_count"], json!(3));
@@ -5996,28 +6153,53 @@ mod tests {
             value["quick_play"],
             json!({ "singleplayer": true, "multiplayer": true })
         );
-        assert_eq!(value["unrepairable_reason"], json!(null));
-        assert_eq!(value["unrepairable_kind"], json!(null));
-        assert_eq!(value["rename_to"], json!(null));
+        assert_eq!(value["broken_reason"], json!(null));
+        assert_eq!(value["unrepairable"], json!(null));
 
+        let mut signed_summary = summary(
+            Readable::Read(None),
+            Readable::Read(None),
+            Readable::Read(VersionSettings::default()),
+        );
+        signed_summary.signed_pack = true;
+        let signed_dto = instance_dto(signed_summary, None, Readable::Read(None));
+        assert!(signed_dto.signed_pack);
+        assert_eq!(
+            serde_json::to_value(&signed_dto).unwrap()["signed_pack"],
+            json!(true)
+        );
+
+        let unreadable = |file: &str| FailureReason::Io {
+            path: file.into(),
+            error: "拒绝访问。".into(),
+        };
         let broken = instance_dto(
             summary(
-                Readable::Unreadable("整合包记录坏了".into()),
-                Readable::Unreadable("崩溃记录坏了".into()),
-                Readable::Unreadable("设置坏了".into()),
+                Readable::Unreadable(unreadable("modpack.json")),
+                Readable::Unreadable(unreadable("last-crash.json")),
+                Readable::Unreadable(unreadable("settings.json")),
             ),
             None,
-            Readable::Unreadable("游玩记录坏了".into()),
+            Readable::Unreadable(unreadable("playtime.json")),
         );
+        let value = serde_json::to_value(&broken).unwrap();
+        for (field, file) in [
+            ("modpack_error", "modpack.json"),
+            ("last_crash_error", "last-crash.json"),
+            ("settings_error", "settings.json"),
+            ("play_error", "playtime.json"),
+        ] {
+            assert_eq!(
+                value[field],
+                json!({ "kind": "io", "path": file, "error": "拒绝访问。" }),
+                "{field}"
+            );
+        }
         assert_eq!(broken.playtime_min, None);
         assert_eq!(broken.last_played_at, None);
-        assert_eq!(broken.play_error.as_deref(), Some("游玩记录坏了"));
         assert_eq!(broken.modpack, None);
-        assert_eq!(broken.modpack_error.as_deref(), Some("整合包记录坏了"));
         assert_eq!(broken.last_crash_at, None);
-        assert_eq!(broken.last_crash_error.as_deref(), Some("崩溃记录坏了"));
         assert_eq!(broken.memory_mb, None);
-        assert_eq!(broken.settings_error.as_deref(), Some("设置坏了"));
         // 设置读不出不影响直达支持：它只看版本 JSON。
         assert_eq!(
             broken.quick_play,
@@ -6033,7 +6215,7 @@ mod tests {
             Readable::Read(None),
             Readable::Read(VersionSettings::default()),
         );
-        missing_json.version = InstanceVersion::Broken(petalfall_core::BrokenReason::MissingJson);
+        missing_json.version = InstanceVersion::Broken(BrokenReason::MissingJson);
         let value = serde_json::to_value(instance_dto(
             missing_json.clone(),
             None,
@@ -6041,53 +6223,107 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(value["status"], json!("broken"));
+        assert_eq!(value["broken_reason"], json!({ "kind": "missing_json" }));
         assert_eq!(value["quick_play"], json!(null));
         assert_eq!(value["resource_pack_count"], json!(null));
 
-        // 修不好的判定摊成三个键：原因原文、种类与改名目标，改名目标只跟着带改名提示的那一种。
-        let hinted = "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 All the Mods 10.json 的版本文件，将实例重命名为 All the Mods 10 后即可识别";
-        let unreadable = "无法读取版本 JSON：文件 IO 失败: versions/整合包/整合包.json：拒绝访问。";
-        let pack = "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入";
-        for (kind, reason, expected) in [
+        // 修不好的判定按种类带参数：改名目标只跟着没有安装记录的那一种，认不出的加载器说清出自哪份文件。
+        for (kind, expected) in [
             (
                 UnrepairableKind::NoRecord { rename_to: None },
-                "缺少版本 JSON，且未记录原先安装的内容",
-                json!(["no_record", null]),
+                json!({ "kind": "no_record", "rename_to": null }),
             ),
             (
                 UnrepairableKind::NoRecord {
                     rename_to: Some("All the Mods 10".into()),
                 },
-                hinted,
-                json!(["no_record", "All the Mods 10"]),
+                json!({ "kind": "no_record", "rename_to": "All the Mods 10" }),
+            ),
+            (
+                UnrepairableKind::UnknownLoader(UnknownLoader {
+                    source: SpecSource::Marker,
+                    loader: "rift".into(),
+                }),
+                json!({ "kind": "unknown_loader", "source": "marker", "loader": "rift" }),
+            ),
+            (
+                UnrepairableKind::UnknownLoader(UnknownLoader {
+                    source: SpecSource::Record,
+                    loader: "rift".into(),
+                }),
+                json!({ "kind": "unknown_loader", "source": "record", "loader": "rift" }),
             ),
             (
                 UnrepairableKind::Unreadable,
-                unreadable,
-                json!(["unreadable", null]),
+                json!({ "kind": "unreadable" }),
             ),
-            (UnrepairableKind::Modpack, pack, json!(["modpack", null])),
+            (UnrepairableKind::Modpack, json!({ "kind": "modpack" })),
         ] {
             let mut summary = missing_json.clone();
             summary.unrepairable = Some(Unrepairable {
                 kind,
-                reason: reason.to_owned(),
+                reason: "原因".to_owned(),
             });
             let value =
                 serde_json::to_value(instance_dto(summary, None, Readable::Read(None))).unwrap();
-            assert_eq!(value["unrepairable_reason"], json!(reason));
+            assert_eq!(value["unrepairable"], expected);
+        }
+
+        // 解析失败与读盘出错各带中文原文与不含中文的那一层；读不出来的标记也说清是哪份文件。
+        let fault = FileFault {
+            message: "文件 IO 失败: 整合包.json：拒绝访问。".into(),
+            path: PathBuf::from("整合包.json"),
+            cause: "拒绝访问。".into(),
+        };
+        for (reason, expected) in [
+            (
+                BrokenReason::Parse {
+                    message: "不是合法 UTF-8: invalid utf-8".into(),
+                    cause: "invalid utf-8".into(),
+                },
+                json!({
+                    "kind": "parse",
+                    "message": "不是合法 UTF-8: invalid utf-8",
+                    "cause": "invalid utf-8"
+                }),
+            ),
+            (
+                BrokenReason::Unreadable(fault.clone()),
+                json!({
+                    "kind": "unreadable",
+                    "message": "文件 IO 失败: 整合包.json：拒绝访问。",
+                    "path": "整合包.json",
+                    "cause": "拒绝访问。"
+                }),
+            ),
+        ] {
+            let mut summary = missing_json.clone();
+            summary.version = InstanceVersion::Broken(reason);
+            summary.incomplete = Some(Readable::Unreadable(fault.clone()));
+            let value =
+                serde_json::to_value(instance_dto(summary, None, Readable::Read(None))).unwrap();
+            assert_eq!(value["broken_reason"], expected);
             assert_eq!(
-                json!([value["unrepairable_kind"], value["rename_to"]]),
-                expected,
-                "{reason}"
+                value["incomplete"],
+                json!({
+                    "kind": "unknown",
+                    "outcome": "unknown",
+                    "started_at": null,
+                    "spec": null,
+                    "error": {
+                        "code": "marker_unreadable",
+                        "message": "文件 IO 失败: 整合包.json：拒绝访问。",
+                        "detail": { "path": "整合包.json", "cause": "拒绝访问。" }
+                    }
+                })
             );
         }
     }
 
-    /// 列表上说的修不好的原因就是补全命令报的 `detail.reason`：前端照着它提前说清楚，不用等点了补全才知道。
+    /// 列表上说修不好的实例，补全命令确实以同一个原因拒绝：前端照着它提前说清楚，不用等点了补全才知道。
     /// 修得好的损坏实例与完好的实例都是 null。
     #[tokio::test]
-    async fn listed_unrepairable_reason_is_what_the_repair_command_reports() {
+    async fn listed_unrepairable_instances_are_refused_by_the_repair_command() {
         let env = Env::new();
         env.vanilla("1.21.1");
         std::fs::create_dir_all(env.game_dir().join("versions").join("空的")).unwrap();
@@ -6116,23 +6352,23 @@ mod tests {
             let value = serde_json::to_value(entry(id)).unwrap();
             json!([
                 value["status"],
-                value["unrepairable_reason"],
-                value["unrepairable_kind"],
-                value["rename_to"]
+                value["broken_reason"],
+                value["unrepairable"]
             ])
         };
-        assert_eq!(verdict("1.21.1"), json!(["ready", null, null, null]));
-        assert_eq!(verdict("装到一半"), json!(["broken", null, null, null]));
+        assert_eq!(verdict("1.21.1"), json!(["ready", null, null]));
+        assert_eq!(
+            verdict("装到一半"),
+            json!(["broken", { "kind": "missing_json" }, null])
+        );
         assert_eq!(
             verdict("空的"),
             json!([
                 "broken",
-                "缺少版本 JSON，且未记录原先安装的内容",
-                "no_record",
-                null
+                { "kind": "missing_json" },
+                { "kind": "no_record", "rename_to": null }
             ])
         );
-        let empty = serde_json::to_value(entry("空的")).unwrap();
 
         let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
         let err = repair_instance_with(
@@ -6148,13 +6384,21 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code, common::INSTANCE_FAILED);
         assert_eq!(
+            err.message,
+            "实例 空的 无法补全：缺少版本 JSON，且未记录原先安装的内容"
+        );
+        assert_eq!(
             err.detail.as_ref().unwrap()["reason"],
-            empty["unrepairable_reason"]
+            json!({
+                "kind": "unrepairable",
+                "unrepairable": { "kind": "no_record", "rename_to": null },
+                "broken_reason": { "kind": "missing_json" }
+            })
         );
     }
 
     /// 实例目录改过名、里面的版本 JSON 还叫原来的名字：列表给出 rename_to，照它调改名命令，改完重新列表时那个实例
-    /// 完好，修不好的三个字段都是 null。
+    /// 完好，不再有修不好的判定。
     #[tokio::test]
     async fn renaming_to_the_listed_rename_to_makes_the_instance_ready() {
         let env = Env::new();
@@ -6170,9 +6414,8 @@ mod tests {
             let value = serde_json::to_value(list.iter().find(|i| i.id == id).unwrap()).unwrap();
             json!([
                 value["status"],
-                value["unrepairable_reason"],
-                value["unrepairable_kind"],
-                value["rename_to"]
+                value["broken_reason"],
+                value["unrepairable"]
             ])
         };
 
@@ -6183,12 +6426,16 @@ mod tests {
             fields(&list, "atm10"),
             json!([
                 "broken",
-                "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 All the Mods 10.json 的版本文件，将实例重命名为 All the Mods 10 后即可识别",
-                "no_record",
-                "All the Mods 10"
+                { "kind": "missing_json" },
+                { "kind": "no_record", "rename_to": "All the Mods 10" }
             ])
         );
-        let rename_to = list[0].rename_to.clone().unwrap();
+        let Some(UnrepairableDto::NoRecord {
+            rename_to: Some(rename_to),
+        }) = list[0].unrepairable.clone()
+        else {
+            panic!("应给出改名目标：{:?}", list[0].unrepairable);
+        };
 
         let outcome = rename_instance_with(&env.facade, &locks, "atm10", &rename_to)
             .await
@@ -6204,12 +6451,12 @@ mod tests {
         );
         assert_eq!(
             fields(&list, "All the Mods 10"),
-            json!(["ready", null, null, null])
+            json!(["ready", null, null])
         );
     }
 
     /// 版本 JSON 读盘出错的实例（这里是那个位置上放了个目录）：补全与重装加载器两条命令都在占锁读继承链这一步报成
-    /// 带原因的不可补全，而不是读盘错误；原因与列表给的是同一句，整合包没导入完的是重新导入那句。
+    /// 带原因的不可补全，而不是读盘错误；原因与列表给的是同一个，整合包没导入完的是重新导入那句。
     #[tokio::test]
     async fn an_unreadable_version_json_is_refused_by_the_repair_commands_with_the_listed_reason() {
         let env = Env::new();
@@ -6234,34 +6481,40 @@ mod tests {
         let listed = |id: &str| {
             let entry = list.iter().find(|i| i.id == id).unwrap();
             assert_eq!(entry.status, "broken", "{id}");
-            assert_eq!(entry.rename_to, None, "{id}");
             (
-                entry.unrepairable_kind,
-                entry.unrepairable_reason.clone().unwrap(),
+                entry.broken_reason.clone().unwrap(),
+                entry.unrepairable.clone(),
             )
         };
-        let (kind, unreadable) = listed("读不出");
-        assert_eq!(kind, Some("unreadable"));
-        assert!(
-            unreadable.starts_with(&format!(
-                "无法读取版本 JSON：文件 IO 失败: {}",
-                json.display()
-            )),
-            "{unreadable}"
-        );
-        assert_eq!(
-            listed("导到一半"),
-            (
-                Some("modpack"),
-                "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入".to_owned()
-            )
-        );
+        let (broken, unrepairable) = listed("读不出");
+        assert_eq!(unrepairable, Some(UnrepairableDto::Unreadable));
+        let BrokenReasonDto::Unreadable {
+            message,
+            path,
+            cause,
+        } = broken
+        else {
+            panic!("应记成读不出来：{broken:?}");
+        };
+        assert_eq!(path, json.display().to_string());
+        assert_eq!(message, format!("文件 IO 失败: {path}：{cause}"));
+        assert_eq!(listed("导到一半").1, Some(UnrepairableDto::Modpack));
 
         let game_dir = current_game_dir(&env.facade).await;
         let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
         let tasks = TaskRegistry::default();
-        for id in ["读不出", "导到一半"] {
-            let (_, reason) = listed(id);
+        for (id, kind, reason) in [
+            (
+                "读不出",
+                "unreadable",
+                format!("无法读取版本 JSON：{message}"),
+            ),
+            (
+                "导到一半",
+                "modpack",
+                "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入".to_owned(),
+            ),
+        ] {
             // 同一个实例连拒两次：第二轮报的仍是 instance_failed 而不是 instance_busy，说明第一次拒绝之后锁已放开。
             for (task_id, reinstall) in [("r", false), ("l", true)] {
                 let outcome = if reinstall {
@@ -6283,7 +6536,16 @@ mod tests {
                 assert_eq!(err.code, common::INSTANCE_FAILED, "{id} {task_id}: {err:?}");
                 let detail = err.detail.as_ref().unwrap();
                 assert_eq!(detail["id"], json!(id));
-                assert_eq!(detail["reason"], json!(reason), "{id} {task_id}");
+                assert_eq!(err.message, format!("实例 {id} 无法补全：{reason}"));
+                assert_eq!(
+                    (
+                        &detail["reason"]["kind"],
+                        &detail["reason"]["unrepairable"]["kind"],
+                        &detail["reason"]["broken_reason"]["kind"],
+                    ),
+                    (&json!("unrepairable"), &json!(kind), &json!("unreadable")),
+                    "{id} {task_id}"
+                );
             }
             assert!(
                 locks.acquire(id, InstanceActivity::Repairing).is_ok(),
@@ -6392,7 +6654,11 @@ mod tests {
         let err = folder_path(facade, &locks, "world", Some("1.21.1"), Some("w9"))
             .await
             .unwrap_err();
-        assert_eq!(field(err), (json!("world"), json!("not_found")));
+        assert_eq!(err.code, common::INVALID_ARGUMENT);
+        assert_eq!(
+            err.detail,
+            Some(json!({ "field": "world", "reason": "world_missing", "world": "w9" }))
+        );
         let err = folder_path(facade, &locks, "mods", None, None)
             .await
             .unwrap_err();
@@ -7020,21 +7286,23 @@ mod tests {
         assert_eq!(locks.activity("pack"), None);
     }
 
-    /// 兼容矩阵是一张对称的表：新建、补全、改名、删除、移动与一切互斥；启动、运行只与改动并行；备份与改动、基底占用
-    /// 并行；基底占用与改动、备份和它自己并行；改动除上面那五件之外都能并行。
+    /// 兼容矩阵是一张对称的表：新建、补全、改名、删除、移动、升级与一切互斥；启动、运行只与改动并行；备份与改动、
+    /// 基底占用并行；复制与另一份复制、基底占用并行；基底占用与改动、备份、复制和它自己并行；改动除上面那六件与
+    /// 复制之外都能并行。
     #[test]
     fn compatibility_matrix_is_the_symmetric_table() {
         use InstanceActivity::*;
         let all = [
-            Installing, Repairing, Renaming, Deleting, Moving, Launching, Running, BackingUp,
-            Modifying, Inherited,
+            Installing, Repairing, Renaming, Deleting, Moving, Upgrading, Launching, Running,
+            BackingUp, Modifying, Inherited, Cloning,
         ];
         let table = |activity| -> &[InstanceActivity] {
             match activity {
-                Installing | Repairing | Renaming | Deleting | Moving => &[],
+                Installing | Repairing | Renaming | Deleting | Moving | Upgrading => &[],
                 Launching | Running => &[Modifying],
                 BackingUp => &[Modifying, Inherited],
-                Inherited => &[BackingUp, Modifying, Inherited],
+                Cloning => &[Cloning, Inherited],
+                Inherited => &[BackingUp, Modifying, Inherited, Cloning],
                 Modifying => &[Launching, Running, BackingUp, Modifying, Inherited],
             }
         };
@@ -7388,11 +7656,11 @@ mod tests {
         }
     }
 
-    /// 存档命令的共享状态；游戏占用槽单独给，测试里按需占住。
+    /// 存档命令的共享状态；会话表单独给，测试里按需登记几局。
     struct WorldEnv {
         registry: TaskRegistry,
         locks: InstanceLocks,
-        game: GameSlot,
+        sessions: GameSessions,
     }
 
     impl WorldEnv {
@@ -7400,7 +7668,7 @@ mod tests {
             Self {
                 registry: TaskRegistry::default(),
                 locks: InstanceLocks::default(),
-                game: GameSlot::default(),
+                sessions: GameSessions::new(Some(1)),
             }
         }
 
@@ -7409,7 +7677,7 @@ mod tests {
                 facade: &env.facade,
                 tasks: &self.registry,
                 locks: &self.locks,
-                game: &self.game,
+                sessions: &self.sessions,
             }
         }
     }
@@ -7476,7 +7744,7 @@ mod tests {
                 &facade,
                 &tasks,
                 &locks,
-                &GameSlot::default(),
+                &GameSessions::new(Some(1)),
                 "ex",
                 &current_game_dir(&facade).await,
                 "织布",
@@ -7919,14 +8187,14 @@ mod tests {
         let facade = env.facade.clone();
         let registry = Arc::new(TaskRegistry::default());
         let locks = InstanceLocks::default();
-        let game = Arc::new(GameSlot::default());
+        let game = Arc::new(GameSessions::new(Some(1)));
         let (r, l, g) = (registry.clone(), locks.clone(), game.clone());
         let backup = tokio::spawn(async move {
             let ctx = WorldTaskEnv {
                 facade: &facade,
                 tasks: &r,
                 locks: &l,
-                game: &g,
+                sessions: &g,
             };
             let (events, _rx) = sink();
             backup_world_with(
@@ -8008,7 +8276,7 @@ mod tests {
         let facade = env.facade.clone();
         let registry = Arc::new(TaskRegistry::default());
         let locks = InstanceLocks::default();
-        let game = Arc::new(GameSlot::default());
+        let game = Arc::new(GameSessions::new(Some(1)));
         let disposer = Recorder::default();
         let (r, l, g, d) = (
             registry.clone(),
@@ -8021,7 +8289,7 @@ mod tests {
                 facade: &facade,
                 tasks: &r,
                 locks: &l,
-                game: &g,
+                sessions: &g,
             };
             let (events, _rx) = sink();
             restore_world_backup_with(
@@ -8126,7 +8394,7 @@ mod tests {
         let facade = env.facade.clone();
         let registry = Arc::new(TaskRegistry::default());
         let locks = InstanceLocks::default();
-        let game = Arc::new(GameSlot::default());
+        let game = Arc::new(GameSessions::new(Some(1)));
         let (r, l, g, d) = (
             registry.clone(),
             locks.clone(),
@@ -8139,7 +8407,7 @@ mod tests {
                 facade: &facade,
                 tasks: &r,
                 locks: &l,
-                game: &g,
+                sessions: &g,
             };
             let (events, _rx) = sink();
             restore_world_backup_with(
@@ -8706,7 +8974,10 @@ mod tests {
         let w = WorldEnv::new();
         let (events, _rx) = sink();
 
-        let loading = w.game.reserve("乙").unwrap();
+        let loading = w
+            .sessions
+            .reserve_loading("t-乙", "乙", &env.game_dir())
+            .unwrap();
         let err = backup_world_with(
             &w.with(&env),
             "bk",
@@ -8773,6 +9044,96 @@ mod tests {
             PathBuf::from(&mine.dir),
             env.backups_root().join("shared").join("共用")
         );
+    }
+
+    /// 会话表里各局逐一看：同一个游戏目录里两局在跑、排在后面的那一局共用存档时，备份共用存档被拒，detail 指向
+    /// 它；两局都隔离时放行；共用存档的那一局在别的游戏目录里时不挡。
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shared_worlds_check_every_game_in_this_game_dir() {
+        use crate::commands::launch::test_games;
+        use petalfall_core::RecordSlot;
+
+        let env = Env::new();
+        env.shared_world("甲", "共用");
+        env.vanilla("乙");
+        env.isolated_world("丙", "自己的");
+        env.isolated_world("丁", "也是自己的");
+        let petalfall = env.facade.snapshot().await;
+        let here = env.game_dir();
+        let elsewhere = env.dir.path().join("别处").join(".minecraft");
+        // 同一个进程接回成几局：检查只看会话表里登记的实例与游戏目录。
+        let mut child = test_games::spawn();
+        let started = u64::try_from(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        let mut runs = Vec::new();
+        for id in ["乙", "丙", "丁"] {
+            let record = test_games::record(&child, id, &here, None, started);
+            runs.push((id, test_games::reattached(&petalfall, &record).await));
+        }
+        let table = |games: &[(&str, &Path)]| {
+            let sessions = GameSessions::new(Some(1));
+            for (id, dir) in games {
+                let (_, run) = runs.iter().find(|(run_id, _)| run_id == id).unwrap();
+                sessions
+                    .adopt(
+                        &format!("s-{id}"),
+                        dir,
+                        RecordSlot::Dir,
+                        run.kill_switch(),
+                        run.snapshot(),
+                        None,
+                    )
+                    .unwrap();
+            }
+            sessions
+        };
+        let registry = TaskRegistry::default();
+        let locks = InstanceLocks::default();
+        let (events, _rx) = sink();
+
+        for (games, refused) in [
+            (
+                [("丙", here.as_path()), ("乙", here.as_path())],
+                Some(json!({ "id": "乙", "activity": "running" })),
+            ),
+            ([("丙", here.as_path()), ("丁", here.as_path())], None),
+            ([("丙", here.as_path()), ("乙", elsewhere.as_path())], None),
+        ] {
+            let sessions = table(&games);
+            let ctx = WorldTaskEnv {
+                facade: &env.facade,
+                tasks: &registry,
+                locks: &locks,
+                sessions: &sessions,
+            };
+            let outcome = backup_world_with(
+                &ctx,
+                "bk",
+                &current_game_dir(&env.facade).await,
+                "甲",
+                "共用",
+                &events,
+            )
+            .await;
+            match refused {
+                Some(detail) => {
+                    let err = outcome.unwrap_err();
+                    assert_eq!(err.code, code::INSTANCE_BUSY, "{games:?}");
+                    assert_eq!(err.detail, Some(detail), "{games:?}");
+                }
+                None => {
+                    outcome.unwrap_or_else(|err| panic!("{games:?}：{err:?}"));
+                }
+            }
+        }
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 
     /// 反方向：另一个不隔离的实例正在备份共用存档时，不隔离的实例不能启动；隔离的照常，改动 Mod 不算。
@@ -9130,16 +9491,54 @@ mod tests {
                 "1.21.1".to_owned(),
                 vec![LoaderChoice::Fabric, LoaderChoice::NeoForge],
             )]),
-            loader_errors: vec![(LoaderChoice::Forge, "连不上".to_owned())],
+            loader_errors: Vec::new(),
             stale_since: Some(7),
-            fetch_error: Some("断网".into()),
+            fetch_error: None,
         };
         let dto = manifest_dto(overview);
         assert_eq!(dto.versions[0].loaders, vec!["fabric", "neoforge"]);
         assert!(dto.versions[1].loaders.is_empty());
-        assert_eq!(dto.loader_errors[0].loader, "forge");
         assert_eq!(dto.stale_since, Some(7));
         assert_eq!(dto.latest.snapshot, "24w14a");
+    }
+
+    // 拉取失败的原因由前端按错误码给出当前语言的说法：只带正文的话，非中文界面无从翻译。
+    #[test]
+    fn manifest_fetch_failures_carry_the_command_error_code() {
+        let no_response = |url: &str| {
+            CoreError::Install(InstallError::NoResponse {
+                url: url.to_owned(),
+                seconds: 5,
+            })
+        };
+        let dto = manifest_dto(ManifestOverview {
+            manifest: serde_json::from_str(
+                r#"{"latest":{"release":"1.21.1","snapshot":"24w14a"},"versions":[]}"#,
+            )
+            .unwrap(),
+            loaders: HashMap::new(),
+            loader_errors: vec![(LoaderChoice::Forge, no_response("https://forge.test/a.xml"))],
+            stale_since: Some(7),
+            fetch_error: Some(no_response("https://mojang.test/m.json")),
+        });
+        let dto = serde_json::to_value(&dto).unwrap();
+        assert_eq!(
+            dto["loader_errors"],
+            json!([{
+                "loader": "forge",
+                "code": common::INSTALL_FAILED,
+                "message": "https://forge.test/a.xml 在 5 秒内未响应",
+                "detail": { "stage": "metadata" },
+            }])
+        );
+        assert_eq!(
+            dto["fetch_error"],
+            json!({
+                "code": common::INSTALL_FAILED,
+                "message": "https://mojang.test/m.json 在 5 秒内未响应",
+                "detail": { "stage": "metadata" },
+            })
+        );
     }
 
     // ---------------------------------------------------------------- 移到其他游戏目录
@@ -9423,7 +9822,7 @@ mod tests {
                 },
                 MoveBlocker::DataFormatUnreadable {
                     path: PathBuf::from(r"D:\新家\.minecraft"),
-                    reason: "缺 data_format".into(),
+                    reason: petalfall_core::data_format::StampProblem::NoNumber,
                 },
             ],
         };
@@ -9496,7 +9895,7 @@ mod tests {
                     {
                         "kind": "data_format_unreadable",
                         "path": r"D:\新家\.minecraft",
-                        "reason": "缺 data_format",
+                        "reason": { "kind": "no_number" },
                     },
                 ],
             })
@@ -9522,13 +9921,18 @@ mod tests {
 
     #[test]
     fn move_follow_ups_serialize_by_kind() {
+        let failed = |text: &str| MoveFollowUpReason::Failed {
+            cause: petalfall_core::FailureReason::Other { text: text.into() },
+        };
         let follow_ups: Vec<MoveFollowUpDto> = [
-            MoveFollowUp::PlayRecords("游玩记录读不出来".into()),
-            MoveFollowUp::WorldBackups("备份目录被占用".into()),
-            MoveFollowUp::BaseRecord("依赖版本记录写不进去".into()),
+            MoveFollowUp::PlayRecords(failed("游玩记录读不出来")),
+            MoveFollowUp::WorldBackups(MoveFollowUpReason::BackupsNotCopied {
+                original: PathBuf::from(r"C:\Games\.minecraft\.petalfall\moving\t1\backups"),
+            }),
+            MoveFollowUp::BaseRecord(failed("依赖版本记录写不进去")),
             MoveFollowUp::Cleanup {
                 path: PathBuf::from(r"C:\Games\.minecraft\.petalfall\moving\t1"),
-                reason: "拒绝访问".into(),
+                reason: MoveFollowUpReason::NotFromMove,
             },
         ]
         .into_iter()
@@ -9537,22 +9941,46 @@ mod tests {
         assert_eq!(
             serde_json::to_value(follow_ups).unwrap(),
             json!([
-                { "kind": "play_records", "reason": "游玩记录读不出来" },
-                { "kind": "world_backups", "reason": "备份目录被占用" },
-                { "kind": "base_record", "reason": "依赖版本记录写不进去" },
+                {
+                    "kind": "play_records",
+                    "reason": {
+                        "kind": "failed",
+                        "cause": { "kind": "other", "text": "游玩记录读不出来" },
+                    },
+                },
+                {
+                    "kind": "world_backups",
+                    "reason": {
+                        "kind": "backups_not_copied",
+                        "original": r"C:\Games\.minecraft\.petalfall\moving\t1\backups",
+                    },
+                },
+                {
+                    "kind": "base_record",
+                    "reason": {
+                        "kind": "failed",
+                        "cause": { "kind": "other", "text": "依赖版本记录写不进去" },
+                    },
+                },
                 {
                     "kind": "cleanup",
                     "path": r"C:\Games\.minecraft\.petalfall\moving\t1",
-                    "reason": "拒绝访问",
+                    "reason": { "kind": "not_from_move" },
                 },
             ])
         );
         assert_eq!(
             serde_json::to_value(MoveFollowUpDto::Config {
-                reason: "配置文件被占用".into(),
+                reason: failed("配置文件被占用"),
             })
             .unwrap(),
-            json!({ "kind": "config", "reason": "配置文件被占用" })
+            json!({
+                "kind": "config",
+                "reason": {
+                    "kind": "failed",
+                    "cause": { "kind": "other", "text": "配置文件被占用" },
+                },
+            })
         );
     }
 
@@ -10020,7 +10448,10 @@ mod tests {
         let [MoveFollowUpDto::Config { reason }] = outcome.follow_ups.as_slice() else {
             panic!("应当只有一条 config 跟进项：{:?}", outcome.follow_ups);
         };
-        assert!(reason.contains(&path_text(&config_path)), "{reason}");
+        assert!(
+            reason.to_string().contains(&path_text(&config_path)),
+            "{reason}"
+        );
         assert!(target
             .join("versions")
             .join("生存")
@@ -10149,7 +10580,11 @@ mod tests {
             id: "生存".into(),
             source_game_dir: env.game_dir(),
             target_game_dir: target.clone(),
-            follow_ups: vec![MoveFollowUp::PlayRecords("游玩记录读不出来".into())],
+            follow_ups: vec![MoveFollowUp::PlayRecords(
+                MoveFollowUpReason::SourceReused {
+                    path: env.game_dir().join("versions").join("生存"),
+                },
+            )],
             token: "0".into(),
             forget_source_refs: true,
         });

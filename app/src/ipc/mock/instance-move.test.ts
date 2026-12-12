@@ -29,6 +29,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** 跟进项里一步出错的原因，text 是后端的原文。 */
+const failed = (text: string) => ({ kind: "failed", cause: { kind: "other", text } });
+
 async function rejection(promise: Promise<unknown>): Promise<IpcError> {
   const error = await promise.then(
     () => {
@@ -140,8 +143,8 @@ describe("预检", () => {
     ]);
     setMockGameDirDataProblem(HMCL, { kind: "data_too_new", found: 9, written_by: null, written_by_channel: null });
     expect((await previewInstanceMove("1.20.1-Fabric", HMCL)).blockers).toEqual([{ kind: "data_too_new", path: HMCL, found: 9, supported: 1, written_by: null, written_by_channel: null }]);
-    setMockGameDirDataProblem(HMCL, { kind: "data_format_unreadable", reason: "expected value at line 1 column 1" });
-    expect((await previewInstanceMove("1.20.1-Fabric", HMCL)).blockers).toEqual([{ kind: "data_format_unreadable", path: HMCL, reason: "expected value at line 1 column 1" }]);
+    setMockGameDirDataProblem(HMCL, { kind: "data_format_unreadable", reason: { kind: "not_json", error: "expected value at line 1 column 1" } });
+    expect((await previewInstanceMove("1.20.1-Fabric", HMCL)).blockers).toEqual([{ kind: "data_format_unreadable", path: HMCL, reason: { kind: "not_json", error: "expected value at line 1 column 1" } }]);
     // 没登记过的目录不受影响
     expect((await previewInstanceMove("1.20.1-Fabric", OFFICIAL)).blockers).toEqual([]);
   });
@@ -177,6 +180,8 @@ describe("拦截项的形状", () => {
     expect(parseMoveBlocker(tooNew, "x")).toEqual(tooNew);
     expect(parseMoveBlocker({ ...tooNew, written_by: null, written_by_channel: null }, "x")).toEqual({ ...tooNew, written_by: null, written_by_channel: null });
     expect(parseMoveBlocker({ kind: "data_format_unreadable", path: HMCL, reason: "expected value" }, "x")).toEqual({ kind: "data_format_unreadable", path: HMCL, reason: "expected value" });
+    const problem = { kind: "not_json", error: "expected value" };
+    expect(parseMoveBlocker({ kind: "data_format_unreadable", path: HMCL, reason: problem }, "x")).toEqual({ kind: "data_format_unreadable", path: HMCL, reason: problem });
     expect(() => parseMoveBlocker({ ...tooNew, written_by_channel: "preview" }, "x")).toThrow("x.written_by_channel 不认识");
     expect(() => parseMoveBlocker({ ...tooNew, found: 1.5 }, "x")).toThrow("x.found 应是非负整数");
     expect(() => parseMoveBlocker({ ...tooNew, supported: undefined }, "x")).toThrow("x.supported 应是非负整数");
@@ -297,8 +302,8 @@ describe("执行", () => {
     const pending = moveInstance("t-follow", "樱花生存", SOURCE, "C:\\新家\\.minecraft");
     await vi.advanceTimersByTimeAsync(3 * PHASE_MS + MOCK_STEP_MS);
     expect((await pending).follow_ups).toEqual([
-      { kind: "play_records", reason: "记录文件被占用" },
-      { kind: "world_backups", reason: "拒绝访问。 (os error 5)" },
+      { kind: "play_records", reason: failed("记录文件被占用") },
+      { kind: "world_backups", reason: failed("拒绝访问。 (os error 5)") },
     ]);
   });
 
@@ -314,7 +319,7 @@ describe("执行", () => {
       target,
       target_name: "新家",
       registered: true,
-      follow_ups: [{ kind: "base_record", reason: "另一个程序正在使用此文件，进程无法访问。 (os error 32)" }],
+      follow_ups: [{ kind: "base_record", reason: failed("另一个程序正在使用此文件，进程无法访问。 (os error 32)") }],
     });
     expect((await listInstances()).map((i) => i.id)).not.toContain("1.21");
 
@@ -329,7 +334,7 @@ describe("执行", () => {
     const target = "D:\\新家\\.minecraft";
     const first = moveInstance("t-config", "1.21", SOURCE, target);
     await vi.advanceTimersByTimeAsync(PHASE_MS + 2 * MOCK_STEP_MS);
-    expect(await first).toEqual({ id: "1.21", source: SOURCE, target, target_name: "新家", registered: false, follow_ups: [{ kind: "config", reason: "拒绝访问。 (os error 5)" }] });
+    expect(await first).toEqual({ id: "1.21", source: SOURCE, target, target_name: "新家", registered: false, follow_ups: [{ kind: "config", reason: failed("拒绝访问。 (os error 5)") }] });
     expect((await listInstances()).map((i) => i.id)).not.toContain("1.21");
     expect((await listGameDirectories()).map((d) => d.path)).not.toContain(target);
 

@@ -45,6 +45,13 @@ import { cancelTask, onCoreEvent, type CoreEvent } from "./tasks";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
+/** 示例实例「网盘同步的」的版本 JSON 读不出来的原因。 */
+const LOCKED_JSON = {
+  kind: "unreadable",
+  message: "文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+  path: "D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json",
+  cause: "另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+};
 /** 一次假安装从开始到结束的总时长（查找原版一步 + 下载各步），多给一步余量。 */
 const INSTALL_SPAN_MS = MOCK_STEP_MS * (MOCK_INSTALL_STEPS + 2);
 
@@ -198,15 +205,15 @@ describe("Tauri 窗口里参数键与 Rust 形参一致", () => {
 
 describe("mock：列表、内容与元数据", () => {
   it("游玩记录读不懂：列表照常、每个实例带原因且时长为 null，统计报错；恢复后时长回来", async () => {
-    setMockPlayRecordsUnreadable("解析 游玩记录 失败");
+    setMockPlayRecordsUnreadable("EOF while parsing a value at line 1 column 0");
     const list = await listInstances();
     expect(list.length).toBeGreaterThan(0);
-    expect(list.every((i) => i.playtime_min === null && i.last_played_at === null && i.play_error === "解析 游玩记录 失败")).toBe(true);
+    expect(list.every((i) => i.playtime_min === null && i.last_played_at === null && i.play_error?.kind === "play_records")).toBe(true);
     await expect(playStats({ from: "2026-01-01", to: "2026-01-31" })).rejects.toMatchObject({ code: "instance_failed" });
     setMockPlayRecordsUnreadable(null);
     const restored = await listInstances();
     expect(restored.find((i) => i.id === "1.21")).toMatchObject({ playtime_min: 175, play_error: null, dir_error: null });
-    setMockPlayRecordsUnreadable("解析 游玩记录 失败");
+    setMockPlayRecordsUnreadable("EOF while parsing a value at line 1 column 0");
     resetLaunchMock();
     expect((await listInstances()).find((i) => i.id === "1.21")?.play_error).toBeNull();
   });
@@ -251,19 +258,12 @@ describe("mock：列表、内容与元数据", () => {
     expect(broken).toMatchObject({ status: "broken", mod_count: null, world_count: null, resource_pack_count: null, isolated: null, mc_version: null });
     expect(broken?.incomplete).toMatchObject({ kind: "install", outcome: "failed", spec: { loader: "neoforge" } });
     // 记着当初装的是什么，补全照着重装就能修好；没记下的、无法读取版本 JSON的补全修不好，就绪的实例一律不报
-    expect(broken).toMatchObject({ unrepairable_reason: null, unrepairable_kind: null, rename_to: null });
-    expect(list.filter((i) => i.unrepairable_reason !== null).map((i) => [i.id, i.status, i.unrepairable_reason, i.unrepairable_kind, i.rename_to])).toEqual([
-      ["旧电脑拷来的", "broken", "缺少版本 JSON，且未记录原先安装的内容", "no_record", null],
-      ["朋友发来的", "broken", "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 1.20.1-NeoForge.json 的版本文件，将实例重命名为 1.20.1-NeoForge 后即可识别", "no_record", "1.20.1-NeoForge"],
-      [
-        "网盘同步的",
-        "broken",
-        "无法读取版本 JSON：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
-        "unreadable",
-        null,
-      ],
+    expect(broken).toMatchObject({ broken_reason: { kind: "missing_json" }, unrepairable: null });
+    expect(list.filter((i) => i.unrepairable !== null).map((i) => [i.id, i.status, i.broken_reason, i.unrepairable])).toEqual([
+      ["旧电脑拷来的", "broken", { kind: "missing_json" }, { kind: "no_record", rename_to: null }],
+      ["朋友发来的", "broken", { kind: "missing_json" }, { kind: "no_record", rename_to: "1.20.1-NeoForge" }],
+      ["网盘同步的", "broken", LOCKED_JSON, { kind: "unreadable" }],
     ]);
-    expect(list.filter((i) => i.unrepairable_reason === null).every((i) => i.unrepairable_kind === null && i.rename_to === null)).toBe(true);
   });
 
   it("内容：资源包顺序、当前光影与读不出 level.dat 的存档；损坏实例报 instance_failed", async () => {
@@ -339,7 +339,7 @@ describe("mock：列表、内容与元数据", () => {
     expect(await field(openFolder("mods", null))).toEqual(["invalid_argument", "id", "missing"]);
     expect(await field(openFolder("desktop" as never, "a"))).toEqual(["invalid_argument", "target", "unknown"]);
     expect(await field(openFolder("world", "樱花生存", "..\\x"))).toEqual(["invalid_argument", "world", "unsafe"]);
-    expect(await field(openFolder("world", "樱花生存", "Nope"))).toEqual(["invalid_argument", "world", "not_found"]);
+    expect(await field(openFolder("world", "樱花生存", "Nope"))).toEqual(["invalid_argument", "world", "world_missing"]);
     expect((await rejection(openFolder("mods", "没装完"))).code).toBe("instance_failed");
   });
 });
@@ -464,18 +464,18 @@ describe("mock：新建与补全", () => {
     expect(await repaired).toEqual({ reinstalled: true, libraries: 12, assets: 0, natives: 0 });
     const fixed = (await listInstances()).find((i) => i.id === "没装完");
     expect(fixed).toMatchObject({ status: "ready", incomplete: null, mc_version: "1.20.1", loaders: [{ kind: "neoforge", version: "47.1.106" }] });
-    expect(fixed?.unrepairable_reason).toBeNull();
+    expect(fixed?.unrepairable).toBeNull();
   });
 
-  it("补全修不好的实例：补全以 instance_failed 拒绝，报的原因与列表给的逐字相同，实例原样留着、不占着", async () => {
+  it("补全修不好的实例：补全以 instance_failed 拒绝，报的判定与列表给的相同，实例原样留着、不占着", async () => {
     const ID = "旧电脑拷来的";
     const listed = (await listInstances()).find((i) => i.id === ID);
-    expect(listed).toMatchObject({ status: "broken", broken_reason: "缺少版本 JSON", incomplete: null, unrepairable_kind: "no_record", rename_to: null });
+    expect(listed).toMatchObject({ status: "broken", broken_reason: { kind: "missing_json" }, incomplete: null, unrepairable: { kind: "no_record", rename_to: null } });
     const error = await rejection(repairInstance("t-lost", mockGameDir(), ID));
     expect(error.code).toBe("instance_failed");
     expect(error.message).toBe(`实例 ${ID} 无法补全：缺少版本 JSON，且未记录原先安装的内容`);
-    expect(detail(error)).toEqual({ id: ID, reason: listed?.unrepairable_reason });
-    expect((await listInstances()).find((i) => i.id === ID)).toMatchObject({ status: "broken", incomplete: null, activity: null, unrepairable_reason: listed?.unrepairable_reason });
+    expect(detail(error)).toEqual({ id: ID, reason: { kind: "unrepairable", unrepairable: { kind: "no_record", rename_to: null }, broken_reason: { kind: "missing_json" } } });
+    expect((await listInstances()).find((i) => i.id === ID)).toMatchObject({ status: "broken", incomplete: null, activity: null, unrepairable: { kind: "no_record", rename_to: null } });
     // 被拒后既不占着实例也不留下任务：同一个 taskId 再来一次还是同一个拒绝，不是 instance_busy 或 task_conflict
     expect((await rejection(repairInstance("t-lost", mockGameDir(), ID))).code).toBe("instance_failed");
   });
@@ -486,33 +486,31 @@ describe("mock：新建与补全", () => {
     const listed = (await listInstances()).find((i) => i.id === ID);
     expect(listed).toMatchObject({
       status: "broken",
-      broken_reason: reason,
-      unrepairable_reason: reason,
-      unrepairable_kind: "unreadable",
-      rename_to: null,
+      broken_reason: LOCKED_JSON,
+      unrepairable: { kind: "unreadable" },
       incomplete: { kind: "install", outcome: "pending", spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" } },
     });
-    expect(listed?.unrepairable_reason).not.toContain("且未记录原先安装的内容");
     for (const opts of [{}, { reinstallLoader: true as const }]) {
       const error = await rejection(repairInstance("t-locked", mockGameDir(), ID, opts));
       expect(error.code, JSON.stringify(opts)).toBe("instance_failed");
       expect(error.message, JSON.stringify(opts)).toBe(`实例 ${ID} 无法补全：${reason}`);
-      expect(detail(error), JSON.stringify(opts)).toEqual({ id: ID, reason });
+      expect(detail(error), JSON.stringify(opts)).toEqual({ id: ID, reason: { kind: "unrepairable", unrepairable: { kind: "unreadable" }, broken_reason: LOCKED_JSON } });
     }
     // 没有照着标记去重装：标记、状态与原因原样留着，也不占着实例
     expect((await listInstances()).find((i) => i.id === ID)).toEqual(listed);
   });
 
-  it("名字对不上的版本 JSON：列表给出改名目标、原因里带那句提示，补全照样拒绝；改成别的名字认不出，照提示改名后成了完好的实例", async () => {
+  it("名字对不上的版本 JSON：列表给出改名目标，补全照样拒绝、原因里带那句提示；改成别的名字认不出，照提示改名后成了完好的实例", async () => {
     const ID = "朋友发来的";
     const TARGET = "1.20.1-NeoForge";
     const hint = `缺少版本 JSON，且未记录原先安装的内容。目录中有名为 ${TARGET}.json 的版本文件，将实例重命名为 ${TARGET} 后即可识别`;
-    expect((await listInstances()).find((i) => i.id === ID)).toMatchObject({ status: "broken", unrepairable_reason: hint, unrepairable_kind: "no_record", rename_to: TARGET });
+    expect((await listInstances()).find((i) => i.id === ID)).toMatchObject({ status: "broken", unrepairable: { kind: "no_record", rename_to: TARGET } });
     const refused = await rejection(repairInstance("t-moved", mockGameDir(), ID));
-    expect([refused.code, detail(refused)]).toEqual(["instance_failed", { id: ID, reason: hint }]);
+    expect([refused.code, refused.message]).toEqual(["instance_failed", `实例 ${ID} 无法补全：${hint}`]);
+    expect(detail(refused)).toEqual({ id: ID, reason: { kind: "unrepairable", unrepairable: { kind: "no_record", rename_to: TARGET }, broken_reason: { kind: "missing_json" } } });
 
     expect(await renameInstance(ID, "别的名字")).toEqual({ id: "别的名字" });
-    expect((await listInstances()).find((i) => i.id === "别的名字")).toMatchObject({ status: "broken", unrepairable_reason: hint, unrepairable_kind: "no_record", rename_to: TARGET });
+    expect((await listInstances()).find((i) => i.id === "别的名字")).toMatchObject({ status: "broken", unrepairable: { kind: "no_record", rename_to: TARGET } });
 
     expect(await renameInstance("别的名字", TARGET)).toEqual({ id: TARGET });
     const list = await listInstances();
@@ -524,18 +522,14 @@ describe("mock：新建与补全", () => {
       loaders: [{ kind: "neoforge", version: "47.1.106" }],
       java_major: 17,
       incomplete: null,
-      unrepairable_reason: null,
-      unrepairable_kind: null,
-      rename_to: null,
+      unrepairable: null,
     });
   });
 
   it("改名目标已被别的实例占了（不分大小写）就不提改名，原因只说没有记录", async () => {
     addMockInstance("1.20.1-neoforge", "1.20.1", { kind: "neoforge", version: "47.1.106" }, null);
     expect((await listInstances()).find((i) => i.id === "朋友发来的")).toMatchObject({
-      unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容",
-      unrepairable_kind: "no_record",
-      rename_to: null,
+      unrepairable: { kind: "no_record", rename_to: null },
     });
   });
 
@@ -607,7 +601,7 @@ describe("mock：新建与补全", () => {
       expect(error).toMatchObject({
         code: "instance_failed",
         message: "实例 1.21.1 无法补全：未安装加载器，无需重新安装",
-        detail: { id: "1.21.1", reason: "未安装加载器，无需重新安装" },
+        detail: { id: "1.21.1", reason: { kind: "no_loader" } },
       });
       expect(await find("1.21.1")).toMatchObject({ incomplete: null, activity: null });
     });

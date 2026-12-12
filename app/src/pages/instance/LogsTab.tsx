@@ -6,7 +6,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Icon } from "../../art/Icon";
 import { ACTION_ERROR, phaseLabel } from "../../copy/flows";
 import { logLineFromDto, type InstanceSummary } from "../../domain/adapt";
-import { clock, formatDate, formatRelative } from "../../domain/format";
+import { clock, formatDate, formatRelativeLabel } from "../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
 import type { LogLine } from "../../domain/types";
 import { useLoadingGate } from "../../lib/loading-gate";
@@ -17,6 +17,7 @@ import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { useHistory, useLastLaunchLog, useRollbackChecks, type HistoryEvent, type RollbackCheck } from "../../state/queries/instance";
+import { sessionOf } from "../../state/selectors";
 import { isSessionActive, type SessionState } from "../../state/session";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
@@ -28,7 +29,7 @@ import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { Tooltip } from "../../ui/Tooltip";
-import { HISTORY_KIND_LABEL, LOGS_COPY } from "./copy";
+import { HISTORY_KIND_LABEL, lastLaunchLabel, LOGS_COPY } from "./copy";
 import styles from "./instance.module.css";
 import { HISTORY_PAGE, historyItems, type HistoryItem } from "./model";
 import type { InstanceOps } from "./ops";
@@ -62,7 +63,7 @@ function sameConsoleSession(a: SessionState | null, b: SessionState | null): boo
 function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
   // 整页只有这张卡订阅会话日志：本实例的会话每来一批日志就换一份；别的实例的会话一律当作没有，它的日志不让这里重渲染。
   // 卡上只画日志行与阶段，启动下载的进度（同样约 100 ms 一次）不让它重渲染，拿到的会话里进度字段可能是旧的
-  const session = useLauncherSelector((s) => (s.session !== null && s.session.instanceId === inst.id ? s.session : null), sameConsoleSession);
+  const session = useLauncherSelector((s) => sessionOf(s, inst.id), sameConsoleSession);
   const now = useNow(30_000);
   const { copyText } = useShell();
   const [level, setLevel] = useState<LogLevelFilter>("all");
@@ -102,14 +103,14 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
     } else if (lastData !== null && lastData.ended === null && lastData.lines.length === 0) {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={LOGS_COPY.lastLaunch(formatRelative(lastData.started_at, now), false)} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={lastLaunchLabel(formatRelativeLabel(lastData.started_at, now), false)} />
           <EmptyState compact scene="book-pen" title={LOGS_COPY.noOutputTitle} body={LOGS_COPY.noOutputBody} />
         </div>
       );
     } else if (lastData !== null) {
       dropped = lastData.omitted;
       const outcome = lastData.ended;
-      subtitle = LOGS_COPY.lastLaunch(formatRelative(lastData.started_at, now), outcome !== null && outcome.outcome === "crashed");
+      subtitle = lastLaunchLabel(formatRelativeLabel(lastData.started_at, now), outcome !== null && outcome.outcome === "crashed");
     } else {
       return (
         <div className={styles.consolePad}>
@@ -338,7 +339,7 @@ function TimelineItem({ item, entering, queryId, ops }: { item: HistoryItem; ent
           {" · "}
           <Tooltip content={`${formatDate(item.atMs)} ${clock(item.atMs)}`}>
             <time tabIndex={0} dateTime={new Date(item.atMs).toISOString()} className={styles.tlTime}>
-              {formatRelative(item.atMs, now)}
+              {formatRelativeLabel(item.atMs, now)}
             </time>
           </Tooltip>
           {item.from !== null && item.to !== null && (

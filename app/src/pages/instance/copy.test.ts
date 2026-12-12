@@ -1,34 +1,11 @@
 // 设置页说明槽的文案前提。NoteSlot 除当前这条外只能另占两条（伪元素只有两个），几处设置行因此只让固定的一两条常驻占位，
 // 「这一行不变高」靠「其余候选不比占位的那几条宽」成立。这里守住这些前提：改长某条文案时在这里挂，而不是等界面跳了才发现。
+// 英文与繁体各有一份同样的断言（copy.en-US.test.ts、copy.zh-TW.test.ts）。
 import { describe, expect, it } from "vitest";
 import { INSTANCE_NAME_ERROR } from "../../copy/flows";
+import { displayWidth } from "../../test/display-width";
 import { COVER_STYLE_LABEL } from "../settings/copy";
 import { SETTINGS_COPY } from "./copy";
-
-/** 按全角显示的码位段：谚文字母、中日韩部首到彝文（含 CJK 标点、假名、汉字）、谚文音节、兼容汉字、竖排与全角标点、全角符号。 */
-const WIDE_RANGES: readonly (readonly [number, number])[] = [
-  [0x1100, 0x115f],
-  [0x2e80, 0xa4cf],
-  [0xac00, 0xd7a3],
-  [0xf900, 0xfaff],
-  [0xfe30, 0xfe4f],
-  [0xff00, 0xff60],
-  [0xffe0, 0xffe6],
-];
-
-/**
- * 按显示宽度粗算：中日韩文字与全角标点算 2，其余算 1。说明槽的高由折行数决定，比的是宽度；按字数比会把半角符号多的那条算宽。
- * 只是近似：真实折行还看字形与像素宽，这里守的是数量级上的前提。
- */
-function displayWidth(text: string): number {
-  let width = 0;
-  for (const ch of text) {
-    const cp = ch.codePointAt(0);
-    if (cp === undefined) throw new Error("取不到码位");
-    width += WIDE_RANGES.some(([from, to]) => cp >= from && cp <= to) ? 2 : 1;
-  }
-  return width;
-}
 
 describe("计宽", () => {
   it("全角文字与标点算 2，半角字母、空格与符号算 1", () => {

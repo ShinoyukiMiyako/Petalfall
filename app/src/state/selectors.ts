@@ -2,8 +2,8 @@
 
 import type { Account, InstanceSummary } from "../domain/adapt";
 import { SIDEBAR_PIN_LIMIT, USED_AUTH_SERVERS_LIMIT } from "../domain/limits";
-import type { Task } from "../domain/types";
-import { isSessionActive } from "./session";
+import type { LaunchAdmission, Task } from "../domain/types";
+import { isLoadingPhase, isSessionActive, type SessionState } from "./session";
 import type { LauncherState } from "./store";
 import { DOWNLOADS_WHEN_RUNNING, INSTANCE_TASK_COMMANDS, isActiveTask, queuePosition as taskQueuePosition, WORLD_TASK_COMMANDS } from "./tasks";
 
@@ -14,9 +14,81 @@ export function activeAccount(state: LauncherState): Account | null {
   return account;
 }
 
-/** 正在占用游戏进程的实例（准备 / 下载 / 启动 / 运行中）；没有为 null。 */
-export function busyInstanceId(state: LauncherState): string | null {
-  return state.session !== null && isSessionActive(state.session) ? state.session.instanceId : null;
+type Sessions = Pick<LauncherState, "sessions">;
+
+/** 这个实例的会话（含已结束还停着的）；没有为 null。 */
+export function sessionOf(state: Sessions, instanceId: string): SessionState | null {
+  const found = state.sessions.find((s) => s.instanceId === instanceId);
+  return found === undefined ? null : found;
+}
+
+/** 这个实例此刻占着游戏进程的会话（加载或运行中）；没有为 null。 */
+export function activeSession(state: Sessions, instanceId: string): SessionState | null {
+  const found = state.sessions.find((s) => s.instanceId === instanceId && isSessionActive(s));
+  return found === undefined ? null : found;
+}
+
+/** 加载或运行中的各局，按开局先后。每次都是新数组，订阅时配 shallowArrayEqual。 */
+export function activeSessions(state: Sessions): SessionState[] {
+  return state.sessions.filter(isSessionActive);
+}
+
+export function anyGameActive(state: Sessions): boolean {
+  return state.sessions.some(isSessionActive);
+}
+
+/** 正在加载的那一局；没有为 null。 */
+export function loadingSession(state: Sessions): SessionState | null {
+  const found = state.sessions.find((s) => isLoadingPhase(s.phase));
+  return found === undefined ? null : found;
+}
+
+/**
+ * 状态岛收起时显示的那一局：正在加载的 > 最后一条开局之后才崩溃、还没收起的（崩溃得最晚的）> 最后一条；
+ * 没有会话为 null。崩溃卡要玩家看过才收起，排在运行中的局前面；但开局之前就停着的崩溃卡，玩家点启动时已经
+ * 看到过，新开的那一局进入运行后不再被它盖住。两个时刻落在同一毫秒时分不出先后，按开局在后算。
+ */
+export function focusSession(state: Sessions): SessionState | null {
+  const loading = loadingSession(state);
+  if (loading !== null) return loading;
+  const last = state.sessions.at(-1);
+  if (last === undefined) return null;
+  let crashed: SessionState | null = null;
+  for (const s of state.sessions) {
+    if (s.phase === "crashed" && s.phaseSince > last.startedAt && (crashed === null || s.phaseSince >= crashed.phaseSince)) crashed = s;
+  }
+  return crashed !== null ? crashed : last;
+}
+
+export function sessionById(state: Sessions, sessionId: string): SessionState | null {
+  const found = state.sessions.find((s) => s.taskId === sessionId);
+  return found === undefined ? null : found;
+}
+
+/**
+ * 启动这个实例此刻会被哪条准入规则挡住，与后端会话表一致，后端的 busy 兜底：另一局正在加载；或者它不隔离、另一个也不隔离的
+ * 实例正在加载或运行（两者的工作目录都是游戏目录）。它自己有活动会话时为 null（启动视图先按会话画）。隔离读不出（isolated
+ * 为 null）时不判工作目录，交给后端。基底冲突不在这里，走实例锁（domain/instance-locks.ts）。
+ */
+export function launchAdmission(state: Pick<LauncherState, "sessions" | "instances">, inst: InstanceSummary): LaunchAdmission | null {
+  if (activeSession(state, inst.id) !== null) return null;
+  // 同一时刻只让一局加载，与游戏目录无关
+  const loading = loadingSession(state);
+  if (loading !== null) return { kind: "loading", by: loading.instanceId };
+  if (inst.isolated !== false) return null;
+  for (const s of state.sessions) {
+    if (s.instanceId === inst.id || !isSessionActive(s)) continue;
+    // 实例列表只有当前游戏目录的实例：接回的局来自别的游戏目录时不在列表里，它的工作目录不会是这个游戏目录
+    const other = findInstance(state, s.instanceId);
+    if (other !== undefined && other.isolated === false) return { kind: "working_dir", by: s.instanceId };
+  }
+  return null;
+}
+
+/** 按片订阅准入结果时的相等比较。 */
+export function sameAdmission(a: LaunchAdmission | null, b: LaunchAdmission | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.kind === b.kind && a.by === b.by;
 }
 
 export function activeTasks(state: LauncherState): Task[] {
@@ -35,7 +107,7 @@ export function microsoftLoginUnavailable(state: LauncherState): boolean {
 
 /** 游戏在跑或有任务在下时不能换游戏目录。 */
 export function gameDirectoryBusy(state: LauncherState): boolean {
-  return busyInstanceId(state) !== null || activeTasks(state).length > 0;
+  return anyGameActive(state) || activeTasks(state).length > 0;
 }
 
 /** 活动任务里下载类的个数：本地打包与备份不能说成下载。 */
@@ -54,9 +126,9 @@ export function getInstance(state: LauncherState, id: string): InstanceSummary {
   return inst;
 }
 
-/** 实例当前挂着的未完成任务（新建、导入、修复、装 Mod 等）。 */
-export function instanceTask(state: LauncherState, instanceId: string): Task | null {
-  const task = state.tasks.find((t) => t.instanceId === instanceId && isActiveTask(t));
+/** 实例上未完成的、写整个目录的任务（新建、导入、补全）；装 Mod、导出整合包与存档任务不算。没有为 null。 */
+export function activeInstallTask(state: LauncherState, instanceId: string): Task | null {
+  const task = state.tasks.find((t) => t.instanceId === instanceId && isActiveTask(t) && INSTANCE_TASK_COMMANDS.has(t.spec.command));
   return task === undefined ? null : task;
 }
 
@@ -67,8 +139,8 @@ export function instanceTask(state: LauncherState, instanceId: string): Task | n
  * 不翻回排队。最近那次失败或取消了，或这次运行里没有这样的任务（后端报着在装）时为 null。只对状态是安装中的实例有意义。
  */
 export function installTask(state: LauncherState, instanceId: string): Task | null {
-  const active = state.tasks.find((t) => t.instanceId === instanceId && isActiveTask(t) && INSTANCE_TASK_COMMANDS.has(t.spec.command));
-  if (active !== undefined) return active;
+  const active = activeInstallTask(state, instanceId);
+  if (active !== null) return active;
   // 任务表按入队与重试的先后排：同一实例上写整个目录的任务互斥，排在最后的就是最近的那次
   let latest: Task | null = null;
   for (const t of state.tasks) if (t.instanceId === instanceId && INSTANCE_TASK_COMMANDS.has(t.spec.command)) latest = t;
@@ -169,11 +241,12 @@ export function usedAuthServers(state: LauncherState, except: readonly string[])
 
 /**
  * 有活动会话、排队或进行中的任务、或自动备份在跑时，关闭窗口要先确认。
+ * sessions 是加载或运行中的局数，停着的结束态不算：确认框要写清有几个游戏会继续运行。
  * 自动备份是后端在游戏退出后直接跑的，不在任务表里，只能看实例报的 backing_up；手动备份也报它，已经算在任务里，不重复数。
  * downloads 是 tasks 里下载类的个数，本地打包与备份不能说成下载。
  */
-export function closeNeedsConfirm(state: LauncherState): { session: boolean; tasks: number; downloads: number; backups: number } {
+export function closeNeedsConfirm(state: LauncherState): { sessions: number; tasks: number; downloads: number; backups: number } {
   const tasks = activeTasks(state);
   const backups = state.instances.filter((inst) => inst.activity === "backing_up" && !tasks.some((t) => t.instanceId === inst.id)).length;
-  return { session: busyInstanceId(state) !== null, tasks: tasks.length, downloads: activeDownloads(state), backups };
+  return { sessions: activeSessions(state).length, tasks: tasks.length, downloads: activeDownloads(state), backups };
 }

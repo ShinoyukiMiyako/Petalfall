@@ -12,6 +12,7 @@ import type { GameDirectoryDto } from "../../ipc/config";
 import { IpcError } from "../../ipc/errors";
 import type { InstanceDto, MoveBlockerDto, MoveOutcomeDto, MovePreviewDto } from "../../ipc/instances";
 import { APP_NAME } from "../../lib/app-info";
+import { heldView } from "../../lib/loading-gate";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
@@ -23,7 +24,7 @@ import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle, t
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { PickFolderProvider, type PickFolder } from "../discover/platform";
 import InstancePage from "./index";
-import { moveCheckView, moveSubmitReason } from "./MoveInstanceModal";
+import { moveSubmitReason } from "./MoveInstanceModal";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -602,22 +603,22 @@ describe("移动到其他游戏目录：预检区画什么", () => {
   const after = previewDto("E:\\新家\\.minecraft", { available_bytes: 30 * GIB });
 
   it("还没有摆过结果：照加载门画加载态（忙由加载层自己标）", () => {
-    expect(moveCheckView("pending", { status: "loading" }, null)).toEqual({ view: "pending", shown: null, failed: false, stale: false, busy: false });
-    expect(moveCheckView("skeleton", { status: "loading" }, null)).toEqual({ view: "skeleton", shown: null, failed: false, stale: false, busy: false });
+    expect(heldView("pending", { status: "loading" }, null)).toEqual({ view: "pending", shown: null, failed: false, stale: false, busy: false });
+    expect(heldView("skeleton", { status: "loading" }, null)).toEqual({ view: "skeleton", shown: null, failed: false, stale: false, busy: false });
   });
 
   it("换了目标、新结果还没回来：等待期原样摆着上一份、只标在忙，加载态亮出后再压暗", () => {
-    expect(moveCheckView("pending", { status: "loading" }, before)).toEqual({ view: "content", shown: before, failed: false, stale: false, busy: true });
-    expect(moveCheckView("skeleton", { status: "loading" }, before)).toEqual({ view: "content", shown: before, failed: false, stale: true, busy: true });
+    expect(heldView("pending", { status: "loading" }, before)).toEqual({ view: "content", shown: before, failed: false, stale: false, busy: true });
+    expect(heldView("skeleton", { status: "loading" }, before)).toEqual({ view: "content", shown: before, failed: false, stale: true, busy: true });
   });
 
   it("新结果回来了但加载态还在最短停留里：仍摆着上一份；加载门放行后换上新的", () => {
-    expect(moveCheckView("skeleton", { status: "ready", data: after }, before)).toEqual({ view: "content", shown: before, failed: false, stale: true, busy: true });
-    expect(moveCheckView("content", { status: "ready", data: after }, before)).toEqual({ view: "content", shown: after, failed: false, stale: false, busy: false });
+    expect(heldView("skeleton", { status: "ready", data: after }, before)).toEqual({ view: "content", shown: before, failed: false, stale: true, busy: true });
+    expect(heldView("content", { status: "ready", data: after }, before)).toEqual({ view: "content", shown: after, failed: false, stale: false, busy: false });
   });
 
   it("预检失败：加载门放行后换成失败，不再摆着上一份", () => {
-    expect(moveCheckView("content", { status: "error" }, before)).toEqual({ view: "content", shown: null, failed: true, stale: false, busy: false });
+    expect(heldView("content", { status: "error" }, before)).toEqual({ view: "content", shown: null, failed: true, stale: false, busy: false });
   });
 });
 

@@ -13,9 +13,10 @@ import { Icon } from "../art/Icon";
 import { fade, springs } from "../lib/motion";
 import { Button, type ButtonProps } from "./Button";
 import styles from "./ConfirmDialog.module.css";
+import { CONTROL_COPY } from "./copy";
 import { AUTOFOCUS_ATTR, Modal } from "./Modal";
 
-export const CONFIRM_CANCEL_LABEL = "取消";
+export const CONFIRM_CANCEL_LABEL = CONTROL_COPY.cancel;
 
 /** 确认键复述标题里的动作（「删除实例」「结束游戏」），不能是这类不说明动作的泛称。 */
 const VAGUE_CONFIRM_LABELS = new Set(["确定", "好的", "是", "否", "OK"]);

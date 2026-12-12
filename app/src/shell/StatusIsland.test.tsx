@@ -15,16 +15,32 @@ import { fade } from "../lib/motion";
 import { feedSpeed, publishSpeed, SPEED_REFRESH_MS, startSpeed } from "../lib/progress-display";
 import { springTrack } from "../lib/slide";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
+import { focusSession } from "../state/selectors";
 import { startSession, type SessionState } from "../state/session";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { emulateFocusFixup } from "../test/focus-fixup";
-import { bootOverrides, callsOf, cancelledError, deferred, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
+import { bootOverrides, callsOf, cancelledError, deferred, emit, instanceDto, resetRecorder, runningGameInfo, settle } from "../test/launcher";
 import { ISLAND_COPY } from "../copy/shell";
 import { OverlayRoot } from "./overlay";
 import { ShellProvider } from "./shell";
 import popoverStyles from "../ui/Popover.module.css";
-import { detailLayoutKey, downloadStageNote, islandLayoutKey, islandSecond, islandSecondText, islandSlot, islandTone, loadingFinished, LOG_LINES, stageNote, stageState, StatusIsland, type IslandSecond } from "./StatusIsland";
+import {
+  detailLayoutKey,
+  downloadStageNote,
+  islandLayoutKey,
+  islandSecond,
+  islandSecondText,
+  islandSlot,
+  islandTone,
+  listLayoutKey,
+  loadingFinished,
+  LOG_LINES,
+  stageNote,
+  stageState,
+  StatusIsland,
+  type IslandSecond,
+} from "./StatusIsland";
 import styles from "./StatusIsland.module.css";
 import type { Tier } from "./tier";
 
@@ -142,7 +158,7 @@ describe("胶囊的布局依赖", () => {
   const runningSession = session({ phase: "running", runningSince: T0, stageIndex: 8, progress: 1 });
 
   function keyAt(s: SessionState, tier: Tier, elapsedMs: number, stopping = false): string {
-    return islandLayoutKey(s, tier, "生存", islandSlot(s, tier, T0 + elapsedMs, stopping));
+    return islandLayoutKey(s, tier, "生存", islandSlot(s, tier, T0 + elapsedMs, stopping), 0);
   }
 
   it.each(ALL_TIERS)("%s 档运行中：计时位数不变的任意两秒 layoutKey 相同", (tier) => {
@@ -331,6 +347,57 @@ describe("详情浮层的布局键", () => {
   });
 });
 
+describe("会话列表的布局键", () => {
+  const a = session({ phase: "running", runningSince: T0, stageIndex: 8, progress: 1 });
+  const b = session({ instanceId: "创造", taskId: "launch-2", phase: "downloading", stageIndex: 4, progress: 0.4 });
+
+  it("阶段文字、进度、计时、日志与行尾换一个动作按钮都在一行之内，不换键", () => {
+    const base = listLayoutKey([a, b], 0);
+    expect(listLayoutKey([{ ...a, runningSince: T0 - 60_000 }, { ...b, phase: "launching", stageIndex: 6, progress: 0.9, logs: [{ at: T0, level: "info", source: "launcher", text: "x" }] }], 0)).toBe(base);
+    // 加载转运行（取消换成结束）、运行转崩溃（结束换成收起）、已结束：行高都不变
+    expect(listLayoutKey([{ ...a, phase: "crashed" }, { ...b, phase: "running", runningSince: T0 }], 0)).toBe(base);
+    expect(listLayoutKey([{ ...a, phase: "stopped", stopReason: "exited" }, b], 0)).toBe(base);
+  });
+
+  it("行的增删、顺序变了换键；退场的行淡完离开布局（settled 记一笔）时再换一次", () => {
+    const base = listLayoutKey([a, b], 0);
+    const variants = [listLayoutKey([a], 0), listLayoutKey([b, a], 0), listLayoutKey([a, b, { ...b, taskId: "launch-3", instanceId: "空岛" }], 0), listLayoutKey([a, b], 1)];
+    expect(new Set([base, ...variants]).size).toBe(variants.length + 1);
+  });
+});
+
+describe("收起时画哪一局", () => {
+  /** 第 i 局：开局于 T0 + i 分钟，开局 10 秒后进入运行。 */
+  function nth(i: number, patch: Partial<SessionState> = {}): SessionState {
+    const startedAt = T0 + i * 60_000;
+    return session({ instanceId: `实例${i}`, taskId: `launch-${i}`, startedAt, phase: "running", phaseSince: startedAt + 10_000, runningSince: startedAt + 10_000, stageIndex: 8, progress: 1, ...patch });
+  }
+  const focusOf = (sessions: SessionState[]) => focusSession({ sessions })?.taskId;
+
+  it("正在加载的那一局优先：后开的在运行、开局之后才崩溃的，都排在它后面", () => {
+    const loading = nth(1, { phase: "downloading", stageIndex: 4, progress: 0.4, runningSince: null });
+    const crashedLater = nth(0, { phase: "crashed", phaseSince: T0 + 5 * 60_000 });
+    expect(focusOf([crashedLater, loading, nth(2)])).toBe("launch-1");
+  });
+
+  it("开局之后才崩溃、还没收起的那一局排在运行中的前面，崩溃得晚的优先；最后一局开局之前就停着的崩溃卡不盖住它", () => {
+    // 两局都在最后一局（第 2 局）开局之后崩溃：崩溃得晚的那一局
+    const early = nth(0, { phase: "crashed", phaseSince: T0 + 3 * 60_000 });
+    const late = nth(1, { phase: "crashed", phaseSince: T0 + 4 * 60_000 });
+    expect(focusOf([early, late, nth(2)])).toBe("launch-1");
+    // 崩溃卡在第 2 局开局之前就停着：点启动时已经看到过，画新开的那一局
+    const seen = nth(0, { phase: "crashed", phaseSince: T0 + 60_000 });
+    expect(focusOf([seen, nth(2)])).toBe("launch-2");
+  });
+
+  it("其余画最近开的那一局：运行中、已结束与失败都按开局先后取最后一条", () => {
+    expect(focusOf([nth(0), nth(1)])).toBe("launch-1");
+    expect(focusOf([nth(0), nth(1, { phase: "stopped", stopReason: "exited" })])).toBe("launch-1");
+    expect(focusOf([nth(0), nth(1, { phase: "failed", failure: { code: "account_relogin", params: {} }, runningSince: null })])).toBe("launch-1");
+    expect(focusOf([])).toBeUndefined();
+  });
+});
+
 describe("加载走完的收尾", () => {
   const since = T0 + 4321;
 
@@ -391,6 +458,20 @@ function Probe() {
   return null;
 }
 
+/** 此刻唯一的那条会话；没有为 null。单局的用例里多出一条就是写错了。 */
+function soleSession(): SessionState | null {
+  const all = launcher.state.sessions;
+  if (all.length > 1) throw new Error(`应至多一条会话，实为 ${all.length} 条`);
+  return all.length === 0 ? null : all[0];
+}
+
+/** 此刻唯一那一局的会话 id：游戏日志与退出事件按它投递。 */
+function soleId(): string {
+  const s = soleSession();
+  if (s === null) throw new Error("此刻没有会话");
+  return s.taskId;
+}
+
 const flush = () =>
   act(async () => {
     await settle();
@@ -430,7 +511,7 @@ describe("状态岛", () => {
 
     act(() => void launcher.actions.launch("生存"));
     await flush();
-    const session = launcher.state.session;
+    const session = soleSession();
     if (session === null) throw new Error("启动后应有会话");
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 4, download: { finished: 2, total: 10, bytes: 0, total_bytes: null, speed: 1024 } }));
     await flush();
@@ -481,7 +562,7 @@ describe("状态岛", () => {
     await flush();
     act(() => void launcher.actions.launch("生存"));
     await flush();
-    const session = launcher.state.session;
+    const session = soleSession();
     if (session === null) throw new Error("启动后应有会话");
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 4, download: { finished: 2, total: 10, bytes: 0, total_bytes: null, speed: 1024 } }));
     await flush();
@@ -493,7 +574,7 @@ describe("状态岛", () => {
 
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "running", stage_index: 8 }));
     await flush();
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(soleSession()?.phase).toBe("running");
     expect(stageStates(liveDetail())).toEqual(Array.from({ length: 8 }, () => "done"));
 
     act(() => island.click());
@@ -522,7 +603,7 @@ describe("状态岛", () => {
     await flush();
     act(() => void launcher.actions.launch("生存"));
     await flush();
-    const session = launcher.state.session;
+    const session = soleSession();
     if (session === null) throw new Error("启动后应有会话");
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 4, download: { finished: 2, total: 10, bytes: 0, total_bytes: null, speed: 1024 } }));
     await flush();
@@ -536,7 +617,7 @@ describe("状态岛", () => {
     if (cancel === undefined) throw new Error("详情里没有取消启动");
     act(() => cancel.click());
     await flush();
-    expect(launcher.state.session).toMatchObject({ phase: "stopped", stopReason: "cancelled" });
+    expect(soleSession()).toMatchObject({ phase: "stopped", stopReason: "cancelled" });
     expect(stageStates(liveDetail())).toEqual(["done", "done", "done", "done", "halted", "todo", "todo", "todo"]);
     // 停下的下载那一行只留文件数：速度会让它像还在下载
     expect(liveDetail().querySelectorAll("[data-state]")[4].textContent).toBe("下载缺失文件2/10");
@@ -555,7 +636,7 @@ describe("状态岛", () => {
     await flush();
     act(() => void launcher.actions.launch("生存"));
     await flush();
-    const session = launcher.state.session;
+    const session = soleSession();
     if (session === null) throw new Error("启动后应有会话");
     const download = (finished: number, speed: number) => ({ finished, total: 10, bytes: 0, total_bytes: null, speed });
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 4, download: download(2, 1024) }));
@@ -607,7 +688,7 @@ describe("状态岛", () => {
     await flush();
     act(() => void launcher.actions.launch("生存"));
     await flush();
-    const session = launcher.state.session;
+    const session = soleSession();
     if (session === null) throw new Error("启动后应有会话");
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "preparing", stage_index: 3 }));
     await flush();
@@ -695,12 +776,12 @@ describe("状态岛", () => {
     expect(detail.contains(actions)).toBe(false);
 
     // 交给浮层的布局键：加载中开着、清单在画；进入运行时动作行换一套，键跟着换
-    const loading = launcher.state.session;
+    const loading = soleSession();
     if (loading === null) throw new Error("启动后应有会话");
     expect(popoverKeys.at(-1)).toBe(detailLayoutKey(loading, true));
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: loading.taskId, phase: "running", stage_index: 8 }));
     await flush();
-    const running = launcher.state.session;
+    const running = soleSession();
     if (running === null) throw new Error("进入运行后应有会话");
     expect(popoverKeys.at(-1)).toBe(detailLayoutKey(running, true));
     expect(detailLayoutKey(running, true)).not.toBe(detailLayoutKey(loading, true));
@@ -722,7 +803,7 @@ describe("状态岛", () => {
       await launcher.actions.launch("生存");
       await settle();
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(soleSession()?.phase).toBe("running");
     const island = document.querySelector<HTMLButtonElement>("[aria-haspopup='dialog']");
     if (island === null) throw new Error("状态岛没有出现");
     act(() => island.click());
@@ -732,9 +813,9 @@ describe("状态岛", () => {
     const [logs, stop] = [...actions.children] as HTMLElement[];
     expect([logs, stop].map((el) => el.textContent)).toEqual([ISLAND_COPY.fullLog, LAUNCH_COPY.stopGame]);
 
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: soleId(), version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
     await flush();
-    expect(launcher.state.session?.phase).toBe("crashed");
+    expect(soleSession()?.phase).toBe("crashed");
     const items = [...actions.children] as HTMLElement[];
     expect(items.map((el) => el.textContent)).toEqual([ISLAND_COPY.fullLog, LAUNCH_COPY.stopGame, LAUNCH_COPY.dismiss, LAUNCH_COPY.viewCrash]);
     // 挂载时就在的「完整日志」还是原来那一层，不重播入场
@@ -903,9 +984,9 @@ describe("状态岛", () => {
       await flush();
       expect(holds).toEqual([]);
       pendingFrames.length = 0;
-      act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+      act(() => emit(GAME_EXIT_EVENT, { session_id: soleId(), version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
       await flush();
-      expect(launcher.state.session?.phase).toBe("crashed");
+      expect(soleSession()?.phase).toBe("crashed");
       // 换组的那次提交本身不挂淡出与停住，等到第一帧
       expect(holds).toEqual([]);
       await firstFrame();
@@ -1069,7 +1150,7 @@ describe("状态岛", () => {
       pendingFrames.length = 0;
       act(() => launch.reject(new IpcError("java_too_old", "Java 太旧", JAVA_PARAMS)));
       await flush();
-      expect(launcher.state.session?.phase).toBe("failed");
+      expect(soleSession()?.phase).toBe("failed");
       expect(holds).toEqual([]);
       if (frame) await firstFrame();
     }
@@ -1099,7 +1180,7 @@ describe("状态岛", () => {
       ipc.overrides.set("launch_game", () => deferred<never>().promise);
       act(() => void launcher.actions.launch("生存"));
       await flush();
-      expect(launcher.state.session?.phase).not.toBe("failed");
+      expect(soleSession()?.phase).not.toBe("failed");
       // 还是原来那颗按钮：退场没播完，framer-motion 让它原地回来
       expect(buttonOf(LAUNCH_COPY.cancel)).toBe(away.button);
       expect(away.cancelled).toBe(true);
@@ -1168,7 +1249,7 @@ describe("状态岛", () => {
       expect(after.buttons[0].getAttribute("aria-disabled")).toBeNull();
     }
 
-    const exitGame = () => act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
+    const exitGame = () => act(() => emit(GAME_EXIT_EVENT, { session_id: soleId(), version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
 
     it("运行中游戏退出：「结束游戏」留着、点了不再弹确认", async () => {
       ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
@@ -1178,7 +1259,7 @@ describe("状态岛", () => {
         await launcher.actions.launch("生存");
         await settle();
       });
-      expect(launcher.state.session?.phase).toBe("running");
+      expect(soleSession()?.phase).toBe("running");
       const actions = await openActions();
       const before = snapshot(actions);
       expect(before.buttons.map((b) => b.textContent)).toEqual([ISLAND_COPY.fullLog, LAUNCH_COPY.stopGame]);
@@ -1186,7 +1267,7 @@ describe("状态岛", () => {
 
       exitGame();
       await flush();
-      expect(launcher.state.session).toMatchObject({ phase: "stopped", stopReason: "exited" });
+      expect(soleSession()).toMatchObject({ phase: "stopped", stopReason: "exited" });
       expectHeld(actions, before, LAUNCH_COPY.stopGame);
 
       act(() => before.buttons[1].click());
@@ -1213,7 +1294,7 @@ describe("状态岛", () => {
       act(() => before.buttons[1].click());
       await flush();
       expect(callsOf(ipc, "cancel_task")).toHaveLength(1);
-      expect(launcher.state.session).toMatchObject({ phase: "stopped", stopReason: "cancelled" });
+      expect(soleSession()).toMatchObject({ phase: "stopped", stopReason: "cancelled" });
       expectHeld(actions, before, LAUNCH_COPY.cancel);
     });
 
@@ -1227,7 +1308,7 @@ describe("状态岛", () => {
 
       exitGame();
       await flush();
-      expect(launcher.state.session).toMatchObject({ phase: "stopped", stopReason: "exited" });
+      expect(soleSession()).toMatchObject({ phase: "stopped", stopReason: "exited" });
       expectHeld(actions, before, LAUNCH_COPY.cancel);
     });
   });
@@ -1273,16 +1354,16 @@ describe("状态岛按片订阅", () => {
       await launcher.actions.launch("生存");
       await settle();
     });
-    expect(launcher.state.session).toMatchObject({ instanceId: "生存", phase: "running" });
+    expect(soleSession()).toMatchObject({ instanceId: "生存", phase: "running" });
   }
 
   function logs() {
     for (let i = 1; i <= 20; i++) {
       act(() => {
-        emit(GAME_LOG_EVENT, { version_id: "生存", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
+        emit(GAME_LOG_EVENT, { session_id: soleId(), version_id: "生存", lines: [{ level: "info", source: "game", text: `第 ${i} 行` }] });
       });
     }
-    expect(launcher.state.session?.logs).toHaveLength(20);
+    expect(soleSession()?.logs).toHaveLength(20);
   }
 
   beforeEach(() => {
@@ -1322,14 +1403,14 @@ describe("状态岛按片订阅", () => {
     act(() => islandButton().click());
     await flush();
     logs();
-    act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
+    act(() => emit(GAME_EXIT_EVENT, { session_id: soleId(), version_id: "生存", exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
     await flush();
-    expect(launcher.state.session?.phase).toBe("stopped");
+    expect(soleSession()?.phase).toBe("stopped");
     // 已结束的会话停留 1500 ms 后清空
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1500);
     });
-    expect(launcher.state.session).toBeNull();
+    expect(soleSession()).toBeNull();
     const exiting = document.querySelector('[data-exiting] [role="log"]');
     if (exiting === null) throw new Error("退场中的详情里应还有日志区");
     const lines = [...exiting.querySelectorAll("p")].map((p) => p.textContent);
@@ -1341,7 +1422,7 @@ describe("状态岛按片订阅", () => {
     await flush();
     act(() => void launcher.actions.launch("生存"));
     await flush();
-    expect(launcher.state.session?.phase).toBe("preparing");
+    expect(soleSession()?.phase).toBe("preparing");
     await pastEntrance();
     commits = 0;
     // 每秒单独一次 act：一次 act 里的更新会合并成一次提交，数不出每秒一次的重渲染
@@ -1351,11 +1432,11 @@ describe("状态岛按片订阅", () => {
       });
     }
     expect(commits).toBe(0);
-    const session = launcher.state.session;
+    const session = soleSession();
     if (session === null) throw new Error("启动后应有会话");
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "running", stage_index: 8 }));
     await flush();
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(soleSession()?.phase).toBe("running");
     expect(islandButton().getAttribute("aria-label")).toBe(ISLAND_COPY.label("生存", "00:00"));
     commits = 0;
     for (let i = 0; i < 3; i++) {
@@ -1374,7 +1455,7 @@ describe("状态岛按片订阅", () => {
     await flush();
     act(() => void launcher.actions.launch("生存"));
     await flush();
-    const session = launcher.state.session;
+    const session = soleSession();
     if (session === null) throw new Error("启动后应有会话");
     await pastEntrance();
     const download = (finished: number, speed: number) =>
@@ -1432,7 +1513,7 @@ describe("状态岛按片订阅", () => {
     await flush();
     act(() => void launcher.actions.launch("生存"));
     await flush();
-    const session = launcher.state.session;
+    const session = soleSession();
     if (session === null) throw new Error("启动后应有会话");
     act(() => emit(LAUNCH_PHASE_EVENT, { task_id: session.taskId, phase: "downloading", stage_index: 4, download: { finished: 0, total: 100, bytes: 0, total_bytes: null, speed: 1024 } }));
     await flush();
@@ -1455,7 +1536,7 @@ describe("状态岛按片订阅", () => {
   it("regular 档运行中：每秒的重渲染不量布局，计时多出一位那一下才量", async () => {
     vi.stubGlobal("innerWidth", 1280);
     await running();
-    const since = launcher.state.session?.runningSince;
+    const since = soleSession()?.runningSince;
     if (since === undefined || since === null) throw new Error("运行会话缺少运行起点");
     const island = islandButton();
     const label = (elapsedMs: number) => ISLAND_COPY.label("生存", SESSION_COPY.running(elapsedMs));
@@ -1511,10 +1592,10 @@ describe("状态岛胶囊的动效", () => {
       await launcher.actions.launch("生存");
       await settle();
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(soleSession()?.phase).toBe("running");
   }
 
-  const exitGame = (crashed: boolean) => act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: crashed ? 1 : 0, crashed, killed: false, duration_ms: 60_000 }));
+  const exitGame = (crashed: boolean) => act(() => emit(GAME_EXIT_EVENT, { session_id: soleId(), version_id: "生存", exit_code: crashed ? 1 : 0, crashed, killed: false, duration_ms: 60_000 }));
 
   it("阶段文字一变整行换成新节点（旧行留着退场），只改百分比时同一行原地更新", async () => {
     // regular 档才写阶段文字
@@ -1523,7 +1604,7 @@ describe("状态岛胶囊的动效", () => {
     await flush();
     act(() => void launcher.actions.launch("生存"));
     await flush();
-    const session = launcher.state.session;
+    const session = soleSession();
     if (session === null) throw new Error("启动后应有会话");
     const faces = () => [...islandButton().querySelectorAll<HTMLElement>(`.${styles.face}`)];
     const reserves = () => [...islandButton().querySelectorAll<HTMLElement>(`.${styles.reserve}`)];
@@ -1578,7 +1659,7 @@ describe("状态岛胶囊的动效", () => {
     expect(islandButton().querySelectorAll(`.${styles.runningDot}`)).toHaveLength(1);
     exitGame(true);
     await flush();
-    expect(launcher.state.session?.phase).toBe("crashed");
+    expect(soleSession()?.phase).toBe("crashed");
     expect(islandButton().querySelectorAll(`.${styles.runningDot}`)).toHaveLength(1);
     const danger = islandButton().querySelectorAll<HTMLElement>(`.${styles.dangerDot}`);
     expect(danger).toHaveLength(1);
@@ -1601,7 +1682,7 @@ describe("状态岛胶囊的动效", () => {
     await flush();
     act(() => void launcher.actions.launch("生存"));
     await flush();
-    const session = launcher.state.session;
+    const session = soleSession();
     if (session === null) throw new Error("启动后应有会话");
     act(() => islandButton().click());
     await flush();
@@ -1628,7 +1709,7 @@ describe("状态岛胶囊的动效", () => {
     if (shaker === null || shaker.className !== styles.shaker) throw new Error("胶囊外面应包着抖动层");
     exitGame(true);
     await flush();
-    expect(launcher.state.session?.phase).toBe("crashed");
+    expect(soleSession()?.phase).toBe("crashed");
     const live = document.querySelector<HTMLElement>("[aria-live='polite']");
     expect(live?.textContent).toBe(ISLAND_COPY.announce("生存", PHASE_LABEL.crashed));
     // 视觉隐藏走全局类，不在模块样式里另写一份
@@ -1729,7 +1810,7 @@ describe("状态岛详情的取消与结束：进行中保持可聚焦", () => {
       await launcher.actions.launch("生存");
       await settle();
     });
-    expect(launcher.state.session?.phase).toBe("running");
+    expect(soleSession()?.phase).toBe("running");
     const detail = await expand();
     const stop = buttonIn(detail, LAUNCH_COPY.stopGame);
     act(() => stop.focus());
@@ -1776,5 +1857,458 @@ describe("状态岛详情的取消与结束：进行中保持可聚焦", () => {
     await flush();
     expect(callsOf(ipc, "cancel_task")).toHaveLength(1);
     expect(document.activeElement).toBe(cancel);
+  });
+});
+
+describe("状态岛上的多局", () => {
+  const NOW = T0 + 86_400_000;
+  /** 开机接回的两局：「生存」已运行 01:05，「创造」后开、已运行 00:20。 */
+  const GAME = runningGameInfo({ started_at: NOW - 70_000, running_since: NOW - 65_000 });
+  const OTHER = runningGameInfo({ session_id: "reattach-5151-133000000000000001", version_id: "创造", pid: 5151, started_at: NOW - 30_000, running_since: NOW - 20_000 });
+
+  function mount(reducedMotion: "never" | "always" = "never") {
+    view = render(
+      <MotionConfig reducedMotion={reducedMotion}>
+        <LauncherProvider>
+          <ShellProvider>
+            <Probe />
+            <StatusIsland />
+            <OverlayRoot />
+          </ShellProvider>
+        </LauncherProvider>
+      </MotionConfig>,
+    );
+  }
+
+  function islandButton(): HTMLButtonElement {
+    const island = document.querySelector<HTMLButtonElement>("[aria-haspopup='dialog']");
+    if (island === null) throw new Error("状态岛没有出现");
+    return island;
+  }
+
+  /** 这个元素已被 AnimatePresence 标为不在场、留着播退场。这个文件里帧循环可能已经不走，退场项会一直留在 DOM 里。 */
+  const leaving = (el: Element) => visualElementStore.get(el)?.presenceContext?.isPresent === false;
+
+  /** 胶囊上在场的「+N」（退场中的不算）；没有为 null。 */
+  function countBadge(): HTMLElement | null {
+    const present = [...islandButton().querySelectorAll<HTMLElement>(`.${styles.more}`)].filter((el) => !leaving(el));
+    if (present.length > 1) throw new Error(`胶囊上应至多一个在场的「+N」，实为 ${present.length} 个`);
+    return present.length === 0 ? null : present[0];
+  }
+
+  /** 胶囊里画一局的那一面，按 DOM 顺序：换了实例时退场中的旧面在前，新面在后。 */
+  const islandFaces = () => [...islandButton().querySelectorAll<HTMLElement>(`.${styles.focus}`)];
+
+  /** 打开着的面板（退场中的不算）：状态岛的详情，确认框开着时也在其中。 */
+  const openPanels = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter((el) => el.closest("[data-exiting]") === null);
+
+  function liveDetail(): HTMLElement {
+    const panel = openPanels().find((el) => el.classList.contains(styles.detailPanel));
+    if (panel === undefined) throw new Error("状态岛详情没有打开");
+    return panel;
+  }
+
+  /** 一行里在场的行尾按钮：换按钮时退场的那一个还在原处淡出，带 inert，不算。 */
+  function rowEnd(row: Element): HTMLButtonElement | null {
+    const [, ...ends] = [...row.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.closest("[inert]") === null);
+    if (ends.length > 1) throw new Error(`一行里应至多一个在场的行尾按钮，实为 ${ends.length} 个`);
+    return ends.length === 0 ? null : ends[0];
+  }
+
+  /** 列表里在场的各行（退场中的带 inert，不算）：实例名、阶段文字（换阶段时取新的那一行）、行尾按钮的文字。 */
+  const rows = () =>
+    [...liveDetail().querySelectorAll<HTMLElement>(`.${styles.session}:not([inert])`)].map((row) => {
+      const end = rowEnd(row);
+      return [row.querySelector(`.${styles.sessionName}`)?.textContent, [...row.querySelectorAll(`.${styles.sessionFace}`)].at(-1)?.textContent, end === null ? null : end.textContent];
+    });
+
+  function rowButton(label: string): HTMLButtonElement {
+    const found = liveDetail().querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+    if (found === null) throw new Error(`列表里没有「${label}」`);
+    return found;
+  }
+
+  function buttonIn(scope: ParentNode, text: string): HTMLButtonElement {
+    const found = [...scope.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === text);
+    if (found.length !== 1) throw new Error(`应有且只有一个「${text}」，实为 ${found.length} 个`);
+    return found[0];
+  }
+
+  async function bootTwo(reducedMotion: "never" | "always" = "never") {
+    vi.setSystemTime(NOW);
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造")], runningGame: { games: [GAME, OTHER], broken_records: [] } });
+    ipc.overrides.set("last_launch_log", () => null);
+    mount(reducedMotion);
+    await flush();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.taskId, s.phase])).toEqual([
+      ["生存", GAME.session_id, "running"],
+      ["创造", OTHER.session_id, "running"],
+    ]);
+  }
+
+  async function openIsland() {
+    act(() => islandButton().click());
+    await flush();
+  }
+
+  it("收起时画最后开的那一局，尾部「+1」；可访问名称带上另有几条", async () => {
+    await bootTwo();
+    expect(countBadge()?.textContent).toBe(ISLAND_COPY.more(1));
+    expect(countBadge()?.getAttribute("aria-hidden")).toBe("true");
+    // jsdom 窗口宽 1024，按 compact 档只留计时
+    expect(islandButton().getAttribute("aria-label")).toBe(ISLAND_COPY.labelWithOthers("创造", "00:20", 1));
+  });
+
+  it("点开先列各局：实例名、已运行时长与行尾的「结束游戏」；点一行进入那一局的详情，「返回列表」回到列表，焦点跟着走", async () => {
+    await bootTwo();
+    await openIsland();
+    expect(liveDetail().getAttribute("aria-label")).toBe(ISLAND_COPY.listLabel);
+    expect(popoverKeys.at(-1)).toBe(listLayoutKey(launcher.state.sessions, 0));
+    expect(rows()).toEqual([
+      ["生存", SESSION_COPY.running(65_000), LAUNCH_COPY.stopGame],
+      ["创造", SESSION_COPY.running(20_000), LAUNCH_COPY.stopGame],
+    ]);
+    // 列表里没有单局详情的部件
+    expect(liveDetail().querySelector('[role="log"]')).toBeNull();
+    expect(liveDetail().querySelector(`.${styles.actions}`)).toBeNull();
+
+    const openSurvival = rowButton(ISLAND_COPY.label("生存", SESSION_COPY.running(65_000)));
+    act(() => openSurvival.click());
+    await flush();
+    expect(liveDetail().getAttribute("aria-label")).toBe(ISLAND_COPY.detailsLabel("生存"));
+    expect(liveDetail().querySelector(`.${styles.headName}`)?.textContent).toBe("生存");
+    expect(liveDetail().querySelector(`.${styles.session}`)).toBeNull();
+    const actions = liveDetail().querySelector(`.${styles.actions}`);
+    if (actions === null) throw new Error("单局详情里没有动作行");
+    expect([...actions.querySelectorAll("button")].map((b) => b.textContent)).toEqual([ISLAND_COPY.fullLog, LAUNCH_COPY.stopGame]);
+    const back = buttonIn(liveDetail(), ISLAND_COPY.backToList);
+    expect(document.activeElement).toBe(back);
+
+    act(() => back.click());
+    await flush();
+    expect(rows().map(([name]) => name)).toEqual(["生存", "创造"]);
+    expect(document.activeElement).toBe(rowButton(ISLAND_COPY.label("生存", SESSION_COPY.running(65_000))));
+  });
+
+  it("在单局详情里收起正在看的那一局、还剩两局：退回列表，焦点落在列表的第一行，不掉回页面", async () => {
+    vi.setSystemTime(NOW);
+    const third = runningGameInfo({ session_id: "reattach-6262-133000000000000002", version_id: "冒险", pid: 6262, started_at: NOW - 10_000, running_since: NOW - 5_000 });
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造"), instanceDto("冒险")], runningGame: { games: [GAME, OTHER, third], broken_records: [] } });
+    ipc.overrides.set("last_launch_log", () => null);
+    mount();
+    await flush();
+    act(() => emit(GAME_EXIT_EVENT, { session_id: third.session_id, version_id: "冒险", exit_code: 1, crashed: true, killed: false, duration_ms: 10_000 }));
+    await flush();
+    await openIsland();
+    act(() => rowButton(ISLAND_COPY.label("冒险", PHASE_LABEL.crashed)).click());
+    await flush();
+    expect(liveDetail().getAttribute("aria-label")).toBe(ISLAND_COPY.detailsLabel("冒险"));
+    const actions = liveDetail().querySelector(`.${styles.actions}`);
+    if (actions === null) throw new Error("单局详情里没有动作行");
+    const dismiss = buttonIn(actions, LAUNCH_COPY.dismiss);
+    act(() => {
+      dismiss.focus();
+      dismiss.click();
+    });
+    await flush();
+    expect(launcher.state.sessions.map((s) => s.instanceId)).toEqual(["生存", "创造"]);
+    expect(liveDetail().getAttribute("aria-label")).toBe(ISLAND_COPY.listLabel);
+    expect(rows().map(([name]) => name)).toEqual(["生存", "创造"]);
+    expect(document.activeElement).toBe(rowButton(ISLAND_COPY.label("生存", SESSION_COPY.running(65_000))));
+  });
+
+  it("逐局结束：确认后只给 stop_game 那一局的会话 id；它退出后行尾的「结束游戏」留在原位改为不可用、另一局照旧，停留到点后回到单局", async () => {
+    await bootTwo();
+    ipc.overrides.set("stop_game", (args) => {
+      const target = [GAME, OTHER].find((g) => g.session_id === args.sessionId);
+      if (target === undefined) throw new Error(`没有会话 ${String(args.sessionId)}`);
+      emit(GAME_EXIT_EVENT, { session_id: target.session_id, version_id: target.version_id, exit_code: 1, crashed: true, killed: true, duration_ms: 5000 });
+      return null;
+    });
+    await openIsland();
+    const stopSurvival = rowButton(ISLAND_COPY.rowAction(LAUNCH_COPY.stopGame, "生存"));
+    act(() => stopSurvival.click());
+    await flush();
+    const confirm = openPanels().find((el) => !el.classList.contains(styles.detailPanel));
+    if (confirm === undefined) throw new Error("确认框没有打开");
+    act(() => buttonIn(confirm, CONFIRM_COPY.stopGame("生存").confirmLabel).click());
+    await flush();
+
+    expect(callsOf(ipc, "stop_game")).toEqual([{ sessionId: GAME.session_id }]);
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "stopped"],
+      ["创造", "running"],
+    ]);
+    expect(rows()).toEqual([
+      ["生存", STOPPED_LABEL.killed, LAUNCH_COPY.stopGame],
+      ["创造", SESSION_COPY.running(20_000), LAUNCH_COPY.stopGame],
+    ]);
+    // 留着的是同一个按钮节点，不可用但仍可聚焦；再按不重复弹确认
+    expect(rowButton(ISLAND_COPY.rowAction(LAUNCH_COPY.stopGame, "生存"))).toBe(stopSurvival);
+    expect(stopSurvival.getAttribute("aria-disabled")).toBe("true");
+    expect(stopSurvival.disabled).toBe(false);
+    act(() => stopSurvival.click());
+    await flush();
+    expect(openPanels()).toHaveLength(1);
+    expect(callsOf(ipc, "stop_game")).toHaveLength(1);
+
+    // 已结束的那一局停留 1500 ms 后拿掉：只剩一局，与只有一局时相同，详情直接是这一局
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(launcher.state.sessions.map((s) => s.instanceId)).toEqual(["创造"]);
+    // 「+1」退场：这个文件里帧循环可能已不走，淡完拿掉在 StatusIsland.frames.test.tsx 逐帧看
+    expect(countBadge()).toBeNull();
+    expect(islandButton().getAttribute("aria-label")).toBe(ISLAND_COPY.label("创造", "00:21"));
+    expect(liveDetail().getAttribute("aria-label")).toBe(ISLAND_COPY.detailsLabel("创造"));
+    expect([...liveDetail().querySelectorAll("button")].some((b) => b.textContent === ISLAND_COPY.backToList)).toBe(false);
+    expect(liveDetail().querySelector('[role="log"]')).not.toBeNull();
+  });
+
+  it("一局停在崩溃卡时启动另一个实例：崩溃那条还在，胶囊画加载中的那一局并带「+1」；收起崩溃那一局后与只有一局时相同", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造")] });
+    ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
+    mount();
+    await flush();
+    await act(async () => {
+      await launcher.actions.launch("生存");
+      await settle();
+    });
+    act(() => emit(GAME_EXIT_EVENT, { session_id: soleId(), version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+    await flush();
+    ipc.overrides.set("launch_game", () => deferred<never>().promise);
+    act(() => void launcher.actions.launch("创造"));
+    await flush();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "crashed"],
+      ["创造", "preparing"],
+    ]);
+    expect(countBadge()?.textContent).toBe(ISLAND_COPY.more(1));
+    expect(islandButton().getAttribute("aria-label")).toBe(ISLAND_COPY.labelWithOthers("创造", "0%", 1));
+
+    await openIsland();
+    expect(rows()).toEqual([
+      ["生存", PHASE_LABEL.crashed, LAUNCH_COPY.dismiss],
+      ["创造", `${PHASE_LABEL.preparing} 0%`, LAUNCH_COPY.cancel],
+    ]);
+    act(() => rowButton(ISLAND_COPY.rowAction(LAUNCH_COPY.dismiss, "生存")).click());
+    await flush();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([["创造", "preparing"]]);
+    expect(countBadge()).toBeNull();
+    expect(islandButton().getAttribute("aria-label")).toBe(ISLAND_COPY.label("创造", "0%"));
+    // 只剩一局：详情直接是这一局，加载中画阶段清单，没有「返回列表」
+    expect(liveDetail().getAttribute("aria-label")).toBe(ISLAND_COPY.detailsLabel("创造"));
+    expect(liveDetail().querySelectorAll("[data-state]")).toHaveLength(8);
+    expect([...liveDetail().querySelectorAll("button")].some((b) => b.textContent === ISLAND_COPY.backToList)).toBe(false);
+    expect(popoverKeys.at(-1)).toBe(detailLayoutKey(launcher.state.sessions[0], true));
+  });
+
+  it("列表里取消加载中的那一局：只取消它，崩溃那条不动", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造")] });
+    ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
+    mount();
+    await flush();
+    await act(async () => {
+      await launcher.actions.launch("生存");
+      await settle();
+    });
+    act(() => emit(GAME_EXIT_EVENT, { session_id: soleId(), version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+    await flush();
+    const launch = deferred<never>();
+    ipc.overrides.set("launch_game", () => launch.promise);
+    ipc.overrides.set("cancel_task", () => {
+      launch.reject(cancelledError());
+      return true;
+    });
+    act(() => void launcher.actions.launch("创造"));
+    await flush();
+    const loadingId = launcher.state.sessions[1].taskId;
+
+    await openIsland();
+    act(() => rowButton(ISLAND_COPY.rowAction(LAUNCH_COPY.cancel, "创造")).click());
+    await flush();
+    expect(callsOf(ipc, "cancel_task")).toEqual([{ taskId: loadingId }]);
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase, s.stopReason])).toEqual([
+      ["生存", "crashed", null],
+      ["创造", "stopped", "cancelled"],
+    ]);
+  });
+
+  /** 依次启动这几个实例，每一局进入运行后就崩溃：崩溃卡不算活动会话，后面的实例照常启动。 */
+  async function crashOneByOne(ids: readonly string[]) {
+    ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
+    for (const id of ids) {
+      await act(async () => {
+        await launcher.actions.launch(id);
+        await settle();
+      });
+      const started = launcher.state.sessions.find((s) => s.instanceId === id);
+      if (started === undefined || started.phase !== "running") throw new Error(`「${id}」没有进入运行`);
+      act(() => emit(GAME_EXIT_EVENT, { session_id: started.taskId, version_id: id, exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+      await flush();
+    }
+  }
+
+  const crashSurvival = () => act(() => emit(GAME_EXIT_EVENT, { session_id: GAME.session_id, version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 70_000 }));
+
+  /** 详情里此刻的那一层（列表或单局详情的正文）。 */
+  function layer(): HTMLElement {
+    const found = liveDetail().querySelector<HTMLElement>(`.${styles.detail}`);
+    if (found === null) throw new Error("详情里没有正文");
+    return found;
+  }
+
+  const shownStyle = (el: HTMLElement) => [el.style.opacity, el.style.transform];
+
+  it("收起时画的那一局换了实例：整面换成新节点，旧面留着退场，新面从下方升入；「+1」是同一个节点、不跟着换", async () => {
+    await bootTwo();
+    const [before] = islandFaces();
+    expect(before.querySelector(`.${styles.name}`)?.textContent).toBe("创造");
+    const badge = countBadge();
+    // 「生存」在「创造」开局之后崩溃：没看过的崩溃卡排在运行中的前面
+    crashSurvival();
+    await flush();
+    expect(islandButton().getAttribute("aria-label")).toBe(ISLAND_COPY.labelWithOthers("生存", PHASE_LABEL.crashed, 1));
+    const faces = islandFaces();
+    expect(faces).toHaveLength(2);
+    expect(faces[0]).toBe(before);
+    expect(leaving(before)).toBe(true);
+    const after = faces[1];
+    expect(after.querySelector(`.${styles.name}`)?.textContent).toBe("生存");
+    // lineSwap 的 enter：从下方 4 px、全透明处起步，画出第一帧之后才升入
+    expect(shownStyle(after)).toEqual(["0", "translateY(4px)"]);
+    expect(after.querySelector(`.${styles.dangerDot}`)).not.toBeNull();
+    expect(before.querySelector(`.${styles.runningDot}`)).not.toBeNull();
+    expect(countBadge()).toBe(badge);
+    expect(badge?.textContent).toBe(ISLAND_COPY.more(1));
+  });
+
+  it("同一实例重新启动不换面：还是那一面的节点，只换第二段那一行", async () => {
+    mount();
+    await flush();
+    await crashOneByOne(["生存"]);
+    const faces = islandFaces();
+    expect(faces).toHaveLength(1);
+    ipc.overrides.set("launch_game", () => deferred<never>().promise);
+    act(() => void launcher.actions.launch("生存"));
+    await flush();
+    expect(launcher.state.sessions.map((s) => s.phase)).toEqual(["preparing"]);
+    expect(islandFaces()).toEqual(faces);
+    expect(shownStyle(faces[0])).toEqual(["1", "none"]);
+  });
+
+  it.each([
+    ["never", ["0", "scale(0.8)"]],
+    ["always", ["0", ""]],
+  ] as const)("「+1」（减少动画 %s）：岛挂上之后多出一局时按有尺寸的小标记弹入，减少动画时只淡入", async (reducedMotion, entering) => {
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造")] });
+    mount(reducedMotion);
+    await flush();
+    await crashOneByOne(["生存"]);
+    expect(countBadge()).toBeNull();
+    ipc.overrides.set("launch_game", () => deferred<never>().promise);
+    act(() => void launcher.actions.launch("创造"));
+    await flush();
+    const badge = countBadge();
+    if (badge === null) throw new Error("两局时应带「+1」");
+    expect(badge.textContent).toBe(ISLAND_COPY.more(1));
+    expect(shownStyle(badge)).toEqual(entering);
+  });
+
+  it("「+1」：岛挂上时就有两局的跟着整座岛入场，不单独弹入", async () => {
+    await bootTwo();
+    const badge = countBadge();
+    if (badge === null) throw new Error("两局时应带「+1」");
+    expect(shownStyle(badge)).toEqual(["1", "none"]);
+  });
+
+  it.each([
+    ["never", ["0", "translateX(16px)"], ["0", "translateX(-16px)"]],
+    ["always", ["0", ""], ["0", ""]],
+  ] as const)(
+    "列表与单局详情互换（减少动画 %s）：进到一局从右边滑入、回到列表从左边滑入，动作行与正文同起；浮层打开时的第一层不滑",
+    async (reducedMotion, into, backTo) => {
+      await bootTwo(reducedMotion);
+      await openIsland();
+      const list = layer();
+      expect(list.style.opacity).toBe("1");
+      expect(list.style.transform).not.toMatch(/translate/);
+
+      act(() => rowButton(ISLAND_COPY.label("生存", SESSION_COPY.running(65_000))).click());
+      await flush();
+      const detail = layer();
+      expect(detail).not.toBe(list);
+      expect(list.isConnected).toBe(false);
+      expect(shownStyle(detail)).toEqual(into);
+      const actions = liveDetail().querySelector<HTMLElement>(`.${styles.actions}`);
+      if (actions === null) throw new Error("单局详情里没有动作行");
+      expect(shownStyle(actions)).toEqual(into);
+
+      act(() => buttonIn(liveDetail(), ISLAND_COPY.backToList).click());
+      await flush();
+      const again = layer();
+      expect(detail.isConnected).toBe(false);
+      expect(shownStyle(again)).toEqual(backTo);
+      expect(liveDetail().querySelector(`.${styles.actions}`)).toBeNull();
+
+      // 关上再打开：第一层跟着浮层入场，不再滑
+      act(() => islandButton().click());
+      await flush();
+      await openIsland();
+      expect(layer().style.transform).not.toMatch(/translate/);
+    },
+  );
+
+  it("开着列表时来了一局：新行从 0.98、全透明处落到位；收起的那一行留在流里淡出、带 inert，布局键等它淡完才记上一笔", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造"), instanceDto("空岛")] });
+    mount();
+    await flush();
+    await crashOneByOne(["生存", "创造"]);
+    await openIsland();
+    const items = () => [...liveDetail().querySelectorAll<HTMLElement>(`.${styles.session}`)];
+    const [survival, creative] = items();
+    // 列表挂上时就在的行跟着这一层出现，不单独入场
+    expect(shownStyle(survival)).toEqual(["1", "none"]);
+    expect(popoverKeys.at(-1)).toBe(listLayoutKey(launcher.state.sessions, 0));
+
+    ipc.overrides.set("launch_game", () => deferred<never>().promise);
+    act(() => void launcher.actions.launch("空岛"));
+    await flush();
+    expect(rows().map(([name]) => name)).toEqual(["生存", "创造", "空岛"]);
+    const sky = items()[2];
+    expect(shownStyle(sky)).toEqual(["0", "scale(0.98)"]);
+    expect(popoverKeys.at(-1)).toBe(listLayoutKey(launcher.state.sessions, 0));
+
+    act(() => rowButton(ISLAND_COPY.rowAction(LAUNCH_COPY.dismiss, "生存")).click());
+    await flush();
+    expect(launcher.state.sessions.map((s) => s.instanceId)).toEqual(["创造", "空岛"]);
+    // 还是那三个节点：收起的那一行没抽出流，带 inert 淡出
+    expect(items()).toEqual([survival, creative, sky]);
+    expect(survival.hasAttribute("inert")).toBe(true);
+    expect(leaving(survival)).toBe(true);
+    expect(rows().map(([name]) => name)).toEqual(["创造", "空岛"]);
+    // 布局键按行换了，但退场还没播完，没记上那一笔：浮层此刻量到的仍是三行高，淡完那一刻才形变（逐帧见 StatusIsland.frames.test.tsx）
+    expect(popoverKeys.at(-1)).toBe(listLayoutKey(launcher.state.sessions, 0));
+  });
+
+  it("列表里一行换阶段：阶段文字整行换成新节点从下方升入；行尾的「结束游戏」在原处淡出，「收起」淡入", async () => {
+    await bootTwo();
+    await openIsland();
+    const [survival] = [...liveDetail().querySelectorAll<HTMLElement>(`.${styles.session}`)];
+    const [runningFace] = [...survival.querySelectorAll<HTMLElement>(`.${styles.sessionFace}`)];
+    const stop = rowButton(ISLAND_COPY.rowAction(LAUNCH_COPY.stopGame, "生存"));
+    crashSurvival();
+    await flush();
+    const faces = [...survival.querySelectorAll<HTMLElement>(`.${styles.sessionFace}`)];
+    expect(faces.map((f) => f.textContent)).toEqual([SESSION_COPY.running(65_000), PHASE_LABEL.crashed]);
+    expect(faces[0]).toBe(runningFace);
+    expect(shownStyle(faces[1])).toEqual(["0", "translateY(4px)"]);
+    // 退场的那一个按钮那一层带 inert，留在原处淡出；新的那一个从略小、全透明处淡入
+    expect(stop.closest("[inert]")).not.toBeNull();
+    const dismiss = rowButton(ISLAND_COPY.rowAction(LAUNCH_COPY.dismiss, "生存"));
+    const wrapper = dismiss.closest<HTMLElement>(`.${styles.rowAction}`);
+    if (wrapper === null) throw new Error("行尾按钮外没有那一层");
+    expect(shownStyle(wrapper)).toEqual(["0", "scale(0.98)"]);
+    expect(rows()[0]).toEqual(["生存", PHASE_LABEL.crashed, LAUNCH_COPY.dismiss]);
   });
 });

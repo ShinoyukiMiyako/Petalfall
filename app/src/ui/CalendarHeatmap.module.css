@@ -25,7 +25,7 @@
   gap: var(--day-gap);
 }
 
-/* 星期是中文，用 12 号；表头只有 16 高 */
+/* 星期可能是中文，用 12 号；表头只有 16 高 */
 .head {
   height: 16px;
   font-size: var(--sk-fs-caption);

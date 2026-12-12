@@ -21,8 +21,16 @@ const DOC_ALIASES: Record<string, string> = {
 // pnpm 自带的命令，不在 package.json 的 scripts 里
 const PNPM_BUILTINS = new Set(["install"]);
 
-// 写法像路径、其实不是仓库路径的反引号内容：相对 app/src 的目录简写与 GitHub Action 名。新增这类写法时在这里登记
-const NOT_REPO_PATHS = new Set(["pages/", "flows/", "shell/", "actions/github-script"]);
+// 写法像路径、其实不在仓库里的反引号内容：相对 app/src 的目录简写、GitHub Action 名，以及构建后才有的产物与缓存。
+// 新增这类写法时在这里登记
+const NOT_REPO_PATHS = new Set([
+  "pages/",
+  "flows/",
+  "shell/",
+  "actions/github-script",
+  "plugin-runtime/out/petalfall-js.wasm",
+  "plugin-runtime/.cache/",
+]);
 
 // Windows 工作区检出的是 CRLF，内容按仓库里存的 LF 处理
 function readRepo(rel: string): string {

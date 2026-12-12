@@ -4,6 +4,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { ACTION_ERROR, CONFIRM_COPY, DELETE_INSTANCE_COPY, GAME_DIR_SWITCH_COPY, REPAIR_EXIT_COPY, SLOW_LOADING_HINT, TOAST_COPY } from "../../copy/flows";
+import { PACK_LINK_COPY } from "../../copy/pack-follow";
 import { INSTANCE_RESCAN_MIN_MS } from "../../domain/limits";
 import type { GameDirectoryDto } from "../../ipc/config";
 import { IpcError } from "../../ipc/errors";
@@ -21,7 +22,7 @@ import { emulateFocusFixup } from "../../test/focus-fixup";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { CORE_EVENT } from "../../ipc/tasks";
 import { REFLOW_PAUSED_ATTR } from "../../lib/reflow";
-import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, unreadableJson } from "../../test/launcher";
 import bannerStyles from "../../ui/Banner.module.css";
 import { LIBRARY_COPY } from "./copy";
 import LibraryPage from "./index";
@@ -57,34 +58,33 @@ function sample(): InstanceDto[] {
     instanceDto("樱花生存", { loaders: [{ kind: "fabric", version: "0.16.10" }], playtime_min: 120, last_played_at: NOW - 2 * HOUR, mod_count: 34 }),
     instanceDto("机械动力", { mc_version: "1.20.1", loaders: [{ kind: "forge", version: "47.3.0" }], playtime_min: 600, last_played_at: NOW - 48 * HOUR, mod_count: 0 }),
     instanceDto("原版", { created_at: NOW - 24 * HOUR }),
-    instanceDto("坏掉的", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, created_at: NOW - 400 * 24 * HOUR }),
+    instanceDto("坏掉的", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, created_at: NOW - 400 * 24 * HOUR }),
   ];
 }
 
-/** 后端对补全修不好的实例给的原因：列表里与补全拒绝时是同一句。 */
+/** 补全修不好的实例的原因：列表里与补全拒绝时是同一句。 */
 const UNREPAIRABLE = "缺少版本 JSON，且未记录原先安装的内容";
 /** 补全修不好的损坏实例：版本 JSON 缺失，也没有安装记录。 */
 const unrepairable = (id: string, overrides: Partial<InstanceDto> = {}) =>
-  instanceDto(id, { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: UNREPAIRABLE, unrepairable_kind: "no_record", mc_version: null, ...overrides });
-/** 版本 JSON 被别的程序占着、读不出来时后端给的原因：带着这个实例自己那份文件的路径。 */
+  instanceDto(id, { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null, ...overrides });
+/** 版本 JSON 被别的程序占着、读不出来时的原因：带着这个实例自己那份文件的路径。 */
 const unreadableReason = (id: string) =>
   `无法读取版本 JSON：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\${id}\\${id}.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)`;
 /** 无法读取版本 JSON的损坏实例：带着安装记录也修不好，文件可能完好。overrides 的 incomplete 为 null 时是没有未完成标记的。 */
 const unreadable = (id: string, overrides: Partial<InstanceDto> = {}) =>
   instanceDto(id, {
     status: "broken",
-    broken_reason: unreadableReason(id),
-    unrepairable_reason: unreadableReason(id),
-    unrepairable_kind: "unreadable",
+    broken_reason: unreadableJson(`D:\\Games\\Launcher\\.minecraft\\versions\\${id}\\${id}.json`, "另一个程序正在使用此文件，进程无法访问。 (os error 32)"),
+    unrepairable: { kind: "unreadable" },
     incomplete: { kind: "install", outcome: "pending", started_at: null, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: null },
     mc_version: null,
     ...overrides,
   });
-/** 目录里有一份叫 to.json 的版本文件时后端接在原因后面的改名提示，与后端同一个全角分号格式。 */
+/** 目录里有一份叫 to.json 的版本文件时接在原因后面的改名提示。 */
 const renameHint = (to: string) => `${UNREPAIRABLE}。目录中有名为 ${to}.json 的版本文件，将实例重命名为 ${to} 后即可识别`;
 /** 缺版本 JSON、又没有安装记录，但改个名就能认出来的损坏实例。 */
 const renamable = (id: string, to: string, overrides: Partial<InstanceDto> = {}) =>
-  instanceDto(id, { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: renameHint(to), unrepairable_kind: "no_record", rename_to: to, mc_version: null, ...overrides });
+  instanceDto(id, { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: to }, mc_version: null, ...overrides });
 /** 此刻的错误通知：点了被拦住的按钮不该多出一条。 */
 const errorToasts = () => launcher.state.toasts.filter((t) => t.tone === "error");
 
@@ -227,8 +227,10 @@ describe("实例库：列表与页头", () => {
   });
 
   it("损坏原因是统计行位置上的一行：警示图标加省略的文字，悬停看全文", async () => {
-    const reason = "缺少版本 JSON，也没有记下当初装的是什么加载器与版本";
-    instances = instances.map((i) => (i.id === "坏掉的" ? { ...i, broken_reason: reason } : i));
+    const reason = "版本 JSON 损坏：key must be a string at line 1 column 3";
+    instances = instances.map((i) =>
+      i.id === "坏掉的" ? { ...i, broken_reason: { kind: "parse", message: "key must be a string at line 1 column 3", cause: "key must be a string at line 1 column 3" } } : i,
+    );
     await mount();
     const card = byText<HTMLButtonElement>("article button", "坏掉的").closest("article");
     if (card === null) throw new Error("找不到卡片");
@@ -242,7 +244,7 @@ describe("实例库：列表与页头", () => {
   });
 
   it("游玩记录读不出：卡片统计写无法读取，不写从未游玩与 0m；页头不写累计 0", async () => {
-    instances = instances.map((i) => ({ ...i, playtime_min: null, last_played_at: null, play_error: "解析 游玩记录 失败" }));
+    instances = instances.map((i) => ({ ...i, playtime_min: null, last_played_at: null, play_error: { kind: "play_records", path: "playtime.json", error: "EOF" } }));
     await mount();
     const card = byText<HTMLButtonElement>("article button", "樱花生存").closest("article");
     if (card === null) throw new Error("找不到卡片");
@@ -271,6 +273,21 @@ describe("实例库：列表与页头", () => {
     const local = byText<HTMLButtonElement>("article button", "本地导入").closest("article");
     expect(local?.querySelector("p")?.textContent).toBe("空岛生存");
     expect([...(local?.querySelectorAll("li") ?? [])].map((li) => li.getAttribute("aria-label")).some((l) => l !== null && l.startsWith("存档数"))).toBe(false);
+  });
+
+  it("自托管签名整合包的卡片带「自托管」标签，没写介绍时介绍行不说自建；别的实例不带标签", async () => {
+    instances = [...instances, instanceDto("基沃托斯", { signed_pack: true }), instanceDto("有介绍的订阅", { signed_pack: true, description: "服主写的介绍" })];
+    await mount();
+    const signedCard = byText<HTMLButtonElement>("article button", "基沃托斯").closest("article");
+    if (signedCard === null) throw new Error("找不到卡片");
+    expect([...signedCard.querySelectorAll("span")].some((s) => s.textContent === LIBRARY_COPY.signedPackTag)).toBe(true);
+    expect(signedCard.querySelector("p")?.textContent).toBe(LIBRARY_COPY.signedNoDescription);
+    const described = byText<HTMLButtonElement>("article button", "有介绍的订阅").closest("article");
+    expect(described?.querySelector("p")?.textContent).toBe("服主写的介绍");
+    const plain = byText<HTMLButtonElement>("article button", "樱花生存").closest("article");
+    if (plain === null) throw new Error("找不到卡片");
+    expect([...plain.querySelectorAll("span")].some((s) => s.textContent === LIBRARY_COPY.signedPackTag)).toBe(false);
+    expect(plain.querySelector("p")?.textContent).toBe(LIBRARY_COPY.noDescription);
   });
 
   it("点卡片标题进实例概览", async () => {
@@ -1302,7 +1319,7 @@ describe("实例库：动作", () => {
   });
 
   it("修复横幅：两个修得好、一个修不好时标题与「全部修复」都按修得好的个数，只为那两个排补全", async () => {
-    instances = [...instances, unrepairable("旧电脑拷来的"), instanceDto("也坏了", { status: "broken", broken_reason: "缺少客户端 jar" })];
+    instances = [...instances, unrepairable("旧电脑拷来的"), instanceDto("也坏了", { status: "broken", broken_reason: { kind: "missing_json" } })];
     await mount();
     const button = byText<HTMLButtonElement>("button", LIBRARY_COPY.repairAll);
     expect(button.closest(`.${bannerStyles.banner}`)?.textContent).toBe(
@@ -2152,7 +2169,7 @@ describe("实例库：动作", () => {
     expect(document.activeElement).toBe(search);
   });
 
-  it("启动：卡片底栏进入加载态，别的卡注明另一个游戏正在运行；运行中的实例不能删除", async () => {
+  it("启动：卡片底栏进入加载态，别的卡注明哪个实例正在启动；运行中的实例不能删除", async () => {
     const launch = deferred<{ pid: number | null }>();
     ipc.overrides.set("launch_game", () => launch.promise);
     await mount();
@@ -2163,7 +2180,7 @@ describe("实例库：动作", () => {
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["原版"]);
     expect(card.querySelector('[aria-label="取消启动"]')).not.toBeNull();
     const other = byText<HTMLButtonElement>("article button", "樱花生存").closest("article");
-    expect(other?.textContent).toContain("另一个游戏正在运行");
+    expect(other?.textContent).toContain("「原版」正在启动，完成后才能启动其他实例");
     click(byLabel("「原版」的更多操作"));
     const remove = menuItem(LIBRARY_COPY.menu.remove);
     expect(remove.getAttribute("aria-disabled")).toBe("true");
@@ -2213,10 +2230,30 @@ describe("实例库：动作", () => {
     expect(launcher.state.tasks).toEqual([]);
   });
 
+  it("另一个实例正在启动：修得好的损坏实例底栏「修复并启动」写明那个实例正在启动并禁用，点了不排补全也不报错", async () => {
+    ipc.overrides.set("launch_game", () => deferred<{ pid: number | null }>().promise);
+    await mount();
+    const card = byText<HTMLButtonElement>("article button", "原版").closest("article");
+    if (card === null) throw new Error("找不到卡片");
+    click(byText("button", "启动", card));
+    await flush();
+    const broken = byText<HTMLButtonElement>("article button", "坏掉的").closest("article");
+    if (broken === null) throw new Error("找不到卡片");
+    const repair = byText<HTMLButtonElement>("button", "修复并启动", broken);
+    expect(repair.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(repair)).toBe("「原版」正在启动，完成后才能启动其他实例");
+    const errorsBefore = errorToasts();
+    click(repair);
+    await flush();
+    expect(callsOf(ipc, "repair_instance")).toEqual([]);
+    expect(launcher.state.tasks).toEqual([]);
+    expect(errorToasts()).toEqual(errorsBefore);
+  });
+
   it("修复横幅的「全部修复」：两个修得好的、其中一个被占着时标题照样写 2 个，点了只为没被占着的排补全，被占着的留在横幅上带原因禁用", async () => {
     // 补全一直不结束：排上的那个停在安装中，横幅只剩被占着的那一个
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
-    instances = [...instances, instanceDto("也坏了", { status: "broken", broken_reason: "缺少客户端 jar", activity: "backing_up" })];
+    instances = [...instances, instanceDto("也坏了", { status: "broken", broken_reason: { kind: "missing_json" }, activity: "backing_up" })];
     await mount();
     const repairAll = byText<HTMLButtonElement>("button", LIBRARY_COPY.repairAll);
     const banner = repairAll.closest<HTMLElement>(`.${bannerStyles.banner}`);
@@ -2270,5 +2307,43 @@ describe("实例库：动作", () => {
     await flush();
     expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);
     expect(callsOf(ipc, "delete_instance")).toEqual([]);
+  });
+});
+
+describe("实例库：订阅整合包入口", () => {
+  it("页头「订阅整合包」按钮打开订阅弹窗", async () => {
+    await mount();
+    click(byText("header button", PACK_LINK_COPY.entryButton));
+    await flush();
+    const dlg = document.querySelector('[role="dialog"]');
+    expect(dlg).not.toBeNull();
+    expect(dlg?.textContent).toContain(PACK_LINK_COPY.dialogTitle);
+  });
+
+  it("路由带 subscribe 时自动打开订阅弹窗并预填链接，随后用 replace 清掉路由参数", async () => {
+    const link = "https://modrinth.com/modpack/fabulously-optimized";
+    await mount();
+    act(() => {
+      nav.go({ page: "library", subscribe: link });
+    });
+    await flush();
+    const dlg = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dlg).not.toBeNull();
+    expect(dlg?.querySelector<HTMLInputElement>("input")?.value).toBe(link);
+    expect(nav.route).toEqual({ page: "library" });
+  });
+
+  it("路由带入 #petalfall-key= 签名整合包链接时直接打开签名订阅确认页，并用 replace 清掉路由参数", async () => {
+    const signedLink = "https://pack.lotus.example.org/manifest.json#petalfall-key=RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+    await mount();
+    act(() => {
+      nav.go({ page: "library", subscribe: signedLink });
+    });
+    await flush();
+    expect(callsOf(ipc, "preview_signed_subscription")).toEqual([{ link: signedLink }]);
+    const dlg = document.querySelector<HTMLElement>('[role="dialog"]');
+    expect(dlg).not.toBeNull();
+    expect(dlg?.textContent).toContain("订阅服务器整合包");
+    expect(nav.route).toEqual({ page: "library" });
   });
 });

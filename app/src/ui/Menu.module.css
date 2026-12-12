@@ -36,10 +36,12 @@
   color: var(--sk-text-2);
 }
 
+/* 裁切框取正文行高：沿用菜单项的单倍行高时，英文 g、p、y 的降部会被切掉 */
 .label {
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  line-height: var(--sk-lh-body);
   text-overflow: ellipsis;
 }
 

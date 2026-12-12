@@ -18,7 +18,7 @@ import { UPDATE_COPY } from "./copy/updater";
 import { FOOTER_COPY, STEP_COPY } from "./flows/onboarding/copy";
 import { mockInvoke, resetMocks } from "./ipc/mock";
 import { ACCOUNT_COPY, PAGE_ERROR_COPY, PALETTE_COPY, SIDEBAR_COPY, USAGE_NOTICE_COPY } from "./copy/shell";
-import { ACCOUNTS_COPY } from "./pages/accounts/copy";
+import { ACCOUNTS_COPY, SKIN_COPY } from "./pages/accounts/copy";
 import homeStyles from "./pages/home/home.module.css";
 import { DETAIL_COPY, IMPORT_COPY, SEARCH_COPY } from "./pages/discover/copy";
 import { SETTINGS_COPY } from "./pages/instance/copy";
@@ -302,7 +302,8 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
     await vi.waitFor(() => buttonIn(content(), INSTANCE), WAIT);
     click(buttonIn(content(), INSTANCE));
     await expectPage("instance", INSTANCE);
-    for (const tab of INSTANCE_TABS) {
+    // 「扩展」只在插件系统开着、有插件声明了面板时出现；假后端的插件系统默认关着
+    for (const tab of INSTANCE_TABS.filter((t) => t !== "extensions")) {
       const tabButton = [...content().querySelectorAll<HTMLButtonElement>("[role='tab']")].find((b) => b.textContent?.startsWith(INSTANCE_TAB_LABEL[tab]));
       if (tabButton === undefined) throw new Error(`实例页没有「${INSTANCE_TAB_LABEL[tab]}」分页`);
       click(tabButton);
@@ -387,6 +388,11 @@ describe.each(MATRIX)("应用冒烟：$tier 档（$width px）· $mode", ({ tier
     await openedDialog(DEVICE_DIALOG_COPY.title);
     // 设备码弹窗挂载即向后端要代码
     expect(ipc.calls.filter((c) => c.cmd === "microsoft_login")).toHaveLength(1);
+    await escape();
+    // 更换皮肤：假后端的当前账户是登录有效的正版账户，聚光卡动作区有入口；弹窗挂载即问能传什么
+    click(buttonIn(content(), SKIN_COPY.entry));
+    await openedDialog(SKIN_COPY.title);
+    expect(ipc.calls.filter((c) => c.cmd === "skin_upload_options")).toHaveLength(1);
     await escape();
 
     // 实例设置里的删除确认：取消，不删

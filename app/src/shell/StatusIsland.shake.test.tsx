@@ -70,7 +70,9 @@ it("崩溃时包住胶囊的那层左右抖一次再回到原位，胶囊与岛�
     await launcher.actions.launch("生存");
     await settle();
   });
-  expect(launcher.state.session?.phase).toBe("running");
+  const [session] = launcher.state.sessions;
+  expect(launcher.state.sessions).toHaveLength(1);
+  expect(session.phase).toBe("running");
   const island = document.querySelector<HTMLButtonElement>("[aria-haspopup='dialog']");
   if (island === null) throw new Error("状态岛没有出现");
   const shaker = island.parentElement;
@@ -81,13 +83,13 @@ it("崩溃时包住胶囊的那层左右抖一次再回到原位，胶囊与岛�
   await advance(1000);
   expect(shiftX(shaker)).toBe(0);
 
-  act(() => emit(GAME_EXIT_EVENT, { version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
+  act(() => emit(GAME_EXIT_EVENT, { session_id: session.taskId, version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 60_000 }));
   const frames: { shaker: number; island: number; row: number }[] = [];
   for (let i = 0; i < 40; i++) {
     await advance(16);
     frames.push({ shaker: shiftX(shaker), island: shiftX(island), row: shiftX(row) });
   }
-  expect(launcher.state.session?.phase).toBe("crashed");
+  expect(launcher.state.sessions.map((s) => s.phase)).toEqual(["crashed"]);
   // 来回各晃到过一侧，幅度不超过关键帧的 4px
   const xs = frames.map((f) => f.shaker);
   expect(Math.min(...xs)).toBeLessThan(-1);

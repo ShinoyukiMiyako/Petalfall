@@ -1,10 +1,16 @@
-//! 诊断：最近一次崩溃报告、最近一次启动日志，以及前端自己的诊断日志。
+//! 诊断：最近一次崩溃报告、最近一次启动日志、导出诊断包，以及前端自己的诊断日志。
 
-use petalfall_core::{CrashReport, LaunchLog, SessionEnded};
+use std::future::Future;
+
+use petalfall_core::{
+    CrashReport, DiagnosticBundleOutcome, DiagnosticBundleRequest, HostFacts, LaunchLog,
+    SessionEnded,
+};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use tauri::State;
+use tauri::{AppHandle, State};
 
+use crate::commands::instances::{check_export_dest, ExportedFiles};
 use crate::commands::launch::LogLineDto;
 use crate::commands::CommandError;
 use crate::facade::Facade;
@@ -71,6 +77,90 @@ pub async fn last_launch_log(
         .last_launch_log(&version_id)
         .await?
         .map(Into::into))
+}
+
+/// 导出诊断包的结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DiagnosticBundleDto {
+    pub path: String,
+    pub size_bytes: u64,
+    /// 没能收进包的内容，每条一句，已脱敏；全部收齐时为空。
+    pub skipped: Vec<String>,
+}
+
+impl From<DiagnosticBundleOutcome> for DiagnosticBundleDto {
+    fn from(outcome: DiagnosticBundleOutcome) -> Self {
+        Self {
+            path: outcome.path.display().to_string(),
+            size_bytes: outcome.size_bytes,
+            skipped: outcome.skipped,
+        }
+    }
+}
+
+/// 把诊断信息脱敏后打包写到 dest（保存对话框选定的 .zip，已存在则覆盖）；version_id 为 null 时只收落樱自身。
+/// 先校验 dest（check_export_dest），再采外壳才有的环境（WebView2 版本、显卡），取门面快照导出，写成的路径记进 ExportedFiles。
+#[tauri::command]
+pub async fn export_diagnostic_bundle(
+    app: AppHandle,
+    version_id: Option<String>,
+    dest: String,
+    facade: State<'_, Facade>,
+    exports: State<'_, ExportedFiles>,
+) -> Result<DiagnosticBundleDto, CommandError> {
+    export_diagnostic_bundle_with(&facade, &exports, version_id, &dest, host_facts(&app)).await
+}
+
+/// `host` 是还没开始的采集：future 在 await 之前不跑，dest 不合法时显卡也不必枚举。
+pub(crate) async fn export_diagnostic_bundle_with(
+    facade: &Facade,
+    exports: &ExportedFiles,
+    version_id: Option<String>,
+    dest: &str,
+    host: impl Future<Output = HostFacts>,
+) -> Result<DiagnosticBundleDto, CommandError> {
+    let dest = check_export_dest(dest)?;
+    let host = host.await;
+    let petalfall = facade.snapshot().await;
+    let request = DiagnosticBundleRequest {
+        instance_id: version_id,
+        dest,
+        launcher_logs_dir: petalfall.data_dir().join(crate::logging::LOGS_DIR),
+        host,
+    };
+    let outcome = petalfall.export_diagnostic_bundle(request).await?;
+    // 成功通知上的「打开所在文件夹」要定位它
+    exports.record(&outcome.path);
+    Ok(outcome.into())
+}
+
+/// 只有外壳拿得到的环境。拿不到的项放错误原文，由门面写进 summary 并记为未收入，不让整次导出失败。
+async fn host_facts(app: &AppHandle) -> HostFacts {
+    let gpus = match tokio::task::spawn_blocking(crate::gpu::enumerate).await {
+        Ok(Ok(summary)) => Ok(summary.adapters.iter().map(gpu_line).collect()),
+        Ok(Err(err)) => Err(err.to_string()),
+        Err(err) => Err(err.to_string()),
+    };
+    HostFacts {
+        app_version: app.package_info().version.to_string(),
+        webview2: tauri::webview_version().map_err(|err| err.to_string()),
+        gpus,
+    }
+}
+
+/// 「名称 · 显存 N MB」，Windows 按偏好挑中的再标出来。
+fn gpu_line(adapter: &crate::gpu::GpuAdapter) -> String {
+    let mut line = format!(
+        "{} · 显存 {} MB",
+        adapter.name, adapter.dedicated_video_memory_mb
+    );
+    if adapter.high_performance {
+        line.push_str(" · 高性能首选");
+    }
+    if adapter.power_saving {
+        line.push_str(" · 省电首选");
+    }
+    line
 }
 
 /// 前端诊断日志的级别。
@@ -282,6 +372,175 @@ mod tests {
         let json = serde_json::to_value(&plain).unwrap();
         assert_eq!(json["exit_code_note"], serde_json::Value::Null);
         assert_eq!(json["scanned_files"], json!([]));
+    }
+
+    const TOKEN: &str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ0ZXN0In0.c2lnbmF0dXJl";
+
+    fn facade_at(dir: &std::path::Path) -> Facade {
+        let config = petalfall_core::PetalfallConfig {
+            game_directory: Some(dir.join(".minecraft")),
+            ..petalfall_core::PetalfallConfig::default()
+        };
+        Facade::new(
+            petalfall_core::Petalfall::open(config, dir.to_path_buf(), dir.join("config.json"))
+                .unwrap(),
+        )
+    }
+
+    async fn host() -> HostFacts {
+        HostFacts {
+            app_version: "1.0.0".into(),
+            webview2: Ok("131.0.2903.70".into()),
+            gpus: Ok(vec!["Test GPU · 显存 8192 MB · 高性能首选".into()]),
+        }
+    }
+
+    #[test]
+    fn diagnostic_bundle_dto_json_has_exactly_path_size_and_skipped() {
+        let dto = DiagnosticBundleDto::from(DiagnosticBundleOutcome {
+            path: std::path::PathBuf::from(r"E:\out\Petalfall-diagnostics.zip"),
+            size_bytes: 2_516_582,
+            entries: 4,
+            redactions: petalfall_core::redact::RedactionStats::default(),
+            skipped: vec!["launcher/logs：系统找不到指定的路径。 (os error 3)".into()],
+        });
+        assert_eq!(
+            serde_json::to_value(&dto).unwrap(),
+            json!({
+                "path": r"E:\out\Petalfall-diagnostics.zip",
+                "size_bytes": 2_516_582,
+                "skipped": ["launcher/logs：系统找不到指定的路径。 (os error 3)"]
+            })
+        );
+    }
+
+    /// dest 不合法时报 invalid_argument，detail 指明字段与原因；不采集环境、不写任何文件、不记进导出白名单。
+    #[tokio::test]
+    async fn an_invalid_dest_is_rejected_before_anything_is_collected_or_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_at(dir.path());
+        let exports = ExportedFiles::default();
+        let txt = dir.path().join("diagnostics.txt").display().to_string();
+        for (dest, reason) in [
+            ("diagnostics.zip".to_owned(), "not_absolute"),
+            (txt.clone(), "not_zip"),
+        ] {
+            let err = export_diagnostic_bundle_with(&facade, &exports, None, &dest, async {
+                unreachable!("dest 不合法时不该采集环境")
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(err.code, crate::commands::error::code::INVALID_ARGUMENT);
+            assert_eq!(
+                err.detail,
+                Some(json!({ "field": "dest", "reason": reason })),
+                "{dest}"
+            );
+        }
+        assert!(!std::path::Path::new("diagnostics.zip").exists());
+        assert!(!std::path::Path::new(&txt).exists());
+    }
+
+    /// 启动器日志取自 <数据目录>/logs；写成的包在 dest，出参与盘上一致，「打开所在文件夹」放行这条路径。
+    #[tokio::test]
+    async fn a_written_bundle_is_recorded_so_reveal_in_folder_accepts_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_at(dir.path());
+        let exports = ExportedFiles::default();
+        let logs = dir.path().join(crate::logging::LOGS_DIR);
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::write(
+            logs.join("1798000000.log"),
+            format!("INFO 启动参数 --accessToken {TOKEN} --version 1.21\n"),
+        )
+        .unwrap();
+        let dest = dir.path().join("Petalfall-diagnostics.zip");
+        let dest_text = dest.display().to_string();
+
+        let dto = export_diagnostic_bundle_with(&facade, &exports, None, &dest_text, host())
+            .await
+            .unwrap();
+
+        assert_eq!(dto.path, dest_text);
+        assert_eq!(dto.size_bytes, std::fs::metadata(&dest).unwrap().len());
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(&dest).unwrap()).unwrap();
+        let mut log = String::new();
+        std::io::Read::read_to_string(
+            &mut archive.by_name("launcher/logs/1798000000.log").unwrap(),
+            &mut log,
+        )
+        .unwrap();
+        assert!(log.contains("--accessToken <已隐藏>"), "{log}");
+        assert!(!log.contains(TOKEN), "{log}");
+
+        let elsewhere = dir.path().join("backups");
+        assert_eq!(
+            crate::commands::instances::reveal_target(&dto.path, &elsewhere, &exports).unwrap(),
+            dest
+        );
+    }
+
+    /// 选了不存在的实例：报 version_not_installed，dest 不存在，也不放行定位。
+    #[tokio::test]
+    async fn a_missing_instance_is_version_not_installed_and_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_at(dir.path());
+        let exports = ExportedFiles::default();
+        let dest = dir.path().join("Petalfall-diagnostics-gone.zip");
+        let dest_text = dest.display().to_string();
+
+        let err = export_diagnostic_bundle_with(
+            &facade,
+            &exports,
+            Some("gone".into()),
+            &dest_text,
+            host(),
+        )
+        .await
+        .unwrap_err();
+
+        assert_eq!(
+            err.code,
+            crate::commands::error::code::VERSION_NOT_INSTALLED
+        );
+        assert!(!dest.exists());
+        let refused = crate::commands::instances::reveal_target(
+            &dest_text,
+            &dir.path().join("backups"),
+            &exports,
+        )
+        .unwrap_err();
+        assert_eq!(
+            refused.detail,
+            Some(json!({ "field": "path", "reason": "not_launcher_output" }))
+        );
+    }
+
+    #[test]
+    fn gpu_lines_carry_memory_and_the_preferred_marks() {
+        let adapter = |name: &str, high_performance, power_saving| crate::gpu::GpuAdapter {
+            name: name.into(),
+            vendor_id: 0x10DE,
+            dedicated_video_memory_mb: 8192,
+            high_performance,
+            power_saving,
+        };
+        assert_eq!(
+            gpu_line(&adapter("NVIDIA GeForce RTX 4060 Laptop GPU", true, false)),
+            "NVIDIA GeForce RTX 4060 Laptop GPU · 显存 8192 MB · 高性能首选"
+        );
+        assert_eq!(
+            gpu_line(&adapter("Intel(R) UHD Graphics", false, true)),
+            "Intel(R) UHD Graphics · 显存 8192 MB · 省电首选"
+        );
+        assert_eq!(
+            gpu_line(&adapter("AMD Radeon RX 7600", true, true)),
+            "AMD Radeon RX 7600 · 显存 8192 MB · 高性能首选 · 省电首选"
+        );
+        assert_eq!(
+            gpu_line(&adapter("Old GPU", false, false)),
+            "Old GPU · 显存 8192 MB"
+        );
     }
 
     #[test]

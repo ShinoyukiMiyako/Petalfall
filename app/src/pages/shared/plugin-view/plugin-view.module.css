@@ -1,0 +1,171 @@
+/*
+ * 插件卡与插件界面的排版。插件只给语义（疏密、对齐、语气、层级），这里把它们映射到令牌；
+ * 插件写不出颜色、尺寸与动效参数，界面描述里也没有这样的字段。
+ */
+
+/* ---------------------------------------------------------------- 扩展标签 */
+
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-gap);
+  min-width: 0;
+}
+
+/* ---------------------------------------------------------------- 卡片 */
+
+.placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+}
+
+.urlConfirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+}
+
+/* 完整网址原样给出、可选中：主机名与路径都要让人看清，长网址在任意处断行 */
+.url {
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono);
+  line-height: var(--sk-lh-mono);
+  color: var(--sk-text);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* ---------------------------------------------------------------- 节点 */
+
+.stack {
+  display: flex;
+  min-width: 0;
+}
+
+.stack[data-direction="column"] {
+  flex-direction: column;
+}
+
+.stack[data-direction="row"] {
+  flex-direction: row;
+  align-items: center;
+}
+
+.stack[data-gap="tight"] {
+  gap: var(--sk-space-4);
+}
+
+.stack[data-gap="normal"] {
+  gap: var(--sk-space-10);
+}
+
+.stack[data-gap="loose"] {
+  gap: var(--sk-space-16);
+}
+
+.stack[data-align="center"] {
+  justify-content: center;
+}
+
+.stack[data-align="end"] {
+  justify-content: flex-end;
+}
+
+.stack[data-align="between"] {
+  justify-content: space-between;
+}
+
+.stack[data-wrap] {
+  flex-wrap: wrap;
+}
+
+/* Appear 包在每个子节点外的那一层：横排时按内容取宽、可收窄，长文字在节点里自己断行 */
+.item {
+  min-width: 0;
+}
+
+.stack[data-direction="row"] > .item {
+  flex: 0 1 auto;
+}
+
+.screened {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
+/* 插件文字里的换行照原样断开 */
+.text {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-body);
+  line-height: var(--sk-lh-body);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.text[data-role="secondary"] {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}
+
+.text[data-role="heading"] {
+  font-size: var(--sk-fs-section);
+  line-height: var(--sk-lh-section);
+  font-weight: var(--sk-w-title);
+}
+
+.text[data-emphasis] {
+  font-weight: var(--sk-w-medium);
+}
+
+.text[data-tone="info"] {
+  color: var(--sk-info);
+}
+
+.text[data-tone="positive"] {
+  color: var(--sk-ok);
+}
+
+.text[data-tone="caution"] {
+  color: var(--sk-warn);
+}
+
+.text[data-tone="critical"] {
+  color: var(--sk-danger);
+}
+
+.calloutTitle {
+  display: block;
+  font-weight: var(--sk-w-medium);
+  white-space: pre-line;
+}
+
+.calloutText {
+  display: block;
+  white-space: pre-line;
+}
+
+.progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
+.progressLabel {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  overflow-wrap: anywhere;
+}
+
+.listBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}

@@ -89,7 +89,7 @@ describe("文案", () => {
   it("英文系统的换通道标题与说明", () => {
     view = render(done({ copy: COPY.en, mode: "switch", switching: "stable", switchedFrom: "beta", keptData: true }));
     expect(heading()).toBe("Switched to Stable 0.2.0");
-    expect(lead()).toBe("Your accounts and game files are kept; settings added in Beta may return to their defaults once you change settings in Stable.");
+    expect(lead()).toBe("Your accounts, and game files are kept. Settings added in Beta may return to their defaults once you change settings in Stable.");
   });
 
   it("标题前有成功徽记：挂上时从透明处出来，读屏不念，标题文字照旧", () => {
@@ -103,7 +103,7 @@ describe("文案", () => {
   it("英文系统走英文表", () => {
     view = render(done({ copy: COPY.en, mode: "upgrade", keptData: true }));
     expect(heading()).toBe("Updated to 0.2.0");
-    expect(lead()).toBe("Your settings, accounts and game files are untouched.");
+    expect(lead()).toBe("Your settings, accounts, and game files are untouched.");
   });
 
   it("全新安装预告首次向导", () => {

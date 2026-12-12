@@ -4,25 +4,41 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { LAUNCH_COPY } from "../copy/flows";
+import { PACK_CHECK_COPY } from "../copy/pack-follow";
 import { fade } from "../lib/motion";
 import { REFLOW_PAUSED_ATTR } from "../lib/reflow";
 import type { Appearance } from "../domain/types";
 import { IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
+import { GAME_EXIT_EVENT, type GameExitEvent } from "../ipc/launch";
+import type { LaunchEntry } from "../launch/useLaunch";
 import { DEFAULT_APPEARANCE, AppearanceProvider } from "../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../state/launcher";
 import { activeAccount } from "../state/selectors";
+import { startSession } from "../state/session";
 import { fakeAnimate, keydown, render, stubMatchMedia, stubMediaQueries, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { accountDto, bootOverrides, callsOf, configDto, instanceDto, resetRecorder, settle } from "../test/launcher";
+import { accountDto, bootOverrides, callsOf, configDto, emit, instanceDto, resetRecorder, settle } from "../test/launcher";
 import { ChromeProvider, type ChromeApi } from "./chrome";
-import { CommandPalette } from "./CommandPalette";
+import { CommandPalette, currentInstanceEntries, currentInstanceId } from "./CommandPalette";
 import { PALETTE_COPY } from "../copy/shell";
 import { OverlayRoot } from "./overlay";
 import { ShellProvider, useNav, useShell, type NavApi, type ShellApi } from "./shell";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+const launchOverride = vi.hoisted(() => ({ current: null as ((orig: LaunchEntry) => LaunchEntry) | null }));
+vi.mock("../launch/useLaunch", async (orig) => {
+  const mod = await orig<typeof import("../launch/useLaunch")>();
+  return {
+    ...mod,
+    useLaunch: (instanceId: string) => {
+      const entry = mod.useLaunch(instanceId);
+      return launchOverride.current === null ? entry : launchOverride.current(entry);
+    },
+  };
+});
 
 // 挂了让位的容器。jsdom 不做布局，让位本身在这里不动，只记下谁挂了它
 const reflowed = vi.hoisted(() => new Set<Element>());
@@ -120,6 +136,7 @@ beforeEach(() => {
 afterEach(() => {
   view?.unmount();
   view = undefined;
+  launchOverride.current = null;
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -182,7 +199,7 @@ describe("命令面板", () => {
 
   it("明暗跟随系统时按眼前画的那一档给出切换：系统深色就给「切换到日樱」，执行后写成日樱、不再跟随", async () => {
     const media = stubMediaQueries({ "(prefers-reduced-motion: reduce)": false, "(prefers-color-scheme: dark)": true });
-    ipc.overrides.set("set_appearance", (args) => ({ mode: "system", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", ...(args.patch as object) }));
+    ipc.overrides.set("set_appearance", (args) => ({ mode: "system", accent: "sakura", petals: true, panorama: false, reduce_motion: false, cover_background: "texture", performance_mode: false, ui_scale: "100", ...(args.patch as object) }));
     await mount({ ...DEFAULT_APPEARANCE, mode: "system" });
     act(() => shell.openPalette("zhuti"));
     await flush();
@@ -196,11 +213,11 @@ describe("命令面板", () => {
     expect(document.documentElement.getAttribute("data-sk-mode")).toBe("day");
   });
 
-  it.each<[string, string | null, InstanceDto["unrepairable_kind"], boolean]>([
-    ["补全修得好：给出「修复并启动」", null, null, true],
-    ["补全修不好：不出现「修复并启动」", "缺少版本 JSON，且未记录原先安装的内容", "no_record", false],
-  ])("当前实例损坏，%s", async (_name, unrepairable, kind, offered) => {
-    ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: unrepairable, unrepairable_kind: kind, mc_version: null }), instanceDto("创造")]);
+  it.each<[string, InstanceDto["unrepairable"], boolean]>([
+    ["补全修得好：给出「修复并启动」", null, true],
+    ["补全修不好：不出现「修复并启动」", { kind: "no_record", rename_to: null }, false],
+  ])("当前实例损坏，%s", async (_name, unrepairable, offered) => {
+    ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable, mc_version: null }), instanceDto("创造")]);
     ipc.overrides.set("get_config", () => configDto({ selected_version: "生存" }));
     await mount();
     act(() => shell.openPalette("生存"));
@@ -210,11 +227,11 @@ describe("命令面板", () => {
 
   it.each<[string, Partial<InstanceDto> | null, boolean]>([
     ["实例照旧完好：照常给出启动", null, true],
-    ["实例被重扫成无法通过补全修复：不给启动", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容", unrepairable_kind: "no_record", mc_version: null }, false],
+    ["实例被重扫成无法通过补全修复：不给启动", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null }, false],
     ["实例被重扫成整合包没导入完：不给启动", { incomplete: { kind: "modpack", outcome: "pending", started_at: 1_699_000_000_000, spec: null, error: null } }, false],
-    ["实例被重扫成修得好的损坏、没有被挡住：照常给出启动", { status: "broken", broken_reason: "缺少客户端 jar" }, true],
-    ["实例被重扫成修得好的损坏、它依赖的实例正在运行：不给启动", { status: "broken", broken_reason: "缺少客户端 jar", base_busy: { id: "创造", activity: "running" } }, false],
-    ["实例被重扫成修得好的损坏、后端正在改动它的 Mod：不给启动", { status: "broken", broken_reason: "缺少客户端 jar", activity: "modifying" }, false],
+    ["实例被重扫成修得好的损坏、没有被挡住：照常给出启动", { status: "broken", broken_reason: { kind: "missing_json" } }, true],
+    ["实例被重扫成修得好的损坏、它依赖的实例正在运行：不给启动", { status: "broken", broken_reason: { kind: "missing_json" }, base_busy: { id: "创造", activity: "running" } }, false],
+    ["实例被重扫成修得好的损坏、后端正在改动它的 Mod：不给启动", { status: "broken", broken_reason: { kind: "missing_json" }, activity: "modifying" }, false],
   ])("当前实例启动失败后，%s", async (_name, rescanned, offered) => {
     ipc.overrides.set("launch_game", () => {
       throw new IpcError("files_offline", "还缺文件", { count: 3 });
@@ -224,7 +241,7 @@ describe("命令面板", () => {
       await launcher.actions.launch("生存");
       await settle();
     });
-    expect(launcher.state.session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
     if (rescanned !== null) {
       ipc.overrides.set("list_instances", () => [instanceDto("生存", { last_played_at: 100, ...rescanned }), instanceDto("创造", { last_played_at: 900 }), instanceDto("空岛")]);
       await act(async () => {
@@ -248,7 +265,7 @@ describe("命令面板", () => {
       await launcher.actions.launch("生存");
       await settle();
     });
-    const target = launcher.actions.failureFix("repair");
+    const target = launcher.actions.failureFix(launcher.state.sessions[0].taskId, "repair");
     if (!("run" in target)) throw new Error("修复实例应是命令类修复动作");
     await act(async () => {
       await target.run();
@@ -256,13 +273,47 @@ describe("命令面板", () => {
     });
     expect(callsOf(ipc, "repair_instance")).toHaveLength(1);
     expect(launcher.state.instances.find((i) => i.id === "生存")?.status).toBe("installing");
-    expect(launcher.state.session).toMatchObject({ instanceId: "生存", phase: "failed" });
+    expect(launcher.state.sessions).toMatchObject([{ instanceId: "生存", phase: "failed" }]);
     act(() => shell.openPalette());
     await flush();
     const labels = options().map((o) => o.textContent);
     expect(labels.some((l) => l?.startsWith(LAUNCH_COPY.group("生存")))).toBe(false);
     // 「生存」确实是当前实例：不是因为面板没有当前实例才不给
     expect(labels.some((l) => l !== null && l.startsWith("生存") && l.includes(PALETTE_COPY.currentHint))).toBe(true);
+  });
+
+  it("两局并存：当前实例取状态岛收起时显示的那一局，崩溃之后才开的一局进入运行后排在没收起的崩溃卡前面，不看选中的实例", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 1 }));
+    ipc.overrides.set("last_crash", () => null);
+    await mount();
+    await act(async () => {
+      await launcher.actions.launch("生存");
+      await settle();
+    });
+    const crashed = launcher.state.sessions[0];
+    act(() => emit(GAME_EXIT_EVENT, { session_id: crashed.taskId, version_id: "生存", exit_code: 1, crashed: true, killed: false, duration_ms: 1000 } satisfies GameExitEvent));
+    await flush();
+    await act(async () => {
+      await launcher.actions.launch("创造");
+      await settle();
+    });
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase])).toEqual([
+      ["生存", "crashed"],
+      ["创造", "running"],
+    ]);
+    // 选中崩溃的那个实例：当前实例仍取状态岛显示的那一局，不跟着选中的走
+    await act(async () => {
+      await launcher.actions.selectInstance("生存");
+      await settle();
+    });
+    expect(launcher.state.selectedInstanceId).toBe("生存");
+    act(() => shell.openPalette());
+    await flush();
+    const current = options()
+      .map((o) => o.textContent)
+      .filter((l) => l !== null && l.includes(PALETTE_COPY.currentHint));
+    expect(current).toHaveLength(1);
+    expect(current[0]?.startsWith("创造")).toBe(true);
   });
 
   it("Tab 不把焦点带出输入框；Esc 关闭并把焦点还给打开前的元素", async () => {
@@ -529,5 +580,102 @@ describe("命令面板的结果列表：后台变化让位，键入过滤整批�
     await reload(withInstances(["生存", 100], ["创造", 900]));
     const played = fades();
     expect(played.map((p) => [p.el.getAttribute("role"), p.el.getAttribute("aria-label")])).toEqual([["group", PALETTE_COPY.groups.instance]]);
+  });
+});
+
+describe("启动前整合包检查中的命令面板条目", () => {
+  it("当前实例检查更新时给出跳过并启动与取消检查，不给出普通启动项", async () => {
+    ipc.overrides.set("get_config", () => configDto({ selected_version: "生存" }));
+    const skipCheck = vi.fn();
+    const cancelCheck = vi.fn();
+    launchOverride.current = (entry) =>
+      entry.instance.id === "生存" ? { ...entry, view: { kind: "checking", since: 1000 }, skipCheck, cancelCheck } : entry;
+    await mount();
+
+    act(() => shell.openPalette());
+    await flush();
+    const labels = options().map((o) => o.textContent);
+    expect(labels.some((l) => l?.startsWith(LAUNCH_COPY.group("生存")))).toBe(false);
+    expect(labels).toContain(`${PACK_CHECK_COPY.skipInstance("生存")}${PACK_CHECK_COPY.shortStatus}`);
+    expect(labels).toContain(`${PACK_CHECK_COPY.cancelInstance("生存")}${PACK_CHECK_COPY.shortStatus}`);
+
+    type("tiaoguo");
+    expect(activeLabel()).toBe(`${PACK_CHECK_COPY.skipInstance("生存")}${PACK_CHECK_COPY.shortStatus}`);
+    keydown(input(), "Enter");
+    await flush();
+    expect(shell.palette.open).toBe(false);
+    expect(skipCheck).toHaveBeenCalledTimes(1);
+
+    act(() => shell.openPalette("quxiao"));
+    await flush();
+    const live = [...document.querySelectorAll<HTMLElement>("[role='dialog']")].find((el) => el.closest("[data-exiting]") === null);
+    if (live === undefined) throw new Error("没有在场的命令面板");
+    const liveInput = live.querySelector<HTMLInputElement>("[role='combobox']");
+    if (liveInput === null) throw new Error("在场的命令面板缺少输入框");
+    expect(live.querySelector("[role='option'][aria-selected='true']")?.textContent).toBe(
+      `${PACK_CHECK_COPY.cancelInstance("生存")}${PACK_CHECK_COPY.shortStatus}`,
+    );
+    keydown(liveInput, "Enter");
+    await flush();
+    expect(cancelCheck).toHaveBeenCalledTimes(1);
+  });
+
+  it("currentInstanceId 在无会话时优先取正在检查的实例，有活动会话时仍以会话为先", async () => {
+    await mount();
+    const base = launcher.state;
+    expect(currentInstanceId({ ...base, selectedInstanceId: "创造", packChecks: { 生存: { quickPlay: null, startedAt: 200, token: 1 } } })).toBe("生存");
+    expect(
+      currentInstanceId({
+        ...base,
+        selectedInstanceId: null,
+        packChecks: {
+          生存: { quickPlay: null, startedAt: 100, token: 1 },
+          空岛: { quickPlay: null, startedAt: 300, token: 2 },
+        },
+      }),
+    ).toBe("空岛");
+    const session = startSession("创造", "launch-1", { uuid: "u", name: "Steve", kind: "microsoft" }, 500, null);
+    expect(
+      currentInstanceId({
+        ...base,
+        selectedInstanceId: "生存",
+        sessions: [session],
+        packChecks: { 生存: { quickPlay: null, startedAt: 600, token: 3 } },
+      }),
+    ).toBe("创造");
+  });
+
+  it("currentInstanceEntries 在 checking 视图下产出跳过与取消两条动作", async () => {
+    await mount();
+    const inst = launcher.state.instances.find((i) => i.id === "生存");
+    if (inst === undefined) throw new Error("缺少生存实例");
+    const skipCheck = vi.fn();
+    const cancelCheck = vi.fn();
+    const entries = currentInstanceEntries({
+      instance: inst,
+      view: { kind: "checking", since: 1000 },
+      stopping: false,
+      failure: null,
+      blocked: null,
+      repairBlocked: null,
+      hint: null,
+      launch: vi.fn(),
+      cancel: vi.fn(),
+      stop: vi.fn(),
+      dismiss: vi.fn(),
+      openCrash: vi.fn(),
+      openLogs: vi.fn(),
+      fix: vi.fn(),
+      skipCheck,
+      cancelCheck,
+    });
+    expect(entries.map((e) => [e.id, e.label, e.hint, e.navigates])).toEqual([
+      ["current:skip-check", PACK_CHECK_COPY.skipInstance("生存"), PACK_CHECK_COPY.shortStatus, false],
+      ["current:cancel-check", PACK_CHECK_COPY.cancelInstance("生存"), PACK_CHECK_COPY.shortStatus, false],
+    ]);
+    entries[0].run();
+    entries[1].run();
+    expect(skipCheck).toHaveBeenCalledTimes(1);
+    expect(cancelCheck).toHaveBeenCalledTimes(1);
   });
 });

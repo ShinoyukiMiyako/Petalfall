@@ -716,6 +716,76 @@ async fn range_unsupported_falls_back_to_whole_file() {
     assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
 }
 
+/// 换到的源不认 Range、整份送来时，上一个源留着供续传的分片已经用不上，要随成功一起清掉。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parts_of_the_previous_source_are_removed_when_the_next_one_sends_the_whole_file() {
+    let server = MockServer::start().await;
+    let total = 1000u64;
+    let payload = ascii_payload(total as usize);
+    let sha1 = sha1_of(&payload).await;
+    let plan = ChunkPlan::compute(total, 300, 8);
+
+    // 源 A：探测放行一次，头两个分片正常，其余分片与整文件回退都是 503。
+    let probed = AtomicUsize::new(0);
+    Mock::given(method("GET"))
+        .and(path("/a/file"))
+        .and(without_range)
+        .respond_with(move |_req: &Request| {
+            if probed.fetch_add(1, Ordering::SeqCst) == 0 {
+                ResponseTemplate::new(200).set_body_string("probe-only")
+            } else {
+                ResponseTemplate::new(503)
+            }
+        })
+        .mount(&server)
+        .await;
+    let first_two = ChunkPlan {
+        chunks: plan.chunks[..2].to_vec(),
+    };
+    let a_range_hits = mount_ranges(&server, "/a/file", &payload, &first_two).await;
+    Mock::given(method("GET"))
+        .and(path("/a/file"))
+        .and(header_exists("range"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    // 源 B：带不带 Range 都回整份。
+    Mock::given(method("GET"))
+        .and(path("/b/file"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(String::from_utf8(payload.clone()).unwrap()),
+        )
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("library.jar");
+    let config = DownloadConfig {
+        chunk: small_chunk_config(),
+        retry: fast_policy(),
+        sources: SourcePlan::with_resolver(
+            vec![MirrorSource::Official, MirrorSource::BmclApi],
+            Arc::new(TwoPathResolver { base: server.uri() }),
+        ),
+        watchdog: WatchdogConfig::default(),
+    };
+    let task = DownloadTask::new("https://official.example/library.jar", &dest)
+        .with_size(total)
+        .with_sha1(&sha1);
+
+    Downloader::new(client(), config)
+        .download(&task)
+        .await
+        .expect("换源后应下载成功");
+
+    assert!(
+        a_range_hits.load(Ordering::SeqCst) >= 2,
+        "源 A 应已落下两个分片"
+    );
+    assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
+    assert_no_leftovers(&dest, &plan);
+}
+
 /// 断点续传：预置一个中间分片，运行时该分片不再被请求，仍能正确合并。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resume_skips_already_completed_chunk() {
@@ -1084,6 +1154,68 @@ async fn body_cut_off_midway_is_retried_on_the_same_source() {
         accepted.load(Ordering::SeqCst),
         2,
         "应恰好断开一次、重试一次"
+    );
+}
+
+/// 读响应体时断开的失败记下这条连接的对端地址，底层原因挂在错误链上；连不上时 reqwest 不给地址。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn transport_failures_record_the_peer_only_once_connected() {
+    use std::io::{Read, Write};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).unwrap();
+            head.push(byte[0]);
+        }
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        stream.write_all(&ascii_payload(64)).unwrap();
+        stream.flush().unwrap();
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = DownloadConfig {
+        retry: RetryPolicy {
+            max_attempts: 1,
+            ..fast_policy()
+        },
+        ..single_source_config(ChunkConfig::default())
+    };
+    let downloader = Downloader::new(client(), config);
+
+    // size 未知 -> 单流路径，只连一次。
+    let cut = DownloadTask::new(format!("http://{peer}/cut.bin"), dir.path().join("cut.bin"));
+    let err = downloader.download(&cut).await.unwrap_err();
+    let Error::AllSourcesExhausted { last, .. } = err else {
+        panic!("应为多源耗尽：{err:?}");
+    };
+    let Error::Request { remote, .. } = last.as_ref() else {
+        panic!("应为传输层错误：{last:?}");
+    };
+    assert_eq!(*remote, Some(peer));
+    assert!(
+        std::error::Error::source(last.as_ref()).is_some(),
+        "底层原因挂在 source 上，日志才取得到"
+    );
+
+    let closed = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let refused = DownloadTask::new(format!("http://{closed}/a.bin"), dir.path().join("a.bin"));
+    let err = downloader.download(&refused).await.unwrap_err();
+    let Error::AllSourcesExhausted { last, .. } = err else {
+        panic!("应为多源耗尽：{err:?}");
+    };
+    assert!(
+        matches!(last.as_ref(), Error::Request { remote: None, .. }),
+        "连不上时没有对端地址：{last:?}"
     );
 }
 

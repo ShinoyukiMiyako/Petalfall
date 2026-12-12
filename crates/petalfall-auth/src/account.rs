@@ -1,7 +1,7 @@
 //! 账户模型与多账户管理。
 //!
 //! 一个 [`Account`] = 稳定 uuid + 名称 + 登录类型 + 令牌引用（[`AccountCredentials`]）+ 启动器侧的
-//! 元数据（加入时刻、凭据状态、上次验证时刻、外置服务器名、皮肤地址）。[`AccountManager`] 在
+//! 元数据（加入时刻、凭据状态、上次验证时刻、外置服务器名、皮肤与披风地址）。[`AccountManager`] 在
 //! [`CredentialStore`] 之上做增删改查与“当前账户”切换，整份 [`AccountDatabase`] 序列化为 JSON 后交给
 //! store 加密落盘。
 
@@ -43,6 +43,19 @@ pub enum SkinModel {
 pub struct SkinRef {
     pub url: String,
     pub model: SkinModel,
+}
+
+/// 档案里当前启用的披风：只记地址，图片由材质服务下载并缓存。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapeRef {
+    pub url: String,
+}
+
+/// 一次读档案得到的材质：当前皮肤与当前披风。不落盘，只在认证层与门面之间传。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileTextures {
+    pub skin: Option<SkinRef>,
+    pub cape: Option<CapeRef>,
 }
 
 /// 游戏内档案：`id` 为 32 位无连字符 UUID（与 Mojang profile、Yggdrasil 一致），`name` 为角色名。
@@ -131,6 +144,10 @@ pub struct Account {
     pub auth_server: Option<String>,
     /// 档案里当前启用的远程皮肤；档案没有自定义皮肤或从未取到时为 None。
     pub skin: Option<SkinRef>,
+    /// 档案里当前启用的披风；档案没有披风、还没取到，或被不认识这个字段的旧版本保存过一次时为 None。
+    /// 丢了能从档案重新取回，按「数据格式号」的规则不加号；界面把 None 当「不知道」，弹窗的披风区每次现查服务器。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cape: Option<CapeRef>,
     /// Xbox 用户 id，启动参数 `${auth_xuid}` 要用；登录链没给出时为 None，绝不以空串冒充。
     pub xuid: Option<String>,
 }
@@ -153,6 +170,7 @@ impl Account {
             last_verified_at: None,
             auth_server: None,
             skin: None,
+            cape: None,
             xuid: None,
         }
     }
@@ -320,6 +338,7 @@ mod tests {
         assert_eq!(account.last_verified_at, None);
         assert_eq!(account.auth_server, None);
         assert_eq!(account.skin, None);
+        assert_eq!(account.cape, None);
         assert_eq!(account.xuid, None);
     }
 

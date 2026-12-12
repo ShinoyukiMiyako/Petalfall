@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { APP_LICENSE, APP_NAME, APP_NAME_EN, ASSET_LICENSE, COPYRIGHT_HOLDER, FIRST_RELEASE_YEAR } from "../lib/app-info";
-import type { Channel, DataBlock } from "./contract";
-import { COPY, dataWriter, formatBytes, modeTitle, pickLang, type SetupCopy } from "./copy";
+import { APP_LICENSE, APP_NAME, APP_NAME_EN, APP_NAME_ZH_TW, ASSET_LICENSE, COPYRIGHT_HOLDER, FIRST_RELEASE_YEAR } from "../lib/app-info";
+import type { Channel, DataBlock, StampProblem } from "./contract";
+import { COPY, dataWriter, formatBytes, modeTitle, pickLang, stampProblemText, type SetupCopy } from "./copy";
 
 /** 把文案表里的全部字符串展开：函数代入样例参数后取结果，跨通道的说明最多要四个参数。 */
 function strings(node: unknown): string[] {
@@ -12,6 +12,8 @@ function strings(node: unknown): string[] {
   throw new Error(`文案表里有意外的值：${String(node)}`);
 }
 
+const LANGS = ["zh", "zh-TW", "en"] as const;
+
 /** 没有占位的值不算空；每个键都要有内容。 */
 const BLANK = (text: string) => text.trim() === "";
 
@@ -19,10 +21,16 @@ describe("pickLang", () => {
   it.each([
     ["zh", "zh"],
     ["zh-CN", "zh"],
-    ["zh-TW", "zh"],
-    ["zh-HK", "zh"],
+    ["zh-SG", "zh"],
     ["ZH-cn", "zh"],
     ["zh_CN", "zh"],
+    ["zh-TW", "zh-TW"],
+    ["zh-HK", "zh-TW"],
+    ["zh_MO", "zh-TW"],
+    ["zh-Hant", "zh-TW"],
+    ["zh-Hant-CN", "zh-TW"],
+    // 写明了文字就不看地区
+    ["zh-Hans-HK", "zh"],
     ["en-US", "en"],
     ["en", "en"],
     ["ja-JP", "en"],
@@ -43,16 +51,13 @@ describe("文案表", () => {
     expect(leaks).toEqual([]);
   });
 
-  it.each(["zh", "en"] as const)("%s 表每个键都有内容", (lang) => {
+  it.each(LANGS)("%s 表每个键都有内容", (lang) => {
     expect(strings(COPY[lang]).filter(BLANK)).toEqual([]);
   });
 
-  it("中文表不写语言提示，英文表要写", () => {
-    expect(COPY.zh.welcome.languageNote).toBeNull();
-    expect(COPY.en.welcome.languageNote).toContain("Simplified Chinese");
-  });
-
-  it("产品名走常量，两张表用各自的名字", () => {
+  it("产品名走常量，各语言的表用各自的名字", () => {
+    expect(COPY["zh-TW"].welcome.title).toBe(`將${APP_NAME_ZH_TW}安裝到此電腦`);
+    expect(strings(COPY["zh-TW"]).filter((text) => text.includes(APP_NAME))).toEqual([]);
     expect(COPY.zh.welcome.title).toBe(`将${APP_NAME}安装到此电脑`);
     expect(COPY.en.welcome.title).toBe(`Install ${APP_NAME_EN}`);
     expect(COPY.zh.done.open).toBe(`打开${APP_NAME}`);
@@ -74,10 +79,10 @@ describe("文案表", () => {
     expect(COPY.en.installed.legalNote).toBe(COPY.en.welcome.legalNote);
   });
 
-  it.each(["zh", "en"] as const)("%s 表的版本号落进标题和说明", (lang) => {
+  it.each(LANGS)("%s 表的版本号落进标题和说明", (lang) => {
     const copy: SetupCopy = COPY[lang];
     // 左栏只写版本号：代码与素材许可不同，单写一个许可名会被读成整个程序都按它授权
-    expect(copy.frame.versionLine("0.2.0")).toBe(lang === "zh" ? "版本 0.2.0" : "Version 0.2.0");
+    expect(copy.frame.versionLine("0.2.0")).toBe(lang === "en" ? "Version 0.2.0" : "版本 0.2.0");
     expect(copy.installing.title.upgrade("0.2.0")).toContain("0.2.0");
     expect(copy.done.title.upgrade("0.2.0")).toContain("0.2.0");
     expect(copy.installed.kind.upgrade.title("0.1.0")).toContain("0.1.0");
@@ -88,19 +93,19 @@ describe("文案表", () => {
     expect(newer).toContain("0.2.0");
   });
 
-  it.each(["zh", "en"] as const)("%s 表的退出码落进说明", (lang) => {
+  it.each(LANGS)("%s 表的退出码落进说明", (lang) => {
     expect(COPY[lang].failed.reason.payload_exit.body("2", "retry")).toContain("2");
   });
 
   it("英文表的写不进和盘满也按退路说话", () => {
     const { dir_unwritable, disk_full } = COPY.en.failed.reason;
-    expect(dir_unwritable.body("x", "change_location")).toBe("Pick a folder you have access to and try again.");
+    expect(dir_unwritable.body("x", "change_location")).toBe("Choose a folder you can write to, then try again.");
     expect(dir_unwritable.body("x", "retry")).toBe("The existing install can't move. Make sure you can write to this folder, then try again.");
-    expect(disk_full.body("x", "change_location")).toBe("Free up some space or pick another drive, then try again.");
+    expect(disk_full.body("x", "change_location")).toBe("Free up some space or choose another drive, then try again.");
     expect(disk_full.body("x", "retry")).toBe("The existing install can't move. Free up some space, then try again.");
   });
 
-  it.each(["zh", "en"] as const)("%s 表说另建文件夹时写出它的名字", (lang) => {
+  it.each(LANGS)("%s 表说另建文件夹时写出它的名字", (lang) => {
     expect(COPY[lang].location.nested).toContain(APP_NAME_EN);
   });
 
@@ -109,18 +114,20 @@ describe("文案表", () => {
     expect(COPY.en.location.space("40 MB", "12.0 GB")).toBe("Needs about 40 MB, 12.0 GB free on this drive");
   });
 
-  // 附加条款第 2 节把协议页算作引导程序的适当法律声明，版权行只在这一处，两种语言同一行，与关于页的写法相同
-  it("版权行只出现在协议页，中英文都是同一个持有人与年份", () => {
+  // 附加条款第 2 节把协议页算作引导程序的适当法律声明，版权行只在这一处，各语言同一行，与关于页的写法相同
+  it("版权行只出现在协议页，各语言都是同一个持有人与年份", () => {
     const line = `Copyright \u00A9 ${FIRST_RELEASE_YEAR} ${COPYRIGHT_HOLDER}`;
     expect(line).toBe("Copyright \u00A9 2026 Shinoyuki_Miyako");
-    expect(COPY.zh.legal.copyright).toBe(line);
-    expect(COPY.en.legal.copyright).toBe(line);
-    expect(strings(COPY.zh).concat(strings(COPY.en)).filter((text) => /copyright|版权|\(C\)/i.test(text))).toEqual([line, line]);
+    for (const lang of LANGS) {
+      expect(COPY[lang].legal.copyright).toBe(line);
+      expect(strings(COPY[lang]).filter((text) => /copyright|版权|版權|\(C\)/i.test(text))).toEqual([line]);
+    }
   });
 
   // 换通道用不着卸载，往更早的版本装也不叫降级、回退：「降级」在启动器里另有所指，这些话冻结在发出去的安装包里改不了
-  it("两张表都不教人卸载，也不说降级、回退", () => {
+  it("各语言的表都不教人卸载，也不说降级、回退", () => {
     expect(strings(COPY.zh).filter((text) => /卸载|降级|回退/.test(text))).toEqual([]);
+    expect(strings(COPY["zh-TW"]).filter((text) => /解除安裝|移除|降級|降版|回復/.test(text))).toEqual([]);
     expect(strings(COPY.en).filter((text) => /uninstall|downgrade|roll ?back/i.test(text))).toEqual([]);
   });
 });
@@ -129,9 +136,25 @@ describe("文案表", () => {
 describe("换通道与数据拦截的文案", () => {
   const PATH = `E:\\${APP_NAME_EN}\\data-format.json`;
 
-  it("通道名另放一份，中英各三个", () => {
+  it("通道名另放一份，每种语言三个", () => {
     expect(COPY.zh.channel).toEqual({ dev: "预览版", beta: "测试版", stable: "正式版" });
+    expect(COPY["zh-TW"].channel).toEqual({ dev: "預覽版", beta: "測試版", stable: "正式版" });
     expect(COPY.en.channel).toEqual({ dev: "Preview", beta: "Beta", stable: "Stable" });
+  });
+
+  it("繁体：换到更慢通道、四种不能装的原因里跨通道的一种、数据拦截与失败页的补句", () => {
+    const { installed, failed, installing } = COPY["zh-TW"];
+    expect(installed.kind.switch.lead("預覽版", "1.1.0-dev.61", "測試版", "1.0.0-beta.5")).toBe(
+      `此電腦已安裝預覽版 1.1.0-dev.61，此安裝檔為較舊的測試版 1.0.0-beta.5。切換後，${APP_NAME_ZH_TW}將依測試版檢查更新。帳號與遊戲檔案保持不變。預覽版中新增的設定項目，在測試版中變更設定後可能重設為預設值。`,
+    );
+    expect(installed.kind.newer.lead.faster_channel("正式版", "1.0.0", "測試版", "1.0.0-beta.4")).toBe(
+      `已安裝正式版 1.0.0，此安裝檔為較舊的測試版 1.0.0-beta.4，無法以此方式切換。如需切換至測試版，請在${APP_NAME_ZH_TW}的「設定 > 關於」中將更新通道設為測試版。測試版發布比 1.0.0 新的版本後將自動安裝。`,
+    );
+    expect(installed.dataTooNew.named("預覽版", "1.1.0-dev.61", "1.0.0-beta.5")).toBe(
+      `此電腦上的資料已由預覽版 1.1.0-dev.61 使用，此安裝檔（1.0.0-beta.5）無法讀取，因此未安裝。${APP_NAME_ZH_TW}的程式與資料均未變動。如需繼續使用這些資料，請安裝預覽版 1.1.0-dev.61 或更新的版本。`,
+    );
+    expect(failed.channelRevert(failed.reason.payload_exit.body("2", "retry"))).toBe(`安裝程式提前結束，結束代碼 2。如需留在原本的通道，請在${APP_NAME_ZH_TW}的「設定 > 關於」中將更新通道改回。`);
+    expect(modeTitle(COPY["zh-TW"], installing.title, "switch", "beta", "1.0.0-beta.5")).toBe("正在切換至測試版 1.0.0-beta.5");
   });
 
   it("中文：已安装页的跨通道升级、换到某通道与四种不能装的原因", () => {
@@ -159,24 +182,24 @@ describe("换通道与数据拦截的文案", () => {
   it("英文：已安装页的跨通道升级、换到某通道与四种不能装的原因", () => {
     const { kind, switchTo } = COPY.en.installed;
     expect(kind.upgrade.switching("Beta", "1.0.0-beta.3", "Preview", "1.0.0-dev.60")).toBe(
-      `Beta 1.0.0-beta.3 is installed. You can switch to Preview 1.0.0-dev.60, and ${APP_NAME_EN} will then check for Preview updates. Your settings, accounts and game files stay as they are.`,
+      `Beta 1.0.0-beta.3 is installed. You can switch to Preview 1.0.0-dev.60, and ${APP_NAME_EN} will then check for Preview updates. Your settings, accounts, and game files are kept.`,
     );
     expect(kind.upgrade.cross("Stable", "1.0.0")).toBe(
-      `You can update to Stable 1.0.0. Your settings, accounts and game files stay as they are. Afterwards ${APP_NAME_EN} checks for updates on the update channel chosen in its settings, or on Stable if none was chosen.`,
+      `You can update to Stable 1.0.0. Your settings, accounts, and game files are kept. Afterwards ${APP_NAME_EN} checks for updates on the update channel chosen in its settings, or on Stable if none was chosen.`,
     );
     expect(kind.switch.title("Beta")).toBe("Switch to Beta");
     expect(switchTo("Beta")).toBe("Switch to Beta");
     expect(kind.switch.lead("Preview", "1.1.0-dev.61", "Beta", "1.0.0-beta.5")).toBe(
-      `Preview 1.1.0-dev.61 is installed, and this installer has the earlier Beta 1.0.0-beta.5. After switching, ${APP_NAME_EN} checks for Beta updates. Your accounts and game files are kept; settings added in Preview may return to their defaults once you change settings in Beta.`,
+      `Preview 1.1.0-dev.61 is installed, and this installer is for the earlier Beta 1.0.0-beta.5. After switching, ${APP_NAME_EN} checks for Beta updates. Your accounts, and game files are kept. Settings added in Preview may return to their defaults once you change settings in Beta.`,
     );
-    expect(kind.newer.lead.same_channel("1.0.0-dev.60", "1.0.0-dev.55")).toBe("1.0.0-dev.60 is installed and this installer is the earlier 1.0.0-dev.55, so it can't go back.");
+    expect(kind.newer.lead.same_channel("1.0.0-dev.60", "1.0.0-dev.55")).toBe("1.0.0-dev.60 is installed. This installer is for the earlier 1.0.0-dev.55, which can't be installed over it.");
     expect(kind.newer.lead.slower_channel("Preview", "1.1.0-dev.61", "Beta", "1.0.0-beta.5")).toBe(
-      "Preview 1.1.0-dev.61 is installed and this installer is the earlier Beta 1.0.0-beta.5. Automatic updates don't switch channels this way, so nothing was installed. To move to Beta, run a Beta installer directly.",
+      "Preview 1.1.0-dev.61 is installed, and this installer is for the earlier Beta 1.0.0-beta.5. Automatic updates don't switch channels this way, so nothing was installed. To move to Beta, run a Beta installer directly.",
     );
     expect(kind.newer.lead.faster_channel("Stable", "1.0.0", "Beta", "1.0.0-beta.4")).toBe(
-      `Stable 1.0.0 is installed and this installer is the earlier Beta 1.0.0-beta.4, so it can't switch this way. To move to Beta, choose Beta as the update channel in ${APP_NAME_EN}'s Settings, About; it installs once Beta has a version newer than 1.0.0.`,
+      `Stable 1.0.0 is installed, and this installer is for the earlier Beta 1.0.0-beta.4. You can't switch this way. To move to Beta, choose Beta as the update channel in ${APP_NAME_EN} under Settings > About. The update will be installed automatically once Beta has a version newer than 1.0.0.`,
     );
-    expect(kind.newer.lead.unknown_channel("0.3.0-rc.1", "0.2.0")).toBe("0.3.0-rc.1 is installed and this installer is 0.2.0, so it can't go back.");
+    expect(kind.newer.lead.unknown_channel("0.3.0-rc.1", "0.2.0")).toBe("0.3.0-rc.1 is installed. This installer is for 0.2.0, and an earlier version can't be installed over it.");
   });
 
   it("中文：数据拦截、读不懂与更新模式的补句", () => {
@@ -199,25 +222,25 @@ describe("换通道与数据拦截的文案", () => {
     const { dataTooNew, dataUnreadable, closedForUpdate } = COPY.en.installed;
     expect(dataTooNew.title).toBe("This installer can't read your current data");
     expect(dataTooNew.named("Preview", "1.1.0-dev.61", "1.0.0-beta.5")).toBe(
-      `The data on this PC has been used by Preview 1.1.0-dev.61, which this installer (1.0.0-beta.5) can't read, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install Preview 1.1.0-dev.61 or later.`,
+      `The data on this computer has been used by Preview 1.1.0-dev.61, and this installer (1.0.0-beta.5) can't read it. Nothing was installed, and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install Preview 1.1.0-dev.61 or later.`,
     );
     expect(dataTooNew.unnamed("1.0.0-beta.5")).toBe(
-      `The data on this PC has been used by a newer ${APP_NAME_EN}, which this installer (1.0.0-beta.5) can't read, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install a newer version.`,
+      `The data on this computer has been used by a newer version of ${APP_NAME_EN}, and this installer (1.0.0-beta.5) can't read it. Nothing was installed, and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install a newer version.`,
     );
-    expect(dataUnreadable.title).toBe("Can't read the data format record on this PC");
+    expect(dataUnreadable.title).toBe("Can't read the data format record on this computer");
     expect(dataUnreadable.lead(PATH, "missing data_format")).toBe(
       `${PATH}: missing data_format. It's unclear whether this installer can use the data here, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. Include this path and reason if you report the problem.`,
     );
-    expect(closedForUpdate("0.3.0 is installed and this installer is 0.2.0, so it can't go back.")).toBe(
-      `0.3.0 is installed and this installer is 0.2.0, so it can't go back. ${APP_NAME_EN} closed for the update. You can reopen it here.`,
+    expect(closedForUpdate("0.3.0 is installed. This installer is for 0.2.0, and an earlier version can't be installed over it.")).toBe(
+      `0.3.0 is installed. This installer is for 0.2.0, and an earlier version can't be installed over it. ${APP_NAME_EN} closed for the update. You can reopen it here.`,
     );
   });
 
   // 换到更慢的通道装上的是更早的版本，完成页不能照别的安装说设置均已保留
   it("完成页换到更慢通道的说明与「换到」页说的是同一句", () => {
     expect(COPY.zh.done.switchKept("预览版", "测试版")).toBe("账户与游戏文件保持不变。预览版中新增的设置项，在测试版中更改设置后可能重置为默认值。");
-    expect(COPY.en.done.switchKept("Preview", "Beta")).toBe("Your accounts and game files are kept; settings added in Preview may return to their defaults once you change settings in Beta.");
-    for (const lang of ["zh", "en"] as const) {
+    expect(COPY.en.done.switchKept("Preview", "Beta")).toBe("Your accounts, and game files are kept. Settings added in Preview may return to their defaults once you change settings in Beta.");
+    for (const lang of LANGS) {
       const copy = COPY[lang];
       const [ci, cp] = [copy.channel.dev, copy.channel.beta];
       expect(copy.installed.kind.switch.lead(ci, "1.1.0-dev.61", cp, "1.0.0-beta.5").endsWith(copy.done.switchKept(ci, cp))).toBe(true);
@@ -236,7 +259,7 @@ describe("换通道与数据拦截的文案", () => {
     expect(installing.title.switch("Beta", "1.0.0-beta.5")).toBe("Switching to Beta 1.0.0-beta.5");
     expect(done.title.switch("Beta", "1.0.0-beta.5")).toBe("Switched to Beta 1.0.0-beta.5");
     expect(failed.channelRevert("The installer quit early with code 2.")).toBe(
-      `The installer quit early with code 2. To stay on your previous channel, change the update channel back in ${APP_NAME_EN}'s Settings, About.`,
+      `The installer quit early with code 2. To stay on your previous channel, change the update channel back in ${APP_NAME_EN} under Settings > About.`,
     );
   });
 
@@ -246,9 +269,9 @@ describe("换通道与数据拦截的文案", () => {
     expect(zh.unnamed).toBe(`此处的数据已由更高版本的${APP_NAME}使用，此安装包无法读取。请选择其他位置，或安装更高版本`);
     expect(zh.unreadable).toBe("无法解析此处的数据格式记录，请选择其他位置");
     const en = COPY.en.location.dataIncompatible;
-    expect(en.named("Preview", "1.1.0-dev.61")).toBe(`Data here was used by a newer ${APP_NAME_EN} that this installer can't read. Pick another location, or install Preview 1.1.0-dev.61 or later`);
-    expect(en.unnamed).toBe(`Data here was used by a newer ${APP_NAME_EN} that this installer can't read. Pick another location, or install a newer version`);
-    expect(en.unreadable).toBe("The data format record here can't be read. Pick another location");
+    expect(en.named("Preview", "1.1.0-dev.61")).toBe(`The data here has been used by a newer version of ${APP_NAME_EN}, and this installer can't read it. Choose another location, or install Preview 1.1.0-dev.61 or later`);
+    expect(en.unnamed).toBe(`The data here has been used by a newer version of ${APP_NAME_EN}, and this installer can't read it. Choose another location, or install a newer version`);
+    expect(en.unreadable).toBe("The data format record here can't be read. Choose another location");
   });
 });
 
@@ -287,6 +310,27 @@ describe("dataWriter", () => {
 
   it("给了版本却没给通道时抛错，不猜通道", () => {
     expect(() => dataWriter(block("1.1.0-dev.61", null))).toThrow("没给它的通道");
+  });
+});
+
+// 同一句在后端的对话框里也有一份（petalfall-release 的 StampProblem::text），两边逐字相同
+describe("stampProblemText", () => {
+  it.each<[StampProblem, string, string, string]>([
+    [{ kind: "read_failed", error: "os error 5" }, "读文件出错：os error 5", "the file couldn't be read: os error 5", "讀取檔案時發生錯誤：os error 5"],
+    [{ kind: "not_json", error: "EOF" }, "不是 JSON：EOF", "not valid JSON: EOF", "不是 JSON：EOF"],
+    [{ kind: "not_object", found: "array" }, "不是 JSON 对象，而是数组", "found an array instead of a JSON object", "不是 JSON 物件，而是陣列"],
+    [{ kind: "no_number" }, "缺 data_format", "data_format is missing", "缺少 data_format"],
+    [{ kind: "not_integer", found: "null" }, "data_format 是null，不是整数", "data_format is null, not an integer", "data_format 是 null，不是整數"],
+    [
+      { kind: "out_of_range", found: "0" },
+      "data_format 不是 1 到 4294967295 之间的整数：0",
+      "data_format isn't an integer from 1 to 4294967295: 0",
+      "data_format 不是 1 到 4294967295 之間的整數：0",
+    ],
+  ])("%o", (problem, simplified, english, traditional) => {
+    expect(stampProblemText(COPY.zh, problem)).toBe(simplified);
+    expect(stampProblemText(COPY.en, problem)).toBe(english);
+    expect(stampProblemText(COPY["zh-TW"], problem)).toBe(traditional);
   });
 });
 

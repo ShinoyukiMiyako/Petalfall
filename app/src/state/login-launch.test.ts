@@ -117,7 +117,7 @@ describe("由启动拦截触发的添加账户与登录", () => {
       { tone: "success", title: added, body: TOAST_COPY.continuingLaunch("生存") },
       { tone: "error", title: ACTION_ERROR.launch("生存"), body: "启动器进程意外退出" },
     ]);
-    expect(store.getState().session).toBeNull();
+    expect(store.getState().sessions).toEqual([]);
     expect(store.getState().accounts).toHaveLength(1);
   });
 });

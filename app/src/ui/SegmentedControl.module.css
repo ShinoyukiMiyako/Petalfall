@@ -112,9 +112,11 @@
   min-width: 0;
 }
 
+/* 裁切框取小字行高：沿用选项的单倍行高时，英文 g、p、y 的降部会被切掉 */
 .label {
   min-width: 0;
   overflow: hidden;
+  line-height: var(--sk-lh-small);
   text-overflow: ellipsis;
 }
 

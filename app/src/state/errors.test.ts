@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { fileUnavailableText } from "../copy/pack-source";
 import { IpcError } from "../ipc/errors";
+import { PACK_FILE_UNAVAILABLE } from "../ipc/modpack";
 import { APP_NAME } from "../lib/app-info";
-import { describeError, errorDetail, errorDetailOf, gameDirDataRejectionOf, itemFailureReason, networkFailureOf, sourceFailuresOf } from "./errors";
+import { describeError, errorDetail, errorDetailOf, errorRecord, errorRecordText, errorRecordWithCauses, errorText, gameDirDataRejectionOf, itemFailureReason, networkFailureOf, packFileUnavailableOf, sourceFailuresOf } from "./errors";
 
 describe("批量动作里一项失败的原因", () => {
   it("正文只有「文件 IO 失败: 路径」时写原因链，多层按后端的写法用全角冒号接起来", () => {
@@ -80,6 +82,24 @@ describe("复制错误信息的文本", () => {
   it("前端自身的错误写错误名与信息；不是 Error 的原样转成字符串", () => {
     expect(errorDetail(new TypeError("x is not a function"))).toBe("TypeError: x is not a function");
     expect(errorDetail("boom")).toBe("boom");
+  });
+});
+
+describe("原位显示错误的正文", () => {
+  it("简体中文界面照写后端原文，不带状态码括注；内嵌的错误记录同理", () => {
+    const record = { code: "download_failed", message: "下载失败", detail: { status: 503 } };
+    expect(errorText(new IpcError(record.code, record.message, record.detail))).toBe("下载失败");
+    expect(errorRecordText(record)).toBe("下载失败");
+  });
+
+  it("带原因链的写法：原文与每一层原因用全角冒号接成一句", () => {
+    expect(errorRecordWithCauses({ code: "mod_platform_failed", message: "请求失败", detail: { causes: ["连接被重置", "os error 10054"] } })).toBe("请求失败：连接被重置：os error 10054");
+    expect(errorRecordWithCauses({ code: "curseforge_key_missing", message: "未配置 CurseForge API Key" })).toBe("未配置 CurseForge API Key");
+  });
+
+  it("前端自身的错误写错误信息，非 Error 的抛出值照写", () => {
+    expect(errorText(new TypeError("坏了"))).toBe("坏了");
+    expect(errorText("坏了")).toBe("坏了");
   });
 });
 
@@ -191,5 +211,27 @@ describe("游戏目录的数据格式拒绝", () => {
     );
     expect(() => gameDirDataRejectionOf(new IpcError("data_format_unreadable", "原文", "读不懂"))).toThrow("data_format_unreadable 的 detail 应是对象");
     expect(() => gameDirDataRejectionOf(new IpcError("data_format_unreadable", "原文", { path: DIR, reason: null }))).toThrow("data_format_unreadable 的 detail.reason 应是字符串");
+  });
+});
+
+describe("整合包引用文件不可用（pack_file_unavailable）的中文文案转换", () => {
+  it.each(["malware", "withdrawn", "missing", "unusable"] as const)("状态 %s 经 fileUnavailableText 输出中文，不暴露英文状态码", (state) => {
+    const error = new IpcError(PACK_FILE_UNAVAILABLE, `curseforge 上的文件 925200/5512345 已不可用（${state}）`, {
+      platform: "curseforge",
+      project_id: "925200",
+      file_id: "5512345",
+      state,
+    });
+    const expected = fileUnavailableText(state);
+    expect(describeError(error)).toBe(expected);
+    expect(describeError(error)).not.toContain(state);
+    expect(errorRecord(error)).toEqual({ code: PACK_FILE_UNAVAILABLE, message: expected });
+    expect(packFileUnavailableOf(error)).toBe(expected);
+  });
+
+  it("缺少 detail.state 时兜底为通用不可用说明，其他错误码返回 null", () => {
+    const bare = new IpcError(PACK_FILE_UNAVAILABLE, "已不可用（unknown_state）");
+    expect(describeError(bare)).toBe(fileUnavailableText("unusable"));
+    expect(packFileUnavailableOf(new IpcError("io", "文件 IO 失败"))).toBeNull();
   });
 });

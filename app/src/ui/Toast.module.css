@@ -80,9 +80,22 @@
   color: var(--sk-text-2);
   font-size: var(--sk-fs-small);
   line-height: 1.45;
+  overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
   line-clamp: 3;
+}
+
+/* 英文写同样的意思要长一半以上：标题放到三行，正文伸到关闭按钮下方、放到五行，中文界面不变 */
+:global(:root:lang(en-US)) .title {
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+:global(:root:lang(en-US)) .body {
+  grid-column: 2 / -1;
+  -webkit-line-clamp: 5;
+  line-clamp: 5;
 }
 
 .action {

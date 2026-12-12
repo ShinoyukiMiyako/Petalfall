@@ -11,6 +11,8 @@
 //! 首次启动（没有记录）时窗口由配置按默认尺寸居中到主显示器。主显示器的工作区装不下它（1080p 加 150% 缩放的
 //! 笔记本就装不下默认高度）时按同一套规则压进工作区，装得下不动，见 [`fit_first_window`]。
 //!
+//! 最小尺寸以窗口配置为底，按界面缩放放大（见 [`crate::ui_scale`]）；摆位与运行中改缩放后的夹回都用放大后的值。
+//!
 //! 最大化不能在隐藏时交给 Tauri：tao 对隐藏的窗口最大化是先 `SW_MAXIMIZE`（显示并激活）再 `SW_HIDE`，前端
 //! 还没画第一帧，窗口就先闪一下底色，激活权也落到了别的窗口上。所以隐藏期间先把窗口撑到工作区大小，让前端
 //! 按最大化的尺寸排版；显示时（[`reveal`]）一次 `SetWindowPlacement(SW_SHOWMAXIMIZED)` 直接最大化地显示，
@@ -23,6 +25,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use petalfall_core::UiScale;
 use serde::{Deserialize, Serialize};
 use tauri::{
     AppHandle, LogicalSize, Manager, Monitor, PhysicalPosition, WebviewWindow, WindowEvent,
@@ -30,6 +33,7 @@ use tauri::{
 use tokio::sync::Notify;
 
 use crate::commands::error::source_chain;
+use crate::ui_scale::scaled_min_size;
 use crate::window::MAIN_WINDOW;
 
 /// 数据目录下的窗口状态文件名。卸载时的删除名单按它删（installer-hooks.nsh）。
@@ -197,7 +201,7 @@ impl Placement {
     }
 }
 
-/// 按记下的状态和眼下的显示器算出窗口摆在哪。`min` 是窗口配置里客户区的最小逻辑尺寸。
+/// 按记下的状态和眼下的显示器算出窗口摆在哪。`min` 是客户区的最小逻辑尺寸（配置的最小尺寸按界面缩放放大后）。
 ///
 /// 窗口整个落在目标屏的工作区里：落樱是自绘标题栏，标题栏一旦在屏幕上沿外或被任务栏压住就拖不回来。
 /// 工作区比最小尺寸还小时贴工作区左上，至少标题栏在屏上。
@@ -447,23 +451,26 @@ impl WindowMemory {
     }
 }
 
-/// 在 setup 里、主窗口显示之前调用：按记下的状态摆好窗口，开始跟踪它的变化。
+/// 在 setup 里、主窗口显示之前调用：按记下的状态摆好窗口，开始跟踪它的变化。`ui_scale` 是此刻的界面缩放，
+/// 摆位按它放大最小尺寸。
 pub fn install(
     app: &tauri::App,
     data_dir: &Path,
+    ui_scale: UiScale,
 ) -> Result<WindowMemory, Box<dyn std::error::Error>> {
     let window = app
         .get_webview_window(MAIN_WINDOW)
         .ok_or_else(|| format!("找不到主窗口 {MAIN_WINDOW}，tauri.conf.json 与代码不一致"))?;
     let path = data_dir.join(WINDOW_STATE_FILE);
+    let min = scaled_min_size(base_min_size(&window), ui_scale);
     let (record, pending_maximize) = match load(&path) {
-        Some(saved) => restore(&window, &saved).unwrap_or_else(|err| {
+        Some(saved) => restore(&window, &saved, min).unwrap_or_else(|err| {
             // 只在窗口已销毁或事件循环已退出时发生；窗口照常按默认位置出来，不拦启动
             tracing::error!(error = %err, ?saved, "按上次的状态摆主窗口失败，按默认尺寸居中启动");
             (None, None)
         }),
         None => {
-            if let Err(err) = fit_first_window(&window) {
+            if let Err(err) = fit_first_window(&window, min) {
                 // 同上，只在窗口已销毁或事件循环已退出时发生
                 tracing::error!(error = %err, "把首次启动的主窗口压进工作区失败，按默认尺寸居中启动");
             }
@@ -493,8 +500,12 @@ pub fn install(
     Ok(memory)
 }
 
-/// 把隐藏着的窗口摆成记下的样子，返回此刻的记录与要最大化显示时的常态矩形。
-fn restore(window: &WebviewWindow, saved: &Saved) -> tauri::Result<(Option<Saved>, Option<Rect>)> {
+/// 把隐藏着的窗口摆成记下的样子，返回此刻的记录与要最大化显示时的常态矩形。`min` 见 [`place`]。
+fn restore(
+    window: &WebviewWindow,
+    saved: &Saved,
+    min: (f64, f64),
+) -> tauri::Result<(Option<Saved>, Option<Rect>)> {
     let screens: Vec<Screen> = window
         .available_monitors()?
         .iter()
@@ -504,7 +515,7 @@ fn restore(window: &WebviewWindow, saved: &Saved) -> tauri::Result<(Option<Saved
         tracing::warn!(?saved, "找不到主显示器，按默认尺寸居中启动");
         return Ok((None, None));
     };
-    let placement = place(saved, &screens, &Screen::from(&primary), min_size(window));
+    let placement = place(saved, &screens, &Screen::from(&primary), min);
     move_client(window, placement.client, placement.scale)?;
     let pending_maximize = if placement.maximized {
         move_client(window, placement.work, placement.scale)?;
@@ -529,16 +540,15 @@ fn restore(window: &WebviewWindow, saved: &Saved) -> tauri::Result<(Option<Saved
 /// 不用窗口配置的 `preventOverflow`：tauri-runtime-wry 拿客户区尺寸比工作区，再把外框按客户区尺寸居中，没算 tao
 /// 给无边框带阴影窗口加的那圈缩放边（左右下各一个边框宽，Windows 11 上顶边还有一两个像素）。客户区因此比算好的
 /// 位置偏右下：压过高度后下沿仍压在任务栏上一两个像素，压过宽度后右边出界一个边框宽，关闭键就在那一边。这里和
-/// 摆回一样按实测的外框与客户区差值摆，客户区正好落在工作区里。
-fn fit_first_window(window: &WebviewWindow) -> tauri::Result<()> {
+/// 摆回一样按实测的外框与客户区差值摆，客户区正好落在工作区里。`min` 见 [`place`]。
+fn fit_first_window(window: &WebviewWindow, min: (f64, f64)) -> tauri::Result<()> {
     let Some(primary) = window.primary_monitor()? else {
         tracing::warn!("找不到主显示器，首次启动的主窗口按默认尺寸居中");
         return Ok(());
     };
     let primary = Screen::from(&primary);
     let client = client_rect(window)?;
-    let Some(target) = fit_first_run(client, window.scale_factor()?, &primary, min_size(window))
-    else {
+    let Some(target) = fit_first_run(client, window.scale_factor()?, &primary, min) else {
         return Ok(());
     };
     move_client(window, target, primary.scale)?;
@@ -553,9 +563,9 @@ fn fit_first_window(window: &WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
-/// 窗口配置里主窗口客户区的最小逻辑尺寸。配置里没写最小尺寸就是不限，按 0 算；最小尺寸只认配置这一处，
-/// 不在这里另写一份。
-fn min_size(window: &WebviewWindow) -> (f64, f64) {
+/// 窗口配置里主窗口客户区的最小逻辑尺寸，即界面缩放 100% 时的最小尺寸。配置里没写最小尺寸就是不限，按 0 算；
+/// 最小尺寸只认配置这一处，不在这里另写一份。
+pub(crate) fn base_min_size(window: &WebviewWindow) -> (f64, f64) {
     window
         .config()
         .app
@@ -569,6 +579,35 @@ fn min_size(window: &WebviewWindow) -> (f64, f64) {
             )
         })
         .unwrap_or((0.0, 0.0))
+}
+
+/// 把常态窗口的客户区夹回它此刻所在那块屏的工作区，已在工作区里就不动。规则与首次启动压进主显示器工作区相同
+/// （[`fit_first_run`]），尺寸不小于 `min`（逻辑像素），工作区装不下最小尺寸时贴工作区左上。运行中改界面缩放时用：
+/// 系统按新的最小尺寸把窗口往右下撑大，可能撑出工作区。只在 UI 线程上调用。
+pub(crate) fn keep_inside_work_area(window: &WebviewWindow, min: (f64, f64)) -> tauri::Result<()> {
+    let monitor = match window.current_monitor()? {
+        Some(monitor) => monitor,
+        None => match window.primary_monitor()? {
+            Some(primary) => primary,
+            None => {
+                tracing::warn!("找不到窗口所在的显示器，也找不到主显示器，主窗口不夹回工作区");
+                return Ok(());
+            }
+        },
+    };
+    let screen = Screen::from(&monitor);
+    let client = client_rect(window)?;
+    let Some(target) = fit_first_run(client, window.scale_factor()?, &screen, min) else {
+        return Ok(());
+    };
+    move_client(window, target, screen.scale)?;
+    tracing::info!(
+        ?client,
+        ?target,
+        ?screen,
+        "主窗口超出了所在屏的工作区，已夹回"
+    );
+    Ok(())
 }
 
 /// 把客户区摆到 `client`。
@@ -589,8 +628,9 @@ fn move_client(window: &WebviewWindow, client: Rect, scale: f64) -> tauri::Resul
     window.set_position(PhysicalPosition::new(frame.x, frame.y))
 }
 
+/// 窗口此刻的样子：最小化、最大化或常态时的客户区。
 #[cfg(windows)]
-fn capture(window: &WebviewWindow) -> tauri::Result<Frame> {
+pub(crate) fn capture(window: &WebviewWindow) -> tauri::Result<Frame> {
     let hwnd = window.hwnd()?;
     if native::is_minimized(hwnd) {
         return Ok(Frame::Minimized);
@@ -603,7 +643,7 @@ fn capture(window: &WebviewWindow) -> tauri::Result<Frame> {
 }
 
 #[cfg(not(windows))]
-fn capture(window: &WebviewWindow) -> tauri::Result<Frame> {
+pub(crate) fn capture(window: &WebviewWindow) -> tauri::Result<Frame> {
     if window.is_minimized()? {
         return Ok(Frame::Minimized);
     }
@@ -885,6 +925,21 @@ mod tests {
         let placement = place(&saved(300, 200, 1600, 1080, 1.0), &[small], &small, MIN);
         assert_eq!(placement.client.height, 800, "最小高度 640 x 1.25");
         assert_eq!(placement.client.y, 0);
+    }
+
+    /// 界面缩放 125%：最小尺寸放大到 1200x800 逻辑像素，记下的 960x720 窗口摆回来时被撑到这个大小，系统缩放
+    /// 150% 的屏上就是 1800x1200 物理像素。
+    #[test]
+    fn scaled_minimum_grows_a_smaller_window() {
+        let min = scaled_min_size(MIN, UiScale::P125);
+        let placement = place(&saved(100, 100, 960, 720, 1.0), &[PRIMARY], &PRIMARY, min);
+        assert_eq!(placement.client, rect(100, 100, 1200, 800));
+
+        let hidpi = screen(0, 0, 2560, 1392, 1.5);
+        let placement = place(&saved(0, 0, 1440, 1080, 1.5), &[hidpi], &hidpi, min);
+        assert_eq!(placement.client, rect(0, 0, 1800, 1200));
+        assert!(f64::from(placement.client.width) / placement.scale >= 1200.0);
+        assert!(f64::from(placement.client.height) / placement.scale >= 800.0);
     }
 
     /// 副屏摆在主屏左边，坐标是负的。

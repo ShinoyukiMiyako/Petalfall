@@ -1,6 +1,7 @@
 // 崩溃诊断：顶部是这次崩溃的摘要（参与扫描的文件、这次启动时的提醒）；左列逐条线索（类别、解释、命中的日志行与前两行，
 // 只有退出码时改写退出码），右列是按线索推出的一键尝试与「日志指向」的 Mod。规则命中只是线索，文案一律写「日志指向」，不写「导致」；
 // 线索全部只来自退出码时摘要写「退出码指向」。手动触发的崩溃不是故障，只留摘要卡，不画线索和一键尝试。
+// 摘要卡与从没崩溃过的空状态都有「导出诊断包」：启动失败没留下崩溃报告时也要能导。
 // 本页不放第二个启动胶囊：重新启动用头图的胶囊。
 
 import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
@@ -15,6 +16,7 @@ import {
   CRASH_COPY,
   CRASH_SOURCE_LABEL,
   crashCategoryLabel,
+  DIAG_BUNDLE_COPY,
   EXIT_CODE_COPY,
   launchWarningCopy,
   lockReason,
@@ -22,6 +24,7 @@ import {
   type CrashCategoryName,
   type LaunchWarningActionKind,
 } from "../../copy/flows";
+import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import { JAVA_AUTO, type InstanceSettings, type InstanceSummary } from "../../domain/adapt";
 import { clock, formatDate, formatMemory, formatRelative } from "../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
@@ -38,7 +41,7 @@ import { useInstanceMods, useInstanceSettings, type CrashClueDto, type CrashRepo
 import type { ResourceResult } from "../../state/resource";
 import type { InstanceTab } from "../../state/route";
 import { Appear } from "../../ui/Appear";
-import { Button, GlyphSlot } from "../../ui/Button";
+import { Button, GlyphSlot, type ButtonVariant, type ControlSize } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Card } from "../../ui/Card";
 import { CardHeader } from "../../ui/CardHeader";
@@ -50,7 +53,9 @@ import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Toggle } from "../../ui/Toggle";
 import { Tooltip } from "../../ui/Tooltip";
-import { CRASH_PAGE_COPY, MODS_COPY, SETTINGS_COPY } from "./copy";
+import { useExportDiagnosticBundle } from "../shared/useExportDiagnosticBundle";
+import { BisectCard } from "./BisectCard";
+import { CRASH_PAGE_COPY, CRASH_READ_ERROR, matchedLineLabel, MODS_COPY, SETTINGS_COPY, suspectToggleLabel } from "./copy";
 import { useMemoryInfo, useRequiredMajor } from "./hooks";
 import styles from "./instance.module.css";
 import { crashFixes, crashFixKey, disabledFileName, enabledFileName, hasGraphicsClue, matchSuspect, modName, type CrashFix } from "./model";
@@ -72,10 +77,10 @@ export interface CrashTabProps {
 export function CrashTab({ inst, queryId, ops, view, crash, crashActive, onTab, onRename }: CrashTabProps) {
   const actions = useLauncherActions();
   // 从「查看诊断」进来时收起崩溃态：报告已经落盘，不会丢
-  const crashed = view.kind === "crashed";
+  const crashedId = view.kind === "crashed" ? view.session.taskId : null;
   useEffect(() => {
-    if (crashed) actions.dismissSession();
-  }, [actions, crashed]);
+    if (crashedId !== null) actions.dismissSession(crashedId);
+  }, [actions, crashedId]);
   const load = useModuleView(crash);
 
   // 等待期里骨架卡照常占位、看不见，而不是先画一张空卡；读到后报告、空状态或错误在原位淡入，骨架叠在上面淡出。
@@ -108,9 +113,12 @@ export function CrashTab({ inst, queryId, ops, view, crash, crashActive, onTab, 
                   title={CRASH_PAGE_COPY.emptyTitle}
                   body={CRASH_PAGE_COPY.emptyBody}
                   action={
-                    <Button icon="terminal" onClick={() => onTab("logs")}>
-                      {CRASH_PAGE_COPY.viewLogs}
-                    </Button>
+                    <div className={styles.emptyActions}>
+                      <Button icon="terminal" onClick={() => onTab("logs")}>
+                        {CRASH_PAGE_COPY.viewLogs}
+                      </Button>
+                      <ExportBundleButton instanceId={inst.id} />
+                    </div>
                   }
                 />
               </Card>
@@ -182,6 +190,7 @@ function ReportDetails({ inst, queryId, ops, report, onTab, onRename }: Omit<Cra
           onRename={onRename}
         />
         {modded && <SuspectsCard ops={ops} report={report} mods={mods} switches={switches} />}
+        {modded && <BisectCard inst={inst} ops={ops} report={report} mods={mods} onTab={onTab} />}
       </div>
     </div>
   );
@@ -198,6 +207,7 @@ function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRename }: 
   const labels = report.diagnoses.map((d) => crashCategoryLabel(d.category));
   const unique = labels.filter((l, i) => labels.indexOf(l) === i);
   const relative = formatRelative(report.at, now);
+  const checking = view.kind === "checking";
   const rerunning = view.kind === "loading" || view.kind === "running";
   const manual = isManualCrash(report);
   // 停在本页时游戏又跑起来过：这份报告之后已经正常启动过一次。正常退出后要等实例列表重读才知道上次游玩，
@@ -209,9 +219,13 @@ function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRename }: 
   return (
     <Card padding="lg">
       <div ref={reflow} className={styles.summaryBody}>
-        {/* 两种说明各自一个键：换说明时旧的原位淡出、新的淡入；出现或撤走时下面的摘要滑过去 */}
+        {/* 三种说明各自一个键：换说明时旧的原位淡出、新的淡入；出现或撤走时下面的摘要滑过去 */}
         <Appear>
-          {rerunning ? (
+          {checking ? (
+            <Callout key="checking" tone="info">
+              {PACK_CHECK_COPY.checking}
+            </Callout>
+          ) : rerunning ? (
             <Callout key="running" tone="info">
               {CRASH_PAGE_COPY.runningAgain}
             </Callout>
@@ -244,7 +258,7 @@ function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRename }: 
             ) : (
               <h2 className={styles.crashTitle}>
                 {unique.length > 0 ? CRASH_PAGE_COPY.clueCount(report.diagnoses.length) : CRASH_COPY.noClueTitle}
-                <span className={styles.soft}>{unique.length > 0 ? CRASH_PAGE_COPY.clueTail(unique) : `，${CRASH_COPY.noClueExplain}`}</span>
+                <span className={styles.soft}>{unique.length > 0 ? CRASH_PAGE_COPY.clueTail(unique) : CRASH_PAGE_COPY.noClueTail(CRASH_COPY.noClueExplain)}</span>
               </h2>
             )}
             {report.log_path !== null && (
@@ -259,12 +273,30 @@ function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRename }: 
             {report.scanned_files.length > 0 && <ScannedFiles files={report.scanned_files} />}
             {report.warnings.length > 0 && <LaunchWarnings warnings={report.warnings} ops={ops} onTab={onTab} onRename={onRename} />}
           </div>
-          <Button variant="ghost" size="sm" icon="terminal" onClick={() => onTab("logs")}>
-            {CRASH_PAGE_COPY.fullLog}
-          </Button>
+          <div className={styles.crashActions}>
+            <Button variant="ghost" size="sm" icon="terminal" onClick={() => onTab("logs")}>
+              {CRASH_PAGE_COPY.fullLog}
+            </Button>
+            <ExportBundleButton instanceId={inst.id} variant="ghost" size="sm" />
+          </div>
         </div>
       </div>
     </Card>
+  );
+}
+
+/**
+ * 导出诊断包：收此实例与落樱自身的日志和环境，脱敏后写成一个 zip。实例尚未装好（queryId 为 null）时崩溃报告不读，
+ * 摘要卡与空状态都不出现，按钮随之不画，所以这里不另判。
+ */
+function ExportBundleButton({ instanceId, variant, size }: { instanceId: string; variant?: ButtonVariant; size?: ControlSize }) {
+  const bundle = useExportDiagnosticBundle();
+  return (
+    <Tooltip content={DIAG_BUNDLE_COPY.instanceHint} wrap>
+      <Button variant={variant} size={size} icon="archive" loading={bundle.busy} onClick={() => void bundle.start(instanceId)}>
+        {DIAG_BUNDLE_COPY.action}
+      </Button>
+    </Tooltip>
   );
 }
 
@@ -319,8 +351,15 @@ function LaunchWarnings({ warnings, ops, onTab, onRename }: { warnings: CrashRep
       case "instance_settings":
         onTab("settings");
         return;
+      case "open_mods":
+        onTab("mods");
+        return;
+      case "repair_instance":
+        ops.repair();
+        return;
     }
   };
+  const blocked: Partial<Record<LaunchWarningActionKind, string>> = { rename_instance: renameLock, repair_instance: ops.repairReason };
   // 后端每种提醒至多记一次，按启动阶段的先后排；这里只防重复的键
   const unique = warnings.filter((w, i) => warnings.indexOf(w) === i);
   return (
@@ -337,7 +376,7 @@ function LaunchWarnings({ warnings, ops, onTab, onRename }: { warnings: CrashRep
                 <span className={styles.warningTitle}>{copy.title}</span>
                 {copy.body}
               </span>
-              <Button size="sm" disabledReason={copy.action.kind === "rename_instance" ? renameLock : undefined} onClick={() => act(copy.action.kind)}>
+              <Button size="sm" disabledReason={blocked[copy.action.kind]} onClick={() => act(copy.action.kind)}>
                 {copy.action.label}
               </Button>
             </li>
@@ -388,7 +427,7 @@ function ClueCard({ index, clue, report, required }: { index: number; clue: Cras
 function MatchedLines({ clue, source }: { clue: CrashClueDto; source: Exclude<CrashClueDto["source"], "exit_code"> }) {
   return (
     <div className={styles.matched}>
-      <span className={styles.soft}>{CRASH_PAGE_COPY.matchedLine(clue.line, source)}</span>
+      <span className={styles.soft}>{matchedLineLabel(clue.line, source)}</span>
       <div className={styles.matchedBox}>
         {clue.context.map((line, i) => (
           <div key={i} className={styles.matchedLine}>
@@ -532,12 +571,12 @@ function FixesCard({
   // 推一键尝试要的每一样都可能读不出来；漏掉任何一样，ready 永远等不到，卡片就一直停在骨架上。
   // 实例设置读不出来时内存也跟着报同一个错，所以设置排在内存前面，标题才对得上真正没读出来的那一样
   const failure = firstFailure([
-    [CRASH_PAGE_COPY.readError.settings, settings],
-    [CRASH_PAGE_COPY.readError.memory, memory],
-    [CRASH_PAGE_COPY.readError.javaList, runtimes],
-    [CRASH_PAGE_COPY.readError.javaRequired, required],
-    [CRASH_PAGE_COPY.readError.mods, modsError],
-    [CRASH_PAGE_COPY.readError.gpu, graphics ? gpu : null],
+    [CRASH_READ_ERROR.settings, settings],
+    [CRASH_READ_ERROR.memory, memory],
+    [CRASH_READ_ERROR.javaList, runtimes],
+    [CRASH_READ_ERROR.javaRequired, required],
+    [CRASH_READ_ERROR.mods, modsError],
+    [CRASH_READ_ERROR.gpu, graphics ? gpu : null],
   ]);
   // 与模块级加载同一口径：300 ms 内推出来就不出骨架（照样按行占位，只是看不见），骨架出现后至少停留 300 ms 再与行交叉淡化
   const gate = useLoadingGate(failure === null && (fixes === null || settings.status !== "ready"));
@@ -699,7 +738,7 @@ function FixRow({
     void switches.set(files.map((f) => f.fileName), enabled).then((ok) => {
       setBusy(false);
       if (!ok) return;
-      const names = files.map((f) => f.name).join("、");
+      const names = files.map((f) => f.name);
       if (enabled) actions.toast("info", CRASH_PAGE_COPY.enabledToast(names));
       else actions.toast("info", CRASH_PAGE_COPY.disabledToast(names), CRASH_PAGE_COPY.suspectDisabledBody);
       onDone({ note, undo: null });
@@ -923,8 +962,8 @@ function SuspectsCard({ ops, report, mods, switches }: { ops: InstanceOps; repor
     const next = !switches.of(mod).enabled;
     void switches.set([mod.file_name], next).then((ok) => {
       if (!ok) return;
-      if (next) actions.toast("info", CRASH_PAGE_COPY.enabledToast(name));
-      else actions.toast("info", CRASH_PAGE_COPY.disabledToast(name), CRASH_PAGE_COPY.suspectDisabledBody);
+      if (next) actions.toast("info", CRASH_PAGE_COPY.enabledToast([name]));
+      else actions.toast("info", CRASH_PAGE_COPY.disabledToast([name]), CRASH_PAGE_COPY.suspectDisabledBody);
     });
   };
 
@@ -946,7 +985,7 @@ function SuspectsCard({ ops, report, mods, switches }: { ops: InstanceOps; repor
       <Loadable view={gate.view} skeleton={skeleton}>
         {() => {
           if (mods.status === "loading") throw new Error("加载门放行时 Mod 列表不可能还在读取");
-          if (mods.status === "error") return <ModuleError title={CRASH_PAGE_COPY.readError.mods} error={mods.error} onRetry={mods.reload} />;
+          if (mods.status === "error") return <ModuleError title={CRASH_READ_ERROR.mods} error={mods.error} onRetry={mods.reload} />;
           if (named === 0) return <p className={styles.soft}>{CRASH_PAGE_COPY.suspectsNone}</p>;
           return (
             <ul className={styles.rows}>
@@ -983,7 +1022,7 @@ function SuspectsCard({ ops, report, mods, switches }: { ops: InstanceOps; repor
                       <Toggle
                         checked={state.enabled}
                         onChange={() => toggle(mod)}
-                        ariaLabel={CRASH_PAGE_COPY.toggleLabel(name, state.enabled)}
+                        ariaLabel={suspectToggleLabel(name, state.enabled)}
                         disabledReason={lock !== undefined ? lock : state.pending ? MODS_COPY.togglePending : undefined}
                       />
                     )}

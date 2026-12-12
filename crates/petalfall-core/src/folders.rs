@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use petalfall_instance::{MINECRAFT_DIR_NAME, list_version_dirs, official_minecraft_dir};
+use petalfall_release::ui_language::UiLanguage;
 use tokio::time::Instant;
 
 use crate::config::{NamedDirectory, ParkedDirectory};
@@ -288,10 +289,7 @@ impl Petalfall {
             .collect();
         let mut candidates: Vec<NamedDirectory> = Vec::new();
         if let Some(official) = official_minecraft_dir() {
-            candidates.push(NamedDirectory {
-                name: "官方启动器".to_owned(),
-                path: official,
-            });
+            candidates.push(self.official_directory(official));
         }
         candidates.extend(sibling_launcher_dirs());
         candidates.retain(|c| !known.iter().any(|k| same_path(k, &c.path)));
@@ -304,6 +302,20 @@ impl Petalfall {
             }
         }
         found
+    }
+
+    /// 官方启动器的目录，名字按此刻的界面语言写。登记时名字随路径记进配置，之后换了语言也不改：
+    /// 那时它已经是用户的一条记录。
+    fn official_directory(&self, path: PathBuf) -> NamedDirectory {
+        let name = match self.ui_language() {
+            UiLanguage::ZhCn => "官方启动器",
+            UiLanguage::EnUs => "Minecraft Launcher",
+            UiLanguage::ZhTw => "Minecraft 啟動器",
+        };
+        NamedDirectory {
+            name: name.to_owned(),
+            path,
+        }
     }
 
     /// 记下一个额外目录。同路径已记录时只更新名字；与当前目录相同时什么都不做。
@@ -1073,6 +1085,29 @@ mod tests {
                 .any(|d| known.iter().any(|k| same_path(&k.path, &d.path))),
             "已记录的目录不应再被当成新发现：{found:?}"
         );
+    }
+
+    /// 官方启动器的目录名跟着界面语言；已经登记的照记下的名字列出，换语言不改。
+    #[tokio::test(start_paused = true)]
+    async fn official_directory_is_named_in_the_ui_language() {
+        let tmp = tempfile::tempdir().unwrap();
+        let official = tmp.path().join("official").join(".minecraft");
+        let mut petalfall = petalfall_at(tmp.path(), &tmp.path().join(".minecraft"), Vec::new());
+        for (language, name) in [
+            (UiLanguage::ZhCn, "官方启动器"),
+            (UiLanguage::EnUs, "Minecraft Launcher"),
+            (UiLanguage::ZhTw, "Minecraft 啟動器"),
+        ] {
+            petalfall.set_language(language);
+            assert_eq!(
+                petalfall.official_directory(official.clone()),
+                named(name, official.clone())
+            );
+        }
+
+        petalfall.add_game_directory("官方启动器", official.clone());
+        petalfall.set_language(UiLanguage::EnUs);
+        assert_eq!(petalfall.game_directory_name(&official), "官方启动器");
     }
 
     #[tokio::test(start_paused = true)]

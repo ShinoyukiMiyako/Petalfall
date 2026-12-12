@@ -15,9 +15,10 @@ import { ShellProvider } from "../../shell/shell";
 import { getArtDownloadState } from "../../state/art-download";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { useSkinInfo } from "../../state/queries/home";
+import { sessionOf } from "../../state/selectors";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
-import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, runningGameInfo, settle } from "../../test/launcher";
 import AccountsPage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -282,7 +283,7 @@ describe("账户页：当前账户与列表", () => {
   it("当前账户卡的菜单没有「设为当前账户」，其余账户卡的这一项与切换按钮等效", async () => {
     await mount();
     await openMenu("Hanami 的更多操作", cardOf("Hanami"));
-    expect(menuLabels()).toEqual(["刷新账户信息", "复制 UUID", "删除账户"]);
+    expect(menuLabels()).toEqual(["刷新账户信息", "更换皮肤", "复制 UUID", "删除账户"]);
     await chooseMenuItem("复制 UUID");
     await openMenu("Steve 的更多操作");
     expect(menuLabels()).toEqual(["设为当前账户", "复制 UUID", "删除账户"]);
@@ -637,10 +638,36 @@ describe("账户页：删除", () => {
       void launcher.actions.launch("生存");
     });
     await flush();
-    expect(launcher.state.session?.accountUuid).toBe(hanami.uuid);
+    expect(sessionOf(launcher.state, "生存")?.accountUuid).toBe(hanami.uuid);
     await openMenu("Hanami 的更多操作", cardOf("Hanami"));
     await chooseMenuItem("删除账户");
     expect(dialog()?.textContent).toContain("再次使用时需要重新登录。正在运行的游戏不受影响。");
+  });
+
+  it("两局各用一个账户：删除其中任一个都说明正在运行的游戏不受影响，没在用的账户不说", async () => {
+    useAccounts([hanami, steve, yozakura], hanami.uuid);
+    const account = (a: AccountDto) => ({ uuid: a.uuid, name: a.name, account_type: a.account_type });
+    ipc.overrides.set("running_game", () => ({
+      games: [
+        runningGameInfo({ session_id: "reattach-4242-133000000000000000", version_id: "生存", pid: 4242, account: account(hanami) }),
+        runningGameInfo({ session_id: "reattach-5151-133000000000000001", version_id: "创造", pid: 5151, account: account(steve) }),
+      ],
+      broken_records: [],
+    }));
+    await mount();
+    expect(launcher.state.sessions.map((s) => [s.instanceId, s.phase, s.accountUuid])).toEqual([
+      ["生存", "running", hanami.uuid],
+      ["创造", "running", steve.uuid],
+    ]);
+    for (const name of ["Hanami", "Steve"]) {
+      await openMenu(`${name} 的更多操作`, cardOf(name));
+      await chooseMenuItem("删除账户");
+      expect(dialog()?.textContent).toContain("正在运行的游戏不受影响。");
+      await click(buttonIn(dialog() as HTMLElement, "取消"));
+    }
+    await openMenu("Yozakura 的更多操作", cardOf("Yozakura"));
+    await chooseMenuItem("删除账户");
+    expect(dialog()?.textContent).not.toContain("正在运行的游戏不受影响");
   });
 
   it("删除最后一个账户后回到空状态：聚光卡淡出让位、空状态淡入，「全部账户」分区还是原来那块", async () => {
@@ -976,12 +1003,17 @@ describe("账户页：断网、加载与读取失败", () => {
     };
 
     await openMenu("Hanami 的更多操作", cardOf("Hanami"));
-    expect(menuLabels()).toEqual(["刷新账户信息", "复制 UUID", "删除账户"]);
+    expect(menuLabels()).toEqual(["刷新账户信息", "更换皮肤", "复制 UUID", "删除账户"]);
     const refresh = menuItems()[0];
     expect(refresh.getAttribute("aria-disabled")).toBe("true");
     expect(await reasonOf(refresh)).toBe("联网后才能登录");
     await click(refresh);
     expect(callsOf(ipc, "refresh_account")).toEqual([]);
+    const skin = menuItems()[1];
+    expect(skin.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(skin)).toBe("联网后才能更换皮肤");
+    await click(skin);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     act(() => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
@@ -1200,5 +1232,94 @@ describe("账户页：断网、加载与读取失败", () => {
     expect(errorCard()).toBe(before);
     expect(before?.textContent).toContain("accounts.json 被另一个程序占用");
     expect(buttonIn(page(), "重试").hasAttribute("aria-busy")).toBe(false);
+  });
+});
+
+describe("账户页：更换皮肤入口", () => {
+  const kumo = accountDto({
+    uuid: "c4d5e6f7a8b94c0d8e1f2a3b4c5d6e7f",
+    name: "Kumo",
+    account_type: "authlib_injector",
+    auth_server: "Example Skin",
+    server_url: "https://skin.example/api/yggdrasil/",
+    username: "kumo@example.com",
+    last_verified_at: NOW - HOUR,
+  });
+  const spot = () => page().querySelector("section") as HTMLElement;
+  const spotButtons = () => live(spot().querySelectorAll("button")).map((b) => b.textContent);
+  const closeMenu = async () => {
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await flush();
+  };
+  const liveDialogs = () => [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].filter((d) => d.closest("[data-exiting]") === null);
+
+  beforeEach(() => {
+    ipc.overrides.set("skin_upload_options", () => ({ skin: true, cape: true }));
+  });
+
+  it("登录有效的微软与外置登录账户：聚光卡动作区有次按钮，聚光卡与账户卡的更多菜单在「复制 UUID」前各一项", async () => {
+    useAccounts([hanami, kumo, steve, yozakura], hanami.uuid);
+    await mount();
+    expect(spotButtons().filter((t) => t === "刷新账户信息" || t === "更换皮肤")).toEqual(["刷新账户信息", "更换皮肤"]);
+    await openMenu("Hanami 的更多操作", spot());
+    expect(menuLabels()).toEqual(["更换皮肤", "复制 UUID", "删除账户"]);
+    await closeMenu();
+    await openMenu("Kumo 的更多操作", cardOf("Kumo"));
+    expect(menuLabels()).toEqual(["设为当前账户", "刷新账户信息", "更换皮肤", "复制 UUID", "删除账户"]);
+    await closeMenu();
+    await openMenu("Steve 的更多操作", cardOf("Steve"));
+    expect(menuLabels()).toEqual(["设为当前账户", "复制 UUID", "删除账户"]);
+    await closeMenu();
+    await openMenu("Yozakura 的更多操作", cardOf("Yozakura"));
+    expect(menuLabels()).toEqual(["设为当前账户", "复制 UUID", "删除账户"]);
+  });
+
+  it.each([
+    ["离线账户", steve],
+    ["已失效的外置登录账户", yozakura],
+  ])("当前账户是%s时聚光卡没有入口，更多菜单里也没有", async (_kind, account) => {
+    useAccounts([account, hanami], account.uuid);
+    await mount();
+    expect(spotButtons()).not.toContain("更换皮肤");
+    await openMenu(`${account.name} 的更多操作`, spot());
+    expect(menuLabels()).not.toContain("更换皮肤");
+  });
+
+  it("断网：聚光卡的按钮置灰，悬停写明联网后才能更换皮肤，点了不打开弹窗", async () => {
+    net.onLine = false;
+    await mount();
+    const entry = buttonIn(spot(), "更换皮肤");
+    expect(entry.getAttribute("aria-disabled")).toBe("true");
+    act(() => {
+      entry.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = entry.getAttribute("aria-describedby");
+    expect(tipId === null ? null : document.getElementById(tipId)?.textContent).toBe("联网后才能更换皮肤");
+    await click(entry);
+    expect(liveDialogs()).toEqual([]);
+    expect(callsOf(ipc, "skin_upload_options")).toEqual([]);
+  });
+
+  it("从账户卡菜单打开的是那张卡的账户的弹窗，不切换当前账户；这个账户被删时弹窗随之关掉", async () => {
+    useAccounts([hanami, kumo], hanami.uuid);
+    await mount();
+    await openMenu("Kumo 的更多操作", cardOf("Kumo"));
+    await chooseMenuItem("更换皮肤");
+    const [box] = liveDialogs();
+    expect([box.querySelector("h2")?.textContent, box.textContent?.includes("Kumo")]).toEqual(["更换皮肤", true]);
+    expect(callsOf(ipc, "skin_upload_options")).toEqual([{ accountUuid: kumo.uuid }]);
+    expect(callsOf(ipc, "set_current_account")).toEqual([]);
+    expect(spotlightName()).toBe("Hanami");
+    await act(async () => {
+      await launcher.actions.removeAccount(kumo.uuid);
+    });
+    await flush();
+    expect(liveDialogs()).toEqual([]);
+    expect(spotlightName()).toBe("Hanami");
   });
 });

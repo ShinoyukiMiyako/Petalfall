@@ -1,0 +1,13 @@
+{
+  "manifest_version": 1,
+  "id": "org.example.probe.deep-recursion",
+  "name": "深递归探针",
+  "description": "渲染面板时无限递归。",
+  "version": "1.0.0",
+  "api": 1,
+  "main": "main.js",
+  "license": "MIT",
+  "contributes": {
+    "instance_panels": [{ "id": "deep", "title": "深递归", "estimated_rows": 1 }]
+  }
+}

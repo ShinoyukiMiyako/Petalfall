@@ -61,10 +61,12 @@ pub enum CoreError {
     /// 请求启动/操作的版本本地未安装。
     #[error("本地未安装版本 {id}")]
     VersionNotInstalled { id: String },
-    /// 本地 jar 不能加进实例；`reason` 是给玩家看的一句话，不走 IO 错误：那一类的顶层文案只有路径，
-    /// 玩家看不出是重名还是别的。
+    /// 本地 jar 不能加进实例。不走 IO 错误：那一类的顶层文案只有路径，玩家看不出是重名还是别的。
     #[error("{reason}")]
-    LocalModRefused { path: PathBuf, reason: String },
+    LocalModRefused {
+        path: PathBuf,
+        reason: crate::mods::LocalModRefusal,
+    },
     /// 请求安装的模组版本/文件在平台上不存在。
     #[error("平台 {platform} 上工程 {project_id} 未找到版本 {version_id}")]
     ModVersionNotFound {
@@ -177,6 +179,13 @@ pub enum CoreError {
         #[source]
         source: serde_json::Error,
     },
+    /// 游玩记录或崩溃报告的格式版本不认识。
+    #[error("解析 {} 失败: {path}", source.record.name())]
+    RecordFormatUnknown {
+        path: PathBuf,
+        #[source]
+        source: crate::failure::UnknownRecordFormat,
+    },
     /// 序列化启动器自己的 JSON 文件失败。
     #[error("序列化 JSON 失败")]
     JsonSerialize(#[source] serde_json::Error),
@@ -240,12 +249,49 @@ pub enum CoreError {
     /// 用到游戏目录之前核对数据格式记号（「使用」方式），记号读不懂。`path` 是游戏目录，`reason` 只描述出了
     /// 什么错，不照抄文件里的内容。
     #[error("无法解析游戏目录 {path} 中的数据格式记录：{reason}")]
-    DataFormatUnreadable { path: PathBuf, reason: String },
+    DataFormatUnreadable {
+        path: PathBuf,
+        reason: crate::data_format::StampProblem,
+    },
+    /// 补全或重新安装加载器被拒：版本 JSON 用不了又没有可照着重装的内容，或加载器不能原样装回。
+    #[error("实例 {id} 无法补全：{reason}")]
+    NotRepairable {
+        id: String,
+        /// 装箱：带着版本 JSON 为什么用不了，比别的变体大出一截。
+        reason: Box<crate::instance_install::RepairRefusal>,
+    },
     /// 实例移动被预检拦下：执行前重新预检，遇到的第一个问题。
     #[error("实例 {id} 无法移动：{blocker}")]
     InstanceMoveBlocked {
         id: String,
         blocker: crate::instance_move::MoveBlocker,
+    },
+    /// 复制被预检拦下：执行前重新预检，遇到的第一个问题。
+    #[error("无法复制实例「{id}」：{blocker}")]
+    InstanceCloneBlocked {
+        id: String,
+        blocker: crate::instance_clone::CloneBlocker,
+    },
+    /// 升级被拦下：执行前重新判定，遇到的第一个问题。
+    #[error("无法升级实例「{id}」：{blocker}")]
+    InstanceUpgradeBlocked {
+        id: String,
+        blocker: crate::instance_upgrade::UpgradeBlocker,
+    },
+    /// 回滚升级的前提不满足，或升级记录读不懂。`reason` 是一句原因。
+    #[error("无法回滚实例「{id}」的升级：{reason}")]
+    UpgradeNotRevertible { id: String, reason: String },
+    /// 升级失败或被取消后，按升级记录退回或清除未完成标记也失败了：原本导致升级中止的原因与退回本身的
+    /// 错误一并交回，两者都不只留在日志里。`cause` 是引起退回的原因（取消为
+    /// [`petalfall_instance::Error::Cancelled`]），`revert` 是退回或清除标记的错误，`reverted` 为真表示
+    /// 退回本身已做完、只是未能清除未完成标记。
+    #[error("{}", upgrade_revert_failed_message(id, cause, revert, *reverted))]
+    UpgradeRevertFailed {
+        id: String,
+        #[source]
+        cause: Box<CoreError>,
+        revert: Box<CoreError>,
+        reverted: bool,
     },
     /// 跨盘移动时暂存副本读回比对不上（大小或 SHA-1），整次移动回滚。
     #[error("复制出的 {path} 与原文件不一致")]
@@ -290,6 +336,114 @@ pub enum CoreError {
     /// 卡面玩家图片读不了、太大、格式不认、解不开或重新编码失败。
     #[error(transparent)]
     CoverImage(#[from] crate::cover_image::CoverImageError),
+    /// 皮肤图片读不了、太大、不是 PNG、尺寸不对、解不开或重新编码失败。
+    #[error(transparent)]
+    SkinFile(#[from] crate::art::SkinFileError),
+    /// 这个账户不能换皮肤或披风：离线账户、登录已失效，或账户类型没有这项披风操作。前端本该挡住，门面再查一次。
+    #[error("{}", reason.describe())]
+    SkinChangeRefused {
+        uuid: String,
+        reason: SkinChangeRefusal,
+    },
+    /// 要清理的版本目录不是启动器落下、没当实例用过的依赖版本：不在依赖版本记录里，或目录上有实例痕迹。什么都不动。
+    #[error("版本 {id} 不是可清理的依赖版本")]
+    NotHiddenVersion { id: String },
+    /// 这个实例不能做崩溃排查。
+    #[error("实例 {version_id} 无法排查崩溃：{}", reason.describe())]
+    BisectUnsupported {
+        version_id: String,
+        reason: crate::bisect::BisectUnsupportedReason,
+    },
+    /// 游戏目录所在磁盘放不下排查用的副本。`needed` 已含余量。
+    #[error(
+        "磁盘空间不足：排查需复制约 {} MB，{} 所在磁盘剩余 {} MB",
+        needed / (1024 * 1024),
+        path.display(),
+        available / (1024 * 1024)
+    )]
+    BisectNoSpace {
+        path: PathBuf,
+        needed: u64,
+        available: u64,
+    },
+    /// 其他启动器的实例或数据读不懂（instance.cfg、mmc-pack.json、minecraftinstance.json、Modrinth App 的库、
+    /// PCL 的 Setup.ini、HMCL 的版本设置）。`reason` 只说出了什么错，不照抄文件内容。
+    #[error("无法解析 {path}：{reason}")]
+    ForeignInstanceInvalid {
+        path: PathBuf,
+        reason: crate::foreign::ForeignInvalidReason,
+    },
+    /// 读得懂但导入不了：加载器不支持、缺游戏版本、实例尚未安装完成、文件夹里认不出实例、与新实例的版本文件同名等。
+    #[error("无法导入 {dir}：{reason}")]
+    ForeignInstanceUnsupported {
+        dir: PathBuf,
+        reason: crate::foreign::ForeignUnsupportedReason,
+    },
+    /// 整合包就地更新。
+    #[error(transparent)]
+    PackSync(#[from] crate::pack_sync::SyncError),
+    /// 整合包的这一版引用了平台上已经不可用的文件。`state`："malware" | "withdrawn" | "unusable" | "missing"。
+    #[error("{platform} 上的文件 {project_id}/{file_id} 已不可用（{state}）")]
+    PackFileUnavailable {
+        platform: &'static str,
+        project_id: String,
+        file_id: String,
+        state: &'static str,
+    },
+    /// 整合包平台链接无效或暂不支持。`reason`："not_url" | "not_https" | "unknown_host" | "not_modpack" | "unrecognized" | "bad_pack_hash" | "signed_subscription"。
+    #[error("无法识别整合包链接 {url}：{reason}")]
+    PackLinkInvalid { url: String, reason: &'static str },
+    /// 平台链接片段里的包哈希前缀与实际下载到的整合包不符。
+    #[error("整合包校验值不符：链接要求前缀 {expected}，实际为 {actual}")]
+    PackHashMismatch { expected: String, actual: String },
+    /// 远程开关暂停了对应范围的整合包跟随或更新。`scope`："auto" | "apply" | "source"。
+    #[error("{}", updates_suspended_message(scope, *platform))]
+    PackUpdatesSuspended {
+        scope: &'static str,
+        platform: Option<petalfall_modplatform::Platform>,
+    },
+    /// 开启自动更新时，玩家确认的预览内容与此刻重新计算的不一致。
+    #[error("实例 {id} 的自动更新预览已过期，请重新确认")]
+    PackPreviewStale { id: String },
+    /// 目标整合包工程、版本、文件或签名密钥命中吊销列表。`scope`："project" | "version" | "file" | "signer"。
+    #[error("{}", revoked_message(id, scope))]
+    PackRevoked { id: String, scope: &'static str },
+    /// 自托管签名整合包订阅与发布错误。
+    #[error(transparent)]
+    SignedSync(#[from] crate::pack_signed::SignedSyncError),
+}
+
+/// 不能换皮肤或披风的原因。[`SkinChangeRefusal::as_str`] 是给前端分支用的稳定码。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkinChangeRefusal {
+    /// 离线账户：不允许自定义皮肤与披风。
+    OfflineAccount,
+    /// 登录已失效，要先重新登录。
+    Expired,
+    /// 账户类型没有这项披风操作：正版没有上传、清除披风的接口，外置没有拥有的披风可列可选。
+    UnsupportedAccount,
+}
+
+impl SkinChangeRefusal {
+    /// "offline" / "expired" / "unsupported_account"。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SkinChangeRefusal::OfflineAccount => "offline",
+            SkinChangeRefusal::Expired => "expired",
+            SkinChangeRefusal::UnsupportedAccount => "unsupported_account",
+        }
+    }
+
+    /// 给人看的原因。
+    pub fn describe(self) -> &'static str {
+        match self {
+            SkinChangeRefusal::OfflineAccount => "离线账户不能更换皮肤或披风",
+            SkinChangeRefusal::Expired => "账户登录已失效，请重新登录后再更换皮肤或披风",
+            SkinChangeRefusal::UnsupportedAccount => {
+                "正版账户只能在已拥有的披风中切换，外置登录账户只能上传或清除披风"
+            }
+        }
+    }
 }
 
 /// 不能以离线方式进单人的原因。[`OfflineFallbackRefusal::as_str`] 是给前端分支用的稳定码。
@@ -322,6 +476,58 @@ impl OfflineFallbackRefusal {
                 "未找到此账户最近一次验证失败的记录，请先重试启动"
             }
         }
+    }
+}
+
+fn upgrade_revert_failed_message(
+    id: &str,
+    cause: &CoreError,
+    revert: &CoreError,
+    reverted: bool,
+) -> String {
+    let revert_text = petalfall_base::error_with_causes(revert);
+    match (cause.is_cancelled(), reverted) {
+        (false, false) => format!(
+            "升级实例「{id}」失败：{}。退回升级前的版本也失败：{revert_text}",
+            petalfall_base::error_with_causes(cause)
+        ),
+        (true, false) => format!("升级实例「{id}」已取消，但未能退回升级前的版本：{revert_text}"),
+        (false, true) => format!(
+            "升级实例「{id}」失败：{}。实例已退回升级前的版本，但未能清除未完成标记：{revert_text}",
+            petalfall_base::error_with_causes(cause)
+        ),
+        (true, true) => format!(
+            "升级实例「{id}」已取消，实例已退回升级前的版本，但未能清除未完成标记：{revert_text}"
+        ),
+    }
+}
+
+/// [`CoreError::PackUpdatesSuspended`] 的报文。`scope` 是给前端分支的稳定码，报文按它说清暂停的是哪一类更新。
+fn updates_suspended_message(
+    scope: &str,
+    platform: Option<petalfall_modplatform::Platform>,
+) -> String {
+    match (scope, platform) {
+        ("auto", _) => "整合包自动更新当前已暂停".to_owned(),
+        ("apply", _) => "所有整合包更新当前已暂停".to_owned(),
+        ("source", Some(platform)) => {
+            format!("{} 整合包的更新当前已暂停", platform.display_name())
+        }
+        ("source", None) => "此来源的整合包更新当前已暂停".to_owned(),
+        // 新加的范围漏了这里时照写原码，排查时仍看得出是哪一种
+        (other, _) => format!("整合包更新当前已暂停（{other}）"),
+    }
+}
+
+/// [`CoreError::PackRevoked`] 的报文。`scope` 是给前端分支的稳定码，报文按它说清吊销的是哪一层。
+fn revoked_message(id: &str, scope: &str) -> String {
+    match scope {
+        "project" => format!("实例 {id} 关联的整合包已被整体吊销"),
+        "version" => format!("实例 {id} 关联的整合包版本已被吊销"),
+        "file" => format!("实例 {id} 关联的整合包中有文件已被吊销"),
+        "signer" => format!("实例 {id} 关联的整合包签名密钥已被吊销"),
+        // 新加的范围漏了这里时照写原码，排查时仍看得出是哪一种
+        other => format!("实例 {id} 关联的整合包已被吊销（{other}）"),
     }
 }
 
@@ -512,6 +718,86 @@ mod tests {
             })
             .is_cancelled()
         );
+        // 取消升级后退回失败不能当成已取消：实例还停在半途，必须按失败报出。
+        let cancelled_revert_failed = CoreError::UpgradeRevertFailed {
+            id: "生存".into(),
+            cause: Box::new(petalfall_instance::Error::Cancelled.into()),
+            revert: Box::new(
+                petalfall_base::Error::Io {
+                    path: PathBuf::from("client.jar"),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "被占用"),
+                }
+                .into(),
+            ),
+            reverted: false,
+        };
+        assert!(!cancelled_revert_failed.is_cancelled());
+        assert_eq!(
+            cancelled_revert_failed.to_string(),
+            "升级实例「生存」已取消，但未能退回升级前的版本：文件 IO 失败: client.jar：被占用"
+        );
+        let failed_revert_failed = CoreError::UpgradeRevertFailed {
+            id: "生存".into(),
+            cause: Box::new(
+                petalfall_download::Error::Status {
+                    url: "http://x/installer.jar".into(),
+                    status: 503,
+                }
+                .into(),
+            ),
+            revert: Box::new(
+                petalfall_base::Error::Io {
+                    path: PathBuf::from("client.jar"),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "被占用"),
+                }
+                .into(),
+            ),
+            reverted: false,
+        };
+        assert_eq!(
+            failed_revert_failed.to_string(),
+            "升级实例「生存」失败：HTTP 状态码 503: http://x/installer.jar。退回升级前的版本也失败：文件 IO 失败: client.jar：被占用"
+        );
+        assert!(std::error::Error::source(&failed_revert_failed).is_some());
+        let failed_clear_failed = CoreError::UpgradeRevertFailed {
+            id: "生存".into(),
+            cause: Box::new(
+                petalfall_download::Error::Status {
+                    url: "http://x/installer.jar".into(),
+                    status: 503,
+                }
+                .into(),
+            ),
+            revert: Box::new(
+                petalfall_instance::Error::Io {
+                    path: PathBuf::from("incomplete.json"),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "被占用"),
+                }
+                .into(),
+            ),
+            reverted: true,
+        };
+        assert_eq!(
+            failed_clear_failed.to_string(),
+            "升级实例「生存」失败：HTTP 状态码 503: http://x/installer.jar。实例已退回升级前的版本，但未能清除未完成标记：文件 IO 失败: incomplete.json：被占用"
+        );
+        let cancelled_clear_failed = CoreError::UpgradeRevertFailed {
+            id: "生存".into(),
+            cause: Box::new(petalfall_instance::Error::Cancelled.into()),
+            revert: Box::new(
+                petalfall_instance::Error::Io {
+                    path: PathBuf::from("incomplete.json"),
+                    source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "被占用"),
+                }
+                .into(),
+            ),
+            reverted: true,
+        };
+        assert!(!cancelled_clear_failed.is_cancelled());
+        assert_eq!(
+            cancelled_clear_failed.to_string(),
+            "升级实例「生存」已取消，实例已退回升级前的版本，但未能清除未完成标记：文件 IO 失败: incomplete.json：被占用"
+        );
     }
 
     /// 手动添加 Java 的提示原文直接显示给用户：每种原因的码与原文都钉住。
@@ -603,6 +889,74 @@ mod tests {
             }
             .to_string(),
             "Steve 无法以离线方式进单人：离线账户本身不经过验证"
+        );
+    }
+
+    #[test]
+    fn pack_follow_and_revocation_errors_are_not_cancelled() {
+        let cases = [
+            CoreError::PackFileUnavailable {
+                platform: "CurseForge",
+                project_id: "123".into(),
+                file_id: "456".into(),
+                state: "withdrawn",
+            },
+            CoreError::PackLinkInvalid {
+                url: "http://example.com".into(),
+                reason: "not_https",
+            },
+            CoreError::PackHashMismatch {
+                expected: "0123456789abcdef0123456789abcdef".into(),
+                actual: "fedcba9876543210fedcba9876543210".into(),
+            },
+            CoreError::PackUpdatesSuspended {
+                scope: "source",
+                platform: Some(petalfall_modplatform::Platform::CurseForge),
+            },
+            CoreError::PackPreviewStale { id: "Pack".into() },
+            CoreError::PackRevoked {
+                id: "Pack".into(),
+                scope: "version",
+            },
+        ];
+        for err in cases {
+            assert!(!err.is_cancelled());
+            assert!(!err.to_string().is_empty());
+        }
+    }
+
+    #[test]
+    fn suspended_and_revoked_messages_describe_scope_in_chinese() {
+        let suspended =
+            |scope, platform| CoreError::PackUpdatesSuspended { scope, platform }.to_string();
+        assert_eq!(suspended("auto", None), "整合包自动更新当前已暂停");
+        assert_eq!(suspended("apply", None), "所有整合包更新当前已暂停");
+        assert_eq!(
+            suspended("source", Some(petalfall_modplatform::Platform::CurseForge)),
+            "CurseForge 整合包的更新当前已暂停"
+        );
+        assert_eq!(
+            suspended("source", Some(petalfall_modplatform::Platform::Modrinth)),
+            "Modrinth 整合包的更新当前已暂停"
+        );
+        assert_eq!(suspended("source", None), "此来源的整合包更新当前已暂停");
+
+        let revoked = |scope| {
+            CoreError::PackRevoked {
+                id: "樱花生存".into(),
+                scope,
+            }
+            .to_string()
+        };
+        assert_eq!(revoked("project"), "实例 樱花生存 关联的整合包已被整体吊销");
+        assert_eq!(revoked("version"), "实例 樱花生存 关联的整合包版本已被吊销");
+        assert_eq!(
+            revoked("file"),
+            "实例 樱花生存 关联的整合包中有文件已被吊销"
+        );
+        assert_eq!(
+            revoked("signer"),
+            "实例 樱花生存 关联的整合包签名密钥已被吊销"
         );
     }
 }

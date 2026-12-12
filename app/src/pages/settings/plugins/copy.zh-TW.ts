@@ -1,0 +1,187 @@
+// 设置 → 插件分区文案的繁体中文译表。
+
+import { APP_NAME_ZH_TW } from "../../../lib/app-info";
+import type { Copy } from "../../../lib/i18n";
+import type * as zh from "./copy.zh-CN";
+
+export const PLUGIN_SECTION_COPY = {
+  availability: "外掛系統僅在預覽版中提供，測試版與正式版不執行外掛",
+  unavailable: "此組建不含外掛系統",
+  unavailableBody: "測試版與正式版不執行外掛，已安裝的外掛維持原狀。",
+  recoveredTitle: "無法解析外掛登記表",
+  recoveredBody: "原檔案已重新命名並保留，目前以空白的登記表執行。已安裝的外掛需要重新安裝。",
+  runtimeOffBody: `維護者已從遠端停用此版本${APP_NAME_ZH_TW}的外掛執行階段，所有外掛暫停執行。`,
+  systemOff: "外掛系統已關閉，以下外掛均不執行",
+} satisfies Copy<typeof zh.PLUGIN_SECTION_COPY>;
+
+export const SOURCE_LABEL = {
+  index: "外掛索引",
+  package: "外掛套件",
+  folder: "資料夾",
+} satisfies Copy<typeof zh.SOURCE_LABEL>;
+
+export const PLUGIN_LIST_COPY = {
+  publisher: (fingerprint: string) => `發布者 ${fingerprint}`,
+  unsigned: "未簽章",
+  updateTag: (version: string) => `有新版本 ${version}`,
+  pendingTag: "待確認更新",
+  openDetail: (name: string) => `檢視外掛「${name}」`,
+  status: {
+    disabled: "已停用",
+    crashed: "多次發生錯誤",
+    revoked_malicious: "惡意外掛",
+    revoked_defect: "存在缺陷",
+    needs_newer_launcher: `需要較新版本的${APP_NAME_ZH_TW}`,
+    developer_mode_off: "需要開發人員模式",
+    runtime_off: "執行階段已停用",
+  },
+} satisfies Copy<typeof zh.PLUGIN_LIST_COPY>;
+
+export const PERMISSION_COPY = {
+  title: {
+    network: (host: string) => `可連線到 ${host}`,
+    instancesRead: "可檢視實例名稱、遊戲版本、載入器與模組清單",
+    notify: "可發出通知",
+    openUrl: (host: string) => `點選後可用瀏覽器開啟 ${host} 的網頁`,
+  },
+  reason: (reason: string) => `作者說明：${reason}`,
+  wideTag: "含所有子網域",
+  wideNote: (suffix: string) => `包括 ${suffix} 下的所有子網域`,
+  newTag: "新增",
+  readsAndSends: "可將讀取到的內容傳送至上述位址",
+} satisfies Copy<typeof zh.PERMISSION_COPY>;
+
+export const PLUGIN_DETAIL_COPY = {
+  subtitle: (version: string, source: string) => `版本 ${version} · ${source}`,
+  enable: "啟用",
+  enableDesc: "停用後此外掛不再執行，設定與資料會保留",
+  reEnableDefectConfirm: {
+    title: (name: string) => `重新啟用外掛「${name}」？`,
+    body: "此外掛有已知缺陷，已由維護者停用。重新啟用後將繼續執行，已知缺陷仍然存在，風險需自行承擔。",
+    confirm: "重新啟用",
+  },
+  enableBlocked: {
+    revoked_malicious: "此外掛已被標記為惡意外掛，無法重新啟用",
+    needs_newer_launcher: `需要較新版本的${APP_NAME_ZH_TW}`,
+    developer_mode_off: "請先開啟開發人員模式",
+    runtime_off: "外掛執行階段已從遠端停用",
+  },
+  statusNote: {
+    crashed: "此外掛在 5 分鐘內發生 3 次錯誤，已自動停用。",
+    revoked_malicious: "此外掛已由維護者標記為惡意外掛並停用，無法重新啟用。請移除此外掛。",
+    revoked_defect: "此外掛有已知缺陷，已由維護者停用。重新啟用後缺陷仍然存在。",
+    needs_newer_launcher: `此外掛需要較新版本的${APP_NAME_ZH_TW}，已停用。請更新${APP_NAME_ZH_TW}。`,
+    developer_mode_off: "此外掛從資料夾載入，關閉開發人員模式後已停用。",
+    runtime_off: "外掛執行階段已從遠端停用，此外掛暫停執行。",
+  },
+  pastPermissions: "此外掛曾取得以下權限：",
+  pastNone: "此外掛未曾取得任何權限。",
+  publisherChanged: "外掛索引中此外掛的發布者金鑰已更換。為防止冒名更新，後續版本不會安裝，目前版本可繼續使用。作者需以新 ID 重新上架。",
+  updateTitle: (version: string) => `有新版本 ${version}`,
+  update: "更新",
+  pendingTitle: (version: string) => `新版本 ${version} 需要更多權限`,
+  pendingBody: "確認前會繼續使用目前版本。新版本新增以下權限：",
+  acceptUpdate: "同意並更新",
+  acceptFailed: "無法更新外掛",
+  updated: (name: string, version: string) => `外掛「${name}」已更新到 ${version}`,
+  permissionsTitle: "權限",
+  noPermissions: "此外掛未要求任何權限",
+  settingsTitle: "設定",
+  infoTitle: "資訊",
+  id: "外掛 ID",
+  license: "授權",
+  source: "來源",
+  publisher: "發布者指紋",
+  repository: "原始碼",
+  unsigned: "未簽章",
+  rollback: (version: string) => `回復至 ${version}`,
+  rollbackConfirm: {
+    title: (name: string) => `回復外掛「${name}」的版本？`,
+    body: (version: string) => `將改用上一版本 ${version}。`,
+    confirm: "回復",
+  },
+  rollbackFailed: "無法回復外掛版本",
+  rolledBack: (name: string, version: string) => `外掛「${name}」已回復至 ${version}`,
+  remove: "移除",
+  removeConfirm: {
+    title: (name: string) => `移除外掛「${name}」？`,
+    body: "將移除此外掛及其全域資料。各實例中由此外掛儲存的資料會保留在實例目錄中。",
+    confirm: "移除",
+  },
+  removeFailed: "無法移除外掛",
+  removed: (name: string) => `外掛「${name}」已移除`,
+  previewFailed: "無法讀取外掛",
+} satisfies Copy<typeof zh.PLUGIN_DETAIL_COPY>;
+
+export const INSTALL_PREVIEW_COPY = {
+  subtitleNew: (version: string, source: string) => `版本 ${version} · ${source}`,
+  subtitleUpgrade: (from: string, to: string, source: string) => `版本 ${from} → ${to} · ${source}`,
+  authors: "作者",
+  authorNames: (names: readonly string[]) => names.join("、"),
+  source: "來源",
+  signature: "簽章",
+  signed: (fingerprint: string) => `已簽章 · 發布者 ${fingerprint}`,
+  unsignedPackage: "未簽章，未經審核",
+  unsignedFolder: "未簽章，未經審核。資料夾中的檔案變更後，下次呼叫前會自動重新載入",
+  license: "授權",
+  repository: "原始碼",
+  permissionsTitle: "安裝後此外掛將取得以下權限",
+  noPermissions: "此外掛未要求任何權限",
+  noCode: "此外掛不含程式碼，只提供連結",
+  cancel: "取消",
+  install: "安裝",
+  update: "更新",
+  installFailed: "無法安裝外掛",
+  installed: (name: string) => `外掛「${name}」已安裝完成`,
+} satisfies Copy<typeof zh.INSTALL_PREVIEW_COPY>;
+
+export const INDEX_COPY = {
+  title: "外掛索引",
+  updatedAt: (relative: string) => `更新於 ${relative}`,
+  never: "尚未取得",
+  stale: "無法連線到外掛索引，以下為快取內容",
+  refresh: "重新整理",
+  refreshFailed: "無法重新整理外掛索引",
+  readFailed: "無法讀取外掛索引",
+  empty: "外掛索引中尚無外掛",
+  needsNewer: `需要較新版本的${APP_NAME_ZH_TW}`,
+  installed: "已安裝",
+  publisherChanged: "發布者已更換",
+  revokedMalicious: "惡意外掛",
+  install: "安裝",
+  update: "更新",
+  installAria: (name: string) => `安裝「${name}」`,
+  updateAria: (name: string) => `更新「${name}」`,
+} satisfies Copy<typeof zh.INDEX_COPY>;
+
+export const DEV_TOOLS_COPY = {
+  title: "開發人員工具",
+  subtitle: "僅在開發人員模式下顯示",
+  fromFile: "從檔案安裝",
+  fromFileDesc: "安裝 .pfplugin 外掛套件。已簽章的外掛套件同樣會驗證簽章",
+  pickFile: "選擇檔案",
+  loadFolder: "載入資料夾",
+  loadFolderDesc: "載入未封裝的外掛資料夾，不驗證簽章。檔案變更後，下次呼叫前會自動重新載入",
+  pickFolder: "選擇資料夾",
+  pickFolderTitle: "選擇外掛資料夾",
+  pickFailed: "無法開啟選擇檔案或資料夾的對話方塊",
+  log: "外掛記錄檔",
+  logDesc: "外掛輸出的記錄，以及執行錯誤、連線失敗與超過呼叫上限的記錄",
+  logPlugin: "要檢視記錄檔的外掛",
+  view: "檢視",
+  noPlugins: "尚未安裝外掛",
+  logLoading: "正在讀取記錄檔…",
+  logFailed: "無法讀取外掛記錄檔",
+  logEmpty: "尚無記錄",
+  logTruncated: "記錄檔較長，只顯示最後 256 KiB",
+  refresh: "重新整理",
+  validator: "介面檢查",
+  validatorDesc: "檢查外掛提供的介面描述是否符合要求",
+  open: "開啟",
+  validatorInput: "介面描述 JSON",
+  validatorPlaceholder: "貼上外掛提供的介面描述 JSON",
+  validate: "檢查",
+  validateFailed: "無法檢查介面描述",
+  valid: "介面描述有效",
+  issues: (count: number) => `發現 ${count} 處問題`,
+} satisfies Copy<typeof zh.DEV_TOOLS_COPY>;

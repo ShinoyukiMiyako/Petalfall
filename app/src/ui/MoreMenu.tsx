@@ -3,11 +3,12 @@
 
 import type { Placement } from "../shell/overlay";
 import type { ControlSize } from "./Button";
+import { CONTROL_COPY } from "./copy";
 import { IconButton } from "./IconButton";
 import type { MenuEntry } from "./Menu";
 import { MenuButton } from "./MenuButton";
 
-export const MORE_MENU_LABEL = "更多操作";
+export const MORE_MENU_LABEL = CONTROL_COPY.more;
 
 export interface MoreMenuProps {
   items: readonly MenuEntry[];

@@ -27,12 +27,12 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 ### 分层与依赖方向
 
-依赖只能自上而下。同层的 crate 之间可以有依赖，但不能成环。外壳与 CLI 只依赖 `petalfall-core`（另外依赖 `petalfall-base`，用来取品牌常量和定位数据目录）。版本先后、发布通道、数据格式号这些发布规则只在 `petalfall-release` 里实现一份，`petalfall-core` 把它整个转出（`petalfall_core::release`），读更新包的载荷头也经 core（`petalfall_core::data_format::package_info`），外壳不直接依赖 `petalfall-release` 与 `petalfall-setup-payload`。这两个 crate 只带不碰系统接口的依赖：打包工具在 Linux 上跑，安装引导程序（`app/src-tauri-setup`，直接依赖这两个 crate）在 Windows 上跑，与启动器用的是同一份规则。
+依赖只能自上而下。同层的 crate 之间可以有依赖，但不能成环。外壳与 CLI 只依赖 `petalfall-core`（另外依赖 `petalfall-base`，用来取品牌常量和定位数据目录）。版本先后、发布通道、数据格式号这些发布规则只在 `petalfall-release` 里实现一份，系统显示语言对应哪种界面语言也放在那里；`petalfall-core` 把它整个转出（`petalfall_core::release`），读更新包的载荷头也经 core（`petalfall_core::data_format::package_info`），外壳不直接依赖 `petalfall-release` 与 `petalfall-setup-payload`。这两个 crate 只带不碰系统接口的依赖：打包工具在 Linux 上跑，安装引导程序（`app/src-tauri-setup`，直接依赖这两个 crate）在 Windows 上跑，与启动器用的是同一份规则。
 
 | 层 | crate | 职责 | 依赖 |
 | --- | --- | --- | --- |
-| L0 | `petalfall-base` | reqwest + rustls 客户端工厂（含联网代理）、官方域名到 BMCLAPI 的镜像改写、流式 sha1 校验与原子写入（写完先 flush 再 sync，后台写失败照实报错，不把半截的临时文件改名成正式文件）、数据目录定位、指数退避重试、品牌常量 | 无 |
-| L0 | `petalfall-release` | 发布规则的唯一实现：版本先后（标准 semver 优先级，`order`）、版本所属的发布通道与通道快慢、数据格式号与记号文件的读法（`data_format`）、安装引导程序的判定表（`install_policy`）、换通道交接记录的格式（`handoff`）。全是不碰磁盘与系统接口的纯函数，启动器、安装引导程序与打包工具共用 | 无 |
+| L0 | `petalfall-base` | reqwest + rustls 客户端工厂（含联网代理与公共 DNS 兜底）、官方域名到 BMCLAPI 与高校镜像站联合（MirrorZ）的镜像改写、流式 sha1 校验与原子写入（写完先 flush 再 sync，后台写失败照实报错，不把半截的临时文件改名成正式文件）、数据目录定位、指数退避重试、品牌常量、minisign 验签与公钥指纹（`sign`）、第三方文字过滤（`screen`） | 无 |
+| L0 | `petalfall-release` | 发布规则的唯一实现：版本先后（标准 semver 优先级，`order`）、版本所属的发布通道与通道快慢、数据格式号与记号文件的读法（`data_format`）、安装引导程序的判定表（`install_policy`）、换通道交接记录的格式（`handoff`）；另有界面语言与系统语言标签的对应（`ui_language`）。全是不碰磁盘与系统接口的纯函数，启动器、安装引导程序与打包工具共用 | 无 |
 | L1 | `petalfall-setup-payload` | 首装引导程序的载荷格式：载荷头 `PFSETUP2` 的读写与定位（`locate`，`PFSETUP1` 只读），打包工具 `pack-setup` 与只读的 `inspect-setup` | release |
 | L1 | `petalfall-version` | 版本清单与版本 JSON 的模型、规则求值、`inheritsFrom` 继承合并、加载器识别；纯解析，不联网也不读写磁盘 | 无 |
 | L1 | `petalfall-auth` | 微软登录（设备码、XBL、XSTS、Minecraft 令牌）、离线账户、Yggdrasil 外置登录、DPAPI 凭据存储 | base |
@@ -40,10 +40,11 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | L1 | `petalfall-download` | 单文件下载引擎（Range 分块、分片续传、按源重试）、批量并发池（同主机多连接轮转）、换源调度、测速、主机熔断、吞吐看门狗、带作用域的下载凭据、取消令牌 | base |
 | L2 | `petalfall-instance` | 实例发现、命名规则、实例设置、未完成标记、版本隔离判定、存档与资源包读取、存档备份的文件层（打包、清单、保留策略、恢复、改名搬运）、移入回收站；只读写本地文件 | base, version |
 | L2 | `petalfall-install` | 原版、Fabric、Quilt、Forge、NeoForge 安装（含 Forge 处理器子进程），库、资源与 natives 补全 | base, version, download |
-| L2 | `petalfall-modplatform` | Modrinth v2（组织信息走 v3 的 `/organizations`，v2 没有组织路由）与 CurseForge v1 客户端、聚合搜索、本地 Mod 扫描与元数据缓存、CurseForge 的 CDN 下载凭据与文件指纹、平台不给下载地址的 CurseForge 文件按编号与文件名拼出 CDN 地址并探测能否下载 | base, download |
+| L2 | `petalfall-modplatform` | Modrinth v2（组织信息走 v3 的 `/organizations`，v2 没有组织路由）与 CurseForge v1 客户端、聚合搜索、本地 Mod 扫描与元数据缓存、已装 Mod 的依赖体检（`depcheck.rs`）与版本约束判定（`version_req.rs`）、CurseForge 的 CDN 下载凭据与文件指纹、平台不给下载地址的 CurseForge 文件按编号与文件名拼出 CDN 地址并探测能否下载 | base, download |
 | L2 | `petalfall-modpack` | 读取 `.mrpack` 与 CurseForge `.zip`，统一成一份清单；把覆盖文件安全地解压到实例目录；把导出清单写成 `.mrpack` 并回读校验 | instance, version |
-| L3 | `petalfall-launch` | 启动命令拼装（参数、classpath、natives、authlib-injector、Quick Play）、游戏进程管理、会话日志、崩溃判定与退出码对照、启动前提醒的判断 | base, auth, version, instance |
-| L4 | `petalfall-core` | 门面 `Petalfall`：配置、实例、安装、下载源计划、整合包导入与导出、受限文件认领与自动下载（默认关闭的设置）、Mod 与历史、发现、Java、账户、启动、崩溃诊断、存档备份、新实例默认设置与开局 Mod、游玩统计、新闻、服务器状态、外观、自更新包的选源、更新通道偏好与见过的最高版本的存取、数据格式号的把关（数据目录、游戏目录、更新包的载荷头） | 以上全部（含 release、setup-payload） |
+| L3 | `petalfall-launch` | 启动命令拼装（参数、classpath、natives、authlib-injector、Quick Play）、游戏进程管理、会话日志、崩溃判定与退出码对照、启动前提醒的判断、分享前的脱敏规则（`redact`） | base, auth, version, instance |
+| L3 | `petalfall-plugin` | 插件的契约与沙箱运行时：清单与权限、接口级别与能力表、界面描述的校验，以及在 wasmi 里跑内置 JS 引擎的运行时（见「插件运行时」），宿主能力由上层实现 `HostServices` 提供；插件系统的总入口 `PluginSystem`：可用性判定、登记表、概览与各部分的接线（见「插件系统」），启动器一侧的能力由上层实现 `LauncherServices` 提供。包内路径的校验取 modpack 的 `validate_relative_path` | base, release, modpack |
+| L4 | `petalfall-core` | 门面 `Petalfall`：配置、实例、安装、下载源计划、整合包导入与导出、从其他启动器导入实例与读取 PCL、HMCL 的版本设置、受限文件认领与自动下载（默认关闭的设置）、Mod 与历史、发现、Java、账户、启动、崩溃诊断、诊断包导出、存档备份、新实例默认设置与开局 Mod、游玩统计、新闻、服务器状态、外观、自更新包的选源、更新通道偏好与见过的最高版本的存取、数据格式号的把关（数据目录、游戏目录、更新包的载荷头） | 以上全部（含 release、setup-payload） |
 | 外层 | `petalfall-cli` | 调试命令行，用于端到端冒烟 | core, base |
 | 外层 | `petalfall-tauri` | 桌面外壳 | core, base |
 
@@ -65,7 +66,9 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 `update` 的闭包里不碰磁盘：切换游戏目录先在快照上限时探测当前目录在不在（`Petalfall::probe_current_game_dir`，2 秒，跑在阻塞线程池），写锁里只看探测结果。当前目录在断开的网络盘上时，读配置的命令不会排在写锁后面等几十秒。
 
-门面构造时 HTTP 客户端的 User-Agent 用的是 `petalfall-base` 的 crate 版本；外壳在 setup 里用 `Petalfall::with_app_version` 按应用版本重建客户端（连同带凭据的下载用的 `http_manual`、更新用的 `http_update` 与下载池轮流用的两组客户端，由 `SharedClients` 一起建、一起换），之后的请求与快照都带 `Petalfall/<应用版本>`。
+门面构造时 HTTP 客户端的 User-Agent 用的是 `petalfall-base` 的 crate 版本；外壳在 setup 里用 `Petalfall::with_app_version` 按应用版本重建客户端（连同带凭据的下载用的 `http_manual`、更新用的 `http_update` 与下载池轮流用的两组客户端，由 `SharedClients` 一起建、一起换），之后的请求与快照都带 `Petalfall/<应用版本> (<仓库地址>)`。
+
+应用版本只有一处来源：`app/src-tauri/tauri.conf.json` 的 `version`，发布流水线按它定版本号。各 crate 的 `Cargo.toml` 版本一直是 `0.1.0`，不随发布改，所以用 crate 版本的地方看不出是哪一次发布：一是上面说的、重建客户端之前的兜底 User-Agent（`petalfall-base` 的 `USER_AGENT`），二是调试命令行 `petalfall-cli`，它不调 `with_app_version`，发请求用的是同一个兜底 User-Agent，交给游戏的 `${launcher_version}` 也是自己的 crate 版本。命令行不随发布分发，兜底的 User-Agent 在桌面应用里到 setup 就被换掉，为它们同步版本号不值得，有意保持这样。
 
 ### 联网代理
 
@@ -82,10 +85,31 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 哪一档都不代理回环地址（localhost、127.0.0.0/8、::1）。这项设置只管启动器自己联网：共享客户端、下载池，以及更新插件的客户端与通道探测（外壳经 `petalfall_base::proxy::apply` 装上同一份设置）；不传给游戏进程。
 
 改设置走 `Petalfall::set_proxy`：
-- 指定代理却缺主机或端口报 `ProxyIncomplete`，主机拼不成代理地址报 `InvalidProxy`，命令层都是 `invalid_argument`，设置与客户端都不动。
+- 指定代理却缺主机或端口报 `ProxyIncomplete`，主机拼不成代理地址报 `InvalidProxy`，命令层都是 `invalid_argument`（`detail.reason` 见「错误形状」），设置与客户端都不动。
 - 成功后按新设置重建全部共享客户端：之后取客户端的请求立刻按新代理走，已在跑的长任务拿的是快照，照旧用开始时的客户端。外壳门面另存一份当前设置（`Facade::proxy_setting`）给更新插件用，只在配置提交成功后跟着换。
 
 读配置时宽松（`PetalfallConfig::proxy_setting`）：手改的配置里指定代理却缺主机或端口、或主机不合法，按跟随系统处理并记 warn，不让启动器因此起不来。
+
+### 公共 DNS 兜底
+
+有的网络把下载源的域名解析到坏节点或劫持的地址上，连接在 TLS 握手时就被重置。共享客户端（`build_client_with`、`build_manual_redirect_client_with`、`build_https_redirect_client_with` 建出的）遇到这种情况改用公共 DNS 再查一次，在 `petalfall-base` 的 `dns_fallback.rs`。不默认使用公共 DNS：不少玩家用假 IP 的透明代理，系统 DNS 给出的正是代理认得的地址，绕开系统 DNS 就绕开了他们的代理。
+
+每个主机都先用系统 DNS，之后按结果走：
+
+- 系统 DNS 解析失败（出错或没有地址）：当场改查公共 DNS，查到就用，10 分钟内这个主机的新连接都直接用这份结果。
+- 系统 DNS 给了地址，但建连失败（TCP 连不上、TLS 握手失败、超时）：这一次照常报错，10 分钟内这个主机的新连接改用公共 DNS 的地址。这里不加重试，下一次连接由下载引擎与元数据抓取原有的重试和换源带出来。
+- 公共 DNS 给的地址也连不上：撤回到系统 DNS，10 分钟内不再为这个主机查公共 DNS。公共 DNS 自己查不通时同样撤回，但只停 1 分钟：查不通多半是整个断了网，恢复联网后不该久等。
+- 一路地址在 10 分钟内连成过，个别连接失败就不换：几十条连接并发时偶尔断一条是线路抖动。断掉的往往比连成的先出结果，已经因此换走的，等同一批里有连成的再换回来；公共 DNS 的地址已经连成过时不换回系统 DNS。
+- 超时的判法：reqwest 的建连超时与调用方自己的时限都是直接丢掉请求，建连那一层收不到错误，只能看丢掉时等了多久。等满 4 秒（客户端的建连超时更短时按建连超时）算连不上，不到就丢掉的按取消处理，不记。公共 DNS 给的地址从开始连它时算起，前面等系统 DNS 报错、等公共 DNS 应答的时间不算在它头上。取 4 秒是因为元数据抓取对非末位的源只等 5 秒响应头。
+
+不参与的情形：
+- 连接目标是代理服务器自己。HTTP 代理与 `socks5h` 生效时目标域名由代理解析，也不经过这里。
+- 不带点的主机名，以及 `localhost`、`.local`、`.lan`、`.home.arpa`、`.internal` 这类只在本地有意义或保留的后缀（`PRIVATE_SUFFIXES`）：不把内网的主机名发出去。
+- 受守卫客户端与钉住地址的客户端：它们的地址要先核对才能连。更新插件自己的客户端不经工厂，也没有这一层。
+
+公共 DNS 用 HTTPS 的 JSON 接口，先问阿里公共 DNS（`223.5.5.5`），不行再问 DNSPod（`1.12.12.12`），各限 3 秒，只查 IPv4。地址直接写 IP，查询前不用再过一遍系统 DNS；查询不走代理。一次切换只查一次，同时来的连接等同一个结果，之后每条连接打乱地址顺序再用，免得都压在同一个节点上。
+
+各主机的记录放在 `HttpConfig::dns_fallback` 里，克隆出来的配置共用同一份：门面用一份配置建出全部共享客户端与 32 个下载客户端，结论因此共用；改代理设置会重建配置，记录随之清空。改用公共 DNS、公共 DNS 查不到、公共 DNS 的地址也连不上时各记一条 info，带主机名、前后两边的地址与失败原因。
 
 ### 下载源与下载引擎
 
@@ -94,6 +118,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 测速共享：`petalfall-download` 的 `speed.rs`，`SourceSpeedCache` 对各源的版本清单地址发 `Range: bytes=0-0` 的探针，按首字节时间排序。单源探针超时 3 秒，结论保留 10 分钟，只在进程内，不落盘（玩家会换网络）。缓存经 `Arc` 挂在门面上（`source_speed`），随快照共享，同一时刻只测一轮：一次装机里各处共用一份结论，有效期内不再发探针。只有下载 Mojang 产物的长任务入口才测（`Petalfall::prepare_sources`：装版本、新建与补全实例、装 Java、启动前补文件）；元数据与界面列表只读缓存，新建实例页这类首屏不等探针。没有未过期的结论时取兜底顺序，`Auto` 的兜底是镜像在前：两个源都探不通多半是网络整体不佳，这时镜像的成功率更高。两个源都测不出时不写缓存。测速途中取消立即返回，丢下的那一轮不写缓存。
 - 同主机多连接：hyper-util 的连接池对一个 HTTP/2 主机只建一条连接，64 路下载全挤在一条 TCP 上。跨境线路上单条连接很慢，2026-11-28 直连实测 Modrinth 一条连接只有 0.02 MiB/s。所以门面给下载池一组 32 个客户端（`DOWNLOAD_LANES`，第一个就是共享客户端；带凭据的下载另有一组不跳转的），每个客户端有自己的连接池。引擎每发一个请求（每个文件、每个分片）轮到下一个客户端（`Downloader::with_lanes`），同一个 HTTP/2 主机最多分到 32 条连接。HTTP/1.1 主机本来就是一路一条连接，不受影响。
 - 主机熔断：`SourceHealth` 按主机与端口记连续失败，连续 3 次熔断 60 秒。熔断期间这个主机的候选排到末尾而不是剔除（全都熔断时仍要有东西可试），到期放行一次试探，任何一次成功清零。引擎对每个文件都按它重排候选，与测速顺序自然叠加。只有主机故障才记账：传输层失败、5xx、408、429 算，其余 4xx 只说明这个源没有这个文件，取消与下载密钥被拒也不算。健康表挂在门面上，跨池、跨任务共享。元数据请求（见下一条）也经 `SourcePlan::record_success` / `record_failure` 向这张表报告：成功清零，失败按同一条规则只记主机故障（迟迟不回响应头的 `NoResponse` 也算）；404 与内容读不懂只说明这个源没有这份文件或这一份报文坏了，不记。
+- BMCLAPI 的副本：`libraries.minecraft.net`、`maven.minecraftforge.net`、`maven.neoforged.net/releases/`、`maven.fabricmc.net` 上的文件，候选里紧跟 BMCLAPI 再加一个高校镜像站联合（MirrorZ）的地址 `https://mirrors.cernet.edu.cn/bmclapi/<Maven 路径>`（`petalfall-base` 的 `mirrorz_url`，经 `SourceResolver::backup` 进候选），入口按访问者的网络 302 到某所学校的镜像。它不是单独的源：三档策略里都跟着 BMCLAPI 走，不参与测速，也不出现在设置里；BMCLAPI 熔断沉底时它留在原位顶上。MirrorZ 只有库与加载器文件，资源文件、客户端 jar、版本清单与版本 JSON、Fabric meta 都是 404，Mojang 自己的库（`com/mojang/` 下）各校也都没有，这些地址不加；刚发布的加载器可能还没同步到，404 照常换下一个候选、不记主机故障。全部失败时报的仍是最后一个源的原因，它回 404 或连不上都不顶替（写不了本机磁盘除外）：顶替掉的话，源连不上会被说成 404，启动时认不出离线，批量池也不再收尾重试。`maven-metadata.xml` 它有，但那是同步时的快照，列不出之后发布的加载器版本，所以也不加，BMCLAPI 取不到时直接问官方。Fabric 加载器与 intermediary、部分旧版 Forge 的库、取不到 `.sha1` 的 installer 不带哈希，同样可以从 MirrorZ 取：内容与 BMCLAPI 是同一份，BMCLAPI 自己也会把请求转到这些学校的镜像。
 - 元数据回退：版本清单、版本 JSON、Fabric / Quilt meta、Forge / NeoForge 的 Maven 元数据经 `petalfall-install` 的 `get_json_from`、`get_decoded_from` 按源计划逐个候选尝试。连接失败、5xx 与解析失败都换下一个：镜像偶尔回 200 加一页错误提示。换源的代价要小：后面还有候选可换时，非末位候选只试一次、不退避重试，响应头限时 5 秒，超时报 `NoResponse` 换下一个；只限响应头，响应体慢是线路慢而不是不通，不换走；末位候选没得换，保留完整的退避重试。取消不换源，也不进错误汇总。全部失败时，两个及以上候选报 `AllSourcesFailed`（按尝试顺序带上每个候选的失败原因），只有一个候选时原样报它的错误。Java 运行时清单同样按源回退，`petalfall-java` 有自己的 `AllSourcesFailed`。
 - 吞吐看门狗（`petalfall-download` 的 `watchdog.rs`）：HTTP 客户端只有连接超时与读间隔超时，一个每秒只吐几 KB 的终点触发不了它们。看门狗盯声明大小超过 1 MiB 的文件（`WATCHDOG_MIN_FILE_SIZE`；大小未知的不盯），只管网络传输段，合并、校验、落位不计时。每秒采样一次（`WATCHDOG_TICK`），观察满 15 秒的窗口（`SLOW_WINDOW`）才可能判慢。判慢要同时满足两条：
   1. 本传输的窗口平均速度严格低于 32 KiB/s（`SLOW_BYTES_PER_SEC`）。这只是必要条件：默认 64 并发时，总速率约 2 MiB/s 就会把每条摊到它以下。
@@ -102,18 +127,24 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
   份额按连接数分，本传输独占几条连接就算几份：TCP 公平的单位是连接，按文件数算时，开八条连接的大文件旁边的单连接文件永远拿不到一半。连接按真实的 TCP 连接数：连接池不报告连接数，按 hyper-util 的建连规则推（`Carrier::of`）。HTTP/1.1 的连接同一时刻只答一个请求，在读的响应体一路一条；HTTP/2 下同一个客户端发往同一个源站的请求共用一条连接，由客户端序号加源站认出，不论跑着几路都只算一条。与别的传输共用的连接只算进链路的连接总数，不给本传输记份额：同一条连接上几路怎么分带宽由服务端调度，RFC 9218 建议同一紧急度的非增量响应一个接一个发，不带优先级信号的请求默认就是这一级，排在后面的那一路可能整个窗口都拿不到字节，终点却一直在满速给同一条连接上的别人送数据。只跑着本传输自己几路的连接整条归它。代价是：慢的 HTTP/2 源站上，一个传输的几路全挤在共用连接上时，份额判定不到它头上，只剩总速率见底按链路判慢这一条。连接数在窗口内累加：别的文件在窗口后半段下完时当前连接数已经掉下去，用它算份额会虚高。计量（`LinkMeter`）放在 `SourceHealth` 上：门面每批新装配一个下载池但共用一张健康表，同时跑的几个池算同一条链路。
 
   判慢后放弃当前终点，向原地址重新取一个终点（BMCLAPI 这类分发入口每次都可能跳到不同节点），已完整的分片保留，只续传没下完的。每个源每次尝试最多换 2 次（`MAX_ENDPOINT_SWITCHES`），计数按源持有，重试与分片回退都不清零。额度用完、或原地址跳回同一个节点时报 `SlowEndpoint` 交给换源；重新取终点本身失败时原样报那个错误。已是最后一个源时关掉看门狗在当前终点上续传；后面的源都失败时（镜像还没同步到的新文件回 404 就是这样）回到先前判慢的源，关掉看门狗下完，慢也装上。`SlowCause::Link` 的判慢同样换源，但不记主机的账（`Error::is_host_fault`），正常的主机不会被熔断沉底。
+- 按声明大小截断（`engine.rs` 的 `stream_to_file`）：声明了大小的任务，响应体超过声明值即中止，超出的那一段不写盘、不计进进度，已写的部分随即删掉，报 `SizeMismatch`。分片（含探测 Range 支持时下的首片）按请求的范围长度截断，服务端不认 Range、回整个文件时按声明的大小截断。删掉已写的部分是因为超长的分片可能恰好已写满整片长度，留着会被续传当成完整的分片复用。不分主机，凡声明了大小的任务都截断：超长的响应体原本也会在下完之后比大小时报 `SizeMismatch`、产物删掉，截断只是把这个必然的失败提前到多写之前，成功路径不变。没声明大小的任务不截断。
 - 带作用域的下载凭据（`petalfall-download` 的 `credential.rs`）：平台给出的 CurseForge CDN 地址，落樱下载时带上与 API 相同的 `x-api-key`。任务经 `DownloadTask::with_credential` 挂上 `DownloadCredential`，凭据自带作用域（`CredentialScope`）：`curseforge_cdn()` 只认 https 下的 `forgecdn.net` 及其全部子域。资源与平台整合包本体、Mod、整合包里的文件三条下载路径都挂这份凭据（`Petalfall::curseforge_credential`），只有一个例外：按文件编号拼出的地址探测与下载都不带 `x-api-key`（见下文「拼出的 CurseForge 地址」一条）。文件对象没给地址时补到的地址经 `FallbackUrl::into_task` 建任务，凭据按地址的来源挂：download-url 端点给的（`FallbackUrl::Endpoint`）与文件对象自带的地址同等对待、照常挂，拼出的（`FallbackUrl::Derived`）不挂。
 - 逐跳跳转：reqwest 跨主机跳转时只摘掉 Authorization、Cookie 等标准敏感头，自定义的 `x-api-key` 会被原样带到下一跳。所以带凭据的任务换用不自动跟随跳转的客户端（`petalfall_base::http::build_manual_redirect_client`，门面的 `http_manual`），由引擎逐跳跟随 301、302、303、307、308，最多 10 跳（`follow_redirects`）。每一跳、每个候选源各自判定带不带头，跳到作用域外的主机、改写到镜像时都不带。带了凭据的那一跳回 401 时报 `CredentialRejected`：不重试、不换源、不回退整文件、不记健康账，命令层报 `curseforge_key_rejected`。没带凭据的那一跳回 401 按普通状态码处理。整合包摘要的范围读取走同一套规则（`credentialed_get`）。
 - 拼出的 CurseForge 地址（`petalfall-modplatform` 的 `CurseForgeClient::derived_download_url`、`probe_derived_download`，`petalfall-core` 的 `resources.rs` 里的 `curseforge_fallback_url`）：作者关掉了第三方分发的文件，文件对象与 download-url 端点都不给地址，文件却仍在 CDN 上。设置 `download_restricted_curseforge_files` 开着时（默认关），端点也拿不到地址（403、404、空串或纯空白）才按 `https://edge.forgecdn.net/files/{编号整除 1000}/{编号除以 1000 的余数}/{转义后的文件名}` 拼出地址：余数不补零（9752012 落在 `9752/12`），不是取编号的前几位；文件名按 UTF-8 逐字节写成小写十六进制的 `%xx`，只有字母数字与 `-_.!*()` 原样保留，空格是 `%20`、加号是 `%2b`。编号小于 1000，或文件名为空、是 `.` / `..`、含 `/`、`\` 或控制字符时不拼，照旧报受限。这套规律是拿平台给出的地址逐字节核对出来的，平台没有承诺过，所以拼出的地址只是候选：下载前先探测，建任务时与端点给的地址同一个建法，照样带上大小与 sha1（资源与整合包两条路径经 `task_for_file_url` 取文件对象里的，Mod 那条经 `ModVersionInfo::task_for_url` 取版本信息里的），下载后的校验不变。开关关着时不拼地址、不发探测请求，行为与没有这项设置时相同。
   - 探测发一个 HEAD，跟随跳转看最终状态：2xx 算能下；401、403、404、410 算不能下，照旧报 `distribution_blocked`，走手动下载与认领；其余状态报 `Status`、传输失败报 `Http`，照常冒泡，不当成不能下：否则一次网络抖动就会让用户去手动下载本来能自动下的文件。可重试的（5xx、429、408、超时与连接类）照样退避重试，但比别的请求收得紧：每次尝试限时 10 秒，最多试 2 次。探测只取响应头，用不着长时限；它又挡在预览与导入前面，CDN 不应答时要尽快报错，不让用户干等。探测打的是 CDN，不经元数据请求的节流闸。用 HEAD 而不是带 Range 的 GET：`edge.forgecdn.net` 对带 Range 的请求回 404，会把能下的文件判成不能下。
   - 探测交回跟随跳转后的最终地址（`FallbackUrl::Derived` 装的就是它），之后的下载与整合包摘要的范围读取都对它发，不再碰拼出的地址：第一跳 `edge.forgecdn.net` 对带 Range 的请求直接回 404、不跳转，拿拼出的地址做范围读取要先被拒一次、再问一次跳转；跳转后的 `mediafilez.forgecdn.net` 对范围请求正常回 206。最终地址交回前先查主机：须在 https 下的 `forgecdn.net` 及其子域之内（与 `CredentialScope::curseforge_cdn()` 同一个范围）；与拼地址用的 CDN 根同源的也放行，这一条只在测试把 CDN 根换成本地服务器时用得上。跳到别处时报 `Status`（地址是跳到的那一个），不把用户的下载带到平台之外的主机。
   - 探测与下载都不带 key：这些文件的作者没有开放第三方分发，不该以落樱那把 key 的名义去取。任务不挂凭据，走共享客户端；探测时由 reqwest 自动跟随 `edge.forgecdn.net` 到 `mediafilez.forgecdn.net` 的跳转；reqwest 跟随跳转时不摘自定义头，请求上本来就没有这个头，也就不会被带到下一跳。平台整合包摘要读这样的包本体时，范围读取同样走共享客户端、不带 key。
+- 排查日志：启动器日志默认只记 INFO 及以上（`logging.rs` 的 `petalfall=info`），诊断包里查下载失败只能靠这一级的几行，所以：
+  - 测速得出结论时记一行 INFO「下载源测速完成，按首字节时间排定先后」：`probes` 是各源按探测先后的时延（测不出为 `None`），`order` 是排定的先后；各源都测不出时那条 WARN 带上兜底顺序 `order`。读缓存不记。测不出的源各记一行 INFO 说明原因：非 2xx（状态码，以及对端地址与类别，见下）、请求失败（原因链）、超时（时限）。一轮测速只有几个源，不是逐文件。
+  - 换源、确定性终止、回到慢源后仍失败、分片失败、分片回退与整文件回退、探测最终地址失败这几条日志的 `error` 经 `error_with_causes` 带上整条原因链：连接被重置、连接超时这类系统错误（`os error 10054`、`10060`）在里层，只记最外层时只看得到「HTTP 请求失败」。元数据与 Java 运行时清单的换源告警同样带原因链。
+  - 出错的连接拿得到对端地址时，这几条日志另带 `remote`（地址）与 `remote_kind`（类别）。对端地址存在 `Error::Request` 的 `remote` 里，不进 Display，界面与命令层的原因链不变；只有响应头已到、读响应体时断开才有，连不上、TLS 握手失败时 reqwest 不给地址，两个字段都不出现。直连时是下载服务器，走代理时是代理。诊断包按脱敏规则 12 把回环以外的地址换成 `<IP>`，类别里不含地址、留得下来，凭它分清连接落在了哪里（`peer_kind`）：`loopback` 是本机的代理；`private` 判定同 `net_guard::is_lan_ip`，是局域网里的代理或路由器；`fake_ip_range` 是 `198.18.0.0/15`，这一段不在公网上路由，假 IP 模式的代理默认把域名都解析到这里；其余为 `public`。IPv4 映射的 IPv6 地址按 IPv4 归类。
+  - 每批结束记一行 INFO「批量下载结束」：文件数、成功、失败、救回、收尾重试轮数、有效与实传字节、耗时（`elapsed_ms`）。单个文件成功不记 INFO。
 
 ### 账户续期
 
 启动前与账户页手动刷新共用一套续期：微软账户的 Minecraft 令牌过期才用 refresh token 重走令牌链，外置账户先校验令牌、无效再刷新。同一账户的续期按账户排队（`core/auth.rs` 的续期闸，键是数据目录加账户 uuid，不同凭据库的同名账户互不等待），进队后以账户库里此刻的凭据为准，两边不会拿同一份旧令牌各刷一次、后到的一方被服务器拒掉。服务器判定凭据失效时，只有库里仍是被拒的那一份才把账户落成 `expired`：等回音期间用户重新登录过，新凭据不受影响。
 
-手动刷新外置账户时先校验令牌：仍有效就只从会话服务器更新角色名与皮肤、记一次验证时刻，不轮换令牌（刷新会让正在运行的游戏手里的旧令牌当场作废）；失效才刷新。校验本身遇到服务故障（`ServiceUnavailable`）时照实报错，不接着刷新，令牌与账户库都不动。档案取不到（连不上、服务器出错）时角色名与皮肤保持原样，角色在服务器上已不存在（204）时才清掉皮肤，刷新令牌那条路同样如此。
+手动刷新外置账户时先校验令牌：仍有效就只从会话服务器更新角色名、皮肤与披风、记一次验证时刻，不轮换令牌（刷新会让正在运行的游戏手里的旧令牌当场作废）；失效才刷新。校验本身遇到服务故障（`ServiceUnavailable`）时照实报错，不接着刷新，令牌与账户库都不动。档案取不到（连不上、服务器出错）时角色名、皮肤与披风保持原样，角色在服务器上已不存在（204）时才把皮肤与披风一起清掉，刷新令牌那条路同样如此。
 
 续期联网的部分跑在独立任务里（`Petalfall::renew_detached`）：排闸、读库、联网、落盘一口气做完，续期闸也由任务持有。调用方被取消（快照上的取消令牌触发，或 future 被丢弃）时立刻以 `cancelled` 返回，续期照样跑完落盘：外置刷新与微软令牌链一发出请求，服务器那边的旧凭据就可能作废，新凭据只在回音里。所以续期用的微软令牌链不挂取消令牌（设备码登录仍挂）；已经取消了才来的续期不开始。服务故障的退避重试同样在这个任务里跑完，调用方取消时不等它，排在后面的续期等它结束才读库。
 
@@ -121,9 +152,9 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 启动器开着时还会在后台提前续期（`Petalfall::renew_current_ahead`，由外壳的 `renew_ahead_in_background` 驱动）：打开时查一次，之后每 15 分钟查一次，当前账户是微软账户、没被判定要重新登录、Minecraft 令牌 30 分钟内到期时就续。令牌只有一天的有效期，令牌链又是串行的几次 HTTPS 往返，不提前续的话一天玩一次的人每次点启动都要先等几秒。外置账户不提前续：令牌有没有失效在本地看不出来，启动时无论如何要校验一次。后台续期与启动前、手动刷新排同一把续期闸，点启动时后台正在续，启动等它落盘后直接用新令牌；后台续不了只记日志，启动时照常再续，失败按上面的失败码报给玩家。提前量（`RENEW_AHEAD_WITHIN`）与检查间隔（`RENEW_AHEAD_CHECK_EVERY`）都在 `core/auth.rs`，编译期断言提前量大于间隔，两次检查之间令牌才不会过期；两边的判定都扣同一个 60 秒余量，互相抵消。
 
-后台改写了账户记录之后，门面发一条账户变更通知（`core/auth.rs` 的 `AccountChanges`，广播通道挂在门面上随快照共享），外壳开机时在任何后台续期之前订阅，转成 `petalfall://account-changed` 推给前端，负载是改了的账户 uuid（`events.rs` 的 `forward_account_changes`）；通知积压、有几条被挤掉时负载的 uuid 为 null，前端整份重读账户列表，所有账户的皮肤查询都失效重取。发通知的是界面不知情的三处：后台提前续期续成了，或把账户判成要重新登录；启动前的验证与续期联网改写了记录（续出新令牌、名字与皮肤，记下验证时刻，或落成失效）；启动时外置令牌校验有效，在后台顺带取一次角色档案，名字或皮肤变了才发。账户页的刷新、登录、切换与删除由界面发起，做完就重读，不发。前端收到后重读账户列表，并让这个账户的 `skin:<uuid>` 失效重取，档案后来取到的皮肤与改过的名字不必等手动刷新、重新登录或重启。
+后台改写了账户记录之后，门面发一条账户变更通知（`core/auth.rs` 的 `AccountChanges`，广播通道挂在门面上随快照共享），外壳开机时在任何后台续期之前订阅，转成 `petalfall://account-changed` 推给前端，负载是改了的账户 uuid（`events.rs` 的 `forward_account_changes`）；通知积压、有几条被挤掉时负载的 uuid 为 null，前端整份重读账户列表，所有账户的皮肤查询都失效重取。发通知的是界面不知情的三处：后台提前续期续成了，或把账户判成要重新登录；启动前的验证与续期联网改写了记录（续出新令牌、名字、皮肤与披风，记下验证时刻，或落成失效）；启动时外置令牌校验有效，在后台顺带取一次角色档案，名字、皮肤或披风有一样变了才发。账户页的刷新、登录、切换与删除由界面发起，做完就重读，不发。前端收到后重读账户列表，并让这个账户的 `skin:<uuid>` 失效重取，档案后来取到的皮肤、披风与改过的名字不必等手动刷新、重新登录或重启。
 
-启动时的那次档案同步（`sync_authlib_profile_in_background`）不在启动的关键路径上：校验通过、记下验证时刻就往下走，同步在独立任务里跑，取不到档案、写不回去都只记 warn。校验有效时不刷新令牌，不顺带取的话，登录时没取到档案的外置账户要等令牌失效才换上真皮肤。同步只改名字与皮肤，不碰状态与验证时刻：同步期间别处的刷新判了令牌失效，也不会被它改回正常。同一账户同一时刻只跑一份（`PROFILE_SYNCS`，键与续期闸相同），连着点几次启动不会叠出几个档案请求；它不排续期闸，慢吞吞的档案接口挡不住下一次启动。
+启动时的那次档案同步（`sync_authlib_profile_in_background`）不在启动的关键路径上：校验通过、记下验证时刻就往下走，同步在独立任务里跑，取不到档案、写不回去都只记 warn。校验有效时不刷新令牌，不顺带取的话，登录时没取到档案的外置账户要等令牌失效才换上真皮肤。同步只改名字、皮肤与披风，不碰状态与验证时刻：同步期间别处的刷新判了令牌失效，也不会被它改回正常。同一账户同一时刻只跑一份（`PROFILE_SYNCS`，键与续期闸相同），连着点几次启动不会叠出几个档案请求；它不排续期闸，慢吞吞的档案接口挡不住下一次启动。
 
 后台续期因网络或登录服务故障（`Http`、`ServiceUnavailable`）失败时，原错误留在进程里，排在它后面等闸的启动拿到闸后取走直接报，不再从头重试一轮：网络卡住时一轮带退避重试的令牌链要跑上一分钟，再来一轮玩家就要等两分钟，结论多半一样。只认启动开始排队之后才失败的那一次，更早的失败那时没人在等，启动照常自己续。排队期间被取消的启动，它留在闸前的那次续期拿到闸也不开始，不取走这个错误，留给后面还在等的启动。其余失败（凭据失效等）照常返回给外壳记日志。
 
@@ -132,6 +163,126 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 启动时账户验证单列为第 0 阶段「验证账户」。要联网时（微软令牌已过期，或外置账户）会话日志先写一行在续期或在校验，结束时把排队等别的续期与自己联网分开写用时，没完成的写「账户验证未完成」；沿用了后台刚失败的结果时写明没有再联网。令牌链每一步的用时、要退避重试的失败记在启动器日志里，是否重试由重试机制回调告知（`retry_async_notify`），日志里不出现令牌。
 
 微软令牌端点回 `interaction_required` / `consent_required` 等需要用户在浏览器里操作的错误判为需要重新登录，回 `temporarily_unavailable` 按退避重试，退避用完报 `ServiceUnavailable`。外置账号密码认证回 429 时，带 Yggdrasil 错误体的原样报出且不重试（登录弹窗要原位显示服务器的说明），没有错误体的才算服务故障；刷新、校验的 429 一律算服务故障。启动前续期的失败只有五种给启动失败码：凭据失效（`ReloginRequired`）给 `account_relogin`，连不上（`Http`）给 `account_refresh_network`，登录服务故障（`ServiceUnavailable`：微软或外置验证服务器回 5xx、429，退避重试过仍不行）给 `account_service_down`，应用未获批准（`AppNotApproved`）给 `account_app_not_approved`，这个版本没有 `client_id`（`MsaClientIdMissing`）给 `account_client_id_missing`；`account_refresh_network`、`account_service_down` 不碰账户库，账户还是好的，可以稍后重试或先以离线方式进单人；`account_app_not_approved`、`account_client_id_missing` 同样不碰账户库，但换一个已获批准的 `client_id` 或填上一个才能解决，重试多少次都一样，也不放行以离线方式进单人。封禁、未购买、响应解析不了、凭据库读写失败、取消都不是重新登录能解决的，按账户错误码与原文原样报出。读外置验证服务器元数据失败时同理：连不上给 `account_refresh_network`，根地址回 5xx、429 报 `ServiceUnavailable`，给 `account_service_down`，都记进账户失败、可以以离线方式进单人；回别的非 2xx 或内容不对是 `NotYggdrasilServer`，按账户错误码原样报出。查 authlib-injector 最新构建与预取元数据不走下载池，各自包上取消令牌，点取消不用等连接超时。
+
+### 更换皮肤
+
+微软与外置登录账户可以在账户页换皮肤：上传一张本机 PNG，或恢复默认皮肤（外置登录是清除皮肤）。离线账户没有可写的档案服务，游戏按 UUID 自己定默认皮肤，不出入口；已失效的账户要先重新登录，同样不出。门面再查一次，这两类报 `SkinChangeRefused`，命令层给 `invalid_argument`，`detail` 为 `{ field: "accountUuid", reason, uuid }`，`reason` 取 `offline`、`expired`。
+
+写接口在 `petalfall-auth`，两边共用的部分在 `texture.rs`：
+
+- 正版：`POST {minecraft_base}/minecraft/profile/skins`，multipart 两段 `variant`（`classic` / `slim`，`skin_variant` 与读档案的体型映射互逆）与 `file`；恢复默认是 `DELETE {minecraft_base}/minecraft/profile/skins/active`。Bearer 为 Minecraft 令牌。
+- 外置：`PUT {API 根地址}api/user/profile/{无连字符的 uuid}/skin`，multipart 两段 `model`（细臂 `slim`、宽臂空串）与 `file`；清除是对同一路径 `DELETE`。Bearer 为 access token。
+- 文件段固定文件名 `skin.png`、`Content-Type: image/png`（`png_part`）：规范允许服务器拿文件名当备注（有的皮肤站用作衣柜里的材质名），本地文件名常带真名，不发。请求体用 reqwest 的 `multipart` 特性拼，不手写。
+- 回音（`WriteReply`）：2xx 且正文是档案（只有正版给）为 `Profile`，带整份档案（`MinecraftProfile`：此刻启用的皮肤与披风，以及拥有的全部披风）；2xx 而正文不是档案（外置规范的 204，正版的空正文）为 `Accepted`；401 为 `Unauthorized`。其余走错误：发送失败与超时为 `Http`；429 为 `RateLimited`，先于 5xx 判，不并进 `ServiceUnavailable`；5xx 为 `ServiceUnavailable`；正版 403 且正文含 Invalid app registration 为 `AppNotApproved`（与 Xbox 登录那一步同一认法），别的非 2xx 正文带 `errorMessage` 或 `error` 为 `TextureRejected`（带服务器原文），都没有为 `Response`（`HTTP {状态码}`）；外置的非 2xx 正文是 Yggdrasil 错误格式时为 `Yggdrasil`，否则为 `Response`。
+
+写请求只发一次：不经 `retry_async`，也不经令牌链的退避重试。皮肤接口没有事务，重发就是再换一次，外置站点可能再扣一次积分、往衣柜里再存一张；对 Mojang 成批地收 429 还可能被临时封禁。每次写请求另设 30 秒的整体时限（`SKIN_WRITE_TIMEOUT`）：共享客户端只限连接与两次读取的间隔，服务器一点点回字节时请求可以一直不结束，而写请求占着这个账户的续期闸。401 时至多再发一次：正版用 refresh token 重走一次令牌链后重发，第二次仍是 401 报 `Response`，detail 为 `HTTP 401`；外置先校验令牌，仍有效时报 `Response`，detail 为「验证服务器拒绝了令牌（HTTP 401）」，不刷新：刷新会让正在运行的游戏手里的旧令牌当场作废；失效才刷新后重发，第二次仍是 401 同样报它。这几处 `Response` 的 context 按动作写「更换皮肤」或「恢复默认皮肤」。
+
+`Petalfall::change_skin`（`core/auth/skin_change.rs`）与续期排同一把闸：和续期一样在独立任务里跑（`renew_detached`），排这个账户的续期闸（键同样是数据目录加账户 uuid），进闸后先看冷却（见下文），再读库、确保令牌、发写请求、读回、写回一口气做完。确保令牌照续期的做法：正版的 Minecraft 令牌过期才重走令牌链；外置先校验，无效才刷新，刷新照常经外置令牌轮换的闸登记，退出已关闸时报 `cancelled`。同一账户的启动、后台提前续期与手动刷新都排在它前后，不会拿同一份令牌各刷一次；调用方被取消时同续期一样先以 `cancelled` 返回，任务照样跑完写回。闸内的续期遇到凭据失效照续期的规矩把账户落成 `expired` 并报 `ReloginRequired`；写请求本身的失败一律不判令牌失效，不走被拒令牌的判定与落 `expired`：外置站点积分不够时也回 403 `ForbiddenOperationException`，原样报 `Yggdrasil` 错误，账户状态仍是正常。换皮肤的失败也不记进后台续期留给启动取走的失败（`AHEAD_FAILURES`），之后的启动照常自己续。换皮肤由界面发起，不发 `petalfall://account-changed`。
+
+外置账户上传前再读一次会话档案，`uploadableTextures` 不含 `skin` 时报 `TextureUploadNotAllowed`，不发写请求；清除不查。`skin_upload_options` 回答这个账户能传什么，不排续期闸：正版恒为 `{ skin: true, cape: false }`，不联网（Mojang 没有上传披风的接口，正版只能在已拥有的披风里切换，见「披风」）；外置读一次会话档案的 `uploadableTextures`（逗号分隔的 `skin`、`cape`，属性不存在时按规范是都不能传），角色不存在时两项都为 false。
+
+429 之后按账户冷却。`RateLimited` 的 `retry_after` 只认 `Retry-After` 的非负整数秒（`retry_after_secs`），HTTP 日期写法与缺省为 null。门面收到后给这个账户（键同续期闸）记一段冷却，服务器给了秒数按它，没给按 120 秒（`SKIN_COOLDOWN_DEFAULT`）；冷却期内再换直接报 `RateLimited`，`retry_after` 是剩下的秒数（向上取整，界面不会在到期前放开按钮），`step` 按这次的动作写「更换皮肤」或「恢复默认皮肤」，一个请求都不发。冷却在拿到续期闸之后才看：排在一次被限流的写请求后面的那次，拿到闸时冷却已经记下，同样不发。冷却表只在内存，重开即清：它只为限流期间不再撞上去，丢了的代价是多收一次 429，不值得落盘。前端在 `changeSkin` 收到 `RateLimited` 时按同一个默认值算出到期时刻（`state/skin-change.ts` 的 `rateLimitedUntil`），按账户记在状态层（`useSkinCooldownUntil`），这个账户换成功一次即清；弹窗关掉再打开、或从通知里换回上一张时撞上限流，到期之前弹窗的「上传」与「恢复默认皮肤」都不可用，写着剩余秒数。
+
+结果按读回的档案判定，回音是档案时直接拿它判，`Accepted` 与超时、断开（`Http`）都读回一次档案（正版 `GET /minecraft/profile`，经令牌链同样的重试；外置读会话档案）。上传算已生效：读回的地址非空且不同于换之前，或地址相同而草稿与旧皮肤缓存的像素相同（同一张图再传一次；规范要求材质地址按内容取名，换图必换地址）。恢复默认算已生效：读回没有皮肤，或地址不同于换之前。
+
+- 回音是档案或 `Accepted`：已生效就写回账户记录；没生效或读回失败照样报成功并带 `stale`，记录里的皮肤不动，结果里的账户从库里重读一次（这期间账户被删时为空，`notes` 同时带 `stale` 与 `account_removed`）。服务器已经收下了图，只是读回的档案落后，或站点没按规范换地址，下次刷新或续期自然换上；前端另弹一条说明。
+- 回音是 `Http`：读回确认已生效就报成功，否则报 `Http`，context 改成「更换皮肤：未能确认是否已更换，已重新读取档案」（恢复默认时为「恢复默认皮肤：未能确认是否已恢复，已重新读取档案」），原因链沿用原来那个网络错误，`detail.network` 照常。
+- 收到 `RateLimited` 时记下冷却再原样报出；其余错误原样报出。
+
+写回用 `update_credential_account`，外置连同角色名一起按读回的会话档案更新。等回音期间账户被删时不写回、不报错，结果里的账户为空，库里不会冒出一个复活的账户。启动时的外置档案同步（`sync_authlib_profile_in_background`）不排续期闸，与上传撞在一起时可能把它先读到的旧皮肤写回去；下次刷新或同步就恢复，不为它另加机制。
+
+本机图片先由 `prepare_skin_file`（`petalfall-core` 的 `art/skin_file.rs`）做成草稿，上传只发草稿的字节：
+
+- 大小先看文件元数据，超过 1 MB（`MAX_SKIN_FILE_BYTES`，与下载远程皮肤的上限相同）不读就拒；读时多读到一个字节也按超限拒。
+- 格式按文件头认，不是 PNG 报 `unsupported_format`，改了扩展名的 JPEG、WebP 在这里拦下；尺寸只读头部，不是 64 × 64 或 64 × 32 报 `bad_size`，不解码：头部可以声明任意大的尺寸。
+- 在 64 × 64、1 MB 的解码限额内解码，转成 RGBA8 后重新编码，产物只有 IHDR、IDAT、IEND，图片里的文字块、EXIF、ICC 这类附加信息不会发出去。
+- 给界面的体型建议：64 × 32 是旧格式，恒为宽臂；64 × 64 看宽臂才有、细臂用不到的那几块手臂像素，有不完全不透明的或全是纯黑时判细臂，否则宽臂。头像叠不叠帽子层的规则同远程皮肤。
+
+草稿登记在外壳托管的材质服务里（`TextureService::register_draft`），键是 PNG 字节的 SHA-1，只留最近 8 张，同一张再登记挪到最新。换完之后命令层把换下的那张从皮肤缓存（`skins/<sha1(地址)>.png`）原样登记成这个账户的「上一张」（`hold_previous`）：每个账户一格，不进草稿的轮换，键同样是字节的 SHA-1，换回上一张就是把这个键交回 `upload_skin`。旧地址的缓存要到下次启动的清理（只留各账户此刻的皮肤地址）才删，换完再读与换之前读是同一份，门面因此不用持有外壳那份材质服务。草稿表、上一张、冷却与外置的上传能力都只在内存：不落盘、不新增文件或目录，账户记录的形状与数据格式号都不变；进程退出即失效，换回上一张只在本次运行内可用。
+
+材质协议的 `/draft/<40 位小写十六进制>.png` 答草稿表与各账户的上一张：认得的键回 200 `image/png`，不认得 404，键不合规 400。键是字节的哈希，同一个键永远是同一张图，沿用协议统一的 immutable 缓存头。页面拿不到图片字节，预览经这条路径取；命令只收草稿键，页面无法把任意本机文件发往远端。
+
+命令（`commands/skins.rs`）：
+
+| 命令 | 出参 |
+| --- | --- |
+| `prepare_skin_file(path)` | `{ key, format, suggested_model, hat }`，`format` 取 `modern`、`legacy`，`suggested_model` 取 `wide`、`slim` |
+| `skin_upload_options(accountUuid)` | `{ skin, cape }` |
+| `upload_skin(accountUuid, draftKey, model)` | `{ skin, previous, notes }` |
+| `reset_skin(accountUuid)` | 同 `upload_skin` |
+
+`skin` 是换完之后这个账户画哪张，规则同 `skin_info`（这一步顺带把新皮肤下进缓存，下次再换时它就能当上一张），账户已被删时为 null。`previous` 按 `kind` 分三种：`skin`（带 `key` 与 `model`，可以换回）、`default`（之前没有皮肤，换回就是恢复默认）、`unavailable`（旧皮肤的缓存不在或不合规，只能恢复默认）。`notes` 取 `stale`（服务器收下了，读回的档案还不是新皮肤）与 `account_removed`（换好了，账户在等回音期间被删，没有写回）。
+
+参数错误都是 `invalid_argument`，`detail` 为 `{ field, reason }`：
+
+| `field` | `reason` |
+| --- | --- |
+| `path` | `not_absolute`（命令层判）；`unreadable`、`too_large`、`unsupported_format`、`bad_size`（另带 `width`、`height`）、`decode_failed` |
+| `draftKey` | `unknown_draft`：草稿表与这个账户的上一张里都没有这个键 |
+| `model` | `slim_needs_modern`：64 × 32 的旧格式配了细臂，前后端都拒，不去试探服务器 |
+| `accountUuid` | `offline`、`expired`（另带 `uuid`）：`skin_upload_options`、`upload_skin`、`reset_skin` 三条都会报 |
+
+重新编码失败是启动器自己的问题，报 `internal`，`detail.reason` 为 `encode_failed`，不带 `field`。账户不存在报 `AccountNotFound`。新增的三个账户错误码都不重试：
+
+| 码 | 什么时候报 | `detail` |
+| --- | --- | --- |
+| `RateLimited` | 写接口回 429，或这个账户还在冷却期内 | `{ step, retry_after }`，`retry_after` 是秒数或 null；不带 `detail.network`：这是服务器在拒绝，不是本机连不上网 |
+| `TextureRejected` | 正版材质服务拒绝了这次更换皮肤或披风（非 2xx 且正文带 `errorMessage` 或 `error`，例如切换一件这个账户没有的披风） | `{ status, error, error_message }`，`error` 可为 null，`message` 带服务器原文 |
+| `TextureUploadNotAllowed` | 外置验证服务器的 `uploadableTextures` 不允许从落樱上传这种材质 | `{ texture }`，取 `skin` 或 `cape` |
+
+前端经 `state/skin-change.ts` 碰后端，不进 `store.ts`：`changeSkin` 换好后让 `skin:<uuid>` 失效，账户页舞台、标题栏账户胶囊与主页问候卡各自重取、交叉淡化换上新皮肤，发起的弹窗已关也照做；`ReloginRequired`、`AppNotApproved`、`MsaClientIdMissing` 与刷新账户信息同样分流（前者关弹窗并重读账户列表，后两者弹带「打开设置」的通知），其余失败原样抛给弹窗。`useSkinChanging` 给入口按钮的进行中状态。立绘的皮肤来源多一种 `draft`（`art/skin/layout.ts`），地址由 `mc/art.ts` 的 `draftSkinUrl` 拼出。
+
+### 披风
+
+账户记录多一个可选字段 `cape`（`CapeRef { url }`：档案里此刻启用的披风），登录、续期、手动刷新与外置档案同步时和皮肤一起从档案重新算出：正版取档案 `capes[]` 里第一件 `state` 为 `ACTIVE` 的，外置取 `textures` 属性里的 `CAPE`；档案里没有披风时为 None。一次读档案得到的皮肤与披风在认证层与门面之间以 `ProfileTextures` 传，写回时两样一起更新。离线账户没有披风，不查，也没有任何披风入口。
+
+`cape` 带 `#[serde(default)]`、为 None 时不写出。号为 1、不认识它的版本读得了新凭据库，保存一次会丢掉它，下次读档案时补回（正版在续期或手动刷新时，外置在启动时的档案同步或手动刷新时），这段时间立绘不画披风。它丢了能从远端重新取回，按「数据格式号」的判定不加号，快照样本照新形状更新。`petalfall-auth` 的 `data_format_snapshot.rs` 里留着一份加披风之前的结构，`credentials_written_now_are_read_by_versions_without_cape` 证明它读得了现在写出的凭据库，再序列化一次（模拟旧版本保存）之后现在的版本照常读出、`cape` 为 None、其余字段不变。
+
+写接口在 `petalfall-auth`，与换皮肤共用同一个写请求助手：只发一次、整体时限 `SKIN_WRITE_TIMEOUT`、回音与错误映射同换皮肤（见「更换皮肤」）。
+
+- 正版：Mojang 没有上传披风的接口，只能在这个账户已拥有的几件里切换。显示一件是 `PUT {minecraft_base}/minecraft/profile/capes/active`，JSON 正文 `{"capeId": <id>}`（`show_cape`）；不显示披风是对同一路径 `DELETE`（`hide_cape`）。Bearer 为 Minecraft 令牌，2xx 回整份档案。切换一件这个账户没有的披风时 Mojang 回 400，报 `TextureRejected` 带原文。
+- 读拥有的披风：`fetch_minecraft_profile` 读一次完整档案（`MinecraftProfile`：名字、此刻的皮肤与披风、拥有的全部披风 `OwnedCape { id, alias, url, active }`），与令牌链的「获取游戏档案」同一请求、重试与错误映射。`state` 既不是 `ACTIVE` 也不是 `INACTIVE` 的照样列出，算没在穿，记一条 warn。
+- 外置：`PUT {API 根地址}api/user/profile/{无连字符的 uuid}/cape`，multipart 只有 `file` 一段，文件名固定 `cape.png`、`Content-Type: image/png`，理由同皮肤的 `skin.png`；清除是对同一路径 `DELETE`。规范规定成功回 204。
+
+门面的 `set_cape`（正版）、`upload_cape`、`reset_cape`（外置）与换皮肤走同一套流程：排这个账户的续期闸，进闸后看冷却，读库并拒离线与已失效，再拒账户类型对不上的（`SkinChangeRefusal::UnsupportedAccount`：正版没有上传、清除披风的接口，外置没有拥有的披风可选），确保令牌，写请求只发一次，401 至多再发一次，回音是 `Accepted` 或超时、断开时读回档案判定，写回用 `update_credential_account`，等回音期间账户被删时不写回、结果带 `account_removed`。写请求的失败同样不判令牌失效：外置站点积分不够时回的 403 `ForbiddenOperationException` 原样报出。冷却与换皮肤共用这个账户的同一格：披风收到 429 之后，冷却期内同一账户换皮肤也一个请求都不发，反过来同样，否则换个材质就能再撞一次限流。判定：
+
+- 切换：回音或读回的档案里，此刻启用的那件的 id 等于所求算已生效；不显示披风时，档案里没有启用的披风算已生效。
+- 上传：进闸后再读一次会话档案，`uploadableTextures` 不含 `cape` 时报 `TextureUploadNotAllowed`（`texture` 为 `cape`），一个写请求都不发。204 之后读回会话档案：披风地址非空且不同于换之前算已生效；「换之前」取这次查 `uploadableTextures` 时读到的那件，不取库里记的（库里的可能为空或已过时，拿它比会把读回的旧披风当成新换上的）；地址没变时拿草稿与旧披风缓存比像素，相同（同一张图再传一次）算已生效，不同带 `stale`。
+- 清除：不查 `uploadableTextures`；读回的档案仍有披风时带 `stale`。
+
+正版拥有的披风由单独的命令 `list_owned_capes` 读，不扩 `skin_upload_options` 的形状：它要联网读档案、还要下预览图，分开之后弹窗的皮肤区先出来，披风区自己显示加载。它只读：令牌过期时先经 `ensure_account_fresh` 续期，读一次档案，不写回账户，账户上的 `cape` 仍由续期与刷新更新。
+
+远程披风的取用与皮肤同一套做法：材质服务按地址的 SHA-1 缓存在 `cache/capes/<sha1>.png`（`TextureService::cape_info`，下载时限与大小上限同皮肤，原子落盘），登记给材质协议的 `/cape/<40 位小写十六进制>.png`：认得的键回 200 `image/png`，没登记 404，键不合规 400，沿用协议统一的 immutable 缓存头。只认 64 × 32（`image_rules::validate_cape`）：高清披风、22 × 17 的旧披风与动画披风不画，记 warn。下载、校验、落盘任何一步失败都记 warn，这次回答不带披风，界面就不画；原版没有默认披风，不兜底。拥有的披风的预览经 `cape_infos` 并发准备，进同一个目录。启动时的缓存清理（`prune_capes`）只留各账户 `cape.url` 对应的文件和本次运行里已登记过的文件，拥有但没在穿的那几件的预览在下次启动时删掉，下次打开弹窗再下：清理排在选材质源之后，这几秒里打开弹窗登记的预览，前端已经拿着键，删了文件取图就是 404。准备披风持 `capes_io` 的读锁、清理持写锁，免得一张刚落盘还没登记的披风被当成没人用的删掉；账户库读不了时皮肤与披风的缓存都不清。
+
+本机披风图由 `prepare_cape_file` 做成草稿，与 `prepare_skin_file` 同一条管线（先看大小、按文件头认格式、只读头部尺寸、在限额内解码、转 RGBA8 重新编码），尺寸只收 64 × 32，报错原文写「披风」。草稿进与皮肤同一张草稿表，不打种类标签：64 × 32 的图既是合法的旧格式皮肤也是合法的披风。上传时 `cape_draft_bytes` 按登记时记下的尺寸再核一次，不解码：认不出键报 `unknown_draft`，不是 64 × 32（例如拿 64 × 64 的皮肤草稿来传披风）报 `bad_size`。预览同样经 `/draft/` 取。披风没有「换回上一张」：正版切换本身一次点击就能换回，外置清除前有二次确认。
+
+命令（`commands/capes.rs`）：
+
+| 命令 | 出参 |
+| --- | --- |
+| `list_owned_capes(accountUuid)` | `[{ id, alias, active, preview }]`，`alias` 档案没给时为 null，`preview` 为 `{ sha1 }`，预览没下下来时为 null |
+| `set_cape(accountUuid, capeId)` | `{ notes }`，`capeId` 为 null 即不显示披风 |
+| `prepare_cape_file(path)` | `{ key }` |
+| `upload_cape(accountUuid, draftKey)` | `{ notes }` |
+| `reset_cape(accountUuid)` | `{ notes }` |
+
+`notes` 的取值同换皮肤。结果不带皮肤信息：前端成功后让 `skin:<uuid>` 与 `capes:<uuid>` 失效，立绘按重取的皮肤信息换上新披风，命令层不必拼装 `skin_info`。
+
+参数错误同样是 `invalid_argument`，`detail` 为 `{ field, reason }`：
+
+| `field` | `reason` |
+| --- | --- |
+| `accountUuid` | `offline`、`expired`（同换皮肤）；`unsupported_account`：账户类型不对，`list_owned_capes`、`set_cape` 只收正版，`upload_cape`、`reset_cape` 只收外置。三者都由门面的 `SkinChangeRefused` 报出，另带 `uuid` |
+| `draftKey` | `unknown_draft`；`bad_size`（另带 `width`、`height`）：草稿不是 64 × 32 |
+| `path` | 同 `prepare_skin_file`，`bad_size` 指不是 64 × 32 |
+
+账户不存在报 `AccountNotFound`，账户与服务的失败（`RateLimited`、`TextureRejected`、`TextureUploadNotAllowed` 等）同换皮肤。
+
+前端：「更换皮肤」弹窗在皮肤区下方挂披风区（`pages/accounts/CapeSection.tsx`），披风与皮肤各自生效，不绑在同一次确认里。正版列出拥有的披风（`art/skin/CapeSwatch.tsx` 画的正面小图加名字，当前那件标出）和「不显示披风」，点一项发一次 `set_cape`；列表由 `state/queries/capes.ts` 的 `useOwnedCapes` 读，键 `capes:<uuid>`。外置按 `skin_upload_options` 的 `cape` 决定：不许时整区置灰并写明原因；许时给「选择图片」（`FILE_KINDS.cape`，弹窗的文件拖放归皮肤，披风只走选择）、草稿小图、「上传披风」与要二次确认的「清除披风」。账户类错误的分流与 429 冷却的显示同换皮肤。
+
+换皮肤、换披风、读披风列表与读 `skin_upload_options` 遇到 `ServiceUnavailable` 时，界面写的是「皮肤服务暂时不可用」：这个错误码与登录共用，后端原文说的是登录服务，所以由 `state/skin-change.ts` 与 `state/queries/capes.ts` 经 `state/errors.ts` 的 `asSkinServiceError` 记下是这一类操作，`describeError` 据此取句。错误码、原文与 `detail` 不变，「复制错误信息」里仍是后端原文。
+
+立绘（`AccountFigure`，账户页舞台与主页问候卡）画披风，头像（`AccountAvatar`）不画，也不请求 `/cape/`；人偶身上不画披风。披风是身后一个 10 × 16 × 1 的盒子，按 64 × 32 的披风图取 UV。它垂直挂着，不画游戏里静止时约 6 度的后倾，并比游戏里往后挪 0.25 像素让开外层衣服：这样 z = -2.25 这个平面恰好把披风与身体、四肢分开，看到背面时披风画在身体与四肢之后、头之前，否则最先画，不用逐面排序。披风位图与皮肤一起落定，只交叉淡化一次；取不到或不是 64 × 32 时不画，同一地址只告警一次。
 
 ### 安装、补全与启动的约定
 
@@ -156,9 +307,16 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 游戏输出单行最多保留 64 KB（`petalfall_launch::process::MAX_LINE_BYTES`），超出部分丢弃，并在这一行末尾注明丢了多少字节；会话日志、崩溃判定缓存与界面三处同源。切在 UTF-8 字符中间时退到字符前。
 - 游戏 stdout 上的 log4j XML 事件在读取端逐行还原成普通日志行：`petalfall-launch` 的 `process.rs` 的读取循环把 stdout 的每一行交给 `log4j_xml.rs` 的 `Log4jXmlDecoder`，边读边吐，不等事件结束（游戏随时可能死在事件中间）。版本 JSON 的 `logging.client` 配置让控制台走 XML 布局，同一份配置带着 Log4Shell 的缓解，不能去掉，只能在读取端解开，否则日志页满屏是标记、级别也读不出（级别写在事件属性里）。一条事件的消息还原成 `[线程/级别]: 正文`，与 `logs/latest.log` 同形，级别推断与崩溃规则都认它；事件的时间不还原，每行本来就带读到它的时刻。不走 XML 布局的输出（Forge 自带的日志配置、JVM 或 Mod 直接往 stdout 打的行）原样通过。stderr 不解码。会话日志、崩溃判定缓存与界面三处拿到的都是还原后的文本。
 - 游戏进程的 `PATH` 前面依次是 java 所在的目录与本版本的 natives 目录：LWJGL 2 用 `String.getBytes()` 把 OpenAL 的绝对路径交给 `LoadLibraryA`，而启动器传 `-Dfile.encoding=UTF-8`，路径含中文就对不上系统代码页，它最后才按裸文件名走系统的 DLL 搜索路径；这条路也没有的话游戏不报错，直接进无声模式。
+- 加载器版本复用继承链根的 natives 目录（`versions/<链根>/<链根>-natives`，外壳经门面的 `natives_dir_for` 取得），以同一个原版为基底的几个实例可以同时运行，共用这一个目录。第 5 阶段「解压本地库」先看它是否正被另一局用着（`LaunchRequest::others` 的 `natives_holder`，按 `same_path` 比）：没有时照常 `extract_all_natives`；有时改调只判不写的 `natives_reusable`（与解压一样经 `dir_lock` 按目录排队，等待期间响应取消），戳记与清单都对得上就沿用、不解压，要重新解压时报启动失败码 `natives_in_use`（参数 `instance` 是在用的那一局、`dir` 是这个目录），目录里一个文件都不动：那一局的游戏映射着其中的动态库，覆盖会写到一半失败。在跑名单是调 core 之前取的，那一局恰在这次加载期间退出时仍会报它，重试即过。
+- 少量资源文件没下完不算失败（`petalfall-install` 的 `missing_assets.rs`）。安装、补全、导入整合包、升级与启动前补全都按同一个判据 `MissingAssets::tolerate` 决定放不放过：
+  - 一批里失败的全是资源对象（`assets/objects/` 下的文件），个数不超过这个版本资源文件总数（去重后）的一成，并且每个都是没能从下载源拿到（请求失败、状态码、正文不完整、大小或 sha1 不符等，`petalfall_download::Error::is_source_fault`）才放过。客户端 jar、库、资源索引、加载器产物有一个失败就照旧失败；取消、磁盘满、写不进去照旧报错。多源耗尽时一般报最后一个源的错误，有源的内容因磁盘写满落不了盘时报那一次，不被排在后面、连不上的源盖掉。分母取总数而不是这一批的个数：补全只下缺的几个，按批次算的话剩一个下不来就超过一成。
+  - 放过时记一条 WARN：个数、总数、头几个文件与各自的原因链。安装类任务照常完成，结果带 `missing_assets`（没下完的个数；一个都没缺时不带这个键），前端在完成通知之后补一条「有 N 个资源文件未下载完」（`state/store.ts` 的 `reportMissingAssets`）。实例不记「缺文件」的状态，也不留未完成标记。安装时按 sha1 校验，盘上那份坏了又没能重新下载的，放过时把旧文件删掉：启动前只比大小，留着就当它已就绪、再也不补了。
+  - 启动前的检查每次都按存在与大小查全部资源文件，所以放过的会在下一次启动前重新下载。补过之后仍缺的不超过一成时不拦启动，记一条启动提醒 `assets_incomplete`（见「崩溃诊断与启动提醒」）；超过一成照旧报 `files_failed` 或 `files_offline`。这个判断排在区分断网之前：断网时只缺一成以内的资源文件，同样带提醒启动。
+- 第 4 阶段「下载缺失文件」失败、原因链里有系统的共享冲突或锁冲突（`io::Error` 的 `raw_os_error` 为 32 或 33，沿原因链找的写法同 `is_storage_full`），并且有别的局在跑时，`files_failed` 另带参数 `other_games`（在跑的局数），失败卡在正文后说明文件可能正被同时运行的游戏占用、请先结束其他游戏再重试。没有别的局时不带这个参数，也不另加占用检测。
+- `files_failed`、`files_offline` 的参数 `reason` 与 `spawn_failed` 的参数 `message` 是对象 `{ kind, message, ... }`（`petalfall-core` 的 `launch_cause.rs`）：`message` 是中文原文，日志、命令行与简体中文界面用它；`kind` 与其余参数说明是哪一种（HTTP 状态码、大小或哈希不符、读写失败、压缩包读不出来、刚下载的 Java 跑不起来、系统没能拉起进程等），别的语言据此写句子（`copy/backend-errors.ts` 的 `launchCauseText`）。多源耗尽、分片回退这类组合错误按最后那次真实的失败归类；哪一种都不是的归 `other`，别的语言只请玩家看完整日志。
 - 离线令牌（`accessToken` 为 `0`）配 `com.mojang:authlib:2.1.x` 的版本（1.16.4、1.16.5）时，JVM 参数里把 `minecraft.api.auth.host`、`account`、`session`、`services` 四个主机指到解析不了的 `https://invalid.invalid`：authlib 2.1 拿占位令牌问权限接口，被拒后把多人游戏整个关掉（标题画面的按钮是灰的，局域网和第三方服务器都进不去），接口连不上时才按离线处理。之后的版本连上被拒也按离线走，不用绕，留着真实地址才拿得到校验别人皮肤签名的公钥；带真实令牌的账户不改。
 - 交给 java.exe 命令行的路径（客户端 jar、natives 目录、工作目录）在校验游戏文件阶段、下载之前检查：Windows 的 java.exe 按系统代码页读命令行，表示不了的字符（只能近似映射的也算）变成问号，classpath 指向不存在的文件，游戏只会报找不到主类。路径里有这样的字符时报启动失败码 `path_unsupported`，参数 `char`（第一个表示不了的字符）与 `path`；系统代码页是 UTF-8 时不查。
-- 旧版（pre-1.6 索引，`map_to_resources` 布局）的资源铺在工作目录的 `resources/` 下，`--assetsDir` 也指向它：游戏只读工作目录下的这一份，隔离实例的工作目录是实例自己，共享根目录那份它读不到。展开目录里缺的文件在启动时按逻辑名从 `assets/objects` 补回（隔离实例第一次启动、玩家删过资源目录时走到），不重新校验别的文件。
+- 旧版（pre-1.6 索引，`map_to_resources` 布局）的资源铺在工作目录的 `resources/` 下，`--assetsDir` 也指向它：游戏只读工作目录下的这一份，隔离实例的工作目录是实例自己，共享根目录那份它读不到。展开目录里缺的文件在启动时按逻辑名从 `assets/objects` 补回（隔离实例第一次启动、玩家删过资源目录时走到），不重新校验别的文件。没下完、先放过的对象不展开，补上之后的那次启动再铺。
 - 版本库的选择与去重：带 `natives` 映射的条目与同坐标的主件条目分开去重，1.13 到 1.18 的版本 JSON 就把同一坐标写成这两条，并掉本地库游戏就起不来（`Failed to locate library`）；同样是 natives 映射的仍按先出现者去重。是否由启动器解压、是否进 classpath 统一由 `VersionJson::extracts_native` 判定，安装与启动两边用同一个判据：`java.library.path` 指向 `${natives_directory}/` 子目录的版本（26.2 起）由游戏自己从 classpath 上的 natives jar 解压，新式 `natives-<os>` 条目留在 classpath、启动器不解压；旧式 `natives` 映射的 classifier 件始终解压、不进 classpath。体积统计与下载计划里，主件条目与 natives 条目声明的同一个主件只算一次。
 - 加载器识别（`petalfall-version` 的 `detect_loaders`）：NeoForge 的版本号不剥前缀，`-beta` 是版本号的一部分；1.20.1 的 NeoForge（47.x）沿用 Forge 的坐标名与 `--fml.forgeVersion` 一套参数，认出它凭三样里的任一样：`net.neoforged:forge` 坐标、`--fml.forgeGroup net.neoforged`，或者用着 `--fml.forgeVersion` 而库清单里是 NeoForge 自己的 FML（`net.neoforged.fancymodloader`，见 `carries_neoforged_fml`；它的安装器实际写出的版本 JSON 只有这一样）。认出后只报 NeoForge、不报 Forge，版本号取自那个坐标（剥游戏版本前缀）或 `--fml.forgeVersion`；认成 Forge 的话重新安装加载器会去 Forge 的仓库找安装器。两者都命中的版本，界面与重装按 NeoForge 排在 Forge 前面取主加载器。`net.minecraftforge` 这个组名只在没有 `net.neoforged` 库时才算 Forge 的证据：NeoForge 自身依赖这个组的工具库（`srgutils`、`unsafe`），库本体坐标、`--fml.forgeVersion` 与 FMLTweaker 特征仍照常算；1.20.1 的 NeoForge 能用只标 forge 的 Mod，由兼容判断放行而不是把它报成 Forge，见下文讲 `match_instances` 那段的 `runnable_loaders`。
 - 加载器版本列表（`petalfall-install` 的 `list_loaders`）：`stable` 一律由版本号文本里有没有预发布标记（beta / alpha / rc / pre）推断，不用 meta 给的字段：Fabric meta 的 `stable` 其实是「是不是当前推荐的那一个」，除了最新版全是 false，照搬会把正式版全标成测试版；Quilt meta 不给这个字段。Fabric 与 Quilt 的列表都在本地按版本号从新到旧排序（Quilt meta 的这个端点不按版本排序，1.20.1 排在最前的是 0.20.0-beta.9），下游的「最新」「推荐」都靠这个顺序：推荐是最新的稳定版，没有稳定版取列表首个。版本号比较先按预发布标记之前的数字逐段比，相同时不带标记的更新，再比标记后面的序号（`0.30.2-beta.1` 是 `0.30.2` 发布之前的版本，不是它的第四段）。新建实例向导里的「最新发布」跟着推荐版走，不看行号：列表第一行可能是比推荐版还新的测试版。
@@ -168,45 +326,94 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 ### 实例补全
 
-`repair_instance(task_id, id, reinstall_loader?)` 是长任务，可取消，占 `repairing` 连同继承链上的基底（见「实例互斥」；链由 `repair_chain` 读：实例自己的版本 JSON 读盘出错时链无从读起，在这一步就以不可补全结束，报 `instance_failed`，`detail.reason` 与列表的 `unrepairable_reason` 同一句（整合包没导入完的是重新导入那句，其余是「无法读取版本 JSON：」后接这一次读盘的错误）；不能只占实例本身放行到定方案那一步：那里的探测走带缓存的 `probe_version`，文件被占用时仍可能拿到上次解析的结果，补全就会在基底没占住时写基底目录。基底的版本 JSON 读盘出错照实报错）；结局写进未完成标记，成功即清除。`reinstall_loader`（前端的 `reinstallLoader`）可缺省：旧任务表里重放的补全任务没有这个键，按 false。方案由 `Petalfall::begin_repair` 与 `begin_loader_reinstall`（同一个 `plan_repair`）看未完成标记定：
+`repair_instance(task_id, id, reinstall_loader?)` 是长任务，可取消，占 `repairing` 连同继承链上的基底（见「实例互斥」；链由 `repair_chain` 读：实例自己的版本 JSON 读盘出错时链无从读起，在这一步就以不可补全结束，报 `instance_failed`，原因与列表的 `unrepairable` 是同一个（整合包没导入完的是重新导入那句，其余是「无法读取版本 JSON：」后接这一次读盘的错误）；不能只占实例本身放行到定方案那一步：那里的探测走带缓存的 `probe_version`，文件被占用时仍可能拿到上次解析的结果，补全就会在基底没占住时写基底目录。基底的版本 JSON 读盘出错照实报错）；结局写进未完成标记，成功即清除。`reinstall_loader`（前端的 `reinstallLoader`）可缺省：旧任务表里重放的补全任务没有这个键，按 false。方案由 `Petalfall::begin_repair` 与 `begin_loader_reinstall`（同一个 `plan_repair`）看未完成标记定：
 
 - 标记是 `install`：照标记记下的内容重装，只是版本 JSON 读不出来时与下一条一样直接报不可补全（照标记重装最后同样要把版本 JSON 写回那个位置）；是 `modpack`：报不可补全并提示重新导入（`instance_failed`），版本 JSON 读不读得出都是这一句。
 - 标记是 `repair`、没有标记或标记文件读不出来（写坏了、这一版不认识的格式、读盘出错）：读版本 JSON。读得出时，显式带了 `reinstall_loader`，或上次败在 `loader_library_missing` 且加载器能装回，就重装；否则按版本 JSON 补齐缺失的文件。上次败在加载器自带的库、补全补不回来，所以再点一次补全（修复实例、修复并启动、任务重试）也走重装，不会原样再败一遍；装不回的照旧补全，玩家可能已经把文件放回去了，这是清掉标记的唯一办法，没放回去时照样报缺失。标记读不出来时，按版本 JSON 补齐之前还要对一眼安装记录：版本 JSON 里一个加载器都探不出（OptiFine、LiteLoader 也算探得出）、记录里却记着加载器，就照记录重装，重装 Forge、NeoForge 途中被打断时盘上是只合并了原版的那份，照它补齐会把实例补成原版；版本 JSON 里探得出加载器的不是那种现场，多半是玩家自己换的文件，与没有记录、记录读不出或记录里的加载器认不出来时一样照旧按版本 JSON 补齐；没有标记时不看记录。缺失或损坏时，有 `.petalfall/install-record.json` 就照它重装，没有记录才报不可补全。读不出来（被占用、没有权限、那个位置是个目录）时不看记录，直接报不可补全，原因是「无法读取版本 JSON：」后接读盘错误连同系统给的原因：照记录重装最后也要把版本 JSON 写回这个位置，读不出的位置多半也写不进去，白下一遍文件；补全现探版本 JSON 时 `probe_version` 报出的读盘错误照全量扫描的口径（`error_with_causes`）换成这句。没有记录、缺的又是版本 JSON 时，实例目录顶层恰好有一份能解析成版本 JSON、`id` 又等于自己文件名的文件（别人打包时改了目录名，版本 JSON 还叫原来的名字），原因后面点出它的名字，说把实例改名成它就能认出来；没有或不止一份时不提，实例改不成这个名字时也不提：改名时的校验（`check_instance_name`，命名规则加上与 `versions/` 下别的目录不分大小写重名）过不了的，比如太长、段尾带点或空格、是 Windows 保留名、以点开头，玩家照做只会被改名拒绝；名字带首尾空白（含全角空格、不换行空格与 U+FEFF）的也不提，界面提交改名前照 JavaScript 的 `trim` 去掉首尾空白，照提示输进去的名字到后端已经是另一个。只读不改。
-- 按标记、版本 JSON 与安装记录定方案的这一步（`decide_repair`）不写盘，实例列表的 `unrepairable_reason` 也经它算，所以列表上的原因与补全报的 `detail.reason` 逐字相同。读不出来的那句只有系统给的原因可能差开：列表用的是扫描那一次读到的，补全时再读一次，这一刻被占用、下一刻没有权限时两次不同，照实给出，不为凑成一句丢掉它。
+- 按标记、版本 JSON 与安装记录定方案的这一步（`decide_repair`）不写盘，实例列表的 `unrepairable` 也经它算，所以列表上的原因与补全报的是同一个：两边都给种类与参数，句子由前端按界面语言写；补全错误的 `message` 是中文原文，简体界面上与列表那句逐字相同。读不出来的那句只有系统给的原因可能差开：列表用的是扫描那一次读到的，补全时再读一次，这一刻被占用、下一刻没有权限时两次不同，照实给出，不为凑成一句丢掉它。
 - 重装时标记记成 `install`，内容是这一次定下的那一份：中途失败或取消后，普通补全照着标记接着重装。游戏版本、加载器与它的版本号照现有版本 JSON 原样装回（游戏版本号看继承链根的 `clientVersion`：改过名的原版基底 id 是玩家起的名字），不请求套默认设置，实例里的 Mod、配置与存档都不碰。
-- 装不回的情形在写标记之前拒绝，报 `instance_failed`（`detail.reason` 写明原因），标记不动：没有装加载器（原版）；叠着 OptiFine 或 LiteLoader（外部安装器写进版本 JSON 的，这里装不了，重装还会把它们丢掉）；读不出加载器的版本号（Fabric / Quilt 缺版本号时安装器会改装推荐版，版本号就变了）；读不出游戏版本号。同时装着几个加载器时 NeoForge 排在 Forge 前面取主加载器。版本号来自本地版本 JSON，同样会拼进安装器地址，不是单个安全路径段的同样在写标记之前拒绝，报 `install_unsafe_path`。
+- 装不回的情形在写标记之前拒绝，报 `instance_failed`，标记不动：没有装加载器（原版）；叠着 OptiFine 或 LiteLoader（外部安装器写进版本 JSON 的，这里装不了，重装还会把它们丢掉）；读不出加载器的版本号（Fabric / Quilt 缺版本号时安装器会改装推荐版，版本号就变了）；读不出游戏版本号。同时装着几个加载器时 NeoForge 排在 Forge 前面取主加载器。版本号来自本地版本 JSON，同样会拼进安装器地址，不是单个安全路径段的同样在写标记之前拒绝，报 `install_unsafe_path`。
+- 补全与重新安装加载器被拒时 `instance_failed` 的 `detail` 是 `{ id, reason }`，`reason` 是种类加参数（核心的 `RepairRefusal`）：`unrepairable`（带 `unrepairable` 与 `broken_reason`，形状同实例列表的两个同名字段；判定用不上版本 JSON 时 `broken_reason` 为 null）、`external_loader`（叠着 OptiFine 或 LiteLoader，带 `loader`）、`no_loader`、`loader_version`（带 `loader`）、`game_version`。同一个码的其余失败不带这种 `reason`。
 - `install-record.json`（实例元数据目录）在实例装好时写下，内容是 `InstallSpec`：实际装上的游戏版本、加载器与加载器版本。Fabric / Quilt 没指定版本时装的是当时的推荐版，日后修复时推荐版可能已经变了，所以记装上的而不是请求的；不记 `use_template`，重装时实例里已经有玩家自己的设置。版本 JSON 被手工删掉或写坏时，这时已经没有未完成标记，只有这份记录说得出该重装什么。
 - 前端：重装的任务命令参数里带 `reinstallLoader`，重试与重启后恢复都原样带着；启动失败卡（失败码 `loader_library_missing`）、实例管理卡与修复横幅上的按钮都叫「重新安装加载器」。
+
+### 插件运行时
+
+`petalfall-plugin` 把内置的 JS 引擎关在 WASM 沙箱里：每个插件一个 wasmi 实例（一个 `Store`），里面跑由 QuickJS-NG 编成的模块 `petalfall-js.wasm`，插件只能经模块的 4 个导入找宿主做事。给插件作者的契约是 `crates/petalfall-plugin/contract/petalfall.d.ts`；宿主与模块之间的二进制接口在 `abi.rs`，两侧随同一份源码编译、一起发布，可以随时改，不对外承诺。
+
+- 二进制接口（`abi.rs`）：
+  - 导入模块名 `petalfall`，恰好 4 个函数：`host_call`（把一次宿主调用排进队列）、`interrupt`（QuickJS 的中断回调）、`now_ms`（墙钟）、`log`（console 输出）。模块不带任何 WASI 导入：wasi-libc 用到的系统接口由 `plugin-runtime/glue/wasi-stubs.c` 就地定义，时钟转到 `now_ms`，写文件描述符一律丢弃，随机数由启动配置里的种子派生。
+  - 导出：`_initialize`、`pf_alloc`、`pf_free`、`pf_boot`（建引擎、设堆上限与中断回调、求值 `prelude.js`）、`pf_load`（把 `main.js` 作为 ES 模块求值，等 `activate(ctx)` 落定；不许 `import` 别的模块）、`pf_dispatch`（面板渲染、面板事件、命令）、`pf_resolve`（落定一次宿主调用）、`pf_output_ptr`、`pf_output_len`，以及线性内存 `memory`。`RuntimeModule::load` 核对导入恰好是这 4 个、导出与签名齐全，对不上报 `ModuleError`。
+  - 缓冲区的归属：宿主写进模块的数据用 `pf_alloc(len)` 申请，模块多给 1 字节、在末尾补 NUL 后就地交给 `JS_Eval` 与 `JS_ParseJSON`；导出函数不接管它，宿主在调用返回后自己 `pf_free`，不是 `pf_alloc` 得来的指针不得传入。输出缓冲区归模块，在下一次调用导出函数之前有效，宿主不释放。
+  - 宿主调用走「排队加落定」：JS 经 `host_call` 排队，顶层调用返回 `PENDING`；宿主在异步一侧对每个调用依次做 `HostCall::from_wire`、`Grants::check` 与限频，`settings.get` 与 `settings.all` 由运行时用 `LoadedPlugin.settings` 直接回答，其余并发交给 `HostServices::call`，结果经 `pf_resolve` 落定回去，直到顶层调用落定。每一步都是一次普通的同步调用，不靠引擎把执行停在导入里，换引擎时调用循环不用改。只有至少一个宿主调用没落定时才返回 `PENDING`；顶层 Promise 已不可能落定时报脚本异常。JS 没有 await 的宿主调用（例如不 await 的 `petalfall.notify`）在顶层调用落定后照常交给宿主执行完，结果不再交回 JS。
+  - 状态码：`SETTLED_OK`（输出是处理函数返回值的 JSON）、`SETTLED_ERR`（输出 `{message, stack}`）、`PENDING`、`INTERRUPTED`、`OUT_OF_MEMORY`、`PROTOCOL`（插件没登记处理函数时 `reason` 为 `handler_missing`，另带 `kind` 与 `id`）。`INTERRUPTED` 与 `OUT_OF_MEMORY` 报过一次就粘住，引擎状态不再可信，之后所有导出调用原样返回它。
+- 模块的构建与钉版本（`plugin-runtime/`）：
+  - `bash plugin-runtime/build.sh` 编出 `plugin-runtime/out/petalfall-js.wasm` 与同名的 `.sha256`，只在 Linux 与 Windows 的 Git Bash 上跑。工具与源码钉在 `versions.env`：wasi-sdk 34（自带的 clang 报告的版本是 23.1.0-rc3）的 Linux、Windows 两个发行包，与 QuickJS-NG v0.18.0 的源码包，各带 SHA-256，升级时两者同时改。下载缓存在 `plugin-runtime/.cache/`，缓存里的文件每次构建也照样核对。
+  - 只编引擎本体（该 tag 的 `CMakeLists.txt` 里 `qjs_sources` 那一份，不含标准库 `quickjs-libc.c`），加 `glue/runtime.c`、`glue/wasi-stubs.c` 与用 `#embed` 嵌进去的 `prelude.js`。两个平台要编出逐字节相同的模块：源码先统一成 LF，`-ffile-prefix-map` 与 `-ffile-reproducible` 抹掉绝对路径与路径分隔符的差异。C 栈 1 MiB 放在线性内存最前面（`--stack-first`），栈溢出越过地址 0 即陷入，不会悄悄改写静态数据。脚本最后解析导入段，不是恰好 4 个 `petalfall.*` 函数即失败。
+  - 模块不随 cargo 自动重编，改了 `plugin-runtime/` 要重跑脚本。`crates/petalfall-plugin` 的测试读环境变量 `PETALFALL_JS_RUNTIME` 指的文件，没设时读上面的产物；探针插件的目录可由 `PETALFALL_PLUGIN_PROBES` 换掉，把测试程序拷到别的机器上跑门槛时用。
+  - 编进模块的第三方代码是 QuickJS-NG 与 wasi-libc，cargo 与 npm 的依赖树里没有它们，`app/scripts/third-party-licenses.mjs` 另从 `versions.env` 读它们的版本，补进第三方许可清单。
+- 限额与时长（`limits.rs`，运行时、宿主与清单、界面的校验都从这里取值，不各写一份）：
+  - 内存：每个实例的线性内存上限 64 MiB（`MEMORY_LIMIT_BYTES`，由 `StoreLimits` 执行），JS 堆上限 56 MiB（`JS_HEAP_LIMIT_BYTES`），低一截好让内存不足先在 JS 里抛出。堆上限在 QuickJS 的分配函数这一层执行（`JS_NewRuntime2` 带自己的分配函数），不用 `JS_SetMemoryLimit`：QuickJS 按上限拒绝时不经过分配函数，堆满到连错误对象都建不出来时抛出的是 `null`，内存不足的错误又可能不带说明文字，只有在分配函数里看到拒绝才分得清内存不足与插件自己 `throw null`。因此计的是 malloc 实际交出的字节（`malloc_usable_size`），不是 QuickJS 按块记的账。QuickJS-NG 0.18 把所有 InternalError 设为不可捕获，内存不足时抛的就是它，插件接不住，落到顶层报 `OUT_OF_MEMORY`；堆满到建不出错误对象时抛的 `null` 插件接得住，接住了就按它的返回值算。
+  - 时长：面板渲染与面板事件 2 秒（`RENDER_BUDGET`）、命令 10 秒（`COMMAND_BUDGET`）、激活 2 秒（`ACTIVATE_BUDGET`），按沙箱内的执行时间计，不含等宿主 I/O 的时间：按墙钟算的话，事件处理里等一次联网请求就会超出渲染预算。整次调用另有 60 秒的墙钟上限（`CALL_WALL_LIMIT`），兜住链式等待。超限报 `Timeout { limit_ms }`。
+  - 打断执行有两条路。主路是 `interrupt` 导入：QuickJS 每执行一定数量的字节码调一次，宿主在这里看预算与取消。它按字节码条数计、不按时间计，循环体里是一次很重的 C 内置函数（大对象的 JSON 序列化、垃圾回收）时，两次回调之间实测隔了十分钟以上。兜底的是燃料：导出函数走 wasmi 的可恢复调用，每片 5000 万燃料（`FUEL_SLICE`），一片用完回到宿主查一次预算、墙钟与取消，没到限就续一片。不按「每毫秒燃料乘预算」给一个总量：wasmi 按块计费，release 构建下 JS 解释器每毫秒约耗 6 亿燃料，几乎全在 C 代码里的 JSON 往返约 460 万，差一百多倍，单一总量兜不住两类代码。按现在的片大小，解释器每片八十多微秒，C 代码超限后最多多跑十毫秒上下。
+  - 限频：联网每分钟 60 次（`FETCH_PER_MINUTE`）、通知每分钟 3 次（`NOTIFY_PER_MINUTE`），窗口按插件 id 挂在运行时上，不随实例走：实例作废重建后次数照算，插件不能靠让自己崩溃来重置。同时在等的宿主调用至多 64 个（`MAX_PENDING_HOST_CALLS`），单次请求 JSON 至多 `HOST_CALL_MAX_BYTES`，超了 JS 侧立即拒绝，不交给宿主。
+  - 失败的归类（`CallError::counts_as_crash`）：`Timeout`、`OutOfMemory`、`Trap`、`Protocol` 计为崩溃，实例作废并立即释放 `Store`；`Cancelled` 作废实例但不计崩溃，在途的宿主调用随 future 一起丢弃；`Script`、`InvalidView`、`HandlerMissing` 不作废实例。还没进沙箱就已取消的调用直接返回 `Cancelled`，不碰实例。崩溃计数与停用（`CRASH_LIMIT`、`CRASH_WINDOW`）、空闲释放（`IDLE_RELEASE`）由接入方的插件管理实现。
+  - 界面：渲染与事件的输出先过 `validate_view`（512 KiB、2000 个节点、深 12 层、单个字符串 4 KiB、事件负载 4 KiB，`openUrl` 的主机须落在清单 `open_url` 权限声明的范围内），不合格报 `InvalidView`。嵌套超过约 63 层时 serde_json 自带的递归上限先拦下，报 `Malformed` 而不是 `TooDeep`，宿主进程不会因此爆栈。
+- 引擎与版本：wasmi 2.0.5，关掉默认特性，只开 `std`、`validate`、`auto-dispatch`：`Module::new` 只在开了 `validate` 时存在；不开 `auto-dispatch` 会无条件走尾调用分派，不优化的测试构建里深调用有爆原生栈的风险。优化构建里尾调用分派同样依赖代码生成：发行构建关掉了 LTO（根目录 `Cargo.toml` 的 `[profile.release]`），wasmi 照默认分成多个代码生成单元时，门槛测试在插件首次激活就栈溢出，所以 `wasmi`、`wasmi_core`、`wasmi_ir`、`wasmi_collections` 四个 crate 在发行构建里各编成一个代码生成单元。编译模式用默认的惰性翻译，加载时只校验，函数第一次被调用时才翻译。wasmi 是纯 Rust，没有 C 代码与调外部工具的 build.rs，cargo-xwin 交叉编译不用额外准备。门槛测试（见「测试与守卫」）不过时，依次试模块改用 `-O2`、换 wasmi 的编译模式、prelude 预编译成字节码、构建期预初始化 JS 运行时，仍不过再换 wasmtime 预编译，不留双引擎。参考机（Windows）与 CI 上测得的门槛数字写在引入 `petalfall-plugin` 的那个 PR 的说明里。
+  - 根 `Cargo.toml` 给 `wasmi`、`wasmi_core`、`wasmi_ir`、`wasmi_collections` 在 dev 配置下开 `opt-level = 3`，测试配置随之继承。不优化时解释器跑内置 JS 引擎慢一个数量级：debug 测试里激活一个插件要 1.6 至 1.8 秒、一次面板事件往返约 2 秒，贴着 2 秒的沙箱预算，CI 运行机稍慢就判超时；开了之后分别约 50 毫秒与 45 毫秒。别的依赖照旧不优化。
+
+### 插件系统
+
+`petalfall-plugin` 的 `system.rs` 是插件系统的总入口 `PluginSystem`：可用性判定、登记表、概览，以及运行时、联网出口、安装与索引之间的接线。外壳在 setup 的 `-- plugins --` 块里打开它并托管，命令在 `commands/plugins.rs` 与它下面的子模块里。启动器一侧的能力经 `LauncherServices`（`launcher.rs`，外壳的 `plugin_host.rs` 实现）交给它：实例概况（门面的 `plugin_instances`、`plugin_instance_detail`，只有 id、游戏版本、加载器与 Mod 的公开信息，不带路径）、实例里的私有键值目录、推事件与当前的代理设置。它与运行时的 `HostServices` 方向相反：那边是插件发出的调用交给宿主，这边是插件系统向启动器取数据。落点一律经 `paths.rs` 的 `PluginPaths` 拼，插件 id 与版本只收校验过的类型。
+
+- 可用性：`gate(版本, 是否官方构建)`。官方构建（编译时设了 `PETALFALL_OFFICIAL_BUILD`，即 `petalfall_core::plugins::OFFICIAL_BUILD`）只有预发布段是 `dev.N` 的预览版有插件系统，本机与 fork 构建都有；实验接口同一判定。前端的 `pluginsAvailable(buildInfo())` 是同一条规则。不可用的构建不读登记表：概览返回 `available: false`、列表为空，其余命令报 `plugin_unavailable`，`update_registry` 一律拒绝，登记表一个字节都不改（坏表也不改名），换回预览版自动恢复。
+- 默认关闭：登记表的 `system_enabled` 默认 `false`。关着时不激活、不联网，除 `plugin_overview` 与 `set_plugin_system` 外的命令都报 `plugin_system_disabled`，远程开关关了报 `plugin_runtime_off`（各入口先调 `ensure_running`）。开发者模式也记在登记表里（`developer_mode`），不进 `config.json`；关掉时文件夹来源的插件写上停用原因 `developer_mode_off`。
+- 登记表（`registry.rs`）：启动时只读它一次，会话日志记读表耗时；不初始化引擎、不跑插件代码、不联网。读不懂（不是合法 JSON、类型不对、`registry_version` 不是 1）时改名为 `plugins.json.broken-<本地时间>` 留作现场、按空表继续，概览的 `registry_recovered` 为真；读盘本身失败照样冒泡终止，与 `config.json` 一致。改登记表一律经 `update_registry`：在锁内的副本上改、原子落盘成功才换进内存，随后广播 `Change`（运行时据此丢掉相关实例，自动更新在 `IndexRefreshed` 后跑）并推 `registry_changed`。来源（`index`、`package`、`folder`）与停用原因（`crashed`、`revoked_malicious`、`revoked_defect`、`needs_newer_launcher`、`developer_mode_off`）存字符串，不认识的取值原样写回、按停用处理，来源不认识的插件不进概览。授权按种类存 `{ kind, hosts }`，经 `grants_from_records` 换成运行时的 `Grants`，不认识的种类与解析不了的主机不算授予；前端收回、重新授予权限用权限键（`network:<主机模式>`、`open_url:<主机模式>`、`instances.read`、`notify`）。
+- 概览：读各插件当前版本（或文件夹）的清单合成状态（先看停用原因，再看远程开关、开发者模式、用户自己的开关，最后看接口兼容）、按主机逐项列出权限、取索引缓存里本机够得着的更高版本、取 `cache/shapes.json` 里记下的面板行数给首帧占位。作者写的权限理由命中设备码过滤时不显示。清单读不出的插件名字用 id 顶替、`description` 为空，原因放在 `manifest_error`；前端读概览时（`state/queries/plugins` 的 `readPluginOverview`）在简介的位置换成当前语言的说明。
+- 接线：跨模块的依赖只经 `PluginNet`（联网出口）、`PluginIndex`（索引）两个 trait 与 `subscribe` 的变更广播。外壳 setup 里经 `install_net`、`install_index` 装上，漏装时第一次取用即 panic。
+- 激活与限额：`runtime_manager.rs` 的 `PluginRuntimeManager` 由外壳在 setup 里托管，`commands/plugins/runtime.rs` 的五条命令（渲染面板、面板事件、执行命令，以及开发者模式下的界面校验与插件日志）都经它。第一次渲染面板或执行带代码的命令时激活，内置运行时模块也在那时才读盘编译（调试构建读 `plugin-runtime/out/petalfall-js.wasm`，发行构建读资源目录下的 `plugin-runtime/petalfall-js.wasm`）；10 分钟无调用释放，同一插件的调用串行。每次调用拿到实例锁后按此刻的登记表核对，激活时的登记项变了或文件夹来源的清单、`main.js` 改了就重新激活。收到 `Change` 时拿此刻的登记表去比：按旧登记项在跑的调用经取消令牌返回，对不上的闲置实例释放；不是见到变更就丢，广播异步送达，变更之后才开始的调用不该被它取消。限额与失败归类见上节。5 分钟内崩溃 3 次写停用原因 `crashed` 并推 `disabled`，要用户手动重新启用；崩溃在释放实例锁之前记下，排在后面的调用读到的是记过崩溃的登记表。插件自己的输出与每次失败的原因写 `logs/<id>.log`（单份写到 512 KiB 改名为 `.log.1`、替换上一份，再写新的，两份合计不超过 1 MiB），会话日志只记激活、崩溃（含超时与内存超限）、停用、存储超额与限频命中；通知与联网超过每分钟上限时，连着被拒的头一次在会话日志与插件日志各记一行，之后连着被拒的不再记。
+- 界面的收尾（`views.rs`）：运行时校验过的界面再走三步才交给前端：说明块里的链接与按钮的 `openUrl` 同一规矩（https、主机在清单 `open_url` 声明的范围内，否则整份界面无效）；逐节点过文字过滤，疑似设备码的清空文字、标 `screened: "device_code"`，提到运行命令的保留原文、标 `screened: "run_command"`；数出大约占几行写进 `cache/shapes.json`，行数没变不写盘。开发者模式的界面校验工具走同样几步，逐条列出问题。
+- 联网出口：只收 https，不收 IP 字面量与带用户名、口令的网址，主机按授予的模式匹配（`*.example.net` 匹配子域、不匹配它本身）。先在本机解析，任一地址落在回环、私网（含 IPv6 ULA）、链路本地、CGNAT、未指定、组播或广播即拒，198.18.0.0/15 不拒（许多代理工具用它做假 IP）。跟随用户的代理设置：直连时把连接钉在这次解析出的地址上，防 DNS 重绑定；走代理时由代理解析，这一层防护变弱。跳转手动跟、每跳重判，至多 5 跳；不带 Cookie 与落樱的任何凭据，User-Agent 固定为 `Petalfall/<版本> plugin/<插件 id>`。客户端同样从 `petalfall_base::http` 取：`build_pinned_client` 每一跳建一个，只钉这一跳的主机、不跟跳转；是否经了代理按响应的对端地址是不是钉住的地址判，经代理时记一句「经代理，未钉地址」。实现在 `net.rs` 的 `NetGate`：响应体边读边计、超过 16 MiB 中止，整次请求（含各跳）不超过请求给的时限，调用被丢弃时立即中止；跳转按浏览器的规矩改方法（303 改 GET，301、302 只把 POST 改 GET），换了主机不再带 `Authorization`。主机、地址或跳转被拒时插件拿到 `permission_denied`，联网失败拿到 `network`，`kind` 为 `dns`、`connect`、`timeout`、`too_many_redirects`、`response_too_large`、`redirect`、`cancelled` 或 `transport`。拒绝与失败的原因、「经代理」那一句都交给构造时给的日志闭包（`NetLog`，签名同运行时的 `HostServices::log`），按插件 id 写出。外壳给的闭包经 `api::append_plugin_log` 写进插件自己的日志 `logs/<id>.log`，不写会话日志。次数上限由运行时在交给出口之前判，出口不另记。
+- 索引与吊销：索引在 `https://petalfall.org/plugins/v1/index.json` 与 cn 桶的同名路径，各带 `.minisig`，用编进程序的公钥验签，可信注释带单调递增的 `serial`，低于缓存的不用；验过的缓存在 `plugins/cache/`，读时重验。系统开着时启动 60 秒后在后台拉一次（缓存超过 12 小时才真去取），之后每 12 小时一次，打开「插件」分区时缓存超过 10 分钟也刷新。包只从编进程序的主机白名单取、只收 https、不跟跳转、按 sha256 与大小核对，大小超过 8 MiB 的不下。索引客户端是 `index.rs` 的 `IndexClient`，公钥表 `INDEX_PUBLIC_KEYS` 任一把验过即可（给备用钥留位置），空着时不联网、浏览索引报 `plugin_index_unavailable`；现在编进的一把密钥号 `D4C1ECB472573FE1`，与索引仓库的 `keys/index.pub` 是同一把。维护者吊销列表有四个插件种类：`plugin_version`、`plugin_publisher`（按公钥的 SHA-256 匹配）、`plugin_package`（按包的 sha256 匹配）与远程开关 `plugin_switch`（运行时整体停用）；标为恶意的写 `revoked_malicious`、不可重新启用，标为缺陷的写 `revoked_defect`。
+- 插件用的吊销列表在 `petalfall-core` 的 `plugin_revocation.rs`（整合包用的在 `revocation.rs`，签名与公钥都另有一套，见「整合包启动前自动对齐、平台链接与吊销列表」）：顶层是格式名 `petalfall-revocations`、单调递增的 `serial`、签发时刻与条目数组，放在自更新清单所在的几处（`petalfall.org/updates/revocations/`、cn 桶的 `revocations/`、GitHub 的 `revocations` 发布），各带 `.minisig`，用编进程序的吊销公钥 `REVOCATION_PUBLIC_KEYS` 验签（空着时不取，现在就是空的），可信注释的 `serial` 与正文一致；编号低于本机缓存的不用。不认识的种类整条跳过并记日志，认识的种类里不认识的动作按最严处理（撤回按恶意，开关按停用），写法不对的条目整条跳过。插件条目的读法、匹配与处置在 `petalfall-plugin` 的 `revocations.rs`：`apply_plugin_revocations` 按 id 与版本、发布者公钥、包的 sha256 匹配（文件夹来源只按 id 与版本），恶意的每次都处置，缺陷的只在取到编号更高的列表时处置一次（用户自担风险重新启用后，同一份列表不再把它停掉）；没有要改的不写盘、不广播。这次列表里标为恶意的条目同时记在内存里：安装、接受更新、自动更新与回退在改登记表的同一步按同一套规则核对即将落下的版本，命中报 `plugin_revoked`（`malicious: true`），什么都不落；标为缺陷的不拦。远程开关只记在内存里：系统开着时，后台任务一起来先按本机缓存恢复它（只读盘），之后与索引同一节拍补取列表，缓存超过 24 小时才真去取，取不到用缓存，不拦任何东西；开关关上时运行时整体停用，原本能运行的插件各推一条原因为 `runtime_off` 的 `disabled`。外壳的接线在 `commands/plugins/index.rs`。
+- 签名：插件包、索引与吊销列表共用 `petalfall_base::sign`：只认 minisign 的预哈希签名，可信注释按「键:值」取要的字段，不认识的键忽略；吊销匹配与给人看的指纹（前 128 位，4 位一组）用公钥 32 字节的 SHA-256，不用 8 字节的密钥号。自更新的验签另有一份（外壳的 `update_head.rs`），不共用。
+- 宿主函数（第 1 级，宿主一侧在 `api.rs` 的 `PluginApi`）：`has`、`console`（写插件日志）、`notify`（权限 `notify`，每分钟 3 条，通知标题固定为「插件「名称」」，正文过 `petalfall_base::screen` 的文字过滤，疑似设备码的正文不交前端）、`storage` 与 `storage.forInstance(id)`（全局 1 MiB、每实例 256 KiB，`storage.rs`；实例存储只许当前面板的实例，或有 `instances.read`）、`settings.get`、`instances.list` 与 `instances.get`（权限 `instances.read`）、`net.fetch`（权限 `network`，经 `PluginNet`）。每个入口先判权限，被拒返回「权限被拒绝」，插件可以降级。插件代码主动打开网址（`petalfall.openUrl`）在能力表里登记为稳定（`open_url`，`has` 返回真），但本期不真的打开：它要在调用中途弹确认框等用户回答，前端没有这条路。调用照样先判 `open_url` 权限，通过后一律以 `unavailable` 拒绝，并在插件日志记一行请插件改用界面里带 `openUrl` 的按钮。界面由宿主代绘，插件只交界面描述；插件给的链接一律先弹确认框显示完整网址，再由 Rust 核对 https 与 `open_url` 授权后用系统浏览器打开。
+- 包（`package.rs`）：`.pfplugin` 是 zip，文件本身与解开后的合计都不超过 8 MiB、至多 256 项（目录也算），不许符号链接与加密条目；包内路径过整合包的 `validate_relative_path`，不分大小写不得重名；扩展名或文件头属于可执行文件、压缩包或脚本的整包拒收。根目录必须有清单与 `LICENSE`，`main` 不超过 2 MiB，`assets/` 下只放 PNG（每张不超过 256 KiB、256x256，合计 4 MiB）。签名是盖住 zip 全部字节的 minisign 分离签名，可信注释的 `id`、`version`、`api` 与清单逐项相等。开发者模式下未打包的文件夹走同一套规则、不验签。图标解码后重新编码成只含像素的 PNG，经 `plugin_icon` 以原始字节交给前端。
+- 安装与更新（`install.rs`）：分两步。预览取包、校验、解到 `staging/<token>/`，算出相对已授予集合新增的权限；用户确认后凭 token（10 分钟有效、只能用一次）落盘，新装授予预览里列出的全部权限。发布者公钥在第一次安装时固定：索引来源取索引条目里的公钥；旁加载的包旁边有同名 `.minisig` 时用已固定或索引里的公钥验签，两处都没有就按未签名处理。之后同一 id 换了钥一律拒装（`plugin_publisher_changed`），已装的停在旧版本，不做换钥交接。`packages/<id>/` 只留当前、上一版与待确认的那一版，可回退到上一版（授权只留那一版声明过的）；卸载删包、图标、全局键值与日志，实例里的私有键值随实例保留。自动更新在每次索引刷新后跑，只管索引来源的插件：同一把发布者钥、权限是已授予集合的子集、该版本在索引里发布满 24 小时，三条同时成立才装；只差权限一条的把包解好记进 `pending_update`，旧版本照常工作，`accept_plugin_update` 授予新增权限后切换；回退过的不会被自动装回不高于回退前的版本。安装、更新与卸载都不登记任务、不写 `tasks.json`。
+- 检查工具 `petalfall-plugin-check`（`src/bin/`）：`check <包> [--sig <签名文件> --pubkey <公钥>]` 用安装时的同一套代码查包，`capabilities` 按 JSON 打出能力表；插件索引的 CI 与插件 SDK 用它。
+- 安装、更新与卸载不登记任务、不写 `tasks.json`。
 
 ## Tauri 外壳（app/src-tauri）
 
 | 模块 | 职责 |
 | --- | --- |
 | `lib.rs` | 装配：日志、panic 钩子、插件、managed state、命令注册（按领域分块）。panic 钩子在日志初始化之后装上，把负载、位置、线程与回溯以 error 写进启动器日志再交回原钩子：setup 失败时 Tauri 把错误转成 panic，GUI 程序的 stderr 没人看得到 |
-| `commands/<领域>.rs` | 一个领域一个文件：accounts、appearance、art、config、diagnostics、discover、history、instances、java、launch、mods、modpack、news、servers、system、tasks、updater、window |
+| `commands/<领域>.rs` | 一个领域一个文件：accounts、appearance、art、capes、config、crash_bisect、diagnostics、discover、foreign、history、instances、java、launch、mods、modpack、news、servers、skins、system、tasks、updater、window |
 | `commands/system.rs` 的 `StartupNotices` | 启动时遇到、但不妨碍继续运行的问题（见下文「启动提示」），setup 时装进 managed state |
 | `commands/error.rs` | 门面错误到 `{ code, message, detail? }` 的映射与错误码表 |
 | `commands/update_stall.rs` | 自更新下载的卡死判定：插件的逐块回调里记字节，`commands/updater.rs` 另起定时器来问，看满一个观察窗口后窗口内收到的字节低于下限即判卡住。卡死的连接不再触发回调，所以判定靠定时器，不靠回调 |
 | `commands/update_sources.rs` | 自更新包的多源下载规则：从清单平台条目的扩展字段 `x-sources`、`x-size` 解析候选源与大小上限（`package_plan`，含 https、主机白名单 `ALLOWED_SOURCE_HOSTS`、`github.com` 上本仓库 Releases 附件的路径前缀、源名、去重与条数上限的校验，大小压在与清单无关的硬上限 `MAX_PACKAGE_SIZE` 以内），判定一个源失败后记成哪一类、换不换源（`judge`），汇总全部已试源的失败（`sources_failed`）。逐个源下载的循环在 `commands/updater.rs`，排先后在 `petalfall-core` 的 `launcher_update.rs`，见下文「自更新的清单与下载源」 |
 | `commands/update_channels.rs` | 更新通道的纯判定：两把公钥的钥表（`channel_pubkey`，两个 `.pub` 文件经 `include_str!` 编进所有构建）、按偏好要问的通道（`followed_channels`）、生效的偏好与它和本包通道的关系、一个端点与一个通道的结果、整次检查的结论与跟随规则（`conclude`）、挑中别的通道的候选之前要不要先写下偏好（`must_save_preference`）。不发请求、不读配置 |
 | `commands/update_head.rs` | 清单头核验：不下载安装包，按通道的公钥验清单里签名串的全局签名与可信注释里的版本（`verify_head`）；config.json 里记下的见过的最高版本按通道逐项重验（`read_seen_entry`） |
-| `commands/update_slot.rs` | 自更新在一次会话里的槽位：各通道最近一次取清单的结果、候选、下好的包、本次会话被拒的版本、退出时安装、偏好代号与忙碌标记。只管内存里的状态与规则，拒绝时交回原因，错误码在 `commands/updater.rs` 定 |
-| `commands/update_package.rs` | 下好并验过签的更新包能不能交给安装程序：读载荷头，头读不出或头里的版本不是清单给的那一版按签名无效报，包认得的数据格式号比本版的小报 `update_data_too_new` 并记进被拒的版本（`judge_package`、`vet_download`） |
+| `commands/update_slot.rs` | 自更新在一次会话里的槽位：各通道最近一次取清单的结果、候选、下好的包（记着用意：普通更新包或切换包，检查之后按用意定去留）、本次会话被拒的版本、退出时安装、偏好代号与忙碌标记。只管内存里的状态与规则，拒绝时交回原因，错误码在 `commands/updater.rs` 定 |
+| `commands/update_package.rs` | 下好并验过签的更新包能不能交给安装程序：读载荷头，头读不出或头里的版本不是清单给的那一版按签名无效报，包认得的数据格式号比本版的小报 `update_data_too_new` 并记进被拒的版本（`judge_package`、`vet_download`）；立即切换的包在这之间多看一项能力位（`judge_switch_package`、`vet_switch_download`） |
+| `commands/update_switch.rs` | 立即切换到更慢的通道：出厂底线的读取与解析（`release_floors`、`parse_floors`），判定（`judge_switch`，纯函数，只读槽位与配置、不发请求），外壳里唯一关掉装完重开、配了 `installer_args` 的检查器 `switch_checker`，以及 `prepare_channel_switch`、`download_channel_switch`、`cancel_channel_switch` 三条命令。判定与命令返回的 DTO 在 `commands/updater.rs`：`updater_info` 也带判定，字段类型要与它同样公开。见下文「自更新的清单与下载源」的立即切换 |
 | `facade.rs` | 门面的读写锁与快照规矩 |
 | `tasks.rs` | 长任务登记与取消（`TaskRegistry`）、前端任务表的持久化（`TaskJournal`） |
 | `events.rs` | 门面事件转发成 Tauri 事件 |
 | `textures.rs` | 自定义协议 `petalfall-tex`：从游戏 jar 读取原版材质给前端，不经过门面锁 |
 | `logging.rs` | tracing subscriber，每次启动写一个日志文件 |
 | `window.rs` | 主窗口兜底显示；自更新安装程序没拉起来时重新显示主窗口（插件拉起之前已把窗口藏起）；生产构建关闭 WebView2 浏览器快捷键；装上原生拖放、渲染进程故障后的自动重载与页面可见性同步 |
-| `window_state.rs` | 主窗口记住大小、位置与是否最大化，存在 `<数据目录>/window-state.json`：记常态时客户区的屏幕物理矩形与当时的缩放比例，最小化期间的变化不记。启动时在窗口隐藏期间摆回去：落到与记下的矩形重叠最多的那块屏，尺寸按逻辑像素换到那块屏现在的缩放，再整个夹进它的工作区；哪块屏都不重叠就居中到主屏。上次是最大化的，隐藏期间先撑到工作区大小，前端首帧后经 `reveal_main_window` 一次 `SetWindowPlacement(SW_SHOWMAXIMIZED)` 直接最大化地显示，还原矩形设成记下的常态矩形；不在隐藏时调 tao 的最大化，它会先显示、激活窗口再藏回去。窗口停止变化 1 秒后原子写一次，退出时再补一次；文件读不出按首次启动处理并记 warn，不拦启动 |
+| `window_state.rs` | 主窗口记住大小、位置与是否最大化，存在 `<数据目录>/window-state.json`：记常态时客户区的屏幕物理矩形与当时的缩放比例，最小化期间的变化不记。启动时在窗口隐藏期间摆回去：落到与记下的矩形重叠最多的那块屏，尺寸按逻辑像素换到那块屏现在的缩放，再整个夹进它的工作区；哪块屏都不重叠就居中到主屏。最小尺寸以窗口配置为底、按界面缩放放大（见 `ui_scale.rs`），摆位与运行中改缩放后的夹回都用放大后的值。上次是最大化的，隐藏期间先撑到工作区大小，前端首帧后经 `reveal_main_window` 一次 `SetWindowPlacement(SW_SHOWMAXIMIZED)` 直接最大化地显示，还原矩形设成记下的常态矩形；不在隐藏时调 tao 的最大化，它会先显示、激活窗口再藏回去。窗口停止变化 1 秒后原子写一次，退出时再补一次；文件读不出按首次启动处理并记 warn，不拦启动 |
+| `ui_scale.rs` | 界面缩放：把外观的 `ui_scale` 经 `WebviewWindow::set_zoom` 设到 WebView 上，主窗口的最小客户区按同一倍率放大。启动时在 setup 里、摆位与前端加载之前设好，首帧即为最终缩放；WebView2 的缩放跨导航保留，渲染进程重载后仍在。`set_appearance` 带 `ui_scale` 时，落盘之前按窗口所在屏（取不到用主屏）的工作区检查，放大后的最小尺寸放不下报 `invalid_argument`（`detail.reason` 为 `scale_too_large`，`percent` 是被拒的那档）、什么都不改，100% 不查；落盘之后在 UI 线程上按门面此刻的值设到窗口，模块内的串行锁保证连续切换时最后设上的是最后落盘的那档，等 UI 线程时不持门面锁（UI 线程上的退出流程要拿它）。窗口比新的最小尺寸小时由系统撑大，撑出工作区的部分按摆位的规则夹回所在屏（`window_state::keep_inside_work_area`）；窗口最大化或最小化着时只设缩放，最小尺寸等回到常态再补设，因为 tao 设最小尺寸会把最大化的窗口还原。不走前端的 `setZoom`：摆位时就要用放大后的最小尺寸，那时前端还没加载，也不必给 WebView 多授一项权限 |
 | `page_visibility.rs` | 主窗口最小化时把 WebView2 的 `IsVisible` 设为假，还原时设回真：WebView2 收不到顶层窗口的这两个消息，不告诉它就一直按可见出帧。只在状态翻转时才碰 controller，JS 与事件在隐藏期间照常运行 |
 | `drop.rs` | 主窗口原生拖放：在 WebView2 的子窗口上注册自己的 `IDropTarget`，读拖入的文件列表与 authlib-injector 服务器链接，经 `petalfall://window-drop` 推给前端 |
 | `renderer.rs` | 主窗口 WebView2 渲染进程退出或无响应时自动重载页面，60 秒内最多 2 次；用完即停下并记 error，之后安静满 60 秒才重新计数。停下后网页里的标题栏与关闭键都没了，关闭请求（Alt+F4、任务栏）由后端直接销毁窗口 |
-| `exit.rs` | 正常退出（`RunEvent::Exit`）时的收尾：游戏还在跑时先让会话日志落盘（限时 2 秒），再关上外置令牌轮换的闸、等进行中的轮换落盘（限时 3 秒），补写游玩记录里待补的改动（限时 3 秒）与主窗口状态（限时 1 秒），最后按需拉起更新安装程序。中间的令牌与游玩记录两步是 `persist_before_exit`，自更新拉起安装程序之前也走它 |
-| `data_gate.rs` | 启动时的数据目录关卡：读配置之前调 core 的 `check_data_root`，数据被更新的版本用过、记号读不懂或没能记下时，在建窗口之前弹系统对话框说明，`run()` 随即返回（见「磁盘布局」下的「数据格式号」） |
+| `exit.rs` | 正常退出（`RunEvent::Exit`）时的收尾：有游戏还在跑时先让各局的会话日志落盘（`commands/launch.rs` 的 `mark_on_exit`，各局并行写，共用一个 2 秒时限，局数多了也不拉长退出），再停下进行中的崩溃排查（`crash_bisect::stop_on_exit`，最多 3 秒，见「崩溃排查（Mod 二分）」），再关上外置令牌轮换的闸、等进行中的轮换落盘（限时 3 秒），补写游玩记录里待补的改动（限时 3 秒）与主窗口状态（限时 1 秒），最后按需拉起更新安装程序。中间的令牌与游玩记录两步是 `persist_before_exit`，自更新拉起安装程序之前也走它 |
+| `data_gate.rs` | 启动时的数据目录关卡：读配置之前调 core 的 `check_data_root`，数据被更新的版本用过、记号读不懂或没能记下时，在建窗口之前按系统显示语言弹对话框说明（简体、英文、繁体），`run()` 随即返回（见「磁盘布局」下的「数据格式号」） |
 | `channel_handoff.rs` | setup 里门面就位之后，消费一次安装引导程序留下的换通道交接记录，把更新通道偏好对上（见「自更新的清单与下载源」）。只在支持自更新的构建里做 |
 | `gpu.rs` | 经 DXGI 列出本机硬件显卡，看出 Windows 按高性能与省电偏好各挑哪一块（`gpu_adapters` 命令用）；Windows 10 1803 之前没有按偏好枚举，退回系统顺序且不标首选；非 Windows 为空 |
-| `single_instance.rs`（仅 Windows） | 同一数据目录只跑一个启动器：再次启动时把已有窗口叫到前台（`window.rs` 的 `front_on_second_launch`：先还原最小化，再取得焦点），新进程随后退出。占位与唤醒是同一个具名事件 `Local\Petalfall-<小写且反斜杠换成斜杠的数据目录>`：由系统保证只有一个进程创建成功，进程退出（包括崩溃）后系统回收，下一次启动不会被残留挡住；后来者对它 `SetEvent`，先来者的监听线程醒来叫窗口，事件自动复位，先来者还没开始监听时的那次唤醒留到开始监听时生效。叫到了前台，先来者再置应答事件（占位名后加 `|answer`，手动复位，在等的后来者都看得到），后来者看到才退出。还原与取得焦点是投递给事件循环的消息，窗口已销毁时照样报成功，所以叫完再读一次可见性，读到了才应答。先来者正在退出时（窗口已关，退出收尾还要落几秒盘）不应答，后来者每 100 毫秒看一次应答、试一次占位，等它退出、占位被系统回收后自己接手，启动器日志记下等了多久；先来者退出之前不接手，两个进程不能同时写一份数据。后来者只唤醒一次，不会应答的旧版本每收到一次唤醒都会抢一次焦点；唤醒前先清掉上一回的应答，先来者放行过时不清。等着的后来者里有一个接手后也置上应答，其余的由它的窗口兑现，不在它关掉之后各开一个。先来者要拉起安装程序时（「退出时安装」与「立即安装」），在更新插件的退出前钩子里（`commands/updater.rs` 的 `before_installer_launch`，插件把包解成了才调它，随后拉起安装程序）放行：置上放行事件（占位名后加 `|released`，手动复位）与应答，打发走在等的后来者，放行之后、先来者退出之前才到的后来者看到放行同样退出，后来者不清放行事件，只有新占到占位的进程清掉上一代留下的，安装完由安装程序重新打开落樱；解包失败、没过安装前的关卡时不置，「退出时安装」照常退出，后来者照常接手；后来者占到占位之后还要复查一次应答，免得先来者刚放过行就退出时被它抢先接手、挡住安装程序替换文件。先来者 15 秒（`TAKEOVER_WAIT`，用例核对它盖住退出收尾各段时限之和）内既不应答也不退出时，后来者同样退出，不留日志。按数据目录而不是按应用标识占位，两份便携版的数据互不相干，可以各开各的。占位在日志初始化之前执行（每次启动都开一份新日志、清掉最旧的，连点几下图标会把正在用的那份挤掉）；占位失败只记 error 日志、不拦启动，拦下来就是双击后什么都没有，而这只是少了一层防重复打开 |
+| `single_instance.rs`（仅 Windows） | 同一数据目录只跑一个启动器：再次启动时把已有窗口叫到前台（`window.rs` 的 `front_on_second_launch`：先还原最小化，再取得焦点），新进程随后退出。占位与唤醒是同一个具名事件 `Local\Petalfall-<小写且反斜杠换成斜杠的数据目录>`：由系统保证只有一个进程创建成功，进程退出（包括崩溃）后系统回收，下一次启动不会被残留挡住；后来者对它 `SetEvent`，先来者的监听线程醒来叫窗口，事件自动复位，先来者还没开始监听时的那次唤醒留到开始监听时生效。叫到了前台，先来者再置应答事件（占位名后加 `|answer`，手动复位，在等的后来者都看得到），后来者看到才退出。还原与取得焦点是投递给事件循环的消息，窗口已销毁时照样报成功，所以叫完再读一次可见性，读到了才应答。先来者正在退出时（窗口已关，退出收尾还要落几秒盘）不应答，后来者每 100 毫秒看一次应答、试一次占位，等它退出、占位被系统回收后自己接手，启动器日志记下等了多久；先来者退出之前不接手，两个进程不能同时写一份数据。后来者只唤醒一次，不会应答的旧版本每收到一次唤醒都会抢一次焦点；唤醒前先清掉上一回的应答，先来者放行过时不清。等着的后来者里有一个接手后也置上应答，其余的由它的窗口兑现，不在它关掉之后各开一个。先来者要拉起安装程序时（「退出时安装」与「立即安装」），在更新插件的退出前钩子里（`commands/updater.rs` 的 `before_installer_launch`，插件把包解成了才调它，随后拉起安装程序）放行：置上放行事件（占位名后加 `|released`，手动复位）与应答，打发走在等的后来者，放行之后、先来者退出之前才到的后来者看到放行同样退出，后来者不清放行事件，只有新占到占位的进程清掉上一代留下的，安装完由安装程序重新打开落樱；解包失败、没过安装前的关卡时不置，「退出时安装」照常退出，后来者照常接手；后来者占到占位之后还要复查一次应答，免得先来者刚放过行就退出时被它抢先接手、挡住安装程序替换文件。先来者 18 秒（`TAKEOVER_WAIT`，用例核对它盖住退出收尾各段时限之和）内既不应答也不退出时，后来者同样退出，不留日志。按数据目录而不是按应用标识占位，两份便携版的数据互不相干，可以各开各的。占位在日志初始化之前执行（每次启动都开一份新日志、清掉最旧的，连点几下图标会把正在用的那份挤掉）；占位失败只记 error 日志、不拦启动，拦下来就是双击后什么都没有，而这只是少了一层防重复打开 |
 
 ### 自更新的清单与下载源
 
@@ -218,12 +425,12 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | beta | 测试版 | `https://petalfall.org/updates/beta/latest.json`（`BETA_ENDPOINT`），只有这一个 | 预发布标识第一段是 `beta` 的版本，形如 `1.0.0-beta.3` | `.github/release-updater.pub` |
 | stable | 正式版 | `https://petalfall.org/updates/stable/latest.json`（`PRIMARY_ENDPOINT`），只有这一个 | 没有预发布标识的版本，形如 `1.0.0` | `.github/release-updater.pub` |
 
-- 快慢次序是 dev 最快、beta 其次、stable 最慢（`Channel::is_faster_than`）。版本号的基础号取自 `app/src-tauri/tauri.conf.json` 的 `version`，发布流水线要求它形如 X.Y.0、主版本至少为 1；同一基础号下 semver 恒有 `X.Y.0-beta.M < X.Y.0-dev.N < X.Y.0`：预发布标识按字母比，beta 排在 dev 前面，后面的序号再大也没用。所以「预览版不低于测试版、测试版不低于正式版」不会自然成立，靠发布流水线的版本先后检查挡住违规的构建（见下文的发布链路），客户端另有跟随规则兜底（见下文）。
+- 快慢次序是 dev 最快、beta 其次、stable 最慢（`Channel::is_faster_than`）。版本号的基础号取自 `app/src-tauri/tauri.conf.json` 的 `version`，dev 与 beta 的发布流水线要求它形如 X.Y.0、主版本至少为 1，补丁段只有正式版补丁用；同一基础号下 semver 恒有 `X.Y.0-beta.M < X.Y.0-dev.N < X.Y.0`：预发布标识按字母比，beta 排在 dev 前面，后面的序号再大也没用。所以「预览版不低于测试版、测试版不低于正式版」不会自然成立，靠发布流水线的版本先后检查挡住违规的构建（见下文的发布链路），客户端另有跟随规则兜底（见下文）。
 - 预发布标识的第一段既不是 `dev` 也不是 `beta`（`rc`、`alpha` 等）时认不出通道，判为不支持自更新，原因是 `unknown_channel`（见「装配与状态」的启动器更新一条），一个端点都不问。认不出就关掉，不落到 stable：落到 stable 的话，这样的包会去问正式版的清单。关于页的通道标签另由 `app/scripts/build-info.mjs` 推出，预发布标识同样只认 `dev`、`beta`，别的标识在构建时直接报错，所以 CI 出不了这种包，`unknown_channel` 只是兜底；没设 `PETALFALL_OFFICIAL_BUILD` 的本机与 fork 构建标成 `local`，关于页写「本机构建」，不按版本号推。
 - 清单端点不探测，也不看「文件下载源」设置：清单只有几百字节，测速省不下时间，反倒多一轮请求。dev 清单先问香港机，国内连 GitHub 常常不通。
 - dev 清单在香港机与 GitHub 两处发布，是同一个文件、字节相同：dev.35 及更早的客户端只认 GitHub 那一份。
-- beta 清单只认香港机这一处，不设 GitHub 后备。清单本身不签名，而 GitHub Releases 能被 dev 的 `publish` 作业与 CLA 作业改写（两者都有 `contents: write`）；只有一个来源时，香港机挂了只是暂时收不到更新，不影响启动和游戏，出了坏版本也只要撤这一处。这个地址编进了每个测试版，要长期保持可用。每版的预发布 `v<版本>` 上也附一份 `latest.json`，客户端不读它。
-- dev 与 beta 两个通道由 CI 发布：dev 经 `.github/workflows/dev-build.yml`（见下文的发布链路），beta 经 `.github/workflows/beta-release.yml`。stable 还没有发布链路。
+- beta 清单只认香港机这一处，不设 GitHub 后备。清单本身不签名，而 GitHub Releases 能被 dev 的 `publish` 作业与 CLA 作业改写（两者都有 `contents: write`）；只有一个来源时，香港机挂了只是暂时收不到更新，不影响启动和游戏，出了坏版本也只要撤这一处。这个地址编进了每个测试版，要长期保持可用。每版的预发布 `v<版本>` 上也附一份 `latest.json`，客户端不读它。stable 清单同样只认香港机这一处，理由相同，每版的 Release `v<版本>` 上也附一份。
+- 三个通道都由 CI 发布（见下文的发布链路），各由推送一个分支触发：dev 经 `.github/workflows/dev-build.yml`，beta 经 `.github/workflows/beta-release.yml`，stable 经 `.github/workflows/stable-release.yml`（推送 main）。
 
 **按偏好问哪几个通道。** 本机存一个更新通道偏好（存法见下文「通道偏好与交接记录」），没选过时等于安装包自己的通道。每次检查只问偏好通道和比它慢的通道（`followed_channels`），各通道的清单与安装包只用这个通道的公钥验：
 
@@ -267,7 +474,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 等它追上来（`waiting`）不受这一条约束：用户已经选了接受慢通道的内容。后台照常按偏好检查，不问本包所在的更快通道，不下载、不重装、不动数据。同一基础号下测试版总低于预览版（`1.0.0-beta.999 < 1.0.0-dev.1`），所以从 `1.0.0-dev.N` 换到测试版的人，要等到正式版 `1.0.0` 发布才会收到候选，期间收不到任何更新；装上之后本包的通道变成慢通道，等待自然结束。
 - 候选来自别的通道、而偏好是缺省（键不存在、为 `null` 或认不出）时，同一次检查里先把偏好写成本包当时的通道，再报有更新（`must_save_preference`）：不写的话，测试版用户跟随装上正式版之后本包的通道变成正式版，缺省的偏好跟着变，他会悄悄成为正式版用户，再也收不到下一班测试版。写之前在门面的写锁里确认偏好仍是缺省，检查期间用户选过就不写；写不进去时把这一版记进本次会话被拒的版本（原因 `preference_unsaved`），在其余候选里再挑；同一次检查里不再重写，再挑出别的通道的候选也照样记进被拒的版本，最后挑出的要么来自本包的通道，要么没有候选。
 
-**代号与忙碌标记**（`commands/update_slot.rs`）。`set_update_channel` 只收 `dev`、`beta`、`stable`，别的报 `invalid_argument`；有下载或安装在进行时报 `update_busy`，什么都不写。它先把偏好写进配置，写成之后生效值变了才动槽位：偏好代号加一，清掉按旧偏好得来的候选、已下好的包、`channel_heads` 与原因为 `preference_unsaved` 的被拒记录，关掉「退出时安装」。生效值没变时只写盘；写不进配置时报错，槽位不动。先清槽位再写配置的话，夹在两步之间开始的检查会拿着新号读到旧偏好。检查与下载开始时取号，落槽位时号变了就什么都不落，报 `update_superseded`，前端据此作废这次检查。下载与安装进行中置上忙碌标记，这期间再开一次下载、立即安装、改偏好都报 `update_busy`；退出时安装占不到这个标记（「立即安装」正在落盘，或还在下载）就不装，只记 warn 日志。立即安装与退出时安装都先过同一道关卡（`installable`）：槽位里要有下好的普通更新包，版本又严格新于正在运行的版本，否则报 `update_not_ready`，不交给安装程序；退出路径上没有前端，没过只记 error 日志。
+**代号与忙碌标记**（`commands/update_slot.rs`）。`set_update_channel` 只收 `dev`、`beta`、`stable`，别的报 `invalid_argument`；有下载或安装在进行时报 `update_busy`，什么都不写。它先把偏好写进配置，写成之后生效值变了才动槽位：偏好代号加一，清掉按旧偏好得来的候选、已下好的包、`channel_heads` 与原因为 `preference_unsaved` 的被拒记录，关掉「退出时安装」。生效值没变时只写盘；写不进配置时报错，槽位不动。先清槽位再写配置的话，夹在两步之间开始的检查会拿着新号读到旧偏好。检查与下载开始时取号，落槽位时号变了就什么都不落，报 `update_superseded`，前端据此作废这次检查。下载与安装进行中置上忙碌标记，这期间再开一次下载、立即安装、改偏好以及立即切换的三条命令都报 `update_busy`；退出时安装占不到这个标记（「立即安装」正在落盘，或还在下载）就不装，只记 warn 日志。立即安装与退出时安装都先过同一道关卡（`installable`），按包的用意与安装路径分：普通更新包要严格新于正在运行的版本；切换包只能立即安装，条件见下文的立即切换。没过报 `update_not_ready`，不交给安装程序；退出路径上没有前端，没过只记 error 日志。
 
 **下载验签之后读包头**（`commands/update_package.rs`）。插件下载并验签、交回字节之后，收进槽位之前，经 core 的 `package_info` 读包里的载荷头（格式见「装配与状态」的启动器更新一条）。更新包就是引导程序本身，载荷头在签名的覆盖范围里，读出的内容可信：
 
@@ -275,6 +482,53 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 包认得的数据格式号比本版的 `DATA_FORMAT` 小（不带这个号的旧包按 0 算）：装上读不了现有数据。丢掉字节，报 `update_data_too_new`，`detail` 是 `{ version, channel }`；本次会话把这一版记进被拒的版本（原因 `data_too_new`），之后的检查不再把它当候选。
 
 两种都要在交给安装程序之前判：交出去之后插件会拉起引导程序并结束启动器，引导程序再拦下，用户回到落樱，下一轮检查又是同一版，绕成一个圈。清单里没有数据格式号，被挡只能在下载验签之后才知道，所以被挡的版本每个会话会白下一次包；按发版规矩正常发出的版本不会撞上这道关。
+
+**立即切换到更慢的通道**（`commands/update_switch.rs`）。关系是 `waiting`（偏好 P 比本包的通道慢）时，用户可以不等 P 追上来，直接装上 P 的清单上此刻的版本 h。P 只会是 beta 或 stable，各只有一个香港端点；目标永远是 h，不能挑任意旧版本。h 严格旧于正在运行的版本，自动更新那条路只认严格更新的版本，碰不到它，所以判定、取包、核包、收包与安装各有自己的关卡。新增的状态（被拒的切换目标、下好的切换包）都只在内存里，`config.json` 不加键，数据格式号不变。
+
+- `prepare_channel_switch`：与 `check_update` 做同一次检查（各通道结果、结论与见过的最高版本照常落），再判定，返回 `{ judgment, candidate }`。判定为 `ready` 时 `candidate` 是 h 的 `UpdateDto`：`switch` 为 true，`channel` 为 P，`notes` 与 `date` 取自清单（未签名，只作显示）；其余判定为 null。判定结果不当错误报；不支持报 `updater_unsupported`，有下载或安装在进行报 `update_busy`，关系不是 `waiting` 报 `update_not_available`，检查本身的失败照 `check_update` 报（`update_check_failed`、`update_source_stale`、`update_superseded`）。它不下载，也不把 h 放进 `available`。
+- `download_channel_switch(task_id, expected_version)`：长任务，忙碌标记、任务登记、取号、进度与换源事件、取消都同 `download_update`。开头整套重查、再判一次，不是 `ready` 按下表报错；h 不等于 `expected_version`（用户在面板上看到的那一版）报 `update_not_available`。之后取包、按同一套多源计划下载、核包、收包，返回 `switch` 为 true 的 `UpdateDto`。不复用 `download_update`：它按自动更新的规则挑候选，挑不出比当前新的版本就没有东西可下。
+- `cancel_channel_switch`：丢掉已下好、还没安装的切换包（普通更新包不动），返回之后的 `updater_info`；没有切换包时什么都不做。它占忙碌标记，占不到报 `update_busy`；进行中的下载照旧用 `cancel_task` 取消。
+
+判定（`judge_switch`）按下表的先后，命中即停。版本一律按 semver 优先级比（`compare_versions`），只差构建元数据的算同一版。`updater_info.switch` 在关系为 `waiting` 时按本次会话最近一次取清单的结果算出同一个判定，界面在用户点之前就知道那一行怎么说，其余关系为 null；`prepare_channel_switch` 拿新取的清单再判一次。
+
+| 判定 | 条件 | 下载开头报 |
+| --- | --- | --- |
+| `unknown` | 槽位里没有 P 的结果：本次会话还没取过清单，或改偏好之后还没取过 | 下载开头刚取过清单，不会走到；走到即调用方违约，记 error 日志，报 `update_not_available` |
+| `check_failed` | P 这次是 `failed` 或 `stale` | 失败已照检查报错；走到同上 |
+| `not_published` | P 的端点都答 404：还没有发布，或撤回期间 | `update_not_available` |
+| `caught_up` | h 不严格旧于当前版本，或这次检查挑出了自动更新候选：走普通更新 | `update_not_available` |
+| `below_floor` | 出厂底线读不出；h 低于 P 的出厂底线；h 低于 P 见过的最高版本 | `update_below_floor` |
+| `data_too_new`、`target_unsupported` | 本次会话因读不了本机数据、或因载荷头没有切换能力拒过 (h, P) | `update_data_too_new`、`update_switch_target_unsupported`，`detail` 是 `{ version, channel }` |
+| `ready` | 其余 | |
+
+取包分两步。下载开头的重查与 `check_update` 完全相同，每个端点照旧用 `check_checker`，结论照常落槽位。`check_checker` 的比较器只为严格新于当前的版本造出插件的 `Update`，h 拿不到，所以判定为 `ready` 之后，再用 `switch_checker` 按 P 的端点先后单独问一次（几百字节），取到版本等于 `expected_version` 的 `Update` 为止；取不到报 `update_not_available`，插件出错报 `update_check_failed`。两次之间清单换了版本时这里对不上，界面让用户重看，不会装错版本。
+
+`switch_checker` 只由 `download_channel_switch` 调：经 `channel_builder` 起步（设上 P 的公钥），比较器在清单版本严格旧于当前版本时才为真（返回之前同样记下清单头，与 `check_checker` 对称），另设 `restart_after_install(false)` 与 `installer_args(["/R", "/CHANNELSWITCH"])`。插件 2.12.0 关掉装完重开时整串到 `/UPDATE` 为止，再接上追加的参数，拉起的是 `/P /UPDATE /R /CHANNELSWITCH`：引导程序据此判为启动器替用户发起的换通道安装，无人值守装完照 `/R` 重开落樱；不带 `/ARGS`，启动器参数不带回（见「装配与状态」的启动器更新一条）。自动更新路上的 `Update` 都出自 `check_checker`，带不出这个开关。全仓库的比较器只有这两处，`installer_args` 与 `restart_after_install` 只出现在 `switch_checker` 里，`commands/updater.rs` 与 `commands/update_switch.rs` 的单测按源码钉住。
+
+插件按 P 的公钥验过签（签名里的版本等于 h）之后、收包之前核包（`commands/update_package.rs` 的 `judge_switch_package`、`vet_switch_download`），先后不能换：
+
+1. 头读不出，或头里的版本不是 h：报 `update_signature_invalid`，说法与普通更新相同，不记被拒。
+2. 载荷头的 `caps` 没有第 0 位 `CAP_CHANNEL_SWITCH`（`PFSETUP1` 的旧包没有能力位，也算这一种）：这个包的引导程序不认得 `/CHANNELSWITCH`，不能把换通道的安装交给它。丢掉字节，报 `update_switch_target_unsupported`。只看能力位，不设任何版本号常量。
+3. 包认得的数据格式号比本版的小：丢掉字节，报 `update_data_too_new`。
+
+后两种的 `detail` 都是 `{ version, channel }`，并把 (h, P) 记进本次会话被拒的版本：`refused` 里 `intent` 为 `switch`，原因 `target_unsupported` 或 `data_too_new`（普通更新被拒的 `intent` 为 `update`）。之后同一会话里判定直接给出，不再白下一次包；改偏好时这两种记录留着，与普通更新的 `data_too_new` 相同。
+
+槽位按用意（`commands/update_slot.rs`）。下好的包记着用意，`updater_info` 的 `downloaded_intent` 报 `update` 或 `switch`。收切换包之前，以及下载中每次换源之前，确认号没变（否则 `update_superseded`）、槽位里也没冒出自动更新候选（否则 `update_not_available`）；收下时替换掉更早的切换包，退出时安装置否。之后的检查按用意定去留：
+
+- 挑出了自动更新候选：切换包丢掉，已有比当前新的版本，再装旧版本没有意义；普通更新包照旧只在与候选同一版时保留。
+- 已是最新：普通更新包照旧丢掉；切换包保留，除非这次 P 已发布、版本严格高于包的版本，那时目标变了，要重新切换。
+- 还没有发布、整次检查失败：都不动。改偏好：照旧丢掉任何下好的包。
+
+安装关卡（`installable`）对切换包另有一条：只在立即安装（`install_update`）时放行，并且要严格旧于当前版本、槽位里没有自动更新候选，否则报 `update_not_ready`。`set_install_on_exit(true)` 遇切换包报 `update_not_ready`（「切换通道的安装包只能立即安装」）；`install_on_exit` 遇切换包不装，记 error 日志：换到更旧的版本要用户当场确认，不能在关掉落樱时悄悄装上。`download_update` 只下槽位里的候选，候选恒为普通更新，碰不到切换包。
+
+出厂底线是构建时由流水线写进包里的编译期变量 `PETALFALL_RELEASE_FLOORS`：一行 JSON，键恰好是比本包通道慢的那几个通道（dev 包为 `beta`、`stable`，beta 包为 `stable`，stable 包没有更慢的通道，恒为 `{}`），值是该通道构建时验过签的最高版本，还没有发布为 null，形如 `{"beta":"1.0.0-beta.5","stable":null}`。值出自 `release-heads.mjs read` 的结果，只采信验过签的清单与 Release 附件，由 `release-heads.mjs floors` 写成这一行（见下文的发布链路）。
+
+- 外壳非测试代码里只有 `update_switch.rs` 的一处 `option_env!` 读它，第一次用到时解析一次（`release_floors`）：键集合必须恰好是比本包慢的通道，每个值是 null 或按通道规则属于这个键的版本号，不符合就当读不出，记 error 日志。
+- 读不出或没有时，立即切换一律判 `below_floor`。设了 `PETALFALL_OFFICIAL_BUILD` 的官方构建缺这个变量编译不过（写法同 `petalfall-core` 的 `auth.rs` 对 client_id 的编译期断言），所以没有底线的只有本机与 fork 构建；界面对它们同样说「更新源尚未同步」，不另设状态。
+- 只用在 `below_floor` 那一格：h 不能低于底线[P]，null 表示这一份不设下限。见过的最高版本是主力，等待期间每次检查都把它推到当时验过的最新版；出厂底线只补「装上这个包之后、第一次检查之前」那一段，那时见过的版本可能还是空的，回放更早的合法清单就能把用户引到比构建时已发布的更旧的版本。底线不并进见过的版本：它来自构建时读到的东西，万一被投毒，并进去就一直留在这台电脑上。
+- 已知窗口：测试版 Release 已转正、香港 beta 清单还没推上去时构建的 dev 包，底线高于清单，立即切换判 `below_floor`，直到香港清单推上去，只让功能暂时不可用。装上之后、第一次检查之前，回放底线与真实最新之间的合法旧清单仍会被接受，要等清单签名才挡得住。
+
+前端：更新卡（「设置 · 关于」）在等待中、`switch` 不为 null 且不是 `caught_up`、当前阶段也不是普通更新时，在通道块之后多一行「立即切换到{通道}」，说明与按钮按判定给出，`data_too_new` 时按钮改为「更改为{本包的通道}」。点「切换到{通道}…」调 `prepare_channel_switch`，`ready` 时进入带 `switch` 的可切换阶段、打开更新面板的切换版。状态机（`state/updater/`）里带 `switch` 的可切换阶段不能检查（`CHECKABLE` 不含它），自动检查的新版本通知不为切换目标弹；提示点在切换目标可切换、下载中与下载失败时不亮，切换包下好之后（`ready`、`installing`）才亮，那时设置导航「关于」的说明行与侧栏「设置」的读屏名写「等待切换到{通道}」，不说有新版本；关面板即放弃，回到点之前的阶段；已下载的切换包只有「重启并切换」与「取消切换」（调 `cancel_channel_switch`），没有退出时安装。
 
 **通道偏好与交接记录。** 偏好存在 `config.json` 的顶层键 `update_channel`，取值 `dev`、`beta`、`stable`，键不存在表示按安装包自带的通道。它与 `seen_update_versions` 都按原样的 JSON 值收下（`PetalfallConfig` 里是 `Option<serde_json::Value>`，缺省时不写出），不登记进 `ENUM_FIELDS`：整份配置按类型严格解析，声明成有类型的字段的话，值写成数字、对象这类对不上的类型，整份 `config.json` 就会被改名重置，游戏目录登记和首次启动状态跟着丢。所以值认不出只影响这一项：本次按安装包的通道走，记 warn 日志，原值留在配置里随整份写回。读写都经 core 的 `update_prefs` 模块，不走 `update_config`。偏好只在三种时候写：
 
@@ -296,9 +550,9 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 删不掉只记 warn 日志，下次启动再处理。哪一步出错都不拦启动：最坏是偏好没跟上，用户还能在设置里自己选。
 
-检查清单（`commands/updater.rs` 的 `fetch_conclusion`，`check_update` 与下载前的重查共用）：
+检查清单（`commands/updater.rs` 的 `fetch_conclusion`，`check_update`、下载前的重查与立即切换的检查共用）：
 
-- 要问的几个通道同时问，通道内按上表的先后逐个问端点。每个端点各建一个只问它的检查器（`check_checker`）；外壳代码里只有它底下的 `channel_builder` 调插件的 `updater_builder()`，设上所问通道的公钥，沿用插件客户端的配置与单端点的时限，比较器也只设在 `check_checker` 上（`commands/updater.rs` 的单测按源码钉住）。比较器按 semver 优先级比（`compare_versions`，与挑候选时判「比当前新」是同一个比较），清单版本严格新于当前版本才为真，只差构建元数据的两个版本算同一版；返回之前把插件交来的清单记下：插件只为比较器返回真的版本造出更新，自动更新这条路上仍然只认比当前新的版本；比当前旧的清单头也拿得到，用于核验、见过的最高版本与等待中的显示。`requireSignedVersion` 照旧由插件状态带上。不把几个端点一次性交给插件：插件 2.12.0 遇到 2xx 而正文读不出（不是 JSON、读到一半断开、撞上总时限）时直接返回错误，清单里没有本平台的条目时也不再问下一个端点；非 2xx 只打一行不带地址与状态码的日志、不记成错误，最后只报最近记下的那一个错误。那样香港机的清单一坏，GitHub 上字节相同的那份就问不到，香港机回的状态码也进不了 `detail`。
+- 要问的几个通道同时问，通道内按上表的先后逐个问端点。每个端点各建一个只问它的检查器（`check_checker`）；外壳代码里只有它与立即切换的 `switch_checker` 底下共用的 `channel_builder` 调插件的 `updater_builder()`，设上所问通道的公钥，沿用插件客户端的配置与单端点的时限，比较器也只设在这两个检查器上（`commands/updater.rs` 的单测按源码钉住）。比较器按 semver 优先级比（`compare_versions`，与挑候选时判「比当前新」是同一个比较），清单版本严格新于当前版本才为真，只差构建元数据的两个版本算同一版；返回之前把插件交来的清单记下：插件只为比较器返回真的版本造出更新，自动更新这条路上仍然只认比当前新的版本；比当前旧的清单头也拿得到，用于核验、见过的最高版本与等待中的显示。`requireSignedVersion` 照旧由插件状态带上。不把几个端点一次性交给插件：插件 2.12.0 遇到 2xx 而正文读不出（不是 JSON、读到一半断开、撞上总时限）时直接返回错误，清单里没有本平台的条目时也不再问下一个端点；非 2xx 只打一行不带地址与状态码的日志、不记成错误，最后只报最近记下的那一个错误。那样香港机的清单一坏，GitHub 上字节相同的那份就问不到，香港机回的状态码也进不了 `detail`。
 - 某个端点给出了验过、且不低于本机记录的清单头就以它为准，这个通道后面的端点不再问，前面没给出清单的端点也不再追问状态码。插件回「没有更新」时分两种：比较器记下了清单（清单版本不比当前新），照常核验；没记下，是端点回了 204：插件不读正文、也不调比较器，记成这个端点失败（`status` 为 204），问下一个。
 - 其余结果都记下、接着问下一个：检查器建不起来、连不上、超时（每个端点的总时限是 `CHECK_TIMEOUT`，10 秒）、非 2xx、2xx 而正文读不出、清单不成形、没有本平台的条目、清单头核验不过、旧于本机记录。
 - 一个通道的端点都没给出可用的清单头时，回了非 2xx 的端点各再 GET 一次读状态码：插件把非 2xx 报成不带状态码的 `ReleaseNotFound`，503、403 这类服务器故障也是这个样子。这次 GET 用 `petalfall_base` 的 HTTP 客户端，不经插件，只读状态码。全部端点都答 404 才算这个通道还没有发布，不算失败（见「装配与状态」的启动器更新一条）；否则这个通道算 `failed`，是偏好通道时报 `update_check_failed`。
@@ -331,7 +585,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 ```
 
 - `url` 是 dev.35 及更早的客户端唯一的源，等于 `github` 那一条：三个桶里 `dev/` 下的对象 30 天后被生命周期规则删除，dev 停更超过 30 天时，指向桶的 `url` 会让旧客户端一直 404；`github` 的附件跟着当前的滚动预发布走，预发布不重建就一直在，不会过期。新客户端按 `x-sources` 换源，`url` 取哪个源不影响它们。`x-sources` 是完整的候选表，含 `url` 本身；桶源只列这次传上并读回过的（dev 上 `cn` 没传上时就没有它），客户端只在清单列出的源之间换。
-- beta 清单的形状相同，只差两处：对象键的前缀是 `beta/`；`github` 源（`url` 同样等于它）是这一版自己的预发布 `v<版本>` 上的附件。这个预发布每版一个、永久保留，附件地址一直有效。
+- beta 清单的形状相同，只差两处：对象键的前缀是 `beta/`；`github` 源（`url` 同样等于它）是这一版自己的预发布 `v<版本>` 上的附件。这个预发布每版一个、永久保留，附件地址一直有效。stable 清单与 beta 的规矩相同，对象键的前缀是 `stable/`，`github` 源在这一版的 Release `v<版本>` 上，它不是预发布。
 - `x-size` 是更新包的字节数，下载时作上限。它之上另有一道与清单无关的硬上限 `MAX_PACKAGE_SIZE`，256 MiB（268435456 字节）：`x-size` 缺失或比它大时一律按它算。插件把整个包读进内存，清单又不签名，不能让改得了清单的人决定每次点下载读进多少；现在的包约 22 MB。CI 的 `validate` 与香港机的 `put-manifest` 用同一个取值，包真涨到这个量级时三处一起调大。
 - 清单本身不签名，扩展字段谁都能改，所以只信它给的下载地址与大小上限：签名与签名版本仍由插件按标准字段 `signature`、`version` 校验，绝不从扩展字段取。真去下载的每个地址都过同一道校验（`check_source_url`）：`x-sources` 的每一条如此，退回时用的插件选中地址也如此，要求 https、主机在白名单里、不带端口与用户信息；主机是 `github.com` 的，路径还必须以本仓库 Releases 附件的前缀 `/ShinoyukiMiyako/Petalfall/releases/download/` 开头。
 - 这个前缀按主机认、不按源名认，与 `dev_endpoint()` 从同一个 `petalfall_base::brand::REPO_URL` 推出；比的是 `Url` 解析之后的路径，`..` 与 `%2e%2e` 在解析时已经消掉，绕不到别的仓库。三个桶都是自己的，`github.com` 上却谁都能建仓库传附件：只比主机的话，改得了清单就能让客户端把任意仓库里的大文件整份读进内存。
@@ -344,9 +598,9 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | `cn` | 国内 | `petalfall-dl-cn.oss-cn-hangzhou.aliyuncs.com` | 阿里云 OSS 杭州的桶 `petalfall-dl-cn` |
 | `hk` | 国内 | `petalfall-dl.oss-cn-hongkong.aliyuncs.com` | 阿里云 OSS 香港的桶 `petalfall-dl` |
 | `global` | 海外 | `dl.petalfall.org` | Cloudflare R2 的桶 `petalfall-dl` |
-| `github` | 海外 | `github.com` | dev：滚动预发布 `dev-build` 的附件，随预发布每次重建而换掉；beta：每版一个的预发布 `v<版本>` 的附件，永久保留 |
+| `github` | 海外 | `github.com` | dev：滚动预发布 `dev-build` 的附件，随预发布每次重建而换掉；beta、stable：每版一个的 Release `v<版本>` 的附件（beta 的是预发布），永久保留 |
 
-三个桶里的对象路径带通道、版本与运行标识（`dev/<VERSION>-<RUN_ID>-<RUN_ATTEMPT>/`、`beta/<VERSION>-<RUN_ID>-<RUN_ATTEMPT>/`）。两个前缀下的对象都不能覆盖（见下），一个键只能写一次：运行次数让同一次运行的重跑换一个目录；运行号是为 beta 带的，beta 序号取已发布 tag 里最大的加 1，传完包、建 tag 之前失败的运行不占号，下一次运行会算出同一个版本号，运行次数又从 1 起，只带运行次数的话键与上次留在 `beta/` 下的对象相同，`put-object` 写不进去、读回的字节也对不上，这次运行白白用掉一次签名审批。dev 的版本号带运行序号，用不着运行号，两个通道仍用同一套键规则。`dev/` 前缀下的对象 30 天后由桶的生命周期规则自动删除。`beta/` 前缀不设生命周期规则，对象长期保留：测试版可能几周不更新，对象过期的话，三个桶源就一直 404。对象能不能被改写，各桶对两个前缀的保护不一样：
+三个桶里的对象路径带通道、版本与运行标识（`dev/<VERSION>-<RUN_ID>-<RUN_ATTEMPT>/`、`beta/<VERSION>-<RUN_ID>-<RUN_ATTEMPT>/`、`stable/<VERSION>-<RUN_ID>-<RUN_ATTEMPT>/`）。三个前缀下的对象都不能覆盖（见下），一个键只能写一次：运行次数让同一次运行的重跑换一个目录；运行号是为 beta 与 stable 带的，beta 序号取已发布 tag 里最大的加 1，传完包、建 tag 之前失败的运行不占号，下一次运行会算出同一个版本号，运行次数又从 1 起，只带运行次数的话键与上次留在 `beta/` 下的对象相同，`put-object` 写不进去、读回的字节也对不上，这次运行白白用掉一次签名审批；stable 的版本号直接取自提交里的 `tauri.conf.json`，失败后再发一次更是同一个。dev 的版本号带运行序号，用不着运行号，三个通道仍用同一套键规则。`dev/` 前缀下的对象 30 天后由桶的生命周期规则自动删除。`beta/` 前缀不设生命周期规则，对象长期保留：测试版可能几周不更新，对象过期的话，三个桶源就一直 404。`stable/` 前缀与 `beta/` 相同，下面几条里说 `beta/` 的都一样适用于它，各桶上给它的规则要在首个正式版之前配好。对象能不能被改写，各桶对各前缀的保护不一样：
 
 - 两个 OSS 桶：`dev/`、`beta/` 前缀各有一条对所有人生效的禁止覆盖写规则。两个通道各有一个 CI 的 RAM 子用户，都只有 `oss:PutObject`，资源各限两个桶里本通道的前缀（`dev/*` 或 `beta/*`），删不了对象，也写不进别的前缀。
 - R2 桶：没有禁止覆盖写，靠保留锁。`dev/` 锁 25 天，锁期内的对象不能覆盖、不能删除；生命周期第 30 天才删，所以第 25 到 30 天之间，`dev/` 下的对象可以被覆盖或删除。`beta/` 的锁没有期限，放进去的对象不能覆盖，也删不掉（要先撤掉锁规则）。两个通道各有一把 CI 的 R2 凭据，都只限这一个桶，但不限前缀，能写整个桶，也能删锁外的对象。
@@ -401,16 +655,17 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 已试的源全败在网络层（`connect` 或 `timeout`）时给 `detail.network`：全是 `timeout` 报 `timeout`，否则报 `connect`；有一个源败在别处就不给。
 - 只试了一个源时 `message` 就是那个源的原文，原因链另放一份在 `detail.causes`（为空不写），与多源下载上线前相同；试了多个时 `message` 逐行写成「cn：原文」，不写 `detail.causes`，原因链各自留在 `detail.sources[i].causes`，混在一起就分不清是哪个源的底层原因。
 
-两条流水线都在编译之前读出各通道真正发布过的最高版本，据此做版本先后检查与数据格式号的检查，构建之后再从产物读回载荷头与内嵌的公钥核对。共用的脚本是 `.github/scripts/release-heads.mjs`，只用 node 自带模块、全局 `fetch` 与 `git`，取网络与跑 git 的函数可以注入，测试不联网；给 shell 读的输出一行一条、字段用 tab 分隔，检查不过时打 `::error::` 并以非零退出。子命令：
+三条流水线都在编译之前读出各通道真正发布过的最高版本，据此做版本先后检查与数据格式号的检查，构建之后再从产物读回载荷头与内嵌的公钥核对。共用的脚本是 `.github/scripts/release-heads.mjs`，只用 node 自带模块、全局 `fetch` 与 `git`，取网络与跑 git 的函数可以注入，测试不联网；给 shell 读的输出一行一条、字段用 tab 分隔，检查不过时打 `::error::` 并以非零退出。子命令：
 
 - `read`：读出各通道已发布的最高版本，写成 heads 文件，形如 `{"dev": {"version": "1.0.0-dev.57", "source": "hk"}, "beta": {"version": "1.0.0-beta.3", "source": "release:v1.0.0-beta.3"}, "stable": null}`，`source` 取 `hk`、`dev-build` 或 `release:<tag>`。只采信用该通道公钥验得过签名的清单或 Release 附件，tag 名只用来定位。一份清单算验过：取 `platforms.windows-x86_64.signature`，签名的密钥号等于该通道公钥的，全局签名验得过，可信注释里恰好一个 `version` 与一个 `file`；`version` 是该通道的形状、等于清单正文的 `version`，来自 `v*` Release 时还等于 tag 去掉开头的 `v`；`file` 等于 `Petalfall-Installer-<version>-x64.exe`。先读香港清单（dev 再加 `dev-build` 上那一份），得到香港这一处验过的版本；beta、stable 再用匿名的 `git ls-remote` 列出本通道形状（主版本至少为 1）、高于它的 `v*` tag，从高到低取那个 Release 上的 `latest.json`，取到第一个验过的就停，正常情况下一个 Release 都不用取。伪造的 tag、乱写的清单都抬不高也压不低结果，最多让构建失败。香港清单 404、Release 上没有 `latest.json` 算这一处没有；Release 上的附件验不过、或正文超过 64 KiB，记 warning 跳过，接着取下一个。其余取不到的情形都让构建失败：香港清单回了 200 却验不过或超过 64 KiB（与 `put-manifest` 收清单的上限相同），回了 404 以外的非 2xx，重试 3 次仍连不上；Release 下载回了 404 以外的非 2xx 或连不上；某个通道有来源回了清单，却一处都验不过。跳过会让结果偏低，低出来的结果会放行本该挡住的版本。
-- `gate`：版本先后检查。预览版的包：基础号形如 X.Y.0、主版本至少为 1；高于已发布的测试版与正式版；核心号等于三个通道已发布的最高核心号，或者是它的后继 X.(Y+1).0、(X+1).0.0。基础号一次只能抬一格：把 1.1.0 手误写成 1.10.0 的版本一发出，所有更快通道的用户都会接收，只能往前修；补丁段留给正式版补丁。测试版的包：低于已发布的预览版（预览版还没有验得过的发布时不比，打 notice）；核心号高于已发布的正式版；基础号形如 X.Y.0、主版本至少为 1。
-- `data-format`：数据格式号不倒退。`crates/petalfall-release/src/data_format.rs` 里的 `DATA_FORMAT` 不能小于本通道上一次发布的那个提交里的值：dev 取 `dev-build` tag 所指的提交，beta 取 `v<已发布的最高测试版>` 所指的提交；tag 不存在、或那个提交里还没有这个文件时跳过，打 notice。测试版另查一条：dev 第一父链上第一次把号改成现在这个值的提交，必须是 HEAD 的祖先，dev 上找不到这个提交同样失败。加号的提交只能随晋级合并进入测试版：单独摘进 beta 的是摘出来的新提交，dev 上那个提交不在 HEAD 的历史里。
+- `gate`：版本先后检查。预览版的包：基础号形如 X.Y.0、主版本至少为 1；高于已发布的测试版与正式版；核心号等于三个通道已发布的最高核心号，或者是它的后继 X.(Y+1).0、(X+1).0.0。基础号一次只能抬一格：把 1.1.0 手误写成 1.10.0 的版本一发出，所有更快通道的用户都会接收，只能往前修；补丁段留给正式版补丁。测试版的包：低于已发布的预览版（预览版还没有验得过的发布时不比，打 notice）；核心号高于已发布的正式版；基础号形如 X.Y.0、主版本至少为 1。正式版的包：形如 X.Y.Z、主版本至少为 1；低于已发布的预览版（还没有验得过的预览版时不比，打 notice），所以 dev 要先抬到下一个基础号、发出预览版，X.Y.0 才发得出去，否则偏好预览版的用户会停在比正式版旧的包上；高于已发布的正式版。不与测试版比：下一个基础号的测试版已经发出之后，旧基础号的补丁 X.Y.Z 照样要发得出去。
+- `data-format`：数据格式号不倒退。`crates/petalfall-release/src/data_format.rs` 里的 `DATA_FORMAT` 不能小于本通道上一次发布的那个提交里的值：dev 取 `dev-build` tag 所指的提交，beta 取 `v<已发布的最高测试版>`、stable 取 `v<已发布的最高正式版>` 所指的提交；tag 不存在、或那个提交里还没有这个文件时跳过，打 notice。测试版与正式版另查一条：dev 第一父链上第一次把号改成现在这个值的提交，必须是 HEAD 的祖先，dev 上找不到这个提交同样失败。加号的提交只能随晋级合并进入测试版与正式版：单独摘进 beta 或补丁分支的是摘出来的新提交，dev 上那个提交不在 HEAD 的历史里。晋级也因此只能用 merge commit，压成一笔或变基都会换掉原来的提交。
 - `payload`：核对 `inspect-setup` 从引导程序读回的载荷头：magic 是 `PFSETUP2`，版本等于本包，`data_format` 等于源码里的 `DATA_FORMAT`，`caps` 第 0 位为 1。源码里的常量按行匹配 `pub const DATA_FORMAT: u32 = <正整数>;` 这种写法，必须恰好命中一行：改了写法 CI 会挂，不会悄悄跳过。
+- `floors <dev|beta|stable> <heads 文件>`：按 `read` 写出的 heads 文件算出本包的出厂底线（见上文的立即切换），在标准输出打一行不带空白的 JSON，键按固定先后：dev 包为 `{"beta":…,"stable":…}`，beta 包为 `{"stable":…}`，值是 heads 里该通道的版本，没有为 null；stable 包恒为 `{}`。只取 heads，不另读网络，所以底线同样只采信验过签的版本。heads 文件不成形时失败，用法错误与其它子命令一样退出 2。
 
 这些都是防手误的闸，不是安全边界。真正挡住读不了本机数据的包的，是启动器下载验签之后读包头，与安装引导程序的数据格式关。
 
-dev 的发布链路在 `.github/workflows/dev-build.yml` 里：先在 GitHub 托管机（`ubuntu-24.04`）上跑 `release-heads` 作业，算出 dev 版本号（基础号加 `-dev.<运行序号>`），依次跑 `read`、`gate dev`、`data-format dev`。它只读、不挂环境、不引用任何机密与仓库令牌，时限 10 分钟：检查不过时不用先白编十几分钟，也不放在内网自托管机上，那台机器不该多一条外网依赖。dev 每次推送都发布，没有只打 notice 的演练。`build` 要等它通过，把它交出的版本号原样写进安装包，发出去的就是查过的那一个。自托管机上的 `build` 只构建：打包启动器之后在 `Petalfall.exe` 里核对没有编进 aws-lc 的 CPU 抖动熵源（它初始化失败时直接终止进程，由仓库根的 `.cargo/config.toml` 关掉；在 exe 里找到 `jent_entropy_collector_alloc` 就失败）；构建首装引导程序时 Rust 测试跑 `-p petalfall-setup-payload -p petalfall-release`，之后紧接着无条件「核对载荷头」（`inspect-setup` 读回四项，交给 `release-heads.mjs payload`）与「核对内嵌的更新公钥」（在 `Petalfall.exe` 里逐把找两个 `.pub` 文件去掉首尾空白后的内容，缺一把就失败：构建缓存里旧的编译产物没随 `.pub` 文件重编时，包里缺了哪一把，偏好那个通道的用户就收不到更新）。之后是同一类自托管机上的 `upload-cn`，只把两个包传进 `cn`（见下文的国内上传 cn），再拆成 `publish` 与 `publish-hk` 两个作业，都跑在 GitHub 托管机（`ubuntu-24.04`）上。自托管机上的作业只拿得到一样发布凭据：`upload-cn` 那一对只能往 `cn` 本通道前缀写的 OSS 凭据；签名私钥、`hk` 与 `global` 的凭据、香港推送钥都不进那台跨任务常驻的机器。`publish` 取 `build` 传出的引导程序与 NSIS 包，依次：
+dev 的发布链路在 `.github/workflows/dev-build.yml` 里：先在 GitHub 托管机（`ubuntu-24.04`）上跑 `release-heads` 作业，算出 dev 版本号（基础号加 `-dev.<运行序号>`），依次跑 `read`、`gate dev`、`data-format dev`，再由 `floors dev` 算出本包的出厂底线，作为作业输出 `floors` 交出（命令替换与写输出分两行，算不出时这一步失败）。它只读、不挂环境、不引用任何机密与仓库令牌，时限 10 分钟：检查不过时不用先白编十几分钟，也不放在内网自托管机上，那台机器不该多一条外网依赖。dev 每次推送都发布，没有只打 notice 的演练。`build` 要等它通过，把它交出的版本号与出厂底线原样写进安装包，发出去的就是查过的那一个：底线放在 `build` 的作业级环境变量 `PETALFALL_RELEASE_FLOORS` 里，与 client_id 同理，每一步编译看到的是同一个值，缓存不会来回失效。自托管机上的 `build` 只构建：打包启动器之后在 `Petalfall.exe` 里核对没有编进 aws-lc 的 CPU 抖动熵源（它初始化失败时直接终止进程，由仓库根的 `.cargo/config.toml` 关掉；在 exe 里找到 `jent_entropy_collector_alloc` 就失败）；构建首装引导程序时 Rust 测试跑 `-p petalfall-setup-payload -p petalfall-release`，之后紧接着无条件「核对载荷头」（`inspect-setup` 读回四项，交给 `release-heads.mjs payload`）与「核对内嵌的更新公钥」（在 `Petalfall.exe` 里逐把找两个 `.pub` 文件去掉首尾空白后的内容，缺一把就失败：构建缓存里旧的编译产物没随 `.pub` 文件重编时，包里缺了哪一把，偏好那个通道的用户就收不到更新。同一步再先判出厂底线不为空、再在 `Petalfall.exe` 里 `grep -F` 这一串：缓存没随环境变量重编时，包里的底线是上一次构建的）。之后是同一类自托管机上的 `upload-cn`，只把两个包传进 `cn`（见下文的国内上传 cn），再拆成 `publish` 与 `publish-hk` 两个作业，都跑在 GitHub 托管机（`ubuntu-24.04`）上。自托管机上的作业只拿得到一样发布凭据：`upload-cn` 那一对只能往 `cn` 本通道前缀写的 OSS 凭据；签名私钥、`hk` 与 `global` 的凭据、香港推送钥都不进那台跨任务常驻的机器。`publish` 取 `build` 传出的引导程序与 NSIS 包，依次：
 
 1. 版本号不倒退：GitHub 与香港机上已发布的清单都要比，新客户端先读香港那份；预发布上还没有 `latest.json`、香港机上还没有清单（404）时各自跳过，读香港清单连不上或回了 200、404 以外的状态时失败（见下文的停发）。这一步排在签名与上传之前：会在这里失败的运行（运行序号被重数，或整体重跑了已发布的运行）不该先往三个桶各传两个包、再跨境读回一遍，传上去的对象还会留在一个新目录里。`upload-cn` 却排在这一步之前（为什么挪不到后面见下文的国内上传 cn）：这样的运行已经往 `cn` 的 `dev/` 下写了一个目录，30 天后随生命周期规则删掉。检查之后要隔着上传与读回才重建预发布，这段时间别的运行改不了预发布：重建只在 `publish` 里做，各运行的 `publish` 在同一个并发组里串行（见下文的并发）。与已发布的版本相同也在这里停下，报错按情形给出走得通的补法：
    - GitHub 上已是这个版本，而这是本运行的第一次尝试：发布它的是另一个同号的运行，运行序号被重数了（工作流改名或重建），dev 包不会更新过去。
@@ -419,7 +674,7 @@ dev 的发布链路在 `.github/workflows/dev-build.yml` 里：先在 GitHub 托
    - 只有香港上已是这个版本：运行序号被重数，或推送香港之后预发布被手工删改过。
 2. 给引导程序签名，再按仓库里的公钥验签。签名用的 Tauri CLI 按锁文件取：`.github/scripts/locked-cli.mjs` 从 `app/pnpm-lock.yaml` 读出锁定版本的 `@tauri-apps/cli` 与 Linux 原生绑定 `cli-linux-x64-gnu` 两条 integrity，只下这两个 tarball，核对 integrity 后直接解开，不执行任何脚本；这一步不拿私钥。之后才在持钥的那一步跑 `signer sign --app-version`。持钥的作业里不跑 `npm exec`、`pnpm install` 这类包管理器：它们按 registry 当下给的元数据取包，还会跑安装脚本，拿到的不一定是锁文件里那一份。beta 的 `sign` 作业用同一个脚本取 CLI。
 3. 上传：引导程序与 NSIS 包按同一个对象键 `dev/<VERSION>-<RUN_ID>-<RUN_ATTEMPT>/<文件名>` 传进三个桶（`.github/scripts/upload-to-mirrors.sh`，aws-cli 2 的 `s3api put-object`，带 `Content-MD5`，`Cache-Control` 标一年、immutable）。键里带运行号与运行次数（工作流传 `$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT`）：`dev/` 下的对象不能覆盖（各桶的保护范围见上文），重跑时运行次数加一、换一个目录，不会撞上上次传了一半的对象；运行号对 dev 不是必需的，是与 beta 共用的键规则（见上文）。每传完一个桶就不带凭据、按客户端会用的公网地址匿名读回（经 `check-download.sh`，见下文），大小与 sha256 和本地一致才算传上：公共读没开、自定义域名配错时上传照样成功，只有读回看得出来。`put-object` 报错时（例如服务端已经写成、响应却在跨境路上丢了，aws-cli 自动重试同一个键，撞上不能覆盖的对象）照样读回，一致就算已传上，否则失败：不靠凭据去查，OSS 的凭据只能写，OSS 的 S3 兼容层与 R2 对「已存在」各报什么码也核实不了，比字节不依赖错误码。每个桶每个文件的上传加读回共用 600 秒，其中至少留 120 秒给最后一次读回：一次 `put-object` 外套 `timeout --kill-after=10 <秒>`，最多 90 秒，到时限（退出码 124，补发 KILL 后是 137）按超时处理；每次之后都读回，读回的时限就是剩下的秒数。读回对不上、`put-object` 又没报成功时重传，最多试 4 次，剩下的上传时间不到 30 秒就不再试；`put-object` 报了成功读回却对不上是公共读或域名的配置问题，不重传。之后还会重传的那几次读回失败只打警告，后面传上了作业就不挂错误注解。单次请求的连接与读超时管不住时快时慢的跨境链路，托管机到杭州 OSS 慢起来时一个包能传二十多分钟，aws-cli 的重试又让它一直传下去，直到作业时限把整个 `publish` 掐掉；跨境连接还会整个卡死，同一个包这次卡满时限、掐断重来几秒就传完，所以一次只等 90 秒（平时几秒，见过最慢的一次 46 秒）。排在签名之后，传上去的就是最终发出去的字节。`cn` 已由 `upload-cn` 在这一次尝试里传过时，上传那一步给脚本加 `--readback-only cn`：不往 `cn` 传、不用 `cn` 的凭据，只按公网地址读回 `cn`，600 秒都给这一次读回、不重传，一致才记 `ok`，对不上与上传失败一样按 `cn` 在本通道的规矩处理；其余情形照旧从这里往 `cn` 传（见下文的国内上传 cn）。
-4. 上传记录：工作流给上传脚本传一个记录文件 `$RUNNER_TEMP/mirror-record.tsv`，每个桶每个文件记一行「源名、`ok` 或 `failed`、对象键」，`ok` 是读回与本地一致。各通道上传不上也照样发版的桶写在 `dev-distribution.mjs` 的 `OPTIONAL_MIRRORS`：dev 只有 `cn`，beta 没有，stable 还不存在、按严格处理。dev 上 `cn` 传不上（含超过时限）只打警告、写进作业摘要、记为 `failed`，同一次运行里后面的文件不再传它（链路慢起来多半一阵子都慢，不再白等一轮时限），清单不列 `cn`、其余源照发：少一个源只是让大陆用户改走 `hk`，为它停发的话所有客户端都收不到这一版。`hk`、`global` 传不上照样让 `publish` 失败。分发试跑不传记录，三个桶都必须过。只读回的 `cn` 照样每个文件记一行，格式不变，`ok` 同样只表示公网读回与本地一致；同一份记录里它读回失败过之后，后面的文件也不再读回它。
+4. 上传记录：工作流给上传脚本传一个记录文件 `$RUNNER_TEMP/mirror-record.tsv`，每个桶每个文件记一行「源名、`ok` 或 `failed`、对象键」，`ok` 是读回与本地一致。各通道上传不上也照样发版的桶写在 `dev-distribution.mjs` 的 `OPTIONAL_MIRRORS`：dev 只有 `cn`，beta 与 stable 没有。dev 上 `cn` 传不上（含超过时限）只打警告、写进作业摘要、记为 `failed`，同一次运行里后面的文件不再传它（链路慢起来多半一阵子都慢，不再白等一轮时限），清单不列 `cn`、其余源照发：少一个源只是让大陆用户改走 `hk`，为它停发的话所有客户端都收不到这一版。`hk`、`global` 传不上照样让 `publish` 失败。分发试跑不传记录，三个桶都必须过。只读回的 `cn` 照样每个文件记一行，格式不变，`ok` 同样只表示公网读回与本地一致；同一份记录里它读回失败过之后，后面的文件也不再读回它。
 5. 生成清单并从文件读回校验（`.github/scripts/dev-distribution.mjs` 的 `build` 与 `validate`）：键集合一字不差（拼错的键插件只会忽略，不会在任何地方报错）；`x-sources` 只列上传记录里传上了引导程序的桶，再加 `github`：`build` 按记录生成，`validate` 要求清单与记录一致、本通道不许缺的桶一个不少、`github` 必在，多列的桶源没有从公网核对过字节，客户端会先去试一个可能 404 的地址；源不重复，每个源名只认自己那台主机（比白名单更严）；https、规范形式的地址、带版本的路径；`url` 等于 `github`（旧客户端只认它，桶里的对象 30 天后过期，见上文）；`x-size` 等于引导程序的实际字节数，且不超过 256 MiB；`pub_date` 与 `toISOString` 往返后逐字相等，即 `build` 写出的 `YYYY-MM-DDTHH:mm:ss.sssZ` 形状、真实存在的 UTC 时刻（插件按 RFC 3339 严格解析，2 月 30 日、24 点这类会让整份清单作废，`Date.parse` 却把它们滚到下一天）。`github` 源的地址按工作流传入的 `$GITHUB_REPOSITORY` 拼出，`validate` 只要求它等于这样拼出的地址，没有另外钉死仓库前缀，在本仓库里跑时与客户端、`put-manifest` 钉的前缀相同。桶、端点、公网主机、对象键与清单里的地址都出自这个脚本的同一张表，传进哪个桶、从哪里读回、清单写哪个地址不会各算各的。
 6. 从写好的清单里取出 `version` 与 `signature` 按公钥再验一次：客户端从哪个源下载，验的都是这一对。
 7. 把写好的清单作为产物 `latest.json` 上传，交给 `publish-hk`。排在重建预发布之前：这一步失败时预发布还没动。
@@ -438,7 +693,7 @@ dev 的发布链路在 `.github/workflows/dev-build.yml` 里：先在 GitHub 托
 
 - 排在 `build` 之后，跑在同一类自托管机 `[self-hosted, Linux, X64, petalfall]` 上，挂单独的环境 `updates-dev-cn`，权限只有 `contents: read`，不引用仓库令牌与变量。凭据只有这个环境里的 `OSS_CN_ACCESS_KEY_ID`、`OSS_CN_ACCESS_KEY_SECRET`，只进「检查国内上传凭据」与「上传到 cn」两步，后一步以 `OSS_CI_ACCESS_KEY_ID`、`OSS_CI_ACCESS_KEY_SECRET` 的名字交给脚本。工作流只由推送 dev 触发，fork 的 PR 跑不到这台机器。这台机器上要装 aws-cli 2，`upload-to-mirrors.sh` 照样核对大版本。
 - 先查凭据：两个都为空时（环境或机密不存在，表达式取到的也是空串）只打一条 `::warning::`、写进作业摘要，作业成功结束，后面几步都跳过；只配了一个时作业失败。配了才检出、下载两个包，按与 `publish` 相同的对象键调 `upload-to-mirrors.sh --only cn <对象键> <文件> "$RUNNER_TEMP/cn-record.tsv"`。检出是完整检出，与 `build` 相同：这台机器的工作区跨作业保留，不在里面留下稀疏检出的设置。
-- `--only cn` 只处理 `cn`，只要 OSS 那一组凭据，不要 R2 的任何变量。给记录是为了按通道的规矩处理 `cn`：dev 上传不上只打警告、写进作业摘要，beta 上让作业失败；这份记录里只有 `cn`，只留在这个作业里，不拿去生成清单。两个包都处理完才写作业输出 `cn-run`，值是这一次的 `$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT`；脚本以 1 退出时这一步就此失败，`cn-run` 是空的。
+- `--only cn` 只处理 `cn`，只要 OSS 那一组凭据，不要 R2 的任何变量。给记录是为了按通道的规矩处理 `cn`：dev 上传不上只打警告、写进作业摘要，beta 与 stable 上让作业失败；这份记录里只有 `cn`，只留在这个作业里，不拿去生成清单。两个包都处理完才写作业输出 `cn-run`，值是这一次的 `$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT`；脚本以 1 退出时这一步就此失败，`cn-run` 是空的。
 - `publish` 上传那一步拿 `cn-run` 和自己的运行标识比：相等时只读回 `cn`。`upload-cn` 没配凭据（`cn-run` 为空、作业成功）、失败了，或 `cn-run` 是上一次尝试的（只重跑了 `publish` 时 `upload-cn` 不跟着重跑，保留上一次的输出，对象在另一个目录）时，照旧从托管机往 `cn` 传，后两种打警告。所以凭据配好之前推上 dev 的代码照旧发布；配好之后 `updates-dev` 里托管机用的 OSS 子用户仍要留着 `petalfall-dl-cn/dev/*` 的写权限，退回时要用。dev 上 `upload-cn` 传不上 `cn` 只降级，照样交出 `cn-run`，`publish` 读回同样对不上，清单不列 `cn`。
 - `publish` 的条件是 `!cancelled() && needs.build.result == 'success'`：`upload-cn` 失败不挡发布，dev 上 `cn` 本来就允许缺。`publish-hk` 的条件另写成 `!cancelled() && needs.build.result == 'success' && needs.publish.result == 'success'`：不写时默认要求整条依赖链上的作业都成功，`upload-cn` 失败而 `publish` 已重建预发布时它会被跳过，香港停在旧版。
 - 排在 `publish` 的版本号不倒退检查之前，`release-heads` 的版本先后检查之后。那个检查要和重建预发布一起在 `dev-publish` 组里串行，挪不出 `publish`；`upload-cn` 也进不了那个组（见下文的并发）。代价是会在那个检查处失败的运行先往 `cn` 的 `dev/` 下写了一个目录，30 天后随生命周期规则删掉。
@@ -447,7 +702,7 @@ dev 的发布链路在 `.github/workflows/dev-build.yml` 里：先在 GitHub 托
 `publish-hk` 排在 `publish` 之后，取 `build` 传出的引导程序与 `publish` 交来的 `latest.json`，依次：
 
 1. 读回 GitHub 源：`github` 源只在预发布重建后才存在，这里按清单里的 `github` 地址下载引导程序，再按旧客户端用的地址下载预发布上的 `latest.json`，都与本地字节相同才往下走。更新的运行要是已经重建了预发布，这里对不上而失败，不会把旧清单推到香港。
-2. 推送香港清单（`.github/scripts/push-hk-manifest.sh`）：经 ssh 把清单从 stdin 送给香港机上用户 `petalfall-pub` 的强制命令 `/usr/local/lib/petalfall/put-manifest`，不传远程命令；写哪个通道由香港机 `authorized_keys` 里这把公钥那一行绑定。每个通道一把推送钥匙、各占一行：dev 的钥匙（环境 `updates-dev`）只能替换 dev 清单，beta 的钥匙（环境 `updates-beta`）只能替换 beta 清单。按通道分开，dev 链路出了问题也碰不到测试版用户读的清单。`put-manifest` 按同一张源表、同一个 256 MiB 上限与同一个 GitHub 仓库前缀校验，通过后原子替换 `/srv/petalfall/updates/<通道>/latest.json`，在 stdout 只打新文件的 sha256（字节相同的清单视为无变化，照样成功并回显），CI 核对它与本地清单一致。主机公钥钉在 `.github/petalfall-hk.known_hosts`，不信任首次连接，也不读机器上全局的 known_hosts。
+2. 推送香港清单（`.github/scripts/push-hk-manifest.sh`）：经 ssh 把清单从 stdin 送给香港机上用户 `petalfall-pub` 的强制命令 `/usr/local/lib/petalfall/put-manifest`，不传远程命令；写哪个通道由香港机 `authorized_keys` 里这把公钥那一行绑定。每个通道一把推送钥匙、各占一行：dev 的钥匙（环境 `updates-dev`）只能替换 dev 清单，beta 的钥匙（环境 `updates-beta`）只能替换 beta 清单，发正式版时也用这把（见下文的正式版）。按通道分开，dev 链路出了问题也碰不到测试版用户读的清单。`put-manifest` 按同一张源表、同一个 256 MiB 上限与同一个 GitHub 仓库前缀校验，通过后原子替换 `/srv/petalfall/updates/<通道>/latest.json`，在 stdout 只打新文件的 sha256（字节相同的清单视为无变化，照样成功并回显），CI 核对它与本地清单一致。主机公钥钉在 `.github/petalfall-hk.known_hosts`，不信任首次连接，也不读机器上全局的 known_hosts。
    - 只在 ssh 自身出错（退出码 255：连不上、会话中途断开，认证失败与主机公钥对不上也是它）时重试，最多 3 次，间隔 5 秒，每次从清单文件重新接 stdin，私钥在最后一次尝试之后才删。重推是安全的：上一次其实已经写入、只是回显丢在路上时，字节相同的清单视为无变化，照样回显。
    - 别的非零退出码来自 `put-manifest` 本身，立即失败、不重试：1 是拒收，2 是参数错误，3 是 30 秒内没读完并处理完清单（现有文件未动）。
    - ssh 另设 `ServerAliveInterval=15`、`ServerAliveCountMax=4`：`ConnectTimeout` 只管建连，连上之后线路断掉的会话约一分钟内以 255 报错，不挂到作业时限。
@@ -475,7 +730,7 @@ dev 的发布链路在 `.github/workflows/dev-build.yml` 里：先在 GitHub 托
 - 用 Re-run failed jobs 只重跑 `publish` 时，`upload-cn` 不跟着重跑，交来的还是上一次尝试的 `cn-run`，`publish` 照旧从托管机往 `cn` 传。要让国内机重传，在这次运行上单独重跑 `upload-cn`（Re-run 这一个作业），依赖它的 `publish`、`publish-hk` 跟着重跑。
 - `upload-cn` 失败、`publish` 与 `publish-hk` 照样发完的运行显示失败，但不用补：再点 Re-run failed jobs 会连 `publish` 一起重跑，在版本检查处停下（GitHub 上已是这个版本），只多往 `cn` 写一个目录。
 
-停发：除 dev 上的 `cn` 之外，任一镜像传不上或读回失败（重试用完、或每桶 600 秒的时限用完），或读不到香港清单（连不上，或回了 200、404 以外的状态）时，`publish` 在重建预发布之前就失败，这一版哪里都不发，GitHub 预发布与香港清单都停在上一版。beta 没有允许缺的桶，三个桶都要过。`cn` 由 `upload-cn` 传过、`publish` 只读回时同样按这条：读回对不上在 dev 上降级，在 beta 上停发。这是有意的取舍：
+停发：除 dev 上的 `cn` 之外，任一镜像传不上或读回失败（重试用完、或每桶 600 秒的时限用完），或读不到香港清单（连不上，或回了 200、404 以外的状态）时，`publish` 在重建预发布之前就失败，这一版哪里都不发，GitHub 预发布与香港清单都停在上一版。beta 与 stable 没有允许缺的桶，三个桶都要过。`cn` 由 `upload-cn` 传过、`publish` 只读回时同样按这条：读回对不上在 dev 上降级，在 beta 与 stable 上停发。这是有意的取舍：
 
 - 发出去的清单里列的每个源，都在发布前从公网核对过字节。读不回的镜像多半是配置坏了（公共读被关、自定义域名或证书失效），把它从 `x-sources` 里悄悄去掉、清单照发的话，坏掉的源就一直没人发现；所以只有 dev 的 `cn` 能这样降级，并且每次都打警告、写进作业摘要，其余桶一律不许缺，`validate` 也按本通道不许缺的桶检查。
 - 读不到香港清单就比不了版本号，而 `publish-hk` 推送之后同样要经公网回读这个地址。放行的话，预发布重建之后 `publish-hk` 多半也过不了，香港落后于 GitHub，新客户端先查香港、拿到旧清单的 2xx 就不再问 GitHub。
@@ -489,25 +744,34 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | 环境 | 放什么 | 部署分支 | 审批 |
 | --- | --- | --- | --- |
 | `release-signing` | 只放发布签名私钥 `RELEASE_UPDATER_PRIVATE_KEY`，这把钥不设口令 | beta、main | 必需审批人是维护者，关闭管理员绕过 |
-| `updates-beta` | beta 专用的存储桶凭据、beta 的香港推送钥匙，以及变量 `R2_ACCOUNT_ID`，名称见下表 | beta | 不设审批，关闭管理员绕过 |
-| `updates-beta-cn` | 只放 beta 的 `cn` 国内上传凭据 `OSS_CN_ACCESS_KEY_ID`、`OSS_CN_ACCESS_KEY_SECRET`，名称见下表 | beta | 不设审批，关闭管理员绕过 |
+| `updates-beta` | beta 专用的存储桶凭据、beta 的香港推送钥匙，以及变量 `R2_ACCOUNT_ID`，名称见下表 | beta，发正式版还要放行 main | 不设审批，关闭管理员绕过 |
+| `updates-beta-cn` | 只放 beta 的 `cn` 国内上传凭据 `OSS_CN_ACCESS_KEY_ID`、`OSS_CN_ACCESS_KEY_SECRET`，名称见下表 | beta，发正式版还要放行 main | 不设审批，关闭管理员绕过 |
 
 - 只有签名的作业挂 `release-signing`，这个作业里没有任何上传或推送凭据；传桶、建 Release 与推送香港的作业挂 `updates-beta`；自托管机上的 `upload-cn` 只挂 `updates-beta-cn`；构建作业不挂环境，拿不到任何发布凭据，只读要编进包里的仓库级机密 `PETALFALL_CURSEFORGE_API_KEY` 与仓库变量 `PETALFALL_MSA_CLIENT_ID`，和 dev 构建相同。
+- 前端质量门（`pnpm typecheck`、`pnpm lint:tokens`、`pnpm test`）与 `.github/scripts` 下的 node 测试不在构建作业里跑，而在作业 `gate` 里：另一台一次性托管机，与构建并行，不挂环境、只读权限、不引用任何机密。`sign` 写成 `needs: [build, gate]`，两个都成功才签名，质量门没过的版本不签。
 - 每发一版，在签名之前审批一次。更新签名是分离的 `.sig` 文件，批准之前从构建产物里下载到的引导程序就是最终发出去的字节，可以先装一遍再批。不开 Prevent self-review（禁止自审）：只有一个维护者，批准人就是触发人。
-- 发布签名钥不复用 dev 那把，公钥是 `.github/release-updater.pub`，打包时注入，编进每个测试版。这把钥由维护者在首个测试版之前生成，`.github/scripts/beta-release-contract.test.mjs` 钉住了它的密钥号：首个测试版发出之后，已装的用户只认这把，换钥必须是有意的，连测试一起改。main 留给以后的正式版，正式版与测试版共用这把钥。
+- 发布签名钥不复用 dev 那把，公钥是 `.github/release-updater.pub`，打包时注入，编进每个测试版。这把钥由维护者在首个测试版之前生成，`.github/scripts/beta-release-contract.test.mjs` 钉住了它的密钥号：首个测试版发出之后，已装的用户只认这把，换钥必须是有意的，连测试一起改。正式版与测试版共用这把钥。
 - `updates-beta` 里的名称沿用 dev 的，`upload-to-mirrors.sh` 与 `push-hk-manifest.sh` 两个通道共用，不用改变量名；值是另一套，不复用 `updates-dev` 的：OSS 子用户按通道限前缀，复用就等于让 dev 链路能往 `beta/` 传包；R2 凭据本来就不限前缀，分开只是让两个通道的凭据各自轮换、泄露时各自吊销，挡不住 dev 的 R2 凭据往 `beta/` 写没用过的键（已有的对象有锁）。
 - `stage` 作业传桶的做法与 dev 的 `publish` 相同（见上文的上传、上传记录与读回）：`upload-to-mirrors.sh` 每个桶每个文件 600 秒、传完即读回，工作流里没有单独的读回步骤；上传、生成清单、校验清单读同一份 `$RUNNER_TEMP/mirror-record.tsv`。beta 没有允许缺的桶，哪个桶传不上都让 `stage` 失败，重跑这个作业；清单三个桶源与 `github` 一个不少。
 - `cn` 同样由国内的自托管机上传（见上文的国内上传 cn），作业 `upload-cn` 在 beta 上只在 beta 分支跑，`needs: [build, sign]`：排在签名审批之后，被拒批的版本不该往 `beta/` 写删不掉的对象。它往 `cn` 传之前先跑与 `stage` 相同的版本号检查（`.github/scripts/check-beta-version.sh`：比香港 beta 清单与所有 `v*` tag，`stage` 上传之前照样再跑一遍），再按审批时记下的 sha256 核对两个包，会在这两处失败的运行不在 `cn` 留下删不掉的目录；这台机器因此要读香港 beta 清单与 GitHub 上的 tag。这台机器跨任务常驻，被污染时最多传错字节或在 `cn` 的 `beta/` 下多写对象，让这一版发不出去：`stage` 读回对不上就失败，签名验不过的包客户端也不会装。`upload-cn` 失败时 `stage` 跟着跳过，这一版不发；没配凭据时它只打警告，`stage` 照旧自己往 `cn` 传。`stage` 只读回 `cn` 还是自己传的判法与 dev 的 `publish` 相同。`stage` 在转正之前失败、`cn` 已由 `upload-cn` 传过时，在这次运行上单独重跑 `upload-cn`（`stage`、`publish-hk` 跟着重跑）：只重跑 `stage` 时 `upload-cn` 交来的是上一次尝试的目录，`stage` 只能退回托管机往 `cn` 跨境上传。`upload-cn` 不另设并发组，beta 同一分支的运行由工作流级的组整个串行。
-- 构建作业在「确定版本号」之后、编译之前跑「读出各通道已发布的版本」：`release-heads.mjs` 的 `read`、`gate beta`、`data-format beta`（见上文）。测试版低于预览版、核心号高于已发布的正式版都在这里查，正式版有没有发布同样只采信验得过签名的清单，不再读未验签的正式版清单。不在 beta 分支上的手动演练（`workflow_dispatch`）照常读取、照常验签，读取出错照样失败，检查不过只打 notice：演练的包本来就不发布。打包启动器之后同样在 `Petalfall.exe` 里核对没有编进 CPU 抖动熵源；构建首装引导程序之后同样无条件核对载荷头与内嵌的更新公钥；载荷头的 magic、数据格式号与能力位，上一个测试版的数据格式号（不倒退的检查跳过时照实写跳过）与各通道已发布的版本写进签名前审批看的 job summary，同一份内容存成 `build-info.json` 随 Release 发出去留档。
+- 构建作业在「确定版本号」之后、编译之前跑「读出各通道已发布的版本」：`release-heads.mjs` 的 `read`、`gate beta`、`data-format beta`（见上文），这一步末尾再由 `floors beta` 算出本包的出厂底线（`{"stable":…}`），写进 `$GITHUB_ENV` 的 `PETALFALL_RELEASE_FLOORS` 与这一步的输出 `floors`；它排在「写入发布更新公钥」之前，注入与打包两步仍紧挨着。测试版低于预览版、核心号高于已发布的正式版都在这里查，正式版有没有发布同样只采信验得过签名的清单，不再读未验签的正式版清单。不在 beta 分支上的手动演练（`workflow_dispatch`）照常读取、照常验签，读取出错照样失败，检查不过只打 notice：演练的包本来就不发布。打包启动器之后同样在 `Petalfall.exe` 里核对没有编进 CPU 抖动熵源；构建首装引导程序之后同样无条件核对载荷头与内嵌的更新公钥，核对公钥那一步同样 `grep -F` 出厂底线；载荷头的 magic、数据格式号与能力位，上一个测试版的数据格式号（不倒退的检查跳过时照实写跳过）、各通道已发布的版本与出厂底线（编进包里的原样，`build-info.json` 的 `releaseFloors`）写进签名前审批看的 job summary，同一份内容存成 `build-info.json` 随 Release 发出去留档。
 
-两个通道的环境里同名的几样：
+正式版的发布链路（`.github/workflows/stable-release.yml`）由推送 main 触发，作业划分、先后与凭据隔离同 beta，`beta-release-contract.test.mjs` 用同一组断言核对两份工作流。不在 main 上手动跑（`workflow_dispatch`）只演练构建与 `gate`，挂环境的作业一律跳过。与 beta 不同的几处：
+
+- 版本号原样取提交里 `tauri.conf.json` 的 `version`，流水线不改它、不带序号：X.Y.0 随晋级从 beta 带进来，补丁 X.Y.Z 在补丁分支上先改好。同名 tag 已经存在时，构建作业在「确定版本号」那一步就失败。上传之前的版本号检查是 `.github/scripts/check-stable-version.sh`：比香港 stable 清单，tag 只比正式版形状的，理由同 `gate` 不与测试版比。
+- 不另建环境，沿用 `release-signing`、`updates-beta` 与 `updates-beta-cn`：签名要同一把发布钥，同样每版在签名之前审批一次；桶凭据与香港推送钥也是测试版那几份。所以后两个环境的部署分支要放行 main，两个 OSS 子用户要加上各自那几个桶的 `stable/*`，香港机上 beta 那把推送钥要放行 stable 清单，按清单的版本号决定写哪个通道。哪一样没配好，正式版都在相应的作业失败，碰不到测试版。
+- 出厂底线恒为 `{}`，照样写进 `PETALFALL_RELEASE_FLOORS`（官方构建缺它编译不过），但不在 `Petalfall.exe` 里找，也不写进 `build-info.json`：两个字符处处找得到，找到了说明不了什么。`build-info.json` 与 job summary 由 `.github/scripts/stable-build-info.mjs` 写，上一版的数据格式号记在 `previousStableDataFormat`。
+- Release 不是预发布，在草稿转正的同一次请求里标成 latest。正文以更新说明开头（启动器资讯的摘要取正文第一行），之后是该下哪个包、两个包的 SHA-256 与核对命令、SmartScreen 的放行办法，说法与 `SECURITY.md` 一致。
+- 安装包在 `sign` 之前定稿。`sign` 只产出分离的 `.sig`，之后的作业都按 `build` 记下的 sha256 核对同一份字节；要改安装包字节的步骤只能排在它前面。
+
+各环境里同名的几样：
 
 | 名称 | 类型 | 用途与权限 |
 | --- | --- | --- |
-| `OSS_CI_ACCESS_KEY_ID`、`OSS_CI_ACCESS_KEY_SECRET` | 机密 | 阿里云 RAM 子用户，只有 `oss:PutObject`，资源只限本通道的前缀：`updates-dev` 里的限 `petalfall-dl-cn/dev/*` 与 `petalfall-dl/dev/*`，`updates-beta` 里的限这两个桶的 `beta/*`。`cn` 那一半要留着：国内凭据没配、`upload-cn` 失败或只重跑了发布作业时，`cn` 退回从托管机传 |
-| `OSS_CN_ACCESS_KEY_ID`、`OSS_CN_ACCESS_KEY_SECRET` | 机密 | 只在 `updates-dev-cn`、`updates-beta-cn` 里，给自托管机上的 `upload-cn`。阿里云 RAM 子用户，每个通道一个，只有 `oss:PutObject`，资源只限 `petalfall-dl-cn` 一个桶里本通道的前缀（`petalfall-dl-cn/dev/*` 或 `petalfall-dl-cn/beta/*`），碰不到 `hk` 与另一个通道 |
+| `OSS_CI_ACCESS_KEY_ID`、`OSS_CI_ACCESS_KEY_SECRET` | 机密 | 阿里云 RAM 子用户，只有 `oss:PutObject`，资源只限本通道的前缀：`updates-dev` 里的限 `petalfall-dl-cn/dev/*` 与 `petalfall-dl/dev/*`，`updates-beta` 里的限这两个桶的 `beta/*`，发正式版还要加上 `stable/*`。`cn` 那一半要留着：国内凭据没配、`upload-cn` 失败或只重跑了发布作业时，`cn` 退回从托管机传 |
+| `OSS_CN_ACCESS_KEY_ID`、`OSS_CN_ACCESS_KEY_SECRET` | 机密 | 只在 `updates-dev-cn`、`updates-beta-cn` 里，给自托管机上的 `upload-cn`。阿里云 RAM 子用户，每个通道一个，只有 `oss:PutObject`，资源只限 `petalfall-dl-cn` 一个桶里本通道的前缀（`petalfall-dl-cn/dev/*` 或 `petalfall-dl-cn/beta/*`，后者发正式版还要加上 `petalfall-dl-cn/stable/*`），碰不到 `hk`，dev 与另外两个通道互相也碰不到 |
 | `R2_CI_ACCESS_KEY_ID`、`R2_CI_SECRET_ACCESS_KEY` | 机密 | R2 的 S3 凭据，只授 `petalfall-dl` 一个桶，但不限前缀：能写整个桶，也能删对象（保护范围见上文）。两个环境各用一把，可以单独吊销 |
-| `HK_MANIFEST_SSH_KEY` | 机密 | 推送香港清单的 ed25519 私钥，两个环境各一把，只能替换本通道的清单；脚本写到 `$RUNNER_TEMP`、权限 600，用完即删 |
+| `HK_MANIFEST_SSH_KEY` | 机密 | 推送香港清单的 ed25519 私钥，两个环境各一把，只能替换本通道的清单，`updates-beta` 那把发正式版时也用来推 stable 清单；脚本写到 `$RUNNER_TEMP`、权限 600，用完即删 |
 | `R2_ACCOUNT_ID` | 变量 | 拼 R2 的 S3 端点。它是环境变量，不是仓库变量，两个环境各配一份 |
 
 发版前可以在 dev 分支上手动跑 `.github/workflows/dist-trial.yml` 空跑分发链路：用同一套脚本往三个桶各传一个 1 MiB 的随机文件（放在 `dev/trial-<运行号>-<运行次数>/` 下，即 `GITHUB_RUN_ID` 与 `GITHUB_RUN_ATTEMPT`：重跑时运行号不变，`dev/` 下的对象又不能覆盖；随 `dev/` 前缀 30 天后删掉）并读回（脚本每传完一个桶就读回，不传上传记录：发版时 dev 的 `cn` 传不上只降级，试跑却要三个桶都过，哪个桶坏了在这里直接失败），再把香港机上现有的 dev 清单原样重推一次（字节相同，`put-manifest` 视为无变化），验凭据、跨境上传和香港机的 22 端口，不改客户端会读到的任何内容。香港机上还没有 dev 清单时（装好香港机之后、第一次 `publish-hk` 成功之前，正是发版前最想试跑的时候），重推这一步读到 404 只打一条 notice 就跳过，整个试跑照样显示成功：`HK_MANIFEST_SSH_KEY`、香港机 `authorized_keys` 里的强制命令、钉住的主机公钥和 22 端口都没验到，要等第一次 `publish-hk` 才第一次用上，那时 GitHub 预发布已经重建。
@@ -521,14 +785,14 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 **清单的地址。**
 
 - 三个香港机端点（`commands/updater.rs` 的 `PRIMARY_ENDPOINT`、`BETA_ENDPOINT`、`DEV_ENDPOINT`）的域名、路径与 https 不改；dev 在 GitHub 上的那份，tag 名 `dev-build`（`DEV_RELEASE_TAG`）与文件名 `latest.json` 不改：每个包只问编进去的这几个地址。`commands/updater.rs` 的用例 `endpoints_are_https_on_brand_domains`、`dev_endpoint_is_where_ci_uploads_the_manifest` 把它们钉成字面量，`release-heads.test.mjs` 另读这几个常量。
-- 「还没有发布」只用 404 表示：一个通道的端点全都答 404 才算没有发布、不算失败（见「自更新的清单与下载源」的端点与通道的结果）。要撤下一个通道的版本，就让它的清单地址回 404；还没有发布的通道（正式版首发之前的 stable，偏好预览版、测试版的包每次检查都问它）也一直回 404。回 403、503、204 或一张网页时，偏好这个通道的用户检查失败，两条流水线的 `release-heads.mjs read` 也让构建失败。也不拿更低版本的清单顶替：见过更高版本的客户端判这个通道为 `stale`，偏好它的报 `update_source_stale`。
+- 「还没有发布」只用 404 表示：一个通道的端点全都答 404 才算没有发布、不算失败（见「自更新的清单与下载源」的端点与通道的结果）。要撤下一个通道的版本，就让它的清单地址回 404；还没有发布的通道（正式版首发之前的 stable，偏好预览版、测试版的包每次检查都问它）也一直回 404。回 403、503、204 或一张网页时，偏好这个通道的用户检查失败，三条流水线的 `release-heads.mjs read` 也让构建失败。也不拿更低版本的清单顶替：见过更高版本的客户端判这个通道为 `stale`，偏好它的报 `update_source_stale`。
 
 **清单的格式。** 清单由更新插件解析。已发出的包里有插件 2.10.1 与 2.12.0 两个版本，下面前四条两者相同（插件 `updater.rs` 里 `RemoteRelease` 的反序列化与 `get_urls`），违反了，读到这份清单的已装版本就整份解析失败或整次检查报错：
 
 - 顶层只写 `version`、`notes`、`pub_date`、`platforms`。`name` 是 `version` 的别名，两个同时出现整份作废；顶层的 `url`、`signature` 是没有 `platforms` 时的单平台写法。这三个键都不往顶层加。
 - `notes` 只写字符串或 `null`；`pub_date` 可以不写，写了就必须是合法的 RFC 3339（CI 怎么写、怎么查见上文 dev 发布链路的第 5 步）。
 - `platforms` 里的每一条，别的平台的也算，都要有合法的 `url` 与字符串 `signature`。
-- 每一份会被读到的清单都要有 `windows-x86_64` 条目：插件不管版本新旧都要找本平台的条目，找不到整次检查报错；启动器核验清单头时（`commands/updater.rs` 的 `manifest_signature`）照同样的顺序找。偏好预览版、测试版的包每次都问更慢通道的清单，将来的正式版清单同样要带它。
+- 每一份会被读到的清单都要有 `windows-x86_64` 条目：插件不管版本新旧都要找本平台的条目，找不到整次检查报错；启动器核验清单头时（`commands/updater.rs` 的 `manifest_signature`）照同样的顺序找。偏好预览版、测试版的包每次都问更慢通道的清单，正式版清单同样要带它。
 - 不加 `windows-x86_64-nsis` 条目，真要加就与 `windows-x86_64` 写同一个 `url` 与 `signature`：插件与 `manifest_signature` 都先找它，CI（`dev-distribution.mjs`、`release-heads.mjs`）只写、只读 `windows-x86_64`。
 - 新内容只放进 `x-` 开头的键：插件的清单结构收下多余的键不报错，不带前缀的键却可能撞上插件已有的字段（顶层的 `name`、`url`、`signature` 就是）。以后的客户端读新键时照 `x-sources` 的先例，缺这个键就按加键之前的行为走（`listed_sources` 对缺失的 `x-sources` 只记 info）：已发出的清单都没有它。`dev-distribution.mjs` 的 `validate` 要求键集合一字不差，加键时先改它。数据格式号不进清单（见「数据格式号」）。
 - `x-sources`、`x-size` 照上文「读扩展字段」的读法写：只写在插件选中的那个平台条目里；`x-sources` 的源名只用四个之一，不超过 6 条（`MAX_SOURCES`，多出的已发出的版本不看）。`x-size` 是下载时的字节上限，不能小于更新包的真实大小：写小了，读它的客户端在每个源上都以 `too_large` 失败。
@@ -536,9 +800,9 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 **签名与公钥。**
 
-- 签名照「自更新的清单与下载源」的清单头核验与「装配与状态」的启动器更新一条：CI 用 `tauri signer sign --app-version` 签，签进可信注释的版本与清单的 `version` 逐字相同，可信注释里恰好一个 `version:` 字段；`requireSignedVersion` 为 true，不打开 `allowDowngrades`。签名之后 `.github/scripts/verify-update-signature.mjs` 按这几条硬查，`dev-build-contract.test.mjs` 与 `beta-release-contract.test.mjs` 钉住签名命令带 `--app-version`。升级 `app/pnpm-lock.yaml` 里锁定的 `@tauri-apps/cli` 时，先确认这一步照样通过。
+- 签名照「自更新的清单与下载源」的清单头核验与「装配与状态」的启动器更新一条：CI 用 `tauri signer sign --app-version` 签，签进可信注释的版本与清单的 `version` 逐字相同，可信注释里恰好一个 `version:` 字段；`requireSignedVersion` 为 true，不打开 `allowDowngrades`。签名之后 `.github/scripts/verify-update-signature.mjs` 按这几条硬查，`dev-build-contract.test.mjs` 与 `beta-release-contract.test.mjs`（后一份管 beta 与 stable 两条工作流）钉住签名命令带 `--app-version`。升级 `app/pnpm-lock.yaml` 里锁定的 `@tauri-apps/cli` 时，先确认这一步照样通过。
 - 两把公钥（`.github/dev-updater.pub`、`.github/release-updater.pub`）不换：已装的版本只认编进去的那一把，签名行的密钥号必须等于它。密钥号由 `update_head.rs` 的 `key_ids_of_the_shipped_and_test_public_keys` 与上面两份契约测试钉住。
-- 正式版与测试版共用发布钥：偏好预览版、测试版的包问 stable 清单时用发布钥验（`channel_pubkey` 给 beta 与 stable 的是同一把），将来正式版的清单与安装包也要用这把钥签；另起一把的话，已发出的包都跟不上正式版。
+- 正式版与测试版共用发布钥：偏好预览版、测试版的包问 stable 清单时用发布钥验（`channel_pubkey` 给 beta 与 stable 的是同一把），正式版的清单与安装包也要用这把钥签；另起一把的话，已发出的包都跟不上正式版。
 
 **下载源。**
 
@@ -554,7 +818,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 - 以后每一版引导程序都要认更新插件 2.12.0 与 2.10.1 的两种拼法，`/ARGS` 之后的参数原样带回启动器（见「装配与状态」的启动器更新一条）：用旧插件的已装版本照样会拉起新包。`app/src-tauri-setup/src/cli.rs` 的用例钉住两种（`relaunch_after_update_is_recognised_like_the_old_order` 等）。
 - `/CHANNELSWITCH` 的名字与规则（不带值、整个记号相等才算、只认 `/ARGS` 之前的、只在带 `/UPDATE` 时生效）不改：换到更慢的通道时要拉起的是那个通道上版本更低的包，多半是更早发出的引导程序，它们都按这套规则认它。`cli.rs` 里名字带 `channel_switch` 的用例钉住这几条。
-- 检查器不配 `installer_args`、不关装完重开，`tauri.conf.json` 与流水线的公钥注入行不出现 `installerArgs`（见「装配与状态」的启动器更新一条，由 `commands/updater.rs` 的单测与 `release-heads.test.mjs` 钉住）。
+- 检查器里只有立即切换用的 `switch_checker`（`commands/update_switch.rs`）关掉装完重开、配 `installer_args(["/R", "/CHANNELSWITCH"])`，自动更新用的 `check_checker` 两样都不设；`tauri.conf.json` 与流水线的公钥注入行不出现 `installerArgs`：插件会把它抄进每一个检查器，普通更新也就带上了这个开关（见「装配与状态」的启动器更新一条，由 `commands/updater.rs`、`commands/update_switch.rs` 的单测与 `release-heads.test.mjs` 钉住）。带立即切换的版本一经发出，就一直以 `/P /UPDATE /R /CHANNELSWITCH` 拉起更慢通道的包：每一版引导程序都要认这串、装完照 `/R` 重开，每个测试版、正式版的包也都可能成为切换目标，启动器只凭载荷头 `caps` 第 0 位认它能不能接这次安装（见上文「更新包」）。
 
 **单实例与安装身份。**
 
@@ -571,6 +835,8 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - `config.json` 的 `update_channel` 与 `seen_update_versions`：键名、取值与形状不改，按原样的 JSON 值收下、不登记 `ENUM_FIELDS`，启动时不顺手写偏好（见「自更新的清单与下载源」的通道偏好与交接记录、见过的最高版本）。
 - 凭据库 `credentials.bin` 的 DPAPI 参数（按当前用户加密、不带 entropy，`petalfall-auth` 的 `dpapi.rs`）不改：已发出的版本解不开换了参数加密的凭据库，会把它改名留存（见「启动提示」），这台电脑上的账户都要重新登录。这是号更低的版本读不了的改动，按「数据格式号」的规则处理；快照比对的是加密之前的明文，抓不到它。
 
+**插件的公开格式。** 插件系统现在只在预览版里有，预览版随推送自更新，下面这些在第一个带插件的测试版发出之前还能改；发出之后只能加，不能改名、删除或改含义（见「插件系统」）：插件清单 `petalfall-plugin.json` 的字段、`.pfplugin` 包的结构与签名可信注释的键（`id`、`version`、`api`）、索引地址（`https://petalfall.org/plugins/v1/index.json` 与 cn 桶的同名路径）与索引格式、索引可信注释的 `serial`、编进程序的索引公钥、维护者吊销列表的四个插件种类与字段（`plugin_version`、`plugin_publisher`、`plugin_package`、`plugin_switch`）、第 1 级接口的语义与界面节点、权限名与权限键的写法。登记表与键值文件自带格式版本 1、永不升（见「数据格式号」）。`petalfall://plugin` 事件只在本机，不算公开格式。
+
 ## IPC 约定
 
 ### 命令
@@ -583,12 +849,14 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 命令失败时返回 `{ code, message, detail? }`：
 
-- `code` 是稳定的机器码，前端按它分支，例如 `cancelled`、`invalid_argument`、`instance_busy`、`mod_file_busy`、`local_mod_refused`（本地 jar 加不进实例，`message` 可以直接给玩家看，见 `add_local_mods`）、`version_not_installed`、`play_records_failed`（改名、删除已做完、只差游玩记录，前端照成功处理再提示）、`install_unsafe_path`（远端给的路径会落到游戏目录之外）、`loader_library_missing`（加载器自带的库缺失或损坏，需要重装加载器；它同时是启动失败码，前端在失败卡上给「重新安装加载器」）。账户错误取 `petalfall-auth` 错误枚举的变体名。
+- `code` 是稳定的机器码，前端按它分支，例如 `cancelled`、`invalid_argument`、`instance_busy`、`mod_file_busy`、`local_mod_refused`（本地 jar 加不进实例，见 `add_local_mods`）、`version_not_installed`、`play_records_failed`（改名、删除已做完、只差游玩记录，前端照成功处理再提示）、`install_unsafe_path`（远端给的路径会落到游戏目录之外）、`loader_library_missing`（加载器自带的库缺失或损坏，需要重装加载器；它同时是启动失败码，前端在失败卡上给「重新安装加载器」）。账户错误取 `petalfall-auth` 错误枚举的变体名。
 - `message` 是中文原文，直接作为提示正文显示。
 - `detail` 放分支需要的结构化参数（如 `field`、`rule`、`activity`、`path`）和完整原因链，用于「复制错误原文」和排查问题。
+- 要按界面语言写成句子的原因，后端只给种类与参数（`{ kind, ... }`），不给写好的句子。目前有：`foreign_instance_invalid`、`foreign_instance_unsupported`、`data_format_unreadable` 的 `reason`，补全被拒时 `instance_failed` 的 `reason`，实例列表的 `play_error`、`dir_error`、`modpack_error`、`settings_error`、`last_crash_error`，移动拦截项 `data_format_unreadable` 的 `reason`，`move_instance` 结果里各跟进项（`follow_ups`）的 `reason`，从其他启动器导入的 `ignored`、`unsupported` 与 `broken`，`rollback_checks` 里不可回滚的 `reason`（`RollbackBlock`），升级预检里 `lookup_failed` 的 `reason`，以及发布签名整合包的进度事件（`petalfall://core-event` 的 `publish`）。后端一侧是枚举，`Display` 给出简体中文的那一句，用在 `message`、日志与命令行里；前端的形状在 `ipc/backend-reasons.ts`，各语言的说法在 `copy/backend-reasons.ts` 的三份表里，由 state 层与 `domain/adapt.ts` 换成字符串再交给组件。简体中文的表与 `Display` 逐字相同，加一种原因时两边一起加；后端自己用不到那一句的（`RollbackBlock`、升级预检的 `LookupFailure`）没有 `Display`，句子只在前端的表里。原因本身就是一个错误时，给与命令错误同形状的 `{ code, message, detail? }`，前端按错误码取译文：`preview_pack_publish` 的 `blocked`（`modpack_export_unsupported`）、升级预检里查询报错的 `error`。`StampProblem` 的说法另有两处，也要一起加：窗口出现之前的系统对话框用 `StampProblem::text`，安装引导程序的界面用 `setup/copy.ts` 的 `stampProblemText`。参数里的 `error`、`text` 是系统、解析库或后端的原文，不翻译。一次失败的原因统一是 `FailureReason`（`petalfall-core` 的 `failure.rs`）：认得出的读写失败、读不懂的文件、不认识的记录格式版本等各一种，其余错误归 `other`，带整条原因链的原文；原文多是中文，只有简体界面照写，英文与繁体界面写成请用户看启动器日志，所以交出它的地方都要把原因写进日志。启动失败的原因（见「安装、补全与启动的约定」）另带中文原文 `message`，简体中文界面直接用它，没有简体表。
 - 网络层失败另在 `detail.network` 里标明是哪一种：`connect`（DNS 解析失败、连接被拒、TLS 握手失败）或 `timeout`。命令层沿原因链找到 HTTP 客户端的错误后判定（`petalfall_base::http::network_failure`），不靠错误文本匹配。前端统一经 `state/errors.ts` 的 `networkFailureOf` 读取这个标记，联网状态判定与更新卡的主句共用它。
+- `install_failed` 里，版本清单、加载器列表、版本 JSON 这类元数据没取到的，`detail.stage` 为 `metadata`：列版本时也会报这个码，那时没有在安装什么，译文不能写成「安装未完成」。`list_manifest` 的出参里，拉不到的加载器（`loader_errors`）与退回缓存的原因（`fetch_error`）也带着与命令错误同形状的 `code`、`message`、`detail`，前端由 `domain/game-versions.ts` 的 `manifestFromWire` 写成当前语言的一句。
 
-功能相关的错误码与它们的 `detail`（账户错误与启动失败码见「账户续期」）：
+功能相关的错误码与它们的 `detail`（账户错误与启动失败码见「账户续期」，换皮肤的参数错误与新增的账户错误码见「更换皮肤」，换披风的参数错误见「披风」）：
 
 | 码 | 什么时候报 | `detail` |
 | --- | --- | --- |
@@ -607,17 +875,56 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `world_backups_not_moved` | 改名已完成，只差存档备份没挪过去，前端照成功处理再提示 | `{ id, renamed_to, path }`，`path` 是留在旧名下的备份目录 |
 | `server_not_pinned` | 要改的服务器不在固定列表里 | `{ address }` |
 | `quick_play_unsupported` | 实例的版本不支持这种直达方式 | `{ version_id, mode }`，`mode` 取 `singleplayer`、`multiplayer` |
+| `busy` | `launch_game` 此刻不收这次启动：另一局正在加载、另一局占着同一个工作目录（同一游戏目录里两个不隔离的实例）、开机接回上次的游戏还没做完，或同时加载与运行的局数到了上限（只在退回单开时出现；见「实例互斥」里 `launch_game` 的占用顺序与准入规则）；被拒的启动不登记任务，已占下的实例与基底一并放开。同一个 `task_id` 已登记过一局时另报 `invalid_argument`，`detail.field` 为 `taskId` | `{ reason, version_id, phase }`，`reason` 取 `loading`、`working_dir`、`reattaching`、`limit`；`version_id` 是挡住它的那一局的实例，`phase` 是那一局此刻的 `loading` 或 `running`；`reattaching` 时这两项为 null |
 | `game_dir_changed` | 按实例名动手的任务命令带来的 `game_dir`（入队那一刻的游戏目录）已经不是当前目录，什么都没动（见「长任务」）；`set_sidebar_pins` 在快照上校验完、写入前切换了游戏目录也报它，什么都没写 | `{ expected, current }`：`expected` 是命令带来的目录（写固定时是校验时的目录），`current` 是此刻的当前目录 |
 | `java_path_invalid` | 手动添加的路径不是可用的 java 可执行文件 | `{ path, reason }` |
 | `java_runtime_incomplete` | 手动添加的 Java 缺运行时文件 | `{ path, missing }` |
 | `gpu_query_failed` | 枚举显卡失败 | `{ hresult, causes }` |
 | `feed_invalid` | 资讯内容认不出，或正文超过读取上限（`FeedTooLarge`） | `{ url }` |
 | `game_dir_data_too_new` | 游戏目录的数据格式记号比这一版的号大：这个目录被更新的落樱用过，没有打开它（见「数据格式号」） | `{ path, found, supported, written_by, written_by_channel }`：`path` 是游戏目录，`found`、`supported` 是记号里的与这一版的号；`written_by` 只给经 `trusted_written_by` 认可的版本号，记号里没写或形状不对时为 null，`written_by_channel` 是它所属的通道（`dev`、`beta`、`stable`），同时为 null。界面不显示号码 |
-| `data_format_unreadable` | 游戏目录的数据格式记号读不懂，为了不弄坏里面的实例，没有打开它 | `{ path, reason }`，`path` 是游戏目录，`reason` 是读不懂的原因（只描述出了什么错，不照抄文件内容） |
-| `update_busy` | 已有更新包正在下载或安装，这时开始下载、立即安装、设置更新通道都报它 | 无 |
+| `data_format_unreadable` | 游戏目录的数据格式记号读不懂，为了不弄坏里面的实例，没有打开它 | `{ path, reason }`，`path` 是游戏目录，`reason` 是读不懂的原因，种类加参数（`petalfall-release` 的 `StampProblem`；只描述出了什么错，不照抄文件内容） |
+| `update_busy` | 已有更新包正在下载或安装，这时开始下载、立即安装、设置更新通道以及立即切换的三条命令都报它 | 无 |
 | `update_superseded` | 检查或下载开始之后更新通道的生效值改过，这次的结果作废、没有落下（见「自更新的清单与下载源」的代号） | 无 |
 | `update_source_stale` | 偏好通道的每个端点都给出了验过的清单头，版本却全都低于这台电脑记下的这个通道见过的最高版本 | `{ channel, offered: [{ endpoint, version }], seen }`，前端读 `channel` |
+| `instance_clone_blocked` | 复制被预检拦下：执行前重新预检，遇到的第一个问题；什么都没动 | `{ id, blocker }`，`blocker.kind` 取 `not_ready`（带 `reason`：版本 JSON 用不了时与实例列表的 `broken_reason` 同形，只有未完成标记时为 `{ kind: "incomplete", incomplete }`，`incomplete` 与实例列表的同形）、`links`（带 `paths`，相对实例目录）、`insufficient_space`（带 `needed`、`available`，`needed` 已含 256 MiB 余量） |
+| `instance_upgrade_blocked` | 升级被拦下：执行前重新判定（不联网），遇到的第一个问题；什么都没动 | `{ id, blocker }`，`blocker.kind` 取 `not_ready`（带 `reason`，同上）、`not_isolated`、`has_dependents`（带 `dependents`）、`external_loader`（带 `name`，加载器显示名）、`current_unknown`（带 `reason`：与 `broken_reason` 同形，或 `{ kind: "loader_version", loader }`、`{ kind: "game_version" }`）、`same_as_current` |
+| `upgrade_not_revertible` | 回滚升级的前提不满足（没有升级记录、升级之后游戏版本或加载器又改过、本次更新的 Mod 之后又有改动），或升级记录读不懂 | `{ id, reason }`，`reason` 是一句原因 |
 | `update_data_too_new` | 下载并验过签的更新包认得的数据格式号比正在运行的这一版小（不带这个号的旧包按 0 算），装上读不了现有数据；包已丢弃，这一版记进 `updater_info` 的 `refused` | `{ version, channel }` |
+| `update_below_floor` | 立即切换的目标低于本包的出厂底线或这台电脑记下的这个通道见过的最高版本，或这个构建读不出出厂底线；不下载（见「自更新的清单与下载源」的立即切换） | 无 |
+| `update_switch_target_unsupported` | 立即切换的目标包载荷头没有切换能力位（引导程序不认得 `/CHANNELSWITCH`），包已丢弃，这一版记进 `refused`；本次会话再切换到它时下载前就报 | `{ version, channel }` |
+| `foreign_instance_invalid` | 其他启动器的实例或数据读不懂：`instance.cfg`、`mmc-pack.json`、`minecraftinstance.json`、Modrinth App 的库（打不开、认不出库形），PCL 的 `Setup.ini`、HMCL 的版本设置（见「从其他启动器导入」） | `{ path, reason }`：`path` 是读不懂的那份文件或目录，`reason` 是出了什么错，种类加参数（`ForeignInvalidReason`），不整段照抄文件内容（版本号无效时带上那个版本号） |
+| `foreign_instance_unsupported` | 读得懂但导入不了：加载器不支持、缺游戏版本、实例在来源里还没装完、来源游戏文件夹里有与新实例版本文件同名的项；`scan_foreign_folder` 选的文件夹里认不出实例也报它 | `{ dir, reason }`：`dir` 是实例文件夹或选的文件夹，`reason` 是种类加参数（`ForeignUnsupportedReason`） |
+| `plugin_unavailable` | 此构建不含插件系统（测试版与正式版的官方构建），`plugin_overview` 之外的插件命令都报它 | 无 |
+| `plugin_system_disabled` | 插件系统没开，`plugin_overview`、`set_plugin_system` 之外的插件命令都报它 | 无 |
+| `plugin_runtime_off` | 维护者的远程开关停用了插件运行时 | 无 |
+| `plugin_developer_mode_required` | 旁加载、界面校验、插件日志与重新启用文件夹来源的插件要先开开发者模式 | 无 |
+| `plugin_not_found` | 没装这个插件 | `{ id }` |
+| `plugin_disabled` | 插件已停用 | `{ id, reason }`，`reason` 是停用原因，用户自己关的为 null |
+| `plugin_permission_denied` | 插件没有获得这项权限（含打开不在 `open_url` 授权内的网址） | `{ id, permission }`，`permission` 是权限键 |
+| `plugin_package_invalid` | 插件包或已装插件的文件不合规 | `{ reason }` |
+| `plugin_signature_invalid` | 插件包、索引或吊销列表的签名验不过 | `{ reason }` |
+| `plugin_publisher_changed` | 同一插件换了发布者密钥，拒装 | `{ id }` |
+| `plugin_needs_newer_launcher` | 插件要更高的接口级别、本构建不认的实验接口或不认识的贡献种类与权限 | `{ reason }` |
+| `plugin_revoked` | 插件已被撤回，恶意撤回的不能重新启用 | `{ id, malicious }` |
+| `plugin_call_failed` | 插件调用失败 | `{ id, failure }`，`failure` 取 `timeout`、`memory`、`exception`、`crashed`、`cancelled` |
+| `plugin_invalid_view` | 插件给出的界面描述无效 | `{ id, reason }` |
+| `plugin_index_unavailable` | 取不到插件索引，也没有缓存 | `{ reason }` |
+
+插件错误的参数无效归 `invalid_argument`，读写与底层失败走门面错误的映射（`io` 等），与别处同一种失败同一个码。
+
+`invalid_argument` 多数是界面传错了参数，属于程序缺陷，其他语言的界面只给笼统的一句。用户填的、选的用不了时，`detail.reason` 写明是哪一种，英文与繁体界面按它取句（`copy/backend-errors` 的两份译表），简体界面照旧显示 `message`。填写规则不合的带 `detail.rule`，实例名、导出与发布的各项用着同名的规则，译表先按 `detail.field` 分开：`name` 是实例名，导出整合包的名称是 `pack_name`，`too_long` 另带上限 `max`。除「更换皮肤」「披风」两节列过的，`reason` 还有：
+
+| `reason` | 什么时候报 | 另带 |
+| --- | --- | --- |
+| `scale_too_large` | 界面缩放放大后的最小窗口放不进当前屏 | `percent` |
+| `bad_auth_server` | 外置登录的服务器地址不是 http 或 https 网址 | `url`，原样的输入 |
+| `bad_proxy_host`、`bad_proxy_port` | 代理的主机不是主机名或 IP，端口不在 1 到 65535 之间 | `host`；`port` |
+| `proxy_incomplete`、`bad_proxy_address` | 指定代理时缺主机或端口；主机与端口拼不成代理地址 | 无；`url` |
+| `java_missing` | 选作默认的 Java 已不在盘上 | `path` |
+| `world_missing` | 打开文件夹的存档已不在盘上 | `world` |
+| `not_launcher_output` | 要定位的文件不是启动器写出的，或备份目录已不在 | 无 |
+| `dest_parent_missing`、`dest_inside_world` | 导出存档的位置：上一级文件夹不在；落在这个存档自己的文件夹里 | 无 |
+| `plugin_preview_expired`、`plugin_changed` | 插件的安装预览过了保留时间；动手之前这个插件被别的操作改过 | 无；`id` |
 
 前端的 `ipc/errors.ts` 把所有 rejection 统一成 `IpcError`。Tauri 自身产生的纯字符串错误归为 `unknown`。
 
@@ -625,14 +932,18 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 ### 长任务
 
-需要较长时间的命令（新建实例、补全、导入与导出整合包、装 Mod 与资源、更新 Mod、装 Java、备份、恢复与导出存档、启动游戏）都带一个由前端分配的 `task_id`。启动游戏的 `task_id` 只作为加载阶段的取消句柄使用，不进入前端的下载队列，阶段进度经 `petalfall://launch-phase` 推送。
+需要较长时间的命令（新建实例、补全、导入与导出整合包、从其他启动器导入、装 Mod 与资源、更新 Mod、装 Java、备份、恢复与导出存档、移动、复制与升级实例、启动游戏）都带一个由前端分配的 `task_id`。启动游戏的 `task_id` 只作为加载阶段的取消句柄使用，不进入前端的下载队列，阶段进度经 `petalfall://launch-phase` 推送。它同时是这一局的会话 id：游戏日志、游戏退出与自动备份三个事件的 `session_id` 就是它，`stop_game(session_id)` 凭它结束这一局（加载中的启动照旧用 `cancel_task` 取消）。开机接回的局没有 `task_id`，会话 id 由后端按 `reattach-<pid>-<进程创建时刻>` 给出，经 `running_game` 交给前端。
 
-按实例名动手的任务命令（新建、补全与重装加载器、导入与导出整合包、装 Mod 与资源、更新 Mod、备份、恢复与导出存档）另带必填的 `game_dir`：前端入队那一刻的游戏目录。任务记录只存实例名，同名实例在别的游戏目录里是另一个实例，切换目录之后重试就会作用到它身上。命令取快照之后、占锁与登记任务之前，用同一份快照按 `same_path` 比对（`commands::tasks::ensure_game_dir`），对不上报 `game_dir_changed`，什么都不动；再取一份快照来比的话，两次之间切换了目录就漏过去。前端重试前已按同一口径比对（`state/tasks.ts` 的 `retryGameDirReason`，`domain/paths.ts` 的 `sameGameDir`），目录对不上或不知道（旧任务日志）的不进「全部重试」与断网恢复的计数，单条重试拒绝并写明发起于哪个目录；后端这道核对兜的是切换与重试撞在一起的窗口。重试「全部更新」前按工程重新对一遍的检查更新（`check_updates`）也带上任务的 `game_dir`，同样先核对再占锁：它按名字查、还会给反查到身份的文件写卷宗，不核对的话排队期间切了目录就读写到新目录里的同名实例，那边没有可更新的时组合任务零项做完、原任务被误记为完成；Mod 页的检查更新不带，查当前目录。移动实例另有 `source`，执行时它已不是当前目录就报 `instance_move_blocked`（拦截项 `source_changed`）；装 Java 与游戏目录无关，不带。移动与同一实例上的一切互斥，移动期间排进来的任务都等在它后面；移动成功时实例已不在发起时的目录里，这些任务一开工就报 `version_not_installed`，切到目标目录又因 `game_dir` 对不上不能重试，所以前端在把移动记为完成的同一次更新里把它们记为取消（`state/tasks.ts` 的 `strandedByMove`，新建与导入不算），随后补一条通知列出它们；移动失败或取消时它们照常开工。同一次更新里，这个实例上已结束的失败与取消任务（连同刚取消的这些）把 `game_dir` 换成目标目录（`followMove`，与改名时迁移任务参数同一个思路），切到目标目录就能照常重试，命令带的也是目标目录；只迁已知发起于源目录的，新建与导入、移动本身（参数自带 `source`）、已完成的与不知道目录的旧记录不迁。移动进行期间（排着的移动也算），挂在这个实例上的失败任务不让重试：单条重试与通知上的重试拒绝并说明，任务行的重试置灰，「全部重试」与断网恢复的计数跳过它们（`retryBlockedReason`，先看原样重试是不是必然同样失败，再看目录，最后看移动），免得排进去又在移动成功时被取消。原样重试必然同样失败的（`retryRepeatsReason`，按错误码认：`modpack_unsafe_path`、`modpack_manifest_missing`、`modpack_unsupported_extension`、`modpack_unsupported_compression`，都只有导入整合包会报，结果只取决于包的字节与实例名，平台的包重新下载后核对过大小与哈希、还是同一份字节；`modpack_manifest_invalid` 导出也会报、`modpack_corrupt` 读盘的暂时故障也会报，不算）同样不让重试、不进「全部重试」与断网恢复的计数，失败通知不带重试、改带「查看」转去失败筛选（出路写在原因末尾，通知正文最多三行会截掉），实例页的失败说明里重试置灰，发现页的整合包安装面板不给重试，表单与取消后一样放开、改好再「重新安装」；它在哪个目录都成立，排在目录前面，免得玩家照着「请切换回该目录后重试」切回去之后重试仍然点不了。
+按实例名动手的任务命令（新建、补全与重装加载器、导入与导出整合包、从其他启动器导入、装 Mod 与资源、更新 Mod、备份、恢复与导出存档）另带必填的 `game_dir`：前端入队那一刻的游戏目录。任务记录只存实例名，同名实例在别的游戏目录里是另一个实例，切换目录之后重试就会作用到它身上。命令取快照之后、占锁与登记任务之前，用同一份快照按 `same_path` 比对（`commands::tasks::ensure_game_dir`），对不上报 `game_dir_changed`，什么都不动；再取一份快照来比的话，两次之间切换了目录就漏过去。前端重试前已按同一口径比对（`state/tasks.ts` 的 `retryGameDirReason`，`domain/paths.ts` 的 `sameGameDir`），目录对不上或不知道（旧任务日志）的不进「全部重试」与断网恢复的计数，单条重试拒绝并写明发起于哪个目录；后端这道核对兜的是切换与重试撞在一起的窗口。重试「全部更新」前按工程重新对一遍的检查更新（`check_updates`）也带上任务的 `game_dir`，同样先核对再占锁：它按名字查、还会给反查到身份的文件写卷宗，不核对的话排队期间切了目录就读写到新目录里的同名实例，那边没有可更新的时组合任务零项做完、原任务被误记为完成；Mod 页的检查更新不带，查当前目录。移动实例另有 `source`，执行时它已不是当前目录就报 `instance_move_blocked`（拦截项 `source_changed`）；装 Java 与游戏目录无关，不带。移动与同一实例上的一切互斥，移动期间排进来的任务都等在它后面；移动成功时实例已不在发起时的目录里，这些任务一开工就报 `version_not_installed`，切到目标目录又因 `game_dir` 对不上不能重试，所以前端在把移动记为完成的同一次更新里把它们记为取消（`state/tasks.ts` 的 `strandedByMove`，新建与导入不算），随后补一条通知列出它们；移动失败或取消时它们照常开工。同一次更新里，这个实例上已结束的失败与取消任务（连同刚取消的这些）把 `game_dir` 换成目标目录（`followMove`，与改名时迁移任务参数同一个思路），切到目标目录就能照常重试，命令带的也是目标目录；只迁已知发起于源目录的，新建与导入、移动本身（参数自带 `source`）、已完成的与不知道目录的旧记录不迁。移动进行期间（排着的移动也算），挂在这个实例上的失败任务不让重试：单条重试与通知上的重试拒绝并说明，任务行的重试置灰，「全部重试」与断网恢复的计数跳过它们（`retryBlockedReason`，先看原样重试是不是必然同样失败，再看目录，最后看移动），免得排进去又在移动成功时被取消。原样重试必然同样失败的（`retryRepeatsReason`，按错误码认：`modpack_unsafe_path`、`modpack_manifest_missing`、`modpack_unsupported_extension`、`modpack_unsupported_compression`，都只有导入整合包会报，结果只取决于包的字节与实例名，平台的包重新下载后核对过大小与哈希、还是同一份字节；`foreign_instance_unsupported`，任务里只有从其他启动器导入会报，重试按同一份来源引用与实例名重读来源，来源原样时结论相同；整合包就地更新另有十个 `modpack_sync_` 码，见前端的「整合包就地更新」；`modpack_manifest_invalid` 导出也会报、`modpack_corrupt` 读盘的暂时故障也会报，不算）同样不让重试、不进「全部重试」与断网恢复的计数，失败通知不带重试、改带「查看」转去失败筛选（出路写在原因末尾，通知正文最多三行会截掉），实例页的失败说明里重试置灰，发现页的整合包安装面板不给重试，表单与取消后一样放开、改好再「重新安装」；它在哪个目录都成立，排在目录前面，免得玩家照着「请切换回该目录后重试」切回去之后重试仍然点不了。
 
 1. 命令开头调用 `TaskRegistry::register`。同一个 id 已在运行时报 `task_conflict`。
-2. 进度通过 `petalfall://core-event` 推送，负载里带 `task_id`，前端的下载队列据此把进度归到对应任务。作为组合任务的一项调用时（见下文），命令另收可选参数 `step`（第几项，从 0 计），原样标在这次调用的每条事件上。新建实例、补全、导入整合包、移动实例、导出整合包与恢复存档备份另报步骤（`kind: "phase"`）：门面开工时排好整份步骤表，每进一步发一条 `{ plan, index }`，`index` 严格变大。导出整合包（读取 Mod 文件、向 Modrinth 查询、打包、校验）与恢复存档备份（校验、解压、换上）的表是固定的。导入整合包开工时还没读到包（平台整合包要先下载），加载器、有没有远程文件与包内自带的文件都还不知道，先预排一份（原版安装的各步加上获取 Mod 与其他文件、解出包内自带的文件，不含加载器与套模板的步骤），读完包再把还没走到的步骤改写成确切的，已经走过的步骤不变；改了已经走过的步骤、下标没有变大，都是后端的契约错误，前端直接报错（`state/tasks.ts` 的 `applyTaskPhase`）。前端据此在下载任务页的任务行画两条进度条：上面是按各步权重折出的整体进度（`PHASE_WEIGHT`，只进不退），下面是当前这一步认下的那批进度快照走了多少（`stageProgress`），这一步还没认下批次、或认下的只是一个没声明大小的文件（按文件数算，下完之前只能是 0），就给不出进度（解压本地库、执行加载器安装器、向 Modrinth 查询之类通常全程如此），等过全站加载态的延迟（`lib/loading-gate`）仍给不出就画不定进度；并行通道、标题栏的下载快览与实例页的横幅只画整体那一条，其中下载快览、实例页横幅与启动胶囊的文字写当前在第几步、在做什么。备份与导出存档、装 Mod、装资源、装 Java 只有一段，不报步骤，任务行仍是一条进度条。
-3. `cancel_task(taskId)` 触发令牌，命令必须在 1000 ms（`CANCEL_DEADLINE`）内以 `cancelled` 返回。个别不观察令牌的阶段，由 `TaskHandle::run` 在宽限期满后放弃。失败或被放弃的整合包导入由命令层清理半成品（`discard_modpack_import`），清不清只看这次导入有没有建出实例目录：建目录是原子的一步，成功才置位一个记号（`InstanceDirCreated`），命令层在交出准备结果之前取走一份，导入的 future 被丢弃后仍凭它判断。记号没置位时（建目录之前就失败了；或建的时候撞上已有的目录，包括 8.3 短名、文件系统折叠成同名的写法这类查重认不出的别名，以及查重与建目录之间被别的程序抢先建出的目录）名下的目录、它的未完成标记与配置里对这个名字的引用都不动，占住了名字、查过重都不算数。导入失败时自己会把建出来的目录删掉，删成了就在记号上再记一笔，命令层见到它不再看盘：那之后名下再出现的目录不是这次的（别的命令把实例改名或移到了这个名字的另一种写法下，占住名字的守卫按字面比，挡不住）。记号停在「建了」时（导入的 future 被丢弃，或导入自己没删掉）按名字删，不看未完成标记里记的是哪个任务，标记没来得及写下的也删；删不掉时把标记落成 `failed` 或 `cancelled`（`settle_modpack_import`），不留 `pending`。这次建的半成品目录已不在（这里删掉了，或导入自己的失败路径删过了）时，命令层趁占住这个名字的守卫还在，在门面上按导入所在的游戏目录去掉配置里对这个名字的引用：那个目录仍是当前目录时去掉侧栏固定、当前选中与固定服务器记住的实例，已切走时只改它收起的固定与选中（`forget_moved_instance`，与移走实例同一个规则）。守卫还占着，别的命令不能用这个名字新建实例，清掉的只会是旧引用；按导入所在的目录清，是因为后端不拦导入途中切换当前目录。去不掉只记日志，返回给前端的仍是导入本身的错误。没建出实例目录就失败的导入不碰任何实例，也不碰配置。
+2. 进度通过 `petalfall://core-event` 推送，负载里带 `task_id`，前端的下载队列据此把进度归到对应任务。作为组合任务的一项调用时（见下文），命令另收可选参数 `step`（第几项，从 0 计），原样标在这次调用的每条事件上。新建实例、补全、导入整合包、从其他启动器导入、移动实例、复制实例、升级游戏版本、导出整合包与恢复存档备份另报步骤（`kind: "phase"`）：门面开工时排好整份步骤表，每进一步发一条 `{ plan, index }`，`index` 严格变大。下载池的进度按 100 ms 节流转发（`PROGRESS_EVENT_INTERVAL`，只留最新一份），池用完放下时补发还没转出去的那份、停掉转发（`facade.rs` 的 `ReportingPool`）：放下之后才发的步骤事件、别的池与本地复制的进度都排在它后面。同一个池里前一批的最后一份仍可能晚于下一步的步骤事件才到，它已下完，前端不算进新的一步。导出整合包（读取 Mod 文件、向 Modrinth 查询、打包、校验）与恢复存档备份（校验、解压、换上）的表是固定的。从其他启动器导入在准备阶段就读完来源、知道游戏版本与加载器，表开工时就是确切的，不改写：`foreign_read`（读取来源实例、定实例名）、与导入整合包相同的原版与加载器各步、`foreign_copy`（复制来源的游戏文件），开着新实例默认设置时再加 `template`。导入整合包开工时还没读到包（平台整合包要先下载），加载器、有没有远程文件与包内自带的文件都还不知道，先预排一份（原版安装的各步加上获取 Mod 与其他文件、解出包内自带的文件，不含加载器与套模板的步骤），读完包再把还没走到的步骤改写成确切的，已经走过的步骤不变；改了已经走过的步骤、下标没有变大，都是后端的契约错误，前端直接报错（`state/tasks.ts` 的 `applyTaskPhase`）。前端据此在下载任务页的任务行画两条进度条：上面是按各步权重折出的整体进度（`PHASE_WEIGHT`，只进不退），下面是当前这一步认下的那批进度快照走了多少（`stageProgress`），这一步还没认下批次、或认下的只是一个没声明大小的文件（按文件数算，下完之前只能是 0），就给不出进度（解压本地库、执行加载器安装器、向 Modrinth 查询之类通常全程如此），等过全站加载态的延迟（`lib/loading-gate`）仍给不出就画不定进度；并行通道、标题栏的下载快览与实例页的横幅只画整体那一条，其中下载快览、实例页横幅与启动胶囊的文字写当前在第几步、在做什么。备份与导出存档、装 Mod、装资源、装 Java 只有一段，不报步骤，任务行仍是一条进度条。
+3. `cancel_task(taskId)` 触发令牌，命令必须在 1000 ms（`CANCEL_DEADLINE`）内以 `cancelled` 返回。个别不观察令牌的阶段，由 `TaskHandle::run` 在宽限期满后放弃。失败或被放弃的整合包导入由命令层清理半成品（`discard_modpack_import`；从其他启动器导入走同一套，见「从其他启动器导入」），清不清只看这次导入有没有建出实例目录：建目录是原子的一步，成功才置位一个记号（`InstanceDirCreated`），命令层在交出准备结果之前取走一份，导入的 future 被丢弃后仍凭它判断。记号没置位时（建目录之前就失败了；或建的时候撞上已有的目录，包括 8.3 短名、文件系统折叠成同名的写法这类查重认不出的别名，以及查重与建目录之间被别的程序抢先建出的目录）名下的目录、它的未完成标记与配置里对这个名字的引用都不动，占住了名字、查过重都不算数。导入失败时自己会把建出来的目录删掉，删成了就在记号上再记一笔，命令层见到它不再看盘：那之后名下再出现的目录不是这次的（别的命令把实例改名或移到了这个名字的另一种写法下，占住名字的守卫按字面比，挡不住）。记号停在「建了」时（导入的 future 被丢弃，或导入自己没删掉）按名字删，不看未完成标记里记的是哪个任务，标记没来得及写下的也删；删不掉时把标记落成 `failed` 或 `cancelled`（`settle_modpack_import`），不留 `pending`。这次建的半成品目录已不在（这里删掉了，或导入自己的失败路径删过了）时，命令层趁占住这个名字的守卫还在，在门面上按导入所在的游戏目录去掉配置里对这个名字的引用：那个目录仍是当前目录时去掉侧栏固定、当前选中与固定服务器记住的实例，已切走时只改它收起的固定与选中（`forget_moved_instance`，与移走实例同一个规则）。守卫还占着，别的命令不能用这个名字新建实例，清掉的只会是旧引用；按导入所在的目录清，是因为后端不拦导入途中切换当前目录。去不掉只记日志，返回给前端的仍是导入本身的错误。没建出实例目录就失败的导入不碰任何实例，也不碰配置。
 4. 前端任务表通过 `save_task_journal` / `load_task_journal` 整份原子写入 `<数据目录>/tasks.json`。后端不解读任务表本身，只比序号：`save_task_journal` 带从 1 起单调递增的 `seq`，后端在写锁内读盘上那份的序号，不比它大的丢弃（仍返回成功，`seq` 为 0 报 `invalid_argument`），两次几乎同时到达的写入不会让较早的那份盖掉较新的。`load_task_journal` 返回 `{ seq, tasks }`，与写入共用一把锁，前端从读到的序号之后接着编（取它与内存序号的较大者，不倒退）。读回时还在进行的导出任务按落点调一次 `discard_export_leftovers`：进程没了收尾代码跑不到，写到一半的临时文件留在玩家选的目录里，这个命令只删导出自己的命名。没有 `seq` 的旧文件按 0 读；盘上文件损坏或版本不符时其中的序号按 0 处理，前端照常写回覆盖。任务记录里的 `detail` 仍是任务行显示的整句文案；实例改名时只替换其中写实例名的那一段（「<名字>」），字段含义和任务日志的格式版本都不变。不按新名字重新生成，是因为版本号与前置数没有全都留在命令参数里，重启后恢复的任务也没有入队上下文。任务记录另有可缺的 `transferred_bytes`（这一次尝试网络上实际读到的字节，含重传），较早写入的记录没有这一项，读回为 null，完成行不写量；后端不解读这个字段，任务日志的格式版本不变。可缺的 `game_dir` 同理：入队那一刻的游戏目录，较早写入的记录没有它，读回为 null（不知道发起于哪个目录，不拿开机时的目录去补），这样的任务不能重试；旧记录里的移动按 `source` 认发起时的目录。
+
+新的长任务复用现有的任务类别（`app/src/domain/types.ts` 的 `TASK_KINDS`），用新的命令名区分。前端读任务日志时按封闭的取值认类别（`domain/adapt.ts` 的 `taskFromRecord`），读到不认识的类别整份任务日志读不出，加一个类别就要加数据格式号（见「数据格式号」的判断表），所以不为新任务加类别。步骤（`kind: "phase"`）不写进任务日志，可以按需新增。重启后恢复的任务没有入队上下文，前端按命令名从参数推出（`state/store.ts` 的 `metaFromSpec`）：新命令要有自己的分支，不能落进导入整合包（`install_modpack`）的分支，那一支推出的是新建实例的上下文，实例库会为它生出一个占位实例。
+
+复制实例（`clone_instance`）与升级游戏版本（`upgrade_instance`）同样带 `game_dir`，开工前核对。复制的步骤是 `clone_copy`、`clone_commit`；升级是 `upgrade_backup`（就地升级且有存档时）、目标版本的安装步骤与 `upgrade_mods`（有要更新或停用的 Mod 时）。两者都不走 `TaskHandle::run`，自己在关键处看令牌：复制在换位提交开始之后不再理会取消，做完才返回；升级取消时先按升级记录退回，再报 `cancelled`。它们是「不为新任务加类别」的例外：前端各有一个类别（`instance_clone`、`instance_upgrade`），写进任务日志时折成旧类别，见「复制实例与升级游戏版本」。
 
 ### 实例互斥
 
@@ -640,16 +951,18 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 | 活动 | 持有者 | 兼容 |
 | --- | --- | --- |
-| `installing` | 新建实例、导入整合包（实例名确定后、建目录前就占住，直到半成品清理完） | 互斥 |
+| `installing` | 新建实例、导入整合包、从其他启动器导入（实例名确定后、建目录前就占住，直到半成品清理完） | 互斥 |
 | `repairing` | 补全实例 | 互斥 |
-| `renaming` / `deleting` | 改名（新旧两个名字都占）、删除 | 互斥 |
+| `renaming` / `deleting` | 改名（新旧两个名字都占）、删除、清理依赖版本（`delete_hidden_version`，占被清理的那个版本） | 互斥 |
 | `moving` | 移到其他游戏目录（`move_instance`），继承链上的基底一并以只读的 `inherited` 占住：只读它们的版本 JSON 与客户端 jar 补到目标里，所以基底自己的游戏在 `running` 时也能移，基底还在 `launching`（启动可能重下客户端 jar）时不行；移动期间基底的删除、改名、补全、移动与启动照样被拒 | 互斥 |
+| `cloning` | 复制实例（`clone_instance`）：整份读实例目录，新名字另以 `installing` 占住（与源同键时由名字校验报错，不另占）；不占基底 | 只与另一份 `cloning`、`inherited` 兼容 |
+| `upgrading` | 升级游戏版本（`upgrade_instance`）与回滚升级（`revert_instance_upgrade`）：重写版本 JSON、客户端 jar 与 Mod；只占实例本身，不占基底 | 互斥 |
 | `launching` -> `running` | 启动命令（Quick Play 直达同样走 `launch_game`），从启动一直持有到游戏退出 | 只与 `modifying` 兼容 |
 | `backing_up` | 备份、导出、恢复存档（都不占基底，基底的删除、改名由依赖检查挡着）；开着自动备份时，游戏退出后由启动命令把 `running` 转成它，基底当即放开（备份只读实例自己的版本 JSON、设置与存档，不碰基底的目录），备份做完才放开实例 | 只与 `modifying`、`inherited` 兼容 |
-| `modifying` | 装、删、启停、更新、回滚 Mod，批量启停、添加本地 Mod、更新检查设置，装资源包、光影、数据包，写实例设置，检查 Mod 更新（会回写卷宗），打开文件夹时创建缺失的工作子目录，导出整合包，删除存档备份，把实例存为新实例的默认设置 | 与自身、`launching`、`running`、`backing_up`、`inherited` 兼容 |
-| `inherited` | 继承链上的基底版本：别的实例启动到游戏退出（之后的自动备份不再占）、补全、移到其他游戏目录、导入整合包期间（导入时占将要继承的原版与要写的加载器自然版本目录），以那个实例的名义占住 | 与 `backing_up`、`modifying` 及别的 `inherited` 兼容，与基底自己的 `launching`、`running` 互斥：游戏映射着 natives，补全或导入要重写它们时会中途报 IO 错误，提前报 `instance_busy` 比让任务半路失败好 |
+| `modifying` | 装、删、启停、更新、回滚 Mod，批量启停、添加本地 Mod、更新检查设置，装资源包、光影、数据包，写实例设置，检查 Mod 更新（会回写卷宗），打开文件夹时创建缺失的工作子目录，导出整合包，删除存档备份，把实例存为新实例的默认设置，写入 PCL、HMCL 的版本设置（逐个实例占） | 与自身、`launching`、`running`、`backing_up`、`inherited` 兼容 |
+| `inherited` | 继承链上的基底版本：别的实例启动到游戏退出（之后的自动备份不再占）、补全、移到其他游戏目录、导入整合包与从其他启动器导入期间（导入时占将要继承的原版与要写的加载器自然版本目录），以那个实例的名义占住 | 与 `backing_up`、`modifying`、`cloning` 及别的 `inherited` 兼容，与基底自己的 `launching`、`running` 互斥：游戏映射着 natives，补全或导入要重写它们时会中途报 IO 错误，提前报 `instance_busy` 比让任务半路失败好 |
 
-写成集合就是四条：`modifying` 与 `{modifying, launching, running, backing_up, inherited}` 兼容；`inherited` 与 `{modifying, backing_up, inherited}` 兼容，移动占的只读 `inherited` 另与基底自己的 `running` 兼容；`backing_up` 与 `{modifying, inherited}` 兼容；`launching`、`running` 只与 `modifying` 兼容；`installing`、`repairing`、`renaming`、`deleting`、`moving` 与一切互斥。这张表在后端（`InstanceActivity::compatible_with`）、前端的禁用判断（`domain/instance-locks.ts` 的 `instanceLocks`）与模拟后端（`ipc/mock/handlers/instances.ts` 的 `compatible`）三处保持一致。
+写成集合就是五条：`modifying` 与 `{modifying, launching, running, backing_up, inherited}` 兼容；`inherited` 与 `{modifying, backing_up, inherited, cloning}` 兼容，移动占的只读 `inherited` 另与基底自己的 `running` 兼容；`backing_up` 与 `{modifying, inherited}` 兼容；`cloning` 与 `{cloning, inherited}` 兼容（基底占用只在启动、补全、导入时写 natives 与客户端 jar，natives 不随复制，客户端 jar 写到一半时副本启动会照常核对并补下）；`launching`、`running` 只与 `modifying` 兼容；`installing`、`repairing`、`renaming`、`deleting`、`moving`、`upgrading` 与一切互斥。这张表在后端（`InstanceActivity::compatible_with`）、前端的禁用判断（`domain/instance-locks.ts` 的 `instanceLocks`）与模拟后端（`ipc/mock/handlers/instances.ts` 的 `compatible`）三处保持一致。
 
 游戏运行时仍然可以改动 Mod。被游戏占用的文件由门面在动手前检测，检测到时报 `mod_file_busy`。`list_instances` 返回的 `activity` 就来自这张表，前端刷新之后也能据此知道哪个实例正在安装；几件事并行时按 `report_rank` 报排在最前的那件：实例自己的事 0，`modifying` 1，`inherited` 2。
 
@@ -663,25 +976,41 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 不隔离的实例共用游戏目录的 saves，实例锁只管自己这个实例，所以这些检查还要看共用同一份存档的别的实例：别的实例正开着游戏时备份、导出或恢复这份存档，或者带存档导出整合包；别的实例占着 `backing_up` 时启动、带存档导出整合包或装数据包；别的实例正把存档读进整合包时恢复或启动；别的实例正在装数据包时备份、导出或恢复，都报 `instance_busy`，`detail.id` 指向挡路的那个实例。
 
-前端的 `instanceLocks(busy, installing, modifying, usedBy, backingUp, baseBusy, moving)` 七个参数都必填，按这个顺序给出禁用原因：运行 > 安装中（删除除外）> 移到其他游戏目录（`moving`）> 本实例的活动（备份优先于改动）> 被别的实例当作基底 > 依赖的实例正忙（`baseBusy`）。最后一项只进补全与移动的锁（补全、重新安装加载器与移动要占基底，改名、删除与 Mod 操作都不碰基底），排在最后是因为后端先占实例自己、再占基底，报的顺序也是这样。启动经 `reserve_launch` 同样以 `inherited` 占住基底，但启动锁不看 `baseBusy`：基底正被补全、改名、删除或移走时，启动它上面的实例只能等后端报 `instance_busy`（`detail.id` 是那个基底）。备份与改动都不挡 Mod 操作，只挡改名、补全、移动、删除。被别的实例当作基底另外挡启动：返回值里的 `launch` 只有它与 `moving` 两种原因会让它非空，存档正忙另由 `savesBusy` 判定。前端的 `usedBy` 只来自 `list_instances`，而占用只有后端知道，所以任务开工后要主动重扫：启动在第一条 `petalfall://launch-phase` 阶段事件到达时重扫一回（下载进度也走这个事件，一次启动只扫一回）；补全与导入整合包的每条阶段事件都重扫一回（导入下载整合包的那几条阶段早于占住基底，只扫第一条会漏）；任务结束、启动被拒或取消时经 `rescanHeld` 再读一遍，把放开的占用读回来。`base_busy`（见下文）随基底启动、结束时已有的 `list_instances` 重扫更新，不另加刷新。
+前端的 `instanceLocks(busy, installing, modifying, usedBy, backingUp, baseBusy, moving, cloning)` 八个参数都必填，按这个顺序给出禁用原因：运行 > 安装中（删除除外）> 移到其他游戏目录（`moving`）> 复制（`cloning`，排着的复制任务也算）> 本实例的活动（备份优先于改动）> 被别的实例当作基底 > 依赖的实例正忙（`baseBusy`）。最后一项只进补全、移动与启动的锁（补全、重新安装加载器、移动与启动要占基底，改名、删除与 Mod 操作都不碰基底），排在最后是因为后端先占实例自己、再占基底，报的顺序也是这样。启动经 `reserve_launch` 同样以 `inherited` 占住基底，`baseBusy` 非空时（基底在安装、补全、改名、删除、启动、运行或移动）启动必被后端报 `instance_busy`（`detail.id` 是那个基底），所以启动锁也看它：基底自己在跑时，以它为基底的实例的启动键提前禁用并写明是哪个实例在忙。备份与改动都不挡 Mod 操作，只挡改名、补全、移动、删除。被别的实例当作基底另外挡启动：返回值里的 `launch` 只有 `moving`、`cloning`、被当作基底与依赖的实例正忙（`base_busy`）四种原因会让它非空，按这个次序取，存档正忙另由 `savesBusy` 判定。前端的 `usedBy` 只来自 `list_instances`，而占用只有后端知道，所以任务开工后要主动重扫：启动在第一条 `petalfall://launch-phase` 阶段事件到达时重扫一回（下载进度也走这个事件，一次启动只扫一回）；补全与导入整合包的每条阶段事件都重扫一回（导入下载整合包的那几条阶段早于占住基底，只扫第一条会漏）；任务结束、启动被拒或取消时经 `rescanHeld` 再读一遍，把放开的占用读回来。`base_busy`（见下文）随基底启动、结束时已有的 `list_instances` 重扫更新，不另加刷新。
 
-基底占用只经 `InstanceLocks::acquire_with_bases` 与 `acquire_with_chain` 建立，`acquire` 不收 `inherited`。两者都先占实例自己、再依次占基底，与实例同名或彼此只差大小写的只占一次，任何一处冲突时已占到的一并放开，得到的 `ChainGuard` 把实例自己与基底的占用一起持有、一起放开。`acquire_with_chain` 给基底要读盘才知道的场合用（启动的 `reserve_launch`、接回游戏的 `hold_reattached`、`repair_instance`、`move_instance`）：占住实例自己之后才读继承链：`repair_instance`（连同重新安装加载器）读 `Petalfall::repair_chain`，其余读 `Petalfall::inheritance_chain`（只沿链读各环的版本 JSON；断在哪一环就停在那里，原因交给启动与补全照原有失败码报出；两者唯一的差别是实例自己的版本 JSON 读盘出错时，`repair_chain` 在这一步就以不可补全结束，报 `instance_failed`，原因与列表上的同一句（见「实例补全」），`inheritance_chain` 照实报读盘错误；移动的预检要合并出完整的版本 JSON，自己沿链再读一遍，缺环、版本 JSON 坏了或成环报 `version_json_invalid`，超过 16 层报 `instance_failed`，原件不动）。实例正被安装、补全、改名、删除或移走时它的版本 JSON 可能正被替换或挪走，先读的话报出来的会是读文件的错误，而不是 `instance_busy`。接回游戏时记录里的游戏目录不是当前目录、读继承链报错（读文件本身出错、id 不能拼进路径），或连同基底占不住，就只占实例自己。导入整合包时实例的版本 JSON 还没写出来，用 `acquire_with_bases` 占 `PreparedModpack::natural_versions()` 给出的原版与加载器自然版本（id 由 `LoaderChoice::natural_version_id` 按各加载器写法提前算出，早期 Forge 的 legacy 安装器可能算不中，那时占的名字不对应任何目录，无碍）。基底被占时对它的启动、删除、改名、补全、移动报 `instance_busy`，正文为「实例 <id> 正在被实例 <使用者> 使用，请稍后重试」，`detail` 为 `{ id, activity: "inherited", used_by }`；其余活动的 `detail` 不带 `used_by`。实例列表与删除预览的 `used_by` 给出正以它为基底的实例（几个时取最早占到的那个，与报错的是同一个），前端据此提前禁用启动、改名、补全、移动、删除并写明是谁在用。依赖版本记录里的基底（见下文 `hide_base_versions`）不列在实例库里，占用照算，只是列表里没有地方显示这条提示。反方向同样互斥：基底自己启动或运行时，补全或移动它上面的实例、导入以它为基底的整合包也报 `instance_busy`，`detail` 为 `{ id: 基底, activity }`（`activity` 取 `launching` 或 `running`），导入在建目录之前就被拒；导入要写的加载器版本自己正在运行时同样被拒，`detail.id` 是那个加载器版本。占用槽全局只跑一个游戏，基底运行时启动加载器实例本来就走不到，被挡住的只有补全、移动与导入；移动只读基底的版本 JSON 与客户端 jar，被挡是因为它同样以 `inherited` 占基底。新建实例是合并后的自包含版本 JSON（不继承原版），不占基底。
+基底占用只经 `InstanceLocks::acquire_with_bases` 与 `acquire_with_chain` 建立，`acquire` 不收 `inherited`。两者都先占实例自己、再依次占基底，与实例同名或彼此只差大小写的只占一次，任何一处冲突时已占到的一并放开，得到的 `ChainGuard` 把实例自己与基底的占用一起持有、一起放开。`acquire_with_chain` 给基底要读盘才知道的场合用（启动的 `reserve_launch`、接回游戏的 `hold_reattached`、`repair_instance`、`move_instance`）：占住实例自己之后才读继承链：`repair_instance`（连同重新安装加载器）读 `Petalfall::repair_chain`，其余读 `Petalfall::inheritance_chain`（只沿链读各环的版本 JSON；断在哪一环就停在那里，原因交给启动与补全照原有失败码报出；两者唯一的差别是实例自己的版本 JSON 读盘出错时，`repair_chain` 在这一步就以不可补全结束，报 `instance_failed`，原因与列表上的同一句（见「实例补全」），`inheritance_chain` 照实报读盘错误；移动的预检要合并出完整的版本 JSON，自己沿链再读一遍，缺环、版本 JSON 坏了或成环报 `version_json_invalid`，超过 16 层报 `instance_failed`，原件不动）。实例正被安装、补全、改名、删除或移走时它的版本 JSON 可能正被替换或挪走，先读的话报出来的会是读文件的错误，而不是 `instance_busy`。接回游戏时记录里的游戏目录不是当前目录、读继承链报错（读文件本身出错、id 不能拼进路径），或连同基底占不住，就只占实例自己。导入整合包时实例的版本 JSON 还没写出来，用 `acquire_with_bases` 占 `PreparedModpack::natural_versions()` 给出的原版与加载器自然版本（id 由 `LoaderChoice::natural_version_id` 按各加载器写法提前算出，早期 Forge 的 legacy 安装器可能算不中，那时占的名字不对应任何目录，无碍）。基底被占时对它的启动、删除、改名、补全、移动报 `instance_busy`，正文为「实例 <id> 正在被实例 <使用者> 使用，请稍后重试」，`detail` 为 `{ id, activity: "inherited", used_by }`；其余活动的 `detail` 不带 `used_by`。实例列表与删除预览的 `used_by` 给出正以它为基底的实例（几个时取最早占到的那个，与报错的是同一个），前端据此提前禁用启动、改名、补全、移动、删除并写明是谁在用。依赖版本记录里的基底（见下文 `hide_base_versions`）不列在实例库里，占用照算，只是实例库里没有地方显示这条提示；设置页的依赖版本卡（见下文）只标正在使用，不写是谁在用。反方向同样互斥：基底自己启动或运行时，补全或移动它上面的实例、导入以它为基底的整合包也报 `instance_busy`，`detail` 为 `{ id: 基底, activity }`（`activity` 取 `launching` 或 `running`），导入在建目录之前就被拒；导入要写的加载器版本自己正在运行时同样被拒，`detail.id` 是那个加载器版本。基底与以它为基底的实例同开由这张表本身挡住（`inherited` 与 `launching`、`running` 不兼容），与同时跑几局无关；以同一个基底启动的两个实例都以 `inherited` 占它，彼此兼容，可以同开，它们共用的 natives 目录由启动时只判不写的检查兜住（见「安装、补全与启动的约定」）；移动只读基底的版本 JSON 与客户端 jar，被挡是因为它同样以 `inherited` 占基底。新建实例是合并后的自包含版本 JSON（不继承原版），不占基底。
 
 `used_by` 只说谁在以这个实例为基底；基底自己在运行时，它上面那个实例的 `used_by` 是空的，界面反查不出补全这个实例会撞上谁，所以实例列表另带 `InstanceDto.base_busy`：继承链上第一个此刻容不下基底占用的基底与它的活动，形状同这时 `instance_busy` 的 `detail`（`{ id, activity }`）；版本 JSON 用不了的实例读不出链，补全与移动也不占基底，为 null。判定入口是 `InstanceLocks::blocking_base`，与占用共用 `compatible_with` 这张表，所以基底被补全、改名时也算，不只是运行；补全、重新安装加载器与移动沿继承链依次占基底时停在它上面报 `instance_busy`，报的就是这一份，前端补全与移动的锁都据它提前禁用。链由核心的列表按这次扫描结果算（`ReadyVersion::bases`，除实例自己以外的版本 id，由近及远），口径同 `Petalfall::inheritance_chain`：不分大小写判环，断在哪一环就停在哪一环，那一环的 id 也收进结果；列表走的是热路径，不为每个实例再逐个读版本 JSON。
 
 `set_activity` 不重新检查冲突，只用于转向兼容集合不比原来窄的事，这时不会新出冲突：进程起来后 `launching` 转 `running`（集合相同），游戏退出后 `running` 转 `backing_up`（集合变宽）。`ChainGuard::set_activity` 只改实例自己那一份。转备份改走 `ChainGuard::into_backup`：实例自己原地转成 `backing_up`，基底的 `inherited` 当即放开；自动备份只读实例自己的版本 JSON、设置与存档，基底留到备份做完的话，这段时间里基底启动不了。
 
-`launch_game` 的占用顺序：先取快照，再 `reserve_launch`（先占同一时间只跑一个游戏的占用槽，再 `acquire_with_chain`：占住实例自己之后先过游戏目录的数据格式关卡，过了才读继承链），然后 `ensure_saves_free_for_launch`（先 `ensure_shared_worlds_settled`，再查存档有没有正被读进整合包）。不隔离的实例先占住自己再查别的实例有没有在备份共用存档，查完之后别的实例再想备份，会被占用槽那一侧的 `ensure_shared_world_free` 挡住。
+`launch_game` 的占用顺序：先等开机接回做完（`REATTACH_WAIT`，最多等 5 秒，到点报 `busy`，`detail.reason` 为 `reattaching`，不登记任务），再取快照，再 `reserve_launch`（先以这次的 `task_id` 在会话表 `GameSessions` 里登记一局加载中的，再 `acquire_with_chain`：占住实例自己之后先过游戏目录的数据格式关卡，过了才读继承链，读到的链同时定下链根，链为空时链根是实例自己），然后解析工作目录（`Petalfall::resolve_launch_working_dir`，要读实例设置与版本 JSON，所以排在数据格式关卡之后；继承链读到断处就停、不报错，版本 JSON 不在或写坏时这里是第一处失败，报的码与 core 启动读继承链时相同：不在报 `version_not_installed`，写坏报 `version_broken`，不走 `resolve_working_dir` 报实例列表口径的 `instance_failed`）并登记到会话表（`SessionReservation::bind_working_dir`），登记链根的 natives 目录（`set_natives_dir`，路径取门面的 `natives_dir_for`），再 `ensure_saves_free_for_launch`（先 `ensure_shared_worlds_settled`，再查存档有没有正被读进整合包），最后登记任务。调 core 之前取出此刻已跑起来的别的局（`GameSessions::others`：不含加载中的与这一局自己，按开局先后，带各局的最大堆与 natives 目录），连同解析好的隔离结果一起交进 `LaunchRequest`（`others`、`resolved_isolation`；命令行不经会话表，两项传空，第 2 阶段照旧自己解析）。工作目录在占住实例之后解析，core 第 2 阶段照用这一份、不再自己解析：加载期间实例设置可以改（改动与启动兼容），两处各解析一次会对不上，而工作目录互斥按的是登记进表的这一份。
 
-`list_instances` 只有 `versions/` 目录本身读不出才整体失败；单个实例的附属文件（设置、未完成标记、整合包信息、崩溃记录、游玩记录）、工作目录、实例目录、版本 JSON 读不出都只标在该实例上，一个实例不该让整张列表打不开。`InstanceDto` 为此带原因字段，界面据此写「无法读取」而不是 0 或空：
+会话表取代了原先只装一局的占用槽，加载中与运行中的局都在表里。准入规则：
+
+- 不设局数上限：`SESSION_LIMIT` 为 `None`。参数保留，退回单开只把它改回 `Some(1)`，落盘与 IPC 都不用跟着退，第二局以 `busy`（`reason` 为 `limit`）被拒。
+- 同一时刻只放一局加载：另一局正在加载时报 `busy`（`reason` 为 `loading`），与游戏目录无关。两局同时走加载阶段会争同一批文件的下载。
+- 两局不能用同一个工作目录：同一游戏目录里两个不隔离的实例（工作目录都是游戏目录）不能同开，它们会写同一份存档、配置与日志。`bind_working_dir` 与表里登记过工作目录的各局（加载中、运行中、接回的）逐个按 `same_path` 比，撞上报 `busy`（`reason` 为 `working_dir`，`version_id` 是按登记先后第一个占着它的那一局），这一局的预留与实例、基底的占用随返回值一起放开，被拒的实例当即可以改名、补全。
+- 同一实例不能同开，基底与以它为基底的实例互斥：都由上面的实例锁表报 `instance_busy`，会话表不另判。只放一局时会话表先拦下第二局，这两条走不到；不设上限之后才真正由锁表报出。
+- 以同一个基底启动的两个加载器实例可以同开：natives 戳记一致时照常沿用，要重写时在动文件之前报 `natives_in_use`（见「安装、补全与启动的约定」）。
+- 两局用同一个微软或外置账户时后端不挡，只由前端在启动前确认一次（见「装配与状态」的启动会话）。
+- 开机接回的局直接记为运行中（`adopt`），不经以上任何一条：游戏已经在跑，拒收也停不下它。它照样登记工作目录（取自接回记录）、natives 目录（读得出继承链时按链根算，读不出为空）与最大堆，之后的启动按它们判。
+
+进程起来后在表锁里定这一局的接回记录写在旧位置还是 `running-games/`（`claim_record_slot`，见「数据目录」），写下记录，再把这一局转为运行中（`occupy`，工作目录与生效的最大堆随运行快照一起登记，之后的启动按在跑各局的最大堆之和给内存合计提醒，见「崩溃诊断与启动提醒」）。先等接回再进表：接回的局还没登记时，点同一个实例的启动会先占住实例锁，接回随之占不住、记录留着，新一局又把旧位置的记录盖掉，同一实例就有两个进程、其中一个界面看不见。不隔离的实例先占住自己再查别的实例有没有在备份共用存档，查完之后别的实例再想备份，会被会话表那一侧的 `ensure_shared_world_free` 挡住：它遍历会话表里的各局（含加载中的），跳过自己，也跳过启动时游戏目录不是当前目录的局，任一共用这份存档的局在加载或运行就报 `instance_busy`。
+
+`list_instances` 只有 `versions/` 目录本身读不出才整体失败；单个实例的附属文件（设置、未完成标记、整合包信息、崩溃记录、游玩记录）、工作目录、实例目录、版本 JSON 读不出都只标在该实例上，一个实例不该让整张列表打不开。`InstanceDto` 为此带原因字段（`play_error`、`dir_error`、`modpack_error`、`settings_error`、`last_crash_error` 都是 `FailureReason`，种类加参数），界面据此写「无法读取」而不是 0 或空：
 
 - `play_error`：`playtime.json` 读不懂（解析失败、格式版本比本版本新）时，每个实例都带它，`playtime_min`（可空）与 `last_played_at` 为 null；文件修好后下一次列表恢复。没玩过仍是 `playtime_min` 为 0。
-- `dir_error`：实例目录读不出时 `created_at` 为 null；工作目录读不出（`mods/`、`saves/`、`resourcepacks/` 打不开）时 `mod_count`、`world_count`、`resource_pack_count`、`isolated` 为 null。原因经 `error_with_causes` 连同原因链给出，同时写 warn 日志。
-- 版本发现：`discover_versions` 把单个版本 JSON 的 IO 故障（被占用、没有权限）记成 `BrokenReason::Unreadable`，实例在列表里是损坏项，原因写「无法读取版本 JSON：…」；`probe_version`、`discover_version` 要回答的就是那一个版本，仍向上报错。连带口径：改名、删除判依赖时看不到读不出的实例，与 JSON 损坏的实例相同。损坏项另带 `unrepairable_reason`：补全会被拒绝时是补全会报的那句原因（见「实例补全」），读不出来的除了未完成标记是 `modpack` 的给重新导入那句，不论标记是不是 `install`、有没有安装记录都是「无法读取版本 JSON：…」，修得好的损坏项与 `ready` 的实例为 null；只有损坏项才为它多读一次安装记录，完好的实例不多读。与它同有同无的 `unrepairable_kind` 说是哪一种：`unreadable`（版本 JSON 读盘出错，文件可能完好，放开占用或修好权限后重新扫描就恢复）、`no_record`（版本 JSON 缺失或损坏，又没有安装记录可照着重装；记录里的加载器这一版认不出来也算）、`modpack`（整合包没有导入完）；`rename_to` 只在 `no_record` 且原因里带了改名提示时非空，值就是提示里要改成的名字。三者由核心的同一段判断（`instance_install::Unrepairable`）一起定下，前端只看种类与改名目标分支，不解析原因的文字。
+- `dir_error`：实例目录读不出时 `created_at` 为 null；工作目录读不出（`mods/`、`saves/`、`resourcepacks/` 打不开）时 `mod_count`、`world_count`、`resource_pack_count`、`isolated` 为 null。原因同时写 warn 日志。
+- 版本发现：`discover_versions` 把单个版本 JSON 的 IO 故障（被占用、没有权限）记成 `BrokenReason::Unreadable`，实例在列表里是损坏项，界面写「无法读取版本 JSON：…」；`probe_version`、`discover_version` 要回答的就是那一个版本，仍向上报错。连带口径：改名、删除判依赖时看不到读不出的实例，与 JSON 损坏的实例相同。损坏的原因 `broken_reason` 是种类加参数：`missing_json`、`parse`（带 `message`、`cause`）、`unreadable`（带 `message`、`path`、`cause`）；`message` 是中文原文，`cause` 是系统或解析器给的那一层。损坏项另带 `unrepairable`，说补全为什么会被拒绝（见「实例补全」），修得好的损坏项与 `ready` 的实例为 null；只有损坏项才为它多读一次安装记录，完好的实例不多读。它的 `kind` 取 `modpack`（未完成标记是 `modpack`，整合包没有导入完，先于其余几种）、`unreadable`（版本 JSON 读盘出错，不论标记是不是 `install`、有没有安装记录；文件可能完好，放开占用或修好权限后重新扫描就恢复）、`no_record`（版本 JSON 缺失或损坏，又没有安装记录可照着重装；带 `rename_to`，目录里有一份名字对不上的版本 JSON、改个名就认得出来时是要改成的名字，否则为 null）、`unknown_loader`（记录里的加载器这一版认不出来；带 `source`，取 `marker` 或 `record`，与 `loader`，界面上的出路与 `no_record` 相同）。判断都在核心的 `instance_install::Unrepairable`，前端只按种类与改名目标分支。未完成标记读不出来时 `incomplete.error` 的 `code` 为 `marker_unreadable`，`detail` 带 `path` 与 `cause`。这几处的句子由前端按界面语言写（`copy/instance-state.ts`），简体与后端的中文原文逐字相同，后者用在错误消息、日志与诊断包里。
 
 `list_instances` 与 `match_instances` 不列玩家没建过的依赖版本目录（`hide_base_versions`）：安装器把加载器装在自己的版本目录里（`neoforge-21.1.265`），整合包导入也会落下原版与加载器的版本目录，这些层玩家没建过，列出来就像凭空多了一个实例。两种目录算这一类：一是依赖版本记录里的，记录是游戏目录元数据区的 `.petalfall/base-versions.json`（内容 `{"versions": [...]}`，见「磁盘布局」），没人用了也算；二是记录之外的加载器版本：继承着别的版本、目录名里带着加载器的版本号、又被别的版本继承；没有实例继承它的照常列出（别的启动器的游戏目录里，这样的目录就是玩家在玩的版本）。两种都要求目录上没有实例痕迹：没有 `.petalfall` 元数据目录，也没有 `mods`、`saves` 里的本地数据（与隔离判定的强制隔离同一口径），记录里的名字日后被玩家拿来建了实例就不再隐藏。这只改这一次的扫描结果：目录不删，继承链、依赖检查、实例占用与重名检查都照常看得到它。依赖检查里面向玩家的几处只拦要玩家先处理的继承者（`blocking_dependents`）：改名、删除与它的预览、移到别的游戏目录之前，与导入整合包要换掉一个版本之前，依赖版本记录里、没有实例痕迹的目录不算，只要挂在它下面的各层也都是这样的目录。玩家在实例库里找不到它们，算上的话就成了挪不开的拦路项（导入过带加载器的整合包之后，原版那个实例就再也改不了名、删不掉）；也没有实例靠它们运行：导入出的实例各有一份版本 JSON 的副本，移动实例带过来的基底在那个实例走了之后没人用。它们继承的版本改名、删掉或移走之后悬空着，下次导入用到时原版与加载器都重新装上。下面挂着玩家的版本的、被当实例玩过的照算，记录或痕迹读不出来时也照算；这样的继承者自己可能不列在实例库里，报错点了它的名，要先处理挂在它下面的版本。
 
-只有导入整合包写这份记录，而且先记后装：安装之前把这次新落下的原版与加载器版本目录记上（盘上已有的不记，目录名不分大小写），下载途中的目录不露出来，装到一半被杀、导入被放弃时也没有人再来补记；安装结束后成败都核对一遍，收回这次记上、目录却没落下的（装失败，或早期 Forge 的 legacy 安装器没按算出的 id 落目录），成功后再按安装结果里的实际 id 补记。记录只管启动器落下的目录：缺版本 JSON 的记录目录一样隐藏（导入下载途中和进程被杀后都是这个样子）。记录读不出来时只有记录这一条不生效，记 warn，上面第二种照旧判；读不出实例痕迹的目录照常列出，同样记 warn；改写记录时读不懂的旧内容作废重记，记录只管显示，不让导入失败。实例的 Java 与直达方式先算完再隐藏，隐藏的加载器版本可能正是继承链上的一环。
+写这份记录的有两处：导入整合包（从其他启动器导入共用这一段，`install_instance_base`）与移动实例。导入先记后装：安装之前把这次新落下的原版与加载器版本目录记上（盘上已有的不记，目录名不分大小写），下载途中的目录不露出来，装到一半被杀、导入被放弃时也没有人再来补记；安装结束后成败都核对一遍，收回这次记上、目录却没落下的（装失败，或早期 Forge 的 legacy 安装器没按算出的 id 落目录），成功后再按安装结果里的实际 id 补记。移动实例把这次带过去、目标里原本没有的基底版本记进目标游戏目录的记录（`instance_move.rs` 的 `copy_dependencies`），同样先记后复制，复制到一半时它们也不会被当成实例列出来；移动被放弃时从目标的记录里收回没落下的，提交后的收尾再从目标的记录里去掉实例自己的名字（那边陈旧的同名记录会把移过去的实例藏起来）。记录只管启动器落下的目录：缺版本 JSON 的记录目录一样隐藏（导入下载途中和进程被杀后都是这个样子）。记录读不出来时只有记录这一条不生效，记 warn，上面第二种照旧判；读不出实例痕迹的目录照常列出，同样记 warn；改写记录时读不懂的旧内容作废重记，记录只管显示与能不能清理，不让导入失败。实例的 Java 与直达方式先算完再隐藏，隐藏的加载器版本可能正是继承链上的一环。
+
+设置页「游戏」分区的依赖版本卡列出这些目录，并让玩家把启动器自己落下、没有实例在用的那批移至回收站。`list_hidden_versions` 列的与实例库藏掉的是同一批：两边共用 `hidden_base_version_ids` 这一份判定（`hide_base_versions` 拿它从扫描结果里去掉），两种都列，按 id 不分大小写升序；先以「使用」方式核对游戏目录的数据格式记号，游戏目录不存在时为空列表。每项带原版号与加载器（版本 JSON 缺失或用不了时 `broken` 为 true，这两项为空）、`size_bytes`（只计 `versions/<id>` 这一个文件夹，口径同 `dir_footprint`，不含共用的 `libraries/` 与 `assets/`；算不出来时整张列表照实报错）、`recorded`（在依赖版本记录里）、`used_by`、`removable` 与 `activity`。`used_by` 只给显示用：从这个 id 沿 `inheritsFrom` 往下走整棵子树（不分大小写判环），收集不在隐藏集合里的版本，也就是实例库里看得见、靠它运行的实例，隔着隐藏的版本间接继承的也算。`removable` 是 `recorded` 且 `blocking_dependents` 为空：只有记录里的才可清理，隐藏集合里的记录项已经保证目录上没有实例痕迹；第二种（记录之外的加载器版本，多是别的启动器装的）只列不删。记录读不出来时与隐藏判定一样按空记录算、记 warn，这时记录里的目录照常列在实例库，卡上只剩第二种，都不可清理。`activity` 由命令层在同一个游戏目录的占用表上取（`InstanceLocks::in_dir(..).occupancy(id)` 的第一项），含义同实例列表的 `activity`：正被导入、启动、补全或移动当作基底占着的版本，卡上标「正在使用」。前端的清理名单只收 `removable` 且 `activity` 为空的，按名单顺序逐个调 `delete_hidden_version`，遇到第一个失败就停、后面的不再调，结束后重读列表。
+
+`delete_hidden_version(id)` 一次清理一个版本，出参 `{ existed }`。命令层先校验 id（拼不进路径报 `invalid_argument`，`detail.reason` 为 `unsafe_id`，占用表里不留行），再在当前游戏目录里以 `deleting` 占住这个版本：`deleting` 与一切互斥，此刻以 `inherited` 占着它的导入、启动、补全与移动都会让清理报 `instance_busy`，占住之后它们也进不来。占住之后门面（`Petalfall::delete_hidden_version_files`）先以「使用」方式核对数据格式记号，再重判一遍：`versions/<id>` 不在时只从记录里去掉这个名字，`existed` 为 false；不是目录、不在记录里、目录上有实例痕迹报 `invalid_argument`（`CoreError::NotHiddenVersion`，`detail` 为 `{ field: "id", reason: "not_hidden_version", id }`），什么都不动；记录读不出来照实报错，不删，确认不了是启动器落下的；有要玩家先处理的继承者报 `instance_has_dependents`（`detail` 为 `{ id, dependents }`，口径同删除实例的 `ensure_no_dependents`），所以命令层要经 `instance_error` 映射，否则会落成 `instance_failed`。都过了才把目录交给 `Disposer`（生产是系统回收站，与删除实例同一机制，可以从回收站还原；移不进回收站报 `instance_failed`，`detail` 带 `path` 与 `reason`），再从记录里去掉这个名字（`forget_departed_base_version`，去不掉只记 warn，目录已经移走，不让清理报失败），`existed` 为 true。成功后命令层调 `textures::refresh_on_success` 重选原版材质源：被清理的可能正是材质源取用客户端 jar 的那个原版。从回收站还原的目录已不在记录里，会作为普通版本列在实例库里；清理掉的原版与加载器版本，下次导入用到它们的整合包时重新下载。
 
 改名在目录、版本 JSON、jar 与 natives 都换成新名字之后，才删暂存的旧 JSON（旧 JSON 先挪到元数据目录里暂存，只改大小写时新旧文件名在 Windows 上指向同一个文件，先挪开才不会互相覆盖）。这一步删不掉只记 warn，改名照成功走：到这里已经回滚不了也不该回滚，报错的话调用方就不再同步游玩记录、备份与配置引用，它们全都还指着旧名字。留下的暂存文件在元数据目录里，不影响实例，下次改名时被覆盖。
 
@@ -689,31 +1018,45 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 聚合搜索某个平台这一页请求失败时，下一页游标里这个平台原地不动，先前记下的吸收项（已并进合并卡、还排在偏移之后的工程 id）照旧带着，重试那一页时这些工程不会作为单平台条目再出现一次。
 
-`match_instances` 给出某工程对实例库里的全部实例的落位矩阵，实例的范围与 `list_instances` 同一过滤（不含依赖版本记录里的版本目录，也不含只给别的实例当基底的加载器版本），入参带资源类型：Mod 看加载器与 MC 版本，资源包、光影、数据包只看 MC 版本。Quilt 能加载 Fabric 的 Mod，而平台上大量 Fabric Mod 从不标 quilt，所以装着 Quilt、没装 Fabric 的实例同时接受只标 fabric 的版本。1.20.1 的 NeoForge 同理：它从 Forge 47.1 分出来，与同版本的 Forge 二进制兼容，能加载为 Forge 1.20.1 写的 Mod（两家从 20.2 起才分道），而平台上大量 1.20.1 的 Mod 只标 forge，所以装着 NeoForge、没装 Forge、认出的 MC 版本恰好是 1.20.1 的实例同时接受只标 forge 的版本；认不出 MC 版本的、20.2 以后的 NeoForge 都不放行。两条在后端都在 `compat.rs` 的 `runnable_loaders`，判定与向平台下推过滤共用这一处（下推时实例自己装的加载器在前、借来的在后）；前端的 `app/src/domain/runnable-loaders.ts`（发现页适配实例时下推的加载器、版本行判不判得进实例）与假后端 `app/src/ipc/mock/handlers/mods.ts` 的 `runnableKinds` 照同一条规则各写了一份，改规则要三处一起改，否则落位矩阵放行的 Mod 在搜索里被平台先筛掉，或版本行与落位矩阵判得不一样；不兼容的原因仍只说实例真正装的加载器。同一发布（版本号先去掉末尾的 `.jar`，再去掉这两家的字样后各段相同，且剩下的段里至少有一段像 Mod 自己的版本号：以数字开头、含点号，又不是这两份构建声明的 MC 版本或它按点号截出的前缀；文件名里不写 Mod 版本号的 CurseForge 文件，如 `examplemod-1.20.1-neoforge.jar` 与 `examplemod-1.20.1-forge.jar`，认不出是不是同一发布，按发布时间照常比；两份构建声明的 MC 版本还要有交集，有一份没声明时不拿这条挡，版本号不带 MC 版本的工程里只支持 1.21.1 的 `2.0.0-neoforge` 与回移到 1.20.1 的 `2.0.0-forge` 不是同一发布）里有给实例那一家传的构建时取那一份：Quilt 实例取 quilt 构建，1.20.1 的 NeoForge 实例取 neoforge 构建，落位矩阵、依赖计划与更新检查同一口径。新旧按发布的时间比，一个发布的时间取它各家构建里最早传上来的那份：作者先发了新版、回头给旧发布补传另一家的构建时，补传那份排回它的自家构建后面，不把旧发布提到更新的发布前面。算发布的时间时两家构建要一对一配：一份构建在列表里能配上另一家的不止一份（版本号跨发布不变，或作者用同一个版本号重传了修正构建）时，版本号认不出哪两份是同一发布，这几份都不配，各按自己的上传时间比；别的 MC 版本上的同号构建配不上，不算在内。更新检查在版本列表上挑更新用的是同一份配对：配成同一发布的两份时间相同，互相不算更新。不是带实例那一家标的一律优先，不少 Mod 后来不再标 quilt，一律优先会把 Quilt 玩家钉在旧版上。整合包与插件不装进已有实例，报 `invalid_argument`。候选版本整场只拉一次：Modrinth 的版本列表不分页，一次即全量；CurseForge 的文件列表按 `index` / `pageSize` 翻页取全，最多 10 页（500 个文件），翻不完时标 `truncated`。只有不过滤的列表截断时，才再按实例用到的每个 MC 版本各拉一份（`gameVersion` 过滤，最多 4 个请求同时在途），按版本 id 去重合并。缓存里有完整（没截断）的不过滤列表时，带过滤的查询直接在它上面本地过滤，不再请求。结果都进 5 分钟的版本列表缓存。`list_mod_versions` 的出参是 `{ versions, truncated }`，资源详情的版本标签与版本下拉在截断时说明列表不全。资源包、光影、数据包没有卷宗，盘上同时留着几个版本时认发布最新的那个。
+`match_instances` 给出某工程对实例库里的全部实例的落位矩阵，实例的范围与 `list_instances` 同一过滤（不含依赖版本记录里的版本目录，也不含只给别的实例当基底的加载器版本），入参带资源类型：Mod 看加载器与 MC 版本，资源包、光影、数据包只看 MC 版本。Quilt 能加载 Fabric 的 Mod，而平台上大量 Fabric Mod 从不标 quilt，所以装着 Quilt、没装 Fabric 的实例同时接受只标 fabric 的版本。1.20.1 的 NeoForge 同理：它从 Forge 47.1 分出来，与同版本的 Forge 二进制兼容，能加载为 Forge 1.20.1 写的 Mod（两家从 20.2 起才分道），而平台上大量 1.20.1 的 Mod 只标 forge，所以装着 NeoForge、没装 Forge、认出的 MC 版本恰好是 1.20.1 的实例同时接受只标 forge 的版本；认不出 MC 版本的、20.2 以后的 NeoForge 都不放行。两条在后端都在 `compat.rs` 的 `runnable_loaders`，判定与向平台下推过滤共用这一处（下推时实例自己装的加载器在前、借来的在后）；前端的 `app/src/domain/runnable-loaders.ts`（发现页适配实例时下推的加载器、版本行判不判得进实例）与假后端 `app/src/ipc/mock/handlers/mods.ts` 的 `runnableKinds` 照同一条规则各写了一份，改规则要三处一起改，否则落位矩阵放行的 Mod 在搜索里被平台先筛掉，或版本行与落位矩阵判得不一样；不兼容的原因仍只说实例真正装的加载器。不兼容与拿不准的原因是种类加参数（`compat::CompatReason`，例如 `{ kind: "loader_mismatch", needed, installed }`），句子由前端按界面语言写（`copy/compat-reasons.ts`）。同一发布（版本号先去掉末尾的 `.jar`，再去掉这两家的字样后各段相同，且剩下的段里至少有一段像 Mod 自己的版本号：以数字开头、含点号，又不是这两份构建声明的 MC 版本或它按点号截出的前缀；文件名里不写 Mod 版本号的 CurseForge 文件，如 `examplemod-1.20.1-neoforge.jar` 与 `examplemod-1.20.1-forge.jar`，认不出是不是同一发布，按发布时间照常比；两份构建声明的 MC 版本还要有交集，有一份没声明时不拿这条挡，版本号不带 MC 版本的工程里只支持 1.21.1 的 `2.0.0-neoforge` 与回移到 1.20.1 的 `2.0.0-forge` 不是同一发布）里有给实例那一家传的构建时取那一份：Quilt 实例取 quilt 构建，1.20.1 的 NeoForge 实例取 neoforge 构建，落位矩阵、依赖计划与更新检查同一口径。新旧按发布的时间比，一个发布的时间取它各家构建里最早传上来的那份：作者先发了新版、回头给旧发布补传另一家的构建时，补传那份排回它的自家构建后面，不把旧发布提到更新的发布前面。算发布的时间时两家构建要一对一配：一份构建在列表里能配上另一家的不止一份（版本号跨发布不变，或作者用同一个版本号重传了修正构建）时，版本号认不出哪两份是同一发布，这几份都不配，各按自己的上传时间比；别的 MC 版本上的同号构建配不上，不算在内。更新检查在版本列表上挑更新用的是同一份配对：配成同一发布的两份时间相同，互相不算更新。不是带实例那一家标的一律优先，不少 Mod 后来不再标 quilt，一律优先会把 Quilt 玩家钉在旧版上。整合包与插件不装进已有实例，报 `invalid_argument`。候选版本整场只拉一次：Modrinth 的版本列表不分页，一次即全量；CurseForge 的文件列表按 `index` / `pageSize` 翻页取全，最多 10 页（500 个文件），翻不完时标 `truncated`。只有不过滤的列表截断时，才再按实例用到的每个 MC 版本各拉一份（`gameVersion` 过滤，最多 4 个请求同时在途），按版本 id 去重合并。缓存里有完整（没截断）的不过滤列表时，带过滤的查询直接在它上面本地过滤，不再请求。结果都进 5 分钟的版本列表缓存。`list_mod_versions` 的出参是 `{ versions, truncated }`，资源详情的版本标签与版本下拉在截断时说明列表不全。资源包、光影、数据包没有卷宗，盘上同时留着几个版本时认发布最新的那个。光影的矩阵每行另给 `shader_loader`：实例的版本带着 OptiFine，或 mods 目录里启用着 mod_id 为 `iris`、`oculus`、`optifabric` 的 Mod（`compat.rs` 的 `SHADER_LOADER_MOD_IDS`，按 mod_id 认，CurseForge 装的、手动放的、整合包自带的都算），前端据此判光影目标缺不缺加载器；其他资源类型这一项为 null。
 
-`skin_info` 回答账户的皮肤：远程皮肤就绪时给取图键与模型；拿不到时（离线账户永远如此，正版与外置账户档案里没有皮肤、档案没取到或皮肤下载失败）给它进游戏后显示的原版默认皮肤（`petalfall-core` 的 `art::default_skin`：按 Java 的 `UUID.hashCode` 选，材质源是 1.19.3 起的 18 款时对 18 取非负余数，先 9 套细臂、后 9 套宽臂，更早的材质源按最低位在 steve 与 alex 里选），经材质协议从本机游戏文件读，本机没有材质源时界面画人偶。默认皮肤只是这一次的回答，不写回账户：档案后来取到皮肤、下载后来成功时，下一次查询就是真实皮肤。后台改写了账户记录（`petalfall://account-changed`）时前端让这个账户的 `skin:<uuid>` 失效，换上的档案皮肤随即重查。断网恢复时前端让全部 `skin` 查询失效重查一次（`state/store.ts` 的 `onNetworkRecovered`）：后端不记下载失败，断网时没下下来、画着默认皮肤的正版与外置账户这时再下；远程皮肤按地址的 SHA-1 缓存在缓存目录的 `skins/` 下，已经拿到真皮肤的账户重查只读本机缓存，不重新下载。正版与外置账户的 UUID 不是 32 位十六进制时为 null（画人偶），离线账户则报 `internal`。外置登录待选角色的皮肤按同一规则给。
+`skin_info` 回答账户的皮肤：远程皮肤就绪时给取图键与模型；拿不到时（离线账户永远如此，正版与外置账户档案里没有皮肤、档案没取到或皮肤下载失败）给它进游戏后显示的原版默认皮肤（`petalfall-core` 的 `art::default_skin`：按 Java 的 `UUID.hashCode` 选，材质源是 1.19.3 起的 18 款时对 18 取非负余数，先 9 套细臂、后 9 套宽臂，更早的材质源按最低位在 steve 与 alex 里选），经材质协议从本机游戏文件读，本机没有材质源时界面画人偶。默认皮肤只是这一次的回答，不写回账户：档案后来取到皮肤、下载后来成功时，下一次查询就是真实皮肤。后台改写了账户记录（`petalfall://account-changed`）时前端让这个账户的 `skin:<uuid>` 失效，换上的档案皮肤随即重查。断网恢复时前端让全部 `skin` 查询失效重查一次（`state/store.ts` 的 `onNetworkRecovered`）：后端不记下载失败，断网时没下下来、画着默认皮肤的正版与外置账户这时再下；远程皮肤按地址的 SHA-1 缓存在缓存目录的 `skins/` 下，已经拿到真皮肤的账户重查只读本机缓存，不重新下载。正版与外置账户的 UUID 不是 32 位十六进制时为 null（画人偶），离线账户则报 `internal`。外置登录待选角色的皮肤按同一规则给。换皮肤弹窗里还没上传的草稿与换下的上一张不经 `skin_info`：命令给出键，前端经材质协议的 `/draft/` 取图（见「更换皮肤」）；换完之后 `skin_info` 照旧回答新皮肤。
 
-人偶是前端在内存里按账户色相生成的 64 × 64 标准布局皮肤（`app/src/art/skin/mannequin.ts`），不落盘、不进素材清单，也不来自任何游戏文件。皮肤图读不到（本机没有材质源、图被删、尺寸不对、下载失败）、皮肤信息为 null、或还在读又没有上一张可留时，头像与立绘都画它；它和真皮肤走同一条头像与立绘管线，在立绘可以拖动的位置同样能转身，换成真皮肤时沿用同一套交叉淡化。
+`skin_info` 的结果同时带披风：账户记录里有 `cape` 时，命令层把皮肤与披风并发准备，披风就绪时结果多一个 `cape: { sha1 }`，前端经材质协议的 `/cape/<sha1>.png` 取图；远程皮肤与默认皮肤两种回答都可以带。没有披风、记录里还没取到、下载失败或不是 64 × 32 时整个 `cape` 键不出现，界面不画披风，不拿任何默认图兜底：「不出现」就是「没有披风可画」。离线账户不查披风，外置登录待选角色的皮肤也不带。披风不另开查询：账户变更通知、手动刷新、断网恢复与换皮肤都只让 `skin:<uuid>` 失效，另开一条就得每处补一遍，漏一处就留着旧披风。见「披风」。
+
+人偶是前端在内存里按账户色相生成的 64 × 64 标准布局皮肤（`app/src/art/skin/mannequin.ts`），不落盘、不进素材清单，也不来自任何游戏文件。皮肤图读不到（本机没有材质源、图被删、尺寸不对、下载失败）、皮肤信息为 null、或还在读又没有上一张可留时，头像与立绘都画它；它和真皮肤走同一条头像与立绘管线，在立绘可以拖动的位置同样能转身，换成真皮肤时沿用同一套交叉淡化。人偶身上不画披风。
 
 `list_news` 带必填参数 `retry`。启动器资讯（GitHub Releases）取不到之后按 1、5、15、60 分钟退避，之后一直 60 分钟：退避期内不请求，有上次取到的发布就给它并标 `offline`，没有就给上次那次失败；取到一次即清零，官方资讯不受它拖累。`retry` 为 true 时不等退避期满立即重取一次，主页资讯卡的「重试」与恢复联网后的重取这样调，首挂与失效重取不带。
 
-安装 Mod 的依赖解析沿用实例里已装的前置时，那一版在平台上下架（`mod_version_not_found`）不再让整个计划失败：按已满足处理，计划项带 `delisted: true`，版本视图由卷宗拼出（版本 id、工程、平台、文件名、版本号可信，其余平台元数据为空），下层前置不展开，也不去平台另挑一版顶替；钉了版本、实例装的正是那一版时同样处理，装的是别的版本时仍报指定的版本已不存在。作者在依赖声明里钉的前置 `version_id` 不再无条件采用：它是作者发版时用的版本，不是「只能用这一版」。实例里已经是钉的那一版时照旧；否则钉的版本明确不适配实例（旧版 AppleSkin 钉的 Fabric API 0.83.0+1.20 只认 1.20，装进 1.20.1 实例后加载器直接拒绝启动），或实例里已有的同工程版本不比它旧（前置是全实例共用的，往回换会让别的 Mod 要求的版本不再满足；已装的那一版在平台上找不到时比不出先后，同样不换）时拒绝，回退到没钉版本时的正常解析，并在计划的 `skipped` 里写明原因。回退后什么都没选上时，跳过说明已经说清，不再补「已改用适配的版本」。Quilt 实例上，必需前置里的 Fabric API 按 QFAPI 解析：QFAPI 声明自己提供 fabric-api，而 Quilt 实例放行只标 fabric 的版本，原样解析会把 Fabric API 本体装进来，所以在解析之前换成 QFAPI。只限 Modrinth 工程（工程 id 只记了 Modrinth 的）；作者钉的 Fabric API 版本对 QFAPI 没有意义，一并丢弃；实例里已经装着 Fabric API 时不替换，再添一份 QFAPI 只会重复加载；实例里已有 QFAPI 的算已满足。借着别家跑的实例向平台下推两家加载器，自己装的在前：Quilt 实例是 quilt 与 fabric，1.20.1 的 NeoForge 实例是 neoforge 与 forge。Modrinth 的版本列表收多值数组，一次下推；CurseForge 文件列表的 `modLoaderType` 与 `gameVersion` 都只收单值，所以先发一次不带 `modLoaderType` 的首页，一页就取完时直接用它，首页之后还有时才两家各翻一套带 `modLoaderType` 的，与首页按文件 id 去重合并，哪一家截断了合并结果就标截断（下推了加载器的请求，平台会筛掉没标加载器的文件，与只装一家的实例同一口径），MC 版本恰好一个取值时照常下推，最终口径仍由本地过滤定；挑版本时同一发布里有实例那一家的构建就取那一份（quilt 构建、neoforge 构建）。其余平台错误与网络故障照常冒泡。没有 CurseForge API key 时 `check_updates` 跳过 CurseForge 来源的那一段，照常给出 Modrinth 部分的结果。扫描 mods 目录时读不了的 jar（被占用、打开失败等瞬时 IO 错误）不把「无元数据」写进缓存，下一轮重新解析；CRC 不符、压缩流损坏、文件截断这类同一份字节每次都失败的照常缓存。
+安装 Mod 的依赖解析沿用实例里已装的前置时，那一版在平台上下架（`mod_version_not_found`）不再让整个计划失败：按已满足处理，计划项带 `delisted: true`，版本视图由卷宗拼出（版本 id、工程、平台、文件名、版本号可信，其余平台元数据为空），下层前置不展开，也不去平台另挑一版顶替；钉了版本、实例装的正是那一版时同样处理，装的是别的版本时仍报指定的版本已不存在。作者在依赖声明里钉的前置 `version_id` 不再无条件采用：它是作者发版时用的版本，不是「只能用这一版」。实例里已经是钉的那一版时照旧；否则钉的版本明确不适配实例（旧版 AppleSkin 钉的 Fabric API 0.83.0+1.20 只认 1.20，装进 1.20.1 实例后加载器直接拒绝启动），或实例里已有的同工程版本不比它旧（前置是全实例共用的，往回换会让别的 Mod 要求的版本不再满足；已装的那一版在平台上找不到时比不出先后，同样不换）时拒绝，回退到没钉版本时的正常解析，并在计划的 `skipped` 里写明原因。`skipped` 的每一条是种类加参数（`deps::SkipNote`，例如 `{ kind: "held_back", project, file_name }`；`project` 是工程标题，取不到标题时是工程标识），句子由前端按界面语言写（`copy/dep-notes.ts`），更新 Mod 与补装前置的结果里同此。回退后什么都没选上时，跳过说明已经说清，不再补「已改用适配的版本」。Quilt 实例上，必需前置里的 Fabric API 按 QFAPI 解析：QFAPI 声明自己提供 fabric-api，而 Quilt 实例放行只标 fabric 的版本，原样解析会把 Fabric API 本体装进来，所以在解析之前换成 QFAPI。只限 Modrinth 工程（工程 id 只记了 Modrinth 的）；作者钉的 Fabric API 版本对 QFAPI 没有意义，一并丢弃；实例里已经装着 Fabric API 时不替换，再添一份 QFAPI 只会重复加载；实例里已有 QFAPI 的算已满足。借着别家跑的实例向平台下推两家加载器，自己装的在前：Quilt 实例是 quilt 与 fabric，1.20.1 的 NeoForge 实例是 neoforge 与 forge。Modrinth 的版本列表收多值数组，一次下推；CurseForge 文件列表的 `modLoaderType` 与 `gameVersion` 都只收单值，所以先发一次不带 `modLoaderType` 的首页，一页就取完时直接用它，首页之后还有时才两家各翻一套带 `modLoaderType` 的，与首页按文件 id 去重合并，哪一家截断了合并结果就标截断（下推了加载器的请求，平台会筛掉没标加载器的文件，与只装一家的实例同一口径），MC 版本恰好一个取值时照常下推，最终口径仍由本地过滤定；挑版本时同一发布里有实例那一家的构建就取那一份（quilt 构建、neoforge 构建）。其余平台错误与网络故障照常冒泡。没有 CurseForge API key 时 `check_updates` 跳过 CurseForge 来源的那一段，照常给出 Modrinth 部分的结果。扫描 mods 目录时读不了的 jar（被占用、打开失败等瞬时 IO 错误）不把「无元数据」写进缓存，下一轮重新解析；CRC 不符、压缩流损坏、文件截断这类同一份字节每次都失败的照常缓存。
 
 `launch_game` 带必填参数 `offlineFallback` 与 `quickPlay`（普通启动传 false 与 null，`quickPlay` 见「直达游戏」），出参为 `{ pid, offline }`。`offlineFallback` 为 true 时以离线方式进单人：不刷新也不校验登录，不下载、不注入 authlib-injector，用账户上次登录时的档案名与 uuid 加离线令牌（`accessToken` 为 `0`，`userType` 为 `legacy`）进游戏，只保证单人游戏，账户库不写；启动器日志记一条警告。能否放行由门面凭自己记下的「这个账户最近一次账户类启动失败」判定，不信前端：记录挂在 `Petalfall` 的共享句柄上，只在内存里，快照共用、重开门面即清空，判定时取出即消耗，经验证跑起来的一局清掉它；只记 `account_relogin`、`account_refresh_network`、`account_service_down` 三种失败码，续期原样报出的账户错误、取消、文件或 Java 失败，以及 `account_app_not_approved`、`account_client_id_missing` 都不动它（这两种不放行以离线方式进单人，记下只会盖掉上一次服务或网络故障）。上次是 `account_service_down` 或 `account_refresh_network` 才放行；离线账户、已失效账户、上次是 `account_relogin` 或没有记录时报 `invalid_argument`，`detail` 为 `{ field: "offlineFallback", reason, account }`，`reason` 取 `offline_account`、`relogin_required`、`no_recent_failure`。降级启动与普通启动走同一条阶段链路，取消与实例互斥不变。
 
 微软登录链各步（设备码、轮询、刷新令牌、XBL、XSTS、Minecraft 登录、档案）与外置验证服务器的认证、刷新、校验、登出遇到 5xx、429 或故障页时，先判状态码再解析响应体，按退避重试过仍不行就报 `ServiceUnavailable`，`detail` 为 `{ step, status }`；它的原因链上没有 HTTP 客户端错误，不带 `detail.network`，不触发连通性探测。启动续期遇到它时失败码为 `account_service_down`，账户库不动；只有服务器明确判定凭据失效（`account_relogin`）才把账户标成需要重登。Minecraft 服务以 403 且响应体含 Invalid app registration 拒绝启动器所用的微软应用时报 `AppNotApproved`，不重试、不带 `detail`；重新登录解决不了，启动续期遇到它时失败码为 `account_app_not_approved`，参数 `account`，账户库不动；前端的修复动作打开设置的常规分区（换已获批准的 `client_id` 的地方），不给「重试」，也不给以离线方式进单人。配置、运行期环境变量、构建时内嵌三处都没有 `client_id` 时（fork 与自行构建的默认情况），登录与续期在发出任何请求之前报 `MsaClientIdMissing`，不重试；`get_config` 的 `microsoft_login_available` 为 false，前端把添加微软账户的入口（账户页、无账户弹窗、首次启动向导）置灰并写明去设置里填，命令面板里的这一项改为直接打开设置；登录弹窗和账户页的手动刷新遇到它时同样只给打开设置。首次启动向导期间外壳只挂向导、设置页去不了，登录失败卡（这条与 `AppNotApproved` 都是）去掉「打开设置」，只给关闭，正文补一句先走完向导再去设置；向导的账户步本身也把微软登录置灰。启动前续期遇到它时失败码为 `account_client_id_missing`，参数 `account`，账户库不动，修复动作同样打开设置的常规分区。
 
-`set_mods_enabled` 批量启停一组 Mod：整批只占一次 `modifying`、只拿一次 mods 目录写锁，按入参顺序逐项返回 `{ status: "ok", file_name, path }` 或 `{ status: "error", file_name, error }`，单个文件被占用（`mod_file_busy`）、改名冲突（`mod_state_conflict`）或不在盘上只让那一项失败；空数组、空文件名和重复文件名在占锁前以 `invalid_argument` 拒绝。批量启停有失败项时前端发一条告警通知：各项失败的原因只有一种时正文照写那一种，不止一种时写「原因各不相同」，不挑一条代表全部。一项的原因这样取：错误正文是「文件 IO 失败: 路径」时取 `detail.causes`（多层用「：」接起），否则取正文。路径逐项不同，按正文比较时同一种原因也成了各不相同，而后端借 IO 错误带出的拒绝原因和系统错误在原因链里；不按错误码判，启停改名失败报的是 `mod_platform_failed`，同一个码下还有 HTTP、JSON 这些正文说得清的失败。批量添加本地 Mod、批量移除失败时的通知正文取法相同。`set_mod_update_hold` 写卷宗里的更新检查设置：`{ kind: "ignored" }` 忽略更新，`{ kind: "pinned", version_id }` 只接受不晚于该版本的更新，`null` 恢复检查，与 `list_mods` 出参的 `update_hold` 同形；它只改记录、不碰 jar，游戏运行中也能用，文件不在或没有平台来源时报 `io`。`check_updates` 出参形状不变：忽略的 Mod 不进任何查询；锁定的走版本列表在本地挑，不报比锁定版本新的候选；候选只取与当前版本同一发布通道或更稳定的（正式版只报正式版，测试版报正式版与测试版，预览版三种都报，当前通道认不出时按正式版）。Modrinth 侧按当前通道分组下推 `version_types`，全是正式版时只有两次请求（借着别家跑的实例每组至多再多一次批量请求，有待报的更新、又有自家构建的 Mod 另取一次版本列表，见下）。借着别家跑的实例（Quilt 实例、1.20.1 的 NeoForge 实例）的批量查询带两家加载器（quilt 与 fabric、neoforge 与 forge）；端点按时间只给每个文件一个结果，分不出同一发布里给实例那一家传的构建，所以拿到只标被借那一家的结果（只标 fabric、只标 forge）时，把这些文件的哈希在同一通道组里按实例自己那一家（只下推 quilt 或 neoforge）再批量问一次，这一次只用来分辨这个 Mod 在这个 MC 版本与通道下有没有自家构建。没有的占绝大多数（只标 forge、只标 fabric 的 Mod），不逐个走版本列表，直接用借来那份，它是当前版本同一发布的另一份构建（装着 quilt 构建时晚传的 fabric 构建、装着 neoforge 构建时晚传的 forge 构建）时不算更新，换过去什么都没更新。有自家构建的改走这个工程的版本列表（每个这样的 Mod 多一次请求，并发与下架跳过同版本列表那一路）：只凭借来那份与自家最新那份两份构建看不到夹在中间的发布，给旧发布补传的构建会挡住真更新或冒充更新。带两家加载器的那次批量回的本身标着实例那一家、又比当前版本新时，这个 Mod 显然有自家构建，同样改走版本列表：这一份是两家里传得最晚的，可能是给旧发布补传的自家构建（装着 1.6.0-forge 时补传的 1.5.0-neoforge，换过去是降级），也可能只是当前版本同一发布的另一份构建；回的就是当前版本（已是最新）的不取版本列表，没借的实例照旧直接用批量结果。装着的正好是两家里最新传上来的那一份时（例如补传的 1.5.0-forge），批量端点回的就是当前版本，比它发布更新、却传得更早的 1.6.0-neoforge 报不出来：要报得出就得每次检查给每个 Mod 都取一遍版本列表，请求量撑不住，这里接受这个漏报。版本列表上挑更新比的是所属发布的时间：候选所属的发布要严格晚于当前版本所属的发布，当前版本同一发布的另一份构建不算，锁定的上限也按所属发布算。当前版本取自按哈希查回的那一份，不要求它标了实例的 MC 版本：版本列表里没有它时补进去再比。扫描 mods 目录与算哈希之间隔着时间，文件可能没了（玩家在资源管理器里删了，或并发的移除抢了先）：算哈希时读到 `NotFound` 只跳过这一个文件，它不进任何查询，其余照常；占用、权限等读取失败文件还在，漏查了玩家不会知道，照常冒泡。`update_mod` 的出参 `{ file_name, path, platform, skipped }` 里 `skipped: string[]` 是新版本要的必需前置里没有照办的，每条一句给玩家看的说明：按更新设置保留现有版本、已下架、没有适配版本、依赖声明没给工程标识无从解析这几类；可选、内嵌、工具类与不兼容声明每次更新都在，不算，混进来玩家就学会了无视这条通知。更新不走确认计划，只有这里说得上；`plan_install` 的出参不变，它的 `skipped` 仍列全。`mod_update_changelog` 取某个 Mod 某个平台版本的更新日志 `{ version_id, format, body }`（Modrinth 为 `markdown`，CurseForge 为 `html`，作者没写为 `null`），只读、不占实例锁、不缓存；版本不属于这个工程时报 `mod_version_not_found`。`list_mods` 来源里的 `installed_at` 是这个 Mod 装进实例的时刻（UNIX 秒），更新与回滚都沿用原值，哈希反查补身份时取文件修改时刻。
+`set_mods_enabled` 批量启停一组 Mod：整批只占一次 `modifying`、只拿一次 mods 目录写锁，按入参顺序逐项返回 `{ status: "ok", file_name, path }` 或 `{ status: "error", file_name, error }`，单个文件被占用（`mod_file_busy`）、改名冲突（`mod_state_conflict`）或不在盘上只让那一项失败；空数组、空文件名和重复文件名在占锁前以 `invalid_argument` 拒绝。批量启停有失败项时前端发一条告警通知：各项失败的原因只有一种时正文照写那一种，不止一种时写「原因各不相同」，不挑一条代表全部。一项的原因这样取：错误正文是「文件 IO 失败: 路径」时取 `detail.causes`（多层用「：」接起），否则取正文。路径逐项不同，按正文比较时同一种原因也成了各不相同，而后端借 IO 错误带出的拒绝原因和系统错误在原因链里；不按错误码判，启停改名失败报的是 `mod_platform_failed`，同一个码下还有 HTTP、JSON 这些正文说得清的失败。批量添加本地 Mod、批量移除失败时的通知正文取法相同。`set_mod_update_hold` 写卷宗里的更新检查设置：`{ kind: "ignored" }` 忽略更新，`{ kind: "pinned", version_id }` 只接受不晚于该版本的更新，`null` 恢复检查，与 `list_mods` 出参的 `update_hold` 同形；它只改记录、不碰 jar，游戏运行中也能用，文件不在或没有平台来源时报 `io`。`check_updates` 出参形状不变：忽略的 Mod 不进任何查询；锁定的走版本列表在本地挑，不报比锁定版本新的候选；候选只取与当前版本同一发布通道或更稳定的（正式版只报正式版，测试版报正式版与测试版，预览版三种都报，当前通道认不出时按正式版）。Modrinth 侧按当前通道分组下推 `version_types`，全是正式版时只有两次请求（借着别家跑的实例每组至多再多一次批量请求，有待报的更新、又有自家构建的 Mod 另取一次版本列表，见下）。借着别家跑的实例（Quilt 实例、1.20.1 的 NeoForge 实例）的批量查询带两家加载器（quilt 与 fabric、neoforge 与 forge）；端点按时间只给每个文件一个结果，分不出同一发布里给实例那一家传的构建，所以拿到只标被借那一家的结果（只标 fabric、只标 forge）时，把这些文件的哈希在同一通道组里按实例自己那一家（只下推 quilt 或 neoforge）再批量问一次，这一次只用来分辨这个 Mod 在这个 MC 版本与通道下有没有自家构建。没有的占绝大多数（只标 forge、只标 fabric 的 Mod），不逐个走版本列表，直接用借来那份，它是当前版本同一发布的另一份构建（装着 quilt 构建时晚传的 fabric 构建、装着 neoforge 构建时晚传的 forge 构建）时不算更新，换过去什么都没更新。有自家构建的改走这个工程的版本列表（每个这样的 Mod 多一次请求，并发与下架跳过同版本列表那一路）：只凭借来那份与自家最新那份两份构建看不到夹在中间的发布，给旧发布补传的构建会挡住真更新或冒充更新。带两家加载器的那次批量回的本身标着实例那一家、又比当前版本新时，这个 Mod 显然有自家构建，同样改走版本列表：这一份是两家里传得最晚的，可能是给旧发布补传的自家构建（装着 1.6.0-forge 时补传的 1.5.0-neoforge，换过去是降级），也可能只是当前版本同一发布的另一份构建；回的就是当前版本（已是最新）的不取版本列表，没借的实例照旧直接用批量结果。装着的正好是两家里最新传上来的那一份时（例如补传的 1.5.0-forge），批量端点回的就是当前版本，比它发布更新、却传得更早的 1.6.0-neoforge 报不出来：要报得出就得每次检查给每个 Mod 都取一遍版本列表，请求量撑不住，这里接受这个漏报。版本列表上挑更新比的是所属发布的时间：候选所属的发布要严格晚于当前版本所属的发布，当前版本同一发布的另一份构建不算，锁定的上限也按所属发布算。当前版本取自按哈希查回的那一份，不要求它标了实例的 MC 版本：版本列表里没有它时补进去再比。扫描 mods 目录与算哈希之间隔着时间，文件可能没了（玩家在资源管理器里删了，或并发的移除抢了先）：算哈希时读到 `NotFound` 只跳过这一个文件，它不进任何查询，其余照常；占用、权限等读取失败文件还在，漏查了玩家不会知道，照常冒泡。`update_mod` 的出参 `{ file_name, path, platform, skipped }` 里 `skipped: string[]` 是新版本要的必需前置里没有照办的，每条一句给玩家看的说明：按更新设置保留现有版本、已下架、没有适配版本、依赖声明没给工程标识无从解析这几类；可选、内嵌、工具类与不兼容声明每次更新都在，不算，混进来玩家就学会了无视这条通知。更新不走确认计划，只有这里说得上；`plan_install` 的 `skipped` 仍列全。`plan_install` 的末参 `optional: string[]` 是玩家勾选的可选前置（工程标识），出参 `{ items, optional, skipped }` 里的 `optional` 是计划里各项声明的可选前置 `{ project_id, title, declared_by }`：与必需前置一样先做顶替（桥接时 Fabric API 换成 FFAPI、Quilt 实例上换成 QFAPI），已在计划里或实例里已装的不列，其余按工程去重、先声明的在前，不再在 `skipped` 里写「未自动安装」，只有没给工程标识的可选声明照旧写一句。勾选了的与必需前置走同一条解析路径进 `items`（同一套择优、已装判定与钉版本处理），`required_by` 是声明它的那一项，它自己的必需前置照常带出，不提供选版本；解析不出版本时说明照必需前置的写法进 `skipped`，它仍留在 `optional` 里。没勾选、却因为别的项的必需声明进了计划的，从 `optional` 里去掉；对不上任何一条可选声明的标识不起作用，不报错。没有勾选时 `items` 与只看必需前置时相同，也不多发请求。安装、补装与更新在后端重算计划时都不带勾选。`mod_update_changelog` 取某个 Mod 某个平台版本的更新日志 `{ version_id, format, body }`（Modrinth 为 `markdown`，CurseForge 为 `html`，作者没写为 `null`），只读、不占实例锁、不缓存；版本不属于这个工程时报 `mod_version_not_found`。`list_mods` 来源里的 `installed_at` 是这个 Mod 装进实例的时刻（UNIX 秒），更新与回滚都沿用原值，哈希反查补身份时取文件修改时刻。
 
-`add_local_mods(versionId, paths)` 把玩家拖进来的本地 jar 复制进实例的 mods 目录：以 `modifying` 占住实例、拿一次 mods 目录写锁，每个文件先进暂存区再移入 `mods/`，按入参顺序逐项返回 `{ status: "ok", source, file_name }` 或 `{ status: "error", source, error }`（`error` 与命令错误同形）。重名（启用或停用态都算）、同一个 `mod_id` 已装（停用态与同批先落盘的都算）、不是 `.jar`、空文件、不是文件，都只让那一项失败，错误码 `local_mod_refused`，`message` 可以直接给玩家看，`detail.path` 为被拒的文件；源文件读不出（已被删等）的那一项照 IO 错误报。不判加载器对不对得上：描述文件只说明这个 jar 最先被哪种读法认出来，Quilt 读 Fabric 的 jar、一个 jar 打多个加载器的描述文件都是常态，与手动放进 mods 文件夹同一口径。本地文件没有平台版本可记，所以不写卷宗（列表里它是「本地文件」，之后检查更新按哈希反查能补上身份），也不顶替已有文件，要换就先移除旧的；历史记一条安装事件，一个都没加成时不写。扩展名落盘一律改成小写 `.jar`，列表与启停只认这个写法；文件逐字节写成新文件而不用系统复制，免得源文件的修改时刻被带过来，本地 Mod 的安装时间取的就是落盘时刻。空数组与空路径在占锁前以 `invalid_argument` 拒绝；实例被占（如正在改名）时整次报 `instance_busy`，一个文件都不动。后端不挡游戏运行中添加，界面按其它 Mod 文件操作的同一条规则禁用。
+`add_local_mods(versionId, paths)` 把玩家拖进来的本地 jar 复制进实例的 mods 目录：以 `modifying` 占住实例、拿一次 mods 目录写锁，每个文件先进暂存区再移入 `mods/`，按入参顺序逐项返回 `{ status: "ok", source, file_name }` 或 `{ status: "error", source, error }`（`error` 与命令错误同形）。重名（启用或停用态都算）、同一个 `mod_id` 已装（停用态与同批先落盘的都算）、不是 `.jar`、空文件、不是文件，都只让那一项失败，错误码 `local_mod_refused`，`detail.path` 为被拒的文件，`detail.reason` 写明是哪一种（`name_taken`、`mod_installed`、`not_jar`、`empty`、`not_file`，以及文件名不能放进 mods 目录的 `unusable_name`）；`mod_installed` 另带 `existing`（实例里那个文件的名字），其余带 `file_name`；源文件读不出（已被删等）的那一项照 IO 错误报。不判加载器对不对得上：描述文件只说明这个 jar 最先被哪种读法认出来，Quilt 读 Fabric 的 jar、一个 jar 打多个加载器的描述文件都是常态，与手动放进 mods 文件夹同一口径。本地文件没有平台版本可记，所以不写卷宗（列表里它是「本地文件」，之后检查更新按哈希反查能补上身份），也不顶替已有文件，要换就先移除旧的；历史记一条安装事件，一个都没加成时不写。扩展名落盘一律改成小写 `.jar`，列表与启停只认这个写法；文件逐字节写成新文件而不用系统复制，免得源文件的修改时刻被带过来，本地 Mod 的安装时间取的就是落盘时刻。空数组与空路径在占锁前以 `invalid_argument` 拒绝；实例被占（如正在改名）时整次报 `instance_busy`，一个文件都不动。后端不挡游戏运行中添加，界面按其它 Mod 文件操作的同一条规则禁用。
 
 `installed_sources` 一次给出全部实例已装 Mod 的平台来源（卷宗与 mods 目录的文件名 join，禁用态也算），只读、不占实例锁；某个实例读不出时只让那一项带上错误。发现页的「已安装到 n 个实例」用它，不再逐个实例调 `list_mods`。
 
-前端的任务表里，新建实例、导入整合包、补全实例三种任务期间实例算「安装中」；其余挂在实例上的任务（装、更新 Mod 与资源，导出整合包）只算「改动中」，不挡启动。备份、导出与恢复存档的任务同样算「改动中」，但排队或进行中时挡启动（`state/selectors.ts` 的 `savesBusy`）：后端这期间占着 `backing_up`，与启动互斥。
+`mod_dependency_report(versionId)` 是 Mod 页依赖检查的数据源：只读本地（重扫 mods 目录、读卷宗），与 `list_mods` 一样不占实例，先以「使用」核对游戏目录记号（重扫会写元数据缓存），没装的实例报 `version_not_installed`。出参 `{ nodes, issues, orphans }`。`nodes` 与扫描结果同序，每项 `{ file_name, enabled, mod_id, requires, required_by, dependency_of }`：`requires` 是提供它的必需前置的已装文件，`required_by` 是以它为必需前置的已装文件（启用与停用都算，由自己内嵌提供的不列，文件名排序去重），`dependency_of` 取卷宗的 `installed_as_dependency_of`。`issues` 按 `kind` 分三类，缺前置在前（按 id）、版本不符其次（按要求方文件名与 id）、重复在后（按 id）：`missing`（`{ id, required_by, disabled_providers }`，已启用的 Mod 需要的前置没有已启用的文件提供，`disabled_providers` 是能提供它、但已停用的文件）、`version_unsatisfied`（`{ id, version, found, provider, required_by }`，约束与每个已启用提供方的版本都读得懂、且都不满足，`provider` 取第一个提供方，内嵌的取外层文件名）、`duplicate`（`{ id, files }`，同一个 id 由两个及以上已启用的文件在顶层提供，不看内嵌）。`orphans` 是孤儿前置：有 mod id、卷宗记为随别的 Mod 带入、此刻已没有文件以它为必需前置，也没有别的文件的代码用到它（见下文「字节码引用」），按文件名排序。判定在 `petalfall-modplatform` 的 `depcheck.rs`，纯函数、不读盘，启动前的依赖提醒（见「崩溃诊断与启动提醒」）用的是同一份：缺前置与版本不符都只看已启用的要求方，停用的 Mod 不会被加载；一个 id 由谁提供，看每个文件顶层的 `mod_id` 与 `provides`，再加它内嵌的各个 Mod（fabric-api 的子模块、Forge 的 Jar-in-Jar 由外层文件带上，玩家不用另装）；元数据里记着语言加载器（见下文 `language_loader`）的文件，有别的文件提供这个 id 时与必需前置一样连边：不少 Kotlin Mod 只在文件头写 `modLoader="kotlinforforge"`、依赖表里不声明，靠这条边 Kotlin for Forge 的 `required_by` 才不为空、不被当成孤儿；没有任何文件提供时不报缺失（语言加载器的名字不一定是 Mod id），提供方只是停用了的照必需前置报缺失；加载器与游戏自己提供的 id（`PLATFORM_IDS`：`minecraft`、`java`、`fabricloader`、`quilt_loader`、`forge`、`neoforge`、`fml`、`javafml`、`mixinextras`）不当成前置、不比版本、不算重复；id 一律按小写输出与聚合。版本判定在 `version_req.rs`，按要求方的描述文件格式分两种写法：Fabric 与 Quilt 用 Fabric 的谓词（`~`、`^` 与通配的上下界只比数字核心，与 Fabric 比较主次版本的语义一致），Forge 与 NeoForge 用 Maven 区间。读得懂的版本只有 `数字(.数字)*` 加可选的预发布标识（`-` 后以字母开头）与构建信息（`+` 之后，不参与比较）；约束或版本读不懂时（`${file.jarVersion}` 这类没替换的占位符、`1.20.1-1.3.2` 这类 `-` 后接数字的写法、`release` 这类非数字版本）一律判未知、不报。Maven 写法下数字核心相同、只差预发布标识的（`[1.0,)` 对 `1.0-forge`）同样判未知：Maven 把不认识的限定词排在正式版之后，与预发布语义相反，硬比会误报不满足。宁可漏报，不误报。
+
+`plan_dependency_repair(versionId)` 给出「安装缺少的前置」的补装计划：联网、只读，与 `plan_install` 一样不占实例。只收提供方全都不在的缺前置：提供方只是停用了的，该做的是启用它，不是再装一份。对每个缺前置的要求方，按它在卷宗里的平台身份与当前版本重跑一次 `plan_install`，同一个平台版本的几份拷贝只算一次。要求方的当前版本已装，计划主项恒为已满足，剩下没装的就是它在平台上声明、实例里没有的必需前置；描述文件里的 mod id 与平台工程标识对不上，这样不用另建一张对照表。出参 `{ targets, items, skipped, unresolved }`：`targets` 是要按当前版本重装的要求方（`{ platform, project_id, version_id, file_name, title, download_bytes }`，按文件名排序，`download_bytes` 是它要补的前置的下载总量，有一项平台没给大小时为 null）；`items` 是要装的前置，按平台与工程去重，`required_by` 是带它进来的要求方工程；`skipped` 是各计划里没有照办的必需前置说明，去重，要求方能不能成为补装目标都收，玩家要知道是哪个前置卡住了；`unresolved` 是不能自动补装的前置 `{ id, required_by, reason }`，按（id，原因）聚合、按 id 排序，同一个 id 下 `local_dependent` 排在平台类原因前面。`reason` 取 `local_dependent`（要求方没有平台来源）、`not_declared`（要求方的平台版本没给出可装的必需前置）、`version_gone`（要求方当前的版本在平台上已不存在）、`curseforge_key_missing`（要求方来自 CurseForge，构建没有 CurseForge API key）。断网、限流、5xx 照常冒泡：那是查不到，不是装不了。前端（`LauncherActions.repairModDependencies`）把 `targets` 排成一个组合任务（`install_mods`，参数带 `depRepair: true`，任务类型 `dep_repair`），每项按要求方当前版本调一次 `install_missing_dependencies`（参数与 `install_mod` 相同，长任务，以「改动 Mod 与资源」占住实例，出参 `{ skipped }`）：要求方仍装着这一版时主项已满足，只装它缺的前置，前置以要求方工程记进卷宗；任务排队期间要求方被更新、换了版本或移除时，这一版已不在实例里，这一项什么都不装，只在 `skipped` 里说明，不像 `install_mod` 那样把它换回计划时的版本或当成新装重新装回来；下载量按 `items` 去重后的大小合计，不把各 `targets` 的 `download_bytes` 相加，两个要求方缺同一个前置时会重复计入。执行时按要求方重算的计划可能与确认时不同，没有照办的前置以执行这一次的为准：完成后发一条成功通知，有没照办的前置时另发一条说明。
+
+体检用到的 jar 元数据（`local.rs` 的 `ModMetadata`）另有四项，都为空时不随 `list_mods` 输出，前端要依赖关系用 `mod_dependency_report`，不读 `list_mods` 的元数据。`requires` 是必需依赖与版本约束原文，口径同 `depends`：Forge 与 NeoForge 另去掉 `side = "SERVER"` 的项，Quilt 另去掉「任选其一」的嵌套依赖组（拆平成全部必需的话，装了其中一个也会把没装的候选报成缺前置）。`provides` 是这个 jar 额外提供的 id：Fabric 的 `provides`、Quilt 的 `quilt_loader.provides`（字符串或 `{id, version}` 对象，取 id）、Forge 与 NeoForge 同一 mods.toml 里首个之外的 `[[mods]]` modId。`nested` 是内嵌的 Mod：Fabric 与 Quilt 按描述文件的 `jars`，Forge 与 NeoForge 按 Jar-in-Jar 清单 `META-INF/jarjar/metadata.json`，递归展开最多 3 层，单个内嵌 jar 解压后超过 32 MiB 的跳过。`language_loader` 是 Forge 与 NeoForge 描述文件头 `modLoader` 声明的语言加载器，`javafml`、`lowcodefml`、`minecraft`（不分大小写）由加载器自带、记为空，Fabric 与 Quilt 恒为空。磁盘上外层没有描述文件、只有 Jar-in-Jar 清单的 jar（Kotlin for Forge 这类，外层是 `FMLModType: LIBRARY` 的壳，modId 只写在内嵌的 jar 里）以清单里第一个读得出描述文件的内嵌 Mod 作为自己的元数据（`icon` 为空，图标不在外层 jar 里），其余的照旧记为内嵌，一个都读不出时仍不是 Mod；加载器照样按清单加载这些内嵌 Mod，不认的话依赖它们的 Mod 会被报成缺前置。Forge 与 NeoForge 的版本写成 `${file.jarVersion}` 时换成同一 jar 的 MANIFEST 里的 `Implementation-Version`。Jar-in-Jar 清单读不懂时只记 warn、按没有内嵌处理，主 Mod 的元数据照常读出；读内嵌 jar 遇到暂时性读盘故障照常冒泡，不把缺了内嵌的结果写进缓存，其余失败只记日志、跳过这一个。工作目录元数据目录下的 Mod 元数据缓存格式号是 4（`CACHE_SCHEMA`）：加 `requires`、`provides`、`nested` 时从 2 升到 3，认出 Jar-in-Jar 壳并加 `language_loader` 时升到 4。号对不上就整份作废、全量重解析一轮，旧缓存里的条目没有新字段、壳也记成了无元数据，照常命中的话体检会一直看不到依赖。
+
+字节码引用（`petalfall-modplatform` 的 `classrefs.rs`）：不少 Mod 不在描述文件里声明依赖，直接调用前置的类（Tide 与 IMBlocker 不加判断就调 Cloth Config 的 `AutoConfig.register`），只看声明的话这样的前置会被当成孤儿，删掉之后这些 Mod 加载时报 `NoClassDefFoundError`。所以按声明挑出孤儿的候选之后（没有候选就到此为止，不读 jar），`mod_dependency_report` 再给 mods 目录里每个 jar 建一份索引：它的 class 所在的包，与 class 常量池里引用到、不由它自己定义的包（类常量的类名，加上所有 Utf8 常量里的类型描述符 `L…;`，方法描述符、泛型签名与注解里的类型都在其中）。内嵌 jar 按目录约定找 `META-INF/jarjar/` 与 `META-INF/jars/` 下的 `.jar`，与元数据扫描一样最多展开 3 层、单个解压后 32 MiB 封顶，算作外层 jar 自己的类；多版本 jar 里 `META-INF/versions/<n>/` 下的 class 按去掉这段前缀的包算。候选算「仍在用」的条件是：别的文件（启用与停用都算，与 `required_by` 同一口径）引用了它定义的某个包，而这个包没有由候选之外的已启用文件另外提供。别的 Mod 自带了同一份库时删掉候选这个包也还在，照样是孤儿；两个候选定义同一个包（同一个库装了两份）时互相不算另外提供，两份都留下。粒度是包：包名足以区分一个库，缓存也小。按字符串反射取的类（`Class.forName`）读不出，这类调用一般带着「装了才用」的判断；KubeJS 这类脚本与数据包里的引用不在 jar 里，同样看不到，所以界面把这一组叫「可能不再需要的前置」。有文件这一轮读不出索引（打不开文件这类暂时性读盘故障）时整份不报孤儿，记 warn；不是合法 zip 的文件记成空索引，单个 class 或内嵌 jar 的数据坏掉只跳过它，游戏同样加载不了它们。索引缓存在工作目录元数据目录下的 `mod-class-index.json`，判据与元数据缓存相同（文件名、大小、修改时间），格式号 1（`CACHE_SCHEMA`），号对不上整份重读；它与元数据缓存一样是派生数据，读不懂就重建，不进数据格式快照，不影响数据格式号。实测一个 94 个 jar 的 Forge 整合包首次建索引约 1 秒（调试构建），之后命中缓存约 35 毫秒。
+
+Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_mod`，命令层把文件交给 `RecycleBin`，与删除实例同一机制，可以从回收站还原；卷宗条目照常摘掉，历史照常记一条移除事件。升级回滚撤掉启动器在那次升级里自己装进来的前置时用 `Unlink` 直接删。
+
+检查更新（`check_updates`）顺带给卷宗回填来源：哈希反查只认得出文件是谁，`installed_as_dependency_of` 一律记 null，整合包导入或手动放进来的库因此都算成玩家主动装的，孤儿前置清理对它们无效。回填只看卷宗记为玩家主动装、又被卷宗里有身份的已启用或停用 Mod 当作必需前置的条目（只被本地文件依赖的不算候选，已有来源的不覆盖），问一次它们的工程信息，平台归为库的（Modrinth 的 `categories` 含 `library`，CurseForge 的分类含「API and Library」，id 421）回填为依赖方里磁盘文件名最小的有身份者的工程；不是库的（被 Iris 依赖的 Sodium）不补。Modrinth 只看 `categories`，只把 `library` 标在附加分类里的工程不回填。没有 CurseForge API key 时只跳过 CurseForge 来源的候选、记一条 info，与指纹反查同一约定，不连累整个检查。锁外联网、锁内只写：持着锁再看一眼，问平台期间文件已被移除、或来源已被别的操作写上的都不动。
+
+前端的任务表里，新建实例、导入整合包、从其他启动器导入、补全实例与整合包的就地更新（含回滚与中断后的收尾）期间实例算「安装中」；其余挂在实例上的任务（装、更新 Mod 与资源，导出整合包）只算「改动中」，不挡启动。备份、导出与恢复存档的任务同样算「改动中」，但排队或进行中时挡启动（`state/selectors.ts` 的 `savesBusy`）：后端这期间占着 `backing_up`，与启动互斥。
 
 前端调度（`state/tasks.ts` 的 `tasksToStart`）最多同时跑 3 个任务，并照后端的实例锁避开必然失败的组合：新建、导入、补全与同一实例（不分大小写）上的任何别的任务互斥，与运行中的、或排在它前面的任务互斥的留在队里，先到先做；装 Mod 与装资源彼此照常并行。同一实例上，存档任务（备份、导出、恢复）彼此互斥，存档任务与导出整合包也排开（后端只拒勾了存档的导出，这里不拆开导出参数，一律排开）。`tasksToStart(tasks, sharedSaves)` 另收共用存档的实例集合（`sharedSavesKeys`，由实例列表里隔离结果为否的实例现取：实例的隔离随时能改，从任务日志恢复的任务也没有入队时的实例列表；隔离结果读不出的不算，拿不准时不排，撞上了后端照样拒绝，按 `instance_busy` 失败、可以重试）。共用存档的两个不同实例上，存档任务与导出整合包同样排开（实例锁只管各自的实例，后端另外看共用存档的实例有没有在备份、恢复或读存档），两个备份不排开。「全部更新」剔掉这个实例上已有更新任务正在换的 Mod 文件（`modFilesBeingUpdated`，单个与组合任务都算），一个都不剩时提示已在下载队列里。一次装进几个实例时，某个实例的安装计划失败不挡其余实例：排得上的照常排上并通知，最后再报出没排上的（只有一个时原样抛出它的错误）。
 
-批量装 Mod（`install_mods`）与批量更新 Mod（`update_mods`）是前端的组合任务，逐项调用 `install_mod` / `update_mod`，在任务表里只占一行；逐项调用时带上项序号 `step`，前端按事件的 `step` 分项累计进度与字节，上一项晚到的进度只补那一项的字节，不推整体进度、不改速度，不带 `step` 或越界的进度直接报错。批量更新逐项累计各项 `update_mod` 返回的 `skipped`（新版本要的必需前置里没有照办的说明），去重后在完成时补一条 `warning` 通知（标题写实例名与前置条数，正文是说明原文用「；」连起，带去下载任务页的「查看」动作），全文同时追加到任务详情：通知正文最多三行还会消失，详情里留一份；几项撞上同一个前置只说一次。中途失败或取消时前面已换好的几项的说明同样在停下时报出。单个 `update_mod` 任务完成后同样报出。后端不记运行中被取消的任务 id，所以组合任务的取消由前端在每开始一项前检查：已请求取消即以 `cancelled` 结束，停下前做完的几项已经落盘，相关缓存一并失效。整体进度在各项声明大小都已知时按字节折算（已做完各项的声明大小加当前项实际下载的字节），有一项大小未知时按项数折算，只进不退。单个任务连跑几批下载时每批从 0 计起，凡是画任务进度的地方（下载任务页、下载速览、启动胶囊、侧栏与卡片的进度环、实例概览）都用 `state/tasks.ts` 的 `progressTrack`（尝试 id 加批次总量）做进度平滑的标识：同一批内只进不退，换批或重试直接跳到新值。
+批量装 Mod（`install_mods`）与批量更新 Mod（`update_mods`）是前端的组合任务，逐项调用 `install_mod`（补装缺少的前置时为 `install_missing_dependencies`）/ `update_mod`，在任务表里只占一行；逐项调用时带上项序号 `step`，前端按事件的 `step` 分项累计进度与字节，上一项晚到的进度只补那一项的字节，不推整体进度、不改速度，不带 `step` 或越界的进度直接报错。批量更新逐项累计各项 `update_mod` 返回的 `skipped`（新版本要的必需前置里没有照办的说明），去重后在完成时补一条 `warning` 通知（标题写实例名与前置条数，正文是各条说明用「；」连起，带去下载任务页的「查看」动作），全文同时追加到任务详情：通知正文最多三行还会消失，详情里留一份；几项撞上同一个前置只说一次。中途失败或取消时前面已换好的几项的说明同样在停下时报出。单个 `update_mod` 任务完成后同样报出。后端不记运行中被取消的任务 id，所以组合任务的取消由前端在每开始一项前检查：已请求取消即以 `cancelled` 结束，停下前做完的几项已经落盘，相关缓存一并失效。整体进度在各项声明大小都已知时按字节折算（已做完各项的声明大小加当前项实际下载的字节），有一项大小未知时按项数折算，只进不退。单个任务连跑几批下载时每批从 0 计起，凡是画任务进度的地方（下载任务页、下载速览、启动胶囊、侧栏与卡片的进度环、实例概览）都用 `state/tasks.ts` 的 `progressTrack`（尝试 id 加批次总量）做进度平滑的标识：同一批内只进不退，换批或重试直接跳到新值。
 
 新建与导入任务在实例目录装好之前，实例列表里是按入队上下文生成的占位项；任务结束（完成、失败或取消）后占位项留到这次结束触发的那次重扫落定，与扫描结果在同一次更新里交接：盘上有同名实例就由扫描项接替，没有就移除。否则实例先从列表里消失，外壳会把指向它的实例页路由剪掉。装到一半被重扫扫到的半成品目录还没写下版本 JSON 时，扫描项沿用入队时的版本与加载器。装 Forge、NeoForge 加载器期间目录里有版本 JSON，但只合并了原版：有的老安装器处理器要从客户端 jar 旁边的版本 JSON 里读原版的库清单，这期间实例目录里的版本 JSON 一律换成只合并了原版的那份，扫到的是带安装标记的原版项；装成后由合并结果盖掉，没装成时还原成之前的样子（之前没有就删掉）。失败的新建在盘上留下带安装标记的目录时，「重试」改排补全（`repair_instance`）接替那一行：照原样重跑 `install_version` 会被重名检查拦下。重启后重试上次关闭时中断的新建或导入，入队上下文按命令参数补上，与当初入队时的一致。
 
@@ -735,6 +1078,18 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - 语言开关：`follow_system_game_language` 关掉后，启动前不补 `lang:`（启动日志里记一条说明），导入时也不去掉默认语言行。引导那一行与大小写改写照旧：改写只是让文件里已有的语言在这一局的版本继续生效，不是替玩家选语言。
 - 写不进去不拦启动：读写 `options.txt` 失败、资源索引读不出来都只在启动日志里记一条 warn（带完整原因链），按现有设置启动。索引读不出来只算语言这一项没做成，引导那一行照写。这是省玩家改一次语言、走一遍引导的便利项，不值得为它让这一局起不来。落盘走原子写入。
 
+### 复制实例与升级游戏版本
+
+复制实例（`preview_instance_clone`、`clone_instance`）在同一游戏目录内整份复制实例目录：先复制到 `<游戏目录>/.petalfall/cloning/<token>/instance`，在暂存里把 `<id>.json` 的版本 id 改成新名字并改名为 `<新名字>.json`、`<id>.jar` 改名为 `<新名字>.jar`，把暂存目录的创建时间改成此刻（实例库按复制时刻排序），再以不覆盖的改名换位到 `versions/<新名字>`。卷宗、Mod 历史、实例设置、封面与整合包记录随目录复制。不随复制的全部规则在 `instance_clone::excluded_from_clone`：`<id>-natives`（启动时重建）、`.petalfall/logs`、`.petalfall/last-crash.json`、`.petalfall/incomplete.json`、`.petalfall/staging`、`.petalfall/vanilla.json`（安装暂存）、`.petalfall/upgrade.json` 与 `.petalfall/upgrade/`（升级记录与快照只属于原实例），以及以改名暂存后缀结尾的条目。游玩记录与存档备份在实例目录之外，同样不随复制。预检列出拦截项：实例未就绪（有未完成标记或版本 JSON 读不出来）、要复制的部分里有符号链接或目录联接、游戏目录所在盘剩余空间不够（含 256 MiB 余量）。未隔离的实例也能复制，副本与原实例共用游戏目录根下的 mods 与 saves。复制失败或取消时删掉暂存，`versions/` 下不留新目录；进程被硬杀留下的暂存在下一次复制开工时清掉。复制成功后去掉配置里与新名字同名的旧侧栏固定。
+
+升级游戏版本（`preview_instance_upgrade`、`upgrade_instance`）把实例就地换成新的游戏版本或加载器（含原版与加载器互换），并按玩家的选择更新、停用 Mod。预检先判不联网的拦截项（未就绪、未隔离、有别的实例以它为基底、装着 OptiFine 或 LiteLoader、读不出当前的版本、目标与当前完全相同），再逐个 Mod 向平台查目标上的版本（`mod_migration::plan_mod_migration`），结论分保持不变、更新到某版本（不完全匹配时标未核实）、未适配、无法识别（卷宗里没有来源）与查询失败；单个 Mod 查询失败不让整次失败，原因是 `{ kind: "truncated" }`（平台上的版本过多，未能全部读取，读到的部分里没有适配目标的）或 `{ kind: "error", error }`（查询报错，`error` 与命令错误同形状）。界面默认「在副本上升级」：前端先入队复制、再在副本名上入队升级，升级与复制互斥、排在它后面，复制失败或取消时随之取消（`state/tasks.ts` 的 `strandedByClone`）。就地升级时（`backup_worlds` 为 true）开工前逐个存档做一份手动种类的备份，任一失败整次不开工、什么都没改。
+
+升级的执行顺序：重新判拦截项，备份存档，写升级记录并把 `<id>.json`、`<id>.jar`、`.petalfall/install-record.json` 存进快照，写 `Install` 种类的未完成标记（规格是升级前的：进程被硬杀时补全按它装回，Mod 还没动，两边一致），按目标装进同一目录（`install_instance_reporting`，与新建同一套步骤），清标记、记录改为 `migrating`，逐个更新 Mod（更新失败的停用并计入失败），停用玩家选的，记下这次写进历史的事件 id，记录改为 `done`。安装失败或取消时按记录退回：三样文件从快照放回、开工前没有的删掉，Mod 未动，清掉标记与记录，再报原错（取消报 `cancelled`）。迁移阶段每做完一个 Mod 就保存一次记录，中途被杀时「回滚升级」照记录里已做的部分退回。升级不走 `TaskHandle::run`：退回必须做完，宽限期满丢掉 future 会留下装了一半的实例。
+
+升级记录在 `.petalfall/upgrade.json`（`UpgradeRecord`，自带 `version: 1`，读到别的值按读不懂处理），快照在 `.petalfall/upgrade/`（`version.json`、`client.jar`、`install-record.json`，文件名不带实例 id，实例改名后照样对得上）。只保留最近一次升级：下一次升级开工时删掉旧的记录与快照。每个迁移的 Mod 在历史里是一条普通的更新事件，可在 Mod 历史里单条回滚。整次回滚（`get_upgrade_record`、`revert_instance_upgrade`，普通命令，以 `upgrading` 占住实例）的前提：有记录；记录为 `done` 时，当前安装记录的游戏版本、加载器与加载器版本与记录的目标一致；本次的更新事件之后没有再被改动（`rollback_checks`）。记录不是 `done`（升级途中进程被杀）时不比当前版本，直接退回。满足时按事件倒序回滚更新、删掉随更新装进来的依赖、重新启用这次停用的 Mod，放回三样快照，删记录与快照；不满足报 `upgrade_not_revertible`。存档不回滚：被新版本游戏打开过的世界已升级格式，就地升级前的备份是唯一退路，界面在升级弹窗与回滚确认框里写明。资源包、光影与数据包不随升级更新。
+
+任务种类折叠：前端为两者各加一个类别（`instance_clone`、`instance_upgrade`），写进任务日志时折成旧类别（复制折成 `instance_move`，升级折成 `repair`，`domain/adapt.ts` 的 `JOURNAL_KIND`），读回时按命令认回；命令与记录里的类别对不上时报错，按契约破了处理。旧版本照常读这份日志，只是把这两类任务显示成移动、补全，重试时报不可重放的命令，所以不为任务日志加数据格式号。
+
 ### 存档备份
 
 备份放在游戏目录的元数据区（路径见「磁盘布局」），不放进实例目录：删除实例、重装启动器都不会带走备份，而且与存档同盘。`petalfall-instance` 的 `world_backup` 只做文件操作，`petalfall-core` 的 `world_backup.rs` 负责解析存档归属、进程内排队、进度与取消。快照之间共享两把锁：按存档备份目录的锁在整个备份、恢复、导出、删除期间持有，备份根的锁在清单读改写与清理期间持有。不隔离的实例共用同一份存档，靠它们排队，等锁期间响应取消。
@@ -751,7 +1106,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 - 打包：一层存档文件夹加其内容，deflate 压缩，跳过 `session.lock`（游戏持有排他锁，读不出来，恢复后游戏也会重建）。备份先写 `.part`，打包前先确认清单读得懂，打完记不进清单时删掉刚打好的 zip 再报错。存档是否被游戏打开靠试拿 `session.lock` 的排他锁判断（`world_in_use`）：1.16 起游戏持有这把锁，更早的版本探测不到，靠实例互斥兜底。
 - 恢复：先把条目全部校验一遍（越界、绝对路径、盘符、符号链接、以点或空格结尾或含 Windows 不允许字符的名字、这台机器的系统会当成设备的名字、多个顶层目录都拒绝，报 `world_backup_corrupt`；设备名问系统而不按写死的名单，较新的 Windows 11 上 aux.lua、con.txt 都是普通文件），解到同级临时目录 `<saves>/<存档>.petalfall-restore`，确认 level.dat 读得出，再把现在的存档交给回收站，最后改名就位。取消或失败时现在的存档原样不动。原存档已进回收站、改名失败时报 `world_restore_incomplete`，临时目录保留。
-- 自动备份：`world_backup.auto` 开着时，游戏退出后监控任务经 `ChainGuard::into_backup` 把实例的 `running` 原地转成 `backing_up`（基底当即放开），放开占用槽，推 `petalfall://game-exit`，再备份这一局进过的存档（level.dat 修改时刻晚于会话开始，`auto_backup_after_session`），做完才放开实例，推 `petalfall://world-backup`。备份由监控任务在落樱进程里做，所以「游戏启动后」选了关闭落樱、且进程已退出时不会发生（有进行中的任务时关闭降级为最小化，那一局仍会备份，前端按不会算：说少了只是多一句提醒，说多了玩家就没了备份；判定数的是全部活动任务，打包、备份这类本地任务也算）；前端用 `domain/rules.ts` 的 `autoBackupOutcome` 区分 `runs` / `off` / `skipped`，设置页与存档页的说法都按它分支。这条事件每局都推，没进过存档时两个列表都空：前端靠它知道实例已放开。自动备份不是前端发起的任务，不挂取消令牌。单个存档失败只进 `failed`，整场没能开始时 `world` 为 `*`，都记 error 日志。
+- 自动备份：`world_backup.auto` 开着时，游戏退出后监控任务经 `ChainGuard::into_backup` 把实例的 `running` 原地转成 `backing_up`（基底当即放开），从会话表放开这一局，推 `petalfall://game-exit`，再备份这一局进过的存档（level.dat 修改时刻晚于会话开始，`auto_backup_after_session`），做完才放开实例，推 `petalfall://world-backup`。备份由监控任务在落樱进程里做，所以「游戏启动后」选了关闭落樱、且进程已退出时不会发生（有进行中的任务时关闭降级为最小化，那一局仍会备份，前端按不会算：说少了只是多一句提醒，说多了玩家就没了备份；判定数的是全部活动任务，打包、备份这类本地任务也算）；前端用 `domain/rules.ts` 的 `autoBackupOutcome` 区分 `runs` / `off` / `skipped`，设置页与存档页的说法都按它分支。这条事件每局都推，没进过存档时两个列表都空：前端靠它知道实例已放开。自动备份不是前端发起的任务，不挂取消令牌。单个存档失败只进 `failed`，整场没能开始时 `world` 为 `*`，都记 error 日志。
 - 保留策略（`plan_prune`）：只在自动备份开着时清理，只删自动备份。先按每个存档留最新的 `keep_per_world` 份，全部备份（含手动）总量仍超过 `max_total_gb` 时，按时间从旧到新继续删自动备份，直到不超或没有可删的。刚写成的那一份不删。清理失败只发一条告警，下次再试。`update_config` 收 `worldBackup` 时校验 `keep_per_world` 为 1 到 50、`max_total_gb` 为 1 到 1000，超出报 `invalid_argument`（`detail` 为 `{ field, value }`）。
 - 改名与删除：隔离实例改名时 `instances/<旧名>` 并进 `instances/<新名>`（`merge_scope_dir`，撞名时毫秒加 1），共用存档的备份不动。没挪成报 `world_backups_not_moved`。删除实例不删备份，`preview_instance_deletion` 带上 `backups_dir` 与 `backup_count`。
 
@@ -783,11 +1138,13 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 导入：
 
 - `preview_modpack` 除清单概况外列出 `mods`（导入后落进 `mods/` 的每个文件）、`optional_extras`（不直接落进 `mods/` 的可选文件）与 `blocked_files`（拿不到能下的地址、又还没认领到的受限文件：download-url 端点不给地址，设置 `download_restricted_curseforge_files` 开着时拼出的地址也下不了）。Modrinth 清单里 `env.client` 为 `optional` 的文件算可选。`install_modpack` 的可选参数 `excludedOptional` 列出取消勾选的文件（取预览给的 `path`），它们不进下载计划；列的不是可选文件时报 `invalid_argument`，清单不变。
+- 随包自带的 jar：`preview_modpack` 与平台整合包摘要 `summarize_platform_modpack` 各带 `bundled_jars: [{ path, size, loaded }]`，即覆盖层里落点以 `.jar` 结尾的文件（不论深度，扩展名不分大小写），按落点去重、上层覆盖层胜出，按落点不分大小写排序。`loaded` 标出直接落在 `mods/` 下、会被加载器加载的那些；`mods/` 之外的 jar 加载器不读，但同样未经平台验证、会落进实例目录，所以一并列出。两条路径共用同一个筛选函数：本地预览与认领副本取读包时的条目大小，范围读取的摘要取中央目录里的解压后大小，同一个包给出同一份清单。只在 IPC 里出现、不落盘，原有 `mods` 与 `mod_files` 的口径不变。界面上，本地导入的确认步在「包内 Mod」之后单独成节，节首说明未经平台验证，不在 `mods/` 直下的行标「不在 mods 目录」；平台整合包面板在清单下方另放一行未经平台验证的提醒，「查看」打开同样的清单弹窗，这一行不进安装前提醒的排序，开始安装后也保留。
 - 条目名解码（`petalfall-modpack` 的 `archive.rs`）：依次按 UTF-8、GBK、CP437 解。zip 库只看 UTF-8 标志，没有标志就按 CP437 解，而中文系统上的老打包工具（资源管理器的压缩文件夹、旧版 WinRAR）不设标志、写的是 GBK。解码后才判重，同一层里解码后同名的条目报 `modpack_manifest_invalid`，不互相覆盖。平台整合包摘要自己读中央目录，用同一个 `decode_entry_name`，数出来的 Mod 与本地读包一致。
-- 落点（`petalfall-modpack` 的 `path.rs`，`petalfall-core` 的 `modpack.rs`）：覆盖文件的条目名与 Modrinth 清单的 `files[].path` 都要过 `SafeRelativePath`，挡掉走出实例目录的写法与启动器的元数据目录 `.petalfall`，不过的报 `modpack_unsafe_path`。实例名定下之后再查一道（`ensure_pack_spares_instance_files`）：落点的第一段不能是与实例同名的版本 JSON、主 jar 或 natives 目录（不分大小写；逐个字符先转大写再转小写着比：文件系统折叠大小写不看上下文，整串转小写会把词尾的「Σ」写成「ς」，包里写成「σ」的同一个文件就比不上了；各个卷的折叠表不一样，所以往宽里折，「ς」与「Σ」这类有的卷认、有的卷不认的一律当成同名）。导入先写版本 JSON、后下清单文件并解覆盖文件，放行的话包里那份会把它盖掉，实例从此按包里的 JSON 启动。撞上时整包拒收，同样报 `modpack_unsafe_path`，原文里写着换一个实例名再导入（前端对这个错误码没有统一说法，显示的就是原文；重试用的还是同一个包、同一个实例名，必然同样失败，前端的重试置灰）；这一步在动游戏目录之前。CurseForge 清单里的文件落在按类型定的子目录里，到不了实例目录这一层。
+- 落点（`petalfall-modpack` 的 `path.rs`，`petalfall-core` 的 `modpack.rs` 与 `pack_landing.rs`）：覆盖文件的条目名与 Modrinth 清单的 `files[].path` 都要过 `SafeRelativePath`，挡掉走出实例目录的写法与启动器的元数据目录 `.petalfall`，不过的报 `modpack_unsafe_path`。实例名定下之后再查一道（`ensure_pack_spares_instance_files`，对每个远程落点与覆盖文件调共用判定 `protected_landing`）：落点的第一段不能是与实例同名的版本 JSON、主 jar 或 natives 目录（不分大小写；`fold_case` 逐个字符先转大写再转小写着比：文件系统折叠大小写不看上下文，整串转小写会把词尾的「Σ」写成「ς」，包里写成「σ」的同一个文件就比不上了；各个卷的折叠表不一样，所以往宽里折，「ς」与「Σ」这类有的卷认、有的卷不认的一律当成同名）。导入先写版本 JSON、后下清单文件并解覆盖文件，放行的话包里那份会把它盖掉，实例从此按包里的 JSON 启动。撞上时整包拒收，同样报 `modpack_unsafe_path`，原文里写着换一个实例名再导入（前端对这个错误码没有统一说法，显示的就是原文；重试用的还是同一个包、同一个实例名，必然同样失败，前端的重试置灰）；这一步在动游戏目录之前。CurseForge 清单里的文件落在按类型定的子目录里，到不了实例目录这一层。受保护的落点在 `pack_landing.rs` 里分两类（`ProtectedLanding`），导入与就地更新共用这一份判定：启动器自己的文件（`LauncherOwned`，即上面这三样）两边都整包拒收；玩家的数据（`PlayerData`，第一段是 `saves`、`screenshots`、`logs`、`crash-reports`）只有就地更新已有实例时不写，导入照旧放行：导入写进的是这次新建的实例目录，里面还没有玩家的数据，地图类整合包本来就自带存档，落樱自己的导出也能勾选 `saves`，导入拒收存档就等于拒收这些包。`.petalfall/` 已被 `SafeRelativePath` 挡下，判定里不再列它。就地写入已有目录之前另要逐级查链接（`link_guard.rs` 的 `first_link_level`）：从实例目录往下逐级看落点路径的每一级（实例目录本身及上级不看），交回第一个是符号链接或目录联接的那一级，玩家可能把其中某一级做成了指向别处的联接；硬链接认不出。导入只解进这次新建的目录，不用它。
 - 原版与加载器的落点（`modpack.rs` 的 `ensure_natural_versions_usable`）：整合包要用的原版装在 `versions/<游戏版本>`，加载器装在它自然的版本 id 下，安装时目录已经在就直接往里写、换掉版本 JSON。准备阶段、以及落盘一步建实例目录之前，各看一遍这两个名字下现在是什么（准备阶段查过之后还要解析远程文件、再由命令层占名字，这期间别的命令可能把一个实例改名或移到这个名字下；落盘时命令层已经占住这几个名字，改名、新建、删除这些命令进不来）：原版的位置上装着加载器或继承着别的版本，加载器的位置上探得到的加载器不是要装的那一种、或除了它还装着别的，就报 `modpack_base_occupied`，什么都不装。玩家给一个装了加载器的实例起游戏版本号当名字是常见的（别的启动器的默认名），不拦的话导入一个同游戏版本的整合包就把它的加载器换没了。只在认得出是别的东西时才拦：目录不在、缺版本 JSON、JSON 读不懂、加载器位置上一个加载器都探不出来的照常装；记在依赖版本记录里、又没有实例痕迹的目录是落樱自己落下的，装着什么都照常重装（加载器的位置上，导入出的实例各有一份版本 JSON 的副本；原版的位置上实例直接继承它，重装等于还原成这些实例本来要的原版）。记录里有、玩家却拿它当实例玩过的照样拦；加载器的位置上有别的版本直接继承着它、要玩家先处理的（别的启动器建的叠加版本，或移动实例时带过来、上面还挂着实例的基底）也照样拦，换掉它就换了那个版本的底；继承它的只有启动器自己落下、没人用的依赖版本目录时照常重装。依赖版本记录或实例痕迹读不出来时按玩家的算；查有没有人继承时只算版本 JSON 读得懂的，版本目录扫不出来的以读盘错误失败。拒收之前都扫一遍谁直接继承着它、要玩家先处理（`blocking_dependents`，见「实例互斥」里讲 `hide_base_versions` 的一段），名单放进 `detail.inherited_by`：没人继承时原文让先给它改名；有人继承时改名会被拒，原文最多点出前三个、超过时写明总数，出路换成先把继承它的版本移走或删掉。那之后目录是玩家的（不在依赖版本记录里，或当实例用过）导入照样拒收，还要改名，原文把两步一起写；启动器落下的没人继承了就照常重装，原文不提改名。没覆盖到的：点出的继承者下面还挂着玩家的版本时，它自己可能不列在实例库里（`hide_base_versions` 藏起来的两类都可能），要先处理挂在它下面的各层，原文没说这些；原版与加载器两个位置都被占时只报先查到的那一个；原版位置上没有加载器、也不继承别的版本的一律当原版重装，改过版本 JSON 或客户端 jar 的会被换回官方的；原版位置上记录里的目录不看有没有人继承，移动实例带过来的、名字是游戏版本号却装着加载器的基底会被还原成原版；早期 Forge 的安装器落的目录名与算出的自然 id 不同，那个目录不经这道检查；读版本 JSON 时遇到磁盘故障的，导入以读盘错误失败。
 - 压缩方式：`zip` 依赖只开纯 Rust 后端（deflate、deflate64、bzip2、lzma、xz、ppmd、shrink / reduce / implode），不开 zstd（要编 C）。列条目时用 `by_index_raw`，不建解压器：不在覆盖层里的条目用什么压缩方式都与安装无关。真正要解的条目在读包时先打开一次，不支持的方式报 `modpack_unsupported_compression`，不拖到装到一半，也不再说成文件损坏。
-- 受限文件（`petalfall-core` 的 `blocked.rs`）：作者不允许第三方下载的文件在本地预览阶段就查出来列进 `blocked_files`，`distribution_blocked` 的 `detail.files` 给出同样的清单（`project_id`、`file_id`、`file_name`、`web_url`、`destination`、`sha1`、`fingerprint`、`size`）。预览与导入是同一口径，取地址都经 `curseforge_fallback_url`（预览在 `modpack.rs` 的 `curseforge_remote_facts`，导入在 `curseforge_downloads`）。文件对象有没有给地址，两边按同一条规则判：`downloadUrl` 缺失、空串、纯空白都算没给，才去问 download-url 端点。设置 `download_restricted_curseforge_files` 开着时，预览对 download-url 端点也不给地址的文件逐个探测拼出的 CDN 地址（见「下载源与下载引擎」的拼出的 CurseForge 地址），探得到的不列进 `blocked_files`，导入时直接下载、不挂凭据，也不改用认领过的副本；所以开着时预览除了问 download-url 端点，还要向 CDN 发 HEAD 请求，探测出错照常报错、预览失败。开关关着时预览不发探测请求。落点被包内覆盖文件盖住的受限文件（覆盖文件在下载之后解出，反正会把它盖掉）不列进 `blocked_files`，也不用认领；导入时这类文件 download-url 端点不给地址就直接跳过，不为它拼地址、不发探测。用户到网页下载后，`claim_blocked_files(folder, files)` 从所选文件夹认领：只看顶层的普通文件，文件名相同（不分大小写）或大小正好相同的才算候选（浏览器会把重名下载改成 `foo (1).jar`），按 sha1、没有 sha1 时按 fingerprint 校验，校验过的副本复制进暂存位，用户文件夹里的原文件不动，不联网、不占实例。出参 `{ claimed, missing }`。暂存位按文件 id 分、不按整合包分，导入后也不删，同一个文件在别的整合包里能直接用。`downloads_folder` 给出系统下载文件夹作为默认位置。认领后重走导入；单装的 Mod 与资源认领过时同样改用暂存副本。候选按 sha1 校验，没有 sha1 时按 fingerprint：只有 fingerprint 时走 `hash_mod_file` 两趟流式读（指纹的初值要剔除空白后的总长度，所以要读两趟），峰值内存是一个读缓冲，不再把整个文件读入内存。平台整合包的摘要（`summarize_platform_modpack`）同样看暂存位：包本体受限时，开关开着且拼出的地址探得到就按探测交回的最终地址读（范围读取不带 key，导入同样从它下载）；否则认领过时读暂存副本（与预览本地文件一样读，不发范围请求，导入读的也是它），都没有时报 `distribution_blocked`，`detail.files` 里只有这个包，用户在安装前就能到网页手动下载；前端认领成功后让 `modpack-summary` 缓存失效，之前读不出的摘要这时读得到了；切换 `download_restricted_curseforge_files` 时同样让它失效，摘要读不读得出跟着开关变。
+- 受限文件（`petalfall-core` 的 `blocked.rs`）：作者不允许第三方下载的文件在本地预览阶段就查出来列进 `blocked_files`，`distribution_blocked` 的 `detail.files` 给出同样的清单（`project_id`、`file_id`、`file_name`、`web_url`、`destination`、`sha1`、`fingerprint`、`size`）。预览与导入是同一口径，取地址都经 `curseforge_fallback_url`（预览在 `modpack.rs` 的 `curseforge_remote_facts`，导入在 `curseforge_downloads`）。文件对象有没有给地址，两边按同一条规则判：`downloadUrl` 缺失、空串、纯空白都算没给，才去问 download-url 端点。设置 `download_restricted_curseforge_files` 开着时，预览对 download-url 端点也不给地址的文件逐个探测拼出的 CDN 地址（见「下载源与下载引擎」的拼出的 CurseForge 地址），探得到的不列进 `blocked_files`，导入时直接下载、不挂凭据，也不改用认领过的副本；所以开着时预览除了问 download-url 端点，还要向 CDN 发 HEAD 请求，探测出错照常报错、预览失败。开关关着时预览不发探测请求。落点被包内覆盖文件盖住的受限文件（覆盖文件在下载之后解出，反正会把它盖掉）不列进 `blocked_files`，也不用认领；导入时这类文件 download-url 端点不给地址就直接跳过，不为它拼地址、不发探测。用户到网页下载后，`claim_blocked_files(folder, files)` 从所选文件夹认领：只看顶层的普通文件，文件名相同（不分大小写）或大小正好相同的才算候选（浏览器会把重名下载改成 `foo (1).jar`），按 sha1、没有 sha1 时按 fingerprint 校验，校验过的副本复制进暂存位，用户文件夹里的原文件不动，不联网、不占实例。出参 `{ claimed, missing }`。暂存位按文件 id 分、不按整合包分，导入后也不删，同一个文件在别的整合包里能直接用。`downloads_folder` 给出系统下载文件夹作为默认位置。设置 `watch_downloads_for_curseforge_files` 开着时，清单弹窗打开期间前端立即、之后每 2 秒调一次 `claim_blocked_files_from_downloads(files)`（门面上是 `claim_listed_from_downloads`），自动从系统下载文件夹认领。与手动认领的差别：文件夹由后端自己取（与 `downloads_folder` 同一来源），前端不传；候选只认文件名，与清单不分大小写相同，或是浏览器给重名下载加了编号的样子（Chromium 系写成 `foo (1).jar`，Firefox 写成 `foo(1).jar`，编号为 1 到 4 位十进制数，插在最后一个点之前，没有点时接在末尾），只凭大小相同不算候选，名字对不上的文件不读；平台给了大小时大小不符的不读，Firefox 下载中留下的 0 字节占位文件因此不算。校验、暂存位与原文件不动都同手动认领；暂存位里已有校验通过的副本时直接算认领，来源给暂存路径。入参校验同 `claim_blocked_files`；设置关着报 `invalid_argument`，不读下载文件夹；找不到或读不了系统下载文件夹报 io。每认领到一个来自下载文件夹的新文件记一条 info 日志。前端每拍只传状态还不是「已找到」的文件，所以回来的 `claimed` 都是新找到的，「认领到文件就让 `modpack-summary` 失效」不会每拍触发；手动检查进行中或上一拍还没回来时跳过这一拍；一次出错报一条错误通知，这次打开期间不再自动检查，手动检查照常可用；全部找到、弹窗关闭、设置关掉时停下，换了清单按新清单重来。全部找到后不自动继续导入或重装。不用文件系统事件、不起后台任务：只在弹窗开着时轮询，读一次目录顶层的代价可以忽略，生命周期跟着组件的 effect 走，关掉弹窗即停。认领后重走导入；单装的 Mod 与资源认领过时同样改用暂存副本。候选按 sha1 校验，没有 sha1 时按 fingerprint：只有 fingerprint 时走 `hash_mod_file` 两趟流式读（指纹的初值要剔除空白后的总长度，所以要读两趟），峰值内存是一个读缓冲，不再把整个文件读入内存。平台整合包的摘要（`summarize_platform_modpack`）同样看暂存位：包本体受限时，开关开着且拼出的地址探得到就按探测交回的最终地址读（范围读取不带 key，导入同样从它下载）；否则认领过时读暂存副本（与预览本地文件一样读，不发范围请求，导入读的也是它），都没有时报 `distribution_blocked`，`detail.files` 里只有这个包，用户在安装前就能到网页手动下载；前端认领成功后让 `modpack-summary` 缓存失效，之前读不出的摘要这时读得到了；切换 `download_restricted_curseforge_files` 时同样让它失效，摘要读不读得出跟着开关变。
+- 导入时建账（`petalfall-core` 的 `pack_sync/import_ledger.rs`，在 `populate_instance` 里）：套完默认设置之后、写 `modpack.json` 之前，按此刻盘上的样子写下归属账本 `sync-state.json`（格式与比较口径见「整合包就地更新」），平台与本地文件、Modrinth 与 CurseForge 格式都建。建账失败即导入失败，与别的失败一样删掉半成品，不留有整合包信息却没有账本的实例。校验值能从包里拿的都从包里拿，不为远程文件再读一遍盘：远程文件的 `pack` 与 `written` 取清单或平台声明的 sha1（下载时已按它核过），Modrinth 文件另记清单里的 sha512；覆盖文件取中央目录里的 CRC32 与大小，`.jar` 与 `.zip`（停用名同样算，与对盘快照同一口径 `disk::is_archive`）另读盘算 sha1。导入改写过的文件（去掉默认语言行的 `options.txt` 与三份模组默认设置）按盘上改写后的字节重算 `written`：判「玩家改没改过」比的是落樱写下的样子。导入时删掉的空 `options.txt`、默认设置补进来的文件不是整合包的，不入账。包记录的 sha512 算自包文件；每条记下大小与修改时刻（Unix 毫秒，与对盘快照的 `disk::mtime_ms` 同一口径，快路径才对得上），`established` 为 `import`，`hash_source` 为 `computed`，`provenance` 一律 `unknown`（哪些是平台上的工程推到第一次更新时批量查）；本地文件导入的包记录没有平台、工程与版本。CurseForge 文件名只过 `is_safe_platform_file_name`，拼出的落点过不了 `SafeRelativePath`（`con.jar` 这类设备名）时导入照常完成，这个文件不入账，记一条 warn。
 
 导出（`petalfall-core` 的 `export.rs`、`petalfall-modpack` 的 `writer.rs`）：
 
@@ -797,27 +1154,612 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - 额外项（`extras`）只从白名单收集：`config`、`defaultconfigs`、`kubejs`、`resourcepacks`、`shaderpacks`、`options`、`saves`，存档默认不选。跳过启动器元数据目录、`.old` 备份、`session.lock`、下载没完成留下的续传分块与合并临时文件（`<文件名>.petalfall-partN`、`<文件名>.petalfall-tmp`，由 `petalfall-download` 的 `is_download_scratch` 认）、存档根下恢复备份没完成留下的临时目录（`<存档>.petalfall-restore`）、符号链接与目录联接；日志、崩溃报告、natives、版本 jar 与 JSON 不在白名单里，结构上进不了包。启动前补进模组默认设置的行不随包带走：`config` 里那三份模组默认设置在记账（工作目录的 `.petalfall/filled-options.json`，见启动前补全 `options.txt` 的一段）里有记录时，包里写的是去掉记着的、此刻仍原样是完整一行的那几行之后的内容（每条最多去掉一行，连同行尾，同样的行有几处时去掉最后一处），其余字节原样，盘上的文件不动；记账里没有的行（作者自己写的 `lang:zh_cn`）与已被人改掉的行都不动，`options.txt` 不过滤。预览报的配置大小按去掉之后算，与写进包里的一致。记账读不懂（或读盘报了不存在以外的错）时，带配置的导出照实报错（读不懂报 `json_file_invalid`，`detail.path` 是记账文件），不当成没记过，免得补的行随包带走；预览只报统计，不为它失败，按没有记账统计（配置大小按盘上的原样算）并记一条 warn（带记账的路径与原因），不然导出弹窗出不来，连不带配置的导出也发不出去；不带配置的导出不读它。
 - 落位：先写到目标旁边的临时文件，用读包的同一套代码读回来逐项比对，通过后才改名到目标位置；回读不过报 `modpack_export_check_failed`。失败或取消时临时文件已删，目标文件不动，取消宽限期满时由命令层在任务之外清掉（`ModpackExportTarget::discard`）。写成的路径记进 `ExportedFiles`。
 
+新版本检查（`petalfall-core` 的 `modpack_follow.rs`，命令 `check_modpack_update(versionId)`）：
+
+- 范围：查从平台（Modrinth、CurseForge）装来的整合包实例，按来源平台分派。没有 `modpack.json`、从本地文件导入、记录缺工程或版本 id、CurseForge 的工程或文件 id 不是数字的回 `{ "kind": "not_checked" }`，不发任何请求；前端对前三种连命令也不调，占位实例与没装好的实例同样不查（`state/queries/modpack-follow.ts` 的 `checksModpackUpdate`）。下面的请求、口径与出错几条说的是 Modrinth；CurseForge 的列表拉取、可见性与候选口径见「整合包跟随的 CurseForge 适配」，它把平台请求的失败归成 `unreachable`、检出恶意归成 `platform_malware`，不报 `mod_platform_failed`。不占实例、不登记任务；只写实例的 `subscription.json`（见下面的「记下的事」），其余文件一概不写。
+- 时机：打开实例页时由头图订阅 `modpack-update:<实例 id>`，与 Mod 更新检查（`mod-updates:<实例 id>`）同一时刻发起；整合包卡订阅同一个 key，不重复请求。跟随级别为「不跟随」时打开页面不发，要先读到整合包状态（见前端的「整合包就地更新」）。结果留在前端的资源缓存里，同一会话里再打开这个实例页不再请求（条目按最久未用被淘汰后除外），换游戏目录或这个 id 落到新实例上时丢掉（`store.ts` 的 `GAME_DIR_SCOPED_RESOURCES`、`INSTANCE_SCOPED_RESOURCES`）。整合包卡上的「检查更新」走 `reload`，总是现查。实例库卡片上的标记只看已有的结果，不为它发请求。
+- 请求：一次 `GET /project/<id>/version` 取全量原始列表，不带 `loaders`、`game_versions` 过滤：平台的标签只作预筛，没贴标签的版本不能先被平台筛掉。当前版本按 id 在列表里找；不在列表里、或在列表里而 `status` 不是 `listed` 时，经 `pack_sync/delist.rs` 的 `classify_current` 分清三种情形：按 id 直查一次（`GET /version/<id>`），取得到且属于这个工程是作者收起了，照常比较；取不到（或属于别的工程）再查一次工程（`GET /project/<id>`），工程在是这个版本没了，工程也 404 是整个工程没了，两种都回 `{ "kind": "current_missing", "checked_at_ms": … }`。版本列表本身回 404 时同样按整个工程没了处理、回 `current_missing`，不报错。404 以外的失败照实报错。只走 Modrinth 的官方接口，不接镜像。
+- 口径：候选要平台状态 `status` 为 `listed`（响应里没有这一项的不算）、带文件（转得成 `ModVersionInfo`）、发布类型被当前版本放行（`ReleaseChannel::admits`，只推同一类型或更稳定的；当前版本的类型认不出时按正式版，与 Mod 更新检查的 `current_channel` 同一口径）、发布时刻非空且严格晚于当前版本（按字符串比，与 Mod 更新检查同一口径）。当前版本的发布时刻为空时不猜，两项都为空。候选的 `game_versions` 为空或含整合包记录里的游戏版本，并且 `loaders` 为空或含实例的加载器（实例没有加载器时要求候选的 `loaders` 为空），算同一条版本线。出参 `{ "kind": "checked", "checked_at_ms": …, "newer": …, "other_line": …, "current_listed": … }`：`newer` 是线上最新的一个，`other_line` 是线外最新的一个，换了游戏版本或加载器的版本只作提示，不算这个实例的更新；版本对象是 `ModpackVersionBrief`，没有时为 null；`current_listed` 在当前版本就在列表里且 `status` 为 `listed` 时为真，只靠直查取到、或在列表里而状态不是 `listed` 时为假。
+- 记下的事（经 `pack_sync/delist.rs` 的 `record_visibility`，写进 `subscription.json`）：版本没了、整个工程没了时记下架信号（`delisted`：种类 `version` 或 `project`、版本 id、第一次看到的时刻），还没暂停时同时写暂停（`paused.reason` 为 `delisted`）；已经暂停着（不论原因）不改暂停，同一个信号已记着不刷新时刻。当前版本又是 `listed`、或作者收起而直查取得到时，清掉指向它的信号，暂停留着等玩家恢复。当前版本取得到、实例有账本、而平台此刻给的主文件 sha512 与账本记的包 sha512 不同时，记进 `modified_versions`（同一份差异记过不再写，同一版本又换了内容时换成新看到的那份）。没有要改的就不写文件，版本正常、没有订阅文件的实例不会因为检查多出这个文件。
+- 不进 5 分钟的版本列表缓存（`modversions.rs`）：缓存里存的是归一后的 `ModVersionInfo`，没有平台状态，按 `status` 过滤只能取原始的 `ModrinthVersion`。
+- 出错：实例不存在报 `version_not_installed`，`modpack.json` 读不懂报 `json_file_invalid`，平台请求失败报 `mod_platform_failed`，网络层失败另带 `detail.network`，整合包卡据此写明上次检查没连上平台。
+
+### 从其他启动器导入
+
+`petalfall-core` 的 `foreign` 模块（`foreign.rs` 与 `foreign/` 下按来源分的文件）做两件事：把 Prism Launcher、MultiMC、Modrinth App、CurseForge 客户端里的实例读成「游戏版本 + 加载器 + 游戏文件夹 + 启动设置」，复用整合包导入的落盘流程装成新实例；把 PCL、HMCL 为各版本单独保存的设置写进当前游戏目录里同名实例的 `settings.json`。来源启动器的文件只读：任何情况下都不改、不删、不移动来源目录里的东西。原版与加载器照常从落樱的下载源装，不复用来源已下载的 libraries 与 assets。
+
+| 命令 | 做什么 |
+| --- | --- |
+| `scan_foreign_launchers` | 扫各家的默认位置（不存在的跳过），每个来源一项 `{ launcher, root, instances, broken }`，`launcher` 取 `prism`、`multimc`、`modrinth_app`、`curseforge`，实例按显示名不分大小写排序。各来源在阻塞线程上并发读、互不牵连：一个来源整体读不出（库打不开、cfg 读不懂）时照样返回，`instances` 为空，`broken` 里一条记根目录与原因，不让整次失败；读不出的单个实例同样进 `broken`（原因取完整原因链），不静默丢掉 |
+| `scan_foreign_folder(path)` | 读玩家选的文件夹，按下面的顺序认；认不出报 `foreign_instance_unsupported`，列不出子文件夹以读盘错误失败；`path` 为空或不是绝对路径报 `invalid_argument` |
+| `preview_foreign_import(source)` | 导入前确认：按来源重读实例，给出将复制的普通文件数与字节、不复制的链接（`links`）、映射后的设置（`mapped`，含不迁移的项）。只读 |
+| `import_foreign_instance(taskId, gameDir, source, name)` | 长任务，导入为新实例，见下文 |
+| `preview_launcher_settings` | 当前游戏目录里各实例的 PCL、HMCL 版本设置：每个实例将写入的项（`changes`）、因已在落樱里改过而保留的项（`kept`）、读不出的文件（`broken`）。只读，不占锁 |
+| `apply_launcher_settings(gameDir, ids)` | 按此刻的盘面重算这些实例并写入，返回 `{ applied }`：实际有改动的 id，按入参顺序 |
+
+`source` 是 `{ kind: "folder", launcher, dir }`（`launcher` 只收 `prism`、`multimc`、`curseforge`）或 `{ kind: "modrinth_app", data_dir, profile }`，嵌套的键用 snake_case。`dir`、`data_dir` 去首尾空白后须非空且为绝对路径，`profile` 是 `profiles` 下的一个文件夹名，须过 `is_safe_file_name`；不合格报 `invalid_argument`，`detail` 为 `{ field, reason }`。预览与导入都按引用重读来源，不信任前端带回的解析结果。
+
+选的文件夹按这个顺序认（`foreign.rs` 的 `classify_folder`）：含 `instance.cfg` 是 Prism 系的单个实例；含 `minecraftinstance.json` 是 CurseForge 的单个实例；含 `app.db` 是 Modrinth App 的设置目录；含 `prismlauncher.cfg` 或 `polymc.cfg` 是 Prism 的数据目录，含 `multimc.cfg` 是 MultiMC 的（两种都有算 Prism）；含 `Instances` 子文件夹、或子文件夹里有 `minecraftinstance.json` 是 CurseForge；子文件夹里有 `instance.cfg` 是 Prism 系放实例的文件夹（上一级是 MultiMC 的数据目录时算 MultiMC）。
+
+**各家的格式**：
+
+| 来源 | 默认位置 | 实例与游戏文件夹 | 游戏版本与加载器 | 读的设置 |
+| --- | --- | --- | --- | --- |
+| Prism Launcher、MultiMC | Prism 是 `%APPDATA%\PrismLauncher`；便携版的数据在程序所在目录（含 `portable.txt`），要选文件夹。MultiMC 是便携程序，依次看 `%USERPROFILE%\MultiMC`、桌面与下载文件夹里的 `MultiMC`、`C:\MultiMC`、`Program Files` 下的 `MultiMC`。含全局设置文件（`prismlauncher.cfg`，旧名 `polymc.cfg`、`multimc.cfg`）的才算，实例目录取其中的 `InstanceDir`（默认 `instances`，可以相对数据目录） | 实例文件夹里 `instance.cfg` 与 `mmc-pack.json` 都在且读得懂。游戏文件夹：`.minecraft` 在且 `minecraft` 不在时用 `.minecraft`，否则用 `minecraft`；实例从未启动过时两个都还没有，仍指向 `minecraft`，按空文件夹导入 | `mmc-pack.json` 只认 `formatVersion` 1，必须有 `net.minecraft`。加载器组件 `net.fabricmc.fabric-loader`、`org.quiltmc.quilt-loader`、`net.minecraftforge`、`net.neoforged`，两个以上报不支持；`disabled` 的组件跳过；随原版与加载器带上的 `net.fabricmc.intermediary`、`org.quiltmc.hashed`（较早的 Quilt 实例用它）、`org.lwjgl`、`org.lwjgl3` 不提；其余组件列为不导入的组件（`unsupported`，名字取 `cachedName`，没有时用 uid）。原版、加载器与随附组件有 `patches/<uid>.json` 时以「<名字> 的自定义修改」列入 `unsupported`；组件清单里没有的、已停用组件的补丁不列。`InstanceType` 不是 `OneSix`（缺省或为空按 `OneSix`）报不支持 | 对应的 `Override*` 开关为真时才取：`MaxMemAlloc`（缺主名时读旧名 `MaxMemoryAlloc`）、`JavaPath`（`AutomaticJava` 为真时不取；相对路径按数据目录解析，实例不在「数据目录\实例目录\实例」这种布局里、上两级没有全局设置文件时认不出数据目录，路径原样保留，映射时按不是绝对路径不迁移）、`JvmArgs`、`MinecraftWinWidth` 与 `MinecraftWinHeight`；`LaunchMaximized` 为真、`MinMemAlloc` 有覆盖、`OverrideCommands` 开着时非空的 `PreLoadCommand`、`PreLaunchCommand`、`WrapperCommand`、`PostExitCommand`、`OverrideEnv` 开着时不是空对象的 `Env` 列为不迁移。单个值无效（开关不是 `true`、`false`，数值读不出）只把这一项列为不迁移，原因为「取值无效」，不让整个实例导入不了。`notes` 作介绍，`name` 作默认实例名（缺省用文件夹名） |
+| CurseForge | `%USERPROFILE%\curseforge\minecraft\Instances`；在客户端里改过实例根目录的，要选文件夹 | `Instances\<文件夹>\minecraftinstance.json`，游戏文件直接在实例文件夹里，复制时跳过 `minecraftinstance.json` | `gameVersion`，缺了报不支持；`baseModLoader.name`（如 `forge-36.2.22`）按第一个连字符切成加载器与版本，加载器只认 `forge`、`neoforge`、`fabric`、`quilt`，别的报不支持；版本两端的 `-<游戏版本>` 去掉后不能为空；`baseModLoader` 为 null 是原版。加载器缺版本号、`baseModLoader.name` 为空、JSON 读不懂报 `foreign_instance_invalid` | `isMemoryOverride` 为真时取 `allocatedMemory`；`javaArgsOverride`；`javaDirOverride`：是名为 `java.exe`、`javaw.exe` 的文件就用，是目录依次找 `bin\javaw.exe`、`bin\java.exe`；目录里找不到、或是别的文件时列为不迁移（键名 `javaDirOverride`）；相对路径与不存在的路径原样交给映射，按不是绝对路径或未找到不迁移 |
+| Modrinth App | `%APPDATA%\ModrinthApp`，设了环境变量 `THESEUS_CONFIG_DIR` 时也看它，含 `app.db` 的才算。旧版的 `%APPDATA%\com.modrinth.theseus`（每个实例一份 `profile.json`）不支持，新版启动时自己会转换 | `<config_dir>\profiles\<path>`：`config_dir` 是设置表里的 `custom_dir`，没设时就是设置目录。实例文件夹不在、`install_stage` 不是 `installed` 的列为读不出（另有的取值是 `minecraft_installing`、`pack_installed`、`pack_installing`、`not_installed`） | 新库（有 `instances` 表）从 `instance_content_sets`（经 `applied_content_set_id`）取 `game_version`、`loader`、`loader_version`；旧库（只有 `profiles` 表）从 `profiles` 取。加载器按小写的 `vanilla`、`forge`、`fabric`、`quilt`、`neoforge` 比，`vanilla` 是原版，别的值列为读不出 | 新库读 `instance_launch_overrides.overrides`（`java_path`、字符串数组 `extra_launch_args`、`memory.maximum`、`force_fullscreen`、`[宽, 高]` 形式的 `game_resolution`），旧库读 `profiles` 上对应的 `override_*` 列。环境变量非空、`hooks` 的三条命令（存成字符串，没设时是空串）去空白后非空时列为不迁移，两种库形的键名都写 `custom_env_vars`、`hooks.pre_launch`、`hooks.wrapper`、`hooks.post_exit` |
+
+- `instance.cfg` 与全局设置文件有两种写法：有 `ConfigVersion` 的是 QSettings 的 INI（`[General]` 段与无段都认，两端的双引号去掉，反转义 `\\`、`\n`、`\t`、`\"` 与 `\xHHHH`），没有的是旧 MultiMC 的逐行 `键=值`（反转义 `\n`、`\t`、`\#`，值含 `;`、`=`、`,` 且两端是双引号时去掉引号）。布尔认 `true`、`false`。各家的加载器版本号照样过一遍 `strip_minecraft_prefix`。
+- 游戏与加载器的版本号会拼成 `versions/<版本号>` 去读盘、装原版，也会拼进安装器的下载地址：各来源读取时都用 `petalfall_version::check_path_segment` 校验，不是单个安全路径段的报 `foreign_instance_invalid`，与整合包清单同一条规则。
+- JSON 读不懂（`mmc-pack.json`、`minecraftinstance.json`、Modrinth App 库里的启动设置、HMCL 的版本设置）时，`foreign_instance_invalid` 的原因只说出错的种类与行列（`foreign.rs` 的 `json_problem`），不带文件里的取值：serde_json 的报文在类型不对时会把读到的值整段引出，可能是路径之类的私人内容，而原因会显示在界面上、写进日志。
+- 依据：各家公开的源码与公开仓库里的真实文件。Prism 的 `MinecraftInstance.cpp`（`gameRoot()`、`registerOverride`）、`PackProfile.cpp`、`BaseInstance.cpp`、`settings/INIFile.cpp`、`Application.cpp`；Modrinth App 的 `tauri.conf.json`、`state/dirs.rs`、`state/db.rs`、`state/instances/model/launch.rs`、`migrations/` 下的迁移文件，以及它自己导入 Prism 系与 CurseForge 实例的代码（`api/pack/import/` 的 `is_valid_mmc`、`find_multimc_path`、`parse_mod_loader`）；公开整合包仓库里的真实 `minecraftinstance.json`。PCL、HMCL 的出处在下文各自那一条。
+- 没能核实的按保守做法处理：QSettings 在 Qt 5 与 Qt 6 下写非 ASCII 字符的方式（`\xHHHH` 与直接写 UTF-8 都认）；Prism 与 Modrinth App 存的加载器版本号带不带游戏版本前缀（照样去一遍）；`JavaPath` 的相对路径（按数据目录解析，解析后不在就不迁移）；`javaDirOverride` 是文件还是目录（两种都认）；`custom_dir` 后来有没有挪走（先看列在不在）；CurseForge 改过的实例根目录记在哪里（不找，靠选文件夹）。
+
+**导入流程**（`foreign/import.rs`，命令层在 `commands/foreign.rs`）：
+
+- 命令层照 `install_modpack` 写：先校验参数再登记任务，`ensure_game_dir` 核对 `game_dir`；任务里以「使用」方式核对游戏目录 → 准备（`prepare_foreign_import`）→ 以 `installing` 占住实例名、以 `inherited` 占住原版与加载器的自然版本目录（`acquire_with_bases`）→ 再查一次重名 → 记下名字、守卫与 `InstanceDirCreated` → 落盘（`import_foreign_instance`）。成功与失败的收尾同 `install_modpack`。
+- 准备不动游戏目录：按引用重读来源；校验实例名（`validate_instance_name`，与游戏版本同名按重名报）并查重（`ensure_modpack_name_free`）；来源游戏文件夹顶层有 `<实例名>.json`、`<实例名>.jar` 或 `<实例名>-natives` 时报 `foreign_instance_unsupported`，原文请玩家换一个实例名，否则复制会盖掉新实例自己的版本文件；原版与加载器的落点按导入整合包同一条规则查（`ensure_bases_usable`，被占着时报 `modpack_base_occupied`）；映射设置、排步骤表。
+- 落盘：核对游戏目录（原本不在时建好 `versions/` 后补核）→ 再查一次原版与加载器的落点 → 原子建实例目录（置位 `InstanceDirCreated`）→ 清同名的旧游玩记录 → 写未完成标记 → 记依赖版本、装原版与加载器、写以实例名为 id 的版本 JSON（`install_instance_base`，与导入整合包共用）→ 写实例设置 → 复制游戏文件 → 删掉空的 `options.txt`，不去掉其中写着游戏默认语言的行（来源的 `options.txt` 是玩家自己的设置，不是整合包作者的）→ 套新实例的默认设置（与导入整合包同一个开关，只补缺）→ 清未完成标记。
+- 实例设置：版本隔离一律 `enabled`，其余按下面的映射规则写。`mods/` 不预先建：实例已写成隔离，来源有 `mods` 时由复制建出，预先建好会让复制撞上已存在的目录。
+- 来源游戏文件夹不存在时（实例从未启动过，来源启动器还没建它）按空计划处理，复制 0 个文件，不报错。复制只看来源游戏文件夹的顶层：跳过 `logs`、`crash-reports`、`.petalfall` 与来源自己的跳过项（CurseForge 的 `minecraftinstance.json`），不分大小写；目录用 `move_copy.rs` 的 `scan_tree` 盘点、`copy_tree` 复制到实例目录下的同名处（每个文件 `sync_all`，不跟随链接），文件用 `copy_file`。符号链接与目录联接（含顶层本身就是链接的）不复制，相对来源游戏文件夹、用正斜杠的路径列进预览的 `links` 与结果的 `skipped_links`。预览与导入用同一个函数算复制计划，数出的文件与字节一致。进度按字节经 `petalfall://core-event` 报，与移动实例的复制同一形状。来源启动器正开着这个实例时，被占用的文件让复制失败并报出路径，不探测占用；不查剩余空间，空间不够时以读写错误失败，半成品照样删掉。
+- 清理与导入整合包同一套（见「长任务」第 3 条）：落盘任何一步失败都删掉建出的实例目录，并在 `InstanceDirCreated` 上记一笔；导入的 future 被丢弃或自己没删掉时，命令层沿用 `commands/modpack.rs` 的 `discard_failed_import` 与 `forget_discarded_import` 兜底。未完成标记沿用 `IncompleteKind::Modpack { task_id }`，半成品删不掉时实例库按「整合包导入未完成」显示，处理办法相同（删除后重新导入）。
+- 结果 `{ version_id, version_dir, launcher, copied_files, copied_bytes, skipped_links, ignored, missing_assets? }`：`ignored` 是没迁移的设置；不导入的组件（`unsupported`，每项 `{ kind, name }`：`component` 是组件本身不导入，`customized` 是只有对它的自定义修改不导入）只在预览里列，不并进来。
+- 不迁移的：来源的图标（封面按落樱的默认规则推导）、游玩时长、账户、来源的全局设置（只迁移实例级的覆盖项）；不写 `modpack.json`，导入的实例不算整合包实例；Mod 的来源记录（Prism 的 `mods/.index`、Modrinth App 的内容库、CurseForge 的 `installedAddons`）不转成落樱的 Mod 卷宗。Prism 系特有的组件（OptiFine 的 jar 修改、LiteLoader、自定义 patches）不导入，只在预览里列出，这类实例导入后可能缺功能。
+- 前端：任务的 `kind` 仍是 `modpack`（加类别要加数据格式号，见「长任务」），命令名 `import_foreign_instance`，去重键 `import_foreign_instance|<小写实例名>`，`metaFromSpec` 有自己的分支，`foreign_instance_unsupported` 进原样重试必然同样失败的码表。入口在实例库页头的「从其他启动器导入」；查询 key 是 `foreign:scan`、`foreign:folder:<路径>`、`foreign:preview:<来源引用的 JSON>`；选文件夹经外壳的 `pickFolder`，浏览器预览里没有这个对话框，如实拒绝。
+
+**设置映射**（`foreign.rs` 的 `map_settings`、`apply_mapped`，导入与 PCL、HMCL 迁移共用）：
+
+| 项 | 规则 |
+| --- | --- |
+| 最大内存 | 0 不迁移；否则按 512 MB 取最近的倍数（正好居中时向上），至少 1024：800 → 1024，1280 → 1536，4000 → 4096，7008 → 7168 |
+| Java | 必须是绝对路径且是存在的文件，否则不迁移 |
+| JVM 参数 | 去首尾空白，空串不迁移。数组形式的来源（Modrinth App）经 `join_jvm_args` 拼成落樱的写法：含空白、双引号、反斜杠或为空的参数用双引号括起，内部的 `\` 写成 `\\`、`"` 写成 `\"`，`petalfall_launch::split_args` 能原样切回 |
+| 窗口 | 宽高都在 `RESOLUTION_WIDTH`、`RESOLUTION_HEIGHT` 范围内才迁移，超出的不迁移；等于默认的 1280 × 720 时按不改 |
+| 全屏 | 只迁移全屏；不全屏与默认相同，按不改 |
+| 版本隔离 | 只有 PCL、HMCL 有：隔离为 `enabled`，不隔离为 `disabled`；导入新实例时不用这一项（一律 `enabled`） |
+| 介绍 | 去首尾空白，空串不迁移 |
+
+- 与落樱默认值相同的取值映射成不改：写进仍是默认值的设置什么都不变，留着的话设置迁移的预览每次都会把它列为将写入。
+- 映射时丢下的（内存为 0、Java 不在或不是绝对路径、窗口超出范围）与各家读到却不迁移的（最小内存、以最大化窗口启动、游戏参数、环境变量、启动前后命令与包装命令、PCL 强制指定的 Java、HMCL 的自定义运行目录等）都进 `ignored`，每项 `{ key, reason }`：`key` 是来源里的键名，映射时才丢下的用落樱的字段名（`SettingField` 的 serde 名：`memory_mb`、`java`、`jvm_args`、`resolution`、`fullscreen`、`isolation`、`description`）；`reason` 是种类加参数（`IgnoredReason`），前端按当前语言写成句子。
+- `apply_mapped(settings, mapped, only_defaults)`：`only_defaults` 为真时只改落樱这边仍是默认值的项（内存未设、Java 自动、JVM 参数为空或只有空白、窗口等于默认、不全屏、隔离跟随全局、没有介绍），返回因已自定义而保留的项；写入前调用方照常 `validate()`。
+
+**PCL、HMCL 的版本设置**（`foreign/pcl.rs`、`foreign/hmcl.rs`、`foreign/settings_migrate.rs`）：只针对当前游戏目录，从设置页「游戏目录」卡的「读取 PCL、HMCL 版本设置」进入；收下游戏目录、切换目录时都不自动做。
+
+- PCL：`versions\<id>\PCL\Setup.ini`，每行 `键:值`（按第一个冒号切开），没有段，重复键后者生效；按 UTF-8 读、容忍 BOM，不是合法 UTF-8 时整份算读不出。内存：`VersionRamType` 为 1（自定义）时把滑杆刻度 `VersionRamCustom` 换成 GB（刻度 ≤ 12 为 `刻度 × 0.1 + 0.3`，≤ 25 为 `(刻度 − 12) × 0.5 + 1.5`，≤ 33 为 `刻度 − 25 + 8`，其余为 `(刻度 − 33) × 2 + 16`），乘 1024 四舍五入成 MB，没有 `VersionRamCustom` 时用 PCL 的默认刻度 15（3072 MB）；0（自动）与 2（跟随全局，缺省值）不迁移。版本隔离先看 `VersionArgumentIndieV2`（`True`、`False`），没有再看旧键 `VersionArgumentIndie`（1 开、2 关，其余不迁移）。Java：`VersionArgumentJavaV2` 为 3（强制指定，PCL 存在别的文件里）列为不迁移，为 0、1、2（按规则自动挑）时不迁移也不列；没有这个键、旧键 `VersionArgumentJavaSelect` 以 `{` 开头时取其中 JSON 的 `Path`。`Path` 是 `java.exe` 所在的文件夹（`ModJava.vb` 去掉了文件名），先认它本身是文件，再依次找文件夹里的 `javaw.exe`、`java.exe`，都没有时交出 `<文件夹>\javaw.exe`，由映射报未找到。JVM 参数取 `VersionAdvanceJvm`，按追加理解，与 `jvm_args` 同义；`VersionAdvanceGame`、`VersionAdvanceRun`（启动前执行的命令）非空列为不迁移。整数或布尔值写得不合法、`VersionArgumentJavaSelect` 的 JSON 读不懂或没有路径时整份算读不出，原因写明是哪个键。PCL 没有版本级的窗口设置。依据：PCL 源码的 `Settings.vb`、`ModBase.vb`（`IniGetContent`）、`PageInstanceSetup.xaml.vb`（`GetRam`）、`ModMinecraft.vb`、`ModJava.vb`；文件编码与 `VersionAdvanceJvm` 是追加还是替换没有核实。
+- HMCL：新格式 `versions\<id>\.hmcl\config\instance-game-settings.json` 优先（HMCL 读到旧文件会迁移成它），否则读旧格式 `versions\<id>\hmclversion.cfg`；修改时间取所用的那一份。新格式只取 `overrideProperties` 里列出的属性，继承自预设的值不读（预设文件的位置没核实），不在集合里的版本隔离同样不迁移：`maxMemory`（`autoMemory` 同在集合里且为真时不迁移）、`javaType` 为 `CUSTOM` 且 `customJavaPath` 也在集合里时的路径（只切到自定义、没改路径时用的是预设里的路径，读不到；`DETECTED`、`VERSION` 列为不迁移）、`jvmOptions`、`windowType`（`FULLSCREEN` 为全屏，`MAXIMIZED` 列为不迁移）、`width` 与 `height`（两个都在集合里才迁移，四舍五入取整）、`runningDirectory`（为空即隔离，有值是自定义运行目录，列为不迁移）；`minMemory`、`gameArguments`、`environmentVariables`、`commandWrapper`、`preLaunchCommand`、`postExitCommand` 在集合里且非空时列为不迁移。旧格式：`usesGlobal` 为真时整份不迁移（仍算有设置文件）；`gameDirType`（名字或序号）为 `VERSION_FOLDER` 隔离、`ROOT_FOLDER` 不隔离、`CUSTOM` 列为不迁移；Java 认 `javaVersionType`（名字或序号）与更早的 `java` 两种写法：自定义取 `javaDir`，`DETECTED` 与 `java` 里写的具体版本号取 `defaultJavaPath`（HMCL 记下的所选 Java 的路径），它为空时列为不迁移，`VERSION` 列为不迁移；`autoMemory`（缺省为真）为假时取 `maxMemory`；`javaArgs`；`fullscreen`、`width`、`height`（0 当作没设）；`minMemory`、`minecraftArgs`、`environmentVariables`、`wrapper`、`precalledCommand`、`postExitCommand` 非空列为不迁移。两种格式里内存不大于 0 都视为没设（HMCL 改用自己估算的值）。认不出的枚举取值（`javaType`、`windowType`、`gameDirType`、`javaVersionType`）只把这一项列为不迁移，原因为「无法识别 HMCL 中的取值 X」；JSON 类型不对（如 `maxMemory` 写成字符串、`overrideProperties` 不是字符串数组）才整份算读不出。版本目录里有 `modpack.cfg` 的整合包实例在 HMCL 中总是隔离运行，这里不特殊处理，隔离只看上面的键。依据：HMCL 源码的 `LegacyGameSettingsMigrator.java`、`GameSettings.java`、`JavaVersionType.java`、`GameWindowType.java`、`HMCLGameRepository.java`。
+- 一个版本目录两家都有时取修改时间较新的一份，一样新时取 PCL；任一份读不出，这个实例整个算读不出（`read_launcher_settings`）。
+- 预览：以「使用」方式核对游戏目录后逐个实例读，只列有设置文件的，按 id 不分大小写排序。每个实例把映射结果以 `only_defaults = true` 套到当前设置的副本上，得出 `kept` 与 `changes`（去掉保留项后的映射结果；一项要改的都没有即无需写入，前端不提交它）；读不出的（来源的设置文件读不懂、读盘出错，以及这个实例自己的 `settings.json` 损坏或读不了）进 `broken`，`path` 取出问题的那个文件，原因取完整原因链，不让一个实例拖垮整份预览；其余错误（实例目录不见了、阻塞任务异常结束等）照常报出。只读，不占锁。
+- 写入：`ids` 为空或有空白项报 `invalid_argument`；`ensure_game_dir` 核对后逐个实例在 `game_dir` 下以 `modifying` 占住，按此刻的盘面重算（不信任预览结果），有改动才 `validate()` 后写 `settings.json`。遇到第一个错误即停并报错，已写的保留：重跑时那些项已不是默认值，不会重复改。PCL 里关了版本隔离的版本写成 `disabled` 后按不隔离启动，读的是游戏目录根下的 `mods`。前端写完让这些实例的设置查询失效、重读实例列表；预览的查询 key `foreign:launcher-settings` 写完失效，也随切换游戏目录失效（`GAME_DIR_SCOPED_RESOURCES`）。
+
+**Modrinth App 的库**（`foreign/modrinth_app.rs`）：`app.db` 是 SQLite（WAL 模式），用 `rusqlite` 只读打开。只读打开 WAL 库时 SQLite 会在库旁建出 `app.db-wal`、`app.db-shm`，关闭后也不删，所以分两种情形：库旁没有 `app.db-wal`（Modrinth App 没在运行）时用 `file:` URI 加 `immutable=1` 打开，不加锁、不建任何文件；有 `-wal`（它在运行）时按 `SQLITE_OPEN_READ_ONLY | SQLITE_OPEN_NO_MUTEX` 打开、`busy_timeout` 2 秒，这时两个文件本来就在，不会新建，读取时照常更新 `-shm` 的内容。检查与打开之间恰好启动 Modrinth App 时可能读到旧数据或读取报错，报错时整个来源列为读不出。依赖开 `bundled`，自带一份 SQLite：系统里没有可依赖的 SQLite，库里的 JSONB 列要 3.45 以上才读得懂（经 `json()` 取文本）；工作区本来就在编 `aws-lc-sys`、`ring` 的 C 源码，多一份不改变构建前提，第三方许可清单照常从 `cargo metadata` 生成。
+
+- 按 `sqlite_master` 认库形：有 `instances` 表是新库（2026 年 6 月起），只有 `profiles` 表是旧库，都没有报 `foreign_instance_invalid`（无法识别 Modrinth App 的数据格式）。`settings.custom_dir` 先用 `PRAGMA table_info(settings)` 看这一列在不在再读。
+- 只查上面列出的实例相关的表与列。库里另有账户表（含登录令牌），代码不查它。
+- Modrinth App 开着时库可能正被写或被锁，打不开时报 `foreign_instance_invalid`，原因末尾请玩家关闭 Modrinth App 后重试；锁冲突实际多发生在查询时，查询遇到 `SQLITE_BUSY`、`SQLITE_LOCKED`、`SQLITE_CANTOPEN` 同样带这句，不是 SQLite 库、表结构对不上的报错不带。它的库形在 2026 年改过两次（6 月删掉 `profiles` 表、改成 `instances` 等三张表，9 月加了共享的内容库），之后还可能再改：读不懂时整个来源列为读不出并写明原因，不静默跳过，要跟着维护。内容库里的文件在实例文件夹里可能是硬链接或 reflink，复制按内容读，不受影响。
+
+**数据与隐私**：不加数据格式号。实例设置只写已有字段的已有取值；未完成标记与任务的 `kind` 都沿用 `modpack`；新命令名 `import_foreign_instance` 只在旧版本里点「重试」时被拒（任务日志里有不可重放的命令），读任务日志不受影响；不写 `modpack.json`，不新增落盘文件。没有新的联网地址；读其他启动器的本机文件只在玩家发起时发生，读到的内容不外传。
+
+### 整合包就地更新
+
+把从平台（Modrinth、CurseForge）导入的整合包实例对齐到平台上的另一个版本（`petalfall-core` 的 `pack_sync/`，命令在外壳的 `commands/modpack_sync.rs`）。只动归属账本里记着的文件，账本外的文件一个字节不改。一次更新分四段：计划（目标版本、账本与盘上三方逐个落点合并，按目录的策略定下每个文件怎么处理）、暂存（下载与解出到实例的 `.petalfall/sync-staging/` 并校验）、应用（先写应用日志，再逐步同卷改名）、收尾（写账本、`modpack.json` 与更新记录，删日志）。期望状态、平台归属、回到上一版的可见性核对这些问平台的环节按来源平台分派，下面写的是 Modrinth 一侧，CurseForge 一侧见「整合包跟随的 CurseForge 适配」。
+
+前置（计划与更新共用，`task.rs` 的 `preflight`）：游戏目录以「使用」方式核对；实例要有 `modpack.json` 且来源是平台（Modrinth 或 CurseForge），没有或是本地文件导入的报 `modpack_sync_not_platform`；实例要隔离着（`resolve_working_dir` 给出 `isolated` 且工作目录就是实例目录），否则报 `modpack_sync_isolation_off`：工作目录是共用的游戏目录时，改的是别的实例也在用的文件；带着应用日志报 `modpack_sync_pending`。没有日志这一条排在问平台之前，这之前不写实例目录。
+
+**落盘**（都在实例的 `.petalfall/` 下，随实例移动与改名；导出整合包时整个元数据目录本来就跳过）：
+
+| 文件 | 内容 |
+| --- | --- |
+| `subscription.json` | 跟随级别（`none`、`prompt`；`auto` 只定义，这一版不收）、暂停（`paused.reason` 为 `rollback`、`downgrade` 或 `delisted`）、下架信号、发布后被改过的版本、见过的最晚发布时刻。没有这个文件的平台实例按「提示」，本地文件导入的按「不跟随」 |
+| `sync-state.json` | 归属账本：包记录（平台、工程、版本、包 sha512、怎么建的）与整合包里每个文件的记录 |
+| `sync-journal.json` | 应用日志：逐步的前后样子、移出与移入的位置、前后两份账本与 `modpack.json`、收尾要追加的更新记录；只在应用中途存在 |
+| `sync-history.json` | 更新记录，追加在末尾，只留最近 50 条（`HISTORY_KEEP`）；命令按新的在前交出 |
+| `sync-backups/<备份 id>/backup.json` | 一份备份的记录；换下来的文件改名存成同目录下的 `blobs/<序号>.bak`，不以 `.jar` 结尾，加载器与资源包扫描读不到 |
+
+五种都是新文件，旧版本不读，不加数据格式号。各自带格式号（`SUBSCRIPTION_FORMAT`、`SYNC_STATE_FORMAT`、`SYNC_JOURNAL_FORMAT`、`SYNC_HISTORY_FORMAT`、`SYNC_BACKUP_FORMAT`），永远是 1，要做旧版本读不了的改动就换文件名。为了以后只做加法：顶层与逐条记录都原样保留不认识的键；引擎自己的枚举存成字符串，认不出的取值（更新的版本写的）原样写回（`store.rs` 的 `Lenient`），对外的 DTO 报 `unknown`，跟随级别例外报 `prompt`（它决定要不要打扰玩家，取保守的一档）。读不懂照实报 `json_file_invalid`，不当成没有。时刻字段（`at`、`created_at`、`seen_at`、`established_at`）一律 Unix 毫秒。`subscription.json` 在进程内按路径排队改写：实例页的新版本检查不占实例，可能与更新任务同时改它。
+
+**账本与比较口径**（`store.rs`、`hash.rs`、`disk.rs`）：校验值写成 `sha1:<40 位>`、`sha512:<128 位>`、`crc32:<8 位>`（十六进制小写），按整串比；前缀认不出时原样写回，对盘时改按 sha1 算（对不上就按改过处理）。每个文件记两组值：`pack` 与 `pack_size` 是整合包声明的（远程文件的 sha1，覆盖文件的 CRC32），`written` 与 `size` 是落樱落盘后的样子；另有修改时刻 `mtime_ms`、`.jar` 与 `.zip` 的 sha1、Modrinth 文件的 sha512、工程与版本 id、来历（`provenance`：`platform`、`bundled`、`unknown`）、策略与玩家选了保持不要的 `kept_away`。落樱自己改写的文件（改写集合：根目录的 `options.txt` 与三份模组默认设置，导入与就地更新都经 `game_lang::rewrite_pack_bytes` 按设置 `follow_system_game_language` 去掉默认语言行）记改写后的值；改写后成了空文件的不放、不入账，账本里原有它时也移出，盘上那份不动。启动前往模组默认设置补的行不算玩家的改动：算这三份的校验值之前，先按工作目录 `filled-options.json` 去掉记着的行（`game_lang::without_lines`），记账读不懂照实报错；更新换上新的这三份之后，记账里对应的补行记录随之去掉（`forget_filled_lines`）。
+
+对盘快照（`disk::snapshot`）对账本与目标里的每个落点按盘上实际的写法找：逐级列目录、按 `fold_case` 不分大小写地配，先看原名再看 `<原名>.disabled`。大小与修改时刻都等于账本记的时直接取账本的 `written`，不读文件；否则读文件算。账本一方与快照用同一个毫秒口径（`disk::mtime_ms`），口径不同时只会让快路径失效。补账时玩家改过的文件 `size` 记应有大小、`mtime_ms` 记空，免得同样大小的改动被快路径当成没改。进每个目录前查 `link_guard::first_link_level`，文件本身是链接同样拦下，报 `modpack_sync_alias`：之后要在这些位置上改名，穿过链接就改到实例以外去了。`extra_mods` 数的是 `mods/` 顶层账本与目标之外的文件。
+
+**按目录的策略**（`policy.rs` 的 `policy_for`，第一段按 `fold_case` 比；是落樱内部的规则，不是发出去的格式）：
+
+| 路径 | 策略 | 含义 |
+| --- | --- | --- |
+| `mods/**`、`kubejs/**`、`scripts/**`，以及直接位于 `tacz/` 下的 `*.zip` | `managed` | 以整合包为准：玩家改过的进玩家备份后换回 |
+| `config/**`、`defaultconfigs/**`、`resourcepacks/**`、`shaderpacks/**` | `soft` | 玩家优先：玩家改过的保留，摘要里提「整合包有新版」 |
+| 根目录的 `options.txt`、`optionsof.txt`、`optionsshaders.txt`、`servers.dat` | `seed` | 只在盘上没有时放下，从不覆盖、从不删除 |
+| 其余 | `other` | 只补盘上没有的新文件，不覆盖、不删除；可执行类的不放 |
+
+`tacz/` 是 TaCZ 放枪包的目录，受管的只有直接放在它下面、以 `.zip` 结尾的枪包（`is_gun_pack_path`，扩展名不分大小写）：服务端只下发枪械数据，模型、贴图与音效要客户端本地有同一份枪包，所以以整合包为准。枪包是带 Lua 脚本的 zip，不算下文规则 3 的包目录，照规则 2 命中 `binary_header`，受管策略下的后果是先问再放。`tacz/` 下的其余路径仍是 `other`：TaCZ 自己往这里写默认枪包文件夹、`.export-state.json` 与 `tacz-pre.toml`，并在启动或 Mod 升级时重写，整合包把整个目录打进覆盖层时，这些文件按受管处理会与它来回覆盖；文件夹形式的枪包与它们分不开，一并按 `other`。发布服务器整合包时纳入的范围用的是同一条规则。
+
+账本里记的策略认不出时按 `other`，最不会伤到玩家的文件；记成 `other` 的按现行的 `policy_for` 再判一次（`LedgerFile` 的判定用策略，撤下文件的处理与启动前查缺失的受管文件都用它）：目录规则后来把某个位置收进受管时，旧版本写下的账本还记着 `other`，照它判，整合包删掉的旧枪包会留在盘上并移出账本，与新版并存。目标的任何落点被 `pack_landing::protected_landing` 认作受保护时整次拒收、不跳过，报 `modpack_sync_protected_path`（`detail.path` 是包里的落点）：就地更新两类都拒，实例自己的版本 JSON、主 jar、natives 目录，与 `saves`、`screenshots`、`logs`、`crash-reports` 下的玩家数据。
+
+**三方合并**（`planner.rs`）。D 是目标版本里的文件，L 是账本，K 是盘上；策略取 D 的，D 没有时取 L 的。「K 等于 D」比盘上与 D 落地后应有的校验值和大小（改写集合取改写之后的）；「K 改过」比 K 与 L 的 `written`、`size`；「D 变了」比 D 与 L 的 `pack`、`pack_size`。落盘写法：K 有用 K 的，否则 L 的，否则 D 的，大小写不同的同一文件既不删也不增。
+
+| 情形 | `managed` | `soft` | `seed` | `other` |
+| --- | --- | --- | --- | --- |
+| D 有，L 无，K 无 | 放入 | 放入 | 放入 | 放入；命中文件头或可执行扩展名的不放 |
+| D 有，L 无，K 有且等于 D | 只入账 | 只入账 | 只入账 | 不动，不入账 |
+| D 有，L 无，K 有且不同 | 玩家的进玩家备份，换上整合包的 | 留着，以 D 作基线入账，提「整合包有新版」 | 留着，以 D 作基线入账 | 不动，不入账 |
+| D 有，L 有，K 无（玩家删了） | 补回；选了保持不要（`kept_away`）的不补 | 同左 | 同左 | 同左，可执行类不放 |
+| D 有，L 有，K 未改，D 变了 | 旧的进整合包备份，换新的；停用着的照停用名落地 | 同左 | 不动，账本的 `pack` 换成新值 | 同左 |
+| D 有，L 有，K 未改，D 没变 | 不动 | 不动 | 不动 | 不动 |
+| D 有，L 有，K 改过 | 玩家的进玩家备份，换上整合包的 | D 变了时留着玩家的、提「整合包有新版」，玩家选了改用整合包的（`adopt_pack`）才换；D 没变时不动 | 不动 | 不动 |
+| D 无，L 有，K 无 | 移出账本 | 同左 | 同左 | 同左 |
+| D 无，L 有，K 未改 | 进整合包备份（删除） | 同左 | 留在原处，移出账本 | 同左 |
+| D 无，L 有，K 改过 | 留在原处，移出账本 | 同左 | 同左 | 同左 |
+
+停用状态跟着走：同一次被删掉或移出账本的旧文件在盘上是停用名，而新放入的文件与它属于同一个平台工程（取账本的 `project_id` 或这次的平台归属），新文件以停用名落地；旧文件的工程查不到时，同目录里本次新放入、没能和删掉的启用文件按工程配上的文件，在摘要里提「可能被重新启用」。放入或换上的平台文件与它替下的那个（同一落点的旧文件，或这次删掉、移出账本的同工程文件，Mod 换版本时文件名多半跟着变）都查得到归属、属于同一工程而发布得更早的，记为较旧，降级理由里列的就是 `mods/` 顶层这类 Mod 的名字。
+
+**平台归属**（`source_modrinth.rs` 的 `modrinth_attribute`）：要放入或换上的文件，与这次要换下、删除的账本文件（以及停用着、缺工程记录的），按 SHA-512 批量反查属于平台上的哪个工程（`POST /version_files`，每批 500 个），再按查到的工程 id 批量取名称（每批 100 个）。只有下载地址全是 `https://cdn.modrinth.com` 的文件才算平台文件、才发出它的哈希；有一个地址指向别处（GitHub、GitLab 等）就按整合包自带处理，查得到也不算。账本一侧没有地址，凡来历不是 `bundled` 的都发。任一请求没有完整成功、响应缺了要用的字段，整次报 `modpack_sync_unverified`：归属决定了哪些文件要先问玩家，查不全时不能当成「都是平台文件」放行。
+
+**需要先问的四条**（`policy.rs` 的 `GateRule`，`sniff.rs`、`probe.rs`）：放入或换上的文件里不是平台文件的，依次看：
+
+1. `mods_dir`：`mods/` 下任意深度，不论扩展名。
+2. `binary_header`：文件头是 zip（`PK\x03\x04`、`PK\x05\x06`、`PK\x07\x08`）或 Windows 可执行文件（`MZ`），且不在 `resourcepacks/`、`shaderpacks/` 下。
+3. `code_in_pack`：`resourcepacks/`、`shaderpacks/` 下的压缩包里有 `.class`、`.jar` 或 `META-INF/MANIFEST.MF`。
+4. `executable_ext`：去掉一段 `.disabled` 之后的扩展名属于可执行一类（`jar exe dll bat cmd com ps1 psm1 vbs vbe js jse wsf wsh hta lnk url msi msp scr cpl reg pif`），且不在 `kubejs/`、`scripts/` 下。
+
+命中的各出一条确认理由；`other` 策略里命中第 2、4 条的直接不放。第 1、4 条只看路径；第 2、3 条要读字节：计划时从远端按范围读（覆盖文件经 `RemotePackReader::read_entry_head` 只取条目开头，同时最多 8 个；平台反查不到的清单远程文件对它的地址发 `Range: bytes=0-7`，落在资源包、光影目录且开头是压缩包的整份下到暂存区，暂存那一步直接复用），要读的覆盖文件超过 32 个、或其中有资源包与光影目录下的条目时，先把整包下到暂存区再从本地读。资源包与光影的压缩包解进内存列目录，上限 64 MiB，超过按读取没有完整成功处理：整合包自带超过 64 MiB 的资源包或光影时这次更新报 `modpack_sync_unverified`，重试也一样。更新开工复核计划时一律先下整包、从本地读。任一读取没有完整成功，整次报 `modpack_sync_unverified`，不当成没命中放行。
+
+**确认理由与计划指纹**（`summary.rs`）：理由依次是逐个文件的内容理由（`content:<落点比较键>`）、删除过半（这次删掉加移出账本的条目数的两倍超过更新前账本里的条目数，`mass_delete`）、要下载的远程文件超过 1 GiB（`large_download`）、换了版本线（`line_change`）、降级（目标的发布时刻早于当前，`downgrade`，带降级的 Mod 名）、目标版本发布后被改过（目标在 `modified_versions` 里，`modified_after_publish`）。计划指纹 `digest` 是一段规范化 JSON 的 sha256 十六进制，只取决定盘上结果的部分：目标版本 id、包 sha512、版本线变化、玩家的三组选择（各自排序）、按落点排序的每个条目（落点、动作、进哪类备份、是否停用名落地、落地后应有的校验值），不含提示与理由，所以内容核对从「下载前」挪到「下载后」指纹不变；默认语言开关在计划与更新之间变了，改写集合落地后的样子跟着变，指纹也变。摘要里 Mod 只数 `mods/` 顶层的 jar（停用的也算），同一落点换新的、以及同一次里删掉的与新放入的属于同一工程的配成「更新」，配上的不再出现在新增与移除里；整合包自带而改了的文件计数里不含这些 Mod 与 `kubejs/`、`scripts/` 下的脚本（脚本另有计数，只数新增与换新的），免得同一个文件出现两次。
+
+**补账**（`backfill.rs`）：导入时还没有账本的老实例，第一次计划时取当初导入的那一版的期望状态逐个比盘：与应有值相同的记为没改过，不同的同样以应有值为基线入账（之后按「玩家改过」处理），盘上没有的列出来，由玩家选补回（`restore_missing`，两边都没选时也补回）还是保持不要（`keep_missing`，入账并记 `kept_away`）。只看那一版里有的文件，账本外的文件不碰、不记；`established` 为 `backfill`，`hash_source` 为 `platform_now`。补出的账本先只在内存里，更新任务在暂存之前落盘。那一版平台上已取不到时报 `modpack_sync_backfill_unavailable`，只能重新导入为新实例。
+
+**加载器与版本线**（`loader.rs`）：`line_change` 比账本的包记录与目标：游戏版本与加载器种类都同、只有加载器版本不同时随更新自动升（`LineChange::LoaderVersion`，不单独问）；种类或游戏版本不同算换线（`LineChange::Line`），出一条确认理由。加载器版本对外报去掉游戏版本前缀之后的写法（Forge 报 `47.2.0`，不报 `1.20.1-47.2.0`）。要换时在暂存之后按导入的口径装目标的原版与加载器（先记依赖版本、装完核对，`ensure_natural_versions_usable` 照样拦被占用的目录，报 `modpack_base_occupied`），把生成的实例版本 JSON 写进暂存区的 `instance.json`，由应用日志的最后一步换上。就地更新时实例目录已经在，照装会把原版或加载器的 JSON 写进实例目录盖掉它的版本 JSON，所以安装前就按算出来的自然版本 id 拒收与实例同名的（`instance_name_invalid`，`rule` 为 `duplicate`），装完再按实际落下的 id 核一遍。
+
+**暂存与应用日志**（`staging.rs`、`apply.rs`、`steps.rs`）：暂存目录是 `sync-staging/<版本 id>-<包 sha512 前 8 位>/`，里面是 `pack.mrpack` 与按落点比较键 sha1 前 16 位扁平命名的 `files/<…>.bin`：路径短，也不会被加载器或资源包扫描读到；与实例在同一个卷上，落地全靠同卷改名。同一目录在进程内排队，计划命令与更新任务共用同一份包，已有且对得上的文件不重下；每次算计划时清掉 7 天没动过的暂存目录（以目录自身的修改时刻判，带着应用日志时不清），更新成功后删掉这次的。整包按平台给的大小（有 sha1 时连同 sha1）下载，落盘后另核 sha512，不符报 `modpack_sync_pack_mismatch` 并删掉这份；远程文件带 sha1 与大小下载，失败换下一个地址，有 sha512 的落盘后另核；覆盖文件从暂存包按条目序号解出（`extract_entries_to`），解完核 CRC32 与大小；改写集合里的文件改写后覆盖暂存那份，计划之后改写结果变成「删掉」的报 `modpack_sync_unverified`。下载前按要放入的字节数核对剩余空间（`backups::ensure_space`，留 64 MiB 余量），不够时从旧到新删整合包备份、最多删到只剩一份，仍不够报 `modpack_sync_disk_space`。
+
+应用：`build_journal` 先排要删的旧文件移进备份，再换文件，再放新文件，实例版本 JSON 一步（目标写作 `:instance-json`）排在最后；删在前，整合包把某个文件换成同名目录时目录才建得出来。每步记应用前与应用后的样子（sha1 与大小）、旧文件移去的位置（`stash`）与新文件从哪来（`staged`），都相对 `.petalfall`。计划之后盘上又变了时按此刻的样子记：要删的文件已经不在就不排；要放新文件的位置上此刻有文件，照样先移进备份（计划没料到的那份进玩家备份），不直接覆盖。落地后的账本在排日志时就从暂存文件补齐 `written`、大小、sha1 与修改时刻（同卷改名不改内容与修改时刻），日志因此自带完整的 `ledger_after`；没放进来的文件（采纳、保留、未变的）不刷新记录。`run_journal` 先查全部目标的路径上有没有联接或链接，有就整次不动；再写备份记录、写日志，然后逐步改名：全程只用同卷改名，不对已有文件打开写入，每一步可以重入。收尾写 `sync-state.json` 与 `modpack.json`（改写版本 id、版本号、游戏版本、加载器、两个计数与推荐内存，导入时刻等其余字段照旧）、追加更新记录，最后删日志。之后更新任务改订阅（降级时写暂停 `downgrade`，免得之后的检查把玩家刚选的旧版本推回新版；下架信号指向别的版本时清掉；见过的最晚发布时刻取较晚的）、轮换备份。
+
+**续做与撤回**（`resume.rs`）：日志写下之后中断（进程被结束、出错），日志留着，实例进入「未完成」：启动被拒（外壳 `reserve_launch` 在核对游戏目录之后、读继承链之前调 `ensure_no_pending_apply`，报 `modpack_sync_pending`，`detail` 带 `id` 与 `to_version`），计划、更新、回到上一版与清备份同样报这个码。`finish_modpack_update` 逐步核对此刻做到了哪里：没开始、已完成、只做了前一半（换文件的一步断在两次改名之间：旧文件已进备份、新文件还在暂存处），或两次核对都对不上（`diverged`，多半是中断后被玩家改过）。`complete` 顺着做完，`revert` 倒序移回，已经到位的跳过；对不上的那一步不碰，落点移出账本，记进结果与更新记录的 `unlinked`（版本 JSON 写成 `<实例名>.json`）。`complete` 照应用的收尾写账本、`modpack.json` 与一条 `finish` 记录；`revert` 写回日志里更新前的账本（没有就删掉 `sync-state.json`，回到未建账）与 `modpack.json`，删掉这次的备份，记一条 `revert` 记录。收尾中途再断时日志还在，下次从头核对得到同样的结果，同一 id 的记录不重复追加。完成或撤回之后都轮换一次备份；完成的是一次中断的回到上一版时，同样写下暂停 `rollback`。
+
+**两类备份与轮换**（`backups.rs`）：一次更新最多写两份备份，id 为 `<更新 id>-pack` 与 `<更新 id>-player`（更新 id 是开工时刻的 Unix 毫秒）。整合包那份收要删的与整合包换新的旧文件，总会生成：它带着更新之前的账本（`ledger_before`）、`modpack.json`（`modpack_before`）、版本 JSON 的副本（`instance_json_blob`）与这次新放入的落点（`added`），回到上一版靠它，哪怕这次只加了文件；玩家那份收玩家改过而被换回的文件，没有文件就不生成。记录里文件的 `path` 与 `added` 是账本写法（不含 `.disabled`），盘上是不是停用名看 `disabled`。轮换（`rotate_backups`）：blob 已全部移回实例的（回到上一版用掉的）删掉；整合包那类按创建时刻只留最新两份（回到上一版时写的也算一份），玩家那类放满 90 天删。占用按份累计 blob 大小，整合包那类按版本列出、玩家那类只给合计；`clear_modpack_backups` 可清整合包、玩家或全部（全部连同认不出类别的与没写下记录的残留目录）。
+
+**回到上一版**（`backups.rs` 的 `rollback_target`、`rollback_journal`，`admin.rs` 的 `rollback_modpack`）：目标是换成当前版本的那次更新留下的整合包备份里最新的一份，连同同一次的玩家备份，两份的 blob 都得齐（在盘上、大小与记录相符）才给出；传入的 `backupId` 不是它报 `modpack_sync_no_backup`。`allowUnlisted` 不为真时先向平台核对上一版还看得见（取得到、属于这个工程、状态为 `listed`），看不见报 `modpack_sync_rollback_unlisted`，请求失败照实报错；为真时不发请求，离线也能回去。回去走同一套应用日志：备份里的每个文件排成「盘上此刻那份移进新写的回滚备份、备份那份移回原处」，盘上已是备份那份的不排；那次新放入、此刻仍在账本里的落点排成移走；版本 JSON 在最后；收尾写回备份记着的账本与 `modpack.json`。换下来的文件按此刻的账本分类：与账本 `written` 相同的进整合包类、其余进玩家类，两份新备份的 `origin` 为 `rollback`。做完写下暂停 `rollback`、轮换备份。已知局限：那次更新已去掉的模组默认设置补行记录补不回来，之后对盘这几份可能被判成玩家改过，结果是保留不覆盖。
+
+**占用与取消**：三个长任务（更新、回到上一版、处理中断的更新）都以「安装中」（`InstanceActivity::Installing`）占住实例，连同继承链与要换上的基底一并占住（`acquire_with_chain`）：更新取 `begin_modpack_update` 算出的目标原版与加载器的自然版本 id，回到上一版取 `rollback_bases`（还原后的版本 JSON 继承的），处理中断取 `pending_bases`（日志前后两份 `modpack.json` 各自的）。期间启动、改名、删除、补全与改 Mod 都报 `instance_busy`。任务类别都是现有的 `modpack`，`TASK_KINDS` 不加取值。更新与回到上一版在应用日志写下之前随时可以取消，1 秒内以 `cancelled` 返回，实例不动，暂存区留给下次接着用；日志写下之后不看取消，做完照常返回，中途出错报错误本身、日志留给 `finish_modpack_update`（命令层走 `run_until_applied`，不用 `TaskHandle::run` 在宽限期满后丢下主体，免得改名做到一半被截断）。处理中断的更新从一开始就有日志，全程不看取消。计划命令占「修改中」（与游戏运行兼容），登记任务只为能取消，只在要先把整包下到暂存区时推下载快照，不推步骤。清备份与设跟随级别占「修改中」、不登记任务；状态、版本表与更新记录不占实例。
+
+**命令**（`lib.rs` 的 `generate_handler!` 里 `// -- modpack sync --` 一块；`id` 是实例名，`versionId` 是平台上整合包的版本 id，嵌套对象的键与出参都是 snake_case）：
+
+| 命令 | 入参 | 出参 | 说明 |
+| --- | --- | --- | --- |
+| `modpack_sync_status` | `{ id }` | 整合包卡要的本机状态 | 不联网。绑定、当前版本、跟随级别、暂停、下架信号、未完成的更新（种类与前后版本）、回到上一版的目标、备份占用、受管 Mod（账本里 `mods/` 顶层、不是保持不要、盘上在的，经快照的快路径判改没改过；有日志时为空）。本地文件导入的照常返回，级别为 `none`；`managed_mods` 走对盘快照，`mods/` 下有联接时整条命令报 `modpack_sync_alias` |
+| `list_modpack_versions` | `{ id }` | 版本下拉，发布时刻新到旧 | 取全量原始列表（同新版本检查，不进 5 分钟缓存），只留 `listed` 且有主文件的；标出当前、同线、更新与发布后被改过的 |
+| `plan_modpack_update` | `{ taskId, id, versionId, choices? }` | 计划：条目、摘要、理由、指纹、补账结果 | 目标版本取不到报 `modpack_sync_version_unavailable`，不属于绑定的工程报 `modpack_sync_version_mismatch`，主文件缺 sha512 报 `modpack_sync_unverified` |
+| `update_modpack` | `{ taskId, gameDir, id, versionId, planDigest, confirmed, choices? }` | 结果 | 开工时照计划命令重算（内容核对一律先下整包），指纹不同或有理由没在 `confirmed` 里报 `modpack_sync_plan_changed`（`detail` 带新指纹与没确认的理由），不改用「此刻的最新」 |
+| `rollback_modpack` | `{ taskId, gameDir, id, backupId, allowUnlisted? }` | 结果 | 见上面的回到上一版 |
+| `finish_modpack_update` | `{ taskId, gameDir, id, mode }`，`mode` 为 `complete` 或 `revert` | 结果，含 `unlinked` | 没有日志报 `modpack_sync_nothing_pending` |
+| `modpack_update_history` | `{ id }` | 更新记录，新的在前 | 没有记录文件时为空 |
+| `clear_modpack_backups` | `{ id, which }`，`which` 为 `pack`、`player` 或 `all` | 清完之后的占用 | 带着日志报 `modpack_sync_pending`：日志的移出位置就在备份区里，清掉就撤不回去了 |
+| `set_modpack_follow_level` | `{ id, level }` | `null` | 这一版只收 `none` 与 `prompt`，本地文件导入的只收 `none`；设为 `prompt` 时同时解除暂停（启动前门禁与后台检查只对「自动」看暂停，选「提示」即恢复跟随，整合包卡上「提示」级别暂停时的「恢复跟随」就走这条），`none` 保留暂停 |
+
+`mode`、`which`、`level` 认不出，以及 `auto` 与本地文件导入的实例设 `prompt`，都报 `invalid_argument`（`detail { field, value }`）。三个任务命令带 `gameDir`，开工时当前游戏目录已不是它报 `game_dir_changed`。新版本检查 `check_modpack_update` 仍在 `// -- modpack --` 一块，见「导入与导出整合包」。
+
+**错误码**（core 的 `SyncError` 经 `CoreError::PackSync` 到命令边界，`commands/error.rs` 的 `code` 模块各有一个常量；原文不嵌整合包给出的文字，要点名时放 `detail`）：
+
+| 码 | 什么时候 | `detail` |
+| --- | --- | --- |
+| `modpack_sync_not_platform` | 没有 `modpack.json`；或版本表、计划、更新遇上本地文件导入的实例 | `{ id }` |
+| `modpack_sync_platform_unsupported` | 来源平台不支持就地更新；Modrinth 与 CurseForge 都已支持，现在没有路径报它，码与映射留着 | `{ platform }` |
+| `modpack_sync_isolation_off` | 实例没隔离 | `{ id }` |
+| `modpack_sync_alias` | 落点路径上有目录联接或符号链接 | `{ path }`（本机绝对路径） |
+| `modpack_sync_protected_path` | 目标要写受保护的落点 | `{ path }`（包里的落点） |
+| `modpack_sync_pending` | 带着应用日志 | `{ id, to_version }` |
+| `modpack_sync_plan_changed` | 更新开工时计划与确认时不同 | `{ digest, unconfirmed }` |
+| `modpack_sync_unverified` | 平台归属、内容核对、包或设置文件的读取没有完整成功 | `{ what }` |
+| `modpack_sync_version_mismatch` | 版本不属于绑定的工程 | `{ version_id, project_id }` |
+| `modpack_sync_version_unavailable` | 平台上取不到这个版本 | `{ version_id }` |
+| `modpack_sync_pack_mismatch` | 下载的整包与平台给的 sha512 不符 | `{ expected, actual }` |
+| `modpack_sync_backfill_unavailable` | 补账要的当初那一版取不到 | `{ version_id }` |
+| `modpack_sync_no_backup` | 没有可以回到的上一版，或传入的不是此刻的目标 | 无 |
+| `modpack_sync_rollback_unlisted` | 上一版在平台上看不见 | `{ version_id }` |
+| `modpack_sync_disk_space` | 删到只剩一份整合包备份仍不够 | `{ needed, available }` |
+| `modpack_sync_nothing_pending` | 处理中断时没有日志 | `{ id }` |
+
+**步骤键**（`petalfall-install` 的 `InstallPhase`；前端 `INSTALL_PHASES`、`PHASE_WEIGHT`、`INSTALL_PHASE_LABEL` 三处同加，否则前端读到事件就抛错）：
+
+| 键 | 出现在 | 权重 |
+| --- | --- | --- |
+| `modpack_sync_plan` | 更新：复核计划（含把整包下到暂存区与内容核对） | 1 |
+| `modpack_sync_fetch` | 更新：下载与解出到暂存区 | 10 |
+| `modpack_sync_apply` | 更新：替换实例里的文件 | 2 |
+| `modpack_sync_restore` | 回到上一版 | 2 |
+| `modpack_sync_resume` | 完成或撤回中断的更新 | 2 |
+
+更新开工按不换加载器预排 `[modpack_sync_plan, modpack_sync_fetch, modpack_sync_apply]`；复核出版本线或加载器版本变了时，经 `PhaseAnnouncer::revise` 在 `fetch` 与 `apply` 之间插入原版与加载器各步（口径同导入的 `import_plan`，可能含 `java`）。回到上一版只报 `modpack_sync_restore`，处理中断只报 `modpack_sync_resume`。
+
+### 整合包跟随的 CurseForge 适配
+
+将从 CurseForge 导入的整合包实例接入新版本检查、版本列表、就地更新与回到上一版。状态定义与解析在 `petalfall-modplatform` 的 `curseforge.rs`，核心适配在 `petalfall-core` 的 `pack_source_curseforge.rs`、`pack_desired_curseforge.rs`、`pack_fetch_curseforge.rs`，由 `modpack_follow.rs` 与 `pack_sync/` 按来源平台分派。服主侧导出仍只支持 `.mrpack`、不接社区镜像、清单中 `required: false` 的可选文件维持不装；Mod 页与发现页的 CurseForge 版本列表继续走 `to_version_info`，下面的状态判定只用于整合包跟随。
+
+**状态判定表**（`petalfall-modplatform` 的 `curseforge.rs`：`file_status` 常量、`CLASS_MODPACKS = 4471`、`CurseForgeFileState`、`CurseForgeFile::state()`）：`CurseForgeFile` 解析 `fileStatus` 与 `isAvailable`，`CurseForgeMod` 解析 `status` 与 `isAvailable`（工程级只看 404 与 `isAvailable`，不按工程状态码分支）。数值按 CurseForge 官方 `FileStatus` 定义写入，其中检出恶意、已删除、已归档与审核中等野外罕见状态尚未在真实接口实测，字段缺失一律按不可用兜底。判定按以下优先顺序执行：
+
+| `fileStatus` | `isAvailable` | `CurseForgeFileState` | 用途 |
+| --- | --- | --- | --- |
+| `6`（`MALWARE_DETECTED`，检出恶意） | 任意（含缺失） | `Malware` | 按吊销处理，单列报告，不当候选 |
+| `7`（`DELETED`，已删除）或 `8`（`ARCHIVED`，已归档） | 任意（含缺失） | `Withdrawn` | 下架信号，不当候选 |
+| `4`（`APPROVED`，已批准）或 `10`（`RELEASED`，已发布） | `Some(true)` | `Usable` | 正常可用，可作候选与平台引用 |
+| 其余取值或字段缺失（含 `4`/`10` 但 `isAvailable` 不为 `Some(true)`） | 任意 | `Unusable` | 不当候选，也不算下架 |
+
+**新版本检查与版本列表（不下推加载器）**（`pack_source_curseforge.rs`、`modpack_follow.rs`、`pack_sync/admin.rs`、`pack_sync/delist.rs`）：
+
+- 列表拉取：首轮调用 `client.mod_files(mod_id, None, None)`，不下推加载器与游戏版本，避免平台筛掉未贴标签的版本（每页 50、最多翻 10 页）。结果被截断（`truncated`）时，改按当前版本线的游戏版本再取一次 `mod_files(mod_id, None, Some(游戏版本))`（仍不下推加载器）；仍截断则归类为连不上（`UnreachableReason::Incomplete`）。原始列表按 `(base_url, mod_id)` 在进程内缓存 5 分钟（`PACK_LIST_TTL`），不复用 `modversions.rs` 那份不含状态的 `ModVersionInfo` 缓存。
+- 当前版本可见性：列表请求回 404 视作整个工程已撤下；当前文件在列表里时看其 `state()`，不在列表里时经 `client.mod_file(mod_id, current)` 按文件 id 直查一次——取不到或为 `Withdrawn` 算版本下架，为 `Malware` 返回 `PlatformMalware`（整合包卡显示停用说明），其余状态视作作者收起了旧版本（不算下架，照常比较新版本）。
+- 候选筛选：只收 `state() == Usable` 的文件；发布类型不比当前版本更不稳定（1 为 Release、2 为 Beta、3 为 Alpha，缺失按 Alpha）；按 `fileDate` 用 RFC 3339 解析时间戳比新旧（不比文件名，解析失败的不当候选；同一发布时刻取文件 id 较大的）；经 `normalize_curseforge_game_versions` 拆出游戏版本与加载器标签做版本线预筛（某维标签为空时不排除），标签对不上的较新文件记为 `other_line`（只作提示）。
+
+**清单归一与补账**（`pack_desired_curseforge.rs`、`pack_sync/task.rs`、`pack_sync/backups.rs`、`pack_sync/model.rs`）：
+
+- 目标整合包本体：先经 `mod_file` 查文件对象的 `state()`，更新目标用途（`DesiredPurpose::Target`）要求 `Usable`，检出恶意或其余非可用状态直接报 `pack_file_unavailable`，不转为先问玩家。本体下载地址沿用导入路径（文件对象直链、download-url 端点、开关打开时探测拼出的 CDN 地址，都拿不到时查认领副本，仍缺报 `distribution_blocked`），经远端范围读取读包尾中央目录与 `manifest.json`，由 `PackManifest::parse_curseforge` 解析版本线与推荐内存。覆盖层条目按中央目录里的 CRC32 与大小入期望状态（来源类别为整合包自带，覆盖层里的 `.jar` 与 `.zip` 标记待算 SHA-1）。
+- 清单引用文件：经 `CurseForgeIndex::fetch`（已在 `modpack.rs` 放开为 `pub(crate)`）每批 200 调用 `POST /v1/mods/files` 与 `POST /v1/mods`，按工程大类经 `locate` 定落点，连同大小、SHA-1 与 `FileFetch::CurseForge` 写入期望状态。CurseForge 接口不提供 SHA-512，暂存下载校验完成后本地计算 SHA-512 写入账本。
+- 引用状态按用途区分：`DesiredPurpose::Target` 下，任何非 `Usable` 的被引用文件一律报 `pack_file_unavailable` 使计划失败、实例不动；补账用途（`DesiredPurpose::Backfill`）容忍已被归档或不可用的历史引用文件（文件已在盘上，照常入账），但检出恶意仍失败、批量响应缺该文件报 `missing`。回到上一版的可见性核对（`backups.rs` 的 `target_visible`）按平台分派，CurseForge 侧检查目标文件仍可用。
+
+**受限文件接进更新任务（更新任务只认 SHA-1）**（`pack_fetch_curseforge.rs`、`pack_sync/staging.rs`）：
+
+- 下载阶段对 `FileFetch::CurseForge` 调用 `curseforge_fetch_plan`：落点被整合包覆盖层同名盖住的直接跳过，不拼地址也不探测；文件对象自带直链或 download-url 端点给的地址照常挂 CurseForge CDN 凭据；设置 `download_restricted_curseforge_files` 开着时，经 `curseforge_fallback_url` 拼出并探测的 CDN 地址不挂凭据。
+- 上述途径都拿不到地址时查询认领副本：与导入允许退回 32 位文件指纹不同，**更新任务只在平台给出了 SHA-1 时接受认领副本**，没有 SHA-1 的受限文件不查认领副本、直接进入受限清单。仍有缺漏时整批报 `distribution_blocked`（实例不动）；已认领的副本经 `place_claimed` 复制进 `.petalfall/sync-staging/` 暂存区，不直接写入实例目录。
+- 前端手动下载与认领弹窗（`BlockedFilesModal`）新增「从失败的整合包更新任务打开」来源，底栏按钮改为「重新更新」，认领完成后按原参数重排更新任务。
+
+**错误归类与前端提示**（`modpack_follow.rs`、`commands/error.rs`、`app/src/copy/pack-source.ts`）：
+
+- API 侧的密钥缺失、被拒与平台故障由适配归类为 `UnreachableReason` 随检查结果返回（`ModpackUpdateCheck::Unreachable { checked_at_ms, reason }`），不改既有全局错误码：
+
+| 来源失败 | `UnreachableReason` |
+| --- | --- |
+| `CurseForgeKeyMissing`（无 API 密钥） | `key_missing` |
+| API 主机返回 HTTP 401 或 403 | `key_rejected` |
+| API 主机返回 HTTP 429 | `rate_limited` |
+| API 主机返回 HTTP 5xx | `server_error` |
+| 传输层失败与超时（`Http`） | `network` |
+| 响应解析失败（`Json`）或按游戏版本重取后仍截断 | `incomplete` |
+
+- 当前版本在平台被标为检出恶意时返回 `ModpackUpdateCheck::PlatformMalware { checked_at_ms, version_id }`。
+- 新增错误码 `pack_file_unavailable`（`CoreError::PackFileUnavailable`，`detail` 为 `{ platform, project_id, file_id, state }`，`state` 取 `malware`、`withdrawn`、`unusable`、`missing`），用于目标或引用文件不可用时阻断更新计划。
+- 前端放开 CurseForge 实例的整合包卡与版本检查，文案集中在 `app/src/copy/pack-source.ts`：`key_missing` 与 `key_rejected` 统一提示未能连接 CurseForge、更新落樱后可能恢复（未内嵌密钥的构建打开 CurseForge 实例正常显示该提示，不报错不崩溃）；`pack_file_unavailable` 说明该版本引用了平台上已经不可用的文件；`platform_malware` 在整合包卡上显示停用说明。
+
+### 整合包启动前自动对齐、平台链接与吊销列表
+
+在整合包就地更新基础上，接入启动前自动检查与对齐、「自动」跟随级别、平台链接订阅与维护者吊销列表。本节涵盖的新文件与可选字段均不增加数据格式号。
+
+**启动入口的「检查中」状态与会话之前的卡**（`app/src/launch/launchView.ts`、`app/src/state/store.ts`、`app/src/state/pack-gate.ts`、`app/src/launch/useLaunch.ts`、`app/src/launch/PackGateDialog.tsx`）：
+
+- 启动视图：`LaunchView` 新增 `{ kind: "checking"; since: number }`，在 `launchView()` 中排在多会话分支（`sessionOf`）之后、`installing` 之前；接进全部按 `kind` 分支的入口与页面组件（`LaunchCapsule`、`InstanceAvatar`、`Sidebar`、`CommandPalette`、`CardStatus`、`RecentStrip`、`Hero`、`OverviewTab`、`CrashTab`、`pages/instance/model.ts`、`pages/instance/index.tsx` 与 `useLaunch.ts`）。`LaunchEntry` 补 `skipCheck()`、`cancelCheck()` 与 `hint: string | null`。
+- 状态编排：`LauncherState` 新增 `packChecks` 与 `packEntryHints`（检查不是游戏会话，不占游戏进程）。`requestLaunch` 在多开准入与账户检查之后、`startLaunch` 之前，对带有平台与工程 id 的整合包实例写入 `packChecks[id]` 并调用 `pack_gate_check(id, "full")`；同一实例已在检查中直接返回（重入保护），取消或跳过检查（`skipPackCheck` 改调 `local_only`）靠递增 token 丢弃过期回音。
+- 预取与联网记忆：首次实例列表读到后与打开实例页时由 `pack_gate_prefetch` 后台预查「自动」实例（只做 latest、不出计划，并顺带补取过期的吊销列表）；外壳 `PackGateCache` 保留 10 分钟（`PREFETCH_FRESH`）预取结果与 20 分钟（`UNREACHABLE_MEMO`）平台连不上记忆；网络由离线恢复在线时调 `pack_gate_forget_unreachable` 清空记忆；平台连不上的通知按平台每次运行只发一次。
+- 门禁判定与预算（`crates/petalfall-core/src/pack_gate.rs`）：首字节预算 3 秒（`GATE_FIRST_BYTE_BUDGET`）、latest 总计 5 秒（`GATE_LATEST_BUDGET`，单次请求不退避重试 `max_attempts: 1`）、有新版本后的计划与来源信号核对总计 15 秒（`GATE_PLAN_BUDGET`，超时按「没能核对」照常启动当前版本）。判定按固定优先顺序执行：吊销命中或已记平台检出恶意 → `Blocked`；下架未确认或超过 7 天确认期（`TAKEDOWN_ACK`）→ `Takedown`；确认期内 → `Proceed(TakedownAcknowledged)` 并在入口下方留一行提示；非「自动」、已暂停或远程开关生效 → `Proceed`（开关生效带 `UpdatesPaused`）；`LocalOnly` 模式到此为止；否则按缓存、记忆期或限时拉取检查新版本、24 小时发布延迟（`DEFER_AFTER_PUBLISH`）、计划与来源信号。放行时在 `subscription.json` 记下 `launched_version_id`。
+- 会话之前的卡与续接：`state/pack-gate.ts` 外部小容器（`askPackGate`）同一时刻只挂一张卡，挂载在 `AppShell.tsx` 的 `CreateInstanceMount` 旁，绘制三种卡：`confirm`（展示确认理由与差异摘要，可选更新并启动、按当前版本启动或取消）、`takedown`（按是否用该版本启动过 `launched_version_id` 区分普通警告与带微软账户安全页链接的安全提示，选「仍然按现有文件启动」调 `pack_gate_acknowledge_takedown` 记 7 天）、`blocked`（**不提供「仍然启动」**；版本吊销且可回滚时允许回到上一版，工程吊销只能转成普通实例）。结论为 `Update` 或玩家确认更新时排更新任务并在 `TaskMeta` 带上 `launchAfter`（保留 `quickPlay` 直达目标），任务落地后以 `local_only` 复核并接着启动；更新任务失败通知提供「重试」「按当前版本启动」「查看详情」。
+
+**「自动」级别、来源信号与转成普通实例**（`crates/petalfall-core/src/pack_signals.rs`、`pack_follow.rs`、`pack_detach.rs`、`pack_sync/store.rs`）：
+
+- 绑定扩展字段：沿用 `Subscription` 既有的 `auto_consent`、`delay_24h` 与 `extra`，为 `AutoConsent` 补 `author_ids: Vec<u32>`（CurseForge 作者 id 升序）并与 `OwnerSnapshot` 桥接，为 `Subscription` 补可选字段 `takedown_ack_until_ms`、`launched_version_id`、`platform_malware_version_id`。
+- 开启「自动」确认页（`app/src/pages/instance/follow/`）：由 `auto_follow_preview` 返回工程事实、归属、版本、按来源类别分开统计的文件数、先问项与规范化 JSON 的 SHA-256 `digest`。确认页由宿主绘制、不可跳过、没有「以后不再询问」，展示风险说明与「新版本发布满 24 小时再自动应用」勾选项；`enable_auto_follow` 重算预览核对 `digest`，不符报 `pack_preview_stale`，通过后落盘确认时刻、归属快照与延迟选项。
+- 来源信号（`pack_signals.rs`）：自动更新核对计划时追加三项判定——新引入依赖工程创建不足 `NEW_PROJECT_DAYS`（30 天）或下载量低于 `SMALL_DOWNLOADS`（1000）出 `ConfirmReason::NewDependency`；Modrinth 新版本 `author_id` 未在更早版本上传者中出现出 `ConfirmReason::NewUploader`；归属（Modrinth 的 `team`/`organization`，CurseForge 的 `author_ids` 集合）与快照不同或老绑定缺快照时，直接将跟随级别降回「提示」并报 `OwnershipChanged`。任一核对请求未完整成功按「没能核对」放行当前版本。
+- 转成普通实例（`pack_detach.rs`）：在实例 `modifying` 锁内先停用账本里的受管 Mod（`set_mods_enabled`），再将 `modpack.json`、`subscription.json` 与账本文件移进 `<实例目录>/.petalfall/detached/<Unix 毫秒>/`（移动中途失败把已移文件移回）；完成后实例不再识别为平台整合包。
+
+**维护者吊销列表与远程总开关**（`crates/petalfall-core/src/revocation.rs`、`app/src-tauri/src/revocation.rs`、`.github/workflows/revocations.yml`）：
+
+- 格式与兼容读法：UTF-8 JSON 文件 `revocations.json`（上限 1 MiB，`REVOCATION_MAX_BYTES`）配同名签名 `revocations.json.sig`（两层 base64 包装的 minisign 签名，上限 4 KiB，`REVOCATION_SIGNATURE_MAX_BYTES`）。顶层需满足 `format == "petalfall-revocations"`、`serial` 为正整数、`issued_at` 与 `entries` 数组（忽略不认识的顶层键，顶层不合规则整份拒收并沿用缓存）。条目支持 `project`、`version`、`file`（`sha1`、`sha512` 至少一栏，任一匹配即命中）与 `switch`（`stop_auto`、`stop_apply`、`stop_source` 须带 `platform`，按语义化版本闭区间 `[from, to]` 生效，省略或解析不了的版本端按不设限）。不认识的 `kind` 整条跳过并记 warn；认识种类里不认识的 `action` 按最严处理（`project`/`version`/`file` 按 `block`，`switch` 按 `stop_apply`）；缺必需字段或畸形哈希跳过并记 warn。匹配先后为工程、版本、文件哈希。
+- 三级远程开关：`stop_auto` 停「自动」级别与开启自动跟随；`stop_apply` 停一切新的计划、更新与续做完成（报 `pack_updates_suspended`），回滚照常可用（目标被吊销时仍拒绝），中断续做只允许「移回」；`stop_source` 按平台停用该来源适配的检查与应用。
+- 公钥、验签与防回放：所有通道共用测试版与正式版的发布公钥（`.github/release-updater.pub`，密钥号 `aeeab33bdc36d624`，`revocation_public_key()` 取 `channel_pubkey(Channel::Stable)`），使用 `minisign_verify::PublicKey::verify` 同时校验正文与全局签名（接受 `Ed` 与 `ED` 算法标记），不复用只验头部的 `verify_head`。签发命令不带 `--app-version`，可信注释按 tab 分隔的 `键:值` 解析（忽略未知键），要求 `file` 键恰好出现一次且等于 `revocations.json`——与自更新清单签名要求恰好一个 `version:` 互相隔离。本机保存见过的最高 `serial` 的原始字节与签名，首次加载重验；新取到的 `serial` 低于缓存则按回放拒收并记日志，等于缓存只刷新拉取时刻。
+- 分发地址与拉取时机：按顺序问三处地址（`REVOCATION_ENDPOINTS`），签名在同名加 `.sig`，任一处取到并验过即止：
+  - `https://petalfall.org/updates/revocations/revocations.json`
+  - `https://petalfall-dl-cn.oss-cn-hangzhou.aliyuncs.com/revocations/revocations.json`
+  - `https://github.com/ShinoyukiMiyako/Petalfall/releases/download/revocations/revocations.json`
+  拉取共用门面 HTTP 客户端并跟随联网代理，不受自更新 `check_updates` 开关控制；缓存超过 24 小时（`REVOCATION_REFRESH_AFTER`）时在启动前检查或预取中限时 3 秒（`REVOCATION_FETCH_BUDGET`）补取，取不到时沿用缓存。「设置 · 关于」通过 `revocation_status` 展示安全列表更新日期。发布流水线 `.github/workflows/revocations.yml` 配合 `.github/scripts/revocations.mjs` 与契约测试 `.github/scripts/revocations.test.mjs`，校验 `serial` 严格递增、签名不含 `--app-version`、仅在 `release-signing` 环境拿私钥且三处地址与客户端逐字一致。
+
+**平台链接订阅、包哈希校验与窗口拖放**（`crates/petalfall-core/src/pack_link.rs`、`crates/petalfall-core/src/modpack.rs`、`app/src-tauri/src/drop.rs`、`app/src/shell/file-drop.ts`）：
+
+- 链接解析与校验：`parse_pack_link` 只认 `https://` 下的 `modrinth.com`、`www.modrinth.com`、`curseforge.com`、`www.curseforge.com` 整合包工程页与版本/文件页路径（非整合包路径报 `not_modpack`）；平台主机用 http 报 `not_https`，其他主机不论 http 还是 https 都报 `unknown_host`（缺了 `#petalfall-key=` 的服务器整合包订阅链接，包括局域网 http 地址，也落在这里，界面据此提示向服主索取完整链接），http 与 https 以外的协议报 `not_https`。识别片段 `#petalfall-pack=<32 位十六进制>`（包文件 SHA-512 前 16 字节，`PACK_HASH_PREFIX_BYTES = 16`），格式不对报 `bad_pack_hash`；带 `#petalfall-key=` 的 http 或 https 链接（含带端口的局域网地址）先于主机与端口判定识别为签名订阅，报 `signed_subscription`（订阅弹窗据此转到签名订阅的确认页）；其余片段忽略。`resolve_pack_link` 解析工程与版本事实（Modrinth 走 `project` / `project_version`，CurseForge 走 `mod_by_slug(CLASS_MODPACKS, slug)` / `mod_file`），短名解析出的标 `resolved_from_slug`（界面提示「请与服主核对」）。`pack_version_link` 为整合包卡生成版本链接，账本有包 SHA-512 时附带 `#petalfall-pack=` 片段。`install_modpack` 新增可选参数 `expectedPackHash`，下载整包后、写任何实例文件前核对 SHA-512 前缀，不符报 `pack_hash_mismatch` 并删缓存；Modrinth 在预览阶段即先算出 `pack_hash_matches`，不符时直接停下并禁用安装。
+- 订阅入口与窗口拖放：实例库页头新增「订阅整合包」按钮，打开 `SubscribeDialog`；已有同工程实例时提供「让现有实例跟随」与「另建一个」二选一，新装一律先开发现页详情并挂载 `SubscribeFacts` 展示工程 id、创建时刻、下载量、团队/组织与完整网址（工程链接导入后通知引导开启「自动」，版本链接保持「提示」）。路由 `library` 新增 `subscribe?: string`，`discover` 新增 `subscribe` 上下文。窗口拖放 `DropContent` 新增 `PackLink { url }`（非文件、非外置登录链接且去空白后为允许四个主机的 `https://` 链接），拖入提示「松开以订阅整合包」，松开后路由至 `{ page: "library", subscribe: url }`。
+
+**发出后不能改的格式与磁盘布局补充**（接「发出后不能改的格式」与「磁盘布局」，均不加数据格式号）：
+
+- 发出后不能改的格式新增两项：吊销列表格式 `petalfall-revocations`、三个分发地址（`REVOCATION_ENDPOINTS`）、签名规则（不带 `--app-version`、可信注释 `file` 键唯一且等于 `revocations.json`）与验签公钥（复用发布公钥 `aeeab33bdc36d624`）；版本链接片段 `#petalfall-pack=<32 位十六进制>`。
+- 数据目录新增 `<数据目录>/revocations/`：`list.json`（原样字节）、`list.json.sig`（原样签名）、`fetched.json`（`{"fetched_at_ms": <Unix 毫秒>}`），原子写。
+- 游戏目录的实例 `.petalfall/` 新增 `detached/<Unix 毫秒>/`：转成普通实例时移出的 `modpack.json`、`subscription.json` 与账本文件。
+
+**IPC 命令、错误码与禁词守卫**（命令在 `app/src-tauri/src/lib.rs` 分为 `// -- pack_gate --`、`// -- pack_follow --`、`// -- revocation --` 三块，前端封装在 `app/src/ipc/pack-gate.ts`，假后端在 `app/src/ipc/mock/handlers/pack-gate.ts`）：
+
+| 命令 | 分块 | 职责与占用 |
+| --- | --- | --- |
+| `pack_gate_check(id, mode)` | `pack_gate` | 补取过期吊销列表，结合缓存、记忆期与门禁规则返回 `PackGateVerdict` |
+| `pack_gate_prefetch(ids?)` | `pack_gate` | 后台预查「自动」实例（`ids` 为空时查当前游戏目录全部「自动」实例）并顺带补取吊销列表 |
+| `pack_gate_forget_unreachable()` | `pack_gate` | 清空平台连不上记忆期（网络由离线转在线时调用） |
+| `pack_gate_acknowledge_takedown(id)` | `pack_gate` | 记下 7 天下架确认期并返回到期 Unix 毫秒 |
+| `revocation_status()` | `revocation` | 返回当前本机已验签安全列表的 `serial`、`issued_at`、`fetched_at_ms` |
+| `resolve_pack_link(url)` | `pack_follow` | 解析并向平台核对整合包工程/版本链接，返回 `PackLinkPreview` |
+| `pack_version_link(id)` | `pack_follow` | 生成带可选 `#petalfall-pack=` 片段的版本链接 |
+| `auto_follow_preview(id)` | `pack_follow` | 返回开启「自动」确认页所需的工程事实、先问项与摘要 `digest` |
+| `enable_auto_follow(id, digest, delay24h)` | `pack_follow` | 核对 `digest` 与 `stop_auto` 开关后开启「自动」级别并记归属快照 |
+| `set_auto_follow_delay(id, delay24h)` | `pack_follow` | 切换「新版本发布满 24 小时再自动应用」开关 |
+| `detach_modpack(id)` | `pack_follow` | 占实例 `modifying` 锁，停用受管 Mod 并将整合包记录移入 `.petalfall/detached/` |
+
+| 新增错误码 | 触发时机 | `detail` |
+| --- | --- | --- |
+| `pack_link_invalid` | 整合包链接不合法、非整合包路径或进阶档链接 | `{ url, reason }`（`not_url` / `not_https` / `unknown_host` / `not_modpack` / `unrecognized` / `bad_pack_hash` / `signed_subscription`） |
+| `pack_hash_mismatch` | 导入时下载的整包 SHA-512 前缀与链接片段不符 | `{ expected, actual }` |
+| `pack_updates_suspended` | 远程开关暂停自动更新、更新应用或对应来源平台 | `{ scope, platform }`（`scope` 为 `auto` / `apply` / `source`） |
+| `pack_preview_stale` | 开启「自动」时确认的预览与当前远端状态不同 | `{ id }` |
+| `pack_revoked` | 更新或回滚目标命中维护者吊销列表 | `{ id, scope }`（`project` / `version` / `file`） |
+
+文案守卫（`app/src/copy/copy-lint.test.ts`）同时限定 `AUTO_FOLLOW_COPY`、`PACK_LINK_COPY` 与 `PACK_GATE_COPY.confirm*` 中不得出现「已过审」「已验证」「安全」（下架安全提示与吊销拦截卡涉及账户安全，不在此列）。
+
+### 整合包订阅进阶档：自托管签名清单
+
+在平台整合包对齐引擎与启动前门禁之上，增加由服主自托管并签名的整合包来源（`petalfall-sync`）及内置发布工具。引擎复用既有 `pack_sync/` 对齐流程、`modpack` / `modpack_export` 任务类别与实例 `Installing` / `Modifying` 占用，不新增 `Syncing` 占用、不改动九阶段启动表、不修改外壳自更新验签（`app/src-tauri/src/commands/update_head.rs`），也不增加数据格式号。
+
+**公开格式定稿（接「发出后不能改的格式」，发出后不可撤回）**：以下格式面向服主托管空间、订阅链接与密钥备份文件，已发出的客户端按发出时的规则解析，后续只能做旧版本忽略的加法或靠能力名引入新语义（实现见 `crates/petalfall-base/src/minisign.rs`、`crates/petalfall-modpack/src/sync_manifest.rs`、`crates/petalfall-core/src/pack_signed/{link,publisher_store}.rs` 与 `crates/petalfall-core/src/revocation.rs`）。
+
+- 清单 `manifest.json`：UTF-8 JSON 对象，整份上限 `MAX_MANIFEST_BYTES`（8 MiB）；不认识的键一律忽略，新能力只通过 `requires` 声明。违反以下任意一条时整份拒收：
+  - 顶层必填：`format` 恒为 `"petalfall-sync"`；`requires` 为非空字符串数组且必须含 `"sync@1"`（当前版本认识 `sync@1` 与 `tacz@1`，见 `SYNC_CAPABILITIES`；出现不认识的能力名时整份不应用，报 `NeedsNewerLauncher { capabilities }`）；`pack.id` 须匹配 `^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$`，`pack.name` 为 1 到 64 字符且不含控制字符；`release.epoch` 与 `release.serial` 为 `1..=9007199254740991`（2^53 - 1）整数，比较版本先后先比纪元再比序号；`game.minecraft` 为单个安全路径段；`files` 为数组（允许为空）。
+  - 顶层可选：`pack.summary`（不超过 500 字符）、`pack.homepage`（http/https、无用户信息，只展示不访问）；`release.version`（不超过 64 字符）、`release.published_at` 与 `release.valid_until`（RFC 3339；过期时不应用本清单变化，按本地版本启动并提示）、`release.notes`（不超过 4000 字符）；`game.loader`（`fabric` / `quilt` / `forge` / `neoforge` 加安全路径段版本）；`recommended.memory_mb`（1 到 262144）与 `recommended.java_major`（8 到 64），**不接收任何 JVM 参数文本**；`hosts`（不超过 32 个小写主机名或 IP 字面量，不带协议、端口与路径）；`files_base`（http/https、无用户信息/查询串/片段，路径以 `/` 结尾）；`groups`（不超过 32 项，`id` 匹配 `^[a-z0-9-]{1,32}$` 且不重复，`name` 1 到 32 字符，`summary` 不超过 200 字符，`default` 默认 `false`）；`servers`（不超过 16 项，`name` 1 到 64 字符，`address` 须通过 `parse_server_address`）；`backup_keys`（不超过 4 个公钥）；`next_key`（单个公钥）；`retired`（布尔，默认 `false`）；`moved_to`（http/https、无用户信息与片段）；`offline`（`"launch"` 默认或 `"ask"`，读自最近一份验过的清单，用于控制离线取不到清单时直接按本地启动或先问玩家，不允许禁止启动）。
+  - `files[]` 每项：`path` 须通过 `SafeRelativePath`、核心受保护路径判定（`pack_landing::protected_landing`）且按大小写折叠（`fold_case`）不可重复；第一段属于 `SYNC_ROOT_DIRS`（`mods`、`config`、`defaultconfigs`、`kubejs`、`scripts`、`resourcepacks`、`shaderpacks`、`tacz`）时至少两段，其中 `tacz/` 下的路径还要求 `requires` 声明 `tacz@1`，没声明的拒收（`DIR_CAPABILITIES`；`tacz` 是后加进白名单的，更早的版本不认识它，声明了能力它们才报 `NeedsNewerLauncher`，而不是把清单判成不合规）；整条路径恰为 `SYNC_ROOT_FILES`（`options.txt`、`optionsof.txt`、`optionsshaders.txt`、`servers.dat`）之一时只能一段且 `policy` 必须显式写为 `soft` 或 `seed`；其余路径一律拒收。`sha256` 必填（64 位小写十六进制），`sha1` 可选（40 位小写十六进制），`size` 必填（`0..=4294967296`），`downloads` 最多 4 个（http/https、无用户信息，主机须落在「清单自身主机 ∪ `hosts` ∪ 平台主机」内，为空时必须有 `files_base`），`policy` 默认 `managed`，`group` 须引用 `groups` 中存在的 `id`。`curseforge` 可选，为对象 `{ project, file, restricted }`：`project` 与 `file` 是 CurseForge 的工程号与文件号（至少为 1 的整数），`restricted` 缺省为 `false`、为 `false` 时不写出，为 `true` 表示作者不允许第三方分发、下载地址是按文件编号拼出的；带 `curseforge` 的文件必须有非空的 `downloads`。这个键是后加的，没有它的旧版本按「不认识的键」忽略，不为它声明新的能力。
+- 签名与可信注释：签名地址为清单地址路径末尾加 `.minisig` 并保留原查询串；正文为 minisign 原生四行文本，上限 `MAX_SIGNATURE_TEXT`（4096 字节），签清单原始字节；**只接受预哈希签名（算法标记 `ED`），旧式 `Ed` 签名一律拒收**（`SignatureError::LegacyAlgorithm`）。不可信注释固定为 `untrusted comment: petalfall-sync signature`（私钥文件为 `untrusted comment: petalfall-sync secret key`）。可信注释写成 tab 分隔的 `键:值`：`format:petalfall-sync\tpack:<pack.id>\tepoch:<纪元>\tserial:<序号>`；解析端经 `trusted_fields` 按键读取，任一键重复或任一段不含冒号即报错，上述四键必须齐备且与验签后的清单逐字相等，忽略其余未知键。
+- 文件内容寻址：服主自托管文件地址为 `files_base` + `sha256` 前两位 + `/` + 完整 `sha256`。新旧版本文件共存，发布顺序固定为先上传 `files/`、最后上传 `manifest.json` 与 `manifest.json.minisig`。
+- 订阅链接与公钥写法：公钥采用 minisign `.pub` 第二行的 42 字节标准 base64（56 字符：2 字节 `Ed` + 8 字节密钥号 + 32 字节 Ed25519 公钥）。订阅链接形如 `<清单地址>#petalfall-key=<公钥>`，片段按 `&` 切分，要求 `petalfall-key` 恰好出现一次（先百分号解码再解析），忽略未知片段键；清单地址须为 http 或 https、无用户信息、路径不以 `/` 结尾；缺少公钥一律拒收，不做首次信任。确认页展示的指纹为 32 字节公钥 SHA-256 前 8 字节小写十六进制每 4 位空格分隔；身份相等与哈希（`SignerKey`）只比较 32 字节公钥，密钥号仅用于错误提示。
+- 服主备份文件（`.petalfall-keys`）：UTF-8 JSON，包含 `format: "petalfall-sync-keys"`、`version: 1`、`pack_id`、`created_at`（RFC 3339）、`signer` 与 `backup`（两把私钥共用同一口令以 minisign 原生格式加密，使用 `minisign` 0.10.0 的 scrypt KDF，不走 DPAPI，KDF 放进 `spawn_blocking`）。不认识的 `version` 拒绝导入并提示更新落樱。
+- 平台主机与来源分类：`SIGNED_PLATFORM_HOSTS` 包含 `cdn.modrinth.com`、`edge.forgecdn.net`、`mediafilez.forgecdn.net`、`github.com`、`raw.githubusercontent.com`、`gitlab.com`；逐跳校验另在 `SIGNED_REDIRECT_HOSTS` 中放行 GitHub 发布附件跳转主机（`release-assets.githubusercontent.com` 是现在跳到的主机，`objects.githubusercontent.com` 是以前用的，一并留着）。确认页计数时，两类文件算 `platform`：位于 `cdn.modrinth.com`、带 `sha1` 且向 Modrinth 按 SHA-1 反查到可见版本并核对同 SHA-1 文件地址主机一致的；带 `curseforge` 标记与 `sha1`、下载地址全部在 `edge.forgecdn.net` 或 `mediafilez.forgecdn.net`，且按文件号向 CurseForge 取到的文件对象工程号、状态、SHA-1、大小都相符，清单的每个地址等于平台给的地址，或等于按文件编号拼出的规范地址（`CurseForgeClient::canonical_download_url`，主机换成这两台 CDN 主机中的另一台也认）的。其余（含 GitHub、GitLab 分发主机与没有标记的 CurseForge 地址）一律计为 `owner`（服主自供）并逐个列名 jar。两个平台各自核对、互不连累：某一侧连不上、报错、没有 key 或 CurseForge 一侧超过 5 秒时，那一侧的候选计为 `owner` 并置 `platform_checked = false`。
+- 受限的 CurseForge 文件：`curseforge.restricted` 为 `true` 的文件，订阅端下载它依赖设置 `download_restricted_curseforge_files`。判定只看清单标记与所选内容（不属于任何可选组的文件，加上选中可选组里的文件），不依赖联网核对。设置关着而所选内容里有这类文件时：首次订阅在建实例目录之前报 `SignedSyncError::RestrictedFilesDisabled { count }`（`signed_restricted_files_disabled`，确认页据预览里的计数先询问是否开启）；所有同步路径在 `build_signed_desired` 报同一个错误；启动前检查在计算更新计划之前返回阻断项 `SignedBlock::RestrictedFilesDisabled { count }`，门禁卡给「开启并更新」（写设置后重跑检查）、「按上次的内容启动」与「取消」。这类文件的下载走受守卫路由，不带 CurseForge 密钥。
+- 只给了 http 地址的文件：HTTPS 清单下 http 地址不会被请求，所选内容里有文件去掉 http 地址后一个可用地址都不剩时（`classify::first_http_only_file`，所选内容的口径同上），确认主机也下载不了，所以不弹主机确认、直接拦下：首次订阅的预览（只看不属于任何可选组的文件）与建实例目录之前的检查（看所选内容）报 `SignedSyncError::HttpOnlyDownloads { path }`（`signed_http_only_downloads`）；所有同步路径在 `build_signed_desired` 报同一个错误；启动前检查在计算更新计划之前、先于受限文件返回阻断项 `SignedBlock::HttpOnlyDownloads { path }`，门禁卡只给「按上次的内容启动」与「取消」。同时给了 https 地址的文件照常可用，只是不请求其中的 http 地址。
+- 吊销列表新增 `signer_key` 类：条目 `{ "kind": "signer_key", "public_key": "<42 字节 base64 公钥>", "action": ... }`，按 32 字节公钥匹配。命中当前签名者时不同步、不启动且界面不提供「仍然启动」，只给「取消订阅，并停用整合包的 Mod」；命中 `next_key` 或 `backup_keys` 时拒绝换到该钥。已发出的旧版本按既定兼容规则跳过不认识的 `kind`。
+- 改前需核对的测试：`petalfall-base` 的 `minisign` 与 `net_guard` 单测、`petalfall-modpack` 的 `sync_manifest` 单测、`petalfall-core` 的 `pack_signed::` 与 `data_format_snapshot` 单测、`petalfall-download` 的 `tests/guarded.rs`。
+
+**验签、身份固定、换钥与隐私边界**（`crates/petalfall-base/src/minisign.rs`、`crates/petalfall-core/src/pack_signed/{identity,source,subscribe,publisher_keys,publish}.rs`、`crates/petalfall-core/src/pack_gate.rs`）：
+
+- 身份裁决与换钥：候选公钥按「当前 `signer` → `next_key` → `backup_keys`」顺序逐一做完整验签（文件签名加全局签名），首个通过者为签名者。当前钥签出的清单纪元须等于绑定纪元、序号严格大于见过的最高版本（落盘于 `pack-sync-signed/seen.json` 与 `seen.json.minisig`，读时用当前 `signer` 重验，验不过记 warn 视作无）；背书钥签出的清单纪元须严格大于绑定纪元，有背书的换钥无感生效并在更新记录与通知中写明新指纹，换钥后旧钥即使带更大序号也一律拒收；无背书新钥报 `UnknownSigner` 并彻底拦下，任何卡片上都没有「信任新的签名」按钮。两把钥均丢失时，只能由玩家在整合包卡粘贴新链接走「用新链接重新订阅」（确认页并排显示旧与新签名者，保留实例与归属账本）。
+- 引擎、门禁与实例接入：签名档适配接入 `pack_sync/`（`ChecksumAlgo::Sha256`、`VersionKey::Signed { epoch, serial }`）与 `pack_gate`（检查结果附 `signed: SignedCheckDto | null`）。确认项封闭集合为：新增主机（含 `moved_to` 目标主机）、游戏版本或加载器变化、单次删除超账本一半、单次下载超阈值，以及 `ask` 模式下的新序号。签名档实例不写 `modpack.json`，以 `.petalfall/pack-sync-signed.json` 存在驱动 `InstanceSummary.signed_pack: bool`；订阅新建实例强制写入 `IsolationOverride::Enabled`，勾选的固定服务器写入 `pinned_servers` 并指向该实例；推荐内存与推荐 Java 下限分别接入 `memory.rs` 与 `launch.rs`；账本受管 Mod 标「由整合包管理」并在 `updates.rs` 中一律跳过更新检查。
+- 隐私铁律：仅在点启动与手动「检查更新」时请求清单与签名；**`pack_gate_prefetch` 绝对跳过签名档实例**，不预取、不后台轮询、不发 `ETag` 与 `If-None-Match`，复用 `Petalfall/<版本号>` User-Agent。明文 `http://` 清单在签名有效时允许使用，这样的清单里 http 的文件地址照常请求，确认页如实标明「传输不加密」；HTTPS 清单绝不降级：其中的 http 下载地址与 http 的 `files_base` 一律不请求，也不进主机确认与确认页的主机列表（`classify::usable_download_urls`，主机确认、`confirmed_hosts`、下载列表与 `HostPolicy` 都按它算）。
+- 发布工具与密钥安全：首次发布前须经 `create_publisher_key` 生成主钥与备用钥并导出 `.petalfall-keys`，必须读回备份文件并用口令解开两把私钥核对公钥一致后才将主私钥落本机（`backup_exported_at` 置位），失败不留残件；备用钥私钥从不落本机。生成成功后随即把当时的发布选项写进实例的 `publish.json`（实例不存在时不生成密钥），发布预览与 `get_publisher_for_instance` 都经它认发布者，生成后没发布就关掉弹窗，再打开仍认得出这把密钥、带回当时的配置。从备份文件恢复（`import_publisher_backup`）成功后同样把当时的发布选项写进 `publish.json`，标识取备份里的 `pack_id`，实例不存在时不恢复。发布复用 `export.rs` 的扫描与 Modrinth 反查逻辑（同时反查 `resourcepacks/`、`shaderpacks/` 与 `tacz/` 中的 zip）。`tacz` 默认策略为 `managed`，只纳入直接位于 `tacz/` 下、以 `.zip` 结尾的枪包（`is_published_tacz_file`，与 `policy.rs` 的 `is_gun_pack_path` 同一条规则）：子文件夹与其余文件不纳入，因为 TaCZ 自己往这里写默认枪包文件夹、`.export-state.json` 与 `tacz-pre.toml`，文件夹里分不清哪些是它生成、会被它重写的。`mods` 除启用的 jar 外还纳入 `mods/mcef-libraries/` 下 MCEF 的 Chromium 运行库（`collect_mcef_libraries`）：MCEF 在游戏启动后才从自己的地址下载它们，先落校验和再下压缩包，一次没下完就不再重试；下载途中留下的 `.tar.gz` 与 `.temp` 不纳入，`mcef-cache` 等 `mods` 下其余子目录也不纳入。清单的 `requires` 由 `required_capabilities` 按实际写进清单的文件算，没有 `tacz/` 文件的清单只声明 `sync@1`。Modrinth 没认出的启用 jar 与这几类 zip 再向 CurseForge 认（`pack_signed/publish_curseforge.rs`）：按指纹查到、SHA-1 与大小相符且状态可用的，平台给地址（文件对象或 download-url 端点）就写平台地址，都不给时按文件编号拼出地址并探测，探到就写规范地址并标 `restricted`；认出的文件写 `curseforge` 标记、不输出到 `files/`。没有 key、平台报错或探测失败时这些文件照旧由服主托管，发布不因此失败。发布选项 `self_host_all`（「所有文件都由自己托管」，默认关）打开时整步不认平台，所有文件都写成服主托管、不带 `downloads`：签名档的下载不做镜像改写，玩家连不上平台地址时只能等平台失败后才落到 `files_base`。清单地址是 HTTPS 时 `files_base` 也须是 HTTPS，否则拒绝发布：订阅端只按清单的协议决定允不允许 http。清单有效期默认不设，开启时有效天数只收 1 到 3650，弹窗原位说明、后端同样拒绝（`valid_days`）。目标目录必须不存在或为空，仅向 `files/` 输出 `published_files` 中尚未托管的新文件并自增序号，写出清单后回读自校验再签名。清单旁边另写订阅链接与上传说明两份文本（`pack_signed/publish_notes.rs`），文件名与正文都按发布那一刻的界面语言写，有简体、英文、繁体三种；发布弹窗的说明里写着这两个文件名，要一起改。口令仅经 IPC 传入后端，不进日志、不进错误 `detail`、不落盘。
+
+**下载引擎：SHA-256、逐跳主机与内网 IP 守卫（接「下载源与下载引擎」）**（`crates/petalfall-base/src/{net_guard,fs,http}.rs`、`crates/petalfall-download/src/{task,error,engine}.rs`）：
+
+- 主机与局域网判定（`net_guard.rs`）：`HostPolicy` 约束协议（默认仅 `https`，`allow_http` 为真时允许 `http`）、禁止 URL 用户凭据、校验归一化主机名在白名单内，并在 `allow_lan` 为假时拒绝局域网 IP 字面量。`is_lan_ip` 覆盖回环、`10/8`、`172.16/12`、`192.168/16`、`169.254/16`、`100.64/10`、`0.0.0.0/8`、组播、广播、`::1`、`::`、`fc00::/7`、`fe80::/10` 及映射到前述 IPv4 的 IPv6；**故意排除 `198.18.0.0/15`**，避免假 IP 模式代理把域名解析到该段时误杀全部订阅。
+- `DownloadTask` 与流式校验：`petalfall-base::fs` 新增 `Sha256Hasher` 与 `verify_sha256`；`DownloadTask` 新增 `sha256`、`host_policy`、`size_limit`（与 `credential` 互斥，同时设置报 `PolicyConflict`），下载错误新增不可重试终态 `HostRefused`、`TooLarge`、`PolicyConflict`。`Landing` 边写边算 SHA-256（同时提供 SHA-1 与 SHA-256 时两者皆验）；`size_limit` 用于大小未知的清单与签名文件，流式写入超限即中止并删临时文件、报 `TooLarge`。不设上述字段的既有下载任务行为保持不变。
+- `Route::Guarded` 与代理局限：设了 `host_policy` 的任务走 `Route::Guarded`，使用不自动跟随跳转的受保护客户端（`build_guarded_client_with`）逐跳跟随 3xx（上限沿用 `MAX_REDIRECTS`），每跳先过 `HostPolicy::admits`；客户端安装自定义 DNS 解析器，解析结果含 `is_lan_ip` 且不放行局域网时整次拒绝（防 SSRF 与 DNS 重绑定；订阅地址本身为局域网地址时设 `allow_lan = true` 放行）。**代理下的局限**：代理生效时 DNS 解析在代理端完成，本地解析器不可见，仅能对主机名做一次尽力而为的本地解析检查。
+
+**磁盘布局与数据格式号补充（接「磁盘布局」与「数据格式号」，不增加 `DATA_FORMAT`）**：
+
+- 数据目录新增 `sync-publisher/<pack_id>/`：`state.json`（`PublisherState`）与 `signer.key`（口令加密主私钥，minisign 原生格式，不用 DPAPI）；备用钥私钥不落本机，仅写入服主导出的 `.petalfall-keys`。
+- 游戏目录的实例 `versions/<实例名>/.petalfall/` 新增三项：
+  - `pack-sync-signed.json`：签名档订阅绑定（`SignedBinding`，`BINDING_SCHEMA = 1`，独立于平台 `subscription.json`）。
+  - `pack-sync-signed/`：`seen.json`、`seen.json.minisig`（见过的最高清单与签名原件）与 `incoming/`（拉取暂存目录，读入内存后删除）。
+  - `publish.json`：实例最近一次保存的发布选项（`InstancePublish`），为实例生成发布密钥成功、从备份文件恢复发布密钥成功或发布成功时写入。
+- 数据格式号保持 `DATA_FORMAT = 1` 不变：上述文件旧版本均不读取，订阅建实例的未完成标记复用 `IncompleteKind::Modpack`，不写 `modpack.json` 也不向 `PackFormat` 加枚举，不改动平台 `subscription.json` 受控枚举。`crates/petalfall-core/src/data_format_snapshot.rs` 与 `crates/petalfall-core/testdata/data-format/current/` 新增 3 份快照样本：`pack-sync-signed.json`、`sync-publisher-state.json`、`instance-publish.json`。
+
+**IPC 命令、长任务与错误码（接「IPC 约定」）**：14 条命令分置于 `app/src-tauri/src/commands/{pack_signed,pack_publish_keys,pack_publish}.rs`，统一注册于 `app/src-tauri/src/lib.rs` 的 `// -- pack_signed --` 块；前端封装在 `app/src/ipc/pack-signed.ts`，模拟后端分置于 `app/src/ipc/mock/handlers/{pack-signed,pack-signed-card,pack-publish}.ts`。窗口拖放复用 `DropContent::PackLink`（支持 `http://` 与 `https://` 带 `#petalfall-key=` 链接）并在前端订阅入口分流到签名档确认页。
+
+| 命令 | 入参（前端 camelCase） | 出参 | 所在模块 | 实例锁占用 |
+| --- | --- | --- | --- | --- |
+| `preview_signed_subscription` | `link` | `SignedPreviewDto` | `commands/pack_signed.rs` | 无 |
+| `subscribe_signed`（长任务，`modpack`） | `taskId, gameDir, link, digest, name, groups, pinServers, mode` | `{ instance_id, missing_assets? }` | `commands/pack_signed.rs` | 新实例名 `Installing` |
+| `preview_signed_resubscribe` | `id, link` | `SignedResubscribePreviewDto` | `commands/pack_signed.rs` | 无 |
+| `resubscribe_signed` | `id, link, digest` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
+| `get_signed_status` | `id` | `SignedStatusDto \| null` | `commands/pack_signed.rs` | 无 |
+| `set_signed_mode`（切到 `auto`，含「恢复自动更新」，同时解除暂停；切到 `ask` 暂停保留） | `id, mode` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
+| `set_signed_groups` | `id, groups` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
+| `unsubscribe_signed` | `id, disablePackMods` | `null` | `commands/pack_signed.rs` | `Modifying` |
+| `get_publisher_for_instance` | `id` | `PublisherDto \| null` | `commands/pack_publish_keys.rs` | 无 |
+| `create_publisher_key` | `id, options, passphrase, backupDestination` | `PublisherDto` | `commands/pack_publish_keys.rs` | `Modifying` |
+| `import_publisher_backup` | `id, options, path, passphrase, link` | `PublisherDto` | `commands/pack_publish_keys.rs` | `Modifying` |
+| `rotate_publisher_key` | `packId, backupPath, passphrase, newBackupDestination` | `PublisherDto` | `commands/pack_publish_keys.rs` | 无 |
+| `preview_pack_publish` | `id` | `PublishPreviewDto` | `commands/pack_publish.rs` | 无 |
+| `publish_pack`（长任务，`modpack_export`） | `taskId, gameDir, id, options, passphrase, destination` | `PublishOutcomeDto` | `commands/pack_publish.rs` | `Modifying` |
+
+- 长任务登记（`app/src/state/tasks.ts`、`app/src/pages/instance/model.ts`）：`subscribe_signed` 复用 `modpack` 类别，登记在 `INSTANCE_TASK_COMMANDS`、`PHASED_TASK_COMMANDS`、`CREATES_INSTANCE` 与 `CREATE_COMMANDS`；`publish_pack` 复用 `modpack_export` 类别，登记在 `PHASED_TASK_COMMANDS` 并在 `exportDestination` 中读取 `destination`。两条长任务均带 `taskId` 与 `gameDir`。
+- 错误码（`app/src-tauri/src/commands/error.rs`、`app/src/ipc/pack-signed.ts`、`app/src/copy/tasks.ts`）：新增 21 个机器码，隔离关闭复用既有 `modpack_sync_isolation_off`（不另起 `signed_isolation_off`），备份文件路径为空复用 `invalid_argument`，系统时间超出可表示范围复用 `system_clock`。其中标 `*` 的 10 个加入 `REPEATS_ON_RETRY_CODES`（原样重试必然同样失败，任务重试置灰）：
+
+| 机器码 | 触发时机 |
+| --- | --- |
+| `signed_link_invalid` * | 订阅链接格式不合法、缺少公钥、带用户信息或路径以 `/` 结尾 |
+| `signed_manifest_unreachable` | 清单或签名连不上、超时或返回 4xx / 5xx |
+| `signed_manifest_invalid` | 清单超过上限、JSON 损坏、违反上述清单字段/路径规则或可信注释与清单不一致；发布时服主填的、选的内容写不进清单也报它，发布弹窗拦不住的几种由 `detail.reason` 写明（`PublishRefusal`）：`text_length`、`control_char`（`field` 为 `pack_name`、`group_name`、`server_name`）、`valid_days`、`server_address`、`file_too_large`、`file_changed`，弹窗显示具体原因而不是给玩家看的「请联系服主」 |
+| `signed_needs_newer_launcher` * | 清单 `requires` 含当前版本不认识的能力名 |
+| `signed_signature_invalid` | 签名超长、格式不对、使用旧式 `Ed` 算法或密码学验签失败 |
+| `signed_unknown_signer` | 签名者既非当前公钥也非已背书的 `next_key` / `backup_keys` |
+| `signed_signer_revoked` * | 签名公钥命中维护者吊销列表 `signer_key` |
+| `signed_preview_stale` * | 订阅或重新订阅执行时重取清单的摘要与预览确认的 `digest` 不符 |
+| `signed_host_refused` * | 请求或跳转目标违反 `HostPolicy`（协议、凭据、表外主机或局域网地址） |
+| `signed_not_subscribed` * | 目标实例不存在有效的签名档订阅绑定 |
+| `signed_restricted_files_disabled` | 所选内容里有受限的 CurseForge 文件，而设置 `download_restricted_curseforge_files` 关着（`detail` 带 `count`）；开启设置后原样重试即可，所以不进 `REPEATS_ON_RETRY_CODES` |
+| `signed_http_only_downloads` | 清单使用 HTTPS，所选内容里却有文件只给了 http 下载地址（`detail` 带 `path`）；服主改好清单后原样重试即可，所以不进 `REPEATS_ON_RETRY_CODES` |
+| `publisher_passphrase_wrong` * | 解开主私钥或备份私钥的口令不正确 |
+| `publisher_backup_required` * | 尚未生成发布密钥或未成功导出并回读验通备份文件 |
+| `publisher_backup_invalid` * | `.petalfall-keys` 备份文件格式不对或版本不被当前落樱识别 |
+| `publisher_key_mismatch` * | 导入备份时链接对应清单的签名者与备份主私钥不匹配，或换钥备份中的备用钥不在当前登记表内 |
+| `publisher_exists` | 生成发布密钥时本机已有同一整合包标识的发布密钥（`detail` 带 `pack_id`） |
+| `publisher_epoch_exhausted` | 换钥时纪元已到公开格式上限（2^53 - 1） |
+| `publisher_key_failed` | 发布密钥运算本身出错：生成时的随机数与 scrypt、签名，或解开私钥时口令与格式之外的失败 |
+| `publisher_signer_corrupt` | 发布时本机保存的主私钥 `signer.key` 无法解析 |
+| `publish_destination_not_empty` | 发布输出目标目录已存在且非空 |
+| `modpack_sync_isolation_off`（复用） | 签名档订阅或同步时实例未开启版本隔离 |
+| `invalid_argument`（复用） | 生成、导入或换钥时备份文件路径为空 |
+| `system_clock`（复用） | 写备份文件创建时间时系统时间超出可表示范围 |
+
 ### 崩溃诊断与启动提醒
 
 诊断不只看会话日志，还扫这一局留下的两份文件（`crashdiag.rs`）：工作目录下 pid 对得上、修改时间不早于会话开始的 `hs_err_pid<pid>.log`，以及 `crash-reports/` 下会话开始后最新的一份崩溃报告。Forge 崩溃报告的 Suspected Mods 段并入可疑 Mod，对到 mods 目录里的文件。文件损坏线索（`corrupted_jar`）的命中行里写着路径时同样：路径落在 mods 目录下、且文件名紧跟在路径分隔符之后对得上已装文件的（不分大小写，停用态的文件也认；子串匹配会把 `pfbad-1.0.0.jar` 认成 `bad-1.0.0.jar`，所以文件名要紧跟分隔符；盘上没有的不猜），该文件也并入可疑 Mod 并排在最前，已被点名并对上同一个文件时不重复；点名为空时也去 mods 目录认，损坏的 jar 读不出 mod id，日志本身点不了它的名。这样的 jar 没有元数据时 `mod_id` 用去掉 `.jar` 后缀的文件名。`last_crash` 的报告带 `exit_code_note`（退出码对照：`0xC0000005`、`0xC0000409` 与 1，表外的码为 null）与 `scanned_files`（参与扫描的文件），线索带来源。规则一条都没命中时按顺序兜底：先看 JVM 致命错误头（`#  EXCEPTION_ACCESS_VIOLATION (0xc0000005) at …`，`jvm_exception_clue`）。JVM 自己接住原生异常时写完 hs_err 就以退出码 1 结束，退出码看不出它死在原生代码里，异常码只留在错误头里，所以给出类别 `native_crash` 的线索，`detail` 是十六进制异常码并指到那一行；没有错误头再看退出码，是访问冲突或紧急中止时给出同一类别的线索；退出码 1 太笼统，只给说明不给线索。规则表的写法：每条规则取第一条命中、且没被更高优先级规则占用的行，并占下它命中的全部行，免得 Fabric 一次版本不符报错的好几行再被算成一条「缺少前置」；新增类别 `jvm_args_invalid`（Java 不接受自定义的 JVM 参数，虚拟机没能起来；一个开关没写 `-` 时 Java 把它当成主类，报的是找不到主类，主类名不带点的才算，真缺主类是文件问题）；新增类别 `loopback_unavailable`（Java 建不起本机回环连接，用到网络选择器的 Mod 起不来）：Windows 上 NIO 的 Selector 靠 TEMP 下的 AF_UNIX 套接字建回环管道，TEMP 缺失、不可写或路径过长时绑定失败，JDK 退回 TCP，不会走到这条报错；产生它的是绑定成功、连接失败（`Invalid argument: connect`），来自带文件系统写虚拟化的打包应用把写进 AppData 的套接字文件重定向了，它的子进程都一样。所以建议指向启动方式（从开始菜单直接打开，或把 TEMP 改到 AppData 之外），不让玩家去查 TEMP 存不存在。Fabric Loader 给玩家看的说明按系统语言翻译，规则认不出，所以也认它同一次失败写的不翻译的原因行（`HARD_DEP_INCOMPATIBLE_PRESELECTED sodium 0.8.13 {depends minecraft @ …}`）：依赖方是游戏或加载器的归版本不符，是 Java 的归 Java 版本不匹配，Mod 之间版本不对的归 `dependency_version_mismatch`，没装的归缺少前置；另认 Fabric 现行的措辞（`Incompatible mods found!`、`Some of your mods are incompatible`，说不清是哪一类不兼容时它们是唯一的线索）、中文系统上的详情行（`模组 'X' (id) 需要 …`）与入口崩溃时的 `provided by 'id'`，后者用来点名 Mod。Fabric Loader 的 `HARD_DEP_NO_CANDIDATE` 在没装和版本不对时写法相同，要看同一次失败的 `Fix:` 行：`add` 是没装，`replace` 且被原因行点名的才是版本不对，这两行都不翻译。`Incompatible mod set`、`Missing or unsupported mandatory dependencies` 和加载不了的连带行，在已有版本线索时让位，不再算一条缺少前置。Quilt Loader 把加载器版本不够也写成 `requires version … of quilt_loader, which is missing`，归为版本不符，不当成缺少前置。Forge 的依赖报错里 `Mod ID: 'fml'` 与 `forge`、`neoforge`、`minecraft` 一样是平台自己，要求没满足归版本不符（加载器版本不够，到发现页搜不到，不是缺前置；没登记成 Mod 时实际版本写 `[MISSING]`，同样如此）；要求方（`Requested by`）是平台 id 时线索不点名它，点名了界面就会让玩家去找 Minecraft 这个 Mod 的新版本，往下取得到 Mod 就取，取不到 `detail` 为空。缺少前置的 `which is missing` 只认 `requires`：Fabric Loader 解析成功之后打的 `recommends` 警告（`Warnings were found!`）游戏照常启动，没装的推荐项不算缺少前置，提取 `detail` 时跳过它，也不会被当成日志指向的 Mod，别的原因崩溃时同样不会因此多出一条缺少前置。Fabric 的 `Mod 'X' (id)` 与中文系统上的 `模组 'X' (id)` 里显示名可能带撇号（`Xaero's Minimap`），点名用懒惰匹配，一行里的依赖方和前置都取得到，不因前置的显示名带撇号让线索消失。崩溃判定（`detect_crash`）里，退出码 1 且输出里有 `Someone is closing me!` 的算玩家关窗，不算崩溃：1.5.2 这一代的窗口关闭回调打这一行再 `System.exit(1)`；日志里另有明确的崩溃标记（崩溃画面关闭时也打这一行）或退出码不是 1 时不开脱。`CrashReport.max_memory_mb` 是这一局实际生效的最大堆，不再是内存设置：自定义 JVM 参数排在启动器的内存参数之后，同一参数 JVM 取最后一次，所以取自定义参数里最后一个写法合法的 `-Xmx`，没写才用内存设置（`effective_max_heap_mb`），启动日志里的「最大内存」同口径，诊断解释内存耗尽时说的是这一局真正用上的数。`last-crash.json` 的格式版本是 2，旧的 1 版照常读。
 
 启动前的几项判断只提醒、不阻断（`petalfall_launch::precheck`），写进启动日志，也记进这一局的崩溃报告（`warnings`）：`game_path`（游戏目录含 `!`，或含非 ASCII 且实例是 1.17 之前的 Forge）、`instance_name`（实例名含同样的字符，且名字落在路径上：隔离实例的工作目录 `versions/<实例名>`，以及继承链根的 client jar 与 natives；不隔离的实例工作目录就是游戏目录，路径上只剩继承链根的名字）、`onedrive_folder`、`icloud_folder`（工作目录在同步文件夹里）、`long_player_name`（角色名超过 16 个字符而游戏是 1.20.3 或更新）、`player_name_chars`（角色名含码值 32 及以下或 127 及以上的字符，即空格与非 ASCII 字符，而游戏是 1.20.2、1.20.3 或它们的预发布与 RC；周快照与 1.20.4 起不算）、`jvm_memory_unit`、`jvm_min_over_max`、`jvm_max_too_low`（自定义 JVM 参数里 `-Xmx` / `-Xms` 的写法不对、最小堆大于最大堆、最大堆低于 512 MB）。`player_name_chars` 是数据格式号为 1 之后新增的取值，落盘时另存在 `added_warnings`，见「数据格式号」的启动提醒另存约定。另有 `auto_memory_short`：内存交给自动分配、估算出的需求被上限封顶或超过空闲内存时记一条（两种情况合成一条，具体数字只进日志），由 `petalfall_core::launch` 在算好内存之后加入，同样是号为 1 之后新增的取值，另存在 `added_warnings`。`jvm_memory_unit` 等三项只看堆参数：`-Xmx` / `-Xms` 后紧跟字母的（OpenJ9 的线程栈大小 `-Xmso`）是另一个选项，不参与检查，既不当成写错单位的堆参数，也不把它的值算进最小堆；后面不是字母的（如 `-Xmx=4g`）仍按写错了的堆参数报。
 
+Mod 依赖的三项提醒由 `petalfall_core::launch` 在校验游戏文件阶段加入：`mod_missing_dependency`（已启用的 Mod 缺必需前置，或能提供它的文件都已停用）、`mod_dependency_version`（前置的版本不满足要求方的约束）、`mod_duplicate`（同一个 mod id 有两个及以上已启用的文件）。只对装了 Mod 加载器的实例检查（`LoaderClass::of(&chain.target.loaders) == LoaderClass::Modded`），不用 `has_mod_loader()`：它对只装 OptiFine 的实例也为真，而原版与只装 OptiFine 的实例游戏不读 mods 目录，扫了只会误报。按这一局的工作目录扫 mods 目录（`memory::scan_loaded_mods`，走元数据缓存，没装加载器时不扫、得到空表），判定交给 `petalfall_modplatform::depcheck::check_dependencies`，与 Mod 页的依赖检查（`mod_dependency_report`，见「实例互斥」）同一份。只提醒、不阻断：判定是近似的，误报时挡下一局本来进得去的游戏，代价比漏报大。每个问题逐条写进启动日志（警告级），同一种提醒在 `warnings` 里只记一条，崩溃页一种问题只占一张卡。三项都是号为 1 之后新增的取值，另存在 `added_warnings`。生成启动参数时的自动内存用的是这一次的扫描结果，不再扫第二次；启动期间 Mod 仍可改动（`modifying` 与 `launching` 兼容），再扫也只是换个时刻的快照。
+
+`assets_incomplete`（有资源文件没下完，不超过总数的一成，见「安装、补全与启动的约定」）由 `petalfall_core::launch` 在第 4 阶段「下载缺失文件」加入，启动日志写明缺几个。它也是号为 1 之后新增的取值，另存在 `added_warnings`。崩溃页上它的按钮直接开始补全这个实例。
+
 路径提醒的两项分开报，因为玩家要改的地方不同：游戏目录里的字符要换游戏目录才消得掉，实例名里的字符改个名就够了；两处都有就各报一条，只改一处另一处下一局还会冒出来。`instance_name` 只看真正落在路径上的名字，没落在路径上的改了也不起作用。非 ASCII 字符只对 1.17 之前的 Forge 提醒（版本号解析不出、含周快照时不提醒），`!` 与加载器无关，Java 的 jar URL 解析会把路径段末尾的它当成分隔符。系统代码页表示不了的字符不走这两条提醒，启动前以 `path_unsupported` 拦下（见「安装、补全与启动的约定」）。
+
+内存合计提醒：有别的局在跑时，第 6 阶段「生成启动参数」在自动内存那段之后，不论这一局是自动还是手动内存，把它生效的最大堆与在跑各局的最大堆（`LaunchRequest::others` 的 `heap_mb`）相加，超过本机物理内存总量的四分之三时写一条启动器 warn 日志，写明局数、合计与物理内存（`petalfall_core::memory` 的 `combined_heap_warning`）；没有别的局或没超过时一条都不写。它只进启动日志与会话日志，前端照加载期间收到的启动器 warn 把这一阶段的提醒数加一（`state/session.ts` 的 `stageWarnings`）。它不是 `LaunchWarning` 的取值，不进崩溃报告与接回记录的 `warnings`，不动任何落盘格式。物理内存总量用自动内存已经读到的那一份；手动内存时另读一次本机内存，读不出与自动内存一样让这次启动失败。
+
+### 崩溃排查（Mod 二分）
+
+实例的「崩溃诊断」页右栏的排查卡：在实例的副本上分批停用 Mod、反复试跑，找出引起这次启动崩溃的最小一组 Mod。不需要模型，也不把崩溃信息发给任何服务，全程不碰原实例，结论交给玩家确认后才落回原实例。门面是 `petalfall-core` 的 `bisect` 模块（`Petalfall::crash_bisect`；`sandbox.rs` 副本、`judge.rs` 判定、`plan.rs` 计划、`run.rs` 编排），命令层是 `commands/crash_bisect.rs`。只排查启动阶段的崩溃：副本里没有存档，试跑撑到判定时限就算通过，进存档、进服务器或玩了一阵才崩的问题复现不出来；每种组合只跑一次，偶发崩溃可能误判，复跑确认轮只挡得住一部分。配置文件、资源包、JVM 参数与 Java 版本不参与二分，`mods/` 子目录里的 jar、旧 Forge 的 `.zip` Mod 与 jar 内嵌的子 Mod 不作为候选。不限制试跑游戏的联网（不提权做不到；副本里没有落樱的令牌，联网与玩家自己玩时相同）。结论不跨重启保留；排查不进前端的下载队列与任务日志，不加任务类别。
+
+副本（`Sandbox`）：
+
+- 位置：`<游戏目录>/.petalfall/bisect`（`Sandbox::root_in`），工作目录 `work/`，第 n 轮的会话日志目录 `trials/<n>/`。同一时间整台机器只有一次排查，开始时先删掉整个 `bisect/` 再建。
+- 复制源是原实例此刻的工作目录（`resolve_working_dir`：隔离实例是 `versions/<id>/`，不隔离的就是游戏目录本身）。不复制的（顶层名不分大小写比较）：`.petalfall`（不隔离时它还是 `bisect` 自己的上级）、`saves`、`logs`、`crash-reports`、`screenshots`、`backups`、`versions`、`libraries`、`assets`、`<id>.jar`、`<id>.json`、`<id>-natives`、名字形如 `hs_err_pid*.log` 的文件；`mods/` 下以 `.disabled` 结尾的文件；符号链接与目录联接（`scan_tree` 单列，不跟随也不复制）。其余照抄，包括 `config`、`defaultconfigs`、`kubejs`、`resourcepacks`、`shaderpacks`、`options.txt` 与整合包自带的任意目录：启动崩溃常与它们有关，按白名单复制会漏。
+- 复制前按过滤后的总字节加 512 MiB 余量与 `available_space(游戏目录)` 比，不够报 `bisect_no_space`。逐个文件 `std::fs::copy`，每个文件之后看一次取消、报一次进度；不算哈希、不读回比对，副本用完即删，用不着移动实例那套校验。排查只占 `modifying`，复制期间玩家照样能启停、删除、更新 Mod：盘点之后从原实例里消失的文件（复制报找不到、回头看源也不在）跳过，不让整次排查失败，副本照原实例此刻的样子。
+- 候选：复制完扫 `work/mods`（`scan_mods_dir`，不带缓存），启用的 jar 全是候选（停用的没复制进来）。每轮的启停只改候选，只在 `work/mods` 里改名（`a.jar` 与 `a.jar.disabled` 互换，幂等，`apply_enabled`），原实例一个字节都不动。
+- 清理：无论怎样结束（含出错与取消）都删 `work/`；`trials/` 留给玩家查看，下次排查开始或落樱下次打开时删掉（`discard_bisect_leftovers`，开机由 `crash_bisect::sweep_in_background` 在后台调，失败只记 warn）。退出时没等完、或落樱被强行结束时留下的副本也由它删。清扫与排查都整棵树地删、建，`CrashBisectSlot` 管着 `bisect/` 的使用权：清扫在 setup 里同步占住、删完放开，清扫没删完时开始的排查登记任务后先等它（等的时候照样能取消），免得两边撞上对方刚删掉的项、或清扫删掉新副本里刚复制进去的文件。副本没建成（复制失败或中途取消）时调用方拿不到 `Sandbox`，编排改删整个 `bisect/`（`Sandbox::remove_all`）：开始时已清掉上一次留下的，里面只有这一次的半成品。得出结论之后删 `work/` 失败只记 warn，报告照常交回，不为删不掉的副本丢掉结论。`bisect/` 是临时目录，旧版本打开这个游戏目录时不读它，不加数据格式号。
+
+试跑（`launch.rs` 的 `TrialLaunch` 与 `launch_trial`，`session.rs` 的 `TrialRun`）沿用玩家启动的整条编排：版本链、实例设置、内存、Java、补文件、补语言、显卡偏好都照旧，只换三样：工作目录是副本的 `work/`；会话日志目录是 `trials/<n>/`；身份固定为离线角色 `bisect::TRIAL_PLAYER_NAME`（品牌常量 `APP_NAME_EN`），调用方给不了账户，命令行里只有离线的占位令牌，这个离线身份也不进离线账户列表。不带直达存档或服务器。工作目录里没有实例名，路径提醒的 `instance_name` 只看继承链根的名字；启动日志写明这一局跑在排查副本里。收尾另走一条（`TrialRun::finish`）：写会话日志的结局；判为崩溃时按与玩家那一局同一套来源（会话日志、副本里的 `crash-reports/`、`hs_err_pid*.log`）诊断，报告只交回编排。不记游玩时长，不写 `last-crash.json`，不进原实例 `.petalfall/logs` 的轮换（五轮试跑就会把玩家那一局的日志挤掉），不写接回记录。试跑的游戏输出交给判定，并写进那一轮的会话日志。内存照实例设置走：设成自动时按工作目录里启用的 Mod 估算，试跑的工作目录是副本，二分中启用 Mod 少的轮次分到的内存比玩家那一局少；基准轮启用的与原实例相同，内存也相同。
+
+判定（`TrialJudge`，纯函数，时刻都按这一局的会话时钟）：
+
+- 就绪标记 `READY_MARKERS` 目前只有 `sound engine started`（不分大小写的子串）。它只用来提前判通过，从不用来判复现：某个版本没有这一行时只是多等，不会判错。
+- 基准轮没有标尺：崩了即复现；活过 `baseline_cap`（10 分钟）判通过，排查以「没复现」结束。基准复现后记下标尺 `Calibration`：`crash_after_ms`（进程起来到退出）、`crashed_before_ready`（崩之前没见到就绪标记）与线索类别。
+- 之后各轮活着时，满足任一即由启动器结束进程、判通过：已活过 `max(2 × crash_after_ms, crash_after_ms + min_margin)`（`min_margin` 60 秒）；或标尺的 `crashed_before_ready` 为真，且这一轮见到就绪标记后又活了 `ready_grace`（15 秒）。基准在就绪之前就崩，说明崩溃点在加载序列里早于这个标记，这一轮已经走过它；基准在就绪之后才崩（例如 1.12.2 的 Forge 在模组初始化阶段崩，声音引擎更早就起来了）时不用这一条，只按时间。没有新输出时按 `tick`（1 秒）复查时限。
+- 之后各轮崩了：线索类别里多出基准没有的依赖类（`missing_dependency`、`dependency_version_mismatch`、`missing_language_provider`），或基准有线索、这一轮与基准一个都不重合，判 `other_failure`（多半是停用造成的连带，计划按没复现处理）；其余判复现。基准没有线索时，这一轮只要没多出依赖类线索（含同样没有线索）就算复现。
+- 被启动器结束的判通过；结束请求与进程自己崩溃撞在一起时，以退出报告的 `terminated_by_launcher` 为准。正常退出（不是崩溃、也不是启动器结束，多半是玩家关了窗口）时排查停在这里，结论 `window_closed`。
+
+算法（`ModGraph` 与 `BisectPlanner`）：
+
+- 依赖图：节点是候选文件名，边取 jar 元数据里的必需依赖（`ModMetadata.depends`），按 `mod_id` 对到候选；对不上的（`minecraft`、`java`、加载器这类平台 id，jar 内嵌的库）忽略。唯一的例外：Fabric API 的子模块 id 以 `fabric-` 开头、打在 `fabric-api` 本体里，这类 id 没有直接对上的候选时，对到 `mod_id` 为 `fabric-api`（旧名 `fabric`）的候选；依赖 id 本身是 `fabric-api` 或 `fabric` 而对不上时同样归到本体，新旧两个名字互认。直接对上 `mod_id` 的优先，例如 `fabric-language-kotlin` 在场时不会被归到 Fabric API。`closure(子集)` 是子集加上它们传递依赖到的候选，`dependents(of)` 是传递依赖于 `of` 的候选，都按文件名排序。
+- 候选顺序：按无向依赖图的连通分量分组，分量按大小降序、再按最小文件名。分量内被依赖的排在依赖它的前面，能同时排的按文件名，依赖成环时取剩下的里文件名最小的先放。二分切的是连续段，一个 Mod 和它的库多半落在同一边，补全依赖时不会把另一半拖进来。库排在前面是为了元凶是库时收敛到库本身：每轮启用的是子集的依赖闭包，库若排在依赖方后面，ddmin 会收敛到某个依赖方，停用它之后库仍被别的 Mod 拉起来，复跑过不了；库在前时收敛到库，`disable` 带上它的全部依赖方。
+- 四段：基准（启用全部候选），复现进下一段，否则结论 `not_reproduced`；全部停用，仍复现结论 `not_mod_related`，否则以全部候选为嫌疑范围、按两段进二分；二分是 ddmin（每种组合只判一次）：嫌疑范围按候选顺序切成 n 段，先依次试各段，复现即缩到那一段、回到两段重切；n 大于 2 时再依次试各段的补集，复现即缩到那个补集、n 减一（不少于 2）重切；都没复现时 n 小于嫌疑个数就加倍（不超过嫌疑个数）重切，否则嫌疑范围已是最小；嫌疑范围只剩一个或已是最小时进复跑确认：`disable` 为嫌疑范围加上 `dependents(嫌疑范围)`，启用 `closure(全部候选 - disable)` 跑一轮，结论 `found { culprits, disable, verified }`，`verified` 为这一轮是否通过。
+- 每一轮实际启用的是 `closure(子集)`。判定按启用集合缓存，命中缓存的组合不出试跑、不占轮次号、不计轮数。二分用满 `MAX_SEARCH_TRIALS`（24）轮还没收敛时结论 `narrowed { suspects }`，不跑复跑确认。单个候选时只跑两轮（复跑确认命中全部停用那一轮的缓存）；单个元凶时总轮数不超过 `3 + 2⌈log2 n⌉`，300 个 Mod 约 16 轮，界面按这个式子预估。两个 Mod 同时在才崩的组合轮数多得多（8 个互不依赖的候选已要 22 轮二分），候选再多时多半以 `narrowed` 收场。
+
+占用、互斥与取消：
+
+- `start_crash_bisect` 的占用顺序：排查独占（`CrashBisectSlot`，已有一次在进行报 `bisect_busy`）；游戏占用：以这次的 `task_id` 在会话表登记一局加载中的（`running.sessions().reserve_loading(task_id, version_id, 游戏目录)`，被拒与 `launch_game` 同一映射：报 `busy`，`task_id` 与已登记的一局重复报 `invalid_argument`）；实例锁：`acquire_with_chain`，原实例 `modifying`、继承链上的基底 `inherited`，与 `reserve_launch` 同一写法；最后登记任务（`task_conflict`）。占用阶段被拒的不登记任务、不推事件。core 不碰会话表与实例锁。
+- 整次排查只占会话表里这一条加载中的，从不转成运行中，排查结束才拿掉。所以排查期间点启动收到现有的 `busy`（另一局正在加载，或到了上限），游戏在加载或运行时开始排查同样报 `busy`（上限为 1 时运行中的局也占满名额）；状态岛、`running_game`、接回记录与退出时的 `mark_on_exit` 都看不到试跑。共用存档的检查（`ensure_shared_world_free`）把这一条当成一局在加载：不隔离的实例排查期间，共用同一份存档的别的实例备份、恢复存档或带存档导出会报 `instance_busy`（活动为启动），副本里其实没有存档，这一拦是多余的。
+- 实例锁用 `modifying`：试跑要读原实例的版本 JSON、客户端 jar 与 natives，排查期间不能改名、删除、移动、补全或重装；原实例的 Mod 改动与存档备份照常（副本独立，不受影响）。代价是别处被挡时的说明写的是「改动」。
+- 取消：`cancel_task(taskId)` 触发令牌。排查不走 `TaskHandle::run`（宽限期满就丢下主体，会把游戏与副本留在那里），命令一直等门面：试跑中就结束游戏、等收尾（输出最多再读 2 秒）、删 `work/`（推清理阶段），然后报 `cancelled`。所以它不受 1000 ms 的 `CANCEL_DEADLINE` 约束，前端停止按钮在这段时间显示「正在停止」。
+- 出错：先尽力删 `work/`（删不掉只记日志），再原样交出原错误；某一轮起不来时交出那次启动失败，命令层经 `launch_error` 转成启动失败码。收尾中遇到的问题（`TrialFinished.problems`）只记日志，不影响判定。
+- 退出：`exit.rs` 在 `mark_on_exit` 之后调 `crash_bisect::stop_on_exit`：有排查就取消它，最多等 `EXIT_STOP_DEADLINE`（3 秒），让试跑中的游戏被结束；没等完的副本留给下次打开时清掉。排查还在占用阶段、取消令牌还没挂上时先记下停止请求，挂上令牌时立即取消，免得退出途中又起一局试跑。
+- 窗口被正常关闭的那一轮与被取消的那一轮都不进报告的 `trials`，也不推 `TrialFinished`：判定没有表示关闭的取值，界面的各轮记录里不会出现这两种轮次。
+
+命令与事件：
+
+| 命令 | 出参 |
+| --- | --- |
+| `start_crash_bisect(taskId, versionId)` | 排查结束时返回报告 `{ game_dir, version_id, candidates, conclusion, trials, logs_dir }`：`game_dir` 是开始时的游戏目录（与配置的 `game_dir` 同一写法，不同游戏目录里可以有同名实例），`candidates` 是候选个数，`logs_dir` 是 `trials/` 的路径；`trials` 的元素 `{ index, kind, enabled_count, verdict, duration_ms, categories, session_log }`，`index` 从 1 起，`categories` 用崩溃诊断的类别名，没崩为空数组，`session_log` 没建成为 null |
+| `crash_bisect_status()` | 进行中的排查此刻的快照，没有为 null；渲染进程重载后前端靠它找回。排查独占一登记就有快照：推出第一条进度之前（含占用阶段）是复制阶段的空快照（`copy`、`current` 为 null，`trials` 为空） |
+
+事件 `petalfall://crash-bisect` 以 `state` 区分四种负载：
+
+- `running`：`{ snapshot }`。快照 `{ task_id, game_dir, version_id, phase, copy, current, trials }`（`game_dir` 同报告），每条都带整份，前端直接替换。复制进度逐文件上报，中途的复制快照按 100 ms 节流推送（`COPY_EMIT_INTERVAL`，与移动实例、存档备份的进度间隔相同），复制完的那一条与其余各种进度每条都推；登记里的快照每条都折进去，`crash_bisect_status` 读到的始终是最新一份。按门面的进度事件折出：复制时 `phase` 为 `copying`，`copy` 为 `{ copied_bytes, total_bytes }`；一轮开始时 `phase` 为 `trial`，`copy` 为 null，`current` 为 `{ index, kind, enabled_count, suspects, running: false }`（`suspects` 是此刻的嫌疑范围大小）；游戏进程起来后 `current.running` 为 true；一轮判定后追加进 `trials`，`current` 回到 null；删除副本时 `phase` 为 `cleaning`。
+- `finished`：`{ task_id, report }`，`report` 同 `start_crash_bisect` 的出参。
+- `failed`：`{ task_id, game_dir, version_id, error: { code, message, detail? } }`。登记任务之后的失败都推它，包括实例不存在与不能排查。
+- `cancelled`：`{ task_id, version_id }`。
+
+结局事件推出时任务已注销、占用已放开，`crash_bisect_status` 已是 null。枚举都是 snake_case 字符串：`kind` 取 `baseline`、`no_mods`、`search`、`verify`；`verdict` 取 `reproduced`、`passed`、`other_failure`；`phase` 取 `copying`、`trial`、`cleaning`。结论带 `kind` 标签：`{ "kind": "found", "culprits": [...], "disable": [...], "verified": true }`、`{ "kind": "narrowed", "suspects": [...] }`，`not_reproduced`、`not_mod_related`、`window_closed` 只有 `kind`；`culprits`、`disable` 按文件名排序，`suspects` 按候选顺序。两条命令与这个事件只在同一份构建的前后端之间对拍，不在「发出后不能改的格式」之列。
+
+| 码 | 什么时候报 | `detail` |
+| --- | --- | --- |
+| `bisect_busy` | 已有一次排查在进行，同一时间只进行一次 | `{ task_id, version_id }`，是进行中的那一次的 |
+| `bisect_unsupported` | 原版实例（没装加载器），或工作目录的 mods 里没有启用的 jar | `{ id, reason }`，`reason` 取 `no_loader`、`no_enabled_mods` |
+| `bisect_no_space` | 游戏目录所在磁盘放不下副本 | `{ path, needed, available }`，单位字节，`needed` 已含 512 MiB 余量 |
+
+另外：实例不存在报 `version_not_installed`，某一轮起不来报那次启动失败的码，取消报 `cancelled`，占用阶段的 `busy`、`instance_busy`、`task_conflict` 见上文。
+
+前端：状态在 `state/crash-bisect.ts`（第一次被用到时订阅事件并问一次 `crash_bisect_status`；任务 id 形如 `bisect-<时间 36 进制>-<序号>`；进行中的排查与结局都按游戏目录与实例 id 认，目录按 `sameGameDir` 的口径比，排查中途或之后切换游戏目录，那边的同名实例既不算在排查、也看不到这里的结论，排查进行中那边的开始按钮写明是其他游戏目录在排查；实例被删除、改名或移出目录时 store 丢掉它的结局，之后再建同名实例不会挂上），卡片是 `pages/instance/BisectCard.tsx`（文案在同目录 `copy.ts` 的 `BISECT_COPY`），放在崩溃页右栏 `SuspectsCard` 之下，只在实例装了加载器、且不是手动触发的崩溃时出现。有游戏在加载或运行（任一实例，与启动同一条「同时只放一局」的规矩）、别的实例在排查、实例被占时按钮置灰，由前端按自己的状态判断，后端照样会拒，拒绝原文记成失败结局。排查期间本实例的启动入口不置灰，点了由后端以现有的 `busy` 拒绝。上次崩溃距会话开始超过 5 分钟（`report.at - report.session_started_at`）时，卡上先说明只能复现启动阶段的崩溃。结论是 `found` 且 `verified` 时卡上给「停用这些 Mod」，确认后经 `actions.toggleMods(实例 id, disable, false)`（即 `set_mods_enabled`）落回原实例，照崩溃页现有的做法给撤销（已停用的状态与撤销只在这次停留在本页时有效，离开再回来按钮恢复原样）。`toggleMods` 交回逐个文件的结果，卡上按它只记真正停用了的文件：逐个失败的（例如玩家已在别处停用过）由 `toggleMods` 发 warning 通知，不算进「已停用 N 个」，撤销也只启用回这次停用了的，一个都没停用成时不进完成态；没通过复跑的只列名单与说明，不给一键停用；`narrowed` 列出嫌疑范围并带去 Mod 页；任一轮的线索里有 `out_of_memory` 时另加一句：停用任意较大的 Mod 都可能让内存不足类崩溃暂时不出现，请先按线索调整内存。模拟后端在 `ipc/mock/handlers/crash-bisect.ts`：测试可换剧本（`setMockBisectScript`）、让每一轮停在运行中逐轮放行（`setMockBisectHold`、`releaseMockBisectTrial`）；它不模拟会话表，游戏运行时开始排查、排查期间启动游戏都不报 `busy`。
+
+### 诊断包与分享前脱敏
+
+`export_diagnostic_bundle(versionId, dest)` 把排查要用的日志与本机信息脱敏后打成一个 zip，只写到 `dest`（系统保存对话框选定的 `.zip`，已存在则覆盖，覆盖由对话框问过），不上传、不生成分享链接，数据目录与游戏目录里不留副本。`versionId` 为 null 时只收落樱自身的日志与环境。它不是长任务：不带 `task_id`、不报进度、不可取消，体积有上限，一次导出在秒级；只读，不占实例锁，与 `last_crash`、`last_launch_log` 一样。出参 `{ path, size_bytes, skipped }`，`skipped` 是没能收进包的项，每条「条目或节名：原因」，已脱敏，全部收齐时为空数组。命令行没有对应的子命令。
+
+前端有两个入口，共用 `pages/shared/useExportDiagnosticBundle.ts`：实例的「崩溃诊断」页（摘要卡上「完整日志」旁，以及从没崩溃过的空状态里「查看日志」旁，启动失败、没有崩溃报告时也导得出），收这个实例加落樱自身；「设置 · 关于」的支持卡，只收落樱自身。流程是先弹保存对话框（默认文件名 `<APP_NAME_EN>-diagnostics-<实例 id>-<YYYYMMDD-HHmmss>.zip`，不选实例时没有实例段，取本地时间），取消就什么都不做；导出期间按钮显示忙碌，成功通知带「打开所在文件夹」，有未收入项时正文改说有几项未能收入、原因见包内的 `summary.txt`；失败报「无法导出诊断包」加后端原文。
+
+命令层（`commands/diagnostics.rs`）先过导出存档用的同一道校验 `check_export_dest`（绝对路径、扩展名 `.zip`，不合格报 `invalid_argument`，`detail` 为 `{ field: "dest", reason: "not_absolute" | "not_zip" }`），再采只有外壳拿得到的环境（`HostFacts`）：应用版本号、`tauri::webview_version()` 给的 WebView2 版本、`gpu.rs` 经 DXGI 列出的显卡（每块一行「名称 · 显存 N MB」，Windows 按高性能、省电偏好挑中的另行标出）；后两项拿不到时放错误原文，不让整次导出失败。启动器日志目录 `<数据目录>/logs`（`logging.rs` 的 `LOGS_DIR`）也由命令层传给门面。写成的路径记进 `ExportedFiles`，通知上的「打开所在文件夹」才放行。
+
+门面（`petalfall-core` 的 `diag_bundle`，`Petalfall::export_diagnostic_bundle`）先按此刻的账户构造脱敏器（见下文），选了实例时确认实例目录在；再由两个收集器把原文、`summary.txt` 的节与没能收入的项记进 `BundleBuilder`：`diag_bundle/launcher.rs` 收落樱自身与环境，`diag_bundle/instance.rs` 收选定的实例；最后在阻塞线程里一次做完：逐个文件、summary 各节与未收入的各项脱敏并合计处数，写 summary 头部与 `manifest.json`，在内存里压 zip（Deflated），再经 `petalfall_base::fs::atomic_write` 写到 `dest`（同目录临时文件、落盘后改名覆盖）。收集器只交原文、不各自脱敏，所以头部的计数覆盖整个包，以后加的收集器也不会漏掉脱敏。磁盘上的原文件（会话日志、启动器日志、游戏自己的 `logs/` 与 `crash-reports/`、`hs_err_pid*.log`）原样不动，脱敏只发生在写进包的那一刻；日志控制台与崩溃页上的复制仍只遮访问令牌，复制的是玩家自己屏幕上看到的文字。
+
+包内条目名全是 ASCII，以 `/` 分隔，Windows 自带的压缩文件夹能直接打开。日志取末尾 4 MiB（`LOG_TAIL_BYTES`），丢掉被截断的半行，第一行写「[诊断包：此前的 N 字节已省略]」；崩溃文件取开头 4 MiB（`CRASH_FILE_HEAD_BYTES`），最后一行写「[诊断包：此后的 N 字节已省略]」；都按有损 UTF-8 解码。最坏约 40 MiB 原文，压缩后通常几 MiB。正在追加的文件（本次运行的启动器日志、游戏运行中的 `latest.log`）读到的是某一刻的快照，Rust 在 Windows 上默认共享读写打开，不因占用失败。
+
+| 条目 | 来源 | 何时有 |
+| --- | --- | --- |
+| `summary.txt` | 给人看的摘要，见下 | 总有 |
+| `manifest.json` | 机读清单，见下 | 总有 |
+| `launcher/logs/<unix 秒>.log` | `<数据目录>/logs/` 里按文件名最新的 3 份（`RECENT_LOGS`，含本次运行正在写的这份） | 总有；目录不在时记进未收入 |
+| `instance/session-logs/<文件名>` | `<实例>/.petalfall/logs/` 里最新的 3 份（`latest.log` 最新，其余按文件名里的毫秒数从新到旧），再并上最近一次崩溃报告的 `log_path` 那一份（已在其中的不重复） | 选了实例 |
+| `instance/last-crash.json` | `last_crash(id)` 的报告，pretty JSON | 选了实例且崩溃过 |
+| `instance/crash-files/<文件名>` | 上面报告的 `scanned_files` 里 `crash_report` 与 `hs_err` 两类文件 | 同上，且文件还在 |
+| `instance/settings.json` | `instance_settings(id)`，pretty JSON | 选了实例 |
+| `instance/mods.txt` | `list_mods(id)`，每行一个文件：启用或停用、文件名、mod id、版本、来源平台；没有 Mod 时一行「无 Mod」 | 选了实例 |
+
+不收：`credentials.bin`、`config.json` 原文、`offline_accounts.json`、`running-game.json`、存档、`options.txt`、`servers.dat`、截图、Mod 文件本身，以及工作目录里游戏自己写的 `logs/latest.log` 与 `debug.log`（会话日志已含游戏的全部标准输出）。
+
+`summary.txt` 开头是固定头部：标题（`APP_NAME` 加「诊断包」）、生成时刻（本地时间带时区）、实例（不选实例时写「未选择实例」）、「已隐藏」（各类的处数以「 · 」连接，全为 0 时写「无」）、一段脱敏说明（换成了哪些标记；路径里的其他文字、服务器域名、实例与存档名称未做处理，分享前请检查）。之后各节以「【节名】」起头，按写入顺序：「落樱」（版本、通道、数据目录与是否便携、游戏目录；版本号认不出通道时写「未知（<版本号>）」），「系统」（系统名称、系统版本、内核版本、架构、物理内存总量与可用量、系统语言、WebView2 版本、显卡逐行，拿不到的项写「无法获取：<原因>」），「设置」（只写白名单里的字段，取值照 `config.json` 的写法：字符串原样，其余为紧凑 JSON（如 `memory` 写成 `{"auto":true,"max_mb":4096,"min_mb":null}`，键按字母序），值为 null 或键不在时写「未设置」；代理只写模式，不写主机与端口；缓存目录只写是否设置，额外游戏目录只写个数），「账户」（各类型的个数，当前账户的类型与状态，不写名字、UUID 与服务器地址），「Java」（探测到的每一项），「实例概况」（每个实例一行）；选了实例时再有「本实例」（游戏版本、加载器与版本、版本类型、需要的 Java 主版本、隔离生效值、整合包来源、未完成标记、版本 JSON 损坏原因、最近崩溃时刻）；最后是「未收入」与「包内文件」（逐行条目名）。新机器上第一次导出、还没有 Java 探测缓存时，收「Java」一节要逐个拉起 `java -version`，会慢一些。
+
+`manifest.json` 给以后读包的工具（崩溃分析、维护者的脚本）用，已发出的程序不读它：
+
+```json
+{
+  "format": 1,
+  "redaction_rules": 1,
+  "created_at": 1798000000123,
+  "app_version": "1.0.0",
+  "instance": "1.20.1-fabric",
+  "files": ["summary.txt", "launcher/logs/1798000000.log", "instance/session-logs/latest.log"],
+  "skipped": [],
+  "redactions": { "access_token": 2, "player_name": 15, "os_user": 40 }
+}
+```
+
+`format` 是清单的格式号（`MANIFEST_FORMAT`），改包的布局时加一；`redaction_rules` 是脱敏规则的版本（见下文）；`created_at` 是 Unix 毫秒；`instance` 不选实例时为 null；`files` 不含 `manifest.json` 自己；`skipped` 与 summary 的「未收入」相同；`redactions` 只列大于 0 的类别，键是 `RedactionKind` 的 serde 名。实例 id 是玩家起的名字，可能带着玩家名，头部与清单里写的是脱敏后的 id。
+
+失败口径：`dest` 不合法（`invalid_argument`）、实例不存在（`version_not_installed`）、账户库读不出（拿不到玩家名就不导出）、写盘失败、内部序列化失败时整次失败，不写出半个包，`dest` 上原有的文件不动。单个文件读不出或已不在、目录不在、崩溃报告读不懂、实例列表或 Mod 列表被数据格式关卡挡下或读盘失败、Java 探测失败时照常导出，逐条记进「未收入」与出参的 `skipped`，同时记一条 warn 日志；显卡或 WebView2 版本拿不到时，「系统」一节写「无法获取：<原因>」，同时各记一条未收入（项名为「WebView2 版本」「显卡」）。
+
+**分享前脱敏。** 规则只在 `petalfall-launch` 的 `redact.rs` 实现一份。原有的 `redact_access_tokens` 不变：游戏输出写进会话日志前、读会话日志尾部、崩溃诊断读 hs_err 与崩溃报告时都只用它遮访问令牌。`Redactor` 是文字离开本机之前用的全套规则：诊断包用它，以后崩溃分析等要把文字送出本机的功能也一样，先经门面 `Petalfall::redactor()`（`petalfall-core` 的 `redact.rs`）拿到它，再逐段 `redact`，不另写规则。`redactor()` 按此刻本机的账户与环境变量取已知值，账户库读不出时报错：
+
+| 已知值 | 来源 |
+| --- | --- |
+| 玩家名 | 每个账户（微软、外置、离线）的 `name` |
+| 玩家 UUID | 每个账户的 `uuid` |
+| 登录名 | 外置账户登录时填的用户名或邮箱 |
+| 密钥 | 微软的 refresh token 与 Minecraft 令牌，外置的 access token 与 client token，账户的 xuid |
+| Windows 用户名 | `%USERNAME%`，以及 `%USERPROFILE%` 的最后一段（域账户等情况下两者可能不同，路径里出现的是后者） |
+| 计算机名 | `%COMPUTERNAME%` |
+
+规则按下表的顺序执行：
+
+| 序 | 类别（`RedactionKind`） | 规则 | 换成 |
+| --- | --- | --- | --- |
+| 1 | `AccessToken` | 访问令牌的两种形状：`--accessToken` 后的值、会话 id `token:<令牌>:<uuid>` 里的令牌；与 `redact_access_tokens` 同一条 | `<已隐藏>` |
+| 2 | `Secret` | 已知密钥按值 | `<已隐藏>` |
+| 3 | `Chat` | `[CHAT] ` 之后到行尾 | `[CHAT] <聊天内容>` |
+| 4 | `PlayerName`、`PlayerUuid`、`Secret` | `--username`、`--uuid`、`--xuid` 后的值（分隔与值的写法同访问令牌；值以 `-` 开头时不算，那是空值后紧跟的下一个参数名）；`Setting user: <名字>`；会话 id 里的 uuid | `<玩家名>`、`<玩家UUID>`、`<已隐藏>` |
+| 5 | `LoginName` | 已知登录名按值 | `<登录名>` |
+| 6 | `Email` | 邮箱的形状：域名部分要有点和至少两个字母的顶级域（`java.lang.Object@1b2c3d`、`mixin@Inject` 不算），左边界前一个字符不能是邮箱本地部分可用的字符 | `<邮箱>` |
+| 7 | `OsUser` | Windows 用户名按值 | `<用户名>` |
+| 8 | `OsUser` | 用户目录段，见下 | 前缀加 `<用户名>` |
+| 9 | `ComputerName` | 计算机名按值 | `<计算机名>` |
+| 10 | `PlayerUuid` | 已知 UUID 按值，32 位无连字符与 8-4-4-4-12 两种写法都认 | `<玩家UUID>` |
+| 11 | `PlayerName` | 已知玩家名按值 | `<玩家名>` |
+| 12 | `IpAddress` | IPv4 与 IPv6，见下 | `<IP>` |
+
+按值认的规则：
+
+- 名字类（玩家名、登录名、Windows 用户名、计算机名）少于 3 个字符的不按值认，只靠形状规则（`--username ab` 照换，正文里的 `ab` 不换）；空白值丢弃、去重，每类按长度从长到短排进一条交替正则（逐个转义），不分大小写。
+- 通用名单不按值认：Windows 用户名 `administrator`、`admin`、`user`、`users`、`owner`、`guest`、`default`、`public`，玩家名 `player`、`steve`、`alex`。它们不指向个人，按值认会把日志里同样的单词全换掉；形状规则照常处理它们。
+- 命中处前后各一个字符都不能是 ASCII 的字母、数字或 `_`（`Steve` 不命中 `Steven`、`Steve_2`）。regex crate 不支持环视，在替换回调里检查，边界不符的命中原样跳过。
+- 密钥少于 8 个字符的丢弃，区分大小写；UUID 不分大小写。
+- 计数只算真改动：换出来与原文相同（已经是标记）的不计，所以同一段过两遍，第二遍文本不变、计数为 0。
+- 登录名、Windows 用户名或计算机名与某个玩家名相同（不分大小写）时，按值只按玩家名认（规则 11），不进规则 5、7、9 的名单：路径里的那一段仍由规则 8 先换、计入 Windows 用户名，正文里出现的多半是游戏里的玩家，计入玩家名。
+
+用户目录段（规则 8）：前缀是盘符、一个或多个 `\` 或 `/`、`Users` 或 `Documents and Settings`、再一个或多个分隔符，不分大小写，所以 JSON 里转义成 `\\` 的路径与 Java 打印的 `file:/C:/Users/...` 都认得。前缀之后的那一段（到 `\`、`/`、引号、`<`、`>`、`:`、`|`、`*`、`?` 或换行为止）换成 `<用户名>`，前缀保留；段后面紧跟分隔符时整段都是目录名，可以带空格（Windows 用户名可以带空格），否则路径到此为止、后面可能是正文，只取到第一个空白为止。本机账户的用户名在这之前已由规则 7 按值整段换掉，换成的标记以 `<` 开头、不再算作这一段，所以 hs_err 环境变量段的 `USERPROFILE=C:\Users\Shinobu Test` 整段换成 `<用户名>`；只有别的账户带空格的用户名出现在以引号或行尾收尾的路径里时（如 `"C:\Users\Bob Smith"`），空白之后的那半截（`Smith`）不换。`Public`、`Default`、`Default User`、`All Users` 不换；8.3 短名（`ALICE~1`）同样是这一段，照换。
+
+IP 地址（规则 12）：四段式的版本号（Java 的 `17.0.8.1`、Forge 崩溃报告 Mod 表里的 `15.2.0.27`、`jei-15.2.0.27.jar`）与 IPv4 长得一样，所以 IPv4 按上下文认。地址本体是四段 0 到 255 的十进制数，前一个字符不能是字母、数字、`_`、`.`、`-`，后面不能紧跟数字或「`.` 加数字」；满足下列任一才换：紧跟 `:` 加 1 到 5 位数字（端口）；紧跟 `, ` 加 1 到 5 位数字（原版的 `Connecting to <地址>, <端口>`）；紧前是 `/`、`@`、`[`；同一行里紧前（中间只隔 `=`、`:`、空白或引号）的那个词（由字母、数字、`_`、`.`、`-` 连成）里含有 `host`、`address`、`addr`、`ip`、`server`、`proxy` 之一，按「含有」比、不分大小写，所以 `serverAddress`、`proxy_host`、`server_address` 都算。`127.` 开头的与 `0.0.0.0` 不换，本机回环对排查有用。IPv6 认两种，都以能否解析成 IPv6 地址（`std::net::Ipv6Addr`）判断，回环与全零不换：方括号里只由十六进制数字与冒号组成的串（可带 `%` 区号），能解析时整个方括号的内容换掉，所以 `[::1]`、`[::]`、`[0:0:0:0:0:0:0:1]` 不换，日志的时间戳 `[19:04:12]` 解析不了，也不换；Java 打印 `InetAddress` 时 `/` 后的完整八段同样按解析结果换，`/0:0:0:0:0:0:0:1` 与全零不换。
+
+不覆盖的：路径里用户名之外的文字（如用真名起的文件夹）、别的账户带空格的用户名在路径收尾处空白之后的那半截（见上）、服务器域名、聊天以外出现的别的玩家的名字、Mod 配置里的内容、实例名与存档名；IPv4 只在有上述上下文时才换，正文里裸写的地址会漏。漏掉的个人信息被转发出去就收不回，所以规则宁可多遮，多遮只影响阅读；summary 头部与关于页的说明都写明分享前请检查。
+
+`REDACTION_RULES_VERSION`（现为 1）在规则表有改动时加一：加删规则，改形状、阈值、通用名单或标记都算。它写进 `manifest.json` 的 `redaction_rules`，读包的一方据此知道包按哪一版规则处理过。诊断包不进数据目录与游戏目录，这两个号都与数据格式号无关。
 
 ### 事件
 
 | 事件 | 负载 |
 | --- | --- |
-| `petalfall://core-event` | `{ task_id, step?, kind: "stage" \| "warning" \| "download" \| "phase" \| "source", ... }`：阶段、告警、下载进度快照、多步任务的步骤、自更新换用的下载源；`step` 只出现在作为组合任务一项调用的命令上。`download` 快照的 `bytes` 是有效字节，含跳过的完整文件，用来画进度；`transferred` 是网络上实际读到的字节，含重传，跳过的文件与复用的分片不算，本地任务（打包、备份）恒为 0，下载类任务完成后报的是这个量（一个字节都没传写「文件已就绪」），不能拿它画进度。两者都每批从 0 计起。快照另带 `batch`，标这是同一个任务里的第几批：转发器（`events.rs`）按同一批文件数与声明大小不变、已结束数与字节只增不减来认，接不上就记成新的一批，换备用地址整轮重下的那一轮因此是新的一批；前端的阶段条、总进度与传输量按它分批，不带 `batch` 的快照照总量判。`phase` 是多步任务进到了哪一步：`{ plan, index }`，`plan` 是整份步骤表（各步的键，与 `InstallPhase::key` 一致），`index` 是这一步的下标，见「长任务」。`source` 只出现在 `download_update` 上，每个下载源开始前一条，第一个源也有：`{ index, count, name }`，`index` 是这个源在本次候选表里的下标（从 0 计），`count` 是候选总数，`name` 是源名（`cn`、`hk`、`global`、`github`，清单没给候选表时为 `default`），只供日志，界面不显示；换源后从头下，之后的 `download` 快照从 0 报起，见「自更新的清单与下载源」 |
-| `petalfall://launch-phase` | 启动阶段与阶段内的下载进度 |
-| `petalfall://game-log` | 启动器日志与游戏进程的 stdout / stderr，成批推送 |
-| `petalfall://game-exit` | 游戏退出（收尾记账已写完）：退出码、是否崩溃、是否由启动器结束 |
-| `petalfall://world-backup` | 游戏退出后的自动备份做完了：`{ instance_id, backed_up, failed }`，`failed` 的元素为 `{ world, error }`；开着自动备份时每局都推 |
+| `petalfall://core-event` | `{ task_id, step?, kind: "stage" \| "warning" \| "download" \| "phase" \| "source" \| "publish", ... }`：阶段、告警、下载进度快照、多步任务的步骤、自更新换用的下载源、发布签名整合包的进度；`step` 只出现在作为组合任务一项调用的命令上。`download` 快照的 `bytes` 是有效字节，含跳过的完整文件，用来画进度；`transferred` 是网络上实际读到的字节，含重传，跳过的文件与复用的分片不算，本地任务（打包、备份）恒为 0，下载类任务完成后报的是这个量（一个字节都没传写「文件已就绪」），不能拿它画进度。两者都每批从 0 计起。快照另带 `batch`，标这是同一个任务里的第几批：转发器（`events.rs`）按同一批文件数与声明大小不变、已结束数与字节只增不减来认，接不上就记成新的一批，换备用地址整轮重下的那一轮因此是新的一批；前端的阶段条、总进度与传输量按它分批，不带 `batch` 的快照照总量判。`phase` 是多步任务进到了哪一步：`{ plan, index }`，`plan` 是整份步骤表（各步的键，与 `InstallPhase::key` 一致），`index` 是这一步的下标，见「长任务」。`source` 只出现在 `download_update` 上，每个下载源开始前一条，第一个源也有：`{ index, count, name }`，`index` 是这个源在本次候选表里的下标（从 0 计），`count` 是候选总数，`name` 是源名（`cn`、`hk`、`global`、`github`，清单没给候选表时为 `default`），只供日志，界面不显示；换源后从头下，之后的 `download` 快照从 0 报起，见「自更新的清单与下载源」。`publish` 只出现在 `publish_pack` 上：`{ stage }`，`stage` 是种类加参数（`PublishStage`），`state/queries/pack-publish.ts` 写成当前语言的一句后以 `stage` 事件的样子交给发布弹窗 |
+| `petalfall://launch-phase` | 启动阶段与阶段内的下载进度；`task_id` 即这一局的会话 id |
+| `petalfall://game-log` | 启动器日志与游戏进程的 stdout / stderr，成批推送：`{ session_id, version_id, lines }`。`session_id` 标明是哪一局（启动的是那次的 `task_id`，接回的是后端给的 `reattach-<pid>-<进程创建时刻>`），前端按它把行落进那一局，对不上任何一局的丢弃；`launch_game` 返回之前推来的行落进加载中的那一局 |
+| `petalfall://game-exit` | 游戏退出（收尾记账已写完）：`session_id`、退出码、是否崩溃、是否由启动器结束；前端按 `session_id` 只把那一局转成结束态，别的局不受影响 |
+| `petalfall://world-backup` | 游戏退出后的自动备份做完了：`{ session_id, instance_id, backed_up, failed }`，`failed` 的元素为 `{ world, error }`；开着自动备份时每局都推 |
+| `petalfall://crash-bisect` | 崩溃排查的进度快照与结局，以 `state` 区分 `running`、`finished`、`failed`、`cancelled`，负载见「崩溃排查（Mod 二分）」 |
 | `petalfall://device-code` | 微软设备码登录的 user_code 与验证网址 |
 | `petalfall://account-changed` | 后台改写了账户记录（后台提前续期、启动前的验证与续期、启动时顺带同步的外置档案）：`{ uuid }`，前端重读账户列表并让这个账户的皮肤查询失效；通知积压时 `uuid` 为 null，前端整份重读、全部皮肤查询失效；界面自己发起的账户操作不推，见「账户续期」 |
 | `petalfall://art-changed` | 原版材质源或全景的可用性变化，前端据此清空位图缓存并重绘 |
 | `petalfall://window-drop` | 拖进、拖出、松开在主窗口上：`{ type: "enter" \| "drop", content }` 或 `{ type: "leave" }`，`content` 为 `{ kind: "files", paths }` 或 `{ kind: "auth_server", url }` |
+| `petalfall://plugin` | 插件系统的事件（`PluginEvent`），按 `kind` 分：`notify`（`{ plugin_id, plugin_name, tone, text, screened }`，限流与文字过滤已在后端做完，`screened` 为 `device_code` 时前端不显示原文）、`panel_changed`（`{ plugin_id, panel_id, instance_id }`；安装、接受更新、自动更新与回退换了版本后，按新版本清单给每个面板推一条 `instance_id` 为空的，前端让这张面板在所有实例上失效）、`registry_changed`（登记表改过，前端让插件概览与索引失效：索引条目带已安装版本；面板不跟着失效，渲染时的崩溃也会改登记表）、`disabled`（`{ plugin_id, plugin_name, reason }`，`reason` 取 `crashed`、`revoked_malicious`、`revoked_defect` 或 `runtime_off`；关掉开发者模式只把停用原因写进登记表、推 `registry_changed`，不推这一条） |
 
 事件名前缀 `petalfall` 在前后端各写一份字面量，不引用品牌常量：事件不落盘，两边在同一份构建里对得上即可。
 
@@ -835,15 +1777,18 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 内嵌前端的 `index.html` 带内容安全策略（`tauri.conf.json` 的 `app.security.csp`，按指令写的对象）：`default-src 'none'`；`script-src 'self'`（Tauri 构建时给打包的脚本补上 sha256），不放 `'unsafe-inline'` 与 `'unsafe-eval'`；`style-src 'self' 'unsafe-inline'`；`img-src` 与 `font-src` 只认 `'self'`；`connect-src` 只放 IPC 与材质协议（`ipc:`、`http://ipc.localhost`、`petalfall-tex:`、`http://petalfall-tex.localhost`，两种写法分别对应其他平台与 Windows）和 `data:`；`base-uri`、`form-action`、`frame-ancestors` 为 `'none'`。
 
-- 页面没有 `<img>`，远程图片一律由后端下载进缓存，前端经 `petalfall-tex` 的 `/thumb/`、`/skin/` 路径 fetch 字节再画进 canvas；服务器图标是 `data:` 地址，同样走 fetch，所以 `connect-src` 放 `data:`。之后新增任何运行期来源（新的自定义协议、页面直连的远端主机、`<img>` / `<video>` / `<iframe>`、Worker、内联脚本或内联事件处理器、`eval` 或字符串定时器）都要同步改策略，否则会被拦下并触发 `securitypolicyviolation`。
+- 页面没有 `<img>`，远程图片一律由后端下载进缓存，前端经 `petalfall-tex` 的 `/thumb/`、`/skin/`、`/cape/` 路径 fetch 字节再画进 canvas；服务器图标是 `data:` 地址，同样走 fetch，所以 `connect-src` 放 `data:`。换皮肤或披风时玩家选的本机图片也不由页面读：后端读入、重新编码后登记成草稿，页面经同一个协议的 `/draft/` 路径取回，策略与能力文件都不用为它改。之后新增任何运行期来源（新的自定义协议、页面直连的远端主机、`<img>` / `<video>` / `<iframe>`、Worker、内联脚本或内联事件处理器、`eval` 或字符串定时器）都要同步改策略，否则会被拦下并触发 `securitypolicyviolation`。
 - `style-src` 保留 `'unsafe-inline'`：framer-motion 的 `AnimatePresence mode="popLayout"` 会插入一个空 `<style>` 再 `insertRule`，严格策略下退出中的元素不再脱离文档流。React 与 framer-motion 改行内样式走 CSSOM，不受 `style-src` 约束。
 - 桌面端 `pnpm tauri dev` 直接加载开发服务器，不注入策略；涉及策略的改动要用 `pnpm tauri build --debug --no-bundle` 产出的构建验证。
+- 插件不进 WebView：插件代码只在后端的沙箱里跑，界面由页面按插件交来的界面描述代绘，插件图标经 `plugin_icon` 命令回 PNG 字节再画进 canvas。插件系统没有新增 WebView、自定义协议与能力项，策略与能力文件都不为它改。
 
 主窗口的能力文件（`capabilities/default.json`）不用 `core:default`，只逐条授予前端实际调用的命令：事件的 listen、unlisten；窗口的 is_maximized、is_minimized、is_focused、minimize、toggle_maximize、internal_toggle_maximize（拖动区双击）、close、destroy、start_dragging、show、request_user_attention；webview 的 internal_toggle_devtools（只编译进调试构建）；opener 与 dialog 见下文。其余命令都会被拒（`<plugin>.<cmd> not allowed`）：新调用 `@tauri-apps/api` 的其他接口（例如 setTitle、emit、path、app.getVersion）时要在能力文件里加上对应的 allow 项，并同步 `window.rs` 的能力测试：它把能力文件的全集与期望清单（现为 18 条）比对，多一条少一条都挂。`window.rs` 另有一条策略回归测试，删掉策略或误放开时必挂。
 
 真机验证时不碰本机的真实数据：把 `LOCALAPPDATA`（数据目录，默认游戏目录 `<数据目录>\.minecraft` 也在它下面）、`APPDATA`（官方启动器的 `%APPDATA%\.minecraft` 与别的启动器的 Java 在它下面，启动器只读不写：探测其他游戏文件夹的 `discover_game_directories`、找原版材质源的 `art_candidates`、探测 Java 的 `default_search_roots` 读它）与 `WEBVIEW2_USER_DATA_FOLDER`（WebView2 用户数据目录；Tauri 定位它用的是已知文件夹 API，不认 `LOCALAPPDATA`）都指到系统临时目录；需要远程调试时经 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=<端口>` 追加参数。
 
 ### 首次启动的提交
+
+探测其他启动器的目录（`discover_game_directories`）时，官方启动器的那一条按此刻的界面语言取名；登记时名字随路径写进 `config.json`，之后换语言不改。
 
 首次启动向导离开第一步就调用 `complete_first_run`，用户回到第一步改了再离开会再调一次。命令层在第一次提交、建目录之前取一份基线（`FirstRunBaseline`：当时的目录记录，以及当时的当前目录在盘上是否存在），之后每次提交都先回到基线再套用本次的选择，结果与只提交最后一次相同：上一次选的目录不会被当成原来的当前目录收进额外目录，取消勾选的文件夹也不留着。基线记着上一次提交生效后的额外目录，提交时配置里多出来的（向导之外记进来的，例如启动时补完中断的实例移动记下的目标）并进基线、照样留着，只撤销向导自己上一次的选择；落盘成功才更新基线。基线只在进程内存里。
 
@@ -855,7 +1800,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 ### 启动提示
 
-`config.json` 解析失败时，启动不中断：坏文件改名为 `config.json.broken-<本地时间>`（重名时追加 `-2`、`-3`）留作现场，按默认配置启动，首次启动向导会重新出现。只有枚举设置（文件下载源、版本列表源、版本隔离、外观明暗与强调色、游戏启动后、界面语言）的取值这个版本不认识时（例如降级后读到新版本写的值），不算损坏：这几项按默认值启动，其余设置照常读入。之后整份落盘时，这一项只要还是暂用的默认值就写回原值，用户改成别的取值才按新值写；改过并落过盘后再改回默认，就按默认写。类型对不上（例如枚举写成数字）仍按损坏处理。例外是界面形状缓存 `ui_shape`（见「数据目录」）：这一段读不懂（类型对不上、取值越界、更新的版本换了写法）时只这一段退回默认、记一条警告，不算损坏，不改名留存，也不报启动提示，之后落盘写出的是默认形状。这个版本不认识的顶层设置（例如新版本才有的项）与外观、内存、存档备份这类嵌套段里不认识的键，读入时原样收下，落盘时原样写回，不算启动处置。顶层的收在 `PetalfallConfig.unrecognized`（flatten），嵌套段的连同退回默认的枚举原值收在 `carried_over`（不进 IPC 出参，也不被整份替换的设置冲掉）。`set_world_backup` 整段替换存档备份设置时，段里不认识的键同样留着。落盘先序列化成 JSON 树再写出，`config.json` 的键按字母序排列。
+`config.json` 解析失败时，启动不中断：坏文件改名为 `config.json.broken-<本地时间>`（重名时追加 `-2`、`-3`）留作现场，按默认配置启动，首次启动向导会重新出现。只有枚举设置（文件下载源、版本列表源、版本隔离、外观明暗、强调色与界面缩放、游戏启动后、界面语言）的取值这个版本不认识时（例如降级后读到新版本写的值），不算损坏：这几项按默认值启动（界面语言按没选过、跟随系统），其余设置照常读入。之后整份落盘时，这一项只要还是暂用的默认值就写回原值，用户改成别的取值才按新值写；改过并落过盘后再改回默认，就按默认写。类型对不上（例如枚举写成数字）仍按损坏处理。例外是界面形状缓存 `ui_shape`（见「数据目录」）：这一段读不懂（类型对不上、取值越界、更新的版本换了写法）时只这一段退回默认、记一条警告，不算损坏，不改名留存，也不报启动提示，之后落盘写出的是默认形状。这个版本不认识的顶层设置（例如新版本才有的项）与外观、内存、存档备份这类嵌套段里不认识的键，读入时原样收下，落盘时原样写回，不算启动处置。顶层的收在 `PetalfallConfig.unrecognized`（flatten），嵌套段的连同退回默认的枚举原值收在 `carried_over`（不进 IPC 出参，也不被整份替换的设置冲掉）。`set_world_backup` 整段替换存档备份设置时，段里不认识的键同样留着。落盘先序列化成 JSON 树再写出，`config.json` 的键按字母序排列。
 
 `credentials.bin` 读到了却还原不出账户库时（数据目录搬到了另一台机器或另一个 Windows 用户下，或文件被改坏：只认 DPAPI 解密失败与 JSON 解析失败），账户相关命令不报错：原文件原样改名为 `credentials.bin.broken-<本地时间>`（重名时追加 `-2`、`-3`，不覆盖先前的留存），按空凭据库继续，离线账户照常可用；当前账户原本在凭据库里时留存后就没有当前账户，不自动改选离线账户。读文件本身失败、改名失败仍照实报错。
 
@@ -865,7 +1810,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 `ipc/bridge.ts` 是全项目唯一引入 `@tauri-apps/api/core` 和 `@tauri-apps/api/event` 的文件。它在每次调用时判断运行环境：在 Tauri 窗口里走真实命令；在纯浏览器（`pnpm dev`）和 vitest 里，动态加载 `ipc/mock`。模拟后端尽量复刻真实后端的参数校验、错误码和状态变化，方便调界面和测试前端，但不能替代 Rust 侧的测试。真机运行时不会加载这个分块。
 
-插件命令（如 `plugin:opener|open_url`）同样经 `bridge.ts` 调用，模拟后端有同名的处理。`bridge.test.ts` 检查模拟后端的命令与 `generate_handler!` 注册的命令一一对应，插件命令则必须在 `capabilities/default.json` 里有对应的权限。opener 插件只授予 `opener:allow-open-url` 与 `opener:allow-default-urls`（http、https、mailto、tel），不用 `opener:default`：它连带授予不受路径范围约束的 `reveal_item_in_dir`。打开文件夹走后端的 `open_folder`；在文件管理器里定位并选中走后端的 `reveal_in_folder`，只放行启动器自己产出的路径（当前游戏目录的存档备份区，这次运行里导出的存档与整合包），别的路径报 `invalid_argument`。dialog 插件只授予 `dialog:allow-open` 与 `dialog:allow-save`（`shell/platform.ts` 的选择文件与保存文件对话框）。保存对话框只有 `pickSaveFile` 一份实现，页面一律经外壳的 `useShell().saveFile` 拿到它（导出整合包、导出存档）。
+插件命令（如 `plugin:opener|open_url`）同样经 `bridge.ts` 调用，模拟后端有同名的处理。`bridge.test.ts` 检查模拟后端的命令与 `generate_handler!` 注册的命令一一对应，插件命令则必须在 `capabilities/default.json` 里有对应的权限。opener 插件只授予 `opener:allow-open-url` 与 `opener:allow-default-urls`（http、https、mailto、tel），不用 `opener:default`：它连带授予不受路径范围约束的 `reveal_item_in_dir`。打开文件夹走后端的 `open_folder`；在文件管理器里定位并选中走后端的 `reveal_in_folder`，只放行启动器自己产出的路径（当前游戏目录的存档备份区，这次运行里导出的存档、整合包与诊断包），别的路径报 `invalid_argument`。dialog 插件只授予 `dialog:allow-open` 与 `dialog:allow-save`（`shell/platform.ts` 的选择文件、选择文件夹与保存文件对话框；选择文件夹与选择文件同属 `dialog:allow-open`，页面经外壳的 `useShell().pickFolder` 拿到它）。保存对话框只有 `pickSaveFile` 一份实现，页面一律经外壳的 `useShell().saveFile` 拿到它（导出整合包、导出存档、导出诊断包）。
 
 开发构建在纯浏览器里运行时，`main.tsx` 在第一条命令之前调用 `enableMockPersistence(localStorage, APP_SLUG)`：首次启动是否完成、配置、外观、账户、实例、Mod 与 Java 探测结果的状态存进键 `<slug>.mock.<领域>`，刷新页面后接着上次的状态。存下的数据读不出或快照版本不符时启动直接报错，在控制台执行 `__sk.resetMockData()` 恢复种子数据并刷新。vitest 不启用持久化。
 
@@ -886,36 +1831,42 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `domain/` | DTO 到界面模型的适配、格式化、业务规则 | 不受目录约束 |
 | `copy/` | 跨页面共用的文案 | 不受目录约束 |
 | `mc/` | 原版材质的读取与绑定 | 不受目录约束 |
-| `lib/` | 品牌常量、动效参数、小工具 | 不受目录约束 |
+| `lib/` | 品牌常量、界面语言运行期、动效参数、小工具 | 不受目录约束 |
 | `styles/` | 设计令牌、主题与基础样式 | 不受目录约束 |
 
 这张表由 `pnpm lint:tokens` 的依赖方向规则检查。其他与 Tauri 有关的约束：`@tauri-apps/api/window` 只允许在 `shell/` 和 `main.tsx` 里引入；`pages/` 和 `flows/` 不允许引入任何 `@tauri-apps/*`。
 
 ### 装配与状态
 
-- `main.tsx`：主窗口以不可见状态创建。前端先检查 WebView2 能力、加载字体，并行读取外观偏好、界面形状（`state/ui-shape`，首帧占位用，见「动效与布局稳定」）与使用须知（`state/usage-notice`，见「使用须知的确认」），把明暗模式与强调色写到 `<html>`，画完第一帧后才显示窗口。明暗选了跟随系统时按 `prefers-color-scheme` 写日樱或夜樱，系统切换浅色、深色时当场跟着换：WebView2 里这个媒体查询跟着 Tauri 窗口的主题走，窗口不指定主题时 tao 按系统的应用模式定主题、设置变化后重判，tauri-runtime-wry 再把它写进 WebView2 的 `PreferredColorScheme`。任何一步失败都渲染错误页并照常显示窗口；后端另有 3 秒的兜底显示。
+- `main.tsx`：入口只做一件事，定下本次运行的界面语言：向后端读生效的语言（`get_ui_language`，只读内存），没有译文的落回简体中文，经 `lib/i18n` 的 `setActiveLanguage` 定下来、写到 `<html lang>`，再动态加载 `boot.tsx`。文案模块求值时就按语言选表，所以 `main.tsx` 与它能静态引到的模块（`ipc/bridge`、`ipc/config`、`domain/ui-language`、`lib/app-info`、`lib/i18n`）都不引文案表，提前求值会直接抛错。语言读不出来时按简体中文画启动失败页，带上读取时的错误。安装引导程序的入口 `setup/main.tsx` 同样先按系统语言定下语言，再加载它的 `App`。
+- `boot.tsx`：首帧流程。主窗口以不可见状态创建。前端先检查 WebView2 能力、加载字体，并行读取外观偏好、界面形状（`state/ui-shape`，首帧占位用，见「动效与布局稳定」）与使用须知（`state/usage-notice`，见「使用须知的确认」），把明暗模式与强调色写到 `<html>`，画完第一帧后才显示窗口。明暗选了跟随系统时按 `prefers-color-scheme` 写日樱或夜樱，系统切换浅色、深色时当场跟着换：WebView2 里这个媒体查询跟着 Tauri 窗口的主题走，窗口不指定主题时 tao 按系统的应用模式定主题、设置变化后重判，tauri-runtime-wry 再把它写进 WebView2 的 `PreferredColorScheme`。界面缩放不在这里处理：后端在 setup 里、前端加载之前已设到 WebView（见外壳的 `ui_scale.rs`），首帧前前端什么都不用做。任何一步失败都渲染错误页并照常显示窗口；后端另有 3 秒的兜底显示。
 - `App.tsx`：按 `AppearanceProvider -> UiShapeProvider -> LauncherProvider -> UsageNoticeGate -> ShellProvider -> AppShell` 的顺序装配。页面和流程模块在这里按目录约定收集后传给外壳，外壳本身不引用 `pages/` 和 `flows/`。主页模块在渲染前预载，首帧就有内容；其余页面由外壳在首屏画完之后的第一个空闲时段预载：等「是否首次启动」读回、首屏画完、显示窗口的命令应答（`useRevealWindow` 的返回值，显示失败也算落定）再登记空闲回调，回调带 500 ms 超时兜底（`PAGE_PRELOAD_IDLE_TIMEOUT_MS`）。不更早，是因为页面块与命令都经宿主的 UI 线程应答，页面块的请求排在显示窗口前面时，窗口要等这一批都应答完才显示；不更晚，是因为点进还没加载的页面时，内容区至少要空过 React 对 Suspense 占位的 300 ms 节流。
 - `state/store.ts`：启动器的状态容器，与 React 解耦，测试里可以直接实例化。事件订阅在 `start()` 时建立；动作返回 Promise，失败时原样抛出。
 - 组件按片订阅状态：`useLauncherSelector(selector, isEqual)` 只在选出的值变了时重渲染，`useLauncherActions()` 只取动作、不订阅。整份订阅的 `useLauncher()` 会随每 100 ms 的下载进度与每批游戏日志重渲染：外壳根与常驻部件（含窗口行为与启动提示的钩子）、`useRunner`、主页、实例库与发现页（含资源详情）都不用它。发现页的结果卡包着 `memo`。`pages/subscriptions.test.tsx` 与 `shell/shell-renders.test.tsx` 数着渲染次数守住这一点。
 - 窗口拖放：外壳经窗口端口的 `onDrop` 订阅 `petalfall://window-drop`。页面或弹窗登记了接收方（`registerFileDrop`，例如本地整合包导入的投放区）时，最后登记的那个独占文件拖放，服务器链接不处理；没有接收方时，拖进整合包显示放置提示、松开导航到发现页并带上 `importFile`，拖进服务器链接显示放置提示、松开经 `openAuthlibServer` 打开外置登录弹窗，弹窗填好地址并自动执行一次「下一步」。首次启动向导期间与有浮层打开时外壳不处理也不提示。页面还可以登记 .jar 接收方（`registerJarDrop`，只有实例的 Mod 页这么做）：它不独占，只拿走拖进来的 .jar，整合包、别的文件和服务器链接仍按上面的规则走，也和外壳一样受首次启动向导与浮层的限制；它排在 `registerFileDrop` 的独占接收方之后，有独占接收方时 .jar 也归那一个。.jar 与整合包同时拖到收 .jar 的页面时 .jar 优先，整合包不处理。收 .jar 的页面此刻改不了 Mod（与页面上 Mod 文件操作的禁用原因同一条，原版实例也算）时不显示放置提示，松开后只说明这条原因。没有页面收 .jar 时，松开 .jar 说明要到实例的 Mod 页。
 - 窗口可见性：WebView2 窗口最小化时 `document.visibilityState` 仍是 `visible`，判断窗口此刻看不看得见要同时看 `WindowPort.isMinimized`。最小化与还原都会让窗口尺寸变化，外壳在尺寸变化时读一次，`shown = visible && !minimized`；通知暂停计时、运行呼吸窗口与花瓣暂停都按 `shown`，最小化期间到点的通知不消失，还原后按剩余时长继续走完。浏览器里的端口（`browserWindowPort`）用 `visibilityState` 代答；读不出窗口状态经外层统一错误处理报告。
 - 联网状态：`state/online.ts` 的 `NetworkMonitor` 全应用一份。浏览器报告断网，或某个请求以 `detail.network` 标明的连接类错误失败、随后 `probe_network` 也探测不通时判为离线；离线期间定时探测，通了即恢复。`probe_network` 按当前下载源的候选地址并行发 HEAD，任一地址有响应即算连通，量的是后端实际下载用的网络路径。
-- 启动器更新：状态机与控制器在 `state/updater/`，更新面板是外壳级浮层（`shell/UpdatePanel.tsx`），任何页面与通知经 `openUpdatePanel` 打开。首次启动向导走完、配置开着自动检查、当前构建支持更新时，启动后延迟一次、之后定时自动检查；查到的新版本每个版本只提示一次。去哪取清单由更新通道的偏好决定：没选过时按安装包自己的通道（由版本号判出），问偏好通道与比它慢的通道；预览版的清单先问香港机，再问 GitHub 滚动预发布 `dev-build` 上的同一份 `latest.json`，测试版、正式版的只问香港机；版本号的预发布标识认不出通道（`rc`、`alpha` 等）时判为不支持自更新（`unknown_channel`，见下文），一个清单都不问。更新卡（「设置 · 关于」）上可以选更新通道（`set_update_channel`），卡片按 `updater_info` 的 `relation`、`channel_heads` 与 `refused` 说明在等哪条线追上来、哪条线还没有发布或更新源还没跟上、哪一版因为什么没有装。清单端点顺序固定、不探测，「文件下载源」策略只给更新包的几个下载源排先后；通道与公钥、清单头核验、清单位置、扩展字段、选源、换源与发布链路见「Tauri 外壳」下的「自更新的清单与下载源」。`check_update` 在每个通道内逐个端点问清单，前一个没给出可用的清单头才问下一个。一个通道没有一个端点给出清单时，回了非 2xx 的端点（插件报 `ReleaseNotFound`，不带状态码，503、403 这类服务器故障也是这个样子）再各 GET 一次读状态码：所有端点都答 404 才算这个通道还没有发布。偏好通道还没有发布、更慢的通道里也挑不出候选时不算失败，不改写本次会话记着的版本、已下载的包和退出时安装，有记着的版本时返回它，否则返回 null，并打 warn 日志；偏好通道的其余情形（有端点回了 204 或 404 以外的状态、连不上、超时、正文读不出或不成形、清单头核验不过，再 GET 一次时失败也算）都报 `update_check_failed`，`detail` 的形状（`channel`、`attempts`、只有一个端点时的 `detail.status`、全败在网络层时的 `detail.network`）见「自更新的清单与下载源」的检查清单；偏好通道给出的清单头全都低于本机记录时报 `update_source_stale`。`check_failed` 阶段带 `network`（后端标在 `detail.network` 里的种类，其余失败为 null），更新卡按它写中文主句（`connect` 写「无法连接更新服务器」，`timeout` 写「更新服务器无响应」，其余仍是「检查更新失败」），后端原文放在可选中的次句。`updater_error` 的 `message` 只放原因，不带动作前缀：哪个动作失败由界面的主句或通知标题说。`download_failed` 阶段同样带 `network`（来源与 `check_failed` 相同，读 `detail.network`）：更新卡的次句与更新面板的说明块写「下载失败：无法连接更新服务器」「下载失败：更新服务器无响应」，其余写「下载失败」，后端原文另放一行可选中；说法集中在 `downloadFailureCopy`，卡片与面板共用。试过不止一个下载源、又不是签名不符时（个数取 `detail.sources` 的条数，经 `sourceFailuresOf` 读：没有这一项按 1 个源算；有却不成形，包括空数组，是后端违约，先落进失败阶段再抛出）主句改写「下载失败：所有下载源均无法连接或无响应」（`connect`：后端只要有一个源连不上就报它，别的源可能是连上过的超时）「下载失败：所有下载源均无响应」（`timeout`），不全败在网络层时写「下载失败：N 个下载源均未能完成下载」，另放的原文逐行是各源的原文。下载中收到 `source` 事件时进度清零、总量等新源的第一条进度；换到第二个及以后的源时更新卡的次句与更新面板的进度下方多写一句「已切换到备用下载源（第几个/共几个）」（`sourceSwitchedCopy`），不写源名与地址，不然进度从 0 重来看着像倒退。面板上这一句放在下载阶段一直挂着的 `role="status"` 节点里，没换源时节点是空的，换源时只换里面的文字：读屏对已有 live 区域换文字念得可靠，对新插进来的节点常常不念。签名不符写固定原因，包已丢弃，原文对用户没有用，不另放。清单本身不签名，签名只盖住更新包：伪造的清单可以给旧版本的合法包配上更高的版本号诱导降级（CVE-2026-95625），所以签名要带版本号。CI 签名时用 `tauri signer sign --app-version` 把版本写进 minisign 的可信注释（受全局签名保护），打包时给 `plugins.updater` 注入 `requireSignedVersion: true`；插件下载完验签后核对签名里的版本与清单版本，对不上或签名没带版本都按签名不符报 `update_signature_invalid`。发行构建有公钥、却没把 `requireSignedVersion` 设为 true（缺这一项、值不是 true，或驼峰与短横线两种键名同时出现）时判为不支持自更新，原因是 `signed_version_not_required`，插件不注册，各命令报 `updater_unsupported`；打开了 `allowDowngrades`（插件见到它就只要求清单版本与当前不同，伪造清单可以直接指向旧版本的合法包）时同样判为不支持，原因是 `downgrades_allowed`；版本号的预发布标识认不出通道时同样判为不支持，原因是 `unknown_channel`：认不出就关掉，不再默认去问 stable 清单；注入的公钥与编进去的钥表给本包通道的那一把对不上时同样判为不支持，原因是 `pubkey_mismatch`（见「自更新的清单与下载源」）；debug 构建与没有公钥照旧是 `debug_build`、`missing_pubkey`。给插件建的客户端（检查清单与下载更新包共用，经插件的 `configure_client`）套上连接与读取超时（复用 `petalfall_base::http::HttpConfig` 的默认值）并只走 https（`https_only`，见「自更新的清单与下载源」），下载不设总时限，慢网下的正常下载不会被掐断；另有卡死检测（`commands/update_stall.rs`，每个源各起一份）：从收到第一块正文起看满一个观察窗口后，窗口内收到的字节低于下限就中止这个源的下载，记作 `timeout` 换下一个源；源都试完仍没下成时按「自更新的清单与下载源」的汇总规则报错，试过的源全是卡死或超时时报 `update_download_failed`，`detail.network` 为 `timeout`，界面照网络超时提示。Windows 上的更新包是首装引导程序（`app/src-tauri-setup`，NSIS 包作为载荷拼在它尾部），不是 NSIS 包：插件把下载到的任何 PE 都当 NSIS 包，以 `/P /UPDATE /R /ARGS <逐个转义的启动器参数>` 拉起后立即退出（插件 2.12.0 的拼法：`plugins.updater` 没配 `windows.installMode`，取默认的 passive，即 `/P`；装完重开（`restart_after_install`，默认开着）时才在 `/UPDATE` 之后接 `/R /ARGS` 和启动器参数，关掉时到 `/UPDATE` 为止）。插件解包成功之后、拉起之前调退出前钩子，外壳换上的钩子（`before_installer_launch`）先放走等这个进程退出的后来者（见「Tauri 外壳」下 `single_instance.rs` 一行），再跑插件原本就跑的 tauri `cleanup_before_exit`，窗口都已藏起；安装程序没拉起来（`ShellExecuteW` 失败）时进程接着跑，「立即安装」先把主窗口重新显示出来再报错，退出时安装的那条路上进程本来就在退出，不重新显示。安装引导程序这一侧：
-  - 命令行（`app/src-tauri-setup/src/cli.rs`）。引导程序在 `/ARGS` 之前见到 `/UPDATE`（不分大小写）才进更新模式，否则照常走交互向导；`/ARGS` 之前的开关不看顺序，还在用插件 2.10.1 的旧启动器拼的 `/P /R /UPDATE /ARGS` 同样认得。`/ARGS` 之前另认一个开关 `/CHANNELSWITCH`（不分大小写、不带值，整个记号相等才算），表示这次是启动器替用户发起、换到更慢通道的安装。它只在带 `/UPDATE` 时生效：交互安装的同意只来自页面上的按钮，带着这个开关的快捷方式绕不过页面。解析结果把开关与启动方式分开记，`commands.rs` 再把两者折成判定看的发起方式（`install_policy` 的 `Initiation`）。插件把检查器配的 `installer_args` 原样接在整串最后：关掉装完重开（`restart_after_install`）时整串到 `/UPDATE` 为止，追加的开关紧跟其后、仍在 `/ARGS` 之前（如 `/P /UPDATE /R /CHANNELSWITCH`），引导程序认得出；开着时追加的参数排在启动器参数之后，只会被当成启动器参数带回去。现在启动器的检查器都不配 `installer_args`、也都不关装完重开（`commands/updater.rs` 的单测按源码钉住），它拉起的引导程序都不带这个开关。插件会把配置里的 `plugins.updater.windows.installerArgs` 抄进每一个检查器，所以 `app/src-tauri/tauri.conf.json` 与两条流水线的公钥注入行都不能出现 `installerArgs`，否则普通更新也会带着这个开关（`.github/scripts/release-heads.test.mjs` 钉住这一条）。开关只表示「用户同意了」，不是身份凭证：能从磁盘核实的条件（两边的通道、安装包严格更慢、已装的确实更新、数据格式兼容）每次都重查。原生回退拼参数时不转发它，NSIS 不认它。
+- 启动器更新：状态机与控制器在 `state/updater/`，更新面板是外壳级浮层（`shell/UpdatePanel.tsx`），任何页面与通知经 `openUpdatePanel` 打开。首次启动向导走完、配置开着自动检查、当前构建支持更新时，启动后延迟一次、之后定时自动检查；查到的新版本每个版本只提示一次。去哪取清单由更新通道的偏好决定：没选过时按安装包自己的通道（由版本号判出），问偏好通道与比它慢的通道；预览版的清单先问香港机，再问 GitHub 滚动预发布 `dev-build` 上的同一份 `latest.json`，测试版、正式版的只问香港机；版本号的预发布标识认不出通道（`rc`、`alpha` 等）时判为不支持自更新（`unknown_channel`，见下文），一个清单都不问。更新卡（「设置 · 关于」）上可以选更新通道（`set_update_channel`），卡片按 `updater_info` 的 `relation`、`channel_heads` 与 `refused` 说明在等哪条线追上来、哪条线还没有发布或更新源还没跟上、哪一版因为什么没有装。等待中另有一行「立即切换到{通道}」，按 `updater_info.switch` 的判定说明能不能不等偏好的通道追上来、直接装上它此刻的版本（见「自更新的清单与下载源」的立即切换）。清单端点顺序固定、不探测，「文件下载源」策略只给更新包的几个下载源排先后；通道与公钥、清单头核验、清单位置、扩展字段、选源、换源与发布链路见「Tauri 外壳」下的「自更新的清单与下载源」。`check_update` 在每个通道内逐个端点问清单，前一个没给出可用的清单头才问下一个。一个通道没有一个端点给出清单时，回了非 2xx 的端点（插件报 `ReleaseNotFound`，不带状态码，503、403 这类服务器故障也是这个样子）再各 GET 一次读状态码：所有端点都答 404 才算这个通道还没有发布。偏好通道还没有发布、更慢的通道里也挑不出候选时不算失败，不改写本次会话记着的版本、已下载的包和退出时安装，有记着的版本时返回它，否则返回 null，并打 warn 日志；偏好通道的其余情形（有端点回了 204 或 404 以外的状态、连不上、超时、正文读不出或不成形、清单头核验不过，再 GET 一次时失败也算）都报 `update_check_failed`，`detail` 的形状（`channel`、`attempts`、只有一个端点时的 `detail.status`、全败在网络层时的 `detail.network`）见「自更新的清单与下载源」的检查清单；偏好通道给出的清单头全都低于本机记录时报 `update_source_stale`。`check_failed` 阶段带 `network`（后端标在 `detail.network` 里的种类，其余失败为 null），更新卡按它写中文主句（`connect` 写「无法连接更新服务器」，`timeout` 写「更新服务器无响应」，其余仍是「检查更新失败」），后端原文放在可选中的次句。`updater_error` 的 `message` 只放原因，不带动作前缀：哪个动作失败由界面的主句或通知标题说。`download_failed` 阶段同样带 `network`（来源与 `check_failed` 相同，读 `detail.network`）：更新卡的次句与更新面板的说明块写「下载失败：无法连接更新服务器」「下载失败：更新服务器无响应」，其余写「下载失败」，后端原文另放一行可选中；说法集中在 `downloadFailureCopy`，卡片与面板共用。试过不止一个下载源、又不是签名不符时（个数取 `detail.sources` 的条数，经 `sourceFailuresOf` 读：没有这一项按 1 个源算；有却不成形，包括空数组，是后端违约，先落进失败阶段再抛出）主句改写「下载失败：所有下载源均无法连接或无响应」（`connect`：后端只要有一个源连不上就报它，别的源可能是连上过的超时）「下载失败：所有下载源均无响应」（`timeout`），不全败在网络层时写「下载失败：N 个下载源均未能完成下载」，另放的原文逐行是各源的原文。下载中收到 `source` 事件时进度清零、总量等新源的第一条进度；换到第二个及以后的源时更新卡的次句与更新面板的进度下方多写一句「已切换到备用下载源（第几个/共几个）」（`sourceSwitchedCopy`），不写源名与地址，不然进度从 0 重来看着像倒退。面板上这一句放在下载阶段一直挂着的 `role="status"` 节点里，没换源时节点是空的，换源时只换里面的文字：读屏对已有 live 区域换文字念得可靠，对新插进来的节点常常不念。签名不符写固定原因，包已丢弃，原文对用户没有用，不另放。清单本身不签名，签名只盖住更新包：伪造的清单可以给旧版本的合法包配上更高的版本号诱导降级（CVE-2026-95625），所以签名要带版本号。CI 签名时用 `tauri signer sign --app-version` 把版本写进 minisign 的可信注释（受全局签名保护），打包时给 `plugins.updater` 注入 `requireSignedVersion: true`；插件下载完验签后核对签名里的版本与清单版本，对不上或签名没带版本都按签名不符报 `update_signature_invalid`。发行构建有公钥、却没把 `requireSignedVersion` 设为 true（缺这一项、值不是 true，或驼峰与短横线两种键名同时出现）时判为不支持自更新，原因是 `signed_version_not_required`，插件不注册，各命令报 `updater_unsupported`；打开了 `allowDowngrades`（插件见到它就只要求清单版本与当前不同，伪造清单可以直接指向旧版本的合法包）时同样判为不支持，原因是 `downgrades_allowed`；版本号的预发布标识认不出通道时同样判为不支持，原因是 `unknown_channel`：认不出就关掉，不再默认去问 stable 清单；注入的公钥与编进去的钥表给本包通道的那一把对不上时同样判为不支持，原因是 `pubkey_mismatch`（见「自更新的清单与下载源」）；debug 构建与没有公钥照旧是 `debug_build`、`missing_pubkey`。给插件建的客户端（检查清单与下载更新包共用，经插件的 `configure_client`）套上连接与读取超时（复用 `petalfall_base::http::HttpConfig` 的默认值）并只走 https（`https_only`，见「自更新的清单与下载源」），下载不设总时限，慢网下的正常下载不会被掐断；另有卡死检测（`commands/update_stall.rs`，每个源各起一份）：从收到第一块正文起看满一个观察窗口后，窗口内收到的字节低于下限就中止这个源的下载，记作 `timeout` 换下一个源；源都试完仍没下成时按「自更新的清单与下载源」的汇总规则报错，试过的源全是卡死或超时时报 `update_download_failed`，`detail.network` 为 `timeout`，界面照网络超时提示。Windows 上的更新包是首装引导程序（`app/src-tauri-setup`，NSIS 包作为载荷拼在它尾部），不是 NSIS 包：插件把下载到的任何 PE 都当 NSIS 包，以 `/P /UPDATE /R /ARGS <逐个转义的启动器参数>` 拉起后立即退出（插件 2.12.0 的拼法：`plugins.updater` 没配 `windows.installMode`，取默认的 passive，即 `/P`；装完重开（`restart_after_install`，默认开着）时才在 `/UPDATE` 之后接 `/R /ARGS` 和启动器参数，关掉时到 `/UPDATE` 为止）。插件解包成功之后、拉起之前调退出前钩子，外壳换上的钩子（`before_installer_launch`）先放走等这个进程退出的后来者（见「Tauri 外壳」下 `single_instance.rs` 一行），再跑插件原本就跑的 tauri `cleanup_before_exit`，窗口都已藏起；安装程序没拉起来（`ShellExecuteW` 失败）时进程接着跑，「立即安装」先把主窗口重新显示出来再报错，退出时安装的那条路上进程本来就在退出，不重新显示。安装引导程序这一侧：
+  - 命令行（`app/src-tauri-setup/src/cli.rs`）。引导程序在 `/ARGS` 之前见到 `/UPDATE`（不分大小写）才进更新模式，否则照常走交互向导；`/ARGS` 之前的开关不看顺序，还在用插件 2.10.1 的旧启动器拼的 `/P /R /UPDATE /ARGS` 同样认得。`/ARGS` 之前另认一个开关 `/CHANNELSWITCH`（不分大小写、不带值，整个记号相等才算），表示这次是启动器替用户发起、换到更慢通道的安装。它只在带 `/UPDATE` 时生效：交互安装的同意只来自页面上的按钮，带着这个开关的快捷方式绕不过页面。解析结果把开关与启动方式分开记，`commands.rs` 再把两者折成判定看的发起方式（`install_policy` 的 `Initiation`）。插件把检查器配的 `installer_args` 原样接在整串最后：关掉装完重开（`restart_after_install`）时整串到 `/UPDATE` 为止，追加的开关紧跟其后、仍在 `/ARGS` 之前（如 `/P /UPDATE /R /CHANNELSWITCH`），引导程序认得出；开着时追加的参数排在启动器参数之后，只会被当成启动器参数带回去。启动器里只有立即切换用的 `switch_checker`（`commands/update_switch.rs`）这样配：关掉装完重开、追加 `/R /CHANNELSWITCH`，拉起的是 `/P /UPDATE /R /CHANNELSWITCH`，引导程序无人值守装完照 `/R` 重开落樱，没有 `/ARGS` 就不带回启动器参数；自动更新用的检查器两样都不设，普通更新拉起的引导程序不带这个开关（`commands/updater.rs` 与 `commands/update_switch.rs` 的单测按源码钉住）。插件会把配置里的 `plugins.updater.windows.installerArgs` 抄进每一个检查器，所以 `app/src-tauri/tauri.conf.json` 与三条流水线的公钥注入行都不能出现 `installerArgs`，否则普通更新也会带着这个开关（`.github/scripts/release-heads.test.mjs` 钉住这一条）。开关只表示「用户同意了」，不是身份凭证：能从磁盘核实的条件（两边的通道、安装包严格更慢、已装的确实更新、数据格式兼容）每次都重查。原生回退拼参数时不转发它，NSIS 不认它。
   - 判定分三步，先后不能换，规则是 `petalfall-release` 的 `install_policy`（`judge_kind`、`judge_modes`）：Rust 算好种类、允许的模式、更新模式下无人值守装的模式与要不要写交接记录，前端只照着显示。第一步是数据格式关（见「磁盘布局」下的「数据格式号」）：数据目录的记号高于安装包认得的号、或记号读不懂时，三种发起方式都不装，允许的模式为空，看起来是升级也一样；首装时在最终的目标目录上判同一件事，问题记为 `data_incompatible`，界面退回选目录页。第二步比两边的版本与通道：已装的版本取卸载项的 DisplayVersion，按 semver 比，构建元数据不参与，一侧解析不了时能解析的那一侧更大，两侧都解析不了算相等；两边的通道用与启动器同一份规则认出。第三步看发起方式：用户双击（交互）、启动器自动更新（`/UPDATE`）、启动器带 `/UPDATE` 与 `/CHANNELSWITCH` 拉起。数据关放行时：
     - 已装的更旧：交互时升级，更新模式下无人值守升级。安装包的通道比已装的快时（例如已装测试版、双击预览版的包），已安装页用「切换到{通道}」的说法，用户确认时写交接记录；比已装的慢时（例如测试版用户装同号的正式版），这类版本多半是启动器跟随本来就会送来的，是普通升级，不写交接记录。更新模式一律不写。
     - 版本相同、程序文件不完好（缺失、读不懂 PE 头或短于节表声明的末端）或卸载项没有版本：交互时给修复（重新安装），更新模式退回交互。没有安装：首装，更新模式同样退回交互。
     - 已装的更新：装回较早的版本只有一格，安装包的通道严格比已装的慢，并且由用户在「切换到{通道}」页上亲手确认（写交接记录），或由启动器带 `/CHANNELSWITCH` 拉起（无人值守装，不写交接记录）。其余一律判 newer，只能打开落樱，原因给界面挑说明：同一个通道（`same_channel`）、安装包的通道更快（`faster_channel`）、更慢通道的旧包却由不带开关的自动更新拉起（`slower_channel`）、任一侧通道认不出（`unknown_channel`）。更快通道的旧包在任何发起方式下都没有正当用途：想换到更快的通道，装它最新的包就是升级。自动更新只收严格新于当前版本的包，不带开关的自动路径上不会合法地出现更旧的包，不能让一次没人发起的安装去讨换通道的同意。
   - 更新模式下判为无人值守装时不显示欢迎页与已安装页，直接装回登记目录，桌面快捷方式保持原状；落樱还没退出时先等一会儿，等不到停在「请先关闭落樱」页，关掉后自动继续；装完带 `/R` 且不是提权运行时重开启动器，`/ARGS` 之后的参数原样带回，否则停在完成页；失败走失败页。其余情形退回交互向导。半装恢复（上次没装完）只会把种类改成修复或首装，换到更慢的通道与 newer 保持原判，否则「重新安装」就绕过了不让装旧包的判定与换通道的确认。界面送来的安装计划在真正开装之前由后端再复核一次：模式必须在探测时允许的集合里，数据格式关按要装进去的目录重读一遍；不过时整个命令以字符串拒绝，不写半装记录、不写交接记录、不启动载荷。失败页的「改用标准安装程序」不经这道复核、直接交给 NSIS，所以先拒两种：探测允许的模式里没有首装、升级或修复；按磁盘现状照下面原生回退的判定再判一次，结论不让交给 NSIS（例如探测之后数据被更新的版本用过）。装完核对卸载项的 DisplayVersion 等于载荷头里的版本，NSIS 不肯往低版本覆盖时这里报失败，不会谎称换好了。
   - 交接记录（格式与启动器怎么读见「自更新的清单与下载源」）只在交互安装、用户在「切换到{通道}」页上点了主按钮时写，写在半装记录之前：先写临时文件、刷盘、再改名，写不成按读写失败报给失败页，载荷不启动，安装目录还没动。首装不写（卸载时保留下来的偏好是用户选过的，不能被冲掉），普通升级、修复与更新模式都不写。
+  - 主程序被占用：NSIS 覆盖文件时以写权限打开、只让别人读，静默模式下打不开就以 2 退出，目标目录不动、不留原因；启动器刚退出、别的进程还读着主程序时就会这样。所以载荷启动之前（载荷很快以 2 退出、目标目录没动时会重试一次，重试之前也一样），引导程序先照同样的方式试开目标目录里的主程序（`inuse.rs`，不截断，开了就关）。遇到共享冲突时按解包、启动、核验共用的退避表等它放开，日志里记下重启管理器查到的占用者；等到了照常安装，等不到以 `exe_in_use` 报给失败页并带上占用者，这时交接记录与半装记录都还没写、载荷没有启动。共享冲突之外的打不开（只读属性、权限）不在这里拦，交给载荷。
   - 载荷头（`petalfall-setup-payload`，放在引导程序可执行文件的节末端之后，其后是 NSIS 包的原样字节）现在是 144 字节的 `PFSETUP2`：在 `PFSETUP1` 的 136 字节（magic、两个长度、两个 SHA-256、48 字节的版本号）之后追加 `data_format`（偏移 136，u32 小端，不小于 1：这个安装包认得的数据格式号）与 `caps`（偏移 140，u32 小端，能力位；第 0 位 `CAP_CHANNEL_SWITCH` 表示认得 `/CHANNELSWITCH`、按上面的判定表执行并做数据格式关；未定义的位写 0，读者忽略）。magic 的末位数字兼作格式版本，读的时候先看 magic 再定头长；`PFSETUP1` 的旧包只读，按「数据格式号 0、没有任何能力」算，`PFSETUP2` 头里的号为 0 按头损坏处理。号由 `pack-setup` 取自 `DATA_FORMAT`、能力位取 `SHIPPED_CAPS`，都不走参数，CI 传不进别的值。整个文件都在更新签名的覆盖范围里，启动器下载验签之后读它（见「自更新的清单与下载源」）；引导程序启动时核对自己的头：magic 是 `PFSETUP2`、号等于编进壳的 `DATA_FORMAT`、能力位等于 `SHIPPED_CAPS`，任一项不对只能是打包出错，按安装包不完整处理。
-  - WebView2 不可用或建窗失败时，引导程序先用同一套判定算出结论（`commands.rs` 的 `fall_back`），不做半装恢复；没有登记安装时，数据格式关读卸载留下的目录，没有就读默认目录，用户在 NSIS 向导里另选的目录由启动器启动时那一关兜底。只有首装、升级与修复交给内嵌的 NSIS 包：交互启动时是无参的原生向导，更新模式下带上插件默认会带的开关和照样转义的启动器参数（`/P[ /R] /UPDATE /ARGS <…>`，开关顺序与 2.12.0 不同，NSIS 模板逐个找开关、不看顺序）走它的被动模式。其余不拉起 NSIS，用三种系统对话框之一说明后退出：被数据格式关拦下；newer，按原因挑说明；换到更慢的通道，这要用安装程序的窗口，请先装好或修复 WebView2。更新模式下点完按原参数重开登记目录里的启动器，只在程序文件完好时重开。
+  - WebView2 不可用或建窗失败时，引导程序先用同一套判定算出结论（`commands.rs` 的 `fall_back`），不做半装恢复；没有登记安装时，数据格式关读卸载留下的目录，没有就读默认目录，用户在 NSIS 向导里另选的目录由启动器启动时那一关兜底。只有首装、升级与修复交给内嵌的 NSIS 包：交互启动时是无参的原生向导，更新模式下带上插件默认会带的开关和照样转义的启动器参数（`/P[ /R] /UPDATE /ARGS <…>`，开关顺序与 2.12.0 不同，NSIS 模板逐个找开关、不看顺序）走它的被动模式。其余不拉起 NSIS，用三种系统对话框之一说明后退出：被数据格式关拦下；newer，按原因挑说明；换到更慢的通道，这要用安装程序的窗口，请先装好或修复 WebView2。引导程序的系统对话框（`boot.rs` 的 `Notice`，含开窗之前的几种）有简体、英文、繁体三种文案，按系统显示语言选，规则与启动器同一条（`UiLanguage::from_system_tag`）。安装失败的详情在后端是种类加参数（`failure.rs` 的 `Detail`），日志里始终写成简体中文，交给失败页与系统对话框时按系统显示语言写成句子（`Failure::to_contract`、`Failure::text`），所以界面拿到的 `detail` 已经是成句的文字；载荷的退出码例外，各语言都只给数字，由界面拼进说明。更新模式下点完按原参数重开登记目录里的启动器，只在程序文件完好时重开。
 - 实例 id 就是目录名，改名、删除后同一个 id 可能落到另一个实例上：状态容器在 id 换到新实例时丢掉旧 id 下没人订阅的按需缓存（Mod、内容、设置、历史、崩溃、日志、可更新项、安装计划、内存建议），游玩统计失效重取。侧栏固定的读改写（切换固定、整组写入、新实例落地自动固定）排成一条链串行执行，并发切换不互相覆盖。同一实例（键不分大小写）的设置读改写也排成一条链（连着改两项、Java 落地固定、新实例落地写封面），后写的不会把先写的那一项冲回去；前一次失败照常交给它自己的调用方，不挡后面排着的。通知动作里的实例引用同样跟着 id 走：改名时就地迁到新 id，路由是数据，直接改写，闭包经 `instanceAction` 用新 id 重造，不保留旧名到新名的映射；实例删除时只摘掉通知的动作、留下正文，之后有实例用上这个名字，点它不会落到新实例上。
 - 重叠的读取：实例重扫、账户读取、全局设置与侧栏固定的读取都可能被几处同时发起，先发出的那次可能后回来，只采纳比已采纳的那次更晚发出的结果（实例重扫晚到的旧结果仍把它的收尾动作套在新列表上）。写入同样要防读取：`writePins` 采纳后端返回的整份固定列表，并把写入发出之前已在路上的读取一并作废（已采纳序号推到写入发出时的 `pinsIssued`），写入之后才发出的读取照常按序号采纳。`selectInstance` 的写入不返回整份配置，晚到的旧读取里可能有改设置之后读到的别的字段，不能整份丢掉，所以记下 `selectionWrite`（写入的实例 id，与写入发出时设置读取已发出到第几次）：发出序号不晚于它的读取照常采纳，只把当前实例按写入改正。账户列表与当前账户分两条命令读，中间夹着另一路的增删时可能对不上，对不上就重读，连读 3 次仍对不上才报错。
+- 启动会话（`state/session.ts`，状态容器的 `sessions`）：会话是一张按开局先后排的列表，同一实例最多一条（加载中、运行中，或已结束还停着的结束态）。会话 id 就是这一局的 `taskId`：点启动的是本次启动的取消句柄，接回的是后端经 `running_game` 给的 `session_id`。阶段、游戏日志与退出事件都按会话 id 投递到那一局，对不上的（迟到的旧事件）原样丢弃，`lastExitSeq`、内容失效与重扫照旧按实例。同一实例再开一局时只换掉它自己那条结束态，别的实例停着的崩溃卡、失败卡不被顶掉。已结束的会话各自计停留时长，到点只拿掉那一条；崩溃与失败的结束态留到玩家收起或同一实例再开一局。读会话一律经 `state/selectors.ts` 的选择器（`sessionOf`、`activeSession`、`activeSessions`、`anyGameActive`、`loadingSession`、`focusSession`、`sessionById`），返回的是列表里的原对象；结束、收起与修复的动作（`stop`、`dismissSession`、`failureFix`）都带会话 id。状态岛收起时显示 `focusSession` 选出的那一局（正在加载的，其次是最后一条开局之后才崩溃、还没收起的，取崩溃得最晚的，再次是最后一条：开局之前就停着的崩溃卡不把新开的那一局盖住），另有会话时旁边带「+N」；多于一局时点开先列各局，行尾是这一局的取消、结束或收起，点一行进入那一局的详情。
+- 启动准入（见「实例互斥」的准入规则）：前端先判一遍，后端的 `busy` 兜底。`state/selectors.ts` 的 `launchAdmission` 按后端同一口径给出这个实例此刻被哪条规则挡住：它自己有活动会话时为 null（启动视图先按会话画）；另一局正在加载时为 `loading`；它不隔离、而实例列表里另一个也不隔离的实例正在加载或运行时为 `working_dir`（两者的工作目录都是游戏目录）。隔离读不出（`isolated` 为 null）时不判工作目录；接回的局的实例不在当前列表里（来自别的游戏目录）时跳过它，它的工作目录不会是这个游戏目录。实例列表要到第一条阶段事件之后才重扫，前端的判断有一拍不同步，漏过的由后端报 `busy`，以错误通知出现。启动视图的 `ready` 带着这个结果（`launch/launchView.ts`），启动入口（`launch/useLaunch.ts`）的禁用原因依次为存档正忙、移到其他游戏目录、被别的实例当作基底、依赖的实例正忙、准入规则，失败或已结束的会话视图下的「重新启动」同样受准入挡。损坏实例的「修复并启动」（`repairBlocked`，实例库卡片底栏也读它）与已重扫成损坏的会话视图下的「启动」「重新启动」依次为修不好的原因、挡住补全的锁、准入规则：`requestLaunch` 先判准入再转修复，被挡时点下去只会报准入那句、排不上补全。存档行的「进入」（`pages/instance/model.ts` 的 `enterWorldBlock`）与固定服务器的「加入」及其实例选择（`pages/home/servers.ts` 的 `joinBlock`，准入按 `admissionBlocks` 一次算出全部实例、按值订阅）也看依赖的实例正忙与准入，排在各自原有的原因之后，与启动入口说同一句。`requestLaunch` 被准入挡住时抛同一句文案（`LAUNCH_COPY.admission`），不建会话，不再弹替换确认；以离线方式进单人同样如此，别的局只是在跑时照常启动。修复后自动启动只在这个实例没有活动会话、准入也不挡时才启动，否则只发通知。开机接回不受准入约束，几局都接回、各占一条。
+- 同号确认：要用的微软或外置账户正被另一个实例的活动会话用着时，启动前确认一次（`LaunchPrompt` 的 `sharedWith` 是用着这个账户、最早开的那一局），确认后其余检查照做、只跳过这一步。离线账户不确认，以离线方式进单人也不确认（离线令牌只能进单人）；后端不挡。
+- 窗口行为按会话（`shell/window-behavior.ts`）：关闭确认写活动会话的局数；「游戏启动后」选了最小化时，每一局（接回的除外）进入运行时各执行一次，记下因哪几局最小化过，局退出就拿掉，都退出了、窗口还最小化着才还原；后台提醒按局，每局进入崩溃或失败各提醒一次。
 - 游戏退出与启动失败后的重读：游戏退出时除日志、内容外还失效 `mods:<id>`。玩家常常在资源管理器里往 mods 目录放了文件就直接启动，诊断页要拿日志点名的 Mod 对列表，旧列表里没有它，开关与「停用」就出不来。启动报 `version_not_installed`（版本 JSON 在启动器之外被删掉）时重扫实例列表，入口随之换成「修复并启动」，不然列表还当它完好，玩家只能对着通知一遍遍点启动。
 - Mod 页的重读：玩家常在启动器开着时往 mods 目录里放 jar 或删文件。实例的 Mod 页按标签挂载，切过来就对 `mods:<id>` 走 `ResourceCache.refresh` 重读一次；窗口回到前台由状态容器的 `onWindowFocus` 使 `mods` 查询失效重读，页面不再挂第二个监听。标签角标与库卡片读的是实例摘要，而摘要的重扫有 30 秒节流（`INSTANCE_RESCAN_MIN_MS`）：列表读回来的数量变了、且与摘要里的数量不符时，补扫一次实例列表，不受节流限制。只在列表数字变化时比对，整合包实例的列表可以少于摘要，常年对不上也不能每重读一次就扫一次。`mods` 查询读回的内容与手上那份相同时沿用旧数组，不换成新数组：Mod 页的乐观开关与改名记录绑在列表的身份上，盘上没变的重读落在启停途中，开关不能闪回，启停回来后也不会按旧文件名调后端。重读失败时列表整个读不出来，不算这些行没了，已选中的行不剪枝，重试成功后还在。
 - 外观确认值（`state/appearance.tsx`）：`setAppearance` 先乐观显示，每次写入带一个递增序号。确认值只取序号最新的那次成功：较早的请求晚回来时带回的是更早的后端状态，不盖掉更新的确认（`confirmedSeq`）。成功时只有不再有更新的请求在途，界面才换成确认值，还有在途的由它决定，不提前换掉它的乐观值；更新的请求都已失败时，这次确认就是后端的最新状态，界面要跟上。只有最后发出的那次失败才把界面回滚到确认值，较早的失败不动界面，错误都照样交给调用方。
-- 改名：后端改名成功（含带 `renamed_to` 的 `play_records_failed` 与 `world_backups_not_moved`）就在同一次状态更新里迁走全部引用（`migrateRenamed`：会话、任务（含任务行详情里的实例名与补全任务的标题）、任务元数据、留着的通知动作、启动替换确认、登录弹窗里等登录后继续的启动（`login`，意图是启动的那种：弹窗开着时落盘的改名，登录后要启动的是新名字）、`lastRename`），并就地把实例列表、侧栏固定与当前实例里的旧 id 换成新 id，作废改名之前发出的重扫与读取，固定服务器的查询一并失效；之后再读固定、设置与实例列表，这三项读取失败不算改名失败，改名照常返回新 id，另以「无法刷新实例列表」通知。
+- 改名：后端改名成功（含带 `renamed_to` 的 `play_records_failed` 与 `world_backups_not_moved`）就在同一次状态更新里迁走全部引用（`migrateRenamed`：会话列表里这个实例的那一条、任务（含任务行详情里的实例名与补全任务的标题）、任务元数据、留着的通知动作、启动的同号确认、登录弹窗里等登录后继续的启动（`login`，意图是启动的那种：弹窗开着时落盘的改名，登录后要启动的是新名字）、`lastRename`），并就地把实例列表、侧栏固定与当前实例里的旧 id 换成新 id，作废改名之前发出的重扫与读取，固定服务器的查询一并失效；之后再读固定、设置与实例列表，这三项读取失败不算改名失败，改名照常返回新 id，另以「无法刷新实例列表」通知。
 - 任务的附带记录（入队上下文 `taskMeta`、未读失败）随任务离开任务表或落地交接而清掉，在状态写入的一处收口。
 - 资源缓存（`state/resource.ts`）：出错的条目手里还有上一次成功的数据时，重试期间转成 ready 加 refreshing 照常给出它，再失败时 error 里仍带着它；从没成功过的重试时回到 loading。出错的条目没人订阅了（包括订阅者在加载期间就离开、命令式读取失败），延后一个宏任务后丢掉，再有人要时从头请求；同一轮内退订再订阅（组件交接）不重取。`refresh(key)` 是不作废在途请求的后台重读：已有请求在路上时不再发，没有才发。`reload` 会作废在途的那次，初次加载的骨架要从头等，回到前台与切页撞在一起时也多读一遍，所以不是玩家点的重读（切回页面看看盘上变了没有）走 `refresh`，「重试」这类玩家点的走 `reload`。
 - 按钮的三种不可用：只传 `disabled` 是原生禁用（离开 Tab 序列）；`disabledReason` 保持可聚焦、悬停与聚焦显示原因；按下后会在聚焦着时变成不可用的（动作进行中、挡住重复触发）用 `disabled` 加 `focusableWhenDisabled`，或 `loading`，以 `aria-disabled` 代替原生禁用，焦点不随原生禁用丢回 body。`Button` 与 `IconButton` 都支持，拦截统一经 `ui/Button.tsx` 的 `softDisabledProps`。`Button` 接受 `ref`（随其余属性落到 `button` 元素上，穿过常驻的提示包裹层）：相邻的控件消失时，调用方靠它把焦点交给这个按钮。`IconButton` 另认调用方自己传的 `aria-disabled`：外观同禁用（变淡、不铺悬停叠层、按下不缩），点击照常交给调用方，用在点了要给说明的入口（侧栏固定满时的图钉，点了弹上限提示）。
@@ -925,7 +1876,11 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 - 通知栈：指针或焦点在栈内时全部暂停计时；指针下方那条被关掉、收不到 pointerleave 时，在卸载后的微任务里按指针最后的位置做命中测试，已不在栈上就恢复计时。文档里存在弹窗层（`data-sk-modal-layer`，含退场中的）或首次启动向导外框（`data-sk-onboarding`）时，通知容器经 `:root:has()` 挪到标题栏下方的左上角（距左 16、距上 120），让过底栏右侧的主按钮、头部的关闭、新建向导的步骤条和资源详情的返回，节点卸载后回右下角；落点只看节点是否在文档里，不走状态容器，所以弹窗要等退场播完才回位。滑入滑出的方向跟着落点：样式表经 `--toast-enter-side` 给方向，通知容器读出后缓存，只在浮层根或外壳根的直接子项增删、弹窗层的 `data-exiting` 变化之后重读（渲染时同步取走观察者已排队的变动记录，不等它的回调），再传给 `Toast`；退场的通知已摘出列表、收不到新属性，方向由 `AnimatePresence` 的 `custom` 给，取的是关闭那一刻的落点。
 - 更新控制器（`state/updater/controller.ts`）在检查、下载、安装进行中再发起同一步时按阶段不对报错，不重复调后端。
 - 加载态：页面与卡片共用 `lib/loading-gate.ts` 的加载门（延迟出现、至少停留、超过 10 秒追加慢提示）。第二个参数 `round` 标识一轮加载：发现页以请求参数为一轮，加载中换了条件时慢提示与接在它后面的超时按新请求从头计时，骨架不因换请求重新等出现延迟。
-- 界面语言：外壳把界面文案实际所用的语言写到 `<html lang>`（`shell/useDocumentLang.ts`，换算用 `domain/ui-language.ts` 的 `textLanguage`）。只有已有译文的语言（同一文件的 `TRANSLATED`）才跟着设置走，设置页的语言下拉也只给这些语言，眼下只有简体中文：English 还没有译文，不出现在下拉里，译文落地、加进 `TRANSLATED` 后自动回到下拉里。配置照旧认 `en-US`：早先版本里存了它的，语言行与 `<html lang>` 都按中文显示，不报错，存的值也不改写。语言行的说明按所显示的语言标 `lang`。
+- 界面语言：一次运行只用一种语言，入口定下之后不变（`lib/i18n` 的 `activeLanguage`，再定成别的语言会抛错），`<html lang>`、绝对日期的区域与名称排序（`compareText`）都按它。后端给的是生效的语言：用户选过的，或没选过时按 Windows 显示语言推出的（`UiLanguage::from_system_tag`：`zh-TW`、`zh-HK`、`zh-MO` 与带 Hant 的标签为繁体，其余中文为简体，非中文为英文，读不到为简体）。只有已有译文的语言（`domain/ui-language.ts` 的 `TRANSLATED`）才照用，其余由 `textLanguage` 落回简体中文；界面上可选的语言是 `OFFERED_LANGUAGES`，只有一种时不显示语言选项。现在简体中文、英文、繁体中文都已放开。能改语言的地方有两处：「设置 · 常规」的「界面」卡，以及首次启动向导第一步的下拉。语言行的说明按所显示的语言标 `lang`。
+- 文案模块按语言分表：`X.zh-CN.ts` 是源表，`X.en-US.ts`、`X.zh-TW.ts` 是译表，只放字符串与只做插值的函数；`X.ts` 经 `lib/i18n` 的 `selectCopy` 选出本次语言的那一份，导出名与源表相同，并放按错误码、状态挑句子的函数。译表用 `satisfies Copy<typeof zh.表名>` 约束成与源表同形。译表的顶层常量不取别的文案模块选出来的字符串：覆盖测试在简体环境里加载英文表，取到的会是中文，这类取值放在选择器或函数里。`lib/bundled-file-copy` 是 `lib/` 里唯一的文案表，造错误时才选表，所以入口提前引到它也不会抛错。
+- 不随界面语言变的文字：使用须知与隐私说明的正文只有简体中文，别的语言在页头注明，正文标 `lang="zh-CN"`，繁体界面下照简体的字体显示；游戏日志里落樱写的行、诊断包的 `summary.txt` 与「复制错误信息」复制出的原文是简体；任务的标题、详情与失败原因按写下时的语言存进任务日志，换语言之后旧任务不变。
+- 换界面语言：写配置后重新加载整个界面才生效（`state/ui-reload` 的 `reloadUi`），不做运行中切换：文案表在模块求值时就按语言定下了。有下载任务排队或进行中、或游戏在加载或运行时不能重新加载（`uiReloadBlocker`）：任务列表从任务日志恢复，还在进行的会被记成关闭时中断，后端其实还在跑。
+- 原位显示一条错误用 `state/errors` 的 `errorText`，命令返回值里内嵌的错误记录用 `errorRecordText`：简体中文界面是后端原文，其他语言按错误码从 `copy/backend-errors` 的译表取句，`detail` 里的路径、状态码等写进句子；通知正文照旧经 `describeError`。任务失败记录不带 `detail`，所以 `errorRecord` 在记下时就按界面语言写好正文。
 - 菜单：写明原因（`disabledReason`）的禁用项键盘也能高亮到，高亮时提示气泡写出原因并经 `aria-describedby` 关联，Enter / Space 不执行；没写原因的禁用项照旧跳过。
 - 错误只在最外层统一处理：动作的失败由 `shell/useRunner.ts` 转成通知，渲染错误由外壳和各页面的错误边界接住。
 
@@ -947,6 +1902,8 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `shake`、`nudge` | 否定抖动、原位弹一下 |
 
 **减少动画。** 外观偏好里的「减少动画」经根部的 `MotionConfig` 生效，它只会把位移与缩放改成一步到位，带位移或缩放的退场会先跳一下再淡出。所以凡是带位移或缩放的进出场，组件自己读 `useReducedMotionConfig()`，减少动画时换成只动透明度的那一份（上表里带 `Fade`、`reduced` 的，或 `lib/useInsertItem` 按生效值给出的增删参数）。让位在减少动画时一步到位，抽出布局淡出的退场项会压在当场顶上来的内容上，所以 `ui/Appear` 在减少动画时只撤不进的那一次把撤掉的子项留在布局里淡完再拿掉（见下表）。
+
+减少动画的生效值是三个来源任一开着：「减少动画」、「性能模式」与系统的减少动态效果（`state/appearance.tsx` 的 `effectiveReducedMotion`）。性能模式另经 `<html data-sk-lite>` 由 `styles/tokens.css` 的同名块把卡片与浮层的阴影令牌换成透明的零偏移阴影、把半透明的卡片底换成不透明的表面色，明暗与强调色照常。它与「减少动画」各自保存，开关性能模式不改后者的取值。切换性能模式那一刻同样先挂 `data-sk-instant`，卡片底色不做过渡。
 
 **共用件**（页面与流程直接用，不在各处再写一份）：
 
@@ -984,6 +1941,17 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 **页面入场。** `ui/Page` 给一级区块分配入场序号并错开入场；`EntranceBoundary` 让一棵子树不参加编号；空的 `Appear` 与空的横幅槽不占序号。等过加载才挂上的内容由 `Loadable` 整层淡入，里面的区块不再各自入场。带导航锚点（`NAV_ANCHOR_ATTR`）的页面在 `replace` 时由外壳把锚点滚回视口并托住页面高度。
 
+### 整合包就地更新
+
+记着平台（Modrinth、CurseForge）来源的整合包实例，在实例概览的整合包卡上检查新版本、看差异摘要后更新、看更新记录、回到上一版；本地文件导入的整合包实例只显示来源与「不检查更新」那一行。前端的 IPC 封装在 `ipc/modpack-sync.ts`，枚举取值在那里校验，认不出就抛错，后端把这一版不认识的落盘取值报成 `unknown`，`unknown` 是合法取值。
+
+- 查询（`state/queries/modpack.ts`，页面从这里引入类型）：`modpack-sync-status:<id>`（跟随级别、整合包记录、备份占用、未完成的操作、整合包带来的 Mod）、`modpack-versions:<id>`（版本表，打开版本下拉或点「检查更新」时才订阅）、`modpack-plan:<id>:<版本 id>:<选择>`（更新计划，每次挂上先丢掉旧结果；计划命令占着实例的「改动中」，换了 key、重取或卸载时还在算就取消）、`modpack-history:<id>`（更新记录）。新版本检查沿用 `modpack-update:<id>`（`queries/modpack-follow.ts`），它要先读到状态：跟随级别为「不跟随」时打开页面不发，卡上点「检查更新」照查；每次检查取完都让状态失效，卡才读得到检查顺带记下的撤下与内容被改的信号。回到上一版的预览不另设命令，由状态、版本表与更新记录推出（`rollbackPreview`）。这些前缀与别的按实例划分的数据一样，在 id 落到新实例上、换游戏目录时丢掉（`store.ts` 的 `INSTANCE_SCOPED_RESOURCES`、`GAME_DIR_SCOPED_RESOURCES`）；Mod 页改动 Mod 后（`modsChanged`）状态跟着失效。
+- 任务：更新、回到上一版与处理上次中断的操作是三条任务命令（`update_modpack`、`rollback_modpack`、`finish_modpack_update`），复用 `modpack` 类别，不加任务类别。入队上下文另立一种（`TaskMeta` 的 `modpack_update`），不当成新建：不生占位实例，实例页也不换成安装视图；重启后从任务日志恢复的按命令与 `mode` 推出（`metaFromSpec`），改名时随实例迁移。界面上算更新还是回滚只经 `state/tasks.ts` 的 `modpackTaskOp` 判断（收尾的 `complete` 算更新，`revert` 算回滚），启动入口、取消确认都按它换说法。同一实例同时只排一个（去重键 `modpack_sync|<实例名小写>`）。三条都在 `INSTANCE_TASK_COMMANDS` 里：期间实例借「安装中」的占用，与这个实例上的别的任务互斥，连同基底一起占住（`BASE_HOLDING_COMMANDS`），基底的占用在第一条步骤事件到时重扫；成功后与补全一样留在 landing 里，落地重扫回来之前照旧按安装中派生。更新、回滚、继续完成与回到中断前的版本的按钮共用 `pages/instance/ops.tsx` 的 `modpackUpdateReason`（锁与补全相同，损坏的实例先修复）。
+- 落地：完成通知标题固定（「整合包已更新」「整合包已回滚」），正文的版本号先过滤，有没处理的文件时接一句；「查看」带路由的 `open: "modpack-history"` 跳到整合包卡的更新记录，页面接手后 `replace` 去掉它。失败与取消走通用路径，另让状态与更新记录失效（中途停下会留下未完成的状态）。计划已变、补账取不到、有未完成的操作这类码原样重试必然同样失败，在 `REPEATS_ON_RETRY_CODES` 里，重试置灰。状态层要写的「版本未知」等几句在 `copy/modpack-sync.ts`，整合包卡与弹窗的文案表引用其中的「版本未知」。
+- 界面：概览在统计卡与下方网格之间插入 `pages/instance/modpack/ModpackSection`。平台整合包（Modrinth、CurseForge）由它持有选中的目标版本与差异摘要、更新记录、回到上一版三个弹窗的开关，卡与弹窗只经属性往来（`modpack/types.ts`）；弹窗一直挂着、只切 `open`，退场画完才收起，差异摘要每次打开从头挂载、卸载时取消还在算的计划。记录里点「回到上一版」先关记录再开回滚确认，两层弹窗不叠着。卡上、记录里的「回到上一版」与回滚确认用同一个原因（`card-model.ts` 的 `updateBlockReason`：实例的锁、上次的操作未完成、关了版本隔离），回滚确认自己再等状态读到。本地文件导入的只画不检查更新的卡，不取状态、不挂弹窗。路由带 `open: "modpack-history"` 时实例页不论路由里的标签先按概览画，区块打开记录后交回，页面 `replace` 成不带它的概览路由；实例已不是 Modrinth 整合包时概览直接去掉它。概览上 Mod 预览卡的「全部更新」与 Mod 页一样按整合包记录先标好行，预览里写其中几个来自整合包。
+- 第三方文字：整合包名、版本号、版本名、文件名、路径、Mod 标题都是作者写的，显示前一律经 `domain/third-party-text.ts`：先规整（NFKC，遮字用的全角「＊」不折，后端已遮的字样照原样显示，后端整段隐藏掉的换成当前语言的说法；去掉控制、零宽与双向控制字符），微软登录地址与带登录上下文的登录代码整段隐藏，冒充本产品、微软、Mojang 与官方渠道的字样逐字隐去并标「作者写的名称」，提到系统命令的加警告标记，最后按码点限长。判定用的中文词简体、繁体各列一份，与后端 `pack_signed/subscribe.rs` 的词表保持一致。只要纯文字的地方（任务标题、通知正文、下拉选项）用 `thirdPartyPlain`，界面上用 `pages/shared/ThirdPartyText`，不提供复制。
+- 文案守卫：整合包卡与弹窗的文案、第三方文字的说法不写「已过审」「已验证」「安全」「审核通过」（`copy/copy-lint.test.ts` 里限定这几处文件的一条用例）；「安全」在设置、账户与更新器里有正当用法，不进全站的禁用词表。
+
 ## 磁盘布局
 
 ### 数据目录
@@ -1003,19 +1971,33 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `credentials.bin.broken-<本地时间>` | 解不开的凭据库原样留存（见「启动提示」）；回到原来的机器与 Windows 用户下改回 `credentials.bin` 即可恢复 |
 | `offline_accounts.json` | 离线账户 |
 | `tasks.json` | 前端任务表 |
-| `playtime.json` | 游玩时长，按游戏目录分开记（格式版本 2，旧版读到时归到第一次读到它时的当前游戏目录，没改写成也不随之后切换的游戏目录走）；实例改名、删除时只改当前游戏目录下的记录。记录没跟上时命令报 `play_records_failed`，改动留在进程内待补，之后读写时补上；启动器正常退出时、立即安装更新拉起安装程序之前也各补写一次。文件读得出、替换不了时，只读调用（实例列表、游玩统计）照常给出补上改动后的结果，落盘留到下一次；写入调用照实报错。文件读不懂（解析失败、格式版本比本版本新）时，实例列表照常返回：每个实例带 `play_error`，`playtime_min` 为 null，上次游玩同样为 null；`play_stats` 与写入调用照实报错。新建实例与导入整合包在实例目录建成后清掉当前游戏目录下同名的残留记录（属于在启动器之外被删掉的旧实例），撞名时不动现有实例的记录 |
+| `playtime.json` | 游玩时长，按游戏目录分开记（格式版本 2，旧版读到时归到第一次读到它时的当前游戏目录，没改写成也不随之后切换的游戏目录走）；实例改名、删除时只改当前游戏目录下的记录。记录没跟上时命令报 `play_records_failed`，改动留在进程内待补，之后读写时补上；启动器正常退出时、立即安装更新拉起安装程序之前也各补写一次。文件读得出、替换不了时，只读调用（实例列表、游玩统计）照常给出补上改动后的结果，落盘留到下一次；写入调用照实报错。文件读不懂（解析失败、格式版本比本版本新）时，实例列表照常返回：每个实例带 `play_error`，`playtime_min` 为 null，上次游玩同样为 null；`play_stats` 与写入调用照实报错。新建实例、导入整合包与从其他启动器导入在实例目录建成后清掉当前游戏目录下同名的残留记录（属于在启动器之外被删掉的旧实例），撞名时不动现有实例的记录 |
 | `java-probe-cache.json` | Java 识别缓存，按可执行文件指纹记录识别结果与识别失败的原因（`exec` / `timeout` / `parse`）。全量探测时，指纹没变、失败不到 10 分钟的候选不再拉起 JVM；单个识别（启动取 Java、添加 Java）不看失败记录。运行时文件是否齐全不进缓存，每次现查 |
 | `window-state.json` | 主窗口记下的大小、位置与是否最大化（自带格式版本 1）。只有外壳的 `window_state.rs` 读写：窗口停止变化 1 秒后写一次、退出时再补一次，启动时在窗口显示之前读它摆回去；读不出或内容不对按首次启动处理，不拦启动 |
-| `running-game.json` | 接回游戏的记录（格式版本 `RECORD_FORMAT`，现为 1）：认进程用的 pid、创建时刻与映像路径，以及接着记账要用的实例、启动时的游戏目录、会话日志与账户。图形界面在游戏进程起来后原子写下（`commands/launch.rs`），这一局收尾记账做完再删；启动器启动时在后台读它（`reattach_in_background`），进程对得上就接回，已不在或对不上就删掉。命令行不读也不写 |
-| `running-game.broken.json` | 接回记录读不出（坏 JSON、缺字段、认不得的格式版本）时改名留下的现场，不删也不重试，再有读不出的就覆盖这一份；这次启动经 `running_game` 交给前端提示 |
+| `running-game.json` | 接回游戏的记录（格式版本 `RECORD_FORMAT`，现为 1），装其中一局，只开一局时只写这里，内容与只认这一个文件的版本逐字节相同：认进程用的 pid、创建时刻与映像路径，以及接着记账要用的实例、启动时的游戏目录、会话日志与账户。图形界面在游戏进程起来后原子写下（`commands/launch.rs`），写这里还是 `running-games/` 在会话表的锁里定（`claim_record_slot`）：这里没被别的局占着、也没被钉住时写这里，否则写 `running-games/`；每局收尾记账做完再删它自己那一份（凭写入时交回的 `RecordFile`）。启动器启动时在后台读这里与 `running-games/` 的全部记录（`reattach_in_background`，`load_running_records`），逐份处理：进程对得上就接回，已不在或对不上就删掉那一份；对得上却没接回的（实例占不住、接回出错）留着下次再试；这里那份留在原处时（没接回，读不了，或读不出又没能改名留存）钉住旧位置（`pin_legacy_record`），本次运行期间的新局一律写 `running-games/`，不把它盖掉。命令行不读也不写 |
+| `running-game.broken.json` | `running-game.json` 读不出（坏 JSON、缺字段、认不得的格式版本）时改名留下的现场，不删也不重试，再有读不出的就覆盖这一份；这次启动经 `running_game` 交给前端提示 |
+| `running-games/` | 多出来的接回记录：旧位置被别的局占着或被钉住时才写，每局一份 `<pid>-<created>.json`（进程的 pid 与创建时刻，十进制），与 `running-game.json` 同一个类型、同一个格式版本；平常只开一局时没有这个目录。开机时与旧位置一起读：只认名字形如 `<数字>-<数字>.json` 的文件，原子写留下的临时文件与改过名的坏记录都不读；同一进程（pid 与创建时刻都相同）的记录只留先读到的一份，旧位置在前、目录里按文件名升序，后到的那份删掉。读不出的就地改名成 `<pid>-<created>.broken.json`，按修改时间只留最近 5 份（`BROKEN_RECORDS_KEPT`），其余删掉，这次启动同样经 `running_game` 交给前端提示；目录列不出来时原样留着，下次再试。目录名 `running-games` 与这两种文件名是跨版本的约定，发出后每一版都照读，不改。只认旧位置的早期版本不看这个目录，读写旧位置的规则又没变，所以不加数据格式号 |
 | `runtime/<主版本>/` | 托管 Java 运行时 |
 | `authlib-injector/authlib-injector-<构建号>.jar` | 第三方验证服务器账户启动时注入的 javaagent。每次用这类账户启动都先查最新构建，本地没有这个构建或校验不过就下到这里；每个构建一个文件、不覆盖旧的，另一局游戏可能正占着旧的那份；查不到最新构建时沿用本地最新的一份 |
 | `logs/<unix 秒>.log` | 启动器日志，每次启动一个文件，只保留最近 10 份（含本次，`logging.rs` 的 `KEEP_SESSIONS`）：开新的一份之前按文件名删掉最老的，删不掉不拦启动 |
-| `cache/` | 缓存。`modpacks/<平台>-<版本 id>-<8 位十六进制随机后缀>/` 是平台整合包的下载缓存，每次导入一个（同一版本同时导入两次时，先结束的一路不能删掉另一路手里的包），导入结束或下载失败即删；进程被杀或取消宽限期满留下的目录，在下次下载平台整合包时按七天清掉（修改时间比七天老的算残留，认领暂存位不动）。`modpacks/claims/curseforge-<文件 id>/<文件名>` 是认领到的受限文件，导入后不删。`meta/` 是版本清单与加载器列表的元数据缓存，拉取失败时新建实例页退回它。这两项在设了 `cache_directory` 时改在那里；其余几项始终在数据目录下：`vanilla-art/` 是从原版客户端 jar 抽出的材质，`skins/` 与 `thumbs/` 是下载来的远程皮肤与缩略图，`news.json` 是主页资讯，`server-history.json` 是固定服务器最近一次连通的时刻与在线人数 |
+| `cache/` | 缓存。`modpacks/<平台>-<版本 id>-<8 位十六进制随机后缀>/` 是平台整合包的下载缓存，每次导入一个（同一版本同时导入两次时，先结束的一路不能删掉另一路手里的包），导入结束或下载失败即删。导入没成（准备或落盘哪一步失败、取消、调用方放弃）时，下好的包先挪进 `modpacks/<平台>-<版本 id>-retry/` 再删目录；下一次导入同一个版本时原子地挪回新目录，下载引擎按平台给的大小与哈希核对，对得上就不再下载（链接带的哈希前缀对不上的不留；到下载这一步时已经取消就不取，取回后下载被取消就放回去）。进程被杀或取消宽限期满留下的目录与没人来取的重试位按七天清掉（修改时间比七天老的算残留，认领暂存位不动）：落樱启动时在后台清一次（`Petalfall::sweep_pack_caches`，外壳的 `sweep_pack_caches_in_background` 调，清不掉只记日志），每次下载平台整合包时也清一次。`modpacks/claims/curseforge-<文件 id>/<文件名>` 是认领到的受限文件，导入后不删。`meta/` 是版本清单与加载器列表的元数据缓存，拉取失败时新建实例页退回它。这两项在设了 `cache_directory` 时改在那里；其余几项始终在数据目录下：`vanilla-art/` 是从原版客户端 jar 抽出的材质，`skins/` 与 `thumbs/` 是下载来的远程皮肤与缩略图，`capes/` 是下载来的远程披风（含正版账户拥有、没在穿的那几件的预览，启动时只留各账户此刻的披风），`signed-preview/` 是预览自托管整合包的订阅链接时取清单的暂存，读进内存后就删，`news.json` 是主页资讯，`server-history.json` 是固定服务器最近一次连通的时刻与在线人数 |
 | `templates/default/` | 新实例的默认设置：白名单里的文件加元数据 `template.json`（来源实例、保存时刻） |
 | `moves/<token>.json` | 移实例的日志（`move_journal.rs`），token 形如 `<unix 毫秒>-<序号>`：这次移动走到了哪一步，以及两边游戏目录里暂存与旧目录的位置。`move_instance` 开工时写下、每过一步改写，调用方改好配置确认之后、残留也清完才删；启动时后台的 `recover_instance_moves` 按它与盘面把中断的移动回滚或补完，移动的预检见到同一实例、涉及同一游戏目录的未收尾日志就拦下。启动收尾读不懂的日志改名为 `<token>.json.broken` 留着、不删：里面可能有人工收尾要用的路径 |
+| `plugins/plugins.json` | 插件登记表（自带格式版本 `registry_version`，恒为 1）：插件系统与开发者模式的开关、装了哪些插件、来源、发布者公钥、授权、停用原因、设置取值与待确认的更新，见「插件系统」。只有带插件系统的构建读写它 |
+| `plugins/plugins.json.broken-<本地时间>` | 读不懂的插件登记表原样留存 |
+| `plugins/packages/<插件 id>/<版本>/` | 解开的插件包，只留当前、上一版与待确认更新的那一版；文件夹来源的插件不在这里 |
+| `plugins/packages/<插件 id>/<版本>.sha256` | 那一版包的 sha256（十六进制小写），回退时换回登记表 |
+| `plugins/icons/<插件 id>/<版本>.png` | 安装时重新编码的插件图标 |
+| `plugins/data/<插件 id>/storage.json` | 插件的全局键值（自带格式版本 `kv_version`，恒为 1），卸载时删 |
+| `plugins/logs/<插件 id>.log` | 插件日志，单份写到 512 KiB 改名为 `<插件 id>.log.1`（替换上一份）再写新的，两份合计不超过 1 MiB |
+| `plugins/cache/` | `index.json` 与 `index.json.minisig` 是验过签的插件索引缓存，读时重验；`shapes.json` 是面板形状缓存（派生数据，`{ shapes_version: 1, rows: { "<插件 id>/<面板 id>": 行数 } }`） |
+| `plugins/staging/` | 安装预览的暂存，启动时与每次新预览前清掉超过 10 分钟的 |
+| `revocations/` | 维护者吊销列表的缓存，验过签才写，读时重验，验不过当作没有。整合包用的（`revocation.rs`）是三份：`list.json` 与 `list.json.sig` 是见过的编号最高的正文与签名的原样字节，`fetched.json` 记上次取得的时刻，见「整合包启动前自动对齐、平台链接与吊销列表」。插件用的（`plugin_revocation.rs`）也写 `list.json`，签名写 `list.json.minisig`，取得时刻看 `list.json` 的修改时刻；它的公钥 `REVOCATION_PUBLIC_KEYS` 现在是空的，所以还不联网、不读写这里 |
+| `sync-publisher/<整合包标识>/` | 「发布为服务器整合包」的发布状态 `state.json` 与用口令加密的主签名私钥 `signer.key`，见「整合包订阅进阶档：自托管签名清单」。旁边的 `sync-publisher/.incoming/` 是从备份文件恢复发布密钥时取清单的暂存，读进内存后就删。卸载时勾了「删除应用程序数据」也不删：没留备份的服主删掉私钥就不能接着发布原来的整合包，玩家都要换新链接重新订阅 |
 | `.minecraft/` | 默认游戏目录（`default_game_dir`）：配置没设 `game_directory` 时用它，首次启动向导也把它作为默认位置给出，布局见「游戏目录」。卸载时勾了「删除应用程序数据」也不删 |
 | `.<文件名>.<16 位十六进制>.tmp`、`.petalfall-write-probe` | 原子写入的临时文件（写完改名成目标）与判数据目录可不可写的探针（写进就删）。只有进程在两步之间被结束、或探针删不掉时才留下；卸载时勾了「删除应用程序数据」一并删 |
+
+卸载时勾了「删除应用程序数据」，`installer-hooks.nsh` 的 `PETALFALL_DELETE_DATA` 按名删掉上表里的文件与目录，只留 `.minecraft/` 与 `sync-publisher/`。往数据目录新加文件或目录时，要定下卸载时删还是留，一起改这份名单与 `app/scripts/installer-hooks.test.ts`；`docs/privacy.md` 里写数据目录与卸载的几条也要对得上。
 
 `config.json` 里新增的字段都带默认值，旧文件照常读入：
 
@@ -1029,6 +2011,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `world_backup` | `{ auto: true, keep_per_world: 5, max_total_gb: 20 }` | 存档备份。段里不认识的键读入时保留、落盘时写回 |
 | `pinned_servers[].instance` | 无 | 「加入」时记住的实例 id。条目层不认识的键不保留 |
 | `parked_directories` | 空 | 非当前游戏目录留下的侧栏固定与当前选中，按游戏目录各存一份（`path`、`sidebar_pins`、`selected_version`）。它们是实例名，只在所在目录里有意义，`sidebar_pins` 与 `selected_version` 只属于当前目录。切换游戏目录时把当前目录的收起、把目标目录上次留下的放回，两样都为空的不留记录，切回来的目录不留第二份；不收起的话，在新目录里固定一个实例（新建实例也会自动固定）就把原目录的固定整份冲掉了 |
+| `language` | 无，不写出 | 用户选过的界面语言：`zh-CN`、`en-US` 或 `zh-TW`。不存在（写成 `null` 同义）表示没选过，每次启动按系统显示语言推出；早先的版本每次落盘都写出它，用过那些版本的配置都算选过。登记在 `ENUM_FIELDS`，认不出的值按没选过处理、落盘时写回原值。经 `get_config` / `update_config` 读写，读到的是生效的语言；`get_ui_language` 单独给出同一个值，供前端在加载文案之前读 |
 | `update_channel` | 无，不写出 | 用户选的启动器更新通道，取值 `dev`、`beta`、`stable`；不存在表示按安装包自带的通道。按原样的 JSON 值收下、不登记 `ENUM_FIELDS`，值认不出只影响这一项。只经 `set_update_channel`、检查时的跟随与安装引导程序的交接记录写，不进 `ConfigDto`、不经 `update_config`，见「自更新的清单与下载源」 |
 | `seen_update_versions` | 无，不写出 | 各通道见过的最高版本，形如 `{通道: {version, signature}}`，读时逐项按公钥重验，坏了只废那一项，见「自更新的清单与下载源」 |
 | `proxy_mode` | `system` | 联网代理：`system` 跟随系统、`none` 直连、`http` 与 `socks5` 指定代理，见「联网代理」。登记在 `ENUM_FIELDS`，认不出的值退回 `system`。经 `get_config` / `update_config` 读写（`proxyMode`、`proxyHost`、`proxyPort`）。三项可以分开改，补丁带了其中任何一项时按改完的组合检查。设置页「下载」分区的「代理」卡 |
@@ -1036,6 +2019,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `ui_shape` | `{ recent_cards: 0, repair_banner: false }` | 界面形状缓存，前端首帧按它占位，见「动效与布局稳定」。`recent_cards` 取 0 到 6。只经 `get_ui_shape` / `set_ui_shape` 读写，不进 `ConfigDto`；`set_ui_shape` 只收要改的字段，未知键、`null`、类型不对或越界报 `invalid_argument`。段里不认识的键不保留；读不懂时只这一段退回默认，见「启动提示」 |
 | `usage_notice` | 无，不写出 | 用户同意过的使用须知，`{ version, accepted_at }`（版本从 1 起，时刻为 Unix 毫秒），见「使用须知的确认」。只经 `usage_notice_acceptance` / `accept_usage_notice` 读写，不进 `ConfigDto`。旧配置没有这一项按没确认过读入；读不懂（类型对不上、版本号是 0、缺了时刻）时同样按没确认过、记一条警告，不算配置损坏，下次启动重新展示须知。记录里不认识的键不保留。旧版本把它当未知顶层键原样保留，不加数据格式号 |
 | `download_restricted_curseforge_files` | `false` | 作者关掉了第三方分发、download-url 端点也不给地址的 CurseForge 文件，是否拼出 CDN 地址、探测能下就直接下载（见「下载源与下载引擎」的拼出的 CurseForge 地址）。默认关：作者没有允许经第三方取这个文件，要不要这样取由用户自己决定；关着时不拼地址、不发探测请求，照旧请用户到网页手动下载。老配置缺这个键按 `false` 读入。经 `get_config` / `update_config` 读写（出参字段同名，更新参数 `downloadRestrictedCurseforgeFiles`），门面上是 `set_download_restricted_curseforge_files`，读取用 `config().download_restricted_curseforge_files`。设置页「下载」分区的开关「自动下载受限的 CurseForge 文件」与首次启动向导的「下载」一步是同一项（向导共五步：游戏目录、Java、账户、下载、外观），切换它时前端让平台整合包摘要的缓存（`modpack-summary`）失效。发现页装单个 Mod 或资源的面板遇到作者关掉第三方分发的工程（`distribution_allowed` 为 false）：开关关着时照旧拦住安装、提示到网页下载；开着时不拦，提示会先尝试直接下载。手动下载清单的弹窗（`pages/discover/BlockedFilesModal.tsx`）按这一项的开关状态给出一条提示；从失败的任务打开且开关开着时，底栏有「重新安装」，不用先认领全部文件 |
+| `watch_downloads_for_curseforge_files` | `false` | 手动下载清单的弹窗（`pages/discover/BlockedFilesModal.tsx`）打开期间，是否定期检查系统的下载文件夹、自动认领清单上的文件。只在弹窗开着时、每 2 秒（`DOWNLOADS_POLL_MS`）查一次，只看系统下载文件夹的顶层，只认清单上的文件名（含浏览器给重名下载加的编号）与哈希，做法见「导入与导出整合包」的受限文件一段。默认关：要读用户的下载文件夹，由用户自己决定。老配置缺这个键按 `false` 读入；旧版本把它当未知顶层键原样保留，不加数据格式号。经 `get_config` / `update_config` 读写（出参字段同名，更新参数 `watchDownloadsForCurseforgeFiles`），门面上是 `set_watch_downloads_for_curseforge_files`。设置页「下载」分区 CurseForge 卡里的开关「自动识别下载文件夹中的 CurseForge 文件」，排在「自动下载受限的 CurseForge 文件」下面，两项互不联动；首次启动向导不含这一项。开着时清单的说明与脚注换成自动识别的说法 |
 
 ### 游戏目录
 
@@ -1048,14 +2032,23 @@ versions/<实例名>/
 ├── mods/ saves/ ...       开启隔离时的工作目录内容
 └── .petalfall/            启动器元数据（目录名即 PETALFALL_META_DIR）
     ├── settings.json      实例设置
-    ├── incomplete.json    未完成标记：新建、补全或整合包导入没有完成时存在
+    ├── incomplete.json    未完成标记：新建、补全、整合包导入或从其他启动器导入没有完成时存在
     ├── install-record.json 装好时记下的 InstallSpec（实际装上的游戏版本与加载器版本，不记 use_template）：版本 JSON 不可用时修复照它重装
     ├── logs/              每局的会话日志，只保留最近 5 份（含本局的 latest.log，`logfile.rs` 的 `KEEP_SESSIONS`；日志页与崩溃报告读它；游戏自己写的 logs 在工作目录下）
-    ├── ledger.json        Mod 卷宗：mods 目录里每个 jar 的平台来源与版本
+    ├── ledger.json        Mod 卷宗：mods 目录里每个 jar 的平台来源与版本；前置另记随哪个工程带入（installed_as_dependency_of；检查更新时给库类前置回填，规则见「实例互斥」）
     ├── history.json       Mod 变更历史，只追加，作为回滚的凭据
     ├── modpack.json       从整合包导入的实例记录的整合包信息
+    ├── subscription.json  整合包的跟随级别、暂停、下架信号与发布后被改过的版本（没有时平台实例按「提示」）
+    ├── sync-state.json    归属账本：包记录与整合包里每个文件落盘后的样子，导入整合包时建立
+    ├── sync-journal.json  就地更新的应用日志，只在应用中途存在，在就拒绝启动
+    ├── sync-history.json  整合包的更新记录，只留最近 50 条
+    ├── sync-backups/      就地更新换下来的文件：<备份 id>/backup.json 加 blobs/<序号>.bak
+    ├── sync-staging/      就地更新的暂存区：<版本 id>-<包 sha512 前 8 位>/，7 天没动过的清掉
     ├── filled-options.json 启动前补进模组默认设置的行，导出整合包时据此去掉（不隔离的实例这份在游戏目录下的 .petalfall/filled-options.json）
     ├── last-crash.json    最近一次崩溃报告
+    ├── upgrade.json       最近一次升级游戏版本的记录（整次回滚升级的凭据，见「复制实例与升级游戏版本」；复制实例时不随复制）
+    ├── upgrade/           升级前的 version.json、client.jar、install-record.json 三份快照，留到下次升级或回滚为止
+    ├── plugins/<插件 id>.json 插件在这个实例上的私有键值（格式同插件的全局键值）：随实例改名、移动、删除，导出整合包时随元数据目录一起跳过，卸载插件不删
     └── staging/           装 Mod 时的暂存区（不隔离的实例改用游戏目录下的 .petalfall/staging）
 ```
 
@@ -1075,11 +2068,15 @@ versions/<实例名>/
 
 名叫 shared 的实例也撞不上共用作用域。清单里不记实例 id，实例改名只挪目录。
 
-游戏目录根下的元数据区里另有 `.petalfall/base-versions.json`，内容是 `{"versions": [...]}`：整合包导入新落下的原版与加载器版本目录的 id（依赖版本记录），实例库据此不把这些目录当实例列出，见 `hide_base_versions`；改名、删除、移动与导入查继承者时也据此不让没人用的这类目录拦路，见 `blocking_dependents`。它跟着游戏目录走，换一个游戏目录就是另一批版本。
+复制实例的暂存在同一个元数据区的 `.petalfall/cloning/<token>/instance`，只在复制进行中存在：成功时换位成 `versions/<新名字>`，失败或取消时删掉，进程被硬杀留下的在下一次复制开工时清掉。
+
+游戏目录根下的元数据区里另有 `.petalfall/base-versions.json`，内容是 `{"versions": [...]}`：整合包导入与从其他启动器导入新落下的原版与加载器版本目录、移动实例带进这个游戏目录的基底版本目录的 id（依赖版本记录），实例库据此不把这些目录当实例列出，见 `hide_base_versions`；改名、删除、移动与导入查继承者时也据此不让没人用的这类目录拦路，见 `blocking_dependents`；设置页的依赖版本卡把记录里、没有实例在用的目录移至回收站并去掉名字，见 `delete_hidden_version`。它跟着游戏目录走，换一个游戏目录就是另一批版本。
 
 同一个元数据区里还可能有 `.petalfall/data-format.json`，即 `<游戏目录>\.petalfall\data-format.json`：这个游戏目录的数据格式号记号，用到这个目录之前先核对它（见下文「数据格式号」）。实例不单独记，跟着所在的游戏目录算。卸载时游戏目录不在删除范围内，记号随目录留着。
 
-- **未完成标记**：新建实例、补全和整合包导入都使用同一种格式（`kind` 为 `install`、`repair` 或 `modpack`，另有 `outcome`、`started_at`、`error`）。列表据此显示「安装未完成」之类的原因。补全据此决定怎么处理：`install` 按记下的内容重装，`repair` 补齐文件，`modpack` 报不可补全并提示重新导入。标记不存在时的方案、版本 JSON 不可用时的退路与重新安装加载器见「实例补全」。
+排查崩溃时元数据区里另有临时目录 `.petalfall/bisect/`：`work/` 是实例的副本（不含存档），排查结束即删；`trials/<n>/` 是各轮试跑的会话日志，下次排查开始或落樱下次打开时删。详见「崩溃排查（Mod 二分）」。
+
+- **未完成标记**：新建实例、补全和整合包导入都使用同一种格式（`kind` 为 `install`、`repair` 或 `modpack`，另有 `outcome`、`started_at`、`error`）。从其他启动器导入沿用 `modpack`，不新加取值：号为 1 的版本读到不认识的 `kind` 就读不了标记。列表据此显示「安装未完成」之类的原因。补全据此决定怎么处理：`install` 按记下的内容重装，`repair` 补齐文件，`modpack` 报不可补全并提示重新导入。标记不存在时的方案、版本 JSON 不可用时的退路与重新安装加载器见「实例补全」。
 - **Mod 备份与回滚**：更新 Mod 时，旧文件改名为 `<文件名>.old` 保留在 mods 目录。同名备份已存在时取 `<文件名>.2.old`、`.3.old`，依次类推。实际的备份名记在历史事件的 `backup_file` 里。一个 Mod 连续更新形成一条链，只能从最近的一次往回滚。启用状态跟着 Mod 走：回滚时新文件是停用的，旧文件也恢复成 `<文件名>.disabled`。
 
 ### 数据格式号
@@ -1113,8 +2110,8 @@ versions/<实例名>/
 
 **四处把关**，比的都是同一件事（`judge_stamp`）：
 
-- 启动器启动时，读配置之前，核对数据目录：`data_gate.rs` 调 core 的 `check_data_root`，排在单实例的等待之后。读配置可能把坏配置改名，那已经是一次写入，所以这道关必须在它之前；排在等待之后，同一数据目录上就不会有两个进程同时抬号。号比本版大、或记号读不懂时，一个数据文件都不动，在建窗口之前弹系统对话框说明，点完退出：这时还没有窗口，setup 里报错只会变成一个看不见的 panic。不给「仍然打开」，也不自动重置；对话框里写出的版本与下载页地址只取经过 `trusted_written_by` 认可的版本与编译进来的常量。号比本版小时把记号抬上去，写不进去按 100、200、300 毫秒的间隔重试三次（`PROBE_RETRY_DELAYS`），仍不成同样拒绝：这次启动接下来会写出新形态的数据，记号没记上，号更低的版本以后会读错它。数据目录整个写不进去（启动提示 `data_dir_unwritable` 那种情形）时不抬号，照常启动：这次什么都写不下，数据仍是记号所记的形态。门面的 `Petalfall::load` 与 `load_recovering` 读配置之前也过这道关，不放行时报 `CoreError::DataRootRefused`，调试命令行同样绕不过去。
-- 启动器用到游戏目录时：门面的 `guard_game_dir`（当前游戏目录）与 `guard_game_dir_at`（别的目录）在一个阻塞任务里先看目录在不在、再读记号，两步共用 2 秒的时限（`DIR_PROBE_TIMEOUT`）。时限内没有结论时按暂时连不上报 `invalid_game_directory`（`problem` 为 `unavailable`），不扫描、不读写这个目录，用户重试即可；目录本身不存在时放行，不建目录、不写记号。「使用」方式（`GuardMode::Use`）下号更低就抬号，写不进去照实报读写错误；号更高报 `game_dir_data_too_new`，读不懂报 `data_format_unreadable`。「只判断」方式（`GuardMode::Inspect`）什么都不写，把结论交回调用方。列实例、启动、新建实例、导入整合包、切换当前游戏目录、首次启动向导选定目录都先以「使用」方式核对。启动的这一关在外壳的 `launch_game` 里，占住实例自己之后（`reserve_launch`）、读继承链上的版本文件与实例数据之前：这些读取没有时限，排在关卡前面的话，游戏目录在断开的网络共享上时会先卡在读取上，记号比这一版新或读不懂时也先读了这个目录；core 的 `launch` 在写游戏目录之前再核对一次。新建实例与导入整合包遇到原本不存在的游戏目录，在目录建出来之后再核对一次。移动实例的预检以「只判断」方式看目标目录，太新、读不懂分别列为拦截项 `data_too_new`、`data_format_unreadable`；执行时在建好目标的 `versions/` 之后、写任何实例数据之前再以「使用」方式核对。每次都重新核对、不缓存：两台电脑共用一个目录时，另一台随时可能把号抬上去。Mod、实例设置、存档备份、改名、删除都只能从实例列表进入，列实例那一关已经核对过。
+- 启动器启动时，读配置之前，核对数据目录：`data_gate.rs` 调 core 的 `check_data_root`，排在单实例的等待之后。读配置可能把坏配置改名，那已经是一次写入，所以这道关必须在它之前；排在等待之后，同一数据目录上就不会有两个进程同时抬号。号比本版大、或记号读不懂时，一个数据文件都不动，在建窗口之前弹系统对话框说明，点完退出：这时还没有窗口，setup 里报错只会变成一个看不见的 panic。对话框有简体、英文、繁体三种文案，按系统显示语言选，不看用户选过的界面语言：它写在 `config.json` 里，这时还不能读。记号读不懂的原因也写成同一种语言（`petalfall-release` 的 `StampProblem::text`，安装引导程序的对话框共用）。不给「仍然打开」，也不自动重置；对话框里写出的版本与下载页地址只取经过 `trusted_written_by` 认可的版本与编译进来的常量。号比本版小时把记号抬上去，写不进去按 100、200、300 毫秒的间隔重试三次（`PROBE_RETRY_DELAYS`），仍不成同样拒绝：这次启动接下来会写出新形态的数据，记号没记上，号更低的版本以后会读错它。数据目录整个写不进去（启动提示 `data_dir_unwritable` 那种情形）时不抬号，照常启动：这次什么都写不下，数据仍是记号所记的形态。门面的 `Petalfall::load` 与 `load_recovering` 读配置之前也过这道关，不放行时报 `CoreError::DataRootRefused`，调试命令行同样绕不过去。
+- 启动器用到游戏目录时：门面的 `guard_game_dir`（当前游戏目录）与 `guard_game_dir_at`（别的目录）在一个阻塞任务里先看目录在不在、再读记号，两步共用 2 秒的时限（`DIR_PROBE_TIMEOUT`）。时限内没有结论时按暂时连不上报 `invalid_game_directory`（`problem` 为 `unavailable`），不扫描、不读写这个目录，用户重试即可；目录本身不存在时放行，不建目录、不写记号。「使用」方式（`GuardMode::Use`）下号更低就抬号，写不进去照实报读写错误；号更高报 `game_dir_data_too_new`，读不懂报 `data_format_unreadable`。「只判断」方式（`GuardMode::Inspect`）什么都不写，把结论交回调用方。列实例、启动、新建实例、导入整合包、从其他启动器导入、读取 PCL、HMCL 的版本设置、切换当前游戏目录、首次启动向导选定目录都先以「使用」方式核对。启动的这一关在外壳的 `launch_game` 里，占住实例自己之后（`reserve_launch`）、读继承链上的版本文件与实例数据之前：这些读取没有时限，排在关卡前面的话，游戏目录在断开的网络共享上时会先卡在读取上，记号比这一版新或读不懂时也先读了这个目录；core 的 `launch` 在写游戏目录之前再核对一次。新建实例、导入整合包与从其他启动器导入遇到原本不存在的游戏目录，在目录建出来之后再核对一次。移动实例的预检以「只判断」方式看目标目录，太新、读不懂分别列为拦截项 `data_too_new`、`data_format_unreadable`；执行时在建好目标的 `versions/` 之后、写任何实例数据之前再以「使用」方式核对。每次都重新核对、不缓存：两台电脑共用一个目录时，另一台随时可能把号抬上去。Mod、实例设置、存档备份、改名、删除都只能从实例列表进入，列实例那一关已经核对过。
 - 安装引导程序安装之前，核对数据目录：`app/src-tauri-setup/src/datamark.rs` 照启动器选数据目录的规则（`petalfall-base` 的 `choose_data_root`）另写一份，两边要一起改。已有安装时，登记目录写得进（与启动器的 `probe_writable` 同一判据：直接在这一层写 `.petalfall-write-probe` 再删掉；不用选目录时先建子目录的那个探针，`C:\` 根这类许建子目录、不许建文件的目录上两者结论相反，测试按七类目录钉住两边应得的结论），或写不进但里面有读得进来的 `config.json`，只读登记目录；两样都不成时，启动器会落到 `%LOCALAPPDATA%\Petalfall`，而一次探针失败证明不了数据不在登记目录，所以两处都读，取较大的号，任一个读不懂就拦。首装只读最终的目标目录。引导程序从不写记号，号低于安装包认得的号与相等一样放行；它也不读游戏目录，游戏目录由启动器在用到时把关。拦下之后的处理见「装配与状态」的启动器更新一条。
 - 启动器下载验签之后，核对更新包：载荷头里的号比本版的 `DATA_FORMAT` 小就丢掉，报 `update_data_too_new`，见「自更新的清单与下载源」。
 
@@ -1126,12 +2123,13 @@ versions/<实例名>/
 
 旧版本读到不认识的字段会忽略，但保存时多数文件会把它丢掉。例外只有 `config.json`：顶层，以及外观、内存、存档备份三段，都原样保留不认识的键（见「启动提示」）；实例设置等别的文件不保留。所以新字段是一项用户能再设一次的设置时，丢了等于回到默认值，不加一；新字段承载用户找不回来的内容（记录、历史、来源信息、凭据）时，放到会被原样保留的位置，做不到就加一。拿不准时按「要加」处理，并在 `FORMAT_HISTORY` 里写明理由。
 
-**启动提醒的另存约定。** 崩溃记录 `last-crash.json` 与接回记录 `running-game.json` 都带这一局的启动提醒（`warnings`）。号为 1 的版本按封闭的枚举读它，碰上不认识的取值就把整份记录当作读不懂：崩溃页打不开，接回记录被改名留存。所以两份记录的 `warnings` 里只写号为 1 的版本认得的八个取值（`LaunchWarning::known_to_format_1`），之后新增的取值按落盘拼写写进同一层的 `added_warnings`（字符串数组，没有这类取值时不写出）。号为 1 的版本忽略这个键，照常读整份记录，只是不显示这几条。读的时候（`WithAddedWarnings::restore`）把它们并回 `warnings`，按查出它的启动阶段归位，同一阶段里排在 `warnings` 已有的取值之后；这一版也认不得的取值（更新的版本写的）跳过，只记一条 info 日志；`added_warnings` 不是字符串数组时仍按记录读不懂处理。界面经 `last_crash` 拿到的是并回之后的 `warnings`，没有 `added_warnings`。以后新增提醒取值都照此办理：`known_to_format_1` 对它答 false，不加数据格式号；号以后加上去了，`known_to_format_1` 也不改，新增的取值不挪回 `warnings`。`data_format_snapshot.rs` 按号为 1 的版本的结构反序列化这两份样本（提醒是封闭的八个取值，没有 `added_warnings`），读不了就挂。
+**启动提醒的另存约定。** 崩溃记录 `last-crash.json` 与接回记录 `running-game.json`（连同 `running-games/` 里同类型的各份）都带这一局的启动提醒（`warnings`）。号为 1 的版本按封闭的枚举读它，碰上不认识的取值就把整份记录当作读不懂：崩溃页打不开，接回记录被改名留存。所以两份记录的 `warnings` 里只写号为 1 的版本认得的八个取值（`LaunchWarning::known_to_format_1`），之后新增的取值按落盘拼写写进同一层的 `added_warnings`（字符串数组，没有这类取值时不写出）。号为 1 的版本忽略这个键，照常读整份记录，只是不显示这几条。读的时候（`WithAddedWarnings::restore`）把它们并回 `warnings`，按查出它的启动阶段归位，同一阶段里排在 `warnings` 已有的取值之后；这一版也认不得的取值（更新的版本写的）跳过，只记一条 info 日志；`added_warnings` 不是字符串数组时仍按记录读不懂处理。界面经 `last_crash` 拿到的是并回之后的 `warnings`，没有 `added_warnings`。以后新增提醒取值都照此办理：`known_to_format_1` 对它答 false，不加数据格式号；号以后加上去了，`known_to_format_1` 也不改，新增的取值不挪回 `warnings`。`data_format_snapshot.rs` 按号为 1 的版本的结构反序列化这两份样本（提醒是封闭的八个取值，没有 `added_warnings`），读不了就挂。
 
 | 改动 | 加一 | 为什么 |
 | --- | --- | --- |
 | 新增可选的设置项：带 `#[serde(default)]`，取默认值时不写出 | 否 | 旧版本忽略它，保存时丢掉也只是回到默认 |
 | 新增承载找不回内容的可选字段，所在文件不保留未知字段 | 是 | 旧版本保存一次，内容就永久丢失 |
+| 新增能从远端重新取回的可选字段：带 `#[serde(default)]`，取默认值时不写出（如账户记录的 `cape`） | 否 | 旧版本保存一次会丢掉它，新版本下次读档案时补回 |
 | `config.json` 新增顶层键 | 否 | 原样写回 |
 | `config.json` 里已登记在 `ENUM_FIELDS` 的枚举新增取值 | 否 | 有字段级的容忍：认不出的取值按默认值启动，原值写回 |
 | 实例卡面的背景新增取值 | 否 | 认不出的取值被丢掉（`drop_unknown_background`），回到默认 |
@@ -1139,10 +2137,12 @@ versions/<实例名>/
 | Mod 卷宗的平台（`Platform`）新增取值 | 是 | 没有容忍，旧版本读 `ledger.json` 整份失败 |
 | 账户类型、账户状态、凭据种类新增取值 | 是 | 凭据库整份读失败，被改名留存 |
 | 未完成标记、Mod 历史、整合包信息里的枚举新增取值 | 是 | 整份读失败 |
+| 前端任务日志 `tasks.json` 的任务类别（`TASK_KINDS`）新增取值 | 是 | 号为 1 的版本按封闭的取值读，读到不认识的类别整份任务日志读不出 |
 | 已知字段改类型或改含义 | 是 | `config.json` 整份被改名重置，其他文件读失败或读错 |
 | 自带格式版本的文件升版本 | 是 | 旧版本报错、覆盖或改名留存 |
 | 文件改名、搬位置、把信息挪到新文件 | 是 | 旧版本看不到，像数据丢了 |
 | 新增一个与旧文件无关的新文件 | 否 | 旧版本不读它 |
+| 整合包就地更新的五种文件（`subscription.json`、`sync-state.json`、`sync-journal.json`、`sync-history.json`、`backup.json`）新增键或枚举取值 | 否 | 顶层与逐条记录原样保留不认识的键，枚举认不出的取值原样写回（`Lenient`）；要做旧版本读不了的改动时换文件名 |
 | 派生缓存或 `window-state.json` 改格式 | 否 | 旧版本当作过期重建，或按首次启动处理 |
 | 只让新版本读得更宽松 | 否 | 写出的数据没有变 |
 
@@ -1157,13 +2157,14 @@ versions/<实例名>/
 
 **防忘守卫：**
 
-- 快照绊线：每种落盘类型都有一份完整的样本（每个字段都填上非默认值，每个持久化枚举的每个取值都出现），按生产代码的写法序列化，与所在包根下 `testdata/data-format/current/` 里的样本逐字节比对。落盘形状一变测试就挂，失败信息里写着上面的判断规则与新内容：不需要加号就把新内容存进样本，需要就按上面的步骤做。很多落盘类型是私有的，所以快照都写在各自包内的测试模块里，共四处：
-  - `crates/petalfall-core/src/data_format_snapshot.rs`：`config.json`、`playtime.json`、`running-game.json`、模板元数据 `template.json`、移动日志、`.petalfall/base-versions.json`，实例元数据里的 `last-crash.json`、`modpack.json`、`ledger.json`、`history.json`，以及工作目录 `.petalfall/` 下的补行记账 `filled-options.json`；
+- 快照绊线：每种落盘类型都有一份完整的样本（每个字段都填上非默认值，每个持久化枚举的每个取值都出现），按生产代码的写法序列化，与所在包根下 `testdata/data-format/current/` 里的样本逐字节比对。落盘形状一变测试就挂，失败信息里写着上面的判断规则与新内容：不需要加号就把新内容存进样本，需要就按上面的步骤做。很多落盘类型是私有的，所以快照都写在各自包内的测试模块里，共五处：
+  - `crates/petalfall-core/src/data_format_snapshot.rs`：`config.json`、`playtime.json`、`running-game.json`、模板元数据 `template.json`、移动日志、`.petalfall/base-versions.json`，实例元数据里的 `last-crash.json`、`modpack.json`、`ledger.json`、`history.json`、`upgrade.json`，整合包就地更新的 `subscription.json`、`sync-state.json`、`sync-journal.json`、`sync-history.json` 与备份记录 `backup.json`（样本名 `sync-backup.json`），以及工作目录 `.petalfall/` 下的补行记账 `filled-options.json`；
   - `crates/petalfall-auth/src/data_format_snapshot.rs`：凭据库（比对的是 DPAPI 加密之前的明文）与 `offline_accounts.json`；
   - `crates/petalfall-instance/src/data_format_snapshot.rs`：实例设置、未完成标记、安装记录与存档备份清单 `index.json`；
-  - `app/src-tauri/src/tasks.rs` 测试模块里的 `data_format_snapshot`：`tasks.json`。
+  - `app/src-tauri/src/tasks.rs` 测试模块里的 `data_format_snapshot`：`tasks.json`；
+  - `crates/petalfall-plugin/src/data_format_snapshot.rs`：插件登记表 `plugins/plugins.json` 与插件键值文件（全局的与实例里的同一形状）。两者都是旧版本不读的新文件，自带格式版本且永不升，没有加号，也没有冻结目录。
 - 枚举穷举：样本里用不带通配分支的 match 列出每个持久化枚举的全部取值，新增取值时先编译不过；补上分支、把新取值加进样本，再按上面的规则判断。
-- 自带格式版本的常量登记：`PLAYTIME_FORMAT`、`RECORD_FORMAT`（`running-game.json`）、`CRASH_REPORT_FORMAT`、`MODPACK_INFO_SCHEMA`、`BACKUP_INDEX_VERSION`、`TASK_JOURNAL_VERSION` 各自要等于快照模块里的登记值。改了常量就是升了文件自带的版本，旧版本会拒读，按上面的步骤加号之后再改登记值。
+- 自带格式版本的常量登记：`PLAYTIME_FORMAT`、`RECORD_FORMAT`（`running-game.json` 与 `running-games/` 里的记录）、`CRASH_REPORT_FORMAT`、`MODPACK_INFO_SCHEMA`、`UPGRADE_RECORD_VERSION`（`upgrade.json`）、`SUBSCRIPTION_FORMAT`、`SYNC_STATE_FORMAT`、`SYNC_JOURNAL_FORMAT`、`SYNC_HISTORY_FORMAT`、`SYNC_BACKUP_FORMAT`、`BACKUP_INDEX_VERSION`、`TASK_JOURNAL_VERSION`、插件的 `REGISTRY_VERSION` 与 `KV_VERSION` 各自要等于快照模块里的登记值。就地更新的五个常量永远是 1：这五种文件要做旧版本读不了的改动时换文件名，不升常量。改了常量就是升了文件自带的版本，旧版本会拒读，按上面的步骤加号之后再改登记值。
 - 号连续：`petalfall-release` 断言 `FORMAT_HISTORY` 的号恰好是 1 到 `DATA_FORMAT` 的连续整数，`format_history_docs.rs` 断言上面的登记表与它逐行相同；四处快照各自断言 `testdata/data-format/` 下的冻结目录恰好是 1 到 `DATA_FORMAT - 1`。号不能悄悄变小，也不能跳号。
 - 载荷头两端一致：`pack-setup` 的测试断言写出的号等于 `DATA_FORMAT`，流水线的「核对载荷头」从产物读回再比一次（见「自更新的清单与下载源」的发布链路）。
 
@@ -1173,7 +2174,9 @@ versions/<实例名>/
 
 - **Rust**：`cargo test --workspace`。涉及网络的流程用 wiremock 在本地模拟端点；命令层测试经过参数校验、实例互斥和任务登记，断言错误码、文件系统副作用和事件里的 `task_id`。CurseForge 的 key 生产只认环境变量与构建时内嵌的值，门面级测试经仅测试用的 `Petalfall::with_curseforge_key` 注入。同样仅测试用的还有 `with_curseforge_base`（API 根地址）、`with_curseforge_cdn_scope`（下载凭据的作用域指到某一个 wiremock 服务器）与 `with_curseforge_cdn_base`（按文件编号拼出的 CDN 地址与它的探测都指到本地 wiremock，只在同时用了 `with_curseforge_key` 时生效）；平台层直接构造客户端的测试用 `CurseForgeClient::with_cdn_base_url` 换 CDN 根地址，探测的用例断言 mock 收到的每个请求都是 HEAD、不带 `x-api-key` 与 Range。
 - **前端**：`pnpm test`（vitest + jsdom）。测试覆盖 DTO 适配、状态容器、页面与外壳组件、模拟后端，并有一个整应用冒烟测试：紧凑、常规、宽三档窗口宽度各配日樱、夜樱两种外观，逐个页面与主要弹窗渲染一遍，任何组合抛错即失败。
-  - 进程数取逻辑处理器的一半（`vitest.config.ts` 的 `maxWorkers`）：一核一进程会和负责模块转换的主进程抢同一批物理核，满载时用例慢到超时。
+  - 按界面语言分三个项目（`vitest.config.ts` 的 `projects`）：文件名带语言标签的（`X.en-US.test.ts`、`X.zh-TW.test.ts`）只在那种语言下跑，其余都在 `zh-CN` 里跑。语言由排在第一位的 `test/language.ts` 在任何文案模块求值之前定下；用例自己 `vi.resetModules()` 之后重新加载的 `lib/i18n` 是另一份，要自己再定一次。
+  - 译表覆盖（`lib/i18n-coverage.test.ts`）：简体中文源表叫 `X.zh-CN.ts`，译表是同名的 `X.en-US.ts`、`X.zh-TW.ts`。译表与源表逐层同形（键、函数的参数个数、数组长度），英文译表里没有中文字符；加进 `TRANSLATED` 的语言，每个源表都要有译表。
+  - 进程数取逻辑处理器的一半（`vitest.config.ts` 的 `maxWorkers`）：一核一进程会和负责模块转换的主进程抢同一批物理核，满载时用例慢到超时。各语言项目不自带进程数（写成 0），统一用根配置的值：项目里的值优先于命令行，带上的话 CI 给的 `--maxWorkers` 会被忽略。
   - 挂载 `LauncherProvider` 渲染整页、流程弹窗或外壳的测试文件在 `// @vitest-environment jsdom` 的下一行写 `// @module-tag heavy-page`，单例超时放到 30 秒（`HEAVY_PAGE_TEST_TIMEOUT_MS`）；标签名写错时 vitest 直接报错。一次超时的用例不会停下，它余下的异步步骤会落进同一文件的下一个用例，把后面整串带挂。
   - 等 framer-motion 的动画用 `test/dom.ts` 的 `waitForFrames(assertion)`：按条件等真实帧（3 秒上限），不睡固定时长，在假定时器下调用直接抛错。假定时器下要逐帧采样一段动画用 `stepFrames(count)`（假定时器必须连 `setInterval` 一起假掉）。换计时器之前旧计时器上可能还排着一帧，会把同文件后面的用例带歪，所以换之前要先卸载，再 `drainFrames()`。用例结束时这件事由 `test/setup.ts`（`vitest.config.ts` 的 `setupFiles`）统一做：先卸载经 `render` 挂上、还没卸载的组件，停在假定时器上的再 `drainFrames()`，等测试文件自己的收尾都跑完再换回真实计时器；`sequence.hooks` 设成 `list`，它的 `afterEach` 才排在测试文件顶层的 `afterEach` 之前。测试文件自己的收尾不用再写卸载、排空与换回真实计时器。关掉了 act 环境、按真实时间自行调度的整页测试（`App.test.tsx`、`setup/App.test.tsx`）用 `renderWithoutAct` 挂载，同样登记进这份收尾。用例中途换计时器、`beforeEach` 里由真实计时器换成假时钟、在 `describe` 里的 `afterEach` 换回真实计时器（它先于全局收尾跑）的，仍要自己先卸载、再 `drainFrames()`。全局收尾不在真实计时器上排空，同一文件里前面的用例在真实计时器上等动画、后面的用例一开头就换上假时钟的，在文件自己的 `afterEach` 里再 `drainFrames()`（`test/dom.test.tsx`、`ui/Toast.test.tsx`）。
   - 断言「退场播完、节点移除」的用例走真实计时器；同一文件里取退场途中某一刻值的用例可以走假时钟逐帧推进，换上假时钟之前按上一条先排空（`test/dom.ts` 的 `startFrameClock()` 先排空再装假时钟，用例见 `ui/ConfirmDialog.test.tsx`、`ui/Loadable.exit.test.tsx`）。其余用例断言挂载那一刻的初始样式与 `inert`、`data-*` 标记。不要先等一轮宏任务再去断言一个 120 ms 就结束的过渡状态：`act` 里的事件是同步提交的，在提交那一刻断言。
@@ -1181,15 +2184,23 @@ versions/<实例名>/
   - 只需要记下 `animate` 的调用、元素又可能碰上让位时（让位只在容器有 `animate`、环境有 `ResizeObserver` 时启动），用 `test/dom.ts` 的 `fakeAnimate(record?)`：作为 `Object.defineProperty` 的 `value` 装到某类元素的原型或单个元素上，每次调用先把元素、关键帧与时间参数交给 `record`，再返回一个停在起点、正在播、时间不自己走的 Animation，`currentTime`、`playState`、`onfinish`、`oncancel` 与 `cancel`、`finish`、`pause`、`play` 都在。让位从静止起步时先 `pause`、隔几帧再 `play`，被顶替时 `cancel`，接续时读 `currentTime`，缺哪一样一起步就抛 `TypeError`，所以不要再手写只有一两样的返回值。它不触发 `onfinish`，要由用例决定何时播完、断言交接过程的仍用 `stubSpanAnimations()`；同样不要装到 `Element.prototype` 上。
   - 外观偏好的 `AppearanceProvider` 自己包着根部的 `MotionConfig`：整页或外壳级的用例要测减少动画，用初始外观打开它，在外面再包一层 `MotionConfig` 会被内层盖掉。
   - jsdom 在焦点上缺「聚焦着的元素被禁用时焦点落回 body」：元素被移除时 `activeElement` 本来就回到 body，不用补。测焦点留在禁用按钮上的用例用 `test/focus-fixup.ts` 的 `emulateFocusFixup()` 补上禁用这一种，并以原生禁用作对照确认替身生效。jsdom 也不实现 `inert`：inert 子树里聚焦着的元素不会被挪回 body，聚焦的按钮收到回车或空格也不会触发点击；测退场中的弹窗挡住键盘的用例（`ui/Modal.test.tsx`、`flows/login/LoginFlow.test.tsx`）在用例里补上这两件事，并先在弹窗开着时按一次，确认替身确实会触发按钮。jsdom 还不算可见性：藏在 `visibility: hidden` 里的元素照样拿得到焦点。测浮层打开时初始聚焦的用例用 `test/focus-fixup.ts` 的 `refuseHiddenFocus()`，按浏览器的规则让这种聚焦落空，并断言每次聚焦调用时元素都已可见。
+  - 对比度：组件级的守卫在各自的 `*-contrast.test.ts`，按令牌解色、合成半透明的底再算对比度（`test/contrast.ts`）。令牌级的总矩阵在 `styles/contrast-matrix.test.ts`：六种明暗与强调色组合，各在普通令牌与叠上 `:root[data-sk-lite]` 的性能模式令牌下，核对正文、强调色、实心底上的字与状态色不低于 4.5，强描边不低于 3。
+  - 对比度主题（forced colors）：系统接管颜色时去掉 `box-shadow` 与非图片的背景渐变，画布里的颜色不改。`styles/base.css` 的 `@media (forced-colors: active)` 块给选中态（`aria-checked`、`aria-selected`、`aria-pressed` 为真与 `aria-current="page"`）补内描、给 `:focus-visible` 补聚焦环，都用系统色 `Highlight` 的 outline，带 `!important` 压过组件基础规则里的 `outline: none`；选中态写在前面，既选中又有键盘焦点时显示聚焦环。进度条的填充在 `ui/ProgressBar.module.css` 退出强制配色、改用 `Highlight`；花瓣画布与樱花林全景在各自的模块样式里整层不显示。`styles/base.test.ts` 读这几份样式表的文本守住这些规则。
 - **守卫**：`pnpm lint:tokens` 运行 `app/scripts/check-tokens.mjs`，规则 T0 到 T13 依次检查：豁免缺少理由、字面色值、写死样式（pages、flows、setup 查间距、圆角、阴影、颜色、字号与字重，launch、ui、shell、art 只查字号）、Tailwind 任意值与数字间距、颜色透明度修饰、视口断点、依赖方向、原版材质、动效参数、Emoji、产品名字面量、富文本注入、令牌覆盖、阴影令牌（`tokens.css` 里值是阴影列表的令牌，如 `--sk-focus`、`--sk-shadow-*`，只能写进 `box-shadow`，`text-shadow` 只收每层都不带扩展与内阴影的；写进 `outline` 等属性时整条声明作废，浏览器不报错）。确有必要豁免时，在违规行或它的上一行写 `sk-guard-allow <规则>: <理由>`，理由必须填写。每条规则在 `app/scripts/guard-fixtures/` 下都有正反例，由 `check-tokens.test.ts` 验证。
 - **品牌一致性**：`petalfall-tauri` 的测试检查 `tauri.conf.json`、`index.html`、`app/src/lib/app-info.ts` 三处的产品名与 `petalfall-base::brand` 是否一致；`identifier` 发布后就成为兼容契约，测试里单独写死。
 - **版本规则与发布流水线的契约**：几处测试读别处的文件，改了被读的那一侧，就要跑读它的那一侧。
   - 共用版本向量 `crates/petalfall-release/testdata/version-order.json`：版本先后（`order`，含 `1.0.0-beta.999 < 1.0.0-dev.1 < 1.0.0` 与 2^53 附近的序号）与认通道（`channel`）的标准例子。四处各自的比较与认通道都按它对拍：`petalfall-release` 的 `order` 单元测试、`.github/scripts/release-heads.test.mjs`、`.github/scripts/dev-distribution.test.mjs`、`app/scripts/build-info.test.ts`。改了这份向量或任何一处的版本规则，四处都跑：`cargo test -p petalfall-release`，在 Git Bash 里于仓库根目录跑 `node --test .github/scripts/*.test.mjs`，在 `app/` 下跑 `pnpm exec vitest run scripts/build-info.test.ts`。
-  - `.github/scripts` 下的 node 测试读 Rust 源码与工作流。`release-heads.test.mjs` 读 `app/src-tauri/src/commands/update_channels.rs` 钥表里的两行 `include_str!`（编进的正是两个 `.pub`，且与两条流水线注入、`release-heads.mjs` 验清单用的公钥文件一致），`app/src-tauri/src/commands/updater.rs` 的三个清单地址常量与 `DEV_RELEASE_TAG`，`crates/petalfall-release/src/data_format.rs` 里 `DATA_FORMAT` 那一行（流水线的正则必须恰好命中一行），以及 `app/src-tauri/tauri.conf.json` 与两条流水线的公钥注入行（不含 `installerArgs`）。`dev-build-contract.test.mjs` 与 `beta-release-contract.test.mjs` 分别读两条工作流，核对作业与步骤的先后、`release-heads` 作业只读不挂环境、构建后的两步核对无条件执行、Rust 测试带 `-p petalfall-release`、签名用的 CLI 经 `locked-cli.mjs` 按锁文件取；beta 那份还读 `updater.rs` 的 `BETA_ENDPOINT`。改了这几处 Rust 源码、`tauri.conf.json`、`app/pnpm-lock.yaml` 里的 Tauri CLI 或两条工作流，都要在 Git Bash 里跑 `node --test .github/scripts/*.test.mjs`。两条流水线都在编译之前跑这组测试；流水线上的 Rust 测试只跑 `-p petalfall-setup-payload -p petalfall-release`，跨启动器与流水线两侧的约定因此都写成 node 测试，才能每次发版都跑到。
+  - `.github/scripts` 下的 node 测试读 Rust 源码与工作流。`release-heads.test.mjs` 读 `app/src-tauri/src/commands/update_channels.rs` 钥表里的两行 `include_str!`（编进的正是两个 `.pub`，且与三条流水线注入、`release-heads.mjs` 验清单用的公钥文件一致），`app/src-tauri/src/commands/updater.rs` 的三个清单地址常量与 `DEV_RELEASE_TAG`，`crates/petalfall-release/src/data_format.rs` 里 `DATA_FORMAT` 那一行（流水线的正则必须恰好命中一行），`app/src-tauri/tauri.conf.json` 与三条流水线的公钥注入行（不含 `installerArgs`），以及 `app/src-tauri/src/commands/update_switch.rs` 里读出厂底线的 `option_env!("PETALFALL_RELEASE_FLOORS")`（外壳非测试代码里恰好一处，变量名与三条流水线写进构建的一致、各写一次）。`dev-build-contract.test.mjs` 读 dev 的工作流，`beta-release-contract.test.mjs` 读 beta 与 stable 的两条，核对作业与步骤的先后、`release-heads` 作业只读不挂环境、beta、stable 的质量门作业 `gate` 各步与 `sign` 对它的依赖、构建后的两步核对无条件执行、Rust 测试带 `-p petalfall-release`、签名用的 CLI 经 `locked-cli.mjs` 按锁文件取、出厂底线只从一处写进构建（dev 在 `build` 的作业级环境、取自 `release-heads`；beta、stable 只在读出已发布版本那一步写进 `$GITHUB_ENV`、恰好一次）且构建后的核对含底线（stable 恒为 `{}`，不核对）；后一份还读 `updater.rs` 的 `BETA_ENDPOINT`，并用 bash 真跑 `stable-release.yml` 里确定版本号与写 Release 正文的两段脚本。改了这几处 Rust 源码、`tauri.conf.json`、`app/pnpm-lock.yaml` 里的 Tauri CLI 或三条工作流，都要在 Git Bash 里跑 `node --test .github/scripts/*.test.mjs`。dev 在编译之前跑这组测试，beta 与 stable 在与构建并行的 `gate` 作业里跑，签名要等它通过；流水线上的 Rust 测试只跑 `-p petalfall-setup-payload -p petalfall-release`，跨启动器与流水线两侧的约定因此都写成 node 测试，才能每次发版都跑到。
 - **数据格式号的守卫**（规则与挂了怎么办见「磁盘布局」下的「数据格式号」）：
   - 改了写进数据目录或游戏目录的类型、持久化枚举的取值，或文件自带的格式版本常量：跑 `cargo test -p petalfall-core data_format_snapshot`、`cargo test -p petalfall-auth data_format_snapshot`、`cargo test -p petalfall-instance data_format_snapshot` 与 `cargo test -p petalfall-tauri --lib data_format_snapshot`。快照比对挂了不要直接把新内容存进样本，先按规则判断要不要加号。
-  - 改了 `FORMAT_HISTORY` 或「数据格式号」里的登记表：跑 `cargo test -p petalfall-release`，其中 `tests/format_history_docs.rs` 读 `docs/architecture.md`，两处要逐行相同。这组测试随两条流水线的 Rust 测试跑。
+  - 改了 `FORMAT_HISTORY` 或「数据格式号」里的登记表：跑 `cargo test -p petalfall-release`，其中 `tests/format_history_docs.rs` 读 `docs/architecture.md`，两处要逐行相同。这组测试随三条流水线的 Rust 测试跑。
   - 改了 `STAMP_FILE`：`app/scripts/installer-hooks.test.ts` 读它，核对卸载时勾了「删除应用程序数据」会连记号一起删，在 `app/` 下跑 `pnpm exec vitest run scripts/installer-hooks.test.ts`。
+- **插件运行时**（见「插件运行时」）：
+  - `crates/petalfall-plugin` 的测试要用构建好的模块：先在仓库根跑 `bash plugin-runtime/build.sh`（Windows 上在 Git Bash 里），再跑 `cargo test -p petalfall-plugin`；`cargo test --workspace` 同样会编到它。`plugin-runtime/` 有变动（包括拉取代码带来的）就先重跑构建脚本；模块只由这个目录里的文件编出来，只改 `crates/petalfall-plugin` 不用重跑。
+  - 契约对拍：`capability.rs` 的 `contract_declares_exactly_the_capability_table` 读 `contract/petalfall.d.ts`，核对其中 `@capability` 标出的名字与能力表逐项相同、各出现一次；`tests/gates.rs` 的 `js_surface_matches_capability_table` 用 `surface` 探针枚举 JS 里 `petalfall` 的全部可枚举路径，与能力表相等，`has()` 的结果与能力表一致、对表外的名字为假，稳定接口面下没有 `experimental`；`eval_is_disabled` 核对 `eval`、`Function` 与各类函数构造器都以 `TypeError` 或 `EvalError` 拒绝。改契约要在同一提交里改 `capability.rs`、`petalfall.d.ts` 与 `testdata/` 下的样本。清单与界面描述的合法、非法样本在 `testdata/manifests/`、`testdata/views/`，非法样本按错误变体命名，测试断言具体变体。
+  - 门槛（`tests/gates.rs`）：平时跑的一组界限放宽，机器忙时也不偶发失败：`g1_module_imports_only_the_host_abi`（导入恰好 4 个，独立写字面量，不引用 `abi` 的常量）、`g7_cancel_frees_the_instance`、`g8_runaway_probes_are_stopped_in_isolation`。带 `#[ignore]` 的严格版界限就是目标值，用 release 构建单线程跑：`cargo test --release -p petalfall-plugin --test gates -- --ignored --test-threads=1`，测得的数字写到标准错误。目标值：读 50 条的登记表 p95 小于 5 毫秒，从模块字节起首次激活不超过 150 毫秒，面板事件往返（含校验 200 个节点的界面）p95 不超过 30 毫秒，每个活跃插件的线性内存与平均常驻增量都不超过 16 MiB，取消到返回不超过 1000 毫秒且 200 轮后常驻增长不超过 32 MiB，失控的探针 2500 毫秒内超时、同时渲染的另一个插件不超过 100 毫秒。
+  - 在别的机器上跑门槛（例如 Windows 参考机）：在主机上用 `cargo xwin test --release --locked --no-run --target x86_64-pc-windows-msvc -p petalfall-plugin` 编出 `gates` 测试程序，连同 `plugin-runtime/out/petalfall-js.wasm` 与 `crates/petalfall-plugin/tests/probes/` 一起拷过去；测试程序里编进去的是主机上的源码路径，所以要设 `PETALFALL_JS_RUNTIME` 指向拷过去的模块文件、`PETALFALL_PLUGIN_PROBES` 指向拷过去的探针目录，再跑 `<gates 程序> --ignored --test-threads=1`。
+  - `.github/workflows/plugin-runtime.yml`：推送改动 `plugin-runtime/`、`crates/petalfall-plugin/`、根目录的 `Cargo.toml` 或它自身时运行，也可手动触发。`module` 作业检出到两个目录各构建一遍、逐字节比对并打印 sha256（与 Windows 上 Git Bash 构建出的比对）；`test` 作业跑 `cargo test --locked -p petalfall-plugin` 与严格版门槛；`size` 作业交叉编译 `size_probe`（激活并渲染一次，把引擎、运行时与校验全链进来）与 `size_floor`（同样的清单解析、界面校验与 tokio 运行时，不碰引擎）两个示例，按 `xz -9e` 后的字节数估安装包的体积增量（探针减下界加模块），超过 4 MiB 即失败。只读权限，不碰机密与发布，不在 PR 上触发。
 
 ## 品牌常量
 
@@ -1197,9 +2208,10 @@ versions/<实例名>/
 | --- | --- | --- | --- |
 | 中文名 | 落樱 | `APP_NAME` | `app_name!()` / `APP_NAME` |
 | 英文名 | Petalfall | `APP_NAME_EN` | `app_name_en!()` / `APP_NAME_EN` |
+| 繁体中文名 | 落櫻 | `APP_NAME_ZH_TW` | `APP_NAME_ZH_TW` |
 | slug | petalfall | `APP_SLUG` | `app_slug!()` / `APP_SLUG` |
 | 仓库地址 | https://github.com/ShinoyukiMiyako/Petalfall | `REPO_URL` | `REPO_URL` |
 
-前端常量定义在 `app/src/lib/app-info.ts`，Rust 常量定义在 `petalfall-base` 的 `brand` 模块。Rust 用宏的形式提供，是为了能放进 `concat!`：User-Agent、元数据目录名、崩溃规则表都是编译期拼接的 `&'static str`。两边的取值由上面的品牌一致性测试保证相同；仓库地址另由 `petalfall-tauri` 资讯命令的测试 `repo_url_matches_frontend` 钉住（启动器资讯读这个仓库的 GitHub Releases）。自更新也从它推出两样：开发版在 GitHub 上的清单地址（`dev_endpoint()`），与 `github.com` 下载源必须落在的 Releases 附件前缀（见「自更新的清单与下载源」）；CI 生成清单时按工作流的 `$GITHUB_REPOSITORY` 拼地址，香港机的 `put-manifest` 却写死了同一个前缀，换仓库时它要一起改。
+前端常量定义在 `app/src/lib/app-info.ts`，Rust 常量定义在 `petalfall-base` 的 `brand` 模块。繁体中文名用在繁体界面的文案里，Rust 侧用它的只有数据目录关卡的繁体对话框。Rust 用宏的形式提供，是为了能放进 `concat!`：User-Agent、元数据目录名、崩溃规则表都是编译期拼接的 `&'static str`。两边的取值由上面的品牌一致性测试保证相同；仓库地址另由 `petalfall-tauri` 资讯命令的测试 `repo_url_matches_frontend` 钉住（启动器资讯读这个仓库的 GitHub Releases）。自更新也从它推出两样：开发版在 GitHub 上的清单地址（`dev_endpoint()`），与 `github.com` 下载源必须落在的 Releases 附件前缀（见「自更新的清单与下载源」）；CI 生成清单时按工作流的 `$GITHUB_REPOSITORY` 拼地址，香港机的 `put-manifest` 却写死了同一个前缀，换仓库时它要一起改。
 
 crate 名、Rust 类型名、IPC 事件名前缀 `petalfall://`、自定义协议 `petalfall-tex` 和环境变量名 `PETALFALL_*` 直接写成字面量，不引用品牌常量。前四者只在同一份构建内部使用；环境变量名是对外接口，改名后机器上设着的旧名不再生效。

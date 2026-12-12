@@ -507,6 +507,82 @@ describe("下载任务页：历史", () => {
     expect(hasButton(row("安装 Locked"), "查看这些文件")).toBe(false);
   });
 
+  it("整合包更新因需要手动下载的文件失败：查看清单、认领全部文件后显示「重新更新」，点了原样重排 update_modpack", async () => {
+    resetModpackMock();
+    const file = (name: string, id: number) => ({
+      project_id: 9,
+      file_id: id,
+      file_name: name,
+      web_url: `https://www.curseforge.com/minecraft/mc-mods/locked/files/${id}`,
+      destination: `mods/${name}`,
+      sha1: "a".repeat(40),
+      fingerprint: 0,
+      size: 3,
+    });
+    const args = { id: "生存", versionId: "5880002", planDigest: "d-1", confirmed: [], choices: { restore_missing: [], keep_missing: [], adopt_pack: [] } };
+    bootOverrides(ipc, {
+      journal: [
+        record("failed-pack-update", "failed", {
+          kind: "modpack",
+          title: "更新整合包 FO",
+          instance_id: "生存",
+          error: { code: "distribution_blocked", message: "原文", blocked_files: [file("locked.jar", 90)] },
+          spec: { command: "update_modpack", args },
+        }),
+      ],
+    });
+    ipc.overrides.set("update_modpack", () => new Promise(() => undefined));
+    await mount();
+    const failed = row("更新整合包 FO");
+    act(() => buttonIn(failed, "查看这些文件").click());
+    await flush();
+    expect(dialog().textContent).toContain("locked.jar");
+    expect(hasButton(dialog(), "重新更新")).toBe(false);
+
+    seedMockDownloads(["locked.jar"]);
+    act(() => buttonIn(dialog(), "已下载，重新检查").click());
+    await flush();
+    act(() => buttonIn(dialog(), "重新更新").click());
+    await flush();
+    expect(callsOf(ipc, "update_modpack")).toEqual([{ ...args, taskId: "failed-pack-update#2", gameDir: "D:/Games/.minecraft" }]);
+  });
+
+  it("因需要手动下载的文件失败、发起于别的游戏目录：「查看这些文件」置灰、聚焦写明发起于哪个目录，点了不开清单；同目录的照常打开", async () => {
+    resetModpackMock();
+    const other = "E:\\HMCL\\.minecraft";
+    const blockedMod = (id: string, name: string, gameDir: string) =>
+      record(id, "failed", {
+        kind: "mod",
+        title: `安装 ${name}`,
+        instance_id: "生存",
+        error: {
+          code: "distribution_blocked",
+          message: "原文",
+          blocked_files: [
+            { project_id: 9, file_id: 90, file_name: `${name}.jar`, web_url: "https://www.curseforge.com/minecraft/mc-mods/locked/files/90", destination: `mods/${name}.jar`, sha1: "a".repeat(40), fingerprint: 0, size: 3 },
+          ],
+        },
+        spec: { command: "install_mod", args: { id: "生存", platform: "curseforge", projectId: "9", versionId: "90" } },
+        game_dir: gameDir,
+      });
+    bootOverrides(ipc, { journal: [blockedMod("failed-away", "Locked", other), blockedMod("failed-here", "Pinned", "D:/Games/.minecraft")] });
+    await mount();
+    const view = buttonIn(row("安装 Locked"), "查看这些文件");
+    expect(view.getAttribute("aria-disabled")).toBe("true");
+    act(() => focusByKeyboard(view));
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain(`此任务发起于游戏目录 ${other}，请切换回该目录后重试`);
+    act(() => view.click());
+    await flush();
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(0);
+
+    const here = buttonIn(row("安装 Pinned"), "查看这些文件");
+    expect(here.getAttribute("aria-disabled")).toBeNull();
+    act(() => here.click());
+    await flush();
+    expect(dialog().textContent).toContain("需要手动下载的文件");
+    expect(dialog().textContent).toContain("Pinned.jar");
+  });
+
   it("导入因包里的文件落在实例自己的版本文件上失败：重试置灰、聚焦写明结果不会变，点了不发命令；版本目录被占的照常可点", async () => {
     const collision = "整合包里的 overrides/周末包.json 落在实例「周末包」自己的版本文件（版本 JSON、主 jar 或 natives 目录）上，换一个实例名再导入";
     const pack = (id: string, name: string, error: { code: string; message: string }) =>
@@ -657,6 +733,37 @@ describe("下载任务页：断网", () => {
     expect(callsOf(ipc, "install_mod")).toEqual([]);
     expect(launcher.state.tasks.map((t) => [t.status, t.attempt])).toEqual([["failed", 1]]);
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toContainEqual(["warning", "无网络连接", "联网后才能重试"]);
+  });
+
+  it("断网：「查看这些文件」不置灰、点了照常打开清单，看文件与认领文件不用联网；同时失败的 Java 下载重试置灰", async () => {
+    resetModpackMock();
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    bootOverrides(ipc, {
+      journal: [
+        record("failed-mod", "failed", {
+          kind: "mod",
+          title: "安装 Locked",
+          instance_id: "生存",
+          error: {
+            code: "distribution_blocked",
+            message: "原文",
+            blocked_files: [
+              { project_id: 9, file_id: 90, file_name: "locked.jar", web_url: "https://www.curseforge.com/minecraft/mc-mods/locked/files/90", destination: "mods/locked.jar", sha1: "a".repeat(40), fingerprint: 0, size: 3 },
+            ],
+          },
+          spec: { command: "install_mod", args: { id: "生存", platform: "curseforge", projectId: "9", versionId: "90" } },
+        }),
+        record("failed-java", "failed", { error: { code: "network_failed", message: "dns" }, spec: { command: "install_java", args: { requiredMajor: 17 } } }),
+      ],
+    });
+    await mount();
+    expect(buttonIn(row("failed-java"), "重试").getAttribute("aria-disabled")).toBe("true");
+    const view = buttonIn(row("安装 Locked"), "查看这些文件");
+    expect(view.getAttribute("aria-disabled")).toBeNull();
+    act(() => view.click());
+    await flush();
+    expect(dialog().textContent).toContain("需要手动下载的文件");
+    expect(dialog().textContent).toContain("locked.jar");
   });
 });
 

@@ -9,12 +9,15 @@
 
 use petalfall_base::http::network_failure;
 use petalfall_base::retry::RetryPolicy;
-use petalfall_download::{CancellationToken, DownloadPool, DownloadProgress, DownloadTask};
+use petalfall_download::{
+    BatchReport, CancellationToken, DownloadPool, DownloadProgress, DownloadTask,
+};
 use petalfall_version::RuntimeContext;
 use tokio::sync::watch;
 
 use crate::error::{Error, Result};
 use crate::layout::GameLayout;
+use crate::missing_assets::MissingAssets;
 
 /// 新建、补全实例一路上的各步。枚举只列出有哪些步骤，声明顺序不是执行顺序：实际先后以各任务排定的步骤表为准，
 /// 同一步在不同任务的表里可以排在不同位置（导入整合包时 Fabric / Quilt 的 LoaderProfile、LoaderLibraries 排在
@@ -22,8 +25,10 @@ use crate::layout::GameLayout;
 /// 报出，其余由门面报；整份步骤表由门面开工前按请求排定，导入整合包读完包后再改写还没走到的步骤。
 ///
 /// 把实例移到另一个游戏目录也是一份多步任务，借用同一套步骤事件让前端写「第几步，共几步」：`Move*` 四步只出现在
-/// 移动的步骤表里，安装与补全不会排到它们。导入整合包同理，`Modpack*` 四步只出现在导入的步骤表里；导出整合包的
-/// `Export*` 四步、恢复存档备份的 `Restore*` 三步也各自只出现在自己的步骤表里。
+/// 移动的步骤表里，安装与补全不会排到它们。导入整合包同理，`ModpackDownload` 等四步只出现在导入的步骤表里；
+/// 就地更新整合包的 `ModpackSync*` 五步、导出整合包的 `Export*` 四步、恢复存档备份的 `Restore*` 三步也各自只出现在
+/// 自己的步骤表里（更新整合包换加载器时，安装那几步照常插进它的表里）。`Clone*` 两步只出现在复制实例的步骤表里，
+/// `Upgrade*` 两步只出现在升级游戏版本的步骤表里，`Foreign*` 两步只出现在从其他启动器导入的步骤表里。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstallPhase {
     Metadata,
@@ -70,6 +75,28 @@ pub enum InstallPhase {
     RestoreExtract,
     /// 恢复存档备份：现在的存档交出去（生产是回收站），解好的换上。
     RestoreCommit,
+    /// 从其他启动器导入：读取来源实例、定实例名。
+    ForeignRead,
+    /// 从其他启动器导入：复制来源的游戏文件。
+    ForeignCopy,
+    /// 复制实例：把实例目录复制到游戏目录里的暂存处，改好版本 id。
+    CloneCopy,
+    /// 复制实例：暂存目录换位成新实例。
+    CloneCommit,
+    /// 升级游戏版本：动手之前逐个备份存档。
+    UpgradeBackup,
+    /// 升级游戏版本：按预检的选择更新、停用 Mod。
+    UpgradeMods,
+    /// 就地更新整合包：复核计划（含把整包下到暂存区与内容核对）。
+    ModpackSyncPlan,
+    /// 就地更新整合包：下载新版本的文件、解出覆盖文件到暂存区。
+    ModpackSyncFetch,
+    /// 就地更新整合包：替换实例里的文件。
+    ModpackSyncApply,
+    /// 回到整合包的上一版：把备份里的文件换回实例。
+    ModpackSyncRestore,
+    /// 完成或撤回上次中断的整合包更新。
+    ModpackSyncResume,
 }
 
 impl InstallPhase {
@@ -103,6 +130,17 @@ impl InstallPhase {
             Self::RestoreVerify => "restore_verify",
             Self::RestoreExtract => "restore_extract",
             Self::RestoreCommit => "restore_commit",
+            Self::ForeignRead => "foreign_read",
+            Self::ForeignCopy => "foreign_copy",
+            Self::CloneCopy => "clone_copy",
+            Self::CloneCommit => "clone_commit",
+            Self::UpgradeBackup => "upgrade_backup",
+            Self::UpgradeMods => "upgrade_mods",
+            Self::ModpackSyncPlan => "modpack_sync_plan",
+            Self::ModpackSyncFetch => "modpack_sync_fetch",
+            Self::ModpackSyncApply => "modpack_sync_apply",
+            Self::ModpackSyncRestore => "modpack_sync_restore",
+            Self::ModpackSyncResume => "modpack_sync_resume",
         }
     }
 }
@@ -170,7 +208,8 @@ impl<'a> InstallContext<'a> {
     /// 跑一批下载并把「有文件最终失败」收敛为 [`Error::BatchIncomplete`]。
     ///
     /// petalfall-download 的批量池对单文件失败返回 `Ok(report)` 而非 `Err`，故这里必须显式检查
-    /// `is_success()`，绝不放过部分失败（缺文件会在启动时才炸，代价更高）。
+    /// `is_success()`，绝不放过部分失败（缺文件会在启动时才炸，代价更高）。资源文件那一批例外，走
+    /// [`run_asset_batch`](Self::run_asset_batch)。
     pub(crate) async fn run_batch(
         &self,
         tasks: Vec<DownloadTask>,
@@ -180,25 +219,51 @@ impl<'a> InstallContext<'a> {
         if tasks.is_empty() {
             return Ok(0);
         }
-        let mut report = self.pool.download_all(tasks, progress).await?;
+        let report = self.pool.download_all(tasks, progress).await?;
         if report.is_success() {
             return Ok(report.succeeded);
         }
-        let failed = report.failures.len();
-        // 挑一条挂上原因链：有网络层失败就取它，否则取第一条。命令层沿原因链判断要不要
-        // 标 detail.network，404 排在前面时也不能把「连不上」藏起来。
-        let representative = report
-            .failures
-            .iter()
-            .position(|failure| network_failure(&failure.error).is_some())
-            .unwrap_or(0);
-        let cause = report.failures.swap_remove(representative).error;
-        Err(Error::BatchIncomplete {
-            stage,
-            total: report.total,
-            failed,
-            cause: Box::new(cause),
-        })
+        Err(batch_incomplete(report, stage))
+    }
+
+    /// 跑一个版本的全部资源文件（`tasks` 是索引里列的全部对象，已就绪的由下载池跳过），返回就绪的个数与没下完、
+    /// 先放过的那些（判据见 [`MissingAssets::tolerate`]），后者在盘上的旧文件一并删掉。放不过的失败同
+    /// [`run_batch`](Self::run_batch) 收敛。
+    pub(crate) async fn run_asset_batch(
+        &self,
+        tasks: Vec<DownloadTask>,
+        stage: &'static str,
+    ) -> Result<(usize, MissingAssets)> {
+        if tasks.is_empty() {
+            return Ok((0, MissingAssets::default()));
+        }
+        let report = self.pool.download_all(tasks, None).await?;
+        match MissingAssets::tolerate(&report, self.layout, report.total) {
+            Some(missing) => {
+                missing.remove_stale().await?;
+                Ok((report.succeeded, missing))
+            }
+            None => Err(batch_incomplete(report, stage)),
+        }
+    }
+}
+
+/// 把有文件最终失败的一批收敛成 [`Error::BatchIncomplete`]。
+fn batch_incomplete(mut report: BatchReport, stage: &'static str) -> Error {
+    let failed = report.failures.len();
+    // 挑一条挂上原因链：有网络层失败就取它，否则取第一条。命令层沿原因链判断要不要
+    // 标 detail.network，404 排在前面时也不能把「连不上」藏起来。
+    let representative = report
+        .failures
+        .iter()
+        .position(|failure| network_failure(&failure.error).is_some())
+        .unwrap_or(0);
+    let cause = report.failures.swap_remove(representative).error;
+    Error::BatchIncomplete {
+        stage,
+        total: report.total,
+        failed,
+        cause: Box::new(cause),
     }
 }
 

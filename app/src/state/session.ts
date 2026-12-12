@@ -1,4 +1,4 @@
-// 启动会话的状态转移。全局同一时刻最多一个会话；每个输入都核对它属于哪一次启动（taskId）或哪个实例，
+// 启动会话的状态转移。会话可以有多条，同一实例最多一条；每个输入按会话 id（taskId）核对属于哪一局，
 // 迟到的旧事件原样丢弃。进度按九阶段表的区间计算，阶段 4 按字节线性推进，结果与旧值取最大（单调不减）。
 
 import { SESSION_LOG_LIMIT } from "../domain/limits";
@@ -11,7 +11,10 @@ export type SessionCrash = { status: "pending" } | { status: "known"; category: 
 
 /** 状态层持有的会话：领域 Session 加上取消句柄与本次所用账户。 */
 export interface SessionState extends Session {
-  /** 本次启动的取消句柄（cancel_task 用），阶段事件以它标明属于哪一次启动。 */
+  /**
+   * 这一局的会话 id：点启动建的是本次启动的取消句柄（cancel_task 用），找回的是后端给的 session_id。
+   * 阶段、日志、退出事件与 stop_game 都以它标明是哪一局。
+   */
   taskId: string;
   accountUuid: string;
   /** 本次所用账户的名字：失败文案要写它，账户随后被删除时也不丢。 */

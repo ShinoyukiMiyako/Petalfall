@@ -9,6 +9,7 @@ import { percent } from "../domain/format";
 import { fade } from "../lib/motion";
 import { useMounted } from "../lib/useMounted";
 import { clamp, cx } from "../lib/util";
+import { READOUT_COPY } from "./copy";
 import type { ProgressTone } from "./ProgressBar";
 import { useSmoothProgress } from "./ProgressBar";
 import styles from "./ProgressRing.module.css";
@@ -22,7 +23,7 @@ export const RING_STROKE = { 16: 2, 20: 2, 24: 2.5, 36: 3.5, 48: 4, 84: 7 } as c
 export const RING_PLACEHOLDER = "--";
 
 /** 没有可显示的进度时读屏接在名称后的说明；调用方能说清是哪种「没有」时用 emptyText 换掉它。 */
-export const RING_EMPTY_TEXT = "暂无进度";
+export const RING_EMPTY_TEXT = READOUT_COPY.ringEmpty;
 
 export function ringHasLabel(size: ProgressRingSize): boolean {
   return size >= 36;
@@ -68,7 +69,7 @@ export function ProgressRing({ value, size = 36, tone = "accent", track, capAt99
       data-size={size}
       data-empty={empty || undefined}
       role={empty ? "img" : "progressbar"}
-      aria-label={label !== undefined && empty ? `${label}：${emptyText}` : label}
+      aria-label={label !== undefined && empty ? READOUT_COPY.ringEmptyName(label, emptyText) : label}
       aria-labelledby={labelledBy !== undefined && empty ? `${labelledBy} ${emptyTextId}` : labelledBy}
       aria-valuemin={empty ? undefined : 0}
       aria-valuemax={empty ? undefined : 100}
