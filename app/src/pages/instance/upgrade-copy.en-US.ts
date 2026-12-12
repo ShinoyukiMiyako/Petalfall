@@ -28,10 +28,10 @@ export const UPGRADE_COPY = {
   copyName: "Copy name",
   backup: (count, bytes) =>
     count === 0
-      ? "This instance has no worlds yet, so it will be upgraded in place directly."
+      ? "This instance has no worlds yet, so it will be upgraded in place without a backup."
       : `${count === 1 ? "1 world" : `${count} worlds`} (about ${formatBytes(bytes)}) will be backed up first, and then the instance will be upgraded in place.`,
   backupPending: "Every world will be backed up first, and then the instance will be upgraded in place.",
-  extras: "Resource packs, shader packs, and data packs aren't updated with the upgrade.",
+  extras: "Resource packs, shader packs, and data packs aren't updated as part of the upgrade.",
   modpack: "After the upgrade, this instance can no longer be updated as a modpack.",
 
   modsLabel: "Mods",
@@ -50,8 +50,8 @@ export const UPGRADE_COPY = {
   groupTitle: (label, count) => `${label} · ${count}`,
   groupHint: {
     keep: "The installed versions work with the target version.",
-    unadapted: "No version is available for the target version yet.",
-    unidentified: "The source is unknown, so versions for the target can't be looked up.",
+    unadapted: "No release is available for the target version yet.",
+    unidentified: "The source is unknown, so releases for the target version can't be looked up.",
   },
   unverified: "Unverified",
   unverifiedHint: "Versions marked “Unverified” aren't listed on the platform as supporting the target game version and loader.",
@@ -68,5 +68,5 @@ export const UPGRADE_COPY = {
   loaderVersionsFailed: "Couldn't load the loader versions. Retry before upgrading",
   noLoaderVersions: (loader, mcVersion) => `No ${loader} version is available for ${mcVersion} yet`,
   checkingReason: "Checking the upgrade",
-  previewFailedReason: "The upgrade check failed. Retry it before upgrading",
+  previewFailedReason: "The upgrade check failed. Retry before upgrading",
 } satisfies Copy<typeof zh.UPGRADE_COPY>;

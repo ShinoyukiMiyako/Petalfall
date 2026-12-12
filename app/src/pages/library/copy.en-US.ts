@@ -71,10 +71,10 @@ export const LIBRARY_COPY = {
   },
 
   createTileTitle: "New instance",
-  createTileBody: "Choose a version, loader and cover. New instances are pinned to the sidebar automatically",
+  createTileBody: "Choose a version, loader, and cover. New instances are pinned to the sidebar automatically",
 
   emptyTitle: "Your library is empty",
-  emptyBody: "Create an instance by choosing a version, loader and cover, or import a modpack from Discover as an instance.",
+  emptyBody: "Create an instance by choosing a version, loader, and cover, or import a modpack from Discover as an instance.",
   emptyAction: "Import a modpack from Discover",
 
   noMatchTitle: "No matching instances",
@@ -92,11 +92,10 @@ export const LIBRARY_COPY = {
   loadingLabel: "Loading the instance list",
 } satisfies Copy<typeof zh.LIBRARY_COPY>;
 
-/** “A”, “B” and “C”. */
-function quoted(names: readonly string[]): string {
-  const items = names.map((name) => `“${name}”`);
-  return items.length === 1 ? items[0] : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
-}
+const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
+
+/** “A”, “B”, and “C”. */
+const quoted = (names: readonly string[]) => LIST.format(names.map((name) => `“${name}”`));
 
 export const REPAIR_BODY_COPY = {
   repairable: (names: readonly string[]) => `${quoted(names)} ${names.length === 1 ? "is" : "are"} missing game files and can be launched once they're downloaded.`,

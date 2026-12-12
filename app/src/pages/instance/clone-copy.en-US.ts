@@ -16,11 +16,11 @@ export const CLONE_COPY = {
   sizeValue: (bytes, files) => `${formatBytes(bytes)} · ${files === 1 ? "1 file" : `${files} files`}`,
   free: "Available space",
   notIsolated: "Version isolation is off for this instance, so the copy will share mods and worlds with the original.",
-  excluded: "Play records, world backups, and launch logs won't be copied.",
+  excluded: "Play history, world backups, and launch logs won't be copied.",
   blockedTitle: "Can't duplicate right now",
   linkPaths: (paths) => `Affected paths: ${paths.join(", ")}`,
   cancel: "Cancel",
   confirm: "Duplicate",
   checkingReason: "Checking the instance files",
-  previewFailedReason: "The instance file check failed. Retry it before duplicating",
+  previewFailedReason: "Couldn't check the instance files. Retry before duplicating",
 } satisfies Copy<typeof zh.CLONE_COPY>;
