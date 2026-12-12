@@ -17,7 +17,7 @@ export const TITLEBAR_COPY = {
   restore: "還原",
   close: "關閉",
   searchLabel: "搜尋實例、頁面與動作",
-  searchPlaceholder: "搜尋實例、頁面…",
+  searchPlaceholder: "搜尋…",
   searchTooltip: "搜尋（Ctrl+K）",
 } satisfies Copy<typeof zh.TITLEBAR_COPY>;
 
