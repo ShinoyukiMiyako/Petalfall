@@ -18,7 +18,7 @@ export const CRASH_SOURCE_LABEL = {
 export const EXIT_CODE_COPY = {
   access_violation: {
     phrase: "access violation",
-    explain: "The game process read or wrote memory it isn't allowed to access. This usually involves the graphics driver, Java itself, or mods with native libraries.",
+    explain: "The game process read or wrote memory it isn't allowed to access. This usually involves the graphics driver, Java itself or mods with native libraries.",
   },
   stack_buffer_overrun: {
     phrase: "process aborted",
@@ -69,11 +69,11 @@ export const CRASH_CATEGORY_TEXT = {
     explain: (mod) => `The log indicates that ${mod} has more than one file. Keep only one version.`,
   },
   missing_language_provider: {
-    label: "Missing language library",
-    title: "A language library needed by a mod isn't installed",
-    explain: "The log indicates that a mod is missing its language library.",
+    label: "Missing language provider",
+    title: "A language provider that a mod needs isn't installed",
+    explain: "The log indicates that a mod is missing the language provider it needs.",
     explainForgeBuiltin: (provider) => `The log indicates that a mod was made for a different version of Forge. That mod needs ${provider}.`,
-    explainNamed: (provider) => `The log indicates that the language library ${provider} is missing. The library is itself a mod.`,
+    explainNamed: (provider) => `The log indicates that the language provider ${provider} is missing. The provider is itself a mod.`,
   },
   game_version_mismatch: {
     label: "Version mismatch",
@@ -85,7 +85,7 @@ export const CRASH_CATEGORY_TEXT = {
     label: "OptiFine incompatible",
     title: "OptiFine is incompatible with the current loader",
     explain:
-      "The log indicates that OptiFine doesn't match this instance's loader version. OptiFine only supports specific versions of Forge, and also needs a separate adapter mod on Fabric and Quilt.",
+      "The log indicates that OptiFine doesn't match this instance's loader version. OptiFine only supports specific versions of Forge, and on Fabric and Quilt it also needs a separate adapter mod.",
   },
   native_library_missing: {
     label: "Missing native library",
@@ -111,7 +111,7 @@ export const CRASH_CATEGORY_TEXT = {
   loopback_unavailable: {
     label: "Local connection failed",
     title: "Java couldn't open a local connection",
-    explain: `Mods that use the network can't start. When ${APP_NAME_EN} is started from a packaged app, such as an AI tool or a packaged terminal, the system redirects files written to the temporary folder and Java can't connect to itself. Open ${APP_NAME_EN} directly from the Start menu and try again, or set the TEMP environment variable to a folder outside AppData. This problem also appears when security software blocks the connection.`,
+    explain: `Mods that use the network can't start. When ${APP_NAME_EN} is started from a packaged app, such as some AI tools and terminals, Windows redirects files written to the temporary folder, so Java can't connect to itself. Open ${APP_NAME_EN} directly from the Start menu and try again, or set the TEMP environment variable to a folder outside AppData. This problem also appears when security software blocks the connection.`,
   },
   jvm_args_invalid: {
     label: "Invalid JVM arguments",
@@ -123,11 +123,11 @@ export const CRASH_CATEGORY_TEXT = {
     label: "Abnormal exit",
     title: "The game process exited abnormally",
     explainException: (code) =>
-      `The JVM recorded exception ${code}, and the process crashed in native code. The log has no more specific findings. This problem usually involves the graphics driver, Java itself, or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
+      `The JVM recorded exception ${code}, and the process crashed in native code. The log doesn't contain anything more specific. This problem usually involves the graphics driver, Java itself or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
     explainKnownException: (code, phrase) =>
-      `The JVM recorded exception ${code} (${phrase}), and the process crashed in native code. The log has no more specific findings. This problem usually involves the graphics driver, Java itself, or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
+      `The JVM recorded exception ${code} (${phrase}), and the process crashed in native code. The log doesn't contain anything more specific. This problem usually involves the graphics driver, Java itself or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
     explainExitCode: (hex, phrase) =>
-      `The exit code is ${hex} (${phrase}), and no known cause was found in the log. This problem usually involves the graphics driver, Java itself, or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
+      `The exit code is ${hex} (${phrase}), and no known cause was found in the log. This problem usually involves the graphics driver, Java itself or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
   },
 } satisfies Copy<typeof zh.CRASH_CATEGORY_TEXT>;
 
@@ -140,7 +140,7 @@ const CLUE_IN_SENTENCE: Readonly<Record<CrashCategoryName, string>> = {
   missing_dependency: "a missing dependency",
   mixin_failure: "a failed Mixin injection",
   duplicate_mod: "a duplicate mod",
-  missing_language_provider: "a missing language library",
+  missing_language_provider: "a missing language provider",
   game_version_mismatch: "a game or loader version mismatch",
   optifine_incompatible: "an OptiFine incompatibility",
   native_library_missing: "a missing native library",
@@ -155,8 +155,8 @@ const CLUE_IN_SENTENCE: Readonly<Record<CrashCategoryName, string>> = {
 export const CLUE_COPY = {
   inSentence: (category) => CLUE_IN_SENTENCE[category],
   two: (a, b) => `${a} and ${b}`,
-  three: (a, b, c) => `${a}, ${b}, and ${c}`,
-  many: (a, b, total) => `${a}, ${b}, and ${total - 2} more`,
+  three: (a, b, c) => `${a}, ${b} and ${c}`,
+  many: (a, b, total) => `${a}, ${b} and ${total - 2} more`,
   logPointsTo: (clues) => `The log points to ${clues}`,
   exitCodePointsTo: (clues) => `The exit code points to ${clues}`,
 } satisfies Copy<typeof zh.CLUE_COPY>;
@@ -174,7 +174,7 @@ export const MEMORY_NOTE = {
 
 export const CRASH_COPY = {
   noClueTitle: "No known cause found",
-  noClueExplain: "Check the full log. Warnings before the crash often reveal an earlier source.",
+  noClueExplain: "Check the full log. Warnings logged before the crash often show where the problem started.",
   clueIndex: (n) => `Finding ${n}`,
   raiseMemory: (targetMb) => `Increase to ${formatMemory(targetMb)}`,
   memoryAtCap: (totalMb) => `Already at the most this computer can allocate (${formatMemory(totalMb)} of physical memory). Close other programs, or use fewer mods and high-resolution resource packs`,
@@ -191,8 +191,8 @@ export const DIAG_BUNDLE_COPY = {
   dialogTitle: "Export diagnostics",
   filter: "Diagnostic bundle (*.zip)",
   failed: "Couldn't export the diagnostic bundle",
-  instanceHint: "Packs this instance's logs, crash reports, and mod list. Tokens, player names, user folders, and IP addresses are hidden. Check the contents before sharing",
-  launcherHint: `Packs ${APP_NAME_EN}'s logs and system information. Tokens, player names, user folders, and IP addresses are hidden. Check the contents before sharing`,
+  instanceHint: "Bundles this instance's logs, crash reports and mod list. Tokens, player names, user folders and IP addresses are hidden. Check the contents before sharing",
+  launcherHint: `Bundles ${APP_NAME_EN}'s logs and system information. Tokens, player names, user folders and IP addresses are hidden. Check the contents before sharing`,
 } satisfies Copy<typeof zh.DIAG_BUNDLE_COPY>;
 
 export const DIAG_BUNDLE_EXPORTED = {

@@ -101,7 +101,7 @@ export const CRASH_PAGE_COPY = {
   enableModNote: "The dependency in the log is installed but disabled",
   searchMod: (detail) => `Search for ${detail}`,
   searchModNote: "Find this dependency in Discover for this instance",
-  searchProviderNote: "Find this language library in Discover for this instance",
+  searchProviderNote: "Find this language provider in Discover for this instance",
   findOnDiscover: "Find in Discover",
   findOnDiscoverNote: "Find the missing dependency in Discover for this instance",
   findModVersionNote: "Find a compatible version in Discover for this instance",

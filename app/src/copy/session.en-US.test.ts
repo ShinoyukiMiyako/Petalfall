@@ -27,13 +27,13 @@ describe("启动入口的禁用原因", () => {
   it("准入按种类各一句，点名挡路的那一局", () => {
     expect(LAUNCH_COPY.admission({ kind: "loading", by: "Survival" })).toBe("Can't launch another instance while “Survival” is starting");
     expect(LAUNCH_COPY.admission({ kind: "working_dir", by: "Survival" })).toBe(
-      "“Survival” is running and shares a game directory with this instance. Turn on isolation for one of them to run both at the same time",
+      "“Survival” is running and shares a game directory with this instance. Turn on version isolation for one of them to run both at the same time",
     );
   });
 
   it("基底在忙：写明它在做什么", () => {
-    expect(LAUNCH_COPY.baseBusy("Vanilla 1.21", "running")).toBe("Can't launch while “Vanilla 1.21”, the instance it depends on, is running");
-    expect(LAUNCH_COPY.baseBusy("Vanilla 1.21", "moving")).toBe("Can't launch while “Vanilla 1.21”, the instance it depends on, is being moved to another game directory");
+    expect(LAUNCH_COPY.baseBusy("Vanilla 1.21", "running")).toBe("Can't launch while “Vanilla 1.21”, which this instance depends on, is running");
+    expect(LAUNCH_COPY.baseBusy("Vanilla 1.21", "moving")).toBe("Can't launch while “Vanilla 1.21”, which this instance depends on, is being moved to another game directory");
   });
 });
 
@@ -57,7 +57,7 @@ describe("启动失败", () => {
     expect(failureToastLabel(global.fix)).toBe("Reset to automatic");
     const instance = failureCopy("java_too_old", { ...params, pinned_by: "instance" }, STEVE);
     expect(instance.body).toBe("Minecraft 1.21.1 requires Java 21 or later.");
-    expect(failureToastLabel(instance.fix)).toBe("Use automatic");
+    expect(failureToastLabel(instance.fix)).toBe("Set to automatic");
     expect(failureToastLabel({ kind: "download_java", label: "Download Java 21" })).toBe("Download Java 21");
   });
 
@@ -100,7 +100,7 @@ describe("启动提醒", () => {
   it("按码取标题、正文与动作", () => {
     expect(launchWarningCopy("mod_duplicate")).toEqual({
       title: "Duplicate mods",
-      body: "The same mod is installed more than once, so the game may fail to start. Remove the extra files in the Mods tab.",
+      body: "The same mod is installed more than once, so the game may fail to start. Remove the extra files on the Mods tab.",
       action: { kind: "open_mods", label: "View mods" },
     });
     expect(launchWarningCopy("assets_incomplete").action).toEqual({ kind: "repair_instance", label: "Download missing files" });

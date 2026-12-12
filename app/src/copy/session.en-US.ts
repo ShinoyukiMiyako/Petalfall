@@ -4,6 +4,7 @@ import { formatBytes, formatElapsed, formatRelative, formatSpeed } from "../doma
 import type { BaseBlockingActivity } from "../domain/types";
 import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
+import { BASE_ACTIVITY_LABEL } from "./instance-state.en-US";
 import type * as zh from "./session.zh-CN";
 
 const files = (count: number) => (count === 1 ? "1 file" : `${count} files`);
@@ -56,18 +57,6 @@ export const SESSION_COPY = {
   stopping: "Stopping…",
 } satisfies Copy<typeof zh.SESSION_COPY>;
 
-/** 接在「the instance it depends on,」之后的谓语。 */
-const BASE_ACTIVITY: Readonly<Record<BaseBlockingActivity, string>> = {
-  installing: "is being installed",
-  repairing: "is being repaired",
-  renaming: "is being renamed",
-  deleting: "is being deleted",
-  launching: "is starting",
-  running: "is running",
-  moving: "is being moved to another game directory",
-  upgrading: "is being upgraded to another game version",
-};
-
 export const LAUNCH_COPY = {
   launch: "Play",
   launchShort: "Play",
@@ -91,12 +80,12 @@ export const LAUNCH_COPY = {
   needsRepair: "This instance needs to be repaired first",
   stillInstalling: "This instance is still being installed",
   group: (name: string) => `Play “${name}”`,
-  baseBusy: (base: string, activity: BaseBlockingActivity) => `Can't launch while “${base}”, the instance it depends on, ${BASE_ACTIVITY[activity]}`,
+  baseBusy: (base: string, activity: BaseBlockingActivity) => `Can't launch while “${base}”, which this instance depends on, is ${BASE_ACTIVITY_LABEL[activity]}`,
 } satisfies Copy<typeof zh.LAUNCH_COPY>;
 
 export const ADMISSION_REASON = {
   loading: (by: string) => `Can't launch another instance while “${by}” is starting`,
-  working_dir: (by: string) => `“${by}” is running and shares a game directory with this instance. Turn on isolation for one of them to run both at the same time`,
+  working_dir: (by: string) => `“${by}” is running and shares a game directory with this instance. Turn on version isolation for one of them to run both at the same time`,
 } satisfies Copy<typeof zh.ADMISSION_REASON>;
 
 export const AVATAR_LINE = {
@@ -112,8 +101,8 @@ export const AVATAR_LINE = {
   broken: "Needs repair",
   brokenReimport: "The modpack import didn't finish. Import it again",
   brokenUnrepairable: "Files are incomplete and can't be repaired",
-  brokenUnreadable: "Can't read the version JSON",
-  playUnknown: "Can't read the last played time",
+  brokenUnreadable: "Couldn't read the version JSON",
+  playUnknown: "Couldn't read the last played time",
 } satisfies Copy<typeof zh.AVATAR_LINE>;
 
 export const SENTENCE_END = "." satisfies Copy<typeof zh.SENTENCE_END>;
@@ -149,7 +138,7 @@ export const FIX_LABEL = {
 } satisfies Copy<typeof zh.FIX_LABEL>;
 
 export const FAILURE_TOAST_LABEL = {
-  auto_java: "Use automatic",
+  auto_java: "Set to automatic",
   auto_default_java: "Reset to automatic",
   reinstall_loader: "Reinstall",
 } satisfies Copy<typeof zh.FAILURE_TOAST_LABEL>;
@@ -179,7 +168,7 @@ export const LAUNCH_FAILURE = {
     other: { title: "Sign-in is temporarily unavailable", body: (account: string) => `The sign-in service is having problems. This has nothing to do with the account ${account}. Try again later.` },
   },
   files_offline: {
-    title: "Connect to download missing files",
+    title: "Go online to download missing files",
     body: (count: number) => `${count === 1 ? "1 file is" : `${count} files are`} still missing, and there is no internet connection.`,
   },
   files_failed: {
@@ -189,7 +178,7 @@ export const LAUNCH_FAILURE = {
   },
   natives_in_use: {
     title: "Native libraries in use by another game",
-    body: (holder: string) => `“${holder}” is running and shares its native libraries with this instance, and this launch needs to update some of them. Stop “${holder}” first, then launch again.`,
+    body: (holder: string) => `“${holder}” is running and uses the same native libraries as this instance. This launch needs to update some of those files. Stop “${holder}” first, then launch again.`,
   },
   disk_full: { title: "Not enough disk space", body: (drive: string, neededBytes: number) => `${drive} needs ${formatBytes(neededBytes)} more free space.` },
   version_broken: {
@@ -238,11 +227,11 @@ export const LAUNCH_WARNING_TEXT = {
   },
   mod_dependency_version: {
     title: "Dependency version mismatch",
-    body: "Some mods require a different version of a dependency than the one installed, so the game may fail to start. Update those dependencies in the Mods tab.",
+    body: "Some mods require a different version of a dependency than the one installed, so the game may fail to start. Update those dependencies on the Mods tab.",
   },
   mod_duplicate: {
     title: "Duplicate mods",
-    body: "The same mod is installed more than once, so the game may fail to start. Remove the extra files in the Mods tab.",
+    body: "The same mod is installed more than once, so the game may fail to start. Remove the extra files on the Mods tab.",
   },
   long_player_name: {
     title: "Player name is longer than 16 characters",
@@ -266,10 +255,10 @@ export const LAUNCH_WARNING_TEXT = {
   },
   jvm_max_too_low: {
     title: "Maximum memory is below 512 MB",
-    body: "The game most likely can't reach the main menu. Raise -Xmx, or remove it and use the memory setting instead.",
+    body: "The game probably won't make it to the main menu. Raise -Xmx, or remove it and use the memory setting instead.",
   },
   auto_memory_short: {
-    title: "Automatic memory allocation may be too low",
+    title: "Automatically allocated memory may not be enough",
     body: "This instance is expected to need more memory than this computer can allocate, or less memory was free at launch than was allocated. The game may stutter or crash when memory runs low. Close some programs or use fewer mods. If you use 32-bit Java, switch to 64-bit.",
   },
 } satisfies Copy<typeof zh.LAUNCH_WARNING_TEXT>;
