@@ -43,15 +43,15 @@ export const BLOCK_PICKER_COPY = {
 } satisfies Copy<typeof zh.BLOCK_PICKER_COPY>;
 
 const SOURCE_AND_SIZE =
-  "Textures are downloaded from Mojang's official source or a mirror, following the file download source in Settings → Downloads. The whole package is about 20 to 40 MB. Afterwards only the block-related part is kept, less than 1 MB.";
+  "Textures are downloaded from Mojang's official source or a mirror, following the file download source in Settings > Downloads. The full download is about 20 to 40 MB. Afterwards, only the block-related files are kept, which take up less than 1 MB.";
 
 export const ART_DOWNLOAD_COPY = {
   title: "No vanilla textures on this computer",
   body: `Once they're downloaded, you can choose from all full blocks. ${SOURCE_AND_SIZE}`,
   degradedTitle: "Vanilla textures on this computer are incomplete",
-  degradedBody: `The newest vanilla version on this computer is older than 1.20. Some of the blocks under Picks hadn't been added yet, so they can only be shown as the instance emblem. Download the textures of the latest release to fill them in. ${SOURCE_AND_SIZE}`,
-  compactBody: "Download vanilla textures from Mojang's official source or a mirror. The whole package is about 20 to 40 MB, and less than 1 MB is kept afterwards.",
-  skinNote: "No vanilla textures on this computer, so default skins can't be shown. The whole package is about 20 to 40 MB, and less than 1 MB is kept afterwards.",
+  degradedBody: `The newest vanilla version on this computer is older than 1.20. Some of the blocks under “Picks” weren't in the game yet, so they can only be shown as the instance emblem. Download the textures of the latest release to fill them in. ${SOURCE_AND_SIZE}`,
+  compactBody: "Download vanilla textures from Mojang's official source or a mirror. The full download is about 20 to 40 MB, and less than 1 MB is kept afterwards.",
+  skinNote: "No vanilla textures on this computer, so default skins can't be shown. The full download is about 20 to 40 MB, and less than 1 MB is kept afterwards.",
   skinNoteShort: "No vanilla textures on this computer, so default skins can't be shown.",
   offlineReason: "Connect to the internet to download",
   download: "Download vanilla textures",

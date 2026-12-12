@@ -65,7 +65,7 @@ export const HOME_COPY = {
   packHint: (label: string, hint: string) => `${label}: ${hint}`,
 
   // ---- 游玩日历
-  calendarTitle: "Play calendar",
+  calendarTitle: "Playtime calendar",
   calendarSubtitle: (year: number, month: number, playedDays: number, minutes: number) =>
     `${MONTHS[month - 1]} ${year} · ${days(playedDays)} · ${formatPlaytime(minutes)} total`,
   prevMonth: "Previous month",
@@ -77,10 +77,10 @@ export const HOME_COPY = {
   statsError: "Couldn't load play history",
 
   // ---- 游玩洞察。数据块很窄，环比一行控制在二十个字符上下，免得折行
-  insightsTitle: "Play insights",
+  insightsTitle: "Playtime insights",
   insightsSubtitle: "Your last 7 days",
   week: "Last 7 days",
-  hours: "h",
+  hours: "hr",
   dayUnit: (n: number) => (n === 1 ? "day" : "days"),
   weekDelta: (percent: number) => `${percent >= 0 ? "+" : ""}${percent}% vs. prior week`,
   weekNoPrevious: "None in prior week",
@@ -150,7 +150,7 @@ export const HOME_COPY = {
   joinServer: "Join server",
   switchJoinInstance: "Join with another instance",
   rechooseJoinInstance: "Choose another instance",
-  joinInstanceGone: "Previous instance is gone",
+  joinInstanceGone: "Instance no longer exists",
   forgetJoinInstance: "Forget the chosen instance",
   joinEmptyTitle: "No instance can join a server yet",
   joinEmptyBody: "Create an instance with version 1.6 or later, then join.",

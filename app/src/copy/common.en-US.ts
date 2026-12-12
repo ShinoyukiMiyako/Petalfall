@@ -16,7 +16,7 @@ export const BOOT_FAILURE_COPY = {
   },
 } satisfies Copy<typeof zh.BOOT_FAILURE_COPY>;
 
-export const SLOW_LOADING_HINT = "Taking longer than usual, still loading…" satisfies Copy<typeof zh.SLOW_LOADING_HINT>;
+export const SLOW_LOADING_HINT = "Taking longer than usual. Still loading…" satisfies Copy<typeof zh.SLOW_LOADING_HINT>;
 
 export const ERROR_SCREEN_ACTIONS = {
   reload: "Reload",
@@ -66,7 +66,7 @@ export const FOREIGN_SETTING_FIELD_LABEL = {
   memory_mb: "Maximum memory",
   java: "Java",
   jvm_args: "JVM arguments",
-  resolution: "Window size",
+  resolution: "Window resolution",
   fullscreen: "Full screen",
   description: "Description",
 } satisfies Copy<typeof zh.FOREIGN_SETTING_FIELD_LABEL>;
@@ -105,7 +105,7 @@ export const OFFLINE_NAME_COPY = {
   tooLong: "Up to 16 characters",
   quote: "Can't contain double quotes",
   duplicate: "An account with this name already exists",
-  spaceOrNonAscii: "Has spaces or non-ASCII characters. Minecraft 1.20.2 and 1.20.3 won't be able to enter worlds or servers",
+  spaceOrNonAscii: "Has spaces or non-ASCII characters. Minecraft 1.20.2 and 1.20.3 can't open worlds or join servers with this name",
   nonStandard: "Has symbols other than English letters, digits and underscores. Some servers may not accept it",
   tooShort: "Fewer than 3 characters. Most servers will reject it",
   ok: "Valid username",
