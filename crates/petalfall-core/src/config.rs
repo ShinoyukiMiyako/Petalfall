@@ -143,16 +143,44 @@ pub enum AfterLaunch {
     Close,
 }
 
-/// 界面语言。序列化名就是 BCP 47 语言标签，config.json 里也是这个写法；前端按它与已有译文推出 `<html lang>`。
+/// 界面语言。序列化名就是 BCP 47 语言标签，config.json 里也是这个写法。哪些语言已有译文由前端定，没有译文的语言
+/// 界面落回简体中文。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum UiLanguage {
-    /// 简体中文（默认）。
+    /// 简体中文（默认；系统语言读不到时也用它）。
     #[default]
     #[serde(rename = "zh-CN")]
     ZhCn,
-    /// 英文，预览阶段：还没有译文的文案照常显示中文。
     #[serde(rename = "en-US")]
     EnUs,
+    /// 繁体中文。
+    #[serde(rename = "zh-TW")]
+    ZhTw,
+}
+
+impl UiLanguage {
+    /// 系统显示语言（`sys_locale::get_locale` 的返回，BCP 47，也可能是下划线写法）到界面语言：主标签不是 zh 的为英文；
+    /// zh 带 Hans 的为简体，带 Hant 或地区为 TW、HK、MO 的为繁体，其余 zh 为简体；读不到（`None` 或空串）为简体。
+    /// 大小写不敏感。
+    pub fn from_system_tag(tag: Option<&str>) -> Self {
+        let tag = tag.unwrap_or_default().to_ascii_lowercase();
+        if tag.is_empty() {
+            return Self::ZhCn;
+        }
+        let subtags: Vec<&str> = tag.split(['-', '_']).collect();
+        if subtags[0] != "zh" {
+            return Self::EnUs;
+        }
+        let traditional = subtags
+            .iter()
+            .any(|subtag| matches!(*subtag, "hant" | "tw" | "hk" | "mo"));
+        // zh-Hans-HK 是香港用户选的简体：写明了文字就不看地区
+        if traditional && !subtags.contains(&"hans") {
+            Self::ZhTw
+        } else {
+            Self::ZhCn
+        }
+    }
 }
 
 /// 主页固定的一台服务器。地址就是身份：同一地址只固定一次。
@@ -249,8 +277,10 @@ pub struct PetalfallConfig {
     /// 只废那一项，不连累整份配置；不认识的通道键随整份配置原样写回。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seen_update_versions: Option<Value>,
-    /// 界面语言。旧配置没有这一项时取默认的简体中文。
-    pub language: UiLanguage,
+    /// 用户选过的界面语言。`None` 表示没选过，跟随系统显示语言（见 [`Petalfall::ui_language`]），没选过时不写进文件。
+    /// 早先的版本每次落盘都写出这一项，所以用过那些版本的用户读进来都是 `Some`，语言不变。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<UiLanguage>,
     /// 手动添加的 java 可执行文件，一律存成规范化后的 java.exe 路径：启动链路拉起的是 java.exe，
     /// 同一个 Java 也不会因为选过 javaw.exe 记成两条。
     pub extra_java_paths: Vec<PathBuf>,
@@ -329,7 +359,7 @@ impl Default for PetalfallConfig {
             notified_update_version: None,
             update_channel: None,
             seen_update_versions: None,
-            language: UiLanguage::default(),
+            language: None,
             extra_java_paths: Vec::new(),
             prefer_dedicated_gpu: false,
             skip_accessibility_onboarding: true,
@@ -420,8 +450,8 @@ struct EnumOriginal {
     field: &'static str,
     /// 文件里写的原值。
     original: String,
-    /// 载入时补上的默认值序列化后的样子。
-    fallback: Value,
+    /// 载入时补上的默认值序列化后的样子；默认是不写出这个键的（界面语言没选过）为 `None`。
+    fallback: Option<Value>,
 }
 
 impl CarriedOver {
@@ -446,13 +476,10 @@ impl CarriedOver {
         }
         let written = serde_json::to_value(config)?;
         for reset in resets {
-            let fallback = written
-                .pointer(&json_pointer(reset.field))
-                .ok_or_else(|| missing_field(reset.field))?;
             self.enum_originals.push(EnumOriginal {
                 field: reset.field,
                 original: reset.value.clone(),
-                fallback: fallback.clone(),
+                fallback: written.pointer(&json_pointer(reset.field)).cloned(),
             });
         }
         Ok(())
@@ -484,13 +511,15 @@ impl CarriedOver {
         }
         let mut restored = Vec::new();
         for entry in &self.enum_originals {
-            let slot = tree
-                .pointer_mut(&json_pointer(entry.field))
-                .ok_or_else(|| missing_field(entry.field))?;
-            if *slot == entry.fallback {
-                *slot = Value::String(entry.original.clone());
-                restored.push(entry.field);
+            if tree.pointer(&json_pointer(entry.field)) != entry.fallback.as_ref() {
+                continue;
             }
+            let (section, key) = section_and_key(entry.field);
+            tree.pointer_mut(&section)
+                .and_then(Value::as_object_mut)
+                .ok_or_else(|| missing_section(entry.field))?
+                .insert(key.to_owned(), Value::String(entry.original.clone()));
+            restored.push(entry.field);
         }
         Ok(restored)
     }
@@ -501,9 +530,18 @@ fn json_pointer(field: &str) -> String {
     format!("/{}", field.replace('.', "/"))
 }
 
-fn missing_field(field: &str) -> serde_json::Error {
+/// 点号连接的字段位置拆成所在段的 JSON Pointer 与键名，如 `appearance.mode` 拆成 `/appearance` 与 `mode`；
+/// 顶层字段的段是空串，指向整份配置。
+fn section_and_key(field: &str) -> (String, &str) {
+    match field.rsplit_once('.') {
+        Some((section, key)) => (json_pointer(section), key),
+        None => (String::new(), field),
+    }
+}
+
+fn missing_section(field: &str) -> serde_json::Error {
     <serde_json::Error as serde::ser::Error>::custom(format!(
-        "配置序列化后未找到登记的枚举字段 {field}"
+        "配置序列化后未找到登记的枚举字段 {field} 所在的段"
     ))
 }
 
@@ -527,9 +565,17 @@ fn unrecognized_keys<S: DeserializeOwned>(
 }
 
 impl Petalfall {
-    /// 设置界面语言；落盘仍需调用 [`Petalfall::save_config`]。
+    /// 本次生效的界面语言：选过的照用，没选过按系统显示语言推出。
+    pub fn ui_language(&self) -> UiLanguage {
+        match self.config().language {
+            Some(language) => language,
+            None => UiLanguage::from_system_tag(self.system_language().as_deref()),
+        }
+    }
+
+    /// 设置界面语言，之后不再跟随系统；落盘仍需调用 [`Petalfall::save_config`]。
     pub fn set_language(&mut self, language: UiLanguage) {
-        self.config_mut().language = language;
+        self.config_mut().language = Some(language);
     }
 }
 
@@ -598,10 +644,7 @@ fn is_variant<E: DeserializeOwned>(value: &str) -> bool {
 fn take_unknown_enum_values(root: &mut Value) -> Vec<ConfigFieldReset> {
     let mut resets = Vec::new();
     for field in ENUM_FIELDS {
-        let (parent, leaf) = match field.path.rsplit_once('.') {
-            Some((parent, leaf)) => (format!("/{}", parent.replace('.', "/")), leaf),
-            None => (String::new(), field.path),
-        };
+        let (parent, leaf) = section_and_key(field.path);
         let Some(object) = root.pointer_mut(&parent).and_then(Value::as_object_mut) else {
             continue;
         };
@@ -824,7 +867,7 @@ mod tests {
         assert!(!c.first_run_completed, "新配置必须进首次启动向导");
         assert!(c.skipped_update_version.is_none());
         assert!(c.notified_update_version.is_none());
-        assert_eq!(c.language, UiLanguage::ZhCn, "界面语言默认简体中文");
+        assert_eq!(c.language, None, "界面语言默认没选过，跟随系统");
         assert!(c.extra_java_paths.is_empty());
         assert!(!c.prefer_dedicated_gpu, "独显偏好默认关");
         assert!(c.skip_accessibility_onboarding, "默认跳过无障碍引导");
@@ -865,7 +908,7 @@ mod tests {
             Some(Path::new(r"C:\jdk-17\bin\java.exe"))
         );
         assert!(!loaded.check_updates);
-        assert_eq!(loaded.language, UiLanguage::EnUs);
+        assert_eq!(loaded.language, Some(UiLanguage::EnUs));
 
         loaded.extra_java_paths = vec![
             PathBuf::from(r"D:\Java\jdk-21\bin\java.exe"),
@@ -885,7 +928,11 @@ mod tests {
     /// 序列化名就是 config.json 里的 BCP 47 写法：区分大小写，下划线写法与裸语言码都不认。
     #[test]
     fn ui_language_serializes_as_language_tag() {
-        for (value, name) in [(UiLanguage::ZhCn, "zh-CN"), (UiLanguage::EnUs, "en-US")] {
+        for (value, name) in [
+            (UiLanguage::ZhCn, "zh-CN"),
+            (UiLanguage::EnUs, "en-US"),
+            (UiLanguage::ZhTw, "zh-TW"),
+        ] {
             assert_eq!(serde_json::to_value(value).unwrap(), name);
             let parsed: UiLanguage = serde_json::from_value(serde_json::json!(name)).unwrap();
             assert_eq!(parsed, value);
@@ -898,7 +945,75 @@ mod tests {
         }
     }
 
-    /// 旧配置没有 language 时按简体中文载入；写过之后原样落盘、原样读回。
+    /// 系统显示语言到界面语言：主标签定是不是中文，写明文字的按文字，没写的按地区。
+    #[test]
+    fn system_tag_maps_to_ui_language() {
+        let cases: [(UiLanguage, &[Option<&str>]); 3] = [
+            (
+                UiLanguage::ZhCn,
+                &[
+                    Some("zh-CN"),
+                    Some("zh-SG"),
+                    Some("zh"),
+                    Some("zh-Hans-HK"),
+                    Some("zh_CN"),
+                    None,
+                    Some(""),
+                ],
+            ),
+            (
+                UiLanguage::ZhTw,
+                &[
+                    Some("zh-TW"),
+                    Some("zh-HK"),
+                    Some("zh-MO"),
+                    Some("zh-Hant"),
+                    Some("zh-Hant-CN"),
+                    Some("ZH-tw"),
+                    Some("zh_HK"),
+                ],
+            ),
+            (
+                UiLanguage::EnUs,
+                &[Some("en-US"), Some("ja-JP"), Some("fr")],
+            ),
+        ];
+        for (language, tags) in cases {
+            for tag in tags {
+                assert_eq!(UiLanguage::from_system_tag(*tag), language, "{tag:?}");
+            }
+        }
+    }
+
+    /// 没选过语言时生效的语言随系统显示语言变，配置里不留这一项；选过之后不再跟随，落盘写出所选的语言。
+    #[tokio::test]
+    async fn ui_language_follows_the_system_until_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        let petalfall = Petalfall::for_test(
+            PetalfallConfig::default(),
+            dir.path().to_path_buf(),
+            dir.path().to_path_buf(),
+        );
+        assert_eq!(petalfall.ui_language(), UiLanguage::ZhCn, "系统语言读不到");
+        let petalfall = petalfall.with_system_language(|| Some("zh-Hant-TW".to_owned()));
+        assert_eq!(petalfall.ui_language(), UiLanguage::ZhTw);
+        let mut petalfall = petalfall.with_system_language(|| Some("ja-JP".to_owned()));
+        assert_eq!(petalfall.ui_language(), UiLanguage::EnUs);
+        petalfall.save_config().await.unwrap();
+        let raw: Value = serde_json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
+        assert!(!raw.as_object().unwrap().contains_key("language"));
+
+        petalfall.set_language(UiLanguage::ZhCn);
+        assert_eq!(petalfall.ui_language(), UiLanguage::ZhCn);
+        petalfall.save_config().await.unwrap();
+        let raw: Value = serde_json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
+        assert_eq!(raw["language"], "zh-CN");
+        let reloaded = ConfigStore::at(&path).load().await.unwrap();
+        assert_eq!(reloaded.language, Some(UiLanguage::ZhCn));
+    }
+
+    /// 旧配置没有 language 时按没选过载入，写成 null 的同样算没选过；写过之后原样落盘、原样读回。
     #[tokio::test]
     async fn language_defaults_for_old_config_and_roundtrips() {
         let dir = tempfile::tempdir().unwrap();
@@ -911,15 +1026,22 @@ mod tests {
         .unwrap();
         let store = ConfigStore::at(&path);
         let mut loaded = store.load().await.unwrap();
-        assert_eq!(loaded.language, UiLanguage::ZhCn);
+        assert_eq!(loaded.language, None);
         assert_eq!(loaded.download_concurrency, 16);
 
-        loaded.language = UiLanguage::EnUs;
+        tokio::fs::write(&path, br#"{"language": null, "check_updates": false}"#)
+            .await
+            .unwrap();
+        let (null, recovery) = store.load_or_preserve().await.unwrap();
+        assert_eq!((null.language, null.check_updates), (None, false));
+        assert_eq!(recovery, None);
+
+        loaded.language = Some(UiLanguage::EnUs);
         store.save(&loaded).await.unwrap();
         let raw: serde_json::Value =
             serde_json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
         assert_eq!(raw["language"], "en-US");
-        assert_eq!(store.load().await.unwrap().language, UiLanguage::EnUs);
+        assert_eq!(store.load().await.unwrap().language, Some(UiLanguage::EnUs));
     }
 
     /// 旧配置没有 new_instance_template 时按开着载入；写成 false 的读出 false，整份落盘再读回不变。
@@ -949,7 +1071,7 @@ mod tests {
         let config = PetalfallConfig {
             new_instance_template: false,
             download_concurrency: 7,
-            language: UiLanguage::EnUs,
+            language: Some(UiLanguage::EnUs),
             ..PetalfallConfig::default()
         };
         store.save(&config).await.unwrap();
@@ -1086,7 +1208,7 @@ mod tests {
             }
         );
         assert_eq!(loaded.download_concurrency, 16);
-        assert_eq!(loaded.language, UiLanguage::EnUs);
+        assert_eq!(loaded.language, Some(UiLanguage::EnUs));
     }
 
     /// world_backup 只写了一部分时，缺的那几项取默认值；写过之后原样落盘、原样读回。
@@ -1132,7 +1254,7 @@ mod tests {
         assert_eq!(store.load().await.unwrap(), loaded);
     }
 
-    /// 不认识的语言（新版本才有的译文）不让整份配置失败：语言退回简体中文，其余照常。
+    /// 不认识的语言（新版本才有的译文）不让整份配置失败：语言退回没选过、跟随系统，其余照常。
     /// 命令行与桌面应用走同一条解析，`load` 也一样宽容。
     #[tokio::test]
     async fn unknown_language_falls_back_without_failing_load() {
@@ -1145,7 +1267,7 @@ mod tests {
         .await
         .unwrap();
         let loaded = ConfigStore::at(&path).load().await.unwrap();
-        assert_eq!(loaded.language, UiLanguage::ZhCn);
+        assert_eq!(loaded.language, None);
         assert_eq!(loaded.download_concurrency, 24);
         assert!(!loaded.check_updates);
     }
@@ -1502,7 +1624,7 @@ mod tests {
             field_resets(recovery),
             vec![("language", "fr-FR".to_owned())]
         );
-        assert_eq!(config.language, UiLanguage::ZhCn);
+        assert_eq!(config.language, None);
         assert_eq!(config.download_concurrency, 16);
         assert_eq!(config.after_launch, AfterLaunch::Keep);
         assert_eq!(config.sidebar_pins, vec!["1.21.1-Fabric", "生存"]);
@@ -1551,7 +1673,7 @@ mod tests {
         assert_eq!(config.download_source, DownloadSourcePolicy::MirrorFirst);
         assert_eq!(config.appearance.accent, AccentColor::Amethyst);
         assert!(config.appearance.reduce_motion);
-        assert_eq!(config.language, UiLanguage::EnUs);
+        assert_eq!(config.language, Some(UiLanguage::EnUs));
         assert_eq!(
             config.memory,
             MemorySettings {
@@ -1617,7 +1739,7 @@ mod tests {
     }
 
     /// 枚举字段登记表要覆盖默认配置里每一个字符串取值（默认配置的字符串叶子只有枚举），反过来表里也没有
-    /// 不存在的字段。新增枚举字段忘了登记，这里先失败。
+    /// 不存在的字段。新增枚举字段忘了登记，这里先失败。界面语言没选过时不写出，这里填上一个才看得见它。
     #[test]
     fn enum_field_table_matches_string_leaves_of_default_config() {
         fn string_leaves(node: &Value, prefix: &str, out: &mut Vec<String>) {
@@ -1637,11 +1759,11 @@ mod tests {
             }
         }
         let mut leaves = Vec::new();
-        string_leaves(
-            &serde_json::to_value(PetalfallConfig::default()).unwrap(),
-            "",
-            &mut leaves,
-        );
+        let config = PetalfallConfig {
+            language: Some(UiLanguage::default()),
+            ..PetalfallConfig::default()
+        };
+        string_leaves(&serde_json::to_value(config).unwrap(), "", &mut leaves);
         leaves.sort();
         let mut registered: Vec<String> = ENUM_FIELDS.iter().map(|f| f.path.to_owned()).collect();
         registered.sort();
@@ -1670,7 +1792,7 @@ mod tests {
             ("appearance.cover_background", &["art", "texture"]),
             ("appearance.ui_scale", &["100", "110", "125", "150"]),
             ("after_launch", &["keep", "minimize", "close"]),
-            ("language", &["zh-CN", "en-US"]),
+            ("language", &["zh-CN", "en-US", "zh-TW"]),
             ("proxy_mode", &["system", "none", "http", "socks5"]),
         ];
         assert_eq!(variants.len(), ENUM_FIELDS.len());
@@ -1701,7 +1823,7 @@ mod tests {
             .unwrap();
         let store = ConfigStore::at(&path);
         let (mut config, _) = store.load_or_preserve().await.unwrap();
-        assert_eq!(config.language, UiLanguage::ZhCn);
+        assert_eq!(config.language, None);
         config.download_concurrency = 32;
         store.save(&config).await.unwrap();
         let raw: Value = serde_json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
@@ -1741,7 +1863,7 @@ mod tests {
             assert_eq!(raw["appearance"]["accent"], "petalfall");
             assert_eq!(raw["appearance"]["mode"], "night");
         }
-        assert_eq!(petalfall.config().language, UiLanguage::ZhCn);
+        assert_eq!(petalfall.config().language, None);
         let (reloaded, recovery) = ConfigStore::at(&path).load_or_preserve().await.unwrap();
         assert_eq!(
             field_resets(recovery),
@@ -2475,7 +2597,7 @@ mod tests {
                 br#"{"after_launch": 3, "check_updates": false}"#,
                 "expected value at line 1",
             ),
-            (br#"{"language": null}"#, "expected value at line 1"),
+            (br#"{"after_launch": null}"#, "expected value at line 1"),
             (
                 br#"{"isolation_policy": ["all"]}"#,
                 "expected value at line 1",
@@ -2567,10 +2689,10 @@ mod tests {
                     vec![("language", "fr-FR".to_owned())],
                     "{context}"
                 );
-                assert_eq!(config.language, UiLanguage::ZhCn, "{context}");
+                assert_eq!(config.language, None, "{context}");
             } else {
                 assert_eq!(recovery, None, "{context}");
-                assert_eq!(config.language, UiLanguage::EnUs, "{context}");
+                assert_eq!(config.language, Some(UiLanguage::EnUs), "{context}");
             }
             assert_eq!(config.download_concurrency, 16, "{context}");
             assert!(config.first_run_completed, "{context}");
@@ -2793,7 +2915,7 @@ mod tests {
             assert_eq!(recovery, None, "{shape}");
             assert_eq!(config.ui_shape, UiShape::default(), "{shape}");
             assert_eq!(config.download_concurrency, 8, "{shape}");
-            assert_eq!(config.language, UiLanguage::EnUs, "{shape}");
+            assert_eq!(config.language, Some(UiLanguage::EnUs), "{shape}");
             assert!(config.unrecognized.is_empty(), "{shape}");
             assert_eq!(
                 tokio::fs::read_to_string(&path).await.unwrap(),

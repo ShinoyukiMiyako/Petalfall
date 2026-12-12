@@ -515,6 +515,7 @@ function discoverGameDirectories(): NamedDirectoryDto[] {
 
 export const handlers: MockHandlers = {
   get_config: () => config,
+  get_ui_language: () => config.language,
   update_config: (args) => updateConfig(args),
   list_game_directories: () => listGameDirectories(),
   discover_game_directories: () => discoverGameDirectories(),

@@ -75,7 +75,7 @@ pub struct ConfigDto {
     pub skipped_update_version: Option<String>,
     /// 自动检查已提示过的启动器版本。
     pub notified_update_version: Option<String>,
-    /// 界面语言：`"zh-CN"` 或 `"en-US"`。
+    /// 生效的界面语言（选过的，或没选过时按系统显示语言推出）：`"zh-CN"`、`"en-US"` 或 `"zh-TW"`。
     pub language: UiLanguage,
     /// 手动添加的 java 可执行文件路径（java.exe），只经 add_java_path / remove_java_path 修改。
     pub extra_java_paths: Vec<String>,
@@ -128,7 +128,7 @@ pub(crate) fn config_dto(petalfall: &Petalfall) -> ConfigDto {
         selected_version: config.selected_version.clone(),
         skipped_update_version: config.skipped_update_version.clone(),
         notified_update_version: config.notified_update_version.clone(),
-        language: config.language,
+        language: petalfall.ui_language(),
         extra_java_paths: config
             .extra_java_paths
             .iter()
@@ -156,6 +156,13 @@ pub(crate) async fn read_config(facade: &Facade) -> ConfigDto {
 #[tauri::command]
 pub async fn get_config(facade: State<'_, Facade>) -> Result<ConfigDto, CommandError> {
     Ok(read_config(&facade).await)
+}
+
+/// 本次生效的界面语言（选过的，或没选过时按系统显示语言推出）。前端在加载任何文案之前读一次；只读内存，不会被
+/// 任何长任务挡住。
+#[tauri::command]
+pub async fn get_ui_language(facade: State<'_, Facade>) -> Result<UiLanguage, CommandError> {
+    Ok(facade.read().await.ui_language())
 }
 
 /// 内存设置入参：三个字段都必须给出。缺 `auto` 时若按默认值补上，界面上关掉的自动分配会被
@@ -501,8 +508,9 @@ fn parse_language(name: &str) -> Result<UiLanguage, CommandError> {
     match name {
         "zh-CN" => Ok(UiLanguage::ZhCn),
         "en-US" => Ok(UiLanguage::EnUs),
+        "zh-TW" => Ok(UiLanguage::ZhTw),
         other => Err(CommandError::invalid_argument(format!(
-            "未知的界面语言 {other}（支持 zh-CN/en-US）"
+            "未知的界面语言 {other}（支持 zh-CN、en-US、zh-TW）"
         ))),
     }
 }
@@ -896,11 +904,11 @@ mod tests {
             let name = serde_json::to_value(after).unwrap();
             assert_eq!(parse_after_launch(name.as_str().unwrap()).unwrap(), after);
         }
-        for language in [UiLanguage::ZhCn, UiLanguage::EnUs] {
+        for language in [UiLanguage::ZhCn, UiLanguage::EnUs, UiLanguage::ZhTw] {
             let name = serde_json::to_value(language).unwrap();
             assert_eq!(parse_language(name.as_str().unwrap()).unwrap(), language);
         }
-        for bad in ["zh-cn", "zh_CN", "en", "fr-FR", ""] {
+        for bad in ["zh-cn", "zh_CN", "zh-HK", "en", "fr-FR", ""] {
             assert_eq!(
                 parse_language(bad).unwrap_err().code,
                 code::INVALID_ARGUMENT,
@@ -1831,7 +1839,7 @@ mod tests {
     #[test]
     fn front_end_language_tags_match_serde_names() {
         let ts = include_str!("../../../src/ipc/config.ts");
-        let quoted: Vec<String> = [UiLanguage::ZhCn, UiLanguage::EnUs]
+        let quoted: Vec<String> = [UiLanguage::ZhCn, UiLanguage::EnUs, UiLanguage::ZhTw]
             .into_iter()
             .map(|language| serde_json::to_value(language).unwrap().to_string())
             .collect();
@@ -1844,13 +1852,36 @@ mod tests {
         assert!(ts.contains(&table), "ipc/config.ts 里应有：{table}");
     }
 
+    /// 没选过语言：出参给的是按系统推出的语言，而不是空；改别的设置落盘也不会替用户定下语言。
+    #[tokio::test]
+    async fn unchosen_language_reads_as_the_effective_one_and_stays_unwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let effective = facade.read().await.ui_language();
+        assert_eq!(read_config(&facade).await.language, effective);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                check_updates: Some(false),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("config.json")).unwrap())
+                .unwrap();
+        assert_eq!(raw["check_updates"], false);
+        assert!(!raw.as_object().unwrap().contains_key("language"));
+        assert_eq!(read_config(&facade).await.language, effective);
+    }
+
     /// 语言补丁：出参是语言标签，切换后落盘；非法值整体拒绝，已设的语言不动。
     #[tokio::test]
     async fn language_patch_switches_persists_and_rejects_unknown_tags() {
         let dir = tempfile::tempdir().unwrap();
         let facade = facade_in(dir.path());
-        let initial = serde_json::to_value(read_config(&facade).await).unwrap();
-        assert_eq!(initial["language"], "zh-CN");
 
         update_config_with(
             &facade,
@@ -1868,7 +1899,8 @@ mod tests {
             .load()
             .await
             .unwrap();
-        assert_eq!(reloaded.language, UiLanguage::EnUs);
+        assert_eq!(reloaded.language, Some(UiLanguage::EnUs));
+        assert_eq!(facade.read().await.ui_language(), UiLanguage::EnUs);
 
         let err = update_config_with(
             &facade,
@@ -1889,13 +1921,13 @@ mod tests {
         update_config_with(
             &facade,
             RawConfigPatch {
-                language: Some("zh-CN".into()),
+                language: Some("zh-TW".into()),
                 ..RawConfigPatch::default()
             },
         )
         .await
         .unwrap();
-        assert_eq!(read_config(&facade).await.language, UiLanguage::ZhCn);
+        assert_eq!(read_config(&facade).await.language, UiLanguage::ZhTw);
     }
 
     /// 存盘失败：命令报错，门面里的配置保持原值，下载源、并发这类后续命令马上要读的值不会悄悄生效。

@@ -217,7 +217,7 @@ fn settings_lines(petalfall: &Petalfall) -> serde_json::Result<Vec<String>> {
     let mut lines: Vec<String> = SETTINGS_FIELDS
         .iter()
         .map(|key| {
-            // 键不在时与 null 同义：update_channel 没设时不写出。
+            // 键不在时与 null 同义：update_channel 与 language 没设时不写出。
             let value = serialized.get(*key).unwrap_or(&Value::Null);
             format!("{key}：{}", setting_value(value))
         })
@@ -389,7 +389,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::config::{PetalfallConfig, ProxyMode};
+    use crate::config::{PetalfallConfig, ProxyMode, UiLanguage};
     use crate::diag_bundle::HostFacts;
     use crate::instances::tests::{petalfall_at, vanilla_json, write_stamp, write_version};
 
@@ -565,6 +565,7 @@ mod tests {
             default_java: Some(PathBuf::from(r"D:\Java\jdk-21\bin\java.exe")),
             cache_directory: Some(root.join("cache")),
             update_channel: Some(Value::String("beta".into())),
+            language: Some(UiLanguage::ZhCn),
             ..PetalfallConfig::default()
         };
 
@@ -599,7 +600,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn settings_without_a_channel_or_java_say_so() {
+    async fn settings_without_a_channel_language_or_java_say_so() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let lines = settings_lines(&petalfall_at(root)).unwrap();
@@ -607,6 +608,7 @@ mod tests {
             lines.contains(&"update_channel：未设置".to_owned()),
             "{lines:?}"
         );
+        assert!(lines.contains(&"language：未设置".to_owned()), "{lines:?}");
         assert!(
             lines.contains(&"default_java：未设置".to_owned()),
             "{lines:?}"

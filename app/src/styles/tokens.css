@@ -252,6 +252,12 @@
   --sk-loop-breath: 2800ms;
 }
 
+/* 繁体界面：字形按台湾习惯，中文回退换成正黑体 */
+:root:lang(zh-TW) {
+  --sk-font: "Outfit Variable", "Microsoft JhengHei UI", "Microsoft JhengHei", sans-serif;
+  --sk-mono: "JetBrains Mono Variable", "Microsoft JhengHei UI", "Microsoft JhengHei", monospace;
+}
+
 :root[data-sk-accent="amethyst"] {
   --sk-accent: #8953DF;
   --sk-accent-2: #CDB6F5;

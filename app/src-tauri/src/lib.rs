@@ -276,6 +276,7 @@ pub fn run() {
             commands::tasks::discard_export_leftovers,
             // -- config --
             commands::config::get_config,
+            commands::config::get_ui_language,
             commands::config::update_config,
             commands::config::set_game_directory,
             commands::config::list_game_directories,

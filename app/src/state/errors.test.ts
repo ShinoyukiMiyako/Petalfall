@@ -3,7 +3,7 @@ import { fileUnavailableText } from "../copy/pack-source";
 import { IpcError } from "../ipc/errors";
 import { PACK_FILE_UNAVAILABLE } from "../ipc/modpack";
 import { APP_NAME } from "../lib/app-info";
-import { describeError, errorDetail, errorDetailOf, errorRecord, gameDirDataRejectionOf, itemFailureReason, networkFailureOf, packFileUnavailableOf, sourceFailuresOf } from "./errors";
+import { describeError, errorDetail, errorDetailOf, errorRecord, errorRecordText, errorText, gameDirDataRejectionOf, itemFailureReason, networkFailureOf, packFileUnavailableOf, sourceFailuresOf } from "./errors";
 
 describe("批量动作里一项失败的原因", () => {
   it("正文只有「文件 IO 失败: 路径」时写原因链，多层按后端的写法用全角冒号接起来", () => {
@@ -82,6 +82,19 @@ describe("复制错误信息的文本", () => {
   it("前端自身的错误写错误名与信息；不是 Error 的原样转成字符串", () => {
     expect(errorDetail(new TypeError("x is not a function"))).toBe("TypeError: x is not a function");
     expect(errorDetail("boom")).toBe("boom");
+  });
+});
+
+describe("原位显示错误的正文", () => {
+  it("简体中文界面照写后端原文，不带状态码括注；内嵌的错误记录同理", () => {
+    const record = { code: "download_failed", message: "下载失败", detail: { status: 503 } };
+    expect(errorText(new IpcError(record.code, record.message, record.detail))).toBe("下载失败");
+    expect(errorRecordText(record)).toBe("下载失败");
+  });
+
+  it("前端自身的错误写错误信息，非 Error 的抛出值照写", () => {
+    expect(errorText(new TypeError("坏了"))).toBe("坏了");
+    expect(errorText("坏了")).toBe("坏了");
   });
 });
 

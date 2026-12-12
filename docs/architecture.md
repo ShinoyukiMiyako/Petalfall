@@ -1778,7 +1778,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 ### 启动提示
 
-`config.json` 解析失败时，启动不中断：坏文件改名为 `config.json.broken-<本地时间>`（重名时追加 `-2`、`-3`）留作现场，按默认配置启动，首次启动向导会重新出现。只有枚举设置（文件下载源、版本列表源、版本隔离、外观明暗、强调色与界面缩放、游戏启动后、界面语言）的取值这个版本不认识时（例如降级后读到新版本写的值），不算损坏：这几项按默认值启动，其余设置照常读入。之后整份落盘时，这一项只要还是暂用的默认值就写回原值，用户改成别的取值才按新值写；改过并落过盘后再改回默认，就按默认写。类型对不上（例如枚举写成数字）仍按损坏处理。例外是界面形状缓存 `ui_shape`（见「数据目录」）：这一段读不懂（类型对不上、取值越界、更新的版本换了写法）时只这一段退回默认、记一条警告，不算损坏，不改名留存，也不报启动提示，之后落盘写出的是默认形状。这个版本不认识的顶层设置（例如新版本才有的项）与外观、内存、存档备份这类嵌套段里不认识的键，读入时原样收下，落盘时原样写回，不算启动处置。顶层的收在 `PetalfallConfig.unrecognized`（flatten），嵌套段的连同退回默认的枚举原值收在 `carried_over`（不进 IPC 出参，也不被整份替换的设置冲掉）。`set_world_backup` 整段替换存档备份设置时，段里不认识的键同样留着。落盘先序列化成 JSON 树再写出，`config.json` 的键按字母序排列。
+`config.json` 解析失败时，启动不中断：坏文件改名为 `config.json.broken-<本地时间>`（重名时追加 `-2`、`-3`）留作现场，按默认配置启动，首次启动向导会重新出现。只有枚举设置（文件下载源、版本列表源、版本隔离、外观明暗、强调色与界面缩放、游戏启动后、界面语言）的取值这个版本不认识时（例如降级后读到新版本写的值），不算损坏：这几项按默认值启动（界面语言按没选过、跟随系统），其余设置照常读入。之后整份落盘时，这一项只要还是暂用的默认值就写回原值，用户改成别的取值才按新值写；改过并落过盘后再改回默认，就按默认写。类型对不上（例如枚举写成数字）仍按损坏处理。例外是界面形状缓存 `ui_shape`（见「数据目录」）：这一段读不懂（类型对不上、取值越界、更新的版本换了写法）时只这一段退回默认、记一条警告，不算损坏，不改名留存，也不报启动提示，之后落盘写出的是默认形状。这个版本不认识的顶层设置（例如新版本才有的项）与外观、内存、存档备份这类嵌套段里不认识的键，读入时原样收下，落盘时原样写回，不算启动处置。顶层的收在 `PetalfallConfig.unrecognized`（flatten），嵌套段的连同退回默认的枚举原值收在 `carried_over`（不进 IPC 出参，也不被整份替换的设置冲掉）。`set_world_backup` 整段替换存档备份设置时，段里不认识的键同样留着。落盘先序列化成 JSON 树再写出，`config.json` 的键按字母序排列。
 
 `credentials.bin` 读到了却还原不出账户库时（数据目录搬到了另一台机器或另一个 Windows 用户下，或文件被改坏：只认 DPAPI 解密失败与 JSON 解析失败），账户相关命令不报错：原文件原样改名为 `credentials.bin.broken-<本地时间>`（重名时追加 `-2`、`-3`，不覆盖先前的留存），按空凭据库继续，离线账户照常可用；当前账户原本在凭据库里时留存后就没有当前账户，不自动改选离线账户。读文件本身失败、改名失败仍照实报错。
 
@@ -1809,14 +1809,15 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `domain/` | DTO 到界面模型的适配、格式化、业务规则 | 不受目录约束 |
 | `copy/` | 跨页面共用的文案 | 不受目录约束 |
 | `mc/` | 原版材质的读取与绑定 | 不受目录约束 |
-| `lib/` | 品牌常量、动效参数、小工具 | 不受目录约束 |
+| `lib/` | 品牌常量、界面语言运行期、动效参数、小工具 | 不受目录约束 |
 | `styles/` | 设计令牌、主题与基础样式 | 不受目录约束 |
 
 这张表由 `pnpm lint:tokens` 的依赖方向规则检查。其他与 Tauri 有关的约束：`@tauri-apps/api/window` 只允许在 `shell/` 和 `main.tsx` 里引入；`pages/` 和 `flows/` 不允许引入任何 `@tauri-apps/*`。
 
 ### 装配与状态
 
-- `main.tsx`：主窗口以不可见状态创建。前端先检查 WebView2 能力、加载字体，并行读取外观偏好、界面形状（`state/ui-shape`，首帧占位用，见「动效与布局稳定」）与使用须知（`state/usage-notice`，见「使用须知的确认」），把明暗模式与强调色写到 `<html>`，画完第一帧后才显示窗口。明暗选了跟随系统时按 `prefers-color-scheme` 写日樱或夜樱，系统切换浅色、深色时当场跟着换：WebView2 里这个媒体查询跟着 Tauri 窗口的主题走，窗口不指定主题时 tao 按系统的应用模式定主题、设置变化后重判，tauri-runtime-wry 再把它写进 WebView2 的 `PreferredColorScheme`。界面缩放不在这里处理：后端在 setup 里、前端加载之前已设到 WebView（见外壳的 `ui_scale.rs`），首帧前前端什么都不用做。任何一步失败都渲染错误页并照常显示窗口；后端另有 3 秒的兜底显示。
+- `main.tsx`：入口只做一件事，定下本次运行的界面语言：向后端读生效的语言（`get_ui_language`，只读内存），没有译文的落回简体中文，经 `lib/i18n` 的 `setActiveLanguage` 定下来、写到 `<html lang>`，再动态加载 `boot.tsx`。文案模块求值时就按语言选表，所以 `main.tsx` 与它能静态引到的模块（`ipc/bridge`、`ipc/config`、`domain/ui-language`、`lib/app-info`、`lib/i18n`）都不引文案表，提前求值会直接抛错。语言读不出来时按简体中文画启动失败页，带上读取时的错误。安装引导程序的入口 `setup/main.tsx` 同样先按系统语言定下语言，再加载它的 `App`。
+- `boot.tsx`：首帧流程。主窗口以不可见状态创建。前端先检查 WebView2 能力、加载字体，并行读取外观偏好、界面形状（`state/ui-shape`，首帧占位用，见「动效与布局稳定」）与使用须知（`state/usage-notice`，见「使用须知的确认」），把明暗模式与强调色写到 `<html>`，画完第一帧后才显示窗口。明暗选了跟随系统时按 `prefers-color-scheme` 写日樱或夜樱，系统切换浅色、深色时当场跟着换：WebView2 里这个媒体查询跟着 Tauri 窗口的主题走，窗口不指定主题时 tao 按系统的应用模式定主题、设置变化后重判，tauri-runtime-wry 再把它写进 WebView2 的 `PreferredColorScheme`。界面缩放不在这里处理：后端在 setup 里、前端加载之前已设到 WebView（见外壳的 `ui_scale.rs`），首帧前前端什么都不用做。任何一步失败都渲染错误页并照常显示窗口；后端另有 3 秒的兜底显示。
 - `App.tsx`：按 `AppearanceProvider -> UiShapeProvider -> LauncherProvider -> UsageNoticeGate -> ShellProvider -> AppShell` 的顺序装配。页面和流程模块在这里按目录约定收集后传给外壳，外壳本身不引用 `pages/` 和 `flows/`。主页模块在渲染前预载，首帧就有内容；其余页面由外壳在首屏画完之后的第一个空闲时段预载：等「是否首次启动」读回、首屏画完、显示窗口的命令应答（`useRevealWindow` 的返回值，显示失败也算落定）再登记空闲回调，回调带 500 ms 超时兜底（`PAGE_PRELOAD_IDLE_TIMEOUT_MS`）。不更早，是因为页面块与命令都经宿主的 UI 线程应答，页面块的请求排在显示窗口前面时，窗口要等这一批都应答完才显示；不更晚，是因为点进还没加载的页面时，内容区至少要空过 React 对 Suspense 占位的 300 ms 节流。
 - `state/store.ts`：启动器的状态容器，与 React 解耦，测试里可以直接实例化。事件订阅在 `start()` 时建立；动作返回 Promise，失败时原样抛出。
 - 组件按片订阅状态：`useLauncherSelector(selector, isEqual)` 只在选出的值变了时重渲染，`useLauncherActions()` 只取动作、不订阅。整份订阅的 `useLauncher()` 会随每 100 ms 的下载进度与每批游戏日志重渲染：外壳根与常驻部件（含窗口行为与启动提示的钩子）、`useRunner`、主页、实例库与发现页（含资源详情）都不用它。发现页的结果卡包着 `memo`。`pages/subscriptions.test.tsx` 与 `shell/shell-renders.test.tsx` 数着渲染次数守住这一点。
@@ -1853,7 +1854,9 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 - 通知栈：指针或焦点在栈内时全部暂停计时；指针下方那条被关掉、收不到 pointerleave 时，在卸载后的微任务里按指针最后的位置做命中测试，已不在栈上就恢复计时。文档里存在弹窗层（`data-sk-modal-layer`，含退场中的）或首次启动向导外框（`data-sk-onboarding`）时，通知容器经 `:root:has()` 挪到标题栏下方的左上角（距左 16、距上 120），让过底栏右侧的主按钮、头部的关闭、新建向导的步骤条和资源详情的返回，节点卸载后回右下角；落点只看节点是否在文档里，不走状态容器，所以弹窗要等退场播完才回位。滑入滑出的方向跟着落点：样式表经 `--toast-enter-side` 给方向，通知容器读出后缓存，只在浮层根或外壳根的直接子项增删、弹窗层的 `data-exiting` 变化之后重读（渲染时同步取走观察者已排队的变动记录，不等它的回调），再传给 `Toast`；退场的通知已摘出列表、收不到新属性，方向由 `AnimatePresence` 的 `custom` 给，取的是关闭那一刻的落点。
 - 更新控制器（`state/updater/controller.ts`）在检查、下载、安装进行中再发起同一步时按阶段不对报错，不重复调后端。
 - 加载态：页面与卡片共用 `lib/loading-gate.ts` 的加载门（延迟出现、至少停留、超过 10 秒追加慢提示）。第二个参数 `round` 标识一轮加载：发现页以请求参数为一轮，加载中换了条件时慢提示与接在它后面的超时按新请求从头计时，骨架不因换请求重新等出现延迟。
-- 界面语言：外壳把界面文案实际所用的语言写到 `<html lang>`（`shell/useDocumentLang.ts`，换算用 `domain/ui-language.ts` 的 `textLanguage`）。只有已有译文的语言（同一文件的 `TRANSLATED`）才跟着设置走，设置页的语言下拉也只给这些语言，眼下只有简体中文：English 还没有译文，不出现在下拉里，译文落地、加进 `TRANSLATED` 后自动回到下拉里。配置照旧认 `en-US`：早先版本里存了它的，语言行与 `<html lang>` 都按中文显示，不报错，存的值也不改写。语言行的说明按所显示的语言标 `lang`。
+- 界面语言：一次运行只用一种语言，入口定下之后不变（`lib/i18n` 的 `activeLanguage`，再定成别的语言会抛错），`<html lang>`、绝对日期的区域与名称排序（`compareText`）都按它。后端给的是生效的语言：用户选过的，或没选过时按 Windows 显示语言推出的（`UiLanguage::from_system_tag`：`zh-TW`、`zh-HK`、`zh-MO` 与带 Hant 的标签为繁体，其余中文为简体，非中文为英文，读不到为简体）。只有已有译文的语言（`domain/ui-language.ts` 的 `TRANSLATED`）才照用，其余由 `textLanguage` 落回简体中文；界面上可选的语言是 `OFFERED_LANGUAGES`，只有一种时不显示语言选项。眼下只有简体中文有译文：后端给出 `en-US`、`zh-TW` 时界面照旧是中文，不报错，存的值也不改写，译文落地、加进 `TRANSLATED` 后照常生效。语言行的说明按所显示的语言标 `lang`。
+- 换界面语言：写配置后重新加载整个界面才生效（`state/ui-reload` 的 `reloadUi`），不做运行中切换：文案表在模块求值时就按语言定下了。有下载任务排队或进行中、或游戏在加载或运行时不能重新加载（`uiReloadBlocker`）：任务列表从任务日志恢复，还在进行的会被记成关闭时中断，后端其实还在跑。
+- 原位显示一条错误用 `state/errors` 的 `errorText`，命令返回值里内嵌的错误记录用 `errorRecordText`：简体中文界面是后端原文，其他语言按 `describeError` 的规则给；通知正文照旧经 `describeError`。
 - 菜单：写明原因（`disabledReason`）的禁用项键盘也能高亮到，高亮时提示气泡写出原因并经 `aria-describedby` 关联，Enter / Space 不执行；没写原因的禁用项照旧跳过。
 - 错误只在最外层统一处理：动作的失败由 `shell/useRunner.ts` 转成通知，渲染错误由外壳和各页面的错误边界接住。
 
@@ -1984,6 +1987,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `world_backup` | `{ auto: true, keep_per_world: 5, max_total_gb: 20 }` | 存档备份。段里不认识的键读入时保留、落盘时写回 |
 | `pinned_servers[].instance` | 无 | 「加入」时记住的实例 id。条目层不认识的键不保留 |
 | `parked_directories` | 空 | 非当前游戏目录留下的侧栏固定与当前选中，按游戏目录各存一份（`path`、`sidebar_pins`、`selected_version`）。它们是实例名，只在所在目录里有意义，`sidebar_pins` 与 `selected_version` 只属于当前目录。切换游戏目录时把当前目录的收起、把目标目录上次留下的放回，两样都为空的不留记录，切回来的目录不留第二份；不收起的话，在新目录里固定一个实例（新建实例也会自动固定）就把原目录的固定整份冲掉了 |
+| `language` | 无，不写出 | 用户选过的界面语言：`zh-CN`、`en-US` 或 `zh-TW`。不存在（写成 `null` 同义）表示没选过，每次启动按系统显示语言推出；早先的版本每次落盘都写出它，用过那些版本的配置都算选过。登记在 `ENUM_FIELDS`，认不出的值按没选过处理、落盘时写回原值。经 `get_config` / `update_config` 读写，读到的是生效的语言；`get_ui_language` 单独给出同一个值，供前端在加载文案之前读 |
 | `update_channel` | 无，不写出 | 用户选的启动器更新通道，取值 `dev`、`beta`、`stable`；不存在表示按安装包自带的通道。按原样的 JSON 值收下、不登记 `ENUM_FIELDS`，值认不出只影响这一项。只经 `set_update_channel`、检查时的跟随与安装引导程序的交接记录写，不进 `ConfigDto`、不经 `update_config`，见「自更新的清单与下载源」 |
 | `seen_update_versions` | 无，不写出 | 各通道见过的最高版本，形如 `{通道: {version, signature}}`，读时逐项按公钥重验，坏了只废那一项，见「自更新的清单与下载源」 |
 | `proxy_mode` | `system` | 联网代理：`system` 跟随系统、`none` 直连、`http` 与 `socks5` 指定代理，见「联网代理」。登记在 `ENUM_FIELDS`，认不出的值退回 `system`。经 `get_config` / `update_config` 读写（`proxyMode`、`proxyHost`、`proxyPort`）。三项可以分开改，补丁带了其中任何一项时按改完的组合检查。设置页「下载」分区的「代理」卡 |
@@ -2146,7 +2150,9 @@ versions/<实例名>/
 
 - **Rust**：`cargo test --workspace`。涉及网络的流程用 wiremock 在本地模拟端点；命令层测试经过参数校验、实例互斥和任务登记，断言错误码、文件系统副作用和事件里的 `task_id`。CurseForge 的 key 生产只认环境变量与构建时内嵌的值，门面级测试经仅测试用的 `Petalfall::with_curseforge_key` 注入。同样仅测试用的还有 `with_curseforge_base`（API 根地址）、`with_curseforge_cdn_scope`（下载凭据的作用域指到某一个 wiremock 服务器）与 `with_curseforge_cdn_base`（按文件编号拼出的 CDN 地址与它的探测都指到本地 wiremock，只在同时用了 `with_curseforge_key` 时生效）；平台层直接构造客户端的测试用 `CurseForgeClient::with_cdn_base_url` 换 CDN 根地址，探测的用例断言 mock 收到的每个请求都是 HEAD、不带 `x-api-key` 与 Range。
 - **前端**：`pnpm test`（vitest + jsdom）。测试覆盖 DTO 适配、状态容器、页面与外壳组件、模拟后端，并有一个整应用冒烟测试：紧凑、常规、宽三档窗口宽度各配日樱、夜樱两种外观，逐个页面与主要弹窗渲染一遍，任何组合抛错即失败。
-  - 进程数取逻辑处理器的一半（`vitest.config.ts` 的 `maxWorkers`）：一核一进程会和负责模块转换的主进程抢同一批物理核，满载时用例慢到超时。
+  - 按界面语言分三个项目（`vitest.config.ts` 的 `projects`）：文件名带语言标签的（`X.en-US.test.ts`、`X.zh-TW.test.ts`）只在那种语言下跑，其余都在 `zh-CN` 里跑。语言由排在第一位的 `test/language.ts` 在任何文案模块求值之前定下；用例自己 `vi.resetModules()` 之后重新加载的 `lib/i18n` 是另一份，要自己再定一次。
+  - 译表覆盖（`lib/i18n-coverage.test.ts`）：简体中文源表叫 `X.zh-CN.ts`，译表是同名的 `X.en-US.ts`、`X.zh-TW.ts`。译表与源表逐层同形（键、函数的参数个数、数组长度），英文译表里没有中文字符；加进 `TRANSLATED` 的语言，每个源表都要有译表。
+  - 进程数取逻辑处理器的一半（`vitest.config.ts` 的 `maxWorkers`）：一核一进程会和负责模块转换的主进程抢同一批物理核，满载时用例慢到超时。各语言项目不自带进程数（写成 0），统一用根配置的值：项目里的值优先于命令行，带上的话 CI 给的 `--maxWorkers` 会被忽略。
   - 挂载 `LauncherProvider` 渲染整页、流程弹窗或外壳的测试文件在 `// @vitest-environment jsdom` 的下一行写 `// @module-tag heavy-page`，单例超时放到 30 秒（`HEAVY_PAGE_TEST_TIMEOUT_MS`）；标签名写错时 vitest 直接报错。一次超时的用例不会停下，它余下的异步步骤会落进同一文件的下一个用例，把后面整串带挂。
   - 等 framer-motion 的动画用 `test/dom.ts` 的 `waitForFrames(assertion)`：按条件等真实帧（3 秒上限），不睡固定时长，在假定时器下调用直接抛错。假定时器下要逐帧采样一段动画用 `stepFrames(count)`（假定时器必须连 `setInterval` 一起假掉）。换计时器之前旧计时器上可能还排着一帧，会把同文件后面的用例带歪，所以换之前要先卸载，再 `drainFrames()`。用例结束时这件事由 `test/setup.ts`（`vitest.config.ts` 的 `setupFiles`）统一做：先卸载经 `render` 挂上、还没卸载的组件，停在假定时器上的再 `drainFrames()`，等测试文件自己的收尾都跑完再换回真实计时器；`sequence.hooks` 设成 `list`，它的 `afterEach` 才排在测试文件顶层的 `afterEach` 之前。测试文件自己的收尾不用再写卸载、排空与换回真实计时器。关掉了 act 环境、按真实时间自行调度的整页测试（`App.test.tsx`、`setup/App.test.tsx`）用 `renderWithoutAct` 挂载，同样登记进这份收尾。用例中途换计时器、`beforeEach` 里由真实计时器换成假时钟、在 `describe` 里的 `afterEach` 换回真实计时器（它先于全局收尾跑）的，仍要自己先卸载、再 `drainFrames()`。全局收尾不在真实计时器上排空，同一文件里前面的用例在真实计时器上等动画、后面的用例一开头就换上假时钟的，在文件自己的 `afterEach` 里再 `drainFrames()`（`test/dom.test.tsx`、`ui/Toast.test.tsx`）。
   - 断言「退场播完、节点移除」的用例走真实计时器；同一文件里取退场途中某一刻值的用例可以走假时钟逐帧推进，换上假时钟之前按上一条先排空（`test/dom.ts` 的 `startFrameClock()` 先排空再装假时钟，用例见 `ui/ConfirmDialog.test.tsx`、`ui/Loadable.exit.test.tsx`）。其余用例断言挂载那一刻的初始样式与 `inert`、`data-*` 标记。不要先等一轮宏任务再去断言一个 120 ms 就结束的过渡状态：`act` 里的事件是同步提交的，在提交那一刻断言。
@@ -2181,6 +2187,6 @@ versions/<实例名>/
 | slug | petalfall | `APP_SLUG` | `app_slug!()` / `APP_SLUG` |
 | 仓库地址 | https://github.com/ShinoyukiMiyako/Petalfall | `REPO_URL` | `REPO_URL` |
 
-前端常量定义在 `app/src/lib/app-info.ts`，Rust 常量定义在 `petalfall-base` 的 `brand` 模块。Rust 用宏的形式提供，是为了能放进 `concat!`：User-Agent、元数据目录名、崩溃规则表都是编译期拼接的 `&'static str`。两边的取值由上面的品牌一致性测试保证相同；仓库地址另由 `petalfall-tauri` 资讯命令的测试 `repo_url_matches_frontend` 钉住（启动器资讯读这个仓库的 GitHub Releases）。自更新也从它推出两样：开发版在 GitHub 上的清单地址（`dev_endpoint()`），与 `github.com` 下载源必须落在的 Releases 附件前缀（见「自更新的清单与下载源」）；CI 生成清单时按工作流的 `$GITHUB_REPOSITORY` 拼地址，香港机的 `put-manifest` 却写死了同一个前缀，换仓库时它要一起改。
+前端常量定义在 `app/src/lib/app-info.ts`，Rust 常量定义在 `petalfall-base` 的 `brand` 模块。繁体中文名「落櫻」（`APP_NAME_ZH_TW`）只有前端有，繁体界面的文案用它。Rust 用宏的形式提供，是为了能放进 `concat!`：User-Agent、元数据目录名、崩溃规则表都是编译期拼接的 `&'static str`。两边的取值由上面的品牌一致性测试保证相同；仓库地址另由 `petalfall-tauri` 资讯命令的测试 `repo_url_matches_frontend` 钉住（启动器资讯读这个仓库的 GitHub Releases）。自更新也从它推出两样：开发版在 GitHub 上的清单地址（`dev_endpoint()`），与 `github.com` 下载源必须落在的 Releases 附件前缀（见「自更新的清单与下载源」）；CI 生成清单时按工作流的 `$GITHUB_REPOSITORY` 拼地址，香港机的 `put-manifest` 却写死了同一个前缀，换仓库时它要一起改。
 
 crate 名、Rust 类型名、IPC 事件名前缀 `petalfall://`、自定义协议 `petalfall-tex` 和环境变量名 `PETALFALL_*` 直接写成字面量，不引用品牌常量。前四者只在同一份构建内部使用；环境变量名是对外接口，改名后机器上设着的旧名不再生效。
