@@ -12,6 +12,7 @@ import { ACTION_ERROR, TOAST_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatDate } from "../../domain/format";
 import type { ConfirmHandle } from "../../launch/host";
+import { activeLanguage } from "../../lib/i18n";
 import { fade, SPRING_PARAMS } from "../../lib/motion";
 import { observeReflow, useReflow } from "../../lib/reflow";
 import { useMounted } from "../../lib/useMounted";
@@ -777,7 +778,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
       <Inset className={styles.modSummary}>
         <span className={styles.modTotal}>
           {shownTotal !== null ? <b className={styles.bigNum}>{shownTotal}</b> : <Skeleton shape="block" width={40} height={28} radius="sm" />}
-          {MODS_COPY.totalUnit}
+          {MODS_COPY.totalUnit(shownTotal)}
         </span>
         {/* 说明的那一格常驻：列表读到之前就占着弹性的宽度，读到后文字在格里淡入，右边的更新进度块不被挤动 */}
         <div className={styles.modSummaryText}>
@@ -1293,6 +1294,13 @@ function rowMenu(r: ModRow, holdLock: string | undefined, actions: RowActions): 
 }
 
 /**
+ * 随界面语言变的列宽。安装时间：「2026年12月28日」等宽 12 约 94，加单元格左右各 12，104 会把两位的月、日截掉一截；
+ * 「September 28, 2026」约 130。操作（非 compact 档）：三个控件加间距与单元格左右各 12，更新按钮中文最窄 56、英文 68，
+ * 再窄按钮左边会被单元格裁掉。
+ */
+const LANGUAGE_WIDTH = activeLanguage() === "en-US" ? { installed: 156, actions: 164 } : { installed: 120, actions: 152 };
+
+/**
  * 列定义。每一格都是按值比对的组件，拿到的是行对象、单个状态值与引用不变的回调：表格重渲染时只有值变了的格重画。
  */
 function modColumns({ compact, lock, holdLock, now, isUpdating, isToggling, actions, bindSub }: ColumnDeps): TableColumn<ModRow>[] {
@@ -1326,8 +1334,7 @@ function modColumns({ compact, lock, holdLock, now, isUpdating, isToggling, acti
     {
       key: "installed",
       header: MODS_COPY.colInstalled,
-      // 「2026年12月28日」等宽 12 约 94，加单元格左右各 12；104 会把两位的月、日截掉一截
-      width: 120,
+      width: LANGUAGE_WIDTH.installed,
       tiers: ["regular", "wide"],
       sortable: true,
       cell: (r) => <span className={styles.modInstalled}>{formatDate(r.addedAt)}</span>,
@@ -1346,8 +1353,8 @@ function modColumns({ compact, lock, holdLock, now, isUpdating, isToggling, acti
     {
       key: "actions",
       header: MODS_COPY.colActions,
-      // 三个控件加间距与单元格左右各 12：更新按钮最窄 56，compact 档换成图标按钮 30；再窄按钮左边会被单元格裁掉
-      width: compact ? 128 : 152,
+      // compact 档的更新按钮换成图标按钮，宽 30，与语言无关
+      width: compact ? 128 : LANGUAGE_WIDTH.actions,
       align: "end",
       keepOpaque: true,
       cell: (r) => <ActionsCell row={r} compact={compact} updating={isUpdating(r)} lock={lock} holdLock={holdLock} removeReason={toggleReason(r)} actions={actions} />,

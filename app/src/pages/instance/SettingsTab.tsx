@@ -541,10 +541,11 @@ function JavaState({ info, autoDownload, locked, onUseAuto }: { info: JavaInfo; 
     if (fit === "higher") return { tone: "warn", icon: "alert", title: SETTINGS_COPY.fitHigher(info.required), body: SETTINGS_COPY.fitHigherBody, action: fix };
     return { tone: "danger", icon: "x-circle", title: SETTINGS_COPY.fitLower(info.required), body: globalPin ? SETTINGS_COPY.fitLowerGlobalBody : SETTINGS_COPY.fitLowerBody, action: fix };
   })();
-  // 换了 Java（或改用自动）后结论变了：旧说明原地淡出、新说明淡入落位，不同帧硬换色调与文字；同一结论只换文字时原位更新
+  // 换了 Java（或改用自动）后结论变了：旧说明原地淡出、新说明淡入落位，不同帧硬换色调与文字；同一结论只换文字时原位更新。
+  // 说明是一句话时写全：标题占一行，截成两行的话正文只剩一行，英文与带按钮的几条放不下；正文是路径时照旧截断
   return (
     <Appear>
-      <Callout key={`${state.tone}|${state.title}`} tone={state.tone} icon={state.icon} action={state.action}>
+      <Callout key={`${state.tone}|${state.title}`} tone={state.tone} icon={state.icon} action={state.action} fullText={typeof state.body === "string"}>
         <strong className={styles.calloutTitle}>{state.title}</strong>
         {state.body !== null && <span className={styles.calloutBody}>{state.body}</span>}
       </Callout>
@@ -1062,7 +1063,7 @@ function DeleteNote({ inst, busy }: { inst: InstanceSummary; busy: boolean }) {
   const worlds = deletableWorldCount(inst);
   const base = worlds === null ? null : worlds > 0 ? SETTINGS_COPY.deleteWorlds(worlds) : SETTINGS_COPY.deleteNoWorlds;
   // 游戏运行中在后面追加一句：说明槽按追加之后的那条占位，游戏启动、退出时危险区不因多出一行而变高
-  const running = base === null ? SETTINGS_COPY.deleteRunning : `${base}${SETTINGS_COPY.deleteRunning}`;
+  const running = base === null ? SETTINGS_COPY.deleteRunning : SETTINGS_COPY.deleteNoteRunning(base);
   // 存档数读不出（实例损坏、设置或工作目录读不出，都是要等用户处理的持久状态，不是加载中）时没运行就没有说明，
   // 仍按运行中那条占位：危险区标题下常驻一行空白，换来游戏启动、退出时危险区不变高。按 null 不占位会在启动的那一刻撑高一行。
   // 目录恢复、存档数从读不出变成读得出的那一下，候选从一条换成两条，行数可能变一次；这种恢复很少见，不另做处理

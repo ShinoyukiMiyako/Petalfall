@@ -143,7 +143,7 @@ export function ModDepsPanel({ view, error, lock, orphansLock, busy, onEnable, o
               </Button>
             </div>
             <p className={styles.note}>{DEPS_COPY.orphansBody}</p>
-            <p className={styles.note}>{view.orphans.map((r) => r.name).join("、")}</p>
+            <p className={styles.note}>{DEPS_COPY.names(view.orphans.map((r) => r.name))}</p>
           </section>
         )}
       </div>
@@ -168,7 +168,7 @@ export function ModRelationsModal({ open, name, relations, error, onClose }: Mod
   return (
     <Modal open={open} onClose={onClose} title={DEPS_COPY.relationsTitle(name)} icon="link" layoutKey={layoutKey}>
       {error !== null ? (
-        <p className={styles.error}>{`${DEPS_COPY.errorTitle}：${error}`}</p>
+        <p className={styles.error}>{DEPS_COPY.checkFailed(error)}</p>
       ) : (
         <div className={styles.relations}>
           <section className={styles.column}>
@@ -286,7 +286,7 @@ function RepairSettled({ state }: { state: RepairConfirmState }) {
     return (
       <div className={styles.confirmBody}>
         <p>{DEPS_COPY.repairNothing}</p>
-        {state.unresolved.length > 0 && <p>{state.unresolved.join("、")}</p>}
+        {state.unresolved.length > 0 && <p>{DEPS_COPY.names(state.unresolved)}</p>}
       </div>
     );
   }
@@ -294,7 +294,7 @@ function RepairSettled({ state }: { state: RepairConfirmState }) {
   return (
     <div className={styles.confirmBody}>
       <p>{DEPS_COPY.repairBody(summary.targets, summary.downloadBytes)}</p>
-      <p>{summary.prerequisites.join("、")}</p>
+      <p>{DEPS_COPY.names(summary.prerequisites)}</p>
       {summary.unresolved.length > 0 && <p>{DEPS_COPY.repairUnresolved(summary.unresolved)}</p>}
     </div>
   );
