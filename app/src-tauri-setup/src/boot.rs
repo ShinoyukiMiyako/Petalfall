@@ -19,12 +19,13 @@ use std::time::{Duration, Instant};
 use petalfall_release::data_format::TrustedWrittenBy;
 use petalfall_release::install_policy::DataBlock;
 use petalfall_release::order::Channel;
+use petalfall_release::ui_language::UiLanguage;
 use tauri::{Runtime, WebviewWindow};
 use windows_sys::Win32::Foundation::{
     ERROR_ALREADY_EXISTS, FALSE, GetLastError, HANDLE_FLAG_INHERIT, SetHandleInformation, TRUE,
     WAIT_OBJECT_0,
 };
-use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
+use windows_sys::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
 use windows_sys::Win32::Security::{
     GetLengthSid, GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_ELEVATION, TOKEN_QUERY,
     TOKEN_USER, TokenElevation, TokenUser,
@@ -56,8 +57,8 @@ const INSTANCE_EVENT: &str = r"Local\Petalfall-Setup";
 const WEBVIEW_DATA_CLEANUP: Duration = Duration::from_secs(5);
 const CLEANUP_POLL: Duration = Duration::from_millis(100);
 
-const SIMPLIFIED_AND_TRADITIONAL_CHINESE: u16 = 0x04;
-const PRIMARY_LANGUAGE_MASK: u16 = 0x03FF;
+/// 够放下任何一种语言的标签，含结尾的 0；即系统头文件里的 LOCALE_NAME_MAX_LENGTH。
+const LANGUAGE_TAG_UNITS: usize = 85;
 
 /// 够放下 TOKEN_USER 和最长的 SID（68 字节）。缓冲区按 8 字节对齐，TOKEN_USER 里有指针。
 const TOKEN_USER_BUFFER_WORDS: usize = 16;
@@ -359,6 +360,8 @@ pub enum Older {
 pub enum Notice {
     ForeignUser,
     IncompletePackage,
+    /// 日志打不开。带着系统给的原因。
+    LogUnavailable(String),
     StartFailed(String),
     /// 更新拉起的这个进程撞上了已在运行的安装程序，这次更新没有进行（[`forwarded_notice`]）。
     AlreadyRunning,
@@ -383,36 +386,55 @@ pub enum Notice {
 }
 
 impl Notice {
-    fn text(&self, chinese: bool) -> String {
-        match (self, chinese) {
-            (Notice::ForeignUser, true) => "安装程序正以另一个账户运行，安装后落樱不会出现在当前账户中。请关闭此提示，直接双击安装包重新打开，不要以管理员身份运行。".to_owned(),
-            (Notice::ForeignUser, false) => "Setup is running under a different account, so Petalfall would be installed for that account, not yours. Close this and open the installer again without running it as administrator.".to_owned(),
-            (Notice::IncompletePackage, true) => "安装包不完整，很可能是下载中断。请重新下载后再打开。".to_owned(),
-            (Notice::IncompletePackage, false) => "This installer is incomplete, most likely a cut-off download. Download it again and reopen it.".to_owned(),
-            (Notice::StartFailed(detail), true) => format!("安装程序无法继续。请重新打开。错误原文见下方，反馈问题时请附上。\n\n{detail}"),
-            (Notice::StartFailed(detail), false) => format!("Setup can't continue. Try opening it again, and include the text below if you report the problem.\n\n{detail}"),
-            (Notice::AlreadyRunning, true) => "已有落樱安装程序正在运行，本次更新未进行。请先关闭该安装程序，再从落樱重新更新。".to_owned(),
-            (Notice::AlreadyRunning, false) => "Petalfall Setup is already running, so this update didn't start. Close it, then update again from Petalfall.".to_owned(),
-            (Notice::NeedsWindow { reopens }, true) => reopening("本次安装需要使用安装程序窗口，但此电脑上的 WebView2 不可用。请先安装或修复 WebView2，再运行此安装包。".to_owned(), *reopens, true),
-            (Notice::NeedsWindow { reopens }, false) => reopening("This install needs the setup window, but WebView2 isn't working on this PC. Install or repair WebView2, then run this installer again.".to_owned(), *reopens, false),
-            (
-                Notice::Newer {
-                    older,
-                    installed,
-                    payload,
-                    reopens,
+    fn text(&self, lang: UiLanguage) -> String {
+        match self {
+            Notice::ForeignUser => match lang {
+                UiLanguage::ZhCn => "安装程序正以另一个账户运行，安装后落樱不会出现在当前账户中。请关闭此提示，直接双击安装包重新打开，不要以管理员身份运行。",
+                UiLanguage::EnUs => "Setup is running under a different account, so Petalfall would be installed for that account, not yours. Close this and open the installer again without running it as administrator.",
+                UiLanguage::ZhTw => "安裝程式正以另一個使用者帳戶執行，安裝後落櫻不會出現在目前的帳戶中。請關閉此提示，直接按兩下安裝檔重新開啟，不要以系統管理員身分執行。",
+            }
+            .to_owned(),
+            Notice::IncompletePackage => match lang {
+                UiLanguage::ZhCn => "安装包不完整，很可能是下载中断。请重新下载后再打开。",
+                UiLanguage::EnUs => "This installer is incomplete, most likely a cut-off download. Download it again and reopen it.",
+                UiLanguage::ZhTw => "安裝檔不完整，很可能是下載中斷所致。請重新下載後再開啟。",
+            }
+            .to_owned(),
+            Notice::LogUnavailable(error) => start_failed_text(
+                &match lang {
+                    UiLanguage::ZhCn => format!("无法打开日志：{error}"),
+                    UiLanguage::EnUs => format!("Couldn't open the log: {error}"),
+                    UiLanguage::ZhTw => format!("無法開啟記錄檔：{error}"),
                 },
-                chinese,
-            ) => reopening(newer_text(*older, installed, payload, chinese), *reopens, chinese),
-            (
-                Notice::DataBlocked {
-                    block,
-                    stamp,
-                    payload,
-                    reopens,
-                },
-                chinese,
-            ) => reopening(blocked_text(block, stamp, payload, chinese), *reopens, chinese),
+                lang,
+            ),
+            Notice::StartFailed(detail) => start_failed_text(detail, lang),
+            Notice::AlreadyRunning => match lang {
+                UiLanguage::ZhCn => "已有落樱安装程序正在运行，本次更新未进行。请先关闭该安装程序，再从落樱重新更新。",
+                UiLanguage::EnUs => "Petalfall Setup is already running, so this update didn't start. Close it, then update again from Petalfall.",
+                UiLanguage::ZhTw => "已有落櫻安裝程式正在執行，這次更新沒有進行。請先關閉該安裝程式，再從落櫻重新更新。",
+            }
+            .to_owned(),
+            Notice::NeedsWindow { reopens } => {
+                let text = match lang {
+                    UiLanguage::ZhCn => "本次安装需要使用安装程序窗口，但此电脑上的 WebView2 不可用。请先安装或修复 WebView2，再运行此安装包。",
+                    UiLanguage::EnUs => "This install needs the setup window, but WebView2 isn't working on this computer. Install or repair WebView2, then run this installer again.",
+                    UiLanguage::ZhTw => "這次安裝需要使用安裝程式視窗，但此電腦上的 WebView2 無法使用。請先安裝或修復 WebView2，再執行此安裝檔。",
+                };
+                reopening(text.to_owned(), *reopens, lang)
+            }
+            Notice::Newer {
+                older,
+                installed,
+                payload,
+                reopens,
+            } => reopening(newer_text(*older, installed, payload, lang), *reopens, lang),
+            Notice::DataBlocked {
+                block,
+                stamp,
+                payload,
+                reopens,
+            } => reopening(blocked_text(block, stamp, payload, lang), *reopens, lang),
         }
     }
 
@@ -424,175 +446,196 @@ impl Notice {
             | Notice::DataBlocked { .. } => MB_OK | MB_ICONWARNING,
             // 叫醒先来的实例与弹这个框是同一刻，它的窗口正被拿到前台，不置顶的话框可能压在它下面
             Notice::AlreadyRunning => MB_OK | MB_ICONWARNING | MB_TOPMOST,
-            Notice::IncompletePackage | Notice::StartFailed(_) => MB_OK | MB_ICONERROR,
+            Notice::IncompletePackage | Notice::LogUnavailable(_) | Notice::StartFailed(_) => {
+                MB_OK | MB_ICONERROR
+            }
         }
     }
 }
 
 /// 引导程序文案里的通道名，与安装界面那一份相同。
-fn channel_name(channel: Channel, chinese: bool) -> &'static str {
-    match (channel, chinese) {
-        (Channel::Dev, true) => "预览版",
-        (Channel::Beta, true) => "测试版",
-        (Channel::Stable, true) => "正式版",
-        (Channel::Dev, false) => "Preview",
-        (Channel::Beta, false) => "Beta",
-        (Channel::Stable, false) => "Stable",
+fn channel_name(channel: Channel, lang: UiLanguage) -> &'static str {
+    match (lang, channel) {
+        (UiLanguage::ZhCn, Channel::Dev) => "预览版",
+        (UiLanguage::ZhCn, Channel::Beta) => "测试版",
+        (UiLanguage::ZhCn, Channel::Stable) => "正式版",
+        (UiLanguage::EnUs, Channel::Dev) => "Preview",
+        (UiLanguage::EnUs, Channel::Beta) => "Beta",
+        (UiLanguage::EnUs, Channel::Stable) => "Stable",
+        (UiLanguage::ZhTw, Channel::Dev) => "預覽版",
+        (UiLanguage::ZhTw, Channel::Beta) => "測試版",
+        (UiLanguage::ZhTw, Channel::Stable) => "正式版",
+    }
+}
+
+/// 安装程序继续不下去。`detail` 是错误原文，空一行接在说明后面。
+fn start_failed_text(detail: &str, lang: UiLanguage) -> String {
+    match lang {
+        UiLanguage::ZhCn => {
+            format!("安装程序无法继续。请重新打开。错误原文见下方，反馈问题时请附上。\n\n{detail}")
+        }
+        UiLanguage::EnUs => format!(
+            "Setup can't continue. Try opening it again, and include the text below if you report the problem.\n\n{detail}"
+        ),
+        UiLanguage::ZhTw => {
+            format!("安裝程式無法繼續。請重新開啟。錯誤原文見下方，回報問題時請附上。\n\n{detail}")
+        }
     }
 }
 
 /// 更新模式下用户关掉提示后会重开启动器，提示里先说一声，免得以为桌面上什么都没了。
-fn reopening(text: String, reopens: bool, chinese: bool) -> String {
+fn reopening(text: String, reopens: bool, lang: UiLanguage) -> String {
     if !reopens {
         return text;
     }
-    let tail = if chinese {
-        "关闭此提示后将重新打开落樱。"
-    } else {
-        "Petalfall will reopen after you close this message."
+    let tail = match lang {
+        UiLanguage::ZhCn => "关闭此提示后将重新打开落樱。",
+        UiLanguage::EnUs => "Petalfall will reopen after you close this message.",
+        UiLanguage::ZhTw => "關閉此提示後將重新開啟落櫻。",
     };
     format!("{text}\n\n{tail}")
 }
 
 /// 同安装界面已安装页 newer 的四种说明。
-fn newer_text(older: Older, installed: &str, payload: &str, chinese: bool) -> String {
-    match (older, chinese) {
-        (Older::SameChannel, true) => {
-            format!("已安装 {installed}，此安装包为版本更早的 {payload}，无法安装。")
+fn newer_text(older: Older, installed: &str, payload: &str, lang: UiLanguage) -> String {
+    match older {
+        Older::SameChannel => match lang {
+            UiLanguage::ZhCn => {
+                format!("已安装 {installed}，此安装包为版本更早的 {payload}，无法安装。")
+            }
+            UiLanguage::EnUs => format!(
+                "{installed} is installed and this installer is the earlier {payload}, so it can't go back."
+            ),
+            UiLanguage::ZhTw => {
+                format!("已安裝 {installed}，此安裝檔為較舊的 {payload}，無法安裝。")
+            }
+        },
+        Older::SlowerChannel {
+            installed: ci,
+            payload: cp,
+        } => {
+            let (ci, cp) = (channel_name(ci, lang), channel_name(cp, lang));
+            match lang {
+                UiLanguage::ZhCn => format!(
+                    "已安装{ci} {installed}，此安装包为版本更早的{cp} {payload}。自动更新不会以此方式切换通道，因此未安装。如需切换到{cp}，请直接运行{cp}的安装包。"
+                ),
+                UiLanguage::EnUs => format!(
+                    "{ci} {installed} is installed and this installer is the earlier {cp} {payload}. Automatic updates don't switch channels this way, so nothing was installed. To move to {cp}, run a {cp} installer directly."
+                ),
+                UiLanguage::ZhTw => format!(
+                    "已安裝{ci} {installed}，此安裝檔為較舊的{cp} {payload}。自動更新不會以此方式切換通道，因此未安裝。如需切換至{cp}，請直接執行{cp}的安裝檔。"
+                ),
+            }
         }
-        (Older::SameChannel, false) => format!(
-            "{installed} is installed and this installer is the earlier {payload}, so it can't go back."
-        ),
-        (
-            Older::SlowerChannel {
-                installed: ci,
-                payload: cp,
-            },
-            true,
-        ) => {
-            let (ci, cp) = (channel_name(ci, true), channel_name(cp, true));
-            format!(
-                "已安装{ci} {installed}，此安装包为版本更早的{cp} {payload}。自动更新不会以此方式切换通道，因此未安装。如需切换到{cp}，请直接运行{cp}的安装包。"
-            )
+        Older::FasterChannel {
+            installed: ci,
+            payload: cp,
+        } => {
+            let (ci, cp) = (channel_name(ci, lang), channel_name(cp, lang));
+            match lang {
+                UiLanguage::ZhCn => format!(
+                    "已安装{ci} {installed}，此安装包为版本更早的{cp} {payload}，无法以此方式切换。如需切换到{cp}，请在落樱的「设置 · 关于」中将更新通道设为{cp}。{cp}发布比 {installed} 更新的版本后将自动安装。"
+                ),
+                UiLanguage::EnUs => format!(
+                    "{ci} {installed} is installed and this installer is the earlier {cp} {payload}, so it can't switch this way. To move to {cp}, choose {cp} as the update channel in Petalfall's Settings, About; it installs once {cp} has a version newer than {installed}."
+                ),
+                UiLanguage::ZhTw => format!(
+                    "已安裝{ci} {installed}，此安裝檔為較舊的{cp} {payload}，無法以此方式切換。如需切換至{cp}，請在落櫻的「設定 · 關於」中將更新通道設為{cp}。{cp}發布比 {installed} 新的版本後將自動安裝。"
+                ),
+            }
         }
-        (
-            Older::SlowerChannel {
-                installed: ci,
-                payload: cp,
-            },
-            false,
-        ) => {
-            let (ci, cp) = (channel_name(ci, false), channel_name(cp, false));
-            format!(
-                "{ci} {installed} is installed and this installer is the earlier {cp} {payload}. Automatic updates don't switch channels this way, so nothing was installed. To move to {cp}, run a {cp} installer directly."
-            )
-        }
-        (
-            Older::FasterChannel {
-                installed: ci,
-                payload: cp,
-            },
-            true,
-        ) => {
-            let (ci, cp) = (channel_name(ci, true), channel_name(cp, true));
-            format!(
-                "已安装{ci} {installed}，此安装包为版本更早的{cp} {payload}，无法以此方式切换。如需切换到{cp}，请在落樱的「设置 · 关于」中将更新通道设为{cp}。{cp}发布比 {installed} 更新的版本后将自动安装。"
-            )
-        }
-        (
-            Older::FasterChannel {
-                installed: ci,
-                payload: cp,
-            },
-            false,
-        ) => {
-            let (ci, cp) = (channel_name(ci, false), channel_name(cp, false));
-            format!(
-                "{ci} {installed} is installed and this installer is the earlier {cp} {payload}, so it can't switch this way. To move to {cp}, choose {cp} as the update channel in Petalfall's Settings, About; it installs once {cp} has a version newer than {installed}."
-            )
-        }
-        (Older::UnknownChannel, true) => {
-            format!("已安装 {installed}，此安装包为 {payload}，无法安装更早的版本。")
-        }
-        (Older::UnknownChannel, false) => {
-            format!(
+        Older::UnknownChannel => match lang {
+            UiLanguage::ZhCn => {
+                format!("已安装 {installed}，此安装包为 {payload}，无法安装更早的版本。")
+            }
+            UiLanguage::EnUs => format!(
                 "{installed} is installed and this installer is {payload}, so it can't go back."
-            )
-        }
+            ),
+            UiLanguage::ZhTw => {
+                format!("已安裝 {installed}，此安裝檔為 {payload}，無法安裝較舊的版本。")
+            }
+        },
     }
 }
 
 /// 同安装界面已安装页数据拦截与读不懂的标题，空一行接说明。
-fn blocked_text(block: &DataBlock, stamp: &str, payload: &str, chinese: bool) -> String {
-    match (block, chinese) {
-        (
-            DataBlock::TooNew {
-                written_by: Some(TrustedWrittenBy { version, channel }),
-                ..
-            },
-            true,
-        ) => {
-            let channel = channel_name(*channel, true);
-            format!(
-                "此安装包无法读取当前数据\n\n此电脑上的数据已由{channel} {version} 使用，此安装包（{payload}）无法读取，因此未安装。落樱的程序与数据均未改动。如需继续使用这些数据，请安装{channel} {version} 或更高版本。"
-            )
+fn blocked_text(block: &DataBlock, stamp: &str, payload: &str, lang: UiLanguage) -> String {
+    match block {
+        DataBlock::TooNew {
+            written_by: Some(TrustedWrittenBy { version, channel }),
+            ..
+        } => {
+            let channel = channel_name(*channel, lang);
+            match lang {
+                UiLanguage::ZhCn => format!(
+                    "此安装包无法读取当前数据\n\n此电脑上的数据已由{channel} {version} 使用，此安装包（{payload}）无法读取，因此未安装。落樱的程序与数据均未改动。如需继续使用这些数据，请安装{channel} {version} 或更高版本。"
+                ),
+                UiLanguage::EnUs => format!(
+                    "This installer can't read your current data\n\nThe data on this computer has been used by {channel} {version}, which this installer ({payload}) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install {channel} {version} or later."
+                ),
+                UiLanguage::ZhTw => format!(
+                    "此安裝檔無法讀取目前的資料\n\n此電腦上的資料已由{channel} {version} 使用，此安裝檔（{payload}）無法讀取，因此未安裝。落櫻的程式與資料均未變動。如需繼續使用這些資料，請安裝{channel} {version} 或更新的版本。"
+                ),
+            }
         }
-        (
-            DataBlock::TooNew {
-                written_by: Some(TrustedWrittenBy { version, channel }),
-                ..
-            },
-            false,
-        ) => {
-            let channel = channel_name(*channel, false);
-            format!(
-                "This installer can't read your current data\n\nThe data on this PC has been used by {channel} {version}, which this installer ({payload}) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install {channel} {version} or later."
-            )
-        }
-        (
-            DataBlock::TooNew {
-                written_by: None, ..
-            },
-            true,
-        ) => format!(
-            "此安装包无法读取当前数据\n\n此电脑上的数据已由更高版本的落樱使用，此安装包（{payload}）无法读取，因此未安装。落樱的程序与数据均未改动。如需继续使用这些数据，请安装更高版本。"
-        ),
-        (
-            DataBlock::TooNew {
-                written_by: None, ..
-            },
-            false,
-        ) => format!(
-            "This installer can't read your current data\n\nThe data on this PC has been used by a newer Petalfall, which this installer ({payload}) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install a newer version."
-        ),
-        (DataBlock::Unreadable { reason }, true) => format!(
-            "无法解析此电脑上的数据格式记录\n\n{stamp}：{reason}。无法判断此处的数据是否适用于此安装包，因此未安装。落樱的程序与数据均未改动。反馈问题时，请附上此路径与原因。"
-        ),
-        (DataBlock::Unreadable { reason }, false) => format!(
-            "Can't read the data format record on this PC\n\n{stamp}: {reason}. It's unclear whether this installer can use the data here, so nothing was installed and Petalfall's program files and data were left unchanged. Include this path and reason if you report the problem."
-        ),
+        DataBlock::TooNew {
+            written_by: None, ..
+        } => match lang {
+            UiLanguage::ZhCn => format!(
+                "此安装包无法读取当前数据\n\n此电脑上的数据已由更高版本的落樱使用，此安装包（{payload}）无法读取，因此未安装。落樱的程序与数据均未改动。如需继续使用这些数据，请安装更高版本。"
+            ),
+            UiLanguage::EnUs => format!(
+                "This installer can't read your current data\n\nThe data on this computer has been used by a newer Petalfall, which this installer ({payload}) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install a newer version."
+            ),
+            UiLanguage::ZhTw => format!(
+                "此安裝檔無法讀取目前的資料\n\n此電腦上的資料已由較新版本的落櫻使用，此安裝檔（{payload}）無法讀取，因此未安裝。落櫻的程式與資料均未變動。如需繼續使用這些資料，請安裝較新的版本。"
+            ),
+        },
+        DataBlock::Unreadable { reason } => match lang {
+            UiLanguage::ZhCn => format!(
+                "无法解析此电脑上的数据格式记录\n\n{stamp}：{reason}。无法判断此处的数据是否适用于此安装包，因此未安装。落樱的程序与数据均未改动。反馈问题时，请附上此路径与原因。"
+            ),
+            UiLanguage::EnUs => format!(
+                "Can't read the data format record on this computer\n\n{stamp}: {reason}. It's unclear whether this installer can use the data here, so nothing was installed and Petalfall's program files and data were left unchanged. Include this path and reason if you report the problem."
+            ),
+            UiLanguage::ZhTw => format!(
+                "無法解析此電腦上的資料格式記錄\n\n{stamp}：{reason}。無法判斷此處的資料是否適用於此安裝檔，因此未安裝。落櫻的程式與資料均未變動。回報問題時，請附上此路徑與原因。"
+            ),
+        },
     }
 }
 
-fn caption(chinese: bool) -> &'static str {
-    if chinese {
-        "落樱安装程序"
-    } else {
-        "Petalfall Setup"
+fn caption(lang: UiLanguage) -> &'static str {
+    match lang {
+        UiLanguage::ZhCn => "落樱安装程序",
+        UiLanguage::EnUs => "Petalfall Setup",
+        UiLanguage::ZhTw => "落櫻安裝程式",
     }
 }
 
-/// 与前端同一条语言规则：简体、繁体都走中文，其余英文。主语言在 LANGID 的低 10 位。
-fn is_chinese(language: u16) -> bool {
-    language & PRIMARY_LANGUAGE_MASK == SIMPLIFIED_AND_TRADITIONAL_CHINESE
+/// 系统显示语言的 LANGID 对应哪种文案。先换成语言标签（0x0404 是 zh-TW），规则与启动器用同一条；换不出标签按读不到算。
+fn notice_language(langid: u16) -> UiLanguage {
+    let mut tag = [0u16; LANGUAGE_TAG_UNITS];
+    // SAFETY: tag 的长度如实传入，活到调用返回
+    let written = unsafe {
+        LCIDToLocaleName(
+            langid.into(),
+            tag.as_mut_ptr(),
+            LANGUAGE_TAG_UNITS as i32,
+            0,
+        )
+    };
+    // 返回值算上结尾的 0，失败时是 0
+    let tag = (written > 0).then(|| String::from_utf16_lossy(&tag[..written as usize - 1]));
+    UiLanguage::from_system_tag(tag.as_deref())
 }
 
 /// 用系统消息框报告，等用户关掉才返回。
 pub fn alert(notice: &Notice) {
     // SAFETY: 无参数
-    let chinese = is_chinese(unsafe { GetUserDefaultUILanguage() });
-    let text = wide(&notice.text(chinese));
-    let title = wide(caption(chinese));
+    let lang = notice_language(unsafe { GetUserDefaultUILanguage() });
+    let text = wide(&notice.text(lang));
+    let title = wide(caption(lang));
     // SAFETY: 两个字符串都以 0 结尾，活到调用返回。没有父窗口
     unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), notice.style()) };
 }
@@ -991,39 +1034,69 @@ mod tests {
         assert!(process_user(1).is_err());
     }
 
+    /// 地区变体按启动器的规则分简繁：新加坡是简体，香港、澳门与台湾是繁体，其余语言一律英文。
     #[test]
-    fn chinese_covers_every_regional_variant() {
-        for language in [0x0804, 0x0404, 0x0C04, 0x1004, 0x1404] {
-            assert!(is_chinese(language), "{language:#06x}");
-        }
-        for language in [0x0409, 0x0809, 0x0411, 0x0412, 0x0007] {
-            assert!(!is_chinese(language), "{language:#06x}");
+    fn the_display_language_picks_one_of_three_copies() {
+        for (langids, lang) in [
+            (&[0x0804, 0x1004][..], UiLanguage::ZhCn),
+            (&[0x0404, 0x0C04, 0x1404], UiLanguage::ZhTw),
+            (&[0x0409, 0x0809, 0x0411, 0x0412, 0x0007], UiLanguage::EnUs),
+        ] {
+            for langid in langids {
+                assert_eq!(notice_language(*langid), lang, "{langid:#06x}");
+            }
         }
     }
 
     #[test]
     fn notices_speak_the_chosen_language() {
-        assert_eq!(caption(true), "落樱安装程序");
-        assert_eq!(caption(false), "Petalfall Setup");
-        assert!(
-            Notice::IncompletePackage
-                .text(true)
-                .contains("安装包不完整")
-        );
-        assert!(Notice::IncompletePackage.text(false).contains("incomplete"));
-        assert!(Notice::ForeignUser.text(true).contains("另一个账户"));
-        assert!(
-            Notice::ForeignUser
-                .text(false)
-                .contains("different account")
-        );
+        assert_eq!(caption(UiLanguage::ZhCn), "落樱安装程序");
+        assert_eq!(caption(UiLanguage::EnUs), "Petalfall Setup");
+        assert_eq!(caption(UiLanguage::ZhTw), "落櫻安裝程式");
+        for (notice, chinese, english, traditional) in [
+            (
+                Notice::ForeignUser,
+                "安装程序正以另一个账户运行，安装后落樱不会出现在当前账户中。请关闭此提示，直接双击安装包重新打开，不要以管理员身份运行。",
+                "Setup is running under a different account, so Petalfall would be installed for that account, not yours. Close this and open the installer again without running it as administrator.",
+                "安裝程式正以另一個使用者帳戶執行，安裝後落櫻不會出現在目前的帳戶中。請關閉此提示，直接按兩下安裝檔重新開啟，不要以系統管理員身分執行。",
+            ),
+            (
+                Notice::IncompletePackage,
+                "安装包不完整，很可能是下载中断。请重新下载后再打开。",
+                "This installer is incomplete, most likely a cut-off download. Download it again and reopen it.",
+                "安裝檔不完整，很可能是下載中斷所致。請重新下載後再開啟。",
+            ),
+            (
+                Notice::LogUnavailable("os error 5".into()),
+                "安装程序无法继续。请重新打开。错误原文见下方，反馈问题时请附上。\n\n无法打开日志：os error 5",
+                "Setup can't continue. Try opening it again, and include the text below if you report the problem.\n\nCouldn't open the log: os error 5",
+                "安裝程式無法繼續。請重新開啟。錯誤原文見下方，回報問題時請附上。\n\n無法開啟記錄檔：os error 5",
+            ),
+        ] {
+            assert_eq!(notice.text(UiLanguage::ZhCn), chinese);
+            assert_eq!(notice.text(UiLanguage::EnUs), english);
+            assert_eq!(notice.text(UiLanguage::ZhTw), traditional);
+        }
     }
 
     #[test]
     fn a_failure_notice_carries_the_original_text() {
         let notice = Notice::StartFailed("拒绝访问。 (os error 5)".into());
-        assert!(notice.text(true).ends_with("拒绝访问。 (os error 5)"));
-        assert!(notice.text(false).ends_with("拒绝访问。 (os error 5)"));
+        assert!(
+            notice
+                .text(UiLanguage::ZhCn)
+                .ends_with("拒绝访问。 (os error 5)")
+        );
+        assert!(
+            notice
+                .text(UiLanguage::EnUs)
+                .ends_with("拒绝访问。 (os error 5)")
+        );
+        assert!(
+            notice
+                .text(UiLanguage::ZhTw)
+                .ends_with("拒绝访问。 (os error 5)")
+        );
     }
 
     const STAMP: &str = r"D:\游戏\Petalfall\data-format.json";
@@ -1095,26 +1168,33 @@ mod tests {
         let mut notices = vec![
             Notice::ForeignUser,
             Notice::IncompletePackage,
+            Notice::LogUnavailable("x".into()),
             Notice::StartFailed("x".into()),
             Notice::AlreadyRunning,
         ];
         notices.extend(refusals(false));
         notices.extend(refusals(true));
         for notice in &notices {
-            let text = notice.text(true);
+            let text = notice.text(UiLanguage::ZhCn);
             assert!(!text.contains("启动器"), "{text}");
             assert!(!text.contains("卸载"), "{text}");
             assert!(!text.contains("降级"), "{text}");
+            let text = notice.text(UiLanguage::ZhTw);
+            assert!(!text.contains("啟動器"), "{text}");
+            assert!(!text.contains("解除安裝"), "{text}");
+            assert!(!text.contains("降級"), "{text}");
         }
     }
 
     #[test]
     fn failures_are_errors_and_everything_else_is_a_warning() {
         assert_eq!(Notice::IncompletePackage.style(), MB_OK | MB_ICONERROR);
-        assert_eq!(
-            Notice::StartFailed("x".into()).style(),
-            MB_OK | MB_ICONERROR
-        );
+        for notice in [
+            Notice::StartFailed("x".into()),
+            Notice::LogUnavailable("x".into()),
+        ] {
+            assert_eq!(notice.style(), MB_OK | MB_ICONERROR, "{notice:?}");
+        }
         let mut warnings = vec![Notice::ForeignUser];
         warnings.extend(refusals(false));
         warnings.extend(refusals(true));
@@ -1148,24 +1228,32 @@ mod tests {
             assert_eq!(forwarded_notice(&launch_of(args)), None, "{args:?}");
         }
         assert_eq!(
-            Notice::AlreadyRunning.text(true),
+            Notice::AlreadyRunning.text(UiLanguage::ZhCn),
             "已有落樱安装程序正在运行，本次更新未进行。请先关闭该安装程序，再从落樱重新更新。"
         );
         assert_eq!(
-            Notice::AlreadyRunning.text(false),
+            Notice::AlreadyRunning.text(UiLanguage::EnUs),
             "Petalfall Setup is already running, so this update didn't start. Close it, then update again from Petalfall."
+        );
+        assert_eq!(
+            Notice::AlreadyRunning.text(UiLanguage::ZhTw),
+            "已有落櫻安裝程式正在執行，這次更新沒有進行。請先關閉該安裝程式，再從落櫻重新更新。"
         );
     }
 
     #[test]
     fn a_switch_without_a_window_asks_for_webview2() {
         assert_eq!(
-            Notice::NeedsWindow { reopens: false }.text(true),
+            Notice::NeedsWindow { reopens: false }.text(UiLanguage::ZhCn),
             "本次安装需要使用安装程序窗口，但此电脑上的 WebView2 不可用。请先安装或修复 WebView2，再运行此安装包。"
         );
         assert_eq!(
-            Notice::NeedsWindow { reopens: false }.text(false),
-            "This install needs the setup window, but WebView2 isn't working on this PC. Install or repair WebView2, then run this installer again."
+            Notice::NeedsWindow { reopens: false }.text(UiLanguage::EnUs),
+            "This install needs the setup window, but WebView2 isn't working on this computer. Install or repair WebView2, then run this installer again."
+        );
+        assert_eq!(
+            Notice::NeedsWindow { reopens: false }.text(UiLanguage::ZhTw),
+            "這次安裝需要使用安裝程式視窗，但此電腦上的 WebView2 無法使用。請先安裝或修復 WebView2，再執行此安裝檔。"
         );
     }
 
@@ -1177,6 +1265,7 @@ mod tests {
                 Older::SameChannel,
                 "已安装 1.1.0-dev.61，此安装包为版本更早的 1.0.0-beta.5，无法安装。",
                 "1.1.0-dev.61 is installed and this installer is the earlier 1.0.0-beta.5, so it can't go back.",
+                "已安裝 1.1.0-dev.61，此安裝檔為較舊的 1.0.0-beta.5，無法安裝。",
             ),
             (
                 Older::SlowerChannel {
@@ -1185,6 +1274,7 @@ mod tests {
                 },
                 "已安装预览版 1.1.0-dev.61，此安装包为版本更早的测试版 1.0.0-beta.5。自动更新不会以此方式切换通道，因此未安装。如需切换到测试版，请直接运行测试版的安装包。",
                 "Preview 1.1.0-dev.61 is installed and this installer is the earlier Beta 1.0.0-beta.5. Automatic updates don't switch channels this way, so nothing was installed. To move to Beta, run a Beta installer directly.",
+                "已安裝預覽版 1.1.0-dev.61，此安裝檔為較舊的測試版 1.0.0-beta.5。自動更新不會以此方式切換通道，因此未安裝。如需切換至測試版，請直接執行測試版的安裝檔。",
             ),
             (
                 Older::FasterChannel {
@@ -1193,16 +1283,19 @@ mod tests {
                 },
                 "已安装正式版 1.1.0-dev.61，此安装包为版本更早的预览版 1.0.0-beta.5，无法以此方式切换。如需切换到预览版，请在落樱的「设置 · 关于」中将更新通道设为预览版。预览版发布比 1.1.0-dev.61 更新的版本后将自动安装。",
                 "Stable 1.1.0-dev.61 is installed and this installer is the earlier Preview 1.0.0-beta.5, so it can't switch this way. To move to Preview, choose Preview as the update channel in Petalfall's Settings, About; it installs once Preview has a version newer than 1.1.0-dev.61.",
+                "已安裝正式版 1.1.0-dev.61，此安裝檔為較舊的預覽版 1.0.0-beta.5，無法以此方式切換。如需切換至預覽版，請在落櫻的「設定 · 關於」中將更新通道設為預覽版。預覽版發布比 1.1.0-dev.61 新的版本後將自動安裝。",
             ),
             (
                 Older::UnknownChannel,
                 "已安装 1.1.0-dev.61，此安装包为 1.0.0-beta.5，无法安装更早的版本。",
                 "1.1.0-dev.61 is installed and this installer is 1.0.0-beta.5, so it can't go back.",
+                "已安裝 1.1.0-dev.61，此安裝檔為 1.0.0-beta.5，無法安裝較舊的版本。",
             ),
         ];
-        for (older, chinese, english) in cases {
-            assert_eq!(newer(older, false).text(true), chinese);
-            assert_eq!(newer(older, false).text(false), english);
+        for (older, chinese, english, traditional) in cases {
+            assert_eq!(newer(older, false).text(UiLanguage::ZhCn), chinese);
+            assert_eq!(newer(older, false).text(UiLanguage::EnUs), english);
+            assert_eq!(newer(older, false).text(UiLanguage::ZhTw), traditional);
         }
     }
 
@@ -1211,12 +1304,16 @@ mod tests {
         let notice = blocked(too_new_by("1.1.0-dev.57"), false);
 
         assert_eq!(
-            notice.text(true),
+            notice.text(UiLanguage::ZhCn),
             "此安装包无法读取当前数据\n\n此电脑上的数据已由预览版 1.1.0-dev.57 使用，此安装包（1.0.0-dev.55）无法读取，因此未安装。落樱的程序与数据均未改动。如需继续使用这些数据，请安装预览版 1.1.0-dev.57 或更高版本。"
         );
         assert_eq!(
-            notice.text(false),
-            "This installer can't read your current data\n\nThe data on this PC has been used by Preview 1.1.0-dev.57, which this installer (1.0.0-dev.55) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install Preview 1.1.0-dev.57 or later."
+            notice.text(UiLanguage::EnUs),
+            "This installer can't read your current data\n\nThe data on this computer has been used by Preview 1.1.0-dev.57, which this installer (1.0.0-dev.55) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install Preview 1.1.0-dev.57 or later."
+        );
+        assert_eq!(
+            notice.text(UiLanguage::ZhTw),
+            "此安裝檔無法讀取目前的資料\n\n此電腦上的資料已由預覽版 1.1.0-dev.57 使用，此安裝檔（1.0.0-dev.55）無法讀取，因此未安裝。落櫻的程式與資料均未變動。如需繼續使用這些資料，請安裝預覽版 1.1.0-dev.57 或更新的版本。"
         );
     }
 
@@ -1226,12 +1323,16 @@ mod tests {
         let notice = blocked(too_new_by("9.9.9-evil"), false);
 
         assert_eq!(
-            notice.text(true),
+            notice.text(UiLanguage::ZhCn),
             "此安装包无法读取当前数据\n\n此电脑上的数据已由更高版本的落樱使用，此安装包（1.0.0-dev.55）无法读取，因此未安装。落樱的程序与数据均未改动。如需继续使用这些数据，请安装更高版本。"
         );
         assert_eq!(
-            notice.text(false),
-            "This installer can't read your current data\n\nThe data on this PC has been used by a newer Petalfall, which this installer (1.0.0-dev.55) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install a newer version."
+            notice.text(UiLanguage::EnUs),
+            "This installer can't read your current data\n\nThe data on this computer has been used by a newer Petalfall, which this installer (1.0.0-dev.55) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install a newer version."
+        );
+        assert_eq!(
+            notice.text(UiLanguage::ZhTw),
+            "此安裝檔無法讀取目前的資料\n\n此電腦上的資料已由較新版本的落櫻使用，此安裝檔（1.0.0-dev.55）無法讀取，因此未安裝。落櫻的程式與資料均未變動。如需繼續使用這些資料，請安裝較新的版本。"
         );
     }
 
@@ -1245,15 +1346,21 @@ mod tests {
         );
 
         assert_eq!(
-            notice.text(true),
+            notice.text(UiLanguage::ZhCn),
             format!(
                 "无法解析此电脑上的数据格式记录\n\n{STAMP}：缺 data_format。无法判断此处的数据是否适用于此安装包，因此未安装。落樱的程序与数据均未改动。反馈问题时，请附上此路径与原因。"
             )
         );
         assert_eq!(
-            notice.text(false),
+            notice.text(UiLanguage::EnUs),
             format!(
-                "Can't read the data format record on this PC\n\n{STAMP}: 缺 data_format. It's unclear whether this installer can use the data here, so nothing was installed and Petalfall's program files and data were left unchanged. Include this path and reason if you report the problem."
+                "Can't read the data format record on this computer\n\n{STAMP}: 缺 data_format. It's unclear whether this installer can use the data here, so nothing was installed and Petalfall's program files and data were left unchanged. Include this path and reason if you report the problem."
+            )
+        );
+        assert_eq!(
+            notice.text(UiLanguage::ZhTw),
+            format!(
+                "無法解析此電腦上的資料格式記錄\n\n{STAMP}：缺 data_format。無法判斷此處的資料是否適用於此安裝檔，因此未安裝。落櫻的程式與資料均未變動。回報問題時，請附上此路徑與原因。"
             )
         );
     }
@@ -1263,17 +1370,30 @@ mod tests {
     fn a_refusal_in_update_mode_says_petalfall_will_reopen() {
         for (quiet, loud) in refusals(false).iter().zip(refusals(true).iter()) {
             assert_eq!(
-                loud.text(true),
-                format!("{}\n\n关闭此提示后将重新打开落樱。", quiet.text(true))
-            );
-            assert_eq!(
-                loud.text(false),
+                loud.text(UiLanguage::ZhCn),
                 format!(
-                    "{}\n\nPetalfall will reopen after you close this message.",
-                    quiet.text(false)
+                    "{}\n\n关闭此提示后将重新打开落樱。",
+                    quiet.text(UiLanguage::ZhCn)
                 )
             );
-            assert!(!quiet.text(true).contains("重新打开落樱"), "{quiet:?}");
+            assert_eq!(
+                loud.text(UiLanguage::EnUs),
+                format!(
+                    "{}\n\nPetalfall will reopen after you close this message.",
+                    quiet.text(UiLanguage::EnUs)
+                )
+            );
+            assert_eq!(
+                loud.text(UiLanguage::ZhTw),
+                format!(
+                    "{}\n\n關閉此提示後將重新開啟落櫻。",
+                    quiet.text(UiLanguage::ZhTw)
+                )
+            );
+            assert!(
+                !quiet.text(UiLanguage::ZhCn).contains("重新打开落樱"),
+                "{quiet:?}"
+            );
         }
     }
 

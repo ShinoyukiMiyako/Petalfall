@@ -552,7 +552,7 @@ fn log_data_dir() {
 
 #[cfg(test)]
 mod tests {
-    use petalfall_base::brand::{APP_NAME, APP_NAME_EN, APP_SLUG};
+    use petalfall_base::brand::{APP_NAME, APP_NAME_EN, APP_NAME_ZH_TW, APP_SLUG};
 
     pub(crate) use log_capture::Captured;
 
@@ -694,6 +694,7 @@ mod tests {
         for (name, value) in [
             ("APP_NAME", APP_NAME),
             ("APP_NAME_EN", APP_NAME_EN),
+            ("APP_NAME_ZH_TW", APP_NAME_ZH_TW),
             ("APP_SLUG", APP_SLUG),
         ] {
             let decl = format!("export const {name} = \"{value}\";");
