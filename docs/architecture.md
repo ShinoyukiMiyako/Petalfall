@@ -280,6 +280,8 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 前端：「更换皮肤」弹窗在皮肤区下方挂披风区（`pages/accounts/CapeSection.tsx`），披风与皮肤各自生效，不绑在同一次确认里。正版列出拥有的披风（`art/skin/CapeSwatch.tsx` 画的正面小图加名字，当前那件标出）和「不显示披风」，点一项发一次 `set_cape`；列表由 `state/queries/capes.ts` 的 `useOwnedCapes` 读，键 `capes:<uuid>`。外置按 `skin_upload_options` 的 `cape` 决定：不许时整区置灰并写明原因；许时给「选择图片」（`FILE_KINDS.cape`，弹窗的文件拖放归皮肤，披风只走选择）、草稿小图、「上传披风」与要二次确认的「清除披风」。账户类错误的分流与 429 冷却的显示同换皮肤。
 
+换皮肤、换披风、读披风列表与读 `skin_upload_options` 遇到 `ServiceUnavailable` 时，界面写的是「皮肤服务暂时不可用」：这个错误码与登录共用，后端原文说的是登录服务，所以由 `state/skin-change.ts` 与 `state/queries/capes.ts` 经 `state/errors.ts` 的 `asSkinServiceError` 记下是这一类操作，`describeError` 据此取句。错误码、原文与 `detail` 不变，「复制错误信息」里仍是后端原文。
+
 立绘（`AccountFigure`，账户页舞台与主页问候卡）画披风，头像（`AccountAvatar`）不画，也不请求 `/cape/`；人偶身上不画披风。披风是身后一个 10 × 16 × 1 的盒子，按 64 × 32 的披风图取 UV。它垂直挂着，不画游戏里静止时约 6 度的后倾，并比游戏里往后挪 0.25 像素让开外层衣服：这样 z = -2.25 这个平面恰好把披风与身体、四肢分开，看到背面时披风画在身体与四肢之后、头之前，否则最先画，不用逐面排序。披风位图与皮肤一起落定，只交叉淡化一次；取不到或不是 64 × 32 时不画，同一地址只告警一次。
 
 ### 安装、补全与启动的约定

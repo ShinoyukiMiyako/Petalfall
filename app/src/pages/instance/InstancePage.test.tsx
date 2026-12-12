@@ -3561,7 +3561,7 @@ describe("实例详情：Mod 管理", () => {
 
   it("搜索不分大小写，没有结果时给清除筛选", async () => {
     await open("mods");
-    const search = document.querySelector<HTMLInputElement>('input[placeholder="搜索名称、作者或文件名"]');
+    const search = document.querySelector<HTMLInputElement>('input[placeholder="名称、作者或文件"]');
     if (search === null) throw new Error("没有搜索框");
     typeInto(search, "FABRIC");
     // 筛掉的行还在淡出，已经标了 inert，不算表格的行

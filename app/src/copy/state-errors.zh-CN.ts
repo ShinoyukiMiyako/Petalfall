@@ -15,6 +15,8 @@ export const STATE_ERROR_COPY = {
   /** 往几个实例装同一个 Mod 或资源，不止一个没排上：逐个写明实例与原因。 */
   enqueueFailed: (failures: readonly { instance: string; reason: string }[]) =>
     `${failures.length} 个实例无法加入下载队列：${failures.map((f) => `「${f.instance}」${f.reason}`).join("；")}`,
+  /** 换皮肤、换披风、读披风列表遇到服务器故障；后端的原文与登录共用，说的是登录服务。 */
+  skinServiceDown: "皮肤服务暂时不可用，请稍后重试",
   /** 自动备份失败的通知上「复制错误原文」的一行。 */
   autoBackupRaw: (world: string, message: string) => `${world}：${message}`,
 } as const;

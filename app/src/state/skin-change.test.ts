@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcError } from "../ipc/errors";
 import type { SkinChangeDto } from "../ipc/skins";
 import { render } from "../test/dom";
+import { describeError, errorDetail } from "./errors";
 import { resources } from "./resource";
 import { changeSkin, rateLimitedUntil, SKIN_COOLDOWN_DEFAULT_MS, skinFileRejectionOf, useSkinChanging, useSkinCooldownUntil } from "./skin-change";
 
@@ -125,6 +126,14 @@ describe("换皮肤", () => {
     expect(skins.hanami).toHaveBeenCalledTimes(1);
     expect(seen.at(-1)).toEqual(new Set());
     skins.off();
+  });
+
+  it("服务器故障：正文说皮肤服务，错误码与后端原文照留在「复制错误信息」里", async () => {
+    const done = changeSkin(HANAMI, { kind: "reset" });
+    ipc.pending[0].reject(new IpcError("ServiceUnavailable", "登录服务暂时不可用（恢复默认皮肤：HTTP 503）", { step: "恢复默认皮肤", status: 503 }));
+    const error = await done.catch((e: unknown) => e);
+    expect(describeError(error)).toBe("皮肤服务暂时不可用，请稍后重试");
+    expect(errorDetail(error)).toBe('IpcError(ServiceUnavailable): 登录服务暂时不可用（恢复默认皮肤：HTTP 503）\n详情：{"step":"恢复默认皮肤","status":503}');
   });
 
   it("同一账户叠着换两次时，先结束的那次不把它移出集合", async () => {

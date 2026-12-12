@@ -380,9 +380,9 @@ describe("更换皮肤弹窗：结局", () => {
     });
     await flush();
     expect(skinDialogOpen()).toBe(false);
-    reply.reject(new IpcError("ServiceUnavailable", "皮肤服务暂时不可用"));
+    reply.reject(new IpcError("ServiceUnavailable", "登录服务暂时不可用（更换皮肤：HTTP 503）", { step: "更换皮肤", status: 503 }));
     await flush();
-    expect(toasts()).toEqual([["error", "无法更换皮肤", "皮肤服务暂时不可用"]]);
+    expect(toasts()).toEqual([["error", "无法更换皮肤", "皮肤服务暂时不可用，请稍后重试"]]);
     expect(error).toHaveBeenCalledTimes(1);
   });
 });
@@ -563,9 +563,9 @@ describe("更换皮肤弹窗：换好之后的通知", () => {
 
   it("换回失败：外层按「无法换回上一张皮肤」报错", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    await uploadWith(changedWith({ kind: "skin", key: PREV, model: "wide" }), new IpcError("ServiceUnavailable", "皮肤服务暂时不可用"));
+    await uploadWith(changedWith({ kind: "skin", key: PREV, model: "wide" }), new IpcError("ServiceUnavailable", "登录服务暂时不可用（更换皮肤：HTTP 503）", { step: "更换皮肤", status: 503 }));
     await runAction(onlyToast());
-    expect(toasts()).toEqual([["error", "无法换回上一张皮肤", "皮肤服务暂时不可用"]]);
+    expect(toasts()).toEqual([["error", "无法换回上一张皮肤", "皮肤服务暂时不可用，请稍后重试"]]);
     expect(error).toHaveBeenCalledTimes(1);
   });
 

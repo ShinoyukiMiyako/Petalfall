@@ -18,5 +18,6 @@ export const STATE_ERROR_COPY = {
   cancelTimeout: (instance, count) => `${count} ${count === 1 ? "task" : "tasks"} for “${instance}” couldn't be canceled in time`,
   enqueueFailed: (failures) =>
     `${failures.length} ${failures.length === 1 ? "instance" : "instances"} couldn't be added to the download queue. ${failures.map((f) => `“${f.instance}”: ${listed(f.reason)}`).join("; ")}`,
+  skinServiceDown: "The skin service is temporarily unavailable. Try again later",
   autoBackupRaw: (world, message) => `${world}: ${message}`,
 } satisfies Copy<typeof zh.STATE_ERROR_COPY>;

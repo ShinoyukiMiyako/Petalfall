@@ -311,16 +311,17 @@ describe("披风区：正版账户", () => {
     expect(tileButtons()).toEqual([]);
   });
 
-  it("读列表失败：写原因与后端原文，重试后列出", async () => {
+  it("读列表遇到服务器故障：说的是皮肤服务，不是登录服务；重试后列出", async () => {
     let fails = true;
     capes.listOwnedCapes.mockImplementation(async () => {
-      if (fails) throw new IpcError("ServiceUnavailable", "Minecraft 服务暂时不可用");
+      if (fails) throw new IpcError("ServiceUnavailable", "登录服务暂时不可用（获取游戏档案：HTTP 503）", { step: "获取游戏档案", status: 503 });
       return owned;
     });
     await mount();
     await openFromSpotlight();
     expect(capeArea().textContent).toContain("无法读取此账户的披风");
-    expect(capeArea().textContent).toContain("Minecraft 服务暂时不可用");
+    expect(capeArea().textContent).toContain("皮肤服务暂时不可用，请稍后重试");
+    expect(capeArea().textContent).not.toContain("登录服务");
     fails = false;
     await click(buttonIn(capeArea(), "重试"));
     expect(tiles().map(([text]) => text)).toEqual(["Migrator", "未命名披风", "不显示披风"]);

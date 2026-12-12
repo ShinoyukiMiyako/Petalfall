@@ -689,7 +689,7 @@ describe("工具条不随数据到达变宽", () => {
 
   it("吸顶容器常驻：工具条与批量条互换时容器不重挂，从透明淡入的只有里面那一行", async () => {
     await open();
-    const search = document.querySelector<HTMLInputElement>('input[placeholder="搜索名称、作者或文件名"]');
+    const search = document.querySelector<HTMLInputElement>('input[placeholder="名称、作者或文件"]');
     const holder = search?.closest('[class*="toolbarRow"]')?.parentElement;
     if (holder === null || holder === undefined) throw new Error("工具条不在吸顶容器里");
     click(find("checkbox", "选择 Sodium"));
@@ -706,7 +706,7 @@ describe("工具条不随数据到达变宽", () => {
 describe("摘要行与锁定横幅的出入场", () => {
   const RUNNING = "游戏正在运行，Mod 文件被占用。结束游戏后才能启用、停用、更新或移除。";
   const stack = (): HTMLElement => {
-    const holder = document.querySelector('input[placeholder="搜索名称、作者或文件名"]')?.closest('[class*="toolbarRow"]')?.parentElement?.parentElement;
+    const holder = document.querySelector('input[placeholder="名称、作者或文件"]')?.closest('[class*="toolbarRow"]')?.parentElement?.parentElement;
     if (holder === null || holder === undefined) throw new Error("没有 Mod 页的竖排栈");
     return holder as HTMLElement;
   };
@@ -1290,14 +1290,14 @@ describe("批量操作", () => {
     click(find("checkbox", "选择 Sodium"));
     click(find("checkbox", "选择 Handmade"));
     expect(textOf(document.body)).toContain("已选 2 个");
-    expect(document.querySelector('input[placeholder="搜索名称、作者或文件名"]')).toBeNull();
+    expect(document.querySelector('input[placeholder="名称、作者或文件"]')).toBeNull();
 
     click(button("停用"));
     await flush();
     expect(callsOf(ipc, "set_mods_enabled")).toEqual([{ versionId: ID, fileNames: ["handmade.jar", "sodium.jar"], enabled: false }]);
     expect(toasts()).toContainEqual(["info", "已停用 2 个 Mod", "文件名后已添加 .disabled"]);
     expect(textOf(document.body)).not.toContain("已选");
-    expect(document.querySelector('input[placeholder="搜索名称、作者或文件名"]')).not.toBeNull();
+    expect(document.querySelector('input[placeholder="名称、作者或文件"]')).not.toBeNull();
   });
 
   it("表头三态：选一行为半选，点表头选中列出的全部，再点全部取消；「取消选择」换回工具条", async () => {
@@ -1320,7 +1320,7 @@ describe("批量操作", () => {
 
   it("批量条在焦点还在条内时换回工具条：焦点落到同一位置的搜索框，不掉回页面开头", async () => {
     await open();
-    const search = () => document.querySelector<HTMLInputElement>('input[placeholder="搜索名称、作者或文件名"]');
+    const search = () => document.querySelector<HTMLInputElement>('input[placeholder="名称、作者或文件"]');
 
     click(find("checkbox", "选择 Iris"));
     const clear = button("取消选择");
@@ -1366,7 +1366,7 @@ describe("批量操作", () => {
 
   it("选择随搜索剪枝：搜到的行里勾选，表头全选只作用于列出的行", async () => {
     await open();
-    const search = document.querySelector<HTMLInputElement>('input[placeholder="搜索名称、作者或文件名"]');
+    const search = document.querySelector<HTMLInputElement>('input[placeholder="名称、作者或文件"]');
     if (search === null) throw new Error("没有搜索框");
     typeInto(search, "i");
     expect(gridNames()).toEqual(["Fabric API", "Iris", "Sodium"]);

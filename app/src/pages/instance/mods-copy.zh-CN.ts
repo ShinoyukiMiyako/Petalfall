@@ -7,7 +7,7 @@ import { APP_NAME } from "../../lib/app-info";
 // ---------------------------------------------------------------- Mod 管理
 
 export const MODS_COPY = {
-  search: "搜索名称、作者或文件名",
+  search: "名称、作者或文件",
   filterLabel: "按状态筛选",
   all: "全部",
   enabled: "已启用",

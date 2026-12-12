@@ -77,7 +77,7 @@ export const CRASH_PAGE_COPY = {
   fixesSubtitle: "按线索推荐，改动均可随时改回",
   undo: "撤销",
   compareLog: "对照完整日志",
-  compareLogNote: "线索不足时，崩溃前的警告中往往能找到更早的源头。",
+  compareLogNote: "线索不足时，崩溃前的警告常能找到更早的源头。",
   open: "打开",
   switchJava: (major: number) => `切换到 Java ${major}`,
   downloadJava: (major: number) => `下载 Java ${major}`,
@@ -116,12 +116,12 @@ export const CRASH_PAGE_COPY = {
   renameInstance: "重命名实例",
   changeGameDirNote: "游戏目录路径中包含中文或特殊字符",
   driverSteps: "查看处理办法",
-  driverNote: "无法自动修复，请按以下三步排查",
+  driverNote: "无法自动修复，请按以下步骤排查",
   driverStep1: "到显卡厂商官网更新驱动",
   driverStep2: "打开 Windows 图形设置（Windows 10：设置 → 系统 → 显示 → 图形设置；Windows 11：设置 → 系统 → 屏幕 → 显示卡），将 java.exe 设为「高性能」",
   copyJava: "复制 java.exe 路径",
   switchGpu: "改用独立显卡",
-  // 副标题单行截断，显卡名字太长放不下，写进完成后的通知里
+  // 显卡名字很长，写进说明会多占好几行，留到完成后的通知里写
   gpuNote: "游戏可能运行在核显上",
   gpuDone: "已改用独立显卡，下次启动生效",
   gpuToast: "已改用独立显卡",
@@ -150,7 +150,7 @@ export const CRASH_PAGE_COPY = {
 /** 崩溃页「排查是哪个 Mod」卡：在实例副本上分批停用 Mod、反复试跑，找出引起启动崩溃的最小一组 Mod。 */
 export const BISECT_COPY = {
   title: "排查是哪个 Mod",
-  subtitle: "在实例副本上分批停用 Mod 并反复试跑，原实例不受影响",
+  subtitle: "在副本上分批停用 Mod 试跑，原实例不受影响",
 
   // ---- 开始前
   intro: "逐批停用 Mod 并反复启动副本，找出引起本次启动崩溃的最小一组 Mod。",

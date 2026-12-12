@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fileUnavailableText } from "../copy/pack-source";
 import { IpcError } from "../ipc/errors";
 import { APP_NAME_EN } from "../lib/app-info";
-import { describeError, describeErrorRecord, errorDetail, errorRecordText, errorRecordWithCauses, errorText, itemFailureReason } from "./errors";
+import { asSkinServiceError, describeError, describeErrorRecord, errorDetail, errorRecordText, errorRecordWithCauses, errorText, itemFailureReason } from "./errors";
 
 describe("通知正文与原位正文", () => {
   it("同一句译文，状态码写在句子里，不再用全角括号附在末尾；内嵌的错误记录同理", () => {
@@ -12,6 +12,12 @@ describe("通知正文与原位正文", () => {
     for (const text of [describeError(error), errorText(error), describeErrorRecord(record), errorRecordText(record)]) {
       expect(text).toBe("The download failed. The server returned HTTP 503.");
     }
+  });
+
+  it("同一个服务故障码，皮肤与披风的请求说皮肤服务，其余说登录服务", () => {
+    const error = new IpcError("ServiceUnavailable", "登录服务暂时不可用（获取游戏档案：HTTP 503）", { step: "获取游戏档案", status: 503 });
+    expect(describeError(asSkinServiceError(error))).toBe("The skin service is temporarily unavailable. Try again later");
+    expect(describeError(error)).toBe("The sign-in service is temporarily unavailable (HTTP 503).");
   });
 
   it("XErr 写在句子里", () => {
