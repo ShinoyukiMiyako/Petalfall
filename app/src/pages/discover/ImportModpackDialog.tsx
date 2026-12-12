@@ -18,7 +18,7 @@ import { fade, tabPanel } from "../../lib/motion";
 import { useMounted } from "../../lib/useMounted";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { errorRecord } from "../../state/errors";
+import { errorRecord, errorText } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useModpackPreview, type ModpackPreviewDto } from "../../state/queries/discover";
 import type { PackModDto } from "../../state/store";
@@ -48,7 +48,7 @@ function compressionEntry(error: unknown): string {
   return entry;
 }
 
-/** 读取失败的原因：能归类的给统一说法，其余用后端原文。 */
+/** 读取失败的原因：能归类的给统一说法，其余按错误正文给。 */
 export function previewErrorText(error: unknown): string {
   const record = errorRecord(error);
   switch (record.code) {
@@ -57,7 +57,7 @@ export function previewErrorText(error: unknown): string {
     case "modpack_manifest_missing":
       return IMPORT_COPY.errorManifestMissing;
     case "modpack_manifest_invalid":
-      return IMPORT_COPY.errorManifestInvalid(record.message);
+      return IMPORT_COPY.errorManifestInvalid(errorText(error));
     case "modpack_corrupt":
       return IMPORT_COPY.errorCorrupt;
     case "modpack_unsupported_compression":
@@ -70,7 +70,7 @@ export function previewErrorText(error: unknown): string {
     case "network_failed":
       return IMPORT_COPY.errorNetwork;
     default:
-      return record.message;
+      return errorText(error);
   }
 }
 

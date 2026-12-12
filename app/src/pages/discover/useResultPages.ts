@@ -4,7 +4,8 @@
 import { useState } from "react";
 import { invalidate } from "../../state/resource";
 import { useSearch, type SearchArgs, type SearchEntry, type SearchResultDto } from "../../state/queries/discover";
-import { PLATFORM_LABEL } from "./copy";
+import { errorRecordText } from "../../state/errors";
+import { PLATFORM_LABEL, SEARCH_COPY } from "./copy";
 import { appendHits, MAX_RESULTS, searchKey, stalledPage } from "./model";
 
 export interface PagesState {
@@ -42,9 +43,14 @@ function firstPage(base: SearchArgs): SearchArgs {
   return { ...base, cursor: null };
 }
 
-/** 原地踏步的一页没有自己的错误对象：拿平台给的失败原因拼一个，下一页失败的那一行照常写出原文。 */
+/** 一页里各平台的失败原因，每个平台一行。 */
+export function platformFailures(page: SearchResultDto): string {
+  return page.errors.map((e) => SEARCH_COPY.platformFailed(PLATFORM_LABEL[e.platform], errorRecordText(e))).join("\n");
+}
+
+/** 原地踏步的一页没有自己的错误对象：拿平台给的失败原因拼一个，下一页失败的那一行照常写出原因。 */
 function stalledError(page: SearchResultDto): Error {
-  return new Error(page.errors.map((e) => `${PLATFORM_LABEL[e.platform]}：${e.message}`).join("\n"));
+  return new Error(platformFailures(page));
 }
 
 export function useResultPages(base: SearchArgs, restored: PagesState | null): ResultPages {

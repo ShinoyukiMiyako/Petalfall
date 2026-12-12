@@ -72,8 +72,8 @@ export interface SearchResultDto {
   hits: SearchEntry[];
   /** 参与平台报告的总数之和（合并前计数，界面写「约」）。 */
   total: number;
-  /** 部分平台失败时，其余平台的结果照常返回，失败原因在这里。 */
-  errors: { platform: PlatformId; message: string }[];
+  /** 部分平台失败时，其余平台的结果照常返回，失败原因在这里：码、正文与细节同命令错误。 */
+  errors: { platform: PlatformId; code: string; message: string; detail?: unknown }[];
   skipped: SkippedPlatform[];
   /** 下一页游标；null 表示到底。 */
   next_cursor: SearchCursor | null;

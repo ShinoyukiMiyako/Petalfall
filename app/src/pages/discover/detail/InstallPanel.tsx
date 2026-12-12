@@ -13,6 +13,7 @@ import { useReflow } from "../../../lib/reflow";
 import { cx } from "../../../lib/util";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
+import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import {
   useInstallPlan,
@@ -366,13 +367,13 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   // 会先试着直接下载的说明不挡安装，排在它们之后；没有实例时列表本来就是空的
   const notices: PanelNotice[] = [];
   if (matches.status === "error") {
-    notices.push({ key: "matches-failed", tone: "danger", text: INSTALL_COPY.matchesFailed, reason: matches.error.message, action: { label: SEARCH_COPY.retry, run: matches.reload } });
+    notices.push({ key: "matches-failed", tone: "danger", text: INSTALL_COPY.matchesFailed, reason: errorText(matches.error), action: { label: SEARCH_COPY.retry, run: matches.reload } });
   }
   if (blockedByAuthor) {
     notices.push({ key: "blocked", tone: "warn", text: INSTALL_COPY.blocked, reason: null, action: openWeb });
   }
   if (type === "shader" && iris !== null && iris.status === "error" && iris.error !== null) {
-    notices.push({ key: "iris-failed", tone: "warn", text: INSTALL_COPY.irisFailed, reason: iris.error.message, action: { label: SEARCH_COPY.retry, run: iris.reload } });
+    notices.push({ key: "iris-failed", tone: "warn", text: INSTALL_COPY.irisFailed, reason: errorText(iris.error), action: { label: SEARCH_COPY.retry, run: iris.reload } });
   }
   if (!detail.distribution_allowed && restrictedDownloads) {
     notices.push({ key: "restricted", tone: "info", text: INSTALL_COPY.blockedAutoTry, reason: null, action: openWeb });
@@ -471,7 +472,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
                       <Select<string>
                         size="sm"
                         block
-                        ariaLabel={`${row.instance.name}：${INSTALL_COPY.worldSelect}`}
+                        ariaLabel={INSTALL_COPY.worldSelect(row.instance.name)}
                         value={world}
                         onChange={(dir) => setWorldChoice((prev) => new Map(prev).set(row.instance.id, dir))}
                         options={w.worlds.map((item) => ({ value: item.dir_name, label: item.name === null ? item.dir_name : item.name, hint: item.name === null ? undefined : item.dir_name }))}
@@ -550,7 +551,7 @@ function TargetItem({ row, checked, onToggle }: { row: TargetRow; checked: boole
             checked={checked}
             onChange={onToggle}
             disabled={!verdict.selectable}
-            ariaLabel={`${instance.name}，${label}${verdict.reason === null ? "" : `，${verdict.reason}`}`}
+            ariaLabel={INSTALL_COPY.targetLabel(instance.name, label, verdict.reason)}
           />
           <InstanceAvatar instance={instance} size={32} />
         </span>
@@ -687,7 +688,7 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled
             <Checkbox
               checked={optional.includes(dep.project_id)}
               onChange={(next) => onToggleOptional(dep.project_id, next)}
-              ariaLabel={`${row.instance.name}：${INSTALL_COPY.optionalPick(name)}`}
+              ariaLabel={INSTALL_COPY.optionalPick(row.instance.name, name)}
             />
           </span>
           <span className={styles.previewName}>{name}</span>
@@ -749,7 +750,7 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled
           return (
             <Callout tone="danger" fullText action={<Button size="sm" variant="ghost" onClick={plan.reload}>{SEARCH_COPY.retry}</Button>}>
               <span className={styles.errorTitle}>{INSTALL_COPY.planFailed}</span>
-              <span className={styles.errorText}>{plan.error.message}</span>
+              <span className={styles.errorText}>{errorText(plan.error)}</span>
             </Callout>
           );
         }}
