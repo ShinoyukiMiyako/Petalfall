@@ -525,6 +525,12 @@ fn unrecognized_keys<S: DeserializeOwned>(
     }
 }
 
+/// 系统显示语言对应的界面语言，不看用户选过什么。给读配置之前就要显示文字的场合用：数据目录的关卡拦下启动时，
+/// `config.json` 还不能读。读过配置之后一律用 [`Petalfall::ui_language`]。
+pub fn system_ui_language() -> UiLanguage {
+    UiLanguage::from_system_tag(sys_locale::get_locale().as_deref())
+}
+
 impl Petalfall {
     /// 本次生效的界面语言：选过的照用，没选过按系统显示语言推出。
     pub fn ui_language(&self) -> UiLanguage {
