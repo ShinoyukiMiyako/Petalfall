@@ -8,6 +8,7 @@ import { Icon, type IconName } from "../art/Icon";
 import { fade, springs } from "../lib/motion";
 import { useMounted } from "../lib/useMounted";
 import { cssVars, cx } from "../lib/util";
+import { READOUT_COPY } from "./copy";
 import { assertRadioCount, useGroupName } from "./RadioGroup";
 import { useRovingGroup } from "./roving";
 import styles from "./SegmentedControl.module.css";
@@ -82,7 +83,7 @@ export function SegmentedControl<T extends string>({ value, onChange, options, s
             type="button"
             role="radio"
             aria-checked={checked}
-            aria-label={option.count === undefined || option.count === null ? undefined : `${option.label}，${option.count} 个`}
+            aria-label={option.count === undefined || option.count === null ? undefined : READOUT_COPY.segment(option.label, option.count)}
             disabled={disabled || option.disabled === true}
             tabIndex={roving.tabIndexOf(i)}
             className={styles.item}

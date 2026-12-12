@@ -13,6 +13,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Icon, type IconName } from "../art/Icon";
 import { cx, isImeComposing } from "../lib/util";
+import { SELECT_COPY } from "./copy";
 import { mergeDescribedBy, useFieldControl } from "./Field";
 import { Popover, usePopoverInitialFocus } from "./Popover";
 import styles from "./Select.module.css";
@@ -58,10 +59,10 @@ export interface SelectProps<T extends string> {
 
 /** 超过这个数量的选项在列表顶部给过滤框。 */
 export const SELECT_FILTER_THRESHOLD = 12;
-export const SELECT_PLACEHOLDER = "选择";
-export const SELECT_EMPTY_COPY = "暂无匹配项";
-export const SELECT_FILTER_LABEL = "筛选选项";
-export const SELECT_FILTER_PLACEHOLDER = "筛选";
+export const SELECT_PLACEHOLDER = SELECT_COPY.placeholder;
+export const SELECT_EMPTY_COPY = SELECT_COPY.empty;
+export const SELECT_FILTER_LABEL = SELECT_COPY.filterLabel;
+export const SELECT_FILTER_PLACEHOLDER = SELECT_COPY.filterPlaceholder;
 
 /**
  * 触发器预留宽度时最多叠放的候选数。游戏版本这类下拉有几百个选项，每个都放一个隐藏节点的话，

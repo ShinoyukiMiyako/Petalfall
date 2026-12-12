@@ -8,6 +8,7 @@ import { useReflow } from "../lib/reflow";
 import { cx } from "../lib/util";
 import { Appear } from "./Appear";
 import { Callout } from "./Callout";
+import { MEMORY_COPY } from "./copy";
 import styles from "./MemorySlider.module.css";
 import { Skeleton } from "./Skeleton";
 import { Slider, type SliderMark } from "./Slider";
@@ -17,7 +18,7 @@ export const MEMORY_STEP_MB = 512;
 /** 刻度候选（GB）。 */
 export const MEMORY_MARKS_GB = [2, 4, 8, 16, 32, 64] as const;
 
-export const MEMORY_WARN_COPY = "超过物理内存一半，系统与浏览器可能因内存不足而卡顿";
+export const MEMORY_WARN_COPY = MEMORY_COPY.overHalf;
 
 /** 滑杆上限：物理内存向下取整到 512 MB。 */
 export function memoryMaxMb(totalMb: number): number {
@@ -37,7 +38,7 @@ export function memoryMarks(maxMb: number): SliderMark[] {
  * 拖动时位数在 1 到 3 位之间变化也不推动后面的补充说明。
  */
 export function memoryShare(valueMb: number, totalMb: number): { lead: string; percent: string; tail: string } {
-  return { lead: "占系统内存 ", percent: String(Math.round((valueMb / totalMb) * 100)), tail: `%（共 ${formatMemory(totalMb)}）` };
+  return { lead: MEMORY_COPY.shareLead, percent: String(Math.round((valueMb / totalMb) * 100)), tail: MEMORY_COPY.shareTail(formatMemory(totalMb)) };
 }
 
 export interface MemorySliderProps {
