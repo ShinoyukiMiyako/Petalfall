@@ -1,9 +1,15 @@
-// 崩溃诊断的文案：类别、退出码、线索的拼句，以及导出诊断包。
+// 崩溃诊断的文案：类别、退出码、线索的拼句，以及导出诊断包。按界面语言选表；按类别、退出码与诊断内容挑句子的逻辑只写这一份。
 
-import { formatMemory } from "../domain/format";
-import type { CrashSource, ExitCodeKind, ExitCodeNoteDto } from "../ipc/diagnostics";
-import { APP_NAME } from "../lib/app-info";
-import { joinMixed } from "./common";
+import type { ExitCodeKind, ExitCodeNoteDto } from "../ipc/diagnostics";
+import { selectCopy } from "../lib/i18n";
+import * as enUS from "./crash.en-US";
+import * as zhCN from "./crash.zh-CN";
+import * as zhTW from "./crash.zh-TW";
+
+const COPY = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
+
+export const { CRASH_SOURCE_LABEL, EXIT_CODE_COPY } = COPY;
+const { CRASH_CATEGORY_TEXT: TEXT, CLUE_COPY, EXIT_LINE, MEMORY_NOTE, DIAG_BUNDLE_EXPORTED } = COPY;
 
 // ---------------------------------------------------------------- 崩溃诊断
 
@@ -62,147 +68,56 @@ export function isForgeBuiltinProvider(detail: string): boolean {
   return FORGE_BUILTIN_PROVIDERS.includes(detail.toLowerCase());
 }
 
-/** 线索与扫描文件的来源名。 */
-export const CRASH_SOURCE_LABEL: Readonly<Record<CrashSource, string>> = {
-  session_log: "会话日志",
-  crash_report: "崩溃报告",
-  hs_err: "JVM 错误日志",
-  exit_code: "退出码",
-};
-
-/** 退出码说明：phrase 用在页头括注与 native_crash 的解释里，explain 是摘要卡退出码行的悬停提示。 */
-export const EXIT_CODE_COPY: Readonly<Record<ExitCodeKind, { phrase: string; explain: string }>> = {
-  access_violation: {
-    phrase: "访问冲突",
-    explain: "游戏进程读写了不允许访问的内存，多见于显卡驱动、Java 本体或带本地库的 Mod。",
-  },
-  stack_buffer_overrun: {
-    phrase: "进程紧急中止",
-    explain: "进程自行触发了紧急中止，Java 遇到致命错误后常以此退出码退出。JVM 错误日志中通常有更多线索。",
-  },
-  generic_failure: {
-    phrase: "报错退出",
-    explain: "退出码 1 只表示进程报错退出，具体原因请查看日志。",
-  },
-};
-
 /** detail 是十六进制异常码的写法（来自 JVM 错误头或退出码）。 */
 const NATIVE_EXCEPTION_CODE = /^0x[0-9A-F]{8}$/;
 const NATIVE_EXCEPTION_KIND: Readonly<Record<string, ExitCodeKind | undefined>> = { "0xC0000005": "access_violation", "0xC0000409": "stack_buffer_overrun" };
 
-/** 手动触发的崩溃不是故障，这句话顶替「日志指向」的句式。 */
-const MANUAL_CRASH_NOTE = "此崩溃由按住 F3+C 十秒手动触发，游戏本身没有问题。";
+function nativeCrashExplain(c: CrashExplainContext): string {
+  // JVM 自己接住原生异常时以退出码 1 结束，真正的异常码只在错误头里，这时不能拿 1 来解释
+  if (c.detail !== null && NATIVE_EXCEPTION_CODE.test(c.detail) && (c.exitNote === null || c.exitNote.hex !== c.detail)) {
+    const kind = NATIVE_EXCEPTION_KIND[c.detail];
+    return kind === undefined ? TEXT.native_crash.explainException(c.detail) : TEXT.native_crash.explainKnownException(c.detail, EXIT_CODE_COPY[kind].phrase);
+  }
+  const code = need(c.exitCode, "退出码", "native_crash");
+  const note = need(c.exitNote, "退出码说明", "native_crash");
+  if (note.code !== code) throw new Error(`退出码说明 ${note.code} 与退出码 ${code} 对不上`);
+  return TEXT.native_crash.explainExitCode(note.hex, EXIT_CODE_COPY[note.kind].phrase);
+}
+
+function categoryCopy(text: { readonly label: string; readonly title: string }, explain: CrashCategoryCopy["explain"]): CrashCategoryCopy {
+  return { label: text.label, title: text.title, explain };
+}
+
+/** 日志点出了名字（Mod、文件、参数）就插进句子，没点出来用通用句。 */
+function categoryWithDetail(text: { readonly label: string; readonly title: string; readonly explain: string; explainNamed(detail: string): string }): CrashCategoryCopy {
+  return categoryCopy(text, (c) => (c.detail === null ? text.explain : text.explainNamed(c.detail)));
+}
 
 export const CRASH_CATEGORY: Readonly<Record<CrashCategoryName, CrashCategoryCopy>> = {
-  manual_debug_crash: {
-    label: "手动触发",
-    title: "你认真的吗...?",
-    explain: () => MANUAL_CRASH_NOTE,
-  },
-  java_version_mismatch: {
-    label: "Java 版本不匹配",
-    title: "Java 版本与游戏或 Mod 不匹配",
-    explain: (c) =>
-      `本次使用的是 Java ${need(c.currentJava, "当前 Java 主版本", "java_version_mismatch")}，日志中有内容需要 Java ${need(c.requiredJava, "要求的 Java 主版本", "java_version_mismatch")}。`,
-  },
-  out_of_memory: {
-    label: "内存不足",
-    title: "游戏内存不足",
-    explain: (c) => `本次的最大内存为 ${formatMemory(need(c.maxMemoryMb, "最大内存", "out_of_memory"))}，日志中出现了内存耗尽。`,
-  },
-  dependency_version_mismatch: {
-    label: "前置版本不匹配",
-    title: "前置 Mod 版本不匹配",
-    explain: (c) => (c.detail === null ? "日志中有前置 Mod 已安装，但版本不匹配。" : `日志指向 ${c.detail} 已安装，但版本不匹配。`),
-  },
-  missing_dependency: {
-    label: "缺少前置",
-    title: "缺少前置 Mod",
-    explain: (c) => (c.detail === null ? "日志中有 Mod 缺少前置，或前置版本不满足要求。" : `日志指向缺少 ${c.detail}。`),
-  },
-  mixin_failure: {
-    label: "Mixin 注入失败",
-    title: "Mod 注入失败",
-    explain: () => "常见于两个 Mod 互相冲突，或某个 Mod 不支持当前游戏版本。",
-  },
-  duplicate_mod: {
-    label: "重复的 Mod",
-    title: "同一个 Mod 安装了多份",
-    explain: (c) => `日志指向 ${need(c.detail, "重复的 Mod 名", "duplicate_mod")} 有多个文件。请只保留一个版本。`,
-  },
-  missing_language_provider: {
-    label: "缺少语言支持",
-    title: "Mod 需要的语言支持库未安装",
-    explain: (c) => {
-      if (c.detail === null) return "日志指向有 Mod 缺少语言支持库。";
-      // javafml、lowcodefml 是 Forge 自带的语言支持：缺它说明 Mod 是给另一个版本的 Forge 做的，而不是少装了什么
-      if (isForgeBuiltinProvider(c.detail)) return `日志指向有 Mod 是为另一个版本的 Forge 制作的，该 Mod 需要 ${c.detail}。`;
-      return `日志指向缺少语言支持库 ${c.detail}。该库本身也是一个 Mod。`;
-    },
-  },
-  game_version_mismatch: {
-    label: "版本不符",
-    title: "Mod 要求其他游戏或加载器版本",
-    explain: (c) => (c.detail === null ? "日志中有 Mod 不支持当前的游戏版本或加载器版本。" : `日志指向 ${c.detail} 需要另一个版本的 Minecraft 或加载器。`),
-  },
-  optifine_incompatible: {
-    label: "OptiFine 不兼容",
-    title: "OptiFine 与当前加载器不兼容",
-    explain: () => "日志指向 OptiFine 与此实例的加载器版本不匹配。OptiFine 只支持特定版本的 Forge，在 Fabric 与 Quilt 上还需额外安装转接 Mod。",
-  },
-  native_library_missing: {
-    label: "本地库缺失",
-    title: "本地库加载失败",
-    explain: () => "游戏所需的本地库未正确解压或加载。游戏目录路径含中文或特殊字符时也常出现此线索。",
-  },
-  intel_graphics_driver: {
-    label: "Intel 显卡驱动",
-    title: "Intel 集成显卡驱动出错",
-    explain: (c) =>
-      c.detail === null
-        ? "日志指向 Intel 集成显卡的驱动。请先更新驱动，再尝试让游戏改用独立显卡。"
-        : `日志指向 Intel 集成显卡的驱动文件 ${c.detail}。请先更新驱动，再尝试让游戏改用独立显卡。`,
-  },
-  graphics_driver: {
-    label: "显卡驱动",
-    title: "显卡驱动或 OpenGL 不可用",
-    explain: () => "游戏未能创建窗口，多见于显卡驱动过旧，或游戏运行在集成显卡上。",
-  },
-  corrupted_jar: {
-    label: "文件损坏",
-    title: "游戏或 Mod 文件损坏",
-    explain: () => "有 jar 文件不完整或被改动过。",
-  },
-  loopback_unavailable: {
-    label: "本机连接失败",
-    title: "Java 无法建立本机连接",
-    explain: () =>
-      `使用网络的 Mod 无法启动。从 AI 工具、打包版终端等打包应用中启动${APP_NAME}时，写入临时目录的文件将被系统重定向，Java 无法连接自身。请从开始菜单直接打开${APP_NAME}后重试，或将环境变量 TEMP 更改到 AppData 之外。安全软件拦截时也会出现此问题。`,
-  },
-  jvm_args_invalid: {
-    label: "JVM 参数有误",
-    title: "Java 不接受这些 JVM 参数",
-    explain: (c) =>
-      c.detail === null
-        ? "日志指向自定义的 JVM 参数，Java 未能启动。请在实例设置中更正或删除有误的参数后重试。"
-        : `日志指向 JVM 参数 ${c.detail}。Java 无法识别该参数，未能启动。请在实例设置中更正或删除该参数后重试。`,
-  },
-  native_crash: {
-    label: "进程异常退出",
-    title: "游戏进程异常退出",
-    explain: (c) => {
-      // JVM 自己接住原生异常时以退出码 1 结束，真正的异常码只在错误头里，这时不能拿 1 来解释
-      if (c.detail !== null && NATIVE_EXCEPTION_CODE.test(c.detail) && (c.exitNote === null || c.exitNote.hex !== c.detail)) {
-        const kind = NATIVE_EXCEPTION_KIND[c.detail];
-        const phrase = kind === undefined ? "" : `（${EXIT_CODE_COPY[kind].phrase}）`;
-        return `JVM 记录了异常 ${c.detail}${phrase}，进程在原生代码中崩溃。日志中没有更具体的线索。此问题常见于显卡驱动、Java 本体或带本地库的 Mod。可先更新显卡驱动，再更换 Java 版本重试。`;
-      }
-      const code = need(c.exitCode, "退出码", "native_crash");
-      const note = need(c.exitNote, "退出码说明", "native_crash");
-      if (note.code !== code) throw new Error(`退出码说明 ${note.code} 与退出码 ${code} 对不上`);
-      return `退出码 ${note.hex}（${EXIT_CODE_COPY[note.kind].phrase}），日志中未匹配到已知原因。此问题常见于显卡驱动、Java 本体或带本地库的 Mod。可先更新显卡驱动，再更换 Java 版本重试。`;
-    },
-  },
+  manual_debug_crash: categoryCopy(TEXT.manual_debug_crash, () => TEXT.manual_debug_crash.explain),
+  java_version_mismatch: categoryCopy(TEXT.java_version_mismatch, (c) =>
+    TEXT.java_version_mismatch.explain(need(c.currentJava, "当前 Java 主版本", "java_version_mismatch"), need(c.requiredJava, "要求的 Java 主版本", "java_version_mismatch")),
+  ),
+  out_of_memory: categoryCopy(TEXT.out_of_memory, (c) => TEXT.out_of_memory.explain(need(c.maxMemoryMb, "最大内存", "out_of_memory"))),
+  dependency_version_mismatch: categoryWithDetail(TEXT.dependency_version_mismatch),
+  missing_dependency: categoryWithDetail(TEXT.missing_dependency),
+  mixin_failure: categoryCopy(TEXT.mixin_failure, () => TEXT.mixin_failure.explain),
+  duplicate_mod: categoryCopy(TEXT.duplicate_mod, (c) => TEXT.duplicate_mod.explain(need(c.detail, "重复的 Mod 名", "duplicate_mod"))),
+  missing_language_provider: categoryCopy(TEXT.missing_language_provider, (c) => {
+    if (c.detail === null) return TEXT.missing_language_provider.explain;
+    // javafml、lowcodefml 是 Forge 自带的语言支持：缺它说明 Mod 是给另一个版本的 Forge 做的，而不是少装了什么
+    if (isForgeBuiltinProvider(c.detail)) return TEXT.missing_language_provider.explainForgeBuiltin(c.detail);
+    return TEXT.missing_language_provider.explainNamed(c.detail);
+  }),
+  game_version_mismatch: categoryWithDetail(TEXT.game_version_mismatch),
+  optifine_incompatible: categoryCopy(TEXT.optifine_incompatible, () => TEXT.optifine_incompatible.explain),
+  native_library_missing: categoryCopy(TEXT.native_library_missing, () => TEXT.native_library_missing.explain),
+  intel_graphics_driver: categoryWithDetail(TEXT.intel_graphics_driver),
+  graphics_driver: categoryCopy(TEXT.graphics_driver, () => TEXT.graphics_driver.explain),
+  corrupted_jar: categoryCopy(TEXT.corrupted_jar, () => TEXT.corrupted_jar.explain),
+  loopback_unavailable: categoryCopy(TEXT.loopback_unavailable, () => TEXT.loopback_unavailable.explain),
+  jvm_args_invalid: categoryWithDetail(TEXT.jvm_args_invalid),
+  native_crash: categoryCopy(TEXT.native_crash, nativeCrashExplain),
 };
 
 export function isCrashCategory(value: string): value is CrashCategoryName {
@@ -220,55 +135,48 @@ export function crashCategoryLabel(category: string): string {
 /** 类别列表拼接：A；A与B；A、B与C；A、B等 n 类问题。 */
 export function joinCrashLabels(labels: readonly string[]): string {
   if (labels.length === 0) throw new Error("类别列表为空时不应拼接");
-  if (labels.length === 1) return labels[0];
-  if (labels.length === 2) return joinMixed(labels[0], "与", labels[1]);
-  if (labels.length === 3) return joinMixed(`${labels[0]}、${labels[1]}`, "与", labels[2]);
-  return joinMixed(`${labels[0]}、${labels[1]}`, "等", `${labels.length} 类问题`);
+  const [a, b, c] = labels;
+  if (labels.length === 1) return a;
+  if (labels.length === 2) return CLUE_COPY.two(a, b);
+  if (labels.length === 3) return CLUE_COPY.three(a, b, c);
+  return CLUE_COPY.many(a, b, labels.length);
+}
+
+/** 标签对应的类别。调用方给的都是 crashCategoryLabel 的结果，各语言的标签两两不同，能倒查回去。 */
+function categoryOfLabel(label: string): CrashCategoryName {
+  const found = CRASH_CATEGORIES.find((name) => CRASH_CATEGORY[name].label === label);
+  if (found === undefined) throw new Error(`「${label}」不是崩溃诊断类别的标签`);
+  return found;
 }
 
 /**
  * 崩溃通用句式的主干：「日志指向 A 与 B」。native_crash 是退出码兜底，不来自任何一行日志，
  * 线索只有它时写「退出码指向」，否则紧接着的解释「日志中未匹配到已知原因」就和这句对不上。
+ * 句末不带句号，由调用方接着拼。
  */
 export function cluePointer(labels: readonly string[]): string {
-  const onlyExitCode = labels.every((label) => label === CRASH_CATEGORY.native_crash.label);
-  return joinMixed(onlyExitCode ? "退出码指向" : "日志指向", joinCrashLabels(labels));
+  const categories = labels.map(categoryOfLabel);
+  const clues = joinCrashLabels(categories.map((name) => CLUE_COPY.inSentence(name)));
+  return categories.every((name) => name === "native_crash") ? CLUE_COPY.exitCodePointsTo(clues) : CLUE_COPY.logPointsTo(clues);
 }
 
 export const CRASH_COPY = {
-  manualNote: MANUAL_CRASH_NOTE,
-  noClueTitle: "未匹配到已知原因",
-  noClueExplain: "请对照完整日志排查。崩溃前的警告中往往能找到更早的源头。",
+  ...COPY.CRASH_COPY,
+  /** 手动触发的崩溃不是故障，这句话顶替「日志指向」的句式。 */
+  manualNote: TEXT.manual_debug_crash.explain,
   exitLine: (relative: string, exitCode: number | null, note: ExitCodeNoteDto | null) => {
-    if (exitCode === null) return `${relative}崩溃 · 退出码未知`;
-    if (note === null) return `${relative}崩溃 · 退出码 ${exitCode}`;
+    if (exitCode === null) return EXIT_LINE.unknown(relative);
+    if (note === null) return EXIT_LINE.plain(relative, exitCode);
     if (note.code !== exitCode) throw new Error(`退出码说明 ${note.code} 与退出码 ${exitCode} 对不上`);
-    return `${relative}崩溃 · 退出码 ${exitCode}（${note.hex} ${EXIT_CODE_COPY[note.kind].phrase}）`;
+    return EXIT_LINE.known(relative, exitCode, note.hex, EXIT_CODE_COPY[note.kind].phrase);
   },
-  clueIndex: (n: number) => `线索 ${n}`,
-  /** 一键尝试 · 内存。 */
-  raiseMemory: (targetMb: number) => `调到 ${formatMemory(targetMb)}`,
-  memoryNote: (currentMb: number, followsGlobal: boolean) =>
-    followsGlobal ? `当前最大内存 ${formatMemory(currentMb)}（跟随全局），只更改此实例` : `当前最大内存 ${formatMemory(currentMb)}，只更改此实例`,
-  memoryAtCap: (totalMb: number) => `已达本机可分配的上限（物理内存共 ${formatMemory(totalMb)}）。请关闭其他程序，或减少 Mod 与高清资源包`,
-  lowerMemory: (targetMb: number) => `调低到 ${formatMemory(targetMb)}`,
-  lowerMemoryNote: (currentMb: number) => `本机剩余内存不足以分配 ${formatMemory(currentMb)}`,
-  use64BitJava: "改用 64 位 Java",
-  openInstanceSettings: "打开实例设置",
+  memoryNote: (currentMb: number, followsGlobal: boolean) => (followsGlobal ? MEMORY_NOTE.global(currentMb) : MEMORY_NOTE.own(currentMb)),
 } as const;
 
 // ---------------------------------------------------------------- 诊断包
 
 /** 导出诊断包：实例的崩溃诊断页与「设置 · 关于」共用。 */
 export const DIAG_BUNDLE_COPY = {
-  action: "导出诊断包",
-  dialogTitle: "导出诊断包",
-  filter: "诊断包（*.zip）",
-  failed: "无法导出诊断包",
-  /** 实例页按钮的说明气泡。 */
-  instanceHint: "打包此实例的日志、崩溃报告与 Mod 列表，令牌、玩家名、用户目录与 IP 地址已隐藏。分享前请检查文件内容",
-  /** 关于页那一行的说明：这里只收落樱自身。 */
-  launcherHint: `打包${APP_NAME}的日志与系统信息，令牌、玩家名、用户目录与 IP 地址已隐藏。分享前请检查文件内容`,
-  exported: (path: string, skipped: number) =>
-    skipped === 0 ? { title: "已导出诊断包", body: path } : { title: "已导出诊断包", body: `有 ${skipped} 项未能收入，原因见包内的 summary.txt` },
+  ...COPY.DIAG_BUNDLE_COPY,
+  exported: (path: string, skipped: number) => ({ title: DIAG_BUNDLE_EXPORTED.title, body: skipped === 0 ? path : DIAG_BUNDLE_EXPORTED.skipped(skipped) }),
 } as const;
