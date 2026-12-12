@@ -4,12 +4,14 @@
 // 何时落盘：离开第一步时就把游戏目录、收下的文件夹与「向导已走过」一次写下（commitFirstRun），之后中途关掉窗口，
 // 下次打开直接进主界面，不会再从头走一遍；向导仍挂着，接着走后面几步。回到第一步改了目录或勾选再离开时重新提交，
 // 没改不重复提交。收尾只把向导卸载（finishFirstRun）。第一步之后各步的开关与外观在各步里即时写入。
+// 第一步页头还能换界面语言（LanguagePicker）：界面随之重新加载，向导回到第一步，这一步填过的不留。
 // 后端拒绝了游戏目录时停在（或回到）第一步，把原因写在输入框下。
 
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from "framer-motion";
 import { useRef, useState, type ReactNode, type Ref } from "react";
 import { Icon } from "../../art/Icon";
 import { BlossomBranch } from "../../art/illustrations/BlossomBranch";
+import { OFFERED_LANGUAGES } from "../../domain/ui-language";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { fade, popMark, stepPane, stepPaneFade } from "../../lib/motion";
 import { useMounted } from "../../lib/useMounted";
@@ -17,7 +19,7 @@ import { usePaintedOnce } from "../../lib/usePaintedOnce";
 import { cx } from "../../lib/util";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { describeError, gameDirDataRejectionOf } from "../../state/errors";
+import { describeError, errorText, gameDirDataRejectionOf } from "../../state/errors";
 import type { FlowProps } from "../../state/flows";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useDiscoveredGameDirectories } from "../../state/queries/catalog";
@@ -26,6 +28,7 @@ import { Button, CONTROL_ICON_SIZE, GlyphSlot } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Loadable } from "../../ui/Loadable";
 import { DIR_COPY, FOOTER_COPY, STEP_COPY, stepCounter, WIZARD_LABEL } from "./copy";
+import { LanguagePicker } from "./LanguagePicker";
 import {
   advance,
   back,
@@ -183,6 +186,8 @@ export default function OnboardingFlow(_props: FlowProps<"onboarding">) {
   const run = useRunner();
   const reduced = useReducedMotionConfig() === true;
   const settingsGate = useLoadingGate(settings === null);
+  // 向导挂上时配置还没读到：语言下拉晚于页头出现，自己淡入
+  const [settingsLate] = useState(settings === null);
   const discovered = useDiscoveredGameDirectories();
   // 文件夹探测的加载门放在这里：第一步重新挂上（配置晚到、换步回来）时接着这一轮，不从等待期重来
   const discoveredGate = useLoadingGate(discovered.status === "loading");
@@ -293,7 +298,7 @@ export default function OnboardingFlow(_props: FlowProps<"onboarding">) {
         }
       >
         <span className={s.calloutTitle}>{DIR_COPY.settingsFailed}</span>
-        <span className={s.errorText}>{settingsStatus.error.message}</span>
+        <span className={s.errorText}>{errorText(settingsStatus.error)}</span>
       </Callout>
     );
   } else if (id === "gameDir") {
@@ -359,6 +364,13 @@ export default function OnboardingFlow(_props: FlowProps<"onboarding">) {
                   <span className={s.counter}>{stepCounter(wizard.index + 1, STEPS.length)}</span>
                   <h1 className={s.title}>{copy.title}</h1>
                   <p className={s.desc}>{copy.desc}</p>
+                  {/*
+                   * 语言只在第一次离开第一步之前给选：换语言要重新加载界面，离开那一刻「向导已走过」已经写下，
+                   * 回来再换的话重新加载后直接进主界面，后面几步就没机会走了。之后在设置里换
+                   */}
+                  {id === "gameDir" && OFFERED_LANGUAGES.length > 1 && settings !== null && committed === null && (
+                    <LanguagePicker languages={OFFERED_LANGUAGES} disabled={busy} enter={settingsLate} />
+                  )}
                 </header>
                 <div className={s.scroll}>{body}</div>
               </StepPane>

@@ -13,6 +13,7 @@ import { useReflow } from "../../lib/reflow";
 import { useMounted } from "../../lib/useMounted";
 import { usePaintedOnce } from "../../lib/usePaintedOnce";
 import { useRunner } from "../../shell/useRunner";
+import { errorText } from "../../state/errors";
 import { useDiscoveredGameDirectories, useGameDirectoryInspection } from "../../state/queries/catalog";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
@@ -206,7 +207,7 @@ function OtherLaunchers({ view, gameDir, deselected, onToggle }: OtherLaunchersP
               }
             >
               <span className={s.calloutTitle}>{DIR_COPY.discoverFailed}</span>
-              <span className={s.errorText}>{discovered.error.message}</span>
+              <span className={s.errorText}>{errorText(discovered.error)}</span>
             </Callout>
           );
         }
