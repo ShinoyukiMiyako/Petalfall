@@ -12,7 +12,7 @@ export const BOOT_FAILURE_COPY = {
   },
   failed: {
     title: `${APP_NAME_ZH_TW}無法啟動`,
-    body: "啟動時發生錯誤，錯誤訊息見下方。問題反覆出現時，請在回報中附上錯誤訊息。",
+    body: "啟動時發生錯誤，錯誤訊息見下方。問題反覆出現時，請回報問題並附上錯誤訊息。",
   },
 } satisfies Copy<typeof zh.BOOT_FAILURE_COPY>;
 
@@ -94,7 +94,7 @@ export const INSTANCE_NAME_ERROR = {
   empty: "請輸入實例名稱",
   too_long: "名稱最多 32 個字",
   illegal_char: '名稱中不能包含 \\ / : * ? " < > | 這些字元',
-  reserved: "Windows 不允許將此名稱用作資料夾名稱",
+  reserved: "Windows 不允許以此名稱作為資料夾名稱",
   leading_dot: "名稱不能以 . 開頭",
   duplicate: "已有同名實例，請使用其他名稱",
 } satisfies Copy<typeof zh.INSTANCE_NAME_ERROR>;
@@ -107,7 +107,7 @@ export const OFFLINE_NAME_COPY = {
   duplicate: "已有同名帳號",
   spaceOrNonAscii: "含有空格或非 ASCII 字元，Minecraft 1.20.2 與 1.20.3 將無法進入存檔與伺服器",
   nonStandard: "含有英文字母、數字與底線以外的符號，部分伺服器可能不接受",
-  tooShort: "少於 3 個字元，多數伺服器將拒絕",
+  tooShort: "少於 3 個字元，多數伺服器將拒絕此名稱",
   ok: "可以使用",
   submit: "新增並設為目前帳號",
 } satisfies Copy<typeof zh.OFFLINE_NAME_COPY>;
