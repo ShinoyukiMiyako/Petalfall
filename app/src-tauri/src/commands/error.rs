@@ -1799,10 +1799,10 @@ mod tests {
             )),
             "app/src/ipc/mods.ts 里的错误码与后端不一致"
         );
-        let flows = include_str!("../../../src/copy/flows.ts");
+        let tasks = include_str!("../../../src/copy/tasks.ts");
         assert!(
-            flows.contains(&format!("case \"{}\":", code::MOD_FILE_UNSUPPORTED)),
-            "app/src/copy/flows.ts 的任务失败原因里没有这个码的说法"
+            tasks.contains(&format!("case \"{}\":", code::MOD_FILE_UNSUPPORTED)),
+            "app/src/copy/tasks.ts 的任务失败原因里没有这个码的说法"
         );
     }
 

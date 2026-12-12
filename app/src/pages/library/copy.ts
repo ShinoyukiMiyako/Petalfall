@@ -1,6 +1,8 @@
-// 实例库页面自己的文案。跨页面共用的（加载器名、启动入口、删除确认、通知目录）从 copy/flows 引用，这里不重复。
+// 实例库页面自己的文案。跨页面共用的（加载器名、启动入口、删除确认、通知目录）从 copy/ 引用，这里不重复。
 
-import { joinMixed, LOADER_NAME, PAGE_LABEL, sentence, unreadableHint } from "../../copy/flows";
+import { joinMixed, LOADER_NAME, PAGE_LABEL } from "../../copy/common";
+import { unreadableHint } from "../../copy/instance-state";
+import { sentence } from "../../copy/session";
 import { formatPlaytime } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import type { SortKey, UnrepairableExit } from "./model";

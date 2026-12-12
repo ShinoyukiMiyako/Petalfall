@@ -1,6 +1,7 @@
-// 升级游戏版本弹窗的文案。跨页面共用的说法（拦截项原因、加载器名、版本写法、动作失败标题）取自 copy/flows，这里只放弹窗私有的部分。
+// 升级游戏版本弹窗的文案。跨页面共用的说法（拦截项原因、加载器名、版本写法、动作失败标题）取自 copy/，这里只放弹窗私有的部分。
 
-import { LOADER_NAME, versionWithLoader } from "../../copy/flows";
+import { LOADER_NAME } from "../../copy/common";
+import { versionWithLoader } from "../../copy/tasks";
 import { formatBytes } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import type { ModMigrationDto } from "../../state/queries/clone-upgrade";

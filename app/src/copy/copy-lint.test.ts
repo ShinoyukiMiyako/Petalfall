@@ -312,10 +312,10 @@ const COPY_SOURCES = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.tes
 /** 本来就该这么写的例外；text 是源码里的原样（转义保留）。每条都必须还能在原文件里找到：改掉了就从这里删掉，免得豁免越积越多。 */
 const EXCEPTIONS: readonly { file: string; text: string; why: string }[] = [
   { file: "./shell.ts", text: "还原", why: "标题栏窗口按钮沿用 Windows 自己的叫法，与存档的「恢复」不是一回事" },
-  { file: "./flows.ts", text: "你认真的吗...?", why: "彩蛋台词，半角的省略号和问号就是这句话的语气" },
-  { file: "./flows.ts", text: '名称中不能包含 \\\\ / : * ? " < > | 这些字符', why: "列出的就是 Windows 文件名里不能用的字符本身" },
-  { file: "./flows.ts", text: "请家庭组管理员在 Microsoft 家庭中将此账户加入家庭组，然后重试。", why: "要家庭组管理员在微软那边操作" },
-  { file: "./flows.ts", text: `将直接结束「${HOLE}」的游戏进程，未保存的进度可能丢失。如需正常退出，请在游戏菜单中保存并退出。`, why: "要用户在游戏里操作" },
+  { file: "./crash.ts", text: "你认真的吗...?", why: "彩蛋台词，半角的省略号和问号就是这句话的语气" },
+  { file: "./common.ts", text: '名称中不能包含 \\\\ / : * ? " < > | 这些字符', why: "列出的就是 Windows 文件名里不能用的字符本身" },
+  { file: "./accounts.ts", text: "请家庭组管理员在 Microsoft 家庭中将此账户加入家庭组，然后重试。", why: "要家庭组管理员在微软那边操作" },
+  { file: "./notices.ts", text: `将直接结束「${HOLE}」的游戏进程，未保存的进度可能丢失。如需正常退出，请在游戏菜单中保存并退出。`, why: "要用户在游戏里操作" },
   { file: "../pages/discover/copy.ts", text: "CurseForge 上的文件过多，此处只列出其中一部分。未找到的版本请到 CurseForge 网页查看", why: "要用户到 CurseForge 网页上看" },
   { file: "./updater.ts", text: `${HOLE} / ${HOLE}`, why: "两边是带单位的字节量，贴在一起的 MB/612 读着像速率" },
   { file: "../pages/tasks/copy.ts", text: `${HOLE} / ${HOLE}`, why: "两边是带单位的字节量，贴在一起的 MB/612 读着像速率" },
@@ -425,7 +425,7 @@ describe("全站文案表", () => {
   const files = Object.keys(COPY_SOURCES).sort();
 
   it("收齐了公共文案与各页、各流程的文案表", () => {
-    for (const file of ["./flows.ts", "./shell.ts", "./settings.ts", "./pack-follow.ts", "../pages/instance/copy.ts", "../pages/home/copy.ts", "../pages/discover/copy.ts", "../pages/settings/copy.ts", "../flows/create-instance/copy.ts"])
+    for (const file of ["./flows.ts", "./common.ts", "./session.ts", "./crash.ts", "./tasks.ts", "./notices.ts", "./accounts.ts", "./instance-state.ts", "./shell.ts", "./settings.ts", "./pack-follow.ts", "../pages/instance/copy.ts", "../pages/home/copy.ts", "../pages/discover/copy.ts", "../pages/settings/copy.ts", "../flows/create-instance/copy.ts"])
       expect(files).toContain(file);
     expect(files.filter((f) => /\.test\.tsx?$|\.gallery\.tsx$|\/ipc\/mock\//.test(f))).toEqual([]);
     expect(files).toContain("../shell/shell.tsx");

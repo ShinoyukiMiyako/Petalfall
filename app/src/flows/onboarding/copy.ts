@@ -1,8 +1,8 @@
 // 首次启动向导的文案。产品名一律经 APP_NAME 拼入。
 
 import type { IconName } from "../../art/Icon";
+import { joinMixed } from "../../copy/common";
 import { dataWriterName, newerVersionToInstall, type DataWriter } from "../../copy/data-format";
-import { joinMixed } from "../../copy/flows";
 import { APP_NAME } from "../../lib/app-info";
 import type { StepId } from "./model";
 

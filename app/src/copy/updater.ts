@@ -2,9 +2,10 @@
 
 import type { RefusalReason, UpdateChannel, UpdaterUnsupportedReason } from "../ipc/system";
 import { APP_NAME } from "../lib/app-info";
-import { CONFIRM_COPY, RELEASE_CHANNEL_LABEL, updateChannelLabel } from "./flows";
+import { RELEASE_CHANNEL_LABEL, updateChannelLabel } from "./common";
+import { CONFIRM_COPY } from "./notices";
 
-export { RELEASE_CHANNEL_OF, updateChannelLabel } from "./flows";
+export { RELEASE_CHANNEL_OF, updateChannelLabel } from "./common";
 
 const RESTART_INSTALL = "重启并安装";
 

@@ -1,7 +1,7 @@
-// 下载任务页自己的文案。跨页面共用的任务文案（类别、状态、失败原因、确认框）在 copy/flows，这里只放本页独有的。
+// 下载任务页自己的文案。跨页面共用的任务文案（类别、状态、失败原因、确认框）在 copy/tasks 与 copy/notices，这里只放本页独有的。
 // 插值一律经 domain/format 格式化后再传进来；数量相关的上限取自常量，不在句子里写死数字。
 
-import { joinMixed } from "../../copy/flows";
+import { joinMixed } from "../../copy/common";
 import { MAX_PARALLEL_TASKS } from "../../domain/limits";
 import { THROUGHPUT_SAMPLES } from "./constants";
 

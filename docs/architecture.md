@@ -1490,7 +1490,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | `publish_pack`（长任务，`modpack_export`） | `taskId, gameDir, id, options, passphrase, destination` | `PublishOutcomeDto` | `commands/pack_publish.rs` | `Modifying` |
 
 - 长任务登记（`app/src/state/tasks.ts`、`app/src/pages/instance/model.ts`）：`subscribe_signed` 复用 `modpack` 类别，登记在 `INSTANCE_TASK_COMMANDS`、`PHASED_TASK_COMMANDS`、`CREATES_INSTANCE` 与 `CREATE_COMMANDS`；`publish_pack` 复用 `modpack_export` 类别，登记在 `PHASED_TASK_COMMANDS` 并在 `exportDestination` 中读取 `destination`。两条长任务均带 `taskId` 与 `gameDir`。
-- 错误码（`app/src-tauri/src/commands/error.rs`、`app/src/ipc/pack-signed.ts`、`app/src/copy/flows.ts`）：新增 21 个机器码，隔离关闭复用既有 `modpack_sync_isolation_off`（不另起 `signed_isolation_off`），备份文件路径为空复用 `invalid_argument`，系统时间超出可表示范围复用 `system_clock`。其中标 `*` 的 10 个加入 `REPEATS_ON_RETRY_CODES`（原样重试必然同样失败，任务重试置灰）：
+- 错误码（`app/src-tauri/src/commands/error.rs`、`app/src/ipc/pack-signed.ts`、`app/src/copy/tasks.ts`）：新增 21 个机器码，隔离关闭复用既有 `modpack_sync_isolation_off`（不另起 `signed_isolation_off`），备份文件路径为空复用 `invalid_argument`，系统时间超出可表示范围复用 `system_clock`。其中标 `*` 的 10 个加入 `REPEATS_ON_RETRY_CODES`（原样重试必然同样失败，任务重试置灰）：
 
 | 机器码 | 触发时机 |
 | --- | --- |

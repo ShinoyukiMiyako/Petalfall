@@ -1,8 +1,10 @@
 // 实例详情页的文案表。五个标签页、头图与管理操作共用这一份，页面里不写散落的字符串。
-// 跨页面共用的文案（启动、崩溃类别、确认框、通知）取自 copy/flows，这里只放本页私有的部分。
+// 跨页面共用的文案（启动、崩溃类别、确认框、通知）取自 copy/，这里只放本页私有的部分。
 // 插值一律经 domain/format 格式化；产品名取自 app-info。
 
-import { cluePointer, CRASH_SOURCE_LABEL, joinMixed, LAUNCH_COPY, LOADER_NAME, RELEASE_CHANNEL_LABEL, SETTINGS_SECTION_LABEL } from "../../copy/flows";
+import { joinMixed, LOADER_NAME, RELEASE_CHANNEL_LABEL, SETTINGS_SECTION_LABEL } from "../../copy/common";
+import { cluePointer, CRASH_SOURCE_LABEL } from "../../copy/crash";
+import { LAUNCH_COPY } from "../../copy/session";
 import { formatBytes, formatElapsed, formatMemory, formatPlaytime, formatRelative } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import { APP_NAME } from "../../lib/app-info";

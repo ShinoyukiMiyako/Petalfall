@@ -1,7 +1,7 @@
 // 设置页与启动器更新的文案。产品名一律经 APP_NAME 拼入。
 
 import type { IconName } from "../../art/Icon";
-import { updateChannelLabel } from "../../copy/flows";
+import { updateChannelLabel } from "../../copy/common";
 import { formatBytes } from "../../domain/format";
 import type { ProxyServerCheck } from "../../domain/rules";
 import type { CoverStyle, UiScale } from "../../domain/types";

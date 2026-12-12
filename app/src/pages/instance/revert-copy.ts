@@ -1,6 +1,7 @@
-// 回滚升级确认框的文案。跨页共用的说法（版本连同加载器的写法、失败标题、完成通知）取自 copy/flows，这里只放确认框私有的句子。
+// 回滚升级确认框的文案。跨页共用的说法（版本连同加载器的写法、失败标题、完成通知）取自 copy/，这里只放确认框私有的句子。
 
-import { LOADER_NAME, versionWithLoader } from "../../copy/flows";
+import { LOADER_NAME } from "../../copy/common";
+import { versionWithLoader } from "../../copy/tasks";
 import type { UpgradeRecordDto } from "../../state/queries/clone-upgrade";
 
 type RecordedSpec = UpgradeRecordDto["from"];

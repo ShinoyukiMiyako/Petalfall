@@ -1,6 +1,6 @@
-// 新建实例流程的文案。加载器名、名称校验错误、通知标题这类跨处共用的从 copy/flows 引用。
+// 新建实例流程的文案。加载器名、名称校验错误、通知标题这类跨处共用的从 copy/ 引用。
 
-import { joinMixed, LOADER_NAME, SLOW_LOADING_HINT } from "../../copy/flows";
+import { joinMixed, LOADER_NAME, SLOW_LOADING_HINT } from "../../copy/common";
 import type { ReleaseType } from "../../domain/adapt";
 import { formatBytes, formatRelative } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";

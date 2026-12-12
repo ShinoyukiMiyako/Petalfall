@@ -164,7 +164,7 @@ describe("换源的说法", () => {
 });
 
 describe("通道叫法所在的三份文案谁先加载都能用", () => {
-  // flows 与 data-format 互相引用，updater 在模块顶层就读 flows 的导出：只要引用绕回 updater，总有一种加载顺序读到未初始化的值
+  // flows 汇总的任务文案引 data-format，updater 又引通知文案、在模块顶层就读通道标签：只要引用绕回 updater，总有一种加载顺序读到未初始化的值
   const LOAD = {
     flows: () => import("./flows"),
     updater: () => import("./updater"),
