@@ -56,6 +56,18 @@ const BETA_SOURCES = [
   { name: "global", url: `https://dl.petalfall.org/${BETA_KEY}` },
   { name: "github", url: BETA_GITHUB },
 ];
+// 正式版的补丁段可以不为 0
+const STABLE_VERSION = `${randomInt(1, 50)}.${randomInt(0, 50)}.${randomInt(0, 50)}`;
+const STABLE_TAG = `v${STABLE_VERSION}`;
+const STABLE_FILE = `Petalfall-Installer-${STABLE_VERSION}-x64.exe`;
+const STABLE_KEY = `stable/${STABLE_VERSION}-${RUN}/${STABLE_FILE}`;
+const STABLE_GITHUB = `https://github.com/${REPO}/releases/download/${STABLE_TAG}/${STABLE_FILE}`;
+const STABLE_SOURCES = [
+  { name: "cn", url: `https://petalfall-dl-cn.oss-cn-hangzhou.aliyuncs.com/${STABLE_KEY}` },
+  { name: "hk", url: `https://petalfall-dl.oss-cn-hongkong.aliyuncs.com/${STABLE_KEY}` },
+  { name: "global", url: `https://dl.petalfall.org/${STABLE_KEY}` },
+  { name: "github", url: STABLE_GITHUB },
+];
 
 const root = mkdtempSync(join(tmpdir(), "dev-distribution-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -101,10 +113,14 @@ describe("源名与主机", () => {
   });
 });
 
-// 与香港机 put-manifest 的 VERSION_FORMATS 对齐：dev 与 beta 两种形状，数字段不带前导零，其余一律认不出
+// 与香港机 put-manifest 的 VERSION_FORMATS 对齐：dev、beta、stable 三种形状，数字段不带前导零，其余一律认不出
 const UNKNOWN_CHANNEL_VERSIONS = [
-  "0.1.0",
-  "1.0.0",
+  "1.0",
+  "1.0.0.0",
+  "01.0.0",
+  "1.0.00",
+  "1.0.0+build.5",
+  "1.0.0-",
   "1.0.0-rc.1",
   "1.0.0-alpha.1",
   "1.0.0-stable.1",
@@ -128,24 +144,22 @@ const UNKNOWN_CHANNEL_VERSIONS = [
 ];
 
 describe("channelOf", () => {
-  it("-dev.N 是 dev，-beta.N 是 beta，各段为 0 也认", () => {
+  it("-dev.N 是 dev，-beta.N 是 beta，没有预发布标识的是 stable，各段为 0 也认", () => {
     assert.equal(channelOf(VERSION), "dev");
     assert.equal(channelOf(BETA_VERSION), "beta");
+    assert.equal(channelOf(STABLE_VERSION), "stable");
     assert.equal(channelOf("0.0.0-dev.0"), "dev");
     assert.equal(channelOf("0.0.0-beta.0"), "beta");
     assert.equal(channelOf("10.20.30-beta.9007199254740993"), "beta");
   });
 
-  // stable 条目先跳过：CHANNELS 里还没有 stable（正式版的流水线和桶上的规则都还没有）。给 CHANNELS 加上 stable 时，
-  // 这里要去掉跳过、照样逐条断言，UNKNOWN_CHANNEL_VERSIONS 里的 "1.0.0" 也要同时移走
-  it("与共用向量的通道条目逐条一致：dev、beta 认得出，null 的认不出、拒绝", () => {
+  it("与共用向量的通道条目逐条一致：dev、beta、stable 认得出，null 的认不出、拒绝", () => {
     const checked = new Set();
     for (const { version, channel } of VERSION_VECTORS.channel) {
-      if (channel === "stable") continue;
       if (channel === null) {
         assert.throws(
           () => channelOf(version),
-          { message: `认不出版本号的通道：应为 X.Y.Z-<通道>.N，通道只能是 dev、beta，数字段不带前导零：${JSON.stringify(version)}` },
+          { message: `认不出版本号的通道：应为 X.Y.Z-dev.N、X.Y.Z-beta.N 或 X.Y.Z，数字段不带前导零：${JSON.stringify(version)}` },
           version,
         );
       } else {
@@ -154,14 +168,14 @@ describe("channelOf", () => {
       checked.add(String(channel));
     }
     // 向量里缺了哪一类，上面的循环对那一类就是空转
-    assert.deepEqual([...checked].sort(), ["beta", "dev", "null"]);
+    assert.deepEqual([...checked].sort(), ["beta", "dev", "null", "stable"]);
   });
 
-  it("没有预发布标识、标识认不出、数字段带前导零时拒绝", () => {
+  it("标识认不出、段数不对、带构建元数据或数字段带前导零时拒绝", () => {
     for (const version of [...UNKNOWN_CHANNEL_VERSIONS, 1, null, undefined]) {
       assert.throws(
         () => channelOf(version),
-        { message: `认不出版本号的通道：应为 X.Y.Z-<通道>.N，通道只能是 dev、beta，数字段不带前导零：${JSON.stringify(version)}` },
+        { message: `认不出版本号的通道：应为 X.Y.Z-dev.N、X.Y.Z-beta.N 或 X.Y.Z，数字段不带前导零：${JSON.stringify(version)}` },
         String(version),
       );
     }
@@ -183,6 +197,14 @@ describe("objectKey", () => {
     assert.equal(
       objectKey("1.0.0-beta.1", "19283746501-1", "Petalfall-Installer-1.0.0-beta.1-x64.exe"),
       "beta/1.0.0-beta.1-19283746501-1/Petalfall-Installer-1.0.0-beta.1-x64.exe",
+    );
+  });
+
+  it("正式版是 stable/<版本>-<运行号>-<运行次数>/<文件名>", () => {
+    assert.equal(objectKey(STABLE_VERSION, RUN, STABLE_FILE), STABLE_KEY);
+    assert.equal(
+      objectKey("1.0.0", "19283746501-1", "Petalfall-Installer-1.0.0-x64.exe"),
+      "stable/1.0.0-19283746501-1/Petalfall-Installer-1.0.0-x64.exe",
     );
   });
 
@@ -292,10 +314,15 @@ describe("mirrorUrls", () => {
     assert.deepEqual(mirrorUrls(BETA_KEY), BETA_SOURCES.slice(0, 3));
   });
 
+  it("stable/ 下的键给出三个桶上同一个键的地址", () => {
+    assert.deepEqual(mirrorUrls(STABLE_KEY), STABLE_SOURCES.slice(0, 3));
+  });
+
   // 前缀是白名单，不是「任意一段」：R2 的凭据能写整个桶，这条校验是它唯一的防线
-  it("不在 dev/ 或 beta/ 下、层数不对、带 .. 或要转义的字符时拒绝", () => {
+  it("不在 dev/、beta/ 或 stable/ 下、层数不对、带 .. 或要转义的字符时拒绝", () => {
     const keys = [
-      "stable/a/b",
+      "Stable/a/b",
+      "stable/a",
       "release/a/b",
       "Dev/a/b",
       "BETA/a/b",
@@ -318,7 +345,7 @@ describe("mirrorUrls", () => {
       "",
     ];
     for (const key of keys) {
-      assert.throws(() => mirrorUrls(key), { message: `对象键应为 <通道>/<目录>/<文件名>，通道只能是 dev、beta：${JSON.stringify(key)}` }, key);
+      assert.throws(() => mirrorUrls(key), { message: `对象键应为 <通道>/<目录>/<文件名>，通道只能是 dev、beta、stable：${JSON.stringify(key)}` }, key);
     }
   });
 });
@@ -517,14 +544,14 @@ describe("buildManifest", () => {
 });
 
 describe("optionalMirrors", () => {
-  it("dev 只有 cn 可以缺，beta 一个都不能缺", () => {
+  it("dev 只有 cn 可以缺，beta 与 stable 一个都不能缺", () => {
     assert.deepEqual(optionalMirrors("dev"), ["cn"]);
     assert.deepEqual(optionalMirrors("beta"), []);
+    assert.deepEqual(optionalMirrors("stable"), []);
   });
 
-  // 正式版的流水线还没有；给 CHANNELS 加 stable 时这里会提醒同时定它哪些桶可以缺
   it("别的通道名一律拒绝，原型链上的名字也不认", () => {
-    for (const channel of ["stable", "Dev", "", "constructor", "__proto__", "toString", undefined]) {
+    for (const channel of ["Stable", "Dev", "", "constructor", "__proto__", "toString", undefined]) {
       assert.throws(() => optionalMirrors(channel), { message: `通道 ${JSON.stringify(channel)} 没有定义哪些桶可以缺` }, String(channel));
     }
   });
@@ -593,7 +620,7 @@ describe("uploadedMirrors", () => {
   });
 
   it("行里的对象键不合法、带 CR 时拒绝；要查的键不合法时也拒绝", () => {
-    for (const recordKey of [`stable/${VERSION}-${RUN}/${FILE_NAME}`, `${KEY}\r`, "dev/a", ""]) {
+    for (const recordKey of [`release/${VERSION}-${RUN}/${FILE_NAME}`, `${KEY}\r`, "dev/a", ""]) {
       const record = recordOf([...ALL_MIRRORS.map((name) => [name, "ok", KEY]), ["cn", "ok", recordKey]]);
       assert.throws(() => uploadedMirrors(record, KEY), /^Error: 对象键应为 <通道>\/<目录>\/<文件名>/, JSON.stringify(recordKey));
     }
@@ -1040,8 +1067,8 @@ describe("命令行入口", () => {
     assert.equal(beta.stdout, "");
   });
 
-  it("optional-mirrors 的键不在 dev/ 或 beta/ 下时退出非 0，什么都不打印：空输出在脚本里就是一个都不许缺，不能拿它兜认不出的键", () => {
-    for (const key of [`stable/${VERSION}-${RUN}/${FILE_NAME}`, `/${KEY}`, "dev/a"]) {
+  it("optional-mirrors 的键不在三个通道的前缀下时退出非 0，什么都不打印：空输出在脚本里就是一个都不许缺，不能拿它兜认不出的键", () => {
+    for (const key of [`release/${VERSION}-${RUN}/${FILE_NAME}`, `/${KEY}`, "dev/a"]) {
       const result = run("optional-mirrors", key);
       assert.notEqual(result.status, 0, key);
       assert.match(result.stderr, /对象键应为 <通道>\/<目录>\/<文件名>/);
@@ -1290,6 +1317,42 @@ describe("命令行入口", () => {
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /的 tag 应为 v/);
     assert.throws(() => statSync(out), { code: "ENOENT" });
+  });
+
+  // 正式版的发布作业在分支演练里跑不到，清单这一段先在这里走通
+  it("build 给正式版写出的清单桶源在 stable/ 下、url 是 v<版本> 的附件，validate 照它通过", () => {
+    const { bootstrap, manifest: out } = bootstrapFixture(undefined, STABLE_FILE);
+    const record = okRecord(STABLE_KEY);
+    const built = run("build", STABLE_VERSION, RUN, bootstrap, REPO, STABLE_TAG, commit(), record, out, notesFixture("首个正式版\n"));
+    assert.equal(built.status, 0, built.stderr);
+    const written = JSON.parse(readFileSync(out, "utf8"));
+    assert.equal(written.version, STABLE_VERSION);
+    assert.equal(written.notes, "首个正式版");
+    assert.deepEqual(written.platforms, {
+      "windows-x86_64": { signature: SIGNATURE, url: STABLE_GITHUB, "x-size": statSync(bootstrap).size, "x-sources": STABLE_SOURCES },
+    });
+    const validated = run("validate", out, STABLE_VERSION, RUN, bootstrap, REPO, STABLE_TAG, record);
+    assert.equal(validated.status, 0, validated.stderr);
+    assert.equal(validated.stdout, `清单校验通过：${STABLE_VERSION}，cn、hk、global、github\n`);
+  });
+
+  it("build 给正式版时缺说明文件、tag 不是 v<版本> 或 cn 没传上都退出非 0，不写清单", () => {
+    const missingCn = recordFixture([
+      ["cn", "failed", STABLE_KEY],
+      ["hk", "ok", STABLE_KEY],
+      ["global", "ok", STABLE_KEY],
+    ]);
+    for (const [tag, record, notes, message] of [
+      [STABLE_TAG, okRecord(STABLE_KEY), [], `stable 版本 ${STABLE_VERSION} 必须给说明文件`],
+      [TAG, okRecord(STABLE_KEY), [notesFixture("说明")], `stable 版本 ${STABLE_VERSION} 的 tag 应为 ${STABLE_TAG}，实际 "${TAG}"`],
+      [STABLE_TAG, missingCn, [notesFixture("说明")], "stable 通道上 cn 不许缺，没有传上就不能发版"],
+    ]) {
+      const { bootstrap, manifest: out } = bootstrapFixture(undefined, STABLE_FILE);
+      const result = run("build", STABLE_VERSION, RUN, bootstrap, REPO, tag, commit(), record, out, ...notes);
+      assert.notEqual(result.status, 0, message);
+      assert.ok(result.stderr.includes(message), result.stderr);
+      assert.throws(() => statSync(out), { code: "ENOENT" });
+    }
   });
 
   it("compare 打印 -1、0 或 1", () => {
