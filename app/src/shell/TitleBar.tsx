@@ -73,7 +73,7 @@ function HistoryButtons() {
 }
 
 /**
- * 页面标题；实例页是「实例库 / 实例名 / 分页名」面包屑，概览分页不写分页名。
+ * 页面标题；实例页是「实例库 / 实例名 / 分页名」面包屑，概览分页不写分页名。放不下时先收起「实例库」，再截短实例名（见样式表）。
  * 换页、换实例、换分页时新出现的那段文字淡入、不位移，与下方页面根和分页面板的入场同步，不再是顶上先换、内容后到。
  */
 export function PageTitle() {
@@ -95,25 +95,29 @@ export function PageTitle() {
   const tab = route.tab === "overview" ? null : INSTANCE_TAB_LABEL[route.tab];
   return (
     <motion.span key={`instance:${route.id}`} className={styles.crumbs} initial={enter} animate={shown}>
-      <button type="button" className={styles.crumbLink} onClick={() => go({ page: "library" })}>
-        {PAGE_LABEL.library}
-      </button>
-      <span className={styles.crumbSep} aria-hidden="true">
-        {TITLEBAR_COPY.crumbSeparator}
+      <span className={styles.crumbRoot}>
+        <button type="button" className={styles.crumbLink} onClick={() => go({ page: "library" })}>
+          {PAGE_LABEL.library}
+        </button>
+        <span className={styles.crumbSep} aria-hidden="true">
+          {TITLEBAR_COPY.crumbSeparator}
+        </span>
       </span>
-      <span className={styles.crumbName} title={inst.name}>
-        {inst.name}
+      <span className={styles.crumbHere}>
+        <span className={styles.crumbName} title={inst.name}>
+          {inst.name}
+        </span>
+        {tab !== null && (
+          <>
+            <motion.span className={styles.crumbSep} aria-hidden="true" initial={enter} animate={shown}>
+              {TITLEBAR_COPY.crumbSeparator}
+            </motion.span>
+            <motion.span key={route.tab} className={styles.crumbTab} initial={enter} animate={shown}>
+              {tab}
+            </motion.span>
+          </>
+        )}
       </span>
-      {tab !== null && (
-        <>
-          <motion.span className={styles.crumbSep} aria-hidden="true" initial={enter} animate={shown}>
-            {TITLEBAR_COPY.crumbSeparator}
-          </motion.span>
-          <motion.span key={route.tab} className={styles.crumbTab} initial={enter} animate={shown}>
-            {tab}
-          </motion.span>
-        </>
-      )}
     </motion.span>
   );
 }

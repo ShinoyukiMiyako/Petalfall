@@ -93,8 +93,9 @@ describe("窗口三键", () => {
 });
 
 describe("页面标题", () => {
+  // 外层的包裹也可能只有这段文字，取最里面的那一个
   const spanWithText = (text: string) => {
-    const el = [...document.querySelectorAll<HTMLElement>("header span")].find((s) => s.textContent === text);
+    const el = [...document.querySelectorAll<HTMLElement>("header span")].filter((s) => s.textContent === text).at(-1);
     if (el === undefined) throw new Error(`标题栏里没有「${text}」`);
     return el;
   };
