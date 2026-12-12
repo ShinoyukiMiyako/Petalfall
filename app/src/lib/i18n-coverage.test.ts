@@ -16,6 +16,9 @@ const TARGETS = UI_LANGUAGES.filter((language) => language !== "zh-CN");
 /** 没有简体中文源表的译表：后端错误码的正文，简体中文界面照写后端原文。键齐不齐由 copy/backend-errors.test.ts 对着后端源码核对。 */
 const WITHOUT_SOURCE: ReadonlySet<string> = new Set(["../copy/backend-errors.zh-CN.ts"]);
 
+/** 译表有意不收源表参数的条目：参数是后端的中文原文，别的语言不照写，另给一句。 */
+const DROPS_ARGUMENT = /backend-reasons\.[\w-]+\.ts\.FAILURE_COPY\.other$/;
+
 const CHINESE = /[\u3400-\u9fff]/;
 
 function kindOf(value: unknown): string {
@@ -29,7 +32,7 @@ function mismatches(source: unknown, translated: unknown, path: string): string[
   if (kindOf(translated) !== kind) return [`${path}：源表是 ${kind}，译表是 ${kindOf(translated)}`];
   if (typeof source === "function") {
     const [want, got] = [source.length, (translated as typeof source).length];
-    return want === got ? [] : [`${path}：源表的函数收 ${want} 个参数，译表收 ${got} 个`];
+    return want === got || (got === 0 && DROPS_ARGUMENT.test(path)) ? [] : [`${path}：源表的函数收 ${want} 个参数，译表收 ${got} 个`];
   }
   if (Array.isArray(source)) {
     const items = translated as readonly unknown[];
