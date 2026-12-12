@@ -18,7 +18,7 @@ export const JAVA_COPY = {
   subtitle: "These rules apply to instances whose Java is set to “Automatic”. You can still choose a specific Java for each instance",
   rescan: "Rescan",
   autoDownload: "Download Java automatically",
-  autoDownloadDesc: "Downloads the right version automatically if no matching runtime is found at launch",
+  autoDownloadDesc: "Downloads the right version if no matching runtime is found at launch",
   defaultJava: "Default Java",
   auto: "Automatic",
   recommended: "Recommended",

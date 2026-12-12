@@ -23,7 +23,7 @@ export const HOME_COPY = {
   noAccount: "尚未登入帳號",
   addAccount: "新增帳號",
   manageAccount: "管理帳號",
-  downloads: (n: number) => `${n} 個下載進行中`,
+  downloads: (n: number) => `${n} 個下載中`,
   downloadsProgress: "下載總進度",
   today: "今天",
   todayNone: "尚未開始",

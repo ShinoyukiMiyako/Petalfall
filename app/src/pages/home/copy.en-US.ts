@@ -31,7 +31,7 @@ export const HOME_COPY = {
   noAccount: "Not signed in",
   addAccount: "Add account",
   manageAccount: "Manage accounts",
-  downloads: (n: number) => (n === 1 ? "1 active download" : `${n} active downloads`),
+  downloads: (n: number) => (n === 1 ? "1 download" : `${n} downloads`),
   downloadsProgress: "Overall download progress",
   today: "Today",
   todayNone: "Not yet",
