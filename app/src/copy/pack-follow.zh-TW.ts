@@ -200,7 +200,7 @@ export const PACK_LINK_COPY = {
   kvOrganization: "所屬組織",
   kvFullUrl: "完整網址",
   kvVersion: "指定版本",
-  slugNotice: "此連結的專案 ID 由短名稱解析而來，請與服主核對上方資訊是否一致。",
+  slugNotice: "此連結的專案 ID 由短名稱解析而來，請與服主核對下方資訊是否一致。",
   hashMismatchTitle: "此版本發布後內容已被變更",
   hashMismatchBody: "連結中的整合包雜湊值與平台目前提供的檔案不一致，已停止安裝。請向提供連結的人重新核對。",
   hashPendingNote: "此連結附帶整合包雜湊值，將在下載整合包後核對。",
