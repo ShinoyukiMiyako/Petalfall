@@ -51,7 +51,7 @@ function NoticeItem({ notice, lead, own }: { notice: PanelNotice; lead: boolean;
   return (
     <motion.div initial={enter ? motionProps.initial : false} animate={motionProps.animate}>
       {lead ? (
-        <Callout tone={notice.tone} action={noticeButton(notice)} className={styles.notice}>
+        <Callout tone={notice.tone} fullText action={noticeButton(notice)} className={styles.notice}>
           <NoticeText notice={notice} />
         </Callout>
       ) : (

@@ -1502,6 +1502,16 @@ describe("资源详情：后端原文不截断", () => {
     expect(fullTextOf("danger", "无法加载版本列表").textContent).toBe(`无法加载版本列表${reason}`);
   });
 
+  it("面板上的提醒：标题后面的失败原因整句列出，提示框不截成两行", async () => {
+    const reason = "Modrinth 接口返回 503：服务暂时不可用，请稍后再试或检查网络代理设置是否拦截了 api.modrinth.com";
+    ipc.overrides.set("match_instances", () => {
+      throw new IpcError("network_failed", reason);
+    });
+    await mount(SINGLE);
+
+    expect(fullTextOf("danger", "无法判断可安装到哪些实例").textContent).toBe(`无法判断可安装到哪些实例${reason}`);
+  });
+
   it("安装计划没算出来：失败原因整句列出，提示框不截成两行", async () => {
     const reason = "前置 Fabric API 的版本 0.92.2 要求 Minecraft 1.20.1，与实例「生存」的 1.21.1 不符，平台上也没有找到任何一个同时满足其余前置约束的候选版本";
     ipc.overrides.set("plan_install", () => {
