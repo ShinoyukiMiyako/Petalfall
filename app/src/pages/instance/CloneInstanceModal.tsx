@@ -11,7 +11,7 @@ import { defaultInstanceName, instanceNameError } from "../../domain/rules";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
-import { errorRecord } from "../../state/errors";
+import { errorText } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useClonePreview, type ClonePreviewDto } from "../../state/queries/clone-upgrade";
 import { Appear } from "../../ui/Appear";
@@ -116,7 +116,7 @@ export function CloneInstanceModal({ inst, lockReason, onClose }: CloneInstanceM
                       </Button>
                     }
                   >
-                    {`${CLONE_COPY.previewError}：${errorRecord(preview.error).message}`}
+                    {CLONE_COPY.previewError(errorText(preview.error))}
                   </Callout>
                 );
               }

@@ -30,7 +30,9 @@ export function RevertUpgradeDialog({ inst, record, lockReason, onClose }: Rever
   const to = recordedVersion(record.to);
   // 升级中途进程被杀时记录停在安装或迁移阶段：当前装着的未必是目标，只说升级未完成、回到升级前
   const versions = record.stage === "done" ? c.restore(from, to) : c.unfinished(from, to);
-  const mods = [record.migrated > 0 ? c.modsRolledBack(record.migrated) : "", record.disabled > 0 ? c.modsReenabled(record.disabled) : ""].join("");
+  const changes = [versions];
+  if (record.migrated > 0) changes.push(c.modsRolledBack(record.migrated));
+  if (record.disabled > 0) changes.push(c.modsReenabled(record.disabled));
 
   // 框在确认时已经关上，结果只经通知报告：失败由外层统一错误处理弹出，成功说明存档未随之回滚
   const revert = async () => {
@@ -51,7 +53,7 @@ export function RevertUpgradeDialog({ inst, record, lockReason, onClose }: Rever
       onClose={onClose}
       body={
         <div className={styles.body}>
-          <p>{`${versions}${mods}`}</p>
+          <p>{c.paragraph(changes)}</p>
           <p>{c.worldsKept}</p>
           {/* 就地升级前备份过的存档：回滚不碰存档，要回到升级前的存档只能从这些备份里恢复 */}
           {record.world_backups.length > 0 && (
