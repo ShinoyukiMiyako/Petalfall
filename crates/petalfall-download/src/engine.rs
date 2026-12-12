@@ -334,7 +334,14 @@ impl Downloader {
                         remote_kind = err.remote_kind(),
                         "该下载源尝试耗尽，切换下一个源"
                     );
-                    last_err = Some(err);
+                    // 副本没有这个文件或连不上，说明不了文件为什么下不来，不顶替前面的源的失败原因：顶替掉的话，
+                    // 源连不上会被报成 404，上层认不出离线，批量池也不再收尾重试。本机写盘失败与从哪里下无关，照样算数。
+                    if last_err.is_none()
+                        || err.is_local_io()
+                        || !self.config.sources.is_backup(&task.url, url)?
+                    {
+                        last_err = Some(err);
+                    }
                 }
             }
         }
@@ -691,9 +698,10 @@ impl Downloader {
         };
 
         match fetched {
+            // 这个源不认 Range，先前的源留着供续传的分片用不上了，同样在落位后清掉。
             Fetched::Whole(len) => Ok(Assembled {
                 len,
-                parts: Vec::new(),
+                parts: self.part_paths(task),
             }),
             Fetched::Parts(plan) => {
                 let temp = temp_path(&task.dest);
@@ -988,17 +996,25 @@ impl Downloader {
 
     /// 删掉该任务按分块计划能推出的全部分片。用于取消、放弃分片路径与换源前的清理。
     async fn remove_parts(&self, task: &DownloadTask) {
+        for part in self.part_paths(task) {
+            remove_if_present(&part).await;
+        }
+    }
+
+    /// 该任务按分块计划能推出的全部分片路径，不管在不在盘上；大小未知的任务没有分片。
+    fn part_paths(&self, task: &DownloadTask) -> Vec<PathBuf> {
         let Some(total) = task.size else {
-            return;
+            return Vec::new();
         };
-        let plan = ChunkPlan::compute(
+        ChunkPlan::compute(
             total,
             self.config.chunk.chunk_size,
             self.config.chunk.max_chunks,
-        );
-        for chunk in &plan.chunks {
-            remove_if_present(&part_path(&task.dest, chunk.index)).await;
-        }
+        )
+        .chunks
+        .iter()
+        .map(|chunk| part_path(&task.dest, chunk.index))
+        .collect()
     }
 
     /// 这个任务的下一个请求怎么发：普通任务走共享客户端，带凭据走不自动跳转的客户端，
@@ -1157,7 +1173,7 @@ enum Fetched {
 struct Assembled {
     /// 临时文件的字节数（写入时计数，不再回头 stat）。
     len: u64,
-    /// 本次涉及的分片，落位后清理；整文件路径为空。
+    /// 落位后要清理的分片；从没走分片路径的整文件下载为空。
     parts: Vec<PathBuf>,
 }
 

@@ -716,6 +716,76 @@ async fn range_unsupported_falls_back_to_whole_file() {
     assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
 }
 
+/// 换到的源不认 Range、整份送来时，上一个源留着供续传的分片已经用不上，要随成功一起清掉。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn parts_of_the_previous_source_are_removed_when_the_next_one_sends_the_whole_file() {
+    let server = MockServer::start().await;
+    let total = 1000u64;
+    let payload = ascii_payload(total as usize);
+    let sha1 = sha1_of(&payload).await;
+    let plan = ChunkPlan::compute(total, 300, 8);
+
+    // 源 A：探测放行一次，头两个分片正常，其余分片与整文件回退都是 503。
+    let probed = AtomicUsize::new(0);
+    Mock::given(method("GET"))
+        .and(path("/a/file"))
+        .and(without_range)
+        .respond_with(move |_req: &Request| {
+            if probed.fetch_add(1, Ordering::SeqCst) == 0 {
+                ResponseTemplate::new(200).set_body_string("probe-only")
+            } else {
+                ResponseTemplate::new(503)
+            }
+        })
+        .mount(&server)
+        .await;
+    let first_two = ChunkPlan {
+        chunks: plan.chunks[..2].to_vec(),
+    };
+    let a_range_hits = mount_ranges(&server, "/a/file", &payload, &first_two).await;
+    Mock::given(method("GET"))
+        .and(path("/a/file"))
+        .and(header_exists("range"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(&server)
+        .await;
+    // 源 B：带不带 Range 都回整份。
+    Mock::given(method("GET"))
+        .and(path("/b/file"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_string(String::from_utf8(payload.clone()).unwrap()),
+        )
+        .mount(&server)
+        .await;
+
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("library.jar");
+    let config = DownloadConfig {
+        chunk: small_chunk_config(),
+        retry: fast_policy(),
+        sources: SourcePlan::with_resolver(
+            vec![MirrorSource::Official, MirrorSource::BmclApi],
+            Arc::new(TwoPathResolver { base: server.uri() }),
+        ),
+        watchdog: WatchdogConfig::default(),
+    };
+    let task = DownloadTask::new("https://official.example/library.jar", &dest)
+        .with_size(total)
+        .with_sha1(&sha1);
+
+    Downloader::new(client(), config)
+        .download(&task)
+        .await
+        .expect("换源后应下载成功");
+
+    assert!(
+        a_range_hits.load(Ordering::SeqCst) >= 2,
+        "源 A 应已落下两个分片"
+    );
+    assert_eq!(tokio::fs::read(&dest).await.unwrap(), payload);
+    assert_no_leftovers(&dest, &plan);
+}
+
 /// 断点续传：预置一个中间分片，运行时该分片不再被请求，仍能正确合并。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn resume_skips_already_completed_chunk() {

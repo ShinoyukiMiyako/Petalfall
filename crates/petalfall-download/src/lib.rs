@@ -12,7 +12,8 @@
 //!   退避重试，耗尽后按 [`SourcePlan`] 切换下一个镜像源；合并后强制 sha1/大小校验，不符即重下。
 //! - [`DownloadPool`]：批量并发。信号量控住文件级并发，把上千小文件跑完，进度经 [`DownloadProgress`]
 //!   与 `watch` channel 上报。
-//! - [`SourcePlan`] / [`SourceResolver`]：官方源与 BMCLAPI 镜像的优先级调度与 URL 解析。
+//! - [`SourcePlan`] / [`SourceResolver`]：官方源与 BMCLAPI 镜像的优先级调度与 URL 解析，库文件在 BMCLAPI
+//!   取不到时接着试高校镜像站联合（MirrorZ）的副本。
 //! - [`SourceSpeedCache`]：并发测各源首字节时间排出先后，结论在进程内缓存 10 分钟。
 //! - [`SourceHealth`]：跨文件的源健康表，连续失败的主机熔断沉底，坏源只付一次重试的代价。
 //! - [`WatchdogConfig`]：大文件的吞吐看门狗，终点慢到窗口平均低于阈值、且不是带宽被大家分走时，
