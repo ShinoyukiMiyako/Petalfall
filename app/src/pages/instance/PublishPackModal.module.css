@@ -265,6 +265,7 @@
   gap: var(--sk-space-6);
   margin: 0;
   padding: 0 0 0 var(--sk-space-20);
+  list-style: decimal;
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
   color: var(--sk-text-2);
