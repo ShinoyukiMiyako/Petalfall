@@ -13,6 +13,9 @@ const TRANSLATIONS: Readonly<Record<Exclude<UiLanguage, "zh-CN">, Readonly<Recor
 };
 const TARGETS = UI_LANGUAGES.filter((language) => language !== "zh-CN");
 
+/** 没有简体中文源表的译表：后端错误码的正文，简体中文界面照写后端原文。键齐不齐由 copy/backend-errors.test.ts 对着后端源码核对。 */
+const WITHOUT_SOURCE: ReadonlySet<string> = new Set(["../copy/backend-errors.zh-CN.ts"]);
+
 const CHINESE = /[\u3400-\u9fff]/;
 
 function kindOf(value: unknown): string {
@@ -60,7 +63,7 @@ describe("译表", () => {
     }
     for (const name of Object.keys(tables)) {
       const source = name.replace(new RegExp(`\\.${language}\\.ts$`), ".zh-CN.ts");
-      if (SOURCES[source] === undefined) problems.push(`${name} 没有对应的 ${source}`);
+      if (SOURCES[source] === undefined && !WITHOUT_SOURCE.has(source)) problems.push(`${name} 没有对应的 ${source}`);
     }
     expect(problems).toEqual([]);
   });

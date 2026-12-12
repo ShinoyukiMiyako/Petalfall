@@ -1,0 +1,34 @@
+// 繁体界面上后端错误的正文：参数写进句子，参数不全时退到笼统的一句，后端给的简体原因不露出来。
+import { describe, expect, it } from "vitest";
+import { backendErrorText, fileFailureText } from "./backend-errors";
+import { BACKEND_ERROR_TEXT } from "./backend-errors.zh-TW";
+
+const text = (code: string, detail?: unknown) => backendErrorText({ code, message: "后端原文", detail });
+
+describe("后端错误的繁体正文", () => {
+  it.each(Object.keys(BACKEND_ERROR_TEXT))("%s：不带 detail 时没有漏填的参数，也不露出原文；句末不加句号", (code) => {
+    const sentence = text(code);
+    expect(sentence).toMatch(/\S[^。\s]$/);
+    expect(sentence).not.toMatch(/undefined|null|\[object|后端原文/);
+  });
+
+  it("参数写进句子，点名最多三个", () => {
+    expect(text("io", { path: "D:/mods/a.jar" })).toBe("無法讀寫 D:/mods/a.jar");
+    expect(text("download_failed", { status: 503 })).toBe("下載失敗，伺服器傳回 HTTP 503");
+    expect(text("java_failed", { network: "timeout" })).toBe("等候 Java 下載來源回應逾時");
+    expect(text("instance_has_dependents", { id: "1.21", dependents: ["A", "B"] })).toBe("無法重新命名或刪除「1.21」，有其他實例依賴它：「A」、「B」");
+    expect(text("instance_has_dependents", { id: "1.21", dependents: ["A", "B", "C", "D"] })).toBe("無法重新命名或刪除「1.21」，有其他實例依賴它：「A」、「B」、「C」等 4 個");
+  });
+
+  it("按原因码、种类分句", () => {
+    expect(text("busy", { reason: "limit", phase: "running", version_id: "1.21" })).toBe("「1.21」正在執行，同一時間只能執行一個遊戲");
+    expect(text("instance_busy", { id: "1.21", activity: "modifying" })).toBe("實例「1.21」正在變更或匯出，請稍後重試");
+    expect(text("instance_move_blocked", { id: "1.21", blocker: { kind: "insufficient_space", needed: 3 * 1024 ** 3, available: 1024 ** 3 } })).toBe("目標磁碟空間不足：需要 3.0 GB，可用 1.0 GB");
+  });
+
+  it("码表里没有的码带上码；文件读写失败按系统错误码取句", () => {
+    expect(text("retired_code")).toBe("發生錯誤（retired_code）");
+    expect(fileFailureText(["拒绝访问。 (os error 5)"])).toBe("沒有存取檔案的權限");
+    expect(fileFailureText(["a.jar 不是 mods 目录里的 Mod 文件名"])).toBe("無法讀取或變更檔案");
+  });
+});

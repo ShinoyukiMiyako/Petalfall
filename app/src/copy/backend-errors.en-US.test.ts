@@ -1,0 +1,110 @@
+// 英文界面上后端错误的正文：参数写进句子，参数不全时退到笼统的一句，后端给的中文原因不露出来。
+import { describe, expect, it } from "vitest";
+import { APP_NAME_EN } from "../lib/app-info";
+import { backendErrorText, fileFailureText } from "./backend-errors";
+import { BACKEND_ERROR_TEXT } from "./backend-errors.en-US";
+
+/** message 一律给中文：译文里不能出现它。 */
+const text = (code: string, detail?: unknown) => backendErrorText({ code, message: "后端原文", detail });
+
+/** 句子取自别的文案模块的码，由那个模块自己的译表管。 */
+const FROM_OTHER_COPY = ["pack_file_unavailable"];
+const CODES = Object.keys(BACKEND_ERROR_TEXT).filter((code) => !FROM_OTHER_COPY.includes(code));
+
+describe("每个错误码都有能用的英文", () => {
+  it.each(CODES)("%s：不带 detail 时是一句完整的话，没有中文与全角标点，也没有漏填的参数", (code) => {
+    const sentence = text(code);
+    expect(sentence).toMatch(/^[A-Z].*[.)]$/);
+    expect(sentence).not.toMatch(/[\u3000-\u9fff\uff00-\uffef]|undefined|null|\[object/);
+  });
+
+  it("码表里没有的码（早先版本写进任务日志的）：带上码，不露出中文原文", () => {
+    expect(text("retired_code")).toBe("An error occurred (retired_code).");
+    expect(text("toString")).toBe("An error occurred (toString).");
+  });
+});
+
+describe("detail 里的参数写进句子", () => {
+  it("路径、网址、状态码、实例名", () => {
+    expect(text("io", { path: "D:/mods/a.jar", causes: ["拒绝访问。 (os error 5)"] })).toBe("Couldn't read or write D:/mods/a.jar.");
+    expect(text("open_failed", { url: "https://petalfall.org" })).toBe("Couldn't open https://petalfall.org.");
+    expect(text("download_failed", { status: 503 })).toBe("The download failed. The server returned HTTP 503.");
+    expect(text("instance_busy", { id: "Fabric 1.21", activity: "running" })).toBe("“Fabric 1.21” is running. Try again later.");
+    expect(text("XstsChildAccount", { xerr: 2148916238 })).toBe("This is a child account. Please have the family organizer add it to a family group first (XErr 2148916238).");
+  });
+
+  it("网络层的失败先说连不上还是等不到，不看别的参数", () => {
+    expect(text("download_failed", { status: 503, network: "timeout" })).toBe("Timed out while waiting for the download source.");
+    expect(text("network_failed", { url: "https://x.test/feed", network: "connect" })).toBe("Couldn't connect to https://x.test/feed.");
+    expect(text("Http", { network: "connect" })).toBe("Couldn't connect to the sign-in service.");
+  });
+
+  it("参数缺了或类型不对：退到笼统的一句，不写出 undefined", () => {
+    expect(text("io", { path: 3 })).toBe("A file or folder couldn't be read or written.");
+    expect(text("io", "读不懂")).toBe("A file or folder couldn't be read or written.");
+    expect(text("RateLimited", { retry_after: null })).toBe("Too many requests. The server is refusing them for now. Try again later.");
+    expect(text("instance_has_dependents", { id: "1.21", dependents: [] })).toBe("The instance can't be renamed or deleted because other instances depend on it.");
+  });
+
+  it("数量分单复数", () => {
+    expect(text("files_failed", { count: 1 })).toBe("1 file couldn't be downloaded.");
+    expect(text("files_failed", { count: 4 })).toBe("4 files couldn't be downloaded.");
+    expect(text("RateLimited", { retry_after: 1 })).toContain("in 1 second.");
+    expect(text("RateLimited", { retry_after: 90 })).toContain("in 90 seconds.");
+    expect(text("signed_restricted_files_disabled", { count: 1 })).toContain("1 file whose author doesn't allow launchers to download it.");
+  });
+
+  it("点名最多三个，其余写个数", () => {
+    const dependents = (names: string[]) => text("instance_has_dependents", { id: "1.21", dependents: names });
+    expect(dependents(["A"])).toBe("“1.21” can't be renamed or deleted because other instances depend on it: “A”.");
+    expect(dependents(["A", "B", "C"])).toContain(": “A”, “B” and “C”.");
+    expect(dependents(["A", "B", "C", "D"])).toContain(": “A”, “B”, “C” and 1 other.");
+    expect(dependents(["A", "B", "C", "D", "E"])).toContain(": “A”, “B”, “C” and 2 others.");
+    expect(text("distribution_blocked", { files: [{ file_name: "a.jar" }, { file_name: "b.jar" }] })).toContain("CurseForge website: “a.jar” and “b.jar”.");
+  });
+});
+
+describe("同一个码下的几种情形", () => {
+  it("按原因码、种类分句", () => {
+    expect(text("busy", { reason: "loading", phase: "loading", version_id: "1.21" })).toBe("“1.21” is starting. Other instances can be started after it finishes loading.");
+    expect(text("busy", { reason: "working_dir", phase: "running", version_id: "1.21" })).toBe(
+      "“1.21” is running. It uses the same game folder as this instance. To run both at the same time, turn on version isolation for one of them.",
+    );
+    expect(text("invalid_argument", { reason: "bad_size", width: 100, height: 64 })).toBe("The image is 100 × 64 pixels, which isn't a supported size.");
+    expect(text("pack_updates_suspended", { scope: "source", platform: "modrinth" })).toBe("Updates of Modrinth modpacks are currently paused.");
+    expect(text("TextureUploadNotAllowed", { texture: "cape" })).toBe(`The authentication server doesn't allow uploading capes from ${APP_NAME_EN}.`);
+  });
+
+  it("移动、复制、升级的拦截项取自 detail.blocker", () => {
+    expect(text("instance_move_blocked", { id: "1.21", blocker: { kind: "insufficient_space", needed: 3 * 1024 ** 3, available: 1024 ** 3 } })).toBe("Not enough space on the target drive: 3.0 GB needed, 1.0 GB available.");
+    expect(text("instance_clone_blocked", { id: "1.21", blocker: { kind: "not_ready", reason: "版本 JSON 缺失" } })).toBe("The instance can't be duplicated: it needs to be repaired first.");
+    expect(text("instance_upgrade_blocked", { id: "1.21", blocker: { kind: "external_loader", name: "OptiFine" } })).toBe(
+      "The instance can't be upgraded: it has OptiFine installed, and only Fabric, Quilt, Forge and NeoForge are supported.",
+    );
+  });
+
+  it("instance_failed 的三种 detail 与其余的读写失败", () => {
+    expect(text("instance_failed", { id: "生存", revert: "文件被占用" })).toBe("The upgrade of “生存” didn't finish, and the instance couldn't be fully returned to its previous state.");
+    expect(text("instance_failed", { id: "生存", reason: "版本 JSON 缺失" })).toBe("The version files of “生存” are missing or damaged, so it can't be used or repaired automatically.");
+    expect(text("instance_failed", { path: "D:/versions/1.21", reason: "系统拒绝" })).toBe("Couldn't move D:/versions/1.21 to the Recycle Bin.");
+    expect(text("instance_failed", { causes: ["拒绝访问"] })).toBe("The files of the instance couldn't be read or written.");
+  });
+
+  it("modpack_base_occupied：有没有版本以它为基础，出路不同", () => {
+    expect(text("modpack_base_occupied", { id: "1.20.1", inherited_by: [] })).toContain("Rename that version before importing.");
+    expect(text("modpack_base_occupied", { id: "1.20.1", inherited_by: ["旧包"] })).toContain("other versions are based on it: “旧包”. To import this modpack, move or delete those versions first.");
+  });
+});
+
+describe("批量动作里一项文件读写失败的原因", () => {
+  it.each([
+    ["拒绝访问。 (os error 5)", "Access to the file was denied."],
+    ["另一个程序正在使用此文件，进程无法访问。 (os error 32)", "The file is in use by another program."],
+    ["磁盘空间不足。 (os error 112)", "There isn't enough disk space."],
+    ["系统找不到指定的文件。 (os error 2)", "The file no longer exists."],
+    ["a.jar 不是 mods 目录里的 Mod 文件名", "The file couldn't be read or changed."],
+    ["参数错误。 (os error 87)", "The file couldn't be read or changed."],
+  ])("%s", (cause, expected) => {
+    expect(fileFailureText(["读不出压缩包", cause])).toBe(expected);
+  });
+});
