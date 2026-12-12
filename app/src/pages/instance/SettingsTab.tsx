@@ -541,10 +541,11 @@ function JavaState({ info, autoDownload, locked, onUseAuto }: { info: JavaInfo; 
     if (fit === "higher") return { tone: "warn", icon: "alert", title: SETTINGS_COPY.fitHigher(info.required), body: SETTINGS_COPY.fitHigherBody, action: fix };
     return { tone: "danger", icon: "x-circle", title: SETTINGS_COPY.fitLower(info.required), body: globalPin ? SETTINGS_COPY.fitLowerGlobalBody : SETTINGS_COPY.fitLowerBody, action: fix };
   })();
-  // 换了 Java（或改用自动）后结论变了：旧说明原地淡出、新说明淡入落位，不同帧硬换色调与文字；同一结论只换文字时原位更新
+  // 换了 Java（或改用自动）后结论变了：旧说明原地淡出、新说明淡入落位，不同帧硬换色调与文字；同一结论只换文字时原位更新。
+  // 说明是一句话时写全：标题占一行，截成两行的话正文只剩一行，英文与带按钮的几条放不下；正文是路径时照旧截断
   return (
     <Appear>
-      <Callout key={`${state.tone}|${state.title}`} tone={state.tone} icon={state.icon} action={state.action}>
+      <Callout key={`${state.tone}|${state.title}`} tone={state.tone} icon={state.icon} action={state.action} fullText={typeof state.body === "string"}>
         <strong className={styles.calloutTitle}>{state.title}</strong>
         {state.body !== null && <span className={styles.calloutBody}>{state.body}</span>}
       </Callout>
