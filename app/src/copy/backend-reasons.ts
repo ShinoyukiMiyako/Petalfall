@@ -1,4 +1,5 @@
-// 后端给的原因（种类加参数）按当前语言写成句子：从其他启动器导入、实例移动的收尾、记数据格式的文件、发布整合包的进度。
+// 后端给的原因（种类加参数）按当前语言写成句子：从其他启动器导入、实例移动的收尾、记数据格式的文件、变更历史不可回滚、
+// 升级预检没查出结果、发布整合包的进度。
 // 句子在按语言分的表里，以后端的种类为键；嵌在里面的原因先写成字符串，再作为参数填进外层那一句。
 
 import type {
@@ -9,6 +10,7 @@ import type {
   JsonProblemDto,
   MoveFollowUpReasonDto,
   PublishStageDto,
+  RollbackBlockDto,
   StampProblemDto,
   UnsupportedComponentDto,
 } from "../ipc/backend-reasons";
@@ -126,6 +128,16 @@ export function stampProblemText(problem: StampProblemDto): string {
     default:
       return phrase(copy, problem);
   }
+}
+
+/** 一条变更历史不可回滚的原因。 */
+export function rollbackBlockText(reason: RollbackBlockDto): string {
+  return phrase(COPY.ROLLBACK_BLOCK_COPY, reason);
+}
+
+/** 升级预检里，平台上的版本太多、读到的部分里没有适配目标的。 */
+export function versionsTruncatedText(): string {
+  return COPY.MIGRATION_LOOKUP_COPY.truncated;
 }
 
 /** 发布签名整合包进到了哪一步。 */

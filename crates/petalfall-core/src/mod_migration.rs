@@ -5,20 +5,16 @@ use std::sync::Arc;
 
 use petalfall_base::error_with_causes;
 use petalfall_modplatform::ModVersionInfo;
-use serde::Serialize;
 
 use crate::compat::{Compatibility, classify};
 use crate::deps::{InstanceFacts, pick_latest_compatible, project_gone};
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::install::LoaderChoice;
 use crate::instance_install::InstanceRequest;
 use crate::modfs::{NETWORK_CONCURRENCY, bounded_map};
 use crate::mods::{InstanceMod, ModSource};
 use crate::modversions::ModVersionList;
-
-/// 版本列表被截断而按目标没挑出版本时的原因。页外可能就有适配的版本，判成「未适配」会让玩家白白停用它。
-const TRUNCATED_REASON: &str = "平台上的版本过多，未能全部读取";
 
 /// 升级的目标。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,10 +38,9 @@ impl UpgradeTarget {
 }
 
 /// 一个 Mod 迁到目标上的结论。
-// 一次预检每个 Mod 一条，随即序列化给前端，不值得为体积差把版本装箱。
+// 一次预检每个 Mod 一条，随即转给前端，不值得为体积差把版本装箱。
 #[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(Debug)]
 pub enum ModMigration {
     /// 已装的版本在目标上照样能用（它就在按目标筛出的版本列表里），不动。
     Keep,
@@ -58,12 +53,21 @@ pub enum ModMigration {
     Unadapted,
     /// 卷宗里没有来源（手动放进来、未识别），查不了。
     Unidentified,
-    /// 查询失败：网络、CurseForge 未配置 key、版本列表被截断而没挑出结果等。`reason` 是一句原因。
-    LookupFailed { reason: String },
+    /// 没查出结果。
+    LookupFailed { reason: LookupFailure },
+}
+
+/// 一个 Mod 没查出结果的原因。
+#[derive(Debug)]
+pub enum LookupFailure {
+    /// 版本列表被截断，读到的部分里按目标没挑出版本。页外可能就有适配的版本，判成「未适配」会让玩家白白停用它。
+    Truncated,
+    /// 查询报错：网络、CurseForge 未配置 key 等。
+    Error(CoreError),
 }
 
 /// 预检里的一行。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug)]
 pub struct ModMigrationItem {
     /// 磁盘文件名（停用的带 `.disabled`），与 `list_mods` 同一口径。
     pub file_name: String,
@@ -143,14 +147,15 @@ impl Petalfall {
             Ok(list) => conclude(list, &source.version_id, mc_version, loader, facts),
             Err(err) if project_gone(&err) => ModMigration::Unadapted,
             Err(err) => {
-                let reason = error_with_causes(&err);
                 tracing::warn!(
                     platform = source.platform.display_name(),
                     project_id = %source.project_id,
-                    error = %reason,
+                    error = %error_with_causes(&err),
                     "迁移预检查询版本列表失败"
                 );
-                ModMigration::LookupFailed { reason }
+                ModMigration::LookupFailed {
+                    reason: LookupFailure::Error(err),
+                }
             }
         }
     }
@@ -184,7 +189,7 @@ fn conclude(
             }
         }
         None if truncated => ModMigration::LookupFailed {
-            reason: TRUNCATED_REASON.to_owned(),
+            reason: LookupFailure::Truncated,
         },
         None => ModMigration::Unadapted,
     }
@@ -503,7 +508,7 @@ mod tests {
             ]
         );
 
-        assert_eq!(items[0].migration, ModMigration::Keep);
+        assert!(matches!(items[0].migration, ModMigration::Keep));
         assert_eq!(items[0].title.as_deref(), Some("Keep Mod"));
         assert!(items[0].enabled);
         assert_eq!(
@@ -530,16 +535,18 @@ mod tests {
             other => panic!("期望未核实地更新到 u1，得到 {other:?}"),
         }
 
-        assert_eq!(items[3].migration, ModMigration::Unadapted);
-        assert_eq!(items[4].migration, ModMigration::Unadapted);
+        assert!(matches!(items[3].migration, ModMigration::Unadapted));
+        assert!(matches!(items[4].migration, ModMigration::Unadapted));
 
-        assert_eq!(items[5].migration, ModMigration::Unidentified);
+        assert!(matches!(items[5].migration, ModMigration::Unidentified));
         assert_eq!(items[5].source, None);
         assert_eq!(items[5].title.as_deref(), Some("Local Thing"));
 
         match &items[6].migration {
-            ModMigration::LookupFailed { reason } => {
-                assert!(reason.starts_with("HTTP 状态码 500"), "{reason}");
+            ModMigration::LookupFailed {
+                reason: LookupFailure::Error(err),
+            } => {
+                assert!(err.to_string().starts_with("HTTP 状态码 500"), "{err}");
             }
             other => panic!("期望查询失败，得到 {other:?}"),
         }
@@ -574,17 +581,10 @@ mod tests {
         };
         let items = petalfall.plan_mod_migration(ID, &target).await.unwrap();
 
-        let got: Vec<(&str, &ModMigration)> = items
-            .iter()
-            .map(|item| (item.file_name.as_str(), &item.migration))
-            .collect();
-        assert_eq!(
-            got,
-            [
-                ("mystery.jar", &ModMigration::Unidentified),
-                ("sodium.jar", &ModMigration::Unadapted),
-            ]
-        );
+        let names: Vec<&str> = items.iter().map(|item| item.file_name.as_str()).collect();
+        assert_eq!(names, ["mystery.jar", "sodium.jar"]);
+        assert!(matches!(items[0].migration, ModMigration::Unidentified));
+        assert!(matches!(items[1].migration, ModMigration::Unadapted));
         assert_eq!(items[1].title.as_deref(), Some("Sodium"));
         assert!(server.received_requests().await.unwrap().is_empty());
     }
@@ -639,11 +639,15 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(items.len(), 1);
-        assert_eq!(
-            items[0].migration,
-            ModMigration::LookupFailed {
-                reason: TRUNCATED_REASON.to_owned()
-            }
+        assert!(
+            matches!(
+                items[0].migration,
+                ModMigration::LookupFailed {
+                    reason: LookupFailure::Truncated
+                }
+            ),
+            "{:?}",
+            items[0].migration
         );
     }
 
@@ -694,7 +698,7 @@ mod tests {
         assert!(
             items
                 .iter()
-                .all(|item| item.migration == ModMigration::Unadapted)
+                .all(|item| matches!(item.migration, ModMigration::Unadapted))
         );
 
         let mut arrivals = arrivals.lock().unwrap().clone();
@@ -742,9 +746,9 @@ mod tests {
             truncated: true,
         };
         // 截断不影响：当前版本就在列表里，确知能用。
-        assert_eq!(
+        assert!(matches!(
             conclude(list, "cur", "1.21.1", LoaderChoice::Fabric, &facts),
             ModMigration::Keep
-        );
+        ));
     }
 }

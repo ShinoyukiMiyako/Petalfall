@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { IgnoredReasonDto } from "../ipc/backend-reasons";
 import { APP_NAME } from "../lib/app-info";
-import { failureReasonText, foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, stampProblemText, unsupportedComponentText } from "./backend-reasons";
+import { failureReasonText, foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, rollbackBlockText, stampProblemText, unsupportedComponentText, versionsTruncatedText } from "./backend-reasons";
 
 // 这些句子与后端 Display 给出的逐字相同（crates/petalfall-core 的 foreign/reason.rs、failure.rs、instance_move.rs、event.rs
 // 与 crates/petalfall-release 的 data_format.rs），那边的用例拿同样的参数核对同样的句子。
@@ -51,6 +51,16 @@ describe("后端原因的简体说法", () => {
     expect(publishStageText({ kind: "query_curseforge", count: 6 })).toBe("向 CurseForge 查询 6 个文件");
     expect(publishStageText({ kind: "verify" })).toBe("签名并自校验清单");
     expect(publishStageText({ kind: "published", path: "D:\\发布" })).toBe("已发布到 D:\\发布");
+  });
+
+  it("变更历史不可回滚的原因与升级预检的截断", () => {
+    expect(rollbackBlockText({ kind: "reverted" })).toBe("该更新已回滚");
+    expect(rollbackBlockText({ kind: "superseded", file_name: "lib-1.1.jar" })).toBe("lib-1.1.jar 之后又更新过，请先回滚之后的那次更新");
+    expect(rollbackBlockText({ kind: "backup_missing", backup: "lib-1.0.jar.old" })).toBe("备份文件 lib-1.0.jar.old 已不在 mods 目录里");
+    expect(rollbackBlockText({ kind: "install" })).toBe("安装事件不支持回滚，请直接移除对应文件");
+    expect(rollbackBlockText({ kind: "remove" })).toBe("移除事件不支持回滚");
+    expect(rollbackBlockText({ kind: "rollback" })).toBe("回滚事件本身不可再回滚");
+    expect(versionsTruncatedText()).toBe("平台上的版本过多，未能全部读取");
   });
 
   it("不认识的种类是前后端契约破坏，当场报错", () => {

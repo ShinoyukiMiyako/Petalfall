@@ -391,13 +391,13 @@ export const BACKEND_ERROR_TEXT = {
   modpack_export_unsupported: byKind(
     "reason",
     {
-      version_unknown: "無法匯出整合包：無法辨識此實例的遊戲版本",
+      version_unknown: "無法辨識此實例的遊戲版本，不能寫入整合包",
       loader_unsupported: withDetail(
         { loader: "text" },
         ({ loader }) => `整合包格式不支援 ${loader}，只支援 Fabric、Quilt、Forge 與 NeoForge`,
         "整合包格式只支援 Fabric、Quilt、Forge 與 NeoForge",
       ),
-      loader_version_unknown: "無法匯出整合包：無法辨識載入器版本",
+      loader_version_unknown: "無法辨識載入器版本，不能寫入整合包",
       multiple_loaders: "此實例安裝了多個載入器，整合包只能包含一個",
       incomplete: "此實例未完整安裝，請先修復再匯出",
     },

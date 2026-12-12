@@ -10,6 +10,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { SLOW_LOADING_HINT } from "../../copy/flows";
 import type { LaunchLogDto } from "../../ipc/diagnostics";
 import { IpcError } from "../../ipc/errors";
+import type { RollbackBlockDto } from "../../ipc/backend-reasons";
 import type { HistoryEvent, RollbackCheck } from "../../ipc/history";
 import type { InstanceSettingsDto } from "../../ipc/instances";
 import { GAME_EXIT_EVENT, GAME_LOG_EVENT } from "../../ipc/launch";
@@ -184,11 +185,11 @@ function launchLog(texts: readonly string[], startedAt: number): LaunchLogDto {
   };
 }
 
-function checksOf(events: readonly HistoryEvent[]): RollbackCheck[] {
+function checksOf(events: readonly HistoryEvent[]): RollbackCheck<RollbackBlockDto>[] {
   const reverted = new Set(events.flatMap((e) => (e.kind === "rollback" ? [e.reverted_event] : [])));
   return events.map((e) => {
     const can = e.kind === "update" && !reverted.has(e.id);
-    return { event_id: e.id, can_rollback: can, reason: can ? null : e.kind === "update" ? "已经回滚过" : "安装事件不支持回滚" };
+    return { event_id: e.id, can_rollback: can, reason: can ? null : e.kind === "update" ? { kind: "reverted" } : { kind: e.kind } };
   });
 }
 

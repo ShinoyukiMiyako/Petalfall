@@ -1523,6 +1523,7 @@ mod tests {
     use super::*;
     use crate::config::PetalfallConfig;
     use crate::data_format::testing::with_fixture;
+    use crate::history::RollbackBlock;
     use crate::instances::tests::{NEWER_STAMP, NEWER_WRITER, disk_state, own_format, write_stamp};
     use petalfall_instance::{IsolationOverride, IsolationPolicy, VersionSettings};
     use petalfall_release::data_format::{StampFile, StampRead, parse_stamp};
@@ -2927,7 +2928,7 @@ mod tests {
             ]
         );
         let checks = petalfall.rollback_checks("1.21").await.unwrap();
-        assert_eq!(checks[1].reason.as_deref(), Some("移除事件不支持回滚"));
+        assert_eq!(checks[1].reason, Some(RollbackBlock::Remove));
     }
 
     /// 启用与禁用两份同时存在时只删了一份：另一份仍是这个工程，卷宗身份保留。

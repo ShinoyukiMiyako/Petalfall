@@ -59,6 +59,13 @@ export interface MigrationChoiceArg {
   mod_version_id: string;
 }
 
+/** 预检里一个 Mod 没查出结果的原因：truncated 是平台上的版本太多、没能全部读取，error 是查询报错，与命令错误同形状。 */
+export type LookupFailureDto = { kind: "truncated" } | { kind: "error"; error: { code: string; message: string; detail?: unknown } };
+
+/** 后端给的一个 Mod 的结论，与 ModMigrationDto 的关系同 CloneBlockerWire。 */
+export type ModMigrationWire = { kind: "lookup_failed"; reason: LookupFailureDto } | Exclude<ModMigrationDto, { kind: "lookup_failed" }>;
+
+/** 界面用的一个 Mod 的结论：没查出结果的 reason 已按界面语言写成一句。 */
 export type ModMigrationDto =
   | { kind: "keep" }
   | { kind: "migrate"; to: ModVersionInfo; unverified: boolean }
@@ -73,6 +80,9 @@ export interface ModMigrationItemDto {
   source: ModSource | null;
   migration: ModMigrationDto;
 }
+
+/** 后端给的预检里的一行。 */
+export type ModMigrationItemWire = Omit<ModMigrationItemDto, "migration"> & { migration: ModMigrationWire };
 
 /** 后端给的升级拦截项，与 UpgradeBlockerDto 的关系同 CloneBlockerWire。 */
 export type UpgradeBlockerWire =
@@ -102,7 +112,7 @@ export interface UpgradePreviewDto {
 }
 
 /** 后端给的升级预检。 */
-export type UpgradePreviewWire = Omit<UpgradePreviewDto, "blockers" | "clone"> & { blockers: UpgradeBlockerWire[]; clone: ClonePreviewWire };
+export type UpgradePreviewWire = Omit<UpgradePreviewDto, "mods" | "blockers" | "clone"> & { mods: ModMigrationItemWire[]; blockers: UpgradeBlockerWire[]; clone: ClonePreviewWire };
 
 export interface RecordedBackupDto {
   world: string;

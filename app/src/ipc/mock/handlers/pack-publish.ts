@@ -12,7 +12,7 @@ import {
   type PublishFileDto,
   type PublishOptionsArg,
   type PublishOutcomeDto,
-  type PublishPreviewDto,
+  type PublishPreviewWire,
   type PublisherDto,
   type SignerDto,
   type SyncPolicy,
@@ -266,7 +266,7 @@ function rotatePublisherKey(args: MockArgs): PublisherDto {
   return clonePublisher(record.dto);
 }
 
-function previewPackPublish(args: MockArgs): PublishPreviewDto {
+function previewPackPublish(args: MockArgs): PublishPreviewWire {
   const id = requireString(args, "id", "preview_pack_publish");
   const facts = mockInstanceFacts(id);
   const saved = state.instanceOptions.get(id) ?? null;

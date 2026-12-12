@@ -172,7 +172,7 @@ describe("移除", () => {
     expect((await rollbackChecks(MOCK_MOD_INSTANCE)).at(-1)).toEqual({
       event_id: history[history.length - 1].id,
       can_rollback: false,
-      reason: "移除事件不支持回滚",
+      reason: { kind: "remove" },
     });
     // 卷宗条目已摘：同工程在落位矩阵里不再是「已安装」。
     const matrix = await matchInstances("modrinth", "AANobbMI", "mod", null);
@@ -263,7 +263,7 @@ describe("更新检查与更新", () => {
     const restored = await listMods(MOCK_MOD_INSTANCE);
     expect(restored[0]).toMatchObject({ file_name: "AANobbMI-0.5.3.jar", source: { version_id: "sodium-053", version_number: "0.5.3" } });
     const checks = await rollbackChecks(MOCK_MOD_INSTANCE);
-    expect(checks.find((c) => c.event_id === update.id)).toEqual({ event_id: update.id, can_rollback: false, reason: "该更新已回滚" });
+    expect(checks.find((c) => c.event_id === update.id)).toEqual({ event_id: update.id, can_rollback: false, reason: { kind: "reverted" } });
     const twice = await failure(rollback(MOCK_MOD_INSTANCE, update.id));
     expect(twice.detail).toEqual({ causes: [`事件 ${update.id} 已回滚，不能重复回滚`] });
   });

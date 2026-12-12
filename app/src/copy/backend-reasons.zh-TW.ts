@@ -147,6 +147,19 @@ export const STAMP_PROBLEM_COPY = {
   out_of_range: ({ found }) => `data_format 不是 1 到 4294967295 之間的整數：${found}`,
 } satisfies Copy<typeof zh.STAMP_PROBLEM_COPY>;
 
+export const ROLLBACK_BLOCK_COPY = {
+  reverted: "此更新已回復",
+  superseded: ({ file_name }) => `${file_name} 之後又更新過，請先回復之後的那次更新`,
+  backup_missing: ({ backup }) => `備份檔案 ${backup} 已不在 mods 資料夾中`,
+  install: "安裝無法回復，請直接移除對應的檔案",
+  remove: "移除無法回復",
+  rollback: "回復操作本身無法再回復",
+} satisfies Copy<typeof zh.ROLLBACK_BLOCK_COPY>;
+
+export const MIGRATION_LOOKUP_COPY = {
+  truncated: "平台上的版本過多，未能全部讀取",
+} satisfies Copy<typeof zh.MIGRATION_LOOKUP_COPY>;
+
 export const PUBLISH_STAGE_COPY = {
   hash: ({ count }) => `讀取並計算 ${count} 個檔案的雜湊值`,
   query_modrinth: ({ count }) => `向 Modrinth 查詢 ${count} 個模組`,

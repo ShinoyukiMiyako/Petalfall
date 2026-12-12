@@ -15,11 +15,11 @@ import {
   createPublisherKey,
   getPublisherForInstance,
   importPublisherBackup,
-  previewPackPublish,
   publishPack,
   rotatePublisherKey,
   type PublishFileDto,
   type PublishPreviewDto,
+  type PublishPreviewWire,
   type PublisherDto,
 } from "../../ipc/pack-signed";
 import { OverlayRoot } from "../../shell/overlay";
@@ -27,6 +27,7 @@ import { pickSaveFile } from "../../shell/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider } from "../../state/launcher";
+import { previewPackPublish } from "../../state/queries/pack-publish";
 import { routeKey } from "../../state/route";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
@@ -681,7 +682,7 @@ describe("发布弹窗界面与交互", () => {
   it("预览返回 blocked 时展示阻止原因并保持主按钮不可用", async () => {
     ipc.overrides.set(
       "preview_pack_publish",
-      (): PublishPreviewDto => ({
+      (): PublishPreviewWire => ({
         instance_id: ID,
         minecraft: "1.21.1",
         loader: null,
@@ -689,12 +690,11 @@ describe("发布弹窗界面与交互", () => {
         files: [],
         saved: null,
         publisher: null,
-        blocked: "实例版本文件不完整，请先修复实例",
+        blocked: { code: "modpack_export_unsupported", message: "实例尚未安装完整，请修复后再导出", detail: { id: ID, reason: "incomplete" } },
       }),
     );
     await openInstanceAndModal();
-    expect(textOf(dialog())).toContain("当前无法发布此实例");
-    expect(textOf(dialog())).toContain("实例版本文件不完整，请先修复实例");
+    expect(textOf(dialog())).toContain("当前无法发布此实例：实例尚未安装完整，请修复后再导出");
     expect(button("下一步：密钥与发布", dialog()).getAttribute("aria-disabled")).toBe("true");
   });
 

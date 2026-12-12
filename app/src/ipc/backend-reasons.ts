@@ -117,6 +117,18 @@ export type StampProblemDto =
   | { kind: "not_integer"; found: JsonKindDto }
   | { kind: "out_of_range"; found: string };
 
+/**
+ * 一条变更历史不可回滚的原因：reverted 已回滚过；superseded 的 file_name 之后又更新过；backup_missing 的 backup 是不在了的备份
+ * 文件名；install、remove、rollback 是事件本身不支持回滚。
+ */
+export type RollbackBlockDto =
+  | { kind: "reverted" }
+  | { kind: "superseded"; file_name: string }
+  | { kind: "backup_missing"; backup: string }
+  | { kind: "install" }
+  | { kind: "remove" }
+  | { kind: "rollback" };
+
 /** 发布签名整合包进到了哪一步。 */
 export type PublishStageDto =
   | { kind: "hash"; count: number }

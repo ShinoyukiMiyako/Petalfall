@@ -101,7 +101,7 @@ impl fmt::Display for UpgradeBlocker {
 }
 
 /// 升级前的预检（含逐个 Mod 的结论），联网。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct UpgradePreview {
     pub id: String,
     /// 当前装的是什么；读不出来为 None（此时 blockers 里有 CurrentUnknown 或 ExternalLoader）。
@@ -1870,7 +1870,7 @@ mod tests {
             preview.blockers.first(),
             Some(UpgradeBlocker::NotReady { .. })
         ));
-        assert_eq!(preview.mods, vec![]);
+        assert!(preview.mods.is_empty(), "{:?}", preview.mods);
         assert_eq!(server.received_requests().await.unwrap().len(), asked);
     }
 

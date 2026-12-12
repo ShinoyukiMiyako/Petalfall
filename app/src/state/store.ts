@@ -211,7 +211,7 @@ import {
   type ToastTone,
   type ToastsState,
 } from "./toasts";
-import { wordedMoveBlocker, wordedMoveFollowUp } from "./worded-reasons";
+import { wordedMoveBlocker, wordedMoveFollowUp, wordedRollbackCheck } from "./worded-reasons";
 
 // 页面不能引用 ipc/：需要手动下载的文件清单与认领结果的形状经这里给出
 export type { BlockedFileDto, ClaimReportDto, PackFileAvailability, PackModDto } from "../ipc/modpack";
@@ -4960,8 +4960,9 @@ export class LauncherStore {
       },
       async rollback(instanceId, eventId) {
         store.assertModsEditable(instanceId);
-        const check = (await rollbackChecks(instanceId)).find((c) => c.event_id === eventId);
-        if (check === undefined) throw new Error(`变更历史里没有事件 ${eventId}`);
+        const found = (await rollbackChecks(instanceId)).find((c) => c.event_id === eventId);
+        if (found === undefined) throw new Error(`变更历史里没有事件 ${eventId}`);
+        const check = wordedRollbackCheck(found);
         if (!check.can_rollback) {
           store.pushToast("warning", TOAST_COPY.cannotRollback, check.reason === null ? undefined : check.reason);
           return;

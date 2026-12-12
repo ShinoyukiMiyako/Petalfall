@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fileUnavailableText } from "../copy/pack-source";
 import { IpcError } from "../ipc/errors";
 import { APP_NAME_EN } from "../lib/app-info";
-import { describeError, describeErrorRecord, errorDetail, errorRecordText, errorText, itemFailureReason } from "./errors";
+import { describeError, describeErrorRecord, errorDetail, errorRecordText, errorRecordWithCauses, errorText, itemFailureReason } from "./errors";
 
 describe("通知正文与原位正文", () => {
   it("同一句译文，状态码写在句子里，不再用全角括号附在末尾；内嵌的错误记录同理", () => {
@@ -34,6 +34,10 @@ describe("通知正文与原位正文", () => {
   it("「复制错误信息」仍是后端原文", () => {
     expect(errorDetail(new IpcError("io", "文件 IO 失败: D:/a.jar", { causes: ["拒绝访问。 (os error 5)"] }))).toBe("IpcError(io): 文件 IO 失败: D:/a.jar\n原因：拒绝访问。 (os error 5)");
   });
+});
+
+it("带原因链的写法在这里只给译文：原因链里有中文，不接在后面", () => {
+  expect(errorRecordWithCauses({ code: "download_failed", message: "下载失败", detail: { status: 503, causes: ["连接被重置"] } })).toBe("The download failed. The server returned HTTP 503.");
 });
 
 it("任务日志里的记录没有 detail：命令报错时必带 detail 的码也给笼统的一句，不抛错", () => {

@@ -98,7 +98,7 @@ pub struct PublishFilePreview {
 }
 
 /// 打开发布弹窗时的预览结果。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct PublishPreview {
     pub instance_id: String,
     pub minecraft: String,
@@ -107,7 +107,8 @@ pub struct PublishPreview {
     pub files: Vec<PublishFilePreview>,
     pub saved: Option<PublishOptions>,
     pub publisher: Option<PublisherState>,
-    pub blocked: Option<String>,
+    /// 此刻无法发布的原因，为 [`CoreError::ModpackExportUnsupported`]；可发布为 `None`。
+    pub blocked: Option<CoreError>,
 }
 
 /// 一次发布完成后的产物统计。
@@ -181,7 +182,7 @@ impl Petalfall {
 
         let (minecraft, loader) = match exportable(&version).await {
             Ok(pair) => pair,
-            Err(CoreError::ModpackExportUnsupported { reason, loader, .. }) => {
+            Err(err @ CoreError::ModpackExportUnsupported { .. }) => {
                 let minecraft = identify_mc_version(&version.json).value.unwrap_or_default();
                 let entries = all_publish_entries()
                     .into_iter()
@@ -195,7 +196,7 @@ impl Petalfall {
                     files: Vec::new(),
                     saved,
                     publisher,
-                    blocked: Some(reason.describe(loader.as_deref())),
+                    blocked: Some(err),
                 });
             }
             Err(err) => return Err(err),
@@ -1896,6 +1897,7 @@ mod tests {
 
     use super::*;
     use crate::config::PetalfallConfig;
+    use crate::export::ExportBlock;
     use crate::pack_signed::link::parse_subscription_link;
     use crate::pack_signed::publisher_store::{
         PUBLISHER_STATE_SCHEMA, PublishGroup, PublishServer, write_publisher, write_signer_secret,
@@ -2062,6 +2064,35 @@ mod tests {
         }
     }
 
+    /// 认不出游戏版本的实例：预览照常返回，`blocked` 带着导出时报的同一个错误，不扫文件、不问平台。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn preview_of_an_unexportable_instance_carries_the_export_error() {
+        let fx = setup_fixture().await;
+        fx.write("mods/custom.jar", b"jar");
+        std::fs::write(
+            fx.version_dir.join(format!("{ID}.json")),
+            format!(r#"{{"id":"{ID}","type":"release","mainClass":"M"}}"#),
+        )
+        .unwrap();
+
+        let preview = fx.petalfall.preview_pack_publish(ID).await.unwrap();
+
+        assert!(
+            matches!(
+                &preview.blocked,
+                Some(CoreError::ModpackExportUnsupported {
+                    id,
+                    reason: ExportBlock::VersionUnknown,
+                    loader: None,
+                }) if id == ID
+            ),
+            "{:?}",
+            preview.blocked
+        );
+        assert_eq!(preview.files, Vec::new());
+        assert!(fx.server.received_requests().await.unwrap().is_empty());
+    }
+
     /// 夹具实例发布两次：
     /// - 预览确认默认策略与 servers.dat 默认不纳入、Modrinth jar 与光影 zip 均判为 Platform；
     /// - 首次发布：serial = 1，平台文件只写 downloads 且不落入 files/，自托管文件落入 files/<前两位>/<sha256>，
@@ -2106,7 +2137,7 @@ mod tests {
 
         // 1. 预览核对。
         let preview = fx.petalfall.preview_pack_publish(ID).await.unwrap();
-        assert_eq!(preview.blocked, None);
+        assert!(preview.blocked.is_none(), "{:?}", preview.blocked);
         assert_eq!(preview.minecraft, "1.21.1");
         assert_eq!(
             preview.loader.as_ref().map(|l| l.version.as_str()),

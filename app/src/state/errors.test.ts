@@ -3,7 +3,7 @@ import { fileUnavailableText } from "../copy/pack-source";
 import { IpcError } from "../ipc/errors";
 import { PACK_FILE_UNAVAILABLE } from "../ipc/modpack";
 import { APP_NAME } from "../lib/app-info";
-import { describeError, errorDetail, errorDetailOf, errorRecord, errorRecordText, errorText, gameDirDataRejectionOf, itemFailureReason, networkFailureOf, packFileUnavailableOf, sourceFailuresOf } from "./errors";
+import { describeError, errorDetail, errorDetailOf, errorRecord, errorRecordText, errorRecordWithCauses, errorText, gameDirDataRejectionOf, itemFailureReason, networkFailureOf, packFileUnavailableOf, sourceFailuresOf } from "./errors";
 
 describe("批量动作里一项失败的原因", () => {
   it("正文只有「文件 IO 失败: 路径」时写原因链，多层按后端的写法用全角冒号接起来", () => {
@@ -90,6 +90,11 @@ describe("原位显示错误的正文", () => {
     const record = { code: "download_failed", message: "下载失败", detail: { status: 503 } };
     expect(errorText(new IpcError(record.code, record.message, record.detail))).toBe("下载失败");
     expect(errorRecordText(record)).toBe("下载失败");
+  });
+
+  it("带原因链的写法：原文与每一层原因用全角冒号接成一句", () => {
+    expect(errorRecordWithCauses({ code: "mod_platform_failed", message: "请求失败", detail: { causes: ["连接被重置", "os error 10054"] } })).toBe("请求失败：连接被重置：os error 10054");
+    expect(errorRecordWithCauses({ code: "curseforge_key_missing", message: "未配置 CurseForge API Key" })).toBe("未配置 CurseForge API Key");
   });
 
   it("前端自身的错误写错误信息，非 Error 的抛出值照写", () => {
