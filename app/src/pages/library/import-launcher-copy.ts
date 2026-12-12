@@ -1,7 +1,7 @@
-// 「从其他启动器导入」弹窗的文案。来源启动器的产品名取 copy/flows 的 FOREIGN_LAUNCHER_LABEL，原样显示；
+// 「从其他启动器导入」弹窗的文案。来源启动器的产品名取 copy/common 的 FOREIGN_LAUNCHER_LABEL，原样显示；
 // 失败通知的标题取 FOREIGN_ACTION_ERROR，与写入版本设置的弹窗同一套。
 
-import { FOREIGN_LAUNCHER_LABEL } from "../../copy/flows";
+import { FOREIGN_LAUNCHER_LABEL } from "../../copy/common";
 import { formatBytes, formatCount, formatMemory } from "../../domain/format";
 
 const { prism, multimc, modrinth_app: modrinthApp, curseforge } = FOREIGN_LAUNCHER_LABEL;
@@ -40,7 +40,7 @@ export const IMPORT_LAUNCHER_COPY = {
   keepSource: "导入将复制实例文件，其他启动器中的原实例保持不变。",
   previewFailed: "无法读取此实例",
 
-  /** 迁移的设置项的取值；项名取 copy/flows 的 FOREIGN_SETTING_FIELD_LABEL。 */
+  /** 迁移的设置项的取值；项名取 copy/common 的 FOREIGN_SETTING_FIELD_LABEL。 */
   memory: (mb: number) => formatMemory(mb),
   resolution: (width: number, height: number) => `${width} × ${height}`,
   fullscreen: (on: boolean) => (on ? "开启" : "关闭"),

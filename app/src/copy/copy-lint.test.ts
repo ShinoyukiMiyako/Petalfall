@@ -2,6 +2,8 @@
 // 陈列页只在开发构建出现，假后端的句子模仿的是后端，都不扫。
 // 只看字面量的正文：注释、代码、模板字符串的插值都不算；插值位换成一个既非中文也非字母数字的占位符，免得误判混排。
 // 给开发者看的 new Error、console 文案不是界面文字，也不算。
+// 英文与繁体的译表不扫：禁用词、术语与标点规则是按简体中文写的。
+// 文案表以外的中文字面量按文件数着，只许变少：新的界面文字都写进文案表。
 // 另把任务失败原因认的错误码与后端码表对齐：码改了名，统一说法就会悄悄失效，界面退回后端原文而没人发现。
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -21,7 +23,7 @@ interface Literal {
 /** 字面量是这些调用的第一个参数：给开发者看的，到不了界面。 */
 const DEVELOPER_TEXT = /(?:new Error|console\.\w+)\(\s*$/;
 
-/** 取出源码里全部字符串字面量的正文（单引号、双引号与模板字符串，含插值里嵌套的字面量）和紧跟在 > 后的中文 JSX 文本，跳过注释与正则。 */
+/** 取出源码里全部字符串字面量的正文（单引号、双引号与模板字符串，含插值里嵌套的字面量）和含中文的 JSX 文本，跳过注释与正则。 */
 function stringLiterals(source: string): Literal[] {
   const found: Literal[] = [];
   let pos = 0;
@@ -119,9 +121,10 @@ function stringLiterals(source: string): Literal[] {
         skipRegex();
         continue;
       }
-      if (ch === ">" && JSX_TEXT_START.test(source.slice(pos + 1))) {
-        const start = pos + 1;
-        pos = jsxTextEnd(start);
+      // 注释、引号与正则都整段跳过了，代码里再碰到中文就是 JSX 文本。它可能以字母、数字开头，也可能接在插值后面，从上一个标签或插值的结尾取起
+      if (CJK.test(ch)) {
+        const start = Math.max(source.lastIndexOf(">", pos), source.lastIndexOf("}", pos)) + 1;
+        pos = jsxTextEnd(pos);
         found.push({ line: lineAt(start), text: source.slice(start, pos).trim() });
         continue;
       }
@@ -149,9 +152,6 @@ function stringLiterals(source: string): Literal[] {
   code(false);
   return found;
 }
-
-/** > 之后紧跟中文：这是 JSX 文本。代码里 > 右边不会是中文。 */
-const JSX_TEXT_START = /^\s*[㐀-鿿]/;
 
 const CJK = /[㐀-鿿]/;
 
@@ -303,19 +303,27 @@ function lint(file: string, source: string): string[] {
   return out;
 }
 
-const COPY_SOURCES = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}", "!../**/*.gallery.tsx", "!../ipc/mock/**", "!../test/**"], {
+const COPY_SOURCES = import.meta.glob<string>(["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}", "!../**/*.en-US.ts", "!../**/*.zh-TW.ts", "!../**/*.gallery.tsx", "!../ipc/mock/**", "!../test/**"], {
   query: "?raw",
   import: "default",
   eager: true,
 });
 
+/** 文案模块 X.ts 按语言分表之后，简体中文的句子在 X.zh-CN.ts 里。各处登记文案模块一律写 X.ts，分没分表都认。 */
+const zhTable = (file: string) => file.replace(/\.ts$/, ".zh-CN.ts");
+
+/** 登记为 file 的文案模块里的全部字面量，含它的简体中文表。 */
+function literalsOf(file: string): string[] {
+  return [zhTable(file), file].flatMap((f) => (Object.hasOwn(COPY_SOURCES, f) ? stringLiterals(COPY_SOURCES[f]).map((l) => l.text) : []));
+}
+
 /** 本来就该这么写的例外；text 是源码里的原样（转义保留）。每条都必须还能在原文件里找到：改掉了就从这里删掉，免得豁免越积越多。 */
 const EXCEPTIONS: readonly { file: string; text: string; why: string }[] = [
   { file: "./shell.ts", text: "还原", why: "标题栏窗口按钮沿用 Windows 自己的叫法，与存档的「恢复」不是一回事" },
-  { file: "./flows.ts", text: "你认真的吗...?", why: "彩蛋台词，半角的省略号和问号就是这句话的语气" },
-  { file: "./flows.ts", text: '名称中不能包含 \\\\ / : * ? " < > | 这些字符', why: "列出的就是 Windows 文件名里不能用的字符本身" },
-  { file: "./flows.ts", text: "请家庭组管理员在 Microsoft 家庭中将此账户加入家庭组，然后重试。", why: "要家庭组管理员在微软那边操作" },
-  { file: "./flows.ts", text: `将直接结束「${HOLE}」的游戏进程，未保存的进度可能丢失。如需正常退出，请在游戏菜单中保存并退出。`, why: "要用户在游戏里操作" },
+  { file: "./crash.ts", text: "你认真的吗...?", why: "彩蛋台词，半角的省略号和问号就是这句话的语气" },
+  { file: "./common.ts", text: '名称中不能包含 \\\\ / : * ? " < > | 这些字符', why: "列出的就是 Windows 文件名里不能用的字符本身" },
+  { file: "./accounts.ts", text: "请家庭组管理员在 Microsoft 家庭中将此账户加入家庭组，然后重试。", why: "要家庭组管理员在微软那边操作" },
+  { file: "./notices.ts", text: `将直接结束「${HOLE}」的游戏进程，未保存的进度可能丢失。如需正常退出，请在游戏菜单中保存并退出。`, why: "要用户在游戏里操作" },
   { file: "../pages/discover/copy.ts", text: "CurseForge 上的文件过多，此处只列出其中一部分。未找到的版本请到 CurseForge 网页查看", why: "要用户到 CurseForge 网页上看" },
   { file: "./updater.ts", text: `${HOLE} / ${HOLE}`, why: "两边是带单位的字节量，贴在一起的 MB/612 读着像速率" },
   { file: "../pages/tasks/copy.ts", text: `${HOLE} / ${HOLE}`, why: "两边是带单位的字节量，贴在一起的 MB/612 读着像速率" },
@@ -325,7 +333,7 @@ const EXCEPTIONS: readonly { file: string; text: string; why: string }[] = [
 ];
 
 function isExempt(entry: string): boolean {
-  return EXCEPTIONS.some((l) => entry.startsWith(`${l.file}:`) && entry.endsWith(`：${l.text}`));
+  return EXCEPTIONS.some((l) => (entry.startsWith(`${l.file}:`) || entry.startsWith(`${zhTable(l.file)}:`)) && entry.endsWith(`：${l.text}`));
 }
 
 describe("文案字面量的提取", () => {
@@ -362,12 +370,14 @@ describe("文案字面量的提取", () => {
     expect(stringLiterals(source).map((l) => l.text)).toEqual(["", "甲", "乙", "丙"]);
   });
 
-  it("取出紧跟在 > 后的中文 JSX 文本，到下一个标签或插值为止；箭头与比较不算", () => {
-    const source = ["const a = <p>已就绪 ，下次启动生效</p>;", "const b = <p className=\"x\">", "  还有 {n} 个</p>;", "const c = (n: number) => n > 1;"].join("\n");
+  it("取出含中文的 JSX 文本，到两侧的标签或插值为止，以字母开头或接在插值后面的也算；箭头与比较不算", () => {
+    const source = ["const a = <p>已就绪 ，下次启动生效</p>;", "const b = <p className=\"x\">", "  还有 {n} 个</p>;", "const c = (n: number) => n > 1;", "const d = <b>Mod 列表</b>;"].join("\n");
     expect(stringLiterals(source)).toEqual([
       { line: 1, text: "已就绪 ，下次启动生效" },
       { line: 2, text: "x" },
       { line: 2, text: "还有" },
+      { line: 3, text: "个" },
+      { line: 5, text: "Mod 列表" },
     ]);
   });
 
@@ -425,7 +435,7 @@ describe("全站文案表", () => {
   const files = Object.keys(COPY_SOURCES).sort();
 
   it("收齐了公共文案与各页、各流程的文案表", () => {
-    for (const file of ["./flows.ts", "./shell.ts", "./settings.ts", "./pack-follow.ts", "../pages/instance/copy.ts", "../pages/home/copy.ts", "../pages/discover/copy.ts", "../pages/settings/copy.ts", "../flows/create-instance/copy.ts"])
+    for (const file of ["./flows.ts", "./common.ts", "./session.ts", "./crash.ts", "./tasks.ts", "./notices.ts", "./accounts.ts", "./instance-state.ts", "./shell.ts", "./settings.ts", "./pack-follow.ts", "../pages/instance/copy.ts", "../pages/home/copy.ts", "../pages/discover/copy.ts", "../pages/settings/copy.ts", "../flows/create-instance/copy.ts"])
       expect(files).toContain(file);
     expect(files.filter((f) => /\.test\.tsx?$|\.gallery\.tsx$|\/ipc\/mock\//.test(f))).toEqual([]);
     expect(files).toContain("../shell/shell.tsx");
@@ -439,7 +449,97 @@ describe("全站文案表", () => {
   });
 
   it.each(EXCEPTIONS.map((l) => [l.file, l.text] as const))("豁免的 %s「%s」还在原处", (file, text) => {
-    expect(stringLiterals(COPY_SOURCES[file]).map((l) => l.text)).toContain(text);
+    expect(literalsOf(file)).toContain(text);
+  });
+});
+
+// ---------------------------------------------------------------- 文案表以外的中文
+
+/** 文案表：copy/ 目录下的模块，各页、各流程的 copy.ts 与 <主题>-copy.ts，以及它们的简体中文表。 */
+const COPY_TABLE = /^\.\/|\/(?:[\w-]+-)?copy\.ts$|\.zh-CN\.ts$/;
+
+/**
+ * 文案表以外的文件现有的中文字面量条数：一部分是还没收进文案表的界面文字，其余是给开发者看的（解析时的称呼、日志标签）。
+ * 只许变少；改名或删掉其中的文件时把这里的条目一起改掉。
+ */
+const OUTSIDE_COPY_BASELINE: Readonly<Record<string, number>> = {
+  "../App.tsx": 1,
+  "../art/Spinner.tsx": 1,
+  "../art/iso/render.ts": 3,
+  "../art/petals/color.ts": 8,
+  "../art/skin/useSkin.ts": 2,
+  "../boot.tsx": 1,
+  "../dev/Gallery.tsx": 16,
+  "../dev/diagnostics.ts": 7,
+  "../domain/adapt.ts": 21,
+  "../domain/format.ts": 13,
+  "../domain/third-party-text.ts": 3,
+  "../flows/login/skin.ts": 2,
+  "../ipc/errors.ts": 1,
+  "../ipc/instances.ts": 1,
+  "../ipc/modpack-sync.ts": 19,
+  "../ipc/modpack.ts": 1,
+  "../launch/PackGateDialog.tsx": 28,
+  "../launch/SignedSyncNotice.tsx": 37,
+  "../launch/cover.ts": 2,
+  "../lib/app-info.ts": 11,
+  "../lib/bundled-file.ts": 1,
+  "../lib/legal-notice.ts": 1,
+  "../lib/reflow.ts": 2,
+  "../mc/binding.ts": 1,
+  "../pages/accounts/Stage.tsx": 2,
+  "../pages/discover/fixtures.ts": 4,
+  "../pages/home/GreetingCard.tsx": 2,
+  "../pages/instance/OverviewTab.tsx": 5,
+  "../pages/instance/SettingsTab.tsx": 4,
+  "../pages/instance/modpack/ModpackCard.tsx": 5,
+  "../pages/settings/commands.ts": 3,
+  "../setup/App.tsx": 13,
+  "../setup/fake-bridge.ts": 5,
+  "../setup/main.tsx": 1,
+  "../setup/model.ts": 3,
+  "../shell/AppShell.tsx": 1,
+  "../shell/CommandPalette.tsx": 1,
+  "../shell/PageError.tsx": 1,
+  "../shell/platform.ts": 11,
+  "../shell/window.ts": 5,
+  "../state/crash-bisect.ts": 4,
+  "../state/errors.ts": 5,
+  "../state/queries/modpack.ts": 4,
+  "../state/store.ts": 18,
+  "../state/ui-shape.tsx": 1,
+  "../ui/Banner.tsx": 1,
+  "../ui/CalendarHeatmap.tsx": 16,
+  "../ui/ConfirmDialog.tsx": 5,
+  "../ui/Field.tsx": 1,
+  "../ui/KV.tsx": 2,
+  "../ui/LoaderTag.tsx": 1,
+  "../ui/LogConsole.tsx": 15,
+  "../ui/MemorySlider.tsx": 3,
+  "../ui/Modal.tsx": 1,
+  "../ui/MoreMenu.tsx": 1,
+  "../ui/ProgressRing.tsx": 1,
+  "../ui/SearchInput.tsx": 1,
+  "../ui/SegmentedControl.tsx": 1,
+  "../ui/Select.tsx": 4,
+  "../ui/TextInput.tsx": 1,
+  "../ui/Toast.tsx": 2,
+};
+
+describe("文案表以外不新增中文", () => {
+  const files = Object.keys(COPY_SOURCES).filter((file) => !COPY_TABLE.test(file));
+
+  it("每个文件的中文字面量不超过基线，没有登记的文件一条也没有", () => {
+    const over = files.flatMap((file) => {
+      const lines = stringLiterals(COPY_SOURCES[file]).filter(({ text }) => CJK.test(text)).map(({ line }) => line);
+      const allowed = Object.hasOwn(OUTSIDE_COPY_BASELINE, file) ? OUTSIDE_COPY_BASELINE[file] : 0;
+      return lines.length > allowed ? [`${file}：原有 ${allowed} 条，现在 ${lines.length} 条，在第 ${lines.join("、")} 行。界面文字写进文案表`] : [];
+    });
+    expect(over).toEqual([]);
+  });
+
+  it("基线里的文件都还在，且不是文案表", () => {
+    expect(Object.keys(OUTSIDE_COPY_BASELINE).filter((file) => !files.includes(file))).toEqual([]);
   });
 });
 
@@ -447,7 +547,7 @@ describe("全站文案表", () => {
 // 「安全」在设置、账户与更新器里有正当用法，所以只对这几处文件查，不进全站的禁用词表。
 describe("整合包就地更新的文案不暗示审核过", () => {
   const scoped = Object.keys(COPY_SOURCES)
-    .filter((file) => file.startsWith("../pages/instance/modpack/") || file === "./third-party.ts")
+    .filter((file) => file.startsWith("../pages/instance/modpack/") || file === "./third-party.ts" || file === zhTable("./third-party.ts"))
     .sort();
   const PROMISES = ["已过审", "已验证", "安全", "审核通过"] as const;
 

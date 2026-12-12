@@ -4,7 +4,7 @@
 import type { DataFormatUnreadableDto, GameDirDataTooNewDto } from "../ipc/instances";
 import type { UpdateChannel } from "../ipc/system";
 import { APP_NAME } from "../lib/app-info";
-import { joinMixed, updateChannelLabel } from "./flows";
+import { joinMixed, updateChannelLabel } from "./common";
 
 /** 用过这份数据的那一版：后端给的版本号与它所属的通道，两项同为空或同不为空。 */
 export type DataWriter = Pick<GameDirDataTooNewDto, "written_by" | "written_by_channel">;

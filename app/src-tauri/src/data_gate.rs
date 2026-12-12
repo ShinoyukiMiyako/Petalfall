@@ -409,10 +409,10 @@ mod tests {
     /// 预发布标识是 dev 的叫 preview（见 app/scripts/build-info.mjs）。
     #[test]
     fn channel_labels_match_the_frontend_release_channel_labels() {
-        let flows = include_str!("../../src/copy/flows.ts").replace("\r\n", "\n");
-        let (_, table) = flows
+        let common = include_str!("../../src/copy/common.ts").replace("\r\n", "\n");
+        let (_, table) = common
             .split_once("export const RELEASE_CHANNEL_LABEL")
-            .expect("flows.ts 里没有 RELEASE_CHANNEL_LABEL");
+            .expect("common.ts 里没有 RELEASE_CHANNEL_LABEL");
         let (table, _) = table
             .split_once("};")
             .expect("RELEASE_CHANNEL_LABEL 没有收尾");
