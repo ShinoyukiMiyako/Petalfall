@@ -28,6 +28,7 @@ const LOADER_REINSTALL = "They can only be created by the loader's installer, so
 const UPDATES_OFF = "so automatic updates are turned off";
 const SOURCE_BEHIND = "The update source hasn't caught up yet.";
 const LOCAL_MOD_REFUSED = "The file can't be added. It isn't a usable .jar file, or the instance already has this mod or a file with the same name.";
+const SIGNED_MANIFEST_INVALID = "The modpack manifest isn't valid, so it can't be applied.";
 
 /** 账户不能以离线方式进单人的一种原因。 */
 const offlineRefused = (why: string): ErrorText =>
@@ -622,7 +623,38 @@ export const BACKEND_ERROR_TEXT = {
   // ---------------------------------------------------------------- 自托管的签名整合包
   signed_link_invalid: "The subscription link isn't valid. Please ask the server owner for the complete link.",
   signed_manifest_unreachable: withDetail({ url: "text" }, ({ url }) => `Couldn't get the modpack manifest from ${url}.`, "Couldn't get the modpack manifest."),
-  signed_manifest_invalid: "The modpack manifest isn't valid, so it can't be applied.",
+  // 带得出种类的只有发布时服主自己填的、选的内容；玩家这边收到的清单坏了，reason 是中文的技术细节
+  signed_manifest_invalid: byKind(
+    "reason",
+    {
+      text_length: byKind(
+        "field",
+        { pack_name: withDetail({ max: "number" }, ({ max }) => `The modpack name must be between 1 and ${max} characters long.`, SIGNED_MANIFEST_INVALID) },
+        SIGNED_MANIFEST_INVALID,
+      ),
+      control_char: byKind(
+        "field",
+        {
+          pack_name: withDetail({ text: "text" }, ({ text }) => `The modpack name “${text}” contains a tab or another control character. Remove it and try again.`, SIGNED_MANIFEST_INVALID),
+          group_name: withDetail({ text: "text" }, ({ text }) => `The group name “${text}” contains a tab or another control character. Remove it and try again.`, SIGNED_MANIFEST_INVALID),
+          server_name: withDetail({ text: "text" }, ({ text }) => `The server name “${text}” contains a tab or another control character. Remove it and try again.`, SIGNED_MANIFEST_INVALID),
+        },
+        SIGNED_MANIFEST_INVALID,
+      ),
+      server_address: withDetail({ address: "text" }, ({ address }) => `“${address}” isn't a valid server address. Check the host and the port.`, SIGNED_MANIFEST_INVALID),
+      file_too_large: withDetail(
+        { path: "text", size: "number", max: "number" },
+        ({ path, size, max }) => `${path} is too large to publish. It's ${formatBytes(size)}, and the limit is ${formatBytes(max)}.`,
+        SIGNED_MANIFEST_INVALID,
+      ),
+      file_changed: withDetail(
+        { path: "text" },
+        ({ path }) => `${path} changed during publishing, so publishing was stopped. Make sure no other program is using the file, then try again.`,
+        SIGNED_MANIFEST_INVALID,
+      ),
+    },
+    SIGNED_MANIFEST_INVALID,
+  ),
   signed_needs_newer_launcher: `This modpack requires a newer version of ${APP_NAME_EN}. Update ${APP_NAME_EN} first.`,
   signed_signature_invalid: "The modpack manifest failed signature verification, so it wasn't applied.",
   signed_unknown_signer: withDetail({ key_id: "text" }, ({ key_id }) => `The modpack manifest was signed by an unknown signer (key ID ${key_id}).`, "The modpack manifest was signed by an unknown signer."),

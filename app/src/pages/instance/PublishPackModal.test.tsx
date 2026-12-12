@@ -736,6 +736,27 @@ describe("发布弹窗界面与交互", () => {
     expect(textOf(dialog())).not.toContain("发布整合包失败");
   });
 
+  it("服主填的内容写不进清单时写明是哪一项，不用订阅一侧「请联系服主」的说法", async () => {
+    seedMockPublisher(ID, "lotus-refused", "my-pass");
+    await openInstanceAndModal();
+    setInputValue(inputByLabel("清单地址"), "https://pack.example.org/manifest.json");
+    clickEl(button("下一步：密钥与发布", dialog()));
+    await flush();
+
+    setInputValue(inputByLabel("输出目标文件夹"), "D:\\Out\\refused");
+    setInputValue(inputByLabel("签名口令"), "my-pass");
+    const message = "整合包清单不合规：pack.name 不能包含控制字符";
+    ipc.overrides.set("publish_pack", () => {
+      throw new IpcError("signed_manifest_invalid", message, { reason: "control_char", field: "pack_name", text: "莲华\t生存" });
+    });
+
+    clickEl(button("发布整合包", dialog()));
+    await flush();
+
+    expect(textOf(dialog())).toContain(`发布整合包失败：${message}`);
+    expect(textOf(dialog())).not.toContain("请联系服主");
+  });
+
   it("事件监听注册失败时不卡死在发布进行中，回到发布页并提示失败原因", async () => {
     seedMockPublisher(ID, "lotus-listen-fail", "my-pass");
     await openInstanceAndModal();

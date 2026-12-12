@@ -104,6 +104,9 @@ pub enum SignedSyncError {
     Unreachable { url: String, reason: String },
     #[error(transparent)]
     Manifest(#[from] SyncManifestError),
+    /// 服主要发布的内容写不进清单。
+    #[error("整合包清单不合规：{0}")]
+    Publish(publish::PublishRefusal),
     #[error("{}", unknown_signer_message(key_id.as_deref()))]
     UnknownSigner { key_id: Option<String> },
     #[error("该整合包的签名密钥已被吊销")]

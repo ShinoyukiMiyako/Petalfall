@@ -73,6 +73,17 @@ describe("后端错误的繁体正文", () => {
     expect(text("local_mod_refused", { path: "D:/下载/a.jar", ...detail })).toBe(sentence);
   });
 
+  it.each([
+    [{ reason: "text_length", field: "pack_name", max: 64 }, "整合包名稱的長度須在 1 到 64 個字元之間"],
+    [{ reason: "control_char", field: "server_name", text: "主服\t一區" }, "伺服器名稱「主服\t一區」含有定位字元或其他控制字元，請刪除後重試"],
+    [{ reason: "server_address", address: "mc.example.org:99999" }, "「mc.example.org:99999」不是有效的伺服器位址，請檢查主機與連接埠"],
+    [{ reason: "file_too_large", path: "resourcepacks/big.zip", size: 5 * 1024 ** 3, max: 4 * 1024 ** 3 }, "檔案 resourcepacks/big.zip 過大，無法發布：大小為 5.0 GB，上限為 4.0 GB"],
+    [{ reason: "file_changed", path: "D:/mc/config/a.toml" }, "發布期間檔案 D:/mc/config/a.toml 的內容有變更，已停止發布。請確認沒有其他程式正在使用此檔案，然後重試"],
+    [{ reason: "缺少 format" }, "整合包清單無效，無法套用"],
+  ])("发布时清单不合规，服主能改的说清是哪一项：%o", (detail, sentence) => {
+    expect(text("signed_manifest_invalid", detail)).toBe(sentence);
+  });
+
   it("码表里没有的码带上码；文件读写失败按系统错误码取句", () => {
     expect(text("retired_code")).toBe("發生錯誤（retired_code）");
     expect(fileFailureText(["拒绝访问。 (os error 5)"])).toBe("沒有存取檔案的權限");

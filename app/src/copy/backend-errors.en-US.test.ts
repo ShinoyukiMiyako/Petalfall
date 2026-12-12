@@ -128,6 +128,17 @@ describe("同一个码下的几种情形", () => {
     expect(text("local_mod_refused", { path: "D:/下载/a.jar", ...detail })).toBe(sentence);
   });
 
+  it.each([
+    [{ reason: "text_length", field: "pack_name", max: 64 }, "The modpack name must be between 1 and 64 characters long."],
+    [{ reason: "control_char", field: "group_name", text: "Shaders\tHD" }, "The group name “Shaders\tHD” contains a tab or another control character. Remove it and try again."],
+    [{ reason: "server_address", address: "mc.example.org:99999" }, "“mc.example.org:99999” isn't a valid server address. Check the host and the port."],
+    [{ reason: "file_too_large", path: "resourcepacks/big.zip", size: 5 * 1024 ** 3, max: 4 * 1024 ** 3 }, "resourcepacks/big.zip is too large to publish. It's 5.0 GB, and the limit is 4.0 GB."],
+    [{ reason: "file_changed", path: "D:/mc/config/a.toml" }, "D:/mc/config/a.toml changed during publishing, so publishing was stopped. Make sure no other program is using the file, then try again."],
+    [{ reason: "缺少 format" }, "The modpack manifest isn't valid, so it can't be applied."],
+  ])("发布时清单不合规，服主能改的说清是哪一项：%o", (detail, sentence) => {
+    expect(text("signed_manifest_invalid", detail)).toBe(sentence);
+  });
+
   it("移动、复制、升级的拦截项取自 detail.blocker", () => {
     expect(text("instance_move_blocked", { id: "1.21", blocker: { kind: "insufficient_space", needed: 3 * 1024 ** 3, available: 1024 ** 3 } })).toBe("Not enough space on the target drive: 3.0 GB needed, 1.0 GB available.");
     expect(text("instance_clone_blocked", { id: "1.21", blocker: { kind: "not_ready", reason: "版本 JSON 缺失" } })).toBe("The instance can't be duplicated: it needs to be repaired first.");

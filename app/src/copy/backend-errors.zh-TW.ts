@@ -27,6 +27,7 @@ const LOADER_REINSTALL = "這些檔案只能由載入器的安裝程式產生，
 const UPDATES_OFF = "已關閉自動更新";
 const SOURCE_BEHIND = "更新來源尚未同步";
 const LOCAL_MOD_REFUSED = "無法新增檔案：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案";
+const SIGNED_MANIFEST_INVALID = "整合包清單無效，無法套用";
 
 /** 账户不能以离线方式进单人的一种原因。 */
 const offlineRefused = (why: string): ErrorText => withDetail({ account: "text" }, ({ account }) => `${account} 無法以離線方式進入單人遊戲：${why}`, `此帳號無法以離線方式進入單人遊戲：${why}`);
@@ -525,7 +526,33 @@ export const BACKEND_ERROR_TEXT = {
   // ---------------------------------------------------------------- 自托管的签名整合包
   signed_link_invalid: "訂閱連結無效，請向服主確認完整連結",
   signed_manifest_unreachable: withDetail({ url: "text" }, ({ url }) => `無法從 ${url} 取得整合包清單`, "無法取得整合包清單"),
-  signed_manifest_invalid: "整合包清單無效，無法套用",
+  signed_manifest_invalid: byKind(
+    "reason",
+    {
+      text_length: byKind(
+        "field",
+        { pack_name: withDetail({ max: "number" }, ({ max }) => `整合包名稱的長度須在 1 到 ${max} 個字元之間`, SIGNED_MANIFEST_INVALID) },
+        SIGNED_MANIFEST_INVALID,
+      ),
+      control_char: byKind(
+        "field",
+        {
+          pack_name: withDetail({ text: "text" }, ({ text }) => `整合包名稱「${text}」含有定位字元或其他控制字元，請刪除後重試`, SIGNED_MANIFEST_INVALID),
+          group_name: withDetail({ text: "text" }, ({ text }) => `群組名稱「${text}」含有定位字元或其他控制字元，請刪除後重試`, SIGNED_MANIFEST_INVALID),
+          server_name: withDetail({ text: "text" }, ({ text }) => `伺服器名稱「${text}」含有定位字元或其他控制字元，請刪除後重試`, SIGNED_MANIFEST_INVALID),
+        },
+        SIGNED_MANIFEST_INVALID,
+      ),
+      server_address: withDetail({ address: "text" }, ({ address }) => `「${address}」不是有效的伺服器位址，請檢查主機與連接埠`, SIGNED_MANIFEST_INVALID),
+      file_too_large: withDetail(
+        { path: "text", size: "number", max: "number" },
+        ({ path, size, max }) => `檔案 ${path} 過大，無法發布：大小為 ${formatBytes(size)}，上限為 ${formatBytes(max)}`,
+        SIGNED_MANIFEST_INVALID,
+      ),
+      file_changed: withDetail({ path: "text" }, ({ path }) => `發布期間檔案 ${path} 的內容有變更，已停止發布。請確認沒有其他程式正在使用此檔案，然後重試`, SIGNED_MANIFEST_INVALID),
+    },
+    SIGNED_MANIFEST_INVALID,
+  ),
   signed_needs_newer_launcher: `此整合包需要較新版本的${APP_NAME_ZH_TW}，請先更新${APP_NAME_ZH_TW}`,
   signed_signature_invalid: "整合包清單未通過簽章驗證，已拒絕套用",
   signed_unknown_signer: withDetail({ key_id: "text" }, ({ key_id }) => `整合包清單由未知的簽署者簽署（金鑰識別碼 ${key_id}）`, "整合包清單由未知的簽署者簽署"),

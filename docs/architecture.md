@@ -1550,7 +1550,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | --- | --- |
 | `signed_link_invalid` * | 订阅链接格式不合法、缺少公钥、带用户信息或路径以 `/` 结尾 |
 | `signed_manifest_unreachable` | 清单或签名连不上、超时或返回 4xx / 5xx |
-| `signed_manifest_invalid` | 清单超过上限、JSON 损坏、违反上述清单字段/路径规则或可信注释与清单不一致 |
+| `signed_manifest_invalid` | 清单超过上限、JSON 损坏、违反上述清单字段/路径规则或可信注释与清单不一致；发布时服主填的、选的内容写不进清单也报它，发布弹窗拦不住的几种由 `detail.reason` 写明（`PublishRefusal`）：`text_length`、`control_char`（`field` 为 `pack_name`、`group_name`、`server_name`）、`server_address`、`file_too_large`、`file_changed`，弹窗显示具体原因而不是给玩家看的「请联系服主」 |
 | `signed_needs_newer_launcher` * | 清单 `requires` 含当前版本不认识的能力名 |
 | `signed_signature_invalid` | 签名超长、格式不对、使用旧式 `Ed` 算法或密码学验签失败 |
 | `signed_unknown_signer` | 签名者既非当前公钥也非已背书的 `next_key` / `backup_keys` |

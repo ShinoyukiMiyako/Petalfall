@@ -29,6 +29,7 @@ use petalfall_modpack::{PackLoader, SafeRelativePath};
 use petalfall_modplatform::{CurseForgeClient, ModrinthVersion};
 use petalfall_version::identify_mc_version;
 use reqwest::Url;
+use serde::Serialize;
 use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
@@ -39,6 +40,7 @@ use crate::export::{
     find_file, leave_out_filled_lines, list_mods, walk,
 };
 use crate::facade::Petalfall;
+use crate::failure::display_path;
 use crate::game_lang::{FilledLines, filled_lines_path, read_filled_lines};
 use crate::instance_install::PhaseAnnouncer;
 use crate::modfs::{MODS_DIR, bounded_map, local_concurrency};
@@ -125,6 +127,68 @@ pub struct PublishOutcome {
     pub new_bytes: u64,
     pub platform_files: u64,
     pub owner_files: u64,
+}
+
+/// 服主填的文字字段里，弹窗只查了填没填、限了长度的几项。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PublishText {
+    PackName,
+    GroupName,
+    ServerName,
+}
+
+impl PublishText {
+    /// 在清单里的字段名。
+    fn key(self) -> &'static str {
+        match self {
+            Self::PackName => "pack.name",
+            Self::GroupName => "groups[].name",
+            Self::ServerName => "servers[].name",
+        }
+    }
+}
+
+/// 发布弹窗拦不住、服主真能碰到的几种拒绝。其余的弹窗已经先拦下，或只有本机状态坏了才出现，照旧报
+/// [`SyncManifestError::Invalid`]。`Display` 是简体中文的那一句；种类与参数平铺在命令错误的 `detail` 里，别的界面
+/// 语言按它写句子（`app/src/copy/backend-errors.*.ts`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum PublishRefusal {
+    /// 整合包名称默认取实例名，输入框的长度限制管不到它；组名与服务器名只能手填。
+    #[error("{} 长度必须在 1 到 {max} 个字符之间", field.key())]
+    TextLength { field: PublishText, max: usize },
+    /// 从表格一类的地方粘贴时会带进制表符。
+    #[error("{} 不能包含控制字符", field.key())]
+    ControlChar { field: PublishText, text: String },
+    #[error("servers[].address 不能为空且不能包含控制字符")]
+    #[serde(rename = "server_address")]
+    ServerAddressText { address: String },
+    #[error("服务器地址无效（{address}）：{problem}")]
+    ServerAddress {
+        address: String,
+        #[serde(skip)]
+        problem: String,
+    },
+    #[error("文件「{path}」的大小 {size} 超过上限 {max}")]
+    FileTooLarge { path: String, size: u64, max: u64 },
+    /// 算完哈希到写出之间文件被别的程序改过。
+    #[error(
+        "发布过程中文件「{}」内容发生变化（期望 {expected_size} 字节 / {expected_sha256}，实际 {actual_size} 字节 / {actual_sha256}），已中止发布",
+        path.display()
+    )]
+    FileChanged {
+        #[serde(serialize_with = "display_path")]
+        path: PathBuf,
+        #[serde(skip)]
+        expected_size: u64,
+        #[serde(skip)]
+        expected_sha256: String,
+        #[serde(skip)]
+        actual_size: u64,
+        #[serde(skip)]
+        actual_sha256: String,
+    },
 }
 
 /// 单项扫描结果，保留按路径排好序的文件与（若为 `mods`）对应的启用 jar 列表。
@@ -442,14 +506,11 @@ impl Petalfall {
 
         for item in sorted_hashed {
             if item.actual_size > MAX_FILE_SIZE {
-                return Err(
-                    SignedSyncError::Manifest(SyncManifestError::Invalid(format!(
-                        "文件「{}」的大小 {} 超过上限 {MAX_FILE_SIZE}",
-                        item.file.path.as_str(),
-                        item.actual_size
-                    )))
-                    .into(),
-                );
+                return Err(refused(PublishRefusal::FileTooLarge {
+                    path: item.file.path.as_str().to_owned(),
+                    size: item.actual_size,
+                    max: MAX_FILE_SIZE,
+                }));
             }
             let rel = item.file.path.as_str().to_owned();
             let policy = validated
@@ -1093,14 +1154,13 @@ impl Petalfall {
                     let actual_size = bytes.len() as u64;
                     let actual_sha256 = lower_hex(&Sha256::digest(bytes));
                     if actual_size != blob.size || actual_sha256 != blob.sha256 {
-                        return Err(manifest_invalid(format!(
-                            "发布过程中文件「{}」内容发生变化（期望 {} 字节 / {}，实际 {} 字节 / {}），已中止发布",
-                            blob.source.display(),
-                            blob.size,
-                            blob.sha256,
+                        return Err(refused(PublishRefusal::FileChanged {
+                            path: blob.source.clone(),
+                            expected_size: blob.size,
+                            expected_sha256: blob.sha256.clone(),
                             actual_size,
-                            actual_sha256
-                        )));
+                            actual_sha256,
+                        }));
                     }
                     petalfall_base::fs::atomic_write(&target_path, bytes).await?;
                 }
@@ -1300,6 +1360,10 @@ fn manifest_invalid(msg: impl Into<String>) -> CoreError {
     SignedSyncError::Manifest(SyncManifestError::Invalid(msg.into())).into()
 }
 
+fn refused(refusal: PublishRefusal) -> CoreError {
+    SignedSyncError::Publish(refusal).into()
+}
+
 fn validate_publish_options(
     options: &PublishOptions,
     state: &PublisherState,
@@ -1317,7 +1381,7 @@ fn validate_publish_options(
         .ok_or_else(|| manifest_invalid("发布序号已达上限"))?;
 
     let name = options.name.trim().to_owned();
-    check_text_len_no_control("pack.name", &name, 1, MAX_PACK_NAME_CHARS)?;
+    check_text_len_no_control(PublishText::PackName, &name, MAX_PACK_NAME_CHARS)?;
 
     let summary = normalize_opt_text(options.summary.as_deref());
     if let Some(ref s) = summary
@@ -1431,7 +1495,7 @@ fn validate_publish_options(
             return Err(manifest_invalid(format!("存在重复的可选组 id「{}」", g.id)));
         }
         let gname = g.name.trim().to_owned();
-        check_text_len_no_control("groups[].name", &gname, 1, MAX_GROUP_NAME_CHARS)?;
+        check_text_len_no_control(PublishText::GroupName, &gname, MAX_GROUP_NAME_CHARS)?;
         let gsummary = normalize_opt_text(g.summary.as_deref());
         if let Some(ref s) = gsummary
             && s.chars().count() > MAX_GROUP_SUMMARY_CHARS
@@ -1457,15 +1521,17 @@ fn validate_publish_options(
     let mut servers = Vec::with_capacity(options.servers.len());
     for s in &options.servers {
         let sname = s.name.trim().to_owned();
-        check_text_len_no_control("servers[].name", &sname, 1, MAX_SERVER_NAME_CHARS)?;
+        check_text_len_no_control(PublishText::ServerName, &sname, MAX_SERVER_NAME_CHARS)?;
         let addr = s.address.trim().to_owned();
         if addr.is_empty() || addr.chars().any(char::is_control) {
-            return Err(manifest_invalid(
-                "servers[].address 不能为空且不能包含控制字符",
-            ));
+            return Err(refused(PublishRefusal::ServerAddressText { address: addr }));
         }
-        parse_server_address(&addr)
-            .map_err(|err| manifest_invalid(format!("服务器地址无效（{addr}）：{err}")))?;
+        parse_server_address(&addr).map_err(|err| {
+            refused(PublishRefusal::ServerAddress {
+                address: addr.clone(),
+                problem: err.to_string(),
+            })
+        })?;
         servers.push(SyncServer {
             name: sname,
             address: addr,
@@ -1518,34 +1584,16 @@ fn normalize_opt_text(raw: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn check_text_len_no_control(
-    field: &str,
-    text: &str,
-    min_chars: usize,
-    max_chars: usize,
-) -> Result<()> {
-    let len = text.chars().count();
-    if len < min_chars || len > max_chars {
-        return Err(
-            SignedSyncError::Manifest(SyncManifestError::Invalid(format!(
-                "{field} 长度必须在 {min_chars} 到 {max_chars} 个字符之间"
-            )))
-            .into(),
-        );
-    }
-    if text.trim().is_empty() {
-        return Err(
-            SignedSyncError::Manifest(SyncManifestError::Invalid(format!("{field} 不能为空白")))
-                .into(),
-        );
+/// `text` 已去掉首尾空白。
+fn check_text_len_no_control(field: PublishText, text: &str, max: usize) -> Result<()> {
+    if !(1..=max).contains(&text.chars().count()) {
+        return Err(refused(PublishRefusal::TextLength { field, max }));
     }
     if text.chars().any(char::is_control) {
-        return Err(
-            SignedSyncError::Manifest(SyncManifestError::Invalid(format!(
-                "{field} 不能包含控制字符"
-            )))
-            .into(),
-        );
+        return Err(refused(PublishRefusal::ControlChar {
+            field,
+            text: text.to_owned(),
+        }));
     }
     Ok(())
 }
@@ -1728,10 +1776,7 @@ async fn copy_and_verify_blob(
             .parent()
             .ok_or_else(|| petalfall_base::Error::Io {
                 path: target_path.clone(),
-                source: std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "目标路径缺少父目录",
-                ),
+                source: std::io::Error::new(std::io::ErrorKind::InvalidInput, "目标路径缺少父目录"),
             })?;
         let seq = COPY_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let tmp_path = parent.join(format!(
@@ -1801,14 +1846,13 @@ async fn copy_and_verify_blob(
 
         if copied_bytes != expected_size || actual_sha256 != expected_sha256 {
             let _ = std::fs::remove_file(&tmp_path);
-            return Err(manifest_invalid(format!(
-                "发布过程中文件「{}」内容发生变化（期望 {} 字节 / {}，实际 {} 字节 / {}），已中止发布",
-                source.display(),
+            return Err(refused(PublishRefusal::FileChanged {
+                path: source,
                 expected_size,
                 expected_sha256,
-                copied_bytes,
-                actual_sha256
-            )));
+                actual_size: copied_bytes,
+                actual_sha256,
+            }));
         }
 
         if let Err(err) = std::fs::rename(&tmp_path, &target_path) {
@@ -2544,10 +2588,17 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(matches!(
-            err,
-            CoreError::SignedSync(SignedSyncError::Manifest(SyncManifestError::Invalid(_)))
-        ));
+        assert!(
+            matches!(
+                &err,
+                CoreError::SignedSync(SignedSyncError::Publish(PublishRefusal::FileChanged {
+                    path,
+                    expected_sha256,
+                    ..
+                })) if path.ends_with("config/mutable.toml") && *expected_sha256 == orig_hash
+            ),
+            "{err:?}"
+        );
 
         // 目标目录中既不能有被篡改的最终哈希文件，也不能残留 .tmp 文件或 manifest.json。
         let target_dir = dest.join("files").join(&orig_hash[..2]);
@@ -3434,6 +3485,76 @@ mod tests {
             );
             let guide = std::fs::read_to_string(dest.join(guide_file)).unwrap();
             assert_eq!(guide.lines().next(), Some(first_line));
+        }
+    }
+
+    /// 弹窗拦不住的几种填写错误：各报各的种类，简体中文的句子不变，目标目录不建。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn refusals_the_dialog_lets_through_name_what_is_wrong() {
+        use serde_json::json;
+
+        let fx = setup_fixture().await;
+        let with = |edit: &dyn Fn(&mut PublishOptions)| {
+            let mut options = base_options("https://pack.example.org/manifest.json", None);
+            edit(&mut options);
+            options
+        };
+        let server = |name: &str, address: &str| PublishServer {
+            name: name.into(),
+            address: address.into(),
+        };
+        let dest = fx.root.join("out-refused");
+        for (options, wire, sentence) in [
+            (
+                with(&|o| o.name = "长".repeat(65)),
+                json!({ "reason": "text_length", "field": "pack_name", "max": 64 }),
+                "整合包清单不合规：pack.name 长度必须在 1 到 64 个字符之间",
+            ),
+            (
+                with(&|o| o.name = "莲华\t生存".into()),
+                json!({ "reason": "control_char", "field": "pack_name", "text": "莲华\t生存" }),
+                "整合包清单不合规：pack.name 不能包含控制字符",
+            ),
+            (
+                with(&|o| o.groups[0].name = "高清\t光影".into()),
+                json!({ "reason": "control_char", "field": "group_name", "text": "高清\t光影" }),
+                "整合包清单不合规：groups[].name 不能包含控制字符",
+            ),
+            (
+                with(&|o| o.servers = vec![server("主服\t一区", "mc.example.org")]),
+                json!({ "reason": "control_char", "field": "server_name", "text": "主服\t一区" }),
+                "整合包清单不合规：servers[].name 不能包含控制字符",
+            ),
+            (
+                with(&|o| o.servers = vec![server("主服", "mc.example.org\t25565")]),
+                json!({ "reason": "server_address", "address": "mc.example.org\t25565" }),
+                "整合包清单不合规：servers[].address 不能为空且不能包含控制字符",
+            ),
+            (
+                with(&|o| o.servers = vec![server("主服", "mc.example.org:99999")]),
+                json!({ "reason": "server_address", "address": "mc.example.org:99999" }),
+                "整合包清单不合规：服务器地址无效（mc.example.org:99999）：服务器地址「mc.example.org:99999」不合法：端口须是 1 到 65535 的整数",
+            ),
+        ] {
+            let err = fx
+                .petalfall
+                .publish_pack_with_hook(
+                    ID,
+                    &options,
+                    PASSPHRASE,
+                    &dest,
+                    None,
+                    || mock_curseforge(&fx),
+                    || Ok(()),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(err.to_string(), sentence);
+            let CoreError::SignedSync(SignedSyncError::Publish(refusal)) = err else {
+                panic!("{err:?}");
+            };
+            assert_eq!(serde_json::to_value(refusal).unwrap(), wire);
+            assert!(!dest.exists());
         }
     }
 

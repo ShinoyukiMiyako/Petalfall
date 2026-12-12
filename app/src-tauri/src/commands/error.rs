@@ -844,7 +844,9 @@ fn signed_sync_code(err: &SignedSyncError) -> &'static str {
         SignedSyncError::Manifest(
             SyncManifestError::Signature(_) | SyncManifestError::CommentMismatch(_),
         ) => code::SIGNED_SIGNATURE_INVALID,
-        SignedSyncError::Manifest(SyncManifestError::Invalid(_)) => code::SIGNED_MANIFEST_INVALID,
+        SignedSyncError::Manifest(SyncManifestError::Invalid(_)) | SignedSyncError::Publish(_) => {
+            code::SIGNED_MANIFEST_INVALID
+        }
         SignedSyncError::UnknownSigner { .. } => code::SIGNED_UNKNOWN_SIGNER,
         SignedSyncError::SignerRevoked => code::SIGNED_SIGNER_REVOKED,
         SignedSyncError::PreviewStale => code::SIGNED_PREVIEW_STALE,
@@ -890,6 +892,7 @@ fn signed_sync_detail(err: &SignedSyncError, detail: &mut Map<String, Value>) {
             detail.insert("reason".to_owned(), json!(reason));
         }
         SignedSyncError::Manifest(SyncManifestError::Signature(_)) => {}
+        SignedSyncError::Publish(refusal) => insert_reason(detail, refusal),
         SignedSyncError::UnknownSigner { key_id } => {
             detail.insert("key_id".to_owned(), json!(key_id));
         }
@@ -3688,6 +3691,7 @@ mod tests {
     #[test]
     fn signed_sync_errors_map_all_codes_and_details() {
         use petalfall_base::minisign::SignatureError;
+        use petalfall_core::pack_signed::publish::PublishRefusal;
 
         let cases = [
             (
@@ -3710,6 +3714,31 @@ mod tests {
                 SignedSyncError::Manifest(SyncManifestError::Invalid("缺少 format".into())),
                 code::SIGNED_MANIFEST_INVALID,
                 Some(json!({ "reason": "缺少 format" })),
+            ),
+            (
+                SignedSyncError::Publish(PublishRefusal::FileTooLarge {
+                    path: "resourcepacks/big.zip".into(),
+                    size: 5_000_000_000,
+                    max: 4_294_967_296,
+                }),
+                code::SIGNED_MANIFEST_INVALID,
+                Some(json!({
+                    "reason": "file_too_large",
+                    "path": "resourcepacks/big.zip",
+                    "size": 5_000_000_000_u64,
+                    "max": 4_294_967_296_u64,
+                })),
+            ),
+            (
+                SignedSyncError::Publish(PublishRefusal::FileChanged {
+                    path: PathBuf::from("D:/mc/config/a.toml"),
+                    expected_size: 1,
+                    expected_sha256: "aa".into(),
+                    actual_size: 2,
+                    actual_sha256: "bb".into(),
+                }),
+                code::SIGNED_MANIFEST_INVALID,
+                Some(json!({ "reason": "file_changed", "path": "D:/mc/config/a.toml" })),
             ),
             (
                 SignedSyncError::Manifest(SyncManifestError::Unsupported {
