@@ -80,6 +80,17 @@ describe("任务通知", () => {
     });
   });
 
+  it("移动后有两项没跟过去：各写成整句，原因接在没做成的那件事后面", () => {
+    const items = [
+      { kind: "world_backups", reason: "a" },
+      { kind: "config", reason: "b" },
+    ] as const;
+    expect(TASK_TOAST.moveFollowUps("Survival", items)).toEqual({
+      title: "“Survival” was moved, but 2 items need attention",
+      body: `World backups couldn't be moved with the instance: a. ${APP_NAME_EN} will save its settings again the next time it opens. They couldn't be saved this time: b`,
+    });
+  });
+
   it("升级结果只有第一项带 mod，按单复数写", () => {
     const body = (migrated: number, disabled: number, failed: number) => TASK_TOAST.upgraded("Survival", "1.21.1", migrated, disabled, failed).body;
     expect(body(3, 2, 1)).toBe("3 mods updated, 2 disabled, 1 failed to update");

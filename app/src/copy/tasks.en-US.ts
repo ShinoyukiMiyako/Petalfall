@@ -66,8 +66,8 @@ export const TASK_TEXT = {
   modpackDetail: (version, modCount) => (modCount === null ? version : `${version} · ${mods(modCount)}`),
   modpackUpdateTitle: (pack) => `Update modpack ${pack}`,
   modpackRollbackTitle: (pack) => `Roll back modpack ${pack}`,
-  modpackResumeTitle: (pack) => `Resume the interrupted operation on modpack ${pack}`,
-  modpackRevertTitle: (pack) => `Return modpack ${pack} to its version before the interruption`,
+  modpackResumeTitle: (pack) => `Continue the interrupted operation on modpack ${pack}`,
+  modpackRevertTitle: (pack) => `Revert modpack ${pack} to the version before the interruption`,
   modpackUpdateDetail: (from, to, instance) => `${from} → ${to} · ${instanceMention(instance)}`,
   repairTitle: (name) => `Download missing files for “${name}”`,
   reinstallLoaderTitle: (name) => `Reinstall the loader for “${name}”`,
@@ -139,7 +139,7 @@ export const INSTALL_PHASE_LABEL = {
   modpack_sync_plan: "Checking the new modpack version",
   modpack_sync_fetch: "Downloading files for the new version",
   modpack_sync_apply: "Replacing files in the instance",
-  modpack_sync_restore: "Putting back the previous version's files",
+  modpack_sync_restore: "Restoring the previous version's files",
   modpack_sync_resume: "Resolving the interrupted update",
   foreign_read: "Reading instance info",
   foreign_copy: "Copying instance files",
@@ -156,7 +156,7 @@ export const PHASE_LINE = {
 
 export const RETRY_GAME_DIR_REASON = {
   elsewhere: (dir) => `This task was started in the game directory ${dir}. Switch back to it, then retry`,
-  unknownOrigin: "This task was recorded by an older version without the game directory it was started in, so it can't be retried. Start it again if it's still needed",
+  unknownOrigin: "This task was recorded by an older version that didn't save its game directory, so it can't be retried. Start it again if it's still needed",
   currentUnknown: "The current game directory hasn't been read yet. Retry once it has",
 } satisfies Copy<typeof zh.RETRY_GAME_DIR_REASON>;
 
@@ -172,9 +172,9 @@ export const MOVE_FOLLOW_UP = {
   play_records: (reason) => `Play history couldn't be moved with the instance: ${reason}`,
   world_backups: (reason) => `World backups couldn't be moved with the instance: ${reason}`,
   base_record: (instance, reason) =>
-    `“${instance}” couldn't be removed from the target game directory's list of base versions, so the Library may not show it after you switch there. ${APP_NAME_EN} will try again the next time it opens: ${reason}`,
+    `The Library may not show “${instance}” after you switch to the target game directory. ${APP_NAME_EN} will try to fix this the next time it opens. The instance couldn't be removed from that directory's list of base versions: ${reason}`,
   cleanup: (path, reason) => `${path} is still in the original location and couldn't be deleted: ${reason}`,
-  config: (reason) => `Settings couldn't be saved. ${APP_NAME_EN} will save them again the next time it opens: ${reason}`,
+  config: (reason) => `${APP_NAME_EN} will save its settings again the next time it opens. They couldn't be saved this time: ${reason}`,
 } satisfies Copy<typeof zh.MOVE_FOLLOW_UP>;
 
 const BASE_CONFLICT_WHY: Readonly<Record<BaseConflictReason, string>> = {
@@ -223,14 +223,14 @@ export const UPGRADE_BLOCKER = {
 
 export const FAILURE_REASON = {
   interrupted: `Interrupted when ${APP_NAME_EN} closed`,
-  moveInterrupted: `Interrupted when ${APP_NAME_EN} closed, then settled automatically the next time it opened: the instance is in the target game directory or still in its original place`,
+  moveInterrupted: `Interrupted when ${APP_NAME_EN} closed, then resolved automatically when it reopened: the instance is either in the target game directory or still in its original place`,
   moveVerifyFailed: "The copied files don't match the originals. The move was abandoned and the originals weren't changed",
   gameDirChanged: "The current game directory has changed. Switch back to the one this task was started in, then retry",
   networkFailed: "Network connection failed",
   hashMismatch: "The downloaded file doesn't match the official record",
   unsafePath: "The version files contain paths outside the game directory, so they weren't written",
   modFileUnsupported: "The file to install isn't a .jar. This version only supports mods in .jar format",
-  curseforgeKeyRejected: "CurseForge rejected the download key. Set a working key in the PETALFALL_CURSEFORGE_API_KEY environment variable, then retry",
+  curseforgeKeyRejected: "CurseForge rejected the download key. Set a valid key in the PETALFALL_CURSEFORGE_API_KEY environment variable, then retry",
   curseforgeKeyMissing: "Some files can only be downloaded from CurseForge. Set the PETALFALL_CURSEFORGE_API_KEY environment variable first",
   blockedFiles: (count) => `${counted(count, "file has", "files have")} to be downloaded manually from the CurseForge website`,
   unsupportedCompression: "The modpack uses an unsupported compression method. Retry with the original file published by the modpack's author",
@@ -247,15 +247,15 @@ export const FAILURE_REASON = {
     unknownSigner: "The signer of this modpack manifest doesn't match the current subscription, so it wasn't applied",
     signerRevoked: "This modpack's signing key has been revoked, so it can't be synced. Unsubscribe on the modpack card",
     previewStale: "The modpack manifest changed after it was confirmed. Check the preview again before subscribing",
-    hostRefused: "The download address points to a host or address that isn't allowed, so the download was refused",
+    hostRefused: "The download URL points to a host or address that isn't allowed, so the download was refused",
     notSubscribed: "This instance isn't subscribed to a self-hosted modpack",
     passphraseWrong: "The private key passphrase is incorrect. Enter it again",
-    backupRequired: "The publishing key hasn't been exported to a backup file yet. Back it up before publishing",
-    backupInvalid: "The publishing key backup file can't be read. Make sure the selected file is complete",
+    backupRequired: "The signing key hasn't been exported to a backup file yet. Back it up before publishing",
+    backupInvalid: "The signing key backup file can't be read. Make sure the selected file is complete",
     keyMismatch: "The private key in the backup file doesn't match this modpack's current signing key",
-    publisherExists: "This computer already has a publishing key for this modpack ID. Change the modpack ID, then retry",
-    keyFailed: "Couldn't generate or decrypt the publishing key. Try again",
-    signerCorrupt: "The publishing private key saved on this computer is damaged. Restore it from the backup file or replace it using the backup key, then publish again",
+    publisherExists: "This computer already has a signing key for this modpack ID. Change the modpack ID, then retry",
+    keyFailed: "Couldn't generate or decrypt the signing key. Try again",
+    signerCorrupt: "The signing private key saved on this computer is damaged. Restore it from the backup file, or replace the signing key with the backup key, then publish again",
     destinationNotEmpty: "The destination folder isn't empty. Choose an empty folder or create a new one",
   },
 } satisfies Copy<typeof zh.FAILURE_REASON>;
@@ -265,8 +265,8 @@ export const NEXT_LAUNCH_SUFFIX = " · Takes effect at next launch" satisfies Co
 export const ALL_MODS_LATEST = "All mods are up to date" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
 
 const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
-  disabled: "Applying default settings to new instances is turned off under Game in Settings",
-  empty: "No default settings were found during the install. They may have been cleared",
+  disabled: "“Use default settings” for new instances is off in Settings > Game",
+  empty: "No default settings were found during installation. They may have been cleared",
   shared_working_dir: "This instance shares the settings in .minecraft with other instances that aren't isolated",
 };
 
@@ -310,11 +310,11 @@ export const TASK_TOAST = {
     title: count > 0 ? `Installed ${mod} and ${dependencies(count)}` : `Installed ${mod}`,
     body: `Added to “${instance}”`,
   }),
-  modUpdated: (mod, instance) => ({ title: `Updated ${mod}`, body: `“${instance}” · The old version was kept and can be rolled back to` }),
-  modsUpdated: (count, instance) => ({ title: `Updated ${mods(count)}`, body: `“${instance}” · The old versions were kept and can be rolled back to` }),
-  updateDepsSkipped: (instance, notes) => ({ title: `“${instance}” has ${counted(notes.length, "dependency that needs", "dependencies that need")} attention`, body: notes.join("; ") }),
+  modUpdated: (mod, instance) => ({ title: `Updated ${mod}`, body: `“${instance}” · The old version was kept, so you can roll back` }),
+  modsUpdated: (count, instance) => ({ title: `Updated ${mods(count)}`, body: `“${instance}” · The old versions were kept, so you can roll back` }),
+  updateDepsSkipped: (instance, notes) => ({ title: `“${instance}” has ${counted(notes.length, "dependency that needs", "dependencies that need")} attention`, body: notes.join(". ") }),
   modsAlreadyLatest: (instance) => ({ title: ALL_MODS_LATEST, body: `“${instance}”` }),
-  resourcePack: (name) => ({ title: `Installed resource pack ${name}`, body: "Turn it on in the game under Options > Resource Packs" }),
+  resourcePack: (name) => ({ title: `Installed resource pack ${name}`, body: "Enable it in the game under Options > Resource Packs" }),
   shader: (name, instance) => ({ title: `Installed shader pack ${name}`, body: `It's now the active shader pack in “${instance}”` }),
   datapack: (name, world) => ({
     title: `Installed data pack ${name}`,
@@ -339,7 +339,7 @@ export const TASK_TOAST = {
   exportFailed: (title, reason) => ({ title: couldnt(title), body: reason }),
   moveStarted: (instance) => ({ title: `Started moving “${instance}”`, body: SEE_DOWNLOADS }),
   moved: (instance, targetName) => ({ title: `Moved to “${targetName}”`, body: `“${instance}” is no longer in the current game directory` }),
-  moveFollowUps: (instance, items) => ({ title: `“${instance}” was moved, but ${counted(items.length, "item needs", "items need")} attention`, body: items.join("; ") }),
+  moveFollowUps: (instance, items) => ({ title: `“${instance}” was moved, but ${counted(items.length, "item needs", "items need")} attention`, body: items.join(". ") }),
   moveQueueCancelled: (instance, titles) => ({
     title: `Canceled ${counted(titles.length, "queued task", "queued tasks")}`,
     body: `“${instance}” is no longer in the current game directory, so ${titles.length === 1 ? "this task" : "these tasks"} would have failed. Switch to its new game directory and start again: ${titles.join(", ")}`,
@@ -351,9 +351,9 @@ export const TASK_TOAST = {
   upgraded: (instance, to, body) => ({ title: `“${instance}” was upgraded to ${to}`, body }),
   reverted: (instance) => ({
     title: `Rolled back the upgrade of “${instance}”`,
-    body: "The game version, loader and mods are back to how they were before the upgrade. Worlds weren't changed. To restore them, choose a backup from before the upgrade in World backups.",
+    body: "The game version, loader and mods are back to how they were before the upgrade. Worlds weren't changed. To restore them, go to World backups and choose a backup made before the upgrade.",
   }),
-  switchAction: "Switch there",
+  switchAction: "Switch directory",
   failedMany: (count, body) => ({ title: `${counted(count, "download", "downloads")} failed`, body }),
   cancelled: (title) => ({ title: `Canceled: ${title}` }),
   worldFailed: (title, reason) => ({ title: couldnt(title), body: reason }),

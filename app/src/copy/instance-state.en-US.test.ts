@@ -8,14 +8,14 @@ const LOCKED: BrokenReasonDto = { kind: "unreadable", message: "文件 IO 失败
 describe("英文的实例状态句子", () => {
   it("版本 JSON 用不了的原因只取路径与底层原因，不带后端的中文原文", () => {
     expect(brokenReasonText({ kind: "missing_json" })).toBe("The version JSON is missing");
-    expect(brokenReasonText(BAD_JSON)).toBe("The version JSON is corrupted: invalid utf-8");
+    expect(brokenReasonText(BAD_JSON)).toBe("The version JSON is damaged: invalid utf-8");
     expect(brokenReasonText(LOCKED)).toBe("Couldn't read the version JSON (a.json): Access is denied. (os error 5)");
   });
 
   it("补全修不好的原因：没有记录的接上改名提示，读不出来的就是读盘那句", () => {
-    expect(unrepairableReasonText({ kind: "no_record", rename_to: null }, BAD_JSON)).toBe("The version JSON is corrupted (invalid utf-8), and there's no record of what was installed");
+    expect(unrepairableReasonText({ kind: "no_record", rename_to: null }, BAD_JSON)).toBe("The version JSON is damaged (invalid utf-8), and there's no record of what was installed");
     expect(unrepairableReasonText({ kind: "no_record", rename_to: "1.20.1" }, { kind: "missing_json" })).toBe(
-      "The version JSON is missing, and there's no record of what was installed. The folder contains a version file named 1.20.1.json; rename the instance to 1.20.1 to have it recognized",
+      "The version JSON is missing, and there's no record of what was installed. The folder contains a version file named 1.20.1.json. Rename the instance to 1.20.1 to have it recognized",
     );
     expect(unrepairableReasonText({ kind: "unreadable" }, LOCKED)).toBe(brokenReasonText(LOCKED));
     expect(unrepairableReasonText({ kind: "unknown_loader", source: "record", loader: "rift" }, { kind: "missing_json" })).toBe("The installation record lists an unknown loader: rift");
@@ -36,8 +36,8 @@ describe("英文的实例状态句子", () => {
   it("有实例依赖它、删不了：点名最多两个，其余写总数，动词随个数变", () => {
     expect(DELETE_INSTANCE_COPY.blocked("1.21", ["A"])).toBe("Can't delete “1.21”: “A” depends on it. Delete that instance first.");
     expect(DELETE_INSTANCE_COPY.blocked("1.21", ["A", "B"])).toBe("Can't delete “1.21”: “A” and “B” depend on it. Delete those instances first.");
-    expect(DELETE_INSTANCE_COPY.hasDependents("1.21", ["A", "B", "C"]).body).toBe("“A”, “B”, and 1 other instance depend on it. Delete those instances first");
-    expect(DELETE_INSTANCE_COPY.hasDependents("1.21", ["A", "B", "C", "D"]).body).toBe("“A”, “B”, and 2 other instances depend on it. Delete those instances first");
+    expect(DELETE_INSTANCE_COPY.hasDependents("1.21", ["A", "B", "C"]).body).toBe("“A”, “B” and 1 other instance depend on it. Delete those instances first");
+    expect(DELETE_INSTANCE_COPY.hasDependents("1.21", ["A", "B", "C", "D"]).body).toBe("“A”, “B” and 2 other instances depend on it. Delete those instances first");
   });
 
   it("依赖的实例正忙：写明是哪个操作、它在做什么", () => {
