@@ -15,7 +15,7 @@ it("数量的单复数", () => {
 
 it("任务标题自己带双引号时，放进标题里换成单引号", () => {
   expect(CONFIRM_COPY.cancelRepair("Download missing files for “Survival”", "Survival").title).toBe("Cancel “Download missing files for ‘Survival’”?");
-  expect(ACTION_ERROR.landTask("Install 1.21")).toBe("“Install 1.21” finished, but the follow-up settings weren't saved");
+  expect(ACTION_ERROR.landTask("Install 1.21")).toBe("Done, but follow-up settings weren't saved: Install 1.21");
 });
 
 it("全部取消的正文：新建与修复的后果优先，其次是丢弃下载", () => {

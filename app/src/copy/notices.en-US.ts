@@ -29,8 +29,8 @@ export const TOAST_COPY = {
   modsRemoved: (count: number) => `Removed ${mods(count)}`,
   modsRemoveFailed: (count: number) => `Couldn't remove ${mods(count)}`,
   mixedReasons: "They failed for different reasons",
-  updateIgnored: (name: string) => ({ title: `Ignoring updates for ${name}`, body: "Update checks will skip it. You can resume them from the More menu" }),
-  updateRestored: (name: string) => `Checking for ${name} updates again`,
+  updateIgnored: (name: string) => ({ title: `Ignoring updates for ${name}`, body: "Update checks will skip this mod. You can resume them from its “More actions” menu" }),
+  updateRestored: (name: string) => `Resumed update checks for ${name}`,
   rolledBack: (name: string, from: string, to: string) => ({ title: `Rolled back ${name}`, body: `${to} → ${from}` }),
   cannotRollback: "This change can't be rolled back",
   instanceDeleted: (name: string, worlds: number) =>
@@ -39,16 +39,16 @@ export const TOAST_COPY = {
   accountDeleted: (name: string) => `Deleted account ${name}`,
   accountSwitched: (name: string) => `Switched to ${name}`,
   instanceSelected: (name: string) => ({ title: `“${name}” is now the current instance`, body: "It will appear under “Continue playing” on Home" }),
-  settingChanged: (name: string, item: string, value: string) => ({ title: `${item} for “${name}” changed to ${value}`, body: "Takes effect on the next launch" }),
+  settingChanged: (name: string, item: string, value: string) => ({ title: `${item} for “${name}” changed to ${value}`, body: "Takes effect at next launch" }),
   networkRestored: (failed: number) => (failed === 0 ? { title: "Back online" } : { title: "Back online", body: failed === 1 ? "1 download failed" : `${failed} downloads failed` }),
   retryAllAction: "Retry all",
   copyFailed: "Couldn't copy",
-  pinLimit: "The sidebar can hold up to 5 pinned instances. Unpin one first",
+  pinLimit: "The sidebar fits up to 5 instances. Unpin one first",
   loggedIn: (name: string) => `Signed in as ${name}`,
   offlineAdded: (name: string) => `Added offline account ${name}`,
   authlibAdded: (name: string, server: string) => ({ title: `Added ${name}`, body: `authlib-injector · ${server}` }),
   continuingLaunch: (instance: string) => `Launching “${instance}”…`,
-  templateSaved: (instance: string) => ({ title: `Saved the settings of “${instance}” as the default`, body: "You can reuse them in the confirmation step when creating an instance" }),
+  templateSaved: (instance: string) => ({ title: `Saved the settings of “${instance}” as default settings`, body: "You can reuse them in the “Review” step when creating an instance" }),
   templateCleared: "Cleared the default settings",
   offlineLaunched: (name: string) => ({ title: `Launched “${name}” offline`, body: "This session is singleplayer only. Multiplayer servers and Realms aren't available" }),
   viewCrashAction: "View diagnosis",
@@ -57,8 +57,9 @@ export const TOAST_COPY = {
   backupDeleted: { title: "Deleted 1 backup", body: "Moved to the Recycle Bin" },
   gameReattached: (name: string) => `Reconnected to “${name}”, which is still running`,
   brokenGameRecord: (path: string, movedTo: string | null) => ({
-    title: "Couldn't read the record of the game that was running at last exit",
-    body: `${movedTo === null ? `The record couldn't be moved and is still at ${path}` : `The record was moved to ${movedTo}`}. Playtime and crash diagnosis for that session won't be filled in`,
+    title: "Couldn't read the record of the last running game",
+    // 通知正文只显示三行，路径常占掉两行：后果写在前面
+    body: `Playtime and crash diagnosis for that session won't be recorded. ${movedTo === null ? `The record couldn't be moved and is still at ${path}` : `The record was moved to ${movedTo}`}`,
   }),
   copyErrorAction: "Copy error details",
   openFolderAction: "Open folder",
@@ -124,7 +125,8 @@ export const ACTION_ERROR = {
   relogin: "Couldn't sign in again",
   readInstanceSettings: "Couldn't read the instance settings",
   subscribe: "Couldn't subscribe to backend events",
-  landTask: (title: string) => `${quoted(title)} finished, but the follow-up settings weren't saved`,
+  // 通知标题只显示两行，任务标题放在最后，截断时丢的是它
+  landTask: (title: string) => `Done, but follow-up settings weren't saved: ${title}`,
 } satisfies Copy<typeof zh.ACTION_ERROR>;
 
 export const FOREIGN_ACTION_ERROR = {
@@ -139,7 +141,7 @@ export const GAME_DIR_SWITCH_COPY = {
   unavailableReason: "This location can't be accessed, so you can't switch to it",
   bangError: "The path can't contain “!”, or Java won't be able to read the game files there",
   confirmTitle: (name: string) => `Switch to “${name}”?`,
-  confirmBody: "Library will show the instances in this directory. Files in the original directory won't be moved or deleted.",
+  confirmBody: "The Library will switch to the instances in this directory. Files in the original directory won't be moved or deleted.",
   confirmLabel: "Switch",
   emptyTitle: "No instances in this directory yet",
   emptyBody: (name: string, versions: number) => `“${name}” has ${versions === 1 ? "1 version" : `${versions} versions`}. Switching won't move any files.`,
@@ -152,7 +154,7 @@ export const BOOT_SLICE_ERROR = {
   instances: "Couldn't load the instance list",
   pins: "Couldn't load the sidebar pins",
   tasks: "Couldn't load the download records",
-  firstRun: "Couldn't load the first launch status",
+  firstRun: "Couldn't load the first-run status",
 } satisfies Copy<typeof zh.BOOT_SLICE_ERROR>;
 
 // ---------------------------------------------------------------- 确认对话框
@@ -183,7 +185,7 @@ export const CONFIRM_COPY = {
   }),
   cancelModpackUpdate: (taskTitle: string, instance: string) => ({
     title: `Cancel ${quoted(taskTitle)}?`,
-    body: `If you cancel before files start being replaced, “${instance}” will stay as it is. Once replacing has started, it will run to completion.`,
+    body: `If you cancel before files start being replaced, “${instance}” will stay as it is. Once replacement starts, it will run to completion.`,
     confirmLabel: "Cancel task",
   }),
   cancelAll: (count: number, body: string) => ({ title: count === 1 ? "Cancel 1 task?" : `Cancel all ${count} tasks?`, body, confirmLabel: "Cancel all" }),
