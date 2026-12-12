@@ -27,7 +27,7 @@ export const SUBSCRIBE_SIGNED_COPY = {
   restrictedConfirm: {
     title: "此整合包需要開啟一項下載設定",
     body: (count) =>
-      `此整合包有 ${count} 個檔案的作者不允許啟動器直接下載，下載這些檔案需要使用「設定 → ${SETTINGS_SECTION_LABEL.download}」中的「${DOWNLOAD_COPY.restricted}」，此設定目前未開啟。開啟後，${APP_NAME_ZH_TW}將依檔案編號產生網址直接下載。是否開啟並繼續訂閱？`,
+      `此整合包有 ${count} 個檔案的作者不允許啟動器直接下載，下載這些檔案需要使用「設定 > ${SETTINGS_SECTION_LABEL.download}」中的「${DOWNLOAD_COPY.restricted}」，此設定目前未開啟。開啟後，${APP_NAME_ZH_TW}將依檔案編號產生網址直接下載。是否開啟並繼續訂閱？`,
     confirm: "開啟並訂閱",
   },
   expiredWarning: (validUntil) =>
@@ -48,7 +48,7 @@ export const SUBSCRIBE_SIGNED_COPY = {
   environmentSection: "遊戲環境與建議設定",
   gameAndLoader: (minecraft, loader) => `遊戲與載入器：${minecraft} · ${loader}`,
   recommendedMemory: (mb) => `建議最大記憶體 ${formatMemory(mb)}`,
-  recommendedJava: (major) => `建議 Java ${major} 或更新版本`,
+  recommendedJava: (major) => `建議 Java ${major} 或更新的版本`,
   filesSection: "檔案來源統計",
   platformFilesLabel: "來自平台",
   ownerFilesLabel: "服主自行提供",
@@ -61,7 +61,7 @@ export const SUBSCRIBE_SIGNED_COPY = {
   serversHint: "勾選的伺服器將在首次訂閱後加入首頁的釘選清單並指向此實例",
   modeSection: "更新方式",
   modeAutoTitle: "自動更新",
-  modeAutoDesc: "啟動前偵測到新版本時自動套用，事後通知，並可回復到上一版",
+  modeAutoDesc: "啟動前偵測到新版本時自動套用，事後通知，並可回到上一版",
   modeAskTitle: "每次先詢問",
   modeAskDesc: "啟動前偵測到新版本時先顯示變更，確認後再套用",
   instanceNameSection: "新實例名稱",

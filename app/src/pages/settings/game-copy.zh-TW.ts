@@ -79,7 +79,7 @@ export const GPU_COPY = {
   dualNote: (powerSaving: string, highPerformance: string) =>
     `本機有兩張顯示卡：${powerSaving} 與 ${highPerformance}。筆記型電腦常預設使用省電的顯示卡執行遊戲，幀數明顯偏低。`,
   revertNote:
-    "關閉後，已寫入 Windows 的設定不會自動改回。如需改回，請在 Windows 設定 → 系統 → 顯示器 → 圖形（Windows 10：系統 → 顯示器 → 圖形設定）中將 java.exe 設為「讓 Windows 決定」。",
+    "關閉後，已寫入 Windows 的設定不會自動改回。如需改回，請在 Windows 設定 > 系統 > 顯示器 > 圖形（Windows 10：系統 > 顯示器 > 圖形設定）中將 java.exe 設為「讓 Windows 決定」。",
   readFailed: "無法讀取顯示卡資訊",
 } satisfies Copy<typeof zh.GPU_COPY>;
 

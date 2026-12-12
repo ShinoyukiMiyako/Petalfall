@@ -29,7 +29,7 @@ export const TASKS_COPY = {
 
   lanes: {
     title: "並行通道",
-    subtitle: `最多同時執行 ${MAX_PARALLEL_TASKS} 個任務`,
+    subtitle: `最多同時進行 ${MAX_PARALLEL_TASKS} 個任務`,
     idle: "閒置",
     queued: (count) => `另有 ${count} 個任務排隊中，通道空出後依加入順序開始`,
     none: "目前沒有排隊中的任務",

@@ -114,7 +114,7 @@ export const HOME_COPY = {
   pickerPin: (name: string) => `釘選 ${name}`,
   knownLoading: "正在讀取伺服器清單…",
   knownError: "無法讀取伺服器清單",
-  knownEmpty: "多人遊戲清單中沒有伺服器",
+  knownEmpty: "多人伺服器清單中沒有伺服器",
   serversEmptyTitle: "尚未釘選伺服器",
   serversEmptyBody: "請點選右上角的加號，從伺服器清單中選擇。",
   pinnedError: "無法讀取釘選的伺服器",

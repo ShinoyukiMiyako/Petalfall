@@ -4,6 +4,7 @@ import { formatBytes } from "../domain/format";
 import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type * as en from "./backend-errors.en-US";
 import { INSTANCE_NAME_ERROR } from "./common";
+import { SETTINGS_SECTION_LABEL } from "./common.zh-TW";
 import { DATA_FORMAT_TASK_FAILURE } from "./data-format";
 import { byKind, withDetail, within, type ErrorText, type LaunchCauseText } from "./error-detail";
 import { fileUnavailableText } from "./pack-source";
@@ -20,9 +21,9 @@ function listed(names: readonly string[]): string {
   return names.length > NAMED ? `${shown}等 ${names.length} 個` : shown;
 }
 
-const INTERNAL = `${APP_NAME_ZH_TW}發生錯誤。問題反覆出現時，請在回報中附上錯誤訊息`;
+const INTERNAL = `${APP_NAME_ZH_TW}發生錯誤。問題反覆出現時，請回報問題並附上錯誤訊息`;
 const APP_NOT_APPROVED = `${APP_NAME_ZH_TW}使用的 Microsoft 應用程式未獲准存取 Minecraft 服務（Invalid app registration）`;
-const CLIENT_ID_MISSING = "此版本未內建 Microsoft 登入的 client_id。請在設定的「一般 · 進階」中填入，或設定環境變數 PETALFALL_MSA_CLIENT_ID";
+const CLIENT_ID_MISSING = `此版本未內建 Microsoft 登入的 client_id。請在「設定 > ${SETTINGS_SECTION_LABEL.general} > 進階」中填入，或設定環境變數 PETALFALL_MSA_CLIENT_ID`;
 const LOADER_REINSTALL = "這些檔案只能由載入器的安裝程式產生，需要重新安裝載入器";
 const UPDATES_OFF = "已關閉自動更新";
 const SOURCE_BEHIND = "更新來源尚未同步";
@@ -87,7 +88,7 @@ export const BACKEND_ERROR_TEXT = {
         plugin_preview_expired: "安裝預覽已過期，請重新選擇外掛",
         plugin_changed: withDetail({ id: "text" }, ({ id }) => `外掛 ${id} 剛剛有變更，請重試`, "此外掛剛剛有變更，請重試"),
       },
-      withDetail({ address: "text" }, ({ address }) => `「${address}」不是有效的伺服器位址`, "填入的內容中有無法使用的值，請檢查後重試。問題反覆出現時，請在回報中附上錯誤訊息"),
+      withDetail({ address: "text" }, ({ address }) => `「${address}」不是有效的伺服器位址`, "填入的內容中有無法使用的值，請檢查後重試。問題反覆出現時，請回報問題並附上錯誤訊息"),
     ),
   ),
   internal: INTERNAL,
@@ -259,7 +260,7 @@ export const BACKEND_ERROR_TEXT = {
       modifying: instanceBusy("正在變更或匯出"),
       inherited: withDetail({ id: "text", used_by: "text" }, ({ id, used_by }) => `實例「${id}」正由「${used_by}」使用，請稍後重試`, instanceBusy("正由其他實例使用")),
       backing_up: instanceBusy("正在備份或還原存檔"),
-      moving: instanceBusy("正在移至其他遊戲目錄"),
+      moving: instanceBusy("正在移動到其他遊戲目錄"),
       cloning: instanceBusy("正在複製"),
       upgrading: instanceBusy("正在升級到其他遊戲版本"),
     },
@@ -270,8 +271,8 @@ export const BACKEND_ERROR_TEXT = {
   play_records_failed: withDetail({ renamed_to: "text" }, ({ renamed_to }) => `實例已重新命名為「${renamed_to}」，但未能更新遊玩記錄`, "實例已重新命名或刪除，但未能更新遊玩記錄"),
   template_source_empty: withDetail(
     { id: "text" },
-    ({ id }) => `「${id}」的遊戲資料夾中還沒有 options.txt 或伺服器清單。請先啟動一次遊戲再儲存`,
-    "此實例的遊戲資料夾中還沒有 options.txt 或伺服器清單。請先啟動一次遊戲再儲存",
+    ({ id }) => `「${id}」的遊戲資料夾中尚無 options.txt 或伺服器清單。請先啟動一次遊戲再儲存`,
+    "此實例的遊戲資料夾中尚無 options.txt 或伺服器清單。請先啟動一次遊戲再儲存",
   ),
   server_not_pinned: withDetail({ address: "text" }, ({ address }) => `伺服器「${address}」未釘選`, "此伺服器未釘選"),
   instance_move_blocked: within(
@@ -332,8 +333,8 @@ export const BACKEND_ERROR_TEXT = {
   ),
   upgrade_not_revertible: withDetail(
     { id: "text" },
-    ({ id }) => `無法回復「${id}」的升級：升級後實例又有變更，或升級記錄遺失或已損毀`,
-    "無法回復升級：升級後實例又有變更，或升級記錄遺失或已損毀",
+    ({ id }) => `無法將「${id}」回復至升級前：升級後實例又有變更，或升級記錄遺失或已損毀`,
+    "無法回復至升級前：升級後實例又有變更，或升級記錄遺失或已損毀",
   ),
 
   // ---------------------------------------------------------------- 存档与备份
@@ -370,7 +371,7 @@ export const BACKEND_ERROR_TEXT = {
     ({ path }) => `無法新增 ${path}：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案`,
     "無法新增檔案：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案",
   ),
-  unsafe_file_name: withDetail({ platform: "text", file_name: "text" }, ({ platform, file_name }) => `${platform} 傳回了不安全的檔名「${file_name}」`, "平台傳回了不安全的檔名"),
+  unsafe_file_name: withDetail({ platform: "text", file_name: "text" }, ({ platform, file_name }) => `${platform} 傳回了不安全的檔案名稱「${file_name}」`, "平台傳回了不安全的檔案名稱"),
   mod_file_unsupported: withDetail(
     { platform: "text", file_name: "text" },
     ({ platform, file_name }) => `${platform} 的「${file_name}」不是 .jar 檔案，因此未安裝。此版本只支援 .jar 格式的模組`,
@@ -502,8 +503,8 @@ export const BACKEND_ERROR_TEXT = {
   signed_not_subscribed: withDetail({ id: "text" }, ({ id }) => `「${id}」未訂閱自行託管的整合包`, "此實例未訂閱自行託管的整合包"),
   signed_restricted_files_disabled: withDetail(
     { count: "number" },
-    ({ count }) => `此整合包有 ${count} 個檔案的作者不允許啟動器下載。如需同步，請在設定的「下載」中開啟「自動下載受限的 CurseForge 檔案」後重試`,
-    "此整合包有部分檔案的作者不允許啟動器下載。如需同步，請在設定的「下載」中開啟「自動下載受限的 CurseForge 檔案」後重試",
+    ({ count }) => `此整合包有 ${count} 個檔案的作者不允許啟動器下載。如需同步，請在「設定 > ${SETTINGS_SECTION_LABEL.download}」中開啟「自動下載受限的 CurseForge 檔案」後重試`,
+    `此整合包有部分檔案的作者不允許啟動器下載。如需同步，請在「設定 > ${SETTINGS_SECTION_LABEL.download}」中開啟「自動下載受限的 CurseForge 檔案」後重試`,
   ),
   signed_http_only_downloads: withDetail(
     { path: "text" },
@@ -577,11 +578,11 @@ export const BACKEND_ERROR_TEXT = {
   plugin_package_invalid: "外掛套件無效",
   plugin_signature_invalid: "外掛或外掛索引的簽章無效",
   plugin_publisher_changed: withDetail({ id: "text" }, ({ id }) => `外掛 ${id} 的發布者金鑰與已安裝的版本不符`, "此外掛的發布者金鑰與已安裝的版本不符"),
-  plugin_needs_newer_launcher: `此外掛需要更新版本的${APP_NAME_ZH_TW}`,
+  plugin_needs_newer_launcher: `此外掛需要較新版本的${APP_NAME_ZH_TW}`,
   plugin_revoked: withDetail({ id: "text" }, ({ id }) => `外掛 ${id} 已撤回`, "此外掛已撤回"),
   plugin_call_failed: byKind(
     "failure",
-    { timeout: "外掛回應逾時", memory: "外掛超出記憶體限制", exception: "外掛執行時發生錯誤", crashed: "外掛已崩潰", cancelled: "外掛呼叫已取消" },
+    { timeout: "外掛回應逾時", memory: "外掛佔用的記憶體超過上限", exception: "外掛執行時發生錯誤", crashed: "外掛意外終止", cancelled: "外掛呼叫已取消" },
     "外掛呼叫失敗",
   ),
   plugin_invalid_view: withDetail({ id: "text" }, ({ id }) => `外掛 ${id} 提供的介面無效`, "外掛提供的介面無效"),
@@ -644,7 +645,7 @@ export const FILE_FAILURE_TEXT = {
 } satisfies Readonly<Record<keyof typeof en.FILE_FAILURE_TEXT, string>>;
 
 export const LAUNCH_CAUSE_TEXT = {
-  client_jar_missing: "缺少用戶端 jar，且沒有提供下載位址",
+  client_jar_missing: "缺少用戶端 jar，且沒有提供下載網址",
   request: ({ url }) => `對 ${url} 的請求失敗`,
   status: ({ url, status }) => `伺服器對 ${url} 傳回 HTTP ${status}`,
   incomplete: ({ url, expected, actual }) => `${url} 未下載完整（應為 ${expected} 位元組，實際收到 ${actual} 位元組）`,

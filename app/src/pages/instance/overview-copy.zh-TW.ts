@@ -1,6 +1,7 @@
 // 实例详情页文案的繁体中文译表。各条的用处与取舍见简体中文源表 overview-copy.zh-CN.ts。
 
 import { LOADER_NAME } from "../../copy/common";
+import { SETTINGS_SECTION_LABEL } from "../../copy/common.zh-TW";
 import { cluePointer } from "../../copy/crash";
 import { formatBytes, formatPlaytime } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
@@ -365,8 +366,8 @@ export const WORLD_BACKUP_COPY = {
   remove: "刪除",
   removeLabel: (moment) => `刪除 ${moment} 的備份`,
   autoOnNote: (keep) => `遊戲結束後將自動備份遊玩過的存檔。每個存檔保留 ${keep} 份自動備份。`,
-  autoOffNote: "自動備份已關閉，可在「設定 · 遊戲」中開啟。",
-  autoSkippedNote: `「遊戲啟動後」已設為「關閉${APP_NAME_ZH_TW}」，遊戲結束時將不會自動備份存檔。可在「設定 · 一般」中變更。`,
+  autoOffNote: `自動備份已關閉，可在「設定 > ${SETTINGS_SECTION_LABEL.game}」中開啟。`,
+  autoSkippedNote: `「遊戲啟動後」已設為「關閉${APP_NAME_ZH_TW}」，遊戲結束時將不會自動備份存檔。可在「設定 > ${SETTINGS_SECTION_LABEL.general}」中變更。`,
   goSettings: "前往設定",
   openFolder: "開啟備份資料夾",
   noFolderYet: "尚無備份，備份資料夾尚未建立",

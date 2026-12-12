@@ -7,7 +7,7 @@ export const REVERT_COPY = {
   title: (name) => `將「${name}」回復至升級前？`,
   confirm: "回復",
   restore: (from, to) => `遊戲版本與載入器將從 ${to} 還原為 ${from}。`,
-  unfinished: (from, to) => `上次升級至 ${to} 未完成。回復後將還原為升級前的 ${from}。`,
+  unfinished: (from, to) => `上次升級到 ${to} 未完成。回復後將還原為升級前的 ${from}。`,
   modsRolledBack: (count) => `${count} 個模組將回復至更新前的版本。`,
   modsReenabled: (count) => `將重新啟用升級時停用的 ${count} 個模組。`,
   paragraph: (sentences) => sentences.join(""),

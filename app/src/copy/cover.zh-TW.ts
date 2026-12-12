@@ -2,6 +2,7 @@
 
 import { formatBytes } from "../domain/format";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.zh-TW";
 import type * as zh from "./cover.zh-CN";
 
 const IMAGE_BODY = "支援 PNG、JPEG 與 WebP，不超過 20 MB。圖片將置中裁切為正方形並縮放至 16×16，三個面都顯示此圖片。圖片只儲存在此實例中，匯出整合包時不包含。";
@@ -40,7 +41,7 @@ export const BLOCK_PICKER_COPY = {
   },
 } satisfies Copy<typeof zh.BLOCK_PICKER_COPY>;
 
-const SOURCE_AND_SIZE = "材質依「設定 → 下載」中的檔案下載來源，從 Mojang 官方來源或鏡像下載，大小約 20 到 40 MB。完成後只保留方塊相關的部分，不到 1 MB。";
+const SOURCE_AND_SIZE = `材質依「設定 > ${SETTINGS_SECTION_LABEL.download}」中的檔案下載來源，從 Mojang 官方來源或鏡像下載，大小約 20 到 40 MB。完成後只保留方塊相關的部分，不到 1 MB。`;
 
 export const ART_DOWNLOAD_COPY = {
   title: "本機尚無原版材質",

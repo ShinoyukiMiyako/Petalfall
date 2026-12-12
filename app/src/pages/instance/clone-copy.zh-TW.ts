@@ -15,7 +15,7 @@ export const CLONE_COPY = {
   size: "複製內容",
   sizeValue: (bytes, files) => `${formatBytes(bytes)} · ${files} 個檔案`,
   free: "可用空間",
-  notIsolated: "此實例未啟用版本隔離，副本將與原實例共用模組與存檔。",
+  notIsolated: "此實例未開啟版本隔離，副本將與原實例共用模組與存檔。",
   excluded: "遊玩記錄、存檔備份與啟動記錄檔不會複製。",
   blockedTitle: "目前無法複製",
   linkPaths: (paths) => `涉及的路徑：${paths.join("、")}`,

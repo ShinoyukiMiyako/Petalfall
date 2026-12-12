@@ -8,7 +8,7 @@ describe("繁体界面的外壳文案", () => {
   });
 
   it("已下载的是切换包时写明要换到的通道", () => {
-    expect(SIDEBAR_COPY.settingsWithSwitch("beta")).toBe("設定，等待切換到測試版");
+    expect(SIDEBAR_COPY.settingsWithSwitch("beta")).toBe("設定，等待切換至測試版");
   });
 
   it("使用须知页写明正文只有简体中文", () => {

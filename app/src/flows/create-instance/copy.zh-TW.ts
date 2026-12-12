@@ -1,6 +1,7 @@
 // 新建实例流程文案的繁体中文译表（台湾用语），与 copy.zh-CN.ts 同形。
 
 import { joinMixed, LOADER_NAME, SLOW_LOADING_HINT } from "../../copy/common";
+import { SETTINGS_SECTION_LABEL } from "../../copy/common.zh-TW";
 import { formatBytes, formatRelative } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import type { Copy } from "../../lib/i18n";
@@ -147,7 +148,7 @@ export const CREATE_COPY = {
         source === null ? "取自資料目錄中的預設設定" : savedAt === null ? `取自「${source}」` : `取自「${source}」，${formatRelative(savedAt, now)}儲存`,
       templateBlocked: {
         loading: "正在讀取預設設定…",
-        disabled: "「沿用預設設定」已關閉，建立實例時不會沿用。可在設定的「遊戲」分區開啟。",
+        disabled: `「沿用預設設定」已關閉，建立實例時不會沿用。可在「設定 > ${SETTINGS_SECTION_LABEL.game}」中開啟。`,
         empty: "尚無預設設定。可在任一實例的設定中儲存為預設設定。",
         shared: "此實例與其他未隔離的實例共用 .minecraft 中的設定，無法使用預設設定。",
       },

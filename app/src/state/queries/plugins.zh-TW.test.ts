@@ -48,5 +48,5 @@ async function descriptions(): Promise<string[]> {
 }
 
 it("繁体界面：清单读不出的插件写繁体说明，不带后端的简体原因", async () => {
-  expect(await descriptions()).toEqual(["Shows announcements.", "無法讀取外掛資訊清單，外掛的檔案可能已遺失或損壞"]);
+  expect(await descriptions()).toEqual(["Shows announcements.", "無法讀取外掛資訊清單，外掛的檔案可能已遺失或損毀"]);
 });

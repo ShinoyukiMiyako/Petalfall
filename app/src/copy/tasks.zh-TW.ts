@@ -5,6 +5,7 @@ import type { BaseConflictReason, TemplateSkipReason } from "../ipc/instances";
 import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
 import { joinMixed } from "./common";
+import { SETTINGS_SECTION_LABEL } from "./common.zh-TW";
 import { versionWithKnownLoader, versionWithLoader } from "./loader-version";
 import type * as zh from "./tasks.zh-CN";
 
@@ -122,10 +123,10 @@ export const INSTALL_PHASE_LABEL = {
   export_verify: "驗證匯出的整合包",
   restore_verify: "驗證備份",
   restore_extract: "解壓縮備份",
-  restore_commit: "替換為還原出的存檔",
+  restore_commit: "以還原出的存檔取代原存檔",
   modpack_sync_plan: "核對整合包的新版本",
   modpack_sync_fetch: "下載新版本的檔案",
-  modpack_sync_apply: "替換實例中的檔案",
+  modpack_sync_apply: "取代實例中的檔案",
   modpack_sync_restore: "換回上一版的檔案",
   modpack_sync_resume: "處理上次中斷的更新",
   foreign_read: "讀取實例資訊",
@@ -172,7 +173,7 @@ const BASE_CONFLICT_WHY: Readonly<Record<BaseConflictReason, string>> = {
 
 export const BASE_CONFLICT = {
   blocked: (path, id, why) => `目標遊戲目錄中的資料夾 ${path} 與此實例所依賴的版本「${id}」同名，${BASE_CONFLICT_WHY[why]}，無法放入`,
-  hasDependents: (blocked, shown, total) => `${blocked}。目標遊戲目錄中的實例${namedList(shown, total)}依賴該資料夾執行，無法替換。可改為移至其他遊戲目錄`,
+  hasDependents: (blocked, shown, total) => `${blocked}。目標遊戲目錄中的實例${namedList(shown, total)}依賴該資料夾執行，無法取代。可改為移動到其他遊戲目錄`,
   listed: (blocked) => `${blocked}。該版本顯示在目標遊戲目錄的實例庫中，請切換過去重新命名或刪除後再移動`,
   unused: (blocked) => `${blocked}。該資料夾是${APP_NAME_ZH_TW}先前留下的相依版本，沒有任何實例使用，也不會顯示在實例庫中。請手動刪除或重新命名該資料夾後再移動`,
   all: (conflicts) => conflicts.join("。"),
@@ -185,7 +186,7 @@ export const MOVE_BLOCKER = {
   has_dependents: (shown, total) => `實例${namedList(shown, total)}依賴此實例，請先移動或刪除這些實例`,
   links: (shown, total) => {
     const paths = shown.join("、");
-    return `實例中有符號連結或目錄連接點：${total > shown.length ? joinMixed(paths, `等 ${total} 處`) : paths}。複製與刪除原始檔案時都無法處理這類連結，請先替換為一般資料夾`;
+    return `實例中有符號連結或目錄連接點：${total > shown.length ? joinMixed(paths, `等 ${total} 處`) : paths}。複製與刪除原始檔案時都無法處理這類連結，請先改為一般資料夾`;
   },
   base_conflict: (bases) => `目標遊戲目錄中已存在同名但內容不同的版本：${bases.join("、")}。此實例所依賴的版本無法放入`,
   insufficient_space: (needed, available) => `目標磁碟空間不足：需要 ${needed}，剩餘 ${available}`,
@@ -201,9 +202,9 @@ export const CLONE_BLOCKER = {
 
 export const UPGRADE_BLOCKER = {
   not_ready: (reason) => `實例需要先修復：${reason}`,
-  not_isolated: "此實例未啟用版本隔離，模組與存檔和其他實例共用，無法單獨升級",
+  not_isolated: "此實例未開啟版本隔離，模組與存檔和其他實例共用，無法單獨升級",
   has_dependents: (dependents) => `實例${namedList(dependents, dependents.length)}依賴此實例，無法升級`,
-  external_loader: (name) => `已安裝 ${name}，升級僅支援 Fabric、Quilt、Forge 與 NeoForge`,
+  external_loader: (name) => `已安裝 ${name}，升級只支援 Fabric、Quilt、Forge 與 NeoForge`,
   current_unknown: (reason) => `無法讀取目前的遊戲版本或載入器：${reason}`,
   same_as_current: "目標與目前版本相同",
 } satisfies Copy<typeof zh.UPGRADE_BLOCKER>;
@@ -216,7 +217,7 @@ export const FAILURE_REASON = {
   networkFailed: "網路連線失敗",
   hashMismatch: "下載的檔案與官方記錄不一致",
   unsafePath: "版本檔案中有指向遊戲目錄以外的路徑，已拒絕寫入",
-  modFileUnsupported: "要安裝的檔案不是 .jar，目前版本僅支援 .jar 格式的模組",
+  modFileUnsupported: "要安裝的檔案不是 .jar，此版本只支援 .jar 格式的模組",
   curseforgeKeyRejected: "CurseForge 拒絕了下載金鑰。請在環境變數 PETALFALL_CURSEFORGE_API_KEY 中設定可用的金鑰後重試",
   curseforgeKeyMissing: "部分檔案只能從 CurseForge 下載。請先設定環境變數 PETALFALL_CURSEFORGE_API_KEY",
   blockedFiles: (count) => `有 ${count} 個檔案需要到 CurseForge 網頁手動下載`,
@@ -252,14 +253,14 @@ export const NEXT_LAUNCH_SUFFIX = "，下次啟動時生效" satisfies Copy<type
 export const ALL_MODS_LATEST = "所有模組都已是最新版本" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
 
 const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
-  disabled: "「沿用預設設定」已在設定的「遊戲」中關閉",
+  disabled: `「沿用預設設定」已在「設定 > ${SETTINGS_SECTION_LABEL.game}」中關閉`,
   empty: "安裝時找不到預設設定，可能已被清除",
   shared_working_dir: "此實例與其他未隔離的實例共用 .minecraft 中的設定",
 };
 
 export const LANDED_ELSEWHERE = {
   body: (dir) => `該實例位於遊戲目錄 ${dir}，請切換回該目錄後啟動`,
-  withMissed: (dir, missed) => `該實例位於遊戲目錄 ${dir}，目前已切換到其他目錄，${missed}。請切換回該目錄後啟動`,
+  withMissed: (dir, missed) => `該實例位於遊戲目錄 ${dir}，目前已切換至其他目錄，${missed}。請切換回該目錄後啟動`,
   coverAndPin: "封面與側邊欄釘選皆未設定",
   cover: "封面未設定",
   pin: "未釘選到側邊欄",
@@ -300,7 +301,7 @@ export const TASK_TOAST = {
   modsUpdated: (count, instance) => ({ title: `已更新 ${count} 個模組`, body: `「${instance}」· 舊版本已保留，可以回復` }),
   updateDepsSkipped: (instance, notes) => ({ title: `「${instance}」有 ${notes.length} 個前置需要注意`, body: notes.join("；") }),
   modsAlreadyLatest: (instance) => ({ title: ALL_MODS_LATEST, body: `「${instance}」` }),
-  resourcePack: (name) => ({ title: `已安裝資源包 ${name}`, body: "請進入遊戲後在「選項 → 資源包」中啟用" }),
+  resourcePack: (name) => ({ title: `已安裝資源包 ${name}`, body: "請進入遊戲後在「選項 > 資源包」中啟用" }),
   shader: (name, instance) => ({ title: `已安裝光影 ${name}`, body: `已設為「${instance}」目前使用的光影` }),
   datapack: (name, world) => ({
     title: `已安裝資料包 ${name}`,
@@ -311,7 +312,7 @@ export const TASK_TOAST = {
   javaElsewhere: (major, instance, dir) => ({ title: `Java ${major} 已就緒`, body: `「${instance}」位於遊戲目錄 ${dir}，請切換回該目錄後啟動` }),
   javaNotPinned: (major, instance, dir) => ({
     title: `Java ${major} 已就緒`,
-    body: `「${instance}」位於遊戲目錄 ${dir}，目前已切換到其他目錄，未為該實例指定此 Java。請切換回該目錄後在實例設定中選擇 Java ${major}`,
+    body: `「${instance}」位於遊戲目錄 ${dir}，目前已切換至其他目錄，未為該實例指定此 Java。請切換回該目錄後在實例設定中選擇 Java ${major}`,
   }),
   finished: (title) => ({ title: `已完成：${title}` }),
   failed: (title, reason) => ({ title: `下載失敗：${title}`, body: reason }),
@@ -334,7 +335,7 @@ export const TASK_TOAST = {
   upgradeStarted: (instance) => ({ title: `已開始升級「${instance}」`, body: SEE_DOWNLOADS }),
   upgraded: (instance, to, body) => ({ title: `「${instance}」已升級到 ${to}`, body }),
   reverted: (instance) => ({
-    title: `已回復「${instance}」的升級`,
+    title: `已將「${instance}」回復至升級前`,
     body: "遊戲版本、載入器與模組已回到升級前的狀態。存檔未變動，如需還原，請在存檔備份中選擇升級前的備份。",
   }),
   switchAction: "切換過去",

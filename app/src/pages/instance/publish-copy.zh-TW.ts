@@ -71,7 +71,7 @@ export const PUBLISH_COPY = {
     filesBasePlaceholder: "https://pack.example.org/files/",
     selfHostAllLabel: "所有檔案都自行託管",
     selfHostAllHint:
-      "開啟後不引用 Modrinth 與 CurseForge 的下載網址，所有檔案都依內容雜湊值輸出到自行託管檔案的基底網址。適用於玩家連線至平台下載網址較慢或不穩定的情況，自有主機的儲存空間用量與流量會相應增加。",
+      "開啟後不引用 Modrinth 與 CurseForge 的下載網址，所有檔案都依內容雜湊值輸出到自行託管檔案的基底網址。適用於玩家連線到平台下載網址較慢或不穩定的情況，自有主機的儲存空間用量與流量會相應增加。",
   },
 
   content: {
@@ -291,8 +291,8 @@ export const PUBLISH_COPY = {
     importBackupFailed: (reason) => `匯入備份檔案失敗：${reason}`,
     rotateKeyFailed: (reason) => `更換簽章金鑰失敗：${reason}`,
     publishFailed: (reason) => `發布整合包失敗：${reason}`,
-    pickFileFailed: "無法選擇檔案",
-    pickFolderFailed: "無法選擇資料夾",
+    pickFileFailed: "無法開啟選擇檔案的對話方塊",
+    pickFolderFailed: "無法開啟選擇資料夾的對話方塊",
     openFolderFailed: "無法開啟輸出資料夾",
   },
 } satisfies Copy<typeof zh.PUBLISH_COPY>;

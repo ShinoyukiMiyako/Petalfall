@@ -38,7 +38,7 @@ export const ACCOUNTS_COPY = {
   count: (count) => `${count} 個`,
   inUse: "使用中",
   expiredTag: "需要重新登入",
-  switchTo: "切換到此帳號",
+  switchTo: "切換至此帳號",
 
   addCard: "新增帳號",
   addOptions: {
@@ -73,7 +73,7 @@ export const SKIN_COPY = {
   model: "體型",
   wide: "寬手臂（Steve）",
   slim: "細手臂（Alex）",
-  slimNeedsModern: "64x32 的舊格式皮膚僅支援寬手臂",
+  slimNeedsModern: "64x32 的舊格式皮膚只支援寬手臂",
   notAllowed: (server) => `${server} 不允許從${APP_NAME_ZH_TW}上傳皮膚，請在該伺服器的網站上更換`,
   notAllowedReason: (server) => `${server} 不允許從${APP_NAME_ZH_TW}上傳皮膚`,
   checking: "正在確認伺服器是否允許上傳…",
@@ -105,8 +105,8 @@ export const SKIN_COPY = {
   fileError: {
     unreadable: "無法讀取圖片，請確認檔案存在且未被佔用",
     too_large: "圖片超過 1 MB，不是有效的皮膚檔案",
-    unsupported_format: "僅支援 PNG 圖片",
-    bad_size: (width, height) => `圖片尺寸為 ${width}x${height}，皮膚僅支援 64x64 或 64x32`,
+    unsupported_format: "只支援 PNG 圖片",
+    bad_size: (width, height) => `圖片尺寸為 ${width}x${height}，皮膚只支援 64x64 或 64x32`,
     decode_failed: "無法解碼圖片，檔案可能已損毀",
   },
 } satisfies Copy<typeof zh.SKIN_COPY>;
@@ -143,8 +143,8 @@ export const CAPE_COPY = {
   fileError: {
     unreadable: "無法讀取圖片，請確認檔案存在且未被佔用",
     too_large: "圖片超過 1 MB，不是有效的披風檔案",
-    unsupported_format: "僅支援 PNG 圖片",
-    bad_size: (width, height) => `圖片尺寸為 ${width}x${height}，披風僅支援 64x32`,
+    unsupported_format: "只支援 PNG 圖片",
+    bad_size: (width, height) => `圖片尺寸為 ${width}x${height}，披風只支援 64x32`,
     decode_failed: "無法解碼圖片，檔案可能已損毀",
   },
 } satisfies Copy<typeof zh.CAPE_COPY>;
@@ -158,7 +158,7 @@ export const KIND_SHORT = {
 export const DELETE_COPY = {
   title: (name) => `刪除帳號 ${name}？`,
   base: "將僅移除登入資訊，不影響任何存檔。",
-  switchTo: (next) => `刪除後將切換到 ${next}。`,
+  switchTo: (next) => `刪除後將切換至 ${next}。`,
   switchToPreviousCredential: "刪除後將切換回先前使用的 Microsoft 或外置登入帳號。",
   last: "這是最後一個帳號，刪除後需要再新增帳號才能啟動遊戲。",
   microsoft: "再次使用時需要重新登入。",

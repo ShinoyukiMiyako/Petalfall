@@ -25,7 +25,7 @@ const LAUNCH_ANYWAY = "仍使用現有檔案啟動";
 export const PACK_GATE_COPY = {
   confirmReason: {
     newDependency: (title: string, createdAt: string | null, downloads: string) =>
-      createdAt === null ? `新增相依專案「${title}」（總下載次數 ${downloads}）` : `新增相依專案「${title}」（建立於 ${createdAt}，總下載次數 ${downloads}）`,
+      createdAt === null ? `新增前置專案「${title}」（總下載次數 ${downloads}）` : `新增前置專案「${title}」（建立於 ${createdAt}，總下載次數 ${downloads}）`,
     newUploader: "此版本由新的上傳者發布",
   },
   confirm: {
@@ -78,7 +78,7 @@ export const PACK_GATE_COPY = {
     title: "目前版本已由平台下架",
     bodyUnused: (version: string) => `版本 ${version} 已由平台下架，原因可能是作者刪除，也可能是其中帶有惡意程式碼。尚未使用此版本啟動過遊戲。`,
     bodyLaunched: (version: string) =>
-      `曾使用的版本 ${version} 已由平台下架，原因可能是作者刪除，也可能是其中帶有惡意程式碼。為求穩妥，請變更 Microsoft 帳號密碼並登出所有裝置，檢查其他常用帳號，並使用防毒軟體完整掃描此電腦。`,
+      `曾使用的版本 ${version} 已由平台下架，原因可能是作者刪除，也可能是其中帶有惡意程式碼。為求穩妥，請變更 Microsoft 帳號的密碼並登出所有裝置，檢查其他常用帳號，並使用防毒軟體完整掃描此電腦。`,
     openAccountSecurity: "開啟 Microsoft 帳號安全性設定",
     rollBack: "回到上一版",
     useLatest: (version: string) => `改用 ${version}`,
@@ -95,7 +95,7 @@ export const PACK_GATE_COPY = {
       revoked_file: (path: string) => `整合包中的檔案 ${path} 已在安全清單中列為撤銷，無法啟動。`,
       platform_malware: "平台已將此整合包的目前版本標記為惡意程式碼，無法啟動。",
     },
-    safetyAdvice: "如曾使用此版本啟動過遊戲，請變更 Microsoft 帳號密碼並登出所有裝置，檢查其他常用帳號，並使用防毒軟體完整掃描此電腦。",
+    safetyAdvice: "如曾使用此版本啟動過遊戲，請變更 Microsoft 帳號的密碼並登出所有裝置，檢查其他常用帳號，並使用防毒軟體完整掃描此電腦。",
     openAccountSecurity: "開啟 Microsoft 帳號安全性設定",
     rollBack: "回到上一版",
     detach: "停用整合包的模組後轉為一般實例",

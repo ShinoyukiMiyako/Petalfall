@@ -37,8 +37,8 @@ export const CRASH_CATEGORY_TEXT = {
     explain: "此次崩潰是按住 F3+C 十秒手動觸發的，遊戲本身沒有問題。",
   },
   java_version_mismatch: {
-    label: "Java 版本不相符",
-    title: "Java 版本與遊戲或模組不相符",
+    label: "Java 版本不符",
+    title: "Java 版本與遊戲或模組不符",
     explain: (currentJava, requiredJava) => `本次使用的是 Java ${currentJava}，記錄檔顯示有內容需要 Java ${requiredJava}。`,
   },
   out_of_memory: {
@@ -47,10 +47,10 @@ export const CRASH_CATEGORY_TEXT = {
     explain: (maxMemoryMb) => `本次的最大記憶體為 ${formatMemory(maxMemoryMb)}，記錄檔顯示記憶體已耗盡。`,
   },
   dependency_version_mismatch: {
-    label: "前置版本不相符",
-    title: "前置模組版本不相符",
-    explain: "記錄檔顯示有前置模組已安裝，但版本不相符。",
-    explainNamed: (mod) => `記錄檔顯示 ${mod} 已安裝，但版本不相符。`,
+    label: "前置版本不符",
+    title: "前置模組版本不符",
+    explain: "記錄檔顯示有前置模組已安裝，但版本不符。",
+    explainNamed: (mod) => `記錄檔顯示 ${mod} 已安裝，但版本不符。`,
   },
   missing_dependency: {
     label: "缺少前置",
@@ -84,7 +84,7 @@ export const CRASH_CATEGORY_TEXT = {
   optifine_incompatible: {
     label: "OptiFine 不相容",
     title: "OptiFine 與目前的載入器不相容",
-    explain: "記錄檔顯示 OptiFine 與此實例的載入器版本不相符。OptiFine 只支援特定版本的 Forge，在 Fabric 與 Quilt 上還需另外安裝轉接模組。",
+    explain: "記錄檔顯示 OptiFine 與此實例的載入器版本不符。OptiFine 只支援特定版本的 Forge，在 Fabric 與 Quilt 上還需另外安裝轉接模組。",
   },
   native_library_missing: {
     label: "缺少原生程式庫",
@@ -110,7 +110,7 @@ export const CRASH_CATEGORY_TEXT = {
   loopback_unavailable: {
     label: "本機連線失敗",
     title: "Java 無法建立本機連線",
-    explain: `使用網路的模組無法啟動。從 AI 工具、封裝版終端機等已封裝的應用程式中啟動${APP_NAME_ZH_TW}時，寫入暫存目錄的檔案將被系統重新導向，Java 無法連線至自身。請從「開始」功能表直接開啟${APP_NAME_ZH_TW}後重試，或將環境變數 TEMP 變更為 AppData 以外的位置。遭安全性軟體封鎖時也會出現此問題。`,
+    explain: `使用網路的模組無法啟動。從 AI 工具、封裝版終端機等已封裝的應用程式中啟動${APP_NAME_ZH_TW}時，寫入暫存目錄的檔案將被系統重新導向，Java 無法連線到自身。請從「開始」功能表直接開啟${APP_NAME_ZH_TW}後重試，或將環境變數 TEMP 變更為 AppData 以外的位置。遭安全性軟體封鎖時也會出現此問題。`,
   },
   jvm_args_invalid: {
     label: "JVM 參數有誤",

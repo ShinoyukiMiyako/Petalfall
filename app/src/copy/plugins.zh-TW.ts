@@ -18,7 +18,7 @@ export const PLUGIN_COPY = {
   installWarning: `外掛無法透過${APP_NAME_ZH_TW}讀取已登入的帳號。請勿在任何外掛中輸入密碼，也不要依外掛的提示到別處輸入代碼或執行命令。`,
   commandFailed: (name: string) => `外掛「${name}」的命令執行失敗`,
   // 后端给的原因是简体中文，不写出来
-  manifestUnreadable: (_reason: string) => "無法讀取外掛資訊清單，外掛的檔案可能已遺失或損壞",
+  manifestUnreadable: (_reason: string) => "無法讀取外掛資訊清單，外掛的檔案可能已遺失或損毀",
   disabled: {
     crashed: (name: string) => `外掛「${name}」多次發生錯誤，已停用`,
     revoked_malicious: (name: string) => `外掛「${name}」已被標記為惡意外掛，已停用`,

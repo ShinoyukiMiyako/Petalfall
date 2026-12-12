@@ -1,6 +1,7 @@
 // 首次启动向导文案的繁体中文译表（台湾用语），与 copy.zh-CN.ts 同形。
 
 import { joinMixed } from "../../copy/common";
+import { SETTINGS_SECTION_LABEL } from "../../copy/common.zh-TW";
 import { dataWriterName, newerVersionToInstall } from "../../copy/data-format";
 import { APP_NAME_ZH_TW } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
@@ -27,12 +28,12 @@ export const STEP_COPY = {
   download: {
     name: "下載",
     title: "如何處理受限的 CurseForge 檔案",
-    desc: `CurseForge 上部分作者不允許啟動器下載自己的檔案。預設會在遇到這類檔案時列出清單，需到網頁手動下載。也可由${APP_NAME_ZH_TW}直接下載。之後可在「設定 → 下載」中變更。`,
+    desc: `CurseForge 上部分作者不允許啟動器下載自己的檔案。預設會在遇到這類檔案時列出清單，需到網頁手動下載。也可由${APP_NAME_ZH_TW}直接下載。之後可在「設定 > ${SETTINGS_SECTION_LABEL.download}」中變更。`,
   },
   appearance: {
     name: "外觀",
     title: "選擇外觀",
-    desc: "可隨時在「設定 → 外觀」中變更。",
+    desc: `可隨時在「設定 > ${SETTINGS_SECTION_LABEL.appearance}」中變更。`,
   },
 } satisfies Copy<typeof zh.STEP_COPY>;
 
@@ -71,10 +72,10 @@ export const DIR_COPY = {
   othersDesc: "新增後只記錄這些資料夾，目前的遊戲目錄不變。如需遊玩這些資料夾中的實例，請在實例庫中切換。存檔與模組不會被移動或變更。",
   othersCount: (picked, total) => `${picked}/${total}`,
   none: "找不到其他啟動器的資料夾。之後可在設定中手動新增。",
-  empty: "遊戲目錄不能為空白",
+  empty: "遊戲目錄不能為空",
   bang: "路徑中不能包含「!」，否則 Java 無法讀取該位置的遊戲檔案",
   dataTooNew: (writer) =>
-    joinMixed("此資料夾已被", dataWriterName(writer), "使用過，目前版本無法讀取資料夾中的實例。請更換資料夾，或安裝", newerVersionToInstall(writer), "後重試。"),
+    joinMixed("此資料夾曾由", dataWriterName(writer), "使用，此版本無法讀取資料夾中的實例。請更換資料夾，或安裝", newerVersionToInstall(writer), "後重試。"),
   dataFormatUnreadable: (reason) => `無法解析此資料夾中的資料格式記錄（${reason}）。請更換資料夾。`,
   pickFailed: "無法開啟選擇資料夾的對話方塊",
   settingsFailed: "無法讀取預設遊戲目錄",
