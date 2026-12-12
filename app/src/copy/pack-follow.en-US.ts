@@ -226,8 +226,8 @@ export const PACK_LINK_COPY = {
 
 export const REVOCATION_COPY = {
   label: "Security list",
-  updatedAt: (date: string) => `Security list updated on ${date}`,
-  notFetched: "Security list not downloaded yet",
+  updatedAt: (date: string) => `Updated ${date}`,
+  notFetched: "Not downloaded yet",
   serial: (serial: number) => `Serial ${serial}`,
-  loadFailed: "Couldn't read the security list status",
+  loadFailed: "Couldn't read the status",
 } satisfies Copy<typeof zh.REVOCATION_COPY>;
