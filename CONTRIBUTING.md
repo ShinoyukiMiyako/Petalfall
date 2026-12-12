@@ -84,7 +84,7 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
-`plugin-runtime/build.sh` 编出插件运行时的 WASM 模块，`crates/petalfall-plugin` 的测试要用它。首次运行会下载钉住版本的 wasi-sdk（Windows 约 590 MiB，Linux 约 183 MiB）与 QuickJS-NG 源码，之后使用 `plugin-runtime/.cache/` 里的缓存。Windows 上请在 Git Bash 里运行。编过一次之后，只有改了 `plugin-runtime/` 或 `crates/petalfall-plugin` 才需要重跑。
+`plugin-runtime/build.sh` 编出插件运行时的 WASM 模块，`crates/petalfall-plugin` 的测试要用它。首次运行会下载钉住版本的 wasi-sdk（Windows 约 590 MiB，Linux 约 183 MiB）与 QuickJS-NG 源码，之后使用 `plugin-runtime/.cache/` 里的缓存。Windows 上请在 Git Bash 里运行。编过一次之后，`plugin-runtime/` 有变动才需要重跑，拉取代码带来的变动也算。
 
 ## 数据格式号
 
