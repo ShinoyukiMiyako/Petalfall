@@ -2,7 +2,7 @@
 // Mod 页的「安装缺少的前置」：按补装计划排一个 install_mods 组合任务，逐个要求方按当前版本调 install_missing_dependencies，后端只补它缺的前置。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcError } from "../ipc/errors";
-import type { DependencyRepairPlan, RepairTarget } from "../ipc/mods";
+import type { DependencyRepairPlan, RepairTarget, SkipNoteDto } from "../ipc/mods";
 import type { TaskRecordDto } from "../ipc/tasks";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, resetRecorder, settle, startedStore } from "../test/launcher";
@@ -13,6 +13,7 @@ vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).f
 
 const GAME_DIR = "D:/Games/.minecraft";
 const NOTE = "前置 Cloth Config 没有适配该实例的版本，未加入计划";
+const NO_FIT: SkipNoteDto = { kind: "no_compatible_version", project: "Cloth Config" };
 
 const IRIS: RepairTarget = { platform: "modrinth", project_id: "YL57xq9U", version_id: "iris-180", file_name: "iris-fabric-1.8.0.jar", title: "Iris", download_bytes: 2_048 };
 /** 平台没给标题、也有前置没给大小的要求方：任务里写文件名去掉扩展名，大小按未知记。 */
@@ -75,7 +76,7 @@ describe("安装缺少的前置", () => {
   });
 
   it("没有照办的前置：跑完时补一条 warning 并记进任务详情；中途失败时已装的几项照样说", async () => {
-    ipc.overrides.set("install_missing_dependencies", () => ({ skipped: [NOTE] }));
+    ipc.overrides.set("install_missing_dependencies", () => ({ skipped: [NO_FIT] }));
     await store.actions.repairModDependencies("生存", repairPlan([IRIS]));
     await settle();
     expect(toastList()).toContainEqual(["warning", "「生存」有 1 个前置需要注意", NOTE]);
@@ -83,7 +84,7 @@ describe("安装缺少的前置", () => {
 
     ipc.overrides.set("install_missing_dependencies", (args) => {
       if (args.step === 1) throw new IpcError("mod_platform_failed", "CurseForge 请求失败: HTTP 503");
-      return { skipped: [NOTE] };
+      return { skipped: [NO_FIT] };
     });
     await store.actions.repairModDependencies("创造", repairPlan([IRIS, JEI]));
     await settle();

@@ -34,6 +34,7 @@ import {
   type CrashCategoryName,
   type FailureFixKind,
 } from "../copy/flows";
+import { skipNoteText } from "../copy/dep-notes";
 import { MODPACK_SYNC_COPY } from "../copy/modpack-sync";
 import { AUTO_FOLLOW_COPY, PACK_GATE_COPY } from "../copy/pack-follow";
 import { PLUGIN_COPY } from "../copy/plugins";
@@ -1105,12 +1106,12 @@ function updateItems(args: Record<string, unknown>): UpdateItem[] {
 /** 「全部更新」这一次尝试实际换掉的 Mod（重试时只含这一次换的）与它们没有照办的前置。 */
 interface UpdatesOutcome {
   updated: UpdateItem[];
-  skipped: string[];
+  skipped: modsIpc.SkipNoteDto[];
 }
 
 /** 组合安装任务里各项没有照办的前置。 */
 interface InstallsOutcome {
-  skipped: string[];
+  skipped: modsIpc.SkipNoteDto[];
 }
 
 /**
@@ -2642,7 +2643,7 @@ export class LauncherStore {
     // 组合任务逐个调后端命令，复用同一个 taskId
     if (command === "install_mods") {
       const versionId = strArg(args, "versionId", command);
-      const skipped: string[] = [];
+      const skipped: modsIpc.SkipNoteDto[] = [];
       const dir = requiredGameDir(gameDir, command);
       try {
         await this.runSteps(
@@ -2672,7 +2673,7 @@ export class LauncherStore {
       const dir = requiredGameDir(gameDir, command);
       const items = task.attempt > 1 ? await this.pendingUpdates(versionId, dir, updateItems(args)) : updateItems(args);
       const updated: UpdateItem[] = [];
-      const skipped: string[] = [];
+      const skipped: modsIpc.SkipNoteDto[] = [];
       try {
         await this.runSteps(
           taskId,
@@ -2723,8 +2724,8 @@ export class LauncherStore {
    * 更新不走确认计划，新版本要的必需前置没有照办时玩家没有别处可知：补一条通知，并把全文记进任务详情。
    * 通知正文最多三行、还会消失，全文要到下载任务页去看。几项撞上同一个前置时只说一次。
    */
-  private reportSkippedDeps(taskId: string, instanceId: string, skipped: readonly string[]): void {
-    const notes = [...new Set(skipped)];
+  private reportSkippedDeps(taskId: string, instanceId: string, skipped: readonly modsIpc.SkipNoteDto[]): void {
+    const notes = [...new Set(skipped.map(skipNoteText))];
     if (notes.length === 0) return;
     const copy = TASK_TOAST.updateDepsSkipped(instanceId, notes);
     this.set((raw) => ({ tasks: raw.tasks.map((t) => (t.id === taskId ? { ...t, detail: TASK_TEXT.updateDetailWithDeps(t.detail, copy.body) } : t)) }));

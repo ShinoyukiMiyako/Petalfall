@@ -126,7 +126,7 @@ describe("从其他启动器导入：入队与落地", () => {
     });
     await store.actions.importForeignInstance(SPEC);
     const incomplete: InstanceDto["incomplete"] = { kind: "modpack", outcome: "failed", started_at: T0, spec: null, error: { code: "network_failed", message: "连接超时" } };
-    instances = [...instances, instanceDto(NAME, { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, incomplete })];
+    instances = [...instances, instanceDto(NAME, { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, incomplete })];
     await settle();
     const [failed] = store.getState().tasks;
     expect(failed.status).toBe("failed");

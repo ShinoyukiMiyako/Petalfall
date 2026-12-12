@@ -249,19 +249,18 @@ describe("以离线方式进单人：状态容器", () => {
   });
 
   it.each<[string, Parameters<typeof instanceDto>[1], string]>([
-    ["补全修得好：叫玩家先修复", { status: "broken", broken_reason: "missing_json" }, "实例需要先修复"],
+    ["补全修得好：叫玩家先修复", { status: "broken", broken_reason: { kind: "missing_json" } }, "实例需要先修复"],
     [
       "后端说无法通过补全修复：报后端给的原因原文",
-      { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容", unrepairable_kind: "no_record", mc_version: null },
+      { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null },
       "缺少版本 JSON，且未记录原先安装的内容",
     ],
     [
       "整合包没导入完、后端也报了它那句原因：报重新导入那一句",
       {
         status: "broken",
-        broken_reason: "缺少版本 JSON",
-        unrepairable_reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入",
-        unrepairable_kind: "modpack",
+        broken_reason: { kind: "missing_json" },
+        unrepairable: { kind: "modpack" },
         incomplete: { kind: "modpack", outcome: "pending", started_at: T0 - 60_000, spec: null, error: null },
         mc_version: null,
       },

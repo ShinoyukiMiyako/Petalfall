@@ -272,7 +272,7 @@ describe("更新检查与更新", () => {
     await installMod("task-forge", mockGameDir(), "1.20.1-Forge", "modrinth", "AANobbMI", "sodium-053");
     const outcome = await updateMod("task-forge-up", mockGameDir(), "1.20.1-Forge", "AANobbMI-0.5.3.jar", "sodium-060");
     expect(outcome.file_name).toBe("AANobbMI-0.6.0.jar");
-    expect(outcome.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划"]);
+    expect(outcome.skipped).toEqual([{ kind: "no_compatible_version", project: "Fabric API" }]);
     expect(Object.keys(await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060", [])).sort()).toEqual(["items", "optional", "skipped"]);
   });
 
@@ -643,7 +643,7 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
 
     const forge = await planInstall("1.20.1-Forge", "modrinth", "AANobbMI", "sodium-060", []);
     expect(forge.items).toHaveLength(1);
-    expect(forge.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划"]);
+    expect(forge.skipped).toEqual([{ kind: "no_compatible_version", project: "Fabric API" }]);
 
     const same = await planInstall(MOCK_MOD_INSTANCE, "modrinth", "gvQqBUqZ", "lith-060", []);
     expect(same.items[0].already_satisfied).toBe(true);
@@ -775,10 +775,10 @@ describe("安装计划里的可选前置", () => {
 
   it("勾选了却没有适配版本：说明照必需前置的写法进 skipped，它仍留在 optional 里", async () => {
     const bare = await planInstall("1.21", "modrinth", "AANobbMI", "sodium-060", []);
-    expect(bare.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划"]);
+    expect(bare.skipped).toEqual([{ kind: "no_compatible_version", project: "Fabric API" }]);
     const picked = await planInstall("1.21", "modrinth", "AANobbMI", "sodium-060", ["mOgUt4GM"]);
     expect(rows(picked)).toEqual([["sodium-060", null, false]]);
-    expect(picked.skipped).toEqual(["前置 Fabric API 没有适配该实例的版本，未加入计划", "前置 Mod Menu 没有适配该实例的版本，未加入计划"]);
+    expect(picked.skipped).toEqual([{ kind: "no_compatible_version", project: "Fabric API" }, { kind: "no_compatible_version", project: "Mod Menu" }]);
     expect(picked.optional).toEqual([MOD_MENU]);
   });
 

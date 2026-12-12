@@ -31,6 +31,7 @@ import type {
   OptionalDependency,
   PlannedItem,
   ReleaseChannel,
+  SkipNoteDto,
   StarterGroup,
   StarterLoader,
   StarterModsDto,
@@ -464,16 +465,16 @@ function installedAny(instance: MockInstance, platform: PlatformId, projectId: s
 
 /** unmet 与后端同一口径：skipped 里说必需前置的那几条，只随更新结果带回，确认计划的出参没有这个键。 */
 interface MockPlan extends InstallPlan {
-  unmet: string[];
+  unmet: SkipNoteDto[];
 }
 
 /** selected 是玩家勾选的可选前置（工程标识）；对不上任何一条可选声明的不起作用。 */
 function plan(instance: MockInstance, root: ModVersionInfo, selected: readonly string[]): MockPlan {
   const items: PlannedItem[] = [];
   const optional: OptionalDependency[] = [];
-  const skipped: string[] = [];
-  const unmet: string[] = [];
-  const skipRequired = (note: string) => {
+  const skipped: SkipNoteDto[] = [];
+  const unmet: SkipNoteDto[] = [];
+  const skipRequired = (note: SkipNoteDto) => {
     skipped.push(note);
     unmet.push(note);
   };
@@ -482,11 +483,9 @@ function plan(instance: MockInstance, root: ModVersionInfo, selected: readonly s
     const found = findMockSource(root.platform, id);
     return found === undefined ? null : found.project.title;
   };
-  const name = (id: string | null) => {
-    if (id === null) return "未标明工程的前置";
-    const title = titleOf(id);
-    return title === null ? id : title;
-  };
+  // 取不到标题时留着工程标识
+  const name = (id: string): string => titleOf(id) ?? id;
+  const nameOrNull = (id: string | null): string | null => (id === null ? null : name(id));
   // 必需前置与勾选了的可选前置共用这一段：已展开过的不再进计划，装着的沿用，否则择优；没有可用版本时记说明、不出计划项
   const resolve = (owner: ModVersionInfo, projectId: string): PlannedItem[] => {
     if (visited.has(projectId)) return [];
@@ -503,7 +502,7 @@ function plan(instance: MockInstance, root: ModVersionInfo, selected: readonly s
     const candidates = projectVersions(owner.platform, projectId);
     const chosen = newestFirst(candidates).find((c) => classify(c, instance.mc_version, instance.loaders).kind !== "mismatch");
     if (chosen) return [plannedFromPlatform(chosen, owner.project_id, false)];
-    skipRequired(`前置 ${name(projectId)} 没有适配该实例的版本，未加入计划`);
+    skipRequired({ kind: "no_compatible_version", project: name(projectId) });
     return [];
   };
   const stack: PlannedItem[] = [plannedFromPlatform(root, null, installedExact(instance, root))];
@@ -512,17 +511,17 @@ function plan(instance: MockInstance, root: ModVersionInfo, selected: readonly s
     const children: PlannedItem[] = [];
     for (const dep of v.dependencies) {
       if (dep.kind === "optional") {
-        if (dep.project_id === null) skipped.push(`可选前置 ${name(null)} 未自动安装，需要时请手动添加`);
+        if (dep.project_id === null) skipped.push({ kind: "optional" });
         // 已在计划里或实例里已装着的不列出，也不记说明
         else if (!visited.has(dep.project_id) && installedAny(instance, v.platform, dep.project_id) === undefined) {
           const id = dep.project_id;
           if (!optional.some((o) => o.project_id === id)) optional.push({ project_id: id, title: titleOf(id), declared_by: v.project_id });
           if (selected.includes(id)) children.push(...resolve(v, id));
         }
-      } else if (dep.kind === "incompatible") skipped.push(`${v.file_name} 声明与 ${name(dep.project_id)} 不兼容，未做任何处理`);
-      else if (dep.kind === "embedded") skipped.push(`内嵌前置 ${name(dep.project_id)} 已打包在 ${v.file_name} 内，无需单独安装`);
-      else if (dep.kind === "tool") skipped.push(`工具类关联 ${name(dep.project_id)} 未自动安装`);
-      else if (dep.project_id === null) skipRequired(`${v.file_name} 的一条必需前置未提供工程标识，无法自动解析`);
+      } else if (dep.kind === "incompatible") skipped.push({ kind: "incompatible", file_name: v.file_name, project: nameOrNull(dep.project_id) });
+      else if (dep.kind === "embedded") skipped.push({ kind: "embedded", file_name: v.file_name, project: nameOrNull(dep.project_id) });
+      else if (dep.kind === "tool") skipped.push({ kind: "tool", project: nameOrNull(dep.project_id) });
+      else if (dep.project_id === null) skipRequired({ kind: "missing_project_id", file_name: v.file_name });
       else children.push(...resolve(v, dep.project_id));
     }
     stack.push(...children.reverse());
@@ -911,7 +910,7 @@ function dependencyRepairPlan(instance: MockInstance): DependencyRepairPlan {
       continue;
     }
     const planned = plan(instance, root, []);
-    for (const note of planned.unmet) if (!result.skipped.includes(note)) result.skipped.push(note);
+    for (const note of planned.unmet) if (!result.skipped.some((known) => JSON.stringify(known) === JSON.stringify(note))) result.skipped.push(note);
     const pending = planned.items.filter((i) => !i.already_satisfied && i.required_by !== null);
     if (pending.length === 0) {
       unresolved(ids, "not_declared", files);
@@ -1096,7 +1095,8 @@ function installMissingDependencies(args: MockArgs): Promise<MissingDependencies
     const root = result.items[0];
     if (!root.already_satisfied) {
       const name = root.title === null ? root.version.file_name : root.title;
-      return { skipped: [`${name} 在补装前已更换版本或已移除，未安装它缺少的前置`] };
+      const changed: SkipNoteDto = { kind: "requirer_changed", name };
+      return { skipped: [changed] };
     }
     const pending = result.items.filter((i) => !i.already_satisfied);
     const bytes = pending.reduce((sum, i) => {

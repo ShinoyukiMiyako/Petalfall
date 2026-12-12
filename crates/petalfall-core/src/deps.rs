@@ -81,13 +81,13 @@ pub struct InstallPlan {
     /// 计划里各项声明的可选前置，按工程去重、先声明的在前。已在计划里或实例里已装的不列；玩家勾选了的
     /// 同时在 `items` 里，解析不出版本时说明在 `skipped` 里。
     pub optional: Vec<OptionalDependency>,
-    /// 被跳过的依赖说明（每条一句中文），供 UI 如实告知而不是假装没有。
-    pub skipped: Vec<String>,
+    /// 被跳过的依赖说明，供 UI 如实告知而不是假装没有。
+    pub skipped: Vec<SkipNote>,
     /// `skipped` 里说必需前置的那几条：被保留、已下架、没有适配版本或无从解析。更新不走确认计划，这几条
     /// 要随结果带回去告诉玩家。可选、内嵌、工具类与不兼容声明不算：它们每次更新都在，混进来就成了噪声。
     /// 只在后端流转，确认计划的界面读完整的 `skipped`。
     #[serde(skip)]
-    pub unmet: Vec<String>,
+    pub unmet: Vec<SkipNote>,
 }
 
 /// 补装时要重跑一次安装计划的要求方：它的当前版本已装，计划里只剩它缺的必需前置。
@@ -137,7 +137,7 @@ pub struct DependencyRepairPlan {
     /// 将要安装的前置，按（平台, 工程）去重；`required_by` 是带它进来的要求方工程。
     pub items: Vec<PlannedItem>,
     /// 各计划里没有照办的必需前置说明，去重。
-    pub skipped: Vec<String>,
+    pub skipped: Vec<SkipNote>,
     /// 不能自动补装的前置，按（id, 原因）聚合，按 id 排序。
     pub unresolved: Vec<UnresolvedRequirement>,
 }
@@ -193,47 +193,43 @@ impl InstanceFacts {
     }
 }
 
-/// 一条跳过说明。先记工程标识，等整份计划的标题批量取回后再渲染成句子：
-/// 依赖声明只带标识不带名字，逐条去问平台要名字就是逐条一次请求。
-enum SkipNote {
-    MissingProjectId {
-        file_name: String,
-    },
-    PinnedGone {
-        project_id: String,
-        version_id: String,
-    },
-    NoCompatibleVersion {
-        project_id: String,
-    },
-    ProjectGone {
-        project_id: String,
-    },
-    HeldBack {
-        project_id: String,
-        file_name: String,
-    },
-    PinOlderThanInstalled {
-        project_id: String,
-        file_name: String,
-    },
-    PinIncompatible {
-        project_id: String,
-        file_name: String,
-    },
+/// 一条跳过说明：哪一种情形加上它的参数，句子由界面按语言写（`app/src/copy/dep-notes.ts`）。
+///
+/// `project` 先记工程标识，等整份计划的标题批量取回后换成标题：依赖声明只带标识不带名字，逐条去问平台要名字就是
+/// 逐条一次请求。取不到标题时留着标识，宁可显示一串 id，也不能因为名字取不到就把这条依赖从说明里抹掉。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SkipNote {
+    /// `file_name` 的一条必需前置没有工程标识，无从解析。
+    MissingProjectId { file_name: String },
+    /// 指定的版本在平台上已不存在。
+    PinnedGone { project: String, version_id: String },
+    /// 没有适配这个实例的版本。
+    NoCompatibleVersion { project: String },
+    /// 工程在平台上已不存在。
+    ProjectGone { project: String },
+    /// 按更新设置保留着现有版本，没有换成 `file_name` 指定的版本。
+    HeldBack { project: String, file_name: String },
+    /// 现有的版本比 `file_name` 指定的新，没有换。
+    PinOlderThanInstalled { project: String, file_name: String },
+    /// `file_name` 指定的版本不适配这个实例，已改用适配的版本。
+    PinIncompatible { project: String, file_name: String },
     /// 可选前置的声明没有工程标识：无从列给玩家勾选。有标识的进 [`InstallPlan::optional`]。
     Optional,
+    /// `file_name` 声明与它不兼容。
     Incompatible {
         file_name: String,
-        project_id: Option<String>,
+        project: Option<String>,
     },
+    /// 已打包在 `file_name` 内。
     Embedded {
         file_name: String,
-        project_id: Option<String>,
+        project: Option<String>,
     },
-    Tool {
-        project_id: Option<String>,
-    },
+    /// 工具类关联，不自动安装。
+    Tool { project: Option<String> },
+    /// 补装前置时，`name` 在动手之前已更换版本或已移除，它缺的前置一个也没装。
+    RequirerChanged { name: String },
 }
 
 impl SkipNote {
@@ -249,84 +245,21 @@ impl SkipNote {
         )
     }
 
-    fn project_id(&self) -> Option<&str> {
+    /// 说明里提到的工程；没有工程标识的为 `None`。
+    fn project_mut(&mut self) -> Option<&mut String> {
         match self {
-            SkipNote::MissingProjectId { .. } | SkipNote::Optional => None,
-            SkipNote::PinnedGone { project_id, .. }
-            | SkipNote::NoCompatibleVersion { project_id }
-            | SkipNote::ProjectGone { project_id }
-            | SkipNote::HeldBack { project_id, .. }
-            | SkipNote::PinOlderThanInstalled { project_id, .. }
-            | SkipNote::PinIncompatible { project_id, .. } => Some(project_id),
-            SkipNote::Incompatible { project_id, .. }
-            | SkipNote::Embedded { project_id, .. }
-            | SkipNote::Tool { project_id } => project_id.as_deref(),
-        }
-    }
-
-    /// 渲染成给玩家看的一句话；`name` 把工程标识换成标题，取不到标题时原样显示标识——宁可显示一串
-    /// id，也不能因为名字取不到就把这条依赖从说明里抹掉。
-    fn render(&self, name: impl Fn(Option<&str>) -> String) -> String {
-        match self {
-            SkipNote::MissingProjectId { file_name } => {
-                format!("{file_name} 的一条必需前置未提供工程标识，无法自动解析")
-            }
-            SkipNote::PinnedGone {
-                project_id,
-                version_id,
-            } => format!(
-                "前置 {} 指定的版本 {version_id} 在平台上已不存在，未加入计划",
-                name(Some(project_id))
-            ),
-            SkipNote::NoCompatibleVersion { project_id } => format!(
-                "前置 {} 没有适配该实例的版本，未加入计划",
-                name(Some(project_id))
-            ),
-            SkipNote::ProjectGone { project_id } => format!(
-                "前置 {} 在平台上已不存在，未加入计划",
-                name(Some(project_id))
-            ),
-            SkipNote::HeldBack {
-                project_id,
-                file_name,
-            } => format!(
-                "前置 {} 已按更新设置保留现有版本，未更换为 {file_name} 指定的版本",
-                name(Some(project_id))
-            ),
-            SkipNote::PinOlderThanInstalled {
-                project_id,
-                file_name,
-            } => format!(
-                "前置 {} 已保留现有的较新版本，未更换为 {file_name} 指定的旧版本",
-                name(Some(project_id))
-            ),
-            SkipNote::PinIncompatible {
-                project_id,
-                file_name,
-            } => format!(
-                "{file_name} 指定的前置 {} 版本不适配此实例，已改用适配的版本",
-                name(Some(project_id))
-            ),
-            SkipNote::Optional => {
-                format!("可选前置 {} 未自动安装，需要时请手动添加", name(None))
-            }
-            SkipNote::Incompatible {
-                file_name,
-                project_id,
-            } => format!(
-                "{file_name} 声明与 {} 不兼容，未做任何处理",
-                name(project_id.as_deref())
-            ),
-            SkipNote::Embedded {
-                file_name,
-                project_id,
-            } => format!(
-                "内嵌前置 {} 已打包在 {file_name} 内，无需单独安装",
-                name(project_id.as_deref())
-            ),
-            SkipNote::Tool { project_id } => {
-                format!("工具类关联 {} 未自动安装", name(project_id.as_deref()))
-            }
+            SkipNote::MissingProjectId { .. }
+            | SkipNote::Optional
+            | SkipNote::RequirerChanged { .. } => None,
+            SkipNote::PinnedGone { project, .. }
+            | SkipNote::NoCompatibleVersion { project }
+            | SkipNote::ProjectGone { project }
+            | SkipNote::HeldBack { project, .. }
+            | SkipNote::PinOlderThanInstalled { project, .. }
+            | SkipNote::PinIncompatible { project, .. } => Some(project),
+            SkipNote::Incompatible { project, .. }
+            | SkipNote::Embedded { project, .. }
+            | SkipNote::Tool { project } => project.as_mut(),
         }
     }
 }
@@ -338,16 +271,12 @@ enum PinRejection {
 }
 
 impl PinRejection {
-    fn note(self, project_id: String, file_name: String) -> SkipNote {
+    fn note(self, project: String, file_name: String) -> SkipNote {
         match self {
-            PinRejection::OlderThanInstalled => SkipNote::PinOlderThanInstalled {
-                project_id,
-                file_name,
-            },
-            PinRejection::Incompatible => SkipNote::PinIncompatible {
-                project_id,
-                file_name,
-            },
+            PinRejection::OlderThanInstalled => {
+                SkipNote::PinOlderThanInstalled { project, file_name }
+            }
+            PinRejection::Incompatible => SkipNote::PinIncompatible { project, file_name },
         }
     }
 }
@@ -570,7 +499,7 @@ impl Petalfall {
                                 .await?
                         {
                             notes.push(SkipNote::HeldBack {
-                                project_id: dep_project.clone(),
+                                project: dep_project.clone(),
                                 file_name: version.file_name.clone(),
                             });
                             author_pin = None;
@@ -592,14 +521,14 @@ impl Petalfall {
                     }
                     DependencyKind::Incompatible => notes.push(SkipNote::Incompatible {
                         file_name: version.file_name.clone(),
-                        project_id: dep_project,
+                        project: dep_project,
                     }),
                     DependencyKind::Embedded => notes.push(SkipNote::Embedded {
                         file_name: version.file_name.clone(),
-                        project_id: dep_project,
+                        project: dep_project,
                     }),
                     DependencyKind::Tool => notes.push(SkipNote::Tool {
-                        project_id: dep_project,
+                        project: dep_project,
                     }),
                 }
             }
@@ -623,8 +552,8 @@ impl Petalfall {
             .chain(offered.iter().map(|dep| dep.project_id.clone()))
             .chain(
                 notes
-                    .iter()
-                    .filter_map(|n| n.project_id().map(str::to_owned)),
+                    .iter_mut()
+                    .filter_map(|note| note.project_mut().cloned()),
             )
             .collect();
         wanted.sort();
@@ -639,22 +568,20 @@ impl Petalfall {
         for dep in &mut offered {
             dep.title = infos.get(&dep.project_id).map(|info| info.title.clone());
         }
-        let name = |id: Option<&str>| match id {
-            Some(id) => infos
-                .get(id)
-                .map_or_else(|| id.to_owned(), |info| info.title.clone()),
-            None => "未标明工程的前置".to_owned(),
-        };
-        let skipped = notes.iter().map(|note| note.render(name)).collect();
+        for project in notes.iter_mut().filter_map(SkipNote::project_mut) {
+            if let Some(info) = infos.get(project.as_str()) {
+                project.clone_from(&info.title);
+            }
+        }
         let unmet = notes
             .iter()
             .filter(|note| note.is_required())
-            .map(|note| note.render(name))
+            .cloned()
             .collect();
         Ok(InstallPlan {
             items,
             optional: offered,
-            skipped,
+            skipped: notes,
             unmet,
         })
     }
@@ -842,7 +769,7 @@ impl Petalfall {
                     {
                         Some(entry) => Resolved::Delisted(Box::new(entry.clone())),
                         None => Resolved::Skipped(SkipNote::PinnedGone {
-                            project_id: dep_project.to_owned(),
+                            project: dep_project.to_owned(),
                             version_id: pinned.to_owned(),
                         }),
                     };
@@ -982,7 +909,7 @@ impl Petalfall {
             .await?
         else {
             return Ok(Resolved::Skipped(SkipNote::ProjectGone {
-                project_id: dep_project.to_owned(),
+                project: dep_project.to_owned(),
             }));
         };
         if let Some(chosen) = pick_latest_compatible(candidates, facts) {
@@ -998,7 +925,7 @@ impl Petalfall {
             return Ok(Resolved::Chosen(Box::new(chosen), false));
         }
         Ok(Resolved::Skipped(SkipNote::NoCompatibleVersion {
-            project_id: dep_project.to_owned(),
+            project: dep_project.to_owned(),
         }))
     }
 
@@ -1215,7 +1142,6 @@ mod tests {
     use crate::compat::runnable_loaders;
     use crate::config::PetalfallConfig;
     use petalfall_modplatform::ReleaseChannel;
-    use std::collections::HashMap;
     use wiremock::matchers::{method, path, query_param, query_param_is_missing};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1368,8 +1294,11 @@ mod tests {
                 title: Some("Mod Menu".to_owned()),
                 declared_by: "AANobbMI".to_owned(),
             }],
-            skipped: vec!["sodium.jar 声明与 OptiFabric 不兼容，未做任何处理".to_owned()],
-            unmet: vec!["前置 Lib 没有适配该实例的版本，未加入计划".to_owned()],
+            skipped: vec![SkipNote::Incompatible {
+                file_name: "sodium.jar".to_owned(),
+                project: Some("OptiFabric".to_owned()),
+            }],
+            unmet: vec![no_compatible("Lib")],
         };
 
         let json = serde_json::to_value(&plan).unwrap();
@@ -1393,8 +1322,10 @@ mod tests {
             ])
         );
         assert_eq!(
-            json["skipped"][0],
-            "sodium.jar 声明与 OptiFabric 不兼容，未做任何处理"
+            json["skipped"],
+            serde_json::json!([
+                {"kind": "incompatible", "file_name": "sodium.jar", "project": "OptiFabric"}
+            ])
         );
     }
 
@@ -1413,41 +1344,81 @@ mod tests {
         assert_eq!(json["skipped"], serde_json::json!([]));
     }
 
+    /// 界面按 `kind` 选句子：种类与参数名是协议，改名前端就认不出。
     #[test]
-    fn skip_notes_prefer_titles_and_fall_back_to_ids() {
-        let titles: HashMap<String, String> =
-            HashMap::from([("modmenu".to_owned(), "Mod Menu".to_owned())]);
-        let name = |id: Option<&str>| match id {
-            Some(id) => titles.get(id).cloned().unwrap_or_else(|| id.to_owned()),
-            None => "未标明工程的前置".to_owned(),
-        };
-        assert_eq!(
+    fn skip_notes_serialize_as_kind_plus_parameters() {
+        let file_name = "a.jar".to_owned();
+        let project = "Mod Menu".to_owned();
+        let notes = vec![
+            SkipNote::MissingProjectId {
+                file_name: file_name.clone(),
+            },
+            SkipNote::PinnedGone {
+                project: project.clone(),
+                version_id: "v9".to_owned(),
+            },
+            no_compatible("Mod Menu"),
+            SkipNote::ProjectGone {
+                project: project.clone(),
+            },
+            SkipNote::HeldBack {
+                project: project.clone(),
+                file_name: file_name.clone(),
+            },
+            SkipNote::PinOlderThanInstalled {
+                project: project.clone(),
+                file_name: file_name.clone(),
+            },
+            SkipNote::PinIncompatible {
+                project: project.clone(),
+                file_name: file_name.clone(),
+            },
+            SkipNote::Optional,
             SkipNote::Incompatible {
-                file_name: "a.jar".to_owned(),
-                project_id: Some("modmenu".to_owned())
-            }
-            .render(name),
-            "a.jar 声明与 Mod Menu 不兼容，未做任何处理"
-        );
-        assert_eq!(
-            SkipNote::Optional.render(name),
-            "可选前置 未标明工程的前置 未自动安装，需要时请手动添加"
-        );
-        assert_eq!(
-            SkipNote::Tool {
-                project_id: Some("unknown-id".to_owned())
-            }
-            .render(name),
-            "工具类关联 unknown-id 未自动安装"
-        );
-        assert_eq!(
+                file_name: file_name.clone(),
+                project: Some(project.clone()),
+            },
             SkipNote::Embedded {
-                file_name: "a.jar".to_owned(),
-                project_id: None
-            }
-            .render(name),
-            "内嵌前置 未标明工程的前置 已打包在 a.jar 内，无需单独安装"
+                file_name,
+                project: None,
+            },
+            SkipNote::Tool {
+                project: Some(project),
+            },
+            SkipNote::RequirerChanged {
+                name: "Sodium".to_owned(),
+            },
+        ];
+        assert_eq!(
+            serde_json::to_value(notes).unwrap(),
+            serde_json::json!([
+                {"kind": "missing_project_id", "file_name": "a.jar"},
+                {"kind": "pinned_gone", "project": "Mod Menu", "version_id": "v9"},
+                {"kind": "no_compatible_version", "project": "Mod Menu"},
+                {"kind": "project_gone", "project": "Mod Menu"},
+                {"kind": "held_back", "project": "Mod Menu", "file_name": "a.jar"},
+                {"kind": "pin_older_than_installed", "project": "Mod Menu", "file_name": "a.jar"},
+                {"kind": "pin_incompatible", "project": "Mod Menu", "file_name": "a.jar"},
+                {"kind": "optional"},
+                {"kind": "incompatible", "file_name": "a.jar", "project": "Mod Menu"},
+                {"kind": "embedded", "file_name": "a.jar", "project": null},
+                {"kind": "tool", "project": "Mod Menu"},
+                {"kind": "requirer_changed", "name": "Sodium"},
+            ])
         );
+    }
+
+    fn no_compatible(project: &str) -> SkipNote {
+        SkipNote::NoCompatibleVersion {
+            project: project.to_owned(),
+        }
+    }
+
+    fn pinned_gone(project: &str, version_id: &str) -> SkipNote {
+        SkipNote::PinnedGone {
+            project: project.to_owned(),
+            version_id: version_id.to_owned(),
+        }
     }
 
     /// 无依赖的工程：计划里只有玩家选的那一项，标题图标来自工程摘要。
@@ -1668,11 +1639,17 @@ mod tests {
         assert_eq!(
             plan.skipped,
             vec![
-                "sodium-v1.jar 声明与 optifabric 不兼容，未做任何处理".to_owned(),
-                "内嵌前置 cloth-config 已打包在 sodium-v1.jar 内，无需单独安装".to_owned(),
+                SkipNote::Incompatible {
+                    file_name: "sodium-v1.jar".to_owned(),
+                    project: Some("optifabric".to_owned()),
+                },
+                SkipNote::Embedded {
+                    file_name: "sodium-v1.jar".to_owned(),
+                    project: Some("cloth-config".to_owned()),
+                },
             ]
         );
-        assert_eq!(plan.unmet, Vec::<String>::new());
+        assert_eq!(plan.unmet, Vec::<SkipNote>::new());
     }
 
     /// 1.20.1 Fabric 实例，主项 `sodium` 声明 `root_deps`；平台上另有声明 `menu_deps` 的 `modmenu`、没有前置的
@@ -1764,8 +1741,8 @@ mod tests {
             plan.optional,
             vec![offered("modmenu", "Mod Menu", "sodium")]
         );
-        assert_eq!(plan.skipped, Vec::<String>::new());
-        assert_eq!(plan.unmet, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
+        assert_eq!(plan.unmet, Vec::<SkipNote>::new());
         let requests = server.received_requests().await.unwrap();
         let paths: Vec<&str> = requests.iter().map(|r| r.url.path()).collect();
         assert_eq!(
@@ -1805,7 +1782,7 @@ mod tests {
             plan.optional,
             vec![offered("modmenu", "Mod Menu", "sodium")]
         );
-        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
     }
 
     /// 实例里已经装着的可选前置不再列给玩家，也不记说明。
@@ -1833,7 +1810,7 @@ mod tests {
 
         assert_eq!(planned(&plan), vec![("sodium", "v1")]);
         assert_eq!(plan.optional, Vec::<OptionalDependency>::new());
-        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
     }
 
     /// 同一个工程在别处是必需前置：不论两条声明谁先谁后，都只按必需前置进计划，不列给玩家勾选。
@@ -1855,7 +1832,7 @@ mod tests {
         );
         assert_eq!(plan.items[2].required_by.as_deref(), Some("modmenu"));
         assert_eq!(plan.optional, Vec::<OptionalDependency>::new());
-        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
 
         // 必需声明在先：主项必需 cloth 与 modmenu，modmenu 可选 cloth。
         let (_server, _tmp, petalfall) = optional_case(
@@ -1873,7 +1850,7 @@ mod tests {
         );
         assert_eq!(plan.items[1].required_by.as_deref(), Some("sodium"));
         assert_eq!(plan.optional, Vec::<OptionalDependency>::new());
-        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
     }
 
     /// 勾选了却没有适配版本：说明照必需前置的写法进 skipped，它仍列在可选前置里。
@@ -1886,10 +1863,7 @@ mod tests {
 
         assert_eq!(planned(&plan), vec![("sodium", "v1")]);
         assert_eq!(plan.optional, vec![offered("nofit", "No Fit", "sodium")]);
-        assert_eq!(
-            plan.skipped,
-            vec!["前置 No Fit 没有适配该实例的版本，未加入计划".to_owned()]
-        );
+        assert_eq!(plan.skipped, vec![no_compatible("No Fit")]);
     }
 
     /// 没有工程标识的可选声明无从列给玩家，照旧只记一句说明。
@@ -1905,10 +1879,7 @@ mod tests {
 
         assert_eq!(planned(&plan), vec![("sodium", "v1")]);
         assert_eq!(plan.optional, Vec::<OptionalDependency>::new());
-        assert_eq!(
-            plan.skipped,
-            vec!["可选前置 未标明工程的前置 未自动安装，需要时请手动添加".to_owned()]
-        );
+        assert_eq!(plan.skipped, vec![SkipNote::Optional]);
     }
 
     /// 勾选集合里对不上任何一条可选声明的标识不起作用：上一层取消勾选后，下一层（modmenu 的可选 cloth）的
@@ -1986,10 +1957,7 @@ mod tests {
 
         assert_eq!(plan.items.len(), 1);
         assert_eq!(plan.items[0].version.version_id, "v1");
-        assert_eq!(
-            plan.skipped,
-            vec!["前置 fabric-api 没有适配该实例的版本，未加入计划".to_owned()]
-        );
+        assert_eq!(plan.skipped, vec![no_compatible("fabric-api")]);
         assert_eq!(plan.unmet, plan.skipped);
     }
 
@@ -2159,7 +2127,7 @@ mod tests {
         assert_eq!(plan.items.len(), 2);
         assert_eq!(plan.items[1].version.version_id, "lib1");
         assert_eq!(plan.items[1].required_by, Some("needs-lib".to_owned()));
-        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
     }
 
     /// 1.20.1 的 NeoForge 实例上，只标 forge 的前置能用：过滤带着 neoforge、forge 两家下推，NeoForge 在前。
@@ -2231,7 +2199,7 @@ mod tests {
         assert_eq!(plan.items.len(), 2);
         assert_eq!(plan.items[1].version.version_id, "lib1");
         assert_eq!(plan.items[1].required_by, Some("needs-lib".to_owned()));
-        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
     }
 
     /// Quilt 实例里的 QFAPI 就是 Fabric API 那个前置：算已满足，不报「没有适配版本」，版本也不动。
@@ -2266,8 +2234,8 @@ mod tests {
         assert_eq!(plan.items[1].version.version_id, "qfapi-old");
         assert_eq!(plan.items[1].required_by, Some("appleskin".to_owned()));
         assert!(plan.items[1].already_satisfied);
-        assert_eq!(plan.skipped, Vec::<String>::new());
-        assert_eq!(plan.unmet, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
+        assert_eq!(plan.unmet, Vec::<SkipNote>::new());
     }
 
     /// 没装 QFAPI 的 Quilt 实例：前置落到适配实例的最新 QFAPI 上，作者钉的 Fabric API 版本与它无关。
@@ -2289,7 +2257,7 @@ mod tests {
         assert_eq!(plan.items[1].version.project_id, QFAPI_PROJECT);
         assert_eq!(plan.items[1].version.version_id, "qfapi-new");
         assert!(!plan.items[1].already_satisfied);
-        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
     }
 
     /// Quilt 实例里已经装着 Fabric API（从别处搬来的老实例）：沿用它，不再添一份 QFAPI。
@@ -2536,7 +2504,7 @@ mod tests {
         );
         assert_eq!(plan.items[1].required_by.as_deref(), Some("fabric-only"));
         assert!(!plan.items[1].already_satisfied);
-        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
     }
 
     /// 卷宗记着的 Connector 走「已装即已满足」，不另挑版本。
@@ -2574,7 +2542,7 @@ mod tests {
             ]
         );
         assert!(plan.items[1].already_satisfied);
-        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
     }
 
     /// mods 目录里有卷宗没记的 Connector（手动放入，停用着）：计划里不再出现 Connector，也没有说明。
@@ -2612,7 +2580,7 @@ mod tests {
             planned(&plan),
             vec![("fabric-only", "v1"), (FFAPI_PROJECT, "ffapi1")]
         );
-        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
     }
 
     /// 桥接时前置原生优先：同时有 forge 与更新的 fabric 构建的取 forge 的；只有 fabric 构建的取适配 MC 版本
@@ -2647,7 +2615,7 @@ mod tests {
                 ("lib-fabric", "fabric-new"),
             ]
         );
-        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
     }
 
     /// 桥接时作者钉了前置的 fabric 构建：有原生构建就改用它、不写说明；没有原生构建就照钉的装。
@@ -2681,7 +2649,7 @@ mod tests {
                 ("lib-fabric", "fabric-old"),
             ]
         );
-        assert_eq!(plan.skipped, Vec::<String>::new());
+        assert_eq!(plan.skipped, Vec::<SkipNote>::new());
     }
 
     /// 不桥接的计划里没有 Connector：Fabric 实例装 Fabric Mod 照旧要 Fabric API，Forge 实例装原生 Mod 照旧
@@ -2766,10 +2734,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(plan.items.len(), 1);
-        assert_eq!(
-            plan.skipped,
-            vec!["前置 fabric-api 指定的版本 gone 在平台上已不存在，未加入计划".to_owned()]
-        );
+        assert_eq!(plan.skipped, vec![pinned_gone("fabric-api", "gone")]);
     }
 
     /// 必需依赖没给工程标识：无从解析，如实记一条而不是当没看见。
@@ -2802,7 +2767,9 @@ mod tests {
         assert_eq!(plan.items.len(), 1);
         assert_eq!(
             plan.skipped,
-            vec!["sodium-v1.jar 的一条必需前置未提供工程标识，无法自动解析".to_owned()]
+            vec![SkipNote::MissingProjectId {
+                file_name: "sodium-v1.jar".to_owned(),
+            }]
         );
     }
 
@@ -2981,7 +2948,9 @@ mod tests {
         assert_eq!(plan.items[0].version.version_id, "v1");
         assert_eq!(
             plan.skipped,
-            vec!["前置 gone-lib 在平台上已不存在，未加入计划".to_owned()]
+            vec![SkipNote::ProjectGone {
+                project: "gone-lib".to_owned(),
+            }]
         );
     }
 
@@ -3103,10 +3072,10 @@ mod tests {
         assert!(!dep.delisted);
         assert_eq!(
             plan.skipped,
-            vec![
-                "前置 fabric-api 已按更新设置保留现有版本，未更换为 sodium-v1.jar 指定的版本"
-                    .to_owned()
-            ]
+            vec![SkipNote::HeldBack {
+                project: "fabric-api".to_owned(),
+                file_name: "sodium-v1.jar".to_owned(),
+            }]
         );
     }
 
@@ -3204,10 +3173,10 @@ mod tests {
         assert!(dep.already_satisfied);
         assert_eq!(
             plan.skipped,
-            vec![
-                "前置 fabric-api 已保留现有的较新版本，未更换为 appleskin-v1.jar 指定的旧版本"
-                    .to_owned()
-            ]
+            vec![SkipNote::PinOlderThanInstalled {
+                project: "fabric-api".to_owned(),
+                file_name: "appleskin-v1.jar".to_owned(),
+            }]
         );
     }
 
@@ -3233,10 +3202,10 @@ mod tests {
         assert!(!dep.already_satisfied);
         assert_eq!(
             plan.skipped,
-            vec![
-                "appleskin-v1.jar 指定的前置 fabric-api 版本不适配此实例，已改用适配的版本"
-                    .to_owned()
-            ]
+            vec![SkipNote::PinIncompatible {
+                project: "fabric-api".to_owned(),
+                file_name: "appleskin-v1.jar".to_owned(),
+            }]
         );
     }
 
@@ -3280,10 +3249,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(plan.items.len(), 1);
-        assert_eq!(
-            plan.skipped,
-            vec!["前置 fabric-api 没有适配该实例的版本，未加入计划".to_owned()]
-        );
+        assert_eq!(plan.skipped, vec![no_compatible("fabric-api")]);
     }
 
     /// 不适配的钉版本遇上实例里已有的前置：同样不换。
@@ -3547,10 +3513,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(plan.items.len(), 1);
-        assert_eq!(
-            plan.skipped,
-            vec!["前置 fabric-api 指定的版本 pinned 在平台上已不存在，未加入计划".to_owned()]
-        );
+        assert_eq!(plan.skipped, vec![pinned_gone("fabric-api", "pinned")]);
     }
 
     /// 已装前置的版本查询不是 404 而是别的平台错误：那是「查不到」，照常冒泡，不当成已下架。
@@ -3786,10 +3749,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(plan.items.len(), 1);
-        assert_eq!(
-            plan.skipped,
-            vec!["前置 fabric-api 没有适配该实例的版本，未加入计划".to_owned()]
-        );
+        assert_eq!(plan.skipped, vec![no_compatible("fabric-api")]);
     }
 
     /// 平台上没有请求的主版本：冒泡 ModVersionNotFound，不产出一份空计划。

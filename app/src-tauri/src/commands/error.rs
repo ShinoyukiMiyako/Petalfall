@@ -18,13 +18,15 @@ use petalfall_core::instance_move::{BaseConflict, BaseConflictReason};
 use petalfall_core::pack_signed::{SignedSyncError, SyncManifestError};
 use petalfall_core::plugin::PluginError;
 use petalfall_core::{
-    AuthError, BaseError, CloneBlocker, CoreError, CoverImageError, CredentialRealm, DownloadError,
-    InstallError, InstanceError, JavaError, LaunchError, ModPlatformError, ModpackError,
-    MoveBlocker, SkinFileError, SyncError, UpgradeBlocker, VersionError, TEMPLATE_FILES,
+    AuthError, BaseError, CloneBlocker, CoreError, CoverImageError, CredentialRealm,
+    CurrentUnknownReason, DownloadError, InstallError, InstanceError, JavaError, LaunchError,
+    ModPlatformError, ModpackError, MoveBlocker, NotReadyReason, SkinFileError, SyncError,
+    UpgradeBlocker, VersionError, TEMPLATE_FILES,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use crate::commands::instances::{incomplete_dto, BrokenReasonDto};
 use crate::commands::modpack::BlockedFileDto;
 
 /// 命令层与门面错误映射用到的全部错误码（账户错误码见 [`auth_code`]）。
@@ -595,11 +597,23 @@ pub(crate) fn move_blocker_json(blocker: &MoveBlocker) -> Value {
     }
 }
 
+/// 复制与升级共用的「实例需要先修复」。`reason` 也是种类加参数：版本 JSON 用不了时同实例列表的 broken_reason，否则
+/// `{ kind: "incomplete", incomplete }`，`incomplete` 同实例列表的那一项；句子由界面按语言写。
+fn not_ready_json(reason: &NotReadyReason) -> Value {
+    let reason = match reason {
+        NotReadyReason::Broken(broken) => json!(BrokenReasonDto::from(broken)),
+        NotReadyReason::Incomplete(marker) => {
+            json!({ "kind": "incomplete", "incomplete": incomplete_dto(marker) })
+        }
+    };
+    json!({ "kind": "not_ready", "reason": reason })
+}
+
 /// 一个复制拦截项的 JSON：`{ kind, ... }`。预检结果的 blockers 与 instance_clone_blocked 的 detail 共用这一种
 /// 形状，前端按 kind 分支取文案。
 pub(crate) fn clone_blocker_json(blocker: &CloneBlocker) -> Value {
     match blocker {
-        CloneBlocker::NotReady { reason } => json!({ "kind": "not_ready", "reason": reason }),
+        CloneBlocker::NotReady { reason } => not_ready_json(reason),
         CloneBlocker::Links(paths) => json!({
             "kind": "links",
             "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
@@ -616,7 +630,7 @@ pub(crate) fn clone_blocker_json(blocker: &CloneBlocker) -> Value {
 /// 形状，前端按 kind 分支取文案。
 pub(crate) fn upgrade_blocker_json(blocker: &UpgradeBlocker) -> Value {
     match blocker {
-        UpgradeBlocker::NotReady { reason } => json!({ "kind": "not_ready", "reason": reason }),
+        UpgradeBlocker::NotReady { reason } => not_ready_json(reason),
         UpgradeBlocker::NotIsolated => json!({ "kind": "not_isolated" }),
         UpgradeBlocker::HasDependents(ids) => {
             json!({ "kind": "has_dependents", "dependents": ids })
@@ -625,6 +639,13 @@ pub(crate) fn upgrade_blocker_json(blocker: &UpgradeBlocker) -> Value {
             json!({ "kind": "external_loader", "name": name })
         }
         UpgradeBlocker::CurrentUnknown { reason } => {
+            let reason = match reason {
+                CurrentUnknownReason::Broken(broken) => json!(BrokenReasonDto::from(broken)),
+                CurrentUnknownReason::LoaderVersion { loader } => {
+                    json!({ "kind": "loader_version", "loader": loader })
+                }
+                CurrentUnknownReason::GameVersion => json!({ "kind": "game_version" }),
+            };
             json!({ "kind": "current_unknown", "reason": reason })
         }
         UpgradeBlocker::SameAsCurrent => json!({ "kind": "same_as_current" }),
@@ -1514,7 +1535,10 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use petalfall_core::{DraftKind, OfflineFallbackRefusal, SkinChangeRefusal};
+    use petalfall_core::{
+        BrokenReason, DraftKind, IncompleteKind, IncompleteMarker, OfflineFallbackRefusal,
+        Readable, SkinChangeRefusal,
+    };
     use std::path::PathBuf;
 
     #[test]
@@ -2969,12 +2993,40 @@ mod tests {
     /// 复制与升级的拦截项按 kind 给出各自的字段，被拦下的错误把同一份形状放进 detail；回滚前提不满足带着 id 与原因。
     #[test]
     fn clone_and_upgrade_errors_carry_their_blockers() {
+        let parse = || BrokenReason::Parse {
+            message: "不是合法 UTF-8: invalid utf-8".into(),
+            cause: "invalid utf-8".into(),
+        };
+        let parse_json = json!({
+            "kind": "parse",
+            "message": "不是合法 UTF-8: invalid utf-8",
+            "cause": "invalid utf-8"
+        });
+        let interrupted = IncompleteMarker::pending(IncompleteKind::Repair, 1_700_000_000_000);
         let clone_cases = [
             (
                 CloneBlocker::NotReady {
-                    reason: "版本 JSON 无法解析".into(),
+                    reason: NotReadyReason::Broken(parse()),
                 },
-                json!({ "kind": "not_ready", "reason": "版本 JSON 无法解析" }),
+                json!({ "kind": "not_ready", "reason": parse_json }),
+            ),
+            (
+                CloneBlocker::NotReady {
+                    reason: NotReadyReason::Incomplete(Box::new(Readable::Read(interrupted))),
+                },
+                json!({
+                    "kind": "not_ready",
+                    "reason": {
+                        "kind": "incomplete",
+                        "incomplete": {
+                            "kind": "repair",
+                            "outcome": "pending",
+                            "started_at": 1_700_000_000_000_u64,
+                            "spec": null,
+                            "error": null
+                        }
+                    }
+                }),
             ),
             (
                 CloneBlocker::Links(vec![PathBuf::from("saves/链接")]),
@@ -3005,9 +3057,9 @@ mod tests {
         let upgrade_cases = [
             (
                 UpgradeBlocker::NotReady {
-                    reason: "实例未安装完成".into(),
+                    reason: NotReadyReason::Broken(BrokenReason::MissingJson),
                 },
-                json!({ "kind": "not_ready", "reason": "实例未安装完成" }),
+                json!({ "kind": "not_ready", "reason": { "kind": "missing_json" } }),
             ),
             (
                 UpgradeBlocker::NotIsolated,
@@ -3025,9 +3077,26 @@ mod tests {
             ),
             (
                 UpgradeBlocker::CurrentUnknown {
-                    reason: "无法读取 Forge 的版本号".into(),
+                    reason: CurrentUnknownReason::Broken(parse()),
                 },
-                json!({ "kind": "current_unknown", "reason": "无法读取 Forge 的版本号" }),
+                json!({ "kind": "current_unknown", "reason": parse_json }),
+            ),
+            (
+                UpgradeBlocker::CurrentUnknown {
+                    reason: CurrentUnknownReason::LoaderVersion {
+                        loader: "Forge".into(),
+                    },
+                },
+                json!({
+                    "kind": "current_unknown",
+                    "reason": { "kind": "loader_version", "loader": "Forge" }
+                }),
+            ),
+            (
+                UpgradeBlocker::CurrentUnknown {
+                    reason: CurrentUnknownReason::GameVersion,
+                },
+                json!({ "kind": "current_unknown", "reason": { "kind": "game_version" } }),
             ),
             (
                 UpgradeBlocker::SameAsCurrent,

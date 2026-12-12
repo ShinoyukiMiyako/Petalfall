@@ -162,7 +162,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use petalfall_core::{
-        CloneBlocker, CoreEvent, InstallPhase, IsolationPolicy, Petalfall, PetalfallConfig,
+        BrokenReason, CloneBlocker, CoreEvent, InstallPhase, IsolationPolicy, NotReadyReason,
+        Petalfall, PetalfallConfig,
     };
     use serde_json::json;
 
@@ -312,7 +313,7 @@ mod tests {
             isolated: false,
             blockers: vec![
                 CloneBlocker::NotReady {
-                    reason: "版本 JSON 无法解析".into(),
+                    reason: NotReadyReason::Broken(BrokenReason::MissingJson),
                 },
                 CloneBlocker::Links(vec![PathBuf::from("saves/链接")]),
                 CloneBlocker::InsufficientSpace {
@@ -330,7 +331,7 @@ mod tests {
                 available_bytes: 100,
                 isolated: false,
                 blockers: vec![
-                    json!({ "kind": "not_ready", "reason": "版本 JSON 无法解析" }),
+                    json!({ "kind": "not_ready", "reason": { "kind": "missing_json" } }),
                     json!({ "kind": "links", "paths": ["saves/链接"] }),
                     json!({ "kind": "insufficient_space", "needed": 268_439_552_u64, "available": 100 }),
                 ],

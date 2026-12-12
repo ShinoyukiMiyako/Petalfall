@@ -112,12 +112,30 @@ export interface UpdateCandidate {
   latest: ModVersionInfo;
 }
 
+/**
+ * 一条前置没有照办的说明：种类加参数，句子由 copy/dep-notes 按界面语言写。project 是工程标题，平台没给出标题时是工程标识；为 null 的是
+ * 声明里没有工程标识。file_name 是声明它的那个文件。requirer_changed 只出自补装前置：name 在动手之前已更换版本或已移除。
+ */
+export type SkipNoteDto =
+  | { kind: "missing_project_id"; file_name: string }
+  | { kind: "pinned_gone"; project: string; version_id: string }
+  | { kind: "no_compatible_version"; project: string }
+  | { kind: "project_gone"; project: string }
+  | { kind: "held_back"; project: string; file_name: string }
+  | { kind: "pin_older_than_installed"; project: string; file_name: string }
+  | { kind: "pin_incompatible"; project: string; file_name: string }
+  | { kind: "optional" }
+  | { kind: "incompatible"; file_name: string; project: string | null }
+  | { kind: "embedded"; file_name: string; project: string | null }
+  | { kind: "tool"; project: string | null }
+  | { kind: "requirer_changed"; name: string };
+
 export interface ModUpdateOutcomeDto {
   file_name: string;
   path: string;
   platform: PlatformId;
-  /** 新版本要的必需前置里没有照办的（被保留、已下架、没有适配版本），每条一句给玩家看的说明。更新不走确认计划，只有这里说得上。 */
-  skipped: string[];
+  /** 新版本要的必需前置里没有照办的（被保留、已下架、没有适配版本）。更新不走确认计划，只有这里说得上。 */
+  skipped: SkipNoteDto[];
 }
 
 export type Compatibility =
@@ -195,8 +213,8 @@ export interface InstallPlan {
   items: PlannedItem[];
   /** 计划里各项声明的可选前置，按声明顺序、按工程去重；勾选了的同时出现在 items 里，没有可用版本时说明在 skipped。 */
   optional: OptionalDependency[];
-  /** 跳过的依赖，每条一句给玩家看的说明。 */
-  skipped: string[];
+  /** 跳过的依赖。 */
+  skipped: SkipNoteDto[];
 }
 
 export const listMods = (versionId: string): Promise<InstalledMod[]> => invoke<InstalledMod[]>("list_mods", { versionId });
@@ -418,7 +436,7 @@ export interface DependencyRepairPlan {
   /** 将要安装的前置，按工程去重；required_by 是带它进来的要求方工程。 */
   items: PlannedItem[];
   /** 各计划里没有照办的必需前置说明，去重。 */
-  skipped: string[];
+  skipped: SkipNoteDto[];
   unresolved: UnresolvedRequirement[];
 }
 
@@ -427,8 +445,8 @@ export const planDependencyRepair = (versionId: string): Promise<DependencyRepai
   invoke<DependencyRepairPlan>("plan_dependency_repair", { versionId });
 
 export interface MissingDependenciesOutcomeDto {
-  /** 没有照办的必需前置，每条一句中文；要求方在补装前已被更新或移除时只有说明这件事的一句。 */
-  skipped: string[];
+  /** 没有照办的必需前置；要求方在补装前已被更新或移除时只有说明这件事的一条。 */
+  skipped: SkipNoteDto[];
 }
 
 /**

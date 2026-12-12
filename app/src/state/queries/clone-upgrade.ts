@@ -2,6 +2,7 @@
 // 升级、回滚、补全、删除、改名失效（见 store 的各动作）。
 
 import { useRef } from "react";
+import { clonePreviewFromWire, upgradePreviewFromWire } from "../../domain/blockers";
 import { getUpgradeRecord, previewInstanceClone, previewInstanceUpgrade, type ClonePreviewDto, type UpgradePreviewDto, type UpgradeRecordDto, type UpgradeTargetArg } from "../../ipc/clone-upgrade";
 import { invalidate, useResource, type ResourceResult } from "../resource";
 
@@ -33,16 +34,16 @@ function useFreshKey(k: string | null): void {
 export function useClonePreview(id: string): ResourceResult<ClonePreviewDto> {
   const k = `clone-preview:${id}`;
   useFreshKey(k);
-  return useResource(k, () => previewInstanceClone(id));
+  return useResource(k, async () => clonePreviewFromWire(await previewInstanceClone(id)));
 }
 
 /** upgrade-preview:<id>:<mc>|<loader>|<loaderVersion> —— target 为 null（还没选完）不请求；每换一次目标先丢旧结果。 */
 export function useUpgradePreview(id: string, target: UpgradeTargetArg | null): ResourceResult<UpgradePreviewDto> {
   const k = target === null ? null : `upgrade-preview:${id}:${target.mc_version}|${target.loader === null ? "vanilla" : target.loader}|${target.loader_version === null ? "" : target.loader_version}`;
   useFreshKey(k);
-  return useResource(k, () => {
+  return useResource(k, async () => {
     if (target === null) throw new Error("未启用的查询不应发出请求");
-    return previewInstanceUpgrade(id, target);
+    return upgradePreviewFromWire(await previewInstanceUpgrade(id, target));
   });
 }
 

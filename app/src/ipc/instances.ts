@@ -48,9 +48,34 @@ export interface IncompleteDto {
   outcome: "pending" | "failed" | "cancelled" | "unknown";
   started_at: number | null;
   spec: InstallSpecDto | null;
-  /** 失败原因；标记读不出来时 code 为 marker_unreadable。 */
-  error: { code: string; message: string } | null;
+  /** 失败原因；标记读不出来时 code 为 marker_unreadable，另带是哪个文件、底层给的原因。 */
+  error: { code: string; message: string; detail?: FileFaultDetail } | null;
 }
+
+/** 一份文件读不出来的细节：path 是哪个文件，cause 是系统或解析器给的原因（后端中文原文里不含中文的那一层）。 */
+export interface FileFaultDetail {
+  path: string;
+  cause: string;
+}
+
+/**
+ * 版本 JSON 为什么用不了。missing_json：目录里没有与实例同名的版本 JSON；parse：不是合法的 UTF-8 或 JSON；unreadable：读盘出错。
+ * message 是后端的中文原文，cause 见 FileFaultDetail。
+ */
+export type BrokenReasonDto = { kind: "missing_json" } | { kind: "parse"; message: string; cause: string } | ({ kind: "unreadable"; message: string } & FileFaultDetail);
+
+/**
+ * 补全为什么修不好一个 broken 实例（对它发起补全以 instance_failed 报不可补全）。unreadable：版本 JSON 读盘出错（被占用、没有权限、
+ * 那个位置是个目录），文件可能完好，这时不论有没有安装记录、未完成标记是不是 install 都修不好；放开占用或修好权限后重新扫描，没有未完成
+ * 标记的就恢复，带着标记的扫描不动标记，版本 JSON 读得出来以后还要再修复一次。no_record：版本 JSON 缺失或损坏，又没有安装记录可照着重装；
+ * rename_to 只在实例目录里恰有一份名字对不上的版本 JSON、且实例改得成那个名字时非空，改成它就能认出来。unknown_loader：记着当初安装内容的
+ * 文件（marker 未完成标记 / record 安装记录）里写的加载器认不出来。modpack：整合包没有导入完（未完成标记是 modpack）。
+ */
+export type UnrepairableDto =
+  | { kind: "unreadable" }
+  | { kind: "no_record"; rename_to: string | null }
+  | { kind: "unknown_loader"; source: "marker" | "record"; loader: string }
+  | { kind: "modpack" };
 
 /** 实例所来自的整合包。 */
 export interface InstanceModpackDto {
@@ -72,26 +97,9 @@ export interface InstanceDto {
   id: string;
   /** ready：版本 JSON 可用；broken：缺失或损坏，原因见 broken_reason。只说版本 JSON，安装写到一半时也是 ready：判断能不能用要同时看 incomplete 为空。 */
   status: "ready" | "broken";
-  broken_reason: string | null;
-  /**
-   * 补全会被拒绝时（以 instance_failed 报不可补全）的原因，与补全报的 detail.reason 是同一句，可能还带一句指向目录里别的版本文件的提示。
-   * 只在 broken 且补全修不好时非空：版本 JSON 缺失或损坏、又没有记下当初装的是什么，或版本 JSON 读不出来（不论有没有记下）。
-   * 读不出来时是「版本 JSON 读不出来：」后接读盘错误与系统给的原因；补全时再读一次盘，系统给的那段可能与列表这次不同，
-   * 两边只在这一段可能差开。补全修得好的损坏实例与 ready 的实例都为 null。
-   */
-  unrepairable_reason: string | null;
-  /**
-   * 补全为什么修不好；unrepairable_reason 非空时非空，否则为 null。unreadable：版本 JSON 读盘出错（被占用、没有权限、那个位置是个目录），
-   * 文件可能完好，这时不论有没有安装记录、未完成标记是不是 install 都修不好；放开占用或修好权限后重新扫描，没有未完成标记的就恢复，
-   * 带着标记的扫描不动标记，版本 JSON 读得出来以后还要再修复一次；no_record：版本 JSON 缺失或损坏，又没有安装记录可照着重装；
-   * modpack：整合包没有导入完（未完成标记是 modpack）。
-   */
-  unrepairable_kind: "unreadable" | "no_record" | "modpack" | null;
-  /**
-   * 改成这个名字实例就能认出来：只在 unrepairable_kind 为 no_record、实例目录里恰有一份名字对不上的版本 JSON、且实例改得成那个名字时非空，
-   * 这时 unrepairable_reason 里照旧带那句改名提示。
-   */
-  rename_to: string | null;
+  broken_reason: BrokenReasonDto | null;
+  /** 只在 broken 且补全会被拒绝时非空；补全修得好的损坏实例与 ready 的实例都为 null。 */
+  unrepairable: UnrepairableDto | null;
   /** 原版版本号；识别不出或 broken 时为 null。 */
   mc_version: string | null;
   loaders: LoaderDto[];
@@ -496,9 +504,9 @@ export const clearTemplate = (): Promise<TemplateInfoDto> => invoke<TemplateInfo
 /**
  * 长任务：补全实例文件；新建没装完的实例照当初的内容重装。可取消。reinstallLoader 把版本 JSON 里读出的加载器原样重装一遍，
  * 版本号、Mod、配置与存档不变；读不出能原样装回的内容（原版、叠着 OptiFine 或 LiteLoader、版本号读不出来）时报 instance_failed。
- * 上次补全败在 loader_library_missing 时，不带它也走重装。列表上补全修不好的实例（unrepairable_reason 非空，含版本 JSON 读不出来的）
- * 补全与重装加载器都以 instance_failed 拒绝，detail 为 { id, reason }，reason 与列表的 unrepairable_reason 同一句（读不出来时系统给的
- * 那段原因可能不同，见该字段）。
+ * 上次补全败在 loader_library_missing 时，不带它也走重装。列表上补全修不好的实例（unrepairable 非空，含版本 JSON 读不出来的）
+ * 补全与重装加载器都以 instance_failed 拒绝，detail 为 { id, reason }，reason 是同一个原因的中文（读不出来时再读了一次盘，系统给的
+ * 那段可能与列表上的不同）。
  */
 export const repairInstance = (taskId: string, gameDir: string, id: string, opts: { reinstallLoader?: true } = {}): Promise<RepairResultDto> =>
   invoke<RepairResultDto>("repair_instance", { taskId, gameDir, id, ...opts });

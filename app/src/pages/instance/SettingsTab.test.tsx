@@ -573,11 +573,10 @@ describe("实例设置：会换的说明与按钮文案", () => {
 });
 
 describe("实例设置：补全修不好的损坏实例", () => {
-  // 后端原文已带句号，后面还跟一句提示：说明位与悬停提示都原样照抄，不补句号、不改写
-  const REASON = "缺少版本 JSON，也没有记下当初装的是什么。目录里有一份叫 1.20.1.json 的版本文件，可能是改名时没跟上";
+  const REASON = "缺少版本 JSON，且未记录原先安装的内容";
 
   it("补全一行的说明换成后端给的原因，原来两条留作占位；「补全」带同一句原因禁用，点了不发补全", async () => {
-    instances = [instanceDto(ID, { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: REASON, unrepairable_kind: "no_record", mc_version: null })];
+    instances = [instanceDto(ID, { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null })];
     await openSettings();
     const repairRow = row(SETTINGS_COPY.repairTitle);
     const slot = description(repairRow).firstElementChild as HTMLElement;
@@ -602,7 +601,7 @@ describe("实例设置：补全修不好的损坏实例", () => {
   });
 
   it("修得好的损坏实例照旧：说明写补全会做什么，「补全」能点并发出补全", async () => {
-    instances = [instanceDto(ID, { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null })];
+    instances = [instanceDto(ID, { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null })];
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
     await openSettings();
     const repairRow = row(SETTINGS_COPY.repairTitle);

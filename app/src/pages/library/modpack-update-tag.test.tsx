@@ -152,7 +152,7 @@ describe("实例库卡片：整合包有新版本的标签", () => {
       modrinthPack("没打开过的"),
       modrinthPack("已是最新"),
       modrinthPack("查不到"),
-      modrinthPack("坏掉的", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null }),
+      modrinthPack("坏掉的", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null }),
     ]);
     for (const name of ["没打开过的", "已是最新", "查不到", "坏掉的"]) expect(marks(name)).toEqual([]);
     expect(callsOf(ipc, "check_modpack_update")).toEqual([]);

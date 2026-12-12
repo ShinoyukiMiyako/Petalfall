@@ -148,8 +148,8 @@ describe("预检", () => {
       [],
       [],
       [
-        { kind: "not_ready", reason: "缺少版本 JSON" },
-        { kind: "current_unknown", reason: "缺少版本 JSON" },
+        { kind: "not_ready", reason: { kind: "missing_json" } },
+        { kind: "current_unknown", reason: { kind: "missing_json" } },
       ],
     ]);
     addMockInstance("带 OptiFine", "1.20.1", { kind: "optifine", version: "HD_U_I6" }, null);
@@ -157,7 +157,7 @@ describe("预检", () => {
     expect([optifine.current, optifine.mods, optifine.blockers]).toEqual([null, [], [{ kind: "external_loader", name: "OptiFine" }]]);
     addMockInstance("缺版本号", "1.20.1", { kind: "fabric", version: null }, null);
     const unknown = await previewInstanceUpgrade("缺版本号", TO_FABRIC_1_21_1);
-    expect([unknown.current, unknown.blockers]).toEqual([null, [{ kind: "current_unknown", reason: "无法读取 Fabric 的版本号" }]]);
+    expect([unknown.current, unknown.blockers]).toEqual([null, [{ kind: "current_unknown", reason: { kind: "loader_version", loader: "Fabric" } }]]);
   });
 
   it("目标不合法与实例不存在：加载器键不认识报 invalid_argument，Forge 没给版本报 loader_version_not_found", async () => {

@@ -17,12 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::SystemTime;
 
-use petalfall_base::error_with_causes;
 use petalfall_version::{LoaderInfo, VersionJson, detect_loaders};
 use tokio::task::JoinSet;
 
 use crate::VERSIONS_DIR;
-use crate::error::{Error, Result};
+use crate::error::{Error, FileFault, Result};
 
 /// 全量扫描同时在阻塞线程池上解析的版本数。版本 JSON 读取是磁盘 IO、反序列化是 CPU，
 /// 8 路足以把常见的几十个实例摊开，又不至于把 tokio 的阻塞线程池占满挤掉其它文件操作。
@@ -70,10 +69,15 @@ pub struct BrokenVersion {
 pub enum BrokenReason {
     /// 目录内缺少 `<id>.json`。
     MissingJson,
-    /// `<id>.json` 存在但内容非法（非 UTF-8 或反序列化失败），携带具体错误说明。
-    Parse(String),
-    /// `<id>.json` 读不出来（被占用、没有权限等真实 IO 故障），携带具体错误说明。只有全量扫描报这一项。
-    Unreadable(String),
+    /// `<id>.json` 存在但内容非法（非 UTF-8 或反序列化失败）。
+    Parse {
+        /// 中文说明，接在「版本 JSON 损坏：」之后。
+        message: String,
+        /// 解码或解析报的原文，不含中文的那一层；反序列化失败时与 `message` 相同。
+        cause: String,
+    },
+    /// `<id>.json` 读不出来（被占用、没有权限等真实 IO 故障）。只有全量扫描报这一项。
+    Unreadable(FileFault),
 }
 
 /// 一次 `versions/` 扫描的完整结果：成功版本与出错版本各自成列，均按 id 升序稳定排列。
@@ -232,7 +236,7 @@ struct CachedParse {
 #[derive(Clone)]
 enum ParseOutcome {
     Parsed(Arc<(VersionJson, Vec<LoaderInfo>)>),
-    Invalid(String),
+    Invalid { message: String, cause: String },
 }
 
 fn cache_lock() -> std::sync::MutexGuard<'static, HashMap<PathBuf, CachedParse>> {
@@ -251,12 +255,13 @@ fn scan_version_blocking(versions_dir: &Path, id: String) -> VersionProbe {
     match probe_version_blocking(versions_dir, id.clone()) {
         Ok(probe) => probe,
         Err(err) => {
-            let reason = error_with_causes(&err);
-            tracing::warn!(id, error = %reason, "版本 JSON 读不出来");
+            let dir = versions_dir.join(&id);
+            let fault = FileFault::new(&json_path_of(&dir, &id), &err);
+            tracing::warn!(id, error = %fault.message, "版本 JSON 读不出来");
             VersionProbe::Broken(BrokenVersion {
-                dir: versions_dir.join(&id),
+                dir,
                 id,
-                reason: BrokenReason::Unreadable(reason),
+                reason: BrokenReason::Unreadable(fault),
             })
         }
     }
@@ -322,10 +327,10 @@ fn probe_version_blocking(versions_dir: &Path, id: String) -> Result<VersionProb
                 loaders: loaders.clone(),
             }))
         }
-        ParseOutcome::Invalid(reason) => VersionProbe::Broken(BrokenVersion {
+        ParseOutcome::Invalid { message, cause } => VersionProbe::Broken(BrokenVersion {
             id,
             dir,
-            reason: BrokenReason::Parse(reason),
+            reason: BrokenReason::Parse { message, cause },
         }),
     })
 }
@@ -338,8 +343,15 @@ fn parse_version_file(json_path: &Path) -> Result<ParseOutcome> {
     let text = match std::str::from_utf8(&bytes) {
         Ok(text) => text,
         Err(err) => {
-            return Ok(ParseOutcome::Invalid(format!("不是合法 UTF-8: {err}")));
+            return Ok(ParseOutcome::Invalid {
+                message: format!("不是合法 UTF-8: {err}"),
+                cause: err.to_string(),
+            });
         }
+    };
+    let invalid = |text: String| ParseOutcome::Invalid {
+        message: text.clone(),
+        cause: text,
     };
     Ok(match VersionJson::from_json_str(text) {
         Ok(json) => {
@@ -347,10 +359,8 @@ fn parse_version_file(json_path: &Path) -> Result<ParseOutcome> {
             ParseOutcome::Parsed(Arc::new((json, loaders)))
         }
         // 这一层的文字只是「版本 JSON解析失败」，上层已经写了「版本 JSON 损坏」；坏在哪一行在 source 里。
-        Err(petalfall_version::Error::Json { source, .. }) => {
-            ParseOutcome::Invalid(source.to_string())
-        }
-        Err(err) => ParseOutcome::Invalid(err.to_string()),
+        Err(petalfall_version::Error::Json { source, .. }) => invalid(source.to_string()),
+        Err(err) => invalid(err.to_string()),
     })
 }
 
@@ -456,14 +466,15 @@ mod tests {
         assert_eq!(ids, vec!["bad-utf8", "broken", "no-json"]);
 
         assert_eq!(scan.broken[2].reason, BrokenReason::MissingJson);
-        assert!(matches!(scan.broken[1].reason, BrokenReason::Parse(_)));
+        assert!(matches!(scan.broken[1].reason, BrokenReason::Parse { .. }));
         match &scan.broken[0].reason {
-            BrokenReason::Parse(reason) => assert!(reason.contains("UTF-8"), "{reason}"),
+            BrokenReason::Parse { message, .. } => assert!(message.contains("UTF-8"), "{message}"),
             other => panic!("应为解析失败，实际 {other:?}"),
         }
     }
 
-    /// 上层把原因拼成「版本 JSON 损坏：<说明>」，说明里不再写主语，要写的是只有这里知道的行列号。
+    /// 上层把原因拼成「版本 JSON 损坏：<说明>」，说明里不再写主语，要写的是只有这里知道的行列号。`cause` 不含中文，
+    /// 英文界面拿它拼自己的句子。
     #[tokio::test]
     async fn parse_reason_gives_the_position_without_repeating_the_subject() {
         let tmp = tempfile::tempdir().unwrap();
@@ -477,16 +488,25 @@ mod tests {
 
         let scan = discover_versions(mc).await.unwrap();
 
-        let reasons: Vec<&str> = scan
+        let reasons: Vec<(&str, &str)> = scan
             .broken
             .iter()
             .map(|b| match &b.reason {
-                BrokenReason::Parse(reason) => reason.as_str(),
+                BrokenReason::Parse { message, cause } => (message.as_str(), cause.as_str()),
                 other => panic!("应为解析失败，实际 {other:?}"),
             })
             .collect();
-        assert!(reasons[0].starts_with("不是合法 UTF-8"), "{}", reasons[0]);
-        assert_eq!(reasons[1], "key must be a string at line 1 column 3");
+        let utf8 = "invalid utf-8 sequence of 1 bytes from index 7";
+        assert_eq!(
+            reasons,
+            vec![
+                (format!("不是合法 UTF-8: {utf8}").as_str(), utf8),
+                (
+                    "key must be a string at line 1 column 3",
+                    "key must be a string at line 1 column 3"
+                ),
+            ]
+        );
     }
 
     #[tokio::test]
@@ -567,7 +587,7 @@ mod tests {
         put_version(mc, "corrupt", "{ not json at all").await;
         assert!(discover_version(mc, "corrupt").await.unwrap().is_none());
         match probe_version(mc, "corrupt").await.unwrap() {
-            VersionProbe::Broken(b) => assert!(matches!(b.reason, BrokenReason::Parse(_))),
+            VersionProbe::Broken(b) => assert!(matches!(b.reason, BrokenReason::Parse { .. })),
             other => panic!("应为损坏，实际 {other:?}"),
         }
     }
@@ -590,10 +610,15 @@ mod tests {
         let broken: Vec<&str> = scan.broken.iter().map(|b| b.id.as_str()).collect();
         assert_eq!(broken, vec!["locked"]);
         assert_eq!(scan.broken[0].dir, mc.join("versions").join("locked"));
-        let BrokenReason::Unreadable(reason) = &scan.broken[0].reason else {
+        let BrokenReason::Unreadable(fault) = &scan.broken[0].reason else {
             panic!("应记成读不出来：{:?}", scan.broken[0].reason);
         };
-        assert!(reason.contains("locked.json"), "{reason}");
+        let json = mc.join("versions").join("locked").join("locked.json");
+        assert_eq!(fault.path, json);
+        assert_eq!(
+            fault.message,
+            format!("文件 IO 失败: {}：{}", json.display(), fault.cause)
+        );
         assert!(probe_version(mc, "locked").await.is_err());
     }
 

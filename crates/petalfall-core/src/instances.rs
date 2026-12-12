@@ -15,12 +15,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use petalfall_base::error_with_causes;
 use petalfall_instance::{
-    BrokenReason, BrokenVersion, DiscoveredVersion, Disposer, IncompleteMarker, InstanceContent,
-    MarkerStore, PETALFALL_META_DIR, PinsViolation, VersionProbe, VersionScan, VersionSettings,
-    VersionSettingsStore, WorldEntry, check_instance_name, count_mod_files, count_resource_packs,
-    count_worlds, dir_footprint, discover_versions, has_existing_mods_or_saves,
-    is_backup_file_name, is_safe_instance_id, list_version_dirs, list_worlds, probe_version,
-    read_instance_content, resolve_isolation,
+    BrokenReason, BrokenVersion, DiscoveredVersion, Disposer, FileFault, IncompleteMarker,
+    InstanceContent, MarkerStore, PETALFALL_META_DIR, PinsViolation, VersionProbe, VersionScan,
+    VersionSettings, VersionSettingsStore, WorldEntry, check_instance_name, count_mod_files,
+    count_resource_packs, count_worlds, dir_footprint, discover_versions,
+    has_existing_mods_or_saves, is_backup_file_name, is_safe_instance_id, list_version_dirs,
+    list_worlds, probe_version, read_instance_content, resolve_isolation,
 };
 use petalfall_launch::{QuickPlaySupport, quick_play_support};
 use petalfall_version::{LoaderInfo, VersionJson, identify_mc_version};
@@ -37,7 +37,7 @@ use crate::folders::same_path;
 use crate::instance_install::Unrepairable;
 use crate::modfs::try_exists;
 use crate::modpack::{InstanceModpack, read_instance_modpack};
-use crate::workdir::read_version_json;
+use crate::workdir::{read_version_json, version_json_path};
 
 /// 侧栏最多固定的实例数。
 pub const MAX_SIDEBAR_PINS: usize = 5;
@@ -62,10 +62,11 @@ const BASE_RECORD_FILE: &str = "base-versions.json";
 static BASE_RECORD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 一个附属文件的读取结果。读不出来时带原因，不让一个坏文件拖垮整张列表，也不假装它是默认值。
-#[derive(Debug, Clone, PartialEq)]
-pub enum Readable<T> {
+/// 原因默认是一句中文；界面要按语言写句子的那几处带 [`FileFault`]。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Readable<T, E = String> {
     Read(T),
-    Unreadable(String),
+    Unreadable(E),
 }
 
 /// 列表里的一个实例。
@@ -79,7 +80,7 @@ pub struct InstanceSummary {
     /// 实例设置（介绍、封面、隔离覆盖等）。
     pub settings: Readable<VersionSettings>,
     /// 未完成标记；`None` 表示文件齐全（或至少没有中断过的安装与修复）。
-    pub incomplete: Option<Readable<IncompleteMarker>>,
+    pub incomplete: Option<Readable<IncompleteMarker, FileFault>>,
     /// 实例目录的创建时刻（Unix 毫秒）；文件系统不记录创建时间或目录读不出时为 `None`。
     pub created_at: Option<u64>,
     /// 实例目录或工作目录读不出来的原因；此时 `created_at` 或 Mod 数、存档数、隔离生效值为 `None`。
@@ -692,12 +693,22 @@ fn missing_by_lookup(dir: PathBuf, looked: std::io::Result<()>) -> Result<bool> 
     }
 }
 
-/// 损坏原因的人类可读说明（列表、错误信息共用）。
+/// 损坏原因的中文说明，错误信息与诊断包用。实例列表交出去的是 [`BrokenReason`] 的种类与参数，句子由界面按语言写，
+/// 简体中文那一份（`app/src/copy/instance-state.zh-CN.ts`）与这里逐字相同，改的时候两边一起改。
 pub fn broken_reason_text(reason: &BrokenReason) -> String {
     match reason {
         BrokenReason::MissingJson => "缺少版本 JSON".to_owned(),
-        BrokenReason::Parse(detail) => format!("版本 JSON 损坏：{detail}"),
-        BrokenReason::Unreadable(detail) => format!("无法读取版本 JSON：{detail}"),
+        BrokenReason::Parse { message, .. } => format!("版本 JSON 损坏：{message}"),
+        BrokenReason::Unreadable(fault) => format!("无法读取版本 JSON：{}", fault.message),
+    }
+}
+
+/// 读实例目录里的未完成标记，读不出来的带上是哪个文件、底层给的原因。没有标记为 `None`。
+pub(crate) async fn read_marker(dir: &Path) -> Option<Readable<IncompleteMarker, FileFault>> {
+    let store = MarkerStore::for_version_dir(dir);
+    match store.load().await {
+        Ok(marker) => marker.map(Readable::Read),
+        Err(err) => Some(Readable::Unreadable(FileFault::new(store.path(), &err))),
     }
 }
 
@@ -738,14 +749,10 @@ async fn summarize(
             Readable::Unreadable(reason)
         }
     };
-    let incomplete = match MarkerStore::for_version_dir(&dir).load().await {
-        Ok(marker) => marker.map(Readable::Read),
-        Err(err) => {
-            let reason = error_with_causes(&err);
-            tracing::warn!(id, error = %reason, "未完成标记读不出来");
-            Some(Readable::Unreadable(reason))
-        }
-    };
+    let incomplete = read_marker(&dir).await;
+    if let Some(Readable::Unreadable(fault)) = &incomplete {
+        tracing::warn!(id, error = %fault.message, "未完成标记读不出来");
+    }
     // 整合包信息与崩溃记录是附属文件：读不出来只标在这一个实例上，和设置文件同一口径。
     let modpack = match read_instance_modpack(&dir).await {
         Ok(modpack) => Readable::Read(modpack),
@@ -1064,16 +1071,16 @@ impl Petalfall {
                 Ok(None) | Err(CoreError::Version(_)) => break,
                 // 判环保证链上不会再出现实例自己的 id：与它相同的只有第一环。
                 Err(err) if refuse_unreadable_self && current == id => {
-                    let detail = error_with_causes(&err);
+                    let fault = FileFault::new(&version_json_path(&versions_dir, id), &err);
                     tracing::warn!(
                         id,
-                        error = %detail,
+                        error = %fault.message,
                         "实例自己的版本 JSON 读不出来，补全在占锁这一步就拒绝"
                     );
                     return Err(crate::instance_install::unreadable_repair_refusal(
                         &versions_dir.join(id),
                         id,
-                        detail,
+                        fault,
                     )
                     .await);
                 }

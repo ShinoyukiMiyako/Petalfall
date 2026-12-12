@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcError } from "../ipc/errors";
-import type { InstallPlan, ModUpdateOutcomeDto, ModVersionInfo, UpdateCandidate } from "../ipc/mods";
+import type { InstallPlan, ModUpdateOutcomeDto, ModVersionInfo, SkipNoteDto, UpdateCandidate } from "../ipc/mods";
 import { CORE_EVENT } from "../ipc/tasks";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, emit, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
@@ -34,7 +34,7 @@ function version(projectId: string, versionId: string, overrides: Partial<ModVer
 }
 
 /** update_mod 的成功结果。 */
-function updated(args: Record<string, unknown>, skipped: string[] = []): ModUpdateOutcomeDto {
+function updated(args: Record<string, unknown>, skipped: SkipNoteDto[] = []): ModUpdateOutcomeDto {
   return { file_name: String(args.fileName), path: "", platform: "modrinth", skipped };
 }
 
@@ -429,15 +429,18 @@ describe("全部更新", () => {
 });
 
 describe("更新时没有照办的前置", () => {
-  const HELD = "前置 Fabric API 按你的更新设置保留现有版本，未换成 sodium-s2.jar 指定的版本";
+  const HELD = "前置 Fabric API 已按更新设置保留现有版本，未更换为 sodium-s2.jar 指定的版本";
   const GONE = "前置 Cloth Config 在平台上已不存在，未加入计划";
   const NO_FIT = "前置 Indium 没有适配该实例的版本，未加入计划";
+  const HELD_NOTE: SkipNoteDto = { kind: "held_back", project: "Fabric API", file_name: "sodium-s2.jar" };
+  const GONE_NOTE: SkipNoteDto = { kind: "project_gone", project: "Cloth Config" };
+  const NO_FIT_NOTE: SkipNoteDto = { kind: "no_compatible_version", project: "Indium" };
   const toastList = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
   const SUCCESS_BODY = "「生存」· 旧版本已保留，可回滚";
 
-  it("单个更新：完成通知之后补一条 warning 写后端原文并能去下载任务页，任务详情留一份全文", async () => {
+  it("单个更新：完成通知之后补一条 warning 写明是哪几个前置并能去下载任务页，任务详情留一份全文", async () => {
     ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2")]);
-    ipc.overrides.set("update_mod", (args) => updated(args, [HELD, GONE]));
+    ipc.overrides.set("update_mod", (args) => updated(args, [HELD_NOTE, GONE_NOTE]));
     await store.actions.updateMod("生存", "sodium-s1.jar");
     await settle();
     expect(toastList()).toEqual([
@@ -450,7 +453,7 @@ describe("更新时没有照办的前置", () => {
 
   it("全部更新：几项撞上同一个前置时说明只留一条，合成一条通知", async () => {
     ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
-    ipc.overrides.set("update_mod", (args) => updated(args, args.fileName === "lithium-l1.jar" ? [] : args.fileName === "iris-i1.jar" ? [GONE, NO_FIT] : [GONE]));
+    ipc.overrides.set("update_mod", (args) => updated(args, args.fileName === "lithium-l1.jar" ? [] : args.fileName === "iris-i1.jar" ? [GONE_NOTE, NO_FIT_NOTE] : [GONE_NOTE]));
     await store.actions.updateAllMods("生存");
     await settle();
     expect(toastList()).toEqual([
@@ -473,7 +476,7 @@ describe("更新时没有照办的前置", () => {
     ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
     ipc.overrides.set("update_mod", (args) => {
       if (args.fileName === "lithium-l1.jar") throw new IpcError("download_failed", "下载源暂时不可用");
-      return updated(args, [GONE]);
+      return updated(args, [GONE_NOTE]);
     });
     await store.actions.updateAllMods("生存");
     await settle();
@@ -486,7 +489,7 @@ describe("更新时没有照办的前置", () => {
   it("全部更新中途取消：已经换好的那几项的说明同样不丢", async () => {
     const lithium = deferred<unknown>();
     ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2")]);
-    ipc.overrides.set("update_mod", (args) => (args.fileName === "sodium-s1.jar" ? updated(args, [NO_FIT]) : lithium.promise));
+    ipc.overrides.set("update_mod", (args) => (args.fileName === "sodium-s1.jar" ? updated(args, [NO_FIT_NOTE]) : lithium.promise));
     ipc.overrides.set("cancel_task", () => true);
     await store.actions.updateAllMods("生存");
     await settle();
@@ -523,7 +526,7 @@ describe("更新时没有照办的前置", () => {
         },
       ],
     });
-    ipc.overrides.set("update_mod", (args) => updated(args, [HELD]));
+    ipc.overrides.set("update_mod", (args) => updated(args, [HELD_NOTE]));
     store = await startedStore();
     store.actions.retryTask("task-one");
     await settle();

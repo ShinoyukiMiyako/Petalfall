@@ -3,14 +3,14 @@
 // 与后端 clone_instance 同一个先后：核对发起时的游戏目录、占住源实例（复制）与新名字（安装）、登记任务，再校验新名字、
 // 重新预检，然后按「复制实例文件」「创建新实例」两步走。复制途中随时可取消，换位提交开始后不再理会。
 
-import { INSTANCE_CLONE_BLOCKED_ERROR_CODE, type CloneBlockerDto, type CloneOutcomeDto } from "../../clone-upgrade";
+import { INSTANCE_CLONE_BLOCKED_ERROR_CODE, type CloneBlockerWire, type CloneOutcomeDto } from "../../clone-upgrade";
 import { IpcError } from "../../errors";
 import { checkInstanceName } from "../../instances";
 import type { InstallPhase } from "../../../domain/types";
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameDir } from "./config";
-import { NAME_MESSAGES, acquireMockInstance, cloneMockInstance, mockClonePreview, mockInstanceIds, MOCK_INSTALL_STEPS, MOCK_STEP_MS, phase, type MockInstanceHold } from "./instances";
+import { NAME_MESSAGES, acquireMockInstance, cloneMockInstance, mockClonePreview, mockInstanceIds, MOCK_INSTALL_STEPS, MOCK_STEP_MS, notReadyMessage, phase, type MockInstanceHold } from "./instances";
 import { cloneMockMods } from "./mods";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
@@ -42,10 +42,10 @@ function sizeText(bytes: number): string {
 }
 
 /** 拦截项的一句话，与后端 CloneBlocker 的 Display 同一写法：任务中心的失败原因直接用错误消息。 */
-function blockerText(blocker: CloneBlockerDto): string {
+function blockerText(blocker: CloneBlockerWire): string {
   switch (blocker.kind) {
     case "not_ready":
-      return `实例需要先修复：${blocker.reason}`;
+      return `实例需要先修复：${notReadyMessage(blocker.reason)}`;
     case "links":
       return `实例文件夹中有符号链接或目录联接：${blocker.paths.join("、")}`;
     case "insufficient_space":

@@ -130,7 +130,7 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
 
   it("开局 Mod 不走确认计划：没有照办的必需前置在装完后补一条通知，任务行留着全文", async () => {
     const NOTE = "前置 Cloth Config 没有适配该实例的版本，未加入计划";
-    ipc.overrides.set("install_mod", async (args) => ({ ...((await mockInvoke("install_mod", args)) as object), skipped: [NOTE] }));
+    ipc.overrides.set("install_mod", async (args) => ({ ...((await mockInvoke("install_mod", args)) as object), skipped: [{ kind: "no_compatible_version", project: "Cloth Config" }] }));
     const picks = (await fabricPicks()).slice(0, 2);
     await store.actions.createInstance({ name: NAME, mcVersion: "1.21.1", loader: "fabric", loaderVersion: "0.16.10", cover: "grass", useTemplate: false, starterMods: picks });
     await runTasks();
@@ -146,7 +146,7 @@ describe("新实例起步：沿用默认设置与开局 Mod", () => {
     ipc.overrides.set("install_mod", async (args) => {
       calls += 1;
       if (calls === 2) throw new IpcError("mod_platform_failed", "Modrinth 请求失败: HTTP 503");
-      return { ...((await mockInvoke("install_mod", args)) as object), skipped: [NOTE] };
+      return { ...((await mockInvoke("install_mod", args)) as object), skipped: [{ kind: "no_compatible_version", project: "Cloth Config" }] };
     });
     const picks = (await fabricPicks()).slice(0, 2);
     await store.actions.createInstance({ name: NAME, mcVersion: "1.21.1", loader: "fabric", loaderVersion: "0.16.10", cover: "grass", useTemplate: false, starterMods: picks });

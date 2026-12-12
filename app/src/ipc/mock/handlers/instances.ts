@@ -1,10 +1,11 @@
-import type { ClonePreviewDto } from "../../clone-upgrade";
+import type { ClonePreviewWire, NotReadyReasonDto } from "../../clone-upgrade";
 import { IpcError } from "../../errors";
 import {
   checkInstanceName,
   LOADER_CHOICES,
   type BackupKind,
   type BackupResultDto,
+  type BrokenReasonDto,
   type CoverImageSlotDto,
   type DeletionPreviewDto,
   type ExportResultDto,
@@ -26,6 +27,7 @@ import {
   type TemplateFileDto,
   type TemplateInfoDto,
   type TemplateOutcomeDto,
+  type UnrepairableDto,
   type VersionRequirementsDto,
   TEMPLATE_FILES,
   TEMPLATE_SOURCE_EMPTY_ERROR_CODE,
@@ -139,9 +141,7 @@ type DerivedField =
   | "signed_pack"
   | "last_crash_at"
   | "last_crash_error"
-  | "unrepairable_reason"
-  | "unrepairable_kind"
-  | "rename_to";
+  | "unrepairable";
 
 interface MockInstance {
   dto: Omit<InstanceDto, DerivedField>;
@@ -371,7 +371,7 @@ function seedInstances(): MockInstance[] {
       dto: {
         id: "没装完",
         status: "broken",
-        broken_reason: "缺少版本 JSON",
+        broken_reason: { kind: "missing_json" },
         mc_version: null,
         loaders: [],
         release_type: null,
@@ -402,7 +402,7 @@ function seedInstances(): MockInstance[] {
       dto: {
         id: "旧电脑拷来的",
         status: "broken",
-        broken_reason: "缺少版本 JSON",
+        broken_reason: { kind: "missing_json" },
         mc_version: null,
         loaders: [],
         release_type: null,
@@ -427,7 +427,7 @@ function seedInstances(): MockInstance[] {
       dto: {
         id: "朋友发来的",
         status: "broken",
-        broken_reason: "缺少版本 JSON",
+        broken_reason: { kind: "missing_json" },
         mc_version: null,
         loaders: [],
         release_type: null,
@@ -448,12 +448,17 @@ function seedInstances(): MockInstance[] {
       misnamedJson: { name: "1.20.1-NeoForge", mcVersion: "1.20.1", loaders: [{ kind: "neoforge", version: "47.1.106" }], javaMajor: 17 },
     },
     // 实例放在网盘的同步文件夹里，同步程序正锁着版本 JSON：读不出来，记着当初装的是什么也修不好；文件可能完好，放开占用后重新扫描就读得出来；它还带着安装标记，扫描后还要再修复一次。
-    // 路径是种子所在的默认游戏目录，与后端 Io 错误的写法一致。
+    // 路径是种子所在的默认游戏目录，message 与后端 Io 错误的写法一致。
     {
       dto: {
         id: "网盘同步的",
         status: "broken",
-        broken_reason: "无法读取版本 JSON：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+        broken_reason: {
+          kind: "unreadable",
+          message: "文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+          path: "D:\\Games\\Launcher\\.minecraft\\versions\\网盘同步的\\网盘同步的.json",
+          cause: "另一个程序正在使用此文件，进程无法访问。 (os error 32)",
+        },
         mc_version: null,
         loaders: [],
         release_type: null,
@@ -903,9 +908,7 @@ function toDto(instance: MockInstance): InstanceDto {
     last_crash_at: crash === null ? null : crash.at,
     last_crash_error: null,
     // 与后端一样只对版本 JSON 不可用的实例下结论：版本 JSON 还在的整合包半成品补全也会拒，由前端按未完成标记认出
-    unrepairable_reason: refusal === null ? null : refusal.reason,
-    unrepairable_kind: refusal === null ? null : refusal.kind,
-    rename_to: refusal === null ? null : refusal.renameTo,
+    unrepairable: refusal === null ? null : refusal.unrepairable,
     activity: activityOf(instance.dto.id),
     used_by: usedByOf(instance.dto.id),
     base_busy: ready ? baseBusyOf(instance.dto.id) : null,
@@ -1072,12 +1075,12 @@ export function cloneMockInstance(from: string, to: string): void {
  * 复制前的预检，复制与升级两个 mock 共用一份算法：未完成或损坏的实例给 not_ready，大小按 mock 实例记下的数据估，
  * 游戏目录所在盘的剩余空间不够（含 256 MiB 余量）给 insufficient_space。实例不存在报 version_not_installed。
  */
-export function mockClonePreview(id: string): ClonePreviewDto {
+export function mockClonePreview(id: string): ClonePreviewWire {
   const instance = requireInstance(id);
-  const blockers: ClonePreviewDto["blockers"] = [];
-  if (instance.dto.status === "broken" || instance.dto.incomplete !== null) {
-    blockers.push({ kind: "not_ready", reason: instance.dto.broken_reason === null ? "实例未完成安装" : instance.dto.broken_reason });
-  }
+  const blockers: ClonePreviewWire["blockers"] = [];
+  const { broken_reason: broken, incomplete } = instance.dto;
+  if (broken !== null) blockers.push({ kind: "not_ready", reason: broken });
+  else if (incomplete !== null) blockers.push({ kind: "not_ready", reason: { kind: "incomplete", incomplete } });
   const available = freeBytesOf(mockGameDir());
   const needed = instance.sizeBytes + MOVE_MARGIN_BYTES;
   if (needed > available) blockers.push({ kind: "insufficient_space", needed, available });
@@ -1390,7 +1393,7 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
     dto: {
       id: name,
       status: "broken",
-      broken_reason: "缺少版本 JSON",
+      broken_reason: { kind: "missing_json" },
       mc_version: null,
       loaders: [],
       release_type: null,
@@ -1507,33 +1510,60 @@ function mockLoaderReinstallSpec(instance: MockInstance): NonNullable<Incomplete
   return { mc_version: mcVersion, loader: loader.kind, loader_version: loader.version };
 }
 
-/** 后端 broken_reason_text 给读不出来的版本 JSON 的前缀；mock 的损坏原因只存了这句话，按它认出是哪一种损坏。 */
-const UNREADABLE_JSON_PREFIX = "无法读取版本 JSON：";
+/** 与后端 broken_reason_text 同文：错误消息是中文原文。 */
+export function brokenMessage(reason: BrokenReasonDto): string {
+  switch (reason.kind) {
+    case "missing_json":
+      return "缺少版本 JSON";
+    case "parse":
+      return `版本 JSON 损坏：${reason.message}`;
+    case "unreadable":
+      return `无法读取版本 JSON：${reason.message}`;
+  }
+}
 
-/** 补全会以 instance_failed 拒绝时的原因、种类与改名目标，即列实例时的 unrepairable_reason、unrepairable_kind 与 rename_to。 */
+/** 「实例需要先修复」的错误消息里接在后面的原因。 */
+export function notReadyMessage(reason: NotReadyReasonDto): string {
+  return reason.kind === "incomplete" ? "实例未完成安装" : brokenMessage(reason);
+}
+
+function brokenReasonOf(instance: MockInstance): BrokenReasonDto {
+  const reason = instance.dto.broken_reason;
+  if (reason === null) throw new Error(`mock 实例 ${instance.dto.id} 标为损坏却没有原因`);
+  return reason;
+}
+
+/** 要从版本 JSON 推出工作目录的操作遇上损坏的实例时报的错，与后端同文。 */
+function versionJsonUnusable(instance: MockInstance): IpcError {
+  const { id } = instance.dto;
+  const reason = brokenMessage(brokenReasonOf(instance));
+  return new IpcError("instance_failed", `实例 ${id} 的版本 JSON 不可用：${reason}`, { id, reason });
+}
+
+/** 补全会以 instance_failed 拒绝时的判定（列实例给的 unrepairable）与错误消息里的原因。 */
 interface MockRepairRefusal {
   reason: string;
-  kind: NonNullable<InstanceDto["unrepairable_kind"]>;
-  renameTo: string | null;
+  unrepairable: UnrepairableDto;
 }
 
 /**
- * 补全会以 instance_failed 拒绝时报的原因；修得好为 null。列实例给的三个字段与补全的拒绝都取这一份，与后端的判定同序：
+ * 补全会以 instance_failed 拒绝时的判定；修得好为 null。列实例给的判定与补全的拒绝都取这一份，与后端的判定同序：
  * 先看整合包标记，再看版本 JSON 是不是读不出来（读不出来时不看记下的安装内容：照着重装最后也要把版本 JSON 写回那个读不出的
  * 位置），最后看有没有记下当初装的是什么。mock 不记安装记录，记下的安装内容只看安装标记。
  */
 function mockRepairRefusal(instance: MockInstance): MockRepairRefusal | null {
-  if (instance.dto.incomplete?.kind === "modpack") return { reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入", kind: "modpack", renameTo: null };
+  if (instance.dto.incomplete?.kind === "modpack") return { reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入", unrepairable: { kind: "modpack" } };
   if (instance.dto.status !== "broken") return null;
-  const broken = instance.dto.broken_reason;
-  if (broken === null) throw new Error(`mock 实例 ${instance.dto.id} 标为损坏却没有原因`);
-  if (broken.startsWith(UNREADABLE_JSON_PREFIX)) return { reason: broken, kind: "unreadable", renameTo: null };
+  const broken = brokenReasonOf(instance);
+  if (broken.kind === "unreadable") return { reason: brokenMessage(broken), unrepairable: { kind: "unreadable" } };
   const marked = instance.dto.incomplete?.kind === "install" ? instance.dto.incomplete.spec : null;
   if (marked !== null) return null;
-  const reason = `${broken}，且未记录原先安装的内容`;
-  const renameTo = broken === "缺少版本 JSON" ? renamableMisnamed(instance) : null;
-  if (renameTo === null) return { reason, kind: "no_record", renameTo: null };
-  return { reason: `${reason}。目录中有名为 ${renameTo}.json 的版本文件，将实例重命名为 ${renameTo} 后即可识别`, kind: "no_record", renameTo };
+  const reason = `${brokenMessage(broken)}，且未记录原先安装的内容`;
+  const renameTo = broken.kind === "missing_json" ? renamableMisnamed(instance) : null;
+  return {
+    reason: renameTo === null ? reason : `${reason}。目录中有名为 ${renameTo}.json 的版本文件，将实例重命名为 ${renameTo} 后即可识别`,
+    unrepairable: { kind: "no_record", rename_to: renameTo },
+  };
 }
 
 /** 与后端 renamable_to 一致：名字对不上的那份版本 JSON 的名字过得了这个实例改名时的校验（含与别的实例不分大小写重名）才提。 */
@@ -2076,10 +2106,7 @@ function movedBackups(id: string): { count: number; bytes: number } {
 
 function previewMove(id: string, rawTarget: string): MovePreviewDto {
   const instance = requireInstance(id);
-  if (instance.dto.status === "broken") {
-    const reason = instance.dto.broken_reason ?? "版本 JSON 不可用";
-    throw new IpcError("instance_failed", `实例 ${id} 的版本 JSON 不可用：${reason}`, { id, reason });
-  }
+  if (instance.dto.status === "broken") throw versionJsonUnusable(instance);
   const target = validateMockMoveTarget(rawTarget);
   const source = mockGameDir();
   const sameVolume = volumeOf(source) === volumeOf(target);
@@ -2257,10 +2284,7 @@ export const handlers: MockHandlers = {
   list_instance_content: (args) => {
     const id = str(args, "id");
     const instance = requireInstance(id);
-    if (instance.dto.status === "broken") {
-      const reason = instance.dto.broken_reason ?? "版本 JSON 不可用";
-      throw new IpcError("instance_failed", `实例 ${id} 的版本 JSON 不可用：${reason}`, { id, reason });
-    }
+    if (instance.dto.status === "broken") throw versionJsonUnusable(instance);
     return instance.content;
   },
 
@@ -2368,7 +2392,7 @@ export const handlers: MockHandlers = {
       if (id === newName) return { id };
       ensureNoDependents(id);
       const misnamed = instance.misnamedJson;
-      if (instance.dto.status === "broken" && instance.dto.broken_reason === "缺少版本 JSON" && misnamed !== null && misnamed.name === newName) {
+      if (instance.dto.broken_reason?.kind === "missing_json" && misnamed !== null && misnamed.name === newName) {
         // 改成那份版本 JSON 的名字后，后端按 <id>/<id>.json 就认得出它；未完成标记在实例目录里，照旧留着
         instance.dto = { ...readyDto(newName, misnamed.mcVersion, misnamed.loaders, misnamed.javaMajor, instance.dto.created_at), incomplete: instance.dto.incomplete };
         instance.misnamedJson = null;
@@ -2480,10 +2504,7 @@ export const handlers: MockHandlers = {
     const resolve = () => {
       const instance = requireInstance(id);
       // 工作目录要从版本 JSON 推出来，版本 JSON 坏了的实例只能打开实例目录本身。
-      if (target !== "instance" && instance.dto.status === "broken") {
-        const reason = instance.dto.broken_reason ?? "版本 JSON 不可用";
-        throw new IpcError("instance_failed", `实例 ${id} 的版本 JSON 不可用：${reason}`, { id, reason });
-      }
+      if (target !== "instance" && instance.dto.status === "broken") throw versionJsonUnusable(instance);
       if (target === "world" && !instance.content.worlds.some((w) => w.dir_name === world)) {
         throw invalid("world", "not_found", `存档 ${world} 不存在`);
       }
@@ -2520,9 +2541,9 @@ interface InstancesSnapshot {
 
 // 实例此刻在做的事只在进程内有意义：刷新等于启动器重启，不存。默认设置在后端存于数据目录，跟着实例一起存。
 // 版本 4：实例多了直达能力，另存存档备份表与默认设置。版本 5：实例多了卡面图片目录里的文件。
-// 版本 6：实例多了目录里名字对不上的版本 JSON。
+// 版本 6：实例多了目录里名字对不上的版本 JSON。版本 7：损坏原因由一句话改成种类加参数。
 export const persist: MockPersist = {
-  version: 6,
+  version: 7,
   snapshot: (): InstancesSnapshot => ({ instances, pins, template, backups }),
   restore: (data) => {
     const saved = data as InstancesSnapshot;

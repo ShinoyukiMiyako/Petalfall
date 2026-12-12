@@ -16,7 +16,7 @@ use petalfall_core::modversions::ModVersionList;
 use petalfall_core::{
     is_mod_file_busy, BaseError, BodyFormat, CoreError, Disposer, EventSink, InstallPlan,
     InstalledSource, InstanceMatch, InstanceMod, ModInstallOutcome, ModLoader, ModVersionInfo,
-    Petalfall, Platform, RecycleBin, StarterGroup, StarterMissingReason, StarterMods,
+    Petalfall, Platform, RecycleBin, SkipNote, StarterGroup, StarterMissingReason, StarterMods,
     UpdateCandidate, UpdateHold,
 };
 use serde::de::DeserializeOwned;
@@ -39,8 +39,8 @@ pub struct ModUpdateOutcomeDto {
     pub file_name: String,
     pub path: String,
     pub platform: Platform,
-    /// 新版本要的必需前置里没有照办的，每条一句给玩家看的说明；更新不走确认计划，只有这里说得上。
-    pub skipped: Vec<String>,
+    /// 新版本要的必需前置里没有照办的；更新不走确认计划，只有这里说得上。
+    pub skipped: Vec<SkipNote>,
 }
 
 impl From<ModInstallOutcome> for ModUpdateOutcomeDto {
@@ -453,8 +453,8 @@ pub(crate) async fn update_mod_with(
 /// 补装一个已装 Mod 缺的前置的结果 DTO。
 #[derive(Debug, Serialize)]
 pub struct MissingDependenciesOutcomeDto {
-    /// 没有照办的必需前置，每条一句给玩家看的说明；这个 Mod 在补装前已被更新或移除时只有说明这件事的一句。
-    pub skipped: Vec<String>,
+    /// 没有照办的必需前置；这个 Mod 在补装前已被更新或移除时只有说明这件事的一条。
+    pub skipped: Vec<SkipNote>,
 }
 
 /// 「安装缺少的前置」组合任务的一项：按要求方在补装计划里的平台版本补它缺的必需前置，主项不动；这一版已不在
@@ -948,18 +948,22 @@ mod tests {
     /// 没有说明时 `skipped` 也要在：前端直接读它的长度。
     #[test]
     fn update_outcome_dto_carries_the_skipped_notes() {
-        let outcome = |skipped: Vec<String>| ModInstallOutcome {
+        let outcome = |skipped: Vec<SkipNote>| ModInstallOutcome {
             file_name: "sodium-v2.jar".to_owned(),
             path: "mods/sodium-v2.jar".into(),
             platform: Platform::Modrinth,
             skipped,
         };
-        let note = "前置 Lib 没有适配该实例的版本，未加入计划".to_owned();
+        let note = SkipNote::NoCompatibleVersion {
+            project: "Lib".to_owned(),
+        };
 
-        let json =
-            serde_json::to_value(ModUpdateOutcomeDto::from(outcome(vec![note.clone()]))).unwrap();
+        let json = serde_json::to_value(ModUpdateOutcomeDto::from(outcome(vec![note]))).unwrap();
         assert_eq!(json["file_name"], "sodium-v2.jar");
-        assert_eq!(json["skipped"], json!([note]));
+        assert_eq!(
+            json["skipped"],
+            json!([{ "kind": "no_compatible_version", "project": "Lib" }])
+        );
 
         let json = serde_json::to_value(ModUpdateOutcomeDto::from(outcome(Vec::new()))).unwrap();
         assert_eq!(json["skipped"], json!([]));
