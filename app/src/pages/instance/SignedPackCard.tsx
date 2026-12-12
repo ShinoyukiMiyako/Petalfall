@@ -392,7 +392,7 @@ function VersionFact({ status }: { status: SignedStatusDto }) {
     return (
       <>
         <ThirdPartyText text={status.seen_version} field="version" />
-        <span className={styles.text}>{serialText}</span>
+        <span className={styles.serial}>{serialText}</span>
       </>
     );
   }
