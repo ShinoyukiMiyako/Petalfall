@@ -660,13 +660,13 @@ function localModPaths(value: unknown): string[] {
 /** 已经占住实例之后的单个本地 jar：与后端一样按文件名与 mod_id 查重，返回落盘的文件名。假后端读不到真文件，mod_id 取文件名去掉扩展名。 */
 function addLocalFile(instance: MockInstance, source: string): string {
   const name = source.slice(source.lastIndexOf("\\") + 1);
-  const refused = (message: string) => new IpcError("local_mod_refused", message, { path: source });
-  if (!name.toLowerCase().endsWith(".jar")) throw refused(`${name} 不是 .jar 文件`);
+  const refused = (message: string, reason: Record<string, string>) => new IpcError("local_mod_refused", message, { path: source, ...reason });
+  if (!name.toLowerCase().endsWith(".jar")) throw refused(`${name} 不是 .jar 文件`, { reason: "not_jar", file_name: name });
   const stem = name.slice(0, -".jar".length);
   const fileName = `${stem}.jar`;
-  if (present(instance, fileName)) throw refused(`mods 目录中已有 ${fileName}。请先移除该文件再添加`);
+  if (present(instance, fileName)) throw refused(`mods 目录中已有 ${fileName}。请先移除该文件再添加`, { reason: "name_taken", file_name: fileName });
   const twin = instance.files.find((f) => f.metadata !== null && f.metadata.mod_id === stem);
-  if (twin !== undefined) throw refused(`实例中已有同一个 Mod（${twin.file_name}）。请先移除该 Mod 再添加`);
+  if (twin !== undefined) throw refused(`实例中已有同一个 Mod（${twin.file_name}）。请先移除该 Mod 再添加`, { reason: "mod_installed", existing: twin.file_name });
   instance.files.push({ file_name: fileName, size: 4_096, modified_ms: Date.now(), metadata: metadata(stem, stem, "1.0") });
   return fileName;
 }

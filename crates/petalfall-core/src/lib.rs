@@ -187,7 +187,9 @@ pub use modpack_follow::{
     LatestOutcome, ModpackUpdateCheck, ModpackVersionBrief, UnreachableReason,
 };
 pub use modpack_summary::ModpackSummary;
-pub use mods::{InstanceMod, LocalModOutcome, ModInstallOutcome, ModSource, ModToggleOutcome};
+pub use mods::{
+    InstanceMod, LocalModOutcome, LocalModRefusal, ModInstallOutcome, ModSource, ModToggleOutcome,
+};
 pub use modversions::ProjectInfo;
 pub use news::{LauncherChannel, NewsFeed, NewsItem, NewsTag};
 pub use pack_detach::DetachOutcome;

@@ -678,6 +678,14 @@ fn base_conflict_json(conflict: &BaseConflict) -> Value {
     })
 }
 
+/// 以 `reason` 作标签的原因枚举：种类与参数平铺进 detail。
+fn insert_reason(detail: &mut Map<String, Value>, reason: &impl Serialize) {
+    match json!(reason) {
+        Value::Object(fields) => detail.extend(fields),
+        other => unreachable!("带标签的枚举序列化出来不是对象：{other}"),
+    }
+}
+
 /// 两种数据格式拦截项与同名错误的 detail 只差一个 `kind`，字段由同一个函数给出。
 fn with_kind(kind: &str, mut fields: Map<String, Value>) -> Value {
     fields.insert("kind".to_owned(), json!(kind));
@@ -1376,9 +1384,12 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
         }
         CoreError::Base(BaseError::Io { path, .. })
-        | CoreError::GpuPreferenceWrite { path, .. }
-        | CoreError::LocalModRefused { path, .. } => {
+        | CoreError::GpuPreferenceWrite { path, .. } => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
+        }
+        CoreError::LocalModRefused { path, reason } => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+            insert_reason(&mut detail, reason);
         }
         CoreError::Fetch { url, .. }
         | CoreError::FeedParse { url, .. }

@@ -270,7 +270,7 @@ export type LocalModResult =
 
 /**
  * 把本地 jar 复制进实例的 mods 目录，结果与入参逐项对应、顺序一致。重名、同一个 Mod 已装、不是 jar 只拒那一项
- * （local_mod_refused，message 可以直接给玩家看）；整次调用只在实例解析与互斥失败时拒绝。
+ * （local_mod_refused，detail.reason 写明是哪一种）；整次调用只在实例解析与互斥失败时拒绝。
  */
 export const addLocalMods = (versionId: string, paths: readonly string[]): Promise<LocalModResult[]> =>
   invoke<LocalModResult[]>("add_local_mods", { versionId, paths });

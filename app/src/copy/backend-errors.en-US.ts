@@ -27,6 +27,7 @@ const CLIENT_ID_MISSING = "This build doesn't include a client_id for Microsoft 
 const LOADER_REINSTALL = "They can only be created by the loader's installer, so the loader needs to be reinstalled.";
 const UPDATES_OFF = "so automatic updates are turned off";
 const SOURCE_BEHIND = "The update source hasn't caught up yet.";
+const LOCAL_MOD_REFUSED = "The file can't be added. It isn't a usable .jar file, or the instance already has this mod or a file with the same name.";
 
 /** 账户不能以离线方式进单人的一种原因。 */
 const offlineRefused = (why: string): ErrorText =>
@@ -441,10 +442,17 @@ export const BACKEND_ERROR_TEXT = {
     ({ path }) => `${path} is in use by another program, possibly a running game. Stop the game and try again.`,
     "The mod file is in use by another program, possibly a running game. Stop the game and try again.",
   ),
-  local_mod_refused: withDetail(
-    { path: "text" },
-    ({ path }) => `${path} can't be added. It isn't a usable .jar file, or the instance already has this mod or a file with the same name.`,
-    "The file can't be added. It isn't a usable .jar file, or the instance already has this mod or a file with the same name.",
+  local_mod_refused: byKind(
+    "reason",
+    {
+      not_jar: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} isn't a .jar file.`, LOCAL_MOD_REFUSED),
+      unusable_name: withDetail({ file_name: "text" }, ({ file_name }) => `“${file_name}” isn't a file name that can be used in the mods folder.`, LOCAL_MOD_REFUSED),
+      not_file: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} isn't a file.`, LOCAL_MOD_REFUSED),
+      empty: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} is an empty file.`, LOCAL_MOD_REFUSED),
+      name_taken: withDetail({ file_name: "text" }, ({ file_name }) => `The mods folder already has ${file_name}. Remove that file before adding this one.`, LOCAL_MOD_REFUSED),
+      mod_installed: withDetail({ existing: "text" }, ({ existing }) => `The instance already has the same mod (${existing}). Remove that mod before adding this one.`, LOCAL_MOD_REFUSED),
+    },
+    LOCAL_MOD_REFUSED,
   ),
   unsafe_file_name: withDetail({ platform: "text", file_name: "text" }, ({ platform, file_name }) => `${platform} returned an unsafe file name: “${file_name}”.`, "The platform returned an unsafe file name."),
   mod_file_unsupported: withDetail(

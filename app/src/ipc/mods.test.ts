@@ -131,9 +131,17 @@ describe("实例 Mod 列表", () => {
     const results = await addLocalMods(MOCK_MOD_INSTANCE, ["D:\\dl\\extra.jar", "D:\\dl\\handmade-1.0.jar", "D:\\dl\\Shout.JAR", "D:\\dl\\notes.txt"]);
     expect(results).toEqual([
       { status: "ok", source: "D:\\dl\\extra.jar", file_name: "extra.jar" },
-      { status: "error", source: "D:\\dl\\handmade-1.0.jar", error: { code: "local_mod_refused", message: "mods 目录中已有 handmade-1.0.jar。请先移除该文件再添加", detail: { path: "D:\\dl\\handmade-1.0.jar" } } },
+      {
+        status: "error",
+        source: "D:\\dl\\handmade-1.0.jar",
+        error: {
+          code: "local_mod_refused",
+          message: "mods 目录中已有 handmade-1.0.jar。请先移除该文件再添加",
+          detail: { path: "D:\\dl\\handmade-1.0.jar", reason: "name_taken", file_name: "handmade-1.0.jar" },
+        },
+      },
       { status: "ok", source: "D:\\dl\\Shout.JAR", file_name: "Shout.jar" },
-      { status: "error", source: "D:\\dl\\notes.txt", error: { code: "local_mod_refused", message: "notes.txt 不是 .jar 文件", detail: { path: "D:\\dl\\notes.txt" } } },
+      { status: "error", source: "D:\\dl\\notes.txt", error: { code: "local_mod_refused", message: "notes.txt 不是 .jar 文件", detail: { path: "D:\\dl\\notes.txt", reason: "not_jar", file_name: "notes.txt" } } },
     ]);
     expect(mockModFileCount(MOCK_MOD_INSTANCE)).toBe(before + 2);
     const listed = await listMods(MOCK_MOD_INSTANCE);

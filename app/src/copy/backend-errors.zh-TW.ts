@@ -26,6 +26,7 @@ const CLIENT_ID_MISSING = "此版本未內建 Microsoft 登入的 client_id。�
 const LOADER_REINSTALL = "這些檔案只能由載入器的安裝程式產生，需要重新安裝載入器";
 const UPDATES_OFF = "已關閉自動更新";
 const SOURCE_BEHIND = "更新來源尚未同步";
+const LOCAL_MOD_REFUSED = "無法新增檔案：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案";
 
 /** 账户不能以离线方式进单人的一种原因。 */
 const offlineRefused = (why: string): ErrorText => withDetail({ account: "text" }, ({ account }) => `${account} 無法以離線方式進入單人遊戲：${why}`, `此帳號無法以離線方式進入單人遊戲：${why}`);
@@ -365,10 +366,17 @@ export const BACKEND_ERROR_TEXT = {
   ),
   mod_state_conflict: "無法啟用或停用模組：已存在同名檔案",
   mod_file_busy: withDetail({ path: "text" }, ({ path }) => `${path} 正由其他程式使用，可能是執行中的遊戲。請結束遊戲後重試`, "模組檔案正由其他程式使用，可能是執行中的遊戲。請結束遊戲後重試"),
-  local_mod_refused: withDetail(
-    { path: "text" },
-    ({ path }) => `無法新增 ${path}：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案`,
-    "無法新增檔案：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案",
+  local_mod_refused: byKind(
+    "reason",
+    {
+      not_jar: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 不是 .jar 檔案`, LOCAL_MOD_REFUSED),
+      unusable_name: withDetail({ file_name: "text" }, ({ file_name }) => `「${file_name}」不是可放入 mods 資料夾的檔名`, LOCAL_MOD_REFUSED),
+      not_file: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 不是檔案`, LOCAL_MOD_REFUSED),
+      empty: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 是空的檔案`, LOCAL_MOD_REFUSED),
+      name_taken: withDetail({ file_name: "text" }, ({ file_name }) => `mods 資料夾中已有 ${file_name}。請先移除該檔案再新增`, LOCAL_MOD_REFUSED),
+      mod_installed: withDetail({ existing: "text" }, ({ existing }) => `實例中已有相同的模組（${existing}）。請先移除該模組再新增`, LOCAL_MOD_REFUSED),
+    },
+    LOCAL_MOD_REFUSED,
   ),
   unsafe_file_name: withDetail({ platform: "text", file_name: "text" }, ({ platform, file_name }) => `${platform} 傳回了不安全的檔名「${file_name}」`, "平台傳回了不安全的檔名"),
   mod_file_unsupported: withDetail(

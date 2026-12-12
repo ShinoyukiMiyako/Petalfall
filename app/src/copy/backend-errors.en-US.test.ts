@@ -112,6 +112,17 @@ describe("同一个码下的几种情形", () => {
     expect(text("invalid_argument", detail)).toBe(sentence);
   });
 
+  it.each([
+    [{ reason: "not_jar", file_name: "sodium.zip" }, "sodium.zip isn't a .jar file."],
+    [{ reason: "unusable_name", file_name: "a:b.jar" }, "“a:b.jar” isn't a file name that can be used in the mods folder."],
+    [{ reason: "not_file", file_name: "folder.jar" }, "folder.jar isn't a file."],
+    [{ reason: "empty", file_name: "sodium.jar" }, "sodium.jar is an empty file."],
+    [{ reason: "name_taken", file_name: "sodium.jar" }, "The mods folder already has sodium.jar. Remove that file before adding this one."],
+    [{ reason: "mod_installed", existing: "sodium-0.6.jar" }, "The instance already has the same mod (sodium-0.6.jar). Remove that mod before adding this one."],
+  ])("本地 jar 加不进实例时说清是哪一种：%o", (detail, sentence) => {
+    expect(text("local_mod_refused", { path: "D:/下载/a.jar", ...detail })).toBe(sentence);
+  });
+
   it("移动、复制、升级的拦截项取自 detail.blocker", () => {
     expect(text("instance_move_blocked", { id: "1.21", blocker: { kind: "insufficient_space", needed: 3 * 1024 ** 3, available: 1024 ** 3 } })).toBe("Not enough space on the target drive: 3.0 GB needed, 1.0 GB available.");
     expect(text("instance_clone_blocked", { id: "1.21", blocker: { kind: "not_ready", reason: "版本 JSON 缺失" } })).toBe("The instance can't be duplicated: it needs to be repaired first.");

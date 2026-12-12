@@ -58,6 +58,17 @@ describe("后端错误的繁体正文", () => {
     expect(text("invalid_argument", detail)).toBe(sentence);
   });
 
+  it.each([
+    [{ reason: "not_jar", file_name: "sodium.zip" }, "sodium.zip 不是 .jar 檔案"],
+    [{ reason: "unusable_name", file_name: "a:b.jar" }, "「a:b.jar」不是可放入 mods 資料夾的檔名"],
+    [{ reason: "not_file", file_name: "folder.jar" }, "folder.jar 不是檔案"],
+    [{ reason: "empty", file_name: "sodium.jar" }, "sodium.jar 是空的檔案"],
+    [{ reason: "name_taken", file_name: "sodium.jar" }, "mods 資料夾中已有 sodium.jar。請先移除該檔案再新增"],
+    [{ reason: "mod_installed", existing: "sodium-0.6.jar" }, "實例中已有相同的模組（sodium-0.6.jar）。請先移除該模組再新增"],
+  ])("本地 jar 加不进实例时说清是哪一种：%o", (detail, sentence) => {
+    expect(text("local_mod_refused", { path: "D:/下载/a.jar", ...detail })).toBe(sentence);
+  });
+
   it("码表里没有的码带上码；文件读写失败按系统错误码取句", () => {
     expect(text("retired_code")).toBe("發生錯誤（retired_code）");
     expect(fileFailureText(["拒绝访问。 (os error 5)"])).toBe("沒有存取檔案的權限");

@@ -171,6 +171,27 @@ pub struct LocalModOutcome {
     pub result: Result<String>,
 }
 
+/// 本地 jar 为什么加不进实例。`Display` 是简体中文的那一句；种类与参数平铺在命令错误的 `detail` 里，别的界面语言
+/// 按它写句子（`app/src/copy/backend-errors.*.ts`）。`file_name` 是要加的文件，`existing` 是实例里已有的那个。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+#[serde(tag = "reason", rename_all = "snake_case")]
+pub enum LocalModRefusal {
+    #[error("{file_name} 不是 .jar 文件")]
+    NotJar { file_name: String },
+    #[error("{file_name} 不是可放入 mods 目录的文件名")]
+    UnusableName { file_name: String },
+    #[error("{file_name} 不是文件")]
+    NotFile { file_name: String },
+    #[error("{file_name} 是空文件")]
+    Empty { file_name: String },
+    /// 启用与停用的同名文件都算。
+    #[error("mods 目录中已有 {file_name}。请先移除该文件再添加")]
+    NameTaken { file_name: String },
+    /// `mod_id` 相同。
+    #[error("实例中已有同一个 Mod（{existing}）。请先移除该 Mod 再添加")]
+    ModInstalled { existing: String },
+}
+
 /// 实例 Mod 列表的一项：磁盘扫描结果 + 卷宗 join 出的来源与图标。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InstanceMod {
@@ -1294,7 +1315,7 @@ fn new_staging_dir(working_dir: &Path) -> PathBuf {
         .join(format!("{}-{:08x}", now_unix(), fastrand::u32(..)))
 }
 
-fn local_refusal(source: &Path, reason: String) -> CoreError {
+fn local_refusal(source: &Path, reason: LocalModRefusal) -> CoreError {
     CoreError::LocalModRefused {
         path: source.to_owned(),
         reason,
@@ -1310,13 +1331,16 @@ fn local_jar_name(source: &Path) -> Result<String> {
     );
     let lowered = name.to_ascii_lowercase();
     let Some(stem) = lowered.strip_suffix(".jar") else {
-        return Err(local_refusal(source, format!("{name} 不是 .jar 文件")));
+        return Err(local_refusal(
+            source,
+            LocalModRefusal::NotJar { file_name: name },
+        ));
     };
     let file_name = format!("{}.jar", &name[..stem.len()]);
     if !is_plain_file_name(&file_name) {
         return Err(local_refusal(
             source,
-            format!("{name} 不是可放入 mods 目录的文件名"),
+            LocalModRefusal::UnusableName { file_name: name },
         ));
     }
     Ok(file_name)
@@ -1338,22 +1362,27 @@ async fn add_local_jar(
             source: err,
         })?;
     if !meta.is_file() {
-        return Err(local_refusal(source, format!("{file_name} 不是文件")));
+        return Err(local_refusal(
+            source,
+            LocalModRefusal::NotFile { file_name },
+        ));
     }
     if meta.len() == 0 {
-        return Err(local_refusal(source, format!("{file_name} 是空文件")));
+        return Err(local_refusal(source, LocalModRefusal::Empty { file_name }));
     }
     if present(mods_dir, &file_name).await? {
         return Err(local_refusal(
             source,
-            format!("mods 目录中已有 {file_name}。请先移除该文件再添加"),
+            LocalModRefusal::NameTaken { file_name },
         ));
     }
     let mod_id = mod_id_of(source).await;
     if let Some(existing) = mod_id.as_ref().and_then(|id| taken.get(id)) {
         return Err(local_refusal(
             source,
-            format!("实例中已有同一个 Mod（{existing}）。请先移除该 Mod 再添加"),
+            LocalModRefusal::ModInstalled {
+                existing: existing.clone(),
+            },
         ));
     }
 
@@ -3428,7 +3457,7 @@ mod tests {
         match &outcome.result {
             Err(CoreError::LocalModRefused { path, reason }) => {
                 assert_eq!(path, &outcome.source, "拒绝原因要指向玩家拖进来的那个文件");
-                reason.clone()
+                reason.to_string()
             }
             other => panic!("{} 应当被拒，实得 {other:?}", outcome.source.display()),
         }
