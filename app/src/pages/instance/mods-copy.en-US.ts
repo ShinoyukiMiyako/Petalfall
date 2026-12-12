@@ -19,7 +19,7 @@ const dependencies = (n: number) => `${n} ${plural(n, "dependency", "dependencie
 // ---------------------------------------------------------------- Mod 管理
 
 export const MODS_COPY = {
-  search: "Search by name, author, or file",
+  search: "Search mods",
   filterLabel: "Filter by status",
   all: "All",
   enabled: "Enabled",
@@ -46,7 +46,7 @@ export const MODS_COPY = {
   colActions: "Actions",
   local: "Local file",
   localUnverifiedTip: "This file doesn't match any file on Modrinth or CurseForge, so its source is unverified",
-  dependencyOf: (name: string) => `Dependency · Added by ${name}`,
+  dependencyOf: (name: string) => `Dependency of ${name}`,
   updateTo: (version: string) => `Update: ${version}`,
   update: "Update",
   updateLabel: (name: string) => `Update ${name}`,
@@ -122,8 +122,8 @@ export const MODS_COPY = {
   removePackNote: "This mod comes from the modpack. If you remove it, the next modpack update will add it back. If you don't want it, disable it instead.",
   batchRemovePackNote: (n: number) =>
     n === 1
-      ? "1 of them comes from the modpack. If you remove it, the next modpack update will add it back. If you don't want it, disable it instead."
-      : `${n} of them come from the modpack. If you remove them, the next modpack update will add them back. If you don't want them, disable them instead.`,
+      ? "1 selected mod comes from the modpack. If you remove it, the next modpack update will add it back. If you don't want it, disable it instead."
+      : `${n} selected mods come from the modpack. If you remove them, the next modpack update will add them back. If you don't want them, disable them instead.`,
 } satisfies Copy<typeof zh.MODS_COPY>;
 
 // ---------------------------------------------------------------- Mod 依赖检查
@@ -192,8 +192,8 @@ export const UPDATE_PREVIEW_COPY = {
   nonePicked: "Select at least one mod",
   packNote: (n: number) =>
     n === 1
-      ? "1 of them comes from the modpack. The next modpack update will switch it back to the modpack's version."
-      : `${n} of them come from the modpack. The next modpack update will switch them back to the modpack's versions.`,
+      ? "1 selected mod comes from the modpack. The next modpack update will switch it back to the modpack's version."
+      : `${n} selected mods come from the modpack. The next modpack update will switch them back to the modpack's versions.`,
 } satisfies Copy<typeof zh.UPDATE_PREVIEW_COPY>;
 
 // ---------------------------------------------------------------- 设置

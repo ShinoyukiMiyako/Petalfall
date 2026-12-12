@@ -158,7 +158,7 @@ export const ROLLBACK_BLOCK_COPY = {
   reverted: "This update has already been rolled back",
   superseded: ({ file_name }) => `${file_name} has been updated again since then. Roll back the later update first`,
   backup_missing: ({ backup }) => `The backup file ${backup} is no longer in the mods folder`,
-  install: "Installations can't be rolled back. Remove the files instead",
+  install: "Installs can't be rolled back. Remove the files",
   remove: "Removals can't be rolled back",
   rollback: "A rollback can't be rolled back",
 } satisfies Copy<typeof zh.ROLLBACK_BLOCK_COPY>;

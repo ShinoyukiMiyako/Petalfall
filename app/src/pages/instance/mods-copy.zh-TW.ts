@@ -8,7 +8,7 @@ import type * as zh from "./mods-copy.zh-CN";
 // ---------------------------------------------------------------- Mod 管理
 
 export const MODS_COPY = {
-  search: "搜尋名稱、作者或檔案名稱",
+  search: "名稱、作者或檔名",
   filterLabel: "依狀態篩選",
   all: "全部",
   enabled: "已啟用",

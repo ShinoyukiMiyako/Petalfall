@@ -1047,7 +1047,7 @@ describe("更新检查晚到时行里不跳", () => {
     const [update] = tagsIn(cell);
     // 截断只靠样式：节点里是全文，读屏照常读全
     expect(textOf(version)).toBe(LONG_FROM);
-    const label = update.querySelector('[class*="updateTagText"]');
+    const label = update.querySelector('[class*="tagText"]');
     if (label === null) throw new Error("标签文字没有包在可截断的那一层里");
     expect(textOf(label)).toBe(`可更新到 ${LONG_TO}`);
     expect(await hoverReason(version)).toBe(LONG_FROM);
@@ -1066,7 +1066,7 @@ describe("更新检查晚到时行里不跳", () => {
     expect(declOf(tagRule, "flex")).toBe("0 1 auto");
     expect(declOf(tagRule, "min-width")).toBe("0");
     for (const banned of ["height", "line-height", "padding-block", "white-space", "overflow-wrap"]) expect(tagRule).not.toMatch(new RegExp(`(?:^|\\s)${banned}:`));
-    const textRule = ruleBody(css, ".updateTagText");
+    const textRule = ruleBody(css, ".tagText");
     expect(declOf(textRule, "min-width")).toBe("0");
     expect(declOf(textRule, "overflow")).toBe("hidden");
     expect(declOf(textRule, "text-overflow")).toBe("ellipsis");

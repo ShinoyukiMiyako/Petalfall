@@ -1121,7 +1121,7 @@ function statusTag(row: ModRow): ReactElement | null {
   return (
     <Tooltip key="status" content={label}>
       <Tag size="sm" tone="accent" icon="sparkle" className={styles.updateTag}>
-        <span className={styles.updateTagText}>{label}</span>
+        <span className={styles.tagText}>{label}</span>
       </Tag>
     </Tooltip>
   );
@@ -1162,10 +1162,13 @@ function modSubTags(row: ModRow, compact: boolean, now: number): ReactElement[] 
     );
   }
   if (row.dependencyOf !== null) {
+    const label = MODS_COPY.dependencyOf(row.dependencyOf);
     marks.push(
-      <Tag key="dependency" size="sm" tone="info" icon="link">
-        {MODS_COPY.dependencyOf(row.dependencyOf)}
-      </Tag>,
+      <Tooltip key="dependency" content={label}>
+        <Tag size="sm" tone="info" icon="link" className={styles.dependencyTag}>
+          <span className={styles.tagText}>{label}</span>
+        </Tag>
+      </Tooltip>,
     );
   }
   if (!compact)
