@@ -26,6 +26,7 @@ import { IconButton } from "../../ui/IconButton";
 import { ProgressBar } from "../../ui/ProgressBar";
 import { SmoothPercent } from "../../ui/SmoothPercent";
 import { useDeleteInstance } from "../instance/delete";
+import { LIBRARY_COPY } from "./copy";
 import styles from "./library.module.css";
 
 /** 底栏上的面：启动视图的种类，整合包没导入完的损坏实例另算一种（按钮完全不同）。 */
@@ -106,7 +107,7 @@ function FaceContent({ view, entry, inst, reimport }: { view: LaunchView; entry:
             <span className={styles.statusHint}>{LAUNCH_COPY.admission(view.admission)}</span>
           ) : (
             entry.hint !== null && (
-              <span className={styles.statusHint} title={entry.hint} aria-label={`${PACK_CHECK_COPY.hintLabel}：${entry.hint}`}>
+              <span className={styles.statusHint} title={entry.hint} aria-label={LIBRARY_COPY.packHint(entry.hint)}>
                 <span className={styles.ellipsis}>{entry.hint}</span>
               </span>
             )
