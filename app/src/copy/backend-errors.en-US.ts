@@ -462,13 +462,13 @@ export const BACKEND_ERROR_TEXT = {
   modpack_export_unsupported: byKind(
     "reason",
     {
-      version_unknown: "The modpack can't be exported because the game version of this instance couldn't be recognized.",
+      version_unknown: "This instance can't be made into a modpack because its game version couldn't be recognized.",
       loader_unsupported: withDetail(
         { loader: "text" },
         ({ loader }) => `The modpack format doesn't support ${loader}. Only Fabric, Quilt, Forge and NeoForge are supported.`,
         "The modpack format only supports Fabric, Quilt, Forge and NeoForge.",
       ),
-      loader_version_unknown: "The modpack can't be exported because the loader version couldn't be recognized.",
+      loader_version_unknown: "This instance can't be made into a modpack because its loader version couldn't be recognized.",
       multiple_loaders: "This instance has more than one loader installed, but a modpack can only include one.",
       incomplete: "The instance isn't fully installed. Repair it before exporting.",
     },

@@ -208,9 +208,12 @@ export interface PublishPreviewDto {
   files: PublishFileDto[];
   saved: PublishOptionsArg | null;
   publisher: PublisherDto | null;
-  /** 此刻无法发布的原因（实例不完整、无法识别版本等）；可发布为 null。 */
+  /** 此刻无法发布的原因（实例不完整、无法识别版本等），已按界面语言写成一句；可发布为 null。 */
   blocked: string | null;
 }
+
+/** 后端给的发布预览：blocked 与命令错误同形状，错误码为 modpack_export_unsupported。 */
+export type PublishPreviewWire = Omit<PublishPreviewDto, "blocked"> & { blocked: { code: string; message: string; detail?: unknown } | null };
 
 export interface PublishOutcomeDto {
   destination: string;
@@ -336,8 +339,8 @@ export const rotatePublisherKey = (
 
 // ---------------------------------------------------------------- 发布工具
 
-export const previewPackPublish = (id: string): Promise<PublishPreviewDto> =>
-  invoke<PublishPreviewDto>("preview_pack_publish", { id });
+export const previewPackPublish = (id: string): Promise<PublishPreviewWire> =>
+  invoke<PublishPreviewWire>("preview_pack_publish", { id });
 
 export const publishPack = (args: PublishPackArgs): Promise<PublishOutcomeDto> =>
   invoke<PublishOutcomeDto>(PUBLISH_PACK_COMMAND, { ...args });

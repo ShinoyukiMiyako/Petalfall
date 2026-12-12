@@ -5,8 +5,9 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { useRef } from "react";
 import { publishStageText } from "../../copy/backend-reasons";
 import { inTauri } from "../../ipc/bridge";
-import { previewPackPublish, type PublishPreviewDto } from "../../ipc/pack-signed";
+import { previewPackPublish as readPreview, type PublishPreviewDto } from "../../ipc/pack-signed";
 import { onCoreEvent as listenCoreEvent, type CoreEvent as RawCoreEvent } from "../../ipc/tasks";
+import { errorRecordText } from "../errors";
 import { invalidate, useResource, type ResourceResult } from "../resource";
 
 export { isCancelled, isIpcError } from "../../ipc/errors";
@@ -18,7 +19,6 @@ export {
   createPublisherKey,
   getPublisherForInstance,
   importPublisherBackup,
-  previewPackPublish,
   publishPack,
   rotatePublisherKey,
 } from "../../ipc/pack-signed";
@@ -61,6 +61,12 @@ export function packPublishPreviewKey(id: string): string {
 
 export function invalidatePackPublishPreview(id: string): void {
   invalidate(packPublishPreviewKey(id));
+}
+
+/** 发布前的预览；无法发布的原因写成当前语言的一句。 */
+export async function previewPackPublish(id: string): Promise<PublishPreviewDto> {
+  const preview = await readPreview(id);
+  return { ...preview, blocked: preview.blocked === null ? null : errorRecordText(preview.blocked) };
 }
 
 /**

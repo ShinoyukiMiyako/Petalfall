@@ -26,6 +26,10 @@ describe("后端错误的繁体正文", () => {
     expect(text("instance_move_blocked", { id: "1.21", blocker: { kind: "insufficient_space", needed: 3 * 1024 ** 3, available: 1024 ** 3 } })).toBe("目標磁碟空間不足：需要 3.0 GB，可用 1.0 GB");
   });
 
+  it("实例写不成整合包：同一句既单独显示，也接在「无法发布」后面", () => {
+    expect(text("modpack_export_unsupported", { id: "a", reason: "version_unknown" })).toBe("無法辨識此實例的遊戲版本，不能寫入整合包");
+  });
+
   it("码表里没有的码带上码；文件读写失败按系统错误码取句", () => {
     expect(text("retired_code")).toBe("發生錯誤（retired_code）");
     expect(fileFailureText(["拒绝访问。 (os error 5)"])).toBe("沒有存取檔案的權限");

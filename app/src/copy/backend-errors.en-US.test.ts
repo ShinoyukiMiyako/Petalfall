@@ -33,6 +33,11 @@ describe("detail 里的参数写进句子", () => {
     expect(text("XstsChildAccount", { xerr: 2148916238 })).toBe("This is a child account. Please have the family organizer add it to a family group first (XErr 2148916238).");
   });
 
+  it("实例写不成整合包：同一句既单独显示，也接在「无法发布」后面", () => {
+    expect(text("modpack_export_unsupported", { id: "a", reason: "version_unknown" })).toBe("This instance can't be made into a modpack because its game version couldn't be recognized.");
+    expect(text("modpack_export_unsupported", { id: "a", reason: "loader_unsupported", loader: "OptiFine" })).toBe("The modpack format doesn't support OptiFine. Only Fabric, Quilt, Forge and NeoForge are supported.");
+  });
+
   it("网络层的失败先说连不上还是等不到，不看别的参数", () => {
     expect(text("download_failed", { status: 503, network: "timeout" })).toBe("Timed out while waiting for the download source.");
     expect(text("network_failed", { url: "https://x.test/feed", network: "connect" })).toBe("Couldn't connect to https://x.test/feed.");

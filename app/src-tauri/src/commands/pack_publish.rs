@@ -87,7 +87,7 @@ pub struct PublishOptionsArg {
 }
 
 /// 打开发布弹窗时的预览数据。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PublishPreviewDto {
     pub instance_id: String,
     pub minecraft: String,
@@ -96,7 +96,8 @@ pub struct PublishPreviewDto {
     pub files: Vec<PublishFileDto>,
     pub saved: Option<PublishOptionsArg>,
     pub publisher: Option<PublisherDto>,
-    pub blocked: Option<String>,
+    /// 此刻无法发布的原因，与命令错误同形状（`modpack_export_unsupported`）；可发布为 null。
+    pub blocked: Option<CommandError>,
 }
 
 /// 发布长任务完成后的产物汇总。
@@ -404,7 +405,7 @@ fn preview_dto(preview: PublishPreview) -> PublishPreviewDto {
             .collect(),
         saved: preview.saved.map(options_to_arg),
         publisher: preview.publisher.map(publisher_dto),
-        blocked: preview.blocked,
+        blocked: preview.blocked.as_ref().map(CommandError::describe),
     }
 }
 
@@ -428,7 +429,7 @@ mod tests {
     use petalfall_base::minisign::generate_key;
     use petalfall_core::pack_signed::publish::PublishFilePreview;
     use petalfall_core::pack_signed::PublisherState;
-    use petalfall_core::{CoreEvent, Petalfall, PetalfallConfig};
+    use petalfall_core::{CoreError, CoreEvent, ExportBlock, Petalfall, PetalfallConfig};
 
     use super::*;
     use crate::commands::error::code;
@@ -714,5 +715,34 @@ mod tests {
         assert_eq!(json["files"][0]["restricted"], true);
         assert_eq!(json["files"][1]["path"], "mods/jei.jar");
         assert_eq!(json["files"][1]["restricted"], false);
+        assert_eq!(json["blocked"], serde_json::Value::Null);
+    }
+
+    /// 无法发布的原因与导出时报的是同一个错误：带错误码、种类与加载器名，前端按界面语言写句子。
+    #[test]
+    fn preview_dto_gives_the_block_as_a_command_error() {
+        let preview = PublishPreview {
+            instance_id: ID.into(),
+            minecraft: "1.21.1".into(),
+            loader: None,
+            entries: Vec::new(),
+            files: Vec::new(),
+            saved: None,
+            publisher: None,
+            blocked: Some(CoreError::ModpackExportUnsupported {
+                id: ID.into(),
+                reason: ExportBlock::LoaderUnsupported,
+                loader: Some("OptiFine".into()),
+            }),
+        };
+        let json = serde_json::to_value(preview_dto(preview)).unwrap();
+        assert_eq!(
+            json["blocked"],
+            json!({
+                "code": "modpack_export_unsupported",
+                "message": "整合包格式不支持 OptiFine，只支持 Fabric、Quilt、Forge、NeoForge",
+                "detail": { "id": ID, "reason": "loader_unsupported", "loader": "OptiFine" },
+            })
+        );
     }
 }
