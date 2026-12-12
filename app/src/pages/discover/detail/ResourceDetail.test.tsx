@@ -287,7 +287,7 @@ describe("资源详情：默认勾选", () => {
     const reloaded = deferred<InstanceMatch[]>();
     await reopenAfterCreating(reloaded);
     expect(checked("新世界")).toBe("false");
-    expect(dialog().textContent).toContain("请勾选右侧的实例后安装");
+    expect(dialog().textContent).toContain("请勾选实例后安装");
 
     await act(async () => {
       reloaded.resolve([match("生存", { best_version: best }), match("新世界", { best_version: best })]);

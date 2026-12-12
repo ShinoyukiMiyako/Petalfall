@@ -291,7 +291,8 @@ export const INSTALL_COPY = {
   viaConnector: "经 Sinytra Connector 运行，可能无法正常工作",
   connectorNote: "将同时安装 Sinytra Connector 与 Forgified Fabric API。出现问题时，请先移除这个 Mod；Connector 环境下的问题请勿报告给 Mod 作者。",
   connectorEol: "Connector 的 1.20.1 版本已停止维护。",
-  footNone: "请勾选右侧的实例后安装",
+  /** 宽窗口里实例列表在右侧，窄窗口里排在介绍下面：不指方位。 */
+  footNone: "请勾选实例后安装",
   footSelected: (instances: number, files: number, bytes: number | null) =>
     bytes === null ? `已选 ${instances} 个实例 · 共 ${files} 个文件待下载` : `已选 ${instances} 个实例 · 共 ${files} 个文件待下载 · 约 ${formatBytes(bytes)}`,
   footCounting: (instances: number) => `已选 ${instances} 个实例 · 正在计算需要下载的文件…`,

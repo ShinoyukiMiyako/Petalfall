@@ -281,7 +281,7 @@ export const INSTALL_COPY = {
   connectorNote:
     "Sinytra Connector and Forgified Fabric API will be installed too. If something goes wrong, remove this mod first. Please don't report problems that occur with Connector to the mod's author.",
   connectorEol: "Connector for 1.20.1 is no longer maintained.",
-  footNone: "To install, select instances on the right",
+  footNone: "To install, select one or more instances",
   footSelected: (selected, fileCount, bytes) =>
     bytes === null
       ? `${instances(selected)} selected · ${files(fileCount)} to download`
