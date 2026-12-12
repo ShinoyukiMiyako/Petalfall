@@ -15,7 +15,7 @@ const listFormat = new Intl.ListFormat("en-US", { type: "conjunction" });
 
 export const JAVA_COPY = {
   title: "Java runtimes",
-  subtitle: "These rules apply to instances whose Java is set to “Automatic”. You can still choose a specific Java for each instance",
+  subtitle: "For instances set to “Automatic”. Each can still use its own Java",
   rescan: "Rescan",
   autoDownload: "Download Java automatically",
   autoDownloadDesc: "Downloads the right version if no matching runtime is found at launch",
@@ -32,7 +32,7 @@ export const JAVA_COPY = {
   users: (n: number, major: number) => `${instances(n)} ${n === 1 ? "needs" : "need"} Java ${major}`,
   noUsers: "No instances need this version",
   pinnedNote:
-    "While the default is fixed to a single Java, instances that need a different major version (for example, 1.12.2 needs Java 8 and 1.21 needs Java 21) will fail to launch unless you choose a Java in their settings.",
+    "With one Java as the default, instances that need another major version (1.12.2 needs Java 8, 1.21 needs Java 21) will fail to launch unless you choose a Java in their settings.",
   pinnedMissing: "Default Java not found, so instances that use the global setting will fail to launch",
   useAuto: "Switch to automatic",
   pickAgain: "Choose again",
@@ -115,15 +115,15 @@ export const ISOLATION_COPY = {
 export const ISOLATION_LEVEL = {
   disabled: {
     label: "No isolation",
-    desc: "All instances share one directory, so mods and config files may interfere with each other (instances with content in mods or saves are still stored separately)",
+    desc: "One shared directory, except for instances with their own mods or saves. Mods and configs may conflict",
   },
   mod_loaders_only: { label: "Modded only", desc: "Each instance with a loader has its own directory. Vanilla instances share one" },
   non_release_only: { label: "Non-release only", desc: "Snapshots and old alpha and beta versions each have their own directory. Release versions share one" },
   mod_loaders_and_non_release: {
     label: "Modded and non-release",
-    desc: "Snapshots and instances with a loader each keep their own worlds, config files, and resource packs. Vanilla release versions share one set",
+    desc: "Snapshots and instances with a loader each have their own directory. Vanilla release versions share one",
   },
-  all: { label: "Full isolation", desc: "Each instance uses its own .minecraft. Instances never affect each other, but this takes up the most space" },
+  all: { label: "Full isolation", desc: "Each instance uses its own .minecraft. Instances never affect each other, but this uses the most space" },
 } satisfies Copy<typeof zh.ISOLATION_LEVEL>;
 
 export const NEW_INSTANCE_COPY = {
@@ -135,7 +135,7 @@ export const NEW_INSTANCE_COPY = {
 
 export const GAME_DIR_COPY = {
   title: "Game directory",
-  subtitle: "Versions, libraries, and shared assets are stored here. Instance worlds are kept separate according to the isolation level",
+  subtitle: "Versions, libraries, and shared assets are stored here. Worlds are separated by isolation level",
   copyPath: "Copy path",
   openFolder: "Open folder",
   change: "Change",
@@ -158,7 +158,7 @@ export const GAME_DIR_COPY = {
 
 export const WORLD_BACKUP_COPY = {
   title: "World backups",
-  subtitle: "Worlds you played are backed up automatically after the game exits. Backups are stored in the game directory and are kept when you delete an instance",
+  subtitle: "Backups are stored in the game directory and are kept when you delete an instance",
   auto: "Automatic backups",
   autoDesc: "Backs up each world played in the session after the game exits",
   keep: "Keep per world",
@@ -174,7 +174,7 @@ export const WORLD_BACKUP_COPY = {
 
 export const HIDDEN_VERSIONS_TEXT = {
   title: "Base versions",
-  subtitle: "Vanilla and loader versions that aren't shown in the Library, mostly installed by modpack imports",
+  subtitle: "Vanilla and loader versions not shown in the Library, mostly from modpack imports",
   summary: (count: number, bytes: number) => `${versions(count)}, ${formatBytes(bytes)} in total`,
   summaryWithUnused: (count: number, bytes: number, unused: number, unusedBytes: number) =>
     `${versions(count)}, ${formatBytes(bytes)} in total, including ${unused} that no instance uses (${formatBytes(unusedBytes)})`,
@@ -213,5 +213,6 @@ export const PLUGINS_COPY = {
   installedTitle: "Installed plugins",
   emptyTitle: "No plugins installed",
   readFailed: "Couldn't read the plugin list",
-  version: (version: string) => `Version ${version}`,
+  // 与来源、发布者指纹同排一行，写全 Version 时指纹排不下
+  version: (version: string) => version,
 } satisfies Copy<typeof zh.PLUGINS_COPY>;

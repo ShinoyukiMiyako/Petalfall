@@ -14,15 +14,15 @@ export const saveFailed = (name: string) => `無法儲存「${name}」`;
 
 export const SECTION_HINT = {
   general: "啟動後行為、語言",
-  download: "來源、速度與代理伺服器",
+  download: "下載來源與速度",
   java: "執行環境與自動選擇",
   game: "記憶體、隔離與目錄",
-  appearance: "明暗、強調色、花瓣、動畫",
-  plugins: "第三方外掛與開發人員模式",
+  appearance: "明暗、強調色、動畫",
+  plugins: "外掛與開發人員模式",
 } satisfies Copy<typeof zh.SECTION_HINT>;
 
 export const aboutHint = (version: string) => `版本 ${version}`;
-export const aboutUpdateHint = (version: string) => `有新版本 ${version}`;
+export const aboutUpdateHint = (version: string) => `新版 ${version}`;
 export const aboutSwitchHint = (target: UpdateInfo["channel"]) => `等待切換至${updateChannelLabel(target)}`;
 export const UPDATE_DOT_LABEL = "有可用的更新";
 export const aboutNavLabel = (section: string, dot: string) => `${section}，${dot}`;

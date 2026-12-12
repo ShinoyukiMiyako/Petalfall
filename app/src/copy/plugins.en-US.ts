@@ -4,7 +4,8 @@ import type { Copy } from "../lib/i18n";
 import { APP_NAME_EN } from "../lib/app-info";
 import type * as zh from "./plugins.zh-CN";
 
-const SCREENED_RUN_COMMAND = "This text mentions running a command. Don't follow third-party prompts to run commands or paste anything into the Run dialog.";
+// 这两句也用在右下角通知里，正文只有三行、每行约 35 个字符
+const SCREENED_RUN_COMMAND = "This text mentions running a command. Don't run or paste commands from third parties.";
 
 export const PLUGIN_COPY = {
   thirdParty: "Third-party",
@@ -12,7 +13,7 @@ export const PLUGIN_COPY = {
   urlConfirmTitle: (name: string) => `Open the link from plugin “${name}”?`,
   urlConfirmBody: "This address will open in your browser:",
   urlConfirmAction: "Open",
-  screenedDeviceCode: "This text was hidden because it may be trying to get you to enter a Microsoft sign-in code. Don't enter codes that someone else gives you.",
+  screenedDeviceCode: "Text hidden. It may ask for a Microsoft sign-in code. Don't enter codes from anyone else.",
   screenedRunCommand: SCREENED_RUN_COMMAND,
   screenedRunCommandNotice: (text: string) => `${SCREENED_RUN_COMMAND} ${text}`,
   installWarning: `Plugins can't read your signed-in accounts through ${APP_NAME_EN}. Don't enter passwords in any plugin, and don't follow a plugin's prompts to enter codes or run commands elsewhere.`,

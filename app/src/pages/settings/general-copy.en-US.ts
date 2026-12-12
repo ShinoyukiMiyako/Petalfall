@@ -12,19 +12,19 @@ export const settingsSubtitle = (section: string) => `${section} · Changes appl
 
 export const saveFailed = (name: string) => `Couldn't save “${name}”`;
 
-// 导航里这一行窄的时候只有 124 像素宽，放不下就截断：写短
+// 导航里这一行默认窗口下只有 122 像素宽，亮着提示点时 104 像素，放不下就截断：写短
 export const SECTION_HINT = {
   general: "Launch and language",
   download: "Sources, speed, proxy",
   java: "Runtimes, auto-select",
-  game: "Memory, isolation, folders",
-  appearance: "Theme, color, petals, motion",
-  plugins: "Plugins, developer mode",
+  game: "Memory and folders",
+  appearance: "Theme, color, motion",
+  plugins: "Third-party plugins",
 } satisfies Copy<typeof zh.SECTION_HINT>;
 
 export const aboutHint = (version: string) => `Version ${version}`;
-export const aboutUpdateHint = (version: string) => `${version} available`;
-export const aboutSwitchHint = (target: UpdateInfo["channel"]) => `Ready to switch to ${updateChannelLabel(target)}`;
+export const aboutUpdateHint = (version: string) => `New ${version}`;
+export const aboutSwitchHint = (target: UpdateInfo["channel"]) => `${updateChannelLabel(target)} is ready`;
 export const UPDATE_DOT_LABEL = "Update available";
 export const aboutNavLabel = (section: string, dot: string) => `${section}, ${dot}`;
 
@@ -73,7 +73,7 @@ export const AFTER_LAUNCH = {
   minimize: { label: "Minimize", desc: "Minimizes to the taskbar once the game process starts, and restores the window after the game exits" },
   close: {
     label: `Close ${APP_NAME_EN}`,
-    desc: `${APP_NAME_EN} exits after the game starts. Open ${APP_NAME_EN} again before the game ends to reconnect to the session. Otherwise, no playtime or crash diagnosis is recorded for it`,
+    desc: `${APP_NAME_EN} exits after the game starts. Reopen it before the game ends to reconnect. Otherwise, no playtime or crash diagnosis is recorded`,
   },
 } satisfies Copy<typeof zh.AFTER_LAUNCH>;
 
@@ -111,7 +111,7 @@ export const SOURCE_TEXT = {
 
 export const PROXY_COPY = {
   title: "Proxy",
-  subtitle: `Used for downloads, sign-in, content search, and ${APP_NAME_EN} updates. The game's own connections aren't affected`,
+  subtitle: `Used for downloads, sign-in, content search, and updates. The game's own connections aren't affected`,
   mode: "Proxy mode",
   server: "Proxy server",
   host: "Proxy host",

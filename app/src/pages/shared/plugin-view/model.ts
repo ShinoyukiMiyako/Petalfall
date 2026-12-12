@@ -73,7 +73,9 @@ const DISABLED_REASONS: ReadonlySet<string> = new Set<PluginDisabledReason>(["cr
 
 /** 插件卡画不出界面的原因。 */
 export type PanelFailure =
-  | { kind: "call"; failure: PluginCallFailure; message?: string }
+  /** 脚本异常不带正文：正文来自插件代码，不显示。 */
+  | { kind: "call"; failure: "exception" }
+  | { kind: "call"; failure: Exclude<PluginCallFailure, "exception">; message: string }
   | { kind: "invalid_view"; reason: string }
   /** reason 为 null：用户自己关掉的，或没有单独说明的停用原因（关掉开发者模式、本版本不认识的原因）。 */
   | { kind: "disabled"; reason: PluginDisabledReason | null }

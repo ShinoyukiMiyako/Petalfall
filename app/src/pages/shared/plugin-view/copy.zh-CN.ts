@@ -17,6 +17,8 @@ export const PLUGIN_VIEW_COPY = {
   } satisfies Record<PluginCallFailure, string>,
   /** 插件脚本抛异常时给用户的固定说明：不原样展示插件脚本抛出的异常正文。 */
   exceptionBody: "详细信息已记录到插件日志。",
+  /** 超时、内存超限、意外终止与取消：后端给的原因是一句简体中文，原样显示；其他语言的那一句与标题重复，改为指向插件日志。 */
+  callFailedBody: (message: string) => message,
   invalidView: "插件给出的界面无效",
   /** 后端给的原因是一句简体中文，原样显示；其他语言改为指向插件日志。 */
   invalidViewBody: (reason: string) => reason,

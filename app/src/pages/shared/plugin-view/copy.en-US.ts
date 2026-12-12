@@ -17,6 +17,8 @@ export const PLUGIN_VIEW_COPY = {
     cancelled: "The plugin call was canceled",
   },
   exceptionBody: DETAILS_IN_LOG,
+  // 译过的后端原因与标题是同一句话
+  callFailedBody: (_message: string) => DETAILS_IN_LOG,
   invalidView: "The plugin provided an invalid interface",
   // 原因只有简体中文的一句，同一句已写进插件日志
   invalidViewBody: (_reason: string) => DETAILS_IN_LOG,

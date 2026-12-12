@@ -53,7 +53,7 @@ describe("英文界面的设置页文案", () => {
 
   it("拼接处用半角标点", () => {
     expect(saveFailed("Proxy")).toBe("Couldn't save “Proxy”");
-    expect(aboutNavLabel("About", aboutSwitchHint("beta"))).toBe(`About, Ready to switch to ${updateChannelLabel("beta")}`);
+    expect(aboutNavLabel("About", aboutSwitchHint("beta"))).toBe(`About, ${updateChannelLabel("beta")} is ready`);
     expect(ABOUT_COPY.infoText({ name: APP_NAME_EN, version: "1.0.0", channel: "Stable", built: "Oct 30, 2026", license: "AGPL-3.0-only", assetLicense: "CC BY-NC-ND 4.0", source: "https://example.org/repo" })).toBe(
       [`${APP_NAME_EN} 1.0.0`, "Release channel: Stable", "Build date: Oct 30, 2026", "License: AGPL-3.0-only", "Asset license: CC BY-NC-ND 4.0", "Source code: https://example.org/repo"].join("\n"),
     );
