@@ -82,7 +82,7 @@ export function SignedPreviewBody({ preview, showSigner = true }: SignedPreviewB
         )}
         {preview.pack.homepage !== null && preview.pack.homepage.trim() !== "" && (
           <div className={styles.packText}>
-            <span>{SUBSCRIBE_SIGNED_COPY.homepageLabel}：</span>
+            <span>{SUBSCRIBE_SIGNED_COPY.homepagePrefix}</span>
             <ThirdPartyText text={preview.pack.homepage} field="path" className={styles.monoMuted} />
           </div>
         )}
@@ -96,7 +96,7 @@ export function SignedPreviewBody({ preview, showSigner = true }: SignedPreviewB
               {preview.signer.fingerprint}
             </span>
             <span className={styles.monoMuted}>
-              {SUBSCRIBE_SIGNED_COPY.manifestUrlLabel}：
+              {SUBSCRIBE_SIGNED_COPY.manifestUrlPrefix}
               <ThirdPartyText text={preview.manifest_url} field="path" className={styles.monoMuted} />
             </span>
           </div>
@@ -141,9 +141,7 @@ export function SignedPreviewBody({ preview, showSigner = true }: SignedPreviewB
       <section className={styles.section}>
         <h3 className={styles.sectionTitle}>{SUBSCRIBE_SIGNED_COPY.environmentSection}</h3>
         <div className={styles.infoBox}>
-          <span className={styles.packText}>
-            {SUBSCRIBE_SIGNED_COPY.gameLabel}：{preview.minecraft} · {summary.loaderLabel}
-          </span>
+          <span className={styles.packText}>{SUBSCRIBE_SIGNED_COPY.gameAndLoader(preview.minecraft, summary.loaderLabel)}</span>
           {summary.hasRecommendation && (
             <span className={styles.tags}>
               {preview.recommended.memory_mb !== null && (

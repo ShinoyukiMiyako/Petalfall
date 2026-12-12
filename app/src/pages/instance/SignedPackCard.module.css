@@ -51,6 +51,11 @@
   white-space: nowrap;
 }
 
+/* 版本号后面的第几版，与版本号同在一行 */
+.serial {
+  margin-left: var(--sk-space-6);
+}
+
 .mono {
   min-width: 0;
   overflow: hidden;
