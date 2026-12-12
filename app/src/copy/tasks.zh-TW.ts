@@ -101,7 +101,7 @@ export const INSTALL_PHASE_LABEL = {
   libraries: "下載遊戲主程式與程式庫",
   assets: "下載資源檔案",
   natives: "解壓縮原生程式庫",
-  loader_queue: "等待前一個 Forge / NeoForge 安裝完成",
+  loader_queue: "等待前一個安裝完成",
   java: "準備 Java",
   loader_installer: "下載載入器安裝程式",
   loader_libraries: "下載載入器的程式庫",
