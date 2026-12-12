@@ -38,7 +38,7 @@ import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { TextInput } from "../../ui/TextInput";
 import { WarnNote } from "../../ui/WarnNote";
-import { CREATE_COPY, LOADER_DESCRIPTION, RELEASE_TYPE_LABEL } from "./copy";
+import { CREATE_COPY, LOADER_DESCRIPTION, RELEASE_TYPE_LABEL, starterMissingLines } from "./copy";
 import styles from "./create.module.css";
 import {
   confirmJava,
@@ -853,7 +853,7 @@ export function StarterOptions({ loader, mcVersion, template, templateBlock, sta
             <>
               {performanceNames.length > 0 && <span className={styles.optionLine}>{s.names(performanceNames)}</span>}
               {performance !== null &&
-                s.missing(performance.missing, mcVersion).map((line) => (
+                starterMissingLines(performance.missing, mcVersion).map((line) => (
                   <span key={line} className={styles.optionWarn}>
                     {line}
                   </span>
@@ -926,8 +926,7 @@ function PinnedJavaNote({ java }: { java: PinnedJava }) {
   const effect = java.kind === "pinnedMissing" ? c.pinnedGone : java.pinned < java.required ? c.pinnedLower(java.pinned) : c.pinnedHigher(java.pinned);
   return (
     <Callout tone="warn" icon="alert">
-      {effect}
-      {java.requiredInstalled ? c.pinnedFix(java.required) : c.pinnedFixDownload(java.required)}
+      {c.pinnedNote(effect, java.requiredInstalled ? c.pinnedFix(java.required) : c.pinnedFixDownload(java.required))}
     </Callout>
   );
 }
