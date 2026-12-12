@@ -535,6 +535,7 @@ function TargetItem({ row, checked, onToggle }: { row: TargetRow; checked: boole
   const label = INSTALL_COPY.verdict[verdict.kind];
   return (
     <ListRow
+      className={styles.target}
       title={instance.name}
       meta={
         verdict.reason === null ? (

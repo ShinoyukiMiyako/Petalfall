@@ -403,6 +403,26 @@
   min-width: 0;
 }
 
+/* 提醒的三个子元素依次是图标、正文、按钮。英文与繁体的正文比简体长，窄栏里两行装不下，
+   排在标题后面的失败原因会整条看不到：按实际行数显示 */
+.notice:lang(en) > :nth-child(2),
+.notice:lang(zh-TW) > :nth-child(2) {
+  display: block;
+}
+
+/* 英文带着按钮时正文只剩一行三四个词：栏宽不够就把按钮换到正文下面靠右 */
+.notice:lang(en) {
+  flex-wrap: wrap;
+}
+
+.notice:lang(en) > :nth-child(2) {
+  flex-basis: 180px;
+}
+
+.notice:lang(en) > :nth-child(3) {
+  margin-inline-start: auto;
+}
+
 .errorTitle {
   display: block;
   font-weight: var(--sk-w-medium);
@@ -435,6 +455,20 @@
 
 .targetReason[data-tone="warn"] {
   color: var(--sk-warn);
+}
+
+/* 英文的原因一行只放得下开头两三个词：折到三行，更长的照旧悬停看全文。行随文字变高时上下留出边距 */
+.targetReason:lang(en) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.target:lang(en) > * {
+  padding-block: var(--sk-space-6);
 }
 
 .worldRow {
