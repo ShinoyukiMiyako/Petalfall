@@ -37,7 +37,7 @@ export const PACK_SOURCE_COPY = {
   platformMalwareTitle: "The platform has flagged the current version as malicious",
   platformMalwareBody: platformMalwareText,
   platformMalwareLaunched:
-    "If the game has been launched with this version, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and scan this computer with antivirus software.",
+    "If the game has been launched with this version, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and run an antivirus scan of this computer.",
 } satisfies Copy<typeof zh.PACK_SOURCE_COPY>;
 
 export const PACK_UPDATE_BLOCKED_COPY = {

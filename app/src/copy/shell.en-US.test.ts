@@ -25,7 +25,7 @@ describe("英文界面的外壳文案", () => {
     const items = [copy.item(copy.fields["appearance.mode"], "dusk"), copy.item(copy.fields.language, "")];
     expect(copy.title(1)).toBe("1 setting is using its default for now");
     expect(copy.title(2)).toBe("2 settings are using their defaults for now");
-    expect(copy.body(items)).toBe("This version doesn't recognize the saved values: Theme “dusk”, Interface language (empty)");
+    expect(copy.body(items)).toBe("This version doesn't recognize the saved values: Theme “dusk”, Language (empty)");
   });
 
   it("使用须知页写明正文只有简体中文", () => {

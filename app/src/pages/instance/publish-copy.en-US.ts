@@ -12,7 +12,7 @@ export const PUBLISH_MENU_COPY = {
 
 export const PUBLISH_LOCK_REASON = {
   placeholder: "Can't publish until the new instance finishes installing",
-  installing: "Can't publish while an install task is writing to this instance's folder",
+  installing: "Can't publish while an installation is writing to this instance's folder",
   renaming: "Can't publish while this instance is being renamed",
   deleting: "This instance is being deleted",
   moving: "Can't publish while this instance is being moved to another game directory",
@@ -57,7 +57,7 @@ export const PUBLISH_COPY = {
     packIdLockedHint: "Tied to the current signing key. To use a different ID, create a new signing key",
     nameLabel: "Modpack name",
     namePlaceholder: "e.g. Lotus Survival",
-    versionLabel: "Version",
+    versionLabel: "Version number",
     versionPlaceholder: "e.g. 1.2.0",
     summaryLabel: "Summary",
     summaryPlaceholder: "Shown to players when they confirm the subscription. Leave blank to hide it",
@@ -107,8 +107,8 @@ export const PUBLISH_COPY = {
     noIncludedFiles: "Nothing selected above contains any files.",
     entries: {
       mods: "Mods (mods)",
-      config: "Config (config)",
-      defaultconfigs: "Default config (defaultconfigs)",
+      config: "Config files (config)",
+      defaultconfigs: "Default config files (defaultconfigs)",
       kubejs: "KubeJS (kubejs)",
       scripts: "Scripts (scripts)",
       resourcepacks: "Resource packs (resourcepacks)",
@@ -300,8 +300,8 @@ export const PUBLISH_COPY = {
     importBackupFailed: (reason) => `Couldn't import the backup file: ${reason}`,
     rotateKeyFailed: (reason) => `Couldn't replace the signing key: ${reason}`,
     publishFailed: (reason) => `Couldn't publish the modpack: ${reason}`,
-    pickFileFailed: "Couldn't choose a file",
-    pickFolderFailed: "Couldn't choose a folder",
+    pickFileFailed: "Couldn't open the file picker",
+    pickFolderFailed: "Couldn't open the folder picker",
     openFolderFailed: "Couldn't open the output folder",
   },
 } satisfies Copy<typeof zh.PUBLISH_COPY>;

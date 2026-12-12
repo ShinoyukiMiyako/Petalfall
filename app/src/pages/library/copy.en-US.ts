@@ -73,7 +73,7 @@ export const LIBRARY_COPY = {
   createTileTitle: "New instance",
   createTileBody: "Choose a version, loader, and cover. New instances are pinned to the sidebar automatically",
 
-  emptyTitle: "Your library is empty",
+  emptyTitle: "The Library is empty",
   emptyBody: "Create an instance by choosing a version, loader, and cover, or import a modpack from Discover as an instance.",
   emptyAction: "Import a modpack from Discover",
 

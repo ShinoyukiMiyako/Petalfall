@@ -317,7 +317,7 @@ export const MODPACK_COPY = {
     n === 1
       ? `There's already 1 instance from this modpack (“${first}”). Installing again will create a separate new instance.`
       : `There are already ${n} instances from this modpack, including “${first}”. Installing again will create a separate new instance.`,
-  overrides: (n, bytes) => `${files(n)} bundled with the modpack · ${formatBytes(bytes)}`,
+  overrides: (n, bytes) => `${files(n)} included in the modpack · ${formatBytes(bytes)}`,
   memory: "Memory uses the global setting",
   memoryAuto: "Memory uses the global setting, sized for a large modpack",
   pin: (next, limit) => `Will be pinned to the sidebar automatically (${next}/${limit})`,
@@ -339,7 +339,7 @@ export const MODPACK_COPY = {
   retry: "Retry",
   install: "Install as new instance",
   viewBlocked: "View these files",
-  bundledJars: (n) => `${count(n, "JAR", "JARs")} bundled with the modpack, not verified by the platform`,
+  bundledJars: (n) => `${count(n, "JAR", "JARs")} included in the modpack, not verified by the platform`,
   viewBundledJars: "View",
 } satisfies Copy<typeof zh.MODPACK_COPY>;
 
@@ -351,7 +351,7 @@ export const IMPORT_COPY = {
   pickFailed: "Couldn't open the file picker",
   pathCaption: "Or enter the full path of the file",
   pathLabel: "Full path of the modpack file",
-  pathPlaceholder: "For example, D:\\Downloads\\pack.mrpack",
+  pathPlaceholder: "e.g. D:\\Downloads\\pack.mrpack",
   read: "Load",
   reading: (file) => `Reading ${file}…`,
   versionReadonly: (version) => (version === null ? "The modpack doesn't list a version number" : `Version ${version}`),
@@ -369,13 +369,13 @@ export const IMPORT_COPY = {
   modsTitle: (n) => `Mods in the modpack · ${n}`,
   modsLabel: "Mods in the modpack",
   extrasTitle: "Other optional files",
-  tagBundled: "Bundled",
+  tagBundled: "Included",
   tagBlocked: "Manual download",
   tagFound: "Found",
   tagOptional: "Optional",
   optionalLabel: (file) => `Install ${file}`,
-  bundledJarsTitle: (n) => `JARs bundled with the modpack · ${n}`,
-  bundledJarsLabel: "JARs bundled with the modpack",
+  bundledJarsTitle: (n) => `JARs included in the modpack · ${n}`,
+  bundledJarsLabel: "JARs included in the modpack",
   bundledJarsNote: "These files come with the modpack and haven't been verified by Modrinth or CurseForge.",
   bundledJarSize: (bytes) => formatBytes(bytes),
   tagNotLoaded: "Not in the mods folder",
@@ -399,7 +399,7 @@ export const BLOCKED_COPY = {
       ? "The author of this file doesn't allow launchers to download it directly. Please download it from the CurseForge website. It will be detected automatically once it's saved to the system's Downloads folder."
       : `The authors of these ${n} files don't allow launchers to download them directly. Please download them from the CurseForge website. They will be detected automatically once they're saved to the system's Downloads folder.`,
   restrictedSetting: {
-    off: (section, setting) => `After “${setting}” is turned on in Settings → ${section}, ${APP_NAME_EN} will try a direct download first when you install or import again.`,
+    off: (section, setting) => `After “${setting}” is turned on in Settings > ${section}, ${APP_NAME_EN} will try a direct download first when you install or import again.`,
     on: {
       failed: (setting) => `“${setting}” is on. This list only includes files that ${APP_NAME_EN} can't download directly. If the list was created before this setting was turned on, choose “Install again” to try once more.`,
       import: (setting) => `“${setting}” is on, but ${APP_NAME_EN} can't download the files on this list directly either, so they still need to be downloaded manually.`,

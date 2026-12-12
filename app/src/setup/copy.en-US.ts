@@ -176,7 +176,7 @@ export const SETUP_COPY: SetupCopy = {
   },
   legal: {
     title: "License and source",
-    freeSoftware: `${APP_NAME_EN}'s program code is free software. You may redistribute and modify it under ${APP_LICENSE} and its additional terms. It is provided as is, with no warranty.`,
+    freeSoftware: `${APP_NAME_EN}'s program code is free software. You may redistribute and modify it under ${APP_LICENSE} and its additional terms. The program code is provided as is, with no warranty.`,
     documents: "License texts",
     licenseHeading: "Full license",
     englishOnly: "The full license is available in English only",

@@ -56,7 +56,7 @@ export const MODPACK_CARD_COPY = {
   },
   takenDownBody: TAKEN_DOWN_BODY,
   takenDownLaunched:
-    "If the game has been launched with this version, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and scan this computer with antivirus software.",
+    "If the game has been launched with this version, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and run an antivirus scan of this computer.",
   openAccountPage: "Open Microsoft account page",
   contentChangedTitle: "The current version was changed after release",
   unfinishedTitle: { update: "The modpack update didn't finish", rollback: "The modpack rollback didn't finish", unknown: "The modpack update didn't finish" },

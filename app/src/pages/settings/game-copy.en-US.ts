@@ -153,7 +153,7 @@ export const GAME_DIR_COPY = {
   removeFailed: "Couldn't remove the folder",
   pickFailed: "Couldn't open the folder picker",
   dirsFailed: "Couldn't read the list of game directories",
-  discoverFailed: "Couldn't search for folders from other launchers",
+  discoverFailed: "Couldn't look for folders from other launchers",
 } satisfies Copy<typeof zh.GAME_DIR_COPY>;
 
 export const WORLD_BACKUP_COPY = {

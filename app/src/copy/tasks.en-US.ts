@@ -126,7 +126,7 @@ export const INSTALL_PHASE_LABEL = {
   modpack_download: "Downloading the modpack",
   modpack_read: "Reading the modpack",
   modpack_files: "Getting mods and other files",
-  modpack_overrides: "Extracting bundled files",
+  modpack_overrides: "Extracting files included in the modpack",
   move_dependencies: "Adding missing shared game files",
   move_copy: "Copying the instance and its world backups",
   move_verify: "Verifying the copied files",
@@ -203,7 +203,7 @@ export const MOVE_BLOCKER = {
     bases.length === 1
       ? `The target game directory already has a version with the same name but different contents: ${bases[0]}. The version this instance depends on can't be placed there`
       : `The target game directory already has versions with the same names but different contents: ${joined(bases)}. The versions this instance depends on can't be placed there`,
-  insufficient_space: (needed, available) => `Not enough space on the target disk: ${needed} needed, ${available} free`,
+  insufficient_space: (needed, available) => `Not enough space on the target drive: ${needed} needed, ${available} free`,
   pending: `The last move of this instance was interrupted and hasn't been finished. Reopen ${APP_NAME_EN} while both game directories are accessible to finish it automatically`,
   source_changed: "The current game directory has changed. Switch back to the one this move was started in, then retry",
 } satisfies Copy<typeof zh.MOVE_BLOCKER>;

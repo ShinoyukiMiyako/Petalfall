@@ -94,7 +94,7 @@ export const DOWNLOAD_COPY = {
   concurrencyValue: (n: number) => (n === 1 ? "1 file" : `${n} files`),
   tasks: "Downloads",
   tasksBusy: (n: number) => (n === 1 ? "1 task in the queue" : `${n} tasks in the queue`),
-  tasksIdle: "No tasks in the queue",
+  tasksIdle: "Nothing in the queue",
   viewTasks: "View tasks",
   curseforgeTitle: "CurseForge",
   restricted: "Download restricted CurseForge files automatically",
@@ -253,6 +253,6 @@ export const ABOUT_COPY = {
   assetsNotice: `The app icon, the pixel petal mark, and the other art assets listed in the asset license are licensed separately under ${ASSET_LICENSE}: you may share them unmodified for non-commercial purposes with attribution, but may not use them commercially or share modified versions.`,
   // 受保护的名称有中英两个；中文名不写进英文界面，只点到有它
   brandNotice: `No trademark rights are granted in the “${APP_NAME_EN}” name, its Chinese name, or the logo. If you give others a build of a modified version, use a name and icon that can't be confused with them, and state that the version doesn't come from the original author.`,
-  disclaimer: `Minecraft is a trademark of Mojang Studios. Vanilla artwork such as instance icons, skins, and the panorama is read from the game files on this computer and isn't distributed with ${APP_NAME_EN}. Information and files for mods and modpacks come from Modrinth and CurseForge. ${APP_NAME_EN} is a community open source project, not affiliated with Mojang Studios or Microsoft.`,
+  disclaimer: `Minecraft is a trademark of Mojang Studios. Vanilla artwork such as instance icons, skins, and the panorama is read from the game files on this computer and isn't distributed with ${APP_NAME_EN}. Information and files for mods and modpacks come from Modrinth and CurseForge. ${APP_NAME_EN} is a community open-source project, not affiliated with Mojang Studios or Microsoft.`,
   infoFailed: "Couldn't read the version information",
 } satisfies Copy<typeof zh.ABOUT_COPY>;

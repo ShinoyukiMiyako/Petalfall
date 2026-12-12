@@ -67,7 +67,7 @@ export const AUTHLIB_COPY = {
   serverLabel: "Authentication server address",
   serverPlaceholder: (url: string) => `e.g. ${url}`,
   preset: "LittleSkin",
-  httpWarning: "This address doesn't use https, so your password will be sent in plain text",
+  httpWarning: "This address doesn't use HTTPS, so your password will be sent in plain text",
   next: "Next",
   unreachable: { title: "Couldn't connect to this address", body: "Check that the address is correct, or try again later." },
   notYggdrasil: {

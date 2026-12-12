@@ -166,7 +166,7 @@ export const DEV_TOOLS_COPY = {
   loadFolderDesc: "Load an unpacked plugin folder without verifying signatures. Changed files reload automatically before the next call",
   pickFolder: "Choose folder",
   pickFolderTitle: "Choose a plugin folder",
-  pickFailed: "Couldn't open the selection dialog",
+  pickFailed: "Couldn't open the file or folder picker",
   log: "Plugin log",
   logDesc: "Output from the plugin, plus records of errors, failed network requests, and exceeded call limits",
   logPlugin: "Show log for plugin",

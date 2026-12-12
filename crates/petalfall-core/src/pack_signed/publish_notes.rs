@@ -133,7 +133,7 @@ fn english(facts: GuideFacts<'_>) -> String {
          Upload order (follow these steps in order):\n\
          {files_step}\
          2. Once you've confirmed that all the files can be accessed, upload manifest.json and manifest.json.minisig last, replacing the previous manifest and signature.\n\
-         3. Send the subscription link below to your players. It's also saved in “{link_file}”. To subscribe, players open the Library in {APP_NAME_EN}, choose Subscribe to modpack and paste the link, or drag the link into the {APP_NAME_EN} window:\n\
+         3. Send the subscription link below to your players. It's also saved in “{link_file}”. To subscribe, players open the Library in {APP_NAME_EN}, choose “Subscribe to modpack”, and paste the link, or drag the link into the {APP_NAME_EN} window:\n\
          {link}\n\
          \n\
          Keys and backups:\n\
@@ -240,7 +240,7 @@ mod tests {
                  Upload order (follow these steps in order):\n\
                  1. First upload the whole files/ folder, found next to this file, to your self-hosted file storage (https://files.example.org/).\n   This release adds 3 new self-hosted files. You can skip files that are already there under the same hash name. Keep the files from earlier versions, so that players who haven't updated yet aren't affected.\n\
                  2. Once you've confirmed that all the files can be accessed, upload manifest.json and manifest.json.minisig last, replacing the previous manifest and signature.\n\
-                 3. Send the subscription link below to your players. It's also saved in “Subscription link.txt”. To subscribe, players open the Library in Petalfall, choose Subscribe to modpack and paste the link, or drag the link into the Petalfall window:\n\
+                 3. Send the subscription link below to your players. It's also saved in “Subscription link.txt”. To subscribe, players open the Library in Petalfall, choose “Subscribe to modpack”, and paste the link, or drag the link into the Petalfall window:\n\
                  {LINK}\n\
                  \n\
                  Keys and backups:\n\

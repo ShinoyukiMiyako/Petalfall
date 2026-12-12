@@ -199,7 +199,7 @@ export const UPDATE_PREVIEW_COPY = {
 // ---------------------------------------------------------------- 设置
 
 export const SETTINGS_COPY = {
-  runningNote: "The game is running. Changes made here will take effect the next time it launches.",
+  runningNote: "The game is running. Changes made here take effect at next launch.",
 
   appearanceTitle: "Appearance",
   appearanceSubtitle: "The background and cover block of the instance card",
@@ -219,10 +219,10 @@ export const SETTINGS_COPY = {
   changeImage: "Change image",
   removeImage: "Remove image",
   block: "Cover block",
-  blockNote: "Shown on the right side of the card, in the sidebar, and in the library.",
+  blockNote: "Shown on the right side of the card, in the sidebar, and in the Library.",
   blockImage: "Custom image",
   pickBlock: "Choose block",
-  pickImageFailed: "Couldn't open the dialog for choosing an image",
+  pickImageFailed: "Couldn't open the image picker",
 
   memoryTitle: "Memory",
   memorySubtitle: "The maximum memory allocated to the Java virtual machine",
@@ -273,7 +273,7 @@ export const SETTINGS_COPY = {
   jvmSubtitle: `Added after ${APP_NAME_EN}'s default arguments. Changes are rarely needed`,
   unsaved: "Unsaved",
   jvmInput: "JVM arguments",
-  jvmPlaceholder: "For example, -XX:+UseG1GC -XX:MaxGCPauseMillis=50",
+  jvmPlaceholder: "e.g. -XX:+UseG1GC -XX:MaxGCPauseMillis=50",
   needsJava: (major: number) => `Requires Java ${major}`,
   heapOverride: "-Xmx and -Xms here override the memory setting above",
   saveHint: "Ctrl + Enter to save",
@@ -304,7 +304,7 @@ export const SETTINGS_COPY = {
 
   manageTitle: "Manage instance",
   nameTitle: "Instance name",
-  nameNote: "Shown in the sidebar, the library, and the launch capsule. It's also the name of the instance folder.",
+  nameNote: "Shown in the sidebar, the Library, and the launch capsule. It's also the name of the instance folder.",
   rename: "Rename",
   pinTitle: "Pin to sidebar",
   pinNote: "Keeps the instance in the sidebar as an isometric block, so you can open it with one click.",

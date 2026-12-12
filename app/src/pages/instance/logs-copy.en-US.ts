@@ -28,7 +28,7 @@ export const LOGS_COPY = {
   emptyTitle: "No log yet",
   emptyBody: "Once the game starts, its output appears here in real time. The full log is kept after the game exits.",
   noOutputTitle: "No output was recorded for this session",
-  noOutputBody: `${APP_NAME_EN} exited partway through this session, so the output after that wasn't recorded here. The game's own logs are in the logs folder.`,
+  noOutputBody: `${APP_NAME_EN} was closed partway through this session, so the output after that wasn't recorded here. The game's own logs are in the logs folder.`,
   error: "Couldn't read the last launch log",
   retry: "Retry",
 

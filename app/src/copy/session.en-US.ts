@@ -146,15 +146,15 @@ export const FAILURE_TOAST_LABEL = {
 export const LAUNCH_FAILURE = {
   java_missing: {
     title: (major: number) => `Java ${major} not found`,
-    body: (mcVersion: string, major: number) => `Minecraft ${mcVersion} requires Java ${major}, and automatic downloads are turned off.`,
+    body: (mcVersion: string, major: number) => `Minecraft ${mcVersion} requires Java ${major}, and automatic downloads are off.`,
   },
   java_pinned_missing: {
-    global: { title: "Default Java not found", body: (path: string) => `Couldn't find the default Java selected in Settings: ${path}.` },
-    instance: { title: "Selected Java not found", body: (path: string) => `Couldn't find the Java selected in the instance settings: ${path}.` },
+    global: { title: "Default Java not found", body: (path: string) => `The default Java set in Settings wasn't found: ${path}.` },
+    instance: { title: "Selected Java not found", body: (path: string) => `The Java selected in the instance settings wasn't found: ${path}.` },
   },
   java_too_old: {
     title: (current: number, mcVersion: string) => `Java ${current} can't run ${mcVersion}`,
-    globalBody: (mcVersion: string, major: number, current: number) => `Minecraft ${mcVersion} requires Java ${major} or later. The default Java in Settings is set to Java ${current}.`,
+    globalBody: (mcVersion: string, major: number, current: number) => `Minecraft ${mcVersion} requires Java ${major} or later. The default Java set in Settings is Java ${current}.`,
     instanceBody: (mcVersion: string, major: number) => `Minecraft ${mcVersion} requires Java ${major} or later.`,
   },
   account_relogin: { title: "Sign-in required", body: (account: string) => `The sign-in for ${account} has expired.` },

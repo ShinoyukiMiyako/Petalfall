@@ -38,7 +38,7 @@ export const READOUT_COPY = {
 
 export const MEMORY_COPY = {
   shareLead: "Uses ",
-  shareTail: (total) => `% of system memory (${total} total)`,
+  shareTail: (total) => `% of physical memory (${total} total)`,
   overHalf: "That's over half of physical memory. The system and browser may stutter if memory runs low",
 } satisfies Copy<typeof zh.MEMORY_COPY>;
 

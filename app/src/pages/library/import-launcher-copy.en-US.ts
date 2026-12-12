@@ -17,7 +17,7 @@ export const IMPORT_LAUNCHER_COPY = {
   scanningLabel: "Looking for instances from other launchers",
   retry: "Retry",
   emptyTitle: "No instances to import",
-  emptyBody: `No ${prism}, ${multimc}, ${modrinthApp}, or ${curseforge} instances were found in the default locations. Choose the folder that contains the other launcher or the instance.`,
+  emptyBody: `No ${prism}, ${multimc}, ${modrinthApp}, or ${curseforge} instances were found in the default locations. Choose another launcher's folder or an instance folder.`,
   instancesLabel: (launcher: string) => `Instances in ${launcher}`,
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "Some components skipped",

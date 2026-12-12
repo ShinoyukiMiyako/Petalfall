@@ -32,7 +32,7 @@ describe("detail 里的参数写进句子", () => {
     expect(text("open_failed", { url: "https://petalfall.org" })).toBe("Couldn't open https://petalfall.org.");
     expect(text("download_failed", { status: 503 })).toBe("The download failed. The server returned HTTP 503.");
     expect(text("instance_busy", { id: "Fabric 1.21", activity: "running" })).toBe("“Fabric 1.21” is running. Try again later.");
-    expect(text("XstsChildAccount", { xerr: 2148916238 })).toBe("This is a child account. Please have the family organizer add it to a family group first (XErr 2148916238).");
+    expect(text("XstsChildAccount", { xerr: 2148916238 })).toBe("This is a child account. Please have the family group organizer add it to the family group first (XErr 2148916238).");
   });
 
   it("实例写不成整合包：同一句既单独显示，也接在「无法发布」后面", () => {
@@ -113,7 +113,7 @@ describe("同一个码下的几种情形", () => {
   });
 
   it("移动、复制、升级的拦截项取自 detail.blocker", () => {
-    expect(text("instance_move_blocked", { id: "1.21", blocker: { kind: "insufficient_space", needed: 3 * 1024 ** 3, available: 1024 ** 3 } })).toBe("Not enough space on the target drive: 3.0 GB needed, 1.0 GB available.");
+    expect(text("instance_move_blocked", { id: "1.21", blocker: { kind: "insufficient_space", needed: 3 * 1024 ** 3, available: 1024 ** 3 } })).toBe("Not enough space on the target drive: 3.0 GB needed, 1.0 GB free.");
     expect(text("instance_clone_blocked", { id: "1.21", blocker: { kind: "not_ready", reason: "版本 JSON 缺失" } })).toBe("The instance can't be duplicated: it needs to be repaired first.");
     expect(text("instance_upgrade_blocked", { id: "1.21", blocker: { kind: "external_loader", name: "OptiFine" } })).toBe(
       "The instance can't be upgraded: it has OptiFine installed, and only Fabric, Quilt, Forge, and NeoForge are supported.",

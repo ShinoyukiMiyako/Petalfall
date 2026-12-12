@@ -199,12 +199,12 @@ export const STARTUP_NOTICE_COPY = {
       "appearance.cover_background": "Default card background",
       "appearance.ui_scale": "Interface scale",
       after_launch: "After the game starts",
-      language: "Interface language",
+      language: "Language",
       proxy_mode: "Proxy mode",
     },
   },
   credentialsReset: {
-    title: "Couldn't read account sign-in data",
+    title: "Couldn't read account sign-in info",
     // 通知正文只显示三行，最窄档一行约 32 个字母
     body: "Renamed file kept in data folder. Sign in again to Microsoft and authlib-injector accounts",
     action: "Open folder",
