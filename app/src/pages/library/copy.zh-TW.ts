@@ -10,7 +10,7 @@ import type * as zh from "./copy.zh-CN";
 
 export const LIBRARY_COPY = {
   subtitle: (count: number, pinned: number, minutes: number | null) =>
-    `共 ${count} 個實例 · ${pinned} 個釘選在側邊欄 · ${minutes === null ? "無法讀取累計時間" : `累計 ${formatPlaytime(minutes)}`}`,
+    `共 ${count} 個實例 · ${pinned} 個已釘選 · ${minutes === null ? "無法讀取累計時間" : `累計 ${formatPlaytime(minutes)}`}`,
   subtitleEmpty: "尚無實例",
   importModpack: "匯入整合包",
   importLauncher: "從其他啟動器匯入",
@@ -66,6 +66,18 @@ export const LIBRARY_COPY = {
     crash: "崩潰診斷",
     crashActive: "上次崩潰",
     remove: "刪除實例",
+  },
+
+  card: {
+    checking: "檢查中",
+    skipCheck: "略過",
+    stop: "結束",
+    crashed: "遊戲已崩潰",
+    failed: "啟動失敗",
+    defaultJava: "改回自動",
+    playOffline: "離線進單人",
+    openDirectory: "開啟遊戲目錄",
+    reimport: "重新匯入",
   },
 
   createTileTitle: "建立實例",

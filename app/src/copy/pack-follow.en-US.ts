@@ -9,7 +9,7 @@ import { PLATFORM_NAME } from "./platform-name";
 
 export const PACK_CHECK_COPY = {
   title: "Checking modpack",
-  checking: "Checking the modpack…",
+  checking: "Checking modpack…",
   shortStatus: "Pre-launch check",
   skip: "Skip check",
   skipAndLaunch: "Skip check and play",

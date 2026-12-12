@@ -9,6 +9,7 @@ import { Icon } from "../../art/Icon";
 import { Spinner } from "../../art/Spinner";
 import { LAUNCH_COPY, lockReason, MODPACK_REIMPORT_COPY, SESSION_COPY, TASK_STATUS_LABEL } from "../../copy/flows";
 import { PACK_CHECK_COPY } from "../../copy/pack-follow";
+import { failureToastLabel, type FailureFix } from "../../copy/session";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf } from "../../domain/instance-locks";
 import { needsReimport } from "../../domain/rules";
@@ -132,9 +133,9 @@ function FaceContent({ view, entry, inst, reimport }: { view: LaunchView; entry:
       if (failure === null) throw new Error("启动失败的入口缺少失败文案");
       return (
         <>
-          <span className={styles.statusDanger}>{LAUNCH_COPY.failedTitle}</span>
+          <span className={styles.statusDanger}>{LIBRARY_COPY.card.failed}</span>
           <Button size="sm" onClick={() => entry.fix(failure.fix.kind)}>
-            {failure.fix.label}
+            {fixLabel(failure.fix)}
           </Button>
         </>
       );
@@ -142,7 +143,7 @@ function FaceContent({ view, entry, inst, reimport }: { view: LaunchView; entry:
     case "crashed":
       return (
         <>
-          <span className={styles.statusDanger}>{LAUNCH_COPY.crashedTitle}</span>
+          <span className={styles.statusDanger}>{LIBRARY_COPY.card.crashed}</span>
           <Button
             size="sm"
             onClick={() => {
@@ -166,6 +167,20 @@ function FaceContent({ view, entry, inst, reimport }: { view: LaunchView; entry:
   }
 }
 
+/** 底栏里的修复按钮：几种写得长的用短写法，其余与失败通知上的按钮同一句。 */
+function fixLabel(fix: FailureFix): string {
+  switch (fix.kind) {
+    case "auto_default_java":
+      return LIBRARY_COPY.card.defaultJava;
+    case "launch_offline_once":
+      return LIBRARY_COPY.card.playOffline;
+    case "open_game_dir":
+      return LIBRARY_COPY.card.openDirectory;
+    default:
+      return failureToastLabel(fix);
+  }
+}
+
 /** 整合包没导入完：补全补不回来，底栏不给「修复并启动」，改给重新导入与删除。 */
 function ReimportStatus({ inst }: { inst: InstanceSummary }) {
   const { go } = useNav();
@@ -173,9 +188,9 @@ function ReimportStatus({ inst }: { inst: InstanceSummary }) {
   return (
     <>
       <Button size="sm" icon="modpack" onClick={() => go(reimportRoute(inst))}>
-        {MODPACK_REIMPORT_COPY.reimport}
+        {LIBRARY_COPY.card.reimport}
       </Button>
-      <Button size="sm" variant="danger" icon="trash" disabledReason={lockReason(locksOf(inst, false).delete, "delete")} onClick={() => void deleteInstance(inst)}>
+      <Button size="sm" variant="danger" disabledReason={lockReason(locksOf(inst, false).delete, "delete")} onClick={() => void deleteInstance(inst)}>
         {MODPACK_REIMPORT_COPY.delete}
       </Button>
     </>
@@ -187,10 +202,10 @@ function CheckingStatus({ entry }: { entry: LaunchEntry }) {
     <>
       <span className={cx(styles.statusHint, styles.grow)} role="status" title={PACK_CHECK_COPY.checking}>
         <Spinner size={16} decorative />
-        <span className={styles.ellipsis}>{PACK_CHECK_COPY.shortStatus}</span>
+        <span className={styles.ellipsis}>{LIBRARY_COPY.card.checking}</span>
       </span>
-      <Button size="sm" variant="ghost" onClick={entry.skipCheck}>
-        {PACK_CHECK_COPY.skip}
+      <Button size="sm" variant="ghost" aria-label={PACK_CHECK_COPY.skip} onClick={entry.skipCheck}>
+        {LIBRARY_COPY.card.skipCheck}
       </Button>
       <IconButton icon="x" label={PACK_CHECK_COPY.cancel} size="sm" onClick={entry.cancelCheck} />
     </>
@@ -228,8 +243,8 @@ function RunningStatus({ view, entry }: { view: Extract<LaunchView, { kind: "run
         <span className={styles.runningDot} aria-hidden="true" />
         <span className={styles.ellipsis}>{stopping ? SESSION_COPY.stopping : LAUNCH_COPY.runningTitle(now - since)}</span>
       </span>
-      <Button size="sm" variant="ghost" icon="stop" loading={stopping} onClick={entry.stop}>
-        {LAUNCH_COPY.stopGame}
+      <Button size="sm" variant="ghost" aria-label={LAUNCH_COPY.stopGame} loading={stopping} onClick={entry.stop}>
+        {LIBRARY_COPY.card.stop}
       </Button>
     </>
   );

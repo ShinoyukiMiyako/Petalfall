@@ -378,10 +378,18 @@
 }
 
 .statusDanger {
+  min-width: 0;
+  overflow: hidden;
   color: var(--sk-danger);
   font-size: var(--sk-fs-small);
   font-weight: var(--sk-w-title);
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 放不下时让失败、崩溃那几个字省略，按钮保持完整：弹性项默认会把按钮压窄，字从按钮里伸出去 */
+.statusDanger + * {
+  flex: none;
 }
 
 .statusProgress {
