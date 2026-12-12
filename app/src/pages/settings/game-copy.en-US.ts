@@ -213,5 +213,6 @@ export const PLUGINS_COPY = {
   installedTitle: "Installed plugins",
   emptyTitle: "No plugins installed",
   readFailed: "Couldn't read the plugin list",
-  version: (version: string) => `Version ${version}`,
+  // 与来源、发布者指纹同排一行，写全 Version 时指纹排不下
+  version: (version: string) => version,
 } satisfies Copy<typeof zh.PLUGINS_COPY>;
