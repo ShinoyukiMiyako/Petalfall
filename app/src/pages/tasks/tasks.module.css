@@ -116,6 +116,7 @@
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   color: var(--sk-text-2);
+  white-space: nowrap;
 }
 
 .chart {

@@ -67,7 +67,7 @@ export const AUTHLIB_COPY = {
   httpWarning: "此位址未使用 https，密碼將以明文傳輸",
   next: "下一步",
   unreachable: { title: "無法連線到此位址", body: "請檢查位址是否正確，或稍後重試。" },
-  notYggdrasil: { title: "此位址不是外置登入伺服器", body: "需要支援 authlib-injector 的驗證伺服器位址。皮膚站的說明頁面通常會提供此位址。" },
+  notYggdrasil: { title: "此位址不是外置登入伺服器", body: "需要支援 authlib-injector 的驗證伺服器位址。皮膚站的說明頁面通常會提供。" },
   serverDown: { title: "此伺服器暫時無法使用", body: "伺服器發生故障，位址填寫無誤。請稍後重試。" },
   loginServiceDown: { title: "登入服務暫時無法使用", body: "伺服器發生故障，並非帳號或密碼問題。請稍後重試。" },
   username: "電子郵件或使用者名稱",

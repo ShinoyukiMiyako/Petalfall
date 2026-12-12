@@ -182,15 +182,15 @@ describe("换通道与数据拦截的文案", () => {
   it("英文：已安装页的跨通道升级、换到某通道与四种不能装的原因", () => {
     const { kind, switchTo } = COPY.en.installed;
     expect(kind.upgrade.switching("Beta", "1.0.0-beta.3", "Preview", "1.0.0-dev.60")).toBe(
-      `Beta 1.0.0-beta.3 is installed. You can switch to Preview 1.0.0-dev.60, and ${APP_NAME_EN} will then check for Preview updates. Your settings, accounts, and game files stay as they are.`,
+      `Beta 1.0.0-beta.3 is installed. You can switch to Preview 1.0.0-dev.60, and ${APP_NAME_EN} will then check for Preview updates. Your settings, accounts, and game files are kept.`,
     );
     expect(kind.upgrade.cross("Stable", "1.0.0")).toBe(
-      `You can update to Stable 1.0.0. Your settings, accounts, and game files stay as they are. Afterwards ${APP_NAME_EN} checks for updates on the update channel chosen in its settings, or on Stable if none was chosen.`,
+      `You can update to Stable 1.0.0. Your settings, accounts, and game files are kept. Afterwards ${APP_NAME_EN} checks for updates on the update channel chosen in its settings, or on Stable if none was chosen.`,
     );
     expect(kind.switch.title("Beta")).toBe("Switch to Beta");
     expect(switchTo("Beta")).toBe("Switch to Beta");
     expect(kind.switch.lead("Preview", "1.1.0-dev.61", "Beta", "1.0.0-beta.5")).toBe(
-      `Preview 1.1.0-dev.61 is installed, and this installer is for the earlier Beta 1.0.0-beta.5. After switching, ${APP_NAME_EN} checks for Beta updates. Your accounts and game files are kept. Settings added in Preview may return to their defaults once you change settings in Beta.`,
+      `Preview 1.1.0-dev.61 is installed, and this installer is for the earlier Beta 1.0.0-beta.5. After switching, ${APP_NAME_EN} checks for Beta updates. Your accounts, and game files are kept. Settings added in Preview may return to their defaults once you change settings in Beta.`,
     );
     expect(kind.newer.lead.same_channel("1.0.0-dev.60", "1.0.0-dev.55")).toBe("1.0.0-dev.60 is installed. This installer is for the earlier 1.0.0-dev.55, which can't be installed over it.");
     expect(kind.newer.lead.slower_channel("Preview", "1.1.0-dev.61", "Beta", "1.0.0-beta.5")).toBe(
@@ -239,7 +239,7 @@ describe("换通道与数据拦截的文案", () => {
   // 换到更慢的通道装上的是更早的版本，完成页不能照别的安装说设置均已保留
   it("完成页换到更慢通道的说明与「换到」页说的是同一句", () => {
     expect(COPY.zh.done.switchKept("预览版", "测试版")).toBe("账户与游戏文件保持不变。预览版中新增的设置项，在测试版中更改设置后可能重置为默认值。");
-    expect(COPY.en.done.switchKept("Preview", "Beta")).toBe("Your accounts and game files are kept. Settings added in Preview may return to their defaults once you change settings in Beta.");
+    expect(COPY.en.done.switchKept("Preview", "Beta")).toBe("Your accounts, and game files are kept. Settings added in Preview may return to their defaults once you change settings in Beta.");
     for (const lang of LANGS) {
       const copy = COPY[lang];
       const [ci, cp] = [copy.channel.dev, copy.channel.beta];

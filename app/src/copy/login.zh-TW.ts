@@ -25,7 +25,7 @@ export const OFFLINE_DIALOG_COPY = {
   placeholder: "例如 Sakura_Miner",
   uuidLabel: "UUID",
   uuidEmpty: "輸入使用者名稱後產生",
-  note: "同一使用者名稱在任何電腦上產生的 UUID 均相同，單人存檔中的物品與進度綁定於此 UUID。變更使用者名稱即視為另一名玩家。",
+  note: "同一使用者名稱在任何電腦上產生的 UUID 均相同，單人存檔的物品與進度綁定於此。變更使用者名稱即視為另一名玩家。",
   preview: (name: string) => `${name} 的角色預覽`,
   previewEmpty: "角色預覽：Steve 與 Alex",
   cancel: "取消",

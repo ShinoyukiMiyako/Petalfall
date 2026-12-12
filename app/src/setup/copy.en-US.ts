@@ -5,9 +5,9 @@ import type { SetupCopy } from "./copy";
 
 // 只说代码按 AGPL 开源：美术素材另按素材许可授权，说成整个程序都按 AGPL 就成了对素材的默示许可
 const LEGAL_NOTE = `${APP_NAME_EN}'s code is open source under ${APP_LICENSE} with additional terms, and its art assets are licensed under ${ASSET_LICENSE}. It comes with no warranty. You may redistribute it under those licenses.`;
-const DATA_UNTOUCHED = "Your settings, accounts, and game files stay as they are.";
+const DATA_UNTOUCHED = "Your settings, accounts, and game files are kept.";
 /** 换到更慢通道装上的是更早的版本：「换到」页确认之前与完成页说同一句。 */
-const SWITCH_KEPT = (ci: string, cp: string) => `Your accounts and game files are kept. Settings added in ${ci} may return to their defaults once you change settings in ${cp}.`;
+const SWITCH_KEPT = (ci: string, cp: string) => `Your accounts, and game files are kept. Settings added in ${ci} may return to their defaults once you change settings in ${cp}.`;
 /** 覆盖安装换位置等于搬数据目录，这时不能叫人换文件夹。 */
 const LOCKED_LOCATION = "The existing install can't move.";
 
@@ -43,7 +43,7 @@ export const SETUP_COPY: SetupCopy = {
       relative: "Use a full path, starting with the drive letter",
       bang: "The path can't contain “!”, or Java won't be able to read the game files there",
       forbidden: "This location isn't suitable for the app and game files. Choose another folder",
-      minecraft: `This is a game folder, so it can't be the install location. After installing, add it as a game directory in ${APP_NAME_EN}`,
+      minecraft: "This is a game folder, so it can't be the install location. Add it as a game directory after installing",
       network: "Network locations aren't supported. Choose a local drive",
       unwritable: "Can't write here. Choose a folder you can write to",
       no_space: "Not enough space on this drive",
