@@ -19,10 +19,10 @@ it("数量按英文单复数写", () => {
   expect(PACK_GATE_DETAIL_COPY.olderMods(1)).toBe("1 mod will change to an older version. This may damage worlds, and you may not be able to join servers.");
   expect(PACK_GATE_DETAIL_COPY.olderMods(2)).toBe("2 mods will change to older versions. This may damage worlds, and you may not be able to join servers.");
   expect(SIGNED_SYNC_NOTICE_COPY.blockBody.restricted_files_disabled(1)).toBe(
-    "This modpack has 1 file whose author doesn't allow launchers to download it directly. Syncing this file depends on “Automatically download restricted CurseForge files” in “Settings → Downloads”. That setting is off, so this update wasn't applied.",
+    "This modpack has 1 file whose author doesn't allow launchers to download it directly. To sync it, “Download restricted CurseForge files automatically” must be turned on in Settings > Downloads. That setting is currently off, so this update wasn't applied.",
   );
   expect(SIGNED_SYNC_NOTICE_COPY.blockBody.restricted_files_disabled(3)).toBe(
-    "This modpack has 3 files whose authors don't allow launchers to download them directly. Syncing these files depends on “Automatically download restricted CurseForge files” in “Settings → Downloads”. That setting is off, so this update wasn't applied.",
+    "This modpack has 3 files whose authors don't allow launchers to download them directly. To sync them, “Download restricted CurseForge files automatically” must be turned on in Settings > Downloads. That setting is currently off, so this update wasn't applied.",
   );
 });
 

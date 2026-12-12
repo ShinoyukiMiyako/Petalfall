@@ -33,7 +33,7 @@ describe("需要确认的理由", () => {
   });
 
   it("大量删除写出两个数", () => {
-    expect(reasonLines({ reasons: [{ key: "mass", kind: "mass_delete", removed: 30, tracked: 41 }] })[0].lead).toBe("30 of 41 files in the modpack record will be removed, more than half");
+    expect(reasonLines({ reasons: [{ key: "mass", kind: "mass_delete", removed: 30, tracked: 41 }] })[0].lead).toBe("More than half of the files in the modpack record will be removed (30 of 41)");
   });
 });
 

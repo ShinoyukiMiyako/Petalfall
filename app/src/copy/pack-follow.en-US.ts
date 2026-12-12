@@ -16,7 +16,7 @@ export const PACK_CHECK_COPY = {
   skipInstance: (name: string) => `Skip the check and play “${name}”`,
   cancel: "Cancel",
   cancelInstance: (name: string) => `Cancel the pre-launch check for “${name}”`,
-  busyReason: "Checking the modpack. You can launch when it's done",
+  busyReason: "Can't launch while the modpack is being checked",
   hintLabel: "Modpack notice",
 } satisfies Copy<typeof zh.PACK_CHECK_COPY>;
 
@@ -79,21 +79,21 @@ export const PACK_GATE_COPY = {
     bodyUnused: (version: string) =>
       `Version ${version} was withdrawn from the platform. The author may have deleted it, or it may contain malicious code. This version hasn't been launched yet.`,
     bodyLaunched: (version: string) =>
-      `Version ${version}, which has been used before, was withdrawn from the platform. The author may have deleted it, or it may contain malicious code. To be safe, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and run a full antivirus scan of this computer.`,
+      `Version ${version}, which has already been launched, was withdrawn from the platform. The author may have deleted it, or it may contain malicious code. To be safe, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and run a full antivirus scan of this computer.`,
     openAccountSecurity: "Open Microsoft account security",
     rollBack: "Go back to the previous version",
     useLatest: (version: string) => `Use ${version} instead`,
     useOlder: (version: string) => `Use earlier version ${version} instead`,
     launchAnyway: "Play anyway",
-    launchAnywayNote: "If you play anyway with the current files, there will be no reminders for the next 7 days",
+    launchAnywayNote: "“Play anyway” uses the existing files and turns off this reminder for 7 days",
     cancel: "Cancel",
   },
   blocked: {
     title: "This instance was blocked from launching",
     cause: {
-      revoked_project: "This modpack is on the security revocation list and can't be launched.",
-      revoked_version: "The current version of this modpack is on the security revocation list and can't be launched.",
-      revoked_file: (path: string) => `The file ${path} in this modpack is on the security revocation list, so the modpack can't be launched.`,
+      revoked_project: "This modpack is marked as revoked on the security list, so it can't be launched.",
+      revoked_version: "The current version of this modpack is marked as revoked on the security list, so it can't be launched.",
+      revoked_file: (path: string) => `The file ${path} in this modpack is marked as revoked on the security list, so the modpack can't be launched.`,
       platform_malware: "The platform has flagged the current version of this modpack as malicious, so it can't be launched.",
     },
     safetyAdvice:
@@ -118,12 +118,12 @@ export const PACK_GATE_COPY = {
 } satisfies Copy<typeof zh.PACK_GATE_COPY>;
 
 export const AUTO_FOLLOW_COPY = {
-  dialogTitle: "Turn on automatic updates before launch",
+  dialogTitle: "Update automatically before each launch?",
   authoredNote: "The name, author and version numbers below come from the platform's project page",
   loading: "Reading modpack information…",
   loadFailed: "Couldn't load the automatic update preview",
   retry: "Retry",
-  staleNotice: "This modpack's information has changed and was read again. Review it again before confirming.",
+  staleNotice: "This modpack's information has changed and was reloaded. Review it again before confirming.",
   kvPlatform: "Platform",
   kvProjectId: "Project ID",
   kvAuthor: "Author",
@@ -142,7 +142,7 @@ export const AUTO_FOLLOW_COPY = {
   riskExecution:
     "Once this is on, every new version that this modpack's publisher releases on the platform will be installed automatically before the game launches. This is the same as letting the publisher run any program on this computer. If the publisher's platform account is stolen, whoever stole it can do the same. Turn this on only for modpacks you trust.",
   riskServer:
-    "If the server you play on isn't run by this modpack's author, it may not be upgraded at the same time, and you may not be able to join it after an automatic update. In that case, stay on “Notify”.",
+    "If the server you play on isn't run by this modpack's author, it may not be upgraded at the same time, and you may not be able to join it after an automatic update. In that case, keep updates set to “Notify”.",
   delay24hLabel: "Wait 24 hours after release before applying new versions automatically",
   delay24hHint: "When on, a new version is applied before launch only once it has been out for 24 hours",
   confirm: "Turn on automatic updates",
@@ -151,8 +151,8 @@ export const AUTO_FOLLOW_COPY = {
   enableFailed: "Couldn't turn on automatic updates",
   suspendedError: "Automatic updates are paused for now and can't be turned on",
 
-  followAutoHint: "Auto-updates before launch, staying on the same version line",
-  delay24hToggle: "Wait 24 hours after release before applying new versions",
+  followAutoHint: "Checks for and applies new versions on the same version line before launch",
+  delay24hToggle: "Wait 24 hours after release before applying new versions automatically",
   delaySaveFailed: "Couldn't save the update delay setting",
   resumeAuto: "Resume automatic updates",
 
@@ -162,7 +162,7 @@ export const AUTO_FOLLOW_COPY = {
   copyLinkFailed: "Couldn't create the version link",
 
   followAfterTitle: (name: string) => `“${name}” is installed`,
-  followAfterBody: "Confirm whether to turn on automatic updates before launch for this instance",
+  followAfterBody: "Choose whether to turn on automatic updates before launch for this instance",
   followAfterAction: "Review",
 } satisfies Copy<typeof zh.AUTO_FOLLOW_COPY>;
 
@@ -170,7 +170,7 @@ export const PACK_LINK_COPY = {
   entryButton: "Subscribe to modpack",
   dialogTitle: "Subscribe to modpack",
   dialogDesc:
-    "Paste a link to a modpack's project page or version page on Modrinth or CurseForge, or a server modpack subscription link from the server owner (ending with #petalfall-key=). Check the preview, then install or follow the modpack.",
+    "Paste a link to a modpack's project page or version page on Modrinth or CurseForge, or a server modpack subscription link from the server owner (ending in #petalfall-key=…). Check the preview, then install or follow the modpack.",
   inputLabel: "Modpack link",
   inputPlaceholder: "https://modrinth.com/…, https://www.curseforge.com/… or …#petalfall-key=…",
   submit: "Check link",
@@ -181,7 +181,7 @@ export const PACK_LINK_COPY = {
     not_url: "Enter a valid link",
     not_https: "Only HTTPS links are supported",
     unknown_host:
-      "Only modpack links from Modrinth and CurseForge, and server modpack subscription links ending with #petalfall-key=…, are supported. If the link from the server owner doesn't have this part, please ask them for the full link",
+      "Only modpack links from Modrinth and CurseForge, and server modpack subscription links ending in #petalfall-key=…, are supported. If the link from the server owner doesn't have this part, please ask them for the full link",
     not_modpack: "This link doesn't lead to a modpack page",
     unrecognized: "Couldn't recognize this modpack link",
     bad_pack_hash: "The modpack hash in the link isn't in a valid format",
@@ -189,7 +189,7 @@ export const PACK_LINK_COPY = {
   },
   resolveFailed: "Couldn't check the modpack link",
 
-  existingTitle: "This modpack is already installed",
+  existingTitle: "There's already an instance of this modpack",
   existingBody: (name: string) => `The instance “${name}” is already linked to this modpack. Use it to follow the modpack, or create a new instance.`,
   existingMultiBody: (count: number) => `${count} instances are already linked to this modpack. Choose one of them to follow the modpack, or create a new instance.`,
   existingSelectLabel: "Choose an existing instance",
@@ -205,7 +205,7 @@ export const PACK_LINK_COPY = {
   kvOrganization: "Organization",
   kvFullUrl: "Full URL",
   kvVersion: "Version in link",
-  slugNotice: "The project ID was looked up from a short name in this link. Please check with the server owner that the details above match.",
+  slugNotice: "The project ID was looked up from a short name in this link. Please check with the server owner that the details shown here match.",
   hashMismatchTitle: "This version was changed after release",
   hashMismatchBody: "The modpack hash in the link doesn't match the file the platform currently provides, so the installation was stopped. Please check with the person who gave you the link.",
   hashPendingNote: "This link includes a modpack hash, which will be checked after the modpack is downloaded.",
@@ -220,7 +220,7 @@ export const PACK_LINK_COPY = {
   subscribedVersionLoading: "Reading the version specified in the link…",
   subscribedVersionMissing:
     "The version specified in the link wasn't found in the version list, so it can't be checked and installed from the original link. To install another version, choose it above.",
-  followAutoNote: "After the installation, you'll be asked to confirm turning on automatic updates before launch.",
+  followAutoNote: "After the installation, you'll be asked whether to turn on automatic updates before launch.",
   followPromptNote: "The version specified in the link will be installed, with updates set to “Notify”.",
 } satisfies Copy<typeof zh.PACK_LINK_COPY>;
 
