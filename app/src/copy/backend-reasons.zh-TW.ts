@@ -37,7 +37,7 @@ export const IGNORED_REASON_COPY = {
   custom_running_dir: `${APP_NAME_ZH_TW}不支援自訂執行目錄`,
   invalid_value: "值無效",
   pcl_java_elsewhere: `PCL 將此項目儲存在其他檔案中，${APP_NAME_ZH_TW}無法讀取`,
-  hmcl_unknown_value: ({ value }) => `無法識別 HMCL 中的值 ${value}`,
+  hmcl_unknown_value: ({ value }) => `無法辨識 HMCL 中的值 ${value}`,
   hmcl_java_by_version: `HMCL 依版本號碼選擇 Java，${APP_NAME_ZH_TW}沒有對應的設定項目`,
   hmcl_java_path_unsaved: "HMCL 未儲存所選 Java 的路徑",
   zero_memory: "最大記憶體為 0 MB",
@@ -74,7 +74,7 @@ export const FOREIGN_INVALID_COPY = {
   db_unopened: ({ error }) => `無法以唯讀方式開啟（${error}）。請關閉 Modrinth App 後重試`,
   db_locked: ({ error }) => `無法讀取實例庫（${error}）。請關閉 Modrinth App 後重試`,
   db_unreadable: ({ error }) => `無法讀取實例庫（${error}）`,
-  db_unknown: "無法識別 Modrinth App 的資料格式",
+  db_unknown: "無法辨識 Modrinth App 的資料格式",
   unsafe_folder_name: ({ name }) => `實例資料夾名稱無效：${name}`,
   no_instance_game_version: "實例缺少遊戲版本",
   no_instance_loader_version: "實例缺少載入器版本",
@@ -83,7 +83,7 @@ export const FOREIGN_INVALID_COPY = {
 } satisfies Copy<typeof zh.FOREIGN_INVALID_COPY>;
 
 export const FOREIGN_UNSUPPORTED_COPY = {
-  unrecognized: "未識別出其他啟動器的實例",
+  unrecognized: "無法辨識為其他啟動器的實例",
   not_absolute: "路徑不是絕對路徑",
   modrinth_by_folder: "Modrinth App 的實例須依設定目錄與實例資料夾名稱讀取",
   no_game_version: "缺少遊戲版本",
@@ -116,16 +116,16 @@ export const MOVE_FOLLOW_UP_COPY = {
   source_reused: ({ path }) => `原遊戲目錄中已有同名的新實例（${path}）。無法區分此名稱下的遊玩記錄屬於哪個實例，已保留在原遊戲目錄`,
   backups_not_merged: ({ original, cause }) => `原備份未全部合併到目標，仍保留在 ${original}${because(cause)}`,
   staged_backups_not_merged: ({ staged, original, cause }) => `暫存資料夾中仍有未合併到目標的備份（${staged}），原備份保留在 ${original}${because(cause)}`,
-  backups_not_copied: ({ original }) => `原備份未複製副本，保留在 ${original}`,
+  backups_not_copied: ({ original }) => `原備份未建立副本，保留在 ${original}`,
   backups_missing: ({ target, original }) => `目標中沒有此備份（${target}），原備份保留在 ${original}`,
   backups_unreachable: ({ cause, original }) => `無法存取目標中的備份（${cause}），原備份保留在 ${original}`,
   backups_unflushed: ({ cause }) => `目標中的備份未能寫入磁碟，原備份將保留到下次啟動時刪除：${cause}`,
-  instance_unflushed: ({ cause }) => `目標中的實例未能寫入磁碟，原檔案將保留到下次啟動時刪除：${cause}`,
-  instance_missing: "目標中沒有此實例，已保留原檔案",
-  instance_unreachable: ({ cause }) => `無法存取目標中的實例（${cause}），已保留原檔案`,
+  instance_unflushed: ({ cause }) => `目標中的實例未能寫入磁碟，原始檔案將保留到下次啟動時刪除：${cause}`,
+  instance_missing: "目標中沒有此實例，已保留原始檔案",
+  instance_unreachable: ({ cause }) => `無法存取目標中的實例（${cause}），已保留原始檔案`,
   staged_maybe_only: "目標中沒有此實例，暫存資料夾中的副本可能是唯一的一份，未刪除",
   staged_undecided: ({ cause }) => `無法存取目標中的實例（${cause}），未刪除暫存資料夾中的副本`,
-  not_from_move: "不是這次移動放入的內容，未刪除",
+  not_from_move: "不是本次移動放入的內容，未刪除",
 } satisfies Copy<typeof zh.MOVE_FOLLOW_UP_COPY>;
 
 /** 前面紧接汉字，西文的 null 自带空格。 */
@@ -148,10 +148,10 @@ export const STAMP_PROBLEM_COPY = {
 } satisfies Copy<typeof zh.STAMP_PROBLEM_COPY>;
 
 export const PUBLISH_STAGE_COPY = {
-  hash: ({ count }) => `讀取並計算 ${count} 個檔案的雜湊`,
+  hash: ({ count }) => `讀取並計算 ${count} 個檔案的雜湊值`,
   query_modrinth: ({ count }) => `向 Modrinth 查詢 ${count} 個模組`,
   query_curseforge: ({ count }) => `向 CurseForge 查詢 ${count} 個檔案`,
-  write: ({ count }) => `寫出清單與 ${count} 個新增的自行託管檔案`,
+  write: ({ count }) => `寫入清單與 ${count} 個新增的自行託管檔案`,
   verify: "簽署並驗證清單",
   published: ({ path }) => `已發布到 ${path}`,
 } satisfies Copy<typeof zh.PUBLISH_STAGE_COPY>;

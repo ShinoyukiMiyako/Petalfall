@@ -18,5 +18,5 @@ it("知道与不知道是哪一版用过", () => {
 });
 
 it("记号读不懂：不写出后端的简体原因", () => {
-  expect(dataFormatUnreadableText({ path: "D:\\Games\\.minecraft", reason: "缺 data_format" })).toBe("無法解析遊戲目錄 D:\\Games\\.minecraft 中的資料格式記錄。為避免損壞目錄中的實例，這次沒有開啟該目錄。");
+  expect(dataFormatUnreadableText({ path: "D:\\Games\\.minecraft", reason: "缺 data_format" })).toBe("無法解析遊戲目錄 D:\\Games\\.minecraft 中的資料格式記錄。為避免損毀目錄中的實例，本次未開啟該目錄。");
 });

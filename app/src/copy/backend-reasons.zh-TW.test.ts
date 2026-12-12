@@ -12,7 +12,7 @@ describe("后端原因的繁体说法", () => {
   });
 
   it("移动没跟过去的原因、格式记录与发布进度", () => {
-    expect(moveFollowUpReasonText({ kind: "instance_unreachable", cause: IO })).toBe("無法存取目標中的實例（無法讀寫 D:\\mc：存取被拒。 (os error 5)），已保留原檔案");
+    expect(moveFollowUpReasonText({ kind: "instance_unreachable", cause: IO })).toBe("無法存取目標中的實例（無法讀寫 D:\\mc：存取被拒。 (os error 5)），已保留原始檔案");
     expect(stampProblemText({ kind: "not_object", found: "null" })).toBe("不是 JSON 物件，而是 null");
     expect(stampProblemText({ kind: "not_integer", found: "string" })).toBe("data_format 是字串，不是整數");
     expect(publishStageText({ kind: "query_modrinth", count: 5 })).toBe("向 Modrinth 查詢 5 個模組");

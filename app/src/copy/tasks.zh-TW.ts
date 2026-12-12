@@ -72,7 +72,7 @@ export const TASK_TEXT = {
   depRepairTitle: "安裝缺少的前置",
   depRepairDetail: (instance, count) => `為${instanceMention(instance)}中的 ${count} 個模組安裝缺少的前置`,
   javaTitle: (major) => `下載 Java ${major}`,
-  javaDetailPending: "Mojang 執行階段 · 手動",
+  javaDetailPending: "Mojang 執行環境 · 手動",
   javaDetail: (version) => `Mojang ${version} · 手動`,
   backupTitle: (world) => `備份「${world}」`,
   exportWorldTitle: (world) => `匯出「${world}」`,
@@ -85,7 +85,7 @@ export const TASK_TEXT = {
   cloneTitle: (instance) => `複製${instanceMention(instance)}`,
   cloneDetail: (newName) => `新實例${instanceMention(newName)}`,
   upgradeTitle: (instance) => `升級${instanceMention(instance)}`,
-  upgradeDetail: (mcVersion, loader, loaderVersion) => `升級至 ${versionWithKnownLoader(mcVersion, loader, loaderVersion)}`,
+  upgradeDetail: (mcVersion, loader, loaderVersion) => `升級到 ${versionWithKnownLoader(mcVersion, loader, loaderVersion)}`,
   queuePosition: (n) => `排隊中 · 第 ${n} 位`,
   attempt: (k) => `第 ${k} 次嘗試`,
 } satisfies Copy<typeof zh.TASK_TEXT>;
@@ -98,13 +98,13 @@ export const FOREIGN_TASK_TEXT = {
 export const INSTALL_PHASE_LABEL = {
   metadata: "取得版本資訊",
   loader_profile: "取得載入器資訊",
-  libraries: "下載遊戲主程式與函式庫",
+  libraries: "下載遊戲主程式與程式庫",
   assets: "下載資源檔案",
-  natives: "解壓縮原生函式庫",
+  natives: "解壓縮原生程式庫",
   loader_queue: "等待前一個 Forge / NeoForge 安裝完成",
   java: "準備 Java",
   loader_installer: "下載載入器安裝程式",
-  loader_libraries: "下載載入器的函式庫",
+  loader_libraries: "下載載入器的程式庫",
   loader_processors: "執行載入器安裝程式",
   verify: "驗證遊戲檔案",
   template: "沿用預設設定",
@@ -171,8 +171,8 @@ const BASE_CONFLICT_WHY: Readonly<Record<BaseConflictReason, string>> = {
 };
 
 export const BASE_CONFLICT = {
-  blocked: (path, id, why) => `目標遊戲目錄中的資料夾 ${path} 與此實例相依的版本「${id}」同名，${BASE_CONFLICT_WHY[why]}，無法放入`,
-  hasDependents: (blocked, shown, total) => `${blocked}。目標遊戲目錄中的實例${namedList(shown, total)}需要該資料夾才能執行，無法替換。可改為移至其他遊戲目錄`,
+  blocked: (path, id, why) => `目標遊戲目錄中的資料夾 ${path} 與此實例所依賴的版本「${id}」同名，${BASE_CONFLICT_WHY[why]}，無法放入`,
+  hasDependents: (blocked, shown, total) => `${blocked}。目標遊戲目錄中的實例${namedList(shown, total)}依賴該資料夾執行，無法替換。可改為移至其他遊戲目錄`,
   listed: (blocked) => `${blocked}。該版本顯示在目標遊戲目錄的實例庫中，請切換過去重新命名或刪除後再移動`,
   unused: (blocked) => `${blocked}。該資料夾是${APP_NAME_ZH_TW}先前留下的相依版本，沒有任何實例使用，也不會顯示在實例庫中。請手動刪除或重新命名該資料夾後再移動`,
   all: (conflicts) => conflicts.join("。"),
@@ -182,12 +182,12 @@ export const MOVE_BLOCKER = {
   same_directory: "目標與實例目前所在的遊戲目錄相同",
   target_inside_source: "目標資料夾位於此實例的資料夾內",
   name_taken: "目標遊戲目錄中已存在同名版本，請先重新命名此實例再移動",
-  has_dependents: (shown, total) => `實例${namedList(shown, total)}相依於此實例，請先移動或刪除這些實例`,
+  has_dependents: (shown, total) => `實例${namedList(shown, total)}依賴此實例，請先移動或刪除這些實例`,
   links: (shown, total) => {
     const paths = shown.join("、");
-    return `實例中有符號連結或目錄連接點：${total > shown.length ? joinMixed(paths, `等 ${total} 處`) : paths}。複製與刪除原件時都無法處理這類連結，請先替換為一般資料夾`;
+    return `實例中有符號連結或目錄連接點：${total > shown.length ? joinMixed(paths, `等 ${total} 處`) : paths}。複製與刪除原始檔案時都無法處理這類連結，請先替換為一般資料夾`;
   },
-  base_conflict: (bases) => `目標遊戲目錄中已存在同名但內容不同的版本：${bases.join("、")}。此實例相依的版本無法放入`,
+  base_conflict: (bases) => `目標遊戲目錄中已存在同名但內容不同的版本：${bases.join("、")}。此實例所依賴的版本無法放入`,
   insufficient_space: (needed, available) => `目標磁碟空間不足：需要 ${needed}，剩餘 ${available}`,
   pending: `此實例上次移動中斷後尚未完成收尾。請在兩個遊戲目錄都能存取時重新開啟${APP_NAME_ZH_TW}，以自動完成收尾`,
   source_changed: "目前的遊戲目錄已變更，請切換回開始移動時的遊戲目錄後重試",
@@ -202,7 +202,7 @@ export const CLONE_BLOCKER = {
 export const UPGRADE_BLOCKER = {
   not_ready: (reason) => `實例需要先修復：${reason}`,
   not_isolated: "此實例未啟用版本隔離，模組與存檔和其他實例共用，無法單獨升級",
-  has_dependents: (dependents) => `實例${namedList(dependents, dependents.length)}相依於此實例，無法升級`,
+  has_dependents: (dependents) => `實例${namedList(dependents, dependents.length)}依賴此實例，無法升級`,
   external_loader: (name) => `已安裝 ${name}，升級僅支援 Fabric、Quilt、Forge 與 NeoForge`,
   current_unknown: (reason) => `無法讀取目前的遊戲版本或載入器：${reason}`,
   same_as_current: "目標與目前版本相同",
@@ -211,7 +211,7 @@ export const UPGRADE_BLOCKER = {
 export const FAILURE_REASON = {
   interrupted: `${APP_NAME_ZH_TW}關閉時中斷`,
   moveInterrupted: `${APP_NAME_ZH_TW}關閉時中斷，重新開啟時已自動完成收尾：實例已在目標遊戲目錄，或仍在原處`,
-  moveVerifyFailed: "複製出的檔案與原件不一致，已放棄本次移動，原件未變動",
+  moveVerifyFailed: "複製出的檔案與原始檔案不一致，已放棄本次移動，原始檔案未變動",
   gameDirChanged: "目前的遊戲目錄已變更，請切換回建立任務時的遊戲目錄後重試",
   networkFailed: "網路連線失敗",
   hashMismatch: "下載的檔案與官方記錄不一致",
@@ -229,7 +229,7 @@ export const FAILURE_REASON = {
     linkInvalid: "訂閱連結格式無效。請向服主確認完整連結後重試",
     manifestUnreachable: "無法取得整合包清單。請檢查網路連線，或稍後重試",
     manifestInvalid: "整合包清單格式無效，無法套用。請聯絡服主修正後重試",
-    needsNewerLauncher: `此整合包清單需要更新版本的${APP_NAME_ZH_TW}，請先更新${APP_NAME_ZH_TW}後重試`,
+    needsNewerLauncher: `此整合包清單需要較新版本的${APP_NAME_ZH_TW}，請先更新${APP_NAME_ZH_TW}後重試`,
     signatureInvalid: "整合包清單未通過簽章驗證，已拒絕套用",
     unknownSigner: "此整合包清單的簽署者與目前的訂閱不符，已拒絕套用",
     signerRevoked: "此整合包的簽章金鑰已遭撤銷，無法同步。請在整合包卡片中取消訂閱",
@@ -237,22 +237,22 @@ export const FAILURE_REASON = {
     hostRefused: "下載網址指向未允許的主機或位址，已拒絕下載",
     notSubscribed: "此實例未訂閱自行託管的整合包",
     passphraseWrong: "私密金鑰的通行碼不正確，請重新輸入",
-    backupRequired: "尚未匯出發布金鑰的備份檔案，請先完成備份再發布",
-    backupInvalid: "無法解析發布金鑰的備份檔案，請確認所選檔案是否完整",
+    backupRequired: "尚未匯出簽章金鑰的備份檔案，請先完成備份再發布",
+    backupInvalid: "無法解析簽章金鑰的備份檔案，請確認所選檔案是否完整",
     keyMismatch: "備份檔案中的私密金鑰與此整合包目前的簽章金鑰不符",
-    publisherExists: "這台電腦已有此整合包識別碼的發布金鑰，請更換整合包識別碼後重試",
-    keyFailed: "產生或解密發布金鑰時發生錯誤，請重試",
-    signerCorrupt: "這台電腦上儲存的發布私密金鑰已損毀，請從備份檔案還原，或用備用金鑰更換金鑰後再發布",
+    publisherExists: "此電腦已有此整合包識別碼的簽章金鑰，請更換整合包識別碼後重試",
+    keyFailed: "產生或解密簽章金鑰時發生錯誤，請重試",
+    signerCorrupt: "此電腦上儲存的簽章私密金鑰已損毀，請從備份檔案還原，或使用備用金鑰更換金鑰後再發布",
     destinationNotEmpty: "發布目標資料夾不是空的，請選擇空資料夾或新增資料夾",
   },
 } satisfies Copy<typeof zh.FAILURE_REASON>;
 
-export const NEXT_LAUNCH_SUFFIX = "，下次啟動生效" satisfies Copy<typeof zh.NEXT_LAUNCH_SUFFIX>;
+export const NEXT_LAUNCH_SUFFIX = "，下次啟動時生效" satisfies Copy<typeof zh.NEXT_LAUNCH_SUFFIX>;
 
 export const ALL_MODS_LATEST = "所有模組都已是最新版本" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
 
 const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
-  disabled: "新增實例時沿用預設設定已在設定的「遊戲」分區關閉",
+  disabled: "「沿用預設設定」已在設定的「遊戲」中關閉",
   empty: "安裝時找不到預設設定，可能已被清除",
   shared_working_dir: "此實例與其他未隔離的實例共用 .minecraft 中的設定",
 };

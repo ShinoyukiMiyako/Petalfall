@@ -15,9 +15,9 @@ describe("繁体界面的任务文案", () => {
   });
 
   it("拦截原因：名字与路径多了写总数", () => {
-    expect(moveBlockerReason({ kind: "has_dependents", dependents: ["甲", "乙", "丙"] })).toBe("實例「甲」「乙」等 3 個相依於此實例，請先移動或刪除這些實例");
+    expect(moveBlockerReason({ kind: "has_dependents", dependents: ["甲", "乙", "丙"] })).toBe("實例「甲」「乙」等 3 個依賴此實例，請先移動或刪除這些實例");
     expect(moveBlockerReason({ kind: "links", paths: ["saves/a", "saves/b", "saves/c", "saves/d"] })).toBe(
-      "實例中有符號連結或目錄連接點：saves/a、saves/b、saves/c 等 4 處。複製與刪除原件時都無法處理這類連結，請先替換為一般資料夾",
+      "實例中有符號連結或目錄連接點：saves/a、saves/b、saves/c 等 4 處。複製與刪除原始檔案時都無法處理這類連結，請先替換為一般資料夾",
     );
   });
 

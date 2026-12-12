@@ -54,10 +54,10 @@ export const SETUP_COPY: SetupCopy = {
       unreadable: "無法解析此處的資料格式記錄，請選擇其他位置",
     },
     resume: "此處有先前的設定與遊戲檔案，安裝後將繼續使用。",
-    nested: `此資料夾中已有其他檔案，將新增 ${APP_NAME_EN} 子資料夾用於安裝`,
+    nested: `此資料夾中已有其他檔案，將建立 ${APP_NAME_EN} 子資料夾並安裝於其中`,
     notEmpty: "此資料夾中已有其他檔案，建議使用空資料夾",
     finalPath: (path) => `實際將安裝到 ${path}`,
-    space: (needed, free) => `需要約 ${needed}，此磁碟可用 ${free}`,
+    space: (needed, free) => `約需 ${needed}，此磁碟可用空間 ${free}`,
   },
   blocked: {
     title: `${APP_NAME_ZH_TW}正在執行`,
@@ -77,7 +77,7 @@ export const SETUP_COPY: SetupCopy = {
       write: "寫入檔案",
       verify: "檢查結果",
     },
-    slow: "耗時比平時長。防毒軟體掃描時安裝速度較慢",
+    slow: "安裝時間比平時長。防毒軟體掃描期間，安裝速度較慢",
     progressLabel: "安裝進度",
   },
   done: {
@@ -87,10 +87,10 @@ export const SETUP_COPY: SetupCopy = {
       repair: () => "重新安裝完成",
       switch: (channel, version) => `已切換至${channel} ${version}`,
     },
-    firstRun: `首次開啟時，${APP_NAME_ZH_TW}將引導設定遊戲目錄、Java 與帳號。`,
+    firstRun: `首次開啟時，${APP_NAME_ZH_TW}將引導完成遊戲目錄、Java 與帳號的設定。`,
     kept: "設定、帳號與遊戲檔案均已保留。",
     switchKept: SWITCH_KEPT,
-    elevated: `安裝程式以系統管理員身分執行，因此不會直接開啟${APP_NAME_ZH_TW}。請從開始功能表開啟。`,
+    elevated: `安裝程式以系統管理員身分執行，因此不會直接開啟${APP_NAME_ZH_TW}。請從「開始」功能表開啟。`,
     open: `開啟${APP_NAME_ZH_TW}`,
     close: "關閉",
   },
@@ -114,7 +114,7 @@ export const SETUP_COPY: SetupCopy = {
   installed: {
     kind: {
       upgrade: {
-        title: (installed) => `找到${APP_NAME_ZH_TW} ${installed}`,
+        title: (installed) => `偵測到${APP_NAME_ZH_TW} ${installed}`,
         lead: (_, payload) => `可升級到 ${payload}。${DATA_UNTOUCHED}`,
         cross: (cp, payload) => `可升級到${cp} ${payload}。${DATA_UNTOUCHED}升級後，${APP_NAME_ZH_TW}將依設定中選擇的更新通道檢查更新。如未選擇，則依${cp}檢查。`,
         switching: (ci, installed, cp, payload) => `此電腦已安裝${ci} ${installed}，可切換至${cp} ${payload}。切換後，${APP_NAME_ZH_TW}將依${cp}檢查更新。${DATA_UNTOUCHED}`,

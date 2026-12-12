@@ -7,7 +7,7 @@ const BAD_JSON: BrokenReasonDto = { kind: "parse", message: "version.json 不是
 describe("繁体的实例状态句子", () => {
   it("版本 JSON 用不了与补全修不好的原因只取路径与底层原因，不带后端的简体原文", () => {
     expect(brokenReasonText({ kind: "unreadable", message: "文件 IO 失败: a.json：拒绝访问。 (os error 5)", path: "a.json", cause: "Access is denied. (os error 5)" })).toBe("無法讀取版本 JSON（a.json）：Access is denied. (os error 5)");
-    expect(unrepairableReasonText({ kind: "no_record", rename_to: null }, BAD_JSON)).toBe("版本 JSON 損壞（invalid utf-8），且未記錄原先安裝的內容");
+    expect(unrepairableReasonText({ kind: "no_record", rename_to: null }, BAD_JSON)).toBe("版本 JSON 已損毀（invalid utf-8），且未記錄原先安裝的內容");
     expect(unrepairableReasonText({ kind: "no_record", rename_to: "1.20.1" }, { kind: "missing_json" })).toBe(
       "缺少版本 JSON，且未記錄原先安裝的內容。資料夾中有名為 1.20.1.json 的版本檔案，將實例重新命名為 1.20.1 後即可辨識",
     );
