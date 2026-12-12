@@ -383,7 +383,7 @@ function InsightStats({ activity, instances, list }: { activity: PlayActivity; i
       <StatTile
         label={HOME_COPY.streak}
         value={String(streak)}
-        unit={HOME_COPY.dayUnit}
+        unit={HOME_COPY.dayUnit(streak)}
         delta={streak === 0 ? undefined : { direction: "flat", text: streak >= STREAK_WEEK ? HOME_COPY.streakWeek : HOME_COPY.streakKeep }}
       />
       {/* 后两块要按实例列表算：列表读完之前各自占着一块骨架，读完淡入；读取出错与读到列表互换时交叉淡化 */}

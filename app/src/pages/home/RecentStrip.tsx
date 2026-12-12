@@ -168,7 +168,7 @@ function RecentCard({ inst }: { inst: InstanceSummary }) {
           <span className={s.recentMeta}>{HOME_COPY.recentMeta(formatRelative(inst.lastPlayedAt, now), LOADER_NAME[inst.loader])}</span>
         )}
         {!checking && hint !== null && (
-          <span className={s.recentMeta} title={hint} aria-label={`${PACK_CHECK_COPY.hintLabel}：${hint}`}>
+          <span className={s.recentMeta} title={hint} aria-label={HOME_COPY.packHint(PACK_CHECK_COPY.hintLabel, hint)}>
             {hint}
           </span>
         )}

@@ -138,7 +138,7 @@ export function NewsCard({ span }: { span: ResponsiveValue }) {
         {feed !== undefined && feed.launcher_error !== null && (
           <p key="launcher-error" className={s.newsNote} role="note">
             <span>
-              {HOME_COPY.launcherNewsError}：{describeErrorRecord(feed.launcher_error)}
+              {HOME_COPY.launcherNewsError(describeErrorRecord(feed.launcher_error))}
             </span>
             <Button variant="ghost" size="sm" icon="refresh" onClick={news.retry}>
               {HOME_COPY.retry}
