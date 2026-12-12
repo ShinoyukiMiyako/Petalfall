@@ -12,7 +12,7 @@ const L = updateChannelLabel;
 
 /** 检查失败时是主句，下载失败时是原因。 */
 const NETWORK_FAILED = {
-  connect: "無法連線至更新伺服器",
+  connect: "無法連線到更新伺服器",
   timeout: "更新伺服器沒有回應",
 } as const;
 
@@ -66,7 +66,7 @@ export const UPDATE_COPY = {
   channelDesc: "從所選通道接收更新。選擇更穩定的通道時，將保留目前版本，待該通道發布較新的版本後再切換。",
   channelOptionDesc: {
     dev: "每次變更後即發布新版本，最先推出新內容，也最可能出現問題",
-    beta: `從${RELEASE_CHANNEL_LABEL.preview}中選出使用過一段時間的版本，更穩定，更新較慢`,
+    beta: `從${RELEASE_CHANNEL_LABEL.preview}中選出使用過一段時間的版本，較穩定，更新較慢`,
     stable: `${RELEASE_CHANNEL_LABEL.beta}中未再發現問題的版本，最穩定，更新最慢`,
   },
   packageChannelTag: "目前安裝",
@@ -75,7 +75,7 @@ export const UPDATE_COPY = {
   waiting: (preference: UpdateChannel) => `${updateChannelLabel(preference)}目前沒有可升級的版本`,
   waitingSub: (core: string, packageChannel: UpdateChannel) => `需要等待${STABLE_LABEL} ${core} 發布，在此之前不會收到${updateChannelLabel(packageChannel)}的更新`,
   sourceStale: (channel: UpdateChannel) => `${updateChannelLabel(channel)}的更新來源尚未同步`,
-  sourceStaleSub: "此更新來源傳回的版本比本機先前取得的版本舊。請稍後再試",
+  sourceStaleSub: "此更新來源傳回的版本比本機先前取得的版本舊。請稍後重試",
   fromChannel: (channel: UpdateChannel) => `屬於${updateChannelLabel(channel)}`,
   nothingInstallable: "目前沒有可安裝的新版本",
   discarded: (reason: string) => `${reason}，已捨棄`,
@@ -87,10 +87,10 @@ export const UPDATE_COPY = {
   skip: "略過此版本",
   later: "稍後",
   download: "下載更新",
-  background: "背景下載",
+  background: "在背景下載",
   cancelDownload: "取消下載",
   readyNote: "新版本已下載。",
-  gameRunning: `遊戲正在執行。安裝將關閉${APP_NAME_ZH_TW}，遊戲記錄檔與崩潰診斷將中斷。請結束遊戲後再安裝。`,
+  gameRunning: `遊戲正在執行。安裝將關閉${APP_NAME_ZH_TW}，遊戲的記錄與崩潰診斷將中斷。請結束遊戲後再安裝。`,
   gameRunningReason: "遊戲正在執行，請結束遊戲後再安裝",
   installOnExit: "結束時安裝",
   installOnExitNote: (v: string) => `關閉${APP_NAME_ZH_TW}時將自動安裝 ${v}。`,
@@ -129,7 +129,7 @@ export const UPDATE_COPY = {
     checkFailed: (target: UpdateChannel) => `上次檢查未能取得${L(target)}的目前版本。`,
     notPublishedStable: `${STABLE_LABEL}尚未發布，發布後才能切換。`,
     notPublished: (target: UpdateChannel) => `${L(target)}目前沒有可切換的版本。`,
-    belowFloor: (target: UpdateChannel) => `${L(target)}的更新來源尚未同步。請稍後再試。`,
+    belowFloor: (target: UpdateChannel) => `${L(target)}的更新來源尚未同步。請稍後重試。`,
     targetUnsupported: (target: UpdateChannel, v: string) => `${L(target)}目前的 ${v} 不支援直接切換，需要等待${L(target)}發布下一個版本。`,
     dataTooNew: (target: UpdateChannel, v: string, pkg: UpdateChannel) => `${L(target)} ${v} 無法讀取本機資料，目前無法切換。如需繼續接收更新，可將更新通道變更為${L(pkg)}。`,
   },
@@ -162,7 +162,7 @@ export const UPDATE_COPY = {
   switchRefusal: {
     data_too_new: "此版本無法讀取本機資料，已捨棄，不會安裝。",
     target_unsupported: (target: UpdateChannel) => `此版本不支援直接切換，已捨棄，不會安裝。需要等待${L(target)}發布下一個版本。`,
-    below_floor: (target: UpdateChannel) => `${L(target)}的更新來源尚未同步，未下載。請稍後再試。`,
+    below_floor: (target: UpdateChannel) => `${L(target)}的更新來源尚未同步，未下載。請稍後重試。`,
     target_changed: (target: UpdateChannel) => `${L(target)}的版本已變更，未下載。請關閉此面板，重新檢視可切換的版本。`,
   },
   switchInstallFailed: (target: UpdateChannel) => `無法切換至${L(target)}`,
@@ -170,8 +170,8 @@ export const UPDATE_COPY = {
 
 export const CHANNEL_CONFIRM = {
   title: (channel: UpdateChannel) => `將更新通道變更為${L(channel)}？`,
-  cancelsDownload: (channel: UpdateChannel, version: string, versionChannel: UpdateChannel | null) => `正在下載的${packageName(version, versionChannel)}將被取消。變更後依${L(channel)}檢查更新。`,
-  discardsDownloaded: (channel: UpdateChannel, version: string, versionChannel: UpdateChannel | null) => `已下載的${packageName(version, versionChannel)}將被捨棄。變更後依${L(channel)}檢查更新。`,
+  cancelsDownload: (channel: UpdateChannel, version: string, versionChannel: UpdateChannel | null) => `正在下載的${packageName(version, versionChannel)}將被取消。變更後將依${L(channel)}檢查更新。`,
+  discardsDownloaded: (channel: UpdateChannel, version: string, versionChannel: UpdateChannel | null) => `已下載的${packageName(version, versionChannel)}將被捨棄。變更後將依${L(channel)}檢查更新。`,
   confirmLabel: (channel: UpdateChannel) => `變更為${L(channel)}`,
 } satisfies Copy<typeof zh.CHANNEL_CONFIRM>;
 

@@ -8,11 +8,11 @@ describe("繁体：改更新通道与重启的确认", () => {
   it("按正在下载与已下载各说一句；通道名紧跟「的」，只写版本号时两侧留空格", () => {
     expect(UPDATE_COPY.channelConfirm("stable", "1.0.0-beta.4", true, null)).toEqual({
       title: `將更新通道變更為${STABLE}？`,
-      body: `正在下載的 1.0.0-beta.4 將被取消。變更後依${STABLE}檢查更新。`,
+      body: `正在下載的 1.0.0-beta.4 將被取消。變更後將依${STABLE}檢查更新。`,
       confirmLabel: `變更為${STABLE}`,
       cancelLabel: CONFIRM_COPY.keepDownloading,
     });
-    expect(UPDATE_COPY.channelConfirm("dev", "1.0.0-beta.5", false, "beta").body).toBe(`已下載的${BETA} 1.0.0-beta.5 將被捨棄。變更後依${PREVIEW}檢查更新。`);
+    expect(UPDATE_COPY.channelConfirm("dev", "1.0.0-beta.5", false, "beta").body).toBe(`已下載的${BETA} 1.0.0-beta.5 將被捨棄。變更後將依${PREVIEW}檢查更新。`);
   });
 
   it("全是下载才说下载任务", () => {
@@ -28,7 +28,7 @@ describe("繁体：改更新通道与重启的确认", () => {
 
 describe("繁体：下载失败、被拒与说明行", () => {
   it("按网络种类与试过的源数说原因", () => {
-    expect(downloadFailureCopy({ reason: "e", signature: false, network: "connect", sourcesTried: 1 }).summary).toBe("下載失敗：無法連線至更新伺服器");
+    expect(downloadFailureCopy({ reason: "e", signature: false, network: "connect", sourcesTried: 1 }).summary).toBe("下載失敗：無法連線到更新伺服器");
     expect(downloadFailureCopy({ reason: "e", signature: false, network: null, sourcesTried: 3 }).summary).toBe("下載失敗：3 個下載來源均未能完成下載");
     expect(sourceSwitchedCopy({ index: 1, count: 4 })).toBe("已切換至備用下載來源（2/4）");
   });
