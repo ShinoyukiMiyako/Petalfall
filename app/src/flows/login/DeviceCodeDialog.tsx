@@ -22,7 +22,7 @@ import { useLoadingGate, type LoadingView } from "../../lib/loading-gate";
 import { codeCell, successMark } from "../../lib/motion";
 import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { errorDetailOf } from "../../state/errors";
+import { errorDetailOf, errorRecordText } from "../../state/errors";
 import { onboardingActive } from "../../state/selectors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { deviceCodeExpired, deviceCodeRemaining, type DeviceLogin, type LoginState } from "../../state/login";
@@ -122,7 +122,7 @@ export const DeviceCodeDialog = memo(function DeviceCodeDialog({ login, report }
       );
       break;
     case "failed": {
-      const failure = microsoftLoginFailure(device.code, device.message, device.detail);
+      const failure = microsoftLoginFailure(device.code, errorRecordText(device), device.detail);
       const copy = onboarding ? withoutSettingsAction(failure) : failure;
       const act = (action: LoginFailureAction) => () => {
         switch (action.kind) {

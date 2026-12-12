@@ -50,14 +50,14 @@ function enteredRunning(prev: readonly SessionStep[], next: readonly SessionStep
 /** 关闭前要不要确认、确认框写什么。几件事同时成立时合并成一个对话框，正文按「会话、任务、自动备份」顺序拼接；会话写局数。 */
 export function closeConfirmOptions(need: { sessions: number; tasks: number; downloads: number; backups: number }): ConfirmOptions | null {
   if (need.sessions === 0 && need.tasks === 0 && need.backups === 0) return null;
-  const body = [
+  const sentences = [
     need.sessions > 0 ? CONFIRM_COPY.closeWithSessions(need.sessions) : "",
     need.tasks > 0 ? CONFIRM_COPY.closeWithTasks(need.tasks, need.downloads) : "",
     need.backups > 0 ? CONFIRM_COPY.closeWithBackups(need.backups) : "",
-  ].join("");
+  ].filter((sentence) => sentence !== "");
   return {
     title: CONFIRM_COPY.closeTitle,
-    body,
+    body: CONFIRM_COPY.closeBody(sentences),
     confirmLabel: CONFIRM_COPY.closeConfirm,
     // 只有任务且其中有下载时取消键说「继续下载」；有会话或没有下载时取消的是「关掉启动器」本身，用「取消」
     cancelLabel: need.sessions > 0 || need.downloads === 0 ? CONFIRM_COPY.cancel : CONFIRM_COPY.keepDownloading,

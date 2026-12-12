@@ -307,7 +307,7 @@ export const AuthlibDialog = memo(function AuthlibDialog({ prefill, dropped, rep
               type="url"
               value={serverInput}
               onChange={editServer}
-              placeholder={AUTHLIB_COPY.serverPlaceholder}
+              placeholder={AUTHLIB_COPY.serverPlaceholder(LITTLESKIN_API)}
               icon="server"
               clearable
               spellCheck={false}
@@ -331,11 +331,11 @@ export const AuthlibDialog = memo(function AuthlibDialog({ prefill, dropped, rep
               </button>
             ))}
           </div>
-          {/* 这一步的说明块留给探测失败；地址不是 https 与它可能同时成立，这句写成行 */}
+          {/* 这一步的说明块留给探测失败；地址不是 https 与它可能同时成立，这句写成行。标题已占一行，正文照实折行，不截成两行 */}
           <Appear>
             {http && <WarnNote key="http">{AUTHLIB_COPY.httpWarning}</WarnNote>}
             {probeError !== null && (
-              <Callout key="probe" tone="danger" announce>
+              <Callout key="probe" tone="danger" announce fullText>
                 <Fragment key={failures}>
                   <strong className={styles.problemTitle}>{probeError.title}</strong>
                   <span>{probeError.body}</span>
@@ -442,7 +442,7 @@ interface LoginCalloutProps {
   onRetry: () => void;
 }
 
-/** 登录这一步原位说明的失败；账号密码错写在密码框下，不经这里。 */
+/** 登录这一步原位说明的失败；账号密码错写在密码框下，不经这里。带标题的几种正文照实折行，不截成两行。 */
 function LoginCallout({ problem, attempt, retrying, onRetry }: LoginCalloutProps) {
   // 重试在途时说明块留着，重试键转圈
   const retry = (
@@ -459,7 +459,7 @@ function LoginCallout({ problem, attempt, retrying, onRetry }: LoginCalloutProps
       );
     case "service_down":
       return (
-        <Callout tone="danger" announce action={retry}>
+        <Callout tone="danger" announce fullText action={retry}>
           <Fragment key={attempt}>
             <strong className={styles.problemTitle}>{AUTHLIB_COPY.loginServiceDown.title}</strong>
             <span>{AUTHLIB_COPY.loginServiceDown.body}</span>
@@ -468,7 +468,7 @@ function LoginCallout({ problem, attempt, retrying, onRetry }: LoginCalloutProps
       );
     case "no_profile":
       return (
-        <Callout tone="warn" announce>
+        <Callout tone="warn" announce fullText>
           <Fragment key={attempt}>
             <strong className={styles.problemTitle}>{AUTHLIB_COPY.noProfile.title}</strong>
             <span>{AUTHLIB_COPY.noProfile.body}</span>
