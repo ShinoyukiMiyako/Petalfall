@@ -412,14 +412,14 @@ impl Notice {
             Notice::AlreadyRunning => match lang {
                 UiLanguage::ZhCn => "已有落樱安装程序正在运行，本次更新未进行。请先关闭该安装程序，再从落樱重新更新。",
                 UiLanguage::EnUs => "Petalfall Setup is already running, so this update didn't start. Close it, then update again from Petalfall.",
-                UiLanguage::ZhTw => "已有落櫻安裝程式正在執行，這次更新沒有進行。請先關閉該安裝程式，再從落櫻重新更新。",
+                UiLanguage::ZhTw => "已有落櫻安裝程式正在執行，本次更新沒有進行。請先關閉該安裝程式，再從落櫻重新更新。",
             }
             .to_owned(),
             Notice::NeedsWindow { reopens } => {
                 let text = match lang {
                     UiLanguage::ZhCn => "本次安装需要使用安装程序窗口，但此电脑上的 WebView2 不可用。请先安装或修复 WebView2，再运行此安装包。",
                     UiLanguage::EnUs => "This install needs the setup window, but WebView2 isn't working on this computer. Install or repair WebView2, then run this installer again.",
-                    UiLanguage::ZhTw => "這次安裝需要使用安裝程式視窗，但此電腦上的 WebView2 無法使用。請先安裝或修復 WebView2，再執行此安裝檔。",
+                    UiLanguage::ZhTw => "本次安裝需要使用安裝程式視窗，但此電腦上的 WebView2 無法使用。請先安裝或修復 WebView2，再執行此安裝檔。",
                 };
                 reopening(text.to_owned(), *reopens, lang)
             }
@@ -540,7 +540,7 @@ fn newer_text(older: Older, installed: &str, payload: &str, lang: UiLanguage) ->
                     "{ci} {installed} is installed, and this installer is for the earlier {cp} {payload}. You can't switch this way. To move to {cp}, choose {cp} as the update channel in Petalfall under Settings > About. The update will be installed automatically once {cp} has a version newer than {installed}."
                 ),
                 UiLanguage::ZhTw => format!(
-                    "已安裝{ci} {installed}，此安裝檔為較舊的{cp} {payload}，無法以此方式切換。如需切換至{cp}，請在落櫻的「設定 · 關於」中將更新通道設為{cp}。{cp}發布比 {installed} 新的版本後將自動安裝。"
+                    "已安裝{ci} {installed}，此安裝檔為較舊的{cp} {payload}，無法以此方式切換。如需切換至{cp}，請在落櫻的「設定 > 關於」中將更新通道設為{cp}。{cp}發布比 {installed} 新的版本後將自動安裝。"
                 ),
             }
         }
@@ -1247,7 +1247,7 @@ mod tests {
         );
         assert_eq!(
             Notice::AlreadyRunning.text(UiLanguage::ZhTw),
-            "已有落櫻安裝程式正在執行，這次更新沒有進行。請先關閉該安裝程式，再從落櫻重新更新。"
+            "已有落櫻安裝程式正在執行，本次更新沒有進行。請先關閉該安裝程式，再從落櫻重新更新。"
         );
     }
 
@@ -1263,7 +1263,7 @@ mod tests {
         );
         assert_eq!(
             Notice::NeedsWindow { reopens: false }.text(UiLanguage::ZhTw),
-            "這次安裝需要使用安裝程式視窗，但此電腦上的 WebView2 無法使用。請先安裝或修復 WebView2，再執行此安裝檔。"
+            "本次安裝需要使用安裝程式視窗，但此電腦上的 WebView2 無法使用。請先安裝或修復 WebView2，再執行此安裝檔。"
         );
     }
 
@@ -1293,7 +1293,7 @@ mod tests {
                 },
                 "已安装正式版 1.1.0-dev.61，此安装包为版本更早的预览版 1.0.0-beta.5，无法以此方式切换。如需切换到预览版，请在落樱的「设置 · 关于」中将更新通道设为预览版。预览版发布比 1.1.0-dev.61 更新的版本后将自动安装。",
                 "Stable 1.1.0-dev.61 is installed, and this installer is for the earlier Preview 1.0.0-beta.5. You can't switch this way. To move to Preview, choose Preview as the update channel in Petalfall under Settings > About. The update will be installed automatically once Preview has a version newer than 1.1.0-dev.61.",
-                "已安裝正式版 1.1.0-dev.61，此安裝檔為較舊的預覽版 1.0.0-beta.5，無法以此方式切換。如需切換至預覽版，請在落櫻的「設定 · 關於」中將更新通道設為預覽版。預覽版發布比 1.1.0-dev.61 新的版本後將自動安裝。",
+                "已安裝正式版 1.1.0-dev.61，此安裝檔為較舊的預覽版 1.0.0-beta.5，無法以此方式切換。如需切換至預覽版，請在落櫻的「設定 > 關於」中將更新通道設為預覽版。預覽版發布比 1.1.0-dev.61 新的版本後將自動安裝。",
             ),
             (
                 Older::UnknownChannel,
