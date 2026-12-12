@@ -46,7 +46,7 @@ export function worldRef(world: WorldDto): WorldRef {
 
 /** 备份时刻：绝对日期到分钟，「2026年10月31日 14:02」。 */
 export function backupMoment(ts: number): string {
-  return `${formatDate(ts)} ${clock(ts).slice(0, 5)}`;
+  return COPY.dateTime(formatDate(ts), clock(ts).slice(0, 5));
 }
 
 export interface WorldLockInput {

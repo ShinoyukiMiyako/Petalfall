@@ -19,6 +19,7 @@ import { LaunchCapsule } from "../../launch/LaunchCapsule";
 import type { LaunchView } from "../../launch/launchView";
 import { useMounted } from "../../lib/useMounted";
 import { useNav, useShell } from "../../shell/shell";
+import { errorText } from "../../state/errors";
 import { useLauncherSelector } from "../../state/launcher";
 import { useUpgradeRecord } from "../../state/queries/clone-upgrade";
 import { useModpackUpdate } from "../../state/queries/modpack-follow";
@@ -124,7 +125,7 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
     { label: HERO_COPY.cloneInstance, icon: "copy", disabled: cloneReason !== undefined, disabledReason: cloneReason, onSelect: () => setCloning(true) },
     { label: HERO_COPY.upgradeInstance, icon: "arrow-up", disabled: upgradeReason !== undefined, disabledReason: upgradeReason, onSelect: () => setUpgrading(true) },
     ...(upgradeRecord.status === "error"
-      ? [{ label: HERO_COPY.revertUpgrade, icon: "rollback" as const, disabled: true, disabledReason: upgradeRecord.error.message, onSelect: () => setReverting(true) }]
+      ? [{ label: HERO_COPY.revertUpgrade, icon: "rollback" as const, disabled: true, disabledReason: errorText(upgradeRecord.error), onSelect: () => setReverting(true) }]
       : record !== null
         ? [{ label: HERO_COPY.revertUpgrade, icon: "rollback" as const, disabled: upgradeReason !== undefined, disabledReason: upgradeReason, onSelect: () => setReverting(true) }]
         : []),

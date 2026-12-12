@@ -13,7 +13,7 @@ import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { errorRecord } from "../../state/errors";
+import { errorText } from "../../state/errors";
 import { useLauncherActions } from "../../state/launcher";
 import {
   EXPORT_EXTRAS,
@@ -135,7 +135,7 @@ export function ExportModpackModal({ inst, lockReason, savesReason, onClose }: E
   // 主按钮常驻：读取中、读取失败时带原因禁用，读到后原位变成可用；不在读到时才插进底栏，把「取消」挤开
   const submitReason = !confirming
     ? settled && preview.status === "error"
-      ? errorRecord(preview.error).message
+      ? errorText(preview.error)
       : EXPORT_COPY.reading
     : draft.name.trim() === ""
       ? EXPORT_COPY.needName
@@ -210,7 +210,7 @@ export function ExportModpackModal({ inst, lockReason, savesReason, onClose }: E
                   </Button>
                 }
               >
-                {errorRecord(preview.error).message}
+                {errorText(preview.error)}
               </Callout>
             );
           }

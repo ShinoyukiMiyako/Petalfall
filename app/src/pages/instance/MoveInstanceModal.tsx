@@ -14,7 +14,7 @@ import { dirName, samePath } from "../../domain/paths";
 import { heldView, useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
-import { errorRecord } from "../../state/errors";
+import { errorText } from "../../state/errors";
 import { useLauncherActions } from "../../state/launcher";
 import { useGameDirectories, type GameDirectoryDto } from "../../state/queries/catalog";
 import { useInstanceMovePreview, type MovePreviewDto } from "../../state/queries/instance";
@@ -137,7 +137,7 @@ export function MoveInstanceModal({ inst, lockReason, onRename, onClose }: MoveI
                     </Button>
                   }
                 >
-                  {errorRecord(dirs.error).message}
+                  {errorText(dirs.error)}
                 </Callout>
               ) : (
                 <div ref={targetsReflow} className={styles.block}>
@@ -195,7 +195,7 @@ export function MoveInstanceModal({ inst, lockReason, onRename, onClose }: MoveI
                           </Button>
                         }
                       >
-                        {`${MOVE_COPY.previewError}：${errorRecord(preview.error).message}`}
+                        {MOVE_COPY.previewError(errorText(preview.error))}
                       </Callout>
                     );
                   }
@@ -260,8 +260,8 @@ function summaryRows(preview: MovePreviewDto): KVRow[] {
     { label: MOVE_COPY.backups, value: MOVE_COPY.backupsValue(preview.backup_count, preview.backup_bytes) },
     { label: MOVE_COPY.shared, value: MOVE_COPY.sharedValue(preview.dependency_files, preview.dependency_bytes) },
   ];
-  if (preview.bases_to_copy.length > 0) rows.push({ label: MOVE_COPY.bases, value: preview.bases_to_copy.join("、") });
-  if (preview.reused_bases.length > 0) rows.push({ label: MOVE_COPY.reused, value: preview.reused_bases.join("、") });
+  if (preview.bases_to_copy.length > 0) rows.push({ label: MOVE_COPY.bases, value: MOVE_COPY.versions(preview.bases_to_copy) });
+  if (preview.reused_bases.length > 0) rows.push({ label: MOVE_COPY.reused, value: MOVE_COPY.versions(preview.reused_bases) });
   rows.push({ label: MOVE_COPY.write, value: formatBytes(preview.required_bytes) }, { label: MOVE_COPY.free, value: formatBytes(preview.available_bytes) });
   return rows;
 }

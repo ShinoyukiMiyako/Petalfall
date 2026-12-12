@@ -3,7 +3,6 @@
 
 import { LOADER_NAME } from "../../copy/common";
 import { cluePointer } from "../../copy/crash";
-import { LAUNCH_COPY } from "../../copy/session";
 import { formatBytes, formatPlaytime } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import { APP_NAME } from "../../lib/app-info";
@@ -146,7 +145,7 @@ export const MOVE_COPY = {
   /** 选的正是当前所在的游戏目录：列表里不列它，选出来时照样交给预检报出原因。 */
   pickedCurrent: "当前所在的游戏目录",
   checking: "正在检查目标位置…",
-  previewError: "无法检查目标位置",
+  previewError: (reason: string) => `无法检查目标位置：${reason}`,
   retry: "重试",
   instance: "实例",
   instanceValue: (bytes: number, files: number) => `${formatBytes(bytes)} · ${files} 个文件`,
@@ -156,6 +155,8 @@ export const MOVE_COPY = {
   sharedValue: (files: number, bytes: number) => (files === 0 ? "目标中已齐全" : `${files} 个 · ${formatBytes(bytes)}`),
   bases: "一并移动的版本",
   reused: "目标中已有的版本",
+  /** 上面两行的值：版本 id 列成一行。 */
+  versions: (ids: readonly string[]) => ids.join("、"),
   write: "需写入目标盘",
   free: "目标盘剩余",
   sameVolume: "两个游戏目录位于同一个盘，实例与存档备份将直接移动，无需额外占用空间。",
@@ -233,6 +234,8 @@ export const OVERVIEW_COPY = {
    * 所以说暂时，也不说文件不完整。
    */
   unreadableTitle: "版本 JSON 读取失败，暂时无法启动",
+  /** 上一条的正文：后端给的原因（已补好句末标点）之后接一句怎么恢复。 */
+  unreadableBody: (reason: string, hint: string) => `${reason}${hint}`,
   repair: "修复实例",
   repairStarted: (name: string) => `已开始补全「${name}」`,
   repairStartedBody: "进度见下载任务",
@@ -280,14 +283,8 @@ export const OVERVIEW_COPY = {
   openSaves: "打开存档文件夹",
   openWorld: (name: string) => `打开「${name}」所在文件夹`,
   enterWorld: (name: string) => `进入「${name}」`,
-  /**
-   * 「进入」不能点的原因，键与 enterWorldBlock 的字符串结论一一对应；带对象的结论（被当作基底、依赖的实例正忙、准入规则）
-   * 与启动入口说同一句，分别走 INSTANCE_IN_USE_COPY.launch、LAUNCH_COPY.baseBusy 与 LAUNCH_COPY.admission。
-   * broken 只给修得好的实例：整合包没导入完、补全修不好的经 ops 的 brokenBlockReason 换成各自的说法。
-   */
+  /** 「进入」不能点的原因，键是 enterWorldBlock 的字符串结论；与启动入口说同一句的几种不在这里，见 OverviewTab 的 enterWorldReason。 */
   enterWorldBlocked: {
-    installing: LAUNCH_COPY.stillInstalling,
-    broken: LAUNCH_COPY.needsRepair,
     unknownVersion: "此实例的版本信息不完整",
     legacy: "1.20 之前的版本无法直接进入存档",
     moving: "实例正在移动到其他游戏目录，完成后才能启动",
@@ -298,6 +295,8 @@ export const OVERVIEW_COPY = {
   },
   recent: "最近",
   worldNeverPlayed: "尚未进入",
+  /** 游戏模式，各语言用游戏自己的译名。 */
+  mode: { survival: "生存", creative: "创造", adventure: "冒险", spectator: "旁观", hardcore: "极限" },
   modeUnknown: "模式未知",
   worldUnreadable: "无法读取存档信息",
   expandWorlds: (n: number) => `展开其余 ${n} 个`,
@@ -395,6 +394,8 @@ export const WORLD_BACKUP_COPY = {
   modalSubtitleEmpty: "暂无备份",
   sharedSuffix: " · 所有共用存档的实例共享这些备份",
   kindLabel: { auto: "自动", manual: "手动" },
+  /** 备份时刻的绝对日期到分钟。 */
+  dateTime: (date: string, time: string) => `${date} ${time}`,
   /** 备份时刻：绝对日期到分钟 + 相对时间。 */
   moment: (absolute: string, relative: string) => `${absolute} · ${relative}`,
   formerName: (levelName: string) => `当时名为「${levelName}」`,
