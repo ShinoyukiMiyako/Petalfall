@@ -8,7 +8,7 @@ import * as zhTW from "./copy.zh-TW";
 
 const table = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
-export const { WIZARD_LABEL, STEP_COPY, stepCounter, FOOTER_COPY, DIR_COPY, JAVA_STEP_COPY, ACCOUNT_STEP_COPY, DOWNLOAD_STEP_COPY, APPEARANCE_STEP_COPY } = table;
+export const { WIZARD_LABEL, STEP_COPY, stepCounter, FOOTER_COPY, LANGUAGE_COPY, DIR_COPY, JAVA_STEP_COPY, ACCOUNT_STEP_COPY, DOWNLOAD_STEP_COPY, APPEARANCE_STEP_COPY } = table;
 
 const { microsoft, offline, authlib } = table.LOGIN_OPTION_COPY;
 

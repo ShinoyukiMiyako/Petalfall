@@ -50,6 +50,17 @@ export const FOOTER_COPY = {
   finishFailed: "無法儲存首次設定",
 } satisfies Copy<typeof zh.FOOTER_COPY>;
 
+export const LANGUAGE_COPY = {
+  label: "介面語言",
+  saveFailed: "無法儲存「介面語言」",
+  pending: "變更將在重新載入介面後生效",
+  reload: "重新載入",
+  blocked: {
+    tasks: "下載任務進行中，暫時無法重新載入",
+    game: "遊戲執行中，暫時無法重新載入",
+  },
+} satisfies Copy<typeof zh.LANGUAGE_COPY>;
+
 export const DIR_COPY = {
   field: "遊戲目錄",
   browse: "瀏覽",

@@ -49,6 +49,17 @@ export const FOOTER_COPY = {
   finishFailed: "Couldn't save the first-time setup",
 } satisfies Copy<typeof zh.FOOTER_COPY>;
 
+export const LANGUAGE_COPY = {
+  label: "Language",
+  saveFailed: "Couldn't save “Language”",
+  pending: "Changes take effect after you reload.",
+  reload: "Reload",
+  blocked: {
+    tasks: "Can't reload while downloads are in progress",
+    game: "Can't reload while the game is running",
+  },
+} satisfies Copy<typeof zh.LANGUAGE_COPY>;
+
 export const DIR_COPY = {
   field: "Game directory",
   browse: "Browse",

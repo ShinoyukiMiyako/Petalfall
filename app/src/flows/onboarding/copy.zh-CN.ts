@@ -49,6 +49,18 @@ export const FOOTER_COPY = {
   finishFailed: "无法保存首次设置",
 } as const;
 
+/** 第一步页头的界面语言下拉。任务或游戏在进行时不能重新加载界面，选了只记下，下面出现说明与重新加载的按钮。 */
+export const LANGUAGE_COPY = {
+  label: "界面语言",
+  saveFailed: "无法保存「界面语言」",
+  pending: "更改将在重新加载界面后生效",
+  reload: "重新加载",
+  blocked: {
+    tasks: "下载任务进行中，暂时无法重新加载",
+    game: "游戏运行中，暂时无法重新加载",
+  },
+} as const;
+
 export const DIR_COPY = {
   field: "游戏目录",
   browse: "浏览",
