@@ -131,7 +131,7 @@ describe("原因", () => {
   it("英文的补句与原因之间空一格", () => {
     view = render(failed({ copy: COPY.en, channelRevert: true, failure: { code: "payload_exit", detail: "1603" } }));
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(
-      `The installer quit early with code 1603. To stay on your previous channel, change the update channel back in ${APP_NAME_EN}'s Settings, About.`,
+      `The installer quit early with code 1603. To stay on your previous channel, change the update channel back in ${APP_NAME_EN} under Settings > About.`,
     );
   });
 });

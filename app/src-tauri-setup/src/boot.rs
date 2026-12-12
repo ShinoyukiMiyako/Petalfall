@@ -504,7 +504,7 @@ fn newer_text(older: Older, installed: &str, payload: &str, lang: UiLanguage) ->
                 format!("已安装 {installed}，此安装包为版本更早的 {payload}，无法安装。")
             }
             UiLanguage::EnUs => format!(
-                "{installed} is installed and this installer is the earlier {payload}, so it can't go back."
+                "{installed} is installed. This installer is for the earlier {payload}, which can't be installed over it."
             ),
             UiLanguage::ZhTw => {
                 format!("已安裝 {installed}，此安裝檔為較舊的 {payload}，無法安裝。")
@@ -520,7 +520,7 @@ fn newer_text(older: Older, installed: &str, payload: &str, lang: UiLanguage) ->
                     "已安装{ci} {installed}，此安装包为版本更早的{cp} {payload}。自动更新不会以此方式切换通道，因此未安装。如需切换到{cp}，请直接运行{cp}的安装包。"
                 ),
                 UiLanguage::EnUs => format!(
-                    "{ci} {installed} is installed and this installer is the earlier {cp} {payload}. Automatic updates don't switch channels this way, so nothing was installed. To move to {cp}, run a {cp} installer directly."
+                    "{ci} {installed} is installed, and this installer is for the earlier {cp} {payload}. Automatic updates don't switch channels this way, so nothing was installed. To move to {cp}, run a {cp} installer directly."
                 ),
                 UiLanguage::ZhTw => format!(
                     "已安裝{ci} {installed}，此安裝檔為較舊的{cp} {payload}。自動更新不會以此方式切換通道，因此未安裝。如需切換至{cp}，請直接執行{cp}的安裝檔。"
@@ -537,7 +537,7 @@ fn newer_text(older: Older, installed: &str, payload: &str, lang: UiLanguage) ->
                     "已安装{ci} {installed}，此安装包为版本更早的{cp} {payload}，无法以此方式切换。如需切换到{cp}，请在落樱的「设置 · 关于」中将更新通道设为{cp}。{cp}发布比 {installed} 更新的版本后将自动安装。"
                 ),
                 UiLanguage::EnUs => format!(
-                    "{ci} {installed} is installed and this installer is the earlier {cp} {payload}, so it can't switch this way. To move to {cp}, choose {cp} as the update channel in Petalfall's Settings, About; it installs once {cp} has a version newer than {installed}."
+                    "{ci} {installed} is installed, and this installer is for the earlier {cp} {payload}. You can't switch this way. To move to {cp}, choose {cp} as the update channel in Petalfall under Settings > About. The update will be installed automatically once {cp} has a version newer than {installed}."
                 ),
                 UiLanguage::ZhTw => format!(
                     "已安裝{ci} {installed}，此安裝檔為較舊的{cp} {payload}，無法以此方式切換。如需切換至{cp}，請在落櫻的「設定 · 關於」中將更新通道設為{cp}。{cp}發布比 {installed} 新的版本後將自動安裝。"
@@ -549,7 +549,7 @@ fn newer_text(older: Older, installed: &str, payload: &str, lang: UiLanguage) ->
                 format!("已安装 {installed}，此安装包为 {payload}，无法安装更早的版本。")
             }
             UiLanguage::EnUs => format!(
-                "{installed} is installed and this installer is {payload}, so it can't go back."
+                "{installed} is installed. This installer is for {payload}, and an earlier version can't be installed over it."
             ),
             UiLanguage::ZhTw => {
                 format!("已安裝 {installed}，此安裝檔為 {payload}，無法安裝較舊的版本。")
@@ -571,7 +571,7 @@ fn blocked_text(block: &DataBlock, stamp: &str, payload: &str, lang: UiLanguage)
                     "此安装包无法读取当前数据\n\n此电脑上的数据已由{channel} {version} 使用，此安装包（{payload}）无法读取，因此未安装。落樱的程序与数据均未改动。如需继续使用这些数据，请安装{channel} {version} 或更高版本。"
                 ),
                 UiLanguage::EnUs => format!(
-                    "This installer can't read your current data\n\nThe data on this computer has been used by {channel} {version}, which this installer ({payload}) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install {channel} {version} or later."
+                    "This installer can't read your current data\n\nThe data on this computer has been used by {channel} {version}, and this installer ({payload}) can't read it. Nothing was installed, and Petalfall's program files and data were left unchanged. To keep using this data, install {channel} {version} or later."
                 ),
                 UiLanguage::ZhTw => format!(
                     "此安裝檔無法讀取目前的資料\n\n此電腦上的資料已由{channel} {version} 使用，此安裝檔（{payload}）無法讀取，因此未安裝。落櫻的程式與資料均未變動。如需繼續使用這些資料，請安裝{channel} {version} 或更新的版本。"
@@ -585,7 +585,7 @@ fn blocked_text(block: &DataBlock, stamp: &str, payload: &str, lang: UiLanguage)
                 "此安装包无法读取当前数据\n\n此电脑上的数据已由更高版本的落樱使用，此安装包（{payload}）无法读取，因此未安装。落樱的程序与数据均未改动。如需继续使用这些数据，请安装更高版本。"
             ),
             UiLanguage::EnUs => format!(
-                "This installer can't read your current data\n\nThe data on this computer has been used by a newer Petalfall, which this installer ({payload}) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install a newer version."
+                "This installer can't read your current data\n\nThe data on this computer has been used by a newer version of Petalfall, and this installer ({payload}) can't read it. Nothing was installed, and Petalfall's program files and data were left unchanged. To keep using this data, install a newer version."
             ),
             UiLanguage::ZhTw => format!(
                 "此安裝檔無法讀取目前的資料\n\n此電腦上的資料已由較新版本的落櫻使用，此安裝檔（{payload}）無法讀取，因此未安裝。落櫻的程式與資料均未變動。如需繼續使用這些資料，請安裝較新的版本。"
@@ -1265,7 +1265,7 @@ mod tests {
             (
                 Older::SameChannel,
                 "已安装 1.1.0-dev.61，此安装包为版本更早的 1.0.0-beta.5，无法安装。",
-                "1.1.0-dev.61 is installed and this installer is the earlier 1.0.0-beta.5, so it can't go back.",
+                "1.1.0-dev.61 is installed. This installer is for the earlier 1.0.0-beta.5, which can't be installed over it.",
                 "已安裝 1.1.0-dev.61，此安裝檔為較舊的 1.0.0-beta.5，無法安裝。",
             ),
             (
@@ -1274,7 +1274,7 @@ mod tests {
                     payload: Channel::Beta,
                 },
                 "已安装预览版 1.1.0-dev.61，此安装包为版本更早的测试版 1.0.0-beta.5。自动更新不会以此方式切换通道，因此未安装。如需切换到测试版，请直接运行测试版的安装包。",
-                "Preview 1.1.0-dev.61 is installed and this installer is the earlier Beta 1.0.0-beta.5. Automatic updates don't switch channels this way, so nothing was installed. To move to Beta, run a Beta installer directly.",
+                "Preview 1.1.0-dev.61 is installed, and this installer is for the earlier Beta 1.0.0-beta.5. Automatic updates don't switch channels this way, so nothing was installed. To move to Beta, run a Beta installer directly.",
                 "已安裝預覽版 1.1.0-dev.61，此安裝檔為較舊的測試版 1.0.0-beta.5。自動更新不會以此方式切換通道，因此未安裝。如需切換至測試版，請直接執行測試版的安裝檔。",
             ),
             (
@@ -1283,13 +1283,13 @@ mod tests {
                     payload: Channel::Dev,
                 },
                 "已安装正式版 1.1.0-dev.61，此安装包为版本更早的预览版 1.0.0-beta.5，无法以此方式切换。如需切换到预览版，请在落樱的「设置 · 关于」中将更新通道设为预览版。预览版发布比 1.1.0-dev.61 更新的版本后将自动安装。",
-                "Stable 1.1.0-dev.61 is installed and this installer is the earlier Preview 1.0.0-beta.5, so it can't switch this way. To move to Preview, choose Preview as the update channel in Petalfall's Settings, About; it installs once Preview has a version newer than 1.1.0-dev.61.",
+                "Stable 1.1.0-dev.61 is installed, and this installer is for the earlier Preview 1.0.0-beta.5. You can't switch this way. To move to Preview, choose Preview as the update channel in Petalfall under Settings > About. The update will be installed automatically once Preview has a version newer than 1.1.0-dev.61.",
                 "已安裝正式版 1.1.0-dev.61，此安裝檔為較舊的預覽版 1.0.0-beta.5，無法以此方式切換。如需切換至預覽版，請在落櫻的「設定 · 關於」中將更新通道設為預覽版。預覽版發布比 1.1.0-dev.61 新的版本後將自動安裝。",
             ),
             (
                 Older::UnknownChannel,
                 "已安装 1.1.0-dev.61，此安装包为 1.0.0-beta.5，无法安装更早的版本。",
-                "1.1.0-dev.61 is installed and this installer is 1.0.0-beta.5, so it can't go back.",
+                "1.1.0-dev.61 is installed. This installer is for 1.0.0-beta.5, and an earlier version can't be installed over it.",
                 "已安裝 1.1.0-dev.61，此安裝檔為 1.0.0-beta.5，無法安裝較舊的版本。",
             ),
         ];
@@ -1310,7 +1310,7 @@ mod tests {
         );
         assert_eq!(
             notice.text(UiLanguage::EnUs),
-            "This installer can't read your current data\n\nThe data on this computer has been used by Preview 1.1.0-dev.57, which this installer (1.0.0-dev.55) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install Preview 1.1.0-dev.57 or later."
+            "This installer can't read your current data\n\nThe data on this computer has been used by Preview 1.1.0-dev.57, and this installer (1.0.0-dev.55) can't read it. Nothing was installed, and Petalfall's program files and data were left unchanged. To keep using this data, install Preview 1.1.0-dev.57 or later."
         );
         assert_eq!(
             notice.text(UiLanguage::ZhTw),
@@ -1329,7 +1329,7 @@ mod tests {
         );
         assert_eq!(
             notice.text(UiLanguage::EnUs),
-            "This installer can't read your current data\n\nThe data on this computer has been used by a newer Petalfall, which this installer (1.0.0-dev.55) can't read, so nothing was installed and Petalfall's program files and data were left unchanged. To keep using this data, install a newer version."
+            "This installer can't read your current data\n\nThe data on this computer has been used by a newer version of Petalfall, and this installer (1.0.0-dev.55) can't read it. Nothing was installed, and Petalfall's program files and data were left unchanged. To keep using this data, install a newer version."
         );
         assert_eq!(
             notice.text(UiLanguage::ZhTw),

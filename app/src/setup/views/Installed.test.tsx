@@ -172,8 +172,8 @@ describe("标题和说明", () => {
 
   it("英文表走英文文案", () => {
     show(probeOf("newer", ["0.3.0", "stable"], ["0.2.0", "stable"]), {}, "en");
-    expect(text("h1")).toBe(`A newer ${APP_NAME_EN} is installed`);
-    expect(text("header p")).toBe("0.3.0 is installed and this installer is the earlier 0.2.0, so it can't go back.");
+    expect(text("h1")).toBe(`A newer version of ${APP_NAME_EN} is installed`);
+    expect(text("header p")).toBe("0.3.0 is installed. This installer is for the earlier 0.2.0, which can't be installed over it.");
   });
 });
 
@@ -281,16 +281,16 @@ describe("newer 的四种原因", () => {
 
   it("英文表的四种说明", () => {
     const leads: readonly [Probe, string][] = [
-      [newerSame(), "1.0.0-dev.60 is installed and this installer is the earlier 1.0.0-dev.55, so it can't go back."],
+      [newerSame(), "1.0.0-dev.60 is installed. This installer is for the earlier 1.0.0-dev.55, which can't be installed over it."],
       [
         newerFaster(),
-        `Stable 1.0.0 is installed and this installer is the earlier Beta 1.0.0-beta.4, so it can't switch this way. To move to Beta, choose Beta as the update channel in ${APP_NAME_EN}'s Settings, About; it installs once Beta has a version newer than 1.0.0.`,
+        `Stable 1.0.0 is installed, and this installer is for the earlier Beta 1.0.0-beta.4. You can't switch this way. To move to Beta, choose Beta as the update channel in ${APP_NAME_EN} under Settings > About. The update will be installed automatically once Beta has a version newer than 1.0.0.`,
       ],
       [
         newerSlower(),
-        `Preview 1.1.0-dev.61 is installed and this installer is the earlier Beta 1.0.0-beta.5. Automatic updates don't switch channels this way, so nothing was installed. To move to Beta, run a Beta installer directly. ${APP_NAME_EN} closed for the update. You can reopen it here.`,
+        `Preview 1.1.0-dev.61 is installed, and this installer is for the earlier Beta 1.0.0-beta.5. Automatic updates don't switch channels this way, so nothing was installed. To move to Beta, run a Beta installer directly. ${APP_NAME_EN} closed for the update. You can reopen it here.`,
       ],
-      [newerUnknown(), "0.3.0-rc.1 is installed and this installer is 0.2.0, so it can't go back."],
+      [newerUnknown(), "0.3.0-rc.1 is installed. This installer is for 0.2.0, and an earlier version can't be installed over it."],
     ];
     for (const [probe, lead] of leads) {
       show(probe, {}, "en");
@@ -373,12 +373,12 @@ describe("数据拦截与读不懂", () => {
       [
         tooNew("1.0.0-beta.6", "beta"),
         "This installer can't read your current data",
-        `The data on this computer has been used by Beta 1.0.0-beta.6, which this installer (0.2.0) can't read, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install Beta 1.0.0-beta.6 or later.`,
+        `The data on this computer has been used by Beta 1.0.0-beta.6, and this installer (0.2.0) can't read it. Nothing was installed, and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install Beta 1.0.0-beta.6 or later.`,
       ],
       [
         tooNew(null, null),
         "This installer can't read your current data",
-        `The data on this computer has been used by a newer ${APP_NAME_EN}, which this installer (0.2.0) can't read, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install a newer version.`,
+        `The data on this computer has been used by a newer version of ${APP_NAME_EN}, and this installer (0.2.0) can't read it. Nothing was installed, and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install a newer version.`,
       ],
       [
         UNREADABLE,

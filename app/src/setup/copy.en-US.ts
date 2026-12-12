@@ -7,7 +7,7 @@ import type { SetupCopy } from "./copy";
 const LEGAL_NOTE = `${APP_NAME_EN}'s code is open source under ${APP_LICENSE} with additional terms, and its art assets are licensed under ${ASSET_LICENSE}. It comes with no warranty. You may redistribute it under those licenses.`;
 const DATA_UNTOUCHED = "Your settings, accounts and game files stay as they are.";
 /** 换到更慢通道装上的是更早的版本：「换到」页确认之前与完成页说同一句。 */
-const SWITCH_KEPT = (ci: string, cp: string) => `Your accounts and game files are kept; settings added in ${ci} may return to their defaults once you change settings in ${cp}.`;
+const SWITCH_KEPT = (ci: string, cp: string) => `Your accounts and game files are kept. Settings added in ${ci} may return to their defaults once you change settings in ${cp}.`;
 /** 覆盖安装换位置等于搬数据目录，这时不能叫人换文件夹。 */
 const LOCKED_LOCATION = "The existing install can't move.";
 
@@ -42,16 +42,16 @@ export const SETUP_COPY: SetupCopy = {
       empty: "Enter a location",
       relative: "Use a full path, starting with the drive letter",
       bang: "The path can't contain “!”, or Java won't be able to read the game files there",
-      forbidden: "This location isn't suitable for the app and game files. Pick another folder",
+      forbidden: "This location isn't suitable for the app and game files. Choose another folder",
       minecraft: `This is a game folder, so it can't be the install location. After installing, add it as a game directory in ${APP_NAME_EN}`,
-      network: "Network locations aren't supported. Pick a local drive",
-      unwritable: "Can't write here. Pick a folder you have access to",
+      network: "Network locations aren't supported. Choose a local drive",
+      unwritable: "Can't write here. Choose a folder you can write to",
       no_space: "Not enough space on this drive",
     },
     dataIncompatible: {
-      named: (channel, writtenBy) => `Data here was used by a newer ${APP_NAME_EN} that this installer can't read. Pick another location, or install ${channel} ${writtenBy} or later`,
-      unnamed: `Data here was used by a newer ${APP_NAME_EN} that this installer can't read. Pick another location, or install a newer version`,
-      unreadable: "The data format record here can't be read. Pick another location",
+      named: (channel, writtenBy) => `The data here has been used by a newer version of ${APP_NAME_EN}, and this installer can't read it. Choose another location, or install ${channel} ${writtenBy} or later`,
+      unnamed: `The data here has been used by a newer version of ${APP_NAME_EN}, and this installer can't read it. Choose another location, or install a newer version`,
+      unreadable: "The data format record here can't be read. Choose another location",
     },
     resume: "This folder has settings and game files from before. They'll carry over.",
     nested: `This folder already has other files, so setup will make a ${APP_NAME_EN} folder inside it`,
@@ -96,14 +96,14 @@ export const SETUP_COPY: SetupCopy = {
   },
   failed: {
     reason: {
-      dir_unwritable: { title: "Can't write to this location", body: (_, recovery) => (recovery === "retry" ? `${LOCKED_LOCATION} Make sure you can write to this folder, then try again.` : "Pick a folder you have access to and try again.") },
-      disk_full: { title: "Not enough disk space", body: (_, recovery) => (recovery === "retry" ? `${LOCKED_LOCATION} Free up some space, then try again.` : "Free up some space or pick another drive, then try again.") },
+      dir_unwritable: { title: "Can't write to this location", body: (_, recovery) => (recovery === "retry" ? `${LOCKED_LOCATION} Make sure you can write to this folder, then try again.` : "Choose a folder you can write to, then try again.") },
+      disk_full: { title: "Not enough disk space", body: (_, recovery) => (recovery === "retry" ? `${LOCKED_LOCATION} Free up some space, then try again.` : "Free up some space or choose another drive, then try again.") },
       exe_in_use: { title: "A program file is in use", body: () => `Another program is using ${APP_NAME_EN}'s program file, so setup can't replace it. Close that program and try again. Details are below.` },
       extract_failed: { title: "Couldn't unpack the installer", body: () => "Antivirus software may have blocked it. Allow it and try again, or download a fresh copy." },
       payload_exit: { title: "The install didn't finish", body: (detail) => `The installer quit early with code ${detail}.` },
       verify_failed: { title: "The install didn't finish", body: () => "The installer reported success, but the check afterwards failed. The failed items are below." },
     },
-    channelRevert: (body) => `${body} To stay on your previous channel, change the update channel back in ${APP_NAME_EN}'s Settings, About.`,
+    channelRevert: (body) => `${body} To stay on your previous channel, change the update channel back in ${APP_NAME_EN} under Settings > About.`,
     retry: "Retry",
     changeLocation: "Choose another location",
     openLog: "Open log",
@@ -122,17 +122,17 @@ export const SETUP_COPY: SetupCopy = {
       },
       same: {
         title: (installed) => `${APP_NAME_EN} ${installed} is already installed`,
-        lead: () => `If files are damaged you can reinstall. ${DATA_UNTOUCHED}`,
+        lead: () => `Reinstalling repairs damaged files. ${DATA_UNTOUCHED}`,
       },
       newer: {
-        title: () => `A newer ${APP_NAME_EN} is installed`,
+        title: () => `A newer version of ${APP_NAME_EN} is installed`,
         lead: {
-          same_channel: (installed, payload) => `${installed} is installed and this installer is the earlier ${payload}, so it can't go back.`,
+          same_channel: (installed, payload) => `${installed} is installed. This installer is for the earlier ${payload}, which can't be installed over it.`,
           slower_channel: (ci, installed, cp, payload) =>
-            `${ci} ${installed} is installed and this installer is the earlier ${cp} ${payload}. Automatic updates don't switch channels this way, so nothing was installed. To move to ${cp}, run a ${cp} installer directly.`,
+            `${ci} ${installed} is installed, and this installer is for the earlier ${cp} ${payload}. Automatic updates don't switch channels this way, so nothing was installed. To move to ${cp}, run a ${cp} installer directly.`,
           faster_channel: (ci, installed, cp, payload) =>
-            `${ci} ${installed} is installed and this installer is the earlier ${cp} ${payload}, so it can't switch this way. To move to ${cp}, choose ${cp} as the update channel in ${APP_NAME_EN}'s Settings, About; it installs once ${cp} has a version newer than ${installed}.`,
-          unknown_channel: (installed, payload) => `${installed} is installed and this installer is ${payload}, so it can't go back.`,
+            `${ci} ${installed} is installed, and this installer is for the earlier ${cp} ${payload}. You can't switch this way. To move to ${cp}, choose ${cp} as the update channel in ${APP_NAME_EN} under Settings > About. The update will be installed automatically once ${cp} has a version newer than ${installed}.`,
+          unknown_channel: (installed, payload) => `${installed} is installed. This installer is for ${payload}, and an earlier version can't be installed over it.`,
         },
       },
       broken: {
@@ -142,15 +142,15 @@ export const SETUP_COPY: SetupCopy = {
       switch: {
         title: (cp) => `Switch to ${cp}`,
         lead: (ci, installed, cp, payload) =>
-          `${ci} ${installed} is installed, and this installer has the earlier ${cp} ${payload}. After switching, ${APP_NAME_EN} checks for ${cp} updates. ${SWITCH_KEPT(ci, cp)}`,
+          `${ci} ${installed} is installed, and this installer is for the earlier ${cp} ${payload}. After switching, ${APP_NAME_EN} checks for ${cp} updates. ${SWITCH_KEPT(ci, cp)}`,
       },
     },
     dataTooNew: {
       title: "This installer can't read your current data",
       named: (channel, writtenBy, payload) =>
-        `The data on this computer has been used by ${channel} ${writtenBy}, which this installer (${payload}) can't read, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install ${channel} ${writtenBy} or later.`,
+        `The data on this computer has been used by ${channel} ${writtenBy}, and this installer (${payload}) can't read it. Nothing was installed, and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install ${channel} ${writtenBy} or later.`,
       unnamed: (payload) =>
-        `The data on this computer has been used by a newer ${APP_NAME_EN}, which this installer (${payload}) can't read, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install a newer version.`,
+        `The data on this computer has been used by a newer version of ${APP_NAME_EN}, and this installer (${payload}) can't read it. Nothing was installed, and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install a newer version.`,
     },
     dataUnreadable: {
       title: "Can't read the data format record on this computer",
