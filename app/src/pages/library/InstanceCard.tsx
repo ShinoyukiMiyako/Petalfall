@@ -12,7 +12,7 @@ import { useState } from "react";
 import { Icon, type IconName } from "../../art/Icon";
 import { ACTION_ERROR, lockReason, modpackLabel, TOAST_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
-import { formatPlaytimeShort, formatRelative } from "../../domain/format";
+import { formatPlaytimeShort, formatRelativeLabel } from "../../domain/format";
 import { locksOf } from "../../domain/instance-locks";
 import { useCoverBackdrop, useInstanceCover } from "../../launch/cover";
 import { InstanceAvatar } from "../../launch/InstanceAvatar";
@@ -228,7 +228,7 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
             <BrokenReason key="broken" reason={inst.brokenReason} />
           ) : (
             <ul key="stats" className={styles.stats} aria-label={LIBRARY_COPY.statsLabel}>
-              <Stat icon="history" label={LIBRARY_COPY.lastPlayed} value={inst.playError === null ? formatRelative(inst.lastPlayedAt, now) : LIBRARY_COPY.playUnknown} />
+              <Stat icon="history" label={LIBRARY_COPY.lastPlayed} value={inst.playError === null ? formatRelativeLabel(inst.lastPlayedAt, now) : LIBRARY_COPY.playUnknown} />
               <Stat icon="clock" label={LIBRARY_COPY.playtime} value={inst.playtimeMin === null ? LIBRARY_COPY.playUnknown : formatPlaytimeShort(inst.playtimeMin)} />
               {inst.modCount !== null && inst.modCount > 0 && <Stat icon="mod" label={LIBRARY_COPY.modCount} value={String(inst.modCount)} />}
               {inst.worldCount !== null && <Stat icon="world" label={LIBRARY_COPY.worldCount} value={String(inst.worldCount)} />}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCount, formatDate, formatPlaytime, formatRelative } from "./format";
+import { formatCount, formatDate, formatPlaytime, formatRelative, formatRelativeLabel } from "./format";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -45,6 +45,12 @@ describe("英文界面的格式化", () => {
   ])("早 %d ms -> %s", (ago, text) => {
     const now = Date.UTC(2026, 9, 30, 12, 0, 0);
     expect(formatRelative(now - ago, now)).toBe(text);
+  });
+
+  it("单独成一格的相对时间首字母大写", () => {
+    const now = Date.UTC(2026, 9, 30, 12, 0, 0);
+    expect(formatRelativeLabel(now - DAY, now)).toBe("Yesterday");
+    expect(formatRelativeLabel(now - 2 * DAY, now)).toBe("2 days ago");
   });
 
   it("从未游玩；绝对日期不经首帧流程设定也按界面语言写", () => {
