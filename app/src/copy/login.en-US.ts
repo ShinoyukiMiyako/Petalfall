@@ -8,7 +8,7 @@ export const DEVICE_DIALOG_COPY = {
   title: "Add Microsoft account",
   doneTitle: "Signed in",
   subtitle: "Sign in to your Microsoft account in the browser, and this window will continue automatically",
-  successSub: "Game ownership is verified, and this account will be used to launch the game from now on",
+  successSub: "Game ownership is verified. The game will now launch with this account",
   accountLine: `${ACCOUNT_KIND_COPY.microsoft} · ${MICROSOFT_LOGIN_COPY.setCurrent}`,
   codeLabel: (code: string) => `Sign-in code ${code}`,
   remaining: "Time left before the code expires",

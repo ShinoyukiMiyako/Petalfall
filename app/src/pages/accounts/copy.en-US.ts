@@ -28,7 +28,8 @@ export const ACCOUNTS_COPY = {
     offline: "None, for singleplayer and offline-mode servers only",
   },
   refresh: "Refresh account info",
-  relogin: "Sign in again",
+  // 卡片底部一行要放下「Expired」标签与这个按钮，按钮用短的说法
+  relogin: "Sign in",
   refreshed: "Account info updated",
   deleteAccount: "Delete account",
   setCurrent: "Set as current account",
@@ -37,14 +38,14 @@ export const ACCOUNTS_COPY = {
   allAccounts: "All accounts",
   count: (count) => `${count} total`,
   inUse: "In use",
-  expiredTag: "Sign-in required",
+  expiredTag: "Expired",
   switchTo: "Use this account",
 
   addCard: "Add account",
   addOptions: {
-    microsoft: { name: "Microsoft account", description: "Verifies that you own the game, works on every online server" },
-    offline: { name: "Offline account", description: "No internet needed, for singleplayer and offline-mode servers" },
-    authlib: { name: "authlib-injector", description: "LittleSkin and other third-party authentication servers" },
+    microsoft: { name: "Microsoft", description: "Verified ownership, works on all servers" },
+    offline: { name: "Offline", description: "For singleplayer and offline-mode servers" },
+    authlib: { name: "authlib-injector", description: "Skin sites such as LittleSkin" },
   },
 
   empty: {
@@ -115,7 +116,7 @@ export const CAPE_COPY = {
   title: "Cape",
   hide: "No cape",
   unnamed: "Unnamed cape",
-  current: "Current",
+  current: "In use",
   empty: "This account doesn't have any capes",
   listFailed: "Couldn't read this account's capes",
   retry: "Retry",
@@ -160,8 +161,8 @@ export const DELETE_COPY = {
   base: "Only the sign-in info will be removed. Your worlds won't be affected.",
   switchTo: (next) => `The current account will switch to ${next}.`,
   switchToPreviousCredential: "The current account will switch back to the Microsoft or authlib-injector account you used before.",
-  last: "This is the last account. After it's deleted, you'll need to add an account again before you can launch the game.",
-  microsoft: "You'll need to sign in again to use it later.",
+  last: "This is the last account, so you'll need to add one again before you can launch the game.",
+  microsoft: "To use this account later, you'll need to sign in again.",
   running: "Running games won't be affected.",
   body: (sentences) => sentences.join(" "),
   confirm: "Delete account",
