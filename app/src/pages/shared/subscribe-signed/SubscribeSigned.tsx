@@ -3,7 +3,7 @@
 // 按来源分开的文件统计与全部服主自供 jar、可选组、固定服务器、更新方式以及固定风险提示。
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { formatBytes } from "../../../domain/format";
+import { formatBytes, formatIsoDate } from "../../../domain/format";
 import { thirdPartyPlain } from "../../../domain/third-party-text";
 import { useShell } from "../../../shell/shell";
 import { describeError } from "../../../state/errors";
@@ -47,12 +47,13 @@ export interface SignedPreviewBodyProps {
 /** 首次订阅与重新订阅共用的只读核对正文。 */
 export function SignedPreviewBody({ preview, showSigner = true }: SignedPreviewBodyProps) {
   const summary = useMemo(() => buildSummaryModel(preview), [preview]);
+  const validUntil = preview.release.valid_until;
 
   return (
     <div className={styles.body}>
       {preview.release.expired && (
         <Callout tone="warn" fullText>
-          {SUBSCRIBE_SIGNED_COPY.expiredWarning(preview.release.valid_until)}
+          {SUBSCRIBE_SIGNED_COPY.expiredWarning(validUntil === null ? null : formatIsoDate(validUntil))}
         </Callout>
       )}
 
