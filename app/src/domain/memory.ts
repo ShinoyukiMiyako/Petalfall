@@ -64,7 +64,7 @@ export function memoryBasis(advice: MemoryAdviceDto, inst: BasisInstance | null)
     const part = factorPart(factor);
     if (part !== null) parts.push(part);
   }
-  const summary = parts.length === 0 ? C.summaryBare(advice.recommended_mb) : C.summary(parts.join(C.separator), advice.recommended_mb);
-  const cap = advice.need_mb > advice.recommended_mb ? C.cap(advice.need_mb, advice.limit.mb, advice.limit.reason) : null;
+  const summary = parts.length === 0 ? C.summaryBare(advice.recommended_mb) : C.summary(parts, advice.recommended_mb);
+  const cap = advice.need_mb > advice.recommended_mb ? C.cap[advice.limit.reason](advice.need_mb, advice.limit.mb) : null;
   return { parts, summary, cap, sentence: cap === null ? summary : C.withCap(summary, cap) };
 }
