@@ -24,7 +24,7 @@ import { SearchInput } from "../../ui/SearchInput";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Select, type SelectOption } from "../../ui/Select";
 import { Tabs } from "../../ui/Tabs";
-import { KIND_LABEL, PLATFORM_LABEL, SEARCH_COPY, SORT_LABEL } from "./copy";
+import { KIND_TAB_LABEL, PLATFORM_LABEL, SEARCH_COPY, SORT_LABEL } from "./copy";
 import styles from "./discover.module.css";
 import {
   DISCOVER_KINDS,
@@ -166,7 +166,7 @@ export function Toolbar({ tabsId, filters, onKind, onFit, onFilters, fitCandidat
         ariaLabel={SEARCH_COPY.kindTabs}
         value={filters.kind}
         onChange={onKind}
-        items={DISCOVER_KINDS.map((k) => ({ value: k, label: KIND_LABEL[k] }))}
+        items={DISCOVER_KINDS.map((k) => ({ value: k, label: KIND_TAB_LABEL[k] }))}
       />
       <div className={styles.toolbarRight}>
         {/* 适配下拉由 .fitSelect 定宽：选项来自实例列表，按最长的实例名预留的话，列表晚到或有实例装好时触发器会跟着变宽、挤动同排。

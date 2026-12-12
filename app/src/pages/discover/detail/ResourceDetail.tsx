@@ -16,6 +16,7 @@ import { cx } from "../../../lib/util";
 import type { Platform } from "../../../domain/types";
 import { useNav, useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
+import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../../state/launcher";
 import { useManifest } from "../../../state/queries/catalog";
 import { useModVersions, useProjectDetail, type DependencyProject, type HitSource, type ModVersionList, type ProjectDetail, type ResourceType } from "../../../state/queries/discover";
@@ -421,7 +422,7 @@ function DetailError({ onClose, footerHost, error, retry }: DetailSourcesProps &
       <EmptyState
         scene="error"
         title={DETAIL_COPY.loadFailed}
-        body={<span className={styles.selectable}>{error.message}</span>}
+        body={<span className={styles.selectable}>{errorText(error)}</span>}
         action={
           <Button variant="secondary" icon="refresh" onClick={retry}>
             {SEARCH_COPY.retry}
@@ -536,7 +537,7 @@ function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInst
                 }
               >
                 <span className={styles.errorTitle}>{DETAIL_COPY.loadFailed}</span>
-                <span className={styles.errorText}>{sourceSwitch.failed.error.message}</span>
+                <span className={styles.errorText}>{errorText(sourceSwitch.failed.error)}</span>
               </Callout>
             )}
           </Appear>
@@ -803,7 +804,7 @@ function VersionsTab({ detail, versions, pinned, onPin, showingPrevious }: Versi
     return (
       <Callout tone="danger" fullText action={<Button size="sm" variant="ghost" onClick={versions.reload}>{SEARCH_COPY.retry}</Button>}>
         <span className={styles.errorTitle}>{DETAIL_COPY.versionsFailed}</span>
-        <span className={styles.errorText}>{versions.error.message}</span>
+        <span className={styles.errorText}>{errorText(versions.error)}</span>
       </Callout>
     );
   }
@@ -915,7 +916,7 @@ function VersionsList({ detail, data, stale, showingPrevious, dim, filter, shown
                   meta={meta}
                   trailing={
                     showLoaders && loaders.length > 0 ? (
-                      <span className={styles.versionLoaders} role="img" aria-label={loaders.map((l) => LOADER_NAME[l]).join("、")}>
+                      <span className={styles.versionLoaders} role="img" aria-label={DETAIL_COPY.loaderList(loaders.map((l) => LOADER_NAME[l]))}>
                         {loaders.map((l) => (
                           <LoaderDot key={l} loader={l} />
                         ))}

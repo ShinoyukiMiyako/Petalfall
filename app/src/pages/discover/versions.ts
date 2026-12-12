@@ -31,8 +31,7 @@ export function gameVersionSummary(gameVersions: readonly string[], releases: re
 }
 
 function listHead(versions: readonly string[]): string {
-  const head = versions.slice(0, LIST_HEAD).join("、");
-  return versions.length > LIST_HEAD ? DETAIL_COPY.manyGameVersions(head, versions.length) : head;
+  return versions.length > LIST_HEAD ? DETAIL_COPY.manyGameVersions(versions.slice(0, LIST_HEAD), versions.length) : DETAIL_COPY.gameVersionList(versions);
 }
 
 /** 区分加载器的资源类型：资源包、光影、数据包与加载器无关，只看游戏版本。 */

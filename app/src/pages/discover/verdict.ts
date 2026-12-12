@@ -3,6 +3,7 @@
 
 import type { InstanceSummary } from "../../domain/adapt";
 import { needsReimport } from "../../domain/rules";
+import { compareText } from "../../lib/i18n";
 import type { InstallableResourceType, InstanceMatch, ModVersionInfo } from "../../state/queries/discover";
 import type { WorldDto } from "../../state/queries/instance";
 import { INSTALL_COPY } from "./copy";
@@ -157,7 +158,7 @@ function byRecent(a: InstanceSummary, b: InstanceSummary): number {
   const ta = a.lastPlayedAt === null ? -Infinity : a.lastPlayedAt;
   const tb = b.lastPlayedAt === null ? -Infinity : b.lastPlayedAt;
   if (ta !== tb) return tb - ta;
-  return a.name.localeCompare(b.name, "zh-CN");
+  return compareText(a.name, b.name);
 }
 
 export interface TargetRow {

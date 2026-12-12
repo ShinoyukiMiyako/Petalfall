@@ -21,7 +21,7 @@ import { LaunchCapsule } from "../../../launch/LaunchCapsule";
 import { useReflow } from "../../../lib/reflow";
 import { useNav } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
-import { errorRecord } from "../../../state/errors";
+import { errorRecord, errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { useManifest } from "../../../state/queries/catalog";
 import { blockedFilesOf, useModpackSummary, type ModpackSummaryDto, type ModVersionInfo, type ModVersionList, type ProjectDetail } from "../../../state/queries/discover";
@@ -94,10 +94,10 @@ export function packFacts(version: ModVersionInfo | null, summary: ModpackSummar
   };
 }
 
-/** 摘要读不出来的原因：下面这几个码后端原文写给排查用，与任务失败同一说法才告诉玩家怎么办；其余用后端原文。 */
+/** 摘要读不出来的原因：下面这几个码后端原文写给排查用，与任务失败同一说法才告诉玩家怎么办；其余按错误正文给。 */
 function summaryErrorText(error: Error): string {
   const record = errorRecord(error);
-  return record.code === "curseforge_key_missing" || record.code === "curseforge_key_rejected" || record.code === "modpack_unsupported_compression" ? taskFailureReason(record) : record.message;
+  return record.code === "curseforge_key_missing" || record.code === "curseforge_key_rejected" || record.code === "modpack_unsupported_compression" ? taskFailureReason(record) : errorText(error);
 }
 
 /** 摘要因整合包文件本身不允许启动器下载而读不出来时的清单（只有这个包）：重试还是这个结果，手动下载走这份清单。 */
@@ -144,7 +144,7 @@ function packNotices(
     );
   }
   if (versions.status === "error") {
-    notices.push({ ...warn, key: "versions-failed", text: MODPACK_COPY.versionsFailed, reason: versions.error.message, action: { label: SEARCH_COPY.retry, run: versions.reload } });
+    notices.push({ ...warn, key: "versions-failed", text: MODPACK_COPY.versionsFailed, reason: errorText(versions.error), action: { label: SEARCH_COPY.retry, run: versions.reload } });
   }
   if (summary.status === "error" && blockedFiles === null) {
     notices.push({ ...warn, key: "summary-failed", text: MODPACK_COPY.summaryFailed, reason: summaryErrorText(summary.error), action: { label: SEARCH_COPY.retry, run: summary.reload } });
