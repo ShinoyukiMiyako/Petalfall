@@ -491,6 +491,6 @@ describe("CurseForge 场景与故障注入", () => {
       }),
     );
     expect(blocked.code).toBe("distribution_blocked");
-    expect((blocked.detail as { blocked_files: unknown[] }).blocked_files).toHaveLength(1);
+    expect((blocked.detail as { files: unknown[] }).files).toHaveLength(1);
   });
 });

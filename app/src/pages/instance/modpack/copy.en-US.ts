@@ -24,7 +24,7 @@ export const MODPACK_CARD_COPY = {
   kvFollow: "Updates",
   followLabel: "Modpack updates",
   follow: { none: "Off", prompt: "Notify", auto: "Automatic" },
-  followHint: { none: "Doesn't check for new versions of this modpack", prompt: "Checks for new versions when the instance is opened, and leaves updating to you" },
+  followHint: { none: "Doesn't check for new versions of this modpack", prompt: "Checks when the instance opens. Updating is manual" },
   kvBackups: "Backups from updates",
   backups: (size: string, versions: number) => `${size} · ${versions === 1 ? "1 old version" : `${versions} old versions`}`,
   backupsNone: "No backups yet",
@@ -115,7 +115,7 @@ export const MODPACK_PLAN_COPY = {
   kvMods: "Mods",
   modsSummary: (added: number, updated: number, removed: number) => `${added} added · ${updated} updated · ${removed} removed`,
   kvLoader: "Loader",
-  loaderChange: (from: string, to: string) => `${from} → ${to}, installed automatically with the update`,
+  loaderChange: (from: string, to: string) => `${from} → ${to}, installed with the update`,
   loaderNoVersion: (loader: string) => `${loader} (unknown version)`,
   backfill: (platform: Platform, version: string) =>
     `Before the first update, existing files will be recorded based on ${version} as currently provided by ${PACK_SOURCE_COPY.platformName(platform)}.`,

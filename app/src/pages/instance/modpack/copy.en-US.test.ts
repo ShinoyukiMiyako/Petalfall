@@ -47,7 +47,7 @@ describe("拼接的句子", () => {
   it("加载器的变化：不知道的那一端注明版本未知", () => {
     const fabric = { minecraft: "1.21.1", loader: "fabric" } as const;
     const plan = modpackPlanDto({ line: { from: fabric, to: fabric, change: "loader_version", loader_from: null, loader_to: "0.16.10" } });
-    expect(loaderSummary(plan)).toBe("Fabric (unknown version) → Fabric 0.16.10, installed automatically with the update");
+    expect(loaderSummary(plan)).toBe("Fabric (unknown version) → Fabric 0.16.10, installed with the update");
   });
 
   it("中断的操作写出两端的版本，缺失文件的复选框名带上路径", () => {

@@ -487,12 +487,15 @@
   opacity: var(--sk-disabled);
 }
 
-/* 入口下方留出的提醒行（下架确认期内等）：用警示淡底与实色文字，在卡片与暗色封面底上都清晰可读 */
+/*
+ * 入口下方留出的提醒行（下架确认期内等）：用警示淡底与实色文字，在卡片与暗色封面底上都清晰可读。
+ * 宽度封顶、超出折行：这一行比胶囊宽时会撑开整列，把头图上的实例名挤成省略号
+ */
 .hint {
   display: inline-flex;
   align-items: center;
   gap: var(--sk-space-6);
-  max-width: 100%;
+  max-width: 340px;
   margin: 0;
   padding: var(--sk-space-4) var(--sk-space-10);
   border-radius: var(--sk-r-sm);

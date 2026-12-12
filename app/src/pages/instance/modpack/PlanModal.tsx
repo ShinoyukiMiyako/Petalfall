@@ -336,7 +336,7 @@ function PlanContent({ plan, platform, unchecked, hashCheck, expectedPackHash, o
     { label: copy.kvDownload, value: formatBytes(planDownloadBytes(plan)) },
     { label: copy.kvMods, value: copy.modsSummary(plan.added.length, plan.updated.length, plan.removed.length) },
   ];
-  if (loader !== null) rows.push({ label: copy.kvLoader, value: loader });
+  if (loader !== null) rows.push({ label: copy.kvLoader, value: <span className={styles.loader}>{loader}</span> });
 
   return (
     <div className={styles.content}>

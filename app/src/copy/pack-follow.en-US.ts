@@ -62,7 +62,7 @@ export const PACK_GATE_COPY = {
     contentChangedBody: (version: string) => `${version} on the platform doesn't match what was imported. This launch uses the current version`,
     ownershipChangedTitle: "The modpack's ownership has changed",
     ownershipChangedBody: "Updates are now set to “Notify”, and this launch uses the current version. To keep updating automatically, confirm again on the instance page",
-    takedownAcknowledgedHint: (untilDate: string) => `The current version was withdrawn from the platform. No more reminders until ${untilDate}`,
+    takedownAcknowledgedHint: (untilDate: string) => `Version withdrawn. Next reminder: ${untilDate}`,
   },
   updateFailed: {
     title: (name: string) => `Couldn't update the modpack for “${name}”`,
@@ -75,15 +75,15 @@ export const PACK_GATE_COPY = {
     viewDetail: "View details",
   },
   takedown: {
-    title: "The current version was withdrawn from the platform",
+    title: "The current version was withdrawn",
     bodyUnused: (version: string) =>
       `Version ${version} was withdrawn from the platform. The author may have deleted it, or it may contain malicious code. This version hasn't been launched yet.`,
     bodyLaunched: (version: string) =>
       `Version ${version}, which has already been launched, was withdrawn from the platform. The author may have deleted it, or it may contain malicious code. To be safe, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and run a full antivirus scan of this computer.`,
     openAccountSecurity: "Open Microsoft account security",
-    rollBack: "Go back to the previous version",
+    rollBack: "Roll back",
     useLatest: (version: string) => `Use ${version} instead`,
-    useOlder: (version: string) => `Use earlier version ${version} instead`,
+    useOlder: (version: string) => `Use older ${version}`,
     launchAnyway: "Play anyway",
     launchAnywayNote: "“Play anyway” uses the existing files and turns off this reminder for 7 days",
     cancel: "Cancel",
@@ -99,8 +99,8 @@ export const PACK_GATE_COPY = {
     safetyAdvice:
       "If the game has been launched with this version, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and run a full antivirus scan of this computer.",
     openAccountSecurity: "Open Microsoft account security",
-    rollBack: "Go back to the previous version",
-    detach: "Disable modpack mods and convert to a regular instance",
+    rollBack: "Roll back",
+    detach: "Disable pack mods, keep as regular instance",
     cancel: "Cancel",
   },
   detached: {
@@ -151,7 +151,7 @@ export const AUTO_FOLLOW_COPY = {
   enableFailed: "Couldn't turn on automatic updates",
   suspendedError: "Automatic updates are paused for now and can't be turned on",
 
-  followAutoHint: "Checks for and applies new versions on the same version line before launch",
+  followAutoHint: "Updates within the same version line before launch",
   delay24hToggle: "Wait 24 hours after release before applying new versions automatically",
   delaySaveFailed: "Couldn't save the update delay setting",
   resumeAuto: "Resume automatic updates",

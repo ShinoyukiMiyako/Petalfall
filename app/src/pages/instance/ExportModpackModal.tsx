@@ -204,6 +204,7 @@ export function ExportModpackModal({ inst, lockReason, savesReason, onClose }: E
               <Callout
                 tone="danger"
                 announce
+                fullText
                 action={
                   <Button variant="ghost" size="sm" onClick={preview.reload}>
                     {EXPORT_COPY.retry}
@@ -326,6 +327,7 @@ function ExportForm({ preview, draft, savesReason, skipped, listOpen, onListOpen
         <div className={styles.block}>
           <Callout
             tone="warn"
+            fullText
             action={
               <Button variant="ghost" size="sm" aria-expanded={listOpen} onClick={() => onListOpen(!listOpen)}>
                 {listOpen ? EXPORT_COPY.hideList : EXPORT_COPY.showList}
@@ -347,7 +349,7 @@ function ExportForm({ preview, draft, savesReason, skipped, listOpen, onListOpen
           </Appear>
         </div>
       )}
-      <Appear>{skipped > 0 && <Callout key="skipped" tone="info">{EXPORT_COPY.skipped(skipped)}</Callout>}</Appear>
+      <Appear>{skipped > 0 && <Callout key="skipped" tone="info" fullText>{EXPORT_COPY.skipped(skipped)}</Callout>}</Appear>
     </div>
   );
 }

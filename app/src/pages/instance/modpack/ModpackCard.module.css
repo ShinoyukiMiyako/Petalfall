@@ -6,12 +6,13 @@
   min-width: 0;
 }
 
-/* 卡头副标题：来源与工程名，工程名经过滤部件显示 */
+/* 卡头副标题：来源与工程名，工程名经过滤部件显示。两段文字在 flex 里各自成项，行尾空格默认被吃掉，分隔点会贴着工程名 */
 .source {
   display: inline-flex;
   align-items: baseline;
   min-width: 0;
   max-width: 100%;
+  white-space: pre;
 }
 
 /*

@@ -79,8 +79,8 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   hostLan: "LAN",
   unencryptedNote: "The connection isn't encrypted: the contents are protected by the signature, but others on the network can see which files are downloaded.",
   gameChanged: (from: string, to: string) => `The game version or loader will change: ${from} → ${to}`,
-  askModeWithVersion: (version: string, serial: number) => `New version ${version} (release ${serial}) is available. Updates are set to “Ask first”`,
-  askModeSerialOnly: (serial: number) => `A new version (release ${serial}) is available. Updates are set to “Ask first”`,
+  askModeWithVersion: (version: string, serial: number) => `New version ${version} (release ${serial}) is available, and updates are set to “Ask first”`,
+  askModeSerialOnly: (serial: number) => `A new version (release ${serial}) is available, and updates are set to “Ask first”`,
   notice: {
     unreachableAsk: (serial: number | null) =>
       serial === null
