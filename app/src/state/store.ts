@@ -75,6 +75,7 @@ import {
   DEVICE_CODE_FETCH_TIMEOUT_MS,
   TASK_JOURNAL_DEBOUNCE_MS,
 } from "../domain/limits";
+import { updateVersions } from "../domain/mod-history";
 import { sameGameDir } from "../domain/paths";
 import { instanceNameError, repairRefusal, validateOfflineName } from "../domain/rules";
 import { thirdPartyPlain } from "../domain/third-party-text";
@@ -4971,8 +4972,7 @@ export class LauncherStore {
         store.modsChanged(instanceId);
         if (event !== undefined && event.kind === "update") {
           const name = event.title === null ? event.file_name : event.title;
-          const from = event.from_version_number === null ? event.from_version : event.from_version_number;
-          const to = event.to_version_number === null ? event.to_version : event.to_version_number;
+          const { from, to } = updateVersions(event);
           const copy = TOAST_COPY.rolledBack(name, from, to);
           store.pushToast("success", copy.title, copy.body);
         }

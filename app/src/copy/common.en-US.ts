@@ -61,6 +61,8 @@ export const RELEASE_CHANNEL_LABEL = {
 
 export const VANILLA_NAME = "Vanilla" satisfies Copy<typeof zh.VANILLA_NAME>;
 
+export const UNKNOWN_MOD_VERSION = "unknown version" satisfies Copy<typeof zh.UNKNOWN_MOD_VERSION>;
+
 export const FOREIGN_SETTING_FIELD_LABEL = {
   isolation: "Version isolation",
   memory_mb: "Maximum memory",

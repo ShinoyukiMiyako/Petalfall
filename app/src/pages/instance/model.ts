@@ -4,6 +4,7 @@
 import { isForgeBuiltinProvider } from "../../copy/flows";
 import type { InstanceSummary, Settings } from "../../domain/adapt";
 import type { BaseBusyLock, InheritedLock } from "../../domain/instance-locks";
+import { updateVersions } from "../../domain/mod-history";
 import { samePath } from "../../domain/paths";
 import { bestLocalRuntime, isHeapReserveFailure, javaMajorFromDetail, memoryLowerTarget, memoryTarget } from "../../domain/rules";
 import type { LaunchAdmission, Task, TaskError, TaskStatus } from "../../domain/types";
@@ -791,8 +792,7 @@ export function historyItems(events: readonly HistoryEvent[], checks: readonly R
           ...base,
           title: copy.updateOf(updateName(event)),
           files: [event.file_name],
-          from: event.from_version_number === null ? event.from_version : event.from_version_number,
-          to: event.to_version_number === null ? event.to_version : event.to_version_number,
+          ...updateVersions(event),
         };
       case "rollback": {
         const target = byId.get(event.reverted_event);

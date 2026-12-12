@@ -22,12 +22,16 @@ export const {
   INSTANCE_TAB_LABEL,
   SETTINGS_SECTION_LABEL,
   RELEASE_CHANNEL_LABEL,
+  UNKNOWN_MOD_VERSION,
   FOREIGN_SETTING_FIELD_LABEL,
   INSTANCE_NAME_ERROR,
   OFFLINE_NAME_COPY,
   REINSTALL_LOADER_LABEL,
   LOADER_LIBRARY_MISSING_REASON,
 } = copy;
+
+/** 旧文件查不到来源时后端写进历史文件的值：落了盘，不随界面语言变。 */
+export const RECORDED_UNKNOWN_MOD_VERSION = zhCN.UNKNOWN_MOD_VERSION;
 
 // ---------------------------------------------------------------- 中西文混排
 
