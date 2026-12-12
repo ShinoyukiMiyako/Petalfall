@@ -299,6 +299,8 @@ export interface InstallResultDto {
   natives: number;
   /** 新建时请求了沿用默认设置才有；没请求为 null。 */
   template: TemplateOutcomeDto | null;
+  /** 没下完、先放过的资源文件数，启动前会再补；一个都没缺时没有这个键。 */
+  missing_assets?: number;
 }
 
 // ---------------------------------------------------------------- 默认设置（新实例模板）
@@ -347,6 +349,8 @@ export interface RepairResultDto {
   libraries: number;
   assets: number;
   natives: number;
+  /** 没下完、先放过的资源文件数，启动前会再补；一个都没缺时没有这个键。 */
+  missing_assets?: number;
 }
 
 export interface LoaderVersionDto {

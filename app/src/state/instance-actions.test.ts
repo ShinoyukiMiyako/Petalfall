@@ -2195,6 +2195,36 @@ describe("补全失败的通知", () => {
   });
 });
 
+describe("少量资源文件没下完", () => {
+  const toasts = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
+
+  it("补全照常完成，完成通知之后再说缺几个、什么时候补", async () => {
+    ipc.overrides.set("repair_instance", () => ({ reinstalled: false, libraries: 40, assets: 3400, natives: 0, missing_assets: 3 }));
+    await store.actions.repairInstance("生存");
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.spec.command, t.status])).toEqual([["repair_instance", "done"]]);
+    expect(toasts()).toEqual([
+      ["success", "「生存」已修复", undefined],
+      ["info", "「生存」有 3 个资源文件未下载完", "启动游戏前会自动补全"],
+    ]);
+  });
+
+  it("新建照常完成，同样带一条", async () => {
+    ipc.overrides.set("install_version", () => {
+      instances = [...instances, instanceDto("新世界", { mc_version: "1.21.1" })];
+      return { id: "新世界", mc_version: "1.21.1", loader: null, libraries: 40, assets: 3400, natives: 0, template: null, missing_assets: 12 };
+    });
+    ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
+    stubInstanceSettings();
+    await store.actions.createInstance({ name: "新世界", mcVersion: "1.21.1", loader: "vanilla", loaderVersion: null, cover: "grass" });
+    await settle();
+    expect(toasts()).toEqual([
+      ["success", "「新世界」已安装完成", undefined],
+      ["info", "「新世界」有 12 个资源文件未下载完", "启动游戏前会自动补全"],
+    ]);
+  });
+});
+
 describe("重试失败的新建", () => {
   const spec = { name: "新世界", mcVersion: "1.21.1", loader: "fabric" as const, loaderVersion: "0.16.10", cover: "grass" };
   /** 后端失败时保留的目录：带着安装标记，结局是失败。 */

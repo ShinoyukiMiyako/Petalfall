@@ -2,6 +2,7 @@
 //! 按升级记录退回到升级前，退回做完才返回。回滚升级是普通命令。
 
 use std::collections::HashSet;
+use std::num::NonZeroUsize;
 
 use petalfall_core::{
     EventSink, MigrationChoice, ModMigrationItem, RecordedBackup, RevertOutcome, UpgradeOutcome,
@@ -76,6 +77,9 @@ pub struct UpgradeOutcomeDto {
     /// 停用了的 Mod（停用后的文件名），含更新失败后停用的。
     pub disabled: Vec<String>,
     pub failed: Vec<ModFailureDto>,
+    /// 没下完、先放过的资源文件数，启动前会再补；一个都没缺时不带这个键。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_assets: Option<NonZeroUsize>,
 }
 
 /// 实例最近一次升级的记录。
@@ -152,6 +156,7 @@ fn upgrade_outcome_dto(outcome: UpgradeOutcome) -> UpgradeOutcomeDto {
                 reason: failure.reason,
             })
             .collect(),
+        missing_assets: NonZeroUsize::new(outcome.missing_assets),
     }
 }
 

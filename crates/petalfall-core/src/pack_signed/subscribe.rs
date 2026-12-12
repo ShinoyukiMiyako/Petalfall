@@ -288,6 +288,8 @@ pub struct SubscribeSignedOutcome {
     pub version_dir: PathBuf,
     /// 本次确认页勾选的、已绑定到新实例的推荐服务器列表。
     pub pinned_servers: Vec<PinnedServer>,
+    /// 没下完、先放过的资源文件数，启动前会再补。
+    pub missing_assets: usize,
 }
 
 /// 计算确认页与提交校验共用的清单摘要：绑定规范化清单地址、局域网标记、清单原始字节与 32 字节公钥。
@@ -529,7 +531,7 @@ impl Petalfall {
     where
         BaseF:
             FnOnce(&'a Petalfall, String, PathBuf, SyncManifest, Option<&'a EventSink>) -> BaseFut,
-        BaseFut: Future<Output = Result<()>>,
+        BaseFut: Future<Output = Result<usize>>,
         AlignF: FnOnce(
             &'a Petalfall,
             String,
@@ -577,7 +579,7 @@ impl Petalfall {
         write_marker(&version_dir, task_id).await?;
 
         let populate = async {
-            install_base(
+            let missing_assets = install_base(
                 self,
                 name.clone(),
                 version_dir.clone(),
@@ -654,15 +656,16 @@ impl Petalfall {
                 events,
                 CoreEvent::stage(format!("已订阅签名整合包并创建实例 {name}")),
             );
-            Ok(())
+            Ok(missing_assets)
         }
         .await;
 
         match populate {
-            Ok(()) => Ok(SubscribeSignedOutcome {
+            Ok(missing_assets) => Ok(SubscribeSignedOutcome {
                 instance_id: name,
                 version_dir,
                 pinned_servers,
+                missing_assets,
             }),
             Err(err) => {
                 match remove_instance_dir(&version_dir).await {
@@ -2530,7 +2533,7 @@ mod tests {
                 None,
                 |_p, name, version_dir, _m, _e| async move {
                     write_minimal_instance_json(&version_dir, &name);
-                    Ok(())
+                    Ok(2)
                 },
                 |_p, _name, version_dir, signed, _tid, _e| async move {
                     // 假适配：检查绑定与 seen 已先落盘，applied 初始为 None，再写回 applied。
@@ -2550,6 +2553,10 @@ mod tests {
             .unwrap();
 
         assert_eq!(outcome.instance_id, "我的签名服");
+        assert_eq!(
+            outcome.missing_assets, 2,
+            "基础安装放过的资源文件数要带出来"
+        );
         // 版本隔离必须为 Enabled。
         let settings = VersionSettingsStore::for_version_dir(&outcome.version_dir)
             .load()

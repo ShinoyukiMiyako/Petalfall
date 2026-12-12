@@ -240,6 +240,10 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
+        Self::with_sources(SourcePlan::new(vec![MirrorSource::Official]))
+    }
+
+    fn with_sources(sources: SourcePlan) -> Self {
         let once = RetryPolicy {
             max_attempts: 1,
             initial_delay: Duration::from_millis(1),
@@ -250,7 +254,7 @@ impl Bench {
         let client = petalfall_base::http::build_client().unwrap();
         let config = DownloadConfig {
             retry: once.clone(),
-            sources: SourcePlan::new(vec![MirrorSource::Official]),
+            sources,
             ..Default::default()
         };
         let cancel = CancellationToken::new();
@@ -332,6 +336,132 @@ async fn a_failed_install_leaves_nothing_of_the_version() {
             "{version_body:?}：{:?}",
             dir_entries(&bench.dir.path().join("versions"))
         );
+    }
+}
+
+/// 第 `n` 个资源文件的内容。
+fn asset_body(n: usize) -> Vec<u8> {
+    format!("sound-{n}").into_bytes()
+}
+
+async fn mount_asset(server: &MockServer, n: usize) {
+    let body = asset_body(n);
+    let hash = sha1_hex(&body);
+    mount_bytes(server, &format!("/{}/{hash}", &hash[..2]), body).await;
+}
+
+/// 带一个库与十个资源文件的版本，资源是按逻辑名展开的旧布局；`missing_assets` 里的资源与 `library` 为
+/// `None` 时的库在源上没有。
+async fn mount_release_with_assets(
+    server: &MockServer,
+    missing_assets: &[usize],
+    library: Option<&[u8]>,
+) {
+    let base = server.uri();
+    let objects: Vec<String> = (0..10)
+        .map(|n| {
+            let body = asset_body(n);
+            format!(
+                r#""sound/{n}.ogg":{{"hash":"{}","size":{}}}"#,
+                sha1_hex(&body),
+                body.len()
+            )
+        })
+        .collect();
+    let index = format!(r#"{{"virtual":true,"objects":{{{}}}}}"#, objects.join(","));
+    let version = format!(
+        r#"{{"id":"1.21","type":"release","mainClass":"net.minecraft.client.main.Main",
+            "downloads":{{"client":{{"sha1":"{client_sha1}","size":6,"url":"{base}/client.jar"}}}},
+            "assetIndex":{{"id":"legacy","sha1":"{index_sha1}","size":{index_size},"url":"{base}/index.json"}},
+            "libraries":[{{"name":"com.example:lib:1.0","url":"{base}/"}}]}}"#,
+        client_sha1 = sha1_hex(b"client"),
+        index_sha1 = sha1_hex(index.as_bytes()),
+        index_size = index.len(),
+    );
+    let client_jar = ResponseTemplate::new(200).set_body_bytes(b"client".to_vec());
+    mount_release(server, Some(version), client_jar).await;
+    mount_bytes(server, "/index.json", index.into_bytes()).await;
+    if let Some(library) = library {
+        mount_bytes(server, "/com/example/lib/1.0/lib-1.0.jar", library.to_vec()).await;
+    }
+    for n in (0..10).filter(|n| !missing_assets.contains(n)) {
+        mount_asset(server, n).await;
+    }
+}
+
+fn bench_with_assets_on(server: &MockServer) -> Bench {
+    let resolver = Arc::new(MockResolver { base: server.uri() });
+    Bench::with_sources(SourcePlan::with_resolver(
+        vec![MirrorSource::Official],
+        resolver,
+    ))
+}
+
+/// 十个资源文件里有一个下不动：安装照常收尾并报出缺了几个，展开目录里没有它，别的都在；源上有了以后再补一遍就齐了。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tenth_of_the_assets_missing_does_not_fail_the_install() {
+    let server = MockServer::start().await;
+    mount_release_with_assets(&server, &[3], Some(b"lib")).await;
+    let bench = bench_with_assets_on(&server);
+    let installer = bench.installer(&server);
+    let expanded = bench
+        .layout
+        .asset_virtual_dir("legacy")
+        .unwrap()
+        .join("sound");
+
+    let summary = installer.install("1.21").await.unwrap();
+
+    assert_eq!((summary.assets, summary.missing_assets), (9, 1));
+    assert!(bench.layout.version_json("1.21").exists());
+    assert_eq!(std::fs::read(expanded.join("2.ogg")).unwrap(), b"sound-2");
+    assert!(!expanded.join("3.ogg").exists());
+
+    mount_asset(&server, 3).await;
+    let again = installer.install("1.21").await.unwrap();
+
+    assert_eq!((again.assets, again.missing_assets), (10, 0));
+    assert_eq!(std::fs::read(expanded.join("3.ogg")).unwrap(), b"sound-3");
+}
+
+/// 盘上的旧文件内容坏了、大小没变，又没能重新下载：放过时把它删掉。启动前的检查只比大小，留着就当它已就绪、
+/// 再也不补了。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_corrupt_asset_that_cannot_be_replaced_is_removed() {
+    let server = MockServer::start().await;
+    mount_release_with_assets(&server, &[3], Some(b"lib")).await;
+    let bench = bench_with_assets_on(&server);
+    let body = asset_body(3);
+    let object = bench.layout.asset_object_path(&sha1_hex(&body));
+    std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+    std::fs::write(&object, vec![0; body.len()]).unwrap();
+
+    let summary = bench.installer(&server).install("1.21").await.unwrap();
+
+    assert_eq!((summary.assets, summary.missing_assets), (9, 1));
+    assert!(!object.exists());
+}
+
+/// 超过一成，或缺的是库文件：照旧算没装上，不留版本目录。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn more_missing_assets_or_a_missing_library_still_fail_the_install() {
+    let library = b"lib".as_slice();
+    for (missing_assets, library, expected) in [
+        ([3, 7].as_slice(), Some(library), (10, 2)),
+        // 这一批是客户端 jar、资源索引与这个库。
+        ([].as_slice(), None, (3, 1)),
+    ] {
+        let server = MockServer::start().await;
+        mount_release_with_assets(&server, missing_assets, library).await;
+        let bench = bench_with_assets_on(&server);
+
+        let err = bench.installer(&server).install("1.21").await.unwrap_err();
+
+        let petalfall_install::Error::BatchIncomplete { total, failed, .. } = err else {
+            panic!("应为 BatchIncomplete，实际 {err:?}");
+        };
+        assert_eq!((total, failed), expected);
+        assert!(!bench.layout.version_dir("1.21").exists());
     }
 }
 

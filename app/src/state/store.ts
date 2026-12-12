@@ -2772,14 +2772,25 @@ export class LauncherStore {
     this.tasksChanged();
     this.rescanHeld(before.instanceId);
     if (this.discardLanding.has(id)) return;
+    const mark = this.renames.length;
+    const landed = this.landTask(before, result).then(() => this.reportMissingAssets(before, mark, result));
     this.background(
       ACTION_ERROR.landTask(before.title),
-      this.landTask(before, result).finally(() => {
+      landed.finally(() => {
         this.endLanding(id);
         // 排在完成通知与跟进提醒之后：先说移到了哪里，再说哪些任务因此取消；落地失败也照样说，任务已经取消了
         if (stranded.length > 0) this.reportStranded(before, stranded);
       }),
     );
+  }
+
+  /** 装游戏文件的任务成了、有少量资源文件先放过：完成通知之后补一条。只有这类任务的结果里有 missing_assets。 */
+  private reportMissingAssets(task: Task, mark: number, result: unknown): void {
+    if (typeof result !== "object" || result === null || !("missing_assets" in result)) return;
+    if (typeof result.missing_assets !== "number") throw new Error(`任务 ${task.spec.command} 的 missing_assets 应为数字`);
+    if (task.instanceId === null) throw new Error(`任务 ${task.id} 没有挂在实例上`);
+    const copy = TASK_TOAST.assetsMissing(this.renamedSince(task.instanceId, mark), result.missing_assets);
+    this.pushToast("info", copy.title, copy.body);
   }
 
   /** 移动完成时随之取消的排队任务：补一条通知列出它们，「查看」去下载任务的失败与取消。 */

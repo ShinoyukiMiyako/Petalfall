@@ -185,7 +185,7 @@ describe("退出码说明", () => {
 });
 
 describe("启动提醒", () => {
-  it("每种提醒都有标题、正文与动作，动作只分四类去处", () => {
+  it("每种提醒都有标题、正文与动作", () => {
     expect([...LAUNCH_WARNING_CODES].sort()).toEqual(Object.keys(LAUNCH_WARNING).sort());
     expect(LAUNCH_WARNING.onedrive_folder).toEqual({
       title: "游戏目录位于 OneDrive 中",
@@ -206,6 +206,12 @@ describe("启动提醒", () => {
     expect(byAction("rename_instance")).toEqual(["instance_name"]);
     expect(byAction("manage_accounts")).toEqual(["long_player_name", "player_name_chars"]);
     expect(byAction("instance_settings")).toEqual(["jvm_memory_unit", "jvm_min_over_max", "jvm_max_too_low", "auto_memory_short"]);
+    expect(byAction("repair_instance")).toEqual(["assets_incomplete"]);
+    expect(LAUNCH_WARNING.assets_incomplete).toEqual({
+      title: "资源文件未下载完",
+      body: "少量资源文件未能下载，游戏中可能缺少部分声音或语言。下次启动前将再次补全，也可立即补全。",
+      action: { kind: "repair_instance", label: "补全游戏文件" },
+    });
     expect(LAUNCH_WARNING.jvm_max_too_low.action.label).toBe("打开实例设置");
     // 封顶与空闲不足共用一条：两种去处都要说到，32 位 Java 的出路也在
     expect(LAUNCH_WARNING.auto_memory_short).toEqual({

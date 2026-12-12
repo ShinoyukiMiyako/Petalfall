@@ -225,6 +225,8 @@ export interface PublishOutcomeDto {
 
 export interface SubscribeSignedOutcomeDto {
   instance_id: string;
+  /** 没下完、先放过的资源文件数，启动前会再补；一个都没缺时没有这个键。 */
+  missing_assets?: number;
 }
 
 export interface SubscribeSignedArgs {

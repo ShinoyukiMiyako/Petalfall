@@ -79,6 +79,8 @@ pub struct ForeignImportOutcome {
     pub skipped_links: Vec<String>,
     /// 没有迁移的设置。
     pub ignored: Vec<IgnoredSetting>,
+    /// 没下完、先放过的资源文件数，启动前会再补。
+    pub missing_assets: usize,
 }
 
 impl Petalfall {
@@ -222,15 +224,16 @@ impl Petalfall {
 
         let populated = async {
             write_marker(&version_dir, task_id).await?;
-            self.install_instance_base(
-                &name,
-                &version_dir,
-                &instance.minecraft,
-                instance.loader.as_ref(),
-                &announcer,
-                events,
-            )
-            .await?;
+            let missing_assets = self
+                .install_instance_base(
+                    &name,
+                    &version_dir,
+                    &instance.minecraft,
+                    instance.loader.as_ref(),
+                    &announcer,
+                    events,
+                )
+                .await?;
             write_settings(&version_dir, &mapped).await?;
 
             announcer.enter(InstallPhase::ForeignCopy);
@@ -260,12 +263,12 @@ impl Petalfall {
             // 报乱了步骤就在清掉未完成标记之前失败，与别的失败一样删掉半成品。
             announcer.check()?;
             MarkerStore::for_version_dir(&version_dir).clear().await?;
-            Ok::<_, CoreError>(copied)
+            Ok::<_, CoreError>((copied, missing_assets))
         }
         .await;
 
         match populated {
-            Ok(copied) => {
+            Ok((copied, missing_assets)) => {
                 let launcher = instance.source.launcher();
                 emit(
                     events,
@@ -290,6 +293,7 @@ impl Petalfall {
                     copied_bytes: copied.bytes,
                     skipped_links: copied.links,
                     ignored: mapped.ignored,
+                    missing_assets,
                 })
             }
             Err(err) => {
@@ -737,6 +741,7 @@ mod tests {
                 copied_bytes: bytes,
                 skipped_links: Vec::new(),
                 ignored: vec![ignored("MinMemAlloc", "落樱只设置最大内存")],
+                missing_assets: 0,
             }
         );
         assert_eq!(files, 4);

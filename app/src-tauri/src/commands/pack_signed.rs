@@ -1,5 +1,6 @@
 //! 自托管签名整合包的订阅、重新订阅、状态读取、模式与可选组切换及取消订阅命令。
 
+use std::num::NonZeroUsize;
 use std::sync::Mutex;
 
 use petalfall_base::minisign::SignerKey;
@@ -391,12 +392,16 @@ impl From<SignedStatus> for SignedStatusDto {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SubscribeSignedOutcomeDto {
     pub instance_id: String,
+    /// 没下完、先放过的资源文件数，启动前会再补；一个都没缺时不带这个键。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_assets: Option<NonZeroUsize>,
 }
 
 impl From<SubscribeSignedOutcome> for SubscribeSignedOutcomeDto {
     fn from(outcome: SubscribeSignedOutcome) -> Self {
         Self {
             instance_id: outcome.instance_id,
+            missing_assets: NonZeroUsize::new(outcome.missing_assets),
         }
     }
 }

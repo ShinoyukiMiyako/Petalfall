@@ -10,6 +10,7 @@
 //! 移动只读基底，基底的游戏已经跑起来时照样能移它上面的实例。
 
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -1175,6 +1176,9 @@ pub struct InstallResultDto {
     pub natives: u32,
     /// 套默认设置的结果；没请求套用时为 null。
     pub template: Option<TemplateOutcomeDto>,
+    /// 没下完、先放过的资源文件数，启动前会再补；一个都没缺时不带这个键。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_assets: Option<NonZeroUsize>,
 }
 
 /// 补全的结果。
@@ -1185,6 +1189,9 @@ pub struct RepairResultDto {
     pub libraries: usize,
     pub assets: usize,
     pub natives: u32,
+    /// 没下完、先放过的资源文件数，启动前会再补；一个都没缺时不带这个键。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_assets: Option<NonZeroUsize>,
 }
 
 /// 一个可选的加载器版本。
@@ -1528,6 +1535,7 @@ fn install_result_dto(outcome: InstanceInstallOutcome) -> InstallResultDto {
         assets: outcome.assets,
         natives: outcome.natives,
         template: outcome.template.map(TemplateOutcomeDto::from),
+        missing_assets: NonZeroUsize::new(outcome.missing_assets),
     }
 }
 
@@ -1537,6 +1545,7 @@ fn repair_result_dto(outcome: RepairOutcome) -> RepairResultDto {
         libraries: outcome.libraries,
         assets: outcome.assets,
         natives: outcome.natives,
+        missing_assets: NonZeroUsize::new(outcome.missing_assets),
     }
 }
 

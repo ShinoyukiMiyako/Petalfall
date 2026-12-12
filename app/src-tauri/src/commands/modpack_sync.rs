@@ -6,6 +6,7 @@
 //! 处理中断的更新从一开始就有日志，全程不看取消。
 
 use std::future::Future;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -420,6 +421,9 @@ pub struct ModpackSyncOutcomeDto {
     pub backup_ids: Vec<String>,
     /// 两次核对都对不上、没碰并移出整合包记录的文件。
     pub unlinked: Vec<String>,
+    /// 没下完、先放过的资源文件数，启动前会再补；一个都没缺时不带这个键。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_assets: Option<NonZeroUsize>,
 }
 
 fn outcome_dto(id: &str, outcome: SyncOutcome) -> ModpackSyncOutcomeDto {
@@ -430,6 +434,7 @@ fn outcome_dto(id: &str, outcome: SyncOutcome) -> ModpackSyncOutcomeDto {
         loader_changed: outcome.loader_changed,
         backup_ids: outcome.backup_ids,
         unlinked: outcome.unlinked,
+        missing_assets: NonZeroUsize::new(outcome.missing_assets),
     }
 }
 
@@ -1839,9 +1844,11 @@ mod tests {
             loader_changed: true,
             backup_ids: vec!["1767229200000-pack".into(), "1767229200000-player".into()],
             unlinked: vec!["config/a.toml".into()],
+            missing_assets: 0,
         };
+        // 一个资源文件都没缺时整个不带 missing_assets 这个键。
         assert_eq!(
-            serde_json::to_value(outcome_dto("樱花", outcome)).unwrap(),
+            serde_json::to_value(outcome_dto("樱花", outcome.clone())).unwrap(),
             json!({
                 "instance_id": "樱花",
                 "version": version_json("Ver67890", "1.3.0", "2026-01-02T10:00:00Z"),
@@ -1850,6 +1857,14 @@ mod tests {
                 "backup_ids": ["1767229200000-pack", "1767229200000-player"],
                 "unlinked": ["config/a.toml"],
             })
+        );
+        let short = SyncOutcome {
+            missing_assets: 12,
+            ..outcome
+        };
+        assert_eq!(
+            serde_json::to_value(outcome_dto("樱花", short)).unwrap()["missing_assets"],
+            12
         );
     }
 

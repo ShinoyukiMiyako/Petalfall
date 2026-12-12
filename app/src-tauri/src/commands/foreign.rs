@@ -1,5 +1,6 @@
 //! 从其他启动器导入实例；读取 PCL、HMCL 的版本设置写进同名实例。
 
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -106,6 +107,9 @@ pub struct ForeignImportOutcomeDto {
     pub copied_bytes: u64,
     pub skipped_links: Vec<String>,
     pub ignored: Vec<IgnoredSetting>,
+    /// 没下完、先放过的资源文件数，启动前会再补；一个都没缺时不带这个键。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_assets: Option<NonZeroUsize>,
 }
 
 #[derive(Debug, Serialize)]
@@ -498,6 +502,7 @@ fn outcome_dto(outcome: ForeignImportOutcome) -> ForeignImportOutcomeDto {
         copied_bytes: outcome.copied_bytes,
         skipped_links: outcome.skipped_links,
         ignored: outcome.ignored,
+        missing_assets: NonZeroUsize::new(outcome.missing_assets),
     }
 }
 

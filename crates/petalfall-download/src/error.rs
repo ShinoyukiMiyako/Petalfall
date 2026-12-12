@@ -74,8 +74,8 @@ pub enum Error {
     #[error("下载引擎内部错误: {what}")]
     Internal { what: &'static str },
 
-    /// 优先级列表里所有下载源都试过且全部失败，附带最后一个源的错误。跟在源后面的副本不算源，
-    /// 只有写不了本机磁盘时才报它的错误。
+    /// 优先级列表里所有下载源都试过且全部失败，附带最后一个源的错误；途中有源的内容因磁盘写满落不了盘时，
+    /// 附带的是那次写盘失败。跟在源后面的副本不算源，只有写不了本机磁盘时才报它的错误。
     #[error("所有下载源均失败: {url}")]
     AllSourcesExhausted {
         url: String,
@@ -218,6 +218,48 @@ impl Error {
             | Error::HostRefused { .. }
             | Error::TooLarge { .. }
             | Error::PolicyConflict { .. } => false,
+        }
+    }
+
+    /// 文件是不是没能从下载源拿到：连不上、被拒绝、内容与清单不符。本地写盘失败、取消、引擎自身的缺陷与任务配置
+    /// 的错误不算：那些换个时间再下也一样，或者根本不该再下。安装与启动据此判断少量资源文件没下完时能不能先放过。
+    /// 多源耗尽按留下的那个源的错误判断；分片与整文件回退两个阶段都是没能拿到才算，哪个阶段写不进磁盘都不算。
+    pub fn is_source_fault(&self) -> bool {
+        match self {
+            Error::AllSourcesExhausted { last, .. } => last.is_source_fault(),
+            Error::ChunkedFallbackFailed {
+                chunked, fallback, ..
+            } => chunked.is_source_fault() && fallback.is_source_fault(),
+            Error::Base(err) => matches!(err, petalfall_base::Error::HashMismatch { .. }),
+            Error::Request { .. }
+            | Error::Status { .. }
+            | Error::IncompleteBody { .. }
+            | Error::SizeMismatch { .. }
+            | Error::RangeUnsupported { .. }
+            | Error::SlowEndpoint { .. }
+            | Error::TooManyRedirects { .. } => true,
+            Error::TaskJoin(_)
+            | Error::Internal { .. }
+            | Error::Cancelled
+            | Error::CredentialRejected { .. }
+            | Error::InvalidCredential { .. }
+            | Error::HostRefused { .. }
+            | Error::TooLarge { .. }
+            | Error::PolicyConflict { .. } => false,
+        }
+    }
+
+    /// 这次失败是不是磁盘写满了：自身，或多源耗尽、分片回退里包着的那次写盘失败。
+    pub(crate) fn is_storage_full(&self) -> bool {
+        match self {
+            Error::Base(petalfall_base::Error::Io { source, .. }) => {
+                source.kind() == std::io::ErrorKind::StorageFull
+            }
+            Error::AllSourcesExhausted { last, .. } => last.is_storage_full(),
+            Error::ChunkedFallbackFailed {
+                chunked, fallback, ..
+            } => chunked.is_storage_full() || fallback.is_storage_full(),
+            _ => false,
         }
     }
 

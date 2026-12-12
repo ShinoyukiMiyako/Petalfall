@@ -205,6 +205,8 @@ export interface ModpackSyncOutcomeDto {
   backup_ids: string[];
   /** 两次核对都对不上、没碰并移出整合包记录的文件。 */
   unlinked: string[];
+  /** 没下完、先放过的资源文件数，启动前会再补；一个都没缺时没有这个键。 */
+  missing_assets?: number;
 }
 
 export interface HistoryModDto {

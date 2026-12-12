@@ -9,6 +9,8 @@
 //! 时两者相同；加载器版本（已合并解析）则复用其原版的 jar 与 natives 目录，故传原版 id；按实例名
 //! 安装的实例则落到实例自己的目录。
 //!
+//! 资源文件没下完的不超过一成时先放过，别的文件缺一个都算没补全，见 [`crate::missing_assets`]。
+//!
 //! 加载器安装器自带的库（版本 JSON 里地址留空）没有地方可以重下：盘上那份齐全就不进下载批次，缺了或坏了
 //! 报 [`Error::LoaderLibraryMissing`]，交给玩家重装加载器。处理器在本机生成、不在库清单里的产物另由
 //! [`reject_missing_processor_outputs`] 按启动参数核对。
@@ -22,6 +24,7 @@ use crate::context::{InstallContext, InstallPhase};
 use crate::dir_lock::lock_dir;
 use crate::error::{Error, Result, io_err};
 use crate::layout::{GameLayout, checked_segment, materialized_asset_path};
+use crate::missing_assets::MissingAssets;
 use crate::natives;
 use crate::net;
 use crate::plan;
@@ -35,6 +38,8 @@ pub struct CompletionReport {
     pub libraries: usize,
     /// 确保就绪的资源对象数。
     pub assets: usize,
+    /// 没下完、先放过的资源对象数，启动前的补全会再下。
+    pub missing_assets: usize,
     /// natives 目录里的文件数（本次解压出的，或上次解压且 jar 未变时沿用的）。
     pub natives: u32,
 }
@@ -81,15 +86,14 @@ pub async fn ensure_complete(
     cx.enter(InstallPhase::Assets);
 
     // 第二批：资源对象全量补全（仅当版本带 assetIndex）。
-    let assets = if has_assets {
+    let (assets, missing_assets) = if has_assets {
         let index = read_asset_index(cx, version).await?;
         let object_tasks = plan::asset_object_tasks(&index, cx.layout)?;
-        let count = object_tasks.len();
-        cx.run_batch(object_tasks, "补全资源", None).await?;
-        materialize_assets(cx, version, &index).await?;
-        count
+        let (ready, missing) = cx.run_asset_batch(object_tasks, "补全资源").await?;
+        materialize_assets(cx, version, &index, &missing).await?;
+        (ready, missing.len())
     } else {
-        0
+        (0, 0)
     };
 
     // natives 解压到 target 版本的 natives 目录。
@@ -101,6 +105,7 @@ pub async fn ensure_complete(
         client_jar,
         libraries,
         assets,
+        missing_assets,
         natives,
     })
 }
@@ -260,6 +265,7 @@ async fn materialize_assets(
     cx: InstallContext<'_>,
     version: &VersionJson,
     index: &AssetObjectsIndex,
+    missing: &MissingAssets,
 ) -> Result<()> {
     let target_dir = match index.layout() {
         AssetLayout::Standard => return Ok(()),
@@ -276,19 +282,22 @@ async fn materialize_assets(
         }
         AssetLayout::MapToResources => cx.layout.resources_dir(),
     };
-    materialize_objects(cx.layout, index, &target_dir, cx.cancel).await
+    materialize_objects(cx.layout, index, &target_dir, missing, cx.cancel).await
 }
 
-/// 把索引里的对象按逻辑名铺到 `target_dir`。对象必须已在 `assets/objects` 里，缺了报错。
+/// 把索引里的对象按逻辑名铺到 `target_dir`。`missing` 是这次没下完、先放过的，跳过它们；其余对象必须已在
+/// `assets/objects` 里，缺了报错。
 pub async fn materialize_objects(
     layout: &GameLayout,
     index: &AssetObjectsIndex,
     target_dir: &Path,
+    missing: &MissingAssets,
     cancel: Option<&CancellationToken>,
 ) -> Result<()> {
     let jobs: Vec<(PathBuf, PathBuf, u64)> = index
         .objects
         .iter()
+        .filter(|(_, object)| !missing.contains(&layout.asset_object_path(&object.hash)))
         .map(|(logical, object)| {
             Ok((
                 layout.asset_object_path(&object.hash),
@@ -395,7 +404,9 @@ mod tests {
         std::fs::write(target.join("a.txt"), b"zzzz").unwrap();
         std::fs::write(target.join("sub").join("b.txt"), b"short").unwrap();
 
-        materialize_assets(cx, &version, &index).await.unwrap();
+        materialize_assets(cx, &version, &index, &MissingAssets::default())
+            .await
+            .unwrap();
         assert_eq!(std::fs::read(target.join("a.txt")).unwrap(), b"zzzz");
         assert_eq!(
             std::fs::read(target.join("sub").join("b.txt")).unwrap(),
@@ -424,15 +435,20 @@ mod tests {
         let dest = layout.asset_virtual_dir("pre-1.6").unwrap().join("big.bin");
 
         let first_done = std::sync::atomic::AtomicBool::new(false);
+        let none_missing = MissingAssets::default();
         let first = async {
-            materialize_assets(cx, &version, &index).await.unwrap();
+            materialize_assets(cx, &version, &index, &none_missing)
+                .await
+                .unwrap();
             first_done.store(true, std::sync::atomic::Ordering::SeqCst);
         };
         let second = async {
             while !dest.exists() {
                 tokio::task::yield_now().await;
             }
-            materialize_assets(cx, &version, &index).await.unwrap();
+            materialize_assets(cx, &version, &index, &none_missing)
+                .await
+                .unwrap();
             assert!(
                 first_done.load(std::sync::atomic::Ordering::SeqCst),
                 "后到的一方在文件拷完之前就返回了"
@@ -613,9 +629,14 @@ mod tests {
         let cx = InstallContext::new(&client, &pool, &layout, &runtime, &policy);
 
         let index = virtual_index(&[("a.txt", "aa11", 4)]);
-        let err = materialize_assets(cx, &version_with(None, None), &index)
-            .await
-            .unwrap_err();
+        let err = materialize_assets(
+            cx,
+            &version_with(None, None),
+            &index,
+            &MissingAssets::default(),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(err, Error::MissingAssetIndex { ref version } if version == "1.6.4"));
         assert!(!layout.assets_dir().join("virtual").exists());
     }

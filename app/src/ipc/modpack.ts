@@ -137,6 +137,8 @@ export interface ModpackInstallOutcomeDto {
   version_id: string;
   version_dir: string;
   modpack: InstanceModpack;
+  /** 没下完、先放过的资源文件数，启动前会再补；一个都没缺时没有这个键。 */
+  missing_assets?: number;
 }
 
 export interface ClaimedFileDto {

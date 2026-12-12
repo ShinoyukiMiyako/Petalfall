@@ -1065,6 +1065,22 @@ impl SourceResolver for UnansweredProbe {
     }
 }
 
+/// 把资源文件的官方地址改写到本地 mock（参数是它的根地址），别的地址原样；交给
+/// [`Petalfall::with_download_resolver`] 用。
+#[cfg(test)]
+pub(crate) struct AssetsToMock(pub(crate) String);
+
+#[cfg(test)]
+impl SourceResolver for AssetsToMock {
+    fn resolve(
+        &self,
+        url: &str,
+        _source: petalfall_download::MirrorSource,
+    ) -> petalfall_download::Result<String> {
+        Ok(url.replace(petalfall_install::ASSET_OBJECTS_BASE, &self.0))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};

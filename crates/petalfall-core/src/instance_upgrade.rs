@@ -133,6 +133,8 @@ pub struct UpgradeOutcome {
     /// 更新失败的 Mod，都已停用。升级前启用着的也记在 disabled 里；本就停用着的不进 disabled：disabled 是回滚时
     /// 要重新启用的名单，记进去会在回滚时把玩家自己停用的 Mod 启用。
     pub failed: Vec<ModFailure>,
+    /// 没下完、先放过的资源文件数，启动前会再补。
+    pub missing_assets: usize,
 }
 
 /// 不联网的那一段判定：预检与执行共用，执行时据此拿到升级前的规格与工作目录。
@@ -362,6 +364,7 @@ impl Petalfall {
             migrated: migration.migrated,
             disabled: migration.disabled,
             failed: migration.failed,
+            missing_assets: installed.missing_assets,
         })
     }
 

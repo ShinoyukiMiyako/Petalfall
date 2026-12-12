@@ -340,7 +340,7 @@ impl Downloader {
                         || err.is_local_io()
                         || !self.config.sources.is_backup(&task.url, url)?
                     {
-                        last_err = Some(err);
+                        last_err = Some(telling_failure(last_err, err));
                     }
                 }
             }
@@ -382,7 +382,7 @@ impl Downloader {
                         remote_kind = err.remote_kind(),
                         "回到慢源关掉看门狗后仍失败"
                     );
-                    last_err = Some(err);
+                    last_err = Some(telling_failure(last_err, err));
                 }
             }
         }
@@ -1242,6 +1242,16 @@ fn same_node(a: &str, b: &str) -> bool {
     match (reqwest::Url::parse(a), reqwest::Url::parse(b)) {
         (Ok(a), Ok(b)) => a.origin() == b.origin(),
         _ => a == b,
+    }
+}
+
+/// 又一个源失败之后，多源耗尽时该报哪一个错误：一般报最近的。前面有源的内容已经下到、却因磁盘写满落不了盘时
+/// 报那一次：后面的源（国内连不上的官方源常排在最后）连不连得上都改变不了它，换成「连不上」会让人去查网络，
+/// 上层还会把它当成没能从下载源拿到、可以先放过的文件。
+fn telling_failure(previous: Option<Error>, latest: Error) -> Error {
+    match previous {
+        Some(previous) if previous.is_storage_full() => previous,
+        _ => latest,
     }
 }
 
@@ -2237,6 +2247,32 @@ mod tests {
             part_path(dest, 3),
             PathBuf::from("C:/data/lib.jar.petalfall-part3")
         );
+    }
+
+    /// 磁盘写满的那次失败不被后面连不上的源盖掉；别的失败照旧报最近的一个。
+    #[test]
+    fn a_full_disk_is_not_hidden_by_the_sources_tried_after_it() {
+        let io = |kind: std::io::ErrorKind| io_error(Path::new("C:/mc/a.ogg"), kind.into());
+        let refused = || Error::Status {
+            url: "https://resources.download.minecraft.net/00/0".to_owned(),
+            status: 503,
+        };
+
+        let kept = telling_failure(Some(io(std::io::ErrorKind::StorageFull)), refused());
+        assert!(kept.is_storage_full(), "实际：{kept:?}");
+        let while_chunking = Error::ChunkedFallbackFailed {
+            url: "https://bmclapi2.bangbang93.com/assets/00/0".to_owned(),
+            chunked: Box::new(io(std::io::ErrorKind::StorageFull)),
+            fallback: Box::new(refused()),
+        };
+        assert!(!while_chunking.is_source_fault());
+        assert!(telling_failure(Some(while_chunking), refused()).is_storage_full());
+
+        for previous in [None, Some(io(std::io::ErrorKind::PermissionDenied))] {
+            let latest = telling_failure(previous, refused());
+            assert_eq!(latest.http_status(), Some(503));
+            assert!(latest.is_source_fault());
+        }
     }
 
     /// 上层（导出整合包）靠它认出引擎留在目标旁边的中间文件：命名函数写出的名字都要认，
