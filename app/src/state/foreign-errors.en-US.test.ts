@@ -11,7 +11,7 @@ describe("其他启动器的实例报错", () => {
     expect(errorText(invalid)).toBe("Couldn't parse D:\\a.json: The Minecraft component is missing.");
   });
 
-  it("任务日志里的失败记录没有 detail：给记下的那一句", () => {
-    expect(errorText(new IpcError("foreign_instance_unsupported", "记下的那一句"))).toBe("记下的那一句");
+  it("没有 detail 时按错误码给笼统的一句，不露出后端原文", () => {
+    expect(errorText(new IpcError("foreign_instance_unsupported", "后端原文"))).toMatch(/^This instance can't be imported\./);
   });
 });

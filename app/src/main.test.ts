@@ -40,11 +40,11 @@ async function runEntry(): Promise<void> {
   await vi.waitFor(() => expect(fakes.installDevDiagnostics).toHaveBeenCalledTimes(1));
 }
 
-it.each<UiLanguage>(["zh-CN", "en-US", "zh-TW"])("后端给 %s：只有简体中文有译文，界面语言定为 zh-CN、写到 <html lang>，再进首帧流程", async (stored) => {
+it.each<UiLanguage>(["zh-CN", "en-US", "zh-TW"])("后端给 %s：界面语言定为它、写到 <html lang>，再进首帧流程", async (stored) => {
   fakes.invoke.mockResolvedValue(stored);
   await runEntry();
   expect(fakes.invoke.mock.calls).toEqual([["get_ui_language"]]);
-  expect(atBoot).toEqual({ language: "zh-CN", lang: "zh-CN" });
+  expect(atBoot).toEqual({ language: stored, lang: stored });
   expect(fakes.boot.mock.calls).toEqual([[document.getElementById("root"), null]]);
 });
 

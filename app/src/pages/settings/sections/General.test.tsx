@@ -66,7 +66,7 @@ vi.mock("../../../ui/SettingRow", async (orig) => {
   };
 });
 
-const ZH_DESC = "界面、Toast 与崩溃诊断的文案语言";
+const ZH_DESC = "界面、通知与崩溃诊断使用的语言";
 const RELOAD_NOTE = "更改将在重新加载界面后生效";
 
 let view: Rendered | undefined;
@@ -219,20 +219,22 @@ afterEach(() => {
 });
 
 describe("设置页常规分区：界面语言", () => {
-  it("有译文的只有简体中文：没得选，「界面」卡连同语言这一行都不出现，分区只有启动与高级两张卡", async () => {
+  it("三种语言都能选：「界面」卡排在启动与高级之间", async () => {
     await mountGeneral();
-    expect(cardTitles()).toEqual(["启动", "高级"]);
+    expect(cardTitles()).toEqual(["启动", "界面", "高级"]);
+    expect(languageTriggers()).toHaveLength(1);
+  });
+
+  it("可选的只有一种时没得选，这张卡不出现", async () => {
+    await mountInterfaceCard(["zh-CN"]);
     expect(languageTriggers()).toEqual([]);
-    expect(all('[id$="-title"]').map((t) => t.textContent)).not.toContain("语言");
     expect(document.body.textContent).not.toContain(ZH_DESC);
   });
 
-  it("配置里存着早先选的 English：分区照常渲染、不报错，也不替用户改写存的 en-US", async () => {
+  it("配置里存着早先选的 English：下拉选中它，不改写存的 en-US", async () => {
     config = configDto({ language: "en-US" });
     await mountGeneral();
-    expect(launcher.state.settings?.language).toBe("en-US");
-    expect(cardTitles()).toEqual(["启动", "高级"]);
-    expect(languageTriggers()).toEqual([]);
+    expect(languageTrigger().textContent).toBe("English");
     expect(callsOf(ipc, "update_config")).toEqual([]);
     expect(config.language).toBe("en-US");
   });

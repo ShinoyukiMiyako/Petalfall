@@ -116,7 +116,7 @@ export function packFileUnavailableOf(error: unknown): string | null {
 
 /**
  * 其他启动器的实例读不懂或导入不了：后端在 detail 里带着原因的种类与参数，按当前语言写出整句。简体中文界面用后端原文，
- * 两者逐字相同。其余错误为 null；任务日志里的失败记录不带 detail，也为 null，用记下的那一句。
+ * 两者逐字相同。其余错误与没有 detail 的为 null，走按错误码取句的通用规则。
  */
 function foreignReason(error: IpcError): string | null {
   if (activeLanguage() === "zh-CN" || error.detail === undefined) return null;
