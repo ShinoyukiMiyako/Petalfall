@@ -2413,7 +2413,7 @@ export class LauncherStore {
       case "notify": {
         const title = PLUGIN_COPY.notifyTitle(event.plugin_name);
         if (event.screened === "device_code") this.pushToast("warning", title, PLUGIN_COPY.screenedDeviceCode);
-        else if (event.screened === "run_command") this.pushToast("warning", title, `${PLUGIN_COPY.screenedRunCommand}${event.text}`);
+        else if (event.screened === "run_command") this.pushToast("warning", title, PLUGIN_COPY.screenedRunCommandNotice(event.text));
         else this.pushToast(event.tone, title, event.text);
         return;
       }
