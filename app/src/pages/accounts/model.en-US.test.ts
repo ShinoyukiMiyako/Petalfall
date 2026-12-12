@@ -26,7 +26,7 @@ describe("删除确认", () => {
   it("几句后果以空格相接，切到谁、要不要重新登录、正在运行的游戏各说一句", () => {
     expect(deleteConfirm(microsoft, [microsoft, offline], microsoft.uuid, true)).toEqual({
       title: "Delete account Hanami?",
-      body: "Only the sign-in info will be removed. Your worlds won't be affected. The current account will switch to Steve. You'll need to sign in again to use it later. The game that's running won't be affected.",
+      body: "Only the sign-in info will be removed. Your worlds won't be affected. The current account will switch to Steve. You'll need to sign in again to use it later. Running games won't be affected.",
       confirmLabel: "Delete account",
     });
   });

@@ -11,7 +11,7 @@ export const DEVICE_DIALOG_COPY = {
   successSub: "Game ownership is verified, and this account will be used to launch the game from now on",
   accountLine: `${ACCOUNT_KIND_COPY.microsoft} · ${MICROSOFT_LOGIN_COPY.setCurrent}`,
   codeLabel: (code: string) => `Sign-in code ${code}`,
-  remaining: "Time left on the code",
+  remaining: "Time left before the code expires",
   scamNote: "Only enter this code if you started the sign-in yourself. A sign-in code given to you by someone else is always a scam.",
   close: "Close",
   copied: "Copied",

@@ -28,5 +28,5 @@ it("页头副标题与总览副行", () => {
 });
 
 it("排队说明按单复数写", () => {
-  expect([1, 4].map(TASKS_COPY.lanes.queued)).toEqual(["1 more task queued. It starts when a slot frees up", "4 more tasks queued. They start in the order added as slots free up"]);
+  expect([1, 4].map(TASKS_COPY.lanes.queued)).toEqual(["1 more task queued, starting when a slot frees up", "4 more tasks queued, starting in order as slots free up"]);
 });
