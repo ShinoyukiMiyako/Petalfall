@@ -21,7 +21,7 @@ describe("通知正文与原位正文", () => {
   });
 
   it("目录的数据格式拒绝写出目录，引用文件不可用按状态写", () => {
-    expect(describeError(new IpcError("data_format_unreadable", "原文", { path: "D:\\Games", reason: "缺 data_format" }))).toContain("The data format record in the game directory D:\\Games can't be read.");
+    expect(describeError(new IpcError("data_format_unreadable", "原文", { path: "D:\\Games", reason: { kind: "no_number" } }))).toContain("The data format record in the game directory D:\\Games can't be read (data_format is missing).");
     expect(describeError(new IpcError("pack_file_unavailable", "原文", { state: "malware" }))).toBe(fileUnavailableText("malware"));
   });
 

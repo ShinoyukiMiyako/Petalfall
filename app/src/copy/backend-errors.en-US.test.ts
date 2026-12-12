@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { APP_NAME_EN } from "../lib/app-info";
 import { backendErrorText, fileFailureText } from "./backend-errors";
 import { BACKEND_ERROR_TEXT } from "./backend-errors.en-US";
+import { SETTINGS_SECTION_LABEL } from "./common";
+import { DOWNLOAD_COPY, JAVA_COPY } from "../pages/settings/copy";
 
 /** message 一律给中文：译文里不能出现它。 */
 const text = (code: string, detail?: unknown) => backendErrorText({ code, message: "后端原文", detail });
@@ -52,6 +54,11 @@ describe("detail 里的参数写进句子", () => {
     expect(text("RateLimited", { retry_after: 1 })).toContain("in 1 second.");
     expect(text("RateLimited", { retry_after: 90 })).toContain("in 90 seconds.");
     expect(text("signed_restricted_files_disabled", { count: 1 })).toContain("1 file whose author doesn't allow launchers to download it.");
+  });
+
+  it("点名的开关与设置页逐字一致", () => {
+    expect(text("signed_restricted_files_disabled", { count: 3 })).toContain(`turn on “${DOWNLOAD_COPY.restricted}” in Settings > ${SETTINGS_SECTION_LABEL.download}`);
+    expect(text("java_missing", { major: 21 })).toContain(`“${JAVA_COPY.autoDownload}” is off in Settings > ${SETTINGS_SECTION_LABEL.java}`);
   });
 
   it("点名最多三个，其余写个数", () => {

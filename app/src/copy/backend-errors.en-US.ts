@@ -89,7 +89,7 @@ export const BACKEND_ERROR_TEXT = {
     "The saved task list can't be read. It's damaged or was saved by a different version.",
   ),
   io: withDetail({ path: "text" }, ({ path }) => `Couldn't read or write ${path}.`, "A file or folder couldn't be read or written."),
-  hash_mismatch: "A file failed its checksum verification.",
+  hash_mismatch: "A file failed checksum verification.",
   data_dir_missing: "The LOCALAPPDATA environment variable isn't set, so the data folder can't be located.",
   base: "The network component couldn't be started, or a download address or file checksum couldn't be processed.",
   version_json_invalid: "The version JSON can't be parsed, or the version it inherits from is missing or forms a loop.",
@@ -155,8 +155,8 @@ export const BACKEND_ERROR_TEXT = {
   java_failed: byKind("network", unreachable("the Java download source"), "Java couldn't be detected, or the Java runtime couldn't be downloaded."),
   java_missing: withDetail(
     { major: "number" },
-    ({ major }) => `Java ${major} wasn't found, and automatic Java downloads are turned off. Turn them on, or install Java ${major} manually.`,
-    "The required Java version wasn't found, and automatic Java downloads are turned off. Turn them on, or install it manually.",
+    ({ major }) => `Java ${major} wasn't found, and “Download Java automatically” is off in Settings > Java. Turn it on, or install Java ${major} manually.`,
+    "The required Java version wasn't found, and “Download Java automatically” is off in Settings > Java. Turn it on, or install the required version manually.",
   ),
   java_path_invalid: byKind(
     "reason",
@@ -253,8 +253,8 @@ export const BACKEND_ERROR_TEXT = {
     "This game directory can't be used.",
   ),
   // 带着 detail 时由 state/errors 写出目录与版本，走到这里的是任务日志里只有码的那些
-  game_dir_data_too_new: () => DATA_FORMAT_TASK_FAILURE.game_dir_data_too_new,
-  data_format_unreadable: () => DATA_FORMAT_TASK_FAILURE.data_format_unreadable,
+  game_dir_data_too_new: () => `${DATA_FORMAT_TASK_FAILURE.game_dir_data_too_new}.`,
+  data_format_unreadable: () => `${DATA_FORMAT_TASK_FAILURE.data_format_unreadable}.`,
   game_dir_changed: withDetail(
     { expected: "text", current: "text" },
     ({ expected, current }) => `This was started in the game directory ${expected}, but the current one is ${current}. Nothing was changed.`,
@@ -500,8 +500,8 @@ export const BACKEND_ERROR_TEXT = {
   modpack_sync_protected_path: "The modpack tries to write to a protected location (worlds, screenshots, logs or the instance's own version files), so it was refused.",
   modpack_sync_pending: withDetail(
     { id: "text" },
-    ({ id }) => `The last modpack update of “${id}” didn't finish. Continue it from the modpack card on the instance page, or go back to the version before it was interrupted.`,
-    "The last modpack update of the instance didn't finish. Continue it from the modpack card on the instance page, or go back to the version before it was interrupted.",
+    ({ id }) => `The last modpack update of “${id}” didn't finish. Continue it from the modpack card on the instance page, or revert to the version before the interruption.`,
+    "The last modpack update of the instance didn't finish. Continue it from the modpack card on the instance page, or revert to the version before the interruption.",
   ),
   modpack_sync_plan_changed: "The content to update is different from what was confirmed. Review it again before confirming.",
   modpack_sync_unverified: "Some information about the modpack couldn't be verified, so it won't be updated this time.",
@@ -567,8 +567,8 @@ export const BACKEND_ERROR_TEXT = {
   signed_not_subscribed: withDetail({ id: "text" }, ({ id }) => `“${id}” isn't subscribed to a self-hosted modpack.`, "The instance isn't subscribed to a self-hosted modpack."),
   signed_restricted_files_disabled: withDetail(
     { count: "number" },
-    ({ count }) => `The modpack has ${count} ${count === 1 ? "file whose author doesn't" : "files whose authors don't"} allow launchers to download ${count === 1 ? "it" : "them"}. To sync it, turn on automatic downloads of restricted CurseForge files in Settings > Downloads, then try again.`,
-    "The modpack has files whose authors don't allow launchers to download them. To sync it, turn on automatic downloads of restricted CurseForge files in Settings > Downloads, then try again.",
+    ({ count }) => `The modpack has ${count} ${count === 1 ? "file whose author doesn't" : "files whose authors don't"} allow launchers to download ${count === 1 ? "it" : "them"}. To sync it, turn on “Download restricted CurseForge files automatically” in Settings > Downloads, then try again.`,
+    "The modpack has files whose authors don't allow launchers to download them. To sync it, turn on “Download restricted CurseForge files automatically” in Settings > Downloads, then try again.",
   ),
   signed_http_only_downloads: withDetail(
     { path: "text" },
@@ -582,7 +582,7 @@ export const BACKEND_ERROR_TEXT = {
   publisher_exists: withDetail({ pack_id: "text" }, ({ pack_id }) => `This computer already has a signing key for the modpack ID “${pack_id}”.`, "This computer already has a signing key for this modpack ID."),
   publisher_epoch_exhausted: "The signing key has been replaced the maximum number of times and can't be replaced again.",
   publisher_key_failed: "The signing key couldn't be generated or used.",
-  publisher_signer_corrupt: "The private key saved on this computer is damaged.",
+  publisher_signer_corrupt: "The signing private key saved on this computer is damaged.",
   publish_destination_not_empty: withDetail({ path: "text" }, ({ path }) => `The publish folder ${path} isn't empty.`, "The publish folder isn't empty."),
 
   // ---------------------------------------------------------------- 崩溃排查
@@ -611,8 +611,8 @@ export const BACKEND_ERROR_TEXT = {
     {
       debug_build: `Development builds of ${APP_NAME_EN} can't update themselves.`,
       missing_pubkey: `This build has no public key for verifying updates, ${UPDATES_OFF}.`,
-      signed_version_not_required: `This build doesn't require update signatures to include a version number and can't prevent forced downgrades, ${UPDATES_OFF}.`,
-      downgrades_allowed: `This build allows updates to versions that aren't newer and can't prevent forced downgrades, ${UPDATES_OFF}.`,
+      signed_version_not_required: `This build doesn't require update signatures to include a version number and can't stop an update from being swapped for an older version, ${UPDATES_OFF}.`,
+      downgrades_allowed: `This build allows updates to versions that aren't newer and can't stop an update from being swapped for an older version, ${UPDATES_OFF}.`,
       unknown_channel: `This version number doesn't belong to any update channel, ${UPDATES_OFF}.`,
       pubkey_mismatch: `The public key for verifying updates doesn't match the channel of this build, ${UPDATES_OFF}.`,
     },

@@ -9,7 +9,7 @@ export const INCOMPLETE_COPY = {
   markerUnreadable: ({ path, cause }) => `Couldn't read the record of the unfinished installation (${path}): ${cause}`,
   unknown: (message) =>
     message === null ? "The last installation or repair didn't finish, so some files are incomplete" : `The last installation or repair didn't finish: ${message}`,
-  modpack: "The modpack import didn't finish, so delete this instance and import the modpack again",
+  modpack: "The modpack import didn't finish. Delete this instance and import the modpack again",
   install: {
     pending: `The installation didn't finish: ${APP_NAME_EN} was closed partway through`,
     cancelled: "The installation was canceled, so some files are incomplete",
@@ -24,16 +24,16 @@ export const INCOMPLETE_COPY = {
 
 export const BROKEN_COPY = {
   missingJson: "The version JSON is missing",
-  parse: ({ cause }) => `The version JSON is corrupted: ${cause}`,
+  parse: ({ cause }) => `The version JSON is damaged: ${cause}`,
   unreadable: ({ path, cause }) => `Couldn't read the version JSON (${path}): ${cause}`,
 } satisfies Copy<typeof zh.BROKEN_COPY>;
 
 export const UNREPAIRABLE_COPY = {
   noRecord: {
     missingJson: "The version JSON is missing, and there's no record of what was installed",
-    parse: ({ cause }) => `The version JSON is corrupted (${cause}), and there's no record of what was installed`,
+    parse: ({ cause }) => `The version JSON is damaged (${cause}), and there's no record of what was installed`,
   },
-  withRename: (reason, name) => `${reason}. The folder contains a version file named ${name}.json; rename the instance to ${name} to have it recognized`,
+  withRename: (reason, name) => `${reason}. The folder contains a version file named ${name}.json. Rename the instance to ${name} to have it recognized`,
   unknownLoader: {
     marker: (loader) => `The record of the unfinished installation lists an unknown loader: ${loader}`,
     record: (loader) => `The installation record lists an unknown loader: ${loader}`,
@@ -51,15 +51,15 @@ export const DELETE_INSTANCE_COPY = {
   worldsLead: "The instance folder will be moved to the Recycle Bin, along with its ",
   worldsCount: (n) => (n === 1 ? "1 world" : `${n} worlds`),
   worldsTail: (bytes) => ` (${formatBytes(bytes)}):`,
-  backupHint: "To keep these worlds, first choose “Back up world” from the world menu on the Overview tab.",
-  backupsKeptLead: (count) => `These worlds have ${count === 1 ? "1 backup" : `${count} backups`} in `,
+  backupHint: "To keep your worlds, first choose “Back up world” from the world menu on the Overview tab.",
+  backupsKeptLead: (count) => (count === 1 ? "1 world backup is kept in " : `${count} world backups are kept in `),
   backupsKeptTail: ". Backups aren't deleted with the instance.",
-  backupsLeftLead: (count) => `Worlds this instance used to have still have ${count === 1 ? "1 backup" : `${count} backups`} in `,
-  noWorlds: "This instance has no worlds. The instance folder, its mods, and its config files will be moved to the Recycle Bin.",
+  backupsLeftLead: (count) => (count === 1 ? "1 backup of its former worlds is kept in " : `${count} backups of its former worlds are kept in `),
+  noWorlds: "This instance has no worlds. The instance folder, its mods and its config files will be moved to the Recycle Bin.",
   pendingTask: "The installation in progress will be canceled first.",
   confirmLabel: (worlds) => (worlds === 0 ? "Delete instance" : `Delete instance and ${worlds === 1 ? "1 world" : `${worlds} worlds`}`),
   previewLoading: "Checking which worlds will be deleted…",
-  previewFailed: (reason) => `Couldn't check which worlds would be deleted with the instance, so it can't be deleted right now: ${reason}`,
+  previewFailed: (reason) => `The instance can't be deleted right now, because the worlds that would be deleted with it couldn't be checked: ${reason}`,
   close: "Close",
 } satisfies Copy<typeof zh.DELETE_INSTANCE_COPY>;
 
@@ -68,7 +68,7 @@ export const DELETE_BLOCKED_COPY = {
   body: (named, total) => {
     const names = named.map((name) => `“${name}”`);
     const others = total - named.length;
-    if (others > 0) return `${names.join(", ")}, and ${others === 1 ? "1 other instance" : `${others} other instances`} depend on it. Delete those instances first`;
+    if (others > 0) return `${names.join(", ")} and ${others === 1 ? "1 other instance" : `${others} other instances`} depend on it. Delete those instances first`;
     return total === 1 ? `${names[0]} depends on it. Delete that instance first` : `${names.join(" and ")} depend on it. Delete those instances first`;
   },
   sentence: (title, body) => `${title}: ${body}.`,
@@ -121,9 +121,9 @@ export const BASE_BUSY_COPY = {
 } satisfies Copy<typeof zh.BASE_BUSY_COPY>;
 
 export const INSTANCE_LOCK_REASON = {
-  running: "Stop the running game first",
+  running: "The game is running. Stop it first",
   runningMods: "Mod files are in use while the game is running",
-  installing: "The instance is being repaired",
+  installing: "The instance is downloading missing files",
   renameRunning: "Can't rename while the game is running",
   renameInstalling: "An installation is writing to this instance's folder",
   moveRunning: "Can't move while the game is running",

@@ -378,9 +378,9 @@ describe("被数据关拦下", () => {
   it("英文表的三种说法", async () => {
     const en = COPY.en;
     const cases: readonly [DataBlock, string][] = [
-      [tooNew("1.0.0-beta.6", "beta"), `Data here was used by a newer ${APP_NAME_EN} that this installer can't read. Pick another location, or install Beta 1.0.0-beta.6 or later`],
-      [tooNew(null, null), `Data here was used by a newer ${APP_NAME_EN} that this installer can't read. Pick another location, or install a newer version`],
-      [UNREADABLE, "The data format record here can't be read. Pick another location"],
+      [tooNew("1.0.0-beta.6", "beta"), `The data here has been used by a newer version of ${APP_NAME_EN}, and this installer can't read it. Choose another location, or install Beta 1.0.0-beta.6 or later`],
+      [tooNew(null, null), `The data here has been used by a newer version of ${APP_NAME_EN}, and this installer can't read it. Choose another location, or install a newer version`],
+      [UNREADABLE, "The data format record here can't be read. Choose another location"],
     ];
     for (const [block, message] of cases) {
       view = render(
