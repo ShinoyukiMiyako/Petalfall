@@ -6,6 +6,7 @@ import { JAVA_AUTO } from "../../domain/adapt";
 import { samePath } from "../../domain/paths";
 import { runtimeComplete } from "../../domain/rules";
 import type { GpuAdapterDto, GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
+import { JAVA_COPY } from "./game-copy";
 
 export type JavaNote =
   | { kind: "pinned" }
@@ -128,7 +129,7 @@ export function runtimeSkeletonTiles(lastCount: number | null): number {
 }
 
 export function joinMajors(majors: readonly number[]): string {
-  return majors.map((m) => `Java ${m}`).join("、");
+  return JAVA_COPY.majorList(majors);
 }
 
 /** 两次扫描之间按路径比较：新出现的与消失的运行时个数。 */
