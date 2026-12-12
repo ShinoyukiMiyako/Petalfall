@@ -81,9 +81,9 @@ export function filterThirdParty(raw: string, field: ThirdPartyField): ThirdPart
   return { kind: "text", text: `${points.slice(0, limit - 1).join("")}…`, authored, commandHint, truncated: true };
 }
 
-/** 只要一段纯文字的地方（任务标题、通知正文、下拉选项、aria-label）：hidden 换成 THIRD_PARTY_COPY.hidden，authored 时后接「（作者写的名称）」。 */
+/** 只要一段纯文字的地方（任务标题、通知正文、下拉选项、aria-label）：hidden 换成 THIRD_PARTY_COPY.hidden，authored 时在后面标明是作者写的名称。 */
 export function thirdPartyPlain(raw: string, field: ThirdPartyField): string {
   const shown = filterThirdParty(raw, field);
   if (shown.kind === "hidden") return THIRD_PARTY_COPY.hidden;
-  return shown.authored ? `${shown.text}（${THIRD_PARTY_COPY.authored}）` : shown.text;
+  return shown.authored ? THIRD_PARTY_COPY.authoredText(shown.text) : shown.text;
 }
