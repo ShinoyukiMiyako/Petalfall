@@ -1062,7 +1062,7 @@ function DeleteNote({ inst, busy }: { inst: InstanceSummary; busy: boolean }) {
   const worlds = deletableWorldCount(inst);
   const base = worlds === null ? null : worlds > 0 ? SETTINGS_COPY.deleteWorlds(worlds) : SETTINGS_COPY.deleteNoWorlds;
   // 游戏运行中在后面追加一句：说明槽按追加之后的那条占位，游戏启动、退出时危险区不因多出一行而变高
-  const running = base === null ? SETTINGS_COPY.deleteRunning : `${base}${SETTINGS_COPY.deleteRunning}`;
+  const running = base === null ? SETTINGS_COPY.deleteRunning : SETTINGS_COPY.deleteNoteRunning(base);
   // 存档数读不出（实例损坏、设置或工作目录读不出，都是要等用户处理的持久状态，不是加载中）时没运行就没有说明，
   // 仍按运行中那条占位：危险区标题下常驻一行空白，换来游戏启动、退出时危险区不变高。按 null 不占位会在启动的那一刻撑高一行。
   // 目录恢复、存档数从读不出变成读得出的那一下，候选从一条换成两条，行数可能变一次；这种恢复很少见，不另做处理

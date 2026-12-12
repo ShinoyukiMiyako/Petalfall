@@ -777,7 +777,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
       <Inset className={styles.modSummary}>
         <span className={styles.modTotal}>
           {shownTotal !== null ? <b className={styles.bigNum}>{shownTotal}</b> : <Skeleton shape="block" width={40} height={28} radius="sm" />}
-          {MODS_COPY.totalUnit}
+          {MODS_COPY.totalUnit(shownTotal)}
         </span>
         {/* 说明的那一格常驻：列表读到之前就占着弹性的宽度，读到后文字在格里淡入，右边的更新进度块不被挤动 */}
         <div className={styles.modSummaryText}>
