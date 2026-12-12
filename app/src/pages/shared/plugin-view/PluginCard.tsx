@@ -66,7 +66,7 @@ function PanelFailureView({ plugin, error, onRetry }: { plugin: PluginSummaryDto
   }
   const [title, body] =
     failure.kind === "call"
-      ? [PLUGIN_VIEW_COPY.failure[failure.failure], failure.failure === "exception" ? PLUGIN_VIEW_COPY.exceptionBody : failure.message]
+      ? [PLUGIN_VIEW_COPY.failure[failure.failure], failure.failure === "exception" ? PLUGIN_VIEW_COPY.exceptionBody : PLUGIN_VIEW_COPY.callFailedBody(failure.message)]
       : failure.kind === "invalid_view"
         ? [PLUGIN_VIEW_COPY.invalidView, PLUGIN_VIEW_COPY.invalidViewBody(failure.reason)]
         : [PLUGIN_VIEW_COPY.loadFailed, failure.message];
