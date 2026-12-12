@@ -16,7 +16,7 @@ describe("修复横幅的正文（英文）", () => {
         ],
       ),
     ).toBe(
-      "“A”, “B” and “C” are missing game files and can be launched once they're downloaded. " +
+      "“A”, “B”, and “C” are missing game files and can be launched once they're downloaded. " +
         "“Old 1” and “Old 2” can't be repaired by downloading missing files: The version JSON is missing. " +
         "“Broken” can't be repaired by downloading missing files: The version JSON is damaged.",
     );

@@ -17,7 +17,7 @@ export const IMPORT_LAUNCHER_COPY = {
   scanningLabel: "Looking for instances from other launchers",
   retry: "Retry",
   emptyTitle: "No instances to import",
-  emptyBody: `No ${prism}, ${multimc}, ${modrinthApp} or ${curseforge} instances were found in the default locations. Choose the folder that contains the other launcher or the instance.`,
+  emptyBody: `No ${prism}, ${multimc}, ${modrinthApp}, or ${curseforge} instances were found in the default locations. Choose the folder that contains the other launcher or the instance.`,
   instancesLabel: (launcher: string) => `Instances in ${launcher}`,
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "Some components skipped",
@@ -48,5 +48,5 @@ export const IMPORT_LAUNCHER_COPY = {
   started: (name: string) => `Started importing “${name}”`,
   startedBody: "See Downloads for progress",
   offline: "No network connection",
-  offlineBody: "Importing needs to download the game and the loader. Import once the network is back",
+  offlineBody: "Importing requires downloading the game and the loader. Import once the network is back",
 } satisfies Copy<typeof zh.IMPORT_LAUNCHER_COPY>;
