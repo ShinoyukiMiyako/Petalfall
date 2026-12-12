@@ -30,7 +30,7 @@ export const TOAST_COPY = {
     worlds > 0 ? { title: `已刪除「${name}」`, body: `${worlds} 個存檔已移至資源回收筒` } : { title: `已刪除「${name}」` },
   playRecordsLagging: (name: string) => ({ title: `「${name}」的遊玩記錄未能同步更新`, body: "之後將自動補齊" }),
   accountDeleted: (name: string) => `已刪除帳號 ${name}`,
-  accountSwitched: (name: string) => `已切換到 ${name}`,
+  accountSwitched: (name: string) => `已切換至 ${name}`,
   instanceSelected: (name: string) => ({ title: `「${name}」已設為目前實例`, body: "首頁的「繼續遊玩」將顯示此實例" }),
   settingChanged: (name: string, item: string, value: string) => ({ title: joinMixed(`「${name}」的`, item, `已變更為 ${value}`), body: "下次啟動時生效" }),
   networkRestored: (failed: number) => (failed === 0 ? { title: "網路已恢復" } : { title: "網路已恢復", body: `有 ${failed} 個下載失敗` }),
@@ -80,7 +80,7 @@ export const ACTION_ERROR = {
   deleteInstance: (name: string) => `無法刪除「${name}」`,
   renameInstance: "無法重新命名實例",
   instanceSettings: "實例設定未儲存",
-  importCoverImage: "無法將圖片套用到卡面",
+  importCoverImage: "無法將圖片套用到實例卡片",
   settings: "設定未儲存",
   gameDirectory: "無法切換遊戲目錄",
   pin: "側邊欄釘選未儲存",
@@ -131,12 +131,12 @@ export const GAME_DIR_SWITCH_COPY = {
   busyReason: "有遊戲或下載正在進行，結束後才能切換",
   unavailableReason: "無法存取此位置，不能切換",
   bangError: "路徑中不能包含「!」，否則 Java 無法讀取該位置的遊戲檔案",
-  confirmTitle: (name: string) => `切換到「${name}」？`,
+  confirmTitle: (name: string) => `切換至「${name}」？`,
   confirmBody: "實例庫將切換為此目錄中的實例。原目錄中的檔案不會被移動或刪除。",
   confirmLabel: "切換",
   emptyTitle: "此目錄中尚無實例",
   emptyBody: (name: string, versions: number) => `「${name}」中有 ${versions} 個版本。切換時不會移動檔案。`,
-  emptyAction: (name: string) => joinMixed("切換到", name),
+  emptyAction: (name: string) => joinMixed("切換至", name),
 } satisfies Copy<typeof zh.GAME_DIR_SWITCH_COPY>;
 
 export const BOOT_SLICE_ERROR = {

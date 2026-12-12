@@ -34,7 +34,7 @@ export const OFFLINE_DIALOG_COPY = {
 export const LOGIN_ERROR = {
   close: "無法關閉登入對話方塊",
   openPage: "無法開啟網頁",
-  probe: "無法連線至外置登入伺服器",
+  probe: "無法連線到外置登入伺服器",
 } satisfies Copy<typeof zh.LOGIN_ERROR>;
 
 export const AUTHLIB_DIALOG_COPY = {
@@ -43,7 +43,7 @@ export const AUTHLIB_DIALOG_COPY = {
   cancel: "取消",
   back: "上一步",
   willUse: (url: string) => `將使用 ${url}`,
-  invalidUrl: "網址無效",
+  invalidUrl: "位址無效",
   showPassword: "顯示密碼",
   profiles: "選擇一個角色",
   profileHint: (server: string) => `此帳號在 ${server} 上有多個角色，請選擇進入遊戲時使用的角色`,

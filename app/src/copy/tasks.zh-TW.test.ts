@@ -17,7 +17,7 @@ describe("繁体界面的任务文案", () => {
   it("拦截原因：名字与路径多了写总数", () => {
     expect(moveBlockerReason({ kind: "has_dependents", dependents: ["甲", "乙", "丙"] })).toBe("實例「甲」「乙」等 3 個依賴此實例，請先移動或刪除這些實例");
     expect(moveBlockerReason({ kind: "links", paths: ["saves/a", "saves/b", "saves/c", "saves/d"] })).toBe(
-      "實例中有符號連結或目錄連接點：saves/a、saves/b、saves/c 等 4 處。複製與刪除原始檔案時都無法處理這類連結，請先替換為一般資料夾",
+      "實例中有符號連結或目錄連接點：saves/a、saves/b、saves/c 等 4 處。複製與刪除原始檔案時都無法處理這類連結，請先改為一般資料夾",
     );
   });
 
@@ -27,7 +27,7 @@ describe("繁体界面的任务文案", () => {
   });
 
   it("落地时目录已换、移动的跟进项与升级结果", () => {
-    expect(TASK_TOAST.importedElsewhere("生存", "D:\\mc", false, true).body).toBe("該實例位於遊戲目錄 D:\\mc，目前已切換到其他目錄，未釘選到側邊欄。請切換回該目錄後啟動");
+    expect(TASK_TOAST.importedElsewhere("生存", "D:\\mc", false, true).body).toBe("該實例位於遊戲目錄 D:\\mc，目前已切換至其他目錄，未釘選到側邊欄。請切換回該目錄後啟動");
     expect(TASK_TOAST.moveFollowUps("生存", [{ kind: "play_records", reason: "甲" }, { kind: "cleanup", path: "D:\\a", reason: "乙" }])).toEqual({
       title: "「生存」已移動，有 2 項需要注意",
       body: "遊玩記錄未能隨實例移動：甲；原位置仍留有 D:\\a，未能刪除：乙",

@@ -13,7 +13,7 @@ export const BUNDLED_FILE_COPY = {
     privacyNotice: "隱私說明",
   },
   message: (name: string, reason: string) => `無法讀取${name}：${reason}`,
-  requestFailed: (url: string, detail: string) => `${url} 要求失敗：${detail}`,
+  requestFailed: (url: string, detail: string) => `對 ${url} 的請求失敗：${detail}`,
   badStatus: (url: string, status: number) => `${url} 傳回 ${status}`,
   parseFailed: (url: string, detail: string) => `${url} 解析失敗：${detail}`,
   badNoticeHead: "檔案開頭應為一行「# 標題」，下一行為「版本：N」（N 為從 1 起的整數）",

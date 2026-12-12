@@ -2,6 +2,7 @@
 
 import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.zh-TW";
 import type * as zh from "./pack-gate.zh-CN";
 
 export const PACK_GATE_DETAIL_COPY = {
@@ -57,7 +58,7 @@ export const SIGNED_SYNC_NOTICE_COPY = {
     needs_newer_launcher: (capabilities: readonly string[]) =>
       `此整合包清單需要較新版本的${APP_NAME_ZH_TW}才能套用（所需功能：${capabilities.join("、")}）。請先更新${APP_NAME_ZH_TW}。`,
     restricted_files_disabled: (count: number) =>
-      `此整合包有 ${count} 個檔案的作者不允許啟動器直接下載，同步這些檔案需要使用「設定 → 下載」中的「自動下載受限的 CurseForge 檔案」。此設定目前未開啟，未套用本次更新。`,
+      `此整合包有 ${count} 個檔案的作者不允許啟動器直接下載，同步這些檔案需要使用「設定 > ${SETTINGS_SECTION_LABEL.download}」中的「自動下載受限的 CurseForge 檔案」。此設定目前未開啟，未套用本次更新。`,
     http_only_downloads: (path: string) =>
       `整合包清單使用 HTTPS，但檔案「${path}」只提供未加密的 http 下載網址。HTTPS 訂閱不會以未加密的方式下載檔案，未套用本次更新。請聯絡服主改用 HTTPS 網址。`,
   },

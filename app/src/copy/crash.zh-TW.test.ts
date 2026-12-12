@@ -12,8 +12,8 @@ describe("崩溃诊断的繁体句子", () => {
   it("线索按个数拼接，中西文之间补空格", () => {
     expect(pointTo("out_of_memory")).toBe("記錄檔指向記憶體不足");
     expect(pointTo("out_of_memory", "mixin_failure")).toBe("記錄檔指向記憶體不足與 Mixin 注入失敗");
-    expect(pointTo("java_version_mismatch", "missing_dependency", "corrupted_jar")).toBe("記錄檔指向 Java 版本不相符、缺少前置與檔案損毀");
-    expect(pointTo("java_version_mismatch", "missing_dependency", "corrupted_jar", "graphics_driver")).toBe("記錄檔指向 Java 版本不相符、缺少前置等 4 類問題");
+    expect(pointTo("java_version_mismatch", "missing_dependency", "corrupted_jar")).toBe("記錄檔指向 Java 版本不符、缺少前置與檔案損毀");
+    expect(pointTo("java_version_mismatch", "missing_dependency", "corrupted_jar", "graphics_driver")).toBe("記錄檔指向 Java 版本不符、缺少前置等 4 類問題");
   });
 
   it("只有退出码兜底时说退出码指向；各类标签两两不同", () => {

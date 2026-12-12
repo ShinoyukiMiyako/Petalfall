@@ -23,7 +23,7 @@ export const SECTION_HINT = {
 
 export const aboutHint = (version: string) => `版本 ${version}`;
 export const aboutUpdateHint = (version: string) => `有新版本 ${version}`;
-export const aboutSwitchHint = (target: UpdateInfo["channel"]) => `等待切換到${updateChannelLabel(target)}`;
+export const aboutSwitchHint = (target: UpdateInfo["channel"]) => `等待切換至${updateChannelLabel(target)}`;
 export const UPDATE_DOT_LABEL = "有可用的更新";
 export const aboutNavLabel = (section: string, dot: string) => `${section}，${dot}`;
 
@@ -87,17 +87,17 @@ export const DOWNLOAD_COPY = {
   recommended: "建議",
   speedTitle: "速度",
   concurrency: "同時下載的檔案數",
-  concurrencyDesc: "單一任務內同時下載的檔案數。下載佇列本身最多同時執行 3 個任務，此項調整的是每個任務的速度。",
+  concurrencyDesc: "單一任務內同時下載的檔案數。下載佇列本身最多同時進行 3 個任務，此項調整的是每個任務的速度。",
   concurrencyValue: (n: number) => `${n} 個`,
   tasks: "下載任務",
   tasksBusy: (n: number) => `佇列中有 ${n} 個任務`,
-  tasksIdle: "佇列閒置中",
+  tasksIdle: "佇列中沒有任務",
   viewTasks: "檢視任務",
   curseforgeTitle: "CurseForge",
   restricted: "自動下載受限的 CurseForge 檔案",
   restrictedDesc: `部分作者不允許啟動器下載自己的檔案。開啟後，${APP_NAME_ZH_TW}將依檔案編號產生網址直接下載。仍無法下載的檔案，請到 CurseForge 網頁手動下載。`,
   watchDownloads: "自動辨識下載資料夾中的 CurseForge 檔案",
-  watchDownloadsDesc: `開啟後，在「需要手動下載的檔案」清單顯示期間，${APP_NAME_ZH_TW}將定期檢查系統的下載資料夾。只辨識檔名與清單一致且雜湊值相符的檔案，原始檔案保持不變。`,
+  watchDownloadsDesc: `開啟後，在「需要手動下載的檔案」清單顯示期間，${APP_NAME_ZH_TW}將定期檢查系統的下載資料夾。只辨識檔案名稱與清單一致且雜湊值相符的檔案，原始檔案保持不變。`,
 } satisfies Copy<typeof zh.DOWNLOAD_COPY>;
 
 export const SOURCE_TEXT = {
@@ -237,7 +237,7 @@ export const ABOUT_COPY = {
   // 版权符号写成转义：它在 Unicode 里属于 Extended_Pictographic，令牌守卫的 Emoji 规则按码位判断会把它算进去
   copyright: `Copyright \u00A9 ${FIRST_RELEASE_YEAR} ${COPYRIGHT_HOLDER}`,
   freeSoftware: `${APP_NAME_ZH_TW}的程式碼是自由軟體，可依 ${APP_LICENSE} 及附加條款散布與修改。程式碼依現狀提供，不提供任何擔保。`,
-  assetsNotice: `應用程式圖示、像素花瓣徽記等列於素材授權中的美術素材另依 ${ASSET_LICENSE} 授權：可在標示姓名的前提下非商業地原樣散布，不可商用，也不可改作後發布。`,
+  assetsNotice: `應用程式圖示、像素花瓣徽記等列於素材授權中的美術素材另依 ${ASSET_LICENSE} 授權：標示作者姓名後即可依原樣散布，但不可用於商業用途，也不可散布改作後的版本。`,
   brandNotice: `「${APP_NAME_ZH_TW}」「${APP_NAME_EN}」的名稱與徽記不授予商標權。向他人提供修改版的組建產物時，須改用不會混淆的名稱與圖示，並註明該版本並非出自原作者。`,
   disclaimer: `Minecraft 是 Mojang Studios 的商標。實例圖示、皮膚與全景圖等原版圖案讀取自本機的遊戲檔案，不隨${APP_NAME_ZH_TW}散布。模組與整合包的資訊和檔案來自 Modrinth 與 CurseForge。${APP_NAME_ZH_TW}是社群開源專案，與 Mojang Studios 和 Microsoft 無關聯。`,
   infoFailed: "無法讀取版本資訊",

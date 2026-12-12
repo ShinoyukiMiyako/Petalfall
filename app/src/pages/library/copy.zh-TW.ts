@@ -10,7 +10,7 @@ import type * as zh from "./copy.zh-CN";
 
 export const LIBRARY_COPY = {
   subtitle: (count: number, pinned: number, minutes: number | null) =>
-    `共 ${count} 個實例 · ${pinned} 個釘選在側邊欄 · ${minutes === null ? "無法讀取累計時間" : `累計 ${formatPlaytime(minutes)}`}`,
+    `共 ${count} 個實例 · ${pinned} 個釘選在側邊欄 · ${minutes === null ? "無法讀取累計遊玩時間" : `累計 ${formatPlaytime(minutes)}`}`,
   subtitleEmpty: "尚無實例",
   importModpack: "匯入整合包",
   importLauncher: "從其他啟動器匯入",
@@ -41,7 +41,7 @@ export const LIBRARY_COPY = {
   signedNoDescription: "伺服器整合包，尚無簡介",
   statsLabel: "遊玩概況",
   lastPlayed: "上次遊玩",
-  playtime: "累計時間",
+  playtime: "累計遊玩時間",
   playUnknown: "無法讀取",
   modCount: "模組數",
   worldCount: "存檔數",

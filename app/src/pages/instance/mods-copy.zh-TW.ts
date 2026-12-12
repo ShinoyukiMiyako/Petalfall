@@ -1,5 +1,6 @@
 // 实例详情页 Mod 与设置两个标签页文案的繁体中文表，与 mods-copy.zh-CN.ts 同形。
 
+import { SETTINGS_SECTION_LABEL } from "../../copy/common.zh-TW";
 import { formatBytes, formatMemory, formatRelative } from "../../domain/format";
 import { APP_NAME_ZH_TW } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
@@ -22,7 +23,7 @@ export const MODS_COPY = {
   partialNote: (pack: string, total: number, shown: number) =>
     `整合包「${pack}」共 ${total} 個模組，此處列出其中 ${shown} 個。其餘由整合包統一管理，隨整合包版本更新。`,
   completeNote: (enabled: number, disabled: number) => `已啟用 ${enabled} 個，停用 ${disabled} 個。`,
-  bannerRunning: "遊戲正在執行，模組檔案已被佔用。結束遊戲後才能啟用、停用、更新或移除。",
+  bannerRunning: "遊戲正在執行，模組檔案使用中。結束遊戲後才能啟用、停用、更新或移除。",
   bannerInstalling: "實例正在補齊檔案，完成後才能變更模組。",
   bannerMoving: "實例正在移動到其他遊戲目錄，完成後才能變更模組。",
   bannerCloning: "正在複製此實例，完成後才能變更模組。",
@@ -173,7 +174,7 @@ export const SETTINGS_COPY = {
   background: "卡片背景",
   backgroundFollow: "跟隨預設",
   backgroundImage: "自訂圖片",
-  backgroundFollowNote: (style: string) => `跟隨設定中「外觀」所選的預設背景，目前為「${style}」。`,
+  backgroundFollowNote: (style: string) => `跟隨「設定 > ${SETTINGS_SECTION_LABEL.appearance}」中所選的預設背景，目前為「${style}」。`,
   backgroundTextureNote: "平鋪封面方塊的側面材質，本機材質無法使用時顯示漸層花瓣。",
   backgroundArtNote: "依封面方塊的色調繪製丘陵，花瓣位置每個實例各不相同。",
   backgroundImageOptionNote: "以自訂圖片填滿卡片，無法讀取時顯示漸層花瓣。",
@@ -272,7 +273,7 @@ export const SETTINGS_COPY = {
   nameNote: "顯示在側邊欄、實例庫與啟動按鈕上，也是實例資料夾的名稱。",
   rename: "重新命名",
   pinTitle: "釘選到側邊欄",
-  pinNote: "釘選後將以等角方塊的形式常駐側邊欄，按一下即可進入。",
+  pinNote: "釘選後將以等角方塊的形式常駐側邊欄，點選即可進入。",
   folderTitle: "實例資料夾",
   open: "開啟",
   templateTitle: "設為新實例的預設設定",
@@ -283,7 +284,7 @@ export const SETTINGS_COPY = {
     after: savedAt === null ? "」" : `」，${formatRelative(savedAt, now)}儲存`,
   }),
   templateAbsent: "尚無預設設定，建立實例時沒有可沿用的設定。",
-  templateDisabled: "「沿用預設設定」已關閉，建立實例時不會沿用。可在「設定 · 遊戲」中開啟。",
+  templateDisabled: `「沿用預設設定」已關閉，建立實例時不會沿用。可在「設定 > ${SETTINGS_SECTION_LABEL.game}」中開啟。`,
   templateError: (message: string) => `無法讀取預設設定：${message}`,
   templateSave: "儲存為預設",
   templateClear: "清除",

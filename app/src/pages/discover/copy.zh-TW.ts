@@ -156,12 +156,12 @@ export const SEARCH_COPY = {
   emptyBody: "請更換關鍵字或清除篩選。",
   platformFailed: (platform, reason) => `${platform}：${reason}`,
   partialFailed: (failed, other) => `${failed} 暫時沒有回應，下方只顯示 ${other} 的結果。`,
-  allFailed: "暫時無法連線至資源平台",
+  allFailed: "暫時無法連線到資源平台",
   timeout: "請求逾時",
   timeoutBody: `資源平台在 ${PLATFORM_TIMEOUT_MS / 1000} 秒內沒有回應。`,
   offlineBanner: "無網路連線",
   offlineBannerBody: "搜尋與安裝需要網路連線。網路恢復後將自動重新整理。",
-  offlineEmpty: "無法連線至網路",
+  offlineEmpty: "無法連線到網路",
   offlineEmptyBody: "連上網路後才能搜尋資源。",
   offlineInstall: "無網路連線",
   offlineInstallBody: "請在網路恢復後安裝",
@@ -376,7 +376,7 @@ export const BLOCKED_COPY = {
   intro: (n) => `這 ${n} 個檔案的作者不允許啟動器直接下載。請從 CurseForge 網頁下載後，返回此處重新檢查。`,
   introWatching: (n) => `這 ${n} 個檔案的作者不允許啟動器直接下載。請從 CurseForge 網頁下載。檔案儲存到系統的下載資料夾後將自動辨識。`,
   restrictedSetting: {
-    off: (section, setting) => `在「設定 → ${section}」中開啟「${setting}」後，${APP_NAME_ZH_TW}在重新安裝或重新匯入時將先嘗試直接下載。`,
+    off: (section, setting) => `在「設定 > ${section}」中開啟「${setting}」後，${APP_NAME_ZH_TW}在重新安裝或重新匯入時將先嘗試直接下載。`,
     on: {
       failed: (setting) => `已開啟「${setting}」。清單中只保留${APP_NAME_ZH_TW}無法直接下載的檔案。如清單是在開啟此項之前產生的，點選「重新安裝」將再次嘗試。`,
       import: (setting) => `已開啟「${setting}」。清單中的檔案${APP_NAME_ZH_TW}也無法直接下載，仍需手動下載。`,

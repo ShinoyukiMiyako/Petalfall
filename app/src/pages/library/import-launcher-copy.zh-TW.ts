@@ -48,5 +48,5 @@ export const IMPORT_LAUNCHER_COPY = {
   started: (name: string) => `已開始匯入「${name}」`,
   startedBody: "進度請見下載任務",
   offline: "無網路連線",
-  offlineBody: "匯入需要下載遊戲本體與載入器。請在網路恢復後匯入",
+  offlineBody: "匯入需要下載遊戲主程式與載入器。請在網路恢復後匯入",
 } satisfies Copy<typeof zh.IMPORT_LAUNCHER_COPY>;

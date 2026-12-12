@@ -4,6 +4,7 @@ import { formatBytes, formatElapsed, formatRelative, formatSpeed } from "../doma
 import type { BaseBlockingActivity } from "../domain/types";
 import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.zh-TW";
 import { BASE_ACTIVITY_LABEL } from "./instance-state";
 import type * as zh from "./session.zh-CN";
 
@@ -105,13 +106,13 @@ export const SENTENCE_END = "。" satisfies Copy<typeof zh.SENTENCE_END>;
 
 export const APP_NOT_APPROVED = {
   title: "登入應用程式未獲核准",
-  body: `${APP_NAME_ZH_TW}使用的 Microsoft 應用程式（client_id）尚未獲准存取 Minecraft 服務，與帳號或網路無關。可在「設定 · 一般 · 進階」中更換為已獲核准的 client_id。`,
+  body: `${APP_NAME_ZH_TW}使用的 Microsoft 應用程式（client_id）尚未獲准存取 Minecraft 服務，與帳號或網路無關。可在「設定 > ${SETTINGS_SECTION_LABEL.general} > 進階」中更換為已獲核准的 client_id。`,
   fixLabel: "開啟設定",
 } satisfies Copy<typeof zh.APP_NOT_APPROVED>;
 
 export const MSA_CLIENT_ID_MISSING = {
   title: "此版本未內建 Microsoft 登入",
-  body: `此版本的${APP_NAME_ZH_TW}未內建 Microsoft 應用程式的 client_id，自行建置與 fork 的版本都是如此。如需登入，請在「設定 · 一般 · 進階」中填入自行註冊並獲得核准的 client_id。`,
+  body: `此版本的${APP_NAME_ZH_TW}未內建 Microsoft 應用程式的 client_id，自行建置與 fork 的版本都是如此。如需登入，請在「設定 > ${SETTINGS_SECTION_LABEL.general} > 進階」中填入自行註冊並獲得核准的 client_id。`,
   reason: "此版本未內建 Microsoft 登入，在設定中填入 client_id 後即可使用",
   onboardingReason: "此版本未內建 Microsoft 登入，請先完成首次啟動精靈，再到設定中填入 client_id",
   fixLabel: "開啟設定",
@@ -165,7 +166,7 @@ export const LAUNCH_FAILURE = {
   },
   natives_in_use: {
     title: "原生程式庫正被另一個遊戲使用",
-    body: (holder: string) => `「${holder}」正在執行，與此實例共用同一份原生程式庫，此次啟動需要更新其中的檔案。請先結束「${holder}」再啟動。`,
+    body: (holder: string) => `「${holder}」正在執行，與此實例共用同一份原生程式庫，本次啟動需要更新其中的檔案。請先結束「${holder}」再啟動。`,
   },
   disk_full: { title: "磁碟空間不足", body: (drive: string, neededBytes: number) => `${drive} 仍需 ${formatBytes(neededBytes)}。` },
   version_broken: {

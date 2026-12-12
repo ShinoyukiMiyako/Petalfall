@@ -39,7 +39,7 @@ export const PLUGIN_LIST_COPY = {
 
 export const PERMISSION_COPY = {
   title: {
-    network: (host: string) => `可連線至 ${host}`,
+    network: (host: string) => `可連線到 ${host}`,
     instancesRead: "可檢視實例名稱、遊戲版本、載入器與模組清單",
     notify: "可發出通知",
     openUrl: (host: string) => `點選後可用瀏覽器開啟 ${host} 的網頁`,
@@ -83,7 +83,7 @@ export const PLUGIN_DETAIL_COPY = {
   pendingBody: "確認前會繼續使用目前版本。新版本新增以下權限：",
   acceptUpdate: "同意並更新",
   acceptFailed: "無法更新外掛",
-  updated: (name: string, version: string) => `外掛「${name}」已更新至 ${version}`,
+  updated: (name: string, version: string) => `外掛「${name}」已更新到 ${version}`,
   permissionsTitle: "權限",
   noPermissions: "此外掛未要求任何權限",
   settingsTitle: "設定",
@@ -139,7 +139,7 @@ export const INDEX_COPY = {
   title: "外掛索引",
   updatedAt: (relative: string) => `更新於 ${relative}`,
   never: "尚未取得",
-  stale: "無法連線至外掛索引，以下為快取內容",
+  stale: "無法連線到外掛索引，以下為快取內容",
   refresh: "重新整理",
   refreshFailed: "無法重新整理外掛索引",
   readFailed: "無法讀取外掛索引",

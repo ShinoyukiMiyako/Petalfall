@@ -5,7 +5,7 @@ import type * as zh from "./dep-notes.zh-CN";
 
 export const DEP_NOTE_COPY = {
   unnamed: "未標明專案的前置",
-  missingProjectId: (file) => `${file} 的一項必要前置未提供專案識別碼，無法自動解析`,
+  missingProjectId: (file) => `${file} 的一項必要前置未提供專案 ID，無法自動解析`,
   pinnedGone: (project, version) => `前置 ${project} 指定的版本 ${version} 在平台上已不存在，未加入計畫`,
   noCompatibleVersion: (project) => `前置 ${project} 沒有與此實例相容的版本，未加入計畫`,
   projectGone: (project) => `前置 ${project} 在平台上已不存在，未加入計畫`,

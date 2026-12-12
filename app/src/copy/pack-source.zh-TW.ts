@@ -3,6 +3,7 @@
 import type { Platform } from "../domain/types";
 import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.zh-TW";
 import type * as zh from "./pack-source.zh-CN";
 import { PLATFORM_NAME } from "./platform-name";
 
@@ -21,7 +22,7 @@ export const FILE_UNAVAILABLE_TEXT = {
   unusable: "此版本引用了平台上已無法使用的檔案，無法更新",
 } satisfies Copy<typeof zh.FILE_UNAVAILABLE_TEXT>;
 
-export const platformMalwareText = "平台已將目前版本標記為惡意程式碼。請勿繼續使用此版本，並盡快切換到其他版本或停用相關模組。";
+export const platformMalwareText = "平台已將目前版本標記為惡意程式碼。請勿繼續使用此版本，並盡快切換至其他版本或停用相關模組。";
 
 export const PACK_SOURCE_COPY = {
   platformName: (platform: Platform) => PLATFORM_NAME[platform],
@@ -39,6 +40,6 @@ export const PACK_SOURCE_COPY = {
 
 export const PACK_UPDATE_BLOCKED_COPY = {
   reupdate: "重新更新",
-  restrictedOn: `已開啟「自動下載受限的 CurseForge 檔案」。清單中只保留${APP_NAME_ZH_TW}無法直接下載的檔案。如清單在開啟此項前產生，點選「重新更新」將再次嘗試。`,
-  restrictedOff: `在「設定 → 下載」中開啟「自動下載受限的 CurseForge 檔案」後，重新更新時${APP_NAME_ZH_TW}將先嘗試直接下載。`,
+  restrictedOn: `已開啟「自動下載受限的 CurseForge 檔案」。清單中只保留${APP_NAME_ZH_TW}無法直接下載的檔案。如清單是在開啟此項之前產生的，點選「重新更新」將再次嘗試。`,
+  restrictedOff: `在「設定 > ${SETTINGS_SECTION_LABEL.download}」中開啟「自動下載受限的 CurseForge 檔案」後，重新更新時${APP_NAME_ZH_TW}將先嘗試直接下載。`,
 } satisfies Copy<typeof zh.PACK_UPDATE_BLOCKED_COPY>;
