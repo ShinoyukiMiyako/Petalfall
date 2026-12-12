@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { formatRelative } from "../../../domain/format";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useRunner } from "../../../shell/useRunner";
+import { errorText } from "../../../state/errors";
 import { refreshIndex, type PluginIndexDto, type PluginIndexEntryDto, type PluginSummaryDto } from "../../../state/plugins";
 import { usePluginIndex } from "../../../state/queries/plugins";
 import { Button } from "../../../ui/Button";
@@ -141,7 +142,7 @@ export function IndexCard(props: IndexCardProps) {
           }
         >
           <span className={s.calloutTitle}>{c.readFailed}</span>
-          <span className={s.errorText}>{index.error.message}</span>
+          <span className={s.errorText}>{errorText(index.error)}</span>
         </Callout>
       );
     }

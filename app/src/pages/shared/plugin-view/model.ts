@@ -6,7 +6,7 @@ import type { FeedbackTone } from "../../../ui/Banner";
 import type { ProgressTone } from "../../../ui/ProgressBar";
 import { parseMarkdown, type Block, type Inline } from "../../../ui/richtext-parse";
 import type { TagTone } from "../../../ui/Tag";
-import { errorRecord } from "../../../state/errors";
+import { errorRecord, errorText } from "../../../state/errors";
 import type { PluginDisabledReason, PluginScreen, PluginViewButton, PluginViewNode, PluginViewTone } from "../../../state/plugins";
 
 export const TAG_TONE: Readonly<Record<PluginViewTone, TagTone>> = { neutral: "neutral", info: "info", positive: "ok", caution: "warn", critical: "danger" };
@@ -90,14 +90,14 @@ function detailOf(error: unknown): Record<string, unknown> {
  * 没有单独说明的原因（关掉开发者模式）与新版本写进去、旧版本不认识的原因，都按没有原因处理。
  */
 export function panelFailureOf(error: unknown): PanelFailure {
-  const { code, message } = errorRecord(error);
+  const { code } = errorRecord(error);
   switch (code) {
     case "plugin_call_failed": {
       const { failure } = detailOf(error);
       if (typeof failure !== "string" || !CALL_FAILURES.has(failure)) throw new Error(`plugin_call_failed 的 detail.failure 无法识别：${JSON.stringify(failure)}`);
       const kind = failure as PluginCallFailure;
       // 脚本异常正文来自不受信任的插件代码，不原样带入界面正文，避免绕过文字过滤与通知权限
-      return kind === "exception" ? { kind: "call", failure: kind } : { kind: "call", failure: kind, message };
+      return kind === "exception" ? { kind: "call", failure: kind } : { kind: "call", failure: kind, message: errorText(error) };
     }
     case "plugin_invalid_view": {
       const { reason } = detailOf(error);
@@ -116,7 +116,7 @@ export function panelFailureOf(error: unknown): PanelFailure {
     case "plugin_runtime_off":
       return { kind: "disabled", reason: "runtime_off" };
     default:
-      return { kind: "other", message };
+      return { kind: "other", message: errorText(error) };
   }
 }
 

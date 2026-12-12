@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Spinner } from "../../../art/Spinner";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
+import { errorText } from "../../../state/errors";
 import { loadLog, validateView, type PluginInstallSource, type PluginSummaryDto, type PluginViewIssueDto } from "../../../state/plugins";
 import { ResourceCache, useResource } from "../../../state/resource";
 import { Button } from "../../../ui/Button";
@@ -116,7 +117,7 @@ export function PluginLogDialog({ plugin, onClose }: { plugin: PluginSummaryDto;
           }
         >
           <span className={styles.calloutTitle}>{c.logFailed}</span>
-          <span className={s.errorText}>{log.error.message}</span>
+          <span className={s.errorText}>{errorText(log.error)}</span>
         </Callout>
       );
     }

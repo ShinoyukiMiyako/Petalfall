@@ -10,6 +10,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { PLUGIN_COPY } from "../../../copy/plugins";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useRunner } from "../../../shell/useRunner";
+import { errorText } from "../../../state/errors";
 import { previewInstall, setPluginSystem, type PluginInstallPreviewDto, type PluginInstallSource, type PluginOverviewDto, type PluginSummaryDto } from "../../../state/plugins";
 import { usePluginOverview } from "../../../state/queries/plugins";
 import { Banner } from "../../../ui/Banner";
@@ -265,7 +266,7 @@ export function PluginsSection() {
             }
           >
             <span className={s.calloutTitle}>{c.readFailed}</span>
-            <span className={s.errorText}>{overview.error.message}</span>
+            <span className={s.errorText}>{errorText(overview.error)}</span>
           </Callout>
         </Card>
       );
