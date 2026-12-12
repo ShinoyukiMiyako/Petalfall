@@ -150,7 +150,7 @@ export const CRASH_PAGE_COPY = {
 /** 崩溃页「排查是哪个 Mod」卡：在实例副本上分批停用 Mod、反复试跑，找出引起启动崩溃的最小一组 Mod。 */
 export const BISECT_COPY = {
   title: "排查是哪个 Mod",
-  subtitle: "在实例副本上分批停用 Mod 并反复试跑，原实例不受影响",
+  subtitle: "在副本上分批停用 Mod 试跑，原实例不受影响",
 
   // ---- 开始前
   intro: "逐批停用 Mod 并反复启动副本，找出引起本次启动崩溃的最小一组 Mod。",
