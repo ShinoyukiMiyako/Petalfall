@@ -85,7 +85,8 @@ pub fn rewrite(url: &str, source: MirrorSource) -> Result<String> {
 /// 官方 Maven 地址在 MirrorZ 上的地址，MirrorZ 没有的返回 `None`。
 ///
 /// 各校同步的只是 BMCLAPI 的合并 Maven 仓库，也就是库与加载器文件，路径里没有 `/maven` 那一层；资源文件、
-/// 客户端 jar、版本清单与版本 JSON、fabric-meta 在那里一律 404。
+/// 客户端 jar、版本清单与版本 JSON、fabric-meta 在那里一律 404。Mojang 自己的库（`com/mojang/` 下）各校也都
+/// 没有同步（2026-12-13 逐个查过入口会跳去的学校），同样不给。
 ///
 /// `maven-metadata.xml` 有副本也不给：它是同步那一刻的快照，列不出之后发布的加载器版本，BMCLAPI 取不到时
 /// 该直接去问官方。
@@ -97,7 +98,7 @@ pub fn mirrorz_url(official: &str) -> Result<Option<String>> {
     };
     Ok(path
         .strip_prefix(BMCL_MAVEN_ROOT)
-        .filter(|file| !file.ends_with("/maven-metadata.xml"))
+        .filter(|file| !file.starts_with("com/mojang/") && !file.ends_with("/maven-metadata.xml"))
         .map(|file| format!("{MIRRORZ_BASE}/{file}")))
 }
 
@@ -265,6 +266,7 @@ mod tests {
             "https://piston-data.mojang.com/v1/objects/abcdef/client.jar",
             "https://resources.download.minecraft.net/e3/e3a1b2c3",
             "https://meta.fabricmc.net/v2/versions/loader/1.21",
+            "https://libraries.minecraft.net/com/mojang/brigadier/1.0.18/brigadier-1.0.18.jar",
             "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml",
             "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml",
             "https://maven.neoforged.net/snapshots/net/neoforged/neoforge/21.0.0/a.jar",
