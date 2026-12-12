@@ -8,7 +8,7 @@ import { getInstanceSettings, listInstanceContent, previewInstanceMove, type Ins
 import { previewModpackExport, type ModpackExportPreviewDto } from "../../ipc/modpack";
 import { checkUpdates, listMods, modDependencyReport, modUpdateChangelog, type InstalledMod, type ModChangelog, type ModDependencyReport, type UpdateCandidate } from "../../ipc/mods";
 import { invalidate, resources, useResource, type ResourceResult } from "../resource";
-import { wordedMovePreview } from "../worded-reasons";
+import { wordedMovePreview, wordedRollbackCheck } from "../worded-reasons";
 
 export type { CrashClueDto, CrashReportDto, CrashSuspectDto, LaunchLogDto } from "../../ipc/diagnostics";
 export type { HistoryEvent, RollbackCheck } from "../../ipc/history";
@@ -62,7 +62,7 @@ export function useHistory(id: string | null): ResourceResult<HistoryEvent[]> {
 
 /** history:<id>:checks —— 与 useHistory 逐条对齐，决定回滚按钮可用与原因。 */
 export function useRollbackChecks(id: string | null): ResourceResult<RollbackCheck[]> {
-  return useResource(key("history", id, "checks"), () => rollbackChecks(need(id)));
+  return useResource(key("history", id, "checks"), async () => (await rollbackChecks(need(id))).map(wordedRollbackCheck));
 }
 
 /** crash:<id> —— 最近一次崩溃报告；没有崩溃过为 null。下一次崩溃时失效。 */

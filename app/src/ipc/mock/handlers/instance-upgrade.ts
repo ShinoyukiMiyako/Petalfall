@@ -6,13 +6,14 @@
 // 已装版本在目标的版本列表里的保持不变，挑得出新版本的更新（平台没标加载器或游戏版本的标为未核实），工程已下架或列表为空的未适配，
 // 其余查询失败。
 
+import type { RollbackBlockDto } from "../../backend-reasons";
 import type {
   ClonePreviewWire,
   CurrentUnknownReasonDto,
   MigrationChoiceArg,
   ModFailureDto,
-  ModMigrationDto,
-  ModMigrationItemDto,
+  ModMigrationItemWire,
+  ModMigrationWire,
   RecordedBackupDto,
   RevertOutcomeDto,
   UpgradeBlockerWire,
@@ -85,14 +86,14 @@ interface MockUpgradeRecord {
 /** 实例 id -> 最近一次升级的记录。复制实例时不随复制，与后端不复制 upgrade.json 一致。 */
 const records = new Map<string, MockUpgradeRecord>();
 
-/** 「平台:工程 id」-> 查询失败的原因，测试与演示用。 */
+/** 「平台:工程 id」-> 查询失败的错误正文，测试与演示用。 */
 const lookupFailures = new Map<string, string>();
 
-/** 测试与演示用：之后预检查这个工程在目标上的版本时失败，原因为 reason；reason 为 null 时恢复正常。 */
-export function setMockMigrationLookupFailure(platform: PlatformId, projectId: string, reason: string | null): void {
+/** 测试与演示用：之后预检查这个工程在目标上的版本时报 mod_platform_failed，正文为 message；message 为 null 时恢复正常。 */
+export function setMockMigrationLookupFailure(platform: PlatformId, projectId: string, message: string | null): void {
   const key = `${platform}:${projectId}`;
-  if (reason === null) lookupFailures.delete(key);
-  else lookupFailures.set(key, reason);
+  if (message === null) lookupFailures.delete(key);
+  else lookupFailures.set(key, message);
 }
 
 /** 实例改名时升级记录跟着走（后端的记录在实例目录里）。 */
@@ -297,28 +298,32 @@ function projectGone(error: IpcError): boolean {
   return error.code === "mod_platform_failed" && typeof detail === "object" && detail !== null && "status" in detail && detail.status === 404;
 }
 
-function migrationOf(mod: InstalledMod, target: UpgradeTargetArg): ModMigrationDto {
+function lookupError({ code, message, detail }: IpcError): ModMigrationWire {
+  return { kind: "lookup_failed", reason: { kind: "error", error: detail === undefined ? { code, message } : { code, message, detail } } };
+}
+
+function migrationOf(mod: InstalledMod, target: UpgradeTargetArg): ModMigrationWire {
   const source = mod.source;
   if (source === null) return { kind: "unidentified" };
   if (target.loader === null) return { kind: "unadapted" };
   const failure = lookupFailures.get(`${source.platform}:${source.project_id}`);
-  if (failure !== undefined) return { kind: "lookup_failed", reason: failure };
+  if (failure !== undefined) return lookupError(new IpcError("mod_platform_failed", failure));
   let list: ModVersionList;
   try {
     list = modsHandlers.list_mod_versions({ platform: source.platform, projectId: source.project_id, gameVersions: [target.mc_version], loaders: targetLoaders(target) }) as ModVersionList;
   } catch (error) {
     if (!(error instanceof IpcError)) throw error;
-    return projectGone(error) ? { kind: "unadapted" } : { kind: "lookup_failed", reason: withCauses(error) };
+    return projectGone(error) ? { kind: "unadapted" } : lookupError(error);
   }
   if (list.versions.some((v) => v.version_id === source.version_id)) return { kind: "keep" };
   const picked = pickLatest(list.versions);
   // 筛过的列表里只剩匹配与说不准的：平台没标加载器或游戏版本的就是说不准，即后端 classify 不为 Match
   if (picked !== null) return { kind: "migrate", to: picked, unverified: picked.loaders.length === 0 || picked.game_versions.length === 0 };
-  if (list.truncated) return { kind: "lookup_failed", reason: "平台上的版本过多，未能全部读取" };
+  if (list.truncated) return { kind: "lookup_failed", reason: { kind: "truncated" } };
   return { kind: "unadapted" };
 }
 
-function planMigration(id: string, target: UpgradeTargetArg): ModMigrationItemDto[] {
+function planMigration(id: string, target: UpgradeTargetArg): ModMigrationItemWire[] {
   const mods = modsHandlers.list_mods({ versionId: id }) as InstalledMod[];
   return mods.map((mod) => ({
     file_name: mod.file_name,
@@ -599,7 +604,7 @@ async function revertUpgrade(args: MockArgs): Promise<RevertOutcomeDto> {
     if (record.stage === "done" && !sameSpec(mockInstanceSpec(id), record.to)) throw notRevertible(id, "升级之后游戏版本或加载器已改动，无法回滚");
     const history = modsOf(id).history;
     const reverted = revertedIds(history);
-    const checks = historyHandlers.rollback_checks({ versionId: id }) as RollbackCheck[];
+    const checks = historyHandlers.rollback_checks({ versionId: id }) as RollbackCheck<RollbackBlockDto>[];
     for (const eventId of record.events) {
       const event = history.find((e) => e.id === eventId);
       if (event === undefined || event.kind !== "update" || reverted.has(eventId)) continue;

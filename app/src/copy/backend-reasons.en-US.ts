@@ -150,6 +150,19 @@ export const STAMP_PROBLEM_COPY = {
   out_of_range: ({ found }) => `data_format isn't an integer from 1 to 4294967295: ${found}`,
 } satisfies Copy<typeof zh.STAMP_PROBLEM_COPY>;
 
+export const ROLLBACK_BLOCK_COPY = {
+  reverted: "This update has already been rolled back",
+  superseded: ({ file_name }) => `${file_name} has been updated again since then. Roll back the later update first`,
+  backup_missing: ({ backup }) => `The backup file ${backup} is no longer in the mods folder`,
+  install: "Installations can't be rolled back. Remove the files instead",
+  remove: "Removals can't be rolled back",
+  rollback: "A rollback can't be rolled back",
+} satisfies Copy<typeof zh.ROLLBACK_BLOCK_COPY>;
+
+export const MIGRATION_LOOKUP_COPY = {
+  truncated: "This mod has too many versions on the platform, so not all of them could be loaded",
+} satisfies Copy<typeof zh.MIGRATION_LOOKUP_COPY>;
+
 export const PUBLISH_STAGE_COPY = {
   hash: ({ count }) => `Reading and hashing ${files(count)}`,
   query_modrinth: ({ count }) => `Looking up ${mods(count)} on Modrinth`,

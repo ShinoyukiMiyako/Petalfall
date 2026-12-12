@@ -314,7 +314,7 @@ beforeEach(() => {
   ipc.overrides.set("last_crash", () => crash);
   ipc.overrides.set("last_launch_log", () => null);
   ipc.overrides.set("list_history", () => history);
-  ipc.overrides.set("rollback_checks", () => history.map((e) => ({ event_id: e.id, can_rollback: e.kind === "update", reason: e.kind === "update" ? null : "安装事件不支持回滚" })));
+  ipc.overrides.set("rollback_checks", () => history.map((e) => ({ event_id: e.id, can_rollback: e.kind === "update", reason: e.kind === "update" ? null : { kind: e.kind } })));
 });
 
 afterEach(() => {

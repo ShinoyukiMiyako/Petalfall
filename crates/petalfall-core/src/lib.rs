@@ -155,7 +155,7 @@ pub use foreign::{
     LauncherSettingsBroken, LauncherSettingsEntry, LauncherSettingsPreview, MappedSettings,
     PreparedForeignImport, SettingField, SettingsSource, UnsupportedComponent,
 };
-pub use history::{History, HistoryEvent, HistoryStore, RollbackCheck};
+pub use history::{History, HistoryEvent, HistoryStore, RollbackBlock, RollbackCheck};
 pub use install::{InstallOutcome, LoaderChoice};
 pub use instance_clone::{CloneBlocker, CloneOutcome, ClonePreview, NotReadyReason};
 pub use instance_move::{
@@ -174,7 +174,7 @@ pub use launch::{
 };
 pub use launcher_update::{PackageCandidate, SourceRegion, order_package_sources};
 pub use ledger::{Ledger, LedgerEntry, LedgerStore, UpdateHold};
-pub use mod_migration::{ModMigration, ModMigrationItem, UpgradeTarget};
+pub use mod_migration::{LookupFailure, ModMigration, ModMigrationItem, UpgradeTarget};
 pub use modfs::is_mod_file_busy;
 pub use modpack::{
     DiscardedImport, ImportSelection, InstanceDirCreated, InstanceModpack, ModpackInstallOutcome,

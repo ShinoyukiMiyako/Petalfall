@@ -6,7 +6,7 @@ import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { formatBytes } from "../../domain/format";
-import type { ModMigrationItemDto, UpgradePreviewDto, UpgradeTargetArg } from "../../ipc/clone-upgrade";
+import type { ModMigrationItemWire, UpgradePreviewWire, UpgradeTargetArg } from "../../ipc/clone-upgrade";
 import type { InstanceDto, ManifestDto } from "../../ipc/instances";
 import type { ModVersionInfo } from "../../ipc/mods";
 import { OverlayRoot } from "../../shell/overlay";
@@ -45,7 +45,7 @@ let view: Rendered | undefined;
 let nav: NavApi;
 let launcher: LauncherApi;
 let instances: InstanceDto[];
-let previews: Map<string, Deferred<UpgradePreviewDto>>;
+let previews: Map<string, Deferred<UpgradePreviewWire>>;
 
 function versionInfo(id: string, number: string): ModVersionInfo {
   return {
@@ -66,7 +66,7 @@ function versionInfo(id: string, number: string): ModVersionInfo {
   };
 }
 
-function mod(fileName: string, title: string | null, migration: ModMigrationItemDto["migration"], enabled = true): ModMigrationItemDto {
+function mod(fileName: string, title: string | null, migration: ModMigrationItemWire["migration"], enabled = true): ModMigrationItemWire {
   const identified = migration.kind !== "unidentified";
   return {
     file_name: fileName,
@@ -79,16 +79,16 @@ function mod(fileName: string, title: string | null, migration: ModMigrationItem
   };
 }
 
-const MODS: ModMigrationItemDto[] = [
+const MODS: ModMigrationItemWire[] = [
   mod("sodium.jar", "Sodium", { kind: "migrate", to: versionInfo("sodium-new", "0.6.0"), unverified: false }),
   mod("lithium.jar.disabled", "Lithium", { kind: "migrate", to: versionInfo("lithium-new", "0.14.0"), unverified: true }, false),
   mod("modmenu.jar", "Mod Menu", { kind: "keep" }),
   mod("old.jar", "Old Mod", { kind: "unadapted" }),
   mod("local.jar", null, { kind: "unidentified" }),
-  mod("cf.jar", "CF Mod", { kind: "lookup_failed", reason: "未配置 CurseForge API Key" }),
+  mod("cf.jar", "CF Mod", { kind: "lookup_failed", reason: { kind: "error", error: { code: "curseforge_key_missing", message: "未配置 CurseForge API Key" } } }),
 ];
 
-function previewDto(target: UpgradeTargetArg, over: Partial<UpgradePreviewDto> = {}): UpgradePreviewDto {
+function previewDto(target: UpgradeTargetArg, over: Partial<UpgradePreviewWire> = {}): UpgradePreviewWire {
   return {
     id: ID,
     current: { mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.10" },
@@ -240,7 +240,7 @@ function targetKey(target: UpgradeTargetArg): string {
 }
 
 /** 让某个目标的预检回来。 */
-async function answer(target: UpgradeTargetArg, dto: UpgradePreviewDto) {
+async function answer(target: UpgradeTargetArg, dto: UpgradePreviewWire) {
   const pending = previews.get(targetKey(target));
   if (pending === undefined) throw new Error(`没有对 ${targetKey(target)} 发过预检`);
   pending.resolve(dto);
@@ -250,7 +250,7 @@ async function answer(target: UpgradeTargetArg, dto: UpgradePreviewDto) {
 }
 
 /** 选 1.21.1、加载器版本取推荐的 0.16.14，预检回来。 */
-async function previewTo(dto: UpgradePreviewDto = previewDto(TARGET)) {
+async function previewTo(dto: UpgradePreviewWire = previewDto(TARGET)) {
   await pick("游戏版本", "1.21.1");
   await answer(TARGET, dto);
 }
@@ -316,7 +316,7 @@ beforeEach(() => {
       : [{ version: "1.0.0", stable: true }],
   );
   ipc.overrides.set("preview_instance_upgrade", (args) => {
-    const pending = deferred<UpgradePreviewDto>();
+    const pending = deferred<UpgradePreviewWire>();
     previews.set(targetKey(args.target as UpgradeTargetArg), pending);
     return pending.promise;
   });

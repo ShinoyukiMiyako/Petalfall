@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ClonePreviewWire, UpgradePreviewWire } from "../ipc/clone-upgrade";
+import type { ClonePreviewWire, ModMigrationWire, UpgradePreviewWire } from "../ipc/clone-upgrade";
 import type { IncompleteDto } from "../ipc/instances";
 import { clonePreviewFromWire, upgradePreviewFromWire } from "./blockers";
 
@@ -22,6 +22,7 @@ describe("复制与升级的拦截项：原因写成句子", () => {
 
   it("升级：读不出当前装的是什么也写成句子，里面那份复制预检一并转", () => {
     const preview = {
+      mods: [],
       clone: clone([{ kind: "not_ready", reason: { kind: "missing_json" } }]),
       blockers: [
         { kind: "not_ready", reason: { kind: "missing_json" } },
@@ -39,6 +40,21 @@ describe("复制与升级的拦截项：原因写成句子", () => {
       { kind: "current_unknown", reason: "无法识别游戏版本号" },
       { kind: "current_unknown", reason: "缺少版本 JSON" },
       { kind: "not_isolated" },
+    ]);
+  });
+
+  it("升级：Mod 没查出结果的原因写成句子，查询报错的带上原因链，其余结论原样带过", () => {
+    const item = (file_name: string, migration: ModMigrationWire) => ({ file_name, enabled: true, title: null, source: null, migration });
+    const error = { code: "mod_platform_failed", message: "请求失败", detail: { causes: ["连接被重置"] } };
+    const preview = {
+      mods: [item("a.jar", { kind: "keep" }), item("b.jar", { kind: "lookup_failed", reason: { kind: "truncated" } }), item("c.jar", { kind: "lookup_failed", reason: { kind: "error", error } })],
+      clone: clone([]),
+      blockers: [],
+    } as unknown as UpgradePreviewWire;
+    expect(upgradePreviewFromWire(preview).mods).toEqual([
+      { file_name: "a.jar", enabled: true, title: null, source: null, migration: { kind: "keep" } },
+      { file_name: "b.jar", enabled: true, title: null, source: null, migration: { kind: "lookup_failed", reason: "平台上的版本过多，未能全部读取" } },
+      { file_name: "c.jar", enabled: true, title: null, source: null, migration: { kind: "lookup_failed", reason: "请求失败：连接被重置" } },
     ]);
   });
 });

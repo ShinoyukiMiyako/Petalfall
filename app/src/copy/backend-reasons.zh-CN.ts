@@ -1,4 +1,5 @@
-// 后端给的原因与发布进度的说法。后端只给种类与参数，简体中文的这些句子与后端 Display 写进日志、报错原文的逐字相同，改一处要改另一处。
+// 后端给的原因与发布进度的说法。后端只给种类与参数，简体中文的这些句子与后端 Display 写进日志、报错原文的逐字相同，改一处要改另一处；
+// ROLLBACK_BLOCK_COPY 与 MIGRATION_LOOKUP_COPY 后端没有对应的句子，只写在这里。
 
 import { APP_NAME } from "../lib/app-info";
 
@@ -148,6 +149,21 @@ export const STAMP_PROBLEM_COPY = {
   no_number: "缺 data_format",
   not_integer: ({ found }: { found: string }) => `data_format 是${found}，不是整数`,
   out_of_range: ({ found }: { found: string }) => `data_format 不是 1 到 4294967295 之间的整数：${found}`,
+};
+
+/** 一条变更历史不可回滚的原因，显示在变更历史的那一条上与通知正文里。 */
+export const ROLLBACK_BLOCK_COPY = {
+  reverted: "该更新已回滚",
+  superseded: ({ file_name }: { file_name: string }) => `${file_name} 之后又更新过，请先回滚之后的那次更新`,
+  backup_missing: ({ backup }: { backup: string }) => `备份文件 ${backup} 已不在 mods 目录里`,
+  install: "安装事件不支持回滚，请直接移除对应文件",
+  remove: "移除事件不支持回滚",
+  rollback: "回滚事件本身不可再回滚",
+};
+
+/** 升级预检里一个 Mod 没查出结果的原因，显示在那一行的第二行。查询报错的用错误自己的正文，不在这里。 */
+export const MIGRATION_LOOKUP_COPY = {
+  truncated: "平台上的版本过多，未能全部读取",
 };
 
 /** 发布签名整合包的进度，显示在发布弹窗的进度条旁。 */

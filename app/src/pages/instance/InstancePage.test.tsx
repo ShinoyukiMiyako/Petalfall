@@ -321,7 +321,7 @@ beforeEach(() => {
   ipc.overrides.set("last_launch_log", () => null);
   ipc.overrides.set("list_history", () => history);
   ipc.overrides.set("rollback_checks", () =>
-    history.map((e) => ({ event_id: e.id, can_rollback: e.kind === "update", reason: e.kind === "update" ? null : "安装事件不支持回滚，请直接移除对应文件" })),
+    history.map((e) => ({ event_id: e.id, can_rollback: e.kind === "update", reason: e.kind === "update" ? null : { kind: e.kind } })),
   );
   ipc.overrides.set("rollback", () => null);
   // 没有升级过：头图菜单不给「回滚升级」

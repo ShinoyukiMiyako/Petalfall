@@ -106,7 +106,7 @@ describe("预检", () => {
     ]);
     expect(preview.mods[0].migration).toMatchObject({ kind: "migrate", unverified: false, to: { version_id: "sodium-121", version_number: "0.6.5", loaders: ["fabric", "neoforge"] } });
     expect(preview.mods[0].source).toMatchObject({ platform: "modrinth", project_id: "AANobbMI", version_id: "sodium-053" });
-    expect(preview.mods[2].migration).toEqual({ kind: "lookup_failed", reason: "Modrinth 请求失败: HTTP 503" });
+    expect(preview.mods[2].migration).toEqual({ kind: "lookup_failed", reason: { kind: "error", error: { code: "mod_platform_failed", message: "Modrinth 请求失败: HTTP 503" } } });
     expect(preview.mods[3].source).toBeNull();
     // 先复制再升级时那一步的预检
     expect(preview.clone).toMatchObject({ id: FABRIC, bytes: 96 * MB, files: 410, isolated: true, blockers: [] });

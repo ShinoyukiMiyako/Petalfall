@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { APP_NAME_EN } from "../lib/app-info";
-import { failureReasonText, foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, stampProblemText, unsupportedComponentText } from "./backend-reasons";
+import { failureReasonText, foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, rollbackBlockText, stampProblemText, unsupportedComponentText, versionsTruncatedText } from "./backend-reasons";
 
 const IO = { kind: "io", path: "D:\\mc", error: "Access is denied. (os error 5)" } as const;
 
@@ -26,6 +26,12 @@ describe("后端原因的英文说法", () => {
     expect(moveFollowUpReasonText({ kind: "backups_not_merged", original: "C:\\b", cause: IO })).toBe(
       "Some of the original backups weren't merged into the target and are still in C:\\b: Couldn't read or write D:\\mc: Access is denied. (os error 5)",
     );
+  });
+
+  it("变更历史不可回滚的原因与升级预检的截断", () => {
+    expect(rollbackBlockText({ kind: "superseded", file_name: "lib-1.1.jar" })).toBe("lib-1.1.jar has been updated again since then. Roll back the later update first");
+    expect(rollbackBlockText({ kind: "backup_missing", backup: "lib-1.0.jar.old" })).toBe("The backup file lib-1.0.jar.old is no longer in the mods folder");
+    expect(versionsTruncatedText()).toBe("This mod has too many versions on the platform, so not all of them could be loaded");
   });
 
   it("格式记录读不懂的原因；发布进度的数目分单复数", () => {

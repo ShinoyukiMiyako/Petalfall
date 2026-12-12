@@ -183,6 +183,14 @@ function causesOf(detail: unknown): string[] {
 }
 
 /**
+ * 命令返回值里内嵌的错误记录，给只写一句原因、没有「复制错误信息」的地方用：简体中文界面把原文与原因链用「：」接成一句，
+ * 与后端 error_with_causes 的写法相同；其他语言同 errorRecordText。
+ */
+export function errorRecordWithCauses(record: { code: string; message: string; detail?: unknown }): string {
+  return activeLanguage() === "zh-CN" ? [record.message, ...causesOf(record.detail)].join("：") : errorRecordText(record);
+}
+
+/**
  * 批量动作里一项失败的原因。文件读写失败的正文只说了是哪个文件，后端借 Io 错误承载的拒绝原因和系统错误都在原因链里，
  * 路径又逐项不同，按正文比较时同一种原因也成了「各不相同」。不按错误码判：启停改名失败报的是 mod_platform_failed，
  * 同一个码下还有 HTTP、JSON 这些正文说得清的失败。其余错误的原因链只是更底层的细节，照写正文。

@@ -5,8 +5,9 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 
 use petalfall_core::{
-    EventSink, MigrationChoice, ModMigrationItem, RecordedBackup, RevertOutcome, UpgradeOutcome,
-    UpgradePreview, UpgradeRecord, UpgradeRequest, UpgradeStage, UpgradeTarget,
+    EventSink, LookupFailure, MigrationChoice, ModMigration, ModMigrationItem, ModSource,
+    ModVersionInfo, RecordedBackup, RevertOutcome, UpgradeOutcome, UpgradePreview, UpgradeRecord,
+    UpgradeRequest, UpgradeStage, UpgradeTarget,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -40,6 +41,45 @@ pub struct MigrationChoiceArg {
     pub mod_version_id: String,
 }
 
+/// 一个 Mod 没查出结果的原因。`error` 与命令错误同形状。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LookupFailureDto {
+    /// 平台上的版本过多，没能全部读取，读到的部分里没有适配目标的。
+    Truncated,
+    Error {
+        error: CommandError,
+    },
+}
+
+/// 一个 Mod 迁到目标上的结论，各项的含义见 [`ModMigration`]。
+// 一次预检每个 Mod 一条，随即序列化给前端，不值得为体积差把版本装箱。
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ModMigrationDto {
+    Keep,
+    Migrate {
+        to: ModVersionInfo,
+        unverified: bool,
+    },
+    Unadapted,
+    Unidentified,
+    LookupFailed {
+        reason: LookupFailureDto,
+    },
+}
+
+/// 预检里的一行 Mod。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModMigrationItemDto {
+    pub file_name: String,
+    pub enabled: bool,
+    pub title: Option<String>,
+    pub source: Option<ModSource>,
+    pub migration: ModMigrationDto,
+}
+
 /// 升级前的预检结果。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UpgradePreviewDto {
@@ -51,7 +91,7 @@ pub struct UpgradePreviewDto {
     /// saves 下的存档文件夹名，就地升级前逐个备份。
     pub worlds: Vec<String>,
     pub saves_bytes: u64,
-    pub mods: Vec<ModMigrationItem>,
+    pub mods: Vec<ModMigrationItemDto>,
     /// 拦着升级的问题，每项形状同 [`upgrade_blocker_json`](crate::commands::error::upgrade_blocker_json)。
     pub blockers: Vec<Value>,
     /// 先复制再升级时，复制那一步的预检。
@@ -126,6 +166,31 @@ fn target_dto(target: &UpgradeTarget) -> InstallSpecDto {
     }
 }
 
+fn mod_migration_item_dto(item: ModMigrationItem) -> ModMigrationItemDto {
+    let migration = match item.migration {
+        ModMigration::Keep => ModMigrationDto::Keep,
+        ModMigration::Migrate { to, unverified } => ModMigrationDto::Migrate { to, unverified },
+        ModMigration::Unadapted => ModMigrationDto::Unadapted,
+        ModMigration::Unidentified => ModMigrationDto::Unidentified,
+        ModMigration::LookupFailed { reason } => ModMigrationDto::LookupFailed {
+            reason: match reason {
+                LookupFailure::Truncated => LookupFailureDto::Truncated,
+                // 预检查询时已记过日志，这里只换形状。
+                LookupFailure::Error(err) => LookupFailureDto::Error {
+                    error: CommandError::describe(&err),
+                },
+            },
+        },
+    };
+    ModMigrationItemDto {
+        file_name: item.file_name,
+        enabled: item.enabled,
+        title: item.title,
+        source: item.source,
+        migration,
+    }
+}
+
 fn upgrade_preview_dto(preview: UpgradePreview) -> UpgradePreviewDto {
     UpgradePreviewDto {
         id: preview.id,
@@ -134,7 +199,11 @@ fn upgrade_preview_dto(preview: UpgradePreview) -> UpgradePreviewDto {
         isolated: preview.isolated,
         worlds: preview.worlds,
         saves_bytes: preview.saves_bytes,
-        mods: preview.mods,
+        mods: preview
+            .mods
+            .into_iter()
+            .map(mod_migration_item_dto)
+            .collect(),
         blockers: preview.blockers.iter().map(upgrade_blocker_json).collect(),
         clone: clone_preview_dto(preview.clone),
     }
@@ -363,8 +432,8 @@ mod tests {
     use std::path::PathBuf;
 
     use petalfall_core::{
-        CoreEvent, IncompleteOutcome, InstallSpec, IsolationPolicy, MarkerError, MarkerStore,
-        Petalfall, PetalfallConfig,
+        CoreError, CoreEvent, IncompleteOutcome, InstallSpec, IsolationPolicy, MarkerError,
+        MarkerStore, Petalfall, PetalfallConfig,
     };
     use serde_json::json;
     use wiremock::matchers::{method, path};
@@ -418,6 +487,39 @@ mod tests {
     }
 
     const ID: &str = "1.21.1";
+
+    /// 查询失败的原因带种类：列表被截断的没有参数，查询报错的带与命令错误同形状的 `error`。
+    #[test]
+    fn lookup_failures_reach_the_frontend_with_a_kind() {
+        let json = |reason| {
+            let item = ModMigrationItem {
+                file_name: "jei.jar.disabled".to_owned(),
+                enabled: false,
+                title: Some("JEI".to_owned()),
+                source: None,
+                migration: ModMigration::LookupFailed { reason },
+            };
+            serde_json::to_value(mod_migration_item_dto(item)).unwrap()
+        };
+        assert_eq!(
+            json(LookupFailure::Truncated),
+            json!({
+                "file_name": "jei.jar.disabled",
+                "enabled": false,
+                "title": "JEI",
+                "source": null,
+                "migration": { "kind": "lookup_failed", "reason": { "kind": "truncated" } },
+            })
+        );
+        let failed = json(LookupFailure::Error(CoreError::ConfigIo {
+            path: PathBuf::from("D:/mc/a.json"),
+            source: std::io::Error::other("磁盘故障"),
+        }));
+        let error = &failed["migration"]["reason"]["error"];
+        assert_eq!(failed["migration"]["reason"]["kind"], "error");
+        assert_eq!(error["code"], code::CONFIG_IO);
+        assert_eq!(error["detail"]["causes"], json!(["磁盘故障"]));
+    }
 
     fn request(migrations: &[&str], disable: &[&str]) -> UpgradeRequest {
         UpgradeRequest {

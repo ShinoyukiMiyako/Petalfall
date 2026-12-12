@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { IpcError } from "../ipc/errors";
 import { describeError, gameDirDataRejectionOf } from "./errors";
-import { wordedMoveBlocker } from "./worded-reasons";
+import { wordedMoveBlocker, wordedRollbackCheck } from "./worded-reasons";
 
 const PATH = "D:\\HMCL\\.minecraft";
 
@@ -17,5 +17,14 @@ describe("带种类的原因写成字符串", () => {
     const logged = { kind: "data_format_unreadable", path: PATH, reason: "缺 data_format" } as const;
     expect(wordedMoveBlocker(logged)).toEqual(logged);
     expect(wordedMoveBlocker({ kind: "name_taken" })).toEqual({ kind: "name_taken" });
+  });
+
+  it("变更历史能否回滚：不可回滚的原因换成句子，可回滚的仍是 null", () => {
+    expect(wordedRollbackCheck({ event_id: "2-001", can_rollback: false, reason: { kind: "backup_missing", backup: "sodium.jar.old" } })).toEqual({
+      event_id: "2-001",
+      can_rollback: false,
+      reason: "备份文件 sodium.jar.old 已不在 mods 目录里",
+    });
+    expect(wordedRollbackCheck({ event_id: "2-002", can_rollback: true, reason: null })).toEqual({ event_id: "2-002", can_rollback: true, reason: null });
   });
 });
