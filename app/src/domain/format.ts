@@ -1,6 +1,6 @@
 // 展示用格式化。界面里的数字、大小、时长、相对时间全部经这里输出，页面不自己拼。
 // 中文习惯：万 / 亿计数、「x 分钟前」相对时间、「x 小时 y 分钟」时长；数字与单位之间留半角空格，百分号除外。
-// 绝对日期按界面文案语言的区域格式输出，语言由外壳写 <html lang> 时一并设进来。
+// 绝对日期按界面文案语言的区域格式输出，语言在首帧流程（boot.tsx）里设进来，之后不变。
 
 import type { UiLanguage } from "../ipc/config";
 
@@ -106,10 +106,10 @@ export function formatRelative(ts: number | null, now: number = Date.now()): str
 const DATE_OPTIONS: Intl.DateTimeFormatOptions = { year: "numeric", month: "long", day: "numeric" };
 
 // 跟界面文案语言而不跟系统的区域格式：中文界面里混进英文月份名比统一按文案语言写更难读。
-// 初值与 index.html 自带的 lang 一致，配置读到之前的日期也按中文写。
+// 初值与 index.html 自带的 lang 一致。
 let dateFormat = new Intl.DateTimeFormat("zh-CN", DATE_OPTIONS);
 
-/** 设定绝对日期所用的区域，传界面文案实际所用的语言（textLanguage 的结果），与 <html lang> 同一个来源。 */
+/** 设定绝对日期所用的区域，传本次运行的界面语言（lib/i18n 的 activeLanguage），与 <html lang> 同一个来源。 */
 export function setDateLocale(locale: UiLanguage): void {
   dateFormat = new Intl.DateTimeFormat(locale, DATE_OPTIONS);
 }
