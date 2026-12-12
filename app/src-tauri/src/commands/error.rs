@@ -27,7 +27,7 @@ use petalfall_core::{
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use crate::commands::instances::{incomplete_dto, BrokenReasonDto};
+use crate::commands::instances::{incomplete_dto, BrokenReasonDto, RepairRefusalDto};
 use crate::commands::modpack::BlockedFileDto;
 
 /// 命令层与门面错误映射用到的全部错误码（账户错误码见 [`auth_code`]）。
@@ -56,7 +56,8 @@ pub mod code {
     pub const LOADER_VERSION_NOT_FOUND: &str = "loader_version_not_found";
     /// 安装失败（原版补全、加载器安装器、处理器）。
     pub const INSTALL_FAILED: &str = "install_failed";
-    /// 实例目录、版本发现或隔离解析失败。
+    /// 实例目录、版本发现或隔离解析失败，以及补全、重新安装加载器被拒。被拒时 detail：`{ id, reason }`，reason 为
+    /// 种类加参数（[`RepairRefusalDto`](super::RepairRefusalDto)）。
     pub const INSTANCE_FAILED: &str = "instance_failed";
     /// Java 探测或运行时下载失败。
     pub const JAVA_FAILED: &str = "java_failed";
@@ -774,6 +775,7 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::DataRootRefused(_) => code::INTERNAL,
         CoreError::GameDirDataTooNew { .. } => code::GAME_DIR_DATA_TOO_NEW,
         CoreError::DataFormatUnreadable { .. } => code::DATA_FORMAT_UNREADABLE,
+        CoreError::NotRepairable { .. } => code::INSTANCE_FAILED,
         CoreError::InstanceMoveBlocked { .. } => code::INSTANCE_MOVE_BLOCKED,
         CoreError::InstanceCloneBlocked { .. } => code::INSTANCE_CLONE_BLOCKED,
         CoreError::InstanceUpgradeBlocked { .. } => code::INSTANCE_UPGRADE_BLOCKED,
@@ -1401,6 +1403,13 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         }
         CoreError::DataFormatUnreadable { path, reason } => {
             detail.extend(data_format_unreadable_fields(path, reason));
+        }
+        CoreError::NotRepairable { id, reason } => {
+            detail.insert("id".to_owned(), json!(id));
+            detail.insert(
+                "reason".to_owned(),
+                json!(RepairRefusalDto::from(reason.as_ref())),
+            );
         }
         CoreError::InstanceMoveBlocked { id, blocker } => {
             detail.insert("id".to_owned(), json!(id));

@@ -85,7 +85,7 @@ describe("同一个码下的几种情形", () => {
 
   it("instance_failed 的三种 detail 与其余的读写失败", () => {
     expect(text("instance_failed", { id: "生存", revert: "文件被占用" })).toBe("The upgrade of “生存” didn't finish, and the instance couldn't be fully returned to its previous state.");
-    expect(text("instance_failed", { id: "生存", reason: "版本 JSON 缺失" })).toBe("The version files of “生存” are missing or damaged, so it can't be used or repaired automatically.");
+    expect(text("instance_failed", { id: "生存", reason: "版本 JSON 缺失" })).toBe("The version files of “生存” are missing or damaged, so it can't be used.");
     expect(text("instance_failed", { path: "D:/versions/1.21", reason: "系统拒绝" })).toBe("Couldn't move D:/versions/1.21 to the Recycle Bin.");
     expect(text("instance_failed", { causes: ["拒绝访问"] })).toBe("The files of the instance couldn't be read or written.");
   });

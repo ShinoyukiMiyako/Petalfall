@@ -6,11 +6,21 @@ import { backendErrorText, fileFailureText } from "../copy/backend-errors";
 import { foreignInvalidErrorText, foreignUnsupportedErrorText } from "../copy/backend-reasons";
 import { dataFormatUnreadableText, gameDirDataTooNewText } from "../copy/data-format";
 import { INSTANCE_IN_USE_COPY } from "../copy/flows";
+import { repairRefusedText } from "../copy/instance-state";
 import { fileUnavailableText } from "../copy/pack-source";
 import { instanceBusyFromError, isInstanceBusy } from "../domain/instance-busy";
 import { IpcError, isIpcError, UNKNOWN_ERROR_CODE } from "../ipc/errors";
 import { FOREIGN_INSTANCE_INVALID, FOREIGN_INSTANCE_UNSUPPORTED, type ForeignInstanceInvalidDetail, type ForeignInstanceUnsupportedDetail } from "../ipc/foreign";
-import { DATA_FORMAT_UNREADABLE_ERROR_CODE, GAME_DIR_DATA_TOO_NEW_ERROR_CODE, parseDataFormatUnreadable, parseGameDirDataTooNew, type DataFormatUnreadableDto, type GameDirDataTooNewDto } from "../ipc/instances";
+import {
+  DATA_FORMAT_UNREADABLE_ERROR_CODE,
+  GAME_DIR_DATA_TOO_NEW_ERROR_CODE,
+  INSTANCE_FAILED_ERROR_CODE,
+  parseDataFormatUnreadable,
+  parseGameDirDataTooNew,
+  type DataFormatUnreadableDto,
+  type GameDirDataTooNewDto,
+  type RepairRefusedDetail,
+} from "../ipc/instances";
 import { PACK_FILE_UNAVAILABLE } from "../ipc/modpack";
 import type { UpdateSourceFailureDto, UpdateSourceFailureKind } from "../ipc/system";
 import { activeLanguage } from "../lib/i18n";
@@ -134,6 +144,15 @@ function foreignReason(error: IpcError): string | null {
   }
 }
 
+/**
+ * 补全或重新安装加载器被拒：规则同 foreignReason。instance_failed 还管着实例的其余失败，只有这一种的 detail.reason 是带种类的对象。
+ */
+function repairRefusedReason(error: IpcError): string | null {
+  if (activeLanguage() === "zh-CN" || error.code !== INSTANCE_FAILED_ERROR_CODE || typeof error.detail !== "object" || error.detail === null) return null;
+  const { id, reason } = error.detail as RepairRefusedDetail;
+  return typeof reason === "object" && reason !== null ? repairRefusedText(id, reason) : null;
+}
+
 export function describeError(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   if (!isIpcError(error)) return error.message;
@@ -145,6 +164,8 @@ export function describeError(error: unknown): string {
   if (fileUnavailable !== null) return fileUnavailable;
   const foreign = foreignReason(error);
   if (foreign !== null) return foreign;
+  const repairRefused = repairRefusedReason(error);
+  if (repairRefused !== null) return repairRefused;
   if (activeLanguage() !== "zh-CN") return backendErrorText(error);
   const xerr = numericDetail(error.detail, "xerr");
   if (xerr !== null) return `${error.message}（XErr ${xerr}）`;

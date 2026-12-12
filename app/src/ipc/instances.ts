@@ -78,6 +78,26 @@ export type UnrepairableDto =
   | { kind: "unknown_loader"; source: "marker" | "record"; loader: string }
   | { kind: "modpack" };
 
+/**
+ * 补全或重新安装加载器被拒的原因（instance_failed 的 detail.reason）。unrepairable 与列表上的 unrepairable、broken_reason 同形状，
+ * broken_reason 在判定用不上版本 JSON 时为 null；其余是加载器不能原样装回：external_loader 装着 OptiFine 或 LiteLoader，no_loader 没有装
+ * 加载器，loader_version、game_version 读不出版本号。loader 是加载器显示名。
+ */
+export type RepairRefusalDto =
+  | { kind: "unrepairable"; unrepairable: UnrepairableDto; broken_reason: BrokenReasonDto | null }
+  | { kind: "external_loader"; loader: string }
+  | { kind: "no_loader" }
+  | { kind: "loader_version"; loader: string }
+  | { kind: "game_version" };
+
+/** 补全或重新安装加载器被拒时 instance_failed 的 detail；同一个码的其余失败形状不同，reason 不是对象。 */
+export interface RepairRefusedDetail {
+  id: string;
+  reason: RepairRefusalDto;
+}
+
+export const INSTANCE_FAILED_ERROR_CODE = "instance_failed";
+
 /** 实例所来自的整合包。 */
 export interface InstanceModpackDto {
   /** 从本地文件导入时为 null。 */
@@ -506,7 +526,7 @@ export const clearTemplate = (): Promise<TemplateInfoDto> => invoke<TemplateInfo
  * 长任务：补全实例文件；新建没装完的实例照当初的内容重装。可取消。reinstallLoader 把版本 JSON 里读出的加载器原样重装一遍，
  * 版本号、Mod、配置与存档不变；读不出能原样装回的内容（原版、叠着 OptiFine 或 LiteLoader、版本号读不出来）时报 instance_failed。
  * 上次补全败在 loader_library_missing 时，不带它也走重装。列表上补全修不好的实例（unrepairable 非空，含版本 JSON 读不出来的）
- * 补全与重装加载器都以 instance_failed 拒绝，detail 为 { id, reason }，reason 是同一个原因的中文（读不出来时再读了一次盘，系统给的
+ * 补全与重装加载器都以 instance_failed 拒绝，detail 见 RepairRefusedDetail，判定与列表给的是同一个（读不出来时再读了一次盘，系统给的
  * 那段可能与列表上的不同）。
  */
 export const repairInstance = (taskId: string, gameDir: string, id: string, opts: { reinstallLoader?: true } = {}): Promise<RepairResultDto> =>

@@ -93,7 +93,7 @@ pub struct InstanceSummary {
     /// 最近一次崩溃的时刻（Unix 毫秒）；`Read(None)` 表示没崩溃过。
     pub last_crash_at: Readable<Option<u64>>,
     /// 补全修不好的判定：只有版本 JSON 用不了（`version` 为 [`InstanceVersion::Broken`]）且补全会被拒绝时才有，
-    /// 其中的原因与补全报的 [`InstanceError::NotRepairable`] 里的 `reason` 逐字相同；修得好的损坏实例为 `None`。
+    /// 其中的原因与补全报的 [`CoreError::NotRepairable`] 里的逐字相同；修得好的损坏实例为 `None`。
     /// 版本 JSON 可用的实例不看，一律为 `None`（整合包没导入完这类拒绝从 `incomplete` 就看得出）。
     ///
     /// 版本 JSON 读不出来（[`BrokenReason::Unreadable`]）时，除了未完成标记是 modpack 的给重新导入那句，不论标记是不是
@@ -1046,7 +1046,7 @@ impl Petalfall {
     }
 
     /// 补全开局要占住的基底版本：同 [`inheritance_chain`](Self::inheritance_chain)，只是实例自己的版本 JSON
-    /// 读盘出错时直接报不可补全（[`InstanceError::NotRepairable`]），原因与实例列表给的同一句：整合包没导入完的是
+    /// 读盘出错时直接报不可补全（[`CoreError::NotRepairable`]），原因与实例列表给的同一句：整合包没导入完的是
     /// 重新导入那句，其余是「版本 JSON 读不出来：」后接这一次读盘的错误连同系统给的原因。链读不出就不知道该占哪些
     /// 基底，不能放行到后面：定补全怎么做时的探测走带缓存的 `probe_version`，文件被占用时仍可能拿到上次解析的
     /// 结果，补全就会在基底没占住时去写基底目录。链上别的环读盘出错照实报错：基底占不全时同样不能开始补全。
@@ -3119,11 +3119,15 @@ pub(crate) mod tests {
                 "{id} 在列表上"
             );
             match petalfall.repair_chain(id).await {
-                Err(CoreError::Instance(InstanceError::NotRepairable {
+                Err(CoreError::NotRepairable {
                     id: got,
                     reason: why,
-                })) => {
-                    assert_eq!((got.as_str(), why), (id, reason), "{id} 补全读链");
+                }) => {
+                    assert_eq!(
+                        (got.as_str(), why.to_string()),
+                        (id, reason),
+                        "{id} 补全读链"
+                    );
                 }
                 other => panic!("{id} 补全读链应报不可补全：{other:?}"),
             }

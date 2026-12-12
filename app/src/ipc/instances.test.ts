@@ -467,14 +467,14 @@ describe("mock：新建与补全", () => {
     expect(fixed?.unrepairable).toBeNull();
   });
 
-  it("补全修不好的实例：补全以 instance_failed 拒绝，报的原因与列表给的逐字相同，实例原样留着、不占着", async () => {
+  it("补全修不好的实例：补全以 instance_failed 拒绝，报的判定与列表给的相同，实例原样留着、不占着", async () => {
     const ID = "旧电脑拷来的";
     const listed = (await listInstances()).find((i) => i.id === ID);
     expect(listed).toMatchObject({ status: "broken", broken_reason: { kind: "missing_json" }, incomplete: null, unrepairable: { kind: "no_record", rename_to: null } });
     const error = await rejection(repairInstance("t-lost", mockGameDir(), ID));
     expect(error.code).toBe("instance_failed");
     expect(error.message).toBe(`实例 ${ID} 无法补全：缺少版本 JSON，且未记录原先安装的内容`);
-    expect(detail(error)).toEqual({ id: ID, reason: "缺少版本 JSON，且未记录原先安装的内容" });
+    expect(detail(error)).toEqual({ id: ID, reason: { kind: "unrepairable", unrepairable: { kind: "no_record", rename_to: null }, broken_reason: { kind: "missing_json" } } });
     expect((await listInstances()).find((i) => i.id === ID)).toMatchObject({ status: "broken", incomplete: null, activity: null, unrepairable: { kind: "no_record", rename_to: null } });
     // 被拒后既不占着实例也不留下任务：同一个 taskId 再来一次还是同一个拒绝，不是 instance_busy 或 task_conflict
     expect((await rejection(repairInstance("t-lost", mockGameDir(), ID))).code).toBe("instance_failed");
@@ -494,7 +494,7 @@ describe("mock：新建与补全", () => {
       const error = await rejection(repairInstance("t-locked", mockGameDir(), ID, opts));
       expect(error.code, JSON.stringify(opts)).toBe("instance_failed");
       expect(error.message, JSON.stringify(opts)).toBe(`实例 ${ID} 无法补全：${reason}`);
-      expect(detail(error), JSON.stringify(opts)).toEqual({ id: ID, reason });
+      expect(detail(error), JSON.stringify(opts)).toEqual({ id: ID, reason: { kind: "unrepairable", unrepairable: { kind: "unreadable" }, broken_reason: LOCKED_JSON } });
     }
     // 没有照着标记去重装：标记、状态与原因原样留着，也不占着实例
     expect((await listInstances()).find((i) => i.id === ID)).toEqual(listed);
@@ -506,7 +506,8 @@ describe("mock：新建与补全", () => {
     const hint = `缺少版本 JSON，且未记录原先安装的内容。目录中有名为 ${TARGET}.json 的版本文件，将实例重命名为 ${TARGET} 后即可识别`;
     expect((await listInstances()).find((i) => i.id === ID)).toMatchObject({ status: "broken", unrepairable: { kind: "no_record", rename_to: TARGET } });
     const refused = await rejection(repairInstance("t-moved", mockGameDir(), ID));
-    expect([refused.code, detail(refused)]).toEqual(["instance_failed", { id: ID, reason: hint }]);
+    expect([refused.code, refused.message]).toEqual(["instance_failed", `实例 ${ID} 无法补全：${hint}`]);
+    expect(detail(refused)).toEqual({ id: ID, reason: { kind: "unrepairable", unrepairable: { kind: "no_record", rename_to: TARGET }, broken_reason: { kind: "missing_json" } } });
 
     expect(await renameInstance(ID, "别的名字")).toEqual({ id: "别的名字" });
     expect((await listInstances()).find((i) => i.id === "别的名字")).toMatchObject({ status: "broken", unrepairable: { kind: "no_record", rename_to: TARGET } });
@@ -600,7 +601,7 @@ describe("mock：新建与补全", () => {
       expect(error).toMatchObject({
         code: "instance_failed",
         message: "实例 1.21.1 无法补全：未安装加载器，无需重新安装",
-        detail: { id: "1.21.1", reason: "未安装加载器，无需重新安装" },
+        detail: { id: "1.21.1", reason: { kind: "no_loader" } },
       });
       expect(await find("1.21.1")).toMatchObject({ incomplete: null, activity: null });
     });

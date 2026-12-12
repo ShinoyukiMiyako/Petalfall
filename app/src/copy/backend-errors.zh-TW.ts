@@ -225,7 +225,7 @@ export const BACKEND_ERROR_TEXT = {
     ({ id }) => `「${id}」的升級未完成，且未能完全回到升級前的狀態`,
     withDetail(
       { id: "text", reason: "text" },
-      ({ id }) => `「${id}」的版本檔案遺失或已損壞，無法使用，也無法自動補齊`,
+      ({ id }) => `「${id}」的版本檔案遺失或已損毀，無法使用`,
       withDetail({ path: "text", reason: "text" }, ({ path }) => `無法將 ${path} 移至資源回收筒`, "無法讀寫實例的檔案"),
     ),
   ),

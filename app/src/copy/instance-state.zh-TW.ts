@@ -40,6 +40,14 @@ export const UNREPAIRABLE_COPY = {
   modpack: "整合包匯入未完成，缺少的模組與設定檔無法透過補齊檔案補回。請刪除此實例後重新匯入",
 } satisfies Copy<typeof zh.UNREPAIRABLE_COPY>;
 
+export const REPAIR_REFUSED_COPY = {
+  sentence: (id, reason) => `實例「${id}」無法補齊：${reason}`,
+  externalLoader: (loader) => `已安裝 ${loader}。重新安裝只支援 Fabric、Quilt、Forge 或 NeoForge，該載入器將會遺失`,
+  noLoader: "未安裝載入器，不需要重新安裝",
+  loaderVersion: (loader) => `無法讀取 ${loader} 的版本號碼，不能依原樣重新安裝`,
+  gameVersion: "無法讀取遊戲版本號碼，不能依原樣重新安裝",
+} satisfies Copy<typeof zh.REPAIR_REFUSED_COPY>;
+
 export const CURRENT_UNKNOWN_COPY = {
   loaderVersion: (loader) => `無法讀取 ${loader} 的版本號碼`,
   gameVersion: "無法辨識遊戲版本號碼",

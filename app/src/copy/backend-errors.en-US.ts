@@ -268,7 +268,7 @@ export const BACKEND_ERROR_TEXT = {
     ({ id }) => `The upgrade of “${id}” didn't finish, and the instance couldn't be fully returned to its previous state.`,
     withDetail(
       { id: "text", reason: "text" },
-      ({ id }) => `The version files of “${id}” are missing or damaged, so it can't be used or repaired automatically.`,
+      ({ id }) => `The version files of “${id}” are missing or damaged, so it can't be used.`,
       withDetail({ path: "text", reason: "text" }, ({ path }) => `Couldn't move ${path} to the Recycle Bin.`, "The files of the instance couldn't be read or written."),
     ),
   ),

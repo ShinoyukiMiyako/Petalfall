@@ -41,6 +41,14 @@ export const UNREPAIRABLE_COPY = {
   modpack: "The modpack import didn't finish, and a repair can't restore the missing mods and config files. Delete this instance and import the modpack again",
 } satisfies Copy<typeof zh.UNREPAIRABLE_COPY>;
 
+export const REPAIR_REFUSED_COPY = {
+  sentence: (id, reason) => `“${id}” can't be repaired: ${reason}.`,
+  externalLoader: (loader) => `${loader} is installed. Only Fabric, Quilt, Forge, and NeoForge can be reinstalled, so ${loader} would be lost`,
+  noLoader: "No loader is installed, so there's nothing to reinstall",
+  loaderVersion: (loader) => `Couldn't read the ${loader} version, so the same version can't be reinstalled`,
+  gameVersion: "Couldn't read the game version, so the loader can't be reinstalled as it was",
+} satisfies Copy<typeof zh.REPAIR_REFUSED_COPY>;
+
 export const CURRENT_UNKNOWN_COPY = {
   loaderVersion: (loader) => `Couldn't read the ${loader} version`,
   gameVersion: "Couldn't identify the game version",

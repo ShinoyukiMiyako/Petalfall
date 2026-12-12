@@ -92,10 +92,6 @@ pub enum Error {
     #[error("实例 {id} 被 {} 依赖，无法重命名或删除", .dependents.join("、"))]
     HasDependents { id: String, dependents: Vec<String> },
 
-    /// 实例缺少可用的版本 JSON，也没有记下当初的安装内容，无从补全。
-    #[error("实例 {id} 无法补全：{reason}")]
-    NotRepairable { id: String, reason: String },
-
     /// 移入回收站失败。
     #[error("移至回收站失败：{path}（{reason}）")]
     Recycle { path: PathBuf, reason: String },
@@ -190,7 +186,6 @@ impl RetryableError for Error {
             | Error::InvalidSettings { .. }
             | Error::InvalidPins { .. }
             | Error::HasDependents { .. }
-            | Error::NotRepairable { .. }
             | Error::Recycle { .. }
             | Error::Broken { .. }
             | Error::BackupArchive { .. }

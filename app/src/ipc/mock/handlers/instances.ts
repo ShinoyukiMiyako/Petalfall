@@ -24,6 +24,7 @@ import {
   type ManifestDto,
   type ManifestVersionDto,
   type NameRule,
+  type RepairRefusalDto,
   type RepairResultDto,
   type TemplateFileDto,
   type TemplateInfoDto,
@@ -1488,26 +1489,39 @@ function reinstallLoaderArg(args: MockArgs): boolean {
   return value;
 }
 
-/** 能原样装回的加载器，与后端 reinstallable_loader 同一套判定；装不回时给写进不可补全原因的说明。 */
-function reinstallableMockLoader(loaders: InstanceDto["loaders"]): { kind: LoaderChoice; version: string } | string {
+/** 补全或重新安装加载器被拒：reason 进 detail，message 是错误消息里接在后面的中文原文。 */
+interface MockRefusal {
+  reason: RepairRefusalDto;
+  message: string;
+}
+
+const repairRefused = (id: string, refusal: MockRefusal): IpcError => new IpcError("instance_failed", `实例 ${id} 无法补全：${refusal.message}`, { id, reason: refusal.reason });
+
+/** 能原样装回的加载器，与后端 reinstallable_loader 同一套判定；装不回时给原因。 */
+function reinstallableMockLoader(loaders: InstanceDto["loaders"]): { kind: LoaderChoice; version: string } | MockRefusal {
   const external = loaders.find((l) => l.kind === "optifine" || l.kind === "liteloader");
-  if (external !== undefined) return `已安装 ${external.kind === "optifine" ? "OptiFine" : "LiteLoader"}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失`;
+  if (external !== undefined) {
+    const loader = external.kind === "optifine" ? "OptiFine" : "LiteLoader";
+    return { reason: { kind: "external_loader", loader }, message: `已安装 ${loader}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失` };
+  }
   const primary = (["neoforge", "forge", "fabric", "quilt"] as const).flatMap((kind) => {
     const found = loaders.find((l) => l.kind === kind);
     return found === undefined ? [] : [{ kind, version: found.version }];
   })[0];
-  if (primary === undefined) return "未安装加载器，无需重新安装";
-  if (primary.version === null) return `无法读取 ${LOADER_NAMES[primary.kind]} 的版本号，不能按原样重新安装`;
+  if (primary === undefined) return { reason: { kind: "no_loader" }, message: "未安装加载器，无需重新安装" };
+  if (primary.version === null) {
+    const loader = LOADER_NAMES[primary.kind];
+    return { reason: { kind: "loader_version", loader }, message: `无法读取 ${loader} 的版本号，不能按原样重新安装` };
+  }
   return { kind: primary.kind, version: primary.version };
 }
 
 /** 重新安装加载器要装回的内容，与后端 loader_reinstall_request 一致，定不出来时报同样的不可补全。 */
 function mockLoaderReinstallSpec(instance: MockInstance): NonNullable<IncompleteDto["spec"]> {
   const { id, loaders, mc_version: mcVersion } = instance.dto;
-  const refuse = (reason: string) => new IpcError("instance_failed", `实例 ${id} 无法补全：${reason}`, { id, reason });
   const loader = reinstallableMockLoader(loaders);
-  if (typeof loader === "string") throw refuse(loader);
-  if (mcVersion === null) throw refuse("无法读取游戏版本号，不能按原样重新安装");
+  if ("reason" in loader) throw repairRefused(id, loader);
+  if (mcVersion === null) throw repairRefused(id, { reason: { kind: "game_version" }, message: "无法读取游戏版本号，不能按原样重新安装" });
   return { mc_version: mcVersion, loader: loader.kind, loader_version: loader.version };
 }
 
@@ -1543,7 +1557,7 @@ function versionJsonUnusable(instance: MockInstance): IpcError {
 
 /** 补全会以 instance_failed 拒绝时的判定（列实例给的 unrepairable）与错误消息里的原因。 */
 interface MockRepairRefusal {
-  reason: string;
+  message: string;
   unrepairable: UnrepairableDto;
 }
 
@@ -1553,16 +1567,16 @@ interface MockRepairRefusal {
  * 位置），最后看有没有记下当初装的是什么。mock 不记安装记录，记下的安装内容只看安装标记。
  */
 function mockRepairRefusal(instance: MockInstance): MockRepairRefusal | null {
-  if (instance.dto.incomplete?.kind === "modpack") return { reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入", unrepairable: { kind: "modpack" } };
+  if (instance.dto.incomplete?.kind === "modpack") return { message: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入", unrepairable: { kind: "modpack" } };
   if (instance.dto.status !== "broken") return null;
   const broken = brokenReasonOf(instance);
-  if (broken.kind === "unreadable") return { reason: brokenMessage(broken), unrepairable: { kind: "unreadable" } };
+  if (broken.kind === "unreadable") return { message: brokenMessage(broken), unrepairable: { kind: "unreadable" } };
   const marked = instance.dto.incomplete?.kind === "install" ? instance.dto.incomplete.spec : null;
   if (marked !== null) return null;
-  const reason = `${brokenMessage(broken)}，且未记录原先安装的内容`;
+  const message = `${brokenMessage(broken)}，且未记录原先安装的内容`;
   const renameTo = broken.kind === "missing_json" ? renamableMisnamed(instance) : null;
   return {
-    reason: renameTo === null ? reason : `${reason}。目录中有名为 ${renameTo}.json 的版本文件，将实例重命名为 ${renameTo} 后即可识别`,
+    message: renameTo === null ? message : `${message}。目录中有名为 ${renameTo}.json 的版本文件，将实例重命名为 ${renameTo} 后即可识别`,
     unrepairable: { kind: "no_record", rename_to: renameTo },
   };
 }
@@ -1592,10 +1606,10 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
   }
   try {
     const refusal = mockRepairRefusal(instance);
-    if (refusal !== null) throw new IpcError("instance_failed", `实例 ${id} 无法补全：${refusal.reason}`, { id, reason: refusal.reason });
+    if (refusal !== null) throw repairRefused(id, { reason: { kind: "unrepairable", unrepairable: refusal.unrepairable, broken_reason: instance.dto.broken_reason }, message: refusal.message });
     const marked = instance.dto.incomplete?.kind === "install" ? instance.dto.incomplete.spec : null;
     // 与后端一样：上次补全败在加载器自带的库上时，不带参数的补全也走重装，否则只会原样失败；装不回的照旧补全
-    const stuck = instance.dto.incomplete?.error?.code === "loader_library_missing" && typeof reinstallableMockLoader(instance.dto.loaders) !== "string";
+    const stuck = instance.dto.incomplete?.error?.code === "loader_library_missing" && !("reason" in reinstallableMockLoader(instance.dto.loaders));
     const spec = marked !== null ? marked : reinstallLoader || stuck ? mockLoaderReinstallSpec(instance) : null;
     const startedAt = Date.now();
     instance.dto.incomplete = spec

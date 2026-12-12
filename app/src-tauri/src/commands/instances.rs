@@ -15,7 +15,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use petalfall_core::folders::{same_path, validate_game_dir};
-use petalfall_core::instance_install::{SpecSource, UnknownLoader, UnrepairableKind};
+use petalfall_core::instance_install::{
+    LoaderRefusal, RepairRefusal, SpecSource, UnknownLoader, UnrepairableKind,
+};
 use petalfall_core::{
     is_safe_instance_id, BackupKind, BrokenReason, CoreError, CoverBackground, CoverImageSlot,
     DeletionPreview, Disposer, EventSink, FailureReason, FileFault, GameSessions, IncompleteKind,
@@ -678,9 +680,7 @@ pub(crate) fn instance_error(err: CoreError) -> CommandError {
             code::INSTANCE_HAS_DEPENDENTS,
             json!({ "id": id, "dependents": dependents }),
         ),
-        CoreError::Instance(
-            InstanceError::NotRepairable { id, reason } | InstanceError::Broken { id, reason },
-        ) => {
+        CoreError::Instance(InstanceError::Broken { id, reason }) => {
             let extra = json!({ "id": id, "reason": reason });
             let mut mapped = CommandError::from(err);
             merge_detail(&mut mapped, extra);
@@ -774,7 +774,7 @@ impl From<&BrokenReason> for BrokenReasonDto {
 }
 
 /// 补全为什么修不好一个 broken 实例。界面按种类分支，句子由它与 `broken_reason` 拼出；对它发起补全时报的
-/// `detail.reason` 是同一句的中文。
+/// `detail.reason` 带着同一个判定（[`RepairRefusalDto::Unrepairable`]）。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum UnrepairableDto {
@@ -813,6 +813,46 @@ impl From<UnrepairableKind> for UnrepairableDto {
                 }
             }
             UnrepairableKind::Modpack => Self::Modpack,
+        }
+    }
+}
+
+/// 补全或重新安装加载器为什么被拒（instance_failed 的 `detail.reason`）：种类加参数，句子由界面按语言写，中文原文在
+/// 错误的 `message` 里。`loader` 都是加载器显示名。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RepairRefusalDto {
+    /// 与实例列表的 `unrepairable`、`broken_reason` 同形状，句子也由两者拼出。
+    Unrepairable {
+        unrepairable: UnrepairableDto,
+        /// 判定只看未完成标记、用不上版本 JSON 时为 null。
+        broken_reason: Option<BrokenReasonDto>,
+    },
+    /// 装着外部安装器写进来的加载器，重新安装会把它丢掉。
+    ExternalLoader { loader: &'static str },
+    /// 一个加载器都没装。
+    NoLoader,
+    /// 读不出加载器的版本号。
+    LoaderVersion { loader: &'static str },
+    /// 读不出游戏版本号。
+    GameVersion,
+}
+
+impl From<&RepairRefusal> for RepairRefusalDto {
+    fn from(refusal: &RepairRefusal) -> Self {
+        match refusal {
+            RepairRefusal::Unrepairable { verdict, broken } => Self::Unrepairable {
+                unrepairable: verdict.kind.clone().into(),
+                broken_reason: broken.as_ref().map(BrokenReasonDto::from),
+            },
+            RepairRefusal::Loader(LoaderRefusal::External(kind)) => Self::ExternalLoader {
+                loader: kind.as_str(),
+            },
+            RepairRefusal::Loader(LoaderRefusal::NotInstalled) => Self::NoLoader,
+            RepairRefusal::Loader(LoaderRefusal::NoVersion(choice)) => Self::LoaderVersion {
+                loader: choice.display_name(),
+            },
+            RepairRefusal::GameVersion => Self::GameVersion,
         }
     }
 }
@@ -4846,7 +4886,7 @@ mod tests {
         );
         assert_eq!(
             err.detail.unwrap()["reason"],
-            json!("未安装加载器，无需重新安装")
+            json!({ "kind": "no_loader" })
         );
         assert!(!petalfall_core::MarkerStore::for_version_dir(&dir)
             .path()
@@ -6344,8 +6384,16 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.code, common::INSTANCE_FAILED);
         assert_eq!(
+            err.message,
+            "实例 空的 无法补全：缺少版本 JSON，且未记录原先安装的内容"
+        );
+        assert_eq!(
             err.detail.as_ref().unwrap()["reason"],
-            json!("缺少版本 JSON，且未记录原先安装的内容")
+            json!({
+                "kind": "unrepairable",
+                "unrepairable": { "kind": "no_record", "rename_to": null },
+                "broken_reason": { "kind": "missing_json" }
+            })
         );
     }
 
@@ -6455,10 +6503,15 @@ mod tests {
         let game_dir = current_game_dir(&env.facade).await;
         let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
         let tasks = TaskRegistry::default();
-        for (id, reason) in [
-            ("读不出", format!("无法读取版本 JSON：{message}")),
+        for (id, kind, reason) in [
+            (
+                "读不出",
+                "unreadable",
+                format!("无法读取版本 JSON：{message}"),
+            ),
             (
                 "导到一半",
+                "modpack",
                 "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入".to_owned(),
             ),
         ] {
@@ -6483,7 +6536,16 @@ mod tests {
                 assert_eq!(err.code, common::INSTANCE_FAILED, "{id} {task_id}: {err:?}");
                 let detail = err.detail.as_ref().unwrap();
                 assert_eq!(detail["id"], json!(id));
-                assert_eq!(detail["reason"], json!(reason), "{id} {task_id}");
+                assert_eq!(err.message, format!("实例 {id} 无法补全：{reason}"));
+                assert_eq!(
+                    (
+                        &detail["reason"]["kind"],
+                        &detail["reason"]["unrepairable"]["kind"],
+                        &detail["reason"]["broken_reason"]["kind"],
+                    ),
+                    (&json!("unrepairable"), &json!(kind), &json!("unreadable")),
+                    "{id} {task_id}"
+                );
             }
             assert!(
                 locks.acquire(id, InstanceActivity::Repairing).is_ok(),
