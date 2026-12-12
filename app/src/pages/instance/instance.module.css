@@ -140,13 +140,20 @@
   margin-right: var(--sk-space-12);
 }
 
+/* 至少留出眉题与两枚标签的宽度：启动胶囊写着失败、崩溃的原因时可以很宽，由胶囊让 */
 .heroText {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
   gap: var(--sk-space-6);
-  min-width: 0;
+  min-width: 220px;
   margin-right: var(--sk-space-12);
+}
+
+/* 胶囊自己不收缩：放不下时在这一行里收窄，里面的说明行省略，按钮照常 */
+.heroInner > .heroCapsule {
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .heroEyebrow {
@@ -293,11 +300,11 @@
   margin-top: var(--sk-space-14);
 }
 
-/* 实例信息里等加载的两格（Java、内存）：值落在加载层里的块上，KV 那一层的省略号管不到块里的文字，长值在这一层自己出省略号 */
+/* 实例信息里等加载的两格（Java、内存）：平时一行；Java 找不到、读取失败这些说明一行放不下，折行写全，不省略 */
 .kvLoaded {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-align: end;
+  white-space: normal;
 }
 
 /* 存档一个都没有时的占位：EmptyState compact 的几何（内边距、64 插画、标题一行、正文一行），读到后高度不变 */

@@ -229,6 +229,8 @@ export const OVERVIEW_COPY = {
   brokenTitle: "实例文件不完整，暂时无法启动",
   /** 后端说补全修不好：修复也起不来，不说暂时。 */
   unrepairableTitle: "实例文件不完整，无法通过补全修复",
+  /** 后端说的原因，带改名目标时是连着的几句：英文补上句末的句号。 */
+  unrepairableBody: (reason: string) => reason,
   /**
    * 版本 JSON 读不出来（被占用、没有权限）：文件可能完好，放开占用或修好权限后重新扫描就读得出来（带着未完成标记的再修复一次），
    * 所以说暂时，也不说文件不完整。

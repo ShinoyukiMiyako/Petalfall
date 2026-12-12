@@ -119,13 +119,16 @@ export function formatRelativeLabel(ts: number | null, now: number = Date.now())
 }
 
 const DATE_OPTIONS: Intl.DateTimeFormatOptions = { year: "numeric", month: "long", day: "numeric" };
+const SHORT_DATE_OPTIONS: Intl.DateTimeFormatOptions = { ...DATE_OPTIONS, month: "short" };
 
 // 跟界面文案语言而不跟系统的区域格式：中文界面里混进英文月份名比统一按文案语言写更难读。
 let dateFormat = new Intl.DateTimeFormat(activeLanguage(), DATE_OPTIONS);
+let shortDateFormat = new Intl.DateTimeFormat(activeLanguage(), SHORT_DATE_OPTIONS);
 
 /** 设定绝对日期所用的区域，传本次运行的界面语言（lib/i18n 的 activeLanguage），与 <html lang> 同一个来源。 */
 export function setDateLocale(locale: UiLanguage): void {
   dateFormat = new Intl.DateTimeFormat(locale, DATE_OPTIONS);
+  shortDateFormat = new Intl.DateTimeFormat(locale, SHORT_DATE_OPTIONS);
 }
 
 /** 绝对日期，按界面文案语言的区域格式：中文「2026年10月30日」（日期例外，不加空格），英文「October 30, 2026」。 */
@@ -137,6 +140,11 @@ export function formatDate(ts: number): string {
 export function formatIsoDate(raw: string): string | null {
   const ms = Date.parse(raw);
   return Number.isNaN(ms) ? null : formatDate(ms);
+}
+
+/** 窄处用的绝对日期：英文月份写缩写「Oct 30, 2026」，中文与 formatDate 相同。 */
+export function formatDateShort(ts: number): string {
+  return shortDateFormat.format(ts);
 }
 
 const pad2 = (n: number) => String(n).padStart(2, "0");

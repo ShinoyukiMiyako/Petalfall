@@ -234,9 +234,9 @@ export const SETTINGS_COPY = {
   followAuto: (summary: string) => `Automatic: ${summary}`,
   followFixed: "Fixed global value",
   globalSettings: "Global settings",
-  belowRecommended: (summary: string) => `${summary}. The current value is low`,
-  belowNeed: (mb: number) => `Estimated need: ${formatMemory(mb)}. The current value is still low`,
-  enough: (summary: string) => `${summary}. The current value is enough`,
+  belowRecommended: (summary: string) => `${summary}; the current value is low`,
+  belowNeed: (mb: number) => `Estimated need: ${formatMemory(mb)}; the current value is still low`,
+  enough: (summary: string) => `${summary}; the current value is enough`,
   memoryError: "Couldn't read this computer's memory information",
 
   javaTitle: "Java runtime",
@@ -271,7 +271,7 @@ export const SETTINGS_COPY = {
   javaRequiredError: "Couldn't read which Java this version requires",
 
   jvmTitle: "JVM arguments",
-  jvmSubtitle: `Added after ${APP_NAME_EN}'s default arguments. Changes are rarely needed`,
+  jvmSubtitle: `Added after ${APP_NAME_EN}'s default arguments; usually no changes needed`,
   unsaved: "Unsaved",
   jvmInput: "JVM arguments",
   jvmPlaceholder: "e.g. -XX:+UseG1GC -XX:MaxGCPauseMillis=50",

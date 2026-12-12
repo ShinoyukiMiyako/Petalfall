@@ -3,10 +3,11 @@
 import { LOADER_NAME } from "../../copy/common";
 import { SETTINGS_SECTION_LABEL } from "../../copy/common.en-US";
 import { cluePointer } from "../../copy/crash";
+import { sentence } from "../../copy/session";
 import { formatBytes, formatPlaytime } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
+import { APP_NAME_EN } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
-import { AFTER_LAUNCH, GENERAL_COPY } from "../settings/general-copy.en-US";
 import type * as zh from "./overview-copy.zh-CN";
 
 /** 数量加名词：只有 1 用单数，0 也用复数。 */
@@ -25,7 +26,7 @@ export const PAGE_COPY = {
 
 export const HERO_COPY = {
   eyebrowVanilla: "Vanilla instance",
-  eyebrowModded: "Custom modded instance",
+  eyebrowModded: "Modded instance",
   eyebrowModpack: (source) => `Modpack · ${source}`,
   modpackLocal: "Local file",
   played: (minutes) => `Played for ${formatPlaytime(minutes)}`,
@@ -148,7 +149,7 @@ export const MOVE_COPY = {
   free: "Free on the target drive",
   sameVolume: "Both game directories are on the same drive, so the instance and its world backups will be moved directly without taking up extra space.",
   crossVolume:
-    "The target is on another drive. The instance and its world backups will be copied there first. After every file is verified, the originals will be permanently deleted, not moved to the Recycle Bin.",
+    "The target is on another drive. After the files are copied and verified, the originals will be permanently deleted, not moved to the Recycle Bin.",
   notIsolated: "Version isolation is off for this instance. Its worlds, mods, and game settings are at the root of the original game directory, where other instances share them, and won't be moved with the instance.",
   missingInSource: (n) =>
     `The original game directory is also missing ${count(n, "shared file", "shared files")}. ${n === 1 ? "It" : "They"} will be downloaded the first time this instance is launched after the move.`,
@@ -219,6 +220,7 @@ export const EXPORT_COPY = {
 export const OVERVIEW_COPY = {
   brokenTitle: "Can't launch for now: this instance has incomplete files",
   unrepairableTitle: "This instance has incomplete files that can't be repaired by downloading",
+  unrepairableBody: (reason) => sentence(reason),
   unreadableTitle: "Can't launch for now: the version JSON couldn't be read",
   unreadableBody: (reason, hint) => `${reason} ${hint}`,
   repair: "Repair instance",
@@ -299,20 +301,20 @@ export const OVERVIEW_COPY = {
   kvCreated: "Created",
   createdUnknown: "Not recorded by the file system",
   javaAutoFound: (major) => `Automatic · Java ${major}`,
-  javaAutoDownload: "Automatic · downloads at launch",
-  javaAutoNoDownload: "Automatic · not installed, automatic downloads are off",
+  javaAutoDownload: "Downloads at launch",
+  javaAutoNoDownload: "Not installed · automatic downloads are off",
   javaPinned: (major) => `Java ${major}`,
   javaPinnedMissing: "The selected Java is no longer on this computer",
   javaGlobalPinned: (major) => `Default · Java ${major}`,
   javaGlobalMissing: "The default Java set in Settings is no longer on this computer",
-  javaRequired: (major) => ` · requires ${major}`,
+  javaRequired: (major) => ` · needs ${major}`,
   memoryFollow: " · global setting",
 
   modsTitle: "Mods",
   modsPartial: (total, shown) => `${count(total, "mod", "mods")} · ${shown} shown here`,
   modsCount: (total) => count(total, "mod", "mods"),
   manage: "Manage",
-  vanillaPeek: "Vanilla instances don't load mods. To use mods such as Sodium or JEI, create a Fabric or NeoForge instance.",
+  vanillaPeek: "Vanilla doesn't load mods. To use them, create a Fabric or NeoForge instance.",
   newInstance: "New instance",
   noModsPeek: "No mods installed yet.",
   findMods: "Find mods in Discover",
@@ -327,7 +329,7 @@ export const OVERVIEW_COPY = {
   packsTitle: "Resource and shader packs",
   findPacks: "Find resource and shader packs in Discover",
   noShader: "No shader pack enabled",
-  shaderSub: "Shader pack · requires Iris or OptiFine",
+  shaderSub: "Shader pack · needs Iris or OptiFine",
   shaderVanilla: "Vanilla can't load shader packs",
   shaderHint: "Shader packs can be installed from Discover",
   shaderActive: "Enabled",
@@ -335,7 +337,7 @@ export const OVERVIEW_COPY = {
   vanillaTextures: "Using vanilla textures",
   packOrder: (order) => `Resource pack · load order ${order}`,
   packInactive: "Resource pack · not enabled",
-  packsFoot: (loader: LoaderKind, mc) => `Filter by version in Discover to find packs for ${LOADER_NAME[loader]} ${mc}.`,
+  packsFoot: (loader: LoaderKind, mc) => `Find packs for ${LOADER_NAME[loader]} ${mc} in Discover.`,
   packsError: "Couldn't read resource and shader packs",
 } satisfies Copy<typeof zh.OVERVIEW_COPY>;
 
@@ -372,7 +374,7 @@ export const WORLD_BACKUP_COPY = {
   modalSubtitle: (n, bytes) => `${count(n, "backup", "backups")} · ${formatBytes(bytes)} in total`,
   modalSubtitleEmpty: "No backups yet",
   sharedSuffix: " · Shared by all instances that use the same worlds",
-  kindLabel: { auto: "Automatic", manual: "Manual" },
+  kindLabel: { auto: "Auto", manual: "Manual" },
   dateTime: (date, time) => `${date} at ${time}`,
   moment: (absolute, relative) => `${absolute} · ${relative}`,
   formerName: (levelName) => `Named “${levelName}” at the time`,
@@ -382,7 +384,7 @@ export const WORLD_BACKUP_COPY = {
   removeLabel: (moment) => `Delete the backup from ${moment}`,
   autoOnNote: (keep) => `Worlds you've played are backed up automatically after the game exits. Each world keeps up to ${count(keep, "automatic backup", "automatic backups")}.`,
   autoOffNote: `Automatic backups are off. You can turn them on in Settings > ${SETTINGS_SECTION_LABEL.game}.`,
-  autoSkippedNote: `“${GENERAL_COPY.afterLaunch}” is set to “${AFTER_LAUNCH.close.label}”, so worlds won't be backed up automatically when the game exits. You can change this in Settings > ${SETTINGS_SECTION_LABEL.general}.`,
+  autoSkippedNote: `${APP_NAME_EN} closes after the game starts, so worlds aren't backed up automatically. Change this in Settings > ${SETTINGS_SECTION_LABEL.general}.`,
   goSettings: "Open Settings",
   openFolder: "Open backup folder",
   noFolderYet: "No backups yet, so the backup folder hasn't been created",
