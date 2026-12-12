@@ -21,7 +21,8 @@ export const IMPORT_LAUNCHER_COPY = {
   instancesLabel: (launcher: string) => `Instances in ${launcher}`,
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "Some components skipped",
-  broken: (reason: string) => `Couldn't read: ${reason}`,
+  /** 原因自己就是完整的一句（Couldn't parse …），不再加前缀。 */
+  broken: (reason: string) => reason,
 
   name: "Name",
   files: (files: number, bytes: number) => `${files === 1 ? "1 file" : `${formatCount(files)} files`} (${formatBytes(bytes)}) will be copied`,
@@ -35,7 +36,7 @@ export const IMPORT_LAUNCHER_COPY = {
   ignoredLine: (key: string, reason: string) => `${key}: ${reason}`,
   unsupported: "These components won't be imported",
   unsupportedList: (names: readonly string[]) => names.join(", "),
-  keepSource: "The instance's files will be copied. The original instance in the other launcher will stay as it is.",
+  keepSource: "The files are copied. The original instance in the other launcher stays as it is.",
   previewFailed: "Couldn't read this instance",
 
   memory: (mb: number) => formatMemory(mb),

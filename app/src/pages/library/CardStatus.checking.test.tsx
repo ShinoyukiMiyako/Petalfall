@@ -85,13 +85,14 @@ describe("卡片底栏：启动前检查与入口提示", () => {
     if (face === null) throw new Error("缺少 checking 面");
     const status = face.querySelector<HTMLElement>('[role="status"]');
     if (status === null) throw new Error("缺少检查状态节点");
-    expect(status.textContent).toBe(PACK_CHECK_COPY.shortStatus);
+    expect(status.textContent).toBe("检查中");
     expect(status.getAttribute("title")).toBe(PACK_CHECK_COPY.checking);
 
-    const skipButton = [...face.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === PACK_CHECK_COPY.skip);
+    const skipButton = face.querySelector<HTMLButtonElement>(`button[aria-label="${PACK_CHECK_COPY.skip}"]`);
     const cancelButton = face.querySelector<HTMLButtonElement>(`button[aria-label="${PACK_CHECK_COPY.cancel}"]`);
-    if (skipButton === undefined || cancelButton === null) throw new Error("缺少跳过检查或取消按钮");
+    if (skipButton === null || cancelButton === null) throw new Error("缺少跳过检查或取消按钮");
 
+    expect(skipButton.textContent).toBe("跳过");
     act(() => skipButton.click());
     expect(skipCheck).toHaveBeenCalledTimes(1);
     expect(cancelCheck).not.toHaveBeenCalled();

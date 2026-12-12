@@ -12,7 +12,7 @@ const instances = (count: number) => (count === 1 ? "1 instance" : `${count} ins
 
 export const LIBRARY_COPY = {
   subtitle: (count: number, pinned: number, minutes: number | null) =>
-    `${instances(count)} · ${pinned} pinned to sidebar · ${minutes === null ? "total playtime unavailable" : `${formatPlaytime(minutes)} played`}`,
+    `${instances(count)} · ${pinned} pinned · ${minutes === null ? "total playtime unavailable" : `${formatPlaytime(minutes)} played`}`,
   subtitleEmpty: "No instances yet",
   importModpack: "Import modpack",
   importLauncher: "Import from launcher",
@@ -20,7 +20,7 @@ export const LIBRARY_COPY = {
 
   filterLabel: "Filter by loader",
   filterAll: "All",
-  searchPlaceholder: "Search instances or modpacks",
+  searchPlaceholder: "Search instances",
   sortLabel: "Sort by",
   sort: { recent: "Last played", name: "Name", playtime: "Playtime" },
   directoryLabel: "Game directory",
@@ -68,6 +68,18 @@ export const LIBRARY_COPY = {
     crash: "Crash diagnosis",
     crashActive: "Crashed last time",
     remove: "Delete instance",
+  },
+
+  card: {
+    checking: "Checking",
+    skipCheck: "Skip",
+    stop: "Stop",
+    crashed: "Crashed",
+    failed: "Failed",
+    defaultJava: "Set to automatic",
+    playOffline: "Play offline",
+    openDirectory: "Open directory",
+    reimport: "Reimport",
   },
 
   createTileTitle: "New instance",

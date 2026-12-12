@@ -77,6 +77,19 @@ export const LIBRARY_COPY = {
     remove: "删除实例",
   },
 
+  // 卡片底栏最窄约 173 px，还要放得下按钮：状态与按钮都用短写法，全称留给读屏名与悬停提示
+  card: {
+    checking: "检查中",
+    skipCheck: "跳过",
+    stop: "结束",
+    crashed: "游戏已崩溃",
+    failed: "启动失败",
+    defaultJava: "改回自动",
+    playOffline: "离线进单人",
+    openDirectory: "打开游戏目录",
+    reimport: "重新导入",
+  },
+
   createTileTitle: "新建实例",
   createTileBody: "选择版本、加载器与封面，新实例将自动固定到侧栏",
 

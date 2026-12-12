@@ -581,11 +581,11 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
               {row.population.kind === "online" && (
                 <span className={s.serverOnline}>
                   <span className={s.onlineDot} aria-hidden="true" />
-                  {HOME_COPY.online(row.population.online, row.population.max)}
+                  <span className={s.ellipsis}>{HOME_COPY.online(row.population.online, row.population.max)}</span>
                 </span>
               )}
               {row.population.kind === "last-seen" && (
-                <span className={s.serverOnline}>{HOME_COPY.lastOnline(formatRelative(row.population.at, now), row.population.online)}</span>
+                <span className={s.serverLastSeen}>{HOME_COPY.lastOnline(formatRelative(row.population.at, now), row.population.online)}</span>
               )}
             </>
           )}

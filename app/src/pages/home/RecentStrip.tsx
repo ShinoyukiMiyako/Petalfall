@@ -12,7 +12,7 @@ import { Icon } from "../../art/Icon";
 import { LAUNCH_COPY, LOADER_NAME, PHASE_LABEL, STOPPED_LABEL, AVATAR_LINE } from "../../copy/flows";
 import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
-import { formatRelative, percent } from "../../domain/format";
+import { formatRelativeLabel, percent } from "../../domain/format";
 import { useCoverBackdrop, useInstanceCover } from "../../launch/cover";
 import { InstanceAvatar } from "../../launch/InstanceAvatar";
 import { brokenAction, launchView } from "../../launch/launchView";
@@ -165,7 +165,7 @@ function RecentCard({ inst }: { inst: InstanceSummary }) {
             {PACK_CHECK_COPY.checking}
           </span>
         ) : (
-          <span className={s.recentMeta}>{HOME_COPY.recentMeta(formatRelative(inst.lastPlayedAt, now), LOADER_NAME[inst.loader])}</span>
+          <span className={s.recentMeta}>{HOME_COPY.recentMeta(formatRelativeLabel(inst.lastPlayedAt, now), LOADER_NAME[inst.loader])}</span>
         )}
         {!checking && hint !== null && (
           <span className={s.recentMeta} title={hint} aria-label={HOME_COPY.packHint(PACK_CHECK_COPY.hintLabel, hint)}>
