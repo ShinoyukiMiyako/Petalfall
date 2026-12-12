@@ -16,14 +16,14 @@ export const saveFailed = (name: string) => `Couldn't save “${name}”`;
 export const SECTION_HINT = {
   general: "Launch and language",
   download: "Sources, speed, proxy",
-  java: "Runtimes and selection",
+  java: "Runtimes, auto-select",
   game: "Memory, isolation, folders",
   appearance: "Theme, color, petals, motion",
   plugins: "Plugins, developer mode",
 } satisfies Copy<typeof zh.SECTION_HINT>;
 
 export const aboutHint = (version: string) => `Version ${version}`;
-export const aboutUpdateHint = (version: string) => `Update ${version}`;
+export const aboutUpdateHint = (version: string) => `${version} available`;
 export const aboutSwitchHint = (target: UpdateInfo["channel"]) => `Ready to switch to ${updateChannelLabel(target)}`;
 export const UPDATE_DOT_LABEL = "Update available";
 export const aboutNavLabel = (section: string, dot: string) => `${section}, ${dot}`;
@@ -45,7 +45,7 @@ export const GENERAL_COPY = {
     "Before launch, instances with no language set get the Windows display language. This also replaces the default English that comes with imported modpacks. A language already chosen in the game isn't changed",
   skipAccessibilityOnboarding: "Skip the first-run accessibility screen",
   skipAccessibilityOnboardingDesc:
-    "Minecraft's narrator and accessibility prompt isn't shown the first time an instance is launched. This only affects directories where the game has never been launched, and instances without isolation share one directory. Turn this off if you need the narrator",
+    "Minecraft's narrator and accessibility prompt isn't shown the first time an instance is launched. This only affects directories where the game has never been launched. Instances that aren't isolated share one directory. Turn this off if you need the narrator",
   advancedTitle: "Advanced",
   clientId: "Microsoft sign-in client_id",
   clientIdDesc: "The client_id of a custom Azure app, used for signing in with Microsoft. For security, the saved value isn't shown",
@@ -98,9 +98,9 @@ export const DOWNLOAD_COPY = {
   viewTasks: "View tasks",
   curseforgeTitle: "CurseForge",
   restricted: "Download restricted CurseForge files automatically",
-  restrictedDesc: `Some authors don't allow launchers to download their files. When this is on, ${APP_NAME_EN} works out the address from the file ID and downloads directly. If a file still can't be downloaded, please get it from the CurseForge website.`,
+  restrictedDesc: `Some authors don't allow launchers to download their files. When this is on, ${APP_NAME_EN} downloads these files directly, using URLs built from their file IDs. If a file still can't be downloaded, please download it manually from the CurseForge website.`,
   watchDownloads: "Detect CurseForge files in the Downloads folder",
-  watchDownloadsDesc: `When this is on, ${APP_NAME_EN} checks the system's Downloads folder regularly while the “Files to download manually” list is open. Only files whose name is on the list and whose hash matches are picked up, and the original files aren't changed.`,
+  watchDownloadsDesc: `When this is on, ${APP_NAME_EN} checks the system's Downloads folder regularly while the “Files to download manually” list is open. Only files whose names are on the list and whose hashes match are detected, and the original files aren't changed.`,
 } satisfies Copy<typeof zh.DOWNLOAD_COPY>;
 
 export const SOURCE_TEXT = {
@@ -138,7 +138,7 @@ export const PROXY_HOST_ERROR = {
   path: "Enter only the host, without /, ?, # or anything after them",
   credentials: "Proxies that need a username and password aren't supported",
   with_port: "Enter the port in the box on the right",
-  malformed: "Invalid host. An IPv6 address can be in square brackets",
+  malformed: "Invalid host. IPv6 addresses can be enclosed in square brackets",
   too_long: "The host name is too long",
 } satisfies Copy<typeof zh.PROXY_HOST_ERROR>;
 
@@ -163,8 +163,8 @@ export const APPEARANCE_COPY = {
   panoramaMissing: "No game version on this computer has the cherry grove panorama. Install any 1.20.x version to turn this on",
   reduceMotion: "Reduce motion",
   reduceMotionDesc:
-    "Petals stop falling, and all movement and scaling stops, such as card parallax and buttons shrinking when pressed. Page changes only fade in. If the system is set to reduce motion, this applies whatever you choose here.",
-  systemReduced: "On in the system",
+    "Petals stop falling, and all movement and scaling stops, such as card parallax and buttons shrinking when pressed. Page changes only fade in. If Windows is set to reduce motion, this applies whatever you choose here.",
+  systemReduced: "On in Windows",
   performanceMode: "Performance mode",
   performanceModeDesc: "Reduces motion and turns off shadows and transparency on cards and popups",
   performanceModeOn: "Performance mode is on",
@@ -235,17 +235,17 @@ export const ABOUT_COPY = {
   licenseTextLoading: "Reading the full license…",
   licenseTextFailed: "Couldn't read the full license",
   additionalTerms: "Additional terms",
-  additionalTermsDesc: "Additional terms under section 7 of the AGPL: keep the attribution, give modified versions a different name and icon, and no trademark rights are granted",
-  additionalTermsSubtitle: "Chinese text prevails, English included",
+  additionalTermsDesc: "Additional terms under section 7 of the AGPL: attribution must be kept, modified versions must use a different name and icon, and no trademark rights are granted",
+  additionalTermsSubtitle: "The Chinese text prevails; an English version is included",
   additionalTermsLoading: "Reading the additional terms…",
   additionalTermsFailed: "Couldn't read the additional terms",
   assetLicense: "Asset license",
   assetLicenseDesc: `Which art and brand assets are licensed under ${ASSET_LICENSE}, and how to credit them`,
-  assetLicenseSubtitle: "Chinese text prevails, English included",
+  assetLicenseSubtitle: "The Chinese text prevails; an English version is included",
   assetLicenseLoading: "Reading the asset license…",
   assetLicenseFailed: "Couldn't read the asset license",
   feedback: "Report a problem",
-  feedbackDesc: "Submit problems or suggestions on the repository's Issues page. Opens in the system browser",
+  feedbackDesc: "Report problems or make suggestions on the repository's Issues page. Opens in the system browser",
   feedbackFailed: "Couldn't open the Issues page",
   // 版权符号写成转义：它在 Unicode 里属于 Extended_Pictographic，令牌守卫的 Emoji 规则按码位判断会把它算进去
   copyright: `Copyright \u00A9 ${FIRST_RELEASE_YEAR} ${COPYRIGHT_HOLDER}`,

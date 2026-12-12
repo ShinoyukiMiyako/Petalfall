@@ -11,14 +11,14 @@ const versions = (n: number) => (n === 1 ? "1 version" : `${n} versions`);
 // ---------------------------------------------------------------- Java
 
 const majorsAfter = (majors: readonly number[]) => (majors.length === 0 ? "" : ` (${majors.map((m) => `Java ${m}`).join(", ")})`);
-const listFormat = new Intl.ListFormat("en-US", { type: "conjunction" });
+const listFormat = new Intl.ListFormat("en-GB", { type: "conjunction" });
 
 export const JAVA_COPY = {
   title: "Java runtimes",
-  subtitle: "These rules apply to instances set to choose Java automatically. You can still choose a specific Java for each instance",
+  subtitle: "These rules apply to instances whose Java is set to “Automatic”. You can still choose a specific Java for each instance",
   rescan: "Rescan",
   autoDownload: "Download Java automatically",
-  autoDownloadDesc: "If no matching runtime is found at launch, download the right version automatically",
+  autoDownloadDesc: "Downloads the right version automatically if no matching runtime is found at launch",
   defaultJava: "Default Java",
   auto: "Automatic",
   recommended: "Recommended",
@@ -33,13 +33,13 @@ export const JAVA_COPY = {
   noUsers: "No instances need this version",
   pinnedNote:
     "While the default is fixed to a single Java, instances that need a different major version (for example, 1.12.2 needs Java 8 and 1.21 needs Java 21) will fail to launch unless you choose a Java in their settings.",
-  pinnedMissing: "Default Java not found. Instances that use the global setting will fail to launch",
+  pinnedMissing: "Default Java not found, so instances that use the global setting will fail to launch",
   useAuto: "Switch to automatic",
   pickAgain: "Choose again",
   majorList: (majors: readonly number[]) => listFormat.format(majors.map((m) => `Java ${m}`)),
-  missingAuto: (list: string) => `Missing ${list}. Automatic download starts when an affected instance is first launched.`,
-  missingManual: (list: string) => `Missing ${list}. Affected instances will fail to launch. Download what's missing below, or turn on “Download Java automatically”.`,
-  missingPinned: (list: string) => `Missing ${list}. Java isn't downloaded automatically while the default is fixed. Download what's missing below, then choose it in the instance's settings.`,
+  missingAuto: (list: string) => `Missing ${list}. The download starts automatically the first time an affected instance is launched.`,
+  missingManual: (list: string) => `Missing ${list}. Affected instances will fail to launch. Download manually below, or turn on “Download Java automatically”.`,
+  missingPinned: (list: string) => `Missing ${list}. Java isn't downloaded automatically while the default is fixed. Download manually below, then choose a Java in the instance's settings.`,
   bits32Note: "32-bit Java can use only about 1.5 GB of memory, so instances with mods can easily run out.",
   scanDone: (n: number) => `Scan finished: ${n} Java ${n === 1 ? "runtime" : "runtimes"} found`,
   scanDiff: (added: number, removed: number) => `${added} new, ${removed} no longer found`,
@@ -50,7 +50,7 @@ export const JAVA_COPY = {
   downloadTitle: "Download a runtime",
   downloadMajor: "Major version to download",
   download: "Download",
-  scanPending: "Scanning this computer for Java. Missing versions will be known once the scan finishes",
+  scanPending: "Scanning this computer for Java. Missing versions are known only after the scan finishes",
   managedInstalled: (major: number) => `Managed Java ${major} is already installed`,
   majorUsers: (n: number) => `Needed by ${instances(n)}`,
   noMajors: "No instances need a Java download yet. Once you create instances, the major versions they need will be listed here.",
@@ -61,15 +61,15 @@ export const JAVA_COPY = {
   addFailed: "Couldn't add Java",
   pickFailed: "Couldn't open the file picker",
   incomplete: "Incomplete",
-  missingFiles: (files: readonly string[]) => `Missing ${files.join(", ")}. Automatic selection skips this runtime`,
+  missingFiles: (files: readonly string[]) => `Missing ${files.join(", ")}, so automatic selection skips this runtime`,
   manualTitle: "Manually added Java",
-  manualDesc: "Removing an entry only deletes the record. Files on disk aren't affected",
+  manualDesc: "Removing an entry only deletes the record and doesn't affect files on disk",
   manualDetail: (major: number, vendor: string, version: string) => `Java ${major} · ${vendor} ${version}`,
   unrecognized: "Not recognized",
-  unrecognizedDesc: "No Java was recognized at this location. The file may have been moved",
+  unrecognizedDesc: "Java can't be recognized at this location right now. The files may have been moved",
   remove: "Remove",
   removed: "Manually added Java removed",
-  defaultReset: "The default Java is automatic again",
+  defaultReset: "Default Java set back to automatic",
   removeFailed: "Couldn't remove Java",
 } satisfies Copy<typeof zh.JAVA_COPY>;
 
@@ -77,7 +77,7 @@ export const GPU_COPY = {
   title: "Graphics card",
   subtitle: `The graphics card used by games launched from ${APP_NAME_EN}`,
   toggle: "Use the dedicated graphics card for games",
-  descSwitchable: (name: string) => `Before each launch, sets the Java being used to “High performance” in Windows graphics settings. The game will run on ${name}`,
+  descSwitchable: (name: string) => `Before each launch, sets the Java being used to “High performance” in Windows graphics settings, so the game runs on ${name}`,
   descSingle: "Only one graphics card was found on this computer, so turning this on won't change the card used",
   descLoading: "Reading graphics card information…",
   descGeneric: "Before each launch, sets the Java being used to “High performance” in Windows graphics settings",
@@ -94,7 +94,7 @@ export const MEMORY_COPY = {
   title: "Memory",
   subtitle: (total: string) => `This computer has ${total}. The value here is the default for all instances`,
   auto: "Allocate automatically",
-  autoDesc: (current: string) => `Estimated from each instance's mod count and the modpack's recommended value. ${current}`,
+  autoDesc: (current: string) => `Estimated from each instance's mod count and the amount its modpack recommends. ${current}`,
   currentInstance: (name: string, summary: string) => `Current instance “${name}”: ${summary}`,
   noInstance: (recommended: string) => `No current instance, so this is estimated for Vanilla: ${recommended} recommended`,
   max: "Maximum memory",
@@ -118,19 +118,19 @@ export const ISOLATION_LEVEL = {
     desc: "All instances share one directory, so mods and config files may interfere with each other (instances with content in mods or saves are still stored separately)",
   },
   mod_loaders_only: { label: "Modded only", desc: "Each instance with a loader has its own directory. Vanilla instances share one" },
-  non_release_only: { label: "Non-release only", desc: "Each snapshot or old alpha and beta version has its own directory. Release versions share one" },
+  non_release_only: { label: "Non-release only", desc: "Snapshots and old alpha and beta versions each have their own directory. Release versions share one" },
   mod_loaders_and_non_release: {
     label: "Modded and non-release",
-    desc: "Each snapshot or instance with a loader has its own worlds, config files and resource packs. Vanilla release versions share one directory",
+    desc: "Snapshots and instances with a loader each keep their own worlds, config files and resource packs. Vanilla release versions share one set",
   },
-  all: { label: "Full isolation", desc: "Each instance uses its own .minecraft. Instances never affect each other, but this takes the most space" },
+  all: { label: "Full isolation", desc: "Each instance uses its own .minecraft. Instances never affect each other, but this takes up the most space" },
 } satisfies Copy<typeof zh.ISOLATION_LEVEL>;
 
 export const NEW_INSTANCE_COPY = {
   title: "New instances",
   template: "Use default settings",
   templateDesc:
-    "When you create an instance or import a modpack, the default settings saved in instance settings (key binds, render distance and server list) are added to the new instance. Files already in the instance stay unchanged. When this is off, default settings are never applied, but the saved ones are kept.",
+    "When you create an instance or import a modpack, the default settings saved from an instance's settings (key binds, render distance and server list) are added to the new instance. Files already in the instance stay unchanged. When this is off, default settings are never applied, but the saved ones are kept.",
 } satisfies Copy<typeof zh.NEW_INSTANCE_COPY>;
 
 export const GAME_DIR_COPY = {
@@ -143,7 +143,7 @@ export const GAME_DIR_COPY = {
   othersDesc: "You can keep several .minecraft folders. After you switch, the Library shows the instances in that folder. Removing one only deletes the record and leaves the files on disk unchanged",
   rediscover: "Search again",
   unavailable: "Unavailable",
-  unavailableTip: "This location can't be accessed right now. The record is kept",
+  unavailableTip: "This location can't be accessed right now, but its record is kept",
   switch: "Switch",
   remove: "Remove",
   discoveredTitle: "Folders found but not added",
@@ -160,7 +160,7 @@ export const WORLD_BACKUP_COPY = {
   title: "World backups",
   subtitle: "Worlds you played are backed up automatically after the game exits. Backups are stored in the game directory and are kept when you delete an instance",
   auto: "Automatic backups",
-  autoDesc: "After the game exits, back up each world played in that session",
+  autoDesc: "Backs up each world played in the session after the game exits",
   keep: "Keep per world",
   keepDesc: "Only automatic backups are cleaned up. Manual backups are always kept",
   keepOption: (n: number) => (n === 1 ? "1 backup" : `${n} backups`),
@@ -173,7 +173,7 @@ export const WORLD_BACKUP_COPY = {
 // ---------------------------------------------------------------- 依赖版本
 
 export const HIDDEN_VERSIONS_TEXT = {
-  title: "Dependency versions",
+  title: "Base versions",
   subtitle: "Vanilla and loader versions that aren't shown in the Library, mostly installed by modpack imports",
   summary: (count: number, bytes: number) => `${versions(count)}, ${formatBytes(bytes)} in total`,
   summaryWithUnused: (count: number, bytes: number, unused: number, unusedBytes: number) =>
@@ -181,7 +181,7 @@ export const HIDDEN_VERSIONS_TEXT = {
   sizeNote: "Sizes cover version folders only, not shared libraries and assets",
   clean: "Clean up",
   nothingToClean: "No versions to clean up",
-  emptyTitle: "No dependency versions",
+  emptyTitle: "No base versions",
   emptyBody: "Vanilla and loader versions installed by modpack imports will be listed here",
   broken: "Incomplete files",
   busy: "In use",
@@ -190,14 +190,14 @@ export const HIDDEN_VERSIONS_TEXT = {
   usedByTwo: (first: string, second: string) => `Used by “${first}” and “${second}”`,
   usedByMany: (first: string, second: string, total: number) => `Used by “${first}”, “${second}” and ${total - 2} more`,
   inheritedOnly: "Other versions inherit from this one",
-  readFailed: "Couldn't read dependency versions",
-  confirmTitle: "Clean up dependency versions?",
+  readFailed: "Couldn't read the base versions",
+  confirmTitle: "Clean up base versions?",
   confirmLead: (count: number, bytes: number) =>
     count === 1 ? `This version folder (${formatBytes(bytes)}) will be moved to the Recycle Bin:` : `These ${count} version folders (${formatBytes(bytes)} in total) will be moved to the Recycle Bin:`,
-  confirmTail: "You can restore them from the Recycle Bin. If you import a modpack that uses these versions, they will be downloaded again.",
+  confirmTail: "Folders can be restored from the Recycle Bin if needed. Importing a modpack that uses these versions will download them again.",
   confirmLabel: (count: number) => `Clean up ${versions(count)}`,
   cleanFailed: (id: string) => `Couldn't clean up “${id}”`,
-  cleaned: (count: number) => `${count} dependency ${count === 1 ? "version" : "versions"} cleaned up`,
+  cleaned: (count: number) => `${count} base ${count === 1 ? "version" : "versions"} cleaned up`,
   cleanedBody: (bytes: number) => `${formatBytes(bytes)} moved to the Recycle Bin`,
 } satisfies Copy<typeof zh.HIDDEN_VERSIONS_TEXT>;
 
