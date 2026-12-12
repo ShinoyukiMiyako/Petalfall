@@ -9,7 +9,8 @@
 //!   的地址。这里只管下一次连接去哪，重试与换源仍由调用方做。
 //! - 公共 DNS 给的地址也连不上，撤回到系统 DNS，[`HOLD`] 之内不再为它查。
 //!
-//! 同一批并发连接里偶尔断一条是线路抖动，不是地址不对：一路上 [`HOLD`] 之内连成过，就不因为个别失败换走。
+//! 同一批并发连接里偶尔断一条是线路抖动，不是地址不对：一路上 [`HOLD`] 之内连成过，就不因为个别失败换走；断的那条先出
+//! 结果、已经换走了的，等同一批里有连成的再换回来。
 //!
 //! 主机名从解析器这一侧拿（[`FallbackResolver`]），建连成没成从连接器外层看（[`ConnectLayer`]）：reqwest 交给外层的
 //! 请求类型读不到主机名。两头靠任务局部的 [`Attempt`] 对上：reqwest 在建连的同一个 future 里调用解析器。
@@ -144,39 +145,48 @@ impl DnsFallback {
         attempt: Option<Arc<Attempt>>,
     ) -> std::io::Result<Vec<SocketAddr>> {
         let host = host_key(&name);
-        let note = |source, addrs: Vec<IpAddr>| {
+        let note = |source, addrs: Vec<IpAddr>, since| {
             if let Some(attempt) = &attempt {
                 attempt.note(Lookup {
                     host: host.clone(),
                     source,
                     addrs,
+                    since,
                 });
             }
         };
-        let (switch, system_error) = match self.route(&host, Instant::now()) {
-            Route::Public { switch, .. } => (switch, None),
+        let started = attempt
+            .as_ref()
+            .map_or_else(Instant::now, |attempt| attempt.started);
+        let (switch, system_error, mut since) = match self.route(&host, Instant::now()) {
+            Route::Public { switch, .. } => (switch, None, started),
             Route::Paused { .. } => return (self.0.system)(name).await,
             Route::System => {
-                note(Source::System, Vec::new());
+                note(Source::System, Vec::new(), started);
                 let error = match (self.0.system)(name.clone()).await {
                     Ok(addrs) if !addrs.is_empty() => {
-                        note(Source::System, addrs.iter().map(SocketAddr::ip).collect());
+                        let ips = addrs.iter().map(SocketAddr::ip).collect();
+                        note(Source::System, ips, started);
                         return Ok(addrs);
                     }
                     Ok(_) => std::io::Error::other("系统 DNS 没有给出地址"),
                     Err(err) => err,
                 };
                 match self.system_lookup_failed(&host, error_with_causes(&error)) {
-                    Some(switch) => (switch, Some(error)),
+                    Some(switch) => (switch, Some(error), Instant::now()),
                     None => return Err(error),
                 }
             }
         };
-        note(Source::Public, Vec::new());
+        note(Source::Public(Arc::clone(&switch)), Vec::new(), since);
+        let answered = switch.answer.initialized();
         if let Some(mut addrs) = self.public_addrs(&host, &switch).await {
+            if !answered {
+                since = Instant::now();
+            }
             // 应答只查一次、反复用，每次打乱顺序：照原样用的话，全部连接都压在排第一的节点上。
             fastrand::shuffle(&mut addrs);
-            note(Source::Public, addrs.clone());
+            note(Source::Public(Arc::clone(&switch)), addrs.clone(), since);
             return Ok(addrs.into_iter().map(|ip| SocketAddr::new(ip, 0)).collect());
         }
         // 公共 DNS 查不到，这个主机已经撤回到系统 DNS。这一次的成败不再说明什么。
@@ -247,12 +257,33 @@ impl DnsFallback {
         *state_of(&mut self.hosts(), host, now) = HostState::paused(now + duration);
     }
 
-    fn connected(&self, lookup: &Lookup, now: Instant) {
+    /// 一条连接连成了。同一批里断掉的往往比连成的先出结果，主机可能已经因此换走，这时换回连成的这一路。
+    fn connected(&self, lookup: Lookup, now: Instant) {
         let mut hosts = self.hosts();
         let state = state_of(&mut hosts, &lookup.host, now);
-        if state.route.hands_out(lookup.source) {
-            state.connected_at = Some(now);
+        if !state.route.hands_out(&lookup.source) {
+            match (lookup.source, &state.route) {
+                // 公共 DNS 的地址已经连成过就不换回去：系统 DNS 的地址拖到这时才连成，不比它好。
+                (Source::System, Route::Public { .. }) if state.connected_at.is_none() => {
+                    tracing::info!(
+                        host = %lookup.host,
+                        system = ?lookup.addrs,
+                        "系统 DNS 的地址也有连成的，改回系统 DNS"
+                    );
+                    *state = HostState::default();
+                }
+                (Source::Public(switch), Route::Paused { .. }) => {
+                    tracing::info!(
+                        host = %lookup.host,
+                        public = ?lookup.addrs,
+                        "公共 DNS 的地址也有连成的，继续用公共 DNS"
+                    );
+                    *state = HostState::public(switch, now);
+                }
+                _ => return,
+            }
         }
+        state.connected_at = Some(now);
     }
 
     fn connect_failed(&self, lookup: Lookup, reason: String, now: Instant) {
@@ -262,7 +293,7 @@ impl DnsFallback {
             .connected_at
             .is_some_and(|at| now.saturating_duration_since(at) < HOLD);
         // 同时在建的别的连接可能已经让这个主机换了一路，迟到的失败说的是上一路，不再作数。
-        if works || !state.route.hands_out(lookup.source) {
+        if works || !state.route.hands_out(&lookup.source) {
             return;
         }
         match &state.route {
@@ -355,11 +386,11 @@ enum Route {
 }
 
 impl Route {
-    /// 现在这一路给出的地址是不是 `source` 那一边的。[`Route::Paused`] 期间的成败都不记。
-    fn hands_out(&self, source: Source) -> bool {
+    /// 现在这一路给出的地址是不是 `source` 那一边的。[`Route::Paused`] 期间系统 DNS 那边的成败都不记。
+    fn hands_out(&self, source: &Source) -> bool {
         matches!(
             (self, source),
-            (Route::System, Source::System) | (Route::Public { .. }, Source::Public)
+            (Route::System, Source::System) | (Route::Public { .. }, Source::Public(_))
         )
     }
 }
@@ -384,31 +415,43 @@ impl Switch {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
     System,
-    Public,
+    Public(Arc<Switch>),
 }
 
 /// 一条连接用的是哪个主机、哪一路给的地址。解析还没出结果时 `addrs` 为空。
-#[derive(Debug, Clone, PartialEq, Eq)]
 struct Lookup {
     host: String,
     source: Source,
     addrs: Vec<IpAddr>,
+    /// 从何时起在等这一路。等系统 DNS 解析失败、等公共 DNS 应答花掉的时间，不算到公共 DNS 给的地址头上。
+    since: Instant,
 }
 
-/// 一次建连。没有经过解析器、或解析结果不归这里管时是空的。
-#[derive(Default)]
-struct Attempt(Mutex<Option<Lookup>>);
+/// 一次建连。没有经过解析器、或解析结果不归这里管时 `lookup` 是空的。
+struct Attempt {
+    started: Instant,
+    lookup: Mutex<Option<Lookup>>,
+}
 
 impl Attempt {
+    fn begin() -> Self {
+        Self {
+            started: Instant::now(),
+            lookup: Mutex::new(None),
+        }
+    }
+
     fn note(&self, lookup: Lookup) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(lookup);
+        *self.lookup.lock().unwrap_or_else(PoisonError::into_inner) = Some(lookup);
     }
 
     fn take(&self) -> Option<Lookup> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
+        self.lookup
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
     }
 }
 
@@ -489,13 +532,11 @@ where
     }
 
     fn call(&mut self, request: Request) -> Self::Future {
-        let attempt = Arc::new(Attempt::default());
-        let mut watch = ConnectWatch {
+        let attempt = Arc::new(Attempt::begin());
+        let watch = ConnectWatch {
             fallback: self.layer.fallback.clone(),
             attempt: Arc::clone(&attempt),
             patience: self.layer.patience,
-            started: Instant::now(),
-            settled: false,
         };
         let connecting = self.inner.call(request);
         Box::pin(ATTEMPT.scope(attempt, async move {
@@ -510,25 +551,22 @@ where
 }
 
 /// 盯着一次建连。reqwest 的建连超时包在 [`ConnectLayer`] 外面，到点直接丢掉里面的 future，这里收不到错误；调用方自己的
-/// 时限与取消也是丢掉。所以在析构时看等了多久：等够了 `patience` 的算连不上，没等够的是调用方不要了，不记账。
+/// 时限与取消也是丢掉。所以在析构时看这一路等了多久（[`Lookup::since`]）：等够了 `patience` 的算连不上，没等够的是调用方
+/// 不要了，不记账。
 struct ConnectWatch {
     fallback: DnsFallback,
     attempt: Arc<Attempt>,
     patience: Duration,
-    started: Instant,
-    settled: bool,
 }
 
 impl ConnectWatch {
-    fn connected(&mut self) {
-        self.settled = true;
+    fn connected(&self) {
         if let Some(lookup) = self.attempt.take() {
-            self.fallback.connected(&lookup, Instant::now());
+            self.fallback.connected(lookup, Instant::now());
         }
     }
 
-    fn failed(&mut self, reason: String) {
-        self.settled = true;
+    fn failed(&self, reason: String) {
         if let Some(lookup) = self.attempt.take() {
             self.fallback.connect_failed(lookup, reason, Instant::now());
         }
@@ -537,9 +575,14 @@ impl ConnectWatch {
 
 impl Drop for ConnectWatch {
     fn drop(&mut self) {
-        let waited = self.started.elapsed();
-        if !self.settled && waited >= self.patience {
-            self.failed(format!("等了 {} 毫秒没有连上", waited.as_millis()));
+        // 已经有了成败的，记录在那时就取走了。
+        let Some(lookup) = self.attempt.take() else {
+            return;
+        };
+        let waited = lookup.since.elapsed();
+        if waited >= self.patience {
+            let reason = format!("等了 {} 毫秒没有连上", waited.as_millis());
+            self.fallback.connect_failed(lookup, reason, Instant::now());
         }
     }
 }
@@ -655,6 +698,11 @@ mod tests {
     impl Rig {
         /// `system` 是系统 DNS 给 [`HOST`] 的地址，`None` 表示解析失败；`public` 是公共 DNS 的 A 记录。
         async fn new(system: Option<&str>, public: &str) -> Self {
+            Self::with_slow_system(Duration::ZERO, system, public).await
+        }
+
+        /// 同 [`Rig::new`]，系统 DNS 过 `delay` 才有结果。
+        async fn with_slow_system(delay: Duration, system: Option<&str>, public: &str) -> Self {
             let doh = MockServer::start().await;
             mount_answer(&doh, "/resolve", public).await;
             let system_asked = Arc::new(AtomicUsize::new(0));
@@ -664,6 +712,7 @@ mod tests {
                 Box::new(move |_| {
                     asked.fetch_add(1, Ordering::SeqCst);
                     Box::pin(async move {
+                        tokio::time::sleep(delay).await;
                         system
                             .map(|ip| vec![SocketAddr::new(ip, 0)])
                             .ok_or_else(|| std::io::Error::other("不知道这样的主机"))
@@ -767,7 +816,12 @@ mod tests {
             host: HOST.to_owned(),
             source,
             addrs: vec![LOOPBACK.parse().unwrap()],
+            since: Instant::now(),
         }
+    }
+
+    fn public() -> Source {
+        Source::Public(Arc::new(Switch::new(Vec::new(), "连接被重置".to_owned())))
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -839,6 +893,22 @@ mod tests {
 
         fetch(&hasty, &url).await.unwrap_err();
         assert_eq!((rig.system_asked(), rig.doh_asked().await), (2, 1));
+    }
+
+    /// 系统 DNS 拖了很久才报解析失败：剩下那点时间不够公共 DNS 的地址连成，不能因此判它连不上。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn time_spent_on_the_system_resolver_is_not_held_against_public_addresses() {
+        let url = silent_port();
+        let rig = Rig::with_slow_system(Duration::from_secs(1), None, LOOPBACK).await;
+        let client = rig.client(Duration::from_secs(2));
+        let route = || rig.fallback.route(HOST, Instant::now());
+
+        fetch(&client, &url).await.unwrap_err();
+        assert!(matches!(route(), Route::Public { .. }));
+        // 第二次一上来就连公共 DNS 的地址，等满了建连超时。
+        fetch(&client, &url).await.unwrap_err();
+        assert!(matches!(route(), Route::Paused { .. }));
+        assert_eq!((rig.system_asked(), rig.doh_asked().await), (1, 1));
     }
 
     /// 连不上的是代理服务器，换 DNS 帮不上忙，也不该把代理的主机名发出去。
@@ -954,7 +1024,7 @@ mod tests {
 
         // 撤回到系统 DNS 之后也是到点放开。
         fallback.connect_failed(lookup(Source::System), "连接被重置".to_owned(), start);
-        fallback.connect_failed(lookup(Source::Public), "连接被重置".to_owned(), start);
+        fallback.connect_failed(lookup(public()), "连接被重置".to_owned(), start);
         assert!(matches!(fallback.route(HOST, late), Route::Paused { .. }));
         // 撤回期间系统 DNS 的地址仍连不上，不再换。
         fallback.connect_failed(lookup(Source::System), "连接被重置".to_owned(), late);
@@ -966,20 +1036,44 @@ mod tests {
     fn a_source_that_connected_recently_survives_a_stray_failure() {
         let fallback = DnsFallback::default();
         let start = Instant::now();
-        fallback.connected(&lookup(Source::System), start);
+        fallback.connected(lookup(Source::System), start);
         fallback.connect_failed(lookup(Source::System), "超时".to_owned(), start);
         assert!(matches!(fallback.route(HOST, start), Route::System));
 
         let later = start + HOLD;
         fallback.connect_failed(lookup(Source::System), "超时".to_owned(), later);
         assert!(matches!(fallback.route(HOST, later), Route::Public { .. }));
-        // 换之前就在建的连接这时才有结果，说的是上一路。
-        fallback.connected(&lookup(Source::System), later);
+        // 换之前就在建的连接这时才失败，说的是上一路。
         fallback.connect_failed(lookup(Source::System), "超时".to_owned(), later);
         assert!(matches!(fallback.route(HOST, later), Route::Public { .. }));
 
-        fallback.connected(&lookup(Source::Public), later);
-        fallback.connect_failed(lookup(Source::Public), "超时".to_owned(), later);
+        fallback.connected(lookup(public()), later);
+        fallback.connect_failed(lookup(public()), "超时".to_owned(), later);
+        assert!(matches!(fallback.route(HOST, later), Route::Public { .. }));
+    }
+
+    /// 同一批连接里断掉的先出结果、连成的后出结果，结论与反过来的次序一样。
+    #[test]
+    fn a_stray_failure_that_lands_first_is_undone_by_a_later_success() {
+        let fallback = DnsFallback::default();
+        let now = Instant::now();
+        let fail = |source| fallback.connect_failed(lookup(source), "连接被重置".to_owned(), now);
+
+        fail(Source::System);
+        fallback.connected(lookup(Source::System), now);
+        fail(Source::System);
+        assert!(matches!(fallback.route(HOST, now), Route::System));
+
+        // 系统 DNS 的地址全断，公共 DNS 的地址断了一条、连成一条。
+        let later = now + HOLD;
+        fallback.connect_failed(lookup(Source::System), "连接被重置".to_owned(), later);
+        fallback.connect_failed(lookup(public()), "连接被重置".to_owned(), later);
+        assert!(matches!(fallback.route(HOST, later), Route::Paused { .. }));
+        fallback.connected(lookup(public()), later);
+        fallback.connect_failed(lookup(public()), "连接被重置".to_owned(), later);
+        assert!(matches!(fallback.route(HOST, later), Route::Public { .. }));
+        // 公共 DNS 的地址已经连成过，系统 DNS 的地址迟迟才连成，不换回去。
+        fallback.connected(lookup(Source::System), later);
         assert!(matches!(fallback.route(HOST, later), Route::Public { .. }));
     }
 }
