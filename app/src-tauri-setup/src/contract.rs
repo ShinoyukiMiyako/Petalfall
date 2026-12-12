@@ -6,9 +6,7 @@
 //! 这里的同名类型只定怎么交给界面。文件末尾的转换逐个取值一一对应、不带通配分支：判定表加了取值，
 //! 这里先编译不过，界面那一半也就不会漏掉。
 
-use std::fmt;
-
-use petalfall_release::data_format::TrustedWrittenBy;
+use petalfall_release::data_format::{StampProblem, TrustedWrittenBy};
 use petalfall_release::{install_policy, order};
 use serde::{Deserialize, Serialize};
 
@@ -88,8 +86,8 @@ pub struct DataBlock {
     pub recorded: Option<u32>,
     /// 安装包认得的号。
     pub supported: u32,
-    /// 读不懂的原因原文，太新时为 `None`。
-    pub reason: Option<String>,
+    /// 读不懂的原因，种类加参数，句子由界面按语言写；太新时为 `None`。
+    pub reason: Option<StampProblem>,
     /// 把号抬上去的版本。记号里的原文可能出自别人的机器，只有形状是落樱发过的版本号才有值，可以直接显示。
     pub written_by: Option<String>,
     /// `written_by` 所属的通道，与它同时有值。
@@ -198,21 +196,14 @@ pub enum FailureCode {
     VerifyFailed,
 }
 
+/// 交给失败页的样子，由 [`crate::failure::Failure::to_contract`] 写出。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Failure {
     pub code: FailureCode,
-    /// payload_exit 时是十进制退出码，界面要把它拼进说明；其余是给日志和反馈看的原文。
+    /// payload_exit 时是十进制退出码，界面要把它拼进说明；其余是按系统显示语言写好的详情，反馈问题时用。
     pub detail: String,
 }
-
-impl fmt::Display for Failure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{:?}: {}", self.code, self.detail)
-    }
-}
-
-impl std::error::Error for Failure {}
 
 impl From<order::Channel> for Channel {
     fn from(channel: order::Channel) -> Self {
@@ -287,7 +278,7 @@ impl DataBlock {
                 path,
                 recorded: None,
                 supported,
-                reason: Some(reason.to_string()),
+                reason: Some(reason),
                 written_by: None,
                 written_by_channel: None,
             },
@@ -297,7 +288,7 @@ impl DataBlock {
 
 #[cfg(test)]
 mod tests {
-    use petalfall_release::data_format::StampProblem;
+    use petalfall_release::data_format::JsonKind;
     use serde_json::json;
 
     use super::*;
@@ -507,7 +498,9 @@ mod tests {
             path: r"D:\Petalfall\data-format.json".into(),
             recorded: None,
             supported: 2,
-            reason: Some("data_format 不是正整数".into()),
+            reason: Some(StampProblem::NotInteger {
+                found: JsonKind::String,
+            }),
             written_by: None,
             written_by_channel: None,
         };
@@ -518,7 +511,7 @@ mod tests {
                 "path": r"D:\Petalfall\data-format.json",
                 "recorded": null,
                 "supported": 2,
-                "reason": "data_format 不是正整数",
+                "reason": { "kind": "not_integer", "found": "string" },
                 "writtenBy": null,
                 "writtenByChannel": null,
             })
@@ -620,7 +613,7 @@ mod tests {
                 path: r"D:\Games\Petalfall\data-format.json".into(),
                 recorded: None,
                 supported: 1,
-                reason: Some("不是 JSON".to_owned()),
+                reason: Some(StampProblem::NoNumber),
                 written_by: None,
                 written_by_channel: None,
             }),
@@ -632,7 +625,7 @@ mod tests {
             value["dataBlock"]["path"],
             json!(r"D:\Games\Petalfall\data-format.json")
         );
-        assert_eq!(value["dataBlock"]["reason"], json!("不是 JSON"));
+        assert_eq!(value["dataBlock"]["reason"], json!({ "kind": "no_number" }));
     }
 
     #[test]
@@ -770,7 +763,9 @@ mod tests {
                 path: STAMP.to_owned(),
                 recorded: None,
                 supported: 2,
-                reason: Some("data_format 不是 1 到 4294967295 之间的整数：0".to_owned()),
+                reason: Some(StampProblem::OutOfRange {
+                    found: "0".to_owned(),
+                }),
                 written_by: None,
                 written_by_channel: None,
             }
@@ -817,14 +812,5 @@ mod tests {
                 json!({ "code": name, "detail": "2" })
             );
         }
-    }
-
-    #[test]
-    fn failure_display_keeps_the_detail() {
-        let failure = Failure {
-            code: FailureCode::VerifyFailed,
-            detail: "DisplayVersion 是 0.1.0".into(),
-        };
-        assert_eq!(failure.to_string(), "VerifyFailed: DisplayVersion 是 0.1.0");
     }
 }

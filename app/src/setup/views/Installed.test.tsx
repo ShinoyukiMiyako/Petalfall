@@ -52,7 +52,7 @@ const newerSlower = (extra: Partial<Probe> = {}) => probeOf("newer", ["1.1.0-dev
 const newerUnknown = (extra: Partial<Probe> = {}) => probeOf("newer", ["0.3.0-rc.1", null], ["0.2.0", "stable"], extra);
 
 const tooNew = (writtenBy: string | null, writtenByChannel: Channel | null): DataBlock => ({ problem: "too_new", path: MARK_PATH, recorded: 3, supported: 2, reason: null, writtenBy, writtenByChannel });
-const UNREADABLE: DataBlock = { problem: "unreadable", path: MARK_PATH, recorded: null, supported: 2, reason: "缺 data_format", writtenBy: null, writtenByChannel: null };
+const UNREADABLE: DataBlock = { problem: "unreadable", path: MARK_PATH, recorded: null, supported: 2, reason: { kind: "no_number" }, writtenBy: null, writtenByChannel: null };
 const dataBlocked = (dataBlock: DataBlock, kind: ExistingKind = "upgrade", extra: Partial<Probe> = {}) => basic(kind, { dataBlock, ...extra });
 
 /** 每一种情形各一份，遍历文案时用；更新模式另各一份，那时说明末尾多一句。 */
@@ -383,7 +383,7 @@ describe("数据拦截与读不懂", () => {
       [
         UNREADABLE,
         "Can't read the data format record on this computer",
-        `${MARK_PATH}: 缺 data_format. It's unclear whether this installer can use the data here, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. Include this path and reason if you report the problem.`,
+        `${MARK_PATH}: data_format is missing. It's unclear whether this installer can use the data here, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. Include this path and reason if you report the problem.`,
       ],
     ];
     for (const [block, title, lead] of leads) {

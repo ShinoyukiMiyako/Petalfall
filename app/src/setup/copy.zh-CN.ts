@@ -153,6 +153,15 @@ export const SETUP_COPY: SetupCopy = {
     dataUnreadable: {
       title: "无法解析此电脑上的数据格式记录",
       lead: (path, reason) => `${path}：${reason}。无法判断此处的数据是否适用于此安装包，因此未安装。${APP_NAME}的程序与数据均未改动。反馈问题时，请附上此路径与原因。`,
+      reason: {
+        read_failed: (error) => `读文件出错：${error}`,
+        not_json: (error) => `不是 JSON：${error}`,
+        not_object: (found) => `不是 JSON 对象，而是${found}`,
+        no_number: "缺 data_format",
+        not_integer: (found) => `data_format 是${found}，不是整数`,
+        out_of_range: (found) => `data_format 不是 1 到 4294967295 之间的整数：${found}`,
+      },
+      jsonKind: { null: "null", bool: "布尔值", number: "数字", string: "字符串", array: "数组", object: "对象" },
     },
     closedForUpdate: (lead) => `${lead}${APP_NAME}已为此次更新关闭，可在此处重新打开。`,
     locationLabel: "安装位置",

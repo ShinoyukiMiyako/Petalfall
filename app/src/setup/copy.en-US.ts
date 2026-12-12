@@ -156,6 +156,15 @@ export const SETUP_COPY: SetupCopy = {
       title: "Can't read the data format record on this computer",
       lead: (path, reason) =>
         `${path}: ${reason}. It's unclear whether this installer can use the data here, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. Include this path and reason if you report the problem.`,
+      reason: {
+        read_failed: (error) => `the file couldn't be read: ${error}`,
+        not_json: (error) => `not valid JSON: ${error}`,
+        not_object: (found) => `found ${found} instead of a JSON object`,
+        no_number: "data_format is missing",
+        not_integer: (found) => `data_format is ${found}, not an integer`,
+        out_of_range: (found) => `data_format isn't an integer from 1 to 4294967295: ${found}`,
+      },
+      jsonKind: { null: "null", bool: "a Boolean value", number: "a number", string: "a string", array: "an array", object: "an object" },
     },
     closedForUpdate: (lead) => `${lead} ${APP_NAME_EN} closed for the update. You can reopen it here.`,
     locationLabel: "Location",

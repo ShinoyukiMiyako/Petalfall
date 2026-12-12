@@ -154,6 +154,16 @@ export const SETUP_COPY: SetupCopy = {
     dataUnreadable: {
       title: "無法解析此電腦上的資料格式記錄",
       lead: (path, reason) => `${path}：${reason}。無法判斷此處的資料是否適用於此安裝檔，因此未安裝。${APP_NAME_ZH_TW}的程式與資料均未變動。回報問題時，請附上此路徑與原因。`,
+      reason: {
+        read_failed: (error) => `讀取檔案時發生錯誤：${error}`,
+        not_json: (error) => `不是 JSON：${error}`,
+        not_object: (found) => `不是 JSON 物件，而是${found}`,
+        no_number: "缺少 data_format",
+        not_integer: (found) => `data_format 是${found}，不是整數`,
+        out_of_range: (found) => `data_format 不是 1 到 4294967295 之間的整數：${found}`,
+      },
+      // null 前面空一格，与前面的汉字隔开
+      jsonKind: { null: " null", bool: "布林值", number: "數字", string: "字串", array: "陣列", object: "物件" },
     },
     closedForUpdate: (lead) => `${lead}${APP_NAME_ZH_TW}已為此次更新關閉，可在此處重新開啟。`,
     locationLabel: "安裝位置",

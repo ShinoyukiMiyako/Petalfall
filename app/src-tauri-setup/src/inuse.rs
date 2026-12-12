@@ -4,7 +4,6 @@
 //! 静默模式下直接以 2 退出：目标目录原样不动，留下的只有一个退出码。启动器刚退出的那一会儿最容易碰上。
 //! 所以启动载荷之前先照同样的方式试开一次，被占着就等它放开，等不到时说得出是谁占着。
 
-use std::fmt;
 use std::fs::OpenOptions;
 use std::io::{self, ErrorKind};
 use std::iter::once;
@@ -13,6 +12,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::Path;
 use std::ptr::null;
 
+use petalfall_release::ui_language::UiLanguage;
 use windows_sys::Win32::Foundation::{
     ERROR_MORE_DATA, ERROR_SHARING_VIOLATION, ERROR_SUCCESS, WIN32_ERROR,
 };
@@ -47,9 +47,14 @@ pub struct Holder {
     pub name: String,
 }
 
-impl fmt::Display for Holder {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}（进程 {}）", self.name, self.pid)
+impl Holder {
+    pub fn text(&self, lang: UiLanguage) -> String {
+        let Self { pid, name } = self;
+        match lang {
+            UiLanguage::ZhCn => format!("{name}（进程 {pid}）"),
+            UiLanguage::EnUs => format!("{name} (process {pid})"),
+            UiLanguage::ZhTw => format!("{name}（處理程序 {pid}）"),
+        }
     }
 }
 
@@ -222,10 +227,6 @@ mod tests {
             .find(|holder| holder.pid == child.id())
             .unwrap_or_else(|| panic!("没有列出子进程 {}：{found:?}", child.id()));
         assert!(!holder.name.is_empty());
-        assert_eq!(
-            holder.to_string(),
-            format!("{}（进程 {}）", holder.name, child.id())
-        );
     }
 
     #[test]

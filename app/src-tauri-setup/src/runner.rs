@@ -19,6 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use petalfall_release::handoff::{ChannelHandoff, HANDOFF_FILE};
 use petalfall_release::order::Channel;
+use petalfall_release::ui_language::UiLanguage;
 use petalfall_setup_payload::Header;
 use semver::Version;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
@@ -26,11 +27,12 @@ use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, KF_FLAG_DONT_VERIFY, SHGet
 use windows_sys::core::{GUID, PWSTR};
 
 use crate::boot::Instance;
-use crate::contract::{Failure, FailureCode, InstallMode, InstallPlan, Phase, Progress};
+use crate::contract::{FailureCode, InstallMode, InstallPlan, Phase, Progress};
 use crate::existing::{APP_EXE, CurrentUserRegistry, Registry};
 use crate::extract::{
     BACKOFF, Extracted, Sweep, extract, io_failure, retry_transient, sweep_stale,
 };
+use crate::failure::{Detail, Failure, Stage, holders_text};
 use crate::inuse::{self, Holder};
 use crate::journal::{self, Journal, JournalStore, Processes, Recovery, SystemProcesses};
 use crate::launcher::{self, Opened};
@@ -344,7 +346,7 @@ impl Target {
         let Some(dir) = dir else {
             return Err(Failure {
                 code: FailureCode::DirUnwritable,
-                detail: format!("{:?} 安装未指定目标目录", plan.mode),
+                detail: Detail::NoTarget { mode: plan.mode },
             });
         };
         Ok(Self {
@@ -519,7 +521,7 @@ impl Session {
         let payload = self
             .source
             .payload()
-            .map_err(|err| io_failure("读取载荷", &err))?;
+            .map_err(|err| io_failure(Stage::ReadPayload, &err))?;
         extract(payload, self.header(), &self.roots.temp)
     }
 
@@ -532,7 +534,7 @@ impl Session {
             self.launcher
                 .launch(extracted.path(), extracted.dir(), arguments)
         })
-        .map_err(|err| io_failure("启动载荷", &err))
+        .map_err(|err| io_failure(Stage::StartPayload, &err))
     }
 
     /// 解开载荷，带着 `arguments` 启动 NSIS 自己的界面，参数整串原样走 `raw_arg`。空串是原生向导；
@@ -558,7 +560,7 @@ impl Session {
         loop {
             if let Some(code) = running
                 .try_wait()
-                .map_err(|err| io_failure("等待载荷", &err))?
+                .map_err(|err| io_failure(Stage::WaitPayload, &err))?
             {
                 return Ok(code);
             }
@@ -567,23 +569,11 @@ impl Session {
         }
     }
 
-    /// 占用者写成一行，给日志和失败说明用；查不出时照实写查不出的原因。
-    fn holders_of(&self, path: &Path) -> String {
-        match self.launcher.holders(path) {
-            Ok(holders) if holders.is_empty() => "重启管理器没有查到占用它的进程".to_owned(),
-            Ok(holders) => holders
-                .iter()
-                .map(Holder::to_string)
-                .collect::<Vec<_>>()
-                .join("、"),
-            Err(err) => format!("查占用者失败：{err}"),
-        }
-    }
-
     /// 载荷覆盖主程序之前，等别的进程放开它。等多久照 [`BACKOFF`]：解包、启动、核验撞上共享冲突都按这张表退避，
     /// 这里不另立时间。等不到就不启动载荷：它只会以 2 退出，什么原因都不留。
     fn await_exe(&self, instdir: &Path, reporter: &dyn Reporter) -> Result<(), Failure> {
         let exe = instdir.join(APP_EXE);
+        let holders = || self.launcher.holders(&exe).map_err(|err| err.to_string());
         let mut delays = self.backoff.iter();
         let mut waited = false;
         loop {
@@ -598,14 +588,17 @@ impl Session {
                     let Some(delay) = delays.next() else {
                         return Err(Failure {
                             code: FailureCode::ExeInUse,
-                            detail: format!("{}：{}", exe.display(), self.holders_of(&exe)),
+                            detail: Detail::InUse {
+                                holders: holders(),
+                                exe,
+                            },
                         });
                     };
                     if !waited {
                         waited = true;
                         reporter.note(&format!(
                             "主程序被占用，等它放开：{}",
-                            self.holders_of(&exe)
+                            holders_text(&holders(), UiLanguage::ZhCn)
                         ));
                     }
                     thread::sleep(*delay);
@@ -636,7 +629,7 @@ impl Session {
         if let Some(handoff) = handoff {
             let contents = self
                 .write_handoff(handoff)
-                .map_err(|err| io_failure("写入交接记录", &err))?;
+                .map_err(|err| io_failure(Stage::WriteHandoff, &err))?;
             reporter.note(&format!("交接记录已写入：{contents}"));
         }
         let store = self.journal_store();
@@ -645,7 +638,7 @@ impl Session {
         // 记录要赶在载荷动手之前落盘；没有记录就启动的话，断电后没人认得出这个半装
         store
             .save(&journal)
-            .map_err(|err| io_failure("写入半装记录", &err))?;
+            .map_err(|err| io_failure(Stage::WriteJournal, &err))?;
 
         let arguments = nsis_arguments(instdir);
         reporter.note(&format!("载荷参数：{}", arguments.display()));
@@ -690,12 +683,15 @@ impl Session {
         });
         match fault {
             Some(fault) => Failure {
-                detail: format!("载荷返回码 {code}，{}", fault.detail),
-                ..fault
+                code: fault.code,
+                detail: Detail::ExitWithCause {
+                    code,
+                    cause: Box::new(fault.detail),
+                },
             },
             None => Failure {
                 code: FailureCode::PayloadExit,
-                detail: code.to_string(),
+                detail: Detail::Exit(code),
             },
         }
     }
@@ -756,7 +752,7 @@ impl Session {
             self.registry.as_ref(),
         );
         if !mismatches.is_empty() {
-            return Err(verify::failure(&mismatches));
+            return Err(verify::failure(mismatches));
         }
 
         // 已经装好了：记录删不掉时下次启动核验通过还会再删一次，不算失败
@@ -1523,7 +1519,7 @@ mod tests {
             failure,
             Failure {
                 code: FailureCode::PayloadExit,
-                detail: "3".to_owned(),
+                detail: Detail::Exit(3),
             }
         );
         assert!(bench.store().path().exists());
@@ -1561,7 +1557,14 @@ mod tests {
             failure,
             Failure {
                 code: FailureCode::DiskFull,
-                detail: format!(r"载荷返回码 2，D:\ 剩余 4096 字节，需要 {NEED_ON_TARGET} 字节"),
+                detail: Detail::ExitWithCause {
+                    code: 2,
+                    cause: Box::new(Detail::LowSpace {
+                        volume: r"D:\".to_owned(),
+                        free: 4096,
+                        need: NEED_ON_TARGET,
+                    }),
+                },
             }
         );
         assert!(bench.store().path().exists(), "半装记录要留着");
@@ -1602,7 +1605,7 @@ mod tests {
             failure,
             Failure {
                 code: FailureCode::PayloadExit,
-                detail: "2".to_owned(),
+                detail: Detail::Exit(2),
             }
         );
     }
@@ -1617,7 +1620,11 @@ mod tests {
 
         assert_eq!(failure.code, FailureCode::DirUnwritable);
         let prefix = format!("载荷返回码 2，无法写入 {}：", bench.instdir.display());
-        assert!(failure.detail.starts_with(&prefix), "{}", failure.detail);
+        assert!(
+            failure.detail.to_string().starts_with(&prefix),
+            "{}",
+            failure.detail
+        );
     }
 
     #[test]
@@ -1634,12 +1641,12 @@ mod tests {
 
         assert_eq!(failure.code, FailureCode::VerifyFailed);
         assert!(
-            failure.detail.contains("Petalfall.exe 不存在"),
+            failure.detail.to_string().contains("Petalfall.exe 不存在"),
             "{}",
             failure.detail
         );
         assert!(
-            failure.detail.contains("uninstall.exe 不存在"),
+            failure.detail.to_string().contains("uninstall.exe 不存在"),
             "{}",
             failure.detail
         );
@@ -1676,6 +1683,7 @@ mod tests {
         assert!(
             failure
                 .detail
+                .to_string()
                 .starts_with("Petalfall.exe 长度 26，应为 2048"),
             "{}",
             failure.detail
@@ -1709,7 +1717,7 @@ mod tests {
             )
             .unwrap_err();
 
-        assert_eq!(failure.detail, "2");
+        assert_eq!(failure.detail, Detail::Exit(2));
         assert_eq!(bench.calls().len(), 2);
     }
 
@@ -1817,7 +1825,13 @@ mod tests {
             failure,
             Failure {
                 code: FailureCode::ExeInUse,
-                detail: format!("{}：某个程序（进程 7）", exe.display()),
+                detail: Detail::InUse {
+                    exe: exe.clone(),
+                    holders: Ok(vec![Holder {
+                        pid: 7,
+                        name: "某个程序".to_owned(),
+                    }]),
+                },
             }
         );
         assert!(bench.calls().is_empty());
@@ -1911,7 +1925,7 @@ mod tests {
 
         assert_eq!(failure.code, FailureCode::ExtractFailed);
         assert!(
-            failure.detail.contains("os error 225"),
+            failure.detail.to_string().contains("os error 225"),
             "{}",
             failure.detail
         );
@@ -1934,7 +1948,7 @@ mod tests {
 
         assert_eq!(failure.code, FailureCode::ExtractFailed);
         assert!(
-            failure.detail.starts_with("写入半装记录："),
+            failure.detail.to_string().starts_with("写入半装记录："),
             "{}",
             failure.detail
         );
@@ -2038,7 +2052,7 @@ mod tests {
             .unwrap_err();
 
         assert!(
-            failure.detail.starts_with("写入半装记录："),
+            failure.detail.to_string().starts_with("写入半装记录："),
             "{}",
             failure.detail
         );
@@ -2075,7 +2089,7 @@ mod tests {
                 "{state_is_a_file}"
             );
             assert!(
-                failure.detail.starts_with("写入交接记录："),
+                failure.detail.to_string().starts_with("写入交接记录："),
                 "{}",
                 failure.detail
             );

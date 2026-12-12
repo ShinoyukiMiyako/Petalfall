@@ -11,7 +11,7 @@ function blockOf(data: "newer" | "newer_unnamed" | "unreadable", path: string): 
   const blocks: Readonly<Record<typeof data, DataBlock>> = {
     newer: { problem: "too_new", path, recorded: 2, supported: 1, reason: null, writtenBy: "1.1.0-dev.61", writtenByChannel: "dev" },
     newer_unnamed: { problem: "too_new", path, recorded: 2, supported: 1, reason: null, writtenBy: null, writtenByChannel: null },
-    unreadable: { problem: "unreadable", path, recorded: null, supported: 1, reason: "缺 data_format", writtenBy: null, writtenByChannel: null },
+    unreadable: { problem: "unreadable", path, recorded: null, supported: 1, reason: { kind: "no_number" }, writtenBy: null, writtenByChannel: null },
   };
   return blocks[data];
 }
