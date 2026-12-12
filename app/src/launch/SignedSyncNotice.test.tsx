@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
+import { SIGNED_SYNC_NOTICE_COPY } from "../copy/pack-gate";
 import { THIRD_PARTY_COPY } from "../copy/third-party";
 import { APP_NAME } from "../lib/app-info";
 import type { SignedBlock, SignedCheckDto } from "../state/queries/pack-signed-card";
 import { render, type Rendered } from "../test/dom";
-import { SIGNED_SYNC_NOTICE_COPY, SignedSyncNotice } from "./SignedSyncNotice";
+import { SignedSyncNotice } from "./SignedSyncNotice";
 
 let view: Rendered | undefined;
 
