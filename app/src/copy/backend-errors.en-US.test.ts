@@ -1,7 +1,7 @@
 // 英文界面上后端错误的正文：参数写进句子，参数不全时退到笼统的一句，后端给的中文原因不露出来。
 import { describe, expect, it } from "vitest";
 import { APP_NAME_EN } from "../lib/app-info";
-import { backendErrorText, fileFailureText } from "./backend-errors";
+import { backendErrorText, fileFailureText, launchCauseText } from "./backend-errors";
 import { BACKEND_ERROR_TEXT } from "./backend-errors.en-US";
 import { SETTINGS_SECTION_LABEL } from "./common";
 import { DOWNLOAD_COPY, JAVA_COPY } from "../pages/settings/copy";
@@ -99,7 +99,7 @@ describe("同一个码下的几种情形", () => {
 
   it("instance_failed 的三种 detail 与其余的读写失败", () => {
     expect(text("instance_failed", { id: "生存", revert: "文件被占用" })).toBe("The upgrade of “生存” didn't finish, and the instance couldn't be fully returned to its previous state.");
-    expect(text("instance_failed", { id: "生存", reason: "版本 JSON 缺失" })).toBe("The version files of “生存” are missing or damaged, so it can't be used or repaired automatically.");
+    expect(text("instance_failed", { id: "生存", reason: "版本 JSON 缺失" })).toBe("The version files of “生存” are missing or damaged, so it can't be used.");
     expect(text("instance_failed", { path: "D:/versions/1.21", reason: "系统拒绝" })).toBe("Couldn't move D:/versions/1.21 to the Recycle Bin.");
     expect(text("instance_failed", { causes: ["拒绝访问"] })).toBe("The files of the instance couldn't be read or written.");
   });
@@ -107,6 +107,17 @@ describe("同一个码下的几种情形", () => {
   it("modpack_base_occupied：有没有版本以它为基础，出路不同", () => {
     expect(text("modpack_base_occupied", { id: "1.20.1", inherited_by: [] })).toContain("Rename that version before importing.");
     expect(text("modpack_base_occupied", { id: "1.20.1", inherited_by: ["旧包"] })).toContain("other versions are based on it: “旧包”. To import this modpack, move or delete those versions first.");
+  });
+});
+
+describe("启动失败的原因", () => {
+  it("按种类写英文，不带后端的中文原文", () => {
+    const message = "后端原文";
+    expect(launchCauseText({ kind: "status", message, url: "https://a/a.jar", status: 404 })).toBe("The server returned HTTP 404 for https://a/a.jar");
+    expect(launchCauseText({ kind: "incomplete", message, url: "https://a/a.jar", expected: 2048, actual: 100 })).toBe("The download of https://a/a.jar was cut short (100 of 2048 bytes received)");
+    expect(launchCauseText({ kind: "spawn", message, program: "C:/jdk/bin/java.exe", error: "Access is denied. (os error 5)" })).toBe("Couldn't start C:/jdk/bin/java.exe: Access is denied. (os error 5)");
+    expect(launchCauseText({ kind: "client_jar_missing", message })).toBe("The client jar is missing, and no download address is given for it");
+    expect(launchCauseText({ kind: "other", message })).toBe("See the full log for the cause");
   });
 });
 

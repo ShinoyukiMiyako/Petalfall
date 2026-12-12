@@ -2,9 +2,11 @@
 // 页面、外壳与启动层只认这里输出的形状。取值集合之外的值一律抛错：前后端随同一个安装包发布，
 // 未知取值说明契约被破坏，静默回落只会把缺口藏起来。
 
+import { failureReasonText } from "../copy/backend-reasons";
 import { brokenReasonText, incompleteReason, MARKER_UNREADABLE_CODE, unrepairableReasonText } from "../copy/instance-state";
 import type { AccountDto, AccountType, AuthServerDto, AuthlibProfileDto } from "../ipc/accounts";
 import type { SkinInfoDto } from "../ipc/art";
+import type { FailureReasonDto } from "../ipc/backend-reasons";
 import { PROXY_MODES, UI_LANGUAGES, type AfterLaunch, type ConfigDto, type ConfigPatch, type DownloadSourcePolicy, type IsolationPolicy, type ProxyMode, type UiLanguage } from "../ipc/config";
 import type {
   DetectedLoaderKind,
@@ -323,6 +325,9 @@ function instanceStatus(
   return { status: "ready", brokenReason: null, ...REPAIRABLE };
 }
 
+/** 实例的附属文件或目录读不出来的原因，按界面语言写成句子；读得出为 null。 */
+const readFailureText = (reason: FailureReasonDto | null): string | null => (reason === null ? null : failureReasonText(reason));
+
 export function instanceFromDto(dto: InstanceDto, ctx: InstanceContext): InstanceSummary {
   const loaders = dto.loaders.map((l) => ({ kind: oneOf(l.kind, DETECTED_LOADERS, "加载器"), version: l.version }));
   const primary = LOADER_PRIORITY.map((kind) => ({ kind, found: loaders.find((l) => l.kind === kind) })).find((p) => p.found !== undefined);
@@ -364,22 +369,22 @@ export function instanceFromDto(dto: InstanceDto, ctx: InstanceContext): Instanc
     createdAt: dto.created_at,
     lastPlayedAt: dto.last_played_at,
     playtimeMin: dto.playtime_min,
-    playError: dto.play_error,
-    dirError: dto.dir_error,
+    playError: readFailureText(dto.play_error),
+    dirError: readFailureText(dto.dir_error),
     modCount: dto.mod_count,
     worldCount: dto.world_count,
     resourcePackCount: dto.resource_pack_count,
     isolated: dto.isolated,
     memoryMb: dto.memory_mb,
     modpack: dto.modpack === null ? null : modpackFromDto(dto.modpack),
-    modpackError: dto.modpack_error,
+    modpackError: readFailureText(dto.modpack_error),
     signedPack: dto.signed_pack ?? false,
     lastCrashAt: dto.last_crash_at,
-    lastCrashError: dto.last_crash_error,
+    lastCrashError: readFailureText(dto.last_crash_error),
     activity: dto.activity,
     usedBy: dto.used_by,
     baseBusy: dto.base_busy === null ? null : { id: dto.base_busy.id, activity: oneOf(dto.base_busy.activity, BASE_BLOCKING_ACTIVITIES, "基底的活动") },
-    settingsError: dto.settings_error,
+    settingsError: readFailureText(dto.settings_error),
     incomplete,
     placeholder: false,
   };

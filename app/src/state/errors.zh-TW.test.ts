@@ -8,3 +8,9 @@ it("正文按错误码取繁体译文", () => {
   expect(errorRecordText({ code: "instance_busy", message: "实例 1.21 正在运行，请稍后重试" })).toBe("此實例正在使用中，請稍後重試");
   expect(itemFailureReason({ code: "io", message: "文件 IO 失败: D:/mods/a.jar", detail: { causes: ["另一个程序正在使用此文件，进程无法访问。 (os error 32)"] } })).toBe("檔案正由其他程式使用");
 });
+
+it("补全被拒按原因的种类写整句", () => {
+  const refused = (reason: unknown) => describeError(new IpcError("instance_failed", "后端原文", { id: "生存", reason }));
+  expect(refused({ kind: "unrepairable", unrepairable: { kind: "no_record", rename_to: null }, broken_reason: { kind: "missing_json" } })).toBe("實例「生存」無法補齊：缺少版本 JSON，且未記錄原先安裝的內容");
+  expect(refused({ kind: "loader_version", loader: "Forge" })).toBe("實例「生存」無法補齊：無法讀取 Forge 的版本號碼，不能依原樣重新安裝");
+});

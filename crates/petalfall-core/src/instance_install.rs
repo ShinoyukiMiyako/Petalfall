@@ -75,13 +75,7 @@ impl InstanceRequest {
 
     /// 从未完成标记里的安装内容还原；标记里的加载器键不认识时报不可补全。
     pub fn from_spec(id: &str, spec: &InstallSpec) -> Result<Self> {
-        Self::recognize(spec, SpecSource::Marker).map_err(|unknown| {
-            InstanceError::NotRepairable {
-                id: id.to_owned(),
-                reason: unknown.to_string(),
-            }
-            .into()
-        })
+        recorded_request(spec, SpecSource::Marker).map_err(|refusal| refusal.into_error(id, None))
     }
 
     /// 同 [`from_spec`](Self::from_spec)，加载器键不认识时只交回原因：补全定方案时要把它连同种类一起交给实例列表。
@@ -680,7 +674,7 @@ impl Petalfall {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unrepairable {
     pub kind: UnrepairableKind,
-    /// 与补全报的 [`InstanceError::NotRepairable`] 里的 `reason` 逐字相同。
+    /// 与补全报的 [`CoreError::NotRepairable`] 里的原因逐字相同。
     pub reason: String,
 }
 
@@ -704,12 +698,47 @@ pub enum UnrepairableKind {
 }
 
 impl Unrepairable {
-    fn into_error(self, id: &str) -> CoreError {
-        InstanceError::NotRepairable {
-            id: id.to_owned(),
-            reason: self.reason,
+    /// `broken` 是版本 JSON 为什么用不了；判定只看未完成标记、用不上它时为 `None`。
+    fn into_error(self, id: &str, broken: Option<BrokenReason>) -> CoreError {
+        not_repairable(
+            id,
+            RepairRefusal::Unrepairable {
+                verdict: self,
+                broken,
+            },
+        )
+    }
+}
+
+/// 补全或重新安装加载器为什么被拒。界面拿种类与参数按语言写句子，[`fmt::Display`] 是错误信息里的中文。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepairRefusal {
+    /// 版本 JSON 用不了，或整合包没导入完：判定与实例列表给的是同一个。
+    Unrepairable {
+        verdict: Unrepairable,
+        /// 版本 JSON 为什么用不了，读不出来与没有记录的两种判定一定带着。
+        broken: Option<BrokenReason>,
+    },
+    /// 加载器不能原样装回。
+    Loader(LoaderRefusal),
+    /// 游戏版本认不准，照它重装会装成另一个版本。
+    GameVersion,
+}
+
+impl fmt::Display for RepairRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RepairRefusal::Unrepairable { verdict, .. } => f.write_str(&verdict.reason),
+            RepairRefusal::Loader(refusal) => refusal.fmt(f),
+            RepairRefusal::GameVersion => f.write_str("无法读取游戏版本号，不能按原样重新安装"),
         }
-        .into()
+    }
+}
+
+fn not_repairable(id: &str, reason: RepairRefusal) -> CoreError {
+    CoreError::NotRepairable {
+        id: id.to_owned(),
+        reason: Box::new(reason),
     }
 }
 
@@ -737,7 +766,7 @@ pub(crate) async fn decide_repair(
             return broken_verdict(game_dir, id, marker, &broken)
                 .await
                 .map(RepairPlan::Reinstall)
-                .map_err(|refusal| refusal.into_error(id));
+                .map_err(|refusal| refusal.into_error(id, Some(broken.reason)));
         }
         // 全量扫描把同样的读盘故障记成 `BrokenReason::Unreadable`，原因同样取 `FileFault`（见 `discover_versions`）：
         // 照这个口径拼原因，列表上说的与这里报的才是同一句。
@@ -745,13 +774,14 @@ pub(crate) async fn decide_repair(
             let json = version_json_path(&game_dir.join(VERSIONS_DIR), id);
             let fault = FileFault::new(&json, &err);
             tracing::warn!(id, error = %fault.message, "版本 JSON 读不出来");
-            return Err(unreadable_verdict(marker, fault).into_error(id));
+            return Err(unreadable_verdict(marker, fault.clone())
+                .into_error(id, Some(BrokenReason::Unreadable(fault))));
         }
     };
     if let Some(verdict) = marker_verdict(marker) {
         return verdict
             .map(RepairPlan::Reinstall)
-            .map_err(|refusal| refusal.into_error(id));
+            .map_err(|refusal| refusal.into_error(id, None));
     }
     if reinstall_loader || (stuck && reinstallable_loader(&version.loaders).is_ok()) {
         Ok(RepairPlan::Reinstall(
@@ -923,7 +953,8 @@ pub(crate) async fn unreadable_repair_refusal(dir: &Path, id: &str, fault: FileF
             None
         }
     };
-    unreadable_verdict(previous.as_ref(), fault).into_error(id)
+    unreadable_verdict(previous.as_ref(), fault.clone())
+        .into_error(id, Some(BrokenReason::Unreadable(fault)))
 }
 
 /// 实例列表上一个版本 JSON 用不了的实例补全修不好的判定，原因与对它发起补全时报的逐字相同；修得好时为 `None`。
@@ -1033,15 +1064,8 @@ async fn loader_reinstall_request(
     version: &DiscoveredVersion,
 ) -> Result<InstanceRequest> {
     let id = version.id.as_str();
-    let refuse = |reason: String| -> CoreError {
-        InstanceError::NotRepairable {
-            id: id.to_owned(),
-            reason,
-        }
-        .into()
-    };
-    let (loader, loader_version) =
-        reinstallable_loader(&version.loaders).map_err(|refusal| refuse(refusal.to_string()))?;
+    let (loader, loader_version) = reinstallable_loader(&version.loaders)
+        .map_err(|refusal| not_repairable(id, RepairRefusal::Loader(refusal)))?;
     // 看继承链根而不是 inheritsFrom：加载器版本可能叠在另一个加载器版本上，改过名的原版基底 id 是玩家起的
     // 名字，版本号只在 clientVersion 里。基底已经不在时只剩 inheritsFrom 写的那个 id 可用。
     let scan = discover_versions(game_dir).await?;
@@ -1055,7 +1079,7 @@ async fn loader_reinstall_request(
     let mc_version = mc
         .value
         .filter(|_| mc.reliable)
-        .ok_or_else(|| refuse("无法读取游戏版本号，不能按原样重新安装".to_owned()))?;
+        .ok_or_else(|| not_repairable(id, RepairRefusal::GameVersion))?;
     let request = InstanceRequest {
         mc_version,
         loader: Some(loader),
@@ -1076,7 +1100,7 @@ fn lost_loader_library(marker: &IncompleteMarker) -> bool {
 
 /// 加载器为什么不能原样装回。[`fmt::Display`] 是写进不可补全原因的中文说明。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LoaderRefusal {
+pub enum LoaderRefusal {
     /// 装着外部安装器写进来的加载器，重新安装会把它丢掉。
     External(LoaderKind),
     /// 一个加载器都没装。
@@ -2487,9 +2511,9 @@ mod tests {
 
         let err = petalfall.begin_repair("整合包").await.unwrap_err();
         match err {
-            CoreError::Instance(InstanceError::NotRepairable { id, reason }) => {
+            CoreError::NotRepairable { id, reason } => {
                 assert_eq!(id, "整合包");
-                assert!(reason.contains("重新导入"), "{reason}");
+                assert!(reason.to_string().contains("重新导入"), "{reason}");
             }
             other => panic!("应报不可补全：{other:?}"),
         }
@@ -2503,10 +2527,7 @@ mod tests {
         std::fs::create_dir_all(petalfall.game_dir().join("versions").join("空的")).unwrap();
         let err = petalfall.begin_repair("空的").await.unwrap_err();
         assert!(
-            matches!(
-                err,
-                CoreError::Instance(InstanceError::NotRepairable { .. })
-            ),
+            matches!(err, CoreError::NotRepairable { .. }),
             "实际：{err:?}"
         );
     }
@@ -2518,7 +2539,7 @@ mod tests {
     ) -> std::result::Result<RepairPlan, String> {
         match petalfall.begin_repair(id).await {
             Ok((plan, _)) => Ok(plan),
-            Err(CoreError::Instance(InstanceError::NotRepairable { reason, .. })) => Err(reason),
+            Err(CoreError::NotRepairable { reason, .. }) => Err(reason.to_string()),
             Err(other) => panic!("{id} 应定出方案或报不可补全：{other:?}"),
         }
     }
@@ -2787,8 +2808,8 @@ mod tests {
                 "{id} 去补全"
             );
             match petalfall.begin_loader_reinstall(id).await {
-                Err(CoreError::Instance(InstanceError::NotRepairable { reason, .. })) => {
-                    assert_eq!(reason, unrepairable.reason, "{id} 重装加载器");
+                Err(CoreError::NotRepairable { reason, .. }) => {
+                    assert_eq!(reason.to_string(), unrepairable.reason, "{id} 重装加载器");
                 }
                 other => panic!("{id} 重装加载器应报不可补全：{other:?}"),
             }
@@ -3259,12 +3280,12 @@ mod tests {
             store.save(&earlier).await.unwrap();
 
             match petalfall.begin_loader_reinstall(id).await.unwrap_err() {
-                CoreError::Instance(InstanceError::NotRepairable {
+                CoreError::NotRepairable {
                     id: got,
                     reason: why,
-                }) => {
+                } => {
                     assert_eq!(got, id);
-                    assert!(why.contains(reason), "{id}：{why}");
+                    assert!(why.to_string().contains(reason), "{id}：{why}");
                 }
                 other => panic!("{id} 应报不可补全：{other:?}"),
             }
@@ -3331,8 +3352,8 @@ mod tests {
             .await
             .unwrap_err()
         {
-            CoreError::Instance(InstanceError::NotRepairable { reason, .. }) => {
-                assert!(reason.contains("重新导入"), "{reason}");
+            CoreError::NotRepairable { reason, .. } => {
+                assert!(reason.to_string().contains("重新导入"), "{reason}");
             }
             other => panic!("应报不可补全：{other:?}"),
         }
@@ -3623,8 +3644,8 @@ mod tests {
         assert!(
             matches!(
                 &err,
-                CoreError::Instance(InstanceError::NotRepairable { id, reason })
-                    if id == "x" && reason == "未完成标记中的加载器 rift 无法识别"
+                CoreError::NotRepairable { id, reason }
+                    if id == "x" && reason.to_string() == "未完成标记中的加载器 rift 无法识别"
             ),
             "{err:?}"
         );

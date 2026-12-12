@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
+use crate::failure::{RecordKind, UnknownRecordFormat};
 use crate::folders::same_path;
 
 /// 游玩记录文件名，位于数据目录下。
@@ -518,13 +519,14 @@ async fn load(path: &Path, game_dir: &Path) -> Result<(PlayLibrary, bool)> {
                 true,
             ))
         }
-        other => Err(parse_error(
-            path,
-            serde::de::Error::custom(format!(
-                "格式版本是 {other}，当前只能识别 {LEGACY_FORMAT} 与 {PLAYTIME_FORMAT}"
-            )),
-        )
-        .into()),
+        other => Err(CoreError::RecordFormatUnknown {
+            path: path.to_path_buf(),
+            source: UnknownRecordFormat {
+                record: RecordKind::PlayRecords,
+                found: other,
+                supported: [LEGACY_FORMAT, PLAYTIME_FORMAT],
+            },
+        }),
     }
 }
 

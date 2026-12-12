@@ -1974,7 +1974,8 @@ describe("装好或补全好之后、落地重扫回来之前，实例照旧按�
     await settle();
     expect(find("生存")).toMatchObject({ status: "installing", brokenReason: null, unrepairableReason: null, unrepairableKind: null, renameTo: null });
 
-    repair.reject(new IpcError("instance_failed", `实例 生存 无法补全：${reason}`, { id: "生存", reason }));
+    const refusal = { kind: "unrepairable", unrepairable: { kind: "no_record", rename_to: "1.20.1" }, broken_reason: { kind: "missing_json" } };
+    repair.reject(new IpcError("instance_failed", `实例 生存 无法补全：${reason}`, { id: "生存", reason: refusal }));
     await settle();
     expect(store.getState().tasks.map((t) => t.status)).toEqual(["failed"]);
     expect(find("生存")).toMatchObject({ status: "broken", brokenReason: "缺少版本 JSON", unrepairableReason: reason, unrepairableKind: "no_record", renameTo: "1.20.1" });

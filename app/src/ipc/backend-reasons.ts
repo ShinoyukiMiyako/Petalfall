@@ -76,11 +76,17 @@ export type ForeignUnsupportedReasonDto =
   | { kind: "no_instance_folder" }
   | { kind: "version_file_name"; name: string };
 
-/** 一次失败的原因：io 是读写文件失败，json、instance_settings 是启动器自己的文件读不懂，other 是其余错误连同原因链的原文。 */
+/**
+ * 一次失败的原因：io 是读写文件失败，json、instance_settings、play_records、crash_report 是启动器自己的文件读不懂，
+ * record_format 是游玩记录或崩溃报告的格式版本不认识（found 是文件里的，supported 是能读的），other 是其余错误连同原因链的原文。
+ */
 export type FailureReasonDto =
   | { kind: "io"; path: string; error: string }
   | { kind: "json"; path: string; error: string }
   | { kind: "instance_settings"; path: string; error: string }
+  | { kind: "play_records"; path: string; error: string }
+  | { kind: "crash_report"; path: string; error: string }
+  | { kind: "record_format"; path: string; record: "play_records" | "crash_report"; found: number; supported: number[] }
   | { kind: "foreign_invalid"; path: string; reason: ForeignInvalidReasonDto }
   | { kind: "foreign_unsupported"; dir: string; reason: ForeignUnsupportedReasonDto }
   | { kind: "other"; text: string };
@@ -128,6 +134,29 @@ export type RollbackBlockDto =
   | { kind: "install" }
   | { kind: "remove" }
   | { kind: "rollback" };
+
+/**
+ * 启动时文件没备齐（files_failed、files_offline 的 reason）、进程起不来（spawn_failed 的 message）的原因。message 是后端的中文原文，
+ * 只有简体中文界面用它。java_list 是取不到 Java 的下载清单，java_unusable 是刚下载的 Java 跑不起来，authlib_info 是读不懂
+ * authlib-injector 的构建信息，other 只有原文。
+ */
+export type LaunchCauseDto = { message: string } & (
+  | { kind: "client_jar_missing" }
+  | { kind: "request"; url: string }
+  | { kind: "status"; url: string; status: number }
+  | { kind: "incomplete"; url: string; expected: number; actual: number }
+  | { kind: "size_mismatch"; url: string; expected: number; actual: number }
+  | { kind: "checksum"; algorithm: string; expected: string; actual: string }
+  | { kind: "io"; path: string }
+  | { kind: "archive"; path: string }
+  | { kind: "unsafe_path"; path: string }
+  | { kind: "java_list"; major: number }
+  | { kind: "java_unusable"; major: number }
+  | { kind: "authlib_info"; url: string }
+  | { kind: "authlib_checksum" }
+  | { kind: "spawn"; program: string; error: string }
+  | { kind: "other" }
+);
 
 /** 发布签名整合包进到了哪一步。 */
 export type PublishStageDto =

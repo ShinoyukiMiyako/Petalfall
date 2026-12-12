@@ -466,19 +466,19 @@ describe("实例详情：头图与标签", () => {
     await open("overview");
     expect(text()).toContain("整合包无（自行组装）");
     view?.unmount();
-    instances = instances.map((i) => (i.id === ID ? { ...i, modpack: null, modpack_error: "modpack.json 不是合法的 JSON" } : i));
+    instances = instances.map((i) => (i.id === ID ? { ...i, modpack: null, modpack_error: { kind: "json", path: "modpack.json", error: "EOF" } } : i));
     resetRecorderKeepOverrides();
     await open("overview");
-    expect(text()).toContain("整合包modpack.json 不是合法的 JSON");
+    expect(text()).toContain("整合包无法解析 modpack.json：EOF");
   });
 
   it("游玩记录读不出：眉题、累计游玩与上次游玩都写读不到，原因写在四格下面，不写 0 分钟与从未", async () => {
-    instances = instances.map((i) => (i.id === ID ? { ...i, playtime_min: null, last_played_at: null, play_error: "解析 游玩记录 失败: playtime.json" } : i));
+    instances = instances.map((i) => (i.id === ID ? { ...i, playtime_min: null, last_played_at: null, play_error: { kind: "play_records", path: "playtime.json", error: "EOF" } } : i));
     await open("overview");
     expect(document.querySelector("h1")?.parentElement?.textContent).toContain("自建 Mod 实例 · 无法读取游玩时长");
     expect(byRole("group", "累计游玩 无法读取").textContent).toBe("累计游玩无法读取");
     expect(byRole("group", "上次游玩 无法读取").textContent).toBe("上次游玩无法读取");
-    expect(text()).toContain("无法读取游玩记录：解析 游玩记录 失败: playtime.json");
+    expect(text()).toContain("无法读取游玩记录：解析 游玩记录 失败: playtime.json：EOF");
     expect(text()).not.toContain("尚未游玩");
     expect(text()).not.toContain("启动一次后即开始记录");
     expect(text()).not.toContain("0分钟");
@@ -503,7 +503,7 @@ describe("实例详情：头图与标签", () => {
 
   it("实例目录读不出：Mod 数写读不出来，原因写在四格下面；与游玩记录同时坏时一条提示里各占一行", async () => {
     instances = instances.map((i) =>
-      i.id === ID ? { ...i, mod_count: null, world_count: null, isolated: null, dir_error: "文件 IO 失败: mods：拒绝访问", playtime_min: null, last_played_at: null, play_error: "解析 游玩记录 失败" } : i,
+      i.id === ID ? { ...i, mod_count: null, world_count: null, isolated: null, dir_error: { kind: "io", path: "mods", error: "拒绝访问" }, playtime_min: null, last_played_at: null, play_error: { kind: "play_records", path: "playtime.json", error: "EOF" } } : i,
     );
     ipc.overrides.set("list_mods", () => {
       throw new IpcError("io", "mods 读不出来");
@@ -511,7 +511,7 @@ describe("实例详情：头图与标签", () => {
     await open("overview");
     expect(text()).toContain("无法读取 Mod 数量");
     const lines = [...document.querySelectorAll<HTMLElement>("[class*=statsNotice] div div")].map((line) => line.textContent);
-    expect(lines).toEqual(["无法读取游玩记录：解析 游玩记录 失败", "无法读取实例目录：文件 IO 失败: mods：拒绝访问"]);
+    expect(lines).toEqual(["无法读取游玩记录：解析 游玩记录 失败: playtime.json：EOF", "无法读取实例目录：文件 IO 失败: mods：拒绝访问"]);
   });
 
   it("玩过但累计不足一分钟：累计格不写还没开始玩，从没启动过才写", async () => {
@@ -4119,7 +4119,7 @@ describe("实例详情：设置", () => {
 
     it("实例摘要无法读取 Mod 数量时也照后端的依据给建议，不再空着", async () => {
       settings = { ...settings, memory_mb: 4096 };
-      instances = instances.map((i) => (i.id === ID ? { ...i, mod_count: null, dir_error: "文件 IO 失败: mods：拒绝访问" } : i));
+      instances = instances.map((i) => (i.id === ID ? { ...i, mod_count: null, dir_error: { kind: "io", path: "mods", error: "拒绝访问" } } : i));
       await open("settings");
       expect(usage()).toBe(`占系统内存 13%（共 32 GB） · ${BASIS}，建议 6 GB，当前偏少`);
     });

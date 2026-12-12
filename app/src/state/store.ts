@@ -34,6 +34,7 @@ import {
   type CrashCategoryName,
   type FailureFixKind,
 } from "../copy/flows";
+import { launchCauseText } from "../copy/backend-errors";
 import { skipNoteText } from "../copy/dep-notes";
 import { MODPACK_SYNC_COPY } from "../copy/modpack-sync";
 import { AUTO_FOLLOW_COPY, PACK_GATE_COPY } from "../copy/pack-follow";
@@ -80,6 +81,7 @@ import { instanceNameError, repairRefusal, validateOfflineName } from "../domain
 import { thirdPartyPlain } from "../domain/third-party-text";
 import type { FailureCode, LoaderKind, Platform, Task, TaskError, TaskKind } from "../domain/types";
 import * as accountsIpc from "../ipc/accounts";
+import type { LaunchCauseDto } from "../ipc/backend-reasons";
 import { invoke, type UnlistenFn } from "../ipc/bridge";
 import { revertInstanceUpgrade, type CloneOutcomeDto, type MigrationChoiceArg, type RevertOutcomeDto, type UpgradeOutcomeDto, type UpgradeTargetArg } from "../ipc/clone-upgrade";
 import * as configIpc from "../ipc/config";
@@ -4008,6 +4010,8 @@ export class LauncherStore {
     if (typeof detail === "object" && detail !== null) {
       for (const [key, value] of Object.entries(detail as Record<string, unknown>)) {
         if (typeof value === "string" || typeof value === "number") params[key] = value;
+        // 文件没备齐、进程起不来的原因带着种类与参数，在这里按界面语言写成字符串
+        else if (typeof value === "object" && value !== null && "kind" in value) params[key] = launchCauseText(value as LaunchCauseDto);
       }
     }
     const failed = sessionFailed(s, s.taskId, { code, params }, Date.now());

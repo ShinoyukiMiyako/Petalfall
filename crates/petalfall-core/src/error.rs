@@ -177,6 +177,13 @@ pub enum CoreError {
         #[source]
         source: serde_json::Error,
     },
+    /// 游玩记录或崩溃报告的格式版本不认识。
+    #[error("解析 {} 失败: {path}", source.record.name())]
+    RecordFormatUnknown {
+        path: PathBuf,
+        #[source]
+        source: crate::failure::UnknownRecordFormat,
+    },
     /// 序列化启动器自己的 JSON 文件失败。
     #[error("序列化 JSON 失败")]
     JsonSerialize(#[source] serde_json::Error),
@@ -243,6 +250,13 @@ pub enum CoreError {
     DataFormatUnreadable {
         path: PathBuf,
         reason: crate::data_format::StampProblem,
+    },
+    /// 补全或重新安装加载器被拒：版本 JSON 用不了又没有可照着重装的内容，或加载器不能原样装回。
+    #[error("实例 {id} 无法补全：{reason}")]
+    NotRepairable {
+        id: String,
+        /// 装箱：带着版本 JSON 为什么用不了，比别的变体大出一截。
+        reason: Box<crate::instance_install::RepairRefusal>,
     },
     /// 实例移动被预检拦下：执行前重新预检，遇到的第一个问题。
     #[error("实例 {id} 无法移动：{blocker}")]

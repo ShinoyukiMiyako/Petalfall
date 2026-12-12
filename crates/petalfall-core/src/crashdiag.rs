@@ -24,8 +24,9 @@ use petalfall_modplatform::{InstalledMod, scan_mods_dir};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
+use crate::failure::{RecordKind, UnknownRecordFormat};
 use crate::launch::{LaunchWarning, RecordsLaunchWarnings, WithAddedWarnings};
 use crate::modfs::ledger_key;
 use crate::session::JavaUsed;
@@ -519,7 +520,7 @@ struct CrashMoment {
     at: Option<u64>,
 }
 
-/// 读实例目录里的崩溃报告文件；没有为 `None`，格式版本不对按解析失败报。
+/// 读实例目录里的崩溃报告文件；没有为 `None`，格式版本不认识报 [`CoreError::RecordFormatUnknown`]。
 async fn load_crash_file<R: serde::de::DeserializeOwned>(version_dir: &Path) -> Result<Option<R>> {
     let path = crash_report_path(version_dir);
     let bytes = match tokio::fs::read(&path).await {
@@ -534,15 +535,14 @@ async fn load_crash_file<R: serde::de::DeserializeOwned>(version_dir: &Path) -> 
             source,
         })?;
     if !READABLE_FORMATS.contains(&file.format) {
-        return Err(petalfall_instance::Error::Json {
-            context: "崩溃报告",
+        return Err(CoreError::RecordFormatUnknown {
             path,
-            source: serde::de::Error::custom(format!(
-                "格式版本为 {}，当前只支持 {READABLE_FORMATS:?}",
-                file.format
-            )),
-        }
-        .into());
+            source: UnknownRecordFormat {
+                record: RecordKind::CrashReport,
+                found: file.format,
+                supported: READABLE_FORMATS,
+            },
+        });
     }
     Ok(Some(file.report))
 }

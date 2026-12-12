@@ -9,7 +9,7 @@
 // invalid_argument，detail.field 指出哪一项：名称问题带 detail.rule（见 NameRule），侧栏固定带
 // detail.reason（too_many / duplicate / not_found）与 detail.id。
 
-import type { MoveFollowUpReasonDto, StampProblemDto } from "./backend-reasons";
+import type { FailureReasonDto, MoveFollowUpReasonDto, StampProblemDto } from "./backend-reasons";
 import { invoke } from "./bridge";
 import type { PlatformId } from "./discover";
 import { isIpcError } from "./errors";
@@ -78,6 +78,26 @@ export type UnrepairableDto =
   | { kind: "unknown_loader"; source: "marker" | "record"; loader: string }
   | { kind: "modpack" };
 
+/**
+ * 补全或重新安装加载器被拒的原因（instance_failed 的 detail.reason）。unrepairable 与列表上的 unrepairable、broken_reason 同形状，
+ * broken_reason 在判定用不上版本 JSON 时为 null；其余是加载器不能原样装回：external_loader 装着 OptiFine 或 LiteLoader，no_loader 没有装
+ * 加载器，loader_version、game_version 读不出版本号。loader 是加载器显示名。
+ */
+export type RepairRefusalDto =
+  | { kind: "unrepairable"; unrepairable: UnrepairableDto; broken_reason: BrokenReasonDto | null }
+  | { kind: "external_loader"; loader: string }
+  | { kind: "no_loader" }
+  | { kind: "loader_version"; loader: string }
+  | { kind: "game_version" };
+
+/** 补全或重新安装加载器被拒时 instance_failed 的 detail；同一个码的其余失败形状不同，reason 不是对象。 */
+export interface RepairRefusedDetail {
+  id: string;
+  reason: RepairRefusalDto;
+}
+
+export const INSTANCE_FAILED_ERROR_CODE = "instance_failed";
+
 /** 实例所来自的整合包。 */
 export interface InstanceModpackDto {
   /** 从本地文件导入时为 null。 */
@@ -139,22 +159,22 @@ export interface InstanceDto {
   /** 实例设置里的最大内存 MB；null 为跟随全局（或设置读不出）。 */
   memory_mb: number | null;
   /** 实例设置读不出来的原因；此时 description、cover、memory_mb 为 null。 */
-  settings_error: string | null;
+  settings_error: FailureReasonDto | null;
   /** 从整合包导入时记下的整合包；不是整合包实例或记录读不出时为 null。 */
   modpack: InstanceModpackDto | null;
   /** 整合包记录读不出来的原因。 */
-  modpack_error: string | null;
+  modpack_error: FailureReasonDto | null;
   /** 是否为自托管签名清单订阅的实例（由 .petalfall/pack-sync-signed.json 存在与否决定，无 modpack.json）。 */
   signed_pack?: boolean;
   /** 最近一次崩溃的毫秒时间戳；没崩溃过或记录读不出时为 null。 */
   last_crash_at: number | null;
   /** 崩溃记录读不出来的原因。 */
-  last_crash_error: string | null;
+  last_crash_error: FailureReasonDto | null;
   incomplete: IncompleteDto | null;
   /** 实例目录创建时刻（毫秒时间戳）；文件系统不记录或目录读不出时为 null。 */
   created_at: number | null;
   /** 实例目录或工作目录读不出来的原因；此时 created_at 或 mod_count、world_count、resource_pack_count、isolated 为 null。 */
-  dir_error: string | null;
+  dir_error: FailureReasonDto | null;
   /** 有几件事并行时报最值得界面知道的那一件：实例自己的事优先，其次 modifying，最后 inherited。 */
   activity: InstanceActivity | null;
   /** 正以它为基底的实例；有几个时为最早占到的那个（与 instance_busy 报的同一个），没被当作基底时为 null。 */
@@ -166,7 +186,7 @@ export interface InstanceDto {
   /** 上次游玩结束的毫秒时间戳；没玩过或游玩记录读不出时为 null。 */
   last_played_at: number | null;
   /** 游玩记录读不出来的原因。 */
-  play_error: string | null;
+  play_error: FailureReasonDto | null;
 }
 
 export type IsolationOverride = "follow_global" | "enabled" | "disabled";
@@ -513,7 +533,7 @@ export const clearTemplate = (): Promise<TemplateInfoDto> => invoke<TemplateInfo
  * 长任务：补全实例文件；新建没装完的实例照当初的内容重装。可取消。reinstallLoader 把版本 JSON 里读出的加载器原样重装一遍，
  * 版本号、Mod、配置与存档不变；读不出能原样装回的内容（原版、叠着 OptiFine 或 LiteLoader、版本号读不出来）时报 instance_failed。
  * 上次补全败在 loader_library_missing 时，不带它也走重装。列表上补全修不好的实例（unrepairable 非空，含版本 JSON 读不出来的）
- * 补全与重装加载器都以 instance_failed 拒绝，detail 为 { id, reason }，reason 是同一个原因的中文（读不出来时再读了一次盘，系统给的
+ * 补全与重装加载器都以 instance_failed 拒绝，detail 见 RepairRefusedDetail，判定与列表给的是同一个（读不出来时再读了一次盘，系统给的
  * 那段可能与列表上的不同）。
  */
 export const repairInstance = (taskId: string, gameDir: string, id: string, opts: { reinstallLoader?: true } = {}): Promise<RepairResultDto> =>

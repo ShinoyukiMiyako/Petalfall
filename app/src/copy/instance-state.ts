@@ -3,7 +3,7 @@
 
 import type { BaseBusyLock, InstanceLock } from "../domain/instance-locks";
 import type { CurrentUnknownReasonDto } from "../ipc/clone-upgrade";
-import type { BrokenReasonDto, FileFaultDetail, UnrepairableDto } from "../ipc/instances";
+import type { BrokenReasonDto, FileFaultDetail, RepairRefusalDto, UnrepairableDto } from "../ipc/instances";
 import { selectCopy } from "../lib/i18n";
 import * as enUS from "./instance-state.en-US";
 import * as zhCN from "./instance-state.zh-CN";
@@ -13,7 +13,7 @@ const copy = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
 export const { BASE_ACTIVITY_LABEL, INSTANCE_IN_USE_COPY, MODPACK_FALLBACK_NAME, MODPACK_REIMPORT_COPY, REPAIR_EXIT_COPY } = copy;
 
-const { BASE_BUSY_COPY, BROKEN_COPY, CURRENT_UNKNOWN_COPY, DELETE_BLOCKED_COPY, INCOMPLETE_COPY, INSTANCE_LOCK_REASON, UNREPAIRABLE_COPY } = copy;
+const { BASE_BUSY_COPY, BROKEN_COPY, CURRENT_UNKNOWN_COPY, DELETE_BLOCKED_COPY, INCOMPLETE_COPY, INSTANCE_LOCK_REASON, REPAIR_REFUSED_COPY, UNREPAIRABLE_COPY } = copy;
 
 // ---------------------------------------------------------------- 实例未完成
 
@@ -55,22 +55,36 @@ export function brokenReasonText(reason: BrokenReasonDto): string {
   }
 }
 
-/** 补全为什么修不好；broken 是同一个实例的版本 JSON 为什么用不了。 */
-export function unrepairableReasonText(unrepairable: UnrepairableDto, broken: BrokenReasonDto): string {
-  switch (unrepairable.kind) {
-    case "unreadable":
-      return brokenReasonText(broken);
-    case "no_record": {
-      // 读不出来的另有一类：文件可能完好，说不上有没有记录可照着重装
-      if (broken.kind === "unreadable") throw new Error("版本 JSON 读不出来，却说没有安装记录可照着重装");
-      const reason = broken.kind === "missing_json" ? UNREPAIRABLE_COPY.noRecord.missingJson : UNREPAIRABLE_COPY.noRecord.parse(broken);
-      return unrepairable.rename_to === null ? reason : UNREPAIRABLE_COPY.withRename(reason, unrepairable.rename_to);
-    }
-    case "unknown_loader":
-      return UNREPAIRABLE_COPY.unknownLoader[unrepairable.source](unrepairable.loader);
-    case "modpack":
-      return UNREPAIRABLE_COPY.modpack;
+/** 补全为什么修不好；broken 是同一个实例的版本 JSON 为什么用不了，只有 unknown_loader 与 modpack 的判定用不上它、可以为 null。 */
+export function unrepairableReasonText(unrepairable: UnrepairableDto, broken: BrokenReasonDto | null): string {
+  if (unrepairable.kind === "unknown_loader") return UNREPAIRABLE_COPY.unknownLoader[unrepairable.source](unrepairable.loader);
+  if (unrepairable.kind === "modpack") return UNREPAIRABLE_COPY.modpack;
+  if (broken === null) throw new Error(`补全修不好，却没说版本 JSON 为什么用不了：${unrepairable.kind}`);
+  if (unrepairable.kind === "unreadable") return brokenReasonText(broken);
+  // 读不出来的另有一类：文件可能完好，说不上有没有记录可照着重装
+  if (broken.kind === "unreadable") throw new Error("版本 JSON 读不出来，却说没有安装记录可照着重装");
+  const reason = broken.kind === "missing_json" ? UNREPAIRABLE_COPY.noRecord.missingJson : UNREPAIRABLE_COPY.noRecord.parse(broken);
+  return unrepairable.rename_to === null ? reason : UNREPAIRABLE_COPY.withRename(reason, unrepairable.rename_to);
+}
+
+function repairRefusalText(refusal: RepairRefusalDto): string {
+  switch (refusal.kind) {
+    case "unrepairable":
+      return unrepairableReasonText(refusal.unrepairable, refusal.broken_reason);
+    case "external_loader":
+      return REPAIR_REFUSED_COPY.externalLoader(refusal.loader);
+    case "no_loader":
+      return REPAIR_REFUSED_COPY.noLoader;
+    case "loader_version":
+      return REPAIR_REFUSED_COPY.loaderVersion(refusal.loader);
+    case "game_version":
+      return REPAIR_REFUSED_COPY.gameVersion;
   }
+}
+
+/** 补全或重新安装加载器被拒的整句。 */
+export function repairRefusedText(id: string, refusal: RepairRefusalDto): string {
+  return REPAIR_REFUSED_COPY.sentence(id, repairRefusalText(refusal));
 }
 
 /** 升级前读不出实例当前装的是什么。 */

@@ -25,6 +25,16 @@ describe("通知正文与原位正文", () => {
     expect(describeError(new IpcError("pack_file_unavailable", "原文", { state: "malware" }))).toBe(fileUnavailableText("malware"));
   });
 
+  it("补全被拒按原因的种类写整句，不带后端的中文原文；同一个码的其余失败照码表取句", () => {
+    const refused = (reason: unknown) => describeError(new IpcError("instance_failed", "后端原文", { id: "Survival", reason }));
+    expect(refused({ kind: "unrepairable", unrepairable: { kind: "modpack" }, broken_reason: null })).toBe(
+      "“Survival” can't be repaired: The modpack import didn't finish, and a repair can't restore the missing mods and config files. Delete this instance and import the modpack again.",
+    );
+    expect(refused({ kind: "external_loader", loader: "OptiFine" })).toBe("“Survival” can't be repaired: OptiFine is installed. Only Fabric, Quilt, Forge, and NeoForge can be reinstalled, so OptiFine would be lost.");
+    expect(refused({ kind: "no_loader" })).toBe("“Survival” can't be repaired: No loader is installed, so there's nothing to reinstall.");
+    expect(refused("缺少版本 JSON")).toBe("The version files of “Survival” are missing or damaged, so it can't be used.");
+  });
+
   it("没有错误码的错误给笼统的一句；前端自身的错误照写错误信息，非 Error 的抛出值照写", () => {
     expect(errorText(new IpcError("unknown", "后端返回无法识别的错误：3"))).toBe(`Something went wrong in ${APP_NAME_EN}. If this keeps happening, please report it and include the error details.`);
     expect(errorText(new TypeError("x is not a function"))).toBe("x is not a function");

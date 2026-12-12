@@ -108,6 +108,10 @@ export const FAILURE_COPY = {
   io: ({ path, error }) => `Couldn't read or write ${path}: ${error}`,
   json: ({ path, error }) => `Couldn't parse ${path}: ${error}`,
   instance_settings: ({ path, error }) => `Couldn't parse the version settings in ${path}: ${error}`,
+  play_records: ({ path, error }) => `Couldn't parse the play history in ${path}: ${error}`,
+  crash_report: ({ path, error }) => `Couldn't parse the crash report in ${path}: ${error}`,
+  record_format: ({ path, record, found, supported }) =>
+    `The ${record === "play_records" ? "play history" : "crash report"} in ${path} uses format version ${found}, but this version of ${APP_NAME_EN} only supports ${supported.join(" and ")}`,
   foreign_invalid: ({ path, reason }) => `Couldn't parse ${path}: ${reason}`,
   foreign_unsupported: ({ dir, reason }) => `Couldn't import ${dir}: ${reason}`,
   other: ({ text }) => text,

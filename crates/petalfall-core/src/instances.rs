@@ -33,6 +33,7 @@ use crate::crashdiag::last_crash_at;
 use crate::data_format::{GameDirCheck, GuardMode, is_missing};
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
+use crate::failure::FailureReason;
 use crate::folders::same_path;
 use crate::instance_install::Unrepairable;
 use crate::modfs::try_exists;
@@ -62,9 +63,9 @@ const BASE_RECORD_FILE: &str = "base-versions.json";
 static BASE_RECORD_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 一个附属文件的读取结果。读不出来时带原因，不让一个坏文件拖垮整张列表，也不假装它是默认值。
-/// 原因默认是一句中文；界面要按语言写句子的那几处带 [`FileFault`]。
+/// 原因是种类加参数，界面按语言写句子；未完成标记带的是 [`FileFault`]。
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Readable<T, E = String> {
+pub enum Readable<T, E = FailureReason> {
     Read(T),
     Unreadable(E),
 }
@@ -84,7 +85,7 @@ pub struct InstanceSummary {
     /// 实例目录的创建时刻（Unix 毫秒）；文件系统不记录创建时间或目录读不出时为 `None`。
     pub created_at: Option<u64>,
     /// 实例目录或工作目录读不出来的原因；此时 `created_at` 或 Mod 数、存档数、隔离生效值为 `None`。
-    pub dir_error: Option<String>,
+    pub dir_error: Option<FailureReason>,
     /// 从整合包导入时记下的整合包信息；`Read(None)` 表示不是整合包实例。
     pub modpack: Readable<Option<InstanceModpack>>,
     /// 是否为自托管签名整合包实例（检测 `<version_dir>/.petalfall/pack-sync-signed.json` 是否存在）。
@@ -92,7 +93,7 @@ pub struct InstanceSummary {
     /// 最近一次崩溃的时刻（Unix 毫秒）；`Read(None)` 表示没崩溃过。
     pub last_crash_at: Readable<Option<u64>>,
     /// 补全修不好的判定：只有版本 JSON 用不了（`version` 为 [`InstanceVersion::Broken`]）且补全会被拒绝时才有，
-    /// 其中的原因与补全报的 [`InstanceError::NotRepairable`] 里的 `reason` 逐字相同；修得好的损坏实例为 `None`。
+    /// 其中的原因与补全报的 [`CoreError::NotRepairable`] 里的逐字相同；修得好的损坏实例为 `None`。
     /// 版本 JSON 可用的实例不看，一律为 `None`（整合包没导入完这类拒绝从 `incomplete` 就看得出）。
     ///
     /// 版本 JSON 读不出来（[`BrokenReason::Unreadable`]）时，除了未完成标记是 modpack 的给重新导入那句，不论标记是不是
@@ -744,7 +745,7 @@ async fn summarize(
     let settings = match VersionSettingsStore::for_version_dir(&dir).load().await {
         Ok(settings) => Readable::Read(settings),
         Err(err) => {
-            let reason = error_with_causes(&err);
+            let reason = FailureReason::from(&CoreError::from(err));
             tracing::warn!(id, error = %reason, "实例设置读不出来");
             Readable::Unreadable(reason)
         }
@@ -757,7 +758,7 @@ async fn summarize(
     let modpack = match read_instance_modpack(&dir).await {
         Ok(modpack) => Readable::Read(modpack),
         Err(err) => {
-            let reason = error_with_causes(&err);
+            let reason = FailureReason::from(&err);
             tracing::warn!(id, error = %reason, "整合包信息读不出来");
             Readable::Unreadable(reason)
         }
@@ -776,7 +777,7 @@ async fn summarize(
     let last_crash_at = match last_crash_at(&dir).await {
         Ok(at) => Readable::Read(at),
         Err(err) => {
-            let reason = error_with_causes(&err);
+            let reason = FailureReason::from(&err);
             tracing::warn!(id, error = %reason, "崩溃记录读不出来");
             Readable::Unreadable(reason)
         }
@@ -786,10 +787,10 @@ async fn summarize(
         // created() 报错只意味着这个文件系统不记录创建时间。
         Ok(meta) => meta.created().ok().and_then(unix_millis),
         Err(source) => {
-            let reason = error_with_causes(&petalfall_base::Error::Io {
+            let reason = FailureReason::Io {
                 path: dir.clone(),
-                source,
-            });
+                error: error_with_causes(&source),
+            };
             tracing::warn!(id, error = %reason, "实例目录读不出来");
             dir_error = Some(reason);
             None
@@ -815,7 +816,7 @@ async fn summarize(
                     match workdir_facts(game_dir, &id, policy, settings, &version).await {
                         Ok(facts) => Some(facts),
                         Err(err) => {
-                            let reason = error_with_causes(&err);
+                            let reason = FailureReason::from(&err);
                             tracing::warn!(id, error = %reason, "工作目录读不出来");
                             dir_error.get_or_insert(reason);
                             None
@@ -1045,7 +1046,7 @@ impl Petalfall {
     }
 
     /// 补全开局要占住的基底版本：同 [`inheritance_chain`](Self::inheritance_chain)，只是实例自己的版本 JSON
-    /// 读盘出错时直接报不可补全（[`InstanceError::NotRepairable`]），原因与实例列表给的同一句：整合包没导入完的是
+    /// 读盘出错时直接报不可补全（[`CoreError::NotRepairable`]），原因与实例列表给的同一句：整合包没导入完的是
     /// 重新导入那句，其余是「版本 JSON 读不出来：」后接这一次读盘的错误连同系统给的原因。链读不出就不知道该占哪些
     /// 基底，不能放行到后面：定补全怎么做时的探测走带缓存的 `probe_version`，文件被占用时仍可能拿到上次解析的
     /// 结果，补全就会在基底没占住时去写基底目录。链上别的环读盘出错照实报错：基底占不全时同样不能开始补全。
@@ -1774,8 +1775,10 @@ pub(crate) mod tests {
             assert_eq!(ready.world_count, None, "{blocked}");
             assert_eq!(ready.resource_pack_count, None, "{blocked}");
             assert_eq!(ready.isolated, None, "{blocked}");
-            let reason = list[1].dir_error.as_deref().unwrap();
-            assert!(reason.contains(blocked), "{reason}");
+            let Some(FailureReason::Io { path, .. }) = &list[1].dir_error else {
+                panic!("应报读不出目录：{:?}", list[1].dir_error);
+            };
+            assert_eq!(path, &bad.join(blocked));
             let InstanceVersion::Ready(healthy) = &list[0].version else {
                 panic!("原版应可用");
             };
@@ -1840,7 +1843,7 @@ pub(crate) mod tests {
         let gone = petalfall.game_dir().join("versions").join("刚删掉");
         let entry = Entry::Broken(BrokenVersion {
             id: "刚删掉".into(),
-            dir: gone,
+            dir: gone.clone(),
             reason: BrokenReason::MissingJson,
         });
 
@@ -1853,7 +1856,11 @@ pub(crate) mod tests {
 
         assert_eq!(summary.id, "刚删掉");
         assert_eq!(summary.created_at, None);
-        assert!(summary.dir_error.unwrap().contains("刚删掉"));
+        assert!(
+            matches!(&summary.dir_error, Some(FailureReason::Io { path, .. }) if *path == gone),
+            "{:?}",
+            summary.dir_error
+        );
     }
 
     /// 版本 JSON 读不出来的实例在列表里是损坏项，带上原因；同目录下别的实例不受影响。
@@ -1965,13 +1972,20 @@ pub(crate) mod tests {
             panic!("modpack.json 坏了应报读不出：{:?}", by_id("坏记录").modpack);
         };
         // 顶层文案只有路径，JSON 的行列在原因链里，界面与日志都要看得到
-        assert!(modpack_reason.contains("line 1"), "{modpack_reason}");
+        assert!(
+            matches!(modpack_reason, FailureReason::Json { error, .. } if error.contains("line 1")),
+            "{modpack_reason:?}"
+        );
+        let crash_file = bad_meta.join(crate::crashdiag::CRASH_REPORT_FILE);
         let Readable::Unreadable(reason) = &by_id("坏记录").last_crash_at else {
             panic!("格式版本不对应报读不出");
         };
-        assert!(
-            reason.contains(crate::crashdiag::CRASH_REPORT_FILE),
-            "{reason}"
+        assert_eq!(
+            reason.to_string(),
+            format!(
+                "解析 崩溃报告 失败: {}：格式版本为 99，当前只支持 [1, 2]",
+                crash_file.display()
+            )
         );
     }
 
@@ -3105,11 +3119,15 @@ pub(crate) mod tests {
                 "{id} 在列表上"
             );
             match petalfall.repair_chain(id).await {
-                Err(CoreError::Instance(InstanceError::NotRepairable {
+                Err(CoreError::NotRepairable {
                     id: got,
                     reason: why,
-                })) => {
-                    assert_eq!((got.as_str(), why), (id, reason), "{id} 补全读链");
+                }) => {
+                    assert_eq!(
+                        (got.as_str(), why.to_string()),
+                        (id, reason),
+                        "{id} 补全读链"
+                    );
                 }
                 other => panic!("{id} 补全读链应报不可补全：{other:?}"),
             }

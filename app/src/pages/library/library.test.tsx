@@ -244,7 +244,7 @@ describe("实例库：列表与页头", () => {
   });
 
   it("游玩记录读不出：卡片统计写无法读取，不写从未游玩与 0m；页头不写累计 0", async () => {
-    instances = instances.map((i) => ({ ...i, playtime_min: null, last_played_at: null, play_error: "解析 游玩记录 失败" }));
+    instances = instances.map((i) => ({ ...i, playtime_min: null, last_played_at: null, play_error: { kind: "play_records", path: "playtime.json", error: "EOF" } }));
     await mount();
     const card = byText<HTMLButtonElement>("article button", "樱花生存").closest("article");
     if (card === null) throw new Error("找不到卡片");

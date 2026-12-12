@@ -7,7 +7,7 @@ import { formatBytes } from "../domain/format";
 import { APP_NAME_EN } from "../lib/app-info";
 import { INSTANCE_NAME_ERROR } from "./common";
 import { DATA_FORMAT_TASK_FAILURE } from "./data-format";
-import { byKind, withDetail, within, type ErrorText } from "./error-detail";
+import { byKind, withDetail, within, type ErrorText, type LaunchCauseText } from "./error-detail";
 import { fileUnavailableText } from "./pack-source";
 
 /** 一句话里最多点几个名字，其余写总数。 */
@@ -273,7 +273,7 @@ export const BACKEND_ERROR_TEXT = {
     ({ id }) => `The upgrade of “${id}” didn't finish, and the instance couldn't be fully returned to its previous state.`,
     withDetail(
       { id: "text", reason: "text" },
-      ({ id }) => `The version files of “${id}” are missing or damaged, so it can't be used or repaired automatically.`,
+      ({ id }) => `The version files of “${id}” are missing or damaged, so it can't be used.`,
       withDetail({ path: "text", reason: "text" }, ({ path }) => `Couldn't move ${path} to the Recycle Bin.`, "The files of the instance couldn't be read or written."),
     ),
   ),
@@ -740,3 +740,22 @@ export const FILE_FAILURE_TEXT = {
   diskFull: "There isn't enough disk space.",
   other: "The file couldn't be read or changed.",
 } as const;
+
+/** 启动时文件没备齐、进程起不来的原因，接在失败卡的正文里，句尾不加句号。 */
+export const LAUNCH_CAUSE_TEXT = {
+  client_jar_missing: "The client jar is missing, and no download address is given for it",
+  request: ({ url }) => `The request to ${url} failed`,
+  status: ({ url, status }) => `The server returned HTTP ${status} for ${url}`,
+  incomplete: ({ url, expected, actual }) => `The download of ${url} was cut short (${actual} of ${expected} bytes received)`,
+  size_mismatch: ({ url, expected, actual }) => `The file from ${url} has the wrong size (expected ${expected} bytes, got ${actual})`,
+  checksum: ({ algorithm, expected, actual }) => `A file failed its ${algorithm} verification (expected ${expected}, got ${actual})`,
+  io: ({ path }) => `Couldn't read or write ${path}`,
+  archive: ({ path }) => `Couldn't read the archive ${path}`,
+  unsafe_path: ({ path }) => `The path ${path} leads outside the game directory, so nothing was written there`,
+  java_list: ({ major }) => `Couldn't get the list of files for Java ${major}`,
+  java_unusable: ({ major }) => `The newly downloaded Java ${major} can't run`,
+  authlib_info: ({ url }) => `Couldn't parse the authlib-injector build information from ${url}`,
+  authlib_checksum: "The downloaded authlib-injector failed its checksum verification",
+  spawn: ({ program, error }) => `Couldn't start ${program}: ${error}`,
+  other: "See the full log for the cause",
+} satisfies LaunchCauseText;

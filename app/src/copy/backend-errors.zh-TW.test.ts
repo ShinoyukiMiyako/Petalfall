@@ -1,6 +1,6 @@
 // 繁体界面上后端错误的正文：参数写进句子，参数不全时退到笼统的一句，后端给的简体原因不露出来。
 import { describe, expect, it } from "vitest";
-import { backendErrorText, fileFailureText } from "./backend-errors";
+import { backendErrorText, fileFailureText, launchCauseText } from "./backend-errors";
 import { BACKEND_ERROR_TEXT } from "./backend-errors.zh-TW";
 
 const text = (code: string, detail?: unknown) => backendErrorText({ code, message: "后端原文", detail });
@@ -29,6 +29,13 @@ describe("后端错误的繁体正文", () => {
 
   it("实例写不成整合包：同一句既单独显示，也接在「无法发布」后面", () => {
     expect(text("modpack_export_unsupported", { id: "a", reason: "version_unknown" })).toBe("無法辨識此實例的遊戲版本，不能寫入整合包");
+  });
+
+  it("启动失败的原因按种类写繁体，不带后端的中文原文", () => {
+    const message = "后端原文";
+    expect(launchCauseText({ kind: "size_mismatch", message, url: "https://a/a.jar", expected: 2048, actual: 100 })).toBe("https://a/a.jar 的檔案大小不符（應為 2048 位元組，實際為 100 位元組）");
+    expect(launchCauseText({ kind: "java_unusable", message, major: 21 })).toBe("剛下載的 Java 21 無法執行");
+    expect(launchCauseText({ kind: "other", message })).toBe("原因請見完整記錄檔");
   });
 
   it("码表里没有的码带上码；文件读写失败按系统错误码取句", () => {

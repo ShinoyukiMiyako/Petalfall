@@ -143,10 +143,6 @@ export const FAILURE_TOAST_LABEL = {
   reinstall_loader: "Reinstall",
 } satisfies Copy<typeof zh.FAILURE_TOAST_LABEL>;
 
-// 下载与起进程失败的原因是后端给的简体中文原文，没有种类可译；同一句写在会话日志的末尾，英文指到日志
-const CAUSE_IN_LOG = "See the full log for the cause.";
-const ALL_SOURCES_TRIED = "All download sources have been tried.";
-
 export const LAUNCH_FAILURE = {
   java_missing: {
     title: (major: number) => `Java ${major} not found`,
@@ -173,8 +169,8 @@ export const LAUNCH_FAILURE = {
   },
   files_failed: {
     title: (count: number) => `${files(count)} failed to download`,
-    body: (_reason: string) => `${ALL_SOURCES_TRIED} ${CAUSE_IN_LOG}`,
-    inUseBody: (_reason: string) => `${ALL_SOURCES_TRIED} ${CAUSE_IN_LOG} Another running game may be using the files. Stop the other games, then try again.`,
+    body: (reason: string) => `All download sources have been tried. ${reason}`,
+    inUseBody: (reason: string) => `All download sources have been tried. ${reason} Another running game may be using the files. Stop the other games, then try again.`,
   },
   natives_in_use: {
     title: "Native libraries in use by another game",
@@ -191,7 +187,7 @@ export const LAUNCH_FAILURE = {
     title: "Path contains characters Java can't read",
     body: (char: string, path: string) => `“${char}” isn't in this computer's system encoding, so Java can't read ${path}. Rename the instance or use a different game directory to avoid this character.`,
   },
-  spawn_failed: { title: "Couldn't start the game process", body: (_message: string) => CAUSE_IN_LOG },
+  spawn_failed: { title: "Couldn't start the game process", body: (message: string) => `${message}.` },
 } satisfies Copy<typeof zh.LAUNCH_FAILURE>;
 
 // ---------------------------------------------------------------- 启动提醒

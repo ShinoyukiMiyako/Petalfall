@@ -1,11 +1,16 @@
 // 后端错误码的译表写句子用的小工具：detail 带着要写的参数就用写明参数的那一句，没带就退到笼统的一句。
 // 同一个错误码可能从几处报出来，带的细节不全一样；任务日志与实例的未完成标记只存错误码与原文，一项细节都没有。
 
+import type { LaunchCauseDto } from "../ipc/backend-reasons";
+
 /** 后端错误带的结构化细节；没带时为空对象。 */
 export type ErrorDetail = Readonly<Record<string, unknown>>;
 
 /** 一条译文：固定的一句，或按 detail 写出的一句。 */
 export type ErrorText = string | ((detail: ErrorDetail) => string);
+
+/** 启动失败的原因的译文，一个种类一条：没有参数的是整句，有参数的是函数。 */
+export type LaunchCauseText = { readonly [K in LaunchCauseDto["kind"]]: string | ((cause: Extract<LaunchCauseDto, { kind: K }>) => string) };
 
 interface FieldValues {
   text: string;
