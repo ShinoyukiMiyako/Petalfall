@@ -72,11 +72,13 @@
   min-width: 0;
 }
 
+/* 裁切框取小字行高：沿用触发器的单倍行高时，英文 g、p、y 的降部会被切掉；触发器高度是定值，不受影响 */
 .valueText,
 .widthLabel {
   grid-area: 1 / 1;
   min-width: 0;
   overflow: hidden;
+  line-height: var(--sk-lh-small);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
