@@ -312,6 +312,11 @@
   color: var(--sk-text-2);
 }
 
+/* 失败与崩溃之后这一行写的是原因，英文一行常常放不下：折成两行，不省略 */
+.headPhase[data-reason] {
+  white-space: normal;
+}
+
 .stages {
   display: flex;
   flex-direction: column;

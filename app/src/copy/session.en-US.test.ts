@@ -11,9 +11,8 @@ describe("阶段与会话副行", () => {
     expect(phaseLabel("stopped", "exited")).toBe("Game ended");
   });
 
-  it("文件数、分钟数与提醒数分单复数", () => {
-    expect(SESSION_COPY.downloadProgress(0, 1, 1024 * 1024)).toBe("0/1 file · 1.0 MB/s");
-    expect(SESSION_COPY.downloadProgress(0, 24, 1024 * 1024)).toBe("0/24 files · 1.0 MB/s");
+  it("分钟数与提醒数分单复数，下载进度只写数", () => {
+    expect(SESSION_COPY.downloadProgress(0, 24, 1024 * 1024)).toBe("0/24 · 1.0 MB/s");
     expect([0.4, 1.9, 2].map(SESSION_COPY.played)).toEqual(["Played for less than a minute", "Played for 1 minute", "Played for 2 minutes"]);
     expect([0, 1, 2].map(SESSION_COPY.stageWarnings)).toEqual(["0 warnings", "1 warning", "2 warnings"]);
   });
@@ -51,7 +50,7 @@ describe("启动失败", () => {
     expect(global).toEqual({
       title: "Java 17 can't run 1.21.1",
       body: "Minecraft 1.21.1 requires Java 21 or later. The default Java set in Settings is Java 17.",
-      fix: { kind: "auto_default_java", label: "Set default Java to automatic" },
+      fix: { kind: "auto_default_java", label: "Reset default Java" },
       secondary: { kind: "pick_java", label: "Choose Java" },
     });
     expect(failureToastLabel(global.fix)).toBe("Reset to automatic");

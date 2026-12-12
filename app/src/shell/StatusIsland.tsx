@@ -627,7 +627,11 @@ function HeadPhase({ session, now }: { session: SessionState; now: number }) {
   const shown = useShownSpeedSession(session);
   const detail = sessionDetail(shown, now);
   const phase = sessionPhaseLabel(shown);
-  return <p className={styles.headPhase}>{detail === null ? phase : `${phase} · ${detail}`}</p>;
+  return (
+    <p className={styles.headPhase} data-reason={shown.phase === "failed" || shown.phase === "crashed" || undefined}>
+      {detail === null ? phase : `${phase} · ${detail}`}
+    </p>
+  );
 }
 
 /** halted：加载已经结束（失败或取消）时停下的那一步，外观同未开始，不再画成进行中。 */

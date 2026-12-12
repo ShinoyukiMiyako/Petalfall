@@ -32,7 +32,7 @@ export const LAUNCH_STAGES = [
   "Checking Java",
   "Verifying game files",
   "Checking libraries",
-  "Downloading missing files",
+  "Downloading files",
   "Extracting native libraries",
   "Building launch arguments",
   "Starting the game process",
@@ -42,7 +42,7 @@ export const LAUNCH_STAGES = [
 const RUNNING_LABEL = "Running for";
 
 export const SESSION_COPY = {
-  downloadProgress: (done: number, total: number, speedBps: number) => `${done}/${files(total)} · ${formatSpeed(speedBps)}`,
+  downloadProgress: (done: number, total: number, speedBps: number) => `${done}/${total} · ${formatSpeed(speedBps)}`,
   countingFiles: "Counting missing files…",
   running: (elapsedMs: number) => `${RUNNING_LABEL} ${formatElapsed(elapsedMs)}`,
   runningLabel: RUNNING_LABEL,
@@ -112,13 +112,13 @@ export const SENTENCE_END = "." satisfies Copy<typeof zh.SENTENCE_END>;
 
 export const APP_NOT_APPROVED = {
   title: "Sign-in app not approved",
-  body: `The Microsoft app (client_id) that ${APP_NAME_EN} uses hasn't been approved to access Minecraft services. This has nothing to do with your account or network. You can switch to an approved client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced.`,
+  body: `The Microsoft app (client_id) that ${APP_NAME_EN} uses isn't approved for Minecraft services. Your account and network aren't the cause. You can switch to an approved client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced.`,
   fixLabel: "Open Settings",
 } satisfies Copy<typeof zh.APP_NOT_APPROVED>;
 
 export const MSA_CLIENT_ID_MISSING = {
   title: "Microsoft sign-in not included",
-  body: `This version of ${APP_NAME_EN} doesn't include a Microsoft app client_id, which is the case for all self-built versions and forks. To sign in, register your own app, get it approved, and enter its client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced.`,
+  body: `This version of ${APP_NAME_EN} doesn't include a Microsoft app client_id, like all self-built versions and forks. To sign in, register an app, get it approved, and enter its client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced.`,
   reason: "This version doesn't include Microsoft sign-in. Enter a client_id in Settings to use it",
   onboardingReason: "This version doesn't include Microsoft sign-in. Finish the setup wizard first, then enter a client_id in Settings",
   fixLabel: "Open Settings",
@@ -129,7 +129,7 @@ export const FIX_LABEL = {
   pickJava: "Choose Java",
   autoJava: "Select automatically",
   autoJavaNamed: "Select Java automatically",
-  autoDefaultJava: "Set default Java to automatic",
+  autoDefaultJava: "Reset default Java",
   relogin: "Sign in again",
   retry: "Retry",
   offlineOnce: "Play singleplayer offline",

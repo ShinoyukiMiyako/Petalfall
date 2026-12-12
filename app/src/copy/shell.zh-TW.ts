@@ -63,7 +63,7 @@ export const ACCOUNT_COPY = {
   needsRelogin: "需要重新登入",
   menuLabel: "切換帳號",
   manage: "管理帳號",
-  manageHint: "新增 Microsoft、離線或外置登入帳號，或刪除帳號",
+  manageHint: "新增或刪除帳號",
   switchedNextLaunch: (kind: string) => `${kind}，下次啟動時生效`,
 } satisfies Copy<typeof zh.ACCOUNT_COPY>;
 
@@ -182,8 +182,8 @@ export const STARTUP_NOTICE_COPY = {
     action: "開啟目錄",
   },
   configReset: {
-    title: "設定檔已損毀，已改用預設設定啟動",
-    body: "原檔案已重新命名，保留在資料目錄中",
+    title: "設定檔已損毀，已改用預設值啟動",
+    body: "原檔案已重新命名，保留在資料目錄",
     action: "開啟目錄",
   },
   configFieldsReset: {

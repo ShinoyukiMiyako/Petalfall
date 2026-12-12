@@ -64,7 +64,7 @@ describe("后端错误的繁体正文", () => {
 
   it.each([
     [{ reason: "not_jar", file_name: "sodium.zip" }, "sodium.zip 不是 .jar 檔案"],
-    [{ reason: "unusable_name", file_name: "a:b.jar" }, "「a:b.jar」不是可放入 mods 資料夾的檔名"],
+    [{ reason: "unusable_name", file_name: "a:b.jar" }, "「a:b.jar」不是可放入 mods 資料夾的檔案名稱"],
     [{ reason: "not_file", file_name: "folder.jar" }, "folder.jar 不是檔案"],
     [{ reason: "empty", file_name: "sodium.jar" }, "sodium.jar 是空的檔案"],
     [{ reason: "name_taken", file_name: "sodium.jar" }, "mods 資料夾中已有 sodium.jar。請先移除該檔案再新增"],

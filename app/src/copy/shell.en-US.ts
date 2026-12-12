@@ -205,8 +205,7 @@ export const STARTUP_NOTICE_COPY = {
   },
   credentialsReset: {
     title: "Couldn't read account sign-in info",
-    // 通知正文只显示三行，最窄档一行约 32 个字母
-    body: "Renamed file kept in data folder. Sign in again to Microsoft and authlib-injector accounts",
+    body: "The original file was renamed and kept in the data folder. Sign in to your Microsoft and authlib-injector accounts again",
     action: "Open folder",
   },
 } satisfies Copy<typeof zh.STARTUP_NOTICE_COPY>;

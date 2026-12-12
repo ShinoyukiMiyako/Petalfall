@@ -117,7 +117,7 @@ export const INSTALL_PHASE_LABEL = {
   libraries: "Downloading the game and its libraries",
   assets: "Downloading assets",
   natives: "Extracting native libraries",
-  loader_queue: "Waiting for the previous Forge / NeoForge install to finish",
+  loader_queue: "Waiting for another loader install",
   java: "Preparing Java",
   loader_installer: "Downloading the loader installer",
   loader_libraries: "Downloading the loader's libraries",
@@ -328,7 +328,7 @@ export const TASK_TOAST = {
   javaElsewhere: (major, instance, dir) => ({ title: `Java ${major} is ready`, body: `“${instance}” is in the game directory ${dir}. Switch back to it to launch the instance` }),
   javaNotPinned: (major, instance, dir) => ({
     title: `Java ${major} is ready`,
-    body: `“${instance}” is in the game directory ${dir}, which is no longer the current one, so the instance wasn't set to use this Java. Switch back to it and choose Java ${major} in the instance settings`,
+    body: `“${instance}” wasn't set to use this Java because it's in another game directory, ${dir}. Switch back to it and choose Java ${major} in the instance settings`,
   }),
   finished: (title) => ({ title: `Completed: ${title}` }),
   failed: (title, reason) => ({ title: couldnt(title), body: reason }),

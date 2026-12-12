@@ -93,7 +93,7 @@ export const JAVA_STEP_COPY = {
   emptyTitle: "No Java found on this computer",
   emptyBody: "Turn on automatic downloads below, and the matching version will be downloaded the first time you launch the game.",
   autoDownload: "Download Java automatically",
-  autoDownloadDesc: "Downloads the right version automatically if no matching runtime is found at launch",
+  autoDownloadDesc: "Downloads the right version if no matching runtime is found at launch",
   failed: "Couldn't finish looking for Java",
   retry: "Retry",
   saveFailed: "Couldn't save “Download Java automatically”",

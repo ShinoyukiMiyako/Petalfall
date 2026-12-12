@@ -258,6 +258,13 @@
   --sk-mono: "JetBrains Mono Variable", "Microsoft JhengHei UI", "Microsoft JhengHei", monospace;
 }
 
+/* 繁体界面里只有简体的正文（使用须知、隐私说明）：正黑体的标点居中、字形按台湾写法，换回雅黑 */
+:root:lang(zh-TW) [lang="zh-CN"] {
+  --sk-font: "Outfit Variable", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  --sk-mono: "JetBrains Mono Variable", "Microsoft YaHei UI", "Microsoft YaHei", monospace;
+  font-family: var(--sk-font);
+}
+
 :root[data-sk-accent="amethyst"] {
   --sk-accent: #8953DF;
   --sk-accent-2: #CDB6F5;
