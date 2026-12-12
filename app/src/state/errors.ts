@@ -1,6 +1,8 @@
-// 错误进通知正文时的写法：后端原文原样给出，带错误码（XErr、HTTP 状态）时在末尾用全角括号附上。
+// 错误进通知正文时的写法：简体中文界面原样给出后端原文，带错误码（XErr、HTTP 状态）时在末尾用全角括号附上；
+// 英文与繁体界面按错误码取译文（copy/backend-errors），XErr 与状态已经写在译文里。
 // 「复制错误信息」要的是完整的一份：错误名与错误码、原文、后端给的原因链与其余结构化细节，贴进反馈里就能定位。
 
+import { backendErrorText, fileFailureText } from "../copy/backend-errors";
 import { dataFormatUnreadableText, gameDirDataTooNewText } from "../copy/data-format";
 import { INSTANCE_IN_USE_COPY } from "../copy/flows";
 import { fileUnavailableText } from "../copy/pack-source";
@@ -118,6 +120,7 @@ export function describeError(error: unknown): string {
   if (dataFormat !== null) return dataFormat;
   const fileUnavailable = packFileUnavailableReason(error);
   if (fileUnavailable !== null) return fileUnavailable;
+  if (activeLanguage() !== "zh-CN") return backendErrorText(error);
   const xerr = numericDetail(error.detail, "xerr");
   if (xerr !== null) return `${error.message}（XErr ${xerr}）`;
   const status = numericDetail(error.detail, "status");
@@ -136,8 +139,12 @@ export function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** 命令返回值里内嵌的错误记录，规则同 errorText。 */
+/**
+ * 命令返回值里内嵌的错误记录，规则同 errorText。任务日志与实例的未完成标记里的记录没有 detail，
+ * 说不出是谁在用、是哪个目录，按码给笼统的一句，不当成契约破坏。
+ */
 export function errorRecordText(record: { code: string; message: string; detail?: unknown }): string {
+  if (record.detail === undefined) return backendErrorText(record);
   return errorText(new IpcError(record.code, record.message, record.detail));
 }
 
@@ -156,9 +163,8 @@ function causesOf(detail: unknown): string[] {
  * 同一个码下还有 HTTP、JSON 这些正文说得清的失败。其余错误的原因链只是更底层的细节，照写正文。
  */
 export function itemFailureReason(record: { code: string; message: string; detail?: unknown }): string {
-  if (!record.message.startsWith(IO_FAILURE_PREFIX)) return record.message;
-  const causes = causesOf(record.detail);
-  return causes.length === 0 ? record.message : causes.join("：");
+  const causes = record.message.startsWith(IO_FAILURE_PREFIX) ? causesOf(record.detail) : [];
+  return causes.length === 0 ? errorRecordText(record) : fileFailureText(causes);
 }
 
 /**

@@ -1,12 +1,57 @@
-// 原位显示错误的正文在非简体界面上走 describeError 的规则。
-import { expect, it } from "vitest";
+// 英文界面上错误的正文：按错误码取译文，后端的中文原文与原因链只留给「复制错误信息」。
+import { describe, expect, it } from "vitest";
+import { fileUnavailableText } from "../copy/pack-source";
 import { IpcError } from "../ipc/errors";
-import { describeError, errorRecordText, errorText } from "./errors";
+import { APP_NAME_EN } from "../lib/app-info";
+import { describeError, describeErrorRecord, errorDetail, errorRecordText, errorText, itemFailureReason } from "./errors";
 
-it("非简体界面按 describeError 的规则给正文，内嵌的错误记录同理", () => {
-  const error = new IpcError("download_failed", "下载失败", { status: 503 });
-  expect(describeError(error)).toBe("下载失败（503）");
-  expect(errorText(error)).toBe("下载失败（503）");
-  expect(errorRecordText({ code: "download_failed", message: "下载失败", detail: { status: 503 } })).toBe("下载失败（503）");
-  expect(errorText("坏了")).toBe("坏了");
+describe("通知正文与原位正文", () => {
+  it("同一句译文，状态码写在句子里，不再用全角括号附在末尾；内嵌的错误记录同理", () => {
+    const record = { code: "download_failed", message: "下载失败", detail: { status: 503 } };
+    const error = new IpcError(record.code, record.message, record.detail);
+    for (const text of [describeError(error), errorText(error), describeErrorRecord(record), errorRecordText(record)]) {
+      expect(text).toBe("The download failed. The server returned HTTP 503.");
+    }
+  });
+
+  it("XErr 写在句子里", () => {
+    expect(describeError(new IpcError("XstsBanned", "该 Xbox 账户已被封禁，无法登录（XErr 2148916227）", { xerr: 2148916227 }))).toBe(
+      "This Xbox account has been banned, so it can't be used to sign in (XErr 2148916227).",
+    );
+  });
+
+  it("目录的数据格式拒绝写出目录，引用文件不可用按状态写", () => {
+    expect(describeError(new IpcError("data_format_unreadable", "原文", { path: "D:\\Games", reason: "缺 data_format" }))).toContain("The data format record in the game directory D:\\Games can't be read.");
+    expect(describeError(new IpcError("pack_file_unavailable", "原文", { state: "malware" }))).toBe(fileUnavailableText("malware"));
+  });
+
+  it("没有错误码的错误给笼统的一句；前端自身的错误照写错误信息，非 Error 的抛出值照写", () => {
+    expect(errorText(new IpcError("unknown", "后端返回无法识别的错误：3"))).toBe(`Something went wrong in ${APP_NAME_EN}. If this keeps happening, please report it and include the error details.`);
+    expect(errorText(new TypeError("x is not a function"))).toBe("x is not a function");
+    expect(errorText("boom")).toBe("boom");
+  });
+
+  it("「复制错误信息」仍是后端原文", () => {
+    expect(errorDetail(new IpcError("io", "文件 IO 失败: D:/a.jar", { causes: ["拒绝访问。 (os error 5)"] }))).toBe("IpcError(io): 文件 IO 失败: D:/a.jar\n原因：拒绝访问。 (os error 5)");
+  });
+});
+
+it("任务日志里的记录没有 detail：命令报错时必带 detail 的码也给笼统的一句，不抛错", () => {
+  expect(errorRecordText({ code: "instance_busy", message: "实例 1.21 正在运行，请稍后重试" })).toBe("The instance is in use. Try again later.");
+  expect(errorRecordText({ code: "game_dir_data_too_new", message: "原文" })).toBe(`The current game directory has been used by a newer version of ${APP_NAME_EN}, and this version can't read the instances in it.`);
+});
+
+describe("批量动作里一项失败的原因", () => {
+  it("文件读写失败：按原因链里的系统错误码写，不带逐项不同的路径，同一种原因能归成一句", () => {
+    const failure = (path: string) => itemFailureReason({ code: "mod_platform_failed", message: `文件 IO 失败: ${path}`, detail: { path, causes: ["拒绝访问。 (os error 5)"] } });
+    expect(failure("D:/mods/a.jar")).toBe("Access to the file was denied.");
+    expect(failure("D:/mods/b.jar")).toBe(failure("D:/mods/a.jar"));
+  });
+
+  it("没有原因链、或正文本身说得清的错误：按错误码取译文", () => {
+    expect(itemFailureReason({ code: "io", message: "文件 IO 失败: D:/mods/a.jar", detail: { path: "D:/mods/a.jar", causes: [] } })).toBe("Couldn't read or write D:/mods/a.jar.");
+    expect(itemFailureReason({ code: "mod_file_busy", message: "sodium.jar 正被其他程序占用", detail: { path: "D:/mods/sodium.jar" } })).toBe(
+      "D:/mods/sodium.jar is in use by another program, possibly a running game. Stop the game and try again.",
+    );
+  });
 });
