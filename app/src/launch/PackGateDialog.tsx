@@ -12,7 +12,8 @@ import { LayoutGroup, motion, type Transition } from "framer-motion";
 import { useMemo, useState, type ReactNode } from "react";
 import { Icon } from "../art/Icon";
 import { LOADER_NAME } from "../copy/flows";
-import { PACK_GATE_COPY } from "../copy/pack-follow";
+import { MICROSOFT_ACCOUNT_SECURITY_URL, PACK_GATE_COPY } from "../copy/pack-follow";
+import { PACK_GATE_DETAIL_COPY, SIGNED_SYNC_NOTICE_COPY } from "../copy/pack-gate";
 import { THIRD_PARTY_COPY } from "../copy/third-party";
 import { formatBytes, formatCount, formatDate } from "../domain/format";
 import { filterThirdParty, thirdPartyPlain, type ThirdPartyField } from "../domain/third-party-text";
@@ -26,7 +27,7 @@ import {
   type PackGateChoice,
   type PackGatePrompt,
 } from "../state/pack-gate";
-import { GATE_RULES, type ConfirmReasonDto, type GateRule, type PackLineDto, type PlanModDto } from "../state/queries/modpack";
+import { GATE_RULES, type ConfirmReasonDto, type PackLineDto, type PlanModDto } from "../state/queries/modpack";
 import { requestModpackVersion } from "../state/queries/pack-link";
 import { useOptionalLaunchHost } from "./host";
 
@@ -42,7 +43,7 @@ import { Tooltip } from "../ui/Tooltip";
 import { WarnNote } from "../ui/WarnNote";
 import type { SignedCheckDto } from "../state/queries/pack-signed-card";
 import styles from "./PackGateDialog.module.css";
-import { hasSignedCheckContent, SIGNED_SYNC_NOTICE_COPY, signedBlockTone, SignedSyncNotice } from "./SignedSyncNotice";
+import { hasSignedCheckContent, signedBlockTone, SignedSyncNotice } from "./SignedSyncNotice";
 
 // 不会出现在文案里的占位，用来切分带路径的句子，把路径交给 ThirdPartyText 渲染
 const PATH_SLOT = "\u0000";
@@ -52,13 +53,6 @@ const MOD_PREVIEW_LIMIT = 6;
 
 /** Mod 分组展开收起时与弹窗面板共用同一条形变弹簧。 */
 const MORPH: Transition = { layout: springs.morph };
-
-const CONTENT_REASON_TEMPLATE: Readonly<Record<GateRule, (path: string) => string>> = {
-  mods_dir: (path) => `整合包自带的 Mod 文件：${path}`,
-  binary_header: (path) => `整合包自带的压缩包或程序：${path}`,
-  code_in_pack: (path) => `资源包或光影中含有 Java 程序：${path}`,
-  executable_ext: (path) => `整合包自带的可执行文件：${path}`,
-};
 
 const REASON_RANK: Readonly<Record<ConfirmReasonDto["kind"], number>> = {
   modified_after_publish: 0,
@@ -117,12 +111,13 @@ function compareReasons(a: ConfirmReasonDto, b: ConfirmReasonDto): number {
 }
 
 function formatReason(reason: ConfirmReasonDto): GateReasonLine {
+  const copy = PACK_GATE_DETAIL_COPY.reason;
   const whole = (text: string): GateReasonLine => ({ key: reason.key, lead: text, path: null, tail: "" });
   switch (reason.kind) {
     case "content":
-      return { key: reason.key, path: reason.path, ...splitAroundPath(CONTENT_REASON_TEMPLATE[reason.rule]) };
+      return { key: reason.key, path: reason.path, ...splitAroundPath(copy[reason.rule]) };
     case "modified_after_publish":
-      return whole("目标版本发布后内容已被更改");
+      return whole(copy.modifiedAfterPublish);
     case "new_uploader":
       return whole(PACK_GATE_COPY.confirmReason.newUploader);
     case "new_dependency":
@@ -134,13 +129,13 @@ function formatReason(reason: ConfirmReasonDto): GateReasonLine {
         ),
       );
     case "line_change":
-      return whole(`游戏版本或加载器将改变：${formatLine(reason.from)} → ${formatLine(reason.to)}`);
+      return whole(copy.lineChange(formatLine(reason.from), formatLine(reason.to)));
     case "downgrade":
-      return whole("目标版本的发布时间早于当前版本");
+      return whole(copy.downgrade);
     case "mass_delete":
-      return whole(`将移除整合包记录中的 ${reason.removed}/${reason.tracked} 个文件，超过一半`);
+      return whole(copy.massDelete(reason.removed, reason.tracked));
     case "large_download":
-      return whole(`需要下载 ${formatBytes(reason.bytes)}`);
+      return whole(copy.largeDownload(formatBytes(reason.bytes)));
   }
 }
 
@@ -256,7 +251,7 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
           <BlockedBody
             cause={{ kind: "revoked_project" }}
             signed={signed}
-            onOpenSecurity={() => openExternal(PACK_GATE_COPY.blocked.microsoftSecurityUrl)}
+            onOpenSecurity={() => openExternal(MICROSOFT_ACCOUNT_SECURITY_URL)}
           />
         );
         footer = (
@@ -343,7 +338,7 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
           <BlockedBody
             cause={{ kind: "revoked_project" }}
             signed={signed}
-            onOpenSecurity={() => openExternal(PACK_GATE_COPY.blocked.microsoftSecurityUrl)}
+            onOpenSecurity={() => openExternal(MICROSOFT_ACCOUNT_SECURITY_URL)}
           />
         );
         footer = (
@@ -376,7 +371,7 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
           <TakedownBody
             version={version}
             launchedWithIt={verdict.launched_with_it}
-            onOpenSecurity={() => openExternal(PACK_GATE_COPY.takedown.microsoftSecurityUrl)}
+            onOpenSecurity={() => openExternal(MICROSOFT_ACCOUNT_SECURITY_URL)}
           />
         </>
       );
@@ -419,7 +414,7 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
         <BlockedBody
           cause={verdict.cause}
           signed={signed}
-          onOpenSecurity={() => openExternal(PACK_GATE_COPY.blocked.microsoftSecurityUrl)}
+          onOpenSecurity={() => openExternal(MICROSOFT_ACCOUNT_SECURITY_URL)}
         />
       );
       footer = (
@@ -470,30 +465,29 @@ function ConfirmBody({
   summary: GatePlanSummary;
   signed: SignedCheckDto | null;
 }) {
+  const copy = PACK_GATE_DETAIL_COPY;
   const lines = useMemo(() => sortedReasonLines(reasons), [reasons]);
-  const rows: KVRow[] = [
-    { label: "Mod", value: `新增 ${summary.added.length} · 更新 ${summary.updated.length} · 移除 ${summary.removed.length}` },
-  ];
+  const rows: KVRow[] = [{ label: copy.kvMods, value: copy.modsSummary(summary.added.length, summary.updated.length, summary.removed.length) }];
   if (summary.bundled_changed.length > 0) {
-    rows.push({ label: "整合包自带文件", value: `${summary.bundled_changed.length} 个已更改` });
+    rows.push({ label: copy.kvBundled, value: copy.bundledChanged(summary.bundled_changed.length) });
   }
   if (summary.scripts_changed > 0) {
-    rows.push({ label: "脚本", value: `${summary.scripts_changed} 个已更改` });
+    rows.push({ label: copy.kvScripts, value: copy.scriptsChanged(summary.scripts_changed) });
   }
   if (summary.player_replaced.length > 0) {
-    rows.push({ label: "换回整合包版本", value: `${summary.player_replaced.length} 个文件（原文件将移入备份）` });
+    rows.push({ label: copy.kvReplaced, value: copy.replaced(summary.player_replaced.length) });
   }
   if (summary.soft_kept.length > 0) {
-    rows.push({ label: "保留现有配置", value: `${summary.soft_kept.length} 个文件` });
+    rows.push({ label: copy.kvKept, value: copy.kept(summary.soft_kept.length) });
   }
   if (summary.not_placed.length > 0) {
-    rows.push({ label: "未放入文件", value: `${summary.not_placed.length} 个可执行文件` });
+    rows.push({ label: copy.kvNotPlaced, value: copy.notPlaced(summary.not_placed.length) });
   }
 
   const modGroups: readonly { key: string; title: string; items: readonly PlanModDto[] }[] = [
-    { key: "added", title: "新增的 Mod", items: summary.added },
-    { key: "updated", title: "更新的 Mod", items: summary.updated },
-    { key: "removed", title: "移除的 Mod", items: summary.removed },
+    { key: "added", title: copy.addedMods, items: summary.added },
+    { key: "updated", title: copy.updatedMods, items: summary.updated },
+    { key: "removed", title: copy.removedMods, items: summary.removed },
   ].filter((group) => group.items.length > 0);
 
   return (
@@ -514,8 +508,8 @@ function ConfirmBody({
           <p className={styles.trust}>{PACK_GATE_COPY.confirm.trustNote}</p>
         </Callout>
       )}
-      {summary.scripts_changed > 0 && <WarnNote>脚本与配置也能间接执行代码，以上检查不涵盖。</WarnNote>}
-      {summary.older.length > 0 && <WarnNote>{`${summary.older.length} 个 Mod 将变为旧版本。可能损坏存档，也可能无法进入服务器。`}</WarnNote>}
+      {summary.scripts_changed > 0 && <WarnNote>{copy.scriptsNote}</WarnNote>}
+      {summary.older.length > 0 && <WarnNote>{copy.olderMods(summary.older.length)}</WarnNote>}
       <section className={styles.section}>
         <h3 className={styles.sectionTitle}>{PACK_GATE_COPY.confirm.summaryTitle}</h3>
         <Inset>
@@ -547,7 +541,7 @@ function ModChangeGroup({ title, items }: { title: string; items: readonly PlanM
             {mod.title !== null ? <GateThirdPartyText text={mod.title} field="mod_title" /> : <GateThirdPartyText text={mod.file_name} field="file_name" />}
             {mod.provenance === "bundled" && (
               <Tag size="sm" tone="neutral">
-                整合包自带
+                {PACK_GATE_DETAIL_COPY.fromPack}
               </Tag>
             )}
           </li>
@@ -555,7 +549,7 @@ function ModChangeGroup({ title, items }: { title: string; items: readonly PlanM
       </ul>
       {items.length > MOD_PREVIEW_LIMIT && (
         <Button variant="ghost" size="sm" className={styles.modMore} onClick={() => setExpanded((prev) => !prev)}>
-          {expanded ? "收起" : `显示全部 ${items.length} 项（另有 ${hiddenCount} 项）`}
+          {expanded ? PACK_GATE_DETAIL_COPY.showLess : PACK_GATE_DETAIL_COPY.showAll(items.length, hiddenCount)}
         </Button>
       )}
     </motion.section>

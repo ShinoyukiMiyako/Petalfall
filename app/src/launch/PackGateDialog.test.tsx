@@ -5,6 +5,7 @@ import { MotionGlobalConfig } from "framer-motion";
 import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MICROSOFT_ACCOUNT_SECURITY_URL, PACK_GATE_COPY } from "../copy/pack-follow";
+import { SIGNED_SYNC_NOTICE_COPY } from "../copy/pack-gate";
 import { THIRD_PARTY_COPY } from "../copy/third-party";
 import type { ConfirmReasonDto, PlanModDto, PlanSummaryDto } from "../ipc/modpack-sync";
 import type { SignedBlock } from "../state/queries/pack-signed-card";
@@ -19,7 +20,6 @@ import { ExternalLinkProvider } from "../ui/external-link";
 import { MODAL_CLOSE_LABEL } from "../ui/Modal";
 import { LaunchHostProvider, type LaunchHost } from "./host";
 import { PackGateDialogMount } from "./PackGateDialog";
-import { SIGNED_SYNC_NOTICE_COPY } from "./SignedSyncNotice";
 
 function makeSummary(over: Partial<PlanSummaryDto> = {}): PlanSummaryDto {
   return {
