@@ -2,6 +2,7 @@
 
 import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.en-US";
 import type * as zh from "./pack-gate.zh-CN";
 
 const files = (count: number) => (count === 1 ? "1 file" : `${count} files`);
@@ -64,7 +65,7 @@ export const SIGNED_SYNC_NOTICE_COPY = {
         count === 1
           ? "This modpack has 1 file whose author doesn't allow launchers to download it directly. To sync it,"
           : `This modpack has ${count} files whose authors don't allow launchers to download them directly. To sync them,`
-      } “Download restricted CurseForge files automatically” must be turned on in Settings > Downloads. That setting is currently off, so this update wasn't applied.`,
+      } “Download restricted CurseForge files automatically” must be turned on in Settings > ${SETTINGS_SECTION_LABEL.download}. That setting is currently off, so this update wasn't applied.`,
     http_only_downloads: (path: string) =>
       `The modpack manifest uses HTTPS, but the file “${path}” only has an unencrypted HTTP download address. HTTPS subscriptions don't download files without encryption, so this update wasn't applied. Please ask the server owner to switch to an HTTPS address.`,
   },

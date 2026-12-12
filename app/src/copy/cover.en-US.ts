@@ -2,6 +2,7 @@
 
 import { formatBytes } from "../domain/format";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.en-US";
 import type * as zh from "./cover.zh-CN";
 
 const IMAGE_BODY =
@@ -43,7 +44,7 @@ export const BLOCK_PICKER_COPY = {
 } satisfies Copy<typeof zh.BLOCK_PICKER_COPY>;
 
 const SOURCE_AND_SIZE =
-  "Textures are downloaded from Mojang's official source or a mirror, following the file download source in Settings > Downloads. The full download is about 20 to 40 MB. Afterwards, only the block-related files are kept, which take up less than 1 MB.";
+  `Textures are downloaded from Mojang's official source or a mirror, following the file download source in Settings > ${SETTINGS_SECTION_LABEL.download}. The full download is about 20 to 40 MB. Afterwards, only the block-related files are kept, which take up less than 1 MB.`;
 
 export const ART_DOWNLOAD_COPY = {
   title: "No vanilla textures on this computer",

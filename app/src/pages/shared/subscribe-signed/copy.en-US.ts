@@ -1,9 +1,9 @@
 // 自托管签名整合包订阅确认页与重新订阅页文案的英文译表。
-import { SETTINGS_SECTION_LABEL } from "../../../copy/common";
+import { SETTINGS_SECTION_LABEL } from "../../../copy/common.en-US";
 import { formatBytes, formatMemory } from "../../../domain/format";
 import { APP_NAME_EN } from "../../../lib/app-info";
 import type { Copy } from "../../../lib/i18n";
-import { DOWNLOAD_COPY } from "../../settings/general-copy";
+import { DOWNLOAD_COPY } from "../../settings/general-copy.en-US";
 import type * as zh from "./copy.zh-CN";
 
 const files = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;

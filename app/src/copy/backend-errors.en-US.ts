@@ -5,8 +5,8 @@
 
 import { formatBytes } from "../domain/format";
 import { APP_NAME_EN } from "../lib/app-info";
-import { INSTANCE_NAME_ERROR } from "./common";
-import { DATA_FORMAT_TASK_FAILURE } from "./data-format";
+import { INSTANCE_NAME_ERROR, SETTINGS_SECTION_LABEL } from "./common.en-US";
+import { DATA_FORMAT_TASK_FAILURE } from "./data-format.en-US";
 import { byKind, withDetail, within, type ErrorText, type LaunchCauseText } from "./error-detail";
 import { fileUnavailableText } from "./pack-source";
 
@@ -24,7 +24,7 @@ function listed(names: readonly string[]): string {
 
 const INTERNAL = `Something went wrong in ${APP_NAME_EN}. If this keeps happening, please report it and include the error details.`;
 const APP_NOT_APPROVED = `The Microsoft app that ${APP_NAME_EN} uses isn't approved to access Minecraft services (Invalid app registration).`;
-const CLIENT_ID_MISSING = "This build doesn't include a client_id for Microsoft sign-in. Enter one in Settings > General > Advanced, or set the PETALFALL_MSA_CLIENT_ID environment variable.";
+const CLIENT_ID_MISSING = `This build doesn't include a client_id for Microsoft sign-in. Enter one in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced, or set the PETALFALL_MSA_CLIENT_ID environment variable.`;
 const LOADER_REINSTALL = "They can only be created by the loader's installer, so the loader needs to be reinstalled.";
 const UPDATES_OFF = "so automatic updates are turned off";
 const SOURCE_BEHIND = "The update source hasn't caught up yet.";
@@ -183,8 +183,8 @@ export const BACKEND_ERROR_TEXT = {
   java_failed: byKind("network", unreachable("the Java download source"), "Java couldn't be detected, or the Java runtime couldn't be downloaded."),
   java_missing: withDetail(
     { major: "number" },
-    ({ major }) => `Java ${major} wasn't found, and “Download Java automatically” is off in Settings > Java. Turn it on, or install Java ${major} manually.`,
-    "The required Java version wasn't found, and “Download Java automatically” is off in Settings > Java. Turn it on, or install the required version manually.",
+    ({ major }) => `Java ${major} wasn't found, and “Download Java automatically” is off in Settings > ${SETTINGS_SECTION_LABEL.java}. Turn it on, or install Java ${major} manually.`,
+    `The required Java version wasn't found, and “Download Java automatically” is off in Settings > ${SETTINGS_SECTION_LABEL.java}. Turn it on, or install the required version manually.`,
   ),
   java_path_invalid: byKind(
     "reason",
@@ -595,8 +595,8 @@ export const BACKEND_ERROR_TEXT = {
   signed_not_subscribed: withDetail({ id: "text" }, ({ id }) => `“${id}” isn't subscribed to a self-hosted modpack.`, "The instance isn't subscribed to a self-hosted modpack."),
   signed_restricted_files_disabled: withDetail(
     { count: "number" },
-    ({ count }) => `The modpack has ${count} ${count === 1 ? "file whose author doesn't" : "files whose authors don't"} allow launchers to download ${count === 1 ? "it" : "them"}. To sync it, turn on “Download restricted CurseForge files automatically” in Settings > Downloads, then try again.`,
-    "The modpack has files whose authors don't allow launchers to download them. To sync it, turn on “Download restricted CurseForge files automatically” in Settings > Downloads, then try again.",
+    ({ count }) => `The modpack has ${count} ${count === 1 ? "file whose author doesn't" : "files whose authors don't"} allow launchers to download ${count === 1 ? "it" : "them"}. To sync it, turn on “Download restricted CurseForge files automatically” in Settings > ${SETTINGS_SECTION_LABEL.download}, then try again.`,
+    `The modpack has files whose authors don't allow launchers to download them. To sync it, turn on “Download restricted CurseForge files automatically” in Settings > ${SETTINGS_SECTION_LABEL.download}, then try again.`,
   ),
   signed_http_only_downloads: withDetail(
     { path: "text" },

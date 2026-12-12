@@ -1,5 +1,6 @@
 // 实例详情页 Mod 与设置两个标签页文案的英文表，与 mods-copy.zh-CN.ts 同形。
 
+import { SETTINGS_SECTION_LABEL } from "../../copy/common.en-US";
 import { formatBytes, formatMemory, formatRelative } from "../../domain/format";
 import { APP_NAME_EN } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
@@ -206,7 +207,7 @@ export const SETTINGS_COPY = {
   background: "Card background",
   backgroundFollow: "Default",
   backgroundImage: "Custom image",
-  backgroundFollowNote: (style: string) => `Uses the default background set in Settings > Appearance, currently “${style}”.`,
+  backgroundFollowNote: (style: string) => `Uses the default background set in Settings > ${SETTINGS_SECTION_LABEL.appearance}, currently “${style}”.`,
   backgroundTextureNote: "Tiles the side texture of the cover block. Shows gradient petals if textures aren't available on this computer.",
   backgroundArtNote: "Draws hills in the colors of the cover block, with petals placed differently for each instance.",
   backgroundImageOptionNote: "Fills the card with a custom image. Shows gradient petals if the image can't be read.",
@@ -318,7 +319,7 @@ export const SETTINGS_COPY = {
     after: savedAt === null ? "”" : `”, saved ${formatRelative(savedAt, now)}`,
   }),
   templateAbsent: "No default settings yet, so there are none to use for new instances.",
-  templateDisabled: "Using default settings for new instances is off. You can turn it on in Settings > Game.",
+  templateDisabled: `Using default settings for new instances is off. You can turn it on in Settings > ${SETTINGS_SECTION_LABEL.game}.`,
   templateError: (message: string) => `Couldn't read the default settings: ${message}`,
   templateSave: "Save as default",
   templateClear: "Clear",

@@ -1,6 +1,7 @@
 // 新建实例流程文案的英文译表，与 copy.zh-CN.ts 同形。
 
 import { LOADER_NAME } from "../../copy/common";
+import { SETTINGS_SECTION_LABEL } from "../../copy/common.en-US";
 import { formatBytes, formatRelative } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import type { Copy } from "../../lib/i18n";
@@ -156,7 +157,7 @@ export const CREATE_COPY = {
         source === null ? "From the default settings in the data folder" : savedAt === null ? `From “${source}”` : `From “${source}”, saved ${formatRelative(savedAt, now)}`,
       templateBlocked: {
         loading: "Loading default settings…",
-        disabled: "Using default settings for new instances is off. You can turn it on in Settings > Game.",
+        disabled: `Using default settings for new instances is off. You can turn it on in Settings > ${SETTINGS_SECTION_LABEL.game}.`,
         empty: "No default settings yet. You can save some from the settings of any instance.",
         shared: "This instance shares the settings in .minecraft with other instances that aren't isolated, so default settings can't be used.",
       },

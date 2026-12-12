@@ -4,6 +4,7 @@ import { formatBytes, formatElapsed, formatRelative, formatSpeed } from "../doma
 import type { BaseBlockingActivity } from "../domain/types";
 import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.en-US";
 import { BASE_ACTIVITY_LABEL } from "./instance-state.en-US";
 import type * as zh from "./session.zh-CN";
 
@@ -111,13 +112,13 @@ export const SENTENCE_END = "." satisfies Copy<typeof zh.SENTENCE_END>;
 
 export const APP_NOT_APPROVED = {
   title: "Sign-in app not approved",
-  body: `The Microsoft app (client_id) that ${APP_NAME_EN} uses hasn't been approved to access Minecraft services. This has nothing to do with your account or network. You can switch to an approved client_id in Settings > General > Advanced.`,
+  body: `The Microsoft app (client_id) that ${APP_NAME_EN} uses hasn't been approved to access Minecraft services. This has nothing to do with your account or network. You can switch to an approved client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced.`,
   fixLabel: "Open Settings",
 } satisfies Copy<typeof zh.APP_NOT_APPROVED>;
 
 export const MSA_CLIENT_ID_MISSING = {
   title: "Microsoft sign-in not included",
-  body: `This version of ${APP_NAME_EN} doesn't include a Microsoft app client_id, which is the case for all self-built versions and forks. To sign in, register your own app, get it approved, and enter its client_id in Settings > General > Advanced.`,
+  body: `This version of ${APP_NAME_EN} doesn't include a Microsoft app client_id, which is the case for all self-built versions and forks. To sign in, register your own app, get it approved, and enter its client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced.`,
   reason: "This version doesn't include Microsoft sign-in. Enter a client_id in Settings to use it",
   onboardingReason: "This version doesn't include Microsoft sign-in. Finish the setup wizard first, then enter a client_id in Settings",
   fixLabel: "Open Settings",

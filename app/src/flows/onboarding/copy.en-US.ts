@@ -1,5 +1,6 @@
 // 首次启动向导文案的英文译表，与 copy.zh-CN.ts 同形。
 
+import { SETTINGS_SECTION_LABEL } from "../../copy/common.en-US";
 import { dataWriterName, newerVersionToInstall } from "../../copy/data-format";
 import { APP_NAME_EN } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
@@ -26,12 +27,12 @@ export const STEP_COPY = {
   download: {
     name: "Downloads",
     title: "How to handle restricted CurseForge files",
-    desc: `Some authors on CurseForge don't allow launchers to download their files. By default, these files are listed when they come up and have to be downloaded manually from the website. ${APP_NAME_EN} can also download them directly. You can change this later in Settings > Downloads.`,
+    desc: `Some authors on CurseForge don't allow launchers to download their files. By default, these files are listed when they come up and have to be downloaded manually from the website. ${APP_NAME_EN} can also download them directly. You can change this later in Settings > ${SETTINGS_SECTION_LABEL.download}.`,
   },
   appearance: {
     name: "Appearance",
     title: "Choose an appearance",
-    desc: "You can change this at any time in Settings > Appearance.",
+    desc: `You can change this at any time in Settings > ${SETTINGS_SECTION_LABEL.appearance}.`,
   },
 } satisfies Copy<typeof zh.STEP_COPY>;
 

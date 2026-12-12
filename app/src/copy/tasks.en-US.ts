@@ -5,6 +5,7 @@ import { formatBytes } from "../domain/format";
 import type { BaseConflictReason, TemplateSkipReason } from "../ipc/instances";
 import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.en-US";
 import { versionWithKnownLoader, versionWithLoader } from "./loader-version";
 import type * as zh from "./tasks.zh-CN";
 
@@ -267,7 +268,7 @@ export const NEXT_LAUNCH_SUFFIX = " · Takes effect at next launch" satisfies Co
 export const ALL_MODS_LATEST = "All mods are up to date" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
 
 const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
-  disabled: "“Use default settings” for new instances is off in Settings > Game",
+  disabled: `“Use default settings” for new instances is off in Settings > ${SETTINGS_SECTION_LABEL.game}`,
   empty: "No default settings were found during installation. They may have been cleared",
   shared_working_dir: "This instance shares the settings in .minecraft with other instances that aren't isolated",
 };

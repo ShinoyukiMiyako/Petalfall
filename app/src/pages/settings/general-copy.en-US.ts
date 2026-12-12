@@ -77,7 +77,7 @@ export const AFTER_LAUNCH = {
   },
 } satisfies Copy<typeof zh.AFTER_LAUNCH>;
 
-export const AUTO_BACKUP_SKIPPED_NOTE = `“After the game starts” is set to “Close ${APP_NAME_EN}”, so worlds aren't backed up automatically when the game exits`;
+export const AUTO_BACKUP_SKIPPED_NOTE = `“${GENERAL_COPY.afterLaunch}” is set to “${AFTER_LAUNCH.close.label}”, so worlds aren't backed up automatically when the game exits`;
 
 // ---------------------------------------------------------------- 下载
 

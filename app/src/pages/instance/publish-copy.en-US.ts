@@ -2,6 +2,7 @@
 import { formatBytes } from "../../domain/format";
 import { APP_NAME_EN } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
+import { DOWNLOAD_COPY } from "../settings/general-copy.en-US";
 import type * as zh from "./publish-copy.zh-CN";
 
 const files = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
@@ -93,8 +94,8 @@ export const PUBLISH_COPY = {
     filesSummary: (total, platform, owner) => `${files(total)} · ${platform} from platforms · ${owner} self-hosted`,
     restrictedNote: (count) =>
       count === 1
-        ? `The author of 1 of these files doesn't allow launchers to download it directly. Subscribers need to turn on “Download restricted CurseForge files automatically” to get it. If it's off, ${APP_NAME_EN} will ask when they subscribe.`
-        : `The authors of ${count} of these files don't allow launchers to download them directly. Subscribers need to turn on “Download restricted CurseForge files automatically” to get them. If it's off, ${APP_NAME_EN} will ask when they subscribe.`,
+        ? `The author of 1 of these files doesn't allow launchers to download it directly. Subscribers need to turn on “${DOWNLOAD_COPY.restricted}” to get it. If it's off, ${APP_NAME_EN} will ask when they subscribe.`
+        : `The authors of ${count} of these files don't allow launchers to download them directly. Subscribers need to turn on “${DOWNLOAD_COPY.restricted}” to get them. If it's off, ${APP_NAME_EN} will ask when they subscribe.`,
     showFiles: "Show files",
     hideFiles: "Hide files",
     sourceLabel: {
