@@ -21,6 +21,11 @@ it("运行中的元信息：总大小未知时说明还不知道，不写成「�
   expect(rowMeta(running({ bytes: 120 * MB, totalBytes: 612 * MB, speedBps: 4 * MB }), ctx(120 * MB, 4 * MB))).toEqual({ left: "120 MB / 612 MB", right: "4.0 MB/s · about 3 min", danger: false });
 });
 
+it("结束的任务右端单独写结束时刻，首字母大写", () => {
+  const finishedAt = T0 - 30 * 3600 * 1000;
+  expect(rowMeta(running({ status: "cancelled", progress: 0.25, finishedAt }), ctx(0, 0)).right).toBe("Yesterday");
+});
+
 it("页头副标题与总览副行", () => {
   const buckets = bucketTasks([running({ bytes: 120 * MB, totalBytes: 612 * MB, speedBps: 4 * MB })]);
   expect(subtitleOf(buckets)).toBe("1 downloading, 0 queued · up to 3 at a time");

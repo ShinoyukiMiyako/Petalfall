@@ -3,7 +3,7 @@
 
 import type { IconName } from "../../art/Icon";
 import { CONFIRM_COPY, TASK_STATUS_LABEL, TASK_TEXT, taskFailureReason, taskPhaseText } from "../../copy/flows";
-import { formatBytes, formatPlaytime, formatRelative, formatSpeed, percent } from "../../domain/format";
+import { formatBytes, formatPlaytime, formatRelativeLabel, formatSpeed, percent } from "../../domain/format";
 import { MAX_PARALLEL_TASKS } from "../../domain/limits";
 import type { Task, TaskKind } from "../../domain/types";
 import type { RouteOf, TaskFilter } from "../../state/route";
@@ -352,15 +352,15 @@ export function rowMeta(task: Task, ctx: RowMetaContext): RowMeta {
       break;
     }
     case "done":
-      meta = { left: doneSummary(task), right: formatRelative(finishedAtOf(task), ctx.now), danger: false };
+      meta = { left: doneSummary(task), right: formatRelativeLabel(finishedAtOf(task), ctx.now), danger: false };
       break;
     case "failed": {
       if (task.error === null) throw new Error(`失败的任务 ${task.id} 没有失败原因`);
-      meta = { left: TASKS_COPY.row.failed(taskFailureReason(task.error)), right: formatRelative(finishedAtOf(task), ctx.now), danger: true };
+      meta = { left: TASKS_COPY.row.failed(taskFailureReason(task.error)), right: formatRelativeLabel(finishedAtOf(task), ctx.now), danger: true };
       break;
     }
     case "cancelled":
-      meta = { left: TASKS_COPY.row.cancelledAt(percent(task.progress)), right: formatRelative(finishedAtOf(task), ctx.now), danger: false };
+      meta = { left: TASKS_COPY.row.cancelledAt(percent(task.progress)), right: formatRelativeLabel(finishedAtOf(task), ctx.now), danger: false };
       break;
   }
   if (task.attempt >= 2) meta = { ...meta, left: `${meta.left} · ${TASK_TEXT.attempt(task.attempt)}` };

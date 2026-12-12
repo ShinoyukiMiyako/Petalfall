@@ -6,7 +6,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Icon } from "../../art/Icon";
 import { ACTION_ERROR, phaseLabel } from "../../copy/flows";
 import { logLineFromDto, type InstanceSummary } from "../../domain/adapt";
-import { clock, formatDate, formatRelative } from "../../domain/format";
+import { clock, formatDate, formatRelativeLabel } from "../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
 import type { LogLine } from "../../domain/types";
 import { useLoadingGate } from "../../lib/loading-gate";
@@ -103,14 +103,14 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
     } else if (lastData !== null && lastData.ended === null && lastData.lines.length === 0) {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={lastLaunchLabel(formatRelative(lastData.started_at, now), false)} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={lastLaunchLabel(formatRelativeLabel(lastData.started_at, now), false)} />
           <EmptyState compact scene="book-pen" title={LOGS_COPY.noOutputTitle} body={LOGS_COPY.noOutputBody} />
         </div>
       );
     } else if (lastData !== null) {
       dropped = lastData.omitted;
       const outcome = lastData.ended;
-      subtitle = lastLaunchLabel(formatRelative(lastData.started_at, now), outcome !== null && outcome.outcome === "crashed");
+      subtitle = lastLaunchLabel(formatRelativeLabel(lastData.started_at, now), outcome !== null && outcome.outcome === "crashed");
     } else {
       return (
         <div className={styles.consolePad}>
@@ -339,7 +339,7 @@ function TimelineItem({ item, entering, queryId, ops }: { item: HistoryItem; ent
           {" · "}
           <Tooltip content={`${formatDate(item.atMs)} ${clock(item.atMs)}`}>
             <time tabIndex={0} dateTime={new Date(item.atMs).toISOString()} className={styles.tlTime}>
-              {formatRelative(item.atMs, now)}
+              {formatRelativeLabel(item.atMs, now)}
             </time>
           </Tooltip>
           {item.from !== null && item.to !== null && (

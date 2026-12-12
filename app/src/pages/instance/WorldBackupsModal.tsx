@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { ACTION_ERROR, CONFIRM_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
-import { clock, formatBytes, formatDateShort, formatRelative } from "../../domain/format";
+import { clock, formatBytes, formatDateShort, formatRelativeLabel } from "../../domain/format";
 import { autoBackupOutcome, type AutoBackupOutcome } from "../../domain/rules";
 import { useReflow } from "../../lib/reflow";
 import { useNav, useShell } from "../../shell/shell";
@@ -378,7 +378,7 @@ function BackupRows({
                 <Tag tone={b.kind === "manual" ? "accent" : "neutral"} size="sm">
                   {COPY.kindLabel[b.kind]}
                 </Tag>
-                <span className={styles.ellipsis}>{COPY.moment(moment, formatRelative(b.created_at, now))}</span>
+                <span className={styles.ellipsis}>{COPY.moment(moment, formatRelativeLabel(b.created_at, now))}</span>
               </span>
             }
             meta={formerName}
