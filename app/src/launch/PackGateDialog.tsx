@@ -230,7 +230,6 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
   let title: string;
   let subtitle: string | undefined;
   let body: ReactNode;
-  let footerStart: ReactNode | undefined;
   let footer: ReactNode;
   let layoutKey: string;
 
@@ -375,26 +374,26 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
           />
         </>
       );
-      footerStart = (
-        <Button variant="ghost" onClick={() => onAnswer("launch_anyway")} data-gate-choice="launch_anyway">
-          {PACK_GATE_COPY.takedown.launchAnyway}
-        </Button>
-      );
       footer = (
-        <div className={styles.footerGroup}>
-          <Button variant="ghost" onClick={onClose} data-gate-choice="cancel" {...{ [AUTOFOCUS_ATTR]: "" }}>
-            {PACK_GATE_COPY.takedown.cancel}
+        <div className={styles.footerSplit}>
+          <Button variant="ghost" onClick={() => onAnswer("launch_anyway")} data-gate-choice="launch_anyway">
+            {PACK_GATE_COPY.takedown.launchAnyway}
           </Button>
-          {canUseLatest && (
-            <Button variant={canRollBack ? "secondary" : "primary"} onClick={() => onAnswer("use_latest")} data-gate-choice="use_latest">
-              {latestChoice.older ? PACK_GATE_COPY.takedown.useOlder(latestLabel) : PACK_GATE_COPY.takedown.useLatest(latestLabel)}
+          <div className={styles.footerGroup}>
+            <Button variant="ghost" onClick={onClose} data-gate-choice="cancel" {...{ [AUTOFOCUS_ATTR]: "" }}>
+              {PACK_GATE_COPY.takedown.cancel}
             </Button>
-          )}
-          {canRollBack && (
-            <Button variant="primary" icon="rollback" onClick={() => onAnswer("roll_back")} data-gate-choice="roll_back">
-              {PACK_GATE_COPY.takedown.rollBack}
-            </Button>
-          )}
+            {canUseLatest && (
+              <Button variant={canRollBack ? "secondary" : "primary"} onClick={() => onAnswer("use_latest")} data-gate-choice="use_latest">
+                {latestChoice.older ? PACK_GATE_COPY.takedown.useOlder(latestLabel) : PACK_GATE_COPY.takedown.useLatest(latestLabel)}
+              </Button>
+            )}
+            {canRollBack && (
+              <Button variant="primary" icon="rollback" onClick={() => onAnswer("roll_back")} data-gate-choice="roll_back">
+                {PACK_GATE_COPY.takedown.rollBack}
+              </Button>
+            )}
+          </div>
         </div>
       );
       break;
@@ -444,7 +443,6 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
       icon={icon}
       title={title}
       subtitle={subtitle}
-      footerStart={footerStart}
       footer={footer}
       layoutKey={layoutKey}
       requestKey={requestKey}

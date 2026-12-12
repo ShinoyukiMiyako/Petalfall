@@ -157,6 +157,23 @@
   gap: var(--sk-space-10);
 }
 
+/*
+ * 下架卡多一个靠左的「仍然启动」。版本号很长、一行放不下时，右边那组先整组换到下一行，
+ * 不在「仍然启动」旁边的窄空间里把几个按钮拆成两行。
+ */
+.footerSplit {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-10);
+  min-width: 0;
+}
+
+.footerSplit > .footerGroup {
+  margin-left: auto;
+}
+
 /* 第三方文字行内展示：与 pages/shared/ThirdPartyText 口径一致，单行省略、悬停看过滤后全文、不给复制按钮 */
 .thirdParty {
   display: inline-flex;
