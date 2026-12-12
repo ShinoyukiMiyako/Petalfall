@@ -22,8 +22,8 @@ const DEVICE_CODE_MARKERS: &[&str] = &[
     "login.microsoftonline.com",
 ];
 
-/// 与「代码」并现才算数的提示词；`code` 比对前已转小写。
-const CODE_WORDS: &[&str] = &["代码", "验证码", "code"];
+/// 与「代码」并现才算数的提示词，中文词简体、繁体各列一份；`code` 比对前已转小写。
+const CODE_WORDS: &[&str] = &["代码", "代碼", "验证码", "驗證碼", "code"];
 
 const RUN_COMMAND_MARKERS: &[&str] = &[
     "powershell",
@@ -128,6 +128,8 @@ mod tests {
     fn bare_codes_need_a_code_hint() {
         assert_eq!(screen("您的代码是 AB12CD34"), Some(Screen::DeviceCode));
         assert_eq!(screen("验证码：X9Y8Z7W6V"), Some(Screen::DeviceCode));
+        assert_eq!(screen("您的代碼是 AB12CD34"), Some(Screen::DeviceCode));
+        assert_eq!(screen("驗證碼：X9Y8Z7W6V"), Some(Screen::DeviceCode));
         assert_eq!(screen("Enter CODE AB12CD34"), Some(Screen::DeviceCode));
         assert_eq!(screen("构建号 AB12CD34"), None);
         // 纯字母的大写词不算，哪怕全文提到了代码。

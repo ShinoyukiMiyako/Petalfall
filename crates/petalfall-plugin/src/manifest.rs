@@ -7,7 +7,7 @@
 //! | `manifest_version` | 必填，必须是整数 1，永不升 |
 //! | `id` | 见 [`PluginId`] |
 //! | `name` | 1 至 32 个字符；`description` 1 至 200 个字符；纯文本，不含控制字符（`description` 也不许换行）、不含双向文字控制符（U+202A 至 U+202E、U+2066 至 U+2069） |
-//! | 禁用词 | `name` 与每个 `authors[].name` 里不得出现：产品的中英文名（`petalfall_base::brand::APP_NAME`、`APP_NAME_EN`）、`官方`、`系统`、`安全中心`、`客服`、`微软`、`Microsoft`、`Mojang`。比对前先把全角 ASCII（U+FF01 至 U+FF5E）换成半角、转小写、去掉非字母数字，再按子串找 |
+//! | 禁用词 | `name` 与每个 `authors[].name` 里不得出现：产品的简体、繁体中文名与英文名（`petalfall_base::brand::APP_NAME`、`APP_NAME_ZH_TW`、`APP_NAME_EN`）、`官方`、`系统`、`系統`、`安全中心`、`客服`、`微软`、`微軟`、`Microsoft`、`Mojang`。比对前先把全角 ASCII（U+FF01 至 U+FF5E）换成半角、转小写、去掉非字母数字，再按子串找 |
 //! | `version` | `semver::Version`，不许带构建元数据 |
 //! | `api` | 正整数 |
 //! | `experimental` | 可缺省；字符串数组，每项形如能力名（`^[a-z][a-z0-9_.]{0,63}$`）；是否可用由 [`check_compatible`] 判 |
@@ -29,7 +29,7 @@
 use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
 
-use petalfall_base::brand::{APP_NAME, APP_NAME_EN};
+use petalfall_base::brand::{APP_NAME, APP_NAME_EN, APP_NAME_ZH_TW};
 use serde_json::{Map, Value};
 
 use crate::capability::{API_LEVEL, ApiSurface, CAPABILITIES, CapabilityStatus};
@@ -83,15 +83,19 @@ const KNOWN_FIELDS: &[&str] = &[
 
 const CONTRIBUTION_KINDS: &[&str] = &["commands", "instance_panels", "settings"];
 
-/// 名称里不得出现的词：冒充产品本身、官方或系统角色的名字。比对前两边都经 [`fold_for_name_check`] 归一。
+/// 名称里不得出现的词：冒充产品本身、官方或系统角色的名字，简体、繁体写法不同的各列一份。比对前两边都经
+/// [`fold_for_name_check`] 归一，它不做简繁转换。
 const FORBIDDEN_NAME_WORDS: &[&str] = &[
     APP_NAME,
+    APP_NAME_ZH_TW,
     APP_NAME_EN,
     "官方",
     "系统",
+    "系統",
     "安全中心",
     "客服",
     "微软",
+    "微軟",
     "Microsoft",
     "Mojang",
 ];

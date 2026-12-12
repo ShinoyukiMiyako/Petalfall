@@ -572,6 +572,9 @@ fn forbidden_words_are_found_through_disguises() {
     assert_eq!(forbidden("安全 中心").as_deref(), Some("安全中心"));
     assert_eq!(forbidden("在线客服").as_deref(), Some("客服"));
     assert_eq!(forbidden("微软账户助手").as_deref(), Some("微软"));
+    assert_eq!(forbidden("落·櫻 小工具").as_deref(), Some("落櫻"));
+    assert_eq!(forbidden("系統 資訊").as_deref(), Some("系統"));
+    assert_eq!(forbidden("微軟帳號助手").as_deref(), Some("微軟"));
     assert_eq!(forbidden("Micro_soft 支持").as_deref(), Some("Microsoft"));
     assert_eq!(forbidden("服务器公告板"), None);
     assert_eq!(forbidden("花瓣下落"), None);
