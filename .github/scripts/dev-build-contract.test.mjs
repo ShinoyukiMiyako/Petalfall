@@ -693,7 +693,7 @@ describe('dev 构建工作流的契约', () => {
 });
 
 // 交接 cn 的几段脚本按 GitHub 跑 shell: bash 的方式（bash --noprofile --norc -eo pipefail）真跑一遍，看各种输入下实际做了什么。
-// beta-release.yml 的同名步骤与这里逐字相同，由那边的契约核对，这里测过的就是两边的行为。
+// beta-release.yml、stable-release.yml 的同名步骤与这里逐字相同，由那边的契约核对，这里测过的就是三边的行为。
 describe('upload-cn 与 publish 交接 cn 的脚本', () => {
   const root = mkdtempSync(join(tmpdir(), 'dev-build-contract-'));
   after(() => rmSync(root, { recursive: true, force: true }));
