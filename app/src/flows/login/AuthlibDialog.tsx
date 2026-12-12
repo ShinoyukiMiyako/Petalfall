@@ -307,7 +307,7 @@ export const AuthlibDialog = memo(function AuthlibDialog({ prefill, dropped, rep
               type="url"
               value={serverInput}
               onChange={editServer}
-              placeholder={AUTHLIB_COPY.serverPlaceholder}
+              placeholder={AUTHLIB_COPY.serverPlaceholder(LITTLESKIN_API)}
               icon="server"
               clearable
               spellCheck={false}
