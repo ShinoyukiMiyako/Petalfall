@@ -136,6 +136,12 @@ pub enum PluginError {
     InvalidView { id: String, reason: String },
     #[error("插件索引不可用：{reason}")]
     IndexUnavailable { reason: String },
+    /// 安装预览超过保留时间，或换了一次启动：暂存的包已经不在。
+    #[error("参数无效：安装预览已过期，请重新选择插件")]
+    PreviewExpired,
+    /// 动手之前登记表里的这个插件被别的操作改过。
+    #[error("参数无效：插件 {id} 刚刚有变化，请重试")]
+    Changed { id: String },
     #[error("参数无效：{0}")]
     InvalidArgument(String),
     #[error(transparent)]

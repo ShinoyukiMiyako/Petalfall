@@ -71,8 +71,31 @@ describe("同一个码下的几种情形", () => {
       "“1.21” is running. It uses the same game folder as this instance. To run both at the same time, turn on version isolation for one of them.",
     );
     expect(text("invalid_argument", { reason: "bad_size", width: 100, height: 64 })).toBe("The image is 100 × 64 pixels, which isn't a supported size.");
+    expect(text("invalid_argument", { field: "pins", reason: "not_found", id: "ghost" })).toContain("One of the values provided can't be used.");
     expect(text("pack_updates_suspended", { scope: "source", platform: "modrinth" })).toBe("Updates of Modrinth modpacks are currently paused.");
     expect(text("TextureUploadNotAllowed", { texture: "cape" })).toBe(`The authentication server doesn't allow uploading capes from ${APP_NAME_EN}.`);
+  });
+
+  it.each([
+    [{ field: "ui_scale", reason: "scale_too_large", percent: 150 }, "The display doesn't have enough room to show the interface at 150%. Choose a smaller scale."],
+    [{ field: "url", reason: "bad_auth_server", url: "ftp://x" }, "“ftp://x” isn't a valid web address."],
+    [
+      { field: "proxyHost", reason: "bad_proxy_host", host: "127.0.0.1:7890" },
+      "“127.0.0.1:7890” isn't a valid proxy host. Enter only a host name or an IP address, and enter the port separately.",
+    ],
+    [{ field: "proxyPort", reason: "bad_proxy_port", port: 0 }, "The proxy port must be between 1 and 65535, not 0."],
+    [{ reason: "proxy_incomplete" }, "Enter both the host and the port of the proxy."],
+    [{ reason: "bad_proxy_address", url: "http://a%b:80" }, "“http://a%b:80” isn't a valid proxy address. Check the host and the port."],
+    [{ field: "defaultJava", reason: "java_missing", path: "D:/jdk/bin/java.exe" }, "D:/jdk/bin/java.exe no longer exists. Choose another Java."],
+    [{ field: "world", reason: "world_missing", world: "w1" }, "The world “w1” doesn't exist."],
+    [{ field: "path", reason: "not_launcher_output" }, `Only files created by ${APP_NAME_EN} can be shown in their folder. The file may have been moved or deleted.`],
+    [{ field: "dest", reason: "dest_parent_missing" }, "The folder to export to doesn't exist."],
+    [{ field: "dest", reason: "dest_inside_world" }, "A world can't be exported into its own folder. Choose another location."],
+    [{ field: "accountUuid", reason: "expired", uuid: "u" }, "The sign-in has expired. Sign in again before changing the skin or cape."],
+    [{ reason: "plugin_preview_expired" }, "The installation preview has expired. Choose the plugin again."],
+    [{ reason: "plugin_changed", id: "clock-plus" }, "The plugin clock-plus was just changed. Try again."],
+  ])("填的、选的用不了时说清是哪一种：%o", (detail, sentence) => {
+    expect(text("invalid_argument", detail)).toBe(sentence);
   });
 
   it("移动、复制、升级的拦截项取自 detail.blocker", () => {

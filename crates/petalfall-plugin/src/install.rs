@@ -663,9 +663,7 @@ impl PluginSystem {
                 .as_ref()
                 .is_some_and(|pending| pending.version == version)
         {
-            return Err(PluginError::InvalidArgument(format!(
-                "插件 {id} 刚刚有变化，请重试"
-            )));
+            return Err(PluginError::Changed { id: id.to_owned() });
         }
         refuse_malicious(current_snapshot, id)?;
 
@@ -1072,7 +1070,7 @@ fn is_token(token: &str) -> bool {
 }
 
 fn expired() -> PluginError {
-    PluginError::InvalidArgument("安装预览已过期，请重新选择插件".to_owned())
+    PluginError::PreviewExpired
 }
 
 fn absolute(path: &Path) -> Result<(), PluginError> {
@@ -1172,9 +1170,7 @@ fn changed_since<'a>(
     if unchanged(current) {
         Ok(current)
     } else {
-        Err(PluginError::InvalidArgument(format!(
-            "插件 {id} 刚刚有变化，请重试"
-        )))
+        Err(PluginError::Changed { id: id.to_owned() })
     }
 }
 
@@ -2085,7 +2081,7 @@ mod tests {
         // 同一个 token 只能用一次。
         assert!(matches!(
             h.system.install_previewed(&preview.token).await,
-            Err(PluginError::InvalidArgument(_))
+            Err(PluginError::PreviewExpired)
         ));
     }
 
@@ -3040,10 +3036,19 @@ mod tests {
         staged.created_at -= millis(STAGING_TTL) + 1;
         std::fs::write(&staged_path, serde_json::to_vec(&staged).unwrap()).unwrap();
 
-        assert!(matches!(
-            h.system.install_previewed(&preview.token).await,
-            Err(PluginError::InvalidArgument(_))
-        ));
+        let expired = h
+            .system
+            .install_previewed(&preview.token)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(expired, PluginError::PreviewExpired),
+            "{expired:?}"
+        );
+        assert_eq!(
+            expired.to_string(),
+            "参数无效：安装预览已过期，请重新选择插件"
+        );
         assert!(!h.paths().staging().join(&preview.token).exists());
         assert!(h.registry().plugins.is_empty());
         for token in ["../../plugins", "ABCDEF", ""] {
@@ -3182,7 +3187,7 @@ mod tests {
         );
         let err = first.err().or_else(|| second.err()).unwrap();
         assert!(
-            matches!(err, PluginError::InvalidArgument(_)),
+            matches!(err, PluginError::PreviewExpired),
             "第二次并发调用应干净报凭据已过期：{err:?}"
         );
         // 已装版本目录、图标、摘要均保持完整，不留 .replaced-* 残留。

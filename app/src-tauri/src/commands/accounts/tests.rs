@@ -118,6 +118,13 @@ fn normalize_server_url_adds_scheme_and_rejects_garbage() {
             crate::commands::error::code::INVALID_ARGUMENT,
             "{bad}"
         );
+        if !bad.trim().is_empty() {
+            assert_eq!(
+                err.detail,
+                Some(json!({ "field": "url", "reason": "bad_auth_server", "url": bad })),
+                "{bad}"
+            );
+        }
     }
 }
 

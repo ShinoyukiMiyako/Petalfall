@@ -85,7 +85,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 哪一档都不代理回环地址（localhost、127.0.0.0/8、::1）。这项设置只管启动器自己联网：共享客户端、下载池，以及更新插件的客户端与通道探测（外壳经 `petalfall_base::proxy::apply` 装上同一份设置）；不传给游戏进程。
 
 改设置走 `Petalfall::set_proxy`：
-- 指定代理却缺主机或端口报 `ProxyIncomplete`，主机拼不成代理地址报 `InvalidProxy`，命令层都是 `invalid_argument`，设置与客户端都不动。
+- 指定代理却缺主机或端口报 `ProxyIncomplete`，主机拼不成代理地址报 `InvalidProxy`，命令层都是 `invalid_argument`（`detail.reason` 见「错误形状」），设置与客户端都不动。
 - 成功后按新设置重建全部共享客户端：之后取客户端的请求立刻按新代理走，已在跑的长任务拿的是快照，照旧用开始时的客户端。外壳门面另存一份当前设置（`Facade::proxy_setting`）给更新插件用，只在配置提交成功后跟着换。
 
 读配置时宽松（`PetalfallConfig::proxy_setting`）：手改的配置里指定代理却缺主机或端口、或主机不合法，按跟随系统处理并记 warn，不让启动器因此起不来。
@@ -401,7 +401,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | `logging.rs` | tracing subscriber，每次启动写一个日志文件 |
 | `window.rs` | 主窗口兜底显示；自更新安装程序没拉起来时重新显示主窗口（插件拉起之前已把窗口藏起）；生产构建关闭 WebView2 浏览器快捷键；装上原生拖放、渲染进程故障后的自动重载与页面可见性同步 |
 | `window_state.rs` | 主窗口记住大小、位置与是否最大化，存在 `<数据目录>/window-state.json`：记常态时客户区的屏幕物理矩形与当时的缩放比例，最小化期间的变化不记。启动时在窗口隐藏期间摆回去：落到与记下的矩形重叠最多的那块屏，尺寸按逻辑像素换到那块屏现在的缩放，再整个夹进它的工作区；哪块屏都不重叠就居中到主屏。最小尺寸以窗口配置为底、按界面缩放放大（见 `ui_scale.rs`），摆位与运行中改缩放后的夹回都用放大后的值。上次是最大化的，隐藏期间先撑到工作区大小，前端首帧后经 `reveal_main_window` 一次 `SetWindowPlacement(SW_SHOWMAXIMIZED)` 直接最大化地显示，还原矩形设成记下的常态矩形；不在隐藏时调 tao 的最大化，它会先显示、激活窗口再藏回去。窗口停止变化 1 秒后原子写一次，退出时再补一次；文件读不出按首次启动处理并记 warn，不拦启动 |
-| `ui_scale.rs` | 界面缩放：把外观的 `ui_scale` 经 `WebviewWindow::set_zoom` 设到 WebView 上，主窗口的最小客户区按同一倍率放大。启动时在 setup 里、摆位与前端加载之前设好，首帧即为最终缩放；WebView2 的缩放跨导航保留，渲染进程重载后仍在。`set_appearance` 带 `ui_scale` 时，落盘之前按窗口所在屏（取不到用主屏）的工作区检查，放大后的最小尺寸放不下报 `invalid_argument`、什么都不改，100% 不查；落盘之后在 UI 线程上按门面此刻的值设到窗口，模块内的串行锁保证连续切换时最后设上的是最后落盘的那档，等 UI 线程时不持门面锁（UI 线程上的退出流程要拿它）。窗口比新的最小尺寸小时由系统撑大，撑出工作区的部分按摆位的规则夹回所在屏（`window_state::keep_inside_work_area`）；窗口最大化或最小化着时只设缩放，最小尺寸等回到常态再补设，因为 tao 设最小尺寸会把最大化的窗口还原。不走前端的 `setZoom`：摆位时就要用放大后的最小尺寸，那时前端还没加载，也不必给 WebView 多授一项权限 |
+| `ui_scale.rs` | 界面缩放：把外观的 `ui_scale` 经 `WebviewWindow::set_zoom` 设到 WebView 上，主窗口的最小客户区按同一倍率放大。启动时在 setup 里、摆位与前端加载之前设好，首帧即为最终缩放；WebView2 的缩放跨导航保留，渲染进程重载后仍在。`set_appearance` 带 `ui_scale` 时，落盘之前按窗口所在屏（取不到用主屏）的工作区检查，放大后的最小尺寸放不下报 `invalid_argument`（`detail.reason` 为 `scale_too_large`，`percent` 是被拒的那档）、什么都不改，100% 不查；落盘之后在 UI 线程上按门面此刻的值设到窗口，模块内的串行锁保证连续切换时最后设上的是最后落盘的那档，等 UI 线程时不持门面锁（UI 线程上的退出流程要拿它）。窗口比新的最小尺寸小时由系统撑大，撑出工作区的部分按摆位的规则夹回所在屏（`window_state::keep_inside_work_area`）；窗口最大化或最小化着时只设缩放，最小尺寸等回到常态再补设，因为 tao 设最小尺寸会把最大化的窗口还原。不走前端的 `setZoom`：摆位时就要用放大后的最小尺寸，那时前端还没加载，也不必给 WebView 多授一项权限 |
 | `page_visibility.rs` | 主窗口最小化时把 WebView2 的 `IsVisible` 设为假，还原时设回真：WebView2 收不到顶层窗口的这两个消息，不告诉它就一直按可见出帧。只在状态翻转时才碰 controller，JS 与事件在隐藏期间照常运行 |
 | `drop.rs` | 主窗口原生拖放：在 WebView2 的子窗口上注册自己的 `IDropTarget`，读拖入的文件列表与 authlib-injector 服务器链接，经 `petalfall://window-drop` 推给前端 |
 | `renderer.rs` | 主窗口 WebView2 渲染进程退出或无响应时自动重载页面，60 秒内最多 2 次；用完即停下并记 error，之后安静满 60 秒才重新计数。停下后网页里的标题栏与关闭键都没了，关闭请求（Alt+F4、任务栏）由后端直接销毁窗口 |
@@ -906,6 +906,20 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `plugin_index_unavailable` | 取不到插件索引，也没有缓存 | `{ reason }` |
 
 插件错误的参数无效归 `invalid_argument`，读写与底层失败走门面错误的映射（`io` 等），与别处同一种失败同一个码。
+
+`invalid_argument` 多数是界面传错了参数，属于程序缺陷，其他语言的界面只给笼统的一句。用户填的、选的用不了时，`detail.reason` 写明是哪一种，英文与繁体界面按它取句（`copy/backend-errors` 的两份译表），简体界面照旧显示 `message`。除「更换皮肤」「披风」两节列过的，还有：
+
+| `reason` | 什么时候报 | 另带 |
+| --- | --- | --- |
+| `scale_too_large` | 界面缩放放大后的最小窗口放不进当前屏 | `percent` |
+| `bad_auth_server` | 外置登录的服务器地址不是 http 或 https 网址 | `url`，原样的输入 |
+| `bad_proxy_host`、`bad_proxy_port` | 代理的主机不是主机名或 IP，端口不在 1 到 65535 之间 | `host`；`port` |
+| `proxy_incomplete`、`bad_proxy_address` | 指定代理时缺主机或端口；主机与端口拼不成代理地址 | 无；`url` |
+| `java_missing` | 选作默认的 Java 已不在盘上 | `path` |
+| `world_missing` | 打开文件夹的存档已不在盘上 | `world` |
+| `not_launcher_output` | 要定位的文件不是启动器写出的，或备份目录已不在 | 无 |
+| `dest_parent_missing`、`dest_inside_world` | 导出存档的位置：上一级文件夹不在；落在这个存档自己的文件夹里 | 无 |
+| `plugin_preview_expired`、`plugin_changed` | 插件的安装预览过了保留时间；动手之前这个插件被别的操作改过 | 无；`id` |
 
 前端的 `ipc/errors.ts` 把所有 rejection 统一成 `IpcError`。Tauri 自身产生的纯字符串错误归为 `unknown`。
 

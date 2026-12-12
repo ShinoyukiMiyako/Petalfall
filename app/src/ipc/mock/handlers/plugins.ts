@@ -422,7 +422,7 @@ function install(args: MockArgs): PluginSummaryDto {
   ensureRunning();
   const token = requireString(args, "token", "install_plugin");
   const staged = state.staged.get(token);
-  if (staged === undefined) throw invalidArgument(`安装预览 ${token} 不存在或已过期`);
+  if (staged === undefined) throw new IpcError("invalid_argument", "参数无效：安装预览已过期，请重新选择插件", { reason: "plugin_preview_expired" });
   state.staged.delete(token);
   const { def } = staged;
   const existing = state.installed.get(def.id);
