@@ -283,8 +283,8 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 游戏进程的 `PATH` 前面依次是 java 所在的目录与本版本的 natives 目录：LWJGL 2 用 `String.getBytes()` 把 OpenAL 的绝对路径交给 `LoadLibraryA`，而启动器传 `-Dfile.encoding=UTF-8`，路径含中文就对不上系统代码页，它最后才按裸文件名走系统的 DLL 搜索路径；这条路也没有的话游戏不报错，直接进无声模式。
 - 加载器版本复用继承链根的 natives 目录（`versions/<链根>/<链根>-natives`，外壳经门面的 `natives_dir_for` 取得），以同一个原版为基底的几个实例可以同时运行，共用这一个目录。第 5 阶段「解压本地库」先看它是否正被另一局用着（`LaunchRequest::others` 的 `natives_holder`，按 `same_path` 比）：没有时照常 `extract_all_natives`；有时改调只判不写的 `natives_reusable`（与解压一样经 `dir_lock` 按目录排队，等待期间响应取消），戳记与清单都对得上就沿用、不解压，要重新解压时报启动失败码 `natives_in_use`（参数 `instance` 是在用的那一局、`dir` 是这个目录），目录里一个文件都不动：那一局的游戏映射着其中的动态库，覆盖会写到一半失败。在跑名单是调 core 之前取的，那一局恰在这次加载期间退出时仍会报它，重试即过。
 - 少量资源文件没下完不算失败（`petalfall-install` 的 `missing_assets.rs`）。安装、补全、导入整合包、升级与启动前补全都按同一个判据 `MissingAssets::tolerate` 决定放不放过：
-  - 一批里失败的全是资源对象（`assets/objects/` 下的文件），个数不超过这个版本资源文件总数（去重后）的一成，并且每个都是没能从下载源拿到（请求失败、状态码、正文不完整、大小或 sha1 不符等，`petalfall_download::Error::is_source_fault`）才放过。客户端 jar、库、资源索引、加载器产物有一个失败就照旧失败；取消、磁盘满、写不进去照旧报错。分母取总数而不是这一批的个数：补全只下缺的几个，按批次算的话剩一个下不来就超过一成。
-  - 放过时记一条 WARN：个数、总数、头几个文件与各自的原因链。安装类任务照常完成，结果带 `missing_assets`（没下完的个数；一个都没缺时不带这个键），前端在完成通知之后补一条「有 N 个资源文件未下载完」（`state/store.ts` 的 `reportMissingAssets`）。实例不记「缺文件」的状态，也不留未完成标记。
+  - 一批里失败的全是资源对象（`assets/objects/` 下的文件），个数不超过这个版本资源文件总数（去重后）的一成，并且每个都是没能从下载源拿到（请求失败、状态码、正文不完整、大小或 sha1 不符等，`petalfall_download::Error::is_source_fault`）才放过。客户端 jar、库、资源索引、加载器产物有一个失败就照旧失败；取消、磁盘满、写不进去照旧报错。多源耗尽时一般报最后一个源的错误，有源的内容因磁盘写满落不了盘时报那一次，不被排在后面、连不上的源盖掉。分母取总数而不是这一批的个数：补全只下缺的几个，按批次算的话剩一个下不来就超过一成。
+  - 放过时记一条 WARN：个数、总数、头几个文件与各自的原因链。安装类任务照常完成，结果带 `missing_assets`（没下完的个数；一个都没缺时不带这个键），前端在完成通知之后补一条「有 N 个资源文件未下载完」（`state/store.ts` 的 `reportMissingAssets`）。实例不记「缺文件」的状态，也不留未完成标记。安装时按 sha1 校验，盘上那份坏了又没能重新下载的，放过时把旧文件删掉：启动前只比大小，留着就当它已就绪、再也不补了。
   - 启动前的检查每次都按存在与大小查全部资源文件，所以放过的会在下一次启动前重新下载。补过之后仍缺的不超过一成时不拦启动，记一条启动提醒 `assets_incomplete`（见「崩溃诊断与启动提醒」）；超过一成照旧报 `files_failed` 或 `files_offline`。这个判断排在区分断网之前：断网时只缺一成以内的资源文件，同样带提醒启动。
 - 第 4 阶段「下载缺失文件」失败、原因链里有系统的共享冲突或锁冲突（`io::Error` 的 `raw_os_error` 为 32 或 33，沿原因链找的写法同 `is_storage_full`），并且有别的局在跑时，`files_failed` 另带参数 `other_games`（在跑的局数），失败卡在正文后说明文件可能正被同时运行的游戏占用、请先结束其他游戏再重试。没有别的局时不带这个参数，也不另加占用检测。
 - 离线令牌（`accessToken` 为 `0`）配 `com.mojang:authlib:2.1.x` 的版本（1.16.4、1.16.5）时，JVM 参数里把 `minecraft.api.auth.host`、`account`、`session`、`services` 四个主机指到解析不了的 `https://invalid.invalid`：authlib 2.1 拿占位令牌问权限接口，被拒后把多人游戏整个关掉（标题画面的按钮是灰的，局域网和第三方服务器都进不去），接口连不上时才按离线处理。之后的版本连上被拒也按离线走，不用绕，留着真实地址才拿得到校验别人皮肤签名的公钥；带真实令牌的账户不改。
@@ -1479,7 +1479,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | 命令 | 入参（前端 camelCase） | 出参 | 所在模块 | 实例锁占用 |
 | --- | --- | --- | --- | --- |
 | `preview_signed_subscription` | `link` | `SignedPreviewDto` | `commands/pack_signed.rs` | 无 |
-| `subscribe_signed`（长任务，`modpack`） | `taskId, gameDir, link, digest, name, groups, pinServers, mode` | `{ instance_id }` | `commands/pack_signed.rs` | 新实例名 `Installing` |
+| `subscribe_signed`（长任务，`modpack`） | `taskId, gameDir, link, digest, name, groups, pinServers, mode` | `{ instance_id, missing_assets? }` | `commands/pack_signed.rs` | 新实例名 `Installing` |
 | `preview_signed_resubscribe` | `id, link` | `SignedResubscribePreviewDto` | `commands/pack_signed.rs` | 无 |
 | `resubscribe_signed` | `id, link, digest` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
 | `get_signed_status` | `id` | `SignedStatusDto \| null` | `commands/pack_signed.rs` | 无 |

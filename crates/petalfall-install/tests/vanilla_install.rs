@@ -424,6 +424,24 @@ async fn a_tenth_of_the_assets_missing_does_not_fail_the_install() {
     assert_eq!(std::fs::read(expanded.join("3.ogg")).unwrap(), b"sound-3");
 }
 
+/// 盘上的旧文件内容坏了、大小没变，又没能重新下载：放过时把它删掉。启动前的检查只比大小，留着就当它已就绪、
+/// 再也不补了。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_corrupt_asset_that_cannot_be_replaced_is_removed() {
+    let server = MockServer::start().await;
+    mount_release_with_assets(&server, &[3], Some(b"lib")).await;
+    let bench = bench_with_assets_on(&server);
+    let body = asset_body(3);
+    let object = bench.layout.asset_object_path(&sha1_hex(&body));
+    std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+    std::fs::write(&object, vec![0; body.len()]).unwrap();
+
+    let summary = bench.installer(&server).install("1.21").await.unwrap();
+
+    assert_eq!((summary.assets, summary.missing_assets), (9, 1));
+    assert!(!object.exists());
+}
+
 /// 超过一成，或缺的是库文件：照旧算没装上，不留版本目录。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn more_missing_assets_or_a_missing_library_still_fail_the_install() {

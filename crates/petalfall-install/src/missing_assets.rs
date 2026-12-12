@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use petalfall_base::error_with_causes;
 use petalfall_download::BatchReport;
 
+use crate::error::{Result, io_err};
 use crate::layout::GameLayout;
 
 /// 没下完的不超过资源文件总数的几分之一才放过。
@@ -76,6 +77,21 @@ impl MissingAssets {
 
     pub fn is_empty(&self) -> bool {
         self.objects.is_empty()
+    }
+
+    /// 删掉这些对象在盘上的旧文件。安装时按 sha1 校验，会在这里的旧文件都是坏的；启动前的检查只比大小，内容坏了、
+    /// 大小没变的留着会被当成已就绪，再也不会补。
+    pub(crate) async fn remove_stale(&self) -> Result<()> {
+        for object in &self.objects {
+            match tokio::fs::remove_file(object).await {
+                Ok(()) => {
+                    tracing::warn!(file = %object.display(), "资源文件已损坏且未能重新下载，删除旧文件，启动游戏前再补全");
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(source) => return Err(io_err(object, source)),
+            }
+        }
+        Ok(())
     }
 
     /// `object` 是资源对象在 `assets/objects` 里的落点。

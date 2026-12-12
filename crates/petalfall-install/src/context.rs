@@ -227,7 +227,8 @@ impl<'a> InstallContext<'a> {
     }
 
     /// 跑一个版本的全部资源文件（`tasks` 是索引里列的全部对象，已就绪的由下载池跳过），返回就绪的个数与没下完、
-    /// 先放过的那些（判据见 [`MissingAssets::tolerate`]）。放不过的失败同 [`run_batch`](Self::run_batch) 收敛。
+    /// 先放过的那些（判据见 [`MissingAssets::tolerate`]），后者在盘上的旧文件一并删掉。放不过的失败同
+    /// [`run_batch`](Self::run_batch) 收敛。
     pub(crate) async fn run_asset_batch(
         &self,
         tasks: Vec<DownloadTask>,
@@ -238,7 +239,10 @@ impl<'a> InstallContext<'a> {
         }
         let report = self.pool.download_all(tasks, None).await?;
         match MissingAssets::tolerate(&report, self.layout, report.total) {
-            Some(missing) => Ok((report.succeeded, missing)),
+            Some(missing) => {
+                missing.remove_stale().await?;
+                Ok((report.succeeded, missing))
+            }
             None => Err(batch_incomplete(report, stage)),
         }
     }
