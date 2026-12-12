@@ -18,7 +18,7 @@ import { useLauncherSelector } from "../../state/launcher";
 import { SETTINGS_SECTIONS, type SettingsSection } from "../../state/route";
 import { Badge } from "../../ui/Badge";
 import { Card } from "../../ui/Card";
-import { aboutHint, aboutSwitchHint, aboutUpdateHint, SECTION_META, SETTINGS_NAV_LABEL, UPDATE_DOT_LABEL } from "./copy";
+import { aboutHint, aboutNavLabel, aboutSwitchHint, aboutUpdateHint, SECTION_META, SETTINGS_NAV_LABEL, UPDATE_DOT_LABEL } from "./copy";
 import { phaseUpdate, showsUpdateDot, type UpdateInfo, type UpdaterState } from "../../state/updater/machine";
 import { useUpdaterSelector } from "../../state/updater/useUpdater";
 import s from "./settings.module.css";
@@ -126,7 +126,7 @@ function AboutButton({ on, onSelect }: { on: boolean; onSelect: (section: Settin
       id="about"
       on={on}
       onSelect={onSelect}
-      ariaLabel={about.dot ? `${label}，${about.dotLabel}` : undefined}
+      ariaLabel={about.dot ? aboutNavLabel(label, about.dotLabel) : undefined}
       hint={<AboutHint text={about.text} accent={about.accent} />}
       trailing={
         // 提示点自己弹入；包一层才有退场。挂载时就在的点跟着页面入场，不单独弹

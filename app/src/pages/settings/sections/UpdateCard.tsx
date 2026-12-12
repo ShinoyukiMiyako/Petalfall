@@ -27,6 +27,7 @@ import { SmoothPercent } from "../../../ui/SmoothPercent";
 import { Tag } from "../../../ui/Tag";
 import { Toggle } from "../../../ui/Toggle";
 import { UPDATE_COPY, updateChannelLabel } from "../../../copy/updater";
+import { errorText } from "../../../state/errors";
 import { useUpdateInstallerMissed } from "../../../state/queries/catalog";
 import { useDownloadHold } from "../../../state/updater/useDownloadHold";
 import { useUpdater } from "../../../state/updater/useUpdater";
@@ -341,7 +342,7 @@ export function UpdateCard() {
         }
       >
         <span className={s.calloutTitle}>{UPDATE_COPY.installerMissedFailed}</span>
-        <span className={s.errorText}>{missed.error.message}</span>
+        <span className={s.errorText}>{errorText(missed.error)}</span>
       </Callout>
     );
   } else if (missed.status === "ready" && missed.data !== null) {
@@ -364,7 +365,7 @@ export function UpdateCard() {
         }
       >
         <span className={s.calloutTitle}>{ABOUT_COPY.infoFailed}</span>
-        <span className={s.errorText}>{updater.info.error.message}</span>
+        <span className={s.errorText}>{errorText(updater.info.error)}</span>
       </Callout>
     );
   } else {

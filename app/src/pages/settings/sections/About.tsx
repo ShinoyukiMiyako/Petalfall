@@ -9,7 +9,7 @@ import { REVOCATION_COPY } from "../../../copy/pack-follow";
 import { NOTICE_DIALOG_COPY } from "../../../copy/shell";
 import { formatDate } from "../../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../../domain/limits";
-import { APP_LICENSE, APP_NAME, APP_NAME_EN, ASSET_LICENSE, buildInfo, ISSUES_URL, REPO_URL, type BuildInfo } from "../../../lib/app-info";
+import { APP_LICENSE, APP_NAME_EN, ASSET_LICENSE, buildInfo, ISSUES_URL, REPO_URL, type BuildInfo } from "../../../lib/app-info";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { useLauncherActions } from "../../../state/launcher";
@@ -29,7 +29,7 @@ import { Skeleton } from "../../../ui/Skeleton";
 import { Tag } from "../../../ui/Tag";
 import { useExportDiagnosticBundle } from "../../shared/useExportDiagnosticBundle";
 import { useSettingsCommands } from "../commands";
-import { ABOUT_COPY, LOAD_COPY } from "../copy";
+import { ABOUT_COPY, BRAND_NAME, LOAD_COPY } from "../copy";
 import { UpdateCard } from "./UpdateCard";
 import s from "../settings.module.css";
 
@@ -57,8 +57,8 @@ function BrandCard({ build }: { build: BuildInfo }) {
       </span>
       <span className={s.brandText}>
         <span className={s.brandName}>
-          {APP_NAME}
-          <span className={s.brandNameEn}>{APP_NAME_EN}</span>
+          {BRAND_NAME.main}
+          {BRAND_NAME.other !== null && <span className={s.brandNameEn}>{BRAND_NAME.other}</span>}
           <Tag tone="accent">{channelLabel(build.channel)}</Tag>
         </span>
         <span className={s.brandSub}>{ABOUT_COPY.versionLine(build.version)}</span>

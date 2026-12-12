@@ -1,4 +1,4 @@
-// 常规：游戏启动后启动器做什么、实例第一次启动时跳不跳过无障碍引导；界面语言；高级里的微软登录 client_id。
+// 常规：游戏启动后启动器做什么、实例第一次启动时跳不跳过无障碍引导；界面语言，换了以后要重新加载界面；高级里的微软登录 client_id。
 //
 // 各行按片订阅自己那一项设置：游戏运行时每批日志、下载时每次进度都会换一次状态，整份订阅会让整个分区跟着重渲染。
 
@@ -7,12 +7,14 @@ import { useState } from "react";
 import { INTERFACE_COPY, LANGUAGE_OPTIONS } from "../../../copy/settings";
 import type { Settings } from "../../../domain/adapt";
 import { autoBackupOutcome } from "../../../domain/rules";
-import { textLanguage } from "../../../domain/ui-language";
+import { OFFERED_LANGUAGES } from "../../../domain/ui-language";
+import { activeLanguage } from "../../../lib/i18n";
 import { springs } from "../../../lib/motion";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import type { LauncherState } from "../../../state/store";
+import { reloadUi, uiReloadBlocker } from "../../../state/ui-reload";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Card } from "../../../ui/Card";
@@ -111,53 +113,51 @@ function languageOption(value: Language) {
   return option;
 }
 
-/** 语言下拉里的一项。 */
-export interface LanguageChoice {
-  value: Language;
-  label: string;
-  hint: string;
-}
-
-/**
- * 下拉里只给有译文的语言。English 还没有译文，选了以后界面照旧是中文、<html lang> 也还是 zh-CN，给出来只像是切换坏了，
- * 所以先藏起来；译文落地、加进 domain/ui-language 的 TRANSLATED 之后它自己回到下拉里。
- */
-const SHOWN_LANGUAGES: readonly LanguageChoice[] = LANGUAGE_OPTIONS.filter((o) => textLanguage(o.value) === o.value).map((o) => ({ value: o.value, label: o.label, hint: o.hint }));
-
-/** 只剩一种语言时下拉点开也换不了，摆出来只是一行没用的控件；「界面」卡里只有这一行，整张卡一起不渲染。 */
-const offersLanguageChoice = (languages: readonly LanguageChoice[]): boolean => languages.length > 1;
-
-/** 「界面」卡这次画不画；载入门的骨架照它决定画不画这张卡，换上内容时整列不变高变矮。 */
-export const INTERFACE_CARD_SHOWN = offersLanguageChoice(SHOWN_LANGUAGES);
-
-function LanguageRow({ languages }: { languages: readonly LanguageChoice[] }) {
-  const language = useLauncherSelector(selectLanguage);
-  const actions = useLauncherActions();
-  const write = useSettingWrite(language, INTERFACE_COPY.language, (next: Language) => actions.updateSettings({ language: next }));
-  // 早先的版本里选过 English 的配置存着 en-US：下拉里没有它，按界面实际所用的语言显示，不然 Select 找不到当前值。
-  // 存的值不替用户改写，译文落地后他选过的语言照常生效
-  const shown = textLanguage(write.value);
-  // 每个选项的说明用它自己的语言写，标上那门语言，读屏按它念
+/** 「重新加载」一行：选好的语言要等界面重新加载才换上。有下载任务或游戏在进行时不能重新加载，按钮带上原因。 */
+function ReloadRow({ saving }: { saving: boolean }) {
+  const blocker = useLauncherSelector(uiReloadBlocker);
   return (
-    <SettingRow title={INTERFACE_COPY.language} description={<span lang={shown}>{languageOption(shown).desc}</span>}>
-      <Select<Language>
-        className={s.select}
-        size="sm"
-        ariaLabel={INTERFACE_COPY.language}
-        value={shown}
-        onChange={write.set}
-        options={languages}
-      />
+    <SettingRow title={INTERFACE_COPY.reloadNote}>
+      {/* 又改选了一种、还没写完时转圈：这时重新加载，读到的可能还是上一次选的 */}
+      <Button size="sm" loading={saving} disabledReason={blocker === null ? undefined : INTERFACE_COPY.reloadBlocked[blocker]} onClick={reloadUi}>
+        {INTERFACE_COPY.reload}
+      </Button>
     </SettingRow>
   );
 }
 
+function LanguageRow({ languages }: { languages: readonly Language[] }) {
+  const language = useLauncherSelector(selectLanguage);
+  const actions = useLauncherActions();
+  const write = useSettingWrite(language, INTERFACE_COPY.language, (next: Language) => actions.updateSettings({ language: next }));
+  // 配置里存着没有译文的语言时，下拉里没有它：按界面此刻所用的语言显示，存的值不替用户改写，译文有了以后照常生效
+  const offered = (value: Language): Language => (languages.includes(value) ? value : activeLanguage());
+  const shown = offered(write.value);
+  return (
+    <>
+      {/* 每个选项的说明用它自己的语言写，标上那门语言，读屏按它念 */}
+      <SettingRow title={INTERFACE_COPY.language} description={<span lang={shown}>{languageOption(shown).desc}</span>}>
+        <Select<Language>
+          className={s.select}
+          size="sm"
+          ariaLabel={INTERFACE_COPY.language}
+          value={shown}
+          onChange={write.set}
+          options={languages.map((value) => ({ value, label: languageOption(value).label, hint: value }))}
+        />
+      </SettingRow>
+      {/* 按写进配置的值判断：写失败时选项回到原值，不会闪出这一行 */}
+      <Appear>{offered(language) !== activeLanguage() && <ReloadRow key="reload" saving={write.pending} />}</Appear>
+    </>
+  );
+}
+
 /**
- * 「界面」卡：可选的语言有两种及以上时才渲染，补上译文后它自己回来。
- * 可选的语言从外面传入、不在卡里过滤：卡回来时的样子不必等真有第二种译文才验得到。
+ * 「界面」卡：只有语言一行。可选的语言只有一种时下拉点开也换不了，整张卡不渲染。
+ * 可选的语言从外面传入：译文还没放开时也能测到卡的样子。
  */
-export function InterfaceCard({ languages }: { languages: readonly LanguageChoice[] }) {
-  if (!offersLanguageChoice(languages)) return null;
+export function InterfaceCard({ languages }: { languages: readonly Language[] }) {
+  if (languages.length <= 1) return null;
   return (
     <Card>
       <CardHeader title={INTERFACE_COPY.title} icon="sliders" />
@@ -266,7 +266,7 @@ export function GeneralSection() {
           <SkipAccessibilityOnboardingRow />
         </RowFlow>
       </Card>
-      <InterfaceCard languages={SHOWN_LANGUAGES} />
+      <InterfaceCard languages={OFFERED_LANGUAGES} />
       <Card>
         <CardHeader title={GENERAL_COPY.advancedTitle} icon="key" />
         <ClientIdRow />
