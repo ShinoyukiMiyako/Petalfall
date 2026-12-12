@@ -4,6 +4,7 @@ import { gameDirSwitchReason } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import type { LoaderKind } from "../../domain/types";
 import { repairExit, type RepairExit } from "../../domain/rules";
+import { compareText } from "../../lib/i18n";
 import { REFLOW_MAX_ITEMS } from "../../lib/reflow";
 import type { GameDirectoryDto } from "../../state/queries/catalog";
 import type { SelectOption } from "../../ui/Select";
@@ -74,12 +75,10 @@ function byPlaytime(a: InstanceSummary, b: InstanceSummary): number {
   return b.playtimeMin - a.playtimeMin;
 }
 
-const nameCollator = new Intl.Collator("zh-CN");
-
 export function sortInstances(list: readonly InstanceSummary[], key: SortKey): InstanceSummary[] {
   const out = [...list];
   if (key === "recent") out.sort(byRecent);
-  else if (key === "name") out.sort((a, b) => nameCollator.compare(a.name, b.name));
+  else if (key === "name") out.sort((a, b) => compareText(a.name, b.name));
   else out.sort(byPlaytime);
   return out;
 }
