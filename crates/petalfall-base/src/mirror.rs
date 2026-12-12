@@ -4,11 +4,19 @@
 //! 是社区事实标准镜像。本模块把官方下载 URL 改写到 BMCLAPI 上的对应路径。
 //!
 //! 映射为表驱动（[`MIRROR_TABLE`]），无对应镜像的域名（Modrinth/CurseForge 等）原样透传。
+//!
+//! BMCLAPI 的库文件另有高校镜像站联合（MirrorZ）的副本可以顶上，地址由 [`mirrorz_url`] 给出。
 
 use crate::error::{Error, Result};
 
 /// BMCLAPI 根地址（不带尾斜杠）。
 pub const BMCL_BASE: &str = "https://bmclapi2.bangbang93.com";
+
+/// 高校镜像站联合（MirrorZ）上 BMCLAPI 副本的根地址（不带尾斜杠）。入口按访问者的网络跳转到某所学校的镜像。
+pub const MIRRORZ_BASE: &str = "https://mirrors.cernet.edu.cn/bmclapi";
+
+/// BMCLAPI 合并 Maven 仓库的路径根。
+const BMCL_MAVEN_ROOT: &str = "/maven/";
 
 /// 下载源。上层做源优先级/测速调度时按此枚举切换。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -74,7 +82,35 @@ pub fn rewrite(url: &str, source: MirrorSource) -> Result<String> {
     }
 }
 
+/// 官方 Maven 地址在 MirrorZ 上的地址，MirrorZ 没有的返回 `None`。
+///
+/// 各校同步的只是 BMCLAPI 的合并 Maven 仓库，也就是库与加载器文件，路径里没有 `/maven` 那一层；资源文件、
+/// 客户端 jar、版本清单与版本 JSON、fabric-meta 在那里一律 404。
+///
+/// `maven-metadata.xml` 有副本也不给：它是同步那一刻的快照，列不出之后发布的加载器版本，BMCLAPI 取不到时
+/// 该直接去问官方。
+///
+/// URL 非法或缺主机名时返回错误。
+pub fn mirrorz_url(official: &str) -> Result<Option<String>> {
+    let Some(path) = bmcl_path(official)? else {
+        return Ok(None);
+    };
+    Ok(path
+        .strip_prefix(BMCL_MAVEN_ROOT)
+        .filter(|file| !file.ends_with("/maven-metadata.xml"))
+        .map(|file| format!("{MIRRORZ_BASE}/{file}")))
+}
+
 fn rewrite_to_bmcl(raw: &str) -> Result<String> {
+    Ok(match bmcl_path(raw)? {
+        Some(path) => format!("{BMCL_BASE}{path}"),
+        // 没有对应镜像（如 Modrinth/CurseForge），交给官方直连。
+        None => raw.to_owned(),
+    })
+}
+
+/// 官方地址在 BMCLAPI 上的路径（含查询串），没有对应镜像时返回 `None`。
+fn bmcl_path(raw: &str) -> Result<Option<String>> {
     let parsed = url::Url::parse(raw).map_err(|source| Error::UrlParse {
         url: raw.to_owned(),
         source,
@@ -87,26 +123,15 @@ fn rewrite_to_bmcl(raw: &str) -> Result<String> {
         .iter()
         .find(|(official, _, _)| official.eq_ignore_ascii_case(host))
     else {
-        // 没有对应镜像（如 Modrinth/CurseForge），交给官方直连。
-        return Ok(raw.to_owned());
+        return Ok(None);
     };
     let Some(path) = parsed.path().strip_prefix(official_root) else {
-        return Ok(raw.to_owned());
+        return Ok(None);
     };
-
-    // 组装 https://bmclapi2.bangbang93.com{mirror_root}{path}{?query}
-    let query = parsed.query();
-    let mut out = String::with_capacity(
-        BMCL_BASE.len() + mirror_root.len() + path.len() + query.map_or(0, |q| q.len() + 1),
-    );
-    out.push_str(BMCL_BASE);
-    out.push_str(mirror_root);
-    out.push_str(path);
-    if let Some(q) = query {
-        out.push('?');
-        out.push_str(q);
-    }
-    Ok(out)
+    Ok(Some(match parsed.query() {
+        Some(query) => format!("{mirror_root}{path}?{query}"),
+        None => format!("{mirror_root}{path}"),
+    }))
 }
 
 #[cfg(test)]
@@ -204,6 +229,48 @@ mod tests {
             "https://maven.neoforged.net/releases",
         ] {
             assert_eq!(rewrite(input, MirrorSource::BmclApi).unwrap(), input);
+        }
+    }
+
+    #[test]
+    fn mirrorz_serves_the_four_maven_hosts_without_the_maven_segment() {
+        let cases = [
+            (
+                "https://libraries.minecraft.net/com/google/guava/guava/31.1-jre/guava-31.1-jre.jar",
+                "https://mirrors.cernet.edu.cn/bmclapi/com/google/guava/guava/31.1-jre/guava-31.1-jre.jar",
+            ),
+            (
+                "https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar",
+                "https://mirrors.cernet.edu.cn/bmclapi/net/minecraftforge/forge/1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar",
+            ),
+            (
+                "https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.80/neoforge-21.1.80-installer.jar",
+                "https://mirrors.cernet.edu.cn/bmclapi/net/neoforged/neoforge/21.1.80/neoforge-21.1.80-installer.jar",
+            ),
+            (
+                "https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.16.9/fabric-loader-0.16.9.jar",
+                "https://mirrors.cernet.edu.cn/bmclapi/net/fabricmc/fabric-loader/0.16.9/fabric-loader-0.16.9.jar",
+            ),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(mirrorz_url(input).unwrap().as_deref(), Some(expected));
+        }
+    }
+
+    /// MirrorZ 只有合并仓库里的构件：BMCLAPI 镜像着的其余内容、会过时的版本列表、没有镜像的地址都不给。
+    #[test]
+    fn mirrorz_has_nothing_outside_the_maven_artifacts() {
+        for input in [
+            "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+            "https://piston-data.mojang.com/v1/objects/abcdef/client.jar",
+            "https://resources.download.minecraft.net/e3/e3a1b2c3",
+            "https://meta.fabricmc.net/v2/versions/loader/1.21",
+            "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml",
+            "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml",
+            "https://maven.neoforged.net/snapshots/net/neoforged/neoforge/21.0.0/a.jar",
+            "https://cdn.modrinth.com/data/AANobbMI/versions/x/sodium.jar",
+        ] {
+            assert_eq!(mirrorz_url(input).unwrap(), None, "{input}");
         }
     }
 

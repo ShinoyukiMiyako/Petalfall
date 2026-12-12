@@ -2,7 +2,8 @@
 //!
 //! [`SourcePlan`] 持有一组按优先级排列的 [`MirrorSource`]，并通过 [`SourceResolver`] 把一个
 //! 官方 URL 展开成一组「候选具体 URL」（去重、保序）。引擎按此列表依次尝试，某源重试耗尽即切换
-//! 下一个。解析器是可注入的接口：生产用 [`MirrorResolver`]（走 petalfall-base 的镜像改写表），
+//! 下一个。一个源在别处有同内容的副本时，副本的地址紧跟在它后面（见 [`SourceResolver::backup`]），副本不算
+//! 单独的源，不参与排序与测速。解析器是可注入的接口：生产用 [`MirrorResolver`]（走 petalfall-base 的镜像改写表），
 //! 单元测试可注入自定义映射把不同源指向不同的本地 mock 端点。测速结论的缓存见
 //! [`crate::speed::SourceSpeedCache`]。
 
@@ -19,14 +20,27 @@ use crate::health::SourceHealth;
 pub trait SourceResolver: Send + Sync {
     /// 解析。非法 URL 等应返回错误而非静默兜底。
     fn resolve(&self, url: &str, source: MirrorSource) -> Result<String>;
+
+    /// 该源取不到时接着试的副本地址，没有就返回 `None`。
+    fn backup(&self, _url: &str, _source: MirrorSource) -> Result<Option<String>> {
+        Ok(None)
+    }
 }
 
-/// 生产用解析器：直接套用 [`petalfall_base::mirror::rewrite`] 的官方与 BMCLAPI 之间的改写规则。
+/// 生产用解析器：直接套用 [`petalfall_base::mirror::rewrite`] 的官方与 BMCLAPI 之间的改写规则，
+/// BMCLAPI 的副本是高校镜像站联合（[`petalfall_base::mirror::mirrorz_url`]）。
 pub struct MirrorResolver;
 
 impl SourceResolver for MirrorResolver {
     fn resolve(&self, url: &str, source: MirrorSource) -> Result<String> {
         Ok(mirror::rewrite(url, source)?)
+    }
+
+    fn backup(&self, url: &str, source: MirrorSource) -> Result<Option<String>> {
+        Ok(match source {
+            MirrorSource::Official => None,
+            MirrorSource::BmclApi => mirror::mirrorz_url(url)?,
+        })
     }
 }
 
@@ -89,8 +103,11 @@ impl SourcePlan {
         let mut out: Vec<String> = Vec::new();
         for &source in &self.sources {
             let resolved = self.resolver.resolve(url, source)?;
-            if !out.contains(&resolved) {
-                out.push(resolved);
+            let backup = self.resolver.backup(url, source)?;
+            for candidate in std::iter::once(resolved).chain(backup) {
+                if !out.contains(&candidate) {
+                    out.push(candidate);
+                }
             }
         }
         if out.is_empty() {
@@ -252,26 +269,58 @@ mod tests {
         assert_eq!(got[0], "https://api.modrinth.com/v2/search?query=sodium");
     }
 
+    const LIBRARY: &str = "https://libraries.minecraft.net/foo/1/foo-1.jar";
+    const LIBRARY_BMCL: &str = "https://bmclapi2.bangbang93.com/maven/foo/1/foo-1.jar";
+    const LIBRARY_MIRRORZ: &str = "https://mirrors.cernet.edu.cn/bmclapi/foo/1/foo-1.jar";
+
+    /// 源的先后决定候选的先后，MirrorZ 不管哪一档都紧跟 BMCLAPI。
     #[test]
-    fn candidates_expand_mojang_url_to_two_sources() {
-        let plan = SourcePlan::default();
-        let got = plan
-            .candidates("https://libraries.minecraft.net/foo/bar.jar")
-            .unwrap();
-        assert_eq!(got.len(), 2);
-        assert_eq!(got[0], "https://libraries.minecraft.net/foo/bar.jar");
-        assert_eq!(got[1], "https://bmclapi2.bangbang93.com/maven/foo/bar.jar");
+    fn library_candidates_keep_mirrorz_right_after_bmclapi_in_every_order() {
+        assert_eq!(
+            SourcePlan::default().candidates(LIBRARY).unwrap(),
+            [LIBRARY, LIBRARY_BMCL, LIBRARY_MIRRORZ]
+        );
+        assert_eq!(
+            SourcePlan::new(vec![MirrorSource::BmclApi, MirrorSource::Official])
+                .candidates(LIBRARY)
+                .unwrap(),
+            [LIBRARY_BMCL, LIBRARY_MIRRORZ, LIBRARY]
+        );
     }
 
+    /// BMCLAPI 有、MirrorZ 没有的地址仍是两个候选。
     #[test]
-    fn candidates_order_follows_source_priority() {
-        // 镜像优先：候选列表首个应是 BMCLAPI。
-        let plan = SourcePlan::new(vec![MirrorSource::BmclApi, MirrorSource::Official]);
-        let got = plan
-            .candidates("https://libraries.minecraft.net/foo/bar.jar")
-            .unwrap();
-        assert_eq!(got[0], "https://bmclapi2.bangbang93.com/maven/foo/bar.jar");
-        assert_eq!(got[1], "https://libraries.minecraft.net/foo/bar.jar");
+    fn candidates_outside_the_maven_artifacts_have_no_mirrorz() {
+        for (official, bmcl) in [
+            (
+                "https://resources.download.minecraft.net/e3/e3a1b2c3",
+                "https://bmclapi2.bangbang93.com/assets/e3/e3a1b2c3",
+            ),
+            (
+                "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml",
+                "https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/maven-metadata.xml",
+            ),
+        ] {
+            assert_eq!(
+                SourcePlan::default().candidates(official).unwrap(),
+                [official, bmcl]
+            );
+        }
+    }
+
+    /// BMCLAPI 熔断只沉它自己，MirrorZ 留在原位，镜像在前的顺序里由它顶上。
+    #[test]
+    fn mirrorz_takes_the_lead_when_bmclapi_is_tripped() {
+        let health = Arc::new(SourceHealth::new());
+        let plan = SourcePlan::new(vec![MirrorSource::BmclApi, MirrorSource::Official])
+            .with_health(health.clone());
+        for _ in 0..3 {
+            health.record_failure(LIBRARY_BMCL, true);
+        }
+        assert_eq!(
+            plan.candidates(LIBRARY).unwrap(),
+            [LIBRARY_MIRRORZ, LIBRARY, LIBRARY_BMCL]
+        );
     }
 
     #[test]

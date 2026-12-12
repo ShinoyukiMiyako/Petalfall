@@ -140,6 +140,76 @@ async fn tripped_source_stops_costing_retries_for_later_files() {
     );
 }
 
+/// 镜像的地址后面跟着一份副本。
+struct MirrorWithBackup {
+    hosts: SplitHostResolver,
+    backup: String,
+}
+
+impl SourceResolver for MirrorWithBackup {
+    fn resolve(&self, url: &str, source: MirrorSource) -> petalfall_download::Result<String> {
+        self.hosts.resolve(url, source)
+    }
+
+    fn backup(
+        &self,
+        _url: &str,
+        source: MirrorSource,
+    ) -> petalfall_download::Result<Option<String>> {
+        Ok((source == MirrorSource::BmclApi).then(|| format!("{}/file", self.backup)))
+    }
+}
+
+/// 镜像回 500 时由它的副本交付，不落到排在后面的官方源；故障只记在镜像头上。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn backup_of_the_mirror_delivers_before_the_next_source() {
+    let official = MockServer::start().await;
+    let mirror = MockServer::start().await;
+    let backup = MockServer::start().await;
+    let body = "library-from-backup";
+    let sha1 = sha1_of(body.as_bytes()).await;
+    let ok = || ResponseTemplate::new(200).set_body_string(body);
+    let official_hits = mount_counting(&official, ok()).await;
+    let mirror_hits = mount_counting(&mirror, ResponseTemplate::new(500)).await;
+    let backup_hits = mount_counting(&backup, ok()).await;
+
+    let config = DownloadConfig {
+        chunk: ChunkConfig::default(),
+        retry: fast_policy(),
+        sources: SourcePlan::with_resolver(
+            vec![MirrorSource::BmclApi, MirrorSource::Official],
+            Arc::new(MirrorWithBackup {
+                hosts: SplitHostResolver {
+                    primary: official.uri(),
+                    mirror: mirror.uri(),
+                },
+                backup: backup.uri(),
+            }),
+        ),
+        watchdog: WatchdogConfig::default(),
+    };
+    let health = Arc::new(SourceHealth::with_policy(1, Duration::from_secs(60)));
+    let downloader = Downloader::with_health(client(), config, health.clone());
+
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["first.jar", "second.jar"] {
+        let dest = dir.path().join(name);
+        let task = DownloadTask::new("https://official.example/whatever", &dest).with_sha1(&sha1);
+        downloader.download(&task).await.expect("应由副本交付");
+        assert_eq!(tokio::fs::read(&dest).await.unwrap(), body.as_bytes());
+    }
+
+    assert_eq!(
+        mirror_hits.load(Ordering::SeqCst),
+        fast_policy().max_attempts as usize,
+        "镜像只在第一个文件上赔一轮重试，之后已熔断沉底"
+    );
+    assert_eq!(backup_hits.load(Ordering::SeqCst), 2);
+    assert_eq!(official_hits.load(Ordering::SeqCst), 0);
+    assert!(health.is_tripped(&format!("{}/file", mirror.uri())));
+    assert!(!health.is_tripped(&format!("{}/file", backup.uri())));
+}
+
 /// 404 不是主机故障：一个源缺几个文件，不该让它整体被判死。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn missing_files_do_not_trip_an_otherwise_healthy_source() {
