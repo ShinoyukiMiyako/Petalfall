@@ -5,7 +5,7 @@
 import type { BuildInfo } from "../../scripts/build-info.mjs";
 import { ADDITIONAL_TERMS_FILE, ASSET_LICENSE_FILE, LICENSE_TEXT_FILE, PRIVACY_NOTICE_FILE, THIRD_PARTY_LICENSES_FILE, USAGE_NOTICE_FILE } from "../../scripts/licenses-file.mjs";
 import type { ThirdPartyManifest } from "../../scripts/third-party-licenses.mjs";
-import { BundledFileError } from "./bundled-file";
+import { BundledFileError, type BundledFile } from "./bundled-file";
 import { parseLegalNotice, type LegalNotice } from "./legal-notice";
 
 export type { BuildInfo, ReleaseChannel } from "../../scripts/build-info.mjs";
@@ -54,65 +54,64 @@ export { PRIVACY_NOTICE_FILE, USAGE_NOTICE_FILE };
 const detailOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * 请求产物根目录下的一份文件；what 是报错里对它的称呼。请求本身失败（fetch 拿不到响应）与状态码不对都报成带称呼的
+ * 请求产物根目录下的一份文件；which 是它的种类，报错按它写出称呼。请求本身失败（fetch 拿不到响应）与状态码不对都报成带称呼的
  * BundledFileError：fetch 自己的错误只有一句「Failed to fetch」，启动错误页与日志里看不出是哪份没读到。
  */
-async function fetchBundled(file: string, what: string): Promise<{ url: string; response: Response }> {
+async function fetchBundled(file: string, which: BundledFile): Promise<{ url: string; response: Response }> {
   const url = `${import.meta.env.BASE_URL}${file}`;
   let response: Response;
   try {
     response = await fetch(url);
   } catch (error) {
-    throw new BundledFileError(what, `${url} 请求失败：${detailOf(error)}`, { cause: error });
+    throw new BundledFileError(which, { kind: "request", url, detail: detailOf(error) }, { cause: error });
   }
-  if (!response.ok) throw new BundledFileError(what, `${url} 返回 ${response.status}`);
+  if (!response.ok) throw new BundledFileError(which, { kind: "status", url, status: response.status });
   return { url, response };
 }
 
 /** 第三方许可清单：体积大、只有关于页用到，用到时才去读。 */
 export async function loadThirdPartyLicenses(): Promise<ThirdPartyManifest> {
-  const what = "第三方许可清单";
-  const { url, response } = await fetchBundled(THIRD_PARTY_LICENSES_FILE, what);
+  const { url, response } = await fetchBundled(THIRD_PARTY_LICENSES_FILE, "thirdPartyLicenses");
   // 解析失败时 JSON 自己的错误只说哪个字符不对，同样补上称呼与地址
   try {
     return (await response.json()) as ThirdPartyManifest;
   } catch (error) {
-    throw new BundledFileError(what, `${url} 解析失败：${detailOf(error)}`, { cause: error });
+    throw new BundledFileError("thirdPartyLicenses", { kind: "parse", url, detail: detailOf(error) }, { cause: error });
   }
 }
 
-/** 读产物根目录下的一份许可文本；what 是报错里对它的称呼。 */
-async function loadLegalText(file: string, what: string): Promise<string> {
-  const { response } = await fetchBundled(file, what);
+/** 读产物根目录下的一份许可文本。 */
+async function loadLegalText(file: string, which: BundledFile): Promise<string> {
+  const { response } = await fetchBundled(file, which);
   return response.text();
 }
 
 /** 协议全文：关于页与引导程序的协议页都用它，用到时才去读。 */
 export function loadLicenseText(): Promise<string> {
-  return loadLegalText(LICENSE_TEXT_FILE, "协议全文");
+  return loadLegalText(LICENSE_TEXT_FILE, "license");
 }
 
 /** 附加条款：关于页与引导程序的协议页都用它，用到时才去读。 */
 export function loadAdditionalTerms(): Promise<string> {
-  return loadLegalText(ADDITIONAL_TERMS_FILE, "附加条款");
+  return loadLegalText(ADDITIONAL_TERMS_FILE, "additionalTerms");
 }
 
 /** 素材许可：关于页与引导程序的协议页都用它，用到时才去读。 */
 export function loadAssetLicense(): Promise<string> {
-  return loadLegalText(ASSET_LICENSE_FILE, "素材许可");
+  return loadLegalText(ASSET_LICENSE_FILE, "assetLicense");
 }
 
 /** 读一份须知并按文首约定拆出版本号与正文；文首不合约定时报错。 */
-async function loadNotice(file: string, what: string): Promise<LegalNotice> {
-  return parseLegalNotice(await loadLegalText(file, what), what);
+async function loadNotice(file: string, which: BundledFile): Promise<LegalNotice> {
+  return parseLegalNotice(await loadLegalText(file, which), which);
 }
 
 /** 使用须知：每次启动都经它读一次，与本机确认过的版本比对（state/usage-notice），使用须知页画的就是这一份；关于页的弹窗打开时另经它读。 */
 export function loadUsageNotice(): Promise<LegalNotice> {
-  return loadNotice(USAGE_NOTICE_FILE, "使用须知");
+  return loadNotice(USAGE_NOTICE_FILE, "usageNotice");
 }
 
 /** 隐私说明：关于页与使用须知页用它，用到时才去读。 */
 export function loadPrivacyNotice(): Promise<LegalNotice> {
-  return loadNotice(PRIVACY_NOTICE_FILE, "隐私说明");
+  return loadNotice(PRIVACY_NOTICE_FILE, "privacyNotice");
 }

@@ -1,0 +1,235 @@
+// 外壳文案的繁体中文（台湾）译表。
+
+import { joinMixed, updateChannelLabel } from "./common";
+import { PAGE_LABEL } from "./common.zh-TW";
+import { MAX_PARALLEL_TASKS } from "../domain/limits";
+import { APP_NAME_ZH_TW } from "../lib/app-info";
+import type { Copy } from "../lib/i18n";
+import type { UpdateChannel } from "../ipc/system";
+import type * as zh from "./shell.zh-CN";
+
+export const TITLEBAR_COPY = {
+  back: "上一頁（Alt+←）",
+  forward: "下一頁（Alt+→）",
+  crumbSeparator: "/",
+  minimize: "最小化",
+  maximize: "最大化",
+  restore: "還原",
+  close: "關閉",
+  searchLabel: "搜尋實例、頁面與操作",
+  searchPlaceholder: "搜尋實例、頁面…",
+  searchTooltip: "搜尋（Ctrl+K）",
+} satisfies Copy<typeof zh.TITLEBAR_COPY>;
+
+export const ISLAND_COPY = {
+  label: (name: string, second: string) => `${name}：${second}，檢視詳細資訊`,
+  labelWithOthers: (name: string, second: string, others: number) => `${name}：${second}，另有 ${others} 個遊戲工作階段，檢視詳細資訊`,
+  more: (others: number) => `+${others}`,
+  listLabel: "遊戲工作階段",
+  listTitle: (count: number) => `${count} 個遊戲工作階段`,
+  rowAction: (action: string, name: string) => `${action}「${name}」`,
+  backToList: "返回清單",
+  announce: (name: string, phase: string) => `${name}：${phase}`,
+  detailsLabel: (name: string) => `「${name}」的遊戲工作階段`,
+  progressLabel: "啟動進度",
+  stagesLabel: "啟動階段",
+  logLabel: "最新記錄",
+  fullLog: "完整記錄",
+  stageWarnings: (count: number) => `${count} 則提醒`,
+  shortCancelled: "已取消",
+  shortEnded: "已結束",
+} satisfies Copy<typeof zh.ISLAND_COPY>;
+
+export const PEEK_COPY = {
+  title: PAGE_LABEL.tasks,
+  button: (active: number, failed: number) =>
+    [PAGE_LABEL.tasks, active > 0 ? `${active} 個進行中` : null, failed > 0 ? `${failed} 個任務失敗` : null].filter((part) => part !== null).join("，"),
+  activeSummary: (count: number) => `${count} 個進行中 · 最多同時進行 ${MAX_PARALLEL_TASKS} 個`,
+  idle: "佇列中沒有任務",
+  cancel: "取消任務",
+  progress: (pct: string, speed: string) => `${pct} · ${speed}`,
+  rowProgress: (title: string) => joinMixed(title, "的進度"),
+  totalProgress: "下載總進度",
+  failed: (count: number) => `${count} 個任務失敗`,
+  empty: "目前沒有進行中的下載。建立實例、匯入整合包、安裝模組時，任務將在此處排隊。",
+  clearFinished: (count: number) => `清除已結束（${count}）`,
+  allTasks: "全部任務",
+} satisfies Copy<typeof zh.PEEK_COPY>;
+
+export const ACCOUNT_COPY = {
+  add: "新增帳號",
+  addLabel: "目前沒有帳號，新增帳號",
+  current: (name: string, kind: string) => `目前帳號 ${name}，${kind}，切換帳號`,
+  needsRelogin: "需要重新登入",
+  menuLabel: "切換帳號",
+  manage: "管理帳號",
+  manageHint: "新增 Microsoft、離線或外置登入帳號，刪除帳號",
+  switchedNextLaunch: (kind: string) => `${kind}，下次啟動時生效`,
+} satisfies Copy<typeof zh.ACCOUNT_COPY>;
+
+export const SIDEBAR_COPY = {
+  nav: "主導覽",
+  pins: "釘選的實例",
+  create: "建立實例",
+  createShortcut: "Ctrl+N",
+  settingsShortcut: "Ctrl+,",
+  pageShortcut: (n: number) => `Ctrl+${n}`,
+  settingsWithUpdate: `${PAGE_LABEL.settings}，有可用更新`,
+  settingsWithSwitch: (target: UpdateChannel) => `${PAGE_LABEL.settings}，等待切換到${updateChannelLabel(target)}`,
+  menuLabel: (name: string) => `「${name}」的操作`,
+  installing: "安裝中",
+  openDetail: "開啟實例詳細資訊",
+  openFolder: "開啟實例資料夾",
+  moveUp: "上移",
+  moveDown: "下移",
+  unpin: "取消釘選",
+} satisfies Copy<typeof zh.SIDEBAR_COPY>;
+
+export const PALETTE_COPY = {
+  label: "命令選擇區",
+  inputLabel: "搜尋",
+  placeholder: "搜尋實例、頁面與操作，或輸入資源名稱在探索頁搜尋",
+  groups: { instance: "實例", jump: "前往", action: "操作", plugin: "外掛", account: "帳號", resource: "資源" },
+  settingsSection: (section: string) => `${PAGE_LABEL.settings} · ${section}`,
+  createInstance: "建立實例",
+  toNight: "切換到夜櫻",
+  toDay: "切換到日櫻",
+  modeHint: "外觀模式",
+  currentHint: "目前實例",
+  viewCrash: "檢視崩潰診斷",
+  openGameDir: "開啟遊戲目錄",
+  switchAccount: (name: string) => `切換到 ${name}`,
+  addMicrosoft: "新增 Microsoft 帳號",
+  addOffline: "新增離線帳號",
+  searchDiscover: (query: string) => `在探索中搜尋「${query}」`,
+  pluginsUnreadable: "無法讀取外掛命令",
+  pluginCrashed: "外掛執行時發生錯誤，詳細資訊已寫入外掛記錄檔。",
+  footSelect: "選擇",
+  footRun: "執行",
+  footOpen: "隨時開啟",
+} satisfies Copy<typeof zh.PALETTE_COPY>;
+
+export const TOASTS_COPY = {
+  region: "通知",
+} satisfies Copy<typeof zh.TOASTS_COPY>;
+
+export const DROP_COPY = {
+  modpackHint: "放開以匯入整合包",
+  authServerHint: "放開以新增外置登入伺服器",
+  packLinkHint: "放開以訂閱整合包",
+  modsHint: "放開以新增模組",
+  notModpack: { title: "拖入的不是整合包", body: "只支援 .mrpack 與 CurseForge 匯出的 .zip" },
+  jarElsewhere: { title: "模組需要拖入實例的模組頁", body: "請開啟實例，切換到模組分頁後再拖入" },
+  modsLocked: "目前無法新增模組",
+} satisfies Copy<typeof zh.DROP_COPY>;
+
+export const FILE_PICK_COPY = {
+  modpack: { title: "選擇整合包檔案", filter: "整合包" },
+  java: { title: "選擇 java.exe 或 javaw.exe", filter: "Java 執行檔" },
+  image: { title: "選擇一張圖片", filter: "圖片（PNG、JPEG、WebP）" },
+  skin: { title: "選擇皮膚圖片", filter: "PNG 圖片" },
+  cape: { title: "選擇披風圖片", filter: "PNG 圖片" },
+  plugin: { title: "選擇外掛套件", filter: `${APP_NAME_ZH_TW}外掛套件` },
+} satisfies Copy<typeof zh.FILE_PICK_COPY>;
+
+export const FOLDER_PICK_COPY = {
+  foreignLauncher: { title: "選擇其他啟動器或實例所在的資料夾" },
+} satisfies Copy<typeof zh.FOLDER_PICK_COPY>;
+
+export const FILE_SAVE_COPY = {
+  mrpack: { title: "匯出整合包", filter: "Modrinth 整合包（*.mrpack）" },
+} satisfies Copy<typeof zh.FILE_SAVE_COPY>;
+
+export const PAGE_ERROR_COPY = {
+  title: "此頁面發生錯誤",
+  body: "錯誤已寫入記錄檔。問題反覆出現時，請在回報中附上錯誤訊息。",
+  reload: "重新載入",
+  copy: "複製錯誤訊息",
+  copied: "已複製",
+  detail: "錯誤訊息",
+} satisfies Copy<typeof zh.PAGE_ERROR_COPY>;
+
+export const SHELL_CRASH_COPY = {
+  title: `${APP_NAME_ZH_TW}發生錯誤`,
+  body: "介面遇到無法繼續的錯誤，錯誤訊息見下方。問題反覆出現時，請在回報中附上錯誤訊息。",
+} satisfies Copy<typeof zh.SHELL_CRASH_COPY>;
+
+export const SHELL_ACTION_ERROR = {
+  minimize: "無法最小化視窗",
+  maximize: "無法切換最大化",
+  close: "無法關閉視窗",
+  restore: "無法還原視窗",
+  attention: "無法在工作列提醒",
+  windowState: "無法讀取視窗狀態",
+  afterLaunch: "無法執行遊戲啟動後的視窗行為",
+  petalsLog: "花瓣降級未能寫入診斷記錄檔",
+  pageLog: "頁面錯誤未能寫入診斷記錄檔",
+  copy: "複製失敗",
+  appearance: "無法切換外觀",
+  skin: "無法讀取帳號皮膚",
+  updater: "無法讀取更新狀態",
+  pagePreload: "無法預先載入頁面模組",
+  fileDrop: "無法啟用檔案拖放",
+  startupNotices: "無法讀取啟動提示",
+  openDataDir: "無法開啟資料目錄",
+  openLink: "無法開啟連結",
+} satisfies Copy<typeof zh.SHELL_ACTION_ERROR>;
+
+export const STARTUP_NOTICE_COPY = {
+  dataDirUnwritable: {
+    title: "資料仍在原處，但本次無法寫入",
+    body: (reason: string) => `帳號與實例均未遺失。原因：${reason}`,
+    action: "開啟目錄",
+  },
+  configReset: {
+    title: "設定檔已損毀，以預設設定啟動",
+    body: "原檔案已重新命名，保留在資料目錄中",
+    action: "開啟目錄",
+  },
+  configFieldsReset: {
+    title: (count: number) => `${count} 項設定暫時使用預設值`,
+    body: (items: readonly string[]) => `目前版本無法識別原值：${items.join("、")}`,
+    item: (label: string, value: string) => (value === "" ? `${label}（空值）` : `${label} ${value}`),
+    fields: {
+      download_source: "檔案下載來源",
+      version_list_source: "版本清單來源",
+      isolation_policy: "版本隔離",
+      "appearance.mode": "外觀模式",
+      "appearance.accent": "強調色",
+      "appearance.cover_background": "實例卡面預設背景",
+      "appearance.ui_scale": "介面縮放",
+      after_launch: "遊戲啟動後",
+      language: "介面語言",
+      proxy_mode: "代理伺服器模式",
+    },
+  },
+  credentialsReset: {
+    title: "無法讀取帳號登入資訊",
+    body: "原檔案已重新命名，保留在資料目錄中。Microsoft 與外置登入帳號需要重新登入",
+    action: "開啟目錄",
+  },
+} satisfies Copy<typeof zh.STARTUP_NOTICE_COPY>;
+
+export const USAGE_NOTICE_COPY = {
+  title: "使用須知",
+  version: (version: number) => `第 ${version} 版`,
+  lead: `開始使用${APP_NAME_ZH_TW}前，請先完整閱讀本須知。`,
+  leadUpdated: "使用須知已更新。請完整閱讀後重新確認。",
+  languageNote: "本須知僅提供簡體中文版本。",
+  agree: "我已閱讀並同意",
+  refuse: "不同意並結束",
+  agreeFailed: "無法記錄同意",
+  privacy: "檢視隱私說明",
+} satisfies Copy<typeof zh.USAGE_NOTICE_COPY>;
+
+/** 正文只有简体中文，这一点跟在副标题的版本号后面。 */
+const noticeVersion = (version: number) => `第 ${version} 版 · 僅提供簡體中文版本`;
+
+export const NOTICE_DIALOG_COPY = {
+  usage: { title: "使用須知", loading: "正在讀取使用須知…", failed: "無法讀取使用須知", retry: "重試", version: noticeVersion },
+  privacy: { title: "隱私說明", loading: "正在讀取隱私說明…", failed: "無法讀取隱私說明", retry: "重試", version: noticeVersion },
+} satisfies Copy<typeof zh.NOTICE_DIALOG_COPY>;
+
+export const SHELL_DEFECT_COPY = {
+  missingOnboarding: "首次啟動精靈模組遺失：此組建不完整，無法完成首次設定",
+} satisfies Copy<typeof zh.SHELL_DEFECT_COPY>;

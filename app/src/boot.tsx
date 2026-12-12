@@ -21,7 +21,7 @@ import { loadFonts } from "./styles/fonts";
 /** WebView2 过旧（Chromium 111 以前）时缺少 color-mix 与容器查询，令牌与页面排版都会失效。 */
 class UnsupportedWebViewError extends Error {
   constructor(missing: string[]) {
-    super(`WebView2 运行时不支持：${missing.join("、")}`);
+    super(BOOT_FAILURE_COPY.unsupported.missing(missing));
     this.name = "UnsupportedWebViewError";
   }
 }

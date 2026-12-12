@@ -435,11 +435,11 @@ function inlinesOf(blocks: readonly Block[]): Inline[] {
 // 关于页按受限富文本显示这两份（首次启动也读同一份文件）：用了它画不了的写法，那部分在界面上会走样或整段丢掉，
 // 用户在启动器里读到的就和仓库里的原文对不上。加粗的是与权利义务关系较大的条款，界面上也必须是粗体
 describe.each([
-  { name: "使用须知", file: "docs/usage-notice.md" },
-  { name: "隐私说明", file: "docs/privacy.md" },
-])("$name", ({ name, file }) => {
+  { name: "使用须知", which: "usageNotice", file: "docs/usage-notice.md" },
+  { name: "隐私说明", which: "privacyNotice", file: "docs/privacy.md" },
+] as const)("$name", ({ which, file }) => {
   const text = readRepo(file);
-  const notice = parseLegalNotice(text, name);
+  const notice = parseLegalNotice(text, which);
   const blocks = parseMarkdown(notice.body);
   const inlines = inlinesOf(blocks);
 

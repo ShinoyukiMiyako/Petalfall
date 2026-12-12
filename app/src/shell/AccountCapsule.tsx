@@ -14,7 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import { Icon } from "../art/Icon";
 import type { SkinSource } from "../art/skin/layout";
 import { AccountAvatar } from "../art/skin/AccountAvatar";
-import { ACTION_ERROR, NEXT_LAUNCH_SUFFIX, TOAST_COPY, accountKindLabel } from "../copy/flows";
+import { ACTION_ERROR, TOAST_COPY, accountKindLabel } from "../copy/flows";
 import type { Account } from "../domain/adapt";
 import { useLoadingGate } from "../lib/loading-gate";
 import { fade, popMark, springs } from "../lib/motion";
@@ -80,7 +80,8 @@ export function useSwitchAccount(): (account: Account) => void {
   const run = useRunner();
   return (account) => {
     if (account.uuid === currentId) return;
-    const body = `${accountKindLabel(account.kind, account.authServer)}${gameBusy ? NEXT_LAUNCH_SUFFIX : ""}`;
+    const kind = accountKindLabel(account.kind, account.authServer);
+    const body = gameBusy ? ACCOUNT_COPY.switchedNextLaunch(kind) : kind;
     void run(() => actions.selectAccount(account.uuid), ACTION_ERROR.selectAccount).then((result) => {
       if (result.ok) actions.toast("success", TOAST_COPY.accountSwitched(account.name), body);
     });

@@ -246,7 +246,6 @@ function useRunnablePlugins(): PluginSummaryDto[] {
 
 /** 由宿主生成的插件调用失败种类：这些失败的正文不含不受信任的插件脚本异常文本。 */
 const HOST_CALL_FAILURES: ReadonlySet<string> = new Set(["timeout", "memory", "crashed", "cancelled"]);
-const PLUGIN_COMMAND_EXCEPTION_BODY = "插件运行出错，详细信息已记录到插件日志。";
 
 /**
  * 插件命令执行失败的通知正文：脚本异常的正文来自不受信任的插件代码，不原样写进不自动消失的错误通知，
@@ -256,7 +255,7 @@ function pluginCommandErrorBody(error: unknown): string {
   if (isIpcError(error) && error.code === "plugin_call_failed") {
     const detail = typeof error.detail === "object" && error.detail !== null ? (error.detail as Record<string, unknown>) : null;
     const failure = detail === null ? undefined : detail.failure;
-    if (typeof failure !== "string" || !HOST_CALL_FAILURES.has(failure)) return PLUGIN_COMMAND_EXCEPTION_BODY;
+    if (typeof failure !== "string" || !HOST_CALL_FAILURES.has(failure)) return PALETTE_COPY.pluginCrashed;
   }
   return describeError(error);
 }

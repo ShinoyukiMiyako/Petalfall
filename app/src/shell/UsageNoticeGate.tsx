@@ -14,7 +14,7 @@ import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
 import { useCallback, useId, useMemo, useState, type ReactNode } from "react";
 import { Logo } from "../art/Logo";
 import { ACTION_ERROR } from "../copy/flows";
-import { NOTICE_DIALOG_COPY, SHELL_ACTION_ERROR, USAGE_NOTICE_COPY } from "../copy/shell";
+import { NOTICE_DIALOG_COPY, SHELL_ACTION_ERROR, USAGE_NOTICE_COPY, USAGE_NOTICE_LANGUAGE_NOTE } from "../copy/shell";
 import { acceptUsageNotice } from "../ipc/system";
 import type { LegalNotice } from "../lib/legal-notice";
 import { fade } from "../lib/motion";
@@ -121,6 +121,7 @@ function NoticeScreen({ notice, updated, onAgreed }: { notice: LegalNotice; upda
               {USAGE_NOTICE_COPY.title}
             </h1>
             <p className={s.lead}>{updated ? USAGE_NOTICE_COPY.leadUpdated : USAGE_NOTICE_COPY.lead}</p>
+            {USAGE_NOTICE_LANGUAGE_NOTE !== null && <p className={s.lead}>{USAGE_NOTICE_LANGUAGE_NOTE}</p>}
           </div>
           <ExternalLinkProvider open={openLink}>
             <div className={s.scroll} role="region" aria-label={USAGE_NOTICE_COPY.title} tabIndex={0}>
