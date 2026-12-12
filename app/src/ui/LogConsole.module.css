@@ -12,6 +12,11 @@
   min-height: var(--log-min-height);
 }
 
+/* 来源一栏写产品名：英文名比中文名长，12 号等宽字 9 个字母要 65px */
+.console:lang(en) {
+  --log-col-source: 66px;
+}
+
 .header {
   display: flex;
   flex: none;

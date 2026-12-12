@@ -9,10 +9,11 @@ import { popMark } from "../lib/motion";
 import { useMounted } from "../lib/useMounted";
 import { cx, isImeComposing } from "../lib/util";
 import type { ControlSize } from "./Button";
+import { CONTROL_COPY } from "./copy";
 import { mergeDescribedBy, useFieldControl } from "./Field";
 import styles from "./TextInput.module.css";
 
-export const CLEAR_LABEL = "清空";
+export const CLEAR_LABEL = CONTROL_COPY.clear;
 
 /** 前缀图标随档位：sm、md 用 16，lg 用 20。 */
 const PREFIX_ICON_SIZE = { sm: 16, md: 16, lg: 20 } as const satisfies Record<ControlSize, 16 | 20>;
