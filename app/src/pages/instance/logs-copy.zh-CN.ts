@@ -77,7 +77,7 @@ export const CRASH_PAGE_COPY = {
   fixesSubtitle: "按线索推荐，改动均可随时改回",
   undo: "撤销",
   compareLog: "对照完整日志",
-  compareLogNote: "线索不足时，崩溃前的警告中往往能找到更早的源头。",
+  compareLogNote: "线索不足时，崩溃前的警告常能找到更早的源头。",
   open: "打开",
   switchJava: (major: number) => `切换到 Java ${major}`,
   downloadJava: (major: number) => `下载 Java ${major}`,
@@ -121,7 +121,7 @@ export const CRASH_PAGE_COPY = {
   driverStep2: "打开 Windows 图形设置（Windows 10：设置 → 系统 → 显示 → 图形设置；Windows 11：设置 → 系统 → 屏幕 → 显示卡），将 java.exe 设为「高性能」",
   copyJava: "复制 java.exe 路径",
   switchGpu: "改用独立显卡",
-  // 副标题单行截断，显卡名字太长放不下，写进完成后的通知里
+  // 显卡名字很长，写进说明会多占好几行，留到完成后的通知里写
   gpuNote: "游戏可能运行在核显上",
   gpuDone: "已改用独立显卡，下次启动生效",
   gpuToast: "已改用独立显卡",
