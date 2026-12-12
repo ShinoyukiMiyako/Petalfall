@@ -72,7 +72,7 @@ pub const SIGNED_PLATFORM_HOSTS: &[&str] = &[
     "gitlab.com",
 ];
 
-/// 仅在逐跳跳转校验时额外放行的 GitHub 发布附件跳转目标（待真机实测后锁定最终表）。
+/// 仅在逐跳跳转校验时额外放行的 GitHub 发布附件跳转目标：现在跳到 `release-assets`，`objects` 是以前用的，一并留着。
 pub const SIGNED_REDIRECT_HOSTS: &[&str] = &[
     "objects.githubusercontent.com",
     "release-assets.githubusercontent.com",
