@@ -124,11 +124,21 @@ function parseHttpUrl(raw: string): URL | null {
   }
 }
 
+// 末尾只有一个「#」或「?」时 hash 与 search 都是空串，后端的 Url 却算作带有片段或查询参数，所以看序列化后的整个地址。
+function hasFragment(url: URL): boolean {
+  return url.href.includes("#");
+}
+
+function hasQueryOrFragment(url: URL): boolean {
+  return /[?#]/.test(url.href);
+}
+
 export function validateManifestUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (trimmed === "") return PUBLISH_COPY.validation.needManifestUrl;
   const url = parseHttpUrl(trimmed);
-  if (url === null || url.hash !== "" || url.pathname.endsWith("/")) return PUBLISH_COPY.validation.badManifestUrl;
+  if (url !== null && hasFragment(url)) return PUBLISH_COPY.validation.manifestUrlFragment;
+  if (url === null || url.pathname.endsWith("/")) return PUBLISH_COPY.validation.badManifestUrl;
   return null;
 }
 
@@ -136,7 +146,8 @@ export function validateFilesBaseUrl(raw: string, manifestUrl: string): string |
   const trimmed = raw.trim();
   if (trimmed === "") return null;
   const url = parseHttpUrl(trimmed);
-  if (url === null || url.search !== "" || url.hash !== "" || !url.pathname.endsWith("/")) return PUBLISH_COPY.validation.badFilesBase;
+  if (url !== null && hasQueryOrFragment(url)) return PUBLISH_COPY.validation.filesBaseQueryOrFragment;
+  if (url === null || !url.pathname.endsWith("/")) return PUBLISH_COPY.validation.badFilesBase;
   // 订阅端只按清单的协议决定允不允许 http，HTTPS 清单配 http 基址时玩家下不了自托管文件。
   if (url.protocol === "http:" && parseHttpUrl(manifestUrl.trim())?.protocol === "https:") return PUBLISH_COPY.validation.filesBaseNeedsHttps;
   return null;
@@ -147,7 +158,7 @@ export function validateOptionalUrl(raw: string, kind: "homepage" | "movedTo"): 
   if (trimmed === "") return null;
   const url = parseHttpUrl(trimmed);
   if (url === null) return kind === "homepage" ? PUBLISH_COPY.validation.badHomepage : PUBLISH_COPY.validation.badMovedTo;
-  if (kind === "movedTo" && url.hash !== "") return PUBLISH_COPY.validation.badMovedTo;
+  if (kind === "movedTo" && hasFragment(url)) return PUBLISH_COPY.validation.movedToFragment;
   return null;
 }
 

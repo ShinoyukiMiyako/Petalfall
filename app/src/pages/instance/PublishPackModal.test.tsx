@@ -241,19 +241,26 @@ describe("发布弹窗：纯函数校验与构建", () => {
     expect(validateManifestUrl("https://pack.example.org/manifest.json")).toBeNull();
     expect(validateManifestUrl("http://192.168.1.5:8080/pack/manifest.json")).toBeNull();
     expect(validateManifestUrl("https://pack.example.org/")).not.toBeNull();
-    expect(validateManifestUrl("https://pack.example.org/manifest.json#frag")).not.toBeNull();
+    expect(validateManifestUrl("https://pack.example.org/manifest.json?v=2")).toBeNull();
+    for (const url of ["https://pack.example.org/manifest.json#frag", "https://pack.example.org/manifest.json#"]) {
+      expect(validateManifestUrl(url)).toBe("清单地址不能带有片段（# 及其后的内容）");
+    }
     expect(validateManifestUrl("ftp://pack.example.org/manifest.json")).not.toBeNull();
 
     const manifest = "https://pack.example.org/manifest.json";
     expect(validateFilesBaseUrl("", manifest)).toBeNull();
     expect(validateFilesBaseUrl("https://pack.example.org/files/", manifest)).toBeNull();
     expect(validateFilesBaseUrl("https://pack.example.org/files", manifest)).not.toBeNull();
-    expect(validateFilesBaseUrl("https://pack.example.org/files/?a=1", manifest)).not.toBeNull();
+    for (const url of ["https://pack.example.org/files/?a=1", "https://pack.example.org/files/?", "https://pack.example.org/files/#"]) {
+      expect(validateFilesBaseUrl(url, manifest)).toBe("自托管文件基址不能带有查询参数或片段（? 或 # 及其后的内容）");
+    }
     expect(validateFilesBaseUrl("http://files.example.org/files/", manifest)).toBe(PUBLISH_COPY.validation.filesBaseNeedsHttps);
     expect(validateFilesBaseUrl("http://192.168.1.5:8080/files/", "http://192.168.1.5:8080/manifest.json")).toBeNull();
 
     expect(validateOptionalUrl("https://example.org", "homepage")).toBeNull();
-    expect(validateOptionalUrl("https://new.example.org/manifest.json#x", "movedTo")).not.toBeNull();
+    for (const url of ["https://new.example.org/manifest.json#x", "https://new.example.org/manifest.json#"]) {
+      expect(validateOptionalUrl(url, "movedTo")).toBe("迁址地址不能带有片段（# 及其后的内容）");
+    }
   });
 
   it("备份文件未导出前 publishSubmitReason 始终禁用主发布按钮", () => {
