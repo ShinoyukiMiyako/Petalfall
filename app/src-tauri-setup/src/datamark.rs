@@ -135,12 +135,12 @@ fn probe_data_root(dir: &Path) -> io::Result<()> {
 mod tests {
     use std::cell::RefCell;
 
-    use petalfall_release::data_format::{DATA_FORMAT, StampProblem, stamp_contents};
+    use petalfall_release::data_format::{DATA_FORMAT, JsonKind, StampProblem, stamp_contents};
 
     use super::*;
     use crate::contract::{Channel, DataProblem};
 
-    /// 缺 `data_format` 的记号：读不懂，原因是固定的一句话。
+    /// 缺 `data_format` 的记号：读不懂。
     const NO_NUMBER: &str = r#"{"written_by":"1.0.0"}"#;
 
     /// 一台假电脑：登记的安装目录与 `%LOCALAPPDATA%` 都落在同一个临时目录里，回落的数据根还没建出来。
@@ -232,13 +232,13 @@ mod tests {
         }
     }
 
-    fn unreadable(path: &Path, supported: u32, reason: &str) -> DataBlock {
+    fn unreadable(path: &Path, supported: u32, reason: StampProblem) -> DataBlock {
         DataBlock {
             problem: DataProblem::Unreadable,
             path: text(path),
             recorded: None,
             supported,
-            reason: Some(reason.to_owned()),
+            reason: Some(reason),
             written_by: None,
             written_by_channel: None,
         }
@@ -411,7 +411,7 @@ mod tests {
             Some(unreadable(
                 &stamp_of(&machine.registered),
                 3,
-                "缺 data_format"
+                StampProblem::NoNumber
             ))
         );
 
@@ -428,7 +428,9 @@ mod tests {
             Some(unreadable(
                 &stamp_of(&machine.fallback()),
                 3,
-                "不是 JSON 对象，而是数组"
+                StampProblem::NotObject {
+                    found: JsonKind::Array
+                }
             ))
         );
     }
@@ -440,13 +442,15 @@ mod tests {
 
         let gate = machine.inspect(DATA_FORMAT, |_| Ok(()));
 
-        let reason = format!("读文件出错：{}", io::Error::from_raw_os_error(5));
+        let reason = StampProblem::ReadFailed {
+            error: io::Error::from_raw_os_error(5).to_string(),
+        };
         assert_eq!(
             gate.block,
             Some(unreadable(
                 &stamp_of(&machine.registered),
                 DATA_FORMAT,
-                &reason
+                reason
             ))
         );
     }

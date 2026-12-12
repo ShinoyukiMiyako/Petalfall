@@ -25,11 +25,12 @@ use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use crate::boot::{self, Instance, Notice, Older};
 use crate::cli::{Launch, UpdateRequest};
 use crate::contract::{
-    Channel, DirCheck, Existing, ExistingKind, Failure, InstallMode, InstallPlan, NewerReason,
+    Channel, DirCheck, Existing, ExistingKind, InstallMode, InstallPlan, NewerReason,
     PROGRESS_EVENT, Probe, Progress, UpdateLaunch,
 };
 use crate::datamark::{self, DataGate};
 use crate::existing::{self, Installation, Registry};
+use crate::failure::Failure;
 use crate::journal::{self, Recovery};
 use crate::launcher::Opened;
 use crate::log::SetupLog;
@@ -357,7 +358,7 @@ impl SetupContext {
             return refuse(format!("{notice:?}"));
         }
         self.start_standard(OsStr::new(""))
-            .map_err(|failure| failure.to_string())
+            .map_err(|failure| failure.text(boot::system_language()))
     }
 
     /// 窗口起不来时的退路。判定能装的交给 NSIS 并等它退出，参数见 [`fallback_arguments`]；不能装的用 `alert`
@@ -756,7 +757,8 @@ pub async fn launcher_running(context: State<'_, Arc<SetupContext>>) -> Result<b
     on_worker(move || context.launcher_running()).await
 }
 
-/// 拒绝分两种：[`Failure`] 是安装结果，前端进失败页；复核没过与工作线程崩了是字符串，前端进致命错误页。
+/// 拒绝分两种：[`Failure`] 是安装结果，按系统显示语言写好详情，前端进失败页；复核没过与工作线程崩了是字符串，
+/// 前端进致命错误页。
 #[tauri::command]
 pub async fn install(
     app: AppHandle,
@@ -772,7 +774,7 @@ pub async fn install(
         .await
         .map_err(InvokeError::from)?
         .map_err(InvokeError::from)?
-        .map_err(InvokeError::from)
+        .map_err(|failure| InvokeError::from(failure.to_contract(boot::system_language())))
 }
 
 #[tauri::command]
@@ -807,7 +809,7 @@ mod tests {
     #[cfg(debug_assertions)]
     use std::sync::Mutex;
 
-    use petalfall_release::data_format::{STAMP_FILE, stamp_contents};
+    use petalfall_release::data_format::{STAMP_FILE, StampProblem, stamp_contents};
 
     use super::*;
     use crate::contract::{DataBlock, DataProblem};
@@ -830,9 +832,8 @@ mod tests {
         Initiation::UpdateWithSwitch,
     ];
 
-    /// 缺 `data_format` 的记号读不懂，原因是固定的一句话。
+    /// 缺 `data_format` 的记号读不懂。
     const NO_NUMBER: &str = r#"{"written_by":"1.0.0"}"#;
-    const NO_NUMBER_REASON: &str = "缺 data_format";
     /// 把记号抬到比安装包高的那个版本。
     const RAISED_BY: &str = "1.1.0-dev.57";
 
@@ -952,7 +953,7 @@ mod tests {
             path: stamp_path(dir),
             recorded: None,
             supported: DATA_FORMAT,
-            reason: Some(NO_NUMBER_REASON.to_owned()),
+            reason: Some(StampProblem::NoNumber),
             written_by: None,
             written_by_channel: None,
         }
@@ -2897,7 +2898,7 @@ mod tests {
 
         fn unreadable_block() -> install_policy::DataBlock {
             install_policy::DataBlock::Unreadable {
-                reason: petalfall_release::data_format::StampProblem::NoNumber,
+                reason: StampProblem::NoNumber,
             }
         }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { APP_LICENSE, APP_NAME, APP_NAME_EN, APP_NAME_ZH_TW, ASSET_LICENSE, COPYRIGHT_HOLDER, FIRST_RELEASE_YEAR } from "../lib/app-info";
-import type { Channel, DataBlock } from "./contract";
-import { COPY, dataWriter, formatBytes, modeTitle, pickLang, type SetupCopy } from "./copy";
+import type { Channel, DataBlock, StampProblem } from "./contract";
+import { COPY, dataWriter, formatBytes, modeTitle, pickLang, stampProblemText, type SetupCopy } from "./copy";
 
 /** 把文案表里的全部字符串展开：函数代入样例参数后取结果，跨通道的说明最多要四个参数。 */
 function strings(node: unknown): string[] {
@@ -310,6 +310,27 @@ describe("dataWriter", () => {
 
   it("给了版本却没给通道时抛错，不猜通道", () => {
     expect(() => dataWriter(block("1.1.0-dev.61", null))).toThrow("没给它的通道");
+  });
+});
+
+// 同一句在后端的对话框里也有一份（petalfall-release 的 StampProblem::text），两边逐字相同
+describe("stampProblemText", () => {
+  it.each<[StampProblem, string, string, string]>([
+    [{ kind: "read_failed", error: "os error 5" }, "读文件出错：os error 5", "the file couldn't be read: os error 5", "讀取檔案時發生錯誤：os error 5"],
+    [{ kind: "not_json", error: "EOF" }, "不是 JSON：EOF", "not valid JSON: EOF", "不是 JSON：EOF"],
+    [{ kind: "not_object", found: "array" }, "不是 JSON 对象，而是数组", "found an array instead of a JSON object", "不是 JSON 物件，而是陣列"],
+    [{ kind: "no_number" }, "缺 data_format", "data_format is missing", "缺少 data_format"],
+    [{ kind: "not_integer", found: "null" }, "data_format 是null，不是整数", "data_format is null, not an integer", "data_format 是 null，不是整數"],
+    [
+      { kind: "out_of_range", found: "0" },
+      "data_format 不是 1 到 4294967295 之间的整数：0",
+      "data_format isn't an integer from 1 to 4294967295: 0",
+      "data_format 不是 1 到 4294967295 之間的整數：0",
+    ],
+  ])("%o", (problem, simplified, english, traditional) => {
+    expect(stampProblemText(COPY.zh, problem)).toBe(simplified);
+    expect(stampProblemText(COPY.en, problem)).toBe(english);
+    expect(stampProblemText(COPY["zh-TW"], problem)).toBe(traditional);
   });
 });
 

@@ -47,6 +47,9 @@ use crate::pack_signed::SignedSyncError;
 use crate::pack_signed::classify::{FileSource, check_signed_manifest};
 use crate::pack_signed::link::subscription_link;
 use crate::pack_signed::publish_curseforge::CurseForgeCandidate;
+use crate::pack_signed::publish_notes::{
+    GuideFacts, guide_file_name, link_file_name, upload_guide,
+};
 use crate::pack_signed::publisher_store::{
     INSTANCE_PUBLISH_SCHEMA, InstancePublish, PublishOptions, PublisherState, lock_publisher,
     read_instance_publish, read_publisher, read_signer_secret, write_instance_publish,
@@ -583,15 +586,31 @@ impl Petalfall {
         );
 
         let link = subscription_link(&validated.manifest_url, &signer_key);
-        let guide = render_upload_guide(&manifest, &link, new_files, files_base.as_ref());
+        let lang = self.ui_language();
+        let guide = upload_guide(
+            lang,
+            GuideFacts {
+                name: &manifest.pack.name,
+                id: &manifest.pack.id,
+                epoch: manifest.release.stamp.epoch,
+                serial: manifest.release.stamp.serial,
+                version: manifest.release.version.as_deref(),
+                link: &link,
+                new_files,
+                files_base: files_base.as_ref(),
+            },
+        );
+        let notes = [
+            (link_file_name(lang), format!("{link}\n")),
+            (guide_file_name(lang), guide),
+        ];
 
         self.write_publish_directory(
             destination,
             &owner_blobs,
             &manifest_bytes,
             &signature_text,
-            &link,
-            &guide,
+            &notes,
             events,
         )
         .await?;
@@ -1020,15 +1039,14 @@ impl Petalfall {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// `notes` 是给服主看的文本，逐份写在清单旁边：文件名与内容。
     async fn write_publish_directory(
         &self,
         destination: &Path,
         owner_blobs: &[OwnerBlob],
         manifest_bytes: &[u8],
         signature_text: &str,
-        link: &str,
-        guide: &str,
+        notes: &[(&str, String)],
         events: Option<&EventSink>,
     ) -> Result<()> {
         // 写盘前再次复核目标路径（消除哈希与签名期间的窗口期，并拒绝符号链接）。
@@ -1124,13 +1142,9 @@ impl Petalfall {
             signature_text.as_bytes(),
         )
         .await?;
-        petalfall_base::fs::atomic_write(
-            destination.join("订阅链接.txt"),
-            format!("{link}\n").as_bytes(),
-        )
-        .await?;
-        petalfall_base::fs::atomic_write(destination.join("上传说明.txt"), guide.as_bytes())
-            .await?;
+        for (name, text) in notes {
+            petalfall_base::fs::atomic_write(destination.join(name), text.as_bytes()).await?;
+        }
         Ok(())
     }
 }
@@ -1842,49 +1856,6 @@ async fn sign_manifest_bytes(
     })
 }
 
-fn render_upload_guide(
-    manifest: &SyncManifest,
-    link: &str,
-    new_files: u64,
-    files_base: Option<&Url>,
-) -> String {
-    let version_line = match manifest.release.version.as_deref() {
-        Some(v) => format!("版本：{v}\n"),
-        None => String::new(),
-    };
-    let files_step = if new_files > 0 {
-        let base_hint = files_base
-            .map(|u| format!("（对应地址：{u}）"))
-            .unwrap_or_default();
-        format!(
-            "1. 先将本目录中的 files/ 文件夹完整上传至自托管文件空间{base_hint}。\n   \
-             本次共有 {new_files} 个新增自托管文件；已存在的同名哈希文件可直接跳过，请保留旧版本文件以免影响尚未更新的玩家。\n"
-        )
-    } else {
-        "1. 本次没有新增的自托管文件，无需上传 files/。\n".to_owned()
-    };
-
-    format!(
-        "整合包：{name}（{id}）\n\
-         纪元 / 序号：{epoch} / {serial}\n\
-         {version_line}\
-         \n\
-         上传顺序（请严格按顺序操作）：\n\
-         {files_step}\
-         2. 确认所有文件均可正常访问后，最后上传 manifest.json 与 manifest.json.minisig，覆盖旧版清单与签名。\n\
-         3. 将下方订阅链接（同时保存在「订阅链接.txt」中）发给玩家。玩家在落樱「实例库」页点击「订阅整合包」并粘贴链接，或将链接拖入落樱窗口，即可订阅：\n\
-            {link}\n\
-         \n\
-         密钥与备份提醒：\n\
-         - 请妥善保管签名口令与 .petalfall-keys 备份文件；遗忘口令等同于丢失私钥。\n\
-         - 若主私钥与备份文件同时丢失，只能重新生成密钥并请玩家用新链接重新订阅。\n",
-        name = manifest.pack.name,
-        id = manifest.pack.id,
-        epoch = manifest.release.stamp.epoch,
-        serial = manifest.release.stamp.serial,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
@@ -1896,7 +1867,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::config::PetalfallConfig;
+    use crate::config::{PetalfallConfig, UiLanguage};
     use crate::export::ExportBlock;
     use crate::pack_signed::link::parse_subscription_link;
     use crate::pack_signed::publisher_store::{
@@ -3416,6 +3387,54 @@ mod tests {
             fx.server.received_requests().await.unwrap().is_empty(),
             "全部自己托管时不该向任何平台发请求"
         );
+    }
+
+    /// 订阅链接与上传说明按发布那一刻的界面语言写，文件名也是；正文的逐句断言在 `publish_notes`。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn notes_follow_the_interface_language() {
+        let mut fx = setup_fixture().await;
+        fx.write("mods/own.jar", b"owner-hosted-jar-bytes");
+        let mut options = mods_and_shaders_options();
+        options.self_host_all = true;
+
+        for (lang, link_file, guide_file, first_line) in [
+            (
+                UiLanguage::EnUs,
+                "Subscription link.txt",
+                "Upload instructions.txt",
+                "Modpack: 莲华生存 (lotus-pack)",
+            ),
+            (
+                UiLanguage::ZhTw,
+                "訂閱連結.txt",
+                "上傳說明.txt",
+                "整合包：莲华生存（lotus-pack）",
+            ),
+        ] {
+            fx.petalfall.set_language(lang);
+            let dest = fx.root.join(link_file);
+            let outcome = fx
+                .petalfall
+                .publish_pack(ID, &options, PASSPHRASE, &dest, None)
+                .await
+                .unwrap();
+
+            let mut texts: Vec<String> = std::fs::read_dir(&dest)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| name.ends_with(".txt"))
+                .collect();
+            texts.sort();
+            let mut expected = vec![link_file.to_owned(), guide_file.to_owned()];
+            expected.sort();
+            assert_eq!(texts, expected);
+            assert_eq!(
+                std::fs::read_to_string(dest.join(link_file)).unwrap(),
+                format!("{}\n", outcome.link)
+            );
+            let guide = std::fs::read_to_string(dest.join(guide_file)).unwrap();
+            assert_eq!(guide.lines().next(), Some(first_line));
+        }
     }
 
     /// HTTPS 清单配 http 基址：订阅端只按清单协议放行 http，这样发出去玩家下不了自托管文件，发布时就拒掉。

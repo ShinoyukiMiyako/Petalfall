@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import type { Channel, Probe } from "../contract";
-import { dataWriter, type SetupCopy } from "../copy";
+import { dataWriter, stampProblemText, type SetupCopy } from "../copy";
 import { Frame } from "../Frame";
 import { installedCase } from "../model";
 import { PathRow } from "../PathRow";
@@ -107,7 +107,7 @@ export function Installed({ copy, probe, busy, opening, onUpdate, onSwitch, onRe
         const { block, closedForUpdate } = situation;
         if (block.problem === "unreadable") {
           if (block.reason === null) throw new Error("数据格式记录读不懂，拦截详情却没给原因");
-          return { title: text.dataUnreadable.title, lead: reopen(text.dataUnreadable.lead(block.path, block.reason), closedForUpdate), selectable: true, footer: open("primary") };
+          return { title: text.dataUnreadable.title, lead: reopen(text.dataUnreadable.lead(block.path, stampProblemText(copy, block.reason)), closedForUpdate), selectable: true, footer: open("primary") };
         }
         const writer = dataWriter(block);
         const lead = writer === null ? text.dataTooNew.unnamed(payload) : text.dataTooNew.named(name(writer.channel), writer.version, payload);

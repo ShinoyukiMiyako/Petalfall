@@ -352,7 +352,7 @@ describe("提示按优先级只显示一条", () => {
 describe("被数据关拦下", () => {
   const PATH = `${DIR}\\data-format.json`;
   const tooNew = (writtenBy: string | null, writtenByChannel: Channel | null): DataBlock => ({ problem: "too_new", path: PATH, recorded: 3, supported: 2, reason: null, writtenBy, writtenByChannel });
-  const UNREADABLE: DataBlock = { problem: "unreadable", path: PATH, recorded: null, supported: 2, reason: "缺 data_format", writtenBy: null, writtenByChannel: null };
+  const UNREADABLE: DataBlock = { problem: "unreadable", path: PATH, recorded: null, supported: 2, reason: { kind: "no_number" }, writtenBy: null, writtenByChannel: null };
   // 同时有旧数据、有别的文件：拦下时这些提示都让位
   const blocked = (dataBlock: DataBlock): DirCheck => okCheck({ issue: "data_incompatible", dataBlock, hasConfig: true, notEmpty: true, appended: true });
 

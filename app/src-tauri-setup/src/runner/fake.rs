@@ -319,6 +319,7 @@ mod tests {
 
     use super::*;
     use crate::contract::{FailureCode, InstallMode, Phase};
+    use crate::failure::Detail;
     use crate::journal::Recovery;
     use crate::overlay::test_support::random_bytes;
     use crate::runner::Target;
@@ -431,7 +432,7 @@ mod tests {
             .unwrap_err();
 
         assert_eq!(failure.code, FailureCode::PayloadExit);
-        assert_eq!(failure.detail, "2");
+        assert_eq!(failure.detail, Detail::Exit(2));
         assert!(!sandbox.path().join("instdir").exists());
     }
 
@@ -449,7 +450,7 @@ mod tests {
 
         assert_eq!(failure.code, FailureCode::VerifyFailed);
         assert_eq!(
-            failure.detail,
+            failure.detail.to_string(),
             format!("Petalfall.exe 长度 {}，应为 {}", EXE_LEN - 1, EXE_LEN)
         );
     }

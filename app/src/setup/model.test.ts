@@ -68,7 +68,7 @@ const switchProbe = (extra: Partial<Probe> = {}): Probe => probeOf(existingOf("s
 const fasterProbe = (extra: Partial<Probe> = {}): Probe => probeOf(existingOf("upgrade", "beta"), { payloadChannel: "dev", handoff: true, ...extra });
 
 const TOO_NEW: DataBlock = { problem: "too_new", path: String.raw`E:\app\data-format.json`, recorded: 2, supported: 1, reason: null, writtenBy: "1.1.0-dev.61", writtenByChannel: "dev" };
-const UNREADABLE: DataBlock = { problem: "unreadable", path: String.raw`E:\app\data-format.json`, recorded: null, supported: 1, reason: "缺 data_format", writtenBy: null, writtenByChannel: null };
+const UNREADABLE: DataBlock = { problem: "unreadable", path: String.raw`E:\app\data-format.json`, recorded: null, supported: 1, reason: { kind: "no_number" }, writtenBy: null, writtenByChannel: null };
 /** 数据关拦下时后端给的：允许的模式为空、不无人值守、不写交接记录。 */
 const blockedBy = (block: DataBlock): Partial<Probe> => ({ dataBlock: block, allowedModes: [], unattended: null, handoff: false });
 

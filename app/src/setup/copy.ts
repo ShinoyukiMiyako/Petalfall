@@ -1,7 +1,7 @@
 // 引导程序的全部界面文案：形状、按语言收齐的三张表，与挑句子的逻辑。启动器的文案表带着状态层的依赖进不来，这里单独一份。
 // 语言跟随系统，不提供切换。三张表都标注 SetupCopy，缺键由 tsc 报错。
 
-import type { Channel, DataBlock, DirIssue, FailureCode, InstallMode, NewerReason, Phase } from "./contract";
+import type { Channel, DataBlock, DirIssue, FailureCode, InstallMode, JsonKind, NewerReason, Phase, StampProblem } from "./contract";
 import { SETUP_COPY as enUS } from "./copy.en-US";
 import { SETUP_COPY as zhCN } from "./copy.zh-CN";
 import { SETUP_COPY as zhTW } from "./copy.zh-TW";
@@ -57,6 +57,16 @@ export type NewerLeads = { readonly [R in NewerReason]: R extends "faster_channe
  * 由 modeTitle 按这次是不是换通道来挑。
  */
 export type ModeTitles = { readonly [M in InstallMode]: M extends "switch" ? (channel: string, version: string) => string : (version: string) => string };
+
+/** 数据格式记录读不懂的原因，不带句号；found 填 JSON 值的种类在这种语言里的说法。 */
+export interface StampProblemPhrases {
+  read_failed(error: string): string;
+  not_json(error: string): string;
+  not_object(found: string): string;
+  no_number: string;
+  not_integer(found: string): string;
+  out_of_range(found: string): string;
+}
 
 export interface SetupCopy {
   /** 通道名另放一份，不用启动器的那张表：那张只有中文，还被 Mod 的版本档标签引用着。 */
@@ -170,6 +180,9 @@ export interface SetupCopy {
     dataUnreadable: {
       title: string;
       lead(path: string, reason: string): string;
+      /** 填进 lead 的原因，由 stampProblemText 按种类挑。 */
+      reason: StampProblemPhrases;
+      jsonKind: Readonly<Record<JsonKind, string>>;
     };
     /** 更新模式下停在什么都装不了的那几页时，在说明末尾补一句：落樱是为这次更新关掉的，可以从这里重新打开。 */
     closedForUpdate(lead: string): string;
@@ -227,6 +240,23 @@ export function dataWriter(block: DataBlock): { channel: Channel; version: strin
   if (block.writtenBy === null) return null;
   if (block.writtenByChannel === null) throw new Error(`拦截详情给了用过数据的版本 ${block.writtenBy}，却没给它的通道`);
   return { channel: block.writtenByChannel, version: block.writtenBy };
+}
+
+/** 数据格式记录读不懂的原因写成一句，填进已安装页的 dataUnreadable.lead。 */
+export function stampProblemText(copy: SetupCopy, problem: StampProblem): string {
+  const { reason, jsonKind } = copy.installed.dataUnreadable;
+  switch (problem.kind) {
+    case "read_failed":
+    case "not_json":
+      return reason[problem.kind](problem.error);
+    case "not_object":
+    case "not_integer":
+      return reason[problem.kind](jsonKind[problem.found]);
+    case "no_number":
+      return reason.no_number;
+    case "out_of_range":
+      return reason.out_of_range(problem.found);
+  }
 }
 
 export const COPY: Readonly<Record<Lang, SetupCopy>> = { zh: zhCN, "zh-TW": zhTW, en: enUS };

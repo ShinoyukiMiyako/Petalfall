@@ -230,7 +230,7 @@ export const PUBLISH_COPY = {
     destinationLabel: "Output folder",
     destinationPlaceholder: "Choose or enter the path of an empty folder",
     destinationHint:
-      "The folder must be empty or not exist yet. Publishing writes manifest.json, manifest.json.minisig, any new self-hosted files, and text files with the subscription link and upload instructions.",
+      "The folder must be empty or not exist yet. Publishing writes manifest.json, manifest.json.minisig, any new self-hosted files, “Subscription link.txt” and “Upload instructions.txt”.",
     chooseFolder: "Choose folder",
     pickFolderTitle: "Choose output folder for the modpack",
     signPassphraseLabel: "Signing passphrase",
@@ -262,7 +262,7 @@ export const PUBLISH_COPY = {
     uploadOrderTitle: "Upload order",
     uploadStep1: "Upload the files/ folder from the output folder to your self-hosted file storage first. Files already there can be skipped; files from old and new versions can sit side by side.",
     uploadStep2: "Once you've confirmed that all the files can be accessed, upload manifest.json and manifest.json.minisig.",
-    uploadStep3: "Send the subscription link above to your players. The output folder also has a text file with the full instructions.",
+    uploadStep3: "Send the subscription link above to your players. The full instructions are also saved in “Upload instructions.txt” in the output folder.",
   },
 
   validation: {
