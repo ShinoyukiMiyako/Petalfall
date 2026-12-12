@@ -124,6 +124,7 @@ FunctionEnd
 ; 模板的删除数据复选框只清 WebView2 档案和注册表，账户凭据和配置都留在原地。
 ; 便携模式下数据根就是安装目录，这里面可能有用户自己的东西，所以只按名删启动器写的文件和目录，
 ; 绝不递归删根目录。游戏目录 .minecraft 不在名单里，用户的存档和模组留着。
+; sync-publisher 也不在名单里：里面是服主发布整合包用的签名私钥，没留备份的服主删掉它，玩家都要换新链接重新订阅。
 ; config.json 和 data-format.json 都没有，说明这里不是落樱的数据根，同名的 logs、cache 不是我们的，一个都不碰。
 ; 没走完首次向导就关掉时根下只有 data-format.json；只认 config.json 的话它会留下，以后装进这里的旧版本见了它就拒绝打开。
 !macro PETALFALL_DELETE_DATA ROOT
@@ -153,6 +154,10 @@ FunctionEnd
     RMDir /r "${ROOT}\moves"
     ; 同时有几局时多出来的接回记录，读不懂改名留下的也在里面
     RMDir /r "${ROOT}\running-games"
+    ; 插件登记表、插件包与插件的全局数据，读不懂改名留下的登记表也在里面
+    RMDir /r "${ROOT}\plugins"
+    ; 维护者吊销列表的缓存
+    RMDir /r "${ROOT}\revocations"
     Delete "${ROOT}\data-format.json"
     RMDir "${ROOT}"
   ${EndIf}
