@@ -57,7 +57,7 @@ export const CREATE_COPY = {
     hint: "建立後可隨時在實例詳細資訊中重新命名",
     ideasLabel: "建議名稱",
     ideas: ["週末生存", "建築創造", "和朋友連線", "模組嚐鮮", "空島挑戰"],
-    roadmap: "接下來依序選擇遊戲版本、載入器與封面。可隨時從左側跳回已完成的步驟。",
+    roadmap: "接下來選擇遊戲版本、載入器與封面。可隨時從左側跳回已完成的步驟。",
   },
 
   version: {
@@ -82,7 +82,7 @@ export const CREATE_COPY = {
 
   loader: {
     title: "選擇載入器",
-    body: (mcVersion, count) => `${mcVersion} 有 ${count} 種可選。如需安裝模組，請選擇載入器。如只遊玩原版，請選擇「原版」。`,
+    body: (mcVersion, count) => `${mcVersion} 有 ${count} 種可選。安裝模組請選擇載入器，只玩原版請選擇「原版」。`,
     listLabel: "載入器",
     missing: (mcVersion, loaders) => joinMixed(`${mcVersion} 尚無`, listLoaders(loaders), "可用。如需使用，請更換遊戲版本。"),
     unavailable: (loader, message) => joinMixed("暫時無法取得", LOADER_NAME[loader], `的版本資訊：${message}`),
