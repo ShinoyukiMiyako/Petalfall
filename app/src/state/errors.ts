@@ -161,8 +161,12 @@ export function itemFailureReason(record: { code: string; message: string; detai
   return causes.length === 0 ? record.message : causes.join("：");
 }
 
-/** 任务失败记录用的 { code, message }：前端自身的 Error 没有错误码，记为 unknown。 */
+/**
+ * 任务失败记录用的 { code, message }：前端自身的 Error 没有错误码，记为 unknown。记录不带 detail，所以简体中文以外的界面
+ * 在这里就按 errorText 写好正文：留到显示时再译，只剩错误码，说不出是哪个文件、哪个地址。
+ */
 export function errorRecord(error: unknown): { code: string; message: string } {
+  if (isIpcError(error) && activeLanguage() !== "zh-CN") return { code: error.code, message: errorText(error) };
   if (isIpcError(error)) {
     const inUse = inUseReason(error);
     if (inUse !== null) return { code: error.code, message: inUse };

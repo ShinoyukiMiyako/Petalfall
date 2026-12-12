@@ -37,6 +37,8 @@ import {
 import { MODPACK_SYNC_COPY } from "../copy/modpack-sync";
 import { AUTO_FOLLOW_COPY, PACK_GATE_COPY } from "../copy/pack-follow";
 import { PLUGIN_COPY } from "../copy/plugins";
+import { SIGNED_NOTICE_COPY } from "../copy/signed-notices";
+import { STATE_ERROR_COPY } from "../copy/state-errors";
 import { formatDate } from "../domain/format";
 import {
   accountFromDto,
@@ -112,7 +114,7 @@ import { completeFirstRun, isFirstRun, listPinnedServers, setPinnedServerInstanc
 import * as tasksIpc from "../ipc/tasks";
 import type { CoreEvent } from "../ipc/tasks";
 import { forgetBisectOutcome } from "./crash-bisect";
-import { describeError, errorRecord, gameDirDataRejectionOf, itemFailureReason } from "./errors";
+import { describeError, errorRecord, errorRecordText, errorText, gameDirDataRejectionOf, itemFailureReason } from "./errors";
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type LoginState } from "./login";
 import { network as appNetwork, type NetworkMonitor } from "./online";
 import { askPackGate, cancelPackGateFor, renamePackGatePrompt, requestAutoFollow } from "./pack-gate";
@@ -2222,8 +2224,8 @@ export class LauncherStore {
 
   /** Mod 文件操作的锁：运行中（含加载中）JVM 占着文件，安装中任务在写目录。界面已禁用入口，这里是第二道防线。 */
   private assertModsEditable(instanceId: string): void {
-    if (this.sessionActiveFor(instanceId)) throw new Error(`「${instanceId}」的游戏正在运行，Mod 文件被占用`);
-    if (this.instance(instanceId).status === "installing") throw new Error(`「${instanceId}」正在补全文件`);
+    if (this.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.modsInUse(instanceId));
+    if (this.instance(instanceId).status === "installing") throw new Error(STATE_ERROR_COPY.completingFiles(instanceId));
   }
 
   // ---------------------------------------------------------------- 事件
@@ -2370,9 +2372,9 @@ export class LauncherStore {
     if (first === undefined) return;
     for (const failure of event.failed) console.error(`「${event.instance_id}」的存档 ${failure.world} 自动备份没有完成`, failure.error);
     const raw = event.failed
-      .map((f) => `${f.world}：${f.error.message}${f.error.detail === undefined ? "" : `\n${JSON.stringify(f.error.detail)}`}`)
+      .map((f) => `${STATE_ERROR_COPY.autoBackupRaw(f.world, f.error.message)}${f.error.detail === undefined ? "" : `\n${JSON.stringify(f.error.detail)}`}`)
       .join("\n");
-    const copy = TOAST_COPY.autoBackupFailed(event.instance_id, first.error.message);
+    const copy = TOAST_COPY.autoBackupFailed(event.instance_id, errorRecordText(first.error));
     this.pushToast("error", copy.title, copy.body, { label: TOAST_COPY.copyErrorAction, run: () => navigator.clipboard.writeText(raw), errorTitle: TOAST_COPY.copyFailed });
   }
 
@@ -2468,7 +2470,7 @@ export class LauncherStore {
         return s === null || !isSessionActive(s);
       },
       STOP_TIMEOUT_MS,
-      () => new Error(`${STOP_TIMEOUT_MS / 1000} 秒内游戏进程没有结束`),
+      () => new Error(STATE_ERROR_COPY.stopTimeout(STOP_TIMEOUT_MS / 1000)),
     );
   }
 
@@ -2545,7 +2547,7 @@ export class LauncherStore {
       this.subscribe,
       () => !this.raw.tasks.some((t) => ids.has(t.id) && isActiveTask(t)),
       STOP_TIMEOUT_MS,
-      () => new Error(`「${instanceId}」的 ${pending.length} 个任务没能及时取消`),
+      () => new Error(STATE_ERROR_COPY.cancelTimeout(instanceId, pending.length)),
     );
   }
 
@@ -3440,7 +3442,7 @@ export class LauncherStore {
     }
     const version = packVersion(outcome.version.version_number);
     const copy = meta.op === "update" ? TASK_TOAST.modpackUpdated(id, version) : TASK_TOAST.modpackRolledBack(id, version);
-    const body = outcome.unlinked.length === 0 ? copy.body : `${copy.body}；${MODPACK_SYNC_COPY.unlinkedToast(outcome.unlinked.length)}`;
+    const body = outcome.unlinked.length === 0 ? copy.body : TASK_TOAST.modpackBodyWithUnlinked(copy.body, MODPACK_SYNC_COPY.unlinkedToast(outcome.unlinked.length));
     const action: ToastAction | undefined = elsewhere === null ? { label: TASK_TOAST.viewAction, to: { page: "instance", id, tab: "overview", open: "modpack-history" } } : undefined;
     this.pushToast("success", copy.title, body, action);
   }
@@ -3745,14 +3747,14 @@ export class LauncherStore {
   private async enqueueGateRollback(id: string, renameMark: number, launchAfter: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean }): Promise<void> {
     const beforeId = this.renamedSince(id, renameMark);
     this.instance(beforeId);
-    if (this.sessionActiveFor(beforeId)) throw new Error(`「${beforeId}」的游戏正在运行，先结束游戏`);
+    if (this.sessionActiveFor(beforeId)) throw new Error(STATE_ERROR_COPY.gameRunning(beforeId));
     const syncStatus = await modpackSyncIpc.modpackSyncStatus(beforeId);
     if (this.disposed) return;
     const curId = this.renamedSince(id, renameMark);
     const inst = this.instance(curId);
-    if (this.sessionActiveFor(curId)) throw new Error(`「${curId}」的游戏正在运行，先结束游戏`);
+    if (this.sessionActiveFor(curId)) throw new Error(STATE_ERROR_COPY.gameRunning(curId));
     const target = syncStatus.rollback_target;
-    if (target === null) throw new Error(`实例 ${curId} 没有可回退的整合包备份`);
+    if (target === null) throw new Error(STATE_ERROR_COPY.noModpackBackup(curId));
     const packName = inst.modpack?.name ?? inst.name;
     const title = TASK_TEXT.modpackRollbackTitle(thirdPartyPlain(packName, "project_name"));
     const detail = TASK_TEXT.modpackUpdateDetail(packVersion(inst.modpack?.version ?? null), packVersion(target.version.version_number), curId);
@@ -3764,31 +3766,31 @@ export class LauncherStore {
     if (notices === undefined || notices.length === 0) return;
     for (const notice of notices) {
       switch (notice.kind) {
-        case "unreachable":
-          this.pushToast(
-            "warning",
-            "无法连接整合包服务器",
-            notice.serial !== null ? `已按已同步的第 ${notice.serial} 版启动` : "已按当前版本启动",
-          );
+        case "unreachable": {
+          const copy = SIGNED_NOTICE_COPY.unreachable(notice.serial);
+          this.pushToast("warning", copy.title, copy.body);
           break;
+        }
         case "expired":
-          this.pushToast("warning", "整合包清单已过期", "服主很久未重新签发，本次按当前版本启动");
+          this.pushToast("warning", SIGNED_NOTICE_COPY.expired.title, SIGNED_NOTICE_COPY.expired.body);
           break;
         case "retired":
           invalidateResources(signedStatusKey(id));
-          this.pushToast("info", "此整合包已停服", "已停止同步更新，本次按当前版本启动");
+          this.pushToast("info", SIGNED_NOTICE_COPY.retired.title, SIGNED_NOTICE_COPY.retired.body);
           break;
         case "moved":
           invalidateResources(signedStatusKey(id));
-          this.pushToast("info", "整合包已迁址", "请确认新地址后再同步更新，本次按当前版本启动");
+          this.pushToast("info", SIGNED_NOTICE_COPY.moved.title, SIGNED_NOTICE_COPY.moved.body);
           break;
-        case "signer_rotated":
+        case "signer_rotated": {
           invalidateResources(signedStatusKey(id));
-          this.pushToast("info", "整合包签名者已更换", `新签名者指纹：${notice.signer.fingerprint}`);
+          const copy = SIGNED_NOTICE_COPY.signerRotated(notice.signer.fingerprint);
+          this.pushToast("info", copy.title, copy.body);
           break;
+        }
         case "new_groups":
           invalidateResources(signedStatusKey(id));
-          this.pushToast("info", "整合包新增可选组", "可在整合包卡中调整选中的可选组");
+          this.pushToast("info", SIGNED_NOTICE_COPY.newGroups.title, SIGNED_NOTICE_COPY.newGroups.body);
           break;
       }
     }
@@ -3898,7 +3900,7 @@ export class LauncherStore {
               invalidateResources(modpackSyncStatusKey(afterDetachId));
               this.set((raw) => ({ packEntryHints: omitRecordKey(raw.packEntryHints, afterDetachId) }));
               await this.fetchInstances();
-              this.pushToast("success", "已取消订阅", "已停用整合包管理的 Mod，现有文件已保留");
+              this.pushToast("success", SIGNED_NOTICE_COPY.unsubscribed.title, SIGNED_NOTICE_COPY.unsubscribed.body);
               return;
             }
             const outcome = await packGateIpc.detachModpack(curId);
@@ -4410,7 +4412,7 @@ export class LauncherStore {
         return task.id;
       },
       async moveInstance(id, source, target, targetName) {
-        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         const title = TASK_TEXT.moveTitle(id);
         const spec = { command: MOVE_TASK_COMMAND, args: { id, source, target } };
         const task = store.enqueue({ kind: "instance_move", title, detail: TASK_TEXT.moveDetail(targetName, target), instanceId: id, spec }, { type: "move", instanceId: id }, title);
@@ -4424,7 +4426,7 @@ export class LauncherStore {
         return task.id;
       },
       async cloneInstance(id, newName) {
-        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         const task = store.enqueueClone(id, newName);
         if (task.fresh) {
           const copy = TASK_TOAST.cloneStarted(id);
@@ -4435,7 +4437,7 @@ export class LauncherStore {
       async upgradeInstance(plan) {
         const target = plan.cloneAs === null ? plan.id : plan.cloneAs;
         // 就地升级与复制都与运行中的游戏互斥
-        if (store.sessionActiveFor(plan.id)) throw new Error(`「${plan.id}」的游戏正在运行，先结束游戏`);
+        if (store.sessionActiveFor(plan.id)) throw new Error(STATE_ERROR_COPY.gameRunning(plan.id));
         // 在副本上升级：复制排在前面，升级挂在副本名上，等复制做完才开工（见 tasks 的 excludes）；原实例的存档就是备份
         if (plan.cloneAs !== null) store.enqueueClone(plan.id, plan.cloneAs);
         const title = TASK_TEXT.upgradeTitle(target);
@@ -4459,7 +4461,7 @@ export class LauncherStore {
         return task.id;
       },
       async revertUpgrade(id) {
-        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         const outcome = await revertInstanceUpgrade(id).catch((error: unknown) => {
           // 回滚停在中途时可能已退回了一部分，按盘上重读
           store.upgradeChanged(id);
@@ -4475,7 +4477,7 @@ export class LauncherStore {
         return instancesIpc.previewInstanceDeletion(id);
       },
       async deleteInstance(id, worldCount) {
-        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         store.cancelPackCheck(id);
         cancelPackGateFor(id);
         store.packGatePending.delete(id);
@@ -4562,12 +4564,12 @@ export class LauncherStore {
         return saved;
       },
       async repairInstance(id, opts = {}) {
-        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         store.enqueueRepair(id, opts.launchAfter === true, [], opts.reinstallLoader === true);
       },
       async updateModpack(spec) {
         const id = spec.instanceId;
-        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         const pack = thirdPartyPlain(spec.packName, "project_name");
         const title = TASK_TEXT.modpackUpdateTitle(pack);
         const args = { id, versionId: spec.target.versionId, planDigest: spec.planDigest, confirmed: [...spec.confirmed], choices: spec.choices };
@@ -4576,7 +4578,7 @@ export class LauncherStore {
       },
       async rollbackModpack(spec) {
         const id = spec.instanceId;
-        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         const title = TASK_TEXT.modpackRollbackTitle(thirdPartyPlain(spec.packName, "project_name"));
         const args = { id, backupId: spec.backupId, allowUnlisted: spec.allowUnlisted };
         const detail = TASK_TEXT.modpackUpdateDetail(packVersion(spec.fromVersion), packVersion(spec.toVersion), id);
@@ -4584,7 +4586,7 @@ export class LauncherStore {
       },
       async finishModpackUpdate(spec) {
         const id = spec.instanceId;
-        if (store.sessionActiveFor(id)) throw new Error(`「${id}」的游戏正在运行，先结束游戏`);
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         const pack = thirdPartyPlain(spec.packName, "project_name");
         const complete = spec.mode === "complete";
         const title = complete ? TASK_TEXT.modpackResumeTitle(pack) : TASK_TEXT.modpackRevertTitle(pack);
@@ -4637,7 +4639,7 @@ export class LauncherStore {
             return { kind: "report", report };
           },
           (error: unknown): ClaimOutcome => {
-            if (isIpcError(error) && error.code === IO_ERROR_CODE) return { kind: "folder_error", message: error.message };
+            if (isIpcError(error) && error.code === IO_ERROR_CODE) return { kind: "folder_error", message: errorText(error) };
             throw error;
           },
         );
@@ -4866,7 +4868,7 @@ export class LauncherStore {
       },
       async setModUpdateHold(instanceId, fileName, name, hold) {
         // 只写卷宗、不碰 jar，所以运行中照常可用；补全在写整个目录，界面已禁用入口，这里是第二道防线
-        if (store.instance(instanceId).status === "installing") throw new Error(`「${instanceId}」正在补全文件`);
+        if (store.instance(instanceId).status === "installing") throw new Error(STATE_ERROR_COPY.completingFiles(instanceId));
         await modsIpc.setModUpdateHold(instanceId, fileName, hold);
         invalidateResources(`mods:${instanceId}`);
         invalidateResources(`mod-updates:${instanceId}`);
@@ -4951,7 +4953,7 @@ export class LauncherStore {
         // 只有一个没排上时原样抛出它的错误，错误码与联网判定照旧；几个时合成一句，逐个写明实例与原因
         if (failures.length === 1) throw failures[0].error;
         if (failures.length > 1) {
-          throw new Error(`${failures.length} 个实例无法加入下载队列：${failures.map((f) => `「${f.instanceId}」${describeError(f.error)}`).join("；")}`);
+          throw new Error(STATE_ERROR_COPY.enqueueFailed(failures.map((f) => ({ instance: f.instanceId, reason: describeError(f.error) }))));
         }
       },
       async rollback(instanceId, eventId) {
@@ -4994,18 +4996,18 @@ export class LauncherStore {
 
       // ---- 存档备份
       async backupWorld(instanceId, world, name) {
-        if (store.sessionActiveFor(instanceId)) throw new Error(`「${instanceId}」的游戏正在运行，退出后再备份`);
+        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningBackup(instanceId));
         const task = store.enqueueWorld(instanceId, world, name, "backup", { command: "backup_world", args: { id: instanceId, world } });
         if (task === null) return;
         const copy = TASK_TOAST.backupStarted(name);
         store.pushToast("info", copy.title, copy.body);
       },
       async restoreWorldBackup(instanceId, world, name, file) {
-        if (store.sessionActiveFor(instanceId)) throw new Error(`「${instanceId}」的游戏正在运行，退出后再恢复`);
+        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningRestore(instanceId));
         store.enqueueWorld(instanceId, world, name, "restore", { command: "restore_world_backup", args: { id: instanceId, world, file } });
       },
       async exportWorld(instanceId, world, name, dest) {
-        if (store.sessionActiveFor(instanceId)) throw new Error(`「${instanceId}」的游戏正在运行，退出后再导出`);
+        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningExport(instanceId));
         store.enqueueWorld(instanceId, world, name, "export", { command: "export_world", args: { id: instanceId, world, dest } });
       },
       async deleteWorldBackup(instanceId, world, file) {
