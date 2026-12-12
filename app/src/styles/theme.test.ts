@@ -34,6 +34,7 @@ const block = (blocks: Block[], selector: string) => {
 };
 
 const ROOT = ":root";
+const TRADITIONAL = ":root:lang(zh-TW)";
 const AMETHYST = ':root[data-sk-accent="amethyst"]';
 const MOSS = ':root[data-sk-accent="moss"]';
 const NIGHT = ':root[data-sk-mode="night"]';
@@ -72,8 +73,17 @@ const mapped = (prefix: string) =>
   );
 
 describe("令牌声明骨架", () => {
-  it("令牌只在 :root 系列选择器上声明，顺序为 根、强调色、夜樱、夜樱强调色、性能模式", () => {
-    expect(tokenBlocks.map((b) => b.selector)).toEqual([ROOT, AMETHYST, MOSS, NIGHT, NIGHT_AMETHYST, NIGHT_MOSS, LITE]);
+  it("令牌只在 :root 系列选择器上声明，顺序为 根、繁体字体、强调色、夜樱、夜樱强调色、性能模式", () => {
+    expect(tokenBlocks.map((b) => b.selector)).toEqual([ROOT, TRADITIONAL, AMETHYST, MOSS, NIGHT, NIGHT_AMETHYST, NIGHT_MOSS, LITE]);
+  });
+
+  it("繁体界面只换两个字体栈里的中文字体：微软雅黑换成微软正黑体，其余与根上一致", () => {
+    const traditional = (name: string) => root.get(name)?.replaceAll("Microsoft YaHei", "Microsoft JhengHei");
+    expect([...block(tokenBlocks, TRADITIONAL)]).toEqual([
+      ["--sk-font", traditional("--sk-font")],
+      ["--sk-mono", traditional("--sk-mono")],
+    ]);
+    expect(traditional("--sk-font")).toContain('"Microsoft JhengHei UI", "Microsoft JhengHei"');
   });
 
   it("性能模式块只覆盖这五个令牌，且都是根上已声明的令牌：三档阴影与强调光晕换成透明阴影，卡片底换成表面色", () => {
