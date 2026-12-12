@@ -208,8 +208,8 @@ impl DnsFallback {
                     Ok(addrs) => {
                         tracing::info!(
                             host,
-                            system = ?switch.system_addrs,
-                            public = ?addrs,
+                            system = %AddrList(&switch.system_addrs),
+                            public = %AddrList(&addrs),
                             reason = %switch.reason,
                             "系统 DNS 的结果用不了，改用公共 DNS 的地址"
                         );
@@ -218,7 +218,7 @@ impl DnsFallback {
                     Err(error) => {
                         tracing::info!(
                             host,
-                            system = ?switch.system_addrs,
+                            system = %AddrList(&switch.system_addrs),
                             reason = %switch.reason,
                             error = %error,
                             "系统 DNS 的结果用不了，公共 DNS 也没有查到，仍用系统 DNS"
@@ -267,7 +267,7 @@ impl DnsFallback {
                 (Source::System, Route::Public { .. }) if state.connected_at.is_none() => {
                     tracing::info!(
                         host = %lookup.host,
-                        system = ?lookup.addrs,
+                        system = %AddrList(&lookup.addrs),
                         "系统 DNS 的地址也有连成的，改回系统 DNS"
                     );
                     *state = HostState::default();
@@ -275,7 +275,7 @@ impl DnsFallback {
                 (Source::Public(switch), Route::Paused { .. }) => {
                     tracing::info!(
                         host = %lookup.host,
-                        public = ?lookup.addrs,
+                        public = %AddrList(&lookup.addrs),
                         "公共 DNS 的地址也有连成的，继续用公共 DNS"
                     );
                     *state = HostState::public(switch, now);
@@ -305,7 +305,7 @@ impl DnsFallback {
             Route::Public { switch, .. } if lookup.addrs.is_empty() => {
                 tracing::info!(
                     host = %lookup.host,
-                    system = ?switch.system_addrs,
+                    system = %AddrList(&switch.system_addrs),
                     reason = %reason,
                     "公共 DNS 迟迟没有应答，改回系统 DNS"
                 );
@@ -314,8 +314,8 @@ impl DnsFallback {
             Route::Public { switch, .. } => {
                 tracing::info!(
                     host = %lookup.host,
-                    public = ?lookup.addrs,
-                    system = ?switch.system_addrs,
+                    public = %AddrList(&lookup.addrs),
+                    system = %AddrList(&switch.system_addrs),
                     reason = %reason,
                     "公共 DNS 给的地址也连不上，改回系统 DNS"
                 );
@@ -392,6 +392,27 @@ impl Route {
             (self, source),
             (Route::System, Source::System) | (Route::Public { .. }, Source::Public(_))
         )
+    }
+}
+
+/// 日志里的地址列表，逐个写成 `/1.2.3.4` 或 `[2001:db8::1]`。诊断包按上下文认 IP，`[a, b]` 里末一个没有上下文，会原样留下。
+struct AddrList<'a>(&'a [IpAddr]);
+
+impl std::fmt::Display for AddrList<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0.is_empty() {
+            return f.write_str("无");
+        }
+        for (index, addr) in self.0.iter().enumerate() {
+            if index > 0 {
+                f.write_str(" ")?;
+            }
+            match addr {
+                IpAddr::V4(v4) => write!(f, "/{v4}")?,
+                IpAddr::V6(v6) => write!(f, "[{v6}]")?,
+            }
+        }
+        Ok(())
     }
 }
 
@@ -687,6 +708,18 @@ mod tests {
 
     const HOST: &str = "files.example.com";
     const LOOPBACK: &str = "127.0.0.1";
+
+    /// 诊断包的脱敏规则认得这种写法，见 `petalfall-launch` 的 `redact` 里同样写法的用例。
+    #[test]
+    fn logged_addresses_each_carry_their_own_context() {
+        let addrs =
+            ["203.0.113.7", "198.51.100.2", "2001:db8::1"].map(|ip| ip.parse::<IpAddr>().unwrap());
+        assert_eq!(
+            AddrList(&addrs).to_string(),
+            "/203.0.113.7 /198.51.100.2 [2001:db8::1]"
+        );
+        assert_eq!(AddrList(&[]).to_string(), "无");
+    }
 
     /// 换掉系统 DNS 与公共 DNS 之后的兜底，附带系统 DNS 被问过几次。
     struct Rig {

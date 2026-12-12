@@ -1220,6 +1220,21 @@ mod tests {
         }
     }
 
+    /// 改用公共 DNS 时的日志把一个主机的地址列成一串，逐个都要换掉。写法见 `petalfall-base` 的 `dns_fallback`。
+    #[test]
+    fn every_address_in_a_logged_list_is_hidden() {
+        assert_eq!(
+            run(
+                &shapes_only(),
+                "system=/203.0.113.7 /198.51.100.2 [2001:db8::1] public=/192.0.2.1",
+            ),
+            (
+                "system=/<IP> /<IP> [<IP>] public=/<IP>".to_owned(),
+                stats_of(&[(IpAddress, 4)])
+            )
+        );
+    }
+
     #[test]
     fn version_numbers_and_local_addresses_are_not_taken_for_ipv4() {
         let redactor = shapes_only();
