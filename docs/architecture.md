@@ -27,12 +27,12 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 ### 分层与依赖方向
 
-依赖只能自上而下。同层的 crate 之间可以有依赖，但不能成环。外壳与 CLI 只依赖 `petalfall-core`（另外依赖 `petalfall-base`，用来取品牌常量和定位数据目录）。版本先后、发布通道、数据格式号这些发布规则只在 `petalfall-release` 里实现一份，`petalfall-core` 把它整个转出（`petalfall_core::release`），读更新包的载荷头也经 core（`petalfall_core::data_format::package_info`），外壳不直接依赖 `petalfall-release` 与 `petalfall-setup-payload`。这两个 crate 只带不碰系统接口的依赖：打包工具在 Linux 上跑，安装引导程序（`app/src-tauri-setup`，直接依赖这两个 crate）在 Windows 上跑，与启动器用的是同一份规则。
+依赖只能自上而下。同层的 crate 之间可以有依赖，但不能成环。外壳与 CLI 只依赖 `petalfall-core`（另外依赖 `petalfall-base`，用来取品牌常量和定位数据目录）。版本先后、发布通道、数据格式号这些发布规则只在 `petalfall-release` 里实现一份，系统显示语言对应哪种界面语言也放在那里；`petalfall-core` 把它整个转出（`petalfall_core::release`），读更新包的载荷头也经 core（`petalfall_core::data_format::package_info`），外壳不直接依赖 `petalfall-release` 与 `petalfall-setup-payload`。这两个 crate 只带不碰系统接口的依赖：打包工具在 Linux 上跑，安装引导程序（`app/src-tauri-setup`，直接依赖这两个 crate）在 Windows 上跑，与启动器用的是同一份规则。
 
 | 层 | crate | 职责 | 依赖 |
 | --- | --- | --- | --- |
 | L0 | `petalfall-base` | reqwest + rustls 客户端工厂（含联网代理与公共 DNS 兜底）、官方域名到 BMCLAPI 与高校镜像站联合（MirrorZ）的镜像改写、流式 sha1 校验与原子写入（写完先 flush 再 sync，后台写失败照实报错，不把半截的临时文件改名成正式文件）、数据目录定位、指数退避重试、品牌常量、minisign 验签与公钥指纹（`sign`）、第三方文字过滤（`screen`） | 无 |
-| L0 | `petalfall-release` | 发布规则的唯一实现：版本先后（标准 semver 优先级，`order`）、版本所属的发布通道与通道快慢、数据格式号与记号文件的读法（`data_format`）、安装引导程序的判定表（`install_policy`）、换通道交接记录的格式（`handoff`）。全是不碰磁盘与系统接口的纯函数，启动器、安装引导程序与打包工具共用 | 无 |
+| L0 | `petalfall-release` | 发布规则的唯一实现：版本先后（标准 semver 优先级，`order`）、版本所属的发布通道与通道快慢、数据格式号与记号文件的读法（`data_format`）、安装引导程序的判定表（`install_policy`）、换通道交接记录的格式（`handoff`）；另有界面语言与系统语言标签的对应（`ui_language`）。全是不碰磁盘与系统接口的纯函数，启动器、安装引导程序与打包工具共用 | 无 |
 | L1 | `petalfall-setup-payload` | 首装引导程序的载荷格式：载荷头 `PFSETUP2` 的读写与定位（`locate`，`PFSETUP1` 只读），打包工具 `pack-setup` 与只读的 `inspect-setup` | release |
 | L1 | `petalfall-version` | 版本清单与版本 JSON 的模型、规则求值、`inheritsFrom` 继承合并、加载器识别；纯解析，不联网也不读写磁盘 | 无 |
 | L1 | `petalfall-auth` | 微软登录（设备码、XBL、XSTS、Minecraft 令牌）、离线账户、Yggdrasil 外置登录、DPAPI 凭据存储 | base |

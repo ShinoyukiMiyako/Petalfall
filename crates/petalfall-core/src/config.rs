@@ -22,6 +22,7 @@ use chrono::{Datelike, Local, Timelike};
 use petalfall_base::mirror::MirrorSource;
 use petalfall_instance::IsolationPolicy;
 use petalfall_java::detect::normalize_separators;
+pub use petalfall_release::ui_language::UiLanguage;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -141,46 +142,6 @@ pub enum AfterLaunch {
     Minimize,
     /// 退出启动器；有下载任务进行中时由前端降级为最小化。
     Close,
-}
-
-/// 界面语言。序列化名就是 BCP 47 语言标签，config.json 里也是这个写法。哪些语言已有译文由前端定，没有译文的语言
-/// 界面落回简体中文。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-pub enum UiLanguage {
-    /// 简体中文（默认；系统语言读不到时也用它）。
-    #[default]
-    #[serde(rename = "zh-CN")]
-    ZhCn,
-    #[serde(rename = "en-US")]
-    EnUs,
-    /// 繁体中文。
-    #[serde(rename = "zh-TW")]
-    ZhTw,
-}
-
-impl UiLanguage {
-    /// 系统显示语言（`sys_locale::get_locale` 的返回，BCP 47，也可能是下划线写法）到界面语言：主标签不是 zh 的为英文；
-    /// zh 带 Hans 的为简体，带 Hant 或地区为 TW、HK、MO 的为繁体，其余 zh 为简体；读不到（`None` 或空串）为简体。
-    /// 大小写不敏感。
-    pub fn from_system_tag(tag: Option<&str>) -> Self {
-        let tag = tag.unwrap_or_default().to_ascii_lowercase();
-        if tag.is_empty() {
-            return Self::ZhCn;
-        }
-        let subtags: Vec<&str> = tag.split(['-', '_']).collect();
-        if subtags[0] != "zh" {
-            return Self::EnUs;
-        }
-        let traditional = subtags
-            .iter()
-            .any(|subtag| matches!(*subtag, "hant" | "tw" | "hk" | "mo"));
-        // zh-Hans-HK 是香港用户选的简体：写明了文字就不看地区
-        if traditional && !subtags.contains(&"hans") {
-            Self::ZhTw
-        } else {
-            Self::ZhCn
-        }
-    }
 }
 
 /// 主页固定的一台服务器。地址就是身份：同一地址只固定一次。
@@ -923,66 +884,6 @@ mod tests {
         );
         assert_eq!(raw["prefer_dedicated_gpu"], true);
         assert_eq!(store.load().await.unwrap(), loaded);
-    }
-
-    /// 序列化名就是 config.json 里的 BCP 47 写法：区分大小写，下划线写法与裸语言码都不认。
-    #[test]
-    fn ui_language_serializes_as_language_tag() {
-        for (value, name) in [
-            (UiLanguage::ZhCn, "zh-CN"),
-            (UiLanguage::EnUs, "en-US"),
-            (UiLanguage::ZhTw, "zh-TW"),
-        ] {
-            assert_eq!(serde_json::to_value(value).unwrap(), name);
-            let parsed: UiLanguage = serde_json::from_value(serde_json::json!(name)).unwrap();
-            assert_eq!(parsed, value);
-        }
-        for bad in ["zh-cn", "zh_CN", "en", "EN-US", ""] {
-            assert!(
-                serde_json::from_value::<UiLanguage>(serde_json::json!(bad)).is_err(),
-                "{bad} 不该被认作界面语言"
-            );
-        }
-    }
-
-    /// 系统显示语言到界面语言：主标签定是不是中文，写明文字的按文字，没写的按地区。
-    #[test]
-    fn system_tag_maps_to_ui_language() {
-        let cases: [(UiLanguage, &[Option<&str>]); 3] = [
-            (
-                UiLanguage::ZhCn,
-                &[
-                    Some("zh-CN"),
-                    Some("zh-SG"),
-                    Some("zh"),
-                    Some("zh-Hans-HK"),
-                    Some("zh_CN"),
-                    None,
-                    Some(""),
-                ],
-            ),
-            (
-                UiLanguage::ZhTw,
-                &[
-                    Some("zh-TW"),
-                    Some("zh-HK"),
-                    Some("zh-MO"),
-                    Some("zh-Hant"),
-                    Some("zh-Hant-CN"),
-                    Some("ZH-tw"),
-                    Some("zh_HK"),
-                ],
-            ),
-            (
-                UiLanguage::EnUs,
-                &[Some("en-US"), Some("ja-JP"), Some("fr")],
-            ),
-        ];
-        for (language, tags) in cases {
-            for tag in tags {
-                assert_eq!(UiLanguage::from_system_tag(*tag), language, "{tag:?}");
-            }
-        }
     }
 
     /// 没选过语言时生效的语言随系统显示语言变，配置里不留这一项；选过之后不再跟随，落盘写出所选的语言。
