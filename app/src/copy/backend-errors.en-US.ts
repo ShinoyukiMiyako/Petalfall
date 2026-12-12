@@ -13,12 +13,13 @@ import { fileUnavailableText } from "./pack-source";
 /** 一句话里最多点几个名字，其余写总数。 */
 const NAMED = 3;
 
-/** 点名：“A”, “B”, “C” and 2 others。 */
+const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
+
+/** 点名：“A”, “B”, “C”, and 2 others。 */
 function listed(names: readonly string[]): string {
   const shown = names.slice(0, NAMED).map((name) => `“${name}”`);
   const rest = names.length - shown.length;
-  const parts = rest === 0 ? shown : [...shown, `${rest} ${rest === 1 ? "other" : "others"}`];
-  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  return LIST.format(rest === 0 ? shown : [...shown, `${rest} ${rest === 1 ? "other" : "others"}`]);
 }
 
 const INTERNAL = `Something went wrong in ${APP_NAME_EN}. If this keeps happening, please report it and include the error details.`;
@@ -389,8 +390,8 @@ export const BACKEND_ERROR_TEXT = {
         has_dependents: withDetail({ dependents: "names" }, ({ dependents }) => `The instance can't be upgraded: other instances depend on it: ${listed(dependents)}.`, "The instance can't be upgraded: other instances depend on it."),
         external_loader: withDetail(
           { name: "text" },
-          ({ name }) => `The instance can't be upgraded: it has ${name} installed, and only Fabric, Quilt, Forge and NeoForge are supported.`,
-          "The instance can't be upgraded: only Fabric, Quilt, Forge and NeoForge are supported.",
+          ({ name }) => `The instance can't be upgraded: it has ${name} installed, and only Fabric, Quilt, Forge, and NeoForge are supported.`,
+          "The instance can't be upgraded: only Fabric, Quilt, Forge, and NeoForge are supported.",
         ),
         current_unknown: "The instance can't be upgraded: its current game version or loader can't be read.",
         same_as_current: "The target is the same as the current version.",
@@ -492,8 +493,8 @@ export const BACKEND_ERROR_TEXT = {
       version_unknown: "This instance can't be made into a modpack because its game version couldn't be recognized.",
       loader_unsupported: withDetail(
         { loader: "text" },
-        ({ loader }) => `The modpack format doesn't support ${loader}. Only Fabric, Quilt, Forge and NeoForge are supported.`,
-        "The modpack format only supports Fabric, Quilt, Forge and NeoForge.",
+        ({ loader }) => `The modpack format doesn't support ${loader}. Only Fabric, Quilt, Forge, and NeoForge are supported.`,
+        "The modpack format only supports Fabric, Quilt, Forge, and NeoForge.",
       ),
       loader_version_unknown: "This instance can't be made into a modpack because its loader version couldn't be recognized.",
       multiple_loaders: "This instance has more than one loader installed, but a modpack can only include one.",
@@ -524,7 +525,7 @@ export const BACKEND_ERROR_TEXT = {
     ({ path }) => `${path} is a directory junction or symbolic link. The in-place update was stopped, and no files were changed.`,
     "The instance contains a directory junction or symbolic link. The in-place update was stopped, and no files were changed.",
   ),
-  modpack_sync_protected_path: "The modpack tries to write to a protected location (worlds, screenshots, logs or the instance's own version files), so it was refused.",
+  modpack_sync_protected_path: "The modpack tries to write to a protected location (worlds, screenshots, logs, or the instance's own version files), so it was refused.",
   modpack_sync_pending: withDetail(
     { id: "text" },
     ({ id }) => `The last modpack update of “${id}” didn't finish. Continue it from the modpack card on the instance page, or revert to the version before the interruption.`,

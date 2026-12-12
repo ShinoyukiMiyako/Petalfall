@@ -25,7 +25,7 @@ export const SUBSCRIBE_SIGNED_COPY = {
   resubscribing: "Changing subscription…",
   noGameDir: "The current game directory hasn't been read yet. Try again in a moment",
   trustWarning: "Once you subscribe, this server owner will be able to run any program on this computer from then on. Only subscribe to servers you trust.",
-  ownerAuthoredNote: "The name, description and release notes below are provided by the server owner",
+  ownerAuthoredNote: "The name, description, and release notes below are provided by the server owner",
   unencryptedWarning: "The connection isn't encrypted: the contents are protected by the signature, but others on the network can see which files are downloaded",
   platformUncheckedWarning: "Couldn't check the source of some files with Modrinth or CurseForge. Files that weren't checked are all listed as provided by the server owner.",
   restrictedConfirm: {
@@ -84,7 +84,7 @@ export const SUBSCRIBE_SIGNED_COPY = {
   resubscribeNotSignedError: "This link is missing the #petalfall-key= public key. Paste the full subscription link from the server owner",
   resubscribeNext: "Get new manifest",
   resubscribeFetching: "Getting manifest…",
-  resubscribeKeepNote: "The instance folder, existing worlds and file ownership records will all be kept. Only the subscription URL and the signer will change.",
+  resubscribeKeepNote: "The instance folder, existing worlds, and file ownership records will all be kept. Only the subscription URL and the signer will change.",
   oldSignerLabel: "Original signer",
   newSignerLabel: "New signer",
   signerChangedTag: "Signer changed",

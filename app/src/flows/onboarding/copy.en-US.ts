@@ -11,7 +11,7 @@ export const STEP_COPY = {
   gameDir: {
     name: "Game directory",
     title: "Where to keep game files",
-    desc: "Versions, worlds and mods are all kept in this directory. You can change it or add more folders in Settings at any time.",
+    desc: "Versions, worlds, and mods are all kept in this directory. You can change it or add more folders in Settings at any time.",
   },
   java: {
     name: "Java",

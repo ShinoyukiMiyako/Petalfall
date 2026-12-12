@@ -83,7 +83,7 @@ export const AUTO_BACKUP_SKIPPED_NOTE = `“After the game starts” is set to �
 
 export const DOWNLOAD_COPY = {
   sourceTitle: "Download source",
-  sourceSubtitle: "Where game files, loaders and assets are downloaded from",
+  sourceSubtitle: "Where game files, loaders, and assets are downloaded from",
   fileSource: "File download source",
   versionListSource: "Version list source",
   versionListDesc: "Where the list of game versions is fetched from",
@@ -111,7 +111,7 @@ export const SOURCE_TEXT = {
 
 export const PROXY_COPY = {
   title: "Proxy",
-  subtitle: `Used for downloads, sign-in, content search and ${APP_NAME_EN} updates. The game's own connections aren't affected`,
+  subtitle: `Used for downloads, sign-in, content search, and ${APP_NAME_EN} updates. The game's own connections aren't affected`,
   mode: "Proxy mode",
   server: "Proxy server",
   host: "Proxy host",
@@ -135,7 +135,7 @@ export const PROXY_MODE = {
 export const PROXY_HOST_ERROR = {
   whitespace: "The host can't contain spaces",
   scheme: "Enter only the host, without a prefix such as http://",
-  path: "Enter only the host, without /, ?, # or anything after them",
+  path: "Enter only the host, without /, ?, #, or anything after them",
   credentials: "Proxies that need a username and password aren't supported",
   with_port: "Enter the port in the box on the right",
   malformed: "Invalid host. IPv6 addresses can be enclosed in square brackets",
@@ -153,7 +153,7 @@ export const APPEARANCE_COPY = {
   modeTitle: "Theme",
   modeSubtitle: "Applies immediately and is saved on this computer",
   accentTitle: "Accent color",
-  accentSubtitle: "Colors buttons, selected items, progress bars and petals",
+  accentSubtitle: "Colors buttons, selected items, progress bars, and petals",
   motionTitle: "Background and motion",
   petals: "Falling petals",
   petalsDesc: "A few pixel petals drift slowly down the Home background and make way for the pointer",
@@ -226,7 +226,7 @@ export const ABOUT_COPY = {
   licensesHeadLicense: "License",
   // 须知与隐私说明的正文只有简体中文，打开之前就写明
   usageNotice: "Usage Notice",
-  usageNoticeDesc: `What ${APP_NAME_EN} does and doesn't do, with notes on download sources, accounts and liability. Available in Simplified Chinese only`,
+  usageNoticeDesc: `What ${APP_NAME_EN} does and doesn't do, with notes on download sources, accounts, and liability. Available in Simplified Chinese only`,
   privacyNotice: "Privacy Notice",
   privacyNoticeDesc: `The addresses ${APP_NAME_EN} connects to and the data it keeps on this computer. Available in Simplified Chinese only`,
   licenseText: "Full license",
@@ -250,9 +250,9 @@ export const ABOUT_COPY = {
   // 版权符号写成转义：它在 Unicode 里属于 Extended_Pictographic，令牌守卫的 Emoji 规则按码位判断会把它算进去
   copyright: `Copyright \u00A9 ${FIRST_RELEASE_YEAR} ${COPYRIGHT_HOLDER}`,
   freeSoftware: `${APP_NAME_EN}'s program code is free software. You may redistribute and modify it under ${APP_LICENSE} and its additional terms. The program code is provided as is, with no warranty.`,
-  assetsNotice: `The app icon, the pixel petal mark and the other art assets listed in the asset license are licensed separately under ${ASSET_LICENSE}: you may share them unmodified for non-commercial purposes with attribution, but may not use them commercially or share modified versions.`,
+  assetsNotice: `The app icon, the pixel petal mark, and the other art assets listed in the asset license are licensed separately under ${ASSET_LICENSE}: you may share them unmodified for non-commercial purposes with attribution, but may not use them commercially or share modified versions.`,
   // 受保护的名称有中英两个；中文名不写进英文界面，只点到有它
-  brandNotice: `No trademark rights are granted in the “${APP_NAME_EN}” name, its Chinese name or the logo. If you give others a build of a modified version, use a name and icon that can't be confused with them, and state that the version doesn't come from the original author.`,
-  disclaimer: `Minecraft is a trademark of Mojang Studios. Vanilla artwork such as instance icons, skins and the panorama is read from the game files on this computer and isn't distributed with ${APP_NAME_EN}. Information and files for mods and modpacks come from Modrinth and CurseForge. ${APP_NAME_EN} is a community open source project, not affiliated with Mojang Studios or Microsoft.`,
+  brandNotice: `No trademark rights are granted in the “${APP_NAME_EN}” name, its Chinese name, or the logo. If you give others a build of a modified version, use a name and icon that can't be confused with them, and state that the version doesn't come from the original author.`,
+  disclaimer: `Minecraft is a trademark of Mojang Studios. Vanilla artwork such as instance icons, skins, and the panorama is read from the game files on this computer and isn't distributed with ${APP_NAME_EN}. Information and files for mods and modpacks come from Modrinth and CurseForge. ${APP_NAME_EN} is a community open source project, not affiliated with Mojang Studios or Microsoft.`,
   infoFailed: "Couldn't read the version information",
 } satisfies Copy<typeof zh.ABOUT_COPY>;

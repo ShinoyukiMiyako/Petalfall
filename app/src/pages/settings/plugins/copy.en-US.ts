@@ -40,7 +40,7 @@ export const PLUGIN_LIST_COPY = {
 export const PERMISSION_COPY = {
   title: {
     network: (host: string) => `Can connect to ${host}`,
-    instancesRead: "Can see instance names, game versions, loaders and mod lists",
+    instancesRead: "Can see instance names, game versions, loaders, and mod lists",
     notify: "Can send notifications",
     openUrl: (host: string) => `Can open ${host} pages in your browser when you click`,
   },
@@ -168,7 +168,7 @@ export const DEV_TOOLS_COPY = {
   pickFolderTitle: "Choose a plugin folder",
   pickFailed: "Couldn't open the selection dialog",
   log: "Plugin log",
-  logDesc: "Output from the plugin, plus records of errors, failed network requests and exceeded call limits",
+  logDesc: "Output from the plugin, plus records of errors, failed network requests, and exceeded call limits",
   logPlugin: "Show log for plugin",
   view: "View",
   noPlugins: "No plugins installed",

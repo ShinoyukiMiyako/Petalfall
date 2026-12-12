@@ -15,7 +15,7 @@ it("开局 Mod 的缺项按原因分两行，一项用单数、多项用复数�
       ],
       "1.20.1",
     ),
-  ).toEqual(["Sodium, FerriteCore and Krypton aren't available for 1.20.1 yet and won't be installed", "Lithium wasn't found on Modrinth and won't be installed"]);
+  ).toEqual(["Sodium, FerriteCore, and Krypton aren't available for 1.20.1 yet and won't be installed", "Lithium wasn't found on Modrinth and won't be installed"]);
   expect(starterMissingLines([], "1.21.1")).toEqual([]);
 });
 
@@ -23,7 +23,7 @@ it("性能 Mod 的标签：0 项不带括号，1、2 项全写出，3 项及以�
   expect(s.performance([])).toBe("Install performance mods");
   expect(s.performance(["Sodium"])).toBe("Install performance mods (Sodium)");
   expect(s.performance(["Sodium", "Lithium"])).toBe("Install performance mods (Sodium and Lithium)");
-  expect(s.performance(["Sodium", "Lithium", "FerriteCore", "ModernFix", "Krypton"])).toBe("Install performance mods (Sodium, Lithium and 3 more)");
+  expect(s.performance(["Sodium", "Lithium", "FerriteCore", "ModernFix", "Krypton"])).toBe("Install performance mods (Sodium, Lithium, and 3 more)");
 });
 
 it("个数与加载器的缺失说明按单复数写", () => {

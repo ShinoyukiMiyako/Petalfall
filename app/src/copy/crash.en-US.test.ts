@@ -12,8 +12,8 @@ describe("崩溃诊断的英文句子", () => {
   it("线索嵌进句子时换成带冠词的词组，不照搬大写开头的标签", () => {
     expect(pointTo("java_version_mismatch")).toBe("The log points to a Java version mismatch");
     expect(pointTo("out_of_memory", "missing_dependency")).toBe("The log points to an out-of-memory error and a missing dependency");
-    expect(pointTo("mixin_failure", "duplicate_mod", "graphics_driver")).toBe("The log points to a failed Mixin injection, a duplicate mod and the graphics driver");
-    expect(pointTo("mixin_failure", "duplicate_mod", "graphics_driver", "corrupted_jar")).toBe("The log points to a failed Mixin injection, a duplicate mod and 2 more");
+    expect(pointTo("mixin_failure", "duplicate_mod", "graphics_driver")).toBe("The log points to a failed Mixin injection, a duplicate mod, and the graphics driver");
+    expect(pointTo("mixin_failure", "duplicate_mod", "graphics_driver", "corrupted_jar")).toBe("The log points to a failed Mixin injection, a duplicate mod, and 2 more");
   });
 
   it("只有退出码兜底时说退出码指向", () => {

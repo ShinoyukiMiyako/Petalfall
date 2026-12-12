@@ -5,7 +5,7 @@ import type { SetupCopy } from "./copy";
 
 // 只说代码按 AGPL 开源：美术素材另按素材许可授权，说成整个程序都按 AGPL 就成了对素材的默示许可
 const LEGAL_NOTE = `${APP_NAME_EN}'s code is open source under ${APP_LICENSE} with additional terms, and its art assets are licensed under ${ASSET_LICENSE}. It comes with no warranty. You may redistribute it under those licenses.`;
-const DATA_UNTOUCHED = "Your settings, accounts and game files stay as they are.";
+const DATA_UNTOUCHED = "Your settings, accounts, and game files stay as they are.";
 /** 换到更慢通道装上的是更早的版本：「换到」页确认之前与完成页说同一句。 */
 const SWITCH_KEPT = (ci: string, cp: string) => `Your accounts and game files are kept. Settings added in ${ci} may return to their defaults once you change settings in ${cp}.`;
 /** 覆盖安装换位置等于搬数据目录，这时不能叫人换文件夹。 */
@@ -22,7 +22,7 @@ export const SETUP_COPY: SetupCopy = {
   },
   welcome: {
     title: `Install ${APP_NAME_EN}`,
-    lead: "Download, manage and launch Minecraft: Java Edition. Mods, worlds and accounts all in one place.",
+    lead: "Download, manage, and launch Minecraft: Java Edition. Mods, worlds, and accounts all in one place.",
     interrupted: "The last install didn't finish.",
     locationLabel: "Location",
     change: "Change",
@@ -31,7 +31,7 @@ export const SETUP_COPY: SetupCopy = {
   },
   location: {
     title: "Choose a location",
-    lead: "The app, settings, accounts and the default game directory are all stored here.",
+    lead: "The app, settings, accounts, and the default game directory are all stored here.",
     inputLabel: "Location",
     browse: "Browse",
     shortcut: "Add a desktop shortcut",
@@ -87,8 +87,8 @@ export const SETUP_COPY: SetupCopy = {
       repair: () => "Reinstalled",
       switch: (channel, version) => `Switched to ${channel} ${version}`,
     },
-    firstRun: `${APP_NAME_EN} will walk you through the game directory, Java and accounts on first launch.`,
-    kept: "Your settings, accounts and game files are untouched.",
+    firstRun: `${APP_NAME_EN} will walk you through the game directory, Java, and accounts on first launch.`,
+    kept: "Your settings, accounts, and game files are untouched.",
     switchKept: SWITCH_KEPT,
     elevated: `Setup is running as administrator, so it won't open ${APP_NAME_EN} for you. Open it from the Start menu.`,
     open: `Open ${APP_NAME_EN}`,
@@ -192,7 +192,7 @@ export const SETUP_COPY: SetupCopy = {
     thirdPartyFailed: "Couldn't read the third-party license list",
     // 版权符号写成转义：它在 Unicode 里属于 Extended_Pictographic，令牌守卫的 Emoji 规则按码位判断会把它算进去
     copyright: `Copyright \u00A9 ${FIRST_RELEASE_YEAR} ${COPYRIGHT_HOLDER}`,
-    assets: `The app icon, the pixel petal mark and the other art assets listed in the asset license are licensed separately under ${ASSET_LICENSE}: you may share them unmodified for non-commercial purposes with attribution, but may not use them commercially or share modified versions.`,
+    assets: `The app icon, the pixel petal mark, and the other art assets listed in the asset license are licensed separately under ${ASSET_LICENSE}: you may share them unmodified for non-commercial purposes with attribution, but may not use them commercially or share modified versions.`,
     trademark: `Minecraft is a trademark of Mojang Studios. ${APP_NAME_EN} is a community open-source project, not affiliated with Mojang Studios or Microsoft.`,
     back: "Back",
   },

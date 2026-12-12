@@ -58,7 +58,7 @@ export const ACCOUNTS_COPY = {
 
   offline: {
     title: "No network connection",
-    body: "Adding Microsoft or authlib-injector accounts, refreshing account info and changing skins need an internet connection. Offline accounts still work as usual.",
+    body: "Adding Microsoft or authlib-injector accounts, refreshing account info, and changing skins need an internet connection. Offline accounts still work as usual.",
     needsNetwork: "Connect to the internet to sign in",
   },
 } satisfies Copy<typeof zh.ACCOUNTS_COPY>;

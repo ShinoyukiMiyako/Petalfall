@@ -30,8 +30,10 @@ export const LOADER_DESCRIPTION = {
   neoforge: "Forge's successor, home to big mods on new versions",
 } satisfies Copy<typeof zh.LOADER_DESCRIPTION>;
 
-/** 「A」「A and B」「A, B and C」。 */
-const listNames = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
+
+/** 「A」「A and B」「A, B, and C」。 */
+const listNames = (names: readonly string[]) => LIST.format(names);
 const listLoaders = (loaders: readonly LoaderKind[]) => listNames(loaders.map((k) => LOADER_NAME[k]));
 
 export const CREATE_COPY = {
@@ -60,7 +62,7 @@ export const CREATE_COPY = {
     hint: "You can rename it at any time from the instance details",
     ideasLabel: "Suggestions",
     ideas: ["Weekend Survival", "Creative Builds", "With Friends", "Trying Mods", "Skyblock"],
-    roadmap: "Next, choose a game version, a loader and a cover. You can jump back to any completed step on the left.",
+    roadmap: "Next, choose a game version, a loader, and a cover. You can jump back to any completed step on the left.",
   },
 
   version: {
@@ -112,7 +114,7 @@ export const CREATE_COPY = {
 
   cover: {
     title: "Choose a cover block",
-    body: "For the instance card, sidebar icon and large Home card.",
+    body: "For the instance card, sidebar icon, and large Home card.",
     shuffle: "Random block",
     listLabel: "Cover blocks",
   },
@@ -168,7 +170,7 @@ export const CREATE_COPY = {
           ? "Install performance mods"
           : names.length <= 2
             ? `Install performance mods (${listNames(names)})`
-            : `Install performance mods (${names.slice(0, 2).join(", ")} and ${names.length - 2} more)`,
+            : `Install performance mods (${names.slice(0, 2).join(", ")}, and ${names.length - 2} more)`,
       names: (names) => names.join(", "),
       missingVersion: (names, mcVersion) => `${listNames(names)} ${names.length === 1 ? "isn't" : "aren't"} available for ${mcVersion} yet and won't be installed`,
       missingProject: (names) => `${listNames(names)} ${names.length === 1 ? "wasn't" : "weren't"} found on Modrinth and won't be installed`,

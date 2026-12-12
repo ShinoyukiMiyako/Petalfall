@@ -217,7 +217,7 @@ export const DETAIL_COPY = {
   versionsLabel: "All versions",
   versionsTruncated: "There are too many files on CurseForge, so only some of them are listed here. To find a missing version, please check the CurseForge website",
   gameVersionList: (versions) => versions.join(", "),
-  manyGameVersions: (head, total) => `${head.join(", ")} and ${total - head.length} more`,
+  manyGameVersions: (head, total) => `${head.join(", ")}, and ${total - head.length} more`,
   loaderList: (names) => names.join(", "),
   externalPage: "Open in browser",
 } satisfies Copy<typeof zh.DETAIL_COPY>;
@@ -255,7 +255,7 @@ export const INSTALL_COPY = {
   readingWorlds: "Reading worlds…",
   worldsFailed: (message) => `Couldn't read worlds: ${message}`,
   noWorlds: "No worlds yet. Create one in the game first",
-  shaderNeedsLoader: "Shader packs only load with Iris, Oculus or OptiFine installed",
+  shaderNeedsLoader: "Shader packs only load with Iris, Oculus, or OptiFine installed",
   worldSelect: (instance) => `${instance}: install to world`,
   matchesFailed: "Couldn't check which instances this can be installed to",
   irisFailed: "Couldn't check which instances Iris can be installed to",

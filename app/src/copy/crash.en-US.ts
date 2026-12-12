@@ -18,7 +18,7 @@ export const CRASH_SOURCE_LABEL = {
 export const EXIT_CODE_COPY = {
   access_violation: {
     phrase: "access violation",
-    explain: "The game process read or wrote memory it isn't allowed to access. This usually involves the graphics driver, Java itself or mods with native libraries.",
+    explain: "The game process read or wrote memory it isn't allowed to access. This usually involves the graphics driver, Java itself, or mods with native libraries.",
   },
   stack_buffer_overrun: {
     phrase: "process aborted",
@@ -123,11 +123,11 @@ export const CRASH_CATEGORY_TEXT = {
     label: "Abnormal exit",
     title: "The game process exited abnormally",
     explainException: (code) =>
-      `The JVM recorded exception ${code}, and the process crashed in native code. The log doesn't contain anything more specific. This problem usually involves the graphics driver, Java itself or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
+      `The JVM recorded exception ${code}, and the process crashed in native code. The log doesn't contain anything more specific. This problem usually involves the graphics driver, Java itself, or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
     explainKnownException: (code, phrase) =>
-      `The JVM recorded exception ${code} (${phrase}), and the process crashed in native code. The log doesn't contain anything more specific. This problem usually involves the graphics driver, Java itself or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
+      `The JVM recorded exception ${code} (${phrase}), and the process crashed in native code. The log doesn't contain anything more specific. This problem usually involves the graphics driver, Java itself, or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
     explainExitCode: (hex, phrase) =>
-      `The exit code is ${hex} (${phrase}), and no known cause was found in the log. This problem usually involves the graphics driver, Java itself or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
+      `The exit code is ${hex} (${phrase}), and no known cause was found in the log. This problem usually involves the graphics driver, Java itself, or mods with native libraries. Try updating the graphics driver first, then try a different Java version.`,
   },
 } satisfies Copy<typeof zh.CRASH_CATEGORY_TEXT>;
 
@@ -155,8 +155,8 @@ const CLUE_IN_SENTENCE: Readonly<Record<CrashCategoryName, string>> = {
 export const CLUE_COPY = {
   inSentence: (category) => CLUE_IN_SENTENCE[category],
   two: (a, b) => `${a} and ${b}`,
-  three: (a, b, c) => `${a}, ${b} and ${c}`,
-  many: (a, b, total) => `${a}, ${b} and ${total - 2} more`,
+  three: (a, b, c) => `${a}, ${b}, and ${c}`,
+  many: (a, b, total) => `${a}, ${b}, and ${total - 2} more`,
   logPointsTo: (clues) => `The log points to ${clues}`,
   exitCodePointsTo: (clues) => `The exit code points to ${clues}`,
 } satisfies Copy<typeof zh.CLUE_COPY>;
@@ -191,8 +191,8 @@ export const DIAG_BUNDLE_COPY = {
   dialogTitle: "Export diagnostics",
   filter: "Diagnostic bundle (*.zip)",
   failed: "Couldn't export the diagnostic bundle",
-  instanceHint: "Bundles this instance's logs, crash reports and mod list. Tokens, player names, user folders and IP addresses are hidden. Check the contents before sharing",
-  launcherHint: `Bundles ${APP_NAME_EN}'s logs and system information. Tokens, player names, user folders and IP addresses are hidden. Check the contents before sharing`,
+  instanceHint: "Bundles this instance's logs, crash reports, and mod list. Tokens, player names, user folders, and IP addresses are hidden. Check the contents before sharing",
+  launcherHint: `Bundles ${APP_NAME_EN}'s logs and system information. Tokens, player names, user folders, and IP addresses are hidden. Check the contents before sharing`,
 } satisfies Copy<typeof zh.DIAG_BUNDLE_COPY>;
 
 export const DIAG_BUNDLE_EXPORTED = {

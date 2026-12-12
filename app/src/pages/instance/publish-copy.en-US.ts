@@ -52,7 +52,7 @@ export const PUBLISH_COPY = {
 
   basics: {
     packIdLabel: "Modpack ID",
-    packIdHint: "Used in the signature's trusted comment and the local key folder. Lowercase letters, digits and hyphens only. Can't be changed once a signing key is created",
+    packIdHint: "Used in the signature's trusted comment and the local key folder. Lowercase letters, digits, and hyphens only. Can't be changed once a signing key is created",
     packIdPlaceholder: "lotus-survival",
     packIdLockedHint: "Tied to the current signing key. To use a different ID, create a new signing key",
     nameLabel: "Modpack name",
@@ -88,7 +88,7 @@ export const PUBLISH_COPY = {
       seed: "Seed",
     },
     policyHint:
-      "Managed: added, updated and removed to match the manifest. Soft: written the first time; if a player changes a file, their version is kept and they're told a new one is available. Seed: written once, only if missing on the player's computer.",
+      "Managed: added, updated, and removed to match the manifest. Soft: written the first time; if a player changes a file, their version is kept and they're told a new one is available. Seed: written once, only if missing on the player's computer.",
     filesTitle: "Included files",
     filesSummary: (total, platform, owner) => `${files(total)} · ${platform} from platforms · ${owner} self-hosted`,
     restrictedNote: (count) =>
@@ -148,7 +148,7 @@ export const PUBLISH_COPY = {
   release: {
     validTitle: "Manifest validity",
     validToggle: "Limit how long the manifest is valid",
-    validHint: "Off by default. When on, if the manifest isn't signed again within the valid period, players' launchers stop applying it, launch the version they already have and show a notice.",
+    validHint: "Off by default. When on, if the manifest isn't signed again within the valid period, players' launchers stop applying it, launch the version they already have, and show a notice.",
     validDaysLabel: "Valid for",
     validDaysPlaceholder: "30",
     validDaysSuffix: "days",
@@ -230,7 +230,7 @@ export const PUBLISH_COPY = {
     destinationLabel: "Output folder",
     destinationPlaceholder: "Choose or enter the path of an empty folder",
     destinationHint:
-      "The folder must be empty or not exist yet. Publishing writes manifest.json, manifest.json.minisig, any new self-hosted files, “Subscription link.txt” and “Upload instructions.txt”.",
+      "The folder must be empty or not exist yet. Publishing writes manifest.json, manifest.json.minisig, any new self-hosted files, “Subscription link.txt”, and “Upload instructions.txt”.",
     chooseFolder: "Choose folder",
     pickFolderTitle: "Choose output folder for the modpack",
     signPassphraseLabel: "Signing passphrase",
@@ -267,18 +267,18 @@ export const PUBLISH_COPY = {
 
   validation: {
     needPackId: "Enter a modpack ID",
-    badPackId: "The modpack ID can only contain lowercase letters, digits and hyphens, and must start and end with a letter or digit (1 to 64 characters)",
+    badPackId: "The modpack ID can only contain lowercase letters, digits, and hyphens, and must start and end with a letter or digit (1 to 64 characters)",
     needName: "Enter a modpack name",
     needManifestUrl: "Enter a manifest URL",
     badManifestUrl: "The manifest URL must be an HTTP or HTTPS URL without user info or a fragment, and its path can't end with a slash",
-    badFilesBase: "The base URL for self-hosted files must be an HTTP or HTTPS URL without user info, a query or a fragment, and its path must end with a slash",
+    badFilesBase: "The base URL for self-hosted files must be an HTTP or HTTPS URL without user info, a query, or a fragment, and its path must end with a slash",
     filesBaseNeedsHttps: "If the manifest URL uses HTTPS, the base URL for self-hosted files must use HTTPS too",
     badHomepage: "The homepage URL must be an HTTP or HTTPS URL without user info",
     badMovedTo: "The new manifest URL must be an HTTP or HTTPS URL without user info or a fragment",
     badValidDays: "The number of valid days must be a positive whole number",
     badMemory: "Recommended memory must be a whole number from 1 to 262144",
     badJava: "The recommended Java major version must be a whole number from 8 to 64",
-    badGroupId: "The group ID can only contain lowercase letters, digits and hyphens (1 to 32 characters)",
+    badGroupId: "The group ID can only contain lowercase letters, digits, and hyphens (1 to 32 characters)",
     dupGroupId: "An optional group with this ID already exists",
     needGroupName: "Enter a group name",
     needServerName: "Enter a server name",

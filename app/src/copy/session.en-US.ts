@@ -117,7 +117,7 @@ export const APP_NOT_APPROVED = {
 
 export const MSA_CLIENT_ID_MISSING = {
   title: "Microsoft sign-in not included",
-  body: `This version of ${APP_NAME_EN} doesn't include a Microsoft app client_id, which is the case for all self-built versions and forks. To sign in, register your own app, get it approved and enter its client_id in Settings > General > Advanced.`,
+  body: `This version of ${APP_NAME_EN} doesn't include a Microsoft app client_id, which is the case for all self-built versions and forks. To sign in, register your own app, get it approved, and enter its client_id in Settings > General > Advanced.`,
   reason: "This version doesn't include Microsoft sign-in. Enter a client_id in Settings to use it",
   onboardingReason: "This version doesn't include Microsoft sign-in. Finish the setup wizard first, then enter a client_id in Settings",
   fixLabel: "Open Settings",
@@ -235,7 +235,7 @@ export const LAUNCH_WARNING_TEXT = {
   },
   player_name_chars: {
     title: "Player name has spaces or non-ASCII characters",
-    body: "Minecraft 1.20.2 and 1.20.3 can't open worlds or join servers with this name. Use a name with only English letters, digits and underscores: for an offline account, create a new account; for an authlib-injector account, change the name on the skin site.",
+    body: "Minecraft 1.20.2 and 1.20.3 can't open worlds or join servers with this name. Use a name with only English letters, digits, and underscores: for an offline account, create a new account; for an authlib-injector account, change the name on the skin site.",
   },
   assets_incomplete: {
     title: "Some asset files weren't downloaded",
@@ -243,7 +243,7 @@ export const LAUNCH_WARNING_TEXT = {
   },
   jvm_memory_unit: {
     title: "Invalid memory value in JVM arguments",
-    body: "The number after -Xmx or -Xms can only be followed by k, m, g or t, for example -Xmx4g.",
+    body: "The number after -Xmx or -Xms can only be followed by k, m, g, or t, for example -Xmx4g.",
   },
   jvm_min_over_max: {
     title: "Minimum memory is higher than maximum memory",

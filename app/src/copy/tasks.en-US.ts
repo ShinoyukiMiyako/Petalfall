@@ -12,8 +12,10 @@ const counted = (count: number, one: string, many: string): string => `${count} 
 const mods = (count: number): string => counted(count, "mod", "mods");
 const dependencies = (count: number): string => counted(count, "dependency", "dependencies");
 
-/** 「a, b and c」：两项之间只用 and。 */
-const joined = (items: readonly string[]): string => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
+
+/** 「a」「a and b」「a, b, and c」。 */
+const joined = (items: readonly string[]): string => LIST.format(items);
 
 /** 写出 shown 这几项，其余的只写还有几项。 */
 const listed = (shown: readonly string[], total: number): string => joined(total > shown.length ? [...shown, `${total - shown.length} more`] : shown);
@@ -216,7 +218,7 @@ export const UPGRADE_BLOCKER = {
   not_ready: (reason) => `The instance needs to be repaired first: ${reason}`,
   not_isolated: "Version isolation is off for this instance, so it shares mods and worlds with other instances and can't be upgraded on its own",
   has_dependents: (dependents) => `${instances(dependents, dependents.length, "depends", "depend")} on this one, so it can't be upgraded`,
-  external_loader: (name) => `${name} is installed. Only Fabric, Quilt, Forge and NeoForge instances can be upgraded`,
+  external_loader: (name) => `${name} is installed. Only Fabric, Quilt, Forge, and NeoForge instances can be upgraded`,
   current_unknown: (reason) => `Couldn't read the current game version or loader: ${reason}`,
   same_as_current: "The target is the same as the current version",
 } satisfies Copy<typeof zh.UPGRADE_BLOCKER>;
@@ -351,7 +353,7 @@ export const TASK_TOAST = {
   upgraded: (instance, to, body) => ({ title: `“${instance}” was upgraded to ${to}`, body }),
   reverted: (instance) => ({
     title: `Rolled back the upgrade of “${instance}”`,
-    body: "The game version, loader and mods are back to how they were before the upgrade. Worlds weren't changed. To restore them, go to World backups and choose a backup made before the upgrade.",
+    body: "The game version, loader, and mods are back to how they were before the upgrade. Worlds weren't changed. To restore them, go to World backups and choose a backup made before the upgrade.",
   }),
   switchAction: "Switch directory",
   failedMany: (count, body) => ({ title: `${counted(count, "download", "downloads")} failed`, body }),

@@ -91,7 +91,7 @@ export const MODPACK_PLAN_COPY = {
   titleUpdate: "Update modpack",
   titleSwitch: "Switch modpack version",
   subtitle: (from: string, to: string) => `${from} → ${to}`,
-  authoredNote: "Names, version numbers and file names are provided by the modpack author",
+  authoredNote: "Names, version numbers, and file names are provided by the modpack author",
   loading: "Reading the new version's file list…",
   loadFailed: "Couldn't read the update details",
   retry: "Retry",

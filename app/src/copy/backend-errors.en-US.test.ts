@@ -37,7 +37,7 @@ describe("detail 里的参数写进句子", () => {
 
   it("实例写不成整合包：同一句既单独显示，也接在「无法发布」后面", () => {
     expect(text("modpack_export_unsupported", { id: "a", reason: "version_unknown" })).toBe("This instance can't be made into a modpack because its game version couldn't be recognized.");
-    expect(text("modpack_export_unsupported", { id: "a", reason: "loader_unsupported", loader: "OptiFine" })).toBe("The modpack format doesn't support OptiFine. Only Fabric, Quilt, Forge and NeoForge are supported.");
+    expect(text("modpack_export_unsupported", { id: "a", reason: "loader_unsupported", loader: "OptiFine" })).toBe("The modpack format doesn't support OptiFine. Only Fabric, Quilt, Forge, and NeoForge are supported.");
   });
 
   it("网络层的失败先说连不上还是等不到，不看别的参数", () => {
@@ -69,9 +69,9 @@ describe("detail 里的参数写进句子", () => {
   it("点名最多三个，其余写个数", () => {
     const dependents = (names: string[]) => text("instance_has_dependents", { id: "1.21", dependents: names });
     expect(dependents(["A"])).toBe("“1.21” can't be renamed or deleted because other instances depend on it: “A”.");
-    expect(dependents(["A", "B", "C"])).toContain(": “A”, “B” and “C”.");
-    expect(dependents(["A", "B", "C", "D"])).toContain(": “A”, “B”, “C” and 1 other.");
-    expect(dependents(["A", "B", "C", "D", "E"])).toContain(": “A”, “B”, “C” and 2 others.");
+    expect(dependents(["A", "B", "C"])).toContain(": “A”, “B”, and “C”.");
+    expect(dependents(["A", "B", "C", "D"])).toContain(": “A”, “B”, “C”, and 1 other.");
+    expect(dependents(["A", "B", "C", "D", "E"])).toContain(": “A”, “B”, “C”, and 2 others.");
     expect(text("distribution_blocked", { files: [{ file_name: "a.jar" }, { file_name: "b.jar" }] })).toContain("CurseForge website: “a.jar” and “b.jar”.");
   });
 });
@@ -116,7 +116,7 @@ describe("同一个码下的几种情形", () => {
     expect(text("instance_move_blocked", { id: "1.21", blocker: { kind: "insufficient_space", needed: 3 * 1024 ** 3, available: 1024 ** 3 } })).toBe("Not enough space on the target drive: 3.0 GB needed, 1.0 GB available.");
     expect(text("instance_clone_blocked", { id: "1.21", blocker: { kind: "not_ready", reason: "版本 JSON 缺失" } })).toBe("The instance can't be duplicated: it needs to be repaired first.");
     expect(text("instance_upgrade_blocked", { id: "1.21", blocker: { kind: "external_loader", name: "OptiFine" } })).toBe(
-      "The instance can't be upgraded: it has OptiFine installed, and only Fabric, Quilt, Forge and NeoForge are supported.",
+      "The instance can't be upgraded: it has OptiFine installed, and only Fabric, Quilt, Forge, and NeoForge are supported.",
     );
   });
 
