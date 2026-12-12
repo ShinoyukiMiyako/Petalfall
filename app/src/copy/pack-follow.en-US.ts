@@ -205,7 +205,7 @@ export const PACK_LINK_COPY = {
   kvOrganization: "Organization",
   kvFullUrl: "Full URL",
   kvVersion: "Version in link",
-  slugNotice: "The project ID was looked up from a short name in this link. Please check with the server owner that the details shown here match.",
+  slugNotice: "The project ID was looked up from a short name in this link. Please check with the server owner that the details below match.",
   hashMismatchTitle: "This version was changed after release",
   hashMismatchBody: "The modpack hash in the link doesn't match the file the platform currently provides, so the installation was stopped. Please check with the person who gave you the link.",
   hashPendingNote: "This link includes a modpack hash, which will be checked after the modpack is downloaded.",

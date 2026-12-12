@@ -23,7 +23,7 @@ import {
 } from "../../copy/flows";
 import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
-import { formatBytes, formatDate, formatMemory, formatRelative, formatRelativeLabel, formatSpeed } from "../../domain/format";
+import { formatBytes, formatDate, formatMemory, formatRelativeLabel, formatSpeed } from "../../domain/format";
 import type { TaskPhase } from "../../domain/types";
 import { canReinstallLoader, lostLoaderLibrary, repairExit, repairRefusal, type RepairExit } from "../../domain/rules";
 import type { LaunchView } from "../../launch/launchView";
@@ -232,7 +232,7 @@ function CrashBanner({ at, report, onTab }: { at: number | null; report: CrashRe
     <Banner
       tone="danger"
       icon="bug"
-      title={OVERVIEW_COPY.crashTitle(formatRelative(at, now))}
+      title={OVERVIEW_COPY.crashTitle(formatRelativeLabel(at, now))}
       actions={<Button onClick={() => onTab("crash")}>{OVERVIEW_COPY.viewCrash}</Button>}
     >
       <motion.span key={report === null ? "pending" : "report"} initial={report !== null && waited ? { opacity: 0 } : false} animate={{ opacity: 1, transition: fade.in }}>
@@ -673,7 +673,7 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
                               <span data-mode={w.mode === null ? undefined : w.mode} className={styles.modeText}>
                                 {w.mode === null ? OVERVIEW_COPY.modeUnknown : OVERVIEW_COPY.mode[w.mode]}
                               </span>
-                              {` · ${w.last_played === null ? OVERVIEW_COPY.worldNeverPlayed : formatRelative(w.last_played, now)}`}
+                              {` · ${w.last_played === null ? OVERVIEW_COPY.worldNeverPlayed : formatRelativeLabel(w.last_played, now)}`}
                             </>
                           )}
                         </span>

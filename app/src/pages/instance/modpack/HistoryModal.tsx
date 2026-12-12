@@ -7,7 +7,7 @@
 import { LayoutGroup, motion, type Transition } from "framer-motion";
 import { useState } from "react";
 import { Icon } from "../../../art/Icon";
-import { formatRelative } from "../../../domain/format";
+import { formatRelativeLabel } from "../../../domain/format";
 import { springs } from "../../../lib/motion";
 import { useNow } from "../../../state/launcher";
 import { useModpackHistory, useModpackSyncStatus, type ModpackHistoryEntryDto } from "../../../state/queries/modpack";
@@ -140,7 +140,7 @@ function HistoryEntryRow({ entry, now, unfolded, signature, onToggle }: { entry:
         {kind.label}
       </Tag>
       <span className={styles.text}>{text}</span>
-      <span className={styles.time}>{formatRelative(entry.at, now)}</span>
+      <span className={styles.time}>{formatRelativeLabel(entry.at, now)}</span>
     </>
   );
   return (

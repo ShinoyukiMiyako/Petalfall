@@ -8,7 +8,7 @@ import { hueOf } from "../../../art/illustrations/seed";
 import { Spinner } from "../../../art/Spinner";
 import { LOADER_NAME } from "../../../copy/flows";
 import type { InstanceSummary } from "../../../domain/adapt";
-import { formatBytes, formatCount, formatDate, formatRelative } from "../../../domain/format";
+import { formatBytes, formatCount, formatDate, formatRelativeLabel } from "../../../domain/format";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { fade, springs } from "../../../lib/motion";
 import { REFLOW_PAUSED_ATTR, useReflow } from "../../../lib/reflow";
@@ -677,7 +677,7 @@ function StatsBar({ detail, stale }: { detail: ProjectDetail; stale: boolean }) 
       <Stat icon="download" label={DETAIL_COPY.statDownloads} value={formatCount(detail.downloads)} />
       <Stat icon="heart" label={DETAIL_COPY.statFollows} value={detail.follows === null ? DETAIL_COPY.notProvided : formatCount(detail.follows)} />
       <Stat icon="layers" label={DETAIL_COPY.statLatest} value={latest === null ? DETAIL_COPY.noVersion : latest.version_number} />
-      <Stat icon="clock" label={DETAIL_COPY.statUpdated} value={modified === null ? DETAIL_COPY.notProvided : formatRelative(modified, now)} />
+      <Stat icon="clock" label={DETAIL_COPY.statUpdated} value={modified === null ? DETAIL_COPY.notProvided : formatRelativeLabel(modified, now)} />
       <Stat
         icon="file"
         label={isPack ? DETAIL_COPY.statPackSize : DETAIL_COPY.statFileSize}

@@ -273,7 +273,7 @@ export const INSTALL_COPY = {
   viaConnector: "透過 Sinytra Connector 執行，可能無法正常運作",
   connectorNote: "將同時安裝 Sinytra Connector 與 Forgified Fabric API。發生問題時，請先移除此模組；在 Connector 環境下發生的問題，請勿回報給模組作者。",
   connectorEol: "Connector 的 1.20.1 版本已停止維護。",
-  footNone: "請先勾選右側的實例再安裝",
+  footNone: "請先勾選實例再安裝",
   footSelected: (instances, files, bytes) =>
     bytes === null ? `已選取 ${instances} 個實例 · 共 ${files} 個檔案待下載` : `已選取 ${instances} 個實例 · 共 ${files} 個檔案待下載 · 約 ${formatBytes(bytes)}`,
   footCounting: (instances) => `已選取 ${instances} 個實例 · 正在計算需要下載的檔案…`,

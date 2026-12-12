@@ -260,7 +260,7 @@ export const PACK_LINK_COPY = {
   kvFullUrl: "完整网址",
   kvVersion: "指定版本",
   /** 链接经短名解析出工程 ID 时的核对提醒。 */
-  slugNotice: "此链接通过短名解析出工程 ID，请与服主核对上方信息是否一致。",
+  slugNotice: "此链接通过短名解析出工程 ID，请与服主核对下方信息是否一致。",
   /** 链接片段中的包哈希与平台当前文件不一致时的拦截提示。 */
   hashMismatchTitle: "此版本发布后内容已被更改",
   hashMismatchBody: "链接中的包哈希与平台当前提供的文件不一致，已停止安装。请向提供链接的人重新核对。",

@@ -88,7 +88,7 @@ export const ACTION_ERROR = {
   deleteInstance: (name: string) => `Couldn't delete “${name}”`,
   renameInstance: "Couldn't rename the instance",
   instanceSettings: "Couldn't save the instance settings",
-  importCoverImage: "Couldn't use the image as the card background",
+  importCoverImage: "Couldn't use the image on the instance card",
   settings: "Couldn't save the settings",
   gameDirectory: "Couldn't switch the game directory",
   pin: "Couldn't save the sidebar pins",

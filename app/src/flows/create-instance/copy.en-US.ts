@@ -2,7 +2,7 @@
 
 import { LOADER_NAME } from "../../copy/common";
 import { SETTINGS_SECTION_LABEL } from "../../copy/common.en-US";
-import { formatBytes, formatRelative } from "../../domain/format";
+import { formatBytes, formatRelative, formatRelativeLabel } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import type { Copy } from "../../lib/i18n";
 import type * as zh from "./copy.zh-CN";
@@ -77,7 +77,7 @@ export const CREATE_COPY = {
     stale: (since, now) => `Offline, showing the version list cached ${formatRelative(since, now)}`,
     latest: "Latest",
     // 选中的行把这两段并成一行，右边还有四个加载器标签，写全会被截断
-    released: (at, now) => formatRelative(at, now),
+    released: (at, now) => formatRelativeLabel(at, now),
     java: (major) => `Needs Java ${major}`,
     onlyVanilla: "Vanilla only",
     supports: (loaders) => `Supports ${listLoaders(loaders)}`,

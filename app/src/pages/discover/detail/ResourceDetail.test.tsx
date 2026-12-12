@@ -287,7 +287,7 @@ describe("资源详情：默认勾选", () => {
     const reloaded = deferred<InstanceMatch[]>();
     await reopenAfterCreating(reloaded);
     expect(checked("新世界")).toBe("false");
-    expect(dialog().textContent).toContain("请勾选右侧的实例后安装");
+    expect(dialog().textContent).toContain("请勾选实例后安装");
 
     await act(async () => {
       reloaded.resolve([match("生存", { best_version: best }), match("新世界", { best_version: best })]);
@@ -1500,6 +1500,16 @@ describe("资源详情：后端原文不截断", () => {
     await flush();
 
     expect(fullTextOf("danger", "无法加载版本列表").textContent).toBe(`无法加载版本列表${reason}`);
+  });
+
+  it("面板上的提醒：标题后面的失败原因整句列出，提示框不截成两行", async () => {
+    const reason = "Modrinth 接口返回 503：服务暂时不可用，请稍后再试或检查网络代理设置是否拦截了 api.modrinth.com";
+    ipc.overrides.set("match_instances", () => {
+      throw new IpcError("network_failed", reason);
+    });
+    await mount(SINGLE);
+
+    expect(fullTextOf("danger", "无法判断可安装到哪些实例").textContent).toBe(`无法判断可安装到哪些实例${reason}`);
   });
 
   it("安装计划没算出来：失败原因整句列出，提示框不截成两行", async () => {

@@ -112,7 +112,7 @@ export function formatRelative(ts: number | null, now: number = Date.now()): str
   return RELATIVE_COPY.years(Math.max(1, Math.floor(days / 365)));
 }
 
-/** 单独成一格的相对时间（列表的时间列、统计块的值）：英文首字母大写，「yesterday」写成「Yesterday」；接在句中的照旧用 formatRelative。 */
+/** 单独成一格的相对时间（列表的时间列、统计块的值、用「·」隔开的一段）：英文首字母大写，「yesterday」写成「Yesterday」；接在句中的照旧用 formatRelative。 */
 export function formatRelativeLabel(ts: number | null, now: number = Date.now()): string {
   const text = formatRelative(ts, now);
   return text.charAt(0).toUpperCase() + text.slice(1);

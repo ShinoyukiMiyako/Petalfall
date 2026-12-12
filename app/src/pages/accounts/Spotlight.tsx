@@ -4,7 +4,7 @@
 import { motion, useAnimationControls } from "framer-motion";
 import { useLayoutEffect, useRef } from "react";
 import { Icon } from "../../art/Icon";
-import { formatDate, formatRelative } from "../../domain/format";
+import { formatDate, formatRelative, formatRelativeLabel } from "../../domain/format";
 import type { Account } from "../../domain/adapt";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
 import { tabPanel } from "../../lib/motion";
@@ -65,7 +65,7 @@ export function Spotlight({ account, online, act }: SpotlightProps) {
 
   const rows: KVRow[] = [{ label: ACCOUNTS_COPY.kvMethod, value: verifyMethod(account) }];
   // 离线账户不经过验证，没有「上次验证」；凭据账户还没有成功验证过时这一行不出现，而不是写一个假时间
-  if (credential && account.lastVerifiedAt !== null) rows.push({ label: ACCOUNTS_COPY.kvLastVerified, value: formatRelative(account.lastVerifiedAt, now) });
+  if (credential && account.lastVerifiedAt !== null) rows.push({ label: ACCOUNTS_COPY.kvLastVerified, value: formatRelativeLabel(account.lastVerifiedAt, now) });
   rows.push({ label: ACCOUNTS_COPY.kvAdded, value: formatDate(account.addedAt) });
 
   return (
