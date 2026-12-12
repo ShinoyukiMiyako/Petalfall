@@ -1771,7 +1771,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `domain/` | DTO 到界面模型的适配、格式化、业务规则 | 不受目录约束 |
 | `copy/` | 跨页面共用的文案 | 不受目录约束 |
 | `mc/` | 原版材质的读取与绑定 | 不受目录约束 |
-| `lib/` | 品牌常量、动效参数、小工具 | 不受目录约束 |
+| `lib/` | 品牌常量、界面语言运行期、动效参数、小工具 | 不受目录约束 |
 | `styles/` | 设计令牌、主题与基础样式 | 不受目录约束 |
 
 这张表由 `pnpm lint:tokens` 的依赖方向规则检查。其他与 Tauri 有关的约束：`@tauri-apps/api/window` 只允许在 `shell/` 和 `main.tsx` 里引入；`pages/` 和 `flows/` 不允许引入任何 `@tauri-apps/*`。
@@ -2106,6 +2106,8 @@ versions/<实例名>/
 
 - **Rust**：`cargo test --workspace`。涉及网络的流程用 wiremock 在本地模拟端点；命令层测试经过参数校验、实例互斥和任务登记，断言错误码、文件系统副作用和事件里的 `task_id`。CurseForge 的 key 生产只认环境变量与构建时内嵌的值，门面级测试经仅测试用的 `Petalfall::with_curseforge_key` 注入。同样仅测试用的还有 `with_curseforge_base`（API 根地址）、`with_curseforge_cdn_scope`（下载凭据的作用域指到某一个 wiremock 服务器）与 `with_curseforge_cdn_base`（按文件编号拼出的 CDN 地址与它的探测都指到本地 wiremock，只在同时用了 `with_curseforge_key` 时生效）；平台层直接构造客户端的测试用 `CurseForgeClient::with_cdn_base_url` 换 CDN 根地址，探测的用例断言 mock 收到的每个请求都是 HEAD、不带 `x-api-key` 与 Range。
 - **前端**：`pnpm test`（vitest + jsdom）。测试覆盖 DTO 适配、状态容器、页面与外壳组件、模拟后端，并有一个整应用冒烟测试：紧凑、常规、宽三档窗口宽度各配日樱、夜樱两种外观，逐个页面与主要弹窗渲染一遍，任何组合抛错即失败。
+  - 按界面语言分三个项目（`vitest.config.ts` 的 `projects`）：文件名带语言标签的（`X.en-US.test.ts`、`X.zh-TW.test.ts`）只在那种语言下跑，其余都在 `zh-CN` 里跑。语言由排在第一位的 `test/language.ts` 在任何文案模块求值之前定下；用例自己 `vi.resetModules()` 之后重新加载的 `lib/i18n` 是另一份，要自己再定一次。
+  - 译表覆盖（`lib/i18n-coverage.test.ts`）：简体中文源表叫 `X.zh-CN.ts`，译表是同名的 `X.en-US.ts`、`X.zh-TW.ts`。译表与源表逐层同形（键、函数的参数个数、数组长度），英文译表里没有中文字符；加进 `TRANSLATED` 的语言，每个源表都要有译表。
   - 进程数取逻辑处理器的一半（`vitest.config.ts` 的 `maxWorkers`）：一核一进程会和负责模块转换的主进程抢同一批物理核，满载时用例慢到超时。
   - 挂载 `LauncherProvider` 渲染整页、流程弹窗或外壳的测试文件在 `// @vitest-environment jsdom` 的下一行写 `// @module-tag heavy-page`，单例超时放到 30 秒（`HEAVY_PAGE_TEST_TIMEOUT_MS`）；标签名写错时 vitest 直接报错。一次超时的用例不会停下，它余下的异步步骤会落进同一文件的下一个用例，把后面整串带挂。
   - 等 framer-motion 的动画用 `test/dom.ts` 的 `waitForFrames(assertion)`：按条件等真实帧（3 秒上限），不睡固定时长，在假定时器下调用直接抛错。假定时器下要逐帧采样一段动画用 `stepFrames(count)`（假定时器必须连 `setInterval` 一起假掉）。换计时器之前旧计时器上可能还排着一帧，会把同文件后面的用例带歪，所以换之前要先卸载，再 `drainFrames()`。用例结束时这件事由 `test/setup.ts`（`vitest.config.ts` 的 `setupFiles`）统一做：先卸载经 `render` 挂上、还没卸载的组件，停在假定时器上的再 `drainFrames()`，等测试文件自己的收尾都跑完再换回真实计时器；`sequence.hooks` 设成 `list`，它的 `afterEach` 才排在测试文件顶层的 `afterEach` 之前。测试文件自己的收尾不用再写卸载、排空与换回真实计时器。关掉了 act 环境、按真实时间自行调度的整页测试（`App.test.tsx`、`setup/App.test.tsx`）用 `renderWithoutAct` 挂载，同样登记进这份收尾。用例中途换计时器、`beforeEach` 里由真实计时器换成假时钟、在 `describe` 里的 `afterEach` 换回真实计时器（它先于全局收尾跑）的，仍要自己先卸载、再 `drainFrames()`。全局收尾不在真实计时器上排空，同一文件里前面的用例在真实计时器上等动画、后面的用例一开头就换上假时钟的，在文件自己的 `afterEach` 里再 `drainFrames()`（`test/dom.test.tsx`、`ui/Toast.test.tsx`）。
@@ -2141,6 +2143,6 @@ versions/<实例名>/
 | slug | petalfall | `APP_SLUG` | `app_slug!()` / `APP_SLUG` |
 | 仓库地址 | https://github.com/ShinoyukiMiyako/Petalfall | `REPO_URL` | `REPO_URL` |
 
-前端常量定义在 `app/src/lib/app-info.ts`，Rust 常量定义在 `petalfall-base` 的 `brand` 模块。Rust 用宏的形式提供，是为了能放进 `concat!`：User-Agent、元数据目录名、崩溃规则表都是编译期拼接的 `&'static str`。两边的取值由上面的品牌一致性测试保证相同；仓库地址另由 `petalfall-tauri` 资讯命令的测试 `repo_url_matches_frontend` 钉住（启动器资讯读这个仓库的 GitHub Releases）。自更新也从它推出两样：开发版在 GitHub 上的清单地址（`dev_endpoint()`），与 `github.com` 下载源必须落在的 Releases 附件前缀（见「自更新的清单与下载源」）；CI 生成清单时按工作流的 `$GITHUB_REPOSITORY` 拼地址，香港机的 `put-manifest` 却写死了同一个前缀，换仓库时它要一起改。
+前端常量定义在 `app/src/lib/app-info.ts`，Rust 常量定义在 `petalfall-base` 的 `brand` 模块。繁体中文名「落櫻」（`APP_NAME_ZH_TW`）只有前端有，繁体界面的文案用它。Rust 用宏的形式提供，是为了能放进 `concat!`：User-Agent、元数据目录名、崩溃规则表都是编译期拼接的 `&'static str`。两边的取值由上面的品牌一致性测试保证相同；仓库地址另由 `petalfall-tauri` 资讯命令的测试 `repo_url_matches_frontend` 钉住（启动器资讯读这个仓库的 GitHub Releases）。自更新也从它推出两样：开发版在 GitHub 上的清单地址（`dev_endpoint()`），与 `github.com` 下载源必须落在的 Releases 附件前缀（见「自更新的清单与下载源」）；CI 生成清单时按工作流的 `$GITHUB_REPOSITORY` 拼地址，香港机的 `put-manifest` 却写死了同一个前缀，换仓库时它要一起改。
 
 crate 名、Rust 类型名、IPC 事件名前缀 `petalfall://`、自定义协议 `petalfall-tex` 和环境变量名 `PETALFALL_*` 直接写成字面量，不引用品牌常量。前四者只在同一份构建内部使用；环境变量名是对外接口，改名后机器上设着的旧名不再生效。

@@ -13,6 +13,8 @@ export type { ThirdPartyManifest, ThirdPartyPackage } from "../../scripts/third-
 
 /** 中文名：界面文案里指代产品，与相邻汉字之间不加空格。 */
 export const APP_NAME = "落樱";
+/** 繁体中文名：繁体界面的文案里指代产品。 */
+export const APP_NAME_ZH_TW = "落櫻";
 /** 英文名：字标、标题栏、窗口标题等品牌位。 */
 export const APP_NAME_EN = "Petalfall";
 /** slug：本地存储键前缀、文件与目录命名。 */
