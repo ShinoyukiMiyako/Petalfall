@@ -81,8 +81,9 @@ export function loaderSummary(plan: ModpackPlanDto): string | null {
       return null;
     case "loader_version": {
       const named = (version: string | null) => {
-        const shown = versionLabel(version);
-        return line.to.loader === null ? shown : `${LOADER_NAME[line.to.loader]} ${shown}`;
+        if (line.to.loader === null) return versionLabel(version);
+        const loader = LOADER_NAME[line.to.loader];
+        return version === null ? MODPACK_PLAN_COPY.loaderNoVersion(loader) : `${loader} ${versionLabel(version)}`;
       };
       return MODPACK_PLAN_COPY.loaderChange(named(line.loader_from), named(line.loader_to));
     }
@@ -218,7 +219,7 @@ export function restoreAllState(missing: readonly string[], unchecked: ReadonlyS
 
 /** 一行缺失文件的复选框名称：动作加路径，读屏逐行听得出是哪个文件。 */
 export function restoreLabel(path: string): string {
-  return `${MODPACK_PLAN_COPY.missingRestore} ${thirdPartyPlain(path, "path")}`;
+  return MODPACK_PLAN_COPY.missingRestore(thirdPartyPlain(path, "path"));
 }
 
 // ---------------------------------------------------------------- 入队
