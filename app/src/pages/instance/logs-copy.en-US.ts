@@ -119,7 +119,7 @@ export const CRASH_PAGE_COPY = {
   renameInstance: "Rename instance",
   changeGameDirNote: "The game directory path has non-English or special characters",
   driverSteps: "Show steps",
-  driverNote: "Can't be fixed automatically. Follow the three steps below",
+  driverNote: "Can't be fixed automatically. Follow the steps below",
   driverStep1: "Update the driver from the graphics card manufacturer's website",
   driverStep2:
     "Open the Windows graphics settings (Windows 10: Settings > System > Display > Graphics settings; Windows 11: Settings > System > Display > Graphics) and set java.exe to “High performance”",
@@ -134,7 +134,7 @@ export const CRASH_PAGE_COPY = {
   javaItem: "Java",
 
   suspectsTitle: "Mods the log points to",
-  suspectsSubtitle: "A match is only a lead, not proof that the mod is at fault",
+  suspectsSubtitle: "A match is a lead, not proof of fault",
   suspectsNone: "This log doesn't point to a specific mod.",
   noFileName: "No file name in the log",
   notInList: "Not in the list",
@@ -152,7 +152,7 @@ export const CRASH_PAGE_COPY = {
 
 export const BISECT_COPY = {
   title: "Find the problem mod",
-  subtitle: "Disables mods in batches on a copy. The original isn't affected",
+  subtitle: "Tests a copy. The original isn't affected",
 
   // ---- 开始前
   intro: "Launches a copy of the instance repeatedly, disabling mods batch by batch, to find the smallest set of mods that causes this startup crash.",

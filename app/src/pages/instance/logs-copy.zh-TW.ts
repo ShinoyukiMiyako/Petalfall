@@ -75,7 +75,7 @@ export const CRASH_PAGE_COPY = {
   fixesSubtitle: "依線索建議，變更皆可隨時改回",
   undo: "復原",
   compareLog: "對照完整記錄檔",
-  compareLogNote: "線索不足時，崩潰前的警告中往往能找到更早的源頭。",
+  compareLogNote: "線索不足時，崩潰前的警告常能找到更早的源頭。",
   open: "開啟",
   switchJava: (major) => `切換至 Java ${major}`,
   downloadJava: (major) => `下載 Java ${major}`,
@@ -104,7 +104,7 @@ export const CRASH_PAGE_COPY = {
   viewModNote: (name) => `其他模組需要 ${name} 才能啟動，請在模組頁更新，不建議停用`,
   disableMod: (name) => `停用 ${name}`,
   disableOptifine: "停用 OptiFine",
-  disableModNote: "先停用再啟動一次，確認問題是否仍存在",
+  disableModNote: "先停用再啟動，確認問題是否仍存在",
   keepLatest: "只保留最新版本",
   keepLatestNote: (n) => `停用其餘 ${n} 個 ID 相同的檔案（重新命名為 .disabled，不刪除）`,
   disabledDone: (n) => `已停用 ${n} 個檔案`,
@@ -114,7 +114,7 @@ export const CRASH_PAGE_COPY = {
   renameInstance: "重新命名實例",
   changeGameDirNote: "遊戲目錄路徑中包含中文或特殊字元",
   driverSteps: "檢視處理方式",
-  driverNote: "無法自動修復，請依下列三個步驟排查",
+  driverNote: "無法自動修復，請依下列步驟排查",
   driverStep1: "到顯示卡廠商官網更新驅動程式",
   driverStep2: "開啟 Windows 圖形設定（Windows 10：設定 > 系統 > 顯示器 > 圖形設定；Windows 11：設定 > 系統 > 顯示器 > 圖形），將 java.exe 設為「高效能」",
   copyJava: "複製 java.exe 路徑",
@@ -145,7 +145,7 @@ export const CRASH_PAGE_COPY = {
 
 export const BISECT_COPY = {
   title: "排查問題模組",
-  subtitle: "在實例副本上分批停用模組並反覆試跑，原實例不受影響",
+  subtitle: "在副本上分批停用模組試跑，原實例不受影響",
 
   // ---- 开始前
   intro: "逐批停用模組並反覆啟動副本，找出引起本次啟動崩潰的最小一組模組。",

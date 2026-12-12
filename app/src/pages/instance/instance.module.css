@@ -541,6 +541,11 @@
   max-width: 320px;
 }
 
+/* 默认窗口宽度下工具条排成一行：英文的筛选与按钮比中文宽，搜索框让到最窄 */
+.toolSearch:lang(en) {
+  flex-basis: 180px;
+}
+
 .toolRight {
   display: flex;
   align-items: center;
@@ -795,10 +800,23 @@
 }
 
 /*
- * 「可更新到」里可截断的文字层：标签里的文字是匿名的 flex 项，省略号挂不上去。行高取标签高度，裁切框与标签同高，降部不被切掉；
+ * 「前置」带着 Mod 名，长短不定：先由后面的文件名让位，文件名让完还放不下才压标签，省略号落在里面的文字层上。
+ * 只写收缩比例会让两者一起变窄，文件名的比例取得足够大，标签分到的那一份不到一个布局单位。
+ */
+.modSub > .dependencyTag {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.modSub > .modFile {
+  flex-shrink: 100000;
+}
+
+/*
+ * 「可更新到」与「前置」里可截断的文字层：标签里的文字是匿名的 flex 项，省略号挂不上去。行高取标签高度，裁切框与标签同高，降部不被切掉；
  * 两者都在标签里居中，字的位置与不包这一层时相同。紧凑档的标签不收缩，这一层在那里不截。
  */
-.updateTagText {
+.tagText {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1498,6 +1516,31 @@
   min-width: 0;
 }
 
+/*
+ * 英文与繁体的说明比简体长，一行截断会丢掉后半句：折行写全，行上下补回单行时 52 高里留出的空。
+ * 按钮也长，一行有两三个时会把文字挤成一竖条：文字至少留 150，放不下的按钮整组换到下一行、靠右。
+ */
+.fixRow .row:is(:lang(en), :lang(zh-TW)) {
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  row-gap: var(--sk-space-6);
+  padding: var(--sk-space-4) 0;
+}
+
+.fixRow .rowMain:is(:lang(en), :lang(zh-TW)) {
+  flex-basis: 150px;
+}
+
+.fixRow .rowSub:is(:lang(en), :lang(zh-TW)) {
+  white-space: normal;
+}
+
+.fixRow .rowActions:is(:lang(en), :lang(zh-TW)) {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
 .fixIcon {
   display: inline-flex;
   flex: none;
@@ -1591,6 +1634,11 @@
   color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
+}
+
+/* 繁体的来源名最长七个字，按它留宽，几行路径才对得齐 */
+.scanKind:lang(zh-TW) {
+  min-width: 7.5em;
 }
 
 /* 中间省略：目录部分先缩并出省略号，文件名尽量留全 */

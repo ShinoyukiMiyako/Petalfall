@@ -168,8 +168,8 @@ export const EXIT_LINE = {
 } satisfies Copy<typeof zh.EXIT_LINE>;
 
 export const MEMORY_NOTE = {
-  own: (currentMb) => `Maximum memory is currently ${formatMemory(currentMb)}. Changes this instance only`,
-  global: (currentMb) => `Maximum memory is currently ${formatMemory(currentMb)} (global setting). Changes this instance only`,
+  own: (currentMb) => `Maximum memory: ${formatMemory(currentMb)}. Changes this instance only`,
+  global: (currentMb) => `Maximum memory: ${formatMemory(currentMb)} (global setting). Changes this instance only`,
 } satisfies Copy<typeof zh.MEMORY_NOTE>;
 
 export const CRASH_COPY = {

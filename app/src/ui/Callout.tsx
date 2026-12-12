@@ -15,7 +15,7 @@ export interface CalloutProps {
   action?: ReactNode;
   /** 操作后动态出现时为真。 */
   announce?: boolean;
-  /** 内容是后端原文（失败原因、跳过的前置这类逐条说明）时为真：按实际行数显示，不截成两行。 */
+  /** 内容是后端原文（失败原因、跳过的前置这类逐条说明），或提示条在窄列里、两行写不完时为真：按实际行数显示，不截成两行。 */
   fullText?: boolean;
   className?: string;
 }

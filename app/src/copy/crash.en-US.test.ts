@@ -50,8 +50,8 @@ describe("崩溃诊断的英文句子", () => {
   });
 
   it("内存说明写明是不是跟随全局", () => {
-    expect(CRASH_COPY.memoryNote(4096, true)).toBe("Maximum memory is currently 4 GB (global setting). Changes this instance only");
-    expect(CRASH_COPY.memoryNote(4096, false)).toBe("Maximum memory is currently 4 GB. Changes this instance only");
+    expect(CRASH_COPY.memoryNote(4096, true)).toBe("Maximum memory: 4 GB (global setting). Changes this instance only");
+    expect(CRASH_COPY.memoryNote(4096, false)).toBe("Maximum memory: 4 GB. Changes this instance only");
   });
 
   it("诊断包没收全时写缺几项，单复数分开；收全了写保存的路径", () => {
