@@ -1286,7 +1286,7 @@ function updateModpack(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
     failAt("modpack_sync_fetch");
     if (faultIs("distribution_blocked")) {
       throw new IpcError(DISTRIBUTION_BLOCKED, `有 ${MOCK_UPDATE_BLOCKED_FILES.length} 个文件需要到 CurseForge 网页手动下载`, {
-        blocked_files: MOCK_UPDATE_BLOCKED_FILES.map((file) => ({ ...file })),
+        files: MOCK_UPDATE_BLOCKED_FILES.map((file) => ({ ...file })),
       });
     }
     const downloads = plan.items.filter((i) => writes(i) && (i.desired as MockSyncFile).provenance === "platform").length;
