@@ -14,5 +14,6 @@ export const STATE_ERROR_COPY = {
   stopTimeout: (seconds) => `遊戲處理程序未在 ${seconds} 秒內結束`,
   cancelTimeout: (instance, count) => `「${instance}」有 ${count} 個任務未能及時取消`,
   enqueueFailed: (failures) => `${failures.length} 個實例無法加入下載佇列：${failures.map((f) => `「${f.instance}」${f.reason}`).join("；")}`,
+  skinServiceDown: "皮膚服務暫時無法使用，請稍後重試",
   autoBackupRaw: (world, message) => `${world}：${message}`,
 } satisfies Copy<typeof zh.STATE_ERROR_COPY>;

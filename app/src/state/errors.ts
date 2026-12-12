@@ -8,6 +8,7 @@ import { dataFormatUnreadableText, gameDirDataTooNewText } from "../copy/data-fo
 import { INSTANCE_IN_USE_COPY } from "../copy/flows";
 import { repairRefusedText } from "../copy/instance-state";
 import { fileUnavailableText } from "../copy/pack-source";
+import { STATE_ERROR_COPY } from "../copy/state-errors";
 import { instanceBusyFromError, isInstanceBusy } from "../domain/instance-busy";
 import { IpcError, isIpcError, UNKNOWN_ERROR_CODE } from "../ipc/errors";
 import { FOREIGN_INSTANCE_INVALID, FOREIGN_INSTANCE_UNSUPPORTED, type ForeignInstanceInvalidDetail, type ForeignInstanceUnsupportedDetail } from "../ipc/foreign";
@@ -25,6 +26,8 @@ import { PACK_FILE_UNAVAILABLE } from "../ipc/modpack";
 import type { UpdateSourceFailureDto, UpdateSourceFailureKind } from "../ipc/system";
 import { activeLanguage } from "../lib/i18n";
 import { wordedDataFormat } from "./worded-reasons";
+
+const SERVICE_UNAVAILABLE_CODE = "ServiceUnavailable";
 
 function numericDetail(detail: unknown, key: string): number | null {
   if (typeof detail !== "object" || detail === null) return null;
@@ -153,9 +156,21 @@ function repairRefusedReason(error: IpcError): string | null {
   return typeof reason === "object" && reason !== null ? repairRefusedText(id, reason) : null;
 }
 
+/**
+ * 换皮肤、换披风与读披风列表时的服务器故障。后端的 ServiceUnavailable 与登录共用，原文说的是登录服务，光看错误码分不出是哪种操作，
+ * 所以由 state 里发这几种请求的地方换成这个类型，正文改说皮肤服务。错误码、原文与细节照留，按码分流与「复制错误信息」不受影响。
+ */
+class SkinServiceDownError extends IpcError {}
+
+/** 皮肤与披风的请求失败时用：服务器故障换成 SkinServiceDownError，其余错误原样返回。 */
+export function asSkinServiceError(error: unknown): unknown {
+  return isIpcError(error) && error.code === SERVICE_UNAVAILABLE_CODE ? new SkinServiceDownError(error.code, error.message, error.detail) : error;
+}
+
 export function describeError(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   if (!isIpcError(error)) return error.message;
+  if (error instanceof SkinServiceDownError) return STATE_ERROR_COPY.skinServiceDown;
   const inUse = inUseReason(error);
   if (inUse !== null) return inUse;
   const dataFormat = dataFormatReason(error);

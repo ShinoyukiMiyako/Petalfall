@@ -2,7 +2,8 @@
 // 页面只经这里碰后端。
 // 换好后让 skin:<uuid> 失效，账户页、标题栏与主页问候卡各自重取、交叉淡化换上新皮肤（披风随皮肤信息一起来）；
 // 发起的弹窗已关也照做。换披风另让 capes:<uuid> 失效，弹窗里拥有的披风列表跟着重读。
-// 闸内续期判定要重新登录、微软应用未获批准、缺 client_id 三种结局与刷新账户信息同样分流，其余失败原样抛出。
+// 闸内续期判定要重新登录、微软应用未获批准、缺 client_id 三种结局与刷新账户信息同样分流，其余失败抛出；
+// 服务器故障的正文改说皮肤服务（state/errors 的 asSkinServiceError），后端的原文说的是登录服务。
 // 限流冷却按账户记在这里而不在弹窗里：弹窗关掉再打开、或从通知里换回上一张时撞上限流，弹窗都按同一个到期时刻禁用。
 // 后端的冷却表皮肤与披风共用一格，这里也只记一份：换披风撞上限流后，换皮肤同样要等到期。
 // 进行中的集合皮肤与披风各记一份：两者在后端按账户排队，互不挡住对方的按钮。
@@ -12,6 +13,7 @@ import type { SkinModel } from "../ipc/art";
 import { prepareCapeFile, resetCape, setCape, uploadCape, type CapeChangeDto, type CapeDraftDto } from "../ipc/capes";
 import { isIpcError } from "../ipc/errors";
 import { prepareSkinFile, resetSkin, skinUploadOptions, uploadSkin, type SkinChangeDto, type SkinDraftDto, type SkinUploadOptionsDto } from "../ipc/skins";
+import { asSkinServiceError } from "./errors";
 import { capesKey } from "./queries/capes";
 import { invalidate } from "./resource";
 
@@ -121,7 +123,9 @@ export function prepareCapeDraft(path: string): Promise<CapeDraftDto> {
 
 /** 这个账户能从本应用传哪几种材质。 */
 export function loadSkinUploadOptions(accountUuid: string): Promise<SkinUploadOptionsDto> {
-  return skinUploadOptions(accountUuid);
+  return skinUploadOptions(accountUuid).catch((error: unknown) => {
+    throw asSkinServiceError(error);
+  });
 }
 
 /**
@@ -152,7 +156,7 @@ export function skinFileRejectionOf(error: unknown): SkinFileRejection | null {
 
 /**
  * 换皮肤与换披风共用的一次写请求：进行中把账户记进 inflight；changed 之后让 invalidated 里的查询失效，弹窗已关也照做。
- * RateLimited 时按 rateLimitedUntil 记下这个账户的冷却再原样抛出，换成功即清掉。
+ * RateLimited 时按 rateLimitedUntil 记下这个账户的冷却再抛出，换成功即清掉。
  */
 async function runChange<T>(accountUuid: string, inflight: Inflight, send: () => Promise<T>, invalidated: readonly string[]): Promise<ChangeResult<T>> {
   begin(inflight, accountUuid);
@@ -167,7 +171,7 @@ async function runChange<T>(accountUuid: string, inflight: Inflight, send: () =>
     if (isIpcError(error) && error.code === RELOGIN_REQUIRED_CODE) return { kind: "expired" };
     if (isIpcError(error) && error.code === APP_NOT_APPROVED_CODE) return { kind: "not_approved" };
     if (isIpcError(error) && error.code === MSA_CLIENT_ID_MISSING_CODE) return { kind: "no_client_id" };
-    throw error;
+    throw asSkinServiceError(error);
   } finally {
     end(inflight, accountUuid);
   }

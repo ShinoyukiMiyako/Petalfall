@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { listOwnedCapes, type OwnedCapeDto } from "../../ipc/capes";
+import { asSkinServiceError } from "../errors";
 import { resources, useResource, type ResourceResult } from "../resource";
 
 export type { CapeInfoDto } from "../../ipc/art";
@@ -19,7 +20,9 @@ export function useOwnedCapes(accountUuid: string | null): ResourceResult<OwnedC
   const key = accountUuid === null ? null : capesKey(accountUuid);
   const owned = useResource(key, () => {
     if (accountUuid === null) throw new Error("未启用的查询不应发出请求");
-    return listOwnedCapes(accountUuid);
+    return listOwnedCapes(accountUuid).catch((error: unknown) => {
+      throw asSkinServiceError(error);
+    });
   });
   // 订阅先于这个 effect 建好：首次挂上时条目还在 loading，订阅本身就会去取，这里只管缓存里已有的那份
   useEffect(() => {
