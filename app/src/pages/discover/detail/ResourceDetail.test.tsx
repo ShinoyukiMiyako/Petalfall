@@ -1321,9 +1321,13 @@ describe("资源详情：整合包清单", () => {
 });
 
 describe("资源详情：前置说明", () => {
-  it("计划里跳过的前置逐条照原文列出，提示框不截成两行", async () => {
-    const lines = ["可选前置 Roughly Enough Items (REI) 未自动安装，需要时请手动添加", "工具类关联 Mod Menu 未自动安装"];
-    ipc.overrides.set("plan_install", () => ({ items: [], optional: [], skipped: lines }));
+  it("计划里跳过的前置逐条列出，提示框不截成两行", async () => {
+    const lines = ["前置 Roughly Enough Items (REI) 没有适配该实例的版本，未加入计划", "工具类关联 Mod Menu 未自动安装"];
+    const skipped = [
+      { kind: "no_compatible_version", project: "Roughly Enough Items (REI)" },
+      { kind: "tool", project: "Mod Menu" },
+    ];
+    ipc.overrides.set("plan_install", () => ({ items: [], optional: [], skipped }));
     await mount({ platform: "modrinth", projectId: "AANobbMI", sources: [], listedType: "mod" });
     expect(target("生存").getAttribute("aria-checked")).toBe("true");
 

@@ -2,8 +2,8 @@
 
 use petalfall_core::{
     AggregateResult, EventSink, ModLoader, Platform, ProjectDetail, ResourceInstallOutcome,
-    ResourceTarget, ResourceType, SearchCursor, SearchEntry, SearchQuery, SkippedPlatform,
-    SortField,
+    ResourceTarget, ResourceType, SearchCursor, SearchEntry, SearchQuery, SkipNote,
+    SkippedPlatform, SortField,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -45,8 +45,8 @@ pub struct ModInstallOutcomeDto {
     pub file_name: String,
     pub path: String,
     pub platform: Platform,
-    /// 这个版本要的必需前置里没有照办的，每条一句中文。开局 Mod 不走确认计划，靠它告诉玩家。
-    pub skipped: Vec<String>,
+    /// 这个版本要的必需前置里没有照办的。开局 Mod 不走确认计划，靠它告诉玩家。
+    pub skipped: Vec<SkipNote>,
 }
 
 fn search_result_dto(result: AggregateResult) -> SearchResultDto {

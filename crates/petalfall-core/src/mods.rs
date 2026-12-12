@@ -39,7 +39,7 @@ use serde::Serialize;
 
 use crate::blocked::{BlockedFile, ClaimedCopy, place_claimed, single_blocked};
 use crate::data_format::GuardMode;
-use crate::deps::{InstallPlan, PlannedItem};
+use crate::deps::{InstallPlan, PlannedItem, SkipNote};
 use crate::error::{CoreError, Result};
 use crate::event::{CoreEvent, EventSink, emit};
 use crate::facade::Petalfall;
@@ -85,8 +85,8 @@ pub struct ModInstallOutcome {
     pub path: PathBuf,
     /// 来源平台。
     pub platform: Platform,
-    /// 这个版本要的必需前置里没有照办的，每条一句中文，见 [`InstallPlan::unmet`]。
-    pub skipped: Vec<String>,
+    /// 这个版本要的必需前置里没有照办的，见 [`InstallPlan::unmet`]。
+    pub skipped: Vec<SkipNote>,
 }
 
 /// 一个实例与 Mod 相关的全部目录，同源于一次隔离判定。
@@ -277,7 +277,7 @@ impl Petalfall {
         project_id: &str,
         mod_version_id: &str,
         events: Option<&EventSink>,
-    ) -> Result<Vec<String>> {
+    ) -> Result<Vec<SkipNote>> {
         self.guard_game_dir(GuardMode::Use).await?;
         let plan = self
             .plan_install(version_id, platform, project_id, mod_version_id, &[])
@@ -294,9 +294,13 @@ impl Petalfall {
                 .title
                 .clone()
                 .unwrap_or_else(|| root.version.file_name.clone());
-            let note = format!("{name} 在补装前已更换版本或已移除，未安装它缺少的前置");
-            emit(events, CoreEvent::warning(note.clone()));
-            return Ok(vec![note]);
+            emit(
+                events,
+                CoreEvent::warning(format!(
+                    "{name} 在补装前已更换版本或已移除，未安装它缺少的前置"
+                )),
+            );
+            return Ok(vec![SkipNote::RequirerChanged { name }]);
         }
         let outcome = self
             .install_planned(
@@ -2086,7 +2090,9 @@ mod tests {
             .remove_mod("1.21", "fabric-api-d1.jar", Unlink)
             .await
             .unwrap();
-        let stale = "Sodium 在补装前已更换版本或已移除，未安装它缺少的前置".to_owned();
+        let stale = SkipNote::RequirerChanged {
+            name: "Sodium".to_owned(),
+        };
 
         // 计划时装着 v1、执行前已更新到 v2：不降级，也不补 v1 的前置
         let notes = petalfall
@@ -2513,9 +2519,16 @@ mod tests {
         assert_eq!(
             outcome.skipped,
             vec![
-                "前置 Lib 已按更新设置保留现有版本，未更换为 sodium-v2.jar 指定的版本".to_owned(),
-                "前置 gone 在平台上已不存在，未加入计划".to_owned(),
-                "前置 No Fit 没有适配该实例的版本，未加入计划".to_owned(),
+                SkipNote::HeldBack {
+                    project: "Lib".to_owned(),
+                    file_name: "sodium-v2.jar".to_owned(),
+                },
+                SkipNote::ProjectGone {
+                    project: "gone".to_owned(),
+                },
+                SkipNote::NoCompatibleVersion {
+                    project: "No Fit".to_owned(),
+                },
             ]
         );
     }
