@@ -37,6 +37,7 @@ import { useReflow } from "../../lib/reflow";
 import { cx } from "../../lib/util";
 import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
+import { errorText } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector, useNow, useNowSince } from "../../state/launcher";
 import {
   useInstanceContent,
@@ -269,7 +270,7 @@ function BrokenBanner({ inst, reason, exit, ops }: { inst: InstanceSummary; reas
             </Button>
           }
         >
-          {`${sentence(refusal)}${unreadableHint(inst.incomplete !== null)}`}
+          {OVERVIEW_COPY.unreadableBody(sentence(refusal), unreadableHint(inst.incomplete !== null))}
         </Banner>
       );
     }
@@ -580,17 +581,21 @@ function StatsCard({
 
 // ---------------------------------------------------------------- 存档
 
-/** 「进入」的禁用原因：带对象的结论与启动入口说同一句（被当作基底、依赖的实例正忙、准入规则）。 */
+/**
+ * 「进入」的禁用原因。仍在安装、要先修复，以及带对象的结论（被当作基底、依赖的实例正忙、准入规则）与启动入口说同一句。
+ * 要先修复只给修得好的实例：整合包没导入完、补全修不好的经 brokenBlockReason 换成各自的说法。
+ */
 function enterWorldReason(inst: InstanceSummary, block: EnterWorldBlock): string {
   if (block === "checking") return PACK_CHECK_COPY.busyReason;
-  if (typeof block === "string") return block === "broken" ? brokenBlockReason(inst, OVERVIEW_COPY.enterWorldBlocked.broken) : OVERVIEW_COPY.enterWorldBlocked[block];
+  if (block === "installing") return LAUNCH_COPY.stillInstalling;
+  if (block === "broken") return brokenBlockReason(inst, LAUNCH_COPY.needsRepair);
+  if (typeof block === "string") return OVERVIEW_COPY.enterWorldBlocked[block];
   if (block.kind === "inherited") return INSTANCE_IN_USE_COPY.launch(block.usedBy);
   if (block.kind === "base_busy") return LAUNCH_COPY.baseBusy(block.base, block.activity);
   return LAUNCH_COPY.admission(block);
 }
 
-const MODE_LABEL = { survival: "生存", creative: "创造", adventure: "冒险", spectator: "旁观", hardcore: "极限" } as const;
-const MODE_TILE: Readonly<Record<keyof typeof MODE_LABEL, WorldMode | null>> = {
+const MODE_TILE: Readonly<Record<keyof typeof OVERVIEW_COPY.mode, WorldMode | null>> = {
   survival: "survival",
   creative: "creative",
   adventure: "adventure",
@@ -666,7 +671,7 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
                           ) : (
                             <>
                               <span data-mode={w.mode === null ? undefined : w.mode} className={styles.modeText}>
-                                {w.mode === null ? OVERVIEW_COPY.modeUnknown : MODE_LABEL[w.mode]}
+                                {w.mode === null ? OVERVIEW_COPY.modeUnknown : OVERVIEW_COPY.mode[w.mode]}
                               </span>
                               {` · ${w.last_played === null ? OVERVIEW_COPY.worldNeverPlayed : formatRelative(w.last_played, now)}`}
                             </>
@@ -786,7 +791,7 @@ function InfoCard({ inst, queryId, onTab }: { inst: InstanceSummary; queryId: st
 
   const javaValue = () => {
     if (java.status === "loading") throw new Error("加载门已放行，Java 信息却还在加载");
-    if (java.status === "error") return <span className={styles.dangerText}>{java.error.message}</span>;
+    if (java.status === "error") return <span className={styles.dangerText}>{errorText(java.error)}</span>;
     // useJavaInfo 等全局设置读到才放行，这里读到 null 是装配错了
     if (autoDownload === null) throw new Error("Java 信息已读到，全局设置却还没读到");
     const info = java.value;
@@ -829,7 +834,7 @@ function InfoCard({ inst, queryId, onTab }: { inst: InstanceSummary; queryId: st
 
   const memoryValue = () => {
     if (memory.status === "loading") throw new Error("加载门已放行，内存信息却还在加载");
-    if (memory.status === "error") return <span className={styles.dangerText}>{memory.error.message}</span>;
+    if (memory.status === "error") return <span className={styles.dangerText}>{errorText(memory.error)}</span>;
     return (
       <span className={styles.num}>
         {formatMemory(memory.value.effectiveMb)}
