@@ -39,7 +39,7 @@ import { CopyButton } from "../../ui/KV";
 import { LabelSlot } from "../../ui/LabelSlot";
 import { ProgressBar } from "../../ui/ProgressBar";
 import { Skeleton } from "../../ui/Skeleton";
-import { BISECT_COPY, TRIAL_KIND_LABEL, VERDICT_LABEL } from "./copy";
+import { BISECT_COPY, TRIAL_KIND_LABEL, trialScopeLabel, VERDICT_LABEL } from "./copy";
 import s from "./bisect.module.css";
 import { disabledFileName, enabledFileName, modName } from "./model";
 import type { InstanceOps } from "./ops";
@@ -213,7 +213,7 @@ function RunningBody({ active }: { active: ActiveBisect }) {
   else if (snap.current === null) heading = BISECT_COPY.between;
   else {
     heading = BISECT_COPY.trialTitle(snap.current.index, snap.current.kind);
-    detail = BISECT_COPY.trialScope(snap.current.enabled_count, snap.current.suspects, snap.current.running);
+    detail = trialScopeLabel(snap.current.enabled_count, snap.current.suspects, snap.current.running);
   }
   const copy = snap !== null && snap.phase === "copying" && snap.copy !== null ? snap.copy : null;
 
@@ -360,7 +360,7 @@ function ConclusionBody({
                   {VERDICT_LABEL[t.verdict]}
                 </span>
                 <span className={s.num}>{BISECT_COPY.trialDuration(t.duration_ms)}</span>
-                <span className={s.clues}>{t.categories.length === 0 ? BISECT_COPY.noClues : t.categories.map(crashCategoryLabel).join("、")}</span>
+                <span className={s.clues}>{t.categories.length === 0 ? BISECT_COPY.noClues : BISECT_COPY.trialClues(t.categories.map(crashCategoryLabel))}</span>
               </li>
             ))}
           </ol>

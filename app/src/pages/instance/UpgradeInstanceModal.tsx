@@ -18,7 +18,7 @@ import type { LoaderKind } from "../../domain/types";
 import { heldView, useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
-import { errorRecord } from "../../state/errors";
+import { errorText } from "../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useLoaderVersions, useManifest, type LoaderVersionDto } from "../../state/queries/catalog";
 import { useUpgradePreview, type ModMigrationItemDto, type UpgradePreviewDto } from "../../state/queries/clone-upgrade";
@@ -229,12 +229,12 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
                   </Button>
                 }
               >
-                {`${UPGRADE_COPY.manifestError}：${errorRecord(manifest.error).message}`}
+                {UPGRADE_COPY.manifestError(errorText(manifest.error))}
               </Callout>
             )}
             {manifestProblem !== null && (
               <Callout key="manifest-empty" tone="danger" announce fullText>
-                {`${UPGRADE_COPY.manifestError}：${manifestProblem}`}
+                {UPGRADE_COPY.manifestError(manifestProblem)}
               </Callout>
             )}
             {loaderVersions.status === "error" && (
@@ -248,7 +248,7 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
                   </Button>
                 }
               >
-                {`${UPGRADE_COPY.loaderVersionsError}：${errorRecord(loaderVersions.error).message}`}
+                {UPGRADE_COPY.loaderVersionsError(errorText(loaderVersions.error))}
               </Callout>
             )}
             {downgrade && <WarnNote key="downgrade">{UPGRADE_COPY.downgrade}</WarnNote>}
@@ -290,7 +290,7 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
                           </Button>
                         }
                       >
-                        {`${UPGRADE_COPY.previewError}：${errorRecord(preview.error).message}`}
+                        {UPGRADE_COPY.previewError(errorText(preview.error))}
                       </Callout>
                     );
                   }

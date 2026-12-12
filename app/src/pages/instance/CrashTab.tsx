@@ -55,7 +55,7 @@ import { Toggle } from "../../ui/Toggle";
 import { Tooltip } from "../../ui/Tooltip";
 import { useExportDiagnosticBundle } from "../shared/useExportDiagnosticBundle";
 import { BisectCard } from "./BisectCard";
-import { CRASH_PAGE_COPY, MODS_COPY, SETTINGS_COPY } from "./copy";
+import { CRASH_PAGE_COPY, CRASH_READ_ERROR, matchedLineLabel, MODS_COPY, SETTINGS_COPY, suspectToggleLabel } from "./copy";
 import { useMemoryInfo, useRequiredMajor } from "./hooks";
 import styles from "./instance.module.css";
 import { crashFixes, crashFixKey, disabledFileName, enabledFileName, hasGraphicsClue, matchSuspect, modName, type CrashFix } from "./model";
@@ -258,7 +258,7 @@ function SummaryCard({ inst, ops, view, report, crashActive, onTab, onRename }: 
             ) : (
               <h2 className={styles.crashTitle}>
                 {unique.length > 0 ? CRASH_PAGE_COPY.clueCount(report.diagnoses.length) : CRASH_COPY.noClueTitle}
-                <span className={styles.soft}>{unique.length > 0 ? CRASH_PAGE_COPY.clueTail(unique) : `，${CRASH_COPY.noClueExplain}`}</span>
+                <span className={styles.soft}>{unique.length > 0 ? CRASH_PAGE_COPY.clueTail(unique) : CRASH_PAGE_COPY.noClueTail(CRASH_COPY.noClueExplain)}</span>
               </h2>
             )}
             {report.log_path !== null && (
@@ -427,7 +427,7 @@ function ClueCard({ index, clue, report, required }: { index: number; clue: Cras
 function MatchedLines({ clue, source }: { clue: CrashClueDto; source: Exclude<CrashClueDto["source"], "exit_code"> }) {
   return (
     <div className={styles.matched}>
-      <span className={styles.soft}>{CRASH_PAGE_COPY.matchedLine(clue.line, source)}</span>
+      <span className={styles.soft}>{matchedLineLabel(clue.line, source)}</span>
       <div className={styles.matchedBox}>
         {clue.context.map((line, i) => (
           <div key={i} className={styles.matchedLine}>
@@ -571,12 +571,12 @@ function FixesCard({
   // 推一键尝试要的每一样都可能读不出来；漏掉任何一样，ready 永远等不到，卡片就一直停在骨架上。
   // 实例设置读不出来时内存也跟着报同一个错，所以设置排在内存前面，标题才对得上真正没读出来的那一样
   const failure = firstFailure([
-    [CRASH_PAGE_COPY.readError.settings, settings],
-    [CRASH_PAGE_COPY.readError.memory, memory],
-    [CRASH_PAGE_COPY.readError.javaList, runtimes],
-    [CRASH_PAGE_COPY.readError.javaRequired, required],
-    [CRASH_PAGE_COPY.readError.mods, modsError],
-    [CRASH_PAGE_COPY.readError.gpu, graphics ? gpu : null],
+    [CRASH_READ_ERROR.settings, settings],
+    [CRASH_READ_ERROR.memory, memory],
+    [CRASH_READ_ERROR.javaList, runtimes],
+    [CRASH_READ_ERROR.javaRequired, required],
+    [CRASH_READ_ERROR.mods, modsError],
+    [CRASH_READ_ERROR.gpu, graphics ? gpu : null],
   ]);
   // 与模块级加载同一口径：300 ms 内推出来就不出骨架（照样按行占位，只是看不见），骨架出现后至少停留 300 ms 再与行交叉淡化
   const gate = useLoadingGate(failure === null && (fixes === null || settings.status !== "ready"));
@@ -738,7 +738,7 @@ function FixRow({
     void switches.set(files.map((f) => f.fileName), enabled).then((ok) => {
       setBusy(false);
       if (!ok) return;
-      const names = files.map((f) => f.name).join("、");
+      const names = files.map((f) => f.name);
       if (enabled) actions.toast("info", CRASH_PAGE_COPY.enabledToast(names));
       else actions.toast("info", CRASH_PAGE_COPY.disabledToast(names), CRASH_PAGE_COPY.suspectDisabledBody);
       onDone({ note, undo: null });
@@ -962,8 +962,8 @@ function SuspectsCard({ ops, report, mods, switches }: { ops: InstanceOps; repor
     const next = !switches.of(mod).enabled;
     void switches.set([mod.file_name], next).then((ok) => {
       if (!ok) return;
-      if (next) actions.toast("info", CRASH_PAGE_COPY.enabledToast(name));
-      else actions.toast("info", CRASH_PAGE_COPY.disabledToast(name), CRASH_PAGE_COPY.suspectDisabledBody);
+      if (next) actions.toast("info", CRASH_PAGE_COPY.enabledToast([name]));
+      else actions.toast("info", CRASH_PAGE_COPY.disabledToast([name]), CRASH_PAGE_COPY.suspectDisabledBody);
     });
   };
 
@@ -985,7 +985,7 @@ function SuspectsCard({ ops, report, mods, switches }: { ops: InstanceOps; repor
       <Loadable view={gate.view} skeleton={skeleton}>
         {() => {
           if (mods.status === "loading") throw new Error("加载门放行时 Mod 列表不可能还在读取");
-          if (mods.status === "error") return <ModuleError title={CRASH_PAGE_COPY.readError.mods} error={mods.error} onRetry={mods.reload} />;
+          if (mods.status === "error") return <ModuleError title={CRASH_READ_ERROR.mods} error={mods.error} onRetry={mods.reload} />;
           if (named === 0) return <p className={styles.soft}>{CRASH_PAGE_COPY.suspectsNone}</p>;
           return (
             <ul className={styles.rows}>
@@ -1022,7 +1022,7 @@ function SuspectsCard({ ops, report, mods, switches }: { ops: InstanceOps; repor
                       <Toggle
                         checked={state.enabled}
                         onChange={() => toggle(mod)}
-                        ariaLabel={CRASH_PAGE_COPY.toggleLabel(name, state.enabled)}
+                        ariaLabel={suspectToggleLabel(name, state.enabled)}
                         disabledReason={lock !== undefined ? lock : state.pending ? MODS_COPY.togglePending : undefined}
                       />
                     )}
