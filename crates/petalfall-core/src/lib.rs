@@ -63,6 +63,7 @@ mod instance_upgrade;
 pub mod instances;
 pub mod java;
 pub mod launch;
+mod launch_cause;
 pub mod launcher_update;
 pub mod ledger;
 pub mod link_guard;

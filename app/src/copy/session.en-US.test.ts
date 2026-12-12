@@ -1,4 +1,4 @@
-// 启动会话文案的英文界面：挑句子的逻辑选到英文，句末标点、单复数与后端的简体原文各按英文处理。
+// 启动会话文案的英文界面：挑句子的逻辑选到英文，句末标点与单复数各按英文处理。
 import { describe, expect, it } from "vitest";
 import { AVATAR_LINE, failureCopy, failureToastLabel, LAUNCH_COPY, launchWarningCopy, phaseLabel, sentence, SESSION_COPY, type FailureContext } from "./session";
 
@@ -74,17 +74,17 @@ describe("启动失败", () => {
     expect(failureCopy("files_offline", { count: 3 }, STEVE).body).toBe("3 files are still missing, and there is no internet connection.");
   });
 
-  it("下载与起进程失败：后端的简体原文不进正文，指到完整日志；文件可能被占用的提示照旧", () => {
-    const params = { count: 1, reason: "另一个程序正在使用此文件，进程无法访问。" };
+  it("下载与起进程失败：原因接在正文里、补上句点；文件可能被占用时多一句提示", () => {
+    const params = { count: 1, reason: "Couldn't read or write D:/mc/a.jar" };
     const alone = failureCopy("files_failed", params, STEVE);
     expect(alone.title).toBe("1 file failed to download");
-    expect(alone.body).toBe("All download sources have been tried. See the full log for the cause.");
+    expect(alone.body).toBe("All download sources have been tried. Couldn't read or write D:/mc/a.jar.");
     expect(failureCopy("files_failed", { ...params, other_games: 1 }, STEVE).body).toBe(
-      "All download sources have been tried. See the full log for the cause. Another running game may be using the files. Stop the other games, then try again.",
+      "All download sources have been tried. Couldn't read or write D:/mc/a.jar. Another running game may be using the files. Stop the other games, then try again.",
     );
-    expect(failureCopy("spawn_failed", { message: "无法启动 C:/jdk/bin/java.exe：拒绝访问。" }, { ...STEVE, javaPinned: true })).toEqual({
+    expect(failureCopy("spawn_failed", { message: "Couldn't start C:/jdk/bin/java.exe: Access is denied. (os error 5)" }, { ...STEVE, javaPinned: true })).toEqual({
       title: "Couldn't start the game process",
-      body: "See the full log for the cause.",
+      body: "Couldn't start C:/jdk/bin/java.exe: Access is denied. (os error 5).",
       fix: { kind: "open_logs", label: "Full log" },
       secondary: { kind: "auto_java", label: "Select Java automatically" },
     });

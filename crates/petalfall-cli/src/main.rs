@@ -436,7 +436,8 @@ async fn launch(
         Err(LaunchFailed::Failure(failure)) => {
             eprintln!("启动失败 [{}]：{}", failure.code.as_str(), failure.message);
             for (key, value) in &failure.params {
-                eprintln!("  {key} = {value}");
+                // 原因是对象，这里只打印其中的中文原文。
+                eprintln!("  {key} = {}", value.get("message").unwrap_or(value));
             }
             return Err(LaunchFailed::Failure(failure));
         }

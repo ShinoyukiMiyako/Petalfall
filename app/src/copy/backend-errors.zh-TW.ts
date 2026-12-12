@@ -5,7 +5,7 @@ import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type * as en from "./backend-errors.en-US";
 import { INSTANCE_NAME_ERROR } from "./common";
 import { DATA_FORMAT_TASK_FAILURE } from "./data-format";
-import { byKind, withDetail, within, type ErrorText } from "./error-detail";
+import { byKind, withDetail, within, type ErrorText, type LaunchCauseText } from "./error-detail";
 import { fileUnavailableText } from "./pack-source";
 
 /** 一句话里最多点几个名字，其余写总数。 */
@@ -624,3 +624,21 @@ export const FILE_FAILURE_TEXT = {
   diskFull: "磁碟空間不足",
   other: "無法讀取或變更檔案",
 } satisfies Readonly<Record<keyof typeof en.FILE_FAILURE_TEXT, string>>;
+
+export const LAUNCH_CAUSE_TEXT = {
+  client_jar_missing: "缺少用戶端 jar，且沒有提供下載位址",
+  request: ({ url }) => `對 ${url} 的請求失敗`,
+  status: ({ url, status }) => `伺服器對 ${url} 傳回 HTTP ${status}`,
+  incomplete: ({ url, expected, actual }) => `${url} 未下載完整（應為 ${expected} 位元組，實際收到 ${actual} 位元組）`,
+  size_mismatch: ({ url, expected, actual }) => `${url} 的檔案大小不符（應為 ${expected} 位元組，實際為 ${actual} 位元組）`,
+  checksum: ({ algorithm, expected, actual }) => `檔案未通過 ${algorithm} 驗證（應為 ${expected}，實際為 ${actual}）`,
+  io: ({ path }) => `無法讀寫 ${path}`,
+  archive: ({ path }) => `無法讀取壓縮檔 ${path}`,
+  unsafe_path: ({ path }) => `路徑 ${path} 位於遊戲目錄之外，已拒絕寫入`,
+  java_list: ({ major }) => `無法取得 Java ${major} 的檔案清單`,
+  java_unusable: ({ major }) => `剛下載的 Java ${major} 無法執行`,
+  authlib_info: ({ url }) => `無法解析 ${url} 提供的 authlib-injector 組建資訊`,
+  authlib_checksum: "下載的 authlib-injector 未通過總和檢查碼驗證",
+  spawn: ({ program, error }) => `無法啟動 ${program}：${error}`,
+  other: "原因請見完整記錄檔",
+} satisfies LaunchCauseText;

@@ -1,4 +1,4 @@
-// 启动会话文案的繁体界面：挑句子的逻辑选到繁体，后端的简体原文不进正文。
+// 启动会话文案的繁体界面：挑句子的逻辑选到繁体，句末标点按繁体处理。
 import { describe, expect, it } from "vitest";
 import { failureCopy, failureToastLabel, LAUNCH_COPY, launchWarningCopy, phaseLabel, sentence, SESSION_COPY, type FailureContext } from "./session";
 
@@ -23,11 +23,11 @@ describe("启动会话的繁体文案", () => {
     expect(failureCopy("account_service_down", {}, { ...STEVE, accountKind: "authlib" }).body).toBe("登入服務發生故障，與帳號 Steve 無關。請稍後重試。");
   });
 
-  it("下载与起进程失败：后端的简体原文不进正文，指到完整日志", () => {
-    const params = { count: 2, reason: "连接超时" };
-    expect(failureCopy("files_failed", params, STEVE).body).toBe("已在所有下載來源上重試過。原因請見完整記錄檔。");
-    expect(failureCopy("files_failed", { ...params, other_games: 1 }, STEVE).body).toBe("已在所有下載來源上重試過。原因請見完整記錄檔。檔案可能正被同時執行的遊戲佔用，請先結束其他遊戲再重試。");
-    expect(failureCopy("spawn_failed", { message: "无法启动 java.exe：拒绝访问。" }, STEVE)).toMatchObject({ body: "原因請見完整記錄檔。", fix: { kind: "open_logs", label: "完整記錄檔" } });
+  it("下载与起进程失败：原因接在正文里、补上句号", () => {
+    const params = { count: 2, reason: "無法讀寫 D:/mc/a.jar" };
+    expect(failureCopy("files_failed", params, STEVE).body).toBe("已在所有下載來源上重試過。無法讀寫 D:/mc/a.jar。");
+    expect(failureCopy("files_failed", { ...params, other_games: 1 }, STEVE).body).toBe("已在所有下載來源上重試過。無法讀寫 D:/mc/a.jar。檔案可能正被同時執行的遊戲佔用，請先結束其他遊戲再重試。");
+    expect(failureCopy("spawn_failed", { message: "無法啟動 java.exe：存取被拒。 (os error 5)" }, STEVE)).toMatchObject({ body: "無法啟動 java.exe：存取被拒。 (os error 5)。", fix: { kind: "open_logs", label: "完整記錄檔" } });
   });
 
   it("启动提醒按码取标题与动作", () => {

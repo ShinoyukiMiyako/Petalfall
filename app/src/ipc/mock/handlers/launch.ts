@@ -4,7 +4,7 @@
 // 用 setMockLaunchWarnings 给下一份崩溃报告带上启动提醒。崩溃报告只扫会话日志，不模拟 hs_err 与 crash-reports 文件。
 
 import type { FailureCode } from "../../../domain/types";
-import type { FailureReasonDto } from "../../backend-reasons";
+import type { FailureReasonDto, LaunchCauseDto } from "../../backend-reasons";
 import type { ConfigDto } from "../../config";
 import type { CrashClueDto, CrashReportDto, ExitCodeKind, ExitCodeNoteDto, LaunchLogDto, LaunchWarningCode, SessionOutcome } from "../../diagnostics";
 import { IpcError } from "../../errors";
@@ -171,7 +171,7 @@ interface Occupant {
 interface PendingFailure {
   code: FailureCode;
   message: string;
-  params: Record<string, string | number>;
+  params: Record<string, string | number | LaunchCauseDto>;
 }
 
 /** 账户验证类的失败码：以这些码失败的启动记一笔，供之后「以离线方式进单人」判定。 */
@@ -609,7 +609,7 @@ export function setMockLaunchWarnings(codes: LaunchWarningCode[]): void {
 }
 
 /** 下一次启动在对应阶段以该失败码失败。 */
-export function failNextMockLaunch(code: string, params: Record<string, string | number>, message = `模拟的启动失败 ${code}`): void {
+export function failNextMockLaunch(code: string, params: Record<string, string | number | LaunchCauseDto>, message = `模拟的启动失败 ${code}`): void {
   if (!isFailureStageCode(code)) throw new Error(`未知的启动失败码 ${code}`);
   pendingFailure = { code, message, params };
 }

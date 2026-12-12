@@ -1,6 +1,6 @@
 // 繁体界面上后端错误的正文：参数写进句子，参数不全时退到笼统的一句，后端给的简体原因不露出来。
 import { describe, expect, it } from "vitest";
-import { backendErrorText, fileFailureText } from "./backend-errors";
+import { backendErrorText, fileFailureText, launchCauseText } from "./backend-errors";
 import { BACKEND_ERROR_TEXT } from "./backend-errors.zh-TW";
 
 const text = (code: string, detail?: unknown) => backendErrorText({ code, message: "后端原文", detail });
@@ -24,6 +24,13 @@ describe("后端错误的繁体正文", () => {
     expect(text("busy", { reason: "limit", phase: "running", version_id: "1.21" })).toBe("「1.21」正在執行，同一時間只能執行一個遊戲");
     expect(text("instance_busy", { id: "1.21", activity: "modifying" })).toBe("實例「1.21」正在變更或匯出，請稍後重試");
     expect(text("instance_move_blocked", { id: "1.21", blocker: { kind: "insufficient_space", needed: 3 * 1024 ** 3, available: 1024 ** 3 } })).toBe("目標磁碟空間不足：需要 3.0 GB，可用 1.0 GB");
+  });
+
+  it("启动失败的原因按种类写繁体，不带后端的中文原文", () => {
+    const message = "后端原文";
+    expect(launchCauseText({ kind: "size_mismatch", message, url: "https://a/a.jar", expected: 2048, actual: 100 })).toBe("https://a/a.jar 的檔案大小不符（應為 2048 位元組，實際為 100 位元組）");
+    expect(launchCauseText({ kind: "java_unusable", message, major: 21 })).toBe("剛下載的 Java 21 無法執行");
+    expect(launchCauseText({ kind: "other", message })).toBe("原因請見完整記錄檔");
   });
 
   it("码表里没有的码带上码；文件读写失败按系统错误码取句", () => {

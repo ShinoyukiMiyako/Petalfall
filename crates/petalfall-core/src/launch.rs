@@ -48,6 +48,7 @@ use crate::data_format::GuardMode;
 use crate::error::{CoreError, OfflineFallbackRefusal};
 use crate::event::{CoreEvent, DownloadProgress};
 use crate::facade::Petalfall;
+use crate::launch_cause::{LaunchCause, LaunchCauseKind};
 use crate::memory::scan_loaded_mods;
 use crate::session::{GameRun, TrialRun};
 use crate::workdir::{discovered, read_version_json};
@@ -483,7 +484,7 @@ impl FailureCode {
 pub struct LaunchFailure {
     pub code: FailureCode,
     pub message: String,
-    /// 插值参数（数字或字符串）。
+    /// 插值参数：数字或字符串；文件没备齐与进程起不来的原因是对象，带中文原文 `message` 与种类、参数。
     pub params: BTreeMap<String, Value>,
     /// 底层原因。
     #[source]
@@ -1904,7 +1905,13 @@ impl Petalfall {
                         ),
                     )
                     .param("count", 1)
-                    .param("reason", "客户端 jar 缺失且未提供下载地址")
+                    .param(
+                        "reason",
+                        LaunchCause::new(
+                            "客户端 jar 缺失且未提供下载地址",
+                            LaunchCauseKind::ClientJarMissing,
+                        ),
+                    )
                     .into());
                 }
             }
@@ -2002,7 +2009,7 @@ impl Petalfall {
             }
             LaunchFailure::new(FailureCode::FilesFailed, format!("补全旧版资源失败：{err}"))
                 .param("count", missing)
-                .param("reason", err.to_string())
+                .param("reason", LaunchCause::install(&err))
                 .caused_by(err)
                 .into()
         })?;
@@ -2134,7 +2141,10 @@ impl Petalfall {
                     format!("刚下载的 Java {major} 无法运行：{reason}"),
                 )
                 .param("count", 1)
-                .param("reason", reason)
+                .param(
+                    "reason",
+                    LaunchCause::new(reason, LaunchCauseKind::JavaUnusable { major }),
+                )
             })?;
         reporter
             .info(format!("Java {major} 已就绪：{}", java.path.display()))
@@ -2211,7 +2221,13 @@ impl Petalfall {
                 format!("authlib-injector {} 校验不通过", release.version),
             )
             .param("count", 1)
-            .param("reason", "authlib-injector 校验不通过")
+            .param(
+                "reason",
+                LaunchCause::new(
+                    "authlib-injector 校验不通过",
+                    LaunchCauseKind::AuthlibChecksum,
+                ),
+            )
             .into());
         }
         Ok(jar)
@@ -2254,7 +2270,7 @@ fn agent_unavailable(err: crate::authlib::LatestLookupError) -> LaunchFailure {
     };
     let failure = LaunchFailure::new(code, format!("获取 authlib-injector 失败：{err}"))
         .param("count", 1)
-        .param("reason", err.to_string());
+        .param("reason", LaunchCause::authlib_lookup(&err));
     match err {
         crate::authlib::LatestLookupError::Download(inner) => failure.caused_by(inner),
         crate::authlib::LatestLookupError::Parse { .. }
@@ -2355,14 +2371,9 @@ fn spawn_game(
     game_log: Option<LogBatchSink>,
 ) -> Result<GameSession, LaunchFailed> {
     petalfall_launch::spawn(command, clock, log, game_log).map_err(|err| {
-        let message = match &err {
-            petalfall_launch::LaunchError::Spawn { program, source } => {
-                format!("无法启动 {}：{source}", program.display())
-            }
-            other => other.to_string(),
-        };
-        LaunchFailure::new(FailureCode::SpawnFailed, message.clone())
-            .param("message", message)
+        let cause = LaunchCause::spawn(&err);
+        LaunchFailure::new(FailureCode::SpawnFailed, cause.message.clone())
+            .param("message", cause)
             .caused_by(err)
             .into()
     })
@@ -2560,11 +2571,11 @@ fn classify_download(
     }
     let first = failures
         .first()
-        .map(|f| innermost(&f.error).to_string())
+        .map(|f| LaunchCause::download(innermost(&f.error)))
         .expect("调用方只在有失败时归类");
     let failure = LaunchFailure::new(
         FailureCode::FilesFailed,
-        format!("有 {} 个文件下载失败：{first}", failures.len()),
+        format!("有 {} 个文件下载失败：{}", failures.len(), first.message),
     )
     .param("count", failures.len())
     .param("reason", first);
@@ -2589,7 +2600,7 @@ fn java_download_failure(major: u32, err: petalfall_java::Error) -> LaunchFailed
     };
     LaunchFailure::new(code, format!("下载 Java {major} 运行时失败：{err}"))
         .param("count", 1)
-        .param("reason", err.to_string())
+        .param("reason", LaunchCause::java(major, &err))
         .caused_by(err)
         .into()
 }
@@ -2664,7 +2675,7 @@ fn natives_failure(what: &str, err: petalfall_install::Error) -> LaunchFailed {
     }
     LaunchFailure::new(FailureCode::FilesFailed, format!("{what}本地库失败：{err}"))
         .param("count", 1)
-        .param("reason", err.to_string())
+        .param("reason", LaunchCause::install(&err))
         .caused_by(err)
         .into()
 }
@@ -6877,8 +6888,15 @@ mod tests {
         let files = classify_download(&report, 3, Path::new(r"D:\mc"), 0);
         assert_eq!(files.code, FailureCode::FilesFailed);
         assert_eq!(files.params.get("count"), Some(&Value::from(2)));
-        let reason = files.params.get("reason").and_then(Value::as_str).unwrap();
-        assert!(reason.contains("404"), "{reason}");
+        assert_eq!(
+            files.params.get("reason"),
+            Some(&serde_json::json!({
+                "message": "HTTP 状态码 404: https://bmclapi2.bangbang93.com/maven/a.jar",
+                "kind": "status",
+                "url": "https://bmclapi2.bangbang93.com/maven/a.jar",
+                "status": 404,
+            }))
+        );
     }
 
     /// 文件被别的进程占着（共享冲突 32、锁冲突 33，包在换源错误里）且有别的局在跑时，下载失败多带在跑的局数；

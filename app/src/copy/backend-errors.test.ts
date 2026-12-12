@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { UNKNOWN_ERROR_CODE } from "../ipc/errors";
-import { backendErrorText, fileFailureText } from "./backend-errors";
+import { backendErrorText, fileFailureText, launchCauseText } from "./backend-errors";
 import * as enUS from "./backend-errors.en-US";
 import * as zhTW from "./backend-errors.zh-TW";
 
@@ -40,6 +40,10 @@ describe("简体中文界面", () => {
   it("照写后端原文，不看错误码与 detail", () => {
     expect(backendErrorText({ code: "io", message: "文件 IO 失败: D:/a.jar", detail: { path: "D:/a.jar" } })).toBe("文件 IO 失败: D:/a.jar");
     expect(backendErrorText({ code: "早先的码", message: "原文" })).toBe("原文");
+  });
+
+  it("启动失败的原因照写原文", () => {
+    expect(launchCauseText({ kind: "status", message: "HTTP 状态码 404: https://a/a.jar", url: "https://a/a.jar", status: 404 })).toBe("HTTP 状态码 404: https://a/a.jar");
   });
 
   it("文件读写失败写整条原因链", () => {

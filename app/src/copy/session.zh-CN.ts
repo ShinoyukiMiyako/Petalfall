@@ -199,7 +199,7 @@ export const LAUNCH_FAILURE = {
     other: { title: "登录服务暂时不可用", body: (account: string) => `登录服务出现故障，与账户 ${account} 无关。请稍后重试。` },
   },
   files_offline: { title: "需要联网补全文件", body: (count: number) => `仍缺少 ${count} 个文件，当前无网络连接。` },
-  /** reason 是后端给的第一条失败原因，已补上句末标点。 */
+  /** reason 是第一条失败原因，已按界面语言写好、补上句末标点。 */
   files_failed: {
     title: (count: number) => `有 ${count} 个文件下载失败`,
     body: (reason: string) => `已在所有下载源上重试过。${reason}`,
@@ -221,7 +221,7 @@ export const LAUNCH_FAILURE = {
     title: "路径含 Java 无法读取的字符",
     body: (char: string, path: string) => `「${char}」不在此电脑的系统编码中，Java 无法读取 ${path}。请更改实例名称或更换游戏目录，避开该字符。`,
   },
-  /** message 是后端给的原文，含系统给的原因。 */
+  /** message 是已按界面语言写好的原因，含系统给的那一段，句末没有标点。 */
   spawn_failed: { title: "游戏进程无法启动", body: (message: string) => message },
 } as const;
 

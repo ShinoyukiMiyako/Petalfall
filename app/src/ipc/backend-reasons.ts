@@ -123,6 +123,29 @@ export type StampProblemDto =
   | { kind: "not_integer"; found: JsonKindDto }
   | { kind: "out_of_range"; found: string };
 
+/**
+ * 启动时文件没备齐（files_failed、files_offline 的 reason）、进程起不来（spawn_failed 的 message）的原因。message 是后端的中文原文，
+ * 只有简体中文界面用它。java_list 是取不到 Java 的下载清单，java_unusable 是刚下载的 Java 跑不起来，authlib_info 是读不懂
+ * authlib-injector 的构建信息，other 只有原文。
+ */
+export type LaunchCauseDto = { message: string } & (
+  | { kind: "client_jar_missing" }
+  | { kind: "request"; url: string }
+  | { kind: "status"; url: string; status: number }
+  | { kind: "incomplete"; url: string; expected: number; actual: number }
+  | { kind: "size_mismatch"; url: string; expected: number; actual: number }
+  | { kind: "checksum"; algorithm: string; expected: string; actual: string }
+  | { kind: "io"; path: string }
+  | { kind: "archive"; path: string }
+  | { kind: "unsafe_path"; path: string }
+  | { kind: "java_list"; major: number }
+  | { kind: "java_unusable"; major: number }
+  | { kind: "authlib_info"; url: string }
+  | { kind: "authlib_checksum" }
+  | { kind: "spawn"; program: string; error: string }
+  | { kind: "other" }
+);
+
 /** 发布签名整合包进到了哪一步。 */
 export type PublishStageDto =
   | { kind: "hash"; count: number }

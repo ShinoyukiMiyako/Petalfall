@@ -137,10 +137,6 @@ export const FAILURE_TOAST_LABEL = {
   reinstall_loader: "重新安裝",
 } satisfies Copy<typeof zh.FAILURE_TOAST_LABEL>;
 
-// 下载与起进程失败的原因是后端给的简体中文原文，没有种类可译；同一句写在会话日志的末尾，繁体指到日志
-const CAUSE_IN_LOG = "原因請見完整記錄檔。";
-const ALL_SOURCES_TRIED = "已在所有下載來源上重試過。";
-
 export const LAUNCH_FAILURE = {
   java_missing: {
     title: (major: number) => `找不到 Java ${major}`,
@@ -164,8 +160,8 @@ export const LAUNCH_FAILURE = {
   files_offline: { title: "需要連上網路以補齊檔案", body: (count: number) => `仍缺少 ${count} 個檔案，目前沒有網路連線。` },
   files_failed: {
     title: (count: number) => `有 ${count} 個檔案下載失敗`,
-    body: (_reason: string) => `${ALL_SOURCES_TRIED}${CAUSE_IN_LOG}`,
-    inUseBody: (_reason: string) => `${ALL_SOURCES_TRIED}${CAUSE_IN_LOG}檔案可能正被同時執行的遊戲佔用，請先結束其他遊戲再重試。`,
+    body: (reason: string) => `已在所有下載來源上重試過。${reason}`,
+    inUseBody: (reason: string) => `已在所有下載來源上重試過。${reason}檔案可能正被同時執行的遊戲佔用，請先結束其他遊戲再重試。`,
   },
   natives_in_use: {
     title: "原生函式庫正被另一個遊戲使用",
@@ -182,7 +178,7 @@ export const LAUNCH_FAILURE = {
     title: "路徑含有 Java 無法讀取的字元",
     body: (char: string, path: string) => `「${char}」不在此電腦的系統編碼中，Java 無法讀取 ${path}。請變更實例名稱或更換遊戲目錄，避開該字元。`,
   },
-  spawn_failed: { title: "遊戲處理程序無法啟動", body: (_message: string) => CAUSE_IN_LOG },
+  spawn_failed: { title: "遊戲處理程序無法啟動", body: (message: string) => `${message}。` },
 } satisfies Copy<typeof zh.LAUNCH_FAILURE>;
 
 // ---------------------------------------------------------------- 启动提醒

@@ -310,13 +310,14 @@ describe("改名后点击留着的通知：启动失败的修复动作", () => {
   });
 
   it("完整日志：导航到新名字的日志页", async () => {
-    await failLaunch("生存", "spawn_failed", { message: "拒绝访问" });
+    await failLaunch("生存", "spawn_failed", { message: { kind: "spawn", message: "无法启动 java.exe：拒绝访问", program: "java.exe", error: "拒绝访问" } });
     await rename("生存", "生存二");
     expect(routeOf("「生存」启动失败")).toEqual({ page: "instance", id: "生存二", tab: "logs" });
+    expect(store.getState().sessions).toMatchObject([{ failure: { code: "spawn_failed", params: { message: "无法启动 java.exe：拒绝访问" } } }]);
   });
 
   it("别的实例改名不动这一条", async () => {
-    await failLaunch("生存", "spawn_failed", { message: "拒绝访问" });
+    await failLaunch("生存", "spawn_failed", { message: { kind: "spawn", message: "无法启动 java.exe：拒绝访问", program: "java.exe", error: "拒绝访问" } });
     await rename("创造", "创造二");
     expect(routeOf("「生存」启动失败")).toEqual({ page: "instance", id: "生存", tab: "logs" });
   });
