@@ -11,7 +11,7 @@ it("带路径的繁体句子里恰好有一处路径", () => {
 });
 
 it("列举用顿号，密钥号可缺", () => {
-  expect(SIGNED_SYNC_NOTICE_COPY.notice.newGroups(["高清材質", "小地圖"])).toBe("清單新增選用群組：高清材質、小地圖。預設已按服主設定處理，可在整合包卡片中調整。");
-  expect(SIGNED_SYNC_NOTICE_COPY.blockBody.unknown_signer(null)).toBe("清單由未獲背書的新金鑰簽發，已拒絕本次更新。如需更換簽署者，請在整合包卡片中使用新連結重新訂閱。");
-  expect(SIGNED_SYNC_NOTICE_COPY.blockBody.unknown_signer("f9d20a18c4017b3e")).toContain("（金鑰編號 f9d20a18c4017b3e）");
+  expect(SIGNED_SYNC_NOTICE_COPY.notice.newGroups(["高清材質", "小地圖"])).toBe("清單新增選用群組：高清材質、小地圖。已依服主的預設設定處理，可在整合包卡片中調整。");
+  expect(SIGNED_SYNC_NOTICE_COPY.blockBody.unknown_signer(null)).toBe("清單由未獲背書的新金鑰簽署，已拒絕本次更新。如需更換簽署者，請在整合包卡片中使用新連結重新訂閱。");
+  expect(SIGNED_SYNC_NOTICE_COPY.blockBody.unknown_signer("f9d20a18c4017b3e")).toContain("（金鑰識別碼 f9d20a18c4017b3e）");
 });
