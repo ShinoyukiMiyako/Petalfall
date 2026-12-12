@@ -28,6 +28,7 @@ import {
   payloadFailures,
   readHeads,
   releaseManifestUrl,
+  stableGate,
 } from "./release-heads.mjs";
 import { codeOf, job, jobNames, parseWorkflow, stepKeys, steps } from "./workflow-lines.mjs";
 
@@ -632,6 +633,44 @@ describe("gate beta：测试版的版本先后", () => {
   });
 });
 
+describe("gate stable：正式版的版本先后", () => {
+  it("低于预览版、高于已发布的正式版时通过；补丁不和测试版比，下一个基础号的测试版已经发出也照样放行", () => {
+    const cases = [
+      ["1.0.0", heads({ dev: "1.1.0-dev.61", beta: "1.0.0-beta.6" })],
+      ["1.0.1", heads({ dev: "1.1.0-dev.70", beta: "1.0.0-beta.6", stable: "1.0.0" })],
+      ["1.0.2", heads({ dev: "1.2.0-dev.80", beta: "1.1.0-beta.1", stable: "1.0.1" })],
+      ["1.1.0", heads({ dev: "1.2.0-dev.80", beta: "1.1.0-beta.4", stable: "1.0.2" })],
+    ];
+    for (const [version, value] of cases) assert.deepEqual(stableGate(version, value), { failures: [], notices: [] }, version);
+  });
+
+  it("dev 还没抬到下一个基础号时拒绝：正式版高于同一基础号的所有预览版", () => {
+    for (const version of ["1.0.0", "1.0.1"]) {
+      assert.deepEqual(stableGate(version, heads({ dev: "1.0.0-dev.97", beta: "1.0.0-beta.6" })).failures, [
+        `本包 ${version} 不低于已发布的预览版 1.0.0-dev.97（来源 hk）：正式版必须低于预览版，先在 dev 上抬基础号、发出预览版`,
+      ]);
+    }
+  });
+
+  it("不高于已发布的正式版时拒绝", () => {
+    for (const version of ["1.0.1", "1.0.0"]) {
+      assert.deepEqual(stableGate(version, heads({ dev: "1.1.0-dev.3", stable: "1.0.1" })).failures, [
+        `本包 ${version} 不高于已发布的正式版 1.0.1（来源 hk）：正式版客户端只装更新的版本`,
+      ]);
+    }
+  });
+
+  it("预览版没有验得过的发布时不比，打 notice", () => {
+    assert.deepEqual(stableGate("1.0.0", heads({})), { failures: [], notices: ["预览版还没有验得过的发布，不比本包是否低于预览版"] });
+  });
+
+  it("带预发布标识、主版本为 0 或带前导零时是用法错误", () => {
+    for (const version of ["1.0.0-beta.1", "1.0.0-dev.1", "0.2.0", "1.0.01", "v1.0.0"]) {
+      assert.throws(() => stableGate(version, heads({})), { message: `本包版本 ${JSON.stringify(version)} 不是正式版的形状 X.Y.Z（主版本至少为 1）` });
+    }
+  });
+});
+
 function headsFile(value) {
   const path = tempPath("heads.json");
   writeFileSync(path, formatHeads(value));
@@ -654,6 +693,15 @@ describe("gate 命令行", () => {
     assert.equal(await main(["gate", "beta", "rehearsal", "1.0.0-beta.0", headsFile(heads({ dev: "0.1.0-dev.41", beta: "1.0.0-beta.2" }))], harness.deps), 0);
     assert.deepEqual(harness.err, ["::notice::演练，不挡构建：本包 1.0.0-beta.0 不低于已发布的预览版 0.1.0-dev.41（来源 hk）：测试版必须低于预览版"]);
     assert.deepEqual(harness.out, []);
+    // 正式版在 dev 上演练时基础号还没抬，1.0.0 必然不低于 1.0.0-dev.N
+    const stable = makeDeps();
+    const path = headsFile(heads({ dev: "1.0.0-dev.97", beta: "1.0.0-beta.5" }));
+    assert.equal(await main(["gate", "stable", "rehearsal", "1.0.0", path], stable.deps), 0);
+    assert.deepEqual(stable.err, [
+      "::notice::演练，不挡构建：本包 1.0.0 不低于已发布的预览版 1.0.0-dev.97（来源 hk）：正式版必须低于预览版，先在 dev 上抬基础号、发出预览版",
+    ]);
+    const release = makeDeps();
+    assert.equal(await main(["gate", "stable", "release", "1.0.0", path], release.deps), 1);
   });
 
   it("通过时以 0 退出，notice 照打", async () => {
@@ -670,10 +718,10 @@ describe("gate 命令行", () => {
     const path = headsFile(heads({}));
     const cases = [
       [["gate", "dev", "rehearsal", "1.0.0-dev.1", path], "::error::dev 没有演练模式，只能传 release"],
-      [["gate", "stable", "release", "1.0.0", path], '::error::通道只能是 dev 或 beta："stable"'],
+      [["gate", "nightly", "release", "1.0.0", path], '::error::通道只能是 dev、beta、stable："nightly"'],
       [["gate", "beta", "dry-run", "1.0.0-beta.1", path], '::error::模式只能是 release 或 rehearsal："dry-run"'],
       [["gate", "dev", "release", "1.0.0-beta.1", path], '::error::本包版本 "1.0.0-beta.1" 不是预览版的形状 X.Y.Z-dev.N'],
-      [["gate", "dev", "release", "1.0.0-dev.1"], "::error::参数应为 4 个（<dev|beta> <release|rehearsal> <本包版本> <heads 文件>），实际 3 个"],
+      [["gate", "dev", "release", "1.0.0-dev.1"], "::error::参数应为 4 个（<dev|beta|stable> <release|rehearsal> <本包版本> <heads 文件>），实际 3 个"],
     ];
     for (const [argv, message] of cases) {
       const harness = makeDeps();
@@ -797,6 +845,7 @@ describe("floors：写进构建的出厂底线", () => {
       ["dev", heads({ dev: "1.0.0-dev.57" }), '{"beta":null,"stable":null}'],
       ["beta", heads({ dev: "1.0.0-dev.57", beta: "1.0.0-beta.3" }), '{"stable":null}'],
       ["beta", published, '{"stable":"1.0.1"}'],
+      ["stable", published, "{}"],
       // 序号超过 2^53 时照样逐字抄版本串，不经过数值
       ["dev", heads({ beta: "1.0.0-beta.9007199254740993" }), '{"beta":"1.0.0-beta.9007199254740993","stable":null}'],
     ];
@@ -808,6 +857,7 @@ describe("floors：写进构建的出厂底线", () => {
     for (const [channel, expected] of [
       ["dev", '{"beta":"1.0.0-beta.3","stable":null}'],
       ["beta", '{"stable":null}'],
+      ["stable", "{}"],
     ]) {
       const run = spawnSync(process.execPath, [SCRIPT, "floors", channel, path], { encoding: "utf8" });
       assert.equal(run.status, 0, run.stderr);
@@ -823,7 +873,7 @@ describe("floors：写进构建的出厂底线", () => {
       [JSON.stringify({ dev: null, beta: { version: "1.0.0-beta.3" }, stable: null }), /^::error::heads 文件里 beta 应为 null 或恰好带 version、source 的对象$/],
       [JSON.stringify({ dev: null, beta: null, stable: head("0.1.5", "hk") }), /^::error::heads 文件里 stable 的版本 "0\.1\.5" 不是正式版的形状$/],
     ];
-    for (const channel of ["dev", "beta"]) {
+    for (const channel of ["dev", "beta", "stable"]) {
       for (const [text, message] of cases) {
         const path = tempPath("heads.json");
         writeFileSync(path, text);
@@ -836,19 +886,19 @@ describe("floors：写进构建的出厂底线", () => {
     }
   });
 
-  it("通道不是 dev 或 beta、参数个数不对或有空参数是用法错误，以 2 退出", async () => {
+  it("通道不在三个之列、参数个数不对或有空参数是用法错误，以 2 退出", async () => {
     const path = headsFile(heads({}));
     const cases = [
-      [["floors", "stable", path], '::error::通道只能是 dev 或 beta："stable"'],
-      [["floors", "dev"], "::error::参数应为 2 个（<dev|beta> <heads 文件>），实际 1 个"],
-      [["floors", "beta", "release", path], "::error::参数应为 2 个（<dev|beta> <heads 文件>），实际 3 个"],
-      [["floors", "", path], "::error::第 1 个参数 <dev|beta> 是空的"],
+      [["floors", "nightly", path], '::error::通道只能是 dev、beta、stable："nightly"'],
+      [["floors", "dev"], "::error::参数应为 2 个（<dev|beta|stable> <heads 文件>），实际 1 个"],
+      [["floors", "beta", "release", path], "::error::参数应为 2 个（<dev|beta|stable> <heads 文件>），实际 3 个"],
+      [["floors", "", path], "::error::第 1 个参数 <dev|beta|stable> 是空的"],
     ];
     for (const [argv, message] of cases) {
       const harness = makeDeps();
       assert.equal(await main(argv, harness.deps), 2, argv.join(" "));
       assert.equal(harness.err[0], message);
-      assert.match(harness.err[1], /^用法：\n(?:.*\n)*  release-heads\.mjs floors <dev\|beta> <heads 文件>\n/);
+      assert.match(harness.err[1], /^用法：\n(?:.*\n)*  release-heads\.mjs floors <dev\|beta\|stable> <heads 文件>\n/);
       assert.deepEqual(harness.out, []);
     }
   });
@@ -875,7 +925,7 @@ function git(cwd, ...args) {
 
 const dataFormatSource = (value) => `//! 数据格式号。\n\n/// 做了旧版本读不了的落盘改动就把它加一。\npub const DATA_FORMAT: u32 = ${value};\n`;
 
-describe("data-format：数据格式号不倒退与测试版的祖先判据（临时 git 仓库）", () => {
+describe("data-format：数据格式号不倒退与测试版、正式版的祖先判据（临时 git 仓库）", () => {
   const origin = join(root, "origin");
   const originUrl = pathToFileURL(origin).href;
   const commits = {};
@@ -931,6 +981,8 @@ describe("data-format：数据格式号不倒退与测试版的祖先判据（�
     git(origin, "tag", "-a", "-m", "测试版 0", "v1.0.0-beta.0", commits.d0);
     git(origin, "tag", "v1.0.0-beta.1", commits.d2);
     git(origin, "tag", "v1.0.0-beta.2", commits.promoted);
+    // 正式版 1.0.0 出在晋级那个提交上，1.0.1 是从它切出的补丁
+    git(origin, "tag", "v1.0.0", commits.promoted);
   });
 
   function setDevBuild(commit) {
@@ -949,10 +1001,11 @@ describe("data-format：数据格式号不倒退与测试版的祖先判据（�
     return dir;
   }
 
-  async function dataFormat(branch, channel, beta, mode = "release") {
+  // previous 是本通道已发布的最高版本，不给就是还没发布过；dev 的一律是 1.0.0-dev.57
+  async function dataFormat(branch, channel, previous, mode = "release") {
     const clone = cloneAt(branch);
     const headsPath = tempPath("heads.json");
-    writeFileSync(headsPath, formatHeads(heads({ dev: "1.0.0-dev.57", beta })));
+    writeFileSync(headsPath, formatHeads(heads({ dev: "1.0.0-dev.57", ...(channel === "dev" ? {} : { [channel]: previous }) })));
     const outputPath = tempPath("github-output");
     writeFileSync(outputPath, "");
     const remote = (repo) => {
@@ -1046,6 +1099,27 @@ describe("data-format：数据格式号不倒退与测试版的祖先判据（�
     );
   });
 
+  it("stable：首个正式版还没有上一版可比，跳过并打 notice，祖先判据照查", async () => {
+    const promoted = await dataFormat("beta-merge", "stable", null);
+    assert.deepEqual(
+      { code: promoted.code, err: promoted.err, output: promoted.output },
+      { code: 0, err: ["::notice::正式版还没有验得过的发布，不查数据格式号是否倒退"], output: "data-format=2\nprevious-data-format=skipped\n" },
+    );
+    const picked = await dataFormat("beta-pick", "stable", null);
+    assert.equal(picked.code, 1);
+    assert.deepEqual(picked.err, [
+      "::notice::正式版还没有验得过的发布，不查数据格式号是否倒退",
+      `::error::dev 上把数据格式号改成 2 的提交 ${commits.d3} 不是 HEAD 的祖先：加号的提交只能随晋级合并进入正式版，不能单独摘进来`,
+    ]);
+  });
+
+  it("stable：与上一个正式版的 tag 所指提交比，不小于时通过，倒退时失败", async () => {
+    const kept = await dataFormat("beta-merge", "stable", "1.0.0");
+    assert.deepEqual({ code: kept.code, err: kept.err, output: kept.output }, { code: 0, err: [], output: "data-format=2\nprevious-data-format=2\n" });
+    const reverted = await dataFormat("beta-revert", "stable", "1.0.0");
+    assert.deepEqual({ code: reverted.code, err: reverted.err }, { code: 1, err: [`::error::${backwards(1, 2)}`] });
+  });
+
   it("演练里两条检查不过都只打 notice，以 0 退出", async () => {
     const picked = await dataFormat("beta-pick", "beta", "1.0.0-beta.1", "rehearsal");
     assert.deepEqual(
@@ -1070,14 +1144,18 @@ describe("data-format：数据格式号不倒退与测试版的祖先判据（�
   });
 });
 
-// 下面几条约定横跨启动器的 Rust 源码与两条流水线。两侧的测试各自只看得到自己那一边：Rust 的测试只在本地跑，
+// 下面几条约定横跨启动器的 Rust 源码与三条流水线。两侧的测试各自只看得到自己那一边：Rust 的测试只在本地跑，
 // 工作流的契约测试不读 Rust。两边各改各的时每一侧的测试都照样通过，坏在发出去的包上，所以在这里对拍。
 // 读 Rust 源码一律按常量名、函数名找定义，不依赖行号与周围的代码。
 const KEY_TABLE_RS = "app/src-tauri/src/commands/update_channels.rs";
 const UPDATER_RS = "app/src-tauri/src/commands/updater.rs";
 const BRAND_RS = "crates/petalfall-base/src/brand.rs";
 const TAURI_CONF = "app/src-tauri/tauri.conf.json";
-const PIPELINES = { dev: ".github/workflows/dev-build.yml", beta: ".github/workflows/beta-release.yml" };
+const PIPELINES = {
+  dev: ".github/workflows/dev-build.yml",
+  beta: ".github/workflows/beta-release.yml",
+  stable: ".github/workflows/stable-release.yml",
+};
 const CHANNEL_LABELS = { dev: "预览版", beta: "测试版", stable: "正式版" };
 const ENDPOINT_CONSTS = { dev: "DEV_ENDPOINT", beta: "BETA_ENDPOINT", stable: "PRIMARY_ENDPOINT" };
 const SHELL_SRC = "app/src-tauri/src";
@@ -1201,7 +1279,7 @@ describe("启动器与流水线两侧对拍", () => {
     );
   });
 
-  it("两条流水线注入插件配置的公钥文件，就是钥表给本包通道的那一个", () => {
+  it("三条流水线注入插件配置的公钥文件，就是钥表给本包通道的那一个", () => {
     const table = keyTable();
     for (const [channel, path] of Object.entries(PIPELINES)) {
       const { file } = injection(path);
@@ -1226,7 +1304,7 @@ describe("启动器与流水线两侧对拍", () => {
     }
   });
 
-  it("tauri.conf.json 与两条流水线的注入行都不含 installerArgs", () => {
+  it("tauri.conf.json 与三条流水线的注入行都不含 installerArgs", () => {
     // 更新插件构造每个检查器时都把 installerArgs 从配置抄进去：配置里一旦有它，自动检查的检查器也会带着它拉起安装程序，
     // 只该由换通道安装带上的参数就混进了普通更新
     assert.ok(!readRepoText(TAURI_CONF).includes("installerArgs"), `${TAURI_CONF} 里出现了 installerArgs，普通更新也会带着它拉起安装程序`);
@@ -1275,7 +1353,7 @@ describe("启动器与流水线两侧对拍", () => {
     );
   });
 
-  it(`两条流水线各写一次 ${FLOORS_VAR}，与启动器读的是同一个名字`, () => {
+  it(`三条流水线各写一次 ${FLOORS_VAR}，与启动器读的是同一个名字`, () => {
     for (const path of Object.values(PIPELINES)) {
       const writes = envWrites(path, FLOORS_VAR);
       assert.equal(
