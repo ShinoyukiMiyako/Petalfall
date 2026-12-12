@@ -14,7 +14,7 @@ export const saveFailed = (name: string) => `無法儲存「${name}」`;
 
 export const SECTION_HINT = {
   general: "啟動後行為、語言",
-  download: "下載來源、速度與代理",
+  download: "來源、速度與代理伺服器",
   java: "執行環境與自動選擇",
   game: "記憶體、隔離與目錄",
   appearance: "明暗、強調色、花瓣、動畫",
@@ -41,8 +41,8 @@ export const GENERAL_COPY = {
   afterLaunch: "遊戲啟動後",
   followSystemGameLanguage: "遊戲語言跟隨系統語言",
   followSystemGameLanguageDesc: "啟動前為尚未設定語言的實例套用 Windows 的顯示語言，匯入的整合包所附的預設英文也會一併取代。已在遊戲中選擇的語言保持不變",
-  skipAccessibilityOnboarding: "略過首次無障礙引導",
-  skipAccessibilityOnboardingDesc: "實例首次啟動時不顯示 Minecraft 的朗讀程式與無障礙提示。只影響尚未啟動過遊戲的目錄，未隔離的實例共用一個目錄。需要朗讀程式時請關閉此項",
+  skipAccessibilityOnboarding: "略過首次啟動的協助工具引導",
+  skipAccessibilityOnboardingDesc: "實例首次啟動時不顯示 Minecraft 的朗讀功能與協助工具提示。只影響尚未啟動過遊戲的目錄，未隔離的實例共用一個目錄。需要朗讀功能時請關閉此項",
   advancedTitle: "進階",
   clientId: "Microsoft 登入 client_id",
   clientIdDesc: "自訂 Azure 應用程式的 client_id，用於 Microsoft 正版登入。基於安全考量，不會顯示已儲存的值",
@@ -126,7 +126,7 @@ export const PROXY_MODE = {
   },
   none: { label: "不使用代理伺服器", desc: "一律直接連線，忽略系統設定與環境變數" },
   http: { label: "HTTP 代理伺服器", desc: "透過下方填寫的 HTTP 代理伺服器連網，本機位址（localhost、127.0.0.1）仍直接連線" },
-  socks5: { label: "SOCKS5 代理伺服器", desc: "透過下方填寫的 SOCKS5 代理伺服器連網，網域也由其解析。本機位址仍直接連線" },
+  socks5: { label: "SOCKS5 代理伺服器", desc: "透過下方填寫的 SOCKS5 代理伺服器連網，網域名稱由代理伺服器解析。本機位址仍直接連線" },
 } satisfies Copy<typeof zh.PROXY_MODE>;
 
 export const PROXY_HOST_ERROR = {
@@ -141,7 +141,7 @@ export const PROXY_HOST_ERROR = {
 
 export const PROXY_PORT_ERROR = {
   not_number: "連接埠只能是數字",
-  out_of_range: "連接埠需要在 1 到 65535 之間",
+  out_of_range: "連接埠必須介於 1 到 65535 之間",
 } satisfies Copy<typeof zh.PROXY_PORT_ERROR>;
 
 // ---------------------------------------------------------------- 外观
@@ -153,7 +153,7 @@ export const APPEARANCE_COPY = {
   accentSubtitle: "按鈕、選取狀態、進度列與花瓣隨之變色",
   motionTitle: "背景與動態效果",
   petals: "飄落花瓣",
-  petalsDesc: "首頁背景少量像素花瓣緩慢飄落，滑鼠經過時輕輕避開",
+  petalsDesc: "首頁背景有少量像素花瓣緩慢飄落，滑鼠經過時會輕輕避開",
   petalsReduced: "「減少動畫」已開啟，花瓣改為靜止的散落畫面，不再飄動",
   panorama: "櫻花林全景背景",
   panoramaDesc: "首頁背景更換為原版的櫻花林全景，花瓣仍在全景前飄落。全景圖讀取自本機的遊戲檔案。",
@@ -168,8 +168,8 @@ export const APPEARANCE_COPY = {
   scaleTitle: "介面縮放",
   scaleSubtitle: "調整文字與控制項的大小，視窗的最小尺寸隨之調整",
   coverBackground: "實例卡片預設背景",
-  coverBackgroundDesc: "實例的卡片背景設為跟隨預設時使用此背景。方塊平鋪採用封面方塊的材質，讀取自本機的遊戲檔案。",
-  coverBackgroundNoArt: "實例的卡片背景設為跟隨預設時使用此背景。本機尚無原版材質，方塊平鋪暫以漸層花瓣顯示。",
+  coverBackgroundDesc: "實例的卡片背景設為「跟隨預設」時使用此背景。方塊平鋪採用封面方塊的材質，讀取自本機的遊戲檔案。",
+  coverBackgroundNoArt: "實例的卡片背景設為「跟隨預設」時使用此背景。本機尚無原版材質，方塊平鋪暫以漸層花瓣顯示。",
 } satisfies Copy<typeof zh.APPEARANCE_COPY>;
 
 export const COVER_STYLE_LABEL = {
@@ -200,12 +200,12 @@ export const ABOUT_COPY = {
   open: "開啟",
   openLogsFailed: "無法開啟記錄檔目錄",
   licenses: "第三方授權",
-  licensesDesc: "隨應用程式散布的字型與相依套件，各自的版本與授權條款",
+  licensesDesc: "隨應用程式散布的字型與相依套件，以及各自的版本與授權條款",
   view: "檢視",
   licensesSubtitle: (n: number) => `共 ${n} 個，組建時從相依樹產生`,
   licensesNpm: "前端相依套件與字型",
   licensesCargo: "Rust 相依套件",
-  licensesRuntime: "外掛執行環境",
+  licensesRuntime: "外掛執行階段",
   licensesLoading: "正在讀取授權清單…",
   licensesFailed: "無法讀取第三方授權清單",
   licensesHeadName: "名稱",
@@ -213,9 +213,9 @@ export const ABOUT_COPY = {
   licensesHeadLicense: "授權條款",
   // 须知与隐私说明的正文只有简体中文，打开之前就写明
   usageNotice: "使用須知",
-  usageNoticeDesc: `${APP_NAME_ZH_TW}做什麼、不做什麼，下載來源、帳號與免責的說明。僅提供簡體中文版本`,
+  usageNoticeDesc: `${APP_NAME_ZH_TW}做什麼、不做什麼，以及下載來源、帳號與免責的說明。僅提供簡體中文版本`,
   privacyNotice: "隱私說明",
-  privacyNoticeDesc: `${APP_NAME_ZH_TW}連網存取的位址，以及在本機儲存的資料。僅提供簡體中文版本`,
+  privacyNoticeDesc: `${APP_NAME_ZH_TW}連網時存取的網址，以及在本機儲存的資料。僅提供簡體中文版本`,
   licenseText: "授權條款全文",
   licenseTextDesc: `${APP_LICENSE} 的英文原文，隨應用程式散布`,
   licenseTextSubtitle: `${APP_LICENSE}，全文只有英文版`,
@@ -223,12 +223,12 @@ export const ABOUT_COPY = {
   licenseTextFailed: "無法讀取授權條款全文",
   additionalTerms: "附加條款",
   additionalTermsDesc: "AGPL 第 7 條的附加條款：保留署名、修改版更換名稱與圖示、不授予商標權",
-  additionalTermsSubtitle: "以中文為準，附英文對照",
+  additionalTermsSubtitle: "以簡體中文版為準，附英文對照",
   additionalTermsLoading: "正在讀取附加條款…",
   additionalTermsFailed: "無法讀取附加條款",
   assetLicense: "素材授權",
   assetLicenseDesc: `美術與品牌素材依 ${ASSET_LICENSE} 授權的範圍與署名方式`,
-  assetLicenseSubtitle: "以中文為準，附英文對照",
+  assetLicenseSubtitle: "以簡體中文版為準，附英文對照",
   assetLicenseLoading: "正在讀取素材授權…",
   assetLicenseFailed: "無法讀取素材授權",
   feedback: "回報問題",
