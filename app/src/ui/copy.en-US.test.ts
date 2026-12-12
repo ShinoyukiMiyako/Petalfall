@@ -15,7 +15,7 @@ it("数字的读屏名与占用说明用半角标点", () => {
   expect(statLabel("Top loader", "Fabric", undefined, undefined)).toBe("Top loader: Fabric");
   expect(READOUT_COPY.segment("Fabric", 0)).toBe("Fabric, 0");
   const share = memoryShare(6144, 16384);
-  expect(`${share.lead}${share.percent}${share.tail}`).toBe("Uses 38% of system memory (16 GB total)");
+  expect(`${share.lead}${share.percent}${share.tail}`).toBe("Share of system memory: 38% (16 GB total)");
 });
 
 it("日志的行数与错误数分单复数", () => {

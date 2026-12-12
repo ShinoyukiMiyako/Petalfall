@@ -37,8 +37,9 @@ export const READOUT_COPY = {
 } satisfies Copy<typeof zh.READOUT_COPY>;
 
 export const MEMORY_COPY = {
-  shareLead: "Uses ",
-  shareTail: (total) => `% of system memory (${total} total)`,
+  // 百分数放在定宽、右对齐的槽里，前面会空出一截：放在冒号后面，不夹在词与词之间
+  shareLead: "Share of system memory: ",
+  shareTail: (total) => `% (${total} total)`,
   overHalf: "That's over half of physical memory. The system and browser may stutter if memory runs low",
 } satisfies Copy<typeof zh.MEMORY_COPY>;
 
