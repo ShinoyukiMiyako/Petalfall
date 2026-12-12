@@ -346,13 +346,13 @@ function Results({ filters, committedQuery, pages, online, now, instances, insta
   const failed = pages.firstError !== null || timedOut;
   // 失败与超时时说明行不写「搜索中」：下面的空状态已经说清了结局。
   // 首页等得久了，「搜索中…」原位换成慢提示：骨架下面的那一行在一整页骨架之后，几乎看不到
-  const count = failed ? null : gate.slow ? SLOW_LOADING_HINT : pages.loadingFirst || first === null ? SEARCH_COPY.searching : SEARCH_COPY.resultCount(first.total);
+  const count = failed ? null : gate.slow ? SEARCH_COPY.searchingSlow : pages.loadingFirst || first === null ? SEARCH_COPY.searching : SEARCH_COPY.resultCount(first.total);
   const info = (
     <div className={styles.infoLine} aria-live="polite">
       {/* 槽宽按几条候选里最宽的那条（慢提示）留住：换成慢提示、换成总数时后面的条件片段都不左右跳 */}
       {count !== null && (
         <span className={styles.infoCount}>
-          <LabelSlot current={count} options={[count, SEARCH_COPY.searching, SLOW_LOADING_HINT]} align="start" />
+          <LabelSlot current={count} options={[count, SEARCH_COPY.searching, SEARCH_COPY.searchingSlow]} align="start" />
         </span>
       )}
       {parts.map((p) => (

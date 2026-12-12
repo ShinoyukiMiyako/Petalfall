@@ -16,7 +16,7 @@ it("数量按单复数写，0 用复数", () => {
   expect(MODPACK_COPY.footNote("1.21.1", "Fabric", 1)).toBe("1.21.1 · Fabric · 1 mod");
   expect(MODPACK_COPY.duplicate(1, "ATM10")).toBe("There's already 1 instance from this modpack (“ATM10”). Installing again will create a separate new instance.");
   expect(MODPACK_COPY.duplicate(2, "ATM10")).toBe("There are already 2 instances from this modpack, including “ATM10”. Installing again will create a separate new instance.");
-  expect(IMPORT_COPY.blockedNotice(1)).toBe("1 file needs to be downloaded manually from the CurseForge website. The modpack can't be imported until it's downloaded.");
+  expect(IMPORT_COPY.blockedNotice(1)).toBe("1 file needs to be downloaded manually from the CurseForge website before importing.");
 });
 
 it("版本行的摘要写出没列出的还有几个，读屏名与列举都用英文标点", () => {

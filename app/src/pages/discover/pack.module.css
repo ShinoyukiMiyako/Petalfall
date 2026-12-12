@@ -158,7 +158,12 @@
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
   text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
+}
+
+/* 英文里最长的单词（Cobblestone）比一格的内宽还宽一点，格子的左右内边距让给它 */
+.coverCell:lang(en) {
+  padding-inline: 0;
 }
 
 .coverCheck {

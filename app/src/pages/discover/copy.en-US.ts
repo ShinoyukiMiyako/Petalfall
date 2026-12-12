@@ -153,6 +153,8 @@ export const SEARCH_COPY = {
   reset: "Reset",
   resultCount: (total) => `About ${count(total, "result", "results")}`,
   searching: "Searching…",
+  /** 说明行按这几条里最宽的留位：通用的慢提示太长，搜到结果后总数与条件之间会空出一大截。 */
+  searchingSlow: "Slower than usual…",
   clearFilters: "Clear filters",
   onlyModrinthUnmapped: "Modrinth only (no matching category on CurseForge)",
   onlyModrinthKeyMissing: "Modrinth only (no CurseForge key set up)",
@@ -381,8 +383,8 @@ export const IMPORT_COPY = {
   tagNotLoaded: "Not in the mods folder",
   blockedNotice: (n) =>
     n === 1
-      ? "1 file needs to be downloaded manually from the CurseForge website. The modpack can't be imported until it's downloaded."
-      : `${n} files need to be downloaded manually from the CurseForge website. The modpack can't be imported until they're downloaded.`,
+      ? "1 file needs to be downloaded manually from the CurseForge website before importing."
+      : `${n} files need to be downloaded manually from the CurseForge website before importing.`,
   viewBlocked: "View these files",
   submitBlocked: (n) => (n === 1 ? "1 file still needs to be downloaded manually" : `${n} files still need to be downloaded manually`),
   rereading: (file) => `Reading ${file} again…`,
