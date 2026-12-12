@@ -4,8 +4,9 @@ import { MotionGlobalConfig } from "framer-motion";
 import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
+import { clonePreviewFromWire } from "../../domain/blockers";
 import { formatBytes } from "../../domain/format";
-import type { ClonePreviewDto } from "../../ipc/clone-upgrade";
+import type { ClonePreviewWire } from "../../ipc/clone-upgrade";
 import { IpcError } from "../../ipc/errors";
 import type { InstanceDto } from "../../ipc/instances";
 import { OverlayRoot } from "../../shell/overlay";
@@ -35,9 +36,9 @@ let view: Rendered | undefined;
 let nav: NavApi;
 let launcher: LauncherApi;
 let instances: InstanceDto[];
-let previews: Deferred<ClonePreviewDto>[];
+let previews: Deferred<ClonePreviewWire>[];
 
-function previewDto(over: Partial<ClonePreviewDto> = {}): ClonePreviewDto {
+function previewDto(over: Partial<ClonePreviewWire> = {}): ClonePreviewWire {
   return { id: ID, bytes: 420 * MB, files: 1830, available_bytes: 120 * GIB, isolated: true, blockers: [], ...over };
 }
 
@@ -166,7 +167,7 @@ function kv(label: string): string {
 }
 
 /** 让最近一次预检回来。 */
-async function answer(dto: ClonePreviewDto) {
+async function answer(dto: ClonePreviewWire) {
   const pending = previews.at(-1);
   if (pending === undefined) throw new Error("没有发过预检");
   pending.resolve(dto);
@@ -194,7 +195,7 @@ beforeEach(() => {
   bootOverrides(ipc, { instances, pins: [ID] });
   ipc.overrides.set("list_instances", () => instances);
   ipc.overrides.set("preview_instance_clone", () => {
-    const pending = deferred<ClonePreviewDto>();
+    const pending = deferred<ClonePreviewWire>();
     previews.push(pending);
     return pending.promise;
   });
@@ -291,7 +292,7 @@ describe("复制实例：弹窗", () => {
   it("名字有错：错误写在输入框下方，主按钮的原因是名字错误（先于拦截项）", async () => {
     await openPage();
     await openClone();
-    await answer(previewDto({ blockers: [{ kind: "not_ready", reason: "版本 JSON 无法解析" }] }));
+    await answer(previewDto({ blockers: [{ kind: "not_ready", reason: { kind: "missing_json" } }] }));
     typeInto(nameInput(), "创造");
     expect(nameError()).toBe("已存在同名实例，请使用其他名称");
     expect(await reasonOf(button("复制", dialog()))).toBe("已存在同名实例，请使用其他名称");
@@ -299,7 +300,7 @@ describe("复制实例：弹窗", () => {
     expect(nameError()).toBe("请输入实例名称");
     typeInto(nameInput(), "新家");
     expect(nameError()).toBeNull();
-    expect(await reasonOf(button("复制", dialog()))).toBe("实例需要先修复：版本 JSON 无法解析");
+    expect(await reasonOf(button("复制", dialog()))).toBe("实例需要先修复：缺少版本 JSON");
   });
 
   it("打开期间实例被锁（排上了移动任务）：主按钮禁用，原因与菜单项同一条，填好的名字保留", async () => {
@@ -370,8 +371,8 @@ describe("复制实例：弹窗", () => {
 });
 
 describe("复制实例：主按钮的判定与默认名", () => {
-  const ready = { status: "ready" as const, data: previewDto() };
-  const blocked = { status: "ready" as const, data: previewDto({ blockers: [{ kind: "links", paths: ["mods/a"] }, { kind: "insufficient_space", needed: 2, available: 1 }] }) };
+  const ready = { status: "ready" as const, data: clonePreviewFromWire(previewDto()) };
+  const blocked = { status: "ready" as const, data: clonePreviewFromWire(previewDto({ blockers: [{ kind: "links", paths: ["mods/a"] }, { kind: "insufficient_space", needed: 2, available: 1 }] })) };
 
   it("依次看实例的锁、名字、预检中、预检失败、第一条拦截项；都没有时可以复制", () => {
     expect(cloneSubmitReason("游戏正在运行，结束后才能复制", "请输入实例名称", blocked)).toBe("游戏正在运行，结束后才能复制");

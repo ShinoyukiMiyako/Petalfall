@@ -22,7 +22,7 @@ import { emulateFocusFixup } from "../../test/focus-fixup";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { CORE_EVENT } from "../../ipc/tasks";
 import { REFLOW_PAUSED_ATTR } from "../../lib/reflow";
-import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, unreadableJson } from "../../test/launcher";
 import bannerStyles from "../../ui/Banner.module.css";
 import { LIBRARY_COPY } from "./copy";
 import LibraryPage from "./index";
@@ -58,34 +58,33 @@ function sample(): InstanceDto[] {
     instanceDto("樱花生存", { loaders: [{ kind: "fabric", version: "0.16.10" }], playtime_min: 120, last_played_at: NOW - 2 * HOUR, mod_count: 34 }),
     instanceDto("机械动力", { mc_version: "1.20.1", loaders: [{ kind: "forge", version: "47.3.0" }], playtime_min: 600, last_played_at: NOW - 48 * HOUR, mod_count: 0 }),
     instanceDto("原版", { created_at: NOW - 24 * HOUR }),
-    instanceDto("坏掉的", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, created_at: NOW - 400 * 24 * HOUR }),
+    instanceDto("坏掉的", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, created_at: NOW - 400 * 24 * HOUR }),
   ];
 }
 
-/** 后端对补全修不好的实例给的原因：列表里与补全拒绝时是同一句。 */
+/** 补全修不好的实例的原因：列表里与补全拒绝时是同一句。 */
 const UNREPAIRABLE = "缺少版本 JSON，且未记录原先安装的内容";
 /** 补全修不好的损坏实例：版本 JSON 缺失，也没有安装记录。 */
 const unrepairable = (id: string, overrides: Partial<InstanceDto> = {}) =>
-  instanceDto(id, { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: UNREPAIRABLE, unrepairable_kind: "no_record", mc_version: null, ...overrides });
-/** 版本 JSON 被别的程序占着、读不出来时后端给的原因：带着这个实例自己那份文件的路径。 */
+  instanceDto(id, { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null, ...overrides });
+/** 版本 JSON 被别的程序占着、读不出来时的原因：带着这个实例自己那份文件的路径。 */
 const unreadableReason = (id: string) =>
   `无法读取版本 JSON：文件 IO 失败: D:\\Games\\Launcher\\.minecraft\\versions\\${id}\\${id}.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)`;
 /** 无法读取版本 JSON的损坏实例：带着安装记录也修不好，文件可能完好。overrides 的 incomplete 为 null 时是没有未完成标记的。 */
 const unreadable = (id: string, overrides: Partial<InstanceDto> = {}) =>
   instanceDto(id, {
     status: "broken",
-    broken_reason: unreadableReason(id),
-    unrepairable_reason: unreadableReason(id),
-    unrepairable_kind: "unreadable",
+    broken_reason: unreadableJson(`D:\\Games\\Launcher\\.minecraft\\versions\\${id}\\${id}.json`, "另一个程序正在使用此文件，进程无法访问。 (os error 32)"),
+    unrepairable: { kind: "unreadable" },
     incomplete: { kind: "install", outcome: "pending", started_at: null, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: null },
     mc_version: null,
     ...overrides,
   });
-/** 目录里有一份叫 to.json 的版本文件时后端接在原因后面的改名提示，与后端同一个全角分号格式。 */
+/** 目录里有一份叫 to.json 的版本文件时接在原因后面的改名提示。 */
 const renameHint = (to: string) => `${UNREPAIRABLE}。目录中有名为 ${to}.json 的版本文件，将实例重命名为 ${to} 后即可识别`;
 /** 缺版本 JSON、又没有安装记录，但改个名就能认出来的损坏实例。 */
 const renamable = (id: string, to: string, overrides: Partial<InstanceDto> = {}) =>
-  instanceDto(id, { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: renameHint(to), unrepairable_kind: "no_record", rename_to: to, mc_version: null, ...overrides });
+  instanceDto(id, { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: to }, mc_version: null, ...overrides });
 /** 此刻的错误通知：点了被拦住的按钮不该多出一条。 */
 const errorToasts = () => launcher.state.toasts.filter((t) => t.tone === "error");
 
@@ -228,8 +227,10 @@ describe("实例库：列表与页头", () => {
   });
 
   it("损坏原因是统计行位置上的一行：警示图标加省略的文字，悬停看全文", async () => {
-    const reason = "缺少版本 JSON，也没有记下当初装的是什么加载器与版本";
-    instances = instances.map((i) => (i.id === "坏掉的" ? { ...i, broken_reason: reason } : i));
+    const reason = "版本 JSON 损坏：key must be a string at line 1 column 3";
+    instances = instances.map((i) =>
+      i.id === "坏掉的" ? { ...i, broken_reason: { kind: "parse", message: "key must be a string at line 1 column 3", cause: "key must be a string at line 1 column 3" } } : i,
+    );
     await mount();
     const card = byText<HTMLButtonElement>("article button", "坏掉的").closest("article");
     if (card === null) throw new Error("找不到卡片");
@@ -1318,7 +1319,7 @@ describe("实例库：动作", () => {
   });
 
   it("修复横幅：两个修得好、一个修不好时标题与「全部修复」都按修得好的个数，只为那两个排补全", async () => {
-    instances = [...instances, unrepairable("旧电脑拷来的"), instanceDto("也坏了", { status: "broken", broken_reason: "缺少客户端 jar" })];
+    instances = [...instances, unrepairable("旧电脑拷来的"), instanceDto("也坏了", { status: "broken", broken_reason: { kind: "missing_json" } })];
     await mount();
     const button = byText<HTMLButtonElement>("button", LIBRARY_COPY.repairAll);
     expect(button.closest(`.${bannerStyles.banner}`)?.textContent).toBe(
@@ -2252,7 +2253,7 @@ describe("实例库：动作", () => {
   it("修复横幅的「全部修复」：两个修得好的、其中一个被占着时标题照样写 2 个，点了只为没被占着的排补全，被占着的留在横幅上带原因禁用", async () => {
     // 补全一直不结束：排上的那个停在安装中，横幅只剩被占着的那一个
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
-    instances = [...instances, instanceDto("也坏了", { status: "broken", broken_reason: "缺少客户端 jar", activity: "backing_up" })];
+    instances = [...instances, instanceDto("也坏了", { status: "broken", broken_reason: { kind: "missing_json" }, activity: "backing_up" })];
     await mount();
     const repairAll = byText<HTMLButtonElement>("button", LIBRARY_COPY.repairAll);
     const banner = repairAll.closest<HTMLElement>(`.${bannerStyles.banner}`);

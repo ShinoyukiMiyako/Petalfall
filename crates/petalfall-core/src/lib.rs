@@ -154,12 +154,13 @@ pub use foreign::{
 };
 pub use history::{History, HistoryEvent, HistoryStore, RollbackCheck};
 pub use install::{InstallOutcome, LoaderChoice};
-pub use instance_clone::{CloneBlocker, CloneOutcome, ClonePreview};
+pub use instance_clone::{CloneBlocker, CloneOutcome, ClonePreview, NotReadyReason};
 pub use instance_move::{
     MoveBlocker, MoveFollowUp, MoveOutcome, MovePreview, MoveRecovery, MoveRequest,
 };
 pub use instance_upgrade::{
-    MigrationChoice, ModFailure, UpgradeBlocker, UpgradeOutcome, UpgradePreview, UpgradeRequest,
+    CurrentUnknownReason, MigrationChoice, ModFailure, UpgradeBlocker, UpgradeOutcome,
+    UpgradePreview, UpgradeRequest,
 };
 pub use java::RemovedJavaPath;
 pub use launch::{
@@ -254,8 +255,8 @@ pub use petalfall_auth::{
 };
 pub use petalfall_install::{LoaderSummary, VanillaSummary};
 pub use petalfall_instance::{
-    BackupKind, BrokenReason, BrokenVersion, DiscoveredVersion, IsolationPolicy, VersionScan,
-    WorldScope,
+    BackupKind, BrokenReason, BrokenVersion, DiscoveredVersion, FileFault, IsolationPolicy,
+    VersionScan, WorldScope,
 };
 pub use petalfall_java::{DetectSource, InstalledRuntime, JavaInstallation, JavaVersion};
 pub use petalfall_launch::{

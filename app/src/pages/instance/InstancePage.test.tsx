@@ -27,7 +27,7 @@ import { fakeAnimate, focusByKeyboard, keydown, render, stepFrames, stubMatchMed
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { emulateFocusFixup } from "../../test/focus-fixup";
 import { CORE_EVENT } from "../../ipc/tasks";
-import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
+import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryAdviceDto, resetRecorder, settle, unreadableJson, type Deferred } from "../../test/launcher";
 import { invalidate, resources } from "../../state/resource";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import type { ModpackSyncOutcomeDto } from "../../ipc/modpack-sync";
@@ -1993,7 +1993,7 @@ describe("实例详情：导出整合包入口", () => {
     ["补全进行中", { activity: "repairing" }, "安装任务正在写入此实例的文件夹，完成后才能导出"],
     ["正在重命名", { activity: "renaming" }, "正在重命名此实例，完成后才能导出"],
     ["正在删除", { activity: "deleting" }, "正在删除此实例"],
-    ["文件不完整", { status: "broken", broken_reason: "缺少版本 JSON" }, "实例文件不完整，修复后才能导出"],
+    ["文件不完整", { status: "broken", broken_reason: { kind: "missing_json" } }, "实例文件不完整，修复后才能导出"],
   ])("%s：菜单项带原因禁用，点了不读导出预览", async (_case, patch, reason) => {
     instances = instances.map((i) => (i.id === ID ? { ...i, ...patch } : i));
     await open("overview");
@@ -2284,9 +2284,8 @@ describe("实例详情：整合包没导入完", () => {
       i.id === ID
         ? {
             ...i,
-            broken_reason: "缺少版本 JSON",
-            unrepairable_reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入",
-            unrepairable_kind: "modpack",
+            broken_reason: { kind: "missing_json" },
+            unrepairable: { kind: "modpack" },
             mc_version: null,
           }
         : i,
@@ -2347,8 +2346,7 @@ describe("实例详情：整合包没导入完", () => {
 });
 
 describe("实例详情：补全修不好的损坏实例", () => {
-  // 后端原文已带句号，后面还跟一句指向目录里别的版本文件的提示：各处原样照抄，不补句号、不改写
-  const UNREPAIRABLE = "缺少版本 JSON，也没有记下当初装的是什么。目录里有一份叫 1.20.1.json 的版本文件，可能是改名时没跟上";
+  const UNREPAIRABLE = "缺少版本 JSON，且未记录原先安装的内容";
   const live = (el: Element) => el.closest("[inert]") === null;
 
   /** 悬停后关联的提示气泡里的文字；没有关联气泡时报错。 */
@@ -2365,7 +2363,7 @@ describe("实例详情：补全修不好的损坏实例", () => {
   };
 
   beforeEach(() => {
-    instances = instances.map((i) => (i.id === ID ? instanceDto(ID, { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: UNREPAIRABLE, unrepairable_kind: "no_record", mc_version: null }) : i));
+    instances = instances.map((i) => (i.id === ID ? instanceDto(ID, { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null }) : i));
   });
 
   it("概览横幅：标题不说暂时，正文是后端给的原因原文而不是损坏原因，不给「修复实例」，给「删除实例」", async () => {
@@ -2418,7 +2416,8 @@ describe("实例详情：补全修不好的损坏实例", () => {
 
   describe("修不好时按剩下的出路给按钮", () => {
     const UNREADABLE = `无法读取版本 JSON：文件 IO 失败: D:\\Games\\.minecraft\\versions\\${ID}\\${ID}.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)`;
-    const RENAMABLE = "缺少版本 JSON，也没有记下当初装的是什么。目录中有名为 1.20.1-NeoForge.json 的版本文件，将实例重命名为 1.20.1-NeoForge 后即可识别";
+    const LOCKED = unreadableJson(`D:\\Games\\.minecraft\\versions\\${ID}\\${ID}.json`, "另一个程序正在使用此文件，进程无法访问。 (os error 32)");
+    const RENAMABLE = "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 1.20.1-NeoForge.json 的版本文件，将实例重命名为 1.20.1-NeoForge 后即可识别";
     // 有安装记录也修不好：读不出来时补全不照记录重装
     const INSTALL_RECORD: InstanceDto["incomplete"] = {
       kind: "install",
@@ -2428,9 +2427,9 @@ describe("实例详情：补全修不好的损坏实例", () => {
       error: null,
     };
     const unreadable = (over: Partial<InstanceDto> = {}) =>
-      instanceDto(ID, { status: "broken", broken_reason: UNREADABLE, unrepairable_reason: UNREADABLE, unrepairable_kind: "unreadable", incomplete: INSTALL_RECORD, mc_version: null, ...over });
+      instanceDto(ID, { status: "broken", broken_reason: LOCKED, unrepairable: { kind: "unreadable" }, incomplete: INSTALL_RECORD, mc_version: null, ...over });
     const renamable = (over: Partial<InstanceDto> = {}) =>
-      instanceDto(ID, { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: RENAMABLE, unrepairable_kind: "no_record", rename_to: "1.20.1-NeoForge", mc_version: null, ...over });
+      instanceDto(ID, { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: "1.20.1-NeoForge" }, mc_version: null, ...over });
 
     /** 标题为 title、此刻在场（不在退场中）的横幅的标题节点；没有时报错。 */
     const titleOf = (title: string): Element => {
@@ -2665,7 +2664,7 @@ describe("实例详情：补全修不好的损坏实例", () => {
   });
 
   it("修得好的损坏实例照旧：崩溃页的「补全游戏文件」能点，发出补全", async () => {
-    instances = instances.map((i) => (i.id === ID ? { ...i, unrepairable_reason: null, unrepairable_kind: null } : i));
+    instances = instances.map((i) => (i.id === ID ? { ...i, unrepairable: null } : i));
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
     crash = report([{ category: "native_library_missing" }], NOW - 60_000);
     await open("crash");
@@ -2703,12 +2702,12 @@ describe("实例详情：损坏实例上进入存档、导出与移动的原因"
   it.each<[string, Partial<InstanceDto>, { enter: string; export: string; move: string }]>([
     [
       "补全修得好：照旧说修复后才能做",
-      { status: "broken", broken_reason: "缺少客户端 jar" },
+      { status: "broken", broken_reason: { kind: "missing_json" } },
       { enter: "实例需要先修复", export: "实例文件不完整，修复后才能导出", move: "实例文件不完整，修复后才能移动" },
     ],
     [
       "补全修不好：不承诺修复，写明后端给的原因",
-      { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: LOST, unrepairable_kind: "no_record", mc_version: null },
+      { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null },
       { enter: `实例文件不完整，无法通过补全修复：${LOST}`, export: `实例文件不完整，无法通过补全修复：${LOST}`, move: `实例文件不完整，无法通过补全修复：${LOST}` },
     ],
     [
@@ -2718,7 +2717,12 @@ describe("实例详情：损坏实例上进入存档、导出与移动的原因"
     ],
     [
       "无法读取版本 JSON：不说文件不完整，直接用后端原因",
-      { status: "broken", broken_reason: UNREADABLE, unrepairable_reason: UNREADABLE, unrepairable_kind: "unreadable", mc_version: null },
+      {
+        status: "broken",
+        broken_reason: unreadableJson(`D:\\Games\\.minecraft\\versions\\${ID}\\${ID}.json`, "拒绝访问。 (os error 5)"),
+        unrepairable: { kind: "unreadable" },
+        mc_version: null,
+      },
       { enter: UNREADABLE, export: UNREADABLE, move: UNREADABLE },
     ],
   ])("%s", async (_name, patch, expected) => {
@@ -2922,7 +2926,7 @@ describe("实例详情：概览", () => {
   });
 
   it("补全装完：安装横幅推满进度后留到列表重读回来再走；这期间状态层手里还是补全前扫的那份，原先损坏的实例不冒出损坏横幅", async () => {
-    instances = instances.map((i) => (i.id === ID ? { ...i, status: "broken", broken_reason: "缺少版本 JSON" } : i));
+    instances = instances.map((i) => (i.id === ID ? { ...i, status: "broken", broken_reason: { kind: "missing_json" } } : i));
     const repair = deferred<RepairResultDto>();
     ipc.overrides.set("repair_instance", () => repair.promise);
     const live = (el: Element) => el.closest("[inert]") === null;
@@ -3023,7 +3027,7 @@ describe("实例详情：概览", () => {
 
   it("减少动画：补全装完、列表重读还没回来时，原先损坏的实例照旧按安装中画，不在这一段冒出损坏横幅", async () => {
     stubMatchMedia(true);
-    instances = instances.map((i) => (i.id === ID ? { ...i, status: "broken", broken_reason: "缺少版本 JSON" } : i));
+    instances = instances.map((i) => (i.id === ID ? { ...i, status: "broken", broken_reason: { kind: "missing_json" } } : i));
     const repair = deferred<RepairResultDto>();
     ipc.overrides.set("repair_instance", () => repair.promise);
     const live = (el: Element) => el.closest("[inert]") === null;

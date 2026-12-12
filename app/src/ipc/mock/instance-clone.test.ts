@@ -81,10 +81,10 @@ describe("预检", () => {
     expect(await previewInstanceClone("1.21")).toMatchObject({ isolated: false, blockers: [] });
   });
 
-  it("没装完、版本 JSON 读不出来：not_ready，原因与实例列表同一句", async () => {
-    expect((await previewInstanceClone("没装完")).blockers).toEqual([{ kind: "not_ready", reason: "缺少版本 JSON" }]);
+  it("没装完、版本 JSON 读不出来：not_ready，原因与实例列表同一份", async () => {
+    expect((await previewInstanceClone("没装完")).blockers).toEqual([{ kind: "not_ready", reason: { kind: "missing_json" } }]);
     const unreadable = (await listInstances()).find((i) => i.id === "网盘同步的")?.broken_reason;
-    expect(unreadable).toMatch(/^无法读取版本 JSON：/);
+    expect(unreadable).toMatchObject({ kind: "unreadable" });
     expect((await previewInstanceClone("网盘同步的")).blockers).toEqual([{ kind: "not_ready", reason: unreadable }]);
   });
 
@@ -190,7 +190,7 @@ describe("执行", () => {
     const error = await rejection(cloneInstance("t-blocked", gameDir, "没装完", "没装完 副本"));
     expect([error.code, error.detail, error.message]).toEqual([
       "instance_clone_blocked",
-      { id: "没装完", blocker: { kind: "not_ready", reason: "缺少版本 JSON" } },
+      { id: "没装完", blocker: { kind: "not_ready", reason: { kind: "missing_json" } } },
       "无法复制实例「没装完」：实例需要先修复：缺少版本 JSON",
     ]);
     expect((await listInstances()).map((i) => i.id)).not.toContain("没装完 副本");

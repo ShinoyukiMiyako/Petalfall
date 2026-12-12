@@ -7,16 +7,17 @@
 // 其余查询失败。
 
 import type {
-  ClonePreviewDto,
+  ClonePreviewWire,
+  CurrentUnknownReasonDto,
   MigrationChoiceArg,
   ModFailureDto,
   ModMigrationDto,
   ModMigrationItemDto,
   RecordedBackupDto,
   RevertOutcomeDto,
-  UpgradeBlockerDto,
+  UpgradeBlockerWire,
   UpgradeOutcomeDto,
-  UpgradePreviewDto,
+  UpgradePreviewWire,
   UpgradeRecordDto,
   UpgradeStageDto,
   UpgradeTargetArg,
@@ -34,6 +35,7 @@ import { argReader } from "./discover";
 import { handlers as historyHandlers } from "./history";
 import {
   acquireMockInstance,
+  brokenMessage,
   fakeDownload,
   handlers as instancesHandlers,
   MOCK_STEP_MS,
@@ -43,6 +45,7 @@ import {
   mockInstanceIds,
   mockInstanceSpec,
   mockInstanceWorlds,
+  notReadyMessage,
   phase,
   recordMockManualBackup,
   requireMockInstanceId,
@@ -61,7 +64,7 @@ const LOADER_NAMES: Record<LoaderChoice, string> = { fabric: "Fabric", quilt: "Q
 const CHANNEL_ORDER: readonly ReleaseChannel[] = ["release", "beta", "alpha"];
 
 /** 有这几种拦截项时读不出当前装的是什么，不查 Mod（后端同样省掉这次联网）。 */
-const SKIPS_MOD_LOOKUP: ReadonlySet<UpgradeBlockerDto["kind"]> = new Set(["not_ready", "current_unknown", "external_loader"]);
+const SKIPS_MOD_LOOKUP: ReadonlySet<UpgradeBlockerWire["kind"]> = new Set(["not_ready", "current_unknown", "external_loader"]);
 
 interface MockUpgradeRecord {
   startedAt: number;
@@ -184,7 +187,7 @@ function dependentsOf(id: string): string[] {
 }
 
 /** 当前装的是什么，与后端 current_install_spec 同一口径：外部加载器与读不出的版本号给拦截项。 */
-function currentOf(dto: InstanceDto): { spec: InstallSpecDto } | { blocker: UpgradeBlockerDto } {
+function currentOf(dto: InstanceDto): { spec: InstallSpecDto } | { blocker: UpgradeBlockerWire } {
   if (dto.mc_version === null) {
     if (dto.broken_reason === null) throw new Error(`mock 实例 ${dto.id} 读不出游戏版本却没有损坏原因`);
     return { blocker: { kind: "current_unknown", reason: dto.broken_reason } };
@@ -193,7 +196,7 @@ function currentOf(dto: InstanceDto): { spec: InstallSpecDto } | { blocker: Upgr
   if (external !== undefined) return { blocker: { kind: "external_loader", name: external.kind === "optifine" ? "OptiFine" : "LiteLoader" } };
   for (const loader of dto.loaders) {
     const known = LOADER_CHOICES.find((choice) => choice === loader.kind);
-    if (known !== undefined && loader.version === null) return { blocker: { kind: "current_unknown", reason: `无法读取 ${LOADER_NAMES[known]} 的版本号` } };
+    if (known !== undefined && loader.version === null) return { blocker: { kind: "current_unknown", reason: { kind: "loader_version", loader: LOADER_NAMES[known] } } };
   }
   return { spec: mockInstanceSpec(dto.id) };
 }
@@ -208,15 +211,15 @@ function sameAsCurrent(current: InstallSpecDto, target: UpgradeTargetArg): boole
 interface Judgement {
   current: InstallSpecDto | null;
   isolated: boolean;
-  blockers: UpgradeBlockerDto[];
+  blockers: UpgradeBlockerWire[];
 }
 
 /**
  * 不联网的拦截项，与后端同序：未就绪、未隔离、被依赖、外部加载器或读不出当前版本、与当前相同。未就绪与隔离取复制预检的结论，
  * 与复制同一口径。实例不存在由 mockClonePreview 报 version_not_installed。
  */
-function judge(id: string, target: UpgradeTargetArg, clone: ClonePreviewDto): Judgement {
-  const blockers: UpgradeBlockerDto[] = [];
+function judge(id: string, target: UpgradeTargetArg, clone: ClonePreviewWire): Judgement {
+  const blockers: UpgradeBlockerWire[] = [];
   const notReady = clone.blockers.find((b) => b.kind === "not_ready");
   if (notReady !== undefined) blockers.push({ kind: "not_ready", reason: notReady.reason });
   if (!clone.isolated) blockers.push({ kind: "not_isolated" });
@@ -231,11 +234,23 @@ function judge(id: string, target: UpgradeTargetArg, clone: ClonePreviewDto): Ju
   return { current: current.spec, isolated: clone.isolated, blockers };
 }
 
+/** 与后端 CurrentUnknownReason 的 Display 同文。 */
+function currentUnknownMessage(reason: CurrentUnknownReasonDto): string {
+  switch (reason.kind) {
+    case "loader_version":
+      return `无法读取 ${reason.loader} 的版本号`;
+    case "game_version":
+      return "无法识别游戏版本号";
+    default:
+      return brokenMessage(reason);
+  }
+}
+
 /** 与后端 UpgradeBlocker 的 Display 同文。 */
-function blockerText(blocker: UpgradeBlockerDto): string {
+function blockerText(blocker: UpgradeBlockerWire): string {
   switch (blocker.kind) {
     case "not_ready":
-      return `实例需要先修复：${blocker.reason}`;
+      return `实例需要先修复：${notReadyMessage(blocker.reason)}`;
     case "not_isolated":
       return "实例未启用版本隔离，Mod 与存档和其他实例共用";
     case "has_dependents":
@@ -243,7 +258,7 @@ function blockerText(blocker: UpgradeBlockerDto): string {
     case "external_loader":
       return `已安装 ${blocker.name}，升级只支持 Fabric、Quilt、Forge 与 NeoForge`;
     case "current_unknown":
-      return `无法读取当前的游戏版本或加载器：${blocker.reason}`;
+      return `无法读取当前的游戏版本或加载器：${currentUnknownMessage(blocker.reason)}`;
     case "same_as_current":
       return "目标与当前版本相同";
   }
@@ -314,7 +329,7 @@ function planMigration(id: string, target: UpgradeTargetArg): ModMigrationItemDt
   }));
 }
 
-function previewUpgrade(args: MockArgs): UpgradePreviewDto {
+function previewUpgrade(args: MockArgs): UpgradePreviewWire {
   const id = argReader(PREVIEW_COMMAND, args).string("id");
   const target = upgradeTarget(PREVIEW_COMMAND, args.target);
   const clone = mockClonePreview(id);

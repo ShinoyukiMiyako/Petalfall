@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use petalfall_base::error_with_causes;
-use petalfall_instance::{IncompleteKind, IncompleteMarker, IncompleteOutcome};
+use petalfall_instance::{FileFault, IncompleteKind, IncompleteMarker, IncompleteOutcome};
 use petalfall_launch::logfile::{LATEST_LOG, logs_dir};
 use petalfall_modpack::PackFormat;
 use petalfall_version::LoaderInfo;
@@ -169,11 +169,11 @@ fn modpack_text(modpack: &Readable<Option<InstanceModpack>>) -> String {
     format!("{name}，{format}，{origin}")
 }
 
-fn incomplete_text(incomplete: Option<&Readable<IncompleteMarker>>) -> String {
+fn incomplete_text(incomplete: Option<&Readable<IncompleteMarker, FileFault>>) -> String {
     let marker = match incomplete {
         None => return "无".to_owned(),
         Some(Readable::Read(marker)) => marker,
-        Some(Readable::Unreadable(reason)) => return format!("无法读取：{reason}"),
+        Some(Readable::Unreadable(fault)) => return format!("无法读取：{}", fault.message),
     };
     let kind = match &marker.kind {
         IncompleteKind::Install { .. } => "新建实例的安装",

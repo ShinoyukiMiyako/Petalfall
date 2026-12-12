@@ -335,7 +335,7 @@ describe("修复完成后的启动失败卡", () => {
   const unrepairable: [string, Partial<InstanceDto>, string][] = [
     [
       "后端说无法通过补全修复：报出的是后端给的原因",
-      { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容", unrepairable_kind: "no_record", mc_version: null },
+      { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null },
       "缺少版本 JSON，且未记录原先安装的内容",
     ],
     ["整合包没导入完：报出的是重新导入那一句", { incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null } }, MODPACK_REIMPORT_COPY.note],
@@ -343,9 +343,8 @@ describe("修复完成后的启动失败卡", () => {
       "整合包没导入完、版本 JSON 也不可用，后端报了它那句原因：照样报重新导入那一句",
       {
         status: "broken",
-        broken_reason: "缺少版本 JSON",
-        unrepairable_reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入",
-        unrepairable_kind: "modpack",
+        broken_reason: { kind: "missing_json" },
+        unrepairable: { kind: "modpack" },
         incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null },
         mc_version: null,
       },
@@ -392,7 +391,7 @@ describe("修复完成后的启动失败卡", () => {
 describe("启动拦截遇上补全修不好的实例：边角路径把原因交给错误处理", () => {
   const LOST = "缺少版本 JSON，且未记录原先安装的内容";
   const unrepairable: [string, Partial<InstanceDto>, string][] = [
-    ["后端说无法通过补全修复：报出后端给的原因原文", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: LOST, unrepairable_kind: "no_record", mc_version: null }, LOST],
+    ["后端说无法通过补全修复：报出后端给的原因原文", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null }, LOST],
     [
       "整合包没导入完：报出重新导入那一句",
       { incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null } },
@@ -402,9 +401,8 @@ describe("启动拦截遇上补全修不好的实例：边角路径把原因交�
       "整合包没导入完、版本 JSON 也不可用，后端报了它那句原因：照样报重新导入那一句",
       {
         status: "broken",
-        broken_reason: "缺少版本 JSON",
-        unrepairable_reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入",
-        unrepairable_kind: "modpack",
+        broken_reason: { kind: "missing_json" },
+        unrepairable: { kind: "modpack" },
         incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null },
         mc_version: null,
       },
@@ -451,7 +449,7 @@ describe("启动拦截遇上补全修不好的实例：边角路径把原因交�
 
   it("重试时实例已重扫成修得好的损坏：照旧转成修复并启动，排上补全", async () => {
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
-    const [retry] = await failThenRescan({ status: "broken", broken_reason: "缺少客户端 jar" });
+    const [retry] = await failThenRescan({ status: "broken", broken_reason: { kind: "missing_json" } });
     if (!("run" in retry)) throw new Error("重试应是命令类修复动作");
     expect(await outcomeOf(retry.run)).toBeNull();
     expect(store.getState().tasks.map((t) => [t.spec.command, t.title])).toEqual([["repair_instance", "补全「生存」的游戏文件"]]);
@@ -460,7 +458,7 @@ describe("启动拦截遇上补全修不好的实例：边角路径把原因交�
 
   it.each(unrepairable)("补全完成后接着启动、重扫回来实例仍修不好（%s）：不再排补全也不启动，按启动失败的标题报出原因", async (_name, over, reason) => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar" }) : i));
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } }) : i));
     await store.actions.reload("instances");
     await settle();
     ipc.overrides.set("repair_instance", () => {
@@ -479,7 +477,7 @@ describe("启动拦截遇上补全修不好的实例：边角路径把原因交�
 
   it("补全完成后接着启动、后端以不是失败码的错误拒绝启动：按启动失败的标题报，落地照常收尾", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar" }) : i));
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } }) : i));
     await store.actions.reload("instances");
     await settle();
     ipc.overrides.set("repair_instance", () => {
@@ -695,7 +693,7 @@ describe("启动准入与同号确认", () => {
     const REPAIRED = { reinstalled: false, libraries: 0, assets: 0, natives: 0 };
 
     it("别的局正在加载：不启动，只发带「启动」的已修复通知", async () => {
-      instances = [instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar" }), instanceDto("创造", { isolated: true })];
+      instances = [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } }), instanceDto("创造", { isolated: true })];
       await store.actions.reload("instances");
       const repair = deferred<void>();
       ipc.overrides.set("repair_instance", async () => {
@@ -722,7 +720,7 @@ describe("启动准入与同号确认", () => {
     });
 
     it("别的局只是在跑、此实例隔离：照常接着启动，两局并存", async () => {
-      instances = [instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar", isolated: true }), instanceDto("创造")];
+      instances = [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, isolated: true }), instanceDto("创造")];
       await store.actions.reload("instances");
       ipc.overrides.set("launch_game", () => ({ pid: 1 }));
       await store.actions.launch("创造");
@@ -1188,7 +1186,7 @@ describe("改名迁移任务", () => {
       loaderVersion: "0.16.5",
     } as never);
     const incomplete: InstanceDto["incomplete"] = { kind: "modpack", outcome: "failed", started_at: 1_720_000_000_000, spec: null, error: { code: "network_failed", message: "连接超时" } };
-    instances = [...instances, instanceDto("整合包", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, incomplete })];
+    instances = [...instances, instanceDto("整合包", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, incomplete })];
     await settle();
     const [failed] = store.getState().tasks;
     expect(failed.status).toBe("failed");
@@ -1209,7 +1207,7 @@ describe("改名迁移任务", () => {
     });
     const incomplete: InstanceDto["incomplete"] = { kind: "install", outcome: "failed", started_at: 1_720_000_000_000, spec: { mc_version: "1.21.1", loader: null, loader_version: null }, error: { code: "network_failed", message: "连接超时" } };
     await store.actions.createInstance({ name: "新世界", mcVersion: "1.21.1", loader: "vanilla", loaderVersion: null, cover: "c1" });
-    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, incomplete })];
+    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, incomplete })];
     await settle();
     const [failed] = store.getState().tasks;
     expect(failed.status).toBe("failed");
@@ -1643,7 +1641,7 @@ describe("新建实例入队即成为当前实例，侧栏有空位时安装期�
     {
       ending: "失败，盘上留下未完成的目录",
       end: () => install.reject(new IpcError("download_failed", "下载源暂时不可用")),
-      onDisk: () => [...instances.filter((i) => i.id !== "新世界"), instanceDto("新世界", { status: "broken", broken_reason: "安装失败", mc_version: null, loaders: [] })],
+      onDisk: () => [...instances.filter((i) => i.id !== "新世界"), instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [] })],
       left: ["生存", "创造", "新世界"],
     },
     {
@@ -1745,7 +1743,7 @@ describe("新建与导入结束后，占位项留到这次结束触发的重扫�
     install.reject(new IpcError("download_failed", "下载源暂时不可用"));
     await settle();
     expect(entry()).toMatchObject({ placeholder: true });
-    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: "安装失败" })];
+    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" } })];
     scan.resolve(instances);
     await settle();
     expect(entry()).toMatchObject({ placeholder: false, status: "broken" });
@@ -1831,7 +1829,7 @@ describe("装好或补全好之后、落地重扫回来之前，实例照旧按�
 
   /** 「生存」在盘上是损坏的，先重扫一次让列表里是这一份。 */
   async function brokenOnDisk(): Promise<void> {
-    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON" }) : i));
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } }) : i));
     await store.actions.reload("instances");
     await settle();
     expect(find("生存")).toMatchObject({ status: "broken" });
@@ -1863,7 +1861,7 @@ describe("装好或补全好之后、落地重扫回来之前，实例照旧按�
     await store.actions.createInstance({ name: "新世界", mcVersion: "1.21.1", loader: "fabric", loaderVersion: "0.16.10", cover: "grass" });
     await settle();
     // 后端写完版本 JSON 之前、放开实例名之后的那一刻扫到的：损坏、没有版本
-    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: "安装失败", mc_version: null, loaders: [] })];
+    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [] })];
     await store.actions.reload("instances");
     await settle();
     expect(find("新世界")).toMatchObject({ placeholder: false, status: "installing" });
@@ -1899,7 +1897,7 @@ describe("装好或补全好之后、落地重扫回来之前，实例照旧按�
       excludedOptional: [],
     });
     await settle();
-    instances = [...instances, instanceDto("整合包", { status: "broken", broken_reason: "整合包没有导入完", mc_version: null, loaders: [] })];
+    instances = [...instances, instanceDto("整合包", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [] })];
     await store.actions.reload("instances");
     await settle();
 
@@ -1963,9 +1961,9 @@ describe("装好或补全好之后、落地重扫回来之前，实例照旧按�
 
   it("补全修不好的实例排着补全时按安装中派生、不带修不好的原因、种类与改名目标；补全被拒之后三者跟着损坏回来", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const reason = "缺少版本 JSON，也没有记下当初装的是什么。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别";
+    const reason = "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别";
     instances = instances.map((i) =>
-      i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", rename_to: "1.20.1" }) : i,
+      i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: "1.20.1" } }) : i,
     );
     await store.actions.reload("instances");
     await settle();
@@ -2067,7 +2065,7 @@ describe("装到一半被重扫扫到半成品目录", () => {
   it("补全中的实例扫不出版本时不套用别的任务的内容", async () => {
     const repair = deferred<unknown>();
     ipc.overrides.set("repair_instance", () => repair.promise);
-    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, loaders: [] }) : i));
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [] }) : i));
     await store.actions.reload("instances");
     await settle();
     await store.actions.repairInstance("生存");
@@ -2094,7 +2092,7 @@ describe("装到一半被重扫扫到半成品目录", () => {
     await settle();
     const marker = { kind: "modpack" as const, outcome: "pending" as const, started_at: 1_720_000_000_000, spec: null, error: null };
     const find = () => store.getState().instances.find((i) => i.id === "整合包");
-    instances = [...instances, instanceDto("整合包", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, loaders: [], activity: "installing", incomplete: marker })];
+    instances = [...instances, instanceDto("整合包", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [], activity: "installing", incomplete: marker })];
     await store.actions.reload("instances");
     await settle();
     expect(find()).toMatchObject({ placeholder: false, status: "installing", mcVersion: "1.20.1", loader: "forge", loaderVersion: null });
@@ -2134,7 +2132,7 @@ describe("带着 install 标记、没有任务在跑的实例", () => {
 
   it("新建失败、还没写下版本 JSON：照扫到的显示成没有版本的原版；补全详情写标记里的", async () => {
     const failed = { kind: "install" as const, outcome: "failed" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.21.4", loader: "neoforge" as const, loader_version: "21.4.120" }, error: { code: "network_failed", message: "连接超时" } };
-    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, loaders: [], incomplete: failed })];
+    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [], incomplete: failed })];
     await store.actions.reload("instances");
     await settle();
     expect(find("新世界")).toMatchObject({ status: "broken", mcVersion: null, loader: "vanilla", loaderVersion: null });
@@ -2231,7 +2229,7 @@ describe("重试失败的新建", () => {
   const leftover = () =>
     instanceDto("新世界", {
       status: "broken",
-      broken_reason: "缺少版本 JSON",
+      broken_reason: { kind: "missing_json" },
       mc_version: null,
       incomplete: { kind: "install", outcome: "failed", started_at: 1_720_000_000_000, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: { code: "network_failed", message: "连接超时" } },
     });
@@ -2401,7 +2399,7 @@ describe("删除还在安装的新建实例", () => {
     await store.actions.createInstance(spec);
     await settle();
     const deleting = store.actions.deleteInstance("新世界", 0);
-    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: "缺少版本 JSON" })];
+    instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" } })];
     install.reject(new IpcError("download_failed", "下载源暂时不可用"));
     await deleting;
     await settle();

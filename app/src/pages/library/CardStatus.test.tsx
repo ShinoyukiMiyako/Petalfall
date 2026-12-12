@@ -42,7 +42,7 @@ beforeEach(() => {
   stubCanvas();
   stubMatchMedia(false);
   bootOverrides(ipc, {
-    instances: [instanceDto("生存"), instanceDto("坏掉的", { status: "broken", broken_reason: "缺少版本 JSON" }), instanceDto("装着的", { activity: "installing" })],
+    instances: [instanceDto("生存"), instanceDto("坏掉的", { status: "broken", broken_reason: { kind: "missing_json" } }), instanceDto("装着的", { activity: "installing" })],
   });
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
   // 启动与补全一直停在进行中：进度只由事件推进

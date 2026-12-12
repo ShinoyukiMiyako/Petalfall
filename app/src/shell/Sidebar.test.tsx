@@ -21,7 +21,7 @@ import type { LauncherState } from "../state/store";
 import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../test/dom";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { IpcError } from "../ipc/errors";
-import { bootOverrides, callsOf, cancelledError, configDto, instanceDto, resetRecorder, settle } from "../test/launcher";
+import { bootOverrides, callsOf, cancelledError, configDto, instanceDto, resetRecorder, settle, unreadableJson } from "../test/launcher";
 import { ChromeProvider, type ChromeApi } from "./chrome";
 import { SIDEBAR_COPY } from "../copy/shell";
 import { OverlayRoot } from "./overlay";
@@ -360,7 +360,7 @@ afterEach(() => {
 
 describe("无法读取版本 JSON的固定实例：名称提示第二行不说文件不完整", () => {
   const UNREADABLE = "无法读取版本 JSON：文件 IO 失败: D:\\Games\\.minecraft\\versions\\生存\\生存.json：拒绝访问。 (os error 5)";
-  const RENAMABLE = "缺少版本 JSON，也没有记下当初装的是什么。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别";
+  const RENAMABLE = "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 1.20.1.json 的版本文件，将实例重命名为 1.20.1 后即可识别";
 
   it("照后端给的种类说读不出来；同样修不好、种类是没有记录（带不带改名目标）的照旧说文件不完整", () => {
     expect(pinLine({ kind: "broken", reason: UNREADABLE, reimport: false }, { ...inst, unrepairableReason: UNREADABLE, unrepairableKind: "unreadable", renameTo: null }, T0)).toBe(
@@ -373,7 +373,7 @@ describe("无法读取版本 JSON的固定实例：名称提示第二行不说�
 
   it("悬停固定着的读不出来的实例：名称提示第二行写无法读取版本 JSON", async () => {
     ipc.overrides.set("list_instances", () => [
-      instanceDto("生存", { status: "broken", broken_reason: UNREADABLE, unrepairable_reason: UNREADABLE, unrepairable_kind: "unreadable", mc_version: null }),
+      instanceDto("生存", { status: "broken", broken_reason: unreadableJson("D:\\Games\\.minecraft\\versions\\生存\\生存.json", "拒绝访问。 (os error 5)"), unrepairable: { kind: "unreadable" }, mc_version: null }),
       instanceDto("创造"),
       instanceDto("空岛"),
     ]);
@@ -1353,8 +1353,8 @@ describe("侧栏", () => {
   });
 
   it.each<[string, Partial<InstanceDto>, string]>([
-    ["补全修得好", { status: "broken", broken_reason: "缺少客户端 jar" }, "需要修复"],
-    ["补全修不好", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容", unrepairable_kind: "no_record", mc_version: null }, "文件不完整，补全无法修复"],
+    ["补全修得好", { status: "broken", broken_reason: { kind: "missing_json" } }, "需要修复"],
+    ["补全修不好", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null }, "文件不完整，补全无法修复"],
     ["整合包没导入完", { incomplete: { kind: "modpack", outcome: "pending", started_at: 1_699_000_000_000, spec: null, error: null } }, "整合包未完成导入，需要重新导入"],
   ])("损坏的固定实例（%s）：名称提示第二行按修不修得好换说法", async (_name, over, expected) => {
     ipc.overrides.set("list_instances", () => [instanceDto("生存", over), instanceDto("创造"), instanceDto("空岛")]);
@@ -1465,7 +1465,7 @@ describe("侧栏", () => {
       await openMenu("生存");
       const first = () => menuOf("生存")?.querySelector("[role='menuitem']")?.textContent;
       expect(first()).toBe(LAUNCH_COPY.launch);
-      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "版本 JSON 缺失" }), instanceDto("创造"), instanceDto("空岛")]);
+      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } }), instanceDto("创造"), instanceDto("空岛")]);
       await act(async () => {
         await launcher.refreshInstances();
       });
@@ -1476,7 +1476,7 @@ describe("侧栏", () => {
 
     it("补全修不好的固定实例：第一项「修复并启动」带原因禁用，原因是后端给的原文，按下不排补全", async () => {
       const reason = "缺少版本 JSON，且未记录原先安装的内容";
-      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", mc_version: null }), instanceDto("创造"), instanceDto("空岛")]);
+      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null }), instanceDto("创造"), instanceDto("空岛")]);
       await mount();
       await openMenu("生存");
       const first = menuOf("生存")?.querySelector<HTMLElement>("[role='menuitem']");
@@ -1509,7 +1509,7 @@ describe("侧栏", () => {
         await launcher.launch("生存");
       });
       await flush();
-      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", mc_version: null }), instanceDto("创造"), instanceDto("空岛")]);
+      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null }), instanceDto("创造"), instanceDto("空岛")]);
       await act(async () => {
         await launcher.refreshInstances();
       });
@@ -1612,7 +1612,7 @@ describe("侧栏", () => {
         await launcher.launch("生存");
       });
       await flush();
-      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar", ...busy }), instanceDto("创造"), instanceDto("空岛")]);
+      ipc.overrides.set("list_instances", () => [instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, ...busy }), instanceDto("创造"), instanceDto("空岛")]);
       await act(async () => {
         await launcher.refreshInstances();
       });

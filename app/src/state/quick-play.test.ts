@@ -36,7 +36,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(1_720_000_000_000);
   resetRecorder(ipc);
-  instances = [instanceDto("生存"), instanceDto("创造"), instanceDto("坏了", { status: "broken", broken_reason: "缺少版本 JSON", quick_play: null })];
+  instances = [instanceDto("生存"), instanceDto("创造"), instanceDto("坏了", { status: "broken", broken_reason: { kind: "missing_json" }, quick_play: null })];
   accounts = [accountDto()];
   store = null;
 });
@@ -122,8 +122,8 @@ describe("直达走与启动相同的拦截链", () => {
   });
 
   describe("别的实例在运行时点失败通知上的重试", () => {
-    const unrepairable = instanceDto("生存", { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容", unrepairable_kind: "no_record", mc_version: null });
-    const repairable = instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar" });
+    const unrepairable = instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null });
+    const repairable = instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } });
 
     /** 「生存」以 first 启动失败，留下带重试的通知；接着「创造」开起来在运行。返回那条通知上的重试。 */
     async function staleRetry(s: LauncherStore, first: QuickPlayArg | null) {
@@ -290,7 +290,7 @@ describe("直达走与启动相同的拦截链", () => {
     await s.actions.quickPlay("生存", WORLD);
     const [failed] = s.getState().sessions;
     expect(failed).toMatchObject({ instanceId: "生存", phase: "failed", quickPlay: WORLD });
-    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: "缺少客户端 jar" }) : i));
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { status: "broken", broken_reason: { kind: "missing_json" } }) : i));
     await s.actions.refreshInstances();
     await settle();
     const toast = s.getState().toasts.find((t) => t.tone === "error");
@@ -309,7 +309,7 @@ describe("直达走与启动相同的拦截链", () => {
   it.each<[string, Partial<InstanceDto>, string]>([
     [
       "后端说无法通过补全修复：报出后端给的原因原文",
-      { status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: "缺少版本 JSON，且未记录原先安装的内容", unrepairable_kind: "no_record", mc_version: null, quick_play: null },
+      { status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null, quick_play: null },
       "缺少版本 JSON，且未记录原先安装的内容",
     ],
     [
@@ -321,9 +321,8 @@ describe("直达走与启动相同的拦截链", () => {
       "整合包没导入完、版本 JSON 也不可用，后端报了它那句原因：照样报重新导入那一句",
       {
         status: "broken",
-        broken_reason: "缺少版本 JSON",
-        unrepairable_reason: "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入",
-        unrepairable_kind: "modpack",
+        broken_reason: { kind: "missing_json" },
+        unrepairable: { kind: "modpack" },
         incomplete: { kind: "modpack", outcome: "pending", started_at: 1_719_999_000_000, spec: null, error: null },
         mc_version: null,
         quick_play: null,

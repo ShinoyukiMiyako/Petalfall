@@ -10,22 +10,23 @@ use std::path::{Path, PathBuf};
 
 use petalfall_base::error_with_causes;
 use petalfall_instance::{
-    BackupKind, BrokenReason, IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec,
-    IsolationOverride, MarkerError, MarkerStore, VersionProbe, VersionSettingsStore, dir_footprint,
-    discover_versions, list_worlds, probe_version,
+    BackupKind, BrokenReason, FileFault, IncompleteKind, IncompleteMarker, IncompleteOutcome,
+    InstallSpec, IsolationOverride, MarkerError, MarkerStore, VersionProbe, VersionScan,
+    VersionSettingsStore, dir_footprint, discover_versions, list_worlds, probe_version,
 };
-use petalfall_version::{LoaderKind, identify_mc_version};
+use petalfall_version::identify_mc_version;
 
 use crate::InstanceError;
 use crate::data_format::GuardMode;
 use crate::error::{CoreError, Result};
 use crate::event::{EventSink, InstallPhase};
 use crate::facade::Petalfall;
-use crate::instance_clone::{ClonePreview, incomplete_reason};
+use crate::instance_clone::{ClonePreview, NotReadyReason};
 use crate::instance_install::{
-    InstanceInstallOutcome, PhaseAnnouncer, install_plan, now_millis, reinstallable_loader,
+    InstanceInstallOutcome, LoaderRefusal, PhaseAnnouncer, install_plan, now_millis,
+    reinstallable_loader,
 };
-use crate::instances::{blocking_dependents, broken_reason_text, inheritance_root};
+use crate::instances::{blocking_dependents, broken_reason_text, inheritance_root, read_marker};
 use crate::mod_migration::{ModMigrationItem, UpgradeTarget};
 use crate::modfs::{MODS_DIR, ledger_key, try_exists};
 use crate::upgrade_record::{
@@ -36,12 +37,35 @@ use crate::upgrade_record::{
 /// [`CoreError::UpgradeRevertFailed`] 映射出的码（`instance_failed`）一致。
 const UPGRADE_REVERT_FAILED_MARKER_CODE: &str = "instance_failed";
 
+/// 读不出实例当前装的是什么。界面拿种类与参数按语言写句子，[`fmt::Display`] 是错误信息里的中文。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CurrentUnknownReason {
+    /// 版本 JSON 用不了。
+    Broken(BrokenReason),
+    /// 装着的加载器读不出版本号。`loader` 是加载器显示名。
+    LoaderVersion { loader: String },
+    /// 游戏版本认不准：版本 JSON 里没写，只能从目录名里猜，不猜。
+    GameVersion,
+}
+
+impl fmt::Display for CurrentUnknownReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            CurrentUnknownReason::Broken(reason) => f.write_str(&broken_reason_text(reason)),
+            CurrentUnknownReason::LoaderVersion { loader } => {
+                write!(f, "无法读取 {loader} 的版本号")
+            }
+            CurrentUnknownReason::GameVersion => f.write_str("无法识别游戏版本号"),
+        }
+    }
+}
+
 /// 拦着升级的问题（不联网判定）。预检全列；执行前重新判定，遇到的第一个以
 /// [`CoreError::InstanceUpgradeBlocked`](crate::CoreError::InstanceUpgradeBlocked) 报。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpgradeBlocker {
     /// 实例有未完成标记，或版本 JSON 读不出来，先补全。
-    NotReady { reason: String },
+    NotReady { reason: NotReadyReason },
     /// 实例不隔离：mods、saves 在游戏目录根下，与其他实例共用。
     NotIsolated,
     /// 有别的实例以它为基底（`instances::blocking_dependents`）。
@@ -49,7 +73,7 @@ pub enum UpgradeBlocker {
     /// 装着 OptiFine 或 LiteLoader，升级装不回它们。`name` 是加载器显示名。
     ExternalLoader { name: String },
     /// 读不出当前的游戏版本或加载器版本号。
-    CurrentUnknown { reason: String },
+    CurrentUnknown { reason: CurrentUnknownReason },
     /// 目标与当前的游戏版本、加载器、加载器版本完全相同（目标没给加载器版本时不判）。
     SameAsCurrent,
 }
@@ -375,26 +399,23 @@ impl Petalfall {
         // NotReady 只报一句，先后同实例列表：版本 JSON 用不了时说它，否则看未完成标记。
         let version_readable = match probe_version(self.game_dir(), id).await {
             Ok(VersionProbe::Found(_)) => {
-                match MarkerStore::for_version_dir(&dir).load().await {
-                    Ok(None) => {}
-                    Ok(Some(marker)) => blockers.push(UpgradeBlocker::NotReady {
-                        reason: incomplete_reason(Ok(&marker)),
-                    }),
-                    Err(err) => blockers.push(UpgradeBlocker::NotReady {
-                        reason: incomplete_reason(Err(error_with_causes(&err).as_str())),
-                    }),
+                if let Some(marker) = read_marker(&dir).await {
+                    blockers.push(UpgradeBlocker::NotReady {
+                        reason: NotReadyReason::Incomplete(Box::new(marker)),
+                    });
                 }
                 true
             }
             Ok(VersionProbe::Broken(broken)) => {
                 blockers.push(UpgradeBlocker::NotReady {
-                    reason: broken_reason_text(&broken.reason),
+                    reason: NotReadyReason::Broken(broken.reason),
                 });
                 false
             }
             Err(err) => {
+                let fault = FileFault::new(&dir.join(format!("{id}.json")), &err);
                 blockers.push(UpgradeBlocker::NotReady {
-                    reason: broken_reason_text(&BrokenReason::Unreadable(error_with_causes(&err))),
+                    reason: NotReadyReason::Broken(BrokenReason::Unreadable(fault)),
                 });
                 false
             }
@@ -413,7 +434,7 @@ impl Petalfall {
         if !dependents.is_empty() {
             blockers.push(UpgradeBlocker::HasDependents(dependents));
         }
-        let current = match current_install_spec(self.game_dir(), id).await {
+        let current = match current_install_spec(&scan, id) {
             Ok(spec) => Some(spec),
             Err(blocker) => {
                 blockers.push(blocker);
@@ -634,56 +655,38 @@ async fn settle_failed_marker(
     }
 }
 
-/// 实例当前装的是什么（不写盘）。原版只有游戏版本；`use_template` 恒为 false。
+/// 实例当前装的是什么，从 `scan` 这一次扫描的结果里认。原版只有游戏版本；`use_template` 恒为 false。
 ///
 /// 游戏版本按继承链根认（加载器版本可能叠在另一个加载器版本上，改过名的原版基底 id 是玩家起的名字），认不准的
 /// 不猜；加载器与它的版本号照「重新安装加载器」同一套判断，一个加载器都没探出的是原版。
-pub(crate) async fn current_install_spec(
-    game_dir: &Path,
+pub(crate) fn current_install_spec(
+    scan: &VersionScan,
     id: &str,
 ) -> std::result::Result<InstallSpec, UpgradeBlocker> {
-    let unknown = |reason: String| UpgradeBlocker::CurrentUnknown { reason };
-    let scan = discover_versions(game_dir)
-        .await
-        .map_err(|err| unknown(error_with_causes(&err)))?;
+    let unknown = |reason| UpgradeBlocker::CurrentUnknown { reason };
     let Some(version) = scan.versions.iter().find(|v| v.id == id) else {
         let reason = scan
             .broken
             .iter()
             .find(|broken| broken.id == id)
-            .map_or_else(
-                || broken_reason_text(&BrokenReason::MissingJson),
-                |broken| broken_reason_text(&broken.reason),
-            );
-        return Err(unknown(reason));
+            .map_or(BrokenReason::MissingJson, |broken| broken.reason.clone());
+        return Err(unknown(CurrentUnknownReason::Broken(reason)));
     };
     let loader = match reinstallable_loader(&version.loaders) {
         Ok(found) => Some(found),
-        Err(refusal) => {
-            if let Some(external) = version
-                .loaders
-                .iter()
-                .find(|l| matches!(l.kind, LoaderKind::OptiFine | LoaderKind::LiteLoader))
-            {
-                return Err(UpgradeBlocker::ExternalLoader {
-                    name: external.kind.as_str().to_owned(),
-                });
-            }
-            if !version.loaders.is_empty() {
-                // 余下装不回的只有读不出版本号的加载器；那句拒绝是说给「重新安装加载器」的，这里换成就事论事的说法。
-                let reason = version
-                    .loaders
-                    .iter()
-                    .find(|l| l.version.is_none())
-                    .map_or(refusal, |l| {
-                        format!("无法读取 {} 的版本号", l.kind.as_str())
-                    });
-                return Err(unknown(reason));
-            }
-            None
+        Err(LoaderRefusal::NotInstalled) => None,
+        Err(LoaderRefusal::External(kind)) => {
+            return Err(UpgradeBlocker::ExternalLoader {
+                name: kind.as_str().to_owned(),
+            });
+        }
+        Err(LoaderRefusal::NoVersion(choice)) => {
+            return Err(unknown(CurrentUnknownReason::LoaderVersion {
+                loader: choice.display_name().to_owned(),
+            }));
         }
     };
-    let root = inheritance_root(&scan, id);
+    let root = inheritance_root(scan, id);
     let base = scan
         .versions
         .iter()
@@ -693,7 +696,7 @@ pub(crate) async fn current_install_spec(
     let mc_version = mc
         .value
         .filter(|_| mc.reliable)
-        .ok_or_else(|| unknown("无法识别游戏版本号".to_owned()))?;
+        .ok_or_else(|| unknown(CurrentUnknownReason::GameVersion))?;
     let (loader, loader_version) = match loader {
         Some((choice, version)) => (Some(choice.key().to_owned()), Some(version)),
         None => (None, None),
@@ -753,6 +756,7 @@ mod tests {
     use crate::event::CoreEvent;
     use crate::install::LoaderChoice;
     use crate::instance_install::MarkerSettlement;
+    use crate::instances::Readable;
     use crate::instances::tests::{petalfall_at, vanilla_json, write_version};
     use crate::upgrade_record::{UPGRADE_RECORD_FILE, UPGRADE_SNAPSHOT_DIR};
 
@@ -1006,8 +1010,9 @@ mod tests {
                 Ok(spec("1.19.2", Some("fabric"), Some("0.14.21"))),
             ),
         ];
+        let scan = discover_versions(&game).await.unwrap();
         for (id, expected) in cases {
-            assert_eq!(current_install_spec(&game, id).await, expected, "{id}");
+            assert_eq!(current_install_spec(&scan, id), expected, "{id}");
         }
 
         for (id, json, expected) in [
@@ -1034,7 +1039,9 @@ mod tests {
                 r#"{"id":"无版本号","type":"release","clientVersion":"1.21.1",
                     "mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient"}"#,
                 UpgradeBlocker::CurrentUnknown {
-                    reason: "无法读取 Fabric 的版本号".into(),
+                    reason: CurrentUnknownReason::LoaderVersion {
+                        loader: "Fabric".into(),
+                    },
                 },
             ),
             (
@@ -1042,19 +1049,29 @@ mod tests {
                 r#"{"id":"魔改1.20","type":"release","mainClass":"M",
                     "libraries":[{"name":"net.fabricmc:fabric-loader:0.15.11"}]}"#,
                 UpgradeBlocker::CurrentUnknown {
-                    reason: "无法识别游戏版本号".into(),
+                    reason: CurrentUnknownReason::GameVersion,
                 },
             ),
         ] {
             write_version(&game, id, json);
-            assert_eq!(current_install_spec(&game, id).await, Err(expected), "{id}");
+            let scan = discover_versions(&game).await.unwrap();
+            assert_eq!(current_install_spec(&scan, id), Err(expected), "{id}");
         }
 
-        // 版本 JSON 坏了：原因与实例列表上的同一句，带着解析错误的原文。
+        // 版本 JSON 坏了：原因与实例列表上的相同，带着解析错误的原文。
         write_version(&game, "坏了", "{");
-        match current_install_spec(&game, "坏了").await {
-            Err(UpgradeBlocker::CurrentUnknown { reason }) => {
-                assert!(reason.starts_with("版本 JSON 损坏："), "{reason}")
+        let scan = discover_versions(&game).await.unwrap();
+        match current_install_spec(&scan, "坏了") {
+            Err(
+                blocker @ UpgradeBlocker::CurrentUnknown {
+                    reason: CurrentUnknownReason::Broken(BrokenReason::Parse { .. }),
+                },
+            ) => {
+                let text = blocker.to_string();
+                assert!(
+                    text.starts_with("无法读取当前的游戏版本或加载器：版本 JSON 损坏："),
+                    "{text}"
+                );
             }
             other => panic!("期望读不出当前版本，得到 {other:?}"),
         }
@@ -1183,11 +1200,13 @@ mod tests {
             .await
             .unwrap();
         let app = petalfall_base::brand::APP_NAME;
-        for (id, reason) in [
-            ("中断", format!("安装未完成：{app}关闭时中断")),
-            ("失败", "补全未完成：连不上".to_owned()),
+        for (id, dir, text) in [
+            ("中断", &pending, format!("安装未完成：{app}关闭时中断")),
+            ("失败", &failed, "补全未完成：连不上".to_owned()),
         ] {
             let inspection = petalfall.inspect_upgrade(id, &target).await.unwrap();
+            let reason = NotReadyReason::Incomplete(Box::new(read_marker(dir).await.unwrap()));
+            assert_eq!(reason.to_string(), text, "{id}");
             assert_eq!(
                 inspection.blockers,
                 vec![UpgradeBlocker::NotReady { reason }],
@@ -1198,14 +1217,15 @@ mod tests {
         let broken = game.join("versions").join("缺文件");
         std::fs::create_dir_all(&broken).unwrap();
         let inspection = petalfall.inspect_upgrade("缺文件", &target).await.unwrap();
-        let missing = broken_reason_text(&BrokenReason::MissingJson);
         assert_eq!(
             inspection.blockers,
             vec![
                 UpgradeBlocker::NotReady {
-                    reason: missing.clone()
+                    reason: NotReadyReason::Broken(BrokenReason::MissingJson)
                 },
-                UpgradeBlocker::CurrentUnknown { reason: missing }
+                UpgradeBlocker::CurrentUnknown {
+                    reason: CurrentUnknownReason::Broken(BrokenReason::MissingJson)
+                }
             ]
         );
         assert_eq!(inspection.current, None);
@@ -1273,7 +1293,10 @@ mod tests {
         );
         assert_eq!(outcome.to, to);
         assert_eq!(
-            current_install_spec(petalfall.game_dir(), "生存").await,
+            current_install_spec(
+                &discover_versions(petalfall.game_dir()).await.unwrap(),
+                "生存"
+            ),
             Ok(to.clone())
         );
         assert_eq!(outcome.migrated, vec!["sodium-s2.jar".to_owned()]);
@@ -1618,7 +1641,7 @@ mod tests {
                 message: message.clone(),
             })
         );
-        let reason = incomplete_reason(Ok(&marker));
+        let reason = NotReadyReason::Incomplete(Box::new(Readable::Read(marker))).to_string();
         assert_eq!(reason, format!("安装未完成：{message}"));
         assert!(!reason.contains("关闭时中断"), "{reason}");
         assert!(record_path(&dir).exists());
@@ -1695,7 +1718,7 @@ mod tests {
                 message: message.clone(),
             })
         );
-        let reason = incomplete_reason(Ok(&marker));
+        let reason = NotReadyReason::Incomplete(Box::new(Readable::Read(marker))).to_string();
         assert_eq!(reason, format!("安装未完成：{message}"));
         assert!(!reason.contains("关闭时中断"), "{reason}");
     }
@@ -1771,7 +1794,10 @@ mod tests {
         // 新版 jar 回滚时改回 .old 备份的名字、旧文件放回原位：mods 目录与升级前逐字节一致。
         assert_eq!(files_of(&dir, "生存"), before);
         assert_eq!(
-            current_install_spec(petalfall.game_dir(), "生存").await,
+            current_install_spec(
+                &discover_versions(petalfall.game_dir()).await.unwrap(),
+                "生存"
+            ),
             Ok(spec("1.20.1", Some("fabric"), Some("0.15.11")))
         );
         assert_eq!(

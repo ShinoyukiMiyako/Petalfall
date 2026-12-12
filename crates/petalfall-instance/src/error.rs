@@ -4,11 +4,38 @@
 //! 下层 crate 的错误（petalfall-base 的 IO/校验、petalfall-version 的解析）经 `#[from]` 透传，
 //! 本层新增的只有「带路径的本地 IO」与「带上下文的配置 JSON 解析」两类；不做默认值掩盖。
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use petalfall_base::error_with_causes;
 use petalfall_base::retry::RetryableError;
 
 use crate::naming::NameViolation;
+
+/// 一份文件读不出来的说明，随实例列表带给界面。中文原文在 `message`；界面按语言写句子时用 `path` 与 `cause` 自己拼，
+/// 不去拆原文。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileFault {
+    /// 错误连同原因链的中文原文（[`error_with_causes`]）。
+    pub message: String,
+    /// 读不出来的文件。
+    pub path: PathBuf,
+    /// 底层给的原因：系统错误，或 JSON 坏在哪里。错误没有更底层的原因时与 `message` 相同。
+    pub cause: String,
+}
+
+impl FileFault {
+    /// `path` 是这次要读的文件，`err` 是读它报的错。
+    pub fn new(path: &Path, err: &dyn std::error::Error) -> Self {
+        let message = error_with_causes(err);
+        Self {
+            path: path.to_owned(),
+            cause: err
+                .source()
+                .map_or_else(|| message.clone(), error_with_causes),
+            message,
+        }
+    }
+}
 
 /// petalfall-instance 对外统一错误。
 #[derive(Debug, thiserror::Error)]

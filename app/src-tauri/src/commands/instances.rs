@@ -15,16 +15,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use petalfall_core::folders::{same_path, validate_game_dir};
-use petalfall_core::instance_install::{Unrepairable, UnrepairableKind};
+use petalfall_core::instance_install::{SpecSource, UnknownLoader, UnrepairableKind};
 use petalfall_core::{
-    is_safe_instance_id, BackupKind, CoreError, CoverBackground, CoverImageSlot, DeletionPreview,
-    Disposer, EventSink, GameSessions, IncompleteKind, IncompleteMarker, IncompleteOutcome,
-    InstallSpec, InstanceContent, InstanceError, InstanceInstallOutcome, InstanceRequest,
-    InstanceSummary, InstanceVersion, IsolationOverride, JavaSelection, LevelInfo, LoaderChoice,
-    LoaderKind, ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp, MoveOutcome,
-    MovePreview, MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable,
-    RecycleBin, RepairOutcome, Resolution, TemplateInfo, TemplateOutcome, TemplateSkip,
-    TextureService, VersionSettings, WorldBackup, WorldBackupList, WorldEntry, WorldScope,
+    is_safe_instance_id, BackupKind, BrokenReason, CoreError, CoverBackground, CoverImageSlot,
+    DeletionPreview, Disposer, EventSink, FileFault, GameSessions, IncompleteKind,
+    IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent, InstanceError,
+    InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion, IsolationOverride,
+    JavaSelection, LevelInfo, LoaderChoice, LoaderKind, ManifestOverview, MarkerError,
+    MarkerSettlement, MoveFollowUp, MoveOutcome, MovePreview, MoveRecovery, MoveRequest, PackEntry,
+    Petalfall, Platform, PlaySummary, Readable, RecycleBin, RepairOutcome, Resolution,
+    TemplateInfo, TemplateOutcome, TemplateSkip, TextureService, VersionSettings, WorldBackup,
+    WorldBackupList, WorldEntry, WorldScope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -738,11 +739,92 @@ pub(crate) fn install_spec_dto(spec: &InstallSpec) -> InstallSpecDto {
     }
 }
 
+/// 版本 JSON 为什么用不了：种类加参数，句子由界面按语言写。`message` 是后端的中文原文，`cause` 是其中不含中文的
+/// 那一层（解析器或系统给的原因），中文以外的语言拿它拼句子。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BrokenReasonDto {
+    /// 目录里没有与实例同名的版本 JSON。
+    MissingJson,
+    /// 不是合法的 UTF-8 或 JSON。
+    Parse { message: String, cause: String },
+    /// 读盘出错。
+    Unreadable {
+        message: String,
+        path: String,
+        cause: String,
+    },
+}
+
+impl From<&BrokenReason> for BrokenReasonDto {
+    fn from(reason: &BrokenReason) -> Self {
+        match reason {
+            BrokenReason::MissingJson => Self::MissingJson,
+            BrokenReason::Parse { message, cause } => Self::Parse {
+                message: message.clone(),
+                cause: cause.clone(),
+            },
+            BrokenReason::Unreadable(fault) => Self::Unreadable {
+                message: fault.message.clone(),
+                path: fault.path.display().to_string(),
+                cause: fault.cause.clone(),
+            },
+        }
+    }
+}
+
+/// 补全为什么修不好一个 broken 实例。界面按种类分支，句子由它与 `broken_reason` 拼出；对它发起补全时报的
+/// `detail.reason` 是同一句的中文。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UnrepairableDto {
+    /// 版本 JSON 读盘出错，文件可能完好：放开占用或修好权限后重新扫描就读得出来；没有未完成标记的就此恢复，带着
+    /// install 或 repair 标记的扫完还要再修复一次。
+    Unreadable,
+    /// 版本 JSON 缺失或损坏，又没有安装记录可照着重装。
+    NoRecord {
+        /// 把实例改成这个名字就能认出目录里的那份版本 JSON：只在目录里恰有一份名字对不上的版本 JSON、实例又改得成
+        /// 那个名字时非空。
+        rename_to: Option<String>,
+    },
+    /// 版本 JSON 缺失或损坏，记着当初安装内容的文件里，加载器又认不出来。
+    UnknownLoader {
+        /// marker（未完成标记）/ record（安装记录）。
+        source: &'static str,
+        /// 文件里写的加载器，原样。
+        loader: String,
+    },
+    /// 整合包没有导入完。
+    Modpack,
+}
+
+impl From<UnrepairableKind> for UnrepairableDto {
+    fn from(kind: UnrepairableKind) -> Self {
+        match kind {
+            UnrepairableKind::Unreadable => Self::Unreadable,
+            UnrepairableKind::NoRecord { rename_to } => Self::NoRecord { rename_to },
+            UnrepairableKind::UnknownLoader(UnknownLoader { source, loader }) => {
+                Self::UnknownLoader {
+                    source: match source {
+                        SpecSource::Marker => "marker",
+                        SpecSource::Record => "record",
+                    },
+                    loader,
+                }
+            }
+            UnrepairableKind::Modpack => Self::Modpack,
+        }
+    }
+}
+
 /// 未完成标记里记下的错误。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MarkerErrorDto {
     pub code: String,
     pub message: String,
+    /// 只在 code 为 marker_unreadable 时有：`{ path, cause }`，标记文件与底层给的原因。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<Value>,
 }
 
 /// 实例的未完成状态。
@@ -787,20 +869,11 @@ pub struct InstanceDto {
     /// ready：版本 JSON 可用；broken：缺失或损坏，见 broken_reason。只说版本 JSON，安装写到一半时也是 ready：
     /// 判断能不能用要同时看 incomplete 为空。
     pub status: &'static str,
-    pub broken_reason: Option<String>,
-    /// 补全修不好的原因，与对它发起补全时报的 `detail.reason` 逐字相同；只有 broken 且补全会被拒绝时非空，
-    /// 修得好的 broken 实例与 ready 实例为 null。版本 JSON 读不出来时一律非空：未完成标记是 modpack 的是重新导入
-    /// 那句，其余不论标记是不是 install、有没有安装记录都是「无法读取版本 JSON：」后接读盘错误与系统给的原因；
-    /// 补全时再读一次，系统给的原因可能与列表那一次不同，两边只在这一段可能差开。
-    pub unrepairable_reason: Option<String>,
-    /// 补全为什么修不好，与 unrepairable_reason 同有同无：unreadable（版本 JSON 读盘出错，文件可能完好，放开占用或
-    /// 修好权限后重新扫描就读得出来；没有未完成标记的就此恢复，带着 install 或 repair 标记的扫完还要再修复一次）/
-    /// no_record（版本 JSON 缺失或损坏，又没有安装记录可照着重装）/ modpack（整合包
-    /// 没有导入完）。界面按它分支，不解析原因的文字。
-    pub unrepairable_kind: Option<&'static str>,
-    /// 原因里点出的改名目标：只在 unrepairable_kind 为 no_record、实例目录里恰有一份名字对不上的版本 JSON、实例又
-    /// 改得成那个名字时非空，把实例改成它就能认出那份文件。
-    pub rename_to: Option<String>,
+    pub broken_reason: Option<BrokenReasonDto>,
+    /// 补全修不好的判定，只有 broken 且补全会被拒绝时非空，修得好的 broken 实例与 ready 实例为 null。版本 JSON
+    /// 读不出来时一律非空：未完成标记是 modpack 的是 modpack，其余不论标记是不是 install、有没有安装记录都是
+    /// unreadable。补全时再读一次，系统给的原因可能与列表那一次不同，两边只在这一段可能差开。
+    pub unrepairable: Option<UnrepairableDto>,
     /// 原版版本号；识别不出或 broken 时为 null。
     pub mc_version: Option<String>,
     pub loaders: Vec<LoaderDto>,
@@ -1249,11 +1322,11 @@ pub(crate) fn loader_kind_key(kind: LoaderKind) -> &'static str {
     }
 }
 
-fn incomplete_dto(marker: Readable<IncompleteMarker>) -> IncompleteDto {
+pub(crate) fn incomplete_dto(marker: &Readable<IncompleteMarker, FileFault>) -> IncompleteDto {
     match marker {
         Readable::Read(marker) => {
-            let (kind, spec) = match marker.kind {
-                IncompleteKind::Install { spec } => ("install", Some(install_spec_dto(&spec))),
+            let (kind, spec) = match &marker.kind {
+                IncompleteKind::Install { spec } => ("install", Some(install_spec_dto(spec))),
                 IncompleteKind::Repair => ("repair", None),
                 IncompleteKind::Modpack { .. } => ("modpack", None),
             };
@@ -1266,20 +1339,25 @@ fn incomplete_dto(marker: Readable<IncompleteMarker>) -> IncompleteDto {
                 },
                 started_at: Some(marker.started_at),
                 spec,
-                error: marker.error.map(|e| MarkerErrorDto {
-                    code: e.code,
-                    message: e.message,
+                error: marker.error.as_ref().map(|e| MarkerErrorDto {
+                    code: e.code.clone(),
+                    message: e.message.clone(),
+                    detail: None,
                 }),
             }
         }
-        Readable::Unreadable(message) => IncompleteDto {
+        Readable::Unreadable(fault) => IncompleteDto {
             kind: "unknown",
             outcome: "unknown",
             started_at: None,
             spec: None,
             error: Some(MarkerErrorDto {
                 code: "marker_unreadable".to_owned(),
-                message,
+                message: fault.message.clone(),
+                detail: Some(json!({
+                    "path": fault.path.display().to_string(),
+                    "cause": fault.cause,
+                })),
             }),
         },
     }
@@ -1325,24 +1403,13 @@ fn instance_dto(
         ),
         Readable::Unreadable(error) => (None, None, Some(error)),
     };
-    let (unrepairable_reason, unrepairable_kind, rename_to) = match summary.unrepairable {
-        Some(Unrepairable { kind, reason }) => {
-            let (kind, rename_to) = match kind {
-                UnrepairableKind::Unreadable => ("unreadable", None),
-                UnrepairableKind::NoRecord { rename_to } => ("no_record", rename_to),
-                UnrepairableKind::Modpack => ("modpack", None),
-            };
-            (Some(reason), Some(kind), rename_to)
-        }
-        None => (None, None, None),
-    };
     let mut dto = InstanceDto {
         id: summary.id,
         status: "ready",
         broken_reason: None,
-        unrepairable_reason,
-        unrepairable_kind,
-        rename_to,
+        unrepairable: summary
+            .unrepairable
+            .map(|refused| UnrepairableDto::from(refused.kind)),
         mc_version: None,
         loaders: Vec::new(),
         release_type: None,
@@ -1367,7 +1434,7 @@ fn instance_dto(
         signed_pack: summary.signed_pack,
         last_crash_at,
         last_crash_error,
-        incomplete: summary.incomplete.map(incomplete_dto),
+        incomplete: summary.incomplete.as_ref().map(incomplete_dto),
         created_at: summary.created_at,
         dir_error: summary.dir_error,
         activity,
@@ -1402,7 +1469,7 @@ fn instance_dto(
         }
         InstanceVersion::Broken(reason) => {
             dto.status = "broken";
-            dto.broken_reason = Some(petalfall_core::broken_reason_text(&reason));
+            dto.broken_reason = Some(BrokenReasonDto::from(&reason));
         }
     }
     dto
@@ -3685,6 +3752,7 @@ mod tests {
     use std::net::{TcpListener, TcpStream};
     use std::time::{Duration, Instant};
 
+    use petalfall_core::instance_install::Unrepairable;
     use petalfall_core::{
         ConfigStore, CoreEvent, DownloadSourcePolicy, MoveBlocker, PetalfallConfig,
     };
@@ -6034,9 +6102,8 @@ mod tests {
             value["quick_play"],
             json!({ "singleplayer": true, "multiplayer": true })
         );
-        assert_eq!(value["unrepairable_reason"], json!(null));
-        assert_eq!(value["unrepairable_kind"], json!(null));
-        assert_eq!(value["rename_to"], json!(null));
+        assert_eq!(value["broken_reason"], json!(null));
+        assert_eq!(value["unrepairable"], json!(null));
 
         let mut signed_summary = summary(
             Readable::Read(None),
@@ -6084,7 +6151,7 @@ mod tests {
             Readable::Read(None),
             Readable::Read(VersionSettings::default()),
         );
-        missing_json.version = InstanceVersion::Broken(petalfall_core::BrokenReason::MissingJson);
+        missing_json.version = InstanceVersion::Broken(BrokenReason::MissingJson);
         let value = serde_json::to_value(instance_dto(
             missing_json.clone(),
             None,
@@ -6092,53 +6159,107 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(value["status"], json!("broken"));
+        assert_eq!(value["broken_reason"], json!({ "kind": "missing_json" }));
         assert_eq!(value["quick_play"], json!(null));
         assert_eq!(value["resource_pack_count"], json!(null));
 
-        // 修不好的判定摊成三个键：原因原文、种类与改名目标，改名目标只跟着带改名提示的那一种。
-        let hinted = "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 All the Mods 10.json 的版本文件，将实例重命名为 All the Mods 10 后即可识别";
-        let unreadable = "无法读取版本 JSON：文件 IO 失败: versions/整合包/整合包.json：拒绝访问。";
-        let pack = "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入";
-        for (kind, reason, expected) in [
+        // 修不好的判定按种类带参数：改名目标只跟着没有安装记录的那一种，认不出的加载器说清出自哪份文件。
+        for (kind, expected) in [
             (
                 UnrepairableKind::NoRecord { rename_to: None },
-                "缺少版本 JSON，且未记录原先安装的内容",
-                json!(["no_record", null]),
+                json!({ "kind": "no_record", "rename_to": null }),
             ),
             (
                 UnrepairableKind::NoRecord {
                     rename_to: Some("All the Mods 10".into()),
                 },
-                hinted,
-                json!(["no_record", "All the Mods 10"]),
+                json!({ "kind": "no_record", "rename_to": "All the Mods 10" }),
+            ),
+            (
+                UnrepairableKind::UnknownLoader(UnknownLoader {
+                    source: SpecSource::Marker,
+                    loader: "rift".into(),
+                }),
+                json!({ "kind": "unknown_loader", "source": "marker", "loader": "rift" }),
+            ),
+            (
+                UnrepairableKind::UnknownLoader(UnknownLoader {
+                    source: SpecSource::Record,
+                    loader: "rift".into(),
+                }),
+                json!({ "kind": "unknown_loader", "source": "record", "loader": "rift" }),
             ),
             (
                 UnrepairableKind::Unreadable,
-                unreadable,
-                json!(["unreadable", null]),
+                json!({ "kind": "unreadable" }),
             ),
-            (UnrepairableKind::Modpack, pack, json!(["modpack", null])),
+            (UnrepairableKind::Modpack, json!({ "kind": "modpack" })),
         ] {
             let mut summary = missing_json.clone();
             summary.unrepairable = Some(Unrepairable {
                 kind,
-                reason: reason.to_owned(),
+                reason: "原因".to_owned(),
             });
             let value =
                 serde_json::to_value(instance_dto(summary, None, Readable::Read(None))).unwrap();
-            assert_eq!(value["unrepairable_reason"], json!(reason));
+            assert_eq!(value["unrepairable"], expected);
+        }
+
+        // 解析失败与读盘出错各带中文原文与不含中文的那一层；读不出来的标记也说清是哪份文件。
+        let fault = FileFault {
+            message: "文件 IO 失败: 整合包.json：拒绝访问。".into(),
+            path: PathBuf::from("整合包.json"),
+            cause: "拒绝访问。".into(),
+        };
+        for (reason, expected) in [
+            (
+                BrokenReason::Parse {
+                    message: "不是合法 UTF-8: invalid utf-8".into(),
+                    cause: "invalid utf-8".into(),
+                },
+                json!({
+                    "kind": "parse",
+                    "message": "不是合法 UTF-8: invalid utf-8",
+                    "cause": "invalid utf-8"
+                }),
+            ),
+            (
+                BrokenReason::Unreadable(fault.clone()),
+                json!({
+                    "kind": "unreadable",
+                    "message": "文件 IO 失败: 整合包.json：拒绝访问。",
+                    "path": "整合包.json",
+                    "cause": "拒绝访问。"
+                }),
+            ),
+        ] {
+            let mut summary = missing_json.clone();
+            summary.version = InstanceVersion::Broken(reason);
+            summary.incomplete = Some(Readable::Unreadable(fault.clone()));
+            let value =
+                serde_json::to_value(instance_dto(summary, None, Readable::Read(None))).unwrap();
+            assert_eq!(value["broken_reason"], expected);
             assert_eq!(
-                json!([value["unrepairable_kind"], value["rename_to"]]),
-                expected,
-                "{reason}"
+                value["incomplete"],
+                json!({
+                    "kind": "unknown",
+                    "outcome": "unknown",
+                    "started_at": null,
+                    "spec": null,
+                    "error": {
+                        "code": "marker_unreadable",
+                        "message": "文件 IO 失败: 整合包.json：拒绝访问。",
+                        "detail": { "path": "整合包.json", "cause": "拒绝访问。" }
+                    }
+                })
             );
         }
     }
 
-    /// 列表上说的修不好的原因就是补全命令报的 `detail.reason`：前端照着它提前说清楚，不用等点了补全才知道。
+    /// 列表上说修不好的实例，补全命令确实以同一个原因拒绝：前端照着它提前说清楚，不用等点了补全才知道。
     /// 修得好的损坏实例与完好的实例都是 null。
     #[tokio::test]
-    async fn listed_unrepairable_reason_is_what_the_repair_command_reports() {
+    async fn listed_unrepairable_instances_are_refused_by_the_repair_command() {
         let env = Env::new();
         env.vanilla("1.21.1");
         std::fs::create_dir_all(env.game_dir().join("versions").join("空的")).unwrap();
@@ -6167,23 +6288,23 @@ mod tests {
             let value = serde_json::to_value(entry(id)).unwrap();
             json!([
                 value["status"],
-                value["unrepairable_reason"],
-                value["unrepairable_kind"],
-                value["rename_to"]
+                value["broken_reason"],
+                value["unrepairable"]
             ])
         };
-        assert_eq!(verdict("1.21.1"), json!(["ready", null, null, null]));
-        assert_eq!(verdict("装到一半"), json!(["broken", null, null, null]));
+        assert_eq!(verdict("1.21.1"), json!(["ready", null, null]));
+        assert_eq!(
+            verdict("装到一半"),
+            json!(["broken", { "kind": "missing_json" }, null])
+        );
         assert_eq!(
             verdict("空的"),
             json!([
                 "broken",
-                "缺少版本 JSON，且未记录原先安装的内容",
-                "no_record",
-                null
+                { "kind": "missing_json" },
+                { "kind": "no_record", "rename_to": null }
             ])
         );
-        let empty = serde_json::to_value(entry("空的")).unwrap();
 
         let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
         let err = repair_instance_with(
@@ -6200,12 +6321,12 @@ mod tests {
         assert_eq!(err.code, common::INSTANCE_FAILED);
         assert_eq!(
             err.detail.as_ref().unwrap()["reason"],
-            empty["unrepairable_reason"]
+            json!("缺少版本 JSON，且未记录原先安装的内容")
         );
     }
 
     /// 实例目录改过名、里面的版本 JSON 还叫原来的名字：列表给出 rename_to，照它调改名命令，改完重新列表时那个实例
-    /// 完好，修不好的三个字段都是 null。
+    /// 完好，不再有修不好的判定。
     #[tokio::test]
     async fn renaming_to_the_listed_rename_to_makes_the_instance_ready() {
         let env = Env::new();
@@ -6221,9 +6342,8 @@ mod tests {
             let value = serde_json::to_value(list.iter().find(|i| i.id == id).unwrap()).unwrap();
             json!([
                 value["status"],
-                value["unrepairable_reason"],
-                value["unrepairable_kind"],
-                value["rename_to"]
+                value["broken_reason"],
+                value["unrepairable"]
             ])
         };
 
@@ -6234,12 +6354,16 @@ mod tests {
             fields(&list, "atm10"),
             json!([
                 "broken",
-                "缺少版本 JSON，且未记录原先安装的内容。目录中有名为 All the Mods 10.json 的版本文件，将实例重命名为 All the Mods 10 后即可识别",
-                "no_record",
-                "All the Mods 10"
+                { "kind": "missing_json" },
+                { "kind": "no_record", "rename_to": "All the Mods 10" }
             ])
         );
-        let rename_to = list[0].rename_to.clone().unwrap();
+        let Some(UnrepairableDto::NoRecord {
+            rename_to: Some(rename_to),
+        }) = list[0].unrepairable.clone()
+        else {
+            panic!("应给出改名目标：{:?}", list[0].unrepairable);
+        };
 
         let outcome = rename_instance_with(&env.facade, &locks, "atm10", &rename_to)
             .await
@@ -6255,12 +6379,12 @@ mod tests {
         );
         assert_eq!(
             fields(&list, "All the Mods 10"),
-            json!(["ready", null, null, null])
+            json!(["ready", null, null])
         );
     }
 
     /// 版本 JSON 读盘出错的实例（这里是那个位置上放了个目录）：补全与重装加载器两条命令都在占锁读继承链这一步报成
-    /// 带原因的不可补全，而不是读盘错误；原因与列表给的是同一句，整合包没导入完的是重新导入那句。
+    /// 带原因的不可补全，而不是读盘错误；原因与列表给的是同一个，整合包没导入完的是重新导入那句。
     #[tokio::test]
     async fn an_unreadable_version_json_is_refused_by_the_repair_commands_with_the_listed_reason() {
         let env = Env::new();
@@ -6285,34 +6409,35 @@ mod tests {
         let listed = |id: &str| {
             let entry = list.iter().find(|i| i.id == id).unwrap();
             assert_eq!(entry.status, "broken", "{id}");
-            assert_eq!(entry.rename_to, None, "{id}");
             (
-                entry.unrepairable_kind,
-                entry.unrepairable_reason.clone().unwrap(),
+                entry.broken_reason.clone().unwrap(),
+                entry.unrepairable.clone(),
             )
         };
-        let (kind, unreadable) = listed("读不出");
-        assert_eq!(kind, Some("unreadable"));
-        assert!(
-            unreadable.starts_with(&format!(
-                "无法读取版本 JSON：文件 IO 失败: {}",
-                json.display()
-            )),
-            "{unreadable}"
-        );
-        assert_eq!(
-            listed("导到一半"),
-            (
-                Some("modpack"),
-                "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入".to_owned()
-            )
-        );
+        let (broken, unrepairable) = listed("读不出");
+        assert_eq!(unrepairable, Some(UnrepairableDto::Unreadable));
+        let BrokenReasonDto::Unreadable {
+            message,
+            path,
+            cause,
+        } = broken
+        else {
+            panic!("应记成读不出来：{broken:?}");
+        };
+        assert_eq!(path, json.display().to_string());
+        assert_eq!(message, format!("文件 IO 失败: {path}：{cause}"));
+        assert_eq!(listed("导到一半").1, Some(UnrepairableDto::Modpack));
 
         let game_dir = current_game_dir(&env.facade).await;
         let (sink, _rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
         let tasks = TaskRegistry::default();
-        for id in ["读不出", "导到一半"] {
-            let (_, reason) = listed(id);
+        for (id, reason) in [
+            ("读不出", format!("无法读取版本 JSON：{message}")),
+            (
+                "导到一半",
+                "整合包未导入完成，缺失的 Mod 与配置无法补全。请删除此实例后重新导入".to_owned(),
+            ),
+        ] {
             // 同一个实例连拒两次：第二轮报的仍是 instance_failed 而不是 instance_busy，说明第一次拒绝之后锁已放开。
             for (task_id, reinstall) in [("r", false), ("l", true)] {
                 let outcome = if reinstall {

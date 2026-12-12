@@ -38,7 +38,7 @@ pub mod settings;
 pub mod trash;
 pub mod world_backup;
 
-pub use error::{Error, PinsViolation, Result};
+pub use error::{Error, FileFault, PinsViolation, Result};
 
 /// `.minecraft` 目录名。
 pub const MINECRAFT_DIR_NAME: &str = ".minecraft";

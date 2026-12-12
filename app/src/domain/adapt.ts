@@ -2,7 +2,7 @@
 // 页面、外壳与启动层只认这里输出的形状。取值集合之外的值一律抛错：前后端随同一个安装包发布，
 // 未知取值说明契约被破坏，静默回落只会把缺口藏起来。
 
-import { incompleteReason } from "../copy/flows";
+import { brokenReasonText, incompleteReason, MARKER_UNREADABLE_CODE, unrepairableReasonText } from "../copy/instance-state";
 import type { AccountDto, AccountType, AuthServerDto, AuthlibProfileDto } from "../ipc/accounts";
 import type { SkinInfoDto } from "../ipc/art";
 import { PROXY_MODES, UI_LANGUAGES, type AfterLaunch, type ConfigDto, type ConfigPatch, type DownloadSourcePolicy, type IsolationPolicy, type ProxyMode, type UiLanguage } from "../ipc/config";
@@ -19,6 +19,7 @@ import type {
 import type { LaunchDownloadDto, LogLineDto } from "../ipc/launch";
 import type { TaskRecordDto } from "../ipc/tasks";
 export type { SignedStatusDto } from "../ipc/pack-signed";
+import { errorRecordText } from "../state/errors";
 import {
   BASE_BLOCKING_ACTIVITIES,
   COVER_BACKGROUNDS,
@@ -119,9 +120,9 @@ export type InstanceStatus = "ready" | "installing" | "broken";
 export type ReleaseType = "release" | "snapshot" | "old";
 export type ExtraLoaderKind = "optifine" | "liteloader";
 
-const UNREPAIRABLE_KINDS = ["unreadable", "no_record", "modpack"] as const;
-/** 补全为什么修不好：版本 JSON 读不出来、没有记下当初装的是什么、整合包没导入完。 */
-export type UnrepairableKind = (typeof UNREPAIRABLE_KINDS)[number];
+const UNREPAIRABLE_DTO_KINDS = ["unreadable", "no_record", "unknown_loader", "modpack"] as const;
+/** 补全为什么修不好：版本 JSON 读不出来、没有能照着重装的记录（包括认不出记录里的加载器）、整合包没导入完。 */
+export type UnrepairableKind = Exclude<(typeof UNREPAIRABLE_DTO_KINDS)[number], "unknown_loader">;
 
 /** 实例所来自的整合包。 */
 export interface InstanceModpack {
@@ -139,7 +140,7 @@ export interface InstanceIncomplete {
   outcome: IncompleteDto["outcome"];
   startedAt: number | null;
   spec: { mcVersion: string; loader: LoaderChoice | null; loaderVersion: string | null } | null;
-  error: { code: string; message: string } | null;
+  error: IncompleteDto["error"];
 }
 
 /**
@@ -177,14 +178,14 @@ export interface InstanceSummary {
   /** status 为 broken 时的原因；其余为 null。 */
   brokenReason: string | null;
   /**
-   * 补全修不好时后端给的原因（补全会以同一句话拒绝）：只在 status 为 broken 时可能非空，补全修得好的损坏实例与别的状态都为 null。
+   * 补全修不好时的原因（补全会以同一个原因拒绝）：只在 status 为 broken 时可能非空，补全修得好的损坏实例与别的状态都为 null。
    * 整合包没导入完的另由 needsReimport 判定，后端在它版本 JSON 还在时不报这一项。点修复有没有用看 rules 的 canRepair，
    * 修不好时还剩什么出路看 rules 的 repairExit。
    */
   unrepairableReason: string | null;
-  /** 补全为什么修不好，取值与含义同 InstanceDto.unrepairable_kind；unrepairableReason 为 null 时为 null。界面分支只看它，不解析原因文字。 */
+  /** 补全为什么修不好，含义同 UnrepairableDto（unknown_loader 归在 no_record）；unrepairableReason 为 null 时为 null。界面分支只看它，不解析原因文字。 */
   unrepairableKind: UnrepairableKind | null;
-  /** 把实例改成这个名字就能认出来；只在 unrepairableKind 为 no_record 时可能非空，含义同 InstanceDto.rename_to。 */
+  /** 把实例改成这个名字就能认出来；只在 unrepairableKind 为 no_record 时可能非空，含义同 UnrepairableDto 的 rename_to。 */
   renameTo: string | null;
   createdAt: number | null;
   /** 上次游玩的毫秒时间戳；没玩过或游玩记录读不出时为 null，要说「从未游玩」先看 playError。 */
@@ -277,17 +278,27 @@ type Unrepairable = Pick<InstanceSummary, "unrepairableReason" | "unrepairableKi
 const REPAIRABLE: Unrepairable = { unrepairableReason: null, unrepairableKind: null, renameTo: null };
 
 /**
- * 后端给的修不好的原因、种类与改名目标一起带过，不另做推断。有种类却没原因、改名目标出在 no_record 之外、种类说整合包没导入完
- * 却没有整合包的未完成标记，都是契约破了：界面按种类给出路，错开了就会把读不出来的实例引去删除，或给出一个改不成的名字。
+ * 补全修不好的判定换成界面用的原因、种类与改名目标。认不出记录里的加载器归在 no_record：出路一样，都是照它装不回去。修不好却没说
+ * 版本 JSON 为什么用不了、种类说整合包没导入完却没有整合包的未完成标记，都是契约破了：界面按种类给出路，错开了就会把读不出来的实例引去删除。
  */
 function unrepairableFromDto(dto: InstanceDto, incomplete: InstanceIncomplete | null): Unrepairable {
-  const kind = dto.unrepairable_kind === null ? null : oneOf(dto.unrepairable_kind, UNREPAIRABLE_KINDS, "补全修不好的种类");
-  if (dto.unrepairable_reason === null && kind !== null) throw new Error(`实例 ${dto.id} 没说补全为什么修不好，却给了修不好的种类：${kind}`);
-  // 页面按种类分出路，不解析原因文字：只有原因没有种类的话，读不出来的实例会被当成只能删除
-  if (dto.unrepairable_reason !== null && kind === null) throw new Error(`实例 ${dto.id} 说补全修不好，却没给修不好的种类：${dto.unrepairable_reason}`);
-  if (dto.rename_to !== null && kind !== "no_record") throw new Error(`实例 ${dto.id} 修不好的种类是 ${String(kind)}，却给了改名目标：${dto.rename_to}`);
+  const { unrepairable } = dto;
+  if (unrepairable === null) return REPAIRABLE;
+  const kind = oneOf(unrepairable.kind, UNREPAIRABLE_DTO_KINDS, "补全修不好的种类");
+  if (dto.broken_reason === null) throw new Error(`实例 ${dto.id} 说补全修不好（${kind}），却没说版本 JSON 为什么用不了`);
   if (kind === "modpack" && (incomplete === null || incomplete.kind !== "modpack")) throw new Error(`实例 ${dto.id} 说整合包没有导入完，却没有整合包的未完成标记`);
-  return { unrepairableReason: dto.unrepairable_reason, unrepairableKind: kind, renameTo: dto.rename_to };
+  return {
+    unrepairableReason: unrepairableReasonText(unrepairable, dto.broken_reason),
+    unrepairableKind: kind === "unknown_loader" ? "no_record" : kind,
+    renameTo: unrepairable.kind === "no_record" ? unrepairable.rename_to : null,
+  };
+}
+
+/** 未完成标记对应的原因。标记里记着的错误按界面语言取正文；标记本身读不出来的没有错误可取，句子按是哪个文件写。 */
+export function incompleteText(incomplete: InstanceIncomplete): string {
+  const { error } = incomplete;
+  if (error === null || error.code === MARKER_UNREADABLE_CODE) return incompleteReason(incomplete);
+  return incompleteReason({ ...incomplete, error: { code: error.code, message: errorRecordText(error) } });
 }
 
 function instanceStatus(
@@ -296,19 +307,19 @@ function instanceStatus(
   ctx: InstanceContext,
 ): { status: InstanceStatus; brokenReason: string | null } & Unrepairable {
   // 后端只对版本 JSON 不可用的实例下这个结论；版本 JSON 可用却说修不好，两端对这个字段的理解已经错开
-  if (dto.unrepairable_reason !== null && dto.status !== "broken") throw new Error(`实例 ${dto.id} 没有损坏，却说补全修不好：${dto.unrepairable_reason}`);
+  if (dto.unrepairable !== null && dto.status !== "broken") throw new Error(`实例 ${dto.id} 没有损坏，却说补全修不好：${dto.unrepairable.kind}`);
   const unrepairable = unrepairableFromDto(dto, incomplete);
   // 正在安装、补全或升级时版本目录里也有未完成标记，必须先判安装中，否则排队中的新实例会被画成损坏
   if (ctx.busyTaskInstanceIds.has(dto.id) || dto.activity === "installing" || dto.activity === "repairing" || dto.activity === "upgrading") {
     return { status: "installing", brokenReason: null, ...REPAIRABLE };
   }
   if (dto.status === "broken") {
-    if (dto.broken_reason !== null) return { status: "broken", brokenReason: dto.broken_reason, ...unrepairable };
-    if (incomplete !== null) return { status: "broken", brokenReason: incompleteReason(incomplete), ...unrepairable };
+    if (dto.broken_reason !== null) return { status: "broken", brokenReason: brokenReasonText(dto.broken_reason), ...unrepairable };
+    if (incomplete !== null) return { status: "broken", brokenReason: incompleteText(incomplete), ...unrepairable };
     throw new Error(`实例 ${dto.id} 标为损坏却没有原因`);
   }
   if (dto.status !== "ready") throw new Error(`未知的实例状态：${String(dto.status)}`);
-  if (incomplete !== null) return { status: "broken", brokenReason: incompleteReason(incomplete), ...REPAIRABLE };
+  if (incomplete !== null) return { status: "broken", brokenReason: incompleteText(incomplete), ...REPAIRABLE };
   return { status: "ready", brokenReason: null, ...REPAIRABLE };
 }
 

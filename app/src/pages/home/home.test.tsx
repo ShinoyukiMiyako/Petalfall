@@ -274,7 +274,7 @@ describe("主页：问候与继续游玩", () => {
   });
 
   it("大卡落到缺版本 JSON 的实例且存档数不出来：工作目录解析不出来，不读存档目录，也不弹错误", async () => {
-    instances = instances.map((i) => (i.id === "生存" ? { ...i, status: "broken", broken_reason: "缺少版本 JSON", mc_version: null, world_count: null, mod_count: null } : i));
+    instances = instances.map((i) => (i.id === "生存" ? { ...i, status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, world_count: null, mod_count: null } : i));
     ipc.overrides.set("list_instance_content", () => {
       throw new IpcError("instance_failed", "实例 生存 的版本 JSON 不可用：缺少版本 JSON");
     });
@@ -286,7 +286,7 @@ describe("主页：问候与继续游玩", () => {
 
   it("大卡落到正在安装的实例（目录已建好、版本 JSON 还没写）：不读存档目录，也不弹错误", async () => {
     instances = instances.map((i) =>
-      i.id === "生存" ? { ...i, status: "broken", broken_reason: "缺少版本 JSON", activity: "installing", mc_version: null, world_count: null, mod_count: null } : i,
+      i.id === "生存" ? { ...i, status: "broken", broken_reason: { kind: "missing_json" }, activity: "installing", mc_version: null, world_count: null, mod_count: null } : i,
     );
     ipc.overrides.set("list_instance_content", () => {
       throw new IpcError("instance_failed", "实例 生存 的版本 JSON 不可用：缺少版本 JSON");
@@ -667,7 +667,7 @@ describe("主页：最近游玩", () => {
 
   it("最近卡上的实例无法通过补全修复：角上的修复按钮带原因禁用，提示第二行是后端给的原因，点了不发补全", async () => {
     const reason = "缺少版本 JSON，且未记录原先安装的内容";
-    instances = instances.map((i) => (i.id === "创造" ? { ...i, status: "broken", broken_reason: "缺少版本 JSON", unrepairable_reason: reason, unrepairable_kind: "no_record", mc_version: null, world_count: null, mod_count: null } : i));
+    instances = instances.map((i) => (i.id === "创造" ? { ...i, status: "broken", broken_reason: { kind: "missing_json" }, unrepairable: { kind: "no_record", rename_to: null }, mc_version: null, world_count: null, mod_count: null } : i));
     await mount();
     const card = buttonByLabel("打开「创造」").closest<HTMLElement>("[data-clip]");
     if (card === null) throw new Error("找不到「创造」的最近卡");

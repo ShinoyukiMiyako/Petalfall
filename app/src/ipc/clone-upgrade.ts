@@ -2,17 +2,27 @@
 //
 // 复制与升级都是长任务，参数带 taskId 与发起时的 gameDir，进度经 core-event 推送；实例在忙时以 instance_busy 拒绝，
 // 切换过游戏目录报 game_dir_changed。被预检拦下分别报 instance_clone_blocked、instance_upgrade_blocked，detail 为
-// { id, blocker }，blocker 的形状见 CloneBlockerDto、UpgradeBlockerDto。回滚升级的前提不满足报 upgrade_not_revertible，
+// { id, blocker }，blocker 的形状见 CloneBlockerWire、UpgradeBlockerWire。回滚升级的前提不满足报 upgrade_not_revertible，
 // detail 为 { id, reason }。
 
 import { invoke } from "./bridge";
-import type { InstallSpecDto, LoaderChoice } from "./instances";
+import type { BrokenReasonDto, IncompleteDto, InstallSpecDto, LoaderChoice } from "./instances";
 import type { ModSource, ModVersionInfo } from "./mods";
 
 export const INSTANCE_CLONE_BLOCKED_ERROR_CODE = "instance_clone_blocked";
 export const INSTANCE_UPGRADE_BLOCKED_ERROR_CODE = "instance_upgrade_blocked";
 export const UPGRADE_NOT_REVERTIBLE_ERROR_CODE = "upgrade_not_revertible";
 
+/** 实例为什么要先修复才能复制、升级：版本 JSON 用不了时同实例列表的 broken_reason，否则是没清掉的未完成标记。 */
+export type NotReadyReasonDto = BrokenReasonDto | { kind: "incomplete"; incomplete: IncompleteDto };
+
+/** 读不出实例当前装的是什么：版本 JSON 用不了，或者装着的加载器、游戏版本读不出版本号。 */
+export type CurrentUnknownReasonDto = BrokenReasonDto | { kind: "loader_version"; loader: string } | { kind: "game_version" };
+
+/** 后端给的复制拦截项。原因是种类加参数，界面用的形状见 CloneBlockerDto（domain/blockers 负责换）。 */
+export type CloneBlockerWire = { kind: "not_ready"; reason: NotReadyReasonDto } | Exclude<CloneBlockerDto, { kind: "not_ready" }>;
+
+/** 界面用的复制拦截项：reason 已按界面语言写成一句。 */
 export type CloneBlockerDto =
   | { kind: "not_ready"; reason: string }
   | { kind: "links"; paths: string[] }
@@ -26,6 +36,9 @@ export interface ClonePreviewDto {
   isolated: boolean;
   blockers: CloneBlockerDto[];
 }
+
+/** 后端给的复制预检。 */
+export type ClonePreviewWire = Omit<ClonePreviewDto, "blockers"> & { blockers: CloneBlockerWire[] };
 
 export interface CloneOutcomeDto {
   id: string;
@@ -61,6 +74,13 @@ export interface ModMigrationItemDto {
   migration: ModMigrationDto;
 }
 
+/** 后端给的升级拦截项，与 UpgradeBlockerDto 的关系同 CloneBlockerWire。 */
+export type UpgradeBlockerWire =
+  | { kind: "not_ready"; reason: NotReadyReasonDto }
+  | { kind: "current_unknown"; reason: CurrentUnknownReasonDto }
+  | Exclude<UpgradeBlockerDto, { kind: "not_ready" | "current_unknown" }>;
+
+/** 界面用的升级拦截项：reason 已按界面语言写成一句。 */
 export type UpgradeBlockerDto =
   | { kind: "not_ready"; reason: string }
   | { kind: "not_isolated" }
@@ -80,6 +100,9 @@ export interface UpgradePreviewDto {
   blockers: UpgradeBlockerDto[];
   clone: ClonePreviewDto;
 }
+
+/** 后端给的升级预检。 */
+export type UpgradePreviewWire = Omit<UpgradePreviewDto, "blockers" | "clone"> & { blockers: UpgradeBlockerWire[]; clone: ClonePreviewWire };
 
 export interface RecordedBackupDto {
   world: string;
@@ -122,11 +145,11 @@ export interface RevertOutcomeDto {
   enabled: string[];
 }
 
-export const previewInstanceClone = (id: string): Promise<ClonePreviewDto> => invoke<ClonePreviewDto>("preview_instance_clone", { id });
+export const previewInstanceClone = (id: string): Promise<ClonePreviewWire> => invoke<ClonePreviewWire>("preview_instance_clone", { id });
 export const cloneInstance = (taskId: string, gameDir: string, id: string, newName: string): Promise<CloneOutcomeDto> =>
   invoke<CloneOutcomeDto>("clone_instance", { taskId, gameDir, id, newName });
-export const previewInstanceUpgrade = (id: string, target: UpgradeTargetArg): Promise<UpgradePreviewDto> =>
-  invoke<UpgradePreviewDto>("preview_instance_upgrade", { id, target });
+export const previewInstanceUpgrade = (id: string, target: UpgradeTargetArg): Promise<UpgradePreviewWire> =>
+  invoke<UpgradePreviewWire>("preview_instance_upgrade", { id, target });
 export const upgradeInstance = (
   taskId: string,
   gameDir: string,

@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use petalfall_base::brand::APP_NAME;
 use petalfall_base::error_with_causes;
 use petalfall_instance::{
-    BrokenReason, IncompleteKind, IncompleteMarker, IncompleteOutcome, MarkerStore, NameViolation,
+    BrokenReason, FileFault, IncompleteKind, IncompleteMarker, IncompleteOutcome, NameViolation,
     PETALFALL_META_DIR, VersionProbe, probe_version,
 };
 use petalfall_launch::logfile::LOGS_DIR;
@@ -30,7 +30,9 @@ use crate::event::{EventSink, InstallPhase};
 use crate::facade::Petalfall;
 use crate::instance_install::{PhaseAnnouncer, STAGED_VANILLA_JSON, now_millis};
 use crate::instance_move::{SPACE_MARGIN, StepProgress};
-use crate::instances::{RENAME_STAGED_SUFFIX, broken_reason_text, rewrite_version_id};
+use crate::instances::{
+    RENAME_STAGED_SUFFIX, Readable, broken_reason_text, read_marker, rewrite_version_id,
+};
 use crate::mods::STAGING_DIR;
 use crate::move_copy::{
     CopyControl, TreeScan, available_space, copy_tree, remove_tree, rename_no_replace, scan_tree,
@@ -52,12 +54,30 @@ static ACTIVE_TOKENS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// token 的进程内序号：同一毫秒开工的两次复制也各用各的暂存。
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(0);
 
+/// 实例为什么要先修复才能复制、升级。先后同实例列表：版本 JSON 用不了时说它，否则看未完成标记。界面拿种类与参数按语言
+/// 写句子，[`fmt::Display`] 是错误信息里的中文，与实例列表的简体中文逐字相同。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotReadyReason {
+    Broken(BrokenReason),
+    /// 装箱：这些拦截项随 [`CoreError`] 走，标记带着安装规格与错误，比其余几种大出一截。
+    Incomplete(Box<Readable<IncompleteMarker, FileFault>>),
+}
+
+impl fmt::Display for NotReadyReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            NotReadyReason::Broken(reason) => f.write_str(&broken_reason_text(reason)),
+            NotReadyReason::Incomplete(marker) => f.write_str(&incomplete_reason(marker)),
+        }
+    }
+}
+
 /// 拦着复制的问题。预检全列；执行前重新预检，遇到的第一个以
 /// [`CoreError::InstanceCloneBlocked`](crate::CoreError::InstanceCloneBlocked) 报。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CloneBlocker {
-    /// 实例有未完成标记，或版本 JSON 读不出来；`reason` 与实例列表给的原因同一句。
-    NotReady { reason: String },
+    /// 实例有未完成标记，或版本 JSON 读不出来；`reason` 与实例列表给的原因相同。
+    NotReady { reason: NotReadyReason },
     /// 要复制的部分里有符号链接、目录联接或其他照搬不了的条目，路径相对实例目录。
     Links(Vec<PathBuf>),
     /// 游戏目录所在盘剩余空间不够；`needed` 已含 256 MiB 余量（`instance_move::SPACE_MARGIN`）。
@@ -228,26 +248,26 @@ impl Petalfall {
         })
     }
 
-    /// 实例能不能拿来复制（不能时给出实例列表上的那句原因），以及它是否隔离。
+    /// 实例能不能拿来复制（不能时给出实例列表上的那个原因），以及它是否隔离。
     ///
     /// 原因的先后同实例列表：版本 JSON 用不了时说它，否则看未完成标记。版本 JSON 用不了时加载器与版本类型都无从
     /// 知道，隔离只按实例设置里的覆盖与目录里有没有 mods、saves 判断；这时一定带着 NotReady，复制不会开工。
-    async fn clone_readiness(&self, id: &str, dir: &Path) -> Result<(Option<String>, bool)> {
+    async fn clone_readiness(
+        &self,
+        id: &str,
+        dir: &Path,
+    ) -> Result<(Option<NotReadyReason>, bool)> {
         let (broken, has_mod_loader, is_release) = match probe_version(self.game_dir(), id).await {
             Ok(VersionProbe::Found(version)) => {
                 (None, version.has_mod_loader(), version.is_release())
             }
-            Ok(VersionProbe::Broken(broken)) => {
-                (Some(broken_reason_text(&broken.reason)), false, true)
-            }
+            Ok(VersionProbe::Broken(broken)) => (Some(broken.reason), false, true),
             // 与实例列表的全量扫描同一口径：读盘出错只算这个实例损坏。
-            Err(err) => (
-                Some(broken_reason_text(&BrokenReason::Unreadable(
-                    error_with_causes(&err),
-                ))),
-                false,
-                true,
-            ),
+            Err(err) => {
+                let json = dir.join(format!("{id}.json"));
+                let fault = FileFault::new(&json, &err);
+                (Some(BrokenReason::Unreadable(fault)), false, true)
+            }
         };
         let settings = self.version_settings(id).await?;
         let isolated = self
@@ -255,11 +275,10 @@ impl Petalfall {
             .await?
             .isolated;
         let reason = match broken {
-            Some(reason) => Some(reason),
-            None => match MarkerStore::for_version_dir(dir).load().await {
-                Ok(marker) => marker.map(|marker| incomplete_reason(Ok(&marker))),
-                Err(err) => Some(incomplete_reason(Err(error_with_causes(&err).as_str()))),
-            },
+            Some(reason) => Some(NotReadyReason::Broken(reason)),
+            None => read_marker(dir)
+                .await
+                .map(|marker| NotReadyReason::Incomplete(Box::new(marker))),
         };
         Ok((reason, isolated))
     }
@@ -422,11 +441,11 @@ fn slash_relative(rel: &Path) -> String {
         .join("/")
 }
 
-/// 未完成标记对应的那句原因，与实例列表（前端按标记拼的那句）逐字相同。`Err` 是标记读不出来的原因。
-pub(crate) fn incomplete_reason(marker: std::result::Result<&IncompleteMarker, &str>) -> String {
+/// 未完成标记对应的那句中文原因，与简体中文界面按标记写的那句（`app/src/copy/instance-state.zh-CN.ts`）逐字相同。
+fn incomplete_reason(marker: &Readable<IncompleteMarker, FileFault>) -> String {
     let marker = match marker {
-        Ok(marker) => marker,
-        Err(message) => return format!("无法读取未完成标记：{message}"),
+        Readable::Read(marker) => marker,
+        Readable::Unreadable(fault) => return format!("无法读取未完成标记：{}", fault.message),
     };
     let (what, install) = match marker.kind {
         // 导入半途而废时缺的是整合包里的 Mod 与配置，补全补不回来。
@@ -626,7 +645,8 @@ mod tests {
     use std::time::Duration;
 
     use petalfall_instance::{
-        InstallRecordStore, InstallSpec, MarkerError, VersionSettings, VersionSettingsStore,
+        InstallRecordStore, InstallSpec, MarkerError, MarkerStore, VersionSettings,
+        VersionSettingsStore,
     };
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
@@ -1155,12 +1175,26 @@ mod tests {
             .await
             .unwrap_err();
 
+        let marker = MarkerStore::for_version_dir(&game.join("versions").join("装到一半"))
+            .load()
+            .await
+            .unwrap()
+            .unwrap();
         let not_ready = CloneBlocker::NotReady {
-            reason: format!("安装未完成：{APP_NAME}关闭时中断"),
+            reason: NotReadyReason::Incomplete(Box::new(Readable::Read(marker))),
         };
+        assert_eq!(
+            not_ready.to_string(),
+            format!("实例需要先修复：安装未完成：{APP_NAME}关闭时中断")
+        );
         assert_eq!(pending_preview.blockers, vec![not_ready.clone()]);
         assert!(
-            matches!(&broken_preview.blockers[..], [CloneBlocker::NotReady { reason }] if reason.starts_with("版本 JSON 损坏：")),
+            matches!(
+                &broken_preview.blockers[..],
+                [CloneBlocker::NotReady {
+                    reason: NotReadyReason::Broken(BrokenReason::Parse { .. })
+                }]
+            ),
             "{:?}",
             broken_preview.blockers
         );
@@ -1219,10 +1253,14 @@ mod tests {
             ),
         ];
         for (marker, expected) in cases {
-            assert_eq!(incomplete_reason(Ok(&marker)), expected);
+            assert_eq!(incomplete_reason(&Readable::Read(marker)), expected);
         }
         assert_eq!(
-            incomplete_reason(Err("文件损坏")),
+            incomplete_reason(&Readable::Unreadable(FileFault {
+                message: "文件损坏".into(),
+                path: PathBuf::from("incomplete.json"),
+                cause: "EOF".into(),
+            })),
             "无法读取未完成标记：文件损坏"
         );
     }
