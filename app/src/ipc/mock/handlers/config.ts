@@ -7,6 +7,7 @@ import type {
   IsolationPolicy,
   MemorySettings,
   NamedDirectoryDto,
+  UiLanguage,
   WorldBackupSettings,
 } from "../../config";
 import { checkProxyHost, normalizeProxyHost, PROXY_MODES, PROXY_PORT_RANGE, UI_LANGUAGES } from "../../config";
@@ -37,9 +38,10 @@ const SEED_VERSIONS: readonly (readonly [path: string, names: readonly string[]]
 function seedVersions(): Map<string, string[]> {
   return new Map(SEED_VERSIONS.map(([path, names]) => [norm(path), [...names]]));
 }
-// 「发现其它启动器目录」会探到的候选；只报告盘上存在且尚未记录的。
-const DISCOVERABLE: NamedDirectoryDto[] = [
-  { name: "官方启动器", path: "C:\\Users\\player\\AppData\\Roaming\\.minecraft" },
+// 「发现其它启动器目录」会探到的候选；只报告盘上存在且尚未记录的。官方启动器的名字按界面语言给。
+const OFFICIAL_DIRECTORY_NAME: Readonly<Record<UiLanguage, string>> = { "zh-CN": "官方启动器", "en-US": "Minecraft Launcher", "zh-TW": "Minecraft 啟動器" };
+const discoverable = (language: UiLanguage): NamedDirectoryDto[] => [
+  { name: OFFICIAL_DIRECTORY_NAME[language], path: "C:\\Users\\player\\AppData\\Roaming\\.minecraft" },
   { name: "HMCL", path: "D:\\HMCL\\.minecraft" },
   { name: "PCL2", path: "E:\\Plain Craft Launcher 2\\.minecraft" },
 ];
@@ -517,7 +519,7 @@ function listGameDirectories(): GameDirectoryDto[] {
 
 function discoverGameDirectories(): NamedDirectoryDto[] {
   const known = [config.game_dir, ...extras.map((d) => d.path)];
-  return DISCOVERABLE.filter((c) => disk.has(norm(c.path)) && !known.some((k) => samePath(k, c.path)));
+  return discoverable(config.language).filter((c) => disk.has(norm(c.path)) && !known.some((k) => samePath(k, c.path)));
 }
 
 export const handlers: MockHandlers = {
