@@ -1,210 +1,37 @@
-// 设置页的文案：Java 与显卡、游戏、依赖版本与插件。产品名一律经 APP_NAME 拼入。
+// 设置页的文案：Java 与显卡、游戏、依赖版本与插件。按界面语言选表；挑句子的逻辑与选项的取值只写这一份。
 
-import { formatBytes } from "../../domain/format";
-import { APP_NAME } from "../../lib/app-info";
+import { selectCopy } from "../../lib/i18n";
+import * as enUS from "./game-copy.en-US";
+import * as zhCN from "./game-copy.zh-CN";
+import * as zhTW from "./game-copy.zh-TW";
 
-// ---------------------------------------------------------------- Java
+const copy = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
-export const JAVA_COPY = {
-  title: "Java 运行时",
-  subtitle: "实例设置中选择「自动」时使用此处的规则。单个实例仍可单独指定",
-  rescan: "重新扫描",
-  autoDownload: "自动下载 Java",
-  autoDownloadDesc: "启动时缺少匹配的运行时，自动下载对应版本",
-  defaultJava: "默认 Java",
-  auto: "自动选择",
-  recommended: "推荐",
-  autoDesc: (majors: readonly number[], autoDownload: boolean) => {
-    const tail = autoDownload ? "自动下载" : "提示安装";
-    const list = majors.length === 0 ? "" : `：${majors.map((m) => `Java ${m}`).join(" / ")}`;
-    return `按每个实例的游戏版本选择匹配的主版本${list}，缺少时${tail}。`;
-  },
-  runtime: (major: number) => `Java ${major}`,
-  bits64: "64 位",
-  bits32: "32 位",
-  users: (n: number, major: number) => `${n} 个实例需要 Java ${major}`,
-  noUsers: "暂无实例需要此版本",
-  pinnedNote: "固定为单一 Java 后，需要其他主版本的实例（例如 1.12.2 需要 Java 8、1.21 需要 Java 21）将启动失败，除非在实例设置中单独指定。",
-  pinnedMissing: "未找到默认 Java，跟随全局的实例将启动失败",
-  useAuto: "改回自动选择",
-  pickAgain: "重新选择",
-  missingAuto: (list: string) => `缺少 ${list}，首次启动对应实例时将自动下载。`,
-  missingManual: (list: string) => `缺少 ${list}，对应实例将启动失败。请在下方手动下载，或开启「自动下载 Java」。`,
-  missingPinned: (list: string) => `缺少 ${list}。默认 Java 固定后不会自动下载。请在下方手动下载，再到实例设置中单独指定。`,
-  bits32Note: "32 位 Java 最多只能使用约 1.5 GB 内存，已安装 Mod 的实例很容易内存不足。",
-  scanDone: (n: number) => `扫描完成，找到 ${n} 个 Java 运行时`,
-  scanDiff: (added: number, removed: number) => `新增 ${added} 个，消失 ${removed} 个`,
-  scanFailed: "扫描 Java 时出错",
-  emptyTitle: "未在本机找到 Java",
-  emptyAuto: "首次启动时将自动下载",
-  emptyManual: "请在下方手动下载",
-  downloadTitle: "下载运行时",
-  downloadMajor: "要下载的主版本",
-  download: "下载",
-  scanPending: "正在扫描本机的 Java，扫描完成后才能得知缺少的版本",
-  managedInstalled: (major: number) => `已安装托管的 Java ${major}`,
-  majorUsers: (n: number) => `${n} 个实例需要`,
-  noMajors: "暂无实例用到需要下载的 Java。新建实例后，此处将列出这些实例所需的主版本。",
-  enqueued: (major: number) => `已加入下载队列：Java ${major}`,
-  add: "添加 Java",
-  added: (major: number) => `已添加 Java ${major}`,
-  addedBody: (vendor: string, version: string) => `${vendor} ${version}`,
-  addFailed: "无法添加 Java",
-  pickFailed: "无法打开文件选择框",
-  incomplete: "不完整",
-  missingFiles: (files: readonly string[]) => `缺少 ${files.join("、")}，自动选择将跳过此运行时`,
-  manualTitle: "手动添加的 Java",
-  manualDesc: "移除只删除记录，不影响磁盘上的文件",
-  manualDetail: (major: number, vendor: string, version: string) => `Java ${major} · ${vendor} ${version}`,
-  unrecognized: "无法识别",
-  unrecognizedDesc: "此位置当前无法识别 Java，文件可能已被移动",
-  remove: "移除",
-  removed: "已移除手动添加的 Java",
-  defaultReset: "默认 Java 已改回自动选择",
-  removeFailed: "无法移除 Java",
-} as const;
+export const { JAVA_COPY, GPU_COPY, MEMORY_COPY, ISOLATION_COPY, NEW_INSTANCE_COPY, GAME_DIR_COPY, WORLD_BACKUP_COPY, PLUGINS_COPY } = copy;
 
-export const GPU_COPY = {
-  title: "显卡",
-  subtitle: `${APP_NAME}启动的游戏所使用的显卡`,
-  toggle: "游戏使用独立显卡",
-  descSwitchable: (name: string) => `启动前将本次使用的 Java 设为 Windows 图形设置中的「高性能」，游戏将使用 ${name}`,
-  descSingle: "本机只找到一块显卡，开启后也不会更换显卡",
-  descLoading: "正在读取显卡信息…",
-  descGeneric: "启动前将本次使用的 Java 设为 Windows 图形设置中的「高性能」",
-  dualNote: (powerSaving: string, highPerformance: string) =>
-    `本机有两块显卡：${powerSaving} 与 ${highPerformance}。笔记本电脑常默认使用省电的显卡运行游戏，帧数明显偏低。`,
-  revertNote:
-    "关闭后，已写入 Windows 的设置不会自动改回。如需改回，请在 Windows 设置 → 系统 → 屏幕 → 显示卡（Windows 10：系统 → 显示 → 图形设置）中将 java.exe 设为「让 Windows 决定」。",
-  readFailed: "无法读取显卡信息",
-} as const;
+/** 「自动选择」的说明：majors 是实例要求的主版本，没有实例时为空；句尾随自动下载的开关换说法。 */
+export function autoJavaDesc(majors: readonly number[], autoDownload: boolean): string {
+  return autoDownload ? JAVA_COPY.autoDesc.download(majors) : JAVA_COPY.autoDesc.prompt(majors);
+}
 
-// ---------------------------------------------------------------- 游戏
+/** 隔离档位在下拉里的顺序：从不隔离到全部隔离。 */
+const ISOLATION_LEVELS = ["disabled", "mod_loaders_only", "non_release_only", "mod_loaders_and_non_release", "all"] as const;
 
-export const MEMORY_COPY = {
-  title: "内存",
-  subtitle: (total: string) => `本机共 ${total}，此处为所有实例的默认值`,
-  auto: "自动分配",
-  autoDesc: (current: string) => `按每个实例的 Mod 数量与整合包推荐值估算。${current}`,
-  currentInstance: (name: string, summary: string) => `当前实例「${name}」：${summary}`,
-  noInstance: (recommended: string) => `暂无当前实例，按原版估算，建议 ${recommended}`,
-  max: "最大内存",
-  available: (mb: string) => `当前空闲 ${mb}`,
-  custom: (n: number) => `${n} 个实例使用自定义内存，不受此设置影响`,
-  overAvailable: (value: string, available: string) => `分配给游戏的 ${value} 已超过当前空闲内存 ${available}。浏览器、语音软件等开启过多时容易卡顿。`,
-  readFailed: "无法读取本机内存信息",
-} as const;
-
-export const ISOLATION_COPY = {
-  title: "版本隔离",
-  setting: "隔离档位",
-  note: "已有实例的存档不会移动。",
-  recommended: "推荐",
-} as const;
-
-export const ISOLATION_OPTIONS = [
-  { value: "disabled", label: "关闭隔离", desc: "所有实例共用同一目录，Mod 与配置可能互相干扰（mods 或 saves 中有内容的实例仍单独存放）" },
-  { value: "mod_loaders_only", label: "仅加载器版本", desc: "已安装加载器的实例各自独立，原版共用一份" },
-  { value: "non_release_only", label: "仅非正式版本", desc: "快照与远古版本各自独立，正式版共用一份" },
-  { value: "mod_loaders_and_non_release", label: "加载器与非正式版本", desc: "已安装加载器的实例与快照各自独立存放存档、配置与资源包，纯原版正式版共用一份" },
-  { value: "all", label: "全部隔离", desc: "每个实例使用独立的 .minecraft，互不影响，占用空间最多" },
-] as const;
+export const ISOLATION_OPTIONS = ISOLATION_LEVELS.map((value) => ({ value, ...copy.ISOLATION_LEVEL[value] }));
 
 export const RECOMMENDED_ISOLATION = "mod_loaders_and_non_release";
-
-/** 新实例的默认设置在实例设置里保存，这里只管新建与导入整合包时沿不沿用。 */
-export const NEW_INSTANCE_COPY = {
-  title: "新实例",
-  template: "沿用默认设置",
-  templateDesc: "新建实例与导入整合包时，将实例设置中保存的默认设置（键位、视距、服务器列表）补充到新实例，实例中已有的文件保持不变。关闭后一律不沿用，已保存的默认设置仍保留。",
-} as const;
-
-export const GAME_DIR_COPY = {
-  title: "游戏目录",
-  subtitle: "版本、库文件与共用资源存放在此目录，实例的存档按隔离策略分开",
-  copyPath: "复制路径",
-  openFolder: "打开文件夹",
-  change: "更改",
-  othersTitle: "其他文件夹",
-  othersDesc: "可并存多个 .minecraft，切换后实例库将显示该目录中的实例。移除只删除记录，不改动磁盘文件",
-  rediscover: "重新探测",
-  unavailable: "不可达",
-  unavailableTip: "当前无法访问此位置，记录仍保留",
-  switch: "切换",
-  remove: "移除",
-  discoveredTitle: "发现未记录的文件夹",
-  add: "添加",
-  dataDir: "数据目录",
-  addFailed: "无法添加文件夹",
-  removeFailed: "无法移除文件夹",
-  pickFailed: "无法打开文件夹选择框",
-  dirsFailed: "无法读取游戏目录列表",
-  discoverFailed: "无法探测其他启动器的文件夹",
-} as const;
-
-export const WORLD_BACKUP_COPY = {
-  title: "存档备份",
-  subtitle: "游戏退出后自动备份游玩过的存档。备份存放在游戏目录下，删除实例时仍保留",
-  auto: "自动备份",
-  autoDesc: "游戏退出后，将本次游玩的存档各备份一份",
-  keep: "每个存档保留",
-  keepDesc: "只清理自动备份，手动备份始终保留",
-  keepOption: (n: number) => `${n} 份`,
-  total: "总量上限",
-  totalDesc: "超过后先删除最旧的自动备份",
-  totalOption: (gb: number) => `${gb} GB`,
-  /** 自动备份关着时后两项不起作用：清理只在写完一份自动备份后进行。 */
-  pruneOff: "自动备份关闭时不会清理",
-} as const;
 
 /** 两个下拉的常用取值；配置里是别的值（手改过配置）时把它作为额外一项列出。 */
 export const KEEP_PER_WORLD_OPTIONS: readonly number[] = [3, 5, 10, 20];
 export const MAX_TOTAL_GB_OPTIONS: readonly number[] = [5, 10, 20, 50, 100];
 
-// ---------------------------------------------------------------- 依赖版本
-
 export const HIDDEN_VERSIONS_COPY = {
-  title: "依赖版本",
-  subtitle: "实例库中不显示的原版与加载器版本，多由整合包导入时安装",
-  summary: (count: number, bytes: number) => `共 ${count} 个，占用 ${formatBytes(bytes)}`,
-  cleanable: (count: number, bytes: number) => `其中 ${count} 个无实例使用，共 ${formatBytes(bytes)}`,
-  sizeNote: "大小只计版本文件夹，不含共用的库文件与资源文件",
-  clean: "清理",
-  nothingToClean: "暂无可清理的版本",
-  emptyTitle: "暂无依赖版本",
-  emptyBody: "导入整合包后，安装的原版与加载器版本将列在此处",
-  broken: "文件不完整",
-  busy: "正在使用",
-  unused: "无实例使用",
+  ...copy.HIDDEN_VERSIONS_TEXT,
   /** 实例库里看得见、靠这个版本运行的实例，至多写出前两个的名字。 */
-  usedBy: (users: readonly string[]) => {
+  usedBy: (users: readonly string[]): string => {
     if (users.length === 0) throw new Error("没有使用者时不写「使用中」");
-    if (users.length === 1) return `「${users[0]}」使用中`;
-    if (users.length === 2) return `「${users[0]}」「${users[1]}」使用中`;
-    return `「${users[0]}」「${users[1]}」等 ${users.length} 个实例使用中`;
+    if (users.length === 1) return copy.HIDDEN_VERSIONS_TEXT.usedByOne(users[0]);
+    if (users.length === 2) return copy.HIDDEN_VERSIONS_TEXT.usedByTwo(users[0], users[1]);
+    return copy.HIDDEN_VERSIONS_TEXT.usedByMany(users[0], users[1], users.length);
   },
-  inheritedOnly: "其他版本继承了此版本",
-  readFailed: "无法读取依赖版本",
-  confirmTitle: "清理依赖版本？",
-  confirmLead: (count: number, bytes: number) => `以下 ${count} 个版本文件夹将移至回收站，共 ${formatBytes(bytes)}：`,
-  confirmTail: "需要时可从回收站还原。导入使用这些版本的整合包时，将重新下载。",
-  confirmLabel: (count: number) => `清理 ${count} 个版本`,
-  cleanFailed: (id: string) => `无法清理「${id}」`,
-  cleaned: (count: number) => `已清理 ${count} 个依赖版本`,
-  cleanedBody: (bytes: number) => `${formatBytes(bytes)} 已移至回收站`,
-} as const;
-
-// ---------------------------------------------------------------- 插件
-
-export const PLUGINS_COPY = {
-  systemTitle: "插件系统",
-  enable: "启用插件",
-  enableDesc: `开启后可安装并运行第三方插件。关闭时${APP_NAME}不运行任何插件，也不为插件联网`,
-  developerMode: "开发者模式",
-  developerModeDesc: "开发者模式下可安装未经签名与审核的插件，仅用于开发。",
-  developerModeNeedsSystem: "请先启用插件",
-  installedTitle: "已安装的插件",
-  emptyTitle: "暂无已安装的插件",
-  readFailed: "无法读取插件列表",
-  version: (version: string) => `版本 ${version}`,
 } as const;

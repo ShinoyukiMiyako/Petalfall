@@ -16,6 +16,7 @@ import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { ACTION_ERROR, gameDirSwitchReason, GAME_DIR_SWITCH_COPY } from "../../../copy/flows";
 import { MEMORY_BASIS_COPY } from "../../../copy/memory";
+import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { useDiscoveredGameDirectories, useGameDirectories, useMemoryAdvice, type GameDirectoryDto } from "../../../state/queries/catalog";
 import { invalidate } from "../../../state/resource";
@@ -142,7 +143,7 @@ function MemoryCard() {
           }
         >
           <span className={s.calloutTitle}>{MEMORY_COPY.readFailed}</span>
-          <span className={s.errorText}>{failed.message}</span>
+          <span className={s.errorText}>{errorText(failed)}</span>
         </Callout>
       );
     }
@@ -347,7 +348,7 @@ function DiscoveredBlock({ known, current }: { known: readonly GameDirectoryDto[
       {known !== null && discovered.status === "error" && (
         <Callout key="discover-error" tone="danger" announce fullText>
           <span className={s.calloutTitle}>{GAME_DIR_COPY.discoverFailed}</span>
-          <span className={s.errorText}>{discovered.error.message}</span>
+          <span className={s.errorText}>{errorText(discovered.error)}</span>
         </Callout>
       )}
       {fresh.length > 0 && (
@@ -449,7 +450,7 @@ function GameDirectoryCard() {
                 }
               >
                 <span className={s.calloutTitle}>{GAME_DIR_COPY.dirsFailed}</span>
-                <span className={s.errorText}>{dirs.error.message}</span>
+                <span className={s.errorText}>{errorText(dirs.error)}</span>
               </Callout>
             )}
             {others.length > 0 && (

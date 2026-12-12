@@ -12,6 +12,7 @@ import { cssVars } from "../../../lib/util";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { ACTION_ERROR } from "../../../copy/flows";
+import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { useGpuAdapters, useJavaRuntimes, type JavaInstallationDto } from "../../../state/queries/catalog";
 import { Appear } from "../../../ui/Appear";
@@ -30,7 +31,7 @@ import { Skeleton } from "../../../ui/Skeleton";
 import { Tag } from "../../../ui/Tag";
 import { Toggle } from "../../../ui/Toggle";
 import { JAVA_SOURCE_LABEL } from "../../../copy/settings";
-import { GPU_COPY, JAVA_COPY, LOAD_COPY } from "../copy";
+import { autoJavaDesc, GPU_COPY, JAVA_COPY, LOAD_COPY } from "../copy";
 import { InstanceStack } from "../InstanceStack";
 import {
   defaultDownloadMajor,
@@ -263,7 +264,7 @@ function RuntimeList({ runtimes, autoDownload }: { runtimes: readonly JavaInstal
                     </Tag>
                   </span>
                 ),
-                description: JAVA_COPY.autoDesc(majors, autoDownload),
+                description: autoJavaDesc(majors, autoDownload),
               },
               ...sorted.map((runtime) => ({
                 value: runtime.path,
@@ -423,7 +424,7 @@ function RuntimeCard() {
           }
         >
           <span className={s.calloutTitle}>{JAVA_COPY.scanFailed}</span>
-          <span className={s.errorText}>{java.error.message}</span>
+          <span className={s.errorText}>{errorText(java.error)}</span>
         </Callout>
       );
     }
@@ -541,7 +542,7 @@ function GpuCard() {
         }
       >
         <span className={s.calloutTitle}>{GPU_COPY.readFailed}</span>
-        <span className={s.errorText}>{gpu.error.message}</span>
+        <span className={s.errorText}>{errorText(gpu.error)}</span>
       </Callout>
     );
     description = GPU_COPY.descGeneric;

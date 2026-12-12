@@ -7,6 +7,7 @@ import { formatBytes } from "../../../domain/format";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
+import { errorText } from "../../../state/errors";
 import { deleteHiddenVersion, useHiddenVersions, type HiddenVersionDto } from "../../../state/hidden-versions";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { Button } from "../../../ui/Button";
@@ -86,11 +87,11 @@ function HiddenVersionRow({ version }: { version: HiddenVersionDto }) {
 }
 
 function HiddenVersionList({ versions, targets }: { versions: readonly HiddenVersionDto[]; targets: readonly HiddenVersionDto[] }) {
-  const summary = [c.summary(versions.length, totalBytes(versions)), ...(targets.length > 0 ? [c.cleanable(targets.length, totalBytes(targets))] : [])];
+  const [count, bytes] = [versions.length, totalBytes(versions)];
   return (
     <div className={styles.body}>
       <div className={styles.summary}>
-        <p className={s.mutedText}>{summary.join("，")}</p>
+        <p className={s.mutedText}>{targets.length > 0 ? c.summaryWithUnused(count, bytes, targets.length, totalBytes(targets)) : c.summary(count, bytes)}</p>
         <p className={s.mutedText}>{c.sizeNote}</p>
       </div>
       <List aria-label={c.title}>
@@ -181,7 +182,7 @@ export function HiddenVersionsCard(): ReactNode {
           }
         >
           <span className={s.calloutTitle}>{c.readFailed}</span>
-          <span className={s.errorText}>{versions.error.message}</span>
+          <span className={s.errorText}>{errorText(versions.error)}</span>
         </Callout>
       );
     }
