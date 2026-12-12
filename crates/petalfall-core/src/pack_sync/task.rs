@@ -304,10 +304,11 @@ impl Petalfall {
         // 报乱了步骤与取消一样，都在写下应用日志之前停：日志一写下，实例就只能做完或移回。
         announcer.check()?;
         stop_if_cancelled(self)?;
-        let outcome = apply::run_journal_with(version_dir, id, journal, backups, || {
+        let mut outcome = apply::run_journal_with(version_dir, id, journal, backups, || {
             self.mark_apply_committed();
         })
         .await?;
+        outcome.missing_assets = loader.map_or(0, |prep| prep.missing_assets);
 
         match &bound.source {
             BoundSource::Platform { .. } => {

@@ -121,6 +121,7 @@ impl Petalfall {
                 installed.loader.is_some().then_some(natural),
             )
             .await?;
+        let missing_assets = installed.vanilla.missing_assets;
         let staged_instance_json = staging.root.join(STAGED_INSTANCE_JSON);
         petalfall_base::fs::atomic_write(&staged_instance_json, &bytes).await?;
         let natural_versions = std::iter::once(installed.vanilla.id.clone())
@@ -130,6 +131,7 @@ impl Petalfall {
             natural_versions,
             staged_instance_json,
             mark: mark_bytes(&bytes),
+            missing_assets,
         })
     }
 }

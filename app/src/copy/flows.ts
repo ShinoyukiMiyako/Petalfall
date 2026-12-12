@@ -1447,6 +1447,8 @@ export const TASK_TOAST = {
   depRepaired: (instance: string) => ({ title: `「${instance}」缺少的前置已安装完成` }),
   /** 新建时勾了沿用默认设置、安装结果却是跳过：就绪通知之后补一条，正文说原因。 */
   templateSkipped: (instance: string, reason: TemplateSkipReason) => ({ title: `「${instance}」未沿用默认设置`, body: TEMPLATE_SKIP_REASON[reason] }),
+  /** 装游戏文件的任务成了、有少量资源文件先放过：完成通知之后补一条。 */
+  assetsMissing: (instance: string, count: number) => ({ title: `「${instance}」有 ${count} 个资源文件未下载完`, body: "启动游戏前会自动补全" }),
   /** 要装的 Mod 连同前置都已在实例里，不入队。 */
   alreadyInstalled: (name: string, instance: string) => ({ title: `${name} 已安装在「${instance}」中` }),
   enqueued: (name: string, instances: readonly string[]) => ({

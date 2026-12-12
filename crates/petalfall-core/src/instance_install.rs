@@ -160,6 +160,8 @@ pub struct InstanceInstallOutcome {
     pub libraries: usize,
     /// 确保就绪的资源对象数。
     pub assets: usize,
+    /// 没下完、先放过的资源文件数（不超过总数的一成），启动前的补全会再下。
+    pub missing_assets: usize,
     /// natives 文件数。
     pub natives: u32,
     /// 套默认设置的结果；没请求套用时为 `None`。
@@ -183,6 +185,8 @@ pub struct RepairOutcome {
     pub reinstalled: bool,
     pub libraries: usize,
     pub assets: usize,
+    /// 同 [`InstanceInstallOutcome::missing_assets`]。
+    pub missing_assets: usize,
     pub natives: u32,
 }
 
@@ -450,6 +454,7 @@ impl Petalfall {
             loader,
             libraries: report.libraries,
             assets: report.assets,
+            missing_assets: report.missing_assets,
             natives: report.natives,
             template,
         })
@@ -577,6 +582,7 @@ impl Petalfall {
                     reinstalled: true,
                     libraries: outcome.libraries,
                     assets: outcome.assets,
+                    missing_assets: outcome.missing_assets,
                     natives: outcome.natives,
                 })
             }
@@ -637,6 +643,7 @@ impl Petalfall {
                     reinstalled: false,
                     libraries: report.libraries,
                     assets: report.assets,
+                    missing_assets: report.missing_assets,
                     natives: report.natives,
                 })
             }
@@ -1399,6 +1406,88 @@ mod tests {
         assert_eq!(ready.mc_version.as_deref(), Some("1.21.1"));
         assert_eq!(ready.loaders[0].kind, petalfall_version::LoaderKind::Fabric);
         assert!(list[0].incomplete.is_none());
+    }
+
+    /// 十个资源文件里有一个下不动：新建照常完成并报出缺了几个；源上有了以后，补全把它补上。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_missing_asset_is_reported_and_filled_in_by_a_repair() {
+        use sha1::{Digest, Sha1};
+        let sha1_hex = |bytes: &[u8]| -> String {
+            Sha1::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        };
+        let server = MockServer::start().await;
+        let serve = |route: String, body: Vec<u8>| {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                .mount(&server)
+        };
+        let base = server.uri();
+        let mut objects = serde_json::Map::new();
+        let mut held_back = None;
+        for n in 0..10 {
+            let body = format!("sound-{n}").into_bytes();
+            let hash = sha1_hex(&body);
+            objects.insert(
+                format!("minecraft/sounds/{n}.ogg"),
+                serde_json::json!({"hash": hash, "size": body.len()}),
+            );
+            let route = format!("/{}/{hash}", &hash[..2]);
+            if n == 3 {
+                held_back = Some((route, hash, body));
+            } else {
+                serve(route, body).await;
+            }
+        }
+        let (route, hash, body) = held_back.unwrap();
+        let index = serde_json::json!({"objects": objects})
+            .to_string()
+            .into_bytes();
+        let mut version: serde_json::Value = serde_json::from_str(&vanilla_json("1.21.1")).unwrap();
+        version["assetIndex"] = serde_json::json!({
+            "id": "17", "sha1": sha1_hex(&index), "size": index.len(), "url": format!("{base}/17.json"),
+        });
+        let manifest = serde_json::json!({
+            "latest": {"release": "1.21.1", "snapshot": "1.21.1"},
+            "versions": [{"id": "1.21.1", "type": "release", "url": format!("{base}/1.21.1.json"),
+                "time": "t", "releaseTime": "t"}],
+        });
+        serve("/manifest.json".into(), manifest.to_string().into_bytes()).await;
+        serve("/1.21.1.json".into(), version.to_string().into_bytes()).await;
+        serve("/17.json".into(), index).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path())
+            .with_manifest_url(format!("{base}/manifest.json"))
+            .with_download_resolver(std::sync::Arc::new(crate::facade::AssetsToMock(base)));
+        let req = request("1.21.1", None, None);
+
+        let marker = petalfall.create_instance_dir("原版", &req).await.unwrap();
+        let installed = petalfall
+            .install_instance("原版", &req, None)
+            .await
+            .unwrap();
+        petalfall
+            .settle_instance_marker("原版", marker, MarkerSettlement::Succeeded)
+            .await
+            .unwrap();
+
+        assert_eq!((installed.assets, installed.missing_assets), (9, 1));
+        let object = petalfall.layout().asset_object_path(&hash);
+        assert!(!object.exists());
+
+        serve(route, body.clone()).await;
+        let (plan, _) = petalfall.begin_repair("原版").await.unwrap();
+        assert_eq!(plan, RepairPlan::Complete);
+        let repaired = petalfall
+            .repair_instance("原版", &plan, None)
+            .await
+            .unwrap();
+
+        assert_eq!((repaired.assets, repaired.missing_assets), (10, 0));
+        assert_eq!(std::fs::read(object).unwrap(), body);
     }
 
     fn put_template(petalfall: &Petalfall, files: &[(&str, &[u8])]) {
@@ -2943,6 +3032,7 @@ mod tests {
                 reinstalled: true,
                 libraries: 1,
                 assets: 0,
+                missing_assets: 0,
                 natives: 0
             }
         );

@@ -2,6 +2,7 @@
 //! 认领用户手动下载的受限文件；把实例导出为 Modrinth `.mrpack`。
 
 use std::collections::HashSet;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -327,6 +328,9 @@ pub struct ModpackInstallOutcomeDto {
     pub version_id: String,
     pub version_dir: String,
     pub modpack: InstanceModpack,
+    /// 没下完、先放过的资源文件数，启动前会再补；一个都没缺时不带这个键。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_assets: Option<NonZeroUsize>,
 }
 
 /// 读本地整合包的清单与条目表，供导入前确认（不解压）。CurseForge 清单有远程文件时另问批量文件与
@@ -815,6 +819,7 @@ fn outcome_dto(outcome: ModpackInstallOutcome) -> ModpackInstallOutcomeDto {
         version_id: outcome.version_id,
         version_dir: outcome.version_dir.display().to_string(),
         modpack: outcome.modpack,
+        missing_assets: NonZeroUsize::new(outcome.missing_assets),
     }
 }
 

@@ -93,6 +93,7 @@ async fn complete(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Resu
         loader_changed: line_or_loader_changed(&journal.modpack_before, &journal.modpack_after),
         backup_ids: journal.backup_ids,
         unlinked,
+        missing_assets: 0,
     })
 }
 
@@ -186,6 +187,7 @@ async fn revert(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result
         loader_changed: line_or_loader_changed(&journal.modpack_before, &journal.modpack_after),
         backup_ids: Vec::new(),
         unlinked,
+        missing_assets: 0,
     })
 }
 
@@ -829,6 +831,7 @@ mod tests {
                 loader_changed: true,
                 backup_ids: vec![PACK_BACKUP.into(), PLAYER_BACKUP.into()],
                 unlinked: Vec::new(),
+                missing_assets: 0,
             }
         );
     }
@@ -890,6 +893,7 @@ mod tests {
                 loader_changed: true,
                 backup_ids: Vec::new(),
                 unlinked: Vec::new(),
+                missing_assets: 0,
             }
         );
     }

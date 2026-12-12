@@ -99,6 +99,8 @@ export interface UpgradeOutcomeDto {
   migrated: string[];
   disabled: string[];
   failed: ModFailureDto[];
+  /** 没下完、先放过的资源文件数，启动前会再补；一个都没缺时没有这个键。 */
+  missing_assets?: number;
 }
 
 export type UpgradeStageDto = "installing" | "migrating" | "done";

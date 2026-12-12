@@ -375,6 +375,7 @@ pub(crate) async fn run_journal_with(
             .any(|step| step.target == INSTANCE_JSON_TARGET),
         backup_ids: journal.backup_ids.clone(),
         unlinked: Vec::new(),
+        missing_assets: 0,
     })
 }
 
@@ -853,6 +854,7 @@ mod tests {
                 natural_versions: vec!["1.21.4".into(), "fabric-loader-0.16.10-1.21.4".into()],
                 staged_instance_json: staged,
                 mark: mark_bytes(NEW_JSON),
+                missing_assets: 0,
             });
         }
 
@@ -1250,6 +1252,7 @@ mod tests {
                 loader_changed: true,
                 backup_ids: vec!["u1-pack".into(), "u1-player".into()],
                 unlinked: Vec::new(),
+                missing_assets: 0,
             }
         );
 

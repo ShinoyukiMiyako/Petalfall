@@ -254,6 +254,8 @@ pub struct ModpackInstallOutcome {
     pub version_dir: PathBuf,
     /// 写进实例的整合包信息。
     pub modpack: InstanceModpack,
+    /// 没下完、先放过的资源文件数，启动前会再补。
+    pub missing_assets: usize,
 }
 
 /// 实例里记下的整合包信息（`<实例>/<元数据目录>/modpack.json`）。
@@ -1127,10 +1129,11 @@ impl Petalfall {
             )
             .await;
         match populated {
-            Ok(modpack) => Ok(ModpackInstallOutcome {
+            Ok((modpack, missing_assets)) => Ok(ModpackInstallOutcome {
                 version_id: name,
                 version_dir,
                 modpack,
+                missing_assets,
             }),
             Err(err) => {
                 match remove_instance_dir(&version_dir).await {
@@ -1146,7 +1149,7 @@ impl Petalfall {
     }
 
     /// 记依赖版本、装原版与加载器（步骤经 `announcer` 报）、在实例目录写以实例名为 id 的版本 JSON。整合包与
-    /// 其他启动器的导入共用：实例目录与未完成标记由调用方先建好、写好。
+    /// 其他启动器的导入共用：实例目录与未完成标记由调用方先建好、写好。返回没下完、先放过的资源文件数。
     pub(crate) async fn install_instance_base(
         &self,
         name: &str,
@@ -1155,7 +1158,7 @@ impl Petalfall {
         loader: Option<&PackLoader>,
         announcer: &PhaseAnnouncer,
         events: Option<&EventSink>,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         let loader_version = loader.map(|l| strip_minecraft_prefix(&l.version, minecraft));
         // 在安装之前看目录在不在：装完就分不出哪些是这次落下的。先记后装，下载途中的目录不露出来，装到一半被杀、
         // 导入被放弃时也没有人再来补记。目录不分大小写。
@@ -1209,9 +1212,10 @@ impl Petalfall {
             installed.loader.is_some().then_some(natural),
         )
         .await?;
-        Ok(())
+        Ok(installed.vanilla.missing_assets)
     }
 
+    /// 返回写下的整合包信息与没下完、先放过的资源文件数。
     #[allow(clippy::too_many_arguments)]
     async fn populate_instance(
         &self,
@@ -1223,17 +1227,18 @@ impl Petalfall {
         remote: RemotePlan,
         announcer: &PhaseAnnouncer,
         events: Option<&EventSink>,
-    ) -> Result<InstanceModpack> {
+    ) -> Result<(InstanceModpack, usize)> {
         let manifest = &archive.manifest;
-        self.install_instance_base(
-            name,
-            version_dir,
-            &manifest.minecraft,
-            manifest.loader.as_ref(),
-            announcer,
-            events,
-        )
-        .await?;
+        let missing_assets = self
+            .install_instance_base(
+                name,
+                version_dir,
+                &manifest.minecraft,
+                manifest.loader.as_ref(),
+                announcer,
+                events,
+            )
+            .await?;
 
         VersionSettingsStore::for_version_dir(version_dir)
             .save(&VersionSettings {
@@ -1389,7 +1394,7 @@ impl Petalfall {
             events,
             CoreEvent::stage(format!("整合包已导入为实例 {name}")),
         );
-        Ok(info)
+        Ok((info, missing_assets))
     }
 
     /// 在实例目录写以实例名为 id 的版本 JSON。

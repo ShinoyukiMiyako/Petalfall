@@ -584,6 +584,8 @@ pub struct LoaderPrep {
     /// 按导入同一套规则生成的实例版本 JSON，已写进暂存区。
     pub staged_instance_json: PathBuf,
     pub mark: FileMark,
+    /// 没下完、先放过的资源文件数，启动前会再补。
+    pub missing_assets: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -701,6 +703,8 @@ pub struct SyncOutcome {
     pub backup_ids: Vec<String>,
     /// 续做或撤回时两次核对都对不上、移出账本的文件。
     pub unlinked: Vec<String>,
+    /// 换游戏版本或加载器时没下完、先放过的资源文件数，启动前会再补；不换、续做与撤回都为 0。
+    pub missing_assets: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
