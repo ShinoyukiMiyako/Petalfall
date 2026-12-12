@@ -21,12 +21,10 @@ export const PUBLISH_LOCK_REASON = {
 
 export const PUBLISH_COPY = {
   title: "发布为服务器整合包",
-  subtitle: (name: string, mc: string | null, loader: string | null) =>
-    [name, mc, loader].filter((part): part is string => part !== null && part !== "").join(" · "),
   reading: "正在读取实例文件与发布配置…",
   readingReason: "正在读取实例文件与发布配置",
-  previewError: "无法读取发布预览",
-  blockedTitle: "当前无法发布此实例",
+  previewError: (reason: string) => `无法读取发布预览：${reason}`,
+  blocked: (reason: string) => `当前无法发布此实例：${reason}`,
   retry: "重试",
   cancel: "取消",
   back: "上一步",
@@ -100,6 +98,7 @@ export const PUBLISH_COPY = {
     } satisfies Readonly<Record<FileSource, string>>,
     fileGroupAria: (path: string) => `${path} 所属可选组`,
     ungrouped: "始终纳入（不分组）",
+    groupOption: (name: string, id: string) => `${name}（${id}）`,
     noIncludedFiles: "当前未勾选任何包含文件的目录或顶层文件。",
     entries: {
       mods: "Mod（mods）",
@@ -287,10 +286,10 @@ export const PUBLISH_COPY = {
   },
 
   errors: {
-    createKeyFailed: "生成发布密钥失败",
-    importBackupFailed: "导入备份文件失败",
-    rotateKeyFailed: "更换发布密钥失败",
-    publishFailed: "发布整合包失败",
+    createKeyFailed: (reason: string) => `生成发布密钥失败：${reason}`,
+    importBackupFailed: (reason: string) => `导入备份文件失败：${reason}`,
+    rotateKeyFailed: (reason: string) => `更换发布密钥失败：${reason}`,
+    publishFailed: (reason: string) => `发布整合包失败：${reason}`,
     pickFileFailed: "无法选择文件",
     pickFolderFailed: "无法选择文件夹",
     openFolderFailed: "无法打开输出文件夹",
