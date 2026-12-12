@@ -11,8 +11,8 @@ import type * as zh from "./overview-copy.zh-CN";
 /** 数量加名词：只有 1 用单数，0 也用复数。 */
 const count = (n: number, one: string, other: string) => `${n} ${n === 1 ? one : other}`;
 
-/** 列举：「A」「A and B」「A, B and C」。用 en-GB 的写法：and 前不加逗号，与别处的英文句子一致。 */
-const LIST = new Intl.ListFormat("en-GB", { type: "conjunction" });
+/** 列举：「A」「A and B」「A, B, and C」。 */
+const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
 
 export const PAGE_COPY = {
   tabsLabel: "Instance details",
@@ -64,40 +64,40 @@ export const LOCK_REASON = {
   placeholderFolder: "Can't open the folder until this new instance finishes installing",
   work: {
     folder: {
-      installing: "Can't open the folder while an install task is writing to it",
+      installing: "Can't open the folder while an installation is writing to it",
       renaming: "Can't open the folder while this instance is being renamed",
       deleting: "This instance is being deleted",
-      moving: "Can't open the folder while this instance is moving to another game directory",
+      moving: "Can't open the folder while this instance is being moved to another game directory",
       cloning: "Can't open the folder while this instance is being duplicated",
     },
     settings: {
-      installing: "Can't change settings while an install task is writing to this instance's folder",
+      installing: "Can't change settings while an installation is writing to this instance's folder",
       renaming: "Can't change settings while this instance is being renamed",
       deleting: "This instance is being deleted",
-      moving: "Can't change settings while this instance is moving to another game directory",
+      moving: "Can't change settings while this instance is being moved to another game directory",
       cloning: "Can't change settings while this instance is being duplicated",
     },
     checkUpdates: {
-      installing: "Can't check for updates while an install task is writing to this instance's folder",
+      installing: "Can't check for updates while an installation is writing to this instance's folder",
       renaming: "Can't check for updates while this instance is being renamed",
       deleting: "This instance is being deleted",
-      moving: "Can't check for updates while this instance is moving to another game directory",
+      moving: "Can't check for updates while this instance is being moved to another game directory",
       cloning: "Can't check for updates while this instance is being duplicated",
     },
     mods: {
-      installing: "Can't change mods while an install task is writing to this instance's folder",
+      installing: "Can't change mods while an installation is writing to this instance's folder",
       renaming: "Can't change mods while this instance is being renamed",
       deleting: "This instance is being deleted",
-      moving: "Can't change mods while this instance is moving to another game directory",
+      moving: "Can't change mods while this instance is being moved to another game directory",
       cloning: "Can't change mods while this instance is being duplicated",
     },
   },
   export: {
     placeholder: "Can't export until this new instance finishes installing",
-    installing: "Can't export while an install task is writing to this instance's folder",
+    installing: "Can't export while an installation is writing to this instance's folder",
     renaming: "Can't export while this instance is being renamed",
     deleting: "This instance is being deleted",
-    moving: "Can't export while this instance is moving to another game directory",
+    moving: "Can't export while this instance is being moved to another game directory",
     cloning: "Can't export while this instance is being duplicated",
     broken: "This instance has incomplete files. Repair it before exporting",
     savesInGame: "Worlds can change at any time while the game is running. They can be included after the game exits",
@@ -115,14 +115,14 @@ export const LOCK_REASON = {
     placeholder: "Can't upgrade until this new instance finishes installing",
     broken: "This instance has incomplete files. Repair it before upgrading",
   },
-  unrepairable: (reason) => `This instance has incomplete files, and downloading missing files can't repair it: ${reason}`,
+  unrepairable: (reason) => `This instance has incomplete files that can't be repaired by downloading: ${reason}`,
 } satisfies Copy<typeof zh.LOCK_REASON>;
 
 // ---------------------------------------------------------------- 移到其他游戏目录
 
 export const MOVE_COPY = {
   title: "Move to another game directory",
-  subtitle: (name) => `“${name}” will be moved together with its world backups`,
+  subtitle: (name) => `“${name}” will be moved along with its world backups`,
   targetsLabel: "Target game directory",
   unavailable: "Can't access this location right now",
   noOthers: "No other game directories have been added yet. Choose a folder as the target.",
@@ -147,8 +147,8 @@ export const MOVE_COPY = {
   free: "Free on the target drive",
   sameVolume: "Both game directories are on the same drive, so the instance and its world backups will be moved directly without taking up extra space.",
   crossVolume:
-    "The target is on another drive. The instance and its world backups will be copied there first. After every file is verified, the originals will be permanently deleted and won't go to the Recycle Bin.",
-  notIsolated: "Version isolation is off for this instance. Its worlds, mods and game settings sit at the root of the original game directory, are shared with other instances and won't move with it.",
+    "The target is on another drive. The instance and its world backups will be copied there first. After every file is verified, the originals will be permanently deleted, not moved to the Recycle Bin.",
+  notIsolated: "Version isolation is off for this instance. Its worlds, mods, and game settings are at the root of the original game directory, where other instances share them, and won't be moved with the instance.",
   missingInSource: (n) =>
     `The original game directory is also missing ${count(n, "shared file", "shared files")}. ${n === 1 ? "It" : "They"} will be downloaded the first time this instance is launched after the move.`,
   pinned: "The instance will be unpinned from the sidebar after the move.",
@@ -158,7 +158,7 @@ export const MOVE_COPY = {
   confirm: "Move instance",
   needTarget: "Choose a target game directory",
   checkingReason: "Checking the target",
-  previewFailedReason: "The target check failed. Retry it before moving",
+  previewFailedReason: "Couldn't check the target. Retry before moving",
   blockedReason: "Resolve the problems listed above first",
 } satisfies Copy<typeof zh.MOVE_COPY>;
 
@@ -184,14 +184,14 @@ export const EXPORT_COPY = {
   bundleTitle: "Also include",
   extra: {
     config: "Config files (config)",
-    defaultconfigs: "Default configs (defaultconfigs)",
+    defaultconfigs: "Default config files (defaultconfigs)",
     kubejs: "KubeJS scripts (kubejs)",
     resourcepacks: "Resource packs (resourcepacks)",
     shaderpacks: "Shader packs (shaderpacks)",
     options: "Game options (options.txt)",
     saves: "Worlds (saves)",
   },
-  savesHint: "Only map modpacks need this, and it can be very large",
+  savesHint: "Only needed for map modpacks, and can be very large",
   missingFolder: "This folder doesn't exist in the instance",
   missingOptions: "options.txt doesn't exist in the instance",
   none: "None",
@@ -224,15 +224,15 @@ export const OVERVIEW_COPY = {
   repairStarted: (name) => `Started downloading missing files for “${name}”`,
   repairStartedBody: "See Downloads for progress",
   reinstallLoaderStarted: (name) => `Started reinstalling the loader for “${name}”`,
-  queuedTitle: "Install task queued",
+  queuedTitle: "Installation queued",
   queuedBody: "Starts automatically when the tasks ahead of it finish",
   installProgressTail: (speed, total) => (total === null ? ` · ${speed}` : ` · ${speed} · ${total} in total`),
   installStepProgressTail: (step, speed) => ` · ${step} · ${speed}`,
   viewTasks: "View Downloads",
   failedTitle: (title) => `Last launch failed: ${title}`,
   crashTitle: (relative) => `Last launch crashed · ${relative}`,
-  crashBody: (label) => `${cluePointer([label])}. The diagnosis has fixes you can try in one click.`,
-  crashBodyNoClue: "No known cause matched. Check the full log to track it down.",
+  crashBody: (label) => `${cluePointer([label])}. The diagnosis has fixes you can try with one click.`,
+  crashBodyNoClue: "No known cause found. Check the full log to track it down.",
   crashBodyPending: "Reading the crash report…",
   viewCrash: "View diagnosis",
 
@@ -240,15 +240,15 @@ export const OVERVIEW_COPY = {
   statLastPlayed: "Last played",
   statMods: "Mods",
   statWorlds: "Worlds",
-  hoursUnit: (minutes) => `h ${minutes} min`,
+  hoursUnit: (minutes) => `hr ${minutes} min`,
   minutesUnit: "min",
-  perWeek: (hours) => `Averages ${hours} h a week`,
+  perWeek: (hours) => `Averages ${hours} hr a week`,
   notStarted: "Not played yet",
   underAMinute: "Played for less than a minute",
   never: "Never",
   rememberOnLaunch: "Recorded from the first launch",
   playUnknown: "Unavailable",
-  playError: (reason) => `Couldn't read play records: ${reason}`,
+  playError: (reason) => `Couldn't read play history: ${reason}`,
   dirError: (reason) => `Couldn't read the instance folder: ${reason}`,
   // 标签已经写了在数什么，单位不重复名词，也就不分单复数
   modsUnit: "installed",
@@ -269,10 +269,10 @@ export const OVERVIEW_COPY = {
   enterWorldBlocked: {
     unknownVersion: "The version info of this instance is incomplete",
     legacy: "Versions before 1.20 can't launch straight into a world",
-    moving: "Can't launch while this instance is moving to another game directory",
+    moving: "Can't launch while this instance is being moved to another game directory",
     cloning: "Can't launch while this instance is being duplicated",
     backingUp: "Can't launch until the world backup or restore finishes",
-    launching: "This instance is launching",
+    launching: "This instance is starting",
     running: "The game is running",
   },
   recent: "Last played",
@@ -294,7 +294,7 @@ export const OVERVIEW_COPY = {
   kvJava: "Java",
   kvMemory: "Maximum memory",
   kvModpack: "Modpack",
-  modpackNone: "None (assembled manually)",
+  modpackNone: "None (custom instance)",
   kvCreated: "Created",
   createdUnknown: "Not recorded by the file system",
   javaAutoFound: (major) => `Automatic · Java ${major}`,
@@ -345,7 +345,7 @@ export const WORLD_BLOCKER_LABEL = {
   repairing: "being repaired",
   renaming: "being renamed",
   deleting: "being deleted",
-  moving: "moving to another game directory",
+  moving: "being moved to another game directory",
   cloning: "being duplicated",
   upgrading: "being upgraded to another game version",
   backing_up: "backing up or restoring a world",
@@ -358,7 +358,7 @@ export const WORLD_BACKUP_COPY = {
   viewBackups: "View backups",
   export: "Export world",
 
-  runningBackup: "Can't back up until the game exits. A backup will be made automatically at that point",
+  runningBackup: "Can't back up until the game exits. A backup will be made automatically when it does",
   runningBackupNoAuto: "Can't back up until the game exits",
   runningRestore: "Can't restore until the game exits",
   blocked: (instance, activity) => `“${instance}” is ${activity}. Try again when it finishes`,
@@ -379,9 +379,9 @@ export const WORLD_BACKUP_COPY = {
   restoreLabel: (moment) => `Restore the backup from ${moment}`,
   remove: "Delete",
   removeLabel: (moment) => `Delete the backup from ${moment}`,
-  autoOnNote: (keep) => `Worlds you've played are backed up automatically after the game exits. Each world keeps ${count(keep, "automatic backup", "automatic backups")}.`,
-  autoOffNote: "Automatic backups are off. You can turn them on in Settings · Game.",
-  autoSkippedNote: `“After launch” is set to “Close ${APP_NAME_EN}”, so worlds won't be backed up automatically when the game exits. You can change this in Settings · General.`,
+  autoOnNote: (keep) => `Worlds you've played are backed up automatically after the game exits. Each world keeps up to ${count(keep, "automatic backup", "automatic backups")}.`,
+  autoOffNote: "Automatic backups are off. You can turn them on in Settings > Game.",
+  autoSkippedNote: `“After the game starts” is set to “Close ${APP_NAME_EN}”, so worlds won't be backed up automatically when the game exits. You can change this in Settings > General.`,
   goSettings: "Open Settings",
   openFolder: "Open backup folder",
   noFolderYet: "No backups yet, so the backup folder hasn't been created",

@@ -26,8 +26,8 @@ describe("有新版本的 Mod 提示", () => {
   it("列得全时逐个写出，列不全时写还有几个", () => {
     expect(OVERVIEW_COPY.outdatedHint(["Sodium"], 1)).toBe("Sodium has an update");
     expect(OVERVIEW_COPY.outdatedHint(["Sodium", "Iris"], 2)).toBe("Sodium and Iris have updates");
-    expect(OVERVIEW_COPY.outdatedHint(["Sodium", "Iris", "JEI"], 3)).toBe("Sodium, Iris and JEI have updates");
-    expect(OVERVIEW_COPY.outdatedHint(["Sodium", "Iris", "JEI"], 8)).toBe("Sodium, Iris, JEI and 5 more have updates");
+    expect(OVERVIEW_COPY.outdatedHint(["Sodium", "Iris", "JEI"], 3)).toBe("Sodium, Iris, and JEI have updates");
+    expect(OVERVIEW_COPY.outdatedHint(["Sodium", "Iris", "JEI"], 8)).toBe("Sodium, Iris, JEI, and 5 more have updates");
   });
 });
 
@@ -37,7 +37,7 @@ describe("存档操作的禁用原因", () => {
     expect(worldLockReasons({ ...IDLE, worldTask: true }).restore).toBe("“Sakura” is backing up or restoring a world. Try again when it finishes");
     expect(worldLockReasons({ ...IDLE, savesExport: true })).toEqual({ backup: undefined, restore: "“Sakura” is being exported as a modpack. Try again when it finishes" });
     expect(worldLockReasons({ ...IDLE, sessionActive: true })).toEqual({
-      backup: "Can't back up until the game exits. A backup will be made automatically at that point",
+      backup: "Can't back up until the game exits. A backup will be made automatically when it does",
       restore: "Can't restore until the game exits",
     });
   });
