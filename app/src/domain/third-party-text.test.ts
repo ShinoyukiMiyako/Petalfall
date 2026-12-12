@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { THIRD_PARTY_COPY } from "../copy/third-party";
-import { APP_NAME, APP_NAME_EN } from "../lib/app-info";
+import { APP_NAME, APP_NAME_EN, APP_NAME_ZH_TW } from "../lib/app-info";
 import { filterThirdParty, THIRD_PARTY_LIMITS, thirdPartyPlain } from "./third-party-text";
 
 const plainText = (text: string) => ({ kind: "text", text, authored: false, commandHint: false, truncated: false });
@@ -41,6 +41,9 @@ describe("第三方文字过滤", () => {
     expect(filterThirdParty("Enter code FQK5HW3UF", "version_name")).toEqual({ kind: "hidden" });
     expect(filterThirdParty("领取披风：WXYZ-9876", "version_name")).toEqual({ kind: "hidden" });
     expect(filterThirdParty("Link your account: QWERTYUI", "version_name")).toEqual({ kind: "hidden" });
+    for (const word of ["微軟", "登入", "登錄", "代碼", "驗證", "輸入", "披風"]) {
+      expect(filterThirdParty(`${word} ABCD1234`, "version_name"), word).toEqual({ kind: "hidden" });
+    }
     // 没有上下文
     expect(filterThirdParty("ABCD1234", "version")).toEqual(plainText("ABCD1234"));
     expect(filterThirdParty("WXYZ-9876", "version")).toEqual(plainText("WXYZ-9876"));
@@ -62,6 +65,7 @@ describe("第三方文字过滤", () => {
     expect(filterThirdParty(`${APP_NAME_EN.toUpperCase()} Pack`, "project_name")).toMatchObject({ text: `${mask(APP_NAME_EN.length)} Pack`, authored: true });
     expect(filterThirdParty("microsoft 安全中心 客服", "member")).toMatchObject({ text: `${mask(9)} ${mask(4)} ${mask(2)}`, authored: true });
     expect(filterThirdParty("微软 Mojang 联名", "project_name")).toMatchObject({ text: `${mask(2)} ${mask(6)} 联名`, authored: true });
+    expect(filterThirdParty(`${APP_NAME_ZH_TW}與微軟聯名`, "project_name")).toMatchObject({ text: `${mask(2)}與${mask(2)}聯名`, authored: true });
     expect(filterThirdParty("Ｍｏｊａｎｇ", "project_name")).toMatchObject({ text: mask(6), authored: true });
     expect(filterThirdParty("官方系统优化", "project_name")).toEqual(plainText("官方系统优化"));
   });

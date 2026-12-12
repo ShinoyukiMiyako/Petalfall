@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use petalfall_base::brand::{APP_NAME, APP_NAME_EN};
+use petalfall_base::brand::{APP_NAME, APP_NAME_EN, APP_NAME_ZH_TW};
 use petalfall_base::minisign::SignerKey;
 use petalfall_base::net_guard::is_lan_ip;
 use petalfall_instance::{
@@ -1493,26 +1493,36 @@ const LOGIN_ADDRESSES: &[&str] = &[
     "login.microsoftonline.com",
 ];
 
-/// 与登录代码共同出现时才触发隐藏的上下文词（避免误伤纯版本号或简称）。
+/// 与登录代码共同出现时才触发隐藏的上下文词（避免误伤纯版本号或简称）。中文词简体、繁体各列一份，
+/// 同前端 `domain/third-party-text.ts`。
 const CODE_CONTEXT: &[&str] = &[
     "微软",
+    "微軟",
     "microsoft",
     "登录",
+    "登入",
+    "登錄",
     "login",
     "link",
     "代码",
+    "代碼",
     "code",
     "验证",
+    "驗證",
     "输入",
+    "輸入",
     "披风",
+    "披風",
     "cape",
 ];
 
 /// 冒充本产品、微软、Mojang 或官方渠道的字样。
 const IMPERSONATION_WORDS: &[&str] = &[
     APP_NAME,
+    APP_NAME_ZH_TW,
     APP_NAME_EN,
     "微软",
+    "微軟",
     "Microsoft",
     "Mojang",
     "客服",
@@ -2905,6 +2915,18 @@ mod tests {
             sanitize_single_line("输入微软验证码 ABCD1234 激活"),
             THIRD_PARTY_HIDDEN
         );
+        // 繁体写法的上下文词逐个生效。
+        for raw in [
+            "微軟 ABCD1234",
+            "登入 ABCD1234",
+            "登錄 ABCD1234",
+            "代碼 ABCD1234",
+            "驗證 ABCD1234",
+            "輸入 ABCD1234",
+            "領取披風 ABCD-1234",
+        ] {
+            assert_eq!(sanitize_single_line(raw), THIRD_PARTY_HIDDEN, "{raw}");
+        }
         // 纯版本号与整合包简称无登录上下文不受误伤。
         assert_eq!(
             sanitize_single_line("ATM10 BETTERMC 1.21.1"),
@@ -2930,6 +2952,7 @@ mod tests {
             sanitize_single_line("Petalfall 客服主服"),
             "＊＊＊＊＊＊＊＊＊ ＊＊主服"
         );
+        assert_eq!(sanitize_single_line("落櫻與微軟聯名"), "＊＊與＊＊聯名");
         assert_eq!(
             sanitize_multiline("第一行\nMicrosoft 安全中心通知"),
             "第一行\n＊＊＊＊＊＊＊＊＊ ＊＊＊＊通知"

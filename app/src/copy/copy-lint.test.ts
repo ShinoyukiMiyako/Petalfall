@@ -473,7 +473,6 @@ const OUTSIDE_COPY_BASELINE: Readonly<Record<string, number>> = {
   "../dev/diagnostics.ts": 7,
   "../domain/adapt.ts": 21,
   "../domain/format.ts": 13,
-  "../domain/third-party-text.ts": 3,
   "../flows/login/skin.ts": 2,
   "../ipc/errors.ts": 1,
   "../ipc/instances.ts": 1,
