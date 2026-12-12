@@ -303,7 +303,7 @@ function runningMeta(task: Task, speedForEta: number, shownSpeed: number, shownB
   if (task.phase !== null && task.phase.batch === null) return { left: taskPhaseText(task.phase, "short"), right: "" };
   const total = task.totalBytes;
   const amount =
-    total === null ? (shownBytes > 0 ? TASKS_COPY.row.transfer(formatBytes(shownBytes), TASKS_COPY.row.sizePending) : TASKS_COPY.row.sizePending) : TASKS_COPY.row.transfer(formatBytes(shownBytes), formatBytes(total));
+    total === null ? (shownBytes > 0 ? TASKS_COPY.row.transferPending(formatBytes(shownBytes)) : TASKS_COPY.row.sizePending) : TASKS_COPY.row.transfer(formatBytes(shownBytes), formatBytes(total));
   const left = task.phase === null ? amount : `${taskPhaseText(task.phase, "short")} · ${amount}`;
   if (task.speedBps <= 0) return { left, right: TASKS_COPY.row.waitingData };
   // 总量未知时估不出剩余时间，只报速度
