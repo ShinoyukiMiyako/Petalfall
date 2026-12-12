@@ -9,6 +9,7 @@ import { IpcError, isIpcError, UNKNOWN_ERROR_CODE } from "../ipc/errors";
 import { DATA_FORMAT_UNREADABLE_ERROR_CODE, GAME_DIR_DATA_TOO_NEW_ERROR_CODE, parseDataFormatUnreadable, parseGameDirDataTooNew, type DataFormatUnreadableDto, type GameDirDataTooNewDto } from "../ipc/instances";
 import { PACK_FILE_UNAVAILABLE } from "../ipc/modpack";
 import type { UpdateSourceFailureDto, UpdateSourceFailureKind } from "../ipc/system";
+import { activeLanguage } from "../lib/i18n";
 
 function numericDetail(detail: unknown, key: string): number | null {
   if (typeof detail !== "object" || detail === null) return null;
@@ -127,6 +128,17 @@ export function describeError(error: unknown): string {
 /** 命令返回值里内嵌的错误（与命令错误同形状，例如资讯里某一来源的失败），按 describeError 的规则写成一句。 */
 export function describeErrorRecord(record: { code: string; message: string; detail?: unknown }): string {
   return describeError(new IpcError(record.code, record.message, record.detail));
+}
+
+/** 原位显示一条错误的正文。简体中文界面是后端原文（error.message）；其他语言按 describeError 的规则给。 */
+export function errorText(error: unknown): string {
+  if (activeLanguage() !== "zh-CN") return describeError(error);
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** 命令返回值里内嵌的错误记录，规则同 errorText。 */
+export function errorRecordText(record: { code: string; message: string; detail?: unknown }): string {
+  return errorText(new IpcError(record.code, record.message, record.detail));
 }
 
 /** 后端文件读写失败的正文：只写路径，原因在 detail.causes。几个 crate 的 Io 错误都是这一句，错误码却不同。 */

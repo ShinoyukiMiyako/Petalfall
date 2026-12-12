@@ -1817,6 +1817,8 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 - 更新控制器（`state/updater/controller.ts`）在检查、下载、安装进行中再发起同一步时按阶段不对报错，不重复调后端。
 - 加载态：页面与卡片共用 `lib/loading-gate.ts` 的加载门（延迟出现、至少停留、超过 10 秒追加慢提示）。第二个参数 `round` 标识一轮加载：发现页以请求参数为一轮，加载中换了条件时慢提示与接在它后面的超时按新请求从头计时，骨架不因换请求重新等出现延迟。
 - 界面语言：一次运行只用一种语言，入口定下之后不变（`lib/i18n` 的 `activeLanguage`，再定成别的语言会抛错），`<html lang>`、绝对日期的区域与名称排序（`compareText`）都按它。后端给的是生效的语言：用户选过的，或没选过时按 Windows 显示语言推出的（`UiLanguage::from_system_tag`：`zh-TW`、`zh-HK`、`zh-MO` 与带 Hant 的标签为繁体，其余中文为简体，非中文为英文，读不到为简体）。只有已有译文的语言（`domain/ui-language.ts` 的 `TRANSLATED`）才照用，其余由 `textLanguage` 落回简体中文；界面上可选的语言是 `OFFERED_LANGUAGES`，只有一种时不显示语言选项。眼下只有简体中文有译文：后端给出 `en-US`、`zh-TW` 时界面照旧是中文，不报错，存的值也不改写，译文落地、加进 `TRANSLATED` 后照常生效。语言行的说明按所显示的语言标 `lang`。
+- 换界面语言：写配置后重新加载整个界面才生效（`state/ui-reload` 的 `reloadUi`），不做运行中切换：文案表在模块求值时就按语言定下了。有下载任务排队或进行中、或游戏在加载或运行时不能重新加载（`uiReloadBlocker`）：任务列表从任务日志恢复，还在进行的会被记成关闭时中断，后端其实还在跑。
+- 原位显示一条错误用 `state/errors` 的 `errorText`，命令返回值里内嵌的错误记录用 `errorRecordText`：简体中文界面是后端原文，其他语言按 `describeError` 的规则给；通知正文照旧经 `describeError`。
 - 菜单：写明原因（`disabledReason`）的禁用项键盘也能高亮到，高亮时提示气泡写出原因并经 `aria-describedby` 关联，Enter / Space 不执行；没写原因的禁用项照旧跳过。
 - 错误只在最外层统一处理：动作的失败由 `shell/useRunner.ts` 转成通知，渲染错误由外壳和各页面的错误边界接住。
 
