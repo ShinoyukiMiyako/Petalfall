@@ -12,7 +12,7 @@ import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
 import { useShell } from "../../shell/shell";
-import { errorRecord } from "../../state/errors";
+import { errorRecord, errorText } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import {
   cancelTask,
@@ -429,7 +429,7 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
 
   const configureReason = !ready
     ? settled && preview.status === "error"
-      ? errorRecord(preview.error).message
+      ? errorText(preview.error)
       : PUBLISH_COPY.readingReason
     : blocked !== null
       ? blocked
@@ -504,7 +504,7 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
       setKeyNotice(PUBLISH_COPY.key.createdNotice);
     } catch (error) {
       if (!mountedRef.current) return;
-      setActionError(`${PUBLISH_COPY.errors.createKeyFailed}：${friendlyErrorMessage(error)}`);
+      setActionError(PUBLISH_COPY.errors.createKeyFailed(friendlyErrorMessage(error)));
     } finally {
       if (mountedRef.current) setKeyBusy(false);
     }
@@ -544,7 +544,7 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
       setKeyNotice(PUBLISH_COPY.key.importedNotice);
     } catch (error) {
       if (!mountedRef.current) return;
-      setActionError(`${PUBLISH_COPY.errors.importBackupFailed}：${friendlyErrorMessage(error)}`);
+      setActionError(PUBLISH_COPY.errors.importBackupFailed(friendlyErrorMessage(error)));
     } finally {
       if (mountedRef.current) setKeyBusy(false);
     }
@@ -575,7 +575,7 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
       setKeyNotice(PUBLISH_COPY.key.rotatedNotice(rotated.epoch));
     } catch (error) {
       if (!mountedRef.current) return;
-      setActionError(`${PUBLISH_COPY.errors.rotateKeyFailed}：${friendlyErrorMessage(error)}`);
+      setActionError(PUBLISH_COPY.errors.rotateKeyFailed(friendlyErrorMessage(error)));
     } finally {
       if (mountedRef.current) setKeyBusy(false);
     }
@@ -654,7 +654,7 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
         setStep("publish");
         return;
       }
-      setActionError(`${PUBLISH_COPY.errors.publishFailed}：${friendlyErrorMessage(error)}`);
+      setActionError(PUBLISH_COPY.errors.publishFailed(friendlyErrorMessage(error)));
       setStep("publish");
     } finally {
       unlistenRef.current?.();
@@ -810,7 +810,7 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
       dismissible={step !== "running"}
       title={PUBLISH_COPY.title}
       icon="upload"
-      subtitle={PUBLISH_COPY.subtitle(inst.name, inst.mcVersion, loader)}
+      subtitle={[inst.name, inst.mcVersion, loader].filter((part) => part !== null && part !== "").join(" · ")}
       size="lg"
       footerStart={footerStart}
       footer={footer}
@@ -839,7 +839,7 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
                   </Button>
                 }
               >
-                {`${PUBLISH_COPY.previewError}：${errorRecord(preview.error).message}`}
+                {PUBLISH_COPY.previewError(errorText(preview.error))}
               </Callout>
             );
           }
@@ -850,7 +850,7 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
           if (preview.data.blocked !== null) {
             return (
               <Callout tone="danger" announce fullText>
-                {`${PUBLISH_COPY.blockedTitle}：${preview.data.blocked}`}
+                {PUBLISH_COPY.blocked(preview.data.blocked)}
               </Callout>
             );
           }
@@ -1087,7 +1087,7 @@ function ConfigureStep({
 
   const groupOptions: SelectOption<string>[] = [
     { value: UNGROUPED_VALUE, label: PUBLISH_COPY.content.ungrouped },
-    ...draft.groups.map((g) => ({ value: g.id, label: `${g.name}（${g.id}）` })),
+    ...draft.groups.map((g) => ({ value: g.id, label: PUBLISH_COPY.content.groupOption(g.name, g.id) })),
   ];
 
   return (
