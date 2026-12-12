@@ -11,9 +11,9 @@ export type IsolationPolicy =
   | "all";
 /** 游戏启动后启动器窗口的去留。 */
 export type AfterLaunch = "keep" | "minimize" | "close";
-/** 界面语言：BCP 47 语言标签。外壳按它与已有译文推出 <html lang>（没有译文的语言落回中文）。 */
-export type UiLanguage = "zh-CN" | "en-US";
-export const UI_LANGUAGES: readonly UiLanguage[] = ["zh-CN", "en-US"];
+/** 界面语言：BCP 47 语言标签。哪些有译文见 domain/ui-language。 */
+export type UiLanguage = "zh-CN" | "en-US" | "zh-TW";
+export const UI_LANGUAGES: readonly UiLanguage[] = ["zh-CN", "en-US", "zh-TW"];
 /** 启动器自己联网（下载、登录、资源搜索、启动器更新）走的代理；游戏本身联网不受它管。 */
 export type ProxyMode = "system" | "none" | "http" | "socks5";
 export const PROXY_MODES: readonly ProxyMode[] = ["system", "none", "http", "socks5"];
@@ -195,6 +195,9 @@ export function checkProxyHost(raw: string): ProxyHostRule | null {
 }
 
 export const getConfig = (): Promise<ConfigDto> => invoke<ConfigDto>("get_config");
+
+/** 本次生效的界面语言（选过的，或没选过时按系统显示语言推出）。main.tsx 在加载文案之前读。 */
+export const getUiLanguage = (): Promise<UiLanguage> => invoke<UiLanguage>("get_ui_language");
 
 export const updateConfig = (patch: ConfigPatch): Promise<void> => invoke<void>("update_config", { ...patch });
 

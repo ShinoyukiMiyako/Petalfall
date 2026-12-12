@@ -3,6 +3,7 @@ import {
   addGameDirectory,
   discoverGameDirectories,
   getConfig,
+  getUiLanguage,
   inspectGameDirectory,
   listGameDirectories,
   removeGameDirectory,
@@ -392,6 +393,13 @@ describe("界面语言", () => {
     expect((await getConfig()).language).toBe("en-US");
     await updateConfig({ language: "zh-CN" });
     expect((await getConfig()).language).toBe("zh-CN");
+  });
+
+  it("get_ui_language 单独给出生效的语言，跟着补丁变", async () => {
+    expect(await getUiLanguage()).toBe("zh-CN");
+    await updateConfig({ language: "zh-TW" });
+    expect(await getUiLanguage()).toBe("zh-TW");
+    expect((await getConfig()).language).toBe("zh-TW");
   });
 
   it("不认识的语言报 invalid_argument，同一补丁里别的字段也不生效", async () => {

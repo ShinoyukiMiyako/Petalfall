@@ -308,12 +308,13 @@ fn after_launch_spelling(value: AfterLaunch) -> &'static str {
     }
 }
 
-const UI_LANGUAGES: [UiLanguage; 2] = [UiLanguage::ZhCn, UiLanguage::EnUs];
+const UI_LANGUAGES: [UiLanguage; 3] = [UiLanguage::ZhCn, UiLanguage::EnUs, UiLanguage::ZhTw];
 
 fn ui_language_spelling(value: UiLanguage) -> &'static str {
     match value {
         UiLanguage::ZhCn => "zh-CN",
         UiLanguage::EnUs => "en-US",
+        UiLanguage::ZhTw => "zh-TW",
     }
 }
 
@@ -826,7 +827,7 @@ fn config_samples() -> Vec<PetalfallConfig> {
                     "version": "1.0.0-dev.41"
                 }
             })),
-            language: pick(&UI_LANGUAGES, i),
+            language: Some(pick(&UI_LANGUAGES, i)),
             extra_java_paths: vec![PathBuf::from("C:/Java/jdk-17/bin/java.exe")],
             prefer_dedicated_gpu: true,
             skip_accessibility_onboarding: false,

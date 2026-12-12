@@ -233,7 +233,7 @@
     },
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "non_release_only",
-    "language": "zh-CN",
+    "language": "zh-TW",
     "memory": {
       "auto": false,
       "max_mb": 6144,
@@ -332,7 +332,7 @@
     },
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "mod_loaders_and_non_release",
-    "language": "en-US",
+    "language": "zh-CN",
     "memory": {
       "auto": false,
       "max_mb": 6144,
@@ -431,7 +431,7 @@
     },
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "all",
-    "language": "zh-CN",
+    "language": "en-US",
     "memory": {
       "auto": false,
       "max_mb": 6144,
