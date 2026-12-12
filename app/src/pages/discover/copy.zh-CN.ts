@@ -1,5 +1,6 @@
 // 发现页、资源详情、安装面板与整合包导入文案的简体中文源表。只放文字：字符串，或只做插值的函数。插值一律经 domain/format 格式化。
 
+import { SLOW_LOADING_HINT } from "../../copy/common";
 import { formatBytes, formatCount } from "../../domain/format";
 import { PLATFORM_TIMEOUT_MS } from "../../domain/limits";
 import { APP_NAME } from "../../lib/app-info";
@@ -151,6 +152,8 @@ export const SEARCH_COPY = {
   reset: "重置",
   resultCount: (total: number) => `约 ${formatCount(total)} 个结果`,
   searching: "搜索中…",
+  /** 说明行里接在「搜索中…」后面的慢提示：行宽按它留位，各语言按自己的长短定。 */
+  searchingSlow: SLOW_LOADING_HINT,
   clearFilters: "清除筛选",
   onlyModrinthUnmapped: "仅 Modrinth（CurseForge 无对应分类）",
   onlyModrinthKeyMissing: "仅 Modrinth（未配置 CurseForge 密钥）",

@@ -1,5 +1,6 @@
 // 发现页、资源详情、安装面板与整合包导入文案的繁体中文译表（台湾用语）。
 
+import { SLOW_LOADING_HINT } from "../../copy/common";
 import { formatBytes, formatCount } from "../../domain/format";
 import { PLATFORM_TIMEOUT_MS } from "../../domain/limits";
 import { APP_NAME_ZH_TW } from "../../lib/app-info";
@@ -146,6 +147,7 @@ export const SEARCH_COPY = {
   reset: "重設",
   resultCount: (total) => `約 ${formatCount(total)} 個結果`,
   searching: "搜尋中…",
+  searchingSlow: SLOW_LOADING_HINT,
   clearFilters: "清除篩選",
   onlyModrinthUnmapped: "僅 Modrinth（CurseForge 沒有對應的分類）",
   onlyModrinthKeyMissing: "僅 Modrinth（未設定 CurseForge 金鑰）",

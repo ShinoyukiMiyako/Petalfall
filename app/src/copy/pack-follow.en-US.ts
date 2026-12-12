@@ -189,7 +189,7 @@ export const PACK_LINK_COPY = {
   },
   resolveFailed: "Couldn't check the modpack link",
 
-  existingTitle: "There's already an instance of this modpack",
+  existingTitle: "This modpack is already installed",
   existingBody: (name: string) => `The instance “${name}” is already linked to this modpack. Use it to follow the modpack, or create a new instance.`,
   existingMultiBody: (count: number) => `${count} instances are already linked to this modpack. Choose one of them to follow the modpack, or create a new instance.`,
   existingSelectLabel: "Choose an existing instance",
