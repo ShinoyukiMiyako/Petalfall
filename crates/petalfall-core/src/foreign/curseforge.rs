@@ -7,10 +7,12 @@ use petalfall_modpack::{PackLoader, PackLoaderKind};
 use serde::Deserialize;
 
 use crate::error::{CoreError, Result};
+use crate::failure::FailureReason;
 
 use super::{
     CURSEFORGE_INSTANCES, CURSEFORGE_MANIFEST, ForeignBroken, ForeignInstance, ForeignInstanceRef,
-    ForeignLaunchSettings, ForeignLauncher, ForeignSource, IgnoredSetting, json_reason,
+    ForeignInvalidReason, ForeignLaunchSettings, ForeignLauncher, ForeignSource,
+    ForeignUnsupportedReason, IgnoredReason, IgnoredSetting, json_problem,
 };
 
 /// `minecraftinstance.json` 里用到的键。文件里还有几十个别的键（整合包信息、已装 Mod 清单等），一概不读。
@@ -82,7 +84,7 @@ pub(super) fn scan_root(root: &Path) -> Result<ForeignSource> {
         match read_instance(&dir) {
             Ok(instance) => instances.push(instance),
             Err(err) => {
-                let reason = petalfall_base::error_with_causes(&err);
+                let reason = FailureReason::from(&err);
                 tracing::warn!(dir = %dir.display(), error = %reason, "无法读取 CurseForge 实例");
                 broken.push(ForeignBroken { dir, reason });
             }
@@ -101,8 +103,8 @@ pub(super) fn read_instance(dir: &Path) -> Result<ForeignInstance> {
     let path = dir.join(CURSEFORGE_MANIFEST);
     let bytes = fs::read(&path).map_err(|source| io_error(&path, source))?;
     let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    let manifest: InstanceManifest =
-        serde_json::from_slice(text).map_err(|err| invalid(&path, json_reason(&err)))?;
+    let manifest: InstanceManifest = serde_json::from_slice(text)
+        .map_err(|err| invalid(&path, ForeignInvalidReason::Json(json_problem(&err))))?;
 
     let name = manifest
         .name
@@ -118,12 +120,19 @@ pub(super) fn read_instance(dir: &Path) -> Result<ForeignInstance> {
         .filter(|version| !version.is_empty())
         .ok_or_else(|| CoreError::ForeignInstanceUnsupported {
             dir: dir.to_owned(),
-            reason: "缺少游戏版本".to_owned(),
+            reason: ForeignUnsupportedReason::NoGameVersion,
         })?
         .to_owned();
     // 游戏版本号会拼成 `versions/<版本号>` 去读盘、装原版，必须是单个安全的路径段。
-    petalfall_version::check_path_segment(&minecraft)
-        .map_err(|problem| invalid(&path, format!("游戏版本号「{minecraft}」无效：{problem}")))?;
+    petalfall_version::check_path_segment(&minecraft).map_err(|problem| {
+        invalid(
+            &path,
+            ForeignInvalidReason::UnsafeGameVersion {
+                version: minecraft.clone(),
+                problem,
+            },
+        )
+    })?;
 
     let loader = match &manifest.base_mod_loader {
         None => None,
@@ -132,7 +141,7 @@ pub(super) fn read_instance(dir: &Path) -> Result<ForeignInstance> {
                 .as_deref()
                 .map(str::trim)
                 .filter(|name| !name.is_empty())
-                .ok_or_else(|| invalid(&path, "baseModLoader.name 为空".to_owned()))?;
+                .ok_or_else(|| invalid(&path, ForeignInvalidReason::NoLoaderName))?;
             Some(parse_loader(name, &minecraft, dir, &path)?)
         }
     };
@@ -163,7 +172,9 @@ fn parse_loader(name: &str, minecraft: &str, dir: &Path, path: &Path) -> Result<
         _ => {
             return Err(CoreError::ForeignInstanceUnsupported {
                 dir: dir.to_owned(),
-                reason: format!("不支持加载器 {name}"),
+                reason: ForeignUnsupportedReason::CurseforgeLoader {
+                    name: name.to_owned(),
+                },
             });
         }
     };
@@ -176,13 +187,22 @@ fn parse_loader(name: &str, minecraft: &str, dir: &Path, path: &Path) -> Result<
         .and_then(|rest| rest.strip_suffix('-'))
         .unwrap_or(version);
     if version.is_empty() {
-        return Err(invalid(path, format!("加载器 {name} 缺少版本号")));
+        return Err(invalid(
+            path,
+            ForeignInvalidReason::NoLoaderVersion {
+                loader: name.to_owned(),
+            },
+        ));
     }
     // 加载器版本号会拼进安装器的下载地址、缓存文件名与版本 id。
     petalfall_version::check_path_segment(version).map_err(|problem| {
         invalid(
             path,
-            format!("加载器 {name} 的版本号「{version}」无效：{problem}"),
+            ForeignInvalidReason::UnsafeLoaderVersion {
+                loader: name.to_owned(),
+                version: version.to_owned(),
+                problem,
+            },
         )
     })?;
     Ok(PackLoader {
@@ -220,7 +240,7 @@ fn launch_settings(manifest: &InstanceManifest) -> ForeignLaunchSettings {
 
 /// `javaDirOverride` 存的是目录还是可执行文件没有定论：是名为 `java.exe`、`javaw.exe` 的文件就用它；是目录就依次找
 /// `bin\javaw.exe`、`bin\java.exe`。相对路径与不存在的路径原样交回，由映射一步说明为什么不迁移。
-fn java_executable(path: &Path) -> std::result::Result<PathBuf, String> {
+fn java_executable(path: &Path) -> std::result::Result<PathBuf, IgnoredReason> {
     if !path.is_absolute() {
         return Ok(path.to_owned());
     }
@@ -230,7 +250,9 @@ fn java_executable(path: &Path) -> std::result::Result<PathBuf, String> {
             .into_iter()
             .map(|exe| bin.join(exe))
             .find(|exe| exe.is_file())
-            .ok_or_else(|| format!("{} 中未找到 Java", path.display()));
+            .ok_or_else(|| IgnoredReason::JavaNotInFolder {
+                path: path.to_owned(),
+            });
     }
     if path.is_file() {
         let is_java = path.file_name().is_some_and(|file| {
@@ -238,7 +260,9 @@ fn java_executable(path: &Path) -> std::result::Result<PathBuf, String> {
             file.eq_ignore_ascii_case("java.exe") || file.eq_ignore_ascii_case("javaw.exe")
         });
         if !is_java {
-            return Err(format!("{} 不是 Java 可执行文件", path.display()));
+            return Err(IgnoredReason::NotJava {
+                path: path.to_owned(),
+            });
         }
     }
     Ok(path.to_owned())
@@ -251,7 +275,7 @@ fn folder_name(dir: &Path) -> String {
     )
 }
 
-fn invalid(path: &Path, reason: String) -> CoreError {
+fn invalid(path: &Path, reason: ForeignInvalidReason) -> CoreError {
     CoreError::ForeignInstanceInvalid {
         path: path.to_owned(),
         reason,
@@ -459,7 +483,7 @@ mod tests {
         let err = read_instance(&dir).unwrap_err();
         assert!(
             matches!(&err, CoreError::ForeignInstanceUnsupported { dir: at, reason }
-                if *at == dir && reason == "不支持加载器 liteloader-x"),
+                if *at == dir && reason.to_string() == "不支持加载器 liteloader-x"),
             "{err:?}"
         );
     }
@@ -472,7 +496,7 @@ mod tests {
             assert!(
                 matches!(&err, CoreError::ForeignInstanceInvalid { path, reason }
                     if path.ends_with("minecraftinstance.json")
-                        && reason == &format!("加载器 {name} 缺少版本号")),
+                        && reason.to_string() == format!("加载器 {name} 缺少版本号")),
                 "{name}：{err:?}"
             );
         }
@@ -481,7 +505,7 @@ mod tests {
         let err = read_value(&manifest).unwrap_err();
         assert!(
             matches!(&err, CoreError::ForeignInstanceInvalid { reason, .. }
-                if reason == "baseModLoader.name 为空"),
+                if *reason == ForeignInvalidReason::NoLoaderName),
             "{err:?}"
         );
     }
@@ -491,13 +515,13 @@ mod tests {
         let err = read_value(&with(real_manifest(), json!({ "gameVersion": ".." }))).unwrap_err();
         assert!(
             matches!(&err, CoreError::ForeignInstanceInvalid { reason, .. }
-                if reason == "游戏版本号「..」无效：含 . 或 .. 段"),
+                if reason.to_string() == "游戏版本号「..」无效：含 . 或 .. 段"),
             "{err:?}"
         );
         let err = read_value(&with_loader("1.20.1", r"forge-..\..\x")).unwrap_err();
         assert!(
             matches!(&err, CoreError::ForeignInstanceInvalid { reason, .. }
-                if reason.starts_with(r"加载器 forge-..\..\x 的版本号")),
+                if reason.to_string().starts_with(r"加载器 forge-..\..\x 的版本号")),
             "{err:?}"
         );
     }
@@ -511,7 +535,7 @@ mod tests {
             let err = read_value(&manifest).unwrap_err();
             assert!(
                 matches!(&err, CoreError::ForeignInstanceUnsupported { reason, .. }
-                    if reason == "缺少游戏版本"),
+                    if *reason == ForeignUnsupportedReason::NoGameVersion),
                 "{err:?}"
             );
         }
@@ -608,7 +632,7 @@ mod tests {
             settings.ignored,
             vec![IgnoredSetting {
                 key: "javaDirOverride".to_owned(),
-                reason: format!("{} 中未找到 Java", empty.display()),
+                reason: IgnoredReason::JavaNotInFolder { path: empty },
             }]
         );
 
@@ -620,7 +644,7 @@ mod tests {
             settings.ignored,
             vec![IgnoredSetting {
                 key: "javaDirOverride".to_owned(),
-                reason: format!("{} 不是 Java 可执行文件", other.display()),
+                reason: IgnoredReason::NotJava { path: other },
             }]
         );
 
@@ -648,7 +672,7 @@ mod tests {
         assert!(
             matches!(&err, CoreError::ForeignInstanceInvalid { path, reason }
                 if *path == dir.join("minecraftinstance.json")
-                    && reason == "JSON 格式无效（第 3 行第 3 列）"),
+                    && reason.to_string() == "JSON 格式无效（第 3 行第 3 列）"),
             "{err:?}"
         );
 
@@ -660,7 +684,8 @@ mod tests {
         let err = read_instance(&dir).unwrap_err();
         assert!(
             matches!(&err, CoreError::ForeignInstanceInvalid { reason, .. }
-                if reason.ends_with("的取值无效") && !reason.contains("secret")),
+                if reason.to_string().ends_with("的取值无效")
+                    && !reason.to_string().contains("secret")),
             "{err:?}"
         );
     }
@@ -715,7 +740,12 @@ mod tests {
                 source.broken,
                 vec![ForeignBroken {
                     dir: broken.clone(),
-                    reason: format!("无法导入 {}：不支持加载器 liteloader-x", broken.display()),
+                    reason: FailureReason::ForeignUnsupported {
+                        dir: broken.clone(),
+                        reason: ForeignUnsupportedReason::CurseforgeLoader {
+                            name: "liteloader-x".to_owned(),
+                        },
+                    },
                 }]
             );
         }

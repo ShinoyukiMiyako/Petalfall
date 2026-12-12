@@ -17,7 +17,7 @@ use petalfall_modplatform::{
 use reqwest::Url;
 
 use crate::error::{CoreError, Result};
-use crate::event::{CoreEvent, EventSink, emit};
+use crate::event::{CoreEvent, EventSink, PublishStage, emit};
 use crate::facade::Petalfall;
 use crate::modfs::{bounded_map, local_concurrency};
 use crate::pack_signed::publish::{PlatformMatch, is_cancelled_error};
@@ -90,7 +90,9 @@ impl Petalfall {
         let client = curseforge()?;
         emit(
             events,
-            CoreEvent::stage(format!("向 CurseForge 查询 {} 个文件", candidates.len())),
+            CoreEvent::Publish(PublishStage::QueryCurseforge {
+                count: candidates.len(),
+            }),
         );
 
         let cancel = self.cancel_token().cloned();

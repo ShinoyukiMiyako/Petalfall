@@ -8,6 +8,7 @@ import { getInstanceSettings, listInstanceContent, previewInstanceMove, type Ins
 import { previewModpackExport, type ModpackExportPreviewDto } from "../../ipc/modpack";
 import { checkUpdates, listMods, modDependencyReport, modUpdateChangelog, type InstalledMod, type ModChangelog, type ModDependencyReport, type UpdateCandidate } from "../../ipc/mods";
 import { invalidate, resources, useResource, type ResourceResult } from "../resource";
+import { wordedMovePreview } from "../worded-reasons";
 
 export type { CrashClueDto, CrashReportDto, CrashSuspectDto, LaunchLogDto } from "../../ipc/diagnostics";
 export type { HistoryEvent, RollbackCheck } from "../../ipc/history";
@@ -105,7 +106,7 @@ export function useInstanceMovePreview(id: string, target: string | null): Resou
     fresh.current = k;
     invalidate(k);
   }
-  return useResource(k, () => previewInstanceMove(id, need(target)));
+  return useResource(k, async () => wordedMovePreview(await previewInstanceMove(id, need(target))));
 }
 
 /**

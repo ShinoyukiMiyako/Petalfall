@@ -6,17 +6,18 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use petalfall_base::brand::APP_NAME;
 use petalfall_modpack::{PackLoader, PackLoaderKind};
 use serde::Deserialize;
 
 use crate::error::{CoreError, Result};
+use crate::failure::FailureReason;
 use crate::modpack::strip_minecraft_prefix;
 
 use super::{
-    ForeignBroken, ForeignInstance, ForeignInstanceRef, ForeignLaunchSettings, ForeignLauncher,
-    ForeignSource, INSTANCE_CFG, IgnoredSetting, MULTIMC_CFG, PRISM_CFGS, data_dir_launcher,
-    json_reason,
+    ForeignBroken, ForeignInstance, ForeignInstanceRef, ForeignInvalidReason,
+    ForeignLaunchSettings, ForeignLauncher, ForeignSource, ForeignUnsupportedReason, INSTANCE_CFG,
+    IgnoredReason, IgnoredSetting, MULTIMC_CFG, PRISM_CFGS, UnsupportedComponent,
+    data_dir_launcher, json_problem,
 };
 
 /// 组件清单文件。
@@ -112,7 +113,7 @@ pub(super) fn scan_root(launcher: ForeignLauncher, root: &Path) -> Result<Foreig
         match read_instance(Some(launcher), &dir) {
             Ok(instance) => instances.push(instance),
             Err(err) => {
-                let reason = petalfall_base::error_with_causes(&err);
+                let reason = FailureReason::from(&err);
                 tracing::warn!(
                     launcher = launcher.display_name(),
                     dir = %dir.display(),
@@ -169,7 +170,7 @@ pub(super) fn read_instance(
     {
         return Err(CoreError::ForeignInstanceUnsupported {
             dir: dir.to_owned(),
-            reason: "不支持此类实例".to_owned(),
+            reason: ForeignUnsupportedReason::InstanceType,
         });
     }
     let pack = read_pack(dir)?;
@@ -234,7 +235,7 @@ fn launch_settings(cfg: &Cfg, data_dir: Option<&Path>) -> ForeignLaunchSettings 
     if reader.flag(&["OverrideMemory"]) {
         settings.max_memory_mb = reader.number(&["MaxMemAlloc", "MaxMemoryAlloc"]);
         if let Some((key, _)) = cfg.first(&["MinMemAlloc", "MinMemoryAlloc"]) {
-            reader.ignore(key, format!("{APP_NAME}只设置最大内存"));
+            reader.ignore(key, IgnoredReason::MaxMemoryOnly);
         }
     }
 
@@ -253,7 +254,7 @@ fn launch_settings(cfg: &Cfg, data_dir: Option<&Path>) -> ForeignLaunchSettings 
 
     if reader.flag(&["OverrideWindow"]) {
         if let Some((key, true)) = reader.bool_value(&["LaunchMaximized", "MCWindowMaximize"]) {
-            reader.ignore(key, format!("{APP_NAME}不支持以最大化窗口启动"));
+            reader.ignore(key, IgnoredReason::MaximizedWindow);
         }
         let width = reader.number(&["MinecraftWinWidth", "MCWindowWidth"]);
         let height = reader.number(&["MinecraftWinHeight", "MCWindowHeight"]);
@@ -268,7 +269,7 @@ fn launch_settings(cfg: &Cfg, data_dir: Option<&Path>) -> ForeignLaunchSettings 
                 .get(key)
                 .is_some_and(|command| !command.trim().is_empty())
             {
-                reader.ignore(key, format!("{APP_NAME}没有对应的设置项"));
+                reader.ignore(key, IgnoredReason::NoCounterpart);
             }
         }
     }
@@ -279,7 +280,7 @@ fn launch_settings(cfg: &Cfg, data_dir: Option<&Path>) -> ForeignLaunchSettings 
             .get("Env")
             .is_some_and(|env| !matches!(env.trim(), "" | "{}"))
     {
-        reader.ignore("Env", format!("{APP_NAME}没有对应的设置项"));
+        reader.ignore("Env", IgnoredReason::NoCounterpart);
     }
 
     settings.description = cfg.get("notes").map(str::to_owned);
@@ -304,7 +305,7 @@ struct SettingsReader<'a> {
 }
 
 impl SettingsReader<'_> {
-    fn ignore(&mut self, key: &str, reason: String) {
+    fn ignore(&mut self, key: &str, reason: IgnoredReason) {
         self.ignored.push(IgnoredSetting {
             key: key.to_owned(),
             reason,
@@ -316,7 +317,7 @@ impl SettingsReader<'_> {
         let (key, value) = self.cfg.first(keys)?;
         let parsed = parse_bool(value);
         if parsed.is_none() {
-            self.ignore(key, "取值无效".to_owned());
+            self.ignore(key, IgnoredReason::InvalidValue);
         }
         parsed.map(|value| (key, value))
     }
@@ -335,7 +336,7 @@ impl SettingsReader<'_> {
         }
         let parsed = value.parse().ok();
         if parsed.is_none() {
-            self.ignore(key, "取值无效".to_owned());
+            self.ignore(key, IgnoredReason::InvalidValue);
         }
         parsed
     }
@@ -406,7 +407,7 @@ impl RawComponent {
 struct Pack {
     minecraft: String,
     loader: Option<PackLoader>,
-    unsupported: Vec<String>,
+    unsupported: Vec<UnsupportedComponent>,
 }
 
 fn loader_kind(uid: &str) -> Option<PackLoaderKind> {
@@ -422,13 +423,13 @@ fn loader_kind(uid: &str) -> Option<PackLoaderKind> {
 fn read_pack(dir: &Path) -> Result<Pack> {
     let path = dir.join(PACK_FILE);
     let bytes = std::fs::read(&path).map_err(|err| io_error(&path, err))?;
-    let format: PackFormat =
-        serde_json::from_slice(&bytes).map_err(|err| invalid(&path, json_reason(&err)))?;
+    let format: PackFormat = serde_json::from_slice(&bytes)
+        .map_err(|err| invalid(&path, ForeignInvalidReason::Json(json_problem(&err))))?;
     if format.format_version.as_u64() != Some(1) {
-        return Err(invalid(&path, "只支持格式版本 1"));
+        return Err(invalid(&path, ForeignInvalidReason::PackFormat));
     }
-    let raw: RawPack =
-        serde_json::from_slice(&bytes).map_err(|err| invalid(&path, json_reason(&err)))?;
+    let raw: RawPack = serde_json::from_slice(&bytes)
+        .map_err(|err| invalid(&path, ForeignInvalidReason::Json(json_problem(&err))))?;
     resolve_pack(&raw.components, dir, &path)
 }
 
@@ -446,18 +447,22 @@ fn resolve_pack(components: &[RawComponent], dir: &Path, path: &Path) -> Result<
         } else if let Some(kind) = loader_kind(uid) {
             loaders.push((kind, component));
         } else if !BUNDLED_UIDS.contains(&uid) {
-            unsupported.push(component.display_name());
+            unsupported.push(UnsupportedComponent::Component {
+                name: component.display_name(),
+            });
             continue;
         }
         if patches.join(format!("{uid}.json")).is_file() {
-            unsupported.push(format!("{} 的自定义修改", component.display_name()));
+            unsupported.push(UnsupportedComponent::Customized {
+                name: component.display_name(),
+            });
         }
     }
 
     let minecraft = minecraft
-        .ok_or_else(|| invalid(path, "缺少 Minecraft 组件"))?
+        .ok_or_else(|| invalid(path, ForeignInvalidReason::NoMinecraft))?
         .version()
-        .ok_or_else(|| invalid(path, format!("缺少 {MINECRAFT_UID} 的版本号")))?
+        .ok_or_else(|| no_component_version(path, MINECRAFT_UID))?
         .to_owned();
     check_version_segment(path, MINECRAFT_UID, &minecraft)?;
     let loader = match loaders.as_slice() {
@@ -465,7 +470,7 @@ fn resolve_pack(components: &[RawComponent], dir: &Path, path: &Path) -> Result<
         [(kind, component)] => {
             let version = component
                 .version()
-                .ok_or_else(|| invalid(path, format!("缺少 {} 的版本号", component.uid)))?;
+                .ok_or_else(|| no_component_version(path, &component.uid))?;
             let version = strip_minecraft_prefix(version, &minecraft);
             check_version_segment(path, &component.uid, version)?;
             Some(PackLoader {
@@ -480,7 +485,7 @@ fn resolve_pack(components: &[RawComponent], dir: &Path, path: &Path) -> Result<
                 .collect();
             return Err(CoreError::ForeignInstanceUnsupported {
                 dir: dir.to_owned(),
-                reason: format!("实例同时使用了多个加载器：{}", names.join("、")),
+                reason: ForeignUnsupportedReason::SeveralLoaders { names },
             });
         }
     };
@@ -493,8 +498,25 @@ fn resolve_pack(components: &[RawComponent], dir: &Path, path: &Path) -> Result<
 
 /// 游戏与加载器的版本号会拼成 `versions/<版本号>` 去读盘、装原版，也会拼进安装器的下载地址，必须是单个安全的路径段。
 fn check_version_segment(path: &Path, uid: &str, version: &str) -> Result<()> {
-    petalfall_version::check_path_segment(version)
-        .map_err(|problem| invalid(path, format!("{uid} 的版本号「{version}」无效：{problem}")))
+    petalfall_version::check_path_segment(version).map_err(|problem| {
+        invalid(
+            path,
+            ForeignInvalidReason::UnsafeComponentVersion {
+                uid: uid.to_owned(),
+                version: version.to_owned(),
+                problem,
+            },
+        )
+    })
+}
+
+fn no_component_version(path: &Path, uid: &str) -> CoreError {
+    invalid(
+        path,
+        ForeignInvalidReason::NoComponentVersion {
+            uid: uid.to_owned(),
+        },
+    )
 }
 
 // ---- cfg ----
@@ -789,10 +811,10 @@ fn io_error(path: &Path, source: std::io::Error) -> CoreError {
     .into()
 }
 
-fn invalid(path: &Path, reason: impl Into<String>) -> CoreError {
+fn invalid(path: &Path, reason: ForeignInvalidReason) -> CoreError {
     CoreError::ForeignInstanceInvalid {
         path: path.to_owned(),
-        reason: reason.into(),
+        reason,
     }
 }
 
@@ -865,10 +887,10 @@ mod tests {
         dir
     }
 
-    fn ignored(key: &str, reason: &str) -> IgnoredSetting {
+    fn ignored(key: &str, reason: IgnoredReason) -> IgnoredSetting {
         IgnoredSetting {
             key: key.to_owned(),
-            reason: reason.to_owned(),
+            reason,
         }
     }
 
@@ -931,7 +953,7 @@ mod tests {
                     max_memory_mb: Some(6144),
                     java: Some(PathBuf::from("C:/Users/樱/.jdks/jdk-21/bin/javaw.exe")),
                     description: Some("第一行\n第二行".to_owned()),
-                    ignored: vec![ignored("MinMemAlloc", "落樱只设置最大内存")],
+                    ignored: vec![ignored("MinMemAlloc", IgnoredReason::MaxMemoryOnly)],
                     ..Default::default()
                 },
                 unsupported: Vec::new(),
@@ -1049,8 +1071,8 @@ mod tests {
                 jvm_args: None,
                 description: Some("第一行\n\t缩进 C:\\temp".to_owned()),
                 ignored: vec![
-                    ignored("MinMemAlloc", "落樱只设置最大内存"),
-                    ignored("PreLaunchCommand", "落樱没有对应的设置项"),
+                    ignored("MinMemAlloc", IgnoredReason::MaxMemoryOnly),
+                    ignored("PreLaunchCommand", IgnoredReason::NoCounterpart),
                 ],
                 ..Default::default()
             }
@@ -1126,10 +1148,10 @@ mod tests {
                 jvm_args: Some("-Xss4M \"-Dname=a b\"".to_owned()),
                 resolution: Some((1600, 900)),
                 ignored: vec![
-                    ignored("LaunchMaximized", "落樱不支持以最大化窗口启动"),
-                    ignored("WrapperCommand", "落樱没有对应的设置项"),
-                    ignored("PostExitCommand", "落樱没有对应的设置项"),
-                    ignored("Env", "落樱没有对应的设置项"),
+                    ignored("LaunchMaximized", IgnoredReason::MaximizedWindow),
+                    ignored("WrapperCommand", IgnoredReason::NoCounterpart),
+                    ignored("PostExitCommand", IgnoredReason::NoCounterpart),
+                    ignored("Env", IgnoredReason::NoCounterpart),
                 ],
                 ..Default::default()
             }
@@ -1156,9 +1178,9 @@ mod tests {
                 max_memory_mb: Some(3000),
                 resolution: Some((854, 480)),
                 ignored: vec![
-                    ignored("MinMemoryAlloc", "落樱只设置最大内存"),
-                    ignored("MCWindowMaximize", "落樱不支持以最大化窗口启动"),
-                    ignored("PreLaunchCommand", "落樱没有对应的设置项"),
+                    ignored("MinMemoryAlloc", IgnoredReason::MaxMemoryOnly),
+                    ignored("MCWindowMaximize", IgnoredReason::MaximizedWindow),
+                    ignored("PreLaunchCommand", IgnoredReason::NoCounterpart),
                 ],
                 ..Default::default()
             }
@@ -1184,8 +1206,8 @@ mod tests {
             ForeignLaunchSettings {
                 jvm_args: Some("-Xss4M".to_owned()),
                 ignored: vec![
-                    ignored("OverrideMemory", "取值无效"),
-                    ignored("MinecraftWinWidth", "取值无效"),
+                    ignored("OverrideMemory", IgnoredReason::InvalidValue),
+                    ignored("MinecraftWinWidth", IgnoredReason::InvalidValue),
                 ],
                 ..Default::default()
             }
@@ -1339,7 +1361,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            pack.unsupported,
+            pack.unsupported
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
             vec![
                 "Minecraft 的自定义修改".to_owned(),
                 "OptiFine HD U G5".to_owned(),
@@ -1364,7 +1389,7 @@ mod tests {
         .unwrap();
         assert!(
             matches!(&err, CoreError::ForeignInstanceUnsupported { dir, reason }
-                if dir == temp.path() && reason == "实例同时使用了多个加载器：Fabric Loader、Forge"),
+                if dir == temp.path() && reason.to_string() == "实例同时使用了多个加载器：Fabric Loader、Forge"),
             "{err:?}"
         );
     }
@@ -1372,7 +1397,7 @@ mod tests {
     fn assert_invalid(err: CoreError, path: &Path, expected: &str) {
         assert!(
             matches!(&err, CoreError::ForeignInstanceInvalid { path: p, reason }
-                if p == path && reason.contains(expected)),
+                if p == path && reason.to_string().contains(expected)),
             "{err:?}"
         );
     }
@@ -1450,8 +1475,9 @@ mod tests {
         .unwrap();
         assert!(
             matches!(&err, CoreError::ForeignInstanceInvalid { path: p, reason }
-                if *p == path && reason.starts_with("第 ") && reason.ends_with("的取值无效")
-                    && !reason.contains("secret")),
+                if *p == path && reason.to_string().starts_with("第 ")
+                    && reason.to_string().ends_with("的取值无效")
+                    && !reason.to_string().contains("secret")),
             "{err:?}"
         );
 
@@ -1463,7 +1489,8 @@ mod tests {
         let err = read_pack(temp.path()).err().unwrap();
         assert!(
             matches!(&err, CoreError::ForeignInstanceInvalid { reason, .. }
-                if reason.ends_with("的取值无效") && !reason.contains("secret")),
+                if reason.to_string().ends_with("的取值无效")
+                    && !reason.to_string().contains("secret")),
             "{err:?}"
         );
     }
@@ -1531,7 +1558,7 @@ mod tests {
         assert!(matches!(
             read_instance(None, &legacy).unwrap_err(),
             CoreError::ForeignInstanceUnsupported { dir, reason }
-                if dir == legacy && reason == "不支持此类实例"
+                if dir == legacy && reason == ForeignUnsupportedReason::InstanceType
         ));
 
         // 有的旧版本没写实例类型，启动器同样按 OneSix 读。
@@ -1646,6 +1673,7 @@ mod tests {
         assert!(
             source.broken[0]
                 .reason
+                .to_string()
                 .starts_with(&format!("无法解析 {}：", broken.join(PACK_FILE).display())),
             "{}",
             source.broken[0].reason

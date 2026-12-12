@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::data_format::{GameDirCheck, GuardMode};
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
+use crate::failure::FailureReason;
 use crate::instances::{hidden_base_version_ids, hide_base_versions};
 
 use super::{MappedSettings, SettingField, apply_mapped, map_settings, read_launcher_settings};
@@ -34,7 +35,7 @@ pub struct LauncherSettingsEntry {
 pub struct LauncherSettingsBroken {
     pub id: String,
     pub path: PathBuf,
-    pub reason: String,
+    pub reason: FailureReason,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,7 +95,7 @@ fn into_broken(id: &str, err: CoreError) -> Result<LauncherSettingsBroken> {
         return Err(err);
     };
     let path = path.to_owned();
-    let reason = petalfall_base::error_with_causes(&err);
+    let reason = FailureReason::from(&err);
     tracing::warn!(id, path = %path.display(), error = %reason, "读取 PCL、HMCL 版本设置失败");
     Ok(LauncherSettingsBroken {
         id: id.to_owned(),
@@ -305,7 +306,7 @@ mod tests {
         let foreign = ForeignLaunchSettings {
             ignored: vec![super::super::IgnoredSetting {
                 key: "VersionAdvanceGame".to_owned(),
-                reason: "没有对应的设置项".to_owned(),
+                reason: super::super::IgnoredReason::NoCounterpart,
             }],
             ..Default::default()
         };
@@ -338,13 +339,13 @@ mod tests {
         let setup = PathBuf::from(r"C:\mc\versions\a\PCL\Setup.ini");
         let invalid = CoreError::ForeignInstanceInvalid {
             path: setup.clone(),
-            reason: "不是 UTF-8".to_owned(),
+            reason: super::super::ForeignInvalidReason::NotUtf8,
         };
         let broken = into_broken("a", invalid).unwrap();
         assert_eq!(broken.path, setup);
         assert_eq!(
-            broken.reason,
-            format!("无法解析 {}：不是 UTF-8", setup.display())
+            broken.reason.to_string(),
+            format!("无法解析 {}：文件不是 UTF-8 编码的文本", setup.display())
         );
 
         let cfg = PathBuf::from(r"C:\mc\versions\a\hmclversion.cfg");

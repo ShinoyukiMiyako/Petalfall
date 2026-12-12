@@ -848,6 +848,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - `code` 是稳定的机器码，前端按它分支，例如 `cancelled`、`invalid_argument`、`instance_busy`、`mod_file_busy`、`local_mod_refused`（本地 jar 加不进实例，`message` 可以直接给玩家看，见 `add_local_mods`）、`version_not_installed`、`play_records_failed`（改名、删除已做完、只差游玩记录，前端照成功处理再提示）、`install_unsafe_path`（远端给的路径会落到游戏目录之外）、`loader_library_missing`（加载器自带的库缺失或损坏，需要重装加载器；它同时是启动失败码，前端在失败卡上给「重新安装加载器」）。账户错误取 `petalfall-auth` 错误枚举的变体名。
 - `message` 是中文原文，直接作为提示正文显示。
 - `detail` 放分支需要的结构化参数（如 `field`、`rule`、`activity`、`path`）和完整原因链，用于「复制错误原文」和排查问题。
+- 要按界面语言写成句子的原因，后端只给种类与参数（`{ kind, ... }`），不给写好的句子。目前有：`foreign_instance_invalid`、`foreign_instance_unsupported`、`data_format_unreadable` 的 `reason`，移动拦截项 `data_format_unreadable` 的 `reason`，`move_instance` 结果里各跟进项（`follow_ups`）的 `reason`，从其他启动器导入的 `ignored`、`unsupported` 与 `broken`，以及发布签名整合包的进度事件（`petalfall://core-event` 的 `publish`）。后端一侧是枚举，`Display` 给出简体中文的那一句，用在 `message`、日志与命令行里；前端的形状在 `ipc/backend-reasons.ts`，各语言的说法在 `copy/backend-reasons.ts` 的三份表里，由 state 层换成字符串再交给组件。简体中文的表与 `Display` 逐字相同，加一种原因时两边一起加。参数里的 `error`、`text` 是系统、解析库或后端的原文，不翻译。一次失败的原因统一是 `FailureReason`（`petalfall-core` 的 `failure.rs`）：认得出的读写失败、读不懂的文件等各一种，其余错误归 `other`，带整条原因链的原文。
 - 网络层失败另在 `detail.network` 里标明是哪一种：`connect`（DNS 解析失败、连接被拒、TLS 握手失败）或 `timeout`。命令层沿原因链找到 HTTP 客户端的错误后判定（`petalfall_base::http::network_failure`），不靠错误文本匹配。前端统一经 `state/errors.ts` 的 `networkFailureOf` 读取这个标记，联网状态判定与更新卡的主句共用它。
 
 功能相关的错误码与它们的 `detail`（账户错误与启动失败码见「账户续期」，换皮肤的参数错误与新增的账户错误码见「更换皮肤」，换披风的参数错误见「披风」）：
@@ -876,7 +877,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `gpu_query_failed` | 枚举显卡失败 | `{ hresult, causes }` |
 | `feed_invalid` | 资讯内容认不出，或正文超过读取上限（`FeedTooLarge`） | `{ url }` |
 | `game_dir_data_too_new` | 游戏目录的数据格式记号比这一版的号大：这个目录被更新的落樱用过，没有打开它（见「数据格式号」） | `{ path, found, supported, written_by, written_by_channel }`：`path` 是游戏目录，`found`、`supported` 是记号里的与这一版的号；`written_by` 只给经 `trusted_written_by` 认可的版本号，记号里没写或形状不对时为 null，`written_by_channel` 是它所属的通道（`dev`、`beta`、`stable`），同时为 null。界面不显示号码 |
-| `data_format_unreadable` | 游戏目录的数据格式记号读不懂，为了不弄坏里面的实例，没有打开它 | `{ path, reason }`，`path` 是游戏目录，`reason` 是读不懂的原因（只描述出了什么错，不照抄文件内容） |
+| `data_format_unreadable` | 游戏目录的数据格式记号读不懂，为了不弄坏里面的实例，没有打开它 | `{ path, reason }`，`path` 是游戏目录，`reason` 是读不懂的原因，种类加参数（`petalfall-release` 的 `StampProblem`；只描述出了什么错，不照抄文件内容） |
 | `update_busy` | 已有更新包正在下载或安装，这时开始下载、立即安装、设置更新通道以及立即切换的三条命令都报它 | 无 |
 | `update_superseded` | 检查或下载开始之后更新通道的生效值改过，这次的结果作废、没有落下（见「自更新的清单与下载源」的代号） | 无 |
 | `update_source_stale` | 偏好通道的每个端点都给出了验过的清单头，版本却全都低于这台电脑记下的这个通道见过的最高版本 | `{ channel, offered: [{ endpoint, version }], seen }`，前端读 `channel` |
@@ -886,8 +887,8 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `update_data_too_new` | 下载并验过签的更新包认得的数据格式号比正在运行的这一版小（不带这个号的旧包按 0 算），装上读不了现有数据；包已丢弃，这一版记进 `updater_info` 的 `refused` | `{ version, channel }` |
 | `update_below_floor` | 立即切换的目标低于本包的出厂底线或这台电脑记下的这个通道见过的最高版本，或这个构建读不出出厂底线；不下载（见「自更新的清单与下载源」的立即切换） | 无 |
 | `update_switch_target_unsupported` | 立即切换的目标包载荷头没有切换能力位（引导程序不认得 `/CHANNELSWITCH`），包已丢弃，这一版记进 `refused`；本次会话再切换到它时下载前就报 | `{ version, channel }` |
-| `foreign_instance_invalid` | 其他启动器的实例或数据读不懂：`instance.cfg`、`mmc-pack.json`、`minecraftinstance.json`、Modrinth App 的库（打不开、认不出库形），PCL 的 `Setup.ini`、HMCL 的版本设置（见「从其他启动器导入」） | `{ path, reason }`：`path` 是读不懂的那份文件或目录，`reason` 说出了什么错，不整段照抄文件内容（版本号无效时带上那个版本号） |
-| `foreign_instance_unsupported` | 读得懂但导入不了：加载器不支持、缺游戏版本、实例在来源里还没装完、来源游戏文件夹里有与新实例版本文件同名的项；`scan_foreign_folder` 选的文件夹里认不出实例也报它 | `{ dir, reason }`：`dir` 是实例文件夹或选的文件夹 |
+| `foreign_instance_invalid` | 其他启动器的实例或数据读不懂：`instance.cfg`、`mmc-pack.json`、`minecraftinstance.json`、Modrinth App 的库（打不开、认不出库形），PCL 的 `Setup.ini`、HMCL 的版本设置（见「从其他启动器导入」） | `{ path, reason }`：`path` 是读不懂的那份文件或目录，`reason` 是出了什么错，种类加参数（`ForeignInvalidReason`），不整段照抄文件内容（版本号无效时带上那个版本号） |
+| `foreign_instance_unsupported` | 读得懂但导入不了：加载器不支持、缺游戏版本、实例在来源里还没装完、来源游戏文件夹里有与新实例版本文件同名的项；`scan_foreign_folder` 选的文件夹里认不出实例也报它 | `{ dir, reason }`：`dir` 是实例文件夹或选的文件夹，`reason` 是种类加参数（`ForeignUnsupportedReason`） |
 | `plugin_unavailable` | 此构建不含插件系统（测试版与正式版的官方构建），`plugin_overview` 之外的插件命令都报它 | 无 |
 | `plugin_system_disabled` | 插件系统没开，`plugin_overview`、`set_plugin_system` 之外的插件命令都报它 | 无 |
 | `plugin_runtime_off` | 维护者的远程开关停用了插件运行时 | 无 |
@@ -1171,7 +1172,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 
 - `instance.cfg` 与全局设置文件有两种写法：有 `ConfigVersion` 的是 QSettings 的 INI（`[General]` 段与无段都认，两端的双引号去掉，反转义 `\\`、`\n`、`\t`、`\"` 与 `\xHHHH`），没有的是旧 MultiMC 的逐行 `键=值`（反转义 `\n`、`\t`、`\#`，值含 `;`、`=`、`,` 且两端是双引号时去掉引号）。布尔认 `true`、`false`。各家的加载器版本号照样过一遍 `strip_minecraft_prefix`。
 - 游戏与加载器的版本号会拼成 `versions/<版本号>` 去读盘、装原版，也会拼进安装器的下载地址：各来源读取时都用 `petalfall_version::check_path_segment` 校验，不是单个安全路径段的报 `foreign_instance_invalid`，与整合包清单同一条规则。
-- JSON 读不懂（`mmc-pack.json`、`minecraftinstance.json`、Modrinth App 库里的启动设置、HMCL 的版本设置）时，`foreign_instance_invalid` 的原因只说出错的种类与行列（`foreign.rs` 的 `json_reason`），不带文件里的取值：serde_json 的报文在类型不对时会把读到的值整段引出，可能是路径之类的私人内容，而原因会显示在界面上、写进日志。
+- JSON 读不懂（`mmc-pack.json`、`minecraftinstance.json`、Modrinth App 库里的启动设置、HMCL 的版本设置）时，`foreign_instance_invalid` 的原因只说出错的种类与行列（`foreign.rs` 的 `json_problem`），不带文件里的取值：serde_json 的报文在类型不对时会把读到的值整段引出，可能是路径之类的私人内容，而原因会显示在界面上、写进日志。
 - 依据：各家公开的源码与公开仓库里的真实文件。Prism 的 `MinecraftInstance.cpp`（`gameRoot()`、`registerOverride`）、`PackProfile.cpp`、`BaseInstance.cpp`、`settings/INIFile.cpp`、`Application.cpp`；Modrinth App 的 `tauri.conf.json`、`state/dirs.rs`、`state/db.rs`、`state/instances/model/launch.rs`、`migrations/` 下的迁移文件，以及它自己导入 Prism 系与 CurseForge 实例的代码（`api/pack/import/` 的 `is_valid_mmc`、`find_multimc_path`、`parse_mod_loader`）；公开整合包仓库里的真实 `minecraftinstance.json`。PCL、HMCL 的出处在下文各自那一条。
 - 没能核实的按保守做法处理：QSettings 在 Qt 5 与 Qt 6 下写非 ASCII 字符的方式（`\xHHHH` 与直接写 UTF-8 都认）；Prism 与 Modrinth App 存的加载器版本号带不带游戏版本前缀（照样去一遍）；`JavaPath` 的相对路径（按数据目录解析，解析后不在就不迁移）；`javaDirOverride` 是文件还是目录（两种都认）；`custom_dir` 后来有没有挪走（先看列在不在）；CurseForge 改过的实例根目录记在哪里（不找，靠选文件夹）。
 
@@ -1183,7 +1184,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 - 实例设置：版本隔离一律 `enabled`，其余按下面的映射规则写。`mods/` 不预先建：实例已写成隔离，来源有 `mods` 时由复制建出，预先建好会让复制撞上已存在的目录。
 - 来源游戏文件夹不存在时（实例从未启动过，来源启动器还没建它）按空计划处理，复制 0 个文件，不报错。复制只看来源游戏文件夹的顶层：跳过 `logs`、`crash-reports`、`.petalfall` 与来源自己的跳过项（CurseForge 的 `minecraftinstance.json`），不分大小写；目录用 `move_copy.rs` 的 `scan_tree` 盘点、`copy_tree` 复制到实例目录下的同名处（每个文件 `sync_all`，不跟随链接），文件用 `copy_file`。符号链接与目录联接（含顶层本身就是链接的）不复制，相对来源游戏文件夹、用正斜杠的路径列进预览的 `links` 与结果的 `skipped_links`。预览与导入用同一个函数算复制计划，数出的文件与字节一致。进度按字节经 `petalfall://core-event` 报，与移动实例的复制同一形状。来源启动器正开着这个实例时，被占用的文件让复制失败并报出路径，不探测占用；不查剩余空间，空间不够时以读写错误失败，半成品照样删掉。
 - 清理与导入整合包同一套（见「长任务」第 3 条）：落盘任何一步失败都删掉建出的实例目录，并在 `InstanceDirCreated` 上记一笔；导入的 future 被丢弃或自己没删掉时，命令层沿用 `commands/modpack.rs` 的 `discard_failed_import` 与 `forget_discarded_import` 兜底。未完成标记沿用 `IncompleteKind::Modpack { task_id }`，半成品删不掉时实例库按「整合包导入未完成」显示，处理办法相同（删除后重新导入）。
-- 结果 `{ version_id, version_dir, launcher, copied_files, copied_bytes, skipped_links, ignored, missing_assets? }`：`ignored` 是没迁移的设置；不导入的组件（`unsupported`）只在预览里列，不并进来。
+- 结果 `{ version_id, version_dir, launcher, copied_files, copied_bytes, skipped_links, ignored, missing_assets? }`：`ignored` 是没迁移的设置；不导入的组件（`unsupported`，每项 `{ kind, name }`：`component` 是组件本身不导入，`customized` 是只有对它的自定义修改不导入）只在预览里列，不并进来。
 - 不迁移的：来源的图标（封面按落樱的默认规则推导）、游玩时长、账户、来源的全局设置（只迁移实例级的覆盖项）；不写 `modpack.json`，导入的实例不算整合包实例；Mod 的来源记录（Prism 的 `mods/.index`、Modrinth App 的内容库、CurseForge 的 `installedAddons`）不转成落樱的 Mod 卷宗。Prism 系特有的组件（OptiFine 的 jar 修改、LiteLoader、自定义 patches）不导入，只在预览里列出，这类实例导入后可能缺功能。
 - 前端：任务的 `kind` 仍是 `modpack`（加类别要加数据格式号，见「长任务」），命令名 `import_foreign_instance`，去重键 `import_foreign_instance|<小写实例名>`，`metaFromSpec` 有自己的分支，`foreign_instance_unsupported` 进原样重试必然同样失败的码表。入口在实例库页头的「从其他启动器导入」；查询 key 是 `foreign:scan`、`foreign:folder:<路径>`、`foreign:preview:<来源引用的 JSON>`；选文件夹经外壳的 `pickFolder`，浏览器预览里没有这个对话框，如实拒绝。
 
@@ -1200,7 +1201,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | 介绍 | 去首尾空白，空串不迁移 |
 
 - 与落樱默认值相同的取值映射成不改：写进仍是默认值的设置什么都不变，留着的话设置迁移的预览每次都会把它列为将写入。
-- 映射时丢下的（内存为 0、Java 不在或不是绝对路径、窗口超出范围）与各家读到却不迁移的（最小内存、以最大化窗口启动、游戏参数、环境变量、启动前后命令与包装命令、PCL 强制指定的 Java、HMCL 的自定义运行目录等）都进 `ignored`，每项 `{ key, reason }`：`key` 是来源里的键名，映射时才丢下的用落樱的字段名（`SettingField` 的 serde 名：`memory_mb`、`java`、`jvm_args`、`resolution`、`fullscreen`、`isolation`、`description`）；`reason` 是书面中文，产品名经 `brand::APP_NAME`。
+- 映射时丢下的（内存为 0、Java 不在或不是绝对路径、窗口超出范围）与各家读到却不迁移的（最小内存、以最大化窗口启动、游戏参数、环境变量、启动前后命令与包装命令、PCL 强制指定的 Java、HMCL 的自定义运行目录等）都进 `ignored`，每项 `{ key, reason }`：`key` 是来源里的键名，映射时才丢下的用落樱的字段名（`SettingField` 的 serde 名：`memory_mb`、`java`、`jvm_args`、`resolution`、`fullscreen`、`isolation`、`description`）；`reason` 是种类加参数（`IgnoredReason`），前端按当前语言写成句子。
 - `apply_mapped(settings, mapped, only_defaults)`：`only_defaults` 为真时只改落樱这边仍是默认值的项（内存未设、Java 自动、JVM 参数为空或只有空白、窗口等于默认、不全屏、隔离跟随全局、没有介绍），返回因已自定义而保留的项；写入前调用方照常 `validate()`。
 
 **PCL、HMCL 的版本设置**（`foreign/pcl.rs`、`foreign/hmcl.rs`、`foreign/settings_migrate.rs`）：只针对当前游戏目录，从设置页「游戏目录」卡的「读取 PCL、HMCL 版本设置」进入；收下游戏目录、切换目录时都不自动做。
@@ -1729,7 +1730,7 @@ IP 地址（规则 12）：四段式的版本号（Java 的 `17.0.8.1`、Forge �
 
 | 事件 | 负载 |
 | --- | --- |
-| `petalfall://core-event` | `{ task_id, step?, kind: "stage" \| "warning" \| "download" \| "phase" \| "source", ... }`：阶段、告警、下载进度快照、多步任务的步骤、自更新换用的下载源；`step` 只出现在作为组合任务一项调用的命令上。`download` 快照的 `bytes` 是有效字节，含跳过的完整文件，用来画进度；`transferred` 是网络上实际读到的字节，含重传，跳过的文件与复用的分片不算，本地任务（打包、备份）恒为 0，下载类任务完成后报的是这个量（一个字节都没传写「文件已就绪」），不能拿它画进度。两者都每批从 0 计起。快照另带 `batch`，标这是同一个任务里的第几批：转发器（`events.rs`）按同一批文件数与声明大小不变、已结束数与字节只增不减来认，接不上就记成新的一批，换备用地址整轮重下的那一轮因此是新的一批；前端的阶段条、总进度与传输量按它分批，不带 `batch` 的快照照总量判。`phase` 是多步任务进到了哪一步：`{ plan, index }`，`plan` 是整份步骤表（各步的键，与 `InstallPhase::key` 一致），`index` 是这一步的下标，见「长任务」。`source` 只出现在 `download_update` 上，每个下载源开始前一条，第一个源也有：`{ index, count, name }`，`index` 是这个源在本次候选表里的下标（从 0 计），`count` 是候选总数，`name` 是源名（`cn`、`hk`、`global`、`github`，清单没给候选表时为 `default`），只供日志，界面不显示；换源后从头下，之后的 `download` 快照从 0 报起，见「自更新的清单与下载源」 |
+| `petalfall://core-event` | `{ task_id, step?, kind: "stage" \| "warning" \| "download" \| "phase" \| "source" \| "publish", ... }`：阶段、告警、下载进度快照、多步任务的步骤、自更新换用的下载源、发布签名整合包的进度；`step` 只出现在作为组合任务一项调用的命令上。`download` 快照的 `bytes` 是有效字节，含跳过的完整文件，用来画进度；`transferred` 是网络上实际读到的字节，含重传，跳过的文件与复用的分片不算，本地任务（打包、备份）恒为 0，下载类任务完成后报的是这个量（一个字节都没传写「文件已就绪」），不能拿它画进度。两者都每批从 0 计起。快照另带 `batch`，标这是同一个任务里的第几批：转发器（`events.rs`）按同一批文件数与声明大小不变、已结束数与字节只增不减来认，接不上就记成新的一批，换备用地址整轮重下的那一轮因此是新的一批；前端的阶段条、总进度与传输量按它分批，不带 `batch` 的快照照总量判。`phase` 是多步任务进到了哪一步：`{ plan, index }`，`plan` 是整份步骤表（各步的键，与 `InstallPhase::key` 一致），`index` 是这一步的下标，见「长任务」。`source` 只出现在 `download_update` 上，每个下载源开始前一条，第一个源也有：`{ index, count, name }`，`index` 是这个源在本次候选表里的下标（从 0 计），`count` 是候选总数，`name` 是源名（`cn`、`hk`、`global`、`github`，清单没给候选表时为 `default`），只供日志，界面不显示；换源后从头下，之后的 `download` 快照从 0 报起，见「自更新的清单与下载源」。`publish` 只出现在 `publish_pack` 上：`{ stage }`，`stage` 是种类加参数（`PublishStage`），`state/queries/pack-publish.ts` 写成当前语言的一句后以 `stage` 事件的样子交给发布弹窗 |
 | `petalfall://launch-phase` | 启动阶段与阶段内的下载进度；`task_id` 即这一局的会话 id |
 | `petalfall://game-log` | 启动器日志与游戏进程的 stdout / stderr，成批推送：`{ session_id, version_id, lines }`。`session_id` 标明是哪一局（启动的是那次的 `task_id`，接回的是后端给的 `reattach-<pid>-<进程创建时刻>`），前端按它把行落进那一局，对不上任何一局的丢弃；`launch_game` 返回之前推来的行落进加载中的那一局 |
 | `petalfall://game-exit` | 游戏退出（收尾记账已写完）：`session_id`、退出码、是否崩溃、是否由启动器结束；前端按 `session_id` 只把那一局转成结束态，别的局不受影响 |

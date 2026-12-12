@@ -33,7 +33,7 @@ use sha1::{Digest, Sha1};
 use sha2::Sha256;
 
 use crate::error::{CoreError, Result};
-use crate::event::{CoreEvent, DownloadProgress, EventSink, InstallPhase, emit};
+use crate::event::{CoreEvent, DownloadProgress, EventSink, InstallPhase, PublishStage, emit};
 use crate::export::{
     CollectedExtra, EXPORT_PHASES, HASHES_BATCH, HashedJar, LocalJar, PlannedFile, exportable,
     find_file, leave_out_filled_lines, list_mods, walk,
@@ -372,7 +372,9 @@ impl Petalfall {
         }
         emit(
             events,
-            CoreEvent::stage(format!("读取并计算 {} 个文件的哈希", all_planned.len())),
+            CoreEvent::Publish(PublishStage::Hash {
+                count: all_planned.len(),
+            }),
         );
 
         let cancel = self.cancel_token().cloned();
@@ -576,7 +578,7 @@ impl Petalfall {
         let new_bytes: u64 = owner_blobs.iter().map(|b| b.size).sum();
         emit(
             events,
-            CoreEvent::stage(format!("写出清单与 {new_files} 个新增自托管文件")),
+            CoreEvent::Publish(PublishStage::Write { count: new_files }),
         );
 
         let link = subscription_link(&validated.manifest_url, &signer_key);
@@ -595,7 +597,7 @@ impl Petalfall {
 
         // 第 4 步：从盘读回清单与签名，经 open_signed_manifest 完整自校验。
         phases.enter(InstallPhase::ExportVerify);
-        emit(events, CoreEvent::stage("签名并自校验清单"));
+        emit(events, CoreEvent::Publish(PublishStage::Verify));
 
         let disk_manifest = tokio::fs::read(destination.join("manifest.json"))
             .await
@@ -653,7 +655,9 @@ impl Petalfall {
 
         emit(
             events,
-            CoreEvent::stage(format!("已发布到 {}", destination.display())),
+            CoreEvent::Publish(PublishStage::Published {
+                path: destination.to_path_buf(),
+            }),
         );
 
         Ok(PublishOutcome {
@@ -832,8 +836,15 @@ impl Petalfall {
                 sha1: hashed.sha1.clone(),
                 size: hashed.jar.file.size,
             }));
+            emit(
+                events,
+                CoreEvent::Publish(PublishStage::QueryModrinth {
+                    count: hashed_mods.len(),
+                }),
+            );
+            // 阶段上一句已经报过；那边报的是导出整合包用的文字事件，发布弹窗按种类取句子。
             match self
-                .identify_on_modrinth_with_status(id, hashed_mods, events)
+                .identify_on_modrinth_with_status(id, hashed_mods, None)
                 .await
             {
                 Ok((indexed, _bundled)) => {
@@ -3176,15 +3187,22 @@ mod tests {
         assert_eq!(outcome.new_files, 3);
         let mut stages = Vec::new();
         while let Ok(event) = rx.try_recv() {
-            if let CoreEvent::Stage(text) = event {
-                stages.push(text);
+            match event {
+                CoreEvent::Publish(stage) => stages.push(stage),
+                CoreEvent::Stage(text) => panic!("发布的阶段都该带种类，多出一句：{text}"),
+                _ => {}
             }
         }
-        assert!(
-            stages
-                .iter()
-                .any(|text| text == "向 CurseForge 查询 6 个文件"),
-            "{stages:?}"
+        assert_eq!(
+            stages,
+            [
+                PublishStage::Hash { count: 7 },
+                PublishStage::QueryModrinth { count: 6 },
+                PublishStage::QueryCurseforge { count: 6 },
+                PublishStage::Write { count: 3 },
+                PublishStage::Verify,
+                PublishStage::Published { path: dest.clone() },
+            ]
         );
         for bytes in [&sodium, &jei, &slime, &endpoint_zip] {
             assert!(!blob_written(&dest, bytes));

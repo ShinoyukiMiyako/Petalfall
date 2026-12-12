@@ -9,17 +9,18 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use petalfall_base::brand::APP_NAME;
 use petalfall_modpack::{PackLoader, PackLoaderKind};
 use rusqlite::{Connection, ErrorCode, OpenFlags, OptionalExtension, Row};
 use serde::Deserialize;
 
 use crate::error::{CoreError, Result};
+use crate::failure::FailureReason;
 use crate::modpack::strip_minecraft_prefix;
 
 use super::{
-    ForeignBroken, ForeignInstance, ForeignInstanceRef, ForeignLaunchSettings, ForeignLauncher,
-    ForeignSource, IgnoredSetting, join_jvm_args, json_reason,
+    ForeignBroken, ForeignInstance, ForeignInstanceRef, ForeignInvalidReason,
+    ForeignLaunchSettings, ForeignLauncher, ForeignSource, ForeignUnsupportedReason, IgnoredReason,
+    IgnoredSetting, join_jvm_args, json_problem,
 };
 
 /// 设置目录里的实例库。
@@ -36,8 +37,6 @@ const INSTANCES_FOLDER: &str = "profiles";
 const INSTALLED: &str = "installed";
 /// Modrinth App 运行中写库时会短暂占着锁，等这么久还没放开就报错。
 const BUSY_TIMEOUT: Duration = Duration::from_secs(2);
-/// 只读连接在 Modrinth App 运行中可能打不开库或等不到锁。
-const CLOSE_HINT: &str = "请关闭 Modrinth App 后重试";
 
 /// 新库：实例连当前生效的内容集（游戏版本与加载器），左连启动设置。内容集也用左连：缺了的实例要列为读不出，
 /// 不能被内连接悄悄丢掉。
@@ -93,7 +92,7 @@ pub(super) fn scan_root(data_dir: &Path) -> Result<ForeignSource> {
             Ok(instance) => instances.push(instance),
             Err(err) => broken.push(ForeignBroken {
                 dir,
-                reason: petalfall_base::error_with_causes(&err),
+                reason: FailureReason::from(&err),
             }),
         }
     }
@@ -114,7 +113,7 @@ pub(super) fn read_instance(data_dir: &Path, profile: &str) -> Result<ForeignIns
         .next()
         .ok_or_else(|| CoreError::ForeignInstanceUnsupported {
             dir: profiles.join(profile),
-            reason: "Modrinth App 中未找到此实例".to_owned(),
+            reason: ForeignUnsupportedReason::NotInModrinth,
         })?;
     raw.into_instance(&db.path, data_dir, &profiles)
 }
@@ -147,7 +146,9 @@ impl Db {
             .and_then(|conn| conn.busy_timeout(BUSY_TIMEOUT).map(|()| conn))
             .map_err(|err| CoreError::ForeignInstanceInvalid {
                 path: path.clone(),
-                reason: format!("无法以只读方式打开（{err}）。{CLOSE_HINT}"),
+                reason: ForeignInvalidReason::DbUnopened {
+                    error: err.to_string(),
+                },
             })?;
         Ok(Db { conn, path })
     }
@@ -158,10 +159,11 @@ impl Db {
             err.sqlite_error_code(),
             Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked | ErrorCode::CannotOpen)
         );
+        let error = err.to_string();
         let reason = if locked {
-            format!("无法读取实例库（{err}）。{CLOSE_HINT}")
+            ForeignInvalidReason::DbLocked { error }
         } else {
-            format!("无法读取实例库（{err}）")
+            ForeignInvalidReason::DbUnreadable { error }
         };
         CoreError::ForeignInstanceInvalid {
             path: self.path.clone(),
@@ -189,7 +191,7 @@ impl Db {
         } else {
             Err(CoreError::ForeignInstanceInvalid {
                 path: self.path.clone(),
-                reason: "无法识别 Modrinth App 的数据格式".to_owned(),
+                reason: ForeignInvalidReason::DbUnknown,
             })
         }
     }
@@ -296,40 +298,51 @@ impl RawInstance {
         data_dir: &Path,
         profiles: &Path,
     ) -> Result<ForeignInstance> {
-        let invalid = |reason: String| CoreError::ForeignInstanceInvalid {
+        let invalid = |reason: ForeignInvalidReason| CoreError::ForeignInstanceInvalid {
             path: db_path.to_owned(),
             reason,
         };
         // 文件夹名拼进路径，导入时整个复制：带分隔符或 `..` 的会指到 profiles 之外。
         if !crate::is_safe_file_name(&self.path) {
-            return Err(invalid(format!("实例文件夹名无效：{}", self.path)));
+            return Err(invalid(ForeignInvalidReason::UnsafeFolderName {
+                name: self.path,
+            }));
         }
         let game_dir = profiles.join(&self.path);
-        let unsupported = |reason: &str| CoreError::ForeignInstanceUnsupported {
-            dir: game_dir.clone(),
-            reason: reason.to_owned(),
-        };
+        let unsupported =
+            |reason: ForeignUnsupportedReason| CoreError::ForeignInstanceUnsupported {
+                dir: game_dir.clone(),
+                reason,
+            };
         if self.install_stage != INSTALLED {
-            return Err(unsupported("Modrinth App 中尚未安装完成"));
+            return Err(unsupported(ForeignUnsupportedReason::NotInstalled));
         }
         if !game_dir.is_dir() {
-            return Err(unsupported("实例文件夹不存在"));
+            return Err(unsupported(ForeignUnsupportedReason::NoInstanceFolder));
         }
         let minecraft = self
             .game_version
             .filter(|version| !version.trim().is_empty())
-            .ok_or_else(|| invalid("实例缺少游戏版本".to_owned()))?;
+            .ok_or_else(|| invalid(ForeignInvalidReason::NoInstanceGameVersion))?;
         // 游戏与加载器的版本号会拼成 `versions/<版本号>` 去读盘、装原版，也会拼进安装器的下载地址，必须是单个安全的
         // 路径段。
-        petalfall_version::check_path_segment(&minecraft)
-            .map_err(|problem| invalid(format!("游戏版本号「{minecraft}」无效：{problem}")))?;
+        petalfall_version::check_path_segment(&minecraft).map_err(|problem| {
+            invalid(ForeignInvalidReason::UnsafeGameVersion {
+                version: minecraft.clone(),
+                problem,
+            })
+        })?;
         let loader = match self.loader.as_deref().unwrap_or_default() {
             "vanilla" => None,
             "fabric" => Some(PackLoaderKind::Fabric),
             "quilt" => Some(PackLoaderKind::Quilt),
             "forge" => Some(PackLoaderKind::Forge),
             "neoforge" => Some(PackLoaderKind::NeoForge),
-            other => return Err(unsupported(&format!("不支持的加载器：{other}"))),
+            other => {
+                return Err(unsupported(ForeignUnsupportedReason::ModrinthLoader {
+                    name: other.to_owned(),
+                }));
+            }
         };
         let loader = match loader {
             None => None,
@@ -338,10 +351,13 @@ impl RawInstance {
                 let version = self.loader_version.as_deref().unwrap_or_default().trim();
                 let version = strip_minecraft_prefix(version, &minecraft);
                 if version.is_empty() {
-                    return Err(invalid("实例缺少加载器版本".to_owned()));
+                    return Err(invalid(ForeignInvalidReason::NoInstanceLoaderVersion));
                 }
                 petalfall_version::check_path_segment(version).map_err(|problem| {
-                    invalid(format!("加载器版本号「{version}」无效：{problem}"))
+                    invalid(ForeignInvalidReason::UnsafeInstanceLoaderVersion {
+                        version: version.to_owned(),
+                        problem,
+                    })
                 })?;
                 Some(PackLoader {
                     kind,
@@ -352,7 +368,7 @@ impl RawInstance {
         let overrides = match self.overrides.as_deref() {
             None => LaunchOverrides::default(),
             Some(json) => serde_json::from_str(json)
-                .map_err(|err| invalid(format!("实例的启动设置无效（{}）", json_reason(&err))))?,
+                .map_err(|err| invalid(ForeignInvalidReason::LaunchSettings(json_problem(&err))))?,
         };
         let name = match self.name.trim() {
             "" => self.path.clone(),
@@ -407,7 +423,7 @@ impl LaunchOverrides {
     fn into_settings(self) -> ForeignLaunchSettings {
         let no_counterpart = |key: &str| IgnoredSetting {
             key: key.to_owned(),
-            reason: format!("{APP_NAME}没有对应的设置项"),
+            reason: IgnoredReason::NoCounterpart,
         };
         let mut ignored = Vec::new();
         if self.custom_env_vars.is_some_and(|vars| !vars.is_empty()) {
@@ -600,7 +616,7 @@ mod tests {
                     .unwrap()
                     .to_string_lossy()
                     .into_owned();
-                (name, broken.reason.clone())
+                (name, broken.reason.to_string())
             })
             .collect()
     }
@@ -689,11 +705,11 @@ mod tests {
                     ignored: vec![
                         IgnoredSetting {
                             key: "custom_env_vars".to_owned(),
-                            reason: format!("{APP_NAME}没有对应的设置项"),
+                            reason: IgnoredReason::NoCounterpart,
                         },
                         IgnoredSetting {
                             key: "hooks.wrapper".to_owned(),
-                            reason: format!("{APP_NAME}没有对应的设置项"),
+                            reason: IgnoredReason::NoCounterpart,
                         },
                     ],
                 },
@@ -976,7 +992,7 @@ mod tests {
                 fullscreen: Some(false),
                 ignored: vec![IgnoredSetting {
                     key: "hooks.post_exit".to_owned(),
-                    reason: format!("{APP_NAME}没有对应的设置项"),
+                    reason: IgnoredReason::NoCounterpart,
                 }],
                 ..Default::default()
             }
@@ -1017,7 +1033,7 @@ mod tests {
         assert_eq!(read_instance(&data, "a").unwrap().name, "甲");
         assert!(matches!(
             read_instance(&data, "b"),
-            Err(CoreError::ForeignInstanceUnsupported { reason, .. }) if reason == "Modrinth App 中尚未安装完成"
+            Err(CoreError::ForeignInstanceUnsupported { reason, .. }) if reason == ForeignUnsupportedReason::NotInstalled
         ));
         assert!(matches!(
             read_instance(&data, "c"),
@@ -1033,7 +1049,10 @@ mod tests {
         match scan_root(&missing) {
             Err(CoreError::ForeignInstanceInvalid { path, reason }) => {
                 assert_eq!(path, missing.join(DB_FILE));
-                assert!(reason.ends_with(CLOSE_HINT), "{reason}");
+                assert!(
+                    matches!(reason, ForeignInvalidReason::DbUnopened { .. }),
+                    "{reason}"
+                );
             }
             other => panic!("{other:?}"),
         }
@@ -1052,7 +1071,7 @@ mod tests {
         create_db(&unknown, "CREATE TABLE settings (id INTEGER PRIMARY KEY);");
         assert!(matches!(
             scan_root(&unknown),
-            Err(CoreError::ForeignInstanceInvalid { reason, .. }) if reason == "无法识别 Modrinth App 的数据格式"
+            Err(CoreError::ForeignInstanceInvalid { reason, .. }) if reason == ForeignInvalidReason::DbUnknown
         ));
     }
 
@@ -1068,7 +1087,7 @@ mod tests {
         );
         assert!(matches!(
             db.error(busy),
-            CoreError::ForeignInstanceInvalid { reason, .. } if reason.ends_with(CLOSE_HINT)
+            CoreError::ForeignInstanceInvalid { reason, .. } if matches!(reason, ForeignInvalidReason::DbLocked { .. })
         ));
         let corrupt = rusqlite::Error::SqliteFailure(
             rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOTADB),
@@ -1076,7 +1095,7 @@ mod tests {
         );
         assert!(matches!(
             db.error(corrupt),
-            CoreError::ForeignInstanceInvalid { reason, .. } if !reason.contains(CLOSE_HINT)
+            CoreError::ForeignInstanceInvalid { reason, .. } if matches!(reason, ForeignInvalidReason::DbUnreadable { .. })
         ));
     }
 

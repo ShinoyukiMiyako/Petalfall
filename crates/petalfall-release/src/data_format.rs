@@ -9,6 +9,7 @@
 //! 读写文件由启动器与引导程序各自做，把读到的情况交进来，两边才判得一样。
 
 use std::cmp::Ordering;
+use std::fmt;
 
 use semver::Version;
 use serde::Serialize;
@@ -94,7 +95,90 @@ pub enum StampRead {
     Valid(Stamp),
     /// 记号读不懂。不当作缺失，也不当作 1：无从知道数据是哪一版写的，放行可能读错。
     /// `reason` 只写原因，不含路径，路径由调用方补上。
-    Unreadable { reason: String },
+    Unreadable { reason: StampProblem },
+}
+
+/// 记号读不懂的原因：种类加参数。`Display` 是简体中文的一句，用于日志与报错原文；启动器界面按种类用当前语言写出同一句
+/// （`app/src/copy/backend-reasons.ts`）。`error` 是系统或 JSON 解析器的原文。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StampProblem {
+    /// 读文件出错（不存在以外的 IO 错误）。
+    ReadFailed {
+        error: String,
+    },
+    NotJson {
+        error: String,
+    },
+    /// 是 JSON，但不是对象。
+    NotObject {
+        found: JsonKind,
+    },
+    /// 没有 `data_format` 这个键。
+    NoNumber,
+    /// `data_format` 不是数字。
+    NotInteger {
+        found: JsonKind,
+    },
+    /// `data_format` 是数字，但不是 1 到 `u32::MAX` 之间的整数。`found` 是它的写法。
+    OutOfRange {
+        found: String,
+    },
+}
+
+impl fmt::Display for StampProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            StampProblem::ReadFailed { error } => write!(f, "读文件出错：{error}"),
+            StampProblem::NotJson { error } => write!(f, "不是 JSON：{error}"),
+            StampProblem::NotObject { found } => write!(f, "不是 JSON 对象，而是{found}"),
+            StampProblem::NoNumber => write!(f, "缺 data_format"),
+            StampProblem::NotInteger { found } => {
+                write!(f, "data_format 是{found}，不是整数")
+            }
+            StampProblem::OutOfRange { found } => {
+                write!(f, "data_format 不是 1 到 {} 之间的整数：{found}", u32::MAX)
+            }
+        }
+    }
+}
+
+/// 一个 JSON 值是哪一种。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JsonKind {
+    Null,
+    Bool,
+    Number,
+    String,
+    Array,
+    Object,
+}
+
+impl From<&Value> for JsonKind {
+    fn from(value: &Value) -> Self {
+        match value {
+            Value::Null => JsonKind::Null,
+            Value::Bool(_) => JsonKind::Bool,
+            Value::Number(_) => JsonKind::Number,
+            Value::String(_) => JsonKind::String,
+            Value::Array(_) => JsonKind::Array,
+            Value::Object(_) => JsonKind::Object,
+        }
+    }
+}
+
+impl fmt::Display for JsonKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            JsonKind::Null => "null",
+            JsonKind::Bool => "布尔值",
+            JsonKind::Number => "数字",
+            JsonKind::String => "字符串",
+            JsonKind::Array => "数组",
+            JsonKind::Object => "对象",
+        })
+    }
 }
 
 /// 读记号的结论：
@@ -115,15 +199,23 @@ pub fn parse_stamp(file: StampFile<'_>) -> StampRead {
                 written_by: WrittenBy::Absent,
             });
         }
-        StampFile::ReadFailed(reason) => return unreadable(format!("读文件出错：{reason}")),
+        StampFile::ReadFailed(error) => return unreadable(StampProblem::ReadFailed { error }),
     };
     let mut fields = match serde_json::from_slice::<Value>(contents) {
         Ok(Value::Object(fields)) => fields,
-        Ok(other) => return unreadable(format!("不是 JSON 对象，而是{}", json_kind(&other))),
-        Err(err) => return unreadable(format!("不是 JSON：{err}")),
+        Ok(other) => {
+            return unreadable(StampProblem::NotObject {
+                found: JsonKind::from(&other),
+            });
+        }
+        Err(err) => {
+            return unreadable(StampProblem::NotJson {
+                error: err.to_string(),
+            });
+        }
     };
     let Some(number) = fields.remove("data_format") else {
-        return unreadable("缺 data_format".to_owned());
+        return unreadable(StampProblem::NoNumber);
     };
     let data_format = match stamp_number(&number) {
         Ok(data_format) => data_format,
@@ -140,31 +232,24 @@ pub fn parse_stamp(file: StampFile<'_>) -> StampRead {
     })
 }
 
-fn unreadable(reason: String) -> StampRead {
+fn unreadable(reason: StampProblem) -> StampRead {
     StampRead::Unreadable { reason }
 }
 
 /// `data_format` 只认 JSON 整数写法的 1 到 `u32::MAX`：写的一方只写这种，`2.0` 这类写法不是它写的。
-fn stamp_number(value: &Value) -> Result<u32, String> {
+fn stamp_number(value: &Value) -> Result<u32, StampProblem> {
     let Value::Number(number) = value else {
-        return Err(format!("data_format 是{}，不是整数", json_kind(value)));
+        return Err(StampProblem::NotInteger {
+            found: JsonKind::from(value),
+        });
     };
     number
         .as_u64()
         .and_then(|wide| u32::try_from(wide).ok())
         .filter(|&data_format| data_format >= 1)
-        .ok_or_else(|| format!("data_format 不是 1 到 {} 之间的整数：{number}", u32::MAX))
-}
-
-fn json_kind(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "布尔值",
-        Value::Number(_) => "数字",
-        Value::String(_) => "字符串",
-        Value::Array(_) => "数组",
-        Value::Object(_) => "对象",
-    }
+        .ok_or_else(|| StampProblem::OutOfRange {
+            found: number.to_string(),
+        })
 }
 
 /// [`judge_stamp`] 的结论。
@@ -183,7 +268,7 @@ pub enum StampVerdict {
         written_by: Option<String>,
     },
     /// 记号读不懂：拒绝，带出原因。
-    Unreadable { reason: String },
+    Unreadable { reason: StampProblem },
 }
 
 /// 拿读到的记号与本版号 `own` 比。`own` 显式传入：生产代码传 [`DATA_FORMAT`]，安装引导程序传自己安装包的号。
@@ -335,7 +420,7 @@ mod tests {
 
     fn reason_of(contents: &[u8]) -> String {
         match parse_stamp(StampFile::Contents(contents)) {
-            StampRead::Unreadable { reason } => reason,
+            StampRead::Unreadable { reason } => reason.to_string(),
             other => panic!(
                 "{:?} 应判为读不懂，实际是 {other:?}",
                 String::from_utf8_lossy(contents)
@@ -418,7 +503,10 @@ mod tests {
     #[test]
     fn a_read_error_is_unreadable_and_carries_its_cause() {
         let failed = parse_stamp(StampFile::ReadFailed("拒绝访问。 (os error 5)".to_owned()));
-        let reason = "读文件出错：拒绝访问。 (os error 5)".to_owned();
+        let reason = StampProblem::ReadFailed {
+            error: "拒绝访问。 (os error 5)".to_owned(),
+        };
+        assert_eq!(reason.to_string(), "读文件出错：拒绝访问。 (os error 5)");
         assert_eq!(
             failed,
             StampRead::Unreadable {
@@ -433,6 +521,44 @@ mod tests {
                 }
             );
         }
+    }
+
+    /// 交给启动器界面的形状：种类加参数，界面按它写句子。
+    #[test]
+    fn problems_serialize_as_kind_and_parameters() {
+        use serde_json::json;
+        for (contents, wire) in [
+            (
+                &b"[3]"[..],
+                json!({ "kind": "not_object", "found": "array" }),
+            ),
+            (b"{}", json!({ "kind": "no_number" })),
+            (
+                b"{\"data_format\":true}",
+                json!({ "kind": "not_integer", "found": "bool" }),
+            ),
+            (
+                b"{\"data_format\":0}",
+                json!({ "kind": "out_of_range", "found": "0" }),
+            ),
+            (
+                b"not json",
+                json!({ "kind": "not_json", "error": "expected ident at line 1 column 2" }),
+            ),
+        ] {
+            let StampRead::Unreadable { reason } = parse_stamp(StampFile::Contents(contents))
+            else {
+                panic!("{wire} 这一例应当读不懂");
+            };
+            assert_eq!(serde_json::to_value(&reason).unwrap(), wire);
+        }
+        let failed = StampProblem::ReadFailed {
+            error: "拒绝访问。 (os error 5)".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(&failed).unwrap(),
+            json!({ "kind": "read_failed", "error": "拒绝访问。 (os error 5)" })
+        );
     }
 
     #[test]
@@ -903,34 +1029,38 @@ mod tests {
 
     #[test]
     fn any_unreadable_root_blocks_even_beside_a_higher_one() {
-        let unreadable = |reason: &str| StampRead::Unreadable {
-            reason: reason.to_owned(),
+        let unreadable = |reason: &StampProblem| StampRead::Unreadable {
+            reason: reason.clone(),
+        };
+        let no_number = StampProblem::NoNumber;
+        let read_failed = StampProblem::ReadFailed {
+            error: "x".to_owned(),
         };
         for (reads, root, reason) in [
             (
                 vec![
-                    ("a", unreadable("缺 data_format")),
+                    ("a", unreadable(&no_number)),
                     ("b", valid(9, WrittenBy::Absent)),
                 ],
                 "a",
-                "缺 data_format",
+                &no_number,
             ),
             (
                 vec![
                     ("a", valid(9, WrittenBy::Absent)),
-                    ("b", unreadable("缺 data_format")),
+                    ("b", unreadable(&no_number)),
                 ],
                 "b",
-                "缺 data_format",
+                &no_number,
             ),
             (
                 vec![
                     ("a", valid(1, WrittenBy::Absent)),
-                    ("b", unreadable("读文件出错：x")),
-                    ("c", unreadable("缺 data_format")),
+                    ("b", unreadable(&read_failed)),
+                    ("c", unreadable(&no_number)),
                 ],
                 "b",
-                "读文件出错：x",
+                &read_failed,
             ),
         ] {
             let (merged_root, merged) = merge_roots(reads).expect("传入不为空");
@@ -939,7 +1069,7 @@ mod tests {
             assert_eq!(
                 judge_stamp(&merged, u32::MAX),
                 StampVerdict::Unreadable {
-                    reason: reason.to_owned()
+                    reason: reason.clone()
                 }
             );
         }
@@ -955,7 +1085,9 @@ mod tests {
                 .map(|index| {
                     let read = if rng.u8(..6) == 0 {
                         StampRead::Unreadable {
-                            reason: format!("第 {index} 个根读不懂"),
+                            reason: StampProblem::ReadFailed {
+                                error: format!("第 {index} 个根读不懂"),
+                            },
                         }
                     } else {
                         let written_by =

@@ -3,15 +3,18 @@
 // 「复制错误信息」要的是完整的一份：错误名与错误码、原文、后端给的原因链与其余结构化细节，贴进反馈里就能定位。
 
 import { backendErrorText, fileFailureText } from "../copy/backend-errors";
+import { foreignInvalidErrorText, foreignUnsupportedErrorText } from "../copy/backend-reasons";
 import { dataFormatUnreadableText, gameDirDataTooNewText } from "../copy/data-format";
 import { INSTANCE_IN_USE_COPY } from "../copy/flows";
 import { fileUnavailableText } from "../copy/pack-source";
 import { instanceBusyFromError, isInstanceBusy } from "../domain/instance-busy";
 import { IpcError, isIpcError, UNKNOWN_ERROR_CODE } from "../ipc/errors";
+import { FOREIGN_INSTANCE_INVALID, FOREIGN_INSTANCE_UNSUPPORTED, type ForeignInstanceInvalidDetail, type ForeignInstanceUnsupportedDetail } from "../ipc/foreign";
 import { DATA_FORMAT_UNREADABLE_ERROR_CODE, GAME_DIR_DATA_TOO_NEW_ERROR_CODE, parseDataFormatUnreadable, parseGameDirDataTooNew, type DataFormatUnreadableDto, type GameDirDataTooNewDto } from "../ipc/instances";
 import { PACK_FILE_UNAVAILABLE } from "../ipc/modpack";
 import type { UpdateSourceFailureDto, UpdateSourceFailureKind } from "../ipc/system";
 import { activeLanguage } from "../lib/i18n";
+import { wordedDataFormat } from "./worded-reasons";
 
 function numericDetail(detail: unknown, key: string): number | null {
   if (typeof detail !== "object" || detail === null) return null;
@@ -40,7 +43,7 @@ export function gameDirDataRejectionOf(error: unknown): GameDirDataRejection | n
     case GAME_DIR_DATA_TOO_NEW_ERROR_CODE:
       return { kind: "too_new", detail: parseGameDirDataTooNew(error.detail, where) };
     case DATA_FORMAT_UNREADABLE_ERROR_CODE:
-      return { kind: "unreadable", detail: parseDataFormatUnreadable(error.detail, where) };
+      return { kind: "unreadable", detail: wordedDataFormat(parseDataFormatUnreadable(error.detail, where)) };
     default:
       return null;
   }
@@ -111,6 +114,26 @@ export function packFileUnavailableOf(error: unknown): string | null {
   return isIpcError(error) ? packFileUnavailableReason(error) : null;
 }
 
+/**
+ * 其他启动器的实例读不懂或导入不了：后端在 detail 里带着原因的种类与参数，按当前语言写出整句。简体中文界面用后端原文，
+ * 两者逐字相同。其余错误为 null；任务日志里的失败记录不带 detail，也为 null，用记下的那一句。
+ */
+function foreignReason(error: IpcError): string | null {
+  if (activeLanguage() === "zh-CN" || error.detail === undefined) return null;
+  switch (error.code) {
+    case FOREIGN_INSTANCE_INVALID: {
+      const { path, reason } = error.detail as ForeignInstanceInvalidDetail;
+      return foreignInvalidErrorText(path, reason);
+    }
+    case FOREIGN_INSTANCE_UNSUPPORTED: {
+      const { dir, reason } = error.detail as ForeignInstanceUnsupportedDetail;
+      return foreignUnsupportedErrorText(dir, reason);
+    }
+    default:
+      return null;
+  }
+}
+
 export function describeError(error: unknown): string {
   if (!(error instanceof Error)) return String(error);
   if (!isIpcError(error)) return error.message;
@@ -120,6 +143,8 @@ export function describeError(error: unknown): string {
   if (dataFormat !== null) return dataFormat;
   const fileUnavailable = packFileUnavailableReason(error);
   if (fileUnavailable !== null) return fileUnavailable;
+  const foreign = foreignReason(error);
+  if (foreign !== null) return foreign;
   if (activeLanguage() !== "zh-CN") return backendErrorText(error);
   const xerr = numericDetail(error.detail, "xerr");
   if (xerr !== null) return `${error.message}（XErr ${xerr}）`;
@@ -178,6 +203,8 @@ export function errorRecord(error: unknown): { code: string; message: string } {
     if (inUse !== null) return { code: error.code, message: inUse };
     const fileUnavailable = packFileUnavailableReason(error);
     if (fileUnavailable !== null) return { code: error.code, message: fileUnavailable };
+    const foreign = foreignReason(error);
+    if (foreign !== null) return { code: error.code, message: foreign };
     return { code: error.code, message: error.message };
   }
   if (error instanceof Error) return { code: UNKNOWN_ERROR_CODE, message: error.message };

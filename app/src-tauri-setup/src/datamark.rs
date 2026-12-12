@@ -135,7 +135,7 @@ fn probe_data_root(dir: &Path) -> io::Result<()> {
 mod tests {
     use std::cell::RefCell;
 
-    use petalfall_release::data_format::{DATA_FORMAT, stamp_contents};
+    use petalfall_release::data_format::{DATA_FORMAT, StampProblem, stamp_contents};
 
     use super::*;
     use crate::contract::{Channel, DataProblem};
@@ -403,7 +403,7 @@ mod tests {
         assert_eq!(
             gate.verdict,
             StampVerdict::Unreadable {
-                reason: "缺 data_format".to_owned()
+                reason: StampProblem::NoNumber
             }
         );
         assert_eq!(

@@ -3,8 +3,10 @@
 
 import { open } from "@tauri-apps/plugin-dialog";
 import { useRef } from "react";
+import { publishStageText } from "../../copy/backend-reasons";
 import { inTauri } from "../../ipc/bridge";
 import { previewPackPublish, type PublishPreviewDto } from "../../ipc/pack-signed";
+import { onCoreEvent as listenCoreEvent, type CoreEvent as RawCoreEvent } from "../../ipc/tasks";
 import { invalidate, useResource, type ResourceResult } from "../resource";
 
 export { isCancelled, isIpcError } from "../../ipc/errors";
@@ -34,8 +36,22 @@ export type {
   SignerDto,
   SyncPolicy,
 } from "../../ipc/pack-signed";
-export { cancelTask, onCoreEvent } from "../../ipc/tasks";
-export type { CoreEvent } from "../../ipc/tasks";
+export { cancelTask } from "../../ipc/tasks";
+
+/** 发布弹窗收到的进度事件：发布的阶段已写成当前语言的一句，与 stage 同形。 */
+export type CoreEvent = Exclude<RawCoreEvent, { kind: "publish" }>;
+
+/** 订阅后端的进度事件；返回取消订阅的函数。 */
+export function onCoreEvent(handler: (event: CoreEvent) => void): ReturnType<typeof listenCoreEvent> {
+  return listenCoreEvent((event) => {
+    if (event.kind !== "publish") {
+      handler(event);
+      return;
+    }
+    const { stage, ...owner } = event;
+    handler({ ...owner, kind: "stage", message: publishStageText(stage) });
+  });
+}
 
 const PUBLISH_PREVIEW_RESOURCE = "pack-publish-preview";
 

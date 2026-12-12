@@ -11,12 +11,14 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use petalfall_base::brand::APP_NAME;
 use serde_json::{Map, Number, Value};
 
 use crate::error::{CoreError, Result};
 
-use super::{ForeignLaunchSettings, IgnoredSetting, json_reason};
+use super::{
+    ExpectedType, ForeignInvalidReason, ForeignLaunchSettings, IgnoredReason, IgnoredSetting,
+    json_problem,
+};
 
 /// 新格式文件相对版本目录的位置。
 const INSTANCE_SETTINGS: [&str; 3] = [".hmcl", "config", "instance-game-settings.json"];
@@ -137,14 +139,14 @@ fn read_object(path: &Path) -> Result<Option<(Map<String, Value>, SystemTime)>> 
         .map_err(io_error)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(io_error)?;
-    let text = String::from_utf8(bytes)
-        .map_err(|_| invalid(path, "文件不是 UTF-8 编码的文本".to_owned()))?;
+    let text =
+        String::from_utf8(bytes).map_err(|_| invalid(path, ForeignInvalidReason::NotUtf8))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let value: Value =
-        serde_json::from_str(text).map_err(|err| invalid(path, json_reason(&err)))?;
+    let value: Value = serde_json::from_str(text)
+        .map_err(|err| invalid(path, ForeignInvalidReason::Json(json_problem(&err))))?;
     match value {
         Value::Object(object) => Ok(Some((object, modified))),
-        _ => Err(invalid(path, "内容不是 JSON 对象".to_owned())),
+        _ => Err(invalid(path, ForeignInvalidReason::NotObject)),
     }
 }
 
@@ -313,10 +315,10 @@ impl Fields<'_> {
                 .iter()
                 .map(|item| {
                     item.as_str()
-                        .ok_or_else(|| self.wrong_type(KEY, "字符串数组"))
+                        .ok_or_else(|| self.wrong_type(KEY, ExpectedType::StringArray))
                 })
                 .collect(),
-            Some(_) => Err(self.wrong_type(KEY, "字符串数组")),
+            Some(_) => Err(self.wrong_type(KEY, ExpectedType::StringArray)),
         }
     }
 
@@ -329,14 +331,18 @@ impl Fields<'_> {
             .map(|value| {
                 value
                     .as_bool()
-                    .ok_or_else(|| self.wrong_type(key, "布尔值"))
+                    .ok_or_else(|| self.wrong_type(key, ExpectedType::Bool))
             })
             .transpose()
     }
 
     fn str(&self, key: &str) -> Result<Option<&str>> {
         self.value(key)
-            .map(|value| value.as_str().ok_or_else(|| self.wrong_type(key, "字符串")))
+            .map(|value| {
+                value
+                    .as_str()
+                    .ok_or_else(|| self.wrong_type(key, ExpectedType::String))
+            })
             .transpose()
     }
 
@@ -346,7 +352,7 @@ impl Fields<'_> {
                 value
                     .as_number()
                     .and_then(Number::as_f64)
-                    .ok_or_else(|| self.wrong_type(key, "数字"))
+                    .ok_or_else(|| self.wrong_type(key, ExpectedType::Number))
             })
             .transpose()
     }
@@ -391,7 +397,7 @@ impl Fields<'_> {
                 .and_then(|index| table.get(index))
                 .map(|&(_, item)| item),
             Value::Number(_) => None,
-            _ => return Err(self.wrong_type(key, "字符串或数字")),
+            _ => return Err(self.wrong_type(key, ExpectedType::StringOrNumber)),
         };
         if found.is_none() {
             let shown = match value {
@@ -400,14 +406,20 @@ impl Fields<'_> {
             };
             ignored.push(IgnoredSetting {
                 key: key.to_owned(),
-                reason: format!("无法识别 HMCL 中的取值 {shown}"),
+                reason: IgnoredReason::HmclUnknownValue { value: shown },
             });
         }
         Ok(found)
     }
 
-    fn wrong_type(&self, key: &str, expected: &str) -> CoreError {
-        invalid(self.path, format!("{key} 应为{expected}"))
+    fn wrong_type(&self, key: &str, expected: ExpectedType) -> CoreError {
+        invalid(
+            self.path,
+            ForeignInvalidReason::WrongType {
+                key: key.to_owned(),
+                expected,
+            },
+        )
     }
 }
 
@@ -416,14 +428,14 @@ fn whole(value: f64) -> u32 {
     value.round() as u32
 }
 
-fn invalid(path: &Path, reason: String) -> CoreError {
+fn invalid(path: &Path, reason: ForeignInvalidReason) -> CoreError {
     CoreError::ForeignInstanceInvalid {
         path: path.to_owned(),
         reason,
     }
 }
 
-fn not_migrated(key: &str, reason: String) -> IgnoredSetting {
+fn not_migrated(key: &str, reason: IgnoredReason) -> IgnoredSetting {
     IgnoredSetting {
         key: key.to_owned(),
         reason,
@@ -431,30 +443,27 @@ fn not_migrated(key: &str, reason: String) -> IgnoredSetting {
 }
 
 fn min_memory(key: &str) -> IgnoredSetting {
-    not_migrated(key, format!("{APP_NAME}只设置最大内存"))
+    not_migrated(key, IgnoredReason::MaxMemoryOnly)
 }
 
 fn maximized(key: &str) -> IgnoredSetting {
-    not_migrated(key, format!("{APP_NAME}不支持以最大化窗口启动"))
+    not_migrated(key, IgnoredReason::MaximizedWindow)
 }
 
 fn custom_running_dir(key: &str) -> IgnoredSetting {
-    not_migrated(key, format!("{APP_NAME}不支持自定义运行目录"))
+    not_migrated(key, IgnoredReason::CustomRunningDir)
 }
 
 fn no_counterpart(key: &str) -> IgnoredSetting {
-    not_migrated(key, format!("{APP_NAME}没有对应的设置项"))
+    not_migrated(key, IgnoredReason::NoCounterpart)
 }
 
 fn java_by_version(key: &str) -> IgnoredSetting {
-    not_migrated(
-        key,
-        format!("HMCL 按版本号选择 Java，{APP_NAME}没有对应的设置项"),
-    )
+    not_migrated(key, IgnoredReason::HmclJavaByVersion)
 }
 
 fn java_without_path(key: &str) -> IgnoredSetting {
-    not_migrated(key, "HMCL 未保存所选 Java 的路径".to_owned())
+    not_migrated(key, IgnoredReason::HmclJavaPathUnsaved)
 }
 
 #[cfg(test)]
@@ -509,15 +518,15 @@ mod tests {
         fs::write(path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
     }
 
-    fn ignored(key: &str, reason: &str) -> IgnoredSetting {
-        not_migrated(key, reason.to_owned())
+    fn ignored(key: &str, reason: IgnoredReason) -> IgnoredSetting {
+        not_migrated(key, reason)
     }
 
     fn invalid_reason(version: &Version, expected_path: &Path) -> String {
         match read_version_settings(&version.dir) {
             Err(CoreError::ForeignInstanceInvalid { path, reason }) => {
                 assert_eq!(path, expected_path);
-                reason
+                reason.to_string()
             }
             other => panic!("期望 ForeignInstanceInvalid，得到 {other:?}"),
         }
@@ -676,7 +685,7 @@ mod tests {
         assert_eq!(settings.isolation, None);
         assert_eq!(
             settings.ignored,
-            vec![ignored("runningDirectory", "落樱不支持自定义运行目录")]
+            vec![ignored("runningDirectory", IgnoredReason::CustomRunningDir)]
         );
         // 没有单独设置：取预设，读不到。
         let settings = read(&[], "");
@@ -717,13 +726,13 @@ mod tests {
             ForeignLaunchSettings {
                 jvm_args: Some("  -Xss4M ".to_owned()),
                 ignored: vec![
-                    ignored("minMemory", "落樱只设置最大内存"),
-                    ignored("javaType", "HMCL 未保存所选 Java 的路径"),
-                    ignored("windowType", "落樱不支持以最大化窗口启动"),
-                    ignored("gameArguments", "落樱没有对应的设置项"),
-                    ignored("environmentVariables", "落樱没有对应的设置项"),
-                    ignored("commandWrapper", "落樱没有对应的设置项"),
-                    ignored("preLaunchCommand", "落樱没有对应的设置项"),
+                    ignored("minMemory", IgnoredReason::MaxMemoryOnly),
+                    ignored("javaType", IgnoredReason::HmclJavaPathUnsaved),
+                    ignored("windowType", IgnoredReason::MaximizedWindow),
+                    ignored("gameArguments", IgnoredReason::NoCounterpart),
+                    ignored("environmentVariables", IgnoredReason::NoCounterpart),
+                    ignored("commandWrapper", IgnoredReason::NoCounterpart),
+                    ignored("preLaunchCommand", IgnoredReason::NoCounterpart),
                 ],
                 ..Default::default()
             }
@@ -749,16 +758,18 @@ mod tests {
         assert_eq!(by_version.java, None);
         assert_eq!(
             by_version.ignored,
-            vec![ignored(
-                "javaType",
-                "HMCL 按版本号选择 Java，落樱没有对应的设置项"
-            )]
+            vec![ignored("javaType", IgnoredReason::HmclJavaByVersion)]
         );
         let unknown = read(&["javaType"], "BUNDLED");
         assert_eq!(unknown.java, None);
         assert_eq!(
             unknown.ignored,
-            vec![ignored("javaType", "无法识别 HMCL 中的取值 BUNDLED")]
+            vec![ignored(
+                "javaType",
+                IgnoredReason::HmclUnknownValue {
+                    value: "BUNDLED".to_owned()
+                }
+            )]
         );
     }
 
@@ -819,8 +830,8 @@ mod tests {
                 resolution: Some((1920, 1080)),
                 fullscreen: Some(true),
                 ignored: vec![
-                    ignored("minMemory", "落樱只设置最大内存"),
-                    ignored("minecraftArgs", "落樱没有对应的设置项"),
+                    ignored("minMemory", IgnoredReason::MaxMemoryOnly),
+                    ignored("minecraftArgs", IgnoredReason::NoCounterpart),
                 ],
                 ..Default::default()
             }
@@ -869,7 +880,7 @@ mod tests {
             assert_eq!(settings.isolation, None, "{value}");
             assert_eq!(
                 settings.ignored,
-                vec![ignored("gameDirType", "落樱不支持自定义运行目录")],
+                vec![ignored("gameDirType", IgnoredReason::CustomRunningDir)],
                 "{value}"
             );
         }
@@ -877,7 +888,12 @@ mod tests {
         assert_eq!(settings.isolation, None);
         assert_eq!(
             settings.ignored,
-            vec![ignored("gameDirType", "无法识别 HMCL 中的取值 7")]
+            vec![ignored(
+                "gameDirType",
+                IgnoredReason::HmclUnknownValue {
+                    value: "7".to_owned()
+                }
+            )]
         );
     }
 
@@ -924,10 +940,7 @@ mod tests {
         assert_eq!(by_version.java, None);
         assert_eq!(
             by_version.ignored,
-            vec![ignored(
-                "javaVersionType",
-                "HMCL 按版本号选择 Java，落樱没有对应的设置项"
-            )]
+            vec![ignored("javaVersionType", IgnoredReason::HmclJavaByVersion)]
         );
         // 有 javaVersionType 时不看更早的 java。
         assert_eq!(
@@ -944,7 +957,7 @@ mod tests {
         assert_eq!(no_path.java, None);
         assert_eq!(
             no_path.ignored,
-            vec![ignored("java", "HMCL 未保存所选 Java 的路径")]
+            vec![ignored("java", IgnoredReason::HmclJavaPathUnsaved)]
         );
     }
 

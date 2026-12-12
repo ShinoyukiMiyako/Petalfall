@@ -8,22 +8,24 @@
 // 只写仍是默认值的项，写过一次再预览即为无需写入。
 
 import type { InstallPhase } from "../../../domain/types";
+import type { FailureReasonDto, ForeignInvalidReasonDto, IgnoredReasonDto, UnsupportedComponentDto } from "../../backend-reasons";
 import { IpcError } from "../../errors";
 import {
   FOREIGN_INSTANCE_INVALID,
   FOREIGN_INSTANCE_UNSUPPORTED,
-  type ForeignBrokenDto,
   type ForeignImportOutcomeDto,
-  type ForeignImportPreviewDto,
   type ForeignInstanceDto,
+  type ForeignInstanceInvalidDetail,
   type ForeignInstanceRef,
+  type ForeignInstanceUnsupportedDetail,
   type ForeignLauncher,
-  type ForeignSourceDto,
   type LauncherSettingsAppliedDto,
   type LauncherSettingsBrokenDto,
   type LauncherSettingsEntryDto,
-  type LauncherSettingsPreviewDto,
   type MappedSettingsDto,
+  type RawForeignImportPreview,
+  type RawForeignSource,
+  type RawLauncherSettingsPreview,
   type SettingField,
   type SettingsSource,
 } from "../../foreign";
@@ -55,27 +57,29 @@ const MODRINTH_ROOT = "C:\\Users\\player\\AppData\\Roaming\\ModrinthApp";
 type FolderLauncher = Extract<ForeignInstanceRef, { kind: "folder" }>["launcher"];
 const FOLDER_LAUNCHERS: readonly FolderLauncher[] = ["prism", "multimc", "curseforge"];
 
+/** 后端给的映射结果：不迁移的原因是种类加参数。 */
+type RawMappedSettings = MappedSettingsDto<IgnoredReasonDto>;
+
 /** 一个可导入的假实例：列表里的那一行，加上导入前确认要的复制量、不复制的链接与映射结果。 */
 interface MockForeignInstance {
-  dto: ForeignInstanceDto;
+  dto: ForeignInstanceDto<UnsupportedComponentDto>;
   files: number;
   bytes: number;
   links: string[];
-  mapped: MappedSettingsDto;
+  mapped: RawMappedSettings;
 }
 
 interface MockForeignSource {
   launcher: ForeignLauncher;
   root: string;
   instances: MockForeignInstance[];
-  broken: ForeignBrokenDto[];
+  broken: RawForeignSource["broken"];
 }
 
-function noMapping(): MappedSettingsDto {
+function noMapping(): RawMappedSettings {
   return { memory_mb: null, java: null, jvm_args: null, resolution: null, fullscreen: null, isolation: null, description: null, ignored: [] };
 }
 
-// 不迁移的原因与后端同一句式，后端句中的产品名在 mock 里省去（ipc/ 引用不到品牌常量）。
 const SOURCES: readonly MockForeignSource[] = [
   {
     launcher: "prism",
@@ -99,7 +103,7 @@ const SOURCES: readonly MockForeignSource[] = [
           memory_mb: 4096,
           jvm_args: "-XX:+UseG1GC -XX:MaxGCPauseMillis=50",
           description: "和朋友一起建的小镇",
-          ignored: [{ key: "MinMemAlloc", reason: "只设置最大内存" }],
+          ignored: [{ key: "MinMemAlloc", reason: { kind: "max_memory_only" } }],
         },
       },
       {
@@ -109,15 +113,20 @@ const SOURCES: readonly MockForeignSource[] = [
           game_dir: `${PRISM_INSTANCES}\\机械动力\\.minecraft`,
           minecraft: "1.20.1",
           loader: { kind: "forge", version: "47.3.0" },
-          unsupported: ["OptiFine"],
+          unsupported: [{ kind: "component", name: "OptiFine" }],
         },
         files: 3_906,
         bytes: 1_236 * MB,
         links: [],
-        mapped: { ...noMapping(), ignored: [{ key: "LaunchMaximized", reason: "不支持以最大化窗口启动" }] },
+        mapped: { ...noMapping(), ignored: [{ key: "LaunchMaximized", reason: { kind: "maximized_window" } }] },
       },
     ],
-    broken: [{ dir: `${PRISM_INSTANCES}\\旧版整合包`, reason: `无法解析 ${PRISM_INSTANCES}\\旧版整合包\\mmc-pack.json：不支持的 formatVersion 2` }],
+    broken: [
+      {
+        dir: `${PRISM_INSTANCES}\\旧版整合包`,
+        reason: { kind: "foreign_invalid", path: `${PRISM_INSTANCES}\\旧版整合包\\mmc-pack.json`, reason: { kind: "pack_format" } },
+      },
+    ],
   },
   {
     launcher: "modrinth_app",
@@ -139,7 +148,7 @@ const SOURCES: readonly MockForeignSource[] = [
           ...noMapping(),
           memory_mb: 8192,
           resolution: { width: 1600, height: 900 },
-          ignored: [{ key: "custom_env_vars", reason: "没有对应的设置项" }],
+          ignored: [{ key: "custom_env_vars", reason: { kind: "no_counterpart" } }],
         },
       },
     ],
@@ -149,24 +158,24 @@ const SOURCES: readonly MockForeignSource[] = [
 
 /** 当前游戏目录里一个实例在其他启动器中的版本设置文件：读得出时给映射结果，读不出时给文件路径与原因。 */
 export type MockLauncherSettingsFile =
-  | { kind: "readable"; id: string; source: SettingsSource; mapped: MappedSettingsDto }
-  | { kind: "unreadable"; id: string; path: string; reason: string };
+  | { kind: "readable"; id: string; source: SettingsSource; mapped: RawMappedSettings }
+  | { kind: "unreadable"; id: string; path: string; reason: ForeignInvalidReasonDto };
 
-const PCL_SETTINGS: MappedSettingsDto = {
+const PCL_SETTINGS: RawMappedSettings = {
   ...noMapping(),
   memory_mb: 4096,
   jvm_args: "-XX:+UseG1GC",
   isolation: "disabled",
-  ignored: [{ key: "VersionAdvanceGame", reason: "没有对应的设置项" }],
+  ignored: [{ key: "VersionAdvanceGame", reason: { kind: "no_counterpart" } }],
 };
 
-const HMCL_SETTINGS: MappedSettingsDto = {
+const HMCL_SETTINGS: RawMappedSettings = {
   ...noMapping(),
   memory_mb: 4096,
   java: "C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe",
   resolution: { width: 1600, height: 900 },
   isolation: "enabled",
-  ignored: [{ key: "minecraftArgs", reason: "没有对应的设置项" }],
+  ignored: [{ key: "minecraftArgs", reason: { kind: "no_counterpart" } }],
 };
 
 /** 测试换上的版本设置文件；null 为种子：当前游戏目录前两个实例各一份，来源依次为 pcl、hmcl。 */
@@ -183,7 +192,7 @@ export function reset(): void {
 
 function launcherFiles(): readonly MockLauncherSettingsFile[] {
   if (launcherFilesOverride !== null) return launcherFilesOverride;
-  const seeds: readonly { source: SettingsSource; mapped: MappedSettingsDto }[] = [
+  const seeds: readonly { source: SettingsSource; mapped: RawMappedSettings }[] = [
     { source: "pcl", mapped: PCL_SETTINGS },
     { source: "hmcl", mapped: HMCL_SETTINGS },
   ];
@@ -240,8 +249,8 @@ function parseRef(cmd: string, raw: unknown): ForeignInstanceRef {
 // ---------------------------------------------------------------- 来源与实例
 
 function unrecognized(dir: string): IpcError {
-  const reason = "未识别出其他启动器的实例";
-  return new IpcError(FOREIGN_INSTANCE_UNSUPPORTED, `无法导入 ${dir}：${reason}`, { dir, reason });
+  const detail: ForeignInstanceUnsupportedDetail = { dir, reason: { kind: "unrecognized" } };
+  return new IpcError(FOREIGN_INSTANCE_UNSUPPORTED, `无法导入 ${dir}：未识别出其他启动器的实例`, detail);
 }
 
 function lastSegment(path: string): string {
@@ -292,19 +301,19 @@ function instanceAt(ref: ForeignInstanceRef): MockForeignInstance {
   }
   if (ref.kind === "folder") return folderInstance(ref.launcher, ref.dir);
   const dir = `${ref.data_dir}\\profiles\\${ref.profile}`;
-  const reason = "Modrinth App 中未找到此实例";
-  throw new IpcError(FOREIGN_INSTANCE_UNSUPPORTED, `无法导入 ${dir}：${reason}`, { dir, reason });
+  const detail: ForeignInstanceUnsupportedDetail = { dir, reason: { kind: "not_in_modrinth" } };
+  throw new IpcError(FOREIGN_INSTANCE_UNSUPPORTED, `无法导入 ${dir}：Modrinth App 中未找到此实例`, detail);
 }
 
 function launcherOfRef(ref: ForeignInstanceRef): ForeignLauncher {
   return ref.kind === "folder" ? ref.launcher : "modrinth_app";
 }
 
-function sourceDto(source: MockForeignSource): ForeignSourceDto {
+function sourceDto(source: MockForeignSource): RawForeignSource {
   return { launcher: source.launcher, root: source.root, instances: source.instances.map((i) => i.dto), broken: source.broken };
 }
 
-function scanFolder(args: MockArgs): ForeignSourceDto {
+function scanFolder(args: MockArgs): RawForeignSource {
   const path = absolutePath("path", argReader("scan_foreign_folder", args).string("path"));
   const seeded = SOURCES.find((s) => samePath(s.root, path));
   if (seeded !== undefined) return sourceDto(seeded);
@@ -312,7 +321,7 @@ function scanFolder(args: MockArgs): ForeignSourceDto {
   return { launcher, root: path, instances: [folderInstance(launcher, path).dto], broken: [] };
 }
 
-function previewImport(args: MockArgs): ForeignImportPreviewDto {
+function previewImport(args: MockArgs): RawForeignImportPreview {
   const found = instanceAt(parseRef("preview_foreign_import", args.source));
   return { instance: found.dto, files: found.files, bytes: found.bytes, links: found.links, mapped: found.mapped };
 }
@@ -325,7 +334,7 @@ const DEFAULT_RESOLUTION = { width: 1280, height: 720 };
  * 与后端 apply_mapped 一致：onlyDefaults 为真时只改此刻仍是默认值的项，已自定义的项按 SettingField 的顺序收进 kept。
  * 不改 current，返回改好的一份。
  */
-function applyMapped(current: InstanceSettingsDto, mapped: MappedSettingsDto, onlyDefaults: boolean): { next: InstanceSettingsDto; kept: SettingField[] } {
+function applyMapped(current: InstanceSettingsDto, mapped: RawMappedSettings, onlyDefaults: boolean): { next: InstanceSettingsDto; kept: SettingField[] } {
   const next: InstanceSettingsDto = { ...current };
   const kept: SettingField[] = [];
   const take = (field: SettingField, isDefault: boolean, write: () => void) => {
@@ -349,14 +358,14 @@ function applyMapped(current: InstanceSettingsDto, mapped: MappedSettingsDto, on
 const SETTING_FIELDS: readonly SettingField[] = ["memory_mb", "java", "jvm_args", "resolution", "fullscreen", "isolation", "description"];
 
 /** 去掉 fields 里的项，ignored 原样保留（与后端 MappedSettings::without 一致）。 */
-function without(mapped: MappedSettingsDto, fields: readonly SettingField[]): MappedSettingsDto {
-  const out: MappedSettingsDto = { ...mapped };
+function without(mapped: RawMappedSettings, fields: readonly SettingField[]): RawMappedSettings {
+  const out: RawMappedSettings = { ...mapped };
   for (const field of fields) out[field] = null;
   return out;
 }
 
 /** 一项要改的都没有（不看 ignored）。 */
-function isEmptyMapping(mapped: MappedSettingsDto): boolean {
+function isEmptyMapping(mapped: RawMappedSettings): boolean {
   return SETTING_FIELDS.every((field) => mapped[field] === null);
 }
 
@@ -455,7 +464,7 @@ function checkedName(raw: string, minecraft: string): string {
 }
 
 /** 导入的实例设置：隔离一律开启，其余映射到的项全部写入。实例刚建好，都还是默认值。 */
-function writeImportedSettings(id: string, mapped: MappedSettingsDto): void {
+function writeImportedSettings(id: string, mapped: RawMappedSettings): void {
   const { next } = applyMapped(settingsOf(id), { ...mapped, isolation: null }, false);
   instanceHandlers.set_instance_settings({ id, settings: { ...next, isolation: "enabled" } });
 }
@@ -509,24 +518,20 @@ function importInstance(args: MockArgs): Promise<ForeignImportOutcomeDto> {
 
 // ---------------------------------------------------------------- 其他启动器的版本设置
 
-function unreadableReason(file: Extract<MockLauncherSettingsFile, { kind: "unreadable" }>): string {
-  return `无法解析 ${file.path}：${file.reason}`;
-}
-
 function byId(a: { id: string }, b: { id: string }): number {
   const [x, y] = [a.id.toLowerCase(), b.id.toLowerCase()];
   return x < y ? -1 : x > y ? 1 : 0;
 }
 
-/** 只列此刻在实例库里、有设置文件的实例，读不出的单列；原因取后端报错的原文。只读，不占实例。 */
-function previewLauncherSettings(): LauncherSettingsPreviewDto {
+/** 只列此刻在实例库里、有设置文件的实例，读不出的单列。只读，不占实例。 */
+function previewLauncherSettings(): RawLauncherSettingsPreview {
   const ids = new Set(mockInstanceIds());
-  const entries: LauncherSettingsEntryDto[] = [];
-  const broken: LauncherSettingsBrokenDto[] = [];
+  const entries: LauncherSettingsEntryDto<IgnoredReasonDto>[] = [];
+  const broken: LauncherSettingsBrokenDto<FailureReasonDto>[] = [];
   for (const file of launcherFiles()) {
     if (!ids.has(file.id)) continue;
     if (file.kind === "unreadable") {
-      broken.push({ id: file.id, path: file.path, reason: unreadableReason(file) });
+      broken.push({ id: file.id, path: file.path, reason: { kind: "foreign_invalid", path: file.path, reason: file.reason } });
       continue;
     }
     const { kept } = applyMapped(settingsOf(file.id), file.mapped, true);
@@ -539,7 +544,11 @@ function previewLauncherSettings(): LauncherSettingsPreviewDto {
 function applyOne(id: string): boolean {
   const file = launcherFiles().find((f) => f.id === id);
   if (file === undefined) return false;
-  if (file.kind === "unreadable") throw new IpcError(FOREIGN_INSTANCE_INVALID, unreadableReason(file), { path: file.path, reason: file.reason });
+  if (file.kind === "unreadable") {
+    const detail: ForeignInstanceInvalidDetail = { path: file.path, reason: file.reason };
+    // ipc/ 引用不到文案表，原文里只写原因的种类
+    throw new IpcError(FOREIGN_INSTANCE_INVALID, `无法解析 ${file.path}：${file.reason.kind}`, detail);
+  }
   const { next, kept } = applyMapped(settingsOf(id), file.mapped, true);
   if (isEmptyMapping(without(file.mapped, kept))) return false;
   instanceHandlers.set_instance_settings({ id, settings: next });

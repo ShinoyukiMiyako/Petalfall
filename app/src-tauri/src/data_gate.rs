@@ -405,7 +405,7 @@ mod tests {
     use std::io;
     use std::time::Duration;
 
-    use petalfall_core::data_format::STAMP_FILE;
+    use petalfall_core::data_format::{StampProblem, STAMP_FILE};
 
     use super::*;
 
@@ -515,7 +515,9 @@ mod tests {
         let stamp = root().join(STAMP_FILE);
         let refusal = DataRootRefusal::Unreadable {
             path: stamp.clone(),
-            reason: "不是 JSON：expected value at line 1 column 1".to_owned(),
+            reason: StampProblem::NotJson {
+                error: "expected value at line 1 column 1".to_owned(),
+            },
         };
 
         assert_eq!(

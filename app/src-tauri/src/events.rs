@@ -7,7 +7,7 @@
 //!
 //! 账户变更不属于哪一条命令，后台续期与启动时都会发，另走门面上的广播通道，由 [`forward_account_changes`] 常驻转发。
 
-use petalfall_core::{CoreEvent, DownloadProgress, EventSink};
+use petalfall_core::{CoreEvent, DownloadProgress, EventSink, PublishStage};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
@@ -86,6 +86,8 @@ pub enum CoreEventKind {
         count: usize,
         name: String,
     },
+    /// 发布签名整合包进到了哪一步：`stage` 是种类加参数，前端按当前语言写成句子。
+    Publish { stage: PublishStage },
 }
 
 impl CoreEventKind {
@@ -110,6 +112,7 @@ impl CoreEventKind {
             CoreEvent::Source { index, count, name } => {
                 CoreEventKind::Source { index, count, name }
             }
+            CoreEvent::Publish(stage) => CoreEventKind::Publish { stage },
         }
     }
 }
@@ -375,6 +378,27 @@ mod tests {
                 "index": 1,
                 "count": 4,
                 "name": "hk"
+            })
+        );
+    }
+
+    /// 发布的阶段带种类与参数，不带写好的句子：前端按当前语言取说法。
+    #[test]
+    fn publish_payload_carries_the_stage_kind_and_parameters() {
+        let payload = CoreEventPayload {
+            task_id: Some("publish#1".into()),
+            step: None,
+            event: CoreEventKind::translate(
+                CoreEvent::Publish(PublishStage::Hash { count: 12 }),
+                &mut BatchNumbering::default(),
+            ),
+        };
+        assert_eq!(
+            serde_json::to_value(&payload).unwrap(),
+            json!({
+                "task_id": "publish#1",
+                "kind": "publish",
+                "stage": { "kind": "hash", "count": 12 }
             })
         );
     }

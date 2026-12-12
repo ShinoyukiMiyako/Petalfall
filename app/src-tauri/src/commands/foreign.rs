@@ -6,10 +6,11 @@ use std::sync::Mutex;
 
 use petalfall_core::data_format::GuardMode;
 use petalfall_core::{
-    is_safe_file_name, EventSink, ForeignBroken, ForeignImportOutcome, ForeignImportPreview,
-    ForeignInstance, ForeignInstanceRef, ForeignLauncher, ForeignSource, IgnoredSetting,
-    InstanceDirCreated, IsolationOverride, LauncherSettingsBroken, LauncherSettingsEntry,
-    LauncherSettingsPreview, MappedSettings, PackLoader, SettingField, SettingsSource,
+    is_safe_file_name, EventSink, FailureReason, ForeignBroken, ForeignImportOutcome,
+    ForeignImportPreview, ForeignInstance, ForeignInstanceRef, ForeignLauncher, ForeignSource,
+    IgnoredSetting, InstanceDirCreated, IsolationOverride, LauncherSettingsBroken,
+    LauncherSettingsEntry, LauncherSettingsPreview, MappedSettings, PackLoader, SettingField,
+    SettingsSource, UnsupportedComponent,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -72,13 +73,13 @@ pub struct ForeignInstanceDto {
     pub game_dir: String,
     pub minecraft: String,
     pub loader: Option<PackLoader>,
-    pub unsupported: Vec<String>,
+    pub unsupported: Vec<UnsupportedComponent>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct ForeignBrokenDto {
     pub dir: String,
-    pub reason: String,
+    pub reason: FailureReason,
 }
 
 #[derive(Debug, Serialize)]
@@ -124,7 +125,7 @@ pub struct LauncherSettingsEntryDto {
 pub struct LauncherSettingsBrokenDto {
     pub id: String,
     pub path: String,
-    pub reason: String,
+    pub reason: FailureReason,
 }
 
 #[derive(Debug, Serialize)]

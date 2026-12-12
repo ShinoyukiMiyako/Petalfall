@@ -1592,7 +1592,7 @@ pub(crate) mod tests {
     use tokio::time::Instant;
 
     use crate::data_format::testing::{GuardFixture, LookFn, with_fixture};
-    use crate::data_format::{DATA_FORMAT, DirLook, STAMP_FILE};
+    use crate::data_format::{DATA_FORMAT, DirLook, STAMP_FILE, StampProblem};
     use crate::error::GameDirProblem;
     use crate::folders::DIR_PROBE_TIMEOUT;
 
@@ -4050,7 +4050,7 @@ pub(crate) mod tests {
             .collect()
     }
 
-    fn unreadable_reason(contents: &str) -> String {
+    fn unreadable_reason(contents: &str) -> StampProblem {
         match parse_stamp(StampFile::Contents(contents.as_bytes())) {
             StampRead::Unreadable { reason } => reason,
             other => panic!("夹具应当读不懂，实际是 {other:?}"),

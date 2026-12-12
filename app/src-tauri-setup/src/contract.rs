@@ -287,7 +287,7 @@ impl DataBlock {
                 path,
                 recorded: None,
                 supported,
-                reason: Some(reason),
+                reason: Some(reason.to_string()),
                 written_by: None,
                 written_by_channel: None,
             },
@@ -297,6 +297,7 @@ impl DataBlock {
 
 #[cfg(test)]
 mod tests {
+    use petalfall_release::data_format::StampProblem;
     use serde_json::json;
 
     use super::*;
@@ -757,7 +758,9 @@ mod tests {
     #[test]
     fn an_unreadable_block_keeps_the_reason_and_has_no_number() {
         let block = install_policy::DataBlock::Unreadable {
-            reason: "data_format 不是正整数".to_owned(),
+            reason: StampProblem::OutOfRange {
+                found: "0".to_owned(),
+            },
         };
 
         assert_eq!(
@@ -767,7 +770,7 @@ mod tests {
                 path: STAMP.to_owned(),
                 recorded: None,
                 supported: 2,
-                reason: Some("data_format 不是正整数".to_owned()),
+                reason: Some("data_format 不是 1 到 4294967295 之间的整数：0".to_owned()),
                 written_by: None,
                 written_by_channel: None,
             }
