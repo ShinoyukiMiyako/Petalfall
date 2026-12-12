@@ -334,7 +334,14 @@ impl Downloader {
                         remote_kind = err.remote_kind(),
                         "该下载源尝试耗尽，切换下一个源"
                     );
-                    last_err = Some(err);
+                    // 副本没有这个文件或连不上，说明不了文件为什么下不来，不顶替前面的源的失败原因：顶替掉的话，
+                    // 源连不上会被报成 404，上层认不出离线，批量池也不再收尾重试。本机写盘失败与从哪里下无关，照样算数。
+                    if last_err.is_none()
+                        || err.is_local_io()
+                        || !self.config.sources.is_backup(&task.url, url)?
+                    {
+                        last_err = Some(err);
+                    }
                 }
             }
         }

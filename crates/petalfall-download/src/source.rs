@@ -119,6 +119,16 @@ impl SourcePlan {
         })
     }
 
+    /// `candidate` 是不是跟在某个源后面的副本地址（见 [`SourceResolver::backup`]），而不是源本身的地址。
+    pub(crate) fn is_backup(&self, url: &str, candidate: &str) -> Result<bool> {
+        for &source in &self.sources {
+            if self.resolver.backup(url, source)?.as_deref() == Some(candidate) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// 上报元数据抓取的一次成功：这个候选所在的主机恢复。没挂健康表时什么也不做。
     pub fn record_success(&self, url: &str) {
         if let Some(health) = &self.health {

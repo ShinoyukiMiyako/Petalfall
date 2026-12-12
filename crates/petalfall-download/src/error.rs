@@ -74,7 +74,8 @@ pub enum Error {
     #[error("下载引擎内部错误: {what}")]
     Internal { what: &'static str },
 
-    /// 优先级列表里所有下载源都试过且全部失败，附带最后一个源的错误。
+    /// 优先级列表里所有下载源都试过且全部失败，附带最后一个源的错误。跟在源后面的副本不算源，
+    /// 只有写不了本机磁盘时才报它的错误。
     #[error("所有下载源均失败: {url}")]
     AllSourcesExhausted {
         url: String,
@@ -166,6 +167,15 @@ impl Error {
     /// 对端地址的类别（见 [`peer_kind`]），与地址一起进日志。
     pub(crate) fn remote_kind(&self) -> Option<&'static str> {
         self.remote_addr().map(|addr| peer_kind(addr.ip()))
+    }
+
+    /// 是不是本机读写文件出的错（空间不足、文件被占用之类），与从哪个地址下载无关。
+    pub(crate) fn is_local_io(&self) -> bool {
+        match self {
+            Error::Base(petalfall_base::Error::Io { .. }) => true,
+            Error::ChunkedFallbackFailed { fallback, .. } => fallback.is_local_io(),
+            _ => false,
+        }
     }
 
     /// 这次失败要不要记在主机头上。整条链路都慢时换源是对的，但说明不了这台主机的好坏：记上账，

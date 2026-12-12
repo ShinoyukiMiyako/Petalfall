@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use petalfall_base::retry::RetryPolicy;
 use petalfall_download::{
-    ChunkConfig, DownloadConfig, DownloadTask, Downloader, MirrorSource, SourceHealth, SourcePlan,
-    SourceResolver, WatchdogConfig,
+    ChunkConfig, DownloadConfig, DownloadTask, Downloader, Error, MirrorSource, SourceHealth,
+    SourcePlan, SourceResolver, WatchdogConfig,
 };
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, ResponseTemplate};
@@ -208,6 +208,84 @@ async fn backup_of_the_mirror_delivers_before_the_next_source() {
     assert_eq!(official_hits.load(Ordering::SeqCst), 0);
     assert!(health.is_tripped(&format!("{}/file", mirror.uri())));
     assert!(!health.is_tripped(&format!("{}/file", backup.uri())));
+}
+
+/// 官方、镜像、副本依次回这三种应答时，下载一个文件得到的错误。`blocked_temp` 为真时临时文件写不了。
+async fn fail_everywhere(
+    official: ResponseTemplate,
+    mirror: ResponseTemplate,
+    backup: ResponseTemplate,
+    blocked_temp: bool,
+) -> Error {
+    let servers = [
+        MockServer::start().await,
+        MockServer::start().await,
+        MockServer::start().await,
+    ];
+    for (server, answer) in servers.iter().zip([official, mirror, backup]) {
+        mount_counting(server, answer).await;
+    }
+    let config = DownloadConfig {
+        chunk: ChunkConfig::default(),
+        retry: fast_policy(),
+        sources: SourcePlan::with_resolver(
+            vec![MirrorSource::Official, MirrorSource::BmclApi],
+            Arc::new(MirrorWithBackup {
+                hosts: SplitHostResolver {
+                    primary: servers[0].uri(),
+                    mirror: servers[1].uri(),
+                },
+                backup: servers[2].uri(),
+            }),
+        ),
+        watchdog: WatchdogConfig::default(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("library.jar");
+    if blocked_temp {
+        // 同名的目录占着临时文件的位置，收到响应后一建文件就失败。
+        tokio::fs::create_dir(dir.path().join("library.jar.petalfall-tmp"))
+            .await
+            .unwrap();
+    }
+    Downloader::new(client(), config)
+        .download(&DownloadTask::new(
+            "https://official.example/whatever",
+            &dest,
+        ))
+        .await
+        .expect_err("每个地址都失败")
+}
+
+/// 全部失败时报的是最后一个源的原因，排在它后面的副本没有这个文件或连不上都不顶替：否则源连不上会被说成
+/// 404，上层认不出离线，批量池也不再收尾重试；源都说没有文件时又会被说成网络故障。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failing_backup_does_not_replace_the_reason_of_the_last_source() {
+    let status = ResponseTemplate::new;
+    let unreachable = fail_everywhere(status(502), status(503), status(404), false).await;
+    assert_eq!(unreachable.http_status(), Some(503));
+    let missing = fail_everywhere(status(404), status(404), status(503), false).await;
+    assert_eq!(missing.http_status(), Some(404));
+}
+
+/// 副本送来了文件、写盘却失败：原因在本机，要如实报出来，不能说成前面的源连不上。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_disk_failure_on_the_backup_is_reported() {
+    let status = ResponseTemplate::new;
+    let err = fail_everywhere(
+        status(503),
+        status(503),
+        status(200).set_body_string("library"),
+        true,
+    )
+    .await;
+    let Error::AllSourcesExhausted { last, .. } = err else {
+        panic!("应归口为多源耗尽，实际：{err:?}");
+    };
+    assert!(
+        matches!(*last, Error::Base(petalfall_base::Error::Io { .. })),
+        "实际：{last:?}"
+    );
 }
 
 /// 404 不是主机故障：一个源缺几个文件，不该让它整体被判死。
