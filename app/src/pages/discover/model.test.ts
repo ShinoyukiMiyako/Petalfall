@@ -314,7 +314,7 @@ describe("分页累积", () => {
       curseforge: { offset: 0, exhausted: false, total: null, absorbed: [] },
     };
     const request = { ...searchArgsOf(DEFAULT_FILTERS, "", []), cursor };
-    const failed = [{ platform: "curseforge" as const, message: "503" }];
+    const failed = [{ platform: "curseforge" as const, code: "mod_platform_failed", message: "503" }];
     expect(stalledPage(request, result([], { errors: failed, next_cursor: structuredClone(cursor) }))).toBe(true);
     expect(stalledPage(request, result([], { next_cursor: structuredClone(cursor) }))).toBe(false);
     expect(stalledPage(request, result([], { errors: failed, next_cursor: null }))).toBe(false);
@@ -327,19 +327,19 @@ describe("分页累积", () => {
 
 describe("平台结果的说明", () => {
   it("只有一个平台失败、另一个照常返回时给出部分失败说明", () => {
-    const r = result([entry("A")], { errors: [{ platform: "curseforge", message: "503" }] });
+    const r = result([entry("A")], { errors: [{ platform: "curseforge", code: "mod_platform_failed", message: "503" }] });
     expect(partialFailure(r)).toEqual({ failed: "curseforge", other: "modrinth", message: "503" });
     expect(allPlatformsFailed(r)).toBe(false);
   });
 
   it("一个失败、另一个没参与：算全部失败，不算部分失败", () => {
-    const r = result([], { errors: [{ platform: "modrinth", message: "超时" }], skipped: [{ platform: "curseforge", reason: "key_missing" }] });
+    const r = result([], { errors: [{ platform: "modrinth", code: "mod_platform_failed", message: "超时" }], skipped: [{ platform: "curseforge", reason: "key_missing" }] });
     expect(partialFailure(r)).toBeNull();
     expect(allPlatformsFailed(r)).toBe(true);
   });
 
   it("两个都失败算全部失败；没有错误不算失败", () => {
-    const both = result([], { errors: [{ platform: "modrinth", message: "x" }, { platform: "curseforge", message: "y" }] });
+    const both = result([], { errors: [{ platform: "modrinth", code: "mod_platform_failed", message: "x" }, { platform: "curseforge", code: "mod_platform_failed", message: "y" }] });
     expect(allPlatformsFailed(both)).toBe(true);
     expect(partialFailure(both)).toBeNull();
     expect(allPlatformsFailed(result([]))).toBe(false);

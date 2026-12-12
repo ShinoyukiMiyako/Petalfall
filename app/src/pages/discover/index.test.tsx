@@ -1108,7 +1108,7 @@ describe("发现页：失败与离线", () => {
   });
 
   it("只有一个平台失败：照常列出另一个平台的结果并说明", async () => {
-    pages = () => result([entry("A")], { errors: [{ platform: "curseforge", message: "503" }] });
+    pages = () => result([entry("A")], { errors: [{ platform: "curseforge", code: "mod_platform_failed", message: "503" }] });
     await mount();
     expect(cardTitles()).toEqual(["资源 A，查看详情"]);
     expect(document.body.textContent).toContain("CurseForge 暂无响应，下方只显示 Modrinth 的结果。");
@@ -1116,7 +1116,7 @@ describe("发现页：失败与离线", () => {
 
   it("一个平台失败、另一个平台确实一条都没有：空状态上方照样说明失败的平台并可重试，不让人以为两个平台都没有", async () => {
     let fail = true;
-    pages = () => (fail ? result([], { errors: [{ platform: "modrinth", message: "502" }] }) : result([entry("A")]));
+    pages = () => (fail ? result([], { errors: [{ platform: "modrinth", code: "mod_platform_failed", message: "502" }] }) : result([entry("A")]));
     await mount();
     expect(document.body.textContent).toContain("Modrinth 暂无响应，下方只显示 CurseForge 的结果。");
     expect(document.body.textContent).toContain("暂无符合条件的资源");
