@@ -182,10 +182,10 @@ describe("换通道与数据拦截的文案", () => {
   it("英文：已安装页的跨通道升级、换到某通道与四种不能装的原因", () => {
     const { kind, switchTo } = COPY.en.installed;
     expect(kind.upgrade.switching("Beta", "1.0.0-beta.3", "Preview", "1.0.0-dev.60")).toBe(
-      `Beta 1.0.0-beta.3 is installed. You can switch to Preview 1.0.0-dev.60, and ${APP_NAME_EN} will then check for Preview updates. Your settings, accounts and game files stay as they are.`,
+      `Beta 1.0.0-beta.3 is installed. You can switch to Preview 1.0.0-dev.60, and ${APP_NAME_EN} will then check for Preview updates. Your settings, accounts and game files are kept.`,
     );
     expect(kind.upgrade.cross("Stable", "1.0.0")).toBe(
-      `You can update to Stable 1.0.0. Your settings, accounts and game files stay as they are. Afterwards ${APP_NAME_EN} checks for updates on the update channel chosen in its settings, or on Stable if none was chosen.`,
+      `You can update to Stable 1.0.0. Your settings, accounts and game files are kept. Afterwards ${APP_NAME_EN} checks for updates on the update channel chosen in its settings, or on Stable if none was chosen.`,
     );
     expect(kind.switch.title("Beta")).toBe("Switch to Beta");
     expect(switchTo("Beta")).toBe("Switch to Beta");

@@ -224,7 +224,7 @@ describe("跨通道的升级与换到某通道", () => {
     show(crossFaster(), {}, "en");
     expect(text("h1")).toBe("Switch to Preview");
     expect(text("header p")).toBe(
-      `Beta 1.0.0-beta.3 is installed. You can switch to Preview 1.0.0-dev.60, and ${APP_NAME_EN} will then check for Preview updates. Your settings, accounts and game files stay as they are.`,
+      `Beta 1.0.0-beta.3 is installed. You can switch to Preview 1.0.0-dev.60, and ${APP_NAME_EN} will then check for Preview updates. Your settings, accounts and game files are kept.`,
     );
     expect(footerButtons()).toEqual([
       [COPY.en.installed.open, "secondary"],
