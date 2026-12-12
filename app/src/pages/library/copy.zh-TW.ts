@@ -36,7 +36,7 @@ export const LIBRARY_COPY = {
   signedPackTag: "自行託管",
   openCard: (name: string) => `開啟「${name}」`,
   packHint: (hint: string) => `${PACK_CHECK_COPY.hintLabel}：${hint}`,
-  moreLabel: (name: string) => `「${name}」的更多操作`,
+  moreLabel: (name: string) => `「${name}」的更多動作`,
   noDescription: "自建實例，尚無簡介",
   signedNoDescription: "伺服器整合包，尚無簡介",
   statsLabel: "遊玩概況",
@@ -73,7 +73,7 @@ export const LIBRARY_COPY = {
 
   emptyTitle: "實例庫是空的",
   emptyBody: "請建立實例並選擇版本、載入器與封面，或在探索頁將整合包匯入為實例。",
-  emptyAction: "前往探索匯入整合包",
+  emptyAction: "前往探索頁匯入整合包",
 
   noMatchTitle: "沒有符合條件的實例",
   noMatchQuery: (query: string, loader: LoaderKind | null) =>
@@ -85,7 +85,7 @@ export const LIBRARY_COPY = {
   retry: "重試",
   openGameDir: "開啟遊戲目錄",
   blockedTitle: "無法開啟此遊戲目錄",
-  changeGameDir: "變更遊戲目錄",
+  changeGameDir: "更換遊戲目錄",
 
   gridLabel: "實例",
   loadingLabel: "正在讀取實例清單",

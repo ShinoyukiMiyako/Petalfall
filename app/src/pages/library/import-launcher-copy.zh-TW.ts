@@ -11,7 +11,7 @@ export const IMPORT_LAUNCHER_COPY = {
   title: "從其他啟動器匯入",
 
   pickFolder: "選擇資料夾…",
-  pickFailed: "無法開啟資料夾選擇視窗",
+  pickFailed: "無法開啟選擇資料夾的對話方塊",
   readingFolder: (path: string) => `正在讀取 ${path}…`,
   folderEmpty: "此資料夾中沒有實例",
   scanningLabel: "正在尋找其他啟動器的實例",

@@ -29,7 +29,7 @@ export const UPGRADE_COPY = {
   backup: (count, bytes) => (count === 0 ? "此實例尚無存檔，將直接就地升級。" : `將先備份 ${count} 個存檔（約 ${formatBytes(bytes)}），再就地升級。`),
   backupPending: "將先備份每個存檔，再就地升級。",
   extras: "資源包、光影與資料包不會隨升級更新。",
-  modpack: "升級後將無法再以整合包更新。",
+  modpack: "升級後將無法再透過整合包更新。",
 
   modsLabel: "模組",
   checking: "正在檢查模組的可用版本…",
@@ -47,7 +47,7 @@ export const UPGRADE_COPY = {
   groupTitle: (label, count) => `${label} · ${count}`,
   groupHint: {
     keep: "已安裝的版本適用於目標版本。",
-    unadapted: "尚無適用於目標版本的版本。",
+    unadapted: "尚無適用於目標版本的檔案。",
     unidentified: "來源不明，無法查詢目標版本。",
   },
   unverified: "未確認",
