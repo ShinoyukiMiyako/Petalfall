@@ -49,6 +49,7 @@ pub mod error;
 pub mod event;
 pub mod export;
 pub mod facade;
+mod failure;
 pub mod folders;
 pub mod foreign;
 mod game_lang;
@@ -145,12 +146,14 @@ pub use export::{
     ModpackExportTarget, discard_export_leftovers,
 };
 pub use facade::Petalfall;
+pub use failure::FailureReason;
 pub use folders::{GameDirectoryEntry, GameDirectoryInspection};
 pub use foreign::{
-    ForeignBroken, ForeignImportOutcome, ForeignImportPreview, ForeignInstance, ForeignInstanceRef,
-    ForeignLaunchSettings, ForeignLauncher, ForeignSource, IgnoredSetting, LauncherSettingsBroken,
-    LauncherSettingsEntry, LauncherSettingsPreview, MappedSettings, PreparedForeignImport,
-    SettingField, SettingsSource,
+    ExpectedType, ForeignBroken, ForeignImportOutcome, ForeignImportPreview, ForeignInstance,
+    ForeignInstanceRef, ForeignInvalidReason, ForeignLaunchSettings, ForeignLauncher,
+    ForeignSource, ForeignUnsupportedReason, IgnoredReason, IgnoredSetting, JsonFault, JsonProblem,
+    LauncherSettingsBroken, LauncherSettingsEntry, LauncherSettingsPreview, MappedSettings,
+    PreparedForeignImport, SettingField, SettingsSource, UnsupportedComponent,
 };
 pub use history::{History, HistoryEvent, HistoryStore, RollbackCheck};
 pub use install::{InstallOutcome, LoaderChoice};

@@ -6,7 +6,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use petalfall_base::brand::APP_NAME;
 use petalfall_instance::{IsolationOverride, Resolution, VersionSettings, VersionSettingsStore};
 use petalfall_modpack::{PackLoader, PackLoaderKind};
 use serde_json::json;
@@ -48,10 +47,10 @@ fn tree(root: &Path) -> BTreeMap<String, Option<Vec<u8>>> {
     out
 }
 
-fn ignored(key: &str, reason: &str) -> IgnoredSetting {
+fn ignored(key: &str, reason: IgnoredReason) -> IgnoredSetting {
     IgnoredSetting {
         key: key.to_owned(),
-        reason: reason.to_owned(),
+        reason,
     }
 }
 
@@ -174,7 +173,7 @@ async fn prism_instances_go_from_the_picked_data_folder_to_new_instances() {
             memory_mb: Some(4096),
             jvm_args: Some("-Xss4M".into()),
             description: Some("周末一起玩".into()),
-            ignored: vec![ignored("MinMemAlloc", &format!("{APP_NAME}只设置最大内存"))],
+            ignored: vec![ignored("MinMemAlloc", IgnoredReason::MaxMemoryOnly)],
             ..Default::default()
         }
     );
@@ -430,10 +429,7 @@ async fn launcher_settings_in_the_game_directory_are_previewed_and_written() {
         memory_mb: Some(3072),
         jvm_args: Some("-Xss4M".into()),
         isolation: Some(IsolationOverride::Enabled),
-        ignored: vec![ignored(
-            "VersionAdvanceGame",
-            &format!("{APP_NAME}没有对应的设置项"),
-        )],
+        ignored: vec![ignored("VersionAdvanceGame", IgnoredReason::NoCounterpart)],
         ..Default::default()
     };
     assert_eq!(
@@ -482,7 +478,10 @@ async fn launcher_settings_in_the_game_directory_are_previewed_and_written() {
     assert_eq!(broken.id, "读不出");
     assert_eq!(broken.path, unreadable);
     assert!(
-        broken.reason.contains("VersionRamType 的值不是整数"),
+        broken
+            .reason
+            .to_string()
+            .contains("VersionRamType 的值不是整数"),
         "{}",
         broken.reason
     );

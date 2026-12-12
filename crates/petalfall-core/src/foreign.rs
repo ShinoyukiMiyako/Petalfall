@@ -9,13 +9,13 @@ mod import;
 mod modrinth_app;
 mod pcl;
 mod prism;
+mod reason;
 mod settings_migrate;
 
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use petalfall_base::brand::APP_NAME;
 use petalfall_instance::settings::{
     MEMORY_MIN_MB, MEMORY_STEP_MB, RESOLUTION_HEIGHT, RESOLUTION_WIDTH,
 };
@@ -26,8 +26,13 @@ use serde_json::error::Category;
 
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
+use crate::failure::FailureReason;
 
 pub use import::{ForeignImportOutcome, PreparedForeignImport};
+pub use reason::{
+    ExpectedType, ForeignInvalidReason, ForeignUnsupportedReason, IgnoredReason, JsonFault,
+    JsonProblem, UnsupportedComponent,
+};
 pub use settings_migrate::{
     LauncherSettingsBroken, LauncherSettingsEntry, LauncherSettingsPreview, SettingsSource,
 };
@@ -86,8 +91,7 @@ pub struct IgnoredSetting {
     /// 来源里的键名，如 `MinMemAlloc`、`VersionAdvanceGame`、`extra_launch_args`。映射时才丢下的项来源键名已不可知，
     /// 用落樱这边的字段名（[`SettingField`] 的 serde 名）。
     pub key: String,
-    /// 不迁移的原因（书面中文，给人看）。
-    pub reason: String,
+    pub reason: IgnoredReason,
 }
 
 /// 来源实例里单独设置的启动参数。`None` 表示来源没有单独设置这一项（跟随来源的全局设置），不迁移。
@@ -124,17 +128,15 @@ pub struct ForeignInstance {
     /// 加载器；原版为 `None`。版本不带 MC 前缀。
     pub loader: Option<PackLoader>,
     pub settings: ForeignLaunchSettings,
-    /// 来源里有、落樱不导入的组件（如 OptiFine 的 jar 修改、LiteLoader、patches 里的自定义组件），给人看的名字。
-    /// 不为空时仍可导入。
-    pub unsupported: Vec<String>,
+    /// 来源里有、落樱不导入的组件（如 OptiFine 的 jar 修改、LiteLoader、patches 里的自定义组件）。不为空时仍可导入。
+    pub unsupported: Vec<UnsupportedComponent>,
 }
 
 /// 来源里一个读不出的实例（或整个来源读不出时的根目录）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForeignBroken {
     pub dir: PathBuf,
-    /// 原因，取错误的完整原因链（`petalfall_base::error_with_causes`）。
-    pub reason: String,
+    pub reason: FailureReason,
 }
 
 /// 一个来源启动器的扫描结果。
@@ -242,10 +244,7 @@ pub fn map_settings(foreign: &ForeignLaunchSettings) -> MappedSettings {
 
     let memory_mb = match foreign.max_memory_mb {
         Some(0) => {
-            ignored.push(dropped(
-                SettingField::MemoryMb,
-                "最大内存为 0 MB".to_owned(),
-            ));
+            ignored.push(dropped(SettingField::MemoryMb, IgnoredReason::ZeroMemory));
             None
         }
         Some(mb) => Some(round_memory(mb)),
@@ -256,14 +255,14 @@ pub fn map_settings(foreign: &ForeignLaunchSettings) -> MappedSettings {
         Some(path) if !path.is_absolute() => {
             ignored.push(dropped(
                 SettingField::Java,
-                format!("Java 路径不是绝对路径：{}", path.display()),
+                IgnoredReason::JavaNotAbsolute { path: path.clone() },
             ));
             None
         }
         Some(path) if !path.is_file() => {
             ignored.push(dropped(
                 SettingField::Java,
-                format!("未找到 {}", path.display()),
+                IgnoredReason::JavaNotFound { path: path.clone() },
             ));
             None
         }
@@ -288,7 +287,7 @@ pub fn map_settings(foreign: &ForeignLaunchSettings) -> MappedSettings {
         Some((width, height)) => {
             ignored.push(dropped(
                 SettingField::Resolution,
-                format!("窗口大小 {width} × {height} 超出{APP_NAME}允许的范围"),
+                IgnoredReason::WindowOutOfRange { width, height },
             ));
             None
         }
@@ -332,7 +331,7 @@ fn in_range(value: u32, (min, max): (u32, u32)) -> bool {
     (min..=max).contains(&value)
 }
 
-fn dropped(field: SettingField, reason: String) -> IgnoredSetting {
+fn dropped(field: SettingField, reason: IgnoredReason) -> IgnoredSetting {
     IgnoredSetting {
         key: field.key().to_owned(),
         reason,
@@ -461,16 +460,14 @@ fn newer_settings(
 
 /// 来源 JSON 读不懂时的原因：只说出错的种类与位置。serde_json 的报文会带上读到的取值（类型不对时整段引出），
 /// 可能是文件里的路径或别的私人内容，原因会显示在界面上、写进日志。
-fn json_reason(err: &serde_json::Error) -> String {
-    match err.classify() {
-        Category::Data => format!("第 {} 行第 {} 列的取值无效", err.line(), err.column()),
-        Category::Syntax | Category::Eof | Category::Io => {
-            format!(
-                "JSON 格式无效（第 {} 行第 {} 列）",
-                err.line(),
-                err.column()
-            )
-        }
+fn json_problem(err: &serde_json::Error) -> JsonProblem {
+    JsonProblem {
+        fault: match err.classify() {
+            Category::Data => JsonFault::Value,
+            Category::Syntax | Category::Eof | Category::Io => JsonFault::Syntax,
+        },
+        line: err.line(),
+        column: err.column(),
     }
 }
 
@@ -583,7 +580,7 @@ fn scan_folder(path: &Path) -> Result<ForeignSource> {
     let Some(shape) = shape else {
         return Err(CoreError::ForeignInstanceUnsupported {
             dir: path.to_owned(),
-            reason: "未识别出其他启动器的实例".to_owned(),
+            reason: ForeignUnsupportedReason::Unrecognized,
         });
     };
     Ok(match shape {
@@ -626,7 +623,7 @@ fn broken_source(launcher: ForeignLauncher, root: PathBuf, err: &CoreError) -> F
         instances: Vec::new(),
         broken: vec![ForeignBroken {
             dir: root,
-            reason: petalfall_base::error_with_causes(err),
+            reason: FailureReason::from(err),
         }],
     }
 }
@@ -647,7 +644,7 @@ fn read_instance(source: &ForeignInstanceRef) -> Result<ForeignInstance> {
             dir,
         } => Err(CoreError::ForeignInstanceUnsupported {
             dir: dir.clone(),
-            reason: "Modrinth App 的实例须按设置目录与实例文件夹名读取".to_owned(),
+            reason: ForeignUnsupportedReason::ModrinthByFolder,
         }),
         ForeignInstanceRef::ModrinthApp { data_dir, profile } => {
             modrinth_app::read_instance(data_dir, profile)
@@ -704,7 +701,7 @@ impl Petalfall {
         if !path.is_absolute() {
             return Err(CoreError::ForeignInstanceUnsupported {
                 dir: path.to_owned(),
-                reason: "路径不是绝对路径".to_owned(),
+                reason: ForeignUnsupportedReason::NotAbsolute,
             });
         }
         let path = path.to_owned();
@@ -730,10 +727,10 @@ mod tests {
 
     use super::*;
 
-    fn ignored(key: &str, reason: &str) -> IgnoredSetting {
+    fn ignored(key: &str, reason: IgnoredReason) -> IgnoredSetting {
         IgnoredSetting {
             key: key.to_owned(),
-            reason: reason.to_owned(),
+            reason,
         }
     }
 
@@ -765,8 +762,9 @@ mod tests {
         assert_eq!(mapped.memory_mb, None);
         assert_eq!(
             mapped.ignored,
-            vec![ignored("memory_mb", "最大内存为 0 MB")]
+            vec![ignored("memory_mb", IgnoredReason::ZeroMemory)]
         );
+        assert_eq!(mapped.ignored[0].reason.to_string(), "最大内存为 0 MB");
     }
 
     #[test]
@@ -789,7 +787,16 @@ mod tests {
         assert_eq!(mapped.java, None);
         assert_eq!(
             mapped.ignored,
-            vec![ignored("java", &format!("未找到 {}", missing.display()))]
+            vec![ignored(
+                "java",
+                IgnoredReason::JavaNotFound {
+                    path: missing.clone()
+                }
+            )]
+        );
+        assert_eq!(
+            mapped.ignored[0].reason.to_string(),
+            format!("未找到 {}", missing.display())
         );
 
         // 目录不是可执行文件。
@@ -809,8 +816,14 @@ mod tests {
             mapped.ignored,
             vec![ignored(
                 "java",
-                &format!("Java 路径不是绝对路径：{}", relative.display())
+                IgnoredReason::JavaNotAbsolute {
+                    path: relative.clone()
+                }
             )]
+        );
+        assert_eq!(
+            mapped.ignored[0].reason.to_string(),
+            format!("Java 路径不是绝对路径：{}", relative.display())
         );
     }
 
@@ -858,8 +871,12 @@ mod tests {
                 mapped.ignored,
                 vec![ignored(
                     "resolution",
-                    &format!("窗口大小 {width} × {height} 超出落樱允许的范围")
+                    IgnoredReason::WindowOutOfRange { width, height }
                 )]
+            );
+            assert_eq!(
+                mapped.ignored[0].reason.to_string(),
+                format!("窗口大小 {width} × {height} 超出落樱允许的范围")
             );
         }
 
@@ -913,14 +930,14 @@ mod tests {
     fn source_ignored_settings_come_first_and_are_kept() {
         let mapped = map_settings(&ForeignLaunchSettings {
             max_memory_mb: Some(0),
-            ignored: vec![ignored("MinMemAlloc", "落樱只设置最大内存")],
+            ignored: vec![ignored("MinMemAlloc", IgnoredReason::MaxMemoryOnly)],
             ..Default::default()
         });
         assert_eq!(
             mapped.ignored,
             vec![
-                ignored("MinMemAlloc", "落樱只设置最大内存"),
-                ignored("memory_mb", "最大内存为 0 MB"),
+                ignored("MinMemAlloc", IgnoredReason::MaxMemoryOnly),
+                ignored("memory_mb", IgnoredReason::ZeroMemory),
             ]
         );
     }
@@ -1065,7 +1082,7 @@ mod tests {
             memory_mb: Some(4096),
             jvm_args: Some("-Xss4M".into()),
             fullscreen: Some(true),
-            ignored: vec![ignored("MinMemAlloc", "落樱只设置最大内存")],
+            ignored: vec![ignored("MinMemAlloc", IgnoredReason::MaxMemoryOnly)],
             ..Default::default()
         };
         assert!(!mapped.is_empty());
@@ -1074,7 +1091,7 @@ mod tests {
             rest,
             MappedSettings {
                 jvm_args: Some("-Xss4M".into()),
-                ignored: vec![ignored("MinMemAlloc", "落樱只设置最大内存")],
+                ignored: vec![ignored("MinMemAlloc", IgnoredReason::MaxMemoryOnly)],
                 ..Default::default()
             }
         );
@@ -1235,7 +1252,7 @@ mod tests {
         let err = scan_folder(temp.path()).unwrap_err();
         assert!(
             matches!(&err, CoreError::ForeignInstanceUnsupported { dir, reason }
-                if dir == temp.path() && reason == "未识别出其他启动器的实例"),
+                if dir == temp.path() && *reason == ForeignUnsupportedReason::Unrecognized),
             "{err:?}"
         );
         assert_eq!(

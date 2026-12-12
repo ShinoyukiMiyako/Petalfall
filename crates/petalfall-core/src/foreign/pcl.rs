@@ -9,11 +9,9 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use petalfall_base::brand::APP_NAME;
-
 use crate::error::{CoreError, Result};
 
-use super::{ForeignLaunchSettings, IgnoredSetting};
+use super::{ForeignInvalidReason, ForeignLaunchSettings, IgnoredReason, IgnoredSetting};
 
 /// `VersionRamCustom` 没写进文件时来源用的默认刻度（3 GB）。
 const RAM_CUSTOM_DEFAULT: i64 = 15;
@@ -38,8 +36,8 @@ pub(super) fn read_version_settings(
         .map_err(io_error)?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(io_error)?;
-    let text = String::from_utf8(bytes)
-        .map_err(|_| invalid(&path, "文件不是 UTF-8 编码的文本".to_owned()))?;
+    let text =
+        String::from_utf8(bytes).map_err(|_| invalid(&path, ForeignInvalidReason::NotUtf8))?;
     let settings = Setup::parse(&path, &text).settings()?;
     Ok(Some((settings, modified)))
 }
@@ -72,7 +70,7 @@ impl<'a> Setup<'a> {
             if self.text(key).is_some() {
                 ignored.push(IgnoredSetting {
                     key: key.to_owned(),
-                    reason: format!("{APP_NAME}没有对应的设置项"),
+                    reason: IgnoredReason::NoCounterpart,
                 });
             }
         }
@@ -91,12 +89,16 @@ impl<'a> Setup<'a> {
         if self.integer("VersionRamType")? != Some(1) {
             return Ok(None);
         }
-        let tick = self
-            .integer("VersionRamCustom")?
-            .unwrap_or(RAM_CUSTOM_DEFAULT);
-        ram_tick_to_mb(tick)
-            .map(Some)
-            .ok_or_else(|| invalid(self.path, "VersionRamCustom 的值超出范围".to_owned()))
+        const TICK: &str = "VersionRamCustom";
+        let tick = self.integer(TICK)?.unwrap_or(RAM_CUSTOM_DEFAULT);
+        ram_tick_to_mb(tick).map(Some).ok_or_else(|| {
+            invalid(
+                self.path,
+                ForeignInvalidReason::OutOfRange {
+                    key: TICK.to_owned(),
+                },
+            )
+        })
     }
 
     /// 先看 `VersionArgumentIndieV2`；来源首次用到这个版本时才把它写进文件，没有时看旧键：1 开启、2 关闭，
@@ -122,7 +124,7 @@ impl<'a> Setup<'a> {
             Some(3) => {
                 ignored.push(IgnoredSetting {
                     key: V2.to_owned(),
-                    reason: format!("PCL 将此项保存在其他文件中，{APP_NAME}无法读取"),
+                    reason: IgnoredReason::PclJavaElsewhere,
                 });
                 return Ok(None);
             }
@@ -135,14 +137,28 @@ impl<'a> Setup<'a> {
         if !select.starts_with('{') {
             return Ok(None);
         }
-        let entry: serde_json::Value = serde_json::from_str(select)
-            .map_err(|err| invalid(self.path, format!("{LEGACY} 不是有效的 JSON：{err}")))?;
+        let entry: serde_json::Value = serde_json::from_str(select).map_err(|err| {
+            invalid(
+                self.path,
+                ForeignInvalidReason::ValueNotJson {
+                    key: LEGACY.to_owned(),
+                    error: err.to_string(),
+                },
+            )
+        })?;
         let folder = entry
             .get("Path")
             .and_then(serde_json::Value::as_str)
             .map(str::trim)
             .filter(|folder| !folder.is_empty())
-            .ok_or_else(|| invalid(self.path, format!("{LEGACY} 中没有 Java 路径")))?;
+            .ok_or_else(|| {
+                invalid(
+                    self.path,
+                    ForeignInvalidReason::NoJavaPath {
+                        key: LEGACY.to_owned(),
+                    },
+                )
+            })?;
         Ok(Some(java_executable(PathBuf::from(folder))))
     }
 
@@ -159,10 +175,14 @@ impl<'a> Setup<'a> {
         self.entries
             .get(key)
             .map(|value| {
-                value
-                    .trim()
-                    .parse()
-                    .map_err(|_| invalid(self.path, format!("{key} 的值不是整数")))
+                value.trim().parse().map_err(|_| {
+                    invalid(
+                        self.path,
+                        ForeignInvalidReason::NotInteger {
+                            key: key.to_owned(),
+                        },
+                    )
+                })
             })
             .transpose()
     }
@@ -178,7 +198,12 @@ impl<'a> Setup<'a> {
                 } else if value.eq_ignore_ascii_case("false") {
                     Ok(false)
                 } else {
-                    Err(invalid(self.path, format!("{key} 的值不是 True 或 False")))
+                    Err(invalid(
+                        self.path,
+                        ForeignInvalidReason::NotTrueFalse {
+                            key: key.to_owned(),
+                        },
+                    ))
                 }
             })
             .transpose()
@@ -215,7 +240,7 @@ fn java_executable(folder: PathBuf) -> PathBuf {
     folder.join("javaw.exe")
 }
 
-fn invalid(path: &Path, reason: String) -> CoreError {
+fn invalid(path: &Path, reason: ForeignInvalidReason) -> CoreError {
     CoreError::ForeignInstanceInvalid {
         path: path.to_owned(),
         reason,
@@ -245,10 +270,10 @@ mod tests {
             .0
     }
 
-    fn ignored(key: &str, reason: &str) -> IgnoredSetting {
+    fn ignored(key: &str, reason: IgnoredReason) -> IgnoredSetting {
         IgnoredSetting {
             key: key.to_owned(),
-            reason: reason.to_owned(),
+            reason,
         }
     }
 
@@ -256,7 +281,7 @@ mod tests {
         match result {
             Err(CoreError::ForeignInstanceInvalid { path, reason }) => {
                 assert!(path.ends_with("PCL/Setup.ini"), "{}", path.display());
-                reason
+                reason.to_string()
             }
             other => panic!("期望 ForeignInstanceInvalid，得到 {other:?}"),
         }
@@ -420,7 +445,7 @@ mod tests {
             settings.ignored,
             vec![ignored(
                 "VersionArgumentJavaV2",
-                "PCL 将此项保存在其他文件中，落樱无法读取"
+                IgnoredReason::PclJavaElsewhere
             )]
         );
 
@@ -467,8 +492,8 @@ mod tests {
         assert_eq!(
             settings.ignored,
             vec![
-                ignored("VersionAdvanceGame", "落樱没有对应的设置项"),
-                ignored("VersionAdvanceRun", "落樱没有对应的设置项"),
+                ignored("VersionAdvanceGame", IgnoredReason::NoCounterpart),
+                ignored("VersionAdvanceRun", IgnoredReason::NoCounterpart),
             ]
         );
 

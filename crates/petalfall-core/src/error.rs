@@ -350,10 +350,16 @@ pub enum CoreError {
     /// 其他启动器的实例或数据读不懂（instance.cfg、mmc-pack.json、minecraftinstance.json、Modrinth App 的库、
     /// PCL 的 Setup.ini、HMCL 的版本设置）。`reason` 只说出了什么错，不照抄文件内容。
     #[error("无法解析 {path}：{reason}")]
-    ForeignInstanceInvalid { path: PathBuf, reason: String },
+    ForeignInstanceInvalid {
+        path: PathBuf,
+        reason: crate::foreign::ForeignInvalidReason,
+    },
     /// 读得懂但导入不了：加载器不支持、缺游戏版本、实例尚未安装完成、文件夹里认不出实例、与新实例的版本文件同名等。
     #[error("无法导入 {dir}：{reason}")]
-    ForeignInstanceUnsupported { dir: PathBuf, reason: String },
+    ForeignInstanceUnsupported {
+        dir: PathBuf,
+        reason: crate::foreign::ForeignUnsupportedReason,
+    },
     /// 整合包就地更新。
     #[error(transparent)]
     PackSync(#[from] crate::pack_sync::SyncError),

@@ -30,7 +30,8 @@ const UNREADABLE_PATH = "D:\\Games\\.minecraft\\versions\\RLCraft\\PCL\\Setup.in
 
 let launcher: LauncherApi;
 
-function none(): MappedSettingsDto {
+/** 没有不迁移的项，所以既能当后端给的，也能当交给组件的。 */
+function none(): MappedSettingsDto<never> {
   return { memory_mb: null, java: null, jvm_args: null, resolution: null, fullscreen: null, isolation: null, description: null, ignored: [] };
 }
 
@@ -43,7 +44,7 @@ const FILES: readonly MockLauncherSettingsFile[] = [
     kind: "readable",
     id: "1.21.1",
     source: "pcl",
-    mapped: { ...none(), memory_mb: 4096, jvm_args: "-XX:+UseG1GC", isolation: "disabled", ignored: [{ key: "VersionAdvanceGame", reason: `${APP_NAME}没有对应的设置项` }] },
+    mapped: { ...none(), memory_mb: 4096, jvm_args: "-XX:+UseG1GC", isolation: "disabled", ignored: [{ key: "VersionAdvanceGame", reason: { kind: "no_counterpart" } }] },
   },
   {
     kind: "readable",
@@ -51,8 +52,8 @@ const FILES: readonly MockLauncherSettingsFile[] = [
     source: "hmcl",
     mapped: { ...none(), memory_mb: 4096, java: "C:\\Program Files\\Java\\jdk-21\\bin\\javaw.exe", resolution: { width: 1600, height: 900 } },
   },
-  { kind: "readable", id: "1.21", source: "pcl", mapped: { ...none(), ignored: [{ key: "VersionArgumentJavaV2", reason: `PCL 将此项保存在其他文件中，${APP_NAME}无法读取` }] } },
-  { kind: "unreadable", id: "RLCraft", path: UNREADABLE_PATH, reason: "文件不是有效的 UTF-8" },
+  { kind: "readable", id: "1.21", source: "pcl", mapped: { ...none(), ignored: [{ key: "VersionArgumentJavaV2", reason: { kind: "pcl_java_elsewhere" } }] } },
+  { kind: "unreadable", id: "RLCraft", path: UNREADABLE_PATH, reason: { kind: "not_utf8" } },
 ];
 
 function Probe() {
@@ -169,7 +170,7 @@ describe("读取 PCL、HMCL 版本设置 · 列表", () => {
     const broken = row("RLCraft");
     expect(textOf(broken)).toContain("无法读取");
     expect(textOf(broken)).toContain(UNREADABLE_PATH);
-    expect(textOf(broken)).toContain(`无法解析 ${UNREADABLE_PATH}：文件不是有效的 UTF-8`);
+    expect(textOf(broken)).toContain(`无法解析 ${UNREADABLE_PATH}：文件不是 UTF-8 编码的文本`);
 
     expect(button(SUBMIT, dialog()).getAttribute("aria-disabled")).toBeNull();
   });
@@ -237,7 +238,7 @@ describe("读取 PCL、HMCL 版本设置 · 写入", () => {
     // 预览之后设置文件被改坏：写入时后端按盘面重算，读不出即报错
     const path = "D:\\Games\\.minecraft\\versions\\1.21.1\\PCL\\Setup.ini";
     ipc.overrides.set("apply_launcher_settings", () => {
-      throw new IpcError(FOREIGN_INSTANCE_INVALID, `无法解析 ${path}：文件不是有效的 UTF-8`, { path, reason: "文件不是有效的 UTF-8" });
+      throw new IpcError(FOREIGN_INSTANCE_INVALID, `无法解析 ${path}：文件不是有效的 UTF-8`, { path, reason: { kind: "not_utf8" } });
     });
     await mount();
     await open();

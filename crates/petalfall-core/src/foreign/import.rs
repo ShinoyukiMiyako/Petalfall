@@ -35,8 +35,8 @@ use crate::pack_landing::fold_case;
 use crate::template::TemplateOutcome;
 
 use super::{
-    ForeignImportPreview, ForeignInstance, ForeignInstanceRef, ForeignLauncher, IgnoredSetting,
-    MappedSettings, apply_mapped, map_settings,
+    ForeignImportPreview, ForeignInstance, ForeignInstanceRef, ForeignLauncher,
+    ForeignUnsupportedReason, IgnoredSetting, MappedSettings, apply_mapped, map_settings,
 };
 
 /// 来源游戏文件夹里不复制的顶层项（按 [`fold_case`] 比）：日志与崩溃报告是来源的运行记录；元数据目录里的设置
@@ -451,9 +451,7 @@ fn plan_copy(game_dir: &Path, skip: &[String], version_files: &[String]) -> Resu
         if version_files.contains(&key) {
             return Err(CoreError::ForeignInstanceUnsupported {
                 dir: game_dir.to_path_buf(),
-                reason: format!(
-                    "实例文件夹中的 {shown} 与新实例的版本文件同名。请使用其他实例名称"
-                ),
+                reason: ForeignUnsupportedReason::VersionFileName { name: shown },
             });
         }
         let path = item.path();
@@ -554,7 +552,7 @@ mod tests {
     use wiremock::MockServer;
 
     use super::*;
-    use crate::foreign::ForeignLaunchSettings;
+    use crate::foreign::{ForeignLaunchSettings, IgnoredReason, UnsupportedComponent};
     use crate::modpack::DiscardedImport;
     use crate::modpack::tests::{mount_fabric, mount_vanilla, petalfall};
 
@@ -569,10 +567,10 @@ mod tests {
         (0..len).map(|_| fastrand::u8(..)).collect()
     }
 
-    fn ignored(key: &str, reason: &str) -> IgnoredSetting {
+    fn ignored(key: &str, reason: IgnoredReason) -> IgnoredSetting {
         IgnoredSetting {
             key: key.to_owned(),
-            reason: reason.to_owned(),
+            reason,
         }
     }
 
@@ -708,9 +706,11 @@ mod tests {
             resolution: Some((854, 480)),
             fullscreen: Some(true),
             description: Some("樱花生存".into()),
-            ignored: vec![ignored("MinMemAlloc", "落樱只设置最大内存")],
+            ignored: vec![ignored("MinMemAlloc", IgnoredReason::MaxMemoryOnly)],
         };
-        instance.unsupported = vec!["OptiFine".into()];
+        instance.unsupported = vec![UnsupportedComponent::Component {
+            name: "OptiFine".into(),
+        }];
 
         let prepared = petalfall
             .prepare_foreign_import_from(instance, &format!("  {NAME} "), None)
@@ -740,7 +740,7 @@ mod tests {
                 copied_files: files,
                 copied_bytes: bytes,
                 skipped_links: Vec::new(),
-                ignored: vec![ignored("MinMemAlloc", "落樱只设置最大内存")],
+                ignored: vec![ignored("MinMemAlloc", IgnoredReason::MaxMemoryOnly)],
                 missing_assets: 0,
             }
         );

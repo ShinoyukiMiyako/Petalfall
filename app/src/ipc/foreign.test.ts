@@ -70,13 +70,13 @@ describe("从其他启动器导入的 mock", () => {
       ["prism", PRISM_ROOT, ["樱花小镇", "机械动力"], 1],
       ["modrinth_app", "C:\\Users\\player\\AppData\\Roaming\\ModrinthApp", ["科技生存"], 0],
     ]);
-    expect(sources[0].instances[1]).toMatchObject({ minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, unsupported: ["OptiFine"] });
+    expect(sources[0].instances[1]).toMatchObject({ minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, unsupported: [{ kind: "component", name: "OptiFine" }] });
     expect(sources[1].instances[0]).toMatchObject({ source: MODRINTH, loader: { kind: "neoforge" } });
   });
 
   it("选文件夹：以 \\empty 结尾的认不出；别的文件夹是一个实例，预览按同一引用读得到；路径须为绝对路径", async () => {
     const empty = await scanForeignFolder("D:\\Games\\empty").catch((e: unknown) => e);
-    expect(empty).toMatchObject({ code: FOREIGN_INSTANCE_UNSUPPORTED, detail: { dir: "D:\\Games\\empty", reason: "未识别出其他启动器的实例" } });
+    expect(empty).toMatchObject({ code: FOREIGN_INSTANCE_UNSUPPORTED, detail: { dir: "D:\\Games\\empty", reason: { kind: "unrecognized" } } });
     const source = await scanForeignFolder("  E:\\CurseForge\\Instances\\空岛  ");
     expect(source).toMatchObject({ launcher: "curseforge", root: "E:\\CurseForge\\Instances\\空岛", broken: [] });
     expect(source.instances).toHaveLength(1);
@@ -115,7 +115,7 @@ describe("从其他启动器导入的 mock", () => {
       copied_files: 1_284,
       copied_bytes: 412 * 1_048_576,
       skipped_links: ["resourcepacks/共享资源包"],
-      ignored: [{ key: "MinMemAlloc", reason: "只设置最大内存" }],
+      ignored: [{ key: "MinMemAlloc", reason: { kind: "max_memory_only" } }],
     });
     const phases = events.filter((e) => e.kind === "phase");
     expect(phases[0]).toMatchObject({ task_id: "t-1", plan: ["foreign_read", "metadata", "libraries", "assets", "natives", "loader_profile", "loader_libraries", "foreign_copy", "template"], index: 0 });
@@ -173,8 +173,8 @@ describe("其他启动器版本设置的 mock", () => {
     hold.release();
 
     const path = `${mockGameDir()}\\versions\\1.21.1\\PCL\\Setup.ini`;
-    seedMockLauncherSettings([{ kind: "unreadable", id: "1.21.1", path, reason: "不是有效的 UTF-8 文本" }]);
-    expect((await previewLauncherSettings()).broken).toEqual([{ id: "1.21.1", path, reason: `无法解析 ${path}：不是有效的 UTF-8 文本` }]);
+    seedMockLauncherSettings([{ kind: "unreadable", id: "1.21.1", path, reason: { kind: "not_utf8" } }]);
+    expect((await previewLauncherSettings()).broken).toEqual([{ id: "1.21.1", path, reason: { kind: "foreign_invalid", path, reason: { kind: "not_utf8" } } }]);
     expect(await applyLauncherSettings(mockGameDir(), ["1.21.1"]).catch((e: unknown) => e)).toMatchObject({ code: FOREIGN_INSTANCE_INVALID, detail: { path } });
     seedMockLauncherSettings([]);
     expect(await previewLauncherSettings()).toEqual({ game_dir: mockGameDir(), entries: [], broken: [] });

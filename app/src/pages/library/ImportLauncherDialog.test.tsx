@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { FOREIGN_ACTION_ERROR, INSTANCE_NAME_ERROR } from "../../copy/flows";
 import type { GameDirectoryDto } from "../../ipc/config";
+import { APP_NAME } from "../../lib/app-info";
 import { OverlayRoot } from "../../shell/overlay";
 import { pickFolder } from "../../shell/platform";
 import { ShellProvider } from "../../shell/shell";
@@ -173,7 +174,7 @@ describe("从其他启动器导入：选实例", () => {
     expect(forge?.textContent).toBe(`机械动力1.20.1 · Forge${IMPORT_LAUNCHER_COPY.partialTag}`);
     expect(instanceRow("科技生存").textContent).toBe("科技生存1.21.1 · NeoForge");
     const broken = live("li").find((li) => li.textContent !== null && li.textContent.startsWith("旧版整合包"));
-    expect(broken?.textContent).toBe(`旧版整合包无法读取：无法解析 ${PRISM_ROOT}\\instances\\旧版整合包\\mmc-pack.json：不支持的 formatVersion 2`);
+    expect(broken?.textContent).toBe(`旧版整合包无法读取：无法解析 ${PRISM_ROOT}\\instances\\旧版整合包\\mmc-pack.json：只支持格式版本 1`);
   });
 
   it("默认位置一个实例也没有时给出空状态，指向选择文件夹", async () => {
@@ -242,7 +243,7 @@ describe("从其他启动器导入：选实例", () => {
             launcher: "modrinth_app",
             root: folderPath,
             instances: [],
-            broken: [{ dir: `${folderPath}\\profiles\\新建整合包`, reason: "尚未安装完成" }],
+            broken: [{ dir: `${folderPath}\\profiles\\新建整合包`, reason: { kind: "other", text: "尚未安装完成" } }],
           },
     );
 
@@ -303,7 +304,7 @@ describe("从其他启动器导入：确认", () => {
       ["介绍", "和朋友一起建的小镇"],
     ]);
     expect(text()).toContain(IMPORT_LAUNCHER_COPY.ignored);
-    expect(text()).toContain("MinMemAlloc：只设置最大内存");
+    expect(text()).toContain(`MinMemAlloc：${APP_NAME}只设置最大内存`);
     expect(text()).not.toContain(IMPORT_LAUNCHER_COPY.unsupported);
     expect(text()).toContain(IMPORT_LAUNCHER_COPY.keepSource);
   });
@@ -389,7 +390,7 @@ describe("从其他启动器导入：确认", () => {
             files: 1_284,
             bytes: 412 * 1_048_576,
             links: [],
-            mapped: { ...noMapping, memory_mb: 4096, ignored: [{ key: "JavaPath", reason: "未找到 D:\\jdk\\bin\\javaw.exe" }] },
+            mapped: { ...noMapping, memory_mb: 4096, ignored: [{ key: "JavaPath", reason: { kind: "java_not_found", path: "D:\\jdk\\bin\\javaw.exe" } }] },
           },
     );
 

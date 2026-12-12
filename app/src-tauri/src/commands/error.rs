@@ -2084,27 +2084,29 @@ mod tests {
 
     #[test]
     fn foreign_launcher_errors_map_to_codes_with_parameters() {
+        use petalfall_core::{ForeignInvalidReason, ForeignUnsupportedReason};
+
         let invalid: CommandError = CoreError::ForeignInstanceInvalid {
             path: PathBuf::from("D:/Prism/instances/生存/mmc-pack.json"),
-            reason: "formatVersion 不是 1".into(),
+            reason: ForeignInvalidReason::PackFormat,
         }
         .into();
         assert_eq!(invalid.code, code::FOREIGN_INSTANCE_INVALID);
         assert_eq!(
             invalid.message,
-            "无法解析 D:/Prism/instances/生存/mmc-pack.json：formatVersion 不是 1"
+            "无法解析 D:/Prism/instances/生存/mmc-pack.json：只支持格式版本 1"
         );
         assert_eq!(
             invalid.detail,
             Some(json!({
                 "path": "D:/Prism/instances/生存/mmc-pack.json",
-                "reason": "formatVersion 不是 1"
+                "reason": { "kind": "pack_format" }
             }))
         );
 
         let unsupported: CommandError = CoreError::ForeignInstanceUnsupported {
             dir: PathBuf::from("D:/下载"),
-            reason: "未识别出其他启动器的实例".into(),
+            reason: ForeignUnsupportedReason::Unrecognized,
         }
         .into();
         assert_eq!(unsupported.code, code::FOREIGN_INSTANCE_UNSUPPORTED);
@@ -2114,7 +2116,7 @@ mod tests {
         );
         assert_eq!(
             unsupported.detail,
-            Some(json!({ "dir": "D:/下载", "reason": "未识别出其他启动器的实例" }))
+            Some(json!({ "dir": "D:/下载", "reason": { "kind": "unrecognized" } }))
         );
     }
 
