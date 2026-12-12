@@ -11,6 +11,7 @@ import type { AccountKind } from "../../domain/types";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
+import { errorText } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import type { PageProps } from "../../state/route";
 import { activeAccount, microsoftLoginUnavailable } from "../../state/selectors";
@@ -154,6 +155,7 @@ const AccountsView = memo(function AccountsView({ view }: { view: AccountsSnapsh
                 <Card key="error" padding="lg">
                   <Callout
                     tone="danger"
+                    fullText
                     action={
                       <Button
                         variant="ghost"
@@ -167,7 +169,7 @@ const AccountsView = memo(function AccountsView({ view }: { view: AccountsSnapsh
                     }
                   >
                     <span className={styles.errorTitle}>{BOOT_SLICE_ERROR.accounts}</span>
-                    <span className={styles.errorDetail}>{error.message}</span>
+                    <span className={styles.errorDetail}>{errorText(error)}</span>
                   </Callout>
                 </Card>
               )}
