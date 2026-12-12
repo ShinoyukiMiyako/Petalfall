@@ -12,7 +12,7 @@ export const PLUGIN_VIEW_COPY = {
   failure: {
     timeout: "外掛回應逾時",
     memory: "外掛佔用的記憶體超過上限",
-    exception: "外掛執行發生錯誤",
+    exception: "外掛執行時發生錯誤",
     crashed: "外掛意外終止",
     cancelled: "外掛呼叫已取消",
   },
