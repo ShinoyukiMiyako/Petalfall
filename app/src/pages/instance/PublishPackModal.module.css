@@ -129,6 +129,8 @@
 
 .fileRow[data-compact] {
   grid-template-columns: minmax(0, 1fr) auto;
+  /* 折成两行后来源标签落在占满余宽的第一列里，靠左贴着内容，不拉满整列 */
+  justify-items: start;
 }
 
 .filePath {
@@ -263,6 +265,7 @@
   gap: var(--sk-space-6);
   margin: 0;
   padding: 0 0 0 var(--sk-space-20);
+  list-style: decimal;
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
   color: var(--sk-text-2);
