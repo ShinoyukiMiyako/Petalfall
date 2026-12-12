@@ -1,6 +1,7 @@
 // 游戏版本清单与加载器版本的整理：新建实例与升级游戏版本都按同一份规则列版本、挑推荐的加载器版本。
 
-import type { LoaderChoice, LoaderVersionDto, ManifestDto } from "../ipc/instances";
+import type { LoaderChoice, LoaderVersionDto, ManifestDto, ManifestWire } from "../ipc/instances";
+import { errorRecordText } from "../state/errors";
 import { knownReleaseType, type ReleaseType } from "./adapt";
 
 export interface GameVersion {
@@ -18,6 +19,15 @@ function manifestReleaseType(id: string, value: string): ReleaseType {
   if (known !== null) return known;
   console.warn(`版本 ${id} 的类型 ${value} 没见过，按快照显示`);
   return "snapshot";
+}
+
+/** 拉取失败的原因按界面语言写成一句，页面拿到的就是字符串。 */
+export function manifestFromWire(manifest: ManifestWire): ManifestDto {
+  return {
+    ...manifest,
+    loader_errors: manifest.loader_errors.map(({ loader, ...error }) => ({ loader, message: errorRecordText(error) })),
+    fetch_error: manifest.fetch_error === null ? null : errorRecordText(manifest.fetch_error),
+  };
 }
 
 export function gameVersionsFromManifest(manifest: ManifestDto): GameVersion[] {

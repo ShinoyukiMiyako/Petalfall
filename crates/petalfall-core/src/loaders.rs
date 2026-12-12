@@ -22,7 +22,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinSet;
 
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::facade::{Petalfall, make_context};
 use crate::install::LoaderChoice;
 use crate::instances::LEGACY_JAVA_MAJOR;
@@ -60,23 +60,23 @@ pub struct LoaderEndpoints {
 }
 
 /// 新建实例页要的版本清单：清单本身、每个游戏版本可装的加载器，以及离线时的说明。
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug)]
 pub struct ManifestOverview {
     pub manifest: VersionManifest,
     /// 游戏版本 id -> 支持它的加载器（按 [`LoaderChoice::ALL`] 的顺序）。
     pub loaders: HashMap<String, Vec<LoaderChoice>>,
     /// 拉不到、也没有缓存的加载器及原因；这些加载器在 `loaders` 里一律缺席。
-    pub loader_errors: Vec<(LoaderChoice, String)>,
+    pub loader_errors: Vec<(LoaderChoice, CoreError)>,
     /// 有部分数据来自缓存时，其中最旧那份的写入时刻（Unix 毫秒）。
     pub stale_since: Option<u64>,
-    /// 退回缓存的原因（第一处拉取失败的错误原文）。
-    pub fetch_error: Option<String>,
+    /// 退回缓存的原因（第一处拉取失败的错误）。
+    pub fetch_error: Option<CoreError>,
 }
 
 /// 拉取结果：新鲜的，或退回的缓存。
 struct Fetched<T> {
     data: T,
-    stale: Option<(u64, String)>,
+    stale: Option<(u64, CoreError)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -192,7 +192,7 @@ impl Petalfall {
             })
             .await?;
 
-        let mut stale: Vec<(u64, String)> = manifest.stale.into_iter().collect();
+        let mut stale: Vec<(u64, CoreError)> = manifest.stale.into_iter().collect();
         let mut per_loader: BTreeMap<usize, (LoaderChoice, Vec<String>)> = BTreeMap::new();
         let mut loader_errors = Vec::new();
         while let Some(joined) = set.join_next().await {
@@ -209,7 +209,7 @@ impl Petalfall {
                 Err(err) if err.is_cancelled() => return Err(err),
                 Err(err) => {
                     tracing::warn!(loader = choice.key(), error = %err, "加载器支持列表拉取失败");
-                    loader_errors.push((choice, err.to_string()));
+                    loader_errors.push((choice, err));
                 }
             }
         }
@@ -221,12 +221,11 @@ impl Petalfall {
                 loaders.entry(version).or_default().push(choice);
             }
         }
-        let oldest = stale.iter().min_by_key(|(at, _)| *at).cloned();
         Ok(ManifestOverview {
             manifest: manifest.data,
             loaders,
             loader_errors,
-            stale_since: oldest.as_ref().map(|(at, _)| *at),
+            stale_since: stale.iter().map(|(at, _)| *at).min(),
             fetch_error: stale.into_iter().next().map(|(_, error)| error),
         })
     }
@@ -420,7 +419,7 @@ impl Petalfall {
                     tracing::warn!(name, error = %err, fetched_at = cached.fetched_at, "元数据拉取失败，沿用缓存");
                     Ok(Fetched {
                         data: cached.data,
-                        stale: Some((cached.fetched_at, err.to_string())),
+                        stale: Some((cached.fetched_at, err)),
                     })
                 }
                 Ok(None) => Err(err),
@@ -497,7 +496,6 @@ fn now_millis() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::CoreError;
     use crate::instances::tests::petalfall_at;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -622,7 +620,7 @@ mod tests {
         assert!(!overview.loaders.contains_key("1.5.2"));
         assert!(overview.loader_errors.is_empty());
         assert_eq!(overview.stale_since, None);
-        assert_eq!(overview.fetch_error, None);
+        assert!(overview.fetch_error.is_none());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -648,7 +646,11 @@ mod tests {
         assert_eq!(offline.manifest, online.manifest);
         assert_eq!(offline.loaders, online.loaders);
         assert!(offline.stale_since.is_some());
-        assert!(offline.fetch_error.is_some());
+        assert!(
+            matches!(offline.fetch_error, Some(CoreError::Install(_))),
+            "实际：{:?}",
+            offline.fetch_error
+        );
 
         // 没有缓存可退时如实报错。
         let empty = tempfile::tempdir().unwrap();

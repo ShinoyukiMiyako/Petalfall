@@ -71,6 +71,8 @@ describe("同一个码下的几种情形", () => {
       "“1.21” is running. It uses the same game folder as this instance. To run both at the same time, turn on version isolation for one of them.",
     );
     expect(text("invalid_argument", { reason: "bad_size", width: 100, height: 64 })).toBe("The image is 100 × 64 pixels, which isn't a supported size.");
+    expect(text("install_failed", { stage: "metadata", causes: ["HTTP 503"] })).toBe("The download source didn't return a usable response.");
+    expect(text("install_failed", { stage: "metadata", network: "timeout" })).toBe("Timed out while waiting for the download source.");
     expect(text("pack_updates_suspended", { scope: "source", platform: "modrinth" })).toBe("Updates of Modrinth modpacks are currently paused.");
     expect(text("TextureUploadNotAllowed", { texture: "cape" })).toBe(`The authentication server doesn't allow uploading capes from ${APP_NAME_EN}.`);
   });

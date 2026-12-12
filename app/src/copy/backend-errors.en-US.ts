@@ -136,7 +136,12 @@ export const BACKEND_ERROR_TEXT = {
   install_failed: byKind(
     "network",
     unreachable("the download source"),
-    "The installation didn't finish. Some files couldn't be downloaded or processed, or the loader's installer failed. If a game with the same loader version is running, close it and try again.",
+    // 列版本、列加载器时也会报，那时没有在安装什么
+    byKind(
+      "stage",
+      { metadata: "The download source didn't return a usable response." },
+      "The installation didn't finish. Some files couldn't be downloaded or processed, or the loader's installer failed. If a game with the same loader version is running, close it and try again.",
+    ),
   ),
   install_unsafe_path: withDetail(
     { path: "text" },

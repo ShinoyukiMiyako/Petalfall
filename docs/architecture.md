@@ -850,6 +850,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - `detail` 放分支需要的结构化参数（如 `field`、`rule`、`activity`、`path`）和完整原因链，用于「复制错误原文」和排查问题。
 - 要按界面语言写成句子的原因，后端只给种类与参数（`{ kind, ... }`），不给写好的句子。目前有：`foreign_instance_invalid`、`foreign_instance_unsupported`、`data_format_unreadable` 的 `reason`，移动拦截项 `data_format_unreadable` 的 `reason`，`move_instance` 结果里各跟进项（`follow_ups`）的 `reason`，从其他启动器导入的 `ignored`、`unsupported` 与 `broken`，以及发布签名整合包的进度事件（`petalfall://core-event` 的 `publish`）。后端一侧是枚举，`Display` 给出简体中文的那一句，用在 `message`、日志与命令行里；前端的形状在 `ipc/backend-reasons.ts`，各语言的说法在 `copy/backend-reasons.ts` 的三份表里，由 state 层换成字符串再交给组件。简体中文的表与 `Display` 逐字相同，加一种原因时两边一起加。参数里的 `error`、`text` 是系统、解析库或后端的原文，不翻译。一次失败的原因统一是 `FailureReason`（`petalfall-core` 的 `failure.rs`）：认得出的读写失败、读不懂的文件等各一种，其余错误归 `other`，带整条原因链的原文。
 - 网络层失败另在 `detail.network` 里标明是哪一种：`connect`（DNS 解析失败、连接被拒、TLS 握手失败）或 `timeout`。命令层沿原因链找到 HTTP 客户端的错误后判定（`petalfall_base::http::network_failure`），不靠错误文本匹配。前端统一经 `state/errors.ts` 的 `networkFailureOf` 读取这个标记，联网状态判定与更新卡的主句共用它。
+- `install_failed` 里，版本清单、加载器列表、版本 JSON 这类元数据没取到的，`detail.stage` 为 `metadata`：列版本时也会报这个码，那时没有在安装什么，译文不能写成「安装未完成」。`list_manifest` 的出参里，拉不到的加载器（`loader_errors`）与退回缓存的原因（`fetch_error`）也带着与命令错误同形状的 `code`、`message`、`detail`，前端由 `domain/game-versions.ts` 的 `manifestFromWire` 写成当前语言的一句。
 
 功能相关的错误码与它们的 `detail`（账户错误与启动失败码见「账户续期」，换皮肤的参数错误与新增的账户错误码见「更换皮肤」，换披风的参数错误见「披风」）：
 

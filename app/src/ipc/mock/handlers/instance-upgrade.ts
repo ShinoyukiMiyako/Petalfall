@@ -26,7 +26,7 @@ import { INSTANCE_UPGRADE_BLOCKED_ERROR_CODE, UPGRADE_NOT_REVERTIBLE_ERROR_CODE 
 import type { PlatformId } from "../../discover";
 import { IpcError } from "../../errors";
 import type { HistoryEvent, RollbackCheck } from "../../history";
-import { LOADER_CHOICES, type InstallSpecDto, type InstanceContentDto, type InstanceDto, type LoaderChoice, type LoaderVersionDto, type ManifestDto } from "../../instances";
+import { LOADER_CHOICES, type InstallSpecDto, type InstanceContentDto, type InstanceDto, type LoaderChoice, type LoaderVersionDto, type ManifestWire } from "../../instances";
 import type { InstalledMod, ModLoader, ModToggleResult, ModUpdateOutcomeDto, ModVersionInfo, ModVersionList, ReleaseChannel } from "../../mods";
 import type { InstallPhase } from "../../../domain/types";
 import type { MockArgs, MockHandlers } from "../types";
@@ -391,7 +391,7 @@ async function installTarget(taskId: string, plan: readonly InstallPhase[], targ
   phase(taskId, plan, "metadata");
   await sleep(MOCK_STEP_MS);
   if (isMockTaskCancelled(taskId)) throw cancelledError();
-  const manifest = instancesHandlers.list_manifest({}) as ManifestDto;
+  const manifest = instancesHandlers.list_manifest({}) as ManifestWire;
   if (!manifest.versions.some((v) => v.id === target.mc_version)) throw new IpcError("install_failed", `installer jar 内缺少条目: 版本清单中的 ${target.mc_version}`);
   let loaderVersion: string | null = null;
   if (target.loader !== null) {

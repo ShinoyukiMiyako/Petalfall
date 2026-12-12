@@ -117,7 +117,7 @@ export const BACKEND_ERROR_TEXT = {
   install_failed: byKind(
     "network",
     unreachable("下載來源"),
-    "安裝未完成：部分檔案無法下載或處理，或載入器的安裝程式執行失敗。如有使用相同載入器版本的遊戲正在執行，請結束該遊戲後重試",
+    byKind("stage", { metadata: "下載來源未傳回可用的內容" }, "安裝未完成：部分檔案無法下載或處理，或載入器的安裝程式執行失敗。如有使用相同載入器版本的遊戲正在執行，請結束該遊戲後重試"),
   ),
   install_unsafe_path: withDetail({ path: "text" }, ({ path }) => `版本檔案中的路徑「${path}」指向遊戲目錄以外的位置，已拒絕寫入`, "版本檔案中有指向遊戲目錄以外的路徑，已拒絕寫入"),
   loader_version_not_found: "載入器尚無適用於此遊戲版本的版本",
