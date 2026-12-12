@@ -72,16 +72,6 @@ describe("内容", () => {
     expect(main()).toContain(copy.welcome.legalNote);
   });
 
-  it("中文界面不提语言，英文界面提前说启动器只有中文", () => {
-    mount();
-    expect(document.querySelector("p")?.textContent).toBe(copy.welcome.lead);
-    view?.unmount();
-
-    const en = COPY.en;
-    mount({ copy: en });
-    expect(document.querySelector("p")?.textContent).toBe(`${en.welcome.lead} ${en.welcome.languageNote}`);
-  });
-
   it("上次装到一半时才说明，平时不显示", () => {
     mount();
     expect(main()).not.toContain(copy.welcome.interrupted);

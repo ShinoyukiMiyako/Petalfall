@@ -47,13 +47,14 @@ async function resolveRuntime(): Promise<Runtime> {
   return { bridge: createTauriBridge(), initial: initialState, lang: pickLang(navigator.language) };
 }
 
-const HTML_LANG: Readonly<Record<Lang, string>> = { zh: "zh-CN", en: "en" };
+/** 界面语言的标签：复用的 ui/ 组件按它取文案，也写到 <html lang> 上，繁体字形按它选（styles/tokens.css）。 */
+const UI_LANGUAGE = { zh: "zh-CN", "zh-TW": "zh-TW", en: "en-US" } as const satisfies Readonly<Record<Lang, string>>;
 
 async function boot(container: HTMLElement): Promise<void> {
   const { bridge, initial, lang } = await resolveRuntime();
   const copy = COPY[lang];
-  setActiveLanguage(lang === "zh" ? "zh-CN" : "en-US");
-  document.documentElement.lang = HTML_LANG[lang];
+  setActiveLanguage(UI_LANGUAGE[lang]);
+  document.documentElement.lang = UI_LANGUAGE[lang];
   const { default: App, describeError } = await import("./App");
   const root = createRoot(container);
   const render = (state: SetupState) =>
