@@ -185,7 +185,7 @@ function IdleBody({
     <div className={s.section}>
       <p className={s.text}>{BISECT_COPY.intro}</p>
       {estimate !== null && <p className={s.meta}>{estimate}</p>}
-      {late && <Callout tone="info">{BISECT_COPY.lateCrash}</Callout>}
+      {late && <Callout tone="info" fullText>{BISECT_COPY.lateCrash}</Callout>}
       <div className={s.actions}>
         <Button variant="primary" icon="play" disabledReason={blocked} onClick={onStart}>
           {BISECT_COPY.start}
@@ -335,7 +335,7 @@ function ConclusionBody({
       <h4 className={s.heading}>{title}</h4>
       <p className={s.text}>{explain}</p>
       {lists}
-      {outOfMemory && <Callout tone="warn">{BISECT_COPY.memoryNote}</Callout>}
+      {outOfMemory && <Callout tone="warn" fullText>{BISECT_COPY.memoryNote}</Callout>}
       <div className={s.actions}>
         {action}
         <Button variant="ghost" disabledReason={blocked} onClick={onRerun}>
