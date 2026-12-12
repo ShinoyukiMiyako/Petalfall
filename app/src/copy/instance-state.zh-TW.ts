@@ -23,14 +23,14 @@ export const INCOMPLETE_COPY = {
 
 export const BROKEN_COPY = {
   missingJson: "缺少版本 JSON",
-  parse: ({ cause }) => `版本 JSON 損壞：${cause}`,
+  parse: ({ cause }) => `版本 JSON 已損毀：${cause}`,
   unreadable: ({ path, cause }) => `無法讀取版本 JSON（${path}）：${cause}`,
 } satisfies Copy<typeof zh.BROKEN_COPY>;
 
 export const UNREPAIRABLE_COPY = {
   noRecord: {
     missingJson: "缺少版本 JSON，且未記錄原先安裝的內容",
-    parse: ({ cause }) => `版本 JSON 損壞（${cause}），且未記錄原先安裝的內容`,
+    parse: ({ cause }) => `版本 JSON 已損毀（${cause}），且未記錄原先安裝的內容`,
   },
   withRename: (reason, name) => `${reason}。資料夾中有名為 ${name}.json 的版本檔案，將實例重新命名為 ${name} 後即可辨識`,
   unknownLoader: {
@@ -50,7 +50,7 @@ export const DELETE_INSTANCE_COPY = {
   worldsLead: "實例資料夾將移至資源回收筒，其中的 ",
   worldsCount: (n) => `${n} 個存檔`,
   worldsTail: (bytes) => `（共 ${formatBytes(bytes)}）也將一併刪除：`,
-  backupHint: "如需保留存檔，請先在概覽的存檔選單中選擇「備份存檔」。",
+  backupHint: "如需保留存檔，請先在總覽的存檔選單中選擇「備份存檔」。",
   backupsKeptLead: (count) => `這些存檔已有 ${count} 份備份，保留在 `,
   backupsKeptTail: "，不會隨實例刪除。",
   backupsLeftLead: (count) => `此實例以前的存檔仍有 ${count} 份備份，保留在 `,
@@ -117,7 +117,7 @@ export const BASE_BUSY_COPY = {
 
 export const INSTANCE_LOCK_REASON = {
   running: "遊戲正在執行，請先結束遊戲",
-  runningMods: "遊戲正在執行，模組檔案已被佔用",
+  runningMods: "遊戲正在執行，模組檔案使用中",
   installing: "實例正在補齊檔案",
   renameRunning: "遊戲正在執行，結束後才能重新命名",
   renameInstalling: "安裝任務正在寫入此實例的資料夾",
