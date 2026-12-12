@@ -64,7 +64,7 @@ export const ACCOUNT_COPY = {
   menuLabel: "Switch account",
   manage: "Manage accounts",
   manageHint: "Add or delete accounts of any type",
-  switchedNextLaunch: (kind: string) => `${kind}. Takes effect on the next launch`,
+  switchedNextLaunch: (kind: string) => `${kind}. Takes effect at next launch`,
 } satisfies Copy<typeof zh.ACCOUNT_COPY>;
 
 export const SIDEBAR_COPY = {
@@ -75,7 +75,7 @@ export const SIDEBAR_COPY = {
   settingsShortcut: "Ctrl+,",
   pageShortcut: (n: number) => `Ctrl+${n}`,
   settingsWithUpdate: `${PAGE_LABEL.settings}, update available`,
-  settingsWithSwitch: (target: UpdateChannel) => `${PAGE_LABEL.settings}, waiting to switch to ${updateChannelLabel(target)}`,
+  settingsWithSwitch: (target: UpdateChannel) => `${PAGE_LABEL.settings}, ready to switch to ${updateChannelLabel(target)}`,
   menuLabel: (name: string) => `Actions for “${name}”`,
   installing: "Installing…",
   openDetail: "Open instance details",
@@ -94,7 +94,7 @@ export const PALETTE_COPY = {
   createInstance: "New instance",
   toNight: "Switch to Night",
   toDay: "Switch to Day",
-  modeHint: "Appearance mode",
+  modeHint: "Theme",
   currentHint: "Current instance",
   viewCrash: "View crash diagnosis",
   openGameDir: "Open game directory",
@@ -124,16 +124,16 @@ export const DROP_COPY = {
 } satisfies Copy<typeof zh.DROP_COPY>;
 
 export const FILE_PICK_COPY = {
-  modpack: { title: "Choose a modpack file", filter: "Modpack" },
-  java: { title: "Choose java.exe or javaw.exe", filter: "Java executable" },
+  modpack: { title: "Choose a modpack file", filter: "Modpacks" },
+  java: { title: "Choose java.exe or javaw.exe", filter: "Java executables" },
   image: { title: "Choose an image", filter: "Images (PNG, JPEG, WebP)" },
   skin: { title: "Choose a skin image", filter: "PNG images" },
   cape: { title: "Choose a cape image", filter: "PNG images" },
-  plugin: { title: "Choose a plugin package", filter: `${APP_NAME_EN} plugin package` },
+  plugin: { title: "Choose a plugin package", filter: `${APP_NAME_EN} plugin packages` },
 } satisfies Copy<typeof zh.FILE_PICK_COPY>;
 
 export const FOLDER_PICK_COPY = {
-  foreignLauncher: { title: "Choose the folder that contains the other launcher or the instance" },
+  foreignLauncher: { title: "Choose another launcher's folder or an instance folder" },
 } satisfies Copy<typeof zh.FOLDER_PICK_COPY>;
 
 export const FILE_SAVE_COPY = {
@@ -161,11 +161,11 @@ export const SHELL_ACTION_ERROR = {
   restore: "Couldn't restore the window",
   attention: "Couldn't flash the taskbar button",
   windowState: "Couldn't read the window state",
-  afterLaunch: "Couldn't apply the after-launch window behavior",
-  petalsLog: "Couldn't write the petal effect downgrade to the diagnostic log",
+  afterLaunch: "Couldn't apply the “After the game starts” setting",
+  petalsLog: "Couldn't write the petal downgrade to the diagnostic log",
   pageLog: "Couldn't write the page error to the diagnostic log",
   copy: "Couldn't copy",
-  appearance: "Couldn't switch the appearance",
+  appearance: "Couldn't switch the theme",
   skin: "Couldn't read the account's skin",
   updater: "Couldn't read the update status",
   pagePreload: "Couldn't preload the pages",
@@ -177,12 +177,12 @@ export const SHELL_ACTION_ERROR = {
 
 export const STARTUP_NOTICE_COPY = {
   dataDirUnwritable: {
-    title: "Data is still in place, but can't be written this session",
+    title: "Your data is intact but read-only this session",
     body: (reason: string) => `No accounts or instances were lost. Reason: ${reason}`,
     action: "Open folder",
   },
   configReset: {
-    title: "The settings file was damaged. Started with default settings",
+    title: "Settings file was damaged, so defaults are in use",
     body: "The original file was renamed and kept in the data folder",
     action: "Open folder",
   },
@@ -194,9 +194,9 @@ export const STARTUP_NOTICE_COPY = {
       download_source: "File download source",
       version_list_source: "Version list source",
       isolation_policy: "Version isolation",
-      "appearance.mode": "Appearance mode",
+      "appearance.mode": "Theme",
       "appearance.accent": "Accent color",
-      "appearance.cover_background": "Default instance card background",
+      "appearance.cover_background": "Default card background",
       "appearance.ui_scale": "Interface scale",
       after_launch: "After the game starts",
       language: "Interface language",
@@ -206,7 +206,7 @@ export const STARTUP_NOTICE_COPY = {
   credentialsReset: {
     title: "Couldn't read account sign-in data",
     // 通知正文只显示三行，最窄档一行约 32 个字母
-    body: "Renamed file kept in the data folder. Microsoft and authlib-injector accounts must sign in again",
+    body: "Renamed file kept in data folder. Sign in again to Microsoft and authlib-injector accounts",
     action: "Open folder",
   },
 } satisfies Copy<typeof zh.STARTUP_NOTICE_COPY>;
