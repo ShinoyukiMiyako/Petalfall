@@ -182,6 +182,8 @@ describe("通道叫法所在的三份文案谁先加载都能用", () => {
 
   async function loadInOrder(order: readonly Entry[]) {
     vi.resetModules();
+    // 重置后 lib/i18n 也是新的一份，文案模块求值前要重新定下语言
+    (await import("../lib/i18n")).setActiveLanguage("zh-CN");
     for (const entry of order) await LOAD[entry]();
     // 三份都已求值，再取拿到的是同一轮加载的模块
     return { flows: await LOAD.flows(), updater: await LOAD.updater(), dataFormat: await LOAD["data-format"]() };
