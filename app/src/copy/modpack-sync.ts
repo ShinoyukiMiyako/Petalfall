@@ -1,10 +1,9 @@
-// 整合包就地更新里状态层也要写的几句：任务详情与完成通知里的「版本未知」、未处理文件的补句、清除备份的通知。
+// 整合包就地更新里状态层也要写的几句：按界面语言选表。
 // 状态层不能引入页面目录，这几句放在公共文案里；整合包卡与弹窗的文案表引用这里，不另写一份。
 
-export const MODPACK_SYNC_COPY = {
-  /** 版本号可缺（导入时不知道），不是读不出。 */
-  versionUnknown: "版本未知",
-  /** 接在更新、回滚完成通知的正文之后。 */
-  unlinkedToast: (n: number) => `${n} 个文件与记录不一致，未做改动`,
-  cleared: "已清除整合包备份",
-} as const;
+import { selectCopy } from "../lib/i18n";
+import * as enUS from "./modpack-sync.en-US";
+import * as zhCN from "./modpack-sync.zh-CN";
+import * as zhTW from "./modpack-sync.zh-TW";
+
+export const { MODPACK_SYNC_COPY } = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
