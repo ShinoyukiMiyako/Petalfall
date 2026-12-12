@@ -140,7 +140,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe.each(["zh", "en"] as const)("必须出现的声明（%s）", (lang) => {
+describe.each(["zh", "zh-TW", "en"] as const)("必须出现的声明（%s）", (lang) => {
   const { legal } = COPY[lang];
 
   it("标题和说明写明协议与无担保", async () => {
@@ -149,7 +149,7 @@ describe.each(["zh", "en"] as const)("必须出现的声明（%s）", (lang) => 
     const lead = document.querySelector("header p")?.textContent;
     expect(lead).toBe(legal.freeSoftware);
     expect(lead).toContain(APP_LICENSE);
-    expect(lead).toMatch(lang === "zh" ? /不提供任何担保/ : /no warranty/);
+    expect(lead).toMatch({ zh: /不提供任何担保/, "zh-TW": /不提供任何擔保/, en: /no warranty/ }[lang]);
   });
 
   it("协议全文只有英文版要说明", async () => {
@@ -181,7 +181,7 @@ describe.each(["zh", "en"] as const)("必须出现的声明（%s）", (lang) => 
   // 素材不按 AGPL 授权：只说代码可按协议转发和修改，素材的许可另起一句写明
   it("说明只讲程序代码，素材许可另有一句", async () => {
     await show({}, lang);
-    expect(legal.freeSoftware).toMatch(lang === "zh" ? /程序代码是自由软件/ : /program code is free software/);
+    expect(legal.freeSoftware).toMatch({ zh: /程序代码是自由软件/, "zh-TW": /程式碼是自由軟體/, en: /program code is free software/ }[lang]);
     expect(main()).toContain(legal.assets);
     expect(legal.assets).toContain(ASSET_LICENSE);
   });

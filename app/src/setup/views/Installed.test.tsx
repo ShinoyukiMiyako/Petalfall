@@ -19,7 +19,7 @@ import styles from "./Installed.module.css";
 // 花瓣层要 canvas 和令牌，和这里要验的东西无关
 vi.mock("../art", () => ({ BrandMark: () => null, StageArt: () => null }));
 
-const LANGS: readonly Lang[] = ["zh", "en"];
+const LANGS: readonly Lang[] = ["zh", "zh-TW", "en"];
 const KINDS: readonly ExistingKind[] = ["upgrade", "same", "newer", "broken"];
 
 const digit = (limit: number) => Math.floor(Math.random() * limit);
@@ -373,16 +373,16 @@ describe("数据拦截与读不懂", () => {
       [
         tooNew("1.0.0-beta.6", "beta"),
         "This installer can't read your current data",
-        `The data on this PC has been used by Beta 1.0.0-beta.6, which this installer (0.2.0) can't read, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install Beta 1.0.0-beta.6 or later.`,
+        `The data on this computer has been used by Beta 1.0.0-beta.6, which this installer (0.2.0) can't read, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install Beta 1.0.0-beta.6 or later.`,
       ],
       [
         tooNew(null, null),
         "This installer can't read your current data",
-        `The data on this PC has been used by a newer ${APP_NAME_EN}, which this installer (0.2.0) can't read, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install a newer version.`,
+        `The data on this computer has been used by a newer ${APP_NAME_EN}, which this installer (0.2.0) can't read, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. To keep using this data, install a newer version.`,
       ],
       [
         UNREADABLE,
-        "Can't read the data format record on this PC",
+        "Can't read the data format record on this computer",
         `${MARK_PATH}: 缺 data_format. It's unclear whether this installer can use the data here, so nothing was installed and ${APP_NAME_EN}'s program files and data were left unchanged. Include this path and reason if you report the problem.`,
       ],
     ];
@@ -593,7 +593,7 @@ describe("提权运行", () => {
 
 // 换通道用不着卸载：已安装页上任何一种情形、任何一种语言都不能教人卸载，也不说降级、回退
 describe.each(LANGS)("任何一种情形都不提卸载（%s）", (lang) => {
-  const banned = lang === "zh" ? /卸载|降级|回退/ : /uninstall|downgrade|roll ?back/i;
+  const banned = { zh: /卸载|降级|回退/, "zh-TW": /解除安裝|移除|降級|降版|回復/, en: /uninstall|downgrade|roll ?back/i }[lang];
 
   it.each(EVERY)("%s", (_, probe) => {
     show(probe, {}, lang);

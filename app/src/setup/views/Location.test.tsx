@@ -11,7 +11,7 @@ import { OverlayProvider, OverlayRoot } from "../../shell/overlay";
 import { focusByKeyboard, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import App from "../App";
 import type { Channel, DataBlock, DirCheck, DirIssue } from "../contract";
-import { COPY, formatBytes, welcomeLead } from "../copy";
+import { COPY, formatBytes } from "../copy";
 import { FAKE_PROBE, createFakeBridge } from "../fake-bridge";
 import { Frame, FrameChromeProvider, FrameShell, type FrameChrome } from "../Frame";
 import { replay } from "../model";
@@ -759,13 +759,13 @@ describe("接真的 App", () => {
     expect(fake.callsOf("install")).toEqual([]);
   });
 
-  it.each(["zh", "en"] as const)("两页的说明区叠的是同两段说明：标题区一样高，位置块点「更改」过来不用挪（%s）", (lang) => {
+  it.each(["zh", "zh-TW", "en"] as const)("两页的说明区叠的是同两段说明：标题区一样高，位置块点「更改」过来不用挪（%s）", (lang) => {
     const langCopy = COPY[lang];
     view = render(<App bridge={createFakeBridge()} copy={langCopy} initial={replay([{ type: "probed", probe: FAKE_PROBE }])} />);
     // 当前这一页标题下的每一段说明：文字，以及是不是只占位不显示的那段
     const leadArea = () => [...document.querySelectorAll("[data-step-pane]:not([inert]) header p")].map((p) => [p.textContent, p.hasAttribute("data-floor")]);
     expect(leadArea()).toEqual([
-      [welcomeLead(langCopy), false],
+      [langCopy.welcome.lead, false],
       [langCopy.location.lead, true],
     ]);
 
@@ -773,7 +773,7 @@ describe("接真的 App", () => {
     expect(presentHeading()).toBe(langCopy.location.title);
     expect(leadArea()).toEqual([
       [langCopy.location.lead, false],
-      [welcomeLead(langCopy), true],
+      [langCopy.welcome.lead, true],
     ]);
   });
 
