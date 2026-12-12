@@ -16,19 +16,22 @@ export const settingsSubtitle = (section: string) => `${section} · 更改立即
 /** 单项写入失败的通知标题；正文由外层给出原因。 */
 export const saveFailed = (name: string) => `无法保存「${name}」`;
 
-/** 分区导航各项名称下的一行说明。「关于」写的是版本号，见 aboutHint 几条。 */
+/**
+ * 分区导航各项名称下的一行说明。「关于」写的是版本号，见 aboutHint 几条。
+ * 1380 宽以下这一行只有 122 像素，亮着提示点时 104 像素，放不下就截断：写短。
+ */
 export const SECTION_HINT: Readonly<Record<Exclude<SettingsSection, "about">, string>> = {
   general: "启动后行为、语言",
   download: "下载源、速度与代理",
   java: "运行时与自动选择",
   game: "内存、隔离与目录",
-  appearance: "明暗、强调色、花瓣、动画",
-  plugins: "第三方插件与开发者模式",
+  appearance: "明暗、强调色、动画",
+  plugins: "插件与开发者模式",
 };
 
 export const aboutHint = (version: string) => `版本 ${version}`;
-export const aboutUpdateHint = (version: string) => `有新版本 ${version}`;
-/** 已下载的是切换包时导航说明行用它，不写「有新版本」：它比当前旧。 */
+export const aboutUpdateHint = (version: string) => `新版 ${version}`;
+/** 已下载的是切换包时导航说明行用它，不写「新版」：它比当前旧。 */
 export const aboutSwitchHint = (target: UpdateInfo["channel"]) => `等待切换到${updateChannelLabel(target)}`;
 export const UPDATE_DOT_LABEL = "有可用更新";
 /** 提示点亮着时「关于」一项的读屏名：分区名后面接上点的意思。 */

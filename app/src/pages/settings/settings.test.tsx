@@ -253,7 +253,7 @@ describe("设置页：骨架与分区导航", () => {
   it("分区导航每项写名称与一行说明，「常规」的说明涵盖启动后行为与语言", async () => {
     await mount();
     const items = all<HTMLButtonElement>('nav[aria-label="设置分区"] button').slice(0, 5);
-    expect(items.map((b) => b.textContent)).toEqual(["常规启动后行为、语言", "下载下载源、速度与代理", "Java运行时与自动选择", "游戏内存、隔离与目录", "外观明暗、强调色、花瓣、动画"]);
+    expect(items.map((b) => b.textContent)).toEqual(["常规启动后行为、语言", "下载下载源、速度与代理", "Java运行时与自动选择", "游戏内存、隔离与目录", "外观明暗、强调色、动画"]);
   });
 
   it("卡头下挂着让位列、行会变高变矮的卡片，外框下沿跟着让位走：常规「启动」、外观「背景与动效」、关于「更新」；别的卡片不开", async () => {
@@ -2086,7 +2086,7 @@ describe("设置页：关于与启动器更新", () => {
     expect(callsOf(ipc, "check_update")).toHaveLength(1);
     expect(text()).toContain("有新版本 0.2.0");
     expect(text()).toContain("发布于 2026年10月29日");
-    expect(button("关于，有可用更新").textContent).toContain("有新版本 0.2.0");
+    expect(button("关于，有可用更新").textContent).toContain("新版 0.2.0");
   });
 
   it("查看更新 -> 下载（进度）-> 重启并安装；打开过面板后提示点消失，装完回到新版本", async () => {
