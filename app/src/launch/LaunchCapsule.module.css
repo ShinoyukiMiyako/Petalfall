@@ -168,6 +168,11 @@
   padding: 0;
 }
 
+/* 右端没有按钮的面（安装中、已结束）：7px 是给圆按钮留的，文字要离圆头再远一些 */
+.face:not(:has(.go, .actions, .iconAction)) {
+  padding-right: var(--sk-space-20);
+}
+
 .go {
   position: relative;
   isolation: isolate;

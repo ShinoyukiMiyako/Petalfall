@@ -42,11 +42,11 @@ describe("改名的校验错误", () => {
 });
 
 describe("实例信息里等加载的值", () => {
-  it("加载层里的值自己出省略号：KV 外层的省略号管不到块里的文字", () => {
+  it("一行放不下的 Java 说明折行写全，不截断", () => {
     const own = declarations(".kvLoaded");
-    expect(own).toContain("overflow: hidden;");
-    expect(own).toContain("text-overflow: ellipsis;");
-    expect(own).toContain("white-space: nowrap;");
+    expect(own).toContain("white-space: normal;");
+    expect(own).toContain("overflow-wrap: anywhere;");
+    expect(own).not.toContain("text-overflow");
   });
 });
 

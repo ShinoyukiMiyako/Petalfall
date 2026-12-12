@@ -253,7 +253,7 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
               />
             )}
             <MoreMenu items={menu} size="lg" />
-            <LaunchCapsule instanceId={inst.id} size="lg" onMorphStart={row.sync} />
+            <LaunchCapsule instanceId={inst.id} size="lg" className={styles.heroCapsule} onMorphStart={row.sync} />
           </div>
         </Cover>
       </div>
