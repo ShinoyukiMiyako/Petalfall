@@ -36,7 +36,7 @@ function KindTile({ task, active }: { task: Task; active: boolean }) {
       className={styles.tile}
       data-active={active ? "" : undefined}
       role="img"
-      aria-label={`${TASK_KIND_LABEL[task.kind]}，${taskStatusLabel(task)}`}
+      aria-label={TASKS_COPY.row.tileLabel(TASK_KIND_LABEL[task.kind], taskStatusLabel(task))}
     >
       <Icon name={KIND_ICON[task.kind]} size={20} />
       {badge !== undefined && (

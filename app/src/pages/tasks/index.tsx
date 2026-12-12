@@ -184,6 +184,7 @@ export default function TasksPage({ route }: PageProps<"tasks">) {
       <Card key="load-error">
         <Callout
           tone="danger"
+          fullText
           action={
             <Button variant="ghost" size="sm" onClick={() => void run(() => actions.reload("tasks"), BOOT_SLICE_ERROR.tasks)}>
               {TASKS_COPY.loadError.retry}
