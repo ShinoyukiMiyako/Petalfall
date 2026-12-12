@@ -11,6 +11,7 @@
 //! 子模块：
 //! - [`brand`]：产品名常量（中文名、英文名、slug）的唯一定义点。
 //! - [`http`]：reqwest + rustls 客户端工厂，统一 User-Agent、超时策略与代理。
+//! - [`dns_fallback`]：系统 DNS 的结果用不了时，改用公共 DNS 再查一次。
 //! - [`proxy`]：联网代理的三档（跟随系统、直连、指定代理）与 Windows 系统代理的解析。
 //! - [`mirror`]：官方下载域名到 BMCLAPI 镜像域名的 URL 改写。
 //! - [`minisign`]：minisign 公钥解析、完整验签、可信注释解析与口令加密私钥签名。
@@ -24,6 +25,7 @@
 //! 错误统一归口到 [`Error`]，下游 crate 直接 `#[from]` 冒泡即可。
 
 pub mod brand;
+pub mod dns_fallback;
 pub mod error;
 pub mod fs;
 pub mod http;

@@ -11,6 +11,8 @@ license.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "gzip", "json", "stream", "socks"] }
 # 库内只用 spawn_blocking(rt) + 异步文件 IO(fs/io-util) + 退避 sleep(time)；运行时风格由上层选择，不强制 rt-multi-thread。
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "fs", "io-util", "time"] }
+# 只用 Layer 与 Service 两个 trait：包住 reqwest 的建连过程，看一条连接建成没有。reqwest 本来就依赖它。
+tower = { version = "0.5", default-features = false }
 thiserror = "2"
 sha1 = "0.11"
 # authlib-injector 的发布清单只给 SHA-256，下载后据此校验。
