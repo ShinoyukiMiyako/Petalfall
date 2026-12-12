@@ -25,7 +25,7 @@ function signatureText(preview: PluginInstallPreviewDto): string {
 
 function infoRows(preview: PluginInstallPreviewDto): KVRow[] {
   const rows: KVRow[] = [];
-  if (preview.authors.length > 0) rows.push({ label: c.authors, value: preview.authors.map((author) => author.name).join("、") });
+  if (preview.authors.length > 0) rows.push({ label: c.authors, value: c.authorNames(preview.authors.map((author) => author.name)) });
   rows.push({ label: c.source, value: SOURCE_LABEL[preview.source] }, { label: c.signature, value: signatureText(preview) }, { label: c.license, value: preview.license });
   if (preview.repository !== null) rows.push({ label: c.repository, value: preview.repository });
   return rows;
