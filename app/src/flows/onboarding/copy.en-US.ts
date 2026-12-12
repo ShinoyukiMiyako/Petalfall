@@ -1,5 +1,6 @@
 // 首次启动向导文案的英文译表，与 copy.zh-CN.ts 同形。
 
+import { SETTINGS_SECTION_LABEL } from "../../copy/common.en-US";
 import { dataWriterName, newerVersionToInstall } from "../../copy/data-format";
 import { APP_NAME_EN } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
@@ -11,7 +12,7 @@ export const STEP_COPY = {
   gameDir: {
     name: "Game directory",
     title: "Where to keep game files",
-    desc: "Versions, worlds and mods are all kept in this directory. You can change it or add more folders in Settings at any time.",
+    desc: "Versions, worlds, and mods are all kept in this directory. You can change it or add more folders in Settings at any time.",
   },
   java: {
     name: "Java",
@@ -26,12 +27,12 @@ export const STEP_COPY = {
   download: {
     name: "Downloads",
     title: "How to handle restricted CurseForge files",
-    desc: `Some authors on CurseForge don't allow launchers to download their files. By default, these files are listed when they come up and have to be downloaded manually from the website. ${APP_NAME_EN} can also download them directly. You can change this later in Settings > Downloads.`,
+    desc: `Some authors on CurseForge don't allow launchers to download their files. By default, these files are listed when they come up and have to be downloaded manually from the website. ${APP_NAME_EN} can also download them directly. You can change this later in Settings > ${SETTINGS_SECTION_LABEL.download}.`,
   },
   appearance: {
     name: "Appearance",
     title: "Choose an appearance",
-    desc: "You can change this at any time in Settings > Appearance.",
+    desc: `You can change this at any time in Settings > ${SETTINGS_SECTION_LABEL.appearance}.`,
   },
 } satisfies Copy<typeof zh.STEP_COPY>;
 
@@ -71,10 +72,10 @@ export const DIR_COPY = {
   othersCount: (picked, total) => `${picked}/${total}`,
   none: "No folders from other launchers were found. You can add them later in Settings.",
   empty: "The game directory can't be empty",
-  bang: "The path can't contain “!”, or Java won't be able to read the game files in it",
+  bang: "The path can't contain “!”, or Java won't be able to read the game files there",
   dataTooNew: (writer) =>
-    `This folder has been used by ${dataWriterName(writer)}, and the current version can't read the instances in it. Choose another folder, or install ${newerVersionToInstall(writer)} and try again.`,
-  dataFormatUnreadable: (reason) => `Couldn't read the format record in this folder (${reason}). Choose another folder.`,
+    `This folder has been used by ${dataWriterName(writer)}, and this version can't read the instances in it. Choose another folder, or install ${newerVersionToInstall(writer)} and try again.`,
+  dataFormatUnreadable: (reason) => `Couldn't read the data format record in this folder (${reason}). Choose another folder.`,
   pickFailed: "Couldn't open the folder picker",
   settingsFailed: "Couldn't load the default game directory",
   discoverFailed: "Couldn't look for folders from other launchers",

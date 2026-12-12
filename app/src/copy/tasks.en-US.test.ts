@@ -25,8 +25,8 @@ describe("拦截原因", () => {
     const dependents = (names: string[]) => moveBlockerReason({ kind: "has_dependents", dependents: names });
     expect(dependents(["a"])).toBe("The instance “a” depends on this one. Move or delete it first");
     expect(dependents(["a", "b"])).toBe("The instances “a” and “b” depend on this one. Move or delete them first");
-    expect(dependents(["a", "b", "c", "d"])).toBe("The instances “a”, “b” and 2 more depend on this one. Move or delete them first");
-    expect(upgradeBlockerReason({ kind: "has_dependents", dependents: ["a", "b", "c"] })).toBe("The instances “a”, “b” and “c” depend on this one, so it can't be upgraded");
+    expect(dependents(["a", "b", "c", "d"])).toBe("The instances “a”, “b”, and 2 more depend on this one. Move or delete them first");
+    expect(upgradeBlockerReason({ kind: "has_dependents", dependents: ["a", "b", "c"] })).toBe("The instances “a”, “b”, and “c” depend on this one, so it can't be upgraded");
   });
 
   it("几个基底各有冲突时逐个写成整句", () => {

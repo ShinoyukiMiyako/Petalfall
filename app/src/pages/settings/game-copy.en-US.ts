@@ -11,7 +11,7 @@ const versions = (n: number) => (n === 1 ? "1 version" : `${n} versions`);
 // ---------------------------------------------------------------- Java
 
 const majorsAfter = (majors: readonly number[]) => (majors.length === 0 ? "" : ` (${majors.map((m) => `Java ${m}`).join(", ")})`);
-const listFormat = new Intl.ListFormat("en-GB", { type: "conjunction" });
+const listFormat = new Intl.ListFormat("en-US", { type: "conjunction" });
 
 export const JAVA_COPY = {
   title: "Java runtimes",
@@ -121,7 +121,7 @@ export const ISOLATION_LEVEL = {
   non_release_only: { label: "Non-release only", desc: "Snapshots and old alpha and beta versions each have their own directory. Release versions share one" },
   mod_loaders_and_non_release: {
     label: "Modded and non-release",
-    desc: "Snapshots and instances with a loader each keep their own worlds, config files and resource packs. Vanilla release versions share one set",
+    desc: "Snapshots and instances with a loader each keep their own worlds, config files, and resource packs. Vanilla release versions share one set",
   },
   all: { label: "Full isolation", desc: "Each instance uses its own .minecraft. Instances never affect each other, but this takes up the most space" },
 } satisfies Copy<typeof zh.ISOLATION_LEVEL>;
@@ -130,12 +130,12 @@ export const NEW_INSTANCE_COPY = {
   title: "New instances",
   template: "Use default settings",
   templateDesc:
-    "When you create an instance or import a modpack, the default settings saved from an instance's settings (key binds, render distance and server list) are added to the new instance. Files already in the instance stay unchanged. When this is off, default settings are never applied, but the saved ones are kept.",
+    "When you create an instance or import a modpack, the default settings saved from an instance's settings (key binds, render distance, and server list) are added to the new instance. Files already in the instance stay unchanged. When this is off, default settings are never applied, but the saved ones are kept.",
 } satisfies Copy<typeof zh.NEW_INSTANCE_COPY>;
 
 export const GAME_DIR_COPY = {
   title: "Game directory",
-  subtitle: "Versions, libraries and shared assets are stored here. Instance worlds are kept separate according to the isolation level",
+  subtitle: "Versions, libraries, and shared assets are stored here. Instance worlds are kept separate according to the isolation level",
   copyPath: "Copy path",
   openFolder: "Open folder",
   change: "Change",
@@ -153,7 +153,7 @@ export const GAME_DIR_COPY = {
   removeFailed: "Couldn't remove the folder",
   pickFailed: "Couldn't open the folder picker",
   dirsFailed: "Couldn't read the list of game directories",
-  discoverFailed: "Couldn't search for folders from other launchers",
+  discoverFailed: "Couldn't look for folders from other launchers",
 } satisfies Copy<typeof zh.GAME_DIR_COPY>;
 
 export const WORLD_BACKUP_COPY = {
@@ -188,7 +188,7 @@ export const HIDDEN_VERSIONS_TEXT = {
   unused: "Not used by any instance",
   usedByOne: (name: string) => `Used by “${name}”`,
   usedByTwo: (first: string, second: string) => `Used by “${first}” and “${second}”`,
-  usedByMany: (first: string, second: string, total: number) => `Used by “${first}”, “${second}” and ${total - 2} more`,
+  usedByMany: (first: string, second: string, total: number) => `Used by “${first}”, “${second}”, and ${total - 2} more`,
   inheritedOnly: "Other versions inherit from this one",
   readFailed: "Couldn't read the base versions",
   confirmTitle: "Clean up base versions?",

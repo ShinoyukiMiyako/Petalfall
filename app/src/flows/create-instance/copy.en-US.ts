@@ -1,6 +1,7 @@
 // 新建实例流程文案的英文译表，与 copy.zh-CN.ts 同形。
 
 import { LOADER_NAME } from "../../copy/common";
+import { SETTINGS_SECTION_LABEL } from "../../copy/common.en-US";
 import { formatBytes, formatRelative } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
 import type { Copy } from "../../lib/i18n";
@@ -30,8 +31,10 @@ export const LOADER_DESCRIPTION = {
   neoforge: "Forge's successor, home to big mods on new versions",
 } satisfies Copy<typeof zh.LOADER_DESCRIPTION>;
 
-/** 「A」「A and B」「A, B and C」。 */
-const listNames = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
+
+/** 「A」「A and B」「A, B, and C」。 */
+const listNames = (names: readonly string[]) => LIST.format(names);
 const listLoaders = (loaders: readonly LoaderKind[]) => listNames(loaders.map((k) => LOADER_NAME[k]));
 
 export const CREATE_COPY = {
@@ -56,11 +59,11 @@ export const CREATE_COPY = {
     title: "Name the instance",
     body: "Shown in the sidebar and the Library, and used as the name of the instance folder.",
     label: "Instance name",
-    placeholder: "For example, Weekend Survival",
+    placeholder: "e.g. Weekend Survival",
     hint: "You can rename it at any time from the instance details",
     ideasLabel: "Suggestions",
     ideas: ["Weekend Survival", "Creative Builds", "With Friends", "Trying Mods", "Skyblock"],
-    roadmap: "Next, choose a game version, a loader and a cover. You can jump back to any completed step on the left.",
+    roadmap: "Next, choose a game version, a loader, and a cover. You can jump back to any completed step on the left.",
   },
 
   version: {
@@ -107,12 +110,12 @@ export const CREATE_COPY = {
     loadError: (loader) => `Couldn't load the ${LOADER_NAME[loader]} version list`,
     empty: (loader, mcVersion) => `No ${LOADER_NAME[loader]} version for ${mcVersion} yet`,
     emptyBody: "Choose a different game version or loader.",
-    loadingLabel: "Loading loader versions",
+    loadingLabel: "Loading the loader versions",
   },
 
   cover: {
     title: "Choose a cover block",
-    body: "For the instance card, sidebar icon and large Home card.",
+    body: "For the instance card, sidebar icon, and large Home card.",
     shuffle: "Random block",
     listLabel: "Cover blocks",
   },
@@ -130,7 +133,7 @@ export const CREATE_COPY = {
     java: "Java",
     javaInstalled: (major, vendor) => `Java ${major} · Installed (${vendor})`,
     javaAuto: (major) => `Needs Java ${major}, will be downloaded automatically`,
-    javaManual: (major) => `Install Java ${major} before launch (auto-download is off)`,
+    javaManual: (major) => `Install Java ${major} before launch (automatic downloads are off)`,
     javaUnknown: (reason) => `Couldn't check which Java is needed: ${reason}`,
     javaPinnedMismatch: (pinned, required) => `Will use the default Java ${pinned}, but this version needs Java ${required}`,
     javaPinnedMissing: "The default Java set in Settings wasn't found",
@@ -154,11 +157,11 @@ export const CREATE_COPY = {
         source === null ? "From the default settings in the data folder" : savedAt === null ? `From “${source}”` : `From “${source}”, saved ${formatRelative(savedAt, now)}`,
       templateBlocked: {
         loading: "Loading default settings…",
-        disabled: "Using default settings for new instances is off. You can turn it on in Settings > Game.",
+        disabled: `Using default settings for new instances is off. You can turn it on in Settings > ${SETTINGS_SECTION_LABEL.game}.`,
         empty: "No default settings yet. You can save some from the settings of any instance.",
         shared: "This instance shares the settings in .minecraft with other instances that aren't isolated, so default settings can't be used.",
       },
-      templateUnreadable: (message) => `Couldn't load default settings: ${message}`,
+      templateUnreadable: (message) => `Couldn't read the default settings: ${message}`,
       api: (name) => `Also install ${name}`,
       apiNote: (loader) => `Most ${LOADER_NAME[loader]} mods need it`,
       apiMissing: (name, mcVersion) => `No ${name} version for ${mcVersion} yet`,
@@ -168,7 +171,7 @@ export const CREATE_COPY = {
           ? "Install performance mods"
           : names.length <= 2
             ? `Install performance mods (${listNames(names)})`
-            : `Install performance mods (${names.slice(0, 2).join(", ")} and ${names.length - 2} more)`,
+            : `Install performance mods (${names.slice(0, 2).join(", ")}, and ${names.length - 2} more)`,
       names: (names) => names.join(", "),
       missingVersion: (names, mcVersion) => `${listNames(names)} ${names.length === 1 ? "isn't" : "aren't"} available for ${mcVersion} yet and won't be installed`,
       missingProject: (names) => `${listNames(names)} ${names.length === 1 ? "wasn't" : "weren't"} found on Modrinth and won't be installed`,

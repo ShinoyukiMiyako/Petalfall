@@ -14,7 +14,7 @@ export const CLONE_COPY = {
   retry: "Retry",
   size: "To be copied",
   sizeValue: (bytes, files) => `${formatBytes(bytes)} · ${files === 1 ? "1 file" : `${files} files`}`,
-  free: "Available space",
+  free: "Free space",
   notIsolated: "Version isolation is off for this instance, so the copy will share mods and worlds with the original.",
   excluded: "Play history, world backups, and launch logs won't be copied.",
   blockedTitle: "Can't duplicate right now",

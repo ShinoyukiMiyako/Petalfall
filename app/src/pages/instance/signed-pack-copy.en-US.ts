@@ -54,7 +54,7 @@ export const SIGNED_PACK_COPY = {
   unsubscribe: "Unsubscribe",
   unsubscribeRevoked: "Unsubscribe and disable modpack mods",
   unsubscribeTitle: "Unsubscribe from this modpack?",
-  unsubscribeBody: "This instance's subscription record and the modpack's file records will be removed. Installed mods, config files and worlds will stay on this computer.",
+  unsubscribeBody: "This instance's subscription record and the modpack's file records will be removed. Installed mods, config files, and worlds will stay on this computer.",
   unsubscribeConfirm: "Unsubscribe",
   unsubscribedToast: "Unsubscribed",
   unsubscribedBody: "The subscription record was removed. Existing files were kept",

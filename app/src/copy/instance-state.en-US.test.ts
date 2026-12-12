@@ -36,8 +36,8 @@ describe("英文的实例状态句子", () => {
   it("有实例依赖它、删不了：点名最多两个，其余写总数，动词随个数变", () => {
     expect(DELETE_INSTANCE_COPY.blocked("1.21", ["A"])).toBe("Can't delete “1.21”: “A” depends on it. Delete that instance first.");
     expect(DELETE_INSTANCE_COPY.blocked("1.21", ["A", "B"])).toBe("Can't delete “1.21”: “A” and “B” depend on it. Delete those instances first.");
-    expect(DELETE_INSTANCE_COPY.hasDependents("1.21", ["A", "B", "C"]).body).toBe("“A”, “B” and 1 other instance depend on it. Delete those instances first");
-    expect(DELETE_INSTANCE_COPY.hasDependents("1.21", ["A", "B", "C", "D"]).body).toBe("“A”, “B” and 2 other instances depend on it. Delete those instances first");
+    expect(DELETE_INSTANCE_COPY.hasDependents("1.21", ["A", "B", "C"]).body).toBe("“A”, “B”, and 1 other instance depend on it. Delete those instances first");
+    expect(DELETE_INSTANCE_COPY.hasDependents("1.21", ["A", "B", "C", "D"]).body).toBe("“A”, “B”, and 2 other instances depend on it. Delete those instances first");
   });
 
   it("依赖的实例正忙：写明是哪个操作、它在做什么", () => {

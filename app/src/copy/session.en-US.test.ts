@@ -50,7 +50,7 @@ describe("启动失败", () => {
     const global = failureCopy("java_too_old", { ...params, pinned_by: "global" }, STEVE);
     expect(global).toEqual({
       title: "Java 17 can't run 1.21.1",
-      body: "Minecraft 1.21.1 requires Java 21 or later. The default Java in Settings is set to Java 17.",
+      body: "Minecraft 1.21.1 requires Java 21 or later. The default Java set in Settings is Java 17.",
       fix: { kind: "auto_default_java", label: "Set default Java to automatic" },
       secondary: { kind: "pick_java", label: "Choose Java" },
     });

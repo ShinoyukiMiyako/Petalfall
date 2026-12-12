@@ -189,7 +189,7 @@ fn too_new_text(
         UiLanguage::EnUs => {
             let headline = format!("{APP_NAME_EN} {app_version} can't read the data here");
             let kept = format!(
-                "To avoid misreading or damaging them, {APP_NAME_EN} didn't open, and the settings, accounts and other data here were left unchanged."
+                "To avoid misreading or damaging them, {APP_NAME_EN} didn't open, and the settings, accounts, and other data here were left unchanged."
             );
             match writer {
                 Some(writer) => {
@@ -256,7 +256,7 @@ fn unreadable_text(lang: UiLanguage, path: &Path, reason: &StampProblem) -> [Str
         UiLanguage::EnUs => [
             format!("{APP_NAME_EN} can't read the data format record here"),
             format!(
-                "{path}: {reason}. To avoid misreading or damaging the data here, {APP_NAME_EN} didn't open, and the settings, accounts and other data were left unchanged. Another program has most likely modified this file. Include the path and reason above if you report the problem."
+                "{path}: {reason}. To avoid misreading or damaging the data here, {APP_NAME_EN} didn't open, and the settings, accounts, and other data were left unchanged. Another program has most likely modified this file. Include the path and reason above if you report the problem."
             ),
             "Open the folder that contains this file?".to_owned(),
         ],
@@ -606,11 +606,11 @@ mod tests {
         let texts = dialogs(UiLanguage::EnUs, "Access is denied. (os error 5)");
 
         let expected = [
-            "Petalfall 1.0.0-beta.5 can't read the data here\n\nThe settings and accounts in D:\\Petalfall have been used by Petalfall Preview 1.1.0-dev.57, and this version can't read them. To avoid misreading or damaging them, Petalfall didn't open, and the settings, accounts and other data here were left unchanged. To keep using this data, install Petalfall Preview 1.1.0-dev.57 or later.\n\nOpen the Preview download page?",
-            "Petalfall 1.0.0-beta.5 can't read the data here\n\nThe settings and accounts in D:\\Petalfall have been used by Petalfall Beta 1.2.0-beta.3, and this version can't read them. To avoid misreading or damaging them, Petalfall didn't open, and the settings, accounts and other data here were left unchanged. To keep using this data, install Petalfall Beta 1.2.0-beta.3 or later.\n\nOpen the Beta download page?",
-            "Petalfall 1.0.0-beta.5 can't read the data here\n\nThe settings and accounts in D:\\Petalfall have been used by Petalfall Stable 2.0.0, and this version can't read them. To avoid misreading or damaging them, Petalfall didn't open, and the settings, accounts and other data here were left unchanged. To keep using this data, install Petalfall Stable 2.0.0 or later.\n\nOpen the Stable download page?",
-            "Petalfall 1.0.0-beta.5 can't read the data here\n\nThe settings and accounts in D:\\Petalfall have been used by a newer version of Petalfall, and this version can't read them. To avoid misreading or damaging them, Petalfall didn't open, and the settings, accounts and other data here were left unchanged. To keep using this data, install a newer version of Petalfall.\n\nOpen the download page?",
-            "Petalfall can't read the data format record here\n\nD:\\Petalfall\\data-format.json: not valid JSON: expected value at line 1 column 1. To avoid misreading or damaging the data here, Petalfall didn't open, and the settings, accounts and other data were left unchanged. Another program has most likely modified this file. Include the path and reason above if you report the problem.\n\nOpen the folder that contains this file?",
+            "Petalfall 1.0.0-beta.5 can't read the data here\n\nThe settings and accounts in D:\\Petalfall have been used by Petalfall Preview 1.1.0-dev.57, and this version can't read them. To avoid misreading or damaging them, Petalfall didn't open, and the settings, accounts, and other data here were left unchanged. To keep using this data, install Petalfall Preview 1.1.0-dev.57 or later.\n\nOpen the Preview download page?",
+            "Petalfall 1.0.0-beta.5 can't read the data here\n\nThe settings and accounts in D:\\Petalfall have been used by Petalfall Beta 1.2.0-beta.3, and this version can't read them. To avoid misreading or damaging them, Petalfall didn't open, and the settings, accounts, and other data here were left unchanged. To keep using this data, install Petalfall Beta 1.2.0-beta.3 or later.\n\nOpen the Beta download page?",
+            "Petalfall 1.0.0-beta.5 can't read the data here\n\nThe settings and accounts in D:\\Petalfall have been used by Petalfall Stable 2.0.0, and this version can't read them. To avoid misreading or damaging them, Petalfall didn't open, and the settings, accounts, and other data here were left unchanged. To keep using this data, install Petalfall Stable 2.0.0 or later.\n\nOpen the Stable download page?",
+            "Petalfall 1.0.0-beta.5 can't read the data here\n\nThe settings and accounts in D:\\Petalfall have been used by a newer version of Petalfall, and this version can't read them. To avoid misreading or damaging them, Petalfall didn't open, and the settings, accounts, and other data here were left unchanged. To keep using this data, install a newer version of Petalfall.\n\nOpen the download page?",
+            "Petalfall can't read the data format record here\n\nD:\\Petalfall\\data-format.json: not valid JSON: expected value at line 1 column 1. To avoid misreading or damaging the data here, Petalfall didn't open, and the settings, accounts, and other data were left unchanged. Another program has most likely modified this file. Include the path and reason above if you report the problem.\n\nOpen the folder that contains this file?",
             "Petalfall couldn't record the data format\n\nD:\\Petalfall\\data-format.json: Access is denied. (os error 5). To keep earlier versions from misreading the data here, Petalfall didn't open. Free up disk space or allow Petalfall in your antivirus software, then open Petalfall again.\n\nOpen the folder that contains this file?",
         ];
         assert_eq!(texts, expected.map(|text| ("Petalfall", text.to_owned())));

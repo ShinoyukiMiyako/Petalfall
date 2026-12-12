@@ -4,6 +4,7 @@ import { formatBytes, formatElapsed, formatRelative, formatSpeed } from "../doma
 import type { BaseBlockingActivity } from "../domain/types";
 import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.en-US";
 import { BASE_ACTIVITY_LABEL } from "./instance-state.en-US";
 import type * as zh from "./session.zh-CN";
 
@@ -111,13 +112,13 @@ export const SENTENCE_END = "." satisfies Copy<typeof zh.SENTENCE_END>;
 
 export const APP_NOT_APPROVED = {
   title: "Sign-in app not approved",
-  body: `The Microsoft app (client_id) that ${APP_NAME_EN} uses hasn't been approved to access Minecraft services. This has nothing to do with your account or network. You can switch to an approved client_id in Settings > General > Advanced.`,
+  body: `The Microsoft app (client_id) that ${APP_NAME_EN} uses hasn't been approved to access Minecraft services. This has nothing to do with your account or network. You can switch to an approved client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced.`,
   fixLabel: "Open Settings",
 } satisfies Copy<typeof zh.APP_NOT_APPROVED>;
 
 export const MSA_CLIENT_ID_MISSING = {
   title: "Microsoft sign-in not included",
-  body: `This version of ${APP_NAME_EN} doesn't include a Microsoft app client_id, which is the case for all self-built versions and forks. To sign in, register your own app, get it approved and enter its client_id in Settings > General > Advanced.`,
+  body: `This version of ${APP_NAME_EN} doesn't include a Microsoft app client_id, which is the case for all self-built versions and forks. To sign in, register your own app, get it approved, and enter its client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced.`,
   reason: "This version doesn't include Microsoft sign-in. Enter a client_id in Settings to use it",
   onboardingReason: "This version doesn't include Microsoft sign-in. Finish the setup wizard first, then enter a client_id in Settings",
   fixLabel: "Open Settings",
@@ -146,15 +147,15 @@ export const FAILURE_TOAST_LABEL = {
 export const LAUNCH_FAILURE = {
   java_missing: {
     title: (major: number) => `Java ${major} not found`,
-    body: (mcVersion: string, major: number) => `Minecraft ${mcVersion} requires Java ${major}, and automatic downloads are turned off.`,
+    body: (mcVersion: string, major: number) => `Minecraft ${mcVersion} requires Java ${major}, and automatic downloads are off.`,
   },
   java_pinned_missing: {
-    global: { title: "Default Java not found", body: (path: string) => `Couldn't find the default Java selected in Settings: ${path}.` },
-    instance: { title: "Selected Java not found", body: (path: string) => `Couldn't find the Java selected in the instance settings: ${path}.` },
+    global: { title: "Default Java not found", body: (path: string) => `The default Java set in Settings wasn't found: ${path}.` },
+    instance: { title: "Selected Java not found", body: (path: string) => `The Java selected in the instance settings wasn't found: ${path}.` },
   },
   java_too_old: {
     title: (current: number, mcVersion: string) => `Java ${current} can't run ${mcVersion}`,
-    globalBody: (mcVersion: string, major: number, current: number) => `Minecraft ${mcVersion} requires Java ${major} or later. The default Java in Settings is set to Java ${current}.`,
+    globalBody: (mcVersion: string, major: number, current: number) => `Minecraft ${mcVersion} requires Java ${major} or later. The default Java set in Settings is Java ${current}.`,
     instanceBody: (mcVersion: string, major: number) => `Minecraft ${mcVersion} requires Java ${major} or later.`,
   },
   account_relogin: { title: "Sign-in required", body: (account: string) => `The sign-in for ${account} has expired.` },
@@ -235,7 +236,7 @@ export const LAUNCH_WARNING_TEXT = {
   },
   player_name_chars: {
     title: "Player name has spaces or non-ASCII characters",
-    body: "Minecraft 1.20.2 and 1.20.3 can't open worlds or join servers with this name. Use a name with only English letters, digits and underscores: for an offline account, create a new account; for an authlib-injector account, change the name on the skin site.",
+    body: "Minecraft 1.20.2 and 1.20.3 can't open worlds or join servers with this name. Use a name with only English letters, digits, and underscores: for an offline account, create a new account; for an authlib-injector account, change the name on the skin site.",
   },
   assets_incomplete: {
     title: "Some asset files weren't downloaded",
@@ -243,7 +244,7 @@ export const LAUNCH_WARNING_TEXT = {
   },
   jvm_memory_unit: {
     title: "Invalid memory value in JVM arguments",
-    body: "The number after -Xmx or -Xms can only be followed by k, m, g or t, for example -Xmx4g.",
+    body: "The number after -Xmx or -Xms can only be followed by k, m, g, or t, for example -Xmx4g.",
   },
   jvm_min_over_max: {
     title: "Minimum memory is higher than maximum memory",

@@ -63,7 +63,7 @@ export const DELETE_INSTANCE_COPY = {
   backupsKeptLead: (count) => (count === 1 ? "1 world backup is kept in " : `${count} world backups are kept in `),
   backupsKeptTail: ". Backups aren't deleted with the instance.",
   backupsLeftLead: (count) => (count === 1 ? "1 backup of its former worlds is kept in " : `${count} backups of its former worlds are kept in `),
-  noWorlds: "This instance has no worlds. The instance folder, its mods and its config files will be moved to the Recycle Bin.",
+  noWorlds: "This instance has no worlds. The instance folder, its mods, and its config files will be moved to the Recycle Bin.",
   pendingTask: "The installation in progress will be canceled first.",
   confirmLabel: (worlds) => (worlds === 0 ? "Delete instance" : `Delete instance and ${worlds === 1 ? "1 world" : `${worlds} worlds`}`),
   previewLoading: "Checking which worlds will be deleted…",
@@ -71,13 +71,15 @@ export const DELETE_INSTANCE_COPY = {
   close: "Close",
 } satisfies Copy<typeof zh.DELETE_INSTANCE_COPY>;
 
+const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
+
 export const DELETE_BLOCKED_COPY = {
   title: (name) => `Can't delete “${name}”`,
   body: (named, total) => {
     const names = named.map((name) => `“${name}”`);
     const others = total - named.length;
-    if (others > 0) return `${names.join(", ")} and ${others === 1 ? "1 other instance" : `${others} other instances`} depend on it. Delete those instances first`;
-    return total === 1 ? `${names[0]} depends on it. Delete that instance first` : `${names.join(" and ")} depend on it. Delete those instances first`;
+    if (others > 0) return `${LIST.format([...names, others === 1 ? "1 other instance" : `${others} other instances`])} depend on it. Delete those instances first`;
+    return total === 1 ? `${names[0]} depends on it. Delete that instance first` : `${LIST.format(names)} depend on it. Delete those instances first`;
   },
   sentence: (title, body) => `${title}: ${body}.`,
 } satisfies Copy<typeof zh.DELETE_BLOCKED_COPY>;
@@ -131,7 +133,7 @@ export const BASE_BUSY_COPY = {
 export const INSTANCE_LOCK_REASON = {
   running: "The game is running. Stop it first",
   runningMods: "Mod files are in use while the game is running",
-  installing: "The instance is downloading missing files",
+  installing: "This instance is downloading missing files",
   renameRunning: "Can't rename while the game is running",
   renameInstalling: "An installation is writing to this instance's folder",
   moveRunning: "Can't move while the game is running",
@@ -162,15 +164,15 @@ export const INSTANCE_LOCK_REASON = {
     upgrade: "Can't upgrade while this instance's worlds are being backed up or restored",
   },
   moving: {
-    mods: "Can't change mods while the instance is being moved to another game directory",
-    rename: "Can't rename while the instance is being moved to another game directory",
-    repair: "Can't repair while the instance is being moved to another game directory",
-    reinstallLoader: "Can't reinstall the loader while the instance is being moved to another game directory",
-    delete: "Can't delete while the instance is being moved to another game directory",
-    move: "The instance is being moved to another game directory",
-    modpackUpdate: "Can't update the modpack while the instance is being moved to another game directory",
-    clone: "Can't duplicate while the instance is being moved to another game directory",
-    upgrade: "Can't upgrade while the instance is being moved to another game directory",
+    mods: "Can't change mods while this instance is being moved to another game directory",
+    rename: "Can't rename while this instance is being moved to another game directory",
+    repair: "Can't repair while this instance is being moved to another game directory",
+    reinstallLoader: "Can't reinstall the loader while this instance is being moved to another game directory",
+    delete: "Can't delete while this instance is being moved to another game directory",
+    move: "This instance is being moved to another game directory",
+    modpackUpdate: "Can't update the modpack while this instance is being moved to another game directory",
+    clone: "Can't duplicate while this instance is being moved to another game directory",
+    upgrade: "Can't upgrade while this instance is being moved to another game directory",
   },
   cloning: {
     mods: "Can't change mods while this instance is being duplicated",

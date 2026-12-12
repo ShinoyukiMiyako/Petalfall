@@ -2,10 +2,11 @@
 
 import { formatBytes } from "../domain/format";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.en-US";
 import type * as zh from "./cover.zh-CN";
 
 const IMAGE_BODY =
-  "PNG, JPEG and WebP files up to 20 MB. The image is cropped to a centered square, scaled to 16×16 and shown on all three faces. It's saved in this instance only and isn't included in exported modpacks.";
+  "PNG, JPEG, and WebP files up to 20 MB. The image is cropped to a centered square, scaled to 16 × 16, and shown on all three faces. It's saved in this instance only and isn't included in exported modpacks.";
 
 export const BLOCK_PICKER_COPY = {
   title: "Choose a cover block",
@@ -29,9 +30,9 @@ export const BLOCK_PICKER_COPY = {
     search: "Search results",
   },
   searchLabel: "Search blocks",
-  searchPlaceholder: "Search by English name, Chinese name or ID",
+  searchPlaceholder: "Search by English name, Chinese name, or ID",
   noMatch: (query: string) => `No results for “${query}”`,
-  noMatchBody: "Try another keyword. You can search by English name, Chinese name or block ID",
+  noMatchBody: "Try another keyword. You can search by English name, Chinese name, or block ID",
   image: {
     title: "Use a custom image as the block",
     currentTitle: "Using a custom image",
@@ -43,7 +44,7 @@ export const BLOCK_PICKER_COPY = {
 } satisfies Copy<typeof zh.BLOCK_PICKER_COPY>;
 
 const SOURCE_AND_SIZE =
-  "Textures are downloaded from Mojang's official source or a mirror, following the file download source in Settings > Downloads. The full download is about 20 to 40 MB. Afterwards, only the block-related files are kept, which take up less than 1 MB.";
+  `Textures are downloaded from Mojang's official source or a mirror, following the file download source in Settings > ${SETTINGS_SECTION_LABEL.download}. The full download is about 20 to 40 MB. Afterwards, only the block-related files are kept, which take up less than 1 MB.`;
 
 export const ART_DOWNLOAD_COPY = {
   title: "No vanilla textures on this computer",

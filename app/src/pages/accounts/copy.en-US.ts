@@ -58,7 +58,7 @@ export const ACCOUNTS_COPY = {
 
   offline: {
     title: "No network connection",
-    body: "Adding Microsoft or authlib-injector accounts, refreshing account info and changing skins need an internet connection. Offline accounts still work as usual.",
+    body: "Adding Microsoft or authlib-injector accounts, refreshing account info, and changing skins need an internet connection. Offline accounts still work as usual.",
     needsNetwork: "Connect to the internet to sign in",
   },
 } satisfies Copy<typeof zh.ACCOUNTS_COPY>;
@@ -69,11 +69,11 @@ export const SKIN_COPY = {
   current: "Current skin",
   next: "New skin",
   pick: "Choose image",
-  pickHint: "Drag in or choose a 64x64 or 64x32 PNG image",
+  pickHint: "Drag in or choose a 64 × 64 or 64 × 32 PNG image",
   model: "Player model",
   wide: "Wide (Steve)",
   slim: "Slim (Alex)",
-  slimNeedsModern: "Skins in the old 64x32 format only support the “Wide” model",
+  slimNeedsModern: "Skins in the old 64 × 32 format only support the “Wide” model",
   notAllowed: (server) => `${server} doesn't allow uploading skins from ${APP_NAME_EN}. Please change your skin on that server's website`,
   notAllowedReason: (server) => `${server} doesn't allow uploading skins from ${APP_NAME_EN}`,
   checking: "Checking whether the server allows uploads…",
@@ -97,7 +97,7 @@ export const SKIN_COPY = {
   revertFailed: "Couldn't go back to the previous skin",
   accountRemoved: (name) => `The change took effect on the server. Account ${name} was deleted in the meantime.`,
   stale: { title: "The new skin may take a while to show", body: "The server accepted the change but still returns the old skin. Refresh account info later." },
-  pickDialogFailed: "Couldn't open the dialog for choosing an image",
+  pickDialogFailed: "Couldn't open the image picker",
   prepareFailed: "Couldn't read the skin image",
   uploadFailed: "Couldn't change the skin",
   resetFailed: "Couldn't reset to the default skin",
@@ -106,7 +106,7 @@ export const SKIN_COPY = {
     unreadable: "Couldn't read the image. Make sure the file exists and isn't in use by another program",
     too_large: "The image is larger than 1 MB, so it isn't a valid skin file",
     unsupported_format: "Only PNG images are supported",
-    bad_size: (width, height) => `The image is ${width}x${height}. Skins must be 64x64 or 64x32`,
+    bad_size: (width, height) => `The image is ${width} × ${height}. Skins must be 64 × 64 or 64 × 32`,
     decode_failed: "Couldn't decode the image. The file may be damaged",
   },
 } satisfies Copy<typeof zh.SKIN_COPY>;
@@ -120,7 +120,7 @@ export const CAPE_COPY = {
   listFailed: "Couldn't read this account's capes",
   retry: "Retry",
   pick: "Choose image",
-  pickHint: "Choose a 64x32 PNG image",
+  pickHint: "Choose a 64 × 32 PNG image",
   draftLabel: "New cape",
   upload: "Upload cape",
   clear: "Remove cape",
@@ -144,7 +144,7 @@ export const CAPE_COPY = {
     unreadable: "Couldn't read the image. Make sure the file exists and isn't in use by another program",
     too_large: "The image is larger than 1 MB, so it isn't a valid cape file",
     unsupported_format: "Only PNG images are supported",
-    bad_size: (width, height) => `The image is ${width}x${height}. Capes must be 64x32`,
+    bad_size: (width, height) => `The image is ${width} × ${height}. Capes must be 64 × 32`,
     decode_failed: "Couldn't decode the image. The file may be damaged",
   },
 } satisfies Copy<typeof zh.CAPE_COPY>;

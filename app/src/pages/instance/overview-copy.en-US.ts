@@ -1,11 +1,12 @@
 // 实例详情页文案的英文译表。各条的用处与取舍见简体中文源表 overview-copy.zh-CN.ts。
 
 import { LOADER_NAME } from "../../copy/common";
+import { SETTINGS_SECTION_LABEL } from "../../copy/common.en-US";
 import { cluePointer } from "../../copy/crash";
 import { formatBytes, formatPlaytime } from "../../domain/format";
 import type { LoaderKind } from "../../domain/types";
-import { APP_NAME_EN } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
+import { AFTER_LAUNCH, GENERAL_COPY } from "../settings/general-copy.en-US";
 import type * as zh from "./overview-copy.zh-CN";
 
 /** 数量加名词：只有 1 用单数，0 也用复数。 */
@@ -36,7 +37,7 @@ export const HERO_COPY = {
   renamed: (name) => `Renamed to “${name}”`,
   versionUnknown: "Unknown version",
   broken: "Incomplete files",
-  brokenUnreadable: "Can't read version JSON",
+  brokenUnreadable: "Couldn't read the version JSON",
   installing: (pct) => `Installing ${pct}`,
   updating: (pct) => `Updating ${pct}`,
   rollingBack: (pct) => `Rolling back ${pct}`,
@@ -271,7 +272,7 @@ export const OVERVIEW_COPY = {
     legacy: "Versions before 1.20 can't launch straight into a world",
     moving: "Can't launch while this instance is being moved to another game directory",
     cloning: "Can't launch while this instance is being duplicated",
-    backingUp: "Can't launch until the world backup or restore finishes",
+    backingUp: "Can't launch while worlds are being backed up or restored",
     launching: "This instance is starting",
     running: "The game is running",
   },
@@ -284,7 +285,7 @@ export const OVERVIEW_COPY = {
   collapse: "Show less",
   worldsEmptyTitle: "No worlds yet",
   worldsEmptyBody: "Launch the game and create a world, and it will appear here.",
-  worldsError: "Couldn't read worlds",
+  worldsError: "Couldn't load the world list",
   retry: "Retry",
 
   infoTitle: "Instance info",
@@ -299,7 +300,7 @@ export const OVERVIEW_COPY = {
   createdUnknown: "Not recorded by the file system",
   javaAutoFound: (major) => `Automatic · Java ${major}`,
   javaAutoDownload: "Automatic · downloads at launch",
-  javaAutoNoDownload: "Automatic · not installed, automatic download is off",
+  javaAutoNoDownload: "Automatic · not installed, automatic downloads are off",
   javaPinned: (major) => `Java ${major}`,
   javaPinnedMissing: "The selected Java is no longer on this computer",
   javaGlobalPinned: (major) => `Default · Java ${major}`,
@@ -380,8 +381,8 @@ export const WORLD_BACKUP_COPY = {
   remove: "Delete",
   removeLabel: (moment) => `Delete the backup from ${moment}`,
   autoOnNote: (keep) => `Worlds you've played are backed up automatically after the game exits. Each world keeps up to ${count(keep, "automatic backup", "automatic backups")}.`,
-  autoOffNote: "Automatic backups are off. You can turn them on in Settings > Game.",
-  autoSkippedNote: `“After the game starts” is set to “Close ${APP_NAME_EN}”, so worlds won't be backed up automatically when the game exits. You can change this in Settings > General.`,
+  autoOffNote: `Automatic backups are off. You can turn them on in Settings > ${SETTINGS_SECTION_LABEL.game}.`,
+  autoSkippedNote: `“${GENERAL_COPY.afterLaunch}” is set to “${AFTER_LAUNCH.close.label}”, so worlds won't be backed up automatically when the game exits. You can change this in Settings > ${SETTINGS_SECTION_LABEL.general}.`,
   goSettings: "Open Settings",
   openFolder: "Open backup folder",
   noFolderYet: "No backups yet, so the backup folder hasn't been created",

@@ -3,6 +3,7 @@
 import type { Platform } from "../domain/types";
 import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.en-US";
 import type * as zh from "./pack-source.zh-CN";
 import { PLATFORM_NAME } from "./platform-name";
 
@@ -37,11 +38,11 @@ export const PACK_SOURCE_COPY = {
   platformMalwareTitle: "The platform has flagged the current version as malicious",
   platformMalwareBody: platformMalwareText,
   platformMalwareLaunched:
-    "If the game has been launched with this version, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and scan this computer with antivirus software.",
+    "If the game has been launched with this version, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and run an antivirus scan of this computer.",
 } satisfies Copy<typeof zh.PACK_SOURCE_COPY>;
 
 export const PACK_UPDATE_BLOCKED_COPY = {
   reupdate: "Update again",
   restrictedOn: `“Download restricted CurseForge files automatically” is on. Only files that ${APP_NAME_EN} can't download directly stay on this list. If the list was created before this setting was turned on, choose “Update again” to try once more.`,
-  restrictedOff: `After “Download restricted CurseForge files automatically” is turned on in Settings > Downloads, ${APP_NAME_EN} will try a direct download first when you update again.`,
+  restrictedOff: `After “Download restricted CurseForge files automatically” is turned on in Settings > ${SETTINGS_SECTION_LABEL.download}, ${APP_NAME_EN} will try a direct download first when you update again.`,
 } satisfies Copy<typeof zh.PACK_UPDATE_BLOCKED_COPY>;

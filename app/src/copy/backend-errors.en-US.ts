@@ -5,25 +5,26 @@
 
 import { formatBytes } from "../domain/format";
 import { APP_NAME_EN } from "../lib/app-info";
-import { INSTANCE_NAME_ERROR } from "./common";
-import { DATA_FORMAT_TASK_FAILURE } from "./data-format";
+import { INSTANCE_NAME_ERROR, SETTINGS_SECTION_LABEL } from "./common.en-US";
+import { DATA_FORMAT_TASK_FAILURE } from "./data-format.en-US";
 import { byKind, withDetail, within, type ErrorText, type LaunchCauseText } from "./error-detail";
 import { fileUnavailableText } from "./pack-source";
 
 /** 一句话里最多点几个名字，其余写总数。 */
 const NAMED = 3;
 
-/** 点名：“A”, “B”, “C” and 2 others。 */
+const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
+
+/** 点名：“A”, “B”, “C”, and 2 others。 */
 function listed(names: readonly string[]): string {
   const shown = names.slice(0, NAMED).map((name) => `“${name}”`);
   const rest = names.length - shown.length;
-  const parts = rest === 0 ? shown : [...shown, `${rest} ${rest === 1 ? "other" : "others"}`];
-  return parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
+  return LIST.format(rest === 0 ? shown : [...shown, `${rest} ${rest === 1 ? "other" : "others"}`]);
 }
 
 const INTERNAL = `Something went wrong in ${APP_NAME_EN}. If this keeps happening, please report it and include the error details.`;
-const APP_NOT_APPROVED = `The Microsoft application that ${APP_NAME_EN} uses isn't approved to access Minecraft services (Invalid app registration).`;
-const CLIENT_ID_MISSING = "This build doesn't include a client_id for Microsoft sign-in. Enter one in Settings > General > Advanced, or set the PETALFALL_MSA_CLIENT_ID environment variable.";
+const APP_NOT_APPROVED = `The Microsoft app that ${APP_NAME_EN} uses isn't approved to access Minecraft services (Invalid app registration).`;
+const CLIENT_ID_MISSING = `This build doesn't include a client_id for Microsoft sign-in. Enter one in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced, or set the PETALFALL_MSA_CLIENT_ID environment variable.`;
 const LOADER_REINSTALL = "They can only be created by the loader's installer, so the loader needs to be reinstalled.";
 const UPDATES_OFF = "so automatic updates are turned off";
 const SOURCE_BEHIND = "The update source hasn't caught up yet.";
@@ -50,7 +51,7 @@ const gameBusy = (rule: string): ErrorText =>
 const unreachable = (who: string) => ({ connect: `Couldn't connect to ${who}.`, timeout: `Timed out while waiting for ${who}.` });
 
 const noSpace = (where: string): ErrorText =>
-  withDetail({ needed: "number", available: "number" }, ({ needed, available }) => `Not enough space on ${where}: ${formatBytes(needed)} needed, ${formatBytes(available)} available.`, `Not enough space on ${where}.`);
+  withDetail({ needed: "number", available: "number" }, ({ needed, available }) => `Not enough space on ${where}: ${formatBytes(needed)} needed, ${formatBytes(available)} free.`, `Not enough space on ${where}.`);
 
 export const BACKEND_ERROR_TEXT = {
   // ---------------------------------------------------------------- 通用
@@ -182,8 +183,8 @@ export const BACKEND_ERROR_TEXT = {
   java_failed: byKind("network", unreachable("the Java download source"), "Java couldn't be detected, or the Java runtime couldn't be downloaded."),
   java_missing: withDetail(
     { major: "number" },
-    ({ major }) => `Java ${major} wasn't found, and “Download Java automatically” is off in Settings > Java. Turn it on, or install Java ${major} manually.`,
-    "The required Java version wasn't found, and “Download Java automatically” is off in Settings > Java. Turn it on, or install the required version manually.",
+    ({ major }) => `Java ${major} wasn't found, and “Download Java automatically” is off in Settings > ${SETTINGS_SECTION_LABEL.java}. Turn it on, or install Java ${major} manually.`,
+    `The required Java version wasn't found, and “Download Java automatically” is off in Settings > ${SETTINGS_SECTION_LABEL.java}. Turn it on, or install the required version manually.`,
   ),
   java_path_invalid: byKind(
     "reason",
@@ -389,8 +390,8 @@ export const BACKEND_ERROR_TEXT = {
         has_dependents: withDetail({ dependents: "names" }, ({ dependents }) => `The instance can't be upgraded: other instances depend on it: ${listed(dependents)}.`, "The instance can't be upgraded: other instances depend on it."),
         external_loader: withDetail(
           { name: "text" },
-          ({ name }) => `The instance can't be upgraded: it has ${name} installed, and only Fabric, Quilt, Forge and NeoForge are supported.`,
-          "The instance can't be upgraded: only Fabric, Quilt, Forge and NeoForge are supported.",
+          ({ name }) => `The instance can't be upgraded: it has ${name} installed, and only Fabric, Quilt, Forge, and NeoForge are supported.`,
+          "The instance can't be upgraded: only Fabric, Quilt, Forge, and NeoForge are supported.",
         ),
         current_unknown: "The instance can't be upgraded: its current game version or loader can't be read.",
         same_as_current: "The target is the same as the current version.",
@@ -492,8 +493,8 @@ export const BACKEND_ERROR_TEXT = {
       version_unknown: "This instance can't be made into a modpack because its game version couldn't be recognized.",
       loader_unsupported: withDetail(
         { loader: "text" },
-        ({ loader }) => `The modpack format doesn't support ${loader}. Only Fabric, Quilt, Forge and NeoForge are supported.`,
-        "The modpack format only supports Fabric, Quilt, Forge and NeoForge.",
+        ({ loader }) => `The modpack format doesn't support ${loader}. Only Fabric, Quilt, Forge, and NeoForge are supported.`,
+        "The modpack format only supports Fabric, Quilt, Forge, and NeoForge.",
       ),
       loader_version_unknown: "This instance can't be made into a modpack because its loader version couldn't be recognized.",
       multiple_loaders: "This instance has more than one loader installed, but a modpack can only include one.",
@@ -524,7 +525,7 @@ export const BACKEND_ERROR_TEXT = {
     ({ path }) => `${path} is a directory junction or symbolic link. The in-place update was stopped, and no files were changed.`,
     "The instance contains a directory junction or symbolic link. The in-place update was stopped, and no files were changed.",
   ),
-  modpack_sync_protected_path: "The modpack tries to write to a protected location (worlds, screenshots, logs or the instance's own version files), so it was refused.",
+  modpack_sync_protected_path: "The modpack tries to write to a protected location (worlds, screenshots, logs, or the instance's own version files), so it was refused.",
   modpack_sync_pending: withDetail(
     { id: "text" },
     ({ id }) => `The last modpack update of “${id}” didn't finish. Continue it from the modpack card on the instance page, or revert to the version before the interruption.`,
@@ -553,8 +554,8 @@ export const BACKEND_ERROR_TEXT = {
   pack_link_invalid: withDetail({ url: "text" }, ({ url }) => `${url} isn't a modpack link that can be recognized.`, "The modpack link couldn't be recognized."),
   pack_hash_mismatch: withDetail(
     { expected: "text", actual: "text" },
-    ({ expected, actual }) => `The modpack doesn't match the checksum in the link (expected one that starts with ${expected}, got ${actual}).`,
-    "The modpack doesn't match the checksum in the link.",
+    ({ expected, actual }) => `The modpack doesn't match the modpack hash in the link (expected one that starts with ${expected}, got ${actual}).`,
+    "The modpack doesn't match the modpack hash in the link.",
   ),
   pack_updates_suspended: byKind(
     "scope",
@@ -582,7 +583,7 @@ export const BACKEND_ERROR_TEXT = {
   ),
 
   // ---------------------------------------------------------------- 自托管的签名整合包
-  signed_link_invalid: "The subscription link isn't valid. Please ask the server owner for the complete link.",
+  signed_link_invalid: "The subscription link isn't valid. Please ask the server owner for the full link.",
   signed_manifest_unreachable: withDetail({ url: "text" }, ({ url }) => `Couldn't get the modpack manifest from ${url}.`, "Couldn't get the modpack manifest."),
   signed_manifest_invalid: "The modpack manifest isn't valid, so it can't be applied.",
   signed_needs_newer_launcher: `This modpack requires a newer version of ${APP_NAME_EN}. Update ${APP_NAME_EN} first.`,
@@ -594,8 +595,8 @@ export const BACKEND_ERROR_TEXT = {
   signed_not_subscribed: withDetail({ id: "text" }, ({ id }) => `“${id}” isn't subscribed to a self-hosted modpack.`, "The instance isn't subscribed to a self-hosted modpack."),
   signed_restricted_files_disabled: withDetail(
     { count: "number" },
-    ({ count }) => `The modpack has ${count} ${count === 1 ? "file whose author doesn't" : "files whose authors don't"} allow launchers to download ${count === 1 ? "it" : "them"}. To sync it, turn on “Download restricted CurseForge files automatically” in Settings > Downloads, then try again.`,
-    "The modpack has files whose authors don't allow launchers to download them. To sync it, turn on “Download restricted CurseForge files automatically” in Settings > Downloads, then try again.",
+    ({ count }) => `The modpack has ${count} ${count === 1 ? "file whose author doesn't" : "files whose authors don't"} allow launchers to download ${count === 1 ? "it" : "them"}. To sync it, turn on “Download restricted CurseForge files automatically” in Settings > ${SETTINGS_SECTION_LABEL.download}, then try again.`,
+    `The modpack has files whose authors don't allow launchers to download them. To sync it, turn on “Download restricted CurseForge files automatically” in Settings > ${SETTINGS_SECTION_LABEL.download}, then try again.`,
   ),
   signed_http_only_downloads: withDetail(
     { path: "text" },
@@ -616,20 +617,20 @@ export const BACKEND_ERROR_TEXT = {
   bisect_unsupported: byKind(
     "reason",
     {
-      no_loader: withDetail({ id: "text" }, ({ id }) => `“${id}” has no loader installed, so there are no mods to check.`, "The instance has no loader installed, so there are no mods to check."),
-      no_enabled_mods: withDetail({ id: "text" }, ({ id }) => `“${id}” has no enabled mods to check.`, "The instance has no enabled mods to check."),
+      no_loader: withDetail({ id: "text" }, ({ id }) => `“${id}” has no loader installed, so there are no mods to test.`, "The instance has no loader installed, so there are no mods to test."),
+      no_enabled_mods: withDetail({ id: "text" }, ({ id }) => `“${id}” has no enabled mods to test.`, "The instance has no enabled mods to test."),
     },
-    "The instance can't be checked for the problem mod.",
+    "The instance can't be tested to find the problem mod.",
   ),
   bisect_no_space: withDetail(
     { path: "text", needed: "number", available: "number" },
-    ({ path, needed, available }) => `Not enough disk space: the check needs to copy about ${formatBytes(needed)}, but the drive that contains ${path} only has ${formatBytes(available)} available.`,
-    "There isn't enough disk space to copy the instance for the check.",
+    ({ path, needed, available }) => `Not enough disk space: the test needs to copy about ${formatBytes(needed)}, but the drive that contains ${path} only has ${formatBytes(available)} free.`,
+    "There isn't enough disk space to copy the instance for the test.",
   ),
   bisect_busy: withDetail(
     { version_id: "text" },
-    ({ version_id }) => `“${version_id}” is already being checked for the problem mod. Only one check can run at a time.`,
-    "An instance is already being checked for the problem mod. Only one check can run at a time.",
+    ({ version_id }) => `“${version_id}” is already being tested to find its problem mod. Only one test can run at a time.`,
+    "An instance is already being tested to find its problem mod. Only one test can run at a time.",
   ),
 
   // ---------------------------------------------------------------- 更新
@@ -676,8 +677,8 @@ export const BACKEND_ERROR_TEXT = {
 
   // ---------------------------------------------------------------- 插件
   plugin_unavailable: "This build doesn't include the plugin system.",
-  plugin_system_disabled: "The plugin system isn't turned on.",
-  plugin_runtime_off: "The plugin runtime has been turned off remotely.",
+  plugin_system_disabled: "The plugin system is off.",
+  plugin_runtime_off: "The plugin runtime has been disabled remotely.",
   plugin_developer_mode_required: "Developer mode needs to be turned on first.",
   plugin_not_found: withDetail({ id: "text" }, ({ id }) => `The plugin ${id} isn't installed.`, "The plugin isn't installed."),
   plugin_disabled: withDetail({ id: "text" }, ({ id }) => `The plugin ${id} is disabled.`, "The plugin is disabled."),
@@ -693,7 +694,7 @@ export const BACKEND_ERROR_TEXT = {
       timeout: "The plugin took too long to respond.",
       memory: "The plugin exceeded its memory limit.",
       exception: "The plugin ran into an error.",
-      crashed: "The plugin crashed.",
+      crashed: "The plugin stopped unexpectedly.",
       cancelled: "The plugin call was canceled.",
     },
     "The plugin call failed.",
@@ -712,15 +713,15 @@ export const BACKEND_ERROR_TEXT = {
   XstsBanned: withDetail({ xerr: "number" }, ({ xerr }) => `This Xbox account has been banned, so it can't be used to sign in (XErr ${xerr}).`, "This Xbox account has been banned, so it can't be used to sign in."),
   XstsNoXboxAccount: withDetail(
     { xerr: "number" },
-    ({ xerr }) => `This Microsoft account doesn't have an Xbox account yet. Please sign in to Xbox once in a browser first (XErr ${xerr}).`,
-    "This Microsoft account doesn't have an Xbox account yet. Please sign in to Xbox once in a browser first.",
+    ({ xerr }) => `This Microsoft account doesn't have an Xbox profile yet. Please sign in to Xbox once in a browser first (XErr ${xerr}).`,
+    "This Microsoft account doesn't have an Xbox profile yet. Please sign in to Xbox once in a browser first.",
   ),
   XstsRegionUnavailable: withDetail({ xerr: "number" }, ({ xerr }) => `Xbox Live isn't available in the country or region of this account (XErr ${xerr}).`, "Xbox Live isn't available in the country or region of this account."),
   XstsAdultVerificationRequired: withDetail({ xerr: "number" }, ({ xerr }) => `This account needs to complete adult verification before it can be used (XErr ${xerr}).`, "This account needs to complete adult verification before it can be used."),
   XstsChildAccount: withDetail(
     { xerr: "number" },
-    ({ xerr }) => `This is a child account. Please have the family organizer add it to a family group first (XErr ${xerr}).`,
-    "This is a child account. Please have the family organizer add it to a family group first.",
+    ({ xerr }) => `This is a child account. Please have the family group organizer add it to the family group first (XErr ${xerr}).`,
+    "This is a child account. Please have the family group organizer add it to the family group first.",
   ),
   XstsUnknown: withDetail({ xerr: "number" }, ({ xerr }) => `Xbox authorization failed with an unrecognized error (XErr ${xerr}).`, "Xbox authorization failed with an unrecognized error."),
   MinecraftProfileNotFound: "This account doesn't own Minecraft, or its game profile hasn't been created yet.",

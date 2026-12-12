@@ -2,6 +2,7 @@
 
 import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.en-US";
 import type * as zh from "./pack-gate.zh-CN";
 
 const files = (count: number) => (count === 1 ? "1 file" : `${count} files`);
@@ -43,7 +44,7 @@ export const PACK_GATE_DETAIL_COPY = {
 
 export const SIGNED_SYNC_NOTICE_COPY = {
   blockTitle: {
-    signature_invalid: "Manifest signature check failed",
+    signature_invalid: "Manifest signature verification failed",
     unknown_signer: "Signer not endorsed",
     signer_revoked: "Signing key revoked",
     needs_newer_launcher: `${APP_NAME_EN} needs to be updated`,
@@ -52,7 +53,7 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   },
   blockBody: {
     signature_invalid:
-      "The manifest failed the signature check, so this update wasn't applied. The manifest may have been tampered with, or signed with a key that doesn't belong to the original signer.",
+      "The manifest failed signature verification, so this update wasn't applied. The manifest may have been tampered with, or signed with a key that doesn't belong to the original signer.",
     unknown_signer: (keyId: string | null) =>
       `The manifest was signed with a new key that hasn't been endorsed${keyId === null ? "" : ` (key ID ${keyId})`}, so this update was refused. To change the signer, resubscribe with a new link on the modpack card.`,
     signer_revoked:
@@ -64,9 +65,9 @@ export const SIGNED_SYNC_NOTICE_COPY = {
         count === 1
           ? "This modpack has 1 file whose author doesn't allow launchers to download it directly. To sync it,"
           : `This modpack has ${count} files whose authors don't allow launchers to download them directly. To sync them,`
-      } “Download restricted CurseForge files automatically” must be turned on in Settings > Downloads. That setting is currently off, so this update wasn't applied.`,
+      } “Download restricted CurseForge files automatically” must be turned on in Settings > ${SETTINGS_SECTION_LABEL.download}. That setting is currently off, so this update wasn't applied.`,
     http_only_downloads: (path: string) =>
-      `The modpack manifest uses HTTPS, but the file “${path}” only has an unencrypted http download address. HTTPS subscriptions don't download files without encryption, so this update wasn't applied. Please ask the server owner to switch to an HTTPS address.`,
+      `The modpack manifest uses HTTPS, but the file “${path}” only has an unencrypted HTTP download address. HTTPS subscriptions don't download files without encryption, so this update wasn't applied. Please ask the server owner to switch to an HTTPS address.`,
   },
   confirmTitle: "These changes to the self-hosted modpack need confirmation",
   hostRole: {

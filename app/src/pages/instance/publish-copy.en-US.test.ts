@@ -20,7 +20,7 @@ it("引用受限文件开关时与设置页的名字逐字一致", () => {
 // 文件名由后端按界面语言写（petalfall-core 的 publish_notes.rs）
 it("说明里写出后端按英文写的两个文件名", () => {
   expect(PUBLISH_COPY.output.destinationHint).toBe(
-    "The folder must be empty or not exist yet. Publishing writes manifest.json, manifest.json.minisig, any new self-hosted files, “Subscription link.txt” and “Upload instructions.txt”.",
+    "The folder must be empty or not exist yet. Publishing writes manifest.json, manifest.json.minisig, any new self-hosted files, “Subscription link.txt”, and “Upload instructions.txt”.",
   );
   expect(PUBLISH_COPY.done.uploadStep3).toBe("Send the subscription link above to your players. The full instructions are also saved in “Upload instructions.txt” in the output folder.");
 });

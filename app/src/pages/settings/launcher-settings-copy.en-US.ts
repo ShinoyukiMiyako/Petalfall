@@ -6,7 +6,7 @@ import type * as zh from "./launcher-settings-copy.zh-CN";
 
 export const LAUNCHER_SETTINGS_COPY = {
   entry: "Import PCL and HMCL version settings",
-  intro: `The version isolation, maximum memory, Java, JVM arguments and window settings saved for individual versions in PCL and HMCL will be applied to the instances with the same names in the current game directory. Anything you've already changed in ${APP_NAME_EN} stays as it is.`,
+  intro: `The version isolation, maximum memory, Java, JVM arguments, and window settings saved for individual versions in PCL and HMCL will be applied to the instances with the same names in the current game directory. Anything you've already changed in ${APP_NAME_EN} stays as it is.`,
   reading: "Reading version settings…",
   retry: "Retry",
   listLabel: "Version settings by instance",

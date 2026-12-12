@@ -102,13 +102,13 @@ export const INSTANCE_NAME_ERROR = {
 } satisfies Copy<typeof zh.INSTANCE_NAME_ERROR>;
 
 export const OFFLINE_NAME_COPY = {
-  hint: "3 to 16 English letters, digits or underscores recommended. Servers show this name when you join",
+  hint: "3 to 16 English letters, digits, or underscores recommended. Servers show this name when you join",
   empty: "Enter a username",
   tooLong: "Up to 16 characters",
   quote: "Can't contain double quotes",
   duplicate: "An account with this name already exists",
   spaceOrNonAscii: "Has spaces or non-ASCII characters. Minecraft 1.20.2 and 1.20.3 can't open worlds or join servers with this name",
-  nonStandard: "Has symbols other than English letters, digits and underscores. Some servers may not accept it",
+  nonStandard: "Has symbols other than English letters, digits, and underscores. Some servers may not accept it",
   tooShort: "Fewer than 3 characters. Most servers will reject it",
   ok: "Valid username",
   submit: "Add and use",

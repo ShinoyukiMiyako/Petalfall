@@ -5,6 +5,7 @@ import { formatBytes } from "../domain/format";
 import type { BaseConflictReason, TemplateSkipReason } from "../ipc/instances";
 import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
+import { SETTINGS_SECTION_LABEL } from "./common.en-US";
 import { versionWithKnownLoader, versionWithLoader } from "./loader-version";
 import type * as zh from "./tasks.zh-CN";
 
@@ -12,8 +13,10 @@ const counted = (count: number, one: string, many: string): string => `${count} 
 const mods = (count: number): string => counted(count, "mod", "mods");
 const dependencies = (count: number): string => counted(count, "dependency", "dependencies");
 
-/** 「a, b and c」：两项之间只用 and。 */
-const joined = (items: readonly string[]): string => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
+const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
+
+/** 「a」「a and b」「a, b, and c」。 */
+const joined = (items: readonly string[]): string => LIST.format(items);
 
 /** 写出 shown 这几项，其余的只写还有几项。 */
 const listed = (shown: readonly string[], total: number): string => joined(total > shown.length ? [...shown, `${total - shown.length} more`] : shown);
@@ -124,7 +127,7 @@ export const INSTALL_PHASE_LABEL = {
   modpack_download: "Downloading the modpack",
   modpack_read: "Reading the modpack",
   modpack_files: "Getting mods and other files",
-  modpack_overrides: "Extracting bundled files",
+  modpack_overrides: "Extracting files included in the modpack",
   move_dependencies: "Adding missing shared game files",
   move_copy: "Copying the instance and its world backups",
   move_verify: "Verifying the copied files",
@@ -201,7 +204,7 @@ export const MOVE_BLOCKER = {
     bases.length === 1
       ? `The target game directory already has a version with the same name but different contents: ${bases[0]}. The version this instance depends on can't be placed there`
       : `The target game directory already has versions with the same names but different contents: ${joined(bases)}. The versions this instance depends on can't be placed there`,
-  insufficient_space: (needed, available) => `Not enough space on the target disk: ${needed} needed, ${available} free`,
+  insufficient_space: (needed, available) => `Not enough space on the target drive: ${needed} needed, ${available} free`,
   pending: `The last move of this instance was interrupted and hasn't been finished. Reopen ${APP_NAME_EN} while both game directories are accessible to finish it automatically`,
   source_changed: "The current game directory has changed. Switch back to the one this move was started in, then retry",
 } satisfies Copy<typeof zh.MOVE_BLOCKER>;
@@ -216,7 +219,7 @@ export const UPGRADE_BLOCKER = {
   not_ready: (reason) => `The instance needs to be repaired first: ${reason}`,
   not_isolated: "Version isolation is off for this instance, so it shares mods and worlds with other instances and can't be upgraded on its own",
   has_dependents: (dependents) => `${instances(dependents, dependents.length, "depends", "depend")} on this one, so it can't be upgraded`,
-  external_loader: (name) => `${name} is installed. Only Fabric, Quilt, Forge and NeoForge instances can be upgraded`,
+  external_loader: (name) => `${name} is installed. Only Fabric, Quilt, Forge, and NeoForge instances can be upgraded`,
   current_unknown: (reason) => `Couldn't read the current game version or loader: ${reason}`,
   same_as_current: "The target is the same as the current version",
 } satisfies Copy<typeof zh.UPGRADE_BLOCKER>;
@@ -265,7 +268,7 @@ export const NEXT_LAUNCH_SUFFIX = " · Takes effect at next launch" satisfies Co
 export const ALL_MODS_LATEST = "All mods are up to date" satisfies Copy<typeof zh.ALL_MODS_LATEST>;
 
 const TEMPLATE_SKIP_REASON: Readonly<Record<TemplateSkipReason, string>> = {
-  disabled: "“Use default settings” for new instances is off in Settings > Game",
+  disabled: `“Use default settings” for new instances is off in Settings > ${SETTINGS_SECTION_LABEL.game}`,
   empty: "No default settings were found during installation. They may have been cleared",
   shared_working_dir: "This instance shares the settings in .minecraft with other instances that aren't isolated",
 };
@@ -351,7 +354,7 @@ export const TASK_TOAST = {
   upgraded: (instance, to, body) => ({ title: `“${instance}” was upgraded to ${to}`, body }),
   reverted: (instance) => ({
     title: `Rolled back the upgrade of “${instance}”`,
-    body: "The game version, loader and mods are back to how they were before the upgrade. Worlds weren't changed. To restore them, go to World backups and choose a backup made before the upgrade.",
+    body: "The game version, loader, and mods are back to how they were before the upgrade. Worlds weren't changed. To restore them, go to World backups and choose a backup made before the upgrade.",
   }),
   switchAction: "Switch directory",
   failedMany: (count, body) => ({ title: `${counted(count, "download", "downloads")} failed`, body }),

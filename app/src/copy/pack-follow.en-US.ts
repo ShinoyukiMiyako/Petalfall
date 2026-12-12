@@ -31,7 +31,7 @@ export const PACK_GATE_COPY = {
     subtitle: (version: string) => `New version ${version} needs confirmation before launch`,
     reasonsTitle: "The following needs confirmation",
     summaryTitle: "Summary of changes",
-    authoredNote: "Names, version numbers and file names are provided by the modpack author",
+    authoredNote: "Names, version numbers, and file names are provided by the modpack author",
     trustNote: "Files included in the modpack come from its author and can run any program on this computer. Update only if you trust the author.",
     updateAndLaunch: "Update and play",
     launchCurrent: "Play current version",
@@ -119,7 +119,7 @@ export const PACK_GATE_COPY = {
 
 export const AUTO_FOLLOW_COPY = {
   dialogTitle: "Update automatically before each launch?",
-  authoredNote: "The name, author and version numbers below come from the platform's project page",
+  authoredNote: "The name, author, and version numbers below come from the platform's project page",
   loading: "Reading modpack information…",
   loadFailed: "Couldn't load the automatic update preview",
   retry: "Retry",

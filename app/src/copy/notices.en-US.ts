@@ -154,7 +154,7 @@ export const BOOT_SLICE_ERROR = {
   instances: "Couldn't load the instance list",
   pins: "Couldn't load the sidebar pins",
   tasks: "Couldn't load the download records",
-  firstRun: "Couldn't load the first-run status",
+  firstRun: "Couldn't load the first-time setup status",
 } satisfies Copy<typeof zh.BOOT_SLICE_ERROR>;
 
 // ---------------------------------------------------------------- 确认对话框

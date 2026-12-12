@@ -1,11 +1,11 @@
 // 实例详情页文案的英文译表：日志与历史、崩溃诊断、排查问题 Mod。
 
-import { SETTINGS_SECTION_LABEL } from "../../copy/common";
+import { SETTINGS_SECTION_LABEL } from "../../copy/common.en-US";
 import { cluePointer } from "../../copy/crash";
 import { formatBytes, formatElapsed, formatMemory } from "../../domain/format";
 import { APP_NAME_EN } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
-import { GPU_COPY } from "../settings/copy";
+import { GPU_COPY } from "../settings/game-copy.en-US";
 import type * as zh from "./logs-copy.zh-CN";
 
 const mods = (n: number) => (n === 1 ? "1 mod" : `${n} mods`);
@@ -28,7 +28,7 @@ export const LOGS_COPY = {
   emptyTitle: "No log yet",
   emptyBody: "Once the game starts, its output appears here in real time. The full log is kept after the game exits.",
   noOutputTitle: "No output was recorded for this session",
-  noOutputBody: `${APP_NAME_EN} exited partway through this session, so the output after that wasn't recorded here. The game's own logs are in the logs folder.`,
+  noOutputBody: `${APP_NAME_EN} was closed partway through this session, so the output after that wasn't recorded here. The game's own logs are in the logs folder.`,
   error: "Couldn't read the last launch log",
   retry: "Retry",
 

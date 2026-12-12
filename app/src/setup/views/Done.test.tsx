@@ -103,7 +103,7 @@ describe("文案", () => {
   it("英文系统走英文表", () => {
     view = render(done({ copy: COPY.en, mode: "upgrade", keptData: true }));
     expect(heading()).toBe("Updated to 0.2.0");
-    expect(lead()).toBe("Your settings, accounts and game files are untouched.");
+    expect(lead()).toBe("Your settings, accounts, and game files are untouched.");
   });
 
   it("全新安装预告首次向导", () => {

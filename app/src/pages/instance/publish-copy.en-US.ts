@@ -2,6 +2,7 @@
 import { formatBytes } from "../../domain/format";
 import { APP_NAME_EN } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
+import { DOWNLOAD_COPY } from "../settings/general-copy.en-US";
 import type * as zh from "./publish-copy.zh-CN";
 
 const files = (count: number) => `${count} ${count === 1 ? "file" : "files"}`;
@@ -12,7 +13,7 @@ export const PUBLISH_MENU_COPY = {
 
 export const PUBLISH_LOCK_REASON = {
   placeholder: "Can't publish until the new instance finishes installing",
-  installing: "Can't publish while an install task is writing to this instance's folder",
+  installing: "Can't publish while an installation is writing to this instance's folder",
   renaming: "Can't publish while this instance is being renamed",
   deleting: "This instance is being deleted",
   moving: "Can't publish while this instance is being moved to another game directory",
@@ -52,12 +53,12 @@ export const PUBLISH_COPY = {
 
   basics: {
     packIdLabel: "Modpack ID",
-    packIdHint: "Used in the signature's trusted comment and the local key folder. Lowercase letters, digits and hyphens only. Can't be changed once a signing key is created",
+    packIdHint: "Used in the signature's trusted comment and the local key folder. Lowercase letters, digits, and hyphens only. Can't be changed once a signing key is created",
     packIdPlaceholder: "lotus-survival",
     packIdLockedHint: "Tied to the current signing key. To use a different ID, create a new signing key",
     nameLabel: "Modpack name",
     namePlaceholder: "e.g. Lotus Survival",
-    versionLabel: "Version",
+    versionLabel: "Version number",
     versionPlaceholder: "e.g. 1.2.0",
     summaryLabel: "Summary",
     summaryPlaceholder: "Shown to players when they confirm the subscription. Leave blank to hide it",
@@ -88,13 +89,13 @@ export const PUBLISH_COPY = {
       seed: "Seed",
     },
     policyHint:
-      "Managed: added, updated and removed to match the manifest. Soft: written the first time; if a player changes a file, their version is kept and they're told a new one is available. Seed: written once, only if missing on the player's computer.",
+      "Managed: added, updated, and removed to match the manifest. Soft: written the first time; if a player changes a file, their version is kept and they're told a new one is available. Seed: written once, only if missing on the player's computer.",
     filesTitle: "Included files",
     filesSummary: (total, platform, owner) => `${files(total)} · ${platform} from platforms · ${owner} self-hosted`,
     restrictedNote: (count) =>
       count === 1
-        ? `The author of 1 of these files doesn't allow launchers to download it directly. Subscribers need to turn on “Download restricted CurseForge files automatically” to get it. If it's off, ${APP_NAME_EN} will ask when they subscribe.`
-        : `The authors of ${count} of these files don't allow launchers to download them directly. Subscribers need to turn on “Download restricted CurseForge files automatically” to get them. If it's off, ${APP_NAME_EN} will ask when they subscribe.`,
+        ? `The author of 1 of these files doesn't allow launchers to download it directly. Subscribers need to turn on “${DOWNLOAD_COPY.restricted}” to get it. If it's off, ${APP_NAME_EN} will ask when they subscribe.`
+        : `The authors of ${count} of these files don't allow launchers to download them directly. Subscribers need to turn on “${DOWNLOAD_COPY.restricted}” to get them. If it's off, ${APP_NAME_EN} will ask when they subscribe.`,
     showFiles: "Show files",
     hideFiles: "Hide files",
     sourceLabel: {
@@ -107,8 +108,8 @@ export const PUBLISH_COPY = {
     noIncludedFiles: "Nothing selected above contains any files.",
     entries: {
       mods: "Mods (mods)",
-      config: "Config (config)",
-      defaultconfigs: "Default config (defaultconfigs)",
+      config: "Config files (config)",
+      defaultconfigs: "Default config files (defaultconfigs)",
       kubejs: "KubeJS (kubejs)",
       scripts: "Scripts (scripts)",
       resourcepacks: "Resource packs (resourcepacks)",
@@ -148,7 +149,7 @@ export const PUBLISH_COPY = {
   release: {
     validTitle: "Manifest validity",
     validToggle: "Limit how long the manifest is valid",
-    validHint: "Off by default. When on, if the manifest isn't signed again within the valid period, players' launchers stop applying it, launch the version they already have and show a notice.",
+    validHint: "Off by default. When on, if the manifest isn't signed again within the valid period, players' launchers stop applying it, launch the version they already have, and show a notice.",
     validDaysLabel: "Valid for",
     validDaysPlaceholder: "30",
     validDaysSuffix: "days",
@@ -230,7 +231,7 @@ export const PUBLISH_COPY = {
     destinationLabel: "Output folder",
     destinationPlaceholder: "Choose or enter the path of an empty folder",
     destinationHint:
-      "The folder must be empty or not exist yet. Publishing writes manifest.json, manifest.json.minisig, any new self-hosted files, “Subscription link.txt” and “Upload instructions.txt”.",
+      "The folder must be empty or not exist yet. Publishing writes manifest.json, manifest.json.minisig, any new self-hosted files, “Subscription link.txt”, and “Upload instructions.txt”.",
     chooseFolder: "Choose folder",
     pickFolderTitle: "Choose output folder for the modpack",
     signPassphraseLabel: "Signing passphrase",
@@ -267,18 +268,18 @@ export const PUBLISH_COPY = {
 
   validation: {
     needPackId: "Enter a modpack ID",
-    badPackId: "The modpack ID can only contain lowercase letters, digits and hyphens, and must start and end with a letter or digit (1 to 64 characters)",
+    badPackId: "The modpack ID can only contain lowercase letters, digits, and hyphens, and must start and end with a letter or digit (1 to 64 characters)",
     needName: "Enter a modpack name",
     needManifestUrl: "Enter a manifest URL",
     badManifestUrl: "The manifest URL must be an HTTP or HTTPS URL without user info or a fragment, and its path can't end with a slash",
-    badFilesBase: "The base URL for self-hosted files must be an HTTP or HTTPS URL without user info, a query or a fragment, and its path must end with a slash",
+    badFilesBase: "The base URL for self-hosted files must be an HTTP or HTTPS URL without user info, a query, or a fragment, and its path must end with a slash",
     filesBaseNeedsHttps: "If the manifest URL uses HTTPS, the base URL for self-hosted files must use HTTPS too",
     badHomepage: "The homepage URL must be an HTTP or HTTPS URL without user info",
     badMovedTo: "The new manifest URL must be an HTTP or HTTPS URL without user info or a fragment",
     badValidDays: "The number of valid days must be a positive whole number",
     badMemory: "Recommended memory must be a whole number from 1 to 262144",
     badJava: "The recommended Java major version must be a whole number from 8 to 64",
-    badGroupId: "The group ID can only contain lowercase letters, digits and hyphens (1 to 32 characters)",
+    badGroupId: "The group ID can only contain lowercase letters, digits, and hyphens (1 to 32 characters)",
     dupGroupId: "An optional group with this ID already exists",
     needGroupName: "Enter a group name",
     needServerName: "Enter a server name",
@@ -300,8 +301,8 @@ export const PUBLISH_COPY = {
     importBackupFailed: (reason) => `Couldn't import the backup file: ${reason}`,
     rotateKeyFailed: (reason) => `Couldn't replace the signing key: ${reason}`,
     publishFailed: (reason) => `Couldn't publish the modpack: ${reason}`,
-    pickFileFailed: "Couldn't choose a file",
-    pickFolderFailed: "Couldn't choose a folder",
+    pickFileFailed: "Couldn't open the file picker",
+    pickFolderFailed: "Couldn't open the folder picker",
     openFolderFailed: "Couldn't open the output folder",
   },
 } satisfies Copy<typeof zh.PUBLISH_COPY>;

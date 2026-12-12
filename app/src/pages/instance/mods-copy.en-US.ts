@@ -1,5 +1,6 @@
 // 实例详情页 Mod 与设置两个标签页文案的英文表，与 mods-copy.zh-CN.ts 同形。
 
+import { SETTINGS_SECTION_LABEL } from "../../copy/common.en-US";
 import { formatBytes, formatMemory, formatRelative } from "../../domain/format";
 import { APP_NAME_EN } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
@@ -199,14 +200,14 @@ export const UPDATE_PREVIEW_COPY = {
 // ---------------------------------------------------------------- 设置
 
 export const SETTINGS_COPY = {
-  runningNote: "The game is running. Changes made here will take effect the next time it launches.",
+  runningNote: "The game is running. Changes made here take effect at next launch.",
 
   appearanceTitle: "Appearance",
   appearanceSubtitle: "The background and cover block of the instance card",
   background: "Card background",
   backgroundFollow: "Default",
   backgroundImage: "Custom image",
-  backgroundFollowNote: (style: string) => `Uses the default background set in Settings > Appearance, currently “${style}”.`,
+  backgroundFollowNote: (style: string) => `Uses the default background set in Settings > ${SETTINGS_SECTION_LABEL.appearance}, currently “${style}”.`,
   backgroundTextureNote: "Tiles the side texture of the cover block. Shows gradient petals if textures aren't available on this computer.",
   backgroundArtNote: "Draws hills in the colors of the cover block, with petals placed differently for each instance.",
   backgroundImageOptionNote: "Fills the card with a custom image. Shows gradient petals if the image can't be read.",
@@ -219,10 +220,10 @@ export const SETTINGS_COPY = {
   changeImage: "Change image",
   removeImage: "Remove image",
   block: "Cover block",
-  blockNote: "Shown on the right side of the card, in the sidebar, and in the library.",
+  blockNote: "Shown on the right side of the card, in the sidebar, and in the Library.",
   blockImage: "Custom image",
   pickBlock: "Choose block",
-  pickImageFailed: "Couldn't open the dialog for choosing an image",
+  pickImageFailed: "Couldn't open the image picker",
 
   memoryTitle: "Memory",
   memorySubtitle: "The maximum memory allocated to the Java virtual machine",
@@ -273,7 +274,7 @@ export const SETTINGS_COPY = {
   jvmSubtitle: `Added after ${APP_NAME_EN}'s default arguments. Changes are rarely needed`,
   unsaved: "Unsaved",
   jvmInput: "JVM arguments",
-  jvmPlaceholder: "For example, -XX:+UseG1GC -XX:MaxGCPauseMillis=50",
+  jvmPlaceholder: "e.g. -XX:+UseG1GC -XX:MaxGCPauseMillis=50",
   needsJava: (major: number) => `Requires Java ${major}`,
   heapOverride: "-Xmx and -Xms here override the memory setting above",
   saveHint: "Ctrl + Enter to save",
@@ -304,7 +305,7 @@ export const SETTINGS_COPY = {
 
   manageTitle: "Manage instance",
   nameTitle: "Instance name",
-  nameNote: "Shown in the sidebar, the library, and the launch capsule. It's also the name of the instance folder.",
+  nameNote: "Shown in the sidebar, the Library, and the launch capsule. It's also the name of the instance folder.",
   rename: "Rename",
   pinTitle: "Pin to sidebar",
   pinNote: "Keeps the instance in the sidebar as an isometric block, so you can open it with one click.",
@@ -318,7 +319,7 @@ export const SETTINGS_COPY = {
     after: savedAt === null ? "”" : `”, saved ${formatRelative(savedAt, now)}`,
   }),
   templateAbsent: "No default settings yet, so there are none to use for new instances.",
-  templateDisabled: "Using default settings for new instances is off. You can turn it on in Settings > Game.",
+  templateDisabled: `Using default settings for new instances is off. You can turn it on in Settings > ${SETTINGS_SECTION_LABEL.game}.`,
   templateError: (message: string) => `Couldn't read the default settings: ${message}`,
   templateSave: "Save as default",
   templateClear: "Clear",

@@ -9,7 +9,7 @@ import type * as zh from "./copy.zh-CN";
 export const TASKS_COPY = {
   subtitleActive: (downloading, queued) => `${downloading} downloading, ${queued} queued · up to ${MAX_PARALLEL_TASKS} at a time`,
   subtitleLocal: (running) => `${running} in progress · up to ${MAX_PARALLEL_TASKS} at a time`,
-  subtitleIdle: "Nothing in the queue · New instances, mods and modpacks are queued here",
+  subtitleIdle: "Nothing in the queue · New instances, mods, and modpacks are queued here",
   cancelAll: "Cancel all",
   clearFinished: (count) => (count > 0 ? `Clear finished (${count})` : "Clear finished"),
 
@@ -84,7 +84,7 @@ export const TASKS_COPY = {
 
   empty: {
     title: "The download queue is empty",
-    body: `When you create an instance, import a modpack or install a mod, the task is queued here. Up to ${MAX_PARALLEL_TASKS} tasks run at a time.`,
+    body: `When you create an instance, import a modpack, or install a mod, the task is queued here. Up to ${MAX_PARALLEL_TASKS} tasks run at a time.`,
     discover: "Go to Discover",
     create: "New instance",
   },

@@ -56,7 +56,7 @@ export const MODPACK_CARD_COPY = {
   },
   takenDownBody: TAKEN_DOWN_BODY,
   takenDownLaunched:
-    "If the game has been launched with this version, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and scan this computer with antivirus software.",
+    "If the game has been launched with this version, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and run an antivirus scan of this computer.",
   openAccountPage: "Open Microsoft account page",
   contentChangedTitle: "The current version was changed after release",
   unfinishedTitle: { update: "The modpack update didn't finish", rollback: "The modpack rollback didn't finish", unknown: "The modpack update didn't finish" },
@@ -91,7 +91,7 @@ export const MODPACK_PLAN_COPY = {
   titleUpdate: "Update modpack",
   titleSwitch: "Switch modpack version",
   subtitle: (from: string, to: string) => `${from} → ${to}`,
-  authoredNote: "Names, version numbers and file names are provided by the modpack author",
+  authoredNote: "Names, version numbers, and file names are provided by the modpack author",
   loading: "Reading the new version's file list…",
   loadFailed: "Couldn't read the update details",
   retry: "Retry",

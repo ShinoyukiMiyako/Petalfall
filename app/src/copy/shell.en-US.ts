@@ -16,7 +16,7 @@ export const TITLEBAR_COPY = {
   maximize: "Maximize",
   restore: "Restore",
   close: "Close",
-  searchLabel: "Search instances, pages and actions",
+  searchLabel: "Search instances, pages, and actions",
   searchPlaceholder: "Search…",
   searchTooltip: "Search (Ctrl+K)",
 } satisfies Copy<typeof zh.TITLEBAR_COPY>;
@@ -51,7 +51,7 @@ export const PEEK_COPY = {
   rowProgress: (title: string) => `Progress: ${title}`,
   totalProgress: "Overall download progress",
   failed: (count: number) => `${count} ${count === 1 ? "task" : "tasks"} failed`,
-  empty: "Nothing is downloading. When you create an instance, import a modpack or install a mod, the task is queued here.",
+  empty: "Nothing is downloading. When you create an instance, import a modpack, or install a mod, the task is queued here.",
   clearFinished: (count: number) => `Clear finished (${count})`,
   allTasks: "All tasks",
 } satisfies Copy<typeof zh.PEEK_COPY>;
@@ -88,7 +88,7 @@ export const SIDEBAR_COPY = {
 export const PALETTE_COPY = {
   label: "Command palette",
   inputLabel: "Search",
-  placeholder: "Search instances, pages and actions, or find content in Discover",
+  placeholder: "Search instances, pages, and actions, or find content in Discover",
   groups: { instance: "Instances", jump: "Go to", action: "Actions", plugin: "Plugins", account: "Accounts", resource: "Content" },
   settingsSection: (section: string) => `${PAGE_LABEL.settings} · ${section}`,
   createInstance: "New instance",
@@ -199,12 +199,12 @@ export const STARTUP_NOTICE_COPY = {
       "appearance.cover_background": "Default card background",
       "appearance.ui_scale": "Interface scale",
       after_launch: "After the game starts",
-      language: "Interface language",
+      language: "Language",
       proxy_mode: "Proxy mode",
     },
   },
   credentialsReset: {
-    title: "Couldn't read account sign-in data",
+    title: "Couldn't read account sign-in info",
     // 通知正文只显示三行，最窄档一行约 32 个字母
     body: "Renamed file kept in data folder. Sign in again to Microsoft and authlib-injector accounts",
     action: "Open folder",

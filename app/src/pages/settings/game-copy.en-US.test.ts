@@ -18,7 +18,7 @@ describe("英文界面的 Java 与依赖版本文案", () => {
   it("依赖版本的使用者：一个、两个直接写名字，更多时写前两个与其余个数", () => {
     expect(HIDDEN_VERSIONS_COPY.usedBy(["Survival"])).toBe("Used by “Survival”");
     expect(HIDDEN_VERSIONS_COPY.usedBy(["Creative", "Survival"])).toBe("Used by “Creative” and “Survival”");
-    expect(HIDDEN_VERSIONS_COPY.usedBy(["Creative", "Survival", "SkyBlock", "Test"])).toBe("Used by “Creative”, “Survival” and 2 more");
+    expect(HIDDEN_VERSIONS_COPY.usedBy(["Creative", "Survival", "SkyBlock", "Test"])).toBe("Used by “Creative”, “Survival”, and 2 more");
   });
 
   it("依赖版本的个数分单复数，有可清理的写进同一句", () => {
