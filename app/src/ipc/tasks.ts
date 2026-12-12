@@ -5,6 +5,7 @@
 // 入队那一刻的游戏目录，当前目录已经不是它时后端以 GAME_DIR_CHANGED_ERROR_CODE 拒绝，什么都不动。
 
 import type { TaskKind, TaskStatus } from "../domain/types";
+import type { PublishStageDto } from "./backend-reasons";
 import { invoke, listen, type UnlistenFn } from "./bridge";
 import type { MoveBlockerDto } from "./instances";
 import type { BlockedFileDto } from "./modpack";
@@ -71,7 +72,9 @@ export type CoreEvent =
       count: number;
       /** 源的短名（cn、hk、global、github；清单没给候选表时为 default），只供日志，界面不显示。 */
       name: string;
-    };
+    }
+  /** 发布签名整合包进到了哪一步；state/queries/pack-publish 写成当前语言的一句，以 stage 的样子交给发布弹窗。 */
+  | { kind: "publish"; task_id: string | null; step?: number; stage: PublishStageDto };
 
 export interface TaskErrorDto {
   code: string;

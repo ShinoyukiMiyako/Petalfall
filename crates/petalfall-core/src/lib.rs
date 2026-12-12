@@ -139,7 +139,7 @@ pub use diag_bundle::{DiagnosticBundleOutcome, DiagnosticBundleRequest, HostFact
 pub use error::{
     CoreError, GameDirProblem, JavaPathProblem, OfflineFallbackRefusal, Result, SkinChangeRefusal,
 };
-pub use event::{CoreEvent, DownloadProgress, EventSink, InstallPhase};
+pub use event::{CoreEvent, DownloadProgress, EventSink, InstallPhase, PublishStage};
 pub use export::{
     BundleReason, ExportBlock, ExportBundledMod, ExportExtra, ExportExtraStat, ExportIndexedMod,
     ExportMatch, ModpackExportOptions, ModpackExportOutcome, ModpackExportPreview,

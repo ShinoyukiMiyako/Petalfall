@@ -875,7 +875,10 @@ pub(crate) mod tests {
             match event {
                 CoreEvent::Stage(message) => stages.push(message),
                 CoreEvent::Download(progress) => last_download = Some(progress),
-                CoreEvent::Warning(_) | CoreEvent::Phase { .. } | CoreEvent::Source { .. } => {}
+                CoreEvent::Warning(_)
+                | CoreEvent::Phase { .. }
+                | CoreEvent::Source { .. }
+                | CoreEvent::Publish(_) => {}
             }
         }
         let progress = last_download.expect("应转发下载进度");

@@ -340,11 +340,11 @@ function publishPack(args: MockArgs): Promise<PublishOutcomeDto> {
 
   return runMockTask(taskId, async () => {
     phase(taskId, PUBLISH_PLAN, "export_hash");
-    emitCoreEvent({ task_id: taskId, kind: "stage", message: `读取并计算 ${selectedFiles.length} 个文件的哈希` });
+    emitCoreEvent({ task_id: taskId, kind: "publish", stage: { kind: "hash", count: selectedFiles.length } });
     await sleepStep(taskId);
 
     phase(taskId, PUBLISH_PLAN, "export_identify");
-    emitCoreEvent({ task_id: taskId, kind: "stage", message: "向 Modrinth 查询平台文件" });
+    emitCoreEvent({ task_id: taskId, kind: "publish", stage: { kind: "query_modrinth", count: selectedFiles.filter((f) => f.path.startsWith("mods/")).length } });
     await sleepStep(taskId);
 
     const platformFiles = options.self_host_all ? [] : selectedFiles.filter((f) => f.source === "platform");
@@ -353,7 +353,7 @@ function publishPack(args: MockArgs): Promise<PublishOutcomeDto> {
     const newBytes = newOwnerFiles.reduce((sum, f) => sum + f.size, 0);
 
     phase(taskId, PUBLISH_PLAN, "export_pack");
-    emitCoreEvent({ task_id: taskId, kind: "stage", message: `写出清单与 ${newOwnerFiles.length} 个新增自托管文件` });
+    emitCoreEvent({ task_id: taskId, kind: "publish", stage: { kind: "write", count: newOwnerFiles.length } });
     const totalFiles = Math.max(1, newOwnerFiles.length);
     for (let step = 0; step <= 2; step += 1) {
       if (step > 0) await sleepStep(taskId);
@@ -370,7 +370,7 @@ function publishPack(args: MockArgs): Promise<PublishOutcomeDto> {
     }
 
     phase(taskId, PUBLISH_PLAN, "export_verify");
-    emitCoreEvent({ task_id: taskId, kind: "stage", message: "签名并自校验清单" });
+    emitCoreEvent({ task_id: taskId, kind: "publish", stage: { kind: "verify" } });
     await sleepStep(taskId);
 
     record.dto.serial += 1;

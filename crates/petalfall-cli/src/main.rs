@@ -523,6 +523,7 @@ fn spawn_event_printer() -> (EventSink, tokio::task::JoinHandle<()>) {
         while let Some(event) = rx.recv().await {
             match event {
                 CoreEvent::Stage(message) => println!("[进度] {message}"),
+                CoreEvent::Publish(stage) => println!("[进度] {stage}"),
                 CoreEvent::Warning(message) => eprintln!("[告警] {message}"),
                 CoreEvent::Phase { plan, index } => {
                     println!("[步骤] {}/{} {}", index + 1, plan.len(), plan[index].key());
