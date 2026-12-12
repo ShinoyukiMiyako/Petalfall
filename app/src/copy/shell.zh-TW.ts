@@ -16,7 +16,7 @@ export const TITLEBAR_COPY = {
   maximize: "最大化",
   restore: "還原",
   close: "關閉",
-  searchLabel: "搜尋實例、頁面與操作",
+  searchLabel: "搜尋實例、頁面與動作",
   searchPlaceholder: "搜尋實例、頁面…",
   searchTooltip: "搜尋（Ctrl+K）",
 } satisfies Copy<typeof zh.TITLEBAR_COPY>;
@@ -34,7 +34,7 @@ export const ISLAND_COPY = {
   progressLabel: "啟動進度",
   stagesLabel: "啟動階段",
   logLabel: "最新記錄",
-  fullLog: "完整記錄",
+  fullLog: "完整記錄檔",
   stageWarnings: (count: number) => `${count} 則提醒`,
   shortCancelled: "已取消",
   shortEnded: "已結束",
@@ -63,7 +63,7 @@ export const ACCOUNT_COPY = {
   needsRelogin: "需要重新登入",
   menuLabel: "切換帳號",
   manage: "管理帳號",
-  manageHint: "新增 Microsoft、離線或外置登入帳號，刪除帳號",
+  manageHint: "新增 Microsoft、離線或外置登入帳號，或刪除帳號",
   switchedNextLaunch: (kind: string) => `${kind}，下次啟動時生效`,
 } satisfies Copy<typeof zh.ACCOUNT_COPY>;
 
@@ -74,9 +74,9 @@ export const SIDEBAR_COPY = {
   createShortcut: "Ctrl+N",
   settingsShortcut: "Ctrl+,",
   pageShortcut: (n: number) => `Ctrl+${n}`,
-  settingsWithUpdate: `${PAGE_LABEL.settings}，有可用更新`,
+  settingsWithUpdate: `${PAGE_LABEL.settings}，有可用的更新`,
   settingsWithSwitch: (target: UpdateChannel) => `${PAGE_LABEL.settings}，等待切換到${updateChannelLabel(target)}`,
-  menuLabel: (name: string) => `「${name}」的操作`,
+  menuLabel: (name: string) => `「${name}」的動作`,
   installing: "安裝中",
   openDetail: "開啟實例詳細資訊",
   openFolder: "開啟實例資料夾",
@@ -88,20 +88,20 @@ export const SIDEBAR_COPY = {
 export const PALETTE_COPY = {
   label: "命令選擇區",
   inputLabel: "搜尋",
-  placeholder: "搜尋實例、頁面與操作，或輸入資源名稱在探索頁搜尋",
-  groups: { instance: "實例", jump: "前往", action: "操作", plugin: "外掛", account: "帳號", resource: "資源" },
+  placeholder: "搜尋實例、頁面與動作，或輸入資源名稱到探索頁搜尋",
+  groups: { instance: "實例", jump: "前往", action: "動作", plugin: "外掛", account: "帳號", resource: "資源" },
   settingsSection: (section: string) => `${PAGE_LABEL.settings} · ${section}`,
   createInstance: "建立實例",
   toNight: "切換到夜櫻",
   toDay: "切換到日櫻",
-  modeHint: "外觀模式",
+  modeHint: "外觀明暗",
   currentHint: "目前實例",
   viewCrash: "檢視崩潰診斷",
   openGameDir: "開啟遊戲目錄",
   switchAccount: (name: string) => `切換到 ${name}`,
   addMicrosoft: "新增 Microsoft 帳號",
   addOffline: "新增離線帳號",
-  searchDiscover: (query: string) => `在探索中搜尋「${query}」`,
+  searchDiscover: (query: string) => `在探索頁搜尋「${query}」`,
   pluginsUnreadable: "無法讀取外掛命令",
   pluginCrashed: "外掛執行時發生錯誤，詳細資訊已寫入外掛記錄檔。",
   footSelect: "選擇",
@@ -142,7 +142,7 @@ export const FILE_SAVE_COPY = {
 
 export const PAGE_ERROR_COPY = {
   title: "此頁面發生錯誤",
-  body: "錯誤已寫入記錄檔。問題反覆出現時，請在回報中附上錯誤訊息。",
+  body: "錯誤已寫入記錄檔。問題反覆出現時，請回報問題並附上錯誤訊息。",
   reload: "重新載入",
   copy: "複製錯誤訊息",
   copied: "已複製",
@@ -151,7 +151,7 @@ export const PAGE_ERROR_COPY = {
 
 export const SHELL_CRASH_COPY = {
   title: `${APP_NAME_ZH_TW}發生錯誤`,
-  body: "介面遇到無法繼續的錯誤，錯誤訊息見下方。問題反覆出現時，請在回報中附上錯誤訊息。",
+  body: "介面遇到無法繼續的錯誤，錯誤訊息見下方。問題反覆出現時，請回報問題並附上錯誤訊息。",
 } satisfies Copy<typeof zh.SHELL_CRASH_COPY>;
 
 export const SHELL_ACTION_ERROR = {
@@ -162,13 +162,13 @@ export const SHELL_ACTION_ERROR = {
   attention: "無法在工作列提醒",
   windowState: "無法讀取視窗狀態",
   afterLaunch: "無法執行遊戲啟動後的視窗行為",
-  petalsLog: "花瓣降級未能寫入診斷記錄檔",
-  pageLog: "頁面錯誤未能寫入診斷記錄檔",
+  petalsLog: "無法將花瓣降級寫入診斷記錄檔",
+  pageLog: "無法將頁面錯誤寫入診斷記錄檔",
   copy: "複製失敗",
   appearance: "無法切換外觀",
   skin: "無法讀取帳號皮膚",
   updater: "無法讀取更新狀態",
-  pagePreload: "無法預先載入頁面模組",
+  pagePreload: "無法預先載入頁面元件",
   fileDrop: "無法啟用檔案拖放",
   startupNotices: "無法讀取啟動提示",
   openDataDir: "無法開啟資料目錄",
@@ -182,21 +182,21 @@ export const STARTUP_NOTICE_COPY = {
     action: "開啟目錄",
   },
   configReset: {
-    title: "設定檔已損毀，以預設設定啟動",
+    title: "設定檔已損毀，已改用預設設定啟動",
     body: "原檔案已重新命名，保留在資料目錄中",
     action: "開啟目錄",
   },
   configFieldsReset: {
-    title: (count: number) => `${count} 項設定暫時使用預設值`,
-    body: (items: readonly string[]) => `目前版本無法識別原值：${items.join("、")}`,
+    title: (count: number) => `${count} 項設定已暫時改用預設值`,
+    body: (items: readonly string[]) => `目前版本無法辨識原值：${items.join("、")}`,
     item: (label: string, value: string) => (value === "" ? `${label}（空值）` : `${label} ${value}`),
     fields: {
       download_source: "檔案下載來源",
       version_list_source: "版本清單來源",
       isolation_policy: "版本隔離",
-      "appearance.mode": "外觀模式",
+      "appearance.mode": "外觀明暗",
       "appearance.accent": "強調色",
-      "appearance.cover_background": "實例卡面預設背景",
+      "appearance.cover_background": "實例卡片預設背景",
       "appearance.ui_scale": "介面縮放",
       after_launch: "遊戲啟動後",
       language: "介面語言",
@@ -218,7 +218,7 @@ export const USAGE_NOTICE_COPY = {
   languageNote: "本須知僅提供簡體中文版本。",
   agree: "我已閱讀並同意",
   refuse: "不同意並結束",
-  agreeFailed: "無法記錄同意",
+  agreeFailed: "無法儲存同意記錄",
   privacy: "檢視隱私說明",
 } satisfies Copy<typeof zh.USAGE_NOTICE_COPY>;
 
@@ -231,5 +231,5 @@ export const NOTICE_DIALOG_COPY = {
 } satisfies Copy<typeof zh.NOTICE_DIALOG_COPY>;
 
 export const SHELL_DEFECT_COPY = {
-  missingOnboarding: "首次啟動精靈模組遺失：此組建不完整，無法完成首次設定",
+  missingOnboarding: "缺少首次啟動精靈的程式元件：此組建不完整，無法完成首次設定",
 } satisfies Copy<typeof zh.SHELL_DEFECT_COPY>;

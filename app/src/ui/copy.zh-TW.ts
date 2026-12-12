@@ -13,7 +13,7 @@ export const CONTROL_COPY = {
   copied: "已複製",
   clear: "清除",
   search: "搜尋",
-  optional: "（選用）",
+  optional: "（選填）",
   closeBanner: "關閉提示",
   closeToast: "關閉通知",
   toastActionBlocked: "請先完成或關閉目前的對話方塊",
