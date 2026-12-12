@@ -16,7 +16,7 @@ export const STEP_COPY = {
   },
   java: {
     name: "Java",
-    title: "查看本機的 Java",
+    title: "檢視本機的 Java",
     desc: `不同遊戲版本需要不同的 Java。${APP_NAME_ZH_TW}將依版本自動選擇，缺少的版本可自動下載。`,
   },
   account: {
@@ -27,12 +27,12 @@ export const STEP_COPY = {
   download: {
     name: "下載",
     title: "如何處理受限的 CurseForge 檔案",
-    desc: `CurseForge 上部分作者不允許啟動器下載自己的檔案。預設在遇到時列出清單，需到網頁手動下載。也可由${APP_NAME_ZH_TW}直接下載。之後可在 設定 > 下載 中變更。`,
+    desc: `CurseForge 上部分作者不允許啟動器下載自己的檔案。預設會在遇到這類檔案時列出清單，需到網頁手動下載。也可由${APP_NAME_ZH_TW}直接下載。之後可在「設定 → 下載」中變更。`,
   },
   appearance: {
     name: "外觀",
     title: "選擇外觀",
-    desc: "可隨時在 設定 > 外觀 中變更。",
+    desc: "可隨時在「設定 → 外觀」中變更。",
   },
 } satisfies Copy<typeof zh.STEP_COPY>;
 
@@ -71,12 +71,12 @@ export const DIR_COPY = {
   othersDesc: "新增後只記錄這些資料夾，目前的遊戲目錄不變。如需遊玩這些資料夾中的實例，請在實例庫中切換。存檔與模組不會被移動或變更。",
   othersCount: (picked, total) => `${picked}/${total}`,
   none: "找不到其他啟動器的資料夾。之後可在設定中手動新增。",
-  empty: "遊戲目錄不能為空",
+  empty: "遊戲目錄不能為空白",
   bang: "路徑中不能包含「!」，否則 Java 無法讀取該位置的遊戲檔案",
   dataTooNew: (writer) =>
     joinMixed("此資料夾已被", dataWriterName(writer), "使用過，目前版本無法讀取資料夾中的實例。請更換資料夾，或安裝", newerVersionToInstall(writer), "後重試。"),
-  dataFormatUnreadable: (reason) => `無法解析此資料夾中的格式記錄（${reason}）。請更換資料夾。`,
-  pickFailed: "無法開啟資料夾選擇視窗",
+  dataFormatUnreadable: (reason) => `無法解析此資料夾中的資料格式記錄（${reason}）。請更換資料夾。`,
+  pickFailed: "無法開啟選擇資料夾的對話方塊",
   settingsFailed: "無法讀取預設遊戲目錄",
   discoverFailed: "無法偵測其他啟動器的資料夾",
   retry: "重試",
@@ -90,10 +90,10 @@ export const JAVA_STEP_COPY = {
   bits32: "32 位元",
   incomplete: "不完整",
   more: (n) => `另有 ${n} 個`,
-  emptyTitle: "本機找不到 Java",
+  emptyTitle: "在本機找不到 Java",
   emptyBody: "請開啟下方的自動下載，首次啟動遊戲時將下載相符的版本。",
   autoDownload: "自動下載 Java",
-  autoDownloadDesc: "啟動時缺少相符的執行環境，自動下載對應版本",
+  autoDownloadDesc: "啟動時若缺少相符的執行環境，將自動下載對應版本",
   failed: "尋找 Java 時發生錯誤",
   retry: "重試",
   saveFailed: "無法儲存「自動下載 Java」",
@@ -103,7 +103,7 @@ export const ACCOUNT_STEP_COPY = {
   added: "已新增",
   addMore: "繼續新增",
   offlineReason: "連上網路後才能登入",
-  loginFailed: "無法開啟登入視窗",
+  loginFailed: "無法開啟登入對話方塊",
 } satisfies Copy<typeof zh.ACCOUNT_STEP_COPY>;
 
 export const LOGIN_OPTION_COPY = {
@@ -122,6 +122,6 @@ export const APPEARANCE_STEP_COPY = {
   mode: "明暗",
   accent: "強調色",
   petals: "飄落花瓣",
-  petalsDesc: "首頁背景少量像素花瓣緩慢飄落",
+  petalsDesc: "首頁背景有少量像素花瓣緩慢飄落",
   saveFailed: (name) => `無法儲存「${name}」`,
 } satisfies Copy<typeof zh.APPEARANCE_STEP_COPY>;

@@ -23,7 +23,7 @@ export const RELEASE_TYPE_LABEL = {
 
 export const LOADER_DESCRIPTION = {
   vanilla: "不安裝載入器，純粹的原版體驗",
-  fabric: "輕量、支援新版本快，效能最佳化模組最多",
+  fabric: "輕量，新版本支援得快，效能最佳化模組最多",
   quilt: "Fabric 的分支，可安裝大部分 Fabric 模組",
   forge: "歷史最久，舊版本與大型整合包的首選",
   neoforge: "Forge 的後繼者，新版本大型模組的主力",
@@ -32,9 +32,9 @@ export const LOADER_DESCRIPTION = {
 const listLoaders = (loaders: readonly LoaderKind[]) => loaders.map((k) => LOADER_NAME[k]).join("、");
 
 export const CREATE_COPY = {
-  title: "新增實例",
+  title: "建立實例",
   subtitle: (index, total, step) => `第 ${index} 步，共 ${total} 步 · ${STEP_LABEL[step]}`,
-  stepsLabel: "新增步驟",
+  stepsLabel: "建立步驟",
   untitled: "未命名實例",
   skippedValue: "原版不需選擇",
   previewMeta: (mcVersion, loader, loaderVersion) =>
@@ -54,7 +54,7 @@ export const CREATE_COPY = {
     body: "名稱將顯示在側邊欄與實例庫中，並用作實例資料夾的名稱。",
     label: "實例名稱",
     placeholder: "例如：週末生存",
-    hint: "建立後可隨時在實例詳細資料中重新命名",
+    hint: "建立後可隨時在實例詳細資訊中重新命名",
     ideasLabel: "建議名稱",
     ideas: ["週末生存", "建築創造", "和朋友連線", "模組嚐鮮", "空島挑戰"],
     roadmap: "接下來依序選擇遊戲版本、載入器與封面。可隨時從左側跳回已完成的步驟。",
@@ -63,7 +63,7 @@ export const CREATE_COPY = {
   version: {
     title: "選擇遊戲版本",
     body: "正式版最穩定。快照是下一版本的搶先預覽，可能損毀存檔。",
-    search: "搜尋版本號",
+    search: "搜尋版本號碼",
     snapshots: "顯示快照",
     old: "顯示遠古版本",
     count: (n) => `共 ${n} 個版本`,
@@ -92,7 +92,7 @@ export const CREATE_COPY = {
     title: (loader) => joinMixed("選擇", LOADER_NAME[loader], "版本"),
     body: "預設選擇最新的穩定版。個別模組不相容時，可更換為較早的版本。",
     item: (loader, version) => `${LOADER_NAME[loader]} ${version}`,
-    recommended: "推薦",
+    recommended: "建議",
     beta: "測試版",
     newest: "最新發布",
     betaNote: "搶先體驗，可能不穩定",
@@ -127,9 +127,9 @@ export const CREATE_COPY = {
     javaUnknown: (reason) => `無法確認所需的 Java：${reason}`,
     javaPinnedMismatch: (pinned, required) => `將使用固定的 Java ${pinned}，此版本需要 Java ${required}`,
     javaPinnedMissing: "將使用固定的預設 Java，但找不到該 Java",
-    pinnedLower: (pinned) => `設定中固定的 Java ${pinned} 低於需求，此實例啟動時將失敗。`,
+    pinnedLower: (pinned) => `設定中固定的 Java ${pinned} 低於需求，此實例將無法啟動。`,
     pinnedHigher: (pinned) => `設定中固定的 Java ${pinned} 高於需求，舊版 Forge 與部分模組將直接發生錯誤。`,
-    pinnedGone: "找不到設定中固定的預設 Java，此實例啟動時將失敗。",
+    pinnedGone: "找不到設定中固定的預設 Java，此實例將無法啟動。",
     pinnedFix: (required) => `建立後，請在實例設定中為此實例單獨指定 Java ${required}。`,
     pinnedFixDownload: (required) => `請先在設定中下載 Java ${required}，建立後在實例設定中為此實例單獨指定。`,
     pinnedNote: (effect, fix) => `${effect}${fix}`,
@@ -139,7 +139,7 @@ export const CREATE_COPY = {
     downloadUnknown: "無法估算",
     path: "存放位置",
     snapshotWarning: "快照版本可能有嚴重問題。請勿在此實例中存放重要存檔。",
-    openAfter: "建立後開啟實例詳細資料",
+    openAfter: "建立後開啟實例詳細資訊",
     starter: {
       groupLabel: "開局選項",
       template: "沿用預設設定（按鍵設定、顯示距離、伺服器清單）",
@@ -147,7 +147,7 @@ export const CREATE_COPY = {
         source === null ? "取自資料目錄中的預設設定" : savedAt === null ? `取自「${source}」` : `取自「${source}」，${formatRelative(savedAt, now)}儲存`,
       templateBlocked: {
         loading: "正在讀取預設設定…",
-        disabled: "新增實例時沿用預設設定已關閉。可在設定的「遊戲」分區開啟。",
+        disabled: "「沿用預設設定」已關閉，建立實例時不會沿用。可在設定的「遊戲」分區開啟。",
         empty: "尚無預設設定。可在任一實例的設定中儲存為預設設定。",
         shared: "此實例與其他未隔離的實例共用 .minecraft 中的設定，無法使用預設設定。",
       },
@@ -168,7 +168,7 @@ export const CREATE_COPY = {
       noneAvailable: (mcVersion) => `這些模組都尚未支援 ${mcVersion}`,
       loading: "正在查詢可安裝的版本…",
       loadError: (message) => `無法查詢可安裝的版本：${message}`,
-      footnote: "勾選的模組將在實例安裝完成後下載，在下載任務中佔一列。未能安裝不影響實例本身。",
+      footnote: "勾選的模組將在實例安裝完成後下載，在下載任務中佔一列。即使未能安裝，也不影響實例本身。",
     },
     autoPin: "新實例將自動釘選到側邊欄",
     pinFull: "側邊欄已釘選 5 個實例，新實例將不會自動釘選",
@@ -179,7 +179,7 @@ export const CREATE_COPY = {
   startedBody: "進度顯示在側邊欄圖示與下載任務中",
 
   discard: {
-    title: "放棄新增實例？",
+    title: "放棄建立實例？",
     body: "已填寫的內容將不會保留。",
     confirm: "放棄",
     cancel: "繼續填寫",
