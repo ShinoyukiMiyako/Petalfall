@@ -97,4 +97,7 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   launchPrevious: "使用上次的內容啟動",
   enableRestrictedAndUpdate: "開啟並更新",
   unsubscribeAndDisable: "取消訂閱，並停用整合包的模組",
+  notesTitle: "服主的更新說明",
+  notesExpand: "展開全文",
+  notesCollapse: "收合",
 } satisfies Copy<typeof zh.SIGNED_SYNC_NOTICE_COPY>;

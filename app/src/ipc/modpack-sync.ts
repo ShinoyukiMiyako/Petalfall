@@ -236,6 +236,8 @@ export interface ModpackHistoryEntryDto {
   unlinked: string[];
   disabled_maybe_reenabled: string[];
   backup_ids: string[];
+  /** 服主为 to 这一版写的更新说明（后端已过滤，保留换行），只有自托管签名整合包的更新才有。 */
+  update_notes: string | null;
 }
 
 export const MODPACK_SYNC_ERROR = {

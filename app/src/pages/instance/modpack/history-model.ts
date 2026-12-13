@@ -60,9 +60,12 @@ export function changeSetEmpty(changes: ChangeSet): boolean {
   return changes.scripts === 0 && lists.every((list) => list.length === 0);
 }
 
-/** 展开后有没有可看的：变更清单里有不空的分区，或加载器换了。回到中断前的记录常常只有两端的版本，那一行不给展开。 */
+/**
+ * 展开后有没有可看的：变更清单里有不空的分区、加载器换了，或留着服主写的更新说明。回到中断前的记录常常只有两端的版本，
+ * 那一行不给展开。
+ */
 export function recordHasDetails(entry: ModpackHistoryEntryDto): boolean {
-  return !changeSetEmpty(recordChanges(entry)) || historyLoaderText(entry) !== null;
+  return !changeSetEmpty(recordChanges(entry)) || historyLoaderText(entry) !== null || entry.update_notes !== null;
 }
 
 /** 上一版已不在版本列表中，或连不上平台确认不了：两种都要勾「仍然回到此版本」才能确认（勾了后端就不再核对）。 */

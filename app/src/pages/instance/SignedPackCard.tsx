@@ -8,6 +8,8 @@ import type { InstanceSummary } from "../../domain/adapt";
 import { formatBytes, formatRelative } from "../../domain/format";
 import { thirdPartyPlain } from "../../domain/third-party-text";
 import { hasSignedCheckContent, SignedSyncNotice } from "../../launch/SignedSyncNotice";
+import { UpdateNotes } from "../../launch/UpdateNotes";
+import { useReflow } from "../../lib/reflow";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { describeError } from "../../state/errors";
@@ -119,6 +121,7 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
   const { confirm } = useShell();
   const actions = useLauncherActions();
   const run = useRunner();
+  const bodyReflow = useReflow<HTMLDivElement>();
 
   const [checking, setChecking] = useState(false);
   const [savingMode, setSavingMode] = useState(false);
@@ -269,7 +272,7 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
           {SIGNED_PACK_COPY.notFound}
         </Callout>
       ) : (
-        <div className={styles.body} data-signed-card="">
+        <div ref={bodyReflow} className={styles.body} data-signed-card="">
           <dl className={styles.facts}>
             <Fact label={SIGNED_PACK_COPY.kvVersion}>
               <Loadable view={view} skeleton={<Skeleton shape="text" width={96} />} contentClassName={styles.text}>
@@ -324,6 +327,8 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
           <Loadable view={view} skeleton={<Skeleton shape="text" lines={2} width={160} />} className={styles.checkLoad}>
             {() => <StatusBlock status={needStatus(data)} />}
           </Loadable>
+
+          <Appear>{data !== null && !revoked && data.update_notes !== null && <UpdateNotes key="notes" text={data.update_notes} />}</Appear>
 
           <Appear>
             {data !== null && (

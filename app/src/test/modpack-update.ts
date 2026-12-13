@@ -141,6 +141,7 @@ export function modpackHistoryEntryDto(over: Partial<ModpackHistoryEntryDto> = {
     unlinked: [],
     disabled_maybe_reenabled: [],
     backup_ids: ["fo-backup-641"],
+    update_notes: null,
     ...over,
   };
 }

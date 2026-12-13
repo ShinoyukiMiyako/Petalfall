@@ -44,6 +44,7 @@ import { WarnNote } from "../ui/WarnNote";
 import type { SignedCheckDto } from "../state/queries/pack-signed-card";
 import styles from "./PackGateDialog.module.css";
 import { hasSignedCheckContent, signedBlockTone, SignedSyncNotice } from "./SignedSyncNotice";
+import { UpdateNotes } from "./UpdateNotes";
 
 // 不会出现在文案里的占位，用来切分带路径的句子，把路径交给 ThirdPartyText 渲染
 const PATH_SLOT = "\u0000";
@@ -277,7 +278,12 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
         title = signedBlock !== null ? SIGNED_SYNC_NOTICE_COPY.blockTitle[signedBlock.kind] : SIGNED_SYNC_NOTICE_COPY.offlineAskTitle;
         subtitle = undefined;
         layoutKey = `confirm-signed:${requestKey}:${signedBlock?.kind ?? "offline_ask"}`;
-        body = <SignedSyncNotice check={signed} />;
+        body = (
+          <>
+            <SignedSyncNotice check={signed} />
+            {signed.update_notes !== null && <UpdateNotes text={signed.update_notes} />}
+          </>
+        );
         footer = (
           <div className={styles.footerGroup}>
             <Button variant="ghost" onClick={onClose} data-gate-choice="cancel" {...{ [AUTOFOCUS_ATTR]: "" }}>
@@ -517,6 +523,8 @@ function ConfirmBody({
         </div>
       )}
       <p className={styles.note}>{PACK_GATE_COPY.confirm.authoredNote}</p>
+      {/* 放在最后：展开时只有弹窗面板跟着长高，上面的内容都不挪 */}
+      {signed !== null && signed.update_notes !== null && <UpdateNotes text={signed.update_notes} />}
     </>
   );
 }

@@ -153,7 +153,7 @@ describe("门禁卡容器", () => {
         kind: "blocked",
         cause: { kind: "revoked_version" },
         can_roll_back: true,
-        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
+        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [], update_notes: null },
       },
     };
     expect(allowedPackGateChoices(blockedSigned.verdict)).toEqual(["detach", "cancel"]);
@@ -172,7 +172,7 @@ describe("门禁卡容器", () => {
         plan_digest: "d-2",
         reasons: [],
         summary: EMPTY_SUMMARY,
-        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
+        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [], update_notes: null },
       },
     };
     expect(allowedPackGateChoices(confirmSigned.verdict)).toEqual(["detach", "cancel"]);
@@ -193,7 +193,7 @@ describe("门禁卡容器", () => {
         plan_digest: "",
         reasons: [],
         summary: EMPTY_SUMMARY,
-        signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [] },
+        signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [], update_notes: null },
       },
     };
     expect(allowedPackGateChoices(restricted.verdict)).toEqual(["enable_restricted", "launch_current", "cancel"]);

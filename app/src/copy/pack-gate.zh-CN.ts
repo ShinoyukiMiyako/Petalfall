@@ -102,4 +102,8 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   launchPrevious: "按上次的内容启动",
   enableRestrictedAndUpdate: "开启并更新",
   unsubscribeAndDisable: "取消订阅，并停用整合包的 Mod",
+  /** 服主为一版写的更新说明：整合包卡、确认卡、更新记录与首次订阅的确认页共用。 */
+  notesTitle: "服主的更新说明",
+  notesExpand: "展开全文",
+  notesCollapse: "收起",
 } as const;

@@ -109,6 +109,7 @@ function entry(over: Partial<ModpackHistoryEntryDto> = {}): ModpackHistoryEntryD
     unlinked: [],
     disabled_maybe_reenabled: [],
     backup_ids: ["bk-1"],
+    update_notes: null,
     ...over,
   };
 }

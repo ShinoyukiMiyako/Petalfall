@@ -455,7 +455,7 @@ describe("更新、确认、下架、吊销与失败通知动作", () => {
       plan_digest: "",
       reasons: [],
       summary: EMPTY_SUMMARY,
-      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [] },
+      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [], update_notes: null },
     };
 
     beforeEach(async () => {

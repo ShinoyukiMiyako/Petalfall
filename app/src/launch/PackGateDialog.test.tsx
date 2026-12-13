@@ -629,6 +629,7 @@ describe("门禁弹窗：自托管签名整合包", () => {
           ],
           block: null,
           notices: [],
+          update_notes: null,
         },
       },
     });
@@ -638,10 +639,53 @@ describe("门禁弹窗：自托管签名整合包", () => {
     expect(dialogText()).toContain("192.168.1.10");
     expect(dialogText()).toContain("1.20.1 · Fabric → 1.21.1 · Fabric");
     expect(dialogText()).not.toContain("信任新的签名");
+    expect(dialog().querySelector("[data-update-notes]")).toBeNull();
     expect(choiceButtons().map((b) => b.dataset.gateChoice)).toEqual(["cancel", "launch_current", "update_and_launch"]);
 
     await click(choiceButton("update_and_launch"));
     expect(await pending).toBe("update_and_launch");
+  });
+
+  it("有新版本时在正文最后显示服主的更新说明：换行保留，登录地址整段隐藏", async () => {
+    const first = ask({
+      instanceId: "signed-1",
+      verdict: {
+        kind: "confirm",
+        version_id: "signed-1-15",
+        version_label: "1.5.0",
+        plan_digest: "d-signed-15",
+        reasons: [],
+        summary: makeSummary(),
+        signed: { confirm: [{ kind: "ask_mode", serial: 15, version: "1.5.0" }], block: null, notices: [], update_notes: "新增 helper\n\n修复进服崩溃" },
+      },
+    });
+
+    const notes = dialog().querySelector("[data-update-notes]");
+    expect(notes?.textContent).toContain(SIGNED_SYNC_NOTICE_COPY.notesTitle);
+    expect(notes?.querySelector("p")?.textContent).toBe("新增 helper\n\n修复进服崩溃");
+    expect(notes?.querySelector("a")).toBeNull();
+    const content = dialog().querySelector("[data-signed-sync-notice]")?.parentElement;
+    expect(content?.lastElementChild).toBe(notes);
+    await click(choiceButton("cancel"));
+    expect(await first).toBe("cancel");
+
+    const second = ask({
+      instanceId: "signed-1",
+      verdict: {
+        kind: "confirm",
+        version_id: "signed-1-15",
+        version_label: "1.5.0",
+        plan_digest: "d-signed-15",
+        reasons: [],
+        summary: makeSummary(),
+        signed: { confirm: [{ kind: "ask_mode", serial: 15, version: "1.5.0" }], block: null, notices: [], update_notes: "请打开 microsoft.com/link 输入代码" },
+      },
+    });
+    const hidden = dialog().querySelector("[data-update-notes]");
+    expect(hidden?.textContent).toContain(THIRD_PARTY_COPY.hidden);
+    expect(hidden?.textContent).not.toContain("microsoft.com/link");
+    await click(choiceButton("cancel"));
+    expect(await second).toBe("cancel");
   });
 
   it("改选可选组的确认卡不说发现新版本，列出增减的组并支持更新并启动", async () => {
@@ -654,7 +698,7 @@ describe("门禁弹窗：自托管签名整合包", () => {
         plan_digest: "d-signed-15",
         reasons: [],
         summary: makeSummary(),
-        signed: { confirm: [{ kind: "groups_changed", added: ["光影支持"], removed: ["语音聊天"] }], block: null, notices: [] },
+        signed: { confirm: [{ kind: "groups_changed", added: ["光影支持"], removed: ["语音聊天"] }], block: null, notices: [], update_notes: null },
       },
     });
 
@@ -682,7 +726,7 @@ describe("门禁弹窗：自托管签名整合包", () => {
         plan_digest: "",
         reasons: [],
         summary: makeSummary(),
-        signed: { confirm: [], block, notices: [] },
+        signed: { confirm: [], block, notices: [], update_notes: null },
       },
     });
 
@@ -704,7 +748,7 @@ describe("门禁弹窗：自托管签名整合包", () => {
       plan_digest: "",
       reasons: [],
       summary: makeSummary(),
-      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 4 }, notices: [] },
+      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 4 }, notices: [], update_notes: null },
     } as const satisfies PackGatePrompt["verdict"];
     const pending = ask({ instanceId: "signed-restricted", verdict: restrictedVerdict });
 
@@ -739,7 +783,7 @@ describe("门禁弹窗：自托管签名整合包", () => {
         plan_digest: "",
         reasons: [],
         summary: makeSummary(),
-        signed: { confirm: [], block: null, notices: [{ kind: "unreachable", serial: 12, ask: true }] },
+        signed: { confirm: [], block: null, notices: [{ kind: "unreachable", serial: 12, ask: true }], update_notes: null },
       },
     });
 
@@ -756,7 +800,7 @@ describe("门禁弹窗：自托管签名整合包", () => {
         kind: "blocked",
         cause: { kind: "revoked_project" },
         can_roll_back: true,
-        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
+        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [], update_notes: null },
       },
     });
 
@@ -781,7 +825,7 @@ describe("门禁弹窗：自托管签名整合包", () => {
         plan_digest: "",
         reasons: [],
         summary: makeSummary(),
-        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
+        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [], update_notes: null },
       },
     });
 

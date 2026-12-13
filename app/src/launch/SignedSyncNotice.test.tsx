@@ -9,9 +9,10 @@ import { SignedSyncNotice } from "./SignedSyncNotice";
 
 let view: Rendered | undefined;
 
-function show(check: SignedCheckDto): HTMLElement {
+/** 更新说明不由这块提示画，测试里一律不带。 */
+function show(check: Omit<SignedCheckDto, "update_notes">): HTMLElement {
   view?.unmount();
-  view = render(<SignedSyncNotice check={check} />);
+  view = render(<SignedSyncNotice check={{ ...check, update_notes: null }} />);
   return view.container;
 }
 

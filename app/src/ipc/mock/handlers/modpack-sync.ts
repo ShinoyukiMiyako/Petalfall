@@ -993,6 +993,7 @@ function updateJournal(id: string, state: SyncState, plan: MockPlan): PendingApp
     unlinked: [],
     disabled_maybe_reenabled: [...dto.disabled_maybe_reenabled],
     backup_ids: playerBackup === null ? [packBackup.backup_id] : [packBackup.backup_id, playerBackup.backup_id],
+    update_notes: null,
   };
   return { kind: "update", from: plan.from, to: dto.target, created_at: now, before: { side: before, books: booksOf(state) }, after: { side: after, books }, entry, unlinked: [] };
 }
@@ -1043,6 +1044,7 @@ function rollbackJournal(id: string, state: SyncState, backup: PackBackup): Pend
     unlinked: [],
     disabled_maybe_reenabled: [],
     backup_ids: [fresh.backup_id],
+    update_notes: null,
   };
   return { kind: "rollback", from: current, to: backup.version, created_at: now, before: { side, books: booksOf(state) }, after: { side: backup.side, books }, entry, unlinked: [] };
 }
@@ -1135,6 +1137,7 @@ function revertPending(id: string, state: SyncState, pending: PendingApply): Mod
     unlinked: [...pending.unlinked],
     disabled_maybe_reenabled: [],
     backup_ids: [],
+    update_notes: null,
   };
   record(state, entry);
   state.pending = null;

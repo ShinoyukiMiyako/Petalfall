@@ -106,4 +106,7 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   launchPrevious: "Play with last synced files",
   enableRestrictedAndUpdate: "Turn on and update",
   unsubscribeAndDisable: "Unsubscribe and disable modpack mods",
+  notesTitle: "Release notes from the server owner",
+  notesExpand: "Show more",
+  notesCollapse: "Show less",
 } satisfies Copy<typeof zh.SIGNED_SYNC_NOTICE_COPY>;

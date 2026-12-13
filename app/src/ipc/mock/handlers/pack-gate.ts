@@ -163,7 +163,7 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         plan_digest: "",
         reasons: [],
         summary: EMPTY_SIGNED_SUMMARY,
-        signed: { confirm: [], block, notices: [] },
+        signed: { confirm: [], block, notices: [], update_notes: status.update_notes },
       };
     }
   }
@@ -173,25 +173,25 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         kind: "blocked",
         cause: { kind: "revoked_project" },
         can_roll_back: false,
-        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [] },
+        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [], update_notes: null },
       };
     case "expired":
       return {
         kind: "proceed",
         notice: null,
-        signed: { confirm: [], block: null, notices: [{ kind: "expired", valid_until: "2026-11-01T00:00:00Z" }] },
+        signed: { confirm: [], block: null, notices: [{ kind: "expired", valid_until: "2026-11-01T00:00:00Z" }], update_notes: null },
       };
     case "retired":
       return {
         kind: "proceed",
         notice: null,
-        signed: { confirm: [], block: null, notices: [{ kind: "retired" }] },
+        signed: { confirm: [], block: null, notices: [{ kind: "retired" }], update_notes: null },
       };
     case "moved":
       return {
         kind: "proceed",
         notice: null,
-        signed: { confirm: [], block: null, notices: [{ kind: "moved", to: "https://new.lotus.example.org/manifest.json" }] },
+        signed: { confirm: [], block: null, notices: [{ kind: "moved", to: "https://new.lotus.example.org/manifest.json" }], update_notes: null },
       };
     case "update_available":
       if (status.mode === "ask") {
@@ -202,7 +202,7 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
           plan_digest: `signed-digest-${serial}`,
           reasons: [],
           summary: EMPTY_SIGNED_SUMMARY,
-          signed: { confirm: [{ kind: "ask_mode", serial, version: status.seen_version }], block: null, notices: [] },
+          signed: { confirm: [{ kind: "ask_mode", serial, version: status.seen_version }], block: null, notices: [], update_notes: status.update_notes },
         };
       }
       return {
@@ -210,23 +210,23 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         version_id: versionId,
         version_label: versionLabel,
         plan_digest: `signed-digest-${serial}`,
-        signed: { confirm: [], block: null, notices: [] },
+        signed: { confirm: [], block: null, notices: [], update_notes: status.update_notes },
       };
     case "groups_pending": {
-      if (mode === "local_only") return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [] } };
+      if (mode === "local_only") return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } };
       const target = { version_id: versionId, version_label: versionLabel, plan_digest: `signed-digest-${serial}` };
-      if (status.mode === "auto") return { kind: "update", ...target, signed: { confirm: [], block: null, notices: [] } };
+      if (status.mode === "auto") return { kind: "update", ...target, signed: { confirm: [], block: null, notices: [], update_notes: null } };
       return {
         kind: "confirm",
         ...target,
         reasons: [],
         summary: EMPTY_SIGNED_SUMMARY,
-        signed: { confirm: [{ kind: "groups_changed", ...mockPendingGroups(status, id) }], block: null, notices: [] },
+        signed: { confirm: [{ kind: "groups_changed", ...mockPendingGroups(status, id) }], block: null, notices: [], update_notes: null },
       };
     }
     case "ok":
     case "paused":
-      return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [] } };
+      return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } };
   }
 }
 

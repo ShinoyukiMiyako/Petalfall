@@ -48,6 +48,7 @@ export function makeMockSignedStatus(overrides: Partial<SignedStatusDto> = {}): 
     selected_groups: ["shaders"],
     state: "ok",
     checked_at: null,
+    update_notes: null,
     ...overrides,
   };
 }

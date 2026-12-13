@@ -224,6 +224,7 @@ describe("SignedPackCard：交互操作", () => {
             signer: { key: "RWQnew", key_id: "0011223344556677", fingerprint: "aaaa bbbb cccc dddd" },
           },
         ],
+        update_notes: null,
       },
     });
     await mountCard(makeMockSignedStatus());
@@ -250,7 +251,7 @@ describe("SignedPackCard：交互操作", () => {
     expect(text()).toMatch(/检查于 \d+ 秒前/);
     expect(note()).toBeNull();
 
-    const signed = { confirm: [], block: null, notices: [] };
+    const signed = { confirm: [], block: null, notices: [], update_notes: null };
     setMockGateVerdict(ID, { kind: "proceed", notice: { kind: "not_verified", version_label: "1.4.2" }, signed });
     await check();
     expect(note()?.textContent).toBe(SIGNED_PACK_COPY.checkNote.not_verified);
@@ -321,7 +322,7 @@ describe("SignedPackCard：交互操作", () => {
         extra_mods: 0,
         recently_delisted: false,
       },
-      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 5 }, notices: [] },
+      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 5 }, notices: [], update_notes: null },
     });
     await mountCard(makeMockSignedStatus());
     const buttonsBefore = view?.container.querySelectorAll("button").length;
