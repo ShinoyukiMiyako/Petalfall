@@ -1050,7 +1050,7 @@ describe("一键尝试", () => {
     expect(crashFixes(report([clue("java_version_mismatch")]), ctx({ requiredJava: 17 }))[0]).toEqual({ kind: "download_java", major: 17 });
   });
 
-  it("缺少前置：停用着的启用它，没装的去搜索，没有 detail 去发现页", () => {
+  it("缺少前置：停用着的启用它，没装的与日志没点名的都走补装", () => {
     const mods = [mod("cloth-config-1.jar.disabled")];
     expect(crashFixes(report([clue("missing_dependency", { detail: "cloth" })]), ctx({ mods }))[0]).toEqual({
       kind: "enable_mod",
@@ -1058,11 +1058,10 @@ describe("一键尝试", () => {
       name: "cloth-config-1",
     });
     expect(crashFixes(report([clue("missing_dependency", { detail: "architectury" })]), ctx({ mods }))[0]).toEqual({
-      kind: "search_dependency",
-      category: "missing_dependency",
+      kind: "install_dependency",
       detail: "architectury",
     });
-    expect(crashFixes(report([clue("missing_dependency")]), ctx())[0]).toEqual({ kind: "find_dependency" });
+    expect(crashFixes(report([clue("missing_dependency")]), ctx())[0]).toEqual({ kind: "install_dependency", detail: null });
   });
 
   it("Mixin 注入失败：恰好对上一个已启用的 Mod 才给停用按钮", () => {
@@ -1136,7 +1135,7 @@ describe("一键尝试：每个诊断类别都有落点", () => {
     missing_language_provider: ["compare_log"],
     game_version_mismatch: ["find_mod_version", "compare_log"],
     dependency_version_mismatch: ["find_mod_version", "compare_log"],
-    missing_dependency: ["find_dependency", "compare_log"],
+    missing_dependency: ["install_dependency", "compare_log"],
     optifine_incompatible: ["compare_log"],
     mixin_failure: ["compare_log"],
     duplicate_mod: ["compare_log"],
@@ -1199,7 +1198,7 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
 
   it("缺少语言支持：第三方语言支持去搜索；Forge 自带的 javafml / lowcodefml 与没有 detail 时不出按钮", () => {
     expect(crashFixes(report([clue("missing_language_provider", { detail: "kotlinforforge" })]), ctx())).toEqual([
-      { kind: "search_dependency", category: "missing_language_provider", detail: "kotlinforforge" },
+      { kind: "search_provider", detail: "kotlinforforge" },
       { kind: "compare_log" },
     ]);
     expect(crashFixes(report([clue("missing_language_provider", { detail: "javafml" })]), ctx())).toEqual([{ kind: "compare_log" }]);
@@ -1207,12 +1206,15 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
     expect(crashFixes(report([clue("missing_language_provider")]), ctx())).toEqual([{ kind: "compare_log" }]);
   });
 
-  it("缺少语言支持与缺少前置指向同一个 Mod 时只留一条搜索，键不重复", () => {
+  it("缺少语言支持与缺少前置指向同一个 Mod：搜索与补装各出一行，补装算得出它时不必去搜", () => {
     const fixes = crashFixes(
       report([clue("missing_language_provider", { detail: "kotlinforforge" }), clue("missing_dependency", { detail: "KotlinForForge" })]),
       ctx(),
     );
-    expect(fixes).toEqual([{ kind: "search_dependency", category: "missing_language_provider", detail: "kotlinforforge" }, { kind: "compare_log" }]);
+    expect(only(fixes)).toEqual([
+      { kind: "search_provider", detail: "kotlinforforge" },
+      { kind: "install_dependency", detail: "KotlinForForge" },
+    ]);
   });
 
   it("版本不符：detail 恰好对上一个已启用的 Mod 给停用按钮", () => {
@@ -1221,6 +1223,16 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
       { kind: "disable_mod", category: "game_version_mismatch", fileName: "sodium-0.5.3.jar", name: "Sodium" },
       { kind: "compare_log" },
     ]);
+  });
+
+  it("版本不符、要求的是加载器版本：只给更新加载器，不让人去停用或更新提出要求的 Mod", () => {
+    const sodium = mod("sodium-0.5.3.jar", {}, { name: "Sodium" });
+    const api = mod("fabric-api-0.92.2.jar", {}, { mod_id: "fabric-api", name: "Fabric API" });
+    const requested = (id: string) =>
+      clue("game_version_mismatch", { detail: id, matched: `- Mod 'X' (${id}) 1.0 requires version 0.15.0 or later of 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.14.21!` });
+    for (const id of ["sodium", "fabric-api", "not-installed"]) {
+      expect(only(crashFixes(report([requested(id)]), ctx({ mods: [sodium, api] }))), id).toEqual([{ kind: "update_loader" }]);
+    }
   });
 
   it("版本不符：对不上、只对上停用着的、对上多个时改去发现页按 detail 查找；没有 detail 时不带关键词", () => {
@@ -1426,9 +1438,9 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
     expect(keys).toEqual([
       "download_java:21",
       "raise_memory",
-      "search_dependency:kotlinforforge",
+      "search_provider:kotlinforforge",
       "disable_mod:sodium-1.jar",
-      "search_dependency:architectury",
+      "install_dependency",
       "disable_mod:OptiFine_HD_U_I6.jar",
       "keep_latest",
       "repair:native_library_missing",
