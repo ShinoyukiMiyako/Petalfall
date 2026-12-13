@@ -51,6 +51,17 @@ describe("导航历史：go / replace / back / forward", () => {
     expect(navGo(withFile, { page: "discover", importFile: "D:\\Downloads\\other.zip" })).not.toBe(withFile);
   });
 
+  it("人已经在那个实例标签上、只带去一件进页后直接做的事时，顶掉当前项，后退回到来的那一页", () => {
+    const rename: Route = { page: "instance", id: "A", tab: "overview", open: "rename" };
+    const opened = navGo(walk({ page: "library" }, inst("A")), rename);
+    expect(routes(opened)).toEqual([{ page: "home" }, { page: "library" }, rename]);
+    const taken = navReplace(opened, inst("A"));
+    expect(currentEntry(navBack(taken)).route).toEqual({ page: "library" });
+    // 在别的标签、别的实例上时照常压入新项
+    expect(routes(navGo(walk(inst("A", "mods")), rename))).toEqual([{ page: "home" }, inst("A", "mods"), rename]);
+    expect(routes(navGo(walk(inst("B")), rename))).toEqual([{ page: "home" }, inst("B"), rename]);
+  });
+
   it("go 截掉前进分支，新项滚动位置为 0、seq 递增", () => {
     let h = walk({ page: "library" }, inst("A"), inst("B"));
     h = navBack(navBack(h));
