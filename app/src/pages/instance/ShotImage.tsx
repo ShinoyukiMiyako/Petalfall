@@ -100,8 +100,8 @@ export function ShotFull({
   const thumbCanvas = useRef<HTMLCanvasElement>(null);
   const [revealed, setRevealed] = useState(false);
   useDrawCover(fullCanvas, readyBitmap(full), width, height, dpr);
-  // 原图淡入完就撤掉垫底的缩略图画布，之后不再画它
-  useDrawCover(thumbCanvas, revealed ? null : readyBitmap(thumb), width, height, dpr);
+  // 原图淡入完就撤掉垫底的缩略图画布，之后不再画它；原图取不到时整块换成说明，缩略图画布不在，同样不画
+  useDrawCover(thumbCanvas, revealed || full.status === "failed" ? null : readyBitmap(thumb), width, height, dpr);
 
   if (full.status === "failed") {
     return (
