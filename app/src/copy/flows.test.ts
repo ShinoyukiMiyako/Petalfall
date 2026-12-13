@@ -589,8 +589,26 @@ describe("启动失败：路径含 Java 无法读取的字符", () => {
     expect(copy.body).toContain("「한」");
     expect(copy.body).toContain("D:/Games/versions/한글/한글.jar");
     expect(copy.body).toContain("更改实例名称");
-    expect(copy.fix.kind).toBe("open_logs");
     expect(bannedIn([copy.title, copy.body])).toEqual([]);
+  });
+
+  const RENAME = { kind: "rename_instance", label: "重命名实例" };
+  const CHANGE_DIR = { kind: "change_game_dir", label: "更换游戏目录" };
+  const fixes = (path: string) => {
+    const { fix, secondary } = failureCopy("path_unsupported", { char: "한", path }, ctx("Steve"));
+    return [fix, secondary];
+  };
+
+  it("字符在实例名里时先给重命名实例，在游戏目录里时先给更换游戏目录，另一个放第二个按钮", () => {
+    expect(fixes("D:/Games/versions/한글/한글.jar")).toEqual([RENAME, CHANGE_DIR]);
+    expect(fixes("D:\\Games\\versions\\한글")).toEqual([RENAME, CHANGE_DIR]);
+    expect(fixes("D:\\한글\\.minecraft\\versions\\1.21\\1.21.jar")).toEqual([CHANGE_DIR, RENAME]);
+    // 两段都有：只改实例名消不掉，先换游戏目录
+    expect(fixes("D:\\한글\\versions\\한글\\한글.jar")).toEqual([CHANGE_DIR, RENAME]);
+  });
+
+  it("没有隔离的实例以游戏目录为工作目录，路径里没有 versions 那一段：给更换游戏目录", () => {
+    expect(fixes("D:\\한글\\.minecraft")).toEqual([CHANGE_DIR, RENAME]);
   });
 });
 

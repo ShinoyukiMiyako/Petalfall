@@ -519,6 +519,30 @@ describe("改名迁移启动会话", () => {
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "生存二"]);
   });
 
+  it("失败卡让改的就是实例名：两个动作各带去头图改名与游戏设置，改名成功后失败卡撤下", async () => {
+    ipc.overrides.set("launch_game", () => {
+      throw new IpcError("path_unsupported", "路径含 Java 无法读取的字符", { char: "생", path: "D:/mc/versions/생존/생존.jar" });
+    });
+    await store.actions.launch("生存");
+    const session = sessionIdOf("生存");
+    expect(store.actions.failureFix(session, "rename_instance")).toEqual({ to: { page: "instance", id: "生存", tab: "overview", open: "rename" } });
+    expect(store.actions.failureFix(session, "change_game_dir")).toEqual({ to: { page: "settings", section: "game" } });
+
+    renameOnDisk("生存", "生存二");
+    await store.actions.renameInstance("生存", "生存二");
+    expect(store.getState().sessions).toEqual([]);
+  });
+
+  it("读不了的字符在游戏目录里：改了实例名照样启动不了，失败卡留着", async () => {
+    ipc.overrides.set("launch_game", () => {
+      throw new IpcError("path_unsupported", "路径含 Java 无法读取的字符", { char: "생", path: "D:/생존/versions/1.21/1.21.jar" });
+    });
+    await store.actions.launch("生存");
+    renameOnDisk("生存", "生存二");
+    await store.actions.renameInstance("生存", "生存二");
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存二", phase: "failed", failure: { code: "path_unsupported" } }]);
+  });
+
   it("同号确认里的实例也换成新 id；与改名无关的会话不动", async () => {
     await restartWith([instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })], [MICROSOFT]);
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));

@@ -136,6 +136,8 @@ export const FAILURE_TOAST_LABEL = {
   auto_java: "改為自動",
   auto_default_java: "改回自動",
   reinstall_loader: "重新安裝",
+  rename_instance: "重新命名",
+  change_game_dir: "更換目錄",
 } satisfies Copy<typeof zh.FAILURE_TOAST_LABEL>;
 
 export const LAUNCH_FAILURE = {

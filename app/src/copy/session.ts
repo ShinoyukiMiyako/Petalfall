@@ -42,7 +42,21 @@ export const LAUNCH_COPY = {
 // ---------------------------------------------------------------- 启动失败
 
 /** 失败修复动作的种类；按钮行为由启动层按种类执行。 */
-export type FailureFixKind = "download_java" | "pick_java" | "auto_java" | "auto_default_java" | "relogin" | "retry" | "open_game_dir" | "repair" | "reinstall_loader" | "open_logs" | "launch_offline_once" | "open_client_id_settings";
+export type FailureFixKind =
+  | "download_java"
+  | "pick_java"
+  | "auto_java"
+  | "auto_default_java"
+  | "relogin"
+  | "retry"
+  | "open_game_dir"
+  | "repair"
+  | "reinstall_loader"
+  | "open_logs"
+  | "launch_offline_once"
+  | "open_client_id_settings"
+  | "rename_instance"
+  | "change_game_dir";
 
 export interface FailureFix {
   kind: FailureFixKind;
@@ -98,6 +112,18 @@ const PICK_JAVA: FailureFix = { kind: "pick_java", label: FIX_LABEL.pickJava };
 /** 只给验证暂时不可用的两个失败码：同一账户立即重新启动，不刷新登录，只保证单人游戏。 */
 const OFFLINE_ONCE: FailureFix = { kind: "launch_offline_once", label: FIX_LABEL.offlineOnce };
 const OPEN_LOGS: FailureFix = { kind: "open_logs", label: FIX_LABEL.openLogs };
+const RENAME_INSTANCE: FailureFix = { kind: "rename_instance", label: LAUNCH_WARNING_ACTION_LABEL.rename_instance };
+const CHANGE_GAME_DIR: FailureFix = { kind: "change_game_dir", label: LAUNCH_WARNING_ACTION_LABEL.change_game_dir };
+
+/**
+ * 后端报的这条路径里，读不了的字符在不在游戏目录那一段（`versions` 文件夹之前）。在的话改实例名消不掉，要换游戏目录；
+ * 工作目录就是游戏目录时路径里没有 `versions`，整条都算。
+ */
+function inGameDirPart(path: string, char: string): boolean {
+  const parts = path.split(/[\\/]/);
+  const versions = parts.lastIndexOf("versions");
+  return (versions === -1 ? parts : parts.slice(0, versions)).some((part) => part.includes(char));
+}
 
 /** 固定的 Java 是实例设置里指定的，还是设置里固定的默认 Java（参数 pinned_by）。 */
 function pinnedGlobally(params: FailureParams, code: FailureCode): boolean {
@@ -112,6 +138,8 @@ export function failureToastLabel(fix: FailureFix): string {
     case "auto_java":
     case "auto_default_java":
     case "reinstall_loader":
+    case "rename_instance":
+    case "change_game_dir":
       return FAILURE_TOAST_LABEL[fix.kind];
     default:
       return fix.label;
@@ -202,7 +230,11 @@ export function failureCopy(code: FailureCode, params: FailureParams, ctx: Failu
       return { title: LAUNCH_FAILURE.loader_library_missing.title, body: sentence(LOADER_LIBRARY_MISSING_REASON), fix: { kind: "reinstall_loader", label: REINSTALL_LOADER_LABEL }, secondary: null };
     case "path_unsupported": {
       const text = LAUNCH_FAILURE.path_unsupported;
-      return { title: text.title, body: text.body(strParam(params, "char", code), strParam(params, "path", code)), fix: OPEN_LOGS, secondary: null };
+      const char = strParam(params, "char", code);
+      const path = strParam(params, "path", code);
+      // 有的入口只画第一个按钮，它得是改了就能启动的那一个
+      const [fix, secondary] = inGameDirPart(path, char) ? [CHANGE_GAME_DIR, RENAME_INSTANCE] : [RENAME_INSTANCE, CHANGE_GAME_DIR];
+      return { title: text.title, body: text.body(char, path), fix, secondary };
     }
     case "spawn_failed": {
       const text = LAUNCH_FAILURE.spawn_failed;

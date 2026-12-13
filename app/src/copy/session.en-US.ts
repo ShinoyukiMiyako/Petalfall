@@ -142,6 +142,8 @@ export const FAILURE_TOAST_LABEL = {
   auto_java: "Set to automatic",
   auto_default_java: "Reset to automatic",
   reinstall_loader: "Reinstall",
+  rename_instance: "Rename",
+  change_game_dir: "Change directory",
 } satisfies Copy<typeof zh.FAILURE_TOAST_LABEL>;
 
 export const LAUNCH_FAILURE = {

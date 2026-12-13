@@ -143,6 +143,14 @@ export default function InstancePage({ route }: PageProps<"instance">) {
     return registerShortcut({ key: "F2" }, () => setRenaming(true));
   }, [registerShortcut, renameLocked]);
 
+  // 启动失败的「重命名实例」带着改名进页：接手后从路由里去掉。此刻改名被锁住就只到页面，不留着等锁放开再突然冒出输入框
+  const openRename = route.open === "rename";
+  useEffect(() => {
+    if (!openRename) return;
+    if (!renameLocked) setRenaming(true);
+    replace({ page: "instance", id: inst.id, tab });
+  }, [openRename, renameLocked, inst.id, tab, replace]);
+
   return (
     <Page className={styles.page}>
       <Hero inst={inst} ops={ops} view={view} crashActive={crashActive} renaming={renaming} onRenamingChange={setRenaming} />

@@ -3398,6 +3398,17 @@ describe("实例详情：概览", () => {
     expect(anchors[0].querySelector('[role="tablist"]')).not.toBeNull();
   });
 
+  it("路由带 open=rename（启动失败的「重命名实例」）：进页就在改名，标记随即从路由里去掉，取消后不再冒出来", async () => {
+    await open("overview");
+    act(() => nav.go({ page: "instance", id: ID, tab: "overview", open: "rename" }));
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="实例名称"]')?.value).toBe(ID);
+    expect(nav.route).toEqual({ page: "instance", id: ID, tab: "overview" });
+    act(() => {
+      document.querySelector<HTMLButtonElement>(`button[aria-label="${HERO_COPY.cancelRename}"]`)?.click();
+    });
+    expect(document.querySelector('input[aria-label="实例名称"]')).toBeNull();
+  });
+
   it("改名输入出错：错误挂在输入行上（不进流，叠在标签行的位置），输入行带出错标记；改回合法后标记撤掉", async () => {
     await open("overview");
     const scope = document.querySelector("h1")?.closest("section");
