@@ -3270,6 +3270,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(std::fs::read(dir.join("config/a.toml")).unwrap(), b"x=mine");
+        assert!(
+            petalfall.adoptable_pack_files(id).await.unwrap().is_empty(),
+            "缓存的已验签清单仍是回去之前那一版，取不到当前版本的内容，不列"
+        );
     }
 
     #[tokio::test]

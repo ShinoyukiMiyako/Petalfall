@@ -30,6 +30,7 @@ use crate::event::{EventSink, InstallPhase};
 use crate::facade::Petalfall;
 use crate::instance_install::{PhaseAnnouncer, now_millis};
 use crate::pack_desired_curseforge::DesiredPurpose;
+use crate::pack_signed::read_binding;
 use crate::pack_signed::source::signed_version_id;
 
 impl Petalfall {
@@ -37,6 +38,7 @@ impl Petalfall {
     ///
     /// 只列曾在某次更新里「保留现有内容」的文件（更新记录的 `soft_kept`），且此刻仍是 soft 策略、不是保持不要、
     /// 盘上与落樱写下的不同（玩家改过）、也与整合包当前声明的不同。带着应用日志或还没建账时为空：账本此刻不可信。
+    /// 签名整合包缓存的已验签清单不是当前这一版时也为空。
     pub async fn adoptable_pack_files(&self, id: &str) -> Result<Vec<String>> {
         let dir = self.existing_instance_dir(id).await?;
         if store::load_journal(&dir).await?.is_some() {
@@ -63,6 +65,21 @@ impl Petalfall {
             .collect();
         if candidates.is_empty() {
             return Ok(Vec::new());
+        }
+        // 签名整合包改用时只能取缓存的已验签清单，那是见过的最高一版：回到上一版之后、查到新版还没更新时它不是
+        // 当前这一版，改用必然被拒，这时不列。
+        if let Some(binding) = read_binding(&dir).await? {
+            let current = state
+                .pack
+                .version
+                .as_ref()
+                .map(|version| &version.version_id);
+            let seen = seen_manifest(&dir, &binding).await?;
+            if seen.is_none_or(|seen| {
+                current != Some(&signed_version_id(&seen.manifest.release.stamp))
+            }) {
+                return Ok(Vec::new());
+            }
         }
         let requests: Vec<DiskRequest> = candidates
             .iter()
