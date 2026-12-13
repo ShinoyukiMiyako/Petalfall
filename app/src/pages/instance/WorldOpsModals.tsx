@@ -1,4 +1,5 @@
-// 概览存档卡的三个弹窗：导入存档（从压缩包或文件夹）、复制存档（到本实例或别的实例）、重命名存档。
+// 概览存档卡的三个弹窗：导入存档（从压缩包或文件夹）、复制存档（到本实例或别的实例）、重命名存档。导入存档也用于拖进窗口的
+// 存档压缩包（见 PlaceFilesModal），这时顶上多一个实例选择。
 // 都经 AnimatePresence 只在打开时挂载，每次打开从头开始：导入每次都重新读来源，勾选从默认值开始。
 // 实例此刻能不能做由调用方经 lockReason 给出（与菜单项同一条），打开期间被锁时主按钮据此禁用、勾选与输入保留。
 
@@ -51,10 +52,12 @@ export interface ImportWorldsModalProps {
   /** 实例里已有的存档文件夹名：勾选的与之重名时提一句会加序号。 */
   existing: readonly string[];
   lockReason: string | undefined;
+  /** 可以改放进哪个实例（拖进窗口的存档）：给了它，弹窗顶上多一个实例下拉，换了实例由调用方换上它的 inst、existing 与 lockReason。 */
+  target?: { options: readonly SelectOption<string>[]; onChange(id: string): void };
   onClose(): void;
 }
 
-export function ImportWorldsModal({ inst, source, existing, lockReason, onClose }: ImportWorldsModalProps) {
+export function ImportWorldsModal({ inst, source, existing, lockReason, target, onClose }: ImportWorldsModalProps) {
   const run = useRunner();
   const actions = useLauncherActions();
   const found = useResource(`${IMPORTABLE_WORLDS_RESOURCE}:${source}`, () => actions.findImportableWorlds(source));
@@ -118,6 +121,11 @@ export function ImportWorldsModal({ inst, source, existing, lockReason, onClose 
       layoutKey={layoutKey}
     >
       <div ref={reflow} className={styles.body}>
+        {target !== undefined && (
+          <Field label={COPY.importTarget}>
+            <Select value={inst.id} onChange={target.onChange} options={target.options} block />
+          </Field>
+        )}
         <Loadable view={gate.view} skeleton={<Skeleton shape="text" lines={3} />} busyLabel={COPY.scanning}>
           {() => {
             if (found.status === "error") {

@@ -3,13 +3,13 @@
 //
 // - 页面或弹窗登记了接收方（registerFileDrop）时，最后登记的那个独占全部文件拖放：导入弹窗的投放区据此高亮、收文件。
 //   接收方只收文件，这期间拖进来的服务器链接与整合包链接不处理。
-// - 没有接收方时外壳自己处理：拖进整合包文件（.mrpack / .zip）显示放置提示，松开后导航到发现页并带上文件路径，
-//   由发现页打开本地整合包导入弹窗；松开的不是整合包，提示只认哪两种文件。
+// - 没有接收方时外壳自己处理：拖进 .mrpack / .zip 显示放置提示，松开后交给外壳按内容分流（openFiles）：整合包导航到发现页的
+//   本地整合包导入弹窗，存档、资源包与光影、数据包到实例页问放进哪个实例，认不出的写明原因；松开的不是这两种文件，提示只认哪两种。
 // - 页面可以另外登记 .jar 接收方（registerJarDrop，只有实例的 Mod 页这么做）：它不独占，只拿走拖进来的 .jar，
 //   整合包、别的文件与链接仍按这里的规则走，也和外壳一样受下面第二条限制。.jar 和整合包一起拖进来时 .jar 优先。
 //   没有页面收 .jar 时，松开 .jar 说明要到实例的 Mod 页。
 // - 页面同样可以登记 .zip 接收方（registerPackDrop，只有实例的资源页这么做）：登记期间拖进来的 .zip 当资源包或光影交给它，
-//   不再当整合包导入（.mrpack 仍是整合包）；由后端按内容认出种类，整合包 .zip 在那里被拒并说明要到发现页导入。
+//   不再按内容分流（.mrpack 仍按上一条处理）；由后端按内容认出种类，整合包 .zip 在那里被拒并说明要到发现页导入。
 // - 拖进外置登录服务器链接（authlib-injector:yggdrasil-server:）显示放置提示，松开后打开外置登录弹窗、
 //   填好地址并自动执行「下一步」。
 // - 拖进整合包链接（平台 HTTPS 网址，或自托管签名整合包的订阅链接，缺了密钥那一段的也算）显示放置提示，松开后导航到实例库并按链接种类分流。
@@ -42,6 +42,7 @@ export interface PackDropTarget {
 
 /** 外壳认得的文件种类：选择文件对话框的过滤与拖放的判定共用这一张表。 */
 export const FILE_KINDS = {
+  // 拖进窗口时 .mrpack 与 .zip 都按这一项认，种类再由后端按内容分（见 openFiles）
   modpack: { extensions: ["mrpack", "zip"] },
   // 对话框只列 .exe；限定 java.exe / javaw.exe 由后端校验，文件名过滤做不到
   java: { extensions: ["exe"] },
@@ -53,18 +54,21 @@ export const FILE_KINDS = {
   cape: { extensions: ["png"] },
   // 插件包，只经选择文件旁加载；拖进窗口不处理
   plugin: { extensions: ["pfplugin"] },
-  // 存档压缩包，只经概览的「导入存档」选择；拖进窗口不处理
+  // 存档压缩包，经概览的「导入存档」选择；拖进窗口的按内容分流
   world: { extensions: ["zip"] },
   // 资源包与光影包；种类由后端按内容认，文件夹形式的包经选择文件夹添加
   pack: { extensions: ["zip"] },
-  // 存档里的数据包，只经选择文件添加；拖进窗口的 .zip 归整合包导入
+  // 存档里的数据包，经数据包弹窗选择文件添加；拖进窗口的按内容分流
   datapack: { extensions: ["zip"] },
 } as const satisfies Record<string, { extensions: readonly string[] }>;
 
 export type FileKind = keyof typeof FILE_KINDS;
 
-/** 拖动经过窗口时外壳显示的放置提示：整合包文件、外置登录服务器链接、平台整合包链接或页面能收的 .jar、.zip；null 为不显示。Java 只经选择文件添加，拖进来不认。 */
-export type FileDropHint = "modpack" | "auth_server" | "pack_link" | "mods" | "packs" | null;
+/**
+ * 拖动经过窗口时外壳显示的放置提示：要按内容分流的 .mrpack 与 .zip（import）、外置登录服务器链接、平台整合包链接或页面能收的 .jar、.zip；
+ * null 为不显示。Java 只经选择文件添加，拖进来不认。
+ */
+export type FileDropHint = "import" | "auth_server" | "pack_link" | "mods" | "packs" | null;
 
 export function fileExtension(path: string): string {
   const parts = path.split(/[\\/]/);
@@ -77,10 +81,9 @@ export function isFileOfKind(path: string, kind: FileKind): boolean {
   return (FILE_KINDS[kind].extensions as readonly string[]).includes(fileExtension(path));
 }
 
-/** 一次拖进的文件里第一个整合包；导入弹窗一次只读一个文件。 */
-export function firstModpack(paths: readonly string[]): string | null {
-  const found = paths.find((path) => isFileOfKind(path, "modpack"));
-  return found === undefined ? null : found;
+/** 一次拖进的文件里要按内容分流的那些（.mrpack 与 .zip），按拖进来的顺序。 */
+export function importableFiles(paths: readonly string[]): string[] {
+  return paths.filter((path) => isFileOfKind(path, "modpack"));
 }
 
 function isJar(path: string): boolean {
@@ -92,23 +95,25 @@ function isZip(path: string): boolean {
 }
 
 /**
- * 拖进来的内容配哪种提示：有页面收 .jar 或 .zip 时它们优先，此刻收不了就不提示；其余文件里有整合包才提示，服务器链接与平台整合包链接
- * 总是提示。
+ * 拖进来的内容配哪种提示：有页面收 .jar 或 .zip 时它们优先，此刻收不了就不提示；其余文件里有 .mrpack 或 .zip 才提示，服务器链接与
+ * 平台整合包链接总是提示。
  */
 function hintFor(content: DropContent, jarTarget: JarDropTarget | undefined, packTarget: PackDropTarget | undefined): FileDropHint {
   if (content.kind === "auth_server") return "auth_server";
   if (content.kind === "pack_link") return "pack_link";
   if (jarTarget !== undefined && content.paths.some(isJar)) return jarTarget.lockReason() === undefined ? "mods" : null;
   if (packTarget !== undefined && content.paths.some(isZip)) return packTarget.lockReason() === undefined ? "packs" : null;
-  return firstModpack(content.paths) !== null ? "modpack" : null;
+  return importableFiles(content.paths).length > 0 ? "import" : null;
 }
 
 export interface FileDropRouting {
   /** 外壳自己处理拖放时，不可处理的时刻（首次启动向导、有浮层打开）。 */
   blocked(): boolean;
   go(route: Route): void;
-  /** 松开的文件里没有整合包。 */
-  rejectNonModpack(): void;
+  /** 松开的 .mrpack 与 .zip（按拖进来的顺序）：按内容认出种类再分流，见文件头。 */
+  openFiles(paths: readonly string[]): void;
+  /** 松开的文件里既没有 .mrpack、.zip，也没有 .jar。 */
+  rejectUnsupported(): void;
   /** 松开了 .jar，但当前页面不收它。 */
   rejectJars(): void;
   /** 松开了 .jar，收它的页面此刻收不了；reason 是这个原因。 */
@@ -213,10 +218,10 @@ export function useFileDrop(port: WindowPort, routing: FileDropRouting): FileDro
             else now.rejectLockedPacks(reason);
             return;
           }
-          const file = firstModpack(content.paths);
-          if (file !== null) now.go({ page: "discover", importFile: file });
+          const files = importableFiles(content.paths);
+          if (files.length > 0) now.openFiles(files);
           else if (jars.length > 0) now.rejectJars();
-          else now.rejectNonModpack();
+          else now.rejectUnsupported();
           return;
         }
       }

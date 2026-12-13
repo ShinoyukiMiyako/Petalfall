@@ -4,6 +4,7 @@ import { MotionConfig } from "framer-motion";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
+import { LOCAL_FILE_COPY } from "../../copy/shell";
 import { mockInvoke } from "../../ipc/mock";
 import { MOCK_DOWNLOADS_DIR, reset as resetModpackMock, seedMockDownloads } from "../../ipc/mock/handlers/modpack";
 import type { InstanceSources } from "../../ipc/mods";
@@ -1729,6 +1730,42 @@ describe("发现页：整合包", () => {
     });
     expect(line("41 个 Mod")?.querySelector("span")?.style.opacity).toBe("0");
     expect(line("内存跟随全局设置")?.querySelector("span")).toBeNull();
+  });
+
+  it("选到的 .zip 先认种类：存档关上弹窗到实例页问放进哪个实例（默认适配实例），游戏不认的写明原因，整合包照常读取", async () => {
+    const kinds: Record<string, { kind: string; folder: string | null }> = {
+      "D:\\Downloads\\Skyblock.zip": { kind: "world", folder: null },
+      "D:\\Downloads\\Wrapped.zip": { kind: "shader", folder: "BSL_v8.2" },
+      "D:\\Downloads\\pack.zip": { kind: "modpack", folder: null },
+    };
+    ipc.overrides.set("identify_local_file", (args) => kinds[args.path as string]);
+    const { IpcError } = await import("../../ipc/errors");
+    ipc.overrides.set("preview_modpack", () => {
+      throw new IpcError("modpack_manifest_missing", "manifest not found");
+    });
+    await mount({ page: "discover", forInstance: "创造" });
+    act(() => buttonByText("导入整合包文件").click());
+    await flush();
+    const path = dialog().querySelector<HTMLInputElement>('input[aria-label="整合包文件的完整路径"]');
+    if (path === null) throw new Error("没有路径输入框");
+
+    typeInto(path, "D:\\Downloads\\pack.zip");
+    act(() => buttonByText("读取", dialog()).click());
+    await flush();
+    expect(callsOf(ipc, "preview_modpack")).toEqual([{ path: "D:\\Downloads\\pack.zip" }]);
+
+    typeInto(path, "D:\\Downloads\\Wrapped.zip");
+    act(() => buttonByText("读取", dialog()).click());
+    await flush();
+    expect(dialog().textContent).toContain(LOCAL_FILE_COPY.wrappedShader("BSL_v8.2"));
+    expect(callsOf(ipc, "preview_modpack")).toHaveLength(1);
+
+    typeInto(path, "D:\\Downloads\\Skyblock.zip");
+    act(() => buttonByText("读取", dialog()).click());
+    await flush();
+    expect(nav.route).toEqual({ page: "instance", id: "创造", tab: "overview", place: { kind: "world", file: "D:\\Downloads\\Skyblock.zip" } });
+    expect(callsOf(ipc, "preview_modpack")).toHaveLength(1);
+    expect(openDialogs()).toHaveLength(0);
   });
 
   it("本地整合包：读取失败按错误码说明原因并留在第一步；读取成功后导入为新实例", async () => {

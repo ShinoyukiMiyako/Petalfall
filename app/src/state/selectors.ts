@@ -140,6 +140,16 @@ export function getInstance(state: LauncherState, id: string): InstanceSummary {
   return inst;
 }
 
+/**
+ * 拖进窗口的存档、资源包与光影、数据包能放进的实例（安装中的没有可放的地方），当前选中的实例排第一，其余按实例列表的顺序。
+ * 停在别处、没有指定实例时默认放进第一个。
+ */
+export function placeTargetIds(state: LauncherState): string[] {
+  const ids = state.instances.filter((i) => i.status !== "installing").map((i) => i.id);
+  const selected = state.selectedInstanceId;
+  return selected !== null && ids.includes(selected) ? [selected, ...ids.filter((id) => id !== selected)] : ids;
+}
+
 /** 实例上未完成的、写整个目录的任务（新建、导入、补全）；装 Mod、导出整合包与存档任务不算。没有为 null。 */
 export function activeInstallTask(state: LauncherState, instanceId: string): Task | null {
   const task = state.tasks.find((t) => t.instanceId === instanceId && isActiveTask(t) && INSTANCE_TASK_COMMANDS.has(t.spec.command));

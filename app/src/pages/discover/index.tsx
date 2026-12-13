@@ -251,7 +251,7 @@ export default function DiscoverPage({ route }: PageProps<"discover">) {
         />
       </Page>
       <ResourceDetail target={detail} onClose={() => setDetail(null)} fitInstance={filters.fitInstance} online={online} />
-      <ImportModpackDialog request={importing} onClose={() => setImporting(null)} online={online} />
+      <ImportModpackDialog request={importing} onClose={() => setImporting(null)} online={online} fitInstance={filters.fitInstance} />
     </>
   );
 }
