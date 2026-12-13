@@ -543,7 +543,7 @@ describe("导入与复制存档", () => {
     expect(store.getState().tasks).toEqual([]);
   });
 
-  it("重命名与移到回收站直接调用命令，存档列表重读；移到回收站后提示", async () => {
+  it("重命名与移至回收站直接调用命令，存档列表重读；移至回收站后提示", async () => {
     ipc.overrides.set("rename_world", () => null);
     ipc.overrides.set("trash_world", () => null);
     const content = cacheProbe("content:生存");
@@ -555,6 +555,6 @@ describe("导入与复制存档", () => {
     expect(callsOf(ipc, "trash_world")).toEqual([{ id: "生存", world: "w1" }]);
     await content.read();
     expect(content.fetcher).toHaveBeenCalledTimes(3);
-    expect(toasts()).toContainEqual(["info", "已将「海岛据点」移到回收站", undefined]);
+    expect(toasts()).toContainEqual(["info", "已将「海岛据点」移至回收站", undefined]);
   });
 });
