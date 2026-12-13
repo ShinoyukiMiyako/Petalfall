@@ -1,0 +1,122 @@
+// 截图的画布：缩略图按 16:9 的框裁切铺满，大图在给定的框里完整显示。图经材质协议取来，解码成位图画进 Canvas
+// （CSP 只放行本源的 <img>，见 ui/remote-image）。
+
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { coverRect, prepareDisplayCanvas, useDevicePixelRatio } from "../../art/illustrations/canvas";
+import { Icon } from "../../art/Icon";
+import { shotColumns } from "../../domain/screenshots";
+import { cx } from "../../lib/util";
+import { useNearViewport, useRemoteImage, type RemoteImageState } from "../../ui/remote-image";
+import { Skeleton } from "../../ui/Skeleton";
+import styles from "./shots.module.css";
+
+/** 后端缩略图的长边：照原样解码，格子再大再小都不重解，缩放只重画。 */
+const THUMB_EDGE = 480;
+
+/** 把位图按 cover 裁切画满 width × height（CSS 像素）；bitmap 为 null 时这块画布不在，不画。 */
+function useDrawCover(canvas: RefObject<HTMLCanvasElement | null>, bitmap: ImageBitmap | null, width: number, height: number, dpr: number): void {
+  useLayoutEffect(() => {
+    if (bitmap === null) return;
+    const el = canvas.current;
+    if (el === null) throw new Error("截图的 <canvas> 尚未挂载");
+    const ctx = prepareDisplayCanvas(el, width, height, dpr, true);
+    const r = coverRect(bitmap.width, bitmap.height, el.width, el.height);
+    ctx.drawImage(bitmap, r.sx, r.sy, r.sw, r.sh, 0, 0, el.width, el.height);
+  }, [canvas, bitmap, width, height, dpr]);
+}
+
+const readyBitmap = (image: RemoteImageState): ImageBitmap | null => (image.status === "ready" ? image.bitmap : null);
+
+/**
+ * 按容器内宽排几列。挂载时在布局效应里先同步量一次，首帧就是终值，不会先按一列画一帧；之后随卡片宽度变化。
+ */
+export function useShotColumns(minTile: number, maxColumns: number): [RefObject<HTMLDivElement | null>, { columns: number; tileWidth: number }] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el === null) throw new Error("截图网格的容器尚未挂载");
+    setWidth(el.clientWidth);
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) setWidth(entry.contentRect.width);
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, shotColumns(width, minTile, maxColumns)];
+}
+
+/**
+ * 网格里的一张缩略图。进入视口前 200 px 才开始取，视口外的只是静止的底色；取图期间光带横扫，图到了在光带上淡入，
+ * 淡完再撤掉光带。取不到时是底色上的图片图标，不显示裂图。
+ */
+export function ShotThumb({ url, width, height, className }: { url: string; width: number; height: number; className?: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const dpr = useDevicePixelRatio();
+  const near = useNearViewport(ref);
+  const image = useRemoteImage(url, near, THUMB_EDGE);
+  const [revealed, setRevealed] = useState(false);
+  useDrawCover(canvas, readyBitmap(image), width, height, dpr);
+  const view = image.status === "failed" ? "fallback" : image.status === "ready" ? "image" : near ? "loading" : "pending";
+
+  return (
+    <span ref={ref} className={cx(styles.thumb, className)} data-view={view} aria-hidden="true">
+      {(view === "loading" || (view === "image" && !revealed)) && <Skeleton shape="block" width="100%" height="100%" radius="sm" className={styles.shimmer} />}
+      {view === "image" && <canvas ref={canvas} className={styles.canvas} onAnimationEnd={() => setRevealed(true)} />}
+      {view === "fallback" && <Icon name="image" size={24} />}
+    </span>
+  );
+}
+
+/**
+ * 大图：在 box（CSS 像素）里按原图比例完整显示。先把已缓存的缩略图放大垫在下面，原图解码好再盖上去淡入，
+ * 前后翻页时不先闪一下空白。原图取不到时显示 failed 给的说明。
+ */
+export function ShotFull({
+  url,
+  thumbUrl,
+  size,
+  box,
+  failed,
+}: {
+  url: string;
+  thumbUrl: string;
+  /** 列表给的原图宽高；读不出时为 null，按取到的图算。 */
+  size: { width: number; height: number } | null;
+  box: { width: number; height: number };
+  failed: string;
+}) {
+  const dpr = useDevicePixelRatio();
+  // 解码上限按 512 一档取整：拖动窗口改尺寸时不每一像素都重新解一遍原图
+  const edge = Math.ceil((Math.max(box.width, box.height) * dpr) / 512) * 512;
+  const full = useRemoteImage(url, true, edge);
+  const thumb = useRemoteImage(thumbUrl, true, THUMB_EDGE);
+  const natural = size ?? (full.status === "ready" ? { width: full.naturalWidth, height: full.naturalHeight } : thumb.status === "ready" ? { width: thumb.naturalWidth, height: thumb.naturalHeight } : { width: 16, height: 9 });
+  const scale = Math.min(box.width / natural.width, box.height / natural.height, 1);
+  const width = Math.max(1, Math.round(natural.width * scale));
+  const height = Math.max(1, Math.round(natural.height * scale));
+  const fullCanvas = useRef<HTMLCanvasElement>(null);
+  const thumbCanvas = useRef<HTMLCanvasElement>(null);
+  const [revealed, setRevealed] = useState(false);
+  useDrawCover(fullCanvas, readyBitmap(full), width, height, dpr);
+  // 原图淡入完就撤掉垫底的缩略图画布，之后不再画它
+  useDrawCover(thumbCanvas, revealed ? null : readyBitmap(thumb), width, height, dpr);
+
+  if (full.status === "failed") {
+    return (
+      <div className={styles.fullFailed} role="img" aria-label={failed}>
+        <Icon name="image" size={24} />
+        <span>{failed}</span>
+      </div>
+    );
+  }
+  const waiting = full.status !== "ready" && thumb.status !== "ready";
+  return (
+    <div className={styles.full} style={{ width, height }} data-waiting={waiting || undefined}>
+      {waiting && <Skeleton shape="block" width="100%" height="100%" radius="sm" className={styles.shimmer} />}
+      {thumb.status === "ready" && !revealed && <canvas ref={thumbCanvas} className={styles.fullLayer} />}
+      {full.status === "ready" && <canvas ref={fullCanvas} className={cx(styles.fullLayer, styles.canvas)} onAnimationEnd={() => setRevealed(true)} />}
+    </div>
+  );
+}
