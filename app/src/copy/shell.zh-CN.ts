@@ -143,6 +143,7 @@ export const FILE_PICK_COPY = {
   skin: { title: "选择皮肤图片", filter: "PNG 图片" },
   cape: { title: "选择披风图片", filter: "PNG 图片" },
   plugin: { title: "选择插件包", filter: `${APP_NAME}插件包` },
+  datapack: { title: "选择数据包", filter: "数据包（*.zip）" },
 } as const;
 
 /** 系统选择文件夹对话框的标题，按用途取。 */

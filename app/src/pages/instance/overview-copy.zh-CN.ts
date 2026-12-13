@@ -424,3 +424,40 @@ export const WORLD_BACKUP_COPY = {
   /** 不会自动备份（开关关着，或落樱那时已经关了）：只剩手动这一条路。 */
   emptyBodyManual: "可立即备份一份。",
 } as const;
+
+/** 存档行菜单的「数据包…」与数据包弹窗。名称、说明与图标取自包里的 pack.mcmeta 与 pack.png。 */
+export const DATA_PACK_COPY = {
+  menu: "数据包…",
+  modalTitle: (world: string) => `「${world}」的数据包`,
+  modalSubtitle: (count: number, bytes: number) => `${count} 个 · 共 ${formatBytes(bytes)}`,
+  modalSubtitleEmpty: "暂无数据包",
+  loadError: "无法读取数据包",
+  retry: "重试",
+  emptyTitle: "暂无数据包",
+  emptyBody: "可在发现页安装数据包，也可从本地添加 .zip 文件。",
+  /** 存档没被 1.13 及以后的游戏打开过，level.dat 里没有启用状态。 */
+  unrecorded: "此存档尚未记录数据包的启用状态，暂时无法启用或停用。请先在游戏中进入一次此存档。",
+  folderPack: "文件夹",
+  metaMissing: "缺少 pack.mcmeta，游戏不会加载此数据包",
+  metaUnreadable: (reason: string) => `无法解析 pack.mcmeta，游戏不会加载此数据包：${reason}`,
+  updateTo: (version: string) => `可更新到 ${version}`,
+  update: "更新",
+  updateLabel: (name: string) => `更新 ${name}`,
+  toggleLabel: (name: string, enabled: boolean) => (enabled ? `停用 ${name}` : `启用 ${name}`),
+  trashLabel: (name: string) => `将 ${name} 移至回收站`,
+  openFolder: "打开数据包文件夹",
+  add: "添加数据包",
+  checkUpdates: "检查更新",
+  noUpdates: "暂无可更新的数据包",
+  /** 开着的游戏会按内存里的状态重写 level.dat，改了也留不住。 */
+  running: "游戏正在运行，退出后才能更改数据包",
+  added: (name: string) => `已添加数据包 ${name}`,
+  trashed: (name: string) => `已将 ${name} 移至回收站`,
+  error: {
+    add: "无法添加数据包",
+    trash: "无法移除数据包",
+    toggle: "无法更改数据包的启用状态",
+    check: "无法检查数据包更新",
+    update: "无法更新数据包",
+  },
+} as const;

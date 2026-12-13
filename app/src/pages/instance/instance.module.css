@@ -1758,3 +1758,16 @@
   justify-content: center;
   gap: var(--sk-space-8);
 }
+
+/* 数据包行的第二行：包里的说明，单行省略、悬停看全文；游戏不会加载的包写原因，用警示色 */
+.packMeta {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.packMeta[data-tone="warn"] {
+  color: var(--sk-warn);
+}

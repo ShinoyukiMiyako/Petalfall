@@ -74,7 +74,8 @@ import { StatGrid, StatTile } from "../../ui/StatTile";
 import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Tooltip } from "../../ui/Tooltip";
-import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY } from "./copy";
+import { DATA_PACK_COPY, HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY } from "./copy";
+import { DataPacksModal } from "./DataPacksModal";
 import { useJavaInfo, useMemoryInfo } from "./hooks";
 import styles from "./instance.module.css";
 import {
@@ -619,6 +620,8 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
   // 弹窗关上后仍记着最近看的那个存档：退场动画期间标题与列表不变成空的
   const [backupsOf, setBackupsOf] = useState<WorldRef | null>(null);
   const [backupsOpen, setBackupsOpen] = useState(false);
+  const [packsOf, setPacksOf] = useState<WorldRef | null>(null);
+  const [packsOpen, setPacksOpen] = useState(false);
   const load = useModuleView(content);
   const worlds = content.status === "ready" ? sortWorlds(content.data.worlds) : [];
   const total = worlds.reduce((sum, w) => sum + w.size_bytes, 0);
@@ -684,10 +687,20 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
                       <MoreMenu
                         size="sm"
                         label={WORLD_BACKUP_COPY.rowMenu(name)}
-                        items={worldOps.menu(worldRef(w), () => {
-                          setBackupsOf(worldRef(w));
-                          setBackupsOpen(true);
-                        })}
+                        items={[
+                          ...worldOps.menu(worldRef(w), () => {
+                            setBackupsOf(worldRef(w));
+                            setBackupsOpen(true);
+                          }),
+                          {
+                            label: DATA_PACK_COPY.menu,
+                            icon: "datapack",
+                            onSelect: () => {
+                              setPacksOf(worldRef(w));
+                              setPacksOpen(true);
+                            },
+                          },
+                        ]}
                       />
                     </>
                   );
@@ -706,6 +719,8 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
       </Loadable>
       <SlowHint slow={load.slow} />
       {backupsOf !== null && <WorldBackupsModal inst={inst} world={backupsOf} open={backupsOpen} onClose={() => setBackupsOpen(false)} worldOps={worldOps} />}
+      {/* 按存档重挂：上一个存档的检查结果不带到这一个 */}
+      {packsOf !== null && <DataPacksModal key={packsOf.dir} inst={inst} world={packsOf} open={packsOpen} onClose={() => setPacksOpen(false)} ops={ops} worldOps={worldOps} />}
     </Card>
   );
 }

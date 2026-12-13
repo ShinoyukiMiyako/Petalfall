@@ -130,6 +130,7 @@ export const FILE_PICK_COPY = {
   skin: { title: "Choose a skin image", filter: "PNG images" },
   cape: { title: "Choose a cape image", filter: "PNG images" },
   plugin: { title: "Choose a plugin package", filter: `${APP_NAME_EN} plugin packages` },
+  datapack: { title: "Choose a data pack", filter: "Data packs (*.zip)" },
 } satisfies Copy<typeof zh.FILE_PICK_COPY>;
 
 export const FOLDER_PICK_COPY = {

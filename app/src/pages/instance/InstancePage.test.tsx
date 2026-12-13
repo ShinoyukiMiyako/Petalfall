@@ -7,6 +7,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import type { CrashReportDto, LaunchLogDto } from "../../ipc/diagnostics";
 import { IpcError } from "../../ipc/errors";
 import type { HistoryEvent } from "../../ipc/history";
+import type { WorldDataPacksDto } from "../../ipc/data-packs";
 import { loadNameCharset, type InstallResultDto, type InstanceContentDto, type InstanceDto, type InstanceSettingsDto, type RepairResultDto, type TemplateInfoDto, type WorldBackupDto, type WorldBackupListDto } from "../../ipc/instances";
 import type { JavaInstallationDto } from "../../ipc/java";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
@@ -5022,12 +5023,12 @@ describe("实例详情：存档备份", () => {
     expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
   }
 
-  it("存档行的更多菜单有三项：备份存档、查看备份、导出存档，平时都能用", async () => {
+  it("存档行的更多菜单有四项：备份存档、查看备份、导出存档、数据包，平时都能用", async () => {
     await open("overview");
     click(rowMenu("新世界"));
-    expect(menuItems().map(textOf)).toEqual(["备份存档", "查看备份", "导出存档"]);
+    expect(menuItems().map(textOf)).toEqual(["备份存档", "查看备份", "导出存档", "数据包…"]);
     expect(menuItem("备份存档").querySelector("svg path")?.getAttribute("d")).toBe(ICON_PATHS.archive.s);
-    expect(menuItems().map((el) => el.getAttribute("aria-disabled"))).toEqual([null, null, null]);
+    expect(menuItems().map((el) => el.getAttribute("aria-disabled"))).toEqual([null, null, null, null]);
     click(menuItem("备份存档"));
     await flush();
     expect(callsOf(ipc, "backup_world")).toEqual([{ gameDir: "D:/Games/.minecraft", id: ID, world: "w2", taskId: `${launcher.state.tasks[0].id}#1` }]);
@@ -5411,5 +5412,114 @@ describe("实例详情：存档备份", () => {
     await flush();
     expect(dialog().textContent).toContain("此实例没有存档。");
     expect(dialog().textContent).not.toContain("份备份");
+  });
+
+  describe("存档里的数据包", () => {
+    let packs: WorldDataPacksDto;
+    beforeEach(() => {
+      packs = {
+        recorded: true,
+        packs: [
+          { file_name: "a.zip", is_dir: false, size_bytes: 1024, modified_at: null, enabled: true, meta: { kind: "read", description: "更多的树" }, icon: null },
+          { file_name: "b.zip", is_dir: false, size_bytes: 2048, modified_at: null, enabled: false, meta: { kind: "read", description: null }, icon: null },
+          { file_name: "坏的", is_dir: true, size_bytes: 0, modified_at: null, enabled: true, meta: { kind: "missing" }, icon: null },
+        ],
+      };
+      ipc.overrides.set("list_data_packs", () => packs);
+      ipc.overrides.set("set_data_pack_enabled", (args) => {
+        packs = { ...packs, packs: packs.packs.map((p) => (p.file_name === args.fileName ? { ...p, enabled: args.enabled === true } : p)) };
+        return null;
+      });
+      ipc.overrides.set("trash_data_pack", (args) => {
+        packs = { ...packs, packs: packs.packs.filter((p) => p.file_name !== args.fileName) };
+        return null;
+      });
+    });
+
+    const packsDialog = () => {
+      const found = dialogs().find((d) => d.querySelector("h2")?.textContent === "「新世界」的数据包");
+      if (found === undefined) throw new Error("数据包弹窗没有打开");
+      return found;
+    };
+    const packRows = () => [...packsDialog().querySelectorAll("li:not([inert])")];
+
+    async function openPacks() {
+      await open("overview");
+      click(rowMenu("新世界"));
+      click(menuItem("数据包…"));
+      await flush();
+    }
+
+    it("列出包里的说明，游戏不会加载的写原因；启停写进存档后列表重读，移至回收站后那一行退场", async () => {
+      await openPacks();
+      expect(packsDialog().textContent).toContain("3 个 · 共 3.0 KB");
+      expect(packRows().map(textOf)).toEqual([expect.stringContaining("更多的树"), expect.stringContaining("2.0 KB"), expect.stringContaining("缺少 pack.mcmeta")]);
+
+      click(byRole("switch", "停用 a.zip"));
+      await flush();
+      expect(callsOf(ipc, "set_data_pack_enabled")).toEqual([{ id: ID, world: "w2", fileName: "a.zip", enabled: false }]);
+      expect(byRole("switch", "启用 a.zip").getAttribute("aria-checked")).toBe("false");
+
+      click(button("将 b.zip 移至回收站"));
+      await flush();
+      expect(callsOf(ipc, "trash_data_pack")).toEqual([{ id: ID, world: "w2", fileName: "b.zip" }]);
+      expect(toastTitles()).toContain("已将 b.zip 移至回收站");
+      expect(packRows()).toHaveLength(2);
+    });
+
+    it("游戏运行中：启停、移除与添加都禁用并写明原因，点了不发命令", async () => {
+      await open("overview");
+      await startGame();
+      click(rowMenu("新世界"));
+      click(menuItem("数据包…"));
+      await flush();
+      const toggle = byRole("switch", "停用 a.zip");
+      expect(await hoverReason(toggle)).toBe("游戏正在运行，退出后才能更改数据包");
+      expect(await hoverReason(button("添加数据包"))).toBe("游戏正在运行，退出后才能更改数据包");
+      click(toggle);
+      click(button("将 b.zip 移至回收站"));
+      await flush();
+      expect(callsOf(ipc, "set_data_pack_enabled")).toEqual([]);
+      expect(callsOf(ipc, "trash_data_pack")).toEqual([]);
+    });
+
+    it("存档没记着启用状态时说明原因，不给启停开关", async () => {
+      packs = { ...packs, recorded: false };
+      await openPacks();
+      expect(packsDialog().textContent).toContain("此存档尚未记录数据包的启用状态");
+      expect(packsDialog().querySelector('[role="switch"]')).toBeNull();
+    });
+
+    it("检查更新：有新版本的包带「更新」，点了排一个装进这个存档的安装任务", async () => {
+      const version = (id: string, number: string) => ({
+        version_id: id,
+        project_id: "trees",
+        platform: "modrinth" as const,
+        name: number,
+        version_number: number,
+        release_channel: "release" as const,
+        game_versions: ["1.21.1"],
+        loaders: ["minecraft"],
+        file_name: `a-${number}.zip`,
+        file_size: 1024,
+        sha1: null,
+        download_url: null,
+        date_published: "2026-10-01T00:00:00Z",
+        dependencies: [],
+      });
+      ipc.overrides.set("check_data_pack_updates", () => [
+        { file_name: "a.zip", platform: "modrinth", project_id: "trees", title: "更多的树", current: version("v1", "1.0"), latest: version("v2", "2.0") },
+      ]);
+      ipc.overrides.set("install_resource", () => new Promise(() => undefined));
+      await openPacks();
+      click(button("检查更新"));
+      await flush();
+      expect(packRows()[0].textContent).toContain("可更新到 2.0");
+      click(button("更新 a.zip"));
+      await flush();
+      expect(launcher.state.tasks.map((t) => t.spec.args)).toEqual([
+        expect.objectContaining({ versionId: ID, resourceType: "data_pack", world: "w2", platform: "modrinth", projectId: "trees", fileVersionId: "v2" }),
+      ]);
+    });
   });
 });

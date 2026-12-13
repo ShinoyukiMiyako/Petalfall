@@ -456,6 +456,11 @@ export const BACKEND_ERROR_TEXT = {
     "The world backup is damaged or contains items that can't be extracted.",
   ),
   world_in_use: withDetail({ path: "text" }, ({ path }) => `The world ${path} is open in the game. Close the game and try again.`, "The world is open in the game. Close the game and try again."),
+  level_dat_unreadable: withDetail(
+    { path: "text" },
+    ({ path }) => `Couldn't read the world file ${path}, or it doesn't record which data packs are enabled.`,
+    "Couldn't read the world file, or it doesn't record which data packs are enabled.",
+  ),
   world_restore_incomplete: withDetail(
     { path: "text", staged: "text" },
     ({ path, staged }) => `The original world was moved to the Recycle Bin, but the restored world couldn't be moved to ${path}. It's still in ${staged}.`,

@@ -130,6 +130,7 @@ export const FILE_PICK_COPY = {
   skin: { title: "選擇皮膚圖片", filter: "PNG 圖片" },
   cape: { title: "選擇披風圖片", filter: "PNG 圖片" },
   plugin: { title: "選擇外掛套件", filter: `${APP_NAME_ZH_TW}外掛套件` },
+  datapack: { title: "選擇資料包", filter: "資料包（*.zip）" },
 } satisfies Copy<typeof zh.FILE_PICK_COPY>;
 
 export const FOLDER_PICK_COPY = {

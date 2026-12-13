@@ -375,6 +375,7 @@ export const BACKEND_ERROR_TEXT = {
   world_backup_not_found: withDetail({ id: "text", world: "text", file: "text" }, ({ id, world, file }) => `找不到「${id}」中存檔「${world}」的備份 ${file}`, "找不到此存檔備份"),
   world_backup_corrupt: withDetail({ path: "text" }, ({ path }) => `存檔備份 ${path} 已損毀，或包含無法解壓縮的項目`, "存檔備份已損毀，或包含無法解壓縮的項目"),
   world_in_use: withDetail({ path: "text" }, ({ path }) => `存檔 ${path} 正在遊戲中開啟，請結束遊戲後重試`, "此存檔正在遊戲中開啟，請結束遊戲後重試"),
+  level_dat_unreadable: withDetail({ path: "text" }, ({ path }) => `無法讀取存檔檔案 ${path}，或其中沒有記錄資料包的啟用狀態`, "無法讀取存檔檔案，或其中沒有記錄資料包的啟用狀態"),
   world_restore_incomplete: withDetail(
     { path: "text", staged: "text" },
     ({ path, staged }) => `原存檔已移至資源回收筒，但還原出的存檔未能移到 ${path}，仍在 ${staged}`,

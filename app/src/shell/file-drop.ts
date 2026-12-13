@@ -44,6 +44,8 @@ export const FILE_KINDS = {
   cape: { extensions: ["png"] },
   // 插件包，只经选择文件旁加载；拖进窗口不处理
   plugin: { extensions: ["pfplugin"] },
+  // 存档里的数据包，只经选择文件添加；拖进窗口的 .zip 归整合包导入
+  datapack: { extensions: ["zip"] },
 } as const satisfies Record<string, { extensions: readonly string[] }>;
 
 export type FileKind = keyof typeof FILE_KINDS;
