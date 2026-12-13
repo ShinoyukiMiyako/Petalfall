@@ -1,14 +1,15 @@
-//! 实例页的「资源」标签：资源包与光影的列表、启用停用与排序、切换光影、移至回收站、从本地添加。
+//! 实例页的「资源」标签：资源包与光影的列表、启用停用与排序、切换光影、移至回收站、从本地添加、认出平台来源与检查更新。
 //!
 //! 启停、排序、切换光影与移除写游戏设置或碰游戏占着的包：本实例，或共用同一个工作目录的不隔离实例开着游戏时报
 //! `instance_busy`（[`ensure_game_closed`]），开着的游戏退出时会按内存里的状态重写设置。添加只新增文件，游戏开着也照常放。
 //! 这些命令都以「改动 Mod 与资源」占住实例：它们按实例名解析工作目录再写文件，同时被改名或删除的话会写到旧路径上。
+//! 检查更新只读文件、问平台，不占实例；按检查结果更新走 `install_resource`。
 
 use std::path::PathBuf;
 
 use petalfall_core::{
-    is_mod_file_busy, CoreError, Disposer, InstancePacks, PackInfo, PackKind, RecycleBin,
-    TextureService,
+    is_mod_file_busy, CoreError, Disposer, InstancePacks, ModVersionInfo, PackInfo, PackKind,
+    PackOrigin, Platform, RecycleBin, TextureService,
 };
 use serde::Serialize;
 use tauri::State;
@@ -58,6 +59,35 @@ pub struct InstancePacksDto {
     pub resource_settings: bool,
     /// 光影 Mod 写出了设置文件，能切换光影。
     pub shader_settings: bool,
+}
+
+/// 一个资源包或光影在平台上的来源，与适合本实例的新版本。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PackOriginDto {
+    /// resource_pack / shader。
+    pub kind: &'static str,
+    /// 文件夹里的文件名，与平台上这个版本的文件名相同。
+    pub file_name: String,
+    pub platform: Platform,
+    pub project_id: String,
+    /// 工程名；平台没给为 null。
+    pub title: Option<String>,
+    /// 装着的版本。
+    pub current: ModVersionInfo,
+    /// 比装着的新、标明支持实例游戏版本的最新版本；没有、或它的文件已在同一个文件夹里为 null。
+    pub latest: Option<ModVersionInfo>,
+}
+
+fn origin_dto(origin: PackOrigin) -> PackOriginDto {
+    PackOriginDto {
+        kind: pack_kind_name(origin.kind),
+        file_name: origin.file_name,
+        platform: origin.platform,
+        project_id: origin.project_id,
+        title: origin.title,
+        current: origin.current,
+        latest: origin.latest,
+    }
 }
 
 /// 命令参数与错误 detail 里包的种类名。
@@ -215,6 +245,18 @@ pub(crate) async fn remove_pack_with(
         .remove_pack(id, kind, file_name, disposer)
         .await
         .map_err(pack_error)
+}
+
+/// 实例的资源包与光影各自来自哪个平台的哪一版，以及适合本实例的新版本。按文件哈希向 Modrinth 与 CurseForge 反查，
+/// 认不出的不在结果里。只读，不占实例。
+#[tauri::command]
+pub async fn check_pack_updates(
+    id: String,
+    facade: State<'_, Facade>,
+) -> Result<Vec<PackOriginDto>, CommandError> {
+    let petalfall = facade.snapshot().await;
+    let origins = petalfall.check_pack_updates(&id).await?;
+    Ok(origins.into_iter().map(origin_dto).collect())
 }
 
 /// 添加本地包时一个文件的结果；失败项带上与命令错误同形状的 `error`。

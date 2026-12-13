@@ -219,7 +219,7 @@ pub use pack_sync::{
     PlanChoices, PlannedUpdate, SyncError, SyncOutcome, SyncStatus, UpdateRequest, UpdateTarget,
     VersionChoice,
 };
-pub use packs::{LocalPackOutcome, LocalPackRefusal, pack_folder};
+pub use packs::{LocalPackOutcome, LocalPackRefusal, PackOrigin, pack_folder};
 pub use playtime::{InstanceMinutes, PlayDay, PlayRange, PlayStats, PlaySummary};
 pub use reattach::{RecordAccount, RecordFile, RecordSlot, RunningRecord, ScannedRecord};
 pub use resources::is_safe_file_name;

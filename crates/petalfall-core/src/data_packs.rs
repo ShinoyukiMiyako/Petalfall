@@ -209,11 +209,12 @@ impl Petalfall {
         Ok(updates)
     }
 
-    /// 按哈希认出各文件是平台上哪个版本：先 Modrinth，剩下的合成一次 CurseForge 指纹查询。
-    async fn identify_packs(
+    /// 按哈希认出各文件是平台上哪个版本：先 Modrinth，剩下的合成一次 CurseForge 指纹查询。认不出的不在结果里；`K` 是
+    /// 调用方用来认回文件的键，原样带回。
+    pub(crate) async fn identify_packs<K: Clone>(
         &self,
-        hashed: &[(String, ModHashes)],
-    ) -> Result<Vec<(String, ModVersionInfo)>> {
+        hashed: &[(K, ModHashes)],
+    ) -> Result<Vec<(K, ModVersionInfo)>> {
         let sha1s: Vec<String> = hashed.iter().map(|(_, h)| h.sha1.clone()).collect();
         let by_hash = self.modrinth_client().versions_by_hashes(&sha1s).await?;
         let mut identified = Vec::new();
@@ -237,22 +238,43 @@ impl Petalfall {
         Ok(identified)
     }
 
-    /// 补上工程名：每个平台一次批量请求。
+    /// 补上工程名。
     async fn fill_titles(&self, updates: &mut [DataPackUpdate]) -> Result<()> {
+        let projects: Vec<(Platform, String)> = updates
+            .iter()
+            .map(|update| (update.platform, update.project_id.clone()))
+            .collect();
+        let titles = self.project_titles(&projects).await?;
+        for update in updates {
+            update.title = titles
+                .get(&(update.platform.display_name(), update.project_id.clone()))
+                .cloned();
+        }
+        Ok(())
+    }
+
+    /// 工程在平台上的名字，每个平台一次批量请求。键是平台名与工程 id（平台不能当键，用它的名字）；平台没给或给的是空白
+    /// 的不在表里。
+    pub(crate) async fn project_titles(
+        &self,
+        projects: &[(Platform, String)],
+    ) -> Result<HashMap<(&'static str, String), String>> {
         let ids = |platform: Platform| -> Vec<String> {
-            updates
+            let mut ids: Vec<String> = projects
                 .iter()
-                .filter(|update| update.platform == platform)
-                .map(|update| update.project_id.clone())
-                .collect()
+                .filter(|(of, _)| *of == platform)
+                .map(|(_, id)| id.clone())
+                .collect();
+            ids.sort();
+            ids.dedup();
+            ids
         };
         let modrinth = ids(Platform::Modrinth);
         let curseforge: Vec<u32> = ids(Platform::CurseForge)
             .iter()
             .filter_map(|id| id.parse().ok())
             .collect();
-        // 平台不能当键，用它的名字。
-        let mut titles: HashMap<(&str, String), String> = HashMap::new();
+        let mut titles: HashMap<(&'static str, String), String> = HashMap::new();
         if !modrinth.is_empty() {
             for project in self.modrinth_client().projects(&modrinth).await? {
                 titles.insert(
@@ -269,12 +291,8 @@ impl Petalfall {
                 );
             }
         }
-        for update in updates {
-            update.title = titles
-                .remove(&(update.platform.display_name(), update.project_id.clone()))
-                .filter(|title| !title.trim().is_empty());
-        }
-        Ok(())
+        titles.retain(|_, title| !title.trim().is_empty());
+        Ok(titles)
     }
 }
 
