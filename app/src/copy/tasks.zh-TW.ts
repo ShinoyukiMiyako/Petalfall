@@ -96,6 +96,7 @@ export const TASK_TEXT = {
   importWorldsTitle: (names) => (names.length === 1 ? `匯入存檔「${names[0]}」` : `匯入 ${names.length} 個存檔`),
   copyWorldsTitle: (names) => (names.length === 1 ? `複製「${names[0]}」` : `複製 ${names.length} 個存檔`),
   copyWorldsDetail: (from, to) => (from === to ? instanceMention(from) : `${instanceMention(from)} → ${instanceMention(to)}`),
+  switchIsolationTitle: "切換版本隔離",
   backupDetail: instanceMention,
   exportTitle: (name) => `匯出整合包 ${name}`,
   exportDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
@@ -393,6 +394,11 @@ export const TASK_TOAST = {
   worldsCopied: (names, target) => {
     const title = names.length === 1 ? `已複製「${names[0]}」` : `已複製 ${names.length} 個存檔`;
     return target === null ? { title } : { title, body: `已複製到「${target}」` };
+  },
+  isolationSwitched: (names) => {
+    const title = "已切換版本隔離";
+    if (names.length === 0) return { title };
+    return { title, body: names.length === 1 ? `已複製「${names[0]}」` : `已複製 ${names.length} 個存檔` };
   },
   viewBackupsAction: "檢視備份",
   openContainingAction: "開啟所在資料夾",

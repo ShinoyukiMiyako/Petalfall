@@ -3,7 +3,7 @@ import { instanceFromDto } from "../../domain/adapt";
 import { runtimeComplete } from "../../domain/rules";
 import type { GpuAdapterDto, JavaInstallationDto } from "../../state/queries/catalog";
 import { instanceDto } from "../../test/launcher";
-import { overAvailable, unrecorded } from "./game-model";
+import { isolationMovers, overAvailable, sharedSavesPath, unrecorded } from "./game-model";
 import {
   defaultDownloadMajor,
   gpuSummary,
@@ -236,5 +236,24 @@ describe("游戏目录推导", () => {
     expect(overAvailable(6656, 6144, 16384)).toBe(true);
     expect(overAvailable(8192, 6144, 16384)).toBe(true);
     expect(overAvailable(8704, 6144, 16384)).toBe(false);
+  });
+
+  it("改隔离档位：只数跟随全局、此刻共用存档、共用处有存档、新档位会让它隔离的实例", () => {
+    const of = (id: string, overrides: Parameters<typeof instanceDto>[1]) => instanceFromDto(instanceDto(id, overrides), { pins: [], busyTaskInstanceIds: new Set() });
+    const instances = [
+      of("原版", { world_count: 3 }),
+      of("Fabric", { world_count: 1, loaders: [{ kind: "fabric", version: "0.16.10" }] }),
+      of("没存档", { world_count: 0 }),
+      of("单独关掉", { world_count: 2, isolation: "disabled" }),
+      of("已隔离", { world_count: 2, isolated: true }),
+    ];
+    expect(isolationMovers(instances, "all").map((i) => i.id)).toEqual(["原版", "Fabric"]);
+    expect(isolationMovers(instances, "mod_loaders_only").map((i) => i.id)).toEqual(["Fabric"]);
+    expect(isolationMovers(instances, "disabled")).toEqual([]);
+  });
+
+  it("共用存档的位置跟着游戏目录的分隔符", () => {
+    expect(sharedSavesPath("D:\\Games\\.minecraft")).toBe("D:\\Games\\.minecraft\\saves");
+    expect(sharedSavesPath("D:/Games/.minecraft/")).toBe("D:/Games/.minecraft/saves");
   });
 });

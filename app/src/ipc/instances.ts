@@ -160,7 +160,9 @@ export interface InstanceDto {
   background_image: string | null;
   /** 实例设置里的最大内存 MB；null 为跟随全局（或设置读不出）。 */
   memory_mb: number | null;
-  /** 实例设置读不出来的原因；此时 description、cover、memory_mb 为 null。 */
+  /** 实例设置里的版本隔离（不是生效值，生效值见 isolated）；设置读不出时为 null。 */
+  isolation: IsolationOverride | null;
+  /** 实例设置读不出来的原因；此时 description、cover、memory_mb、isolation 为 null。 */
   settings_error: FailureReasonDto | null;
   /** 从整合包导入时记下的整合包；不是整合包实例或记录读不出时为 null。 */
   modpack: InstanceModpackDto | null;

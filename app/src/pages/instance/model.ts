@@ -2,11 +2,11 @@
 // 输入一律是状态层给出的领域模型与 DTO；页面组件只负责把这里的结论画出来。
 
 import { isForgeBuiltinProvider } from "../../copy/flows";
-import type { InstanceSummary, Settings } from "../../domain/adapt";
+import type { InstanceSettings, InstanceSummary, Settings } from "../../domain/adapt";
 import type { BaseBusyLock, InheritedLock } from "../../domain/instance-locks";
 import { updateVersions } from "../../domain/mod-history";
 import { samePath } from "../../domain/paths";
-import { bestLocalRuntime, isHeapReserveFailure, javaMajorFromDetail, memoryLowerTarget, memoryTarget, requiresLoaderVersion } from "../../domain/rules";
+import { bestLocalRuntime, isHeapReserveFailure, isolationByPolicy, javaMajorFromDetail, memoryLowerTarget, memoryTarget, requiresLoaderVersion } from "../../domain/rules";
 import type { LaunchAdmission, Task, TaskError, TaskStatus } from "../../domain/types";
 import type { LaunchView, LaunchViewKind } from "../../launch/launchView";
 import { compareText } from "../../lib/i18n";
@@ -56,6 +56,18 @@ export function crashRanAfter(prev: number | null, crashAt: number | null, view:
 export function deletableWorldCount(inst: Pick<InstanceSummary, "isolated" | "worldCount">): number | null {
   if (inst.isolated === null || inst.worldCount === null) return null;
   return inst.isolated ? inst.worldCount : 0;
+}
+
+/**
+ * 把隔离设置改成 next 之前要不要先弹窗说明存档的去向：实例此刻共用 .minecraft，那里有存档，改完会换到自己的文件夹。
+ * 反过来从隔离换回共用时，实例文件夹里没有存档才换得了（有的话后端强制隔离），没什么要说的。跟随全局时全局档位还没读到，
+ * 推断不了，也先弹窗，换不换由弹窗里的预览说了算。
+ */
+export function isolationSwitchNeedsDialog(inst: Pick<InstanceSummary, "isolated" | "worldCount" | "loader" | "extraLoaders" | "releaseType">, policy: Settings["isolationPolicy"] | null, next: InstanceSettings["isolation"]): boolean {
+  if (inst.isolated !== false || inst.worldCount === null || inst.worldCount === 0) return false;
+  if (next === "enabled") return true;
+  if (next === "disabled") return false;
+  return policy === null || isolationByPolicy(policy, inst);
 }
 
 // ---------------------------------------------------------------- 锁定

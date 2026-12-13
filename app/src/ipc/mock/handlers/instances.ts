@@ -20,6 +20,7 @@ import {
   type InstanceModpackDto,
   type InstanceSettingsDto,
   type InstallSpecDto,
+  type IsolationOverride,
   type LoaderChoice,
   type LoaderVersionDto,
   type ManifestWire,
@@ -150,6 +151,7 @@ type DerivedField =
   | "background"
   | "background_image"
   | "memory_mb"
+  | "isolation"
   | "playtime_min"
   | "last_played_at"
   | "play_error"
@@ -928,6 +930,7 @@ function toDto(instance: MockInstance): InstanceDto {
     background: instance.settings.background,
     background_image: coverImageKey(instance, instance.settings.background_image),
     memory_mb: instance.settings.memory_mb,
+    isolation: instance.settings.isolation,
     // 与 list_mods 数的是同一份文件表，两边不会对不上。
     mod_count: ready ? mockModFileCount(instance.dto.id) : null,
     world_count: ready ? instance.content.worlds.length : null,
@@ -1047,6 +1050,18 @@ export function mockWorkingDir(id: string, gameDir: string): string | null {
   const instance = find(id);
   if (instance === undefined || instance.dto.status !== "ready") return null;
   return isolatedOf(instance) ? `${gameDir.replace(/[\\/]+$/, "")}/versions/${id}` : gameDir;
+}
+
+/** 实例的隔离设置改成 isolation 时的生效值，与列表的 isolated 同一口径；isolation 不给时就是当前的生效值。 */
+export function mockIsolated(id: string, isolation?: IsolationOverride): boolean {
+  const instance = requireInstance(id);
+  return isolatedOf(isolation === undefined ? instance : { ...instance, settings: { ...instance.settings, isolation } });
+}
+
+/** 只改实例设置里的隔离，与整份写入设置时这一项的效果相同。 */
+export function setMockIsolation(id: string, isolation: IsolationOverride): void {
+  const instance = requireInstance(id);
+  instance.settings = { ...instance.settings, isolation };
 }
 
 /** 实例存档的目录名；实例不存在或损坏为 null。 */

@@ -34,6 +34,7 @@ import {
   historyItems,
   installStage,
   instanceFolderPath,
+  isolationSwitchNeedsDialog,
   isNewMod,
   isCrashActive,
   isPendingModUpdate,
@@ -341,6 +342,27 @@ describe("删除时一起走的存档", () => {
     expect(deletableWorldCount({ isolated: false, worldCount: 7 })).toBe(0);
     expect(deletableWorldCount({ isolated: null, worldCount: 7 })).toBeNull();
     expect(deletableWorldCount({ isolated: true, worldCount: null })).toBeNull();
+  });
+});
+
+describe("切换隔离前要不要先说明存档去向", () => {
+  const vanilla = { isolated: false, worldCount: 2, loader: "vanilla" as const, extraLoaders: [], releaseType: "release" as const };
+  const fabric = { ...vanilla, loader: "fabric" as const };
+
+  it("共用 .minecraft、那里有存档、改完要隔离时才弹", () => {
+    expect(isolationSwitchNeedsDialog(vanilla, "mod_loaders_and_non_release", "enabled")).toBe(true);
+    expect(isolationSwitchNeedsDialog(vanilla, "all", "follow_global")).toBe(true);
+    expect(isolationSwitchNeedsDialog(fabric, "disabled", "follow_global")).toBe(false);
+    expect(isolationSwitchNeedsDialog(vanilla, "mod_loaders_and_non_release", "follow_global")).toBe(false);
+    expect(isolationSwitchNeedsDialog(vanilla, "all", "disabled")).toBe(false);
+  });
+
+  it("已隔离、读不出、共用处没有存档时都不弹；全局档位还没读到时交给弹窗里的预览", () => {
+    expect(isolationSwitchNeedsDialog({ ...vanilla, isolated: true }, "all", "enabled")).toBe(false);
+    expect(isolationSwitchNeedsDialog({ ...vanilla, isolated: null }, "all", "enabled")).toBe(false);
+    expect(isolationSwitchNeedsDialog({ ...vanilla, worldCount: 0 }, "all", "enabled")).toBe(false);
+    expect(isolationSwitchNeedsDialog({ ...vanilla, worldCount: null }, "all", "enabled")).toBe(false);
+    expect(isolationSwitchNeedsDialog(vanilla, null, "follow_global")).toBe(true);
   });
 });
 

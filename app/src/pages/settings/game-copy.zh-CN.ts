@@ -111,6 +111,13 @@ export const ISOLATION_COPY = {
   setting: "隔离档位",
   note: "已有实例的存档不会移动。",
   recommended: "推荐",
+  /** 改档位会让跟随全局、原本共用存档的实例换到自己的文件夹，而共用的 saves 里有存档时先确认。 */
+  confirmTitle: "更改隔离档位？",
+  confirmBody: (count: number, saves: string) =>
+    count === 1
+      ? `1 个实例将改用自己的文件夹，${saves} 中的存档在该实例中将不再显示。原有存档不会移动，需要时可在该实例的存档卡中导入。`
+      : `${count} 个实例将改用各自的文件夹，${saves} 中的存档在这些实例中将不再显示。原有存档不会移动，需要时可在这些实例的存档卡中导入。`,
+  confirmLabel: "更改档位",
 } as const;
 
 export const ISOLATION_LEVEL = {

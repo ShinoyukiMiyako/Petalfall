@@ -949,7 +949,9 @@ pub struct InstanceDto {
     pub background_image: Option<String>,
     /// 实例设置里的最大内存 MB；null 为跟随全局（或设置读不出）。
     pub memory_mb: Option<u32>,
-    /// 实例设置文件读不出来的原因；此时 description、cover、memory_mb 为 null。
+    /// 实例设置里的版本隔离（不是生效值，生效值见 isolated）；设置读不出时为 null。
+    pub isolation: Option<IsolationOverride>,
+    /// 实例设置文件读不出来的原因；此时 description、cover、memory_mb、isolation 为 null。
     pub settings_error: Option<FailureReason>,
     /// 从整合包导入的实例记下的整合包；不是整合包实例或记录读不出时为 null。
     pub modpack: Option<InstanceModpackDto>,
@@ -1417,16 +1419,20 @@ fn instance_dto(
     activity: Option<InstanceActivity>,
     play: Readable<Option<&PlaySummary>>,
 ) -> InstanceDto {
-    let (description, cover, background, memory_mb, settings_error) = match summary.settings {
-        Readable::Read(settings) => (
-            settings.description,
-            settings.cover,
-            settings.background,
-            settings.memory_mb,
-            None,
-        ),
-        Readable::Unreadable(error) => (None, None, CoverBackground::Follow, None, Some(error)),
-    };
+    let (description, cover, background, memory_mb, isolation, settings_error) =
+        match summary.settings {
+            Readable::Read(settings) => (
+                settings.description,
+                settings.cover,
+                settings.background,
+                settings.memory_mb,
+                Some(settings.isolation),
+                None,
+            ),
+            Readable::Unreadable(error) => {
+                (None, None, CoverBackground::Follow, None, None, Some(error))
+            }
+        };
     let (modpack, modpack_error) = match summary.modpack {
         Readable::Read(modpack) => (
             modpack.map(|m| InstanceModpackDto {
@@ -1478,6 +1484,7 @@ fn instance_dto(
         background,
         background_image: None,
         memory_mb,
+        isolation,
         settings_error,
         modpack,
         modpack_error,
@@ -1525,7 +1532,7 @@ fn instance_dto(
     dto
 }
 
-fn world_dto(world: WorldEntry) -> WorldDto {
+pub(crate) fn world_dto(world: WorldEntry) -> WorldDto {
     let (level_status, level_error, level) = match world.level {
         LevelInfo::Read(level) => ("ok", None, level),
         LevelInfo::Missing => ("missing", None, LevelSummary::default()),

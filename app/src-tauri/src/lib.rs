@@ -386,6 +386,8 @@ pub fn run() {
             commands::worlds::copy_worlds,
             commands::worlds::rename_world,
             commands::worlds::trash_world,
+            commands::worlds::preview_isolation_switch,
+            commands::worlds::switch_isolation,
             // -- shortcuts --
             commands::shortcuts::create_desktop_shortcut,
             commands::shortcuts::take_external_launches,

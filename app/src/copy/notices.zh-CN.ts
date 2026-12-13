@@ -136,6 +136,7 @@ export const ACTION_ERROR = {
   findWorlds: "无法读取存档",
   importWorlds: "无法开始导入存档",
   copyWorlds: "无法开始复制存档",
+  switchIsolation: "无法开始切换版本隔离",
   renameWorld: "无法重命名存档",
   trashWorld: "无法将存档移至回收站",
   installJava: "无法开始下载 Java",

@@ -6,7 +6,7 @@
 // 以 world_unusable 拒绝，detail.problem 指出是哪一种，见 WorldProblem。
 
 import { invoke } from "./bridge";
-import type { GameModeDto } from "./instances";
+import type { GameModeDto, IsolationOverride, WorldDto } from "./instances";
 
 export const WORLD_UNUSABLE_ERROR_CODE = "world_unusable";
 
@@ -51,3 +51,26 @@ export const renameWorld = (id: string, world: string, name: string): Promise<vo
 
 /** 把存档移进回收站，它的备份留着。 */
 export const trashWorld = (id: string, world: string): Promise<void> => invoke<void>("trash_world", { id, world });
+
+/** 改隔离设置时工作目录从哪里换到哪里，以及原来那处留着什么。 */
+export interface IsolationMoveDto {
+  /** 当前存档所在的文件夹（当前工作目录下的 saves）。 */
+  from_saves: string;
+  /** 改设置之后存档所在的文件夹。 */
+  to_saves: string;
+  /** 当前位置的存档。 */
+  worlds: WorldDto[];
+  /** 当前位置有的游戏设置文件：options.txt、servers.dat、optionsof.txt、optionsshaders.txt 里有的几个。 */
+  settings_files: string[];
+}
+
+/** 把实例的隔离设置改成 isolation 会不会换工作目录：换的话给出两处位置与原位置的存档、游戏设置文件，不换为 null。只读。 */
+export const previewIsolationSwitch = (id: string, isolation: IsolationOverride): Promise<IsolationMoveDto | null> =>
+  invoke<IsolationMoveDto | null>("preview_isolation_switch", { id, isolation });
+
+/**
+ * 长任务：改实例的隔离设置；工作目录随之换位置时，先把选中的存档（当前位置 saves 下的文件夹名，可以为空）复制过去，
+ * carrySettings 时连游戏设置文件一起复制，都成了才写设置。复制失败或取消时设置不变，原位置的一切不动。
+ */
+export const switchIsolation = (taskId: string, gameDir: string, id: string, isolation: IsolationOverride, worlds: readonly string[], carrySettings: boolean): Promise<PlacedWorldsDto> =>
+  invoke<PlacedWorldsDto>("switch_isolation", { taskId, gameDir, id, isolation, worlds, carrySettings });

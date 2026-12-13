@@ -2,16 +2,20 @@
 //! 失败时目标里什么都不留。改名与移到回收站很快，直接返回。占用规则与备份相同（见
 //! [`occupy_saves`](crate::commands::instances::occupy_saves)）：游戏启动中或运行中、实例在新建补全改名删除时报
 //! `instance_busy`；改名与移到回收站动的是已有的存档，另外要等读存档的导出整合包做完。
+//!
+//! 切换版本隔离时把存档与游戏设置复制到新的工作目录也在这里：同样是长任务，占用与复制存档相同。
 
 use std::path::PathBuf;
 
-use petalfall_core::{Disposer, EventSink, FoundWorld, GameSessions, RecycleBin};
+use petalfall_core::{
+    Disposer, EventSink, FoundWorld, GameSessions, IsolationMove, IsolationOverride, RecycleBin,
+};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
 use crate::commands::instances::{
     begin_world_task, check_instance_id, check_world, instance_error, invalid_field, lock_key,
-    occupy_saves, InstanceLocks, WorldTaskEnv,
+    occupy_saves, world_dto, InstanceLocks, WorldDto, WorldTaskEnv,
 };
 use crate::commands::launch::RunningGame;
 use crate::commands::tasks::ensure_game_dir;
@@ -299,6 +303,135 @@ pub(crate) async fn trash_world_with(
         .map_err(instance_error)
 }
 
+/// 改隔离设置时工作目录从哪里换到哪里，以及原来那处留着什么。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct IsolationMoveDto {
+    /// 当前存档所在的文件夹（当前工作目录下的 saves）。
+    pub from_saves: String,
+    /// 改设置之后存档所在的文件夹。
+    pub to_saves: String,
+    /// 当前位置的存档。
+    pub worlds: Vec<WorldDto>,
+    /// 当前位置有的游戏设置文件：options.txt、servers.dat、optionsof.txt、optionsshaders.txt 里有的几个，按这个顺序。
+    pub settings_files: Vec<&'static str>,
+}
+
+impl From<IsolationMove> for IsolationMoveDto {
+    fn from(moving: IsolationMove) -> Self {
+        Self {
+            from_saves: moving.from.join("saves").display().to_string(),
+            to_saves: moving.to.join("saves").display().to_string(),
+            worlds: moving.worlds.into_iter().map(world_dto).collect(),
+            settings_files: moving.settings_files,
+        }
+    }
+}
+
+fn isolation_arg(isolation: &str) -> Result<IsolationOverride, CommandError> {
+    serde_json::from_value(serde_json::json!(isolation)).map_err(|_| {
+        invalid_field(
+            "isolation",
+            "unknown",
+            format!("无法识别的隔离设置：{isolation}"),
+        )
+    })
+}
+
+/// 把实例的隔离设置改成 `isolation`（follow_global / enabled / disabled）会不会换工作目录：换的话给出两处存档文件夹、
+/// 当前位置的存档与游戏设置文件，不换为 null。只读，不占实例。
+#[tauri::command]
+pub async fn preview_isolation_switch(
+    id: String,
+    isolation: String,
+    facade: State<'_, Facade>,
+) -> Result<Option<IsolationMoveDto>, CommandError> {
+    preview_isolation_switch_with(&facade, &id, &isolation).await
+}
+
+pub(crate) async fn preview_isolation_switch_with(
+    facade: &Facade,
+    id: &str,
+    isolation: &str,
+) -> Result<Option<IsolationMoveDto>, CommandError> {
+    check_instance_id(id)?;
+    let isolation = isolation_arg(isolation)?;
+    let moving = facade
+        .snapshot()
+        .await
+        .isolation_move(id, isolation)
+        .await
+        .map_err(instance_error)?;
+    Ok(moving.map(Into::into))
+}
+
+/// 改实例的隔离设置，工作目录随之换位置时先把选中的存档（当前位置 saves 下的文件夹名，可以一个都不选）复制过去，
+/// `carry_settings`（前端传 `carrySettings`）为真时连游戏设置文件一起复制，都成了才写设置；复制失败或取消时设置不变。
+/// 原位置的存档与文件不动。以「备份」占住实例：游戏开着、共用存档的别的实例开着游戏时报 `instance_busy`，存档不在报
+/// `world_not_found`，正被游戏打开报 `world_in_use`。
+///
+/// `game_dir`（前端传 `gameDir`）是入队那一刻的游戏目录，当前目录已经不是它就报 `game_dir_changed`，什么都不动。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn switch_isolation(
+    app: AppHandle,
+    task_id: String,
+    game_dir: String,
+    id: String,
+    isolation: String,
+    worlds: Vec<String>,
+    carry_settings: bool,
+    facade: State<'_, Facade>,
+    tasks: State<'_, TaskRegistry>,
+    locks: State<'_, InstanceLocks>,
+    running: State<'_, RunningGame>,
+) -> Result<PlacedWorldsDto, CommandError> {
+    let env = WorldTaskEnv {
+        facade: &facade,
+        tasks: &tasks,
+        locks: &locks,
+        sessions: running.sessions(),
+    };
+    let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
+    let outcome = switch_isolation_with(
+        &env,
+        &task_id,
+        &game_dir,
+        &id,
+        &isolation,
+        &worlds,
+        carry_settings,
+        events.sink(),
+    )
+    .await;
+    events.finish().await;
+    outcome
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn switch_isolation_with(
+    env: &WorldTaskEnv<'_>,
+    task_id: &str,
+    game_dir: &str,
+    id: &str,
+    isolation: &str,
+    worlds: &[String],
+    carry_settings: bool,
+    events: &EventSink,
+) -> Result<PlacedWorldsDto, CommandError> {
+    check_instance_id(id)?;
+    let isolation = isolation_arg(isolation)?;
+    for world in worlds {
+        check_world(world)?;
+    }
+    let (_guard, _task, petalfall) = begin_world_task(env, task_id, game_dir, id, false).await?;
+    // 同复制存档，不走 TaskHandle::run。
+    let folders = petalfall
+        .switch_isolation(id, isolation, worlds, carry_settings, Some(events))
+        .await
+        .map_err(instance_error)?;
+    Ok(PlacedWorldsDto { folders })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,5 +704,75 @@ mod tests {
             &content.worlds[0].level,
             petalfall_core::LevelInfo::Read(level) if level.name.as_deref() == Some("新家")
         ));
+    }
+
+    /// 关着隔离的实例开启隔离：预览列出共用 saves 里的存档；游戏开着时报 instance_busy、设置不变；关了之后复制过去再切换。
+    #[tokio::test]
+    async fn switching_isolation_copies_the_shared_worlds_first() {
+        let env = Env::new();
+        let shared = env.game_dir().join("saves");
+        let world = shared.join("家");
+        std::fs::create_dir_all(&world).unwrap();
+        std::fs::write(world.join("level.dat"), level_dat("家")).unwrap();
+        let petalfall = env.facade.snapshot().await;
+        let mut settings = petalfall.instance_settings("生存").await.unwrap();
+        settings.isolation = IsolationOverride::Disabled;
+        petalfall
+            .set_instance_settings("生存", &settings)
+            .await
+            .unwrap();
+
+        let unknown = preview_isolation_switch_with(&env.facade, "生存", "on")
+            .await
+            .unwrap_err();
+        assert_eq!(unknown.code, code::INVALID_ARGUMENT);
+        let preview = preview_isolation_switch_with(&env.facade, "生存", "enabled")
+            .await
+            .unwrap()
+            .expect("开启隔离要换到实例自己的文件夹");
+        assert_eq!(preview.from_saves, shared.display().to_string());
+        assert_eq!(preview.to_saves, env.saves("生存").display().to_string());
+        assert_eq!(preview.worlds.len(), 1);
+        assert_eq!(preview.worlds[0].dir_name, "家");
+        assert!(preview.settings_files.is_empty());
+
+        let game_dir = current_game_dir(&env.facade).await;
+        let (events, _rx) = sink();
+        let picked = vec!["家".to_owned()];
+        let game = env.running("生存");
+        let err = switch_isolation_with(
+            &env.ctx(),
+            "t1",
+            &game_dir,
+            "生存",
+            "enabled",
+            &picked,
+            false,
+            &events,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, code::INSTANCE_BUSY, "{err:?}");
+        let unchanged = petalfall.instance_settings("生存").await.unwrap();
+        assert_eq!(unchanged.isolation, IsolationOverride::Disabled);
+        drop(game);
+
+        let placed = switch_isolation_with(
+            &env.ctx(),
+            "t2",
+            &game_dir,
+            "生存",
+            "enabled",
+            &picked,
+            false,
+            &events,
+        )
+        .await
+        .unwrap();
+        assert_eq!(placed.folders, ["家"]);
+        assert_eq!(listed(&env.saves("生存")), ["家"]);
+        assert_eq!(listed(&shared), ["家"]);
+        let switched = petalfall.instance_settings("生存").await.unwrap();
+        assert_eq!(switched.isolation, IsolationOverride::Enabled);
     }
 }

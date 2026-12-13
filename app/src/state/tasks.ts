@@ -246,10 +246,16 @@ export const IMPORT_WORLDS_COMMAND = "import_worlds";
 export const COPY_WORLDS_COMMAND = "copy_worlds";
 
 /**
- * 动实例存档的任务命令：备份、导出、恢复带着 id 与 world（存档文件夹名）；导入与复制见上面两条，参数不同。
+ * 切换版本隔离并把存档复制到新工作目录的任务命令，带着 id（实例）、isolation（新的隔离设置）、worlds（原位置的存档
+ * 文件夹名，可以为空）与 carrySettings（是否连游戏设置一起复制）。复制完才写设置。
+ */
+export const SWITCH_ISOLATION_COMMAND = "switch_isolation";
+
+/**
+ * 动实例存档的任务命令：备份、导出、恢复带着 id 与 world（存档文件夹名）；导入、复制与切换隔离见上面三条，参数不同。
  * 后端对它们一律记 backing_up，彼此互斥。
  */
-export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world", "export_world", "restore_world_backup", IMPORT_WORLDS_COMMAND, COPY_WORLDS_COMMAND]);
+export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world", "export_world", "restore_world_backup", IMPORT_WORLDS_COMMAND, COPY_WORLDS_COMMAND, SWITCH_ISOLATION_COMMAND]);
 
 /** 复制存档到别的实例时目标实例的 id；别的任务、或目标就是源实例（不分大小写）时为 null。 */
 export function copyWorldsTarget(task: Pick<Task, "id" | "instanceId" | "spec">): string | null {

@@ -1823,6 +1823,48 @@ describe("设置页：游戏", () => {
     expect(text()).not.toContain("已有 mods 或 saves");
   });
 
+  describe("改全局隔离档位", () => {
+    const choose = async (label: string) => {
+      await click(button("隔离档位"));
+      const option = all('[role="option"]').find((o) => o.closest("[data-exiting]") === null && o.textContent?.startsWith(label));
+      if (option === undefined) throw new Error(`隔离档位里没有「${label}」`);
+      await click(option);
+    };
+    const dialogButton = (label: string) => {
+      const found = live<HTMLButtonElement>(OPEN_DIALOG + " button").find((b) => b.textContent === label);
+      if (found === undefined) throw new Error(`确认框里没有「${label}」`);
+      return found;
+    };
+
+    it("有跟随全局、共用存档的实例会因此换到自己的文件夹时先确认，写出个数与存档位置；取消不改，确认才写", async () => {
+      ipc.overrides.set("list_instances", () => [
+        instanceDto("原版", { world_count: 2 }),
+        instanceDto("没存档", { world_count: 0 }),
+        instanceDto("单独关掉", { world_count: 2, isolation: "disabled" }),
+        instanceDto("已隔离", { world_count: 1, isolated: true }),
+      ]);
+      const saves = `${(await mockInvoke<{ game_dir: string }>("get_config")).game_dir}\\saves`;
+      await mount("game");
+      await choose("全部隔离");
+      expect(all(OPEN_DIALOG + " h2").map((h) => h.textContent)).toEqual(["更改隔离档位？"]);
+      expect(text()).toContain(`1 个实例将改用自己的文件夹，${saves} 中的存档在该实例中将不再显示。`);
+      await click(dialogButton("取消"));
+      expect(callsOf(ipc, "update_config")).toEqual([]);
+
+      await choose("全部隔离");
+      await click(dialogButton("更改档位"));
+      expect(callsOf(ipc, "update_config")).toEqual([{ isolationPolicy: "all" }]);
+    });
+
+    it("没有实例受影响时直接改，不确认", async () => {
+      ipc.overrides.set("list_instances", () => [instanceDto("原版", { world_count: 2 })]);
+      await mount("game");
+      await choose("仅加载器版本");
+      expect(openDialogs()).toEqual([]);
+      expect(callsOf(ipc, "update_config")).toEqual([{ isolationPolicy: "mod_loaders_only" }]);
+    });
+  });
+
   describe("新实例沿用默认设置", () => {
     const TEMPLATE = "沿用默认设置";
     const stored = async () => (await mockInvoke<{ new_instance_template: boolean }>("get_config")).new_instance_template;

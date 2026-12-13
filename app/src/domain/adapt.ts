@@ -210,6 +210,8 @@ export interface InstanceSummary {
   nameOnJavaPath: boolean;
   /** 实例设置里的最大内存 MB；null 为跟随全局（或设置读不出）。 */
   memoryMb: number | null;
+  /** 实例设置里的版本隔离（不是生效值，生效值见 isolated）；设置读不出时为 null。 */
+  isolationSetting: IsolationOverride | null;
   /** 从整合包导入的实例记下的整合包；不是整合包实例或记录读不出时为 null。 */
   modpack: InstanceModpack | null;
   /** 整合包记录读不出来的原因。 */
@@ -379,6 +381,7 @@ export function instanceFromDto(dto: InstanceDto, ctx: InstanceContext): Instanc
     isolated: dto.isolated,
     nameOnJavaPath: dto.name_on_java_path,
     memoryMb: dto.memory_mb,
+    isolationSetting: dto.isolation === null ? null : isolationOverride(dto.isolation),
     modpack: dto.modpack === null ? null : modpackFromDto(dto.modpack),
     modpackError: readFailureText(dto.modpack_error),
     signedPack: dto.signed_pack ?? false,
@@ -402,6 +405,9 @@ export const JAVA_AUTO = "auto";
 export function javaPinned(settings: InstanceSettings): boolean {
   return settings.java !== JAVA_AUTO;
 }
+
+const ISOLATION_OVERRIDES: readonly IsolationOverride[] = ["follow_global", "enabled", "disabled"];
+const isolationOverride = (raw: string): IsolationOverride => oneOf(raw, ISOLATION_OVERRIDES, "隔离设置");
 
 export interface InstanceSettings {
   description: string | null;
@@ -428,7 +434,7 @@ export function instanceSettingsFromDto(dto: InstanceSettingsDto): InstanceSetti
     coverImage: dto.cover_image,
     background: oneOf(dto.background, COVER_BACKGROUNDS, "卡面背景"),
     backgroundImage: dto.background_image,
-    isolation: oneOf(dto.isolation, ["follow_global", "enabled", "disabled"] as const, "隔离设置"),
+    isolation: isolationOverride(dto.isolation),
     memoryMb: dto.memory_mb,
     java: dto.java,
     jvmArgs: dto.jvm_args,
@@ -620,6 +626,7 @@ const KIND_BY_COMMAND: ReadonlyMap<string, TaskKind> = new Map([
   ["upgrade_instance", "instance_upgrade"],
   ["import_worlds", "world_import"],
   ["copy_worlds", "world_copy"],
+  ["switch_isolation", "world_copy"],
 ]);
 
 /** 写进日志的种类：要折叠的取折叠后的旧种类，其余原样。 */

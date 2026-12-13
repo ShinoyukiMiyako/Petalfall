@@ -51,7 +51,7 @@ import {
   RECOMMENDED_ISOLATION,
   WORLD_BACKUP_COPY,
 } from "../copy";
-import { overAvailable, unrecorded } from "../game-model";
+import { isolationMovers, overAvailable, sharedSavesPath, unrecorded } from "../game-model";
 import { InstanceStack } from "../InstanceStack";
 import { LauncherSettingsEntry } from "../LauncherSettingsModal";
 import { useLoadedSettings } from "../SettingsGate";
@@ -217,7 +217,20 @@ function isolationOption(value: Isolation) {
 function IsolationCard() {
   const settings = useLoadedSettings();
   const actions = useLauncherActions();
+  const instances = useLauncherSelector((s) => s.instances);
+  const { confirm } = useShell();
   const write = useSettingWrite(settings.isolationPolicy, ISOLATION_COPY.setting, (isolationPolicy: Isolation) => actions.updateSettings({ isolationPolicy }));
+  // 一次影响一批实例，不替它们搬存档：有实例会因此看不到共用的存档时先说清，确认了才改
+  const change = (next: Isolation) => {
+    const movers = isolationMovers(instances, next).length;
+    if (movers === 0) {
+      write.set(next);
+      return;
+    }
+    void confirm({ title: ISOLATION_COPY.confirmTitle, body: ISOLATION_COPY.confirmBody(movers, sharedSavesPath(settings.gameDir)), confirmLabel: ISOLATION_COPY.confirmLabel }).then((ok) => {
+      if (ok) write.set(next);
+    });
+  };
   return (
     <Card>
       <CardHeader title={ISOLATION_COPY.title} subtitle={isolationOption(write.value).desc} icon="layers" />
@@ -227,7 +240,7 @@ function IsolationCard() {
           size="sm"
           ariaLabel={ISOLATION_COPY.setting}
           value={write.value}
-          onChange={write.set}
+          onChange={change}
           options={ISOLATION_OPTIONS.map((o) => ({
             value: o.value,
             label: o.label,

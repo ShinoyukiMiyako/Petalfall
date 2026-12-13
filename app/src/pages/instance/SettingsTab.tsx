@@ -19,11 +19,11 @@ import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { describeError } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
-import { useInstanceSettings } from "../../state/queries/instance";
+import { isolationMoveKey, useInstanceSettings } from "../../state/queries/instance";
 import { useTemplateInfo } from "../../state/queries/starter";
-import type { ResourceResult } from "../../state/resource";
+import { invalidate, type ResourceResult } from "../../state/resource";
 import { reimportRoute } from "../../state/route";
-import { canPinMore } from "../../state/selectors";
+import { canPinMore, isolationSwitching } from "../../state/selectors";
 import { Appear } from "../../ui/Appear";
 import { Banner, BannerSlot } from "../../ui/Banner";
 import { Button } from "../../ui/Button";
@@ -46,12 +46,15 @@ import { AppearanceCard } from "./AppearanceCard";
 import { ISOLATION_POLICY_LABEL, JVM_PRESET_LABEL, SETTINGS_COPY } from "./copy";
 import { useJavaInfo, useMemoryInfo, type JavaInfo, type JavaInfoSource, type MemoryInfo } from "./hooks";
 import styles from "./instance.module.css";
+import { ISOLATION_SWITCH_COPY } from "./isolation-copy";
+import { IsolationSwitchModal } from "./IsolationSwitchModal";
 import {
   chosenRuntime,
   deletableWorldCount,
   effectiveJavaMajor,
   hasFlags,
   instanceFolderPath,
+  isolationSwitchNeedsDialog,
   javaFit,
   JVM_PRESET_KEYS,
   overridesHeap,
@@ -64,6 +67,7 @@ import {
 } from "./model";
 import type { InstanceOps } from "./ops";
 import { ModuleError, SlowHint } from "./parts";
+import { useWorldOps } from "./WorldBackupsModal";
 
 export interface SettingsTabProps {
   inst: InstanceSummary;
@@ -136,6 +140,7 @@ const PRESS_RELEASE_EVENTS = ["pointerup", "pointercancel", "blur"] as const;
 export function SettingsTab({ inst, queryId, ops }: SettingsTabProps) {
   const settings = useInstanceSettings(queryId);
   const editor = useSettingsEditor(inst.id, settings, ops.settingsReason);
+  const switching = useLauncherSelector((s) => isolationSwitching(s, inst.id));
   const java = useJavaInfo(inst, settings);
   const memory = useMemoryInfo(inst, settings, queryId);
   // 整页一个加载门：300 ms 内都读到就不出骨架；骨架出现后至少停留 300 ms，几张卡一起换成内容。
@@ -198,13 +203,14 @@ export function SettingsTab({ inst, queryId, ops }: SettingsTabProps) {
       <BannerSlot>
         {ops.busy && <Banner key="running" tone="info" title={SETTINGS_COPY.runningNote} />}
         {ops.settingsReason !== undefined && <Banner key="locked" tone="info" title={ops.settingsReason} />}
+        {switching && <Banner key="isolating" tone="info" title={ISOLATION_SWITCH_COPY.switching} />}
       </BannerSlot>
       <div ref={grid} className={styles.settingsGrid}>
         <AppearanceCard inst={inst} editor={editor} view={gate.view} slow={gate.slow} />
         <MemoryCard inst={inst} editor={editor} memory={memory} view={gate.view} />
         <JavaCard inst={inst} editor={editor} java={java} view={gate.view} />
         <JvmCard editor={editor} java={java} view={gate.view} slow={gate.slow} onPress={press} />
-        <WindowCard inst={inst} editor={editor} view={gate.view} />
+        <WindowCard inst={inst} editor={editor} view={gate.view} ops={ops} />
         <ManageCard inst={inst} ops={ops} />
       </div>
     </div>
@@ -698,20 +704,34 @@ function JvmCard({
 
 // ---------------------------------------------------------------- 版本隔离与窗口
 
-function WindowCard({ inst, editor, view }: { inst: InstanceSummary; editor: SettingsEditor | null; view: LoadingView }) {
+function WindowCard({ inst, editor, view, ops }: { inst: InstanceSummary; editor: SettingsEditor | null; view: LoadingView; ops: InstanceOps }) {
   return (
     <Card padding="lg">
       <CardHeader icon="monitor" title={SETTINGS_COPY.windowTitle} />
       <Loadable view={view} skeleton={<WindowSkeleton />}>
-        {() => <WindowRows inst={inst} editor={readyEditor(editor, "版本隔离与窗口卡")} />}
+        {() => <WindowRows inst={inst} editor={readyEditor(editor, "版本隔离与窗口卡")} ops={ops} />}
       </Loadable>
     </Card>
   );
 }
 
-function WindowRows({ inst, editor }: { inst: InstanceSummary; editor: SettingsEditor }) {
+function WindowRows({ inst, editor, ops }: { inst: InstanceSummary; editor: SettingsEditor; ops: InstanceOps }) {
   const policy = useLauncherSelector((state) => (state.settings === null ? null : state.settings.isolationPolicy));
+  // 切换隔离的任务复制完才写设置：期间这一行不可改，原因在页顶横幅
+  const switching = useLauncherSelector((state) => isolationSwitching(state, inst.id));
+  const worldOps = useWorldOps(inst, ops);
+  // 要从共用的 .minecraft 换到自己的文件夹、原位置有存档时，先弹窗说明去向；弹窗关上后为 null
+  const [switchTo, setSwitchTo] = useState<InstanceSettings["isolation"] | null>(null);
   const s = editor.value;
+  const changeIsolation = (isolation: InstanceSettings["isolation"]) => {
+    if (!isolationSwitchNeedsDialog(inst, policy, isolation)) {
+      void editor.save({ isolation });
+      return;
+    }
+    // 每次打开都重新读原位置，不拿上次打开时的
+    invalidate(isolationMoveKey(inst.id));
+    setSwitchTo(isolation);
+  };
   // 跟随全局时说此刻实际隔离与否：列表里后端给的生效值算上了「版本目录的 mods 或 saves 里有内容就强制隔离」，
   // 前端看不到目录、推断不出这一条；后端没给出（实例设置读不出）时才按全局策略推断
   const followIsolated = policy === null ? null : inst.isolated === null ? isolationByPolicy(policy, inst) : inst.isolated;
@@ -734,8 +754,8 @@ function WindowRows({ inst, editor }: { inst: InstanceSummary; editor: SettingsE
         <SegmentedControl
           size="sm"
           value={s.isolation}
-          disabled={editor.locked !== undefined}
-          onChange={(isolation) => void editor.save({ isolation })}
+          disabled={editor.locked !== undefined || switching}
+          onChange={changeIsolation}
           ariaLabel={SETTINGS_COPY.isolation}
           options={[
             { value: "follow_global", label: SETTINGS_COPY.isolationFollow },
@@ -744,6 +764,19 @@ function WindowRows({ inst, editor }: { inst: InstanceSummary; editor: SettingsE
           ]}
         />
       </SettingRow>
+      <AnimatePresence>
+        {switchTo !== null && (
+          <IsolationSwitchModal
+            key="isolation"
+            inst={inst}
+            isolation={switchTo}
+            settingsLock={editor.locked}
+            copyLock={worldOps.manageReason}
+            onSwitchOnly={() => void editor.save({ isolation: switchTo })}
+            onClose={() => setSwitchTo(null)}
+          />
+        )}
+      </AnimatePresence>
       <ResolutionRow editor={editor} />
       <SettingRow title={SETTINGS_COPY.fullscreen} description={SETTINGS_COPY.fullscreenNote}>
         <Toggle checked={s.fullscreen} onChange={(fullscreen) => void editor.save({ fullscreen })} ariaLabel={SETTINGS_COPY.fullscreen} disabledReason={editor.locked} />

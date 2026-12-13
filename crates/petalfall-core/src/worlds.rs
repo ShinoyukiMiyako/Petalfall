@@ -13,6 +13,7 @@ use petalfall_instance::{
     Disposer, FoundWorld, PackProgress, RESTORE_SUFFIX, WorldProblem, WorldSource, place_staged,
     stage_folder_worlds,
 };
+use tokio::sync::OwnedMutexGuard;
 
 use crate::InstanceError;
 use crate::data_format::GuardMode;
@@ -101,6 +102,19 @@ impl Petalfall {
         events: Option<&EventSink>,
     ) -> Result<Vec<String>> {
         self.guard_game_dir(GuardMode::Use).await?;
+        let _worlds = self.lock_worlds(id, worlds).await?;
+        let from = self.saves_dir(id).await?;
+        let to = self.saves_dir(target).await?;
+        self.copy_worlds(&from, worlds, &to, events).await
+    }
+
+    /// 占住实例 `id` 当前存档目录里这几个存档的存档锁（与备份、恢复、导出同一把），丢弃即放开。存档不在报
+    /// [`CoreError::WorldNotFound`]。
+    pub(crate) async fn lock_worlds(
+        &self,
+        id: &str,
+        worlds: &[String],
+    ) -> Result<Vec<OwnedMutexGuard<()>>> {
         let mut lock_dirs = Vec::with_capacity(worlds.len());
         for world in worlds {
             let paths = self.world_paths(id, world).await?;
@@ -114,9 +128,7 @@ impl Petalfall {
         for dir in &lock_dirs {
             guards.push(acquire(&WORLD_LOCKS, dir, self.cancel_token()).await?);
         }
-        let from = self.saves_dir(id).await?;
-        let to = self.saves_dir(target).await?;
-        self.copy_worlds(&from, worlds, &to, events).await
+        Ok(guards)
     }
 
     /// 改存档在游戏里显示的名字（`level.dat` 的 `LevelName`）。文件夹不动，备份与其他按文件夹名记的东西照旧对得上。

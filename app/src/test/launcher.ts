@@ -89,6 +89,7 @@ export function instanceDto(id: string, overrides: Partial<InstanceDto> = {}): I
     isolated: false,
     name_on_java_path: true,
     memory_mb: null,
+    isolation: "follow_global",
     description: null,
     cover: null,
     cover_image: null,

@@ -140,6 +140,7 @@ export const ACTION_ERROR = {
   findWorlds: "Couldn't read the worlds",
   importWorlds: "Couldn't start importing worlds",
   copyWorlds: "Couldn't start copying worlds",
+  switchIsolation: "Couldn't start changing version isolation",
   renameWorld: "Couldn't rename the world",
   trashWorld: "Couldn't move the world to the Recycle Bin",
   installJava: "Couldn't start downloading Java",
