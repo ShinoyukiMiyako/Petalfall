@@ -65,8 +65,8 @@ rusqlite = { version = "0.41", default-features = false, features = ["bundled"] 
 winreg = "0.56"
 # 移动实例：取卷根判断是否同卷（GetVolumePathNameW）、不覆盖地改名（MoveFileExW）、改目录创建时间与刷目录时的
 # 打开标志、读回校验的无缓冲打开与扇区大小（GetFileInformationByHandleEx），认无缓冲读被拒的错误码（Foundation）；
-# 与 petalfall-install 同一版本。
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+# 查服务器域名的 SRV 记录（DnsQuery_W）；与 petalfall-install 同一版本。
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_NetworkManagement_Dns", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
 flate2 = "1"

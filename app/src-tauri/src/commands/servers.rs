@@ -111,7 +111,8 @@ pub async fn list_known_servers(
 }
 
 /// 查询服务器状态，结果与入参顺序一致；不给 `addresses` 时查全部固定的服务器。
-/// 单台限时 3000 ms，结果缓存 60 s；连不上不是错误，记为 `reachable: false`。
+/// 没写端口的域名先查 SRV 记录（限时 1500 ms），随后单台限时 3000 ms，结果缓存 60 s；连不上不是错误，
+/// 记为 `reachable: false`。
 #[tauri::command]
 pub async fn ping_servers(
     addresses: Option<Vec<String>>,

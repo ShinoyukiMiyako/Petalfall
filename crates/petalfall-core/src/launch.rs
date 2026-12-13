@@ -28,12 +28,12 @@ use petalfall_instance::{
 use petalfall_java::{DetectSource, JavaInstallation, select_for_major};
 use petalfall_launch::logfile::{SessionOutcome, logs_dir};
 use petalfall_launch::{
-    AuthValues, AuthlibInjector, CommandBuilder, GamePaths, GameSession, JvmMemoryIssue,
-    LaunchCommand, LauncherLevel, LogBatchSink, LogSource, MemoryConfig, PathWarning,
-    QuickPlayMode, QuickPlayTarget, SessionClock, SessionLog, SyncProvider, effective_max_heap_mb,
-    estimate_memory, jvm_memory_issue, long_player_name, non_ascii_path_at_risk,
-    path_char_outside_code_page, path_warnings, player_name_chars_rejected, quick_play_support,
-    required_java_major, sync_folder, sync_roots_from_env,
+    AuthValues, AuthlibInjector, CommandBuilder, FEATURE_MULTIPLAYER, GamePaths, GameSession,
+    JvmMemoryIssue, LaunchCommand, LauncherLevel, LogBatchSink, LogSource, MemoryConfig,
+    PathWarning, QuickPlayMode, QuickPlayTarget, SessionClock, SessionLog, SyncProvider,
+    effective_max_heap_mb, estimate_memory, has_feature_block, jvm_memory_issue, long_player_name,
+    non_ascii_path_at_risk, path_char_outside_code_page, path_warnings, player_name_chars_rejected,
+    quick_play_support, required_java_major, sync_folder, sync_roots_from_env,
 };
 use petalfall_modplatform::depcheck::{DependencyIssue, check_dependencies};
 use petalfall_version::{
@@ -51,6 +51,7 @@ use crate::event::{CoreEvent, DownloadProgress};
 use crate::facade::Petalfall;
 use crate::launch_cause::{LaunchCause, LaunchCauseKind};
 use crate::memory::scan_loaded_mods;
+use crate::servers::srv;
 use crate::session::{GameRun, TrialRun};
 use crate::workdir::{discovered, read_version_json};
 
@@ -1295,8 +1296,14 @@ impl Petalfall {
         }
         let quick_play = match quick_play {
             Some(quick_play) => {
-                let target =
-                    quick_play_target(&version_id, merged, &working_dir, quick_play).await?;
+                let target = quick_play_target(
+                    &version_id,
+                    merged,
+                    &working_dir,
+                    quick_play,
+                    &srv::system_lookup(),
+                )
+                .await?;
                 reporter
                     .info(match &target {
                         QuickPlayTarget::Singleplayer { world_dir_name } => {
@@ -2200,8 +2207,8 @@ impl Petalfall {
         Ok(AuthlibInjector::new(agent, metadata.api_root).with_prefetched(metadata.prefetched))
     }
 
-    /// 取最新的 authlib-injector：本地已有同一构建且校验通过就直接用，否则下载；查不到最新构建时沿用
-    /// 本地最新的一份。
+    /// 取最新的 authlib-injector：本地已有同一构建且校验通过就直接用，否则下载。查不到最新构建、新版下载不了或
+    /// 校验不过时，沿用本地最新的一份并记一条提醒；一份都没有才失败。
     async fn ensure_authlib_agent(
         &self,
         reporter: &mut Reporter<'_>,
@@ -2210,11 +2217,15 @@ impl Petalfall {
         let urls = self.authlib_latest_urls();
         let urls: Vec<&str> = urls.iter().map(String::as_str).collect();
         let http = self.http();
-        let latest = crate::authlib::fetch_latest(&http, &urls);
+        let local = crate::authlib::newest_local(&dir, None).await?;
+        let limit = local
+            .is_some()
+            .then_some(crate::authlib::LOOKUP_TIMEOUT_WITH_LOCAL);
+        let latest = crate::authlib::fetch_latest(&http, &urls, limit);
         let release = match self.until_cancelled(latest).await? {
             Ok(release) => release,
             Err(err) => {
-                let Some(jar) = crate::authlib::newest_local(&dir).await? else {
+                let Some(jar) = local else {
                     return Err(agent_unavailable(err).into());
                 };
                 reporter
@@ -2232,17 +2243,46 @@ impl Petalfall {
         reporter
             .info(format!("下载 authlib-injector {}", release.version))
             .await;
+        let err = match self.download_authlib_agent(&release, &jar, reporter).await {
+            Ok(()) => return Ok(jar),
+            Err(err) => err,
+        };
+        if err.is_cancelled() {
+            return Err(err);
+        }
+        let Some(fallback) = crate::authlib::newest_local(&dir, Some(&jar)).await? else {
+            return Err(err);
+        };
+        reporter
+            .warn(format!(
+                "无法更新 authlib-injector 到 {}（{err}），沿用本地版本",
+                release.version
+            ))
+            .await;
+        Ok(fallback)
+    }
+
+    /// 把一个 authlib-injector 构建下载到 `jar` 并核对校验值。
+    async fn download_authlib_agent(
+        &self,
+        release: &crate::authlib::AgentRelease,
+        jar: &Path,
+        reporter: &mut Reporter<'_>,
+    ) -> Result<(), LaunchFailed> {
         self.download_files(
-            vec![DownloadTask::new(release.download_url.clone(), jar.clone())],
+            vec![DownloadTask::new(
+                release.download_url.clone(),
+                jar.to_path_buf(),
+            )],
             reporter,
         )
         .await?;
-        if !crate::authlib::matches_checksum(&jar, &release.checksums.sha256).await? {
+        if !crate::authlib::matches_checksum(jar, &release.checksums.sha256).await? {
             // 校验不过的文件当场删掉：离线回落只认目录里现成的 jar，留着它会在下次离线时被当成好文件用。
-            tokio::fs::remove_file(&jar)
+            tokio::fs::remove_file(jar)
                 .await
                 .map_err(|source| petalfall_base::Error::Io {
-                    path: jar.clone(),
+                    path: jar.to_path_buf(),
                     source,
                 })?;
             return Err(LaunchFailure::new(
@@ -2259,7 +2299,7 @@ impl Petalfall {
             )
             .into());
         }
-        Ok(jar)
+        Ok(())
     }
 }
 
@@ -2310,12 +2350,14 @@ fn agent_unavailable(err: crate::authlib::LatestLookupError) -> LaunchFailure {
 /// 直达目标的预检，顺序即报错的先后：版本不支持（不新增失败码，照常作为启动链路错误冒泡）、存档不在
 /// 或文件夹名不安全（复用 [`CoreError::WorldNotFound`]）、文件夹名过不了系统代码页
 /// （[`CoreError::WorldNameUnencodable`]）、地址写法不对（[`CoreError::InvalidServerAddress`]）。
-/// 不联网解析地址，也不查 SRV：没写端口的地址原样交给游戏自己解析。
+/// 不查地址连不连得上。有 Quick Play 的版本拿到的是地址原文，由游戏自己解析；走 `--server` / `--port` 的旧版本里，
+/// 1.16.5 及更早的拿到就直接连、不查 SRV 记录，所以在这里查好，把记录指向的主机与端口给它。
 async fn quick_play_target(
     version_id: &str,
     merged: &VersionJson,
     working_dir: &Path,
     quick_play: QuickPlay,
+    lookup: &srv::SrvLookup,
 ) -> Result<QuickPlayTarget, LaunchFailed> {
     let mode = quick_play.mode();
     if !quick_play_support(merged).supports(mode) {
@@ -2361,11 +2403,14 @@ async fn quick_play_target(
             Ok(QuickPlayTarget::Singleplayer { world_dir_name })
         }
         QuickPlay::Multiplayer { address } => {
-            let parsed = crate::servers::parse_server_address(&address)?;
+            let mut server = crate::servers::parse_server_address(&address)?;
+            if !has_feature_block(merged, FEATURE_MULTIPLAYER) {
+                server = srv::resolve(&server, lookup, srv::SRV_TIMEOUT).await?;
+            }
             Ok(QuickPlayTarget::Multiplayer {
                 address: address.trim().to_owned(),
-                host: parsed.host,
-                port: parsed.port,
+                host: server.host,
+                port: server.port,
             })
         }
     }
@@ -4898,7 +4943,7 @@ mod tests {
     }
 
     /// 预检得出的目标原样进命令行：新版走 Quick Play、地址不补端口；旧版换算成 --server/--port，
-    /// 没写端口时显式写 25565，IPv6 不带方括号。
+    /// 有 SRV 记录的用记录指向的主机与端口，没有的显式写 25565，IPv6 不带方括号。
     #[tokio::test]
     async fn checked_targets_reach_the_command_line() {
         let tmp = tempfile::tempdir().unwrap();
@@ -4907,12 +4952,18 @@ mod tests {
         let multiplayer = |address: &str| QuickPlay::Multiplayer {
             address: address.to_owned(),
         };
+        let lookup = srv::tests::fixed_lookup(
+            "play.example.com",
+            vec![srv::tests::record(0, 5, "node.example.net", 30001)],
+        );
 
+        // 游戏自己会查 SRV 的版本，这里不查。
         let bare = quick_play_target(
             VERSION,
             &modern,
             tmp.path(),
             multiplayer(" play.example.com "),
+            &lookup,
         )
         .await
         .unwrap();
@@ -4935,10 +4986,30 @@ mod tests {
                 .any(|a| a == "--server" || a == "--quickPlayPath")
         );
 
-        let default_port =
-            quick_play_target("1.12.2", &legacy, tmp.path(), multiplayer("mc.example.com"))
-                .await
-                .unwrap();
+        let behind_srv = quick_play_target(
+            "1.12.2",
+            &legacy,
+            tmp.path(),
+            multiplayer("play.example.com"),
+            &lookup,
+        )
+        .await
+        .unwrap();
+        let args = assembled(&legacy, Some(behind_srv)).unwrap().args;
+        assert_eq!(
+            tail(&args, 4),
+            vec!["--server", "node.example.net", "--port", "30001"]
+        );
+
+        let default_port = quick_play_target(
+            "1.12.2",
+            &legacy,
+            tmp.path(),
+            multiplayer("mc.example.com"),
+            &lookup,
+        )
+        .await
+        .unwrap();
         let args = assembled(&legacy, Some(default_port)).unwrap().args;
         assert_eq!(
             tail(&args, 4),
@@ -4950,6 +5021,7 @@ mod tests {
             &legacy,
             tmp.path(),
             multiplayer("[2001:db8::1]:25570"),
+            &lookup,
         )
         .await
         .unwrap();
@@ -5268,6 +5340,82 @@ mod tests {
                 Err(err) => assert!(err.is_cancelled(), "{err:?}"),
                 Ok(_) => panic!("取消后不该拿到 agent"),
             }
+        }
+    }
+
+    /// 查到了新版却下载不了，或者下下来校验不过：本地有旧版就沿用并记一条提醒，没有才启动失败。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_agent_update_that_cannot_be_fetched_falls_back_to_the_local_one() {
+        use wiremock::matchers::{method, path};
+        for (response, reason) in [
+            (wiremock::ResponseTemplate::new(404), "404"),
+            (
+                wiremock::ResponseTemplate::new(200).set_body_string("不是它声明的那份"),
+                "校验不通过",
+            ),
+        ] {
+            let server = wiremock::MockServer::start().await;
+            let latest = serde_json::json!({
+                "build_number": 54,
+                "version": "1.2.6",
+                "download_url": format!("{}/agent.jar", server.uri()),
+                "checksums": { "sha256": "0".repeat(64) },
+            });
+            for (route, response) in [
+                (
+                    "/latest",
+                    wiremock::ResponseTemplate::new(200).set_body_json(latest),
+                ),
+                ("/agent.jar", response),
+            ] {
+                wiremock::Mock::given(method("GET"))
+                    .and(path(route))
+                    .respond_with(response)
+                    .mount(&server)
+                    .await;
+            }
+            let fx = fixture();
+            let petalfall = fx
+                .petalfall
+                .clone()
+                .with_authlib_latest_url(format!("{}/latest", server.uri()));
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let mut reporter = Reporter {
+                events: &tx,
+                clock: SessionClock::start().unwrap(),
+                log: None,
+                other_games: 0,
+            };
+
+            let err = petalfall
+                .ensure_authlib_agent(&mut reporter)
+                .await
+                .unwrap_err();
+            let LaunchFailed::Failure(failure) = &err else {
+                panic!("本地没有旧版时应给出失败码：{err:?}");
+            };
+            assert_eq!(failure.code, FailureCode::FilesFailed);
+            assert!(failure.to_string().contains(reason), "{failure}");
+
+            let dir = crate::authlib::agent_dir(&fx.root);
+            std::fs::create_dir_all(&dir).unwrap();
+            let old = crate::authlib::agent_jar(&dir, 53);
+            std::fs::write(&old, b"agent 53").unwrap();
+            // 同一构建号的坏文件不算退路。
+            let broken = crate::authlib::agent_jar(&dir, 54);
+            std::fs::write(&broken, b"damaged").unwrap();
+
+            let agent = petalfall.ensure_authlib_agent(&mut reporter).await.unwrap();
+
+            assert_eq!(agent, old);
+            let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+            let warnings = warn_lines(&events);
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            let text = &warnings[0].1;
+            assert!(
+                text.contains("1.2.6") && text.contains(reason) && text.ends_with("沿用本地版本"),
+                "{text}"
+            );
         }
     }
 

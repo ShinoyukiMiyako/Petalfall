@@ -78,7 +78,7 @@ pub use process::{
 };
 pub use quickplay::{
     FEATURE_MULTIPLAYER, FEATURE_SINGLEPLAYER, QuickPlayMode, QuickPlaySupport, QuickPlayTarget,
-    legacy_server_args, quick_play_lost_char, quick_play_support,
+    has_feature_block, legacy_server_args, quick_play_lost_char, quick_play_support,
 };
 pub use redact::{
     REDACTED, REDACTION_RULES_VERSION, RedactionInputs, RedactionKind, RedactionStats, Redactor,
