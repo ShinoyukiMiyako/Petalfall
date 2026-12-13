@@ -9,5 +9,7 @@ export const THIRD_PARTY_COPY = {
   authored: "Named by the author",
   authoredText: (text: string) => `${text} (named by the author)`,
   authoredWhy: "Words in this name that impersonate others are masked.",
+  authoredDescription: "Written by the author",
+  authoredDescriptionWhy: "Words in this description that impersonate others are masked.",
   commandWhy: "This text mentions a system command. Never run commands just because someone tells you to.",
 } satisfies Copy<typeof zh.THIRD_PARTY_COPY>;

@@ -73,12 +73,12 @@ export function SignedPreviewBody({ preview, showSigner = true }: SignedPreviewB
         <p className={styles.authoredNote}>{SUBSCRIBE_SIGNED_COPY.ownerAuthoredNote}</p>
         {preview.pack.summary !== null && preview.pack.summary.trim() !== "" && (
           <p className={styles.packText}>
-            <ThirdPartyText text={preview.pack.summary} field="version_name" />
+            <ThirdPartyText text={preview.pack.summary} field="description" />
           </p>
         )}
         {preview.release.notes !== null && preview.release.notes.trim() !== "" && (
           <p className={styles.packText}>
-            <ThirdPartyText text={preview.release.notes} field="version_name" />
+            <ThirdPartyText text={preview.release.notes} field="description" />
           </p>
         )}
         {preview.pack.homepage !== null && preview.pack.homepage.trim() !== "" && (
@@ -415,7 +415,7 @@ export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
                           <ThirdPartyText text={group.name} field="version_name" />
                           {group.summary !== null && group.summary.trim() !== "" && (
                             <span className={styles.authoredNote}>
-                              <ThirdPartyText text={group.summary} field="version_name" />
+                              <ThirdPartyText text={group.summary} field="description" />
                             </span>
                           )}
                         </span>

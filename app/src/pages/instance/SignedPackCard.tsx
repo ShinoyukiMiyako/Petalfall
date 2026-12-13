@@ -462,7 +462,7 @@ function GroupsSection({
                   />
                   {group.summary !== null && (
                     <p className={styles.groupSummary}>
-                      <ThirdPartyText text={group.summary} field="version_name" />
+                      <ThirdPartyText text={group.summary} field="description" />
                     </p>
                   )}
                 </div>

@@ -10,5 +10,8 @@ export const THIRD_PARTY_COPY = {
   /** 只能写纯文字的地方：隐去过冒充字样的名称，后面带上说明。 */
   authoredText: (text: string) => `${text}（${AUTHORED}）`,
   authoredWhy: "名称中冒充他人的字样已隐去。",
+  /** 同上，跟在说明、更新日志这类不是名称的文字后面。 */
+  authoredDescription: "作者写的说明",
+  authoredDescriptionWhy: "说明中冒充他人的字样已隐去。",
   commandWhy: "此处文字提到了系统命令。请勿按他人要求运行命令。",
 } as const;
