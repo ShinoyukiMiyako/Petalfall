@@ -12,7 +12,7 @@
 //! - 磁盘缓存：选中材质源后把目录引用到的方块面、必抽名单与皮肤一次抽到 `<缓存目录>/vanilla-art/<版本>/`。
 //! - 全景：只认一张固定哈希的资源对象，直接从 `assets/objects` 读。
 //! - 远程皮肤、披风与缩略图：按 `sha1(url)` 缓存在 `<缓存目录>/skins`、`<缓存目录>/capes`、`<缓存目录>/thumbs`。
-//!   披风只认 64 × 32。
+//!   披风只认 64 × 32。资源介绍正文里的配图主机不限（见 `body_image`），与缩略图共用一份缓存。
 //! - 卡面图片：玩家给实例卡面选的图片存在实例自己的目录里，列实例时按 `sha1(路径)` 登记给 `/cover/`。
 //! - 截图：列截图时按文件登记给 `/shot/` 与 `/shot-thumb/`，缩略图缓存在 `<缓存目录>/shots`（见 `shots`）。
 //! - 皮肤草稿：玩家选的本机皮肤图与披风图重新编码后共用一张表，只在内存里留最近几张，连同每个账户换下的那张
@@ -20,6 +20,7 @@
 //!
 //! [`TextureService`] 不依赖门面锁：长任务持锁时取图照常。它可以廉价克隆（内部是 `Arc`）。
 
+mod body_image;
 mod catalog;
 pub mod default_skin;
 mod disk_cache;
@@ -39,6 +40,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use petalfall_auth::{CapeRef, SkinModel, SkinRef};
 use petalfall_instance::official_minecraft_dir;
 
+pub(crate) use body_image::BodyImageNet;
 pub use catalog::{BlockCatalog, CatalogBlock};
 pub use default_skin::{DefaultSkin, DefaultSkinSet, default_skin};
 pub use download::{ArtDownloadProgress, ArtDownloadStage};
@@ -255,6 +257,18 @@ impl Petalfall {
     /// 用门面的 HTTP 客户端与 `<数据目录>/cache` 建一个材质服务。
     pub fn texture_service(&self) -> TextureService {
         TextureService::new(self.data_dir().join("cache"), self.http())
+    }
+
+    /// 登记资源介绍正文里的一张配图，见 [`TextureService::body_image_register`]。用的是这个门面此刻的受守卫客户端，
+    /// 代理设置改了就跟着走新线路，所以要在命令里取快照来调，不经材质服务里建好的那个客户端。
+    pub async fn body_image_register(
+        &self,
+        textures: &TextureService,
+        url: &str,
+    ) -> Result<String, ThumbError> {
+        textures
+            .body_image_register(url, self.body_image_net())
+            .await
     }
 
     /// 材质的候选游戏目录，按优先级：设置里的游戏目录、与它并存登记的其他游戏目录，最后是官方启动器
@@ -939,22 +953,59 @@ impl TextureService {
     pub async fn thumb_register(&self, url: &str) -> Result<String, ThumbError> {
         remote::check_thumb_url(url)?;
         let key = remote::sha1_hex(url.as_bytes());
-        let path = self.thumbs_dir().join(&key);
-        match remote::touch(&path) {
-            Ok(()) => {
-                lock(&self.inner.state).thumbs.insert(key.clone(), path);
-                return Ok(key);
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => return Err(ThumbError::Io { path, source }),
+        if self.cached_thumb(&key)? {
+            return Ok(key);
         }
         let bytes = remote::fetch_thumb(&self.inner.http, url).await?;
-        if remote::image_mime(&bytes).is_none() {
+        self.store_thumb(url, key, &bytes).await
+    }
+
+    /// 登记资源介绍正文里的一张配图，返回 `/thumb/` 路径的键。名单内的主机照缩略图登记（http 也认）；名单外的
+    /// 只认 https，经 `net` 的受守卫客户端逐跳核对下载（见 `body_image`）。与缩略图共用缓存、大小与格式的限额和淘汰。
+    pub(crate) async fn body_image_register(
+        &self,
+        url: &str,
+        net: &BodyImageNet,
+    ) -> Result<String, ThumbError> {
+        if remote::check_thumb_url(url).is_ok() {
+            return self.thumb_register(url).await;
+        }
+        let parsed = net.admit(url)?;
+        let key = remote::sha1_hex(url.as_bytes());
+        if self.cached_thumb(&key)? {
+            return Ok(key);
+        }
+        let bytes = net.fetch(parsed).await?;
+        self.store_thumb(url, key, &bytes).await
+    }
+
+    /// 缓存里已经有这张图时登记上、刷新使用时间，返回 true；没有时返回 false。
+    fn cached_thumb(&self, key: &str) -> Result<bool, ThumbError> {
+        let path = self.thumbs_dir().join(key);
+        match remote::touch(&path) {
+            Ok(()) => {
+                lock(&self.inner.state).thumbs.insert(key.to_owned(), path);
+                Ok(true)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(source) => Err(ThumbError::Io { path, source }),
+        }
+    }
+
+    /// 认过格式再落盘、登记，并按总量上限淘汰。
+    async fn store_thumb(
+        &self,
+        url: &str,
+        key: String,
+        bytes: &[u8],
+    ) -> Result<String, ThumbError> {
+        if remote::image_mime(bytes).is_none() {
             return Err(ThumbError::NotImage {
                 url: url.to_owned(),
             });
         }
-        petalfall_base::fs::atomic_write(&path, &bytes).await?;
+        let path = self.thumbs_dir().join(&key);
+        petalfall_base::fs::atomic_write(&path, bytes).await?;
         lock(&self.inner.state).thumbs.insert(key.clone(), path);
         self.evict_thumbs(None).await;
         Ok(key)

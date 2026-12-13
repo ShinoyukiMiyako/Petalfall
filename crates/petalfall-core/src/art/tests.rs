@@ -1024,6 +1024,85 @@ async fn thumbs_are_limited_to_known_hosts_and_served_from_cache() {
     }
 }
 
+/// 介绍配图：名单外的主机也下，落进缩略图缓存、经 `/thumb/` 取；SVG 这类认不出的格式不落盘；名单外的 http 不下。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn body_images_from_any_host_share_the_thumb_cache() {
+    let fx = fixture();
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(url_path("/shot.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(png(4, 4, |_, _| PINK)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path("/badge.svg"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"<svg xmlns="http://www.w3.org/2000/svg"></svg>"#),
+        )
+        .mount(&server)
+        .await;
+    let net = BodyImageNet::local(petalfall_base::http::build_guarded_client(true).unwrap());
+
+    let shot = format!("{}/shot.png", server.uri());
+    let key = fx.service.body_image_register(&shot, &net).await.unwrap();
+    assert_eq!(key, remote::sha1_hex(shot.as_bytes()));
+    match fx.service.respond(&format!("/thumb/{key}"), None).await {
+        TexResponse::Found { content_type, .. } => assert_eq!(content_type, "image/png"),
+        other => panic!("期望 200，得到 {other:?}"),
+    }
+
+    let badge = format!("{}/badge.svg", server.uri());
+    let err = fx
+        .service
+        .body_image_register(&badge, &net)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ThumbError::NotImage { .. }), "{err:?}");
+    let badge_key = remote::sha1_hex(badge.as_bytes());
+    assert!(!fx.cache.join("thumbs").join(&badge_key).exists());
+    assert!(matches!(
+        fx.service
+            .respond(&format!("/thumb/{badge_key}"), None)
+            .await,
+        TexResponse::NotFound(_)
+    ));
+
+    // 生产的规矩：名单外只认 https，不发请求
+    let strict = BodyImageNet::new(petalfall_base::http::build_guarded_client(false).unwrap());
+    let err = fx
+        .service
+        .body_image_register("http://i.imgur.com/a.png", &strict)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ThumbError::Refused {
+                reason: petalfall_base::net_guard::HostRefusal::Scheme { .. },
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+
+    // 名单内的主机照缩略图登记：缓存里有就不联网
+    let listed = "http://media.forgecdn.net/attachments/1/2/a.png";
+    let listed_key = remote::sha1_hex(listed.as_bytes());
+    std::fs::write(
+        fx.cache.join("thumbs").join(&listed_key),
+        png(4, 4, |_, _| PINK),
+    )
+    .unwrap();
+    assert_eq!(
+        fx.service
+            .body_image_register(listed, &strict)
+            .await
+            .unwrap(),
+        listed_key
+    );
+}
+
 #[tokio::test]
 async fn cover_images_are_served_only_after_registration() {
     let fx = fixture();

@@ -73,7 +73,8 @@
   transition: opacity var(--sk-dur-reveal) var(--sk-ease-out);
 }
 
-.image[data-reserved][data-ready]::before {
+/* 过了一阵才取不到、又正在视口里的配图先留着位置（见 RichText 的 useHoldWhileVisible），骨架照样撤掉：读者看得出它不会再来 */
+.image[data-reserved]:is([data-ready], [data-failed])::before {
   opacity: 0;
 }
 

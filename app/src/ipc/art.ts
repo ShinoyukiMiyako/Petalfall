@@ -163,5 +163,12 @@ export const onArtDownload = (handler: (progress: ArtDownloadProgressDto) => voi
 /** 下载并缓存一张远程缩略图，返回取图键（40 位小写十六进制）。主机不在名单内报 invalid_argument。 */
 export const thumbRegister = (url: string): Promise<string> => invoke<string>("thumb_register", { url });
 
+/**
+ * 下载并缓存资源介绍正文里的一张配图，返回取图键，同样经 /thumb/ 路径取图。主机不限：名单内的同 thumbRegister，
+ * 名单外的只认 https，指向局域网或本机地址、带账户信息的报 invalid_argument；取不到（连不上、超时、非 2xx、
+ * 不是 PNG / JPEG / GIF / WebP、超过 20 MB）报 download_failed。
+ */
+export const bodyImageRegister = (url: string): Promise<string> => invoke<string>("body_image_register", { url });
+
 export const onArtChanged = (handler: (status: ArtStatusDto) => void): Promise<UnlistenFn> =>
   listen<ArtStatusDto>(ART_CHANGED_EVENT, handler);

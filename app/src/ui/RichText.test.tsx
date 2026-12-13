@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { render, stubMatchMedia, type Rendered } from "../test/dom";
 import { ExternalLinkProvider, useExternalLinkOpener } from "./external-link";
-import { RemoteImageProvider } from "./remote-image";
+import { BODY_IMAGE_SLOTS, RemoteImageProvider, type RemoteImageResolver, type RemoteImageScope } from "./remote-image";
 import { parseBody, parseHtml, parseMarkdown, type Block } from "./richtext-parse";
-import { RICH_IMAGE_MAX_WIDTH, richImageBox, richImageSize, RichText } from "./RichText";
+import { HOLD_FAILED_AFTER_MS, RICH_IMAGE_MAX_WIDTH, richImageBox, richImageSize, RichText } from "./RichText";
 
 let view: Rendered | undefined;
 let observers: { callback: IntersectionObserverCallback; targets: Element[] }[];
 let resolved: string[];
+let scopes: RemoteImageScope[];
 let opened: string[];
 
 beforeEach(() => {
@@ -18,6 +19,7 @@ beforeEach(() => {
   stubCanvas();
   observers = [];
   resolved = [];
+  scopes = [];
   opened = [];
   vi.stubGlobal(
     "IntersectionObserver",
@@ -48,28 +50,34 @@ afterEach(() => {
 
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
-function mount(blocks: readonly Block[]) {
+function mount(blocks: readonly Block[], imageScope?: RemoteImageScope, resolve?: RemoteImageResolver) {
   view = render(
     <RemoteImageProvider
-      resolve={async (url) => {
-        resolved.push(url);
-        return `asset://${url}`;
-      }}
+      resolve={
+        resolve ??
+        (async (url, scope) => {
+          resolved.push(url);
+          scopes.push(scope);
+          return `asset://${url}`;
+        })
+      }
     >
       <ExternalLinkProvider open={(url) => opened.push(url)}>
-        <RichText blocks={blocks} />
+        <RichText blocks={blocks} imageScope={imageScope} />
       </ExternalLinkProvider>
     </RemoteImageProvider>,
   );
   return view.container;
 }
 
-async function scrollAllIntoView() {
+async function crossViewport(isIntersecting: boolean) {
   await act(async () => {
-    for (const o of observers) for (const target of o.targets) o.callback([{ isIntersecting: true, target } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+    for (const o of observers) for (const target of o.targets) o.callback([{ isIntersecting, target } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
   });
   for (let i = 0; i < 5; i++) await settle();
 }
+
+const scrollAllIntoView = () => crossViewport(true);
 
 describe("配图尺寸", () => {
   it("按原图比例缩到最宽 640，小图不放大，极扁的图高度至少 1", () => {
@@ -255,6 +263,74 @@ describe("RichText", () => {
     expect(slot.hasAttribute("data-reserved")).toBe(false);
     expect(slot.style.width).toBe("");
     expect(slot.style.aspectRatio).toBe("");
+  });
+
+  it("配图默认按缩略图登记，资源介绍正文传 body 时按介绍配图登记", async () => {
+    mount(parseMarkdown("![甲](https://cdn.io/a.png)"));
+    await scrollAllIntoView();
+    view?.unmount();
+    observers = [];
+    mount(parseMarkdown("![乙](https://i.imgur.com/b.png)"), "body");
+    await scrollAllIntoView();
+    expect(resolved).toEqual(["https://cdn.io/a.png", "https://i.imgur.com/b.png"]);
+    expect(scopes).toEqual(["thumb", "body"]);
+  });
+
+  it(`介绍配图同时至多登记 ${BODY_IMAGE_SLOTS} 张，登记完一张才放下一张；卸载时还在排队的不再登记`, async () => {
+    const calls: { url: string; finish: () => void }[] = [];
+    const resolve: RemoteImageResolver = (url) => new Promise((done) => calls.push({ url, finish: () => done(`asset://${url}`) }));
+    const urls = Array.from({ length: BODY_IMAGE_SLOTS + 2 }, (_, i) => `https://i.imgur.com/${i}.png`);
+    mount(parseMarkdown(urls.map((url, i) => `![图${i}](${url})`).join("\n\n")), "body", resolve);
+    await scrollAllIntoView();
+    expect(calls.map((call) => call.url)).toEqual(urls.slice(0, BODY_IMAGE_SLOTS));
+
+    await act(async () => calls[0].finish());
+    for (let i = 0; i < 5; i++) await settle();
+    expect(calls.map((call) => call.url)).toEqual(urls.slice(0, BODY_IMAGE_SLOTS + 1));
+
+    view?.unmount();
+    view = undefined;
+    // 卸载前已在登记的照常收尾、归还名额，排在最后的那张没有人要了
+    await act(async () => {
+      for (const call of calls.slice(1)) call.finish();
+    });
+    for (let i = 0; i < 5; i++) await settle();
+    expect(calls).toHaveLength(BODY_IMAGE_SLOTS + 1);
+  });
+
+  it("写了宽高的配图很快就取不到时当场收起成替代文字", async () => {
+    mount(parseHtml('<p>前</p><p><a href="https://x.io"><img src="https://cdn.io/broken.png" alt="横幅" width="1000" height="250"></a></p><p>后</p>'), "body");
+    await scrollAllIntoView();
+    expect(document.querySelector("[data-reserved]")).toBeNull();
+    expect(document.querySelector("a")?.textContent).toBe("横幅");
+  });
+
+  it("写了宽高的配图过了一阵才取不到：正在视口里就留着位置、撤掉骨架，离开视口才收起成替代文字", async () => {
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    let fail: (error: Error) => void = () => {
+      throw new Error("登记还没开始");
+    };
+    mount(
+      parseHtml('<p>前</p><p><a href="https://x.io"><img src="https://i.imgur.com/slow.png" alt="横幅" width="1000" height="250"></a></p><p>后</p>'),
+      "body",
+      () => new Promise((_, reject) => (fail = reject)),
+    );
+    await scrollAllIntoView();
+    const slot = document.querySelector<HTMLElement>("[data-reserved]");
+    if (slot === null) throw new Error("写了宽高的配图应该先占位");
+    clock = HOLD_FAILED_AFTER_MS;
+    await act(async () => fail(new Error("连不上")));
+    for (let i = 0; i < 5; i++) await settle();
+    expect(document.querySelector("[data-reserved]")).toBe(slot);
+    expect(slot.hasAttribute("data-failed")).toBe(true);
+    expect(slot.hasAttribute("data-ready")).toBe(false);
+    expect([slot.style.width, slot.style.aspectRatio]).toEqual(["640px", "640 / 160"]);
+    expect(document.querySelector("a")?.textContent).toBe("");
+
+    await crossViewport(false);
+    expect(document.querySelector("[data-reserved]")).toBeNull();
+    expect(document.querySelector("a")?.textContent).toBe("横幅");
   });
 
   it("空节点树：只有一个空容器", () => {

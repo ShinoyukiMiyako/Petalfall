@@ -135,7 +135,8 @@ describe("Thumb", () => {
     enterViewport();
     expect(thumb().dataset.view).toBe("loading");
     await settle();
-    expect(resolve).toHaveBeenCalledWith("https://cdn.modrinth.com/data/x/icon.png");
+    // 平台图标只按缩略图登记，后端只认几个图片域名
+    expect(resolve).toHaveBeenCalledWith("https://cdn.modrinth.com/data/x/icon.png", "thumb");
     expect(fetchMock).toHaveBeenCalledWith("http://petalfall-tex.localhost/thumb/40", { mode: "cors" });
     expect(thumb().dataset.view).toBe("image");
     expect(thumb().getAttribute("role")).toBe("img");
