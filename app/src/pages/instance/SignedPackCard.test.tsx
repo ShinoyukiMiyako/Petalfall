@@ -4,6 +4,8 @@ import { resolve } from "node:path";
 import { MotionGlobalConfig } from "framer-motion";
 import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SIGNED_SYNC_NOTICE_COPY } from "../../copy/pack-gate";
+import type { PlanSummaryDto } from "../../ipc/modpack-sync";
 import { makeMockSignedStatus, setMockSignedStatus } from "../../ipc/mock/handlers/pack-signed-card";
 import { setMockGateVerdict } from "../../ipc/mock/handlers/pack-gate";
 import { resetMocks } from "../../ipc/mock";
@@ -11,6 +13,7 @@ import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncherActions, useLauncherSelector } from "../../state/launcher";
+import { answerPackGate, getPackGatePrompt, resetPackGate } from "../../state/pack-gate";
 import type { SignedState, SignedStatusDto } from "../../state/queries/pack-signed-card";
 import { resources } from "../../state/resource";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
@@ -38,7 +41,16 @@ function Harness({ onResubscribe, onOpenHistory }: { onResubscribe(): void; onOp
 function WithOps({ inst, onResubscribe, onOpenHistory }: { inst: InstanceSummary; onResubscribe(): void; onOpenHistory?(): void }) {
   const ops = useInstanceOps(inst);
   refreshInstances = useLauncherActions().refreshInstances;
-  return <SignedPackCard inst={inst} queryId={inst.id} ops={ops} onResubscribe={onResubscribe} onOpenHistory={onOpenHistory} />;
+  return (
+    <SignedPackCard
+      inst={inst}
+      queryId={inst.id}
+      ops={ops}
+      onResubscribe={onResubscribe}
+      onOpenHistory={onOpenHistory}
+      updateLock={ops.modpackUpdateReason}
+    />
+  );
 }
 
 function Providers({ children }: { children: ReactNode }) {
@@ -79,6 +91,30 @@ function text(): string {
   return view?.container.textContent ?? "";
 }
 
+async function click(selector: string): Promise<void> {
+  const btn = view?.container.querySelector<HTMLButtonElement>(selector);
+  if (btn === null || btn === undefined) throw new Error(`找不到 ${selector}`);
+  act(() => btn.click());
+  await flush();
+}
+
+const EMPTY_SUMMARY: PlanSummaryDto = {
+  counts: { add: 0, update: 0, remove: 0, unlink: 0, adopt: 0, keep: 0, unchanged: 0 },
+  added: [],
+  updated: [],
+  removed: [],
+  older: [],
+  bundled_changed: [],
+  scripts_changed: 0,
+  player_replaced: [],
+  soft_kept: [],
+  not_placed: [],
+  disabled_kept: 0,
+  disabled_maybe_reenabled: [],
+  extra_mods: 0,
+  recently_delisted: false,
+};
+
 function dialog(): HTMLElement {
   const el = document.querySelector<HTMLElement>('[data-sk-modal-layer]:not([data-exiting]) [role="dialog"]');
   if (el === null) throw new Error("没有打开的确认框");
@@ -100,6 +136,7 @@ beforeEach(() => {
 
 afterEach(() => {
   MotionGlobalConfig.skipAnimations = false;
+  resetPackGate();
   view?.unmount();
   view = undefined;
   resources.clear();
@@ -224,6 +261,7 @@ describe("SignedPackCard：交互操作", () => {
             signer: { key: "RWQnew", key_id: "0011223344556677", fingerprint: "aaaa bbbb cccc dddd" },
           },
         ],
+        update_notes: null,
       },
     });
     await mountCard(makeMockSignedStatus());
@@ -250,7 +288,7 @@ describe("SignedPackCard：交互操作", () => {
     expect(text()).toMatch(/检查于 \d+ 秒前/);
     expect(note()).toBeNull();
 
-    const signed = { confirm: [], block: null, notices: [] };
+    const signed = { confirm: [], block: null, notices: [], update_notes: null };
     setMockGateVerdict(ID, { kind: "proceed", notice: { kind: "not_verified", version_label: "1.4.2" }, signed });
     await check();
     expect(note()?.textContent).toBe(SIGNED_PACK_COPY.checkNote.not_verified);
@@ -278,12 +316,6 @@ describe("SignedPackCard：交互操作", () => {
 
   it("检查后列出的可选组变更，在实例开始更新后收起", async () => {
     await mountCard(makeMockSignedStatus({ mode: "ask", selected_groups: ["shaders"] }));
-    const click = async (selector: string) => {
-      const btn = view?.container.querySelector<HTMLButtonElement>(selector);
-      if (btn === null || btn === undefined) throw new Error(`找不到 ${selector}`);
-      act(() => btn.click());
-      await flush();
-    };
     await click('[data-signed-group="voice"] [role="checkbox"]');
     await click('[data-signed-action="check"]');
     expect(view?.container.querySelector("[data-signed-confirm]")?.textContent).toContain("将添加可选组：语音聊天");
@@ -298,43 +330,97 @@ describe("SignedPackCard：交互操作", () => {
     expect(view?.container.querySelector("[data-signed-confirm]")).toBeNull();
   });
 
-  it("「检查更新」拿到下载设置未开启的拦截项：内联展示与启动前拦截相同的原文，不另加按钮", async () => {
-    setMockGateVerdict(ID, {
-      kind: "confirm",
-      version_id: "signed-1-13",
-      version_label: "1.5.0",
-      plan_digest: "",
-      reasons: [],
-      summary: {
-        counts: { add: 0, update: 0, remove: 0, unlink: 0, adopt: 0, keep: 0, unchanged: 0 },
-        added: [],
-        updated: [],
-        removed: [],
-        older: [],
-        bundled_changed: [],
-        scripts_changed: 0,
-        player_replaced: [],
-        soft_kept: [],
-        not_placed: [],
-        disabled_kept: 0,
-        disabled_maybe_reenabled: [],
-        extra_mods: 0,
-        recently_delisted: false,
-      },
-      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 5 }, notices: [] },
+  it("「检查更新」拿到下载设置未开启的拦截项：内联展示与启动前拦截相同的原文，就地「开启并更新」先写设置再重新检查", async () => {
+    let restrictedOn = false;
+    ipc.overrides.set("update_config", (args) => {
+      if (args.downloadRestrictedCurseforgeFiles === true) restrictedOn = true;
+      return null;
     });
-    await mountCard(makeMockSignedStatus());
-    const buttonsBefore = view?.container.querySelectorAll("button").length;
-    const checkBtn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="check"]');
-    if (checkBtn === null || checkBtn === undefined) throw new Error("找不到检查更新按钮");
-    act(() => checkBtn.click());
-    await flush();
+    ipc.overrides.set("pack_gate_check", () =>
+      restrictedOn
+        ? { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } }
+        : {
+            kind: "confirm",
+            version_id: "signed-1-13",
+            version_label: "1.5.0",
+            plan_digest: "",
+            reasons: [],
+            summary: EMPTY_SUMMARY,
+            signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 5 }, notices: [], update_notes: null },
+          },
+    );
+    await mountCard(makeMockSignedStatus({ state: "update_available", seen_serial: 13, seen_version: "1.5.0" }));
+    await click('[data-signed-action="check"]');
     const block = view?.container.querySelector('[data-signed-block="restricted_files_disabled"]');
-    expect(block?.textContent).toBe(
+    const enable = block?.querySelector<HTMLButtonElement>('[data-signed-action="enable-restricted"]');
+    expect(enable?.textContent).toBe(SIGNED_SYNC_NOTICE_COPY.enableRestrictedAndUpdate);
+    expect(block?.querySelector("p")?.textContent).toBe(
       "此整合包有 5 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 → 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。",
     );
-    expect(block?.querySelector("button")).toBeNull();
-    expect(view?.container.querySelectorAll("button").length).toBe(buttonsBefore);
+
+    await click('[data-signed-action="enable-restricted"]');
+    expect(ipc.calls.filter((c) => c.cmd === "pack_gate_check" || c.cmd === "update_config")).toEqual([
+      { cmd: "pack_gate_check", args: { id: ID, mode: "full" } },
+      { cmd: "update_config", args: { downloadRestrictedCurseforgeFiles: true } },
+      { cmd: "pack_gate_check", args: { id: ID, mode: "full" } },
+    ]);
+    // 重新检查的结论替换掉卡上的拦截项
+    expect(view?.container.querySelector('[data-signed-block="restricted_files_disabled"]')).toBeNull();
+  });
+
+  it("有新版本、改了可选组或迁址时给「立即更新」，并显示服主为新版本写的更新说明；已是最新时都没有", async () => {
+    await mountCard(makeMockSignedStatus({ state: "update_available", seen_serial: 13, seen_version: "1.5.0", update_notes: "新增 helper\n\n修复进服崩溃" }));
+    expect(view?.container.querySelector('[data-signed-action="update-now"]')?.textContent).toBe(SIGNED_PACK_COPY.updateNow);
+    const notes = view?.container.querySelector("[data-update-notes]");
+    expect(notes?.textContent).toContain(SIGNED_SYNC_NOTICE_COPY.notesTitle);
+    expect(notes?.querySelector("p")?.textContent).toBe("新增 helper\n\n修复进服崩溃");
+
+    for (const state of ["groups_pending", "moved"] as const) {
+      view?.unmount();
+      resources.clear();
+      await mountCard(makeMockSignedStatus({ state }));
+      expect(view?.container.querySelector('[data-signed-action="update-now"]')).not.toBeNull();
+      expect(view?.container.querySelector("[data-update-notes]")).toBeNull();
+    }
+    for (const state of ["ok", "paused", "expired", "retired"] as const) {
+      view?.unmount();
+      resources.clear();
+      await mountCard(makeMockSignedStatus({ state, paused: state === "paused" }));
+      expect(view?.container.querySelector('[data-signed-action="update-now"]')).toBeNull();
+    }
+  });
+
+  it("点「立即更新」做完整检查并排上更新任务，不启动游戏", async () => {
+    ipc.overrides.set("pack_gate_check", () => ({
+      kind: "update",
+      version_id: "signed-1-13",
+      version_label: "1.5.0",
+      plan_digest: "dig-s13",
+      signed: { confirm: [], block: null, notices: [], update_notes: null },
+    }));
+    ipc.overrides.set("update_modpack", () => new Promise(() => undefined));
+    await mountCard(makeMockSignedStatus({ state: "update_available", seen_serial: 13, seen_version: "1.5.0" }));
+    await click('[data-signed-action="update-now"]');
+    expect(callsOf(ipc, "pack_gate_check")).toEqual([{ id: ID, mode: "full" }]);
+    expect(callsOf(ipc, "update_modpack")).toEqual([expect.objectContaining({ id: ID, versionId: "signed-1-13", planDigest: "dig-s13" })]);
+    expect(callsOf(ipc, "launch_game")).toEqual([]);
+  });
+
+  it("先问模式下「检查更新」查出要确认的：提示块里「查看并更新」照这次的结论挂出「立即更新」来源的确认卡，不再联网", async () => {
+    await mountCard(makeMockSignedStatus({ mode: "ask", state: "update_available", seen_serial: 13, seen_version: "1.5.0" }));
+    await click('[data-signed-action="check"]');
+    const review = view?.container.querySelector("[data-signed-confirm]")?.querySelector<HTMLButtonElement>('[data-signed-action="review-update"]');
+    expect(review?.textContent).toBe(SIGNED_PACK_COPY.reviewAndUpdate);
+
+    await click('[data-signed-action="review-update"]');
+    expect(callsOf(ipc, "pack_gate_check")).toHaveLength(1);
+    const prompt = getPackGatePrompt();
+    expect(prompt?.purpose).toBe("update");
+    expect(prompt?.verdict.kind).toBe("confirm");
+    act(() => answerPackGate("cancel"));
+    await flush();
+    // 取消后卡上仍留着这次检查的结论
+    expect(view?.container.querySelector('[data-signed-action="review-update"]')).not.toBeNull();
   });
 
   it("普通取消订阅先经确认框，确认后调用 unsubscribe_signed(false)", async () => {

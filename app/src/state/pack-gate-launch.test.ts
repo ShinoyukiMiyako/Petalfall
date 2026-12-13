@@ -455,7 +455,7 @@ describe("更新、确认、下架、吊销与失败通知动作", () => {
       plan_digest: "",
       reasons: [],
       summary: EMPTY_SUMMARY,
-      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [] },
+      signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [], update_notes: null },
     };
 
     beforeEach(async () => {
@@ -568,6 +568,104 @@ describe("更新、确认、下架、吊销与失败通知动作", () => {
       expect(getPackGatePrompt()?.instanceId).toBe(SIGNED_ID);
       answerPackGate("cancel");
       await again;
+    });
+  });
+
+  describe("签名档整合包卡上的「立即更新」", () => {
+    const SIGNED_ID = "莲华立即服";
+    const NO_SIGNED = { confirm: [], block: null, notices: [], update_notes: null };
+    const askVerdict: PackGateVerdictDto = {
+      kind: "confirm",
+      version_id: "signed-1-13",
+      version_label: "1.5.0",
+      plan_digest: "dig-s13",
+      reasons: [{ key: "large_download", kind: "large_download", bytes: 600 * 1024 * 1024 }],
+      summary: EMPTY_SUMMARY,
+      signed: { confirm: [{ kind: "ask_mode", serial: 13, version: "1.5.0" }], block: null, notices: [], update_notes: "修复进服崩溃" },
+    };
+
+    beforeEach(async () => {
+      instances.push(instanceDto(SIGNED_ID, { isolated: true, modpack: null, signed_pack: true }));
+      await store.actions.refreshInstances();
+      await settle();
+      ipc.overrides.set("update_modpack", () => syncOutcome(SIGNED_ID, "1.5.0"));
+    });
+
+    it("自动模式：重新做完整检查，排上更新任务，更新完不启动游戏，占用全部释放", async () => {
+      ipc.overrides.set("pack_gate_check", () => ({ kind: "update", version_id: "signed-1-13", version_label: "1.5.0", plan_digest: "dig-s13", signed: NO_SIGNED }));
+
+      expect(await store.actions.updateSignedPackNow(SIGNED_ID)).toBeNull();
+      await settle();
+
+      expect(callsOf(ipc, "pack_gate_check")).toEqual([{ id: SIGNED_ID, mode: "full" }]);
+      expect(callsOf(ipc, "update_modpack")).toEqual([expect.objectContaining({ id: SIGNED_ID, versionId: "signed-1-13", planDigest: "dig-s13", confirmed: [] })]);
+      expect(getPackGatePrompt()).toBeNull();
+      expect(callsOf(ipc, "launch_game")).toEqual([]);
+      expect(store.getState().packChecks[SIGNED_ID]).toBeUndefined();
+    });
+
+    it("要确认的：照卡上已有的结论挂出「立即更新」来源的确认卡，不再联网；点更新后带上确认过的理由排任务，不启动", async () => {
+      const pending = store.actions.updateSignedPackNow(SIGNED_ID, askVerdict);
+      await settle();
+      expect(callsOf(ipc, "pack_gate_check")).toEqual([]);
+      expect(getPackGatePrompt()).toEqual({ instanceId: SIGNED_ID, verdict: askVerdict, purpose: "update" });
+
+      answerPackGate("update_and_launch");
+      expect(await pending).toBeNull();
+      await settle();
+      expect(callsOf(ipc, "update_modpack")).toEqual([expect.objectContaining({ id: SIGNED_ID, versionId: "signed-1-13", planDigest: "dig-s13", confirmed: ["large_download"] })]);
+      expect(callsOf(ipc, "launch_game")).toEqual([]);
+    });
+
+    it("在确认卡上取消：不排任务，结论交回卡上显示", async () => {
+      const pending = store.actions.updateSignedPackNow(SIGNED_ID, askVerdict);
+      await settle();
+      answerPackGate("cancel");
+      expect(await pending).toEqual(askVerdict);
+      expect(callsOf(ipc, "update_modpack")).toEqual([]);
+    });
+
+    it("缺下载设置：确认卡上开启并更新，先写设置再重跑检查，新结论为 update 时排任务，不启动", async () => {
+      let restrictedOn = false;
+      ipc.overrides.set("update_config", (args) => {
+        if (args.downloadRestrictedCurseforgeFiles === true) restrictedOn = true;
+        return null;
+      });
+      ipc.overrides.set("get_config", () => configDto({ download_restricted_curseforge_files: restrictedOn }));
+      ipc.overrides.set("pack_gate_check", () =>
+        restrictedOn
+          ? { kind: "update", version_id: "signed-1-13", version_label: "1.5.0", plan_digest: "dig-s13", signed: NO_SIGNED }
+          : { ...askVerdict, plan_digest: "", reasons: [], signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 2 }, notices: [], update_notes: null } },
+      );
+
+      const pending = store.actions.updateSignedPackNow(SIGNED_ID);
+      await settle();
+      expect(getPackGatePrompt()?.purpose).toBe("update");
+      answerPackGate("enable_restricted");
+      expect(await pending).toBeNull();
+      await settle();
+
+      expect(ipc.calls.filter((c) => c.cmd === "pack_gate_check" || c.cmd === "update_config")).toEqual([
+        { cmd: "pack_gate_check", args: { id: SIGNED_ID, mode: "full" } },
+        { cmd: "update_config", args: { downloadRestrictedCurseforgeFiles: true } },
+        { cmd: "pack_gate_check", args: { id: SIGNED_ID, mode: "full" } },
+      ]);
+      expect(callsOf(ipc, "update_modpack")).toHaveLength(1);
+      expect(callsOf(ipc, "launch_game")).toEqual([]);
+      expect(store.getState().packChecks[SIGNED_ID]).toBeUndefined();
+    });
+
+    it("没有可应用的新版本（签名无效、放行）：不挂卡，把结论交回卡上", async () => {
+      const invalid: PackGateVerdictDto = { ...askVerdict, reasons: [], signed: { confirm: [], block: { kind: "signature_invalid" }, notices: [], update_notes: null } };
+      ipc.overrides.set("pack_gate_check", () => invalid);
+      expect(await store.actions.updateSignedPackNow(SIGNED_ID)).toEqual(invalid);
+      expect(getPackGatePrompt()).toBeNull();
+
+      const proceed: PackGateVerdictDto = { kind: "proceed", notice: null, signed: NO_SIGNED };
+      ipc.overrides.set("pack_gate_check", () => proceed);
+      expect(await store.actions.updateSignedPackNow(SIGNED_ID)).toEqual(proceed);
+      expect(callsOf(ipc, "update_modpack")).toEqual([]);
+      expect(callsOf(ipc, "launch_game")).toEqual([]);
     });
   });
 

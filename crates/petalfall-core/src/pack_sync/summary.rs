@@ -192,7 +192,7 @@ pub fn summarize(plan: &Plan, disk: &DiskSnapshot, recently_delisted: bool) -> P
     summary
 }
 
-/// `unlinked` 只在续做时才有，`backup_ids` 由写应用日志时分配，这里都留空。
+/// `unlinked` 只在续做时才有，`backup_ids` 与 `update_notes` 由写应用日志时填上，这里都留空。
 pub fn history_entry(
     id: &str,
     at: u64,
@@ -222,6 +222,7 @@ pub fn history_entry(
         unlinked: Vec::new(),
         disabled_maybe_reenabled: summary.disabled_maybe_reenabled.clone(),
         backup_ids: Vec::new(),
+        update_notes: None,
         extra: Default::default(),
     }
 }

@@ -571,6 +571,9 @@ pub struct HistoryEntry {
     pub disabled_maybe_reenabled: Vec<String>,
     #[serde(default)]
     pub backup_ids: Vec<String>,
+    /// 服主为 `to` 这一版写的更新说明（已过滤）；只有自托管签名整合包的更新才有。
+    #[serde(default)]
+    pub update_notes: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -880,6 +883,7 @@ mod tests {
             unlinked: Vec::new(),
             disabled_maybe_reenabled: Vec::new(),
             backup_ids: Vec::new(),
+            update_notes: None,
             extra: Extra::new(),
         }
     }

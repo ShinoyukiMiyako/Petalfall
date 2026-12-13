@@ -28,6 +28,7 @@ use super::classify::{
     is_restricted_curseforge, manifest_allows_http, usable_download_urls,
 };
 use super::identity::{self, IdentityVerdict};
+use super::subscribe::sanitize_multiline;
 use super::{
     SignedBinding, SignedMode, SignedSyncError, lock_signed_instance, read_binding,
     read_seen_with_fallback, update_binding_in_place, write_binding, write_seen,
@@ -156,6 +157,27 @@ pub(crate) fn signed_version_label(manifest: &SyncManifest) -> String {
         .clone()
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| format!("#{}", manifest.release.stamp.serial))
+}
+
+/// 清单是不是比已应用的更新；还没同步过时见到的都算新版本。
+pub(crate) fn is_newer_release(binding: &SignedBinding, manifest: &SyncManifest) -> bool {
+    binding
+        .applied
+        .as_ref()
+        .is_none_or(|applied| manifest.release.stamp > *applied)
+}
+
+/// 待应用的新版本的更新说明（已过滤）；服主没写时为 `None`。
+///
+/// 改选可选组与补回缺失的文件会照已应用的那一版重新对齐，那时没有新版本，说明不再给一遍。
+pub(crate) fn update_notes(binding: &SignedBinding, manifest: &SyncManifest) -> Option<String> {
+    manifest
+        .release
+        .notes
+        .as_deref()
+        .filter(|_| is_newer_release(binding, manifest))
+        .map(sanitize_multiline)
+        .filter(|notes| !notes.is_empty())
 }
 
 /// 判断主机名或 IP 字面量是否属于局域网地址。
@@ -566,6 +588,7 @@ impl Petalfall {
                 java_major: manifest.recommended.java_major,
                 new_known_groups,
                 new_selected_groups: selected_groups,
+                update_notes: update_notes(binding, manifest),
             }),
             version: VersionRef {
                 version_id,
@@ -778,6 +801,7 @@ impl Petalfall {
                         confirm: Vec::new(),
                         block: None,
                         notices: vec![SignedNotice::Retired],
+                        update_notes: None,
                     }));
                 }
                 if let Some(valid_until) = cached_seen.manifest.release.valid_until
@@ -789,6 +813,7 @@ impl Petalfall {
                         notices: vec![SignedNotice::Expired {
                             valid_until: valid_until.to_rfc3339(),
                         }],
+                        update_notes: None,
                     }));
                 }
                 let already_applied =
@@ -839,6 +864,7 @@ impl Petalfall {
                         notices: vec![SignedNotice::Expired {
                             valid_until: valid_until.to_rfc3339(),
                         }],
+                        update_notes: None,
                     }));
                 }
 
@@ -905,6 +931,7 @@ impl Petalfall {
                 confirm: Vec::new(),
                 block: None,
                 notices,
+                update_notes: None,
             }));
         }
 
@@ -948,6 +975,7 @@ impl Petalfall {
 
         let version_id = signed_version_id(&target_signed.manifest.release.stamp);
         let version_label = signed_version_label(&target_signed.manifest);
+        let notes = update_notes(&active_binding, &target_signed.manifest);
 
         // 要在算计划之前拦：计划里的期望状态会因同一原因报错，走到下面就只剩一条笼统的「未能核对」。
         // 只给了 http 地址的文件确认了主机也下载不了，所以先于主机确认拦下，不弹新主机确认。
@@ -975,6 +1003,7 @@ impl Petalfall {
                         confirm: Vec::new(),
                         block: Some(block),
                         notices,
+                        update_notes: notes,
                     }),
                 },
                 fresh_latest: None,
@@ -1008,6 +1037,7 @@ impl Petalfall {
                             confirm: Vec::new(),
                             block: None,
                             notices,
+                            update_notes: None,
                         }),
                     },
                     fresh_latest: None,
@@ -1029,6 +1059,7 @@ impl Petalfall {
                             confirm: Vec::new(),
                             block: None,
                             notices,
+                            update_notes: None,
                         }),
                     },
                     fresh_latest: None,
@@ -1051,6 +1082,7 @@ impl Petalfall {
                         confirm: Vec::new(),
                         block: None,
                         notices,
+                        update_notes: None,
                     }),
                 },
                 fresh_latest: None,
@@ -1090,6 +1122,7 @@ impl Petalfall {
             confirm: signed_confirm,
             block: None,
             notices,
+            update_notes: notes,
         };
         if planned.reasons.is_empty() && check.confirm.is_empty() {
             clear_signed_host_confirmation(dir);
@@ -1185,6 +1218,7 @@ fn signed_revoked_blocked() -> GateResult {
                 confirm: Vec::new(),
                 block: Some(SignedBlock::SignerRevoked),
                 notices: Vec::new(),
+                update_notes: None,
             }),
         },
         fresh_latest: None,
@@ -1208,6 +1242,7 @@ fn signed_block_confirm(
                 confirm: Vec::new(),
                 block: Some(block),
                 notices: Vec::new(),
+                update_notes: None,
             }),
         },
         fresh_latest: None,
@@ -1256,6 +1291,7 @@ fn offline_verdict(binding: &SignedBinding, seen: Option<&SignedManifest>) -> Ga
                     confirm: Vec::new(),
                     block: None,
                     notices: vec![SignedNotice::Unreachable { serial, ask: true }],
+                    update_notes: None,
                 }),
             },
             fresh_latest: None,
@@ -1265,6 +1301,7 @@ fn offline_verdict(binding: &SignedBinding, seen: Option<&SignedManifest>) -> Ga
             confirm: Vec::new(),
             block: None,
             notices: vec![SignedNotice::Unreachable { serial, ask: false }],
+            update_notes: None,
         }),
     }
 }
@@ -2149,6 +2186,7 @@ mod tests {
                             restricted_files: 0,
                         }],
                     }],
+                    update_notes: None,
                 }),
             }
         );

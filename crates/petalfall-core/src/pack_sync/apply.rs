@@ -276,6 +276,11 @@ pub async fn build_journal(
 
     let mut history = inputs.history;
     history.backup_ids = backup_ids.clone();
+    history.update_notes = inputs
+        .desired
+        .signed
+        .as_ref()
+        .and_then(|signed| signed.update_notes.clone());
     let journal = ApplyJournal {
         format: SYNC_JOURNAL_FORMAT,
         update_id: inputs.update_id.to_owned(),
@@ -703,6 +708,7 @@ mod tests {
             unlinked: Vec::new(),
             disabled_maybe_reenabled: Vec::new(),
             backup_ids: Vec::new(),
+            update_notes: None,
             extra: Default::default(),
         }
     }

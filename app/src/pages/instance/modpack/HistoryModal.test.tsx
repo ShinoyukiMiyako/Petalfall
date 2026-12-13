@@ -2,6 +2,7 @@
 // 整合包更新记录弹窗：关着不读记录；空态；点开一行看这次改了什么；版本号与 Mod 名经第三方文字过滤；底栏的「回到上一版」。
 import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { SIGNED_SYNC_NOTICE_COPY } from "../../../copy/pack-gate";
 import { THIRD_PARTY_COPY } from "../../../copy/third-party";
 import { instanceFromDto } from "../../../domain/adapt";
 import type { ModpackHistoryEntryDto, ModpackSyncStatusDto } from "../../../ipc/modpack-sync";
@@ -164,6 +165,20 @@ describe("更新记录弹窗", () => {
     await flush();
     expect([...row.querySelectorAll<HTMLElement>("[data-section]")].map((s) => s.dataset.section)).toEqual(["unlinked"]);
     expect(textOf(row)).toContain(MODPACK_CHANGES_COPY.unlinkedNote);
+  });
+
+  it("留着服主更新说明的记录：只有两端版本也能展开，说明排在详情最前面、换行保留", async () => {
+    const bare = { loader_to: { kind: "fabric" as const, version: "0.16.9" }, added: [], updated: [], removed: [], bundled_changed: [], soft_kept: [] };
+    await mount({ history: [modpackHistoryEntryDto({ ...bare, update_notes: "新增 helper\n\n修复进服崩溃" })] });
+    const [row] = entries();
+    const toggle = toggleOf(row);
+    if (toggle === null) throw new Error("留着更新说明的记录不能展开");
+    act(() => toggle.click());
+    await flush();
+    const notes = row.querySelector("[data-update-notes]");
+    expect(notes?.textContent).toContain(SIGNED_SYNC_NOTICE_COPY.notesTitle);
+    expect(notes?.querySelector("p")?.textContent).toBe("新增 helper\n\n修复进服崩溃");
+    expect(notes?.parentElement?.firstElementChild).toBe(notes);
   });
 
   it("版本号与 Mod 名经第三方文字过滤：登录地址整段隐藏，冒充字样隐去", async () => {

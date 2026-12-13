@@ -10,6 +10,10 @@ export const SIGNED_PACK_COPY = {
   subtitle: "自托管签名清单",
   infoLabel: "自托管签名整合包",
   checkUpdates: "检查更新",
+  /** 与启动前同样检查、确认并排下更新任务，更新完不启动游戏。 */
+  updateNow: "立即更新",
+  /** 「检查更新」的结论要确认时，打开与启动前相同的确认卡。 */
+  reviewAndUpdate: "查看并更新",
   history: "更新记录",
   retry: "重试",
   kvVersion: "当前版本",
@@ -52,7 +56,7 @@ export const SIGNED_PACK_COPY = {
     retiredTitle: "此整合包已停服",
     retiredBody: "服主已宣布此整合包停止维护，已停止同步更新。现有文件已保留。",
     movedTitle: "整合包已迁址",
-    movedBody: "服主已发布新的清单地址，下次启动更新时将确认新主机地址。",
+    movedBody: "服主已发布新的清单地址，更新时将确认新主机地址。",
     signerRevokedTitle: "签名密钥已被吊销",
     signerRevokedBody: "此整合包的签名密钥已被维护者吊销，已停止同步并阻止启动。只可取消订阅并停用整合包管理的 Mod。",
   },
@@ -74,6 +78,7 @@ export const SIGNED_PACK_COPY = {
   rollbackConfirm: "回滚",
   actionError: {
     check: "无法检查签名整合包更新",
+    update: "无法更新签名整合包",
     mode: "更新模式未保存",
     resume: "无法恢复更新",
     groups: "可选组设置未保存",

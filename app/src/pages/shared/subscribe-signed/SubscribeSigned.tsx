@@ -1,10 +1,12 @@
 // 自托管签名整合包首次订阅确认页：宿主绘制、不可跳过、不提供不再询问选项。
-// 展示服主提供的名称与说明、签名者指纹、非平台主机（含不加密与局域网标记）、游戏环境与推荐值、
+// 展示服主提供的名称与说明、这一版的更新说明（保留换行，长文可展开）、签名者指纹、非平台主机（含不加密与局域网标记）、游戏环境与推荐值、
 // 按来源分开的文件统计与全部服主自供 jar、可选组、固定服务器、更新方式以及固定风险提示。
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { formatBytes, formatIsoDate } from "../../../domain/format";
 import { thirdPartyPlain } from "../../../domain/third-party-text";
+import { UpdateNotes } from "../../../launch/UpdateNotes";
+import { useReflow } from "../../../lib/reflow";
 import { useShell } from "../../../shell/shell";
 import { describeError } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
@@ -48,9 +50,11 @@ export interface SignedPreviewBodyProps {
 export function SignedPreviewBody({ preview, showSigner = true }: SignedPreviewBodyProps) {
   const summary = useMemo(() => buildSummaryModel(preview), [preview]);
   const validUntil = preview.release.valid_until;
+  // 更新说明展开收起时，下面的各节滑开、滑回
+  const reflow = useReflow<HTMLDivElement>();
 
   return (
-    <div className={styles.body}>
+    <div ref={reflow} className={styles.body}>
       {preview.release.expired && (
         <Callout tone="warn" fullText>
           {SUBSCRIBE_SIGNED_COPY.expiredWarning(validUntil === null ? null : formatIsoDate(validUntil))}
@@ -76,11 +80,6 @@ export function SignedPreviewBody({ preview, showSigner = true }: SignedPreviewB
             <ThirdPartyText text={preview.pack.summary} field="description" />
           </p>
         )}
-        {preview.release.notes !== null && preview.release.notes.trim() !== "" && (
-          <p className={styles.packText}>
-            <ThirdPartyText text={preview.release.notes} field="description" />
-          </p>
-        )}
         {preview.pack.homepage !== null && preview.pack.homepage.trim() !== "" && (
           <div className={styles.packText}>
             <span>{SUBSCRIBE_SIGNED_COPY.homepagePrefix}</span>
@@ -88,6 +87,8 @@ export function SignedPreviewBody({ preview, showSigner = true }: SignedPreviewB
           </div>
         )}
       </section>
+
+      {preview.release.notes !== null && preview.release.notes.trim() !== "" && <UpdateNotes text={preview.release.notes} />}
 
       {showSigner && (
         <section className={styles.section}>
@@ -230,6 +231,7 @@ export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
   const restrictedDownloads = useLauncherSelector((s) => s.settings !== null && s.settings.downloadRestrictedCurseforgeFiles);
   const actions = useLauncherActions();
   const shell = useShell();
+  const bodyReflow = useReflow<HTMLDivElement>();
   const nameFieldId = useId();
 
   const [loading, setLoading] = useState(false);
@@ -383,7 +385,7 @@ export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
           <span className={styles.errorBody}>{previewError}</span>
         </Callout>
       ) : preview !== null ? (
-        <div className={styles.body}>
+        <div ref={bodyReflow} className={styles.body}>
           <SignedPreviewBody preview={preview} />
 
           <section className={styles.section}>

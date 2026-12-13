@@ -134,7 +134,7 @@ describe("假后端默认行为与测试钩子", () => {
     // 已是最新版时没有内容要同步，设置关着也放行
     await updateConfig({ downloadRestrictedCurseforgeFiles: false });
     setMockSignedStatus(id, makeMockSignedStatus({ ...pending, seen_serial: 12, state: "ok" }));
-    expect(await packGateCheck(id, "full")).toEqual({ kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [] } });
+    expect(await packGateCheck(id, "full")).toEqual({ kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } });
 
     // 清单地址不含 restricted 的签名档有新版本时也不拦
     setMockSignedStatus("普通签名服", makeMockSignedStatus({ seen_serial: 13, state: "update_available" }));

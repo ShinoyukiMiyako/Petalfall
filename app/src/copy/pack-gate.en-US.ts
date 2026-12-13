@@ -82,6 +82,7 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   askModeWithVersion: (version: string, serial: number) => `New version ${version} (release ${serial}) is available, and updates are set to “Ask first”`,
   askModeSerialOnly: (serial: number) => `A new version (release ${serial}) is available, and updates are set to “Ask first”`,
   groupsChangedSubtitle: "Changes to the selected optional groups need confirmation before launch",
+  groupsChangedUpdateSubtitle: "Changes to the selected optional groups need confirmation before updating",
   groupsAdded: (names: readonly string[]) => `${names.length === 1 ? "Optional group" : "Optional groups"} to add: ${names.join(", ")}`,
   groupsRemoved: (names: readonly string[]) => `${names.length === 1 ? "Optional group" : "Optional groups"} to remove: ${names.join(", ")}`,
   notice: {
@@ -106,4 +107,7 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   launchPrevious: "Play with last synced files",
   enableRestrictedAndUpdate: "Turn on and update",
   unsubscribeAndDisable: "Unsubscribe and disable modpack mods",
+  notesTitle: "Release notes from the server owner",
+  notesExpand: "Show more",
+  notesCollapse: "Show less",
 } satisfies Copy<typeof zh.SIGNED_SYNC_NOTICE_COPY>;

@@ -369,6 +369,7 @@ pub struct SignedStatusDto {
     pub selected_groups: Vec<String>,
     pub state: SignedStateDto,
     pub checked_at: Option<u64>,
+    pub update_notes: Option<String>,
 }
 
 impl From<SignedStatus> for SignedStatusDto {
@@ -386,6 +387,7 @@ impl From<SignedStatus> for SignedStatusDto {
             selected_groups: status.selected_groups,
             state: status.state.into(),
             checked_at: status.checked_at,
+            update_notes: status.update_notes,
         }
     }
 }

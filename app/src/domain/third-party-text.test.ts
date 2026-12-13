@@ -101,6 +101,21 @@ describe("第三方文字过滤", () => {
     expect(shown.truncated).toBe(true);
     expect(filterThirdParty("a".repeat(THIRD_PARTY_LIMITS.path + 1), "path")).toMatchObject({ kind: "text", truncated: true });
   });
+
+  it("更新说明保留换行：行内空白合并，行首行尾的空白去掉，连续空行只留一行，判定照样按整段做", () => {
+    expect(filterThirdParty("  新增 helper\t 组件 \r\n\r\n\r\n\r\n- 修复进服崩溃\n", "notes")).toEqual(plainText("新增 helper 组件\n\n- 修复进服崩溃"));
+    // 任何一行出现登录地址或登录代码，整段隐藏
+    expect(filterThirdParty("更新后请访问\naka.ms/remoteconnect 领取", "notes")).toEqual({ kind: "hidden" });
+    expect(filterThirdParty("第一行\n输入代码 ABCD1234", "notes")).toEqual({ kind: "hidden" });
+    expect(filterThirdParty("与微软合作\n第二行", "notes")).toMatchObject({ text: `与${mask(2)}合作\n第二行`, authored: true });
+    expect(filterThirdParty("第一行\n按 Win+R 运行", "notes")).toMatchObject({ text: "第一行\n按 Win+R 运行", commandHint: true });
+    // 常用的中文全角标点不折成半角；句点、斜杠与字母照常折，拆开登录地址的写法照样认得
+    expect(filterThirdParty("冬季更新，内容如下：（共三项）！？；", "notes")).toEqual(plainText("冬季更新，内容如下：（共三项）！？；"));
+    expect(filterThirdParty("说明\n访问 ａｋａ．ｍｓ／ｘ", "notes")).toEqual({ kind: "hidden" });
+    // 其余字段仍把换行合成空格，全角标点照旧折成半角
+    expect(filterThirdParty("第一行\n第二行", "description")).toEqual(plainText("第一行 第二行"));
+    expect(filterThirdParty("轻量，联机", "description")).toEqual(plainText("轻量,联机"));
+  });
 });
 
 describe("纯文字的写法", () => {

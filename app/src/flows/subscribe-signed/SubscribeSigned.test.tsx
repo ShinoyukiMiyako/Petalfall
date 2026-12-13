@@ -3,6 +3,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { INSTANCE_NAME_ERROR } from "../../copy/flows";
+import { SIGNED_SYNC_NOTICE_COPY } from "../../copy/pack-gate";
 import { THIRD_PARTY_COPY } from "../../copy/third-party";
 import { IpcError } from "../../ipc/errors";
 import { APP_NAME } from "../../lib/app-info";
@@ -296,6 +297,17 @@ describe("SubscribeSigned 首次订阅确认页", () => {
     expect(text).toContain(SUBSCRIBE_SIGNED_COPY.trustWarning);
     expect(text).not.toContain("以后不再询问");
     expect(text).not.toContain("不再提示");
+  });
+
+  it("这一版的更新说明全文可见：超过一行的长度不截断，换行保留", async () => {
+    const longLine = "调整了刷怪笼的掉落与经验，平衡了下界要塞的战利品，修复了多人联机时偶发的区块加载停顿，并补全了任务书的说明文字。";
+    const notes = `${longLine}\n\n- 新增冬季装饰`;
+    ipc.overrides.set("preview_signed_subscription", () => makePreview({ release: { ...makePreview().release, notes } }));
+    await mountSubscribe();
+
+    const shown = dialog().querySelector("[data-update-notes]");
+    expect(shown?.textContent).toContain(SIGNED_SYNC_NOTICE_COPY.notesTitle);
+    expect(shown?.querySelector("p")?.textContent).toBe(notes);
   });
 
   it("后端已遮的冒充字样在确认页显示为全角「＊」，名称与说明各自跟上原因标签", async () => {
@@ -635,6 +647,7 @@ describe("ResubscribeSigned 使用新链接重新订阅", () => {
       selected_groups: ["cosmetics"],
       state: "ok",
       checked_at: 1_700_000_000_000,
+      update_notes: null,
     };
     ipc.overrides.set("preview_signed_resubscribe", () => resubPreview);
     ipc.overrides.set("resubscribe_signed", () => nextStatus);

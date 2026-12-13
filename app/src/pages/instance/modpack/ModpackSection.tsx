@@ -109,6 +109,7 @@ function SignedSection({ inst, queryId, ops, openHistory, onHistoryOpened }: Mod
         ops={ops}
         onResubscribe={() => setResubscribeOpen(true)}
         onOpenHistory={() => setHistoryOpen(true)}
+        updateLock={rollbackLock}
       />
       <ResubscribeSigned
         instanceId={inst.id}

@@ -113,6 +113,8 @@ export interface SignedStatusDto {
   state: SignedState;
   /** 最近一次检查时整合包服务器有回应的时刻（Unix 毫秒），随订阅记录落盘；订阅后还没检查过为 null。 */
   checked_at: number | null;
+  /** 有新版本可以应用时，服主为这一版写的更新说明（后端已过滤，保留换行）；没有新版本或服主没写时为 null。 */
+  update_notes: string | null;
 }
 
 /** 启动前检查结果中附带的签名档信息（字段名 signed，非签名档实例为 null）。 */
@@ -143,6 +145,8 @@ export interface SignedCheckDto {
   confirm: SignedConfirmReason[];
   block: SignedBlock | null;
   notices: SignedNotice[];
+  /** 有新版本待应用时，服主为这一版写的更新说明（后端已过滤，保留换行）；只是重新对齐已应用的版本时为 null。 */
+  update_notes: string | null;
 }
 
 export interface PublisherDto {

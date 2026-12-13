@@ -37,7 +37,7 @@ use super::classify::{
     is_restricted_curseforge, manifest_allows_http,
 };
 use super::link::{SubscriptionLink, parse_subscription_link};
-use super::source::pending_group_changes;
+use super::source::{is_newer_release, pending_group_changes, update_notes};
 use super::{
     BINDING_SCHEMA, SignedBinding, SignedMode, SignedSyncError, binding_path, read_binding,
     read_seen_with_fallback, remove_signed_state, write_binding, write_seen,
@@ -240,6 +240,8 @@ pub struct SignedStatus {
     pub state: SignedState,
     /// 最近一次检查时整合包服务器有回应的时刻（Unix 毫秒）；订阅后还没检查过为 `None`。
     pub checked_at: Option<u64>,
+    /// 有新版本可以应用时，服主为这一版写的更新说明（已过滤）。
+    pub update_notes: Option<String>,
 }
 
 /// 发起首次订阅的请求参数。
@@ -1066,7 +1068,13 @@ fn build_status(
         SignedState::SignerRevoked
     } else if seen.is_some_and(|s| s.manifest.retired) {
         SignedState::Retired
-    } else if seen.is_some_and(|s| s.manifest.moved_to.is_some()) {
+    } else if seen.is_some_and(|s| {
+        // 迁址落地后 manifest_url 已换成新地址，旧 seen.json 要等新址发版才换掉，它的 moved_to 指的就是当前地址
+        s.manifest
+            .moved_to
+            .as_ref()
+            .is_some_and(|to| to.as_str() != binding.manifest_url)
+    }) {
         SignedState::Moved
     } else if seen.is_some_and(|s| {
         s.manifest
@@ -1077,12 +1085,7 @@ fn build_status(
         SignedState::Expired
     } else if binding.paused {
         SignedState::Paused
-    } else if seen.is_some_and(|s| {
-        binding
-            .applied
-            .as_ref()
-            .is_none_or(|applied| s.manifest.release.stamp > *applied)
-    }) {
+    } else if seen.is_some_and(|s| is_newer_release(binding, &s.manifest)) {
         SignedState::UpdateAvailable
     } else if let (Some(signed), Some(ledger)) = (seen, ledger)
         && binding.applied.as_ref() == Some(&signed.manifest.release.stamp)
@@ -1092,6 +1095,10 @@ fn build_status(
     } else {
         SignedState::Ok
     };
+    // 停服、过期与暂停时新版本不会应用；迁址的那一版确认新主机后照常应用。
+    let update_notes = seen
+        .filter(|_| matches!(state, SignedState::UpdateAvailable | SignedState::Moved))
+        .and_then(|signed| update_notes(binding, &signed.manifest));
 
     SignedStatus {
         manifest_url: binding.manifest_url.clone(),
@@ -1106,6 +1113,7 @@ fn build_status(
         selected_groups: binding.groups.clone(),
         state,
         checked_at: binding.checked_at_ms,
+        update_notes,
     }
 }
 
@@ -1591,7 +1599,7 @@ fn sanitize_single_line(raw: &str) -> String {
 
 /// 过滤第三方多行文字：保留常规换行与制表符，清危险控制符、零宽与 BiDi，
 /// 并执行与单行一致的登录链接/设备码、系统命令与官方冒充过滤。
-fn sanitize_multiline(raw: &str) -> String {
+pub(super) fn sanitize_multiline(raw: &str) -> String {
     let cleaned = normalize_multiline_text(raw);
     if cleaned.is_empty() {
         return cleaned;
@@ -3696,7 +3704,12 @@ mod tests {
             "format": "petalfall-sync",
             "requires": ["sync@1"],
             "pack": { "id": "e2e-pack", "name": "全链路测试服" },
-            "release": { "epoch": 1, "serial": 2, "version": "1.0.2" },
+            "release": {
+                "epoch": 1,
+                "serial": 2,
+                "version": "1.0.2",
+                "notes": "新增 helper\n\n修复进服崩溃"
+            },
             "game": { "minecraft": "1.21.1" },
             "recommended": { "memory_mb": 6144, "java_major": 21 },
             "files_base": format!("{}/files/", server.uri()),
@@ -3746,15 +3759,30 @@ mod tests {
             )
             .await
             .unwrap();
+        let notes_v2 = Some("新增 helper\n\n修复进服崩溃".to_owned());
         let (target_version_id, plan_digest) = match gate.verdict {
             PackGateVerdict::Update {
                 version_id,
                 plan_digest,
+                signed: Some(check),
                 ..
-            } => (version_id, plan_digest),
+            } => {
+                assert_eq!(
+                    check.update_notes, notes_v2,
+                    "启动前检查要带上这一版的更新说明"
+                );
+                (version_id, plan_digest)
+            }
             other => panic!("自动模式常规升级应返回 Update，实际为 {other:?}"),
         };
         assert_eq!(target_version_id, "signed-1-2");
+        let status_pending = facade
+            .get_signed_status_with("全链路实例", &no_revocation)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(status_pending.state, SignedState::UpdateAvailable);
+        assert_eq!(status_pending.update_notes, notes_v2);
 
         let target = facade
             .begin_modpack_update("全链路实例", &target_version_id)
@@ -3783,6 +3811,10 @@ mod tests {
             helper_v2
         );
         assert!(!update_outcome.backup_ids.is_empty());
+        let history = crate::pack_sync::store::load_history(&version_dir)
+            .await
+            .unwrap();
+        assert_eq!(history.entries.last().unwrap().update_notes, notes_v2);
 
         // 更新之后反复改选可选组：每次都照第 2 版重新对齐，不占掉回到第 1 版要用的那份备份。
         for groups in [
@@ -3798,8 +3830,12 @@ mod tests {
                 PackGateVerdict::Update {
                     version_id,
                     plan_digest,
+                    signed: Some(check),
                     ..
-                } => apply_gate_update(&facade, "全链路实例", &version_id, plan_digest).await,
+                } => {
+                    assert_eq!(check.update_notes, None, "照已应用的版本重新对齐不是新版本");
+                    apply_gate_update(&facade, "全链路实例", &version_id, plan_digest).await
+                }
                 other => panic!("自动模式改选可选组应直接更新，实际为 {other:?}"),
             }
         }
@@ -3812,6 +3848,7 @@ mod tests {
             .unwrap();
         assert_eq!(status_v2.state, SignedState::Ok);
         assert_eq!(status_v2.applied_serial, Some(2));
+        assert_eq!(status_v2.update_notes, None, "已应用的版本不再显示更新说明");
         let checked_at = status_v2
             .checked_at
             .expect("取到清单的那次检查应记下时刻，更新落地后仍在");

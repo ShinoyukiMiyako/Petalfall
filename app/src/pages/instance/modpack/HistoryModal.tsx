@@ -1,4 +1,5 @@
 // 整合包的更新记录：新的在前，每条一行（种类、来回两版、相对时刻），点开看这次改了什么。
+// 自托管签名整合包的更新还留着服主为那一版写的更新说明，排在详情最前面。
 // 只在开着时订阅记录与整合包状态：关着的弹窗不为每个整合包实例多读一次记录。关上后退场画的是关上那一刻的样子。
 // 展开收起与记录晚到时弹窗面板沿形变弹簧变尺寸：弹窗、记录行与变更清单的分区放在同一个布局组里，哪一块换了外形，
 // 组里的节点一起量布局、一起动；展开的详情淡入淡出，下面的行像幕布一样滑开、滑回。
@@ -8,6 +9,7 @@ import { LayoutGroup, motion, type Transition } from "framer-motion";
 import { useState } from "react";
 import { Icon } from "../../../art/Icon";
 import { formatRelativeLabel } from "../../../domain/format";
+import { UpdateNotes } from "../../../launch/UpdateNotes";
 import { springs } from "../../../lib/motion";
 import { useNow } from "../../../state/launcher";
 import { useModpackHistory, useModpackSyncStatus, type ModpackHistoryEntryDto } from "../../../state/queries/modpack";
@@ -163,6 +165,7 @@ function HistoryEntryRow({ entry, now, unfolded, signature, onToggle }: { entry:
       <Appear>
         {unfolded && details && (
           <div key="details" className={styles.details}>
+            {entry.update_notes !== null && <UpdateNotes text={entry.update_notes} />}
             {loader !== null && <p className={styles.loader}>{loader}</p>}
             <ChangeSections changes={recordChanges(entry)} tense="done" />
           </div>

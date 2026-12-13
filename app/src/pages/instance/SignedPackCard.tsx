@@ -1,17 +1,23 @@
 // 实例概览页的自托管签名整合包卡片。
-// 打开实例页只读取本机绑定与已知状态（get_signed_status），不发起网络请求；仅点击「检查更新」时联网核对。
+// 打开实例页只读取本机绑定与已知状态（get_signed_status），不发起网络请求；仅点击「检查更新」或「立即更新」时联网核对。
 // 覆盖全部八种状态：ok、update_available、groups_pending、paused、expired、retired、moved、signer_revoked。
 // 签名密钥被吊销（signer_revoked）时只提供「取消订阅，并停用整合包的 Mod」；任何状态下都不提供「信任新的签名」或吊销后「仍然启动」。
+// 「立即更新」与启动前走同一套检查、确认卡与更新任务，只是更新完不启动游戏。「检查更新」查出要确认的，在提示块里就地打开
+// 同一张确认卡；缺「自动下载受限的 CurseForge 文件」时就地开启并更新。有新版本时显示服主为这一版写的更新说明。
 
 import { useState, type ReactNode } from "react";
+import { SIGNED_SYNC_NOTICE_COPY } from "../../copy/pack-gate";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatBytes, formatRelative } from "../../domain/format";
 import { thirdPartyPlain } from "../../domain/third-party-text";
 import { hasSignedCheckContent, SignedSyncNotice } from "../../launch/SignedSyncNotice";
+import { UpdateNotes } from "../../launch/UpdateNotes";
+import { useReflow } from "../../lib/reflow";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { describeError } from "../../state/errors";
 import { useLauncherActions, useNowSince } from "../../state/launcher";
+import { allowedPackGateChoices } from "../../state/pack-gate";
 import {
   checkSignedPackUpdates,
   resumeSignedPack,
@@ -53,6 +59,8 @@ export interface SignedPackCardProps {
   onResubscribe(): void;
   /** 点击「更新记录」时交由宿主打开更新记录弹窗（可选）。 */
   onOpenHistory?(): void;
+  /** 「立即更新」此刻不能点的原因（实例的锁、上次的整合包操作未完成、关了版本隔离）；能点为 undefined。 */
+  updateLock: string | undefined;
 }
 
 type StateTone = "accent" | "warn" | "danger" | null;
@@ -85,7 +93,12 @@ type CheckNote = keyof typeof SIGNED_PACK_COPY.checkNote;
 interface CheckResult {
   note: CheckNote | null;
   signed: SignedCheckDto | null;
+  /** 那次检查的整份结论：就地确认时照它打开确认卡，不再联网检查。 */
+  verdict: PackGateVerdictDto;
 }
+
+/** 卡上能看到有新的东西可以应用的几种状态：新版本、改了可选组、迁址。 */
+const UPDATABLE_STATES: ReadonlySet<SignedState> = new Set(["update_available", "groups_pending", "moved"]);
 
 const ALL_STATE_LABELS: readonly string[] = SIGNED_STATES.map((state) => SIGNED_PACK_COPY.stateLabel[state]);
 
@@ -113,14 +126,25 @@ function checkNoteOf(verdict: PackGateVerdictDto, paused: boolean): CheckNote | 
   return paused ? "paused" : null;
 }
 
-export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistory }: SignedPackCardProps) {
+function checkResultOf(verdict: PackGateVerdictDto, paused: boolean): CheckResult {
+  return { note: checkNoteOf(verdict, paused), signed: verdict.signed ?? null, verdict };
+}
+
+/** 结论要在确认卡上点「更新」才能应用（先问模式、迁址、内容变化这一类）：提示块里给就地确认的入口。 */
+function confirmableInPlace(verdict: PackGateVerdictDto): boolean {
+  return verdict.kind === "confirm" && allowedPackGateChoices(verdict, "update").includes("update_and_launch");
+}
+
+export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistory, updateLock }: SignedPackCardProps) {
   const statusResource = useSignedStatus(queryId);
   const load = useModuleView(statusResource);
   const { confirm } = useShell();
   const actions = useLauncherActions();
   const run = useRunner();
+  const bodyReflow = useReflow<HTMLDivElement>();
 
   const [checking, setChecking] = useState(false);
+  const [updating, setUpdating] = useState(false);
   const [savingMode, setSavingMode] = useState(false);
   const [resuming, setResuming] = useState(false);
   const [savingGroups, setSavingGroups] = useState(false);
@@ -157,8 +181,19 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
     setChecking(true);
     void run(async () => {
       const verdict = await checkSignedPackUpdates(inst.id);
-      setLastCheck({ note: checkNoteOf(verdict, data?.paused === true), signed: verdict.signed ?? null });
+      setLastCheck(checkResultOf(verdict, data?.paused === true));
     }, SIGNED_PACK_COPY.actionError.check).finally(() => setChecking(false));
+  };
+
+  // known 是提示块里正显示着的结论，就地确认时照它打开确认卡。排上了更新任务时返回 null，
+  // 卡上的结论随之作废；没能排上的（无可更新、只能取消、在确认卡上取消）把这次的结论留在卡上
+  const handleUpdateNow = (known?: PackGateVerdictDto, enableRestricted = false) => {
+    setUpdating(true);
+    void run(async () => {
+      if (enableRestricted) await actions.updateSettings({ downloadRestrictedCurseforgeFiles: true });
+      const verdict = await actions.updateSignedPackNow(inst.id, known);
+      setLastCheck(verdict === null ? null : checkResultOf(verdict, data?.paused === true));
+    }, SIGNED_PACK_COPY.actionError.update).finally(() => setUpdating(false));
   };
 
   const handleModeChange = (next: SignedMode) => {
@@ -269,7 +304,7 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
           {SIGNED_PACK_COPY.notFound}
         </Callout>
       ) : (
-        <div className={styles.body} data-signed-card="">
+        <div ref={bodyReflow} className={styles.body} data-signed-card="">
           <dl className={styles.facts}>
             <Fact label={SIGNED_PACK_COPY.kvVersion}>
               <Loadable view={view} skeleton={<Skeleton shape="text" width={96} />} contentClassName={styles.text}>
@@ -325,6 +360,8 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
             {() => <StatusBlock status={needStatus(data)} />}
           </Loadable>
 
+          <Appear>{data !== null && !revoked && data.update_notes !== null && <UpdateNotes key="notes" text={data.update_notes} />}</Appear>
+
           <Appear>
             {data !== null && (
               <StateCallout
@@ -349,7 +386,39 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
                     </Callout>
                   </div>
                 )}
-                {hasSignedCheckContent(lastCheck.signed) && <SignedSyncNotice check={lastCheck.signed} />}
+                {hasSignedCheckContent(lastCheck.signed) && (
+                  <SignedSyncNotice
+                    check={lastCheck.signed}
+                    confirmAction={
+                      confirmableInPlace(lastCheck.verdict) ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          loading={updating}
+                          disabledReason={updateLock}
+                          onClick={() => handleUpdateNow(lastCheck.verdict)}
+                          data-signed-action="review-update"
+                        >
+                          {SIGNED_PACK_COPY.reviewAndUpdate}
+                        </Button>
+                      ) : undefined
+                    }
+                    blockAction={
+                      lastCheck.signed.block?.kind === "restricted_files_disabled" ? (
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          loading={updating}
+                          disabledReason={updateLock}
+                          onClick={() => handleUpdateNow(undefined, true)}
+                          data-signed-action="enable-restricted"
+                        >
+                          {SIGNED_SYNC_NOTICE_COPY.enableRestrictedAndUpdate}
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                )}
               </div>
             )}
           </Appear>
@@ -370,6 +439,19 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
                 const ready = needStatus(data);
                 return (
                   <div className={styles.actions}>
+                    {UPDATABLE_STATES.has(ready.state) && (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon="download"
+                        loading={updating}
+                        disabledReason={updateLock}
+                        onClick={() => handleUpdateNow()}
+                        data-signed-action="update-now"
+                      >
+                        {SIGNED_PACK_COPY.updateNow}
+                      </Button>
+                    )}
                     {ready.paused && ready.state !== "paused" && (
                       <Button
                         size="sm"

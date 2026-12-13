@@ -62,11 +62,14 @@ export const PACK_GATE_COPY = {
   confirm: {
     title: "确认整合包更新",
     subtitle: (version: string) => `发现新版本 ${version}，启动前需要确认`,
+    /** 整合包卡上点「立即更新」打开的同一张卡：只更新，不启动。 */
+    updateSubtitle: (version: string) => `发现新版本 ${version}，更新前需要确认`,
     reasonsTitle: "以下内容需要确认",
     summaryTitle: "变更概要",
     authoredNote: "名称、版本号与文件名由整合包作者提供",
     trustNote: "整合包自带的文件由作者提供，可在此电脑上运行任意程序。请只在信任作者时更新。",
     updateAndLaunch: "更新并启动",
+    update: "更新",
     launchCurrent: "按当前版本启动",
     cancel: "取消",
   },

@@ -866,6 +866,7 @@ mod tests {
             unlinked: Vec::new(),
             disabled_maybe_reenabled: Vec::new(),
             backup_ids: backup_ids.iter().map(|id| (*id).to_owned()).collect(),
+            update_notes: None,
             extra: Default::default(),
         }
     }

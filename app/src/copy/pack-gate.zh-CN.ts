@@ -80,6 +80,8 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   askModeSerialOnly: (serial: number) => `发现新版本（序号 ${serial}），当前为每次更新前询问`,
   /** 只因改选可选组而确认时的副标题，此时整合包没有新版本。 */
   groupsChangedSubtitle: "可选组的选择已更改，启动前需要确认",
+  /** 同上，整合包卡上点「立即更新」时。 */
+  groupsChangedUpdateSubtitle: "可选组的选择已更改，更新前需要确认",
   groupsAdded: (names: readonly string[]) => `将添加可选组：${names.join("、")}`,
   groupsRemoved: (names: readonly string[]) => `将移除可选组：${names.join("、")}`,
   notice: {
@@ -102,4 +104,8 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   launchPrevious: "按上次的内容启动",
   enableRestrictedAndUpdate: "开启并更新",
   unsubscribeAndDisable: "取消订阅，并停用整合包的 Mod",
+  /** 服主为一版写的更新说明：整合包卡、确认卡、更新记录与首次订阅的确认页共用。 */
+  notesTitle: "服主的更新说明",
+  notesExpand: "展开全文",
+  notesCollapse: "收起",
 } as const;

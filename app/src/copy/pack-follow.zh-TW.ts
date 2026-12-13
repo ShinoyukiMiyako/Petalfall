@@ -31,11 +31,13 @@ export const PACK_GATE_COPY = {
   confirm: {
     title: "確認整合包更新",
     subtitle: (version: string) => `發現新版本 ${version}，啟動前需要確認`,
+    updateSubtitle: (version: string) => `發現新版本 ${version}，更新前需要確認`,
     reasonsTitle: "以下內容需要確認",
     summaryTitle: "變更摘要",
     authoredNote: "名稱、版本號碼與檔案名稱由整合包作者提供",
     trustNote: "整合包內附的檔案由作者提供，可在此電腦上執行任意程式。請只在信任作者時更新。",
     updateAndLaunch: "更新並啟動",
+    update: "更新",
     launchCurrent: "使用目前版本啟動",
     cancel: "取消",
   },

@@ -544,6 +544,7 @@ describe("外壳布局", () => {
     act(() => {
       pending = askPackGate({
         instanceId: "生存",
+        purpose: "launch",
         verdict: {
           kind: "blocked",
           cause: { kind: "revoked_project" },

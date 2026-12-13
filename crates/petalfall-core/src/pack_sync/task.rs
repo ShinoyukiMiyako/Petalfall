@@ -3009,6 +3009,16 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+        let moved_status = petalfall
+            .get_signed_status_with(id, &|_: &SignerKey| false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            moved_status.state,
+            crate::pack_signed::subscribe::SignedState::Ok,
+            "迁址已落地，旧 seen.json 里的 moved_to 指向当前地址，卡上不再是已迁址"
+        );
 
         // modpack_sync_status 在无 modpack.json 时返回 managed_mods 与 rollback_target。
         let status = petalfall.modpack_sync_status(id).await.unwrap();
@@ -3101,6 +3111,7 @@ mod tests {
                 java_major: Some(21),
                 new_known_groups: vec!["shaders".into(), "music".into(), "voice".into()],
                 new_selected_groups: vec!["shaders".into(), "music".into()],
+                update_notes: Some("修复若干问题".into()),
             }),
             version: VersionRef {
                 version_id: "signed-1-2".into(),
@@ -3232,5 +3243,11 @@ mod tests {
         assert_eq!(settled.known_groups, vec!["shaders", "music", "voice"]);
         assert_eq!(settled.groups, vec!["shaders", "music"]);
         assert!(read_instance_modpack(&version_dir).await.unwrap().is_none());
+        let history = store::load_history(&version_dir).await.unwrap();
+        assert_eq!(
+            history.entries.last().unwrap().update_notes.as_deref(),
+            Some("修复若干问题"),
+            "更新记录里要留一份这一版的更新说明"
+        );
     }
 }

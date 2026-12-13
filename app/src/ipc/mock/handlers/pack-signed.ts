@@ -156,7 +156,8 @@ function buildPreview(rawLink: string, overrideSigner?: SignerDto): SignedPrevie
       serial: 12,
       version: "1.4.2",
       published_at: "2026-12-01T12:00:00Z",
-      notes: "更新性能优化 Mod，新增冬季装饰可选组。",
+      // 写成多行：确认页上的更新说明保留换行、超过四行先收起
+      notes: "更新性能优化 Mod，新增冬季装饰可选组。\n\n- 修复进服时偶发的区块加载停顿\n- 调整刷怪笼的掉落与经验\n- 任务书补全说明文字\n\n更新后首次进服会重新生成部分配置文件。",
       valid_until: expired ? "2026-01-01T00:00:00Z" : null,
       expired,
     },
@@ -255,6 +256,7 @@ export const handlers: MockHandlers = {
         selected_groups: selectedGroups,
         state: preview.release.expired ? "expired" : "ok",
         checked_at: Date.now(),
+        update_notes: null,
       });
       return { instance_id: targetName };
     } finally {
@@ -295,6 +297,7 @@ export const handlers: MockHandlers = {
       selected_groups: next.groups.filter((g) => g.default).map((g) => g.id),
       state: next.release.expired ? "expired" : "ok",
       checked_at: Date.now(),
+      update_notes: null,
     };
     setMockSignedStatus(id, status);
     return status;

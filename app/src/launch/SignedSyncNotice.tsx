@@ -3,7 +3,7 @@
 // 确认理由（新增主机含加密与局域网标记、游戏版本或加载器变化、每次先问模式、改选可选组）与通知（离线、过期、停服、迁址、换钥、新增可选组）。
 // 任何卡片上都不提供「信任新的签名」或吊销后的「仍然启动」。第三方文字一律经 thirdPartyPlain 过滤。
 
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { SIGNED_SYNC_NOTICE_COPY } from "../copy/pack-gate";
 import { formatIsoDate } from "../domain/format";
 import { thirdPartyPlain } from "../domain/third-party-text";
@@ -20,6 +20,10 @@ import styles from "./PackGateDialog.module.css";
 
 export interface SignedSyncNoticeProps {
   check: SignedCheckDto;
+  /** 放在「需要确认」提示块里的按钮：整合包卡上就地确认用，启动前的确认卡不传（确认键在底栏）。 */
+  confirmAction?: ReactNode;
+  /** 放在拦截提示块里的按钮，用法同上。 */
+  blockAction?: ReactNode;
 }
 
 /** 拦截项的色调：只差一步本机操作（更新应用、开启设置）就能同步的是 warn，其余是 danger。 */
@@ -40,7 +44,7 @@ function groupName(name: string): string {
   return thirdPartyPlain(name, "project_name");
 }
 
-function BlockCallout({ block }: { block: SignedBlock }) {
+function BlockCallout({ block, action }: { block: SignedBlock; action: ReactNode }) {
   const tone = signedBlockTone(block);
   let text: string;
   switch (block.kind) {
@@ -67,6 +71,7 @@ function BlockCallout({ block }: { block: SignedBlock }) {
     <div data-signed-block={block.kind}>
       <Callout tone={tone} fullText announce>
         <p className={styles.calloutBody}>{text}</p>
+        {action !== undefined && <div className={styles.calloutAction}>{action}</div>}
       </Callout>
     </div>
   );
@@ -91,7 +96,7 @@ function HostItem({ host }: { host: SignedHostDto }) {
   );
 }
 
-function ConfirmCallout({ reasons }: { reasons: readonly SignedConfirmReason[] }) {
+function ConfirmCallout({ reasons, action }: { reasons: readonly SignedConfirmReason[]; action: ReactNode }) {
   const hasUnencrypted = reasons.some((r) => r.kind === "new_hosts" && r.hosts.some((h) => !h.encrypted));
   return (
     <div data-signed-confirm="">
@@ -135,6 +140,7 @@ function ConfirmCallout({ reasons }: { reasons: readonly SignedConfirmReason[] }
           })}
         </ul>
         {hasUnencrypted && <p className={styles.trust}>{SIGNED_SYNC_NOTICE_COPY.unencryptedNote}</p>}
+        {action !== undefined && <div className={styles.calloutAction}>{action}</div>}
       </Callout>
     </div>
   );
@@ -179,12 +185,12 @@ function NoticeCallout({ notice }: { notice: SignedNotice }) {
 }
 
 /** 渲染自托管签名整合包的启动前检查区块（拦截、确认理由、通知）。三者全空时不渲染。 */
-export function SignedSyncNotice({ check }: SignedSyncNoticeProps) {
+export function SignedSyncNotice({ check, confirmAction, blockAction }: SignedSyncNoticeProps) {
   if (!hasSignedCheckContent(check)) return null;
   return (
     <div className={styles.content} data-signed-sync-notice="">
-      {check.block !== null && <BlockCallout block={check.block} />}
-      {check.confirm.length > 0 && <ConfirmCallout reasons={check.confirm} />}
+      {check.block !== null && <BlockCallout block={check.block} action={blockAction} />}
+      {check.confirm.length > 0 && <ConfirmCallout reasons={check.confirm} action={confirmAction} />}
       {check.notices.map((notice, index) => (
         <NoticeCallout key={`${notice.kind}-${index}`} notice={notice} />
       ))}
