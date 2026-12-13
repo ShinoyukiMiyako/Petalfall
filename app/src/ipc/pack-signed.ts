@@ -110,7 +110,7 @@ export interface SignedStatusDto {
   groups: SignedGroupDto[];
   selected_groups: string[];
   state: SignedState;
-  /** 本次会话最近一次检查的时刻（Unix 毫秒）；未检查过为 null。 */
+  /** 最近一次检查时整合包服务器有回应的时刻（Unix 毫秒），随订阅记录落盘；订阅后还没检查过为 null。 */
   checked_at: number | null;
 }
 

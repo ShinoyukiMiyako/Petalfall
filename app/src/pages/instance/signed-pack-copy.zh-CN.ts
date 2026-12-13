@@ -2,6 +2,7 @@
 // 遵循落樱文案风格：书面克制、不写「你」「我」「我们」、不暗示内容经过审核。
 // 第三方文字（版本号、清单地址、可选组名称与说明）由调用方经 ThirdPartyText 或 thirdPartyPlain 过滤。
 
+import { APP_NAME } from "../../lib/app-info";
 import type { SignedMode, SignedState } from "../../state/queries/pack-signed-card";
 
 export const SIGNED_PACK_COPY = {
@@ -24,6 +25,12 @@ export const SIGNED_PACK_COPY = {
     ask: "每次先问",
   } satisfies Readonly<Record<SignedMode, string>>,
   checkedAt: (when: string) => `检查于 ${when}`,
+  /** 点「检查更新」后状态行说不出结果的几种情形，各写一句。 */
+  checkNote: {
+    paused: "更新已暂停，本次未检查新版本。如需检查，请先恢复更新。",
+    not_verified: "已取得整合包清单，但未能核对更新内容。请稍后重新检查，在此之前将按当前版本启动。",
+    updates_paused: `${APP_NAME}维护者已暂停整合包更新，本次未检查新版本。`,
+  },
   notFound: "未找到此实例的签名订阅记录。",
   stateLabel: {
     ok: "已是最新版本",

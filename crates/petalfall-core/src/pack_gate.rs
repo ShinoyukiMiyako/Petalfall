@@ -4608,6 +4608,7 @@ mod tests {
             recommended_memory_mb: None,
             java_major: None,
             subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
         }
     }
 
@@ -5538,6 +5539,112 @@ mod tests {
             assert_eq!(stored.epoch, 2);
             assert_eq!(stored.mode, crate::pack_signed::SignedMode::Ask);
             assert_eq!(stored.groups, vec!["shaders"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn signed_gate_records_check_time_only_when_the_pack_server_answers() {
+        const EARLIER_MS: u64 = NOW_MS - 3_600_000;
+
+        let key = petalfall_base::minisign::generate_key(SIGNED_PASS).unwrap();
+        let stranger = petalfall_base::minisign::generate_key(SIGNED_PASS).unwrap();
+        let stopped = SwitchState {
+            stop_auto: true,
+            ..SwitchState::default()
+        };
+        // (场景, 签清单的钥，None 表示服务器连不上, 检查方式, 远程开关, 已暂停, 检查后应记着的时刻)
+        let cases = [
+            ("已是最新", Some(&key), GateMode::Full, false, false, NOW_MS),
+            (
+                "未获背书",
+                Some(&stranger),
+                GateMode::Full,
+                false,
+                false,
+                NOW_MS,
+            ),
+            ("连不上", None, GateMode::Full, false, false, EARLIER_MS),
+            (
+                "只查本机",
+                Some(&key),
+                GateMode::LocalOnly,
+                false,
+                false,
+                EARLIER_MS,
+            ),
+            (
+                "远程暂停",
+                Some(&key),
+                GateMode::Full,
+                true,
+                false,
+                EARLIER_MS,
+            ),
+            (
+                "回滚后暂停",
+                Some(&key),
+                GateMode::Full,
+                false,
+                true,
+                EARLIER_MS,
+            ),
+        ];
+        for (case, signer, mode, remote_stop, paused, expected) in cases {
+            let server = MockServer::start().await;
+            let url = match signer {
+                Some(_) => format!("{}/manifest.json", server.uri()),
+                None => "http://127.0.0.1:9/manifest.json".to_owned(),
+            };
+            let url = reqwest::Url::parse(&url).unwrap();
+            if let Some(signer) = signer {
+                let (raw, sig) = sign_raw_manifest(
+                    signer,
+                    &url,
+                    &json!({
+                        "format": "petalfall-sync",
+                        "requires": ["sync@1"],
+                        "pack": { "id": "lotus", "name": "Lotus" },
+                        "release": { "epoch": 1, "serial": 1 },
+                        "game": { "minecraft": "1.20.1" },
+                        "files": []
+                    }),
+                );
+                mount_signed(&server, raw, sig).await;
+            }
+            let tmp = tempfile::tempdir().unwrap();
+            let mut binding = signed_binding_at(
+                url.as_str(),
+                &key.public,
+                crate::pack_signed::SignedMode::Auto,
+            );
+            binding.paused = paused;
+            binding.checked_at_ms = Some(EARLIER_MS);
+            let dir = put_signed_instance(tmp.path(), INSTANCE, &binding, None).await;
+            let mut petalfall = facade(tmp.path(), &server.uri());
+            petalfall.set_isolation_policy(petalfall_instance::IsolationPolicy::All);
+
+            let open = SwitchState::default();
+            petalfall
+                .pack_gate_with_budgets(
+                    INSTANCE,
+                    mode,
+                    GateInputs {
+                        revocations: None,
+                        switches: if remote_stop { &stopped } else { &open },
+                        cached_latest: None,
+                        platform_unreachable: None,
+                    },
+                    Duration::from_secs(2),
+                    Duration::from_secs(2),
+                    NOW_MS,
+                )
+                .await
+                .unwrap();
+            let stored = crate::pack_signed::read_binding(&dir)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.checked_at_ms, Some(expected), "{case}");
         }
     }
 

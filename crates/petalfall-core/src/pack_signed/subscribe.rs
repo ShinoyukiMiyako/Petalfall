@@ -234,6 +234,7 @@ pub struct SignedStatus {
     pub groups: Vec<SignedGroupInfo>,
     pub selected_groups: Vec<String>,
     pub state: SignedState,
+    /// 最近一次检查时整合包服务器有回应的时刻（Unix 毫秒）；订阅后还没检查过为 `None`。
     pub checked_at: Option<u64>,
 }
 
@@ -637,6 +638,7 @@ impl Petalfall {
                 recommended_memory_mb: signed.manifest.recommended.memory_mb,
                 java_major: signed.manifest.recommended.java_major,
                 subscribed_at,
+                checked_at_ms: None,
             };
             write_binding(&version_dir, &binding).await?;
             write_seen(&version_dir, &signed).await?;
@@ -778,6 +780,8 @@ impl Petalfall {
             recommended_memory_mb: old_binding.recommended_memory_mb,
             java_major: old_binding.java_major,
             subscribed_at,
+            // 换了订阅地址，旧地址上的检查时刻不再作数。
+            checked_at_ms: None,
         };
         // 先提交新绑定再写 seen：若写绑定失败不会覆写旧绑定的 seen 高水位；
         // 若写 seen 失败，新绑定已生效且 read_seen 会安全忽略旧签名者缓存。
@@ -789,7 +793,6 @@ impl Petalfall {
             &parsed.signer,
             Some(&signed),
             is_revoked(&parsed.signer),
-            None,
             Utc::now(),
         ))
     }
@@ -799,14 +802,13 @@ impl Petalfall {
         &self,
         id: &str,
         is_revoked: &(dyn Fn(&SignerKey) -> bool + Sync),
-        checked_at: Option<u64>,
     ) -> Result<Option<SignedStatus>> {
         self.guard_game_dir(GuardMode::Use).await?;
         let version_dir = self.existing_instance_dir(id).await?;
         let Some(binding) = read_binding(&version_dir).await? else {
             return Ok(None);
         };
-        let status = load_status(&version_dir, &binding, is_revoked, checked_at).await?;
+        let status = load_status(&version_dir, &binding, is_revoked).await?;
         Ok(Some(status))
     }
 
@@ -829,7 +831,7 @@ impl Petalfall {
             binding.paused = false;
         }
         write_binding(&version_dir, &binding).await?;
-        load_status(&version_dir, &binding, is_revoked, None).await
+        load_status(&version_dir, &binding, is_revoked).await
     }
 
     /// 更新签名档实例选中的可选组列表。
@@ -866,7 +868,6 @@ impl Petalfall {
             &signer,
             seen.as_ref(),
             is_revoked(&signer),
-            None,
             Utc::now(),
         ))
     }
@@ -981,7 +982,6 @@ async fn load_status(
     version_dir: &Path,
     binding: &SignedBinding,
     is_revoked: &(dyn Fn(&SignerKey) -> bool + Sync),
-    checked_at: Option<u64>,
 ) -> Result<SignedStatus> {
     let signer = parse_stored_signer(&binding.signer, version_dir)?;
     let manifest_url = Url::parse(&binding.manifest_url)
@@ -998,7 +998,6 @@ async fn load_status(
         &signer,
         seen.as_ref(),
         is_revoked(&signer),
-        checked_at,
         Utc::now(),
     ))
 }
@@ -1017,7 +1016,6 @@ fn build_status(
     signer: &SignerKey,
     seen: Option<&SignedManifest>,
     revoked: bool,
-    checked_at: Option<u64>,
     now: DateTime<Utc>,
 ) -> SignedStatus {
     let (seen_serial, seen_version, groups) = match seen {
@@ -1072,7 +1070,7 @@ fn build_status(
         groups,
         selected_groups: binding.groups.clone(),
         state,
-        checked_at,
+        checked_at: binding.checked_at_ms,
     }
 }
 
@@ -2750,6 +2748,7 @@ mod tests {
                 recommended_memory_mb: Some(4096),
                 java_major: Some(17),
                 subscribed_at: 100,
+                checked_at_ms: None,
             },
         )
         .await
@@ -2853,6 +2852,7 @@ mod tests {
                 recommended_memory_mb: None,
                 java_major: None,
                 subscribed_at: 1,
+                checked_at_ms: None,
             },
         )
         .await
@@ -3095,6 +3095,7 @@ mod tests {
                 recommended_memory_mb: None,
                 java_major: None,
                 subscribed_at: 1,
+                checked_at_ms: None,
             },
         )
         .await
@@ -3176,6 +3177,7 @@ mod tests {
                 recommended_memory_mb: None,
                 java_major: None,
                 subscribed_at: 1,
+                checked_at_ms: None,
             },
         )
         .await
@@ -3256,6 +3258,7 @@ mod tests {
                 recommended_memory_mb: None,
                 java_major: None,
                 subscribed_at: 1,
+                checked_at_ms: None,
             },
         )
         .await
@@ -3486,13 +3489,14 @@ mod tests {
             })
         );
         let status = facade
-            .get_signed_status_with("全链路实例", &no_revocation, None)
+            .get_signed_status_with("全链路实例", &no_revocation)
             .await
             .unwrap()
             .expect("应读取到签名状态");
         assert_eq!(status.state, SignedState::Ok);
         assert_eq!(status.applied_serial, Some(1));
         assert_eq!(status.seen_serial, Some(1));
+        assert_eq!(status.checked_at, None, "订阅后还没检查过");
 
         // 挂载第 2 版清单（替换 core.jar 并新增 helper.jar），经 pack_gate -> update_modpack -> rollback_modpack。
         server.reset().await;
@@ -3612,12 +3616,15 @@ mod tests {
         assert!(!update_outcome.backup_ids.is_empty());
 
         let status_v2 = facade
-            .get_signed_status_with("全链路实例", &no_revocation, None)
+            .get_signed_status_with("全链路实例", &no_revocation)
             .await
             .unwrap()
             .unwrap();
         assert_eq!(status_v2.state, SignedState::Ok);
         assert_eq!(status_v2.applied_serial, Some(2));
+        let checked_at = status_v2
+            .checked_at
+            .expect("取到清单的那次检查应记下时刻，更新落地后仍在");
 
         // 回到上一版（serial 1），应恢复 v1 文件、移除 helper.jar，并暂停自动更新。
         let pack_backup_id = update_outcome.backup_ids[0].clone();
@@ -3632,7 +3639,7 @@ mod tests {
         assert!(!version_dir.join("mods/helper.jar").exists());
 
         let status_after_rb = facade
-            .get_signed_status_with("全链路实例", &no_revocation, None)
+            .get_signed_status_with("全链路实例", &no_revocation)
             .await
             .unwrap()
             .unwrap();
@@ -3666,7 +3673,7 @@ mod tests {
                 .unwrap()
         };
 
-        // 暂停期间启动前检查不取清单，直接放行。
+        // 暂停期间启动前检查不取清单，直接放行，检查时刻不动。
         let fetched_before = manifest_requests().await;
         let paused_gate = gate_full().await;
         assert!(
@@ -3675,6 +3682,14 @@ mod tests {
             paused_gate.verdict
         );
         assert_eq!(manifest_requests().await, fetched_before);
+        assert_eq!(
+            read_binding(&version_dir)
+                .await
+                .unwrap()
+                .unwrap()
+                .checked_at_ms,
+            Some(checked_at)
+        );
 
         // 只切到「每次先问」不算恢复，暂停保留。
         let asked = facade
@@ -3770,7 +3785,7 @@ mod tests {
             })
         );
         let status = facade
-            .get_signed_status_with("空清单实例", &no_revocation, None)
+            .get_signed_status_with("空清单实例", &no_revocation)
             .await
             .unwrap()
             .unwrap();
@@ -4204,6 +4219,7 @@ mod tests {
                 recommended_memory_mb: None,
                 java_major: None,
                 subscribed_at: 100,
+                checked_at_ms: None,
             },
         )
         .await
@@ -4211,7 +4227,7 @@ mod tests {
         write_seen(&version_dir, &signed).await.unwrap();
 
         let status = facade
-            .get_signed_status_with("迁址状态服", &no_revocation, None)
+            .get_signed_status_with("迁址状态服", &no_revocation)
             .await
             .unwrap()
             .expect("迁址后应能通过 confirmed_hosts 兜底读取旧 seen");

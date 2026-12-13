@@ -974,6 +974,7 @@ mod tests {
             recommended_memory_mb: None,
             java_major: None,
             subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
         };
         std::fs::write(
             meta.join(petalfall_core::pack_signed::BINDING_FILE),

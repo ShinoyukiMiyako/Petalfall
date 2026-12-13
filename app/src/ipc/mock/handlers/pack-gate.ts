@@ -22,7 +22,7 @@ import { mockDownloadRestrictedCurseforgeFiles, tauriArgError } from "./config";
 import { argReader } from "./discover";
 import { mockInstanceFacts, mockInstanceIds, mockInstanceModpack } from "./instances";
 import { syncMockAutoFollowState } from "./modpack-sync";
-import { mockSignedStatus } from "./pack-signed-card";
+import { mockSignedStatus, recordMockSignedCheck } from "./pack-signed-card";
 
 const TAKEDOWN_ACK_MS = 7 * 24 * 60 * 60 * 1000;
 const PACK_HASH_RE = /^[0-9a-fA-F]{32}$/;
@@ -223,7 +223,10 @@ function packGateCheck(args: MockArgs): PackGateVerdictDto {
   const mode = readGateMode(args);
   const explicit = verdicts.get(id.toLowerCase());
   if (explicit !== undefined) return explicit;
-  return signedGateVerdictFor(id, mode) ?? { kind: "proceed", notice: null };
+  const signed = signedGateVerdictFor(id, mode);
+  if (signed === null) return { kind: "proceed", notice: null };
+  if (mode === "full") recordMockSignedCheck(id);
+  return signed;
 }
 
 function packGatePrefetch(args: MockArgs): null {

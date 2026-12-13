@@ -1,4 +1,5 @@
 // 实例页整合包卡（自托管签名清单档）文案的繁体中文译表。
+import { APP_NAME_ZH_TW } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
 import type * as zh from "./signed-pack-copy.zh-CN";
 
@@ -22,6 +23,11 @@ export const SIGNED_PACK_COPY = {
     ask: "每次先詢問",
   },
   checkedAt: (when) => `上次檢查：${when}`,
+  checkNote: {
+    paused: "更新已暫停，本次未檢查新版本。如需檢查，請先恢復更新。",
+    not_verified: "已取得整合包清單，但未能核對更新內容。請稍後重新檢查，在此之前將使用目前版本啟動。",
+    updates_paused: `${APP_NAME_ZH_TW}維護者已暫停整合包更新，本次未檢查新版本。`,
+  },
   notFound: "找不到此實例的訂閱記錄。",
   stateLabel: {
     ok: "已是最新版本",

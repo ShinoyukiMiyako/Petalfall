@@ -103,6 +103,14 @@
   line-height: var(--sk-lh-small);
 }
 
+/* 「检查更新」的结果：一句说明与启动前检查的提示块并列 */
+.lastCheck {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-12);
+  min-width: 0;
+}
+
 .accent {
   color: var(--sk-accent-strong);
 }

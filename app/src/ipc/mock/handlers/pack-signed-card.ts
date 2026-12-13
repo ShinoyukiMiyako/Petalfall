@@ -65,6 +65,13 @@ export function mockSignedStatus(id: string): SignedStatusDto | null {
   return hit === undefined ? null : structuredClone(hit);
 }
 
+/** 供 pack-gate 假后端在联网检查后记下时刻；暂停时不取清单，时刻不动。 */
+export function recordMockSignedCheck(id: string): void {
+  const key = id.toLowerCase();
+  const current = statuses.get(key);
+  if (current !== undefined && !current.paused) statuses.set(key, { ...current, checked_at: Date.now() });
+}
+
 export function reset(): void {
   statuses.clear();
 }

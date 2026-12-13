@@ -30,7 +30,7 @@ use super::classify::{
 use super::identity::{self, IdentityVerdict};
 use super::{
     SignedBinding, SignedMode, SignedSyncError, lock_signed_instance, read_binding,
-    read_seen_with_fallback, write_binding, write_seen,
+    read_seen_with_fallback, update_binding_in_place, write_binding, write_seen,
 };
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
@@ -658,12 +658,23 @@ impl Petalfall {
         // 5. 联网获取清单与签名（带主体预算与主机策略）。
         let fetch_policy =
             host_policy_for(&manifest_url, &binding.confirmed_hosts, binding.allow_lan);
-        let fetched = match tokio::time::timeout(
+        let answer = tokio::time::timeout(
             latest_budget,
             self.fetch_signed_manifest(dir, &manifest_url, fetch_policy, None),
         )
-        .await
-        {
+        .await;
+        // 服务器有回应就算检查过一次，回应的清单用不了也算；连不上时不动这个时刻，卡上仍写上一次核对是什么时候。
+        if matches!(
+            answer,
+            Ok(Ok(_)) | Ok(Err(CoreError::SignedSync(SignedSyncError::Manifest(_))))
+        ) {
+            update_binding_in_place(dir, |latest| {
+                latest.checked_at_ms = u64::try_from(now.timestamp_millis()).ok();
+                true
+            })
+            .await?;
+        }
+        let fetched = match answer {
             Ok(Ok(fetched)) => fetched,
             Ok(Err(CoreError::SignedSync(SignedSyncError::Manifest(err)))) => {
                 return Ok(map_manifest_error_to_verdict(&binding, seen.as_ref(), err));
@@ -1319,6 +1330,7 @@ mod tests {
             recommended_memory_mb: None,
             java_major: None,
             subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
         }
     }
 

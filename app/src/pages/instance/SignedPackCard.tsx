@@ -19,6 +19,7 @@ import {
   updateSignedGroups,
   updateSignedMode,
   useSignedStatus,
+  type PackGateVerdictDto,
   type SignedCheckDto,
   type SignedGroupDto,
   type SignedMode,
@@ -76,6 +77,14 @@ const MODE_OPTIONS: readonly SegmentOption<SignedMode>[] = [
   { value: "ask", label: SIGNED_PACK_COPY.mode.ask },
 ];
 
+type CheckNote = keyof typeof SIGNED_PACK_COPY.checkNote;
+
+/** 上一次「检查更新」里状态行说不出来的部分；改了设置就不再作数。 */
+interface CheckResult {
+  note: CheckNote | null;
+  signed: SignedCheckDto | null;
+}
+
 const ALL_STATE_LABELS: readonly string[] = SIGNED_STATES.map((state) => SIGNED_PACK_COPY.stateLabel[state]);
 
 function needStatus(value: SignedStatusDto | null): SignedStatusDto {
@@ -95,6 +104,13 @@ function statusLineText(status: SignedStatusDto): string {
   return SIGNED_PACK_COPY.stateLabel[status.state];
 }
 
+/** 放行的结论里，没能核对出有没有新版本的是哪一种。本机暂停时后端不取清单直接放行，结论里不带通知，按卡上的状态认。 */
+function checkNoteOf(verdict: PackGateVerdictDto, paused: boolean): CheckNote | null {
+  if (verdict.kind !== "proceed") return null;
+  if (verdict.notice?.kind === "not_verified" || verdict.notice?.kind === "updates_paused") return verdict.notice.kind;
+  return paused ? "paused" : null;
+}
+
 export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistory }: SignedPackCardProps) {
   const statusResource = useSignedStatus(queryId);
   const load = useModuleView(statusResource);
@@ -108,7 +124,7 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
   const [unsubscribing, setUnsubscribing] = useState(false);
   const [optimisticMode, setOptimisticMode] = useState<SignedMode | null>(null);
   const [optimisticGroups, setOptimisticGroups] = useState<readonly string[] | null>(null);
-  const [lastCheck, setLastCheck] = useState<SignedCheckDto | null>(null);
+  const [lastCheck, setLastCheck] = useState<CheckResult | null>(null);
 
   const data = statusResource.status === "ready" ? statusResource.data : null;
   const revoked = data?.state === "signer_revoked";
@@ -133,7 +149,7 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
     setChecking(true);
     void run(async () => {
       const verdict = await checkSignedPackUpdates(inst.id);
-      setLastCheck(verdict.signed ?? null);
+      setLastCheck({ note: checkNoteOf(verdict, data?.paused === true), signed: verdict.signed ?? null });
     }, SIGNED_PACK_COPY.actionError.check).finally(() => setChecking(false));
   };
 
@@ -142,6 +158,7 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
     setSavingMode(true);
     void run(async () => {
       await updateSignedMode(inst.id, next);
+      setLastCheck(null);
       if (resuming) actions.toast("success", SIGNED_PACK_COPY.resumedToast);
     }, SIGNED_PACK_COPY.actionError.mode).then((outcome) => {
       setSavingMode(false);
@@ -304,9 +321,16 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
           </Appear>
 
           <Appear>
-            {data !== null && !revoked && hasSignedCheckContent(lastCheck) && (
-              <div key="last-check">
-                <SignedSyncNotice check={lastCheck} />
+            {data !== null && !revoked && lastCheck !== null && (lastCheck.note !== null || hasSignedCheckContent(lastCheck.signed)) && (
+              <div key="last-check" className={styles.lastCheck}>
+                {lastCheck.note !== null && (
+                  <div data-signed-check-note={lastCheck.note}>
+                    <Callout tone={lastCheck.note === "not_verified" ? "warn" : "info"} fullText announce>
+                      {SIGNED_PACK_COPY.checkNote[lastCheck.note]}
+                    </Callout>
+                  </div>
+                )}
+                {hasSignedCheckContent(lastCheck.signed) && <SignedSyncNotice check={lastCheck.signed} />}
               </div>
             )}
           </Appear>

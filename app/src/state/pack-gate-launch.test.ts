@@ -589,6 +589,13 @@ describe("更新、确认、下架、吊销与失败通知动作", () => {
     await settle();
     expect(signedFetches).toBe(1);
 
+    // 启动前检查直接放行、没有更新时也重取，卡上的检查时刻才跟得上
+    ipc.overrides.set("pack_gate_check", () => ({ kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [] } }));
+    await store.actions.launch(SIGNED_ID);
+    await settle();
+    expect(signedFetches).toBe(2);
+    await finishRunning(SIGNED_ID);
+
     // 签名档自动更新落地后（modsChanged），signed-pack-status 缓存失效重取
     ipc.overrides.set("pack_gate_check", (args) =>
       args.mode === "full"
@@ -598,7 +605,7 @@ describe("更新、确认、下架、吊销与失败通知动作", () => {
     ipc.overrides.set("update_modpack", () => syncOutcome(SIGNED_ID, "1.5.0"));
     await store.actions.launch(SIGNED_ID);
     await settle();
-    expect(signedFetches).toBeGreaterThan(1);
+    expect(signedFetches).toBeGreaterThan(2);
 
     // 切换游戏目录时同样失效 signed-pack-status
     const beforeSwitch = signedFetches;

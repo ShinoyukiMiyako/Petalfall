@@ -2835,6 +2835,7 @@ mod tests {
             recommended_memory_mb: None,
             java_major: None,
             subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
         };
         crate::pack_signed::write_binding(&version_dir, &binding)
             .await
@@ -3060,6 +3061,7 @@ mod tests {
             recommended_memory_mb: Some(4096),
             java_major: Some(17),
             subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
         };
         crate::pack_signed::write_binding(&version_dir, &initial_binding)
             .await

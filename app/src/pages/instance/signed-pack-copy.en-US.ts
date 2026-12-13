@@ -23,6 +23,11 @@ export const SIGNED_PACK_COPY = {
     ask: "Ask first",
   },
   checkedAt: (when) => `Last checked: ${when}`,
+  checkNote: {
+    paused: "Updates are paused, so this check didn't look for a new version. To check for one, resume updates first.",
+    not_verified: "The modpack manifest was downloaded, but the update's contents couldn't be verified. Check again later. Until then, the instance will launch with the current version.",
+    updates_paused: `The ${APP_NAME_EN} maintainers have paused modpack updates, so this check didn't look for a new version.`,
+  },
   notFound: "No subscription record was found for this instance.",
   stateLabel: {
     ok: "Up to date",

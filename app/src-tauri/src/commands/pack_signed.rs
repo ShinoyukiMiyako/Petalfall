@@ -633,9 +633,7 @@ pub(crate) async fn get_signed_status_with(
     let id = non_blank("id", id)?;
     let petalfall = facade.snapshot().await;
     let is_revoked = signer_revocation_check(facade, revocations).await;
-    let status = petalfall
-        .get_signed_status_with(id, &is_revoked, None)
-        .await?;
+    let status = petalfall.get_signed_status_with(id, &is_revoked).await?;
     Ok(status.map(Into::into))
 }
 
@@ -818,6 +816,7 @@ mod tests {
             recommended_memory_mb: None,
             java_major: None,
             subscribed_at: 100,
+            checked_at_ms: None,
         };
         std::fs::write(
             dir.join(".petalfall").join(BINDING_FILE),

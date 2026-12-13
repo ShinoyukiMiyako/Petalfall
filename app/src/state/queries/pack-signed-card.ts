@@ -27,6 +27,7 @@ import { modpackSyncStatusKey } from "./modpack-follow";
 
 export { PACK_SIGNED_ERROR, SIGNED_MODES, SIGNED_STATES };
 export type {
+  PackGateVerdictDto,
   SignedBlock,
   SignedCheckDto,
   SignedConfirmReason,

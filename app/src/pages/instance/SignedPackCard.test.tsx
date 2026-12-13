@@ -227,6 +227,47 @@ describe("SignedPackCard：交互操作", () => {
     expect(text()).toContain("aaaa bbbb cccc dddd");
   });
 
+  it("「检查更新」后显示检查时刻；未能核对、维护者已暂停更新与本机暂停各写一句说明，改更新模式后说明收起", async () => {
+    const check = async () => {
+      const btn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="check"]');
+      if (btn === null || btn === undefined) throw new Error("找不到检查更新按钮");
+      act(() => btn.click());
+      await flush();
+    };
+    const note = () => view?.container.querySelector("[data-signed-check-note]") ?? null;
+
+    await mountCard(makeMockSignedStatus({ checked_at: null }));
+    expect(text()).not.toContain("检查于");
+    await check();
+    expect(text()).toMatch(/检查于 \d+ 秒前/);
+    expect(note()).toBeNull();
+
+    const signed = { confirm: [], block: null, notices: [] };
+    setMockGateVerdict(ID, { kind: "proceed", notice: { kind: "not_verified", version_label: "1.4.2" }, signed });
+    await check();
+    expect(note()?.textContent).toBe(SIGNED_PACK_COPY.checkNote.not_verified);
+
+    setMockGateVerdict(ID, { kind: "proceed", notice: { kind: "updates_paused", scope: "auto" }, signed });
+    await check();
+    expect(note()?.textContent).toBe(SIGNED_PACK_COPY.checkNote.updates_paused);
+
+    view?.unmount();
+    resetMocks();
+    resources.clear();
+    await mountCard(makeMockSignedStatus({ state: "paused", paused: true, mode: "ask", checked_at: null }));
+    await check();
+    expect(note()?.textContent).toBe(SIGNED_PACK_COPY.checkNote.paused);
+    expect(text()).not.toContain("检查于");
+
+    const autoRadio = [...(view?.container.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find(
+      (b) => b.textContent === SIGNED_PACK_COPY.mode.auto,
+    );
+    if (autoRadio === undefined) throw new Error("找不到自动选项");
+    act(() => autoRadio.click());
+    await flush();
+    expect(note()).toBeNull();
+  });
+
   it("「检查更新」拿到下载设置未开启的拦截项：内联展示与启动前拦截相同的原文，不另加按钮", async () => {
     setMockGateVerdict(ID, {
       kind: "confirm",
