@@ -125,6 +125,7 @@ export const ACTION_ERROR = {
   exportWorld: "Couldn't start exporting the world",
   deleteWorldBackup: "Couldn't delete this backup",
   installJava: "Couldn't start downloading Java",
+  updateJava: "Couldn't start updating Java",
   dedicatedGpu: "Couldn't switch to the dedicated graphics card",
   servers: "Couldn't save the server list",
   firstRun: "Couldn't save the first-time setup",

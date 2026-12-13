@@ -890,7 +890,7 @@ describe("下载任务页：进行中", () => {
     const ids = await fourJavaTasks();
     // 第四个任务排队 30 秒后才轮到
     await advance(30_000);
-    javaRuns.get(`${ids[0]}#1`)?.resolve({ component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" });
+    javaRuns.get(`${ids[0]}#1`)?.resolve({ component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, patch: 0, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" });
     await flush();
     expect(launcher.state.tasks.find((t) => t.id === ids[3])?.status).toBe("running");
 
@@ -900,7 +900,7 @@ describe("下载任务页：进行中", () => {
     // 第二批从 0 重新计起
     act(() => emit(CORE_EVENT, { kind: "download", task_id: id, total: 3, finished: 3, bytes: 20 * MB, total_bytes: 20 * MB, transferred: 20 * MB, speed: 10 * MB }));
     await advance(12_000);
-    javaRuns.get(id)?.resolve({ component: "java-runtime-delta", version: { major: 25, minor: 0, security: 1, build: 1, raw: "25.0.1" }, java_executable: "C:/java25.exe" });
+    javaRuns.get(id)?.resolve({ component: "java-runtime-delta", version: { major: 25, minor: 0, security: 1, patch: 0, build: 1, raw: "25.0.1" }, java_executable: "C:/java25.exe" });
     await flush();
 
     const finished = row("Java 25");
@@ -911,7 +911,7 @@ describe("下载任务页：进行中", () => {
   it("任务完成：先在原处把进度推满、留一拍，再换到已结束；通道粘住任务，空出的那条让给排队的，其余通道不换人", async () => {
     const ids = await fourJavaTasks();
     act(() => emit(CORE_EVENT, { kind: "download", task_id: `${ids[0]}#1`, total: 10, finished: 6, bytes: 60 * MB, total_bytes: 100 * MB, speed: 5 * MB }));
-    javaRuns.get(`${ids[0]}#1`)?.resolve({ component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" });
+    javaRuns.get(`${ids[0]}#1`)?.resolve({ component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, patch: 0, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" });
     await flush();
     expect(launcher.state.tasks.find((t) => t.id === ids[0])?.status).toBe("done");
     expect(launcher.state.tasks.find((t) => t.id === ids[3])?.status).toBe("running");
@@ -947,7 +947,7 @@ describe("下载任务页：进行中", () => {
     return { present: all.filter(live), leaving: all.filter((li) => !live(li)) };
   }
 
-  const JAVA_8 = { component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" };
+  const JAVA_8 = { component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, patch: 0, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" };
 
   /** 换到已结束的新行是完成的样子；原处淡出的那份停在收尾：进度条满格，取消键留在原位但不可用，与有收尾这一拍时离开前的样子相同。 */
   function expectLeavingAsFinishing(id: string) {
@@ -1073,7 +1073,7 @@ describe("下载任务页：进行中", () => {
     act(() => emit(CORE_EVENT, { kind: "download", task_id: repaired, total: 900, finished: 900, bytes: 701 * MB, total_bytes: 701 * MB, transferred: 5.5 * MB, speed: MB }));
     act(() => emit(CORE_EVENT, { kind: "download", task_id: present, total: 900, finished: 900, bytes: 701 * MB, total_bytes: 701 * MB, transferred: 0, speed: 0 }));
     await advance(2_000 - SPEED_REFRESH_MS);
-    const java = { component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" };
+    const java = { component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, patch: 0, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" };
     javaRuns.get(repaired)?.resolve(java);
     javaRuns.get(present)?.resolve(java);
     await flush();
@@ -1129,7 +1129,7 @@ describe("下载任务页：进行中", () => {
     expect(shown()).toEqual(["100 MB / 100 MB2.0 MB/s · 即将完成", "100 MB", "剩余 0 B · 即将完成"]);
 
     // 任务完成：总览立即不再计它，行换成完成说明
-    javaRuns.get(`${taskId}#1`)?.resolve({ component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" });
+    javaRuns.get(`${taskId}#1`)?.resolve({ component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, patch: 0, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" });
     await flush();
     expect(downloaded()).toBe("0 B");
     expect(meta()).not.toContain("/ 100 MB");

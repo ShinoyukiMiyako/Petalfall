@@ -143,11 +143,14 @@ describe("卸载钩子的删除名单", () => {
     expect(readSource(revocationSource)).toContain("self.data_dir().join(REVOCATION_DIR)");
     expect(readSource(pluginRevocationSource)).toContain("self.data_dir().join(REVOCATION_DIR)");
     expect(rustConst(pluginRevocationSource, "REVOCATION_DIR")).toBe(rustConst(revocationSource, "REVOCATION_DIR"));
+    // 托管 Java 换新版本时的暂存挂在数据根下，与托管目录并列
+    expect(readSource("crates/petalfall-core/src/java.rs")).toContain("self.data_dir().join(RUNTIME_UPDATE_DIR)");
     expect(targets(body, "RMDir /r")).toEqual(
       [
         rustConst("app/src-tauri/src/logging.rs", "LOGS_DIR"),
         cacheDir,
         rustConst("crates/petalfall-java/src/detect.rs", "MANAGED_RUNTIME_DIR"),
+        rustConst("crates/petalfall-core/src/java.rs", "RUNTIME_UPDATE_DIR"),
         rustConst("crates/petalfall-core/src/authlib.rs", "AGENT_DIR"),
         rustConst("crates/petalfall-core/src/template.rs", "TEMPLATES_DIR"),
         rustConst("crates/petalfall-core/src/move_journal.rs", "MOVES_DIR"),

@@ -323,7 +323,7 @@ describe("下载任务页按片订阅", () => {
     await act(async () => {
       const run = javaRuns.get(`${first.id}#1`);
       if (run === undefined) throw new Error("运行中的任务没有对应的安装命令");
-      run.resolve({ component: "java-runtime-gamma", version: { major: 8, minor: 0, security: 0, build: 1, raw: "8.0.0+1" }, java_executable: "C:/Petal/runtime/8/bin/java.exe" });
+      run.resolve({ component: "java-runtime-gamma", version: { major: 8, minor: 0, security: 0, patch: 0, build: 1, raw: "8.0.0+1" }, java_executable: "C:/Petal/runtime/8/bin/java.exe" });
       await settle();
     });
 

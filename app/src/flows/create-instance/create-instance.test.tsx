@@ -577,7 +577,7 @@ describe("新建实例：完整走一遍", () => {
 
   const java21 = (vendor: string, security: number, missing: string[]): JavaInstallationDto => ({
     path: `C:/Java/${vendor}-21.0.${security}/bin/java.exe`,
-    version: { major: 21, minor: 0, security, build: 0, raw: `21.0.${security}` },
+    version: { major: 21, minor: 0, security, patch: 0, build: 0, raw: `21.0.${security}` },
     is_64bit: true,
     vendor,
     source: "registry",
@@ -977,7 +977,7 @@ describe("新建实例：确认步的 Java 与全局固定的默认 Java", () =>
 
   const runtime = (path: string, major: number, missing: string[]): JavaInstallationDto => ({
     path,
-    version: { major, minor: 0, security: 5, build: 0, raw: `${major}.0.5` },
+    version: { major, minor: 0, security: 5, patch: 0, build: 0, raw: `${major}.0.5` },
     is_64bit: true,
     vendor: "Eclipse Adoptium",
     source: "registry",

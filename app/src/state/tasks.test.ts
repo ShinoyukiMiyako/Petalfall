@@ -1119,7 +1119,7 @@ describe("下载队列：状态容器", () => {
     vi.useRealTimers();
   });
 
-  const runtime = (raw: string) => ({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, build: 11, raw }, java_executable: "C:/java.exe" });
+  const runtime = (raw: string) => ({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw }, java_executable: "C:/java.exe" });
 
   it("四个任务：三个同时开始，第四个排队；一个完成后第四个立刻开始", async () => {
     const store = await startedStore();

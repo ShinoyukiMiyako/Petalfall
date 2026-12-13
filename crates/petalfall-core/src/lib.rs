@@ -172,7 +172,7 @@ pub use instance_upgrade::{
     CurrentUnknownReason, MigrationChoice, ModFailure, UpgradeBlocker, UpgradeOutcome,
     UpgradePreview, UpgradeRequest,
 };
-pub use java::RemovedJavaPath;
+pub use java::{JavaUpdate, JavaUpdateOutcome, RemovedJavaPath};
 pub use launch::{
     FailureCode, InstanceLaunchSettings, JavaChoice, LaunchAccount, LaunchEvent, LaunchEventSink,
     LaunchFailed, LaunchFailure, LaunchPhase, LaunchRequest, LaunchStage, LaunchWarning,

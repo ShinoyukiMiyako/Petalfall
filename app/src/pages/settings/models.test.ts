@@ -22,7 +22,7 @@ import {
 function runtime(path: string, major: number, overrides: Partial<JavaInstallationDto> = {}): JavaInstallationDto {
   return {
     path,
-    version: { major, minor: 0, security: 0, build: 0, raw: `${major}.0.0` },
+    version: { major, minor: 0, security: 0, patch: 0, build: 0, raw: `${major}.0.0` },
     is_64bit: true,
     vendor: "Eclipse Adoptium",
     source: "registry",
@@ -109,9 +109,9 @@ describe("Java 分区推导", () => {
   it("运行时排序：主版本、小版本、补丁号降序，最后按路径", () => {
     const list = [
       runtime("z", 17),
-      runtime("b", 21, { version: { major: 21, minor: 0, security: 3, build: 0, raw: "21.0.3" } }),
-      runtime("a", 21, { version: { major: 21, minor: 0, security: 3, build: 0, raw: "21.0.3" } }),
-      runtime("c", 21, { version: { major: 21, minor: 0, security: 7, build: 0, raw: "21.0.7" } }),
+      runtime("b", 21, { version: { major: 21, minor: 0, security: 3, patch: 0, build: 0, raw: "21.0.3" } }),
+      runtime("a", 21, { version: { major: 21, minor: 0, security: 3, patch: 0, build: 0, raw: "21.0.3" } }),
+      runtime("c", 21, { version: { major: 21, minor: 0, security: 7, patch: 0, build: 0, raw: "21.0.7" } }),
     ];
     expect(sortRuntimes(list).map((r) => r.path)).toEqual(["c", "a", "b", "z"]);
   });

@@ -1038,7 +1038,7 @@ describe("改名迁移任务", () => {
     const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
-    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
+    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
     await settle();
     expect(callsOf(ipc, "set_instance_settings").map((a) => a.id)).toEqual(["生存二"]);
   });
@@ -1346,7 +1346,7 @@ describe("改名已落盘、之后的读取失败：内存里挂在旧 id 上的
     const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
-    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
+    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
     await settle();
     expect(callsOf(ipc, "set_instance_settings").map((a) => a.id)).toEqual(["生存二"]);
   });

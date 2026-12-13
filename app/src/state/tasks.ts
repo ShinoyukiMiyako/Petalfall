@@ -82,6 +82,8 @@ export function taskDedupeKey(spec: TaskSpec): string {
       return `repair_instance|${String(a.id).toLowerCase()}`;
     case "install_java":
       return `install_java|${String(a.requiredMajor)}`;
+    case UPDATE_JAVA_COMMAND:
+      return `${UPDATE_JAVA_COMMAND}|${String(a.requiredMajor)}`;
     case "install_resource":
     case "install_mod":
     case "install_mods":
@@ -246,6 +248,12 @@ export const CLONE_TASK_COMMAND = "clone_instance";
  * 不挂在实例上，也与游戏目录无关。
  */
 export const SAVE_RESOURCE_COMMAND = "save_resource_file";
+
+/**
+ * 把托管 Java 运行时换成 Mojang 清单上的版本的任务命令，带着 requiredMajor 一个参数。后端按进程的映像路径判断旧版本有没有被使用，
+ * 有就只下载、不替换（结果为 deferred），所以不与任何任务排开。
+ */
+export const UPDATE_JAVA_COMMAND = "update_java";
 
 /**
  * 会报步骤的任务命令（新建、导入整合包、从其他启动器导入、补全、移动、复制与升级实例，导出与就地更新整合包，恢复存档备份）。
@@ -762,7 +770,7 @@ export function retryRepeatsReason(task: Pick<Task, "error">): string | null {
 }
 
 /** Java 运行时装在数据目录里，另存的文件落在玩家选的文件夹里，都与游戏目录无关：这些任务的重试不看游戏目录，命令也不带它。 */
-export const GAME_DIR_FREE_COMMANDS: ReadonlySet<string> = new Set(["install_java", SAVE_RESOURCE_COMMAND]);
+export const GAME_DIR_FREE_COMMANDS: ReadonlySet<string> = new Set(["install_java", UPDATE_JAVA_COMMAND, SAVE_RESOURCE_COMMAND]);
 
 /**
  * 任务发起时所在的游戏目录；不知道为 null（加上这一项之前写的任务日志）。移动的源目录就是发起时的游戏目录，

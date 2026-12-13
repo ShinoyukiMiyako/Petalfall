@@ -319,7 +319,7 @@ describe("首次启动向导：推进与收尾", () => {
   it("第二步的 Java 列表照样列出缺运行时文件的，并给它标「不完整」", async () => {
     const runtime = (major: number, missing: string[]) => ({
       path: `C:\\Java\\jdk-${major}\\bin\\java.exe`,
-      version: { major, minor: 0, security: 2, build: 0, raw: `${major}.0.2` },
+      version: { major, minor: 0, security: 2, patch: 0, build: 0, raw: `${major}.0.2` },
       is_64bit: true,
       vendor: "Eclipse Adoptium",
       source: "registry",

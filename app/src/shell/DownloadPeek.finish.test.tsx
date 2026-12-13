@@ -134,7 +134,7 @@ async function openPeek() {
   await flush();
 }
 
-const javaResult = (major: number) => ({ component: "java-runtime-delta", version: { major, minor: 0, security: 1, build: 1, raw: `${major}.0.1` }, java_executable: `C:/java${major}.exe` });
+const javaResult = (major: number) => ({ component: "java-runtime-delta", version: { major, minor: 0, security: 1, patch: 0, build: 1, raw: `${major}.0.1` }, java_executable: `C:/java${major}.exe` });
 
 beforeEach(async () => {
   vi.useFakeTimers();

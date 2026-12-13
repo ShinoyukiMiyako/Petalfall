@@ -98,7 +98,7 @@ describe("入队上下文与未看过的失败随任务一起清掉", () => {
     expect(refsOf(store).unseenFailures).toEqual([]);
     expectAligned(store);
 
-    running.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
+    running.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
     await settle();
     // 入队上下文还在才知道装好后要带「启动」这个实例
     const done = store.getState().toasts.find((t) => t.tone === "success");

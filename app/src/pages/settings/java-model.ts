@@ -16,13 +16,14 @@ export type JavaNote =
   | { kind: "missing"; majors: number[]; remedy: "auto" | "manual" | "pinned" }
   | { kind: "bits32" };
 
-/** 主版本降序；同主版本按小版本、补丁号降序，路径兜底保证顺序稳定。 */
+/** 主版本降序；同主版本按小版本、安全更新号、紧急修复号降序，路径兜底保证顺序稳定。 */
 export function sortRuntimes(list: readonly JavaInstallationDto[]): JavaInstallationDto[] {
   return [...list].sort(
     (a, b) =>
       b.version.major - a.version.major ||
       b.version.minor - a.version.minor ||
       b.version.security - a.version.security ||
+      b.version.patch - a.version.patch ||
       a.path.localeCompare(b.path),
   );
 }

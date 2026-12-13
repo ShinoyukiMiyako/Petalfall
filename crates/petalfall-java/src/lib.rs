@@ -37,7 +37,7 @@ pub use error::{Error, Result};
 pub use registry::{RegistryHive, RegistryReader, WindowsRegistry};
 pub use runtime::{
     CandidateOrder, InstalledRuntime, JavaRuntimeInstaller, MOJANG_JAVA_RUNTIME_ALL, RuntimeFile,
-    RuntimeLink, RuntimePlan, SourceRewriter, current_platform,
+    RuntimeLink, RuntimePlan, SourceRewriter, current_platform, offered_version,
 };
 pub use select::{rank_for_major, select_for_major};
 pub use version::{JavaVersion, ProbedJava, parse_java_version_output};

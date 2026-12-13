@@ -122,7 +122,7 @@ const leavingText = (root: ParentNode) => [...root.querySelectorAll("[inert]")].
 function installation(path: string, major: number): JavaInstallationDto {
   return {
     path,
-    version: { major, minor: 0, security: 5, build: 0, raw: `${major}.0.5` },
+    version: { major, minor: 0, security: 5, patch: 0, build: 0, raw: `${major}.0.5` },
     is_64bit: true,
     vendor: "Eclipse Adoptium",
     source: "registry",

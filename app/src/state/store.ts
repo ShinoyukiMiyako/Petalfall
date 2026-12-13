@@ -107,7 +107,7 @@ import type {
   WorldSourceDto,
 } from "../ipc/instances";
 import * as javaIpc from "../ipc/java";
-import type { InstalledRuntimeDto, JavaInstallationDto, RemoveJavaPathDto } from "../ipc/java";
+import type { InstalledRuntimeDto, JavaInstallationDto, JavaUpdateOutcomeDto, RemoveJavaPathDto } from "../ipc/java";
 import * as launchIpc from "../ipc/launch";
 import { blockedFilesOf, claimBlockedFiles, claimBlockedFilesFromDownloads, downloadsFolder, parseBlockedFiles, type BlockedFileDto, type ClaimReportDto, type ModpackExportOptions, type ModpackExportOutcomeDto, type ModpackInstallOutcomeDto, type ModpackSource } from "../ipc/modpack";
 import * as modpackSyncIpc from "../ipc/modpack-sync";
@@ -127,6 +127,7 @@ import { describeError, errorRecord, errorRecordText, errorText, gameDirDataReje
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type LoginState } from "./login";
 import { network as appNetwork, type NetworkMonitor } from "./online";
 import { askPackGate, cancelPackGateFor, renamePackGatePrompt, requestAutoFollow } from "./pack-gate";
+import { JAVA_UPDATES_RESOURCE } from "./queries/catalog";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
 import { LAUNCHER_SETTINGS_RESOURCE } from "./queries/foreign";
 import { MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "./queries/modpack";
@@ -197,6 +198,7 @@ import {
   taskByAttempt,
   tasksToStart,
   trimHistory,
+  UPDATE_JAVA_COMMAND,
   UPGRADE_TASK_COMMAND,
   type CompositeProgress,
   WORLD_TASK_COMMANDS,
@@ -459,6 +461,8 @@ type TaskMeta =
   | { type: "repair"; launchAfter: boolean; starter: StarterPick[] }
   /** pinFor：下载完把这个实例的 Java 固定为新装的运行时（崩溃诊断「下载 Java N」）。 */
   | { type: "java"; major: number; launchAfter: string | null; pinFor: string | null }
+  /** auto：后台自动更新排的；已是最新版本时不发通知（只有后台检查与这一次取清单的来源不同时才会这样，每一轮都发就成了打扰）。 */
+  | { type: "java_update"; major: number; auto: boolean }
   | { type: "mods"; instanceId: string; name: string; dependencies: number }
   /** 新实例的开局 Mod：一个组合任务装好勾选的几个。 */
   | { type: "starter"; instanceId: string; count: number }
@@ -752,6 +756,8 @@ export interface LauncherActions {
   rollback(instanceId: string, eventId: string): Promise<void>;
   /** launchAfter：装好后通知带「启动」这个实例；pinFor：装好后把这个实例的 Java 固定为新装的运行时。 */
   installJava(major: number, opts?: { launchAfter?: string; pinFor?: string }): Promise<void>;
+  /** 排一个托管 Java 的更新任务。auto：后台自动更新到点时排的，这个主版本已在队列里时静默跳过，不提示重复。 */
+  updateJava(major: number, opts?: { auto?: boolean }): Promise<void>;
   // 存档备份（world 是存档文件夹名，name 是界面上显示的存档名）
   /** 入队一个手动备份任务；同一件事已在队列里时只提示重复。 */
   backupWorld(instanceId: string, world: string, name: string): Promise<void>;
@@ -836,6 +842,7 @@ const TASK_COMMANDS = new Set([
   "repair_instance",
   ...MODPACK_SYNC_COMMANDS,
   "install_java",
+  UPDATE_JAVA_COMMAND,
   "install_mod",
   "install_mods",
   "install_resource",
@@ -1041,6 +1048,11 @@ function metaFromSpec(task: Task): TaskMeta | null {
       const major = args.requiredMajor;
       if (typeof major !== "number") throw new Error("任务 install_java 缺少 requiredMajor");
       return { type: "java", major, launchAfter: null, pinFor: null };
+    }
+    case UPDATE_JAVA_COMMAND: {
+      const major = args.requiredMajor;
+      if (typeof major !== "number") throw new Error(`任务 ${UPDATE_JAVA_COMMAND} 缺少 requiredMajor`);
+      return { type: "java_update", major, auto: false };
     }
     case "install_mods": {
       const items = modItems(args);
@@ -1420,6 +1432,7 @@ function renamedMeta(meta: TaskMeta, from: string, to: string): TaskMeta {
     case "repair":
     case "export":
     case "saved":
+    case "java_update":
       return meta;
   }
 }
@@ -3390,6 +3403,8 @@ export class LauncherStore {
         this.set((raw) => ({ tasks: raw.tasks.map((t) => (t.id === task.id ? { ...t, detail: TASK_TEXT.javaDetail(runtime.version.raw) } : t)) }));
         this.scheduleJournal();
         invalidateResources("java");
+        // 装进的是已有的托管目录时，那一份换成了清单上的版本
+        invalidateResources(JAVA_UPDATES_RESOURCE);
         // 运行时装在数据目录里、哪个目录都能用；固定与通知上的启动却按实例名作用在当前目录上，下载途中切了目录就落到这边的同名实例上
         const target = meta.pinFor !== null ? meta.pinFor : meta.launchAfter;
         const elsewhere = target === null ? null : this.landedElsewhere(task);
@@ -3402,6 +3417,25 @@ export class LauncherStore {
         if (meta.pinFor !== null) await this.actions.updateInstanceSettings(meta.pinFor, { java: runtime.java_executable });
         const copy = meta.pinFor === null ? TASK_TOAST.java(meta.major) : TASK_TOAST.javaPinned(meta.major, this.renamedSince(meta.pinFor, mark));
         this.pushToast("success", copy.title, copy.body, meta.launchAfter === null ? undefined : this.launchAction(this.renamedSince(meta.launchAfter, mark)));
+        return;
+      }
+      case "java_update": {
+        const outcome = result as JavaUpdateOutcomeDto;
+        const detail =
+          outcome.status === "updated"
+            ? TASK_TEXT.javaUpdatedDetail(outcome.to)
+            : outcome.status === "deferred"
+              ? TASK_TEXT.javaUpdateDeferredDetail(outcome.to)
+              : TASK_TEXT.javaCurrentDetail(outcome.version);
+        this.set((raw) => ({ tasks: raw.tasks.map((t) => (t.id === task.id ? { ...t, detail } : t)) }));
+        this.scheduleJournal();
+        invalidateResources("java");
+        invalidateResources(JAVA_UPDATES_RESOURCE);
+        if (outcome.status === "updated") this.pushToast("success", TASK_TOAST.javaUpdated(meta.major, outcome.to).title);
+        else if (outcome.status === "deferred") {
+          const copy = TASK_TOAST.javaUpdateDeferred(meta.major, outcome.to);
+          this.pushToast("info", copy.title, copy.body);
+        } else if (!meta.auto) this.pushToast("info", TASK_TOAST.javaCurrent(meta.major).title);
         return;
       }
       case "mods": {
@@ -5250,6 +5284,17 @@ export class LauncherStore {
             launchAfter: opts.launchAfter === undefined ? null : opts.launchAfter,
             pinFor: opts.pinFor === undefined ? null : opts.pinFor,
           },
+          `Java ${major}`,
+        );
+      },
+      async updateJava(major, opts = {}) {
+        const auto = opts.auto === true;
+        const spec = { command: UPDATE_JAVA_COMMAND, args: { requiredMajor: major } };
+        // 后台到点时这一版可能已被玩家手动排上：那是同一件事，不算重复提交
+        if (auto && findDuplicate(store.raw.tasks, spec) !== undefined) return;
+        store.enqueue(
+          { kind: "java", title: TASK_TEXT.javaUpdateTitle(major), detail: TASK_TEXT.javaUpdateDetailPending, instanceId: null, spec },
+          { type: "java_update", major, auto },
           `Java ${major}`,
         );
       },

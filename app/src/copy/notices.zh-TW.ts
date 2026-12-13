@@ -116,6 +116,7 @@ export const ACTION_ERROR = {
   exportWorld: "無法開始匯出存檔",
   deleteWorldBackup: "無法刪除此備份",
   installJava: "無法開始下載 Java",
+  updateJava: "無法開始更新 Java",
   dedicatedGpu: "無法改用獨立顯示卡",
   servers: "伺服器清單未儲存",
   firstRun: "無法儲存首次設定",
