@@ -682,6 +682,8 @@ export interface LauncherActions {
   deleteInstance(id: string, worldCount: number): Promise<void>;
   renameInstance(id: string, name: string): Promise<string>;
   updateInstanceSettings(id: string, patch: Partial<InstanceSettings>): Promise<InstanceSettings>;
+  /** 改实例的启动前后命令与环境变量：读出整份、合上补丁再整份写回，与 updateInstanceSettings 排同一条读改写链。失败原样抛出。 */
+  updateLaunchHooks(id: string, patch: Partial<instancesIpc.LaunchHooksDto>): Promise<instancesIpc.LaunchHooksDto>;
   /**
    * 把本机一张图片用作卡面背景或封面方块，返回写下的设置（背景位同时把背景设为图片）。与 updateInstanceSettings
    * 排同一条读改写链；完成后实例设置的查询失效、实例列表重扫（取图键只由列表给出）。失败原样抛给调用方。
@@ -4962,6 +4964,14 @@ export class LauncherStore {
         });
         invalidateResources(`settings:${id}`);
         if (LISTED_INSTANCE_SETTINGS.some((key) => key in patch)) await store.fetchInstances();
+        return saved;
+      },
+      async updateLaunchHooks(id, patch) {
+        const saved = await store.queueInstanceSettings(id, async () => {
+          const current = await instancesIpc.getLaunchHooks(id);
+          return instancesIpc.setLaunchHooks(id, { ...current, ...patch });
+        });
+        invalidateResources(`settings:${id}:hooks`);
         return saved;
       },
       async importCoverImage(id, slot, path) {

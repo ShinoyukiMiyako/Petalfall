@@ -20,6 +20,8 @@ import {
   type InstanceModpackDto,
   type InstanceSettingsDto,
   type InstallSpecDto,
+  type LaunchHooksDto,
+  RESERVED_ENV_NAMES,
   type LoaderChoice,
   type LoaderVersionDto,
   type ManifestWire,
@@ -173,6 +175,8 @@ interface MockInstance {
   modpack: InstanceModpackDto | null;
   /** 是否为自托管签名清单订阅的实例；缺省按 false 处理。 */
   signedPack?: boolean;
+  /** 启动前后命令与环境变量；没设过时缺省。复制实例时不随复制，与后端一致。 */
+  hooks?: LaunchHooksDto;
   /** 传统布局的加载器版本经 inheritsFrom 指向的原版实例。 */
   inheritsFrom: string | null;
   content: InstanceContentDto;
@@ -1302,6 +1306,54 @@ function validateSettings(s: InstanceSettingsDto): void {
   if (width < 320 || width > 7680 || height < 240 || height > 4320) {
     throw violation("resolution", `宽应在 320-7680、高应在 240-4320 之间，收到 ${width}×${height}`);
   }
+}
+
+// ---------------------------------------------------------------- 启动前后命令（与后端逐项一致）
+
+const HOOKS_KEYS = ["pre_launch", "wait_pre_launch", "post_exit", "env"] as const;
+
+function defaultHooks(): LaunchHooksDto {
+  return { pre_launch: null, wait_pre_launch: true, post_exit: null, env: [] };
+}
+
+function parseHooks(raw: unknown): LaunchHooksDto {
+  const malformedHooks = (message: string) => invalid("hooks", "malformed", `启动前后命令格式无效：${message}`);
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw malformedHooks("应为对象");
+  const h = raw as Record<string, unknown>;
+  const unknown = Object.keys(h).find((k) => !(HOOKS_KEYS as readonly string[]).includes(k));
+  if (unknown !== undefined) throw malformedHooks(`无法识别的字段 ${unknown}`);
+  const command = (key: "pre_launch" | "post_exit"): string | null => {
+    const v = h[key];
+    if (v === null) return null;
+    if (typeof v !== "string") throw malformedHooks(`${key} 应为字符串或 null`);
+    return v;
+  };
+  if (typeof h.wait_pre_launch !== "boolean") throw malformedHooks("缺少 wait_pre_launch");
+  if (!Array.isArray(h.env)) throw malformedHooks("缺少 env");
+  const env = h.env.map((item: unknown) => {
+    if (typeof item !== "object" || item === null) throw malformedHooks("env 的每一项应为对象");
+    const { name, value, ...rest } = item as Record<string, unknown>;
+    if (typeof name !== "string" || typeof value !== "string" || Object.keys(rest).length > 0) throw malformedHooks("env 的每一项应为 { name, value }");
+    return { name, value };
+  });
+  return { pre_launch: command("pre_launch"), wait_pre_launch: h.wait_pre_launch, post_exit: command("post_exit"), env };
+}
+
+function validateHooks(hooks: LaunchHooksDto): void {
+  const violation = (field: string, reason: string) => new IpcError("invalid_argument", `启动前后命令的 ${field} 不合法：${reason}`, { field, reason });
+  for (const field of ["pre_launch", "post_exit"] as const) {
+    const command = hooks[field];
+    if (command === null) continue;
+    if (command.trim() === "") throw violation(field, "没有命令时应为 null，而不是空字符串");
+    if (/[\r\n\0]/.test(command)) throw violation(field, "命令只能有一行");
+  }
+  hooks.env.forEach((v, index) => {
+    const n = index + 1;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.name)) throw violation("env", `第 ${n} 个变量名 ${JSON.stringify(v.name)} 无效：只能由字母、数字与下划线组成，且不能以数字开头`);
+    if (RESERVED_ENV_NAMES.some((reserved) => reserved === v.name.toUpperCase())) throw violation("env", `第 ${n} 个变量 ${v.name} 由启动器管理，不能自行设置`);
+    if (hooks.env.slice(0, index).some((e) => e.name.toUpperCase() === v.name.toUpperCase())) throw violation("env", `第 ${n} 个变量 ${v.name} 与前面的变量重名`);
+    if (/[\r\n\0]/.test(v.value)) throw violation("env", `第 ${n} 个变量 ${v.name} 的值只能有一行`);
+  });
 }
 
 // ---------------------------------------------------------------- 卡面图片
@@ -2465,6 +2517,19 @@ export const handlers: MockHandlers = {
   },
 
   import_cover_image: importCoverImage,
+
+  get_launch_hooks: (args) => requireInstance(str(args, "id")).hooks ?? defaultHooks(),
+
+  // 与后端同序：格式不对先报，再占住实例，之后才校验取值与实例是否存在。
+  set_launch_hooks: (args) => {
+    const id = str(args, "id");
+    const hooks = parseHooks(args.hooks);
+    return withMockInstance(id, "modifying", () => {
+      validateHooks(hooks);
+      requireInstance(id).hooks = hooks;
+      return hooks;
+    });
+  },
 
   list_instance_content: (args) => {
     const id = str(args, "id");

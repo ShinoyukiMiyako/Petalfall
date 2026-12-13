@@ -1,4 +1,4 @@
-// 实例设置：外观、内存、Java、JVM 参数、版本隔离与窗口、实例管理。
+// 实例设置：外观、内存、Java、JVM 参数、版本隔离与窗口、启动前后命令与环境变量、实例管理。
 // 除 JVM 参数外都是改了立即保存：JVM 参数是自由文本，留一个显式的保存，免得半句参数被存下来。
 // 保存是乐观的：控件先显示新值，失败时统一错误处理报错、控件回到磁盘上的值。
 
@@ -19,7 +19,7 @@ import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { describeError } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
-import { useInstanceSettings } from "../../state/queries/instance";
+import { useInstanceSettings, useLaunchHooks } from "../../state/queries/instance";
 import { useTemplateInfo } from "../../state/queries/starter";
 import type { ResourceResult } from "../../state/resource";
 import { reimportRoute } from "../../state/route";
@@ -46,6 +46,7 @@ import { AppearanceCard } from "./AppearanceCard";
 import { ISOLATION_POLICY_LABEL, JVM_PRESET_LABEL, SETTINGS_COPY } from "./copy";
 import { useJavaInfo, useMemoryInfo, type JavaInfo, type JavaInfoSource, type MemoryInfo } from "./hooks";
 import styles from "./instance.module.css";
+import { LaunchHooksCards } from "./LaunchHooksCards";
 import {
   chosenRuntime,
   deletableWorldCount,
@@ -138,9 +139,10 @@ export function SettingsTab({ inst, queryId, ops }: SettingsTabProps) {
   const editor = useSettingsEditor(inst.id, settings, ops.settingsReason);
   const java = useJavaInfo(inst, settings);
   const memory = useMemoryInfo(inst, settings, queryId);
+  const hooks = useLaunchHooks(queryId);
   // 整页一个加载门：300 ms 内都读到就不出骨架；骨架出现后至少停留 300 ms，几张卡一起换成内容。
   // 等待期间各卡照样画同尺寸的骨架、只是看不见：数据到了原位交叉淡入，不先塌成卡头、再一齐撑开把下面推走
-  const gate = useLoadingGate(editor === null || java.status === "loading" || memory.status === "loading");
+  const gate = useLoadingGate(editor === null || java.status === "loading" || memory.status === "loading" || hooks.status === "loading");
   // 横幅出入、某张卡变高变矮（数据到达、切换模式、提示出没）时，下面的内容从旧位置滑过去
   const stack = useReflow<HTMLDivElement>();
   const reflowGrid = useReflow<HTMLDivElement>();
@@ -205,6 +207,7 @@ export function SettingsTab({ inst, queryId, ops }: SettingsTabProps) {
         <JavaCard inst={inst} editor={editor} java={java} view={gate.view} />
         <JvmCard editor={editor} java={java} view={gate.view} slow={gate.slow} onPress={press} />
         <WindowCard inst={inst} editor={editor} view={gate.view} />
+        <LaunchHooksCards id={inst.id} hooks={hooks} locked={ops.settingsReason} view={gate.view} />
         <ManageCard inst={inst} ops={ops} />
       </div>
     </div>
