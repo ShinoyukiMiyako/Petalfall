@@ -755,13 +755,14 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - `stage` 作业传桶的做法与 dev 的 `publish` 相同（见上文的上传、上传记录与读回）：`upload-to-mirrors.sh` 每个桶每个文件 600 秒、传完即读回，工作流里没有单独的读回步骤；上传、生成清单、校验清单读同一份 `$RUNNER_TEMP/mirror-record.tsv`。beta 没有允许缺的桶，哪个桶传不上都让 `stage` 失败，重跑这个作业；清单三个桶源与 `github` 一个不少。
 - `cn` 同样由国内的自托管机上传（见上文的国内上传 cn），作业 `upload-cn` 在 beta 上只在 beta 分支跑，`needs: [build, sign]`：排在签名审批之后，被拒批的版本不该往 `beta/` 写删不掉的对象。它往 `cn` 传之前先跑与 `stage` 相同的版本号检查（`.github/scripts/check-beta-version.sh`：比香港 beta 清单与所有 `v*` tag，`stage` 上传之前照样再跑一遍），再按审批时记下的 sha256 核对两个包，会在这两处失败的运行不在 `cn` 留下删不掉的目录；这台机器因此要读香港 beta 清单与 GitHub 上的 tag。这台机器跨任务常驻，被污染时最多传错字节或在 `cn` 的 `beta/` 下多写对象，让这一版发不出去：`stage` 读回对不上就失败，签名验不过的包客户端也不会装。`upload-cn` 失败时 `stage` 跟着跳过，这一版不发；没配凭据时它只打警告，`stage` 照旧自己往 `cn` 传。`stage` 只读回 `cn` 还是自己传的判法与 dev 的 `publish` 相同。`stage` 在转正之前失败、`cn` 已由 `upload-cn` 传过时，在这次运行上单独重跑 `upload-cn`（`stage`、`publish-hk` 跟着重跑）：只重跑 `stage` 时 `upload-cn` 交来的是上一次尝试的目录，`stage` 只能退回托管机往 `cn` 跨境上传。`upload-cn` 不另设并发组，beta 同一分支的运行由工作流级的组整个串行。
 - 构建作业在「确定版本号」之后、编译之前跑「读出各通道已发布的版本」：`release-heads.mjs` 的 `read`、`gate beta`、`data-format beta`（见上文），这一步末尾再由 `floors beta` 算出本包的出厂底线（`{"stable":…}`），写进 `$GITHUB_ENV` 的 `PETALFALL_RELEASE_FLOORS` 与这一步的输出 `floors`；它排在「写入发布更新公钥」之前，注入与打包两步仍紧挨着。测试版低于预览版、核心号高于已发布的正式版都在这里查，正式版有没有发布同样只采信验得过签名的清单，不再读未验签的正式版清单。不在 beta 分支上的手动演练（`workflow_dispatch`）照常读取、照常验签，读取出错照样失败，检查不过只打 notice：演练的包本来就不发布。打包启动器之后同样在 `Petalfall.exe` 里核对没有编进 CPU 抖动熵源；构建首装引导程序之后同样无条件核对载荷头与内嵌的更新公钥，核对公钥那一步同样 `grep -F` 出厂底线；载荷头的 magic、数据格式号与能力位，上一个测试版的数据格式号（不倒退的检查跳过时照实写跳过）、各通道已发布的版本与出厂底线（编进包里的原样，`build-info.json` 的 `releaseFloors`）写进签名前审批看的 job summary，同一份内容存成 `build-info.json` 随 Release 发出去留档。
+- Release 的正文由 `.github/scripts/release-body.mjs` 拼出，测试版与正式版共用：以更新说明开头（启动器资讯的摘要取正文第一行），之后是该下哪个包、两个包的 SHA-256 与核对命令、SmartScreen 的放行办法，说法与 `SECURITY.md` 一致。
 
 正式版的发布链路（`.github/workflows/stable-release.yml`）由推送 main 触发，作业划分、先后与凭据隔离同 beta，`beta-release-contract.test.mjs` 用同一组断言核对两份工作流。不在 main 上手动跑（`workflow_dispatch`）只演练构建与 `gate`，挂环境的作业一律跳过。与 beta 不同的几处：
 
 - 版本号原样取提交里 `tauri.conf.json` 的 `version`，流水线不改它、不带序号：X.Y.0 随晋级从 beta 带进来，补丁 X.Y.Z 在补丁分支上先改好。同名 tag 已经存在时，构建作业在「确定版本号」那一步就失败。上传之前的版本号检查是 `.github/scripts/check-stable-version.sh`：比香港 stable 清单，tag 只比正式版形状的，理由同 `gate` 不与测试版比。
 - 不另建环境，沿用 `release-signing`、`updates-beta` 与 `updates-beta-cn`：签名要同一把发布钥，同样每版在签名之前审批一次；桶凭据与香港推送钥也是测试版那几份。所以后两个环境的部署分支要放行 main，两个 OSS 子用户要加上各自那几个桶的 `stable/*`，香港机上 beta 那把推送钥要放行 stable 清单，按清单的版本号决定写哪个通道。哪一样没配好，正式版都在相应的作业失败，碰不到测试版。
 - 出厂底线恒为 `{}`，照样写进 `PETALFALL_RELEASE_FLOORS`（官方构建缺它编译不过），但不在 `Petalfall.exe` 里找，也不写进 `build-info.json`：两个字符处处找得到，找到了说明不了什么。`build-info.json` 与 job summary 由 `.github/scripts/stable-build-info.mjs` 写，上一版的数据格式号记在 `previousStableDataFormat`。
-- Release 不是预发布，在草稿转正的同一次请求里标成 latest。正文以更新说明开头（启动器资讯的摘要取正文第一行），之后是该下哪个包、两个包的 SHA-256 与核对命令、SmartScreen 的放行办法，说法与 `SECURITY.md` 一致。
+- Release 不是预发布，在草稿转正的同一次请求里标成 latest。
 - 安装包在 `sign` 之前定稿。`sign` 只产出分离的 `.sig`，之后的作业都按 `build` 记下的 sha256 核对同一份字节；要改安装包字节的步骤只能排在它前面。
 
 各环境里同名的几样：

@@ -650,7 +650,7 @@ jobs:
           " "$MANIFEST" "$signature")"
           node .github/scripts/verify-update-signature.mjs .github/release-updater.pub "$BOOTSTRAP" "$signature" "$manifest_version"
 
-      # 正文以更新说明开头：启动器资讯的摘要取正文第一行。核对与 SmartScreen 的说法与 SECURITY.md「安装包」一节一致。
+      # 正文与测试版共用一份写法：更新说明在前，之后是安装、核对与 SmartScreen 的说明。
       - name: 生成 SHA256SUMS 与 Release 正文
         id: body
         run: |
@@ -658,21 +658,7 @@ jobs:
           installer_name="$(basename "$INSTALLER")"
           (cd "$(dirname "$BOOTSTRAP")" && sha256sum -- "$bootstrap_name" "$installer_name") > "$SUMS"
           body="$RUNNER_TEMP/release-body.md"
-          {
-            cat "$NOTES"
-            printf '\n\n---\n\n### 安装\n\n'
-            echo "首次安装请下载 \`$bootstrap_name\`；它被安全软件拦下时，改用原生 NSIS 包 \`$installer_name\`。已经安装落樱的，在「设置 · 关于」里检查更新即可。支持 Windows 10 与 Windows 11。"
-            printf '\n### 核对安装包\n\n两个安装包的 SHA-256（与附件 SHA256SUMS 相同）：\n\n```\n'
-            cat "$SUMS"
-            printf '```\n\n在 PowerShell 里算出安装包的值，与上面同名文件的那一行比对，大小写不论：\n\n```powershell\n'
-            echo "(Get-FileHash .\\$bootstrap_name -Algorithm SHA256).Hash"
-            printf '```\n\n'
-            echo "对不上时请不要安装，按 [SECURITY.md]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/SECURITY.md) 的「报告漏洞」报告。"
-            printf '\n### Windows 的安全提示\n\n'
-            echo "安装包没有代码签名（Authenticode），Windows SmartScreen 可能提示「Windows 已保护你的电脑」。请先确认文件来自本页或官网 <https://petalfall.org>，再点「更多信息」，然后点「仍要运行」。"
-            printf '\n---\n\n'
-            echo "main 分支 ${GITHUB_SHA::8} 的构建，构建记录见 $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID，提交与工具链版本见附件 build-info.json。"
-          } > "$body"
+          node .github/scripts/release-body.mjs stable "$NOTES" "$SUMS" "$bootstrap_name" "$installer_name" "$body"
           cat "$body"
           echo "body=$body" >> "$GITHUB_OUTPUT"
 
