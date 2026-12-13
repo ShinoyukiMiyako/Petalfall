@@ -232,6 +232,7 @@ fn desired_cell<'a>(
                 Other => Cell::KeepUntracked,
                 _ if same => Cell::Adopt { on_disk },
                 Managed => Cell::PlayerReplace,
+                Soft if adopt_pack => Cell::PlayerReplace,
                 Soft => Cell::Baseline { soft: true },
                 Seed => Cell::Baseline { soft: false },
             }
@@ -1075,6 +1076,8 @@ mod tests {
         NewOnDiskSame,
         /// D 有，L 无，K 有且不同。
         NewOnDiskDiffers,
+        /// 同上，玩家选了改用整合包的。
+        NewOnDiskAdopt,
         /// D 有，L 有，K 无。
         Missing,
         /// 同上，补账时选了保持不要。
@@ -1109,9 +1112,12 @@ mod tests {
                 world.desired.push(new);
                 world.disk.push(on_disk(path, NEW));
             }
-            Row::NewOnDiskDiffers => {
+            Row::NewOnDiskDiffers | Row::NewOnDiskAdopt => {
                 world.desired.push(new);
                 world.disk.push(on_disk(path, PLAYER));
+                if matches!(row, Row::NewOnDiskAdopt) {
+                    world.choices.adopt_pack.push(path.to_owned());
+                }
             }
             Row::Missing => {
                 world.ledger.push(tracked(&old));
@@ -1232,6 +1238,15 @@ mod tests {
                 [
                     act(PLAYER_STASH, vec![PlayerModified], fresh),
                     act(Action::Keep, vec![SoftKept], fresh),
+                    act(Action::Keep, vec![], fresh),
+                    act(Action::Keep, vec![], After::Absent),
+                ],
+            ),
+            (
+                Row::NewOnDiskAdopt,
+                [
+                    act(PLAYER_STASH, vec![PlayerModified], fresh),
+                    act(PLAYER_STASH, vec![PlayerModified], fresh),
                     act(Action::Keep, vec![], fresh),
                     act(Action::Keep, vec![], After::Absent),
                 ],
