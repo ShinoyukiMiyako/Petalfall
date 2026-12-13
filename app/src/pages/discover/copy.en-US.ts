@@ -253,6 +253,7 @@ export const INSTALL_COPY = {
   instanceNeedsReimport: "The modpack import didn't finish, so delete this instance and import the modpack again",
   instanceMoving: "Moving to another game directory",
   instanceCloning: "Being duplicated",
+  updateRunning: "Can't update while the game is running",
   judging: "Checking whether this can be installed…",
   readingWorlds: "Reading worlds…",
   worldsFailed: (message) => `Couldn't read worlds: ${message}`,

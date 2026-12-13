@@ -1158,7 +1158,7 @@ describe("发现页：资源详情与安装", () => {
       match("生存", { best_version: v }),
       match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: "1.21.1" } }, best_version: null }),
     ]);
-    ipc.overrides.set("install_resource", (args) => ({ file_name: "rp.zip", path: "x", platform: "modrinth", resource_type: "resource_pack", world: args.world }));
+    ipc.overrides.set("install_resource", (args) => ({ file_name: "rp.zip", path: "x", platform: "modrinth", resource_type: "resource_pack", world: args.world, replaced: [], active: false }));
   });
 
   it("默认勾选当前实例；确认后按勾选的实例与版本发起安装并关闭弹窗", async () => {

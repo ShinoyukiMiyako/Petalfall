@@ -292,6 +292,16 @@ export const UPGRADED_MODS = {
 
 export const MIXED_REASONS = "They failed for different reasons" satisfies Copy<typeof zh.MIXED_REASONS>;
 
+export const PACK_LANDED = {
+  resourcePackActive: "This resource pack is enabled",
+  resourcePackIdle: "Enable it in the game under Options > Resource Packs",
+  shaderActive: (instance) => `It's the active shader pack in “${instance}”`,
+  shaderIdle: (instance) => `Added to “${instance}”. Select it in the shader pack list in the game`,
+  datapack: (world) => `Added to the world “${world}”`,
+  datapackNoWorld: "This instance has no worlds yet. When creating a new world, select this data pack under Data Packs",
+  withReplaced: (state) => `${state}. The old file was moved to the Recycle Bin`,
+} satisfies Copy<typeof zh.PACK_LANDED>;
+
 const SEE_DOWNLOADS = "See Downloads for progress";
 
 const backupSizeLine = (size: number, pruned: number): string =>
@@ -317,12 +327,12 @@ export const TASK_TOAST = {
   modsUpdated: (count, instance) => ({ title: `Updated ${mods(count)}`, body: `“${instance}” · The old versions were kept, so you can roll back` }),
   updateDepsSkipped: (instance, notes) => ({ title: `“${instance}” has ${counted(notes.length, "dependency that needs", "dependencies that need")} attention`, body: notes.join(". ") }),
   modsAlreadyLatest: (instance) => ({ title: ALL_MODS_LATEST, body: `“${instance}”` }),
-  resourcePack: (name) => ({ title: `Installed resource pack ${name}`, body: "Enable it in the game under Options > Resource Packs" }),
-  shader: (name, instance) => ({ title: `Installed shader pack ${name}`, body: `It's now the active shader pack in “${instance}”` }),
-  datapack: (name, world) => ({
-    title: `Installed data pack ${name}`,
-    body: world === null ? "This instance has no worlds yet. When creating a new world, select this data pack under Data Packs" : `Added to the world “${world}”`,
-  }),
+  resourcePack: (name, body) => ({ title: `Installed resource pack ${name}`, body }),
+  resourcePackUpdated: (name, body) => ({ title: `Updated resource pack ${name}`, body }),
+  shader: (name, body) => ({ title: `Installed shader pack ${name}`, body }),
+  shaderUpdated: (name, body) => ({ title: `Updated shader pack ${name}`, body }),
+  datapack: (name, body) => ({ title: `Installed data pack ${name}`, body }),
+  datapackUpdated: (name, body) => ({ title: `Updated data pack ${name}`, body }),
   java: (major) => ({ title: `Java ${major} is ready`, body: "Instances that need this Java will use it automatically" }),
   javaPinned: (major, instance) => ({ title: `Java ${major} is ready`, body: `“${instance}” will use it at next launch` }),
   javaElsewhere: (major, instance, dir) => ({ title: `Java ${major} is ready`, body: `“${instance}” is in the game directory ${dir}. Switch back to it to launch the instance` }),

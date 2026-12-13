@@ -4,6 +4,7 @@
 import { formatBytes } from "../domain/format";
 import type { TaskError, TaskKind, TaskPhase, TaskStatus } from "../domain/types";
 import type { CloneBlockerDto, UpgradeBlockerDto } from "../ipc/clone-upgrade";
+import type { ResourceInstallOutcomeDto } from "../ipc/discover";
 import type { BaseConflictDto, MoveBlockerDto, MoveFollowUpDto } from "../ipc/instances";
 import { PACK_SIGNED_ERROR } from "../ipc/pack-signed";
 import { selectCopy } from "../lib/i18n";
@@ -283,8 +284,21 @@ function upgradedModsLine(migrated: number, disabled: number, failed: number): s
 
 const toast = copy.TASK_TOAST;
 
+type PackLanding = Pick<ResourceInstallOutcomeDto, "replaced" | "active">;
+
+/** 装资源包、光影、数据包的通知：换下了旧文件才说「已更新」，并交代旧文件的去向。 */
+function packToast(name: string, landing: PackLanding, state: string, installed: typeof toast.shader, updated: typeof toast.shader) {
+  return landing.replaced.length === 0 ? installed(name, state) : updated(name, copy.PACK_LANDED.withReplaced(state));
+}
+
 export const TASK_TOAST = {
   ...toast,
+  resourcePack: (name: string, landing: PackLanding) =>
+    packToast(name, landing, landing.active === true ? copy.PACK_LANDED.resourcePackActive : copy.PACK_LANDED.resourcePackIdle, toast.resourcePack, toast.resourcePackUpdated),
+  shader: (name: string, instance: string, landing: PackLanding) =>
+    packToast(name, landing, (landing.active === true ? copy.PACK_LANDED.shaderActive : copy.PACK_LANDED.shaderIdle)(instance), toast.shader, toast.shaderUpdated),
+  datapack: (name: string, world: string | null, landing: PackLanding) =>
+    packToast(name, landing, world === null ? copy.PACK_LANDED.datapackNoWorld : copy.PACK_LANDED.datapack(world), toast.datapack, toast.datapackUpdated),
   readyElsewhere: (name: string, dir: string, cover: boolean, pin: boolean) => toast.readyElsewhere(name, landedElsewhere(dir, unsettled(cover, pin))),
   importedElsewhere: (name: string, dir: string, cover: boolean, pin: boolean) => toast.importedElsewhere(name, landedElsewhere(dir, unsettled(cover, pin))),
   repairedElsewhere: (name: string, dir: string, reinstalledLoader: boolean, launchAfter: boolean) => ({

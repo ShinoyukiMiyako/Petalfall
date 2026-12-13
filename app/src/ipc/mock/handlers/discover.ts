@@ -25,7 +25,7 @@ import { findMockSource, findMockVersion, mockProjects, newestFirst, sourceVersi
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
 import { ensureMockGameDir } from "./config";
-import { acquireMockInstance, ensureMockSavesFreeForWriting, markMockSavesWritten, mockInstanceWorlds, recordMockPack } from "./instances";
+import { acquireMockInstance, ensureMockGameClosed, ensureMockSavesFreeForWriting, markMockSavesWritten, mockInstanceWorlds, mockSelectedPacks, recordMockPack } from "./instances";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
 /** 假游戏目录；只用来拼返回给界面的路径。 */
@@ -361,10 +361,25 @@ export function mockPackFiles(versionId: string): readonly MockPackFile[] {
   return known === undefined ? [] : known;
 }
 
-/** 同一目录下同名文件覆盖旧的那份，与落盘时一致。 */
-function recordPackFile(versionId: string, file: MockPackFile): void {
-  const kept = mockPackFiles(versionId).filter((f) => !(f.type === file.type && f.world === file.world && f.file_name === file.file_name));
-  packFiles.set(versionId, [...kept, file]);
+/** 同一目录下同名文件覆盖旧的那份，换下来的旧文件（replaced）一并去掉，与落盘时一致。 */
+function recordPackFile(versionId: string, file: MockPackFile, replaced: readonly string[]): void {
+  const outgoing = (f: MockPackFile) => f.type === file.type && f.world === file.world && (f.file_name === file.file_name || replaced.includes(f.file_name));
+  packFiles.set(versionId, [...mockPackFiles(versionId).filter((f) => !outgoing(f)), file]);
+}
+
+/**
+ * 装 fileName 时要换下来的旧版本，挑法与后端一致：认得出的里面，存档中的数据包全换；资源包与光影换启用着的那些，一个都没启用时
+ * 只换最新的那个。
+ */
+function outdatedPacks(versionId: string, type: MockPackFile["type"], world: string | null, source: MockSource, fileName: string): string[] {
+  const present = mockPackFiles(versionId).filter((f) => f.type === type && f.world === world && f.file_name !== fileName);
+  const recognized = newestFirst(sourceVersions(source))
+    .filter((v) => present.some((f) => f.file_name === v.file_name && (v.file_size === null || v.file_size === f.size)))
+    .map((v) => v.file_name);
+  if (type === "data_pack") return recognized;
+  const selected = mockSelectedPacks(versionId, type);
+  const inUse = recognized.filter((name) => selected.includes(name));
+  return inUse.length > 0 ? inUse : recognized.slice(0, 1);
 }
 
 /** 实例改名时资源文件跟着走（它们就在实例目录里）。 */
@@ -423,17 +438,22 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
     if (world !== null && !worlds.includes(world)) {
       throw new IpcError("world_not_found", `未找到实例 ${versionId} 中的存档 ${world}`, { version_id: versionId, world });
     }
-    if (findMockSource(platform, projectId) === undefined) throw notFound(platform, projectId);
+    const found = findMockSource(platform, projectId);
+    if (found === undefined) throw notFound(platform, projectId);
     const version = findMockVersion(platform, projectId, fileVersionId);
     if (version === undefined) {
       throw new IpcError("mod_version_not_found", `平台 ${platform === "modrinth" ? "Modrinth" : "CurseForge"} 上工程 ${projectId} 未找到版本 ${fileVersionId}`);
     }
     const { file_name, file_size } = version.info;
     if (file_size === null) throw new Error(`mock 目录里的版本 ${fileVersionId} 缺少 file_size`);
+    // 与后端一样在下载前定下要换的旧文件；要换时游戏必须关着，下载完、换之前再查一次
+    const replaced = outdatedPacks(versionId, resourceType, world, found.source, file_name);
+    if (replaced.length > 0) ensureMockGameClosed(versionId);
     await simulateDownload(taskId, file_name, file_size);
+    if (replaced.length > 0) ensureMockGameClosed(versionId);
     // 数据包装进存档，实例内容里没有它的列表
-    if (resourceType !== "data_pack") recordMockPack(versionId, resourceType, file_name, file_size);
-    recordPackFile(versionId, { type: resourceType, world, file_name, size: file_size });
+    if (resourceType !== "data_pack") recordMockPack(versionId, resourceType, file_name, file_size, replaced);
+    recordPackFile(versionId, { type: resourceType, world, file_name, size: file_size }, replaced);
     const dir = world === null ? RESOURCE_DIRS[resourceType] : `saves/${world}/${RESOURCE_DIRS[resourceType]}`;
     return {
       file_name,
@@ -441,6 +461,8 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
       platform,
       resource_type: resourceType,
       world,
+      replaced,
+      active: resourceType === "data_pack" ? null : mockSelectedPacks(versionId, resourceType).includes(file_name),
     };
   }).finally(release);
 }

@@ -981,6 +981,38 @@ impl Petalfall {
         Ok(matches)
     }
 
+    /// 换掉实例 `version_id` 里的旧资源包、光影、数据包之前要知道的：工程的版本列表，与共用工作目录 `working_dir` 的别的
+    /// 实例。
+    pub(crate) async fn pack_surroundings(
+        &self,
+        platform: Platform,
+        project_id: &str,
+        version_id: &str,
+        working_dir: &Path,
+    ) -> Result<PackSurroundings> {
+        let mut scan = discover_versions(self.game_dir()).await?;
+        hide_base_versions(self.game_dir(), &mut scan).await;
+        let mut mc_versions = BTreeSet::new();
+        let mut sharing = BTreeSet::new();
+        for discovered in &scan.versions {
+            let Some(mc_version) = instance_mc_version(discovered) else {
+                continue;
+            };
+            if !discovered.id.eq_ignore_ascii_case(version_id)
+                && self.instance_dirs(discovered).await?.working_dir == working_dir
+            {
+                sharing.insert(mc_version.clone());
+            }
+            mc_versions.insert(mc_version);
+        }
+        Ok(PackSurroundings {
+            versions: self
+                .match_candidates(platform, project_id, &mc_versions)
+                .await?,
+            sharing,
+        })
+    }
+
     /// 落位矩阵的候选版本，发布时间倒序。
     ///
     /// CurseForge 的文件列表按页给，不带过滤的列表最多翻到页数上限：文件多的工程（上千个文件）翻到
@@ -1207,12 +1239,46 @@ async fn mod_file_keys(mods_dir: &Path) -> Result<HashSet<String>> {
 ///
 /// 没有卷宗，只能拿平台给的文件名比对：同名且大小对得上才算（同名的别家文件、解压开的同名目录都不是它）。
 /// 几个版本共用同一个文件名与大小时再算 sha1 分辨，都对不上就不认。玩家改过名的文件认不出来，按没装处理。
-/// 换版本时旧文件没删、几个版本同时在目录里的，认 `known` 里排在最前（发布最新）的那个：目录项的先后
-/// 随文件系统而变，拿它决定会把装着最新版的实例报成旧版。
+/// 几个版本同时在目录里的，认 `known` 里排在最前（发布最新）的那个：目录项的先后随文件系统而变，拿它决定会把
+/// 装着最新版的实例报成旧版。
 async fn find_pack_in<'v>(
     dir: &Path,
     known: &'v [ModVersionInfo],
 ) -> Result<Option<&'v ModVersionInfo>> {
+    Ok(recognize_packs(dir, known).await?.into_iter().next())
+}
+
+/// 见 [`Petalfall::pack_surroundings`]。
+pub(crate) struct PackSurroundings {
+    /// 认盘上的文件是哪个版本用的版本列表，发布时间倒序；与落位矩阵取的是同一份，多半命中版本列表缓存。
+    pub versions: Vec<ModVersionInfo>,
+    /// 共用工作目录的别的实例的 MC 版本；认不出的不列。
+    pub sharing: BTreeSet<String>,
+}
+
+impl PackSurroundings {
+    /// 共用目录的别的实例还要用 `old`：它支持那个实例的 MC 版本，而要装的 `new_version_id` 不支持（不在列表里时当作不
+    /// 支持）。原版实例默认共用一个目录，不少工程按 MC 版本分文件，这时几份并排放着各用各的，不是旧版本。
+    pub fn needed_elsewhere(&self, old: &ModVersionInfo, new_version_id: &str) -> bool {
+        let new = self
+            .versions
+            .iter()
+            .find(|version| version.version_id == new_version_id);
+        let supports = |version: &ModVersionInfo, mc_version: &str| {
+            classify_game_version(version, Some(mc_version)) == Compatibility::Match
+        };
+        self.sharing.iter().any(|mc_version| {
+            supports(old, mc_version) && !new.is_some_and(|new| supports(new, mc_version))
+        })
+    }
+}
+
+/// 一个资源目录里认得出的该工程的全部版本，按 `known` 的先后；认法见 [`find_pack_in`]。盘上的文件名就是版本的
+/// `file_name`。更新时换掉哪个旧文件也靠它认。
+pub(crate) async fn recognize_packs<'v>(
+    dir: &Path,
+    known: &'v [ModVersionInfo],
+) -> Result<Vec<&'v ModVersionInfo>> {
     let io = |source| -> CoreError {
         petalfall_base::Error::Io {
             path: dir.to_owned(),
@@ -1222,10 +1288,10 @@ async fn find_pack_in<'v>(
     };
     let mut entries = match tokio::fs::read_dir(dir).await {
         Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => return Err(io(source)),
     };
-    let mut newest: Option<usize> = None;
+    let mut recognized = Vec::new();
     while let Some(entry) = entries.next_entry().await.map_err(io)? {
         let name = entry.file_name();
         // 平台给的文件名都是 UTF-8，转不过来的一定不是它。
@@ -1257,11 +1323,10 @@ async fn find_pack_in<'v>(
                 })
             }
         };
-        if let Some(hit) = hit {
-            newest = Some(newest.map_or(hit, |best| best.min(hit)));
-        }
+        recognized.extend(hit);
     }
-    Ok(newest.map(|i| &known[i]))
+    recognized.sort_unstable();
+    Ok(recognized.into_iter().map(|i| &known[i]).collect())
 }
 
 /// 数据包按存档生效：任一存档的 `datapacks/` 里有它即算已装，结果带上是哪个存档。几个存档都有时
@@ -3925,7 +3990,7 @@ version=\"1.0.0-beta.49+1.20.1\"
         );
     }
 
-    /// 同一工程的几个版本同时留在目录里（换版本时旧文件没删）：认最新发布的那份，与目录项的先后无关；
+    /// 同一工程的几个版本同时留在目录里（早先的落樱更新时不换掉旧文件，玩家也可能自己放着几份）：认最新发布的那份，与目录项的先后无关；
     /// 否则装着最新版也会被报成旧版，前端据此给出一个点了也没用的「可更新」。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn several_installed_versions_resolve_to_the_newest_published() {

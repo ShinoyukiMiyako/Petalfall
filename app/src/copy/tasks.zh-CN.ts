@@ -322,6 +322,17 @@ export const UPGRADED_MODS = {
 /** 几个任务失败的原因不止一种时的通知正文。 */
 export const MIXED_REASONS = "原因各不相同";
 
+/** 资源包、光影、数据包落地通知的正文：此刻在不在用、放在哪。换下了旧文件时由 withReplaced 在后面交代去向。 */
+export const PACK_LANDED = {
+  resourcePackActive: "此资源包已启用",
+  resourcePackIdle: "请进入游戏后在「选项 → 资源包」中启用",
+  shaderActive: (instance: string) => `「${instance}」当前使用此光影`,
+  shaderIdle: (instance: string) => `已放入「${instance}」，请进入游戏后在光影列表中选择`,
+  datapack: (world: string) => `已放入存档「${world}」`,
+  datapackNoWorld: "此实例尚无存档。创建新世界时，请在「数据包」中选择此数据包",
+  withReplaced: (state: string) => `${state}。旧文件已移至回收站`,
+} as const;
+
 /** 备份完成通知正文里的大小，清掉了旧的自动备份时带上份数。 */
 function backupSizeLine(size: number, pruned: number): string {
   return pruned > 0 ? `${formatBytes(size)} · 已清理 ${pruned} 份旧的自动备份` : formatBytes(size);
@@ -354,12 +365,12 @@ export const TASK_TOAST = {
   updateDepsSkipped: (instance: string, notes: readonly string[]) => ({ title: `「${instance}」有 ${notes.length} 个前置需要注意`, body: notes.join("；") }),
   /** 「全部更新」重试时，上一次已经全部换好（或玩家另行更新、移除了），这一次没有要换的。 */
   modsAlreadyLatest: (instance: string) => ({ title: ALL_MODS_LATEST, body: `「${instance}」` }),
-  resourcePack: (name: string) => ({ title: `已安装资源包 ${name}`, body: "请进入游戏后在「选项 → 资源包」中启用" }),
-  shader: (name: string, instance: string) => ({ title: `已安装光影 ${name}`, body: `已设为「${instance}」的当前光影` }),
-  datapack: (name: string, world: string | null) => ({
-    title: `已安装数据包 ${name}`,
-    body: world === null ? "此实例尚无存档。创建新世界时，请在「数据包」中选择此数据包" : `已放入存档「${world}」`,
-  }),
+  resourcePack: (name: string, body: string) => ({ title: `已安装资源包 ${name}`, body }),
+  resourcePackUpdated: (name: string, body: string) => ({ title: `已更新资源包 ${name}`, body }),
+  shader: (name: string, body: string) => ({ title: `已安装光影 ${name}`, body }),
+  shaderUpdated: (name: string, body: string) => ({ title: `已更新光影 ${name}`, body }),
+  datapack: (name: string, body: string) => ({ title: `已安装数据包 ${name}`, body }),
+  datapackUpdated: (name: string, body: string) => ({ title: `已更新数据包 ${name}`, body }),
   java: (major: number) => ({ title: `Java ${major} 已就绪`, body: "需要此 Java 的实例将自动使用" }),
   /** 下载完已固定给某个实例（崩溃诊断里的「下载 Java N」）。 */
   javaPinned: (major: number, instance: string) => ({ title: `Java ${major} 已就绪`, body: `「${instance}」将在下次启动时使用` }),

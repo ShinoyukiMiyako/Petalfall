@@ -6,6 +6,7 @@ import { IpcError } from "./errors";
 import { listInstanceContent } from "./instances";
 import { resetMocks } from "./mock";
 import { clearMockEventListeners } from "./mock/events";
+import { acquireMockInstance, recordMockPack } from "./mock/handlers/instances";
 import { CORE_EVENT, cancelTask, type CoreEvent } from "./tasks";
 import { listen } from "./bridge";
 
@@ -164,6 +165,35 @@ describe("发现 mock", () => {
     expect(missing).toMatchObject({ code: "mod_platform_failed" });
   });
 
+  it("装同一工程的新版本时换掉旧文件：游戏运行中报 instance_busy、什么都不动，只新增的照常；数据包只换那个存档里的", async () => {
+    const id = "1.21.1-Fabric";
+    const pack = { gameDir: mockGameDir(), versionId: id, resourceType: "resource_pack" as const, world: null, platform: "modrinth" as const, projectId: "faithful-32x" };
+    const data = { ...pack, resourceType: "data_pack" as const, projectId: "8oi3bsk5" };
+    const packs = async () => (await listInstanceContent(id)).resource_packs.map((p) => p.file_name);
+    await installResource({ ...pack, taskId: "t-old", fileVersionId: "f32-1201" });
+
+    const game = acquireMockInstance(id, "running");
+    const refused = await installResource({ ...pack, taskId: "t-busy", fileVersionId: "f32-1211" }).catch((e: unknown) => e);
+    expect(refused).toMatchObject({ code: "instance_busy", detail: { id, activity: "running" } });
+    expect(await packs()).toEqual(["faithful-32x-1.20.1-r5.zip"]);
+    expect(await installResource({ ...data, taskId: "t-dp1", world: "生存", fileVersionId: "tl-243" })).toMatchObject({ replaced: [], active: null });
+    game.release();
+
+    expect(await installResource({ ...pack, taskId: "t-new", fileVersionId: "f32-1211" })).toMatchObject({ replaced: ["faithful-32x-1.20.1-r5.zip"], active: false });
+    expect(await packs()).toEqual(["faithful-32x-1.21.1-r2.zip"]);
+    expect(await installResource({ ...data, taskId: "t-dp2", world: "新的世界", fileVersionId: "tl-254" })).toMatchObject({ replaced: [] });
+    expect(await installResource({ ...data, taskId: "t-dp3", world: "生存", fileVersionId: "tl-254" })).toMatchObject({ replaced: ["8oi3bsk5-2.4.3.zip"] });
+  });
+
+  it("换下启用着的旧文件时，新文件接着启用、顺序不变", async () => {
+    recordMockPack("樱花生存", "resource_pack", "Faithful 33x.zip", 1024, ["Faithful 32x.zip"]);
+    recordMockPack("樱花生存", "shader", "ComplementaryReimagined_r5.4.zip", 1024, ["ComplementaryReimagined_r5.3.zip"]);
+    const content = await listInstanceContent("樱花生存");
+    expect(content.resource_packs.map((p) => p.file_name)).not.toContain("Faithful 32x.zip");
+    expect(content.resource_packs.find((p) => p.file_name === "Faithful 33x.zip")?.load_order).toBe(1);
+    expect(content.shader_packs.filter((p) => p.active).map((p) => p.file_name)).toEqual(["ComplementaryReimagined_r5.4.zip"]);
+  });
+
   it("资源落进各自目录，数据包进指定存档；事件都带本任务 id", async () => {
     const events: CoreEvent[] = [];
     const off = await listen<CoreEvent>(CORE_EVENT, (e) => events.push(e));
@@ -183,6 +213,8 @@ describe("发现 mock", () => {
       platform: "modrinth",
       resource_type: "shader",
       world: null,
+      replaced: [],
+      active: false,
     });
     const datapack = await installResource({
       gameDir: mockGameDir(),

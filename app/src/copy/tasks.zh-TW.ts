@@ -277,6 +277,16 @@ export const UPGRADED_MODS = {
 
 export const MIXED_REASONS = "原因各不相同" satisfies Copy<typeof zh.MIXED_REASONS>;
 
+export const PACK_LANDED = {
+  resourcePackActive: "此資源包已啟用",
+  resourcePackIdle: "請進入遊戲後在「選項 > 資源包」中啟用",
+  shaderActive: (instance) => `「${instance}」目前使用此光影`,
+  shaderIdle: (instance) => `已放入「${instance}」，請進入遊戲後在光影清單中選擇`,
+  datapack: (world) => `已放入存檔「${world}」`,
+  datapackNoWorld: "此實例尚無存檔。建立新世界時，請在「資料包」中選擇此資料包",
+  withReplaced: (state) => `${state}。舊檔案已移至資源回收筒`,
+} satisfies Copy<typeof zh.PACK_LANDED>;
+
 const SEE_DOWNLOADS = "進度請見下載任務";
 
 const backupSizeLine = (size: number, pruned: number): string => (pruned > 0 ? `${formatBytes(size)} · 已清理 ${pruned} 份舊的自動備份` : formatBytes(size));
@@ -301,12 +311,12 @@ export const TASK_TOAST = {
   modsUpdated: (count, instance) => ({ title: `已更新 ${count} 個模組`, body: `「${instance}」· 舊版本已保留，可以回復` }),
   updateDepsSkipped: (instance, notes) => ({ title: `「${instance}」有 ${notes.length} 個前置需要注意`, body: notes.join("；") }),
   modsAlreadyLatest: (instance) => ({ title: ALL_MODS_LATEST, body: `「${instance}」` }),
-  resourcePack: (name) => ({ title: `已安裝資源包 ${name}`, body: "請進入遊戲後在「選項 > 資源包」中啟用" }),
-  shader: (name, instance) => ({ title: `已安裝光影 ${name}`, body: `已設為「${instance}」目前使用的光影` }),
-  datapack: (name, world) => ({
-    title: `已安裝資料包 ${name}`,
-    body: world === null ? "此實例尚無存檔。建立新世界時，請在「資料包」中選擇此資料包" : `已放入存檔「${world}」`,
-  }),
+  resourcePack: (name, body) => ({ title: `已安裝資源包 ${name}`, body }),
+  resourcePackUpdated: (name, body) => ({ title: `已更新資源包 ${name}`, body }),
+  shader: (name, body) => ({ title: `已安裝光影 ${name}`, body }),
+  shaderUpdated: (name, body) => ({ title: `已更新光影 ${name}`, body }),
+  datapack: (name, body) => ({ title: `已安裝資料包 ${name}`, body }),
+  datapackUpdated: (name, body) => ({ title: `已更新資料包 ${name}`, body }),
   java: (major) => ({ title: `Java ${major} 已就緒`, body: "需要此 Java 的實例將自動使用" }),
   javaPinned: (major, instance) => ({ title: `Java ${major} 已就緒`, body: `「${instance}」將在下次啟動時使用` }),
   javaElsewhere: (major, instance, dir) => ({ title: `Java ${major} 已就緒`, body: `「${instance}」位於遊戲目錄 ${dir}，請切換回該目錄後啟動` }),

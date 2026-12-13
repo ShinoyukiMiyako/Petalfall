@@ -3354,17 +3354,19 @@ export class LauncherStore {
         invalidateResources("match");
         const copy =
           outcome.resource_type === "resource_pack"
-            ? TASK_TOAST.resourcePack(meta.name)
+            ? TASK_TOAST.resourcePack(meta.name, outcome)
             : outcome.resource_type === "shader"
-              ? TASK_TOAST.shader(meta.name, meta.instanceId)
+              ? TASK_TOAST.shader(meta.name, meta.instanceId, outcome)
               : outcome.resource_type === "data_pack"
-                ? TASK_TOAST.datapack(meta.name, outcome.world)
+                ? TASK_TOAST.datapack(meta.name, outcome.world, outcome)
                 : TASK_TOAST.modInstalled(meta.name, 0, 0, meta.instanceId);
         if (outcome.resource_type === "mod") {
           this.modsChanged(meta.instanceId);
           await this.fetchInstances();
         }
-        this.pushToast("success", copy.title, this.withRunningSuffix(meta.instanceId, copy.body));
+        // 资源包与光影在运行中的游戏里就能选上，正文也已经说明在游戏里启用，不接「下次启动生效」
+        const inGame = outcome.resource_type === "resource_pack" || outcome.resource_type === "shader";
+        this.pushToast("success", copy.title, inGame ? copy.body : this.withRunningSuffix(meta.instanceId, copy.body));
         return;
       }
       case "update": {

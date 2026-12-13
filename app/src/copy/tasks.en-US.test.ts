@@ -70,6 +70,18 @@ describe("任务通知", () => {
     expect(TASK_TOAST.failedMany(2, ["a", "b"]).body).toBe("They failed for different reasons");
   });
 
+  it("装好资源包、光影、数据包：换下旧文件时说明去向，光影没在用时不说成当前光影", () => {
+    expect(TASK_TOAST.resourcePack("X", { replaced: ["old.zip"], active: false })).toEqual({
+      title: "Updated resource pack X",
+      body: "Enable it in the game under Options > Resource Packs. The old file was moved to the Recycle Bin",
+    });
+    expect(TASK_TOAST.shader("X", "Survival", { replaced: [], active: false }).body).toBe("Added to “Survival”. Select it in the shader pack list in the game");
+    expect(TASK_TOAST.shader("X", "Survival", { replaced: ["old.zip"], active: true })).toEqual({
+      title: "Updated shader pack X",
+      body: "It's the active shader pack in “Survival”. The old file was moved to the Recycle Bin",
+    });
+  });
+
   it("落地时目录已换：写清没做的事", () => {
     expect(TASK_TOAST.readyElsewhere("Survival", "D:\\mc", true, true).body).toBe(
       "This instance is in the game directory D:\\mc, which is no longer the current one, so its cover wasn't set and it wasn't pinned to the sidebar. Switch back to it to launch the instance",

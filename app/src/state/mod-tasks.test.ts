@@ -114,7 +114,7 @@ describe("Mod 集合变化后发现页的落位矩阵失效", () => {
   });
 
   it("装好资源包后矩阵失效", async () => {
-    ipc.overrides.set("install_resource", () => ({ resource_type: "resource_pack", world: null, file_name: "faithful.zip" }));
+    ipc.overrides.set("install_resource", () => ({ resource_type: "resource_pack", world: null, file_name: "faithful.zip", replaced: [], active: false }));
     const pack = await cached("match:modrinth:faithful:resource_pack:auto");
     await store.actions.installResource({
       resourceType: "resource_pack",
@@ -126,6 +126,23 @@ describe("Mod 集合变化后发现页的落位矩阵失效", () => {
     await settle();
     expect(store.getState().tasks.map((t) => t.status)).toEqual(["done"]);
     expect(await readAgain("match:modrinth:faithful:resource_pack:auto", pack)).toBe(2);
+  });
+});
+
+describe("装好资源包、光影、数据包的通知照实际发生的写", () => {
+  it.each([
+    ["首次安装的资源包要自己启用", "resource_pack", null, [], false, "已安装资源包 X", "请进入游戏后在「选项 → 资源包」中启用"],
+    ["换下启用着的资源包", "resource_pack", null, ["old.zip"], true, "已更新资源包 X", "此资源包已启用。旧文件已移至回收站"],
+    ["换下没启用的资源包", "resource_pack", null, ["old.zip"], false, "已更新资源包 X", "请进入游戏后在「选项 → 资源包」中启用。旧文件已移至回收站"],
+    ["首次安装的光影不说成当前光影", "shader", null, [], false, "已安装光影 X", "已放入「生存」，请进入游戏后在光影列表中选择"],
+    ["换下正在用的光影", "shader", null, ["old.zip"], true, "已更新光影 X", "「生存」当前使用此光影。旧文件已移至回收站"],
+    ["首次安装的数据包", "data_pack", "w1", [], null, "已安装数据包 X", "已放入存档「w1」"],
+    ["换下存档里的旧数据包", "data_pack", "w1", ["old.zip"], null, "已更新数据包 X", "已放入存档「w1」。旧文件已移至回收站"],
+  ] as const)("%s", async (_name, resourceType, world, replaced, active, title, body) => {
+    ipc.overrides.set("install_resource", () => ({ resource_type: resourceType, world, file_name: "new.zip", replaced, active }));
+    await store.actions.installResource({ resourceType, platform: "modrinth", projectId: "x", name: "X", targets: [{ instanceId: "生存", fileVersionId: "v1", world, optional: [] }] });
+    await settle();
+    expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => [t.title, t.body])).toEqual([[title, body]]);
   });
 });
 

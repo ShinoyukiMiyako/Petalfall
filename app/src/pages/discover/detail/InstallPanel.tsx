@@ -7,6 +7,7 @@ import { createPortal } from "react-dom";
 import { ACTION_ERROR, LOADER_NAME } from "../../../copy/flows";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { formatBytes } from "../../../domain/format";
+import { locksOf } from "../../../domain/instance-locks";
 import { InstanceAvatar } from "../../../launch/InstanceAvatar";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useReflow } from "../../../lib/reflow";
@@ -14,7 +15,7 @@ import { cx } from "../../../lib/util";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { errorText } from "../../../state/errors";
-import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
+import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import {
   useInstallPlan,
   useInstanceMatches,
@@ -28,6 +29,7 @@ import {
   type ProjectDetail,
 } from "../../../state/queries/discover";
 import type { ResourceResult } from "../../../state/resource";
+import { activeSessions } from "../../../state/selectors";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
@@ -167,6 +169,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   const instances = useLauncherSelector((s) => s.instances);
   const instancesRead = useLauncherSelector((s) => s.status.instances.kind === "ready");
   const selectedInstanceId = useLauncherSelector((s) => s.selectedInstanceId);
+  const playing = useLauncherSelector((s) => activeSessions(s).map((session) => session.instanceId), shallowArrayEqual);
   // 设置还没读到时按关着算：与没有这个设置时一样，作者不允许的就拦着
   const restrictedDownloads = useLauncherSelector((s) => s.settings !== null && s.settings.downloadRestrictedCurseforgeFiles);
   const actions = useLauncherActions();
@@ -245,6 +248,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
         resourceType: type,
         worlds: type === "data_pack" ? worldsOf(instance.id) : undefined,
         shaderLoader: type === "shader" ? shaderLoaderOf(instance) : undefined,
+        running: locksOf(instance, playing.includes(instance.id)).mods === "running",
         bridging: withConnector,
       }),
     })),

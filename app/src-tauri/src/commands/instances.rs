@@ -3418,6 +3418,50 @@ pub(crate) async fn ensure_saves_free_for_writing(
     ensure_saves_not_read(petalfall, locks, id).await
 }
 
+/// 换掉资源包、光影、数据包的旧文件之前的检查：本实例，或共用同一个工作目录的另一个不隔离实例在启动或运行时报
+/// instance_busy。开着的游戏占着启用中的包，又会按内存里的状态重写 options.txt 与光影设置，换了也留不住。
+pub(crate) async fn ensure_game_closed(
+    petalfall: &Petalfall,
+    locks: &InstanceLocks,
+    id: &str,
+) -> Result<(), CommandError> {
+    let scoped = locks.in_dir(petalfall.game_dir());
+    let in_game: Vec<(String, InstanceActivity)> =
+        [InstanceActivity::Launching, InstanceActivity::Running]
+            .into_iter()
+            .flat_map(|activity| {
+                scoped
+                    .holding(activity)
+                    .into_iter()
+                    .map(move |other| (other, activity))
+            })
+            .collect();
+    // 没有别的局时不碰盘。
+    if in_game.is_empty() {
+        return Ok(());
+    }
+    if let Some((_, activity)) = in_game
+        .iter()
+        .find(|(other, _)| lock_key(other) == lock_key(id))
+    {
+        return Err(busy(id, *activity));
+    }
+    if petalfall.world_scope(id).await.map_err(instance_error)? != WorldScope::Shared {
+        return Ok(());
+    }
+    for (other, activity) in in_game {
+        if petalfall
+            .world_scope(&other)
+            .await
+            .map_err(instance_error)?
+            == WorldScope::Shared
+        {
+            return Err(busy(&other, activity));
+        }
+    }
+    Ok(())
+}
+
 /// 启动前的存档检查：别的不隔离实例在备份或恢复共用存档，或者本实例、共用这份存档的实例正把存档打进整合包时，
 /// 游戏一起来就可能写这份存档。调用方已占住自己，导出那边先记下再查，两边至少有一方看得到对方。
 pub(crate) async fn ensure_saves_free_for_launch(
@@ -9173,6 +9217,37 @@ mod tests {
             .await
             .unwrap();
         drop((isolated, modifying));
+    }
+
+    /// 换资源包、光影、数据包的旧文件要等游戏关掉：本实例在启动、运行时拒绝；另一个不隔离的实例开着时，不隔离的实例用
+    /// 的是同一份 options.txt，同样拒绝；各自隔离的互不相干，改动 Mod 不算。
+    #[tokio::test]
+    async fn replacing_a_pack_waits_for_games_in_the_same_working_dir() {
+        let env = Env::new();
+        env.shared_world("甲", "共用");
+        env.vanilla("乙");
+        env.isolated_world("丙", "自己的");
+        let locks = InstanceLocks::default();
+        let petalfall = env.facade.snapshot().await;
+
+        for activity in [InstanceActivity::Launching, InstanceActivity::Running] {
+            let _game = locks.acquire("甲", activity).unwrap();
+            for id in ["甲", "乙"] {
+                let err = ensure_game_closed(&petalfall, &locks, id)
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.code, code::INSTANCE_BUSY);
+                assert_eq!(
+                    err.detail,
+                    Some(json!({ "id": "甲", "activity": activity }))
+                );
+            }
+            ensure_game_closed(&petalfall, &locks, "丙").await.unwrap();
+        }
+        let _modifying = locks.acquire("甲", InstanceActivity::Modifying).unwrap();
+        for id in ["甲", "乙", "丙"] {
+            ensure_game_closed(&petalfall, &locks, id).await.unwrap();
+        }
     }
 
     /// 本实例或共用这份存档的实例正把存档打进整合包时不能启动：游戏一起来就可能写存档，包里是半截的。
