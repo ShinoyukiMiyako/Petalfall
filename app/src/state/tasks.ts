@@ -487,6 +487,8 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   foreign_copy: 8,
   clone_copy: 6,
   clone_commit: 1,
+  // 复制存档按文件推进度，与备份打包差不多慢
+  upgrade_carry: 3,
   upgrade_backup: 3,
   upgrade_mods: 8,
 };

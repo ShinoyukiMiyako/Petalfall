@@ -140,6 +140,7 @@ export const INSTALL_PHASE_LABEL = {
   foreign_copy: "複製實例檔案",
   clone_copy: "複製實例檔案",
   clone_commit: "建立新實例",
+  upgrade_carry: "複製存檔與設定",
   upgrade_backup: "備份存檔",
   upgrade_mods: "更新模組",
 } satisfies Copy<typeof zh.INSTALL_PHASE_LABEL>;

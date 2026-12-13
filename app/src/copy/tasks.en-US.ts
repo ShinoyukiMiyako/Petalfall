@@ -155,6 +155,7 @@ export const INSTALL_PHASE_LABEL = {
   foreign_copy: "Copying instance files",
   clone_copy: "Copying instance files",
   clone_commit: "Creating the new instance",
+  upgrade_carry: "Copying worlds and settings",
   upgrade_backup: "Backing up worlds",
   upgrade_mods: "Updating mods",
 } satisfies Copy<typeof zh.INSTALL_PHASE_LABEL>;

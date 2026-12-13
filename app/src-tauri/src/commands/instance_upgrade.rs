@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use std::num::NonZeroUsize;
 
 use petalfall_core::{
-    EventSink, LookupFailure, MigrationChoice, ModMigration, ModMigrationItem, ModSource,
-    ModVersionInfo, RecordedBackup, RevertOutcome, UpgradeOutcome, UpgradePreview, UpgradeRecord,
-    UpgradeRequest, UpgradeStage, UpgradeTarget,
+    EventSink, GameSessions, LookupFailure, MigrationChoice, ModMigration, ModMigrationItem,
+    ModSource, ModVersionInfo, RecordedBackup, RevertOutcome, UpgradeOutcome, UpgradePreview,
+    UpgradeRecord, UpgradeRequest, UpgradeStage, UpgradeTarget,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,9 +16,10 @@ use tauri::{AppHandle, State};
 use crate::commands::error::upgrade_blocker_json;
 use crate::commands::instance_clone::{clone_preview_dto, ClonePreviewDto};
 use crate::commands::instances::{
-    install_spec_dto, instance_error, invalid_field, parse_loader_choice, InstallSpecDto,
-    InstanceActivity, InstanceLocks,
+    check_world, ensure_shared_saves_readable, install_spec_dto, instance_error, invalid_field,
+    parse_loader_choice, InstallSpecDto, InstanceActivity, InstanceLocks,
 };
+use crate::commands::launch::RunningGame;
 use crate::commands::tasks::ensure_game_dir;
 use crate::commands::CommandError;
 use crate::events::CoreEventForwarder;
@@ -303,6 +304,11 @@ pub async fn preview_instance_upgrade(
 
 /// 升级游戏版本（长任务）。migrations 的文件名重复、disable 有重复或与 migrations 相交报 invalid_argument
 /// （detail.field 为 migrations 或 disable）；被拦下报 instance_upgrade_blocked；其余同 clone_instance。
+///
+/// `carry_worlds`（前端传 `carryWorlds`，可省）给了时，不隔离的实例先把共用存档里这几个（文件夹名）连同按键设置与
+/// 服务器列表复制进自己的目录、开启隔离，再升级，见 [`UpgradeRequest::carry_worlds`]。存档名不是单个路径段报
+/// invalid_argument（detail.field 为 world）；占用规则同复制存档：别的不隔离实例开着游戏、或有实例正往共用存档里写
+/// 时报 instance_busy。
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn upgrade_instance(
@@ -314,9 +320,11 @@ pub async fn upgrade_instance(
     migrations: Vec<MigrationChoiceArg>,
     disable: Vec<String>,
     backup_worlds: bool,
+    carry_worlds: Option<Vec<String>>,
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
+    running: State<'_, RunningGame>,
 ) -> Result<UpgradeOutcomeDto, CommandError> {
     let request = UpgradeRequest {
         id,
@@ -330,12 +338,14 @@ pub async fn upgrade_instance(
             .collect(),
         disable,
         backup_worlds,
+        carry_worlds,
     };
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
     let outcome = upgrade_instance_with(
         &facade,
         &tasks,
         &locks,
+        running.sessions(),
         &task_id,
         &game_dir,
         request,
@@ -352,12 +362,16 @@ pub(crate) async fn upgrade_instance_with(
     facade: &Facade,
     tasks: &TaskRegistry,
     locks: &InstanceLocks,
+    sessions: &GameSessions,
     task_id: &str,
     game_dir: &str,
     request: UpgradeRequest,
     events: &EventSink,
 ) -> Result<UpgradeOutcomeDto, CommandError> {
     check_choices(&request)?;
+    for world in request.carry_worlds.iter().flatten() {
+        check_world(world)?;
+    }
     let petalfall = facade.snapshot().await;
     // 先于占锁：换了目录时该报的是目录换了，而不是新目录里的同名实例在忙。
     ensure_game_dir(&petalfall, game_dir)?;
@@ -365,6 +379,10 @@ pub(crate) async fn upgrade_instance_with(
     let _guard = locks
         .in_dir(petalfall.game_dir())
         .acquire(&request.id, InstanceActivity::Upgrading)?;
+    // 转隔离要从共用存档里复制，别的不隔离实例同样用着它们。
+    if request.carry_worlds.is_some() {
+        ensure_shared_saves_readable(&petalfall, locks, sessions, &request.id).await?;
+    }
     let task = tasks.register(task_id)?;
     let petalfall = petalfall.with_cancel(task.token().clone());
     // 不走 TaskHandle::run：门面在各阶段自己看令牌，取消或失败时按升级记录退回、退回做完才返回。宽限期满丢弃 future
@@ -538,6 +556,7 @@ mod tests {
                 .collect(),
             disable: disable.iter().map(|name| (*name).to_owned()).collect(),
             backup_worlds: true,
+            carry_worlds: None,
         }
     }
 
@@ -553,11 +572,21 @@ mod tests {
         request: UpgradeRequest,
     ) -> Result<UpgradeOutcomeDto, CommandError> {
         let (events, _rx) = sink();
-        upgrade_instance_with(&env.facade, tasks, locks, "t", game_dir, request, &events).await
+        upgrade_instance_with(
+            &env.facade,
+            tasks,
+            locks,
+            &GameSessions::new(None),
+            "t",
+            game_dir,
+            request,
+            &events,
+        )
+        .await
     }
 
-    /// 同一个文件更新两次、停用两次、又更新又停用：报 invalid_argument，detail 点出哪份名单、哪种问题；不登记任务、
-    /// 不占实例，盘上什么都没动。
+    /// 同一个文件更新两次、停用两次、又更新又停用、要带走的存档名不是单个路径段：报 invalid_argument，detail 点出
+    /// 哪一项、哪种问题；不登记任务、不占实例，盘上什么都没动。
     #[tokio::test]
     async fn conflicting_choices_are_rejected_before_anything_happens() {
         let env = Env::new();
@@ -580,6 +609,14 @@ mod tests {
                 request(&["a.jar", "b.jar"], &["c.jar", "b.jar"]),
                 "disable",
                 "overlap",
+            ),
+            (
+                UpgradeRequest {
+                    carry_worlds: Some(vec!["家".into(), "../家".into()]),
+                    ..request(&[], &[])
+                },
+                "world",
+                "unsafe",
             ),
         ] {
             let err = upgrade(&env, &tasks, &locks, &game_dir, request)

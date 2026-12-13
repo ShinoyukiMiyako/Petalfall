@@ -110,6 +110,7 @@ pub mod template;
 pub mod ui_shape;
 pub mod update_prefs;
 pub mod updates;
+mod upgrade_carry;
 mod upgrade_record;
 pub mod usage_notice;
 pub mod versions;

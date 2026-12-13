@@ -160,6 +160,7 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   foreign_copy: "复制实例文件",
   clone_copy: "复制实例文件",
   clone_commit: "创建新实例",
+  upgrade_carry: "复制存档与设置",
   upgrade_backup: "备份存档",
   upgrade_mods: "更新 Mod",
 };

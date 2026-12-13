@@ -101,6 +101,19 @@ impl Petalfall {
         events: Option<&EventSink>,
     ) -> Result<Vec<String>> {
         self.guard_game_dir(GuardMode::Use).await?;
+        let to = self.saves_dir(target).await?;
+        self.copy_worlds_to(id, worlds, &to, events).await
+    }
+
+    /// 把实例 `id` 的几个存档复制到 `to_saves`，见 [`Petalfall::copy_worlds`]。期间与这些存档的备份、恢复、导出按存档
+    /// 排队；存档不在报 [`CoreError::WorldNotFound`]。不核对数据格式记号，由调用方先核对。
+    pub(crate) async fn copy_worlds_to(
+        &self,
+        id: &str,
+        worlds: &[String],
+        to_saves: &Path,
+        events: Option<&EventSink>,
+    ) -> Result<Vec<String>> {
         let mut lock_dirs = Vec::with_capacity(worlds.len());
         for world in worlds {
             let paths = self.world_paths(id, world).await?;
@@ -115,8 +128,7 @@ impl Petalfall {
             guards.push(acquire(&WORLD_LOCKS, dir, self.cancel_token()).await?);
         }
         let from = self.saves_dir(id).await?;
-        let to = self.saves_dir(target).await?;
-        self.copy_worlds(&from, worlds, &to, events).await
+        self.copy_worlds(&from, worlds, to_saves, events).await
     }
 
     /// 改存档在游戏里显示的名字（`level.dat` 的 `LevelName`）。文件夹不动，备份与其他按文件夹名记的东西照旧对得上。

@@ -186,6 +186,7 @@ export const INSTALL_PHASES = [
   "foreign_copy",
   "clone_copy",
   "clone_commit",
+  "upgrade_carry",
   "upgrade_backup",
   "upgrade_mods",
 ] as const;

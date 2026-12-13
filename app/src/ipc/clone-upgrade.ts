@@ -168,6 +168,7 @@ export const upgradeInstance = (
   migrations: MigrationChoiceArg[],
   disable: string[],
   backupWorlds: boolean,
-): Promise<UpgradeOutcomeDto> => invoke<UpgradeOutcomeDto>("upgrade_instance", { taskId, gameDir, id, target, migrations, disable, backupWorlds });
+  carryWorlds: string[] | null = null,
+): Promise<UpgradeOutcomeDto> => invoke<UpgradeOutcomeDto>("upgrade_instance", { taskId, gameDir, id, target, migrations, disable, backupWorlds, carryWorlds });
 export const getUpgradeRecord = (id: string): Promise<UpgradeRecordDto | null> => invoke<UpgradeRecordDto | null>("get_upgrade_record", { id });
 export const revertInstanceUpgrade = (id: string): Promise<RevertOutcomeDto> => invoke<RevertOutcomeDto>("revert_instance_upgrade", { id });
