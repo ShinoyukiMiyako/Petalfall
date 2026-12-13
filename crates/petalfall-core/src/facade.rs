@@ -190,7 +190,7 @@ pub struct Petalfall {
     /// CurseForge 整合包文件列表的短时缓存，与上一项同样放在门面上。
     pub(crate) pack_lists: Arc<crate::pack_source_curseforge::PackListCache>,
     /// 下载源测速结论。放在门面上随快照共享：各长任务生成下载计划时共用一份未过期的结论，
-    /// TTL 内不重复探测。
+    /// TTL 内不重复探测。改代理时整份换新（见 [`Petalfall::set_proxy`]），之前的快照仍用原来那份。
     pub(crate) source_speed: Arc<SourceSpeedCache>,
     /// 把官方地址改写到各下载源的解析器；生产为镜像改写表，测试把两个源钉到不同的本地 mock。
     pub(crate) source_resolver: Arc<dyn SourceResolver>,
@@ -345,8 +345,9 @@ impl Petalfall {
         Ok(self)
     }
 
-    /// 设置联网代理，并按新设置重建三个共享客户端：之后取客户端的请求立刻按新代理走，已经在跑的长任务拿的是
-    /// 快照，照旧用开始时的客户端。落盘仍需调用 [`Petalfall::save_config`]。
+    /// 设置联网代理，并按新设置重建全部共享客户端：之后取客户端的请求立刻按新代理走，已经在跑的长任务拿的是
+    /// 快照，照旧用开始时的客户端。下载源的测速结论一并作废：经旧线路测出的快慢对新线路不成立，留着的话接下来
+    /// 十分钟里开始的任务仍照它排先后。落盘仍需调用 [`Petalfall::save_config`]。
     ///
     /// 主机与端口照存，档位不是指定代理时也留着。指定代理却没填全、或主机拼不成代理地址时报错，设置与客户端都不动：
     /// 读配置时这种组合会退回跟随系统，用户以为开着的代理其实没开。
@@ -364,6 +365,7 @@ impl Petalfall {
             return Err(err);
         }
         SharedClients::build(&http_config(self.app_version.as_deref(), &next))?.install(self);
+        self.source_speed = Arc::new(self.source_speed.renewed());
         self.config = next;
         Ok(())
     }
