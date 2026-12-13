@@ -121,7 +121,6 @@
     apiLevel: config.apiLevel,
     has: (name) => capabilities.has(name),
     notify: (level, text) => call("notify", { level, text }).then(nothing),
-    openUrl: (url) => call("open_url", { url }),
     net: freeze({ fetch }),
     storage: freeze({
       get: globalStore.get,
