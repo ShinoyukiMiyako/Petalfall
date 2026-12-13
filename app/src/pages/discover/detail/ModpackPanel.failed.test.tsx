@@ -140,6 +140,15 @@ function nameInput(): HTMLInputElement {
   return inputs[0];
 }
 
+/** 「启动前自动更新」；收起后找不到。 */
+const autoUpdateBoxes = () => live<HTMLButtonElement>('[role="checkbox"]').filter((el) => el.textContent === MODPACK_COPY.autoUpdate);
+
+function autoUpdateBox(): HTMLButtonElement {
+  const boxes = autoUpdateBoxes();
+  if (boxes.length !== 1) throw new Error(`面板里应有 1 个「启动前自动更新」，实际 ${boxes.length} 个`);
+  return boxes[0];
+}
+
 function typeInto(input: HTMLInputElement, value: string) {
   const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
   if (descriptor === undefined || descriptor.set === undefined) throw new Error("jsdom 的 input 没有 value 设置器");
@@ -354,6 +363,21 @@ describe("整合包安装面板：平台链接订阅参数与包哈希校验", (
     );
   });
 
+  it("工程链接进来时「启动前自动更新」预先勾上，取消勾选后安装不再请求确认自动跟随", async () => {
+    mockPreview();
+    view = renderWithSubscribe({ url: "https://modrinth.com/modpack/sakura", versionId: null, packHash: null, follow: "auto" });
+    await flush();
+    expect(autoUpdateBox().getAttribute("aria-checked")).toBe("true");
+
+    const spy = vi.spyOn(api().actions, "installModpack");
+    ipc.overrides.set("install_modpack", () => new Promise(() => {}));
+    click(autoUpdateBox());
+    await flush();
+    click(footerButton(MODPACK_COPY.install));
+    await flush();
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ followAfter: null }));
+  });
+
   it("预览已检出包哈希不匹配时禁用安装按钮", async () => {
     const versionUrl = `https://modrinth.com/modpack/sakura/version/mp-1#petalfall-pack=${HASH}`;
     mockPreview({ version_id: "mp-1", version_label: "1.0.0", pack_hash_prefix: HASH, pack_hash_matches: false, input_url: versionUrl });
@@ -427,5 +451,34 @@ describe("整合包安装面板：平台链接订阅参数与包哈希校验", (
     expect(footerButton(MODPACK_COPY.install).disabled).toBe(true);
     expect(document.querySelector("aside")?.textContent).toContain(PACK_LINK_COPY.subscribedVersionMissing);
     expect(callsOf(ipc, "summarize_platform_modpack")).toEqual([]);
+  });
+});
+
+describe("整合包面板：启动前自动更新", () => {
+  it("默认不勾，照常安装不请求确认自动跟随", async () => {
+    ipc.overrides.set("install_modpack", () => new Promise(() => {}));
+    view = render(panel(null));
+    await flush();
+    expect(autoUpdateBox().getAttribute("aria-checked")).toBe("false");
+
+    const spy = vi.spyOn(api().actions, "installModpack");
+    click(footerButton(MODPACK_COPY.install));
+    await flush();
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ followAfter: null }));
+  });
+
+  it("勾上后安装请求确认自动跟随，开始安装后选项随表单收起", async () => {
+    ipc.overrides.set("install_modpack", () => new Promise(() => {}));
+    view = render(panel(null));
+    await flush();
+
+    const spy = vi.spyOn(api().actions, "installModpack");
+    click(autoUpdateBox());
+    await flush();
+    expect(autoUpdateBox().getAttribute("aria-checked")).toBe("true");
+    click(footerButton(MODPACK_COPY.install));
+    await flush();
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ followAfter: "auto" }));
+    expect(autoUpdateBoxes()).toEqual([]);
   });
 });

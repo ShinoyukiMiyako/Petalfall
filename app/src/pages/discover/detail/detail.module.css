@@ -403,6 +403,14 @@
   min-width: 0;
 }
 
+/* 整合包面板的「启动前自动更新」与它的说明，同上 */
+.packOption {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  min-width: 0;
+}
+
 /* 提醒的三个子元素依次是图标、正文、按钮。英文带着按钮时正文只剩一行三四个词：栏宽不够就把按钮换到正文下面靠右 */
 .notice:lang(en) {
   flex-wrap: wrap;

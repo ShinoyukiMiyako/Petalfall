@@ -353,6 +353,8 @@ export const MODPACK_COPY = {
   viewBlocked: "查看这些文件",
   bundledJars: (n: number) => `包内自带 ${n} 个 jar，未经平台验证`,
   viewBundledJars: "查看",
+  autoUpdate: "启动前自动更新",
+  autoUpdateHint: "安装完成后将引导确认开启。",
 } as const;
 
 export const IMPORT_COPY = {

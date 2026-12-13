@@ -8,6 +8,7 @@
 // 原样重试必然同样失败的导入失败（如包里的文件落在实例自己的版本文件上），表单与取消后一样放开，改好再「重新安装」；
 // 其余失败表单只读。
 // 摘要列出覆盖层里随包自带的 jar 时，清单下多一行未经平台验证的提醒，「查看」打开与导入确认步同样的清单。
+// 「启动前自动更新」默认不勾，从工程链接进来时沿用链接预选的跟随方式；勾着装完弹通知，经现有的确认页开启。
 
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -34,6 +35,7 @@ import { movingKeys, progressTrack, retryBlockedReason, retryRepeatsReason } fro
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
+import { Checkbox } from "../../../ui/Checkbox";
 import { Inset } from "../../../ui/Inset";
 import { Modal } from "../../../ui/Modal";
 import { ProgressBar } from "../../../ui/ProgressBar";
@@ -237,6 +239,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
   const [name, setName] = useState(() => uniqueName(detail.title, existing));
   const [cover, setCover] = useState<InstanceCover>(() => defaultModpackCover(detail.project_id));
   const [createdId, setCreatedId] = useState<string | null>(null);
+  const [autoUpdate, setAutoUpdate] = useState(() => subscribe !== null && subscribe.follow === "auto");
   const [submitting, setSubmitting] = useState(false);
   // 打开过的清单留着它的文件与任务：重新安装后面板离开失败态，清单仍要播完退场。安装前打开的没有任务
   const [blocked, setBlocked] = useState<{ open: boolean; files: readonly BlockedFileDto[]; taskId: string | null } | null>(null);
@@ -315,7 +318,6 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
               subscribe.packHash !== null && (subscribe.versionId === null || version.version_id === subscribe.versionId)
                 ? subscribe.packHash
                 : null,
-            followAfter: subscribe.follow === "auto" ? ("auto" as const) : null,
           };
     setSubmitting(true);
     const result = await run(
@@ -331,6 +333,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
           loader: facts.loader,
           loaderVersion,
           excludedOptional: [],
+          followAfter: autoUpdate ? "auto" : null,
           ...subscribeSpec,
         }),
       ACTION_ERROR.importModpack,
@@ -485,6 +488,15 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
             <BundledJarList jars={jarList.jars} />
           </Modal>
         )}
+        {/* 提交时才生效的选项，与名称、封面同样随开始安装收起，取消后回来 */}
+        <Appear>
+          {editable && (
+            <div key="auto-update" className={styles.packOption}>
+              <Checkbox checked={autoUpdate} onChange={setAutoUpdate} label={MODPACK_COPY.autoUpdate} />
+              <span className={styles.panelHint}>{MODPACK_COPY.autoUpdateHint}</span>
+            </div>
+          )}
+        </Appear>
         <PanelNotices notices={notices} />
         <Appear>
           {progress === null && versions.status === "ready" && versions.data.truncated && (
