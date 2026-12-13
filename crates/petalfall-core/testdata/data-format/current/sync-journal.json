@@ -1450,6 +1450,7 @@
         "1767229200000-pack",
         "1767229200000-player"
       ],
+      "update_notes": "修复若干问题",
       "future_field": {
         "enabled": true,
         "level": 3
