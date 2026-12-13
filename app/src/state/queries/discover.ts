@@ -26,7 +26,7 @@ export type {
   SkipReason,
   SortField,
 } from "../../ipc/discover";
-export type { ModpackPreviewDto, ModpackSource, ModpackSummaryDto, PackFormat, PackLoader } from "../../ipc/modpack";
+export type { LeftOutDto, ModpackPreviewDto, ModpackSource, ModpackSummaryDto, PackFormat, PackLoader } from "../../ipc/modpack";
 export { blockedFilesOf } from "../../ipc/modpack";
 export type { Compatibility, InstalledSource, InstanceMatch, InstanceMatchWire, InstanceSources, MatchState, ModDependency, ModLoader, ModVersionInfo, ModVersionList, OptionalDependency, PlannedItem } from "../../ipc/mods";
 

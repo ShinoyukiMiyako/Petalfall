@@ -12,11 +12,11 @@ use crate::path::PathValidationError;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// 扩展名既不是 `.mrpack` 也不是 `.zip`。
-    #[error("只支持 .mrpack 与 CurseForge 导出的 .zip：{path}")]
+    #[error("只支持 .mrpack 与 .zip：{path}")]
     UnsupportedExtension { path: PathBuf },
 
-    /// 压缩包根目录既没有 `modrinth.index.json` 也没有 `manifest.json`。
-    #[error("压缩包里没有 modrinth.index.json 或 manifest.json：{path}")]
+    /// 压缩包的根目录与下一层文件夹里都没有认得出的整合包清单（见 [`crate::identify`]）。
+    #[error("压缩包中未找到可识别的整合包清单：{path}")]
     ManifestMissing { path: PathBuf },
 
     /// 清单存在但读不懂：JSON 语法错、字段缺失或取值超出格式约定。`reason` 为原文。

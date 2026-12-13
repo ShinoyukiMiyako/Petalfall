@@ -1,8 +1,10 @@
 // 发现页、资源详情、安装面板与整合包导入的文案：按界面语言选表；按类型挑句子的逻辑只写这一份，页面组件只引用这里。
 
+import { unsupportedComponentText } from "../../copy/backend-reasons";
 import { RELEASE_CHANNEL_LABEL, SETTINGS_SECTION_LABEL } from "../../copy/common";
 import type { Platform } from "../../domain/types";
 import { selectCopy } from "../../lib/i18n";
+import type { LeftOutDto } from "../../state/queries/discover";
 import type { DiscoverKind } from "../../state/route";
 import { DOWNLOAD_COPY } from "../settings/general-copy";
 import * as enUS from "./copy.en-US";
@@ -14,6 +16,17 @@ const TEXT = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 export const { KIND_LABEL, KIND_TAB_LABEL, CATEGORY_NAME, SORT_LABEL, CARD_COPY, MODPACK_COPY, IMPORT_COPY } = TEXT;
 
 export type CategoryKey = keyof typeof CATEGORY_NAME;
+
+/** 整合包里不导入的一项的写法；组件与对组件的自定义修改沿用从其他启动器导入的写法。 */
+export function leftOutText(item: LeftOutDto): string {
+  switch (item.kind) {
+    case "component":
+    case "customized":
+      return unsupportedComponentText(item);
+    default:
+      return IMPORT_COPY.leftOut[item.kind];
+  }
+}
 
 /** 平台是专名，各语言同一种写法。 */
 export const PLATFORM_LABEL: Readonly<Record<Platform, string>> = {

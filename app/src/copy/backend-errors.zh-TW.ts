@@ -419,8 +419,8 @@ export const BACKEND_ERROR_TEXT = {
   ),
 
   // ---------------------------------------------------------------- 整合包导入与导出
-  modpack_unsupported_extension: withDetail({ path: "text" }, ({ path }) => `不支援 ${path}，只能匯入 .mrpack 與 CurseForge 匯出的 .zip`, "只能匯入 .mrpack 與 CurseForge 匯出的 .zip"),
-  modpack_manifest_missing: withDetail({ path: "text" }, ({ path }) => `${path} 中沒有 modrinth.index.json 或 manifest.json`, "壓縮檔中沒有 modrinth.index.json 或 manifest.json"),
+  modpack_unsupported_extension: withDetail({ path: "text" }, ({ path }) => `不支援 ${path}，只能匯入 .mrpack 與 .zip 檔案`, "只能匯入 .mrpack 與 .zip 檔案"),
+  modpack_manifest_missing: withDetail({ path: "text" }, ({ path }) => `${path} 中沒有可辨識的整合包清單`, "壓縮檔中沒有可辨識的整合包清單"),
   modpack_manifest_invalid: withDetail(
     { document: "text" },
     ({ document }) => `無法解析整合包中的 ${document}`,

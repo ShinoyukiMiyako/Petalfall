@@ -3,6 +3,7 @@
 // 以及外壳在没有接收方时把拖进窗口的整合包经路由带进来（打开弹窗即读取）。
 // 确认的内容与资源详情里的整合包面板相同（共用 PackForm），版本只读；其后列出包内每个 Mod 与其他可选文件，
 // 可选文件默认勾上，取消勾选的不下载。覆盖层里随包自带的 jar（任意深度）在包内 Mod 之后单独成节，标明未经平台验证。
+// 包里写着却不导入的内容（启动参数、启动命令、服务器自动更新地址、装不了的组件）列在最后。
 // 还有需要到 CurseForge 网页手动下载的文件时不能导入：打开清单认领完，
 // 回到确认步原地重新读一次（名字、封面、勾选都保留），受限数为 0 后才能提交。
 
@@ -35,7 +36,7 @@ import { TextInput } from "../../ui/TextInput";
 import { Tooltip } from "../../ui/Tooltip";
 import { WarnNote } from "../../ui/WarnNote";
 import { BlockedFilesModal, Fade } from "./BlockedFilesModal";
-import { IMPORT_COPY, MODPACK_COPY, SEARCH_COPY } from "./copy";
+import { IMPORT_COPY, leftOutText, MODPACK_COPY, SEARCH_COPY } from "./copy";
 import { uniqueName } from "./names";
 import { PackForm, packFootNote, type PackFacts } from "./PackForm";
 import styles from "./pack.module.css";
@@ -641,6 +642,12 @@ function ImportConfirm({ path, preview, refreshing, rereadFace, online, footerHo
               <PackFileRow key={entry.path} entry={entry} included={!excluded.has(entry.path)} narrow={narrow} disabled={submitting} onToggle={toggle} />
             ))}
           </List>
+        </section>
+      )}
+      {preview.left_out.length > 0 && (
+        <section className={styles.modSection} aria-label={IMPORT_COPY.leftOutTitle}>
+          <SectionTitle level={3}>{IMPORT_COPY.leftOutTitle}</SectionTitle>
+          <p className={styles.leftOut}>{IMPORT_COPY.leftOutList(preview.left_out.map(leftOutText))}</p>
         </section>
       )}
       {/* 受限文件的说明与「正在重新读取」轮流占底部这一处，弹窗随之形变（layoutKey）。重读的等待期界面照旧，说明连同按钮

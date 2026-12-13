@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
 // 覆盖层里随包自带的 jar：本地导入的确认步在「包内 Mod」之后单独成节，标明未经平台验证；平台整合包面板在清单下
-// 多一行提醒，「查看」打开同样的清单。没有这类文件时两处都不出现。
+// 多一行提醒，「查看」打开同样的清单。没有这类文件时两处都不出现。包里写着却不导入的内容同在确认步列出。
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
@@ -76,6 +76,7 @@ function preview(bundled: BundledJar[]): ModpackPreviewDto {
     optional_extras: [{ path: "resourcepacks/extra.zip", file_name: "extra.zip", origin: "remote", optional: true, project_id: null, file_id: null, availability: "download" }],
     blocked_files: [],
     bundled_jars: bundled,
+    left_out: [],
   };
 }
 
@@ -156,6 +157,18 @@ describe("本地导入的确认步", () => {
       "mods/legacy/old-helper.jar不在 mods 目录",
       "mods/pack-tweaks.jar",
     ]);
+  });
+
+  it("包里写着却不导入的内容列在最后一节，组件与对组件的修改沿用从其他启动器导入的写法", async () => {
+    ipc.overrides.set("preview_modpack", () => ({
+      ...preview([]),
+      left_out: [{ kind: "jvm_args" }, { kind: "commands" }, { kind: "update_server" }, { kind: "component", name: "OptiFine" }, { kind: "customized", name: "Minecraft" }],
+    }));
+    const dialog = await openConfirm();
+    expect(sectionTitles(dialog)).toEqual(["包内 Mod · 2", "其他可选文件", "以下内容不会导入"]);
+    expect(dialog.querySelector('section[aria-label="以下内容不会导入"] p')?.textContent).toBe(
+      "JVM 参数、启动前后执行的命令、服务器自动更新地址、OptiFine、Minecraft 的自定义修改",
+    );
   });
 
   it("布局签名随有没有这一节变，个数变了而有无没变时不变", () => {

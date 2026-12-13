@@ -288,6 +288,13 @@
   gap: var(--sk-space-8);
 }
 
+.leftOut {
+  margin: 0;
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  color: var(--sk-text-2);
+}
+
 /* 最多露出 8 行（紧凑行高 44、行距 2），多出来的在列表里滚动，弹窗本身不滚 */
 .modList {
   --mod-row: 44px;
