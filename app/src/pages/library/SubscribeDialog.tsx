@@ -23,7 +23,7 @@ import { AUTOFOCUS_ATTR, Modal } from "../../ui/Modal";
 import { Select } from "../../ui/Select";
 import { Tag } from "../../ui/Tag";
 import { TextInput } from "../../ui/TextInput";
-import { isSignedSubscriptionLink } from "../shared/subscribe-signed/model";
+import { isSignedSubscriptionLink, lacksSignerKey } from "../shared/subscribe-signed/model";
 import { ThirdPartyText } from "../shared/ThirdPartyText";
 import styles from "./SubscribeDialog.module.css";
 
@@ -82,7 +82,8 @@ export function SubscribeDialog({ open, initialUrl = null, onClose, onSignedLink
       requestSeq.current += 1;
       setUrl(initialUrl ?? "");
       setResolving(false);
-      setInputError(null);
+      // 拖进来的订阅链接缺了密钥那一段时打开就说明，不等再点一次；手动粘贴的在提交后由后端给出同一句
+      setInputError(initialUrl !== null && lacksSignerKey(initialUrl) ? PACK_LINK_COPY.error.unknown_host : null);
       setResolveError(null);
       setPreview(null);
       setSelectedId(null);

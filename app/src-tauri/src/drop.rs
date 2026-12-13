@@ -9,7 +9,7 @@
 //! 链接的格式分两种：
 //! - 外置登录服务器链接由 authlib-injector 的启动器规范约定：拖拽数据是 `text/plain`（Windows 上即 `CF_UNICODETEXT`），
 //!   内容为 `authlib-injector:yggdrasil-server:` 加上经 `encodeURIComponent` 编码的认证服务器 API 地址。
-//! - 平台整合包链接为 Modrinth / CurseForge 的 HTTPS 网址：此处只做前缀与主机名识别，完整路径与片段解析留给核心。
+//! - 整合包链接为 Modrinth / CurseForge 的 HTTPS 网址，或服务器整合包的订阅链接：此处只做粗筛，完整路径与片段解析留给核心。
 
 use percent_encoding::percent_decode_str;
 use serde::Serialize;
@@ -36,7 +36,7 @@ pub enum DropContent {
     Files { paths: Vec<String> },
     /// 外置登录服务器链接里解出来的 API 地址（已解码）。
     AuthServer { url: String },
-    /// 平台整合包链接（去首尾空白后的 HTTPS 网址，完整解析留给核心）。
+    /// 整合包链接（去首尾空白后的网址，完整解析留给核心）。
     PackLink { url: String },
 }
 
@@ -59,6 +59,8 @@ pub fn parse_auth_server_link(text: &str) -> Option<String> {
 
 /// 从拖入的文字里识别整合包链接：
 /// - 自托管签名整合包订阅链接（http 或 https，带 `#petalfall-key=<公钥>`，经核心 `parse_subscription_link` 判定）；
+/// - 缺了密钥或密钥不完整的订阅链接（http 或 https，路径以 `.json` 结尾，不含用户信息）：链接在聊天软件里常被截断，
+///   照样交给前端，由订阅弹窗说明缺了哪一段。只认 `.json`，拖普通网页不会弹窗；
 /// - 平台整合包链接（Modrinth / CurseForge 的 `https://` 网址，不含用户信息与非默认端口，完整路径与片段解析留给核心）。
 pub fn parse_pack_link(text: &str) -> Option<String> {
     let trimmed = text.trim();
@@ -68,19 +70,24 @@ pub fn parse_pack_link(text: &str) -> Option<String> {
     if petalfall_core::pack_signed::link::parse_subscription_link(trimmed).is_ok() {
         return Some(trimmed.to_owned());
     }
-    if !trimmed
-        .as_bytes()
-        .get(..8)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"https://"))
-    {
+    let has_prefix = |prefix: &str| {
+        trimmed
+            .as_bytes()
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+    };
+    let https = has_prefix("https://");
+    if !https && !has_prefix("http://") {
         return None;
     }
     let parsed = tauri::Url::parse(trimmed).ok()?;
-    if parsed.scheme() != "https"
-        || !parsed.username().is_empty()
-        || parsed.password().is_some()
-        || parsed.port().is_some()
-    {
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return None;
+    }
+    if parsed.path().to_ascii_lowercase().ends_with(".json") {
+        return Some(trimmed.to_owned());
+    }
+    if !https || parsed.port().is_some() {
         return None;
     }
     let host = parsed.host_str()?;
@@ -91,7 +98,7 @@ pub fn parse_pack_link(text: &str) -> Option<String> {
 }
 
 /// 按拖入数据里的文件列表与文字判断认不认：有文件就按文件（资源管理器拖文件时不带链接文字），
-/// 没有文件时先看文字是不是外置登录链接，再看是不是平台整合包链接；别的一概不认，鼠标显示不可放置。
+/// 没有文件时先看文字是不是外置登录链接，再看是不是整合包链接；别的一概不认，鼠标显示不可放置。
 pub fn classify(paths: Vec<String>, text: Option<&str>) -> Option<DropContent> {
     if !paths.is_empty() {
         return Some(DropContent::Files { paths });
@@ -1075,8 +1082,30 @@ mod tests {
         }
     }
 
+    /// 聊天软件截断了 `#petalfall-key=` 那一段的订阅链接照样接住，由订阅弹窗说明缺了什么。
     #[test]
-    fn non_https_or_other_hosts_are_not_pack_links() {
+    fn subscription_links_with_a_missing_or_broken_key_are_still_pack_links() {
+        for link in [
+            "https://pack.lotus.example.org/manifest.json",
+            "http://192.168.1.5:8080/packs/manifest.json",
+            "HTTPS://pack.lotus.example.org/Pack.JSON",
+            "https://pack.lotus.example.org/manifest.json?v=3",
+            "https://pack.lotus.example.org/manifest.json#petalfall-ke",
+            "https://pack.lotus.example.org/manifest.json#petalfall-key=RWQf6LRC",
+        ] {
+            assert_eq!(parse_pack_link(link).as_deref(), Some(link), "{link:?}");
+            assert_eq!(
+                classify(Vec::new(), Some(link)),
+                Some(DropContent::PackLink {
+                    url: link.to_owned()
+                }),
+                "{link:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_web_pages_are_not_pack_links() {
         for text in [
             "",
             "   ",
@@ -1085,6 +1114,12 @@ mod tests {
             "ftp://modrinth.com/modpack/foo",
             "https:modrinth.com/modpack/foo",
             "https://example.com/modpack/foo",
+            "http://192.168.1.5:8080/packs/",
+            "https://example.com/manifest.json/",
+            "https://example.com/download?file=manifest.json",
+            "https://example.com/page#manifest.json",
+            "ftp://example.com/manifest.json",
+            "https://user:pass@example.com/manifest.json",
             "https://api.modrinth.com/v2/project/foo",
             "https://modrinth.com.evil.com/modpack/foo",
             "https://notmodrinth.com/modpack/foo",

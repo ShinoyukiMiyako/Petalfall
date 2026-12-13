@@ -23,6 +23,7 @@ import {
   canConfirmSubscribe,
   initialSelection,
   isSignedSubscriptionLink,
+  lacksSignerKey,
   restrictedFilesForSelection,
   signersDiffer,
   toggleGroup,
@@ -192,6 +193,16 @@ describe("subscribe-signed/model 纯函数", () => {
     expect(isSignedSubscriptionLink("https://modrinth.com/modpack/fo#petalfall-pack=01234567")).toBe(false);
     expect(isSignedSubscriptionLink("https://pack.example.org/manifest.json")).toBe(false);
     expect(isSignedSubscriptionLink("")).toBe(false);
+  });
+
+  it("缺密钥的订阅链接：http 或 https、路径以 .json 结尾且没有 petalfall-key=；普通网页与平台链接不算", () => {
+    expect(lacksSignerKey("https://pack.example.org/manifest.json")).toBe(true);
+    expect(lacksSignerKey("http://192.168.1.25:8080/packs/Pack.JSON?v=3#petalfall-ke")).toBe(true);
+    expect(lacksSignerKey(HTTPS_LINK)).toBe(false);
+    expect(lacksSignerKey("https://modrinth.com/modpack/fo#petalfall-pack=01234567")).toBe(false);
+    expect(lacksSignerKey("https://example.org/page?file=manifest.json")).toBe(false);
+    expect(lacksSignerKey("ftp://example.org/manifest.json")).toBe(false);
+    expect(lacksSignerKey("manifest.json")).toBe(false);
   });
 
   it("默认勾选与切换：可选组按 default 预选，服务器默认全选，更新模式默认自动", () => {

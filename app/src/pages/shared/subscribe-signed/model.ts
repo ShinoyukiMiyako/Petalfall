@@ -19,6 +19,16 @@ export function isSignedSubscriptionLink(raw: string): boolean {
   });
 }
 
+/**
+ * 像服务器整合包的订阅链接、却没有 petalfall-key= 这一段：http 或 https 网址，路径以 .json 结尾。
+ * 与后端认拖入链接的规则一致（app/src-tauri/src/drop.rs 的 parse_pack_link）。
+ */
+export function lacksSignerKey(raw: string): boolean {
+  if (isSignedSubscriptionLink(raw) || !URL.canParse(raw)) return false;
+  const url = new URL(raw);
+  return (url.protocol === "http:" || url.protocol === "https:") && url.pathname.toLowerCase().endsWith(".json");
+}
+
 /** 首次订阅确认页的可勾选配置。 */
 export interface SignedSelection {
   name: string;

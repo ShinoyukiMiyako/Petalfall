@@ -1450,7 +1450,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 **平台链接订阅、包哈希校验与窗口拖放**（`crates/petalfall-core/src/pack_link.rs`、`crates/petalfall-core/src/modpack.rs`、`app/src-tauri/src/drop.rs`、`app/src/shell/file-drop.ts`）：
 
 - 链接解析与校验：`parse_pack_link` 只认 `https://` 下的 `modrinth.com`、`www.modrinth.com`、`curseforge.com`、`www.curseforge.com` 整合包工程页与版本/文件页路径（非整合包路径报 `not_modpack`）；平台主机用 http 报 `not_https`，其他主机不论 http 还是 https 都报 `unknown_host`（缺了 `#petalfall-key=` 的服务器整合包订阅链接，包括局域网 http 地址，也落在这里，界面据此提示向服主索取完整链接），http 与 https 以外的协议报 `not_https`。识别片段 `#petalfall-pack=<32 位十六进制>`（包文件 SHA-512 前 16 字节，`PACK_HASH_PREFIX_BYTES = 16`），格式不对报 `bad_pack_hash`；带 `#petalfall-key=` 的 http 或 https 链接（含带端口的局域网地址）先于主机与端口判定识别为签名订阅，报 `signed_subscription`（订阅弹窗据此转到签名订阅的确认页）；其余片段忽略。`resolve_pack_link` 解析工程与版本事实（Modrinth 走 `project` / `project_version`，CurseForge 走 `mod_by_slug(CLASS_MODPACKS, slug)` / `mod_file`），短名解析出的标 `resolved_from_slug`（界面提示「请与服主核对」）。`pack_version_link` 为整合包卡生成版本链接，账本有包 SHA-512 时附带 `#petalfall-pack=` 片段。`install_modpack` 新增可选参数 `expectedPackHash`，下载整包后、写任何实例文件前核对 SHA-512 前缀，不符报 `pack_hash_mismatch` 并删缓存；Modrinth 在预览阶段即先算出 `pack_hash_matches`，不符时直接停下并禁用安装。
-- 订阅入口与窗口拖放：实例库页头新增「订阅整合包」按钮，打开 `SubscribeDialog`；已有同工程实例时提供「让现有实例跟随」与「另建一个」二选一，新装一律先开发现页详情并挂载 `SubscribeFacts` 展示工程 id、创建时刻、下载量、团队/组织与完整网址（工程链接导入后通知引导开启「自动」，版本链接保持「提示」）。路由 `library` 新增 `subscribe?: string`，`discover` 新增 `subscribe` 上下文。窗口拖放 `DropContent` 新增 `PackLink { url }`（非文件、非外置登录链接且去空白后为允许四个主机的 `https://` 链接），拖入提示「松开以订阅整合包」，松开后路由至 `{ page: "library", subscribe: url }`。
+- 订阅入口与窗口拖放：实例库页头新增「订阅整合包」按钮，打开 `SubscribeDialog`；已有同工程实例时提供「让现有实例跟随」与「另建一个」二选一，新装一律先开发现页详情并挂载 `SubscribeFacts` 展示工程 id、创建时刻、下载量、团队/组织与完整网址（工程链接导入后通知引导开启「自动」，版本链接保持「提示」）。路由 `library` 新增 `subscribe?: string`，`discover` 新增 `subscribe` 上下文。窗口拖放 `DropContent` 新增 `PackLink { url }`（非文件、非外置登录链接，去空白后为允许四个主机的 `https://` 链接，或服务器整合包的订阅链接），拖入提示「松开以订阅整合包」，松开后路由至 `{ page: "library", subscribe: url }`。订阅链接缺了 `#petalfall-key=` 或密钥不完整时照样接住：路径以 `.json` 结尾的 http 或 https 网址（不含用户信息）都算，别的网页不算，鼠标显示不可放置；缺密钥的打开订阅弹窗，弹窗一打开就给出与粘贴后提交时相同的提示（向服主索取完整链接）。
 
 **发出后不能改的格式与磁盘布局补充**（接「发出后不能改的格式」与「磁盘布局」，均不加数据格式号）：
 
@@ -1758,7 +1758,7 @@ IP 地址（规则 12）：四段式的版本号（Java 的 `17.0.8.1`、Forge �
 | `petalfall://device-code` | 微软设备码登录的 user_code 与验证网址 |
 | `petalfall://account-changed` | 后台改写了账户记录（后台提前续期、启动前的验证与续期、启动时顺带同步的外置档案）：`{ uuid }`，前端重读账户列表并让这个账户的皮肤查询失效；通知积压时 `uuid` 为 null，前端整份重读、全部皮肤查询失效；界面自己发起的账户操作不推，见「账户续期」 |
 | `petalfall://art-changed` | 原版材质源或全景的可用性变化，前端据此清空位图缓存并重绘 |
-| `petalfall://window-drop` | 拖进、拖出、松开在主窗口上：`{ type: "enter" \| "drop", content }` 或 `{ type: "leave" }`，`content` 为 `{ kind: "files", paths }` 或 `{ kind: "auth_server", url }` |
+| `petalfall://window-drop` | 拖进、拖出、松开在主窗口上：`{ type: "enter" \| "drop", content }` 或 `{ type: "leave" }`，`content` 为 `{ kind: "files", paths }`、`{ kind: "auth_server", url }` 或 `{ kind: "pack_link", url }` |
 | `petalfall://plugin` | 插件系统的事件（`PluginEvent`），按 `kind` 分：`notify`（`{ plugin_id, plugin_name, tone, text, screened }`，限流与文字过滤已在后端做完，`screened` 为 `device_code` 时前端不显示原文）、`panel_changed`（`{ plugin_id, panel_id, instance_id }`；安装、接受更新、自动更新与回退换了版本后，按新版本清单给每个面板推一条 `instance_id` 为空的，前端让这张面板在所有实例上失效）、`registry_changed`（登记表改过，前端让插件概览与索引失效：索引条目带已安装版本；面板不跟着失效，渲染时的崩溃也会改登记表）、`disabled`（`{ plugin_id, plugin_name, reason }`，`reason` 取 `crashed`、`revoked_malicious`、`revoked_defect` 或 `runtime_off`；关掉开发者模式只把停用原因写进登记表、推 `registry_changed`，不推这一条） |
 
 事件名前缀 `petalfall` 在前后端各写一份字面量，不引用品牌常量：事件不落盘，两边在同一份构建里对得上即可。
@@ -1768,7 +1768,7 @@ IP 地址（规则 12）：四段式的版本号（Java 的 `17.0.8.1`、Forge �
 Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置目标，拖链接进来什么都收不到；网页里的 drop 事件又拿不到文件的完整路径。所以主窗口在 `tauri.conf.json` 里关掉它（`dragDropEnabled: false`），由 `drop.rs` 在 setup 时经 `with_webview` 回到 UI 线程，关掉 WebView2 的外部拖入，并在父窗口下的每个子窗口上换上自己的放置目标。WebView2 的渲染、GPU 等子进程重启后网页区域的子窗口会被新建，所以先订阅页面加载完成（`NavigationCompleted`）再挂第一遍，之后每次加载完成都按当时的子窗口重挂一遍，开头一个子窗口都没挂上也能在加载完成时补挂；浏览器进程退出时 WebView 已关闭，只记 error，要重启应用才能恢复。渲染进程退出或无响应后由 `renderer.rs` 自动重载页面，拖放随重载后的 `NavigationCompleted` 重挂。
 
 - 文件读 `CF_HDROP`，推送系统给出的完整路径。
-- 文字读 `CF_UNICODETEXT`，只认 authlib-injector 启动器规范约定的 `authlib-injector:yggdrasil-server:` 加 URL 编码的 API 地址，解码后推送；别的文字不认，鼠标显示不可放置，也不推送任何事件。
+- 文字读 `CF_UNICODETEXT`，只认两种：authlib-injector 启动器规范约定的 `authlib-injector:yggdrasil-server:` 加 URL 编码的 API 地址，解码后推送；整合包链接（规则见「平台链接订阅、包哈希校验与窗口拖放」），原样推送。别的文字不认，鼠标显示不可放置，也不推送任何事件。
 - 拖动经过时不逐次推送，只有拖进、拖出与松开。
 
 前端只在外壳接这个事件（`shell/file-drop.ts`），规则见下文「装配与状态」。
