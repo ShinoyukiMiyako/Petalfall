@@ -1181,3 +1181,10 @@ button.weekDay:focus-visible {
   display: flex;
   justify-content: flex-end;
 }
+
+.addressForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-16);
+  min-width: 0;
+}

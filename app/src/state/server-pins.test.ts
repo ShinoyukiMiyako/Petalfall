@@ -62,6 +62,15 @@ describe("固定服务器的读改写按调用顺序串行", () => {
     ]);
   });
 
+  it("输入地址固定：追加在末尾、不记实例；同一地址已经固定时不写，不会变成取消固定", async () => {
+    await store.actions.pinServer({ name: "朋友的服", address: "friend.example:25566", instance: "生存" });
+    expect(stored).toEqual([local, { name: "朋友的服", address: "friend.example:25566", instance: null }]);
+    ipc.calls.length = 0;
+    await store.actions.pinServer({ name: "改个名", address: "192.168.1.8:25565", instance: null });
+    expect(stored).toEqual([local, { name: "朋友的服", address: "friend.example:25566", instance: null }]);
+    expect(callsOf(ipc, "set_pinned_servers")).toEqual([]);
+  });
+
   it("前一次写入失败：错误原样交给它的调用方，后一次照常在原列表上执行", async () => {
     failNextWrite = true;
     const results = await Promise.allSettled([store.actions.togglePinServer(hypixel), store.actions.togglePinServer(wynn)]);

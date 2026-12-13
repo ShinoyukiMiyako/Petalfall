@@ -1,4 +1,4 @@
-// 固定的服务器：在线人数、版本与延迟信号。右上角的加号从游戏的多人服务器列表里挑服务器固定；
+// 固定的服务器：在线人数、版本与延迟信号。右上角的加号从游戏的多人服务器列表里挑服务器固定，也可以输入地址固定；
 // 主页可见期间每 60 秒重测一次（后端单台限时 3 秒、结果缓存 60 秒）。
 // 单台测速分不出是本机断网还是服务器宕机，后端也不另给字段，由全应用的联网状态来分：
 // 本机离线时整张卡在副标题注明「本机离线」并暂停测速，每台的信号都不下结论（不标连不上），
@@ -48,6 +48,7 @@ import { Skeleton } from "../../ui/Skeleton";
 import { Thumb } from "../../ui/Thumb";
 import { HOME_COPY } from "./copy";
 import { SKELETON_SIZE } from "./layout";
+import { PinAddressDialog } from "./PinAddressDialog";
 import { useReportOnce } from "./report";
 import {
   SIGNAL_BARS,
@@ -115,6 +116,10 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
   const [picker, setPicker] = useState<{ session: number; open: boolean } | null>(null);
   const openPicker = () => setPicker((p) => ({ session: p === null ? 1 : p.session + 1, open: true }));
   const closePicker = () => setPicker((p) => (p === null ? p : { ...p, open: false }));
+  // 输入地址的弹窗同样打开过才挂上；每次打开换一个 session，上次填了一半的名称与地址不留
+  const [manual, setManual] = useState<{ session: number; open: boolean } | null>(null);
+  const openManual = () => setManual((m) => ({ session: m === null ? 1 : m.session + 1, open: true }));
+  const closeManual = () => setManual((m) => (m === null ? m : { ...m, open: false }));
   useReportOnce(known.status === "error" ? known.error : null, HOME_COPY.knownError);
 
   const reloadStatus = status.reload;
@@ -175,7 +180,8 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
       plus.focus();
     });
 
-  const addItems = (): MenuEntry[] => {
+  // 多人列表里挑的在前（或一条说明为什么没得挑），末尾总有「输入地址…」：没进过多人游戏的人也能固定朋友给的地址
+  const knownItems = (): MenuEntry[] => {
     if (known.status === "loading") return [{ label: HOME_COPY.knownLoading, disabled: true, onSelect: inert }];
     if (known.status === "error") return [{ label: HOME_COPY.knownError, disabled: true, onSelect: inert }];
     if (known.data.length === 0) return [{ label: HOME_COPY.knownEmpty, disabled: true, onSelect: inert }];
@@ -185,6 +191,12 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
     const items: MenuEntry[] = plan.inline.map((server) => ({ label: server.name, hint: server.address, icon: "pin", onSelect: () => toggle(server) }));
     if (plan.overflow !== null) items.push({ kind: "separator" }, { label: HOME_COPY.pickAll(plan.overflow), icon: "server", onSelect: openPicker });
     return items;
+  };
+  const addItems = (): MenuEntry[] => {
+    const head = knownItems();
+    const manualItem: MenuEntry = { label: HOME_COPY.enterAddress, icon: "edit", onSelect: openManual };
+    // 「全部 N 台」前已有一条分隔线，「输入地址…」与它同在末尾一组，不再隔一条
+    return head.some((item) => item.kind === "separator") ? [...head, manualItem] : [...head, { kind: "separator" }, manualItem];
   };
 
   const count = pinned.status === "ready" ? pinned.data.length : 0;
@@ -293,6 +305,7 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
         )}
       </Appear>
       {picker !== null && <ServerPicker key={picker.session} open={picker.open} known={known} onPin={pin} onClose={closePicker} />}
+      {manual !== null && <PinAddressDialog key={manual.session} open={manual.open} onClose={closeManual} />}
     </Card>
   );
 }

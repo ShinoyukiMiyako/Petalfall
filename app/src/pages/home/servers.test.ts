@@ -177,18 +177,19 @@ describe("固定服务器菜单的候选项", () => {
     expect(pinCandidates([])).toEqual([]);
   });
 
-  it("加号菜单：放得下就全部直接列出；多一台就列前面几台，留最后一项给「全部 N 台」，可操作项恰好到上限", () => {
+  it("加号菜单：放得下就全部直接列出；多一台就列前面几台，留一项给「全部 N 台」，连同「输入地址…」可操作项恰好到上限", () => {
     const servers = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `服${i}`, address: `s${i}.example`, instance: null }));
     expect(pinMenuPlan([])).toEqual({ inline: [], overflow: null });
-    expect(pinMenuPlan(servers(MENU_MAX_ACTIONS))).toEqual({ inline: servers(MENU_MAX_ACTIONS), overflow: null });
-    const over = pinMenuPlan(servers(MENU_MAX_ACTIONS + 1));
-    expect(over.inline).toEqual(servers(MENU_MAX_ACTIONS - 1));
-    expect(over.overflow).toBe(MENU_MAX_ACTIONS + 1);
-    // 直接列出的几台加上「全部 N 台」一项，正好用满菜单的可操作项
-    expect(over.inline.length + 1).toBe(MENU_MAX_ACTIONS);
+    // 「输入地址…」总占一项，直接列出的最多比上限少一台
+    expect(pinMenuPlan(servers(MENU_MAX_ACTIONS - 1))).toEqual({ inline: servers(MENU_MAX_ACTIONS - 1), overflow: null });
+    const over = pinMenuPlan(servers(MENU_MAX_ACTIONS));
+    expect(over.inline).toEqual(servers(MENU_MAX_ACTIONS - 2));
+    expect(over.overflow).toBe(MENU_MAX_ACTIONS);
+    // 直接列出的几台、「全部 N 台」与「输入地址…」，正好用满菜单的可操作项
+    expect(over.inline.length + 2).toBe(MENU_MAX_ACTIONS);
     for (const n of [MENU_MAX_ACTIONS + 7, 3 * MENU_MAX_ACTIONS]) {
       const plan = pinMenuPlan(servers(n));
-      expect([plan.inline.length, plan.overflow]).toEqual([MENU_MAX_ACTIONS - 1, n]);
+      expect([plan.inline.length, plan.overflow]).toEqual([MENU_MAX_ACTIONS - 2, n]);
     }
   });
 });
