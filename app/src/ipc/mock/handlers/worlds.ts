@@ -1,14 +1,14 @@
-// 存档导入、复制、改名与移到回收站的假后端，占用规则与备份相同（见 instances 的 occupyMockSaves）。
+// 存档导入、复制、改名、移到回收站与切换版本隔离时复制存档的假后端，占用规则与备份相同（见 instances 的 occupyMockSaves）。
 //
 // 浏览器里没有真文件：找存档按来源的名字编出结果（.zip 里两个存档，文件夹里一个），测试可以用 setMockImportableWorlds
 // 指定某个来源的结果或错误。
 
 import { IpcError } from "../../errors";
-import type { WorldDto } from "../../instances";
-import { WORLD_UNUSABLE_ERROR_CODE, type ImportableWorldDto, type PlacedWorldsDto, type WorldProblem } from "../../worlds";
+import { TEMPLATE_FILES, type IsolationOverride, type WorldDto } from "../../instances";
+import { WORLD_UNUSABLE_ERROR_CODE, type ImportableWorldDto, type IsolationMoveDto, type PlacedWorldsDto, type WorldProblem } from "../../worlds";
 import type { MockArgs, MockHandlers } from "../types";
-import { ensureMockGameDir } from "./config";
-import { mockFakePack, mockWorldsOf, mockWorldTask, occupyMockSaves, requireMockWorld, setMockWorlds } from "./instances";
+import { ensureMockGameDir, mockGameDir } from "./config";
+import { mockFakePack, mockIsolated, mockWorldsOf, mockWorldTask, occupyMockSaves, requireMockWorld, setMockIsolation, setMockWorlds } from "./instances";
 import { beginMockTask, endMockTask } from "./tasks";
 
 const MB = 1_048_576;
@@ -194,11 +194,65 @@ function trashWorld(args: MockArgs): void {
   }
 }
 
+function isolationArg(command: string, args: MockArgs): IsolationOverride {
+  const value = str(command, args, "isolation");
+  if (value !== "follow_global" && value !== "enabled" && value !== "disabled") throw invalid("isolation", "unknown", `无法识别的隔离设置：${value}`);
+  return value;
+}
+
+/**
+ * 浏览器里没有共用的 .minecraft：实例此刻列出的存档就当原位置的存档。不隔离时原位置有 options.txt 与 servers.dat，
+ * 隔离的实例文件夹里没有游戏设置。
+ */
+function previewIsolationSwitch(args: MockArgs): IsolationMoveDto | null {
+  const command = "preview_isolation_switch";
+  const id = str(command, args, "id");
+  const isolation = isolationArg(command, args);
+  const before = mockIsolated(id);
+  const after = mockIsolated(id, isolation);
+  if (before === after) return null;
+  const game = mockGameDir().replace(/[\\/]+$/, "");
+  const saves = (isolated: boolean) => (isolated ? `${game}\\versions\\${id}\\saves` : `${game}\\saves`);
+  return {
+    from_saves: saves(before),
+    to_saves: saves(after),
+    worlds: [...mockWorldsOf(id)],
+    settings_files: before ? [] : TEMPLATE_FILES.slice(0, 2),
+  };
+}
+
+/** 选中的存档复制过去之后，实例只剩这几个（新位置原本是空的），再写隔离设置。 */
+async function switchIsolation(args: MockArgs): Promise<PlacedWorldsDto> {
+  const command = "switch_isolation";
+  const taskId = str(command, args, "taskId");
+  const id = str(command, args, "id");
+  const isolation = isolationArg(command, args);
+  const picked = strings(command, args, "worlds");
+  if (typeof args.carrySettings !== "boolean") throw new Error(`mock：${command} 的 carrySettings 应为布尔值`);
+  ensureMockGameDir(args, command);
+  return mockWorldTask(taskId, id, false, async () => {
+    if (mockIsolated(id) === mockIsolated(id, isolation)) {
+      setMockIsolation(id, isolation);
+      return { folders: [] };
+    }
+    const chosen = picked.map((world) => requireMockWorld(id, world));
+    await mockFakePack(
+      taskId,
+      chosen.reduce((sum, w) => sum + w.size_bytes, 0),
+    );
+    setMockWorlds(id, chosen);
+    setMockIsolation(id, isolation);
+    return { folders: picked };
+  });
+}
+
 export const handlers: MockHandlers = {
   // 只读：不占实例
   find_importable_worlds: (args) => findWorlds(str("find_importable_worlds", args, "source")),
+  preview_isolation_switch: previewIsolationSwitch,
   import_worlds: importWorlds,
   copy_worlds: copyWorlds,
   rename_world: renameWorld,
   trash_world: trashWorld,
+  switch_isolation: switchIsolation,
 };

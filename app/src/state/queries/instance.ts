@@ -4,15 +4,17 @@ import { useRef } from "react";
 import { instanceSettingsFromDto, type InstanceSettings } from "../../domain/adapt";
 import { lastCrash, lastLaunchLog, type CrashReportDto, type LaunchLogDto } from "../../ipc/diagnostics";
 import { listHistory, rollbackChecks, type HistoryEvent, type RollbackCheck } from "../../ipc/history";
-import { getInstanceSettings, listInstanceContent, previewInstanceMove, type InstanceContentDto, type MovePreviewDto } from "../../ipc/instances";
+import { getInstanceSettings, listInstanceContent, previewInstanceMove, type InstanceContentDto, type IsolationOverride, type MovePreviewDto } from "../../ipc/instances";
 import { previewModpackExport, type ModpackExportPreviewDto } from "../../ipc/modpack";
 import { checkUpdates, listMods, modDependencyReport, modUpdateChangelog, type InstalledMod, type ModChangelog, type ModDependencyReport, type UpdateCandidate } from "../../ipc/mods";
+import { previewIsolationSwitch, type IsolationMoveDto } from "../../ipc/worlds";
 import { invalidate, resources, useResource, type ResourceResult } from "../resource";
 import { wordedMovePreview, wordedRollbackCheck } from "../worded-reasons";
 
 export type { CrashClueDto, CrashReportDto, CrashSuspectDto, LaunchLogDto } from "../../ipc/diagnostics";
 export type { HistoryEvent, RollbackCheck } from "../../ipc/history";
 export type { InstanceContentDto, MoveBlockerDto, MovePreviewDto, PackDto, ResourcePackDto, ShaderPackDto, WorldDto } from "../../ipc/instances";
+export type { IsolationMoveDto } from "../../ipc/worlds";
 export type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyNode, ModDependencyReport, ModMetadata, ModSource, RepairTarget, UnresolvedRequirement, UpdateCandidate, UpdateHold } from "../../ipc/mods";
 /** 补装计划只在点「安装缺少的前置」时联网算一次，结果直接交给确认框，不进资源缓存。 */
 export { planDependencyRepair } from "../../ipc/mods";
@@ -48,6 +50,16 @@ export function useModDependencies(id: string | null): ResourceResult<ModDepende
 /** content:<id> —— 资源包、光影、存档；装资源包、光影、数据包后与游戏退出后失效。 */
 export function useInstanceContent(id: string | null): ResourceResult<InstanceContentDto> {
   return useResource(key("content", id), () => listInstanceContent(need(id)));
+}
+
+/** 切换隔离预览的键前缀：随 content:<id> 一起失效；弹窗每次打开前也让它失效，不拿上次打开时读到的。 */
+export function isolationMoveKey(id: string): string {
+  return `content:${id}:isolation`;
+}
+
+/** content:<id>:isolation:<isolation> —— 把隔离设置改成 isolation 时工作目录怎么换，原位置有哪些存档与游戏设置；不换为 null。 */
+export function useIsolationMove(id: string | null, isolation: IsolationOverride): ResourceResult<IsolationMoveDto | null> {
+  return useResource(id === null ? null : `${isolationMoveKey(id)}:${isolation}`, () => previewIsolationSwitch(need(id), isolation));
 }
 
 /** settings:<id> —— updateInstanceSettings 后失效。 */

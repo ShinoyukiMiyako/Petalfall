@@ -101,6 +101,7 @@ import type {
   FolderTarget,
   InstallResultDto,
   InstanceDto,
+  IsolationOverride,
   MoveOutcomeDto,
   RestoreResultDto,
   WorldBackupListDto,
@@ -191,6 +192,7 @@ import {
   startComposite,
   SUBSCRIBE_SIGNED_COMMAND,
   strandedByClone,
+  SWITCH_ISOLATION_COMMAND,
   strandedByMove,
   taskByAttempt,
   tasksToStart,
@@ -442,9 +444,10 @@ type TaskMeta =
   /** 备份、导出、恢复存档。world 是存档文件夹名，name 是任务标题与通知里写的存档名。 */
   | { type: "world"; instanceId: string; world: string; name: string; op: "backup" | "restore" | "export" }
   /**
-   * 导入、复制存档。names 是任务标题与通知里写的存档名；target 是存档落进的实例：导入就是 instanceId，复制可以是别的实例。
+   * 导入、复制存档，以及切换版本隔离时把存档复制到新位置（isolate，names 可以为空）。names 是任务标题与通知里写的
+   * 存档名；target 是存档落进的实例：导入与切换隔离就是 instanceId，复制可以是别的实例。
    */
-  | { type: "worlds"; instanceId: string; target: string; names: string[]; op: "import" | "copy" }
+  | { type: "worlds"; instanceId: string; target: string; names: string[]; op: "import" | "copy" | "isolate" }
   /** name：整合包名称（完成通知用），与命令参数 options.name 相同。 */
   | { type: "export"; name: string }
   /** 移到别的游戏目录。目标名与路径以命令的返回为准，这里只记挂在哪个实例上。 */
@@ -705,6 +708,11 @@ export interface LauncherActions {
   importWorlds(instanceId: string, source: string, worlds: readonly { path: string; name: string }[]): Promise<void>;
   /** 入队一个复制任务：把实例里选中的几个存档复制到 target（可以就是本实例），重名的加序号。 */
   copyWorlds(instanceId: string, worlds: readonly { dir: string; name: string }[], target: string): Promise<void>;
+  /**
+   * 入队一个切换版本隔离的任务：把当前位置选中的几个存档（可以一个都不选）复制到新位置，carrySettings 时连游戏设置一起复制，
+   * 复制完才写隔离设置。不复制任何东西时直接改设置即可，不经这里。
+   */
+  switchIsolation(instanceId: string, isolation: IsolationOverride, worlds: readonly { dir: string; name: string }[], carrySettings: boolean): Promise<void>;
   /** 改存档在游戏里显示的名字（level.dat 的 LevelName），文件夹名不变。 */
   renameWorld(instanceId: string, world: string, name: string): Promise<void>;
   /** 把存档移到回收站。调用前由界面确认。 */
@@ -1018,6 +1026,12 @@ function metaFromSpec(task: Task): TaskMeta | null {
     }
     case COPY_WORLDS_COMMAND:
       return { type: "worlds", instanceId: strArg(args, "id", command), target: strArg(args, "target", command), names: strListArg(args, "worlds", command), op: "copy" };
+    case SWITCH_ISOLATION_COMMAND: {
+      const id = strArg(args, "id", command);
+      const picked = args.worlds;
+      if (!Array.isArray(picked) || picked.some((w) => typeof w !== "string")) throw new Error(`任务 ${command} 的参数 worlds 应为字符串数组`);
+      return { type: "worlds", instanceId: id, target: id, names: picked as string[], op: "isolate" };
+    }
     case "export_modpack": {
       const options = args.options;
       if (typeof options !== "object" || options === null) throw new Error("任务 export_modpack 缺少 options");
@@ -1223,6 +1237,7 @@ const INSTANCE_ARG: Readonly<Record<string, string>> = {
   restore_world_backup: "id",
   [IMPORT_WORLDS_COMMAND]: "id",
   [COPY_WORLDS_COMMAND]: "id",
+  [SWITCH_ISOLATION_COMMAND]: "id",
   export_modpack: "id",
   move_instance: "id",
   [UPDATE_MODPACK_COMMAND]: "id",
@@ -3483,6 +3498,12 @@ export class LauncherStore {
           this.pushToast("success", TASK_TOAST.worldsImported(meta.names).title);
           return;
         }
+        if (meta.op === "isolate") {
+          invalidateResources(`settings:${meta.instanceId}`);
+          const copy = TASK_TOAST.isolationSwitched(meta.names);
+          this.pushToast("success", copy.title, "body" in copy ? copy.body : undefined);
+          return;
+        }
         if (meta.target.toLowerCase() === meta.instanceId.toLowerCase()) {
           this.pushToast("success", TASK_TOAST.worldsCopied(meta.names, null).title);
           return;
@@ -5169,6 +5190,22 @@ export class LauncherStore {
             spec: { command: COPY_WORLDS_COMMAND, args: { id: instanceId, worlds: worlds.map((w) => w.dir), target } },
           },
           { type: "worlds", instanceId, target, names, op: "copy" },
+          title,
+        );
+      },
+      async switchIsolation(instanceId, isolation, worlds, carrySettings) {
+        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningCopyWorlds(instanceId));
+        const names = worlds.map((w) => w.name);
+        const title = TASK_TEXT.switchIsolationTitle;
+        store.enqueue(
+          {
+            kind: "world_copy",
+            title,
+            detail: TASK_TEXT.backupDetail(instanceId),
+            instanceId,
+            spec: { command: SWITCH_ISOLATION_COMMAND, args: { id: instanceId, isolation, worlds: worlds.map((w) => w.dir), carrySettings } },
+          },
+          { type: "worlds", instanceId, target: instanceId, names, op: "isolate" },
           title,
         );
       },

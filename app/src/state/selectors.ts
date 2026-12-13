@@ -5,7 +5,17 @@ import { SIDEBAR_PIN_LIMIT, USED_AUTH_SERVERS_LIMIT } from "../domain/limits";
 import type { LaunchAdmission, Task } from "../domain/types";
 import { isLoadingPhase, isSessionActive, type SessionState } from "./session";
 import type { LauncherState } from "./store";
-import { COPY_WORLDS_COMMAND, copyWorldsTarget, DOWNLOADS_WHEN_RUNNING, IMPORT_WORLDS_COMMAND, INSTANCE_TASK_COMMANDS, isActiveTask, queuePosition as taskQueuePosition, WORLD_TASK_COMMANDS } from "./tasks";
+import {
+  COPY_WORLDS_COMMAND,
+  copyWorldsTarget,
+  DOWNLOADS_WHEN_RUNNING,
+  IMPORT_WORLDS_COMMAND,
+  INSTANCE_TASK_COMMANDS,
+  isActiveTask,
+  queuePosition as taskQueuePosition,
+  SWITCH_ISOLATION_COMMAND,
+  WORLD_TASK_COMMANDS,
+} from "./tasks";
 
 export function activeAccount(state: LauncherState): Account | null {
   if (state.currentAccountId === null) return null;
@@ -168,7 +178,7 @@ export function busyWorlds(state: LauncherState, instanceId: string): string[] {
   for (const task of state.tasks) {
     // 导入带来的是新存档，不占已有的哪一个
     if (!isActiveTask(task) || task.instanceId !== instanceId || !WORLD_TASK_COMMANDS.has(task.spec.command) || task.spec.command === IMPORT_WORLDS_COMMAND) continue;
-    if (task.spec.command === COPY_WORLDS_COMMAND) {
+    if (task.spec.command === COPY_WORLDS_COMMAND || task.spec.command === SWITCH_ISOLATION_COMMAND) {
       const picked = task.spec.args.worlds;
       if (!Array.isArray(picked) || picked.some((w) => typeof w !== "string")) throw new Error(`任务 ${task.title} 的参数 worlds 应为字符串数组`);
       for (const world of picked as string[]) worlds.add(world);
@@ -179,6 +189,11 @@ export function busyWorlds(state: LauncherState, instanceId: string): string[] {
     worlds.add(world);
   }
   return [...worlds].sort();
+}
+
+/** 实例有排队或进行中的切换版本隔离任务：隔离设置要等它复制完才写，期间不能再改。只随任务的增减变。 */
+export function isolationSwitching(state: LauncherState, instanceId: string): boolean {
+  return state.tasks.some((task) => isActiveTask(task) && task.instanceId === instanceId && task.spec.command === SWITCH_ISOLATION_COMMAND);
 }
 
 /** 这个实例的存档上有任务在排队或进行中：本实例的存档任务，或别的实例往这里复制存档。只随任务的增减变。 */

@@ -10,7 +10,7 @@ import type { PlacedWorldsDto } from "../ipc/worlds";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
 import { resources } from "./resource";
-import { busyWorlds, savesBusyIds } from "./selectors";
+import { busyWorlds, isolationSwitching, savesBusyIds } from "./selectors";
 import { worldBackupsKey, type LauncherStore } from "./store";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -535,5 +535,66 @@ describe("导入与复制存档", () => {
     await content.read();
     expect(content.fetcher).toHaveBeenCalledTimes(3);
     expect(toasts()).toContainEqual(["info", "已将「海岛据点」移到回收站", undefined]);
+  });
+});
+
+describe("切换版本隔离", () => {
+  it("记作 world_copy，命令带隔离设置、存档与是否带上游戏设置；完成后实例设置与存档重读，通知写复制了几个", async () => {
+    const switched = deferred<PlacedWorldsDto>();
+    ipc.overrides.set("switch_isolation", () => switched.promise);
+    const settings = cacheProbe("settings:生存");
+    const content = cacheProbe("content:生存");
+    await Promise.all([settings.read(), content.read()]);
+    await store.actions.switchIsolation(
+      "生存",
+      "enabled",
+      [
+        { dir: "w1", name: "旧世界" },
+        { dir: "w2", name: "新世界" },
+      ],
+      true,
+    );
+    await settle();
+    const [task] = store.getState().tasks;
+    expect(task).toMatchObject({ kind: "world_copy", title: "切换版本隔离", detail: "「生存」", instanceId: "生存" });
+    expect(callsOf(ipc, "switch_isolation")).toEqual([{ gameDir: "D:/Games/.minecraft", id: "生存", isolation: "enabled", worlds: ["w1", "w2"], carrySettings: true, taskId: `${task.id}#1` }]);
+    expect(busyWorlds(store.getState(), "生存")).toEqual(["w1", "w2"]);
+    expect([isolationSwitching(store.getState(), "生存"), isolationSwitching(store.getState(), "创造")]).toEqual([true, false]);
+
+    switched.resolve({ folders: ["w1", "w2"] });
+    await settle();
+    expect(toasts()).toContainEqual(["success", "已切换版本隔离", "已复制 2 个存档"]);
+    expect(isolationSwitching(store.getState(), "生存")).toBe(false);
+    await Promise.all([settings.read(), content.read()]);
+    expect([settings.fetcher.mock.calls.length, content.fetcher.mock.calls.length]).toEqual([2, 2]);
+  });
+
+  it("只带游戏设置、不复制存档：不占存档，通知只有标题", async () => {
+    ipc.overrides.set("switch_isolation", () => ({ folders: [] }));
+    await store.actions.switchIsolation("生存", "enabled", [], true);
+    await settle();
+    expect(callsOf(ipc, "switch_isolation")).toMatchObject([{ worlds: [], carrySettings: true }]);
+    expect(toasts()).toContainEqual(["success", "已切换版本隔离", undefined]);
+  });
+
+  it("失败：一条失败通知带重试，实例设置不重读（后端没写），存档照盘上重读", async () => {
+    ipc.overrides.set("switch_isolation", () => Promise.reject(new IpcError("world_in_use", "存档 w1 正被游戏打开", { path: "w1" })));
+    const settings = cacheProbe("settings:生存");
+    const content = cacheProbe("content:生存");
+    await Promise.all([settings.read(), content.read()]);
+    await store.actions.switchIsolation("生存", "enabled", [{ dir: "w1", name: "旧世界" }], false);
+    await settle();
+    expect(store.getState().tasks[0].status).toBe("failed");
+    expect(toasts()).toContainEqual(["error", "切换版本隔离失败", "此存档正被游戏打开"]);
+    await Promise.all([settings.read(), content.read()]);
+    expect([settings.fetcher.mock.calls.length, content.fetcher.mock.calls.length]).toEqual([1, 2]);
+  });
+
+  it("游戏运行中直接拒绝，不入队", async () => {
+    ipc.overrides.set("launch_game", () => new Promise(() => undefined));
+    void store.actions.launch("生存");
+    await settle();
+    await expect(store.actions.switchIsolation("生存", "enabled", [{ dir: "w1", name: "旧世界" }], true)).rejects.toThrow("「生存」的游戏正在运行，退出后再复制存档");
+    expect(store.getState().tasks).toEqual([]);
   });
 });

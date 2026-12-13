@@ -10,7 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { INSTANCE_NAME_ERROR, SLOW_LOADING_HINT } from "../../copy/flows";
 import { SLOW_HINT_MS } from "../../domain/limits";
-import type { InstanceDto, InstanceSettingsDto, TemplateInfoDto } from "../../ipc/instances";
+import type { InstanceDto, InstanceSettingsDto, TemplateInfoDto, WorldDto } from "../../ipc/instances";
 import type { JavaInstallationDto } from "../../ipc/java";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
 import type { MemoryAdviceDto } from "../../ipc/system";
@@ -27,6 +27,7 @@ import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, memoryA
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { SETTINGS_COPY } from "./copy";
 import InstancePage from "./index";
+import { ISOLATION_SWITCH_COPY } from "./isolation-copy";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -525,6 +526,70 @@ describe("实例设置：实例管理卡", () => {
     });
     expect(textOf(slot)).toBe(`${base}${SETTINGS_COPY.deleteRunning}`);
     expect(slot.dataset.reserveA).toBe(base);
+  });
+});
+
+describe("实例设置：切换版本隔离", () => {
+  const world = (dir: string, level_status: WorldDto["level_status"] = "ok"): WorldDto => ({ dir_name: dir, level_status, level_error: null, name: dir, mode: "survival", last_played: null, game_version: null, size_bytes: 1024, modified_at: null });
+  const FROM = "D:/Games/.minecraft/saves";
+  const TO = `D:/Games/.minecraft/versions/${ID}/saves`;
+
+  beforeEach(() => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], world_count: 3, isolated: false })];
+    ipc.overrides.set("preview_isolation_switch", () => ({ from_saves: FROM, to_saves: TO, worlds: [world("w1"), world("w2"), world("坏档", "missing")], settings_files: ["options.txt", "servers.dat"] }));
+  });
+
+  function dialog(): HTMLElement {
+    const found = document.querySelector<HTMLElement>('[role="dialog"]');
+    if (found === null) throw new Error("没有弹窗");
+    return found;
+  }
+
+  async function pickOn() {
+    await openSettings();
+    const on = radio(SETTINGS_COPY.isolationOn, row(SETTINGS_COPY.isolation, card(SETTINGS_COPY.windowTitle)));
+    if (on === null) throw new Error("没有「开启」");
+    act(() => on.click());
+    await flush();
+  }
+
+  it("共用处有存档时开启隔离：先弹窗写出两处位置，存档全勾（没有 level.dat 的也列）；复制并切换入队，设置等任务去写，期间这一行不可改", async () => {
+    ipc.overrides.set("switch_isolation", () => new Promise(() => undefined));
+    await pickOn();
+    expect(callsOf(ipc, "preview_isolation_switch")).toEqual([{ id: ID, isolation: "enabled" }]);
+    const text = textOf(dialog());
+    expect(text).toContain(FROM);
+    expect(text).toContain(TO);
+    expect(text).toContain("坏档");
+    act(() => button(ISOLATION_SWITCH_COPY.copyAndSwitch, dialog()).click());
+    await flush();
+    expect(callsOf(ipc, "switch_isolation")).toMatchObject([{ id: ID, isolation: "enabled", worlds: ["w1", "w2", "坏档"], carrySettings: true }]);
+    expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(textOf(document.body)).toContain(ISOLATION_SWITCH_COPY.switching);
+    expect(radio(SETTINGS_COPY.isolationOff, row(SETTINGS_COPY.isolation, card(SETTINGS_COPY.windowTitle)))?.disabled).toBe(true);
+  });
+
+  it("直接切换：只写设置，不复制", async () => {
+    await pickOn();
+    act(() => button(ISOLATION_SWITCH_COPY.switchOnly, dialog()).click());
+    await flush();
+    expect(callsOf(ipc, "switch_isolation")).toEqual([]);
+    expect(callsOf(ipc, "set_instance_settings")).toMatchObject([{ id: ID, settings: { isolation: "enabled" } }]);
+  });
+
+  it("关掉隔离不弹窗，照常写设置", async () => {
+    await openSettings();
+    const off = radio(SETTINGS_COPY.isolationOff, row(SETTINGS_COPY.isolation, card(SETTINGS_COPY.windowTitle)));
+    if (off === null) throw new Error("没有「关闭」");
+    act(() => off.click());
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(callsOf(ipc, "preview_isolation_switch")).toEqual([]);
+    expect(callsOf(ipc, "set_instance_settings")).toMatchObject([{ id: ID, settings: { isolation: "disabled" } }]);
   });
 });
 

@@ -403,6 +403,9 @@ export function javaPinned(settings: InstanceSettings): boolean {
   return settings.java !== JAVA_AUTO;
 }
 
+const ISOLATION_OVERRIDES: readonly IsolationOverride[] = ["follow_global", "enabled", "disabled"];
+const isolationOverride = (raw: string): IsolationOverride => oneOf(raw, ISOLATION_OVERRIDES, "隔离设置");
+
 export interface InstanceSettings {
   description: string | null;
   cover: string | null;
@@ -428,7 +431,7 @@ export function instanceSettingsFromDto(dto: InstanceSettingsDto): InstanceSetti
     coverImage: dto.cover_image,
     background: oneOf(dto.background, COVER_BACKGROUNDS, "卡面背景"),
     backgroundImage: dto.background_image,
-    isolation: oneOf(dto.isolation, ["follow_global", "enabled", "disabled"] as const, "隔离设置"),
+    isolation: isolationOverride(dto.isolation),
     memoryMb: dto.memory_mb,
     java: dto.java,
     jvmArgs: dto.jvm_args,
@@ -620,6 +623,7 @@ const KIND_BY_COMMAND: ReadonlyMap<string, TaskKind> = new Map([
   ["upgrade_instance", "instance_upgrade"],
   ["import_worlds", "world_import"],
   ["copy_worlds", "world_copy"],
+  ["switch_isolation", "world_copy"],
 ]);
 
 /** 写进日志的种类：要折叠的取折叠后的旧种类，其余原样。 */

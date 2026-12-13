@@ -97,6 +97,7 @@ export const TASK_TEXT = {
   copyWorldsTitle: (names: readonly string[]) => (names.length === 1 ? `复制「${names[0]}」` : `复制 ${names.length} 个存档`),
   /** 复制到别的实例时写清从哪到哪；两个实例名都按实例称呼写，改名时都能被认出来。 */
   copyWorldsDetail: (from: string, to: string) => (from === to ? instanceMention(from) : `${instanceMention(from)} → ${instanceMention(to)}`),
+  switchIsolationTitle: "切换版本隔离",
   /** 备份、导出与恢复任务的详情：存档属于哪个实例。 */
   backupDetail: instanceMention,
   exportTitle: (name: string) => `导出整合包 ${name}`,
@@ -445,6 +446,12 @@ export const TASK_TOAST = {
   worldsCopied: (names: readonly string[], target: string | null) => {
     const title = names.length === 1 ? `已复制「${names[0]}」` : `已复制 ${names.length} 个存档`;
     return target === null ? { title } : { title, body: `已复制到「${target}」` };
+  },
+  /** 切换版本隔离：复制了存档时正文写复制了哪些，只复制游戏设置或什么都没复制时只有标题。 */
+  isolationSwitched: (names: readonly string[]) => {
+    const title = "已切换版本隔离";
+    if (names.length === 0) return { title };
+    return { title, body: names.length === 1 ? `已复制「${names[0]}」` : `已复制 ${names.length} 个存档` };
   },
   viewBackupsAction: "查看备份",
   openContainingAction: "打开所在文件夹",

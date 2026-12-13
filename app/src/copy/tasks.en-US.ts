@@ -100,6 +100,7 @@ export const TASK_TEXT = {
   importWorldsTitle: (names) => (names.length === 1 ? `Import world “${names[0]}”` : `Import ${names.length} worlds`),
   copyWorldsTitle: (names) => (names.length === 1 ? `Copy “${names[0]}”` : `Copy ${names.length} worlds`),
   copyWorldsDetail: (from, to) => (from === to ? instanceMention(from) : `${instanceMention(from)} → ${instanceMention(to)}`),
+  switchIsolationTitle: "Change version isolation",
   backupDetail: instanceMention,
   exportTitle: (name) => `Export modpack ${name}`,
   exportDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
@@ -390,6 +391,11 @@ export const TASK_TOAST = {
   worldsCopied: (names, target) => {
     const title = names.length === 1 ? `Copied “${names[0]}”` : `Copied ${names.length} worlds`;
     return target === null ? { title } : { title, body: `Copied to “${target}”` };
+  },
+  isolationSwitched: (names) => {
+    const title = "Version isolation changed";
+    if (names.length === 0) return { title };
+    return { title, body: names.length === 1 ? `Copied “${names[0]}”` : `Copied ${names.length} worlds` };
   },
   viewBackupsAction: "View backups",
   openContainingAction: "Show in folder",

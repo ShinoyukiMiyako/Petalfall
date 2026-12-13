@@ -20,6 +20,7 @@ import {
   type InstanceModpackDto,
   type InstanceSettingsDto,
   type InstallSpecDto,
+  type IsolationOverride,
   type LoaderChoice,
   type LoaderVersionDto,
   type ManifestWire,
@@ -1043,6 +1044,18 @@ export function mockWorkingDir(id: string, gameDir: string): string | null {
   const instance = find(id);
   if (instance === undefined || instance.dto.status !== "ready") return null;
   return isolatedOf(instance) ? `${gameDir.replace(/[\\/]+$/, "")}/versions/${id}` : gameDir;
+}
+
+/** 实例的隔离设置改成 isolation 时的生效值，与列表的 isolated 同一口径；isolation 不给时就是当前的生效值。 */
+export function mockIsolated(id: string, isolation?: IsolationOverride): boolean {
+  const instance = requireInstance(id);
+  return isolatedOf(isolation === undefined ? instance : { ...instance, settings: { ...instance.settings, isolation } });
+}
+
+/** 只改实例设置里的隔离，与整份写入设置时这一项的效果相同。 */
+export function setMockIsolation(id: string, isolation: IsolationOverride): void {
+  const instance = requireInstance(id);
+  instance.settings = { ...instance.settings, isolation };
 }
 
 /** 实例存档的目录名；实例不存在或损坏为 null。 */
