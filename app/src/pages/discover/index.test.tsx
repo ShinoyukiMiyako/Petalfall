@@ -2252,6 +2252,23 @@ describe("发现页：本地整合包的三种入口", () => {
     expect(dropZone()).toBeDefined();
   });
 
+  it("认 .zip 的种类期间又拖进 .mrpack：读后来的整合包，先前那个 .zip 认出的种类不再作数", async () => {
+    const sorted = deferred<{ kind: string; folder: string | null }>();
+    ipc.overrides.set("identify_local_file", () => sorted.promise);
+    await mount();
+    act(() => buttonByText("导入整合包文件").click());
+    await flush();
+    await fire({ type: "drop", content: { kind: "files", paths: ["D:\\Downloads\\Skyblock.zip"] } });
+    await fire({ type: "drop", content: { kind: "files", paths: [PACK] } });
+    await act(async () => {
+      sorted.resolve({ kind: "world", folder: null });
+      await settle();
+    });
+    expect(nav.route).toEqual({ page: "discover" });
+    expect(callsOf(ipc, "preview_modpack")).toEqual([{ path: PACK }]);
+    expect(nameValue()).toBe("生存包");
+  });
+
   const advance = (ms: number) =>
     act(async () => {
       await vi.advanceTimersByTimeAsync(ms);

@@ -265,8 +265,13 @@ export function ImportModpackDialog({ request, onClose, online, fitInstance }: I
   };
   const openFile = (file: string) => {
     setInput(file);
-    if (ZIP_EXTENSION.test(file)) sort(file);
-    else startRead(file);
+    if (ZIP_EXTENSION.test(file)) {
+      sort(file);
+      return;
+    }
+    // 正在认的 .zip 期间又拖进了 .mrpack：那个 .zip 认出的种类不再作数，不然它认完会关掉弹窗或换掉这次读取
+    sortingRef.current = null;
+    startRead(file);
   };
   const read = () => {
     const next = typedPath(input);
