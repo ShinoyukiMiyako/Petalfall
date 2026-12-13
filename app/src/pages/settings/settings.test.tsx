@@ -10,7 +10,7 @@ import { IpcError } from "../../ipc/errors";
 import { APP_NAME, APP_NAME_EN, ISSUES_URL, REPO_URL } from "../../lib/app-info";
 import type { GpuAdapterDto, JavaInstallationDto } from "../../ipc/java";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
-import { setMockGpuAdapters, setMockJavaInstallations } from "../../ipc/mock/handlers/java";
+import { setMockGpuAdapters, setMockJavaInstallations, setMockJavaRuntimeInUse } from "../../ipc/mock/handlers/java";
 import { setMockRevocationStatus } from "../../ipc/mock/handlers/pack-gate";
 import {
   setMockUpdateDataTooNew,
@@ -1191,6 +1191,66 @@ describe("设置页：Java", () => {
     const java = launcher.state.tasks.filter((t) => t.kind === "java" && t.status !== "done");
     expect(java.map((t) => t.spec)).toEqual([{ command: "install_java", args: { requiredMajor: 25 } }]);
     expect(toasts()).toContainEqual({ tone: "info", title: "已加入下载队列：Java 25", body: undefined });
+  });
+
+  describe("更新托管的 Java", () => {
+    const MANAGED_21 = "D:\\Games\\Launcher\\runtime\\21\\bin\\java.exe";
+    const managed21 = () => installation(MANAGED_21, 21, { source: "managed", vendor: "Mojang" });
+    const rows = () => live('ul[aria-label="可更新的托管 Java"] > li').map((row) => row.textContent);
+    // 假后端的任务记录里还有一条早已完成的自动下载，只看这里排的更新任务
+    const updateTasks = () => launcher.state.tasks.filter((t) => t.spec.command === "update_java");
+    const finishTasks = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+
+    it("列出托管目录里的版本与清单上的版本，点「更新」排一个更新任务；换上新版本后通知，这一行随之移走", async () => {
+      setMockJavaInstallations([managed21(), installation("C:\\Java\\jdk-17\\bin\\java.exe", 17)]);
+      await mount("java");
+      const card = section("下载运行时");
+      expect(card.textContent).toContain("可更新的托管 Java");
+      // 系统里别处装的 Java 17 不列
+      expect(rows()).toEqual(["Java 2121.0.5 → 21.0.7更新"]);
+
+      await click(contentButton("更新"));
+      expect(updateTasks().map((t) => [t.title, t.status, t.spec])).toEqual([["更新 Java 21", "running", { command: "update_java", args: { requiredMajor: 21 } }]]);
+      expect(toasts()).toContainEqual({ tone: "info", title: "已加入下载队列：更新 Java 21", body: undefined });
+      expect(contentButton("更新").getAttribute("aria-busy")).toBe("true");
+
+      await finishTasks();
+      await flush();
+      expect(updateTasks().map((t) => [t.status, t.detail])).toEqual([["done", "Mojang 21.0.7 · 已更新"]]);
+      expect(toasts()).toContainEqual({ tone: "success", title: "Java 21 已更新到 21.0.7", body: undefined });
+      expect(rows()).toEqual([]);
+    });
+
+    it("旧版本正被使用：新版本只下载不替换，通知说明下次更新时替换，这一行留着", async () => {
+      setMockJavaInstallations([managed21()]);
+      setMockJavaRuntimeInUse(21, true);
+      await mount("java");
+      await click(contentButton("更新"));
+      await finishTasks();
+      await flush();
+      expect(updateTasks().map((t) => [t.status, t.detail])).toEqual([["done", "Mojang 21.0.7 · 等待替换"]]);
+      expect(toasts()).toContainEqual({ tone: "info", title: "Java 21 正在使用中，暂未更新", body: "新版本 21.0.7 已下载，将在下次更新时替换" });
+      expect(rows()).toEqual(["Java 2121.0.5 → 21.0.7更新"]);
+    });
+
+    it("检查失败：原位写出原因，点重试再查一次", async () => {
+      setMockJavaInstallations([managed21()]);
+      let fail = true;
+      ipc.overrides.set("check_java_updates", async (args) => {
+        if (fail) throw new Error("连接 piston-meta.mojang.com 超时");
+        return mockInvoke("check_java_updates", args);
+      });
+      await mount("java");
+      const alert = section("下载运行时").querySelector<HTMLElement>('[data-tone="danger"]');
+      if (alert === null) throw new Error("下载卡里没有检查失败的说明块");
+      expect(alert.textContent).toBe("无法检查 Java 更新连接 piston-meta.mojang.com 超时重试");
+      fail = false;
+      await click(alert.querySelector<HTMLButtonElement>("button") ?? alert);
+      expect(rows()).toEqual(["Java 2121.0.5 → 21.0.7更新"]);
+    });
   });
 
   describe("下载运行时的默认主版本", () => {

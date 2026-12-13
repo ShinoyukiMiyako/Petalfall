@@ -30,6 +30,7 @@ import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { NAV_ANCHOR_ATTR } from "../ui/Page";
 import type { ChromeApi } from "./chrome";
 import { FILE_KINDS, useFileDrop, type FileDropHint, type FileDropTarget, type FileKind, type JarDropTarget } from "./file-drop";
+import { useJavaAutoUpdate } from "./java-auto-update";
 import { assertPageCombo, matchesCombo, useGlobalShortcuts, type KeyCombo, type Shortcut } from "./keys";
 import {
   canBack,
@@ -580,6 +581,7 @@ function ShellCore({ children }: { children: ReactNode }) {
     await run(() => updater().install(), target === null ? UPDATE_COPY.installFailed : UPDATE_COPY.switchInstallFailed(target));
   }, [actions, confirm, run, updater]);
   useUpdaterAutoCheck(openUpdatePanel, updater);
+  useJavaAutoUpdate();
 
   const findHandlers = useRef<(() => void)[]>([]);
   const registerFind = useCallback((handler: () => void) => {

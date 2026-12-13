@@ -85,6 +85,12 @@ export const TASK_TEXT = {
   javaTitle: (major: number) => `下载 Java ${major}`,
   javaDetailPending: "Mojang 运行时 · 手动",
   javaDetail: (version: string) => `Mojang ${version} · 手动`,
+  javaUpdateTitle: (major: number) => `更新 Java ${major}`,
+  javaUpdateDetailPending: "Mojang 运行时 · 更新",
+  javaUpdatedDetail: (version: string) => `Mojang ${version} · 已更新`,
+  /** 新版本已下载，旧版本正被使用，留到下次更新时替换。 */
+  javaUpdateDeferredDetail: (version: string) => `Mojang ${version} · 等待替换`,
+  javaCurrentDetail: (version: string) => `Mojang ${version} · 已是最新版本`,
   backupTitle: (world: string) => `备份「${world}」`,
   exportWorldTitle: (world: string) => `导出「${world}」`,
   restoreTitle: (world: string) => `恢复「${world}」`,
@@ -381,6 +387,9 @@ export const TASK_TOAST = {
     title: `Java ${major} 已就绪`,
     body: `「${instance}」位于游戏目录 ${dir}，当前已切换到其他目录，未为该实例固定此 Java。请切换回该目录后在实例设置中选择 Java ${major}`,
   }),
+  javaUpdated: (major: number, version: string) => ({ title: `Java ${major} 已更新到 ${version}` }),
+  javaUpdateDeferred: (major: number, version: string) => ({ title: `Java ${major} 正在使用中，暂未更新`, body: `新版本 ${version} 已下载，将在下次更新时替换` }),
+  javaCurrent: (major: number) => ({ title: `Java ${major} 已是最新版本` }),
   /** 从任务日志恢复后重试成功、已没有入队时上下文的任务。 */
   finished: (title: string) => ({ title: `已完成：${title}` }),
   failed: (title: string, reason: string) => ({ title: `下载失败：${title}`, body: reason }),
