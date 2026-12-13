@@ -1418,6 +1418,13 @@ function setFollowLevel(args: MockArgs): null {
   });
 }
 
+/** 模拟后端没有平台可问：本地文件导入的实例一律按平台上没有处理，什么都不写。 */
+function identifyOrigin(args: MockArgs): boolean {
+  const read = argReader("identify_modpack_origin", args);
+  requireReady(read.string("id"));
+  return false;
+}
+
 export const handlers: MockHandlers = {
   modpack_sync_status: syncStatus,
   list_modpack_versions: listVersions,
@@ -1428,6 +1435,7 @@ export const handlers: MockHandlers = {
   modpack_update_history: updateHistory,
   clear_modpack_backups: clearBackups,
   set_modpack_follow_level: setFollowLevel,
+  identify_modpack_origin: identifyOrigin,
 };
 
 // ---------------------------------------------------------------- 测试与开发用的造数据入口

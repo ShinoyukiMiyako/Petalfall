@@ -23,8 +23,8 @@ use petalfall_core::pack_sync::store::{
 };
 use petalfall_core::{
     BackupClear, BackupUsage, EventSink, FinishMode, FollowLevel, HistoryEntry, ManagedMod,
-    ModpackVersionBrief, PackLoader, PendingApply, Petalfall, PlanChoices, PlannedUpdate, Platform,
-    SyncOutcome, SyncStatus, UpdateRequest, VersionChoice,
+    ModpackVersionBrief, OriginLookup, PackLoader, PendingApply, Petalfall, PlanChoices,
+    PlannedUpdate, Platform, SyncOutcome, SyncStatus, UpdateRequest, VersionChoice,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -1349,6 +1349,34 @@ async fn set_modpack_follow_level_with(
         .in_dir(petalfall.game_dir())
         .acquire(id, InstanceActivity::Modifying)?;
     Ok(petalfall.set_modpack_follow_level(id, level).await?)
+}
+
+/// 从本地 `.mrpack` 导入、还不知道平台来源的整合包实例补认一次来源，整合包卡打开时调：按账本记的包 sha512 问 Modrinth，
+/// 认出来就把 `modpack.json` 与归属账本改写成与从平台装来的一样；平台答复没有时记下，以后不再问。这次认出并写下了来源时返回
+/// 真，前端据此重读实例列表。不用问的（来源已知、答复过没有、不是 `.mrpack`、没有账本或账本没记 sha512）不联网；没问成（断网、
+/// 平台出错或超时）只记日志、不写，下次打开再问。问平台时不占实例，写之前以「改动」占住。实例不存在报 `version_not_installed`。
+#[tauri::command]
+pub async fn identify_modpack_origin(
+    id: String,
+    facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
+) -> Result<bool, CommandError> {
+    identify_modpack_origin_with(&facade, &locks, &id).await
+}
+
+async fn identify_modpack_origin_with(
+    facade: &Facade,
+    locks: &InstanceLocks,
+    id: &str,
+) -> Result<bool, CommandError> {
+    let petalfall = facade.snapshot().await;
+    let OriginLookup::Answered(answer) = petalfall.look_up_modpack_origin(id).await? else {
+        return Ok(false);
+    };
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
+    Ok(petalfall.record_modpack_origin(id, &answer).await?)
 }
 
 /// 测试用：在实例目录里放一份没做完的更新留下的应用日志（自带格式快照里的第一份）。

@@ -84,6 +84,7 @@ export const MODPACK_CARD_COPY = {
     clearBackups: "Couldn't clear the modpack backups",
     finish: "Couldn't resolve the interrupted modpack operation",
     openAccountPage: "Couldn't open the Microsoft account page",
+    identify: "Couldn't identify the modpack's source",
   },
 } satisfies Copy<typeof zh.MODPACK_CARD_COPY>;
 

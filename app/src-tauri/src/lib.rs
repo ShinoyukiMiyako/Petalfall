@@ -428,6 +428,7 @@ pub fn run() {
             commands::modpack_sync::modpack_update_history,
             commands::modpack_sync::clear_modpack_backups,
             commands::modpack_sync::set_modpack_follow_level,
+            commands::modpack_sync::identify_modpack_origin,
             // -- pack_gate --
             commands::pack_gate::pack_gate_check,
             commands::pack_gate::pack_gate_prefetch,

@@ -1,6 +1,6 @@
 // 概览页的整合包区块。平台整合包（Modrinth、CurseForge）画可更新的整合包卡，连同差异摘要、更新记录与回到上一版三个弹窗：
 // 区块持有选中的目标版本与各弹窗的开关，卡与弹窗只经属性往来。本地文件导入的整合包只画不检查更新的卡，不取整合包状态、
-// 不挂弹窗。
+// 不挂弹窗；打开时请后端按包文件补认一次平台来源，认出来后实例列表重读，区块随之换成可更新的那张卡。
 // 三个弹窗一直挂着、只切 open：关上后退场画完才收起，差异摘要的目标版本在关着时留着上一次的值供退场画完。
 // 完成通知的「查看」经路由带来「打开更新记录」：区块打开记录后交回页面，由页面把它从路由里去掉。
 
@@ -17,6 +17,7 @@ import type { InstanceOps } from "../ops";
 import { SIGNED_PACK_COPY } from "../signed-pack-copy";
 import { SignedPackCard } from "../SignedPackCard";
 import { updateBlockReason, versionName } from "./card-model";
+import { MODPACK_CARD_COPY } from "./copy";
 import { HistoryModal } from "./HistoryModal";
 import { ModpackCard, UncheckedModpackCard } from "./ModpackCard";
 import { PlanModal } from "./PlanModal";
@@ -37,8 +38,23 @@ export function ModpackSection(props: ModpackSectionProps) {
   if (props.inst.signedPack === true) return <SignedSection {...props} />;
   const pack = props.inst.modpack;
   if (pack === null) throw new Error(`实例 ${props.inst.id} 没有整合包记录，不画整合包区块`);
-  if (pack.platform === null) return <UncheckedModpackCard inst={props.inst} />;
+  if (pack.platform === null) return <LocalSection inst={props.inst} ops={props.ops} />;
   return <UpdatableSection {...props} />;
+}
+
+/**
+ * 本地文件导入的整合包。补认写的是整合包记录，与改跟随级别同一把锁：实例在安装、补全、改名、删除、移动或复制时先不问，
+ * 空下来再问。后端认不出、没连上平台都只回「没认出」，卡照旧；报上来的错是本机的（读不了账本等），照常通知。
+ */
+function LocalSection({ inst, ops }: Pick<ModpackSectionProps, "inst" | "ops">) {
+  const actions = useLauncherActions();
+  const run = useRunner();
+  const writable = ops.settingsReason === undefined;
+  useEffect(() => {
+    if (!writable) return;
+    void run(() => actions.identifyModpackOrigin(inst.id), MODPACK_CARD_COPY.actionError.identify);
+  }, [inst.id, writable]);
+  return <UncheckedModpackCard inst={inst} />;
 }
 
 function SignedSection({ inst, queryId, ops, openHistory, onHistoryOpened }: ModpackSectionProps) {
