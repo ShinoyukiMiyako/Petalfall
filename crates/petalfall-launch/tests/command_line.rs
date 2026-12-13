@@ -447,3 +447,59 @@ fn custom_args_merge_into_command() {
     assert_eq!(command.args[idx + 1], "Alex");
     assert!(!command.args.iter().any(|a| a == "Steve"));
 }
+
+/// Base64 漏洞的缓解参数：解锁在前、开关在后，版本 JSON（32 位条件块）或玩家写过的不重复；玩家自己把加速
+/// 代码开回来时以他的为准；Java 17 之前的不加。
+#[test]
+fn base64_flaw_args_appear_once_and_yield_to_given_ones() {
+    const UNLOCK: &str = "-XX:+UnlockDiagnosticVMOptions";
+    const OFF: &str = "-XX:-UseBASE64Intrinsics";
+    const ON: &str = "-XX:+UseBASE64Intrinsics";
+    let mut json: serde_json::Value = serde_json::from_str(VANILLA_1_21).unwrap();
+    json["arguments"]["jvm"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "rules": [{"action": "allow", "os": {"arch": "x86"}}],
+            "value": ["-Xss1M", UNLOCK, OFF]
+        }));
+    let version: VersionJson = serde_json::from_value(json).unwrap();
+    let x64 = win10();
+    let x86 = RuntimeContext::new(OsName::Windows, "x86", 32);
+
+    let cases: [(&RuntimeContext, u32, &[&str], &[&str]); 7] = [
+        (&x64, 21, &[], &[UNLOCK, OFF]),
+        (&x64, 17, &[OFF], &[UNLOCK, OFF]),
+        (&x64, 21, &[UNLOCK, OFF], &[UNLOCK, OFF]),
+        (&x64, 21, &[ON], &[UNLOCK, ON]),
+        (&x64, 16, &[], &[]),
+        (&x64, 8, &[], &[]),
+        (&x86, 17, &[], &[UNLOCK, OFF]),
+    ];
+    for (ctx, major, extra, expected) in cases {
+        let args = CommandBuilder::new(
+            &version,
+            ctx.clone(),
+            PathBuf::from("C:/jdk/bin/java.exe"),
+            GamePaths::standard(PathBuf::from("D:/mc/.minecraft"), "1.21"),
+            PathBuf::from("D:/mc/.minecraft"),
+            AuthValues::offline("Steve", UUID),
+            LAUNCHER_VERSION,
+        )
+        .with_java_major(major)
+        .add_jvm_args(extra.iter().map(|arg| s(arg)))
+        .build()
+        .unwrap()
+        .args;
+        let found: Vec<&str> = args
+            .iter()
+            .map(String::as_str)
+            .filter(|arg| [UNLOCK, OFF, ON].contains(arg))
+            .collect();
+        assert_eq!(
+            found, expected,
+            "Java {major} {} 自定义 {extra:?}",
+            ctx.os_arch
+        );
+    }
+}
