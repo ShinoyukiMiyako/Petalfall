@@ -62,8 +62,8 @@ use crate::instance_install::{
     MarkerSettlement, PhaseAnnouncer, PhaseCursor, now_millis, template_stage,
 };
 use crate::instances::java_readable_name;
-use crate::pack_identify::PackOrigin;
 use crate::modpack_open::{OpenedPack, UnwrappedPack};
+use crate::pack_identify::PackOrigin;
 use crate::pack_landing::{ProtectedLanding, protected_landing};
 use crate::pack_retry::{KeptBatch, KeptFile};
 use crate::pack_sync::hash::{Checksum, ChecksumAlgo, checksum_file};
