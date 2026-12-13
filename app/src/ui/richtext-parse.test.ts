@@ -221,6 +221,13 @@ describe("HTML 表格", () => {
     ]);
   });
 
+  it("有跨行的格子时空行照留，下面各行不错列", () => {
+    const td = (v: string) => ({ header: false, c: v === "" ? [] : [{ t: "p", c: [{ t: "text", v }] }] });
+    expect(parseHtml('<table><tr><td rowspan="2">甲</td><td>乙</td></tr><tr><td></td></tr><tr><td>丙</td><td>丁</td></tr></table>')).toEqual([
+      { t: "table", rows: [[{ ...td("甲"), rowSpan: 2 }, td("乙")], [td("")], [td("丙"), td("丁")]] },
+    ]);
+  });
+
   it("全是空格子的表格不画", () => {
     expect(parseHtml("<p>前</p><table><tr><td>&nbsp;</td><td></td></tr></table>")).toEqual([{ t: "p", c: [{ t: "text", v: "前" }] }]);
   });

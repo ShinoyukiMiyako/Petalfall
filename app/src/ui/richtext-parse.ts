@@ -435,10 +435,14 @@ function textBlock(t: "p" | "heading", inlines: readonly Inline[], align: Align 
   return [align === undefined ? { t, c } : { t, c, align }];
 }
 
-/** 介绍里常拿表格排版图片：整行、整列的空格子只是间隔，不画。有跨行跨列的格子时对不齐列号，列不动。 */
-function dropBlank(rows: readonly TableCell[][]): TableCell[][] {
+/**
+ * 介绍里常拿表格排版图片：整行、整列的空格子只是间隔，不画。有跨行跨列的格子时对不齐列号，列不动；
+ * 有跨行的，行也不动：少了一行，它就会多占到下面去，把后面的格子挤错列。
+ */
+function dropBlank(rows: readonly TableCell[][]): readonly TableCell[][] {
   const filled = rows.filter((row) => row.some((cell) => cell.c.length > 0));
-  if (filled.some((row) => row.some((cell) => cell.colSpan !== undefined || cell.rowSpan !== undefined))) return filled;
+  if (filled.some((row) => row.some((cell) => cell.rowSpan !== undefined))) return rows;
+  if (filled.some((row) => row.some((cell) => cell.colSpan !== undefined))) return filled;
   return filled.map((row) => row.filter((_, column) => filled.some((other) => column < other.length && other[column].c.length > 0)));
 }
 
@@ -455,7 +459,7 @@ function tableBlocks(table: HTMLTableElement): Block[] {
   });
   const kept = dropBlank(rows);
   const caption = table.caption === null ? [] : htmlBlocks(table.caption.childNodes, undefined);
-  return kept.length === 0 ? caption : [...caption, { t: "table", rows: kept }];
+  return kept.length === 0 ? caption : [...caption, { t: "table", rows: [...kept] }];
 }
 
 /**
