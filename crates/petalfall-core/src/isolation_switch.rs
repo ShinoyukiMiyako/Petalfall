@@ -52,8 +52,8 @@ impl Petalfall {
     }
 
     /// 把实例 `id` 的隔离设置改成 `isolation`。工作目录随之换位置时，先把 `worlds`（当前 `saves` 下的文件夹名）复制到
-    /// 新位置的 `saves`，`carry_settings` 为真时把当前位置的游戏设置文件也复制过去（替换新位置已有的同名文件：玩家要的
-    /// 是正在用的那一份），都成了才写设置。复制失败或取消时设置不变，已复制过去的设置文件留着，它们不影响隔离判定。
+    /// 新位置的 `saves`，存档都复制完、`carry_settings` 为真时再把当前位置的游戏设置文件复制过去（替换新位置已有的同名
+    /// 文件：玩家要的是正在用的那一份），都成了才写设置。存档复制失败或取消时设置不变，新位置的设置文件也没动。
     /// 工作目录不换（判定在弹窗之后变了）时只写设置。返回存档在新位置用的文件夹名，与 `worlds` 一一对应。
     ///
     /// 选中的存档不在报 [`crate::CoreError::WorldNotFound`]，正被游戏打开报 `Instance(WorldInUse)`。只管文件：调用方负责以
@@ -74,15 +74,17 @@ impl Petalfall {
             }
             Some((from, to)) => {
                 let _worlds = self.lock_worlds(id, worlds).await?;
-                if carry_settings {
-                    copy_settings_files(&from, &to).await?;
-                }
-                if worlds.is_empty() {
+                let placed = if worlds.is_empty() {
                     Vec::new()
                 } else {
                     self.copy_worlds(&from.join("saves"), worlds, &to.join("saves"), events)
                         .await?
+                };
+                // 设置文件会替换新位置的同名文件：放在存档之后，存档复制失败或被取消时新位置原有的那份还在
+                if carry_settings {
+                    copy_settings_files(&from, &to).await?;
                 }
+                placed
             }
         };
         // 复制可能很久，其间别的设置照常能改：复制完再读，只换隔离这一项
@@ -295,5 +297,30 @@ mod tests {
         assert_eq!(settings.isolation, IsolationOverride::FollowGlobal);
         let resolved = petalfall.resolve_working_dir("1.21.1").await.unwrap();
         assert!(!resolved.isolated);
+    }
+
+    #[tokio::test]
+    async fn settings_are_not_replaced_when_the_world_copy_fails() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let (_, dir) = shared_instance(&petalfall);
+        write(&dir.join("options.txt"), b"old");
+        // 新位置的 saves 是个文件：存档的暂存目录建不起来，复制在写第一个存档时失败
+        write(&dir.join("saves"), b"not a folder");
+
+        petalfall
+            .switch_isolation(
+                "1.21.1",
+                IsolationOverride::Enabled,
+                &["a".to_owned()],
+                true,
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(std::fs::read(dir.join("options.txt")).unwrap(), b"old");
+        assert!(!dir.join("servers.dat").exists());
+        let settings = petalfall.instance_settings("1.21.1").await.unwrap();
+        assert_eq!(settings.isolation, IsolationOverride::FollowGlobal);
     }
 }
