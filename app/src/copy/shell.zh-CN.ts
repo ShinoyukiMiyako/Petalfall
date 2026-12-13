@@ -133,6 +133,9 @@ export const DROP_COPY = {
   jarElsewhere: { title: "Mod 需要拖入实例的 Mod 页", body: "请打开实例，切换到 Mod 标签后再拖入" },
   /** 正文是这个实例此刻改不了 Mod 的原因，与页面上按钮的禁用原因同一条。 */
   modsLocked: "当前无法添加 Mod",
+  packsHint: "松开以添加资源包或光影",
+  /** 正文是这个实例此刻改不了资源包与光影文件夹的原因，与页面上按钮的禁用原因同一条。 */
+  packsLocked: "当前无法添加资源包或光影",
 } as const;
 
 /** 系统选择文件对话框：标题与文件类型下拉里的名称。 */
@@ -144,12 +147,14 @@ export const FILE_PICK_COPY = {
   cape: { title: "选择披风图片", filter: "PNG 图片" },
   plugin: { title: "选择插件包", filter: `${APP_NAME}插件包` },
   world: { title: "选择存档压缩包", filter: "存档压缩包（*.zip）" },
+  pack: { title: "选择资源包或光影", filter: "资源包或光影（*.zip）" },
 } as const;
 
 /** 系统选择文件夹对话框的标题，按用途取。 */
 export const FOLDER_PICK_COPY = {
   foreignLauncher: { title: "选择其他启动器或实例所在的文件夹" },
   world: { title: "选择存档文件夹" },
+  pack: { title: "选择资源包或光影所在的文件夹" },
 } as const;
 
 /** 系统保存对话框。Windows 的类型下拉原样显示过滤名，不会自己补「（*.mrpack）」，所以写进名字里。 */

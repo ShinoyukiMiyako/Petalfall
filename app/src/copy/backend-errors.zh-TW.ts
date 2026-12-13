@@ -34,6 +34,7 @@ const LOADER_REINSTALL = "這些檔案只能由載入器的安裝程式產生，
 const UPDATES_OFF = "已關閉自動更新";
 const SOURCE_BEHIND = "更新來源尚未同步";
 const LOCAL_MOD_REFUSED = "無法新增檔案：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案";
+const LOCAL_PACK_REFUSED = "無法新增檔案：它不是可用的資源包或光影，或已有同名檔案";
 const SIGNED_MANIFEST_INVALID = "整合包清單無效，無法套用";
 
 /** 账户不能以离线方式进单人的一种原因。 */
@@ -424,6 +425,26 @@ export const BACKEND_ERROR_TEXT = {
       mod_installed: withDetail({ existing: "text" }, ({ existing }) => `實例中已有相同的模組（${existing}）。請先移除該模組再新增`, LOCAL_MOD_REFUSED),
     },
     LOCAL_MOD_REFUSED,
+  ),
+  local_pack_refused: byKind(
+    "reason",
+    {
+      not_pack: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 不是資源包或光影`, LOCAL_PACK_REFUSED),
+      data_pack: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 是資料包。資料包需要放入存檔的 datapacks 資料夾`, LOCAL_PACK_REFUSED),
+      modpack: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 是整合包。請在探索頁匯入`, LOCAL_PACK_REFUSED),
+      unreadable: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 無法作為壓縮檔讀取`, LOCAL_PACK_REFUSED),
+      unusable_name: withDetail({ file_name: "text", folder: "text" }, ({ file_name, folder }) => `「${file_name}」不是可放入 ${folder} 資料夾的名稱`, LOCAL_PACK_REFUSED),
+      name_taken: withDetail({ file_name: "text", folder: "text" }, ({ file_name, folder }) => `${folder} 資料夾中已有 ${file_name}。請先移除該檔案再新增`, LOCAL_PACK_REFUSED),
+    },
+    LOCAL_PACK_REFUSED,
+  ),
+  pack_settings_missing: byKind(
+    "kind",
+    {
+      resource_pack: "遊戲尚未產生 options.txt。請啟動一次遊戲後再啟用資源包",
+      shader: "光影模組尚未產生設定檔。請啟動一次遊戲後再切換光影",
+    },
+    "遊戲尚未產生設定檔。請啟動一次遊戲後重試",
   ),
   unsafe_file_name: withDetail({ platform: "text", file_name: "text" }, ({ platform, file_name }) => `${platform} 傳回了不安全的檔案名稱「${file_name}」`, "平台傳回了不安全的檔案名稱"),
   mod_file_unsupported: withDetail(

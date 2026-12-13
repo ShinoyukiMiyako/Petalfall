@@ -29,7 +29,7 @@ import { isTypingTarget } from "../lib/util";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { NAV_ANCHOR_ATTR } from "../ui/Page";
 import type { ChromeApi } from "./chrome";
-import { FILE_KINDS, useFileDrop, type FileDropHint, type FileDropTarget, type FileKind, type JarDropTarget } from "./file-drop";
+import { FILE_KINDS, useFileDrop, type FileDropHint, type FileDropTarget, type FileKind, type JarDropTarget, type PackDropTarget } from "./file-drop";
 import { useJavaAutoUpdate } from "./java-auto-update";
 import { assertPageCombo, matchesCombo, useGlobalShortcuts, type KeyCombo, type Shortcut } from "./keys";
 import {
@@ -149,6 +149,8 @@ export interface ShellApi {
   registerFileDrop(target: FileDropTarget): () => void;
   /** 登记收 .jar 的页面：只拿走 .jar，别的拖放仍归外壳；返回注销函数。 */
   registerJarDrop(target: JarDropTarget): () => void;
+  /** 登记收 .zip 的页面（实例的资源页）：只拿走 .zip，当资源包或光影添加，别的拖放仍归外壳；返回注销函数。 */
+  registerPackDrop(target: PackDropTarget): () => void;
   /** 拖动经过窗口时外壳要显示的放置提示（外壳布局据此绘制）。 */
   fileDropHint: FileDropHint;
   /** 系统选择文件对话框，按文件种类给出标题与扩展名过滤；用户取消为 null。浏览器预览里没有这个对话框，如实拒绝。 */
@@ -699,6 +701,7 @@ function ShellCore({ children }: { children: ReactNode }) {
     rejectNonModpack: () => void actions.toast("warning", DROP_COPY.notModpack.title, DROP_COPY.notModpack.body),
     rejectJars: () => void actions.toast("warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body),
     rejectLockedJars: (reason) => void actions.toast("warning", DROP_COPY.modsLocked, reason),
+    rejectLockedPacks: (reason) => void actions.toast("warning", DROP_COPY.packsLocked, reason),
     openAuthServer: (url) => void run(() => actions.openAuthlibServer(url), ACTION_ERROR.authlib),
     reportError: (error) => void run(() => Promise.reject(error), SHELL_ACTION_ERROR.fileDrop),
   });
@@ -882,6 +885,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       registerShortcut,
       registerFileDrop: fileDrop.registerFileDrop,
       registerJarDrop: fileDrop.registerJarDrop,
+      registerPackDrop: fileDrop.registerPackDrop,
       fileDropHint: fileDrop.hint,
       pickFile,
       pickFolder,
@@ -904,6 +908,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       fileDrop.hint,
       fileDrop.registerFileDrop,
       fileDrop.registerJarDrop,
+      fileDrop.registerPackDrop,
       installUpdate,
       openConfirm,
       openCreateInstance,

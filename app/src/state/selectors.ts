@@ -85,6 +85,20 @@ export function launchAdmission(state: Pick<LauncherState, "sessions" | "instanc
   return null;
 }
 
+/**
+ * 与这个实例共用工作目录、正有一局在加载或运行的另一个实例；没有为 null。两者都不隔离时才共用（工作目录都是游戏目录），
+ * 与 launchAdmission 的 working_dir 同一口径；隔离读不出（isolated 为 null）时不判，交给后端。
+ */
+export function sharedWorkingDirGame(state: Pick<LauncherState, "sessions" | "instances">, inst: InstanceSummary): string | null {
+  if (inst.isolated !== false) return null;
+  for (const s of state.sessions) {
+    if (s.instanceId === inst.id || !isSessionActive(s)) continue;
+    const other = findInstance(state, s.instanceId);
+    if (other !== undefined && other.isolated === false) return s.instanceId;
+  }
+  return null;
+}
+
 /** 按片订阅准入结果时的相等比较。 */
 export function sameAdmission(a: LaunchAdmission | null, b: LaunchAdmission | null): boolean {
   if (a === null || b === null) return a === b;

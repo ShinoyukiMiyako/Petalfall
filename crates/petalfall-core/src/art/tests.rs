@@ -1082,6 +1082,35 @@ async fn cover_images_are_served_only_after_registration() {
     ));
 }
 
+/// 资源包图标按字节登记：键是内容的 SHA-1，登记前与不是图片的都取不到；路径不是键的形状直接拒绝。
+#[tokio::test]
+async fn pack_icons_are_served_from_memory_after_registration() {
+    let fx = fixture();
+    let pixels = png(8, 8, |_, _| PINK);
+    let key = remote::sha1_hex(&pixels);
+    assert!(matches!(
+        fx.service.respond(&format!("/pack/{key}"), None).await,
+        TexResponse::NotFound(_)
+    ));
+    assert_eq!(fx.service.register_pack_icon(pixels.clone()), key);
+    match fx.service.respond(&format!("/pack/{key}"), None).await {
+        TexResponse::Found { content_type, body } => {
+            assert_eq!(content_type, "image/png");
+            assert_eq!(body.as_ref(), &pixels);
+        }
+        other => panic!("期望 200，得到 {other:?}"),
+    }
+    let text = fx.service.register_pack_icon(b"not an image".to_vec());
+    assert!(matches!(
+        fx.service.respond(&format!("/pack/{text}"), None).await,
+        TexResponse::Failed(_)
+    ));
+    assert!(matches!(
+        fx.service.respond("/pack/../options.txt", None).await,
+        TexResponse::BadRequest(_)
+    ));
+}
+
 // ---- 皮肤草稿与「上一张」 ----
 
 fn draft_service() -> (tempfile::TempDir, TextureService) {

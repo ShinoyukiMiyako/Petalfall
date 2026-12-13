@@ -350,6 +350,28 @@
   list-style: none;
 }
 
+/* 资源标签的行尾：排序按钮、开关与更多菜单横排；开关与菜单在最右，有没有排序按钮的行这两列都对齐 */
+.packActions {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-4);
+}
+
+/* 资源标签读取中的占位行：与内嵌列表的行同高、同内边距、同行距，读到后列表不长高 */
+.packSkeletons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+}
+
+.packSkeletonRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-12);
+  min-height: 56px;
+  padding: 0 var(--sk-space-10);
+}
+
 .row {
   display: flex;
   align-items: center;

@@ -29,6 +29,7 @@ use serde_json::{json, Map, Value};
 
 use crate::commands::instances::{incomplete_dto, BrokenReasonDto, RepairRefusalDto};
 use crate::commands::modpack::BlockedFileDto;
+use crate::commands::packs::pack_kind_name;
 
 /// 命令层与门面错误映射用到的全部错误码（账户错误码见 [`auth_code`]）。
 pub mod code {
@@ -201,6 +202,12 @@ pub mod code {
     /// 本地 jar 不能加进实例（重名、同一个 Mod 已装、不是 jar 等），message 可以直接给玩家看。detail：`{ path }`，
     /// 为被拒的文件。
     pub const LOCAL_MOD_REFUSED: &str = "local_mod_refused";
+    /// 本地文件或文件夹不能作为资源包或光影加进实例（不是包、是数据包或整合包、重名等），message 可以直接给玩家看。
+    /// detail：`{ path, reason, file_name, folder? }`，path 为被拒的文件。
+    pub const LOCAL_PACK_REFUSED: &str = "local_pack_refused";
+    /// 游戏或光影 Mod 还没写出设置文件（没运行过），改不了资源包的启用状态或当前光影。detail：`{ kind }`，
+    /// 为 resource_pack / shader。
+    pub const PACK_SETTINGS_MISSING: &str = "pack_settings_missing";
     /// 这个实例写不成 Modrinth 整合包。detail：`{ id, reason, loader? }`，reason 为 version_unknown /
     /// loader_unsupported / loader_version_unknown / multiple_loaders / incomplete，loader 只在加载器
     /// 不受支持时给出。
@@ -773,6 +780,8 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::ConfigSerialize(_) => code::CONFIG_SERIALIZE,
         CoreError::VersionNotInstalled { .. } => code::VERSION_NOT_INSTALLED,
         CoreError::LocalModRefused { .. } => code::LOCAL_MOD_REFUSED,
+        CoreError::LocalPackRefused { .. } => code::LOCAL_PACK_REFUSED,
+        CoreError::PackSettingsMissing { .. } => code::PACK_SETTINGS_MISSING,
         CoreError::ModVersionNotFound { .. } => code::MOD_VERSION_NOT_FOUND,
         CoreError::NoJava { .. } => code::JAVA_MISSING,
         CoreError::PrecheckFailed(_) => code::PRECHECK_FAILED,
@@ -1427,6 +1436,13 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         CoreError::LocalModRefused { path, reason } => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
             insert_reason(&mut detail, reason);
+        }
+        CoreError::LocalPackRefused { path, reason } => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+            insert_reason(&mut detail, reason);
+        }
+        CoreError::PackSettingsMissing { kind } => {
+            detail.insert("kind".to_owned(), json!(pack_kind_name(*kind)));
         }
         CoreError::Fetch { url, .. }
         | CoreError::FeedParse { url, .. }

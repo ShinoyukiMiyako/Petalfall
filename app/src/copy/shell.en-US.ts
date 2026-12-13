@@ -121,6 +121,8 @@ export const DROP_COPY = {
   notModpack: { title: "This file isn't a modpack", body: "Only .mrpack and .zip files are supported" },
   jarElsewhere: { title: "Drop mods on an instance's Mods tab", body: "Open the instance, switch to the Mods tab, then drop them there" },
   modsLocked: "Can't add mods right now",
+  packsHint: "Drop to add resource or shader packs",
+  packsLocked: "Can't add resource or shader packs right now",
 } satisfies Copy<typeof zh.DROP_COPY>;
 
 export const FILE_PICK_COPY = {
@@ -131,11 +133,13 @@ export const FILE_PICK_COPY = {
   cape: { title: "Choose a cape image", filter: "PNG images" },
   plugin: { title: "Choose a plugin package", filter: `${APP_NAME_EN} plugin packages` },
   world: { title: "Choose a world archive", filter: "World archive (*.zip)" },
+  pack: { title: "Choose a resource or shader pack", filter: "Resource or shader packs (*.zip)" },
 } satisfies Copy<typeof zh.FILE_PICK_COPY>;
 
 export const FOLDER_PICK_COPY = {
   foreignLauncher: { title: "Choose another launcher's folder or an instance folder" },
   world: { title: "Choose a world folder" },
+  pack: { title: "Choose a resource or shader pack folder" },
 } satisfies Copy<typeof zh.FOLDER_PICK_COPY>;
 
 export const FILE_SAVE_COPY = {

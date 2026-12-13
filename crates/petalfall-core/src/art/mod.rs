@@ -64,6 +64,9 @@ const LRU_MAX_ENTRIES: usize = 512;
 const LRU_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// 草稿表留几张：来回比较几张图时刚看过的不被挤掉；每张是 64 见方重新编码的 PNG，至多几十 KB。
 const MAX_DRAFTS: usize = 8;
+/// 资源包图标留多少张、共多少字节：几个实例的资源包页来回切换时不必重新登记，又不让几百个大图标常驻内存。
+const PACK_ICONS_MAX_ENTRIES: usize = 512;
+const PACK_ICONS_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// 原版标题全景的正面在资源索引里的对象：只认这一个哈希，不认版本号。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -224,6 +227,8 @@ struct State {
     drafts: VecDeque<(String, DraftSkin)>,
     /// 每个账户换下的那张皮肤：账户 uuid 到（键，图）。不进草稿轮换，换了几张新图也还能换回。
     previous: HashMap<String, (String, DraftSkin)>,
+    /// 资源包自带的图标（`pack.png`），键是字节的 SHA-1。只在内存：图标在包里，下次列出时从包里重新读。
+    pack_icons: Lru,
 }
 
 struct Inner {
@@ -306,6 +311,7 @@ impl TextureService {
                     shots: HashMap::new(),
                     drafts: VecDeque::new(),
                     previous: HashMap::new(),
+                    pack_icons: Lru::new(PACK_ICONS_MAX_ENTRIES, PACK_ICONS_MAX_BYTES),
                 }),
                 refreshing: tokio::sync::Mutex::new(()),
                 capes_io: tokio::sync::RwLock::new(()),
@@ -536,6 +542,12 @@ impl TextureService {
                 Some(key) if remote::is_cache_key(key) => self.respond_draft(key),
                 _ => TexResponse::BadRequest(format!("皮肤草稿路径不合法：{path}")),
             }
+        } else if let Some(key) = path.strip_prefix("/pack/") {
+            if remote::is_cache_key(key) {
+                self.respond_pack_icon(key)
+            } else {
+                TexResponse::BadRequest(format!("资源包图标路径不合法：{path}"))
+            }
         } else {
             TexResponse::BadRequest(format!("材质协议不提供这个路径：{path}"))
         };
@@ -679,6 +691,26 @@ impl TextureService {
             .covers
             .insert(key.clone(), path.to_owned());
         key
+    }
+
+    /// 登记一张资源包图标（包里的 `pack.png`），返回协议 `/pack/<键>` 用的键（字节的 SHA-1，内容不变键就不变，响应可以按
+    /// 不可变缓存）。按最近使用淘汰：被挤掉的键取图答 404，界面回落到类型图标，下次列出时重新登记。
+    pub fn register_pack_icon(&self, png: Vec<u8>) -> String {
+        let key = remote::sha1_hex(&png);
+        lock(&self.inner.state)
+            .pack_icons
+            .put(key.clone(), Cached::Bytes(Arc::new(png)));
+        key
+    }
+
+    fn respond_pack_icon(&self, key: &str) -> TexResponse {
+        let Some(Cached::Bytes(body)) = lock(&self.inner.state).pack_icons.get(key) else {
+            return TexResponse::NotFound(format!("资源包图标 {key} 没有登记过"));
+        };
+        match remote::image_mime(&body) {
+            Some(content_type) => TexResponse::Found { content_type, body },
+            None => TexResponse::Failed(format!("资源包图标 {key} 不是图片")),
+        }
     }
 
     async fn respond_cover(&self, key: &str) -> TexResponse {

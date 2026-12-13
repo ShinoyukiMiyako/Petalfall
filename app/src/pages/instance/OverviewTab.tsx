@@ -180,7 +180,7 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
         <WorldsCard inst={inst} view={view} content={content} ops={ops} />
         <InfoCard inst={inst} queryId={queryId} onTab={onTab} />
         <ModsPeekCard inst={inst} queryId={queryId} mods={mods} updates={updates} ops={ops} onTab={onTab} />
-        <PacksCard inst={inst} content={content} />
+        <PacksCard inst={inst} content={content} onTab={onTab} />
       </div>
       <ShotsCard instanceId={inst.id} queryId={queryId} ops={ops} />
     </div>
@@ -1137,7 +1137,7 @@ function PeekTiles({ rows, total, onOpen }: { rows: readonly ModRow[]; total: nu
 
 // ---------------------------------------------------------------- 资源包与光影
 
-function PacksCard({ inst, content }: { inst: InstanceSummary; content: ResourceResult<InstanceContentDto> }) {
+function PacksCard({ inst, content, onTab }: { inst: InstanceSummary; content: ResourceResult<InstanceContentDto>; onTab(tab: InstanceTab): void }) {
   const { go } = useNav();
   const vanilla = inst.loader === "vanilla";
   const discover = () => go({ page: "discover", kind: "resourcepack", forInstance: inst.id });
@@ -1148,7 +1148,18 @@ function PacksCard({ inst, content }: { inst: InstanceSummary; content: Resource
 
   return (
     <Card>
-      <CardHeader icon="image" title={OVERVIEW_COPY.packsTitle} actions={<IconButton icon="compass" label={OVERVIEW_COPY.findPacks} size="sm" onClick={discover} />} />
+      <CardHeader
+        icon="image"
+        title={OVERVIEW_COPY.packsTitle}
+        actions={
+          <>
+            <IconButton icon="compass" label={OVERVIEW_COPY.findPacks} size="sm" onClick={discover} />
+            <Button variant="ghost" size="sm" iconRight="chevron-right" onClick={() => onTab("resources")}>
+              {OVERVIEW_COPY.manage}
+            </Button>
+          </>
+        }
+      />
       <div ref={body} className={styles.packsBody}>
         <Loadable view={loadableView(load.view)} skeleton={<RowSkeletons rows={packsPlaceholderRows(inst.resourcePackCount)} />}>
           {() => {
@@ -1163,7 +1174,15 @@ function PacksCard({ inst, content }: { inst: InstanceSummary; content: Resource
                     <span className={styles.rowTitle} data-muted={active === undefined || undefined}>
                       <span className={styles.ellipsis}>{active === undefined ? OVERVIEW_COPY.noShader : active.file_name}</span>
                     </span>
-                    <span className={styles.rowSub}>{active !== undefined ? OVERVIEW_COPY.shaderSub : vanilla ? OVERVIEW_COPY.shaderVanilla : OVERVIEW_COPY.shaderHint}</span>
+                    <span className={styles.rowSub}>
+                      {active !== undefined
+                        ? OVERVIEW_COPY.shaderSub
+                        : vanilla
+                          ? OVERVIEW_COPY.shaderVanilla
+                          : content.data.shader_packs.length > 0
+                            ? OVERVIEW_COPY.shaderInstalled(content.data.shader_packs.length)
+                            : OVERVIEW_COPY.shaderHint}
+                    </span>
                   </div>
                   {active !== undefined && (
                     <Tag tone="accent" size="sm">

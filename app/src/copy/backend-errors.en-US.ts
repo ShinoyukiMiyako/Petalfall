@@ -35,6 +35,7 @@ const LOADER_REINSTALL = "They can only be created by the loader's installer, so
 const UPDATES_OFF = "so automatic updates are turned off";
 const SOURCE_BEHIND = "The update source hasn't caught up yet.";
 const LOCAL_MOD_REFUSED = "The file can't be added. It isn't a usable .jar file, or the instance already has this mod or a file with the same name.";
+const LOCAL_PACK_REFUSED = "The file can't be added. It isn't a usable resource pack or shader pack, or a file with the same name already exists.";
 const SIGNED_MANIFEST_INVALID = "The modpack manifest isn't valid, so it can't be applied.";
 
 /** 账户不能以离线方式进单人的一种原因。 */
@@ -521,6 +522,34 @@ export const BACKEND_ERROR_TEXT = {
       mod_installed: withDetail({ existing: "text" }, ({ existing }) => `The instance already has the same mod (${existing}). Remove that mod before adding this one.`, LOCAL_MOD_REFUSED),
     },
     LOCAL_MOD_REFUSED,
+  ),
+  local_pack_refused: byKind(
+    "reason",
+    {
+      not_pack: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} isn't a resource pack or shader pack.`, LOCAL_PACK_REFUSED),
+      data_pack: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} is a data pack. Data packs go in a world's datapacks folder.`, LOCAL_PACK_REFUSED),
+      modpack: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} is a modpack. Import it from Discover.`, LOCAL_PACK_REFUSED),
+      unreadable: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} can't be read as a .zip file.`, LOCAL_PACK_REFUSED),
+      unusable_name: withDetail(
+        { file_name: "text", folder: "text" },
+        ({ file_name, folder }) => `“${file_name}” isn't a name that can be used in the ${folder} folder.`,
+        LOCAL_PACK_REFUSED,
+      ),
+      name_taken: withDetail(
+        { file_name: "text", folder: "text" },
+        ({ file_name, folder }) => `The ${folder} folder already has ${file_name}. Remove that file before adding this one.`,
+        LOCAL_PACK_REFUSED,
+      ),
+    },
+    LOCAL_PACK_REFUSED,
+  ),
+  pack_settings_missing: byKind(
+    "kind",
+    {
+      resource_pack: "The game hasn't created options.txt yet. Launch the game once before enabling resource packs.",
+      shader: "The shader mod hasn't created its settings file yet. Launch the game once before changing the shader pack.",
+    },
+    "The game hasn't created its settings file yet. Launch the game once and try again.",
   ),
   unsafe_file_name: withDetail({ platform: "text", file_name: "text" }, ({ platform, file_name }) => `${platform} returned an unsafe file name: “${file_name}”.`, "The platform returned an unsafe file name."),
   mod_file_unsupported: withDetail(

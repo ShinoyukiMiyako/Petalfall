@@ -8,6 +8,8 @@
 // - 页面可以另外登记 .jar 接收方（registerJarDrop，只有实例的 Mod 页这么做）：它不独占，只拿走拖进来的 .jar，
 //   整合包、别的文件与链接仍按这里的规则走，也和外壳一样受下面第二条限制。.jar 和整合包一起拖进来时 .jar 优先。
 //   没有页面收 .jar 时，松开 .jar 说明要到实例的 Mod 页。
+// - 页面同样可以登记 .zip 接收方（registerPackDrop，只有实例的资源页这么做）：登记期间拖进来的 .zip 当资源包或光影交给它，
+//   不再当整合包导入（.mrpack 仍是整合包）；由后端按内容认出种类，整合包 .zip 在那里被拒并说明要到发现页导入。
 // - 拖进外置登录服务器链接（authlib-injector:yggdrasil-server:）显示放置提示，松开后打开外置登录弹窗、
 //   填好地址并自动执行「下一步」。
 // - 拖进整合包链接（平台 HTTPS 网址，或自托管签名整合包的订阅链接，缺了密钥那一段的也算）显示放置提示，松开后导航到实例库并按链接种类分流。
@@ -31,6 +33,13 @@ export interface JarDropTarget {
   onDrop(paths: readonly string[]): void;
 }
 
+/** 页面登记的 .zip 接收方：只会收到拖进来的文件里的 .zip。 */
+export interface PackDropTarget {
+  /** 此刻收不了的原因；能收为 undefined。有原因时不显示放置提示，松开后只说明这条原因。 */
+  lockReason(): string | undefined;
+  onDrop(paths: readonly string[]): void;
+}
+
 /** 外壳认得的文件种类：选择文件对话框的过滤与拖放的判定共用这一张表。 */
 export const FILE_KINDS = {
   modpack: { extensions: ["mrpack", "zip"] },
@@ -46,12 +55,14 @@ export const FILE_KINDS = {
   plugin: { extensions: ["pfplugin"] },
   // 存档压缩包，只经概览的「导入存档」选择；拖进窗口不处理
   world: { extensions: ["zip"] },
+  // 资源包与光影包；种类由后端按内容认，文件夹形式的包经选择文件夹添加
+  pack: { extensions: ["zip"] },
 } as const satisfies Record<string, { extensions: readonly string[] }>;
 
 export type FileKind = keyof typeof FILE_KINDS;
 
-/** 拖动经过窗口时外壳显示的放置提示：整合包文件、外置登录服务器链接、平台整合包链接或页面能收的 .jar；null 为不显示。Java 只经选择文件添加，拖进来不认。 */
-export type FileDropHint = "modpack" | "auth_server" | "pack_link" | "mods" | null;
+/** 拖动经过窗口时外壳显示的放置提示：整合包文件、外置登录服务器链接、平台整合包链接或页面能收的 .jar、.zip；null 为不显示。Java 只经选择文件添加，拖进来不认。 */
+export type FileDropHint = "modpack" | "auth_server" | "pack_link" | "mods" | "packs" | null;
 
 export function fileExtension(path: string): string {
   const parts = path.split(/[\\/]/);
@@ -74,11 +85,19 @@ function isJar(path: string): boolean {
   return fileExtension(path) === "jar";
 }
 
-/** 拖进来的内容配哪种提示：有页面收 .jar 时 .jar 优先，此刻收不了就不提示；其余文件里有整合包才提示，服务器链接与平台整合包链接总是提示。 */
-function hintFor(content: DropContent, jarTarget: JarDropTarget | undefined): FileDropHint {
+function isZip(path: string): boolean {
+  return fileExtension(path) === "zip";
+}
+
+/**
+ * 拖进来的内容配哪种提示：有页面收 .jar 或 .zip 时它们优先，此刻收不了就不提示；其余文件里有整合包才提示，服务器链接与平台整合包链接
+ * 总是提示。
+ */
+function hintFor(content: DropContent, jarTarget: JarDropTarget | undefined, packTarget: PackDropTarget | undefined): FileDropHint {
   if (content.kind === "auth_server") return "auth_server";
   if (content.kind === "pack_link") return "pack_link";
   if (jarTarget !== undefined && content.paths.some(isJar)) return jarTarget.lockReason() === undefined ? "mods" : null;
+  if (packTarget !== undefined && content.paths.some(isZip)) return packTarget.lockReason() === undefined ? "packs" : null;
   return firstModpack(content.paths) !== null ? "modpack" : null;
 }
 
@@ -92,6 +111,8 @@ export interface FileDropRouting {
   rejectJars(): void;
   /** 松开了 .jar，收它的页面此刻收不了；reason 是这个原因。 */
   rejectLockedJars(reason: string): void;
+  /** 松开了 .zip，收它的资源页此刻收不了；reason 是这个原因。 */
+  rejectLockedPacks(reason: string): void;
   /** 松开的是外置登录服务器链接：打开外置登录弹窗，填好这个地址并自动执行「下一步」。 */
   openAuthServer(url: string): void;
   /** 订阅失败交给外层统一处理。 */
@@ -101,6 +122,7 @@ export interface FileDropRouting {
 export interface FileDropApi {
   registerFileDrop(target: FileDropTarget): () => void;
   registerJarDrop(target: JarDropTarget): () => void;
+  registerPackDrop(target: PackDropTarget): () => void;
   hint: FileDropHint;
 }
 
@@ -108,6 +130,7 @@ export interface FileDropApi {
 export function useFileDrop(port: WindowPort, routing: FileDropRouting): FileDropApi {
   const targets = useRef<FileDropTarget[]>([]);
   const jarTargets = useRef<JarDropTarget[]>([]);
+  const packTargets = useRef<PackDropTarget[]>([]);
   const routingRef = useRef(routing);
   routingRef.current = routing;
   const [hint, setHint] = useState<FileDropHint>(null);
@@ -130,6 +153,14 @@ export function useFileDrop(port: WindowPort, routing: FileDropRouting): FileDro
     };
   }, []);
 
+  const registerPackDrop = useCallback((target: PackDropTarget) => {
+    packTargets.current.push(target);
+    return () => {
+      const i = packTargets.current.lastIndexOf(target);
+      if (i >= 0) packTargets.current.splice(i, 1);
+    };
+  }, []);
+
   useEffect(() => {
     let disposed = false;
     let unlisten: (() => void) | null = null;
@@ -146,9 +177,10 @@ export function useFileDrop(port: WindowPort, routing: FileDropRouting): FileDro
       }
       const now = routingRef.current;
       const jarTarget = jarTargets.current[jarTargets.current.length - 1];
+      const packTarget = packTargets.current[packTargets.current.length - 1];
       switch (event.type) {
         case "enter":
-          setHint(now.blocked() ? null : hintFor(event.content, jarTarget));
+          setHint(now.blocked() ? null : hintFor(event.content, jarTarget, packTarget));
           return;
         case "leave":
           setHint(null);
@@ -172,6 +204,13 @@ export function useFileDrop(port: WindowPort, routing: FileDropRouting): FileDro
             else now.rejectLockedJars(reason);
             return;
           }
+          const zips = content.paths.filter(isZip);
+          if (packTarget !== undefined && zips.length > 0) {
+            const reason = packTarget.lockReason();
+            if (reason === undefined) packTarget.onDrop(zips);
+            else now.rejectLockedPacks(reason);
+            return;
+          }
           const file = firstModpack(content.paths);
           if (file !== null) now.go({ page: "discover", importFile: file });
           else if (jars.length > 0) now.rejectJars();
@@ -193,5 +232,5 @@ export function useFileDrop(port: WindowPort, routing: FileDropRouting): FileDro
     };
   }, [port]);
 
-  return { registerFileDrop, registerJarDrop, hint };
+  return { registerFileDrop, registerJarDrop, registerPackDrop, hint };
 }

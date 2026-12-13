@@ -145,6 +145,12 @@ export function shotThumbUrl(key: string): string {
   return `${texOrigin()}/shot-thumb/${key}`;
 }
 
+/** 资源包、光影包自带的图标（pack.png）：键由 list_packs 给出（后端登记时算好）。 */
+export function packIconUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`资源包图标的取图键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/pack/${key}`;
+}
+
 /** 远程缩略图在协议里的地址。只接受 http(s) 地址；地址要先经后端登记、下载进缓存才取得到。 */
 export function thumbUrl(remoteUrl: string): string {
   const protocol = new URL(remoteUrl).protocol;

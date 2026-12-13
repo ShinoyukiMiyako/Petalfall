@@ -37,6 +37,7 @@ export const PAGE_LABEL = {
 export const INSTANCE_TAB_LABEL = {
   overview: "Overview",
   mods: "Mods",
+  resources: "Resources",
   settings: "Settings",
   logs: "Logs and history",
   crash: "Crash diagnosis",

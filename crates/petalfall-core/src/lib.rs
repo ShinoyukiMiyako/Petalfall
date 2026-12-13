@@ -97,6 +97,7 @@ pub mod pack_signals;
 pub mod pack_signed;
 mod pack_source_curseforge;
 pub mod pack_sync;
+pub mod packs;
 pub mod playtime;
 pub mod plugin_revocation;
 pub mod plugins;
@@ -216,6 +217,7 @@ pub use pack_sync::{
     PlanChoices, PlannedUpdate, SyncError, SyncOutcome, SyncStatus, UpdateRequest, UpdateTarget,
     VersionChoice,
 };
+pub use packs::{LocalPackOutcome, LocalPackRefusal, pack_folder};
 pub use playtime::{InstanceMinutes, PlayDay, PlayRange, PlayStats, PlaySummary};
 pub use reattach::{RecordAccount, RecordFile, RecordSlot, RunningRecord, ScannedRecord};
 pub use resources::is_safe_file_name;
@@ -323,10 +325,11 @@ pub use loaders::{LoaderEndpoints, LoaderVersionInfo, ManifestOverview, VersionR
 pub use petalfall_instance::{
     BackupArgumentProblem, CoverBackground, CoverImageSlot, Disposer, FoundWorld, GameMode,
     IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent,
-    IsolationOverride, JavaSelection, LevelInfo, LevelSummary, MarkerError, MarkerStore,
-    NameViolation, PackEntry, PinsViolation, RecycleBin, Resolution, ResolvedIsolation,
-    ResourcePackEntry, SettingsViolation, ShaderPackEntry, VersionSettings, WorldEntry,
-    WorldProblem, cover_image_dir, is_safe_instance_id,
+    InstancePacks, IsolationOverride, JavaSelection, LevelInfo, LevelSummary, ListedResourcePack,
+    ListedShaderPack, MarkerError, MarkerStore, NameViolation, PackEntry, PackInfo, PackKind,
+    PinsViolation, RecycleBin, Resolution, ResolvedIsolation, ResourcePackEntry, SettingsViolation,
+    ShaderPackEntry, VersionSettings, WorldEntry, WorldProblem, cover_image_dir,
+    is_safe_instance_id,
 };
 
 pub use petalfall_instance::{ScreenshotFile, is_screenshot_file_name};

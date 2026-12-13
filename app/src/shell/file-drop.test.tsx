@@ -461,6 +461,36 @@ describe("窗口级拖放：页面收 .jar", () => {
   });
 });
 
+describe("窗口级拖放：资源页收 .zip", () => {
+  const packTarget = (reason?: string) => ({ lockReason: vi.fn(() => reason), onDrop: vi.fn() });
+  const toastsNow = () => launcher.state.toasts.map((t) => [t.tone, t.title, t.body]);
+
+  it("登记期间 .zip 交给资源页、不当整合包导入；.mrpack 照常导入；此刻收不了时写明原因", async () => {
+    await mount();
+    const target = packTarget();
+    const off = { current: () => {} };
+    act(() => void (off.current = shell.registerPackDrop(target)));
+    fire({ type: "enter", content: { kind: "files", paths: [CF_PACK, "D:\\notes.txt"] } });
+    expect(shell.fileDropHint).toBe("packs");
+    expect(hintText()).toBe(DROP_COPY.packsHint);
+    fire({ type: "drop", content: { kind: "files", paths: [CF_PACK, "D:\\notes.txt", PACK] } });
+    expect(target.onDrop.mock.calls).toEqual([[[CF_PACK]]]);
+    expect(nav.route).toEqual({ page: "home" });
+
+    fire({ type: "drop", content: { kind: "files", paths: [PACK] } });
+    expect(nav.route).toEqual({ page: "discover", importFile: PACK });
+    act(() => off.current());
+
+    const locked = packTarget("游戏正在运行");
+    act(() => void shell.registerPackDrop(locked));
+    fire({ type: "enter", content: { kind: "files", paths: [CF_PACK] } });
+    expect(shell.fileDropHint).toBeNull();
+    fire({ type: "drop", content: { kind: "files", paths: [CF_PACK] } });
+    expect(locked.onDrop).not.toHaveBeenCalled();
+    expect(toastsNow()).toEqual([["warning", DROP_COPY.packsLocked, "游戏正在运行"]]);
+  });
+});
+
 describe("订阅", () => {
   it("订阅失败经外层统一错误处理报告", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);

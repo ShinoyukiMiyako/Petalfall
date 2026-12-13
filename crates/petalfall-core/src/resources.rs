@@ -40,7 +40,7 @@ const STAGED_SUFFIX: &str = ".new";
 static PROJECT_TURNS: PathLocks = PathLocks::new();
 
 /// 按工作目录加的锁：游戏设置是读出来改完再整份写回，同时更新两个包时后写的会盖掉先写的。
-static SETTINGS_LOCKS: PathLocks = PathLocks::new();
+pub(crate) static SETTINGS_LOCKS: PathLocks = PathLocks::new();
 
 /// 一次资源安装的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]

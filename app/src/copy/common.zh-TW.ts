@@ -37,6 +37,7 @@ export const PAGE_LABEL = {
 export const INSTANCE_TAB_LABEL = {
   overview: "總覽",
   mods: "模組",
+  resources: "資源",
   settings: "設定",
   logs: "記錄檔與歷史",
   crash: "崩潰診斷",

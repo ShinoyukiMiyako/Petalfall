@@ -4,7 +4,8 @@
 //! 个区块文件，整段用同步 IO 放到阻塞线程池里做，不在异步 worker 上逐个 await。
 //!
 //! 资源包的启用与顺序、当前光影都由游戏与光影 Mod 自己记录（`options.txt`、`config/iris.properties`、
-//! `optionsshaders.txt`），这里只读不写；换版本时改指新文件见 [`crate::pack_settings`]。
+//! `optionsshaders.txt`），这里只读不写；启停、排序、切换光影与换版本时改指新文件见 [`crate::pack_settings`]，
+//! 实例页列表要的图标与说明见 [`crate::packs`]。
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -133,8 +134,17 @@ pub(crate) async fn blocking<T: Send + 'static>(
 }
 
 fn read_content(working_dir: &Path) -> Result<InstanceContent> {
+    Ok(InstanceContent {
+        resource_packs: resource_packs_in(working_dir)?,
+        shader_packs: shader_packs_in(working_dir)?,
+        worlds: worlds_in(&working_dir.join("saves"))?,
+    })
+}
+
+/// 工作目录里的资源包，按名称排序，带上在启用列表里的位置。
+pub(crate) fn resource_packs_in(working_dir: &Path) -> Result<Vec<ResourcePackEntry>> {
     let order = resource_pack_order(&working_dir.join("options.txt"))?;
-    let resource_packs = packs_in(&working_dir.join("resourcepacks"))?
+    Ok(packs_in(&working_dir.join("resourcepacks"))?
         .into_iter()
         .map(|pack| {
             let load_order = order
@@ -143,20 +153,19 @@ fn read_content(working_dir: &Path) -> Result<InstanceContent> {
                 .map(|i| i as u32 + 1);
             ResourcePackEntry { pack, load_order }
         })
-        .collect();
+        .collect())
+}
+
+/// 工作目录里的光影包，按名称排序，标出当前光影。
+pub(crate) fn shader_packs_in(working_dir: &Path) -> Result<Vec<ShaderPackEntry>> {
     let active = active_shader(working_dir)?;
-    let shader_packs = packs_in(&working_dir.join("shaderpacks"))?
+    Ok(packs_in(&working_dir.join("shaderpacks"))?
         .into_iter()
         .map(|pack| ShaderPackEntry {
             active: active.as_deref() == Some(pack.file_name.as_str()),
             pack,
         })
-        .collect();
-    Ok(InstanceContent {
-        resource_packs,
-        shader_packs,
-        worlds: worlds_in(&working_dir.join("saves"))?,
-    })
+        .collect())
 }
 
 /// 目录项；目录不存在返回 `None`。

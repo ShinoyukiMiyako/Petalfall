@@ -1061,9 +1061,9 @@ describe("实例详情：新建与导入还没装好", () => {
   /** 概览安装横幅没有任务可画时的标题。 */
   const OVERVIEW_QUEUED = "安装任务排队中";
   const SLOW = "比平时慢一些，仍在加载…";
-  const TABS: readonly InstanceTab[] = ["overview", "mods", "settings", "logs", "crash"];
+  const TABS: readonly InstanceTab[] = ["overview", "mods", "resources", "settings", "logs", "crash"];
   /** 页面按需发的查询：盘上没有装好的实例目录时一条都不该发。 */
-  const QUERIES = new Set(["list_mods", "check_updates", "list_instance_content", "get_instance_settings", "memory_advice", "last_launch_log", "list_history", "rollback_checks", "last_crash"]);
+  const QUERIES = new Set(["list_mods", "check_updates", "list_instance_content", "list_packs", "get_instance_settings", "memory_advice", "last_launch_log", "list_history", "rollback_checks", "last_crash"]);
   // 看得见的骨架：加载门等待期里占位的骨架（data-pending）是透明的，在等待期读到时同一次提交就离开文档，不算出了骨架
   const skeletons = () => [...document.querySelectorAll('[class*="_skeleton_"]')].filter((el) => el.closest("[data-pending]") === null).length;
   const queriesFor = (id: string) => ipc.calls.filter((c) => QUERIES.has(c.cmd) && Object.values(c.args).includes(id)).map((c) => c.cmd);

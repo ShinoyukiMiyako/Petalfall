@@ -45,6 +45,7 @@ export const PAGE_LABEL = {
 export const INSTANCE_TAB_LABEL = {
   overview: "概览",
   mods: "Mod",
+  resources: "资源",
   settings: "设置",
   logs: "日志与历史",
   crash: "崩溃诊断",

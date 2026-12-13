@@ -1544,7 +1544,7 @@ fn world_dto(world: WorldEntry) -> WorldDto {
     }
 }
 
-fn pack_dto(pack: PackEntry) -> PackDto {
+pub(crate) fn pack_dto(pack: PackEntry) -> PackDto {
     PackDto {
         file_name: pack.file_name,
         is_dir: pack.is_dir,

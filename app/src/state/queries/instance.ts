@@ -6,6 +6,7 @@ import { lastCrash, lastLaunchLog, type CrashReportDto, type LaunchLogDto } from
 import { listHistory, rollbackChecks, type HistoryEvent, type RollbackCheck } from "../../ipc/history";
 import { getInstanceSettings, listInstanceContent, previewInstanceMove, type InstanceContentDto, type MovePreviewDto } from "../../ipc/instances";
 import { previewModpackExport, type ModpackExportPreviewDto } from "../../ipc/modpack";
+import { listPacks, type InstancePacksDto } from "../../ipc/packs";
 import { checkUpdates, listMods, modDependencyReport, modUpdateChangelog, type InstalledMod, type ModChangelog, type ModDependencyReport, type UpdateCandidate } from "../../ipc/mods";
 import { invalidate, resources, useResource, type ResourceResult } from "../resource";
 import { wordedMovePreview, wordedRollbackCheck } from "../worded-reasons";
@@ -16,6 +17,7 @@ export type { InstanceContentDto, MoveBlockerDto, MovePreviewDto, PackDto, Resou
 export type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyNode, ModDependencyReport, ModMetadata, ModSource, RepairTarget, UnresolvedRequirement, UpdateCandidate, UpdateHold } from "../../ipc/mods";
 /** 补装计划只在点「安装缺少的前置」时联网算一次，结果直接交给确认框，不进资源缓存。 */
 export { planDependencyRepair } from "../../ipc/mods";
+export type { InstancePacksDto, ListedResourcePackDto, ListedShaderPackDto, PackKindDto } from "../../ipc/packs";
 export { EXPORT_EXTRAS } from "../../ipc/modpack";
 export type { ExportBundledModDto, ExportExtra, ExportExtraStatDto, ModpackExportOptions, ModpackExportPreviewDto } from "../../ipc/modpack";
 
@@ -48,6 +50,11 @@ export function useModDependencies(id: string | null): ResourceResult<ModDepende
 /** content:<id> —— 资源包、光影、存档；装资源包、光影、数据包后与游戏退出后失效。 */
 export function useInstanceContent(id: string | null): ResourceResult<InstanceContentDto> {
   return useResource(key("content", id), () => listInstanceContent(need(id)));
+}
+
+/** content:<id>:packs —— 资源标签的资源包与光影，带说明与图标；与 content:<id> 同时失效。 */
+export function useInstancePacks(id: string | null): ResourceResult<InstancePacksDto> {
+  return useResource(key("content", id, "packs"), () => listPacks(need(id)));
 }
 
 /** settings:<id> —— updateInstanceSettings 后失效。 */

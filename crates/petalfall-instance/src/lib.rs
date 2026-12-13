@@ -19,7 +19,8 @@
 //! - [`marker`]：安装与修复的未完成标记。
 //! - [`isolation`]：版本隔离档位、版本级覆盖、已有 mods/saves 强制隔离与工作目录产出。
 //! - [`content`]：存档、资源包、光影包、Mod 文件计数与目录体积。
-//! - [`pack_settings`]：游戏设置里启用着的资源包与光影，换版本时改指新文件。
+//! - [`pack_settings`]：游戏设置里启用着的资源包与光影：启停、排序、切换光影，换版本时改指新文件。
+//! - [`packs`]：资源包与光影包的图标与说明，按内容认出本地文件是哪种包。
 //! - [`level`]：`level.dat` 的最小 NBT 读取。
 //! - [`trash`]：移入回收站。
 //! - [`world_backup`]：存档备份的打包、清单、保留策略与恢复。
@@ -38,6 +39,7 @@ pub mod level;
 pub mod marker;
 pub mod naming;
 pub mod pack_settings;
+pub mod packs;
 pub mod screenshots;
 pub mod settings;
 pub mod trash;
@@ -87,7 +89,15 @@ pub use content::{
     read_instance_content,
 };
 
-pub use pack_settings::{PackKind, is_pack_active, reselect_packs, selected_packs};
+pub use pack_settings::{
+    PackKind, is_pack_active, reselect_packs, select_shader, selected_packs,
+    set_enabled_resource_packs,
+};
+
+pub use packs::{
+    InstancePacks, ListedResourcePack, ListedShaderPack, PackContent, PackInfo, identify_pack,
+    read_instance_packs,
+};
 
 pub use level::{GameMode, LevelSummary};
 

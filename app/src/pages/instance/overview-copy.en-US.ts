@@ -336,6 +336,7 @@ export const OVERVIEW_COPY = {
   shaderSub: "Shader pack · needs Iris or OptiFine",
   shaderVanilla: "Vanilla can't load shader packs",
   shaderHint: "Shader packs can be installed from Discover",
+  shaderInstalled: (count) => (count === 1 ? "1 shader pack added, not enabled" : `${count} shader packs added, none enabled`),
   shaderActive: "Enabled",
   noResourcePack: "No resource packs added",
   vanillaTextures: "Using vanilla textures",
