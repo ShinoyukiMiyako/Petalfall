@@ -3684,6 +3684,8 @@ export class LauncherStore {
     const curId = currentId();
     if (this.disposed || this.raw.packChecks[curId]?.token !== token) return;
     const needsPrompt = verdict.kind === "confirm" || verdict.kind === "takedown" || verdict.kind === "blocked";
+    // 检查会记下核对时刻，也可能见到新清单；整合包卡开着时跟着刷新
+    invalidateResources(signedStatusKey(curId));
     // 进入门禁卡等待前先占住 packGatePending，再清 packChecks，保证重入拦截无空窗
     if (needsPrompt) this.packGatePending.add(curId);
     this.clearPackCheck(curId, token);

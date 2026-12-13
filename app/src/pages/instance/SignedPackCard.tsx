@@ -1,6 +1,6 @@
 // 实例概览页的自托管签名整合包卡片。
 // 打开实例页只读取本机绑定与已知状态（get_signed_status），不发起网络请求；仅点击「检查更新」时联网核对。
-// 覆盖全部七种状态：ok、update_available、paused、expired、retired、moved、signer_revoked。
+// 覆盖全部八种状态：ok、update_available、groups_pending、paused、expired、retired、moved、signer_revoked。
 // 签名密钥被吊销（signer_revoked）时只提供「取消订阅，并停用整合包的 Mod」；任何状态下都不提供「信任新的签名」或吊销后「仍然启动」。
 
 import { useState, type ReactNode } from "react";
@@ -14,11 +14,13 @@ import { describeError } from "../../state/errors";
 import { useLauncherActions, useNowSince } from "../../state/launcher";
 import {
   checkSignedPackUpdates,
+  resumeSignedPack,
   SIGNED_STATES,
   unsubscribeSignedPack,
   updateSignedGroups,
   updateSignedMode,
   useSignedStatus,
+  type PackGateVerdictDto,
   type SignedCheckDto,
   type SignedGroupDto,
   type SignedMode,
@@ -58,6 +60,7 @@ type StateTone = "accent" | "warn" | "danger" | null;
 const STATE_TONE: Readonly<Record<SignedState, StateTone>> = {
   ok: null,
   update_available: "accent",
+  groups_pending: "accent",
   paused: "warn",
   expired: "warn",
   retired: null,
@@ -75,6 +78,14 @@ const MODE_OPTIONS: readonly SegmentOption<SignedMode>[] = [
   { value: "auto", label: SIGNED_PACK_COPY.mode.auto },
   { value: "ask", label: SIGNED_PACK_COPY.mode.ask },
 ];
+
+type CheckNote = keyof typeof SIGNED_PACK_COPY.checkNote;
+
+/** 上一次「检查更新」里状态行说不出来的部分；改了设置、开始更新或启动之后就不再作数。 */
+interface CheckResult {
+  note: CheckNote | null;
+  signed: SignedCheckDto | null;
+}
 
 const ALL_STATE_LABELS: readonly string[] = SIGNED_STATES.map((state) => SIGNED_PACK_COPY.stateLabel[state]);
 
@@ -95,6 +106,13 @@ function statusLineText(status: SignedStatusDto): string {
   return SIGNED_PACK_COPY.stateLabel[status.state];
 }
 
+/** 放行的结论里，没能核对出有没有新版本的是哪一种。本机暂停时后端不取清单直接放行，结论里不带通知，按卡上的状态认。 */
+function checkNoteOf(verdict: PackGateVerdictDto, paused: boolean): CheckNote | null {
+  if (verdict.kind !== "proceed") return null;
+  if (verdict.notice?.kind === "not_verified" || verdict.notice?.kind === "updates_paused") return verdict.notice.kind;
+  return paused ? "paused" : null;
+}
+
 export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistory }: SignedPackCardProps) {
   const statusResource = useSignedStatus(queryId);
   const load = useModuleView(statusResource);
@@ -104,11 +122,12 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
 
   const [checking, setChecking] = useState(false);
   const [savingMode, setSavingMode] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const [savingGroups, setSavingGroups] = useState(false);
   const [unsubscribing, setUnsubscribing] = useState(false);
   const [optimisticMode, setOptimisticMode] = useState<SignedMode | null>(null);
   const [optimisticGroups, setOptimisticGroups] = useState<readonly string[] | null>(null);
-  const [lastCheck, setLastCheck] = useState<SignedCheckDto | null>(null);
+  const [lastCheck, setLastCheck] = useState<CheckResult | null>(null);
 
   const data = statusResource.status === "ready" ? statusResource.data : null;
   const revoked = data?.state === "signer_revoked";
@@ -129,31 +148,48 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
   const settingsLock = ops.settingsReason;
   const checkLock = ops.modpackUpdateReason;
 
+  // 启动前检查与更新会给出新的结论，卡上还写着「将添加可选组」或「本次未检查新版本」就与状态行对不上了
+  if (lastCheck !== null && checkLock !== undefined) {
+    setLastCheck(null);
+  }
+
   const handleCheck = () => {
     setChecking(true);
     void run(async () => {
       const verdict = await checkSignedPackUpdates(inst.id);
-      setLastCheck(verdict.signed ?? null);
+      setLastCheck({ note: checkNoteOf(verdict, data?.paused === true), signed: verdict.signed ?? null });
     }, SIGNED_PACK_COPY.actionError.check).finally(() => setChecking(false));
   };
 
-  const handleModeChange = (next: SignedMode, resuming = false) => {
+  const handleModeChange = (next: SignedMode) => {
     setOptimisticMode(next);
     setSavingMode(true);
     void run(async () => {
       await updateSignedMode(inst.id, next);
-      if (resuming) actions.toast("success", SIGNED_PACK_COPY.resumedToast);
+      setLastCheck(null);
     }, SIGNED_PACK_COPY.actionError.mode).then((outcome) => {
       setSavingMode(false);
       if (!outcome.ok) setOptimisticMode(null);
     });
   };
 
+  const handleResume = () => {
+    setResuming(true);
+    void run(async () => {
+      await resumeSignedPack(inst.id);
+      setLastCheck(null);
+      actions.toast("success", SIGNED_PACK_COPY.resumedToast);
+    }, SIGNED_PACK_COPY.actionError.resume).finally(() => setResuming(false));
+  };
+
   const handleToggleGroup = (groupId: string, selected: readonly string[]) => {
     const next = selected.includes(groupId) ? selected.filter((id) => id !== groupId) : [...selected, groupId];
     setOptimisticGroups(next);
     setSavingGroups(true);
-    void run(() => updateSignedGroups(inst.id, next), SIGNED_PACK_COPY.actionError.groups).then((outcome) => {
+    void run(async () => {
+      await updateSignedGroups(inst.id, next);
+      setLastCheck(null);
+    }, SIGNED_PACK_COPY.actionError.groups).then((outcome) => {
       setSavingGroups(false);
       if (!outcome.ok) setOptimisticGroups(null);
     });
@@ -271,10 +307,10 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
                           <SegmentedControl
                             size="sm"
                             value={mode}
-                            onChange={(next) => handleModeChange(next)}
+                            onChange={handleModeChange}
                             options={MODE_OPTIONS}
                             ariaLabel={SIGNED_PACK_COPY.modeLabel}
-                            disabled={settingsLock !== undefined || savingMode}
+                            disabled={settingsLock !== undefined || savingMode || resuming}
                           />
                         </span>
                       </Tooltip>
@@ -295,18 +331,25 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
                 key={data.state}
                 status={data}
                 lock={settingsLock}
-                savingMode={savingMode}
+                resuming={resuming}
                 unsubscribing={unsubscribing}
-                onResume={() => handleModeChange("auto", true)}
+                onResume={handleResume}
                 onRevokedUnsubscribe={handleRevokedUnsubscribe}
               />
             )}
           </Appear>
 
           <Appear>
-            {data !== null && !revoked && hasSignedCheckContent(lastCheck) && (
-              <div key="last-check">
-                <SignedSyncNotice check={lastCheck} />
+            {data !== null && !revoked && lastCheck !== null && (lastCheck.note !== null || hasSignedCheckContent(lastCheck.signed)) && (
+              <div key="last-check" className={styles.lastCheck}>
+                {lastCheck.note !== null && (
+                  <div data-signed-check-note={lastCheck.note}>
+                    <Callout tone={lastCheck.note === "not_verified" ? "warn" : "info"} fullText announce>
+                      {SIGNED_PACK_COPY.checkNote[lastCheck.note]}
+                    </Callout>
+                  </div>
+                )}
+                {hasSignedCheckContent(lastCheck.signed) && <SignedSyncNotice check={lastCheck.signed} />}
               </div>
             )}
           </Appear>
@@ -331,12 +374,12 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
                       <Button
                         size="sm"
                         icon="refresh"
-                        loading={savingMode}
+                        loading={resuming}
                         disabledReason={settingsLock}
-                        onClick={() => handleModeChange("auto", true)}
+                        onClick={handleResume}
                         data-signed-action="resume"
                       >
-                        {SIGNED_PACK_COPY.resumeAuto}
+                        {SIGNED_PACK_COPY.resume}
                       </Button>
                     )}
                     <Button
@@ -479,14 +522,14 @@ function GroupsSection({
 function StateCallout({
   status,
   lock,
-  savingMode,
+  resuming,
   unsubscribing,
   onResume,
   onRevokedUnsubscribe,
 }: {
   status: SignedStatusDto;
   lock: string | undefined;
-  savingMode: boolean;
+  resuming: boolean;
   unsubscribing: boolean;
   onResume(): void;
   onRevokedUnsubscribe(): void;
@@ -494,6 +537,7 @@ function StateCallout({
   switch (status.state) {
     case "ok":
     case "update_available":
+    case "groups_pending":
       return null;
     case "paused":
       return (
@@ -502,8 +546,8 @@ function StateCallout({
             <span className={styles.noticeTitle}>{SIGNED_PACK_COPY.notice.pausedTitle}</span>
             <span className={styles.noticeBody}>{SIGNED_PACK_COPY.notice.pausedBody}</span>
             <span className={styles.noticeActions}>
-              <Button size="sm" icon="refresh" loading={savingMode} disabledReason={lock} onClick={onResume} data-signed-action="resume">
-                {SIGNED_PACK_COPY.resumeAuto}
+              <Button size="sm" icon="refresh" loading={resuming} disabledReason={lock} onClick={onResume} data-signed-action="resume">
+                {SIGNED_PACK_COPY.resume}
               </Button>
             </span>
           </Callout>

@@ -112,6 +112,22 @@ describe("SignedSyncNotice", () => {
     expect(text).toContain(SIGNED_SYNC_NOTICE_COPY.askModeSerialOnly(8));
   });
 
+  it("改选可选组：分别列出将添加与将移除的组，空的一项不写，组名经过过滤", () => {
+    const el = show({
+      confirm: [{ kind: "groups_changed", added: ["光影支持", "aka.ms/login"], removed: [] }],
+      block: null,
+      notices: [],
+    });
+    const items = [...el.querySelectorAll("[data-signed-confirm] li")].map((li) => li.textContent);
+    expect(items).toEqual([`将添加可选组：光影支持、${THIRD_PARTY_COPY.hidden}`]);
+
+    const both = show({ confirm: [{ kind: "groups_changed", added: ["光影支持"], removed: ["语音聊天"] }], block: null, notices: [] });
+    expect([...both.querySelectorAll("[data-signed-confirm] li")].map((li) => li.textContent)).toEqual([
+      "将添加可选组：光影支持",
+      "将移除可选组：语音聊天",
+    ]);
+  });
+
   it("全部六种通知（离线询问/直接启动、过期、停服、迁址、换钥新指纹、新增可选组）均正确渲染", () => {
     const el = show({
       confirm: [],

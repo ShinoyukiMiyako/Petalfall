@@ -27,7 +27,8 @@
     },
     "recommended_memory_mb": 6144,
     "java_major": 21,
-    "subscribed_at": 1767225600
+    "subscribed_at": 1767225600,
+    "checked_at_ms": 1767229200000
   },
   {
     "schema": 1,
@@ -57,6 +58,7 @@
     },
     "recommended_memory_mb": 6144,
     "java_major": 21,
-    "subscribed_at": 1767225600
+    "subscribed_at": 1767225600,
+    "checked_at_ms": 1767229200000
   }
 ]

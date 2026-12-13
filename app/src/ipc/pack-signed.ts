@@ -90,6 +90,7 @@ export interface SignedResubscribePreviewDto {
 export const SIGNED_STATES = [
   "ok",
   "update_available",
+  "groups_pending",
   "paused",
   "expired",
   "retired",
@@ -110,7 +111,7 @@ export interface SignedStatusDto {
   groups: SignedGroupDto[];
   selected_groups: string[];
   state: SignedState;
-  /** 本次会话最近一次检查的时刻（Unix 毫秒）；未检查过为 null。 */
+  /** 最近一次检查时整合包服务器有回应的时刻（Unix 毫秒），随订阅记录落盘；订阅后还没检查过为 null。 */
   checked_at: number | null;
 }
 
@@ -118,7 +119,9 @@ export interface SignedStatusDto {
 export type SignedConfirmReason =
   | { kind: "new_hosts"; hosts: SignedHostDto[] }
   | { kind: "game_changed"; from: { minecraft: string; loader: string | null }; to: { minecraft: string; loader: string | null } }
-  | { kind: "ask_mode"; serial: number; version: string | null };
+  | { kind: "ask_mode"; serial: number; version: string | null }
+  /** 整合包版本没变，只是改选了可选组；两项都是组名。 */
+  | { kind: "groups_changed"; added: string[]; removed: string[] };
 
 export type SignedBlock =
   | { kind: "signature_invalid" }
@@ -300,6 +303,9 @@ export const getSignedStatus = (id: string): Promise<SignedStatusDto | null> =>
 
 export const setSignedMode = (id: string, mode: SignedMode): Promise<SignedStatusDto> =>
   invoke<SignedStatusDto>("set_signed_mode", { id, mode });
+
+/** 解除回到上一版留下的暂停，更新模式不变。 */
+export const resumeSignedUpdates = (id: string): Promise<SignedStatusDto> => invoke<SignedStatusDto>("resume_signed_updates", { id });
 
 export const setSignedGroups = (id: string, groups: string[]): Promise<SignedStatusDto> =>
   invoke<SignedStatusDto>("set_signed_groups", { id, groups });

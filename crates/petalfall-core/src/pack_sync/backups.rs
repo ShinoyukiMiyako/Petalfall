@@ -23,6 +23,7 @@ use super::store::{
     HistoryEntry, HistoryKind, HistoryMod, JOURNAL_SIGNED_KEY, JournalKind, JournalStep,
     LedgerFile, Lenient, PackRecord, Provenance, SYNC_BACKUP_FORMAT, SYNC_BACKUPS_DIR,
     SYNC_JOURNAL_FORMAT, SyncState, backup_dir, list_backups, meta_dir, remove_backup,
+    save_backup_record,
 };
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
@@ -61,12 +62,17 @@ pub async fn backup_usage(version_dir: &Path) -> Result<BackupUsage> {
 /// 删掉 blob 已经全部移回实例的备份（回到上一版用掉的那份），pack 类按创建时刻只留最新 [`PACK_KEEP`] 份，
 /// player 类放满 90 天的删掉。返回删掉的 id，按创建时刻从旧到新。
 ///
-/// 一个 blob 都没记的备份（那次只新放了文件）认不出用没用过，照 pack 类的份数轮换。
+/// 一个 blob 都没记的备份（那次只新放了文件）认不出用没用过，照 pack 类的份数轮换。签名档照同一版重新对齐留下的
+/// 那份不算一版，先并进换成这一版的那份再删，见 [`fold_realigns`]。
 pub async fn rotate_backups(version_dir: &Path, now: u64) -> Result<Vec<String>> {
-    let records = list_backups(version_dir).await?;
-    let mut doomed = HashSet::new();
+    let mut records = list_backups(version_dir).await?;
+    let folded = fold_realigns(version_dir, &mut records).await?;
+    let mut doomed: HashSet<&str> = folded.iter().map(String::as_str).collect();
     let mut live_packs = Vec::new();
     for record in &records {
+        if doomed.contains(record.backup_id.as_str()) {
+            continue;
+        }
         let presence = blob_presence(version_dir, record).await?;
         if !presence.is_empty() && presence.iter().all(|present| !present) {
             doomed.insert(record.backup_id.as_str());
@@ -89,6 +95,61 @@ pub async fn rotate_backups(version_dir: &Path, now: u64) -> Result<Vec<String>>
         doomed.contains(record.backup_id.as_str())
     })
     .await
+}
+
+/// 签名档照已应用的同一版重新对齐（改选可选组、补下缺的文件）时留下的整合包备份。签名档同一序号的清单不会变，
+/// 里面只有取消选择的组的文件，重新选上就能下回来。平台整合包同一版本 id 的包可能被换过内容，不算在内。
+fn is_signed_realign(record: &BackupRecord) -> bool {
+    record.class.known() == Some(&BackupClass::Pack)
+        && record.origin.known() == Some(&BackupOrigin::Update)
+        && record.modpack_before.is_none()
+        && record
+            .version
+            .as_ref()
+            .is_some_and(|version| record.replaced_by.as_deref() == Some(&version.version_id))
+}
+
+/// 把重新对齐留下的备份并进换成这一版的那份，返回并完可以删掉的 id。
+///
+/// 留着它们的话，更新之后改选两次可选组就把真正的上一版挤出轮换，再也回不去。并进去的只有新放入的落点：回到上一版
+/// 时要把更新之后才选上的组一并移走；上一版的账本本来就记着的（取消之后又选回来的）不算新放入。
+async fn fold_realigns(
+    version_dir: &Path,
+    records: &mut [BackupRecord],
+) -> Result<HashSet<String>> {
+    let mut folded = HashSet::new();
+    for at in 0..records.len() {
+        let (earlier, rest) = records.split_at_mut(at);
+        let realign = &rest[0];
+        if !is_signed_realign(realign) {
+            continue;
+        }
+        folded.insert(realign.backup_id.clone());
+        let Some(update) = earlier.iter_mut().rev().find(|record| {
+            record.class.known() == Some(&BackupClass::Pack)
+                && record.origin.known() == Some(&BackupOrigin::Update)
+                && record.replaced_by == realign.replaced_by
+                && !is_signed_realign(record)
+        }) else {
+            continue;
+        };
+        let mut known: HashSet<PathKey> =
+            update.added.iter().map(|path| PathKey::of(path)).collect();
+        if let Some(ledger) = &update.ledger_before {
+            known.extend(ledger.index().into_keys());
+        }
+        let fresh: Vec<String> = realign
+            .added
+            .iter()
+            .filter(|path| known.insert(PathKey::of(path)))
+            .cloned()
+            .collect();
+        if !fresh.is_empty() {
+            update.added.extend(fresh);
+            save_backup_record(version_dir, update).await?;
+        }
+    }
+    Ok(folded)
 }
 
 /// 实例所在的卷上剩余空间不到 `needed` 加 64 MiB 时，从旧到新删 pack 类备份，删到够了或只剩一份为止；仍不够报
@@ -852,7 +913,7 @@ mod tests {
     use crate::pack_sync::policy::FilePolicy;
     use crate::pack_sync::steps::{StepContext, backward, forward};
     use crate::pack_sync::store::{
-        Established, FileOrigin, HashSource, PackRecord, SYNC_STATE_FORMAT, save_backup_record,
+        Established, FileOrigin, HashSource, PackRecord, SYNC_STATE_FORMAT,
     };
 
     const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -1193,6 +1254,63 @@ mod tests {
         let removed = rotate_backups(&fx.dir, now).await.unwrap();
         assert_eq!(removed, vec!["e-pack".to_owned(), "e-player".to_owned()]);
         assert_eq!(fx.backup_ids(), vec!["b-pack", "f-pack"]);
+    }
+
+    #[tokio::test]
+    async fn rotation_folds_signed_realigns_into_the_update_they_follow() {
+        let fx = Fixture::new();
+        let mut older = pack_record("u1-pack", 1, "v2");
+        fx.put(&mut older, "mods/a.jar", b"a1", false);
+        save(&fx, &older).await;
+        let mut update = pack_record("u2-pack", 2, "v3");
+        update.version = Some(vref("v2"));
+        fx.put(&mut update, "mods/a.jar", b"a2", false);
+        update.added = vec!["mods/helper.jar".into()];
+        update.ledger_before = Some(ledger(
+            "v2",
+            "1.21.1",
+            "0.16.0",
+            vec![ledger_file(
+                "shaderpacks/glow.zip",
+                b"glow",
+                ChecksumAlgo::Sha256,
+                None,
+            )],
+        ));
+        save(&fx, &update).await;
+        // 更新之后取消光影、选上音效，再把光影选回来。
+        let mut swapped = pack_record("u3-pack", 3, "v3");
+        swapped.version = Some(vref("v3"));
+        fx.put(&mut swapped, "shaderpacks/glow.zip", b"glow", false);
+        swapped.added = vec!["resourcepacks/audio.zip".into()];
+        save(&fx, &swapped).await;
+        let mut back = pack_record("u4-pack", 4, "v3");
+        back.version = Some(vref("v3"));
+        back.added = vec!["shaderpacks/glow.zip".into()];
+        save(&fx, &back).await;
+
+        let removed = rotate_backups(&fx.dir, 100).await.unwrap();
+        assert_eq!(removed, vec!["u3-pack".to_owned(), "u4-pack".to_owned()]);
+        assert_eq!(fx.backup_ids(), vec!["u1-pack", "u2-pack"]);
+        let kept = list_backups(&fx.dir).await.unwrap();
+        assert_eq!(
+            kept[1].added,
+            vec!["mods/helper.jar", "resourcepacks/audio.zip"]
+        );
+        let target = rollback_target(&fx.dir, "v3").await.unwrap().unwrap();
+        assert_eq!(target.version, vref("v2"));
+
+        // 平台整合包同一版本 id 换了包内容的那份照常算一版。
+        let mut replaced = pack_record("u5-pack", 5, "v3");
+        replaced.version = Some(vref("v3"));
+        replaced.modpack_before = Some(modpack("v3", "0.16.0"));
+        fx.put(&mut replaced, "mods/a.jar", b"a3", false);
+        save(&fx, &replaced).await;
+        assert_eq!(
+            rotate_backups(&fx.dir, 100).await.unwrap(),
+            vec!["u1-pack".to_owned()]
+        );
+        assert_eq!(fx.backup_ids(), vec!["u2-pack", "u5-pack"]);
     }
 
     #[tokio::test]

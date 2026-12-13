@@ -1480,6 +1480,7 @@ fn signed_binding_samples() -> Vec<SignedBinding> {
             recommended_memory_mb: Some(6144),
             java_major: Some(21),
             subscribed_at: 1_767_225_600,
+            checked_at_ms: Some(1_767_229_200_000),
         })
         .collect()
 }

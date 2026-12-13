@@ -4379,6 +4379,7 @@ version="1.0.0"
             recommended_memory_mb: Some(4096),
             java_major: Some(21),
             subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
         };
         write_binding(&version_dir, &binding).await.unwrap();
 

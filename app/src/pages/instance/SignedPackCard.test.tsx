@@ -10,7 +10,7 @@ import { resetMocks } from "../../ipc/mock";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
-import { LauncherProvider, useLauncherSelector } from "../../state/launcher";
+import { LauncherProvider, useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import type { SignedState, SignedStatusDto } from "../../state/queries/pack-signed-card";
 import { resources } from "../../state/resource";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
@@ -28,6 +28,7 @@ const ID = "莲华生存服";
 const NOW = new Date(2026, 11, 2, 12, 0, 0).getTime();
 
 let view: Rendered | undefined;
+let refreshInstances: () => Promise<unknown> = () => Promise.resolve();
 
 function Harness({ onResubscribe, onOpenHistory }: { onResubscribe(): void; onOpenHistory?(): void }) {
   const inst = useLauncherSelector((s) => s.instances.find((i) => i.id === ID));
@@ -36,6 +37,7 @@ function Harness({ onResubscribe, onOpenHistory }: { onResubscribe(): void; onOp
 
 function WithOps({ inst, onResubscribe, onOpenHistory }: { inst: InstanceSummary; onResubscribe(): void; onOpenHistory?(): void }) {
   const ops = useInstanceOps(inst);
+  refreshInstances = useLauncherActions().refreshInstances;
   return <SignedPackCard inst={inst} queryId={inst.id} ops={ops} onResubscribe={onResubscribe} onOpenHistory={onOpenHistory} />;
 }
 
@@ -105,7 +107,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("SignedPackCard：七种状态与隐私约束", () => {
+describe("SignedPackCard：八种状态与隐私约束", () => {
   it("打开卡片只调用 get_signed_status 读本机记录，不自动调用 pack_gate_check；展示指纹、清单地址与版本", async () => {
     const status = makeMockSignedStatus({
       applied_serial: 12,
@@ -126,6 +128,7 @@ describe("SignedPackCard：七种状态与隐私约束", () => {
 
   const nonRevokedCases: readonly [SignedState, string][] = [
     ["update_available", "有新版本 1.5.0"],
+    ["groups_pending", SIGNED_PACK_COPY.stateLabel.groups_pending],
     ["paused", SIGNED_PACK_COPY.notice.pausedTitle],
     ["expired", SIGNED_PACK_COPY.notice.expiredTitle],
     ["retired", SIGNED_PACK_COPY.notice.retiredTitle],
@@ -171,24 +174,28 @@ describe("SignedPackCard：七种状态与隐私约束", () => {
 });
 
 describe("SignedPackCard：交互操作", () => {
-  it("切换更新模式调用 set_signed_mode；暂停态点「恢复自动更新」调用 set_signed_mode(auto)", async () => {
+  it("先问模式下点「恢复更新」只解除暂停，模式仍是每次先问；切换更新模式调用 set_signed_mode", async () => {
     await mountCard(makeMockSignedStatus({ state: "paused", paused: true, mode: "ask" }));
+    const radio = (label: string) => {
+      const found = [...(view?.container.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find((b) => b.textContent === label);
+      if (found === undefined) throw new Error(`找不到选项「${label}」`);
+      return found;
+    };
     const resumeBtn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="resume"]');
-    if (resumeBtn === null || resumeBtn === undefined) throw new Error("暂停态缺少恢复自动更新按钮");
+    if (resumeBtn === null || resumeBtn === undefined) throw new Error("暂停态缺少恢复更新按钮");
     act(() => resumeBtn.click());
     await flush();
-    expect(callsOf(ipc, "set_signed_mode")).toEqual([{ id: ID, mode: "auto" }]);
+    expect(callsOf(ipc, "resume_signed_updates")).toEqual([{ id: ID }]);
+    expect(callsOf(ipc, "set_signed_mode")).toEqual([]);
+    expect(view?.container.querySelector('[data-signed-state="ok"]')).not.toBeNull();
+    expect(radio(SIGNED_PACK_COPY.mode.ask).getAttribute("aria-checked")).toBe("true");
 
-    const askRadio = [...(view?.container.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find(
-      (b) => b.textContent === SIGNED_PACK_COPY.mode.ask,
-    );
-    if (askRadio === undefined) throw new Error("找不到每次先问选项");
-    act(() => askRadio.click());
+    act(() => radio(SIGNED_PACK_COPY.mode.auto).click());
     await flush();
-    expect(callsOf(ipc, "set_signed_mode")).toContainEqual({ id: ID, mode: "ask" });
+    expect(callsOf(ipc, "set_signed_mode")).toEqual([{ id: ID, mode: "auto" }]);
   });
 
-  it("勾选可选组调用 set_signed_groups；点「用新链接重新订阅」触发回调", async () => {
+  it("勾选可选组调用 set_signed_groups，状态行改说下次启动时应用；点「用新链接重新订阅」触发回调", async () => {
     const onResubscribe = vi.fn();
     await mountCard(makeMockSignedStatus({ selected_groups: ["shaders"] }), { onResubscribe });
     const voiceCheckbox = view?.container.querySelector<HTMLButtonElement>('[data-signed-group="voice"] [role="checkbox"]');
@@ -196,6 +203,7 @@ describe("SignedPackCard：交互操作", () => {
     act(() => voiceCheckbox.click());
     await flush();
     expect(callsOf(ipc, "set_signed_groups")).toEqual([{ id: ID, groups: ["shaders", "voice"] }]);
+    expect(view?.container.querySelector('[data-signed-state="groups_pending"]')).not.toBeNull();
 
     const resubBtn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="resubscribe"]');
     if (resubBtn === null || resubBtn === undefined) throw new Error("找不到用新链接重新订阅按钮");
@@ -225,6 +233,69 @@ describe("SignedPackCard：交互操作", () => {
     await flush();
     expect(callsOf(ipc, "pack_gate_check")).toEqual([{ id: ID, mode: "full" }]);
     expect(text()).toContain("aaaa bbbb cccc dddd");
+  });
+
+  it("「检查更新」后显示检查时刻；未能核对、维护者已暂停更新与本机暂停各写一句说明，改更新模式后说明收起", async () => {
+    const check = async () => {
+      const btn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="check"]');
+      if (btn === null || btn === undefined) throw new Error("找不到检查更新按钮");
+      act(() => btn.click());
+      await flush();
+    };
+    const note = () => view?.container.querySelector("[data-signed-check-note]") ?? null;
+
+    await mountCard(makeMockSignedStatus({ checked_at: null }));
+    expect(text()).not.toContain("检查于");
+    await check();
+    expect(text()).toMatch(/检查于 \d+ 秒前/);
+    expect(note()).toBeNull();
+
+    const signed = { confirm: [], block: null, notices: [] };
+    setMockGateVerdict(ID, { kind: "proceed", notice: { kind: "not_verified", version_label: "1.4.2" }, signed });
+    await check();
+    expect(note()?.textContent).toBe(SIGNED_PACK_COPY.checkNote.not_verified);
+
+    setMockGateVerdict(ID, { kind: "proceed", notice: { kind: "updates_paused", scope: "auto" }, signed });
+    await check();
+    expect(note()?.textContent).toBe(SIGNED_PACK_COPY.checkNote.updates_paused);
+
+    view?.unmount();
+    resetMocks();
+    resources.clear();
+    await mountCard(makeMockSignedStatus({ state: "paused", paused: true, mode: "ask", checked_at: null }));
+    await check();
+    expect(note()?.textContent).toBe(SIGNED_PACK_COPY.checkNote.paused);
+    expect(text()).not.toContain("检查于");
+
+    const autoRadio = [...(view?.container.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find(
+      (b) => b.textContent === SIGNED_PACK_COPY.mode.auto,
+    );
+    if (autoRadio === undefined) throw new Error("找不到自动选项");
+    act(() => autoRadio.click());
+    await flush();
+    expect(note()).toBeNull();
+  });
+
+  it("检查后列出的可选组变更，在实例开始更新后收起", async () => {
+    await mountCard(makeMockSignedStatus({ mode: "ask", selected_groups: ["shaders"] }));
+    const click = async (selector: string) => {
+      const btn = view?.container.querySelector<HTMLButtonElement>(selector);
+      if (btn === null || btn === undefined) throw new Error(`找不到 ${selector}`);
+      act(() => btn.click());
+      await flush();
+    };
+    await click('[data-signed-group="voice"] [role="checkbox"]');
+    await click('[data-signed-action="check"]');
+    expect(view?.container.querySelector("[data-signed-confirm]")?.textContent).toContain("将添加可选组：语音聊天");
+
+    bootOverrides(ipc, {
+      instances: [instanceDto(ID, { isolated: true, modpack: null, signed_pack: true, loaders: [{ kind: "fabric", version: "0.16.10" }], activity: "installing" })],
+    });
+    await act(async () => {
+      await refreshInstances();
+    });
+    await flush();
+    expect(view?.container.querySelector("[data-signed-confirm]")).toBeNull();
   });
 
   it("「检查更新」拿到下载设置未开启的拦截项：内联展示与启动前拦截相同的原文，不另加按钮", async () => {

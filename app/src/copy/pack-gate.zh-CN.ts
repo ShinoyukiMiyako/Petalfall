@@ -78,6 +78,10 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   gameChanged: (from: string, to: string) => `游戏版本或加载器将改变：${from} → ${to}`,
   askModeWithVersion: (version: string, serial: number) => `发现新版本 ${version}（序号 ${serial}），当前为每次更新前询问`,
   askModeSerialOnly: (serial: number) => `发现新版本（序号 ${serial}），当前为每次更新前询问`,
+  /** 只因改选可选组而确认时的副标题，此时整合包没有新版本。 */
+  groupsChangedSubtitle: "可选组的选择已更改，启动前需要确认",
+  groupsAdded: (names: readonly string[]) => `将添加可选组：${names.join("、")}`,
+  groupsRemoved: (names: readonly string[]) => `将移除可选组：${names.join("、")}`,
   notice: {
     unreachableAsk: (serial: number | null) =>
       serial === null

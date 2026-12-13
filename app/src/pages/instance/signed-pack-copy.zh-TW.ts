@@ -1,4 +1,5 @@
 // 实例页整合包卡（自托管签名清单档）文案的繁体中文译表。
+import { APP_NAME_ZH_TW } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
 import type * as zh from "./signed-pack-copy.zh-CN";
 
@@ -22,11 +23,17 @@ export const SIGNED_PACK_COPY = {
     ask: "每次先詢問",
   },
   checkedAt: (when) => `上次檢查：${when}`,
+  checkNote: {
+    paused: "更新已暫停，本次未檢查新版本。如需檢查，請先恢復更新。",
+    not_verified: "已取得整合包清單，但未能核對更新內容。請稍後重新檢查，在此之前將使用目前版本啟動。",
+    updates_paused: `${APP_NAME_ZH_TW}維護者已暫停整合包更新，本次未檢查新版本。`,
+  },
   notFound: "找不到此實例的訂閱記錄。",
   stateLabel: {
     ok: "已是最新版本",
     update_available: "有新版本可同步",
-    paused: "自動更新已暫停",
+    groups_pending: "選用群組已變更，下次啟動時套用",
+    paused: "更新已暫停",
     expired: "清單已過期",
     retired: "此整合包已停止服務",
     moved: "整合包已遷移到新網址",
@@ -35,8 +42,8 @@ export const SIGNED_PACK_COPY = {
   updateAvailableVersion: (version) => `有新版本 ${version}`,
   updateAvailableSerial: (serial) => `有新版本（第 ${serial} 版）`,
   notice: {
-    pausedTitle: "自動更新已暫停",
-    pausedBody: "回到上一版後，啟動前的自動更新已暫停。可使用下方的按鈕恢復自動更新。",
+    pausedTitle: "更新已暫停",
+    pausedBody: "回到上一版後，啟動前的更新已暫停。恢復後仍依目前的更新模式處理。",
     expiredTitle: "清單已過期",
     expiredBody: "服主很久未重新簽署清單，未套用其中的變更，啟動時將使用本機已同步的版本。",
     retiredTitle: "此整合包已停止服務",
@@ -48,7 +55,7 @@ export const SIGNED_PACK_COPY = {
   },
   groupsTitle: "選用群組",
   groupMeta: (files, size) => `${files} 個檔案 · ${size}`,
-  resumeAuto: "恢復自動更新",
+  resume: "恢復更新",
   resubscribe: "使用新連結重新訂閱",
   unsubscribe: "取消訂閱",
   unsubscribeRevoked: "取消訂閱，並停用整合包的模組",
@@ -58,13 +65,14 @@ export const SIGNED_PACK_COPY = {
   unsubscribedToast: "已取消訂閱",
   unsubscribedBody: "訂閱記錄已移除，現有檔案已保留",
   unsubscribedRevokedBody: "已停用整合包管理的模組，現有檔案已保留",
-  resumedToast: "已恢復自動更新",
+  resumedToast: "已恢復更新",
   rollbackTitle: "回復整合包？",
   rollbackBody: (from, to) => `整合包將從 ${from} 回到 ${to}。更新時被取代的檔案將從備份還原。`,
   rollbackConfirm: "回復",
   actionError: {
     check: "無法檢查自行託管整合包的更新",
     mode: "更新模式未儲存",
+    resume: "無法恢復更新",
     groups: "選用群組設定未儲存",
     unsubscribe: "無法取消訂閱",
     rollback: "無法回復整合包",

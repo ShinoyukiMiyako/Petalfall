@@ -105,7 +105,8 @@ export function FollowControls({ instanceId, level, paused, platform = "modrinth
         </div>
       </div>
 
-      {paused !== null && (
+      {/* 不跟随时本来就不更新，说「已暂停」多余，也没有可恢复的；记录留在后端，改选别的级别时照旧处理 */}
+      {paused !== null && effectiveLevel !== "none" && (
         <div className={styles.controlRow} data-follow-paused={paused}>
           <span className={styles.controlLabel}>{MODPACK_CARD_COPY.pausedTitle}</span>
           <div className={styles.controlValue}>

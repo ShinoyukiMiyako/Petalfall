@@ -22,7 +22,7 @@ import { mockDownloadRestrictedCurseforgeFiles, tauriArgError } from "./config";
 import { argReader } from "./discover";
 import { mockInstanceFacts, mockInstanceIds, mockInstanceModpack } from "./instances";
 import { syncMockAutoFollowState } from "./modpack-sync";
-import { mockSignedStatus } from "./pack-signed-card";
+import { mockPendingGroups, mockSignedStatus, recordMockSignedCheck } from "./pack-signed-card";
 
 const TAKEDOWN_ACK_MS = 7 * 24 * 60 * 60 * 1000;
 const PACK_HASH_RE = /^[0-9a-fA-F]{32}$/;
@@ -212,6 +212,18 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         plan_digest: `signed-digest-${serial}`,
         signed: { confirm: [], block: null, notices: [] },
       };
+    case "groups_pending": {
+      if (mode === "local_only") return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [] } };
+      const target = { version_id: versionId, version_label: versionLabel, plan_digest: `signed-digest-${serial}` };
+      if (status.mode === "auto") return { kind: "update", ...target, signed: { confirm: [], block: null, notices: [] } };
+      return {
+        kind: "confirm",
+        ...target,
+        reasons: [],
+        summary: EMPTY_SIGNED_SUMMARY,
+        signed: { confirm: [{ kind: "groups_changed", ...mockPendingGroups(status, id) }], block: null, notices: [] },
+      };
+    }
     case "ok":
     case "paused":
       return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [] } };
@@ -223,7 +235,10 @@ function packGateCheck(args: MockArgs): PackGateVerdictDto {
   const mode = readGateMode(args);
   const explicit = verdicts.get(id.toLowerCase());
   if (explicit !== undefined) return explicit;
-  return signedGateVerdictFor(id, mode) ?? { kind: "proceed", notice: null };
+  const signed = signedGateVerdictFor(id, mode);
+  if (signed === null) return { kind: "proceed", notice: null };
+  if (mode === "full") recordMockSignedCheck(id);
+  return signed;
 }
 
 function packGatePrefetch(args: MockArgs): null {
