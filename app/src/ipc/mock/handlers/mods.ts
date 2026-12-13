@@ -45,7 +45,7 @@ import { byCodeUnit, findMockSource, newestFirst, sourceVersions, type MockProje
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
 import { ensureMockGameDir } from "./config";
-import { argReader, cloneMockPackFiles, eventOwner, forgetMockPackFiles, mockPackFiles, parsePlatform as parsePlatformArg, renameMockPackFiles, runMockTask, simulateDownload, type MockPackFile } from "./discover";
+import { argReader, cloneMockPackFiles, eventOwner, forgetMockPackFiles, mockPackFiles, mockPresentPacks, parsePlatform as parsePlatformArg, renameMockPackFiles, runMockTask, simulateDownload, type MockPackFile } from "./discover";
 import { acquireMockInstance, mockInstanceFacts, mockInstanceIds, withMockInstance } from "./instances";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
@@ -760,10 +760,9 @@ export function forgetMockMods(versionId: string): void {
  * 数据包看全部存档，几个存档都有时取存档名排在最前的那个。
  */
 function installedPack(versionId: string, type: "resource_pack" | "shader", known: readonly ModVersionInfo[]): InstalledCopy | null {
-  const files = mockPackFiles(versionId).filter((f) => f.type === type);
-  for (const file of files) {
+  for (const file of mockPresentPacks(versionId, type)) {
     const version = known.find((v) => v.file_name === file.file_name && (v.file_size === null || v.file_size === file.size));
-    if (version !== undefined) return { file_name: file.file_name, version_id: version.version_id, version_number: version.version_number, world: file.world };
+    if (version !== undefined) return { file_name: file.file_name, version_id: version.version_id, version_number: version.version_number, world: null };
   }
   return null;
 }

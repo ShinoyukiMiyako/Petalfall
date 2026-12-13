@@ -26,7 +26,7 @@ import { findMockSource, findMockVersion, mockProjects, newestFirst, sourceVersi
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
 import { ensureMockGameDir } from "./config";
-import { acquireMockInstance, ensureMockGameClosed, ensureMockSavesFreeForWriting, markMockSavesWritten, mockInstanceWorlds, mockSelectedPacks, recordMockPack } from "./instances";
+import { acquireMockInstance, ensureMockGameClosed, ensureMockSavesFreeForWriting, markMockSavesWritten, mockInstanceWorlds, mockPackContent, mockSelectedPacks, recordMockPack } from "./instances";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
 /** 假游戏目录；只用来拼返回给界面的路径。 */
@@ -362,6 +362,16 @@ export function mockPackFiles(versionId: string): readonly MockPackFile[] {
   return known === undefined ? [] : known;
 }
 
+/**
+ * 实例里此刻在的资源包、光影文件（文件夹形式的不算）。取实例内容里资源标签那一份：本地添加、移除与从平台装的都在里面，
+ * 与后端读同一个目录一致；只记平台装过的那一份认不出本地添加的旧版本。
+ */
+export function mockPresentPacks(versionId: string, type: "resource_pack" | "shader"): { file_name: string; size: number }[] {
+  const content = mockPackContent(versionId);
+  const packs = type === "resource_pack" ? content.resource_packs : content.shader_packs;
+  return packs.filter((p) => !p.is_dir).map((p) => ({ file_name: p.file_name, size: p.size_bytes }));
+}
+
 /** 同一目录下同名文件覆盖旧的那份，换下来的旧文件（replaced）一并去掉，与落盘时一致。 */
 function recordPackFile(versionId: string, file: MockPackFile, replaced: readonly string[]): void {
   const outgoing = (f: MockPackFile) => f.type === file.type && f.world === file.world && (f.file_name === file.file_name || replaced.includes(f.file_name));
@@ -373,7 +383,9 @@ function recordPackFile(versionId: string, file: MockPackFile, replaced: readonl
  * 只换最新的那个。
  */
 function outdatedPacks(versionId: string, type: MockPackFile["type"], world: string | null, source: MockSource, fileName: string): string[] {
-  const present = mockPackFiles(versionId).filter((f) => f.type === type && f.world === world && f.file_name !== fileName);
+  const present = (type === "data_pack" ? mockPackFiles(versionId).filter((f) => f.type === type && f.world === world) : mockPresentPacks(versionId, type)).filter(
+    (f) => f.file_name !== fileName,
+  );
   const recognized = newestFirst(sourceVersions(source))
     .filter((v) => present.some((f) => f.file_name === v.file_name && (v.file_size === null || v.file_size === f.size)))
     .map((v) => v.file_name);
