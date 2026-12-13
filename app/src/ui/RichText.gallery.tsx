@@ -2,7 +2,7 @@ import type { GalleryEntry } from "../dev/gallery-types";
 import { GalleryRow } from "../dev/GalleryKit";
 import { ExternalLinkProvider } from "./external-link";
 import { RemoteImageProvider } from "./remote-image";
-import { parseHtml, parseMarkdown } from "./richtext-parse";
+import { parseBody, parseHtml, parseMarkdown } from "./richtext-parse";
 import { RichText } from "./RichText";
 
 const NOTES = parseMarkdown(`## 0.2.1
@@ -18,6 +18,23 @@ const NOTES = parseMarkdown(`## 0.2.1
 \`\`\``);
 
 const DESCRIPTION = parseHtml(`<h1>Sodium</h1><p>一款<strong>现代化</strong>的渲染引擎，<em>大幅</em>提升帧率。</p><ol><li>兼容 Fabric</li><li>开箱即用</li></ol><p><a href="https://modrinth.com/mod/sodium">项目主页</a></p>`);
+
+// 图片取不到：第一个链接里只有图，留下替代文字；第二个没写替代文字，留下网址
+const PAGE = parseBody(
+  `<center>
+
+<a href="https://discord.gg/example"><img src="https://example.com/discord.png" alt="Discord"></a> <a href="https://github.com/example/repo"><img src="https://example.com/github.png"></a>
+
+居中的一段，见 <a href="https://example.com/wiki">文档</a>
+
+</center>
+
+| 版本 | 加载器 | 状态 | 命令 |
+|:----:|--------|------|-----:|
+| 1.21 及以上 | Fabric、NeoForge、Quilt | **支持** | \`/example settings reload --all-dimensions\` |
+| 1.12.2 | Forge | 不再更新 | \`/example\` |`,
+  "markdown",
+);
 
 // 陈列里没有外壳登记取图的通道：配图一律当取不到，不显示
 const noImages = () => Promise.reject(new Error("陈列不取远程图"));
@@ -42,6 +59,11 @@ export const gallery: GalleryEntry = {
         <GalleryRow label="介绍正文">
           <div style={{ width: 480 }}>
             <RichText blocks={DESCRIPTION} />
+          </div>
+        </GalleryRow>
+        <GalleryRow label="夹带 HTML 的介绍正文，表格横向滚动">
+          <div style={{ width: 360 }}>
+            <RichText blocks={PAGE} />
           </div>
         </GalleryRow>
       </ExternalLinkProvider>

@@ -5,7 +5,7 @@ import { stubCanvas } from "../art/illustrations/test-canvas";
 import { render, stubMatchMedia, type Rendered } from "../test/dom";
 import { ExternalLinkProvider, useExternalLinkOpener } from "./external-link";
 import { RemoteImageProvider } from "./remote-image";
-import { parseHtml, parseMarkdown, type Block } from "./richtext-parse";
+import { parseBody, parseHtml, parseMarkdown, type Block } from "./richtext-parse";
 import { RICH_IMAGE_MAX_WIDTH, richImageBox, richImageSize, RichText } from "./RichText";
 
 let view: Rendered | undefined;
@@ -86,6 +86,13 @@ describe("配图尺寸", () => {
     expect(richImageBox({ width: 300, height: 150 }, { width: 1280, height: 720 })).toEqual({ width: 300, height: 150 });
     expect(richImageBox(undefined, null)).toBeNull();
     expect(richImageBox(undefined, { width: 1280, height: 720 })).toEqual({ width: 640, height: 360 });
+  });
+
+  it("只写了一边的等解码后按原图比例推出另一边，仍不超过最大宽度", () => {
+    expect(richImageBox({ width: 160 }, null)).toBeNull();
+    expect(richImageBox({ width: 160 }, { width: 1280, height: 720 })).toEqual({ width: 160, height: 90 });
+    expect(richImageBox({ height: 42 }, { width: 400, height: 120 })).toEqual({ width: 140, height: 42 });
+    expect(richImageBox({ width: 1600 }, { width: 800, height: 400 })).toEqual({ width: 640, height: 320 });
   });
 });
 
@@ -172,6 +179,53 @@ describe("RichText", () => {
     expect((pictures[0] as HTMLElement).style.aspectRatio).toBe("640 / 360");
     expect([canvas.width, canvas.height]).toEqual([640, 360]);
     expect(document.querySelectorAll("img")).toHaveLength(0);
+  });
+
+  it("链接里只有图、图又取不到时留下文字：有替代文字用它，没有就写网址；旁边另有文字的不补", async () => {
+    mount(
+      parseHtml(
+        `<p><a href="https://discord.gg/a"><img src="https://cdn.io/broken-1.svg" alt="Discord"></a>
+         <a href="https://github.com/x/y/"><strong><img src="https://cdn.io/broken-2.svg"></strong></a>
+         <a href="https://x.io"><img src="https://cdn.io/broken-3.svg" alt="图标"> 官网</a>
+         <a href="https://modrinth.com/mod/z"><img src="https://cdn.io/ok.png"></a></p>`,
+      ),
+    );
+    const texts = () => [...document.querySelectorAll("a")].map((a) => a.textContent?.trim());
+    expect(texts()).toEqual(["", "", "官网", ""]);
+    await scrollAllIntoView();
+    expect(texts()).toEqual(["Discord", "github.com/x/y", "官网", ""]);
+    // 取到了的没有替代文字，读屏念网址，不是一个没有名字的链接
+    expect(document.querySelector('a [role="img"]')?.getAttribute("aria-label")).toBe("modrinth.com/mod/z");
+  });
+
+  it("一个链接里有好几张图都取不到：有替代文字的只写替代文字，都没有的网址只写一遍", async () => {
+    mount(
+      parseBody(
+        "[![](https://cdn.io/broken-1.svg)![Twitter](https://cdn.io/broken-2.svg)![](https://cdn.io/broken-3.svg)](https://twitter.com/x)[![](https://cdn.io/broken-4.svg)![](https://cdn.io/broken-5.svg)](https://x.io)",
+        "markdown",
+      ),
+    );
+    await scrollAllIntoView();
+    expect([...document.querySelectorAll("a")].map((a) => a.textContent)).toEqual(["Twitter", "x.io"]);
+  });
+
+  it("平台正文的表格与对齐：表头用 th、跨列照写，表格放在自己的横向滚动块里，居中的段落与标题带标记", () => {
+    const container = mount(parseBody("<center>\n\n# 标题\n\n说明\n\n</center>\n\n| 命令 | 说明 |\n|---|:-:|\n| `/a` | [文档](https://x.io) |\n\n<table><tr><td colspan=2>整行</td></tr><tr><td>甲</td><td>乙</td></tr></table>", "markdown"));
+    const body = container.firstElementChild as HTMLElement;
+    expect([...body.children].map((el) => [el.tagName, el.getAttribute("data-align")])).toEqual([
+      ["H4", "center"],
+      ["P", "center"],
+      ["DIV", null],
+      ["DIV", null],
+    ]);
+    const [markdown, html] = [...body.querySelectorAll("div > table")];
+    expect([...markdown.querySelectorAll("tr")].map((tr) => [...tr.children].map((cell) => [cell.tagName, cell.textContent]))).toEqual([
+      [["TH", "命令"], ["TH", "说明"]],
+      [["TD", "/a"], ["TD", "文档"]],
+    ]);
+    expect(markdown.querySelector("a")?.getAttribute("href")).toBe("https://x.io");
+    expect(markdown.querySelector("tr:last-child > td:last-child > p")?.getAttribute("data-align")).toBe("center");
+    expect(html.querySelector("td")?.getAttribute("colspan")).toBe("2");
   });
 
   it("写了宽高的配图取图之前就按比例占好位置，解码后尺寸不变，图画进同一格", async () => {

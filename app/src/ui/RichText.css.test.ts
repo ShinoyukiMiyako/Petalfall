@@ -1,4 +1,4 @@
-// 富文本列表的样式约定：jsdom 不做布局、不带浏览器默认样式，这里直接读样式表核对声明。
+// 富文本列表与表格的样式约定：jsdom 不做布局、不带浏览器默认样式，这里直接读样式表核对声明。
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
@@ -31,6 +31,14 @@ function spacePx(value: string | undefined): number {
 
 /** Chromium 里正文字体（14px）下「10. 」的宽度：::marker 默认用等宽数字。 */
 const TWO_DIGIT_MARKER_PX = 23.4;
+
+describe("富文本的表格", () => {
+  it("放不下时在自己的块里横向滚动；单元格不沿用正文的 anywhere，列不会被压成一字宽的竖条", () => {
+    expect(rule(".body").get("overflow-wrap")).toBe("anywhere");
+    expect(rule(".tableScroll").get("overflow-x")).toBe("auto");
+    expect(rule(".cell").get("overflow-wrap")).toBe("break-word");
+  });
+});
 
 describe("富文本列表的项目符号", () => {
   it("退回浏览器默认的符号：Tailwind 预检把 ol、ul 清成 none，富文本里无序要圆点、有序要数字，嵌套的逐层换符号", () => {

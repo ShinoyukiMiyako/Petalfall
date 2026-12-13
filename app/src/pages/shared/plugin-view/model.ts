@@ -55,6 +55,8 @@ function textBlocks(blocks: readonly Block[]): Block[] {
         return { t: block.t, c: textInlines(block.c) };
       case "list":
         return { t: "list", ordered: block.ordered, items: block.items.map(textBlocks) };
+      case "table":
+        return { t: "table", rows: block.rows.map((row) => row.map((cell) => ({ ...cell, c: textBlocks(cell.c) }))) };
       case "code":
         return block;
     }
