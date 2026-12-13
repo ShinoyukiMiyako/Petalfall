@@ -3,7 +3,7 @@ import { formatBytes } from "../../domain/format";
 import { MAX_PARALLEL_TASKS } from "../../domain/limits";
 import { TASK_KINDS, type InstallPhase, type Task, type TaskKind } from "../../domain/types";
 import { APP_NAME } from "../../lib/app-info";
-import { newTask } from "../../state/tasks";
+import { newTask, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import { CHART_MIN_CEILING_BPS, ETA_WINDOW_SAMPLES, THROUGHPUT_SAMPLES } from "./constants";
 import { TASKS_COPY } from "./copy";
 import {
@@ -481,8 +481,19 @@ describe("取消前的确认", () => {
       cancelLabel: "继续下载",
       tone: "danger",
     });
-    expect(cancelConfirm(instanceTask("install_modpack", "running"))?.body).toBe("「生存整合」尚未安装完成，取消后此实例将被删除。");
     expect(cancelConfirm(instanceTask("repair_instance", "running"))?.body).toBe("「生存整合」的文件将保持不完整。之后可再次点击「修复实例」。");
+  });
+
+  it("整合包导入与首次订阅另写明已下载的文件会保留，再次安装时无需重新下载", () => {
+    const kept = "「生存整合」尚未安装完成，取消后此实例将被删除。已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载。";
+    expect(cancelConfirm(instanceTask("install_modpack", "running"))).toEqual({
+      title: "取消「安装 1.21.1」？",
+      body: kept,
+      confirmLabel: "取消任务",
+      cancelLabel: "继续下载",
+      tone: "danger",
+    });
+    expect(cancelConfirm(instanceTask(SUBSCRIBE_SIGNED_COMMAND, "running"))?.body).toBe(kept);
   });
 
   it("从其他启动器导入与新建一样：运行中取消要确认实例将被删除，全部取消时计入正在新建的实例", () => {
@@ -530,7 +541,9 @@ describe("取消前的确认", () => {
 
     it("排队中的更新直接取消；导入整合包仍写实例将被删除", () => {
       expect(cancelConfirm(syncTask("update_modpack", UPDATE_ARGS, "queued"))).toBeNull();
-      expect(cancelConfirm(instanceTask("install_modpack", "running"))?.body).toBe("「生存整合」尚未安装完成，取消后此实例将被删除。");
+      expect(cancelConfirm(instanceTask("install_modpack", "running"))?.body).toBe(
+        "「生存整合」尚未安装完成，取消后此实例将被删除。已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载。",
+      );
     });
 
     it("全部取消：更新、回滚不算新建，也不算修复", () => {

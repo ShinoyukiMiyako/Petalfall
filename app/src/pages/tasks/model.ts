@@ -7,7 +7,7 @@ import { formatBytes, formatPlaytime, formatRelativeLabel, formatSpeed, percent 
 import { MAX_PARALLEL_TASKS } from "../../domain/limits";
 import type { Task, TaskKind } from "../../domain/types";
 import type { RouteOf, TaskFilter } from "../../state/route";
-import { attemptTaskId, batchTrack, DOWNLOADS_WHEN_RUNNING, modpackTaskOp, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
+import { attemptTaskId, batchTrack, DOWNLOADS_WHEN_RUNNING, KEEPS_DOWNLOADS_COMMANDS, modpackTaskOp, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import { CHART_CEILING_DECAY, CHART_MIN_CEILING_BPS, CHART_STEP, CHART_VIEW, ETA_WINDOW_SAMPLES, THROUGHPUT_KEPT, THROUGHPUT_SAMPLES } from "./constants";
 import { TASKS_COPY } from "./copy";
 
@@ -464,7 +464,7 @@ export interface CancelConfirm {
   tone: "danger";
 }
 
-/** 取消后会动到实例本体的任务：新建与导入（取消即撤掉实例）、修复（实例停在文件不完整）。 */
+/** 取消后会动到实例本体的任务：新建与导入（取消即撤掉实例，整合包导入与首次订阅的已下载文件留给下一次）、修复（实例停在文件不完整）。 */
 const CREATE_COMMANDS = new Set(["install_version", "install_modpack", "import_foreign_instance", SUBSCRIBE_SIGNED_COMMAND]);
 const REPAIR_COMMAND = "repair_instance";
 
@@ -483,6 +483,7 @@ function instanceNameOf(task: Task): string {
 export function cancelConfirm(task: Task): CancelConfirm | null {
   if (task.status !== "running") return null;
   const tail = { cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" } as const;
+  if (KEEPS_DOWNLOADS_COMMANDS.has(task.spec.command)) return { ...CONFIRM_COPY.cancelImport(task.title, instanceNameOf(task)), ...tail };
   if (CREATE_COMMANDS.has(task.spec.command)) return { ...CONFIRM_COPY.cancelCreate(task.title, instanceNameOf(task)), ...tail };
   if (task.spec.command === REPAIR_COMMAND) return { ...CONFIRM_COPY.cancelRepair(task.title, instanceNameOf(task)), ...tail };
   const op = modpackTaskOp(task);

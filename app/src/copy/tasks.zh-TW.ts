@@ -351,6 +351,7 @@ export const TASK_TOAST = {
   switchAction: "切換過去",
   failedMany: (count, body) => ({ title: `${count} 個下載失敗`, body }),
   cancelled: (title) => ({ title: `已取消：${title}` }),
+  cancelledKeeping: (title) => ({ title: `已取消：${title}`, body: "已下載的檔案將保留 7 天，期間再次安裝此整合包時無需重新下載。" }),
   worldFailed: (title, reason) => ({ title: `${title}失敗`, body: reason }),
   backupStarted: (world) => ({ title: `已開始備份「${world}」`, body: SEE_DOWNLOADS }),
   worldBackedUp: (world, size, pruned) => ({ title: `已備份「${world}」`, body: backupSizeLine(size, pruned) }),

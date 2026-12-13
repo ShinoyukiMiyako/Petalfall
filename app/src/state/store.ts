@@ -168,6 +168,7 @@ import {
   inGameDir,
   INSTANCE_TASK_COMMANDS,
   isActiveTask,
+  KEEPS_DOWNLOADS_COMMANDS,
   markCancelled,
   markDone,
   markFailed,
@@ -2873,7 +2874,12 @@ export class LauncherStore {
         const now = Date.now();
         return { tasks: trimHistory(withStranded(markCancelled(raw.tasks, id, now), now)), ...landing(raw) };
       });
-      this.pushToast("info", TASK_TOAST.cancelled(before.title).title);
+      if (KEEPS_DOWNLOADS_COMMANDS.has(before.spec.command)) {
+        const toast = TASK_TOAST.cancelledKeeping(before.title);
+        this.pushToast("info", toast.title, toast.body);
+      } else {
+        this.pushToast("info", TASK_TOAST.cancelled(before.title).title);
+      }
     } else {
       console.error(`任务失败：${before.title}`, error);
       this.net.reportFailure(error);

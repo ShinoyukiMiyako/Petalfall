@@ -4,6 +4,7 @@ import { CONFIRM_COPY } from "../copy/flows";
 import type { InstanceSummary } from "../domain/adapt";
 import type { Task } from "../domain/types";
 import type { LauncherState } from "../state/store";
+import { SUBSCRIBE_SIGNED_COMMAND } from "../state/tasks";
 import { PEEK_COPY } from "../copy/shell";
 import { formatSpeed, percent } from "../domain/format";
 import { cancelTaskConfirm, overallProgress, overallTrack, peekRows, ROW_STATE_WIDEST } from "./DownloadPeek";
@@ -134,8 +135,17 @@ describe("取消任务前的确认", () => {
     const state = stateWith([{ id: "整合包", name: "整合包" }]);
     const create = task("c", { kind: "game", title: "安装 1.21.1", instanceId: "新实例" });
     expect(cancelTaskConfirm(state, create)).toEqual({ ...CONFIRM_COPY.cancelCreate("安装 1.21.1", "新实例"), cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" });
-    const pack = task("p", { kind: "modpack", title: "导入整合包 X", instanceId: "整合包" });
-    expect(cancelTaskConfirm(state, pack)?.body).toBe(CONFIRM_COPY.cancelCreate("导入整合包 X", "整合包").body);
+    const foreign = task("f", { kind: "modpack", title: "从 PCL 导入 整合包", instanceId: "整合包", spec: { command: "import_foreign_instance", args: {} } });
+    expect(cancelTaskConfirm(state, foreign)?.body).toBe(CONFIRM_COPY.cancelCreate("从 PCL 导入 整合包", "整合包").body);
+  });
+
+  it("运行中的整合包导入与首次订阅：另写明已下载的文件会保留，再次安装时无需重新下载", () => {
+    const state = stateWith([{ id: "整合包", name: "整合包" }]);
+    const pack = task("p", { kind: "modpack", title: "导入整合包 X", instanceId: "整合包", spec: { command: "install_modpack", args: {} } });
+    expect(cancelTaskConfirm(state, pack)).toEqual({ ...CONFIRM_COPY.cancelImport("导入整合包 X", "整合包"), cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" });
+    expect(cancelTaskConfirm(state, pack)?.body).toBe("「整合包」尚未安装完成，取消后此实例将被删除。已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载。");
+    const subscribe = task("s", { kind: "modpack", title: "订阅整合包 X", instanceId: "整合包", spec: { command: SUBSCRIBE_SIGNED_COMMAND, args: {} } });
+    expect(cancelTaskConfirm(state, subscribe)?.body).toBe(CONFIRM_COPY.cancelImport("订阅整合包 X", "整合包").body);
   });
 
   it("运行中的修复：说明实例会停在文件不完整的状态", () => {
@@ -173,7 +183,7 @@ describe("取消任务前的确认", () => {
     it("排队中的更新直接取消；导入整合包仍写「将被删除」", () => {
       expect(cancelTaskConfirm(state, { ...syncTask("rollback_modpack", { backupId: "b1", allowUnlisted: false }, "回滚整合包 FO"), status: "queued" })).toBeNull();
       const importing = task("p", { kind: "modpack", title: "导入整合包 FO", instanceId: "fo", spec: { command: "install_modpack", args: { id: "fo" } } });
-      expect(cancelTaskConfirm(state, importing)?.body).toBe("「优化包」尚未安装完成，取消后此实例将被删除。");
+      expect(cancelTaskConfirm(state, importing)?.body).toBe("「优化包」尚未安装完成，取消后此实例将被删除。已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载。");
     });
   });
 });

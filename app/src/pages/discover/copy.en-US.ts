@@ -333,7 +333,7 @@ export const MODPACK_COPY = {
   background: "It's already in the sidebar and the Library. Closing this dialog doesn't affect the download.",
   backgroundUnpinned: "It's already in the Library. Closing this dialog doesn't affect the download.",
   ready: (name) => `“${name}” is ready.`,
-  cancelled: "Installation canceled. The unfinished instance has been removed.",
+  cancelled: "Installation canceled. The unfinished instance has been removed. Downloaded files are kept for 7 days, so installing again within that time won't download them again.",
   failed: (reason) => `Installation failed: ${reason}`,
   footNote: (mcVersion, loader, modCount) => [mcVersion, loader, modCount === null ? null : mods(modCount)].filter((part): part is string => part !== null).join(" · "),
   cancel: "Cancel",

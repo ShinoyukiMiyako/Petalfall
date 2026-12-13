@@ -186,6 +186,11 @@ export const CONFIRM_COPY = {
     body: `“${instance}” isn't fully installed yet. If you cancel, this instance will be deleted.`,
     confirmLabel: "Cancel task",
   }),
+  cancelImport: (taskTitle: string, instance: string) => ({
+    title: `Cancel ${quoted(taskTitle)}?`,
+    body: `“${instance}” isn't fully installed yet. If you cancel, this instance will be deleted. Downloaded files are kept for 7 days, so installing this modpack again within that time won't download them again.`,
+    confirmLabel: "Cancel task",
+  }),
   cancelRepair: (taskTitle: string, instance: string) => ({
     title: `Cancel ${quoted(taskTitle)}?`,
     body: `Files in “${instance}” will stay incomplete. You can choose “Repair instance” again later.`,

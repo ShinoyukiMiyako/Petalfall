@@ -369,6 +369,7 @@ export const TASK_TOAST = {
   switchAction: "Switch directory",
   failedMany: (count, body) => ({ title: `${counted(count, "download", "downloads")} failed`, body }),
   cancelled: (title) => ({ title: `Canceled: ${title}` }),
+  cancelledKeeping: (title) => ({ title: `Canceled: ${title}`, body: "Downloaded files are kept for 7 days, so installing this modpack again within that time won't download them again." }),
   worldFailed: (title, reason) => ({ title: couldnt(title), body: reason }),
   backupStarted: (world) => ({ title: `Started backing up “${world}”`, body: SEE_DOWNLOADS }),
   worldBackedUp: (world, size, pruned) => ({ title: `Backed up “${world}”`, body: backupSizeLine(size, pruned) }),

@@ -319,7 +319,7 @@ export const MODPACK_COPY = {
   background: "已顯示在側邊欄與實例庫中。關閉此視窗不影響下載。",
   backgroundUnpinned: "已顯示在實例庫中。關閉此視窗不影響下載。",
   ready: (name) => `「${name}」已就緒。`,
-  cancelled: "安裝已取消，已移除未完成的實例。",
+  cancelled: "安裝已取消，已移除未完成的實例。已下載的檔案將保留 7 天，期間再次安裝時無需重新下載。",
   failed: (reason) => `安裝失敗：${reason}`,
   footNote: (mcVersion, loader, modCount) => [mcVersion, loader, modCount === null ? null : `${modCount} 個模組`].filter((part): part is string => part !== null).join(" · "),
   cancel: "取消",
