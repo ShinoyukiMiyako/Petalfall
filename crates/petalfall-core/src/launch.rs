@@ -851,7 +851,7 @@ async fn read_version_chain(
     }
     let mut merged =
         resolve(&json, &provider).map_err(|err| version_broken(err.to_string()).caused_by(err))?;
-    let replaced = replace_libraries(&mut merged);
+    let replaced = replace_libraries(&mut merged, &base_id);
     Ok(VersionChain {
         target: discovered(&versions_dir, version_id, json),
         merged,
@@ -5882,7 +5882,8 @@ mod tests {
             },
             "libraries": [
                 library("org.lwjgl:lwjgl-freetype:3.4.1", "org/lwjgl/lwjgl-freetype/3.4.1/lwjgl-freetype-3.4.1.jar"),
-                library("org.lwjgl:lwjgl-freetype:3.4.1:natives-windows", "org/lwjgl/lwjgl-freetype/3.4.1/lwjgl-freetype-3.4.1-natives-windows.jar")
+                library("org.lwjgl:lwjgl-freetype:3.4.1:natives-windows", "org/lwjgl/lwjgl-freetype/3.4.1/lwjgl-freetype-3.4.1-natives-windows.jar"),
+                library("org.lwjgl:lwjgl:3.4.1", "org/lwjgl/lwjgl/3.4.1/lwjgl-3.4.1.jar")
             ]
         })
         .to_string();
@@ -5947,6 +5948,7 @@ mod tests {
         assert_eq!(
             jars,
             vec![
+                "lwjgl-3.4.1-unsafe.jar",
                 "lwjgl-freetype-3.4.1-mojang-2.15.0.3-natives-windows.jar",
                 "lwjgl-freetype-3.4.1-mojang-2.15.0.3.jar",
             ],
@@ -5959,7 +5961,8 @@ mod tests {
         assert!(
             launcher_lines(&events).contains(
                 &"使用 Mojang 修正过的游戏库：\
-                  org.lwjgl:lwjgl-freetype:3.4.1 换成 org.lwjgl:lwjgl-freetype:3.4.1-mojang-2.15.0.3"
+                  org.lwjgl:lwjgl-freetype:3.4.1 换成 org.lwjgl:lwjgl-freetype:3.4.1-mojang-2.15.0.3；\
+                  org.lwjgl:lwjgl:3.4.1 换成 org.lwjgl:lwjgl:3.4.1:unsafe"
                     .to_owned()
             ),
             "{:?}",

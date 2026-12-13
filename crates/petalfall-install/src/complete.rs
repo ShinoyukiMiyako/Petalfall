@@ -58,7 +58,7 @@ pub async fn ensure_complete(
     // 原版安装时 target_id 就是远端版本 JSON 里的 id，客户端 jar 与 natives 目录都按它落盘。
     checked_segment(target_id, || "版本 id".to_owned())?;
     let mut version = version.clone();
-    replace_libraries(&mut version);
+    replace_libraries(&mut version, target_id);
     let version = &version;
     cx.enter(InstallPhase::Libraries);
 

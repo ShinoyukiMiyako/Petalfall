@@ -87,7 +87,7 @@ pub(crate) async fn plan_dependencies(
     let target = GameLayout::new(target_game_dir);
     let chain = read_chain(&source, id).await?;
     let mut merged = resolve(&chain.root, &chain.provider)?;
-    replace_libraries(&mut merged);
+    replace_libraries(&mut merged, chain.bases.last().map_or(id, String::as_str));
 
     let mut listed: Vec<PathBuf> = library_tasks(&merged, runtime, &source)?
         .into_iter()
