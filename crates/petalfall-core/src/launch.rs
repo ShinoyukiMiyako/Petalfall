@@ -1479,6 +1479,7 @@ impl Petalfall {
             merged,
             self.runtime(),
             &java.path,
+            java.version.major,
             paths,
             &working_dir,
             auth,
@@ -2708,6 +2709,7 @@ fn assemble_command(
     merged: &VersionJson,
     runtime: &RuntimeContext,
     java: &Path,
+    java_major: u32,
     paths: GamePaths,
     working_dir: &Path,
     auth: AuthValues,
@@ -2727,6 +2729,7 @@ fn assemble_command(
         auth,
         launcher_version,
     )
+    .with_java_major(java_major)
     .with_memory(memory)
     .with_version_name(version_name)
     .fullscreen(settings.fullscreen)
@@ -4849,6 +4852,7 @@ mod tests {
             merged,
             &RuntimeContext::new(petalfall_version::OsName::Windows, "x86_64", 64),
             Path::new(r"C:\jdk\bin\java.exe"),
+            17,
             GamePaths::standard(&root, &merged.id),
             &root,
             AuthValues::offline("Steve", "0123456789abcdef0123456789abcdef"),
