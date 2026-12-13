@@ -90,6 +90,7 @@ pub mod pack_follow;
 pub mod pack_gate;
 pub mod pack_landing;
 pub mod pack_link;
+mod pack_retry;
 pub mod pack_signals;
 pub mod pack_signed;
 mod pack_source_curseforge;
