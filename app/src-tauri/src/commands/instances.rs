@@ -23,11 +23,11 @@ use petalfall_core::{
     DeletionPreview, Disposer, EventSink, FailureReason, FileFault, GameSessions, IncompleteKind,
     IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent, InstanceError,
     InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion, IsolationOverride,
-    JavaSelection, LevelInfo, LoaderChoice, LoaderKind, ManifestOverview, MarkerError,
-    MarkerSettlement, MoveFollowUp, MoveFollowUpReason, MoveOutcome, MovePreview, MoveRecovery,
-    MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable, RecycleBin, RepairOutcome,
-    Resolution, TemplateInfo, TemplateOutcome, TemplateSkip, TextureService, VersionSettings,
-    WorldBackup, WorldBackupList, WorldEntry, WorldScope,
+    JavaSelection, LevelInfo, LevelSummary, LoaderChoice, LoaderKind, ManifestOverview,
+    MarkerError, MarkerSettlement, MoveFollowUp, MoveFollowUpReason, MoveOutcome, MovePreview,
+    MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable, RecycleBin,
+    RepairOutcome, Resolution, TemplateInfo, TemplateOutcome, TemplateSkip, TextureService,
+    VersionSettings, WorldBackup, WorldBackupList, WorldEntry, WorldScope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -645,7 +645,7 @@ impl ChainGuard {
 }
 
 /// 占用表里归在一起的键：不分大小写的 id。游戏目录不进键，记在每份占用里，比较时经 [`Scope::overlaps`]。
-fn lock_key(id: &str) -> String {
+pub(crate) fn lock_key(id: &str) -> String {
     id.to_lowercase()
 }
 
@@ -1072,6 +1072,8 @@ pub struct WorldDto {
     pub mode: Option<&'static str>,
     /// 最后游玩时刻（Unix 毫秒，来自 level.dat）。
     pub last_played: Option<i64>,
+    /// 最后写下这个存档的游戏版本（level.dat 的 Version.Name，例如 1.21.4）；1.9 之前的存档与读不出来时为 null。
+    pub game_version: Option<String>,
     pub size_bytes: u64,
     /// 文件夹修改时刻（Unix 毫秒）。
     pub modified_at: Option<u64>,
@@ -1523,24 +1525,19 @@ fn instance_dto(
 }
 
 fn world_dto(world: WorldEntry) -> WorldDto {
-    let (level_status, level_error, name, mode, last_played) = match world.level {
-        LevelInfo::Read(level) => (
-            "ok",
-            None,
-            level.name,
-            level.mode.map(|m| m.as_str()),
-            level.last_played,
-        ),
-        LevelInfo::Missing => ("missing", None, None, None, None),
-        LevelInfo::Unreadable(error) => ("unreadable", Some(error), None, None, None),
+    let (level_status, level_error, level) = match world.level {
+        LevelInfo::Read(level) => ("ok", None, level),
+        LevelInfo::Missing => ("missing", None, LevelSummary::default()),
+        LevelInfo::Unreadable(error) => ("unreadable", Some(error), LevelSummary::default()),
     };
     WorldDto {
         dir_name: world.dir_name,
         level_status,
         level_error,
-        name,
-        mode,
-        last_played,
+        name: level.name,
+        mode: level.mode.map(|m| m.as_str()),
+        last_played: level.last_played,
+        game_version: level.game_version,
         size_bytes: world.size_bytes,
         modified_at: world.modified_at,
     }
@@ -3275,7 +3272,7 @@ fn check_path_segment(field: &str, value: &str, what: &str) -> Result<(), Comman
 }
 
 /// 长任务要在登记任务之前挡住不安全的实例 id；报法与门面一致（detail.field 为 id、reason 为 unsafe_id）。
-fn check_instance_id(id: &str) -> Result<(), CommandError> {
+pub(crate) fn check_instance_id(id: &str) -> Result<(), CommandError> {
     if is_safe_instance_id(id) {
         Ok(())
     } else {
@@ -3285,7 +3282,7 @@ fn check_instance_id(id: &str) -> Result<(), CommandError> {
     }
 }
 
-fn check_world(world: &str) -> Result<(), CommandError> {
+pub(crate) fn check_world(world: &str) -> Result<(), CommandError> {
     check_path_segment("world", world, "存档文件夹名")
 }
 
@@ -3562,7 +3559,7 @@ pub(crate) struct WorldTaskEnv<'a> {
 
 /// 三个长任务共同的开头（参数已由调用方校验过）：取快照核对游戏目录还是发起时的 `game_dir`，占住实例，
 /// 共用存档再查别的实例的游戏，最后登记任务、给快照挂上取消令牌。被拒绝的调用不占任务 id。
-async fn begin_world_task<'a>(
+pub(crate) async fn begin_world_task<'a>(
     env: &WorldTaskEnv<'a>,
     task_id: &str,
     game_dir: &str,
@@ -3571,19 +3568,31 @@ async fn begin_world_task<'a>(
 ) -> Result<(InstanceGuard, TaskHandle<'a>, Petalfall), CommandError> {
     let snapshot = env.facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
-    let guard = env
-        .locks
-        .in_dir(snapshot.game_dir())
-        .acquire(id, InstanceActivity::BackingUp)?;
-    ensure_shared_world_free(&snapshot, env.sessions, id).await?;
-    // 备份与导出存档只读，可以和读存档的导出整合包并行；恢复要替换存档，得等它读完。
-    if replaces_saves {
-        ensure_saves_not_read(&snapshot, env.locks, id).await?;
-    }
-    ensure_saves_not_written(&snapshot, env.locks, id).await?;
+    let guard = occupy_saves(&snapshot, env.locks, env.sessions, id, replaces_saves).await?;
     let task = env.tasks.register(task_id)?;
     let petalfall = snapshot.with_cancel(task.token().clone());
     Ok((guard, task, petalfall))
+}
+
+/// 以「备份」占住实例去动它的存档：先占自己，共用存档再查别的实例的游戏，最后查有没有实例正往存档里写或从里面读。
+/// `replaces_saves` 为 false 时只读或只往里添（备份、导出、导入、复制），可以和读存档的导出整合包并行；替换或改动
+/// 已有存档的（恢复、改名、移到回收站）得等它读完。
+pub(crate) async fn occupy_saves(
+    snapshot: &Petalfall,
+    locks: &InstanceLocks,
+    sessions: &GameSessions,
+    id: &str,
+    replaces_saves: bool,
+) -> Result<InstanceGuard, CommandError> {
+    let guard = locks
+        .in_dir(snapshot.game_dir())
+        .acquire(id, InstanceActivity::BackingUp)?;
+    ensure_shared_world_free(snapshot, sessions, id).await?;
+    if replaces_saves {
+        ensure_saves_not_read(snapshot, locks, id).await?;
+    }
+    ensure_saves_not_written(snapshot, locks, id).await?;
+    Ok(guard)
 }
 
 /// 手动备份一个存档（工作目录下 `saves/<world>`）。长任务：进度经 core-event 推送并带 `task_id`，可取消，
@@ -3843,7 +3852,7 @@ pub(crate) async fn export_world_with(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
@@ -7631,7 +7640,7 @@ mod tests {
     }
 
     /// 只含 LevelName 的 level.dat：NBT 用 gzip 包一层，deflate 用不压缩的存储块（外壳不直接依赖压缩库）。
-    fn level_dat(name: &str) -> Vec<u8> {
+    pub(crate) fn level_dat(name: &str) -> Vec<u8> {
         let mut nbt = vec![10, 0, 0, 10, 0, 4];
         nbt.extend_from_slice(b"Data");
         nbt.extend_from_slice(&[8, 0, 9]);
