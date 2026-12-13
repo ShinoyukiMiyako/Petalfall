@@ -2178,8 +2178,8 @@ impl Petalfall {
         Ok(AuthlibInjector::new(agent, metadata.api_root).with_prefetched(metadata.prefetched))
     }
 
-    /// 取最新的 authlib-injector：本地已有同一构建且校验通过就直接用，否则下载；查不到最新构建时沿用
-    /// 本地最新的一份。
+    /// 取最新的 authlib-injector：本地已有同一构建且校验通过就直接用，否则下载。查不到最新构建、新版下载不了或
+    /// 校验不过时，沿用本地最新的一份并记一条提醒；一份都没有才失败。
     async fn ensure_authlib_agent(
         &self,
         reporter: &mut Reporter<'_>,
@@ -2188,11 +2188,15 @@ impl Petalfall {
         let urls = self.authlib_latest_urls();
         let urls: Vec<&str> = urls.iter().map(String::as_str).collect();
         let http = self.http();
-        let latest = crate::authlib::fetch_latest(&http, &urls);
+        let local = crate::authlib::newest_local(&dir, None).await?;
+        let limit = local
+            .is_some()
+            .then_some(crate::authlib::LOOKUP_TIMEOUT_WITH_LOCAL);
+        let latest = crate::authlib::fetch_latest(&http, &urls, limit);
         let release = match self.until_cancelled(latest).await? {
             Ok(release) => release,
             Err(err) => {
-                let Some(jar) = crate::authlib::newest_local(&dir).await? else {
+                let Some(jar) = local else {
                     return Err(agent_unavailable(err).into());
                 };
                 reporter
@@ -2210,17 +2214,46 @@ impl Petalfall {
         reporter
             .info(format!("下载 authlib-injector {}", release.version))
             .await;
+        let err = match self.download_authlib_agent(&release, &jar, reporter).await {
+            Ok(()) => return Ok(jar),
+            Err(err) => err,
+        };
+        if err.is_cancelled() {
+            return Err(err);
+        }
+        let Some(fallback) = crate::authlib::newest_local(&dir, Some(&jar)).await? else {
+            return Err(err);
+        };
+        reporter
+            .warn(format!(
+                "无法更新 authlib-injector 到 {}（{err}），沿用本地版本",
+                release.version
+            ))
+            .await;
+        Ok(fallback)
+    }
+
+    /// 把一个 authlib-injector 构建下载到 `jar` 并核对校验值。
+    async fn download_authlib_agent(
+        &self,
+        release: &crate::authlib::AgentRelease,
+        jar: &Path,
+        reporter: &mut Reporter<'_>,
+    ) -> Result<(), LaunchFailed> {
         self.download_files(
-            vec![DownloadTask::new(release.download_url.clone(), jar.clone())],
+            vec![DownloadTask::new(
+                release.download_url.clone(),
+                jar.to_path_buf(),
+            )],
             reporter,
         )
         .await?;
-        if !crate::authlib::matches_checksum(&jar, &release.checksums.sha256).await? {
+        if !crate::authlib::matches_checksum(jar, &release.checksums.sha256).await? {
             // 校验不过的文件当场删掉：离线回落只认目录里现成的 jar，留着它会在下次离线时被当成好文件用。
-            tokio::fs::remove_file(&jar)
+            tokio::fs::remove_file(jar)
                 .await
                 .map_err(|source| petalfall_base::Error::Io {
-                    path: jar.clone(),
+                    path: jar.to_path_buf(),
                     source,
                 })?;
             return Err(LaunchFailure::new(
@@ -2237,7 +2270,7 @@ impl Petalfall {
             )
             .into());
         }
-        Ok(jar)
+        Ok(())
     }
 }
 
@@ -5275,6 +5308,82 @@ mod tests {
                 Err(err) => assert!(err.is_cancelled(), "{err:?}"),
                 Ok(_) => panic!("取消后不该拿到 agent"),
             }
+        }
+    }
+
+    /// 查到了新版却下载不了，或者下下来校验不过：本地有旧版就沿用并记一条提醒，没有才启动失败。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_agent_update_that_cannot_be_fetched_falls_back_to_the_local_one() {
+        use wiremock::matchers::{method, path};
+        for (response, reason) in [
+            (wiremock::ResponseTemplate::new(404), "404"),
+            (
+                wiremock::ResponseTemplate::new(200).set_body_string("不是它声明的那份"),
+                "校验不通过",
+            ),
+        ] {
+            let server = wiremock::MockServer::start().await;
+            let latest = serde_json::json!({
+                "build_number": 54,
+                "version": "1.2.6",
+                "download_url": format!("{}/agent.jar", server.uri()),
+                "checksums": { "sha256": "0".repeat(64) },
+            });
+            for (route, response) in [
+                (
+                    "/latest",
+                    wiremock::ResponseTemplate::new(200).set_body_json(latest),
+                ),
+                ("/agent.jar", response),
+            ] {
+                wiremock::Mock::given(method("GET"))
+                    .and(path(route))
+                    .respond_with(response)
+                    .mount(&server)
+                    .await;
+            }
+            let fx = fixture();
+            let petalfall = fx
+                .petalfall
+                .clone()
+                .with_authlib_latest_url(format!("{}/latest", server.uri()));
+            let (tx, mut rx) = mpsc::unbounded_channel();
+            let mut reporter = Reporter {
+                events: &tx,
+                clock: SessionClock::start().unwrap(),
+                log: None,
+                other_games: 0,
+            };
+
+            let err = petalfall
+                .ensure_authlib_agent(&mut reporter)
+                .await
+                .unwrap_err();
+            let LaunchFailed::Failure(failure) = &err else {
+                panic!("本地没有旧版时应给出失败码：{err:?}");
+            };
+            assert_eq!(failure.code, FailureCode::FilesFailed);
+            assert!(failure.to_string().contains(reason), "{failure}");
+
+            let dir = crate::authlib::agent_dir(&fx.root);
+            std::fs::create_dir_all(&dir).unwrap();
+            let old = crate::authlib::agent_jar(&dir, 53);
+            std::fs::write(&old, b"agent 53").unwrap();
+            // 同一构建号的坏文件不算退路。
+            let broken = crate::authlib::agent_jar(&dir, 54);
+            std::fs::write(&broken, b"damaged").unwrap();
+
+            let agent = petalfall.ensure_authlib_agent(&mut reporter).await.unwrap();
+
+            assert_eq!(agent, old);
+            let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+            let warnings = warn_lines(&events);
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            let text = &warnings[0].1;
+            assert!(
+                text.contains("1.2.6") && text.contains(reason) && text.ends_with("沿用本地版本"),
+                "{text}"
+            );
         }
     }
 
