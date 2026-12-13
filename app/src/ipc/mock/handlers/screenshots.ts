@@ -85,7 +85,7 @@ function listOf(id: string): ScreenshotDto[] {
 function present(id: string, name: string): ScreenshotDto {
   checkName(name);
   const shot = listOf(id).find((s) => s.file_name === name);
-  if (shot === undefined) throw new IpcError("invalid_argument", `截图 ${name} 已不存在`, { field: "file_name", reason: "screenshot_missing", file_name: name });
+  if (shot === undefined) throw new IpcError("invalid_argument", `截图 ${name} 已不存在，可能已移动或删除`, { field: "file_name", reason: "screenshot_missing", file_name: name });
   return shot;
 }
 

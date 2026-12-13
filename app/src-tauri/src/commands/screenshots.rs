@@ -228,11 +228,12 @@ fn check_file_name(name: &str) -> Result<(), CommandError> {
 
 /// 列表是早先读的，截图可能已在资源管理器里被删掉或改名。
 fn missing(file_name: &str) -> CommandError {
-    CommandError::invalid_argument(format!("截图 {file_name} 已不存在")).with_detail(json!({
-        "field": "file_name",
-        "reason": "screenshot_missing",
-        "file_name": file_name,
-    }))
+    CommandError::invalid_argument(format!("截图 {file_name} 已不存在，可能已移动或删除"))
+        .with_detail(json!({
+            "field": "file_name",
+            "reason": "screenshot_missing",
+            "file_name": file_name,
+        }))
 }
 
 #[cfg(test)]
