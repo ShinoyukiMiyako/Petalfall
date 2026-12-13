@@ -101,7 +101,7 @@ describe("直达走与启动相同的拦截链", () => {
     await s.actions.launch("创造");
     const [other] = s.getState().sessions;
     await s.actions.quickPlay("生存", WORLD);
-    expect(s.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: WORLD });
+    expect(s.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: WORLD , skipPreLaunch: false });
 
     await s.actions.resolveLaunchPrompt(false);
     expect(callsOf(ipc, "launch_game")).toHaveLength(1);
@@ -258,7 +258,7 @@ describe("直达走与启动相同的拦截链", () => {
       await s.actions.launch("创造");
       const [other] = s.getState().sessions;
       await (quickPlay === null ? s.actions.launch("生存") : s.actions.quickPlay("生存", quickPlay));
-      expect(s.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay });
+      expect(s.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay , skipPreLaunch: false });
       await change(s);
       await settle();
       const repairsBefore = callsOf(ipc, "repair_instance").length;

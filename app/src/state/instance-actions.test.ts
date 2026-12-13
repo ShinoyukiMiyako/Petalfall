@@ -549,11 +549,11 @@ describe("改名迁移启动会话", () => {
     await store.actions.launch("创造");
     await store.actions.launch("生存");
     const otherSessionId = sessionIdOf("创造");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: null });
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: null , skipPreLaunch: false });
 
     renameOnDisk("生存", "生存二");
     await store.actions.renameInstance("生存", "生存二");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存二", sharedWith: "创造", accountName: "Steve", quickPlay: null });
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存二", sharedWith: "创造", accountName: "Steve", quickPlay: null , skipPreLaunch: false });
     expect(store.getState().sessions).toMatchObject([{ taskId: otherSessionId, instanceId: "创造", phase: "running" }]);
     await settle();
   });
@@ -618,7 +618,7 @@ describe("启动准入与同号确认", () => {
 
     await store.actions.launch("生存");
     const prompt = store.getState().launchPrompt;
-    expect(prompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: null });
+    expect(prompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: null, skipPreLaunch: false });
     if (prompt === null) throw new Error("应弹同号确认");
     const copy = launchPromptCopy(prompt);
     expect(copy).toMatchObject({ title: "用同一账户启动「生存」？", confirmLabel: "启动", tone: "primary" });
@@ -640,7 +640,7 @@ describe("启动准入与同号确认", () => {
     ]);
 
     await store.actions.launch("空岛");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "空岛", sharedWith: "创造", accountName: "Steve", quickPlay: null });
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "空岛", sharedWith: "创造", accountName: "Steve", quickPlay: null , skipPreLaunch: false });
   });
 
   it("另一局用的是别的微软账户：不弹同号确认", async () => {

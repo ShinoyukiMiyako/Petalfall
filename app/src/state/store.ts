@@ -259,6 +259,8 @@ export interface LaunchPrompt {
   accountName: string;
   /** 确认后这次启动要直达的世界或服务器；普通启动为 null。 */
   quickPlay: launchIpc.QuickPlayArg | null;
+  /** 确认后这次启动不执行实例的启动前命令：失败卡上选了「本次跳过」时为 true。 */
+  skipPreLaunch: boolean;
 }
 
 /** 实例正在执行启动前整合包检查时的状态；不占游戏进程，不计入会话。 */
@@ -3899,6 +3901,7 @@ export class LauncherStore {
     quickPlay: launchIpc.QuickPlayArg | null,
     sameAccountConfirmed: boolean,
     confirmedAccountUuid: string | null,
+    skipPreLaunch: boolean,
   ): { kind: "ready"; inst: InstanceSummary; account: Account } | { kind: "repair" } | { kind: "stop" } {
     const inst = this.instance(id);
     // 同一实例在多个入口上点启动或正在做启动前检查/门禁确认，只有第一次生效
@@ -3920,7 +3923,7 @@ export class LauncherStore {
     if (!confirmedForCurrentAccount) {
       const shared = sameAccountSession(this.raw, account);
       if (shared !== null) {
-        this.set({ launchPrompt: { instanceId: id, sharedWith: shared.instanceId, accountName: account.name, quickPlay } });
+        this.set({ launchPrompt: { instanceId: id, sharedWith: shared.instanceId, accountName: account.name, quickPlay, skipPreLaunch } });
         return { kind: "stop" };
       }
     }
@@ -3928,7 +3931,7 @@ export class LauncherStore {
   }
 
   private async requestLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null, sameAccountConfirmed = false, gateMode: GateMode = "full"): Promise<void> {
-    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, null);
+    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, null, false);
     if (pre.kind === "stop") return;
     if (pre.kind === "repair") {
       await this.actions.repairInstance(id, { launchAfter: true });
@@ -3942,6 +3945,20 @@ export class LauncherStore {
     await this.startLaunch(id, account, quickPlay, false, false);
   }
 
+  /**
+   * 失败卡上的「本次跳过」：与重试一样按此刻的当前账户、过同样的准入与同号确认，只是这一局不执行启动前命令。
+   * 不再做整合包的启动前检查：失败的那一次已经过了检查，启动前命令是在那之后才执行的。
+   */
+  private async launchSkippingPreLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null, sameAccountConfirmed: boolean): Promise<void> {
+    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, null, true);
+    if (pre.kind === "stop") return;
+    if (pre.kind === "repair") {
+      await this.actions.repairInstance(id, { launchAfter: true });
+      return;
+    }
+    await this.startLaunch(id, pre.account, quickPlay, false, true);
+  }
+
   /** 门禁检查或门禁卡等待结束后放行启动：重走实例存在/状态/准入/账户与同号校验，绝不沿用等待前的旧实例名或旧账户。 */
   private async launchAfterPackGate(
     id: string,
@@ -3949,7 +3966,7 @@ export class LauncherStore {
     sameAccountConfirmed: boolean,
     confirmedAccountUuid: string,
   ): Promise<void> {
-    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, confirmedAccountUuid);
+    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, confirmedAccountUuid, false);
     if (pre.kind === "stop") return;
     if (pre.kind === "repair") {
       await this.actions.repairInstance(id, { launchAfter: true });
@@ -4484,21 +4501,8 @@ export class LauncherStore {
         };
       }
       case "skip_pre_launch_once": {
-        // 与重试一样按此刻的当前账户、过同样的准入与同号确认，只是这一局不执行启动前命令。不再做整合包的启动前检查：
-        // 失败的那一次已经过了检查，启动前命令是在那之后才执行的
         const quickPlay = s.quickPlay;
-        return {
-          run: async () => {
-            const pre = this.launchPreflight(instanceId, quickPlay, false, null);
-            if (pre.kind === "stop") return;
-            if (pre.kind === "repair") {
-              await this.actions.repairInstance(instanceId, { launchAfter: true });
-              return;
-            }
-            await this.startLaunch(instanceId, pre.account, quickPlay, false, true);
-          },
-          errorTitle: ACTION_ERROR.launch(instanceId),
-        };
+        return { run: () => this.launchSkippingPreLaunch(instanceId, quickPlay, false), errorTitle: ACTION_ERROR.launch(instanceId) };
       }
       case "open_game_dir":
         return { run: () => this.actions.openFolder("game_dir"), errorTitle: ACTION_ERROR.openFolder };
@@ -5162,7 +5166,8 @@ export class LauncherStore {
         store.set({ launchPrompt: null });
         if (!accept) return;
         // 确认框开着的工夫别的局可能开始加载、实例可能开始重装：整条拦截链再走一遍，只跳过已经答过的同号这一步
-        await store.requestLaunch(prompt.instanceId, prompt.quickPlay, true);
+        if (prompt.skipPreLaunch) await store.launchSkippingPreLaunch(prompt.instanceId, prompt.quickPlay, true);
+        else await store.requestLaunch(prompt.instanceId, prompt.quickPlay, true);
       },
       async skipPackCheck(id) {
         await store.skipPackCheck(id);

@@ -2,6 +2,7 @@
 // 失败卡上的「本次跳过」：启动前命令执行失败后，状态容器带 skipPreLaunch 重新启动这一局。
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACTION_ERROR } from "../copy/flows";
+import { IpcError } from "../ipc/errors";
 import { resetMocks } from "../ipc/mock";
 import { failNextMockLaunch } from "../ipc/mock/handlers/launch";
 import type { IpcRecorder } from "../test/fake-bridge";
@@ -46,7 +47,7 @@ describe("启动前命令失败后的「本次跳过」", () => {
   });
 
   it("失败通知的第一个按钮是「本次跳过」；选它后同一账户带 skipPreLaunch 重新启动并进入运行", async () => {
-    bootOverrides(ipc, { accounts: [accountDto({ uuid: HANAMI, name: "Hanami_Walker", last_verified_at: T0 })], instances: [instanceDto("生存")] });
+    bootOverrides(ipc, { accounts: [accountDto({ uuid: HANAMI, name: "Hanami_Walker", account_type: "microsoft", last_verified_at: T0 })], instances: [instanceDto("生存")] });
     started = await startedStore();
     const store = started;
     failNextMockLaunch("pre_launch_failed", { exit_code: 2 });
@@ -63,5 +64,34 @@ describe("启动前命令失败后的「本次跳过」", () => {
     expect(skipArgs()).toEqual([false, true]);
     expect(callsOf(ipc, "launch_game")[1]).toMatchObject({ accountUuid: HANAMI, offlineFallback: false });
     expect(store.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "running", accountUuid: HANAMI, failure: null }]);
+  });
+  it("同一账户正被另一局用着：「本次跳过」先弹同号确认，确认后这一局照样不执行启动前命令", async () => {
+    bootOverrides(ipc, {
+      accounts: [accountDto({ uuid: HANAMI, name: "Hanami_Walker", account_type: "microsoft", last_verified_at: T0 })],
+      instances: [instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })],
+    });
+    // 启动前命令只在「生存」不跳过时失败；其余照常拉起
+    ipc.overrides.set("launch_game", (args) => {
+      if (args.versionId === "生存" && args.skipPreLaunch !== true) throw new IpcError("pre_launch_failed", "启动前命令以退出码 1 结束", { exit_code: 1 });
+      return { pid: 1, offline: false };
+    });
+    started = await startedStore();
+    const store = started;
+    await store.actions.launch("创造");
+    await store.actions.launch("生存");
+    await store.actions.resolveLaunchPrompt(true);
+    const failed = store.getState().sessions.find((s) => s.instanceId === "生存");
+    expect(failed).toMatchObject({ phase: "failed", failure: { code: "pre_launch_failed" } });
+    if (failed === undefined) throw new Error("「生存」应停在失败卡上");
+
+    await runnable(store.actions.failureFix(failed.taskId, "skip_pre_launch_once")).run();
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Hanami_Walker", quickPlay: null, skipPreLaunch: true });
+    await store.actions.resolveLaunchPrompt(true);
+    expect(callsOf(ipc, "launch_game").map((args) => [args.versionId, args.skipPreLaunch])).toEqual([
+      ["创造", false],
+      ["生存", false],
+      ["生存", true],
+    ]);
+    expect(store.getState().sessions.find((s) => s.instanceId === "生存")).toMatchObject({ phase: "running", failure: null });
   });
 });
