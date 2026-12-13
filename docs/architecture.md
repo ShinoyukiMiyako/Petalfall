@@ -331,6 +331,17 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 实例 Java 跟随全局、全局固定了默认 Java 时按固定路径启动，找不到或版本不够同样报 `java_pinned_missing` / `java_too_old`。这两个失败码带参数 `pinned_by`（`instance` / `global`），前端据此给出修复：`global` 时修复按钮把默认 Java 改回自动选择再启动（`auto_default_java`），第二个按钮去实例设置单独指定；`instance` 时把实例改回自动选择。
 - 实例 id 不能以点或空格结尾：Windows 会把 `versions/abc.` 解析成 `versions/abc`，实例锁却按字面区分。
 
+### 启动前后命令与环境变量
+
+实例设置里可以填启动前命令、退出后命令与传给游戏进程的环境变量。存在实例的 `.petalfall/launch-hooks.json`（`petalfall-instance` 的 `launch_hooks.rs`，`LaunchHooks`），与 `settings.json` 分开：命令会在玩家的电脑上执行，只能由玩家本人在实例设置里填。整合包的覆盖文件写不进元数据目录，导出整合包跳过元数据目录，从其他启动器导入只搬游戏文件、来源里的命令与变量列为不迁移（原因 `enter_manually`，见「从其他启动器导入」），复制实例不带这一份（`excluded_from_clone`）；改名与移动实例时随目录走。什么都没设时不留文件。命令外壳是 `get_launch_hooks`、`set_launch_hooks`（`commands/instances.rs`，写入与实例设置一样以 `modifying` 占住实例），门面是 `Petalfall::launch_hooks`、`set_launch_hooks`。
+
+- 校验（`LaunchHooks::validate`，写入前调用，不合法报 `invalid_argument`，`detail.field` 为 `pre_launch`、`post_exit` 或 `env`）：命令是单行文本，没有命令时为 `null`、不收空串；变量名是字母或下划线开头、其后为字母数字下划线，不分大小写重名的拒收（Windows 的变量名不分大小写）；值可以为空、不能含换行与 NUL。`PATH`、`JAVA_TOOL_OPTIONS`、`_JAVA_OPTIONS`、`JDK_JAVA_OPTIONS` 不让设：`PATH` 里落樱要放 Java 与 natives 目录；后三个是 JVM 自己读的参数变量，写在那里的 `-Xmx`、`-javaagent` 落樱看不到，内存提醒与崩溃诊断会说错，参数应写在 JVM 参数里。
+- 执行（`petalfall-launch` 的 `hooks.rs`）：交给 `cmd.exe /d /s /c "<命令>"`，工作目录是游戏的工作目录，不弹控制台窗口，标准输入为空。环境变量 `INST_NAME`、`INST_ID`（都是实例 id）、`INST_DIR`（实例目录）、`INST_MC_DIR`（工作目录）、`INST_JAVA`（这一局的 java 可执行文件）传给命令，命令文本里的 `$INST_X` 与 `${INST_X}` 也换成值（只认这五个名字）。进程树放进不设「句柄关闭即结束」的作业对象，只用来在取消或结束时整棵结束；命令用 `start` 拉起的程序在命令正常结束后照常运行。输出逐行读，合法 UTF-8 照用，否则按 OEM 代码页解码；命令退出后再等 2 秒把输出读完，仍有程序占着管道就不再记录。命令原文不进任何日志。
+- 启动前命令在第 2 阶段「校验游戏文件」建好工作目录之后、扫描 Mod 之前执行，同步整合包一类的命令写下的 Mod 能被依赖提醒与自动内存看到；本机没有所需的 Java 时先在这里下载，好让 `INST_JAVA` 可用（这时的下载进度不进第 4 阶段的进度条）。「等它执行完再启动」（`wait_pre_launch`，默认开）时输出以 `[启动前命令]` 开头逐行写进会话日志与实时日志，非 0 退出或拉不起来报启动失败码 `pre_launch_failed`（参数 `exit_code`，拉不起来时为 `null`），失败卡的修复按钮是「本次跳过」（`skip_pre_launch_once`），按此刻的当前账户重新启动、只这一局不执行（`launch_game` 的 `skipPreLaunch`，即 `LaunchRequest::skip_pre_launch`），取消启动时整棵进程树随之结束。不等时拉起就往下走，输出不收，拉不起来同样报 `pre_launch_failed`。崩溃排查的试跑不执行启动前命令。
+- 退出后命令在游戏进程退出之后、会话日志写结局之前执行（`session.rs` 的 `run_post_exit`），输出以 `[退出后命令]` 开头写进这一局的会话日志；游玩时长按游戏进程退出的时刻算，不含命令执行的时间。执行期间界面仍显示游戏在运行、实例仍被占着，玩家点「结束游戏」经同一个 `KillSwitch` 结束这条命令（`SessionEnd::kill_requests`）。命令以非 0 退出只记 warn，不改这一局的结局。落樱关闭时在跑、重新打开后接回的游戏退出时同样执行；没能接回的不执行。试跑不执行。
+- 环境变量在继承来的环境之上设给游戏进程（`LaunchCommand::env`），试跑也带上。会话日志只写变量名（「传给游戏的环境变量：A、B」），`EnvVar` 的调试输出也不写值；诊断包「本实例」一节只写命令设没设、变量叫什么。
+- 界面（`pages/instance/LaunchHooksCards.tsx`）：实例设置在「版本隔离与窗口」之后放「启动前后执行的命令」「环境变量」两张卡，查询键 `settings:<id>:hooks`（随 `settings:<id>` 一起失效）。两张卡与 JVM 参数一样显式保存，各自只提交自己那几项（`actions.updateLaunchHooks` 读出整份、合上补丁再写回，与实例设置排同一条读改写链），草稿只跟着自己那几项的值换。环境变量框的解析与逐行检查在 `domain/launch-hooks.ts`，规则与后端一致。
+
 ### 实例补全
 
 `repair_instance(task_id, id, reinstall_loader?)` 是长任务，可取消，占 `repairing` 连同继承链上的基底（见「实例互斥」；链由 `repair_chain` 读：实例自己的版本 JSON 读盘出错时链无从读起，在这一步就以不可补全结束，报 `instance_failed`，原因与列表的 `unrepairable` 是同一个（整合包没导入完的是重新导入那句，其余是「无法读取版本 JSON：」后接这一次读盘的错误）；不能只占实例本身放行到定方案那一步：那里的探测走带缓存的 `probe_version`，文件被占用时仍可能拿到上次解析的结果，补全就会在基底没占住时写基底目录。基底的版本 JSON 读盘出错照实报错）；结局写进未完成标记，成功即清除。`reinstall_loader`（前端的 `reinstallLoader`）可缺省：旧任务表里重放的补全任务没有这个键，按 false。方案由 `Petalfall::begin_repair` 与 `begin_loader_reinstall`（同一个 `plan_repair`）看未完成标记定：
@@ -1114,7 +1125,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 
 ### 复制实例与升级游戏版本
 
-复制实例（`preview_instance_clone`、`clone_instance`）在同一游戏目录内整份复制实例目录：先复制到 `<游戏目录>/.petalfall/cloning/<token>/instance`，在暂存里把 `<id>.json` 的版本 id 改成新名字并改名为 `<新名字>.json`、`<id>.jar` 改名为 `<新名字>.jar`，把暂存目录的创建时间改成此刻（实例库按复制时刻排序），再以不覆盖的改名换位到 `versions/<新名字>`。卷宗、Mod 历史、实例设置、封面与整合包记录随目录复制。不随复制的全部规则在 `instance_clone::excluded_from_clone`：`<id>-natives`（启动时重建）、`.petalfall/logs`、`.petalfall/last-crash.json`、`.petalfall/incomplete.json`、`.petalfall/staging`、`.petalfall/vanilla.json`（安装暂存）、`.petalfall/upgrade.json` 与 `.petalfall/upgrade/`（升级记录与快照只属于原实例），以及以改名暂存后缀结尾的条目。游玩记录与存档备份在实例目录之外，同样不随复制。预检列出拦截项：实例未就绪（有未完成标记或版本 JSON 读不出来）、要复制的部分里有符号链接或目录联接、游戏目录所在盘剩余空间不够（含 256 MiB 余量）。未隔离的实例也能复制，副本与原实例共用游戏目录根下的 mods 与 saves。复制失败或取消时删掉暂存，`versions/` 下不留新目录；进程被硬杀留下的暂存在下一次复制开工时清掉。复制成功后去掉配置里与新名字同名的旧侧栏固定。
+复制实例（`preview_instance_clone`、`clone_instance`）在同一游戏目录内整份复制实例目录：先复制到 `<游戏目录>/.petalfall/cloning/<token>/instance`，在暂存里把 `<id>.json` 的版本 id 改成新名字并改名为 `<新名字>.json`、`<id>.jar` 改名为 `<新名字>.jar`，把暂存目录的创建时间改成此刻（实例库按复制时刻排序），再以不覆盖的改名换位到 `versions/<新名字>`。卷宗、Mod 历史、实例设置、封面与整合包记录随目录复制。不随复制的全部规则在 `instance_clone::excluded_from_clone`：`<id>-natives`（启动时重建）、`.petalfall/logs`、`.petalfall/last-crash.json`、`.petalfall/incomplete.json`、`.petalfall/staging`、`.petalfall/vanilla.json`（安装暂存）、`.petalfall/upgrade.json` 与 `.petalfall/upgrade/`（升级记录与快照只属于原实例）、`.petalfall/launch-hooks.json`（启动前后命令与环境变量只由玩家为这个实例亲手填写，复制出的实例要另填），以及以改名暂存后缀结尾的条目。游玩记录与存档备份在实例目录之外，同样不随复制。预检列出拦截项：实例未就绪（有未完成标记或版本 JSON 读不出来）、要复制的部分里有符号链接或目录联接、游戏目录所在盘剩余空间不够（含 256 MiB 余量）。未隔离的实例也能复制，副本与原实例共用游戏目录根下的 mods 与 saves。复制失败或取消时删掉暂存，`versions/` 下不留新目录；进程被硬杀留下的暂存在下一次复制开工时清掉。复制成功后去掉配置里与新名字同名的旧侧栏固定。
 
 升级游戏版本（`preview_instance_upgrade`、`upgrade_instance`）把实例就地换成新的游戏版本或加载器（含原版与加载器互换），并按玩家的选择更新、停用 Mod。预检先判不联网的拦截项（未就绪、未隔离、有别的实例以它为基底、装着 OptiFine 或 LiteLoader、读不出当前的版本、目标与当前完全相同），再逐个 Mod 向平台查目标上的版本（`mod_migration::plan_mod_migration`）；游戏版本与加载器种类都不变、只换加载器版本时不查，全部保持不变：已装的 Mod 就是在这上面跑着的，而经 Connector 运行的 Fabric Mod、平台上只标了相近游戏版本的 Mod 按目标筛不出来，会判成未适配、默认停用。结论分保持不变、更新到某版本（不完全匹配时标未核实）、未适配、无法识别（卷宗里没有来源）与查询失败；单个 Mod 查询失败不让整次失败，原因是 `{ kind: "truncated" }`（平台上的版本过多，未能全部读取，读到的部分里没有适配目标的）或 `{ kind: "error", error }`（查询报错，`error` 与命令错误同形状）。界面默认「在副本上升级」：前端先入队复制、再在副本名上入队升级，升级与复制互斥、排在它后面，复制失败或取消时随之取消（`state/tasks.ts` 的 `strandedByClone`）。从崩溃页的「更新加载器」打开时，目标预选为当前游戏版本与推荐的加载器版本，并改为就地升级。就地升级时（`backup_worlds` 为 true）开工前逐个存档做一份手动种类的备份，任一失败整次不开工、什么都没改。
 
@@ -1312,7 +1323,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | 介绍 | 去首尾空白，空串不迁移 |
 
 - 与落樱默认值相同的取值映射成不改：写进仍是默认值的设置什么都不变，留着的话设置迁移的预览每次都会把它列为将写入。
-- 映射时丢下的（内存为 0、Java 不在或不是绝对路径、窗口超出范围）与各家读到却不迁移的（最小内存、以最大化窗口启动、游戏参数、环境变量、启动前后命令与包装命令、PCL 强制指定的 Java、HMCL 的自定义运行目录等）都进 `ignored`，每项 `{ key, reason }`：`key` 是来源里的键名，映射时才丢下的用落樱的字段名（`SettingField` 的 serde 名：`memory_mb`、`java`、`jvm_args`、`resolution`、`fullscreen`、`isolation`、`description`）；`reason` 是种类加参数（`IgnoredReason`），前端按当前语言写成句子。
+- 映射时丢下的（内存为 0、Java 不在或不是绝对路径、窗口超出范围）与各家读到却不迁移的（最小内存、以最大化窗口启动、游戏参数、环境变量、启动前后命令与包装命令、PCL 强制指定的 Java、HMCL 的自定义运行目录等）都进 `ignored`。启动前命令、退出后命令与环境变量落樱有对应的设置项，但只由玩家本人填写（见「启动前后命令与环境变量」），原因是 `enter_manually`，界面提示可在实例设置中自行填写；游戏参数、包装命令与 Prism 的 `PreLoadCommand` 仍是 `no_counterpart`。`ignored` 的每项 `{ key, reason }`：`key` 是来源里的键名，映射时才丢下的用落樱的字段名（`SettingField` 的 serde 名：`memory_mb`、`java`、`jvm_args`、`resolution`、`fullscreen`、`isolation`、`description`）；`reason` 是种类加参数（`IgnoredReason`），前端按当前语言写成句子。
 - `apply_mapped(settings, mapped, only_defaults)`：`only_defaults` 为真时只改落樱这边仍是默认值的项（内存未设、Java 自动、JVM 参数为空或只有空白、窗口等于默认、不全屏、隔离跟随全局、没有介绍），返回因已自定义而保留的项；写入前调用方照常 `validate()`。
 
 **PCL、HMCL 的版本设置**（`foreign/pcl.rs`、`foreign/hmcl.rs`、`foreign/settings_migrate.rs`）：只针对当前游戏目录，从设置页「游戏目录」卡的「读取 PCL、HMCL 版本设置」进入；收下游戏目录、切换目录时都不自动做。
@@ -1782,7 +1793,7 @@ Mod 依赖的三项提醒由 `petalfall_core::launch` 在校验游戏文件阶�
 
 不收：`credentials.bin`、`config.json` 原文、`offline_accounts.json`、`running-game.json`、存档、`options.txt`、`servers.dat`、截图、Mod 文件本身，以及工作目录里游戏自己写的 `logs/latest.log` 与 `debug.log`（会话日志已含游戏的全部标准输出）。
 
-`summary.txt` 开头是固定头部：标题（`APP_NAME` 加「诊断包」）、生成时刻（本地时间带时区）、实例（不选实例时写「未选择实例」）、「已隐藏」（各类的处数以「 · 」连接，全为 0 时写「无」）、一段脱敏说明（换成了哪些标记；路径里的其他文字、服务器域名、实例与存档名称未做处理，分享前请检查）。之后各节以「【节名】」起头，按写入顺序：「落樱」（版本、通道、数据目录与是否便携、游戏目录；版本号认不出通道时写「未知（<版本号>）」），「系统」（系统名称、系统版本、内核版本、架构、物理内存总量与可用量、系统语言、WebView2 版本、显卡逐行，拿不到的项写「无法获取：<原因>」），「设置」（只写白名单里的字段，取值照 `config.json` 的写法：字符串原样，其余为紧凑 JSON（如 `memory` 写成 `{"auto":true,"max_mb":4096,"min_mb":null}`，键按字母序），值为 null 或键不在时写「未设置」；代理只写模式，不写主机与端口；缓存目录只写是否设置，额外游戏目录只写个数），「账户」（各类型的个数，当前账户的类型与状态，不写名字、UUID 与服务器地址），「Java」（探测到的每一项），「实例概况」（每个实例一行）；选了实例时再有「本实例」（游戏版本、加载器与版本、版本类型、需要的 Java 主版本、隔离生效值、整合包来源、未完成标记、版本 JSON 损坏原因、最近崩溃时刻）；最后是「未收入」与「包内文件」（逐行条目名）。新机器上第一次导出、还没有 Java 探测缓存时，收「Java」一节要逐个拉起 `java -version`，会慢一些。
+`summary.txt` 开头是固定头部：标题（`APP_NAME` 加「诊断包」）、生成时刻（本地时间带时区）、实例（不选实例时写「未选择实例」）、「已隐藏」（各类的处数以「 · 」连接，全为 0 时写「无」）、一段脱敏说明（换成了哪些标记；路径里的其他文字、服务器域名、实例与存档名称未做处理，分享前请检查）。之后各节以「【节名】」起头，按写入顺序：「落樱」（版本、通道、数据目录与是否便携、游戏目录；版本号认不出通道时写「未知（<版本号>）」），「系统」（系统名称、系统版本、内核版本、架构、物理内存总量与可用量、系统语言、WebView2 版本、显卡逐行，拿不到的项写「无法获取：<原因>」），「设置」（只写白名单里的字段，取值照 `config.json` 的写法：字符串原样，其余为紧凑 JSON（如 `memory` 写成 `{"auto":true,"max_mb":4096,"min_mb":null}`，键按字母序），值为 null 或键不在时写「未设置」；代理只写模式，不写主机与端口；缓存目录只写是否设置，额外游戏目录只写个数），「账户」（各类型的个数，当前账户的类型与状态，不写名字、UUID 与服务器地址），「Java」（探测到的每一项），「实例概况」（每个实例一行）；选了实例时再有「本实例」（游戏版本、加载器与版本、版本类型、需要的 Java 主版本、隔离生效值、整合包来源、未完成标记、版本 JSON 损坏原因、最近崩溃时刻，以及启动前命令与退出后命令设没设、环境变量的名字；命令原文与变量的值不收）；最后是「未收入」与「包内文件」（逐行条目名）。新机器上第一次导出、还没有 Java 探测缓存时，收「Java」一节要逐个拉起 `java -version`，会慢一些。
 
 `manifest.json` 给以后读包的工具（崩溃分析、维护者的脚本）用，已发出的程序不读它：
 
@@ -2138,6 +2149,7 @@ versions/<实例名>/
 ├── mods/ saves/ ...       开启隔离时的工作目录内容
 └── .petalfall/            启动器元数据（目录名即 PETALFALL_META_DIR）
     ├── settings.json      实例设置
+    ├── launch-hooks.json  启动前命令、退出后命令与传给游戏的环境变量（只由玩家在实例设置里填，复制实例时不随复制，什么都没设时没有这个文件）
     ├── incomplete.json    未完成标记：新建、补全、整合包导入或从其他启动器导入没有完成时存在
     ├── install-record.json 装好时记下的 InstallSpec（实际装上的游戏版本与加载器版本，不记 use_template）：版本 JSON 不可用时修复照它重装
     ├── logs/              每局的会话日志，只保留最近 5 份（含本局的 latest.log，`logfile.rs` 的 `KEEP_SESSIONS`；日志页与崩溃报告读它；游戏自己写的 logs 在工作目录下）
@@ -2268,7 +2280,7 @@ versions/<实例名>/
 - 快照绊线：每种落盘类型都有一份完整的样本（每个字段都填上非默认值，每个持久化枚举的每个取值都出现），按生产代码的写法序列化，与所在包根下 `testdata/data-format/current/` 里的样本逐字节比对。落盘形状一变测试就挂，失败信息里写着上面的判断规则与新内容：不需要加号就把新内容存进样本，需要就按上面的步骤做。很多落盘类型是私有的，所以快照都写在各自包内的测试模块里，共五处：
   - `crates/petalfall-core/src/data_format_snapshot.rs`：`config.json`、`playtime.json`、`running-game.json`、模板元数据 `template.json`、移动日志、`.petalfall/base-versions.json`，实例元数据里的 `last-crash.json`、`modpack.json`、`ledger.json`、`history.json`、`upgrade.json`，整合包就地更新的 `subscription.json`、`sync-state.json`、`sync-journal.json`、`sync-history.json` 与备份记录 `backup.json`（样本名 `sync-backup.json`），以及工作目录 `.petalfall/` 下的补行记账 `filled-options.json`；
   - `crates/petalfall-auth/src/data_format_snapshot.rs`：凭据库（比对的是 DPAPI 加密之前的明文）与 `offline_accounts.json`；
-  - `crates/petalfall-instance/src/data_format_snapshot.rs`：实例设置、未完成标记、安装记录与存档备份清单 `index.json`；
+  - `crates/petalfall-instance/src/data_format_snapshot.rs`：实例设置、启动前后命令 `launch-hooks.json`、未完成标记、安装记录与存档备份清单 `index.json`；
   - `app/src-tauri/src/tasks.rs` 测试模块里的 `data_format_snapshot`：`tasks.json`；
   - `crates/petalfall-plugin/src/data_format_snapshot.rs`：插件登记表 `plugins/plugins.json` 与插件键值文件（全局的与实例里的同一形状）。两者都是旧版本不读的新文件，自带格式版本且永不升，没有加号，也没有冻结目录。
 - 枚举穷举：样本里用不带通配分支的 match 列出每个持久化枚举的全部取值，新增取值时先编译不过；补上分支、把新取值加进样本，再按上面的规则判断。
