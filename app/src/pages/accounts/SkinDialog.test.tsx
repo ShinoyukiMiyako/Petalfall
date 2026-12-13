@@ -483,7 +483,7 @@ describe("更换皮肤弹窗：拖放", () => {
     ipc.overrides.set("prepare_skin_file", () => MODERN);
     await mount();
     await fire({ type: "drop", content: files(PATH) });
-    expect(warnings()).toEqual(["拖入的不是整合包"]);
+    expect(warnings()).toEqual(["无法导入拖入的文件"]);
     act(() => launcher.actions.dismissToast(launcher.state.toasts[0].id));
     await openFromSpotlight();
     await click(buttonIn(skinDialog(), "取消"));
@@ -493,7 +493,7 @@ describe("更换皮肤弹窗：拖放", () => {
     expect(skinDialogOpen()).toBe(false);
     await fire({ type: "drop", content: files(PATH) });
     expect(callsOf(ipc, "prepare_skin_file")).toEqual([]);
-    expect(warnings()).toEqual(["拖入的不是整合包"]);
+    expect(warnings()).toEqual(["无法导入拖入的文件"]);
   });
 });
 
