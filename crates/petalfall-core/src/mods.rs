@@ -401,6 +401,38 @@ impl Petalfall {
         Ok(outcome.skipped)
     }
 
+    /// 「全部更新」里的一项：`file_name` 此刻还在 mods 目录里就照 [`Petalfall::update_mod`] 更新，已不在就跳过，
+    /// 返回 `None`。
+    ///
+    /// 一批更新按文件名逐个做，前面的 Mod 会把它钉了版本的前置一并换掉（更新 Iris 时换掉 Sodium），轮到那个前置时
+    /// 入队时记的文件名已不存在。它刚换成要求方指定的版本，再往上更新要求方就不认了，所以不去追它现在的文件名。
+    pub async fn update_mod_if_present(
+        &self,
+        version_id: &str,
+        file_name: &str,
+        mod_version_id: &str,
+        events: Option<&EventSink>,
+    ) -> Result<Option<ModInstallOutcome>> {
+        self.guard_game_dir(GuardMode::Use).await?;
+        let dirs = self.resolved_dirs(version_id).await?;
+        mod_file_path(&dirs.mods_dir, file_name)?;
+        if !present(&dirs.mods_dir, ledger_key(file_name)).await? {
+            tracing::info!(
+                version_id,
+                file_name,
+                "批量更新：此 Mod 已随其他 Mod 的更新换掉或已移除，跳过"
+            );
+            emit(
+                events,
+                CoreEvent::stage(format!("{file_name} 已不在 mods 目录中，跳过")),
+            );
+            return Ok(None);
+        }
+        self.update_mod(version_id, file_name, mod_version_id, events)
+            .await
+            .map(Some)
+    }
+
     /// 把实例里某个已识别来源的 Mod 换成同工程的 `mod_version_id`（通常取自
     /// [`Petalfall::check_updates`] 给出的最新版）。
     ///
@@ -4148,6 +4180,60 @@ mod tests {
             dir_names(&mods_dir).await,
             vec!["gecko-custom.jar.old", "gecko-g2.jar"]
         );
+    }
+
+    /// 批量更新按文件名先更新 Iris，它钉的 Sodium 随之换上；轮到 Sodium 时旧文件名已不在，跳过，不把它再往上
+    /// 更新过 Iris 认的那一版。单独更新一个不存在的文件照旧报错。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn batch_update_skips_a_mod_an_earlier_update_already_replaced() {
+        let server = MockServer::start().await;
+        for (version, date) in [
+            ("s1", "2025-01-01T00:00:00Z"),
+            ("s2", "2025-02-01T00:00:00Z"),
+            ("s3", "2025-03-01T00:00:00Z"),
+        ] {
+            publish(&server, ("sodium", "sodium"), version, date, "").await;
+        }
+        for (version, date, dep) in [
+            ("i1", "2025-01-01T00:00:00Z", ""),
+            (
+                "i2",
+                "2025-02-02T00:00:00Z",
+                r#"{"project_id":"sodium","version_id":"s2","dependency_type":"required"}"#,
+            ),
+        ] {
+            publish(&server, ("iris", "iris"), version, date, dep).await;
+        }
+        mount_projects(&server, &[("iris", "Iris"), ("sodium", "Sodium")]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_version(tmp.path(), "1.21").await;
+        let petalfall = isolated_petalfall(tmp.path(), server.uri());
+        for (project, version) in [("sodium", "s1"), ("iris", "i1")] {
+            petalfall
+                .install_mod("1.21", Platform::Modrinth, project, version, None)
+                .await
+                .unwrap();
+        }
+
+        let iris = petalfall
+            .update_mod_if_present("1.21", "iris-i1.jar", "i2", None)
+            .await
+            .unwrap();
+        assert_eq!(iris.unwrap().file_name, "iris-i2.jar");
+        let sodium = petalfall
+            .update_mod_if_present("1.21", "sodium-s1.jar", "s3", None)
+            .await
+            .unwrap();
+        assert_eq!(sodium, None);
+
+        let ledger = petalfall.ledger_store("1.21").load().await.unwrap();
+        assert_eq!(ledger.find("sodium-s2.jar").unwrap().version_id, "s2");
+        assert_eq!(ledger.entries.len(), 2);
+        let err = petalfall
+            .update_mod("1.21", "sodium-s1.jar", "s3", None)
+            .await
+            .unwrap_err();
+        assert!(refusal(&err).1.contains("没有平台来源记录"));
     }
 
     /// 改名式更新时目标名上另有一个来路不明的文件：拒绝，不覆盖它。

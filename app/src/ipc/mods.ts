@@ -300,10 +300,14 @@ export const modUpdateChangelog = (versionId: string, fileName: string, modVersi
  * 长任务：进度经 core-event 推送并带 task_id，可用 cancelTask(taskId) 取消。旧文件留作 `.old` 备份，可在变更历史里回滚。
  * gameDir 是入队那一刻的游戏目录，当前目录已经不是它时以 game_dir_changed 拒绝、什么都不动。新版本或它要补的前置不是 .jar
  * 时以 MOD_FILE_UNSUPPORTED_ERROR_CODE 拒绝，一个文件都不下。
- * 作为组合任务的一项调用时 step 给第几项（从 0 计），后端把它标在这次调用的每条事件上；单独调用不给。
+ * 作为组合任务的一项调用时 step 给第几项（从 0 计），后端把它标在这次调用的每条事件上；此时 fileName 已不在 mods 目录里（随前面
+ * 某个 Mod 的更新一并换掉，或已移除）就跳过这一项，返回 null。单独调用不给 step，文件不在就报错。
  */
-export const updateMod = (taskId: string, gameDir: string, versionId: string, fileName: string, modVersionId: string, step?: number): Promise<ModUpdateOutcomeDto> =>
-  invoke<ModUpdateOutcomeDto>("update_mod", { taskId, gameDir, versionId, fileName, modVersionId, step });
+export function updateMod(taskId: string, gameDir: string, versionId: string, fileName: string, modVersionId: string): Promise<ModUpdateOutcomeDto>;
+export function updateMod(taskId: string, gameDir: string, versionId: string, fileName: string, modVersionId: string, step: number): Promise<ModUpdateOutcomeDto | null>;
+export function updateMod(taskId: string, gameDir: string, versionId: string, fileName: string, modVersionId: string, step?: number): Promise<ModUpdateOutcomeDto | null> {
+  return invoke<ModUpdateOutcomeDto | null>("update_mod", { taskId, gameDir, versionId, fileName, modVersionId, step });
+}
 
 /** 某工程的版本列表。 */
 export interface ModVersionList {

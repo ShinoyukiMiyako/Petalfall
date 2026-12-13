@@ -295,6 +295,36 @@ describe("实例里已有同一个 Mod 的前置", () => {
 });
 
 describe("全部更新", () => {
+  it("前面的 Mod 更新时把它指定版本的前置一并换掉：轮到那个前置时跳过，后面的照常更新，通知只算实际更新的", async () => {
+    ipc.overrides.set("check_updates", () => [candidate("iris", "i1", "i2"), candidate("sodium", "s1", "s3"), candidate("zoomify", "z1", "z2")]);
+    ipc.overrides.set("update_mod", (args) => (args.fileName === "sodium-s1.jar" ? null : updated(args)));
+    await store.actions.updateAllMods("生存");
+    await settle();
+    expect(callsOf(ipc, "update_mod").map((a) => a.fileName)).toEqual(["iris-i1.jar", "sodium-s1.jar", "zoomify-z1.jar"]);
+    expect(store.getState().tasks[0].status).toBe("done");
+    expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => t.title)).toEqual(["已更新 2 个 Mod"]);
+  });
+
+  it("重试时，上一次随别的 Mod 换了版本的前置不再往上更新", async () => {
+    ipc.overrides.set("check_updates", () => [candidate("iris", "i1", "i2"), candidate("sodium", "s1", "s3"), candidate("zoomify", "z1", "z2")]);
+    ipc.overrides.set("update_mod", (args) => {
+      if (args.fileName === "zoomify-z1.jar") throw new IpcError("download_failed", "下载源暂时不可用");
+      return args.fileName === "sodium-s1.jar" ? null : updated(args);
+    });
+    await store.actions.updateAllMods("生存");
+    await settle();
+    const [task] = store.getState().tasks;
+    expect(task.status).toBe("failed");
+
+    // sodium 已随 iris 换成 s2，平台上另有更新的 s3
+    ipc.overrides.set("check_updates", () => [candidate("sodium", "s2", "s3"), candidate("zoomify", "z1", "z2")]);
+    ipc.overrides.set("update_mod", (args) => updated(args));
+    store.actions.retryTask(task.id);
+    await settle();
+    expect(callsOf(ipc, "update_mod").slice(3).map((a) => a.fileName)).toEqual(["zoomify-z1.jar"]);
+  });
+
+
   it("多个可更新合成一个任务：标题写个数，逐个调 update_mod 并共用 taskId，完成只弹一条通知", async () => {
     ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
     ipc.overrides.set("update_mod", (args) => updated(args));

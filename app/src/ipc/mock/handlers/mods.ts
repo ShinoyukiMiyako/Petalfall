@@ -1322,7 +1322,7 @@ export const handlers: MockHandlers = {
     if (args.gameDir !== undefined) ensureMockGameDir(args, "check_updates");
     return withMockInstance(id, "modifying", () => checkUpdates(mockInstance(id)));
   },
-  update_mod: async (args): Promise<ModUpdateOutcomeDto> => {
+  update_mod: async (args): Promise<ModUpdateOutcomeDto | null> => {
     const taskId = requireString(args.taskId, "taskId");
     const step = argReader("update_mod", args).nullableInteger("step");
     const id = requireString(args.versionId, "versionId");
@@ -1338,6 +1338,8 @@ export const handlers: MockHandlers = {
     }
     try {
       const instance = mockInstance(id);
+      // 作为组合任务的一项：旧文件已随前面某个 Mod 的更新换掉或已移除时跳过，与后端一致
+      if (step !== null && !present(instance, ledgerKey(fileName))) return null;
       const row = instance.ledger.find((r) => r.file_name === ledgerKey(fileName));
       if (!row) throw refuse(`${mockModsDir(id)}/${fileName}`, `${fileName} 没有平台来源记录，无法自动更新。请先检查更新以识别此文件`);
       stage(taskId, step, `准备将 ${fileName} 更新到版本 ${modVersionId}`);

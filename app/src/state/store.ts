@@ -1089,6 +1089,8 @@ interface UpdateItem {
   title: string | null;
   /** 新版本的声明大小，含义同 ModItem.fileSize。 */
   fileSize: number | null;
+  /** 入队时装着的版本；较早写入任务日志的记录没有这一项，为 null。 */
+  fromVersionId: string | null;
 }
 
 function updateItems(args: Record<string, unknown>): UpdateItem[] {
@@ -1106,6 +1108,7 @@ function updateItems(args: Record<string, unknown>): UpdateItem[] {
       modVersionId: strArg(r, "modVersionId", "update_mods"),
       title: "title" in r ? strArg(r, "title", "update_mods") : null,
       fileSize: fileSizeArg(r, "update_mods"),
+      fromVersionId: "fromVersionId" in r ? strArg(r, "fromVersionId", "update_mods") : null,
     };
   });
 }
@@ -2696,6 +2699,8 @@ export class LauncherStore {
             size: item.fileSize,
             run: async (step) => {
               const outcome = await modsIpc.updateMod(taskId, dir, versionId, item.fileName, item.modVersionId, step);
+              // 已随前面某个 Mod 的更新换掉（更新 Iris 时换掉它指定版本的 Sodium），或已被移除
+              if (outcome === null) return;
               updated.push(item);
               skipped.push(...outcome.skipped);
             },
@@ -2721,8 +2726,9 @@ export class LauncherStore {
   }
 
   /**
-   * 重试「全部更新」时，上一次尝试里已经换过的不再更新：更新会把文件换成新版本的文件名，按原文件名再调一次只会失败。
-   * 按工程重新对一遍：已经是目标版本的、或者 Mod 已被移除不再有更新的跳过，其余用它现在的文件名。
+   * 重试「全部更新」时，上一次尝试里已经换过的不再更新。按工程重新对一遍：Mod 已被移除不再有更新的、装着的已不是入队时那一版的
+   * 跳过，其余用它现在的文件名。换成了别的版本的也不再追到目标版本：那是随别的 Mod 的更新换上的，往上更新会超出那个 Mod 指定的版本。
+   * 较早的记录没写入队时的版本，只跳过已经是目标版本的。
    * 带上任务发起时的目录：之后的各项更新由后端核对，这一步按名字查的话，排队期间切了目录就读到新目录里的同名实例，
    * 还会给它反查身份写卷宗；那边没有可更新的，组合任务就零项做完，原任务被误记为完成。
    */
@@ -2731,6 +2737,7 @@ export class LauncherStore {
     return items.flatMap((item) => {
       const current = candidates.find((c) => c.latest.platform === item.platform && c.latest.project_id === item.projectId);
       if (current === undefined || current.current_version_id === item.modVersionId) return [];
+      if (item.fromVersionId !== null && current.current_version_id !== item.fromVersionId) return [];
       return [{ ...item, fileName: current.file_name }];
     });
   }
@@ -4830,6 +4837,7 @@ export class LauncherStore {
                   modVersionId: c.latest.version_id,
                   title: c.title === null ? c.file_name : c.title,
                   fileSize: c.latest.file_size,
+                  fromVersionId: c.current_version_id,
                 })),
               },
             },
