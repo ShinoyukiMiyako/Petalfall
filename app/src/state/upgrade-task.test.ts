@@ -166,6 +166,8 @@ describe("落地", () => {
     "history:生存",
     "mod-updates:生存",
     "content:生存",
+    // 资源包与光影的可更新项按游戏版本挑
+    "pack-updates:生存",
     // 升级可能把实例的隔离设为开启
     "settings:生存",
     "upgrade-record:生存",

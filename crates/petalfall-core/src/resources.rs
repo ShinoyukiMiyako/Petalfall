@@ -1485,6 +1485,94 @@ pub(crate) mod tests {
         assert_eq!(seen, [("dp-1.zip", Some("地形"), "v1", "v3")]);
     }
 
+    /// 资源包与光影按哈希认出来源；新版本只取标明支持实例游戏版本的，装着的已是其中最新的不报。改过名的、认不出的、
+    /// 文件夹形式的不列。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pack_origins_are_found_by_hash_and_updates_fit_the_game_version() {
+        let env = Updating::for_games(&[
+            ("v4", "p-4.zip", b"four", "1.21.4"),
+            ("v3", "p-3.zip", b"three", "1.21.1"),
+            ("v2", "p-2.zip", b"two", "1.21.1"),
+            ("v1", "p-1.zip", b"one", "1.21.1"),
+        ])
+        .await;
+        env.put("resourcepacks/p-1.zip", b"one");
+        env.put("resourcepacks/改过名.zip", b"two");
+        env.put("resourcepacks/自己做的.zip", b"local");
+        env.put("resourcepacks/folder/pack.mcmeta", b"{}");
+        // 光影文件夹里新版本已经在了：旧的那份不报更新；资源包文件夹里没有，照报
+        env.put("shaderpacks/p-1.zip", b"one");
+        env.put("shaderpacks/p-3.zip", b"three");
+        let listed: serde_json::Value =
+            reqwest::get(format!("{}/project/proj/version", env.server.uri()))
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+        let by_id = |id: &str| {
+            listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|version| version["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                sha1_hex(b"one"): by_id("v1"),
+                sha1_hex(b"two"): by_id("v2"),
+                sha1_hex(b"three"): by_id("v3"),
+            })))
+            .mount(&env.server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/fingerprints"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": {"exactMatches": []}})),
+            )
+            .mount(&env.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/projects"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                "id": "proj", "title": "材质", "description": "", "project_type": "resourcepack", "downloads": 1
+            }])))
+            .mount(&env.server)
+            .await;
+
+        let origins = env.petalfall.check_pack_updates("1.21.1").await.unwrap();
+        let seen: Vec<_> = origins
+            .iter()
+            .map(|o| {
+                (
+                    o.kind,
+                    o.file_name.as_str(),
+                    o.title.as_deref(),
+                    o.current.version_id.as_str(),
+                    o.latest.as_ref().map(|v| v.version_id.as_str()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                (
+                    PackKind::ResourcePack,
+                    "p-1.zip",
+                    Some("材质"),
+                    "v1",
+                    Some("v3")
+                ),
+                (PackKind::Shader, "p-1.zip", Some("材质"), "v1", None),
+                (PackKind::Shader, "p-3.zip", Some("材质"), "v3", None),
+            ]
+        );
+    }
+
     /// 游戏开着时不换：开工前就开着的，一个字节都不下载；下载途中打开的，下好的新文件也不留下。旧文件与设置原样。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_running_game_stops_the_replacement() {

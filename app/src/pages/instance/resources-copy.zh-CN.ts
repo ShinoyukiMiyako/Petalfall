@@ -20,7 +20,6 @@ export const RESOURCES_COPY = {
   moveDown: "下移",
   moveNeedsEnabled: "启用后才能调整顺序",
   remove: "移除",
-  removeLabel: (name: string) => `移除 ${name}`,
   removeTitle: (name: string) => `移除 ${name}？`,
   removeBody: (name: string, size: string) => `${name}（${size}）将移至回收站，需要时可从回收站还原。`,
   removeConfirm: "移除",
@@ -36,6 +35,17 @@ export const RESOURCES_COPY = {
   bannerRunningBody: "游戏退出时将写回资源包与光影设置，结束游戏后才能启用、停用、排序或移除。添加不受影响。",
   bannerShared: (by: string) => `「${by}」正在运行`,
   bannerSharedBody: "此实例与它共用游戏目录中的资源包与光影设置，该游戏结束后才能启用、停用、排序或移除。添加不受影响。",
+  checkUpdates: "检查更新",
+  updateAll: (n: number) => `全部更新 · ${n}`,
+  updateTo: (version: string) => `可更新到 ${version}`,
+  update: "更新",
+  updateLabel: (name: string) => `更新 ${name}`,
+  viewDetails: "查看详情",
+  originPending: "正在识别此文件的来源",
+  originUnknown: "未能识别此文件的来源，无法打开详情",
+  originCheckFailed: "检查更新失败，暂时无法识别此文件的来源",
+  noUpdates: "暂无可更新的资源包与光影",
+  offlineCheck: "无法检查更新：当前离线",
 } as const;
 
 /** 资源包与光影此刻改不了的原因：本实例或共用工作目录的实例开着游戏，或者实例正被别的任务占着。 */

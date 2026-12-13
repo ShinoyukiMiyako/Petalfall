@@ -352,6 +352,7 @@ pub fn run() {
             commands::packs::select_shader,
             commands::packs::remove_pack,
             commands::packs::add_local_packs,
+            commands::packs::check_pack_updates,
             commands::instances::get_sidebar_pins,
             commands::instances::set_sidebar_pins,
             commands::instances::install_version,

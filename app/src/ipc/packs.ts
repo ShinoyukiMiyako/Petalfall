@@ -1,8 +1,10 @@
-// 实例页「资源」标签：资源包与光影的列表、启用停用与排序、切换光影、移至回收站、从本地添加。
+// 实例页「资源」标签：资源包与光影的列表、启用停用与排序、切换光影、移至回收站、从本地添加、认出平台来源与检查更新。
 // 字段名与后端 DTO 的 serde 名一致（snake_case），入参键为 camelCase。
 
 import { invoke } from "./bridge";
+import type { PlatformId } from "./discover";
 import type { PackDto } from "./instances";
+import type { ModVersionInfo } from "./mods";
 
 /** 命令参数与错误 detail 里包的种类。 */
 export type PackKindDto = "resource_pack" | "shader";
@@ -63,3 +65,24 @@ export type LocalPackResult =
  */
 export const addLocalPacks = (id: string, paths: readonly string[]): Promise<LocalPackResult[]> =>
   invoke<LocalPackResult[]>("add_local_packs", { id, paths });
+
+/** 一个资源包或光影在平台上的来源，与适合本实例的新版本。 */
+export interface PackOriginDto {
+  kind: PackKindDto;
+  /** 文件夹里的文件名，与平台上这个版本的文件名相同。 */
+  file_name: string;
+  platform: PlatformId;
+  project_id: string;
+  /** 工程名；平台没给为 null。 */
+  title: string | null;
+  /** 装着的版本。 */
+  current: ModVersionInfo;
+  /** 比装着的新、标明支持实例游戏版本的最新版本，与发现页判「可更新」时要装的是同一个；没有、或它的文件已在同一个文件夹里为 null。 */
+  latest: ModVersionInfo | null;
+}
+
+/**
+ * 实例的资源包与光影各自来自哪个平台的哪一版，以及适合本实例的新版本：按文件哈希向 Modrinth 与 CurseForge 反查，认不出的
+ * （本地做的、改过名的、文件夹形式的）不在结果里。联网、只读，不占实例。资源包在前、光影在后，各按文件名排。
+ */
+export const checkPackUpdates = (id: string): Promise<PackOriginDto[]> => invoke<PackOriginDto[]>("check_pack_updates", { id });

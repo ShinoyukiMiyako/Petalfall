@@ -168,9 +168,9 @@ describe("完成与失败", () => {
     expect([lastToast().title, lastToast().body]).toEqual(["整合包已回滚", "「生存」已回到 版本未知"]);
   });
 
-  it("完成时让 Mod、内容、整合包状态、版本表、更新记录与新版本检查都失效", async () => {
+  it("完成时让 Mod、内容、资源包与光影的可更新项、整合包状态、版本表、更新记录与新版本检查都失效", async () => {
     ipc.overrides.set("update_modpack", () => outcome());
-    const keys = ["mods", "content", "modpack-sync-status", "modpack-versions", "modpack-history", "modpack-update"].map((prefix) => `${prefix}:${ID}`);
+    const keys = ["mods", "content", "pack-updates", "modpack-sync-status", "modpack-versions", "modpack-history", "modpack-update"].map((prefix) => `${prefix}:${ID}`);
     const watched = keys.map(watchFetches);
     await store.actions.updateModpack(UPDATE);
     await settle();
@@ -198,11 +198,11 @@ describe("完成与失败", () => {
   it.each([
     ["替换文件途中出错", new IpcError("io_error", "拒绝访问。 (os error 5)")],
     ["替换文件途中取消", new IpcError("cancelled", "已取消")],
-  ])("%s：换掉的文件不撤回，Mod 列表、Mod 更新检查与资源、存档按盘上重读", async (_name, error) => {
+  ])("%s：换掉的文件不撤回，Mod 列表、Mod 更新检查与资源、存档、资源包与光影的可更新项按盘上重读", async (_name, error) => {
     ipc.overrides.set("update_modpack", () => {
       throw error;
     });
-    const keys = ["mods", "mod-updates", "content"].map((prefix) => `${prefix}:${ID}`);
+    const keys = ["mods", "mod-updates", "content", "pack-updates"].map((prefix) => `${prefix}:${ID}`);
     const watched = keys.map(watchFetches);
     await store.actions.updateModpack(UPDATE);
     await settle();

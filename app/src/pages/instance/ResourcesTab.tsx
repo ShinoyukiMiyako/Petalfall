@@ -9,8 +9,13 @@
 //
 // 开关点下即按目标状态画（乐观值），写完由列表重读接手；写失败时列表照盘上重读，开关退回原位并弹通知。几次连点依次排队写，
 // 每次写的都是点下那一刻的完整列表，最后一次为准。
+//
+// 平台来源与更新：实例页打开时与 Mod 一样查一次（pack-updates:<id>，页面传进来），按文件哈希认出各包来自哪个平台的哪一版，
+// 认不出的只是没有更新信息。有新版本的行标「可更新到 x」并给「更新」，卡头的「检查更新」此时换成「全部更新 · N」；更新与发现页
+// 安装同一条任务，旧文件移至回收站、启用列表与光影设置改指新文件。行菜单的「查看详情」到发现页打开这个工程并选好当前实例，
+// 换版本在那里选。
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "../../art/Icon";
 import { hueOf } from "../../art/illustrations/seed";
 import { packIconUrl } from "../../art/iso/catalog";
@@ -20,23 +25,30 @@ import { formatBytes } from "../../domain/format";
 import { useReflow } from "../../lib/reflow";
 import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
-import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
-import { useInstancePacks, type InstancePacksDto, type ListedResourcePackDto, type ListedShaderPackDto, type PackKindDto } from "../../state/queries/instance";
+import { errorRecord } from "../../state/errors";
+import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
+import { useInstancePacks, type InstancePacksDto, type ListedResourcePackDto, type ListedShaderPackDto, type PackKindDto, type PackOriginDto } from "../../state/queries/instance";
 import type { ResourceResult } from "../../state/resource";
 import { sharedWorkingDirGame } from "../../state/selectors";
+import { packProjectKey, packProjectsBeingInstalled } from "../../state/tasks";
+import { Appear } from "../../ui/Appear";
 import { Banner, BannerSlot } from "../../ui/Banner";
+import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { CardHeader } from "../../ui/CardHeader";
 import { EmptyState } from "../../ui/EmptyState";
 import { IconButton } from "../../ui/IconButton";
+import { LabelSlot } from "../../ui/LabelSlot";
 import { List, ListRow } from "../../ui/ListRow";
 import { Loadable } from "../../ui/Loadable";
 import type { MenuEntry, MenuItem } from "../../ui/Menu";
 import { MenuButton } from "../../ui/MenuButton";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { Skeleton } from "../../ui/Skeleton";
+import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Toggle } from "../../ui/Toggle";
+import { Tooltip } from "../../ui/Tooltip";
 import { RESOURCES_COPY, RESOURCES_LOCK_REASON } from "./copy";
 import styles from "./instance.module.css";
 import type { InstanceOps } from "./ops";
@@ -46,6 +58,39 @@ export interface ResourcesTabProps {
   inst: InstanceSummary;
   queryId: string | null;
   ops: InstanceOps;
+  /** 资源包与光影的平台来源与可更新项，实例页打开时就查（标签上的「N 更新」也用它）。 */
+  updates: ResourceResult<PackOriginDto[]>;
+}
+
+const NETWORK_FAILED = "network_failed";
+/** 「全部更新 · N」按两位数留宽，与 Mod 页同一口径。 */
+const UPDATE_COUNT_WIDEST = 99;
+
+/** 来源与更新落到各行时用的东西，两张卡共用。 */
+interface UpdatesView {
+  /** 按 originKey 认出的来源；检查还没回来或失败时为 null。 */
+  origins: ReadonlyMap<string, PackOriginDto> | null;
+  /** 认不出来源时为什么：第一次检查还在进行、检查失败，或查过了就是认不出。 */
+  originMissing: string;
+  /** 玩家点了「检查更新」、结果还没回来。 */
+  checking: boolean;
+  /** 安装任务排队或进行中的工程（packProjectKey）。 */
+  installing: ReadonlySet<string>;
+  onCheck(): void;
+  onUpdate(origins: readonly PackOriginDto[]): void;
+  onDetails(origin: PackOriginDto): void;
+}
+
+function originKey(kind: PackKindDto, fileName: string): string {
+  return `${kind}|${fileName}`;
+}
+
+function originOf(view: UpdatesView, kind: PackKindDto, fileName: string): PackOriginDto | undefined {
+  return view.origins === null ? undefined : view.origins.get(originKey(kind, fileName));
+}
+
+function isInstalling(view: UpdatesView, origin: PackOriginDto): boolean {
+  return view.installing.has(packProjectKey(origin.platform, origin.project_id));
 }
 
 /** 读到之前每张卡占位的行数：资源包按实例列表里的数目，光影不知道有几个，按一行。 */
@@ -111,11 +156,15 @@ function packMeta(pack: { description: string | null; is_dir: boolean; size_byte
   return pack.is_dir ? RESOURCES_COPY.folderMeta(size) : size;
 }
 
-export function ResourcesTab({ inst, queryId, ops }: ResourcesTabProps) {
+export function ResourcesTab({ inst, queryId, ops, updates }: ResourcesTabProps) {
   const actions = useLauncherActions();
   const run = useRunner();
+  const { go } = useNav();
   const { confirm } = useShell();
   const packs = useInstancePacks(queryId);
+  const updatesView = useUpdatesView(inst.id, updates, (origin) =>
+    go({ page: "discover", kind: origin.kind === "resource_pack" ? "resourcepack" : "shader", forInstance: inst.id, open: { platform: origin.platform, projectId: origin.project_id } }),
+  );
   const lock = usePackLock(inst, ops);
   const id = inst.id;
   usePackDrop(id, lock.add);
@@ -213,16 +262,64 @@ export function ResourcesTab({ inst, queryId, ops }: ResourcesTabProps) {
             ops={ops}
             packs={packs}
             lock={lock}
+            updates={updatesView}
             enabled={enabled}
             onToggle={toggleResource}
             onMove={move}
             onRemove={(p) => remove("resource_pack", p)}
           />
-          <ShaderPackCard inst={inst} ops={ops} packs={packs} lock={lock} active={activeShader} onToggle={toggleShader} onRemove={(p) => remove("shader", p)} />
+          <ShaderPackCard
+            inst={inst}
+            ops={ops}
+            packs={packs}
+            lock={lock}
+            updates={updatesView}
+            active={activeShader}
+            onToggle={toggleShader}
+            onRemove={(p) => remove("shader", p)}
+          />
         </>
       )}
     </div>
   );
+}
+
+/**
+ * 来源与更新：结果按文件认好，「检查更新」是玩家主动发起的，查完没有更新要告诉一声，离线要说清楚（同 Mod 页）。
+ * 更新照安装排任务，排上之后到任务结束这一行的「更新」转圈；装好后文件列表与来源一起重读，旧文件那一行随之消失。
+ */
+function useUpdatesView(id: string, updates: ResourceResult<PackOriginDto[]>, onDetails: (origin: PackOriginDto) => void): UpdatesView {
+  const actions = useLauncherActions();
+  const run = useRunner();
+  const [checking, setChecking] = useState(false);
+  useEffect(() => {
+    if (!checking) return;
+    if (updates.status === "ready" && !updates.refreshing) {
+      setChecking(false);
+      if (!updates.data.some((o) => o.latest !== null)) actions.toast("info", RESOURCES_COPY.noUpdates);
+    } else if (updates.status === "error") {
+      setChecking(false);
+      if (errorRecord(updates.error).code === NETWORK_FAILED) actions.toast("warning", RESOURCES_COPY.offlineCheck);
+      else void run(() => Promise.reject(updates.error), ACTION_ERROR.checkPackUpdates);
+    }
+  }, [actions, checking, run, updates]);
+  // 只订阅工程名单：任务进度约 100 ms 一次，名单不变，两张卡不跟着重渲染
+  const installingKeys = useLauncherSelector((s) => [...packProjectsBeingInstalled(s.tasks, id)].sort(), shallowArrayEqual);
+  const installing = useMemo(() => new Set(installingKeys), [installingKeys]);
+  const data = updates.status === "ready" ? updates.data : null;
+  const origins = useMemo(() => (data === null ? null : new Map(data.map((o) => [originKey(o.kind, o.file_name), o]))), [data]);
+  return {
+    origins,
+    originMissing: updates.status === "loading" ? RESOURCES_COPY.originPending : updates.status === "error" ? RESOURCES_COPY.originCheckFailed : RESOURCES_COPY.originUnknown,
+    checking: checking || updates.status === "loading" || updates.refreshing,
+    installing,
+    onCheck: () => {
+      setChecking(true);
+      updates.reload();
+    },
+    onUpdate: (picked) => void run(() => actions.updatePacks(id, picked), ACTION_ERROR.install),
+    onDetails,
+  };
 }
 
 interface CardProps {
@@ -230,10 +327,89 @@ interface CardProps {
   ops: InstanceOps;
   packs: ResourceResult<InstancePacksDto>;
   lock: PackLock;
+  updates: UpdatesView;
+}
+
+/**
+ * 卡头的「检查更新」：这张卡里有可更新的行时换成「全部更新 · N」，同一个按钮换文案、按两位数留宽（同 Mod 页）。检查一次就是两张卡
+ * 一起查；全部更新只排这张卡里的，已在排队的不再排。
+ */
+function UpdateAllButton({ kind, listed, lock, updates }: { kind: PackKindDto; listed: readonly string[]; lock: PackLock; updates: UpdatesView }) {
+  const outdated = listed.flatMap((name) => {
+    const origin = originOf(updates, kind, name);
+    return origin === undefined || origin.latest === null ? [] : [origin];
+  });
+  const label = outdated.length > 0 ? RESOURCES_COPY.updateAll(outdated.length) : RESOURCES_COPY.checkUpdates;
+  const queued = outdated.filter((o) => isInstalling(updates, o));
+  return (
+    <Button
+      size="sm"
+      icon="download"
+      aria-label={label}
+      loading={outdated.length > 0 ? queued.length > 0 : updates.checking}
+      disabledReason={outdated.length > 0 ? lock.edit : undefined}
+      onClick={outdated.length > 0 ? () => updates.onUpdate(outdated.filter((o) => !isInstalling(updates, o))) : updates.onCheck}
+    >
+      <span className={styles.num}>
+        <LabelSlot current={label} options={[RESOURCES_COPY.checkUpdates, label, RESOURCES_COPY.updateAll(UPDATE_COUNT_WIDEST)]} />
+      </span>
+    </Button>
+  );
+}
+
+/** 「可更新到 x」：版本号可能很长，放不下截断，悬停看全文。key 挂在最外层，出入场按它认出是同一个标签。 */
+function UpdateTag({ version }: { version: string }) {
+  const label = RESOURCES_COPY.updateTo(version);
+  return (
+    <Tooltip content={label}>
+      <Tag size="sm" tone="accent" icon="sparkle" className={styles.updateTag}>
+        <span className={styles.tagText}>{label}</span>
+      </Tag>
+    </Tooltip>
+  );
+}
+
+/** 行的标题：文件名，有新版本时后面跟「可更新到 x」，随检查结果晚到淡入。 */
+function PackTitle({ fileName, origin }: { fileName: string; origin: PackOriginDto | undefined }) {
+  const latest = origin === undefined ? null : origin.latest;
+  return (
+    <span className={styles.rowTitle}>
+      <span className={styles.ellipsis}>{fileName}</span>
+      <Appear itemClassName={styles.appearInline}>{latest !== null && <UpdateTag key="update" version={latest.version_number} />}</Appear>
+    </span>
+  );
+}
+
+/** 行尾的「更新」：随检查结果晚到淡入，排上任务后转圈直到任务结束。 */
+function UpdateRowButton({ fileName, origin, lock, updates }: { fileName: string; origin: PackOriginDto | undefined; lock: PackLock; updates: UpdatesView }) {
+  return (
+    <Appear itemClassName={styles.appearInline}>
+      {origin !== undefined && origin.latest !== null && (
+        <Button key="update" size="sm" aria-label={RESOURCES_COPY.updateLabel(fileName)} loading={isInstalling(updates, origin)} disabledReason={lock.edit} onClick={() => updates.onUpdate([origin])}>
+          {RESOURCES_COPY.update}
+        </Button>
+      )}
+    </Appear>
+  );
+}
+
+/** 「查看详情」：认出来源才能打开，打不开时说明为什么。 */
+function detailsItem(updates: UpdatesView, origin: PackOriginDto | undefined, fileName: string): MenuItem {
+  const label = RESOURCES_COPY.viewDetails;
+  if (origin !== undefined) return { label, icon: "info", onSelect: () => updates.onDetails(origin) };
+  return {
+    label,
+    icon: "info",
+    disabled: true,
+    disabledReason: updates.originMissing,
+    onSelect: () => {
+      throw new Error(`${fileName} 没有认出平台来源，打不开详情`);
+    },
+  };
 }
 
 /** 段头的三个操作：打开文件夹、去发现页、从本地添加（压缩包或文件夹）。 */
-function PackActions({ inst, ops, lock, kind }: Omit<CardProps, "packs"> & { kind: PackKindDto }) {
+function PackActions({ inst, ops, lock, kind }: Omit<CardProps, "packs" | "updates"> & { kind: PackKindDto }) {
   const { go } = useNav();
   const { pickFile, pickFolder } = useShell();
   const actions = useLauncherActions();
@@ -305,6 +481,7 @@ function ResourcePackCard({
   ops,
   packs,
   lock,
+  updates,
   enabled,
   onToggle,
   onMove,
@@ -328,7 +505,12 @@ function ResourcePackCard({
         title={RESOURCES_COPY.resourceTitle}
         subtitle={subtitle}
         level={2}
-        actions={<PackActions inst={inst} ops={ops} lock={lock} kind="resource_pack" />}
+        actions={
+          <>
+            <UpdateAllButton kind="resource_pack" listed={data === null ? [] : data.resource_packs.map((p) => p.file_name)} lock={lock} updates={updates} />
+            <PackActions inst={inst} ops={ops} lock={lock} kind="resource_pack" />
+          </>
+        }
       />
       <div className={styles.packsBody}>
         <Loadable view={loadableView(load.view)} skeleton={<RowSkeletons rows={inst.resourcePackCount === null || inst.resourcePackCount === 0 ? 1 : inst.resourcePackCount} />}>
@@ -350,19 +532,23 @@ function ResourcePackCard({
                 {shown.map((pack) => {
                   const on = enabled.includes(pack.file_name);
                   const at = enabledShown.indexOf(pack.file_name);
+                  const origin = originOf(updates, "resource_pack", pack.file_name);
                   return (
                     <ListRow
                       key={pack.file_name}
-                      title={pack.file_name}
+                      title={<PackTitle fileName={pack.file_name} origin={origin} />}
                       meta={packMeta(pack)}
                       inactive={!on}
                       leading={<Thumb url={pack.icon === null ? null : packIconUrl(pack.icon)} kind="resourcepack" hue={hueOf(pack.file_name)} size={40} />}
                       trailing={
                         <span className={styles.packActions}>
+                          <UpdateRowButton fileName={pack.file_name} origin={origin} lock={lock} updates={updates} />
                           <Toggle checked={on} onChange={(next) => onToggle(pack.file_name, next)} ariaLabel={RESOURCES_COPY.toggleLabel(pack.file_name, on)} disabledReason={editReason} />
                           <MoreMenu
                             size="sm"
                             items={[
+                              detailsItem(updates, origin, pack.file_name),
+                              { kind: "separator" },
                               moveItem(RESOURCES_COPY.moveUp, "arrow-up", on, at === 0, editReason, () => onMove(pack.file_name, -1)),
                               moveItem(RESOURCES_COPY.moveDown, "arrow-down", on, at === enabledShown.length - 1, editReason, () => onMove(pack.file_name, 1)),
                               { kind: "separator" },
@@ -390,6 +576,7 @@ function ShaderPackCard({
   ops,
   packs,
   lock,
+  updates,
   active,
   onToggle,
   onRemove,
@@ -405,7 +592,18 @@ function ShaderPackCard({
   const editReason = lock.edit !== undefined ? lock.edit : settingsReason;
   return (
     <Card>
-      <CardHeader icon="shader" title={RESOURCES_COPY.shaderTitle} subtitle={subtitle} level={2} actions={<PackActions inst={inst} ops={ops} lock={lock} kind="shader" />} />
+      <CardHeader
+        icon="shader"
+        title={RESOURCES_COPY.shaderTitle}
+        subtitle={subtitle}
+        level={2}
+        actions={
+          <>
+            <UpdateAllButton kind="shader" listed={data === null ? [] : data.shader_packs.map((p) => p.file_name)} lock={lock} updates={updates} />
+            <PackActions inst={inst} ops={ops} lock={lock} kind="shader" />
+          </>
+        }
+      />
       <div className={styles.packsBody}>
         <Loadable view={loadableView(load.view)} skeleton={<RowSkeletons rows={SHADER_PLACEHOLDER_ROWS} />}>
           {() => {
@@ -415,17 +613,19 @@ function ShaderPackCard({
               <List aria-label={RESOURCES_COPY.shaderTitle}>
                 {data.shader_packs.map((pack) => {
                   const on = pack.file_name === active;
+                  const origin = originOf(updates, "shader", pack.file_name);
                   return (
                     <ListRow
                       key={pack.file_name}
-                      title={pack.file_name}
+                      title={<PackTitle fileName={pack.file_name} origin={origin} />}
                       meta={packMeta(pack)}
                       inactive={!on}
                       leading={<Thumb url={pack.icon === null ? null : packIconUrl(pack.icon)} kind="shader" hue={hueOf(pack.file_name)} size={40} />}
                       trailing={
                         <span className={styles.packActions}>
+                          <UpdateRowButton fileName={pack.file_name} origin={origin} lock={lock} updates={updates} />
                           <Toggle checked={on} onChange={(next) => onToggle(pack.file_name, next)} ariaLabel={RESOURCES_COPY.toggleLabel(pack.file_name, on)} disabledReason={editReason} />
-                          <IconButton icon="trash" label={RESOURCES_COPY.removeLabel(pack.file_name)} size="sm" disabledReason={lock.edit} onClick={() => onRemove(pack)} />
+                          <MoreMenu size="sm" items={[detailsItem(updates, origin, pack.file_name), { kind: "separator" }, removeItem(lock, () => onRemove(pack))]} />
                         </span>
                       }
                     />

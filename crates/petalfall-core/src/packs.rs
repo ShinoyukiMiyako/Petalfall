@@ -1,8 +1,9 @@
-//! 实例页上管理资源包与光影：列出、启用停用与排序、切换光影、移至回收站、从本地添加。
+//! 实例页上管理资源包与光影：列出、启用停用与排序、切换光影、移至回收站、从本地添加、认出平台来源与检查更新。
 //!
 //! 启停、排序与切换光影写的是游戏与光影 Mod 自己的设置文件，开着的游戏退出时会按内存里的状态重写它们；移除会碰到游戏
 //! 占着的包。这几件事要等游戏关掉，由调用方查（命令层的 `ensure_game_closed`，不隔离、共用工作目录的实例也算），这里只管文件。
-//! 添加只新增文件，游戏开着也照常放进去，游戏在资源包界面里就能看到。
+//! 添加只新增文件，游戏开着也照常放进去，游戏在资源包界面里就能看到。检查更新只读文件、问平台；更新走平台安装
+//! （[`Petalfall::install_resource`]），旧文件进回收站、设置改指新文件都在那里。
 //!
 //! 同一个工作目录上的这些改动，连同平台安装换版本时改设置的那一步，经 [`SETTINGS_LOCKS`] 依次进行：不隔离的几个实例共用
 //! 同一份 `options.txt` 与同一个资源包目录。
@@ -11,17 +12,22 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use petalfall_instance::{
-    Disposer, InstancePacks, PackContent, PackKind, identify_pack, read_instance_packs,
-    select_shader, set_enabled_resource_packs,
+    DiscoveredVersion, Disposer, InstancePacks, PackContent, PackKind, identify_pack,
+    read_instance_packs, select_shader, set_enabled_resource_packs,
 };
+use petalfall_modplatform::{ModVersionInfo, Platform, ResourceType, hash_mod_file};
 use serde::Serialize;
 
+use crate::compat::Compatibility;
 use crate::data_format::GuardMode;
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
-use crate::modfs::{ensure_not_held, is_plain_file_name, try_exists};
+use crate::modfs::{
+    NETWORK_CONCURRENCY, bounded_map, ensure_not_held, is_plain_file_name, local_concurrency,
+    try_exists,
+};
 use crate::mods::{discard_staging, new_staging_dir};
-use crate::resources::SETTINGS_LOCKS;
+use crate::resources::{SETTINGS_LOCKS, file_names_in};
 
 /// 工作目录下放这种包的文件夹。
 pub fn pack_folder(kind: PackKind) -> &'static str {
@@ -49,6 +55,23 @@ pub enum LocalPackRefusal {
     UnusableName { file_name: String, folder: String },
     #[error("{folder} 文件夹中已有 {file_name}。请先移除该文件再添加")]
     NameTaken { file_name: String, folder: String },
+}
+
+/// 实例里一个资源包或光影在平台上的来源，与适合本实例的新版本。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackOrigin {
+    pub kind: PackKind,
+    /// 文件夹里的文件名，与平台上这个版本的文件名相同。
+    pub file_name: String,
+    pub platform: Platform,
+    pub project_id: String,
+    /// 工程名；平台没给时为 `None`。
+    pub title: Option<String>,
+    /// 装着的版本。
+    pub current: ModVersionInfo,
+    /// 比装着的新、标明支持实例游戏版本的最新版本，与发现页安装面板判「可更新」时要装的是同一个；没有、或它的文件已经在
+    /// 同一个文件夹里时为 `None`。
+    pub latest: Option<ModVersionInfo>,
 }
 
 /// 添加本地包时一个文件的结果。
@@ -155,6 +178,132 @@ impl Petalfall {
         }
         discard_staging(&staging_dir, None).await;
         Ok(outcomes)
+    }
+
+    /// 实例的资源包与光影各自是平台上哪个工程的哪一版，以及有没有适合本实例的新版本。资源包在前、光影在后，各按文件名排。
+    ///
+    /// 资源包与光影没有卷宗，与存档里的数据包一样按文件哈希向平台反查：先 Modrinth（SHA-1），认不出的再问 CurseForge
+    /// （指纹）。都认不出的（本地做的、改过内容的）与文件夹形式的包不列，不按名字猜。盘上的文件名还要与平台给的一致：更新时
+    /// 按文件名认旧文件，改过名的认不出，装上新版本就成了新旧两份并排，所以也不列。
+    ///
+    /// 新版本只认标明支持实例游戏版本的：平台没标游戏版本、认不出实例的游戏版本时不报，拿不准能不能用的版本不当成更新推给
+    /// 玩家。新旧按平台版本列表的发布先后比。新版本的文件已经在同一个文件夹里时也不报。
+    pub async fn check_pack_updates(&self, version_id: &str) -> Result<Vec<PackOrigin>> {
+        self.guard_game_dir(GuardMode::Use).await?;
+        let instance = self.resolve_instance(version_id).await?;
+        let working_dir = self.instance_dirs(&instance).await?.working_dir;
+        let mut files = Vec::new();
+        for kind in [PackKind::ResourcePack, PackKind::Shader] {
+            let dir = working_dir.join(pack_folder(kind));
+            let mut names: Vec<String> = file_names_in(&dir)
+                .await?
+                .into_iter()
+                .filter(|name| name.to_ascii_lowercase().ends_with(".zip"))
+                .collect();
+            names.sort();
+            files.extend(names.into_iter().map(|name| (kind, dir.join(&name), name)));
+        }
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let present: Vec<(PackKind, String)> = files
+            .iter()
+            .map(|(kind, _, name)| (*kind, name.clone()))
+            .collect();
+        let hashed = bounded_map(
+            files,
+            local_concurrency(),
+            |(kind, path, name)| async move { Ok(((kind, name), hash_mod_file(&path).await?)) },
+        )
+        .await?;
+        let identified: Vec<_> = self
+            .identify_packs(&hashed)
+            .await?
+            .into_iter()
+            .filter(|((_, name), version)| version.file_name == *name)
+            .collect();
+
+        let petalfall = self.clone();
+        let instance = Arc::new(instance);
+        let mut origins = bounded_map(
+            identified,
+            NETWORK_CONCURRENCY,
+            move |((kind, file_name), current): ((PackKind, String), ModVersionInfo)| {
+                let petalfall = petalfall.clone();
+                let instance = Arc::clone(&instance);
+                async move {
+                    let latest = petalfall
+                        .newer_pack_version(&instance, kind, &current)
+                        .await?;
+                    Ok(PackOrigin {
+                        kind,
+                        file_name,
+                        platform: current.platform,
+                        project_id: current.project_id.clone(),
+                        title: None,
+                        current,
+                        latest,
+                    })
+                }
+            },
+        )
+        .await?;
+        let projects: Vec<(Platform, String)> = origins
+            .iter()
+            .map(|origin| (origin.platform, origin.project_id.clone()))
+            .collect();
+        let titles = self.project_titles(&projects).await?;
+        for origin in &mut origins {
+            origin.title = titles
+                .get(&(origin.platform.display_name(), origin.project_id.clone()))
+                .cloned();
+            // 新版本已经在文件夹里（共用目录的另一个实例装的，或玩家自己放的）：旧文件留着多半是别的实例还在用，
+            // 再点更新也换不下它，不报
+            let installed = origin.latest.as_ref().is_some_and(|latest| {
+                present
+                    .iter()
+                    .any(|(kind, name)| *kind == origin.kind && *name == latest.file_name)
+            });
+            if installed {
+                origin.latest = None;
+            }
+        }
+        origins.sort_by(|a, b| {
+            (a.kind == PackKind::Shader, &a.file_name)
+                .cmp(&(b.kind == PackKind::Shader, &b.file_name))
+        });
+        Ok(origins)
+    }
+
+    /// 比 `current` 新、标明支持实例游戏版本的最新版本，与落位矩阵对这个实例挑的是同一个；没有为 `None`。
+    async fn newer_pack_version(
+        &self,
+        instance: &DiscoveredVersion,
+        kind: PackKind,
+        current: &ModVersionInfo,
+    ) -> Result<Option<ModVersionInfo>> {
+        let resource_type = match kind {
+            PackKind::ResourcePack => ResourceType::ResourcePack,
+            PackKind::Shader => ResourceType::Shader,
+        };
+        let (versions, compatibility, best) = self
+            .best_for_instance(
+                instance,
+                current.platform,
+                &current.project_id,
+                resource_type,
+            )
+            .await?;
+        let Some(latest) = best.filter(|_| compatibility == Compatibility::Match) else {
+            return Ok(None);
+        };
+        // 列表按发布时间倒序：装着的比挑出来的还新（装的是更高游戏版本的包、或更新的测试版）时不算有更新。
+        let rank = |id: &str| versions.iter().position(|version| version.version_id == id);
+        let newer = match (rank(&latest.version_id), rank(&current.version_id)) {
+            (Some(latest_at), Some(current_at)) => latest_at < current_at,
+            _ => latest.version_id != current.version_id,
+        };
+        Ok(newer.then_some(latest))
     }
 }
 

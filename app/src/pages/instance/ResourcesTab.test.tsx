@@ -4,9 +4,10 @@
 import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
-import { TOAST_COPY } from "../../copy/flows";
+import { INSTANCE_TAB_LABEL, TASK_TEXT, TOAST_COPY } from "../../copy/flows";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
-import type { InstancePacksDto, ListedResourcePackDto, ListedShaderPackDto } from "../../ipc/packs";
+import type { ModVersionInfo } from "../../ipc/mods";
+import type { InstancePacksDto, ListedResourcePackDto, ListedShaderPackDto, PackOriginDto } from "../../ipc/packs";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { WindowPortProvider, browserWindowPort, type WindowDropEvent, type WindowPort } from "../../shell/window";
@@ -18,7 +19,7 @@ import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
 import { MORE_MENU_LABEL } from "../../ui/MoreMenu";
 import { RemoteImageProvider } from "../../ui/remote-image";
-import { RESOURCES_COPY } from "./copy";
+import { PAGE_COPY, RESOURCES_COPY } from "./copy";
 import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -215,6 +216,78 @@ describe("光影", () => {
 
     await click(control(RESOURCES_COPY.toggleLabel("Complementary.zip", true)));
     expect(callsOf(ipc, "select_shader").at(-1)).toEqual({ id: ID, fileName: null });
+  });
+});
+
+describe("来源与更新", () => {
+  const version = (id: string, number: string, fileName: string): ModVersionInfo => ({
+    version_id: id,
+    project_id: "faithful",
+    platform: "modrinth",
+    name: number,
+    version_number: number,
+    release_channel: "release",
+    game_versions: ["1.21.1"],
+    loaders: [],
+    file_name: fileName,
+    file_size: 1024,
+    sha1: null,
+    download_url: null,
+    date_published: "",
+    dependencies: [],
+  });
+  const origins: PackOriginDto[] = [
+    { kind: "resource_pack", file_name: "A.zip", platform: "modrinth", project_id: "faithful", title: "Faithful 32x", current: version("v1", "1.0", "A.zip"), latest: version("v2", "2.0", "A-2.zip") },
+    { kind: "shader", file_name: "BSL.zip", platform: "modrinth", project_id: "bsl", title: "BSL", current: version("s1", "8.2", "BSL.zip"), latest: null },
+  ];
+
+  /** 标题里跟着「可更新到」时按文件名开头认行。 */
+  function rowStarting(label: string, fileName: string): HTMLElement {
+    const row = [...list(label).querySelectorAll<HTMLElement>(":scope > li")].find((li) => li.querySelector('[class*="title"]')?.textContent?.startsWith(fileName));
+    if (row === undefined) throw new Error(`${label} 里没有 ${fileName}`);
+    return row;
+  }
+
+  beforeEach(() => {
+    ipc.overrides.set("check_pack_updates", () => structuredClone(origins));
+    // 任务一直装着：排上之后这一行的「更新」转圈
+    ipc.overrides.set("install_resource", () => new Promise(() => undefined));
+  });
+
+  it("有新版本的行标出版本、标签挂「N 更新」，卡头换成全部更新；更新排的是发现页同一条安装任务", async () => {
+    await open();
+    expect(rowStarting(RESOURCES_COPY.resourceTitle, "A.zip").textContent).toContain(RESOURCES_COPY.updateTo("2.0"));
+    expect(rowStarting(RESOURCES_COPY.shaderTitle, "BSL.zip").textContent).not.toContain(RESOURCES_COPY.update);
+    const tab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent?.startsWith(INSTANCE_TAB_LABEL.resources));
+    expect(tab?.textContent).toContain(PAGE_COPY.updatesBadge(1));
+    expect(control(RESOURCES_COPY.updateAll(1))).toBeDefined();
+    expect(control(RESOURCES_COPY.checkUpdates)).toBeDefined();
+
+    await click(control(RESOURCES_COPY.updateLabel("A.zip")));
+    expect(callsOf(ipc, "install_resource")).toEqual([
+      expect.objectContaining({ versionId: ID, resourceType: "resource_pack", world: null, platform: "modrinth", projectId: "faithful", fileVersionId: "v2" }),
+    ]);
+    expect(launcher.state.tasks.map((t) => t.title)).toEqual([TASK_TEXT.updateTitle("Faithful 32x")]);
+    expect(control(RESOURCES_COPY.updateLabel("A.zip")).getAttribute("aria-busy")).toBe("true");
+
+    // 已在排队的不再排
+    await click(control(RESOURCES_COPY.updateAll(1)));
+    expect(callsOf(ipc, "install_resource")).toHaveLength(1);
+  });
+
+  it("查看详情到发现页打开这个工程并选好当前实例；认不出来源的带原因禁用", async () => {
+    await open();
+    await click(control(MORE_MENU_LABEL, rowStarting(RESOURCES_COPY.resourceTitle, "B.zip")));
+    const unknown = control(RESOURCES_COPY.viewDetails);
+    expect(unknown.getAttribute("aria-disabled")).toBe("true");
+    await click(unknown);
+    expect(nav.route.page).toBe("instance");
+
+    // 前一个菜单点了禁用项不收起，取刚打开的这一个里的
+    await click(control(MORE_MENU_LABEL, rowStarting(RESOURCES_COPY.shaderTitle, "BSL.zip")));
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter((el) => el.textContent === RESOURCES_COPY.viewDetails);
+    await click(items[items.length - 1]);
+    expect(nav.route).toEqual({ page: "discover", kind: "shader", forInstance: ID, open: { platform: "modrinth", projectId: "bsl" } });
   });
 });
 

@@ -195,6 +195,7 @@ import {
   MOVE_TASK_COMMAND,
   movingKeys,
   newTask,
+  packProjectKey,
   restoreJournal,
   retryBlockedReason,
   retryRepeatsReason,
@@ -789,6 +790,11 @@ export interface LauncherActions {
   removePack(instanceId: string, kind: packsIpc.PackKindDto, fileName: string): Promise<void>;
   /** 把本地 .zip 与文件夹按内容放进资源包或光影文件夹：逐个文件，一个被拒不中断其余的，结束后按结果给一条通知。 */
   addLocalPacks(instanceId: string, paths: readonly string[]): Promise<void>;
+  /**
+   * 按检查结果把资源包或光影更新到 latest：每个工程排一个与发现页安装同一条的 install_resource 任务，旧文件由后端换下、移至
+   * 回收站，启用列表与光影设置改指新文件。同一工程的几个文件只排一次。没有 latest 的一项直接报错（界面只对可更新的调它）。
+   */
+  updatePacks(instanceId: string, origins: readonly packsIpc.PackOriginDto[]): Promise<void>;
   /**
    * 安装缺少的前置：按补装计划排一个组合任务，对每个要求方按它当前版本调一次 install_missing_dependencies，只装它缺的前置，
    * 前置以要求方工程记进卷宗；执行时要求方已不是这个版本的跳过并说明。plan.targets 为空时直接报错（界面在没有可装项时不调它）。
@@ -1425,6 +1431,7 @@ const GAME_DIR_SCOPED_RESOURCES = [
   "log",
   "mod-updates",
   "mod-changelog",
+  "pack-updates",
   "plan",
   "match",
   "installed-sources",
@@ -1458,6 +1465,7 @@ const INSTANCE_SCOPED_RESOURCES = [
   "settings",
   "mod-updates",
   "mod-changelog",
+  "pack-updates",
   "plan",
   "memory-advice",
   WORLD_BACKUPS_RESOURCE,
@@ -2450,21 +2458,32 @@ export class LauncherStore {
    * 别的不隔离实例的列表也跟着变。
    */
   private packsChanged(instanceId: string): void {
-    invalidateResources(`content:${instanceId}`);
-    if (this.instance(instanceId).isolated !== false) return;
-    for (const other of this.getState().instances) {
-      if (other.id !== instanceId && other.isolated === false) invalidateResources(`content:${other.id}`);
-    }
+    for (const id of this.sharingPackFolders(instanceId)) invalidateResources(`content:${id}`);
+  }
+
+  /**
+   * 资源包或光影文件夹里的文件变了（装、更新、移除、添加）：资源与存档列表失效，平台来源与可更新项也要重查。启停与排序
+   * 只改设置，不走这里：重查要算全部包的哈希、问平台。
+   */
+  private packFilesChanged(instanceId: string): void {
+    this.packsChanged(instanceId);
+    for (const id of this.sharingPackFolders(instanceId)) invalidateResources(`pack-updates:${id}`);
+  }
+
+  /** 与 instanceId 共用资源包与光影文件夹的实例，含它自己：不隔离的实例共用同一个工作目录。 */
+  private sharingPackFolders(instanceId: string): string[] {
+    if (this.instance(instanceId).isolated !== false) return [instanceId];
+    return [instanceId, ...this.getState().instances.filter((other) => other.id !== instanceId && other.isolated === false).map((other) => other.id)];
   }
 
   /**
    * 实例升级过、升级被退回或回滚过：游戏版本、加载器、Mod 与历史都可能变了。Mod 一族照 modsChanged 失效，资源与存档列表、
-   * 升级记录与升级预检也一并失效。就地升级开工前给每个存档写了一份手动备份，无论升级成败都已在盘上，存档备份列表同样失效。
-   * 升到按全局档位不再隔离的版本时后端把实例的隔离设为开启，实例设置跟着重读。
+   * 资源包与光影的可更新项（按游戏版本挑）、升级记录与升级预检也一并失效。就地升级开工前给每个存档写了一份手动备份，无论升级
+   * 成败都已在盘上，存档备份列表同样失效。升到按全局档位不再隔离的版本时后端把实例的隔离设为开启，实例设置跟着重读。
    */
   private upgradeChanged(instanceId: string): void {
     this.modsChanged(instanceId);
-    for (const prefix of ["content", "settings", UPGRADE_RECORD_RESOURCE, UPGRADE_PREVIEW_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
+    for (const prefix of ["content", "pack-updates", "settings", UPGRADE_RECORD_RESOURCE, UPGRADE_PREVIEW_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
     invalidateResources(WORLD_BACKUPS_RESOURCE);
   }
 
@@ -3170,6 +3189,7 @@ export class LauncherStore {
     if (MODPACK_SYNC_COMMANDS.has(before.spec.command) && before.instanceId !== null) {
       this.modsChanged(before.instanceId);
       invalidateResources(`content:${before.instanceId}`);
+      invalidateResources(`pack-updates:${before.instanceId}`);
       invalidateResources(modpackHistoryKey(before.instanceId));
     }
     // 组合任务停下之前做完的那几项已经落盘，Mod 列表与数目不能停在任务开始前
@@ -3633,6 +3653,10 @@ export class LauncherStore {
       case "resource": {
         const outcome = result as ResourceInstallOutcomeDto;
         invalidateResources(`content:${meta.instanceId}`);
+        // 换游戏目录之后才落地的任务，实例不在当前列表里，没有要重查的
+        if ((outcome.resource_type === "resource_pack" || outcome.resource_type === "shader") && this.getState().instances.some((i) => i.id === meta.instanceId)) {
+          this.packFilesChanged(meta.instanceId);
+        }
         invalidateResources("match");
         const copy =
           outcome.resource_type === "resource_pack"
@@ -3805,14 +3829,14 @@ export class LauncherStore {
   }
 
   /**
-   * 整合包的更新、回滚或收尾做完：Mod、资源、整合包状态、版本表、更新记录与新版本检查都换了，一并失效；撤下 landing 与新的
-   * 列表在同一次更新里（同补全）。通知标题固定，正文里的版本号是第三方文字，先过滤；「查看」跳到整合包卡的更新记录。
-   * 做的途中切了游戏目录时不给「查看」：它按实例名跳，会落到当前目录里的同名实例上。
+   * 整合包的更新、回滚或收尾做完：Mod、资源（连同资源包与光影的可更新项）、整合包状态、版本表、更新记录与新版本检查都换了，
+   * 一并失效；撤下 landing 与新的列表在同一次更新里（同补全）。通知标题固定，正文里的版本号是第三方文字，先过滤；「查看」跳到
+   * 整合包卡的更新记录。做的途中切了游戏目录时不给「查看」：它按实例名跳，会落到当前目录里的同名实例上。
    */
   private async landModpackSync(task: Task, meta: Extract<TaskMeta, { type: "modpack_update" }>, outcome: ModpackSyncOutcomeDto): Promise<void> {
     // modsChanged 已含整合包状态
     this.modsChanged(meta.instanceId);
-    for (const prefix of ["content", MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_ADOPTABLE_RESOURCE, MODPACK_UPDATE_RESOURCE]) invalidateResources(`${prefix}:${meta.instanceId}`);
+    for (const prefix of ["content", "pack-updates", MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_ADOPTABLE_RESOURCE, MODPACK_UPDATE_RESOURCE]) invalidateResources(`${prefix}:${meta.instanceId}`);
     const mark = this.renames.length;
     await this.fetchInstances((raw) => this.withoutLanding(raw, task.id));
     const id = this.renamedSince(meta.instanceId, mark);
@@ -5336,7 +5360,7 @@ export class LauncherStore {
       },
       async removePack(instanceId, kind, fileName) {
         await packsIpc.removePack(instanceId, kind, fileName);
-        store.packsChanged(instanceId);
+        store.packFilesChanged(instanceId);
         await store.fetchInstances();
         store.pushToast("info", TOAST_COPY.packRemoved(fileName));
       },
@@ -5346,13 +5370,23 @@ export class LauncherStore {
         try {
           results = await packsIpc.addLocalPacks(instanceId, paths);
         } finally {
-          store.packsChanged(instanceId);
+          store.packFilesChanged(instanceId);
         }
         await store.fetchInstances();
         const added = results.flatMap((r) => (r.status === "ok" ? [r.file_name] : []));
         const failed = results.flatMap((r) => (r.status === "error" ? [r.error] : []));
         if (failed.length > 0) store.pushToast("warning", TOAST_COPY.packsAddFailed(added.length, failed.length), batchFailureReason(failed));
         else store.pushToast("success", added.length === 1 ? TOAST_COPY.packAdded(added[0]) : TOAST_COPY.packsAdded(added.length));
+      },
+      async updatePacks(instanceId, origins) {
+        const projects = new Map<string, { origin: packsIpc.PackOriginDto; latest: modsIpc.ModVersionInfo }>();
+        for (const origin of origins) {
+          if (origin.latest === null) throw new Error(`${origin.file_name} 没有可更新到的版本`);
+          // 同一工程的几个文件更新到的是同一个版本：后端按设置里指着的认出要换下的旧文件，排一次就够
+          const key = packProjectKey(origin.platform, origin.project_id);
+          if (!projects.has(key)) projects.set(key, { origin, latest: origin.latest });
+        }
+        for (const { origin, latest } of projects.values()) store.enqueuePackUpdate(instanceId, origin, latest);
       },
       async repairModDependencies(instanceId, plan) {
         const { targets } = plan;
@@ -6002,6 +6036,25 @@ export class LauncherStore {
         spec: { command: "update_mod", args: { versionId: instanceId, fileName: candidate.file_name, modVersionId: candidate.latest.version_id } },
       },
       { type: "update", instanceId, name },
+      name,
+    );
+  }
+
+  /** 资源包、光影的更新与发现页安装同一条命令：完成后照安装落地，换下了旧文件时通知写「已更新」。 */
+  private enqueuePackUpdate(instanceId: string, origin: packsIpc.PackOriginDto, latest: modsIpc.ModVersionInfo): void {
+    const name = origin.title === null ? origin.file_name : origin.title;
+    this.enqueue(
+      {
+        kind: RESOURCE_KIND[origin.kind],
+        title: TASK_TEXT.updateTitle(name),
+        detail: TASK_TEXT.updateDetail(origin.current.version_number, latest.version_number, instanceId),
+        instanceId,
+        spec: {
+          command: "install_resource",
+          args: { versionId: instanceId, resourceType: origin.kind, world: null, platform: origin.platform, projectId: origin.project_id, fileVersionId: latest.version_id },
+        },
+      },
+      { type: "resource", instanceId, resourceType: origin.kind, name },
       name,
     );
   }

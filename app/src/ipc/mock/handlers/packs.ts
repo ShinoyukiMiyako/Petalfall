@@ -1,10 +1,13 @@
 // 实例页「资源」标签的假后端：资源包与光影存在实例内容里（与 list_instance_content 同一份），启停、切换光影、移除与添加
 // 都改它。互斥、等游戏关掉与本地包被拒的报错与后端同码同文；设置文件一律当作在，设置文件不在的情形由测试改写 list_packs 来演。
+// 检查更新读不到真文件的哈希，按文件名与大小对 mock 目录里的版本认来源。
 
 import { IpcError } from "../../errors";
-import type { InstancePacksDto, LocalPackResult, PackKindDto } from "../../packs";
+import type { InstancePacksDto, LocalPackResult, PackKindDto, PackOriginDto } from "../../packs";
+import { byCodeUnit, mockProjects, newestFirst, sourceVersions } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameClosed, mockPackContent, withMockInstance } from "./instances";
+import { mockInstance, pickBest } from "./mods";
 
 /** 假后端读不到真包，几个种子包的说明写在这里；别的包没有说明。图标一律没有，界面回落到类型图标。 */
 const DESCRIPTIONS: Record<string, string> = {
@@ -64,7 +67,36 @@ function addLocalPack(id: string, source: string): { file_name: string; kind: Pa
   return { file_name: fileName, kind: guessed };
 }
 
+/** 与后端一样：认出来源的才列，新版本只取标明支持实例游戏版本、又比装着的新、文件还不在同一个文件夹里的那个。 */
+function checkPackUpdates(id: string): PackOriginDto[] {
+  const content = mockPackContent(id);
+  const instance = mockInstance(id);
+  const byName = (a: { file_name: string }, b: { file_name: string }) => byCodeUnit(a.file_name, b.file_name);
+  const packs = [
+    ...[...content.resource_packs].sort(byName).map((p) => ({ kind: "resource_pack" as const, pack: p })),
+    ...[...content.shader_packs].sort(byName).map((p) => ({ kind: "shader" as const, pack: p })),
+  ];
+  const present = (kind: PackKindDto, fileName: string) => packs.some((p) => p.kind === kind && p.pack.file_name === fileName);
+  return packs.flatMap(({ kind, pack }): PackOriginDto[] => {
+    if (pack.is_dir) return [];
+    for (const project of mockProjects()) {
+      if (project.resourceType !== kind) continue;
+      for (const source of project.sources) {
+        const versions = newestFirst(sourceVersions(source));
+        const current = versions.find((v) => v.file_name === pack.file_name && (v.file_size === null || v.file_size === pack.size_bytes));
+        if (current === undefined) continue;
+        const [compat, best] = pickBest(kind, versions, instance);
+        const newer = best !== null && compat.kind === "match" && versions.indexOf(best) < versions.indexOf(current) && !present(kind, best.file_name);
+        return [{ kind, file_name: pack.file_name, platform: source.platform, project_id: source.projectId, title: project.title, current, latest: newer ? best : null }];
+      }
+    }
+    return [];
+  });
+}
+
 export const handlers: MockHandlers = {
+  check_pack_updates: (args): PackOriginDto[] => checkPackUpdates(str(args, "id")),
+
   list_packs: (args): InstancePacksDto => {
     const id = str(args, "id");
     const content = mockPackContent(id);

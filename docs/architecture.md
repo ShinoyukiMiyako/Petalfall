@@ -409,7 +409,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | `tasks.rs` | 长任务登记与取消（`TaskRegistry`）、前端任务表的持久化（`TaskJournal`） |
 | `events.rs` | 门面事件转发成 Tauri 事件 |
 | `textures.rs` | 自定义协议 `petalfall-tex`：从游戏 jar 读取原版材质给前端，不经过门面锁 |
-| `packs.rs` | 实例页「资源」标签：资源包与光影的列表（图标登记到材质协议）、启停与排序、切换光影、移至回收站、从本地添加 |
+| `packs.rs` | 实例页「资源」标签：资源包与光影的列表（图标登记到材质协议）、启停与排序、切换光影、移至回收站、从本地添加、认出平台来源与检查更新 |
 | `logging.rs` | tracing subscriber，每次启动写一个日志文件 |
 | `window.rs` | 主窗口兜底显示；自更新安装程序没拉起来时重新显示主窗口（插件拉起之前已把窗口藏起）；生产构建关闭 WebView2 浏览器快捷键；装上原生拖放、渲染进程故障后的自动重载、页面可见性同步与标题栏拖动的收尾 |
 | `window_state.rs` | 主窗口记住大小、位置与是否最大化，存在 `<数据目录>/window-state.json`：记常态时客户区的屏幕物理矩形与当时的缩放比例，最小化期间的变化不记。启动时在窗口隐藏期间摆回去：落到与记下的矩形重叠最多的那块屏，尺寸按逻辑像素换到那块屏现在的缩放，再整个夹进它的工作区；哪块屏都不重叠就居中到主屏。最小尺寸以窗口配置为底、按界面缩放放大（见 `ui_scale.rs`），摆位与运行中改缩放后的夹回都用放大后的值。上次是最大化的，隐藏期间先撑到工作区大小，前端首帧后经 `reveal_main_window` 一次 `SetWindowPlacement(SW_SHOWMAXIMIZED)` 直接最大化地显示，还原矩形设成记下的常态矩形；不在隐藏时调 tao 的最大化：它对隐藏的窗口只记下标志，到显示时才真的最大化，首帧会按常态的尺寸排版，先撑到工作区大小再调又会让还原矩形变成工作区大小。窗口停止变化 1 秒后原子写一次，退出时再补一次；文件读不出按首次启动处理并记 warn，不拦启动 |
@@ -1067,8 +1067,10 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 - 这两条在设置文件不在时报 `pack_settings_missing`（`detail.kind` 为 `resource_pack` 或 `shader`），不新建：游戏或光影 Mod 第一次运行才写出它们，提前新建一份 `options.txt` 会让整合包里默认设置模组要铺的那份不再生效（见启动前补全 `options.txt` 的一段）。
 - `remove_pack(id, kind, fileName)` 把一个包（文件或文件夹）移至回收站，游戏设置里指着它的那一项不改，游戏读设置时自己去掉已经不在的包；文件被别的程序占着时报 `mod_file_busy`。
 - `add_local_packs(id, paths)` 把本地 `.zip` 与文件夹按内容放进 `resourcepacks/` 或 `shaderpacks/`：根上有 `shaders/` 是光影；有 `pack.mcmeta` 是资源包，但只有 `data/`、没有 `assets/` 的是数据包，拒绝。只有 `modrinth.index.json` 或 `manifest.json` 的是整合包，拒绝。逐项返回 `{ status: "ok", source, file_name, kind }` 或 `{ status: "error", source, error }`，被拒的错误码 `local_pack_refused`，`detail.reason` 为 `not_pack`、`data_pack`、`modpack`、`unreadable`、`unusable_name`、`name_taken`，都带 `file_name`，后两种另带 `folder`。每项先复制进暂存区再改名落位，文件夹逐层复制、不跟随链接；同名的不覆盖，不替玩家启用。
+- `check_pack_updates(id)` 只读、不占实例锁，认出资源包与光影各自来自哪个平台的哪一版，并给出适合本实例的新版本。没有卷宗，与数据包一样按文件哈希反查：先 Modrinth（SHA-1），认不出的再问 CurseForge（指纹）。只看 `.zip`，文件夹形式的包、哪个平台都认不出的、盘上文件名与平台文件名不一致的（更新按文件名认旧文件，改过名的认不出）都不列。逐项返回 `{ kind, file_name, platform, project_id, title, current, latest }`，`latest` 取发现页安装面板对这个实例挑的那个版本，且只认标明支持实例游戏版本的，比装着的旧或相同、或它的文件已在同一个文件夹里（共用目录的另一个实例装的）时为 null。更新不另设命令，前端照发现页安装排 `install_resource`：旧文件移至回收站，启用列表与光影设置改指新文件（见上文 `install_resource` 换掉旧版本的一段）。
 - 四条写命令都以 `modifying` 占住实例，并按工作目录与平台安装换版本时改设置的那一步依次进行（`resources.rs` 的 `SETTINGS_LOCKS`），不隔离的几个实例共用同一份 `options.txt` 与同一个资源包文件夹。除添加外都先查 `ensure_game_closed`。
 - 前端：资源包照游戏资源包界面的样子排，启用的在前、越靠上越优先，未启用的在后按名称；启用一个时它排到最上面，上移、下移在行尾的更多菜单里，发给后端前反转成加载顺序。光影同一时刻最多启用一个。查询键是 `content:<id>:packs`，与 `content:<id>` 一起失效；写完后不隔离时连同别的不隔离实例的 `content:` 一起失效。启停、排序、切换与移除在本实例或共用工作目录的不隔离实例游戏中时禁用并挂横幅说明（`state/selectors.ts` 的 `sharedWorkingDirGame`），添加只看实例有没有被任务占着。停在这个标签时拖进窗口的 `.zip` 当资源包或光影添加（见「窗口拖放」）。概览的「资源包与光影」卡保留为摘要，页头的「管理」跳到这个标签。
+- 前端的检查更新：与 Mod 一样在打开实例页时查一次，查询键 `pack-updates:<id>`，添加、移除与资源包或光影的平台安装落地时连同共用工作目录的不隔离实例一起失效；新版本按实例的游戏版本挑，实例升级、升级退回与整合包更新、回滚落地或中途停下时也失效，并属于随游戏目录与实例改名失效的那一批。有新版本时「资源」标签挂「N 更新」，行标题后跟「可更新到 x」、行尾给「更新」，卡头的「检查更新」换成「全部更新 · N」（只排这张卡里的，已在排队的不再排）。更新照发现页安装排 `install_resource`，同一工程的几个文件只排一次，排上之后到装好前这一行转圈（`state/tasks.ts` 的 `packProjectsBeingInstalled`），禁用条件与移除相同。行菜单的「查看详情」到发现页打开这个工程并选好当前实例，换版本在那里选；认不出来源的带原因禁用。
 
 `installed_sources` 一次给出全部实例已装 Mod 的平台来源（卷宗与 mods 目录的文件名 join，禁用态也算），只读、不占实例锁；某个实例读不出时只让那一项带上错误。发现页的「已安装到 n 个实例」用它，不再逐个实例调 `list_mods`。
 
