@@ -2787,7 +2787,8 @@ pub(crate) mod tests {
             tmp.path().join("data"),
             tmp.path().join("mc"),
         )
-        .with_manifest_url(format!("{}/manifest.json", server.uri()));
+        .with_manifest_url(format!("{}/manifest.json", server.uri()))
+        .with_modrinth_base(server.uri());
         off.set_isolation_policy(IsolationPolicy::Disabled);
         let outcome = off
             .install_modpack(
@@ -2860,7 +2861,8 @@ pub(crate) mod tests {
             tmp.path().join("data-off"),
             tmp.path().join("mc-off"),
         )
-        .with_manifest_url(format!("{}/manifest.json", server.uri()));
+        .with_manifest_url(format!("{}/manifest.json", server.uri()))
+        .with_modrinth_base(server.uri());
         off.set_isolation_policy(IsolationPolicy::Disabled);
         let outcome = off
             .install_modpack(
@@ -3165,7 +3167,8 @@ pub(crate) mod tests {
             tmp.path().join("data"),
             tmp.path().join("mc"),
         )
-        .with_manifest_url(format!("{}/manifest.json", server.uri()));
+        .with_manifest_url(format!("{}/manifest.json", server.uri()))
+        .with_modrinth_base(server.uri());
         off.set_isolation_policy(IsolationPolicy::Disabled);
         let template = off.template_dir();
         std::fs::create_dir_all(&template).unwrap();
@@ -8620,6 +8623,7 @@ pub(crate) mod tests {
         let mc = tmp.path().join("mc");
         let petalfall = Petalfall::for_test(config, tmp.path().join("data"), mc.clone())
             .with_manifest_url(format!("{}/manifest.json", server.uri()))
+            .with_modrinth_base(server.uri())
             .with_source_routes(
                 Arc::new(crate::sources::tests::Routes {
                     official: server.uri(),
