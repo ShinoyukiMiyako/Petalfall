@@ -74,14 +74,24 @@ export const LOG_COPY = {
   source: { all: "全部来源", launcher: APP_NAME, game: "游戏" },
   copy: "复制当前显示的日志",
   copied: (lines: number) => `已复制 ${lines} 行`,
-  openFolder: "打开日志文件夹",
+  /** 打开的是游戏自己写日志的 logs 文件夹，与旁边定位启动日志文件的按钮区分开。 */
+  openFolder: "打开游戏日志文件夹",
   openFile: "打开日志文件",
   wrap: "自动换行",
   /** 日志区的读屏名。 */
   region: "日志输出",
-  /** 省略说明条分成前后两段，中间的行数放在定宽槽里。 */
-  omitted: (_lines: number) => ({ lead: "较早的 ", tail: " 行已省略，完整日志见 latest.log" }),
+  /** 省略说明条分成前后两段，中间的行数放在定宽槽里；完整的日志由条上的「打开日志文件」找到。 */
+  omitted: (_lines: number) => ({ lead: "较早的 ", tail: " 行已省略" }),
   /** 读屏播报。 */
   newErrors: (count: number) => `新增 ${count} 条错误`,
   jumpToLatest: "跳到最新",
+  /** 搜索框的占位与读屏名。 */
+  search: "搜索日志",
+  /** 第几处 / 共几处。 */
+  matchCount: (current: number, total: number) => `${current}/${total}`,
+  /** 计数的读屏说法。 */
+  matchStatus: (current: number, total: number) => `第 ${current} 处，共 ${total} 处`,
+  noMatches: "无结果",
+  prevMatch: "上一处",
+  nextMatch: "下一处",
 } as const;

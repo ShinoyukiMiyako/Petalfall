@@ -22,5 +22,5 @@ it("日志的行数与错误数分单复数", () => {
   expect([0, 1, 2].map(LOG_COPY.copied)).toEqual(["Copied 0 lines", "Copied 1 line", "Copied 2 lines"]);
   expect([1, 3].map(LOG_COPY.newErrors)).toEqual(["1 new error", "3 new errors"]);
   const omitted = [1, 120].map((n) => `${LOG_COPY.omitted(n).lead}${n}${LOG_COPY.omitted(n).tail}`);
-  expect(omitted).toEqual(["Omitted 1 earlier line. The full log is in latest.log", "Omitted 120 earlier lines. The full log is in latest.log"]);
+  expect(omitted).toEqual(["Omitted 1 earlier line", "Omitted 120 earlier lines"]);
 });

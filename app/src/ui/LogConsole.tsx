@@ -10,14 +10,28 @@
 // 有日志、但当前筛选下一行都不剩时，日志区里显示页面放进 filteredEmpty 插槽的一行弱色说明；
 // 一行日志都没有属于「从没启动过」，由页面换成空状态，不在这里处理。
 // 不闪烁的实时光标：游戏可能运行数小时，常驻动画违背克制原则。
+// 搜索：在当前筛选下显示的行的正文里找关键词，不分大小写，每一处都高亮，当前一处另加强调；回车、Shift+回车与两个箭头键
+// 在各处之间前后跳，首尾相接。只找、不筛：不含关键词的行照常显示。搜索词由页面持有（换对局、换筛选时保留），
+// 页面放进 picker 插槽的选择控件（日志页的对局选择）排在搜索框前面。
 
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { Icon } from "../art/Icon";
 import { clock } from "../domain/format";
 import { fade, insertItemFade, popMark, scrollGlide, SPRING_PARAMS, springAt, springs, tweenAt } from "../lib/motion";
-import { cssVars, cx } from "../lib/util";
+import { cssVars, cx, isImeComposing } from "../lib/util";
 import { Appear } from "./Appear";
 import { Button } from "./Button";
 import { CardHeader } from "./CardHeader";
@@ -25,6 +39,7 @@ import { LOG_COPY } from "./copy";
 import { IconButton } from "./IconButton";
 import { CopyButton, type CopyHandler } from "./KV";
 import styles from "./LogConsole.module.css";
+import { SearchInput } from "./SearchInput";
 
 export type LogLevel = "info" | "warn" | "error";
 export type LogSource = "game" | "launcher";
@@ -58,6 +73,8 @@ export const WRAP_RENDER_LIMIT = 2000;
 export const ERROR_ANNOUNCE_INTERVAL_MS = 5000;
 const LIST_PADDING_TOP = 8;
 const LIST_PADDING_BOTTOM = 14;
+/** 当前一处离视口左右边缘不到这么近就算没露全，横向滚到它居中。 */
+const MATCH_EDGE = 32;
 
 /** 滚动补间途中交给虚拟列表的找补判据：一律不找补（理由见组件里的 glideTo）。 */
 const HOLD_SCROLL_ADJUSTMENT = () => false;
@@ -194,6 +211,73 @@ export function longestTextColumns(lines: readonly LogConsoleLine[]): number {
   return longest;
 }
 
+/** 一次搜索找到的全部位置，按出现先后：第 k 处在显示的第 line[k] 行正文的 start[k] 起，长 length（各处等长）。 */
+export interface LogMatches {
+  line: readonly number[];
+  start: readonly number[];
+  length: number;
+}
+
+const NO_MATCHES: LogMatches = { line: [], start: [], length: 0 };
+
+/**
+ * 不分大小写比较用的写法：折成小写，长度与原文一致，找到的位置直接用在原文上高亮。少数字符折成小写后变长
+ * （İ 折成 i 加一个附加点），整串折叠的话它后面的位置全都错开，这样的字符保留原样。
+ */
+export function foldCase(text: string): string {
+  const lower = text.toLowerCase();
+  if (lower.length === text.length) return lower;
+  let out = "";
+  for (const ch of text) {
+    const folded = ch.toLowerCase();
+    out += folded.length === ch.length ? folded : ch;
+  }
+  return out;
+}
+
+const FOLDED_TEXT = new WeakMap<LogConsoleLine, string>();
+
+/**
+ * 在这些行的正文里找出 needle 的每一处，不分大小写、互不重叠；needle 为空时一处都没有。折叠后的正文按行对象缓存：
+ * 实时会话每批新行都要重找一遍，只有新来的几行需要折叠，几千行逐个 indexOf 在一毫秒上下。
+ */
+export function findLogMatches(lines: readonly LogConsoleLine[], needle: string): LogMatches {
+  if (needle === "") return NO_MATCHES;
+  const folded = foldCase(needle);
+  const line: number[] = [];
+  const start: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    let text = FOLDED_TEXT.get(lines[i]);
+    if (text === undefined) {
+      text = foldCase(lines[i].text);
+      FOLDED_TEXT.set(lines[i], text);
+    }
+    for (let at = text.indexOf(folded); at !== -1; at = text.indexOf(folded, at + folded.length)) {
+      line.push(i);
+      start.push(at);
+    }
+  }
+  return { line, start, length: folded.length };
+}
+
+/** 第 row 行的第一处在全部里排第几；这一行没有时是排在它后面的第一处，都没有时等于总数。 */
+function firstMatchAtOrAfter(matches: LogMatches, row: number): number {
+  let lo = 0;
+  let hi = matches.line.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (matches.line[mid] < row) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** 当前一处：第 k 处所在的行对象与行内位置。行对象不随新行追加、头部截掉而变，按它找回来的还是同一处。 */
+interface MatchAnchor {
+  line: LogConsoleLine;
+  start: number;
+}
+
 /** 行对象的稳定键：环形缓冲从头部丢行时下标会整体平移，测量缓存不能按下标记。 */
 const LINE_KEYS = new WeakMap<LogConsoleLine, number>();
 let nextLineKey = 0;
@@ -252,10 +336,19 @@ export interface LogConsoleProps {
   dropped: number;
   /** 会话进行中、实时输出。 */
   live: boolean;
+  /** 正在显示的是哪一份日志：换了一份（日志页换了对局）就回到底部重新贴底跟随，不停在上一份的滚动位置上。 */
+  viewKey?: string;
   level: LogLevelFilter;
   source: LogSourceFilter;
   /** 两组小号分段控件（级别、来源），由页面放入。 */
   filters?: ReactNode;
+  /** 排在搜索框前面的选择控件（日志页的对局选择），由页面放入并定宽。 */
+  picker?: ReactNode;
+  /** 搜索词，由页面持有。 */
+  query: string;
+  onQueryChange: (query: string) => void;
+  /** 搜索框的输入元素：页面登记 Ctrl+F 时聚焦它。 */
+  searchRef?: Ref<HTMLInputElement>;
   /** 有日志但当前筛选下一行不剩时，日志区里的一行说明（「当前筛选下没有日志行」）。 */
   filteredEmpty?: ReactNode;
   /** 复制当前显示的行，契约同 CopyButton。 */
@@ -265,6 +358,7 @@ export interface LogConsoleProps {
   onOpenFolder?: () => void;
   /** 暂时打不开日志文件夹时的原因（例如安装、补全占用实例期间）：给了就把文件夹按钮置灰，悬停与聚焦显示它。 */
   openFolderDisabledReason?: string;
+  /** 在文件夹中定位正在显示的这一份日志：头部的文件按钮与省略说明条上的按钮都走它。 */
   onOpenLogFile?: () => void;
   className?: string;
 }
@@ -275,9 +369,14 @@ export function LogConsole({
   lines,
   dropped,
   live,
+  viewKey,
   level,
   source,
   filters,
+  picker,
+  query,
+  onQueryChange,
+  searchRef,
   filteredEmpty,
   onCopy,
   copyFeedbackMs,
@@ -318,6 +417,8 @@ export function LogConsole({
     overscan: 12,
     paddingStart: LIST_PADDING_TOP + omittedPad,
     paddingEnd: LIST_PADDING_BOTTOM,
+    // 省略说明条叠在视口顶上：压在它下面的行不算看得见，跳到某一处时也不停在它底下
+    scrollPaddingStart: omittedPad,
   });
 
   // 切换换行后行高全部失效：丢掉测量缓存，按新模式重排
@@ -453,6 +554,120 @@ export function LogConsole({
     [],
   );
 
+  // 搜索按延后的词算：几千行里逐字找、整批行重新高亮，不让打字等它
+  const needle = useDeferredValue(query);
+  const matches = useMemo(() => findLogMatches(shown, needle), [shown, needle]);
+  const total = matches.line.length;
+  const [anchor, setAnchor] = useState<MatchAnchor | null>(null);
+  /** 当前一处在这一批里排第几：行还在、这一处还匹配时找得回来，否则为 -1。 */
+  const anchored = useMemo(() => {
+    if (anchor === null || total === 0) return -1;
+    const row = shown.lastIndexOf(anchor.line);
+    if (row < 0) return -1;
+    for (let k = firstMatchAtOrAfter(matches, row); k < total && matches.line[k] === row; k++) {
+      if (matches.start[k] === anchor.start) return k;
+    }
+    return -1;
+  }, [anchor, matches, shown, total]);
+  // 这一次渲染换了一份日志（提交时才记下）：当作新打开的一份，从第一处起
+  const seenView = useRef(viewKey);
+  const viewChanged = seenView.current !== viewKey;
+  // 找不回来（换了词，或那一行被筛掉、从头部截掉了）时从视口顶上那一行往下找最近的一处，下面没有就取最后一处：
+  // 贴底看实时日志时搜索，落在离当前位置最近的上方，不一下跳回开头。还没量出视口时按停在开头算
+  const range = virtualizer.range;
+  const topRow = viewChanged || range === null ? 0 : range.startIndex;
+  const current = total === 0 ? null : anchored >= 0 ? anchored : Math.min(firstMatchAtOrAfter(matches, topRow), total - 1);
+  // 换算出来的当前一处随即记成锚点：之后滚动视口它不再跟着变，新行进来也还是同一处
+  useLayoutEffect(() => {
+    if (current === null || anchored >= 0) return;
+    setAnchor({ line: shown[matches.line[current]], start: matches.start[current] });
+  }, [current, anchored, shown, matches]);
+
+  /** 下一次渲染出当前一处之后，把它横向滚进视野（不换行时长行的后半截在视口右边外面）。 */
+  const revealColumn = useRef(false);
+  /**
+   * 把第 k 处所在的行滚进视野：整行已经露在视口里（不算压在省略说明条下面的那一截）就不动；
+   * 要滚的话先停下贴底跟随，不然下一批新行又把视口拽回底部。看不看得见按滚动区此刻的位置算，不按虚拟列表记下的：
+   * 换了一份日志时刚写下贴底的位置，它要等下一帧的滚动事件才知道。
+   */
+  const revealMatch = (k: number) => {
+    revealColumn.current = true;
+    const row = matches.line[k];
+    const el = scrollRef.current;
+    const item = virtualizer.measurementsCache[row];
+    if (el === null || item === undefined) return;
+    if (item.start >= el.scrollTop + omittedPad && item.end <= el.scrollTop + el.clientHeight) return;
+    endGlide();
+    stuckRef.current = false;
+    setStuck(false);
+    virtualizer.scrollToIndex(row, { align: "center" });
+  };
+  const stepMatch = (delta: 1 | -1) => {
+    if (current === null) return;
+    const k = (current + delta + total) % total;
+    setAnchor({ line: shown[matches.line[k]], start: matches.start[k] });
+    revealMatch(k);
+  };
+  // 换了一份日志：回到开头一列、重新贴底；正在搜索、第一处又不在底部那一屏里时滚到第一处。
+  // 换了搜索词：落到新的当前一处
+  const revealedFor = useRef("");
+  useLayoutEffect(() => {
+    if (viewChanged) {
+      seenView.current = viewKey;
+      endGlide();
+      stuckRef.current = true;
+      setStuck(true);
+      const el = scrollRef.current;
+      if (el !== null) {
+        el.scrollLeft = 0;
+        el.scrollTop = el.scrollHeight;
+      }
+    } else if (needle === revealedFor.current) {
+      return;
+    }
+    revealedFor.current = needle;
+    if (current !== null) revealMatch(current);
+  });
+  useLayoutEffect(() => {
+    if (!revealColumn.current) return;
+    const el = scrollRef.current;
+    if (el === null) return;
+    const mark = el.querySelector<HTMLElement>("[data-current-match]");
+    // 那一行还没渲染出来（虚拟列表在滚动之后的那次渲染才换上它）：等下一次
+    if (mark === null) return;
+    revealColumn.current = false;
+    if (wrap) return;
+    const box = el.getBoundingClientRect();
+    const hit = mark.getBoundingClientRect();
+    if (hit.left >= box.left + MATCH_EDGE && hit.right <= box.right - MATCH_EDGE) return;
+    el.scrollLeft += hit.left + hit.width / 2 - (box.left + box.width / 2);
+  });
+  const onSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter" || isImeComposing(event)) return;
+    event.preventDefault();
+    stepMatch(event.shiftKey ? -1 : 1);
+  };
+
+  /** 正文里的各处换成高亮；当前一处另带标记，横向找它时按这个属性取。 */
+  const highlighted = (text: string, row: number): ReactNode => {
+    let k = firstMatchAtOrAfter(matches, row);
+    if (k >= total || matches.line[k] !== row) return text;
+    const parts: ReactNode[] = [];
+    let at = 0;
+    for (; k < total && matches.line[k] === row; k++) {
+      const start = matches.start[k];
+      if (start > at) parts.push(text.slice(at, start));
+      parts.push(
+        <mark key={k} className={styles.match} data-current-match={k === current || undefined}>
+          {text.slice(start, start + matches.length)}
+        </mark>,
+      );
+      at = start + matches.length;
+    }
+    if (at < text.length) parts.push(text.slice(at));
+    return parts;
+  };
+
   const totalSize = virtualizer.getTotalSize();
   /** 上一次提交时的显示状态：判断这一次是不是只在两头增删了行。 */
   const committed = useRef({ shown, level, source, wrap, omittedPad, userChanged: false });
@@ -573,6 +788,7 @@ export function LogConsole({
                 feedbackMs={copyFeedbackMs}
                 disabled={shown.length === 0}
               />
+              {onOpenLogFile !== undefined && <IconButton icon="file-text" label={LOG_COPY.openFile} size="sm" onClick={onOpenLogFile} />}
               {onOpenFolder !== undefined && (
                 <IconButton icon="folder" label={LOG_COPY.openFolder} size="sm" disabledReason={openFolderDisabledReason} onClick={onOpenFolder} />
               )}
@@ -580,7 +796,39 @@ export function LogConsole({
             </>
           }
         />
-        {filters !== undefined && <div className={styles.filters}>{filters}</div>}
+        {/* 查找一组、筛选一组，放不下时筛选整组换到下一行，组内不拆开 */}
+        <div className={styles.tools}>
+          <div className={styles.find}>
+            {picker}
+            <SearchInput
+              ref={searchRef}
+              size="sm"
+              value={query}
+              onChange={onQueryChange}
+              onKeyDown={onSearchKeyDown}
+              placeholder={LOG_COPY.search}
+              aria-label={LOG_COPY.search}
+              shortcut={["Ctrl", "F"]}
+              className={styles.search}
+            />
+            <div className={styles.steps}>
+              {/* 计数槽定宽、数字等宽：打字时位数变化不推动后面的两个箭头 */}
+              <span className={styles.matchCount} role="status">
+                {needle === "" ? null : current === null ? (
+                  LOG_COPY.noMatches
+                ) : (
+                  <>
+                    <span aria-hidden="true">{LOG_COPY.matchCount(current + 1, total)}</span>
+                    <span className="sk-sr-only">{LOG_COPY.matchStatus(current + 1, total)}</span>
+                  </>
+                )}
+              </span>
+              <IconButton icon="chevron-up" label={LOG_COPY.prevMatch} size="sm" disabled={total === 0} focusableWhenDisabled onClick={() => stepMatch(-1)} />
+              <IconButton icon="chevron-down" label={LOG_COPY.nextMatch} size="sm" disabled={total === 0} focusableWhenDisabled onClick={() => stepMatch(1)} />
+            </div>
+          </div>
+          {filters !== undefined && <div className={styles.filters}>{filters}</div>}
+        </div>
       </div>
       <div className={styles.area}>
         <div
@@ -636,7 +884,7 @@ export function LogConsole({
                   <span className={styles.level}>{LEVEL_TEXT[line.level]}</span>
                   <span className={styles.source}>{SOURCE_TEXT[line.source]}</span>
                   <span className={styles.text}>
-                    {line.text}
+                    {highlighted(line.text, item.index)}
                     {live && item.index === lastIndex && <span className={styles.cursor} aria-hidden="true" />}
                   </span>
                 </div>

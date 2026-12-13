@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 import { instanceSettingsFromDto, type InstanceSettings } from "../../domain/adapt";
-import { lastCrash, lastLaunchLog, type CrashReportDto, type LaunchLogDto } from "../../ipc/diagnostics";
+import { lastCrash, lastLaunchLog, launchLog, listLaunchLogs, type CrashReportDto, type LaunchLogDto, type LaunchSessionDto } from "../../ipc/diagnostics";
 import { listHistory, rollbackChecks, type HistoryEvent, type RollbackCheck } from "../../ipc/history";
 import { getInstanceSettings, listInstanceContent, previewInstanceMove, type InstanceContentDto, type MovePreviewDto } from "../../ipc/instances";
 import { previewModpackExport, type ModpackExportPreviewDto } from "../../ipc/modpack";
@@ -11,12 +11,14 @@ import { checkUpdates, listMods, modDependencyReport, modUpdateChangelog, type I
 import { invalidate, resources, useResource, type ResourceResult } from "../resource";
 import { wordedMovePreview, wordedRollbackCheck } from "../worded-reasons";
 
-export type { CrashClueDto, CrashReportDto, CrashSuspectDto, LaunchLogDto } from "../../ipc/diagnostics";
+export type { CrashClueDto, CrashReportDto, CrashSuspectDto, LaunchLogDto, LaunchSessionDto } from "../../ipc/diagnostics";
 export type { HistoryEvent, RollbackCheck } from "../../ipc/history";
 export type { InstanceContentDto, MoveBlockerDto, MovePreviewDto, PackDto, ResourcePackDto, ShaderPackDto, WorldDto } from "../../ipc/instances";
 export type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyNode, ModDependencyReport, ModMetadata, ModSource, RepairTarget, UnresolvedRequirement, UpdateCandidate, UpdateHold } from "../../ipc/mods";
 /** 补装计划只在点「安装缺少的前置」时联网算一次，结果直接交给确认框，不进资源缓存。 */
 export { planDependencyRepair } from "../../ipc/mods";
+/** 日志页的「打开日志文件」：路径由后端按实例与开始时刻解析，不进资源缓存。 */
+export { revealLaunchLog } from "../../ipc/diagnostics";
 export type { InstancePacksDto, ListedResourcePackDto, ListedShaderPackDto, PackKindDto } from "../../ipc/packs";
 export { EXPORT_EXTRAS } from "../../ipc/modpack";
 export type { ExportBundledModDto, ExportExtra, ExportExtraStatDto, ModpackExportOptions, ModpackExportPreviewDto } from "../../ipc/modpack";
@@ -80,6 +82,22 @@ export function useLastCrash(id: string | null): ResourceResult<CrashReportDto |
 /** log:<id> —— 最近一次启动的日志；游戏退出时失效。 */
 export function useLastLaunchLog(id: string | null): ResourceResult<LaunchLogDto | null> {
   return useResource(key("log", id), () => lastLaunchLog(need(id)));
+}
+
+/** log:<id>:sessions —— 保留着的各局，新的在前；随 log:<id> 前缀在开局（后端建好这一局的日志之后）、启动失败与游戏退出时失效。 */
+export function useLaunchSessions(id: string | null): ResourceResult<LaunchSessionDto[]> {
+  return useResource(key("log", id, "sessions"), () => listLaunchLogs(need(id)));
+}
+
+/**
+ * log:<id>:<开始时刻> —— 以前的某一局；startedAt 为 null 时不请求。归档的日志不再变，缓存着的一份一直可用；
+ * 那一局被轮换淘汰时读回 null。
+ */
+export function useEarlierLaunchLog(id: string | null, startedAt: number | null): ResourceResult<LaunchLogDto | null> {
+  return useResource(startedAt === null ? null : key("log", id, String(startedAt)), () => {
+    if (startedAt === null) throw new Error("未启用的查询不应发出请求");
+    return launchLog(need(id), startedAt);
+  });
 }
 
 /** mod-updates:<id> —— 平台上有新版本的 Mod；装、更新、移除 Mod 后失效。 */

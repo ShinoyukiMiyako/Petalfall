@@ -2093,7 +2093,7 @@ describe("实例详情：工作目录与实例设置的占用", () => {
     click(byRole("tab", /^日志与历史/));
     await flush();
     expect(text()).toContain("最近一次启动");
-    const consoleFolder = iconButton("打开日志文件夹");
+    const consoleFolder = iconButton("打开游戏日志文件夹");
     await expectLockedWith(consoleFolder, folderReason);
     click(consoleFolder);
 
@@ -2186,7 +2186,7 @@ describe("实例详情：工作目录与实例设置的占用", () => {
     click(iconButton("打开 mods 文件夹"));
     click(byRole("tab", /^日志与历史/));
     await flush();
-    click(iconButton("打开日志文件夹"));
+    click(iconButton("打开游戏日志文件夹"));
     click(byRole("tab", /^崩溃诊断/));
     await flush();
     click(iconButton("打开"));

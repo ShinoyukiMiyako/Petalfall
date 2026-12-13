@@ -61,6 +61,50 @@
   box-shadow: 0 0 0 2px var(--sk-surface);
 }
 
+/*
+ * 头部下面的工具行：查找一组（页面放的选择控件、搜索框、计数、上一处与下一处）在前，筛选一组在后。
+ * 查找组的基准宽装得下定宽的选择控件、最窄的搜索框与后面三件，两组并排放不下时筛选整组换到下一行，查找组铺满这一行
+ */
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sk-space-8);
+}
+
+.find {
+  display: flex;
+  flex: 1 1 440px;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.search {
+  flex: 1 1 160px;
+  min-width: 120px;
+}
+
+/* 计数与两个箭头挨得紧一些，读作搜索框的附属 */
+.steps {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--sk-space-2);
+}
+
+/* 计数槽按七个等宽数字定宽（「无结果」也放得下），数字变了位数不推动后面的箭头 */
+.matchCount {
+  flex: none;
+  min-width: 7ch;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--sk-lh-caption);
+  text-align: center;
+  white-space: nowrap;
+}
+
 .filters {
   display: flex;
   flex-wrap: wrap;
@@ -280,6 +324,21 @@
 
 .line[data-level="error"] .text {
   color: color-mix(in srgb, var(--sk-danger) 70%, var(--sk-text));
+}
+
+/*
+ * 搜索命中的每一处铺一层强调色，当前一处换实色。不加内边距：等宽正文里一处的宽度就是那几个字符，
+ * 不换行时画布按字符位数给的宽度与自动换行时的折行位置都不变
+ */
+.match {
+  border-radius: 2px;
+  background: var(--sk-accent-line);
+  color: inherit;
+}
+
+.match[data-current-match] {
+  background: var(--sk-accent);
+  color: var(--sk-accent-ink);
 }
 
 .cursor {
