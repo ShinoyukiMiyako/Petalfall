@@ -128,7 +128,7 @@ fn resolve_game_language(system: &str, index: &AssetObjectsIndex) -> GameLanguag
 
 /// 资源逻辑名里的语言码。1.7 起是 `minecraft/lang/`，`legacy` 索引（1.6）是 `lang/`。`realms/lang/` 不算：
 /// 那是 Realms 界面的翻译，有它不等于游戏有这门语言。
-fn language_code(logical: &str) -> Option<&str> {
+pub(crate) fn language_code(logical: &str) -> Option<&str> {
     let file = logical
         .strip_prefix("minecraft/lang/")
         .or_else(|| logical.strip_prefix("lang/"))?;
@@ -203,6 +203,15 @@ fn names_another_language(options: &[u8]) -> bool {
         .split(|byte| matches!(byte, b'\n' | b'\r'))
         .filter_map(|line| line.strip_prefix(LANG_KEY))
         .any(|value| !value.eq_ignore_ascii_case(GAME_DEFAULT.as_bytes()))
+}
+
+/// `lang:` 行写的语言码，全部小写；没有这一行时为 `None`。写了几行时游戏用最后一行。
+fn written_language(options: &[u8]) -> Option<String> {
+    options
+        .split(|byte| matches!(byte, b'\n' | b'\r'))
+        .filter_map(|line| line.strip_prefix(LANG_KEY))
+        .next_back()
+        .map(|code| String::from_utf8_lossy(code).trim().to_ascii_lowercase())
 }
 
 /// `lang:` 行换成这个版本的大小写后的完整内容，什么都不用改时返回 `None`。
@@ -510,6 +519,39 @@ pub(crate) struct OptionsInputs<'a> {
     /// 配置里的 `follow_system_game_language`。关掉时不补 `lang:`；已有语言的大小写照样跟着版本走，那是让
     /// 文件里已有的选择在这个版本继续生效，不是替玩家选语言。
     pub(crate) follow_system: bool,
+}
+
+/// 这一局的界面会用哪门语言，语言码全部小写；是游戏默认语言时为 `None`。
+///
+/// 在补全 options.txt（[`fill_missing_options`]）之前就要知道，所以照补全的口径推：options.txt 在就看它，不在就看
+/// 等着铺过去的模组默认设置（[`MOD_DEFAULT_OPTIONS`]），都没写语言的按 `system` 补。`system` 是系统语言标签，
+/// 「游戏语言跟随系统语言」关着时传 `None`。
+pub(crate) async fn upcoming_language(
+    system: Option<&str>,
+    index: &AssetObjectsIndex,
+    working_dir: &Path,
+) -> Result<Option<String>> {
+    let written = match read_optional(&working_dir.join(OPTIONS_FILE)).await? {
+        Some(options) => written_language(&options),
+        None => {
+            let mut written = None;
+            for relative in MOD_DEFAULT_OPTIONS {
+                if let Some(options) = read_optional(&working_dir.join(relative)).await? {
+                    written = written.or_else(|| written_language(&options));
+                }
+            }
+            written
+        }
+    };
+    if let Some(code) = written {
+        return Ok((code != GAME_DEFAULT).then_some(code));
+    }
+    Ok(
+        match system.map(|system| resolve_game_language(system, index)) {
+            Some(GameLanguage::Code(code)) => Some(code.to_ascii_lowercase()),
+            Some(GameLanguage::GameDefault | GameLanguage::Unavailable) | None => None,
+        },
+    )
 }
 
 /// 补全的经过，由调用方写进启动日志。
@@ -1683,6 +1725,43 @@ mod tests {
     }
 
     /// 版本没有资源索引时无从判断写法，语言行原样留着，也不算失败。
+    /// 补全之前推出的语言与补全之后文件里写着的是同一门：已写的照旧，没写的按系统语言，都没有的是默认语言。
+    #[tokio::test]
+    async fn the_language_is_known_before_the_options_file_is_filled() {
+        let upcoming = async |files: &[(&str, &str)], system: Option<&str>| {
+            let scene = scene(&["minecraft/lang/zh_cn.json", "minecraft/lang/ja_jp.json"]);
+            for (relative, content) in files {
+                let path = scene.working_dir.join(relative);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, content).unwrap();
+            }
+            let index = read_asset_index(&scene.layout, "lang-test").await.unwrap();
+            upcoming_language(system, &index, &scene.working_dir)
+                .await
+                .unwrap()
+        };
+        let zh = Some("zh-CN");
+        let pack = "config/defaultoptions/options.txt";
+
+        assert_eq!(upcoming(&[], zh).await.as_deref(), Some("zh_cn"));
+        assert_eq!(upcoming(&[], Some("en-US")).await, None);
+        assert_eq!(upcoming(&[], Some("ko-KR")).await, None, "索引里没有");
+        assert_eq!(upcoming(&[], None).await, None);
+        let chosen = [("options.txt", "fov:0.0\r\nlang:zh_CN\r\n")];
+        assert_eq!(upcoming(&chosen, None).await.as_deref(), Some("zh_cn"));
+        assert_eq!(upcoming(&[("options.txt", "lang:en_us\n")], zh).await, None);
+        let silent = [("options.txt", "fov:0.0\n"), (pack, "lang:ja_jp\n")];
+        assert_eq!(
+            upcoming(&silent, zh).await.as_deref(),
+            Some("zh_cn"),
+            "options.txt 在，模组的默认设置不会再铺过去"
+        );
+        assert_eq!(
+            upcoming(&[(pack, "lang:ja_jp\n")], zh).await.as_deref(),
+            Some("ja_jp")
+        );
+    }
+
     #[tokio::test]
     async fn existing_language_stays_without_an_asset_index() {
         let scene = scene(V1_8_9);

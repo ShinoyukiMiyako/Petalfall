@@ -1,9 +1,12 @@
 // 通知、动作失败的标题与确认对话框文案的繁体中文译表。
 
+import type { AssetEffect } from "../ipc/launch";
 import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
 import { joinMixed, REINSTALL_LOADER_LABEL } from "./common";
 import type * as zh from "./notices.zh-CN";
+
+const ASSET_EFFECT: Readonly<Record<AssetEffect, string>> = { glyphs: "中文顯示為方塊", language: "介面變為英文", sound: "沒有聲音" };
 
 // ---------------------------------------------------------------- 通知目录
 
@@ -44,6 +47,10 @@ export const TOAST_COPY = {
   templateSaved: (instance: string) => ({ title: `已將「${instance}」的設定儲存為預設`, body: "建立實例時可在確認步驟沿用" }),
   templateCleared: "已清除預設設定",
   offlineLaunched: (name: string) => ({ title: `「${name}」以離線方式啟動`, body: "本次只能進行單人遊戲，無法使用多人伺服器與 Realms" }),
+  assetsMissingInGame: (name, effects) => ({
+    title: `「${name}」的部分資源檔案未下載完成`,
+    body: `本次遊戲可能${effects.map((effect) => ASSET_EFFECT[effect]).join("、")}。下次啟動前將再次補齊`,
+  }),
   viewCrashAction: "檢視診斷",
   autoBackupFailed: (instance: string, message: string) => ({ title: `「${instance}」的自動備份未完成`, body: message }),
   backupsNotMoved: (name: string, path: string) => ({ title: `「${name}」的存檔備份未能一併重新命名`, body: `備份仍在 ${path}` }),

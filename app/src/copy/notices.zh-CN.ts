@@ -1,7 +1,10 @@
 // 通知、动作失败的标题与确认对话框文案的简体中文源表。只放文字：字符串，或只做插值的函数。
 
+import type { AssetEffect } from "../ipc/launch";
 import { APP_NAME } from "../lib/app-info";
 import { joinMixed, REINSTALL_LOADER_LABEL } from "./common";
+
+const ASSET_EFFECT: Readonly<Record<AssetEffect, string>> = { glyphs: "中文显示为方块", language: "界面变为英文", sound: "没有声音" };
 
 // ---------------------------------------------------------------- 通知目录
 
@@ -45,6 +48,11 @@ export const TOAST_COPY = {
   templateCleared: "已清除默认设置",
   /** 失败卡上选了「以离线方式进单人」，游戏起来之后。 */
   offlineLaunched: (name: string) => ({ title: `「${name}」以离线方式启动`, body: "本次游戏只能进入单人游戏，多人服务器与 Realms 不可用" }),
+  /** 游戏起来之后：启动前没能补全的资源文件波及整局游戏。 */
+  assetsMissingInGame: (name: string, effects: readonly AssetEffect[]) => ({
+    title: `「${name}」的部分资源文件未下载完`,
+    body: `本次游戏可能${effects.map((effect) => ASSET_EFFECT[effect]).join("、")}。下次启动前将再次补全`,
+  }),
   viewCrashAction: "查看诊断",
   /** 游戏退出后的自动备份有存档没备份成：正文是第一个失败存档的后端原文。 */
   autoBackupFailed: (instance: string, message: string) => ({ title: `「${instance}」的自动备份未完成`, body: message }),

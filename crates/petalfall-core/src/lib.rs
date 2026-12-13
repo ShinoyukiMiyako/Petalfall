@@ -30,6 +30,7 @@
 
 pub mod appearance;
 pub mod art;
+mod asset_effect;
 pub mod auth;
 mod authlib;
 pub mod base_versions;
@@ -119,6 +120,7 @@ pub mod world_backup;
 pub use appearance::{
     AccentColor, Appearance, AppearanceMode, AppearancePatch, CoverStyle, UiScale,
 };
+pub use asset_effect::AssetEffect;
 pub use base_versions::HiddenVersion;
 pub use bisect::{
     BisectConclusion, BisectEvent, BisectEventSink, BisectReport, BisectUnsupportedReason,

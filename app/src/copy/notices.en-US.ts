@@ -1,8 +1,12 @@
 // 通知、动作失败的标题与确认对话框文案的英文译表。
 
+import type { AssetEffect } from "../ipc/launch";
 import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
 import type * as zh from "./notices.zh-CN";
+
+const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
+const ASSET_EFFECT: Readonly<Record<AssetEffect, string>> = { glyphs: "Chinese text shown as boxes", language: "an English interface", sound: "no sound" };
 
 const mods = (count: number) => (count === 1 ? "1 mod" : `${count} mods`);
 const instances = (count: number) => (count === 1 ? "1 instance" : `${count} instances`);
@@ -51,6 +55,10 @@ export const TOAST_COPY = {
   templateSaved: (instance: string) => ({ title: `Saved the settings of “${instance}” as default settings`, body: "You can reuse them in the “Review” step when creating an instance" }),
   templateCleared: "Cleared the default settings",
   offlineLaunched: (name: string) => ({ title: `Launched “${name}” offline`, body: "This session is singleplayer only. Multiplayer servers and Realms aren't available" }),
+  assetsMissingInGame: (name, effects) => ({
+    title: `Some asset files for “${name}” weren't downloaded`,
+    body: `This session may have ${LIST.format(effects.map((effect) => ASSET_EFFECT[effect]))}. Missing files will be downloaded again before the next launch`,
+  }),
   viewCrashAction: "View diagnosis",
   autoBackupFailed: (instance: string, message: string) => ({ title: `Automatic backup of “${instance}” didn't finish`, body: message }),
   backupsNotMoved: (name: string, path: string) => ({ title: `World backups for “${name}” weren't renamed along with it`, body: `The backups are still in ${path}` }),

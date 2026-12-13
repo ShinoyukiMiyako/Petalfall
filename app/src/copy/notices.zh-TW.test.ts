@@ -7,6 +7,13 @@ it("任务标题自己带直角引号时，内层换成『』", () => {
   expect(CONFIRM_COPY.cancelRepair("補齊「生存」的遊戲檔案", "生存").title).toBe("取消「補齊『生存』的遊戲檔案」？");
 });
 
+it("资源文件没补全而波及整局：后果几项用顿号并列", () => {
+  expect(TOAST_COPY.assetsMissingInGame("生存", ["glyphs", "language"])).toEqual({
+    title: "「生存」的部分資源檔案未下載完成",
+    body: "本次遊戲可能中文顯示為方塊、介面變為英文。下次啟動前將再次補齊",
+  });
+});
+
 it("启用、停用失败各一句；拼接处汉字与英文、数字之间空一格", () => {
   expect([TOAST_COPY.modsToggleFailed(2, true), TOAST_COPY.modsToggleFailed(2, false)]).toEqual(["2 個模組啟用失敗", "2 個模組停用失敗"]);
   expect(TOAST_COPY.settingChanged("生存", "Java", "Java 21").title).toBe("「生存」的 Java 已變更為 Java 21");

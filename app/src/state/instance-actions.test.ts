@@ -2224,6 +2224,28 @@ describe("少量资源文件没下完", () => {
   });
 });
 
+describe("启动前没补全的资源文件", () => {
+  const warnings = () =>
+    store
+      .getState()
+      .toasts.filter((t) => t.tone === "warning")
+      .map((t) => [t.title, t.body]);
+
+  it("波及整局游戏时，游戏起来后说清会看到什么", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 7, offline: false, asset_effects: ["glyphs", "language"] }));
+    await store.actions.launch("生存");
+    expect(sessionOf(store.getState(), "生存")).toMatchObject({ phase: "running" });
+    expect(warnings()).toEqual([["「生存」的部分资源文件未下载完", "本次游戏可能中文显示为方块、界面变为英文。下次启动前将再次补全"]]);
+  });
+
+  it("只少几段声音或一个不缺时后端不带这一项，也就没有通知", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 7, offline: false }));
+    await store.actions.launch("生存");
+    expect(sessionOf(store.getState(), "生存")).toMatchObject({ phase: "running" });
+    expect(warnings()).toEqual([]);
+  });
+});
+
 describe("重试失败的新建", () => {
   const spec = { name: "新世界", mcVersion: "1.21.1", loader: "fabric" as const, loaderVersion: "0.16.10", cover: "grass" };
   /** 后端失败时保留的目录：带着安装标记，结局是失败。 */

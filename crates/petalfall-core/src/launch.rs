@@ -45,6 +45,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
+use crate::asset_effect::{AssetEffect, effects_of_missing, missing_assets_warning};
 use crate::config::MemorySettings;
 use crate::data_format::GuardMode;
 use crate::error::{CoreError, OfflineFallbackRefusal};
@@ -1364,13 +1365,14 @@ impl Petalfall {
                     .await?;
             }
         }
+        let mut asset_effects = Vec::new();
         if !missing_assets.is_empty() {
             warnings.push(LaunchWarning::AssetsIncomplete);
+            asset_effects = self
+                .asset_effects(merged, &layout, &working_dir, &missing_assets)
+                .await;
             reporter
-                .warn(format!(
-                    "有 {} 个资源文件未下载完，游戏中可能缺少部分声音或语言。下次启动前会再次补全",
-                    missing_assets.len()
-                ))
+                .warn(missing_assets_warning(missing_assets.len(), &asset_effects))
                 .await;
         }
         if let Some(legacy) = legacy {
@@ -1544,6 +1546,7 @@ impl Petalfall {
                 },
                 max_memory_mb: max_heap_mb,
                 warnings,
+                asset_effects,
                 pid,
                 offline,
                 session_log,
@@ -1977,6 +1980,43 @@ impl Petalfall {
         let (objects, legacy) = self.asset_object_tasks(merged, layout, working_dir).await?;
         let total = distinct_files(&objects);
         Ok((missing_files(objects).await?, total, legacy))
+    }
+
+    /// 先放过的资源文件让这一局变成什么样（见 [`crate::asset_effect`]）。
+    ///
+    /// 推不出来不挡启动：这只决定提醒怎么写，仍有「有几个资源文件未下载完」那一条。
+    async fn asset_effects(
+        &self,
+        merged: &VersionJson,
+        layout: &GameLayout,
+        working_dir: &Path,
+        missing: &MissingAssets,
+    ) -> Vec<AssetEffect> {
+        let asset_index = merged
+            .asset_index
+            .as_ref()
+            .expect("有资源文件没下完的版本一定有 assetIndex");
+        let system = self
+            .system_language()
+            .filter(|_| self.config().follow_system_game_language);
+        let effects = async {
+            let index = read_asset_index(layout, &asset_index.id).await?;
+            let language =
+                crate::game_lang::upcoming_language(system.as_deref(), &index, working_dir).await?;
+            Ok::<_, CoreError>(effects_of_missing(
+                missing,
+                layout,
+                &index,
+                language.as_deref(),
+            ))
+        };
+        match effects.await {
+            Ok(effects) => effects,
+            Err(err) => {
+                tracing::warn!(dir = %working_dir.display(), error = %error_with_causes(&err), "无法判断缺少的资源文件影响哪些内容");
+                Vec::new()
+            }
+        }
     }
 
     /// 旧版布局的展开目录不全时按逻辑名补齐。对象此时都在本地：缺的刚在下载阶段下完，没下完的（`missing_assets`）
@@ -7140,6 +7180,59 @@ mod tests {
         fx.petalfall
             .clone()
             .with_system_language(|| Some("zh-CN".to_owned()))
+    }
+
+    /// 放过的文件里有中文字形与当前语言：照样启动，日志写明后果，启动结果里也带着，界面据此弹通知。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn missing_font_and_language_files_say_what_the_player_will_see() {
+        let server = wiremock::MockServer::start().await;
+        let fx = fixture();
+        let mc = fx.root.join(".minecraft");
+        let absent = ["minecraft/font/unifont.zip", "minecraft/lang/zh_cn.json"];
+        let mut objects = serde_json::Map::new();
+        let sounds = (0..20).map(|n| format!("minecraft/sounds/{n}.ogg"));
+        for name in absent.map(str::to_owned).into_iter().chain(sounds) {
+            let hash = sha1_hex(name.as_bytes());
+            let object = serde_json::json!({ "hash": hash, "size": name.len() });
+            if !absent.contains(&name.as_str()) {
+                let bucket = mc.join("assets").join("objects").join(&hash[..2]);
+                std::fs::create_dir_all(&bucket).unwrap();
+                std::fs::write(bucket.join(&hash), &name).unwrap();
+            }
+            objects.insert(name, object);
+        }
+        let index = serde_json::json!({ "objects": objects }).to_string();
+        let indexes = mc.join("assets").join("indexes");
+        std::fs::create_dir_all(&indexes).unwrap();
+        std::fs::write(indexes.join(format!("{LANG_INDEX_ID}.json")), &index).unwrap();
+        let json = language_version_json(
+            VERSION,
+            "release",
+            &index,
+            "http://invalid.test/lang-test.json",
+        );
+        install_json(&mc, VERSION, &json);
+        let petalfall = chinese_system(&fx)
+            .with_download_resolver(Arc::new(crate::facade::AssetsToMock(server.uri())));
+        let java = complete_fake_java(&fx.root, 17, 0);
+
+        let (result, events) = launch_request(&petalfall, request(), java).await;
+        let run = result.expect("缺一成以内的资源文件不拦启动");
+
+        assert_eq!(
+            run.asset_effects(),
+            [AssetEffect::Glyphs, AssetEffect::Language]
+        );
+        assert_eq!(run.info().warnings, vec![LaunchWarning::AssetsIncomplete]);
+        assert_eq!(
+            warn_lines(&events),
+            vec![(
+                Some(LaunchStage::DownloadMissing.index()),
+                "有 2 个资源文件未下载完，游戏中可能中文显示为方块、界面变为英文。下次启动前会再次补全"
+                    .to_owned()
+            )]
+        );
+        run.finish().await;
     }
 
     /// 启动到游戏退出，返回游戏的输出与启动过程的事件。

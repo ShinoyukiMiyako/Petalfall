@@ -18,6 +18,7 @@ use petalfall_launch::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::asset_effect::AssetEffect;
 use crate::crashdiag::{
     CrashReport, CrashSource, ScanInput, find_crash_report, find_hs_err, read_head_for_diagnosis,
     read_tail_for_diagnosis, save_crash_report,
@@ -48,6 +49,8 @@ pub(crate) struct RunInfo {
     pub java: JavaUsed,
     pub max_memory_mb: u32,
     pub warnings: Vec<LaunchWarning>,
+    /// 先放过的资源文件让这一局变成什么样。只在启动那一刻告诉玩家，不进记录，接回的一局为空。
+    pub asset_effects: Vec<AssetEffect>,
     pub pid: Option<u32>,
     /// 这一局以离线方式进单人，没有经过账户验证。
     pub offline: bool,
@@ -154,6 +157,11 @@ impl GameRun {
     /// 这一局是否以离线方式进单人（未经账户验证，只保证单人游戏）。
     pub fn offline(&self) -> bool {
         self.info.offline
+    }
+
+    /// 启动时先放过的资源文件让这一局变成什么样，没有波及整局的为空。
+    pub fn asset_effects(&self) -> &[AssetEffect] {
+        &self.info.asset_effects
     }
 
     pub fn running_since(&self) -> u64 {
@@ -933,6 +941,7 @@ mod tests {
             },
             max_memory_mb: 4096,
             warnings: Vec::new(),
+            asset_effects: Vec::new(),
             pid: session.id(),
             offline: false,
             session_log: Some(logs_dir(&version_dir).join(LATEST_LOG)),
@@ -1488,6 +1497,7 @@ mod tests {
             },
             max_memory_mb: 4096,
             warnings: Vec::new(),
+            asset_effects: Vec::new(),
             pid: None,
             offline: false,
             session_log: Some(log_path.clone()),
