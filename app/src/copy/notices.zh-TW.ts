@@ -115,6 +115,7 @@ export const ACTION_ERROR = {
   switchModVersion: "無法變更模組版本",
   install: "無法加入下載佇列",
   updateModpack: "無法開始更新整合包",
+  adoptModpack: "無法開始改用整合包的設定檔",
   probeNetwork: "無法偵測網路連線",
   rollback: "無法回復",
   saveTemplate: "無法儲存預設設定",

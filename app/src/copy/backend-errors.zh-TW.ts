@@ -536,6 +536,7 @@ export const BACKEND_ERROR_TEXT = {
   modpack_sync_rollback_unlisted: "上一版已不在平台的版本清單中，需要確認後才能回到該版本",
   modpack_sync_disk_space: noSpace("磁碟"),
   modpack_sync_nothing_pending: withDetail({ id: "text" }, ({ id }) => `「${id}」沒有未完成的更新`, "此實例沒有未完成的更新"),
+  modpack_sync_adopt_unavailable: "無法取得所選設定檔在整合包目前版本中的內容，請重新開啟更新記錄後再選取，或先更新整合包",
   // 带着 detail 时 state/errors 先按同一张表写好了
   pack_file_unavailable: (detail) => fileUnavailableText(String(detail.state)),
   pack_link_invalid: withDetail({ url: "text" }, ({ url }) => `無法將 ${url} 辨識為整合包連結`, "無法辨識整合包連結"),

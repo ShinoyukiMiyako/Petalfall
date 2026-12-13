@@ -687,12 +687,17 @@ fn provenance_spelling(value: Provenance) -> &'static str {
     }
 }
 
-const JOURNAL_KINDS: [JournalKind; 2] = [JournalKind::Update, JournalKind::Rollback];
+const JOURNAL_KINDS: [JournalKind; 3] = [
+    JournalKind::Update,
+    JournalKind::Rollback,
+    JournalKind::Adopt,
+];
 
 fn journal_kind_spelling(value: JournalKind) -> &'static str {
     match value {
         JournalKind::Update => "update",
         JournalKind::Rollback => "rollback",
+        JournalKind::Adopt => "adopt",
     }
 }
 
@@ -705,20 +710,26 @@ fn backup_class_spelling(value: BackupClass) -> &'static str {
     }
 }
 
-const BACKUP_ORIGINS: [BackupOrigin; 2] = [BackupOrigin::Update, BackupOrigin::Rollback];
+const BACKUP_ORIGINS: [BackupOrigin; 3] = [
+    BackupOrigin::Update,
+    BackupOrigin::Rollback,
+    BackupOrigin::Adopt,
+];
 
 fn backup_origin_spelling(value: BackupOrigin) -> &'static str {
     match value {
         BackupOrigin::Update => "update",
         BackupOrigin::Rollback => "rollback",
+        BackupOrigin::Adopt => "adopt",
     }
 }
 
-const HISTORY_KINDS: [HistoryKind; 4] = [
+const HISTORY_KINDS: [HistoryKind; 5] = [
     HistoryKind::Update,
     HistoryKind::Rollback,
     HistoryKind::Finish,
     HistoryKind::Revert,
+    HistoryKind::Adopt,
 ];
 
 fn history_kind_spelling(value: HistoryKind) -> &'static str {
@@ -727,6 +738,7 @@ fn history_kind_spelling(value: HistoryKind) -> &'static str {
         HistoryKind::Rollback => "rollback",
         HistoryKind::Finish => "finish",
         HistoryKind::Revert => "revert",
+        HistoryKind::Adopt => "adopt",
     }
 }
 

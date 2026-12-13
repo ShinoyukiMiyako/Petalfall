@@ -97,6 +97,8 @@ pub enum InstallPhase {
     ModpackSyncRestore,
     /// 完成或撤回上次中断的整合包更新。
     ModpackSyncResume,
+    /// 改用整合包的配置：取出整合包当前版本里的这些文件，覆盖文件要先把整包下到暂存区。
+    ModpackSyncAdopt,
 }
 
 impl InstallPhase {
@@ -141,6 +143,7 @@ impl InstallPhase {
             Self::ModpackSyncApply => "modpack_sync_apply",
             Self::ModpackSyncRestore => "modpack_sync_restore",
             Self::ModpackSyncResume => "modpack_sync_resume",
+            Self::ModpackSyncAdopt => "modpack_sync_adopt",
         }
     }
 }

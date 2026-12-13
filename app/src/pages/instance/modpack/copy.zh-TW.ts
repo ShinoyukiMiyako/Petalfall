@@ -49,8 +49,9 @@ export const MODPACK_CARD_COPY = {
   takenDownLaunched: "如已使用此版本啟動過遊戲，請變更 Microsoft 帳號的密碼並登出所有裝置，檢查其他常用帳號，並使用防毒軟體掃描此電腦。",
   openAccountPage: "開啟 Microsoft 帳號頁面",
   contentChangedTitle: "目前版本發布後內容已被變更",
-  unfinishedTitle: { update: "整合包更新未完成", rollback: "整合包回復未完成", unknown: "整合包更新未完成" },
+  unfinishedTitle: { update: "整合包更新未完成", rollback: "整合包回復未完成", adopt: "改用整合包的設定檔未完成", unknown: "整合包更新未完成" },
   unfinishedBody: (from: string, to: string) => `從 ${from} 變更到 ${to} 時中斷。請繼續完成，或回到中斷前的版本。`,
+  unfinishedAdoptBody: "改用整合包的設定檔時中斷。請繼續完成，或回到中斷前的版本。",
   resume: "繼續完成",
   revert: "回到中斷前的版本",
   pendingLock: "上次的整合包操作未完成，請先繼續完成或回到中斷前的版本",
@@ -148,11 +149,12 @@ export const MODPACK_HISTORY_COPY = {
   empty: "尚無更新記錄",
   loadFailed: "無法讀取更新記錄",
   retry: "重試",
-  kind: { update: "更新", rollback: "回復", finish: "繼續完成", revert: "回到中斷前", unknown: "其他操作" },
+  kind: { update: "更新", rollback: "回復", finish: "繼續完成", revert: "回到中斷前", adopt: "改用設定檔", unknown: "其他操作" },
   entry: (from: string, to: string) => `${from} → ${to}`,
   loader: (from: string, to: string) => `載入器 ${from} → ${to}`,
   expand: (entry: string) => `${entry} 的詳細資訊`,
   rollback: "回到上一版",
+  adopt: "改用整合包的設定檔",
   close: "關閉",
 } satisfies Copy<typeof zh.MODPACK_HISTORY_COPY>;
 
@@ -172,3 +174,17 @@ export const MODPACK_ROLLBACK_COPY = {
   cancel: "取消",
   confirm: "回復",
 } satisfies Copy<typeof zh.MODPACK_ROLLBACK_COPY>;
+
+export const MODPACK_ADOPT_COPY = {
+  title: "改用整合包的設定檔",
+  body: (version: string) => `以下設定檔曾被變更，更新時保留了現有內容。勾選的設定檔將改用整合包 ${version} 中的版本，原檔案將移入備份，回到上一版時會一併放回。`,
+  planNote: "勾選的設定檔將改用整合包的版本，原檔案將移入備份。",
+  all: "全部改用整合包的版本",
+  one: (path: string) => `改用整合包的 ${path}`,
+  empty: "尚無可改用的設定檔",
+  loading: "正在讀取設定檔…",
+  loadFailed: "無法讀取可改用的設定檔",
+  selectRequired: "請勾選要改用的設定檔",
+  cancel: "取消",
+  confirm: "改用",
+} satisfies Copy<typeof zh.MODPACK_ADOPT_COPY>;

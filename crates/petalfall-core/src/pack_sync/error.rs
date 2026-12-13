@@ -38,6 +38,8 @@ pub enum SyncError {
     PackHashMismatch { expected: String, actual: String },
     #[error("平台上已取不到当初导入的版本 {version_id}，无法就地更新；可以重新导入为新实例")]
     BackfillUnavailable { version_id: String },
+    #[error("无法取得所选配置在整合包当前版本中的内容，请重新打开更新记录后再选择，或先更新整合包")]
+    AdoptUnavailable,
     #[error("没有可以回到的上一版")]
     NoRollbackTarget,
     #[error("上一版已不在平台的版本列表中，回到这一版之前需要确认")]

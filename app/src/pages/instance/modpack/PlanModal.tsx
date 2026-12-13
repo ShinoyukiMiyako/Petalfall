@@ -1,10 +1,11 @@
-// 差异摘要与确认：在整合包卡的版本下拉里选定版本后打开。读这一刻的更新计划，列出需要确认的理由、概要、变更清单与
-// 补账时已不在实例里的文件，确认后入队更新任务。
+// 差异摘要与确认：在整合包卡的版本下拉里选定版本后打开。读这一刻的更新计划，列出需要确认的理由、概要、变更清单、
+// 保留现有内容的配置与补账时已不在实例里的文件，确认后入队更新任务。
 //
 // 每次打开都从头挂载（按打开的次数换 key）：计划重新读、勾选重新开始；关上后退场播完才卸载，卸载时计划还在算就取消
 // （见 useModpackPlan）。退场期间这一层的属性停在关上那一刻，画的仍是关上时的内容。
 //
-// 计划的摘要含玩家的选择：取消勾选了缺失文件时，先按新的选择重算一次计划，重算期间仍显示原来那份、确认键转圈。
+// 计划的摘要含玩家的选择：取消勾选了缺失文件、勾选了改用整合包版本的配置时，先按新的选择重算一次计划，重算期间仍显示
+// 原来那份、确认键转圈。
 // 新计划没有多出理由就以它的摘要入队；多出了就换上新计划，等玩家再次确认。
 //
 // 会改变布局的状态（加载门、显示的是哪份计划）都在渲染 Modal 的这一层：面板只在「读取中 / 出错 / 哪份计划」变了时量布局；
@@ -39,14 +40,17 @@ import { WarnNote } from "../../../ui/WarnNote";
 import { BlockedFilesModal } from "../../discover/BlockedFilesModal";
 import { ThirdPartyText } from "../../shared/ThirdPartyText";
 import { SlowHint } from "../parts";
-import { ChangeSections, planChanges } from "./ChangeSections";
-import { MODPACK_CARD_COPY, MODPACK_PLAN_COPY } from "./copy";
+import { ChangeSections } from "./ChangeSections";
+import { MODPACK_ADOPT_COPY, MODPACK_CARD_COPY, MODPACK_CHANGES_COPY, MODPACK_PLAN_COPY } from "./copy";
 import {
+  adoptAllState,
+  adoptLabel,
   checkPlanPackHash,
   choicesFor,
   hasNewReasons,
   isDowngrade,
   isLineChange,
+  keptFiles,
   loaderSummary,
   missingFiles,
   NO_CHOICES,
@@ -58,6 +62,7 @@ import {
   restoreAllState,
   restoreLabel,
   sameChoices,
+  shownChanges,
   updateSpecOf,
   versionEntry,
   versionLabel,
@@ -88,8 +93,10 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
   const [choices, setChoices] = useState<PlanChoicesDto>(NO_CHOICES);
   // 记没勾的而不是勾了的：缺失文件默认全部补回
   const [unchecked, setUnchecked] = useState<ReadonlySet<string>>(() => new Set());
-  // 按新选择重算期间仍显示的那份计划
-  const [held, setHeld] = useState<ModpackPlanDto | null>(null);
+  // 保留下来的配置默认保留，记勾了改用整合包版本的
+  const [adopted, setAdopted] = useState<ReadonlySet<string>>(() => new Set());
+  // 按新选择重算期间仍显示的那份计划，连同算它时的选择：哪些配置列在「保留现有内容」一节要按它算
+  const [held, setHeld] = useState<{ plan: ModpackPlanDto; choices: PlanChoicesDto } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   // 计划阶段因整合包本体需到 CurseForge 网页手动下载而打开的清单：关上后保留文件列表供退场播完
   const [blocked, setBlocked] = useState<{ open: boolean; files: readonly BlockedFileDto[] } | null>(null);
@@ -99,7 +106,10 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
   // 重算期间不回到读取态：内容留着，只让确认键转圈
   const gate = useLoadingGate(held === null && plan.status === "loading");
 
-  const shown = held !== null ? held : plan.status === "ready" ? plan.data : null;
+  const shown = held !== null ? held.plan : plan.status === "ready" ? plan.data : null;
+  const shownChoices = held !== null ? held.choices : choices;
+  // 这份计划要交回的选择：按此刻的勾选
+  const wantedFor = (p: ModpackPlanDto, c: PlanChoicesDto) => choicesFor(missingFiles(p), unchecked, keptFiles(p, c), adopted);
   const failed = held === null && plan.status === "error" ? plan.error : null;
   const failure = failed === null ? null : planFailure(failed, describeError(failed));
   const expectedPackHash = target.expectedPackHash ?? null;
@@ -123,15 +133,15 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
     if (plan.status === "error") return;
     const fresh = plan.data;
     if (
-      hasNewReasons(held, fresh) ||
-      !sameChoices(choices, choicesFor(missingFiles(fresh), unchecked)) ||
+      hasNewReasons(held.plan, fresh) ||
+      !sameChoices(choices, wantedFor(fresh, choices)) ||
       lock !== undefined ||
       checkPlanPackHash(fresh.pack_sha512, expectedPackHash) === "mismatch"
     )
       return;
     void submit(fresh, choices);
     // submit 每次渲染都是新的函数，只在重算结果到达时调用一次
-  }, [held, plan.status, plan.data, choices, unchecked, lock, expectedPackHash]);
+  }, [held, plan.status, plan.data, choices, unchecked, adopted, lock, expectedPackHash]);
 
   // 目标版本已不可用或不属于这个整合包：卡上的检查与版本表随之重取
   const stale = failure !== null && failure.kind === "stale" ? failed : null;
@@ -142,12 +152,12 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
   const confirm = () => {
     if (shown === null) throw new Error("更新计划还没读到时不能确认");
     if (hashMismatch) return;
-    const wanted = choicesFor(missingFiles(shown), unchecked);
+    const wanted = wantedFor(shown, choices);
     if (sameChoices(wanted, choices)) {
       void submit(shown, choices);
       return;
     }
-    setHeld(shown);
+    setHeld({ plan: shown, choices });
     setChoices(wanted);
   };
 
@@ -159,6 +169,14 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
       return next;
     });
   const toggleAllMissing = (restore: boolean) => setUnchecked(restore || shown === null ? new Set() : new Set(missingFiles(shown)));
+  const toggleAdopt = (path: string) =>
+    setAdopted((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  const toggleAllAdopt = (adopt: boolean) => setAdopted(!adopt || shown === null ? new Set() : new Set(keptFiles(shown, shownChoices)));
 
   const direction = planDirection(shown, versionEntry(versions, target.versionId));
   const title = direction === "switch" ? MODPACK_PLAN_COPY.titleSwitch : MODPACK_PLAN_COPY.titleUpdate;
@@ -222,12 +240,16 @@ function OpenPlanModal({ inst, queryId, target, lock, onClose }: OpenPlanModalPr
             return (
               <PlanContent
                 plan={shown}
+                choices={shownChoices}
                 platform={platform}
                 unchecked={unchecked}
+                adopted={adopted}
                 hashCheck={hashCheck}
                 expectedPackHash={expectedPackHash}
                 onToggle={toggleMissing}
                 onToggleAll={toggleAllMissing}
+                onToggleAdopt={toggleAdopt}
+                onToggleAllAdopt={toggleAllAdopt}
               />
             );
           }}
@@ -319,19 +341,37 @@ function PlanError({
 
 interface PlanContentProps {
   plan: ModpackPlanDto;
+  /** 算这份计划时的选择。 */
+  choices: PlanChoicesDto;
   platform: Platform;
   unchecked: ReadonlySet<string>;
+  adopted: ReadonlySet<string>;
   hashCheck: PlanPackHashStatus | null;
   expectedPackHash: string | null;
   onToggle(path: string): void;
   onToggleAll(restore: boolean): void;
+  onToggleAdopt(path: string): void;
+  onToggleAllAdopt(adopt: boolean): void;
 }
 
-function PlanContent({ plan, platform, unchecked, hashCheck, expectedPackHash, onToggle, onToggleAll }: PlanContentProps) {
+function PlanContent({
+  plan,
+  choices,
+  platform,
+  unchecked,
+  adopted,
+  hashCheck,
+  expectedPackHash,
+  onToggle,
+  onToggleAll,
+  onToggleAdopt,
+  onToggleAllAdopt,
+}: PlanContentProps) {
   const copy = MODPACK_PLAN_COPY;
   const reasons = reasonLines(plan);
   const loader = loaderSummary(plan);
   const missing = missingFiles(plan);
+  const kept = keptFiles(plan, choices);
   const rows: KVRow[] = [
     { label: copy.kvDownload, value: formatBytes(planDownloadBytes(plan)) },
     { label: copy.kvMods, value: copy.modsSummary(plan.added.length, plan.updated.length, plan.removed.length) },
@@ -374,7 +414,23 @@ function PlanContent({ plan, platform, unchecked, hashCheck, expectedPackHash, o
       {isDowngrade(plan) && plan.older.length > 0 && <WarnNote>{copy.downgradeWarn(plan.older.length)}</WarnNote>}
       {isLineChange(plan) && <WarnNote>{copy.lineWarn}</WarnNote>}
       <p className={styles.note}>{copy.authoredNote}</p>
-      {planHasNoChanges(plan) ? <p className={styles.noChanges}>{copy.noChanges}</p> : <ChangeSections changes={planChanges(plan)} tense="plan" />}
+      {planHasNoChanges(plan) ? <p className={styles.noChanges}>{copy.noChanges}</p> : <ChangeSections changes={shownChanges(plan, choices)} tense="plan" />}
+      {kept.length > 0 && (
+        <section className={styles.missing} data-plan-kept="">
+          <h3 className={styles.missingTitle}>{MODPACK_CHANGES_COPY.kept}</h3>
+          <p className={styles.note}>{MODPACK_CHANGES_COPY.keptNote}</p>
+          <p className={styles.note}>{MODPACK_ADOPT_COPY.planNote}</p>
+          <Checkbox checked={adoptAllState(kept, adopted)} onChange={onToggleAllAdopt} label={MODPACK_ADOPT_COPY.all} />
+          <ul className={styles.missingList}>
+            {kept.map((path) => (
+              <li key={path} className={styles.missingRow}>
+                <Checkbox checked={adopted.has(path)} onChange={() => onToggleAdopt(path)} ariaLabel={adoptLabel(path)} />
+                <ThirdPartyText text={path} field="path" />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {plan.backfill !== null && <p className={styles.backfill}>{copy.backfill(platform, versionLabel(plan.backfill.version.version_number))}</p>}
       {missing.length > 0 && (
         <section className={styles.missing} data-plan-missing="">

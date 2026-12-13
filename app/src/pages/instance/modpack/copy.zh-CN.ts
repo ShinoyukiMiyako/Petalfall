@@ -54,8 +54,10 @@ export const MODPACK_CARD_COPY = {
   openAccountPage: "打开微软账户页面",
   contentChangedTitle: "当前版本发布后内容已被更改",
   /** 按 pending.kind 取。 */
-  unfinishedTitle: { update: "整合包更新未完成", rollback: "整合包回滚未完成", unknown: "整合包更新未完成" },
+  unfinishedTitle: { update: "整合包更新未完成", rollback: "整合包回滚未完成", adopt: "改用整合包的配置未完成", unknown: "整合包更新未完成" },
   unfinishedBody: (from: string, to: string) => `从 ${from} 到 ${to} 时中断。请继续完成，或回到中断前的版本。`,
+  /** 改用整合包的配置不换版本，不写两端。 */
+  unfinishedAdoptBody: "改用整合包的配置时中断。请继续完成，或回到中断前的版本。",
   resume: "继续完成",
   revert: "回到中断前的版本",
   pendingLock: "上次的整合包操作未完成，请先继续完成或回到中断前的版本",
@@ -159,11 +161,13 @@ export const MODPACK_HISTORY_COPY = {
   empty: "暂无更新记录",
   loadFailed: "无法读取更新记录",
   retry: "重试",
-  kind: { update: "更新", rollback: "回滚", finish: "继续完成", revert: "回到中断前", unknown: "其他操作" },
+  kind: { update: "更新", rollback: "回滚", finish: "继续完成", revert: "回到中断前", adopt: "改用配置", unknown: "其他操作" },
   entry: (from: string, to: string) => `${from} → ${to}`,
   loader: (from: string, to: string) => `加载器 ${from} → ${to}`,
   expand: (entry: string) => `${entry} 的详情`,
   rollback: "回到上一版",
+  /** 底栏打开改用确认的按钮。 */
+  adopt: "改用整合包的配置",
   close: "关闭",
 } as const;
 
@@ -185,4 +189,22 @@ export const MODPACK_ROLLBACK_COPY = {
   unknownListing: (platform: Platform) => `无法连接 ${PACK_SOURCE_COPY.platformName(platform)}，未能确认上一版是否仍在平台上。`,
   cancel: "取消",
   confirm: "回滚",
+} as const;
+
+/** 更新时保留了现有内容的配置改用整合包的版本：差异摘要里的勾选与更新记录打开的确认共用。 */
+export const MODPACK_ADOPT_COPY = {
+  title: "改用整合包的配置",
+  body: (version: string) => `以下配置曾被更改，更新时保留了现有内容。勾选的配置将改用整合包 ${version} 中的版本，原文件将移入备份，回到上一版时一并放回。`,
+  /** 差异摘要里「保留现有内容的配置」一节的说明，接在 keptNote 后面。 */
+  planNote: "勾选的配置将改用整合包的版本，原文件将移入备份。",
+  all: "全部改用整合包的版本",
+  /** 一行配置的复选框的读屏名。 */
+  one: (path: string) => `改用整合包的 ${path}`,
+  empty: "暂无可改用的配置",
+  loading: "正在读取配置…",
+  loadFailed: "无法读取可改用的配置",
+  /** 一个都没勾时确认键的原因。 */
+  selectRequired: "请勾选要改用的配置",
+  cancel: "取消",
+  confirm: "改用",
 } as const;

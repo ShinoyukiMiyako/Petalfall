@@ -126,6 +126,7 @@ export const ACTION_ERROR = {
   switchModVersion: "Couldn't change the mod version",
   install: "Couldn't add to the download queue",
   updateModpack: "Couldn't start updating the modpack",
+  adoptModpack: "Couldn't start switching to the modpack's config files",
   probeNetwork: "Couldn't check the network connection",
   rollback: "Couldn't roll back",
   saveTemplate: "Couldn't save the default settings",

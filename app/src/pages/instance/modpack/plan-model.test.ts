@@ -9,12 +9,15 @@ import type { ConfirmReasonDto, ModpackPlanDto } from "../../../state/queries/mo
 import { modpackPlanDto, modpackVersionDto } from "../../../test/modpack-update";
 import { MODPACK_CHANGES_COPY } from "./copy";
 import {
+  adoptAllState,
+  adoptLabel,
   checkPlanPackHash,
   choicesFor,
   formatPackLine,
   hasNewReasons,
   isDowngrade,
   isLineChange,
+  keptFiles,
   loaderSummary,
   missingFiles,
   NO_CHOICES,
@@ -26,6 +29,7 @@ import {
   restoreAllState,
   restoreLabel,
   sameChoices,
+  shownChanges,
   updateSpecOf,
   versionEntry,
   versionLabel,
@@ -203,12 +207,12 @@ describe("补账缺失的文件", () => {
   });
 
   it("默认全部补回：选择为空，「全部补回」为全选", () => {
-    expect(choicesFor(missing, new Set())).toEqual(NO_CHOICES);
+    expect(choicesFor(missing, new Set(), [], new Set())).toEqual(NO_CHOICES);
     expect(restoreAllState(missing, new Set())).toBe(true);
   });
 
   it("取消勾选的进 keep_missing，按清单的先后；不在清单里的勾选不算", () => {
-    expect(choicesFor(missing, new Set(["options.txt", "config/a.json", "mods/gone.jar"]))).toEqual({ restore_missing: [], keep_missing: ["config/a.json", "options.txt"], adopt_pack: [] });
+    expect(choicesFor(missing, new Set(["options.txt", "config/a.json", "mods/gone.jar"]), [], new Set())).toEqual({ restore_missing: [], keep_missing: ["config/a.json", "options.txt"], adopt_pack: [] });
     expect(restoreAllState(missing, new Set(["options.txt"]))).toBe("mixed");
     expect(restoreAllState(missing, new Set(missing))).toBe(false);
   });
@@ -224,6 +228,35 @@ describe("补账缺失的文件", () => {
   it("每行复选框的名称带上过滤后的路径", () => {
     expect(restoreLabel("mods/b.jar")).toBe("补回 mods/b.jar");
     expect(restoreLabel("login.live.com/x")).toBe(`补回 ${THIRD_PARTY_COPY.hidden}`);
+  });
+});
+
+describe("保留现有内容的配置", () => {
+  const kept = { soft_kept: ["config/b.toml", "config/a.toml"], player_replaced: ["mods/m.jar", "config/c.toml"] };
+
+  it("可勾选的是保留下来的，加上按选择已改用的；按路径排", () => {
+    expect(keptFiles(kept, NO_CHOICES)).toEqual(["config/a.toml", "config/b.toml"]);
+    expect(keptFiles(kept, { ...NO_CHOICES, adopt_pack: ["config/c.toml"] })).toEqual(["config/a.toml", "config/b.toml", "config/c.toml"]);
+  });
+
+  it("默认都保留；勾选的进 adopt_pack，不在清单里的勾选不算", () => {
+    const files = keptFiles(kept, NO_CHOICES);
+    expect(choicesFor([], new Set(), files, new Set())).toEqual(NO_CHOICES);
+    expect(choicesFor([], new Set(), files, new Set(["config/b.toml", "config/gone.toml"]))).toEqual({ ...NO_CHOICES, adopt_pack: ["config/b.toml"] });
+    expect(adoptAllState(files, new Set())).toBe(false);
+    expect(adoptAllState(files, new Set(["config/a.toml"]))).toBe("mixed");
+    expect(adoptAllState(files, new Set(files))).toBe(true);
+  });
+
+  it("画出的变更清单不再列保留下来的配置，已改用的也不进「换回整合包版本的文件」", () => {
+    const plan = modpackPlanDto(kept);
+    const changes = shownChanges(plan, { ...NO_CHOICES, adopt_pack: ["config/c.toml"] });
+    expect(changes.kept).toEqual([]);
+    expect(changes.replaced).toEqual(["mods/m.jar"]);
+  });
+
+  it("每行复选框的名称带上过滤后的路径", () => {
+    expect(adoptLabel("config/a.toml")).toBe("改用整合包的 config/a.toml");
   });
 });
 

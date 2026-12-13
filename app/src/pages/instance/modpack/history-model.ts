@@ -1,4 +1,5 @@
-// 更新记录与回到上一版的纯函数：记录一行的摘要句与种类标签、展开后有没有可看的、回滚确认键此刻为什么不能点。
+// 更新记录、回到上一版与改用整合包配置的纯函数：记录一行的摘要句与种类标签、展开后有没有可看的、回滚与改用的确认键
+// 此刻为什么不能点。
 // 版本号与加载器版本是整合包作者写的第三方文字，拼进句子之前一律经 thirdPartyPlain 过滤。
 
 import { LOADER_NAME } from "../../../copy/flows";
@@ -6,7 +7,7 @@ import { thirdPartyPlain } from "../../../domain/third-party-text";
 import type { HistoryKind, ModpackHistoryEntryDto, PackVersionRefDto, RollbackListing, RollbackPreview } from "../../../state/queries/modpack";
 import type { TagTone } from "../../../ui/Tag";
 import { recordChanges, type ChangeSet } from "./ChangeSections";
-import { MODPACK_CARD_COPY, MODPACK_CHANGES_COPY, MODPACK_HISTORY_COPY, MODPACK_ROLLBACK_COPY } from "./copy";
+import { MODPACK_ADOPT_COPY, MODPACK_CARD_COPY, MODPACK_CHANGES_COPY, MODPACK_HISTORY_COPY, MODPACK_ROLLBACK_COPY } from "./copy";
 
 /** 版本的称呼：版本号经过滤；导入时不知道的版本号写「版本未知」，那是数据本就可缺，不是读不出。 */
 export function versionLabel(version: PackVersionRefDto | null): string {
@@ -14,17 +15,22 @@ export function versionLabel(version: PackVersionRefDto | null): string {
   return thirdPartyPlain(version.version_number, "version");
 }
 
-/** 记录一行的摘要句「6.4.1 → 6.5.0」；回到中断前的记录 from 是中断时的目标，to 是回到的版本，照原样写。 */
-export function historyEntryText(entry: Pick<ModpackHistoryEntryDto, "from" | "to">): string {
+/**
+ * 记录一行的摘要句「6.4.1 → 6.5.0」；回到中断前的记录 from 是中断时的目标，to 是回到的版本，照原样写。改用整合包的配置
+ * 不换版本，只写那一版。
+ */
+export function historyEntryText(entry: Pick<ModpackHistoryEntryDto, "kind" | "from" | "to">): string {
+  if (entry.kind === "adopt") return versionLabel(entry.to);
   return MODPACK_HISTORY_COPY.entry(versionLabel(entry.from), versionLabel(entry.to));
 }
 
-/** 更新是往前走，标强调色；回滚、收尾都是回到或补完某一版，不另上色；认不出的种类只描边。 */
+/** 更新是往前走，标强调色；回滚、收尾都是回到或补完某一版，改用配置不换版本，都不另上色；认不出的种类只描边。 */
 const KIND_TONE: Readonly<Record<HistoryKind, TagTone>> = {
   update: "accent",
   rollback: "neutral",
   finish: "neutral",
   revert: "neutral",
+  adopt: "neutral",
   unknown: "outline",
 };
 
@@ -96,5 +102,23 @@ export function rollbackConfirmReason(input: RollbackConfirmInput): string | und
   if (preview === null) return MODPACK_CARD_COPY.backupsNone;
   if (preview.listing === "loading") return MODPACK_ROLLBACK_COPY.loading;
   if (rollbackNeedsAck(preview.listing) && !input.acked) return MODPACK_ROLLBACK_COPY.ackRequired;
+  return undefined;
+}
+
+export interface AdoptConfirmInput {
+  /** 实例此刻不能改动的原因（占用、上次的整合包操作未完成、关了版本隔离）；能做为 undefined。 */
+  lock: string | undefined;
+  /** 可改用的配置与整合包状态：还在读、有读不出的、都读到了。 */
+  view: "loading" | "error" | "ready";
+  /** 勾了几个。 */
+  picked: number;
+}
+
+/** 改用确认键此刻不能点的原因，能点为 undefined。先看实例占用，再看数据，最后看勾没勾。 */
+export function adoptConfirmReason(input: AdoptConfirmInput): string | undefined {
+  if (input.lock !== undefined) return input.lock;
+  if (input.view === "loading") return MODPACK_ADOPT_COPY.loading;
+  if (input.view === "error") return MODPACK_ADOPT_COPY.loadFailed;
+  if (input.picked === 0) return MODPACK_ADOPT_COPY.selectRequired;
   return undefined;
 }

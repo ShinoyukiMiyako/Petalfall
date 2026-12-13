@@ -9,7 +9,7 @@ import type { InstanceSummary } from "../domain/adapt";
 import { MAX_PARALLEL_TASKS, TASK_HISTORY_LIMIT } from "../domain/limits";
 import { sameGameDir } from "../domain/paths";
 import type { InstallPhase, Task, TaskKind, TaskPhase, TaskSpec } from "../domain/types";
-import { FINISH_MODPACK_UPDATE_COMMAND, MODPACK_SYNC_ERROR, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND } from "../ipc/modpack-sync";
+import { ADOPT_MODPACK_FILES_COMMAND, FINISH_MODPACK_UPDATE_COMMAND, MODPACK_SYNC_ERROR, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND } from "../ipc/modpack-sync";
 import { PACK_SIGNED_ERROR, PUBLISH_PACK_COMMAND, SUBSCRIBE_SIGNED_COMMAND } from "../ipc/pack-signed";
 
 export { PUBLISH_PACK_COMMAND, SUBSCRIBE_SIGNED_COMMAND };
@@ -96,6 +96,7 @@ export function taskDedupeKey(spec: TaskSpec): string {
     case UPDATE_MODPACK_COMMAND:
     case ROLLBACK_MODPACK_COMMAND:
     case FINISH_MODPACK_UPDATE_COMMAND:
+    case ADOPT_MODPACK_FILES_COMMAND:
       return `modpack_sync|${String(a.id).toLowerCase()}`;
     case CLONE_TASK_COMMAND:
       return `clone_instance|${String(a.id).toLowerCase()}|${String(a.newName).toLowerCase()}`;
@@ -192,7 +193,8 @@ export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
 export const UPGRADE_TASK_COMMAND = "upgrade_instance";
 
 /**
- * 写整个实例目录的命令（新建、导入、从其他启动器导入、补全、升级游戏版本，以及整合包的就地更新、回滚与中断后的收尾）：
+ * 写整个实例目录的命令（新建、导入、从其他启动器导入、补全、升级游戏版本，以及整合包的就地更新、回滚、中断后的收尾与
+ * 改用整合包的配置）：
  * 期间实例算「安装中」，后端的实例锁里它与这个实例上的任何别的事都互斥。
  */
 export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set([
@@ -205,6 +207,7 @@ export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set([
   UPDATE_MODPACK_COMMAND,
   ROLLBACK_MODPACK_COMMAND,
   FINISH_MODPACK_UPDATE_COMMAND,
+  ADOPT_MODPACK_FILES_COMMAND,
 ]);
 
 /**
@@ -213,16 +216,16 @@ export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set([
  */
 export const KEEPS_DOWNLOADS_COMMANDS: ReadonlySet<string> = new Set(["install_modpack", SUBSCRIBE_SIGNED_COMMAND]);
 
-/** 整合包就地更新的三条任务命令：任务类别同导入（modpack），入队上下文与界面说法另算，见 modpackTaskOp。 */
-export const MODPACK_SYNC_COMMANDS: ReadonlySet<string> = new Set([UPDATE_MODPACK_COMMAND, ROLLBACK_MODPACK_COMMAND, FINISH_MODPACK_UPDATE_COMMAND]);
+/** 整合包就地更新的四条任务命令：任务类别同导入（modpack），入队上下文与界面说法另算，见 modpackTaskOp。 */
+export const MODPACK_SYNC_COMMANDS: ReadonlySet<string> = new Set([UPDATE_MODPACK_COMMAND, ROLLBACK_MODPACK_COMMAND, FINISH_MODPACK_UPDATE_COMMAND, ADOPT_MODPACK_FILES_COMMAND]);
 
 /**
  * 整合包任务在界面上算更新还是回滚，不是就地更新的任务为 null。中断后的收尾按方向算：继续完成（complete）是更新，
- * 回到中断前的版本（revert）是回滚。启动入口、取消确认等处都只经它判断，只看命令与参数，重启后从任务日志恢复的任务同样认得。
+ * 回到中断前的版本（revert）是回滚。改用整合包的配置同样取整合包的文件换掉实例里的，算更新。启动入口、取消确认等处都只经它判断，只看命令与参数，重启后从任务日志恢复的任务同样认得。
  */
 export function modpackTaskOp(task: Pick<Task, "spec">): "update" | "rollback" | null {
   const { command, args } = task.spec;
-  if (command === UPDATE_MODPACK_COMMAND) return "update";
+  if (command === UPDATE_MODPACK_COMMAND || command === ADOPT_MODPACK_FILES_COMMAND) return "update";
   if (command === ROLLBACK_MODPACK_COMMAND) return "rollback";
   if (command !== FINISH_MODPACK_UPDATE_COMMAND) return null;
   if (args.mode === "complete") return "update";
@@ -503,6 +506,8 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   modpack_sync_apply: 2,
   modpack_sync_restore: 2,
   modpack_sync_resume: 2,
+  // 覆盖文件要先把整包下到暂存区，同下载新版本的文件
+  modpack_sync_adopt: 10,
   foreign_read: 1,
   foreign_copy: 8,
   clone_copy: 6,
@@ -761,8 +766,8 @@ export function settledOnRestart(task: Task): boolean {
  * 不在内的：modpack_manifest_invalid，导出整合包也会报它，导出的重试按那一刻盘上的文件重新规划；modpack_corrupt，读盘的
  * 暂时故障也报它，平台的包重新下载正是它的出路；modpack_base_occupied，玩家照原文处理完占着那个版本目录名的版本（改名；
  * 有别的版本继承它时先把它们移走或删掉）之后，原样重试就能成。
- * 其余十个是整合包就地更新的：任务参数里带着确认过的计划摘要、备份 id 或收尾方式，实例与平台的状态变了之后同一份参数只会
- * 再被拒一次，要回到整合包卡重新取计划或处理未完成的那次。隔离关闭、路径别名、空间不足、网络与校验类不在内：玩家改了设置
+ * 其余十一个是整合包就地更新的：任务参数里带着确认过的计划摘要、备份 id、收尾方式或要改用的配置，实例与平台的状态变了之后
+ * 同一份参数只会再被拒一次，要回到整合包卡重新取计划、重新选配置或处理未完成的那次。隔离关闭、路径别名、空间不足、网络与校验类不在内：玩家改了设置
  * 或环境之后原样重试就能成。
  */
 export const REPEATS_ON_RETRY_CODES: ReadonlySet<string> = new Set([
@@ -780,6 +785,7 @@ export const REPEATS_ON_RETRY_CODES: ReadonlySet<string> = new Set([
   MODPACK_SYNC_ERROR.notPlatform,
   MODPACK_SYNC_ERROR.platformUnsupported,
   MODPACK_SYNC_ERROR.protectedPath,
+  MODPACK_SYNC_ERROR.adoptUnavailable,
   "foreign_instance_unsupported",
   PACK_SIGNED_ERROR.linkInvalid,
   PACK_SIGNED_ERROR.needsNewerLauncher,

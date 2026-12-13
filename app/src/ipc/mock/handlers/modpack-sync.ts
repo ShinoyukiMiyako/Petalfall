@@ -1378,6 +1378,96 @@ function finishModpackUpdate(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
   });
 }
 
+/**
+ * 此刻可以改用整合包版本的配置：曾在某次更新里保留下来、仍在整合包记录里（不是保持不要）、盘上仍是玩家改过的 soft 落点。
+ * 假后端的记录在保留时已记成新版，「盘上与整合包当前那份不同」就是还在 modified 里。
+ */
+function adoptableOf(state: SyncState): string[] {
+  if (state.pending !== null || state.ledger === null) return [];
+  const kept = lowerSet(state.history.flatMap((e) => e.soft_kept));
+  const modified = lowerSet(state.modified);
+  const missing = lowerSet(state.missing);
+  return state.ledger.entries
+    .filter((e) => {
+      const key = e.path.toLowerCase();
+      return !e.kept_away && policyOf(e.path) === "soft" && kept.has(key) && modified.has(key) && !missing.has(key);
+    })
+    .map((e) => e.path)
+    .sort(byCodeUnit);
+}
+
+function adoptableFiles(args: MockArgs): string[] {
+  const id = argReader("modpack_adoptable_files", args).string("id");
+  requireReady(id);
+  const state = states.get(keyOf(id));
+  return state === undefined ? [] : adoptableOf(state);
+}
+
+function adoptModpackFiles(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
+  const read = argReader("adopt_modpack_files", args);
+  const taskId = read.string("taskId");
+  const id = read.string("id");
+  const paths = read.strings("paths");
+  if (paths.length === 0) throw new IpcError("invalid_argument", "paths 不能为空");
+  ensureMockGameDir(args, "adopt_modpack_files");
+  let hold: MockChainHold | null = null;
+  return runMockTask(taskId, async () => {
+    requireReady(id);
+    const modpack = modpackOf(id);
+    const state = ensureState(id, modpack);
+    hold = acquireMockInstanceWithBases(id, "installing", basesFor(id, []));
+    if (state.pending !== null) throw pendingError(id, state.pending);
+    const keys = lowerSet(paths);
+    const offered = lowerSet(adoptableOf(state));
+    if ([...keys].some((key) => !offered.has(key))) {
+      throw new IpcError("modpack_sync_adopt_unavailable", "无法取得所选配置在整合包当前版本中的内容，请重新打开更新记录后再选择，或先更新整合包");
+    }
+    const ledger = state.ledger;
+    if (ledger === null) throw new Error("可改用的配置不为空时整合包记录一定在");
+    const entries = ledger.entries.filter((e) => keys.has(e.path.toLowerCase()));
+    const bytes = sumSizes(entries);
+    const steps: InstallPhase[] = ["modpack_sync_adopt", "modpack_sync_apply"];
+    phase(taskId, steps, "modpack_sync_adopt");
+    await fakeBatch(taskId, { files: entries.length, bytes });
+    phase(taskId, steps, "modpack_sync_apply");
+    for (let tick = 0; tick < APPLY_TICKS; tick++) await paceWait();
+    // 盘上换成整合包那份；玩家那份进玩家备份，挂在此刻的回滚目标上，回到上一版时随它一起放回
+    state.modified = state.modified.filter((key) => !keys.has(key));
+    const now = Date.now();
+    const backupId = nextId("adopt-player");
+    const target = rollbackTarget(state);
+    if (target !== null) state.player = [{ backup_id: backupId, pack_backup_id: target.backup_id, bytes, created_at: now }, ...state.player];
+    const current = requireCurrent(modpack);
+    const runtime = runtimeOf(id);
+    const entry: ModpackHistoryEntryDto = {
+      id: nextId("adopt"),
+      at: now,
+      kind: "adopt",
+      from: current,
+      to: current,
+      minecraft_from: runtime.minecraft,
+      minecraft_to: runtime.minecraft,
+      loader_from: runtime.loader,
+      loader_to: runtime.loader,
+      added: [],
+      updated: [],
+      removed: [],
+      bundled_changed: [],
+      scripts_changed: 0,
+      player_backed_up: entries.map((e) => e.path),
+      soft_kept: [],
+      not_placed: [],
+      unlinked: [],
+      disabled_maybe_reenabled: [],
+      backup_ids: target === null ? [] : [backupId],
+    };
+    record(state, entry);
+    return { instance_id: id, version: current, history_id: entry.id, loader_changed: false, backup_ids: [...entry.backup_ids], unlinked: [] };
+  }).finally(() => {
+    if (hold !== null) hold.release();
+  });
+}
+
 function updateHistory(args: MockArgs): ModpackHistoryEntryDto[] {
   const id = argReader("modpack_update_history", args).string("id");
   requireMockInstanceId(id);
@@ -1436,6 +1526,8 @@ export const handlers: MockHandlers = {
   rollback_modpack: rollbackModpack,
   finish_modpack_update: finishModpackUpdate,
   modpack_update_history: updateHistory,
+  modpack_adoptable_files: adoptableFiles,
+  adopt_modpack_files: adoptModpackFiles,
   clear_modpack_backups: clearBackups,
   set_modpack_follow_level: setFollowLevel,
   identify_modpack_origin: identifyOrigin,

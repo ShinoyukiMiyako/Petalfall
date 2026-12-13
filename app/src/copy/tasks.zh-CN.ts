@@ -64,6 +64,9 @@ export const TASK_TEXT = {
   modpackRollbackTitle: (pack: string) => `回滚整合包 ${pack}`,
   modpackResumeTitle: (pack: string) => `继续整合包 ${pack} 中断的操作`,
   modpackRevertTitle: (pack: string) => `回到整合包 ${pack} 中断前的版本`,
+  modpackAdoptTitle: (pack: string) => `改用整合包 ${pack} 的配置`,
+  /** 改用配置不换版本：只写当前版本。 */
+  modpackAdoptDetail: (version: string, instance: string) => `${version} · ${instanceMention(instance)}`,
   modpackUpdateDetail: (from: string, to: string, instance: string) => `${from} → ${to} · ${instanceMention(instance)}`,
   repairTitle: (name: string) => `补全「${name}」的游戏文件`,
   reinstallLoaderTitle: (name: string) => `重新安装「${name}」的加载器`,
@@ -167,6 +170,7 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   modpack_sync_apply: "替换实例里的文件",
   modpack_sync_restore: "换回上一版的文件",
   modpack_sync_resume: "处理上次中断的更新",
+  modpack_sync_adopt: "取出整合包中的配置",
   foreign_read: "读取实例信息",
   foreign_copy: "复制实例文件",
   clone_copy: "复制实例文件",
@@ -369,6 +373,7 @@ export const TASK_TOAST = {
   /** 整合包就地更新与回滚完成：标题固定，版本号已过滤。 */
   modpackUpdated: (instance: string, version: string) => ({ title: "整合包已更新", body: `「${instance}」已更新到 ${version}` }),
   modpackRolledBack: (instance: string, version: string) => ({ title: "整合包已回滚", body: `「${instance}」已回到 ${version}` }),
+  modpackAdopted: (instance: string, version: string) => ({ title: "已改用整合包的配置", body: `「${instance}」已改用 ${version} 中的配置` }),
   /** 上面两条的正文后面接上没处理的文件（copy/modpack-sync 的 unlinkedToast）。 */
   modpackBodyWithUnlinked: (body: string, unlinked: string) => `${body}；${unlinked}`,
   loaderReinstalled: (name: string) => ({ title: `「${name}」的加载器已重新安装` }),

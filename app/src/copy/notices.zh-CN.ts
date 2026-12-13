@@ -122,6 +122,7 @@ export const ACTION_ERROR = {
   switchModVersion: "无法更换 Mod 版本",
   install: "无法加入下载队列",
   updateModpack: "无法开始更新整合包",
+  adoptModpack: "无法开始改用整合包的配置",
   probeNetwork: "无法检测网络连接",
   rollback: "无法回滚",
   saveTemplate: "无法保存默认设置",

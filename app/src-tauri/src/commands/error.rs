@@ -306,6 +306,8 @@ pub mod code {
     pub const MODPACK_SYNC_DISK_SPACE: &str = "modpack_sync_disk_space";
     /// 要收尾的实例没有未完成的更新。detail：`{ id }`。
     pub const MODPACK_SYNC_NOTHING_PENDING: &str = "modpack_sync_nothing_pending";
+    /// 要改用整合包版本的配置有一个对不上此刻可改用的文件，或取不到整合包当前版本的内容。无 detail。
+    pub const MODPACK_SYNC_ADOPT_UNAVAILABLE: &str = "modpack_sync_adopt_unavailable";
     /// 此构建不含插件系统（测试版与正式版的官方构建）。
     pub const PLUGIN_UNAVAILABLE: &str = "plugin_unavailable";
     /// 插件系统未开启。
@@ -968,6 +970,7 @@ fn pack_sync_code(err: &SyncError) -> &'static str {
         SyncError::DiskSpace { .. } => code::MODPACK_SYNC_DISK_SPACE,
         SyncError::NothingPending { .. } => code::MODPACK_SYNC_NOTHING_PENDING,
         SyncError::LevelUnsupported { .. } => code::INVALID_ARGUMENT,
+        SyncError::AdoptUnavailable => code::MODPACK_SYNC_ADOPT_UNAVAILABLE,
     }
 }
 
@@ -1026,7 +1029,7 @@ fn pack_sync_detail(err: &SyncError, detail: &mut Map<String, Value>) {
             detail.insert("field".to_owned(), json!("level"));
             detail.insert("value".to_owned(), json!(level));
         }
-        SyncError::NoRollbackTarget => {}
+        SyncError::NoRollbackTarget | SyncError::AdoptUnavailable => {}
     }
 }
 
@@ -3685,6 +3688,11 @@ mod tests {
                 },
                 code::INVALID_ARGUMENT,
                 Some(json!({ "field": "level", "value": "auto" })),
+            ),
+            (
+                SyncError::AdoptUnavailable,
+                code::MODPACK_SYNC_ADOPT_UNAVAILABLE,
+                None,
             ),
         ];
         for (sync, expected_code, expected_detail) in cases {
