@@ -954,22 +954,36 @@ impl Petalfall {
         Ok(matches)
     }
 
-    /// 认盘上的资源包、光影、数据包是哪个版本用的版本列表，发布时间倒序；与落位矩阵取的是同一份，多半命中版本列表
-    /// 缓存。
-    pub(crate) async fn recognizable_versions(
+    /// 换掉实例 `version_id` 里的旧资源包、光影、数据包之前要知道的：工程的版本列表，与共用工作目录 `working_dir` 的别的
+    /// 实例。
+    pub(crate) async fn pack_surroundings(
         &self,
         platform: Platform,
         project_id: &str,
-    ) -> Result<Vec<ModVersionInfo>> {
+        version_id: &str,
+        working_dir: &Path,
+    ) -> Result<PackSurroundings> {
         let mut scan = discover_versions(self.game_dir()).await?;
         hide_base_versions(self.game_dir(), &mut scan).await;
-        let mc_versions = scan
-            .versions
-            .iter()
-            .filter_map(instance_mc_version)
-            .collect();
-        self.match_candidates(platform, project_id, &mc_versions)
-            .await
+        let mut mc_versions = BTreeSet::new();
+        let mut sharing = BTreeSet::new();
+        for discovered in &scan.versions {
+            let Some(mc_version) = instance_mc_version(discovered) else {
+                continue;
+            };
+            if !discovered.id.eq_ignore_ascii_case(version_id)
+                && self.instance_dirs(discovered).await?.working_dir == working_dir
+            {
+                sharing.insert(mc_version.clone());
+            }
+            mc_versions.insert(mc_version);
+        }
+        Ok(PackSurroundings {
+            versions: self
+                .match_candidates(platform, project_id, &mc_versions)
+                .await?,
+            sharing,
+        })
     }
 
     /// 落位矩阵的候选版本，发布时间倒序。
@@ -1209,6 +1223,31 @@ async fn find_pack_in<'v>(
     known: &'v [ModVersionInfo],
 ) -> Result<Option<&'v ModVersionInfo>> {
     Ok(recognize_packs(dir, known).await?.into_iter().next())
+}
+
+/// 见 [`Petalfall::pack_surroundings`]。
+pub(crate) struct PackSurroundings {
+    /// 认盘上的文件是哪个版本用的版本列表，发布时间倒序；与落位矩阵取的是同一份，多半命中版本列表缓存。
+    pub versions: Vec<ModVersionInfo>,
+    /// 共用工作目录的别的实例的 MC 版本；认不出的不列。
+    pub sharing: BTreeSet<String>,
+}
+
+impl PackSurroundings {
+    /// 共用目录的别的实例还要用 `old`：它支持那个实例的 MC 版本，而要装的 `new_version_id` 不支持（不在列表里时当作不
+    /// 支持）。原版实例默认共用一个目录，不少工程按 MC 版本分文件，这时几份并排放着各用各的，不是旧版本。
+    pub fn needed_elsewhere(&self, old: &ModVersionInfo, new_version_id: &str) -> bool {
+        let new = self
+            .versions
+            .iter()
+            .find(|version| version.version_id == new_version_id);
+        let supports = |version: &ModVersionInfo, mc_version: &str| {
+            classify_game_version(version, Some(mc_version)) == Compatibility::Match
+        };
+        self.sharing.iter().any(|mc_version| {
+            supports(old, mc_version) && !new.is_some_and(|new| supports(new, mc_version))
+        })
+    }
 }
 
 /// 一个资源目录里认得出的该工程的全部版本，按 `known` 的先后；认法见 [`find_pack_in`]。盘上的文件名就是版本的

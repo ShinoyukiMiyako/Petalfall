@@ -9,7 +9,8 @@
 //! 文件名就能把文件写到实例目录之外。
 //!
 //! 目录里已有同一工程的旧版本时是更新：新文件下载、校验好之后换掉旧文件，旧文件交给回收站，游戏设置里原来指着它的
-//! 那一项改指新文件，没启用的不替玩家启用。没有卷宗，旧文件靠落位矩阵认已装版本的同一套办法认，认不出就只放新文件。
+//! 那一项改指新文件，没启用的不替玩家启用。没有卷宗，旧文件靠落位矩阵认已装版本的同一套办法认，认不出，或共用目录的
+//! 别的实例还要用它，就只放新文件。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -136,7 +137,7 @@ impl Petalfall {
             }
         };
         let placement = self
-            .plan_placement(platform, project_id, at, &source)
+            .plan_placement(target, platform, project_id, file_version_id, at, &source)
             .await?;
         let replaces = placement.replaces();
         if replaces {
@@ -208,8 +209,10 @@ impl Petalfall {
     /// 看一遍目标目录，定下新文件怎么放、换掉哪些旧文件。目录里没有别的文件时不向平台取版本列表。
     async fn plan_placement(
         &self,
+        target: ResourceTarget<'_>,
         platform: Platform,
         project_id: &str,
+        file_version_id: &str,
         at: ResourceDir,
         source: &FileSource,
     ) -> Result<Placement> {
@@ -224,10 +227,14 @@ impl Petalfall {
         let outdated = if present.iter().all(|name| same_slot(name)) {
             Vec::new()
         } else {
-            let known = self.recognizable_versions(platform, project_id).await?;
-            let recognized: Vec<String> = recognize_packs(&at.dir, &known)
+            let around = self
+                .pack_surroundings(platform, project_id, target.version_id, &at.working_dir)
+                .await?;
+            let recognized: Vec<String> = recognize_packs(&at.dir, &around.versions)
                 .await?
                 .into_iter()
+                // 存档里的数据包同时生效，留着两份比缺一份更糟，不看别的实例。
+                .filter(|old| at.kind.is_none() || !around.needed_elsewhere(old, file_version_id))
                 .map(|version| version.file_name.clone())
                 .filter(|name| !same_slot(name))
                 .collect();
@@ -902,7 +909,7 @@ mod tests {
         }
     }
 
-    /// 平台上的工程 `proj`，版本依次为 (版本 id, 文件名, 内容)，新的在前；实例 1.21.1 默认开着隔离。
+    /// 平台上的工程 `proj` 与实例 1.21.1，默认开着隔离。
     struct Updating {
         server: MockServer,
         tmp: tempfile::TempDir,
@@ -910,14 +917,24 @@ mod tests {
     }
 
     impl Updating {
+        /// 版本依次为 (版本 id, 文件名, 内容)，新的在前，都给 1.21.1 用。
         async fn new(versions: &[(&str, &str, &[u8])]) -> Self {
+            let versions: Vec<_> = versions
+                .iter()
+                .map(|(id, file, bytes)| (*id, *file, *bytes, "1.21.1"))
+                .collect();
+            Self::for_games(&versions).await
+        }
+
+        /// 同 [`Updating::new`]，每个版本另给它支持的 MC 版本。
+        async fn for_games(versions: &[(&str, &str, &[u8], &str)]) -> Self {
             let server = MockServer::start().await;
             let mut listed = Vec::new();
-            for (age, (id, file, bytes)) in versions.iter().enumerate() {
+            for (age, (id, file, bytes, game)) in versions.iter().enumerate() {
                 let version = serde_json::json!({
                     "id": id, "project_id": "proj", "name": id, "version_number": id,
                     "version_type": "release", "date_published": format!("{}-01-01T00:00:00Z", 2026 - age),
-                    "game_versions": ["1.21.1"], "loaders": ["minecraft"], "dependencies": [],
+                    "game_versions": [game], "loaders": ["minecraft"], "dependencies": [],
                     "files": [{"hashes": {"sha1": sha1_hex(bytes)}, "url": format!("{}/{id}/{file}", server.uri()),
                                "filename": file, "primary": true, "size": bytes.len()}]
                 });
@@ -1304,6 +1321,42 @@ mod tests {
             env.read("../../options.txt"),
             "resourcePacks:[\"file/Pack-2.zip\"]\n"
         );
+    }
+
+    /// 共用资源包目录时，按 MC 版本分文件的工程各用各的：给 1.21.1 装它那一份，不把 1.20.1 的当成旧版本换掉。没有实例
+    /// 用得上的旧文件照换。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_file_another_sharing_instance_needs_is_kept() {
+        for (other, kept) in [("1.20.1", true), ("1.19.4", false)] {
+            let mut env = Updating::for_games(&[
+                ("v2", "Pack-1.21.1.zip", b"two", "1.21.1"),
+                ("v1", "Pack-1.20.1.zip", b"one", "1.20.1"),
+            ])
+            .await;
+            env.shared_with(other).await;
+            let options = "resourcePacks:[\"file/Pack-1.20.1.zip\"]\n";
+            env.put("../../resourcepacks/Pack-1.20.1.zip", b"one");
+            env.put("../../options.txt", options.as_bytes());
+
+            let outcome = env.install_pack_into("1.21.1", "v2").await.unwrap();
+
+            if kept {
+                assert!(outcome.replaced.is_empty());
+                assert_eq!(outcome.active, Some(false));
+                assert_eq!(
+                    env.files("../../resourcepacks"),
+                    pairs(&[("Pack-1.20.1.zip", "one"), ("Pack-1.21.1.zip", "two")])
+                );
+                assert_eq!(env.read("../../options.txt"), options);
+            } else {
+                assert_eq!(outcome.replaced, vec!["Pack-1.20.1.zip".to_owned()]);
+                assert_eq!(outcome.active, Some(true));
+                assert_eq!(
+                    env.files("../../resourcepacks"),
+                    pairs(&[("Pack-1.21.1.zip", "two")])
+                );
+            }
+        }
     }
 
     /// 回收站收不下旧文件时照实报错；重试接着做完，不再多下载一份。
