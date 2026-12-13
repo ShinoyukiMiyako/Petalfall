@@ -1153,7 +1153,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 
 | 命令 | 长任务 | 占用 | 说明 |
 | --- | --- | --- | --- |
-| `find_importable_worlds` | 否 | 不占 | `source` 是 `.zip` 或文件夹的绝对路径；列出 level.dat 所在的那一层（外面套几层都认，最深 5 层），一个包里几个都列；出参每项 `{ path, folder, name, mode, last_played, game_version, size_bytes }`，`path` 是来源里的位置，来源本身就是存档时为空串 |
+| `find_importable_worlds` | 否 | 不占 | `source` 是 `.zip` 或文件夹的绝对路径；列出 level.dat 所在的那一层（压缩包里 level.dat 的大小写不论，外面套几层都认，最深 5 层），一个包里几个都列；出参每项 `{ path, folder, name, mode, last_played, game_version, size_bytes }`，`path` 是来源里的位置，来源本身就是存档时为空串 |
 | `import_worlds` | 是 | `backing_up` | 把选中的几个（`worlds` 为 `path` 的列表）放进实例的 saves，出参 `{ folders }`，与传入一一对应 |
 | `copy_worlds` | 是 | 两边都 `backing_up` | 把实例的几个存档（文件夹名）复制到 `target`（可以就是它自己），出参 `{ folders }` |
 | `rename_world` | 否 | `backing_up`，要换掉存档 | 只改 level.dat 的 `Data.LevelName`（没有时补上），存档文件夹名不动；名字去掉首尾空白后不能为空、不超过 128 个 UTF-16 码元、不含控制字符，否则报 `invalid_argument`（`field` 为 `level_name`，`reason` 为 `empty`、`too_long`、`control_char`） |

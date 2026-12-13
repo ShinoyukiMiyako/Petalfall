@@ -45,6 +45,13 @@ pub struct FoundWorld {
     pub size_bytes: u64,
 }
 
+/// 压缩包条目（以 `/` 分隔）是不是一个存档的 `level.dat`。不分大小写：解到 Windows 上之后游戏照样读得到
+/// `Level.dat`，老打包工具改过大小写的地图包也要认成存档。
+pub fn is_level_dat_entry(name: &str) -> bool {
+    let last = name.rsplit_once('/').map_or(name, |(_, last)| last);
+    last.eq_ignore_ascii_case(LEVEL_DAT)
+}
+
 /// 存档落进 `saves` 时用的文件夹名：换掉文件夹名里不能用的字符，换完仍不合用的改叫 `World`。
 pub fn landing_name(raw: &str) -> String {
     let replaced: String = raw
@@ -435,10 +442,10 @@ impl WorldArchive {
             .names
             .iter()
             .enumerate()
-            .filter_map(|(index, name)| match name.rsplit_once('/') {
-                Some((parent, LEVEL_DAT)) => Some((parent.to_owned(), index)),
-                None if name == LEVEL_DAT => Some((String::new(), index)),
-                _ => None,
+            .filter(|(_, name)| is_level_dat_entry(name))
+            .map(|(index, name)| {
+                let parent = name.rsplit_once('/').map_or("", |(parent, _)| parent);
+                (parent.to_owned(), index)
             })
             .collect();
         candidates.sort();
@@ -636,7 +643,7 @@ mod tests {
         Ok(seen)
     }
 
-    /// 根上就是存档、外面一层、外面几层都认得出；根上的用压缩包的名字作文件夹名。
+    /// 根上就是存档、外面一层、外面几层都认得出，level.dat 的大小写不论；根上的用压缩包的名字作文件夹名。
     #[test]
     fn worlds_are_found_at_any_depth() {
         let tmp = tempfile::tempdir().unwrap();
@@ -649,6 +656,9 @@ mod tests {
         assert_eq!(found(&zip), vec![pair("", "空岛 v1.2")]);
 
         write_zip(&zip, &[("Sky/", b""), ("Sky/level.dat", &level)]);
+        assert_eq!(found(&zip), vec![pair("Sky", "Sky")]);
+
+        write_zip(&zip, &[("Sky/Level.DAT", &level)]);
         assert_eq!(found(&zip), vec![pair("Sky", "Sky")]);
 
         write_zip(
