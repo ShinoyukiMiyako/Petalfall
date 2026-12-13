@@ -20,7 +20,7 @@ use petalfall_launch::{
     explain_exit_code, extract_mod_ids, has_crash_marker, jvm_exception_clue, read_log_tail,
     redact_access_tokens, session_log_path, suspected_mods,
 };
-use petalfall_modplatform::{InstalledMod, scan_mods_dir};
+use petalfall_modplatform::{ForgeDescriptor, InstalledMod, scan_mods_dir};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncReadExt;
 
@@ -302,7 +302,8 @@ impl CrashReport {
         if !exists {
             return Ok(());
         }
-        let mods = scan_mods_dir(&mods_dir).await?;
+        // 只拿 mod id 对文件名，用不到依赖，看哪一份描述文件都一样。
+        let mods = scan_mods_dir(&mods_dir, ForgeDescriptor::default()).await?;
         for suspect in &mut self.suspects {
             suspect.file_name = file_for_mod_id(&mods, &suspect.mod_id);
         }

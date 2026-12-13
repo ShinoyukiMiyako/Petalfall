@@ -430,6 +430,63 @@ mod tests {
         assert_eq!(report.orphans, ["cloth-config.jar", "indium.jar"]);
     }
 
+    /// Immersive Lanterns 的 1.20.1 版同时带两份描述文件，accessories 只在 NeoForge 那份里是必需的：Forge 实例读
+    /// mods.toml，不报缺前置；1.21.1 的 NeoForge 读另一份，照报。
+    #[tokio::test]
+    async fn the_descriptor_read_by_the_instance_loader_decides_its_requirements() {
+        use std::io::Write;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut petalfall = Petalfall::for_test(
+            crate::config::PetalfallConfig::default(),
+            tmp.path().to_path_buf(),
+            tmp.path().to_path_buf(),
+        );
+        petalfall.set_isolation_policy(petalfall_instance::IsolationPolicy::All);
+        for (id, mc, library) in [
+            ("forge", "1.20.1", "net.minecraftforge:forge:1.20.1-47.4.10"),
+            ("neoforge", "1.21.1", "net.neoforged:neoforge:21.1.77"),
+        ] {
+            let version_dir = tmp.path().join("versions").join(id);
+            let mods_dir = version_dir.join("mods");
+            std::fs::create_dir_all(&mods_dir).unwrap();
+            std::fs::write(
+                version_dir.join(format!("{id}.json")),
+                format!(
+                    r#"{{"id":"{id}","inheritsFrom":"{mc}","type":"release","mainClass":"m","libraries":[{{"name":"{library}"}}]}}"#
+                ),
+            )
+            .unwrap();
+            let mut zip = zip::ZipWriter::new(
+                std::fs::File::create(mods_dir.join("immersivelanterns.jar")).unwrap(),
+            );
+            for (descriptor, mandatory) in [
+                ("META-INF/mods.toml", false),
+                ("META-INF/neoforge.mods.toml", true),
+            ] {
+                zip.start_file(descriptor, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                write!(
+                    zip,
+                    "modLoader=\"javafml\"\nloaderVersion=\"*\"\nlicense=\"MIT\"\n[[mods]]\nmodId=\"immersivelanterns\"\n[[dependencies.immersivelanterns]]\nmodId=\"accessories\"\nmandatory={mandatory}\n"
+                )
+                .unwrap();
+            }
+            zip.finish().unwrap();
+        }
+
+        let forge = petalfall.mod_dependency_report("forge").await.unwrap();
+        assert_eq!(forge.issues, Vec::new());
+        let neoforge = petalfall.mod_dependency_report("neoforge").await.unwrap();
+        assert_eq!(
+            neoforge.issues,
+            vec![DependencyIssue::Missing {
+                id: "accessories".to_owned(),
+                required_by: vec!["immersivelanterns.jar".to_owned()],
+                disabled_providers: Vec::new(),
+            }]
+        );
+    }
+
     /// 有文件这一轮读不出字节码索引时，它可能正用着候选，整份不报孤儿。
     #[test]
     fn an_unreadable_index_reports_no_orphans() {

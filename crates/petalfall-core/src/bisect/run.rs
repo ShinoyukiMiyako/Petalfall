@@ -19,6 +19,7 @@ use super::{
     BisectConclusion, BisectEvent, BisectEventSink, BisectOptions, BisectReport,
     BisectUnsupportedReason, TrialKind, TrialRecord, TrialVerdict,
 };
+use crate::compat::instance_forge_descriptor;
 use crate::data_format::GuardMode;
 use crate::error::CoreError;
 use crate::facade::Petalfall;
@@ -151,7 +152,10 @@ impl Petalfall {
         // 候选取副本里的：原实例在复制期间仍可能被改动，二分只认副本此刻的样子。
         let mods_dir = sandbox.work_dir().join(MODS_DIR);
         let mods = if try_exists(&mods_dir).await? {
-            scan_mods_dir(&mods_dir).await.map_err(CoreError::from)?
+            let version = self.instance_version(version_id).await?;
+            scan_mods_dir(&mods_dir, instance_forge_descriptor(&version))
+                .await
+                .map_err(CoreError::from)?
         } else {
             Vec::new()
         };
