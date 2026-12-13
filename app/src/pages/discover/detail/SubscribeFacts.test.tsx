@@ -99,7 +99,9 @@ describe("SubscribeFacts：订阅核对面板", () => {
     expect(text).toContain("coauthor");
     expect(text).toContain("Fabulously Org");
     expect(text).toContain("https://modrinth.com/modpack/fabulously-optimized");
-    expect(text).toContain(PACK_LINK_COPY.followAutoNote);
+    // 工程链接的跟随方式交给安装面板的复选框说，这里不写
+    expect(text).not.toContain(PACK_LINK_COPY.followAutoNote);
+    expect(text).not.toContain(PACK_LINK_COPY.followPromptNote);
     expect(text).not.toContain(PACK_LINK_COPY.slugNotice);
   });
 
