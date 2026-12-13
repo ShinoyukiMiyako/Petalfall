@@ -11,6 +11,9 @@
 //!
 //! 只有「源本身不健康」才计数：404 这类是「该源没有这个文件」，切源即可，把它算作主机故障会
 //! 误伤好源——镜像对个别冷门产物返回 404 时，它对其余路径往往是正常的。
+//!
+//! 主机被排到末尾、又恢复时各记一行日志：诊断包里单个文件的失败说明不了后面的文件为什么改走别的源，也看不出
+//! 这台主机什么时候又用回来了。
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -99,7 +102,15 @@ impl SourceHealth {
     /// 上报一次成功：该主机立即恢复，之前累计的失败一笔勾销。
     pub fn record_success(&self, url: &str) {
         let Some(host) = host_of(url) else { return };
-        self.lock().remove(&host);
+        if let Some(failures) = self.recover(&host) {
+            tracing::info!(%host, failures, "下载主机恢复，回到原来的先后");
+        }
+    }
+
+    /// 清掉这台主机的账；它此前被排到末尾时，交回当时连续失败的次数。没排到过末尾的只是清零，没有可说的变化。
+    fn recover(&self, host: &str) -> Option<u32> {
+        let state = self.lock().remove(host)?;
+        state.tripped_until.map(|_| state.consecutive_failures)
     }
 
     /// 上报一次失败。`fault` 为 false 时（如 404）只切源、不计入主机故障。
@@ -112,14 +123,30 @@ impl SourceHealth {
             return;
         }
         let Some(host) = host_of(url) else { return };
-        let mut hosts = self.lock();
-        let state = hosts.entry(host).or_default();
-        state.consecutive_failures = state.consecutive_failures.saturating_add(1);
-        if state.consecutive_failures >= self.threshold {
-            // 冷却从最近一次失败起算：熔断期内又撞上失败（半开试探失败）就顺延，
-            // 免得刚放行就再赔一轮。
-            state.tripped_until = Some(now + self.cooldown);
+        if let Some(failures) = self.fail(&host, now) {
+            tracing::info!(
+                %host,
+                failures,
+                cooldown_secs = self.cooldown.as_secs(),
+                "下载主机连续失败，暂时排到候选的最后"
+            );
         }
+    }
+
+    /// 记一次主机故障；这台主机由此被排到末尾时，交回连续失败的次数。已经在末尾的只顺延冷却、不交回：几十个文件
+    /// 同时在它上面失败，不必每个都说一遍。
+    fn fail(&self, host: &str, now: Instant) -> Option<u32> {
+        let mut hosts = self.lock();
+        let state = hosts.entry(host.to_owned()).or_default();
+        state.consecutive_failures = state.consecutive_failures.saturating_add(1);
+        if state.consecutive_failures < self.threshold {
+            return None;
+        }
+        let already_sunk = state.tripped_until.is_some_and(|until| until > now);
+        // 冷却从最近一次失败起算：熔断期内又撞上失败（半开试探失败）就顺延，
+        // 免得刚放行就再赔一轮。
+        state.tripped_until = Some(now + self.cooldown);
+        (!already_sunk).then_some(state.consecutive_failures)
     }
 
     /// 该 URL 所属主机当前是否处于熔断。用于观测与测试。
@@ -276,6 +303,32 @@ mod tests {
             vec![B.to_string(), A.to_string()],
             "顺延后 70 s 时仍应在熔断期内"
         );
+    }
+
+    /// 排到末尾与恢复各只交回一次，日志才是一条条变化而不是逐个文件的流水。
+    #[test]
+    fn only_the_change_of_state_is_reported() {
+        let h = SourceHealth::with_policy(3, Duration::from_secs(60));
+        let host = host_of(A).unwrap();
+        let start = Instant::now();
+
+        assert_eq!(h.fail(&host, start), None);
+        assert_eq!(h.recover(&host), None, "没排到过末尾的只清零");
+        assert_eq!(h.fail(&host, start), None);
+        assert_eq!(h.fail(&host, start), None);
+        assert_eq!(h.fail(&host, start), Some(3), "第三次连续失败排到末尾");
+        assert_eq!(
+            h.fail(&host, start + Duration::from_secs(30)),
+            None,
+            "已经在末尾，只顺延冷却"
+        );
+        assert_eq!(
+            h.fail(&host, start + Duration::from_secs(91)),
+            Some(5),
+            "冷却到期放行的那次又失败，重新排到末尾"
+        );
+        assert_eq!(h.recover(&host), Some(5));
+        assert_eq!(h.recover(&host), None);
     }
 
     #[test]
