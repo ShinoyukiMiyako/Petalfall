@@ -1076,6 +1076,13 @@ export function recordMockPack(id: string, type: "resource_pack" | "shader", fil
   }
 }
 
+/** 实例页「资源」标签读写的实例内容：与后端一样，版本 JSON 坏了的实例推不出工作目录。返回的是假后端里那一份，改它就是改盘。 */
+export function mockPackContent(id: string): InstanceContentDto {
+  const instance = requireInstance(id);
+  if (instance.dto.status === "broken") throw versionJsonUnusable(instance);
+  return instance.content;
+}
+
 /** 全部实例 id（含损坏的），按种子与新建的先后。 */
 export function mockInstanceIds(): string[] {
   return instances.map((i) => i.dto.id);
