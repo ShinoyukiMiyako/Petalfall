@@ -53,6 +53,8 @@ pub fn setup_main_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
 ///
 /// 还原与取得焦点是投递给事件循环的消息，窗口已经销毁时被静默丢掉、照样报成功；读一次可见性要等事件循环
 /// 回话，窗口不在就报错。读到了才算叫到了前台，这时才让后来者退出；正在退出时读不到，后来者等这个进程退出后接手。
+///
+/// 后来者可能带着启动请求（从桌面快捷方式打开）：叫到了前台就把它读出来，通知前端来取。
 #[cfg(windows)]
 pub fn front_on_second_launch(
     app: &App,
@@ -61,12 +63,23 @@ pub fn front_on_second_launch(
     let window = app
         .get_webview_window(MAIN_WINDOW)
         .ok_or_else(|| format!("找不到主窗口 {MAIN_WINDOW}，tauri.conf.json 与代码不一致"))?;
+    let app = app.handle().clone();
     instance.listen(move || {
         tracing::info!("又启动了一次，把已有窗口叫到前台");
-        fronted(
+        let fronted = fronted(
             || window.unminimize().and_then(|()| window.set_focus()),
             || window.is_visible(),
-        )
+        );
+        // 叫不到就不读：后来者接手之后自己去读
+        if fronted {
+            let launches = crate::external_launch::collect();
+            if !launches.is_empty() {
+                app.state::<crate::external_launch::ExternalLaunches>()
+                    .push(launches);
+                crate::events::emit(&app, crate::external_launch::EXTERNAL_LAUNCH_EVENT, ());
+            }
+        }
+        fronted
     })?;
     Ok(())
 }

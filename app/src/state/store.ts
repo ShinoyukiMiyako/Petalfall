@@ -39,6 +39,7 @@ import { skipNoteText } from "../copy/dep-notes";
 import { MODPACK_SYNC_COPY } from "../copy/modpack-sync";
 import { AUTO_FOLLOW_COPY, PACK_GATE_COPY } from "../copy/pack-follow";
 import { PLUGIN_COPY } from "../copy/plugins";
+import { SHORTCUT_COPY } from "../copy/shortcut";
 import { SIGNED_NOTICE_COPY } from "../copy/signed-notices";
 import { STATE_ERROR_COPY } from "../copy/state-errors";
 import { formatDate } from "../domain/format";
@@ -116,6 +117,8 @@ import * as packGateIpc from "../ipc/pack-gate";
 import type { GateMode, PackGateNoticeDto, PackGateVerdictDto, SignedNotice } from "../ipc/pack-gate";
 import * as packSignedIpc from "../ipc/pack-signed";
 import * as pluginsIpc from "../ipc/plugins";
+import * as shortcutsIpc from "../ipc/shortcuts";
+import type { ExternalLaunchDto } from "../ipc/shortcuts";
 import { completeFirstRun, isFirstRun, listPinnedServers, setPinnedServerInstance, setPinnedServers, type PinnedServerDto } from "../ipc/system";
 import * as tasksIpc from "../ipc/tasks";
 import type { CoreEvent } from "../ipc/tasks";
@@ -687,6 +690,13 @@ export interface LauncherActions {
    * 没有账户时先登录再继续、账户正被另一局用着时先确认）。损坏与安装中的实例不提供直达，入口应当禁用，调到这里直接抛错。
    */
   quickPlay(id: string, target: launchIpc.QuickPlayArg): Promise<void>;
+  /**
+   * 办一条从桌面快捷方式来的启动请求：游戏目录不是当前的先切过去（有游戏或下载在进行时不切、抛错说明），再照 launch 与
+   * quickPlay 的整条拦截启动。参数无效、实例已不在（删除或改名）时抛出说明原因的错误；为找它切过了目录的，先切回原来的目录。
+   */
+  launchFromShortcut(request: ExternalLaunchDto): Promise<void>;
+  /** 在桌面为实例创建快捷方式，quickPlay 不为空时双击直接进存档或服务器；name 是快捷方式的显示名。成功后弹通知。 */
+  createDesktopShortcut(id: string, quickPlay: launchIpc.QuickPlayArg | null, name: string): Promise<void>;
   /** 结束这一局：加载中的取消，运行中的结束游戏；查不到或已结束为空操作。 */
   stop(sessionId: string): Promise<void>;
   /** 收起一条已结束的会话；查不到或仍在加载、运行时为空操作。 */
@@ -4838,6 +4848,29 @@ export class LauncherStore {
       },
       async quickPlay(id, target) {
         await store.requestLaunch(id, target);
+      },
+      async launchFromShortcut(request) {
+        if (request.kind === "invalid") throw new Error(SHORTCUT_COPY.invalid);
+        const current = store.currentGameDir();
+        if (current === null) throw new Error("还没读到当前的游戏目录，不能办快捷方式的启动请求");
+        const gone = () => !store.getState().instances.some((i) => i.id === request.version_id);
+        // 几个游戏目录里可以有同名实例：先回到快捷方式记下的那个目录再找实例
+        if (!sameGameDir(current, request.game_dir)) {
+          if (gameDirectoryBusy(store.getState())) throw new Error(SHORTCUT_COPY.otherDirectoryBusy);
+          await store.actions.setGameDirectory(request.game_dir);
+          invalidateResources(GAME_DIRS_RESOURCE);
+          // 实例已从那个目录删除、改名或移走时切回原来的目录：失效的快捷方式不该换掉玩家当前用的游戏目录
+          if (gone()) {
+            await store.actions.setGameDirectory(current);
+            throw new Error(SHORTCUT_COPY.instanceGone(request.version_id));
+          }
+        }
+        if (gone()) throw new Error(SHORTCUT_COPY.instanceGone(request.version_id));
+        await store.requestLaunch(request.version_id, request.quick_play);
+      },
+      async createDesktopShortcut(id, quickPlay, name) {
+        await shortcutsIpc.createDesktopShortcut(id, quickPlay, name);
+        store.pushToast("success", SHORTCUT_COPY.created(name));
       },
       async stop(sessionId) {
         const s = sessionById(store.raw, sessionId);

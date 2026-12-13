@@ -916,7 +916,7 @@ mod tests {
         let gate = "    if data_gate::check_on_startup(&context.package_info().version) == data_gate::Gate::Exit {\n        return;\n    }\n";
 
         assert_eq!(source.matches("data_gate::check_on_startup(").count(), 1);
-        let claim = at("single_instance::claim()");
+        let claim = at("single_instance::claim(");
         let waited = at("single_instance::Instance::waited_for_exit");
         let checked = at(gate);
         let detect = at("commands::updater::detect_support(");

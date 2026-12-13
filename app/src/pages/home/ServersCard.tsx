@@ -10,6 +10,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, ty
 import { Icon } from "../../art/Icon";
 import { serverHue } from "../../art/illustrations/seed";
 import { ACTION_ERROR, LAUNCH_COPY, LOADER_NAME, SLOW_LOADING_HINT } from "../../copy/flows";
+import { SHORTCUT_COPY } from "../../copy/shortcut";
 import type { InstanceSummary } from "../../domain/adapt";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
 import { formatRelative } from "../../domain/format";
@@ -79,6 +80,8 @@ const SKELETON_ROWS = 2;
 
 /** 挑选弹窗底栏的「关闭」：列表挑空之后焦点交给它。 */
 const PICKER_CLOSE_ATTR = "data-picker-close";
+/** 行上的实例选择面板为什么打开：加入服务器，或为建桌面快捷方式选实例。 */
+type PickerPurpose = "join" | "shortcut";
 /** 服务器行上记着地址：取消固定回来时认出焦点是不是还在这一行。 */
 const SERVER_ROW_ATTR = "data-server-row";
 /** 卡片头的加号：取消固定后接手焦点。 */
@@ -492,11 +495,12 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
   // 实例选择锚在「加入」上：从「更多」菜单打开时也锚在这里。打开过才挂上，之后保持挂载好播完关闭的退场；
   // 每次打开换一个 session，选择与「记住」都从默认值开始
   const joinRef = useRef<HTMLSpanElement>(null);
-  const [picker, setPicker] = useState<{ session: number; open: boolean; anchor: Element; remember: boolean } | null>(null);
-  const openPicker = (remember: boolean) => {
+  // 还没选加入用的实例时建快捷方式也用这块面板选实例，purpose 为 shortcut：确认键改成建快捷方式，不问记不记住
+  const [picker, setPicker] = useState<{ session: number; open: boolean; anchor: Element; remember: boolean; purpose: PickerPurpose } | null>(null);
+  const openPicker = (remember: boolean, purpose: PickerPurpose = "join") => {
     const anchor = joinRef.current;
     if (anchor === null) throw new Error("服务器行的「加入」尚未挂载");
-    setPicker((p) => ({ session: p === null ? 1 : p.session + 1, open: true, anchor, remember }));
+    setPicker((p) => ({ session: p === null ? 1 : p.session + 1, open: true, anchor, remember, purpose }));
   };
   const closePicker = () => setPicker((p) => (p === null ? p : { ...p, open: false }));
   const pickerId = useId();
@@ -522,6 +526,14 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
     await quickPlay(instanceId);
   };
   const forget = () => void run(() => actions.setPinnedServerInstance(row.address, null), HOME_COPY.saveJoinError);
+  const createShortcut = (instanceId: string) =>
+    void run(() => actions.createDesktopShortcut(instanceId, { kind: "multiplayer", address: row.address }, SHORTCUT_COPY.serverName(instanceId, row.name)), SHORTCUT_COPY.createError);
+  const pick = (instanceId: string, remember: boolean) => {
+    if (picker !== null && picker.purpose === "shortcut") {
+      closePicker();
+      createShortcut(instanceId);
+    } else void joinWith(instanceId, remember);
+  };
   const joinBlocked = join.kind === "direct" || join.kind === "pick" ? undefined : blockReason(join.instanceId, join);
 
   useEffect(() => {
@@ -548,6 +560,8 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
       { label: HOME_COPY.forgetJoinInstance, icon: "x", onSelect: forget },
     );
   }
+  // 快捷方式用「加入」会用的那个实例；还没选或记住的已不能用时先选实例
+  menu.push({ label: SHORTCUT_COPY.create, icon: "monitor", onSelect: () => (join.kind === "pick" ? openPicker(false, "shortcut") : createShortcut(join.instanceId)) });
   menu.push({ kind: "separator" }, { label: HOME_COPY.unpin, icon: "pin-off", onSelect: onUnpin });
 
   const signal = row.signal;
@@ -631,7 +645,8 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
           savesBusy={savesBusy}
           admissions={admissions}
           rememberDefault={picker.remember}
-          onJoin={(instanceId, remember) => void joinWith(instanceId, remember)}
+          purpose={picker.purpose}
+          onPick={pick}
           onClose={closePicker}
         />
       )}
@@ -650,19 +665,23 @@ interface JoinPickerProps {
   savesBusy: readonly string[];
   admissions: readonly AdmissionBlock[];
   rememberDefault: boolean;
-  onJoin: (instanceId: string, remember: boolean) => void;
+  purpose: PickerPurpose;
+  onPick: (instanceId: string, remember: boolean) => void;
   onClose: () => void;
 }
 
-/** 选用哪个实例加入：只列能加入服务器的实例；一个都没有时换成紧凑空状态，不给复选框与主按钮。 */
-function JoinPicker({ id, open, anchor, server, candidates, selectedInstanceId, busy, savesBusy, admissions, rememberDefault, onJoin, onClose }: JoinPickerProps) {
+/**
+ * 选用哪个实例加入：只列能加入服务器的实例；一个都没有时换成紧凑空状态，不给复选框与主按钮。为建快捷方式选实例时不问记不记住，
+ * 正在运行这类一时的占用也不挡：快捷方式要等双击时才启动。
+ */
+function JoinPicker({ id, open, anchor, server, candidates, selectedInstanceId, busy, savesBusy, admissions, rememberDefault, purpose, onPick, onClose }: JoinPickerProps) {
   const [choice, setChoice] = useState<string | null>(() => defaultJoinChoice(candidates, selectedInstanceId));
   const [remember, setRemember] = useState(rememberDefault);
   // 开着的时候实例列表可能变了（被删除、开始安装）：选中的那一项不在候选里就退回默认
   const current = choice !== null && candidates.some((c) => c.id === choice) ? choice : defaultJoinChoice(candidates, selectedInstanceId);
   // 默认选中的当前实例常常就是正在运行的那个：照常列出、可以改选，只是不能拿它加入
   const chosen = candidates.find((c) => c.id === current);
-  const block = chosen === undefined ? null : joinBlock(chosen, busy, savesBusy, admissions);
+  const block = chosen === undefined || purpose === "shortcut" ? null : joinBlock(chosen, busy, savesBusy, admissions);
   const blocked = current === null || block === null ? undefined : blockReason(current, block);
   return (
     <Popover id={id} open={open} anchor={anchor} onClose={onClose} placement="bottom-end" autoFocus aria-label={HOME_COPY.joinPickerLabel(server)} className={s.joinPanel}>
@@ -672,10 +691,10 @@ function JoinPicker({ id, open, anchor, server, candidates, selectedInstanceId, 
         <div className={s.joinBody}>
           <span className={s.joinTitle}>{HOME_COPY.joinPickerTitle}</span>
           <JoinChoice candidates={candidates} value={current} onChange={setChoice} />
-          <Checkbox checked={remember} onChange={setRemember} label={HOME_COPY.rememberChoice} />
+          {purpose === "join" && <Checkbox checked={remember} onChange={setRemember} label={HOME_COPY.rememberChoice} />}
           <div className={s.joinFoot}>
-            <Button variant="primary" size="sm" disabledReason={blocked} onClick={() => onJoin(current, remember)}>
-              {HOME_COPY.joinServer}
+            <Button variant="primary" size="sm" disabledReason={blocked} onClick={() => onPick(current, remember)}>
+              {purpose === "join" ? HOME_COPY.joinServer : SHORTCUT_COPY.pickerAction}
             </Button>
           </div>
         </div>

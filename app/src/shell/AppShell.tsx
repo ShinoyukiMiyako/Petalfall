@@ -40,6 +40,7 @@ import { UpdatePanelMount } from "./UpdatePanel";
 import { PackGateDialogMount } from "../launch/PackGateDialog";
 import { useRunner } from "./useRunner";
 import { DropHint } from "./DropHint";
+import { useExternalLaunches } from "./external-launch";
 import { useStartupNotices, type StartupNotice } from "./startup-notices";
 import { useRevealWindow } from "./window";
 import { useAfterLaunch, useBackgroundAttention, useCloseGuard } from "./window-behavior";
@@ -84,6 +85,7 @@ export function AppShell({ pages, flows, startupNotices }: AppShellProps) {
   useAfterLaunch();
   useBackgroundAttention();
   useStartupNotices(startupNotices);
+  useExternalLaunches();
 
   // 其余页面在首屏画完之后的第一个空闲时段预载。首屏是知道要不要进首次启动向导之后的那一屏，画完它才显示窗口，
   // 这时与「是否首次启动」同一批的首查（配置、账户、实例列表）也已发出。要等显示窗口的命令应答再登记空闲回调：

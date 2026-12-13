@@ -373,7 +373,7 @@ fn world_backup_event(
 ///
 /// 内部标签枚举叠 deny_unknown_fields 是有效的：serde_derive 1.0.228 先把 `kind` 从内容里取走，
 /// 再按容器属性反序列化结构体变体，多出的字段照样报错。
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuickPlayArg {
     /// `world_dir_name` 是 saves 下的世界文件夹名。
