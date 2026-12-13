@@ -395,6 +395,7 @@ impl Petalfall {
         let home = runtime_install_dir(self.data_dir(), required_major);
         let staging = self.data_dir().join(RUNTIME_UPDATE_DIR);
         let staged = staging.join(required_major.to_string());
+        remove_swapped_out(&staging, required_major).await?;
         let installed = self
             .managed_runtime_with(required_major, &home, env)
             .await?;
@@ -815,6 +816,34 @@ fn swap_runtime(
         return Err(io(staged, source));
     }
     Ok(true)
+}
+
+/// 删掉此前换下来、当时没删成的 `<主版本>.old-*`：删到一半落樱被关掉或文件被占着时会留下来，暂存目录里的新版本
+/// 下次照样续上，换下来的旧版本却没有别处会再去删，不清就一直占着一整份运行时的空间。
+async fn remove_swapped_out(staging: &Path, required_major: u32) -> Result<()> {
+    let io = |source| -> CoreError {
+        petalfall_base::Error::Io {
+            path: staging.to_path_buf(),
+            source,
+        }
+        .into()
+    };
+    let mut entries = match tokio::fs::read_dir(staging).await {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => return Err(io(source)),
+    };
+    let prefix = format!("{required_major}.old-");
+    while let Some(entry) = entries.next_entry().await.map_err(io)? {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(&prefix))
+        {
+            remove_leftover(&entry.path()).await;
+        }
+    }
+    Ok(())
 }
 
 /// 删掉用不上的运行时目录（换下来的旧版本、过时的暂存）。删不掉只记告警：它不在托管目录里，不会被当成运行时，
@@ -1810,6 +1839,10 @@ pub(crate) mod tests {
             .unwrap();
         let home = runtime_install_dir(dir.path(), 17);
         let env = release_env(new_manifest);
+        // 上一次换下来、没删成的旧版本，这一次一并删掉
+        let stale = dir.path().join(RUNTIME_UPDATE_DIR).join("17.old-1");
+        std::fs::create_dir_all(stale.join("bin")).unwrap();
+        std::fs::write(java_exe_in_home(&stale), JAVA_17_0_8).unwrap();
 
         let outcome = petalfall
             .update_java_with(17, None, &env, never_in_use())
