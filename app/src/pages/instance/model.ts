@@ -6,7 +6,7 @@ import type { InstanceSummary, Settings } from "../../domain/adapt";
 import type { BaseBusyLock, InheritedLock } from "../../domain/instance-locks";
 import { updateVersions } from "../../domain/mod-history";
 import { samePath } from "../../domain/paths";
-import { bestLocalRuntime, isHeapReserveFailure, javaMajorFromDetail, memoryLowerTarget, memoryTarget } from "../../domain/rules";
+import { bestLocalRuntime, isHeapReserveFailure, javaMajorFromDetail, memoryLowerTarget, memoryTarget, requiresLoaderVersion } from "../../domain/rules";
 import type { LaunchAdmission, Task, TaskError, TaskStatus } from "../../domain/types";
 import type { LaunchView, LaunchViewKind } from "../../launch/launchView";
 import { compareText } from "../../lib/i18n";
@@ -847,6 +847,8 @@ export type CrashFix =
   | { kind: "install_dependency"; detail: string | null }
   /** 语言支持库不在依赖检查的口径里（缺了不算缺前置），补装算不出它，只能去搜。 */
   | { kind: "search_provider"; detail: string }
+  /** 日志要求的是别的加载器版本：打开升级弹窗，游戏版本不动、只换加载器版本。 */
+  | { kind: "update_loader" }
   /** 要换版本的 Mod 对不上唯一一个已装 Mod：去发现页按 detail 找适配的版本，没有 detail 时不带关键词。 */
   | { kind: "find_mod_version"; category: "game_version_mismatch" | "dependency_version_mismatch"; detail: string | null }
   | { kind: "disable_mod"; category: DisableCategory; fileName: string; name: string }
@@ -1013,6 +1015,11 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
         if (clue.detail !== null && !isForgeBuiltinProvider(clue.detail)) push({ kind: "search_provider", detail: clue.detail });
         break;
       case "game_version_mismatch": {
+        // 日志点名的是提出要求的 Mod，要换的却是加载器：点名的常是 Fabric API 这类前置，更新它照样起不来
+        if (requiresLoaderVersion(clue.matched)) {
+          push({ kind: "update_loader" });
+          break;
+        }
         const hits = clue.detail === null ? [] : modsByDetail(clue.detail, ctx.mods).filter((m) => m.enabled);
         if (hits.length === 1) pushDisable("game_version_mismatch", hits[0]);
         else push({ kind: "find_mod_version", category: "game_version_mismatch", detail: clue.detail });

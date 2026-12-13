@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { memoryCapMb, memoryLowerTarget, memoryTarget, javaMajorFromDetail, isHeapReserveFailure } from "../domain/rules";
+import { memoryCapMb, memoryLowerTarget, memoryTarget, javaMajorFromDetail, isHeapReserveFailure, requiresLoaderVersion } from "../domain/rules";
 import type { ExitCodeNoteDto } from "../ipc/diagnostics";
 import { APP_NAME } from "../lib/app-info";
 import { CRASH_PAGE_COPY, OVERVIEW_COPY } from "../pages/instance/copy";
@@ -275,6 +275,29 @@ describe("一键尝试：内存目标", () => {
     expect(memoryLowerTarget(3072)).toBe(2048);
     expect(isHeapReserveFailure("Error occurred during initialization of VM: Could not reserve enough space for object heap")).toBe(true);
     expect(isHeapReserveFailure("java.lang.OutOfMemoryError: Java heap space")).toBe(false);
+  });
+
+  it.each([
+    "\t - Mod 'Fabric API' (fabric-api) 0.92.2+1.20.1 requires version 0.15.0 or later of 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.14.21!",
+    "\t - 模组 'Fabric API' (fabric-api) 0.92.2+1.20.1 需要 'Fabric Loader' (fabricloader) 的 0.15.0 及以上版本，但已经安装了的版本 0.14.21 不对！",
+    "[main/INFO]: Immediate reason: [HARD_DEP_INCOMPATIBLE_PRESELECTED fabric-api 0.92.2+1.20.1 {depends fabricloader @ [>=0.15.0]}]",
+    "36 mods requires version [0.25.0, ∞) of quilt_loader, which is missing!",
+    "\tMod ID: 'neoforge', Requested by: 'jei', Expected range: '[21.1.0,)', Actual version: '21.0.40'",
+    "\tMod ID: 'forge', Requested by: 'create', Expected range: '[47.1.3,)', Actual version: '47.0.1'",
+    "\tMod ID: 'fml', Requested by: 'create', Expected range: '[47,)', Actual version: '[MISSING]'",
+  ])("命中行要求的是加载器版本：%s", (line) => {
+    expect(requiresLoaderVersion(line)).toBe(true);
+  });
+
+  it.each([
+    "\t - Mod 'Sodium' (sodium) 0.5.3 requires version 1.20.1 of 'Minecraft' (minecraft), but only the wrong version is present: 1.20.4!",
+    "\tMod ID: 'minecraft', Requested by: 'create', Expected range: '[1.20.1]', Actual version: '1.19.2'",
+    // 同一行里另有要求别的游戏版本的
+    "Immediate reason: [HARD_DEP_INCOMPATIBLE_PRESELECTED a 1 {depends fabricloader @ [>=0.15.0]}, HARD_DEP_INCOMPATIBLE_PRESELECTED b 1 {depends minecraft @ [1.21]}]",
+    // Forge 的 Mod 装进了 NeoForge：缺的是另一种加载器
+    "\tMod ID: 'forge', Requested by: 'create', Expected range: '[49,)', Actual version: '[MISSING]'",
+  ])("命中行要求的不是加载器版本，或只换加载器不够：%s", (line) => {
+    expect(requiresLoaderVersion(line)).toBe(false);
   });
 
   it("class file version 推出 Java 主版本", () => {

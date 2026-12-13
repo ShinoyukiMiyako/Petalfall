@@ -1225,6 +1225,16 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
     ]);
   });
 
+  it("版本不符、要求的是加载器版本：只给更新加载器，不让人去停用或更新提出要求的 Mod", () => {
+    const sodium = mod("sodium-0.5.3.jar", {}, { name: "Sodium" });
+    const api = mod("fabric-api-0.92.2.jar", {}, { mod_id: "fabric-api", name: "Fabric API" });
+    const requested = (id: string) =>
+      clue("game_version_mismatch", { detail: id, matched: `- Mod 'X' (${id}) 1.0 requires version 0.15.0 or later of 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.14.21!` });
+    for (const id of ["sodium", "fabric-api", "not-installed"]) {
+      expect(only(crashFixes(report([requested(id)]), ctx({ mods: [sodium, api] }))), id).toEqual([{ kind: "update_loader" }]);
+    }
+  });
+
   it("版本不符：对不上、只对上停用着的、对上多个时改去发现页按 detail 查找；没有 detail 时不带关键词", () => {
     const category = "game_version_mismatch";
     expect(only(crashFixes(report([clue("game_version_mismatch", { detail: "iris" })]), ctx({ mods: [mod("sodium-1.jar")] })))).toEqual([

@@ -211,7 +211,7 @@ const RULES: &[Rule] = &[
         regex: Some(GAME_VERSION_MISMATCH),
         extract: Some(GAME_VERSION_MISMATCH),
         summary: "Mod 要求其他游戏或加载器版本",
-        advice: "请更换为支持当前 Minecraft 与加载器版本的 Mod 版本。如该 Mod 是其他 Mod 的前置，请先更新它，不要直接停用。",
+        advice: "日志要求的是加载器版本时，请更新加载器，无需更换 Mod。要求的是游戏版本时，请更换为支持当前 Minecraft 版本的 Mod 版本。如该 Mod 是其他 Mod 的前置，请先更新它，不要直接停用。",
     },
     Rule {
         category: CrashCategory::DependencyVersionMismatch,
@@ -471,6 +471,12 @@ const VERSION_CATEGORIES: [CrashCategory; 3] = [
     CrashCategory::DependencyVersionMismatch,
 ];
 
+/// 版本不符的命中行里要求的是游戏版本，而不是加载器版本。各分支与 [`GAME_VERSION_MISMATCH`] 的日志写法对应。
+static GAME_REQUIREMENT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\(minecraft\)|of minecraft, which|mod id: 'minecraft'|\{depends minecraft @")
+        .expect("内置正则必须可编译")
+});
+
 /// Fabric Loader 的原因行点名的前置：`HARD_DEP_NO_CANDIDATE a 1.0 {depends b @ [>=2]}`。
 static HARD_DEP_TARGET: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)hard_dep(?:_no_candidate|_incompatible_preselected)? \S+ \S+ \{depends ([a-z0-9_\-]+) @")
@@ -515,6 +521,9 @@ pub fn analyze(log: &str, exit_code: Option<i32>) -> Vec<CrashDiagnosis> {
 /// 有好几行都写着「requires version」与「(minecraft)」，归了「版本不符」就不该再算一条「缺少前置」。
 /// 附加信息从命中行起往后找第一处能提取的地方（同一条报错的细节常常在下一行，例如 Fabric 的依赖报错先说
 /// 「Incompatible mod set」再逐条列出缺的是谁）。
+///
+/// 版本不符是例外：同一次报错里既要求别的加载器版本、又要求别的游戏版本时，指到要求游戏版本的那一行。Mod 做给别的
+/// 游戏版本时 Forge 先列加载器再列游戏，指着前一行会让人以为更新加载器就能启动。
 pub fn analyze_lines(lines: &[&str]) -> Vec<CrashDiagnosis> {
     let mut out: Vec<CrashDiagnosis> = Vec::new();
     let mut occupied = vec![false; lines.len()];
@@ -534,10 +543,18 @@ pub fn analyze_lines(lines: &[&str]) -> Vec<CrashDiagnosis> {
         {
             continue;
         }
+        let shown = if compiled.rule.category == CrashCategory::GameVersionMismatch {
+            hits.iter()
+                .copied()
+                .find(|&index| GAME_REQUIREMENT.is_match(lines[index]))
+                .unwrap_or(first)
+        } else {
+            first
+        };
         for index in hits {
             occupied[index] = true;
         }
-        out.push(diagnose(compiled, lines, first, &wrong_versions));
+        out.push(diagnose(compiled, lines, shown, &wrong_versions));
     }
     if out.is_empty()
         && let Some(index) = lines.iter().position(|l| FABRIC_INCOMPATIBLE.is_match(l))
@@ -1698,6 +1715,25 @@ More details:\n\
             assert_eq!(diags[0].detail.as_deref(), Some("create"));
             assert_eq!(diags[0].line, 1);
         }
+    }
+
+    /// 做给别的游戏版本的 Mod 会同时报加载器与游戏两条要求：换加载器解决不了，线索要指到游戏那一行。
+    #[test]
+    fn version_clue_points_at_the_game_requirement_when_both_are_listed() {
+        let forge = "Missing or unsupported mandatory dependencies:\n\
+            \tMod ID: 'forge', Requested by: 'create', Expected range: '[47.1.3,)', Actual version: '43.3.0'\n\
+            \tMod ID: 'minecraft', Requested by: 'create', Expected range: '[1.20.1]', Actual version: '1.19.2'";
+        let diag = primary(forge, CrashCategory::GameVersionMismatch);
+        assert_eq!(diag.line, 2);
+        assert_eq!(diag.detail.as_deref(), Some("create"));
+
+        // 只要求加载器版本：照旧取第一条。
+        let loader = "Missing or unsupported mandatory dependencies:\n\
+            \tMod ID: 'neoforge', Requested by: 'jei', Expected range: '[21.1.0,)', Actual version: '21.0.40'\n\
+            \tMod ID: 'neoforge', Requested by: 'create', Expected range: '[21.1.9,)', Actual version: '21.0.40'";
+        let diag = primary(loader, CrashCategory::GameVersionMismatch);
+        assert_eq!(diag.line, 1);
+        assert_eq!(diag.detail.as_deref(), Some("jei"));
     }
 
     /// 要求方可能是平台自己，它不是能换版本或停用的 Mod：线索不点名它，往下有点得出的 Mod 就取那一个。

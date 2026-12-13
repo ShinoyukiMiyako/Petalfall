@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { formatBytes } from "../../domain/format";
 import type { ModMigrationItemWire, UpgradePreviewWire, UpgradeTargetArg } from "../../ipc/clone-upgrade";
+import type { CrashReportDto } from "../../ipc/diagnostics";
 import type { InstanceDto, ManifestDto } from "../../ipc/instances";
 import type { ModVersionInfo } from "../../ipc/mods";
 import { OverlayRoot } from "../../shell/overlay";
@@ -16,7 +17,7 @@ import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/lau
 import { routeKey } from "../../state/route";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
-import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
+import { bootOverrides, callsOf, deferred, instanceDto, memoryAdviceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import InstancePage from "./index";
 
@@ -524,5 +525,58 @@ describe("升级游戏版本：提交", () => {
       disable: ["old.jar"],
       backupWorlds: true,
     });
+  });
+});
+
+describe("升级游戏版本：从崩溃页更新加载器", () => {
+  const SAME_GAME: UpgradeTargetArg = { mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.14" };
+  const REPORT: CrashReportDto = {
+    at: NOW - 60_000,
+    exit_code: 1,
+    session_started_at: NOW - 3 * 60_000,
+    log_path: null,
+    diagnoses: [
+      {
+        category: "game_version_mismatch",
+        summary: "",
+        advice: "",
+        detail: "fabric-api",
+        matched: "- Mod 'Fabric API' (fabric-api) 0.92.2 requires version 0.16.12 or later of 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.16.10!",
+        line: 12,
+        context: [],
+        source: "session_log",
+      },
+    ],
+    suspects: [],
+    java: null,
+    max_memory_mb: null,
+    warnings: [],
+    exit_code_note: null,
+    scanned_files: [],
+  };
+
+  it("目标预选为当前游戏版本加推荐的加载器版本，就地升级；确认后入队，崩溃页那一行变完成态", async () => {
+    ipc.overrides.set("last_crash", () => REPORT);
+    ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID }));
+    await openPage();
+    act(() => nav.go({ page: "instance", id: ID, tab: "crash" }));
+    await flush();
+    click(button("更新加载器"));
+    await flush();
+    expect(textOf(control("游戏版本"))).toContain("1.20.1（当前）");
+    expect(textOf(control("加载器"))).toContain("Fabric");
+    expect(textOf(control("加载器版本"))).toContain("0.16.14（推荐）");
+    expect(cloneSwitch().getAttribute("aria-checked")).toBe("false");
+
+    await answer(SAME_GAME, previewDto(SAME_GAME, { mods: [mod("fabric-api.jar", "Fabric API", { kind: "keep" })] }));
+    expect(textOf(dialog())).toContain("将先备份 2 个存档");
+    click(button("升级", dialog()));
+    await flush();
+    const upgrade = launcher.state.tasks.find((t) => t.kind === "instance_upgrade");
+    if (upgrade === undefined) throw new Error("没有入队升级任务");
+    expect(upgrade.spec.args).toEqual({ id: ID, target: SAME_GAME, migrations: [], disable: [], backupWorlds: true });
+    await elapse();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(textOf(document.body)).toContain("已加入下载队列，升级完成后下次启动生效");
   });
 });

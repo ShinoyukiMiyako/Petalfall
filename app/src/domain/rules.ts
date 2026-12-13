@@ -131,6 +131,24 @@ export function isHeapReserveFailure(matchedLine: string): boolean {
   return HEAP_RESERVE_FAILURE.test(matchedLine);
 }
 
+// ---------------------------------------------------------------- 崩溃一键尝试：加载器版本
+
+/**
+ * 「版本不符」命中行里要求加载器版本的写法，与后端 crash.rs 的 GAME_VERSION_MISMATCH 对应：Fabric Loader 的英文与中文说明、
+ * Quilt Loader 的说明、两者不翻译的原因行，以及 Forge 与 NeoForge 的依赖报错。
+ * forge、neoforge 的实际版本写 [MISSING] 是 Mod 做给另一种加载器的（NeoForge 上装了 Forge 的 Mod），换版本没用，不算；
+ * fml 不登记成 Mod，版本不够时也写 [MISSING]，照算。
+ */
+const LOADER_REQUIREMENT =
+  /\(fabricloader\), but only the wrong version|\(fabricloader\) 的 .*不对|of quilt_loader, which is missing|\{depends (?:fabricloader|quilt_loader) @|mod id: 'fml', requested by:|mod id: '(?:forge|neoforge)', requested by:(?!.*actual version: '\[missing\]')/i;
+/** Fabric Loader 把几条原因写在同一行里：其中有要求别的游戏版本的，只换加载器还是起不来。 */
+const GAME_REQUIREMENT = /\{depends minecraft @/i;
+
+/** 命中行要求的是别的加载器版本，而不是别的游戏版本。同一次报错里两种都有时，后端指到的是要求游戏版本的那一行。 */
+export function requiresLoaderVersion(matchedLine: string): boolean {
+  return LOADER_REQUIREMENT.test(matchedLine) && !GAME_REQUIREMENT.test(matchedLine);
+}
+
 // ---------------------------------------------------------------- 崩溃一键尝试：Java
 
 /** class file version 与 Java 主版本相差 44（52 是 Java 8，65 是 Java 21）。 */

@@ -61,6 +61,7 @@ import styles from "./instance.module.css";
 import { crashFixes, crashFixKey, disabledFileName, enabledFileName, hasGraphicsClue, matchSuspect, modName, type CrashFix } from "./model";
 import type { InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
+import { UpgradeInstanceModal } from "./UpgradeInstanceModal";
 import { useDependencyRepair } from "./useDependencyRepair";
 
 export interface CrashTabProps {
@@ -454,7 +455,7 @@ function ExitCodeLine({ report }: { report: CrashReportDto }) {
 
 type Done = { note: string; undo: (() => void) | null };
 
-const FIX_ICON: Readonly<Record<CrashFix["kind"], "memory" | "java" | "mod" | "download" | "compass" | "wrench" | "monitor" | "terminal" | "settings">> = {
+const FIX_ICON: Readonly<Record<CrashFix["kind"], "memory" | "java" | "mod" | "download" | "arrow-up" | "compass" | "wrench" | "monitor" | "terminal" | "settings">> = {
   raise_memory: "memory",
   memory_at_cap: "memory",
   lower_memory: "memory",
@@ -466,6 +467,7 @@ const FIX_ICON: Readonly<Record<CrashFix["kind"], "memory" | "java" | "mod" | "d
   enable_mod: "mod",
   install_dependency: "download",
   search_provider: "compass",
+  update_loader: "arrow-up",
   find_mod_version: "compass",
   disable_mod: "mod",
   view_mod: "mod",
@@ -493,6 +495,8 @@ function fixTitle(fix: CrashFix): string {
       return CRASH_CATEGORY.missing_dependency.label;
     case "search_provider":
       return CRASH_CATEGORY.missing_language_provider.label;
+    case "update_loader":
+      return CRASH_CATEGORY.game_version_mismatch.label;
     case "find_mod_version":
     case "disable_mod":
     case "view_mod":
@@ -711,6 +715,7 @@ function FixRow({
   const repairDeps = useDependencyRepair(inst.id);
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [upgrading, setUpgrading] = useState(false);
   const modLock = ops.modsReason;
   const settingsLock = ops.settingsReason;
 
@@ -845,6 +850,10 @@ function FixRow({
       note = CRASH_PAGE_COPY.searchProviderNote;
       action = button(CRASH_PAGE_COPY.searchMod(fix.detail), () => searchMods(fix.detail));
       break;
+    case "update_loader":
+      note = CRASH_PAGE_COPY.updateLoaderNote;
+      action = button(CRASH_PAGE_COPY.updateLoader, () => setUpgrading(true), ops.upgradeReason);
+      break;
     case "find_mod_version":
       note = CRASH_PAGE_COPY.findModVersionNote;
       action = button(CRASH_PAGE_COPY.findOnDiscover, () => searchMods(fix.detail));
@@ -959,6 +968,18 @@ function FixRow({
           </ol>
         )}
       </Appear>
+      <AnimatePresence>
+        {upgrading && (
+          <UpgradeInstanceModal
+            key="upgrade"
+            inst={inst}
+            lockReason={ops.upgradeReason}
+            updateLoader
+            onQueued={() => onDone({ note: CRASH_PAGE_COPY.updateLoaderQueued, undo: null })}
+            onClose={() => setUpgrading(false)}
+          />
+        )}
+      </AnimatePresence>
     </li>
   );
 }

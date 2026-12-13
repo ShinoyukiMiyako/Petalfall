@@ -64,6 +64,10 @@ export interface UpgradeInstanceModalProps {
   inst: InstanceSummary;
   /** 实例此刻不能升级的原因（与菜单项同一条）；能升级为 undefined。 */
   lockReason: string | undefined;
+  /** 从崩溃页来更新加载器：目标一开始就是当前游戏版本加推荐的加载器版本，并改为就地升级。三样都还能改。 */
+  updateLoader?: boolean;
+  /** 升级已入队，随后弹窗关上。 */
+  onQueued?: () => void;
   onClose: () => void;
 }
 
@@ -75,7 +79,7 @@ function loaderVersionLabel(version: LoaderVersionDto, recommended: string | nul
   return version.stable ? version.version : UPGRADE_COPY.betaOption(version.version);
 }
 
-export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInstanceModalProps) {
+export function UpgradeInstanceModal({ inst, lockReason, updateLoader = false, onQueued, onClose }: UpgradeInstanceModalProps) {
   const run = useRunner();
   const actions = useLauncherActions();
   // 副本名称的校验要全部实例名；只订阅名字，别的实例的进度与状态变化不让弹窗重渲染
@@ -90,12 +94,12 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
     manifestProblem = manifest.data.fetch_error;
   }
 
-  const [mcVersion, setMcVersion] = useState<string | null>(null);
+  const [mcVersion, setMcVersion] = useState<string | null>(updateLoader ? inst.mcVersion : null);
   const [loaderPick, setLoaderPick] = useState<LoaderKind | null>(inst.loader);
   const [versionPick, setVersionPick] = useState<LoaderVersionPick | null>(null);
   // 当前就是快照时一开始就列出快照：目标多半也在快照里
   const [showSnapshots, setShowSnapshots] = useState(inst.releaseType === "snapshot");
-  const [cloneFirst, setCloneFirst] = useState(true);
+  const [cloneFirst, setCloneFirst] = useState(!updateLoader);
   const [cloneName, setCloneName] = useState(() => defaultCloneName(inst.name, ids));
   const [choices, setChoices] = useState<ReadonlyMap<string, ModChoice>>(() => new Map());
   const [submitting, setSubmitting] = useState(false);
@@ -140,11 +144,15 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
     setSubmitting(true);
     const outcome = await run(() => actions.upgradeInstance(plan), ACTION_ERROR.upgradeInstance);
     setSubmitting(false);
-    if (outcome.ok) onClose();
+    if (!outcome.ok) return;
+    onQueued?.();
+    onClose();
   };
 
-  const listed = listedVersions(versions, showSnapshots, [inst.mcVersion, mcVersion]);
-  const versionOptions: SelectOption<string>[] = listed.map((v) => ({ value: v.id, label: v.id === inst.mcVersion ? UPGRADE_COPY.currentOption(v.id) : v.id }));
+  const listed = listedVersions(versions, showSnapshots, [inst.mcVersion, mcVersion]).map((v) => v.id);
+  // 更新加载器时目标一开始就是当前版本，清单还没读到、读不出来或没收录它时也要列得出来
+  if (mcVersion !== null && !listed.includes(mcVersion)) listed.unshift(mcVersion);
+  const versionOptions: SelectOption<string>[] = listed.map((id) => ({ value: id, label: id === inst.mcVersion ? UPGRADE_COPY.currentOption(id) : id }));
   const loaderOptions: SelectOption<LoaderKind>[] = LOADER_KINDS.map((kind) => {
     const supported = kind === "vanilla" || selected === undefined || selected.loaders.includes(kind);
     return supported
