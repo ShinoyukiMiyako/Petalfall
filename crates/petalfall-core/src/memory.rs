@@ -119,7 +119,11 @@ pub(crate) async fn scan_loaded_mods(
     if LoaderClass::of(&version.loaders) != LoaderClass::Modded {
         return Ok(Vec::new());
     }
-    scan_installed(&InstanceDirs::in_working_dir(working_dir.to_path_buf())).await
+    scan_installed(&InstanceDirs::in_working_dir(
+        version,
+        working_dir.to_path_buf(),
+    ))
+    .await
 }
 
 /// 启动日志里这一局自动内存的来由。
@@ -512,10 +516,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let petalfall = petalfall_with(dir.path(), Some("fabric-1.20.1"));
         let game = petalfall.game_dir().to_path_buf();
-        let wd = working_dir(&petalfall, "fabric-1.20.1").await;
-        write_mod_jar(&wd.join("mods").join("sodium.jar"), "sodium");
+        let dirs = petalfall.resolved_dirs("fabric-1.20.1").await.unwrap();
+        write_mod_jar(&dirs.mods_dir.join("sodium.jar"), "sodium");
         // 关卡缺席时两种问法都会扫这个实例的 mods 目录，写出这份缓存。
-        let cache = InstanceDirs::in_working_dir(wd).metadata_cache;
+        let cache = dirs.metadata_cache;
         assert!(!cache.exists(), "{}", cache.display());
         let asks = [Some("fabric-1.20.1"), None];
 

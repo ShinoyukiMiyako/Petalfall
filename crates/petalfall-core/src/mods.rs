@@ -32,12 +32,13 @@ use petalfall_instance::{
     DiscoveredVersion, Disposer, PETALFALL_META_DIR, VersionSettingsStore, discover_version,
 };
 use petalfall_modplatform::{
-    DISABLED_SUFFIX, InstalledMod, ModVersionInfo, Platform, disable_mod, enable_mod,
-    parse_mod_metadata, scan_mods_dir_cached,
+    DISABLED_SUFFIX, ForgeDescriptor, InstalledMod, ModVersionInfo, Platform, disable_mod,
+    enable_mod, parse_mod_metadata, scan_mods_dir_cached,
 };
 use serde::Serialize;
 
 use crate::blocked::{BlockedFile, ClaimedCopy, place_claimed, single_blocked};
+use crate::compat::instance_forge_descriptor;
 use crate::data_format::GuardMode;
 use crate::deps::{InstallPlan, PlannedItem, SkipNote};
 use crate::error::{CoreError, Result};
@@ -89,7 +90,7 @@ pub struct ModInstallOutcome {
     pub skipped: Vec<SkipNote>,
 }
 
-/// 一个实例与 Mod 相关的全部目录，同源于一次隔离判定。
+/// 一个实例与 Mod 相关的全部目录，同源于一次隔离判定；外加读这些 jar 时看哪份描述文件。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InstanceDirs {
     /// 运行工作目录。
@@ -100,13 +101,16 @@ pub(crate) struct InstanceDirs {
     pub(crate) metadata_cache: PathBuf,
     /// 字节码索引缓存的落点。
     pub(crate) class_index_cache: PathBuf,
+    /// 实例的加载器读 jar 里的哪一份 Forge 系描述文件。
+    pub(crate) descriptor: ForgeDescriptor,
 }
 
 impl InstanceDirs {
     /// 工作目录定了，mods 目录与元数据缓存的落点随之确定。启动链路已经按这一局的隔离算好工作目录，
     /// 从这里取，不再判一遍隔离。
-    pub(crate) fn in_working_dir(working_dir: PathBuf) -> Self {
+    pub(crate) fn in_working_dir(version: &DiscoveredVersion, working_dir: PathBuf) -> Self {
         Self {
+            descriptor: instance_forge_descriptor(version),
             mods_dir: working_dir.join(MODS_DIR),
             metadata_cache: working_dir
                 .join(PETALFALL_META_DIR)
@@ -600,7 +604,7 @@ impl Petalfall {
                 version.is_release(),
             )
             .await?;
-        Ok(InstanceDirs::in_working_dir(resolved.working_dir))
+        Ok(InstanceDirs::in_working_dir(version, resolved.working_dir))
     }
 
     /// [`Petalfall::resolve_instance`] + [`Petalfall::instance_dirs`]。
@@ -688,18 +692,11 @@ impl Petalfall {
         // 开始必须走完。
         let petalfall = self.clone();
         let owned_version = version_id.to_owned();
-        let mods_dir = dirs.mods_dir.clone();
-        let metadata_cache = dirs.metadata_cache.clone();
+        let owned_dirs = dirs.clone();
         let sink = events.cloned();
         let placed_main = tokio::spawn(async move {
             let outcome = petalfall
-                .commit_staged(
-                    &owned_version,
-                    &mods_dir,
-                    &metadata_cache,
-                    staged,
-                    sink.as_ref(),
-                )
+                .commit_staged(&owned_version, &owned_dirs, staged, sink.as_ref())
                 .await;
             discard_staging(&staging_dir, sink.as_ref()).await;
             outcome
@@ -892,14 +889,14 @@ impl Petalfall {
     async fn commit_staged(
         &self,
         version_id: &str,
-        mods_dir: &Path,
-        metadata_cache: &Path,
+        dirs: &InstanceDirs,
         staged: Vec<StagedItem>,
         events: Option<&EventSink>,
     ) -> Result<Option<String>> {
         if staged.is_empty() {
             return Ok(None);
         }
+        let mods_dir = &dirs.mods_dir;
         let _guard = lock_mods_dir(mods_dir).await;
 
         // 落位决策全部先算清楚再动第一次盘：与已有文件的冲突、被占用的旧文件都必须在移动开始之前
@@ -907,7 +904,7 @@ impl Petalfall {
         let ledger = self.ledger_store(version_id).load().await?;
         let mut decisions = Vec::with_capacity(staged.len());
         for item in &staged {
-            decisions.push(plan_placement(&ledger, mods_dir, metadata_cache, item).await?);
+            decisions.push(plan_placement(&ledger, dirs, item).await?);
         }
         let touched: Vec<PathBuf> = decisions
             .iter()
@@ -1075,7 +1072,7 @@ pub(crate) async fn scan_installed(dirs: &InstanceDirs) -> Result<Vec<InstalledM
     if !try_exists(&dirs.mods_dir).await? {
         return Ok(Vec::new());
     }
-    Ok(scan_mods_dir_cached(&dirs.mods_dir, Some(&dirs.metadata_cache)).await?)
+    Ok(scan_mods_dir_cached(&dirs.mods_dir, Some(&dirs.metadata_cache), dirs.descriptor).await?)
 }
 
 /// 把一条扫描结果与卷宗 join。
@@ -1185,11 +1182,11 @@ async fn verify_staged(task: &DownloadTask) -> Result<()> {
 /// 算出一个待落盘文件该怎么落：是新装，还是先把同一个 Mod 的旧文件备份掉再覆上去。
 async fn plan_placement(
     ledger: &Ledger,
-    mods_dir: &Path,
-    metadata_cache: &Path,
+    dirs: &InstanceDirs,
     item: &StagedItem,
 ) -> Result<Option<Replaced>> {
-    let replaced = find_previous(ledger, mods_dir, metadata_cache, item).await?;
+    let mods_dir = &dirs.mods_dir;
+    let replaced = find_previous(ledger, dirs, item).await?;
 
     // 改名式更新时目标名本该是空的；被别的文件占着说明那是另一个来路不明的 jar，直接改名过去会让它
     // 无声消失（Windows 的 rename 覆盖同名文件不报错）。
@@ -1219,10 +1216,10 @@ async fn plan_placement(
 ///    游戏启动即因重复 Mod 崩溃；`mod_id` 才是加载器眼中的唯一身份。
 async fn find_previous(
     ledger: &Ledger,
-    mods_dir: &Path,
-    metadata_cache: &Path,
+    dirs: &InstanceDirs,
     item: &StagedItem,
 ) -> Result<Option<Replaced>> {
+    let mods_dir = &dirs.mods_dir;
     let version = &item.version;
     for entry in &ledger.entries {
         if entry.platform != version.platform || entry.project_id != version.project_id {
@@ -1247,24 +1244,19 @@ async fn find_previous(
             from_version_number: known.and_then(|e| e.version_number.clone()),
         }));
     }
-    find_previous_by_mod_id(ledger, mods_dir, metadata_cache, &item.task.dest).await
+    find_previous_by_mod_id(ledger, dirs, &item.task.dest).await
 }
 
 /// 按 `mod_id` 在 mods 目录里找同一个 Mod 的另一份拷贝（跨平台、跨来源）。
 async fn find_previous_by_mod_id(
     ledger: &Ledger,
-    mods_dir: &Path,
-    metadata_cache: &Path,
+    dirs: &InstanceDirs,
     staged_file: &Path,
 ) -> Result<Option<Replaced>> {
     let Some(new_id) = mod_id_of(staged_file).await else {
         return Ok(None);
     };
-    if !try_exists(mods_dir).await? {
-        return Ok(None);
-    }
-    let installed = scan_mods_dir_cached(mods_dir, Some(metadata_cache)).await?;
-    for item in installed {
+    for item in scan_installed(dirs).await? {
         let Some(meta) = &item.metadata else {
             continue;
         };

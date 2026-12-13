@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use petalfall_instance::{DiscoveredVersion, discover_versions};
 use petalfall_modplatform::{
-    ModLoader, ModVersionInfo, Platform, ResourceType, parse_loader_name, scan_mods_dir_cached,
+    ForgeDescriptor, ModLoader, ModVersionInfo, Platform, ResourceType, parse_loader_name,
 };
 use petalfall_version::identify_mc_version;
 use serde::Serialize;
@@ -32,7 +32,7 @@ use crate::deps::project_gone;
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::instances::hide_base_versions;
-use crate::modfs::{bounded_map, ledger_key, local_concurrency, try_exists};
+use crate::modfs::{bounded_map, ledger_key, local_concurrency};
 use crate::mods::scan_installed;
 use crate::modversions::sort_by_published_desc;
 
@@ -185,6 +185,9 @@ const NEOFORGE_RUNS_FORGE: BorrowedLoader = BorrowedLoader {
 /// NeoForge 还能加载 Forge Mod 的唯一一代 MC 版本。NeoForge 从 Forge 47.1 分出来，1.20.1 上与同版本的 Forge
 /// 二进制兼容；从 20.2 起两边分道，之后的 NeoForge 不认 Forge 的 jar。
 const NEOFORGE_RUNS_FORGE_ON: &str = "1.20.1";
+
+/// NeoForge 仍读 `mods.toml` 的各代 MC 版本，从它的第一代 1.20.1 列起。1.20.5 起只读 `neoforge.mods.toml`。
+const NEOFORGE_READS_MODS_TOML_ON: [&str; 4] = ["1.20.1", "1.20.2", "1.20.3", "1.20.4"];
 
 impl BorrowedLoader {
     /// 版本号去掉这一对加载器字样后的各段。
@@ -788,6 +791,30 @@ pub(crate) fn instance_mod_loaders(version: &DiscoveredVersion) -> RunnableLoade
     runnable_loaders(&installed, instance_mc_version(version).as_deref())
 }
 
+/// 装着这些加载器、基于这个 MC 版本的实例读 jar 里的哪一份 Forge 系描述文件。
+pub(crate) fn forge_descriptor(loaders: &[String], mc_version: Option<&str>) -> ForgeDescriptor {
+    let installed = |kind| {
+        loaders
+            .iter()
+            .any(|name| parse_loader_name(name) == Some(kind))
+    };
+    let neoforge_reads_mods_toml =
+        mc_version.is_some_and(|mc| NEOFORGE_READS_MODS_TOML_ON.contains(&mc));
+    if installed(ModLoader::Forge) || installed(ModLoader::NeoForge) && neoforge_reads_mods_toml {
+        ForgeDescriptor::ModsToml
+    } else {
+        ForgeDescriptor::NeoForgeModsToml
+    }
+}
+
+/// [`forge_descriptor`] 对一个已装版本的结论。
+pub(crate) fn instance_forge_descriptor(version: &DiscoveredVersion) -> ForgeDescriptor {
+    forge_descriptor(
+        &instance_loaders(version),
+        instance_mc_version(version).as_deref(),
+    )
+}
+
 /// 按 MC 版本补拉 CurseForge 文件页时同时在途的请求数：实例用到的 MC 版本可能有十来种，
 /// 一起发会撞上平台限流，逐个发又让玩家多等好几个网络来回。
 const CURSEFORGE_PAGE_FETCHES: usize = 4;
@@ -1092,11 +1119,7 @@ impl Petalfall {
             return Ok(None);
         }
 
-        let dirs = self.instance_dirs(&discovered).await?;
-        if !try_exists(&dirs.mods_dir).await? {
-            return Ok(None);
-        }
-        let on_disk = scan_mods_dir_cached(&dirs.mods_dir, Some(&dirs.metadata_cache)).await?;
+        let on_disk = scan_installed(&self.instance_dirs(&discovered).await?).await?;
         let present: HashSet<&str> = on_disk
             .iter()
             .map(|installed| ledger_key(&installed.file_name))
@@ -1470,6 +1493,27 @@ mod tests {
                 borrowed: Vec::new(),
             }
         );
+    }
+
+    #[test]
+    fn neoforge_reads_mods_toml_until_1_20_4() {
+        use ForgeDescriptor::*;
+        for (loaders, mc, expected) in [
+            (&["forge"][..], Some("1.20.1"), ModsToml),
+            (&["forge", "optifine"], Some("1.21.1"), ModsToml),
+            (&["neoforge"], Some("1.20.1"), ModsToml),
+            (&["neoforge"], Some("1.20.4"), ModsToml),
+            (&["neoforge"], Some("1.20.6"), NeoForgeModsToml),
+            (&["neoforge"], Some("1.21.1"), NeoForgeModsToml),
+            (&["neoforge"], None, NeoForgeModsToml),
+            (&["fabric"], Some("1.20.1"), NeoForgeModsToml),
+        ] {
+            assert_eq!(
+                forge_descriptor(&names(loaders), mc),
+                expected,
+                "{loaders:?} {mc:?}"
+            );
+        }
     }
 
     #[test]
@@ -3433,12 +3477,18 @@ mod tests {
 
     /// 在 `path` 落一个只含一份描述文件的 jar。
     fn put_descriptor_jar(path: &std::path::Path, descriptor: &str, content: &str) {
+        put_jar(path, &[(descriptor, content.as_bytes())]);
+    }
+
+    fn put_jar(path: &std::path::Path, entries: &[(&str, &[u8])]) {
         use std::io::Write;
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
-        zip.start_file(descriptor, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(content.as_bytes()).unwrap();
+        for (name, content) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(content).unwrap();
+        }
         zip.finish().unwrap();
     }
 
@@ -3697,11 +3747,10 @@ version=\"15.0.0\"
         )
         .await;
         put_instance(&mc, "e-fabric", "1.20.1", FABRIC_LIB).await;
+        // Connector 的 1.20.1 版外层没有描述文件，内嵌的 Mod 只写在 MANIFEST 里。
+        let module = tmp.path().join("module.jar");
         put_descriptor_jar(
-            &mc.join("versions")
-                .join("b-forge-connector")
-                .join("mods")
-                .join("connector-1.0.0-beta.49+1.20.1.jar"),
+            &module,
             "META-INF/mods.toml",
             "modLoader=\"javafml\"
 loaderVersion=\"[47,)\"
@@ -3710,6 +3759,19 @@ license=\"MIT\"
 modId=\"connectormod\"
 version=\"1.0.0-beta.49+1.20.1\"
 ",
+        );
+        put_jar(
+            &mc.join("versions")
+                .join("b-forge-connector")
+                .join("mods")
+                .join("Connector-1.0.0-beta.49+1.20.1.jar"),
+            &[
+                (
+                    "META-INF/MANIFEST.MF",
+                    b"Manifest-Version: 1.0\r\nEmbedded-Dependencies-Mod: META-INF/jarjar/mod.jar\r\n",
+                ),
+                ("META-INF/jarjar/mod.jar", &std::fs::read(&module).unwrap()),
+            ],
         );
 
         let petalfall = isolated(&mc, server.uri());

@@ -510,6 +510,7 @@ mod tests {
                 format: MetadataFormat::Fabric,
                 requires: Vec::new(),
                 provides: Vec::new(),
+                aliases: Vec::new(),
                 nested: Vec::new(),
                 language_loader: None,
             }),

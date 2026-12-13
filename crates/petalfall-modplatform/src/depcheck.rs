@@ -1,7 +1,7 @@
 //! 依赖体检：已装 Mod 之间的必需依赖是否齐全、版本是否满足、有无重复，以及依赖关系图。纯函数，不读盘。
 //!
-//! 一个 id 由谁提供，看每个文件顶层的 `mod_id` 与 `provides`，再加上它内嵌的各个 Mod：fabric-api 的子模块、
-//! Forge 的 Jar-in-Jar 都是由外层文件带上的，玩家不需要另装。版本判定交给 [`crate::version_req`]，读不懂
+//! 一个 id 由谁提供，看每个文件顶层的 `mod_id`、`provides` 与 `aliases`，再加上它内嵌的各个 Mod：fabric-api 的
+//! 子模块、Forge 的 Jar-in-Jar 都是由外层文件带上的，玩家不需要另装。版本判定交给 [`crate::version_req`]，读不懂
 //! 一律不报，宁可漏报也不误报。Forge/NeoForge 描述文件头声明的语言加载器（`modLoader="kotlinforforge"`）
 //! 有文件提供时也连一条前置边，不然只靠它引用 Kotlin for Forge 的 Mod 在关系图里看不出这层依赖；没人提供
 //! 时不报缺失。
@@ -62,7 +62,7 @@ pub enum DependencyIssue {
         provider: String,
         required_by: String,
     },
-    /// 同一个 id 由两个及以上已启用的文件在顶层提供（`mod_id` 或 `provides`，不看内嵌）。
+    /// 同一个 id 由两个及以上已启用的文件在顶层提供（`mod_id` 或 `provides`，不看 `aliases` 与内嵌）。
     Duplicate { id: String, files: Vec<String> },
 }
 
@@ -324,10 +324,12 @@ fn fold(id: &str) -> String {
         .map_or(folded, |(_, forge)| (*forge).to_owned())
 }
 
-/// 一个文件在各层提供的（小写 id, 版本）：顶层的 `mod_id` 与 `provides` 用顶层版本，内嵌的用各自那一层的版本。
+/// 一个文件在各层提供的（小写 id, 版本）：顶层的 `mod_id`、`provides` 与 `aliases` 用顶层版本，内嵌的用各自那一层
+/// 的版本。
 fn provisions(meta: &ModMetadata) -> impl Iterator<Item = (String, Option<&str>)> {
     let top = std::iter::once(&meta.mod_id)
         .chain(&meta.provides)
+        .chain(&meta.aliases)
         .map(move |id| (id, meta.version.as_deref()));
     let nested = meta.nested.iter().flat_map(|nested| {
         std::iter::once(&nested.mod_id)
@@ -395,6 +397,7 @@ mod tests {
                 format: MetadataFormat::Fabric,
                 requires: Vec::new(),
                 provides: Vec::new(),
+                aliases: Vec::new(),
                 nested: Vec::new(),
                 language_loader: None,
             }),
@@ -722,6 +725,43 @@ mod tests {
                 found: "0.92.2".to_owned(),
                 provider: "ffapi.jar".to_owned(),
                 required_by: "emotecraft.jar".to_owned(),
+            }]
+        );
+    }
+
+    /// Forgified Fabric API 的 Forge 构建以别名声明自己顶替 `fabric` 与 `fabric-api`。原版 Fabric API 也装着时，
+    /// Connector 只加载前者，不是重复的 Mod。
+    #[test]
+    fn declared_aliases_satisfy_requirements_but_are_not_duplicates() {
+        let mut ffapi = forge(jar("ffapi.jar", "fabric_api", "0.92.6"));
+        meta(&mut ffapi).aliases = vec!["fabric".to_owned(), "fabric-api".to_owned()];
+        let owo = |constraint| {
+            requiring(
+                jar("owo-lib.jar", "owo", "0.11.2"),
+                &[("fabric", Some(constraint))],
+            )
+        };
+
+        let check = check_dependencies(&[
+            owo(">=0.83.0"),
+            ffapi.clone(),
+            jar("fabric-api.jar", "fabric-api", "0.92.6"),
+        ]);
+        assert_eq!(check.issues, Vec::new());
+        assert_eq!(node(&check, "owo-lib.jar").requires, names(&["ffapi.jar"]));
+        assert_eq!(
+            node(&check, "ffapi.jar").required_by,
+            names(&["owo-lib.jar"])
+        );
+
+        assert_eq!(
+            check_dependencies(&[owo(">=0.95.0"), ffapi]).issues,
+            vec![DependencyIssue::VersionUnsatisfied {
+                id: "fabric".to_owned(),
+                version: ">=0.95.0".to_owned(),
+                found: "0.92.6".to_owned(),
+                provider: "ffapi.jar".to_owned(),
+                required_by: "owo-lib.jar".to_owned(),
             }]
         );
     }
