@@ -119,6 +119,10 @@ FunctionEnd
   DeleteRegKey HKCU "${PETALFALL_LEGACY_DIR_KEY}"
   ; 老发布者的键下还有别的东西就留着
   DeleteRegKey /ifempty HKCU "Software\petalfall"
+  ; 卸载程序从这个值取语言，读不到就先弹一个选语言的框。模板只在安装进度页结束时写它，引导程序的静默安装不经过
+  ; 那一页，所以在这里补上；每次都写，覆盖更新之后也跟上系统现在的显示语言。
+  ; $LANGUAGE 在 .onInit 之后已由 NSIS 换成安装包自带语言里对上的那一种。
+  WriteRegStr "${MUI_LANGDLL_REGISTRY_ROOT}" "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}" $LANGUAGE
 !macroend
 
 ; 模板的删除数据复选框只清 WebView2 档案和注册表，账户凭据和配置都留在原地。
