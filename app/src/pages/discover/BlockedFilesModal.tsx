@@ -25,8 +25,10 @@ import { BLOCKED_COPY } from "./copy";
 import styles from "./pack.module.css";
 import { usePickFolder } from "./platform";
 
-/** 打开清单的入口：决定全部找到之后主按钮做什么，以及开关开着时没找齐能不能先重新安装或重新更新。 */
-/** 清单从哪里打开：导入预览，或失败的安装、整合包更新、另存任务（失败任务按做的事说「重新安装」「重新更新」「重新下载」）。 */
+/**
+ * 打开清单的入口：导入预览，或失败的安装、整合包更新、另存任务。决定全部找到之后主按钮做什么（失败任务按做的事说「重新安装」
+ * 「重新更新」「重新下载」），以及开关开着时没找齐能不能先重排一次。
+ */
 export type BlockedOrigin = "import" | "failed" | "update_failed" | "save_failed";
 
 type FileStatus = "found" | "missing";
@@ -48,7 +50,7 @@ export interface BlockedFilesModalProps {
 
 /**
  * 落点所在的目录：「装到 mods/」。整合包里的文件总是落进实例下的某个子目录；落点只有文件名的是整合包本体
- * （作者不允许启动器直接下载整个包），它不装进实例的哪个目录，返回 null。以斜杠开头的落点违反契约。
+ * （作者不允许启动器直接下载整个包）或另存到文件夹的文件，它们不装进实例的哪个目录，返回 null。以斜杠开头的落点违反契约。
  */
 export function destinationDir(destination: string): string | null {
   const slash = destination.lastIndexOf("/");

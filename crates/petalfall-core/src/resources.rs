@@ -1666,7 +1666,6 @@ mod tests {
         assert_eq!(names, ["faithful-32x.zip"]);
     }
 
-    /// Mod 也不行：直接下到 mods/ 会绕过 Mod 管理，同名 jar 被无备份地覆盖。目录里原有的文件不动。
     /// 另存到文件夹：同名的别的文件不覆盖，换成带序号的名字；已经存过的同一个文件不再下载，名字照旧。不碰游戏目录。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn saved_file_keeps_other_files_and_reuses_the_same_one() {
@@ -1721,6 +1720,7 @@ mod tests {
         assert!(!mc.exists());
     }
 
+    /// Mod 也不行：直接下到 mods/ 会绕过 Mod 管理，同名 jar 被无备份地覆盖。目录里原有的文件不动。
     #[tokio::test]
     async fn modpack_plugin_and_mod_are_not_single_resources() {
         let tmp = tempfile::tempdir().unwrap();
