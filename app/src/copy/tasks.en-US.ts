@@ -38,6 +38,8 @@ export const LOCAL_RUNNING_LABEL = {
   world_restore: "Restoring",
   instance_move: "Moving",
   instance_clone: "Duplicating",
+  world_import: "Importing",
+  world_copy: "Copying",
 } satisfies Copy<typeof zh.LOCAL_RUNNING_LABEL>;
 
 export const TASK_KIND_LABEL = {
@@ -56,6 +58,8 @@ export const TASK_KIND_LABEL = {
   instance_move: "Move",
   instance_clone: "Duplicate",
   instance_upgrade: "Upgrade",
+  world_import: "World",
+  world_copy: "World",
 } satisfies Copy<typeof zh.TASK_KIND_LABEL>;
 
 /** 任务详情里写实例名的写法。改名时 tasks.ts 的 renamedDetail 靠这对引号认出句子里的实例名，换写法要连那边一起改。 */
@@ -93,6 +97,9 @@ export const TASK_TEXT = {
   backupTitle: (world) => `Back up “${world}”`,
   exportWorldTitle: (world) => `Export “${world}”`,
   restoreTitle: (world) => `Restore “${world}”`,
+  importWorldsTitle: (names) => (names.length === 1 ? `Import world “${names[0]}”` : `Import ${names.length} worlds`),
+  copyWorldsTitle: (names) => (names.length === 1 ? `Copy “${names[0]}”` : `Copy ${names.length} worlds`),
+  copyWorldsDetail: (from, to) => (from === to ? instanceMention(from) : `${instanceMention(from)} → ${instanceMention(to)}`),
   backupDetail: instanceMention,
   exportTitle: (name) => `Export modpack ${name}`,
   exportDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
@@ -379,6 +386,11 @@ export const TASK_TOAST = {
   worldExported: (world, path) => ({ title: `Exported “${world}”`, body: path }),
   worldRestored: (world, previousInRecycleBin) =>
     previousInRecycleBin ? { title: `Restored “${world}”`, body: "The previous world was moved to the Recycle Bin" } : { title: `Restored “${world}”` },
+  worldsImported: (names) => ({ title: names.length === 1 ? `Imported world “${names[0]}”` : `Imported ${names.length} worlds` }),
+  worldsCopied: (names, target) => {
+    const title = names.length === 1 ? `Copied “${names[0]}”` : `Copied ${names.length} worlds`;
+    return target === null ? { title } : { title, body: `Copied to “${target}”` };
+  },
   viewBackupsAction: "View backups",
   openContainingAction: "Show in folder",
   duplicate: (name) => ({ title: `${name} is already in the download queue` }),

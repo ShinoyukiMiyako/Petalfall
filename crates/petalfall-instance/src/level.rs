@@ -1,13 +1,19 @@
-//! 读存档的 `level.dat`：存档名、游戏模式、上次游玩时刻。
+//! 读存档的 `level.dat`：存档名、游戏模式、上次游玩时刻与最后写下它的游戏版本；也能改存档名。
 //!
 //! `level.dat` 是 gzip 压缩的 NBT。这里只实现读取所需的最小子集：顺序扫描根复合标签下的 `Data`，
 //! 取出几个标量字段，其余标签按长度跳过，不建完整的树。字符串是 Java 的修改版 UTF-8（补充平面字符
 //! 编成两个三字节的代理项），按它的规则解码，存档名里的 emoji 才不会读成乱码。
+//!
+//! 改名同样不建树：扫描时记下 `LevelName` 负载的位置，只换那一段字节，Mod 与新版本游戏写的其余标签一个字节
+//! 都不动。
 
-use std::io::Read;
+use std::io::{Read, Write};
+use std::ops::Range;
+
+use crate::error::BackupArgumentProblem;
 
 /// 解压后的大小上限。正常的 level.dat 在几 KB 到几百 KB；上限挡住损坏或恶意文件把内存撑爆。
-const MAX_DECOMPRESSED: u64 = 32 * 1024 * 1024;
+pub(crate) const MAX_DECOMPRESSED: u64 = 32 * 1024 * 1024;
 /// 嵌套深度上限，与游戏自己的 NBT 读取上限相同。
 const MAX_DEPTH: usize = 512;
 
@@ -24,6 +30,10 @@ const TAG_LIST: u8 = 9;
 const TAG_COMPOUND: u8 = 10;
 const TAG_INT_ARRAY: u8 = 11;
 const TAG_LONG_ARRAY: u8 = 12;
+
+/// 存档名的长度上限，按 UTF-16 码元计，与界面输入框的 `maxLength` 计法一致。游戏自己的输入框更短，地图作者起的
+/// 名字可以更长，所以放宽一些。
+pub const MAX_LEVEL_NAME_UNITS: usize = 128;
 
 /// 存档的游戏模式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +66,8 @@ pub struct LevelSummary {
     pub mode: Option<GameMode>,
     /// 上次游玩时刻（`LastPlayed`，Unix 毫秒）。
     pub last_played: Option<i64>,
+    /// 最后写下它的游戏版本名（`Version.Name`，例如 `1.21.4`）；1.9 之前的存档没有这一项。
+    pub game_version: Option<String>,
 }
 
 /// 解析失败的原因（说明文字，原样给用户看）。
@@ -70,6 +82,56 @@ impl std::fmt::Display for LevelDatError {
 
 /// 解析 gzip 压缩的 `level.dat` 字节。
 pub fn parse_level_dat(compressed: &[u8]) -> Result<LevelSummary, LevelDatError> {
+    parse_nbt(&decompress(compressed)?)
+}
+
+/// `name` 能不能作存档名（写进 `LevelName`，与文件夹名无关，所以不受 Windows 文件名的限制）。
+pub fn check_level_name(name: &str) -> Result<(), BackupArgumentProblem> {
+    if name.trim().is_empty() {
+        return Err(BackupArgumentProblem::LevelNameEmpty);
+    }
+    if name.encode_utf16().count() > MAX_LEVEL_NAME_UNITS {
+        return Err(BackupArgumentProblem::LevelNameTooLong);
+    }
+    if name.chars().any(char::is_control) {
+        return Err(BackupArgumentProblem::LevelNameControlChar);
+    }
+    Ok(())
+}
+
+/// 把 `level.dat` 里的存档名换成 `name`，返回重新压缩的字节；没有 `LevelName` 时补在 `Data` 的开头。其余标签
+/// 原样保留。`name` 先过 [`check_level_name`]。
+pub fn rename_level(compressed: &[u8], name: &str) -> Result<Vec<u8>, LevelDatError> {
+    let raw = decompress(compressed)?;
+    let site = level_name_site(&raw)?;
+    let value = encode_modified_utf8(name);
+    let len = u16::try_from(value.len()).map_err(|_| LevelDatError("存档名过长".into()))?;
+
+    let mut edited = Vec::with_capacity(raw.len() + value.len() + 16);
+    let after = match site {
+        LevelNameSite::Payload(range) => {
+            edited.extend_from_slice(&raw[..range.start]);
+            range.end
+        }
+        LevelNameSite::Missing { data_start } => {
+            edited.extend_from_slice(&raw[..data_start]);
+            edited.push(TAG_STRING);
+            edited.extend_from_slice(&(LEVEL_NAME.len() as u16).to_be_bytes());
+            edited.extend_from_slice(LEVEL_NAME.as_bytes());
+            data_start
+        }
+    };
+    edited.extend_from_slice(&len.to_be_bytes());
+    edited.extend_from_slice(&value);
+    edited.extend_from_slice(&raw[after..]);
+
+    let failed = |err| LevelDatError(format!("压缩失败：{err}"));
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(&edited).map_err(failed)?;
+    encoder.finish().map_err(failed)
+}
+
+fn decompress(compressed: &[u8]) -> Result<Vec<u8>, LevelDatError> {
     if compressed.len() < 2 || compressed[..2] != [0x1f, 0x8b] {
         return Err(LevelDatError("不是 gzip 压缩的 NBT 文件".into()));
     }
@@ -83,25 +145,73 @@ pub fn parse_level_dat(compressed: &[u8]) -> Result<LevelSummary, LevelDatError>
             "解压后超过 32 MB，与正常的 level.dat 不符".into(),
         ));
     }
-    parse_nbt(&raw)
+    Ok(raw)
+}
+
+const LEVEL_NAME: &str = "LevelName";
+
+/// 解压后的字节里，存档名该写在哪。
+enum LevelNameSite {
+    /// `LevelName` 的负载（两字节长度加内容）。
+    Payload(Range<usize>),
+    /// 没有 `LevelName`，`Data` 的第一个子标签从 `data_start` 开始。
+    Missing { data_start: usize },
+}
+
+fn level_name_site(raw: &[u8]) -> Result<LevelNameSite, LevelDatError> {
+    let mut site = None;
+    scan_root(raw, |r| {
+        let data_start = r.pos;
+        let mut payload = None;
+        r.compound(1, |r, tag, name| {
+            if tag != TAG_STRING || name != LEVEL_NAME {
+                return Ok(false);
+            }
+            let start = r.pos;
+            r.string()?;
+            payload = Some(start..r.pos);
+            Ok(true)
+        })?;
+        site = Some(match payload {
+            Some(range) => LevelNameSite::Payload(range),
+            None => LevelNameSite::Missing { data_start },
+        });
+        Ok(())
+    })?;
+    site.ok_or_else(missing_data)
+}
+
+fn missing_data() -> LevelDatError {
+    LevelDatError("缺少 Data 复合标签".into())
 }
 
 fn parse_nbt(raw: &[u8]) -> Result<LevelSummary, LevelDatError> {
+    let mut summary = None;
+    scan_root(raw, |r| {
+        summary = Some(read_data(r)?);
+        Ok(())
+    })?;
+    summary.ok_or_else(missing_data)
+}
+
+/// 扫一遍根复合标签，遇到 `Data` 时把停在它负载开头的读取器交给 `data`，由它读完整个复合标签。
+fn scan_root<'a>(
+    raw: &'a [u8],
+    mut data: impl FnMut(&mut Reader<'a>) -> Result<(), LevelDatError>,
+) -> Result<(), LevelDatError> {
     let mut r = Reader { buf: raw, pos: 0 };
     if r.u8()? != TAG_COMPOUND {
         return Err(LevelDatError("根标签不是复合标签".into()));
     }
     r.string()?;
-    let mut summary = None;
     r.compound(0, |r, tag, name| {
         if tag == TAG_COMPOUND && name == "Data" {
-            summary = Some(read_data(r)?);
+            data(r)?;
             Ok(true)
         } else {
             Ok(false)
         }
-    })?;
-    summary.ok_or_else(|| LevelDatError("缺少 Data 复合标签".into()))
+    })
 }
 
 fn read_data(r: &mut Reader<'_>) -> Result<LevelSummary, LevelDatError> {
@@ -110,7 +220,15 @@ fn read_data(r: &mut Reader<'_>) -> Result<LevelSummary, LevelDatError> {
     let mut hardcore = false;
     r.compound(1, |r, tag, name| {
         match (name, tag) {
-            ("LevelName", TAG_STRING) => summary.name = Some(r.string()?),
+            (LEVEL_NAME, TAG_STRING) => summary.name = Some(r.string()?),
+            ("Version", TAG_COMPOUND) => r.compound(2, |r, tag, name| {
+                if name == "Name" && tag == TAG_STRING {
+                    summary.game_version = Some(r.string()?);
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            })?,
             ("GameType", TAG_INT) => game_type = Some(r.i32()?),
             ("LastPlayed", TAG_LONG) => summary.last_played = Some(r.i64()?),
             ("hardcore", TAG_BYTE) => hardcore = r.u8()? != 0,
@@ -285,10 +403,29 @@ fn decode_modified_utf8(bytes: &[u8]) -> Result<String, LevelDatError> {
     String::from_utf16(&units).map_err(|_| bad())
 }
 
+/// [`decode_modified_utf8`] 的反向。
+fn encode_modified_utf8(text: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(text.len());
+    for unit in text.encode_utf16() {
+        match unit {
+            0x0001..=0x007F => bytes.push(unit as u8),
+            0x0000 | 0x0080..=0x07FF => {
+                bytes.push(0xC0 | (unit >> 6) as u8);
+                bytes.push(0x80 | (unit & 0x3F) as u8);
+            }
+            _ => {
+                bytes.push(0xE0 | (unit >> 12) as u8);
+                bytes.push(0x80 | ((unit >> 6) & 0x3F) as u8);
+                bytes.push(0x80 | (unit & 0x3F) as u8);
+            }
+        }
+    }
+    bytes
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::io::Write;
 
     /// 测试用的 NBT 写入器：只写 level.dat 需要的几种标签。
     #[derive(Default)]
@@ -446,6 +583,73 @@ pub(crate) mod tests {
             parse_level_dat(&w.gzip()).unwrap().name.as_deref(),
             Some("A\u{1F338}\u{0}B")
         );
+    }
+
+    #[test]
+    fn game_version_is_read_from_the_version_compound() {
+        let mut w = NbtWriter::default();
+        w.open("")
+            .open("Data")
+            .open("Version")
+            .int("Id", 4189)
+            .string("Name", b"1.21.4")
+            .byte("Snapshot", 0)
+            .close()
+            .string("LevelName", b"w")
+            .close()
+            .close();
+        let summary = parse_level_dat(&w.gzip()).unwrap();
+        assert_eq!(summary.game_version.as_deref(), Some("1.21.4"));
+        assert_eq!(summary.name.as_deref(), Some("w"));
+    }
+
+    /// 改名只换 LevelName 那一段：前后的标签逐字节不变，包括不认得的与根标签之后的。
+    #[test]
+    fn rename_replaces_only_the_level_name_bytes() {
+        let data = |name: &[u8]| {
+            let mut w = NbtWriter::default();
+            w.open("")
+                .open("Data")
+                .list_of_compounds("Players", 2)
+                .string("LevelName", name)
+                .long_array("ModSeeds", &[1, 2, 3])
+                .close()
+                .int("Mod", 7)
+                .close();
+            w
+        };
+        let renamed = rename_level(&data(b"old name").gzip(), "周末\u{1F338}").unwrap();
+        // U+1F338 在修改版 UTF-8 里是两个各三字节的代理项。
+        let mut name = "周末".as_bytes().to_vec();
+        name.extend([0xED, 0xA0, 0xBC, 0xED, 0xBC, 0xB8]);
+        assert_eq!(decompress(&renamed).unwrap(), data(&name).0);
+        assert_eq!(
+            parse_level_dat(&renamed).unwrap().name.as_deref(),
+            Some("周末\u{1F338}")
+        );
+    }
+
+    #[test]
+    fn rename_adds_the_level_name_when_absent() {
+        let mut w = NbtWriter::default();
+        w.open("").open("Data").int("GameType", 1).close().close();
+        let summary = parse_level_dat(&rename_level(&w.gzip(), "补上").unwrap()).unwrap();
+        assert_eq!(summary.name.as_deref(), Some("补上"));
+        assert_eq!(summary.mode, Some(GameMode::Creative));
+        assert!(rename_level(b"not gzip", "x").is_err());
+    }
+
+    #[test]
+    fn level_names_are_checked_by_length_and_control_characters() {
+        use BackupArgumentProblem as P;
+        assert_eq!(check_level_name("a:b/c?"), Ok(()));
+        assert_eq!(check_level_name(&"樱".repeat(128)), Ok(()));
+        assert_eq!(
+            check_level_name(&"樱".repeat(129)),
+            Err(P::LevelNameTooLong)
+        );
+        assert_eq!(check_level_name("  "), Err(P::LevelNameEmpty));
+        assert_eq!(check_level_name("a\nb"), Err(P::LevelNameControlChar));
     }
 
     #[test]

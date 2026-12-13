@@ -48,5 +48,6 @@ pub(crate) mod update_stall;
 pub(crate) mod update_switch;
 pub mod updater;
 pub mod window;
+pub mod worlds;
 
 pub use error::CommandError;

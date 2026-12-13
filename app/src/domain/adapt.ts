@@ -614,10 +614,12 @@ export function installPhasesFromDto(plan: readonly string[]): InstallPhase[] {
  * 这一版新加、旧版本认不出的任务种类，写进任务日志时折成旧种类，读回时按命令认回。旧版本读任务日志时种类不认识会整份
  * 读不出来，折叠后旧版本照常读，只是把这两类任务显示成移动、补全；这样不必为任务日志加数据格式号。
  */
-const JOURNAL_KIND: Readonly<Partial<Record<TaskKind, TaskKind>>> = { instance_clone: "instance_move", instance_upgrade: "repair" };
+const JOURNAL_KIND: Readonly<Partial<Record<TaskKind, TaskKind>>> = { instance_clone: "instance_move", instance_upgrade: "repair", world_import: "world_restore", world_copy: "world_backup" };
 const KIND_BY_COMMAND: ReadonlyMap<string, TaskKind> = new Map([
   ["clone_instance", "instance_clone"],
   ["upgrade_instance", "instance_upgrade"],
+  ["import_worlds", "world_import"],
+  ["copy_worlds", "world_copy"],
 ]);
 
 /** 写进日志的种类：要折叠的取折叠后的旧种类，其余原样。 */

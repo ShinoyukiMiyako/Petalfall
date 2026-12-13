@@ -59,6 +59,7 @@ export const TOAST_COPY = {
   /** 改名已完成，存档备份还留在旧名下。 */
   backupsNotMoved: (name: string, path: string) => ({ title: `「${name}」的存档备份未能同步重命名`, body: `备份仍在 ${path}` }),
   backupDeleted: { title: "已删除一份备份", body: "已移至回收站" },
+  worldTrashed: (world: string) => ({ title: `已将「${world}」移到回收站` }),
   /** 关闭前启动的游戏还在运行，这次打开后接了回来。 */
   gameReattached: (name: string) => `已重新连接仍在运行的「${name}」`,
   /** 上次关闭前在跑的那局游戏的记录读不出来：后端把它改名留存到 movedTo，改名也失败时为 null，记录还在 path。 */
@@ -116,6 +117,11 @@ export const ACTION_ERROR = {
   restoreWorld: "无法开始恢复存档",
   exportWorld: "无法开始导出存档",
   deleteWorldBackup: "无法删除此备份",
+  findWorlds: "无法读取存档",
+  importWorlds: "无法开始导入存档",
+  copyWorlds: "无法开始复制存档",
+  renameWorld: "无法重命名存档",
+  trashWorld: "无法将存档移到回收站",
   installJava: "无法开始下载 Java",
   dedicatedGpu: "无法改用独立显卡",
   servers: "服务器列表未保存",
@@ -214,6 +220,11 @@ export const CONFIRM_COPY = {
     title: `恢复「${world}」的备份？`,
     body: `存档将恢复到 ${moment} 备份时的状态。当前存档将移至回收站，需要时可从回收站还原。`,
     confirmLabel: "恢复备份",
+  }),
+  trashWorld: (world: string) => ({
+    title: `将「${world}」移到回收站？`,
+    body: "需要时可从回收站还原。此存档的备份将保留。",
+    confirmLabel: "移到回收站",
   }),
   /** 要用的微软或外置登录账户正被另一局用着时再启动一局的确认。other 是正用着这个账户的那一局的实例，account 是账户名。 */
   sameAccount: (next: string, other: string, account: string) => ({

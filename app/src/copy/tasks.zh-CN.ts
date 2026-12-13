@@ -25,9 +25,11 @@ export const LOCAL_RUNNING_LABEL: Readonly<Partial<Record<TaskKind, string>>> = 
   world_restore: "恢复中",
   instance_move: "移动中",
   instance_clone: "复制中",
+  world_import: "导入中",
+  world_copy: "复制中",
 };
 
-/** 任务类别标签。修复任务补的是游戏文件，归在「游戏」名下；备份、导出与恢复都归在「存档」名下。 */
+/** 任务类别标签。修复任务补的是游戏文件，归在「游戏」名下；备份、导出、恢复、导入与复制存档都归在「存档」名下。 */
 export const TASK_KIND_LABEL: Readonly<Record<TaskKind, string>> = {
   game: "游戏",
   loader: "加载器",
@@ -44,6 +46,8 @@ export const TASK_KIND_LABEL: Readonly<Record<TaskKind, string>> = {
   instance_move: "移动",
   instance_clone: "复制",
   instance_upgrade: "升级",
+  world_import: "存档",
+  world_copy: "存档",
 };
 
 /** 任务详情里写实例名的写法。改名时 tasks.ts 的 renamedDetail 靠这对引号认出句子里的实例名，换写法要连那边一起改。 */
@@ -88,6 +92,11 @@ export const TASK_TEXT = {
   backupTitle: (world: string) => `备份「${world}」`,
   exportWorldTitle: (world: string) => `导出「${world}」`,
   restoreTitle: (world: string) => `恢复「${world}」`,
+  /** 导入、复制存档：只有一个时写存档名，几个时写个数。 */
+  importWorldsTitle: (names: readonly string[]) => (names.length === 1 ? `导入存档「${names[0]}」` : `导入 ${names.length} 个存档`),
+  copyWorldsTitle: (names: readonly string[]) => (names.length === 1 ? `复制「${names[0]}」` : `复制 ${names.length} 个存档`),
+  /** 复制到别的实例时写清从哪到哪；两个实例名都按实例称呼写，改名时都能被认出来。 */
+  copyWorldsDetail: (from: string, to: string) => (from === to ? instanceMention(from) : `${instanceMention(from)} → ${instanceMention(to)}`),
   /** 备份、导出与恢复任务的详情：存档属于哪个实例。 */
   backupDetail: instanceMention,
   exportTitle: (name: string) => `导出整合包 ${name}`,
@@ -431,6 +440,12 @@ export const TASK_TOAST = {
   worldExported: (world: string, path: string) => ({ title: `已导出「${world}」`, body: path }),
   worldRestored: (world: string, previousInRecycleBin: boolean) =>
     previousInRecycleBin ? { title: `已恢复「${world}」`, body: "原存档已移至回收站" } : { title: `已恢复「${world}」` },
+  worldsImported: (names: readonly string[]) => ({ title: names.length === 1 ? `已导入存档「${names[0]}」` : `已导入 ${names.length} 个存档` }),
+  /** 复制到别的实例时正文写目标实例，通知带「查看」跳过去；复制到本实例只有标题。 */
+  worldsCopied: (names: readonly string[], target: string | null) => {
+    const title = names.length === 1 ? `已复制「${names[0]}」` : `已复制 ${names.length} 个存档`;
+    return target === null ? { title } : { title, body: `已复制到「${target}」` };
+  },
   viewBackupsAction: "查看备份",
   openContainingAction: "打开所在文件夹",
   duplicate: (name: string) => ({ title: `${name} 已在下载队列中` }),
