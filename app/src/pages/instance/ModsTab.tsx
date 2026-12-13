@@ -11,7 +11,6 @@ import { hueOf } from "../../art/illustrations/seed";
 import { ACTION_ERROR, TOAST_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatDate } from "../../domain/format";
-import type { ConfirmHandle } from "../../launch/host";
 import { activeLanguage } from "../../lib/i18n";
 import { fade, SPRING_PARAMS } from "../../lib/motion";
 import { observeReflow, useReflow } from "../../lib/reflow";
@@ -21,7 +20,7 @@ import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { describeError, errorRecord } from "../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
-import { planDependencyRepair, useInstanceMods, useModDependencies, type InstalledMod, type UpdateCandidate, type UpdateHold } from "../../state/queries/instance";
+import { useInstanceMods, useModDependencies, type InstalledMod, type UpdateCandidate, type UpdateHold } from "../../state/queries/instance";
 import { useModpackSyncStatus } from "../../state/queries/modpack";
 import type { ResourceResult } from "../../state/resource";
 import { modFilesBeingUpdated, progressTrack } from "../../state/tasks";
@@ -47,9 +46,9 @@ import { Thumb } from "../../ui/Thumb";
 import { Toggle } from "../../ui/Toggle";
 import { Tooltip } from "../../ui/Tooltip";
 import { DEPS_COPY, LOCK_REASON, MODS_COPY, SOURCE_LABEL } from "./copy";
-import { dependentsOf, depsView, hasDepsFindings, modRelations, repairSummary, type MissingView } from "./deps-model";
+import { dependentsOf, depsView, hasDepsFindings, modRelations, type MissingView } from "./deps-model";
 import styles from "./instance.module.css";
-import { DEPS_IDLE, ModDepsPanel, ModRelationsModal, RepairConfirmBody, type DepsBusy, type RepairConfirmState } from "./ModDepsPanel";
+import { DEPS_IDLE, ModDepsPanel, ModRelationsModal, type DepsBusy } from "./ModDepsPanel";
 import {
   adjustModSort,
   batchAvailability,
@@ -72,6 +71,7 @@ import {
 import type { InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
 import { UpdatePreviewModal } from "./UpdatePreviewModal";
+import { useDependencyRepair } from "./useDependencyRepair";
 
 export interface ModsTabProps {
   inst: InstanceSummary;
@@ -168,7 +168,7 @@ function VanillaMods({ inst }: { inst: InstanceSummary }) {
 
 function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const actions = useLauncherActions();
-  const { tier, confirm, openConfirm, registerFind } = useShell();
+  const { tier, confirm, registerFind } = useShell();
   const { go } = useNav();
   const run = useRunner();
   const now = useNow(NEW_TAG_TICK_MS);
@@ -198,8 +198,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   // 忽略、恢复更新还没回来的个数：回来后列表与可更新项都要重读，行的第二行随之换状态标签
   const [holdsInFlight, setHoldsInFlight] = useState(0);
   const [depsBusy, setDepsBusy] = useState<DepsBusy>(DEPS_IDLE);
-  // 补装确认框在计划联网前即打开；离开本实例的 Mod 页时立即按取消结算，防止不带实例名的框留在别的页面上
-  const repairDialogRef = useRef<ConfirmHandle | null>(null);
+  const repairDeps = useDependencyRepair(inst.id);
   // 关上时保留这一行，弹窗照着它播完退场
   const [relationsRow, setRelationsRow] = useState<ModRow | null>(null);
   const [relationsOpen, setRelationsOpen] = useState(false);
@@ -222,13 +221,6 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const holdLock = ops.updateHoldReason;
 
   useEffect(() => registerFind(() => searchRef.current?.focus()), [registerFind]);
-  useEffect(
-    () => () => {
-      repairDialogRef.current?.dismiss();
-      repairDialogRef.current = null;
-    },
-    [id],
-  );
 
   // 玩家可能刚在资源管理器里动过 mods 目录：页面按标签挂载，切过来就重读一次；回到前台的重读在状态层。
   // 等第一帧画出来之后再发：重读一发出快照就换成「重读中」，经外部订阅同步重渲染整张表。点标签是离散事件，
@@ -477,44 +469,6 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
         return { ...b, enabling };
       }),
     );
-  };
-
-  /**
-   * 安装缺少的前置：点击即开确认框，再联网算出每个要求方要补的前置，结果到了原地换内容并放开确认键。
-   * 全部装不了或计划失败时在框内写明原因、确认键保持不可按，取消键改叫「关闭」；
-   * 确认框先开挡住页面其他控件，离开本页或被别的确认顶掉时晚到的计划不再动当前确认框、也不入队。
-   */
-  const repairDeps = () => {
-    const body = (state: RepairConfirmState, onSettled?: () => void) => <RepairConfirmBody state={state} onSettled={onSettled} />;
-    const dialog = openConfirm({
-      title: DEPS_COPY.repairTitle,
-      confirmLabel: DEPS_COPY.repairConfirm,
-      confirmDisabled: true,
-      body: body({ kind: "loading" }),
-    });
-    repairDialogRef.current = dialog;
-    let active = true;
-    void dialog.result.finally(() => {
-      active = false;
-      if (repairDialogRef.current === dialog) repairDialogRef.current = null;
-    });
-    void (async () => {
-      const planned = await run(() => planDependencyRepair(id), DEPS_COPY.repairFailed);
-      if (!active) return;
-      if (!planned.ok) {
-        dialog.update({ body: body({ kind: "failed", reason: describeError(planned.error) }, () => dialog.update({ cancelLabel: DEPS_COPY.repairClose })) });
-        return;
-      }
-      const plan = planned.value;
-      const summary = repairSummary(plan);
-      if (summary.targets === 0) {
-        dialog.update({ body: body({ kind: "empty", unresolved: summary.unresolved }, () => dialog.update({ cancelLabel: DEPS_COPY.repairClose })) });
-        return;
-      }
-      dialog.update({ body: body({ kind: "ready", summary }, () => dialog.update({ confirmDisabled: false })) });
-      if (!(await dialog.result)) return;
-      await run(() => actions.repairModDependencies(id, plan), DEPS_COPY.repairFailed);
-    })();
   };
 
   const removeOrphans = (orphans: readonly ModRow[]) => {
@@ -824,7 +778,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
             busy={depsBusy}
             onEnable={enableProvider}
             onSearch={(modId) => go({ page: "discover", kind: "mod", forInstance: id, query: modId })}
-            onRepair={repairDeps}
+            onRepair={() => void repairDeps()}
             onRemoveOrphans={removeOrphans}
             onRetry={deps.reload}
           />
