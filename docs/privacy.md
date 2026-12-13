@@ -49,7 +49,7 @@
 ### 主页
 
 - 资讯：打开主页时，从 `launchercontent.mojang.com` 读取 Mojang 的官方资讯、Java 版更新日志与资讯配图，6 小时内用上次取到的缓存；从 `api.github.com` 读取落樱在 GitHub 上的发布记录，1 小时内用缓存。这一项目前没有关闭开关。
-- 服务器状态：只查你在主页固定的服务器。主页开着且联网时，大约每分钟查一次在线人数与延迟。查的时候你的电脑直接连接这些服务器，不经过代理，它们会看到你的 IP 地址。
+- 服务器状态：只查你在主页固定的服务器。主页开着且联网时，大约每分钟查一次在线人数与延迟。只填写了域名的服务器，先用系统的域名解析查询它的 SRV 记录，再连接记录指向的服务器；用 1.19.4 及更早的版本直接加入服务器时，启动前也会查询一次。查的时候你的电脑直接连接这些服务器，不经过代理，它们会看到你的 IP 地址。
 
 ### 启动器更新
 
@@ -127,7 +127,7 @@
 
 - 在落樱的「账户」页删除账户，会从这台电脑上删掉它的令牌。这一步不会通知微软或认证服务器作废令牌。
 - 要收回落樱对你微软账户的访问权限，可以在微软账户的[应用和服务权限页](https://account.live.com/consent/Manage)里删除落樱。
-- 在落樱里删除实例、删除存档备份和移除 Mod 时，文件移到 Windows 的回收站，清空回收站之后才真正删除。
+- 在落樱里删除实例、删除存档备份、移除 Mod，以及更新资源包、光影、数据包换下旧文件时，文件移到 Windows 的回收站，清空回收站之后才真正删除。
 - 卸载落樱时勾选「删除应用程序数据」（默认不勾），会删除数据目录里落樱写的文件，包括 `credentials.bin`、设置、日志、缓存、安全列表与插件，以及界面的 WebView2 数据。游戏目录（存档、Mod、各实例的会话日志与存档备份）、服务器整合包的发布密钥与记录（`sync-publisher` 文件夹）、安装程序的文件夹 `%LOCALAPPDATA%\Petalfall-Setup`、显卡偏好，以及系统临时文件夹里还没清掉的更新包不会删除，需要的话请自己删。
 - 也可以在关掉落樱之后，自己删除数据目录里的这些文件和文件夹，卸载时删的也是这些：`config.json`、`credentials.bin`、`offline_accounts.json`、`playtime.json`、`tasks.json`、`java-probe-cache.json`、`window-state.json`、`running-game.json`、`data-format.json`、`.petalfall-write-probe`，名字里带 `broken` 的文件，名字以点开头、以 `.tmp` 结尾的临时文件，以及 `logs`、`cache`、`runtime`、`authlib-injector`、`templates`、`moves`、`running-games`、`revocations`、`plugins` 这几个文件夹。界面的 WebView2 数据在 `%LOCALAPPDATA%\org.petalfall.launcher`，也可以一起删。**不要直接删除整个数据目录：默认的游戏目录 `.minecraft` 就在数据目录里，存档和 Mod 都在其中；按默认位置安装时，数据目录还是落樱的程序文件夹。整个删掉会把存档和程序一起删掉。**
 - 用过「发布为服务器整合包」的电脑上，数据目录里还有 `sync-publisher` 文件夹，卸载时保留。**里面的签名私钥和 `.petalfall-keys` 备份文件都丢失后无法找回，玩家只能用新的链接重新订阅。** 确认已妥善保存备份文件与口令之后，需要的话可以自己删除这个文件夹。
