@@ -2390,7 +2390,10 @@ export class LauncherStore {
     // 游玩时长、上次游玩与崩溃报告在推送前已由后端写好。这一局可能新建了存档，游玩统计也多了一段：
     // 没人订阅的缓存条目随之丢弃，之后重新挂载的页面会重取，不靠页面自己观察签名变化
     invalidateResources(`log:${id}`);
-    invalidateResources(`content:${id}`);
+    // 游戏退出时还按内存里的状态写回了资源包与光影设置。不隔离时设置与存档都在共用的工作目录里，别的不隔离实例的列表
+    // 也要重读：资源页照旧列表整份写回启用列表，会盖掉这一局在游戏里改的。接回的局可能来自别的游戏目录、不在实例列表里
+    if (this.getState().instances.some((i) => i.id === id)) this.packsChanged(id);
+    else invalidateResources(`content:${id}`);
     // 玩家常常在资源管理器里往 mods 目录放了文件就直接启动：诊断页要拿日志点名的 Mod 对列表，旧列表里没有它，
     // 开关与「停用」就都出不来
     invalidateResources(`mods:${id}`);

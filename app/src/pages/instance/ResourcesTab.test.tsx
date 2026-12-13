@@ -5,6 +5,7 @@ import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { TOAST_COPY } from "../../copy/flows";
+import { GAME_EXIT_EVENT } from "../../ipc/launch";
 import type { InstancePacksDto, ListedResourcePackDto, ListedShaderPackDto } from "../../ipc/packs";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
@@ -14,7 +15,7 @@ import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/lau
 import { routeKey } from "../../state/route";
 import { render, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
-import { bootOverrides, callsOf, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import { bootOverrides, callsOf, emit, instanceDto, resetRecorder, settle } from "../../test/launcher";
 import { MORE_MENU_LABEL } from "../../ui/MoreMenu";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import { RESOURCES_COPY } from "./copy";
@@ -185,6 +186,23 @@ describe("资源包", () => {
     await click(toggle);
     expect(callsOf(ipc, "set_resource_packs")).toEqual([]);
     expect(document.body.textContent).toContain(RESOURCES_COPY.resourceSettingsMissing);
+  });
+
+  it("共用工作目录的另一个实例退出游戏：列表照盘上重读，再启停时不拿旧列表盖掉游戏里的改动", async () => {
+    bootOverrides(ipc, { instances: [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }] }), instanceDto("创造")] });
+    await open();
+    expect(rowNames(RESOURCES_COPY.resourceTitle)).toEqual(["B.zip", "A.zip", "C.zip"]);
+
+    // 「创造」那一局在游戏里启用了 C.zip，退出时写回两个实例共用的 options.txt
+    packs.resource_packs = packs.resource_packs.map((p) => (p.file_name === "C.zip" ? { ...p, load_order: 3 } : p));
+    await act(async () => {
+      emit(GAME_EXIT_EVENT, { session_id: "launch-elsewhere", version_id: "创造", exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 });
+      await settle(20);
+    });
+    expect(rowNames(RESOURCES_COPY.resourceTitle)).toEqual(["C.zip", "B.zip", "A.zip"]);
+
+    await click(control(RESOURCES_COPY.toggleLabel("A.zip", true)));
+    expect(callsOf(ipc, "set_resource_packs").at(-1)).toEqual({ id: ID, enabled: ["B.zip", "C.zip"] });
   });
 });
 
