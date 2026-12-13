@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { preselectedLoader, type GameVersion } from "../../domain/game-versions";
 import type { ModVersionInfo } from "../../state/queries/discover";
 import { modVersion, summary } from "./fixtures";
 import { uniqueName } from "./names";
-import { fitsAnyInstance, fitsInstance, gameVersionSummary, sortGameVersions } from "./versions";
+import { fitsAnyInstance, fitsInstance, gameVersionSummary, homeForMod, sortGameVersions } from "./versions";
 
 const RELEASES = ["1.21.1", "1.21", "1.20.6", "1.20.4", "1.20.1", "1.19.2"];
 
@@ -93,6 +94,36 @@ describe("能不能装进实例", () => {
     // 同一份版本当 Mod 判照样借
     expect(fitsInstance(pack(["forge"]), neo, "mod")).toBe(true);
     expect(fitsInstance(pack(["fabric"]), quilt, "mod")).toBe(true);
+  });
+});
+
+describe("装得了这个 Mod 的新实例", () => {
+  const game = (id: string, type: GameVersion["type"], loaders: GameVersion["loaders"]): GameVersion => ({ id, type, releasedAt: 0, loaders });
+  const ALL: GameVersion["loaders"] = ["fabric", "quilt", "forge", "neoforge"];
+  const GAMES = [game("24w14a", "snapshot", ["fabric"]), game("1.21.1", "release", ALL), game("1.20.1", "release", ALL), game("1.12.2", "release", ["forge"])];
+
+  it("Mod 适配玩家正在用的实例的游戏版本时就用它，加载器只列这个版本上的", () => {
+    const versions = [modVersion("a", { game_versions: ["1.21.1"], loaders: ["neoforge"] }), modVersion("b", { game_versions: ["1.20.1"], loaders: ["forge", "fabric"] })];
+    expect(homeForMod(versions, GAMES, "1.20.1")).toEqual({ mcVersion: "1.20.1", loaders: ["forge", "fabric"] });
+  });
+
+  it("不适配时取正式发布的 Mod 版本适配的最新正式版；只有测试版的 Mod 与快照适配时才放宽", () => {
+    const versions = [modVersion("a", { game_versions: ["1.21.1"], loaders: ["fabric"], release_channel: "beta" }), modVersion("b", { game_versions: ["1.20.1"], loaders: ["fabric"] })];
+    expect(homeForMod(versions, GAMES, "1.19.2")).toEqual({ mcVersion: "1.20.1", loaders: ["fabric"] });
+    expect(homeForMod([modVersion("c", { game_versions: ["24w14a"], loaders: ["fabric"], release_channel: "alpha" })], GAMES, null)).toEqual({ mcVersion: "24w14a", loaders: ["fabric"] });
+  });
+
+  it("标的加载器在那个游戏版本上装不了、或一个都没标时挑不出", () => {
+    expect(homeForMod([modVersion("a", { game_versions: ["1.12.2"], loaders: ["fabric"] })], GAMES, null)).toBeNull();
+    expect(homeForMod([modVersion("a", { game_versions: ["1.21.1"], loaders: [] })], GAMES, null)).toBeNull();
+  });
+
+  it("预选的加载器：Fabric 在前，NeoForge 排在 Forge 前面，只有 1.20.1 上反过来", () => {
+    expect(preselectedLoader(GAMES[1], ["forge", "neoforge"])).toBe("neoforge");
+    expect(preselectedLoader(GAMES[2], ["forge", "neoforge"])).toBe("forge");
+    expect(preselectedLoader(GAMES[2], ["quilt", "fabric"])).toBe("fabric");
+    expect(preselectedLoader(GAMES[3], "any")).toBe("forge");
+    expect(preselectedLoader(GAMES[3], ["fabric"])).toBeNull();
   });
 });
 

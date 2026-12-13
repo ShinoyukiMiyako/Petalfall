@@ -10,13 +10,13 @@ import type { HitSource } from "../../../ipc/discover";
 import { IpcError } from "../../../ipc/errors";
 import { REFLOW_PAUSED_ATTR } from "../../../lib/reflow";
 import { OverlayRoot } from "../../../shell/overlay";
-import { ShellProvider } from "../../../shell/shell";
+import { ShellProvider, useShell, type ShellApi } from "../../../shell/shell";
 import { LauncherProvider } from "../../../state/launcher";
 import type { InstanceMatch, ModVersionList, ProjectDetail } from "../../../state/queries/discover";
 import { render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, instanceDto, resetRecorder, settle, type Deferred } from "../../../test/launcher";
-import { DETAIL_COPY, MODPACK_COPY } from "../copy";
+import { DETAIL_COPY, INSTALL_COPY, MODPACK_COPY } from "../copy";
 import { PACK_LINK_COPY } from "../../../copy/pack-follow";
 import type { PackLinkPreviewDto } from "../../../ipc/pack-gate";
 import { resources } from "../../../state/resource";
@@ -677,6 +677,38 @@ describe("资源详情：安装面板", () => {
     if (found.length !== 1) throw new Error(`底栏应只有一颗安装主按钮，实际有 ${found.length} 颗`);
     return found[0];
   }
+
+  it("现有实例都装不了这个 Mod：提醒里给出新建，向导按 Mod 支持的游戏版本与加载器预设好", async () => {
+    let shell: ShellApi | undefined;
+    function ShellProbe() {
+      shell = useShell();
+      return null;
+    }
+    bootOverrides(ipc, { instances: [instanceDto("原版")], config: configDto({ selected_version: "原版" }) });
+    ipc.overrides.set("list_manifest", () => ({
+      latest: { release: "1.21.1", snapshot: "24w14a" },
+      versions: [{ id: "1.21.1", release_type: "release", release_time: "2024-08-08T00:00:00Z", loaders: ["fabric", "quilt", "forge", "neoforge"] }],
+      loader_errors: [],
+      stale_since: null,
+      fetch_error: null,
+    }));
+    ipc.overrides.set("match_instances", () => [match("原版", { state: "incompatible", loaders: [], compatibility: { kind: "mismatch", reason: { kind: "no_mod_loader" } }, best_version: null })]);
+    view = render(
+      <LauncherProvider>
+        <ShellProvider>
+          <ShellProbe />
+          <ResourceDetail target={SINGLE} onClose={() => undefined} fitInstance={null} online />
+          <OverlayRoot />
+        </ShellProvider>
+      </LauncherProvider>,
+    );
+    await flush();
+    expect(liveText()).toContain(INSTALL_COPY.noneSuits);
+    const [create] = buttonsByText(INSTALL_COPY.createForMod);
+    act(() => create.click());
+    if (shell === undefined) throw new Error("没有拿到外壳");
+    expect(shell.createInstance).toEqual({ open: true, preset: { mcVersion: "1.21.1", loaders: ["fabric"], onCreated: expect.any(Function) } });
+  });
 
   it("主按钮的文案随勾选数换，占宽始终是最长的一条", async () => {
     await mount(SINGLE);

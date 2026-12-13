@@ -157,7 +157,7 @@ function VanillaMods({ inst }: { inst: InstanceSummary }) {
         title={MODS_COPY.vanillaTitle}
         body={MODS_COPY.vanillaBody(inst.name)}
         action={
-          <Button icon="plus" onClick={() => openCreateInstance()}>
+          <Button icon="plus" onClick={() => openCreateInstance({ mcVersion: inst.mcVersion ?? undefined, loaders: "any" })}>
             {MODS_COPY.vanillaAction}
           </Button>
         }

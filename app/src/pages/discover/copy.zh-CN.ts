@@ -236,6 +236,9 @@ export const INSTALL_COPY = {
   noneInstallable: "暂无可安装的实例",
   noInstances: "暂无实例。请先新建实例再安装。",
   createInstance: "新建实例",
+  /** 有实例、但没有一个装得了这个 Mod。按钮打开新建流程，游戏版本与加载器已按这个 Mod 选好。 */
+  noneSuits: "现有实例均不支持此 Mod。",
+  createForMod: "新建可安装此 Mod 的实例",
   versionLabel: "版本",
   versionAuto: "自动（每个实例取最合适的版本）",
   filterInstances: "筛选实例",
@@ -295,6 +298,8 @@ export const INSTALL_COPY = {
   connectorEol: "Connector 的 1.20.1 版本已停止维护。",
   /** 宽窗口里实例列表在右侧，窄窗口里排在介绍下面：不指方位。 */
   footNone: "请勾选实例后安装",
+  /** 从面板新建的实例还在安装。 */
+  footAwaiting: (instance: string) => `「${instance}」安装完成后将自动勾选`,
   footSelected: (instances: number, files: number, bytes: number | null) =>
     bytes === null ? `已选 ${instances} 个实例 · 共 ${files} 个文件待下载` : `已选 ${instances} 个实例 · 共 ${files} 个文件待下载 · 约 ${formatBytes(bytes)}`,
   footCounting: (instances: number) => `已选 ${instances} 个实例 · 正在计算需要下载的文件…`,

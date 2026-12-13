@@ -6,7 +6,7 @@ import type { LoaderChoice } from "../ipc/instances";
 import type { LoaderKind } from "./types";
 
 /** NeoForge 还能加载 Forge Mod 的唯一一代 MC 版本：NeoForge 从 Forge 47.1 分出来，1.20.1 上与同版本的 Forge 二进制兼容，从 20.2 起两边分道。 */
-const NEOFORGE_RUNS_FORGE_ON = "1.20.1";
+export const NEOFORGE_RUNS_FORGE_ON = "1.20.1";
 
 /**
  * 装着这个加载器、基于这个 MC 版本的实例能跑哪些加载器的 Mod，自己装的在前、借来的在后。

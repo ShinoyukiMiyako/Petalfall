@@ -403,16 +403,17 @@
   min-width: 0;
 }
 
-/* 提醒的三个子元素依次是图标、正文、按钮。英文带着按钮时正文只剩一行三四个词：栏宽不够就把按钮换到正文下面靠右 */
-.notice:lang(en) {
+/* 提醒的三个子元素依次是图标、正文、按钮。按钮长（英文，或「新建可安装此 Mod 的实例」）时正文只剩一行三四个字词：
+   栏宽不够就把按钮换到正文下面靠右 */
+.notice {
   flex-wrap: wrap;
 }
 
-.notice:lang(en) > :nth-child(2) {
+.notice > :nth-child(2) {
   flex-basis: 180px;
 }
 
-.notice:lang(en) > :nth-child(3) {
+.notice > :nth-child(3) {
   margin-inline-start: auto;
 }
 

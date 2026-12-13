@@ -224,6 +224,8 @@ export const INSTALL_COPY = {
   noneInstallable: "沒有可安裝的實例",
   noInstances: "尚無實例。請先建立實例再安裝。",
   createInstance: "建立實例",
+  noneSuits: "現有實例均不支援此模組。",
+  createForMod: "建立可安裝此模組的實例",
   versionLabel: "版本",
   versionAuto: "自動（為每個實例選擇最合適的版本）",
   filterInstances: "篩選實例",
@@ -276,6 +278,7 @@ export const INSTALL_COPY = {
   connectorNote: "將同時安裝 Sinytra Connector 與 Forgified Fabric API。發生問題時，請先移除此模組；在 Connector 環境下發生的問題，請勿回報給模組作者。",
   connectorEol: "Connector 的 1.20.1 版本已停止維護。",
   footNone: "請先勾選實例再安裝",
+  footAwaiting: (instance: string) => `「${instance}」安裝完成後將自動勾選`,
   footSelected: (instances, files, bytes) =>
     bytes === null ? `已選取 ${instances} 個實例 · 共 ${files} 個檔案待下載` : `已選取 ${instances} 個實例 · 共 ${files} 個檔案待下載 · 約 ${formatBytes(bytes)}`,
   footCounting: (instances) => `已選取 ${instances} 個實例 · 正在計算需要下載的檔案…`,

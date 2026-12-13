@@ -135,7 +135,8 @@ export interface DraftFacts {
   name: string;
   /** 用户明确选过版本（而不是停在默认版本上）。 */
   versionChanged: boolean;
-  loader: LoaderKind;
+  /** 用户换过加载器（而不是停在原版或预设的那个上）。 */
+  loaderChanged: boolean;
   /** 用户明确选过一个与推荐版不同的加载器版本。 */
   loaderVersionChanged: boolean;
   coverChanged: boolean;
@@ -143,7 +144,7 @@ export interface DraftFacts {
 
 /** 已经填写或选择过几项：两项及以上时中途关闭要先确认。 */
 export function filledCount(draft: DraftFacts): number {
-  return [draft.name !== "", draft.versionChanged, draft.loader !== "vanilla", draft.loaderVersionChanged, draft.coverChanged].filter(Boolean).length;
+  return [draft.name !== "", draft.versionChanged, draft.loaderChanged, draft.loaderVersionChanged, draft.coverChanged].filter(Boolean).length;
 }
 
 export const DISCARD_CONFIRM_THRESHOLD = 2;
