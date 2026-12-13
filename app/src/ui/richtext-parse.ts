@@ -668,7 +668,12 @@ function parsePageMarkdown(markdown: string): Block[] {
   const inlineText = (text: string) => {
     // 源码里 <br> 后面的换行不再另算一次换行
     const joined = text.replace(/<(\d+)>[^\S\n]*\n/g, (whole, index: string) => (tagNameOf(tags[Number(index)]) === "BR" ? `<${index}>` : whole));
-    return trimInline(parseInline(decodePageEntities(joined.replace(BETWEEN_TAGS, "$1 "))));
+    // 链接的地址也可以用尖括号括起来，括号不属于地址
+    const bare = joined.replace(/\]\(<(\d+)>/g, (whole, index: string) => {
+      const url = ANGLE_URL.exec(tags[Number(index)]);
+      return url === null ? whole : `](${url[1]}`;
+    });
+    return trimInline(parseInline(decodePageEntities(bare.replace(BETWEEN_TAGS, "$1 "))));
   };
 
   const htmlLines: ExtraBlock<RawHtml> = (lines, at, inParagraph) => {

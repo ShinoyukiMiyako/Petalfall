@@ -531,6 +531,15 @@ describe("平台的 Markdown 正文", () => {
     ]);
   });
 
+  it("地址用尖括号括起来的链接与图片", () => {
+    expect(body("见 [文档](<https://x.io/a_b>) ![图](<https://i.io/a.png>)")).toEqual([
+      {
+        t: "p",
+        c: [{ t: "text", v: "见 " }, { t: "link", href: "https://x.io/a_b", c: [{ t: "text", v: "文档" }] }, { t: "text", v: " " }, { t: "image", src: "https://i.io/a.png", alt: "图" }],
+      },
+    ]);
+  });
+
   // 插件宿主按 parseMarkdown 的写法逐条核对说明块里的链接，这里多认一种链接，那边就漏掉一种
   it("parseMarkdown 不认 HTML 的链接与图片，也不认表格", () => {
     expect(parseMarkdown('<a href="https://x.io">甲</a><img src="https://i.io/a.png">\n\n|a|b|\n|-|-|')).toEqual([
