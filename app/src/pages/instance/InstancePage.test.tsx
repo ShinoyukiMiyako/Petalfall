@@ -5520,6 +5520,9 @@ describe("实例详情：存档备份", () => {
       expect(launcher.state.tasks.map((t) => t.spec.args)).toEqual([
         expect.objectContaining({ versionId: ID, resourceType: "data_pack", world: "w2", platform: "modrinth", projectId: "trees", fileVersionId: "v2" }),
       ]);
+      // 新版本可能与旧文件同名，装好后还是这一行：排上任务就不再标「可更新」
+      expect(packRows()[0].textContent).not.toContain("可更新到 2.0");
+      expect(packsDialog().querySelector('[aria-label="更新 a.zip"]')).toBeNull();
     });
   });
 });

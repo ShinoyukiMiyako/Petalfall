@@ -114,7 +114,15 @@ export function DataPacksModal({ inst, world, open, onClose, ops, worldOps }: Da
 
   return (
     <Modal open={open} onClose={onClose} size="md" title={COPY.modalTitle(world.name)} subtitle={subtitle} footer={footer}>
-      <PacksBody inst={inst} world={world} list={list} view={view} updates={updates} writeReason={writeReason} />
+      <PacksBody
+        inst={inst}
+        world={world}
+        list={list}
+        view={view}
+        updates={updates}
+        writeReason={writeReason}
+        onQueued={(fileName) => setUpdates((prev) => (prev === null ? prev : prev.filter((u) => u.file_name !== fileName)))}
+      />
     </Modal>
   );
 }
@@ -148,6 +156,7 @@ function PacksBody({
   view,
   updates,
   writeReason,
+  onQueued,
 }: {
   inst: InstanceSummary;
   world: WorldRef;
@@ -155,6 +164,7 @@ function PacksBody({
   view: ReturnType<typeof useModuleView>;
   updates: readonly DataPackUpdateDto[] | null;
   writeReason: string | undefined;
+  onQueued(fileName: string): void;
 }) {
   // 列表读到、增删一行、空状态与列表互换时，下面的说明从原位置滑过去
   const reflow = useReflow<HTMLDivElement>();
@@ -178,7 +188,7 @@ function PacksBody({
               {packs.length === 0 ? (
                 <EmptyState key="empty" compact scene="map" title={COPY.emptyTitle} body={COPY.emptyBody} />
               ) : (
-                <PackRows key="rows" inst={inst} world={world} packs={packs} recorded={list.data.recorded} updates={updates} writeReason={writeReason} />
+                <PackRows key="rows" inst={inst} world={world} packs={packs} recorded={list.data.recorded} updates={updates} writeReason={writeReason} onQueued={onQueued} />
               )}
             </Appear>
           );
@@ -203,6 +213,7 @@ function PackRows({
   recorded,
   updates,
   writeReason,
+  onQueued,
 }: {
   inst: InstanceSummary;
   world: WorldRef;
@@ -210,6 +221,8 @@ function PackRows({
   recorded: boolean;
   updates: readonly DataPackUpdateDto[] | null;
   writeReason: string | undefined;
+  /** 这个包的更新已排上任务。 */
+  onQueued(fileName: string): void;
 }) {
   const actions = useLauncherActions();
   const run = useRunner();
@@ -247,7 +260,10 @@ function PackRows({
           targets: [{ instanceId: inst.id, fileVersionId: found.latest.version_id, world: world.dir, optional: [] }],
         }),
       COPY.error.update,
-    );
+    ).then((outcome) => {
+      // 新版本与旧文件同名时，装好后列表里还是这一行：排上任务就收起它的「可更新」，免得装完还显示有新版本
+      if (outcome.ok) onQueued(found.file_name);
+    });
   };
 
   return (
