@@ -88,6 +88,7 @@ const world = (dir: string, size: number): WorldDto => ({
   name: dir,
   mode: "survival",
   last_played: null,
+  game_version: null,
   size_bytes: size,
   modified_at: null,
 });

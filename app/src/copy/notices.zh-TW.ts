@@ -60,6 +60,7 @@ export const TOAST_COPY = {
   autoBackupFailed: (instance: string, message: string) => ({ title: `「${instance}」的自動備份未完成`, body: message }),
   backupsNotMoved: (name: string, path: string) => ({ title: `「${name}」的存檔備份未能一併重新命名`, body: `備份仍在 ${path}` }),
   backupDeleted: { title: "已刪除一份備份", body: "已移至資源回收筒" },
+  worldTrashed: (world: string) => ({ title: `已將「${world}」移至資源回收筒` }),
   gameReattached: (name: string) => `已重新連接仍在執行的「${name}」`,
   brokenGameRecord: (path: string, movedTo: string | null) => ({
     title: "無法讀取上次關閉時執行中的遊戲記錄",
@@ -115,6 +116,11 @@ export const ACTION_ERROR = {
   restoreWorld: "無法開始還原存檔",
   exportWorld: "無法開始匯出存檔",
   deleteWorldBackup: "無法刪除此備份",
+  findWorlds: "無法讀取存檔",
+  importWorlds: "無法開始匯入存檔",
+  copyWorlds: "無法開始複製存檔",
+  renameWorld: "無法重新命名存檔",
+  trashWorld: "無法將存檔移至資源回收筒",
   installJava: "無法開始下載 Java",
   updateJava: "無法開始更新 Java",
   dedicatedGpu: "無法改用獨立顯示卡",
@@ -210,6 +216,11 @@ export const CONFIRM_COPY = {
     title: `還原「${world}」的備份？`,
     body: `存檔將還原到 ${moment} 備份時的狀態。目前的存檔將移至資源回收筒，需要時可從資源回收筒還原。`,
     confirmLabel: "還原備份",
+  }),
+  trashWorld: (world: string) => ({
+    title: `將「${world}」移至資源回收筒？`,
+    body: "需要時可從資源回收筒還原。此存檔的備份將保留。",
+    confirmLabel: "移至資源回收筒",
   }),
   sameAccount: (next: string, other: string, account: string) => ({
     title: `使用同一帳號啟動「${next}」？`,

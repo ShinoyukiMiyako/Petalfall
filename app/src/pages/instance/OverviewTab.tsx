@@ -50,7 +50,7 @@ import {
   type WorldDto,
 } from "../../state/queries/instance";
 import { useModpackSyncStatus } from "../../state/queries/modpack";
-import type { ResourceResult } from "../../state/resource";
+import { invalidate, type ResourceResult } from "../../state/resource";
 import { reimportRoute, type InstanceTab } from "../../state/route";
 import { activeInstallTask, launchAdmission, sameAdmission } from "../../state/selectors";
 import { isActiveTask, progressTrack } from "../../state/tasks";
@@ -66,6 +66,8 @@ import { IconButton } from "../../ui/IconButton";
 import { KV } from "../../ui/KV";
 import { Loadable } from "../../ui/Loadable";
 import { LoaderTag } from "../../ui/LoaderTag";
+import type { MenuEntry } from "../../ui/Menu";
+import { MenuButton } from "../../ui/MenuButton";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { ProgressBar } from "../../ui/ProgressBar";
 import { Skeleton } from "../../ui/Skeleton";
@@ -74,7 +76,7 @@ import { StatGrid, StatTile } from "../../ui/StatTile";
 import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Tooltip } from "../../ui/Tooltip";
-import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY } from "./copy";
+import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_OPS_COPY } from "./copy";
 import { useJavaInfo, useMemoryInfo } from "./hooks";
 import styles from "./instance.module.css";
 import {
@@ -106,6 +108,7 @@ import { RecoverWorldsModal } from "./RecoverWorldsModal";
 import { ShotsCard } from "./ShotsCard";
 import { SIGNED_PACK_COPY } from "./signed-pack-copy";
 import { useWorldOps, WorldBackupsModal, worldRef, type WorldRef } from "./WorldBackupsModal";
+import { CopyWorldsModal, ImportWorldsModal, IMPORTABLE_WORLDS_RESOURCE, RenameWorldModal } from "./WorldOpsModals";
 import { UpdatePreviewModal } from "./UpdatePreviewModal";
 
 export interface OverviewTabProps {
@@ -616,14 +619,17 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
   const enter = (dirName: string) => void run(() => actions.quickPlay(inst.id, { kind: "singleplayer", world_dir_name: dirName }), ACTION_ERROR.launch(inst.name));
   const [expanded, setExpanded] = useState(false);
   const worldOps = useWorldOps(inst, ops);
+  const { pickFile, pickFolder } = useShell();
   // 页面的启动视图只在就绪时带着准入，失败、已结束的会话视图没有：单独订阅一份，别的局阶段推进时结果不变就不重渲染
   const admission = useLauncherSelector((s) => launchAdmission(s, inst), sameAdmission);
-  const block = enterWorldBlock(inst, view.kind, worldOps.busyWorlds.length > 0, admission);
+  const block = enterWorldBlock(inst, view.kind, worldOps.worldTask, admission);
   const enterReason = block === null ? undefined : enterWorldReason(inst, block);
   // 弹窗关上后仍记着最近看的那个存档：退场动画期间标题与列表不变成空的
   const [backupsOf, setBackupsOf] = useState<WorldRef | null>(null);
   const [backupsOpen, setBackupsOpen] = useState(false);
   const [recovering, setRecovering] = useState(false);
+  // 导入、复制、重命名的弹窗只在打开时挂载，同时只开一个
+  const [dialog, setDialog] = useState<{ kind: "import"; source: string } | { kind: "copy"; world: string } | { kind: "rename"; world: WorldRef } | null>(null);
   const load = useModuleView(content);
   const worlds = content.status === "ready" ? sortWorlds(content.data.worlds) : [];
   const total = worlds.reduce((sum, w) => sum + w.size_bytes, 0);
@@ -638,6 +644,20 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
           ? OVERVIEW_COPY.worldsSubtitle(worlds.length, total)
           : OVERVIEW_COPY.worldsEmptySubtitle;
 
+  const pickSource = (pick: () => Promise<string | null>) => {
+    void run(async () => {
+      const source = await pick();
+      if (source === null) return;
+      // 同一个文件改过之后再选要重新读，不用上次的结果
+      invalidate(IMPORTABLE_WORLDS_RESOURCE);
+      setDialog({ kind: "import", source });
+    }, ACTION_ERROR.findWorlds);
+  };
+  const importItems: MenuEntry[] = [
+    { label: WORLD_OPS_COPY.importArchive, icon: "archive", disabled: worldOps.manageReason !== undefined, disabledReason: worldOps.manageReason, onSelect: () => pickSource(() => pickFile("world")) },
+    { label: WORLD_OPS_COPY.importFolder, icon: "folder-open", disabled: worldOps.manageReason !== undefined, disabledReason: worldOps.manageReason, onSelect: () => pickSource(() => pickFolder("world")) },
+  ];
+
   return (
     <Card>
       <CardHeader
@@ -646,6 +666,7 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
         subtitle={subtitle}
         actions={
           <>
+            <MenuButton items={importItems} placement="bottom-end" trigger={(props) => <IconButton {...props} icon="upload" size="sm" label={WORLD_OPS_COPY.importMenu} />} />
             <IconButton icon="history" label={RECOVER_WORLD_COPY.open} size="sm" onClick={() => setRecovering(true)} />
             <FolderButton ops={ops} target="saves" label={OVERVIEW_COPY.openSaves} size="sm" />
           </>
@@ -694,9 +715,13 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
                       <MoreMenu
                         size="sm"
                         label={WORLD_BACKUP_COPY.rowMenu(name)}
-                        items={worldOps.menu(worldRef(w), () => {
-                          setBackupsOf(worldRef(w));
-                          setBackupsOpen(true);
+                        items={worldOps.menu(worldRef(w), {
+                          viewBackups: () => {
+                            setBackupsOf(worldRef(w));
+                            setBackupsOpen(true);
+                          },
+                          copy: () => setDialog({ kind: "copy", world: w.dir_name }),
+                          rename: () => setDialog({ kind: "rename", world: worldRef(w) }),
                         })}
                       />
                     </>
@@ -717,6 +742,22 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
       <SlowHint slow={load.slow} />
       {backupsOf !== null && <WorldBackupsModal inst={inst} world={backupsOf} open={backupsOpen} onClose={() => setBackupsOpen(false)} worldOps={worldOps} />}
       <AnimatePresence>{recovering && <RecoverWorldsModal key="recover" inst={inst} worldOps={worldOps} onClose={() => setRecovering(false)} />}</AnimatePresence>
+      <AnimatePresence>
+        {dialog !== null && dialog.kind === "import" && (
+          <ImportWorldsModal
+            key="import"
+            inst={inst}
+            source={dialog.source}
+            existing={worlds.map((w) => w.dir_name)}
+            lockReason={worldOps.manageReason}
+            onClose={() => setDialog(null)}
+          />
+        )}
+        {dialog !== null && dialog.kind === "copy" && (
+          <CopyWorldsModal key="copy" inst={inst} worlds={worlds} initial={dialog.world} lockReason={worldOps.manageReason} onClose={() => setDialog(null)} />
+        )}
+        {dialog !== null && dialog.kind === "rename" && <RenameWorldModal key="rename" inst={inst} world={dialog.world} lockReason={worldOps.replaceReason} onClose={() => setDialog(null)} />}
+      </AnimatePresence>
     </Card>
   );
 }

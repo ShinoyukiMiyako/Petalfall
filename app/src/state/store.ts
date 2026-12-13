@@ -78,7 +78,7 @@ import {
   TASK_JOURNAL_DEBOUNCE_MS,
 } from "../domain/limits";
 import { updateVersions } from "../domain/mod-history";
-import { sameGameDir } from "../domain/paths";
+import { lastSegment, sameGameDir } from "../domain/paths";
 import { instanceNameError, repairRefusal, validateOfflineName } from "../domain/rules";
 import { thirdPartyPlain } from "../domain/third-party-text";
 import type { FailureCode, LoaderKind, Platform, Task, TaskError, TaskKind } from "../domain/types";
@@ -93,6 +93,8 @@ import { CANCELLED_ERROR_CODE, IpcError, isCancelled, isIpcError } from "../ipc/
 import * as foreignIpc from "../ipc/foreign";
 import { listHistory, rollback as rollbackIpc, rollbackChecks } from "../ipc/history";
 import * as instancesIpc from "../ipc/instances";
+import * as worldsIpc from "../ipc/worlds";
+import type { ImportableWorldDto } from "../ipc/worlds";
 import type {
   BackupResultDto,
   DeletionPreviewDto,
@@ -167,11 +169,14 @@ import {
   commandGameDir,
   completeCompositeStep,
   compositeProgress,
+  COPY_WORLDS_COMMAND,
+  copyWorldsTarget,
   dropSuperseded,
   exportDestination,
   findDuplicate,
   followMove,
   GAME_DIR_FREE_COMMANDS,
+  IMPORT_WORLDS_COMMAND,
   inGameDir,
   INSTANCE_TASK_COMMANDS,
   isActiveTask,
@@ -481,6 +486,10 @@ type TaskMeta =
   | { type: "updates"; instanceId: string }
   /** 备份、导出、恢复存档。world 是存档文件夹名，name 是任务标题与通知里写的存档名。 */
   | { type: "world"; instanceId: string; world: string; name: string; op: "backup" | "restore" | "export" }
+  /**
+   * 导入、复制存档。names 是任务标题与通知里写的存档名；target 是存档落进的实例：导入就是 instanceId，复制可以是别的实例。
+   */
+  | { type: "worlds"; instanceId: string; target: string; names: string[]; op: "import" | "copy" }
   /** name：整合包名称（完成通知用），与命令参数 options.name 相同。 */
   | { type: "export"; name: string }
   /** 移到别的游戏目录。目标名与路径以命令的返回为准，这里只记挂在哪个实例上。 */
@@ -776,6 +785,16 @@ export interface LauncherActions {
   recoverWorld(instanceId: string, source: WorldSourceDto, world: string, name: string, file: string): Promise<void>;
   /** 入队一个导出任务：把存档打包到 dest（系统保存对话框选定的 .zip）。 */
   exportWorld(instanceId: string, world: string, name: string, dest: string): Promise<void>;
+  /** 找压缩包或文件夹里能导入的存档；source 是对话框选定的绝对路径。 */
+  findImportableWorlds(source: string): Promise<ImportableWorldDto[]>;
+  /** 入队一个导入任务：把 source 里选中的几个存档（path 为来源里的位置，name 为显示名）放进实例，重名的加序号。 */
+  importWorlds(instanceId: string, source: string, worlds: readonly { path: string; name: string }[]): Promise<void>;
+  /** 入队一个复制任务：把实例里选中的几个存档复制到 target（可以就是本实例），重名的加序号。 */
+  copyWorlds(instanceId: string, worlds: readonly { dir: string; name: string }[], target: string): Promise<void>;
+  /** 改存档在游戏里显示的名字（level.dat 的 LevelName），文件夹名不变。 */
+  renameWorld(instanceId: string, world: string, name: string): Promise<void>;
+  /** 把存档移到回收站。调用前由界面确认。 */
+  trashWorld(instanceId: string, world: string, name: string): Promise<void>;
   /**
    * 把实例从 source 移到 target 这个游戏目录：入队一个挂在实例上的任务，返回任务 id（同一件事已在队列里时返回那个任务的 id）。
    * source 与 targetName 都取自玩家确认的那份预检：source 随任务参数记下，切换游戏目录之后再重试时后端据此拒绝，
@@ -1008,6 +1027,12 @@ function strArg(args: Record<string, unknown>, key: string, command: string): st
   return value;
 }
 
+function strListArg(args: Record<string, unknown>, key: string, command: string): string[] {
+  const value = args[key];
+  if (!Array.isArray(value) || value.length === 0 || value.some((v) => typeof v !== "string")) throw new Error(`任务 ${command} 的参数 ${key} 应为非空的字符串数组`);
+  return value as string[];
+}
+
 function nullableStrArg(args: Record<string, unknown>, key: string, command: string): string | null {
   const value = args[key];
   if (value !== null && typeof value !== "string") throw new Error(`任务 ${command} 的参数 ${key} 应为字符串或 null`);
@@ -1092,6 +1117,14 @@ function metaFromSpec(task: Task): TaskMeta | null {
       const op = command === "backup_world" ? "backup" : command === "export_world" ? "export" : "restore";
       return { type: "world", instanceId: strArg(args, "id", command), world, name: world, op };
     }
+    // 同样只记了位置：复制的按文件夹名称呼，导入的按来源里那一层的文件夹名（存档就是来源本身时按来源的名字）
+    case IMPORT_WORLDS_COMMAND: {
+      const id = strArg(args, "id", command);
+      const source = strArg(args, "source", command);
+      return { type: "worlds", instanceId: id, target: id, names: strListArg(args, "worlds", command).map((path) => lastSegment(path === "" ? source : path)), op: "import" };
+    }
+    case COPY_WORLDS_COMMAND:
+      return { type: "worlds", instanceId: strArg(args, "id", command), target: strArg(args, "target", command), names: strListArg(args, "worlds", command), op: "copy" };
     case "export_modpack": {
       const options = args.options;
       if (typeof options !== "object" || options === null) throw new Error("任务 export_modpack 缺少 options");
@@ -1295,6 +1328,8 @@ const INSTANCE_ARG: Readonly<Record<string, string>> = {
   backup_world: "id",
   export_world: "id",
   restore_world_backup: "id",
+  [IMPORT_WORLDS_COMMAND]: "id",
+  [COPY_WORLDS_COMMAND]: "id",
   export_modpack: "id",
   move_instance: "id",
   [UPDATE_MODPACK_COMMAND]: "id",
@@ -1420,11 +1455,16 @@ function renamedTitle(task: Task, to: string): string {
 }
 
 function renamedTask(task: Task, from: string, to: string): Task {
-  if (task.instanceId !== from) return task;
-  const key = INSTANCE_ARG[task.spec.command];
-  const args = key !== undefined && task.spec.args[key] === from ? { ...task.spec.args, [key]: to } : task.spec.args;
-  const title = renamedTitle(task, to);
-  return { ...task, instanceId: to, title, detail: TASK_TEXT.renamedDetail(task.detail, from, to), spec: { ...task.spec, args } };
+  // 复制存档另按 target 指着目标实例（可以就是自己）：目标改了名，重试要复制进新名字，不能落到旧名字（之后可能是另一个实例）上
+  const retargeted =
+    task.spec.command === COPY_WORLDS_COMMAND && task.spec.args.target === from
+      ? { ...task, detail: TASK_TEXT.renamedDetail(task.detail, from, to), spec: { ...task.spec, args: { ...task.spec.args, target: to } } }
+      : task;
+  if (retargeted.instanceId !== from) return retargeted;
+  const key = INSTANCE_ARG[retargeted.spec.command];
+  const args = key !== undefined && retargeted.spec.args[key] === from ? { ...retargeted.spec.args, [key]: to } : retargeted.spec.args;
+  const title = renamedTitle(retargeted, to);
+  return { ...retargeted, instanceId: to, title, detail: TASK_TEXT.renamedDetail(retargeted.detail, from, to), spec: { ...retargeted.spec, args } };
 }
 
 /** 入队上下文里指向实例的字段：落地时的失效、通知文案与装好后的启动、固定都按它走。 */
@@ -1446,6 +1486,8 @@ function renamedMeta(meta: TaskMeta, from: string, to: string): TaskMeta {
       return meta.instanceId === from ? { ...meta, instanceId: to } : meta;
     case "java":
       return meta.launchAfter === from || meta.pinFor === from ? { ...meta, launchAfter: swap(meta.launchAfter), pinFor: swap(meta.pinFor) } : meta;
+    case "worlds":
+      return meta.instanceId === from || meta.target === from ? { ...meta, instanceId: meta.instanceId === from ? to : meta.instanceId, target: meta.target === from ? to : meta.target } : meta;
     case "create":
     case "modpack":
       return meta.name === from ? { ...meta, name: to } : meta;
@@ -1698,6 +1740,9 @@ class StateDeriver {
               ? backingUp
               : modifying
       ).add(t.instanceId.toLowerCase());
+      // 复制存档到别的实例：后端开工时连目标一起记为 backing_up，排着的也先按它呈现
+      const copyTarget = copyWorldsTarget(t);
+      if (copyTarget !== null) backingUp.add(copyTarget.toLowerCase());
       const meta = raw.taskMeta[t.id];
       if (meta !== undefined && (meta.type === "create" || meta.type === "modpack")) creating.set(meta.name.toLowerCase(), meta);
     }
@@ -3004,10 +3049,13 @@ export class LauncherStore {
     }
     this.tasksChanged();
     this.rescanHeld(before.instanceId);
-    // 恢复没做完时原来的存档可能已经进了回收站；备份失败也可能清掉了半截的临时文件。列表、存档与实例的活动都按盘上重读
+    // 恢复没做完时原来的存档可能已经进了回收站；备份失败也可能清掉了半截的临时文件；导入、复制就位到一半时已放好的那几个留着。
+    // 列表、存档与实例的活动都按盘上重读
     if (WORLD_TASK_COMMANDS.has(before.spec.command) && before.instanceId !== null) {
       invalidateResources(WORLD_BACKUPS_RESOURCE);
       invalidateResources(`content:${before.instanceId}`);
+      const copyTarget = copyWorldsTarget(before);
+      if (copyTarget !== null) invalidateResources(`content:${copyTarget}`);
       this.background(ACTION_ERROR.refreshInstances, this.fetchInstances());
     }
     // 新建与导入取消后后端删除实例，修复失败或取消后实例带着未完成标记，都要重扫。占位项与重扫结果在同一次
@@ -3593,6 +3641,24 @@ export class LauncherStore {
         // 从别处找回时撞上同名存档会另起文件夹名，说出来，免得在存档列表里认不出是哪一个
         const copy = outcome.world === meta.world ? TASK_TOAST.worldRestored(meta.name, outcome.previous_in_recycle_bin) : TASK_TOAST.worldRestoredAs(meta.name, outcome.world);
         this.pushToast("success", copy.title, "body" in copy ? copy.body : undefined);
+        return;
+      }
+      case "worlds": {
+        invalidateResources(`content:${meta.instanceId}`);
+        invalidateResources(`content:${meta.target}`);
+        const mark = this.renames.length;
+        await this.fetchInstances();
+        if (meta.op === "import") {
+          this.pushToast("success", TASK_TOAST.worldsImported(meta.names).title);
+          return;
+        }
+        if (meta.target.toLowerCase() === meta.instanceId.toLowerCase()) {
+          this.pushToast("success", TASK_TOAST.worldsCopied(meta.names, null).title);
+          return;
+        }
+        const target = this.renamedSince(meta.target, mark);
+        const copy = TASK_TOAST.worldsCopied(meta.names, target);
+        this.pushToast("success", copy.title, "body" in copy ? copy.body : undefined, { label: TASK_TOAST.viewAction, to: { page: "instance", id: target, tab: "overview" } });
         return;
       }
       case "export": {
@@ -5381,6 +5447,51 @@ export class LauncherStore {
       async exportWorld(instanceId, world, name, dest) {
         if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningExport(instanceId));
         store.enqueueWorld(instanceId, world, name, "export", { command: "export_world", args: { id: instanceId, world, dest } });
+      },
+      async findImportableWorlds(source) {
+        return worldsIpc.findImportableWorlds(source);
+      },
+      async importWorlds(instanceId, source, worlds) {
+        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningImportWorlds(instanceId));
+        const names = worlds.map((w) => w.name);
+        const title = TASK_TEXT.importWorldsTitle(names);
+        store.enqueue(
+          {
+            kind: "world_import",
+            title,
+            detail: TASK_TEXT.backupDetail(instanceId),
+            instanceId,
+            spec: { command: IMPORT_WORLDS_COMMAND, args: { id: instanceId, source, worlds: worlds.map((w) => w.path) } },
+          },
+          { type: "worlds", instanceId, target: instanceId, names, op: "import" },
+          title,
+        );
+      },
+      async copyWorlds(instanceId, worlds, target) {
+        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningCopyWorlds(instanceId));
+        if (store.sessionActiveFor(target)) throw new Error(STATE_ERROR_COPY.gameRunningCopyWorlds(target));
+        const names = worlds.map((w) => w.name);
+        const title = TASK_TEXT.copyWorldsTitle(names);
+        store.enqueue(
+          {
+            kind: "world_copy",
+            title,
+            detail: TASK_TEXT.copyWorldsDetail(instanceId, target),
+            instanceId,
+            spec: { command: COPY_WORLDS_COMMAND, args: { id: instanceId, worlds: worlds.map((w) => w.dir), target } },
+          },
+          { type: "worlds", instanceId, target, names, op: "copy" },
+          title,
+        );
+      },
+      async renameWorld(instanceId, world, name) {
+        await worldsIpc.renameWorld(instanceId, world, name);
+        invalidateResources(`content:${instanceId}`);
+      },
+      async trashWorld(instanceId, world, name) {
+        await worldsIpc.trashWorld(instanceId, world);
+        invalidateResources(`content:${instanceId}`);
+        store.pushToast("info", TOAST_COPY.worldTrashed(name).title);
       },
       async deleteWorldBackup(instanceId, world, file) {
         await instancesIpc.deleteWorldBackup(instanceId, world, file);

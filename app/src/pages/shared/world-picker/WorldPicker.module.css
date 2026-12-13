@@ -1,0 +1,77 @@
+/* 与更新预览的勾选列表同一套排布：全选行压一条分隔线，条目之间各画一条 */
+.root {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sk-space-12);
+  padding-bottom: var(--sk-space-10);
+  border-bottom: 1px solid var(--sk-line);
+}
+
+.count {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-10);
+  padding: var(--sk-space-10) 0;
+}
+
+.row + .row {
+  border-top: 1px solid var(--sk-line);
+}
+
+.main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  min-width: 0;
+}
+
+.name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-body);
+  font-weight: var(--sk-w-medium);
+}
+
+.sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
+/* 大小永不截断：省略的只有名称 */
+.size {
+  flex: none;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

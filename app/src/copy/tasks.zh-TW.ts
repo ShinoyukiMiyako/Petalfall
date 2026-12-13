@@ -23,6 +23,8 @@ export const LOCAL_RUNNING_LABEL = {
   world_restore: "還原中",
   instance_move: "移動中",
   instance_clone: "複製中",
+  world_import: "匯入中",
+  world_copy: "複製中",
 } satisfies Copy<typeof zh.LOCAL_RUNNING_LABEL>;
 
 export const TASK_KIND_LABEL = {
@@ -41,6 +43,8 @@ export const TASK_KIND_LABEL = {
   instance_move: "移動",
   instance_clone: "複製",
   instance_upgrade: "升級",
+  world_import: "存檔",
+  world_copy: "存檔",
 } satisfies Copy<typeof zh.TASK_KIND_LABEL>;
 
 /** 任务详情里写实例名的写法。改名时 tasks.ts 的 renamedDetail 靠这对引号认出句子里的实例名，换写法要连那边一起改。 */
@@ -86,6 +90,9 @@ export const TASK_TEXT = {
   backupTitle: (world) => `備份「${world}」`,
   exportWorldTitle: (world) => `匯出「${world}」`,
   restoreTitle: (world) => `還原「${world}」`,
+  importWorldsTitle: (names) => (names.length === 1 ? `匯入存檔「${names[0]}」` : `匯入 ${names.length} 個存檔`),
+  copyWorldsTitle: (names) => (names.length === 1 ? `複製「${names[0]}」` : `複製 ${names.length} 個存檔`),
+  copyWorldsDetail: (from, to) => (from === to ? instanceMention(from) : `${instanceMention(from)} → ${instanceMention(to)}`),
   backupDetail: instanceMention,
   exportTitle: (name) => `匯出整合包 ${name}`,
   exportDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
@@ -377,6 +384,11 @@ export const TASK_TOAST = {
   saved: (file, path) => ({ title: `已儲存「${file}」`, body: path }),
   worldRestored: (world, previousInRecycleBin) => (previousInRecycleBin ? { title: `已還原「${world}」`, body: "原存檔已移至資源回收筒" } : { title: `已還原「${world}」` }),
   worldRestoredAs: (world, dir) => ({ title: `已還原「${world}」`, body: `與現有存檔同名，已另存為「${dir}」` }),
+  worldsImported: (names) => ({ title: names.length === 1 ? `已匯入存檔「${names[0]}」` : `已匯入 ${names.length} 個存檔` }),
+  worldsCopied: (names, target) => {
+    const title = names.length === 1 ? `已複製「${names[0]}」` : `已複製 ${names.length} 個存檔`;
+    return target === null ? { title } : { title, body: `已複製到「${target}」` };
+  },
   viewBackupsAction: "檢視備份",
   openContainingAction: "開啟所在資料夾",
   duplicate: (name) => ({ title: `${name} 已在下載佇列中` }),

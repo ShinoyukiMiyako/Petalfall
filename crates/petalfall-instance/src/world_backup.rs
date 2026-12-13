@@ -36,11 +36,11 @@ pub const RESTORE_SUFFIX: &str = concat!(".", petalfall_base::app_slug!(), "-res
 const INSTANCES_SCOPE: &str = "instances";
 const SHARED_SCOPE: &str = "shared";
 /// 游戏打开存档时对它持有排他锁；锁着的文件读不出来，恢复后游戏也会自己重建，所以不进备份。
-const SESSION_LOCK: &str = "session.lock";
-const LEVEL_DAT: &str = "level.dat";
+pub(crate) const SESSION_LOCK: &str = "session.lock";
+pub(crate) const LEVEL_DAT: &str = "level.dat";
 const PART_SUFFIX: &str = ".part";
 /// 拷贝与解压的块大小，也是检查取消的粒度：一块 64 KiB 在机械盘上也是毫秒级，取消能在 1 秒内生效。
-const COPY_CHUNK: usize = 64 * 1024;
+pub(crate) const COPY_CHUNK: usize = 64 * 1024;
 
 /// 备份是自动做的（退出游戏后）还是玩家手动做的。自动清理只删自动备份。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -336,12 +336,13 @@ pub fn remove_partial_backups(world_backup_dir: &Path) -> Result<u32> {
 
 /// 存档文件夹的内容，路径都相对存档根、用正斜杠连接。
 #[derive(Default)]
-struct WorldTree {
-    dirs: Vec<String>,
-    files: Vec<(PathBuf, String, u64)>,
+pub(crate) struct WorldTree {
+    pub(crate) dirs: Vec<String>,
+    pub(crate) files: Vec<(PathBuf, String, u64)>,
 }
 
-fn walk(world_dir: &Path) -> Result<WorldTree> {
+/// 列出存档文件夹的内容：任何层级的 `session.lock` 都不列，有符号链接或目录联接时报 [`Error::BackupEntryUnsafe`]。
+pub(crate) fn walk(world_dir: &Path) -> Result<WorldTree> {
     let mut tree = WorldTree::default();
     let mut pending = vec![(world_dir.to_path_buf(), String::new())];
     while let Some((dir, rel)) = pending.pop() {
@@ -528,12 +529,12 @@ fn write_archive(
 // ---- 恢复 ----
 
 /// 校验通过、要解出的一个条目，路径已去掉顶层目录。
-struct PlannedEntry {
-    index: usize,
-    name: String,
-    rel: Vec<String>,
-    is_dir: bool,
-    size: u64,
+pub(crate) struct PlannedEntry {
+    pub(crate) index: usize,
+    pub(crate) name: String,
+    pub(crate) rel: Vec<String>,
+    pub(crate) is_dir: bool,
+    pub(crate) size: u64,
 }
 
 /// 从备份 `zip` 解出存档到同级临时目录 `<saves_dir>/<world><RESTORE_SUFFIX>`，返回这个目录。
@@ -634,7 +635,7 @@ fn plan_extraction(
 }
 
 /// zip 条目名的检查，通过时返回各路径段。除了设备名要问这台机器的系统，其余都按字面判断。
-fn check_entry_name(name: &str) -> std::result::Result<Vec<&str>, &'static str> {
+pub(crate) fn check_entry_name(name: &str) -> std::result::Result<Vec<&str>, &'static str> {
     if name.starts_with('/') || name.starts_with('\\') {
         return Err("absolute");
     }
@@ -691,14 +692,14 @@ fn check_component(component: &str) -> std::result::Result<(), &'static str> {
 /// 这样的设备路径，与原样不再相等。规整失败同样说明系统不会原样认下这个名字，一并拒收。调用前必须已挡掉
 /// 冒号、斜杠与反斜杠，否则拼出来的不是「目录下的一个名字」。
 #[cfg(windows)]
-fn is_reserved_name(component: &str) -> bool {
+pub(crate) fn is_reserved_name(component: &str) -> bool {
     let joined = Path::new(r"C:\name-check").join(component);
     !std::path::absolute(&joined).is_ok_and(|full| full.as_os_str() == joined.as_os_str())
 }
 
 /// 别的系统上这些名字没有特殊含义。
 #[cfg(not(windows))]
-fn is_reserved_name(_component: &str) -> bool {
+pub(crate) fn is_reserved_name(_component: &str) -> bool {
     false
 }
 
@@ -720,7 +721,7 @@ pub fn unsafe_entry_text(reason: &str) -> &'static str {
     }
 }
 
-fn extract(
+pub(crate) fn extract(
     archive: &mut ZipArchive<BufReader<File>>,
     zip: &Path,
     plan: &[PlannedEntry],

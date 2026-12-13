@@ -288,6 +288,7 @@ function seedInstances(): MockInstance[] {
             name: "樱花谷",
             mode: "survival",
             last_played: now - DAY,
+            game_version: "1.21.1",
             size_bytes: 180 * MB,
             modified_at: now - DAY,
           },
@@ -298,6 +299,7 @@ function seedInstances(): MockInstance[] {
             name: null,
             mode: null,
             last_played: null,
+            game_version: null,
             size_bytes: 2 * MB,
             modified_at: now - 20 * DAY,
           },
@@ -358,6 +360,7 @@ function seedInstances(): MockInstance[] {
             name: "新的世界",
             mode: "survival",
             last_played: now - 3 * DAY,
+            game_version: "1.21.1",
             size_bytes: 40 * MB,
             modified_at: now - 3 * DAY,
           },
@@ -368,6 +371,7 @@ function seedInstances(): MockInstance[] {
             name: "生存",
             mode: "survival",
             last_played: now - 8 * DAY,
+            game_version: "1.21.1",
             size_bytes: 85 * MB,
             modified_at: now - 8 * DAY,
           },
@@ -1019,7 +1023,7 @@ export function loseMockCoverImage(id: string, file: string): void {
 /** 给实例加一个空存档（模拟游戏里新建的）。 */
 export function addMockWorld(id: string, world: string): void {
   const instance = requireInstance(id);
-  const created: WorldDto = { dir_name: world, level_status: "ok", level_error: null, name: world, mode: "survival", last_played: Date.now(), size_bytes: 10 * MB, modified_at: Date.now() };
+  const created: WorldDto = { dir_name: world, level_status: "ok", level_error: null, name: world, mode: "survival", last_played: Date.now(), game_version: null, size_bytes: 10 * MB, modified_at: Date.now() };
   instance.content.worlds = [...instance.content.worlds, created];
 }
 
@@ -1923,11 +1927,8 @@ export function ensureMockSavesFreeForLaunch(id: string): void {
  * 恢复再查有没有导出在读存档，最后登记任务，结束（含失败）放开。打包与解压按文件数推进度，期间被取消即以 cancelled 拒绝。
  */
 async function worldTask<T>(taskId: string, id: string, replacesSaves: boolean, work: () => Promise<T>): Promise<T> {
-  const release = acquire(id, "backing_up");
+  const release = occupyMockSaves(id, replacesSaves);
   try {
-    ensureSharedWorldFree(id);
-    if (replacesSaves) ensureSavesNotRead(id);
-    ensureSavesNotWritten(id);
     beginMockTask(taskId);
   } catch (error) {
     release();
@@ -1940,6 +1941,40 @@ async function worldTask<T>(taskId: string, id: string, replacesSaves: boolean, 
     release();
   }
 }
+
+/** 以「备份」占住实例去动它的存档，与后端 occupy_saves 同序；返回放开的函数。被拒时什么都不占。 */
+export function occupyMockSaves(id: string, replacesSaves: boolean): () => void {
+  const release = acquire(id, "backing_up");
+  try {
+    ensureSharedWorldFree(id);
+    if (replacesSaves) ensureSavesNotRead(id);
+    ensureSavesNotWritten(id);
+  } catch (error) {
+    release();
+    throw error;
+  }
+  return release;
+}
+
+/** 导入、复制存档的长任务外壳，同备份（见 worldTask）。 */
+export const mockWorldTask = worldTask;
+
+/** 实例的存档列表；改动经 setMockWorlds 写回。 */
+export function mockWorldsOf(id: string): readonly WorldDto[] {
+  return requireInstance(id).content.worlds;
+}
+
+export function setMockWorlds(id: string, worlds: WorldDto[]): void {
+  requireInstance(id).content.worlds = worlds;
+}
+
+/** 实例里的存档；不在报 world_not_found，与后端同形。 */
+export function requireMockWorld(id: string, world: string): WorldDto {
+  return requireWorld(requireInstance(id), world);
+}
+
+/** 打包、解压与复制的假进度，按体积推。 */
+export const mockFakePack = fakePack;
 
 /** 下一次改名时存档备份挪不动的原因；null 为照常。 */
 let pendingBackupsMoveFailure: string | null = null;
@@ -2078,6 +2113,7 @@ function recoverWorld(taskId: string, id: string, source: WorldSourceDto, world:
         name: entry.level_name,
         mode: null,
         last_played: entry.created_at,
+        game_version: null,
         size_bytes: Math.round(entry.size_bytes / 0.9),
         modified_at: Date.now(),
       };
@@ -2116,6 +2152,7 @@ async function restoreWorldBackup(args: MockArgs): Promise<RestoreResultDto> {
       name: entry.level_name,
       mode: existing === undefined ? null : existing.mode,
       last_played: entry.created_at,
+      game_version: null,
       size_bytes: Math.round(entry.size_bytes / 0.9),
       modified_at: Date.now(),
     };

@@ -23,6 +23,7 @@
 //! - [`level`]：`level.dat` 的最小 NBT 读取。
 //! - [`trash`]：移入回收站。
 //! - [`world_backup`]：存档备份的打包、清单、保留策略与恢复。
+//! - [`world_source`]：在玩家给的压缩包或文件夹里找存档、解出或复制选中的几个、不重名地放进 `saves`。
 //!
 //! 错误统一归口到 [`Error`]，下游 `#[from]` 冒泡。
 
@@ -41,8 +42,9 @@ pub mod screenshots;
 pub mod settings;
 pub mod trash;
 pub mod world_backup;
+pub mod world_source;
 
-pub use error::{BackupArgumentProblem, Error, FileFault, PinsViolation, Result};
+pub use error::{BackupArgumentProblem, Error, FileFault, PinsViolation, Result, WorldProblem};
 
 /// `.minecraft` 目录名。
 pub const MINECRAFT_DIR_NAME: &str = ".minecraft";
@@ -99,4 +101,9 @@ pub use world_backup::{
     WorldScope, commit_restore, is_backup_file_name, merge_scope_dir, pack_world, place_restored,
     plan_prune, read_backup_index, remove_partial_backups, scan_backup_indices,
     scope_backup_indices, stage_restore, stored_worlds, world_in_use, write_backup_index,
+};
+
+pub use world_source::{
+    FoundWorld, NameDecoder, WorldArchive, WorldSource, find_worlds_in_dir, place_staged,
+    stage_folder_worlds,
 };

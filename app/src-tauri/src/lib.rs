@@ -371,6 +371,11 @@ pub fn run() {
             commands::instances::restore_world_backup,
             commands::instances::delete_world_backup,
             commands::instances::export_world,
+            commands::worlds::find_importable_worlds,
+            commands::worlds::import_worlds,
+            commands::worlds::copy_worlds,
+            commands::worlds::rename_world,
+            commands::worlds::trash_world,
             // -- shortcuts --
             commands::shortcuts::create_desktop_shortcut,
             commands::shortcuts::take_external_launches,

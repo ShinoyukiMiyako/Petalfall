@@ -382,3 +382,43 @@ export const WORLD_BACKUP_COPY = {
   emptyBody: "遊戲結束時將自動備份遊玩過的存檔，也可立即備份一份。",
   emptyBodyManual: "可立即備份一份。",
 } satisfies Copy<typeof zh.WORLD_BACKUP_COPY>;
+
+export const WORLD_OPS_COPY = {
+  importMenu: "匯入存檔",
+  importArchive: "從壓縮檔匯入",
+  importFolder: "從資料夾匯入",
+  copy: "複製存檔",
+  rename: "重新命名",
+  trash: "移至資源回收筒",
+  runningManage: "遊戲結束後才能管理存檔",
+
+  importTitle: "匯入存檔",
+  importSource: (name) => `來自 ${name}`,
+  scanning: "正在尋找存檔…",
+  importOne: (name, size) => `將匯入存檔「${name}」（${size}）。`,
+  importConfirm: "匯入",
+  numberedOnCollision: "已有同名的存檔資料夾，匯入的存檔將在名稱後加上序號，不會覆蓋現有存檔。",
+  copyNumberedOnCollision: "目標實例中已有同名的存檔資料夾，複製的存檔將在名稱後加上序號，不會覆蓋現有存檔。",
+  nonePicked: "請至少勾選一個存檔",
+  scanningReason: "正在尋找存檔",
+  scanFailedReason: "無法讀取所選的壓縮檔或資料夾",
+  retry: "重試",
+  cancel: "取消",
+
+  copyTitle: "複製存檔",
+  copySubtitle: (instance) => `從「${instance}」複製`,
+  copyTarget: "複製到",
+  thisInstance: (instance) => `${instance}（此實例）`,
+  copyConfirm: "複製",
+
+  newerOne: (world, saved, version) => `「${world}」由 ${saved} 儲存，目標實例為 ${version}。在較舊的版本中開啟可能損毀存檔。`,
+  newerSome: (count, version) => `勾選的存檔中有 ${count} 個由比 ${version} 更新的版本儲存。在較舊的版本中開啟可能損毀存檔。`,
+
+  renameTitle: "重新命名存檔",
+  renameLabel: "存檔名稱",
+  renameHint: "只變更遊戲中顯示的名稱，存檔資料夾名稱不變。",
+  renameConfirm: "重新命名",
+  nameEmpty: "請輸入存檔名稱",
+  nameTooLong: (max) => `存檔名稱最多 ${max} 個字元`,
+  nameControlChar: "存檔名稱中不能包含換行等控制字元",
+} satisfies Copy<typeof zh.WORLD_OPS_COPY>;

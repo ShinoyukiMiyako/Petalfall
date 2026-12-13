@@ -424,3 +424,50 @@ export const WORLD_BACKUP_COPY = {
   /** 不会自动备份（开关关着，或落樱那时已经关了）：只剩手动这一条路。 */
   emptyBodyManual: "可立即备份一份。",
 } as const;
+
+/** 存档的导入、复制、重命名与移到回收站。 */
+export const WORLD_OPS_COPY = {
+  importMenu: "导入存档",
+  importArchive: "从压缩包导入",
+  importFolder: "从文件夹导入",
+  copy: "复制存档",
+  rename: "重命名",
+  trash: "移至回收站",
+  /** 启动中或游戏中：导入、复制、重命名与移到回收站都要等游戏退出。 */
+  runningManage: "游戏退出后才能管理存档",
+
+  importTitle: "导入存档",
+  /** 副标题：选中的压缩包或文件夹的名称。 */
+  importSource: (name: string) => `来自 ${name}`,
+  scanning: "正在查找存档…",
+  /** 来源里只有一个存档时不列勾选表，写一句要导入的是哪个。 */
+  importOne: (name: string, size: string) => `将导入存档「${name}」（${size}）。`,
+  importConfirm: "导入",
+  /** 后端就位时给重名的文件夹加序号；只在勾选的真与已有存档重名时提一句。 */
+  numberedOnCollision: "已有同名的存档文件夹，导入的存档将在名称后加序号，不覆盖已有存档。",
+  copyNumberedOnCollision: "目标实例中已有同名的存档文件夹，复制的存档将在名称后加序号，不覆盖已有存档。",
+  nonePicked: "请至少勾选一个存档",
+  scanningReason: "正在查找存档",
+  scanFailedReason: "无法读取所选的压缩包或文件夹",
+  retry: "重试",
+  cancel: "取消",
+
+  copyTitle: "复制存档",
+  copySubtitle: (instance: string) => `从「${instance}」复制`,
+  copyTarget: "复制到",
+  /** 目标下拉里的本实例。 */
+  thisInstance: (instance: string) => `${instance}（此实例）`,
+  copyConfirm: "复制",
+
+  /** 存档由比目标实例更新的游戏版本保存过：只有一个时点名，几个时写个数。 */
+  newerOne: (world: string, saved: string, version: string) => `「${world}」由 ${saved} 保存，目标实例为 ${version}。在较旧的版本中打开可能损坏存档。`,
+  newerSome: (count: number, version: string) => `勾选的存档中有 ${count} 个由比 ${version} 更新的版本保存。在较旧的版本中打开可能损坏存档。`,
+
+  renameTitle: "重命名存档",
+  renameLabel: "存档名称",
+  renameHint: "只更改游戏中显示的名称，存档文件夹名不变。",
+  renameConfirm: "重命名",
+  nameEmpty: "请输入存档名称",
+  nameTooLong: (max: number) => `存档名称最多 ${max} 个字符`,
+  nameControlChar: "存档名称中不能包含换行等控制字符",
+} as const;

@@ -1352,7 +1352,7 @@ describe("发现页：资源详情与安装", () => {
     act(() => card("地形").click());
     await flush();
     expect(callsOf(ipc, "list_instance_content").map((a) => a.id)).toEqual(["甲", "乙"]);
-    const world = { dir_name: "w", level_status: "ok", level_error: null, name: "主世界", mode: null, last_played: null, size_bytes: 0, modified_at: null };
+    const world = { dir_name: "w", level_status: "ok", level_error: null, name: "主世界", mode: null, last_played: null, game_version: null, size_bytes: 0, modified_at: null };
     for (const id of ids) {
       const d = waiting.get(id);
       if (d === undefined) throw new Error(`「${id}」的存档还没开始读`);
@@ -1377,7 +1377,7 @@ describe("发现页：资源详情与安装", () => {
     ipc.overrides.set("match_instances", () => [
       match("甲", { state: "installed", best_version: next, installed: { file_name: "terrain-1.0.0.zip", version_id: "dp-1", version_number: "1.0.0", world: "Old" } }),
     ]);
-    const world = (dir: string, name: string, lastPlayed: number) => ({ dir_name: dir, level_status: "ok", level_error: null, name, mode: null, last_played: lastPlayed, size_bytes: 0, modified_at: null });
+    const world = (dir: string, name: string, lastPlayed: number) => ({ dir_name: dir, level_status: "ok", level_error: null, name, mode: null, last_played: lastPlayed, game_version: null, size_bytes: 0, modified_at: null });
     // 最近玩的是「新世界」，旧版本装在「老世界」
     ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [world("New", "新世界", 2_000), world("Old", "老世界", 1_000)] }));
     await mount();

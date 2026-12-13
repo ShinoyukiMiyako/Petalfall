@@ -130,10 +130,12 @@ export const FILE_PICK_COPY = {
   skin: { title: "選擇皮膚圖片", filter: "PNG 圖片" },
   cape: { title: "選擇披風圖片", filter: "PNG 圖片" },
   plugin: { title: "選擇外掛套件", filter: `${APP_NAME_ZH_TW}外掛套件` },
+  world: { title: "選擇存檔壓縮檔", filter: "存檔壓縮檔（*.zip）" },
 } satisfies Copy<typeof zh.FILE_PICK_COPY>;
 
 export const FOLDER_PICK_COPY = {
   foreignLauncher: { title: "選擇其他啟動器或實例所在的資料夾" },
+  world: { title: "選擇存檔資料夾" },
 } satisfies Copy<typeof zh.FOLDER_PICK_COPY>;
 
 export const FILE_SAVE_COPY = {

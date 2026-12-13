@@ -127,11 +127,11 @@ pub struct AutoBackupOutcome {
 }
 
 /// 存档在磁盘上的几处位置。
-struct WorldPaths {
-    scope: WorldScope,
-    saves_dir: PathBuf,
-    world_dir: PathBuf,
-    backup_dir: PathBuf,
+pub(crate) struct WorldPaths {
+    pub(crate) scope: WorldScope,
+    pub(crate) saves_dir: PathBuf,
+    pub(crate) world_dir: PathBuf,
+    pub(crate) backup_dir: PathBuf,
 }
 
 impl Petalfall {
@@ -563,7 +563,7 @@ impl Petalfall {
         BackupLayout::new(self.game_dir())
     }
 
-    async fn world_paths(&self, id: &str, world: &str) -> Result<WorldPaths> {
+    pub(crate) async fn world_paths(&self, id: &str, world: &str) -> Result<WorldPaths> {
         if !is_safe_instance_id(world) {
             return Err(InstanceError::InvalidBackupArgument {
                 field: "world",
@@ -792,7 +792,7 @@ fn is_within(path: &Path, dir: &Path) -> bool {
     path.len() > dir.len() && path.starts_with(&dir)
 }
 
-async fn ensure_world_exists(id: &str, world: &str, world_dir: &Path) -> Result<()> {
+pub(crate) async fn ensure_world_exists(id: &str, world: &str, world_dir: &Path) -> Result<()> {
     if is_dir(world_dir).await? {
         Ok(())
     } else {
@@ -803,7 +803,7 @@ async fn ensure_world_exists(id: &str, world: &str, world_dir: &Path) -> Result<
     }
 }
 
-async fn ensure_not_in_use(world_dir: &Path) -> Result<()> {
+pub(crate) async fn ensure_not_in_use(world_dir: &Path) -> Result<()> {
     let dir = world_dir.to_path_buf();
     if blocking(move || world_in_use(&dir)).await? {
         return Err(InstanceError::WorldInUse {
@@ -888,14 +888,14 @@ impl PlayedWorld {
     }
 }
 
-fn now_millis() -> Result<u64> {
+pub(crate) fn now_millis() -> Result<u64> {
     Ok(SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(CoreError::SystemClock)?
         .as_millis() as u64)
 }
 
-async fn path_exists(path: &Path) -> Result<bool> {
+pub(crate) async fn path_exists(path: &Path) -> Result<bool> {
     match tokio::fs::symlink_metadata(path).await {
         Ok(_) => Ok(true),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
@@ -919,7 +919,7 @@ async fn is_dir(path: &Path) -> Result<bool> {
     }
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> petalfall_instance::Result<T> + Send + 'static,
 ) -> Result<T> {
     Ok(tokio::task::spawn_blocking(work).await??)
@@ -928,7 +928,7 @@ async fn blocking<T: Send + 'static>(
 // ---- 进程内互斥 ----
 
 /// 按存档备份目录加的锁。
-static WORLD_LOCKS: PathLocks = PathLocks::new();
+pub(crate) static WORLD_LOCKS: PathLocks = PathLocks::new();
 /// 按备份根加的锁：清单读改写与清理。
 static ROOT_LOCKS: PathLocks = PathLocks::new();
 
@@ -969,7 +969,7 @@ async fn acquire_worlds(
 // ---- 进度 ----
 
 /// 把打包、解压的进度节流成下载事件：两条之间至少隔 100 ms，最后一条必发；速度按从开始算起的平均值。
-struct Reporter {
+pub(crate) struct Reporter {
     sink: Option<EventSink>,
     started: Instant,
     last_sent: Option<Instant>,
@@ -983,7 +983,7 @@ struct Reporter {
 }
 
 impl Reporter {
-    fn new(sink: Option<&EventSink>) -> Self {
+    pub(crate) fn new(sink: Option<&EventSink>) -> Self {
         Self {
             sink: sink.cloned(),
             started: Instant::now(),
@@ -1005,7 +1005,7 @@ impl Reporter {
         self
     }
 
-    fn update(&mut self, progress: PackProgress) {
+    pub(crate) fn update(&mut self, progress: PackProgress) {
         if let Some((announcer, phase)) = self.first_phase.take() {
             announcer.enter(phase);
         }
@@ -1023,7 +1023,7 @@ impl Reporter {
         }
     }
 
-    fn finish(&mut self) {
+    pub(crate) fn finish(&mut self) {
         if self.unsent {
             self.send(Instant::now());
         }

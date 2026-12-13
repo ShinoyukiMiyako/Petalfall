@@ -5,7 +5,7 @@ import * as enUS from "./overview-copy.en-US";
 import * as zhCN from "./overview-copy.zh-CN";
 import * as zhTW from "./overview-copy.zh-TW";
 
-export const { PAGE_COPY, HERO_COPY, LOCK_REASON, MOVE_COPY, EXPORT_COPY, OVERVIEW_COPY, WORLD_BLOCKER_LABEL, WORLD_BACKUP_COPY } = selectCopy({
+export const { PAGE_COPY, HERO_COPY, LOCK_REASON, MOVE_COPY, EXPORT_COPY, OVERVIEW_COPY, WORLD_BLOCKER_LABEL, WORLD_BACKUP_COPY, WORLD_OPS_COPY } = selectCopy({
   "zh-CN": zhCN,
   "en-US": enUS,
   "zh-TW": zhTW,

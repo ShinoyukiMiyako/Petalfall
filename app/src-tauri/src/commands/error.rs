@@ -22,7 +22,7 @@ use petalfall_core::{
     AuthError, BaseError, CloneBlocker, CoreError, CoverImageError, CredentialRealm,
     CurrentUnknownReason, DownloadError, InstallError, InstanceError, JavaError, LaunchError,
     ModPlatformError, ModpackError, MoveBlocker, NameViolation, NotReadyReason, SkinFileError,
-    SyncError, UpgradeBlocker, VersionError, TEMPLATE_FILES,
+    SyncError, UpgradeBlocker, VersionError, WorldProblem, TEMPLATE_FILES,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -224,6 +224,11 @@ pub mod code {
     pub const WORLD_BACKUP_CORRUPT: &str = "world_backup_corrupt";
     /// 存档正被游戏打开（session.lock 被占着）。detail：`{ path }`。
     pub const WORLD_IN_USE: &str = "world_in_use";
+    /// 要导入、复制或改名的存档用不了，什么都没写。detail：`{ path, problem, world?, entry?, rule?, reason? }`：
+    /// problem 为 archive（压缩包读不了，reason 为原因）、no_world（里面没有 level.dat）、level（level.dat 读不懂，
+    /// world 为存档文件夹名、reason 为原因）、entry（有不能照搬的条目，entry 为条目名、rule 为恢复备份同一套规则码）、
+    /// gone（选中的存档已经不在，world 为它在来源里的路径）。
+    pub const WORLD_UNUSABLE: &str = "world_unusable";
     /// 恢复时原存档已移进回收站，恢复出的副本却没能放到位。detail：`{ path, staged }`，path 是存档原来的
     /// 位置，staged 是恢复出的副本，那是这份备份唯一解出来的拷贝，不会被删掉。
     pub const WORLD_RESTORE_INCOMPLETE: &str = "world_restore_incomplete";
@@ -1033,6 +1038,7 @@ fn instance_code(err: &InstanceError) -> &'static str {
         | InstanceError::BackupLevelUnreadable { .. } => code::WORLD_BACKUP_CORRUPT,
         InstanceError::BackupIndexInvalid { .. } => code::JSON_FILE_INVALID,
         InstanceError::WorldInUse { .. } => code::WORLD_IN_USE,
+        InstanceError::WorldUnusable { .. } => code::WORLD_UNUSABLE,
         InstanceError::RestoreNotPlaced { .. } => code::WORLD_RESTORE_INCOMPLETE,
         InstanceError::Cancelled => code::CANCELLED,
         _ => code::INSTANCE_FAILED,
@@ -1317,6 +1323,27 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             InstanceError::BackupIndexInvalid { path, .. } | InstanceError::WorldInUse { path },
         ) => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
+        }
+        CoreError::Instance(InstanceError::WorldUnusable { path, problem }) => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+            detail.insert("problem".to_owned(), json!(problem.code()));
+            match problem {
+                WorldProblem::Archive(reason) => {
+                    detail.insert("reason".to_owned(), json!(reason));
+                }
+                WorldProblem::NoWorld => {}
+                WorldProblem::Level { world, cause } => {
+                    detail.insert("world".to_owned(), json!(world));
+                    detail.insert("reason".to_owned(), json!(cause));
+                }
+                WorldProblem::Entry { entry, rule } => {
+                    detail.insert("entry".to_owned(), json!(entry));
+                    detail.insert("rule".to_owned(), json!(rule));
+                }
+                WorldProblem::Gone(world) => {
+                    detail.insert("world".to_owned(), json!(world));
+                }
+            }
         }
         CoreError::Instance(InstanceError::RestoreNotPlaced { world_dir, staged }) => {
             detail.insert("path".to_owned(), json!(world_dir.display().to_string()));
@@ -2684,6 +2711,64 @@ mod tests {
 
         let cancelled: CommandError = InstanceError::Cancelled.into();
         assert_eq!(cancelled, CommandError::cancelled());
+    }
+
+    /// 导入、复制、改名时存档用不了：一个码，detail 的 problem 指出是哪一种，带上前端写句子要的参数。
+    #[test]
+    fn unusable_worlds_say_which_problem() {
+        let zip = PathBuf::from("D:/下载/地图.zip");
+        let unusable = |problem| -> CommandError {
+            InstanceError::WorldUnusable {
+                path: zip.clone(),
+                problem,
+            }
+            .into()
+        };
+        let none = unusable(WorldProblem::NoWorld);
+        assert_eq!(none.code, code::WORLD_UNUSABLE);
+        assert_eq!(
+            none.message,
+            "D:/下载/地图.zip 中未找到存档（没有 level.dat）"
+        );
+        assert_eq!(
+            none.detail,
+            Some(json!({ "path": "D:/下载/地图.zip", "problem": "no_world" }))
+        );
+        let entry = unusable(WorldProblem::Entry {
+            entry: "Sky/../../x".into(),
+            rule: "parent_traversal",
+        });
+        assert_eq!(
+            entry.detail,
+            Some(json!({
+                "path": "D:/下载/地图.zip",
+                "problem": "entry",
+                "entry": "Sky/../../x",
+                "rule": "parent_traversal"
+            }))
+        );
+        let level = unusable(WorldProblem::Level {
+            world: "Sky".into(),
+            cause: "不是 gzip 压缩的 NBT 文件".into(),
+        });
+        assert_eq!(level.detail.as_ref().unwrap()["world"], json!("Sky"));
+        assert_eq!(
+            level.detail.unwrap()["reason"],
+            json!("不是 gzip 压缩的 NBT 文件")
+        );
+        let gone = unusable(WorldProblem::Gone("pack/Sky".into()));
+        assert_eq!(gone.detail.unwrap()["world"], json!("pack/Sky"));
+
+        let name: CommandError = InstanceError::InvalidBackupArgument {
+            field: "level_name",
+            reason: petalfall_core::BackupArgumentProblem::LevelNameTooLong,
+        }
+        .into();
+        assert_eq!(name.code, code::INVALID_ARGUMENT);
+        assert_eq!(
+            name.detail,
+            Some(json!({ "field": "level_name", "reason": "too_long" }))
+        );
     }
 
     /// 代理没填全、代理地址拼不成，以及插件预览过期、插件刚被改过：都是用户重填或重试就能过的，带上是哪一种。

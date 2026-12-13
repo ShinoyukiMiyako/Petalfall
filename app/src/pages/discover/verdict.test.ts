@@ -4,7 +4,7 @@ import { match, modVersion, summary } from "./fixtures";
 import { defaultPick, defaultWorld, effectiveSelection, primaryLabel, sortTargets, sumPlans, targetVerdict, type TargetRow } from "./verdict";
 
 function world(dir: string, lastPlayed: number | null): WorldDto {
-  return { dir_name: dir, level_status: "ok", level_error: null, name: dir, mode: null, last_played: lastPlayed, size_bytes: 0, modified_at: null };
+  return { dir_name: dir, level_status: "ok", level_error: null, name: dir, mode: null, last_played: lastPlayed, game_version: null, size_bytes: 0, modified_at: null };
 }
 
 describe("单个目标的判定", () => {

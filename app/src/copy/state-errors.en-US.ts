@@ -13,6 +13,8 @@ export const STATE_ERROR_COPY = {
   gameRunningBackup: (instance) => `“${instance}” is running. Exit the game before backing up`,
   gameRunningRestore: (instance) => `“${instance}” is running. Exit the game before restoring`,
   gameRunningExport: (instance) => `“${instance}” is running. Exit the game before exporting`,
+  gameRunningImportWorlds: (instance) => `“${instance}” is running. Exit the game before importing worlds`,
+  gameRunningCopyWorlds: (instance) => `“${instance}” is running. Exit the game before copying worlds`,
   noModpackBackup: (instance) => `The instance ${instance} has no modpack backup to roll back to`,
   stopTimeout: (seconds) => `The game process didn't end within ${seconds} seconds`,
   cancelTimeout: (instance, count) => `${count} ${count === 1 ? "task" : "tasks"} for “${instance}” couldn't be canceled in time`,

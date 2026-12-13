@@ -241,6 +241,17 @@ describe("下载队列：纯函数", () => {
       expect(start([pack("p1", "生存", { status: "running" }), world("w1", "生存", "restore_world_backup")])).toEqual([]);
     });
 
+    it("复制存档到别的实例：两边都占着，目标实例上的存档任务与补全也等它；复制到自己只占一边", () => {
+      const copy = (id: string, from: string, target: string, overrides: Partial<Task> = {}) =>
+        task(id, { kind: "world_copy", instanceId: from, spec: { command: "copy_worlds", args: { id: from, worlds: ["w1"], target } }, ...overrides });
+      const running = copy("c1", "生存", "创造", { status: "running" });
+      expect(start([running, world("w2", "创造", "backup_world"), world("w3", "冒险", "backup_world")]).map((t) => t.id)).toEqual(["w3"]);
+      expect(start([running, task("r1", { kind: "repair", instanceId: "创造", spec: { command: "repair_instance", args: { id: "创造" } } })])).toEqual([]);
+      // 排在后面的复制要等目标实例上正跑着的备份
+      expect(start([world("w2", "创造", "backup_world", { status: "running" }), copy("c2", "生存", "创造")])).toEqual([]);
+      expect(start([copy("c3", "生存", "生存"), mods("m1", "创造")]).map((t) => t.id)).toEqual(["c3", "m1"]);
+    });
+
     it("备份只与 Mod 改动兼容：同一实例的装 Mod 与备份一起开始，两个导出整合包也一起开始", () => {
       expect(start([world("w1", "生存", "backup_world"), mods("m1", "生存")]).map((t) => t.id)).toEqual(["w1", "m1"]);
       expect(start([pack("p1", "生存"), pack("p2", "生存")]).map((t) => t.id)).toEqual(["p1", "p2"]);

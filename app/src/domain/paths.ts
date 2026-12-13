@@ -32,6 +32,13 @@ export function hasBang(path: string): boolean {
   return path.includes("!");
 }
 
+/** 路径的最后一段（文件或文件夹名），分隔符两种都认。 */
+export function lastSegment(path: string): string {
+  const segments = path.split(/[\\/]+/).filter((s) => s !== "");
+  if (segments.length === 0) throw new Error(`路径没有可显示的名称：${path}`);
+  return segments[segments.length - 1];
+}
+
 /**
  * 目录显示名取最后一段；最后一段是 .minecraft 时取它的上一级（「HMCL」比「.minecraft」更能认出是哪一个）；
  * 盘符根目录取盘符。

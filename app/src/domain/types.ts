@@ -125,8 +125,10 @@ export interface Session {
  * instance_move：把实例移到其他游戏目录，后端记为 moving，与一切互斥。
  * instance_clone：复制实例，后端记为 cloning；instance_upgrade：升级游戏版本，后端记为 upgrading。这两种写进任务日志时
  * 折成旧种类（见 adapt.ts 的 JOURNAL_KIND），读回时按命令认回。
+ * world_import：从压缩包或文件夹导入存档；world_copy：复制存档到本实例或别的实例。后端同样记为 backing_up，写进任务日志时
+ * 分别折成 world_restore、world_backup。
  */
-export const TASK_KINDS = ["game", "loader", "mod", "modpack", "java", "resourcepack", "shader", "datapack", "repair", "world_backup", "world_restore", "modpack_export", "instance_move", "instance_clone", "instance_upgrade"] as const;
+export const TASK_KINDS = ["game", "loader", "mod", "modpack", "java", "resourcepack", "shader", "datapack", "repair", "world_backup", "world_restore", "modpack_export", "instance_move", "instance_clone", "instance_upgrade", "world_import", "world_copy"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
 export const TASK_STATUSES = ["queued", "running", "done", "failed", "cancelled"] as const;

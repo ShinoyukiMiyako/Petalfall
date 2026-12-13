@@ -119,6 +119,7 @@ pub mod usage_notice;
 pub mod versions;
 mod workdir;
 pub mod world_backup;
+pub mod worlds;
 
 // ---- 门面自身的公开类型 ----
 pub use appearance::{
@@ -320,11 +321,12 @@ pub use instances::{
 };
 pub use loaders::{LoaderEndpoints, LoaderVersionInfo, ManifestOverview, VersionRequirements};
 pub use petalfall_instance::{
-    BackupArgumentProblem, CoverBackground, CoverImageSlot, Disposer, GameMode, IncompleteKind,
-    IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent, IsolationOverride,
-    JavaSelection, LevelInfo, LevelSummary, MarkerError, MarkerStore, NameViolation, PackEntry,
-    PinsViolation, RecycleBin, Resolution, ResolvedIsolation, ResourcePackEntry, SettingsViolation,
-    ShaderPackEntry, VersionSettings, WorldEntry, cover_image_dir, is_safe_instance_id,
+    BackupArgumentProblem, CoverBackground, CoverImageSlot, Disposer, FoundWorld, GameMode,
+    IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent,
+    IsolationOverride, JavaSelection, LevelInfo, LevelSummary, MarkerError, MarkerStore,
+    NameViolation, PackEntry, PinsViolation, RecycleBin, Resolution, ResolvedIsolation,
+    ResourcePackEntry, SettingsViolation, ShaderPackEntry, VersionSettings, WorldEntry,
+    WorldProblem, cover_image_dir, is_safe_instance_id,
 };
 
 pub use petalfall_instance::{ScreenshotFile, is_screenshot_file_name};

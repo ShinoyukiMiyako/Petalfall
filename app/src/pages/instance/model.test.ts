@@ -994,6 +994,7 @@ describe("存档排序", () => {
     name: dir,
     mode: "survival",
     last_played: lastPlayed,
+    game_version: null,
     size_bytes: 0,
     modified_at: null,
   });

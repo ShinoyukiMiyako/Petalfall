@@ -387,7 +387,7 @@ fn count_mods_in(mods: &Path) -> Result<u32> {
     Ok(count)
 }
 
-fn footprint(root: &Path) -> Result<(u64, u64)> {
+pub(crate) fn footprint(root: &Path) -> Result<(u64, u64)> {
     let mut bytes = 0u64;
     let mut files = 0u64;
     let mut stack = vec![root.to_path_buf()];

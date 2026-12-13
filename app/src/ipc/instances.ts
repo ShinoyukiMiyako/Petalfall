@@ -232,6 +232,8 @@ export interface WorldDto {
   mode: GameModeDto | null;
   /** 最后游玩时刻（毫秒时间戳，来自 level.dat）。 */
   last_played: number | null;
+  /** 最后写下这个存档的游戏版本（level.dat 的 Version.Name）；1.9 之前的存档与读不出来时为 null。 */
+  game_version: string | null;
   size_bytes: number;
   modified_at: number | null;
 }

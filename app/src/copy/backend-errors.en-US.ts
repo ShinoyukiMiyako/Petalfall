@@ -142,6 +142,15 @@ export const BACKEND_ERROR_TEXT = {
         INVALID_ARGUMENT,
       ),
       destination: byKind("rule", { empty: "Choose an output location.", relative: "The output location must be a full path, starting with the drive letter." }, INVALID_ARGUMENT),
+      level_name: byKind(
+        "reason",
+        {
+          empty: "Enter a world name.",
+          too_long: "The world name can have up to 128 characters.",
+          control_char: "The world name contains a line break or another control character. Remove it and try again.",
+        },
+        INVALID_ARGUMENT,
+      ),
     },
     INVALID_ARGUMENT,
   ),
@@ -471,6 +480,21 @@ export const BACKEND_ERROR_TEXT = {
     { renamed_to: "text", path: "text" },
     ({ renamed_to, path }) => `The instance was renamed to “${renamed_to}”, but its world backups couldn't be moved along. They're still in ${path}.`,
     "The instance was renamed, but its world backups couldn't be moved along.",
+  ),
+  world_unusable: byKind(
+    "problem",
+    {
+      archive: withDetail({ path: "text" }, ({ path }) => `Couldn't read ${path}. It may be damaged or isn't a .zip file.`, "Couldn't read the archive. It may be damaged or isn't a .zip file."),
+      no_world: withDetail({ path: "text" }, ({ path }) => `No world was found in ${path}. A world folder contains a level.dat file.`, "No world was found. A world folder contains a level.dat file."),
+      level: withDetail({ world: "text" }, ({ world }) => `The level.dat of “${world}” can't be read. The world may be damaged.`, "The level.dat of the world can't be read. The world may be damaged."),
+      entry: withDetail(
+        { path: "text", entry: "text" },
+        ({ path, entry }) => `${path} contains an item that can't be copied safely: ${entry}.`,
+        "The source contains an item that can't be copied safely.",
+      ),
+      gone: withDetail({ path: "text", world: "text" }, ({ path, world }) => `“${world}” is no longer in ${path}. Choose the worlds again.`, "The selected world is no longer there. Choose the worlds again."),
+    },
+    "The selected worlds can't be used.",
   ),
 
   // ---------------------------------------------------------------- Mod 与资源平台

@@ -128,7 +128,14 @@ pub enum Error {
     #[error("原存档已移至回收站，但恢复出的存档未能移动到 {world_dir}，仍在 {staged}")]
     RestoreNotPlaced { world_dir: PathBuf, staged: PathBuf },
 
-    /// 存档备份的参数不成立（存档文件夹名不安全、导出位置不对）；`field` 指出是哪个参数。
+    /// 要导入、复制或改名的存档用不了；`path` 是压缩包、所选的文件夹或存档文件夹。
+    #[error("{}", .problem.message(.path))]
+    WorldUnusable {
+        path: PathBuf,
+        problem: WorldProblem,
+    },
+
+    /// 存档操作的参数不成立（存档文件夹名不安全、导出位置不对、存档名不合规则）；`field` 指出是哪个参数。
     #[error("{reason}")]
     InvalidBackupArgument {
         field: &'static str,
@@ -171,7 +178,51 @@ impl std::fmt::Display for PinsViolation {
     }
 }
 
-/// 存档备份的参数不成立的原因。
+/// 存档用不了的原因。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorldProblem {
+    /// 压缩包读不了：不是 zip、条目坏了、压缩方式不支持。
+    Archive(String),
+    /// 里面没有 level.dat，不是存档。
+    NoWorld,
+    /// level.dat 读不懂。`world` 是存档文件夹名。
+    Level { world: String, cause: String },
+    /// 有不能照搬的条目；`rule` 是稳定的规则码，见 [`crate::world_backup::stage_restore`]。
+    Entry { entry: String, rule: &'static str },
+    /// 看过清单之后来源变了，选中的存档（来源里的路径）已经不在。
+    Gone(String),
+}
+
+impl WorldProblem {
+    /// 给前端分支用的稳定码。
+    pub fn code(&self) -> &'static str {
+        match self {
+            WorldProblem::Archive(_) => "archive",
+            WorldProblem::NoWorld => "no_world",
+            WorldProblem::Level { .. } => "level",
+            WorldProblem::Entry { .. } => "entry",
+            WorldProblem::Gone(_) => "gone",
+        }
+    }
+
+    fn message(&self, path: &Path) -> String {
+        let path = path.display();
+        match self {
+            WorldProblem::Archive(cause) => format!("无法读取压缩包 {path}：{cause}"),
+            WorldProblem::NoWorld => format!("{path} 中未找到存档（没有 level.dat）"),
+            WorldProblem::Level { world, cause } => {
+                format!("无法读取存档「{world}」的 level.dat：{cause}")
+            }
+            WorldProblem::Entry { entry, rule } => format!(
+                "{path} 中的条目「{entry}」{}，无法复制",
+                crate::world_backup::unsafe_entry_text(rule)
+            ),
+            WorldProblem::Gone(world) => format!("{path} 中已没有存档「{world}」，请重新选择"),
+        }
+    }
+}
+
+/// 存档操作的参数不成立的原因。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BackupArgumentProblem {
     /// 存档文件夹名不是合法的 Unicode。
@@ -190,6 +241,12 @@ pub enum BackupArgumentProblem {
     DestParentMissing,
     /// 导出位置落在这个存档自己的文件夹里。
     DestInsideWorld,
+    /// 存档名为空。
+    LevelNameEmpty,
+    /// 存档名超过 [`crate::level::MAX_LEVEL_NAME_UNITS`]。
+    LevelNameTooLong,
+    /// 存档名里有换行之类的控制字符。
+    LevelNameControlChar,
 }
 
 impl BackupArgumentProblem {
@@ -204,6 +261,9 @@ impl BackupArgumentProblem {
             BackupArgumentProblem::DestNotZip => "not_zip",
             BackupArgumentProblem::DestParentMissing => "dest_parent_missing",
             BackupArgumentProblem::DestInsideWorld => "dest_inside_world",
+            BackupArgumentProblem::LevelNameEmpty => "empty",
+            BackupArgumentProblem::LevelNameTooLong => "too_long",
+            BackupArgumentProblem::LevelNameControlChar => "control_char",
         }
     }
 }
@@ -225,6 +285,15 @@ impl std::fmt::Display for BackupArgumentProblem {
             BackupArgumentProblem::DestNotZip => f.write_str("导出的文件必须以 .zip 结尾"),
             BackupArgumentProblem::DestParentMissing => f.write_str("导出位置所在的文件夹不存在"),
             BackupArgumentProblem::DestInsideWorld => f.write_str("不能导出到此存档自身的文件夹中"),
+            BackupArgumentProblem::LevelNameEmpty => f.write_str("请输入存档名称"),
+            BackupArgumentProblem::LevelNameTooLong => write!(
+                f,
+                "存档名称最多 {} 个字",
+                crate::level::MAX_LEVEL_NAME_UNITS
+            ),
+            BackupArgumentProblem::LevelNameControlChar => {
+                f.write_str("存档名称中不能包含换行等控制字符")
+            }
         }
     }
 }
@@ -255,6 +324,7 @@ impl RetryableError for Error {
             | Error::BackupIndexInvalid { .. }
             | Error::WorldInUse { .. }
             | Error::RestoreNotPlaced { .. }
+            | Error::WorldUnusable { .. }
             | Error::InvalidBackupArgument { .. }
             | Error::Cancelled => false,
         }

@@ -28,10 +28,12 @@ export const KIND_ICON: Readonly<Record<TaskKind, IconName>> = {
   instance_move: "folder-open",
   instance_clone: "copy",
   instance_upgrade: "arrow-up",
+  world_import: "world",
+  world_copy: "world",
 };
 
-/** 备份与恢复存档、移到别的游戏目录、复制实例只碰本机文件，断网时重试照样能成；导出要向平台反查 Mod，其余都要下载。 */
-const OFFLINE_RETRY_KINDS: ReadonlySet<TaskKind> = new Set(["world_backup", "world_restore", "instance_move", "instance_clone"]);
+/** 备份、恢复、导入与复制存档、移到别的游戏目录、复制实例只碰本机文件，断网时重试照样能成；导出要向平台反查 Mod，其余都要下载。 */
+const OFFLINE_RETRY_KINDS: ReadonlySet<TaskKind> = new Set(["world_backup", "world_restore", "world_import", "world_copy", "instance_move", "instance_clone"]);
 
 export function retryNeedsNetwork(task: Task): boolean {
   return !OFFLINE_RETRY_KINDS.has(task.kind);
