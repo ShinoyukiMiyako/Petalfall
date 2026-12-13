@@ -776,9 +776,10 @@ const NON_MOD_TOKENS: &[&str] = &[
 /// 点名 Mod 的正则：复用「缺少前置」「重复 Mod」两条规则的提取式（它们捕获的正是 mod id），另补几种
 /// 崩溃日志的通用写法：Fabric/Quilt 依赖报错的 `Mod 'Sodium' (sodium) 0.5.3`（括号内才是 id，中文系统上
 /// 是 `模组 'Sodium' (sodium)`）、Fabric Loader 不翻译的原因行 `HARD_DEP sodium 0.8.13 {depends ...}`、
-/// Mod 初始化抛异常时的 `provided by 'sodium'`、mixin 报错尾部的 `from mod sodium`，以及 Forge 依赖报错的
-/// `Requested by: 'sodium'`。mixin 规则自带的提取式可能退回 `*.mixins.json` 配置文件名，
-/// 故不在复用之列。
+/// Mod 初始化抛异常时的 `provided by 'sodium'`、mixin 报错尾部的 `from mod sodium`、Forge 依赖报错的
+/// `Requested by: 'sodium'`，以及 Forge 与 NeoForge 的 Mod 构造抛异常时的
+/// `Failed to create mod instance. ModID: create, class ...`。mixin 规则自带的提取式可能退回 `*.mixins.json`
+/// 配置文件名，故不在复用之列。
 ///
 /// 显示名里可能有撇号（`Xaero's Minimap`），所以引号里不能写成 `[^']+`；又得是懒惰匹配：一行常有依赖方和前置两个 Mod，
 /// 贪婪匹配会从第一个引号吞到最后一个括号，依赖方就丢了。
@@ -799,6 +800,7 @@ static MOD_ID_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
             r"(?i)\bfrom mod ([a-z0-9_\-]+)",
             r"(?i)requested by: '([a-z0-9_\-]+)'",
             r"(?i)\bprovided by '([a-z0-9_\-]+)'",
+            r"(?i)failed to create mod instance\. modid: ([a-z0-9_\-]+)",
         ])
         .map(|pattern| Regex::new(pattern).expect("内置 mod id 提取正则必须可编译"))
         .collect()
@@ -1020,6 +1022,16 @@ mod tests {
             ),
             vec!["pfcrash"]
         );
+    }
+
+    /// Forge 与 NeoForge 的 Mod 构造抛异常时写的那一行，两边措辞相同。它只用来点名，不算一类线索。
+    #[test]
+    fn mod_construction_failure_names_the_mod() {
+        let log = "[modloading-worker-0/ERROR]: Failed to create mod instance. ModID: pf_crash, class com.example.pf.PfCrash
+java.lang.IllegalStateException: boom
+\tat com.example.pf.PfCrash.<init>(PfCrash.java:12)";
+        assert_eq!(extract_mod_ids(log), vec!["pf_crash"]);
+        assert!(analyze(log, Some(1)).is_empty());
     }
 
     #[test]
@@ -1250,7 +1262,7 @@ mod tests {
                 compiled.rule.category
             );
         }
-        assert_eq!(MOD_ID_PATTERNS.len(), 8);
+        assert_eq!(MOD_ID_PATTERNS.len(), 9);
         assert!(SUSPECTED_HEAD.is_match("Suspected Mods: NONE"));
         assert!(!has_crash_marker("Stopping!"));
     }
