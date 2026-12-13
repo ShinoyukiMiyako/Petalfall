@@ -1,5 +1,6 @@
 // 安装目标的判定：后端落位矩阵（matchInstances）给出兼容性与已装情况，界面在它之上叠加本机才知道的事
-// （实例正在安装、已损坏、正在移到别的游戏目录或正在复制，数据包要有存档、光影要有 Iris、Oculus 或 OptiFine），映射成六种判定与可勾选性。纯函数。
+// （实例正在安装、已损坏、正在移到别的游戏目录或正在复制，数据包要有存档、光影要有 Iris、Oculus 或 OptiFine，游戏运行中不能更新这几类文件），
+// 映射成六种判定与可勾选性。纯函数。
 
 import type { InstanceSummary } from "../../domain/adapt";
 import { needsReimport } from "../../domain/rules";
@@ -49,6 +50,8 @@ export interface TargetInput {
   resourceType: InstallableResourceType;
   worlds?: WorldsState;
   shaderLoader?: ShaderLoaderState;
+  /** 实例的游戏是否在启动或运行；只有更新资源包、光影、数据包时要看。 */
+  running?: boolean;
   /** 勾着「经 Sinytra Connector 安装」：只影响 Mod。 */
   bridging: boolean;
 }
@@ -112,6 +115,15 @@ function brokenReason(inst: InstanceSummary): string {
   return INSTALL_COPY.instanceBroken;
 }
 
+/**
+ * 更新资源包、光影、数据包要换掉旧文件、改写游戏设置，后端在游戏启动与运行中拒绝，这里提前写明；首次安装只新增文件，不受影响。
+ */
+function heldByGame(base: TargetVerdict, running: boolean | undefined): TargetVerdict {
+  if (base.kind !== "updatable") return base;
+  if (running === undefined) throw new Error("更新资源包、光影、数据包的目标必须给出游戏是否在运行");
+  return running ? verdict(base.instanceId, "unavailable", INSTALL_COPY.updateRunning, null) : base;
+}
+
 /** 单个实例的判定。 */
 export function targetVerdict(input: TargetInput): TargetVerdict {
   const { instance, match, resourceType } = input;
@@ -133,7 +145,7 @@ export function targetVerdict(input: TargetInput): TargetVerdict {
     const base = fromMatch(id, match);
     // 任一存档里有就算已装：说明是哪个存档，否则玩家看不出为什么别的存档也勾不了
     const world = match.installed === null ? null : match.installed.world;
-    if (base.kind !== "installed" || world === null) return base;
+    if (base.kind !== "installed" || world === null) return heldByGame(base, input.running);
     const known = worlds.worlds.find((w) => w.dir_name === world);
     return verdict(id, "installed", INSTALL_COPY.installedInWorld(known === undefined || known.name === null ? world : known.name), null);
   }
@@ -141,7 +153,7 @@ export function targetVerdict(input: TargetInput): TargetVerdict {
   const base = fromMatch(id, match);
   if (resourceType === "mod") {
     const bridged = fromBridge(id, match, input.bridging);
-    if (bridged !== null) return bridged;
+    return bridged !== null ? bridged : base;
   }
   if (resourceType === "shader") {
     if (input.shaderLoader === undefined) throw new Error("光影的安装目标必须给出能否加载光影");
@@ -150,7 +162,7 @@ export function targetVerdict(input: TargetInput): TargetVerdict {
       return verdict(id, "maybe", INSTALL_COPY.shaderNeedsLoader, base.version);
     }
   }
-  return base;
+  return heldByGame(base, input.running);
 }
 
 /** 组内按最近游玩降序，没玩过的排后面，同时刻按名称。 */

@@ -1,15 +1,19 @@
 //! 发现与安装：聚合搜索 Modrinth + CurseForge、工程详情，把平台上的 Mod 版本装进实例。
 
 use petalfall_core::{
-    AggregateResult, EventSink, ModLoader, Platform, ProjectDetail, ResourceInstallOutcome,
-    ResourceTarget, ResourceType, SearchCursor, SearchEntry, SearchQuery, SkipNote,
-    SkippedPlatform, SortField,
+    is_mod_file_busy, AggregateResult, CoreError, Disposer, EventSink, ModLoader, Platform,
+    ProjectDetail, RecycleBin, Replacing, ResourceInstallOutcome, ResourceTarget, ResourceType,
+    SearchCursor, SearchEntry, SearchQuery, SkipNote, SkippedPlatform, SortField,
 };
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, State};
 
-use crate::commands::instances::{ensure_saves_free_for_writing, InstanceActivity, InstanceLocks};
+use crate::commands::instances::{
+    ensure_game_closed, ensure_saves_free_for_writing, instance_error, InstanceActivity,
+    InstanceLocks,
+};
+use crate::commands::mods::mods_error;
 use crate::commands::tasks::ensure_game_dir;
 use crate::commands::CommandError;
 use crate::events::CoreEventForwarder;
@@ -307,6 +311,10 @@ pub struct ResourceInstallOutcomeDto {
     pub resource_type: ResourceType,
     /// 数据包装进的存档；其余类型为 null。
     pub world: Option<String>,
+    /// 换下来、已移至回收站的旧文件名；首次安装、没认出旧版本时为空。
+    pub replaced: Vec<String>,
+    /// 新文件此刻在不在用：资源包看启用列表，光影看是不是当前光影；数据包为 null。
+    pub active: Option<bool>,
 }
 
 fn resource_outcome_dto(outcome: ResourceInstallOutcome) -> ResourceInstallOutcomeDto {
@@ -316,6 +324,21 @@ fn resource_outcome_dto(outcome: ResourceInstallOutcome) -> ResourceInstallOutco
         platform: outcome.platform,
         resource_type: outcome.resource_type,
         world: outcome.world,
+        replaced: outcome.replaced,
+        active: outcome.active,
+    }
+}
+
+/// 装资源的错误：门面错误按文件占用、实例领域各自的码转换，换旧文件之前的检查给的原样带出。
+struct ResourceError(CommandError);
+
+impl From<CoreError> for ResourceError {
+    fn from(err: CoreError) -> Self {
+        Self(if is_mod_file_busy(&err) {
+            mods_error(err)
+        } else {
+            instance_error(err)
+        })
     }
 }
 
@@ -325,6 +348,10 @@ fn resource_outcome_dto(outcome: ResourceInstallOutcome) -> ResourceInstallOutco
 ///
 /// `world` 只对数据包有意义且必填（存档目录名）；`fileVersionId` 为 Modrinth 版本 id 或
 /// CurseForge 文件 id。与 [`install_mod`] 一样全程占住实例，改名与删除在安装结束前报 `instance_busy`。
+///
+/// 目录里认得出同一工程的旧版本时是更新：旧文件移至回收站，游戏设置里原来指着它的改指新文件，出参的 `replaced` 列出
+/// 换下来的文件。只有这时才要求游戏没开着，本实例或共用工作目录的实例在启动、运行时报 `instance_busy`；旧文件正被
+/// 别的程序占用报 `mod_file_busy`。
 ///
 /// `game_dir`（前端传 `gameDir`）是入队那一刻的游戏目录，当前目录已经不是它（切换目录后重试）就报
 /// `game_dir_changed`，什么都不动。
@@ -359,6 +386,7 @@ pub async fn install_resource(
             project_id: &project_id,
             file_version_id: &file_version_id,
         },
+        RecycleBin,
         events.sink(),
     )
     .await;
@@ -384,6 +412,7 @@ pub(crate) async fn install_resource_with(
     locks: &InstanceLocks,
     task_id: &str,
     args: InstallResourceArgs<'_>,
+    disposer: impl Disposer + 'static,
     events: &EventSink,
 ) -> Result<ResourceInstallOutcomeDto, CommandError> {
     // 先解析全部入参再登记任务：参数非法不该占用任务 id。
@@ -416,23 +445,33 @@ pub(crate) async fn install_resource_with(
         None
     };
     let task = tasks.register(task_id)?;
-    let petalfall = snapshot.with_cancel(task.token().clone());
+    let petalfall = snapshot.clone().with_cancel(task.token().clone());
     let target = ResourceTarget {
         version_id: args.version_id,
         resource_type,
         world: args.world,
     };
+    let replacing = Replacing {
+        disposer,
+        ensure_game_closed: || async {
+            ensure_game_closed(&snapshot, locks, args.version_id)
+                .await
+                .map_err(ResourceError)
+        },
+    };
     let outcome = task
         .run(async {
-            Ok(petalfall
+            petalfall
                 .install_resource(
                     target,
                     platform,
                     args.project_id,
                     args.file_version_id,
+                    replacing,
                     Some(events),
                 )
-                .await?)
+                .await
+                .map_err(|ResourceError(err)| err)
         })
         .await?;
     Ok(resource_outcome_dto(outcome))
@@ -645,6 +684,7 @@ mod tests {
                 project_id: "faithful",
                 file_version_id: "rp1",
             },
+            NeverDispose,
             forwarder.sink(),
         )
         .await
@@ -841,6 +881,7 @@ mod tests {
                     project_id: "bsl",
                     file_version_id: "v1",
                 },
+                NeverDispose,
                 &sink,
             )
             .await
@@ -915,9 +956,17 @@ mod tests {
         };
 
         let backing_up = locks.acquire("生存", InstanceActivity::BackingUp).unwrap();
-        let err = install_resource_with(&facade, &registry, &locks, "dp#0", data_pack(), &sink)
-            .await
-            .unwrap_err();
+        let err = install_resource_with(
+            &facade,
+            &registry,
+            &locks,
+            "dp#0",
+            data_pack(),
+            NeverDispose,
+            &sink,
+        )
+        .await
+        .unwrap_err();
         assert_eq!(err.code, code::INSTANCE_BUSY);
         assert_eq!(err.detail.unwrap()["activity"], "backing_up");
         assert!(!registry.is_running("dp#0"));
@@ -928,9 +977,17 @@ mod tests {
             file_version_id: "rp1",
             ..data_pack()
         };
-        install_resource_with(&facade, &registry, &locks, "rp#1", resource_pack, &sink)
-            .await
-            .unwrap();
+        install_resource_with(
+            &facade,
+            &registry,
+            &locks,
+            "rp#1",
+            resource_pack,
+            NeverDispose,
+            &sink,
+        )
+        .await
+        .unwrap();
         drop(backing_up);
 
         let install = tokio::spawn({
@@ -946,7 +1003,7 @@ mod tests {
                     project_id: "pack",
                     file_version_id: "dp1",
                 };
-                install_resource_with(&f, &r, &l, "dp#1", args, &sink).await
+                install_resource_with(&f, &r, &l, "dp#1", args, NeverDispose, &sink).await
             }
         });
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -960,6 +1017,128 @@ mod tests {
         let err = install.await.unwrap().unwrap_err();
         assert_eq!(err.code, code::CANCELLED);
         assert!(locks.writing_saves().is_empty());
+    }
+
+    /// 更新光影：游戏运行中报 instance_busy，旧文件与设置原样；关掉之后旧文件交给处置方式，当前光影改指新文件，出参
+    /// 列出换下来的文件。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn updating_a_shader_waits_for_the_game_and_reports_what_it_replaced() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        struct MoveTo(std::path::PathBuf);
+
+        impl Disposer for MoveTo {
+            fn dispose(&self, path: &std::path::Path) -> Result<(), petalfall_core::InstanceError> {
+                std::fs::rename(path, &self.0).unwrap();
+                Ok(())
+            }
+        }
+
+        let server = MockServer::start().await;
+        let version = |id: &str, file: &str, year: u16| {
+            serde_json::json!({
+                "id": id, "project_id": "bsl", "name": id, "version_number": id,
+                "version_type": "release", "date_published": format!("{year}-01-01T00:00:00Z"),
+                "game_versions": ["1.21.1"], "loaders": ["iris"], "dependencies": [],
+                "files": [{"hashes": {}, "url": format!("{}/{file}", server.uri()),
+                           "filename": file, "primary": true, "size": 4}]
+            })
+        };
+        let (new, old) = (
+            version("v9", "BSL-9.zip", 2026),
+            version("v8", "BSL-8.zip", 2025),
+        );
+        for (at, body) in [
+            ("/version/v9", &new),
+            ("/project/bsl/version", &serde_json::json!([new, old])),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(at))
+                .respond_with(ResponseTemplate::new(200).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(method("GET"))
+            .and(path("/BSL-9.zip"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"nine".to_vec()))
+            .mount(&server)
+            .await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let version_dir = dir.path().join(".minecraft").join("versions").join("生存");
+        let packs = version_dir.join("shaderpacks");
+        let settings = version_dir.join("config").join("iris.properties");
+        std::fs::create_dir_all(&packs).unwrap();
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        std::fs::write(
+            version_dir.join("生存.json"),
+            r#"{"id":"生存","type":"release","mainClass":"m"}"#,
+        )
+        .unwrap();
+        std::fs::write(packs.join("BSL-8.zip"), b"eigh").unwrap();
+        std::fs::write(&settings, "shaderPack=BSL-8.zip\n").unwrap();
+        let facade = facade_in(dir.path(), &server.uri());
+        let registry = TaskRegistry::default();
+        let locks = InstanceLocks::default();
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let game_dir = current_game_dir(&facade).await;
+        let args = || InstallResourceArgs {
+            game_dir: &game_dir,
+            version_id: "生存",
+            resource_type: "shader",
+            world: None,
+            platform: "modrinth",
+            project_id: "bsl",
+            file_version_id: "v9",
+        };
+
+        let game = locks.acquire("生存", InstanceActivity::Running).unwrap();
+        let err = install_resource_with(
+            &facade,
+            &registry,
+            &locks,
+            "sh#1",
+            args(),
+            NeverDispose,
+            &sink,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, code::INSTANCE_BUSY);
+        assert_eq!(
+            err.detail,
+            Some(serde_json::json!({ "id": "生存", "activity": "running" }))
+        );
+        assert!(!packs.join("BSL-9.zip").exists());
+        assert_eq!(
+            std::fs::read_to_string(&settings).unwrap(),
+            "shaderPack=BSL-8.zip\n"
+        );
+        drop(game);
+
+        let recycled = dir.path().join("recycled.zip");
+        let outcome = install_resource_with(
+            &facade,
+            &registry,
+            &locks,
+            "sh#1",
+            args(),
+            MoveTo(recycled.clone()),
+            &sink,
+        )
+        .await
+        .unwrap();
+        let wire = serde_json::to_value(&outcome).unwrap();
+        assert_eq!(wire["replaced"], serde_json::json!(["BSL-8.zip"]));
+        assert_eq!(wire["active"], true);
+        assert_eq!(std::fs::read(&recycled).unwrap(), b"eigh");
+        assert!(!packs.join("BSL-8.zip").exists());
+        assert_eq!(std::fs::read(packs.join("BSL-9.zip")).unwrap(), b"nine");
+        assert_eq!(
+            std::fs::read_to_string(&settings).unwrap(),
+            "shaderPack=BSL-9.zip\n"
+        );
     }
 
     /// 资源下载进行中，实例一直以「改动 Mod 与资源」占着：改名与删除报 instance_busy、目录原地不动；
@@ -1022,6 +1201,7 @@ mod tests {
                         project_id: "faithful",
                         file_version_id: "rp9",
                     },
+                    NeverDispose,
                     &sink,
                 )
                 .await
@@ -1082,6 +1262,7 @@ mod tests {
                     project_id: "p",
                     file_version_id: "v",
                 },
+                NeverDispose,
                 &sink,
             )
             .await
@@ -1340,18 +1521,34 @@ mod tests {
             file_version_id: "rp1",
         };
 
-        let err = install_resource_with(&facade, &registry, &locks, "rp#1", args(), &sink)
-            .await
-            .unwrap_err();
+        let err = install_resource_with(
+            &facade,
+            &registry,
+            &locks,
+            "rp#1",
+            args(),
+            NeverDispose,
+            &sink,
+        )
+        .await
+        .unwrap_err();
         assert_game_dir_changed(&err, &expected, &dir.path().join(".minecraft"));
         assert!(!version_dir.join("resourcepacks").exists());
         assert_eq!(disk_state(dir.path()), before);
         assert!(server.received_requests().await.unwrap().is_empty());
         // 同名实例此刻正被改名也先报目录换了：核对在占锁之前，不让新目录里的占用盖过它。
         let renaming = locks.acquire("生存", InstanceActivity::Renaming).unwrap();
-        let err = install_resource_with(&facade, &registry, &locks, "rp#1", args(), &sink)
-            .await
-            .unwrap_err();
+        let err = install_resource_with(
+            &facade,
+            &registry,
+            &locks,
+            "rp#1",
+            args(),
+            NeverDispose,
+            &sink,
+        )
+        .await
+        .unwrap_err();
         assert_game_dir_changed(&err, &expected, &dir.path().join(".minecraft"));
         drop(renaming);
         drop(registry.register("rp#1").unwrap());

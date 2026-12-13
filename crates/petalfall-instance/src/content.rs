@@ -4,7 +4,7 @@
 //! 个区块文件，整段用同步 IO 放到阻塞线程池里做，不在异步 worker 上逐个 await。
 //!
 //! 资源包的启用与顺序、当前光影都由游戏与光影 Mod 自己记录（`options.txt`、`config/iris.properties`、
-//! `optionsshaders.txt`），这里只读不写。
+//! `optionsshaders.txt`），这里只读不写；换版本时改指新文件见 [`crate::pack_settings`]。
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -120,7 +120,7 @@ pub async fn dir_footprint(dir: &Path) -> Result<(u64, u64)> {
     blocking(dir, move || footprint(&owned)).await
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     context: &Path,
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
@@ -446,11 +446,11 @@ fn resource_pack_order(options: &Path) -> Result<Vec<String>> {
 }
 
 /// 1.13 起 `options.txt` 启用列表里本地资源包的 id 前缀。
-const PACK_FILE_PREFIX: &str = "file/";
+pub(crate) const PACK_FILE_PREFIX: &str = "file/";
 
 /// 当前启用的光影包文件名：Iris（及其 Forge 移植 Oculus）记在 `config/<mod>.properties`，
 /// OptiFine 记在 `optionsshaders.txt`。Iris 的配置优先：两者同时存在时游戏实际用的是 Iris。
-fn active_shader(working_dir: &Path) -> Result<Option<String>> {
+pub(crate) fn active_shader(working_dir: &Path) -> Result<Option<String>> {
     for file in ["iris.properties", "oculus.properties"] {
         let path = working_dir.join("config").join(file);
         if let Some(props) = read_properties(&path)? {
@@ -501,7 +501,7 @@ fn read_properties(path: &Path) -> Result<Option<Vec<(String, String)>>> {
 }
 
 /// properties 文件的转义：`\:`、`\=`、`\ `、`\\` 与 `\uXXXX`（Java 写出非 ASCII 文件名时用后者）。
-fn unescape_property(raw: &str) -> String {
+pub(crate) fn unescape_property(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();
     while let Some(c) = chars.next() {

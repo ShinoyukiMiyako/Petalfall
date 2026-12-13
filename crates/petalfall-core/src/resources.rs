@@ -7,18 +7,30 @@
 //!
 //! 平台给的文件名直接拼进落盘路径，必须先验成单个安全的文件名：一个带 `..` 或路径分隔符的
 //! 文件名就能把文件写到实例目录之外。
+//!
+//! 目录里已有同一工程的旧版本时是更新：新文件下载、校验好之后换掉旧文件，旧文件交给回收站，游戏设置里原来指着它的
+//! 那一项改指新文件，没启用的不替玩家启用。没有卷宗，旧文件靠落位矩阵认已装版本的同一套办法认，认不出就只放新文件。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use petalfall_download::DownloadTask;
-use petalfall_instance::is_dos_short_name;
+use petalfall_instance::{
+    Disposer, PackKind, is_dos_short_name, is_pack_active, reselect_packs, selected_packs,
+};
 use petalfall_modplatform::{CurseForgeClient, ModrinthClient, Platform, ResourceType};
 
 use crate::blocked::{BlockedFile, ClaimedCopy, place_claimed, single_blocked};
+use crate::compat::recognize_packs;
 use crate::data_format::GuardMode;
 use crate::error::{CoreError, Result};
 use crate::event::{CoreEvent, EventSink, emit};
 use crate::facade::Petalfall;
+use crate::modfs::{ensure_not_held, try_exists};
+
+/// 更新时新文件先落到的临时名：`<新文件名>.new`。与旧文件同一个目录，换上时是同卷改名；不以 `.zip` 结尾，游戏不会把
+/// 它当成包。
+const STAGED_SUFFIX: &str = ".new";
 
 /// 一次资源安装的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +45,19 @@ pub struct ResourceInstallOutcome {
     pub resource_type: ResourceType,
     /// 数据包装进的存档；其余类型为 `None`。
     pub world: Option<String>,
+    /// 换下来、已交给回收站的旧文件名；首次安装、没认出旧版本时为空。
+    pub replaced: Vec<String>,
+    /// 新文件此刻在不在用：资源包看启用列表，光影看是不是当前光影。数据包的启用状态记在存档里，为 `None`。
+    pub active: Option<bool>,
+}
+
+/// 换掉旧文件要调用方给的两样东西；没有旧文件要换时都用不上。
+pub struct Replacing<D, G> {
+    /// 旧文件交给它处置（生产是系统回收站）。
+    pub disposer: D,
+    /// 确认没有游戏开着目标所在的工作目录，开着时报错，整次安装随之放弃。开着的游戏占着启用中的包，又会按内存里的
+    /// 状态重写设置文件，换了也留不住。动手之前问一次，下载完、换文件之前再问一次。
+    pub ensure_game_closed: G,
 }
 
 /// 一次资源安装的目标。
@@ -57,18 +82,26 @@ impl Petalfall {
     /// CurseForge 文件拿不到下载地址时，设置 `download_restricted_curseforge_files` 开着就先拼 CDN 地址探测，
     /// 能下照常下载；拼不出或探测不能下，再用手动下载并认领过的副本，没有副本才报受限。
     ///
+    /// 有旧文件要换掉（见 [`Placement`]）时，新文件先下到临时名，校验过再换：失败、取消或 `replacing` 报游戏开着时，
+    /// 旧文件与设置都原样不动。
+    ///
     /// 这之前先以「使用」方式核对游戏目录的数据格式记号：任务中心的重试与列实例被拒之后的旧列表都会不经
     /// 列实例直接调进来，记号比这一版新或读不懂时什么都不下载、不写。
-    pub async fn install_resource(
+    pub async fn install_resource<E, F>(
         &self,
         target: ResourceTarget<'_>,
         platform: Platform,
         project_id: &str,
         file_version_id: &str,
+        replacing: Replacing<impl Disposer + 'static, impl Fn() -> F>,
         events: Option<&EventSink>,
-    ) -> Result<ResourceInstallOutcome> {
+    ) -> std::result::Result<ResourceInstallOutcome, E>
+    where
+        E: From<CoreError>,
+        F: Future<Output = std::result::Result<(), E>>,
+    {
         self.guard_game_dir(GuardMode::Use).await?;
-        let (dir, landing) = self.resource_dir(target).await?;
+        let at = self.resource_dir(target).await?;
         emit(
             events,
             CoreEvent::stage(format!(
@@ -77,37 +110,35 @@ impl Petalfall {
                 target.version_id
             )),
         );
-        let (file_name, dest) = match self
-            .platform_file_task(platform, project_id, file_version_id, &dir, &landing)
+        let source = match self
+            .platform_file_task(platform, project_id, file_version_id, &at.dir, &at.landing)
             .await
         {
-            Ok((file_name, task)) => {
-                let dest = task.dest.clone();
-                emit(events, CoreEvent::stage(format!("开始下载 {file_name}")));
-                let report = self
-                    .download_pool_reporting(events)
-                    .download_all(vec![task], None)
-                    .await?;
-                if let Some(failure) = report.failures.into_iter().next() {
-                    return Err(failure.error.into());
-                }
-                (file_name, dest)
-            }
+            Ok((file_name, task)) => FileSource::Download { file_name, task },
             Err(err) => {
                 let (file, staged) = self.claimed_instead_of(err).await?;
-                let dest = dir.join(&file.file_name);
-                emit(
-                    events,
-                    CoreEvent::stage(format!("使用手动下载的 {}", file.file_name)),
-                );
-                place_claimed(&[ClaimedCopy {
-                    staged,
-                    dest: dest.clone(),
-                }])
-                .await?;
-                (file.file_name, dest)
+                FileSource::Claimed { file, staged }
             }
         };
+        let placement = self
+            .plan_placement(platform, project_id, at, &source)
+            .await?;
+        let replaces = placement.replaces();
+        if replaces {
+            (replacing.ensure_game_closed)().await?;
+            ensure_not_held(placement.old_files()).await?;
+        }
+        self.fetch(source, placement.landing(), events).await?;
+        if replaces && let Err(err) = (replacing.ensure_game_closed)().await {
+            placement.discard_staged().await;
+            return Err(err);
+        }
+        let file_name = placement.file_name.clone();
+        let dest = placement.dest();
+        // 开始换之后不半途撒手：放到单独的任务里，安装被取消、外层不再等它时也照样做完。
+        let placed = tokio::spawn(placement.commit(replacing.disposer))
+            .await
+            .map_err(CoreError::from)??;
         emit(
             events,
             CoreEvent::stage(format!("{file_name} 已安装到 {}", dest.display())),
@@ -118,14 +149,92 @@ impl Petalfall {
             platform,
             resource_type: target.resource_type,
             world: target.world.map(str::to_owned),
+            replaced: placed.replaced,
+            active: placed.active,
         })
     }
 
-    /// 资源该落到的目录，以及它相对工作目录、正斜杠分隔的写法（受限文件的落点用）；数据包的存档在这里
-    /// 校验存在。
-    async fn resource_dir(&self, target: ResourceTarget<'_>) -> Result<(PathBuf, String)> {
+    /// 把新文件放到 `dest`：下载，或者复制认领过的副本。
+    async fn fetch(
+        &self,
+        source: FileSource,
+        dest: PathBuf,
+        events: Option<&EventSink>,
+    ) -> Result<()> {
+        match source {
+            FileSource::Download {
+                file_name,
+                mut task,
+            } => {
+                task.dest = dest;
+                emit(events, CoreEvent::stage(format!("开始下载 {file_name}")));
+                let report = self
+                    .download_pool_reporting(events)
+                    .download_all(vec![task], None)
+                    .await?;
+                match report.failures.into_iter().next() {
+                    Some(failure) => Err(failure.error.into()),
+                    None => Ok(()),
+                }
+            }
+            FileSource::Claimed { file, staged } => {
+                emit(
+                    events,
+                    CoreEvent::stage(format!("使用手动下载的 {}", file.file_name)),
+                );
+                place_claimed(&[ClaimedCopy { staged, dest }]).await
+            }
+        }
+    }
+
+    /// 看一遍目标目录，定下新文件怎么放、换掉哪些旧文件。目录里没有别的文件时不向平台取版本列表。
+    async fn plan_placement(
+        &self,
+        platform: Platform,
+        project_id: &str,
+        at: ResourceDir,
+        source: &FileSource,
+    ) -> Result<Placement> {
+        let (file_name, size, sha1) = source.identity();
+        let dest = at.dir.join(file_name);
+        // Windows 上只差大小写的是同一个文件：按原名当成另一个旧文件的话，换上新文件之后会把它自己移走。
+        let same_slot = |name: &str| name.to_lowercase() == file_name.to_lowercase();
+        let present = file_names_in(&at.dir).await?;
+        let occupant = present.iter().find(|name| same_slot(name)).cloned();
+        let in_place = occupant.is_some() && is_this_file(&dest, size, sha1).await?;
+        let occupant = occupant.filter(|_| !in_place);
+        let outdated = if present.iter().all(|name| same_slot(name)) {
+            Vec::new()
+        } else {
+            let known = self.recognizable_versions(platform, project_id).await?;
+            let recognized: Vec<String> = recognize_packs(&at.dir, &known)
+                .await?
+                .into_iter()
+                .map(|version| version.file_name.clone())
+                .filter(|name| !same_slot(name))
+                .collect();
+            match at.kind {
+                // 存档里的数据包放着就生效，旧版本一个都不能留。
+                None => recognized,
+                Some(kind) => {
+                    let selected = selected_packs(&at.working_dir, kind).await?;
+                    outdated_packs(recognized, &selected, occupant.is_some())
+                }
+            }
+        };
+        Ok(Placement {
+            file_name: file_name.to_owned(),
+            at,
+            in_place,
+            occupant,
+            outdated,
+        })
+    }
+
+    /// 资源该落到的目录；数据包的存档在这里校验存在。
+    async fn resource_dir(&self, target: ResourceTarget<'_>) -> Result<ResourceDir> {
         enum Dest<'a> {
-            Sub(&'static str),
+            Pack(PackKind),
             World(&'a str),
         }
         let dest = match (target.resource_type, target.world) {
@@ -145,8 +254,8 @@ impl Petalfall {
                     "Mod 需经 install_mod 安装，不能作为单个资源安装到实例".to_owned(),
                 ));
             }
-            (ResourceType::ResourcePack, None) => Dest::Sub("resourcepacks"),
-            (ResourceType::Shader, None) => Dest::Sub("shaderpacks"),
+            (ResourceType::ResourcePack, None) => Dest::Pack(PackKind::ResourcePack),
+            (ResourceType::Shader, None) => Dest::Pack(PackKind::Shader),
             (other @ (ResourceType::Modpack | ResourceType::Plugin), None) => {
                 return Err(CoreError::InvalidResourceTarget(format!(
                     "{other:?} 不能作为单个资源安装到实例"
@@ -160,15 +269,26 @@ impl Petalfall {
                 "存档名不合法：{world}"
             )));
         }
-        let working = self
+        let working_dir = self
             .resolve_working_dir(target.version_id)
             .await?
             .working_dir;
         let world = match dest {
-            Dest::Sub(sub) => return Ok((working.join(sub), sub.to_owned())),
+            Dest::Pack(kind) => {
+                let sub = match kind {
+                    PackKind::ResourcePack => "resourcepacks",
+                    PackKind::Shader => "shaderpacks",
+                };
+                return Ok(ResourceDir {
+                    dir: working_dir.join(sub),
+                    landing: sub.to_owned(),
+                    working_dir,
+                    kind: Some(kind),
+                });
+            }
             Dest::World(world) => world,
         };
-        let world_dir = working.join("saves").join(world);
+        let world_dir = working_dir.join("saves").join(world);
         let is_dir = match tokio::fs::metadata(&world_dir).await {
             Ok(meta) => meta.is_dir(),
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
@@ -186,10 +306,12 @@ impl Petalfall {
                 world: world.to_owned(),
             });
         }
-        Ok((
-            world_dir.join("datapacks"),
-            format!("saves/{world}/datapacks"),
-        ))
+        Ok(ResourceDir {
+            dir: world_dir.join("datapacks"),
+            landing: format!("saves/{world}/datapacks"),
+            working_dir,
+            kind: None,
+        })
     }
 
     /// 取平台上一个版本（文件）的主文件，生成落到 `dir` 下的下载任务。`landing` 是 `dir` 给用户看的
@@ -265,6 +387,210 @@ impl Petalfall {
                 Ok((file_name, task))
             }
         }
+    }
+}
+
+/// 一次安装落到的目录。
+struct ResourceDir {
+    dir: PathBuf,
+    /// `dir` 相对工作目录、正斜杠分隔的写法，受限文件的落点用。
+    landing: String,
+    working_dir: PathBuf,
+    /// 启用状态记在游戏设置里的是哪一种；数据包为 `None`。
+    kind: Option<PackKind>,
+}
+
+/// 新文件从哪里来。
+enum FileSource {
+    Download {
+        file_name: String,
+        task: DownloadTask,
+    },
+    /// 手动下载并认领过的受限文件，`staged` 是暂存位里的副本。
+    Claimed { file: BlockedFile, staged: PathBuf },
+}
+
+impl FileSource {
+    /// 文件名，与平台给的大小、sha1。
+    fn identity(&self) -> (&str, Option<u64>, Option<&str>) {
+        match self {
+            Self::Download { file_name, task } => (file_name, task.size, task.sha1.as_deref()),
+            Self::Claimed { file, .. } => (&file.file_name, file.size, file.sha1.as_deref()),
+        }
+    }
+}
+
+/// 新文件怎么放进目录、换掉哪些旧文件。
+struct Placement {
+    file_name: String,
+    at: ResourceDir,
+    /// 落点上已经是这个文件，不用再放。
+    in_place: bool,
+    /// 占着同一个文件名的旧文件（Windows 上可能只差大小写）。同一个目录放不下两份，认不认得出都要换下来。
+    occupant: Option<String>,
+    /// 另外要换掉的旧版本，见 [`outdated_packs`]。
+    outdated: Vec<String>,
+}
+
+/// [`Placement::commit`] 做完的结果，字段含义同 [`ResourceInstallOutcome`]。
+struct Placed {
+    replaced: Vec<String>,
+    active: Option<bool>,
+}
+
+impl Placement {
+    fn dest(&self) -> PathBuf {
+        self.at.dir.join(&self.file_name)
+    }
+
+    fn staged(&self) -> PathBuf {
+        self.at
+            .dir
+            .join(format!("{}{STAGED_SUFFIX}", self.file_name))
+    }
+
+    fn replaces(&self) -> bool {
+        self.occupant.is_some() || !self.outdated.is_empty()
+    }
+
+    /// 要换掉旧文件时新文件先放在临时名下，换之前目录里看不出变化；只是新增时直接放到位。
+    fn uses_staging(&self) -> bool {
+        self.replaces() && !self.in_place
+    }
+
+    fn landing(&self) -> PathBuf {
+        if self.uses_staging() {
+            self.staged()
+        } else {
+            self.dest()
+        }
+    }
+
+    fn old_files(&self) -> Vec<PathBuf> {
+        self.occupant
+            .iter()
+            .chain(&self.outdated)
+            .map(|name| self.at.dir.join(name))
+            .collect()
+    }
+
+    async fn discard_staged(&self) {
+        if !self.uses_staging() {
+            return;
+        }
+        let staged = self.staged();
+        if let Err(err) = tokio::fs::remove_file(&staged).await {
+            tracing::warn!(path = %staged.display(), error = %err, "没换上的新文件未能删除");
+        }
+    }
+
+    /// 移走占着落点的旧文件，把临时名下的新文件改成正式名。
+    async fn swap_in<D: Disposer + 'static>(&self, disposer: &Arc<D>) -> Result<()> {
+        if let Some(occupant) = &self.occupant {
+            dispose(disposer, self.at.dir.join(occupant)).await?;
+        }
+        let dest = self.dest();
+        tokio::fs::rename(self.staged(), &dest)
+            .await
+            .map_err(|source| petalfall_base::Error::Io { path: dest, source })?;
+        Ok(())
+    }
+
+    /// 换上新文件，设置改指它，再把旧文件交给 `disposer`。中途出错后重试会接着做完：新文件已经在位时不再下载，
+    /// 只补没做的部分。
+    async fn commit(self, disposer: impl Disposer + 'static) -> Result<Placed> {
+        let disposer = Arc::new(disposer);
+        if self.uses_staging()
+            && let Err(err) = self.swap_in(&disposer).await
+        {
+            self.discard_staged().await;
+            return Err(err);
+        }
+        let replaced: Vec<String> = self
+            .occupant
+            .iter()
+            .chain(&self.outdated)
+            .cloned()
+            .collect();
+        if let Some(kind) = self.at.kind {
+            reselect_packs(&self.at.working_dir, kind, &replaced, &self.file_name).await?;
+        }
+        for name in &self.outdated {
+            dispose(&disposer, self.at.dir.join(name)).await?;
+        }
+        if !replaced.is_empty() {
+            tracing::info!(dir = %self.at.dir.display(), ?replaced, new = %self.file_name, "资源更新：旧文件移入回收站");
+        }
+        let active = match self.at.kind {
+            Some(kind) => Some(is_pack_active(&self.at.working_dir, kind, &self.file_name).await?),
+            None => None,
+        };
+        Ok(Placed { replaced, active })
+    }
+}
+
+async fn dispose<D: Disposer + 'static>(disposer: &Arc<D>, path: PathBuf) -> Result<()> {
+    let disposer = Arc::clone(disposer);
+    tokio::task::spawn_blocking(move || disposer.dispose(&path)).await??;
+    Ok(())
+}
+
+/// `recognized`（认得出的旧版本，新的在前）里要换掉的：设置里指着的（`selected`）都换掉；一个都没指着时只换最新的
+/// 那个，也就是落位矩阵报成已装的那个。其余留着：同一工程可能分高清、轻量几种文件，玩家有意放着几份。同名的旧文件
+/// 要换下来时（`occupied`），更新的就是它，别的只换设置里指着的。
+fn outdated_packs(recognized: Vec<String>, selected: &[String], occupied: bool) -> Vec<String> {
+    let (mut outdated, idle): (Vec<String>, Vec<String>) = recognized
+        .into_iter()
+        .partition(|name| selected.contains(name));
+    if outdated.is_empty() && !occupied {
+        outdated.extend(idle.into_iter().next());
+    }
+    outdated
+}
+
+/// 目录里普通文件的名字；目录不存在即没有。转不成 UTF-8 的名字与平台给的对不上，不列。
+async fn file_names_in(dir: &Path) -> Result<Vec<String>> {
+    let io = |source| petalfall_base::Error::Io {
+        path: dir.to_owned(),
+        source,
+    };
+    let mut entries = match tokio::fs::read_dir(dir).await {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => return Err(io(source).into()),
+    };
+    let mut names = Vec::new();
+    while let Some(entry) = entries.next_entry().await.map_err(io)? {
+        if entry.file_type().await.map_err(io)?.is_file()
+            && let Ok(name) = entry.file_name().into_string()
+        {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+/// `path` 上的文件是不是平台给的这一个：声明了大小与 sha1 的逐项核对，两样都没给时当作不是，与下载引擎跳过已有文件
+/// 的口径一致。
+async fn is_this_file(path: &Path, size: Option<u64>, sha1: Option<&str>) -> Result<bool> {
+    if (size.is_none() && sha1.is_none()) || !try_exists(path).await? {
+        return Ok(false);
+    }
+    let len = tokio::fs::metadata(path)
+        .await
+        .map_err(|source| petalfall_base::Error::Io {
+            path: path.to_owned(),
+            source,
+        })?
+        .len();
+    if size.is_some_and(|size| size != len) {
+        return Ok(false);
+    }
+    match sha1 {
+        Some(sha1) => Ok(petalfall_base::fs::sha1_hex(path)
+            .await?
+            .eq_ignore_ascii_case(sha1)),
+        None => Ok(true),
     }
 }
 
@@ -402,6 +728,7 @@ mod tests {
     use crate::config::PetalfallConfig;
     use crate::data_format::testing::with_fixture;
     use crate::instances::tests::{NEWER_STAMP, NEWER_WRITER, disk_state, own_format, write_stamp};
+    use crate::mods::Unlink;
     use petalfall_instance::IsolationPolicy;
     use petalfall_release::data_format::{StampFile, StampRead, parse_stamp};
     use sha1::{Digest, Sha1};
@@ -456,6 +783,32 @@ mod tests {
             .with_curseforge_base(base)
     }
 
+    impl Petalfall {
+        /// 没有旧文件要换的安装：换下来的文件直接删，游戏当作没开着。
+        async fn install_resource_alone(
+            &self,
+            target: ResourceTarget<'_>,
+            platform: Platform,
+            project_id: &str,
+            file_version_id: &str,
+            events: Option<&EventSink>,
+        ) -> Result<ResourceInstallOutcome> {
+            let replacing = Replacing {
+                disposer: Unlink,
+                ensure_game_closed: || async { Ok::<(), CoreError>(()) },
+            };
+            self.install_resource(
+                target,
+                platform,
+                project_id,
+                file_version_id,
+                replacing,
+                events,
+            )
+            .await
+        }
+    }
+
     /// 资源包落到隔离工作目录的 resourcepacks/，光影落到 shaderpacks/，内容与平台一致。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn resource_pack_and_shader_land_in_their_own_directories() {
@@ -468,7 +821,7 @@ mod tests {
         let petalfall = petalfall(mc, IsolationPolicy::All, &server.uri());
 
         let rp = petalfall
-            .install_resource(
+            .install_resource_alone(
                 ResourceTarget {
                     version_id: "1.21.1",
                     resource_type: ResourceType::ResourcePack,
@@ -488,7 +841,7 @@ mod tests {
         assert_eq!(tokio::fs::read(&expected).await.unwrap(), b"resource-pack");
 
         let shader = petalfall
-            .install_resource(
+            .install_resource_alone(
                 ResourceTarget {
                     version_id: "1.21.1",
                     resource_type: ResourceType::Shader,
@@ -506,6 +859,428 @@ mod tests {
         assert_eq!(tokio::fs::read(&expected).await.unwrap(), b"shader-pack");
     }
 
+    // ---- 换掉旧版本 ----
+
+    /// 把旧文件挪进给定的目录，代替系统回收站。
+    struct MoveTo(PathBuf);
+
+    impl Disposer for MoveTo {
+        fn dispose(&self, path: &Path) -> petalfall_instance::Result<()> {
+            std::fs::rename(path, self.0.join(path.file_name().unwrap())).unwrap();
+            Ok(())
+        }
+    }
+
+    /// 回收站收不下。
+    struct Refuse;
+
+    impl Disposer for Refuse {
+        fn dispose(&self, path: &Path) -> petalfall_instance::Result<()> {
+            Err(petalfall_instance::Error::Recycle {
+                path: path.to_path_buf(),
+                reason: "收不下".into(),
+            })
+        }
+    }
+
+    /// 平台上的工程 `proj`，版本依次为 (版本 id, 文件名, 内容)，新的在前；实例 1.21.1 开着隔离。
+    struct Updating {
+        server: MockServer,
+        tmp: tempfile::TempDir,
+        petalfall: Petalfall,
+    }
+
+    impl Updating {
+        async fn new(versions: &[(&str, &str, &[u8])]) -> Self {
+            let server = MockServer::start().await;
+            let mut listed = Vec::new();
+            for (age, (id, file, bytes)) in versions.iter().enumerate() {
+                let version = serde_json::json!({
+                    "id": id, "project_id": "proj", "name": id, "version_number": id,
+                    "version_type": "release", "date_published": format!("{}-01-01T00:00:00Z", 2026 - age),
+                    "game_versions": ["1.21.1"], "loaders": ["minecraft"], "dependencies": [],
+                    "files": [{"hashes": {"sha1": sha1_hex(bytes)}, "url": format!("{}/{id}/{file}", server.uri()),
+                               "filename": file, "primary": true, "size": bytes.len()}]
+                });
+                Mock::given(method("GET"))
+                    .and(path(format!("/version/{id}")))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(&version))
+                    .mount(&server)
+                    .await;
+                Mock::given(method("GET"))
+                    .and(path(format!("/{id}/{file}")))
+                    .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.to_vec()))
+                    .mount(&server)
+                    .await;
+                listed.push(version);
+            }
+            Mock::given(method("GET"))
+                .and(path("/project/proj/version"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(listed))
+                .mount(&server)
+                .await;
+            let tmp = tempfile::tempdir().unwrap();
+            let mc = tmp.path().join("mc");
+            put_version(&mc, "1.21.1").await;
+            std::fs::create_dir(tmp.path().join("trash")).unwrap();
+            let petalfall = petalfall(&mc, IsolationPolicy::All, &server.uri());
+            Self {
+                server,
+                tmp,
+                petalfall,
+            }
+        }
+
+        /// 写进实例工作目录的一个文件。
+        fn put(&self, relative: &str, bytes: &[u8]) {
+            let path = self.at(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+
+        fn at(&self, relative: &str) -> PathBuf {
+            self.tmp.path().join("mc/versions/1.21.1").join(relative)
+        }
+
+        fn read(&self, relative: &str) -> String {
+            std::fs::read_to_string(self.at(relative)).unwrap()
+        }
+
+        /// 工作目录下一个文件夹里的文件名与内容，按文件名排序。
+        fn files(&self, relative: &str) -> Vec<(String, String)> {
+            listing(&self.at(relative))
+        }
+
+        fn trash(&self) -> Vec<(String, String)> {
+            listing(&self.tmp.path().join("trash"))
+        }
+
+        async fn install(
+            &self,
+            resource_type: ResourceType,
+            world: Option<&str>,
+            version: &str,
+        ) -> ResourceInstallOutcome {
+            self.try_install(
+                resource_type,
+                world,
+                version,
+                MoveTo(self.tmp.path().join("trash")),
+                || Ok(()),
+            )
+            .await
+            .unwrap()
+        }
+
+        async fn try_install(
+            &self,
+            resource_type: ResourceType,
+            world: Option<&str>,
+            version: &str,
+            disposer: impl Disposer + 'static,
+            ensure_game_closed: impl Fn() -> Result<()>,
+        ) -> Result<ResourceInstallOutcome> {
+            self.petalfall
+                .install_resource(
+                    ResourceTarget {
+                        version_id: "1.21.1",
+                        resource_type,
+                        world,
+                    },
+                    Platform::Modrinth,
+                    "proj",
+                    version,
+                    Replacing {
+                        disposer,
+                        ensure_game_closed: || std::future::ready(ensure_game_closed()),
+                    },
+                    None,
+                )
+                .await
+        }
+    }
+
+    fn listing(dir: &Path) -> Vec<(String, String)> {
+        let mut files: Vec<(String, String)> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .map(|entry| {
+                (
+                    entry.file_name().into_string().unwrap(),
+                    std::fs::read_to_string(entry.path()).unwrap(),
+                )
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter()
+            .map(|(name, text)| ((*name).to_owned(), (*text).to_owned()))
+            .collect()
+    }
+
+    /// 更新启用着的资源包：旧文件进回收站，options.txt 里那一项换成新文件名、位置不变；别的包不动。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn updating_an_enabled_resource_pack_takes_effect() {
+        let env =
+            Updating::new(&[("v2", "Pack-2.zip", b"two"), ("v1", "Pack-1.zip", b"one")]).await;
+        env.put("resourcepacks/Pack-1.zip", b"one");
+        env.put("resourcepacks/Other.zip", b"other");
+        env.put(
+            "options.txt",
+            b"lang:zh_cn\r\nresourcePacks:[\"vanilla\",\"file/Pack-1.zip\",\"file/Other.zip\"]\r\nfov:0.0\r\n",
+        );
+
+        let outcome = env.install(ResourceType::ResourcePack, None, "v2").await;
+
+        assert_eq!(outcome.file_name, "Pack-2.zip");
+        assert_eq!(outcome.path, env.at("resourcepacks/Pack-2.zip"));
+        assert_eq!(outcome.replaced, vec!["Pack-1.zip".to_owned()]);
+        assert_eq!(outcome.active, Some(true));
+        assert_eq!(
+            env.files("resourcepacks"),
+            pairs(&[("Other.zip", "other"), ("Pack-2.zip", "two")])
+        );
+        assert_eq!(env.trash(), pairs(&[("Pack-1.zip", "one")]));
+        assert_eq!(
+            env.read("options.txt"),
+            "lang:zh_cn\r\nresourcePacks:[\"vanilla\",\"file/Pack-2.zip\",\"file/Other.zip\"]\r\nfov:0.0\r\n"
+        );
+    }
+
+    /// 没启用的资源包照样换掉旧文件，但不替玩家启用。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn updating_an_idle_resource_pack_does_not_enable_it() {
+        let env =
+            Updating::new(&[("v2", "Pack-2.zip", b"two"), ("v1", "Pack-1.zip", b"one")]).await;
+        let options = "resourcePacks:[\"vanilla\"]\n";
+        env.put("resourcepacks/Pack-1.zip", b"one");
+        env.put("options.txt", options.as_bytes());
+
+        let outcome = env.install(ResourceType::ResourcePack, None, "v2").await;
+
+        assert_eq!(outcome.replaced, vec!["Pack-1.zip".to_owned()]);
+        assert_eq!(outcome.active, Some(false));
+        assert_eq!(env.files("resourcepacks"), pairs(&[("Pack-2.zip", "two")]));
+        assert_eq!(env.read("options.txt"), options);
+    }
+
+    /// 新旧版本同名：旧文件进回收站而不是被直接盖掉，设置不用改。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_same_named_update_recycles_the_old_file() {
+        let env = Updating::new(&[("v2", "Pack.zip", b"two"), ("v1", "Pack.zip", b"old")]).await;
+        let options = "resourcePacks:[\"file/Pack.zip\"]\n";
+        env.put("resourcepacks/Pack.zip", b"old");
+        env.put("options.txt", options.as_bytes());
+
+        let outcome = env.install(ResourceType::ResourcePack, None, "v2").await;
+
+        assert_eq!(outcome.replaced, vec!["Pack.zip".to_owned()]);
+        assert_eq!(outcome.active, Some(true));
+        assert_eq!(env.files("resourcepacks"), pairs(&[("Pack.zip", "two")]));
+        assert_eq!(env.trash(), pairs(&[("Pack.zip", "old")]));
+        assert_eq!(env.read("options.txt"), options);
+    }
+
+    /// 内容与平台上的版本对不上的文件认不准，留着；只放新文件，设置不动。游戏开着也不碍事。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unrecognized_file_is_left_alone() {
+        let env =
+            Updating::new(&[("v2", "Pack-2.zip", b"two"), ("v1", "Pack-1.zip", b"one")]).await;
+        let options = "resourcePacks:[\"file/Pack-1.zip\"]\n";
+        env.put("resourcepacks/Pack-1.zip", b"edited by the player");
+        env.put("options.txt", options.as_bytes());
+
+        let outcome = env
+            .try_install(ResourceType::ResourcePack, None, "v2", Refuse, || {
+                panic!("没有旧文件要换，不该问游戏开没开着")
+            })
+            .await
+            .unwrap();
+
+        assert!(outcome.replaced.is_empty());
+        assert_eq!(outcome.active, Some(false));
+        assert_eq!(
+            env.files("resourcepacks"),
+            pairs(&[
+                ("Pack-1.zip", "edited by the player"),
+                ("Pack-2.zip", "two")
+            ])
+        );
+        assert_eq!(env.read("options.txt"), options);
+    }
+
+    /// 光影：当前光影换成新文件，原先放着没用的另一个旧版本留着。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn updating_the_current_shader_moves_the_setting() {
+        let env = Updating::new(&[
+            ("v3", "Shader-3.zip", b"three"),
+            ("v2", "Shader-2.zip", b"two"),
+            ("v1", "Shader-1.zip", b"one"),
+        ])
+        .await;
+        env.put("shaderpacks/Shader-1.zip", b"one");
+        env.put("shaderpacks/Shader-2.zip", b"two");
+        env.put(
+            "config/iris.properties",
+            b"enableShaders=true\nshaderPack=Shader-1.zip\n",
+        );
+
+        let outcome = env.install(ResourceType::Shader, None, "v3").await;
+
+        assert_eq!(outcome.replaced, vec!["Shader-1.zip".to_owned()]);
+        assert_eq!(outcome.active, Some(true));
+        assert_eq!(
+            env.files("shaderpacks"),
+            pairs(&[("Shader-2.zip", "two"), ("Shader-3.zip", "three")])
+        );
+        assert_eq!(
+            env.read("config/iris.properties"),
+            "enableShaders=true\nshaderPack=Shader-3.zip\n"
+        );
+    }
+
+    /// 首次安装的光影只是放进文件夹，没有设成当前光影。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_first_shader_is_not_made_current() {
+        let env = Updating::new(&[("v1", "Shader-1.zip", b"one")]).await;
+        let settings = "enableShaders=true\nshaderPack=Other.zip\n";
+        env.put("config/iris.properties", settings.as_bytes());
+
+        let outcome = env.install(ResourceType::Shader, None, "v1").await;
+
+        assert!(outcome.replaced.is_empty());
+        assert_eq!(outcome.active, Some(false));
+        assert_eq!(env.read("config/iris.properties"), settings);
+    }
+
+    /// 数据包放着就生效：指定存档里认得出的旧版本全部换掉，别的存档不动。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn updating_a_data_pack_clears_every_old_version_in_that_world() {
+        let env = Updating::new(&[
+            ("v3", "dp-3.zip", b"three"),
+            ("v2", "dp-2.zip", b"two"),
+            ("v1", "dp-1.zip", b"one"),
+        ])
+        .await;
+        for world in ["甲", "乙"] {
+            env.put(&format!("saves/{world}/datapacks/dp-1.zip"), b"one");
+            env.put(&format!("saves/{world}/datapacks/dp-2.zip"), b"two");
+        }
+
+        let outcome = env.install(ResourceType::DataPack, Some("甲"), "v3").await;
+
+        assert_eq!(
+            outcome.replaced,
+            vec!["dp-2.zip".to_owned(), "dp-1.zip".to_owned()]
+        );
+        assert_eq!(outcome.active, None);
+        assert_eq!(
+            env.files("saves/甲/datapacks"),
+            pairs(&[("dp-3.zip", "three")])
+        );
+        assert_eq!(
+            env.files("saves/乙/datapacks"),
+            pairs(&[("dp-1.zip", "one"), ("dp-2.zip", "two")])
+        );
+    }
+
+    /// 游戏开着时不换：开工前就开着的，一个字节都不下载；下载途中打开的，下好的新文件也不留下。旧文件与设置原样。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_running_game_stops_the_replacement() {
+        let env =
+            Updating::new(&[("v2", "Pack-2.zip", b"two"), ("v1", "Pack-1.zip", b"one")]).await;
+        let options = "resourcePacks:[\"file/Pack-1.zip\"]\n";
+        env.put("resourcepacks/Pack-1.zip", b"one");
+        env.put("options.txt", options.as_bytes());
+
+        for (answers_before_running, downloads) in [(0, 0), (1, 1)] {
+            let asked = std::sync::atomic::AtomicUsize::new(0);
+            let err = env
+                .try_install(ResourceType::ResourcePack, None, "v2", Refuse, || {
+                    if asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                        < answers_before_running
+                    {
+                        return Ok(());
+                    }
+                    Err(CoreError::InvalidResourceTarget("游戏开着".into()))
+                })
+                .await
+                .unwrap_err();
+
+            assert_eq!(err.to_string(), "安装目标无效：游戏开着");
+            let requests = env.server.received_requests().await.unwrap();
+            let fetched = requests
+                .iter()
+                .filter(|request| request.url.path() == "/v2/Pack-2.zip")
+                .count();
+            assert_eq!(fetched, downloads);
+            assert_eq!(env.files("resourcepacks"), pairs(&[("Pack-1.zip", "one")]));
+            assert_eq!(env.read("options.txt"), options);
+        }
+    }
+
+    /// 回收站收不下旧文件时照实报错；重试接着做完，不再多下载一份。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_retry_finishes_what_the_recycle_bin_refused() {
+        let env =
+            Updating::new(&[("v2", "Pack-2.zip", b"two"), ("v1", "Pack-1.zip", b"one")]).await;
+        env.put("resourcepacks/Pack-1.zip", b"one");
+        env.put("options.txt", b"resourcePacks:[\"file/Pack-1.zip\"]\n");
+
+        let err = env
+            .try_install(ResourceType::ResourcePack, None, "v2", Refuse, || Ok(()))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::Instance(petalfall_instance::Error::Recycle { path, .. }) if *path == env.at("resourcepacks/Pack-1.zip")),
+            "实际：{err:?}"
+        );
+
+        let outcome = env.install(ResourceType::ResourcePack, None, "v2").await;
+        assert_eq!(outcome.replaced, vec!["Pack-1.zip".to_owned()]);
+        assert_eq!(outcome.active, Some(true));
+        assert_eq!(env.files("resourcepacks"), pairs(&[("Pack-2.zip", "two")]));
+        assert_eq!(env.trash(), pairs(&[("Pack-1.zip", "one")]));
+        assert_eq!(
+            env.read("options.txt"),
+            "resourcePacks:[\"file/Pack-2.zip\"]\n"
+        );
+        let requests = env.server.received_requests().await.unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|request| request.url.path() == "/v2/Pack-2.zip")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn only_the_versions_in_use_are_outdated() {
+        let names =
+            |list: &[&str]| -> Vec<String> { list.iter().map(|name| (*name).to_owned()).collect() };
+        let recognized = || names(&["3.zip", "2.zip", "1.zip"]);
+        // 一个都没启用：换最新的那个。
+        assert_eq!(
+            outdated_packs(recognized(), &names(&["vanilla"]), false),
+            names(&["3.zip"])
+        );
+        // 启用着的几个都换，放着没用的留下。
+        assert_eq!(
+            outdated_packs(recognized(), &names(&["1.zip", "2.zip"]), false),
+            names(&["2.zip", "1.zip"])
+        );
+        // 同名的旧文件要换下来时，没启用的都留着。
+        assert_eq!(outdated_packs(recognized(), &[], true), names(&[]));
+        assert_eq!(
+            outdated_packs(recognized(), &names(&["1.zip"]), true),
+            names(&["1.zip"])
+        );
+    }
+
     /// 关闭隔离时资源落在 .minecraft 根下的同名目录。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn shared_instance_uses_root_directories() {
@@ -516,7 +1291,7 @@ mod tests {
         put_version(mc, "1.21.1").await;
         let petalfall = petalfall(mc, IsolationPolicy::Disabled, &server.uri());
         let rp = petalfall
-            .install_resource(
+            .install_resource_alone(
                 ResourceTarget {
                     version_id: "1.21.1",
                     resource_type: ResourceType::ResourcePack,
@@ -551,7 +1326,7 @@ mod tests {
         };
 
         let dp = petalfall
-            .install_resource(
+            .install_resource_alone(
                 target(Some("新的世界")),
                 Platform::Modrinth,
                 "terralith",
@@ -566,7 +1341,7 @@ mod tests {
         assert_eq!(tokio::fs::read(&expected).await.unwrap(), b"datapack");
 
         let missing = petalfall
-            .install_resource(
+            .install_resource_alone(
                 target(Some("别的世界")),
                 Platform::Modrinth,
                 "terralith",
@@ -581,7 +1356,7 @@ mod tests {
         );
         for bad in ["..", "a/b", "..\\x", ""] {
             let err = petalfall
-                .install_resource(
+                .install_resource_alone(
                     target(Some(bad)),
                     Platform::Modrinth,
                     "terralith",
@@ -596,7 +1371,7 @@ mod tests {
             );
         }
         let no_world = petalfall
-            .install_resource(target(None), Platform::Modrinth, "terralith", "dp1", None)
+            .install_resource_alone(target(None), Platform::Modrinth, "terralith", "dp1", None)
             .await
             .unwrap_err();
         assert!(matches!(no_world, CoreError::InvalidResourceTarget(_)));
@@ -614,7 +1389,7 @@ mod tests {
         put_version(mc, "1.21.1").await;
         let petalfall = petalfall(mc, IsolationPolicy::All, &server.uri());
         let err = petalfall
-            .install_resource(
+            .install_resource_alone(
                 ResourceTarget {
                     version_id: "1.21.1",
                     resource_type: ResourceType::ResourcePack,
@@ -649,7 +1424,7 @@ mod tests {
         std::fs::write(packs.join("faithful-32x.zip"), b"old").unwrap();
         let petalfall = petalfall(mc, IsolationPolicy::All, &server.uri());
         let err = petalfall
-            .install_resource(
+            .install_resource_alone(
                 ResourceTarget {
                     version_id: "1.21.1",
                     resource_type: ResourceType::ResourcePack,
@@ -695,7 +1470,7 @@ mod tests {
             ResourceType::Mod,
         ] {
             let err = petalfall
-                .install_resource(
+                .install_resource_alone(
                     ResourceTarget {
                         version_id: "1.21.1",
                         resource_type,
@@ -758,7 +1533,7 @@ mod tests {
         let petalfall = petalfall(mc, IsolationPolicy::All, &server.uri()).with_curseforge_key("k");
 
         let err = petalfall
-            .install_resource(
+            .install_resource_alone(
                 ResourceTarget {
                     version_id: "1.21.1",
                     resource_type: ResourceType::ResourcePack,
@@ -842,7 +1617,7 @@ mod tests {
         };
 
         let err = petalfall
-            .install_resource(target, Platform::CurseForge, "123", "456", None)
+            .install_resource_alone(target, Platform::CurseForge, "123", "456", None)
             .await
             .unwrap_err();
         let CoreError::FileDistributionBlocked { files } = err else {
@@ -865,7 +1640,7 @@ mod tests {
             .unwrap();
 
         let outcome = petalfall
-            .install_resource(target, Platform::CurseForge, "123", "456", None)
+            .install_resource_alone(target, Platform::CurseForge, "123", "456", None)
             .await
             .unwrap();
 
@@ -1109,7 +1884,7 @@ mod tests {
         let petalfall = restricted_petalfall(mc, &server, false);
 
         let err = petalfall
-            .install_resource(PACK, Platform::CurseForge, "123", &file.version_id(), None)
+            .install_resource_alone(PACK, Platform::CurseForge, "123", &file.version_id(), None)
             .await
             .unwrap_err();
 
@@ -1140,7 +1915,7 @@ mod tests {
         let petalfall = restricted_petalfall(mc, &server, true);
 
         let outcome = petalfall
-            .install_resource(PACK, Platform::CurseForge, "123", &file.version_id(), None)
+            .install_resource_alone(PACK, Platform::CurseForge, "123", &file.version_id(), None)
             .await
             .unwrap();
 
@@ -1209,13 +1984,13 @@ mod tests {
             put_version(mc, "1.21.1").await;
             let mut petalfall = restricted_petalfall(mc, &server, false);
             let off = petalfall
-                .install_resource(PACK, Platform::CurseForge, "123", &file.version_id(), None)
+                .install_resource_alone(PACK, Platform::CurseForge, "123", &file.version_id(), None)
                 .await
                 .unwrap_err();
             petalfall.set_download_restricted_curseforge_files(true);
 
             let on = petalfall
-                .install_resource(PACK, Platform::CurseForge, "123", &file.version_id(), None)
+                .install_resource_alone(PACK, Platform::CurseForge, "123", &file.version_id(), None)
                 .await
                 .unwrap_err();
 
@@ -1260,7 +2035,7 @@ mod tests {
         let petalfall = restricted_petalfall(mc, &server, true);
 
         let err = petalfall
-            .install_resource(PACK, Platform::CurseForge, "123", &file.version_id(), None)
+            .install_resource_alone(PACK, Platform::CurseForge, "123", &file.version_id(), None)
             .await
             .unwrap_err();
 
@@ -1290,7 +2065,7 @@ mod tests {
         put_version(mc, "1.21.1").await;
         let mut petalfall = restricted_petalfall(mc, &server, false);
         let err = petalfall
-            .install_resource(PACK, Platform::CurseForge, "123", &file.version_id(), None)
+            .install_resource_alone(PACK, Platform::CurseForge, "123", &file.version_id(), None)
             .await
             .unwrap_err();
         let CoreError::FileDistributionBlocked { files } = err else {
@@ -1310,7 +2085,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
         let outcome = petalfall
-            .install_resource(
+            .install_resource_alone(
                 PACK,
                 Platform::CurseForge,
                 "123",
@@ -1680,8 +2455,13 @@ mod tests {
         write_stamp(&game, NEWER_STAMP);
         let before = disk_state(&game);
         for (target, file_version_id) in installs {
-            let install =
-                petalfall.install_resource(target, Platform::Modrinth, "p", file_version_id, None);
+            let install = petalfall.install_resource_alone(
+                target,
+                Platform::Modrinth,
+                "p",
+                file_version_id,
+                None,
+            );
             match with_fixture(own_format(2), install).await.unwrap_err() {
                 CoreError::GameDirDataTooNew {
                     path,
@@ -1713,7 +2493,7 @@ mod tests {
         let before = disk_state(&game);
         for (target, file_version_id) in installs {
             match petalfall
-                .install_resource(target, Platform::Modrinth, "p", file_version_id, None)
+                .install_resource_alone(target, Platform::Modrinth, "p", file_version_id, None)
                 .await
                 .unwrap_err()
             {

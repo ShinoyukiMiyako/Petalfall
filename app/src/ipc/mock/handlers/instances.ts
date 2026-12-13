@@ -1025,23 +1025,31 @@ export function mockInstanceWorlds(id: string): string[] | null {
   return found === undefined ? null : found.content.worlds.map((w) => w.dir_name);
 }
 
+/** 实例内容里启用着的资源包或当前光影的文件名；与后端 selected_packs 一样只看游戏设置里指着谁。 */
+export function mockSelectedPacks(id: string, type: "resource_pack" | "shader"): string[] {
+  const { content } = requireInstance(id);
+  return type === "resource_pack"
+    ? content.resource_packs.filter((p) => p.load_order !== null).map((p) => p.file_name)
+    : content.shader_packs.filter((p) => p.active).map((p) => p.file_name);
+}
+
 /**
  * 装好的资源包、光影记进实例内容，实例页的列表才看得到它（与后端读目录同一口径）。新装的还没在游戏里启用：
- * 资源包没有加载顺序、光影不是当前光影；同名文件覆盖时沿用原记录的启用状态（游戏的选项文件按文件名记）。
+ * 资源包没有加载顺序、光影不是当前光影；同名文件覆盖、换下 replaced 里的旧文件时沿用原记录的启用状态（后端把游戏设置里
+ * 指着旧文件的那一项改指新文件）。
  */
-export function recordMockPack(id: string, type: "resource_pack" | "shader", fileName: string, sizeBytes: number): void {
-  const found = find(id);
-  if (found === undefined) throw new Error(`mock 里没有实例 ${id}`);
+export function recordMockPack(id: string, type: "resource_pack" | "shader", fileName: string, sizeBytes: number, replaced: readonly string[] = []): void {
+  const { content } = requireInstance(id);
   const at = Date.now();
-  const content = found.content;
+  const outgoing = (p: { file_name: string }) => p.file_name === fileName || replaced.includes(p.file_name);
   if (type === "resource_pack") {
-    const previous = content.resource_packs.find((p) => p.file_name === fileName);
+    const previous = content.resource_packs.find((p) => outgoing(p) && p.load_order !== null);
     const entry = { file_name: fileName, is_dir: false, size_bytes: sizeBytes, modified_at: at, load_order: previous === undefined ? null : previous.load_order };
-    content.resource_packs = [...content.resource_packs.filter((p) => p.file_name !== fileName), entry];
+    content.resource_packs = [...content.resource_packs.filter((p) => !outgoing(p)), entry];
   } else {
-    const previous = content.shader_packs.find((p) => p.file_name === fileName);
-    const entry = { file_name: fileName, is_dir: false, size_bytes: sizeBytes, modified_at: at, active: previous !== undefined && previous.active };
-    content.shader_packs = [...content.shader_packs.filter((p) => p.file_name !== fileName), entry];
+    const active = content.shader_packs.some((p) => outgoing(p) && p.active);
+    const entry = { file_name: fileName, is_dir: false, size_bytes: sizeBytes, modified_at: at, active };
+    content.shader_packs = [...content.shader_packs.filter((p) => !outgoing(p)), entry];
   }
 }
 
@@ -1782,6 +1790,16 @@ function ensureSharedWorldFree(id: string): void {
     if (game === null) continue;
     if (!isolatedOf(requireInstance(id)) && !isolatedOf(other)) throw busyError(other.dto.id, game);
   }
+}
+
+/**
+ * 与后端 ensure_game_closed 一致：换资源包、光影、数据包的旧文件之前，本实例或共用同一个工作目录的另一个不隔离实例在启动、
+ * 运行时报 instance_busy。
+ */
+export function ensureMockGameClosed(id: string): void {
+  const game = heldActivity(requireInstance(id), GAME_ACTIVITIES);
+  if (game !== null) throw busyError(id, game);
+  ensureSharedWorldFree(id);
 }
 
 /**

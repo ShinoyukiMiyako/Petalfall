@@ -194,7 +194,7 @@ pub mod code {
     pub const INSTANCE_HAS_DEPENDENTS: &str = "instance_has_dependents";
     /// 系统没能打开文件夹。detail：`{ path }`。
     pub const OPEN_FAILED: &str = "open_failed";
-    /// 要改动的 Mod 文件正被占用（游戏运行中）。detail：`{ path }`，为被占用的文件。
+    /// 要改动的 Mod 文件，或更新时要换掉的资源包、光影、数据包正被占用（游戏运行中）。detail：`{ path }`，为被占用的文件。
     pub const MOD_FILE_BUSY: &str = "mod_file_busy";
     /// 本地 jar 不能加进实例（重名、同一个 Mod 已装、不是 jar 等），message 可以直接给玩家看。detail：`{ path }`，
     /// 为被拒的文件。

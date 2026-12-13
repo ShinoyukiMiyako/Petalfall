@@ -151,6 +151,18 @@ describe("单个目标的判定", () => {
     expect([rp.kind, rp.reason]).toEqual(["installed", null]);
   });
 
+  it("游戏运行中：资源包、光影、数据包不能更新并写明原因，首次安装照常；Mod 的更新不受影响", () => {
+    const outdated = match("a", { state: "installed", best_version: modVersion("v2"), installed: { file_name: "x.zip", version_id: "v1", version_number: "1.0", world: null } });
+    const judge = (resourceType: "mod" | "resource_pack" | "shader" | "data_pack", running: boolean, found = outdated) =>
+      targetVerdict({ instance: summary("a"), match: found, resourceType, bridging: false, running, shaderLoader: true, worlds: { status: "ready", worlds: [world("w", 1)] } });
+    for (const type of ["resource_pack", "shader", "data_pack"] as const) {
+      expect([judge(type, true).kind, judge(type, true).reason]).toEqual(["unavailable", "游戏正在运行，退出后才能更新"]);
+      expect(judge(type, false).kind).toBe("updatable");
+      expect(judge(type, true, match("a")).kind).toBe("compatible");
+    }
+    expect(judge("mod", true).kind).toBe("updatable");
+  });
+
   it("光影：没有 Iris、Oculus 或 OptiFine 时兼容降为可能可行；有加载器或不兼容时不改", () => {
     const base = { instance: summary("a"), resourceType: "shader" as const, bridging: false };
     const down = targetVerdict({ ...base, match: match("a"), shaderLoader: false });

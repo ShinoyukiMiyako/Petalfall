@@ -153,6 +153,10 @@ export interface ResourceInstallOutcomeDto {
   resource_type: InstallableResourceType;
   /** 数据包装进的存档；其余类型为 null。 */
   world: string | null;
+  /** 换下来、已移至回收站的旧文件名；首次安装、没认出旧版本时为空。 */
+  replaced: string[];
+  /** 新文件此刻在不在用：资源包看启用列表，光影看是不是当前光影；数据包为 null。 */
+  active: boolean | null;
 }
 
 export interface InstallResourceArgs {
@@ -190,6 +194,9 @@ export const installMod = (
   step?: number,
 ): Promise<ModInstallOutcomeDto> => invoke<ModInstallOutcomeDto>("install_mod", { taskId, gameDir, versionId, platform, projectId, modVersionId, step });
 
-/** 长任务：资源包进 resourcepacks/，光影进 shaderpacks/，数据包进 saves/<存档>/datapacks/。Mod 不走这里（报 invalid_argument），用 installMod。 */
+/**
+ * 长任务：资源包进 resourcepacks/，光影进 shaderpacks/，数据包进 saves/<存档>/datapacks/。Mod 不走这里（报 invalid_argument），用 installMod。
+ * 目录里认得出同一工程的旧版本时换掉它，这时本实例或共用工作目录的实例开着游戏报 instance_busy；只新增时不限制。
+ */
 export const installResource = (args: InstallResourceArgs): Promise<ResourceInstallOutcomeDto> =>
   invoke<ResourceInstallOutcomeDto>("install_resource", { ...args });

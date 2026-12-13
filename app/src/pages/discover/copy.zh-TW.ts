@@ -246,6 +246,7 @@ export const INSTALL_COPY = {
   instanceNeedsReimport: "整合包匯入未完成，請刪除後重新匯入",
   instanceMoving: "正在移動到其他遊戲目錄",
   instanceCloning: "正在複製",
+  updateRunning: "遊戲正在執行，結束後才能更新",
   judging: "正在判斷能否安裝…",
   readingWorlds: "正在讀取存檔…",
   worldsFailed: (message) => `無法讀取存檔：${message}`,
