@@ -6,7 +6,7 @@ use std::sync::Arc;
 use petalfall_base::error_with_causes;
 use petalfall_modplatform::ModVersionInfo;
 
-use crate::compat::{Compatibility, classify};
+use crate::compat::{Compatibility, classify, instance_loaders, instance_mc_version};
 use crate::deps::{InstanceFacts, pick_latest_compatible, project_gone};
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
@@ -42,7 +42,7 @@ impl UpgradeTarget {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum ModMigration {
-    /// 已装的版本在目标上照样能用（它就在按目标筛出的版本列表里），不动。
+    /// 已装的版本在目标上照样能用，不动：它就在按目标筛出的版本列表里，或者目标只换了加载器版本。
     Keep,
     /// 更新到 `to`。`unverified`：`compat::classify(to, 目标版本, 目标加载器)` 不是 `Match`。
     Migrate {
@@ -86,8 +86,21 @@ impl Petalfall {
         id: &str,
         target: &UpgradeTarget,
     ) -> Result<Vec<ModMigrationItem>> {
+        let current = self.resolve_instance(id).await?;
         let installed = self.list_mods(id).await?;
         let mut items = match target.loader {
+            // 游戏版本与加载器种类都没变，已装的 Mod 就是在这上面跑着的，全部保持。不按平台的版本列表判：经
+            // Connector 运行的 Fabric Mod 没有原生构建，平台上只标了相近游戏版本的 Mod 也筛不出来，都会判成
+            // 未适配、默认停用。
+            Some(loader)
+                if instance_loaders(&current) == [loader.key()]
+                    && instance_mc_version(&current).as_ref() == Some(&target.mc_version) =>
+            {
+                installed
+                    .into_iter()
+                    .map(|item| migration_item(item, ModMigration::Keep))
+                    .collect()
+            }
             // 原版跑不了任何 Mod，有来源的一律未适配，不必问平台。
             None => installed
                 .into_iter()
@@ -587,6 +600,64 @@ mod tests {
         assert!(matches!(items[1].migration, ModMigration::Unadapted));
         assert_eq!(items[1].title.as_deref(), Some("Sodium"));
         assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    /// 只换加载器版本：有没有来源都保持不变，一次都不问平台。换了游戏版本或加载器种类就照常逐个查。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn only_changing_the_loader_version_keeps_every_mod() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/project/AANobbMI/version"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("[]"))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_instance(mc).await;
+        put_mod(mc, "sodium.jar").await;
+        put_mod(mc, "mystery.jar").await;
+        let petalfall = petalfall_at(mc, &server.uri());
+        save_ledger(
+            &petalfall,
+            vec![entry(
+                "sodium.jar",
+                Platform::Modrinth,
+                "AANobbMI",
+                "v1",
+                Some("Sodium"),
+            )],
+        )
+        .await;
+
+        let target = |mc: &str, loader| UpgradeTarget {
+            mc_version: mc.to_owned(),
+            loader: Some(loader),
+            loader_version: Some("0.16.10".to_owned()),
+        };
+        let items = petalfall
+            .plan_mod_migration(ID, &target("1.20.1", LoaderChoice::Fabric))
+            .await
+            .unwrap();
+        let names: Vec<&str> = items.iter().map(|item| item.file_name.as_str()).collect();
+        assert_eq!(names, ["mystery.jar", "sodium.jar"]);
+        assert!(
+            items
+                .iter()
+                .all(|item| matches!(item.migration, ModMigration::Keep)),
+            "{items:?}"
+        );
+        assert!(server.received_requests().await.unwrap().is_empty());
+
+        for changed in [
+            target("1.20.4", LoaderChoice::Fabric),
+            target("1.20.1", LoaderChoice::Quilt),
+        ] {
+            let items = petalfall.plan_mod_migration(ID, &changed).await.unwrap();
+            assert!(
+                matches!(items[1].migration, ModMigration::Unadapted),
+                "{changed:?}"
+            );
+        }
     }
 
     /// CurseForge 的文件列表翻到页数上限还没完，按目标又挑不出版本：页外可能有，记查询失败而不是未适配。

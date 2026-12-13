@@ -323,14 +323,16 @@ function migrationOf(mod: InstalledMod, target: UpgradeTargetArg): ModMigrationW
   return { kind: "unadapted" };
 }
 
-function planMigration(id: string, target: UpgradeTargetArg): ModMigrationItemWire[] {
+function planMigration(id: string, current: InstallSpecDto | null, target: UpgradeTargetArg): ModMigrationItemWire[] {
   const mods = modsHandlers.list_mods({ versionId: id }) as InstalledMod[];
+  // 与后端一致：只换加载器版本时全部保持不变，不查平台
+  const onlyLoaderVersion = current !== null && target.loader !== null && current.mc_version === target.mc_version && current.loader === target.loader;
   return mods.map((mod) => ({
     file_name: mod.file_name,
     enabled: mod.enabled,
     title: mod.source !== null && mod.source.title !== null ? mod.source.title : mod.metadata !== null ? mod.metadata.name : null,
     source: mod.source,
-    migration: migrationOf(mod, target),
+    migration: onlyLoaderVersion ? { kind: "keep" } : migrationOf(mod, target),
   }));
 }
 
@@ -353,7 +355,7 @@ function previewUpgrade(args: MockArgs): UpgradePreviewWire {
     isolated: judgement.isolated,
     worlds: worlds === null ? [] : worlds,
     saves_bytes: savesBytes,
-    mods: skipMods ? [] : planMigration(id, target),
+    mods: skipMods ? [] : planMigration(id, judgement.current, target),
     blockers: judgement.blockers,
     clone,
   };

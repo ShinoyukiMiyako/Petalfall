@@ -120,6 +120,13 @@ describe("预检", () => {
     expect(preview.blockers).toEqual([]);
   });
 
+  it("只换加载器版本：所有 Mod 保持不变，不查平台", async () => {
+    setMockMigrationLookupFailure("modrinth", "gvQqBUqZ", "超时");
+    const preview = await previewInstanceUpgrade(FABRIC, { mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.10" });
+    expect(preview.mods.map((m) => m.migration.kind)).toEqual(["keep", "keep", "keep", "keep"]);
+    expect(preview.blockers).toEqual([]);
+  });
+
   it("目标是原版：有来源的 Mod 一律未适配", async () => {
     const preview = await previewInstanceUpgrade(FABRIC, { mc_version: "1.20.1", loader: null, loader_version: null });
     expect(preview.mods.map((m) => m.migration.kind)).toEqual(["unadapted", "unadapted", "unadapted", "unidentified"]);
