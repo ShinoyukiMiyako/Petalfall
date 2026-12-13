@@ -361,7 +361,7 @@ export const BACKEND_ERROR_TEXT = {
     ({ id, dependents }) => `“${id}” can't be renamed or deleted because other instances depend on it: ${listed(dependents)}.`,
     "The instance can't be renamed or deleted because other instances depend on it.",
   ),
-  instance_name_invalid: byKind("rule", INSTANCE_NAME,withDetail({ name: "text" }, ({ name }) => `“${name}” can't be used as an instance name.`, "This instance name can't be used.")),
+  instance_name_invalid: byKind("rule", INSTANCE_NAME, withDetail({ name: "text" }, ({ name }) => `“${name}” can't be used as an instance name.`, "This instance name can't be used.")),
   play_records_failed: withDetail(
     { renamed_to: "text" },
     ({ renamed_to }) => `The instance was renamed to “${renamed_to}”, but its play history couldn't be updated.`,

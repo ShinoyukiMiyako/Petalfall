@@ -28,7 +28,7 @@ describe("外观卡：卡面背景一行的说明", () => {
 describe("实例管理卡：名称一行的说明", () => {
   // 名称一行的说明槽只拿原说明与此刻这条错误、提示占位：每一条都不比原说明宽，出错、改对时这一行才不变高。
   // 确需更长的错误时，把最长的那条错误也放进说明槽的候选（备用最多两条，装得下）
-  it.each([...Object.entries(INSTANCE_NAME_ERROR), ["unreadable", INSTANCE_NAME_UNREADABLE.error("한")], ["note", INSTANCE_NAME_UNREADABLE.note("한")]])("名称的 %s 一句不比原说明宽", (_rule, message) => {
+  it.each([...Object.entries(INSTANCE_NAME_ERROR), ["unreadable", INSTANCE_NAME_UNREADABLE.error("한")], ["note", INSTANCE_NAME_UNREADABLE.note("한")], ["unsure", INSTANCE_NAME_UNREADABLE.unsure("한")]])("名称的 %s 一句不比原说明宽", (_rule, message) => {
     expect(displayWidth(message)).toBeLessThanOrEqual(displayWidth(SETTINGS_COPY.nameNote));
   });
 });

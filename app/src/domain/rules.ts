@@ -24,10 +24,14 @@ export function instanceNameError(name: string, existingIds: readonly string[], 
   return INSTANCE_NAME_UNREADABLE.error(ch);
 }
 
-/** 名字此刻不在交给 Java 的路径上（onJavaPath 为 false）、含 Java 读不了的字符时的提示：能用，开启版本隔离后就启动不了。别的情形为 null。 */
-export function instanceNameNote(name: string, onJavaPath: boolean): string | null {
-  const ch = onJavaPath ? null : unreadableNameChar(name);
-  return ch === null ? null : INSTANCE_NAME_UNREADABLE.note(ch);
+/**
+ * 改名与复制时，名字含 Java 读不了的字符却不拦（nameOnJavaPath 为 false）的提示，别的情形为 null。没隔离的现在能启动，开启版本
+ * 隔离后就启动不了；隔离读不出来的（已损坏、设置读不出）说不准，它们修好之后名字多半就在交给 Java 的路径上，不能说成现在没事。
+ */
+export function instanceNameNote(name: string, inst: Pick<InstanceSummary, "nameOnJavaPath" | "isolated">): string | null {
+  const ch = inst.nameOnJavaPath ? null : unreadableNameChar(name);
+  if (ch === null) return null;
+  return inst.isolated === null ? INSTANCE_NAME_UNREADABLE.unsure(ch) : INSTANCE_NAME_UNREADABLE.note(ch);
 }
 
 /** 后备名自己也是 Java 读不了的字时用它：中文界面配别的语言的系统，「整合包」整个用不了。 */

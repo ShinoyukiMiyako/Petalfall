@@ -40,7 +40,7 @@ describe("实例名校验", () => {
 
   it("合法名称返回 null", () => {
     expect(instanceNameError("Create 大冒险", ids)).toBeNull();
-    expect(instanceNameNote("Create 大冒险", false)).toBeNull();
+    expect(instanceNameNote("Create 大冒险", { nameOnJavaPath: false, isolated: false })).toBeNull();
   });
 });
 
@@ -59,14 +59,18 @@ describe("Java 读不了的字符", () => {
     expect(instanceNameError("생존", ids)).toBe("此电脑上的 Java 无法读取「생」，请更换此字符");
     expect(instanceNameError("樱花 \u{1F338}\u{1F338}", ids)).toBe(INSTANCE_NAME_UNREADABLE.error("\u{1F338}"));
     expect(instanceNameError("Café 樱花生存 2", ids)).toBeNull();
-    expect(instanceNameNote("생존", true)).toBeNull();
+    expect(instanceNameNote("생존", { nameOnJavaPath: true, isolated: true })).toBeNull();
   });
 
   it("名字此刻不在交给 Java 的路径上时不拦，提示开启版本隔离后启动不了；别的规则照拦", () => {
     expect(instanceNameError("생존", ids, null, false)).toBeNull();
-    expect(instanceNameNote("생존", false)).toBe(INSTANCE_NAME_UNREADABLE.note("생"));
-    expect(instanceNameNote("樱花生存", false)).toBeNull();
+    expect(instanceNameNote("생존", { nameOnJavaPath: false, isolated: false })).toBe(INSTANCE_NAME_UNREADABLE.note("생"));
+    expect(instanceNameNote("樱花生存", { nameOnJavaPath: false, isolated: false })).toBeNull();
     expect(instanceNameError("fabric", ids, null, false)).toBe(INSTANCE_NAME_ERROR.duplicate);
+  });
+
+  it("实例已损坏、隔离读不出来时说不准，提示可能无法启动，不说成开启隔离之后才不行", () => {
+    expect(instanceNameNote("생존", { nameOnJavaPath: false, isolated: null })).toBe("Java 无法读取「생」，实例可能无法启动");
   });
 
   it("mock 的说法与界面是同一句，detail 带上是哪个字符", () => {

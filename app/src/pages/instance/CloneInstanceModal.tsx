@@ -61,7 +61,7 @@ export function CloneInstanceModal({ inst, lockReason, onClose }: CloneInstanceM
   // 校验与提交用同一个去掉首尾空格的名字
   const trimmed = name.trim();
   const nameError = instanceNameError(trimmed, ids, null, inst.nameOnJavaPath);
-  const nameNote = instanceNameNote(trimmed, inst.nameOnJavaPath);
+  const nameNote = instanceNameNote(trimmed, inst);
   const preview = useClonePreview(inst.id);
   const gate = useLoadingGate(preview.status === "loading");
   // 能确认的只有已经摆出来的那份结果：加载门还亮着加载态时（含骨架至少停留的那段）不算回来

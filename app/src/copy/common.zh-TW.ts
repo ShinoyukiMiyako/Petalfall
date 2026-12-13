@@ -104,6 +104,7 @@ export const INSTANCE_NAME_ERROR = {
 export const INSTANCE_NAME_UNREADABLE = {
   error: (char: string) => `此電腦上的 Java 無法讀取「${char}」，請更換此字元`,
   note: (char: string) => `Java 無法讀取「${char}」，開啟版本隔離後將無法啟動`,
+  unsure: (char: string) => `Java 無法讀取「${char}」，實例可能無法啟動`,
 } satisfies Copy<typeof zh.INSTANCE_NAME_UNREADABLE>;
 
 export const OFFLINE_NAME_COPY = {

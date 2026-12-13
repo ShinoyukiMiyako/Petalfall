@@ -14,7 +14,7 @@ describe("外观卡：卡面背景一行的说明", () => {
 });
 
 describe("实例管理卡：名称一行的说明", () => {
-  it.each([...Object.entries(INSTANCE_NAME_ERROR), ["unreadable", INSTANCE_NAME_UNREADABLE.error("한")], ["note", INSTANCE_NAME_UNREADABLE.note("한")]])("名称的 %s 一句不比原说明宽", (_rule, message) => {
+  it.each([...Object.entries(INSTANCE_NAME_ERROR), ["unreadable", INSTANCE_NAME_UNREADABLE.error("한")], ["note", INSTANCE_NAME_UNREADABLE.note("한")], ["unsure", INSTANCE_NAME_UNREADABLE.unsure("한")]])("名称的 %s 一句不比原说明宽", (_rule, message) => {
     expect(displayWidth(message)).toBeLessThanOrEqual(displayWidth(SETTINGS_COPY.nameNote));
   });
 });

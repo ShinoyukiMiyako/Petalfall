@@ -126,6 +126,8 @@ export const INSTANCE_NAME_UNREADABLE = {
   error: (char: string) => `此电脑上的 Java 无法读取「${char}」，请更换此字符`,
   /** 实例此刻没有开启版本隔离，启动时用不到自己的名字：照收，只提示。 */
   note: (char: string) => `Java 无法读取「${char}」，开启版本隔离后将无法启动`,
+  /** 实例已损坏或设置读不出，说不准启动时用不用得到自己的名字：照收，只提示。 */
+  unsure: (char: string) => `Java 无法读取「${char}」，实例可能无法启动`,
 } as const;
 
 export const OFFLINE_NAME_COPY = {

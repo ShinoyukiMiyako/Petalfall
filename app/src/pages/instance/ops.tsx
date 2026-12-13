@@ -176,7 +176,7 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
   const name = inst.name;
 
   const nameError = (next: string) => (next.trim() === name ? null : instanceNameError(next.trim(), ids, id, inst.nameOnJavaPath));
-  const nameNote = (next: string) => (next.trim() === name ? null : instanceNameNote(next.trim(), inst.nameOnJavaPath));
+  const nameNote = (next: string) => (next.trim() === name ? null : instanceNameNote(next.trim(), inst));
 
   const rename = async (next: string): Promise<boolean> => {
     const trimmed = next.trim();
