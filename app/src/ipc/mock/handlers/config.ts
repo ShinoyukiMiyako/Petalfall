@@ -18,8 +18,8 @@ import type { MockArgs, MockHandlers, MockPersist } from "../types";
 
 export const MOCK_DATA_DIR = "D:\\Games\\Launcher";
 const DEFAULT_GAME_DIR = `${MOCK_DATA_DIR}\\.minecraft`;
-// 真后端给默认目录显示产品名；ipc/ 引用不到品牌常量，mock 用中性名字。
-const DEFAULT_DIR_NAME = "默认目录";
+// 真后端给默认目录显示界面语言下的产品名；ipc/ 引用不到品牌常量，mock 用中性名字。
+const DEFAULT_DIR_NAME: Readonly<Record<UiLanguage, string>> = { "zh-CN": "默认目录", "en-US": "Default directory", "zh-TW": "預設目錄" };
 
 // mock 的「磁盘」：这些目录视为存在。真后端限时探测磁盘，这里用集合代替。
 const SEED_DISK = [DEFAULT_GAME_DIR, "C:\\Users\\player\\AppData\\Roaming\\.minecraft", "D:\\HMCL\\.minecraft"];
@@ -154,10 +154,12 @@ function invalidGameDir(path: string, problem: GameDirectoryProblem): IpcError {
   return new IpcError("invalid_game_directory", `游戏目录 ${path} 不可用：${PROBLEM_TEXT[problem]}`, { path, problem });
 }
 
+/** 与后端 directory_name 一致：默认目录记下的若是某种语言的默认名，仍按此刻的界面语言显示。 */
 function directoryName(path: string): string {
   const named = extras.find((d) => samePath(d.path, path));
+  const unnamed = named === undefined || Object.values(DEFAULT_DIR_NAME).includes(named.name);
+  if (unnamed && samePath(path, DEFAULT_GAME_DIR)) return DEFAULT_DIR_NAME[config.language];
   if (named) return named.name;
-  if (samePath(path, DEFAULT_GAME_DIR)) return DEFAULT_DIR_NAME;
   const parts = path.split(/[\\/]/).filter(Boolean);
   const label = parts[parts.length - 1] === ".minecraft" ? parts[parts.length - 2] : parts[parts.length - 1];
   // 盘根这类没有任何一级名字的路径，显示路径本身。
@@ -512,7 +514,7 @@ function listGameDirectories(): GameDirectoryDto[] {
   ];
   for (const extra of extras) {
     if (samePath(extra.path, current)) continue;
-    listed.push({ name: extra.name, path: extra.path, is_current: false, available: disk.has(norm(extra.path)), version_count: versionCount(extra.path) });
+    listed.push({ name: directoryName(extra.path), path: extra.path, is_current: false, available: disk.has(norm(extra.path)), version_count: versionCount(extra.path) });
   }
   return listed;
 }

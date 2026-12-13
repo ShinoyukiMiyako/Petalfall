@@ -1803,7 +1803,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 ### 首次启动的提交
 
-探测其他启动器的目录（`discover_game_directories`）时，官方启动器的那一条按此刻的界面语言取名；登记时名字随路径写进 `config.json`，之后换语言不改。
+探测其他启动器的目录（`discover_game_directories`）时，官方启动器的那一条按此刻的界面语言取名；登记时名字随路径写进 `config.json`，之后换语言不改。数据目录下的默认游戏目录显示成产品名，始终跟着界面语言：切走时它的名字同样写进 `config.json`，读出来是任一种语言的产品名就换成此刻界面语言的那个，用户另起的名字照原样显示（`folders.rs` 的 `directory_name`）。目录列表、切换游戏目录的提示与移动实例的目标都用这个名字。
 
 首次启动向导离开第一步就调用 `complete_first_run`，用户回到第一步改了再离开会再调一次。命令层在第一次提交、建目录之前取一份基线（`FirstRunBaseline`：当时的目录记录，以及当时的当前目录在盘上是否存在），之后每次提交都先回到基线再套用本次的选择，结果与只提交最后一次相同：上一次选的目录不会被当成原来的当前目录收进额外目录，取消勾选的文件夹也不留着。基线记着上一次提交生效后的额外目录，提交时配置里多出来的（向导之外记进来的，例如启动时补完中断的实例移动记下的目标）并进基线、照样留着，只撤销向导自己上一次的选择；落盘成功才更新基线。基线只在进程内存里。
 
@@ -2227,6 +2227,6 @@ versions/<实例名>/
 | slug | petalfall | `APP_SLUG` | `app_slug!()` / `APP_SLUG` |
 | 仓库地址 | https://github.com/ShinoyukiMiyako/Petalfall | `REPO_URL` | `REPO_URL` |
 
-前端常量定义在 `app/src/lib/app-info.ts`，Rust 常量定义在 `petalfall-base` 的 `brand` 模块。繁体中文名用在繁体界面的文案里，Rust 侧用它的只有数据目录关卡的繁体对话框。Rust 用宏的形式提供，是为了能放进 `concat!`：User-Agent、元数据目录名、崩溃规则表都是编译期拼接的 `&'static str`。两边的取值由上面的品牌一致性测试保证相同；仓库地址另由 `petalfall-tauri` 资讯命令的测试 `repo_url_matches_frontend` 钉住（启动器资讯读这个仓库的 GitHub Releases）。自更新也从它推出两样：开发版在 GitHub 上的清单地址（`dev_endpoint()`），与 `github.com` 下载源必须落在的 Releases 附件前缀（见「自更新的清单与下载源」）；CI 生成清单时按工作流的 `$GITHUB_REPOSITORY` 拼地址，香港机的 `put-manifest` 却写死了同一个前缀，换仓库时它要一起改。
+前端常量定义在 `app/src/lib/app-info.ts`，Rust 常量定义在 `petalfall-base` 的 `brand` 模块。繁体中文名用在繁体界面的文案里，Rust 侧用在繁体界面下由后端写给用户的文字里：数据目录关卡的对话框、整合包的发布说明、默认游戏目录的名字。Rust 用宏的形式提供，是为了能放进 `concat!`：User-Agent、元数据目录名、崩溃规则表都是编译期拼接的 `&'static str`。两边的取值由上面的品牌一致性测试保证相同；仓库地址另由 `petalfall-tauri` 资讯命令的测试 `repo_url_matches_frontend` 钉住（启动器资讯读这个仓库的 GitHub Releases）。自更新也从它推出两样：开发版在 GitHub 上的清单地址（`dev_endpoint()`），与 `github.com` 下载源必须落在的 Releases 附件前缀（见「自更新的清单与下载源」）；CI 生成清单时按工作流的 `$GITHUB_REPOSITORY` 拼地址，香港机的 `put-manifest` 却写死了同一个前缀，换仓库时它要一起改。
 
 crate 名、Rust 类型名、IPC 事件名前缀 `petalfall://`、自定义协议 `petalfall-tex` 和环境变量名 `PETALFALL_*` 直接写成字面量，不引用品牌常量。前四者只在同一份构建内部使用；环境变量名是对外接口，改名后机器上设着的旧名不再生效。
