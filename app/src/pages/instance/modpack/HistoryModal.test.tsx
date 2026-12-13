@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-// 整合包更新记录弹窗：关着不读记录；空态；点开一行看这次改了什么；版本号与 Mod 名经第三方文字过滤；底栏的「回到上一版」。
+// 整合包更新记录弹窗：关着不读记录；空态；点开一行看这次改了什么；版本号与 Mod 名经第三方文字过滤；底栏的「回到上一版」
+// 与「改用整合包的配置」。
 import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { THIRD_PARTY_COPY } from "../../../copy/third-party";
@@ -29,11 +30,12 @@ const AFTER_UPDATE = modpackSyncStatusDto({ current: V650, rollback_target: { ba
 
 let setOpen: (open: boolean) => void;
 let onRollback: Mock<() => void>;
+let onAdopt: Mock<() => void>;
 
 function Harness({ initiallyOpen, rollbackLock }: { initiallyOpen: boolean; rollbackLock?: string }) {
   const [open, set] = useState(initiallyOpen);
   setOpen = set;
-  return <HistoryModal open={open} inst={INST} queryId={ID} rollbackLock={rollbackLock} onClose={() => set(false)} onRollback={() => onRollback()} />;
+  return <HistoryModal open={open} inst={INST} queryId={ID} rollbackLock={rollbackLock} onClose={() => set(false)} onRollback={() => onRollback()} onAdopt={() => onAdopt()} />;
 }
 
 const flush = () =>
@@ -41,9 +43,22 @@ const flush = () =>
     await settle(20);
   });
 
-async function mount({ history, status = AFTER_UPDATE, open = true, rollbackLock }: { history: ModpackHistoryEntryDto[]; status?: ModpackSyncStatusDto; open?: boolean; rollbackLock?: string }) {
+async function mount({
+  history,
+  status = AFTER_UPDATE,
+  adoptable = [],
+  open = true,
+  rollbackLock,
+}: {
+  history: ModpackHistoryEntryDto[];
+  status?: ModpackSyncStatusDto;
+  adoptable?: string[];
+  open?: boolean;
+  rollbackLock?: string;
+}) {
   ipc.overrides.set("modpack_update_history", () => history);
   ipc.overrides.set("modpack_sync_status", () => status);
+  ipc.overrides.set("modpack_adoptable_files", () => adoptable);
   render(
     <OverlayProvider>
       <Harness initiallyOpen={open} rollbackLock={rollbackLock} />
@@ -82,6 +97,7 @@ beforeEach(() => {
   stubMatchMedia(false);
   stubResizeObserver();
   onRollback = vi.fn();
+  onAdopt = vi.fn();
 });
 
 afterEach(() => {
@@ -210,5 +226,20 @@ describe("更新记录弹窗", () => {
     expect(entries()).toHaveLength(1);
     expect(footerButton(MODPACK_HISTORY_COPY.rollback)).toBeUndefined();
     expect(footerButton(MODPACK_HISTORY_COPY.close)).toBeDefined();
+  });
+
+  it("有可改用的配置时底栏给「改用整合包的配置」，点了交给区块", async () => {
+    await mount({ history: [modpackHistoryEntryDto()], adoptable: ["config/sodium-options.json"] });
+    expect(callsOf(ipc, "modpack_adoptable_files")).toEqual([{ id: ID }]);
+    const button = footerButton(MODPACK_HISTORY_COPY.adopt);
+    if (button === undefined) throw new Error("底栏没有「改用整合包的配置」");
+    act(() => button.click());
+    expect(onAdopt).toHaveBeenCalledTimes(1);
+  });
+
+  it("没有可改用的配置时不出现「改用整合包的配置」", async () => {
+    await mount({ history: [modpackHistoryEntryDto()] });
+    expect(footerButton(MODPACK_HISTORY_COPY.rollback)).toBeDefined();
+    expect(footerButton(MODPACK_HISTORY_COPY.adopt)).toBeUndefined();
   });
 });

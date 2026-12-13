@@ -426,6 +426,8 @@ pub fn run() {
             commands::modpack_sync::rollback_modpack,
             commands::modpack_sync::finish_modpack_update,
             commands::modpack_sync::modpack_update_history,
+            commands::modpack_sync::modpack_adoptable_files,
+            commands::modpack_sync::adopt_modpack_files,
             commands::modpack_sync::clear_modpack_backups,
             commands::modpack_sync::set_modpack_follow_level,
             // -- pack_gate --

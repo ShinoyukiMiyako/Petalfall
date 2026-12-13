@@ -9,7 +9,7 @@ import type { InstanceSummary } from "../domain/adapt";
 import { MAX_PARALLEL_TASKS, TASK_HISTORY_LIMIT } from "../domain/limits";
 import { sameGameDir } from "../domain/paths";
 import type { InstallPhase, Task, TaskKind, TaskPhase, TaskSpec } from "../domain/types";
-import { FINISH_MODPACK_UPDATE_COMMAND, MODPACK_SYNC_ERROR, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND } from "../ipc/modpack-sync";
+import { ADOPT_MODPACK_FILES_COMMAND, FINISH_MODPACK_UPDATE_COMMAND, MODPACK_SYNC_ERROR, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND } from "../ipc/modpack-sync";
 import { PACK_SIGNED_ERROR, PUBLISH_PACK_COMMAND, SUBSCRIBE_SIGNED_COMMAND } from "../ipc/pack-signed";
 
 export { PUBLISH_PACK_COMMAND, SUBSCRIBE_SIGNED_COMMAND };
@@ -94,6 +94,7 @@ export function taskDedupeKey(spec: TaskSpec): string {
     case UPDATE_MODPACK_COMMAND:
     case ROLLBACK_MODPACK_COMMAND:
     case FINISH_MODPACK_UPDATE_COMMAND:
+    case ADOPT_MODPACK_FILES_COMMAND:
       return `modpack_sync|${String(a.id).toLowerCase()}`;
     case CLONE_TASK_COMMAND:
       return `clone_instance|${String(a.id).toLowerCase()}|${String(a.newName).toLowerCase()}`;
@@ -188,7 +189,8 @@ export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
 export const UPGRADE_TASK_COMMAND = "upgrade_instance";
 
 /**
- * 写整个实例目录的命令（新建、导入、从其他启动器导入、补全、升级游戏版本，以及整合包的就地更新、回滚与中断后的收尾）：
+ * 写整个实例目录的命令（新建、导入、从其他启动器导入、补全、升级游戏版本，以及整合包的就地更新、回滚、中断后的收尾与
+ * 改用整合包的配置）：
  * 期间实例算「安装中」，后端的实例锁里它与这个实例上的任何别的事都互斥。
  */
 export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set([
@@ -201,18 +203,19 @@ export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set([
   UPDATE_MODPACK_COMMAND,
   ROLLBACK_MODPACK_COMMAND,
   FINISH_MODPACK_UPDATE_COMMAND,
+  ADOPT_MODPACK_FILES_COMMAND,
 ]);
 
-/** 整合包就地更新的三条任务命令：任务类别同导入（modpack），入队上下文与界面说法另算，见 modpackTaskOp。 */
-export const MODPACK_SYNC_COMMANDS: ReadonlySet<string> = new Set([UPDATE_MODPACK_COMMAND, ROLLBACK_MODPACK_COMMAND, FINISH_MODPACK_UPDATE_COMMAND]);
+/** 整合包就地更新的四条任务命令：任务类别同导入（modpack），入队上下文与界面说法另算，见 modpackTaskOp。 */
+export const MODPACK_SYNC_COMMANDS: ReadonlySet<string> = new Set([UPDATE_MODPACK_COMMAND, ROLLBACK_MODPACK_COMMAND, FINISH_MODPACK_UPDATE_COMMAND, ADOPT_MODPACK_FILES_COMMAND]);
 
 /**
  * 整合包任务在界面上算更新还是回滚，不是就地更新的任务为 null。中断后的收尾按方向算：继续完成（complete）是更新，
- * 回到中断前的版本（revert）是回滚。启动入口、取消确认等处都只经它判断，只看命令与参数，重启后从任务日志恢复的任务同样认得。
+ * 回到中断前的版本（revert）是回滚。改用整合包的配置同样取整合包的文件换掉实例里的，算更新。启动入口、取消确认等处都只经它判断，只看命令与参数，重启后从任务日志恢复的任务同样认得。
  */
 export function modpackTaskOp(task: Pick<Task, "spec">): "update" | "rollback" | null {
   const { command, args } = task.spec;
-  if (command === UPDATE_MODPACK_COMMAND) return "update";
+  if (command === UPDATE_MODPACK_COMMAND || command === ADOPT_MODPACK_FILES_COMMAND) return "update";
   if (command === ROLLBACK_MODPACK_COMMAND) return "rollback";
   if (command !== FINISH_MODPACK_UPDATE_COMMAND) return null;
   if (args.mode === "complete") return "update";
@@ -450,6 +453,8 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   modpack_sync_apply: 2,
   modpack_sync_restore: 2,
   modpack_sync_resume: 2,
+  // 覆盖文件要先把整包下到暂存区，同下载新版本的文件
+  modpack_sync_adopt: 10,
   foreign_read: 1,
   foreign_copy: 8,
   clone_copy: 6,

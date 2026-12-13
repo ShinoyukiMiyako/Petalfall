@@ -522,7 +522,7 @@ impl Petalfall {
 }
 
 /// 前置核对过的实例来源。
-enum BoundSource {
+pub(super) enum BoundSource {
     Platform {
         modpack: Box<InstanceModpack>,
         binding: Binding,
@@ -535,18 +535,18 @@ enum BoundSource {
 }
 
 /// 前置核对过的实例。
-struct Bound {
+pub(super) struct Bound {
     /// 实例名，也是版本目录名。
-    name: String,
-    version_dir: PathBuf,
-    source: BoundSource,
+    pub(super) name: String,
+    pub(super) version_dir: PathBuf,
+    pub(super) source: BoundSource,
 }
 
 /// 计划与更新共同的前置：游戏目录的记号、实例在、隔离着、没有没做完的更新、是平台或自托管签名整合包。
 ///
 /// 隔离着指实例的工作目录就是实例目录：不隔离时游戏读的 `mods/`、`config/` 是别的实例共用的，按这个实例的账本去
 /// 改会改到别人的文件。
-async fn preflight(petalfall: &Petalfall, id: &str) -> Result<Bound> {
+pub(super) async fn preflight(petalfall: &Petalfall, id: &str) -> Result<Bound> {
     petalfall.guard_game_dir(GuardMode::Use).await?;
     let version_dir = petalfall.existing_instance_dir(id).await?;
     let resolved = petalfall.resolve_working_dir(id).await?;
@@ -578,6 +578,27 @@ async fn preflight(petalfall: &Petalfall, id: &str) -> Result<Bound> {
     })
 }
 
+/// 实例缓存的已验签 `seen` 清单，没有为 None。
+pub(super) async fn seen_manifest(
+    version_dir: &Path,
+    binding: &SignedBinding,
+) -> Result<Option<SignedManifest>> {
+    let signer = SignerKey::from_base64(&binding.signer).map_err(|err| {
+        SignedSyncError::Manifest(
+            petalfall_modpack::sync_manifest::SyncManifestError::Signature(err),
+        )
+    })?;
+    let manifest_url = Url::parse(&binding.manifest_url)
+        .map_err(|err| SignedSyncError::LinkInvalid(format!("绑定中的清单地址无效：{err}")))?;
+    read_seen_with_fallback(
+        version_dir,
+        &signer,
+        &manifest_url,
+        &binding.confirmed_hosts,
+    )
+    .await
+}
+
 /// 由实例缓存的已验签 `seen` 清单构建签名档期望状态。
 ///
 /// 默认传 `include_new_hosts = false`：未确认新主机仅在 `update_modpack` 核验确认通过后放行。
@@ -588,21 +609,7 @@ async fn signed_desired_for(
     binding: &SignedBinding,
     version_id: &str,
 ) -> Result<DesiredState> {
-    let signer = SignerKey::from_base64(&binding.signer).map_err(|err| {
-        SignedSyncError::Manifest(
-            petalfall_modpack::sync_manifest::SyncManifestError::Signature(err),
-        )
-    })?;
-    let manifest_url = Url::parse(&binding.manifest_url)
-        .map_err(|err| SignedSyncError::LinkInvalid(format!("绑定中的清单地址无效：{err}")))?;
-    let Some(seen) = read_seen_with_fallback(
-        version_dir,
-        &signer,
-        &manifest_url,
-        &binding.confirmed_hosts,
-    )
-    .await?
-    else {
+    let Some(seen) = seen_manifest(version_dir, binding).await? else {
         return Err(SyncError::VersionUnavailable {
             version_id: version_id.to_owned(),
         }
@@ -680,7 +687,7 @@ fn binding_of(
 }
 
 /// 按平台分派期望状态构建（只需期望状态本身，如开工取目标与补账）。
-async fn desired_for(
+pub(super) async fn desired_for(
     petalfall: &Petalfall,
     binding: &Binding,
     version_id: &str,
@@ -1046,7 +1053,7 @@ fn update_phases(line: &LineChange, loader: Option<PackLoaderKind>) -> Vec<Insta
 
 /// 暂存区还要放下的字节：要放入的文件，远程下载的与从包里解出的都算。整包在复核时已经下好；换下来的旧文件同卷
 /// 改名进备份，不占新的空间。
-fn staged_bytes(items: &[PlanItem]) -> u64 {
+pub(super) fn staged_bytes(items: &[PlanItem]) -> u64 {
     items
         .iter()
         .filter(|item| matches!(item.action, Action::Add | Action::Replace { .. }))
@@ -1090,7 +1097,7 @@ pub(crate) fn settle_subscription(
 /// 应用日志写下之前的几段里，平台请求不经下载池、自己不看令牌：取消后立即放弃等待，不等平台慢慢回。只包丢下也不
 /// 留半截改动的段落（读盘、问平台、往暂存区里下、排日志步骤）；暂存文件与装加载器经下载池自己响应取消，收拾完再
 /// 返回，不在这里丢。
-async fn until_cancelled<T>(
+pub(super) async fn until_cancelled<T>(
     petalfall: &Petalfall,
     work: impl Future<Output = Result<T>>,
 ) -> Result<T> {
@@ -1103,7 +1110,7 @@ async fn until_cancelled<T>(
     }
 }
 
-fn stop_if_cancelled(petalfall: &Petalfall) -> Result<()> {
+pub(super) fn stop_if_cancelled(petalfall: &Petalfall) -> Result<()> {
     if petalfall.is_cancelled() {
         return Err(cancelled());
     }
@@ -1891,6 +1898,81 @@ mod tests {
         assert_eq!(modpack.version_id.as_deref(), Some("pv1"));
         assert!(store::load_journal(&dir).await.unwrap().is_none());
         assert!(store::load_history(&dir).await.unwrap().entries.is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_kept_config_can_take_the_pack_version_afterwards_and_rollback_brings_the_edit_back()
+    {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        mount_releases(&server, &[&V1, &V2]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_on(tmp.path(), &server);
+        let dir = import(&petalfall, "pv1").await;
+        put(&dir.join("config/a.toml"), b"x=mine");
+        update_to(&petalfall, "pv2", None).await.unwrap();
+        assert_eq!(read(&dir.join("config/a.toml")), b"x=mine");
+        assert_eq!(
+            petalfall.adoptable_pack_files(INSTANCE).await.unwrap(),
+            ["config/a.toml"]
+        );
+
+        // 清单过时（不在账本里的路径）时整次拒绝，什么都不动。
+        let err = petalfall
+            .adopt_pack_files(
+                INSTANCE,
+                &["config/a.toml".into(), "config/gone.toml".into()],
+                "task-adopt",
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, CoreError::PackSync(SyncError::AdoptUnavailable)),
+            "{err:?}"
+        );
+        assert_eq!(read(&dir.join("config/a.toml")), b"x=mine");
+
+        let outcome = petalfall
+            .adopt_pack_files(INSTANCE, &["config/a.toml".into()], "task-adopt", None)
+            .await
+            .unwrap();
+        assert_eq!(outcome.version.version_id, "pv2");
+        assert_eq!(read(&dir.join("config/a.toml")), b"x=2");
+        assert!(
+            petalfall
+                .adoptable_pack_files(INSTANCE)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let ledger = store::load_state(&dir).await.unwrap().unwrap();
+        let tracked = ledger.index()[&PathKey::of("config/a.toml")].clone();
+        assert_eq!(tracked.written, tracked.pack, "账本记成整合包写下的样子");
+        assert!(store::load_journal(&dir).await.unwrap().is_none());
+        let history = store::load_history(&dir).await.unwrap();
+        let entry = history.entries.last().unwrap();
+        assert_eq!(entry.id, outcome.history_id);
+        assert_eq!(entry.kind, Lenient::Known(HistoryKind::Adopt));
+        assert_eq!(entry.to.version_id, "pv2");
+        assert_eq!(entry.player_backed_up, ["config/a.toml"]);
+        let modpack = read_instance_modpack(&dir).await.unwrap().unwrap();
+        assert_eq!(modpack.version_id.as_deref(), Some("pv2"), "版本不变");
+
+        let status = petalfall.modpack_sync_status(INSTANCE).await.unwrap();
+        let target = status.rollback_target.unwrap();
+        assert_eq!(target.version.version_id, "pv1");
+        assert_eq!(target.adopted_backups.len(), 1);
+        petalfall
+            .rollback_modpack(INSTANCE, &target.pack_backup, true, "task-rb", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            read(&dir.join("config/a.toml")),
+            b"x=mine",
+            "回到上一版时放回改用之前玩家那份"
+        );
+        assert_eq!(read(&dir.join("mods/a-1.jar")), b"a1");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

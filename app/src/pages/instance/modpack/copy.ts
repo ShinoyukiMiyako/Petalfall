@@ -9,7 +9,7 @@ import * as zhTW from "./copy.zh-TW";
 
 const tables = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
-export const { MODPACK_CARD_COPY, MODPACK_HISTORY_COPY, MODPACK_ROLLBACK_COPY } = tables;
+export const { MODPACK_ADOPT_COPY, MODPACK_CARD_COPY, MODPACK_HISTORY_COPY, MODPACK_ROLLBACK_COPY } = tables;
 
 /** 连不上平台与卡上「更新」一行是同一句。 */
 export const MODPACK_PLAN_COPY = { ...tables.MODPACK_PLAN_COPY, offline: PACK_SOURCE_COPY.checkFailed } as const;

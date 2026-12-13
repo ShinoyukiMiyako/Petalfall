@@ -1842,7 +1842,7 @@ async fn is_regular_non_symlink(path: &Path) -> bool {
         .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
 }
 
-fn ensure_version_not_revoked(
+pub(crate) fn ensure_version_not_revoked(
     id: &str,
     binding: &Binding,
     version_id: &str,

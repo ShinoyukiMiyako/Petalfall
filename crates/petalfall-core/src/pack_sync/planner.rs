@@ -264,7 +264,7 @@ fn widest_cell<'a>(
 }
 
 /// D 落地后应有的校验值与大小：改写集合里改过的取改写之后的，其余取整合包声明的。
-fn landing(file: &DesiredFile) -> (&Checksum, u64) {
+pub(super) fn landing(file: &DesiredFile) -> (&Checksum, u64) {
     match &file.rewrite {
         Some(Rewrite::Changed { checksum, size }) => (checksum, *size),
         _ => (&file.pack, file.size),

@@ -594,6 +594,8 @@ export const BACKEND_ERROR_TEXT = {
   modpack_sync_rollback_unlisted: "The previous version is no longer in the platform's version list. Going back to it requires confirmation.",
   modpack_sync_disk_space: noSpace("the drive"),
   modpack_sync_nothing_pending: withDetail({ id: "text" }, ({ id }) => `“${id}” has no unfinished update.`, "The instance has no unfinished update."),
+  modpack_sync_adopt_unavailable:
+    "The selected config files couldn't be taken from the current version of the modpack. Reopen the update history and select them again, or update the modpack first.",
   // 带着 detail 时 state/errors 先按同一张表写好了
   pack_file_unavailable: (detail) => fileUnavailableText(String(detail.state)),
   pack_link_invalid: withDetail({ url: "text" }, ({ url }) => `${url} isn't a modpack link that can be recognized.`, "The modpack link couldn't be recognized."),

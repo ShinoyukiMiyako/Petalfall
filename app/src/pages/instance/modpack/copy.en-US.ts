@@ -59,8 +59,14 @@ export const MODPACK_CARD_COPY = {
     "If the game has been launched with this version, please change your Microsoft account password and sign out on all devices, check the other accounts you use, and run an antivirus scan of this computer.",
   openAccountPage: "Open Microsoft account page",
   contentChangedTitle: "The current version was changed after release",
-  unfinishedTitle: { update: "The modpack update didn't finish", rollback: "The modpack rollback didn't finish", unknown: "The modpack update didn't finish" },
+  unfinishedTitle: {
+    update: "The modpack update didn't finish",
+    rollback: "The modpack rollback didn't finish",
+    adopt: "Switching to the modpack's config files didn't finish",
+    unknown: "The modpack update didn't finish",
+  },
   unfinishedBody: (from: string, to: string) => `It was interrupted (${from} → ${to}). Continue it, or revert to the version before the interruption.`,
+  unfinishedAdoptBody: "Switching to the modpack's config files was interrupted. Continue it, or revert to the version before the interruption.",
   resume: "Continue",
   revert: "Revert",
   pendingLock: "The last modpack operation didn't finish. Continue or revert it first",
@@ -159,11 +165,12 @@ export const MODPACK_HISTORY_COPY = {
   empty: "No update history yet",
   loadFailed: "Couldn't read the update history",
   retry: "Retry",
-  kind: { update: "Updated", rollback: "Rolled back", finish: "Continued", revert: "Reverted", unknown: "Other" },
+  kind: { update: "Updated", rollback: "Rolled back", finish: "Continued", revert: "Reverted", adopt: "Config switched", unknown: "Other" },
   entry: (from: string, to: string) => `${from} → ${to}`,
   loader: (from: string, to: string) => `Loader ${from} → ${to}`,
   expand: (entry: string) => `Details for ${entry}`,
   rollback: "Go back to the previous version",
+  adopt: "Switch config files",
   close: "Close",
 } satisfies Copy<typeof zh.MODPACK_HISTORY_COPY>;
 
@@ -184,3 +191,18 @@ export const MODPACK_ROLLBACK_COPY = {
   cancel: "Cancel",
   confirm: "Roll back",
 } satisfies Copy<typeof zh.MODPACK_ROLLBACK_COPY>;
+
+export const MODPACK_ADOPT_COPY = {
+  title: "Use the modpack's config files",
+  body: (version: string) =>
+    `These config files had been modified, so updates kept their existing contents. Checked files will be switched to the versions in ${version} of the modpack. The modified files will be moved to the backup, and will be put back when you go back to the previous version.`,
+  planNote: "Checked config files will be switched to the modpack's version. The modified files will be moved to the backup.",
+  all: "Switch all to the modpack's version",
+  one: (path: string) => `Use the modpack's ${path}`,
+  empty: "No config files can be switched",
+  loading: "Reading config files…",
+  loadFailed: "Couldn't read the config files",
+  selectRequired: "Check the config files to switch first",
+  cancel: "Cancel",
+  confirm: "Switch",
+} satisfies Copy<typeof zh.MODPACK_ADOPT_COPY>;

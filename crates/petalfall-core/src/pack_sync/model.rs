@@ -622,6 +622,8 @@ pub struct RollbackTarget {
     pub pack_backup: String,
     /// 同一次更新的玩家备份；那次没换下玩家的文件、或已被清掉时为 None。
     pub player_backup: Option<String>,
+    /// 更新之后改用整合包的配置时换下的玩家文件，从旧到新。
+    pub adopted_backups: Vec<String>,
     pub version: VersionRef,
 }
 

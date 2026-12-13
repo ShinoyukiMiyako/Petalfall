@@ -19,7 +19,7 @@ import { bootOverrides, callsOf, configDto, deferred, instanceDto, resetRecorder
 import { modpackPlanDto } from "../../../test/modpack-update";
 import { BLOCKED_COPY } from "../../discover/copy";
 import { PickFolderProvider } from "../../discover/platform";
-import { MODPACK_PLAN_COPY } from "./copy";
+import { MODPACK_ADOPT_COPY, MODPACK_PLAN_COPY } from "./copy";
 import { PlanModal } from "./PlanModal";
 import type { PlanModalProps } from "./types";
 
@@ -216,7 +216,10 @@ describe("读取计划", () => {
     expect(kv(MODPACK_PLAN_COPY.kvDownload)).toBe("11.3 MB");
     expect(kv(MODPACK_PLAN_COPY.kvMods)).toBe("新增 1 · 更新 3 · 移除 1");
     expect(kv(MODPACK_PLAN_COPY.kvLoader)).toBe("Fabric 0.16.9 → Fabric 0.16.10，将随更新自动安装");
-    expect([...dialog().querySelectorAll<HTMLElement>("[data-section]")].map((el) => el.dataset.section)).toEqual(["added", "updated", "removed", "bundled", "kept"]);
+    expect([...dialog().querySelectorAll<HTMLElement>("[data-section]")].map((el) => el.dataset.section)).toEqual(["added", "updated", "removed", "bundled"]);
+    // 保留下来的配置另成可勾选的一节，默认都保留
+    expect(dialog().querySelector("[data-plan-kept]")).not.toBeNull();
+    expect(checkbox(MODPACK_ADOPT_COPY.one("config/sodium-options.json")).getAttribute("aria-checked")).toBe("false");
     expect(dialog().querySelector("[data-plan-reasons]")).toBeNull();
 
     await click(confirmButton());
@@ -378,6 +381,33 @@ describe("补账缺失的文件", () => {
     await click(confirmButton());
     expect(planCalls()).toHaveLength(2);
     expect(updateCalls().map((a) => [a.planDigest, a.confirmed])).toEqual([["d-2", ["content:mods/new.jar"]]]);
+    expect(closes).toBe(1);
+  });
+});
+
+describe("保留现有内容的配置", () => {
+  it("勾选改用整合包的版本后先按新选择重算，以新计划入队；改用的文件挪进可勾选的那一节，不进「换回整合包版本的文件」", async () => {
+    const adopt: PlanChoicesDto = { ...NO_CHOICES, adopt_pack: ["config/sodium-options.json"] };
+    const extra: ConfirmReasonDto = { key: "content:config/x.exe", kind: "content", path: "config/x.exe", rule: "executable_ext" };
+    ipc.overrides.set("plan_modpack_update", (args: IpcArgs) =>
+      (args.choices as PlanChoicesDto).adopt_pack.length === 0
+        ? modpackPlanDto({ digest: "d-1" })
+        : modpackPlanDto({ digest: "d-2", soft_kept: [], player_replaced: ["config/sodium-options.json"], reasons: [extra] }),
+    );
+    await mount();
+    await click(checkbox(MODPACK_ADOPT_COPY.one("config/sodium-options.json")));
+    expect(checkbox(MODPACK_ADOPT_COPY.all).getAttribute("aria-checked")).toBe("true");
+    expect(planCalls()).toHaveLength(1);
+
+    await click(confirmButton());
+    expect(planCalls().map((a) => a.choices)).toEqual([NO_CHOICES, adopt]);
+    // 新计划多出理由：换上它等再次确认，改用的文件仍在那一节里勾着
+    expect(updateCalls()).toEqual([]);
+    expect(checkbox(MODPACK_ADOPT_COPY.one("config/sodium-options.json")).getAttribute("aria-checked")).toBe("true");
+    expect(dialog().querySelector('[data-section="replaced"]')).toBeNull();
+
+    await click(confirmButton());
+    expect(updateCalls().map((a) => [a.planDigest, a.choices])).toEqual([["d-2", adopt]]);
     expect(closes).toBe(1);
   });
 });

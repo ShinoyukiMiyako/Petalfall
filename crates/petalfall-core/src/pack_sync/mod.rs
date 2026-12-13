@@ -8,6 +8,7 @@
 //! 落盘的五种文件都在实例的 `.petalfall/` 下（见 [`store`]），随实例移动；它们是新文件，旧版本不读，不加数据格式号。
 
 pub mod admin;
+pub mod adopt;
 pub mod apply;
 pub mod backfill;
 pub mod backups;

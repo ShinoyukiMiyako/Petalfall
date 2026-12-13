@@ -1,9 +1,9 @@
-// 整合包就地更新的按需查询：状态、版本表、更新计划、更新记录，以及回到上一版的预览。
+// 整合包就地更新的按需查询：状态、版本表、更新计划、更新记录、可改用整合包版本的配置，以及回到上一版的预览。
 // key 以「<前缀>:<实例 id>」命名，整合包任务结束、改动 Mod 后按前缀失效（见 store）。页面从这里引入整合包更新的类型，不直接引 ipc/。
 // 新版本检查沿用 queries/modpack-follow 的 useModpackUpdate（与头图同一个 key）。
 
 import { useEffect, useRef } from "react";
-import { listModpackVersions, modpackUpdateHistory, planModpackUpdate } from "../../ipc/modpack-sync";
+import { listModpackVersions, modpackAdoptableFiles, modpackUpdateHistory, planModpackUpdate } from "../../ipc/modpack-sync";
 import type { ModpackHistoryEntryDto, ModpackPlanDto, ModpackSyncStatusDto, ModpackVersionDto, PackVersionRefDto, PlanChoicesDto } from "../../ipc/modpack-sync";
 import { cancelTask } from "../../ipc/tasks";
 import { invalidate, useResource, type ResourceResult } from "../resource";
@@ -60,6 +60,8 @@ export const MODPACK_VERSIONS_RESOURCE = "modpack-versions";
 export const MODPACK_PLAN_RESOURCE = "modpack-plan";
 /** modpack-history:<id> —— 更新记录，新的在前。 */
 export const MODPACK_HISTORY_RESOURCE = "modpack-history";
+/** modpack-adoptable:<id> —— 此刻可以改用整合包版本的配置。读的是盘面，每次订阅上都先丢掉旧结果再取。 */
+export const MODPACK_ADOPTABLE_RESOURCE = "modpack-adoptable";
 
 export function modpackVersionsKey(id: string): string {
   return `${MODPACK_VERSIONS_RESOURCE}:${id}`;
@@ -144,6 +146,36 @@ export function useModpackPlan(id: string | null, versionId: string | null, choi
 
 export function useModpackHistory(id: string | null): ResourceResult<ModpackHistoryEntryDto[]> {
   return useResource(id === null ? null : modpackHistoryKey(id), () => modpackUpdateHistory(need(id, "实例")));
+}
+
+const adoptableKey = (id: string) => `${MODPACK_ADOPTABLE_RESOURCE}:${id}`;
+
+function readAdoptable(id: string | null): Promise<string[]> {
+  if (id === null) throw new Error("未启用的整合包查询被调用：缺实例");
+  return modpackAdoptableFiles(id);
+}
+
+/**
+ * 可以改用整合包版本的配置（路径，已排好）。玩家随时会在游戏外改配置，没有别的时机让它失效：每次从不订阅变成订阅
+ * （打开更新记录）都先丢掉缓存里的结果，读到的是这一刻的盘面。id 为 null 时不请求。
+ */
+export function useModpackAdoptable(id: string | null): ResourceResult<string[]> {
+  const k = id === null ? null : adoptableKey(id);
+  // 在订阅之前同步丢弃，理由同 useModpackPlan
+  const fresh = useRef<string | null>(null);
+  if (fresh.current !== k) {
+    fresh.current = k;
+    if (k !== null) invalidate(k);
+  }
+  return useResource(k, () => readAdoptable(id));
+}
+
+/**
+ * 同一份清单，不先丢掉：改用确认从更新记录打开，用的是记录刚读到的那份。这里再丢掉的话，退场中的记录弹窗还订阅着，
+ * 渲染途中的失效会去改它的状态。
+ */
+export function useModpackAdoptableAsRead(id: string | null): ResourceResult<string[]> {
+  return useResource(id === null ? null : adoptableKey(id), () => readAdoptable(id));
 }
 
 /** 上一版在不在平台上：在、不在版本表里、取表失败无法确认、版本表还在读。 */

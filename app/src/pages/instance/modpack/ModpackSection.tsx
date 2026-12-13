@@ -1,7 +1,8 @@
-// 概览页的整合包区块。平台整合包（Modrinth、CurseForge）画可更新的整合包卡，连同差异摘要、更新记录与回到上一版三个弹窗：
+// 概览页的整合包区块。平台整合包（Modrinth、CurseForge）画可更新的整合包卡，连同差异摘要、更新记录、回到上一版与改用
+// 整合包的配置几个弹窗；签名整合包画自己的卡，连同更新记录与改用整合包的配置：
 // 区块持有选中的目标版本与各弹窗的开关，卡与弹窗只经属性往来。本地文件导入的整合包只画不检查更新的卡，不取整合包状态、
 // 不挂弹窗。
-// 三个弹窗一直挂着、只切 open：关上后退场画完才收起，差异摘要的目标版本在关着时留着上一次的值供退场画完。
+// 弹窗一直挂着、只切 open：关上后退场画完才收起，差异摘要的目标版本在关着时留着上一次的值供退场画完。
 // 完成通知的「查看」经路由带来「打开更新记录」：区块打开记录后交回页面，由页面把它从路由里去掉。
 
 import { useEffect, useState } from "react";
@@ -16,6 +17,7 @@ import { ResubscribeSigned } from "../../shared/subscribe-signed/ResubscribeSign
 import type { InstanceOps } from "../ops";
 import { SIGNED_PACK_COPY } from "../signed-pack-copy";
 import { SignedPackCard } from "../SignedPackCard";
+import { AdoptModal } from "./AdoptModal";
 import { updateBlockReason, versionName } from "./card-model";
 import { HistoryModal } from "./HistoryModal";
 import { ModpackCard, UncheckedModpackCard } from "./ModpackCard";
@@ -48,14 +50,22 @@ function SignedSection({ inst, queryId, ops, openHistory, onHistoryOpened }: Mod
   const run = useRunner();
   const [resubscribeOpen, setResubscribeOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [adoptOpen, setAdoptOpen] = useState(false);
   const rollbackLock = status.status === "ready" ? updateBlockReason(ops, status.data, inst) : ops.modpackUpdateReason;
 
   useEffect(() => {
     if (!openHistory) return;
     setResubscribeOpen(false);
+    setAdoptOpen(false);
     setHistoryOpen(true);
     onHistoryOpened();
   }, [openHistory]);
+
+  // 记录里点「改用整合包的配置」：先关记录再开改用确认，两层弹窗不叠着
+  const adoptFromHistory = () => {
+    setHistoryOpen(false);
+    setAdoptOpen(true);
+  };
 
   const rollbackFromHistory = () => {
     setHistoryOpen(false);
@@ -110,18 +120,23 @@ function SignedSection({ inst, queryId, ops, openHistory, onHistoryOpened }: Mod
         rollbackLock={rollbackLock}
         onClose={() => setHistoryOpen(false)}
         onRollback={rollbackFromHistory}
+        onAdopt={adoptFromHistory}
       />
+      <AdoptModal open={adoptOpen} inst={inst} queryId={queryId} packName={inst.name} lock={rollbackLock} onClose={() => setAdoptOpen(false)} />
     </>
   );
 }
 
 function UpdatableSection({ inst, queryId, ops, openHistory, onHistoryOpened }: ModpackSectionProps) {
+  const pack = inst.modpack;
+  if (pack === null) throw new Error(`实例 ${inst.id} 没有整合包记录，不画可更新的整合包区块`);
   // 与卡订阅同一个 key，不多发请求：「回到上一版」此刻能不能点要看上次的操作是否未完成
   const status = useModpackSyncStatus(queryId);
   const [planTarget, setPlanTarget] = useState<PlanModalProps["target"]>(null);
   const [planOpen, setPlanOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false);
+  const [adoptOpen, setAdoptOpen] = useState(false);
   // 与卡上「回到上一版」同一口径：实例的锁与损坏、上次的整合包操作未完成、关了版本隔离。状态没读到时只看实例的锁，
   // 回滚确认自己会等状态读到再放开确认键
   const rollbackLock = status.status === "ready" ? updateBlockReason(ops, status.data, inst) : ops.modpackUpdateReason;
@@ -131,6 +146,7 @@ function UpdatableSection({ inst, queryId, ops, openHistory, onHistoryOpened }: 
     if (!openHistory) return;
     setPlanOpen(false);
     setRollbackOpen(false);
+    setAdoptOpen(false);
     setHistoryOpen(true);
     onHistoryOpened();
   }, [openHistory]);
@@ -157,6 +173,11 @@ function UpdatableSection({ inst, queryId, ops, openHistory, onHistoryOpened }: 
     openRollback();
   };
 
+  const adoptFromHistory = () => {
+    setHistoryOpen(false);
+    setAdoptOpen(true);
+  };
+
   return (
     <>
       <ModpackCard inst={inst} queryId={queryId} ops={ops} onPlan={plan} onOpenHistory={() => setHistoryOpen(true)} onRollback={openRollback} />
@@ -168,8 +189,10 @@ function UpdatableSection({ inst, queryId, ops, openHistory, onHistoryOpened }: 
         rollbackLock={rollbackLock}
         onClose={() => setHistoryOpen(false)}
         onRollback={rollbackFromHistory}
+        onAdopt={adoptFromHistory}
       />
       <RollbackModal open={rollbackOpen} inst={inst} queryId={queryId} lock={rollbackLock} onClose={() => setRollbackOpen(false)} />
+      <AdoptModal open={adoptOpen} inst={inst} queryId={queryId} packName={pack.name} lock={rollbackLock} onClose={() => setAdoptOpen(false)} />
     </>
   );
 }

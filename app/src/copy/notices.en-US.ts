@@ -108,6 +108,7 @@ export const ACTION_ERROR = {
   updateHold: "Couldn't save the update check setting",
   install: "Couldn't add to the download queue",
   updateModpack: "Couldn't start updating the modpack",
+  adoptModpack: "Couldn't start switching to the modpack's config files",
   probeNetwork: "Couldn't check the network connection",
   rollback: "Couldn't roll back",
   saveTemplate: "Couldn't save the default settings",

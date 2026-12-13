@@ -108,7 +108,7 @@ import type { InstalledRuntimeDto, JavaInstallationDto, RemoveJavaPathDto } from
 import * as launchIpc from "../ipc/launch";
 import { blockedFilesOf, claimBlockedFiles, claimBlockedFilesFromDownloads, downloadsFolder, parseBlockedFiles, type BlockedFileDto, type ClaimReportDto, type ModpackExportOptions, type ModpackExportOutcomeDto, type ModpackInstallOutcomeDto, type ModpackSource } from "../ipc/modpack";
 import * as modpackSyncIpc from "../ipc/modpack-sync";
-import { FINISH_MODPACK_UPDATE_COMMAND, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND, type FinishMode, type ModpackSyncOutcomeDto, type PlanChoicesDto, type SettableFollowLevel } from "../ipc/modpack-sync";
+import { ADOPT_MODPACK_FILES_COMMAND, FINISH_MODPACK_UPDATE_COMMAND, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND, type FinishMode, type ModpackSyncOutcomeDto, type PlanChoicesDto, type SettableFollowLevel } from "../ipc/modpack-sync";
 import * as modsIpc from "../ipc/mods";
 import * as packGateIpc from "../ipc/pack-gate";
 import type { GateMode, PackGateNoticeDto, PackGateVerdictDto, SignedNotice } from "../ipc/pack-gate";
@@ -124,7 +124,7 @@ import { network as appNetwork, type NetworkMonitor } from "./online";
 import { askPackGate, cancelPackGateFor, renamePackGatePrompt, requestAutoFollow } from "./pack-gate";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
 import { LAUNCHER_SETTINGS_RESOURCE } from "./queries/foreign";
-import { MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "./queries/modpack";
+import { MODPACK_ADOPTABLE_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "./queries/modpack";
 import { MODPACK_SYNC_STATUS_RESOURCE, MODPACK_UPDATE_RESOURCE, modpackSyncStatusKey } from "./queries/modpack-follow";
 import { requestModpackVersion } from "./queries/pack-link";
 import { SIGNED_STATUS_RESOURCE, signedStatusKey } from "./queries/pack-signed-card";
@@ -365,6 +365,15 @@ export interface ModpackRollbackSpec {
   allowUnlisted: boolean;
 }
 
+/** 改用整合包的配置的入参：paths 取此刻可改用的配置里勾选的那些。 */
+export interface ModpackAdoptSpec {
+  instanceId: string;
+  packName: string;
+  /** 当前版本的版本号，写进任务详情；不知道为 null。 */
+  version: string | null;
+  paths: readonly string[];
+}
+
 /** 处理上次中断的整合包操作：complete 继续完成，revert 回到中断前的版本。 */
 export interface ModpackFinishSpec {
   instanceId: string;
@@ -441,14 +450,14 @@ type TaskMeta =
   /** 移到别的游戏目录。目标名与路径以命令的返回为准，这里只记挂在哪个实例上。 */
   | { type: "move"; instanceId: string }
   /**
-   * 整合包的就地更新、回滚与中断后的收尾。与导入同属 modpack 类别，但不是新建：不生占位实例，实例页也不换成安装视图。
-   * op 由命令与参数推出（见 tasks 的 modpackTaskOp），决定完成通知的说法。
+   * 整合包的就地更新、回滚、中断后的收尾与改用整合包的配置。与导入同属 modpack 类别，但不是新建：不生占位实例，实例页也不换成
+   * 安装视图。op 由命令与参数推出（见 tasks 的 modpackTaskOp，改用配置另记 adopt），决定完成通知的说法。
    * launchAfter：启动前自动对齐或回滚触发的任务，落地后以本地模式再核对一次并带着同一份直达目标启动。
    */
   | {
       type: "modpack_update";
       instanceId: string;
-      op: "update" | "rollback";
+      op: "update" | "rollback" | "adopt";
       launchAfter?: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean };
     }
   /** 复制实例：instanceId 是源实例，newName 是新实例的名字。 */
@@ -613,6 +622,8 @@ export interface LauncherActions {
   updateModpack(spec: ModpackUpdateSpec): Promise<void>;
   rollbackModpack(spec: ModpackRollbackSpec): Promise<void>;
   finishModpackUpdate(spec: ModpackFinishSpec): Promise<void>;
+  /** 把更新时保留了现有内容的配置改用整合包当前版本的内容，版本不变；与上面三个同一条队列。 */
+  adoptModpackFiles(spec: ModpackAdoptSpec): Promise<void>;
   /** 整合包的跟随级别；写完让整合包状态失效重读。 */
   setModpackFollow(id: string, level: SettableFollowLevel): Promise<void>;
   /** 清除整合包更新留下的全部备份（旧版本与被换下的文件）；写完让整合包状态失效并通知。调用前由界面确认。 */
@@ -1000,6 +1011,8 @@ function metaFromSpec(task: Task): TaskMeta | null {
       if (op === null) throw new Error(`任务 ${command} 推不出整合包操作的方向`);
       return { type: "modpack_update", instanceId: strArg(args, "id", command), op };
     }
+    case ADOPT_MODPACK_FILES_COMMAND:
+      return { type: "modpack_update", instanceId: strArg(args, "id", command), op: "adopt" };
     case "import_foreign_instance":
     case SUBSCRIBE_SIGNED_COMMAND:
       // 与导入整合包同形：重启后不知道当时侧栏的余量，按「有空位就固定」处理
@@ -1193,6 +1206,7 @@ const INSTANCE_ARG: Readonly<Record<string, string>> = {
   [UPDATE_MODPACK_COMMAND]: "id",
   [ROLLBACK_MODPACK_COMMAND]: "id",
   [FINISH_MODPACK_UPDATE_COMMAND]: "id",
+  [ADOPT_MODPACK_FILES_COMMAND]: "id",
   // 与 install_modpack 同理
   import_foreign_instance: "name",
   [SUBSCRIBE_SIGNED_COMMAND]: "name",
@@ -1227,6 +1241,7 @@ const GAME_DIR_SCOPED_RESOURCES = [
   MODPACK_VERSIONS_RESOURCE,
   MODPACK_PLAN_RESOURCE,
   MODPACK_HISTORY_RESOURCE,
+  MODPACK_ADOPTABLE_RESOURCE,
   LAUNCHER_SETTINGS_RESOURCE,
   UPGRADE_RECORD_RESOURCE,
 ] as const;
@@ -1255,6 +1270,7 @@ const INSTANCE_SCOPED_RESOURCES = [
   MODPACK_VERSIONS_RESOURCE,
   MODPACK_PLAN_RESOURCE,
   MODPACK_HISTORY_RESOURCE,
+  MODPACK_ADOPTABLE_RESOURCE,
   CLONE_PREVIEW_RESOURCE,
   UPGRADE_PREVIEW_RESOURCE,
   UPGRADE_RECORD_RESOURCE,
@@ -2519,11 +2535,12 @@ export class LauncherStore {
   }
 
   /**
-   * 整合包的更新、回滚与收尾：同一实例同时只排一个，去重键不分这三条命令，撞上时提示的是已在队列里的那一个，不是这次想排的。
+   * 整合包的更新、回滚、收尾与改用配置：同一实例同时只排一个，去重键不分这四条命令，撞上时提示的是已在队列里的那一个，
+   * 不是这次想排的。
    */
   private enqueueModpackSync(
     draft: Omit<TaskDraft, "id" | "gameDir">,
-    op: "update" | "rollback",
+    op: "update" | "rollback" | "adopt",
     launchAfter?: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean },
   ): Task | null {
     const instanceId = draft.instanceId;
@@ -3478,7 +3495,7 @@ export class LauncherStore {
   private async landModpackSync(task: Task, meta: Extract<TaskMeta, { type: "modpack_update" }>, outcome: ModpackSyncOutcomeDto): Promise<void> {
     // modsChanged 已含整合包状态
     this.modsChanged(meta.instanceId);
-    for (const prefix of ["content", MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_UPDATE_RESOURCE]) invalidateResources(`${prefix}:${meta.instanceId}`);
+    for (const prefix of ["content", MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_ADOPTABLE_RESOURCE, MODPACK_UPDATE_RESOURCE]) invalidateResources(`${prefix}:${meta.instanceId}`);
     const mark = this.renames.length;
     await this.fetchInstances((raw) => this.withoutLanding(raw, task.id));
     const id = this.renamedSince(meta.instanceId, mark);
@@ -3489,7 +3506,7 @@ export class LauncherStore {
       if (outcome.unlinked.length === 0) return;
     }
     const version = packVersion(outcome.version.version_number);
-    const copy = meta.op === "update" ? TASK_TOAST.modpackUpdated(id, version) : TASK_TOAST.modpackRolledBack(id, version);
+    const copy = meta.op === "update" ? TASK_TOAST.modpackUpdated(id, version) : meta.op === "adopt" ? TASK_TOAST.modpackAdopted(id, version) : TASK_TOAST.modpackRolledBack(id, version);
     const body = outcome.unlinked.length === 0 ? copy.body : TASK_TOAST.modpackBodyWithUnlinked(copy.body, MODPACK_SYNC_COPY.unlinkedToast(outcome.unlinked.length));
     const action: ToastAction | undefined = elsewhere === null ? { label: TASK_TOAST.viewAction, to: { page: "instance", id, tab: "overview", open: "modpack-history" } } : undefined;
     this.pushToast("success", copy.title, body, action);
@@ -4657,6 +4674,14 @@ export class LauncherStore {
         const detail = TASK_TEXT.modpackUpdateDetail(packVersion(from), packVersion(to), id);
         const taskSpec = { command: FINISH_MODPACK_UPDATE_COMMAND, args: { id, mode: spec.mode } };
         store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, complete ? "update" : "rollback");
+      },
+      async adoptModpackFiles(spec) {
+        const id = spec.instanceId;
+        if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
+        const title = TASK_TEXT.modpackAdoptTitle(thirdPartyPlain(spec.packName, "project_name"));
+        const args = { id, paths: [...spec.paths] };
+        const detail = TASK_TEXT.modpackAdoptDetail(packVersion(spec.version), id);
+        store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: { command: ADOPT_MODPACK_FILES_COMMAND, args } }, "adopt");
       },
       async setModpackFollow(id, level) {
         await modpackSyncIpc.setModpackFollowLevel(id, level);

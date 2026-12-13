@@ -418,7 +418,8 @@ impl Petalfall {
                         })
                         .await?;
                     }
-                    None => {}
+                    // 改用配置不换版本，绑定不用结算。
+                    Some(JournalKind::Adopt) | None => {}
                 }
             } else {
                 match journal.kind.known() {
@@ -433,7 +434,7 @@ impl Petalfall {
                         })
                         .await?;
                     }
-                    None => {}
+                    Some(JournalKind::Adopt) | None => {}
                 }
             }
         }
@@ -441,7 +442,10 @@ impl Petalfall {
         rotate_backups(&dir, now).await?;
         if mode == FinishMode::Complete
             && let Some(journal) = &journal
-            && journal.kind == Lenient::Known(JournalKind::Update)
+            && matches!(
+                journal.kind.known(),
+                Some(JournalKind::Update | JournalKind::Adopt)
+            )
         {
             for root in staging_dirs_of(&dir, journal) {
                 let staging = StagingDir { root };

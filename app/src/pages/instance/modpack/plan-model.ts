@@ -1,5 +1,5 @@
 // 差异摘要的纯逻辑：弹窗的方向（更新还是更换版本）、需要确认的理由写成句子并排好先后、概要几行的取值、
-// 补账缺失文件的勾选与选择、确认时入队的参数、取计划失败时给哪条出路。弹窗只管画，判定都在这里。
+// 补账缺失文件与保留下来的配置的勾选与选择、确认时入队的参数、取计划失败时给哪条出路。弹窗只管画，判定都在这里。
 // 版本号、游戏版本、加载器版本、路径都是第三方文字：写成纯文字的经 thirdPartyPlain，路径留给 ThirdPartyText 画。
 
 import { LOADER_NAME } from "../../../copy/flows";
@@ -19,7 +19,8 @@ import {
 } from "../../../state/queries/modpack";
 import type { BlockedFileDto, ModpackUpdateSpec } from "../../../state/store";
 import type { CheckState } from "../../../ui/Checkbox";
-import { MODPACK_CHANGES_COPY, MODPACK_PLAN_COPY } from "./copy";
+import { planChanges, type ChangeSet } from "./ChangeSections";
+import { MODPACK_ADOPT_COPY, MODPACK_CHANGES_COPY, MODPACK_PLAN_COPY } from "./copy";
 
 /** update：同一条线上往新走；switch：换了游戏版本或加载器，或回到更早的版本。 */
 export type PlanDirection = "update" | "switch";
@@ -180,7 +181,7 @@ export function hasNewReasons(shown: ModpackPlanDto, fresh: ModpackPlanDto): boo
   return fresh.reasons.some((r) => !known.has(r.key));
 }
 
-// ---------------------------------------------------------------- 补账缺失的文件
+// ---------------------------------------------------------------- 补账缺失的文件与保留下来的配置
 
 export const NO_CHOICES: PlanChoicesDto = { restore_missing: [], keep_missing: [], adopt_pack: [] };
 
@@ -189,9 +190,27 @@ export function missingFiles(plan: ModpackPlanDto): readonly string[] {
   return plan.backfill === null ? [] : plan.backfill.missing;
 }
 
-/** 玩家的选择：缺失文件默认全部补回，取消勾选的（unchecked）记为保持不要。不在缺失清单里的勾选不算。 */
-export function choicesFor(missing: readonly string[], unchecked: ReadonlySet<string>): PlanChoicesDto {
-  return { restore_missing: [], keep_missing: missing.filter((path) => unchecked.has(path)), adopt_pack: [] };
+/**
+ * 「保留现有内容的配置」里能勾选改用整合包版本的那些：这份计划保留下来的，加上计划按 choices 已改用、排成换掉的。
+ * 勾选只让文件在这两处之间挪动，按新选择重算出的计划里列表不变；按路径排好，挪动时行不换位置。
+ */
+export function keptFiles(plan: Pick<ModpackPlanDto, "soft_kept" | "player_replaced">, choices: PlanChoicesDto): string[] {
+  const adopted = new Set(choices.adopt_pack);
+  return [...plan.soft_kept, ...plan.player_replaced.filter((path) => adopted.has(path))].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * 玩家的选择：缺失文件默认全部补回，取消勾选的（unchecked）记为保持不要；保留下来的配置默认保留，勾选的（adopted）改用
+ * 整合包的版本。不在两份清单里的勾选不算。
+ */
+export function choicesFor(missing: readonly string[], unchecked: ReadonlySet<string>, kept: readonly string[], adopted: ReadonlySet<string>): PlanChoicesDto {
+  return { restore_missing: [], keep_missing: missing.filter((path) => unchecked.has(path)), adopt_pack: kept.filter((path) => adopted.has(path)) };
+}
+
+/** 差异摘要里画的变更清单：保留下来的配置另画成可勾选的一节，按选择改用、排成换掉的那些也只在那一节里出现。 */
+export function shownChanges(plan: ModpackPlanDto, choices: PlanChoicesDto): ChangeSet {
+  const adopted = new Set(choices.adopt_pack);
+  return { ...planChanges(plan), replaced: plan.player_replaced.filter((path) => !adopted.has(path)), kept: [] };
 }
 
 /** 两份选择是不是同一份（不计先后）：计划的摘要含选择，只有同一份选择才能沿用那份计划的摘要。 */
@@ -211,9 +230,21 @@ export function restoreAllState(missing: readonly string[], unchecked: ReadonlyS
   return kept === missing.length ? false : "mixed";
 }
 
+/** 「全部改用整合包的版本」的勾选态：全勾为全选，一个都没勾为未选，其余为半选。 */
+export function adoptAllState(kept: readonly string[], adopted: ReadonlySet<string>): CheckState {
+  const picked = kept.filter((path) => adopted.has(path)).length;
+  if (picked === 0) return false;
+  return picked === kept.length ? true : "mixed";
+}
+
 /** 一行缺失文件的复选框名称：动作加路径，读屏逐行听得出是哪个文件。 */
 export function restoreLabel(path: string): string {
   return MODPACK_PLAN_COPY.missingRestore(thirdPartyPlain(path, "path"));
+}
+
+/** 一行保留下来的配置的复选框名称，口径同 restoreLabel。 */
+export function adoptLabel(path: string): string {
+  return MODPACK_ADOPT_COPY.one(thirdPartyPlain(path, "path"));
 }
 
 // ---------------------------------------------------------------- 入队

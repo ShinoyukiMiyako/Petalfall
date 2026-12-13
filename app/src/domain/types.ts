@@ -180,6 +180,7 @@ export const INSTALL_PHASES = [
   "modpack_sync_apply",
   "modpack_sync_restore",
   "modpack_sync_resume",
+  "modpack_sync_adopt",
   "foreign_read",
   "foreign_copy",
   "clone_copy",

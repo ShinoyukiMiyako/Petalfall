@@ -44,12 +44,16 @@ describe("版本的称呼与记录的摘要句", () => {
 
   it("摘要句写来回两版，起点不知道时写「版本未知」", () => {
     expect(historyEntryText(modpackHistoryEntryDto())).toBe("6.4.1 → 6.5.0");
-    expect(historyEntryText({ from: null, to: V650 })).toBe(`${MODPACK_CHANGES_COPY.versionUnknown} → 6.5.0`);
-    expect(historyEntryText({ from: V641, to: { ...V650, version_number: LOGIN_LINK } })).toBe(`6.4.1 → ${THIRD_PARTY_COPY.hidden}`);
+    expect(historyEntryText({ kind: "update", from: null, to: V650 })).toBe(`${MODPACK_CHANGES_COPY.versionUnknown} → 6.5.0`);
+    expect(historyEntryText({ kind: "update", from: V641, to: { ...V650, version_number: LOGIN_LINK } })).toBe(`6.4.1 → ${THIRD_PARTY_COPY.hidden}`);
+  });
+
+  it("改用整合包的配置不换版本，只写那一版", () => {
+    expect(historyEntryText({ kind: "adopt", from: V650, to: V650 })).toBe("6.5.0");
   });
 
   it("种类标签逐个对上文案，更新标强调色，认不出的种类只描边", () => {
-    for (const kind of ["update", "rollback", "finish", "revert", "unknown"] as const) expect(historyKind(kind).label).toBe(MODPACK_HISTORY_COPY.kind[kind]);
+    for (const kind of ["update", "rollback", "finish", "revert", "adopt", "unknown"] as const) expect(historyKind(kind).label).toBe(MODPACK_HISTORY_COPY.kind[kind]);
     expect(historyKind("update").tone).toBe("accent");
     expect(historyKind("rollback").tone).toBe("neutral");
     expect(historyKind("unknown").tone).toBe("outline");

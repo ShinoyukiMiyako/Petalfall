@@ -139,6 +139,8 @@ pub enum Provenance {
 pub enum JournalKind {
     Update,
     Rollback,
+    /// 把更新时保留下来的配置换成整合包当前版本里的内容，版本不变。
+    Adopt,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -153,6 +155,8 @@ pub enum BackupClass {
 pub enum BackupOrigin {
     Update,
     Rollback,
+    /// 只有 player 类；`replaced_by` 是当时的版本，回到上一版时与换成这一版的那次更新一起放回。
+    Adopt,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -162,6 +166,7 @@ pub enum HistoryKind {
     Rollback,
     Finish,
     Revert,
+    Adopt,
 }
 
 /// subscription.json。没有这个文件的平台实例按「提示」，本地文件导入的按「不跟随」。
@@ -488,8 +493,8 @@ pub struct BackupRecord {
     pub modpack_before: Option<InstanceModpack>,
     #[serde(default)]
     pub instance_json_blob: Option<String>,
-    /// pack 类才有：那次更新前 filled-options.json 里与被换下或删掉的模组默认设置相关的补行记账；
-    /// 回到上一版放回旧文件时一并恢复，免得启动器当初补的行被当成玩家改过。
+    /// 换下或删掉之前 filled-options.json 里与这些模组默认设置相关的补行记账，记在更新的 pack 类与改用配置的
+    /// player 类上；回到上一版放回旧文件时一并恢复，免得启动器当初补的行被当成玩家改过。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub filled_lines_before: BTreeMap<String, Vec<String>>,
     #[serde(flatten)]
