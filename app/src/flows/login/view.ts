@@ -21,6 +21,8 @@ export interface LoginView {
    */
   layoutKey: string;
   footer: ReactNode;
+  /** 底栏最左的辅助动作；不传就没有。 */
+  footerStart?: ReactNode;
   body: ReactNode;
 }
 

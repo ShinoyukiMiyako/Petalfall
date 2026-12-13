@@ -164,6 +164,7 @@ function HeroError({ error, retrying }: { error: Error; retrying: boolean }) {
  */
 function NoInstances() {
   const { openCreateInstance } = useShell();
+  const { go } = useNav();
   const busy = useLauncherSelector(gameDirectoryBusy);
   const dirs = useGameDirectories();
   const switchTo = useSwitchDirectory();
@@ -203,6 +204,12 @@ function NoInstances() {
                     <Button variant={suggestion === null ? "primary" : "secondary"} icon="plus" onClick={() => openCreateInstance()}>
                       {HOME_COPY.createInstance}
                     </Button>
+                    {/* 正文写着「或在发现页导入整合包」时才给：切换目录的建议那一面不提整合包 */}
+                    {suggestion === null && (
+                      <Button variant="secondary" icon="compass" onClick={() => go({ page: "discover", kind: "modpack" })}>
+                        {HOME_COPY.importModpack}
+                      </Button>
+                    )}
                   </div>
                 }
               />

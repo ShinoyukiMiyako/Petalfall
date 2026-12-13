@@ -902,6 +902,8 @@ export interface LauncherActions {
   /** commitFirstRun 加 finishFirstRun：提交后立即卸载向导。 */
   completeFirstRun(gameDir: string, extraDirectories: configIpc.NamedDirectoryDto[]): Promise<void>;
   togglePinServer(server: PinnedServerDto): Promise<void>;
+  /** 固定手动输入的一台；同一地址已经固定时不动，不像 togglePinServer 那样变成取消固定。 */
+  pinServer(server: PinnedServerDto): Promise<void>;
   /** 记住（instance 为 id）或忘掉（null）某台固定服务器「加入」时用的实例；与固定的读改写排在同一条链上。 */
   setPinnedServerInstance(address: string, instance: string | null): Promise<void>;
   reload(slice: Slice): Promise<void>;
@@ -5872,6 +5874,14 @@ export class LauncherStore {
           const pinned = current.some((s) => s.address === server.address);
           // 新固定的服务器还没选过加入用的实例
           await setPinnedServers(pinned ? current.filter((s) => s.address !== server.address) : [...current, { name: server.name, address: server.address, instance: null }]);
+        });
+      },
+      async pinServer(server) {
+        await store.queueServerPins(async () => {
+          const current = await listPinnedServers();
+          // 写法不同的同一台（主机大小写、省略的默认端口）由后端按地址身份去重，保留先固定的那条
+          if (current.some((s) => s.address === server.address)) return;
+          await setPinnedServers([...current, { name: server.name, address: server.address, instance: null }]);
         });
       },
       async setPinnedServerInstance(address, instance) {

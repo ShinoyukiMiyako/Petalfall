@@ -19,6 +19,8 @@ export const SUBSCRIBE_SIGNED_COPY = {
   staleHint: "The modpack manifest was updated while you were confirming. Reload the preview and check it before subscribing.",
   reloadPreview: "Reload preview",
   cancel: "Cancel",
+  docs: "View docs (Simplified Chinese)",
+  docsFailed: "Couldn't open the documentation",
   backToInput: "Edit link",
   confirmSubscribe: "Subscribe",
   confirmResubscribe: "Resubscribe",

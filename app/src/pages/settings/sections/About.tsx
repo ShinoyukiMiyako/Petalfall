@@ -9,7 +9,7 @@ import { REVOCATION_COPY } from "../../../copy/pack-follow";
 import { NOTICE_DIALOG_COPY } from "../../../copy/shell";
 import { formatDate } from "../../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../../domain/limits";
-import { APP_LICENSE, APP_NAME_EN, ASSET_LICENSE, buildInfo, ISSUES_URL, REPO_URL, type BuildInfo } from "../../../lib/app-info";
+import { APP_LICENSE, APP_NAME_EN, ASSET_LICENSE, buildInfo, DOCS_URL, ISSUES_URL, REPO_URL, type BuildInfo } from "../../../lib/app-info";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { useLauncherActions } from "../../../state/launcher";
@@ -244,6 +244,11 @@ function SupportCard() {
   return (
     <Card>
       <CardHeader title={ABOUT_COPY.supportTitle} icon="help" />
+      <SettingRow title={ABOUT_COPY.docs} description={ABOUT_COPY.docsDesc}>
+        <Button size="sm" variant="ghost" icon="external" onClick={() => void run(() => actions.openExternal(DOCS_URL), ABOUT_COPY.docsFailed)}>
+          {ABOUT_COPY.open}
+        </Button>
+      </SettingRow>
       {/* 不选实例：关于页只收落樱自身的日志与环境，实例的部分从实例的崩溃诊断页导出 */}
       <SettingRow title={DIAG_BUNDLE_COPY.action} description={DIAG_BUNDLE_COPY.launcherHint}>
         <Button size="sm" variant="ghost" icon="archive" loading={diagnostics.busy} onClick={() => void diagnostics.start(null)}>

@@ -149,13 +149,16 @@ export interface PinMenuPlan {
   overflow: number | null;
 }
 
+/** 加号菜单里留给服务器的可操作项：末尾的「输入地址…」总要占一项。 */
+export const PIN_MENU_SLOTS = MENU_MAX_ACTIONS - 1;
+
 /**
  * 加号菜单怎么排：菜单的可操作项有上限、也不支持子菜单，候选放得下就全部列出；放不下时列前面几台，
- * 最后一项留给「全部 N 台服务器」打开弹窗，这样每台服务器都有入口，菜单项数也不超过上限。
+ * 再留一项给「全部 N 台服务器」打开弹窗，这样每台服务器都有入口，连同「输入地址…」菜单项数也不超过上限。
  */
 export function pinMenuPlan(candidates: readonly PinnedServerDto[]): PinMenuPlan {
-  if (candidates.length <= MENU_MAX_ACTIONS) return { inline: [...candidates], overflow: null };
-  return { inline: candidates.slice(0, MENU_MAX_ACTIONS - 1), overflow: candidates.length };
+  if (candidates.length <= PIN_MENU_SLOTS) return { inline: [...candidates], overflow: null };
+  return { inline: candidates.slice(0, PIN_MENU_SLOTS - 1), overflow: candidates.length };
 }
 
 // ---------------------------------------------------------------- 加入服务器

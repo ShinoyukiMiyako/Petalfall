@@ -6,8 +6,10 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { formatBytes, formatIsoDate } from "../../../domain/format";
 import { thirdPartyPlain } from "../../../domain/third-party-text";
 import { UpdateNotes } from "../../../launch/UpdateNotes";
+import { DOCS_SUBSCRIBE_SIGNED_URL } from "../../../lib/app-info";
 import { useReflow } from "../../../lib/reflow";
 import { useShell } from "../../../shell/shell";
+import { useRunner } from "../../../shell/useRunner";
 import { describeError } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { previewSignedSubscription, type SignedMode, type SignedPreviewDto } from "../../../state/queries/pack-signed";
@@ -231,6 +233,7 @@ export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
   const restrictedDownloads = useLauncherSelector((s) => s.settings !== null && s.settings.downloadRestrictedCurseforgeFiles);
   const actions = useLauncherActions();
   const shell = useShell();
+  const run = useRunner();
   const bodyReflow = useReflow<HTMLDivElement>();
   const nameFieldId = useId();
 
@@ -370,6 +373,11 @@ export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
       closeOnScrim={false}
       dismissible={!submitting}
       layoutKey={layoutKey}
+      footerStart={
+        <Button variant="ghost" icon="external" onClick={() => void run(() => actions.openExternal(DOCS_SUBSCRIBE_SIGNED_URL), SUBSCRIBE_SIGNED_COPY.docsFailed)}>
+          {SUBSCRIBE_SIGNED_COPY.docs}
+        </Button>
+      }
       footer={footer}
     >
       {loading ? (

@@ -17,6 +17,7 @@ export const MICROSOFT_LOGIN_COPY = {
   fetching: "正在從 Microsoft 取得登入代碼…",
   stepOpen: "開啟驗證頁面",
   copyLink: "複製連結",
+  openPlain: "開啟網頁，手動輸入代碼",
   stepCode: "輸入下方的代碼",
   copyAndOpen: "複製並開啟網頁",
   waiting: "正在等待瀏覽器中的登入完成…",
@@ -89,4 +90,5 @@ export const NO_ACCOUNT_COPY = {
   body: "啟動遊戲需要一個帳號。正版玩家請新增 Microsoft 帳號，單人遊戲或離線伺服器可使用離線帳號。",
   addOffline: "新增離線帳號",
   addMicrosoft: "新增 Microsoft 帳號",
+  addAuthlib: "外置登入",
 } satisfies Copy<typeof zh.NO_ACCOUNT_COPY>;

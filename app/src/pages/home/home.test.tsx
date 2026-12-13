@@ -211,6 +211,15 @@ const dialog = () => {
   const all = [...document.querySelectorAll<HTMLElement>('[role="dialog"]')];
   return all.length === 0 ? null : all[all.length - 1];
 };
+function typeInto(input: HTMLInputElement, value: string) {
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  if (descriptor === undefined || descriptor.set === undefined) throw new Error("jsdom 的 input 没有 value 设置器");
+  const set = descriptor.set;
+  act(() => {
+    set.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
 const statLabel = (prefix: string) => {
   const el = [...document.querySelectorAll<HTMLElement>('[role="group"][aria-label]')].find((g) => g.getAttribute("aria-label")?.startsWith(prefix));
   if (el === undefined) throw new Error(`找不到数据块 ${prefix}`);
@@ -343,6 +352,15 @@ describe("主页：问候与继续游玩", () => {
     click(buttonByText("添加账户"));
     expect(nav.route).toEqual({ page: "accounts" });
   });
+
+  it("没有实例：空状态的「导入整合包」去发现页的整合包", async () => {
+    bootOverrides(ipc, { instances: [] });
+    instances = [];
+    await mount();
+    expect(buttonByText("导入整合包").getAttribute("data-variant")).toBe("secondary");
+    click(buttonByText("导入整合包"));
+    expect(nav.route).toEqual({ page: "discover", kind: "modpack" });
+  });
 });
 
 describe("主页：当前目录没有实例", () => {
@@ -368,6 +386,8 @@ describe("主页：当前目录没有实例", () => {
     expect(text()).not.toContain("暂无可继续的实例");
     expect(buttonByText("切换到 PCL2").getAttribute("data-variant")).toBe("primary");
     expect(buttonByText("新建实例").getAttribute("data-variant")).toBe("secondary");
+    // 这一面的正文不提整合包，也不给导入按钮
+    expect(() => buttonByText("导入整合包")).toThrow();
   });
 
   it("主按钮走切换流程：确认之后才切到那个目录", async () => {
@@ -1121,7 +1141,7 @@ describe("主页：固定的服务器", () => {
     expect(text()).toContain("127/500 在线");
     expect(text()).toContain("38 ms");
     await openMenu(buttonByLabel("固定服务器"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["本地localhost"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["本地localhost", "输入地址…"]);
     click(menuItem("本地"));
     await flush();
     expect(callsOf(ipc, "set_pinned_servers").at(-1)).toEqual({
@@ -1164,20 +1184,46 @@ describe("主页：固定的服务器", () => {
     expect(document.activeElement).toBe(buttonByLabel("晨星 的更多操作"));
   });
 
-  it("全部已固定时加号菜单只有一条禁用说明", async () => {
+  it("全部已固定时加号菜单只有一条禁用说明，「输入地址…」照常可用", async () => {
     pinned = [
       { name: "晨星", address: "play.example", instance: null },
       { name: "本地", address: "localhost", instance: null },
     ];
     await mount();
     await openMenu(buttonByLabel("固定服务器"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["所有服务器都已固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["所有服务器都已固定", "输入地址…"]);
     expect(menuItems()[0].getAttribute("aria-disabled")).toBe("true");
+    expect(menuItems()[1].hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("多人列表为空也能输入地址固定：名称留空交给后端用地址代替，地址去掉首尾空白；固定后关掉弹窗", async () => {
+    ipc.overrides.set("list_known_servers", () => []);
+    await mount();
+    await openMenu(buttonByLabel("固定服务器"));
+    expect(menuItems().map((el) => el.textContent)).toEqual(["多人游戏列表中暂无服务器", "输入地址…"]);
+    click(menuItem("输入地址…"));
+    await flush();
+    const form = dialog();
+    if (form === null) throw new Error("输入地址的弹窗没有打开");
+    const pinButton = buttonByText("固定", form);
+    // 没填地址时主按钮带原因禁用
+    expect(pinButton.getAttribute("aria-disabled")).toBe("true");
+    const [, address] = [...form.querySelectorAll<HTMLInputElement>("input")];
+    typeInto(address, "  friend.example:25566 ");
+    click(buttonByText("固定", form));
+    await flush();
+    expect(callsOf(ipc, "set_pinned_servers").at(-1)).toEqual({
+      servers: [
+        { name: "晨星", address: "play.example", instance: null },
+        { name: "", address: "friend.example:25566", instance: null },
+      ],
+    });
+    expect(form.closest("[inert]")).not.toBeNull();
   });
 
   it("多人列表里没固定的超过菜单上限：菜单列前几台加「全部 N 台服务器…」，弹窗里每台都能固定，固定一台少一台", async () => {
     const total = MENU_MAX_ACTIONS + 2;
-    const inlineCount = MENU_MAX_ACTIONS - 1;
+    const inlineCount = MENU_MAX_ACTIONS - 2;
     const many: KnownServerDto[] = Array.from({ length: total }, (_, i) => ({ name: `服${i + 1}`, address: `s${i + 1}.example`, pinned: false }));
     ipc.overrides.set("list_known_servers", () => many.map((k) => ({ ...k, pinned: pinned.some((p) => p.address === k.address) })));
     await mount();
@@ -1185,7 +1231,7 @@ describe("主页：固定的服务器", () => {
     const labels = menuItems().map((el) => el.textContent);
     expect(labels).toHaveLength(MENU_MAX_ACTIONS);
     expect(labels.slice(0, inlineCount)).toEqual(many.slice(0, inlineCount).map((k) => `${k.name}${k.address}`));
-    expect(labels[inlineCount]).toBe(`全部 ${total} 台服务器…`);
+    expect(labels.slice(inlineCount)).toEqual([`全部 ${total} 台服务器…`, "输入地址…"]);
 
     click(menuItem(`全部 ${total} 台服务器`));
     await flush();
@@ -1213,7 +1259,7 @@ describe("主页：固定的服务器", () => {
     click(buttonByText("关闭", picker()));
     await flush();
     await openMenu(buttonByLabel("固定服务器"));
-    expect(menuItems().at(-1)?.textContent).toBe(`全部 ${total - 1} 台服务器…`);
+    expect(menuItems().at(-2)?.textContent).toBe(`全部 ${total - 1} 台服务器…`);
   });
 
   // 固定的那一行连同焦点一起从列表里拿掉：焦点不能掉到 body，连续固定多台时停在原位置附近

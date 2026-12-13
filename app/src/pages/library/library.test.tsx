@@ -467,7 +467,7 @@ describe("实例库：筛选、搜索与空状态", () => {
     await afterMotion();
     expect(cardNames()).toEqual(["机械动力"]);
     setInput(input, "不存在");
-    expect(document.body.textContent).toContain("未找到名称包含「不存在」的实例。");
+    expect(document.body.textContent).toContain("未找到与「不存在」相关的实例。");
     setInput(input, "生存");
     view?.unmount();
     await mount();

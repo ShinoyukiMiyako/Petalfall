@@ -1,4 +1,5 @@
-// 「还没有账户」：启动拦截与「添加账户」入口在没有任何账户时弹出，二选一进入微软或离线登录。
+// 「还没有账户」：启动拦截与「添加账户」入口在没有任何账户时弹出，进入微软、离线或外置登录。
+// 外置登录用的人少，放在底栏左侧作辅助动作，主次两个按钮仍是微软与离线。
 // 保留原来的登录意图：由启动触发的，添加成功后照常继续那次启动。
 // 弹窗本身由 LoginFlow 渲染（各种登录共用一个），这里只算外框与主体交上去。
 
@@ -22,10 +23,16 @@ export const NoAccountDialog = memo(function NoAccountDialog({ intent, report }:
     kind: "no_account",
     title: NO_ACCOUNT_COPY.title,
     icon: "user",
-    size: "sm",
+    // 底栏三个按钮：英文界面里 sm 档放不下
+    size: "md",
     closeOnScrim: true,
     onClose: close,
     layoutKey: "",
+    footerStart: (
+      <Button variant="ghost" icon="server" onClick={() => void run(() => actions.openLogin("authlib", intent), ACTION_ERROR.authlib)}>
+        {NO_ACCOUNT_COPY.addAuthlib}
+      </Button>
+    ),
     footer: (
       // 微软登录用不了时，主按钮与初始焦点让给离线账户，回车落在能用的那个上
       <>
