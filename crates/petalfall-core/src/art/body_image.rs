@@ -72,23 +72,27 @@ impl BodyImageNet {
 
     /// 逐跳核对并跟随跳转，读回正文，最多 [`THUMB_MAX_BYTES`] 字节。整个过程（各跳与读正文）共用一个
     /// [`THUMB_TIMEOUT`] 的时限：图床每一跳各等满时限的话，一张图就能拖上好几倍。
-    /// 因为连不上、超时失败的，记下当时在连的主机。
+    /// 还没等到响应就连不上、超时的，记下当时在连的主机。已经回了响应、读正文时超时的不记：主机是通的，
+    /// 只是这张图大（几 MB 的动图）或线路慢，同一主机别的图照样取得到。
     pub(crate) async fn fetch(&self, url: Url) -> Result<Vec<u8>, ThumbError> {
         let origin = url.as_str().to_owned();
-        let mut host = String::new();
-        let outcome = tokio::time::timeout(THUMB_TIMEOUT, self.follow(url, &mut host)).await;
+        let mut connecting = None;
+        let outcome = tokio::time::timeout(THUMB_TIMEOUT, self.follow(url, &mut connecting)).await;
         match outcome {
             Ok(Ok(bytes)) => Ok(bytes),
             Ok(Err(err)) => {
                 if let ThumbError::Http { source, .. } = &err
                     && petalfall_base::http::network_failure(source).is_some()
+                    && let Some(host) = &connecting
                 {
-                    self.outages.note(&host, Instant::now());
+                    self.outages.note(host, Instant::now());
                 }
                 Err(err)
             }
             Err(_) => {
-                self.outages.note(&host, Instant::now());
+                if let Some(host) = &connecting {
+                    self.outages.note(host, Instant::now());
+                }
                 Err(ThumbError::TimedOut {
                     url: origin,
                     seconds: THUMB_TIMEOUT.as_secs(),
@@ -97,16 +101,22 @@ impl BodyImageNet {
         }
     }
 
-    async fn follow(&self, mut hop: Url, host: &mut String) -> Result<Vec<u8>, ThumbError> {
+    /// `connecting` 是正在连、还没回响应的那一跳的主机，收到响应就清掉。
+    async fn follow(
+        &self,
+        mut hop: Url,
+        connecting: &mut Option<String>,
+    ) -> Result<Vec<u8>, ThumbError> {
         for _ in 0..=MAX_REDIRECTS {
             admit(&hop, self.guard).map_err(|reason| refused(&hop, reason))?;
-            *host = hop.host_str().unwrap_or_default().to_ascii_lowercase();
-            if self.outages.down(host, Instant::now()) {
+            let host = hop.host_str().unwrap_or_default().to_ascii_lowercase();
+            if self.outages.down(&host, Instant::now()) {
                 return Err(ThumbError::HostUnreachable {
                     url: hop.into(),
-                    host: host.clone(),
+                    host,
                 });
             }
+            *connecting = Some(host);
             if !self.guard.allow_lan {
                 petalfall_base::http::check_host_not_lan(&hop)
                     .await
@@ -121,6 +131,7 @@ impl BodyImageNet {
                     },
                 }
             })?;
+            *connecting = None;
             let status = response.status();
             if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
                 let next = response
@@ -228,7 +239,7 @@ fn admit(url: &Url, guard: Guard) -> Result<(), HostRefusal> {
 }
 
 /// 刚连不上的主机。一篇介绍里同一个图床的图常有十几张，被墙的图床每张都要等满时限才失败，排着队一张张等下去，
-/// 后面的配图就一直停在骨架上。一张因为连不上、超时失败之后，[`OUTAGE_HOLD`] 之内这个主机的图直接按失败处理。
+/// 后面的配图就一直停在骨架上。一张因为连不上、等不到响应失败之后，[`OUTAGE_HOLD`] 之内这个主机的图直接按失败处理。
 #[derive(Default)]
 struct HostOutages(Mutex<HashMap<String, Instant>>);
 
@@ -463,6 +474,54 @@ mod tests {
             );
         }
         assert_eq!(server.received_requests().await.unwrap().len(), 2);
+    }
+
+    /// 回了响应、正文读到一半停住（几 MB 的动图碰上慢线路）：这张图失败，主机不记成连不上，同一主机别的图照常下。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn slow_body_does_not_hold_the_host() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stalled = Url::parse(&format!(
+            "http://{}/big.gif",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0_u8; 4096];
+            assert!(socket.read(&mut request).await.unwrap() > 0);
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nGIF89a")
+                .await
+                .unwrap();
+            socket.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+        // 读正文的静默上限调短，代替等满整次下载的时限：两条路都是收到响应之后才超时
+        let config = petalfall_base::http::HttpConfig {
+            read_timeout: Duration::from_millis(300),
+            ..Default::default()
+        };
+        let net = BodyImageNet::local(
+            petalfall_base::http::build_guarded_client_with(&config, true).unwrap(),
+        );
+        let err = net.fetch(stalled).await.unwrap_err();
+        assert!(
+            matches!(&err, ThumbError::Http { source, .. } if source.is_timeout()),
+            "{err:?}"
+        );
+
+        let server = MockServer::start().await;
+        serve(
+            &server,
+            "/small.png",
+            ResponseTemplate::new(200).set_body_bytes(b"PNGDATA".to_vec()),
+        )
+        .await;
+        assert_eq!(
+            net.fetch(url(&server, "/small.png")).await.unwrap(),
+            b"PNGDATA"
+        );
     }
 
     #[test]
