@@ -219,6 +219,25 @@ describe("下载队列：纯函数", () => {
       expect(start([resource("d1", "生存", "data_pack", { status: "running" }), pack("p1", "创造")], ["生存", "创造"])).toEqual([]);
     });
 
+    it("带着共用存档转成隔离的升级在复制共用存档：共用存档的别的实例装数据包、导出整合包等它，不带存档的升级不挡", () => {
+      const upgrade = (carryWorlds: string[] | null) =>
+        task("u1", {
+          kind: "instance_upgrade",
+          instanceId: "原版",
+          status: "running",
+          spec: {
+            command: "upgrade_instance",
+            args: { id: "原版", target: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, migrations: [], disable: [], backupWorlds: carryWorlds === null, ...(carryWorlds === null ? {} : { carryWorlds }) },
+          },
+        });
+      const shared = ["原版", "创造"];
+      expect(start([upgrade(["w1"]), resource("d1", "创造", "data_pack")], shared)).toEqual([]);
+      expect(start([upgrade([]), pack("p1", "创造")], shared)).toEqual([]);
+      expect(start([upgrade(["w1"]), resource("d1", "创造", "data_pack")], ["原版"]).map((t) => t.id)).toEqual(["d1"]);
+      expect(start([upgrade(null), resource("d1", "创造", "data_pack")], shared).map((t) => t.id)).toEqual(["d1"]);
+      expect(start([upgrade(null), pack("p1", "创造")], shared).map((t) => t.id)).toEqual(["p1"]);
+    });
+
     it("资源包与光影不写存档，不等存档任务", () => {
       const tasks = [world("w1", "生存", "backup_world", { status: "running" }), resource("r1", "生存", "resource_pack"), resource("s1", "生存", "shader")];
       expect(start(tasks).map((t) => t.id)).toEqual(["r1", "s1"]);
