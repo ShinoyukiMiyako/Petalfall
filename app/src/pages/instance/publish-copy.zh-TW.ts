@@ -27,7 +27,7 @@ export const PUBLISH_COPY = {
   retry: "重試",
   cancel: "取消",
   back: "上一步",
-  docs: "檢視使用說明文件",
+  docs: "檢視使用說明文件（簡體中文）",
   docsFailed: "無法開啟使用說明文件",
   nextToPublish: "下一步：金鑰與發布",
   startPublish: "發布整合包",

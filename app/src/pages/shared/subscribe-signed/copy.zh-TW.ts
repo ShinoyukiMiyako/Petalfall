@@ -15,7 +15,7 @@ export const SUBSCRIBE_SIGNED_COPY = {
   staleHint: "整合包清單在確認期間已更新，請重新取得預覽並核對後再訂閱。",
   reloadPreview: "重新取得預覽",
   cancel: "取消",
-  docs: "檢視使用說明文件",
+  docs: "檢視使用說明文件（簡體中文）",
   docsFailed: "無法開啟使用說明文件",
   backToInput: "返回修改連結",
   confirmSubscribe: "確認訂閱",
