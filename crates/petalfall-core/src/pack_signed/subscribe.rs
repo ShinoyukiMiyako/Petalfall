@@ -3675,6 +3675,14 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_bytes(shader_v1.to_vec()))
             .mount(&server)
             .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/files/{}/{extra_v1_sha256}",
+                &extra_v1_sha256[..2]
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(extra_v1.to_vec()))
+            .mount(&server)
+            .await;
 
         let payload_v2 = json!({
             "format": "petalfall-sync",
@@ -3704,6 +3712,12 @@ mod tests {
                     "sha256": shader_v1_sha256,
                     "size": shader_v1.len(),
                     "group": "shaders"
+                },
+                {
+                    "path": "resourcepacks/audio.zip",
+                    "sha256": extra_v1_sha256,
+                    "size": extra_v1.len(),
+                    "group": "audio"
                 }
             ]
         });
@@ -3762,6 +3776,27 @@ mod tests {
         );
         assert!(!update_outcome.backup_ids.is_empty());
 
+        // 更新之后反复改选可选组：每次都照第 2 版重新对齐，不占掉回到第 1 版要用的那份备份。
+        for groups in [
+            vec!["shaders".to_owned(), "audio".into()],
+            vec!["shaders".into()],
+            vec!["shaders".into(), "audio".into()],
+        ] {
+            facade
+                .set_signed_groups_with("全链路实例", &groups, &no_revocation)
+                .await
+                .unwrap();
+            match launch_gate(&facade, "全链路实例").await {
+                PackGateVerdict::Update {
+                    version_id,
+                    plan_digest,
+                    ..
+                } => apply_gate_update(&facade, "全链路实例", &version_id, plan_digest).await,
+                other => panic!("自动模式改选可选组应直接更新，实际为 {other:?}"),
+            }
+        }
+        assert!(version_dir.join("resourcepacks/audio.zip").exists());
+
         let status_v2 = facade
             .get_signed_status_with("全链路实例", &no_revocation)
             .await
@@ -3773,7 +3808,7 @@ mod tests {
             .checked_at
             .expect("取到清单的那次检查应记下时刻，更新落地后仍在");
 
-        // 回到上一版（serial 1），应恢复 v1 文件、移除 helper.jar，并暂停自动更新。
+        // 回到上一版（serial 1），应恢复 v1 文件、移除 helper.jar 与更新之后才选上的音效，并暂停自动更新。
         let pack_backup_id = update_outcome.backup_ids[0].clone();
         facade
             .rollback_modpack("全链路实例", &pack_backup_id, false, "task-e2e-rb", None)
@@ -3784,6 +3819,7 @@ mod tests {
             mod_v1
         );
         assert!(!version_dir.join("mods/helper.jar").exists());
+        assert!(!version_dir.join("resourcepacks/audio.zip").exists());
 
         let status_after_rb = facade
             .get_signed_status_with("全链路实例", &no_revocation)
