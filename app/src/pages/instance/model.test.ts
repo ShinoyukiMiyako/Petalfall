@@ -12,6 +12,7 @@ import {
   adjustModSort,
   autoJavaPick,
   batchAvailability,
+  batchLockAvailability,
   batchRemovalRelations,
   crashFixes,
   crashFixRowEstimate,
@@ -38,12 +39,15 @@ import {
   isPendingModUpdate,
   javaChoice,
   javaFit,
+  lockableRows,
+  lockedRows,
   markPackRows,
   matchSuspect,
   modCounts,
   modpackSyncHolds,
   modRows,
   modTotals,
+  offersUpdateAfter,
   overridesHeap,
   overviewBanner,
   packModCount,
@@ -820,25 +824,60 @@ describe("Mod 安装时间、新增标注与更新检查设置", () => {
     expect(isNewMod({ addedAt: NOW + DAY }, NOW)).toBe(true);
   });
 
-  it("忽略更新：筛选与计数只算 ignored，锁定的不算；被忽略的行即使还拿着旧的可更新项也不给更新", () => {
+  it("忽略更新：筛选与计数只算 ignored，锁定的不算；被忽略与锁在当前版本上的行即使还拿着旧的可更新项也不给更新", () => {
     const rows = modRows(
       [
         named("a.jar", "Alpha", { source: source("pa", 1, { kind: "ignored" }) }),
-        named("b.jar", "Bravo", { source: source("pb", 1, { kind: "pinned", version_id: "pb-v1" }) }),
+        named("b.jar", "Bravo", { source: source("pb", 1, { kind: "pinned", version_id: "pb-v2" }) }),
         named("c.jar.disabled", "Charlie", { source: source("pc", 1, { kind: "ignored" }) }),
         named("d.jar", "Delta"),
+        named("e.jar", "Echo", { source: source("pe", 1, { kind: "pinned", version_id: "pe-v1" }) }),
       ],
-      [candidate("a.jar", "2.0"), candidate("b.jar", "1.1")],
+      [candidate("a.jar", "2.0"), candidate("b.jar", "1.1"), candidate("e.jar", "1.1")],
     );
-    expect(modCounts(rows)).toEqual({ all: 4, enabled: 3, disabled: 1, outdated: 1, ignored: 2 });
+    expect(modCounts(rows)).toEqual({ all: 5, enabled: 4, disabled: 1, outdated: 1, ignored: 2 });
     expect(filterMods(rows, "", "ignored").map((r) => r.name)).toEqual(["Alpha", "Charlie"]);
     expect(filterMods(rows, "char", "ignored").map((r) => r.name)).toEqual(["Charlie"]);
-    expect(rows.map((r) => [r.name, r.hold === null ? null : r.hold.kind, r.update === null ? null : r.update.latest.version_number])).toEqual([
-      ["Alpha", "ignored", null],
-      ["Bravo", "pinned", "1.1"],
-      ["Charlie", "ignored", null],
-      ["Delta", null, null],
+    expect(rows.map((r) => [r.name, r.hold === null ? null : r.hold.kind, r.versionId, r.update === null ? null : r.update.latest.version_number])).toEqual([
+      ["Alpha", "ignored", "pa-v1", null],
+      ["Bravo", "pinned", "pb-v1", "1.1"],
+      ["Charlie", "ignored", "pc-v1", null],
+      ["Delta", null, null, null],
+      ["Echo", "pinned", "pe-v1", null],
     ]);
+  });
+
+  it("批量锁定与取消锁定：只对能做的做，都做不了时带原因禁用，更新检查设置上锁时两项都沿用锁的原因", () => {
+    const rows = modRows(
+      [
+        named("a.jar", "Alpha", { source: source("pa", 1) }),
+        named("b.jar", "Bravo", { source: source("pb", 1, { kind: "pinned", version_id: "pb-v1" }) }),
+        named("c.jar", "Charlie", { source: source("pc", 1, { kind: "ignored" }) }),
+        named("d.jar", "Delta"),
+      ],
+      null,
+    );
+    const pick = (...names: string[]) => rows.filter((r) => names.includes(r.name));
+    expect(lockableRows(pick("Alpha", "Bravo", "Charlie", "Delta")).map((r) => r.name)).toEqual(["Alpha"]);
+    expect(lockedRows(pick("Alpha", "Bravo", "Charlie", "Delta")).map((r) => r.name)).toEqual(["Bravo"]);
+    expect(batchLockAvailability(pick("Alpha", "Bravo"), undefined)).toEqual({ lock: undefined, unlock: undefined });
+    expect(batchLockAvailability(pick("Bravo", "Charlie"), undefined)).toEqual({ lock: MODS_COPY.batchNoneLockable, unlock: undefined });
+    expect(batchLockAvailability(pick("Alpha", "Delta"), undefined)).toEqual({ lock: undefined, unlock: MODS_COPY.batchNoneLocked });
+    expect(batchLockAvailability(pick("Delta"), undefined)).toEqual({ lock: MODS_COPY.localNoUpdates, unlock: MODS_COPY.batchNoneLocked });
+    const lock = "正在删除此实例";
+    expect(batchLockAvailability(pick("Alpha", "Bravo"), lock)).toEqual({ lock, unlock: lock });
+  });
+
+  it("换上某个版本后检查更新会不会再报：只看比它新、通道不比它不稳定的版本", () => {
+    const version = (id: string, date: string, channel: "release" | "beta" | "alpha") => ({ ...candidate("x.jar", id).latest, version_id: id, date_published: date, release_channel: channel });
+    const listed = [version("v4", "2026-04-01", "alpha"), version("v3", "2026-03-01", "beta"), version("v2", "2026-02-01", "release"), version("v1", "2026-01-01", "release")];
+    expect(offersUpdateAfter(listed[0], listed)).toBe(false);
+    // 正式版只认正式版：v3、v4 都不稳定，v2 是正式版
+    expect(offersUpdateAfter(listed[3], listed)).toBe(true);
+    expect(offersUpdateAfter(listed[2], listed)).toBe(false);
+    // 测试版认正式版与测试版：比它新的只有预览版
+    expect(offersUpdateAfter(listed[1], listed)).toBe(false);
+    expect(() => offersUpdateAfter(version("v9", "2026-05-01", "release"), listed)).toThrow("不在列出的版本里");
   });
 
   it("批量操作条的禁用原因：全启用、全停用、都没有更新、上锁", () => {

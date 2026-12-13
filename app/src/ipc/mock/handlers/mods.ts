@@ -692,6 +692,11 @@ function sameHold(a: UpdateHold | null, b: UpdateHold | null): boolean {
   return a.version_id === b.version_id;
 }
 
+/** 与后端 UpdateHold::after_switch 一致：更新、回滚把 Mod 从 from 换到 to 时，锁在 from 上的锁定跟到 to，别的设置照旧。 */
+export function holdAfterSwitch(hold: UpdateHold | null, from: string, to: string): UpdateHold | null {
+  return hold !== null && hold.kind === "pinned" && hold.version_id === from ? { kind: "pinned", version_id: to } : hold;
+}
+
 const changelogOverrides = new Map<string, string | null>();
 
 /** 测试与演示用：登记某个平台版本的更新日志原文（null 表示平台没写）；没登记的版本给一段固定的合成内容。 */
@@ -968,8 +973,9 @@ function checkUpdates(instance: MockInstance): UpdateCandidate[] {
   const found: UpdateCandidate[] = [];
   for (const key of keys) {
     const row = instance.ledger.find((r) => r.file_name === key);
-    // 忽略更新的 Mod 连版本列表都不去取
-    if (!row || (row.update_hold !== null && row.update_hold.kind === "ignored")) continue;
+    // 忽略更新与锁在当前版本上的 Mod 连版本列表都不去取
+    const hold = row === undefined ? null : row.update_hold;
+    if (!row || (hold !== null && (hold.kind === "ignored" || hold.version_id === row.version_id))) continue;
     const versions = newestFirst(projectVersions(row.platform, row.project_id)).filter((v) => matchesFilters(v, [mc], kinds));
     const latest = pickUpdate(versions, row.version_id, row.update_hold);
     if (latest === null) continue;
@@ -1001,7 +1007,7 @@ function place(instance: MockInstance, items: PlannedItem[]): void {
     if (v.file_size === null) throw new Error(`mock 目录里的版本 ${v.version_id} 缺少 file_size`);
     // 启用状态跟着 Mod 走，停用的旧版换下来新版也停用；卷宗与历史仍按启用态文件名记账，与后端一致
     instance.files.push({ file_name: wasDisabled ? `${target}${DISABLED_SUFFIX}` : target, size: v.file_size, modified_ms: Date.now(), metadata: null });
-    // 换版本还是同一个 Mod：装进实例的时刻与更新检查设置跟着走
+    // 换版本还是同一个 Mod：装进实例的时刻与更新检查设置跟着走，锁在原版本上的锁定改锁换上的版本
     instance.ledger.push({
       file_name: target,
       platform: v.platform,
@@ -1012,7 +1018,7 @@ function place(instance: MockInstance, items: PlannedItem[]): void {
       icon_url: item.icon_url,
       dependency_of: item.required_by,
       installed_at: previous ? previous.installed_at : at,
-      update_hold: previous ? previous.update_hold : null,
+      update_hold: previous ? holdAfterSwitch(previous.update_hold, previous.version_id, v.version_id) : null,
     });
     if (previous) {
       instance.history.push({

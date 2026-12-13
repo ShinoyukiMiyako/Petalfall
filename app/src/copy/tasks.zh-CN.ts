@@ -72,6 +72,8 @@ export const TASK_TEXT = {
     dependencies > 0 ? `到${instanceMention(instance)}，含 ${dependencies} 个前置` : `到${instanceMention(instance)}`,
   updateTitle: (modName: string) => `更新 ${modName}`,
   updateDetail: (from: string, to: string, instance: string) => `${from} → ${to} · ${instanceMention(instance)}`,
+  /** Mod 页「更换版本…」选定版本后的任务；详情与更新同用 updateDetail。 */
+  switchTitle: (modName: string) => `更换 ${modName} 的版本`,
   updateAllTitle: (count: number) => `更新 ${count} 个 Mod`,
   updateAllDetail: instanceMention,
   /** 更新任务的详情后面跟上没有照办的前置：通知会消失，这里留一份全文。 */
@@ -361,6 +363,9 @@ export const TASK_TOAST = {
   }),
   modUpdated: (mod: string, instance: string) => ({ title: `已更新 ${mod}`, body: `「${instance}」· 旧版本已保留，可回滚` }),
   modsUpdated: (count: number, instance: string) => ({ title: `已更新 ${count} 个 Mod`, body: `「${instance}」· 旧版本已保留，可回滚` }),
+  modSwitched: (mod: string, version: string, instance: string) => ({ title: `已将 ${mod} 更换为 ${version}`, body: `「${instance}」· 原版本已保留，可回滚` }),
+  /** 换上的版本比平台上较新的版本旧、又没锁定：检查更新会再报出来，通知带「锁定此版本」。 */
+  modSwitchedBehind: (mod: string, version: string, instance: string) => ({ title: `已将 ${mod} 更换为 ${version}`, body: `「${instance}」· 检查更新时仍将提示较新的版本` }),
   /** 更新不走确认计划：新版本要的必需前置没有照办时，完成通知之后补一条，正文写后端原文。 */
   updateDepsSkipped: (instance: string, notes: readonly string[]) => ({ title: `「${instance}」有 ${notes.length} 个前置需要注意`, body: notes.join("；") }),
   /** 「全部更新」重试时，上一次已经全部换好（或玩家另行更新、移除了），这一次没有要换的。 */
@@ -449,6 +454,7 @@ export const TASK_TOAST = {
     body: instances.length === 1 ? `安装到「${instances[0]}」` : `安装到 ${instances.length} 个实例，进度见下载任务`,
   }),
   launchAction: "启动",
+  lockVersionAction: "锁定此版本",
   /** 在资源管理器里选中刚生成的文件。 */
   revealAction: "打开所在文件夹",
   retryAction: "重试",

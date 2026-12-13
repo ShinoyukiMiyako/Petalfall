@@ -11,6 +11,7 @@ import {
   DISABLED_SUFFIX,
   assertNotBusy,
   hasFile,
+  holdAfterSwitch,
   mockHistoryPath,
   mockInstance,
   mockModsDir,
@@ -79,6 +80,7 @@ function rollback(versionId: string, instance: MockInstance, eventId: string): v
   const row = instance.ledger.find((r) => r.file_name === event.file_name);
   if (row) {
     row.file_name = event.old_file;
+    row.update_hold = holdAfterSwitch(row.update_hold, row.version_id, event.from_version);
     row.version_id = event.from_version;
     row.version_number = event.from_version_number;
   }

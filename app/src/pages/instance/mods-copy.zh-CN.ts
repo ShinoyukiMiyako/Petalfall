@@ -77,6 +77,13 @@ export const MODS_COPY = {
   ignoreUpdates: "忽略此 Mod 的更新",
   restoreUpdates: "恢复检查更新",
   localNoUpdates: "本地文件不参与更新检查",
+  viewDetails: "查看详情",
+  localNoDetails: "未能识别此文件的来源，无法打开详情",
+  switchVersion: "更换版本…",
+  localNoVersions: "未能识别此文件的来源，无法更换版本",
+  switchUpdating: "此 Mod 正在更新，完成后才能更换版本",
+  lockVersion: "锁定当前版本",
+  unlockVersion: "取消锁定",
   selectAll: "选择列出的全部 Mod",
   selectRow: (name: string) => `选择 ${name}`,
 
@@ -85,11 +92,15 @@ export const MODS_COPY = {
   batchDisable: "停用",
   batchUpdate: "更新",
   batchRemove: "移除",
+  batchLock: "锁定版本",
+  batchUnlock: "取消锁定",
   clearSelection: "取消选择",
   batchAllEnabled: "选中的 Mod 都已启用",
   batchAllDisabled: "选中的 Mod 都已停用",
   batchNoUpdates: "选中的 Mod 暂无可用更新",
   batchAllUpdating: "选中的 Mod 都已在更新",
+  batchNoneLockable: "选中的 Mod 都已锁定版本或不检查更新",
+  batchNoneLocked: "选中的 Mod 都未锁定版本",
   batchRemoveTitle: (count: number) => `移除 ${count} 个 Mod？`,
   batchRemoveBody: (count: number, size: number) => `选中的 ${count} 个文件（共 ${formatBytes(size)}）将移至回收站，需要时可从回收站还原。`,
   batchRemoveDependents: (names: readonly string[]) => `${names.join("、")} 以选中的 Mod 为前置，移除后可能无法加载。`,
@@ -163,6 +174,21 @@ export const UPDATE_PREVIEW_COPY = {
   confirm: (count: number) => `更新 ${count} 个`,
   nonePicked: "请至少勾选一个 Mod",
   packNote: (n: number) => `其中 ${n} 个来自整合包，下次更新整合包时将换回整合包的版本。`,
+} as const;
+
+/** 行更多菜单「更换版本…」打开的弹窗。 */
+export const SWITCH_VERSION_COPY = {
+  title: (name: string) => `更换 ${name} 的版本`,
+  subtitle: "列出与此实例匹配的版本。当前版本将保留，之后可在历史中回滚。",
+  listLabel: "可更换的版本",
+  current: "当前版本",
+  empty: "暂无与此实例匹配的版本",
+  loadFailed: "无法加载版本列表",
+  truncated: "CurseForge 上的文件过多，此处只列出其中一部分",
+  cancel: "取消",
+  confirm: "更换",
+  nonePicked: "请选择一个版本",
+  alreadyCurrent: "已是当前版本",
 } as const;
 
 // ---------------------------------------------------------------- 设置

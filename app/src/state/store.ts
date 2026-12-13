@@ -328,6 +328,19 @@ export interface SubscribeSignedSpec {
   loaderVersion: string | null;
 }
 
+/** Mod 页「更换版本…」选定的一次更换。 */
+export interface ModVersionChange {
+  /** 启用态文件名：与更新任务同一口径，正在换的文件按它认。 */
+  fileName: string;
+  /** 任务标题与通知里写的 Mod 名。 */
+  name: string;
+  /** 当前版本的写法（版本号，卷宗里没有时为版本 id），写进任务详情。 */
+  from: string;
+  version: modsIpc.ModVersionInfo;
+  /** 换上的版本比平台上较新的版本旧、又没设更新检查：完成通知带「锁定此版本」。 */
+  offerLock: boolean;
+}
+
 export interface InstallResourceSpec {
   resourceType: InstallableResourceType;
   platform: Platform;
@@ -435,6 +448,11 @@ type TaskMeta =
   | { type: "dep_repair"; instanceId: string; count: number }
   | { type: "resource"; instanceId: string; resourceType: InstallableResourceType; name: string }
   | { type: "update"; instanceId: string; name: string }
+  /**
+   * Mod 页「更换版本…」：与更新同一条命令。version 是换上的版本号、versionId 是它的平台版本 id；offerLock 为换上的比平台上
+   * 较新的版本旧、又没设更新检查，完成通知带「锁定此版本」。重启后恢复的任务推不出这些，按没有上下文处理。
+   */
+  | { type: "switch"; instanceId: string; name: string; version: string; versionId: string; offerLock: boolean }
   | { type: "updates"; instanceId: string }
   /** 备份、导出、恢复存档。world 是存档文件夹名，name 是任务标题与通知里写的存档名。 */
   | { type: "world"; instanceId: string; world: string; name: string; op: "backup" | "restore" | "export" }
@@ -689,6 +707,16 @@ export interface LauncherActions {
   repairModDependencies(instanceId: string, plan: modsIpc.DependencyRepairPlan): Promise<void>;
   /** 忽略（或锁定）这个 Mod 的更新；hold 为 null 恢复检查。只改记录不碰文件，游戏运行中也可用。 */
   setModUpdateHold(instanceId: string, fileName: string, name: string, hold: modsIpc.UpdateHold | null): Promise<void>;
+  /**
+   * 批量锁定（各锁在自己的当前版本上）或取消锁定：逐项写，一个失败不中断其余的，结束后按结果给一条通知；整次被拒照常抛出。
+   * 空数组直接报错（界面在没有可做的项时禁用入口）。
+   */
+  setModsLocked(instanceId: string, targets: readonly { fileName: string; versionId: string }[], locked: boolean): Promise<void>;
+  /**
+   * 把一个 Mod 换成同工程的另一个版本（Mod 页「更换版本…」）：与更新走同一条命令，旧文件留作回滚凭据，前置照更新的规则补，
+   * 变更历史记一条更新事件。
+   */
+  switchModVersion(instanceId: string, change: ModVersionChange): Promise<void>;
   installResource(spec: InstallResourceSpec): Promise<void>;
   rollback(instanceId: string, eventId: string): Promise<void>;
   /** launchAfter：装好后通知带「启动」这个实例；pinFor：装好后把这个实例的 Java 固定为新装的运行时。 */
@@ -1342,6 +1370,7 @@ function renamedMeta(meta: TaskMeta, from: string, to: string): TaskMeta {
     case "dep_repair":
     case "resource":
     case "update":
+    case "switch":
     case "updates":
     case "world":
     case "move":
@@ -3399,6 +3428,26 @@ export class LauncherStore {
         this.reportSkippedDeps(task.id, meta.instanceId, (result as modsIpc.ModUpdateOutcomeDto).skipped);
         return;
       }
+      case "switch": {
+        const outcome = result as modsIpc.ModUpdateOutcomeDto;
+        this.modsChanged(meta.instanceId);
+        if (meta.offerLock) {
+          const copy = TASK_TOAST.modSwitchedBehind(meta.name, meta.version, meta.instanceId);
+          // 换下来的文件名已作废：锁定按落盘的新文件名写卷宗
+          const hold: modsIpc.UpdateHold = { kind: "pinned", version_id: meta.versionId };
+          const action = instanceAction(meta.instanceId, (id) => ({
+            label: TASK_TOAST.lockVersionAction,
+            run: () => this.actions.setModUpdateHold(id, outcome.file_name, meta.name, hold),
+            errorTitle: ACTION_ERROR.updateHold,
+          }));
+          this.pushToast("success", copy.title, this.withRunningSuffix(meta.instanceId, copy.body), action);
+        } else {
+          const copy = TASK_TOAST.modSwitched(meta.name, meta.version, meta.instanceId);
+          this.pushToast("success", copy.title, this.withRunningSuffix(meta.instanceId, copy.body));
+        }
+        this.reportSkippedDeps(task.id, meta.instanceId, outcome.skipped);
+        return;
+      }
       case "updates": {
         // 重试时上一次尝试已经换掉的不再计入：通知只说这一次实际换了什么
         const { updated, skipped } = result as UpdatesOutcome;
@@ -4951,9 +5000,49 @@ export class LauncherStore {
         invalidateResources(`mod-updates:${instanceId}`);
         if (hold === null) store.pushToast("info", TOAST_COPY.updateRestored(name));
         else {
-          const copy = TOAST_COPY.updateIgnored(name);
+          const copy = hold.kind === "pinned" ? TOAST_COPY.versionLocked(name) : TOAST_COPY.updateIgnored(name);
           store.pushToast("info", copy.title, copy.body);
         }
+      },
+      async setModsLocked(instanceId, targets, locked) {
+        if (targets.length === 0) throw new Error("批量锁定或取消锁定至少要有一个 Mod");
+        if (store.instance(instanceId).status === "installing") throw new Error(STATE_ERROR_COPY.completingFiles(instanceId));
+        const failed: IpcError[] = [];
+        try {
+          for (const target of targets) {
+            try {
+              await modsIpc.setModUpdateHold(instanceId, target.fileName, locked ? { kind: "pinned", version_id: target.versionId } : null);
+            } catch (err) {
+              if (!isIpcError(err)) throw err;
+              failed.push(err);
+            }
+          }
+        } finally {
+          // 中途出了意外也已经写了前面几个：列表与可更新项不能停在动手之前
+          invalidateResources(`mods:${instanceId}`);
+          invalidateResources(`mod-updates:${instanceId}`);
+        }
+        if (failed.length > 0) {
+          const title = locked ? TOAST_COPY.modsLockFailed(failed.length) : TOAST_COPY.modsUnlockFailed(failed.length);
+          store.pushToast("warning", title, batchFailureReason(failed));
+          return;
+        }
+        store.pushToast("info", locked ? TOAST_COPY.modsLocked(targets.length) : TOAST_COPY.modsUnlocked(targets.length));
+      },
+      async switchModVersion(instanceId, change) {
+        store.assertModsEditable(instanceId);
+        const to = change.version.version_number;
+        store.enqueue(
+          {
+            kind: "mod",
+            title: TASK_TEXT.switchTitle(change.name),
+            detail: TASK_TEXT.updateDetail(change.from, to, instanceId),
+            instanceId,
+            spec: { command: "update_mod", args: { versionId: instanceId, fileName: change.fileName, modVersionId: change.version.version_id } },
+          },
+          { type: "switch", instanceId, name: change.name, version: to, versionId: change.version.version_id, offerLock: change.offerLock },
+          change.name,
+        );
       },
       async installResource(spec) {
         const enqueued: string[] = [];

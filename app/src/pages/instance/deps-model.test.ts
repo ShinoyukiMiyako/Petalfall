@@ -16,6 +16,7 @@ function row(fileName: string, name: string, over: Partial<ModRow> = {}): ModRow
     seed: name,
     platform: null,
     projectId: null,
+    versionId: null,
     dependencyOf: null,
     dependencyOfProject: null,
     update: null,

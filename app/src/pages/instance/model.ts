@@ -12,6 +12,7 @@ import type { LaunchView, LaunchViewKind } from "../../launch/launchView";
 import { compareText } from "../../lib/i18n";
 import type { FinishedItem } from "../../lib/progress-display";
 import type { GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
+import type { ModVersionInfo } from "../../state/queries/discover";
 import { sameAdmission } from "../../state/selectors";
 import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
 import type { ManagedModDto } from "../../state/queries/modpack";
@@ -485,11 +486,13 @@ export interface ModRow {
   seed: string;
   platform: "modrinth" | "curseforge" | null;
   projectId: string | null;
+  /** 卷宗里记的当前平台版本；本地文件没有来源记录，为 null。 */
+  versionId: string | null;
   /** 作为谁的前置被带进来的（那个 Mod 的显示名）；对不上已装 Mod 时为 null。 */
   dependencyOf: string | null;
   /** 带它进来的工程 id（对不上已装 Mod 时也保留，用于移除确认里的说明）。 */
   dependencyOfProject: string | null;
-  /** 已忽略更新的行恒为 null：设置刚改、可更新项还没重取时也不再给「更新」。 */
+  /** 已忽略更新与锁在当前版本上的行恒为 null：设置刚改、可更新项还没重取时也不再给「更新」。 */
   update: UpdateCandidate | null;
   size: number;
   modId: string | null;
@@ -519,8 +522,9 @@ export function modRows(mods: readonly InstalledMod[], updates: readonly UpdateC
     const depProject = source === null ? null : source.dependency_of;
     const depName = depProject === null ? undefined : nameByProject.get(depProject);
     const hold = source === null ? null : source.update_hold;
-    const ignored = hold !== null && hold.kind === "ignored";
-    const update = updates === null || ignored ? undefined : updates.find((u) => u.file_name === enabledFileName(m.file_name));
+    // 锁在当前版本上与忽略一样没有可报的更新，后端也不查它
+    const silenced = hold !== null && (hold.kind === "ignored" || (source !== null && hold.version_id === source.version_id));
+    const update = updates === null || silenced ? undefined : updates.find((u) => u.file_name === enabledFileName(m.file_name));
     const version = meta !== null && meta.version !== null ? meta.version : source !== null ? source.version_number : null;
     return {
       fileName: m.file_name,
@@ -533,6 +537,7 @@ export function modRows(mods: readonly InstalledMod[], updates: readonly UpdateC
       seed: meta !== null ? meta.mod_id : enabledFileName(m.file_name),
       platform: source === null ? null : source.platform,
       projectId: source === null ? null : source.project_id,
+      versionId: source === null ? null : source.version_id,
       dependencyOf: depName === undefined ? null : depName,
       dependencyOfProject: depProject,
       update: update === undefined ? null : update,
@@ -645,6 +650,40 @@ export function batchAvailability(selected: readonly ModRow[], lock: string | un
     update: updatable.length === 0 ? MODS_COPY.batchNoUpdates : updatable.every(isUpdating) ? MODS_COPY.batchAllUpdating : undefined,
     remove: undefined,
   };
+}
+
+/** 能锁定版本的行：有来源、尚未设置更新检查。忽略更新的要先恢复检查，锁定与忽略各有各的撤销。 */
+export function lockableRows(rows: readonly ModRow[]): ModRow[] {
+  return rows.filter((r) => r.platform !== null && r.hold === null);
+}
+
+/** 已锁定版本的行。 */
+export function lockedRows(rows: readonly ModRow[]): ModRow[] {
+  return rows.filter((r) => r.hold !== null && r.hold.kind === "pinned");
+}
+
+/**
+ * 批量操作条「锁定版本」「取消锁定」的禁用原因；undefined 为可用。只改记录、不碰 jar，锁的是更新检查设置的那一条
+ * （holdLock），游戏运行不挡。选中项里没有能做的就带原因禁用，有就只对能做的那几个做。
+ */
+export function batchLockAvailability(selected: readonly ModRow[], holdLock: string | undefined): { lock: string | undefined; unlock: string | undefined } {
+  if (holdLock !== undefined) return { lock: holdLock, unlock: holdLock };
+  const noneLockable = selected.every((r) => r.platform === null) ? MODS_COPY.localNoUpdates : MODS_COPY.batchNoneLockable;
+  return {
+    lock: lockableRows(selected).length > 0 ? undefined : noneLockable,
+    unlock: lockedRows(selected).length > 0 ? undefined : MODS_COPY.batchNoneLocked,
+  };
+}
+
+/**
+ * 换上 target 之后，检查更新会不会又把列表里更新的版本报出来：与后端挑更新同一条通道规则，正式版只认正式版，测试版认正式版与测试版，
+ * 预览版三种都认。versions 按发布时间倒序。换到旧版本时据此提示可以锁定。
+ */
+export function offersUpdateAfter(target: ModVersionInfo, versions: readonly ModVersionInfo[]): boolean {
+  const rank: Readonly<Record<ModVersionInfo["release_channel"], number>> = { release: 0, beta: 1, alpha: 2 };
+  const at = versions.findIndex((v) => v.version_id === target.version_id);
+  if (at === -1) throw new Error(`版本 ${target.version_id} 不在列出的版本里`);
+  return versions.slice(0, at).some((v) => rank[v.release_channel] <= rank[target.release_channel] && v.date_published > target.date_published);
 }
 
 const NEW_MOD_MS = 7 * 24 * 60 * 60 * 1000;

@@ -93,6 +93,13 @@ export const MODS_COPY = {
   ignoreUpdates: "Ignore updates for this mod",
   restoreUpdates: "Resume update checks",
   localNoUpdates: "Local files aren't included in update checks",
+  viewDetails: "View details",
+  localNoDetails: "This file's source couldn't be identified, so its details can't be opened",
+  switchVersion: "Change version…",
+  localNoVersions: "This file's source couldn't be identified, so its version can't be changed",
+  switchUpdating: "This mod is being updated. Its version can be changed after the update finishes",
+  lockVersion: "Lock current version",
+  unlockVersion: "Unlock version",
   selectAll: "Select all listed mods",
   selectRow: (name: string) => `Select ${name}`,
 
@@ -101,11 +108,15 @@ export const MODS_COPY = {
   batchDisable: "Disable",
   batchUpdate: "Update",
   batchRemove: "Remove",
+  batchLock: "Lock version",
+  batchUnlock: "Unlock",
   clearSelection: "Clear selection",
   batchAllEnabled: "All selected mods are already enabled",
   batchAllDisabled: "All selected mods are already disabled",
   batchNoUpdates: "No updates available for the selected mods",
   batchAllUpdating: "All selected mods are already being updated",
+  batchNoneLockable: "All selected mods already have their version locked or updates ignored",
+  batchNoneLocked: "None of the selected mods have their version locked",
   batchRemoveTitle: (count: number) => `Remove ${mods(count)}?`,
   batchRemoveBody: (count: number, size: number) =>
     count === 1
@@ -196,6 +207,20 @@ export const UPDATE_PREVIEW_COPY = {
       ? "1 selected mod comes from the modpack. The next modpack update will switch it back to the modpack's version."
       : `${n} selected mods come from the modpack. The next modpack update will switch them back to the modpack's versions.`,
 } satisfies Copy<typeof zh.UPDATE_PREVIEW_COPY>;
+
+export const SWITCH_VERSION_COPY = {
+  title: (name: string) => `Change the version of ${name}`,
+  subtitle: "Versions that fit this instance are listed. The current version will be kept, and you can roll back later from the change history.",
+  listLabel: "Available versions",
+  current: "Current",
+  empty: "No versions fit this instance",
+  loadFailed: "Couldn't load the version list",
+  truncated: "There are too many files on CurseForge, so only some of them are listed here",
+  cancel: "Cancel",
+  confirm: "Change",
+  nonePicked: "Select a version",
+  alreadyCurrent: "This is already the current version",
+} satisfies Copy<typeof zh.SWITCH_VERSION_COPY>;
 
 // ---------------------------------------------------------------- 设置
 
