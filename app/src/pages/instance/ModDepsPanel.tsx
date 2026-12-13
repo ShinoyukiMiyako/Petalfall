@@ -231,7 +231,7 @@ function RelationSkeleton() {
 /** 补装确认框正文换外形时与弹窗面板同一条弹簧。 */
 const MORPH: Transition = { layout: springs.morph };
 
-/** 补装确认框正文此刻能说什么。empty（全部无法自动安装）与 failed 时确认键一直不可按。 */
+/** 补装确认框正文此刻能说什么。empty（全部无法自动安装）与 failed 时没有可安装的，确认键换成另一条出路或一直不可按，见 useDependencyRepair。 */
 export type RepairConfirmState =
   | { kind: "loading" }
   | { kind: "ready"; summary: RepairSummary }
