@@ -52,8 +52,11 @@ function previewDto(over: Partial<ModpackExportPreviewDto> = {}): ModpackExportP
       { extra: "config", files: 37, bytes: 412 * 1024, default_selected: true, skipped: [] },
       { extra: "defaultconfigs", files: 0, bytes: 0, default_selected: false, skipped: [] },
       { extra: "kubejs", files: 0, bytes: 0, default_selected: false, skipped: [] },
+      { extra: "scripts", files: 0, bytes: 0, default_selected: false, skipped: [] },
+      { extra: "datapacks", files: 0, bytes: 0, default_selected: false, skipped: [] },
       { extra: "resourcepacks", files: 2, bytes: 18 * MB, default_selected: true, skipped: [] },
       { extra: "shaderpacks", files: 1, bytes: 3 * MB, default_selected: true, skipped: [] },
+      { extra: "tacz", files: 0, bytes: 0, default_selected: false, skipped: [] },
       { extra: "options", files: 1, bytes: 6 * 1024, default_selected: true, skipped: [] },
       { extra: "saves", files: 2, bytes: 80 * MB, default_selected: false, skipped: [] },
     ],
@@ -616,6 +619,58 @@ describe("导出整合包弹窗", () => {
     // 存档有文件、没被占着：可以勾，没勾时统计也不变淡
     expect(checkbox("存档（saves）").getAttribute("aria-checked")).toBe("false");
     expect(savesStat().hasAttribute("data-disabled")).toBe(false);
+  });
+
+  it("脚本、全局数据包与枪包有文件时默认勾选，导出按界面顺序带上", async () => {
+    vi.mocked(pickSaveFile).mockResolvedValueOnce("D:\\分享\\周末包.mrpack");
+    const present: Partial<Record<ExportExtra, { files: number; bytes: number }>> = {
+      scripts: { files: 4, bytes: 8 * 1024 },
+      datapacks: { files: 1, bytes: 2 * MB },
+      tacz: { files: 2, bytes: 120 * MB },
+    };
+    preview = () =>
+      previewDto({
+        extras: previewDto().extras.map((stat) => {
+          const found = present[stat.extra];
+          return found === undefined ? stat : { ...stat, ...found, default_selected: true };
+        }),
+      });
+    await openPage();
+    await openExport();
+    for (const [label, stat] of [
+      ["CraftTweaker 脚本（scripts）", "4 个文件 · 8.0 KB"],
+      ["全局数据包（datapacks）", "1 个文件 · 2.0 MB"],
+      ["TaCZ 枪包（tacz）", "2 个文件 · 120 MB"],
+    ]) {
+      expect(checkbox(label).getAttribute("aria-checked")).toBe("true");
+      expect(textOf(extraStat(label))).toBe(stat);
+    }
+    // 默认盘面的 42 个，加上这三项的 4 + 1 + 2
+    expect(bundledValue()).toMatch(/^49 个文件 · /);
+    click(checkbox("全局数据包（datapacks）"));
+    await act(async () => {
+      button("导出整合包", dialog()).click();
+      await settle();
+    });
+    const calls = callsOf(ipc, "export_modpack");
+    expect(calls).toHaveLength(1);
+    expect((calls[0].options as { extras: string[] }).extras).toEqual(["config", "scripts", "resourcepacks", "shaderpacks", "tacz", "options"]);
+  });
+
+  it("没有 zip 枪包时：TaCZ 枪包一项禁用，原因写没有枪包，不写文件夹不存在", async () => {
+    await openPage();
+    await openExport();
+    const tacz = checkbox("TaCZ 枪包（tacz）");
+    expect(tacz.getAttribute("aria-disabled")).toBe("true");
+    act(() => {
+      tacz.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = tacz.getAttribute("aria-describedby");
+    if (tipId === null) throw new Error("枪包项悬停后没有关联提示气泡");
+    expect(document.getElementById(tipId)?.textContent).toBe("实例中不存在 zip 格式的枪包");
   });
 
   it("跳过的文件全在没勾的额外项里：不显示说明，勾上才出现，再取消又消失", async () => {
