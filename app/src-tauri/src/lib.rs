@@ -9,7 +9,7 @@
 //! [`commands`] 下；各领域共用的设施——门面锁 [`facade`]、长任务登记与取消 [`tasks`]、
 //! 事件转发 [`events`]、主窗口启动期处理 [`window`]、主窗口记住大小与位置 [`window_state`]、界面缩放 [`ui_scale`]、主窗口原生拖放 [`drop`]、渲染进程故障后的
 //! 自动重载 [`renderer`]、最小化时的页面可见性 [`page_visibility`]、同一数据目录只跑一个启动器
-//! [`single_instance`]、更新插件留下的安装包目录的清扫 [`update_leftovers`]、看上次拉起的安装程序有没有起来的
+//! [`single_instance`]、桌面快捷方式来的启动请求 [`external_launch`]、更新插件留下的安装包目录的清扫 [`update_leftovers`]、看上次拉起的安装程序有没有起来的
 //! 更新记录 [`update_attempt`]——各自成模块。
 //!
 //! 新增命令时在 `generate_handler!` 里本领域的分块内追加，块之间以 `// -- 领域 --` 分隔；
@@ -21,6 +21,7 @@ mod data_gate;
 mod drop;
 mod events;
 mod exit;
+mod external_launch;
 mod facade;
 mod gpu;
 mod logging;
@@ -51,9 +52,13 @@ use crate::tasks::{TaskJournal, TaskRegistry};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 从桌面快捷方式打开时带着启动参数。落樱已经开着的话先把请求交给它再唤醒，`launch` 随之变空。
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut launch = external_launch::ExternalLaunch::from_args(std::env::args_os().skip(1));
+
     // 排在日志之前：每次启动都开一份新日志、清掉最旧的，连点几下图标就把正在用的那份挤掉了。
     #[cfg(windows)]
-    let claimed = match single_instance::claim() {
+    let claimed = match single_instance::claim(|| external_launch::hand_over(&mut launch)) {
         // 叫不到窗口又迟迟不退出的那个进程多半卡住了，这里也退出：不和它同时用一份数据。此时还没有日志，
         // 每次启动开一份新日志，为这次什么都没做的启动开一份会挤掉一份有用的。
         Ok(single_instance::Claim::Forwarded | single_instance::Claim::Unanswered) => return,
@@ -99,6 +104,13 @@ pub fn run() {
         return;
     }
 
+    // 这次要办的启动请求：自己带来的，连同别的进程写下、还没人取的（等上一个落樱退出时一起在等的那几个，以及更新
+    // 安装期间来的）。收取要删文件，排在数据目录的关卡之后。
+    let launches = external_launch::ExternalLaunches::default();
+    #[cfg(windows)]
+    launches.push(external_launch::collect());
+    launches.push(launch);
+
     let updater_support = commands::updater::detect_support(
         context.config().plugins.0.get("updater"),
         cfg!(debug_assertions),
@@ -107,6 +119,7 @@ pub fn run() {
     tracing::info!(?updater_support, "自更新");
 
     let mut builder = tauri::Builder::default()
+        .manage(external_launch::env_without_launch_args())
         .plugin(tauri_plugin_opener::init())
         // 更改游戏目录、导入本地整合包、选导出存档的位置要拿磁盘绝对路径，只能走系统对话框。
         .plugin(tauri_plugin_dialog::init())
@@ -154,6 +167,7 @@ pub fn run() {
             commands::instances::recover_moves_in_background(app.handle());
             // -- launch --
             app.manage(commands::launch::RunningGame::default());
+            app.manage(launches);
             // 门面与实例占用表都已就位；前端加载要几百毫秒，接回的各局赶在它之前进会话表，启动先等接回做完。
             commands::launch::reattach_in_background(app.handle());
             // -- crash_bisect --
@@ -352,6 +366,9 @@ pub fn run() {
             commands::instances::restore_world_backup,
             commands::instances::delete_world_backup,
             commands::instances::export_world,
+            // -- shortcuts --
+            commands::shortcuts::create_desktop_shortcut,
+            commands::shortcuts::take_external_launches,
             commands::instance_clone::preview_instance_clone,
             commands::instance_clone::clone_instance,
             commands::instance_upgrade::preview_instance_upgrade,

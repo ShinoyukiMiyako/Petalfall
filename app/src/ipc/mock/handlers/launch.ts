@@ -327,22 +327,22 @@ function optionalStringArg(command: string, args: MockArgs, key: string): string
 }
 
 /** Rust 侧的 Option<QuickPlayArg>（按 kind 区分的内部标签枚举）：缺键与 null 都是普通启动。 */
-function quickPlayArg(args: MockArgs): QuickPlayArg | null {
+export function quickPlayArg(args: MockArgs, command = "launch_game"): QuickPlayArg | null {
   const raw = args.quickPlay;
   if (raw === undefined || raw === null) return null;
-  if (typeof raw !== "object" || Array.isArray(raw)) throw tauriArgError("launch_game", "quickPlay", "expected an internally tagged enum");
+  if (typeof raw !== "object" || Array.isArray(raw)) throw tauriArgError(command, "quickPlay", "expected an internally tagged enum");
   const kind = (raw as Record<string, unknown>).kind;
   if (kind === "singleplayer") {
-    const record = requireStruct(raw, ["kind", "world_dir_name"], "launch_game", "quickPlay");
-    if (typeof record.world_dir_name !== "string") throw tauriArgError("launch_game", "quickPlay", "missing field `world_dir_name`");
+    const record = requireStruct(raw, ["kind", "world_dir_name"], command, "quickPlay");
+    if (typeof record.world_dir_name !== "string") throw tauriArgError(command, "quickPlay", "missing field `world_dir_name`");
     return { kind, world_dir_name: record.world_dir_name };
   }
   if (kind === "multiplayer") {
-    const record = requireStruct(raw, ["kind", "address"], "launch_game", "quickPlay");
-    if (typeof record.address !== "string") throw tauriArgError("launch_game", "quickPlay", "missing field `address`");
+    const record = requireStruct(raw, ["kind", "address"], command, "quickPlay");
+    if (typeof record.address !== "string") throw tauriArgError(command, "quickPlay", "missing field `address`");
     return { kind, address: record.address };
   }
-  throw tauriArgError("launch_game", "quickPlay", `unknown variant \`${String(kind)}\`, expected \`singleplayer\` or \`multiplayer\``);
+  throw tauriArgError(command, "quickPlay", `unknown variant \`${String(kind)}\`, expected \`singleplayer\` or \`multiplayer\``);
 }
 
 /** 与后端「校验游戏文件」阶段的检查同序：版本支持这种直达方式，世界文件夹还在，服务器地址合法。 */
