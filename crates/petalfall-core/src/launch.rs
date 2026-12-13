@@ -24,18 +24,19 @@ use petalfall_base::error_with_causes;
 use petalfall_download::{BatchReport, DownloadTask};
 use petalfall_install::{GameLayout, MissingAssets};
 use petalfall_instance::{
-    DiscoveredVersion, IsolationOverride, JavaSelection, ResolvedIsolation, VERSIONS_DIR,
-    VersionSettings,
+    DiscoveredVersion, IsolationOverride, JavaSelection, LaunchHooksStore, ResolvedIsolation,
+    VERSIONS_DIR, VersionSettings,
 };
 use petalfall_java::{DetectSource, JavaInstallation, select_for_major};
 use petalfall_launch::logfile::{SessionOutcome, logs_dir};
 use petalfall_launch::{
     AuthValues, AuthlibInjector, CommandBuilder, FEATURE_MULTIPLAYER, GamePaths, GameSession,
-    JvmMemoryIssue, LaunchCommand, LauncherLevel, LogBatchSink, LogSource, MemoryConfig,
-    PathWarning, QuickPlayMode, QuickPlayTarget, SessionClock, SessionLog, SyncProvider,
-    effective_max_heap_mb, estimate_memory, has_feature_block, jvm_memory_issue, long_player_name,
-    non_ascii_path_at_risk, path_char_outside_code_page, path_warnings, player_name_chars_rejected,
-    quick_play_support, required_java_major, sync_folder, sync_roots_from_env,
+    HookEvent, HookVars, JvmMemoryIssue, LaunchCommand, LauncherLevel, LogBatchSink, LogSource,
+    MemoryConfig, PathWarning, QuickPlayMode, QuickPlayTarget, SessionClock, SessionLog,
+    SyncProvider, effective_max_heap_mb, estimate_memory, has_feature_block, jvm_memory_issue,
+    long_player_name, non_ascii_path_at_risk, path_char_outside_code_page, path_warnings,
+    player_name_chars_rejected, quick_play_support, required_java_major, spawn_hook, sync_folder,
+    sync_roots_from_env,
 };
 use petalfall_modplatform::depcheck::{DependencyIssue, check_dependencies};
 use petalfall_version::{
@@ -365,6 +366,8 @@ pub struct LaunchRequest {
     pub resolved_isolation: Option<ResolvedIsolation>,
     /// 此刻在跑的别的局：内存合计提醒、natives 是否被占、文件被占用的说明要用。没有别的局时为默认值。
     pub others: OtherSessions,
+    /// 这一次不执行实例的启动前命令：它失败时玩家选「这次跳过」再启动一次。
+    pub skip_pre_launch: bool,
 }
 
 /// 这次启动之外、此刻在跑的各局，按开局先后。core 不认识会话表，由调用方取出交进来。
@@ -490,6 +493,9 @@ pub enum FailureCode {
     /// 这次启动要重新解压 natives，而同一个 natives 目录正被运行中的另一局用着（游戏映射着其中的动态库，覆盖会
     /// 写到一半失败）。动文件之前就报，目录原样不动。参数：`instance`（在用的那一局）、`dir`。
     NativesInUse,
+    /// 实例的启动前命令没能执行，或等它执行完时它以非 0 退出，这次启动就此停下。参数：`exit_code`（拉不起来或
+    /// 拿不到退出码时为 null）。
+    PreLaunchFailed,
 }
 
 impl FailureCode {
@@ -511,6 +517,7 @@ impl FailureCode {
             FailureCode::PathUnsupported => "path_unsupported",
             FailureCode::SpawnFailed => "spawn_failed",
             FailureCode::NativesInUse => "natives_in_use",
+            FailureCode::PreLaunchFailed => "pre_launch_failed",
         }
     }
 }
@@ -1058,6 +1065,8 @@ impl Petalfall {
             quick_play: None,
             resolved_isolation: None,
             others: OtherSessions::default(),
+            // 试跑不执行启动前命令，见 launch_with
+            skip_pre_launch: true,
         };
         let run = self
             .launch_inner(
@@ -1171,6 +1180,7 @@ impl Petalfall {
             quick_play,
             resolved_isolation,
             others,
+            skip_pre_launch,
         } = request;
         let merged = &chain.merged;
         // 继承链根就是原版：加载器版本的 inheritsFrom 可能指向另一个加载器版本，不能直接当游戏版本号。
@@ -1220,6 +1230,9 @@ impl Petalfall {
         reporter.stage(LaunchStage::CheckJava).await;
         let mut settings =
             InstanceLaunchSettings::from_settings(self.version_settings(&version_id).await?);
+        let hooks = LaunchHooksStore::for_version_dir(&chain.target.dir)
+            .load()
+            .await?;
         if let Some(java) = java_override {
             settings.java = java;
         }
@@ -1237,7 +1250,7 @@ impl Petalfall {
             .await?
             .and_then(|binding| binding.java_major);
         let required_major = effective_java_major(required_java_major(merged), signed_java_major);
-        let java_plan = self
+        let mut java_plan = self
             .plan_java(
                 required_major,
                 &settings.java,
@@ -1286,6 +1299,34 @@ impl Petalfall {
                 path: working_dir.clone(),
                 source,
             })?;
+        // 排在扫描 Mod 之前：启动前命令常用来同步整合包，之后的依赖体检与自动内存要看到它写下的 Mod。崩溃排查的
+        // 试跑不执行：它要复现的是玩家那一局的文件，同步一下就不是同一份了。
+        if let (Placement::Instance, Some(command)) = (placement, &hooks.pre_launch) {
+            if skip_pre_launch {
+                reporter.info("本次启动跳过启动前命令").await;
+            } else {
+                // 命令里能用 INST_JAVA，Java 要先就位：本机没有时提前到这里下载，阶段 4 就不再下载。
+                let java = match java_plan {
+                    JavaPlan::Ready(java) => java,
+                    JavaPlan::Download { major } => {
+                        reporter
+                            .info("启动前命令要用到 Java 的路径，先下载 Java")
+                            .await;
+                        self.download_java(major, self.java_runtime_url(), reporter)
+                            .await?
+                    }
+                };
+                let vars = HookVars {
+                    instance_id: version_id.clone(),
+                    instance_dir: chain.target.dir.clone(),
+                    game_dir: working_dir.clone(),
+                    java: java.path.clone(),
+                };
+                java_plan = JavaPlan::Ready(java);
+                self.run_pre_launch(command, hooks.wait_pre_launch, &vars, reporter)
+                    .await?;
+            }
+        }
         let paths = GamePaths::standard(self.game_dir(), &chain.base_id);
         ensure_paths_reach_java([&paths.client_jar, &paths.natives_dir, &working_dir])?;
         // 不隔离时工作目录就是游戏目录，路径上只剩继承链根的名字（client jar 与 natives 在它底下）。
@@ -1546,7 +1587,7 @@ impl Petalfall {
                 reporter.warn(text).await;
             }
         }
-        let command = assemble_command(
+        let mut command = assemble_command(
             merged,
             self.runtime(),
             &java.path,
@@ -1561,6 +1602,14 @@ impl Petalfall {
             authlib,
             quick_play,
         )?;
+        // 试跑同样带上：变量是这个实例运行环境的一部分，少了它复现的就不是玩家那一局。值可能是令牌，日志只写名字。
+        if !hooks.env.is_empty() {
+            let names: Vec<&str> = hooks.env.iter().map(|var| var.name.as_str()).collect();
+            reporter
+                .info(format!("传给游戏的环境变量：{}", names.join("、")))
+                .await;
+            command.env = hooks.env;
+        }
         reporter
             .info(format!(
                 "Java {} {}；最大内存 {} MB；工作目录 {}{}",
@@ -1612,6 +1661,85 @@ impl Petalfall {
             },
             session,
         ))
+    }
+
+    /// 执行实例的启动前命令。命令原文不进日志：里面可能带着令牌或私人路径，日志会随诊断包分享出去。
+    ///
+    /// 等它执行完时，输出逐行进会话日志与实时日志；以非 0 退出报 [`FailureCode::PreLaunchFailed`]；取消启动时连同
+    /// 它拉起的程序一起结束。不等时拉起就往下走，输出不收。两种方式下拉不起来都报
+    /// [`FailureCode::PreLaunchFailed`]：玩家要它执行，没执行就不该当作没事。
+    async fn run_pre_launch(
+        &self,
+        command: &str,
+        wait: bool,
+        vars: &HookVars,
+        reporter: &mut Reporter<'_>,
+    ) -> Result<(), LaunchFailed> {
+        let not_run = |err: petalfall_launch::LaunchError| -> LaunchFailed {
+            LaunchFailure::new(
+                FailureCode::PreLaunchFailed,
+                format!("启动前命令未能执行：{err}"),
+            )
+            .param("exit_code", Value::Null)
+            .caused_by(err)
+            .into()
+        };
+        if !wait {
+            let hook = spawn_hook(command, vars, false).map_err(not_run)?;
+            reporter.info("启动前命令已在后台执行，不等它执行完").await;
+            hook.detach("启动前命令");
+            return Ok(());
+        }
+        let mut hook = spawn_hook(command, vars, true).map_err(not_run)?;
+        reporter.info("执行启动前命令，执行完再继续启动").await;
+        let cancelled = async {
+            match self.cancel_token() {
+                Some(token) => token.cancelled().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::pin!(cancelled);
+        let (status, output_cut) = loop {
+            let event = tokio::select! {
+                event = hook.next() => event.map_err(not_run)?,
+                () = &mut cancelled => {
+                    // 结束不掉时它在后台继续执行，启动照样取消：玩家要的是这次别开游戏。
+                    if let Err(err) = hook.stop() {
+                        tracing::warn!(error = %err, "取消启动时结束启动前命令失败");
+                    }
+                    return Err(CoreError::from(petalfall_download::Error::Cancelled).into());
+                }
+            };
+            match event {
+                HookEvent::Line(line) => {
+                    reporter.info(format!("[启动前命令] {}", line.text)).await;
+                }
+                HookEvent::Exited { status, output_cut } => break (status, output_cut),
+            }
+        };
+        if output_cut {
+            reporter
+                .warn(format!(
+                    "启动前命令已退出，但它启动的程序在 {} 秒内仍占用输出，之后的输出不再记录",
+                    petalfall_launch::hooks::HOOK_OUTPUT_DRAIN.as_secs()
+                ))
+                .await;
+        }
+        match status.code() {
+            Some(0) => {
+                reporter.info("启动前命令执行完毕").await;
+                Ok(())
+            }
+            code => Err(LaunchFailure::new(
+                FailureCode::PreLaunchFailed,
+                match code {
+                    Some(code) => format!("启动前命令以退出码 {code} 结束，已停止启动"),
+                    None => "启动前命令没有正常结束，已停止启动".to_owned(),
+                },
+            )
+            .param("exit_code", code)
+            .into()),
+        }
     }
 
     /// 把这次要拉起的 java 可执行文件设为 Windows 图形设置里的「高性能」。
@@ -3020,6 +3148,7 @@ mod tests {
             quick_play: None,
             resolved_isolation: None,
             others: OtherSessions::default(),
+            skip_pre_launch: false,
         }
     }
 
@@ -6711,6 +6840,232 @@ mod tests {
         assert!(fx.petalfall.play_summaries().await.unwrap().is_empty());
     }
 
+    /// 冒充 java 的批处理，当作游戏时把环境变量 PF_HOOK_VAR 打成一行日志后正常退出。
+    fn env_echo_java(dir: &Path) -> PathBuf {
+        let path = dir.join("env-echo-java.cmd");
+        std::fs::write(
+            &path,
+            "@echo off\r\n\
+             if \"%~1\"==\"-version\" goto version\r\n\
+             echo [12:00:00] [main/INFO]: var=%PF_HOOK_VAR%\r\n\
+             exit /b 0\r\n\
+             :version\r\n\
+             >&2 echo openjdk version \"17.0.8\" 2023-07-18\r\n\
+             exit /b 0\r\n",
+        )
+        .unwrap();
+        path
+    }
+
+    async fn save_hooks(fx: &Fixture, hooks: &petalfall_instance::LaunchHooks) {
+        let dir = fx.root.join(".minecraft").join(VERSIONS_DIR).join(VERSION);
+        LaunchHooksStore::for_version_dir(&dir)
+            .save(hooks)
+            .await
+            .unwrap();
+    }
+
+    fn launcher_texts(log: &crate::crashdiag::LaunchLog) -> Vec<&str> {
+        log.lines
+            .iter()
+            .filter(|l| l.source == LogSource::Launcher)
+            .map(|l| l.text.as_str())
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hooks_run_around_the_game_and_env_vars_reach_only_the_game() {
+        let fx = fixture();
+        install_version(&fx.root.join(".minecraft"), 17, true);
+        let java = env_echo_java(&fx.root);
+        save_hooks(
+            &fx,
+            &petalfall_instance::LaunchHooks {
+                pre_launch: Some("echo before $INST_ID& echo %INST_JAVA%".into()),
+                wait_pre_launch: true,
+                post_exit: Some("echo after %INST_NAME%".into()),
+                env: vec![petalfall_instance::EnvVar {
+                    name: "PF_HOOK_VAR".into(),
+                    value: "secret-value".into(),
+                }],
+            },
+        )
+        .await;
+
+        let (result, events) = launch(&fx.petalfall, java.clone()).await;
+        let run = result.unwrap_or_else(|err| panic!("启动应成功：{err:?}"));
+        assert_eq!(stage_indices(&events), vec![0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        let finished = run.finish().await;
+        assert!(finished.problems.is_empty(), "{:?}", finished.problems);
+        assert!(!finished.exit.crashed);
+
+        let log = fx
+            .petalfall
+            .last_launch_log(VERSION)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(log.ended.map(|e| e.outcome), Some(SessionOutcome::Exited));
+        let launcher = launcher_texts(&log);
+        let java_line = format!("[启动前命令] {}", java.display());
+        for expected in [
+            "执行启动前命令，执行完再继续启动",
+            "[启动前命令] before 1.20.1",
+            java_line.as_str(),
+            "启动前命令执行完毕",
+            "传给游戏的环境变量：PF_HOOK_VAR",
+            "执行退出后命令",
+            "[退出后命令] after 1.20.1",
+            "退出后命令执行完毕",
+        ] {
+            assert!(launcher.contains(&expected), "缺 {expected}：{launcher:?}");
+        }
+        // 输出在会话日志里的先后：启动前命令在游戏之前，退出后命令在游戏之后
+        let at = |text: &str| log.lines.iter().position(|l| l.text == text).unwrap();
+        assert!(at("启动前命令执行完毕") < at("[12:00:00] [main/INFO]: var=secret-value"));
+        assert!(at("[12:00:00] [main/INFO]: var=secret-value") < at("执行退出后命令"));
+        // 变量的值只在游戏自己的输出里出现，落樱写的行只有名字
+        assert!(launcher.iter().all(|line| !line.contains("secret-value")));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failing_pre_launch_command_stops_the_launch_until_skipped_once() {
+        let fx = fixture();
+        install_version(&fx.root.join(".minecraft"), 17, true);
+        let java = fake_java(&fx.root, 17, 0);
+        save_hooks(
+            &fx,
+            &petalfall_instance::LaunchHooks {
+                pre_launch: Some("echo sync failed& exit /b 7".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        let (result, events) = launch(&fx.petalfall, java.clone()).await;
+        let failure = expect_failure(result);
+        assert_eq!(failure.code, FailureCode::PreLaunchFailed);
+        assert_eq!(failure.params.get("exit_code"), Some(&Value::from(7)));
+        assert_eq!(stage_indices(&events), vec![0, 1, 2]);
+        let log = fx
+            .petalfall
+            .last_launch_log(VERSION)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(log.ended.map(|e| e.outcome), Some(SessionOutcome::Failed));
+        assert!(launcher_texts(&log).contains(&"[启动前命令] sync failed"));
+
+        let skipped = LaunchRequest {
+            skip_pre_launch: true,
+            ..request()
+        };
+        let (result, _) = launch_request(&fx.petalfall, skipped, java).await;
+        let run = result.unwrap_or_else(|err| panic!("跳过后应能启动：{err:?}"));
+        run.finish().await;
+        let log = fx
+            .petalfall
+            .last_launch_log(VERSION)
+            .await
+            .unwrap()
+            .unwrap();
+        let launcher = launcher_texts(&log);
+        assert!(launcher.contains(&"本次启动跳过启动前命令"), "{launcher:?}");
+        assert!(!launcher.contains(&"[启动前命令] sync failed"));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_background_pre_launch_command_does_not_hold_the_launch() {
+        let fx = fixture();
+        install_version(&fx.root.join(".minecraft"), 17, true);
+        let java = fake_java(&fx.root, 17, 0);
+        save_hooks(
+            &fx,
+            &petalfall_instance::LaunchHooks {
+                pre_launch: Some("ping -n 30 127.0.0.1 >nul& exit /b 9".into()),
+                wait_pre_launch: false,
+                ..Default::default()
+            },
+        )
+        .await;
+
+        let started = std::time::Instant::now();
+        let (result, _) = launch(&fx.petalfall, java).await;
+        let run = result.unwrap_or_else(|err| panic!("不等时应照常启动：{err:?}"));
+        assert!(started.elapsed() < Duration::from_secs(20));
+        run.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelling_while_waiting_for_the_pre_launch_command_ends_it() {
+        let fx = fixture();
+        install_version(&fx.root.join(".minecraft"), 17, true);
+        let java = fake_java(&fx.root, 17, 0);
+        save_hooks(
+            &fx,
+            &petalfall_instance::LaunchHooks {
+                pre_launch: Some("ping -n 30 127.0.0.1 >nul".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+        let token = CancellationToken::new();
+        let petalfall = fx.petalfall.clone().with_cancel(token.clone());
+        let cancel = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            token.cancel();
+        });
+
+        let (result, events) =
+            tokio::time::timeout(Duration::from_secs(20), launch(&petalfall, java))
+                .await
+                .expect("取消后应立刻返回，不等命令执行完");
+        cancel.await.unwrap();
+        match result {
+            Err(err) => assert!(err.is_cancelled(), "{err:?}"),
+            Ok(_) => panic!("取消后不应拉起游戏"),
+        }
+        assert_eq!(stage_indices(&events), vec![0, 1, 2]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn stopping_during_the_post_exit_command_ends_the_command() {
+        let fx = fixture();
+        install_version(&fx.root.join(".minecraft"), 17, true);
+        let java = fake_java(&fx.root, 17, 0);
+        save_hooks(
+            &fx,
+            &petalfall_instance::LaunchHooks {
+                post_exit: Some("ping -n 30 127.0.0.1 >nul".into()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        let (result, _) = launch(&fx.petalfall, java).await;
+        let run = result.unwrap_or_else(|err| panic!("启动应成功：{err:?}"));
+        let switch = run.kill_switch();
+        let finish = tokio::spawn(run.finish());
+        // 假游戏一起来就退出，这时在执行的是退出后命令
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        assert!(switch.kill().await.unwrap(), "结束请求应由退出后命令接下");
+        let finished = tokio::time::timeout(Duration::from_secs(15), finish)
+            .await
+            .expect("结束之后收尾应很快做完")
+            .unwrap();
+        // 游戏是自己正常退出的，结束的只是命令
+        assert!(!finished.exit.killed);
+        assert!(!finished.exit.crashed);
+        let log = fx
+            .petalfall
+            .last_launch_log(VERSION)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(log.ended.map(|e| e.outcome), Some(SessionOutcome::Exited));
+        assert!(launcher_texts(&log).contains(&"退出后命令已结束"));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pinned_java_failures_carry_their_parameters() {
         let fx = fixture();
@@ -7227,6 +7582,7 @@ mod tests {
             (FailureCode::PathUnsupported, "path_unsupported"),
             (FailureCode::SpawnFailed, "spawn_failed"),
             (FailureCode::NativesInUse, "natives_in_use"),
+            (FailureCode::PreLaunchFailed, "pre_launch_failed"),
         ];
         for (code, name) in all {
             assert_eq!(code.as_str(), name);

@@ -593,6 +593,7 @@ mod tests {
             args: vec!["/C".to_owned(), script.to_owned()],
             working_dir: root.to_path_buf(),
             natives_dir: root.join("natives"),
+            env: Vec::new(),
         };
         let clock = SessionClock::start().unwrap();
         let session = petalfall_launch::spawn(&command, clock, &mut None, None).unwrap();

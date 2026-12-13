@@ -3937,7 +3937,7 @@ export class LauncherStore {
       await this.runPackGate(id, account.uuid, quickPlay, sameAccountConfirmed, gateMode);
       return;
     }
-    await this.startLaunch(id, account, quickPlay, false);
+    await this.startLaunch(id, account, quickPlay, false, false);
   }
 
   /** 门禁检查或门禁卡等待结束后放行启动：重走实例存在/状态/准入/账户与同号校验，绝不沿用等待前的旧实例名或旧账户。 */
@@ -3953,7 +3953,7 @@ export class LauncherStore {
       await this.actions.repairInstance(id, { launchAfter: true });
       return;
     }
-    await this.startLaunch(pre.inst.id, pre.account, quickPlay, false);
+    await this.startLaunch(pre.inst.id, pre.account, quickPlay, false, false);
   }
 
   /** 启动前整合包检查：以 token 隔离取消与跳过，以 renamedSince 追踪在途改名；结果落定后按结论放行、排更新或挂出门禁卡。 */
@@ -4310,8 +4310,17 @@ export class LauncherStore {
     return quickPlay !== null ? LAUNCH_COPY.needsRepair : null;
   }
 
-  /** offlineFallback：失败卡上的「以离线方式进单人」，这一局不刷新登录；能否放行由后端凭它记下的上一次失败判定。 */
-  private async startLaunch(instanceId: string, account: Account, quickPlay: launchIpc.QuickPlayArg | null, offlineFallback: boolean): Promise<void> {
+  /**
+   * offlineFallback：失败卡上的「以离线方式进单人」，这一局不刷新登录；能否放行由后端凭它记下的上一次失败判定。
+   * skipPreLaunch：失败卡上的「本次跳过」，这一局不执行实例的启动前命令。
+   */
+  private async startLaunch(
+    instanceId: string,
+    account: Account,
+    quickPlay: launchIpc.QuickPlayArg | null,
+    offlineFallback: boolean,
+    skipPreLaunch: boolean,
+  ): Promise<void> {
     const taskId = freshId("launch");
     // 会话在调 IPC 之前建好：launch_game 返回前推来的阶段、启动器提醒与游戏输出都按这个会话 id 落进这一局
     const session = startSession(instanceId, taskId, account, Date.now(), quickPlay);
@@ -4321,7 +4330,7 @@ export class LauncherStore {
       this.background(ACTION_ERROR.selectInstance, this.actions.selectInstance(instanceId));
     }
     // 启动的结局（失败码、取消）是会话状态的一部分，不是异常：在这里转成会话；其余错误拿掉这一局的乐观会话后原样抛出
-    await launchIpc.launchGame({ taskId, versionId: instanceId, accountUuid: account.uuid, offlineName: null, offlineFallback, quickPlay }).then(
+    await launchIpc.launchGame({ taskId, versionId: instanceId, accountUuid: account.uuid, offlineName: null, offlineFallback, skipPreLaunch, quickPlay }).then(
       (launched) => {
         this.updateSession(taskId, (s) => sessionLaunched(s, taskId, Date.now()));
         // 启动途中自动下载的托管运行时不经过 Java 任务，本机 Java 列表要在这里失效
@@ -4467,7 +4476,24 @@ export class LauncherStore {
             if (account === undefined) throw new Error(`账户 ${accountUuid} 不存在`);
             // 以离线方式进单人只能玩单人：失败的那一局是直达存档时照旧直达那个存档，直达服务器的目标丢掉，进标题画面
             const quickPlay = s.quickPlay !== null && s.quickPlay.kind === "singleplayer" ? s.quickPlay : null;
-            await this.startLaunch(instanceId, account, quickPlay, true);
+            await this.startLaunch(instanceId, account, quickPlay, true, false);
+          },
+          errorTitle: ACTION_ERROR.launch(instanceId),
+        };
+      }
+      case "skip_pre_launch_once": {
+        // 与重试一样按此刻的当前账户、过同样的准入与同号确认，只是这一局不执行启动前命令。不再做整合包的启动前检查：
+        // 失败的那一次已经过了检查，启动前命令是在那之后才执行的
+        const quickPlay = s.quickPlay;
+        return {
+          run: async () => {
+            const pre = this.launchPreflight(instanceId, quickPlay, false, null);
+            if (pre.kind === "stop") return;
+            if (pre.kind === "repair") {
+              await this.actions.repairInstance(instanceId, { launchAfter: true });
+              return;
+            }
+            await this.startLaunch(instanceId, pre.account, quickPlay, false, true);
           },
           errorTitle: ACTION_ERROR.launch(instanceId),
         };

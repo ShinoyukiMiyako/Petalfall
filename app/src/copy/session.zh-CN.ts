@@ -162,6 +162,7 @@ export const FIX_LABEL = {
   openGameDir: "打开游戏目录",
   repair: "修复实例",
   openLogs: "完整日志",
+  skipPreLaunchOnce: "本次跳过",
 } as const;
 
 /** 失败通知的操作只放得下 2 到 4 个字：按钮文字更长的修复动作在通知里的短写法，键为修复动作的种类。 */
@@ -225,6 +226,12 @@ export const LAUNCH_FAILURE = {
   },
   /** message 是已按界面语言写好的原因，含系统给的那一段，句末没有标点。 */
   spawn_failed: { title: "游戏进程无法启动", body: (message: string) => message },
+  pre_launch_failed: {
+    title: "启动前命令执行失败",
+    body: (exitCode: number) => `启动前命令以退出码 ${exitCode} 结束，已停止启动。`,
+    /** 命令未能执行（cmd 无法启动等），没有退出码。 */
+    notRun: "无法执行启动前命令，已停止启动。",
+  },
 } as const;
 
 // ---------------------------------------------------------------- 启动提醒

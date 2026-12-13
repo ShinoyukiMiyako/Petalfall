@@ -729,6 +729,8 @@ enum AccountArg {
 /// 后端凭这个账户上一次启动的失败判定，不能放行时报 `invalid_argument`（`detail.field` 为
 /// `offlineFallback`，`detail.reason` 为拒绝原因）。取消、占用与互斥的语义与普通启动相同。
 ///
+/// `skip_pre_launch` 为真时这一次不执行实例的启动前命令：它失败（`pre_launch_failed`）后玩家选「这次跳过」时用。
+///
 /// 开机接回上次关闭前在跑的游戏还没做完时先等它，最多等 [`REATTACH_WAIT`]，等不到报 BUSY（`detail.reason`
 /// 为 `reattaching`）。会话表不收时报 BUSY（`detail.reason` 为 `loading`、`working_dir`，或设了局数上限时的
 /// `limit`，`version_id` 与 `phase` 是挡住它的那一局）；工作目录被拒时实例与会话表的占用一起放开。`task_id` 与
@@ -743,6 +745,7 @@ pub async fn launch_game(
     account_uuid: Option<String>,
     offline_name: Option<String>,
     offline_fallback: bool,
+    skip_pre_launch: bool,
     quick_play: Option<QuickPlayArg>,
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
@@ -801,6 +804,7 @@ pub async fn launch_game(
                 quick_play: quick_play.map(QuickPlay::from),
                 resolved_isolation: Some(resolved),
                 others,
+                skip_pre_launch,
             };
             let launched = if offline_fallback {
                 petalfall.launch_offline_fallback(request, &events_tx).await

@@ -52,7 +52,7 @@ describe("直达走与启动相同的拦截链", () => {
     await s.actions.quickPlay("生存", WORLD);
     const [session] = s.getState().sessions;
     expect(callsOf(ipc, "launch_game")).toEqual([
-      { taskId: session.taskId, versionId: "生存", accountUuid: "00000000-0000-0000-0000-00000000a001", offlineFallback: false, offlineName: null, quickPlay: WORLD },
+      { taskId: session.taskId, versionId: "生存", accountUuid: "00000000-0000-0000-0000-00000000a001", offlineFallback: false, skipPreLaunch: false, offlineName: null, quickPlay: WORLD },
     ]);
     expect(s.getState().sessions).toMatchObject([{ instanceId: "生存", phase: "running", quickPlay: WORLD }]);
   });

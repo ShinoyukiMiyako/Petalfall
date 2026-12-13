@@ -613,7 +613,7 @@ describe("mock：新建与补全", () => {
     });
 
     it("运行中与别的实例占着基底时都报 instance_busy", async () => {
-      await launchGame({ taskId: "t-run", versionId: FABRIC, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null });
+      await launchGame({ taskId: "t-run", versionId: FABRIC, accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null });
       expect((await rejection(repairInstance("t-busy", mockGameDir(), FABRIC, { reinstallLoader: true }))).detail).toEqual({ id: FABRIC, activity: "running" });
       endMockGame(0, MOCK_STEP_MS);
 
@@ -1068,17 +1068,17 @@ describe("mock：存档备份", () => {
     await setInstanceSettings(ID, { ...settings, isolation: "disabled" });
     const shared = backupWorld("b-shared", mockGameDir(), ID, WORLD);
     await vi.advanceTimersByTimeAsync(MOCK_STEP_MS);
-    const refused = await rejection(launchGame({ taskId: "l-1", versionId: OTHER, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null }));
+    const refused = await rejection(launchGame({ taskId: "l-1", versionId: OTHER, accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null }));
     expect(refused.code).toBe("instance_busy");
     expect(detail(refused)).toEqual({ id: ID, activity: "backing_up" });
     expect((await listInstances()).find((i) => i.id === OTHER)?.activity).toBeNull();
     // 隔离的实例不碰共用存档
-    await expect(launchGame({ taskId: "l-2", versionId: "1.20.1-Fabric", accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null })).resolves.toEqual({ pid: 4242, offline: false });
+    await expect(launchGame({ taskId: "l-2", versionId: "1.20.1-Fabric", accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null })).resolves.toEqual({ pid: 4242, offline: false });
     endMockGame(0, 1000);
     await vi.advanceTimersByTimeAsync(PACK_SPAN_MS);
     await shared;
     // 备份完了就放行，被拒的那次没占住任务 id
-    await expect(launchGame({ taskId: "l-1", versionId: OTHER, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null })).resolves.toEqual({ pid: 4242, offline: false });
+    await expect(launchGame({ taskId: "l-1", versionId: OTHER, accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null })).resolves.toEqual({ pid: 4242, offline: false });
     endMockGame(0, 1000);
   });
 

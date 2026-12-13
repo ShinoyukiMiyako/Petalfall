@@ -88,6 +88,35 @@ pub struct SessionEnd {
     /// 收尾正常时保持打开交还调用方；收尾不正常时日志已在这里写完结局关闭，为 `None`。
     pub log: Option<SessionLog>,
     pub failure: Option<SessionFailure>,
+    /// 进程退出之后仍会到达的结束请求，调用方收尾期间（执行退出后命令时）照样要响应。
+    pub kill_requests: KillRequests,
+}
+
+/// 游戏退出之后到达的结束请求。界面在收到退出事件之前一直显示游戏在运行，玩家点「结束游戏」结束的是退出后命令。
+#[derive(Default)]
+pub struct KillRequests(pub(crate) Option<mpsc::UnboundedReceiver<KillRequest>>);
+
+impl KillRequests {
+    /// 下一个结束请求。不会再有请求时一直挂起，供与别的事一起放进 `select!` 等。
+    pub async fn next(&mut self) -> PendingKill {
+        if let Some(rx) = self.0.as_mut() {
+            if let Some(ack) = rx.recv().await {
+                return PendingKill(ack);
+            }
+            self.0 = None;
+        }
+        std::future::pending().await
+    }
+}
+
+/// 一个等着回执的结束请求。
+pub struct PendingKill(KillRequest);
+
+impl PendingKill {
+    /// 回复结束动作的成败。请求方不等了也不影响已经执行的事实。
+    pub fn answer(self, result: Result<()>) {
+        let _ = self.0.send(result);
+    }
 }
 
 /// 收尾不正常：等待游戏进程本身失败，或读取、汇流的后台任务异常结束。
@@ -212,14 +241,16 @@ impl GameSession {
             status,
             terminated_by_launcher,
         };
-        conclude(
+        let mut end = conclude(
             exited,
             self.clock,
             std::mem::take(&mut self.readers),
             self.pump,
             OUTPUT_DRAIN_DEADLINE,
         )
-        .await
+        .await;
+        end.kill_requests = KillRequests(Some(self.kill_rx));
+        end
     }
 }
 
@@ -297,6 +328,7 @@ pub(crate) async fn conclude(
             report,
             log,
             failure: None,
+            kill_requests: KillRequests::default(),
         };
     };
     for other in failures {
@@ -313,6 +345,7 @@ pub(crate) async fn conclude(
             error: failure,
             log_path,
         }),
+        kill_requests: KillRequests::default(),
     }
 }
 
@@ -406,6 +439,8 @@ pub fn spawn(
     let mut cmd = Command::new(&command.program);
     cmd.args(&command.args);
     cmd.current_dir(&command.working_dir);
+    // 玩家的变量先设，PATH 后设：校验已经不让玩家设 PATH，这里的先后只是让 PATH 无论如何都是下面这一份。
+    cmd.envs(command.env.iter().map(|var| (&var.name, &var.value)));
     // natives 目录进 PATH：LWJGL 2 用 String.getBytes() 把 OpenAL 的绝对路径交给 LoadLibraryA，
     // -Dfile.encoding=UTF-8 下路径含中文就对不上系统代码页，它最后才按裸文件名走系统搜索路径。
     // 这条路也没有的话，游戏不报错，直接进无声模式。
@@ -1518,6 +1553,7 @@ mod tests {
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             working_dir: std::env::temp_dir(),
             natives_dir: std::env::temp_dir().join("natives-on-path"),
+            env: Vec::new(),
         }
     }
 
@@ -1593,6 +1629,26 @@ mod tests {
         assert!(
             line.split(';').any(|dir| dir == natives.to_string_lossy()),
             "PATH 里应有 natives 目录：{line}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn spawn_passes_player_env_vars_to_the_game() {
+        let clock = SessionClock::start().unwrap();
+        let mut command = cmd("echo VAR_IS=%PF_TEST_VAR%");
+        command.env = vec![petalfall_instance::EnvVar {
+            name: "PF_TEST_VAR".into(),
+            value: "a b=c".into(),
+        }];
+        let end = spawn(&command, clock, &mut None, None)
+            .unwrap()
+            .wait()
+            .await;
+        assert!(
+            end.report.recent_lines.iter().any(|l| l == "VAR_IS=a b=c"),
+            "{:?}",
+            end.report.recent_lines
         );
     }
 

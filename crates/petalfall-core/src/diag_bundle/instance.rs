@@ -4,7 +4,9 @@
 use std::path::Path;
 
 use petalfall_base::error_with_causes;
-use petalfall_instance::{FileFault, IncompleteKind, IncompleteMarker, IncompleteOutcome};
+use petalfall_instance::{
+    FileFault, IncompleteKind, IncompleteMarker, IncompleteOutcome, LaunchHooks,
+};
 use petalfall_launch::logfile::{LATEST_LOG, logs_dir};
 use petalfall_modpack::PackFormat;
 use petalfall_version::LoaderInfo;
@@ -72,11 +74,47 @@ pub(super) async fn collect(
 async fn collect_overview(petalfall: &Petalfall, id: &str, bundle: &mut BundleBuilder) {
     match petalfall.list_instances().await {
         Ok(list) => match list.iter().find(|summary| summary.id == id) {
-            Some(summary) => bundle.add_section(SECTION, overview_lines(summary)),
+            Some(summary) => {
+                let mut lines = overview_lines(summary);
+                match petalfall.launch_hooks(id).await {
+                    Ok(hooks) => lines.extend(hooks_lines(&hooks)),
+                    Err(err) => lines.push(format!(
+                        "启动前后命令：无法读取：{}",
+                        error_with_causes(&err)
+                    )),
+                }
+                bundle.add_section(SECTION, lines);
+            }
             None => bundle.skip(SECTION, &"实例列表里没有这个实例"),
         },
         Err(err) => bundle.skip(SECTION, &error_with_causes(&err)),
     }
+}
+
+/// 启动前后命令与环境变量只写设没设、变量叫什么：命令原文可能带着令牌或私人路径，变量的值常是令牌，都不进包。
+/// 命令执行时的输出在会话日志里。
+fn hooks_lines(hooks: &LaunchHooks) -> Vec<String> {
+    let pre_launch = match (&hooks.pre_launch, hooks.wait_pre_launch) {
+        (None, _) => "未设置",
+        (Some(_), true) => "已设置，等它执行完再启动",
+        (Some(_), false) => "已设置，不等它执行完",
+    };
+    let post_exit = if hooks.post_exit.is_some() {
+        "已设置"
+    } else {
+        "未设置"
+    };
+    let env = if hooks.env.is_empty() {
+        "无".to_owned()
+    } else {
+        let names: Vec<&str> = hooks.env.iter().map(|var| var.name.as_str()).collect();
+        format!("{}（值未收入）", names.join("、"))
+    };
+    vec![
+        format!("启动前命令：{pre_launch}"),
+        format!("退出后命令：{post_exit}"),
+        format!("环境变量：{env}"),
+    ]
 }
 
 fn overview_lines(summary: &InstanceSummary) -> Vec<String> {
@@ -581,6 +619,9 @@ mod tests {
                 "整合包：否".to_owned(),
                 "未完成标记：无".to_owned(),
                 format!("最近崩溃：{crashed_at}"),
+                "启动前命令：未设置".to_owned(),
+                "退出后命令：未设置".to_owned(),
+                "环境变量：无".to_owned(),
             ]
         );
     }
@@ -647,11 +688,54 @@ mod tests {
                 "整合包：否",
                 "未完成标记：无",
                 "最近崩溃：无记录",
+                "启动前命令：未设置",
+                "退出后命令：未设置",
+                "环境变量：无",
             ]
         );
         // 从没启动过：会话日志目录还不在，记进未收入。
         assert_eq!(bundle.skipped.len(), 1, "{:?}", bundle.skipped);
         assert!(bundle.skipped[0].starts_with("instance/session-logs："));
+    }
+
+    #[tokio::test]
+    async fn launch_hooks_are_named_without_commands_or_values() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dir = write_version(&root.join(".minecraft"), "1.20.1", &vanilla_json("1.20.1"));
+        petalfall_instance::LaunchHooksStore::for_version_dir(&dir)
+            .save(&LaunchHooks {
+                pre_launch: Some("sync.bat --token SECRET-CMD".into()),
+                wait_pre_launch: false,
+                post_exit: None,
+                env: vec![
+                    petalfall_instance::EnvVar {
+                        name: "API_TOKEN".into(),
+                        value: "SECRET-VALUE".into(),
+                    },
+                    petalfall_instance::EnvVar {
+                        name: "MESA_GL_VERSION_OVERRIDE".into(),
+                        value: "4.5".into(),
+                    },
+                ],
+            })
+            .await
+            .unwrap();
+        let petalfall = petalfall_at(root);
+
+        let bundle = collected(&petalfall, "1.20.1", &dir).await;
+        let lines = section(&bundle, SECTION);
+        assert_eq!(
+            lines[lines.len() - 3..],
+            [
+                "启动前命令：已设置，不等它执行完",
+                "退出后命令：未设置",
+                "环境变量：API_TOKEN、MESA_GL_VERSION_OVERRIDE（值未收入）",
+            ]
+        );
+        for (_, text) in &bundle.files {
+            assert!(!text.contains("SECRET"), "{text}");
+        }
     }
 
     #[tokio::test]

@@ -313,6 +313,11 @@ export const BACKEND_ERROR_TEXT = {
     "A path contains a character that the system code page doesn't support, so Java can't read it. Rename the instance or choose a different game directory.",
   ),
   spawn_failed: "The game process couldn't be started.",
+  pre_launch_failed: withDetail(
+    { exit_code: "number" },
+    ({ exit_code }) => `The pre-launch command exited with code ${exit_code}. The launch was stopped.`,
+    "The pre-launch command couldn't run. The launch was stopped.",
+  ),
   natives_in_use: withDetail(
     { instance: "text" },
     ({ instance }) => `“${instance}” is running with the same native libraries as this instance, and this launch needs to update them. Stop “${instance}” first.`,

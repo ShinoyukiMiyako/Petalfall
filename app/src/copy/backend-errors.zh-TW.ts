@@ -248,6 +248,7 @@ export const BACKEND_ERROR_TEXT = {
     "路徑中有系統字碼頁不支援的字元，Java 無法讀取。請重新命名實例或更換遊戲目錄",
   ),
   spawn_failed: "無法啟動遊戲處理程序",
+  pre_launch_failed: withDetail({ exit_code: "number" }, ({ exit_code }) => `啟動前命令以結束代碼 ${exit_code} 結束，已停止啟動`, "無法執行啟動前命令，已停止啟動"),
   natives_in_use: withDetail(
     { instance: "text" },
     ({ instance }) => `「${instance}」正在執行，且與此實例共用原生程式庫，本次啟動需要更新這些檔案。請先結束「${instance}」`,

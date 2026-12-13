@@ -198,14 +198,14 @@ describe("Tauri 窗口里走真命令", () => {
     await installJava("t-java", 21);
     await installVersion("t-ver", dir, "1.21.1", "fabric", "0.16.9", "周末生存");
     await installMod("t-mod", dir, "1.21.1-fabric", "modrinth", "AANobbMI", "mv1");
-    await launchGame({ taskId: "t-run", versionId: "1.21.1", accountUuid: "u-1", offlineName: null, offlineFallback: true, quickPlay: null });
+    await launchGame({ taskId: "t-run", versionId: "1.21.1", accountUuid: "u-1", offlineName: null, offlineFallback: true, skipPreLaunch: false, quickPlay: null });
     await repairInstance("t-fix", dir, "周末生存");
     await repairInstance("t-loader", dir, "周末生存", { reinstallLoader: true });
     expect(vi.mocked(tauriInvoke).mock.calls).toEqual([
       ["install_java", { taskId: "t-java", requiredMajor: 21 }],
       ["install_version", { taskId: "t-ver", gameDir: dir, id: "1.21.1", loader: "fabric", loaderVersion: "0.16.9", targetName: "周末生存" }],
       ["install_mod", { taskId: "t-mod", gameDir: dir, versionId: "1.21.1-fabric", platform: "modrinth", projectId: "AANobbMI", modVersionId: "mv1" }],
-      ["launch_game", { taskId: "t-run", versionId: "1.21.1", accountUuid: "u-1", offlineFallback: true, offlineName: null, quickPlay: null }],
+      ["launch_game", { taskId: "t-run", versionId: "1.21.1", accountUuid: "u-1", offlineFallback: true, skipPreLaunch: false, offlineName: null, quickPlay: null }],
       ["repair_instance", { taskId: "t-fix", gameDir: dir, id: "周末生存" }],
       ["repair_instance", { taskId: "t-loader", gameDir: dir, id: "周末生存", reinstallLoader: true }],
     ]);

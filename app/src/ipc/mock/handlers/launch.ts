@@ -86,6 +86,7 @@ const FAILURE_STAGE: Readonly<Record<FailureCode, number>> = {
   disk_full: 4,
   natives_in_use: 5,
   spawn_failed: 7,
+  pre_launch_failed: 2,
 };
 
 /** 崩溃时追加的游戏输出，最后一行是诊断命中的那一行。 */
@@ -412,6 +413,7 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
   const uuid = optionalStringArg("launch_game", args, "accountUuid");
   const name = optionalStringArg("launch_game", args, "offlineName");
   const offlineFallback = boolArg("launch_game", args, "offlineFallback");
+  const skipPreLaunch = boolArg("launch_game", args, "skipPreLaunch");
   const quickPlay = quickPlayArg(args);
   if ((uuid === null) === (name === null)) throw new IpcError("invalid_argument", "启动需提供 account_uuid 与 offline_name 二者之一");
   // 与后端一样取启动这一刻的游戏目录（启动用的是那一刻的门面快照）。
@@ -465,8 +467,9 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
       if (index === 0 && offlineAs !== null) {
         pushLines(taskId, versionId, [line("launcher", "warn", `以离线方式进单人：${offlineAs} 本次游戏未验证账户，只能游玩单人游戏`)]);
       }
-      // 降级启动不刷新登录，账户验证类的失败轮不到它；别的阶段的失败照常
-      const skipped = failure !== null && offlineAs !== null && ACCOUNT_FAILURE_CODES.has(failure.code);
+      // 降级启动不刷新登录，账户验证类的失败轮不到它；跳过启动前命令的那一次不会再因它失败；别的阶段的失败照常
+      const skipped =
+        failure !== null && ((offlineAs !== null && ACCOUNT_FAILURE_CODES.has(failure.code)) || (skipPreLaunch && failure.code === "pre_launch_failed"));
       if (failure && !skipped && FAILURE_STAGE[failure.code] === index) {
         pushLines(taskId, versionId, [line("launcher", "error", `启动失败：${failure.message}`)]);
         endLog(versionId, "failed");

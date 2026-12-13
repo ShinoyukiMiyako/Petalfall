@@ -94,7 +94,7 @@ async function open(tab: InstanceTab, id = ID) {
 
 /** 在假后端里跑一局，以 exitCode 崩掉；崩溃报告由 mock 按会话日志与退出码生成。 */
 async function crashWith(exitCode: number) {
-  await launchGame({ taskId: `t-${exitCode}`, versionId: ID, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null });
+  await launchGame({ taskId: `t-${exitCode}`, versionId: ID, accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null });
   vi.setSystemTime(NOW - 60_000);
   endMockGame(exitCode, 30 * 60_000);
   vi.setSystemTime(NOW);
