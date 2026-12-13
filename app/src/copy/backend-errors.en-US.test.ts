@@ -102,6 +102,7 @@ describe("同一个码下的几种情形", () => {
     [{ reason: "bad_proxy_address", url: "http://a%b:80" }, "“http://a%b:80” isn't a valid proxy address. Check the host and the port."],
     [{ field: "defaultJava", reason: "java_missing", path: "D:/jdk/bin/java.exe" }, "D:/jdk/bin/java.exe no longer exists. Choose another Java."],
     [{ field: "world", reason: "world_missing", world: "w1" }, "The world “w1” doesn't exist."],
+    [{ field: "started_at", reason: "launch_log_missing" }, "The log of this launch is no longer kept."],
     [{ field: "path", reason: "not_launcher_output" }, `Only files created by ${APP_NAME_EN} can be shown in their folder. The file may have been moved or deleted.`],
     [{ field: "dest", reason: "dest_parent_missing" }, "The folder to export to doesn't exist."],
     [{ field: "dest", reason: "dest_inside_world" }, "A world can't be exported into its own folder. Choose another location."],

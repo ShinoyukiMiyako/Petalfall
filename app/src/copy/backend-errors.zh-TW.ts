@@ -87,6 +87,7 @@ const INVALID_ARGUMENT: ErrorText = byKind(
     java_missing: withDetail({ path: "text" }, ({ path }) => `${path} 已不存在，請選擇其他 Java`, "此 Java 已不存在，請選擇其他 Java"),
     world_missing: withDetail({ world: "text" }, ({ world }) => `存檔「${world}」不存在`, "此存檔不存在"),
     screenshot_missing: withDetail({ file_name: "text" }, ({ file_name }) => `螢幕截圖 ${file_name} 已不存在，可能已移動或刪除`, "此螢幕截圖已不存在，可能已移動或刪除"),
+    launch_log_missing: "該次啟動的記錄檔已不再保留",
     not_launcher_output: `只能定位由${APP_NAME_ZH_TW}產生的檔案。檔案可能已移動或刪除`,
     dest_parent_missing: "匯出位置所在的資料夾不存在",
     dest_inside_world: "不能匯出到此存檔自身的資料夾中，請選擇其他位置",

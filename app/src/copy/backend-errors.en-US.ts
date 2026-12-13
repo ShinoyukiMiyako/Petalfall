@@ -97,6 +97,7 @@ const INVALID_ARGUMENT: ErrorText = byKind(
       ({ file_name }) => `The screenshot ${file_name} no longer exists. It may have been moved or deleted.`,
       "The screenshot no longer exists. It may have been moved or deleted.",
     ),
+    launch_log_missing: "The log of this launch is no longer kept.",
     not_launcher_output: `Only files created by ${APP_NAME_EN} can be shown in their folder. The file may have been moved or deleted.`,
     dest_parent_missing: "The folder to export to doesn't exist.",
     dest_inside_world: "A world can't be exported into its own folder. Choose another location.",

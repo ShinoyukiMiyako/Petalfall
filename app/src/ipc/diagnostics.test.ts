@@ -1,6 +1,6 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { exportDiagnosticBundle, lastCrash, lastLaunchLog, logDiagnostic } from "./diagnostics";
+import { exportDiagnosticBundle, lastCrash, lastLaunchLog, launchLog, listLaunchLogs, logDiagnostic, revealLaunchLog } from "./diagnostics";
 import { IpcError } from "./errors";
 import { revealInFolder } from "./instances";
 import { resetMocks } from "./mock";
@@ -91,13 +91,21 @@ describe("Tauri 窗口里", () => {
   });
 
   it("参数键与 Rust 形参的 camelCase 一致", async () => {
-    for (let i = 0; i < 3; i++) vi.mocked(tauriInvoke).mockResolvedValueOnce(null);
+    for (let i = 0; i < 7; i++) vi.mocked(tauriInvoke).mockResolvedValueOnce(null);
     await lastCrash("1.21");
     await lastLaunchLog("1.21");
+    await listLaunchLogs("1.21");
+    await launchLog("1.21", 1_000);
+    await revealLaunchLog("1.21", 1_000);
+    await revealLaunchLog("1.21", null);
     await logDiagnostic("info", "m", { k: 1 });
     expect(vi.mocked(tauriInvoke).mock.calls).toEqual([
       ["last_crash", { versionId: "1.21" }],
       ["last_launch_log", { versionId: "1.21" }],
+      ["list_launch_logs", { versionId: "1.21" }],
+      ["launch_log", { versionId: "1.21", startedAt: 1_000 }],
+      ["reveal_launch_log", { versionId: "1.21", startedAt: 1_000 }],
+      ["reveal_launch_log", { versionId: "1.21", startedAt: null }],
       ["log_diagnostic", { level: "info", message: "m", fields: { k: 1 } }],
     ]);
   });

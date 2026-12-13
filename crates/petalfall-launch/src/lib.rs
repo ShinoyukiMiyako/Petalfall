@@ -58,7 +58,8 @@ pub use crash::{
 pub use error::{LaunchError, Result};
 pub use logfile::{
     LauncherLevel, LogEntry, LogSource, LogTail, SessionClock, SessionEnded, SessionLog,
-    SessionOutcome, game_line_level, read_log_tail, session_log_path, unix_millis,
+    SessionOutcome, SessionSummary, game_line_level, list_sessions, read_log_tail,
+    session_log_path, unix_millis,
 };
 pub use memory::{
     DISTANT_HORIZONS_MOD_ID, LimitReason, LoaderClass, MemoryAdvice, MemoryConfig, MemoryEstimate,

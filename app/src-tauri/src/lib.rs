@@ -412,6 +412,9 @@ pub fn run() {
             // -- diagnostics --
             commands::diagnostics::last_crash,
             commands::diagnostics::last_launch_log,
+            commands::diagnostics::list_launch_logs,
+            commands::diagnostics::launch_log,
+            commands::diagnostics::reveal_launch_log,
             commands::diagnostics::log_diagnostic,
             commands::diagnostics::export_diagnostic_bundle,
             // -- crash_bisect --

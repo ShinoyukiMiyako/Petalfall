@@ -49,6 +49,7 @@ describe("后端错误的繁体正文", () => {
     [{ reason: "bad_proxy_address", url: "http://a%b:80" }, "代理伺服器位址「http://a%b:80」無效，請檢查主機與連接埠"],
     [{ field: "defaultJava", reason: "java_missing", path: "D:/jdk/bin/java.exe" }, "D:/jdk/bin/java.exe 已不存在，請選擇其他 Java"],
     [{ field: "world", reason: "world_missing", world: "w1" }, "存檔「w1」不存在"],
+    [{ field: "started_at", reason: "launch_log_missing" }, "該次啟動的記錄檔已不再保留"],
     [{ field: "path", reason: "not_launcher_output" }, `只能定位由${APP_NAME_ZH_TW}產生的檔案。檔案可能已移動或刪除`],
     [{ field: "dest", reason: "dest_parent_missing" }, "匯出位置所在的資料夾不存在"],
     [{ field: "dest", reason: "dest_inside_world" }, "不能匯出到此存檔自身的資料夾中，請選擇其他位置"],

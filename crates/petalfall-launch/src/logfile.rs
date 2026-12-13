@@ -44,6 +44,8 @@ const HEADER_INSTANCE: &str = "# instance ";
 const TRAILER_ENDED: &str = "# ended ";
 /// 读头部时最多读这么多字节：三行头部再长也到不了这里，读多了是白读。
 const HEADER_PROBE_BYTES: usize = 4 * 1024;
+/// 只找结局行时读文件末尾这么多字节：结局行不过几十字节，写下它之后不再有别的行。
+const TRAILER_PROBE_BYTES: u64 = 4 * 1024;
 /// 数行号时的分块大小。
 const COUNT_CHUNK_BYTES: usize = 64 * 1024;
 
@@ -593,6 +595,92 @@ pub async fn session_log_path(logs_dir: &Path, started_at: u64) -> Result<Option
     }
 }
 
+/// 保留着的一局会话日志。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionSummary {
+    /// 会话开始的 Unix 毫秒，也是按 [`session_log_path`] 找回这份日志的凭据。
+    pub started_at: u64,
+    /// 会话结局；会话还在进行或中途中断时为 `None`。
+    pub ended: Option<SessionEnded>,
+}
+
+/// 列出保留着的会话日志，新的在前：`latest.log` 按头部记的开始时刻，归档按文件名里的开始时刻。
+///
+/// 结局只读每份文件末尾的一小段：日志页要列出每一局怎么结束的，不值得为此把几十 MB 的日志整份读一遍。
+/// 头部不合格式的 `latest.log` 认不出是哪一次会话，按开始时刻也找不回它，与 [`session_log_path`] 一样不列。
+pub async fn list_sessions(logs_dir: &Path) -> Result<Vec<SessionSummary>> {
+    let mut sessions = Vec::new();
+    let latest = logs_dir.join(LATEST_LOG);
+    match read_header(&latest).await {
+        Ok(Some(header)) => sessions.push(SessionSummary {
+            started_at: header.started_at,
+            ended: read_trailer(&latest).await?,
+        }),
+        Ok(None) => {}
+        Err(LaunchError::LogFormat { .. }) => {
+            tracing::warn!(path = %latest.display(), "最近一份会话日志头部不合格式，对局列表里不列它");
+        }
+        Err(other) => return Err(other),
+    }
+    let mut archives = list_archives(logs_dir).await?;
+    archives.sort_unstable_by_key(|(started_at, _)| std::cmp::Reverse(*started_at));
+    for (started_at, path) in archives {
+        sessions.push(SessionSummary {
+            started_at,
+            ended: read_trailer(&path).await?,
+        });
+    }
+    Ok(sessions)
+}
+
+/// 文件最后一个完整的行是结局行时解析出结局；不是（会话还在写，或启动器在会话中途退出）为 `None`。
+async fn read_trailer(path: &Path) -> Result<Option<SessionEnded>> {
+    let mut file = tokio::fs::File::open(path)
+        .await
+        .map_err(|source| io_error(path, source))?;
+    let len = file
+        .metadata()
+        .await
+        .map_err(|source| io_error(path, source))?
+        .len();
+    let start = len.saturating_sub(TRAILER_PROBE_BYTES);
+    file.seek(io::SeekFrom::Start(start))
+        .await
+        .map_err(|source| io_error(path, source))?;
+    let mut bytes = Vec::with_capacity(usize::try_from(len - start).expect("探测长度在 usize 内"));
+    file.read_to_end(&mut bytes)
+        .await
+        .map_err(|source| io_error(path, source))?;
+    // 最后一个换行之后是还没写完的半行，不算
+    let Some(end) = bytes.iter().rposition(|byte| *byte == b'\n') else {
+        return Ok(None);
+    };
+    let line_start = match bytes[..end].iter().rposition(|byte| *byte == b'\n') {
+        Some(newline) => newline + 1,
+        None if start == 0 => 0,
+        // 读到的这一段里找不到上一行的换行：最后这一行比探测的范围还长，不会是几十字节的结局行
+        None => return Ok(None),
+    };
+    let Some(trailer) = bytes[line_start..end].strip_prefix(TRAILER_ENDED.as_bytes()) else {
+        return Ok(None);
+    };
+    let ended = std::str::from_utf8(trailer).ok().and_then(parse_trailer);
+    // 一份日志的结局行坏了不该让整张列表读不出：照没有结局列出，选中它时读尾部会带着行号报出格式错误
+    if ended.is_none() {
+        tracing::warn!(path = %path.display(), "会话日志的结局行无法解析");
+    }
+    Ok(ended)
+}
+
+/// 结局行去掉 `# ended ` 之后的部分：`<时刻> <结局>`。
+fn parse_trailer(text: &str) -> Option<SessionEnded> {
+    let (at, outcome) = text.trim_end_matches('\r').split_once(' ')?;
+    Some(SessionEnded {
+        at: at.parse().ok()?,
+        outcome: SessionOutcome::parse(outcome)?,
+    })
+}
+
 /// 读回的会话日志尾部。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogTail {
@@ -682,17 +770,7 @@ pub async fn read_log_tail(path: &Path, max_bytes: u64, max_lines: usize) -> Res
         .and_then(|line| line.strip_prefix(TRAILER_ENDED))
     {
         Some(trailer) => {
-            let parsed =
-                trailer
-                    .trim_end_matches('\r')
-                    .split_once(' ')
-                    .and_then(|(at, outcome)| {
-                        Some(SessionEnded {
-                            at: at.parse().ok()?,
-                            outcome: SessionOutcome::parse(outcome)?,
-                        })
-                    });
-            let ended = parsed.ok_or_else(|| LaunchError::LogFormat {
+            let ended = parse_trailer(trailer).ok_or_else(|| LaunchError::LogFormat {
                 path: path.to_owned(),
                 line: skipped + raw_lines.len() as u64,
             })?;
@@ -925,6 +1003,98 @@ mod tests {
             text: "[main/WARN]: x".into(),
         };
         assert_eq!(launcher.display_level(), LauncherLevel::Error);
+    }
+
+    /// 对局列表：新的在前，正在写的那一局（末尾停在半行）没有结局，归档的各局带着各自的结局；轮换淘汰的不再列出。
+    #[tokio::test]
+    async fn sessions_are_listed_newest_first_with_their_outcomes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("logs");
+        assert_eq!(list_sessions(&dir).await.unwrap(), Vec::new());
+        for (started_at, outcome) in [
+            (100, SessionOutcome::Exited),
+            (200, SessionOutcome::Exited),
+            (300, SessionOutcome::Crashed),
+            (400, SessionOutcome::Killed),
+            (500, SessionOutcome::Failed),
+        ] {
+            let mut log = SessionLog::create(&dir, "1.21", started_at).await.unwrap();
+            log.write(started_at + 5, LogSource::Game, None, "x")
+                .await
+                .unwrap();
+            log.finish(started_at + 60, outcome).await.unwrap();
+        }
+        let mut running = SessionLog::create(&dir, "1.21", 600).await.unwrap();
+        running
+            .write(605, LogSource::Game, None, "still running")
+            .await
+            .unwrap();
+        running.flush().await.unwrap();
+        let latest = dir.join(LATEST_LOG);
+        let mut content = std::fs::read(&latest).unwrap();
+        content.extend_from_slice(b"[+0.010] [ga");
+        std::fs::write(&latest, content).unwrap();
+
+        let ended = |at, outcome| Some(SessionEnded { at, outcome });
+        assert_eq!(
+            list_sessions(&dir).await.unwrap(),
+            vec![
+                SessionSummary {
+                    started_at: 600,
+                    ended: None
+                },
+                SessionSummary {
+                    started_at: 500,
+                    ended: ended(560, SessionOutcome::Failed)
+                },
+                SessionSummary {
+                    started_at: 400,
+                    ended: ended(460, SessionOutcome::Killed)
+                },
+                SessionSummary {
+                    started_at: 300,
+                    ended: ended(360, SessionOutcome::Crashed)
+                },
+                SessionSummary {
+                    started_at: 200,
+                    ended: ended(260, SessionOutcome::Exited)
+                },
+            ]
+        );
+    }
+
+    /// 最后一行比探测范围还长、正文里恰好有结局行的写法，也不当成结局；头部坏了的 latest.log 不列，归档照列。
+    #[tokio::test]
+    async fn listing_reads_only_a_real_trailer_and_skips_a_corrupt_latest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("logs");
+        let mut log = SessionLog::create(&dir, "1.21", 100).await.unwrap();
+        let long = format!(
+            "{}{TRAILER_ENDED}160 crashed",
+            "x".repeat(TRAILER_PROBE_BYTES as usize)
+        );
+        log.write(105, LogSource::Game, None, &long).await.unwrap();
+        log.flush().await.unwrap();
+        drop(log);
+        let content = std::fs::read_to_string(dir.join(LATEST_LOG)).unwrap();
+        assert!(content.ends_with(&format!("{TRAILER_ENDED}160 crashed\n")));
+        assert_eq!(
+            list_sessions(&dir).await.unwrap(),
+            vec![SessionSummary {
+                started_at: 100,
+                ended: None
+            }]
+        );
+
+        write_session(&dir, 200, &["x"]).await;
+        std::fs::write(dir.join(LATEST_LOG), "not a session log\n").unwrap();
+        assert_eq!(
+            list_sessions(&dir).await.unwrap(),
+            vec![SessionSummary {
+                started_at: 100,
+                ended: None
+            }]
+        );
     }
 
     #[tokio::test]
