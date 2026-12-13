@@ -431,6 +431,8 @@ export const TASK_TOAST = {
   worldExported: (world: string, path: string) => ({ title: `已导出「${world}」`, body: path }),
   worldRestored: (world: string, previousInRecycleBin: boolean) =>
     previousInRecycleBin ? { title: `已恢复「${world}」`, body: "原存档已移至回收站" } : { title: `已恢复「${world}」` },
+  /** 从别处找回时实例里已有同名存档文件夹，恢复出的存档另起了文件夹名 dir。 */
+  worldRestoredAs: (world: string, dir: string) => ({ title: `已恢复「${world}」`, body: `与现有存档同名，已另存为「${dir}」` }),
   viewBackupsAction: "查看备份",
   openContainingAction: "打开所在文件夹",
   duplicate: (name: string) => ({ title: `${name} 已在下载队列中` }),

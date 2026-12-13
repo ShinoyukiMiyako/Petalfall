@@ -19,6 +19,7 @@ import {
   listInstances,
   listLoaderVersions,
   listManifest,
+  listRecoverableWorlds,
   listWorldBackups,
   openFolder,
   previewInstanceDeletion,
@@ -1134,6 +1135,47 @@ describe("mock：存档备份", () => {
     expect((await listInstanceContent(ID)).worlds.find((w) => w.dir_name === WORLD)).toMatchObject({ name: "樱花村", last_played: oldest.created_at });
     // 恢复不动备份表
     expect((await listWorldBackups(ID, WORLD)).backups).toHaveLength(3);
+  });
+
+  it("找回：删除实例后它的存档备份列给别的实例，恢复成新存档，撞上同名存档另起名字，备份留在原处", async () => {
+    vi.useFakeTimers();
+    const TARGET = "RLCraft";
+    expect(await listRecoverableWorlds(ID)).toEqual({ worlds: [], unreadable: [] });
+    const backups = (await listWorldBackups(ID, WORLD)).backups;
+    await deleteInstance(ID);
+
+    const found = await listRecoverableWorlds(TARGET);
+    expect(found.worlds).toEqual([
+      { world: WORLD, source: { scope: "instance", id: ID }, missing: false, instance_deleted: true, backups, total_bytes: (172 + 168 + 160) * MB },
+    ]);
+    const source = found.worlds[0].source;
+
+    const gone = await rejection(restoreWorldBackup("t-gone", mockGameDir(), TARGET, WORLD, "1-auto.zip", source));
+    expect(gone.code).toBe("world_backup_not_found");
+    expect(detail(gone)).toEqual({ id: ID, world: WORLD, file: "1-auto.zip" });
+
+    for (const [taskId, placed] of [
+      ["t-first", WORLD],
+      ["t-again", `${WORLD} (1)`],
+    ]) {
+      const done = restoreWorldBackup(taskId, mockGameDir(), TARGET, WORLD, backups[2].file, source);
+      await vi.advanceTimersByTimeAsync(PACK_SPAN_MS);
+      expect(await done).toEqual({ world: placed, previous_in_recycle_bin: false });
+    }
+    const worlds = (await listInstanceContent(TARGET)).worlds.filter((w) => w.dir_name.startsWith(WORLD));
+    expect(worlds.map((w) => [w.dir_name, w.name])).toEqual([
+      [WORLD, "樱花村"],
+      [`${WORLD} (1)`, "樱花村"],
+    ]);
+    expect((await listRecoverableWorlds(TARGET)).worlds[0].backups).toEqual(backups);
+  });
+
+  it("找回：本实例里已经不在的存档排在别处的前面", async () => {
+    // 删除实例不动备份：另一个隔离实例改成这个名字后，备份还在，存档已经不在了
+    await deleteInstance(ID);
+    await renameInstance("RLCraft", ID);
+    const found = await listRecoverableWorlds(ID);
+    expect(found.worlds.map((w) => [w.world, w.source, w.missing, w.instance_deleted])).toEqual([[WORLD, { scope: "instance", id: ID }, true, false]]);
   });
 
   describe("恢复的步骤事件", () => {

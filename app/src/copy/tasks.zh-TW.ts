@@ -360,6 +360,7 @@ export const TASK_TOAST = {
   }),
   worldExported: (world, path) => ({ title: `已匯出「${world}」`, body: path }),
   worldRestored: (world, previousInRecycleBin) => (previousInRecycleBin ? { title: `已還原「${world}」`, body: "原存檔已移至資源回收筒" } : { title: `已還原「${world}」` }),
+  worldRestoredAs: (world, dir) => ({ title: `已還原「${world}」`, body: `與現有存檔同名，已另存為「${dir}」` }),
   viewBackupsAction: "檢視備份",
   openContainingAction: "開啟所在資料夾",
   duplicate: (name) => ({ title: `${name} 已在下載佇列中` }),

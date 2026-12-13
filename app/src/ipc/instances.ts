@@ -304,6 +304,30 @@ export interface WorldBackupListDto {
   total_bytes: number;
 }
 
+/** 备份归在哪份存档名下：隔离实例自己的（这个实例可能已经删除），或不隔离的实例共用的。找回时原样传回。 */
+export type WorldSourceDto = { scope: "instance"; id: string } | { scope: "shared" };
+
+/** 一个能从备份找回的存档。 */
+export interface RecoverableWorldDto {
+  /** 存档文件夹名。 */
+  world: string;
+  source: WorldSourceDto;
+  /** 来自这个实例此刻用的那份存档，文件夹已经不在；为 false 时来自别的实例或共用存档。 */
+  missing: boolean;
+  /** 来源实例已不在当前游戏目录里。 */
+  instance_deleted: boolean;
+  /** 新的在前，至少一份。 */
+  backups: WorldBackupDto[];
+  total_bytes: number;
+}
+
+export interface RecoverableWorldsDto {
+  /** 这个实例里已经不在的在前，两组各按最近一份备份从新到旧。 */
+  worlds: RecoverableWorldDto[];
+  /** 清单无法解析、没能列出的存档备份目录。 */
+  unreadable: string[];
+}
+
 export interface BackupResultDto {
   backup: WorldBackupDto;
   /** 这次写完后按保留规则清掉的旧自动备份份数。 */
@@ -311,8 +335,9 @@ export interface BackupResultDto {
 }
 
 export interface RestoreResultDto {
+  /** 恢复出的存档文件夹名；从别处找回又撞上同名存档时与备份的存档名不同。 */
   world: string;
-  /** 恢复前的存档是否移进了回收站；存档目录原本不存在时为 false。 */
+  /** 恢复前的存档是否移进了回收站；存档目录原本不存在、或是从别处找回时为 false。 */
   previous_in_recycle_bin: boolean;
 }
 
@@ -617,11 +642,20 @@ export const listWorldBackups = (id: string, world: string): Promise<WorldBackup
   invoke<WorldBackupListDto>("list_world_backups", { id, world });
 
 /**
+ * 实例 id 能从备份找回的存档：它自己的存档里文件夹已经不在的，加上别的实例（含已删除的）与共用存档留下的备份。
+ * 只读，不占实例；清单无法解析的存档记进 unreadable，不拦住其余的。
+ */
+export const listRecoverableWorlds = (id: string): Promise<RecoverableWorldsDto> => invoke<RecoverableWorldsDto>("list_recoverable_worlds", { id });
+
+/**
  * 长任务：用一份备份替换现在的存档，现在的存档移入回收站。file 不在备份表里时以 world_backup_not_found 拒绝；
  * 备份校验不过（含越出存档目录的条目）以 world_backup_corrupt 拒绝，这时现在的存档原样不动。
+ *
+ * 带上 source（listRecoverableWorlds 给出的来源）时改为找回：world 与 file 指来源名下的那份备份，恢复成实例 id 的
+ * 新存档，从不替换已有的存档，撞上同名存档时另起名字，结果里的 world 是实际的文件夹名。
  */
-export const restoreWorldBackup = (taskId: string, gameDir: string, id: string, world: string, file: string): Promise<RestoreResultDto> =>
-  invoke<RestoreResultDto>("restore_world_backup", { taskId, gameDir, id, world, file });
+export const restoreWorldBackup = (taskId: string, gameDir: string, id: string, world: string, file: string, source?: WorldSourceDto): Promise<RestoreResultDto> =>
+  invoke<RestoreResultDto>("restore_world_backup", { taskId, gameDir, id, world, file, source });
 
 /** 把一份备份移入回收站并从备份表里去掉。不占实例，可以在游戏运行时做。 */
 export const deleteWorldBackup = (id: string, world: string, file: string): Promise<void> =>

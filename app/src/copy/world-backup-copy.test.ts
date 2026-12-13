@@ -47,6 +47,7 @@ describe("通知与确认", () => {
   it("恢复完成：原存档没进回收站时不带正文", () => {
     expect(TASK_TOAST.worldRestored("新的世界", true)).toEqual({ title: "已恢复「新的世界」", body: "原存档已移至回收站" });
     expect(TASK_TOAST.worldRestored("新的世界", false)).toEqual({ title: "已恢复「新的世界」" });
+    expect(TASK_TOAST.worldRestoredAs("新的世界", "New World (1)")).toEqual({ title: "已恢复「新的世界」", body: "与现有存档同名，已另存为「New World (1)」" });
   });
 
   it("恢复确认：标题不超过 20 字、时刻写在正文里，确认键是「恢复备份」", () => {

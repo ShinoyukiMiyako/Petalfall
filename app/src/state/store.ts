@@ -100,8 +100,10 @@ import type {
   InstallResultDto,
   InstanceDto,
   MoveOutcomeDto,
+  RecoverableWorldsDto,
   RestoreResultDto,
   WorldBackupListDto,
+  WorldSourceDto,
 } from "../ipc/instances";
 import * as javaIpc from "../ipc/java";
 import type { InstalledRuntimeDto, JavaInstallationDto, RemoveJavaPathDto } from "../ipc/java";
@@ -456,7 +458,7 @@ type TaskMeta =
   /** 升级游戏版本：升级的目标（完成通知以后端返回的实际版本为准）。 */
   | { type: "upgrade"; instanceId: string; mcVersion: string; loader: LoaderKind; loaderVersion: string | null };
 
-export type { WorldBackupDto, WorldBackupListDto } from "../ipc/instances";
+export type { RecoverableWorldDto, RecoverableWorldsDto, WorldBackupDto, WorldBackupListDto, WorldSourceDto } from "../ipc/instances";
 export type { CoverImageSlotDto } from "../ipc/instances";
 
 /** 存档备份列表的查询 key：world-backups:<实例 id>:<存档文件夹名>。共用存档的几个实例看到同一份，失效时按前缀整个失效。 */
@@ -472,6 +474,14 @@ const GAME_DIRS_RESOURCE = "game-dirs";
 
 export function worldBackupsKey(instanceId: string, world: string): string {
   return `${WORLD_BACKUPS_RESOURCE}:${instanceId}:${world}`;
+}
+
+/**
+ * 实例能找回的存档：与各存档的备份表同一个前缀，备份、恢复、删除备份后一起失效。末段的 * 不会是存档文件夹名
+ * （Windows 文件名不许有它），只失效这一份时不会带上这个实例各存档的备份表。
+ */
+export function recoverableWorldsKey(instanceId: string): string {
+  return `${WORLD_BACKUPS_RESOURCE}:${instanceId}:*`;
 }
 
 interface RawState {
@@ -688,6 +698,8 @@ export interface LauncherActions {
   backupWorld(instanceId: string, world: string, name: string): Promise<void>;
   /** 入队一个恢复任务：用 file 这份备份替换现在的存档。调用前由界面确认。 */
   restoreWorldBackup(instanceId: string, world: string, name: string, file: string): Promise<void>;
+  /** 入队一个找回任务：把 source 名下存档 world 的 file 这份备份恢复成实例的新存档，不替换已有的存档。调用前由界面确认。 */
+  recoverWorld(instanceId: string, source: WorldSourceDto, world: string, name: string, file: string): Promise<void>;
   /** 入队一个导出任务：把存档打包到 dest（系统保存对话框选定的 .zip）。 */
   exportWorld(instanceId: string, world: string, name: string, dest: string): Promise<void>;
   /**
@@ -705,6 +717,7 @@ export interface LauncherActions {
   /** 把一份备份移入回收站（不经任务队列，不确认）。 */
   deleteWorldBackup(instanceId: string, world: string, file: string): Promise<void>;
   listWorldBackups(instanceId: string, world: string): Promise<WorldBackupListDto>;
+  listRecoverableWorlds(instanceId: string): Promise<RecoverableWorldsDto>;
   /** 在系统文件管理器里选中启动器自己产出的文件或文件夹（存档备份区里的、这次运行里导出的）；别的路径与打开失败原样抛出。 */
   revealPath(path: string): Promise<void>;
   // 下载任务
@@ -3427,7 +3440,8 @@ export class LauncherStore {
           return;
         }
         const outcome = result as RestoreResultDto;
-        const copy = TASK_TOAST.worldRestored(meta.name, outcome.previous_in_recycle_bin);
+        // 从别处找回时撞上同名存档会另起文件夹名，说出来，免得在存档列表里认不出是哪一个
+        const copy = outcome.world === meta.world ? TASK_TOAST.worldRestored(meta.name, outcome.previous_in_recycle_bin) : TASK_TOAST.worldRestoredAs(meta.name, outcome.world);
         this.pushToast("success", copy.title, "body" in copy ? copy.body : undefined);
         return;
       }
@@ -5071,6 +5085,10 @@ export class LauncherStore {
         if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningRestore(instanceId));
         store.enqueueWorld(instanceId, world, name, "restore", { command: "restore_world_backup", args: { id: instanceId, world, file } });
       },
+      async recoverWorld(instanceId, source, world, name, file) {
+        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningRestore(instanceId));
+        store.enqueueWorld(instanceId, world, name, "restore", { command: "restore_world_backup", args: { id: instanceId, world, file, source } });
+      },
       async exportWorld(instanceId, world, name, dest) {
         if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningExport(instanceId));
         store.enqueueWorld(instanceId, world, name, "export", { command: "export_world", args: { id: instanceId, world, dest } });
@@ -5082,6 +5100,9 @@ export class LauncherStore {
       },
       async listWorldBackups(instanceId, world) {
         return instancesIpc.listWorldBackups(instanceId, world);
+      },
+      async listRecoverableWorlds(instanceId) {
+        return instancesIpc.listRecoverableWorlds(instanceId);
       },
 
       // ---- 下载任务

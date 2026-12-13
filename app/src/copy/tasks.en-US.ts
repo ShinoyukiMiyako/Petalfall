@@ -379,6 +379,7 @@ export const TASK_TOAST = {
   worldExported: (world, path) => ({ title: `Exported “${world}”`, body: path }),
   worldRestored: (world, previousInRecycleBin) =>
     previousInRecycleBin ? { title: `Restored “${world}”`, body: "The previous world was moved to the Recycle Bin" } : { title: `Restored “${world}”` },
+  worldRestoredAs: (world, dir) => ({ title: `Restored “${world}”`, body: `A world with the same name already exists, so it was saved as “${dir}”` }),
   viewBackupsAction: "View backups",
   openContainingAction: "Show in folder",
   duplicate: (name) => ({ title: `${name} is already in the download queue` }),
