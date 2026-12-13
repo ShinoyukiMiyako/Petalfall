@@ -13,7 +13,8 @@
 //! 一条单行道。启用状态是玩家对这个 Mod 的决定，换版本不改它：旧文件是停用态时新文件也以停用态落盘。
 //!
 //! 换掉旧文件只对玩家点名要装、要更新的那个 Mod 与作者钉了更新版本的前置。别的前置在实例里已有同一个 Mod
-//! 时保留原来那份（见 [`kept_copy`]）：计划认不出的，下载后读得到 Mod 标识，在这里认。
+//! 时保留原来那份（见 [`kept_copy`]）：计划认不出的，下载后读得到 Mod 标识，在这里认。升级游戏版本时例外，见
+//! [`Petalfall::update_mod_for_upgrade`]。
 //!
 //! 实例的 mods 目录随版本隔离判定走：隔离版本落到 `versions/<id>/mods`，共享版本落到游戏目录的
 //! `mods`。判定读版本级隔离覆盖，与启动链路同一套输入，避免「装进去的 mod 启动时不生效」。
@@ -217,8 +218,6 @@ struct StagedItem {
     title: Option<String>,
     icon_url: Option<String>,
     required_by: Option<String>,
-    /// 作为前置安装：实例里已有同一个 Mod 时保留原来那份，见 [`kept_copy`]。
-    as_dependency: bool,
     /// 见 [`PlannedItem::replaces`]。
     replaces: Option<String>,
     /// 见 [`PlannedItem::pinned_by`]。
@@ -261,6 +260,27 @@ struct Placement {
     backup_file: Option<String>,
 }
 
+/// 计划里哪些项在实例里已有同一个 Mod 时保留原来那份，见 [`kept_copy`]。
+#[derive(Clone, Copy)]
+enum KeepExisting {
+    /// 计划带进来的前置；主项是玩家点名安装或更新的，照旧换掉旧文件。
+    Dependencies,
+    /// 连主项在内：它自己就是作为前置安装的。
+    All,
+    /// 一项都不保留：升级游戏版本。
+    Nothing,
+}
+
+impl KeepExisting {
+    fn covers(self, item: &StagedItem) -> bool {
+        match self {
+            KeepExisting::Dependencies => item.required_by.is_some(),
+            KeepExisting::All => true,
+            KeepExisting::Nothing => false,
+        }
+    }
+}
+
 /// 一批文件落位的结果。
 #[derive(Default)]
 struct Committed {
@@ -294,7 +314,7 @@ impl Petalfall {
             platform,
             project_id,
             mod_version_id,
-            false,
+            KeepExisting::Dependencies,
             events,
         )
         .await
@@ -315,7 +335,7 @@ impl Petalfall {
             platform,
             project_id,
             mod_version_id,
-            true,
+            KeepExisting::All,
             events,
         )
         .await
@@ -327,7 +347,7 @@ impl Petalfall {
         platform: Platform,
         project_id: &str,
         mod_version_id: &str,
-        as_dependency: bool,
+        keep: KeepExisting,
         events: Option<&EventSink>,
     ) -> Result<ModInstallOutcome> {
         self.guard_game_dir(GuardMode::Use).await?;
@@ -345,7 +365,7 @@ impl Petalfall {
             version_id,
             plan,
             (platform, project_id, mod_version_id),
-            as_dependency,
+            keep,
             events,
         )
         .await
@@ -394,7 +414,7 @@ impl Petalfall {
                 version_id,
                 plan,
                 (platform, project_id, mod_version_id),
-                false,
+                KeepExisting::Dependencies,
                 events,
             )
             .await?;
@@ -446,6 +466,43 @@ impl Petalfall {
         mod_version_id: &str,
         events: Option<&EventSink>,
     ) -> Result<ModInstallOutcome> {
+        self.update_as(
+            version_id,
+            file_name,
+            mod_version_id,
+            KeepExisting::Dependencies,
+            events,
+        )
+        .await
+    }
+
+    /// 升级游戏版本时更新一个 Mod：与 [`Petalfall::update_mod`] 相同，只是计划认不出的前置不保留原来那份，照旧换成
+    /// 计划里的版本。原来那份是升级前的游戏版本用的，没有适配版本的随后还会被停用，留着它，刚更新好的 Mod 就缺前置。
+    pub(crate) async fn update_mod_for_upgrade(
+        &self,
+        version_id: &str,
+        file_name: &str,
+        mod_version_id: &str,
+        events: Option<&EventSink>,
+    ) -> Result<ModInstallOutcome> {
+        self.update_as(
+            version_id,
+            file_name,
+            mod_version_id,
+            KeepExisting::Nothing,
+            events,
+        )
+        .await
+    }
+
+    async fn update_as(
+        &self,
+        version_id: &str,
+        file_name: &str,
+        mod_version_id: &str,
+        keep: KeepExisting,
+        events: Option<&EventSink>,
+    ) -> Result<ModInstallOutcome> {
         self.guard_game_dir(GuardMode::Use).await?;
         let dirs = self.resolved_dirs(version_id).await?;
         let path = mod_file_path(&dirs.mods_dir, file_name)?;
@@ -469,7 +526,7 @@ impl Petalfall {
             version_id,
             plan,
             (platform, &project_id, mod_version_id),
-            false,
+            keep,
             events,
         )
         .await
@@ -715,13 +772,13 @@ impl Petalfall {
         Ok(self.resolved_dirs(version_id).await?.mods_dir)
     }
 
-    /// 执行一份安装计划。`root` 只用于计划为空时给出可读的错误；`root_as_dependency` 为真时主项也按前置的规矩落位。
+    /// 执行一份安装计划。`root` 只用于计划为空时给出可读的错误；`keep` 定哪些项保留实例里已有的那份。
     async fn install_planned(
         &self,
         version_id: &str,
         plan: InstallPlan,
         root: (Platform, &str, &str),
-        root_as_dependency: bool,
+        keep: KeepExisting,
         events: Option<&EventSink>,
     ) -> Result<ModInstallOutcome> {
         let InstallPlan {
@@ -773,10 +830,7 @@ impl Petalfall {
         let mut blocked: Vec<BlockedFile> = Vec::new();
         for item in pending {
             match self.stage_item(item, &staging_dir).await {
-                Ok(mut item) => {
-                    item.as_dependency |= root_as_dependency;
-                    staged.push(item);
-                }
+                Ok(item) => staged.push(item),
                 // 一次报全：不让玩家手动下完一个、重试，才发现还有下一个。
                 Err(CoreError::FileDistributionBlocked { files }) => blocked.extend(files),
                 Err(err) => return Err(err),
@@ -807,6 +861,7 @@ impl Petalfall {
                     &mods_dir,
                     &metadata_cache,
                     staged,
+                    keep,
                     sink.as_ref(),
                 )
                 .await;
@@ -883,7 +938,6 @@ impl Petalfall {
             version,
             title,
             icon_url,
-            as_dependency: required_by.is_some(),
             required_by,
             replaces,
             pinned_by,
@@ -1013,6 +1067,7 @@ impl Petalfall {
         mods_dir: &Path,
         metadata_cache: &Path,
         staged: Vec<StagedItem>,
+        keep: KeepExisting,
         events: Option<&EventSink>,
     ) -> Result<Committed> {
         let mut committed = Committed::default();
@@ -1027,7 +1082,9 @@ impl Petalfall {
         let mut placing = Vec::with_capacity(staged.len());
         let mut decisions = Vec::with_capacity(staged.len());
         for item in staged {
-            if let Some(existing) = kept_copy(&ledger, mods_dir, metadata_cache, &item).await? {
+            if keep.covers(&item)
+                && let Some(existing) = kept_copy(&ledger, mods_dir, metadata_cache, &item).await?
+            {
                 tracing::info!(
                     version_id,
                     existing = %existing,
@@ -1339,7 +1396,7 @@ async fn verify_staged(task: &DownloadTask) -> Result<()> {
 }
 
 /// 作为前置安装的文件，实例里已有同一个 Mod 时给出那一份的磁盘文件名：任何版本都不动，来自哪个平台、有没有来源
-/// 记录都一样。作者钉的版本更新、计划里写明要换掉旧文件的不算；玩家点名安装的不算。
+/// 记录都一样。作者钉的版本更新、计划里写明要换掉旧文件的不算。哪些项要问它见 [`KeepExisting`]。
 ///
 /// 计划阶段只能拿文件名去对平台的版本列表，改过名的、平台上查不到那一版的认不出来；下载后有了 jar，才能按 Mod
 /// 标识认。读不出标识的 jar 只剩文件名可认，同名就当成同一份。
@@ -1349,7 +1406,7 @@ async fn kept_copy(
     metadata_cache: &Path,
     item: &StagedItem,
 ) -> Result<Option<String>> {
-    if !item.as_dependency || item.replaces.is_some() {
+    if item.replaces.is_some() {
         return Ok(None);
     }
     let version = &item.version;
@@ -4509,7 +4566,7 @@ mod tests {
                 "1.21",
                 plan_of(vec![planned(blocked_version(9, 90, bytes))]),
                 (Platform::CurseForge, "9", "90"),
-                false,
+                KeepExisting::Dependencies,
                 None,
             )
             .await
@@ -4561,7 +4618,7 @@ mod tests {
                 "1.21",
                 plan_of(vec![planned(blocked_version(9, 90, bytes))]),
                 (Platform::CurseForge, "9", "90"),
-                false,
+                KeepExisting::Dependencies,
                 None,
             )
             .await
@@ -4601,7 +4658,7 @@ mod tests {
                     planned(blocked_version(11, 110, b"third")),
                 ]),
                 (Platform::CurseForge, "9", "90"),
-                false,
+                KeepExisting::Dependencies,
                 None,
             )
             .await
@@ -4986,7 +5043,7 @@ mod tests {
                 "1.21",
                 plan_of(vec![planned(blocked_version(9, 9000, bytes))]),
                 (Platform::CurseForge, "9", "9000"),
-                false,
+                KeepExisting::Dependencies,
                 None,
             )
             .await
