@@ -63,7 +63,7 @@ function RichImage({ src, label, size, fallback }: RichImageProps) {
   }, [image, width, height, dpr]);
 
   // 取不到的图不占位、不显示裂图：当这张图不存在。链接里只有图时例外，留下文字，链接才还能点
-  if (image.status === "failed") return fallback;
+  if (image.status === "failed") return fallback === null ? null : <span className={styles.imageText}>{fallback}</span>;
   return (
     <span
       ref={ref}
@@ -96,23 +96,34 @@ function linkHandlers(href: string, open: ExternalLinkOpener) {
   };
 }
 
-/** 链接里除了图没有别的内容：介绍里的徽章与横幅多是这样写的。 */
-function imagesOnly(nodes: readonly Inline[]): boolean {
-  return nodes.every((node) => {
+type InlineImage = Extract<Inline, { t: "image" }>;
+
+/** 链接里除了图没有别的内容时给出这些图（介绍里的徽章与横幅多是这样写的）；另有内容时为 null。 */
+function onlyImages(nodes: readonly Inline[]): InlineImage[] | null {
+  const images: InlineImage[] = [];
+  for (const node of nodes) {
     switch (node.t) {
       case "image":
+        images.push(node);
+        break;
       case "br":
-        return true;
+        break;
       case "text":
-        return node.v.trim() === "";
+        if (node.v.trim() !== "") return null;
+        break;
       case "strong":
-      case "em":
-        return imagesOnly(node.c);
+      case "em": {
+        const inner = onlyImages(node.c);
+        if (inner === null) return null;
+        images.push(...inner);
+        break;
+      }
       case "code":
       case "link":
-        return false;
+        return null;
     }
-  });
+  }
+  return images;
 }
 
 /** 网址当文字显示时去掉协议与末尾的斜杠。 */
@@ -120,17 +131,29 @@ function linkText(href: string): string {
   return href.replace(/^https?:\/\//i, "").replace(/\/$/, "");
 }
 
-/** imageLink：这些节点所在的链接只有图时，它的文字；不在这样的链接里时为 null。 */
-function renderInline(nodes: readonly Inline[], prefix: string, open: ExternalLinkOpener, imageLink: string | null = null): ReactNode[] {
+/** 图取不到时代替它的文字；为 null 时整个不画。 */
+type ImageText = (image: InlineImage) => string | null;
+
+const noImageText: ImageText = () => null;
+
+/** 只有图的链接靠图的替代文字留住；一张图都没写替代文字时写一遍网址，不每张图各写一遍。 */
+function linkImageText(href: string, nodes: readonly Inline[]): ImageText {
+  const images = onlyImages(nodes);
+  if (images === null) return noImageText;
+  const named = images.some((image) => image.alt !== "");
+  return (image) => (image.alt !== "" ? image.alt : !named && image === images[0] ? linkText(href) : null);
+}
+
+function renderInline(nodes: readonly Inline[], prefix: string, open: ExternalLinkOpener, imageText: ImageText = noImageText): ReactNode[] {
   return nodes.map((node, i) => {
     const key = `${prefix}${i}`;
     switch (node.t) {
       case "text":
         return node.v;
       case "strong":
-        return <strong key={key}>{renderInline(node.c, `${key}.`, open, imageLink)}</strong>;
+        return <strong key={key}>{renderInline(node.c, `${key}.`, open, imageText)}</strong>;
       case "em":
-        return <em key={key}>{renderInline(node.c, `${key}.`, open, imageLink)}</em>;
+        return <em key={key}>{renderInline(node.c, `${key}.`, open, imageText)}</em>;
       case "code":
         return (
           <code key={key} className={styles.inlineCode}>
@@ -141,12 +164,12 @@ function renderInline(nodes: readonly Inline[], prefix: string, open: ExternalLi
         // target 只作兜底：万一有绕过点击的打开途径，也交给系统浏览器而不是在启动器窗口里跳走
         return (
           <a key={key} className={styles.link} href={node.href} target="_blank" rel="noreferrer noopener" {...linkHandlers(node.href, open)}>
-            {renderInline(node.c, `${key}.`, open, imagesOnly(node.c) ? linkText(node.href) : null)}
+            {renderInline(node.c, `${key}.`, open, linkImageText(node.href, node.c))}
           </a>
         );
       case "image": {
-        const label = node.alt === "" && imageLink !== null ? imageLink : node.alt;
-        return <RichImage key={key} src={node.src} label={label} size={node.size} fallback={imageLink === null ? null : label} />;
+        const text = imageText(node);
+        return <RichImage key={key} src={node.src} label={text === null ? node.alt : text} size={node.size} fallback={text} />;
       }
       case "br":
         return <br key={key} />;

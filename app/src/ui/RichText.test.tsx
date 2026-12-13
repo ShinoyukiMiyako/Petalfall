@@ -198,6 +198,17 @@ describe("RichText", () => {
     expect(document.querySelector('a [role="img"]')?.getAttribute("aria-label")).toBe("modrinth.com/mod/z");
   });
 
+  it("一个链接里有好几张图都取不到：有替代文字的只写替代文字，都没有的网址只写一遍", async () => {
+    mount(
+      parseBody(
+        "[![](https://cdn.io/broken-1.svg)![Twitter](https://cdn.io/broken-2.svg)![](https://cdn.io/broken-3.svg)](https://twitter.com/x)[![](https://cdn.io/broken-4.svg)![](https://cdn.io/broken-5.svg)](https://x.io)",
+        "markdown",
+      ),
+    );
+    await scrollAllIntoView();
+    expect([...document.querySelectorAll("a")].map((a) => a.textContent)).toEqual(["Twitter", "x.io"]);
+  });
+
   it("平台正文的表格与对齐：表头用 th、跨列照写，表格放在自己的横向滚动块里，居中的段落与标题带标记", () => {
     const container = mount(parseBody("<center>\n\n# 标题\n\n说明\n\n</center>\n\n| 命令 | 说明 |\n|---|:-:|\n| `/a` | [文档](https://x.io) |\n\n<table><tr><td colspan=2>整行</td></tr><tr><td>甲</td><td>乙</td></tr></table>", "markdown"));
     const body = container.firstElementChild as HTMLElement;

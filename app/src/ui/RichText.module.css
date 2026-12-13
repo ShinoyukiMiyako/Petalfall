@@ -60,6 +60,11 @@
   position: absolute;
 }
 
+/* 代替图的文字：徽章之间常没有空格，留出间距，免得几个链接连成一个词 */
+.imageText {
+  margin-inline-end: var(--sk-space-6);
+}
+
 .image[data-reserved]::before {
   content: "";
   position: absolute;
