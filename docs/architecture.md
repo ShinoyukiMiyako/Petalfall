@@ -395,7 +395,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | 模块 | 职责 |
 | --- | --- |
 | `lib.rs` | 装配：日志、panic 钩子、插件、managed state、命令注册（按领域分块）。panic 钩子在日志初始化之后装上，把负载、位置、线程与回溯以 error 写进启动器日志再交回原钩子：setup 失败时 Tauri 把错误转成 panic，GUI 程序的 stderr 没人看得到 |
-| `commands/<领域>.rs` | 一个领域一个文件：accounts、appearance、art、capes、config、crash_bisect、diagnostics、discover、foreign、history、instances、java、launch、mods、modpack、news、servers、skins、system、tasks、updater、window |
+| `commands/<领域>.rs` | 一个领域一个文件：accounts、appearance、art、capes、config、crash_bisect、diagnostics、discover、foreign、history、instances、java、launch、mods、modpack、news、servers、shortcuts、skins、system、tasks、updater、window |
 | `commands/system.rs` 的 `StartupNotices` | 启动时遇到、但不妨碍继续运行的问题（见下文「启动提示」），setup 时装进 managed state |
 | `commands/error.rs` | 门面错误到 `{ code, message, detail? }` 的映射与错误码表 |
 | `commands/update_stall.rs` | 自更新下载的卡死判定：插件的逐块回调里记字节，`commands/updater.rs` 另起定时器来问，看满一个观察窗口后窗口内收到的字节低于下限即判卡住。卡死的连接不再触发回调，所以判定靠定时器，不靠回调 |
@@ -421,7 +421,8 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 | `data_gate.rs` | 启动时的数据目录关卡：读配置之前调 core 的 `check_data_root`，数据被更新的版本用过、记号读不懂或没能记下时，在建窗口之前按系统显示语言弹对话框说明（简体、英文、繁体），`run()` 随即返回（见「磁盘布局」下的「数据格式号」） |
 | `channel_handoff.rs` | setup 里门面就位之后，消费一次安装引导程序留下的换通道交接记录，把更新通道偏好对上（见「自更新的清单与下载源」）。只在支持自更新的构建里做 |
 | `gpu.rs` | 经 DXGI 列出本机硬件显卡，看出 Windows 按高性能与省电偏好各挑哪一块（`gpu_adapters` 命令用）；Windows 10 1803 之前没有按偏好枚举，退回系统顺序且不标首选；非 Windows 为空 |
-| `single_instance.rs`（仅 Windows） | 同一数据目录只跑一个启动器：再次启动时把已有窗口叫到前台（`window.rs` 的 `front_on_second_launch`：先还原最小化，再取得焦点），新进程随后退出。占位与唤醒是同一个具名事件 `Local\Petalfall-<小写且反斜杠换成斜杠的数据目录>`：由系统保证只有一个进程创建成功，进程退出（包括崩溃）后系统回收，下一次启动不会被残留挡住；后来者对它 `SetEvent`，先来者的监听线程醒来叫窗口，事件自动复位，先来者还没开始监听时的那次唤醒留到开始监听时生效。叫到了前台，先来者再置应答事件（占位名后加 `|answer`，手动复位，在等的后来者都看得到），后来者看到才退出。还原与取得焦点是投递给事件循环的消息，窗口已销毁时照样报成功，所以叫完再读一次可见性，读到了才应答。先来者正在退出时（窗口已关，退出收尾还要落几秒盘）不应答，后来者每 100 毫秒看一次应答、试一次占位，等它退出、占位被系统回收后自己接手，启动器日志记下等了多久；先来者退出之前不接手，两个进程不能同时写一份数据。后来者只唤醒一次，不会应答的旧版本每收到一次唤醒都会抢一次焦点；唤醒前先清掉上一回的应答，先来者放行过时不清。等着的后来者里有一个接手后也置上应答，其余的由它的窗口兑现，不在它关掉之后各开一个。先来者要拉起安装程序时（「退出时安装」与「立即安装」），在更新插件的退出前钩子里（`commands/updater.rs` 的 `before_installer_launch`，插件把包解成了才调它，随后拉起安装程序）放行：置上放行事件（占位名后加 `|released`，手动复位）与应答，打发走在等的后来者，放行之后、先来者退出之前才到的后来者看到放行同样退出，后来者不清放行事件，只有新占到占位的进程清掉上一代留下的，安装完由安装程序重新打开落樱；解包失败、没过安装前的关卡时不置，「退出时安装」照常退出，后来者照常接手；后来者占到占位之后还要复查一次应答，免得先来者刚放过行就退出时被它抢先接手、挡住安装程序替换文件。先来者 18 秒（`TAKEOVER_WAIT`，用例核对它盖住退出收尾各段时限之和）内既不应答也不退出时，后来者同样退出，不留日志。按数据目录而不是按应用标识占位，两份便携版的数据互不相干，可以各开各的。占位在日志初始化之前执行（每次启动都开一份新日志、清掉最旧的，连点几下图标会把正在用的那份挤掉）；占位失败只记 error 日志、不拦启动，拦下来就是双击后什么都没有，而这只是少了一层防重复打开 |
+| `single_instance.rs`（仅 Windows） | 同一数据目录只跑一个启动器：再次启动时把已有窗口叫到前台（`window.rs` 的 `front_on_second_launch`：先还原最小化，再取得焦点），新进程随后退出。占位与唤醒是同一个具名事件 `Local\Petalfall-<小写且反斜杠换成斜杠的数据目录>`：由系统保证只有一个进程创建成功，进程退出（包括崩溃）后系统回收，下一次启动不会被残留挡住；后来者对它 `SetEvent`，先来者的监听线程醒来叫窗口，事件自动复位，先来者还没开始监听时的那次唤醒留到开始监听时生效。叫到了前台，先来者再置应答事件（占位名后加 `|answer`，手动复位，在等的后来者都看得到），后来者看到才退出。还原与取得焦点是投递给事件循环的消息，窗口已销毁时照样报成功，所以叫完再读一次可见性，读到了才应答。先来者正在退出时（窗口已关，退出收尾还要落几秒盘）不应答，后来者每 100 毫秒看一次应答、试一次占位，等它退出、占位被系统回收后自己接手，启动器日志记下等了多久；先来者退出之前不接手，两个进程不能同时写一份数据。后来者只唤醒一次，不会应答的旧版本每收到一次唤醒都会抢一次焦点；唤醒前先清掉上一回的应答，先来者放行过时不清。等着的后来者里有一个接手后也置上应答，其余的由它的窗口兑现，不在它关掉之后各开一个。先来者要拉起安装程序时（「退出时安装」与「立即安装」），在更新插件的退出前钩子里（`commands/updater.rs` 的 `before_installer_launch`，插件把包解成了才调它，随后拉起安装程序）放行：置上放行事件（占位名后加 `|released`，手动复位）与应答，打发走在等的后来者，放行之后、先来者退出之前才到的后来者看到放行同样退出，后来者不清放行事件，只有新占到占位的进程清掉上一代留下的，安装完由安装程序重新打开落樱；解包失败、没过安装前的关卡时不置，「退出时安装」照常退出，后来者照常接手；后来者占到占位之后还要复查一次应答，免得先来者刚放过行就退出时被它抢先接手、挡住安装程序替换文件。先来者 18 秒（`TAKEOVER_WAIT`，用例核对它盖住退出收尾各段时限之和）内既不应答也不退出时，后来者同样退出，不留日志。后来者带着启动请求（从桌面快捷方式打开）时，事件带不了内容：唤醒之前先把请求写成交接文件（见下一行 `external_launch.rs`），先来者叫到了窗口才读，读完再应答，叫不到时不读，留给接手的那个进程。按数据目录而不是按应用标识占位，两份便携版的数据互不相干，可以各开各的。占位在日志初始化之前执行（每次启动都开一份新日志、清掉最旧的，连点几下图标会把正在用的那份挤掉）；占位失败只记 error 日志、不拦启动，拦下来就是双击后什么都没有，而这只是少了一层防重复打开 |
+| `external_launch.rs` | 从落樱外面来的启动请求（桌面快捷方式，见「桌面快捷方式」）。启动参数只有一种写法 `--launch <实例名> --game-dir <游戏目录> [--world <存档文件夹名> \| --server <服务器地址>]`，只表达启动某个游戏目录里的某个实例：名字与值成对、不看先后，缺了、重了、空着、多出认不得的都算无效（`ExternalLaunch::from_args`）；无效的也交给前端说明，不静默打开主窗口。占到数据目录的进程把自己带来的请求放进 managed state `ExternalLaunches`；落樱已开着时，新进程在唤醒它之前把请求原子写成 `<数据目录>/cache/launch-requests/<unix 毫秒>-<pid>.json`（`{ created_at, launch }`，先写临时名再改名，读的一方只认 `.json`，看不到半份）。占到数据目录的进程启动时（排在数据目录关卡之后）、之后每次叫到窗口时读出全部请求并逐个删掉，按文件名即先后排；60 秒（`HANDOFF_TTL`）没人取的作废删掉，不会隔很久突然启动游戏；内容认不得的按无效交出。叫到窗口时读到了请求就推 `petalfall://external-launch`，前端调 `take_external_launches` 取走。框架登记的启动参数只留程序自己（`env_without_launch_args`）：更新插件把那里的参数原样交给安装程序，装完重开时带回来就会把游戏再启动一遍 |
 
 ### 自更新的清单与下载源
 
@@ -833,6 +834,8 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 - 单实例的事件名不改：启动器的占位名、应答名与放行名见上文 `single_instance.rs` 一行（`event_name`、`answer_name`、`released_name`），引导程序是 `Local\Petalfall-Setup`（`boot.rs` 的 `INSTANCE_EVENT`）。不同版本之间靠同一个名字互斥：启动器的名字换了，新旧两个版本就可能在同一个数据目录上同时运行、同时写一份数据。换用别的单实例实现也要沿用这两个名字。引导程序的名字由 `the_real_event_name_is_in_the_session_namespace` 钉成字面量，启动器的占位名、应答名与放行名由 `the_name_is_spelled_the_way_released_versions_spell_it` 钉成字面量。
 - 卸载项与安装身份不改：卸载项 `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Petalfall` 与其中的 `InstallLocation`、`DisplayVersion`，记安装目录的 `Software\Shinoyuki_Miyako\Petalfall` 与 dev.10 及更早的包写的 `Software\petalfall\Petalfall`，主程序名 `Petalfall.exe`，以及拼出这些名字的 `productName`、`mainBinaryName`、`publisher`、`identifier` 与 currentUser 安装模式。引导程序凭卸载项与目录键认出已装的版本和目录，凭 `Petalfall.exe` 认程序文件、判断落樱开着没有（`existing.rs`、`launcher.rs`）；卸载项改了，它就找不到已装的版本，按首装处理。引导程序的 `registry_paths_match_what_the_nsis_template_writes`、启动器的 `product_name_is_consistent_across_config_html_and_frontend` 与 `app/scripts/build-target.test.ts` 连起来钉住这些值，安装模式由 `installer-hooks.nsh` 在编译期检查。卸载项与目录键实际由 Tauri CLI 内嵌的 NSIS 模板写，这些用例只钉得住仓库这一侧：升级 `@tauri-apps/cli` 时要对照新模板核对一遍。
+- 桌面快捷方式的启动参数不改（见上文 `external_launch.rs` 一行）：建好的快捷方式留在用户桌面上，跨过多少个版本都要认得。`--launch`、`--game-dir`、`--world`、`--server` 的名字与含义不改，存档写文件夹名，只能加新的参数名；`external_launch.rs` 的用例 `shortcuts_already_on_desktops_keep_working` 把这几种写法钉成字面量。
+- 启动请求的交接文件 `<数据目录>/cache/launch-requests/<unix 毫秒>-<pid>.json` 的位置、名字的写法与 `created_at`、`launch` 两个键不改：写的是新打开的进程，读的是已经开着的那个，两边可能是不同版本。`launch` 的形状与 `take_external_launches` 给前端的相同，只能加变体与带默认值的字段；读的一方遇到认不得的内容按参数无效交给界面说明。没有专门的用例钉住键名。
 
 **本机的数据与记录。**
 
@@ -1146,6 +1149,14 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 - 服务器的 SRV 记录（`servers/srv.rs`）：主页查服务器状态与旧版本直达共用。规则照游戏自己的来：端口是 25565（没写也算）且主机是域名时，用系统的 DNS（`DnsQuery_W`）查 `_minecraft._tcp.<域名>`，查到就连记录指向的主机与端口，多条时取优先级数字最小、同级权重最大的一条；没有记录、查询出错或 1.5 秒内没有结果，照原地址连。查状态时握手里报的仍是玩家写的地址。
 
 `offlineFallback` 与 `quickPlay` 可以同时传。前端以离线方式进单人时沿用失败那一局的单人直达目标，服务器目标丢掉，按普通启动进标题画面：离线方式只保证单人游戏。
+
+### 桌面快捷方式
+
+实例头图与实例库卡片的菜单、存档行的菜单、主页固定服务器的菜单各有「创建桌面快捷方式」，双击快捷方式由落樱启动那个实例，存档与服务器的直接进入（同上一节的 `quickPlay`）。
+
+- `create_desktop_shortcut(versionId, quickPlay, name)` 先核对实例在当前游戏目录里（不在报 `version_not_installed`），要进的存档在它的工作目录里（不在报 `world_not_found`），服务器地址不为空，再经系统的 ShellLink 在桌面（已知文件夹 `Desktop`）写 `.lnk`：目标是正在运行的这个程序（`current_exe`），参数照外壳 `external_launch.rs` 的写法带上实例名、当前游戏目录与直达目标，图标取程序自己的第一个图标，起始位置是程序所在的文件夹。安装版更新时原地替换程序文件，路径不变，快捷方式一直有效。`name` 是界面给的显示名（存档与服务器写成「实例名 - 存档名」「实例名 - 服务器名」），文件名里不能有的字符换成下划线、截到 80 个字符；桌面上已有同名文件时依次加「 (2)」「 (3)」，不覆盖。返回快捷方式的完整路径。存档行的入口在版本不支持直接进入存档时禁用，服务器行用「加入」会用的那个实例，还没选或记住的已不能用时先在选择面板里选；游戏运行、备份这类一时的占用不挡：快捷方式要等双击时才启动。
+- 不注册文件关联与网址协议，参数只认上面那一种写法。
+- 前端取请求的时机：外壳挂在使用须知之后，等首次启动向导走完、设置、账户与实例首查都已读到再调 `take_external_launches`，之后每收到 `petalfall://external-launch` 再取（`shell/external-launch.ts`）。每条交给状态层的 `launchFromShortcut`：参数无效时以通知说明；快捷方式记下的游戏目录不是当前的，先切过去（有游戏或下载在进行时不切，说明原因），因为几个游戏目录里可以有同名实例；实例已不在（删除或改名）时说明并请玩家重新创建；之后与界面上的启动入口走同一条拦截链：没有账户先登录、启动前整合包检查、同号确认、准入规则都照常。
 
 ### 导入与导出整合包
 
@@ -1775,6 +1786,7 @@ IP 地址（规则 12）：四段式的版本号（Java 的 `17.0.8.1`、Forge �
 | `petalfall://device-code` | 微软设备码登录的 user_code 与验证网址 |
 | `petalfall://account-changed` | 后台改写了账户记录（后台提前续期、启动前的验证与续期、启动时顺带同步的外置档案）：`{ uuid }`，前端重读账户列表并让这个账户的皮肤查询失效；通知积压时 `uuid` 为 null，前端整份重读、全部皮肤查询失效；界面自己发起的账户操作不推，见「账户续期」 |
 | `petalfall://art-changed` | 原版材质源或全景的可用性变化，前端据此清空位图缓存并重绘 |
+| `petalfall://external-launch` | 有从桌面快捷方式来的启动请求等着取，无负载；前端收到后调 `take_external_launches`。请求放在后端，前端还没准备好时不丢 |
 | `petalfall://window-drop` | 拖进、拖出、松开在主窗口上：`{ type: "enter" \| "drop", content }` 或 `{ type: "leave" }`，`content` 为 `{ kind: "files", paths }`、`{ kind: "auth_server", url }` 或 `{ kind: "pack_link", url }` |
 | `petalfall://plugin` | 插件系统的事件（`PluginEvent`），按 `kind` 分：`notify`（`{ plugin_id, plugin_name, tone, text, screened }`，限流与文字过滤已在后端做完，`screened` 为 `device_code` 时前端不显示原文）、`panel_changed`（`{ plugin_id, panel_id, instance_id }`；安装、接受更新、自动更新与回退换了版本后，按新版本清单给每个面板推一条 `instance_id` 为空的，前端让这张面板在所有实例上失效）、`registry_changed`（登记表改过，前端让插件概览与索引失效：索引条目带已安装版本；面板不跟着失效，渲染时的崩溃也会改登记表）、`disabled`（`{ plugin_id, plugin_name, reason }`，`reason` 取 `crashed`、`revoked_malicious`、`revoked_defect` 或 `runtime_off`；关掉开发者模式只把停用原因写进登记表、推 `registry_changed`，不推这一条） |
 
@@ -1998,7 +2010,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `runtime/<主版本>/` | 托管 Java 运行时 |
 | `authlib-injector/authlib-injector-<构建号>.jar` | 第三方验证服务器账户启动时注入的 javaagent。每次用这类账户启动都先查最新构建，本地没有这个构建或校验不过就下到这里；每个构建一个文件、不覆盖旧的，另一局游戏可能正占着旧的那份；查不到最新构建、新版下载不了或校验不过时，沿用本地最新的一份并在启动日志里记一条提醒，一份都没有才启动失败。本地已有时，查最新构建的每个地址只等 5 秒 |
 | `logs/<unix 秒>.log` | 启动器日志，每次启动一个文件，只保留最近 10 份（含本次，`logging.rs` 的 `KEEP_SESSIONS`）：开新的一份之前按文件名删掉最老的，删不掉不拦启动 |
-| `cache/` | 缓存。`modpacks/<平台>-<版本 id>-<8 位十六进制随机后缀>/` 是平台整合包的下载缓存，每次导入一个（同一版本同时导入两次时，先结束的一路不能删掉另一路手里的包），导入结束或下载失败即删。导入没成（准备或落盘哪一步失败、取消、调用方放弃）时，下好的包先挪进 `modpacks/<平台>-<版本 id>-retry/` 再删目录；下一次导入同一个版本时原子地挪回新目录，下载引擎按平台给的大小与哈希核对，对得上就不再下载（链接带的哈希前缀对不上的不留；到下载这一步时已经取消就不取，取回后下载被取消就放回去）。进程被杀或取消宽限期满留下的目录与没人来取的重试位按七天清掉（修改时间比七天老的算残留，认领暂存位不动）：落樱启动时在后台清一次（`Petalfall::sweep_pack_caches`，外壳的 `sweep_pack_caches_in_background` 调，清不掉只记日志），每次下载平台整合包时也清一次。`modpacks/claims/curseforge-<文件 id>/<文件名>` 是认领到的受限文件，导入后不删。`meta/` 是版本清单与加载器列表的元数据缓存，拉取失败时新建实例页退回它。这两项在设了 `cache_directory` 时改在那里；其余几项始终在数据目录下：`vanilla-art/` 是从原版客户端 jar 抽出的材质，`skins/` 与 `thumbs/` 是下载来的远程皮肤与缩略图，`capes/` 是下载来的远程披风（含正版账户拥有、没在穿的那几件的预览，启动时只留各账户此刻的披风），`signed-preview/` 是预览自托管整合包的订阅链接时取清单的暂存，读进内存后就删，`news.json` 是主页资讯，`server-history.json` 是固定服务器最近一次连通的时刻与在线人数 |
+| `cache/` | 缓存。`modpacks/<平台>-<版本 id>-<8 位十六进制随机后缀>/` 是平台整合包的下载缓存，每次导入一个（同一版本同时导入两次时，先结束的一路不能删掉另一路手里的包），导入结束或下载失败即删。导入没成（准备或落盘哪一步失败、取消、调用方放弃）时，下好的包先挪进 `modpacks/<平台>-<版本 id>-retry/` 再删目录；下一次导入同一个版本时原子地挪回新目录，下载引擎按平台给的大小与哈希核对，对得上就不再下载（链接带的哈希前缀对不上的不留；到下载这一步时已经取消就不取，取回后下载被取消就放回去）。进程被杀或取消宽限期满留下的目录与没人来取的重试位按七天清掉（修改时间比七天老的算残留，认领暂存位不动）：落樱启动时在后台清一次（`Petalfall::sweep_pack_caches`，外壳的 `sweep_pack_caches_in_background` 调，清不掉只记日志），每次下载平台整合包时也清一次。`modpacks/claims/curseforge-<文件 id>/<文件名>` 是认领到的受限文件，导入后不删。`meta/` 是版本清单与加载器列表的元数据缓存，拉取失败时新建实例页退回它。这两项在设了 `cache_directory` 时改在那里；其余几项始终在数据目录下：`vanilla-art/` 是从原版客户端 jar 抽出的材质，`skins/` 与 `thumbs/` 是下载来的远程皮肤与缩略图，`capes/` 是下载来的远程披风（含正版账户拥有、没在穿的那几件的预览，启动时只留各账户此刻的披风），`signed-preview/` 是预览自托管整合包的订阅链接时取清单的暂存，读进内存后就删，`news.json` 是主页资讯，`server-history.json` 是固定服务器最近一次连通的时刻与在线人数，`launch-requests/` 是落樱已开着时新进程交过来的桌面快捷方式启动请求，读完即删，60 秒没人取的作废（见外壳的 `external_launch.rs`） |
 | `templates/default/` | 新实例的默认设置：白名单里的文件加元数据 `template.json`（来源实例、保存时刻） |
 | `moves/<token>.json` | 移实例的日志（`move_journal.rs`），token 形如 `<unix 毫秒>-<序号>`：这次移动走到了哪一步，以及两边游戏目录里暂存与旧目录的位置。`move_instance` 开工时写下、每过一步改写，调用方改好配置确认之后、残留也清完才删；启动时后台的 `recover_instance_moves` 按它与盘面把中断的移动回滚或补完，移动的预检见到同一实例、涉及同一游戏目录的未收尾日志就拦下。启动收尾读不懂的日志改名为 `<token>.json.broken` 留着、不删：里面可能有人工收尾要用的路径 |
 | `plugins/plugins.json` | 插件登记表（自带格式版本 `registry_version`，恒为 1）：插件系统与开发者模式的开关、装了哪些插件、来源、发布者公钥、授权、停用原因、设置取值与待确认的更新，见「插件系统」。只有带插件系统的构建读写它 |
