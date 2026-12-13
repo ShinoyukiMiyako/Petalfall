@@ -34,6 +34,7 @@ export const EXPECTED_TYPE_COPY = {
 
 export const IGNORED_REASON_COPY = {
   no_counterpart: `${APP_NAME_EN} has no matching setting`,
+  enter_manually: "Not imported automatically. You can enter it in the instance settings",
   max_memory_only: `${APP_NAME_EN} only sets the maximum memory`,
   maximized_window: `${APP_NAME_EN} can't start the game in a maximized window`,
   custom_running_dir: `${APP_NAME_EN} doesn't support a custom working directory`,

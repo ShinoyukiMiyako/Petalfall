@@ -148,7 +148,7 @@ const SOURCES: readonly MockForeignSource[] = [
           ...noMapping(),
           memory_mb: 8192,
           resolution: { width: 1600, height: 900 },
-          ignored: [{ key: "custom_env_vars", reason: { kind: "no_counterpart" } }],
+          ignored: [{ key: "custom_env_vars", reason: { kind: "enter_manually" } }],
         },
       },
     ],

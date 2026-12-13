@@ -7,6 +7,7 @@ const IO = { kind: "io", path: "D:\\mc", error: "Access is denied. (os error 5)"
 describe("后端原因的英文说法", () => {
   it("不迁移的设置与不导入的组件", () => {
     expect(ignoredReasonText({ kind: "no_counterpart" })).toBe(`${APP_NAME_EN} has no matching setting`);
+    expect(ignoredReasonText({ kind: "enter_manually" })).toBe("Not imported automatically. You can enter it in the instance settings");
     expect(ignoredReasonText({ kind: "java_not_absolute", path: "jre\\bin\\java.exe" })).toBe("The Java path isn't an absolute path: jre\\bin\\java.exe");
     expect(unsupportedComponentText({ kind: "customized", name: "Minecraft" })).toBe("custom changes to Minecraft");
   });

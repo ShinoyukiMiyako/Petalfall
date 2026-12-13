@@ -41,12 +41,13 @@ const BUNDLED_UIDS: [&str; 4] = [
     "org.lwjgl",
     "org.lwjgl3",
 ];
-/// 启动前后执行的命令与包装命令（由 `OverrideCommands` 控制）。
-const COMMAND_KEYS: [&str; 4] = [
-    "PreLoadCommand",
-    "PreLaunchCommand",
-    "WrapperCommand",
-    "PostExitCommand",
+/// 启动前后执行的命令与包装命令（由 `OverrideCommands` 控制），以及不迁移的原因：启动前、退出后命令落樱有对应的
+/// 设置项，但只由玩家本人填写；另外两个没有对应的设置项。
+const COMMAND_KEYS: [(&str, IgnoredReason); 4] = [
+    ("PreLoadCommand", IgnoredReason::NoCounterpart),
+    ("PreLaunchCommand", IgnoredReason::EnterManually),
+    ("WrapperCommand", IgnoredReason::NoCounterpart),
+    ("PostExitCommand", IgnoredReason::EnterManually),
 ];
 
 /// 默认位置：`%APPDATA%\PrismLauncher`（Prism），以及 MultiMC 的几处便携位置。只返回含 cfg 的。
@@ -251,7 +252,7 @@ pub(crate) fn read_exported_instance(
         commands: settings
             .ignored
             .iter()
-            .any(|ignored| COMMAND_KEYS.contains(&ignored.key.as_str())),
+            .any(|ignored| COMMAND_KEYS.iter().any(|(key, _)| *key == ignored.key)),
     })
 }
 
@@ -323,12 +324,12 @@ fn launch_settings(cfg: &Cfg, data_dir: Option<&Path>) -> ForeignLaunchSettings 
     }
 
     if reader.flag(&["OverrideCommands", "OverrideLaunchCmd"]) {
-        for key in COMMAND_KEYS {
+        for (key, reason) in COMMAND_KEYS {
             if cfg
                 .get(key)
                 .is_some_and(|command| !command.trim().is_empty())
             {
-                reader.ignore(key, IgnoredReason::NoCounterpart);
+                reader.ignore(key, reason);
             }
         }
     }
@@ -339,7 +340,7 @@ fn launch_settings(cfg: &Cfg, data_dir: Option<&Path>) -> ForeignLaunchSettings 
             .get("Env")
             .is_some_and(|env| !matches!(env.trim(), "" | "{}"))
     {
-        reader.ignore("Env", IgnoredReason::NoCounterpart);
+        reader.ignore("Env", IgnoredReason::EnterManually);
     }
 
     settings.description = cfg.get("notes").map(str::to_owned);
@@ -1149,7 +1150,7 @@ mod tests {
                 description: Some("第一行\n\t缩进 C:\\temp".to_owned()),
                 ignored: vec![
                     ignored("MinMemAlloc", IgnoredReason::MaxMemoryOnly),
-                    ignored("PreLaunchCommand", IgnoredReason::NoCounterpart),
+                    ignored("PreLaunchCommand", IgnoredReason::EnterManually),
                 ],
                 ..Default::default()
             }
@@ -1227,8 +1228,8 @@ mod tests {
                 ignored: vec![
                     ignored("LaunchMaximized", IgnoredReason::MaximizedWindow),
                     ignored("WrapperCommand", IgnoredReason::NoCounterpart),
-                    ignored("PostExitCommand", IgnoredReason::NoCounterpart),
-                    ignored("Env", IgnoredReason::NoCounterpart),
+                    ignored("PostExitCommand", IgnoredReason::EnterManually),
+                    ignored("Env", IgnoredReason::EnterManually),
                 ],
                 ..Default::default()
             }
@@ -1257,7 +1258,7 @@ mod tests {
                 ignored: vec![
                     ignored("MinMemoryAlloc", IgnoredReason::MaxMemoryOnly),
                     ignored("MCWindowMaximize", IgnoredReason::MaximizedWindow),
-                    ignored("PreLaunchCommand", IgnoredReason::NoCounterpart),
+                    ignored("PreLaunchCommand", IgnoredReason::EnterManually),
                 ],
                 ..Default::default()
             }

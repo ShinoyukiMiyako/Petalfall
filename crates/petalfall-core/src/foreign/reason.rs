@@ -16,6 +16,9 @@ use crate::failure::display_path;
 pub enum IgnoredReason {
     #[error("{APP_NAME}没有对应的设置项")]
     NoCounterpart,
+    /// 启动前后命令与环境变量：会在玩家电脑上执行或影响游戏进程，只由玩家本人填写，不从别处带进来。
+    #[error("不自动导入，可在实例设置中自行填写")]
+    EnterManually,
     #[error("{APP_NAME}只设置最大内存")]
     MaxMemoryOnly,
     #[error("{APP_NAME}不支持以最大化窗口启动")]
@@ -255,6 +258,11 @@ mod tests {
                 NoCounterpart,
                 "落樱没有对应的设置项",
                 json!({ "kind": "no_counterpart" }),
+            ),
+            (
+                EnterManually,
+                "不自动导入，可在实例设置中自行填写",
+                json!({ "kind": "enter_manually" }),
             ),
             (
                 MaxMemoryOnly,

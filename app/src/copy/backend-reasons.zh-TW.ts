@@ -32,6 +32,7 @@ export const EXPECTED_TYPE_COPY = {
 
 export const IGNORED_REASON_COPY = {
   no_counterpart: `${APP_NAME_ZH_TW}沒有對應的設定項目`,
+  enter_manually: "不會自動匯入，可在實例設定中自行填寫",
   max_memory_only: `${APP_NAME_ZH_TW}只設定最大記憶體`,
   maximized_window: `${APP_NAME_ZH_TW}不支援以最大化視窗啟動`,
   custom_running_dir: `${APP_NAME_ZH_TW}不支援自訂執行目錄`,
