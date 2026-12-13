@@ -985,7 +985,7 @@ describe("改名迁移任务", () => {
     let fail = true;
     ipc.overrides.set("install_resource", () => {
       if (fail) throw new IpcError("download_failed", "下载源暂时不可用");
-      return { resource_type: "shader", world: null, file_name: "bsl.zip" };
+      return { resource_type: "shader", world: null, file_name: "bsl.zip", replaced: [], active: false };
     });
     await store.actions.installResource({
       resourceType: "shader",
@@ -1009,7 +1009,7 @@ describe("改名迁移任务", () => {
     store.actions.retryTask(failed.id);
     await settle();
     expect(callsOf(ipc, "install_resource").map((a) => a.versionId)).toEqual(["生存", "生存二"]);
-    expect(store.getState().toasts.map((t) => t.body)).toContain("已设为「生存二」的当前光影");
+    expect(store.getState().toasts.map((t) => t.body)).toContain("已放入「生存二」，请进入游戏后在光影列表中选择");
 
     const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
     ipc.overrides.set("get_instance_settings", () => settings);

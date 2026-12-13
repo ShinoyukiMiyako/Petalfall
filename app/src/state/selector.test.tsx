@@ -165,7 +165,7 @@ describe("按片订阅：高频的下载进度与游戏日志不让无关的组�
     ]);
     const before = { ...renders };
     await act(async () => {
-      install.resolve({ resource_type: "resource_pack", world: null, file_name: "faithful.zip" });
+      install.resolve({ resource_type: "resource_pack", world: null, file_name: "faithful.zip", replaced: [], active: false });
       await settle();
     });
     const after = launcher.state.instances;
