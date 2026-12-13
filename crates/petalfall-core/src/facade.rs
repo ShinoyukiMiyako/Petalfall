@@ -54,7 +54,7 @@ fn http_config(
     }
 }
 
-/// 下载引擎轮流用的客户端个数，也就是同一个 HTTP/2 主机上的连接数（见 `Downloader::with_lanes`）。
+/// 下载引擎每一组轮流用的客户端个数，也就是同一个 HTTP/2 主机上的连接数（见 `Downloader::with_lanes`）。
 ///
 /// 取值来自 2026-11-28 在大陆家宽上直连实测（各约 50 个热门 Mod，64 路并发，每档 120 秒）：Modrinth（Fastly）与
 /// CurseForge（CloudFront）的吞吐都随连接数上升。一条连接时 Modrinth 只有 0.02 MiB/s，32 条时 0.36，
@@ -69,9 +69,10 @@ struct SharedClients {
     http_update: reqwest::Client,
     /// 启动前门禁专用的短连接/首字节超时客户端，不影响常规大文件下载与默认 15s/30s 客户端。
     http_gate: reqwest::Client,
-    /// 带主机策略的受守卫客户端（`guarded_public` 拒局域网、`guarded_lan` 放行局域网），与其余共享客户端同配置同生命周期。
-    guarded_public: reqwest::Client,
-    guarded_lan: reqwest::Client,
+    /// 带主机策略的下载轮流用的受守卫客户端（`guarded_public` 拒局域网、`guarded_lan` 放行局域网），与其余共享客户端
+    /// 同配置同生命周期。
+    guarded_public: Arc<[reqwest::Client]>,
+    guarded_lan: Arc<[reqwest::Client]>,
     /// 下载引擎轮流用的客户端，第一个就是 `http`。
     download: Arc<[reqwest::Client]>,
     /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
@@ -97,8 +98,11 @@ impl SharedClients {
             config,
             crate::pack_gate::GATE_FIRST_BYTE_BUDGET,
         ))?;
-        let guarded_public = petalfall_base::http::build_guarded_client_with(config, false)?;
-        let guarded_lan = petalfall_base::http::build_guarded_client_with(config, true)?;
+        let guarded = |allow_lan| {
+            (0..DOWNLOAD_LANES)
+                .map(|_| petalfall_base::http::build_guarded_client_with(config, allow_lan))
+                .collect::<petalfall_base::Result<Arc<[reqwest::Client]>>>()
+        };
         let mut download = vec![http.clone()];
         let mut download_manual = vec![http_manual.clone()];
         for _ in 1..DOWNLOAD_LANES {
@@ -113,8 +117,8 @@ impl SharedClients {
             http_manual,
             http_update: petalfall_base::http::build_https_redirect_client_with(config)?,
             http_gate,
-            guarded_public,
-            guarded_lan,
+            guarded_public: guarded(false)?,
+            guarded_lan: guarded(true)?,
             download: download.into(),
             download_manual: download_manual.into(),
         })
@@ -147,10 +151,10 @@ pub struct Petalfall {
     http_update: reqwest::Client,
     /// 启动前门禁专用的短连接/首字节超时客户端，不影响大文件下载与常规 15s/30s 客户端。
     http_gate: reqwest::Client,
-    /// 带主机策略任务的受守卫客户端（拒绝局域网解析结果），与共享客户端一起建、一起换并复用连接池。
-    guarded_public: reqwest::Client,
-    /// 带主机策略任务的受守卫客户端（放行局域网地址）。
-    guarded_lan: reqwest::Client,
+    /// 带主机策略的任务轮流用的受守卫客户端（拒绝局域网解析结果），与共享客户端一起建、一起换并复用连接池。
+    guarded_public: Arc<[reqwest::Client]>,
+    /// 带主机策略的任务轮流用的受守卫客户端（放行局域网地址）。
+    guarded_lan: Arc<[reqwest::Client]>,
     /// 下载池轮流用的客户端（同一主机分摊到几条连接），第一个就是 `http`。与三个共享客户端一起建、一起换。
     download_lanes: Arc<[reqwest::Client]>,
     /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
@@ -1927,6 +1931,13 @@ mod tests {
         petalfall
             .set_proxy(crate::config::ProxyMode::None, None, None)
             .unwrap();
+        for lanes in [&petalfall.guarded_public, &petalfall.guarded_lan] {
+            assert_eq!(
+                lanes.len(),
+                DOWNLOAD_LANES,
+                "受守卫的下载与普通下载分摊到同样多的连接"
+            );
+        }
         assert_eq!(
             petalfall.http_config.proxy,
             petalfall_base::proxy::ProxySetting::Direct

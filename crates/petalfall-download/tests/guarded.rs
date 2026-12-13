@@ -213,6 +213,93 @@ async fn guarded_download_verifies_sha256_on_single_and_chunked_and_skips_when_c
     server.verify().await;
 }
 
+/// 受守卫的请求也轮流落到一组客户端上，放行局域网与拒绝局域网的两组各轮各的；主机白名单照旧逐个请求核对。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guarded_requests_take_turns_across_their_lanes() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("tiny"))
+        .mount(&server)
+        .await;
+    let lanes = |name: &str, count: usize, allow_lan: bool| -> Vec<reqwest::Client> {
+        (0..count)
+            .map(|i| {
+                petalfall_base::http::build_guarded_client_with(
+                    &HttpConfig {
+                        user_agent: format!("{name}-{i}"),
+                        ..direct_http()
+                    },
+                    allow_lan,
+                )
+                .expect("构建受守卫客户端")
+            })
+            .collect()
+    };
+    let engine = Downloader::new(client(), config(whole_only(), 1)).with_guarded(
+        Arc::new(direct_http()),
+        lanes("public", 2, false),
+        lanes("lan", 3, true),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let batch = |policy: &Arc<HostPolicy>| -> Vec<DownloadTask> {
+        (0..6)
+            .map(|i| {
+                DownloadTask::new(
+                    format!("{}/f{i}", server.uri()),
+                    dir.path().join(format!("f{i}")),
+                )
+                .with_size(4)
+                .with_host_policy(Arc::clone(policy))
+            })
+            .collect()
+    };
+
+    let allowed = Arc::new(HostPolicy::new(["127.0.0.1".into()], true, true));
+    let report = DownloadPool::new(engine.clone(), 3)
+        .download_all(batch(&allowed), None)
+        .await
+        .unwrap();
+    assert!(report.is_success(), "{:?}", report.failures);
+
+    let requests = server.received_requests().await.unwrap();
+    let mut agents: Vec<&str> = requests
+        .iter()
+        .map(|r| r.headers.get("user-agent").unwrap().to_str().unwrap())
+        .collect();
+    agents.sort_unstable();
+    assert_eq!(
+        agents,
+        ["lan-0", "lan-0", "lan-1", "lan-1", "lan-2", "lan-2"]
+    );
+
+    // 主机不在白名单里，或是局域网地址而策略不放行：轮到哪个客户端都在发出前拒绝。
+    for refused in [
+        HostPolicy::new(["elsewhere.example".into()], true, true),
+        HostPolicy::new(["127.0.0.1".into()], false, true),
+    ] {
+        for i in 0..6 {
+            let _ = tokio::fs::remove_file(dir.path().join(format!("f{i}"))).await;
+        }
+        let report = DownloadPool::new(engine.clone(), 3)
+            .download_all(batch(&Arc::new(refused)), None)
+            .await
+            .unwrap();
+        assert_eq!(report.failures.len(), 6);
+        for failure in &report.failures {
+            assert!(
+                matches!(failure.error, Error::HostRefused { .. }),
+                "{:?}",
+                failure.error
+            );
+        }
+    }
+    assert_eq!(
+        server.received_requests().await.unwrap().len(),
+        6,
+        "被拒绝的一个请求都没有发出"
+    );
+}
+
 /// sha256 不符触发重下，耗尽重试后报 SHA-256 校验失败，不留目标与临时文件。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sha256_mismatch_retries_then_fails_cleanly() {
