@@ -998,7 +998,7 @@ fn manifest_signature(release: &RemoteRelease) -> tauri_plugin_updater::Result<S
     }
 }
 
-/// 插件给安装类型起的名字，照插件自己的对照表：dmg 没有名字，只按 `<系统>-<架构>` 找。
+/// 插件给安装类型起的名字，照插件自己的对照表：dmg 与 pacman 没有名字，只按 `<系统>-<架构>` 找。
 fn installer_name(bundle: Option<tauri::utils::config::BundleType>) -> Option<&'static str> {
     use tauri::utils::config::BundleType;
     match bundle? {
@@ -1008,7 +1008,7 @@ fn installer_name(bundle: Option<tauri::utils::config::BundleType>) -> Option<&'
         BundleType::Msi => Some("msi"),
         BundleType::Nsis => Some("nsis"),
         BundleType::App => Some("app"),
-        BundleType::Dmg => None,
+        BundleType::Dmg | BundleType::Pacman => None,
     }
 }
 

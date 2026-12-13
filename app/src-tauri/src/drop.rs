@@ -444,7 +444,7 @@ mod native {
             let handle = medium.u.hGlobal;
             let base = GlobalLock(handle) as *const u16;
             let text = if base.is_null() {
-                tracing::warn!(error = %windows_core::Error::from_win32(), "锁定拖入文字的内存失败");
+                tracing::warn!(error = %windows_core::Error::from_thread(), "锁定拖入文字的内存失败");
                 None
             } else {
                 let units = GlobalSize(handle) / 2;

@@ -192,7 +192,6 @@ describe("PNG 文件", () => {
 describe("ICO 文件", () => {
   const frames = parseIco(icons["icon.ico"]);
 
-  // 顺序是契约：tauri-codegen 取第一帧做窗口图标，第一帧必须是 32，不能是 16 或 256
   it("目录按 32、16、24、48、64、128、256 排列，256 在目录里写作 0", () => {
     expect(frames.map((frame) => decodePng(frame.png).width)).toEqual([32, 16, 24, 48, 64, 128, 256]);
     expect(frames.map((frame) => frame.widthByte)).toEqual([32, 16, 24, 48, 64, 128, 0]);

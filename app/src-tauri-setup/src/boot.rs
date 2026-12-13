@@ -22,8 +22,8 @@ use petalfall_release::order::Channel;
 use petalfall_release::ui_language::UiLanguage;
 use tauri::{Runtime, WebviewWindow};
 use windows_sys::Win32::Foundation::{
-    ERROR_ALREADY_EXISTS, FALSE, GetLastError, HANDLE_FLAG_INHERIT, SetHandleInformation, TRUE,
-    WAIT_OBJECT_0,
+    ERROR_ALREADY_EXISTS, FALSE, GetLastError, HANDLE_FLAG_INHERIT, HWND, LPARAM, LRESULT,
+    SetHandleInformation, TRUE, WAIT_OBJECT_0, WPARAM,
 };
 use windows_sys::Win32::Globalization::{GetUserDefaultUILanguage, LCIDToLocaleName};
 use windows_sys::Win32::Security::{
@@ -34,9 +34,10 @@ use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentProcess, INFINITE, OpenProcess, OpenProcessToken,
     PROCESS_QUERY_LIMITED_INFORMATION, SetEvent, WaitForSingleObject,
 };
+use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetShellWindow, GetWindowThreadProcessId, MB_ICONERROR, MB_ICONWARNING, MB_OK, MB_TOPMOST,
-    MESSAGEBOX_STYLE, MessageBoxW,
+    MESSAGEBOX_STYLE, MessageBoxW, WM_EXITSIZEMOVE, WM_NCLBUTTONDOWN,
 };
 
 use crate::cli::Launch;
@@ -679,6 +680,44 @@ pub fn disable_browser_accelerator_keys(
     })
 }
 
+/// 在窗口空白处很快点一下之后，窗口还要能拖动。要在创建窗口的线程上调。
+///
+/// 按下要经网页、IPC 才到窗口层，到的时候鼠标可能已经松开（触控板轻点就是这样），系统不进移动循环，也就没有
+/// `WM_EXITSIZEMOVE`。窗口层（tao 0.38）发起拖动时记下「正在拖」，只在收到这条消息时清掉，标志还在就不再理会
+/// 后面的拖动请求；这个窗口不能缩放，没有别的机会清掉它。移动循环在 `WM_NCLBUTTONDOWN` 的默认处理里跑完才
+/// 返回，返回之后补一条：没进循环时清掉标志，正常拖完时标志已经清过，多收一条什么也不做。
+pub fn end_drags(window: &WebviewWindow, log: &SetupLog) -> tauri::Result<()> {
+    if !subclass_drag(window.hwnd()?.0) {
+        log.warn("没能接管窗口的拖动收尾，快速点一下空白处之后窗口可能拖不动");
+    }
+    Ok(())
+}
+
+const DRAG_SUBCLASS_ID: usize = 1;
+
+fn subclass_drag(hwnd: HWND) -> bool {
+    // SAFETY: 过程是静态函数，不带数据，窗口活多久都有效；句柄无效或不在所属线程上时返回 FALSE
+    unsafe { SetWindowSubclass(hwnd, Some(end_drag), DRAG_SUBCLASS_ID, 0) != FALSE }
+}
+
+unsafe extern "system" fn end_drag(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _id: usize,
+    _data: usize,
+) -> LRESULT {
+    // SAFETY: 参数原样来自系统对这个窗口的调用；窗口在移动循环里被销毁时，后一次调用返回 0
+    unsafe {
+        let result = DefSubclassProc(hwnd, message, wparam, lparam);
+        if message == WM_NCLBUTTONDOWN {
+            DefSubclassProc(hwnd, WM_EXITSIZEMOVE, 0, 0);
+        }
+        result
+    }
+}
+
 /// 前端一旦出错就永远不显示窗口，这里留一道兜底，让错误页至少能被看见。
 pub fn guard_visibility<R: Runtime>(
     window: WebviewWindow<R>,
@@ -792,7 +831,7 @@ pub(crate) fn test_claim_within(test: &str, budget: Duration) -> Option<Instance
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
     use std::os::windows::process::CommandExt;
@@ -803,6 +842,9 @@ mod tests {
     use petalfall_release::data_format::StampProblem;
     use tempfile::TempDir;
     use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DestroyWindow, HTCAPTION, HWND_MESSAGE, SendMessageW, WM_NCLBUTTONUP,
+    };
 
     use super::*;
 
@@ -810,6 +852,61 @@ mod tests {
         let root = TempDir::new().unwrap();
         let log = SetupLog::open(root.path()).unwrap();
         (root, log)
+    }
+
+    thread_local!(static SEEN: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) });
+
+    /// 顶替窗口层：记下收到的消息。按下不交给系统，等于鼠标已经松开、没进移动循环。
+    unsafe extern "system" fn record(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        _id: usize,
+        _data: usize,
+    ) -> LRESULT {
+        SEEN.with_borrow_mut(|seen| seen.push(message));
+        if message == WM_NCLBUTTONDOWN {
+            return 0;
+        }
+        // SAFETY: 参数原样来自系统对这个窗口的调用
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
+
+    /// 没进移动循环的那次拖动也要让窗口层收到收尾；别的消息不带出收尾。
+    #[test]
+    fn a_drag_that_never_started_is_still_ended() {
+        // SAFETY: 只收消息的窗口，建、用、销毁都在这个线程上；类名活到调用返回
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                null_mut(),
+                null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null(), "{}", io::Error::last_os_error());
+            assert_ne!(
+                SetWindowSubclass(hwnd, Some(record), DRAG_SUBCLASS_ID + 1, 0),
+                FALSE
+            );
+            assert!(subclass_drag(hwnd));
+
+            SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
+            SendMessageW(hwnd, WM_NCLBUTTONUP, HTCAPTION as usize, 0);
+            assert_eq!(
+                SEEN.take(),
+                [WM_NCLBUTTONDOWN, WM_EXITSIZEMOVE, WM_NCLBUTTONUP]
+            );
+            DestroyWindow(hwnd);
+        }
     }
 
     fn logged(log: &SetupLog) -> String {

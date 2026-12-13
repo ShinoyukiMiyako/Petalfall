@@ -145,7 +145,7 @@ fn wait_event(event: &Event, within: Duration) -> windows_core::Result<bool> {
     match unsafe { WaitForSingleObject(event.0, within.as_millis() as u32) } {
         WAIT_OBJECT_0 => Ok(true),
         WAIT_TIMEOUT => Ok(false),
-        _ => Err(windows_core::Error::from_win32()),
+        _ => Err(windows_core::Error::from_thread()),
     }
 }
 

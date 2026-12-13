@@ -373,7 +373,7 @@ fn ask_user(prompt: &Prompt) -> bool {
     };
     if answer.0 == 0 {
         tracing::error!(
-            error = %windows_core::Error::from_win32(),
+            error = %windows_core::Error::from_thread(),
             "拦截对话框没弹出来，按「否」直接退出"
         );
     }

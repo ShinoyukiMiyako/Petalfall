@@ -24,12 +24,13 @@ tauri-plugin-opener = "2"
 # opener 与 updater 没有对应的 JS 包：外链由 opener 注入的脚本接管，打开文件夹与自更新都走 Rust 命令。
 # 系统选择文件夹 / 文件对话框：更改游戏目录、导入本地整合包都要拿磁盘绝对路径，
 # 而 WebView 里的 <input type="file"> 出于安全拿不到路径。
-tauri-plugin-dialog = "~2.7"
+tauri-plugin-dialog = "~2.9"
 # 启动器自更新：检查、下载、安装新版本；安装包由发布环境用私钥签名，客户端以内置公钥校验。
 # 装完后的重启用 tauri 自带的 AppHandle::restart，不需要 process 插件。
 # 至少 2.12：从这一版起可以要求签名里带版本号（requireSignedVersion，由 CI 注入配置打开），
 # 伪造清单再也不能把旧版本的合法包配上新版本号诱导降级（CVE-2026-95625）。
-# 2.13 起要求 tauri 2.12，会连带 webview2-com 与 windows 升版，所以先锁在 2.12。
+# 2.13.3 起换成 minisign-verify 0.3，2.14.1 起再换成 base64 0.23；下面为了对上它的错误类型锁着同样的版本，
+# 升级时三处一起换，并重新核对验签失败的分类，所以先锁在 2.12。
 # 关掉默认特性是为了不带上 2.11 起默认开的 system-proxy：它经特性合并会让全程序的
 # reqwest 客户端改走 Windows 系统代理，这是产品行为的变化，不能随依赖升级顺带发生。
 tauri-plugin-updater = { version = "~2.12", default-features = false, features = ["rustls-tls", "zip"] }
@@ -65,13 +66,13 @@ semver = "1"
 # 两者版本必须与 Cargo.lock 里 wry 所用的一致：Tauri 升级带来版本错位时这里会编译失败，
 # 这是有意的硬失败，提醒同步升级。
 [target.'cfg(windows)'.dependencies]
-webview2-com = "0.38.2"
-windows-core = "0.61"
+webview2-com = "0.39.1"
+windows-core = "0.62"
 # 主窗口的原生拖放（drop.rs）要自己注册 IDropTarget、读拖入数据里的文件列表与文字。
 # 设置页判断有没有两块能切换的显卡（gpu.rs）要经 DXGI 按高性能与省电偏好枚举适配器。
 # 同一数据目录只跑一个启动器（single_instance.rs）要具名事件。
 # 版本同样跟着 webview2-com 所用的 windows 走，HWND 等类型才是同一个。
-windows = { version = "0.61", features = [
+windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",

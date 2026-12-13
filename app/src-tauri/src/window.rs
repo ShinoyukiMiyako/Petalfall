@@ -1,6 +1,7 @@
 //! 主窗口的启动期处理：兜底显示、装上原生拖放（见 [`crate::drop`]）、渲染进程故障后的自动重载
-//! （见 [`crate::renderer`]）与最小化时的页面可见性（见 [`crate::page_visibility`]）、生产构建关闭
-//! WebView2 浏览器加速键，再次启动时把窗口叫到前台，以及更新安装程序没拉起来时把藏起的窗口重新显示出来。
+//! （见 [`crate::renderer`]）、最小化时的页面可见性（见 [`crate::page_visibility`]）与标题栏拖动的收尾
+//! （见 [`crate::window_drag`]）、生产构建关闭 WebView2 浏览器加速键，再次启动时把窗口叫到前台，以及更新
+//! 安装程序没拉起来时把藏起的窗口重新显示出来。
 //!
 //! 窗口以 `visible: false` 创建：前端在首帧渲染前读外观、写好明暗与强调色，画完第一帧才自己
 //! 显示窗口，夜樱下也不会先闪一下白底。代价是前端一旦出错就永远不显示，所以这里留一道兜底。显示都经
@@ -28,6 +29,8 @@ pub fn setup_main_window(app: &App) -> Result<(), Box<dyn std::error::Error>> {
     crate::renderer::install(&window)?;
     #[cfg(windows)]
     crate::page_visibility::install(&window);
+    #[cfg(windows)]
+    crate::window_drag::install(&window)?;
 
     // 开发构建保留刷新与开发者工具。
     #[cfg(windows)]
@@ -139,7 +142,8 @@ async fn show_if_still_hidden<E: Display>(
 
 /// 关闭 WebView2 的浏览器加速键：F5 / Ctrl+R 刷新、Ctrl+P 打印、Ctrl+F / F3 查找、Ctrl+加减号
 /// 缩放、F12 / Ctrl+Shift+I 开发者工具与浏览器前进后退键一次全部屏蔽。页面仍收得到这些按键事件，
-/// 应用自己的快捷键照常工作。Tauri 没有暴露这个开关，只能直接调 WebView2 的设置接口。
+/// 应用自己的快捷键照常工作。窗口配置里也有同样的开关（`browserAcceleratorKeys`），但配置文件不分构建类型，
+/// 写进去会连开发构建的刷新与开发者工具一起关掉，所以在这里直接调 WebView2 的设置接口。
 #[cfg(windows)]
 fn disable_browser_accelerator_keys(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
