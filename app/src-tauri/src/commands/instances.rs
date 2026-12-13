@@ -1524,7 +1524,7 @@ fn instance_dto(
     dto
 }
 
-fn world_dto(world: WorldEntry) -> WorldDto {
+pub(crate) fn world_dto(world: WorldEntry) -> WorldDto {
     let (level_status, level_error, level) = match world.level {
         LevelInfo::Read(level) => ("ok", None, level),
         LevelInfo::Missing => ("missing", None, LevelSummary::default()),

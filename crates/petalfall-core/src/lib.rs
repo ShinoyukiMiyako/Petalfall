@@ -62,6 +62,7 @@ pub mod instance_install;
 pub mod instance_move;
 mod instance_upgrade;
 pub mod instances;
+mod isolation_switch;
 pub mod java;
 pub mod launch;
 mod launch_cause;
@@ -171,6 +172,7 @@ pub use instance_upgrade::{
     CurrentUnknownReason, MigrationChoice, ModFailure, UpgradeBlocker, UpgradeOutcome,
     UpgradePreview, UpgradeRequest,
 };
+pub use isolation_switch::IsolationMove;
 pub use java::RemovedJavaPath;
 pub use launch::{
     FailureCode, InstanceLaunchSettings, JavaChoice, LaunchAccount, LaunchEvent, LaunchEventSink,
