@@ -7,7 +7,8 @@
 //!
 //! 除主 Mod 外还读出 jar 额外提供的 id 与内嵌的 Mod（Fabric/Quilt 的 `jars`、Forge/NeoForge 的
 //! Jar-in-Jar），依赖体检要靠它们判断前置是不是已经由别的 jar 带上了。外层没有描述文件、Mod 本体
-//! 全在 Jar-in-Jar 里的 Forge/NeoForge jar（Kotlin for Forge 这类）以第一个内嵌 Mod 作为自己的元数据。
+//! 全在内嵌 jar 里的 Forge/NeoForge jar（Kotlin for Forge、Sinytra Connector 这类）以第一个内嵌 Mod
+//! 作为自己的元数据。
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Seek};
@@ -118,7 +119,7 @@ pub struct InstalledMod {
     /// 文件修改时刻（UNIX 毫秒，早于纪元为负）。与 `size` 一起构成「这个文件变没变」的判据，
     /// 上层据此给 jar 内图标之类的派生资源做缓存失效。
     pub modified_ms: i64,
-    /// 解析出的元数据；无可识别描述文件（外层与 Jar-in-Jar 里都没有）或不是合法 jar 时为 `None`。
+    /// 解析出的元数据；无可识别描述文件（外层与内嵌 jar 里都没有）或不是合法 jar 时为 `None`。
     pub metadata: Option<ModMetadata>,
 }
 
@@ -129,6 +130,8 @@ const NEOFORGE_DESCRIPTOR: &str = "META-INF/neoforge.mods.toml";
 /// Forge/NeoForge 的 Jar-in-Jar 清单，列出 jar 里内嵌的各个 jar。
 const JARJAR_METADATA: &str = "META-INF/jarjar/metadata.json";
 const MANIFEST: &str = "META-INF/MANIFEST.MF";
+/// Sinytra Connector 的 1.20.1 版在 MANIFEST 里用这一项写明自己内嵌的 Mod 在哪个条目。
+const CONNECTOR_EMBEDDED_MOD: &str = "Embedded-Dependencies-Mod";
 /// Forge/NeoForge 构建时没展开的版本占位符，加载器运行时从 MANIFEST 的 `Implementation-Version` 取值。
 const JAR_VERSION_PLACEHOLDER: &str = "${file.jarVersion}";
 /// Forge/NeoForge 自带的语言加载器（`modLoader` 的取值），不需要另装 Mod 提供。
@@ -400,7 +403,7 @@ struct ModMetadataCache {
 }
 
 /// 当前缓存格式版本，见 [`ModMetadataCache::schema`]。
-const CACHE_SCHEMA: u32 = 5;
+const CACHE_SCHEMA: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CacheEntry {
@@ -567,7 +570,7 @@ pub async fn read_jar_entry(
     .await
     .map_err(|source| Error::Base(petalfall_base::Error::HashTaskJoin(source)))?
 }
-/// 解析单个 jar 的模组元数据。无可识别描述文件（外层与 Jar-in-Jar 里都没有）或非合法 zip 返回
+/// 解析单个 jar 的模组元数据。无可识别描述文件（外层与内嵌 jar 里都没有）或非合法 zip 返回
 /// `Ok(None)`；描述文件存在但内容损坏返回 `Err`（不掩盖）。
 pub async fn parse_mod_metadata(path: impl AsRef<Path>) -> Result<Option<ModMetadata>> {
     let path = path.as_ref().to_owned();
@@ -597,7 +600,7 @@ fn extract_metadata_blocking(path: &Path) -> Result<Option<ModMetadata>> {
     if let Some(metadata) = read_archive_metadata(&mut archive, path, 0, NESTED_MAX_BYTES)? {
         return Ok(Some(metadata));
     }
-    read_jarjar_shell(&mut archive, path, NESTED_MAX_BYTES)
+    read_shell(&mut archive, path, NESTED_MAX_BYTES)
 }
 
 /// 外层没有描述文件的 jar：Forge/NeoForge 照样按它的 Jar-in-Jar 清单加载里面的 Mod（Kotlin for Forge
@@ -605,13 +608,21 @@ fn extract_metadata_blocking(path: &Path) -> Result<Option<ModMetadata>> {
 /// 没装。清单里第一个读得出描述文件的内嵌 Mod 当作这个 jar 的元数据，Mod 列表与查重都以它为准；其余的与它
 /// 自己的内嵌照旧记为内嵌，路径仍相对磁盘上的这个 jar。一个都读不出时仍不算 Mod。
 ///
+/// Sinytra Connector 的 1.20.1 版连清单也没有：它自己是 Mod 定位器，启动时照 MANIFEST 里的
+/// [`CONNECTOR_EMBEDDED_MOD`] 把内嵌的 Mod 交给加载器。NeoForge 各版有清单或外层的描述文件。
+///
 /// 只看磁盘上这一层：这种壳是作为独立文件分发的，内嵌层里没有描述文件的 jar 照旧按纯库跳过。
-fn read_jarjar_shell<R: Read + Seek>(
+fn read_shell<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     path: &Path,
     max_nested_bytes: u64,
 ) -> Result<Option<ModMetadata>> {
-    let jars = jarjar_paths(archive, path)?;
+    let mut jars = jarjar_paths(archive, path)?;
+    jars.extend(
+        manifest_value(archive, path, CONNECTOR_EMBEDDED_MOD)?
+            .as_deref()
+            .and_then(normalize_icon_entry),
+    );
     let mut mods = read_nested_mods(archive, &jars, path, 1, max_nested_bytes)?.into_iter();
     let Some((entry, mut metadata)) = mods.next() else {
         return Ok(None);
@@ -712,7 +723,7 @@ fn read_toml_descriptor<R: Read + Seek>(
         return Ok(None);
     };
     if metadata.version.as_deref() == Some(JAR_VERSION_PLACEHOLDER)
-        && let Some(version) = manifest_implementation_version(archive, path)?
+        && let Some(version) = manifest_value(archive, path, "Implementation-Version")?
     {
         metadata.version = Some(version);
     }
@@ -720,20 +731,21 @@ fn read_toml_descriptor<R: Read + Seek>(
     Ok(Some(ParsedDescriptor { metadata, jars }))
 }
 
-/// 读 MANIFEST 主段的 `Implementation-Version`；没有 MANIFEST 或没有这一项为 `None`。
-fn manifest_implementation_version<R: Read + Seek>(
+/// 读 MANIFEST 主段的 `attribute`；没有 MANIFEST 或没有这一项为 `None`。
+fn manifest_value<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     path: &Path,
+    attribute: &str,
 ) -> Result<Option<String>> {
     let Some(bytes) = read_entry(archive, MANIFEST, path)? else {
         return Ok(None);
     };
-    Ok(implementation_version(&String::from_utf8_lossy(&bytes)))
+    Ok(main_attribute(&String::from_utf8_lossy(&bytes), attribute))
 }
 
-/// 从 MANIFEST 文本里取主段的 `Implementation-Version`。属性名不分大小写；按 jar 规范，超过 72 字节的
-/// 值会折行，续行以一个空格开头。主段到第一个空行为止，之后的是逐条目的段，加载器不从那里取版本。
-fn implementation_version(manifest: &str) -> Option<String> {
+/// 从 MANIFEST 文本里取主段的 `attribute`。属性名不分大小写；按 jar 规范，超过 72 字节的值会折行，
+/// 续行以一个空格开头。主段到第一个空行为止，之后的是逐条目的段，加载器不从那里取值。
+fn main_attribute(manifest: &str, attribute: &str) -> Option<String> {
     let mut lines = manifest.lines();
     while let Some(line) = lines.next() {
         if line.is_empty() {
@@ -742,7 +754,7 @@ fn implementation_version(manifest: &str) -> Option<String> {
         let Some((name, value)) = line.split_once(':') else {
             continue;
         };
-        if !name.eq_ignore_ascii_case("Implementation-Version") {
+        if !name.eq_ignore_ascii_case(attribute) {
             continue;
         }
         let mut value = value.to_owned();
@@ -3251,15 +3263,15 @@ side="CLIENT"
     }
 
     #[test]
-    fn implementation_version_reads_only_the_main_section() {
+    fn manifest_attributes_are_read_only_from_the_main_section() {
+        let version = |manifest: &str| main_attribute(manifest, "Implementation-Version");
         assert_eq!(
-            implementation_version("Manifest-Version: 1.0\nimplementation-version: 3.1\n")
-                .as_deref(),
+            version("Manifest-Version: 1.0\nimplementation-version: 3.1\n").as_deref(),
             Some("3.1")
         );
         // 超过 72 字节的值按规范折行，续行以一个空格开头。
         assert_eq!(
-            implementation_version(
+            version(
                 "Manifest-Version: 1.0\r\nImplementation-Version: 1.20.1-0.5.1.f-build\r\n .1234\r\nBuilt-By: ci\r\n"
             )
             .as_deref(),
@@ -3267,13 +3279,11 @@ side="CLIENT"
         );
         // 逐条目段里的同名属性不是 jar 的版本。
         assert_eq!(
-            implementation_version(
-                "Manifest-Version: 1.0\n\nName: a/b\nImplementation-Version: 9\n"
-            ),
+            version("Manifest-Version: 1.0\n\nName: a/b\nImplementation-Version: 9\n"),
             None
         );
         assert_eq!(
-            implementation_version("Manifest-Version: 1.0\nImplementation-Version:   \n"),
+            version("Manifest-Version: 1.0\nImplementation-Version:   \n"),
             None
         );
     }
@@ -3544,6 +3554,48 @@ side="BOTH"
         );
     }
 
+    /// 按 Sinytra Connector 1.0.0-beta.49+1.20.1 的真实结构写一个壳：外层没有描述文件也没有 Jar-in-Jar 清单，
+    /// 内嵌的 Mod 只写在 MANIFEST 里，路径超过 72 字节折成两行；内嵌 jar 的版本是占位符。
+    fn write_connector_shell(path: &Path) {
+        let module = jar_bytes(&[
+            (
+                MANIFEST,
+                b"Manifest-Version: 1.0\r\nImplementation-Version: 1.0.0-beta.49+1.20.1\r\n",
+            ),
+            (
+                "META-INF/mods.toml",
+                b"modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\n[[mods]]\nmodId=\"connectormod\"\nversion=\"${file.jarVersion}\"\n",
+            ),
+        ]);
+        build_jar(
+            path,
+            &[
+                (
+                    MANIFEST,
+                    b"Manifest-Version: 1.0\r\nEmbedded-Dependencies-Mod: META-INF/jarjar/Connector-1.0.0-beta.49+1.20.\r\n 1-mod.jar\r\nImplementation-Version: outer\r\n",
+                ),
+                ("fabric-mixin.jar", &jar_bytes(&[("a.class", b"class")])),
+                (
+                    "META-INF/jarjar/Connector-1.0.0-beta.49+1.20.1-mod.jar",
+                    &module,
+                ),
+            ],
+        );
+    }
+
+    #[tokio::test]
+    async fn connector_shell_takes_the_mod_named_in_its_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("Connector-1.0.0-beta.49+1.20.1.jar");
+        write_connector_shell(&jar);
+
+        let meta = parse_mod_metadata(&jar).await.unwrap().expect("应认成 Mod");
+        assert_eq!(meta.mod_id, "connectormod");
+        assert_eq!(meta.version.as_deref(), Some("1.0.0-beta.49+1.20.1"));
+        assert_eq!(meta.loader, ModLoader::Forge);
+        assert!(meta.nested.is_empty());
+    }
+
     #[tokio::test]
     async fn dependency_check_sees_the_mod_inside_a_jarjar_shell() {
         use crate::depcheck::{DependencyIssue, check_dependencies};
@@ -3712,5 +3764,41 @@ side="BOTH"
                 .map(|meta| meta.mod_id.as_str()),
             Some("kotlinforforge")
         );
+    }
+
+    /// 格式号 5 的时候 Connector 的 1.20.1 版记成无元数据：jar 没变、判据一直命中的话，装着它的实例还是认不出。
+    #[tokio::test]
+    async fn cache_from_schema_5_is_discarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let jar = dir.path().join("connector.jar");
+        write_connector_shell(&jar);
+        std::fs::File::options()
+            .write(true)
+            .open(&jar)
+            .unwrap()
+            .set_modified(epoch_plus(1_000))
+            .unwrap();
+        // schema 写死成 5，不引用常量：这个用例保护的就是这次版本提升。
+        let legacy = serde_json::json!({
+            "schema": 5,
+            "entries": {
+                "connector.jar": {
+                    "stamp": {"size": std::fs::metadata(&jar).unwrap().len(), "mtime_ms": 1_000_000},
+                    "metadata": null
+                }
+            }
+        });
+        std::fs::write(&cache, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+        let mods = scan_mods_dir_cached(dir.path(), Some(&cache))
+            .await
+            .unwrap();
+
+        let meta = mods[0]
+            .metadata
+            .as_ref()
+            .expect("旧缓存里的无元数据不能再命中");
+        assert_eq!(meta.mod_id, "connectormod");
     }
 }

@@ -3433,12 +3433,18 @@ mod tests {
 
     /// 在 `path` 落一个只含一份描述文件的 jar。
     fn put_descriptor_jar(path: &std::path::Path, descriptor: &str, content: &str) {
+        put_jar(path, &[(descriptor, content.as_bytes())]);
+    }
+
+    fn put_jar(path: &std::path::Path, entries: &[(&str, &[u8])]) {
         use std::io::Write;
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
-        zip.start_file(descriptor, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(content.as_bytes()).unwrap();
+        for (name, content) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(content).unwrap();
+        }
         zip.finish().unwrap();
     }
 
@@ -3697,11 +3703,10 @@ version=\"15.0.0\"
         )
         .await;
         put_instance(&mc, "e-fabric", "1.20.1", FABRIC_LIB).await;
+        // Connector 的 1.20.1 版外层没有描述文件，内嵌的 Mod 只写在 MANIFEST 里。
+        let module = tmp.path().join("module.jar");
         put_descriptor_jar(
-            &mc.join("versions")
-                .join("b-forge-connector")
-                .join("mods")
-                .join("connector-1.0.0-beta.49+1.20.1.jar"),
+            &module,
             "META-INF/mods.toml",
             "modLoader=\"javafml\"
 loaderVersion=\"[47,)\"
@@ -3710,6 +3715,19 @@ license=\"MIT\"
 modId=\"connectormod\"
 version=\"1.0.0-beta.49+1.20.1\"
 ",
+        );
+        put_jar(
+            &mc.join("versions")
+                .join("b-forge-connector")
+                .join("mods")
+                .join("Connector-1.0.0-beta.49+1.20.1.jar"),
+            &[
+                (
+                    "META-INF/MANIFEST.MF",
+                    b"Manifest-Version: 1.0\r\nEmbedded-Dependencies-Mod: META-INF/jarjar/mod.jar\r\n",
+                ),
+                ("META-INF/jarjar/mod.jar", &std::fs::read(&module).unwrap()),
+            ],
         );
 
         let petalfall = isolated(&mc, server.uri());
