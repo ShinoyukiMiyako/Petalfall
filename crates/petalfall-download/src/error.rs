@@ -97,6 +97,11 @@ pub enum Error {
         cause: SlowCause,
     },
 
+    /// 整批下载一直没有进展，这个文件又可以先放过，批量池不再等它，见
+    /// [`crate::DownloadPool::with_stall_cutoff`]。
+    #[error("连续 {idle_secs} 秒没有下载进展，不再等待：{url}")]
+    Stalled { url: String, idle_secs: u64 },
+
     /// 调用方经取消令牌放弃了本次下载；返回前已清掉该文件的临时文件与分片。
     #[error("下载已取消")]
     Cancelled,
@@ -204,13 +209,14 @@ impl Error {
             // 传输层错误与状态码的分级同单源重试。
             Error::Request { .. } | Error::Status { .. } => self.is_retryable(),
             Error::IncompleteBody { .. } | Error::SlowEndpoint { .. } => true,
-            // 哈希与大小不符是内容问题；本地 IO 与配置类错误不是网络故障；Range 不支持是源的能力；
-            // 其余是确定性拒绝或终态。
+            // 哈希与大小不符是内容问题；本地 IO 与配置类错误不是网络故障；Range 不支持是源的能力；不再等的文件
+            // 是整批的决定，再跑一轮等于没有决定；其余是确定性拒绝或终态。
             Error::Base(_)
             | Error::SizeMismatch { .. }
             | Error::RangeUnsupported { .. }
             | Error::TaskJoin(_)
             | Error::Internal { .. }
+            | Error::Stalled { .. }
             | Error::Cancelled
             | Error::CredentialRejected { .. }
             | Error::InvalidCredential { .. }
@@ -237,6 +243,7 @@ impl Error {
             | Error::SizeMismatch { .. }
             | Error::RangeUnsupported { .. }
             | Error::SlowEndpoint { .. }
+            | Error::Stalled { .. }
             | Error::TooManyRedirects { .. } => true,
             Error::TaskJoin(_)
             | Error::Internal { .. }
@@ -327,8 +334,8 @@ impl RetryableError for Error {
             | Error::AllSourcesExhausted { .. } => false,
             // 同一个源上重试只会被打回同一个慢终点；换终点已在引擎内做过，接下来该换源。
             Error::SlowEndpoint { .. } => false,
-            // 取消是调用方的决定，重试或换源都违背它。
-            Error::Cancelled => false,
+            // 取消与不再等剩下的文件都是调用方的决定，重试或换源都违背它。
+            Error::Cancelled | Error::Stalled { .. } => false,
             // 密钥被拒、密钥本身不合法、跳转成环、主机策略拒收、超过硬上限与策略冲突均是确定性失败。
             Error::CredentialRejected { .. }
             | Error::InvalidCredential { .. }

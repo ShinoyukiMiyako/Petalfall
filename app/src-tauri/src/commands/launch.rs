@@ -26,11 +26,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use petalfall_base::error_with_causes;
 use petalfall_core::data_format::GuardMode;
 use petalfall_core::{
-    game_line_level, AccountType, AutoBackupOutcome, DownloadProgress, Finished, GameExit, GameRun,
-    GameSessions, LaunchAccount, LaunchEvent, LaunchFailed, LaunchPhase, LaunchRequest,
-    LaunchStage, LauncherLevel, LogBatchSink, LogLine, LogSource, OtherSessions, Petalfall,
-    PlayRange, PlayStats, QuickPlay, RecordFile, RecordSlot, ReserveRefused, ResolvedIsolation,
-    RunningRecord, RunningSnapshot, ScannedRecord, SessionBusy, SessionReservation, SessionTicket,
+    game_line_level, AccountType, AssetEffect, AutoBackupOutcome, DownloadProgress, Finished,
+    GameExit, GameRun, GameSessions, LaunchAccount, LaunchEvent, LaunchFailed, LaunchPhase,
+    LaunchRequest, LaunchStage, LauncherLevel, LogBatchSink, LogLine, LogSource, OtherSessions,
+    Petalfall, PlayRange, PlayStats, QuickPlay, RecordFile, RecordSlot, ReserveRefused,
+    ResolvedIsolation, RunningRecord, RunningSnapshot, ScannedRecord, SessionBusy,
+    SessionReservation, SessionTicket,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -215,6 +216,9 @@ pub struct LaunchedDto {
     pub pid: Option<u32>,
     /// 这一局以离线方式进单人（未经账户验证）。
     pub offline: bool,
+    /// 启动前没能补全、先放过的资源文件让这一局变成什么样；没有波及整局时不带这个键。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub asset_effects: Vec<AssetEffect>,
 }
 
 /// 阶段 4 的下载进度。字段与 core-event 的下载进度一致，只少传输量：启动过程不报它。
@@ -839,6 +843,7 @@ pub async fn launch_game(
     let launched = LaunchedDto {
         pid: run.pid(),
         offline: run.offline(),
+        asset_effects: run.asset_effects().to_vec(),
     };
     let ticket = reservation.occupy(run.kill_switch(), run.snapshot());
     instance.set_activity(InstanceActivity::Running);
@@ -2302,11 +2307,12 @@ mod tests {
     }
 
     #[test]
-    fn launched_payload_says_whether_the_run_is_offline() {
+    fn launched_payload_says_whether_the_run_is_offline_and_what_the_missing_assets_do() {
         assert_eq!(
             serde_json::to_value(LaunchedDto {
                 pid: Some(4242),
                 offline: true,
+                asset_effects: Vec::new(),
             })
             .unwrap(),
             json!({ "pid": 4242, "offline": true })
@@ -2315,9 +2321,14 @@ mod tests {
             serde_json::to_value(LaunchedDto {
                 pid: None,
                 offline: false,
+                asset_effects: vec![
+                    AssetEffect::Glyphs,
+                    AssetEffect::Language,
+                    AssetEffect::Sound
+                ],
             })
             .unwrap(),
-            json!({ "pid": null, "offline": false })
+            json!({ "pid": null, "offline": false, "asset_effects": ["glyphs", "language", "sound"] })
         );
     }
 

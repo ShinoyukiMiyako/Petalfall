@@ -312,6 +312,7 @@ impl Petalfall {
                 java: record.java.clone(),
                 max_memory_mb: record.max_memory_mb,
                 warnings: record.warnings.clone(),
+                asset_effects: Vec::new(),
                 pid: Some(pid),
                 offline: record.offline,
                 session_log: record.session_log.clone(),

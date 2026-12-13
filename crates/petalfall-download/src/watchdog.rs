@@ -94,12 +94,24 @@ pub enum SlowCause {
     Link,
 }
 
-/// 发请求的是哪个客户端。下载引擎轮流用一组客户端，带凭据的下载另用一组不跳转的，每个客户端
-/// 各有自己的连接池，见 `Downloader::with_lanes`。
+/// 发请求的客户端在哪一组：各组的序号都从 0 起，不分组会把两组里同一序号的客户端认成一条连接。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum LaneGroup {
+    /// 普通下载用的共享客户端。
+    Shared,
+    /// 带凭据的下载用的不跳转客户端。
+    Credentialed,
+    /// 带主机策略、拒绝局域网地址的受守卫客户端。
+    GuardedPublic,
+    /// 带主机策略、放行局域网地址的受守卫客户端。
+    GuardedLan,
+}
+
+/// 发请求的是哪个客户端。下载引擎的每一组客户端各自轮流用，每个客户端有自己的连接池，见
+/// `Downloader::with_lanes`。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Lane {
-    /// 是不是带凭据的那一组。
-    pub(crate) credentialed: bool,
+    pub(crate) group: LaneGroup,
     /// 组内第几个。
     pub(crate) index: usize,
 }
@@ -718,19 +730,16 @@ mod tests {
     }
 
     /// 第 `index` 个客户端连到 `origin` 的 HTTP/2 连接。
-    fn h2_at(credentialed: bool, index: usize, origin: &str) -> Carrier {
+    fn h2_at(group: LaneGroup, index: usize, origin: &str) -> Carrier {
         Carrier::Multiplexed(Connection {
-            lane: Lane {
-                credentialed,
-                index,
-            },
+            lane: Lane { group, index },
             origin: origin.to_owned(),
         })
     }
 
     /// 第 `index` 个共享客户端连到测试源站的 HTTP/2 连接。
     fn h2(index: usize) -> Carrier {
-        h2_at(false, index, "https://cdn.example")
+        h2_at(LaneGroup::Shared, index, "https://cdn.example")
     }
 
     /// 默认的 64 路并发、32 个客户端都打同一个 HTTP/2 源站：大文件的 8 个分片落在前 8 个客户端上，
@@ -841,19 +850,21 @@ mod tests {
             }
         );
 
-        // 换个客户端、换个源站、带凭据那一组的同号客户端、HTTP/1.1，各是另一条连接。
+        // 换个客户端、换个源站、别的几组里的同号客户端、HTTP/1.1，各是另一条连接。
         let elsewhere = [
             other.open_stream(h2(1)),
-            other.open_stream(h2_at(false, 0, "https://mirror.example")),
-            other.open_stream(h2_at(true, 0, "https://cdn.example")),
+            other.open_stream(h2_at(LaneGroup::Shared, 0, "https://mirror.example")),
+            other.open_stream(h2_at(LaneGroup::Credentialed, 0, "https://cdn.example")),
+            other.open_stream(h2_at(LaneGroup::GuardedPublic, 0, "https://cdn.example")),
+            other.open_stream(h2_at(LaneGroup::GuardedLan, 0, "https://cdn.example")),
             other.open_stream(Carrier::Dedicated),
         ];
         assert_eq!(
             other.occupancy(),
             Occupancy {
-                streams: 5,
-                own: 4,
-                link: 5
+                streams: 7,
+                own: 6,
+                link: 7
             }
         );
 
@@ -864,7 +875,7 @@ mod tests {
             Occupancy {
                 streams: 2,
                 own: 1,
-                link: 5
+                link: 7
             }
         );
         drop(elsewhere);
@@ -1103,7 +1114,7 @@ mod tests {
             .await;
         let url = format!("{}/file", server.uri());
         let lane = Lane {
-            credentialed: true,
+            group: LaneGroup::Credentialed,
             index: 5,
         };
 

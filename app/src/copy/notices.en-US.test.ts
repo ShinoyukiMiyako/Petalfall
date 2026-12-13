@@ -13,6 +13,14 @@ it("数量的单复数", () => {
   expect([GAME_DIR_SWITCH_COPY.emptyBody("PCL2", 1), GAME_DIR_SWITCH_COPY.emptyBody("PCL2", 0)]).toEqual(["“PCL2” has 1 version. Switching won't move any files.", "“PCL2” has 0 versions. Switching won't move any files."]);
 });
 
+it("资源文件没补全而波及整局：后果几项并列，带冠词与介词才读得通", () => {
+  expect(TOAST_COPY.assetsMissingInGame("Survival", ["glyphs", "language", "sound"])).toEqual({
+    title: "Some asset files for “Survival” weren't downloaded",
+    body: "This session may have Chinese text shown as boxes, an English interface, and no sound. Missing files will be downloaded again before the next launch",
+  });
+  expect(TOAST_COPY.assetsMissingInGame("Survival", ["sound"]).body).toBe("This session may have no sound. Missing files will be downloaded again before the next launch");
+});
+
 it("任务标题自己带双引号时，放进标题里换成单引号", () => {
   expect(CONFIRM_COPY.cancelRepair("Download missing files for “Survival”", "Survival").title).toBe("Cancel “Download missing files for ‘Survival’”?");
   expect(ACTION_ERROR.landTask("Install 1.21")).toBe("Done, but follow-up settings weren't saved: Install 1.21");

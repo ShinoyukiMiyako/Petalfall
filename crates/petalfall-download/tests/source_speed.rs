@@ -235,20 +235,25 @@ async fn expired_measurement_is_remeasured() {
     assert_eq!(hits(&official).await, 2);
 }
 
-/// 显式失效后下一次取用重测。
+/// 换上的新缓存没有结论，下一次取用重测；原来那份留着自己的结论，给还拿着它的任务用。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn invalidate_forces_a_new_measurement() {
+async fn a_renewed_cache_measures_again_and_leaves_the_old_one_alone() {
     let official = mock_source(200, Duration::ZERO).await;
     let bmcl = mock_source(200, Duration::from_millis(80)).await;
     let cache = cache_for(&official, &bmcl);
     let client = client();
 
     cache.measured_order(&client, &MIRROR_FIRST).await.unwrap();
-    cache.invalidate();
-    assert!(!cache.is_fresh());
-    assert_eq!(cache.order_now(&MIRROR_FIRST), MIRROR_FIRST.to_vec());
+    let renewed = cache.renewed();
+    assert!(!renewed.is_fresh());
+    assert_eq!(renewed.order_now(&MIRROR_FIRST), MIRROR_FIRST.to_vec());
+    assert_eq!(cache.order_now(&MIRROR_FIRST), OFFICIAL_FIRST.to_vec());
 
-    cache.measured_order(&client, &MIRROR_FIRST).await.unwrap();
+    let order = renewed
+        .measured_order(&client, &MIRROR_FIRST)
+        .await
+        .unwrap();
+    assert_eq!(order, OFFICIAL_FIRST.to_vec());
     assert_eq!(hits(&official).await, 2);
     assert_eq!(hits(&bmcl).await, 2);
 }

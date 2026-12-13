@@ -424,6 +424,14 @@ describe("启动失败：账户验证暂时不可用", () => {
     expect(TOAST_COPY.offlineLaunched("周末生存").body.length).toBeLessThanOrEqual(40);
   });
 
+  it("资源文件没补全而波及整局的通知：写明会看到什么、什么时候再补", () => {
+    expect(TOAST_COPY.assetsMissingInGame("周末生存", ["glyphs", "language", "sound"])).toEqual({
+      title: "「周末生存」的部分资源文件未下载完",
+      body: "本次游戏可能中文显示为方块、界面变为英文、没有声音。下次启动前将再次补全",
+    });
+    expect(TOAST_COPY.assetsMissingInGame("周末生存", ["sound"]).body).toBe("本次游戏可能没有声音。下次启动前将再次补全");
+  });
+
   it("新增与改动的文案不含禁用词", () => {
     const texts = NAMES.flatMap((name) =>
       (["account_service_down", "account_refresh_network"] as const).flatMap((code) => {

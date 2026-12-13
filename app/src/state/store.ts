@@ -3997,6 +3997,11 @@ export class LauncherStore {
           const copy = TOAST_COPY.offlineLaunched(instanceId);
           this.pushToast("info", copy.title, copy.body);
         }
+        // 缺的文件波及整局游戏时要说出来：满屏方块、没有声音看上去像游戏或整合包坏了，只写在启动日志里玩家找不到
+        if (launched.asset_effects !== undefined) {
+          const copy = TOAST_COPY.assetsMissingInGame(instanceId, launched.asset_effects);
+          this.pushToast("warning", copy.title, copy.body);
+        }
       },
       (error: unknown) => {
         this.net.reportFailure(error);
