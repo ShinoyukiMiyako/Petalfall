@@ -730,6 +730,14 @@ describe("吊销列表发布工作流与客户端契约", () => {
       job(LINES, "publish-github").some((line) => line.includes("gh release upload revocations") || line.includes("gh release create revocations")),
       "publish-github 必须使用固定 tag revocations",
     );
+    const github = job(LINES, "publish-github");
+    const create = github.indexOf('gh release create revocations "$SIG" "$LIST" \\');
+    assert.notEqual(create, -1, "publish-github 里找不到新建 Release 的命令");
+    assert.deepEqual(
+      github.slice(create + 1, create + 3),
+      ["--prerelease \\", "--latest=false \\"],
+      "吊销列表的 Release 必须标成预发布、不占 Latest，否则会当成正式版出现在主页资讯里",
+    );
     assert.ok(
       jobKeys(LINES, "verify-all").includes("needs: [validate, sign, publish-cn, publish-github, publish-hk]"),
       "verify-all 必须等待全部三个发布作业完成",
