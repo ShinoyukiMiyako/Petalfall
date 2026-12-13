@@ -5,7 +5,7 @@
 // 把 .jar 拖进这一页就是添加本地 Mod：锁定规则与上面的文件操作同一条，只在这一页收。
 // Modrinth 整合包实例按整合包记录给 Mod 标「来自整合包」：删除的下次更新整合包时会被补回，移除确认与更新预览都说明这一点。
 
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefCallback } from "react";
 import { hueOf } from "../../art/illustrations/seed";
 import { ACTION_ERROR, TOAST_COPY } from "../../copy/flows";
@@ -45,6 +45,8 @@ import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Toggle } from "../../ui/Toggle";
 import { Tooltip } from "../../ui/Tooltip";
+import { AddLoaderModal, addLoaderReason } from "./AddLoaderModal";
+import { ADD_LOADER_COPY } from "./add-loader-copy";
 import { DEPS_COPY, LOCK_REASON, MODS_COPY, SOURCE_LABEL } from "./copy";
 import { dependentsOf, depsView, hasDepsFindings, modRelations, type MissingView } from "./deps-model";
 import styles from "./instance.module.css";
@@ -143,12 +145,15 @@ function useHeld(active: boolean, holdMs: number): boolean {
 
 export function ModsTab({ inst, queryId, ops, updates }: ModsTabProps) {
   useJarDrop(inst, ops.modsReason);
-  if (inst.loader === "vanilla") return <VanillaMods inst={inst} />;
+  if (inst.loader === "vanilla") return <VanillaMods inst={inst} upgradeReason={ops.upgradeReason} />;
   return <ModdedMods inst={inst} queryId={queryId} ops={ops} updates={updates} />;
 }
 
-function VanillaMods({ inst }: { inst: InstanceSummary }) {
+/** 原版实例：先给它装上加载器（装好后这一页就换成 Mod 列表），或者另建一个带加载器的实例。 */
+function VanillaMods({ inst, upgradeReason }: { inst: InstanceSummary; upgradeReason: string | undefined }) {
   const { openCreateInstance } = useShell();
+  const [adding, setAdding] = useState(false);
+  const reason = addLoaderReason(inst, upgradeReason);
   return (
     <Card padding="lg">
       <EmptyState
@@ -157,11 +162,17 @@ function VanillaMods({ inst }: { inst: InstanceSummary }) {
         title={MODS_COPY.vanillaTitle}
         body={MODS_COPY.vanillaBody(inst.name)}
         action={
-          <Button icon="plus" onClick={() => openCreateInstance()}>
-            {MODS_COPY.vanillaAction}
-          </Button>
+          <div className={styles.vanillaActions}>
+            <Button icon="layers" disabledReason={reason} onClick={() => setAdding(true)}>
+              {ADD_LOADER_COPY.action}
+            </Button>
+            <Button variant="ghost" icon="plus" onClick={() => openCreateInstance()}>
+              {MODS_COPY.vanillaAction}
+            </Button>
+          </div>
         }
       />
+      <AnimatePresence>{adding && <AddLoaderModal key="add-loader" inst={inst} lockReason={reason} onClose={() => setAdding(false)} />}</AnimatePresence>
     </Card>
   );
 }

@@ -81,6 +81,7 @@ export const ACTION_ERROR = {
   moveInstance: "無法開始移動實例",
   cloneInstance: "無法複製實例",
   upgradeInstance: "無法開始升級",
+  addLoader: "無法開始安裝載入器",
   revertUpgrade: "無法回復至升級前",
   revealExport: "無法開啟匯出檔案所在的資料夾",
   repair: "無法開始補齊遊戲檔案",

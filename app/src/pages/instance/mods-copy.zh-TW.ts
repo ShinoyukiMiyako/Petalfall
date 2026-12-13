@@ -51,7 +51,7 @@ export const MODS_COPY = {
   offlineCheck: "無法檢查更新：目前離線",
 
   vanillaTitle: "原版實例不載入模組",
-  vanillaBody: (name: string) => `「${name}」未安裝載入器。如需安裝模組，請建立含 Fabric、Quilt 或 NeoForge 的新實例。原版存檔可複製到新實例中繼續遊玩。`,
+  vanillaBody: (name: string) => `「${name}」未安裝載入器。如需安裝模組，請為此實例安裝載入器，現有存檔可繼續遊玩。`,
   vanillaAction: "建立實例",
   emptyTitle: "尚未安裝模組",
   emptyBody: "請在探索頁選擇模組，安裝時選擇此實例。前置將自動一併安裝。",

@@ -61,7 +61,7 @@ function instanceOf(id: string) {
 
 /** 在副本上升级「生存」：先入队复制、再在副本名上入队升级。 */
 async function upgradeOnCopy(): Promise<string> {
-  return store.actions.upgradeInstance({ id: "生存", target: { mc_version: "1.21.4", loader: "fabric", loader_version: null }, migrations: [], disable: [], cloneAs: COPY });
+  return store.actions.upgradeInstance({ id: "生存", target: { mc_version: "1.21.4", loader: "fabric", loader_version: null }, migrations: [], disable: [], cloneAs: COPY, carryWorlds: null });
 }
 
 describe("入队与进行中", () => {

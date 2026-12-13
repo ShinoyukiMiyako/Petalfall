@@ -74,7 +74,7 @@ export interface UpgradeInstanceModalProps {
 /** 加载器下拉的次序：原版在前，其后同清单里的加载器次序。 */
 const LOADER_KINDS: readonly LoaderKind[] = ["vanilla", "fabric", "quilt", "forge", "neoforge"];
 
-function loaderVersionLabel(version: LoaderVersionDto, recommended: string | null): string {
+export function loaderVersionLabel(version: LoaderVersionDto, recommended: string | null): string {
   if (version.version === recommended) return UPGRADE_COPY.recommendedOption(version.version);
   return version.stable ? version.version : UPGRADE_COPY.betaOption(version.version);
 }

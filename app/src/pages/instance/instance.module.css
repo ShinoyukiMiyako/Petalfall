@@ -109,6 +109,14 @@
   margin-right: auto;
 }
 
+/* 原版实例的 Mod 入口：安装加载器在前，新建实例在后；空状态里居中，提示条里靠右 */
+.vanillaActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sk-space-8);
+}
+
 /* ---------------------------------------------------------------- 头图 */
 
 .hero {

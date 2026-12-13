@@ -50,7 +50,7 @@ export const MODS_COPY = {
   offlineCheck: "无法检查更新：当前离线",
 
   vanillaTitle: "原版实例不加载 Mod",
-  vanillaBody: (name: string) => `「${name}」未安装加载器。如需安装 Mod，请新建带 Fabric、Quilt 或 NeoForge 的实例。原版存档可复制到新实例中继续游玩。`,
+  vanillaBody: (name: string) => `「${name}」未安装加载器。如需安装 Mod，请为此实例安装加载器，现有存档可继续游玩。`,
   vanillaAction: "新建实例",
   emptyTitle: "尚未安装 Mod",
   emptyBody: "请在发现页选择 Mod，安装时选择此实例。前置将自动一并安装。",

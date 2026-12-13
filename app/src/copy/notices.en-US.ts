@@ -90,6 +90,7 @@ export const ACTION_ERROR = {
   moveInstance: "Couldn't start moving the instance",
   cloneInstance: "Couldn't duplicate the instance",
   upgradeInstance: "Couldn't start the upgrade",
+  addLoader: "Couldn't start installing the loader",
   revertUpgrade: "Couldn't roll back the upgrade",
   revealExport: "Couldn't open the folder with the exported file",
   repair: "Couldn't start downloading missing files",
