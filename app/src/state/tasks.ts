@@ -713,8 +713,8 @@ export function settledOnRestart(task: Task): boolean {
  * 不在内的：modpack_manifest_invalid，导出整合包也会报它，导出的重试按那一刻盘上的文件重新规划；modpack_corrupt，读盘的
  * 暂时故障也报它，平台的包重新下载正是它的出路；modpack_base_occupied，玩家照原文处理完占着那个版本目录名的版本（改名；
  * 有别的版本继承它时先把它们移走或删掉）之后，原样重试就能成。
- * 其余十个是整合包就地更新的：任务参数里带着确认过的计划摘要、备份 id 或收尾方式，实例与平台的状态变了之后同一份参数只会
- * 再被拒一次，要回到整合包卡重新取计划或处理未完成的那次。隔离关闭、路径别名、空间不足、网络与校验类不在内：玩家改了设置
+ * 其余十一个是整合包就地更新的：任务参数里带着确认过的计划摘要、备份 id、收尾方式或要改用的配置，实例与平台的状态变了之后
+ * 同一份参数只会再被拒一次，要回到整合包卡重新取计划、重新选配置或处理未完成的那次。隔离关闭、路径别名、空间不足、网络与校验类不在内：玩家改了设置
  * 或环境之后原样重试就能成。
  */
 export const REPEATS_ON_RETRY_CODES: ReadonlySet<string> = new Set([
@@ -732,6 +732,7 @@ export const REPEATS_ON_RETRY_CODES: ReadonlySet<string> = new Set([
   MODPACK_SYNC_ERROR.notPlatform,
   MODPACK_SYNC_ERROR.platformUnsupported,
   MODPACK_SYNC_ERROR.protectedPath,
+  MODPACK_SYNC_ERROR.adoptUnavailable,
   "foreign_instance_unsupported",
   PACK_SIGNED_ERROR.linkInvalid,
   PACK_SIGNED_ERROR.needsNewerLauncher,
