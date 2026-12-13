@@ -160,7 +160,7 @@ fn read_content(working_dir: &Path) -> Result<InstanceContent> {
 }
 
 /// 目录项；目录不存在返回 `None`。
-fn read_dir_entries(dir: &Path) -> Result<Option<Vec<std::fs::DirEntry>>> {
+pub(crate) fn read_dir_entries(dir: &Path) -> Result<Option<Vec<std::fs::DirEntry>>> {
     let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -181,7 +181,7 @@ fn read_dir_entries(dir: &Path) -> Result<Option<Vec<std::fs::DirEntry>>> {
     Ok(Some(entries))
 }
 
-fn millis(time: std::io::Result<SystemTime>) -> Option<u64> {
+pub(crate) fn millis(time: std::io::Result<SystemTime>) -> Option<u64> {
     time.ok()?
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -305,7 +305,7 @@ fn packs_in(dir: &Path) -> Result<Vec<PackEntry>> {
 /// 资源包与光影包目录里的一项算不算包：文件夹算，文件名不分大小写以 `.zip` 结尾的普通文件算，其它都不算。
 /// `file_type` 要不跟随链接取，所以指向别处的链接（Windows 上含目录联接）不算。列出内容与列表页计数都经它
 /// 判断：两边各写一份，概览卡读到之前按计数画的占位就会和读到的行数对不上。
-fn is_pack(file_name: &str, file_type: std::fs::FileType) -> bool {
+pub(crate) fn is_pack(file_name: &str, file_type: std::fs::FileType) -> bool {
     file_type.is_dir() || (file_type.is_file() && file_name.to_ascii_lowercase().ends_with(".zip"))
 }
 
@@ -387,7 +387,7 @@ fn count_mods_in(mods: &Path) -> Result<u32> {
     Ok(count)
 }
 
-fn footprint(root: &Path) -> Result<(u64, u64)> {
+pub(crate) fn footprint(root: &Path) -> Result<(u64, u64)> {
     let mut bytes = 0u64;
     let mut files = 0u64;
     let mut stack = vec![root.to_path_buf()];

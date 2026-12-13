@@ -19,6 +19,7 @@
 //! - [`isolation`]：版本隔离档位、版本级覆盖、已有 mods/saves 强制隔离与工作目录产出。
 //! - [`content`]：存档、资源包、光影包、Mod 文件计数与目录体积。
 //! - [`pack_settings`]：游戏设置里启用着的资源包与光影，换版本时改指新文件。
+//! - [`data_packs`]：存档里的数据包：列出包与包里的说明、图标，启用状态（`level.dat` 的 `DataPacks`）的读取、启停与换版本时改指新文件。
 //! - [`level`]：`level.dat` 的最小 NBT 读取。
 //! - [`trash`]：移入回收站。
 //! - [`world_backup`]：存档备份的打包、清单、保留策略与恢复。
@@ -28,6 +29,7 @@
 pub mod content;
 #[cfg(test)]
 mod data_format_snapshot;
+pub mod data_packs;
 pub mod discovery;
 pub mod error;
 pub mod folder;
@@ -84,6 +86,11 @@ pub use content::{
 };
 
 pub use pack_settings::{PackKind, is_pack_active, reselect_packs, selected_packs};
+
+pub use data_packs::{
+    DataPackEntry, DataPackSelection, PackMeta, WorldDataPacks, list_data_packs,
+    read_data_pack_selection, reselect_data_packs, set_data_pack_enabled,
+};
 
 pub use level::{GameMode, LevelSummary};
 

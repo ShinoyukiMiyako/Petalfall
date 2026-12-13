@@ -11,7 +11,7 @@ const MAX_DECOMPRESSED: u64 = 32 * 1024 * 1024;
 /// 嵌套深度上限，与游戏自己的 NBT 读取上限相同。
 const MAX_DEPTH: usize = 512;
 
-const TAG_END: u8 = 0;
+pub(crate) const TAG_END: u8 = 0;
 const TAG_BYTE: u8 = 1;
 const TAG_SHORT: u8 = 2;
 const TAG_INT: u8 = 3;
@@ -19,9 +19,9 @@ const TAG_LONG: u8 = 4;
 const TAG_FLOAT: u8 = 5;
 const TAG_DOUBLE: u8 = 6;
 const TAG_BYTE_ARRAY: u8 = 7;
-const TAG_STRING: u8 = 8;
-const TAG_LIST: u8 = 9;
-const TAG_COMPOUND: u8 = 10;
+pub(crate) const TAG_STRING: u8 = 8;
+pub(crate) const TAG_LIST: u8 = 9;
+pub(crate) const TAG_COMPOUND: u8 = 10;
 const TAG_INT_ARRAY: u8 = 11;
 const TAG_LONG_ARRAY: u8 = 12;
 
@@ -70,6 +70,11 @@ impl std::fmt::Display for LevelDatError {
 
 /// 解析 gzip 压缩的 `level.dat` 字节。
 pub fn parse_level_dat(compressed: &[u8]) -> Result<LevelSummary, LevelDatError> {
+    parse_nbt(&inflate_level_dat(compressed)?)
+}
+
+/// 解开 `level.dat` 的 gzip。
+pub(crate) fn inflate_level_dat(compressed: &[u8]) -> Result<Vec<u8>, LevelDatError> {
     if compressed.len() < 2 || compressed[..2] != [0x1f, 0x8b] {
         return Err(LevelDatError("不是 gzip 压缩的 NBT 文件".into()));
     }
@@ -83,17 +88,12 @@ pub fn parse_level_dat(compressed: &[u8]) -> Result<LevelSummary, LevelDatError>
             "解压后超过 32 MB，与正常的 level.dat 不符".into(),
         ));
     }
-    parse_nbt(&raw)
+    Ok(raw)
 }
 
 fn parse_nbt(raw: &[u8]) -> Result<LevelSummary, LevelDatError> {
-    let mut r = Reader { buf: raw, pos: 0 };
-    if r.u8()? != TAG_COMPOUND {
-        return Err(LevelDatError("根标签不是复合标签".into()));
-    }
-    r.string()?;
     let mut summary = None;
-    r.compound(0, |r, tag, name| {
+    Reader::open(raw)?.compound(0, |r, tag, name| {
         if tag == TAG_COMPOUND && name == "Data" {
             summary = Some(read_data(r)?);
             Ok(true)
@@ -141,12 +141,28 @@ fn read_data(r: &mut Reader<'_>) -> Result<LevelSummary, LevelDatError> {
     Ok(summary)
 }
 
-struct Reader<'a> {
+/// 顺序读解压后的 NBT。
+pub(crate) struct Reader<'a> {
     buf: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Reader<'a> {
+    /// 读掉根复合标签的类型与名字，接下来用 [`Reader::compound`] 逐个读它的子标签。
+    pub(crate) fn open(buf: &'a [u8]) -> Result<Self, LevelDatError> {
+        let mut r = Self { buf, pos: 0 };
+        if r.u8()? != TAG_COMPOUND {
+            return Err(LevelDatError("根标签不是复合标签".into()));
+        }
+        r.string()?;
+        Ok(r)
+    }
+
+    /// 读到了第几个字节。
+    pub(crate) fn position(&self) -> usize {
+        self.pos
+    }
+
     fn take(&mut self, n: usize) -> Result<&'a [u8], LevelDatError> {
         let end = self
             .pos
@@ -189,8 +205,18 @@ impl<'a> Reader<'a> {
         decode_modified_utf8(self.take(n)?)
     }
 
+    /// 字符串列表的负载；空列表的元素类型可能是 End。
+    pub(crate) fn string_list(&mut self) -> Result<Vec<String>, LevelDatError> {
+        let item = self.u8()?;
+        let n = self.array_len()?;
+        if item != TAG_STRING && n > 0 {
+            return Err(LevelDatError("列表的元素不是字符串".into()));
+        }
+        (0..n).map(|_| self.string()).collect()
+    }
+
     /// 逐个读复合标签里的子标签。`visit` 返回 `true` 表示它已读掉这个子标签的负载，否则在这里跳过。
-    fn compound(
+    pub(crate) fn compound(
         &mut self,
         depth: usize,
         mut visit: impl FnMut(&mut Self, u8, &str) -> Result<bool, LevelDatError>,
@@ -337,6 +363,22 @@ pub(crate) mod tests {
             for i in 0..count {
                 self.int("x", i);
                 self.0.push(TAG_END);
+            }
+            self
+        }
+        /// 空列表的元素类型写 End，与游戏一致。
+        pub fn string_list(&mut self, name: &str, values: &[&str]) -> &mut Self {
+            self.name(TAG_LIST, name);
+            self.0.push(if values.is_empty() {
+                TAG_END
+            } else {
+                TAG_STRING
+            });
+            self.0.extend((values.len() as i32).to_be_bytes());
+            for value in values {
+                let encoded = crate::data_packs::modified_utf8(value);
+                self.0.extend((encoded.len() as u16).to_be_bytes());
+                self.0.extend(encoded);
             }
             self
         }
