@@ -101,6 +101,8 @@ import {
 import { ModpackSection } from "./modpack/ModpackSection";
 import { brokenBlockReason, type InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
+import { RECOVER_WORLD_COPY } from "./recover-copy";
+import { RecoverWorldsModal } from "./RecoverWorldsModal";
 import { SIGNED_PACK_COPY } from "./signed-pack-copy";
 import { useWorldOps, WorldBackupsModal, worldRef, type WorldRef } from "./WorldBackupsModal";
 import { UpdatePreviewModal } from "./UpdatePreviewModal";
@@ -619,6 +621,7 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
   // 弹窗关上后仍记着最近看的那个存档：退场动画期间标题与列表不变成空的
   const [backupsOf, setBackupsOf] = useState<WorldRef | null>(null);
   const [backupsOpen, setBackupsOpen] = useState(false);
+  const [recovering, setRecovering] = useState(false);
   const load = useModuleView(content);
   const worlds = content.status === "ready" ? sortWorlds(content.data.worlds) : [];
   const total = worlds.reduce((sum, w) => sum + w.size_bytes, 0);
@@ -639,7 +642,12 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
         icon="world"
         title={OVERVIEW_COPY.worldsTitle}
         subtitle={subtitle}
-        actions={<FolderButton ops={ops} target="saves" label={OVERVIEW_COPY.openSaves} size="sm" />}
+        actions={
+          <>
+            <IconButton icon="history" label={RECOVER_WORLD_COPY.open} size="sm" onClick={() => setRecovering(true)} />
+            <FolderButton ops={ops} target="saves" label={OVERVIEW_COPY.openSaves} size="sm" />
+          </>
+        }
       />
       {/* 读到之前按实例列表里的存档数画同样多的占位行，读到后卡片高度不变，第二行的卡片不被推下去 */}
       <Loadable view={loadableView(load.view)} skeleton={<WorldsSkeleton count={inst.worldCount} />}>
@@ -706,6 +714,7 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
       </Loadable>
       <SlowHint slow={load.slow} />
       {backupsOf !== null && <WorldBackupsModal inst={inst} world={backupsOf} open={backupsOpen} onClose={() => setBackupsOpen(false)} worldOps={worldOps} />}
+      <AnimatePresence>{recovering && <RecoverWorldsModal key="recover" inst={inst} worldOps={worldOps} onClose={() => setRecovering(false)} />}</AnimatePresence>
     </Card>
   );
 }

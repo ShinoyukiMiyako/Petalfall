@@ -236,7 +236,8 @@ pub use upgrade_record::{
 };
 pub use usage_notice::UsageNoticeAcceptance;
 pub use world_backup::{
-    AutoBackupOutcome, BackupOutcome, ExportOutcome, RestoreOutcome, WorldBackup, WorldBackupList,
+    AutoBackupOutcome, BackupOutcome, ExportOutcome, RecoverableWorld, RecoverableWorlds,
+    RestoreOutcome, WorldBackup, WorldBackupList,
 };
 
 pub use auth::{MSA_CLIENT_ID_ENV, perform_microsoft_login};

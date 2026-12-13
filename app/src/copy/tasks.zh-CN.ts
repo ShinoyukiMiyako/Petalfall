@@ -141,7 +141,7 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   export_verify: "校验导出的整合包",
   restore_verify: "校验备份",
   restore_extract: "解压备份",
-  restore_commit: "替换为恢复出的存档",
+  restore_commit: "放入恢复出的存档",
   modpack_sync_plan: "核对整合包的新版本",
   modpack_sync_fetch: "下载新版本的文件",
   modpack_sync_apply: "替换实例里的文件",
@@ -431,6 +431,8 @@ export const TASK_TOAST = {
   worldExported: (world: string, path: string) => ({ title: `已导出「${world}」`, body: path }),
   worldRestored: (world: string, previousInRecycleBin: boolean) =>
     previousInRecycleBin ? { title: `已恢复「${world}」`, body: "原存档已移至回收站" } : { title: `已恢复「${world}」` },
+  /** 从别处找回时实例里已有同名存档文件夹，恢复出的存档另起了文件夹名 dir。 */
+  worldRestoredAs: (world: string, dir: string) => ({ title: `已恢复「${world}」`, body: `与现有存档同名，已另存为「${dir}」` }),
   viewBackupsAction: "查看备份",
   openContainingAction: "打开所在文件夹",
   duplicate: (name: string) => ({ title: `${name} 已在下载队列中` }),

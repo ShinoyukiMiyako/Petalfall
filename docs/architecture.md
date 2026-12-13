@@ -1105,13 +1105,14 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 
 ### 存档备份
 
-备份放在游戏目录的元数据区（路径见「磁盘布局」），不放进实例目录：删除实例、重装启动器都不会带走备份，而且与存档同盘。`petalfall-instance` 的 `world_backup` 只做文件操作，`petalfall-core` 的 `world_backup.rs` 负责解析存档归属、进程内排队、进度与取消。快照之间共享两把锁：按存档备份目录的锁在整个备份、恢复、导出、删除期间持有，备份根的锁在清单读改写与清理期间持有。不隔离的实例共用同一份存档，靠它们排队，等锁期间响应取消。
+备份放在游戏目录的元数据区（路径见「磁盘布局」），不放进实例目录：删除实例、重装启动器都不会带走备份，而且与存档同盘。`petalfall-instance` 的 `world_backup` 只做文件操作，`petalfall-core` 的 `world_backup.rs` 负责解析存档归属、进程内排队、进度与取消。快照之间共享两把锁：按存档备份目录的锁在整个备份、恢复、导出、删除期间持有，备份根的锁在清单读改写与清理期间持有。从别处找回要同时持来源与目标两个存档备份目录的锁，按路径排序后再拿，两次找回互以对方为来源时不会互等。不隔离的实例共用同一份存档，靠它们排队，等锁期间响应取消。
 
 | 命令 | 长任务 | 占用 | 说明 |
 | --- | --- | --- | --- |
 | `backup_world` | 是 | `backing_up` | 手动备份 `saves/<world>`，出参 `{ backup, pruned }` |
 | `list_world_backups` | 否 | 不占 | 新的在前；存档文件夹已经不在也照常列出；`scope` 为 `instance` 或 `shared` |
-| `restore_world_backup` | 是 | `backing_up` | 用一份备份替换现在的存档，出参 `{ world, previous_in_recycle_bin }` |
+| `list_recoverable_worlds` | 否 | 不占 | 实例能找回的存档：它那份存档里文件夹已经不在的（`missing`）在前，其余实例（含已删除的，`instance_deleted`）与共用存档的在后，两组各按最近一份备份从新到旧；每项带 `source`（`{ scope: "instance", id }` 或 `{ scope: "shared" }`）与备份表。清单无法解析的存档目录记进 `unreadable`，不拦住其余的 |
+| `restore_world_backup` | 是 | `backing_up` | 用一份备份替换现在的存档，出参 `{ world, previous_in_recycle_bin }`。带可选的 `source`（照抄 `list_recoverable_worlds` 的来源）时改为找回：`world` 与 `file` 指来源名下的那份备份，恢复成实例 `id` 的新存档，从不替换已有的存档；已有同名存档文件夹时按游戏的写法另起「world (1)」，出参的 `world` 是实际的文件夹名。来源是别的隔离实例时另以 `modifying` 占住它，挡开它的改名、删除与移动，不挡它的游戏 |
 | `delete_world_backup` | 否 | 不占 | zip 移入回收站再从清单摘掉；只碰备份区，与同一存档的备份、恢复由门面排队 |
 | `export_world` | 是 | `backing_up` | 打包到系统保存对话框选的 `.zip`，已存在则覆盖；出参 `{ path, size_bytes }`，写成的路径记进 `ExportedFiles`，「打开所在文件夹」才放行 |
 
@@ -1121,7 +1122,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 - 恢复：先把条目全部校验一遍（越界、绝对路径、盘符、符号链接、以点或空格结尾或含 Windows 不允许字符的名字、这台机器的系统会当成设备的名字、多个顶层目录都拒绝，报 `world_backup_corrupt`；设备名问系统而不按写死的名单，较新的 Windows 11 上 aux.lua、con.txt 都是普通文件），解到同级临时目录 `<saves>/<存档>.petalfall-restore`，确认 level.dat 读得出，再把现在的存档交给回收站，最后改名就位。取消或失败时现在的存档原样不动。原存档已进回收站、改名失败时报 `world_restore_incomplete`，临时目录保留。
 - 自动备份：`world_backup.auto` 开着时，游戏退出后监控任务经 `ChainGuard::into_backup` 把实例的 `running` 原地转成 `backing_up`（基底当即放开），从会话表放开这一局，推 `petalfall://game-exit`，再备份这一局进过的存档（level.dat 修改时刻晚于会话开始，`auto_backup_after_session`），做完才放开实例，推 `petalfall://world-backup`。备份由监控任务在落樱进程里做，所以「游戏启动后」选了关闭落樱、且进程已退出时不会发生（有进行中的任务时关闭降级为最小化，那一局仍会备份，前端按不会算：说少了只是多一句提醒，说多了玩家就没了备份；判定数的是全部活动任务，打包、备份这类本地任务也算）；前端用 `domain/rules.ts` 的 `autoBackupOutcome` 区分 `runs` / `off` / `skipped`，设置页与存档页的说法都按它分支。这条事件每局都推，没进过存档时两个列表都空：前端靠它知道实例已放开。自动备份不是前端发起的任务，不挂取消令牌。单个存档失败只进 `failed`，整场没能开始时 `world` 为 `*`，都记 error 日志。
 - 保留策略（`plan_prune`）：只在自动备份开着时清理，只删自动备份。先按每个存档留最新的 `keep_per_world` 份，全部备份（含手动）总量仍超过 `max_total_gb` 时，按时间从旧到新继续删自动备份，直到不超或没有可删的。刚写成的那一份不删。清理失败只发一条告警，下次再试。`update_config` 收 `worldBackup` 时校验 `keep_per_world` 为 1 到 50、`max_total_gb` 为 1 到 1000，超出报 `invalid_argument`（`detail` 为 `{ field, value }`）。
-- 改名与删除：隔离实例改名时 `instances/<旧名>` 并进 `instances/<新名>`（`merge_scope_dir`，撞名时毫秒加 1），共用存档的备份不动。没挪成报 `world_backups_not_moved`。删除实例不删备份，`preview_instance_deletion` 带上 `backups_dir` 与 `backup_count`。
+- 改名与删除：隔离实例改名时 `instances/<旧名>` 并进 `instances/<新名>`（`merge_scope_dir`，撞名时毫秒加 1），共用存档的备份不动。没挪成报 `world_backups_not_moved`。删除实例不删备份，`preview_instance_deletion` 带上 `backups_dir` 与 `backup_count`；这些备份之后经 `list_recoverable_worlds` 列给别的实例，可以找回。
 
 前端的任务类型是 `world_backup`（备份与导出存档）与 `world_restore`。
 

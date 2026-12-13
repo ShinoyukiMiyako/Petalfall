@@ -91,8 +91,8 @@ pub use trash::{Disposer, RecycleBin};
 
 pub use world_backup::{
     BACKUP_INDEX_FILE, BACKUP_INDEX_VERSION, BACKUPS_DIR, BackupEntry, BackupIndex, BackupKind,
-    BackupLayout, PackProgress, PackedWorld, RESTORE_SUFFIX, RetentionPolicy, WorldScope,
-    commit_restore, is_backup_file_name, merge_scope_dir, pack_world, plan_prune,
-    read_backup_index, remove_partial_backups, scan_backup_indices, scope_backup_indices,
-    stage_restore, world_in_use, write_backup_index,
+    BackupLayout, PackProgress, PackedWorld, RESTORE_SUFFIX, RetentionPolicy, StoredWorld,
+    WorldScope, commit_restore, is_backup_file_name, merge_scope_dir, pack_world, place_restored,
+    plan_prune, read_backup_index, remove_partial_backups, scan_backup_indices,
+    scope_backup_indices, stage_restore, stored_worlds, world_in_use, write_backup_index,
 };

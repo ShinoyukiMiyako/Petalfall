@@ -349,6 +349,7 @@ pub fn run() {
             commands::instances::clear_template,
             commands::instances::backup_world,
             commands::instances::list_world_backups,
+            commands::instances::list_recoverable_worlds,
             commands::instances::restore_world_backup,
             commands::instances::delete_world_backup,
             commands::instances::export_world,

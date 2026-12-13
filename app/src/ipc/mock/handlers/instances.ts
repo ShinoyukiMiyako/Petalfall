@@ -41,10 +41,13 @@ import {
   type MoveFollowUpDto,
   type MoveOutcomeDto,
   type MovePreviewDto,
+  type RecoverableWorldDto,
+  type RecoverableWorldsDto,
   type RestoreResultDto,
   type WorldBackupDto,
   type WorldBackupListDto,
   type WorldDto,
+  type WorldSourceDto,
 } from "../../instances";
 import type { InstallPhase } from "../../../domain/types";
 import { emitMockEvent } from "../events";
@@ -2009,12 +2012,91 @@ export function autoBackupMockWorlds(id: string, worlds: readonly string[]): str
 /** 与后端同一份步骤表：每次恢复都按这三步报全，现在的存档不在时换上那一步也照报。 */
 const RESTORE_PLAN: readonly InstallPhase[] = ["restore_verify", "restore_extract", "restore_commit"];
 
+/** 存档的来源：缺省为 null（替换本实例的存档），给了就要是列表交出的那两种形状之一。 */
+function sourceArg(args: MockArgs): WorldSourceDto | null {
+  const raw = args.source;
+  if (raw === undefined || raw === null) return null;
+  const source = raw as Record<string, unknown>;
+  if (source.scope === "shared") return { scope: "shared" };
+  if (source.scope === "instance" && typeof source.id === "string") {
+    if (!isSafeId(source.id)) throw invalid("id", "unsafe_id", `实例 id 不合法：${JSON.stringify(source.id)}`, { id: source.id });
+    return { scope: "instance", id: source.id };
+  }
+  throw invalid("source", "unknown", `无法识别的存档来源：${JSON.stringify(raw)}`);
+}
+
+/** 与后端 recoverable_worlds 一致：本实例那份存档里文件夹已不在的在前，别的实例（含已删除的）与共用存档的在后，两组各按最近一份备份从新到旧。 */
+function recoverableWorlds(id: string): RecoverableWorldsDto {
+  const instance = requireInstance(id);
+  const own = backupScope(id).toLowerCase();
+  const worlds: RecoverableWorldDto[] = [];
+  for (const [scope, book] of Object.entries(backups)) {
+    for (const [world, list] of Object.entries(book)) {
+      const missing = scope.toLowerCase() === own;
+      if (list.length === 0 || (missing && instance.content.worlds.some((w) => w.dir_name === world))) continue;
+      const sorted = [...list].sort((a, b) => b.created_at - a.created_at);
+      const shared = scope === SHARED_BACKUPS;
+      worlds.push({
+        world,
+        source: shared ? { scope: "shared" } : { scope: "instance", id: scope },
+        missing,
+        instance_deleted: !shared && !instances.some((i) => i.dto.id.toLowerCase() === scope.toLowerCase()),
+        backups: sorted,
+        total_bytes: sorted.reduce((sum, b) => sum + b.size_bytes, 0),
+      });
+    }
+  }
+  worlds.sort((a, b) => Number(b.missing) - Number(a.missing) || b.backups[0].created_at - a.backups[0].created_at);
+  return { worlds, unreadable: [] };
+}
+
+/**
+ * 与后端 recover_world 一致：把来源名下的一份备份恢复成实例 id 的新存档，从不替换已有的存档，撞上同名的按游戏的写法另起
+ * 「world (1)」。来源是别的实例时以改动占住它（挡开改名、删除、移动，不挡它的游戏）。
+ */
+function recoverWorld(taskId: string, id: string, source: WorldSourceDto, world: string, file: string): Promise<RestoreResultDto> {
+  const scope = source.scope === "shared" ? SHARED_BACKUPS : source.id;
+  return worldTask(taskId, id, true, async () => {
+    const release = source.scope === "instance" && source.id.toLowerCase() !== id.toLowerCase() ? acquire(source.id, "modifying") : null;
+    try {
+      const instance = requireInstance(id);
+      const entry = scopedBackups(scope, world).find((b) => b.file === file);
+      if (entry === undefined) throw backupNotFound(source.scope === "shared" ? id : source.id, world, file);
+      phase(taskId, RESTORE_PLAN, "restore_verify");
+      stage(taskId, "正在校验备份");
+      phase(taskId, RESTORE_PLAN, "restore_extract");
+      stage(taskId, "正在解压备份");
+      await fakePack(taskId, entry.size_bytes);
+      phase(taskId, RESTORE_PLAN, "restore_commit");
+      const taken = (name: string) => instance.content.worlds.some((w) => w.dir_name.toLowerCase() === name.toLowerCase());
+      let placed = world;
+      for (let n = 1; taken(placed); n += 1) placed = `${world} (${n})`;
+      const restored: WorldDto = {
+        dir_name: placed,
+        level_status: "ok",
+        level_error: null,
+        name: entry.level_name,
+        mode: null,
+        last_played: entry.created_at,
+        size_bytes: Math.round(entry.size_bytes / 0.9),
+        modified_at: Date.now(),
+      };
+      instance.content.worlds = [...instance.content.worlds, restored];
+      return { world: placed, previous_in_recycle_bin: false };
+    } finally {
+      release?.();
+    }
+  });
+}
+
 async function restoreWorldBackup(args: MockArgs): Promise<RestoreResultDto> {
   const taskId = str(args, "taskId");
   const id = str(args, "id");
   const world = worldArg(args);
   const file = str(args, "file");
+  const source = sourceArg(args);
   ensureMockGameDir(args, "restore_world_backup");
+  if (source !== null) return recoverWorld(taskId, id, source, world, file);
   return worldTask(taskId, id, true, async () => {
     const instance = requireInstance(id);
     const entry = worldBackups(id, world).find((b) => b.file === file);
@@ -2520,6 +2602,8 @@ export const handlers: MockHandlers = {
     const list = [...worldBackups(id, world)].sort((a, b) => b.created_at - a.created_at);
     return { world, ...backupDir(instance, world), backups: list, total_bytes: list.reduce((sum, b) => sum + b.size_bytes, 0) };
   },
+
+  list_recoverable_worlds: (args) => recoverableWorlds(str(args, "id")),
 
   restore_world_backup: restoreWorldBackup,
 

@@ -242,6 +242,46 @@ pub async fn scan_backup_indices(root: &Path) -> Result<Vec<(PathBuf, BackupInde
     Ok(indices)
 }
 
+/// 备份区里的一个存档：它归哪份存档、文件夹名，以及它的清单。清单读不懂时带着原因，由调用方决定怎么办。
+#[derive(Debug)]
+pub struct StoredWorld {
+    pub scope: WorldScope,
+    pub world: String,
+    /// 这个存档的备份目录。
+    pub dir: PathBuf,
+    pub index: Result<BackupIndex>,
+}
+
+/// 备份根下的全部存档，先各隔离实例的、再共用的，各按名排序。与 [`scan_backup_indices`] 不同，一份清单读不懂
+/// 只影响它自己：玩家来找回存档时，别的存档的备份不该跟着看不到。
+pub async fn stored_worlds(root: &Path) -> Result<Vec<StoredWorld>> {
+    let mut scopes = Vec::new();
+    for dir in subdirs(&root.join(INSTANCES_SCOPE)).await? {
+        scopes.push((WorldScope::Instance(dir_name(&dir)), dir));
+    }
+    scopes.push((WorldScope::Shared, root.join(SHARED_SCOPE)));
+    let mut worlds = Vec::new();
+    for (scope, scope_dir) in scopes {
+        for dir in subdirs(&scope_dir).await? {
+            worlds.push(StoredWorld {
+                scope: scope.clone(),
+                world: dir_name(&dir),
+                index: read_backup_index(&dir).await,
+                dir,
+            });
+        }
+    }
+    Ok(worlds)
+}
+
+/// 备份区里的目录名都是本工程按 Unicode 的实例名与存档名建的。
+fn dir_name(dir: &Path) -> String {
+    dir.file_name()
+        .expect("目录来自列目录的结果，一定有名字")
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// `dir` 下的子目录（不跟随符号链接），按名排序；`dir` 不存在为空。
 async fn subdirs(dir: &Path) -> Result<Vec<PathBuf>> {
     let io = |source| Error::Io {
@@ -823,6 +863,39 @@ pub fn commit_restore(staged: &Path, world_dir: &Path, disposer: &dyn Disposer) 
             })
         }
     }
+}
+
+/// 把解好的 `staged` 作为新存档放进 `saves_dir`，返回实际用的文件夹名。从不碰已有的存档：`world` 已被占用时按
+/// 游戏给重名世界起名的写法，依次试「world (1)」「world (2)」。改名失败时删掉 `staged`，备份还在，可以重来。
+pub fn place_restored(staged: &Path, saves_dir: &Path, world: &str) -> Result<String> {
+    let mut name = world.to_owned();
+    let mut taken = 0u32;
+    let placed = loop {
+        let target = saves_dir.join(&name);
+        match fs::symlink_metadata(&target) {
+            Ok(_) => {
+                taken += 1;
+                name = format!("{world} ({taken})");
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                break fs::rename(staged, &target).map_err(|source| Error::Io {
+                    path: target,
+                    source,
+                });
+            }
+            Err(source) => {
+                break Err(Error::Io {
+                    path: target,
+                    source,
+                });
+            }
+        }
+    };
+    if let Err(err) = placed {
+        remove_dir_logged(staged);
+        return Err(err);
+    }
+    Ok(name)
 }
 
 // ---- 改名搬运 ----
@@ -1651,6 +1724,26 @@ mod tests {
     }
 
     #[test]
+    fn a_placed_world_takes_the_next_free_name_and_leaves_the_others_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (zip, expected) = backup_of(tmp.path(), "w");
+        let saves = tmp.path().join("saves");
+
+        let staged = stage_restore(&zip, &saves, "w", &|| false, &mut |_| {}).unwrap();
+        assert_eq!(place_restored(&staged, &saves, "w").unwrap(), "w");
+        assert!(!staged.exists());
+        assert_eq!(snapshot(&saves.join("w")), expected);
+
+        let taken = sample_world(&saves, "w (1)", "别的世界", b"other-region");
+        let before = (snapshot(&saves.join("w")), snapshot(&taken));
+        let staged = stage_restore(&zip, &saves, "w", &|| false, &mut |_| {}).unwrap();
+        assert_eq!(place_restored(&staged, &saves, "w").unwrap(), "w (2)");
+        assert!(!staged.exists());
+        assert_eq!(snapshot(&saves.join("w (2)")), expected);
+        assert_eq!((snapshot(&saves.join("w")), snapshot(&taken)), before);
+    }
+
+    #[test]
     fn leftover_staging_directory_is_replaced() {
         let tmp = tempfile::tempdir().unwrap();
         let (zip, expected) = backup_of(tmp.path(), "w");
@@ -2053,6 +2146,54 @@ mod tests {
         assert_eq!(found, vec![(other, 3), (instance_shared, 1), (shared, 2)]);
         assert!(
             scan_backup_indices(&tmp.path().join("nowhere"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn stored_worlds_name_their_scope_and_a_broken_index_stays_with_its_world() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = BackupLayout::new(tmp.path());
+        let gone = WorldScope::Instance("已删除".into());
+        for (scope, world, n) in [
+            (&gone, "w1", 1u64),
+            (&WorldScope::Instance("a".into()), "w2", 2),
+            (&WorldScope::Shared, "w3", 3),
+        ] {
+            write_backup_index(&layout.world_dir(scope, world), &index(autos(n..=n, n)))
+                .await
+                .unwrap();
+        }
+        let broken = layout.world_dir(&gone, "坏的");
+        write(&broken.join(BACKUP_INDEX_FILE), b"{ broken");
+
+        let found = stored_worlds(layout.root()).await.unwrap();
+        let named: Vec<(WorldScope, &str, Option<u64>)> = found
+            .iter()
+            .map(|w| {
+                let first = w.index.as_ref().ok().map(|i| i.entries[0].created_at);
+                (w.scope.clone(), w.world.as_str(), first)
+            })
+            .collect();
+        assert_eq!(
+            named,
+            vec![
+                (WorldScope::Instance("a".into()), "w2", Some(2)),
+                (gone.clone(), "w1", Some(1)),
+                (gone.clone(), "坏的", None),
+                (WorldScope::Shared, "w3", Some(3)),
+            ]
+        );
+        assert_eq!(found[2].dir, broken);
+        assert!(
+            matches!(found[2].index, Err(Error::BackupIndexInvalid { .. })),
+            "{:?}",
+            found[2].index
+        );
+        assert!(
+            stored_worlds(&tmp.path().join("nowhere"))
                 .await
                 .unwrap()
                 .is_empty()

@@ -88,9 +88,9 @@ export const DELETE_INSTANCE_COPY = {
   worldsTail: (bytes: number) => `（共 ${formatBytes(bytes)}）也将一并删除：`,
   /** 这个实例的存档还没有备份时的末句。 */
   backupHint: "如需保留存档，请先在概览的存档菜单中选择「备份存档」。",
-  /** 已有备份时的末句，分三段：前半句、备份目录（等宽、可选中）、后半句。 */
+  /** 已有备份时的末句，分三段：前半句、备份目录（等宽、可选中）、后半句；后半句接着说以后怎么找回。 */
   backupsKeptLead: (count: number) => `这些存档已有 ${count} 份备份，保留在 `,
-  backupsKeptTail: "，不会随实例删除。",
+  backupsKeptTail: "，不会随实例删除。删除后可在其他实例的存档卡中选择「从备份恢复」。",
   /** 实例已经没有存档、游戏目录里还留着它以前的存档备份时，接在 noWorlds 之后，同样分三段。 */
   backupsLeftLead: (count: number) => `此实例以前的存档仍有 ${count} 份备份，保留在 `,
   noWorlds: "此实例没有存档。实例文件夹、Mod 与配置将一并移至回收站。",

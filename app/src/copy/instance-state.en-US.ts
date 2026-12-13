@@ -61,7 +61,7 @@ export const DELETE_INSTANCE_COPY = {
   worldsTail: (bytes) => ` (${formatBytes(bytes)}):`,
   backupHint: "To keep your worlds, first choose “Back up world” from the world menu on the Overview tab.",
   backupsKeptLead: (count) => (count === 1 ? "1 world backup is kept in " : `${count} world backups are kept in `),
-  backupsKeptTail: ". Backups aren't deleted with the instance.",
+  backupsKeptTail: ". Backups aren't deleted with the instance. You can restore them later from another instance with “Restore from backup” on its Worlds card.",
   backupsLeftLead: (count) => (count === 1 ? "1 backup of its former worlds is kept in " : `${count} backups of its former worlds are kept in `),
   noWorlds: "This instance has no worlds. The instance folder, its mods, and its config files will be moved to the Recycle Bin.",
   pendingTask: "The installation in progress will be canceled first.",

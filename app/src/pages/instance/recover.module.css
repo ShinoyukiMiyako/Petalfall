@@ -1,0 +1,5 @@
+/* 没有较早的备份可展开的行：留出展开按钮（IconButton sm，30）的位置，各行的「恢复」上下对齐 */
+.toggleSlot {
+  flex: none;
+  width: 30px;
+}
