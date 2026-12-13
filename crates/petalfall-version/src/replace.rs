@@ -18,11 +18,20 @@ pub struct LibraryReplacement {
     path: &'static str,
     sha1: &'static str,
     size: u64,
-    /// 只对这些游戏版本换；空表示不限。
-    game_versions: &'static [&'static str],
+    /// 只对客户端 jar 的 sha1 在这里的版本换；空表示不限。
+    clients: &'static [&'static str],
 }
 
 const MOJANG_LIBRARIES: &str = "https://libraries.minecraft.net/";
+
+/// 26.1、26.1.1、26.1.2 的客户端 jar。按它认游戏版本：有的启动器把加载器与原版合并成一份自包含的版本 JSON，id
+/// 是玩家起的实例名（`26.1.2-Fabric`），也不写 `clientVersion`，从名字里认不准是哪个版本；客户端 jar 的下载信息
+/// 照抄自 Mojang，Mojang 换库时也没有动过它。
+const LWJGL_3_4_1_RELEASES: &[&str] = &[
+    "191771837687b766537a8c4607cb6fad79c533a1",
+    "377031a9e733ba8ab4d355959a8f6fb8eb707556",
+    "4e618f09a0c649dde3fdf829df443ce0b8831e65",
+];
 
 /// `lwjgl-freetype` 的旧版能被恶意资源包里的字体利用，在玩家的电脑上运行任意程序（26.1 起的版本）。Mojang 给
 /// 3.4.1（26.1 到 26.3 的前几个快照）与 3.4.3（26.3 的后几个测试版到 26.4 的第一个预发布版）各出了修复版。3.4.3
@@ -38,7 +47,7 @@ const REPLACEMENTS: &[LibraryReplacement] = &[
         path: "org/lwjgl/lwjgl-freetype/3.4.1-mojang-2.15.0.3/lwjgl-freetype-3.4.1-mojang-2.15.0.3.jar",
         sha1: "adc701da456af7e4efd08385e55428ce986739e8",
         size: 465_189,
-        game_versions: &[],
+        clients: &[],
     },
     LibraryReplacement {
         from: "org.lwjgl:lwjgl-freetype:3.4.1:natives-windows",
@@ -46,7 +55,7 @@ const REPLACEMENTS: &[LibraryReplacement] = &[
         path: "org/lwjgl/lwjgl-freetype/3.4.1-mojang-2.15.0.3/lwjgl-freetype-3.4.1-mojang-2.15.0.3-natives-windows.jar",
         sha1: "c9d78fd1df6e7ff7eff4db0126786755a6a19cd9",
         size: 1_190_827,
-        game_versions: &[],
+        clients: &[],
     },
     LibraryReplacement {
         from: "org.lwjgl:lwjgl-freetype:3.4.1:natives-windows-x86",
@@ -54,7 +63,7 @@ const REPLACEMENTS: &[LibraryReplacement] = &[
         path: "org/lwjgl/lwjgl-freetype/3.4.1-mojang-2.15.0.3/lwjgl-freetype-3.4.1-mojang-2.15.0.3-natives-windows-x86.jar",
         sha1: "cae34fec6b4622218af1e3b14af90fef58df3013",
         size: 1_000_778,
-        game_versions: &[],
+        clients: &[],
     },
     LibraryReplacement {
         from: "org.lwjgl:lwjgl-freetype:3.4.1:natives-windows-arm64",
@@ -62,7 +71,7 @@ const REPLACEMENTS: &[LibraryReplacement] = &[
         path: "org/lwjgl/lwjgl-freetype/3.4.1-mojang-2.15.0.3/lwjgl-freetype-3.4.1-mojang-2.15.0.3-natives-windows-arm64.jar",
         sha1: "c97ff519f79011208e5fb8be9bed7743d3b6da51",
         size: 1_043_882,
-        game_versions: &[],
+        clients: &[],
     },
     LibraryReplacement {
         from: "org.lwjgl:lwjgl-freetype:3.4.3",
@@ -70,7 +79,7 @@ const REPLACEMENTS: &[LibraryReplacement] = &[
         path: "org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0/lwjgl-freetype-3.4.3-mojang-2.15.0.jar",
         sha1: "134bc57b83e78a7f954a0f078093e319739d42ea",
         size: 469_281,
-        game_versions: &[],
+        clients: &[],
     },
     LibraryReplacement {
         from: "org.lwjgl:lwjgl-freetype:3.4.3:natives-windows",
@@ -78,7 +87,7 @@ const REPLACEMENTS: &[LibraryReplacement] = &[
         path: "org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0/lwjgl-freetype-3.4.3-mojang-2.15.0-natives-windows.jar",
         sha1: "f85d0f5acaa594f9e93d657f8feff85d6a427b6a",
         size: 1_190_826,
-        game_versions: &[],
+        clients: &[],
     },
     LibraryReplacement {
         from: "org.lwjgl:lwjgl-freetype:3.4.3:natives-windows-x86",
@@ -86,7 +95,7 @@ const REPLACEMENTS: &[LibraryReplacement] = &[
         path: "org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0.3/lwjgl-freetype-3.4.3-mojang-2.15.0.3-natives-windows-x86.jar",
         sha1: "6dd9f54c7dda9d56073f53cf528b928b6b970912",
         size: 1_000_784,
-        game_versions: &[],
+        clients: &[],
     },
     LibraryReplacement {
         from: "org.lwjgl:lwjgl-freetype:3.4.3:natives-windows-arm64",
@@ -94,7 +103,7 @@ const REPLACEMENTS: &[LibraryReplacement] = &[
         path: "org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0/lwjgl-freetype-3.4.3-mojang-2.15.0-natives-windows-arm64.jar",
         sha1: "5f475c76490bb368f235017985d8d9dc6b5b5121",
         size: 1_043_884,
-        game_versions: &[],
+        clients: &[],
     },
     LibraryReplacement {
         from: "org.lwjgl:lwjgl:3.4.1",
@@ -102,29 +111,15 @@ const REPLACEMENTS: &[LibraryReplacement] = &[
         path: "org/lwjgl/lwjgl/3.4.1/lwjgl-3.4.1-unsafe.jar",
         sha1: "129e06a04f93992cb2a45172435b21fc4b60dd7d",
         size: 1_062_128,
-        game_versions: &["26.1", "26.1.1", "26.1.2"],
+        clients: LWJGL_3_4_1_RELEASES,
     },
 ];
 
 /// 按对照表替换 `version`（合并后的版本 JSON）里的库，返回用上的规则；没有要换的返回空表。
-///
-/// `base_id` 是继承链根的版本 id，版本 JSON 没写 `clientVersion` 时拿它当游戏版本号。
-pub fn replace_libraries(
-    version: &mut VersionJson,
-    base_id: &str,
-) -> Vec<&'static LibraryReplacement> {
-    let game_version = version
-        .client_version
-        .as_deref()
-        .filter(|id| !id.is_empty())
-        .unwrap_or(base_id)
-        .to_owned();
+pub fn replace_libraries(version: &mut VersionJson) -> Vec<&'static LibraryReplacement> {
     let mut applied = Vec::new();
     for rule in REPLACEMENTS {
-        if !rule.game_versions.is_empty() && !rule.game_versions.contains(&game_version.as_str()) {
-            continue;
-        }
-        if rule.would_duplicate(version) {
+        if !rule.covers(version) || rule.would_duplicate(version) {
             continue;
         }
         let mut hit = false;
@@ -142,6 +137,15 @@ pub fn replace_libraries(
 }
 
 impl LibraryReplacement {
+    fn covers(&self, version: &VersionJson) -> bool {
+        self.clients.is_empty()
+            || version
+                .downloads
+                .as_ref()
+                .and_then(|downloads| downloads.client.as_ref())
+                .is_some_and(|client| self.clients.contains(&client.sha1.as_str()))
+    }
+
     /// 换了反而会有两份进 classpath。多出 classifier 的坐标去重时自成一键，加载器另外指定了这个库的别的版本时
     /// 不再压得过它，这时照原样留着，由去重选出加载器的那份。
     fn would_duplicate(&self, version: &VersionJson) -> bool {
@@ -199,6 +203,14 @@ mod tests {
         library
     }
 
+    const CLIENT_26_1_2: &str = "4e618f09a0c649dde3fdf829df443ce0b8831e65";
+
+    fn client(sha1: &str) -> serde_json::Value {
+        serde_json::json!({"client": {
+            "sha1": sha1, "size": 1, "url": format!("https://piston-data.mojang.com/v1/objects/{sha1}/client.jar")
+        }})
+    }
+
     fn names(version: &VersionJson) -> Vec<&str> {
         let windows = RuntimeContext::new(OsName::Windows, "x86_64", 64);
         select_libraries(version, &windows)
@@ -212,6 +224,7 @@ mod tests {
     fn an_old_26_1_2_gets_the_fixed_freetype_and_the_unsafe_lwjgl() {
         let mut v = version(serde_json::json!({
             "id": "26.1.2",
+            "downloads": client(CLIENT_26_1_2),
             "libraries": [
                 mojang("org.lwjgl:lwjgl-freetype:3.4.1"),
                 mojang("org.lwjgl:lwjgl-freetype:3.4.1:natives-windows"),
@@ -223,7 +236,7 @@ mod tests {
             ]
         }));
 
-        let applied = replace_libraries(&mut v, "26.1.2");
+        let applied = replace_libraries(&mut v);
 
         assert_eq!(applied.len(), 5);
         assert_eq!(
@@ -267,7 +280,7 @@ mod tests {
                 mojang("org.lwjgl:lwjgl:3.4.3"),
             ]
         }));
-        replace_libraries(&mut v, "26.3");
+        replace_libraries(&mut v);
         assert_eq!(
             names(&v),
             vec![
@@ -280,30 +293,39 @@ mod tests {
         );
     }
 
-    /// lwjgl 主件只在 26.1 的三个正式版换：游戏版本号先看 `clientVersion`，没有才看继承链根的 id。
+    /// lwjgl 主件只在 26.1 的三个正式版换，按客户端 jar 认版本：别的启动器合并出来的实例 id 不是版本号、也没有
+    /// `clientVersion`，一样要换；同样用 3.4.1 的测试版不换。
     #[test]
     fn unsafe_lwjgl_is_limited_to_the_26_1_releases() {
         let cases = [
-            (None, "26.1", true),
-            (None, "26.1.1", true),
-            (Some("26.1.2"), "我的实例", true),
-            (Some(""), "26.1.2", true),
-            (None, "26.1-rc-1", false),
-            (None, "26.2-snapshot-3", false),
-            (Some("26.2"), "26.1", false),
+            ("26.1", "191771837687b766537a8c4607cb6fad79c533a1", true),
+            ("26.1.1", "377031a9e733ba8ab4d355959a8f6fb8eb707556", true),
+            ("26.1.2", CLIENT_26_1_2, true),
+            ("26.1.2-Fabric", CLIENT_26_1_2, true),
+            ("我的实例", CLIENT_26_1_2, true),
+            (
+                "26.1-rc-1",
+                "1c6b01af4d8dccc576e9210f8a0d3cf13117e51c",
+                false,
+            ),
+            (
+                "26.2-snapshot-3",
+                "b2fc8a4c04fc5984fe408aba387e316a8784d79b",
+                false,
+            ),
         ];
-        for (client_version, base_id, expected) in cases {
+        for (id, sha1, expected) in cases {
             let mut v = version(serde_json::json!({
-                "id": "x",
-                "clientVersion": client_version,
+                "id": id,
+                "downloads": client(sha1),
                 "libraries": [mojang("org.lwjgl:lwjgl:3.4.1")]
             }));
-            let applied = replace_libraries(&mut v, base_id);
-            assert_eq!(applied.len(), usize::from(expected), "{base_id}");
+            let applied = replace_libraries(&mut v);
+            assert_eq!(applied.len(), usize::from(expected), "{id}");
             assert_eq!(
                 names(&v) == ["org.lwjgl:lwjgl:3.4.1:unsafe"],
                 expected,
-                "{client_version:?} {base_id}"
+                "{id}"
             );
         }
     }
@@ -324,7 +346,7 @@ mod tests {
                 ]
             }));
             let mut after = before.clone();
-            assert!(replace_libraries(&mut after, "1.21.1").is_empty());
+            assert!(replace_libraries(&mut after).is_empty());
             assert_eq!(after, before);
         }
     }
@@ -335,12 +357,13 @@ mod tests {
     fn a_loader_pinned_lwjgl_still_wins_alone() {
         let mut v = version(serde_json::json!({
             "id": "26.1.2",
+            "downloads": client(CLIENT_26_1_2),
             "libraries": [
                 {"name": "org.lwjgl:lwjgl:3.4.3", "url": "https://maven.example.invalid/"},
                 mojang("org.lwjgl:lwjgl:3.4.1"),
             ]
         }));
-        assert!(replace_libraries(&mut v, "26.1.2").is_empty());
+        assert!(replace_libraries(&mut v).is_empty());
         assert_eq!(names(&v), vec!["org.lwjgl:lwjgl:3.4.3"]);
     }
 }

@@ -851,7 +851,7 @@ async fn read_version_chain(
     }
     let mut merged =
         resolve(&json, &provider).map_err(|err| version_broken(err.to_string()).caused_by(err))?;
-    let replaced = replace_libraries(&mut merged, &base_id);
+    let replaced = replace_libraries(&mut merged);
     Ok(VersionChain {
         target: discovered(&versions_dir, version_id, json),
         merged,
@@ -5876,6 +5876,11 @@ mod tests {
         let base = serde_json::json!({
             "id": BASE, "type": "release", "mainClass": "net.minecraft.client.main.Main",
             "javaVersion": {"component": "java-runtime-epsilon", "majorVersion": 25},
+            // install_json 放的客户端 jar 是 3 个字节，启动前只比大小。
+            "downloads": {"client": {
+                "sha1": "4e618f09a0c649dde3fdf829df443ce0b8831e65", "size": 3,
+                "url": "https://piston-data.mojang.com/v1/objects/4e618f09a0c649dde3fdf829df443ce0b8831e65/client.jar"
+            }},
             "arguments": {
                 "game": ["--username", "${auth_player_name}"],
                 "jvm": ["-Djava.library.path=${natives_directory}/java", "-cp", "${classpath}"]
