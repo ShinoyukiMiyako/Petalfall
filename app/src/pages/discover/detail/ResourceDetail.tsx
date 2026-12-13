@@ -703,7 +703,7 @@ function IntroTab({ detail, onOpenDependency }: { detail: ProjectDetail; onOpenD
   const reflow = useReflow<HTMLDivElement>();
   return (
     <div ref={reflow} className={styles.intro}>
-      {blocks.length > 0 ? <RichText blocks={blocks} /> : <p className={styles.bodyParagraph}>{detail.summary === "" ? DETAIL_COPY.noBody : detail.summary}</p>}
+      {blocks.length > 0 ? <RichText blocks={blocks} imageScope="body" /> : <p className={styles.bodyParagraph}>{detail.summary === "" ? DETAIL_COPY.noBody : detail.summary}</p>}
       {(kind === "mod" || kind === "modpack") && loaders.length > 0 && (
         <section className={styles.section}>
           <h3 className={styles.sectionTitle}>{DETAIL_COPY.loadersTitle}</h3>
