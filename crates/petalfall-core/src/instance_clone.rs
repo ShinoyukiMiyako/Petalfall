@@ -1,8 +1,8 @@
 //! 复制实例：在同一游戏目录里把实例目录整份复制成一个新实例。
 //!
 //! 复制先落进游戏目录元数据目录下的暂存处，在暂存里改好版本 id，再一次改名换位成 `versions/<新名>`；提交之前
-//! 原实例从不被写，失败与取消只删暂存。日志、崩溃记录、未完成标记、natives 与升级记录只属于原实例，不随复制
-//! （[`excluded_from_clone`]）；游玩记录与存档备份本来就在实例目录外，也不带。
+//! 原实例从不被写，失败与取消只删暂存。日志、崩溃记录、未完成标记、natives、升级记录与启动前后命令只属于原实例，
+//! 不随复制（[`excluded_from_clone`]）；游玩记录与存档备份本来就在实例目录外，也不带。
 //!
 //! 暂存按 token 分目录（`cloning/<token>`）。进程内记着正在用的 token，每次开工前删掉不在其中的：那是上一次进程
 //! 被杀或删暂存失败时留下的。提交前的暂存从来不是任何实例的唯一一份，删掉不丢东西。
@@ -18,8 +18,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use petalfall_base::brand::APP_NAME;
 use petalfall_base::error_with_causes;
 use petalfall_instance::{
-    BrokenReason, FileFault, IncompleteKind, IncompleteMarker, IncompleteOutcome, NameViolation,
-    PETALFALL_META_DIR, VersionProbe, probe_version,
+    BrokenReason, FileFault, IncompleteKind, IncompleteMarker, IncompleteOutcome,
+    LAUNCH_HOOKS_FILE, NameViolation, PETALFALL_META_DIR, VersionProbe, probe_version,
 };
 use petalfall_launch::logfile::LOGS_DIR;
 
@@ -412,6 +412,8 @@ pub(crate) fn excluded_from_clone(id: &str, relative: &str) -> bool {
             STAGED_VANILLA_JSON,
             UPGRADE_RECORD_FILE,
             UPGRADE_SNAPSHOT_DIR,
+            // 命令会在玩家电脑上执行，只认玩家给这个实例亲手填的：复制出的实例可能拿去分享或改作他用。
+            LAUNCH_HOOKS_FILE,
         ]
         .contains(&second)
 }
@@ -645,8 +647,8 @@ mod tests {
     use std::time::Duration;
 
     use petalfall_instance::{
-        InstallRecordStore, InstallSpec, MarkerError, MarkerStore, VersionSettings,
-        VersionSettingsStore,
+        InstallRecordStore, InstallSpec, LaunchHooksStore, MarkerError, MarkerStore,
+        VersionSettings, VersionSettingsStore,
     };
     use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
@@ -834,6 +836,7 @@ mod tests {
             ".petalfall/upgrade.json",
             ".petalfall/upgrade",
             ".petalfall/upgrade/client.jar",
+            ".petalfall/launch-hooks.json",
         ];
         for rel in excluded {
             assert!(excluded_from_clone(ID, rel), "{rel} 不应随复制");
@@ -883,6 +886,10 @@ mod tests {
         assert!(!excluded_from_clone(
             ID,
             &rel(InstallRecordStore::for_version_dir(&dir).path())
+        ));
+        assert!(excluded_from_clone(
+            ID,
+            &rel(LaunchHooksStore::for_version_dir(&dir).path())
         ));
     }
 
