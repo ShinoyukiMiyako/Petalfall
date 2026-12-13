@@ -168,7 +168,7 @@ describe("HTML 正文", () => {
     ]);
   });
 
-  it("图片同时写了像素宽高才带上尺寸：百分比、零、只写一边、非数字都不算", () => {
+  it("图片带上原文写的像素尺寸，只写一边的只带那一边；百分比、零、非数字都不算", () => {
     const images = parseHtml(
       [
         '<img src="https://i.io/a.png" width="600" height="338">',
@@ -182,13 +182,13 @@ describe("HTML 正文", () => {
     expect(images.map((n) => (n.t === "image" ? n.size : "不是图片"))).toEqual([
       { width: 600, height: 338 },
       { width: 640, height: 360.5 },
-      undefined,
-      undefined,
-      undefined,
+      { height: 200 },
+      { height: 200 },
+      { width: 300 },
       undefined,
     ]);
-    expect(images[2]).toEqual({ t: "image", src: "https://i.io/c.png", alt: "" });
-    expect("size" in images[2]).toBe(false);
+    expect(images[5]).toEqual({ t: "image", src: "https://i.io/f.png", alt: "" });
+    expect("size" in images[5]).toBe(false);
   });
 
   it("裸文字与行内元素并成段落，空白折叠；按格式分派", () => {

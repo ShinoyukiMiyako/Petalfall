@@ -22,11 +22,16 @@ export function richImageSize(naturalWidth: number, naturalHeight: number): { wi
 
 /**
  * 配图位的显示尺寸。原文写了宽高的（HTML 正文常见）照写的显示，与浏览器对 <img width height> 的处理一致，
- * 取图之前就能把位置占好；没写的只能等解码出原图尺寸，在那之前为 null，不占高度。
+ * 取图之前就能把位置占好；没写全的只能等解码出原图尺寸，在那之前为 null，不占高度。只写了一边的，另一边按原图比例推出。
  */
-export function richImageBox(declared: ImageSize | undefined, natural: ImageSize | null): { width: number; height: number } | null {
-  if (declared !== undefined) return richImageSize(declared.width, declared.height);
-  return natural === null ? null : richImageSize(natural.width, natural.height);
+export function richImageBox(declared: ImageSize | undefined, natural: { width: number; height: number } | null): { width: number; height: number } | null {
+  const width = declared?.width;
+  const height = declared?.height;
+  if (width !== undefined && height !== undefined) return richImageSize(width, height);
+  if (natural === null) return null;
+  if (width !== undefined) return richImageSize(width, (natural.height * width) / natural.width);
+  if (height !== undefined) return richImageSize(Math.max(1, Math.round((natural.width * height) / natural.height)), height);
+  return richImageSize(natural.width, natural.height);
 }
 
 interface RichImageProps {
@@ -63,7 +68,7 @@ function RichImage({ src, label, size, fallback }: RichImageProps) {
     <span
       ref={ref}
       className={styles.image}
-      data-reserved={size === undefined ? undefined : ""}
+      data-reserved={size?.width === undefined || size.height === undefined ? undefined : ""}
       data-ready={ready ? "" : undefined}
       role={ready ? "img" : undefined}
       aria-label={ready ? label : undefined}

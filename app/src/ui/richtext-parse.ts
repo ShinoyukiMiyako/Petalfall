@@ -6,10 +6,10 @@
 // （crates/petalfall-plugin 的 views.rs）照它的写法找出说明块里的链接逐条核对，它多认一种链接，那边就多一个没核对到的。
 // 平台的正文走 parseBody：作者常在 Markdown 里直接写 HTML 的图片、链接与表格，按 CommonMark 拼成一篇 HTML，再与 CurseForge 的正文走同一条解析。
 
-/** 原文写明的配图尺寸（CSS px）。 */
+/** 原文写明的配图尺寸（CSS px），至少有一边；只写一边的，另一边要等原图解码后按比例推出。 */
 export interface ImageSize {
-  width: number;
-  height: number;
+  width?: number;
+  height?: number;
 }
 
 export type Inline =
@@ -18,7 +18,7 @@ export type Inline =
   | { t: "em"; c: Inline[] }
   | { t: "code"; v: string }
   | { t: "link"; href: string; c: Inline[] }
-  /** size：HTML 的 img 同时写了宽与高时才有，界面据此在取图之前就占好位置。 */
+  /** size：HTML 的 img 写了宽或高时才有；两边都写了的，界面据此在取图之前就占好位置。 */
   | { t: "image"; src: string; alt: string; size?: ImageSize }
   | { t: "br" };
 
@@ -399,11 +399,11 @@ function pixelAttr(el: Element, name: string): number | null {
   return value > 0 ? value : null;
 }
 
-/** 宽高都写了才算数：只写一边时另一边要等原图解码后按比例推出，事先无从知道。 */
 export function imageSizeOf(el: Element): ImageSize | null {
   const width = pixelAttr(el, "width");
   const height = pixelAttr(el, "height");
-  return width === null || height === null ? null : { width, height };
+  if (width === null) return height === null ? null : { height };
+  return height === null ? { width } : { width, height };
 }
 
 function inlineChildren(el: Element): Inline[] {

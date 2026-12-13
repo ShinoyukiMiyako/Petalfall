@@ -87,6 +87,13 @@ describe("配图尺寸", () => {
     expect(richImageBox(undefined, null)).toBeNull();
     expect(richImageBox(undefined, { width: 1280, height: 720 })).toEqual({ width: 640, height: 360 });
   });
+
+  it("只写了一边的等解码后按原图比例推出另一边，仍不超过最大宽度", () => {
+    expect(richImageBox({ width: 160 }, null)).toBeNull();
+    expect(richImageBox({ width: 160 }, { width: 1280, height: 720 })).toEqual({ width: 160, height: 90 });
+    expect(richImageBox({ height: 42 }, { width: 400, height: 120 })).toEqual({ width: 140, height: 42 });
+    expect(richImageBox({ width: 1600 }, { width: 800, height: 400 })).toEqual({ width: 640, height: 320 });
+  });
 });
 
 describe("RichText", () => {
