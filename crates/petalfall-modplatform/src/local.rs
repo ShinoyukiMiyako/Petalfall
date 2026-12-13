@@ -74,6 +74,11 @@ pub struct ModMetadata {
     /// 对象，取 id）、Forge/NeoForge 同一 mods.toml 里首个之外的 `[[mods]]` modId。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub provides: Vec<String>,
+    /// Forge/NeoForge 主 Mod 用 `[[mods]]` 的 `provides` 声明的别名（Forgified Fabric API 写的 `fabric`、
+    /// `fabric-api`）：经 Sinytra Connector 运行的 Fabric Mod 靠它找到前置。与 [`Self::provides`] 分开记，是因为
+    /// Forge 与 NeoForge 自己不读这一项，两个文件写了同一个别名不算重复的 Mod。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
     /// 内嵌的 Mod。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nested: Vec<NestedMod>,
@@ -101,7 +106,7 @@ pub struct NestedMod {
     pub path: String,
     pub mod_id: String,
     pub version: Option<String>,
-    /// 它自己声明的 provides（Forge/NeoForge 为同一 mods.toml 里首个之外的 modId）。
+    /// 它自己声明的 provides（Forge/NeoForge 为同一 mods.toml 里首个之外的 modId，加上声明的别名）。
     pub provides: Vec<String>,
 }
 
@@ -859,10 +864,12 @@ fn flatten_nested(mods: impl IntoIterator<Item = (String, ModMetadata)>) -> Vec<
         let ModMetadata {
             mod_id,
             version,
-            provides,
+            mut provides,
+            aliases,
             nested,
             ..
         } = metadata;
+        provides.extend(aliases);
         out.push(NestedMod {
             path: entry.clone(),
             mod_id,
@@ -1134,6 +1141,7 @@ fn parse_fabric_metadata(bytes: &[u8], path: &Path) -> Result<Option<ParsedDescr
             format: MetadataFormat::Fabric,
             requires,
             provides: raw.provides,
+            aliases: Vec::new(),
             nested: Vec::new(),
             language_loader: None,
         },
@@ -1323,6 +1331,7 @@ fn parse_quilt_metadata(bytes: &[u8], path: &Path) -> Result<Option<ParsedDescri
             format: MetadataFormat::QuiltModJson,
             requires,
             provides,
+            aliases: Vec::new(),
             nested: Vec::new(),
             language_loader: None,
         },
@@ -1413,6 +1422,8 @@ struct ModsTomlEntry {
     /// 模组列表界面用的图标文件名，规范要求放在 jar 根目录。
     #[serde(default, rename = "logoFile")]
     logo_file: Option<String>,
+    #[serde(default)]
+    provides: Vec<String>,
 }
 
 fn parse_toml_metadata(
@@ -1495,6 +1506,7 @@ fn parse_toml_metadata(
         format,
         requires,
         provides,
+        aliases: entry.provides,
         nested: Vec::new(),
         language_loader,
     }))
@@ -3114,6 +3126,44 @@ authors="Snownee, TrainGuys"
                 "qsl_base",
                 Some("6.1.0"),
                 &["qsl_core"]
+            )]
+        );
+    }
+
+    /// Forgified Fabric API 的写法：主 Mod 与内嵌的各个模块都用 `provides` 声明自己顶替的 Fabric id。
+    #[tokio::test]
+    async fn toml_provides_are_kept_as_aliases_and_folded_into_nested_provides() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("ffapi.jar");
+        let module = jar_bytes(&[(
+            "META-INF/mods.toml",
+            b"modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\n[[mods]]\nmodId=\"fabric_api_base\"\nversion=\"0.4.32\"\nprovides=[\"fabric-api-base\"]\n",
+        )]);
+        build_jar(
+            &jar,
+            &[
+                (
+                    "META-INF/mods.toml",
+                    b"modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\n[[mods]]\nmodId=\"fabric_api\"\nversion=\"0.92.6\"\nprovides=[\"fabric\", \"fabric-api\"]\n[[mods]]\nmodId=\"second\"\n",
+                ),
+                (
+                    JARJAR_METADATA,
+                    br#"{"jars":[{"path":"META-INF/jarjar/base.jar"}]}"#,
+                ),
+                ("META-INF/jarjar/base.jar", &module),
+            ],
+        );
+
+        let meta = parse_mod_metadata(&jar).await.unwrap().unwrap();
+        assert_eq!(meta.aliases, vec!["fabric", "fabric-api"]);
+        assert_eq!(meta.provides, vec!["second"]);
+        assert_eq!(
+            meta.nested,
+            vec![nested(
+                "META-INF/jarjar/base.jar",
+                "fabric_api_base",
+                Some("0.4.32"),
+                &["fabric-api-base"]
             )]
         );
     }

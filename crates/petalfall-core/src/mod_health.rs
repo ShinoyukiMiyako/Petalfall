@@ -176,6 +176,7 @@ mod tests {
                     })
                     .collect(),
                 provides: Vec::new(),
+                aliases: Vec::new(),
                 nested: Vec::new(),
                 language_loader: None,
             }),
