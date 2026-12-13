@@ -96,6 +96,7 @@ import * as dataPacksIpc from "../ipc/data-packs";
 import type { DataPackUpdateDto, WorldDataPacksDto } from "../ipc/data-packs";
 import * as instancesIpc from "../ipc/instances";
 import * as worldsIpc from "../ipc/worlds";
+import * as localFilesIpc from "../ipc/local-files";
 import type { ImportableWorldDto } from "../ipc/worlds";
 import type {
   BackupResultDto,
@@ -533,6 +534,7 @@ type TaskMeta =
 
 export type { RecoverableWorldDto, RecoverableWorldsDto, WorldBackupDto, WorldBackupListDto, WorldSourceDto } from "../ipc/instances";
 export type { DataPackDto, DataPackUpdateDto, WorldDataPacksDto } from "../ipc/data-packs";
+export type { LocalFileDto, LocalFileKindDto } from "../ipc/local-files";
 export type { CoverImageSlotDto } from "../ipc/instances";
 
 /** 存档备份列表的查询 key：world-backups:<实例 id>:<存档文件夹名>。共用存档的几个实例看到同一份，失效时按前缀整个失效。 */
@@ -831,6 +833,8 @@ export interface LauncherActions {
   exportWorld(instanceId: string, world: string, name: string, dest: string): Promise<void>;
   /** 找压缩包或文件夹里能导入的存档；source 是对话框选定的绝对路径。 */
   findImportableWorlds(source: string): Promise<ImportableWorldDto[]>;
+  /** 认出拖进窗口或选到的本地压缩包装的是什么（整合包、存档、资源包、光影、数据包或都不是）；只读。 */
+  identifyLocalFile(path: string): Promise<localFilesIpc.LocalFileDto>;
   /** 入队一个导入任务：把 source 里选中的几个存档（path 为来源里的位置，name 为显示名）放进实例，重名的加序号。 */
   importWorlds(instanceId: string, source: string, worlds: readonly { path: string; name: string }[]): Promise<void>;
   /** 入队一个复制任务：把实例里选中的几个存档复制到 target（可以就是本实例），重名的加序号。 */
@@ -5646,6 +5650,9 @@ export class LauncherStore {
       },
       async findImportableWorlds(source) {
         return worldsIpc.findImportableWorlds(source);
+      },
+      async identifyLocalFile(path) {
+        return localFilesIpc.identifyLocalFile(path);
       },
       async importWorlds(instanceId, source, worlds) {
         if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningImportWorlds(instanceId));

@@ -395,6 +395,7 @@ export const WORLD_OPS_COPY = {
 
   importTitle: "匯入存檔",
   importSource: (name) => `來自 ${name}`,
+  importTarget: "匯入到",
   scanning: "正在尋找存檔…",
   importOne: (name, size) => `將匯入存檔「${name}」（${size}）。`,
   importConfirm: "匯入",

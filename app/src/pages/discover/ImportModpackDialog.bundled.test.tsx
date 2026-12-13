@@ -116,7 +116,7 @@ describe("本地导入的确认步", () => {
     view = render(
       <LauncherProvider>
         <ShellProvider>
-          <ImportModpackDialog request={REQUEST} onClose={() => undefined} online />
+          <ImportModpackDialog request={REQUEST} onClose={() => undefined} online fitInstance={null} />
           <OverlayRoot />
         </ShellProvider>
       </LauncherProvider>,

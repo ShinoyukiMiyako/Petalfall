@@ -22,6 +22,7 @@ import { PickFolderProvider } from "../discover/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } from "../../state/launcher";
+import type { PlaceRequest } from "../../domain/local-files";
 import { routeKey, type InstanceTab } from "../../state/route";
 import { sessionOf } from "../../state/selectors";
 import { fakeAnimate, focusByKeyboard, keydown, render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered, type ResizeObserverStub, type StubAnimation } from "../../test/dom";
@@ -5664,6 +5665,90 @@ describe("实例详情：存档备份", () => {
       // 新版本可能与旧文件同名，装好后还是这一行：排上任务就不再标「可更新」
       expect(packRows()[0].textContent).not.toContain("可更新到 2.0");
       expect(packsDialog().querySelector('[aria-label="更新 a.zip"]')).toBeNull();
+    });
+  });
+
+  describe("拖进窗口的文件放进实例", () => {
+    /** 外壳认出种类后带着请求进页（见 shell 的 placeLocalFiles）。 */
+    async function place(request: PlaceRequest, tab: InstanceTab = "overview") {
+      await open(tab);
+      act(() => nav.replace({ page: "instance", id: ID, tab, place: request }));
+      await flush();
+    }
+    const placeDialog = () => {
+      const found = dialogs().at(-1);
+      if (found === undefined) throw new Error("放进实例的弹窗没有打开");
+      return found;
+    };
+    const combos = (dlg: HTMLElement) => [...dlg.querySelectorAll<HTMLElement>('[role="combobox"]')];
+    const choose = async (combo: HTMLElement, name: string) => {
+      click(combo);
+      await flush();
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => textOf(o).startsWith(name));
+      if (option === undefined) throw new Error(`下拉里没有「${name}」`);
+      click(option);
+      await flush();
+    };
+
+    it("存档：导入存档弹窗默认放进本实例，接手后路由里不再带请求；改放进别的实例后按那个实例导入", async () => {
+      ipc.overrides.set("find_importable_worlds", () => [{ path: "Sky", folder: "Sky", name: "空岛", mode: "survival", last_played: null, game_version: null, size_bytes: MB }]);
+      ipc.overrides.set("import_worlds", () => new Promise(() => undefined));
+      await place({ kind: "world", file: "D:/下载/Skyblock.zip" });
+      expect(nav.route).toEqual({ page: "instance", id: ID, tab: "overview" });
+      const dlg = placeDialog();
+      expect(dlg.querySelector("h2")?.textContent).toBe("导入存档");
+      expect(dlg.textContent).toContain("来自 Skyblock.zip");
+      expect(combos(dlg).map(textOf)).toEqual([expect.stringContaining("樱花生存（此实例）")]);
+      expect(callsOf(ipc, "find_importable_worlds")).toEqual([{ source: "D:/下载/Skyblock.zip" }]);
+
+      await choose(combos(dlg)[0], "创造");
+      click(button("导入", dlg));
+      await flush();
+      expect(callsOf(ipc, "import_worlds")).toEqual([expect.objectContaining({ id: "创造", source: "D:/下载/Skyblock.zip", worlds: ["Sky"] })]);
+    });
+
+    it("资源包与光影：列出文件与种类，添加交给本地添加", async () => {
+      ipc.overrides.set("add_local_packs", (args) => (args.paths as string[]).map((source) => ({ status: "ok", source, file_name: source.split("/").at(-1), kind: "resource_pack" })));
+      await place(
+        {
+          kind: "packs",
+          files: [
+            { path: "D:/下载/Faithful.zip", kind: "resource_pack" },
+            { path: "D:/下载/BSL.zip", kind: "shader" },
+          ],
+        },
+        "resources",
+      );
+      const dlg = placeDialog();
+      expect(dlg.querySelector("h2")?.textContent).toBe("添加资源包与光影");
+      expect([...dlg.querySelectorAll("li")].map(textOf)).toEqual(["Faithful.zip资源包", "BSL.zip光影"]);
+      click(button("添加", dlg));
+      await flush();
+      expect(callsOf(ipc, "add_local_packs")).toEqual([{ id: ID, paths: ["D:/下载/Faithful.zip", "D:/下载/BSL.zip"] }]);
+      expect(dialogs()).toHaveLength(0);
+    });
+
+    it("数据包：默认放进最近游玩的存档，换了存档后放进所选的存档", async () => {
+      ipc.overrides.set("add_data_packs", () => ["Terralith.zip"]);
+      await place({ kind: "data_packs", files: ["D:/下载/Terralith.zip"] });
+      const dlg = placeDialog();
+      expect(dlg.querySelector("h2")?.textContent).toBe("添加数据包");
+      expect(dlg.textContent).toContain("将添加数据包「Terralith.zip」。");
+      expect(combos(dlg).map(textOf)).toEqual([expect.stringContaining("樱花生存（此实例）"), expect.stringContaining("新世界")]);
+
+      await choose(combos(dlg)[1], "旧世界");
+      click(button("添加", dlg));
+      await flush();
+      expect(callsOf(ipc, "add_data_packs")).toEqual([{ id: ID, world: "w1", paths: ["D:/下载/Terralith.zip"] }]);
+      expect(toastTitles()).toContain("已添加数据包 Terralith.zip");
+    });
+
+    it("数据包：实例里还没有存档时说明，不能添加", async () => {
+      ipc.overrides.set("list_instance_content", () => ({ ...contentDto(), worlds: [] }));
+      await place({ kind: "data_packs", files: ["D:/下载/Terralith.zip"] });
+      const dlg = placeDialog();
+      expect(dlg.textContent).toContain("此实例暂无存档。数据包需要放入存档。");
+      expect(await hoverReason(button("添加", dlg))).toBe("此实例暂无存档");
     });
   });
 });

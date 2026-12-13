@@ -3,6 +3,7 @@
 // 页面组件的 props 也要用到它，而页面只能从外壳引入 useShell / useNav / useRunner。
 
 import type { InstanceSummary } from "../domain/adapt";
+import type { PlaceRequest } from "../domain/local-files";
 import type { Platform } from "../domain/types";
 
 /** extensions（插件的面板）只在插件系统开着、有可运行的插件声明了面板时出现在标签条上。 */
@@ -42,6 +43,11 @@ export type Route =
        * （启动失败的「重命名实例」）。页面接手后用 replace 去掉它，后退、前进不会再次打开。
        */
       open?: "modpack-history" | "rename";
+      /**
+       * 进页后打开「放进哪个实例」的弹窗，默认放进本实例：拖进窗口的、或导入整合包时选到的存档、资源包与光影、数据包。
+       * 每次都是新对象；页面接手后用 replace 去掉它，后退、前进不会再次打开。
+       */
+      place?: PlaceRequest;
     }
   | {
       page: "discover";
@@ -124,7 +130,7 @@ export function sameRoute(a: Route, b: Route): boolean {
     case "library":
       return b.page === "library" && a.subscribe === b.subscribe;
     case "instance":
-      return b.page === "instance" && a.id === b.id && a.tab === b.tab && a.open === b.open;
+      return b.page === "instance" && a.id === b.id && a.tab === b.tab && a.open === b.open && a.place === b.place;
     case "discover":
       return (
         b.page === "discover" &&

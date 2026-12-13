@@ -440,6 +440,8 @@ export const WORLD_OPS_COPY = {
   importTitle: "导入存档",
   /** 副标题：选中的压缩包或文件夹的名称。 */
   importSource: (name: string) => `来自 ${name}`,
+  /** 拖进窗口的存档可以改放进别的实例：实例下拉的标签。 */
+  importTarget: "导入到",
   scanning: "正在查找存档…",
   /** 来源里只有一个存档时不列勾选表，写一句要导入的是哪个。 */
   importOne: (name: string, size: string) => `将导入存档「${name}」（${size}）。`,

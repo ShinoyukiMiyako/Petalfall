@@ -390,6 +390,7 @@ pub fn run() {
             commands::worlds::trash_world,
             commands::worlds::preview_isolation_switch,
             commands::worlds::switch_isolation,
+            commands::local_files::identify_local_file,
             // -- shortcuts --
             commands::shortcuts::create_desktop_shortcut,
             commands::shortcuts::take_external_launches,

@@ -114,16 +114,32 @@ export const TOASTS_COPY = {
 } satisfies Copy<typeof zh.TOASTS_COPY>;
 
 export const DROP_COPY = {
-  modpackHint: "Drop to import the modpack",
+  importHint: "Drop to import",
   authServerHint: "Drop to add the authentication server",
   packLinkHint: "Drop to subscribe to the modpack",
   modsHint: "Drop to add mods",
-  notModpack: { title: "This file isn't a modpack", body: "Only .mrpack and .zip files are supported" },
+  notImportable: { title: "Can't import this file", body: "Only .mrpack and .zip files are supported" },
   jarElsewhere: { title: "Drop mods on an instance's Mods tab", body: "Open the instance, switch to the Mods tab, then drop them there" },
   modsLocked: "Can't add mods right now",
   packsHint: "Drop to add resource or shader packs",
   packsLocked: "Can't add resource or shader packs right now",
+  mixedTitle: "Can't import different kinds of files at once",
+  mixedBody: (kinds) => `The dropped files include ${kinds.length === 2 ? kinds.join(" and ") : `${kinds.slice(0, -1).join(", ")}, and ${kinds[kinds.length - 1]}`}. Drop each kind separately.`,
+  groupName: { modpack: "modpacks", world: "worlds", packs: "resource or shader packs", data_packs: "data packs" },
+  oneAtATimeTitle: "Some files weren't imported",
+  oneAtATimeBody: (name) => `Modpacks and worlds are imported one file at a time. Opened “${name}”.`,
+  refusedOne: (name) => `Can't import “${name}”`,
+  refusedSome: (count) => (count === 1 ? "1 file can't be imported" : `${count} files can't be imported`),
+  noInstance: { title: "No instances available", body: "Worlds, resource packs, shader packs, and data packs go into an instance. Create an instance first." },
 } satisfies Copy<typeof zh.DROP_COPY>;
+
+export const LOCAL_FILE_COPY = {
+  unknown: "This file isn't a modpack, world, resource pack, shader pack, or data pack",
+  unreadable: "This file isn't a valid archive, or it's damaged",
+  wrappedResourcePack: (folder) => `The resource pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then add that folder on the instance's Resources tab.`,
+  wrappedShader: (folder) => `The shader pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then add that folder on the instance's Resources tab.`,
+  wrappedDataPack: (folder) => `The data pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then put that folder in the world's datapacks folder.`,
+} satisfies Copy<typeof zh.LOCAL_FILE_COPY>;
 
 export const FILE_PICK_COPY = {
   modpack: { title: "Choose a modpack file", filter: "Modpacks" },
@@ -177,6 +193,7 @@ export const SHELL_ACTION_ERROR = {
   updater: "Couldn't read the update status",
   pagePreload: "Couldn't preload the pages",
   fileDrop: "Couldn't turn on drag and drop",
+  readDropped: "Couldn't read the dropped files",
   startupNotices: "Couldn't read the startup notices",
   openDataDir: "Couldn't open the data folder",
   openLink: "Couldn't open the link",

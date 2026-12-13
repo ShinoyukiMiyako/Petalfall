@@ -3,13 +3,15 @@
 // 头图与标签条只用实例列表里的摘要先画出来，各个标签各自加载，任何一个都不等其他标签的数据。
 // 新建、导入还没装好时标签内容换成安装说明（见 InstallStage），装好、扫到实例后自动换回。
 
-import { motion, useReducedMotionConfig } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
 import { useEffect, useId, useRef, useState } from "react";
 import { fade, popMark } from "../../lib/motion";
 import { useCompletionHold, useFinishing } from "../../lib/progress-display";
 import { useNav, useShell } from "../../shell/shell";
+import type { PlaceRequest } from "../../domain/local-files";
 import { useLauncherSelector } from "../../state/launcher";
 import { useLastCrash, useModUpdates, usePackUpdates } from "../../state/queries/instance";
+import { invalidate } from "../../state/resource";
 import type { InstanceTab, PageProps } from "../../state/route";
 import { getInstance } from "../../state/selectors";
 import { Badge } from "../../ui/Badge";
@@ -27,10 +29,12 @@ import styles from "./instance.module.css";
 import { LogsTab } from "./LogsTab";
 import { crashRanAfter, creationFinished, creationRef, creationRefEqual, heldInstallStage, installStage, isCrashActive, modpackSyncHolds, pageViewEqual, tabStep } from "./model";
 import { ModsTab } from "./ModsTab";
+import { PlaceFilesModal } from "./PlaceFilesModal";
 import { ResourcesTab } from "./ResourcesTab";
 import { useInstanceOps } from "./ops";
 import { OverviewTab } from "./OverviewTab";
 import { SettingsTab } from "./SettingsTab";
+import { IMPORTABLE_WORLDS_RESOURCE } from "./WorldOpsModals";
 
 const TAB_ICON = {
   overview: "grid",
@@ -162,6 +166,20 @@ export default function InstancePage({ route }: PageProps<"instance">) {
     replace({ page: "instance", id: inst.id, tab });
   }, [openRename, renameLocked, inst.id, tab, replace]);
 
+  // 拖进窗口、或导入整合包时选到的存档与包带着「放进哪个实例」进页：接手后从路由里去掉，后退、前进不再弹出
+  const placeRequest = route.place;
+  const [placing, setPlacing] = useState<{ seq: number; request: PlaceRequest } | null>(null);
+  // 每次打开一个新键：上一个还在退场时不与它混成一个
+  const placeSeq = useRef(0);
+  useEffect(() => {
+    if (placeRequest === undefined) return;
+    // 同一个文件改过之后再拖进来要重新读，不用上次查找存档的结果
+    if (placeRequest.kind === "world") invalidate(IMPORTABLE_WORLDS_RESOURCE);
+    placeSeq.current += 1;
+    setPlacing({ seq: placeSeq.current, request: placeRequest });
+    replace({ page: "instance", id: inst.id, tab });
+  }, [placeRequest, inst.id, tab, replace]);
+
   return (
     <Page className={styles.page}>
       <Hero inst={inst} ops={ops} view={view} crashActive={crashActive} renaming={renaming} onRenamingChange={setRenaming} />
@@ -199,6 +217,7 @@ export default function InstancePage({ route }: PageProps<"instance">) {
           </motion.div>
         )}
       </TabPanel>
+      <AnimatePresence>{placing !== null && <PlaceFilesModal key={placing.seq} request={placing.request} home={inst.id} onClose={() => setPlacing(null)} />}</AnimatePresence>
     </Page>
   );
 }

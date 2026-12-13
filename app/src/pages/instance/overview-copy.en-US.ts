@@ -411,6 +411,7 @@ export const WORLD_OPS_COPY = {
 
   importTitle: "Import worlds",
   importSource: (name) => `From ${name}`,
+  importTarget: "Import to",
   scanning: "Looking for worlds…",
   importOne: (name, size) => `The world “${name}” (${size}) will be imported.`,
   importConfirm: "Import",

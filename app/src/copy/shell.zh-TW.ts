@@ -114,16 +114,32 @@ export const TOASTS_COPY = {
 } satisfies Copy<typeof zh.TOASTS_COPY>;
 
 export const DROP_COPY = {
-  modpackHint: "放開以匯入整合包",
+  importHint: "放開以匯入",
   authServerHint: "放開以新增外置登入伺服器",
   packLinkHint: "放開以訂閱整合包",
   modsHint: "放開以新增模組",
-  notModpack: { title: "拖入的不是整合包", body: "只支援 .mrpack 與 .zip 檔案" },
+  notImportable: { title: "無法匯入拖入的檔案", body: "只支援 .mrpack 與 .zip 檔案" },
   jarElsewhere: { title: "模組需要拖入實例的模組頁", body: "請開啟實例，切換至模組分頁後再拖入" },
   modsLocked: "目前無法新增模組",
   packsHint: "放開以新增資源包或光影",
   packsLocked: "目前無法新增資源包或光影",
+  mixedTitle: "無法同時匯入不同種類的檔案",
+  mixedBody: (kinds) => `拖入的檔案包含${kinds.join("、")}。請按種類分別拖入。`,
+  groupName: { modpack: "整合包", world: "存檔", packs: "資源包或光影", data_packs: "資料包" },
+  oneAtATimeTitle: "部分檔案未匯入",
+  oneAtATimeBody: (name) => `整合包與存檔每次只能匯入一個，已開啟「${name}」。`,
+  refusedOne: (name) => `無法匯入「${name}」`,
+  refusedSome: (count) => `${count} 個檔案無法匯入`,
+  noInstance: { title: "沒有可用的實例", body: "存檔、資源包、光影與資料包需要放入實例。請先建立實例。" },
 } satisfies Copy<typeof zh.DROP_COPY>;
+
+export const LOCAL_FILE_COPY = {
+  unknown: "此檔案不是整合包、存檔、資源包、光影或資料包",
+  unreadable: "此檔案不是有效的壓縮檔，或已損毀",
+  wrappedResourcePack: (folder) => `資源包位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，在實例的「資源」分頁中新增此資料夾。`,
+  wrappedShader: (folder) => `光影位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，在實例的「資源」分頁中新增此資料夾。`,
+  wrappedDataPack: (folder) => `資料包位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，將此資料夾放入存檔的 datapacks 資料夾。`,
+} satisfies Copy<typeof zh.LOCAL_FILE_COPY>;
 
 export const FILE_PICK_COPY = {
   modpack: { title: "選擇整合包檔案", filter: "整合包" },
@@ -177,6 +193,7 @@ export const SHELL_ACTION_ERROR = {
   updater: "無法讀取更新狀態",
   pagePreload: "無法預先載入頁面元件",
   fileDrop: "無法啟用檔案拖放",
+  readDropped: "無法讀取拖入的檔案",
   startupNotices: "無法讀取啟動提示",
   openDataDir: "無法開啟資料目錄",
   openLink: "無法開啟連結",

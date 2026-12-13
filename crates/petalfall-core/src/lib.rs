@@ -71,6 +71,7 @@ pub mod launcher_update;
 pub mod ledger;
 pub mod link_guard;
 pub mod loaders;
+pub mod local_file;
 pub mod memory;
 pub mod mod_health;
 mod mod_migration;
@@ -189,6 +190,7 @@ pub use launch::{
 };
 pub use launcher_update::{PackageCandidate, SourceRegion, order_package_sources};
 pub use ledger::{Ledger, LedgerEntry, LedgerStore, UpdateHold};
+pub use local_file::{LocalFile, LocalFileKind, identify_local_file};
 pub use mod_migration::{LookupFailure, ModMigration, ModMigrationItem, UpgradeTarget};
 pub use modfs::is_mod_file_busy;
 pub use modpack::{
