@@ -5022,10 +5022,10 @@ describe("实例详情：存档备份", () => {
     expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
   }
 
-  it("存档行的更多菜单：备份存档、查看备份、导出存档、复制存档、重命名，末尾隔开移到回收站，平时都能用", async () => {
+  it("存档行的更多菜单：备份存档、查看备份、导出存档、复制存档、重命名，末尾隔开移至回收站，平时都能用", async () => {
     await open("overview");
     click(rowMenu("新世界"));
-    expect(menuItems().map(textOf)).toEqual(["备份存档", "查看备份", "导出存档", "复制存档", "重命名", "移到回收站"]);
+    expect(menuItems().map(textOf)).toEqual(["备份存档", "查看备份", "导出存档", "复制存档", "重命名", "移至回收站"]);
     expect(menuItem("备份存档").querySelector("svg path")?.getAttribute("d")).toBe(ICON_PATHS.archive.s);
     expect(menuItems().map((el) => el.getAttribute("aria-disabled"))).toEqual([null, null, null, null, null, null]);
     click(menuItem("备份存档"));
@@ -5070,11 +5070,11 @@ describe("实例详情：存档备份", () => {
     expect(await hoverReason(menuItem("备份存档"))).toBe("「樱花生存」正在重命名，完成后请重试");
   });
 
-  it("游戏运行中：复制、重命名、移到回收站与导入都禁用，原因写游戏退出后才能管理存档", async () => {
+  it("游戏运行中：复制、重命名、移至回收站与导入都禁用，原因写游戏退出后才能管理存档", async () => {
     await open("overview");
     await startGame();
     click(rowMenu("新世界"));
-    for (const label of ["复制存档", "重命名", "移到回收站"]) expect(menuItem(label).getAttribute("aria-disabled"), label).toBe("true");
+    for (const label of ["复制存档", "重命名", "移至回收站"]) expect(menuItem(label).getAttribute("aria-disabled"), label).toBe("true");
     expect(await hoverReason(menuItem("重命名"))).toBe("游戏退出后才能管理存档");
     expect(await hoverReason(menuItem("复制存档"))).toBe("游戏退出后才能管理存档");
     click(rowMenu("新世界"));
@@ -5104,21 +5104,21 @@ describe("实例详情：存档备份", () => {
     expect(callsOf(ipc, "rename_world")).toEqual([{ id: ID, world: "w2", name: "海岛据点" }]);
   });
 
-  it("移到回收站先确认：确认前不调用，确认后调用 trash_world 并提示", async () => {
+  it("移至回收站先确认：确认前不调用，确认后调用 trash_world 并提示", async () => {
     ipc.overrides.set("trash_world", () => null);
     await open("overview");
     click(rowMenu("新世界"));
-    click(menuItem("移到回收站"));
+    click(menuItem("移至回收站"));
     await flush();
     const confirm = dialogs().at(-1);
     if (confirm === undefined) throw new Error("没有确认框");
-    expect(confirm.querySelector("h2")?.textContent).toBe("将「新世界」移到回收站？");
+    expect(confirm.querySelector("h2")?.textContent).toBe("将「新世界」移至回收站？");
     expect(confirm.textContent).toContain("需要时可从回收站还原。此存档的备份将保留。");
     expect(callsOf(ipc, "trash_world")).toHaveLength(0);
-    click(button("移到回收站", confirm));
+    click(button("移至回收站", confirm));
     await flush();
     expect(callsOf(ipc, "trash_world")).toEqual([{ id: ID, world: "w2" }]);
-    expect(toastTitles()).toContain("已将「新世界」移到回收站");
+    expect(toastTitles()).toContain("已将「新世界」移至回收站");
   });
 
   it("从压缩包导入：列出包里的存档并默认全选；较新版本存过的给提醒，与已有文件夹重名的提一句；导入入队 import_worlds", async () => {

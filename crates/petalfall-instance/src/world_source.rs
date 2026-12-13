@@ -187,9 +187,12 @@ fn dir_source_name(source: &Path) -> String {
 }
 
 /// 把文件夹 `source` 里的 `worlds`（[`FoundWorld::path`]，以 `/` 连接）复制到 `staged` 下，第 i 个落在
-/// `<staged>/<i>`；进度按它们的总量算。`staged` 必须已经存在。先把全部存档列一遍再写第一个字节：选中的已经不是
-/// 存档报 [`WorldProblem::Gone`]，正被游戏打开报 [`Error::WorldInUse`]，里面有符号链接或目录联接报
+/// `<staged>/<i>`；进度按它们的总量算。`staged` 必须已经存在。先把全部存档列一遍再写第一个字节：选中的文件夹
+/// 已经不在报 [`WorldProblem::Gone`]，正被游戏打开报 [`Error::WorldInUse`]，里面有符号链接或目录联接报
 /// [`WorldProblem::Entry`]。任何层级的 `session.lock` 都不复制。失败与取消时不清理 `staged`，由调用方整个删掉。
+///
+/// 不要求有 `level.dat`：存档列表里照样列出没有它的文件夹（存盘中途崩溃时只剩 `level.dat_old`，游戏能从它读回），
+/// 备份与导出都能做，复制也得能做。
 pub fn stage_folder_worlds(
     source: &Path,
     worlds: &[String],
@@ -208,7 +211,7 @@ pub fn stage_folder_worlds(
             .split('/')
             .filter(|part| !part.is_empty())
             .fold(source.to_path_buf(), |dir, part| dir.join(part));
-        if !segments_ok || !dir.join(LEVEL_DAT).is_file() {
+        if !segments_ok || !dir.is_dir() {
             return Err(unusable(source, WorldProblem::Gone(world.clone())));
         }
         if world_in_use(&dir)? {
@@ -897,6 +900,19 @@ mod tests {
         ));
         let cancelled = stage_folder_worlds(&source, &twice, &staged, &|| true, &mut |_| {});
         assert!(matches!(cancelled.unwrap_err(), Error::Cancelled));
+
+        // 存盘中途崩溃、只剩 level.dat_old 的存档照样复制。
+        let crashed = source.join("crashed");
+        fs::create_dir_all(&crashed).unwrap();
+        fs::write(crashed.join("level.dat_old"), &level).unwrap();
+        let slot = tmp.path().join("staged-crashed");
+        fs::create_dir_all(&slot).unwrap();
+        let only = ["crashed".to_owned()];
+        stage_folder_worlds(&source, &only, &slot, &|| false, &mut |_| {}).unwrap();
+        assert_eq!(
+            fs::read(slot.join("0").join("level.dat_old")).unwrap(),
+            level
+        );
     }
 
     #[test]
