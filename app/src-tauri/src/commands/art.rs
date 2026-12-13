@@ -135,40 +135,68 @@ pub(crate) fn cape_info_dto(info: &CapeInfo) -> CapeInfoDto {
     }
 }
 
+/// 登记失败的错误码与详情。
+fn thumb_error_parts(err: &ThumbError) -> (&'static str, Option<serde_json::Value>) {
+    match err {
+        ThumbError::InvalidUrl(_) => (code::INVALID_ARGUMENT, None),
+        ThumbError::HostNotAllowed(host) => (code::INVALID_ARGUMENT, Some(json!({ "host": host }))),
+        ThumbError::Refused { url, reason } => (
+            code::INVALID_ARGUMENT,
+            Some(json!({ "url": url, "causes": [reason.to_string()] })),
+        ),
+        ThumbError::Http { url, source } => (
+            code::DOWNLOAD_FAILED,
+            Some(json!({ "url": url, "causes": [source.to_string()] })),
+        ),
+        ThumbError::Status { url, status } => (
+            code::DOWNLOAD_FAILED,
+            Some(json!({ "url": url, "status": status })),
+        ),
+        ThumbError::TooLarge { url, .. }
+        | ThumbError::NotImage { url }
+        | ThumbError::TooManyRedirects { url, .. }
+        | ThumbError::TimedOut { url, .. } => (code::DOWNLOAD_FAILED, Some(json!({ "url": url }))),
+        ThumbError::HostUnreachable { url, host } => (
+            code::DOWNLOAD_FAILED,
+            Some(json!({ "url": url, "host": host })),
+        ),
+        ThumbError::Io { path, source } => (
+            code::IO,
+            Some(json!({ "path": path.display().to_string(), "causes": [source.to_string()] })),
+        ),
+        ThumbError::Write(source) => (code::IO, Some(json!({ "causes": [source.to_string()] }))),
+    }
+}
+
+fn thumb_command_error(
+    err: &ThumbError,
+    code: &'static str,
+    detail: Option<serde_json::Value>,
+) -> CommandError {
+    let error = CommandError::new(code, err.to_string());
+    match detail {
+        Some(detail) => error.with_detail(detail),
+        None => error,
+    }
+}
+
 impl From<ThumbError> for CommandError {
     fn from(err: ThumbError) -> Self {
-        let (code, detail) = match &err {
-            ThumbError::InvalidUrl(_) => (code::INVALID_ARGUMENT, None),
-            ThumbError::HostNotAllowed(host) => {
-                (code::INVALID_ARGUMENT, Some(json!({ "host": host })))
-            }
-            ThumbError::Http { url, source } => (
-                code::DOWNLOAD_FAILED,
-                Some(json!({ "url": url, "causes": [source.to_string()] })),
-            ),
-            ThumbError::Status { url, status } => (
-                code::DOWNLOAD_FAILED,
-                Some(json!({ "url": url, "status": status })),
-            ),
-            ThumbError::TooLarge { url, .. } | ThumbError::NotImage { url } => {
-                (code::DOWNLOAD_FAILED, Some(json!({ "url": url })))
-            }
-            ThumbError::Io { path, source } => (
-                code::IO,
-                Some(json!({ "path": path.display().to_string(), "causes": [source.to_string()] })),
-            ),
-            ThumbError::Write(source) => {
-                (code::IO, Some(json!({ "causes": [source.to_string()] })))
-            }
-        };
-        let message = err.to_string();
-        tracing::warn!(code, %message, ?detail, "缩略图登记失败");
-        let error = CommandError::new(code, message);
-        match detail {
-            Some(detail) => error.with_detail(detail),
-            None => error,
-        }
+        let (code, detail) = thumb_error_parts(&err);
+        tracing::warn!(code, message = %err, ?detail, "缩略图登记失败");
+        thumb_command_error(&err, code, detail)
     }
+}
+
+/// 介绍配图取不到是常事（SVG 徽章、失效的图床、被墙的主机），界面改写替代文字，只记 info；读写缓存失败照旧记 warn。
+fn body_image_error(err: ThumbError) -> CommandError {
+    let (code, detail) = thumb_error_parts(&err);
+    if code == code::IO {
+        tracing::warn!(code, message = %err, ?detail, "介绍配图登记失败");
+    } else {
+        tracing::info!(code, message = %err, ?detail, "介绍配图登记失败，界面改写替代文字");
+    }
+    thumb_command_error(&err, code, detail)
 }
 
 /// 材质服务当前状态（只读内存）。前端应先订阅 `petalfall://art-changed` 再调用它，避免漏掉
@@ -388,6 +416,22 @@ pub async fn thumb_register(
     textures: State<'_, TextureService>,
 ) -> Result<String, CommandError> {
     Ok(textures.thumb_register(&url).await?)
+}
+
+/// 登记资源介绍正文里的一张配图，返回取图键，前端同样经 `/thumb/<键>` 取图。名单内的主机同 `thumb_register`；
+/// 名单外的只认 https，不能指向局域网与本机地址，跳转逐跳核对（见 `petalfall_core` 的 `art::body_image`），
+/// 不合规矩的报 `invalid_argument`，取不到的报 `download_failed`。用门面快照里的客户端，代理设置改了跟着走新线路。
+#[tauri::command]
+pub async fn body_image_register(
+    url: String,
+    facade: State<'_, Facade>,
+    textures: State<'_, TextureService>,
+) -> Result<String, CommandError> {
+    let petalfall = facade.snapshot().await;
+    petalfall
+        .body_image_register(&textures, &url)
+        .await
+        .map_err(body_image_error)
 }
 
 #[cfg(test)]
@@ -1052,5 +1096,24 @@ mod tests {
         let invalid: CommandError = ThumbError::InvalidUrl("x".into()).into();
         assert_eq!(invalid.code, code::INVALID_ARGUMENT);
         assert!(invalid.detail.is_none());
+
+        let refused = body_image_error(ThumbError::Refused {
+            url: "https://127.0.0.1/a.png".into(),
+            reason: petalfall_base::net_guard::HostRefusal::LanAddress {
+                host: "127.0.0.1".into(),
+            },
+        });
+        assert_eq!(refused.code, code::INVALID_ARGUMENT);
+        assert_eq!(
+            refused.detail.unwrap()["url"],
+            json!("https://127.0.0.1/a.png")
+        );
+
+        let down = body_image_error(ThumbError::HostUnreachable {
+            url: "https://i.imgur.com/a.png".into(),
+            host: "i.imgur.com".into(),
+        });
+        assert_eq!(down.code, code::DOWNLOAD_FAILED);
+        assert_eq!(down.detail.unwrap()["host"], json!("i.imgur.com"));
     }
 }

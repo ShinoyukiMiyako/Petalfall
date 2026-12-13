@@ -187,7 +187,34 @@ export const handlers: MockHandlers = {
     }
     return sha1Hex(raw);
   },
+
+  // 同样只做地址校验：名单内的照 thumb_register，名单外的只认 https、不认带账户信息与写成局域网地址字面量的。
+  body_image_register: async (args) => {
+    const raw = args.url;
+    if (typeof raw !== "string") throw new IpcError("unknown", "invalid args `url` for command `body_image_register`: missing required key url");
+    let url: URL;
+    try {
+      url = new URL(raw);
+    } catch (e) {
+      throw new IpcError("invalid_argument", `缩略图地址不合法：${raw}：${String(e)}`);
+    }
+    if ((url.protocol === "https:" || url.protocol === "http:") && THUMB_HOSTS.includes(url.hostname)) return sha1Hex(raw);
+    if (url.protocol !== "https:") throw new IpcError("invalid_argument", `不下载介绍配图 ${raw}`, { url: raw, causes: [`${raw} 的协议不被允许`] });
+    if (url.username !== "" || url.password !== "") throw new IpcError("invalid_argument", `不下载介绍配图 ${raw}`, { url: raw, causes: [`${raw} 带有用户凭据`] });
+    if (isLanLiteral(url.hostname)) throw new IpcError("invalid_argument", `不下载介绍配图 ${raw}`, { url: raw, causes: [`${url.hostname} 是局域网地址`] });
+    return sha1Hex(raw);
+  },
 };
+
+/** 写成字面量的局域网与本机地址，判定同后端的 is_lan_ip（只认常见的几段，mock 用得到的就这些）。 */
+function isLanLiteral(hostname: string): boolean {
+  const v6 = hostname.startsWith("[") ? hostname.slice(1, -1).toLowerCase() : null;
+  if (v6 !== null) return v6 === "::1" || v6 === "::" || /^f[cd]/.test(v6) || /^fe[89ab]/.test(v6);
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(hostname);
+  if (m === null) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  return a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127) || a >= 224;
+}
 
 export function reset(): void {
   status = { ...INITIAL };

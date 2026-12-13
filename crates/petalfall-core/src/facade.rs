@@ -73,6 +73,8 @@ struct SharedClients {
     /// 同配置同生命周期。
     guarded_public: Arc<[reqwest::Client]>,
     guarded_lan: Arc<[reqwest::Client]>,
+    /// 下载资源介绍配图用：拒局域网的受守卫客户端，连同刚连不上的主机的记录（换了代理就清空）。
+    body_image: crate::art::BodyImageNet,
     /// 下载引擎轮流用的客户端，第一个就是 `http`。
     download: Arc<[reqwest::Client]>,
     /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
@@ -111,13 +113,15 @@ impl SharedClients {
                 config,
             )?);
         }
+        let guarded_public = guarded(false)?;
         Ok(Self {
             http_config: Arc::new(config.clone()),
             http,
             http_manual,
             http_update: petalfall_base::http::build_https_redirect_client_with(config)?,
             http_gate,
-            guarded_public: guarded(false)?,
+            body_image: crate::art::BodyImageNet::new(guarded_public[0].clone()),
+            guarded_public,
             guarded_lan: guarded(true)?,
             download: download.into(),
             download_manual: download_manual.into(),
@@ -132,6 +136,7 @@ impl SharedClients {
         petalfall.http_gate = self.http_gate;
         petalfall.guarded_public = self.guarded_public;
         petalfall.guarded_lan = self.guarded_lan;
+        petalfall.body_image = self.body_image;
         petalfall.download_lanes = self.download;
         petalfall.download_manual_lanes = self.download_manual;
     }
@@ -155,6 +160,8 @@ pub struct Petalfall {
     guarded_public: Arc<[reqwest::Client]>,
     /// 带主机策略的任务轮流用的受守卫客户端（放行局域网地址）。
     guarded_lan: Arc<[reqwest::Client]>,
+    /// 下载资源介绍配图用的受守卫客户端与刚连不上的主机，与共享客户端一起建、一起换。
+    body_image: crate::art::BodyImageNet,
     /// 下载池轮流用的客户端（同一主机分摊到几条连接），第一个就是 `http`。与三个共享客户端一起建、一起换。
     download_lanes: Arc<[reqwest::Client]>,
     /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
@@ -293,6 +300,7 @@ impl Petalfall {
             http_gate: clients.http_gate,
             guarded_public: clients.guarded_public,
             guarded_lan: clients.guarded_lan,
+            body_image: clients.body_image,
             download_lanes: clients.download,
             download_manual_lanes: clients.download_manual,
             runtime: RuntimeContext::current(),
@@ -651,6 +659,11 @@ impl Petalfall {
         self.http_update.clone()
     }
 
+    /// 下载资源介绍配图用的受守卫客户端与刚连不上的主机。
+    pub(crate) fn body_image_net(&self) -> &crate::art::BodyImageNet {
+        &self.body_image
+    }
+
     /// 运行环境快照。
     pub(crate) fn runtime(&self) -> &RuntimeContext {
         &self.runtime
@@ -924,6 +937,7 @@ impl Petalfall {
             http_gate: clients.http_gate,
             guarded_public: clients.guarded_public,
             guarded_lan: clients.guarded_lan,
+            body_image: clients.body_image,
             download_lanes: clients.download,
             download_manual_lanes: clients.download_manual,
             runtime: RuntimeContext::new(petalfall_version::OsName::Windows, "x86_64", 64),

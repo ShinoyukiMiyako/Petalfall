@@ -2,6 +2,7 @@
 //!
 //! 两者都以 `sha1(url)` 为文件名（地址变了就是另一个文件），下载走一次 GET、整体校验后原子写入。
 //! 缩略图只接受固定几个图片域名：任意地址都能下的话，这个接口就成了一个替网页去访问任意主机的代理。
+//! 资源介绍正文里的配图主机不限，另走 `body_image`，落点由那边守住。
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -62,6 +63,20 @@ pub enum ThumbError {
     },
     #[error("写入缩略图缓存失败")]
     Write(#[from] petalfall_base::Error),
+    /// 介绍配图的某一跳不能发：不是 https、带账户信息，或指向局域网与本机地址。
+    #[error("不下载介绍配图 {url}")]
+    Refused {
+        url: String,
+        #[source]
+        reason: petalfall_base::net_guard::HostRefusal,
+    },
+    #[error("介绍配图 {url} 跳转超过 {limit} 次")]
+    TooManyRedirects { url: String, limit: usize },
+    #[error("介绍配图 {url} 在 {seconds} 秒内没有下载完")]
+    TimedOut { url: String, seconds: u64 },
+    /// 同一主机刚有图连不上、超时，这次不再发请求。
+    #[error("主机 {host} 刚才连不上，介绍配图 {url} 暂不下载")]
+    HostUnreachable { url: String, host: String },
 }
 
 /// 40 位小写十六进制的 SHA-1。

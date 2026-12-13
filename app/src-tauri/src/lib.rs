@@ -329,6 +329,7 @@ pub fn run() {
             commands::art::art_download,
             commands::art::skin_info,
             commands::art::thumb_register,
+            commands::art::body_image_register,
             // -- skins --
             commands::skins::prepare_skin_file,
             commands::skins::skin_upload_options,
