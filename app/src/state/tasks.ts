@@ -143,6 +143,28 @@ export function modFilesBeingUpdated(tasks: readonly Task[], instanceId: string)
   return files;
 }
 
+/** 资源包、光影安装任务装的工程的键：平台与工程标识，与去重键同一口径。 */
+export function packProjectKey(platform: string, projectId: string): string {
+  return `${platform}|${projectId}`;
+}
+
+/**
+ * 一个实例（不分大小写）上活动中的资源包与光影安装任务装的工程（键见 packProjectKey）。资源标签据此把这一行的「更新」画成
+ * 进行中：任务装好、可更新项重查回来之前，同一个工程再点只会撞上去重。
+ */
+export function packProjectsBeingInstalled(tasks: readonly Task[], instanceId: string): Set<string> {
+  const key = instanceId.toLowerCase();
+  const projects = new Set<string>();
+  for (const task of tasks) {
+    if (!isActiveTask(task) || task.instanceId === null || task.instanceId.toLowerCase() !== key) continue;
+    const { command, args } = task.spec;
+    if (command !== "install_resource" || (args.resourceType !== "resource_pack" && args.resourceType !== "shader")) continue;
+    if (typeof args.platform !== "string" || typeof args.projectId !== "string") throw new Error(`install_resource 任务缺少平台或工程：${JSON.stringify(args)}`);
+    projects.add(packProjectKey(args.platform, args.projectId));
+  }
+  return projects;
+}
+
 export function newTask(draft: TaskDraft, now: number): Task {
   return {
     ...draft,

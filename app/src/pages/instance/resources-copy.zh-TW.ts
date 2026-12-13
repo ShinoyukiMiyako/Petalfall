@@ -22,7 +22,6 @@ export const RESOURCES_COPY = {
   moveDown: "下移",
   moveNeedsEnabled: "啟用後才能調整順序",
   remove: "移除",
-  removeLabel: (name: string) => `移除 ${name}`,
   removeTitle: (name: string) => `移除 ${name}？`,
   removeBody: (name: string, size: string) => `${name}（${size}）將移至資源回收筒，需要時可從資源回收筒還原。`,
   removeConfirm: "移除",
@@ -38,6 +37,17 @@ export const RESOURCES_COPY = {
   bannerRunningBody: "遊戲結束時會寫回資源包與光影設定，結束遊戲後才能啟用、停用、排序或移除。新增不受影響。",
   bannerShared: (by: string) => `「${by}」正在執行`,
   bannerSharedBody: "此實例與它共用遊戲目錄中的資源包與光影設定，該遊戲結束後才能啟用、停用、排序或移除。新增不受影響。",
+  checkUpdates: "檢查更新",
+  updateAll: (n: number) => `全部更新 · ${n}`,
+  updateTo: (version: string) => `可更新到 ${version}`,
+  update: "更新",
+  updateLabel: (name: string) => `更新 ${name}`,
+  viewDetails: "檢視詳細資訊",
+  originPending: "正在辨識此檔案的來源",
+  originUnknown: "無法辨識此檔案的來源，無法開啟詳細資訊",
+  originCheckFailed: "檢查更新失敗，暫時無法辨識此檔案的來源",
+  noUpdates: "暫無可更新的資源包與光影",
+  offlineCheck: "無法檢查更新：目前離線",
 } satisfies Copy<typeof zh.RESOURCES_COPY>;
 
 export const RESOURCES_LOCK_REASON = {

@@ -117,6 +117,7 @@ export const ACTION_ERROR = {
   togglePack: "资源包开关未生效",
   reorderPack: "资源包顺序未保存",
   selectShader: "光影开关未生效",
+  checkPackUpdates: "无法检查资源包与光影更新",
   updateMods: "无法检查 Mod 更新",
   updateHold: "更新检查设置未保存",
   switchModVersion: "无法更换 Mod 版本",

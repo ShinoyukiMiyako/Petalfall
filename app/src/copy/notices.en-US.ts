@@ -121,6 +121,7 @@ export const ACTION_ERROR = {
   togglePack: "Couldn't enable or disable the resource pack",
   reorderPack: "Couldn't save the resource pack order",
   selectShader: "Couldn't change the shader pack",
+  checkPackUpdates: "Couldn't check for resource pack and shader pack updates",
   updateMods: "Couldn't check for mod updates",
   updateHold: "Couldn't save the update check setting",
   switchModVersion: "Couldn't change the mod version",

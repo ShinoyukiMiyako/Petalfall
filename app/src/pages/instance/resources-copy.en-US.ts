@@ -24,7 +24,6 @@ export const RESOURCES_COPY = {
   moveDown: "Move down",
   moveNeedsEnabled: "Enable the pack to change its order",
   remove: "Remove",
-  removeLabel: (name: string) => `Remove ${name}`,
   removeTitle: (name: string) => `Remove ${name}?`,
   removeBody: (name: string, size: string) => `${name} (${size}) will be moved to the Recycle Bin. You can restore it from there if needed.`,
   removeConfirm: "Remove",
@@ -40,6 +39,17 @@ export const RESOURCES_COPY = {
   bannerRunningBody: "The game writes back its resource and shader pack settings when it exits. Stop the game to enable, disable, reorder, or remove packs. Adding packs still works.",
   bannerShared: (by: string) => `“${by}” is running`,
   bannerSharedBody: "This instance shares the resource and shader pack settings in the game directory with it. Stop that game to enable, disable, reorder, or remove packs. Adding packs still works.",
+  checkUpdates: "Check for updates",
+  updateAll: (n: number) => `Update all · ${n}`,
+  updateTo: (version: string) => `Update: ${version}`,
+  update: "Update",
+  updateLabel: (name: string) => `Update ${name}`,
+  viewDetails: "View details",
+  originPending: "Identifying this file's source",
+  originUnknown: "This file's source couldn't be identified, so its details can't be opened",
+  originCheckFailed: "The update check failed, so this file's source can't be identified right now",
+  noUpdates: "No resource pack or shader pack updates available",
+  offlineCheck: "Couldn't check for updates: you're offline",
 } satisfies Copy<typeof zh.RESOURCES_COPY>;
 
 export const RESOURCES_LOCK_REASON = {

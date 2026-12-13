@@ -9,7 +9,7 @@ import { fade, popMark } from "../../lib/motion";
 import { useCompletionHold, useFinishing } from "../../lib/progress-display";
 import { useNav, useShell } from "../../shell/shell";
 import { useLauncherSelector } from "../../state/launcher";
-import { useLastCrash, useModUpdates } from "../../state/queries/instance";
+import { useLastCrash, useModUpdates, usePackUpdates } from "../../state/queries/instance";
 import type { InstanceTab, PageProps } from "../../state/route";
 import { getInstance } from "../../state/selectors";
 import { Badge } from "../../ui/Badge";
@@ -67,6 +67,9 @@ export default function InstancePage({ route }: PageProps<"instance">) {
   const modded = inst.loader !== "vanilla";
   const crash = useLastCrash(queryId);
   const updates = useModUpdates(modded ? queryId : null);
+  // 资源包与光影原版实例也有：与 Mod 一样打开实例页时查一次，「资源」标签挂「N 更新」
+  const packUpdates = usePackUpdates(queryId);
+  const packsOutdated = packUpdates.status === "ready" ? packUpdates.data.filter((o) => o.latest !== null).length : 0;
   // 头图与标签条只靠实例列表就能画：崩溃时刻先取列表里的，不等崩溃报告；报告到了且更新（列表还没重扫）时以报告为准
   const reportAt = crash.status === "ready" && crash.data !== null ? crash.data.at : null;
   const crashAt = inst.lastCrashAt === null ? reportAt : reportAt === null ? inst.lastCrashAt : Math.max(inst.lastCrashAt, reportAt);
@@ -120,6 +123,12 @@ export default function InstancePage({ route }: PageProps<"instance">) {
         );
       return inst.modCount === null ? undefined : <Badge key="count" count={inst.modCount} />;
     }
+    if (tab === "resources" && packsOutdated > 0)
+      return (
+        <Tag tone="accent" size="sm">
+          {PAGE_COPY.updatesBadge(packsOutdated)}
+        </Tag>
+      );
     if (tab === "logs" && live)
       return (
         <Tag tone="accent" size="sm">
@@ -182,7 +191,7 @@ export default function InstancePage({ route }: PageProps<"instance">) {
               />
             )}
             {tab === "mods" && <ModsTab inst={inst} queryId={queryId} ops={ops} updates={updates} />}
-            {tab === "resources" && <ResourcesTab inst={inst} queryId={queryId} ops={ops} />}
+            {tab === "resources" && <ResourcesTab inst={inst} queryId={queryId} ops={ops} updates={packUpdates} />}
             {tab === "settings" && <SettingsTab inst={inst} queryId={queryId} ops={ops} />}
             {tab === "logs" && <LogsTab inst={inst} queryId={queryId} ops={ops} />}
             {tab === "crash" && <CrashTab inst={inst} queryId={queryId} ops={ops} view={view} crash={crash} crashActive={crashActive} onTab={onTab} onRename={() => setRenaming(true)} />}
