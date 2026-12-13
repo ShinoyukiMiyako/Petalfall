@@ -89,7 +89,7 @@ export const LIBRARY_COPY = {
 
   noMatchTitle: "沒有符合條件的實例",
   noMatchQuery: (query: string, loader: LoaderKind | null) =>
-    loader === null ? `找不到名稱包含「${query}」的實例。` : `找不到名稱包含「${query}」${joinMixed("的", LOADER_NAME[loader], "實例。")}`,
+    loader === null ? `找不到與「${query}」相關的實例。` : `找不到與「${query}」相關${joinMixed("的", LOADER_NAME[loader], "實例。")}`,
   noMatchLoader: (loader: LoaderKind) => joinMixed("尚無", LOADER_NAME[loader], "實例。"),
   clearFilter: "清除篩選",
 

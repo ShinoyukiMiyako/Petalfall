@@ -39,7 +39,7 @@ describe("按数量与筛选换写法（英文）", () => {
   });
 
   it("没有搜到时带上筛着的加载器", () => {
-    expect(LIBRARY_COPY.noMatchQuery("abc", null)).toBe("No instances have “abc” in their name.");
-    expect(LIBRARY_COPY.noMatchQuery("abc", "fabric")).toBe("No Fabric instances have “abc” in their name.");
+    expect(LIBRARY_COPY.noMatchQuery("abc", null)).toBe("No instances match “abc”.");
+    expect(LIBRARY_COPY.noMatchQuery("abc", "fabric")).toBe("No Fabric instances match “abc”.");
   });
 });

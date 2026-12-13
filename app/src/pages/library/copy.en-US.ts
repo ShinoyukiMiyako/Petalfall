@@ -90,7 +90,7 @@ export const LIBRARY_COPY = {
   emptyAction: "Import a modpack from Discover",
 
   noMatchTitle: "No matching instances",
-  noMatchQuery: (query: string, loader: LoaderKind | null) => `No ${loader === null ? "" : `${LOADER_NAME[loader]} `}instances have “${query}” in their name.`,
+  noMatchQuery: (query: string, loader: LoaderKind | null) => `No ${loader === null ? "" : `${LOADER_NAME[loader]} `}instances match “${query}”.`,
   noMatchLoader: (loader: LoaderKind) => `No ${LOADER_NAME[loader]} instances yet.`,
   clearFilter: "Clear filters",
 

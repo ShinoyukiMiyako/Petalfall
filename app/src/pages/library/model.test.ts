@@ -377,8 +377,8 @@ describe("文案", () => {
   });
 
   it("筛选无结果的正文：带加载器时中西文之间留空格，原版不留", () => {
-    expect(LIBRARY_COPY.noMatchQuery("abc", "fabric")).toBe("未找到名称包含「abc」的 Fabric 实例。");
-    expect(LIBRARY_COPY.noMatchQuery("abc", null)).toBe("未找到名称包含「abc」的实例。");
+    expect(LIBRARY_COPY.noMatchQuery("abc", "fabric")).toBe("未找到与「abc」相关的 Fabric 实例。");
+    expect(LIBRARY_COPY.noMatchQuery("abc", null)).toBe("未找到与「abc」相关的实例。");
     expect(LIBRARY_COPY.noMatchLoader("quilt")).toBe("暂无 Quilt 实例。");
     expect(LIBRARY_COPY.noMatchLoader("vanilla")).toBe("暂无原版实例。");
   });
