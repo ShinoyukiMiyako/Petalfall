@@ -1064,7 +1064,13 @@ fn build_status(
         SignedState::SignerRevoked
     } else if seen.is_some_and(|s| s.manifest.retired) {
         SignedState::Retired
-    } else if seen.is_some_and(|s| s.manifest.moved_to.is_some()) {
+    } else if seen.is_some_and(|s| {
+        // 迁址落地后 manifest_url 已换成新地址，旧 seen.json 要等新址发版才换掉，它的 moved_to 指的就是当前地址
+        s.manifest
+            .moved_to
+            .as_ref()
+            .is_some_and(|to| to.as_str() != binding.manifest_url)
+    }) {
         SignedState::Moved
     } else if seen.is_some_and(|s| {
         s.manifest
