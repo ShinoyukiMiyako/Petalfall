@@ -13,7 +13,7 @@ export const RECOVER_WORLD_COPY = {
   sourceShared: "共用存檔",
   rowMeta: (source, moment) => `${source} · ${moment}`,
   showOlder: (n) => `顯示較早的 ${n} 份備份`,
-  hideOlder: "隱藏較早的備份",
+  hideOlder: "收合較早的備份",
   restore: "還原",
   restoreLabel: (world, moment) => `還原「${world}」${moment} 的備份`,
   emptyTitle: "尚無可還原的存檔",
