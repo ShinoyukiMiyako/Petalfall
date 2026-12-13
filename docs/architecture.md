@@ -1445,7 +1445,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
   - `https://petalfall.org/updates/revocations/revocations.json`
   - `https://petalfall-dl-cn.oss-cn-hangzhou.aliyuncs.com/revocations/revocations.json`
   - `https://github.com/ShinoyukiMiyako/Petalfall/releases/download/revocations/revocations.json`
-  拉取共用门面 HTTP 客户端并跟随联网代理，不受自更新 `check_updates` 开关控制；缓存超过 24 小时（`REVOCATION_REFRESH_AFTER`）时在启动前检查或预取中限时 3 秒（`REVOCATION_FETCH_BUDGET`）补取，取不到时沿用缓存。「设置 · 关于」通过 `revocation_status` 展示安全列表更新日期。发布流水线 `.github/workflows/revocations.yml` 配合 `.github/scripts/revocations.mjs` 与契约测试 `.github/scripts/revocations.test.mjs`，校验 `serial` 严格递增、签名不含 `--app-version`、仅在 `release-signing` 环境拿私钥且三处地址与客户端逐字一致。
+  拉取共用门面 HTTP 客户端并跟随联网代理，不受自更新 `check_updates` 开关控制；缓存超过 24 小时（`REVOCATION_REFRESH_AFTER`）时在启动前检查或预取中限时 3 秒（`REVOCATION_FETCH_BUDGET`）补取，取不到时沿用缓存。「设置 · 关于」通过 `revocation_status` 展示安全列表更新日期。发布流水线 `.github/workflows/revocations.yml` 配合 `.github/scripts/revocations.mjs` 与契约测试 `.github/scripts/revocations.test.mjs`，校验 `serial` 严格递增、签名不含 `--app-version`、仅在 `release-signing` 环境拿私钥且三处地址与客户端逐字一致。脚本对待签发的条目比客户端严：客户端会跳过或按最严处理的写法（不认识的 `kind` 或 `action`、多余或缺少的字段、畸形哈希、解不开的 `signer_key` 公钥）一律拒签，免得列表发出去了却有条目不生效。
 
 **平台链接订阅、包哈希校验与窗口拖放**（`crates/petalfall-core/src/pack_link.rs`、`crates/petalfall-core/src/modpack.rs`、`app/src-tauri/src/drop.rs`、`app/src/shell/file-drop.ts`）：
 

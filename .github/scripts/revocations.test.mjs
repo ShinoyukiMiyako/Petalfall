@@ -200,6 +200,35 @@ describe("格式校验与规范化构建", () => {
     assert.equal(built.entriesCount, 10);
   });
 
+  // 样例公钥与客户端 revocation.rs、minisign.rs 的测试用的是同一把
+  it("接受 signer_key 条目，公钥原样写进规范化列表；客户端解不开的公钥一律拒收", () => {
+    const public_key = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+    const entry = { kind: "signer_key", action: "block", public_key };
+    const bytesOf = (value) => listBytesOf(sampleList({ serial: 2, entries: [value] }));
+    const built = JSON.parse(buildCanonicalRevocations(bytesOf({ public_key, action: "block", kind: "signer_key" })).bytes.toString("utf8"));
+    assert.deepEqual(built.entries, [entry]);
+
+    const raw = Buffer.from(public_key, "base64");
+    const prehashed = Buffer.from(raw);
+    prehashed.write("ED");
+    const { public_key: _, ...missing } = entry;
+    for (const [value, reason] of [
+      [missing, /第 1 条条目的键应为 action、kind、public_key/],
+      [{ ...entry, platform: "modrinth" }, /第 1 条条目的键应为 action、kind、public_key/],
+      [{ ...entry, action: "warn" }, /action 应为 block/],
+      [{ ...entry, public_key: 42 }, /56 个标准 base64 字符/],
+      [{ ...entry, public_key: "" }, /56 个标准 base64 字符/],
+      [{ ...entry, public_key: ` ${public_key}` }, /56 个标准 base64 字符/],
+      [{ ...entry, public_key: `${public_key.slice(0, 28)}\n${public_key.slice(28)}` }, /56 个标准 base64 字符/],
+      [{ ...entry, public_key: `${public_key.slice(0, 55)}_` }, /56 个标准 base64 字符/],
+      [{ ...entry, public_key: raw.subarray(0, 41).toString("base64") }, /56 个标准 base64 字符/],
+      [{ ...entry, public_key: makePubkeyText(testKey.keyId, testKey.raw) }, /56 个标准 base64 字符/],
+      [{ ...entry, public_key: prehashed.toString("base64") }, /算法标记应为 Ed，实际为 "ED"/],
+    ]) {
+      assert.throws(() => validateRevocationBytes(bytesOf(value)), reason, JSON.stringify(value));
+    }
+  });
+
   it("拒收超长、空字节、非法 UTF-8、非 JSON 与非对象顶层", () => {
     assert.throws(() => validateRevocationBytes(Buffer.alloc(0)), /不能为空/);
     assert.throws(() => validateRevocationBytes(Buffer.alloc(REVOCATION_MAX_BYTES + 1, 0x20)), /超过上限/);
