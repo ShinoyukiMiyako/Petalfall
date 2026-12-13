@@ -196,6 +196,65 @@ pub(super) fn read_instance(
     })
 }
 
+/// 导出成压缩包的实例里读到的内容（整合包导入用）。读法与实例文件夹相同，只是文件内容已从压缩包里取出来。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExportedInstance {
+    /// cfg 里的实例名；没写或为空时为 `None`。
+    pub(crate) name: Option<String>,
+    /// cfg 里的实例介绍。
+    pub(crate) notes: Option<String>,
+    pub(crate) minecraft: String,
+    pub(crate) loader: Option<PackLoader>,
+    pub(crate) unsupported: Vec<UnsupportedComponent>,
+    /// 实例单独设置了 JVM 参数。
+    pub(crate) jvm_args: bool,
+    /// 实例单独设置了启动前后执行的命令或包装命令。
+    pub(crate) commands: bool,
+}
+
+/// 读导出的实例：`cfg` 与 `pack` 是 instance.cfg 与 mmc-pack.json 的内容，`dir` 是它们在压缩包里的位置（报错用），
+/// `has_patch` 见 [`parse_pack`]。
+pub(crate) fn read_exported_instance(
+    cfg: &[u8],
+    pack: &[u8],
+    dir: &Path,
+    has_patch: &dyn Fn(&str) -> bool,
+) -> Result<ExportedInstance> {
+    let cfg = cfg_from_bytes(cfg);
+    if cfg
+        .get("InstanceType")
+        .is_some_and(|kind| !kind.is_empty() && kind != ONE_SIX)
+    {
+        return Err(CoreError::ForeignInstanceUnsupported {
+            dir: dir.to_owned(),
+            reason: ForeignUnsupportedReason::InstanceType,
+        });
+    }
+    let pack = parse_pack(pack, dir, has_patch)?;
+    let settings = launch_settings(&cfg, None);
+    let text = |value: Option<&str>| {
+        value
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+    };
+    Ok(ExportedInstance {
+        name: text(cfg.get("name")),
+        notes: text(settings.description.as_deref()),
+        minecraft: pack.minecraft,
+        loader: pack.loader,
+        unsupported: pack.unsupported,
+        jvm_args: settings
+            .jvm_args
+            .as_deref()
+            .is_some_and(|args| !args.trim().is_empty()),
+        commands: settings
+            .ignored
+            .iter()
+            .any(|ignored| COMMAND_KEYS.contains(&ignored.key.as_str())),
+    })
+}
+
 /// 实例所在启动器的数据目录与是哪一家：实例放在数据目录下的 `instances` 一类子文件夹时，上两级就是数据目录。
 /// 实例目录设在别处时认不出，为 None。
 fn owning_data_dir(dir: &Path) -> Option<(ForeignLauncher, PathBuf)> {
@@ -423,20 +482,34 @@ fn loader_kind(uid: &str) -> Option<PackLoaderKind> {
 fn read_pack(dir: &Path) -> Result<Pack> {
     let path = dir.join(PACK_FILE);
     let bytes = std::fs::read(&path).map_err(|err| io_error(&path, err))?;
-    let format: PackFormat = serde_json::from_slice(&bytes)
+    let patches = dir.join(PATCHES_DIR);
+    parse_pack(&bytes, dir, &|uid| {
+        patches.join(format!("{uid}.json")).is_file()
+    })
+}
+
+/// 读 `dir` 下 mmc-pack.json 的内容 `bytes`。`has_patch(uid)` 回答实例里有没有对这个组件的自定义修改
+/// （`patches/<uid>.json`）：实例文件夹看盘，导出的压缩包看条目。
+fn parse_pack(bytes: &[u8], dir: &Path, has_patch: &dyn Fn(&str) -> bool) -> Result<Pack> {
+    let path = dir.join(PACK_FILE);
+    let format: PackFormat = serde_json::from_slice(bytes)
         .map_err(|err| invalid(&path, ForeignInvalidReason::Json(json_problem(&err))))?;
     if format.format_version.as_u64() != Some(1) {
         return Err(invalid(&path, ForeignInvalidReason::PackFormat));
     }
-    let raw: RawPack = serde_json::from_slice(&bytes)
+    let raw: RawPack = serde_json::from_slice(bytes)
         .map_err(|err| invalid(&path, ForeignInvalidReason::Json(json_problem(&err))))?;
-    resolve_pack(&raw.components, dir, &path)
+    resolve_pack(&raw.components, dir, &path, has_patch)
 }
 
 /// 停用的组件不看；随原版与加载器带上的组件不报；其余组件与对已认组件的自定义修改（`patches/<uid>.json`）
 /// 列为不导入。
-fn resolve_pack(components: &[RawComponent], dir: &Path, path: &Path) -> Result<Pack> {
-    let patches = dir.join(PATCHES_DIR);
+fn resolve_pack(
+    components: &[RawComponent],
+    dir: &Path,
+    path: &Path,
+    has_patch: &dyn Fn(&str) -> bool,
+) -> Result<Pack> {
     let mut minecraft = None;
     let mut loaders = Vec::new();
     let mut unsupported = Vec::new();
@@ -452,7 +525,7 @@ fn resolve_pack(components: &[RawComponent], dir: &Path, path: &Path) -> Result<
             });
             continue;
         }
-        if patches.join(format!("{uid}.json")).is_file() {
+        if has_patch(uid) {
             unsupported.push(UnsupportedComponent::Customized {
                 name: component.display_name(),
             });
@@ -538,14 +611,18 @@ impl Cfg {
     }
 }
 
-/// 按 UTF-8 读（去掉 BOM）。无效的字节换成替换字符：Qt 读这两种格式时也是这样处理的。
 fn read_cfg(path: &Path) -> Result<Cfg> {
     let bytes = std::fs::read(path).map_err(|err| io_error(path, err))?;
-    let text = String::from_utf8_lossy(&bytes);
+    Ok(cfg_from_bytes(&bytes))
+}
+
+/// 按 UTF-8 读（去掉 BOM）。无效的字节换成替换字符：Qt 读这两种格式时也是这样处理的。
+fn cfg_from_bytes(bytes: &[u8]) -> Cfg {
+    let text = String::from_utf8_lossy(bytes);
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    Ok(Cfg {
+    Cfg {
         values: parse_cfg(text),
-    })
+    }
 }
 
 /// 先按 QSettings 读；读不到 `ConfigVersion` 的是旧格式，整份重读。`1.1` 版的值多包了一层引号，

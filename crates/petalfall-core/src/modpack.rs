@@ -44,7 +44,7 @@ use petalfall_instance::{
     check_name_format, discover_version,
 };
 use petalfall_modpack::{
-    CurseForgeFileRef, ModrinthFile, OverrideEntry, PackArchive, PackFormat, PackLoader,
+    CurseForgeFileRef, LeftOut, ModrinthFile, OverrideEntry, PackArchive, PackFormat, PackLoader,
     PackLoaderKind, PackManifest, RemoteFiles, SafeRelativePath,
 };
 use petalfall_modplatform::{CurseForgeClient, CurseForgeFile, CurseForgeMod, Platform};
@@ -61,6 +61,7 @@ use crate::instance_install::{
     MarkerSettlement, PhaseAnnouncer, PhaseCursor, now_millis, template_stage,
 };
 use crate::instances::java_readable_name;
+use crate::modpack_open::{OpenedPack, UnwrappedPack};
 use crate::pack_landing::{ProtectedLanding, protected_landing};
 use crate::pack_sync::hash::{Checksum, ChecksumAlgo, checksum_file};
 use crate::pack_sync::import_ledger::{ImportFacts, ImportedFile, build_import_ledger};
@@ -130,6 +131,8 @@ pub struct ModpackPreview {
     /// 作者不允许启动器直接下载、（设置打开时）拼出的 CDN 地址也下不了、暂存位里也还没有校验通过的副本的
     /// 文件：导入前要用户手动下载。
     pub blocked_files: Vec<BlockedFile>,
+    /// 包里写着、导入时不采用的内容（JVM 参数、启动命令、服务器自动更新地址、装不了的组件）。
+    pub left_out: Vec<LeftOut>,
 }
 
 /// 覆盖层里随包自带的一个 jar（任意深度、按落点去重，上层胜出），未经平台验证。
@@ -379,6 +382,9 @@ pub struct PreparedModpack {
     name: String,
     pack_path: PathBuf,
     archive: PackArchive,
+    /// 覆盖文件从哪个文件里解，见 [`OpenedPack`]；带启动器的压缩包取出的里层包随 `unwrapped` 留到导入结束。
+    overrides_from: PathBuf,
+    unwrapped: Option<UnwrappedPack>,
     remote: Vec<RemoteDownload>,
     /// 认领到暂存位的受限文件：导入时复制进实例，不下载。
     claimed: Vec<ClaimedCopy>,
@@ -720,7 +726,8 @@ async fn sweep_stale_pack_caches(root: &Path, now: SystemTime) {
 }
 
 impl Petalfall {
-    /// 预览本地整合包文件：只读清单与条目表，不解压。CurseForge 清单有远程文件时要问两个批量接口才
+    /// 预览本地整合包文件：只读清单与条目表，不解压覆盖文件（带启动器的压缩包要先取出里层的包，读完即删，见
+    /// [`OpenedPack`]）。CurseForge 清单有远程文件时要问两个批量接口才
     /// 数得出 Mod、算得出下载量（导入同样要问），没配 API key 或断网时与导入报同样的错。
     ///
     /// CurseForge 包里没给下载地址的文件逐个问 download-url 端点，设置 `download_restricted_curseforge_files`
@@ -728,7 +735,7 @@ impl Petalfall {
     /// `blocked_files`，暂存位里已有校验通过副本的记为已认领，落点被覆盖层盖住的不用下载、也不列。受限文件
     /// 不让预览失败：用户要在这一步就看到要手动下载哪些；探测本身出错（网络不通、CDN 回 5xx）照常报错。
     pub async fn preview_modpack_file(&self, path: &Path) -> Result<ModpackPreview> {
-        let archive = read_pack_blocking(path.to_path_buf()).await?;
+        let OpenedPack { archive, .. } = self.open_pack_file(path).await?;
         let remote = self
             .remote_facts(&archive.manifest.remote, BlockedProbe::Probe)
             .await?;
@@ -812,7 +819,12 @@ impl Petalfall {
             .read_prepared(source, name, selection, &pack_path, events)
             .await
         {
-            Ok((name, archive, remote)) => {
+            Ok((name, opened, remote)) => {
+                let OpenedPack {
+                    archive,
+                    overrides_from,
+                    unwrapped,
+                } = opened;
                 let phases = announcer.revise(import_plan(
                     source,
                     archive.manifest.loader.as_ref().map(|loader| loader.kind),
@@ -825,6 +837,8 @@ impl Petalfall {
                     name,
                     pack_path,
                     archive,
+                    overrides_from,
+                    unwrapped,
                     remote: remote.downloads,
                     claimed: remote.claimed,
                     remote_landed: remote.landed,
@@ -864,6 +878,9 @@ impl Petalfall {
             name,
             pack_path,
             archive,
+            overrides_from,
+            // 取出的里层包要用到覆盖文件解完，函数结束时才删。
+            unwrapped: _unwrapped,
             remote,
             claimed,
             remote_landed,
@@ -876,6 +893,7 @@ impl Petalfall {
             .import_into_new_dir(
                 &archive,
                 &pack_path,
+                &overrides_from,
                 &source,
                 name,
                 RemotePlan {
@@ -979,12 +997,14 @@ impl Petalfall {
         selection: &ImportSelection,
         pack_path: &Path,
         events: Option<&EventSink>,
-    ) -> Result<(String, PackArchive, RemotePlan)> {
-        let mut archive = read_pack_blocking(pack_path.to_path_buf()).await?;
-        let skipped = archive
+    ) -> Result<(String, OpenedPack, RemotePlan)> {
+        let mut opened = self.open_pack_file(pack_path).await?;
+        let skipped = opened
+            .archive
             .manifest
             .remote
             .exclude_optional(&selection.excluded_optional)?;
+        let archive = &opened.archive;
         let manifest = &archive.manifest;
         let requested = name.unwrap_or(&manifest.name);
         let name = validate_instance_name(requested).map_err(|rule| name_error(requested, rule))?;
@@ -992,7 +1012,7 @@ impl Petalfall {
             return Err(name_error(&name, NameViolation::Duplicate));
         }
         self.ensure_modpack_name_free(&name).await?;
-        ensure_pack_spares_instance_files(&self.layout(), &name, &archive)?;
+        ensure_pack_spares_instance_files(&self.layout(), &name, archive)?;
         self.ensure_natural_versions_usable(&manifest.minecraft, manifest.loader.as_ref())
             .await?;
         let version_dir = self.game_dir().join(VERSIONS_DIR).join(&name);
@@ -1007,10 +1027,10 @@ impl Petalfall {
             )),
         );
         let remote = self
-            .remote_downloads(&manifest.remote, &override_landings(&archive), &version_dir)
+            .remote_downloads(&manifest.remote, &override_landings(archive), &version_dir)
             .await?;
         tracing::debug!(%name, ?source, remote = remote.downloads.len(), claimed = remote.claimed.len(), skipped, "整合包导入已准备好");
-        Ok((name, archive, remote))
+        Ok((name, opened, remote))
     }
 
     /// 整合包要用的原版与加载器装在各自的自然版本目录里（[`natural_versions`]）。那个名字下已经有一个别的版本时
@@ -1085,6 +1105,7 @@ impl Petalfall {
         &self,
         archive: &PackArchive,
         pack_path: &Path,
+        overrides_from: &Path,
         source: &ModpackSource,
         name: String,
         remote: RemotePlan,
@@ -1123,6 +1144,7 @@ impl Petalfall {
             .populate_instance(
                 archive,
                 pack_path,
+                overrides_from,
                 source,
                 &name,
                 &version_dir,
@@ -1218,12 +1240,14 @@ impl Petalfall {
         Ok(installed.vanilla.missing_assets)
     }
 
-    /// 返回写下的整合包信息与没下完、先放过的资源文件数。
+    /// 返回写下的整合包信息与没下完、先放过的资源文件数。覆盖文件从 `overrides_from` 解（带启动器的压缩包是取出的
+    /// 里层包），归属账本记的仍是用户给的整合包文件 `pack_path`。
     #[allow(clippy::too_many_arguments)]
     async fn populate_instance(
         &self,
         archive: &PackArchive,
         pack_path: &Path,
+        overrides_from: &Path,
         source: &ModpackSource,
         name: &str,
         version_dir: &Path,
@@ -1287,7 +1311,7 @@ impl Petalfall {
                 events,
                 CoreEvent::stage(format!("解压 {override_files} 个覆盖文件")),
             );
-            let pack = pack_path.to_path_buf();
+            let pack = overrides_from.to_path_buf();
             let entries = archive.overrides.clone();
             let dest = version_dir.to_path_buf();
             let cancel = self.cancel_token().cloned();
@@ -2243,6 +2267,7 @@ fn preview_of(
                 .map(|entry| (entry.path.as_str(), entry.size)),
         ),
         blocked_files,
+        left_out: archive.left_out.clone(),
     }
 }
 
