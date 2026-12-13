@@ -2448,12 +2448,12 @@ export class LauncherStore {
 
   /**
    * 实例升级过、升级被退回或回滚过：游戏版本、加载器、Mod 与历史都可能变了。Mod 一族照 modsChanged 失效，资源与存档列表、
-   * 升级记录与升级预检也一并失效。就地升级开工前给每个存档写了一份手动备份，无论升级成败都已在盘上，存档备份列表同样失效。
-   * 升到按全局档位不再隔离的版本时后端把实例的隔离设为开启，实例设置跟着重读。
+   * 资源包与光影的可更新项（按游戏版本挑）、升级记录与升级预检也一并失效。就地升级开工前给每个存档写了一份手动备份，无论升级
+   * 成败都已在盘上，存档备份列表同样失效。升到按全局档位不再隔离的版本时后端把实例的隔离设为开启，实例设置跟着重读。
    */
   private upgradeChanged(instanceId: string): void {
     this.modsChanged(instanceId);
-    for (const prefix of ["content", "settings", UPGRADE_RECORD_RESOURCE, UPGRADE_PREVIEW_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
+    for (const prefix of ["content", "pack-updates", "settings", UPGRADE_RECORD_RESOURCE, UPGRADE_PREVIEW_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
     invalidateResources(WORLD_BACKUPS_RESOURCE);
   }
 
@@ -3159,6 +3159,7 @@ export class LauncherStore {
     if (MODPACK_SYNC_COMMANDS.has(before.spec.command) && before.instanceId !== null) {
       this.modsChanged(before.instanceId);
       invalidateResources(`content:${before.instanceId}`);
+      invalidateResources(`pack-updates:${before.instanceId}`);
       invalidateResources(modpackHistoryKey(before.instanceId));
     }
     // 组合任务停下之前做完的那几项已经落盘，Mod 列表与数目不能停在任务开始前
@@ -3782,14 +3783,14 @@ export class LauncherStore {
   }
 
   /**
-   * 整合包的更新、回滚或收尾做完：Mod、资源、整合包状态、版本表、更新记录与新版本检查都换了，一并失效；撤下 landing 与新的
-   * 列表在同一次更新里（同补全）。通知标题固定，正文里的版本号是第三方文字，先过滤；「查看」跳到整合包卡的更新记录。
-   * 做的途中切了游戏目录时不给「查看」：它按实例名跳，会落到当前目录里的同名实例上。
+   * 整合包的更新、回滚或收尾做完：Mod、资源（连同资源包与光影的可更新项）、整合包状态、版本表、更新记录与新版本检查都换了，
+   * 一并失效；撤下 landing 与新的列表在同一次更新里（同补全）。通知标题固定，正文里的版本号是第三方文字，先过滤；「查看」跳到
+   * 整合包卡的更新记录。做的途中切了游戏目录时不给「查看」：它按实例名跳，会落到当前目录里的同名实例上。
    */
   private async landModpackSync(task: Task, meta: Extract<TaskMeta, { type: "modpack_update" }>, outcome: ModpackSyncOutcomeDto): Promise<void> {
     // modsChanged 已含整合包状态
     this.modsChanged(meta.instanceId);
-    for (const prefix of ["content", MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_ADOPTABLE_RESOURCE, MODPACK_UPDATE_RESOURCE]) invalidateResources(`${prefix}:${meta.instanceId}`);
+    for (const prefix of ["content", "pack-updates", MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_ADOPTABLE_RESOURCE, MODPACK_UPDATE_RESOURCE]) invalidateResources(`${prefix}:${meta.instanceId}`);
     const mark = this.renames.length;
     await this.fetchInstances((raw) => this.withoutLanding(raw, task.id));
     const id = this.renamedSince(meta.instanceId, mark);
