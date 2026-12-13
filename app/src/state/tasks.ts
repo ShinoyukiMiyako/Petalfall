@@ -179,6 +179,8 @@ export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
   instance_move: false,
   instance_clone: false,
   instance_upgrade: true,
+  world_import: false,
+  world_copy: false,
 };
 
 /**
@@ -220,8 +222,28 @@ export function modpackTaskOp(task: Pick<Task, "spec">): "update" | "rollback" |
   throw new Error(`${FINISH_MODPACK_UPDATE_COMMAND} 任务的参数 mode 不认识：${JSON.stringify(args.mode)}`);
 }
 
-/** 备份、导出与恢复存档的任务命令；它们都带着 id（实例）与 world（存档文件夹名）两个参数。 */
-export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world", "export_world", "restore_world_backup"]);
+/** 往实例里导入存档的任务命令，带着 id（实例）、source（压缩包或文件夹）与 worlds（来源里选中的存档位置）。 */
+export const IMPORT_WORLDS_COMMAND = "import_worlds";
+
+/**
+ * 复制存档的任务命令，带着 id（源实例）、worlds（存档文件夹名）与 target（目标实例，可以就是源实例）。后端把两边都记为
+ * backing_up，所以目标实例上的存档任务、安装与移动也要等它。
+ */
+export const COPY_WORLDS_COMMAND = "copy_worlds";
+
+/**
+ * 动实例存档的任务命令：备份、导出、恢复带着 id 与 world（存档文件夹名）；导入与复制见上面两条，参数不同。
+ * 后端对它们一律记 backing_up，彼此互斥。
+ */
+export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world", "export_world", "restore_world_backup", IMPORT_WORLDS_COMMAND, COPY_WORLDS_COMMAND]);
+
+/** 复制存档到别的实例时目标实例的 id；别的任务、或目标就是源实例（不分大小写）时为 null。 */
+export function copyWorldsTarget(task: Pick<Task, "id" | "instanceId" | "spec">): string | null {
+  if (task.spec.command !== COPY_WORLDS_COMMAND) return null;
+  const target = task.spec.args.target;
+  if (typeof target !== "string") throw new Error(`复制存档任务 ${task.id} 的参数 target 应为字符串`);
+  return task.instanceId !== null && target.toLowerCase() === task.instanceId.toLowerCase() ? null : target;
+}
 
 /**
  * 把实例移到别的游戏目录的任务命令，带着 id（实例）、source（发起时实例所在的游戏目录）与 target（目标游戏目录）三个参数。
@@ -282,8 +304,19 @@ function cloneTargetKey(task: Task): string | null {
  * 或都是存档任务（backing_up 彼此互斥）；或在抢存档（savesConflict）。
  * 复制要建的新实例名与另一个任务挂的实例同名时也排开：在副本上升级排在复制后面，要等副本建好才有实例可升级。
  * 挂在共用存档的两个实例上时只有抢存档一种：实例锁只管各自的实例，后端另外看共用存档的实例有没有在备份、恢复、读写存档。
+ * 复制存档到别的实例时，按挂在目标实例上再比一次：后端两边都占。
  */
 function excludes(a: Task, b: Task, sharedSaves: ReadonlySet<string>): boolean {
+  return occupied(a).some((x) => occupied(b).some((y) => excludesOn(x, y, sharedSaves)));
+}
+
+/** 任务占着的实例，各按一个挂在那里的任务看：复制存档到别的实例时多一份挂在目标上的。 */
+function occupied(task: Task): Task[] {
+  const target = copyWorldsTarget(task);
+  return target === null ? [task] : [task, { ...task, instanceId: target }];
+}
+
+function excludesOn(a: Task, b: Task, sharedSaves: ReadonlySet<string>): boolean {
   if (a.instanceId === null || b.instanceId === null) return false;
   const worldA = WORLD_TASK_COMMANDS.has(a.spec.command);
   const worldB = WORLD_TASK_COMMANDS.has(b.spec.command);

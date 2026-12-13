@@ -1,4 +1,4 @@
-// 存档备份：概览存档行菜单与备份列表弹窗共用的锁定判断与动作，以及备份列表弹窗本身。
+// 存档备份：概览存档行菜单与备份列表弹窗共用的锁定判断与动作（含导入、复制、重命名、移到回收站的锁定），以及备份列表弹窗本身。
 // 列表走按需查询缓存（key 见 worldBackupsKey），任务完成、删除一份、自动备份做完后由状态层按前缀失效；
 // 锁定只订阅「哪些存档有任务」与「是不是在补全」这类只随任务增减变化的值，不随下载进度重渲染。
 
@@ -13,7 +13,7 @@ import { useRunner } from "../../shell/useRunner";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import type { WorldDto } from "../../state/queries/instance";
 import { useResource, type ResourceResult } from "../../state/resource";
-import { activeTasks, busyWorlds, savesExported } from "../../state/selectors";
+import { activeTasks, busyWorlds, savesExported, savesTask } from "../../state/selectors";
 import { worldBackupsKey, type LauncherState, type WorldBackupDto, type WorldBackupListDto } from "../../state/store";
 import { UPGRADE_TASK_COMMAND } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
@@ -26,7 +26,7 @@ import type { MenuEntry } from "../../ui/Menu";
 import { Modal } from "../../ui/Modal";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
-import { WORLD_BACKUP_COPY, WORLD_BLOCKER_LABEL } from "./copy";
+import { WORLD_BACKUP_COPY, WORLD_BLOCKER_LABEL, WORLD_OPS_COPY } from "./copy";
 import styles from "./instance.module.css";
 import { worldName } from "./model";
 import type { InstanceOps } from "./ops";
@@ -59,7 +59,7 @@ export interface WorldLockInput {
   repairTask: boolean;
   /** 本实例有排队或进行中的升级游戏版本任务（后端还没报 upgrading 时由前端任务表得知）。 */
   upgradeTask: boolean;
-  /** 本实例有排队或进行中的备份、导出或恢复任务。 */
+  /** 本实例的存档上有排队或进行中的任务（备份、导出、恢复、导入、复制，或别的实例往这里复制）。 */
   worldTask: boolean;
   /** 本实例有勾了存档的导出整合包任务在排队或进行中：只挡恢复，备份与导出存档只读、照常。 */
   savesExport: boolean;
@@ -73,7 +73,7 @@ export interface WorldLockInput {
  * 正好撞上第一个占着的实例。
  */
 export function worldLockReasons(input: WorldLockInput): { backup: string | undefined; restore: string | undefined } {
-  if (input.sessionActive || input.activity === "launching" || input.activity === "running") {
+  if (gameActive(input)) {
     return { backup: input.autoBackup ? COPY.runningBackup : COPY.runningBackupNoAuto, restore: COPY.runningRestore };
   }
   const blocker =
@@ -101,18 +101,40 @@ export function worldLockReasons(input: WorldLockInput): { backup: string | unde
   return { backup: reason, restore: reason };
 }
 
+function gameActive(input: WorldLockInput): boolean {
+  return input.sessionActive || input.activity === "launching" || input.activity === "running";
+}
+
+/**
+ * 导入、复制存档（manage）与重命名、移到回收站（replace）此刻做不了的原因。后端分别按备份（只添不换）与恢复（要换掉
+ * 存档）的占用办，所以除了游戏开着时的说法，其余与备份、恢复的原因相同。
+ */
+export function worldManageReasons(input: WorldLockInput): { manage: string | undefined; replace: string | undefined } {
+  if (gameActive(input)) return { manage: WORLD_OPS_COPY.runningManage, replace: WORLD_OPS_COPY.runningManage };
+  const reasons = worldLockReasons(input);
+  return { manage: reasons.backup, replace: reasons.restore };
+}
+
 export interface WorldOps {
   /** 「备份存档」「导出存档」此刻做不了的原因；能做为 undefined。 */
   backupReason: string | undefined;
   /** 「恢复」此刻做不了的原因（不看是哪个存档）；能做为 undefined。 */
   restoreReason: string | undefined;
-  /** 有备份、导出或恢复任务在排队或进行中的存档文件夹名。 */
+  /** 「导入存档」「复制存档」此刻做不了的原因；能做为 undefined。 */
+  manageReason: string | undefined;
+  /** 「重命名」「移到回收站」此刻做不了的原因（不看是哪个存档）；能做为 undefined。 */
+  replaceReason: string | undefined;
+  /** 有备份、导出、恢复或复制任务在排队或进行中的存档文件夹名。 */
   busyWorlds: readonly string[];
+  /** 本实例的存档上有任务在排队或进行中（含导入与别的实例往这里复制）。 */
+  worldTask: boolean;
   backup(world: WorldRef): void;
   /** 先弹系统保存对话框，选定位置后入队；取消对话框什么都不做。 */
   exportTo(world: WorldRef): void;
-  /** 存档行菜单：备份存档、查看备份、导出存档。 */
-  menu(world: WorldRef, onViewBackups: () => void): MenuEntry[];
+  /** 先确认，确认后移到回收站。 */
+  trash(world: WorldRef): void;
+  /** 存档行菜单：备份存档、查看备份、导出存档、复制存档、重命名、移到回收站；后三项的弹窗由调用方开。 */
+  menu(world: WorldRef, open: { viewBackups(): void; copy(): void; rename(): void }): MenuEntry[];
 }
 
 /** 设置还没读到时为 null：还不知道会不会自动备份，哪句都不许诺。 */
@@ -123,24 +145,27 @@ function selectAutoBackup(s: LauncherState): AutoBackupOutcome | null {
 export function useWorldOps(inst: InstanceSummary, ops: InstanceOps): WorldOps {
   const actions = useLauncherActions();
   const run = useRunner();
-  const { saveFile } = useShell();
+  const { saveFile, confirm } = useShell();
   const id = inst.id;
   const worlds = useLauncherSelector((s) => busyWorlds(s, id), shallowArrayEqual);
+  const worldTask = useLauncherSelector((s) => savesTask(s, id));
   const repairTask = useLauncherSelector((s) => activeTasks(s).some((t) => t.instanceId === id && t.spec.command === "repair_instance"));
   const upgradeTask = useLauncherSelector((s) => activeTasks(s).some((t) => t.instanceId === id && t.spec.command === UPGRADE_TASK_COMMAND));
   const savesExport = useLauncherSelector((s) => savesExported(s, id));
   const autoBackup = useLauncherSelector(selectAutoBackup) === "runs";
-  const reasons = worldLockReasons({
+  const lockInput: WorldLockInput = {
     name: inst.name,
     status: inst.status,
     activity: inst.activity,
     sessionActive: ops.busy,
     repairTask,
     upgradeTask,
-    worldTask: worlds.length > 0,
+    worldTask,
     savesExport,
     autoBackup,
-  });
+  };
+  const reasons = worldLockReasons(lockInput);
+  const manage = worldManageReasons(lockInput);
 
   const backup = (world: WorldRef) => {
     void run(() => actions.backupWorld(id, world.dir, world.name), ACTION_ERROR.backupWorld);
@@ -155,16 +180,40 @@ export function useWorldOps(inst: InstanceSummary, ops: InstanceOps): WorldOps {
     }, ACTION_ERROR.exportWorld);
   };
 
-  const menu = (world: WorldRef, onViewBackups: () => void): MenuEntry[] => {
+  const trash = (world: WorldRef) => {
+    void run(async () => {
+      const ok = await confirm({ ...CONFIRM_COPY.trashWorld(world.name), cancelLabel: CONFIRM_COPY.cancel, tone: "danger" });
+      if (!ok) return;
+      await actions.trashWorld(id, world.dir, world.name);
+    }, ACTION_ERROR.trashWorld);
+  };
+
+  const menu = (world: WorldRef, open: { viewBackups(): void; copy(): void; rename(): void }): MenuEntry[] => {
     const locked = reasons.backup !== undefined;
+    const replaceReason = manage.replace;
     return [
       { label: COPY.backup, icon: "archive", disabled: locked, disabledReason: reasons.backup, onSelect: () => backup(world) },
-      { label: COPY.viewBackups, icon: "history", onSelect: onViewBackups },
+      { label: COPY.viewBackups, icon: "history", onSelect: open.viewBackups },
       { label: COPY.export, icon: "upload", disabled: locked, disabledReason: reasons.backup, onSelect: () => exportTo(world) },
+      { label: WORLD_OPS_COPY.copy, icon: "copy", disabled: manage.manage !== undefined, disabledReason: manage.manage, onSelect: open.copy },
+      { label: WORLD_OPS_COPY.rename, icon: "edit", disabled: replaceReason !== undefined, disabledReason: replaceReason, onSelect: open.rename },
+      { kind: "separator" },
+      { label: WORLD_OPS_COPY.trash, icon: "trash", danger: true, disabled: replaceReason !== undefined, disabledReason: replaceReason, onSelect: () => trash(world) },
     ];
   };
 
-  return { backupReason: reasons.backup, restoreReason: reasons.restore, busyWorlds: worlds, backup, exportTo, menu };
+  return {
+    backupReason: reasons.backup,
+    restoreReason: reasons.restore,
+    manageReason: manage.manage,
+    replaceReason: manage.replace,
+    busyWorlds: worlds,
+    worldTask,
+    backup,
+    exportTo,
+    trash,
+    menu,
+  };
 }
 
 // ---------------------------------------------------------------- 备份列表弹窗

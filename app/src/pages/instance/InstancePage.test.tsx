@@ -15,7 +15,7 @@ import type { MemoryAdviceDto } from "../../ipc/system";
 import { APP_NAME } from "../../lib/app-info";
 import { COMPLETION_HOLD_S, SPEED_REFRESH_MS } from "../../lib/progress-display";
 import { OverlayRoot } from "../../shell/overlay";
-import { pickSaveFile } from "../../shell/platform";
+import { pickFile, pickSaveFile } from "../../shell/platform";
 import { MOCK_DOWNLOADS_DIR, reset as resetModpackMock, seedMockDownloads } from "../../ipc/mock/handlers/modpack";
 import { PickFolderProvider } from "../discover/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
@@ -65,10 +65,10 @@ vi.mock("../../lib/reflow", async (orig) => {
     },
   };
 });
-// 系统保存文件对话框的替身：各用例按需改写返回值
+// 系统保存、选择文件对话框的替身：各用例按需改写返回值
 vi.mock("../../shell/platform", async (orig) => {
   const actual = await orig<typeof import("../../shell/platform")>();
-  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile) };
+  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile), pickFile: vi.fn(actual.pickFile) };
 });
 // 按可访问名称数进度条的渲染次数：计数外壳直接调用原组件函数，父级带来的重渲染都记在它上面。进度条的平滑走动画值，不自己重渲染
 const barRenders = vi.hoisted(() => new Map<string, number>());
@@ -251,8 +251,8 @@ function contentDto(): InstanceContentDto {
     resource_packs: [{ file_name: "Faithful.zip", is_dir: false, size_bytes: 10, modified_at: null, load_order: 1 }],
     shader_packs: [{ file_name: "Complementary.zip", is_dir: false, size_bytes: 10, modified_at: null, active: true }],
     worlds: [
-      { dir_name: "w1", level_status: "ok", level_error: null, name: "旧世界", mode: "creative", last_played: NOW - 10 * DAY, size_bytes: 1024 * 1024, modified_at: null },
-      { dir_name: "w2", level_status: "ok", level_error: null, name: "新世界", mode: "hardcore", last_played: NOW - 60_000, size_bytes: 2 * 1024 * 1024, modified_at: null },
+      { dir_name: "w1", level_status: "ok", level_error: null, name: "旧世界", mode: "creative", last_played: NOW - 10 * DAY, game_version: null, size_bytes: 1024 * 1024, modified_at: null },
+      { dir_name: "w2", level_status: "ok", level_error: null, name: "新世界", mode: "hardcore", last_played: NOW - 60_000, game_version: null, size_bytes: 2 * 1024 * 1024, modified_at: null },
     ],
   };
 }
@@ -5022,12 +5022,12 @@ describe("实例详情：存档备份", () => {
     expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
   }
 
-  it("存档行的更多菜单有三项：备份存档、查看备份、导出存档，平时都能用", async () => {
+  it("存档行的更多菜单：备份存档、查看备份、导出存档、复制存档、重命名，末尾隔开移到回收站，平时都能用", async () => {
     await open("overview");
     click(rowMenu("新世界"));
-    expect(menuItems().map(textOf)).toEqual(["备份存档", "查看备份", "导出存档"]);
+    expect(menuItems().map(textOf)).toEqual(["备份存档", "查看备份", "导出存档", "复制存档", "重命名", "移到回收站"]);
     expect(menuItem("备份存档").querySelector("svg path")?.getAttribute("d")).toBe(ICON_PATHS.archive.s);
-    expect(menuItems().map((el) => el.getAttribute("aria-disabled"))).toEqual([null, null, null]);
+    expect(menuItems().map((el) => el.getAttribute("aria-disabled"))).toEqual([null, null, null, null, null, null]);
     click(menuItem("备份存档"));
     await flush();
     expect(callsOf(ipc, "backup_world")).toEqual([{ gameDir: "D:/Games/.minecraft", id: ID, world: "w2", taskId: `${launcher.state.tasks[0].id}#1` }]);
@@ -5068,6 +5068,127 @@ describe("实例详情：存档备份", () => {
     click(rowMenu("新世界"));
     expect(menuItem("备份存档").getAttribute("aria-disabled")).toBe("true");
     expect(await hoverReason(menuItem("备份存档"))).toBe("「樱花生存」正在重命名，完成后请重试");
+  });
+
+  it("游戏运行中：复制、重命名、移到回收站与导入都禁用，原因写游戏退出后才能管理存档", async () => {
+    await open("overview");
+    await startGame();
+    click(rowMenu("新世界"));
+    for (const label of ["复制存档", "重命名", "移到回收站"]) expect(menuItem(label).getAttribute("aria-disabled"), label).toBe("true");
+    expect(await hoverReason(menuItem("重命名"))).toBe("游戏退出后才能管理存档");
+    expect(await hoverReason(menuItem("复制存档"))).toBe("游戏退出后才能管理存档");
+    click(rowMenu("新世界"));
+    click(button("导入存档"));
+    expect(menuItem("从压缩包导入").getAttribute("aria-disabled")).toBe("true");
+    expect(await hoverReason(menuItem("从文件夹导入"))).toBe("游戏退出后才能管理存档");
+  });
+
+  it("重命名：去掉首尾空白后调用 rename_world，只改显示名；空名不能提交", async () => {
+    ipc.overrides.set("rename_world", () => null);
+    await open("overview");
+    click(rowMenu("新世界"));
+    click(menuItem("重命名"));
+    await flush();
+    const dlg = dialogs().at(-1);
+    if (dlg === undefined) throw new Error("没有重命名弹窗");
+    expect(dlg.querySelector("h2")?.textContent).toBe("重命名存档");
+    const input = dlg.querySelector("input");
+    if (input === null) throw new Error("没有名称输入框");
+    expect(input.value).toBe("新世界");
+    typeInto(input, "   ");
+    expect(button("重命名", dlg).getAttribute("aria-disabled")).toBe("true");
+    expect(dlg.textContent).toContain("请输入存档名称");
+    typeInto(input, "  海岛据点 ");
+    click(button("重命名", dlg));
+    await flush();
+    expect(callsOf(ipc, "rename_world")).toEqual([{ id: ID, world: "w2", name: "海岛据点" }]);
+  });
+
+  it("移到回收站先确认：确认前不调用，确认后调用 trash_world 并提示", async () => {
+    ipc.overrides.set("trash_world", () => null);
+    await open("overview");
+    click(rowMenu("新世界"));
+    click(menuItem("移到回收站"));
+    await flush();
+    const confirm = dialogs().at(-1);
+    if (confirm === undefined) throw new Error("没有确认框");
+    expect(confirm.querySelector("h2")?.textContent).toBe("将「新世界」移到回收站？");
+    expect(confirm.textContent).toContain("需要时可从回收站还原。此存档的备份将保留。");
+    expect(callsOf(ipc, "trash_world")).toHaveLength(0);
+    click(button("移到回收站", confirm));
+    await flush();
+    expect(callsOf(ipc, "trash_world")).toEqual([{ id: ID, world: "w2" }]);
+    expect(toastTitles()).toContain("已将「新世界」移到回收站");
+  });
+
+  it("从压缩包导入：列出包里的存档并默认全选；较新版本存过的给提醒，与已有文件夹重名的提一句；导入入队 import_worlds", async () => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, mc_version: "1.20.1" } : i));
+    vi.mocked(pickFile).mockResolvedValueOnce("D:/下载/maps.zip");
+    ipc.overrides.set("find_importable_worlds", () => [
+      { path: "maps/Sky", folder: "Sky", name: "空岛", mode: "survival", last_played: NOW - DAY, game_version: "1.21.1", size_bytes: 3 * MB },
+      { path: "maps/w1", folder: "w1", name: "跑酷", mode: "adventure", last_played: null, game_version: "1.20.1", size_bytes: MB },
+    ]);
+    ipc.overrides.set("import_worlds", () => new Promise(() => undefined));
+    await open("overview");
+    click(button("导入存档"));
+    click(menuItem("从压缩包导入"));
+    await flush();
+    expect(callsOf(ipc, "find_importable_worlds")).toEqual([{ source: "D:/下载/maps.zip" }]);
+    const dlg = dialogs().at(-1);
+    if (dlg === undefined) throw new Error("没有导入弹窗");
+    expect(dlg.textContent).toContain("来自 maps.zip");
+    expect(dlg.textContent).toContain("已勾选 2/2");
+    expect(dlg.textContent).toContain("「空岛」由 1.21.1 保存，目标实例为 1.20.1。在较旧的版本中打开可能损坏存档。");
+    expect(dlg.textContent).toContain("已有同名的存档文件夹");
+    click(byRole("checkbox", "选择 跑酷"));
+    await flush();
+    expect(dlg.textContent).toContain("已勾选 1/2");
+    expect(dlg.textContent).not.toContain("已有同名的存档文件夹");
+    click(button("导入", dlg));
+    await flush();
+    expect(callsOf(ipc, "import_worlds")).toEqual([{ gameDir: "D:/Games/.minecraft", id: ID, source: "D:/下载/maps.zip", worlds: ["maps/Sky"], taskId: `${launcher.state.tasks[0].id}#1` }]);
+    expect(launcher.state.tasks[0]).toMatchObject({ kind: "world_import", title: "导入存档「空岛」" });
+  });
+
+  it("导入时什么都没勾：导入键带原因禁用", async () => {
+    vi.mocked(pickFile).mockResolvedValueOnce("D:/下载/maps.zip");
+    ipc.overrides.set("find_importable_worlds", () => [
+      { path: "a", folder: "a", name: "甲", mode: null, last_played: null, game_version: null, size_bytes: MB },
+      { path: "b", folder: "b", name: "乙", mode: null, last_played: null, game_version: null, size_bytes: MB },
+    ]);
+    await open("overview");
+    click(button("导入存档"));
+    click(menuItem("从压缩包导入"));
+    await flush();
+    const dlg = dialogs().at(-1);
+    if (dlg === undefined) throw new Error("没有导入弹窗");
+    click(byRole("checkbox", "全选"));
+    expect(dlg.textContent).toContain("已勾选 0/2");
+    expect(await hoverReason(button("导入", dlg))).toBe("请至少勾选一个存档");
+  });
+
+  it("复制存档：默认只勾当前行、复制到本实例；换成别的实例后入队 copy_worlds", async () => {
+    ipc.overrides.set("copy_worlds", () => new Promise(() => undefined));
+    await open("overview");
+    click(rowMenu("新世界"));
+    click(menuItem("复制存档"));
+    await flush();
+    const dlg = dialogs().at(-1);
+    if (dlg === undefined) throw new Error("没有复制弹窗");
+    expect(dlg.textContent).toContain("已勾选 1/2");
+    const target = dlg.querySelector<HTMLElement>('[role="combobox"]');
+    if (target === null) throw new Error("没有目标下拉");
+    expect(textOf(target)).toContain("樱花生存（此实例）");
+    click(target);
+    await flush();
+    const other = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => textOf(o).startsWith("创造"));
+    if (other === undefined) throw new Error("目标下拉里没有「创造」");
+    click(other);
+    await flush();
+    click(button("复制", dlg));
+    await flush();
+    expect(callsOf(ipc, "copy_worlds")).toEqual([{ gameDir: "D:/Games/.minecraft", id: ID, worlds: ["w2"], target: "创造", taskId: `${launcher.state.tasks[0].id}#1` }]);
+    expect(launcher.state.tasks[0]).toMatchObject({ kind: "world_copy", title: "复制「新世界」", detail: "「樱花生存」 → 「创造」" });
   });
 
   it("备份列表：按时间倒序列出，自动与手动各带 Tag，写大小、时刻与改名前的存档名；副标题写份数与总量", async () => {

@@ -1893,6 +1893,7 @@ describe("实例库：动作", () => {
       name,
       mode: "survival",
       last_played: null,
+      game_version: null,
       size_bytes: size,
       modified_at: null,
     });
@@ -1933,6 +1934,7 @@ describe("实例库：动作", () => {
       name,
       mode: "survival",
       last_played: null,
+      game_version: null,
       size_bytes: size,
       modified_at: null,
     });

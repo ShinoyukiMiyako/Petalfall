@@ -398,3 +398,43 @@ export const WORLD_BACKUP_COPY = {
   emptyBody: "Worlds you've played are backed up automatically when the game exits. You can also make a backup now.",
   emptyBodyManual: "You can make a backup now.",
 } satisfies Copy<typeof zh.WORLD_BACKUP_COPY>;
+
+export const WORLD_OPS_COPY = {
+  importMenu: "Import worlds",
+  importArchive: "From a .zip file",
+  importFolder: "From a folder",
+  copy: "Copy world",
+  rename: "Rename",
+  trash: "Move to Recycle Bin",
+  runningManage: "Can't manage worlds until the game exits",
+
+  importTitle: "Import worlds",
+  importSource: (name) => `From ${name}`,
+  scanning: "Looking for worlds…",
+  importOne: (name, size) => `The world “${name}” (${size}) will be imported.`,
+  importConfirm: "Import",
+  numberedOnCollision: "A world folder with the same name already exists. A number will be added to the name of the imported world, and existing worlds won't be overwritten.",
+  copyNumberedOnCollision: "The target instance already has a world folder with the same name. A number will be added to the name of the copy, and existing worlds won't be overwritten.",
+  nonePicked: "Select at least one world",
+  scanningReason: "Looking for worlds",
+  scanFailedReason: "The selected file or folder can't be read",
+  retry: "Retry",
+  cancel: "Cancel",
+
+  copyTitle: "Copy world",
+  copySubtitle: (instance) => `From “${instance}”`,
+  copyTarget: "Copy to",
+  thisInstance: (instance) => `${instance} (this instance)`,
+  copyConfirm: "Copy",
+
+  newerOne: (world, saved, version) => `“${world}” was last saved in ${saved}, and the target instance uses ${version}. Opening it in an older version may damage the world.`,
+  newerSome: (count, version) => `${count} of the selected worlds were last saved in a version newer than ${version}. Opening them in an older version may damage the worlds.`,
+
+  renameTitle: "Rename world",
+  renameLabel: "World name",
+  renameHint: "Only the name shown in the game changes. The world folder keeps its name.",
+  renameConfirm: "Rename",
+  nameEmpty: "Enter a world name",
+  nameTooLong: (max) => `The world name can have up to ${max} characters`,
+  nameControlChar: "The world name can't contain line breaks or other control characters",
+} satisfies Copy<typeof zh.WORLD_OPS_COPY>;
