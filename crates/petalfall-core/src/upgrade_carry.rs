@@ -34,8 +34,8 @@ pub(crate) struct Carried {
 
 impl Petalfall {
     /// 把 `shared_dir`（不隔离时的工作目录）下选中的存档与 [`CARRIED_FILES`] 复制进 `instance_dir`，再把实例的隔离设为
-    /// 开启。存档按 [`Petalfall::copy_worlds_to`] 复制（重名加序号、与备份按存档排队）；共用目录里没有的文件不带。中途
-    /// 失败或取消时先退回已做的部分，再报原来的错。
+    /// 开启。存档按 [`Petalfall::copy_worlds`] 复制（重名加序号），期间占着它们的存档锁、与备份排队；共用目录里没有
+    /// 的文件不带。中途失败或取消时先退回已做的部分，再报原来的错。
     pub(crate) async fn carry_into_instance(
         &self,
         id: &str,
@@ -74,8 +74,14 @@ impl Petalfall {
         events: Option<&EventSink>,
     ) -> Result<()> {
         if !worlds.is_empty() {
+            let _locks = self.lock_worlds(id, worlds).await?;
             carried.worlds = self
-                .copy_worlds_to(id, worlds, &instance_dir.join("saves"), events)
+                .copy_worlds(
+                    &shared_dir.join("saves"),
+                    worlds,
+                    &instance_dir.join("saves"),
+                    events,
+                )
                 .await?;
         }
         for name in CARRIED_FILES {
