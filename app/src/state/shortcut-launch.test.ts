@@ -65,6 +65,15 @@ describe("从快捷方式启动", () => {
     expect(callsOf(ipc, "launch_game")).toMatchObject([{ versionId: "生存", quickPlay: null }]);
   });
 
+  it("另一个游戏目录里已没有这个实例（删除、改名或移走）：切回原来的目录，说明原因，不启动", async () => {
+    const s = await boot();
+    await expect(s.actions.launchFromShortcut({ kind: "instance", version_id: "创造", game_dir: OTHER, quick_play: null })).rejects.toThrow(SHORTCUT_COPY.instanceGone("创造"));
+    expect(callsOf(ipc, "set_game_directory")).toEqual([{ path: OTHER }, { path: HOME }]);
+    expect(s.getState().settings?.gameDir).toBe(HOME);
+    expect(s.getState().instances.map((i) => i.id)).toEqual(["生存", "创造"]);
+    expect(callsOf(ipc, "launch_game")).toEqual([]);
+  });
+
   it("实例已被删除或改名：说明原因，不启动", async () => {
     const s = await boot();
     await expect(s.actions.launchFromShortcut({ kind: "instance", version_id: "旧名字", game_dir: HOME, quick_play: null })).rejects.toThrow(SHORTCUT_COPY.instanceGone("旧名字"));

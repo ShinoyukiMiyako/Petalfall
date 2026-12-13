@@ -645,7 +645,7 @@ export interface LauncherActions {
   quickPlay(id: string, target: launchIpc.QuickPlayArg): Promise<void>;
   /**
    * 办一条从桌面快捷方式来的启动请求：游戏目录不是当前的先切过去（有游戏或下载在进行时不切、抛错说明），再照 launch 与
-   * quickPlay 的整条拦截启动。参数无效、实例已不在（删除或改名）时抛出说明原因的错误。
+   * quickPlay 的整条拦截启动。参数无效、实例已不在（删除或改名）时抛出说明原因的错误；为找它切过了目录的，先切回原来的目录。
    */
   launchFromShortcut(request: ExternalLaunchDto): Promise<void>;
   /** 在桌面为实例创建快捷方式，quickPlay 不为空时双击直接进存档或服务器；name 是快捷方式的显示名。成功后弹通知。 */
@@ -4747,13 +4747,19 @@ export class LauncherStore {
         if (request.kind === "invalid") throw new Error(SHORTCUT_COPY.invalid);
         const current = store.currentGameDir();
         if (current === null) throw new Error("还没读到当前的游戏目录，不能办快捷方式的启动请求");
+        const gone = () => !store.getState().instances.some((i) => i.id === request.version_id);
         // 几个游戏目录里可以有同名实例：先回到快捷方式记下的那个目录再找实例
         if (!sameGameDir(current, request.game_dir)) {
           if (gameDirectoryBusy(store.getState())) throw new Error(SHORTCUT_COPY.otherDirectoryBusy);
           await store.actions.setGameDirectory(request.game_dir);
           invalidateResources(GAME_DIRS_RESOURCE);
+          // 实例已从那个目录删除、改名或移走时切回原来的目录：失效的快捷方式不该换掉玩家当前用的游戏目录
+          if (gone()) {
+            await store.actions.setGameDirectory(current);
+            throw new Error(SHORTCUT_COPY.instanceGone(request.version_id));
+          }
         }
-        if (!store.getState().instances.some((i) => i.id === request.version_id)) throw new Error(SHORTCUT_COPY.instanceGone(request.version_id));
+        if (gone()) throw new Error(SHORTCUT_COPY.instanceGone(request.version_id));
         await store.requestLaunch(request.version_id, request.quick_play);
       },
       async createDesktopShortcut(id, quickPlay, name) {
