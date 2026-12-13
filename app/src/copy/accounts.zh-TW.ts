@@ -17,6 +17,7 @@ export const MICROSOFT_LOGIN_COPY = {
   fetching: "正在從 Microsoft 取得登入代碼…",
   stepOpen: "開啟驗證頁面",
   copyLink: "複製連結",
+  openPlain: "開啟網頁，手動輸入代碼",
   stepCode: "輸入下方的代碼",
   copyAndOpen: "複製並開啟網頁",
   waiting: "正在等待瀏覽器中的登入完成…",

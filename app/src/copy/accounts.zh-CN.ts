@@ -16,6 +16,8 @@ export const MICROSOFT_LOGIN_COPY = {
   fetching: "正在向微软获取登录代码…",
   stepOpen: "打开验证页面",
   copyLink: "复制链接",
+  /** 链接旁的打开键：带代码打开的网页在代码失效时只有错误页，从这里打开原网址手动输入。 */
+  openPlain: "打开网页，手动输入代码",
   stepCode: "输入下方的代码",
   copyAndOpen: "复制并打开网页",
   waiting: "正在等待在浏览器中完成登录…",

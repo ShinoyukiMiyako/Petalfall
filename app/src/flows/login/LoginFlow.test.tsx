@@ -622,7 +622,7 @@ describe("微软设备码弹窗", () => {
   };
   const code = { user_code: "PF7Q-X2LM", verification_uri: "https://www.microsoft.com/link", expires_in: 900, interval: 5, message: "" };
 
-  it("拿到代码后逐格显示；「复制并打开网页」先复制代码再在浏览器里打开验证页", async () => {
+  it("拿到代码后逐格显示；「复制并打开网页」先复制代码，再打开带着代码的验证页", async () => {
     pendingLogin();
     await mount();
     act(() => void launcher.actions.startMicrosoftLogin());
@@ -635,7 +635,33 @@ describe("微软设备码弹窗", () => {
     act(() => button(MICROSOFT_LOGIN_COPY.copyAndOpen).click());
     await flush();
     expect(writeText).toHaveBeenCalledWith("PF7Q-X2LM");
+    expect(opened).toEqual(["https://www.microsoft.com/link?otc=PF7Q-X2LM"]);
+  });
+
+  // 代码失效时带代码的网址只有错误页，没有输入框：链接行的打开键给原网址，不复制、不带代码
+  it("链接行的打开键：打开不带代码的验证页", async () => {
+    pendingLogin();
+    await mount();
+    act(() => void launcher.actions.startMicrosoftLogin());
+    act(() => emit(DEVICE_CODE_EVENT, code));
+    await flush();
+    const open = dialog()?.querySelector<HTMLButtonElement>(`button[aria-label="${MICROSOFT_LOGIN_COPY.openPlain}"]`);
+    if (open === null || open === undefined) throw new Error("链接行里没有打开键");
+    act(() => open.click());
+    await flush();
     expect(opened).toEqual(["https://www.microsoft.com/link"]);
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it("验证页不是微软的 link 页时原样打开，不加参数", async () => {
+    pendingLogin();
+    await mount();
+    act(() => void launcher.actions.startMicrosoftLogin());
+    act(() => emit(DEVICE_CODE_EVENT, { ...code, verification_uri: "https://microsoft.com/devicelogin" }));
+    await flush();
+    act(() => button(MICROSOFT_LOGIN_COPY.copyAndOpen).click());
+    await flush();
+    expect(opened).toEqual(["https://microsoft.com/devicelogin"]);
   });
 
   // 退场中的面板处理函数停在关上那一刻：「复制并打开网页」没有自带判断，退场途中还按得到的话会再复制一次、再开一次网页
@@ -651,7 +677,7 @@ describe("微软设备码弹窗", () => {
     press("Enter");
     await flush();
     expect(writeText).toHaveBeenCalledTimes(1);
-    expect(opened).toEqual(["https://www.microsoft.com/link"]);
+    expect(opened).toEqual(["https://www.microsoft.com/link?otc=PF7Q-X2LM"]);
 
     await act(async () => {
       await launcher.actions.closeLogin();
@@ -664,7 +690,7 @@ describe("微软设备码弹窗", () => {
     press(" ");
     await flush();
     expect(writeText).toHaveBeenCalledTimes(1);
-    expect(opened).toEqual(["https://www.microsoft.com/link"]);
+    expect(opened).toEqual(["https://www.microsoft.com/link?otc=PF7Q-X2LM"]);
     expect(layer?.hasAttribute("inert")).toBe(true);
   });
 

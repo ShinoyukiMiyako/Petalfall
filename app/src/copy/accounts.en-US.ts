@@ -17,6 +17,7 @@ export const MICROSOFT_LOGIN_COPY = {
   fetching: "Getting a sign-in code from Microsoft…",
   stepOpen: "Open the verification page",
   copyLink: "Copy link",
+  openPlain: "Open the page and enter the code manually",
   stepCode: "Enter the code below",
   copyAndOpen: "Copy and open page",
   waiting: "Waiting for sign-in to finish in the browser…",
