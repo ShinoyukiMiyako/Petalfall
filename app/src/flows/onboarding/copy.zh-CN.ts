@@ -58,6 +58,7 @@ export const LANGUAGE_COPY = {
   blocked: {
     tasks: "下载任务进行中，暂时无法重新加载",
     game: "游戏运行中，暂时无法重新加载",
+    update: `${APP_NAME}更新进行中，暂时无法重新加载`,
   },
 } as const;
 

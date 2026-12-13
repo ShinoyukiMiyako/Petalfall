@@ -609,6 +609,7 @@ describe("微软登录失败：服务故障与应用未获批准", () => {
       body: "微软服务出现故障，并非账户或网络问题。请稍后重试。",
       primary: { kind: "retry", label: "重试" },
       secondary: null,
+      page: null,
       closeOnly: false,
     });
   });
@@ -626,6 +627,7 @@ describe("微软登录失败：服务故障与应用未获批准", () => {
       body: `${APP_NAME}使用的微软应用（client_id）尚未获准访问 Minecraft 服务，与账户或网络无关。可在「设置 · 常规 · 高级」中更换为已获批准的 client_id。`,
       primary: { kind: "open_client_id_settings", label: "打开设置" },
       secondary: { kind: "copy_error", label: "复制错误信息" },
+      page: null,
       closeOnly: false,
     });
     expect([copy.primary?.kind, copy.secondary?.kind]).not.toContain("retry");
@@ -638,6 +640,7 @@ describe("微软登录失败：服务故障与应用未获批准", () => {
       body: `此版本的${APP_NAME}未内置微软应用的 client_id，自行构建与 fork 的版本都是这样。如需登录，请在「设置 · 常规 · 高级」中填入自行注册并获准的 client_id。`,
       primary: { kind: "open_client_id_settings", label: "打开设置" },
       secondary: null,
+      page: null,
       closeOnly: false,
     });
   });
@@ -660,17 +663,19 @@ describe("微软登录失败：服务故障与应用未获批准", () => {
       body: "b。",
       primary: { kind: "retry", label: "重试" },
       secondary: { kind: "open_client_id_settings", label: "打开设置" },
+      page: null,
       closeOnly: false,
     });
-    expect(copy).toEqual({ title: "t", body: "b。请先完成向导，再到设置中填写或更换。", primary: { kind: "retry", label: "重试" }, secondary: null, closeOnly: false });
+    expect(copy).toEqual({ title: "t", body: "b。请先完成向导，再到设置中填写或更换。", primary: { kind: "retry", label: "重试" }, secondary: null, page: null, closeOnly: false });
   });
 
   it("新增的登录失败文案不含禁用词", () => {
-    const texts = (["ServiceUnavailable", "AppNotApproved", "MsaClientIdMissing"] as const).flatMap((code) => {
+    const codes = ["ServiceUnavailable", "AppNotApproved", "MsaClientIdMissing", "XstsChildAccount", "XstsAdultVerificationRequired", "MinecraftProfileNotFound"] as const;
+    const texts = codes.flatMap((code) => {
       const copy = microsoftLoginFailure(code, "x", undefined);
-      return [copy.title, copy.body, copy.primary === null ? null : copy.primary.label, copy.secondary === null ? null : copy.secondary.label];
+      return [copy.title, copy.body, copy.primary === null ? null : copy.primary.label, copy.secondary === null ? null : copy.secondary.label, copy.page === null ? null : copy.page.label];
     });
-    expect(texts).toHaveLength(12);
+    expect(texts).toHaveLength(30);
     expect(bannedIn(texts)).toEqual([]);
   });
 });

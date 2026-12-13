@@ -1,5 +1,6 @@
 // 启动器更新文案的英文译表，与 updater.zh-CN.ts 同形；各条在哪里用、为什么这么写见那一份。
 
+import { formatBytes } from "../domain/format";
 import type { UpdateChannel } from "../ipc/system";
 import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
@@ -16,6 +17,21 @@ const L = updateChannelLabel;
 
 /** 已下载或正在下载的那一版。 */
 const packageName = (version: string, versionChannel: UpdateChannel | null) => (versionChannel === null ? version : `${L(versionChannel)} ${version}`);
+
+export const SOURCE_OWN_REASON = {
+  stalled: "The download made no progress for too long, so it was stopped",
+  overHardLimit: (limit: number) => `The download exceeded the ${formatBytes(limit)} limit for update packages, so it was stopped`,
+  overDeclaredSize: (limit: number) => `The download exceeded the ${formatBytes(limit)} stated in the update manifest, so it was stopped`,
+  urlRejected: (url: string, reason: string) => `The download address in the update manifest (${url}) was rejected: ${reason}`,
+} satisfies Copy<typeof zh.SOURCE_OWN_REASON>;
+
+export const URL_REJECTION = {
+  not_https: "it doesn't use HTTPS",
+  host_not_allowed: "its host isn't allowed",
+  has_port: "it includes a port",
+  has_credentials: "it includes user credentials",
+  not_repo_release: "it's on GitHub but isn't a file released by this project",
+} satisfies Copy<typeof zh.URL_REJECTION>;
 
 export const UPDATE_COPY = {
   cardTitle: `${APP_NAME_EN} updates`,

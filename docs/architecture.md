@@ -617,7 +617,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 平台条目在 `Update.raw_json` 的 `platforms` 里找 `url` 与 `signature` 都等于插件选中值的那一条，不按 `Update.target`：它只是操作系统名（`windows`），插件实际依次找 `windows-x86_64-nsis` 与 `windows-x86_64`，只有地址与签名能确定扩展字段与插件要校验的是同一个包。找不到时打 warn，只用插件选中的地址，大小上限取硬上限 `MAX_PACKAGE_SIZE`。
 - `x-sources` 逐条校验、保持清单里的先后，不合法的那条跳过并打 warn：没有源名或源名不在四个之列、没有地址或不是合法 URL、不是 https、主机不在白名单、带端口或用户信息、`github.com` 上的地址不是本仓库 Releases 的附件、与前面的源重名或地址相同（同一个源不重试，列两遍只会把同一次失败再等一遍）。只看前 6 条（`MAX_SOURCES`），多出的打 warn 不用。
 - `x-sources` 整段缺失（扩展字段上线前发的清单，只记 info）、不是数组或一条都不剩时，退回只有一个源：`{ name: "default", url: 插件选中的 url }`。
-- 退回插件选中的 `url` 时（上面两种情形都是）也过同一道校验（https、主机白名单、不带端口与用户信息、`github.com` 的仓库前缀）：它同样出自不签名的清单，插件自己只校验清单端点、不校验下载地址。不过就一个源都不试、立即停，报 `update_download_failed`，`detail.sources` 是一条 `source` 为 `default`、`failure` 为 `other` 的记录，`message` 写明是哪个地址、为什么被拒。
+- 退回插件选中的 `url` 时（上面两种情形都是）也过同一道校验（https、主机白名单、不带端口与用户信息、`github.com` 的仓库前缀）：它同样出自不签名的清单，插件自己只校验清单端点、不校验下载地址。不过就一个源都不试、立即停，报 `update_download_failed`，`detail.sources` 是一条 `source` 为 `default`、`failure` 为 `other` 的记录，`message` 与 `own_reason` 写明是哪个地址、为什么被拒。
 - `x-size` 缺失、不是非负整数或超过 `MAX_PACKAGE_SIZE` 时打 warn，按 `MAX_PACKAGE_SIZE` 截断。下载时的大小上限因此总有值，不会不设限。
 
 选源顺序（`petalfall-core` 的 `launcher_update.rs`：`Petalfall::package_sources` 按需探测，排序是纯函数 `order_package_sources`）复用「文件下载源」设置（`DownloadSourcePolicy`），不另设开关：
@@ -657,7 +657,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 源都试完、或判定立即停时，按全部已试的源汇总成一个错误（`sources_failed`）：
 
 - 已试的源全是 `signature`，或最后一个源是判定立即停的 `signature`（签名本身出了与源无关的问题，前面的源败在哪都不改变「包被拒」的结论），报 `update_signature_invalid`；否则报 `update_download_failed`。
-- `detail.sources` 总是带上，按尝试顺序列出每个已试源的 `{ source, failure, message, causes }`，`failure` 取 `connect`、`timeout`、`http`、`signature`、`too_large`、`other`，`causes` 是插件错误的原因链，为空时不写这个键；前端经 `state/errors.ts` 的 `sourceFailuresOf` 读取。
+- `detail.sources` 总是带上，按尝试顺序列出每个已试源的 `{ source, failure, message, own_reason, causes }`，`failure` 取 `connect`、`timeout`、`http`、`signature`、`too_large`、`other`，`own_reason` 只在由落樱自己判定的失败上带（长时间无进展 `stalled`、超过硬上限 `over_hard_limit`、超过清单声明的大小 `over_declared_size`、地址没过校验 `url_rejected`，各带参数），界面按它写当前语言的句子，插件报的失败照写 `message` 原文；`causes` 是插件错误的原因链，为空时不写这个键；前端经 `state/errors.ts` 的 `sourceFailuresOf` 读取。
 - 已试的源全败在网络层（`connect` 或 `timeout`）时给 `detail.network`：全是 `timeout` 报 `timeout`，否则报 `connect`；有一个源败在别处就不给。
 - 只试了一个源时 `message` 就是那个源的原文，原因链另放一份在 `detail.causes`（为空不写），与多源下载上线前相同；试了多个时 `message` 逐行写成「cn：原文」，不写 `detail.causes`，原因链各自留在 `detail.sources[i].causes`，混在一起就分不清是哪个源的底层原因。
 
@@ -1461,7 +1461,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 **平台链接订阅、包哈希校验与窗口拖放**（`crates/petalfall-core/src/pack_link.rs`、`crates/petalfall-core/src/modpack.rs`、`app/src-tauri/src/drop.rs`、`app/src/shell/file-drop.ts`）：
 
 - 链接解析与校验：`parse_pack_link` 只认 `https://` 下的 `modrinth.com`、`www.modrinth.com`、`curseforge.com`、`www.curseforge.com` 整合包工程页与版本/文件页路径（非整合包路径报 `not_modpack`）；平台主机用 http 报 `not_https`，其他主机不论 http 还是 https 都报 `unknown_host`（缺了 `#petalfall-key=` 的服务器整合包订阅链接，包括局域网 http 地址，也落在这里，界面据此提示向服主索取完整链接），http 与 https 以外的协议报 `not_https`。识别片段 `#petalfall-pack=<32 位十六进制>`（包文件 SHA-512 前 16 字节，`PACK_HASH_PREFIX_BYTES = 16`），格式不对报 `bad_pack_hash`；带 `#petalfall-key=` 的 http 或 https 链接（含带端口的局域网地址）先于主机与端口判定识别为签名订阅，报 `signed_subscription`（订阅弹窗据此转到签名订阅的确认页）；其余片段忽略。`resolve_pack_link` 解析工程与版本事实（Modrinth 走 `project` / `project_version`，CurseForge 走 `mod_by_slug(CLASS_MODPACKS, slug)` / `mod_file`），短名解析出的标 `resolved_from_slug`（界面提示「请与服主核对」）。`pack_version_link` 为整合包卡生成版本链接，账本有包 SHA-512 时附带 `#petalfall-pack=` 片段。`install_modpack` 新增可选参数 `expectedPackHash`，下载整包后、写任何实例文件前核对 SHA-512 前缀，不符报 `pack_hash_mismatch` 并删缓存；Modrinth 在预览阶段即先算出 `pack_hash_matches`，不符时直接停下并禁用安装。
-- 订阅入口与窗口拖放：实例库页头新增「订阅整合包」按钮，打开 `SubscribeDialog`；已有同工程实例时提供「让现有实例跟随」与「另建一个」二选一，新装一律先开发现页详情并挂载 `SubscribeFacts` 展示工程 id、创建时刻、下载量、团队/组织与完整网址（工程链接导入后通知引导开启「自动」，版本链接保持「提示」）。路由 `library` 新增 `subscribe?: string`，`discover` 新增 `subscribe` 上下文。窗口拖放 `DropContent` 新增 `PackLink { url }`（非文件、非外置登录链接且去空白后为允许四个主机的 `https://` 链接），拖入提示「松开以订阅整合包」，松开后路由至 `{ page: "library", subscribe: url }`。
+- 订阅入口与窗口拖放：实例库页头新增「订阅整合包」按钮，打开 `SubscribeDialog`；已有同工程实例时提供「让现有实例跟随」与「另建一个」二选一，新装一律先开发现页详情并挂载 `SubscribeFacts` 展示工程 id、创建时刻、下载量、团队/组织与完整网址（工程链接导入后通知引导开启「自动」，版本链接保持「提示」）。路由 `library` 新增 `subscribe?: string`，`discover` 新增 `subscribe` 上下文。窗口拖放 `DropContent` 新增 `PackLink { url }`（非文件、非外置登录链接，去空白后为允许四个主机的 `https://` 链接，或服务器整合包的订阅链接），拖入提示「松开以订阅整合包」，松开后路由至 `{ page: "library", subscribe: url }`。订阅链接缺了 `#petalfall-key=` 或密钥不完整时照样接住：路径以 `.json` 结尾的 http 或 https 网址（不含用户信息）都算，别的网页不算，鼠标显示不可放置；缺密钥的打开订阅弹窗，弹窗一打开就给出与粘贴后提交时相同的提示（向服主索取完整链接）。
 
 **发出后不能改的格式与磁盘布局补充**（接「发出后不能改的格式」与「磁盘布局」，均不加数据格式号）：
 
@@ -1772,7 +1772,7 @@ IP 地址（规则 12）：四段式的版本号（Java 的 `17.0.8.1`、Forge �
 | `petalfall://device-code` | 微软设备码登录的 user_code 与验证网址 |
 | `petalfall://account-changed` | 后台改写了账户记录（后台提前续期、启动前的验证与续期、启动时顺带同步的外置档案）：`{ uuid }`，前端重读账户列表并让这个账户的皮肤查询失效；通知积压时 `uuid` 为 null，前端整份重读、全部皮肤查询失效；界面自己发起的账户操作不推，见「账户续期」 |
 | `petalfall://art-changed` | 原版材质源或全景的可用性变化，前端据此清空位图缓存并重绘 |
-| `petalfall://window-drop` | 拖进、拖出、松开在主窗口上：`{ type: "enter" \| "drop", content }` 或 `{ type: "leave" }`，`content` 为 `{ kind: "files", paths }` 或 `{ kind: "auth_server", url }` |
+| `petalfall://window-drop` | 拖进、拖出、松开在主窗口上：`{ type: "enter" \| "drop", content }` 或 `{ type: "leave" }`，`content` 为 `{ kind: "files", paths }`、`{ kind: "auth_server", url }` 或 `{ kind: "pack_link", url }` |
 | `petalfall://plugin` | 插件系统的事件（`PluginEvent`），按 `kind` 分：`notify`（`{ plugin_id, plugin_name, tone, text, screened }`，限流与文字过滤已在后端做完，`screened` 为 `device_code` 时前端不显示原文）、`panel_changed`（`{ plugin_id, panel_id, instance_id }`；安装、接受更新、自动更新与回退换了版本后，按新版本清单给每个面板推一条 `instance_id` 为空的，前端让这张面板在所有实例上失效）、`registry_changed`（登记表改过，前端让插件概览与索引失效：索引条目带已安装版本；面板不跟着失效，渲染时的崩溃也会改登记表）、`disabled`（`{ plugin_id, plugin_name, reason }`，`reason` 取 `crashed`、`revoked_malicious`、`revoked_defect` 或 `runtime_off`；关掉开发者模式只把停用原因写进登记表、推 `registry_changed`，不推这一条） |
 
 事件名前缀 `petalfall` 在前后端各写一份字面量，不引用品牌常量：事件不落盘，两边在同一份构建里对得上即可。
@@ -1782,7 +1782,7 @@ IP 地址（规则 12）：四段式的版本号（Java 的 `17.0.8.1`、Forge �
 Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置目标，拖链接进来什么都收不到；网页里的 drop 事件又拿不到文件的完整路径。所以主窗口在 `tauri.conf.json` 里关掉它（`dragDropEnabled: false`），由 `drop.rs` 在 setup 时经 `with_webview` 回到 UI 线程，关掉 WebView2 的外部拖入，并在父窗口下的每个子窗口上换上自己的放置目标。WebView2 的渲染、GPU 等子进程重启后网页区域的子窗口会被新建，所以先订阅页面加载完成（`NavigationCompleted`）再挂第一遍，之后每次加载完成都按当时的子窗口重挂一遍，开头一个子窗口都没挂上也能在加载完成时补挂；浏览器进程退出时 WebView 已关闭，只记 error，要重启应用才能恢复。渲染进程退出或无响应后由 `renderer.rs` 自动重载页面，拖放随重载后的 `NavigationCompleted` 重挂。
 
 - 文件读 `CF_HDROP`，推送系统给出的完整路径。
-- 文字读 `CF_UNICODETEXT`，只认 authlib-injector 启动器规范约定的 `authlib-injector:yggdrasil-server:` 加 URL 编码的 API 地址，解码后推送；别的文字不认，鼠标显示不可放置，也不推送任何事件。
+- 文字读 `CF_UNICODETEXT`，只认两种：authlib-injector 启动器规范约定的 `authlib-injector:yggdrasil-server:` 加 URL 编码的 API 地址，解码后推送；整合包链接（规则见「平台链接订阅、包哈希校验与窗口拖放」），原样推送。别的文字不认，鼠标显示不可放置，也不推送任何事件。
 - 拖动经过时不逐次推送，只有拖进、拖出与松开。
 
 前端只在外壳接这个事件（`shell/file-drop.ts`），规则见下文「装配与状态」。
@@ -1893,7 +1893,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 - 界面语言：一次运行只用一种语言，入口定下之后不变（`lib/i18n` 的 `activeLanguage`，再定成别的语言会抛错），`<html lang>`、绝对日期的区域与名称排序（`compareText`）都按它。后端给的是生效的语言：用户选过的，或没选过时按 Windows 显示语言推出的（`UiLanguage::from_system_tag`：`zh-TW`、`zh-HK`、`zh-MO` 与带 Hant 的标签为繁体，其余中文为简体，非中文为英文，读不到为简体）。只有已有译文的语言（`domain/ui-language.ts` 的 `TRANSLATED`）才照用，其余由 `textLanguage` 落回简体中文；界面上可选的语言是 `OFFERED_LANGUAGES`，只有一种时不显示语言选项。现在简体中文、英文、繁体中文都已放开。能改语言的地方有两处：「设置 · 常规」的「界面」卡，以及首次启动向导第一步的下拉。语言行的说明按所显示的语言标 `lang`。
 - 文案模块按语言分表：`X.zh-CN.ts` 是源表，`X.en-US.ts`、`X.zh-TW.ts` 是译表，只放字符串与只做插值的函数；`X.ts` 经 `lib/i18n` 的 `selectCopy` 选出本次语言的那一份，导出名与源表相同，并放按错误码、状态挑句子的函数。译表用 `satisfies Copy<typeof zh.表名>` 约束成与源表同形。译表的顶层常量不取别的文案模块选出来的字符串：覆盖测试在简体环境里加载英文表，取到的会是中文，这类取值放在选择器或函数里。`lib/bundled-file-copy` 是 `lib/` 里唯一的文案表，造错误时才选表，所以入口提前引到它也不会抛错。
 - 不随界面语言变的文字：使用须知与隐私说明的正文只有简体中文，别的语言在页头注明，正文标 `lang="zh-CN"`，繁体界面下照简体的字体显示；游戏日志里落樱写的行、诊断包的 `summary.txt` 与「复制错误信息」复制出的原文是简体；任务的标题、详情与失败原因按写下时的语言存进任务日志，换语言之后旧任务不变。
-- 换界面语言：写配置后重新加载整个界面才生效（`state/ui-reload` 的 `reloadUi`），不做运行中切换：文案表在模块求值时就按语言定下了。有下载任务排队或进行中、或游戏在加载或运行时不能重新加载（`uiReloadBlocker`）：任务列表从任务日志恢复，还在进行的会被记成关闭时中断，后端其实还在跑。
+- 换界面语言：写配置后重新加载整个界面才生效（`state/ui-reload` 的 `reloadUi`），不做运行中切换：文案表在模块求值时就按语言定下了。有下载任务排队或进行中、游戏在加载或运行、启动器更新在下载或安装时不能重新加载（`useUiReloadBlocker`）：任务列表从任务日志恢复，还在进行的会被记成关闭时中断，后端其实还在跑；更新的下载进度与取消按钮只在前端内存里，重新加载后接不回来。
 - 原位显示一条错误用 `state/errors` 的 `errorText`，命令返回值里内嵌的错误记录用 `errorRecordText`：简体中文界面是后端原文，其他语言按错误码从 `copy/backend-errors` 的译表取句，`detail` 里的路径、状态码等写进句子；通知正文照旧经 `describeError`。任务失败记录不带 `detail`，所以 `errorRecord` 在记下时就按界面语言写好正文。
 - 菜单：写明原因（`disabledReason`）的禁用项键盘也能高亮到，高亮时提示气泡写出原因并经 `aria-describedby` 关联，Enter / Space 不执行；没写原因的禁用项照旧跳过。
 - 错误只在最外层统一处理：动作的失败由 `shell/useRunner.ts` 转成通知，渲染错误由外壳和各页面的错误边界接住。
@@ -1963,7 +1963,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 - 任务：更新、回到上一版与处理上次中断的操作是三条任务命令（`update_modpack`、`rollback_modpack`、`finish_modpack_update`），复用 `modpack` 类别，不加任务类别。入队上下文另立一种（`TaskMeta` 的 `modpack_update`），不当成新建：不生占位实例，实例页也不换成安装视图；重启后从任务日志恢复的按命令与 `mode` 推出（`metaFromSpec`），改名时随实例迁移。界面上算更新还是回滚只经 `state/tasks.ts` 的 `modpackTaskOp` 判断（收尾的 `complete` 算更新，`revert` 算回滚），启动入口、取消确认都按它换说法。同一实例同时只排一个（去重键 `modpack_sync|<实例名小写>`）。三条都在 `INSTANCE_TASK_COMMANDS` 里：期间实例借「安装中」的占用，与这个实例上的别的任务互斥，连同基底一起占住（`BASE_HOLDING_COMMANDS`），基底的占用在第一条步骤事件到时重扫；成功后与补全一样留在 landing 里，落地重扫回来之前照旧按安装中派生。更新、回滚、继续完成与回到中断前的版本的按钮共用 `pages/instance/ops.tsx` 的 `modpackUpdateReason`（锁与补全相同，损坏的实例先修复）。
 - 落地：完成通知标题固定（「整合包已更新」「整合包已回滚」），正文的版本号先过滤，有没处理的文件时接一句；「查看」带路由的 `open: "modpack-history"` 跳到整合包卡的更新记录，页面接手后 `replace` 去掉它。失败与取消走通用路径，另让状态与更新记录失效（中途停下会留下未完成的状态）。计划已变、补账取不到、有未完成的操作这类码原样重试必然同样失败，在 `REPEATS_ON_RETRY_CODES` 里，重试置灰。状态层要写的「版本未知」等几句在 `copy/modpack-sync.ts`，整合包卡与弹窗的文案表引用其中的「版本未知」。
 - 界面：概览在统计卡与下方网格之间插入 `pages/instance/modpack/ModpackSection`。平台整合包（Modrinth、CurseForge）由它持有选中的目标版本与差异摘要、更新记录、回到上一版三个弹窗的开关，卡与弹窗只经属性往来（`modpack/types.ts`）；弹窗一直挂着、只切 `open`，退场画完才收起，差异摘要每次打开从头挂载、卸载时取消还在算的计划。记录里点「回到上一版」先关记录再开回滚确认，两层弹窗不叠着。卡上、记录里的「回到上一版」与回滚确认用同一个原因（`card-model.ts` 的 `updateBlockReason`：实例的锁、上次的操作未完成、关了版本隔离），回滚确认自己再等状态读到。本地文件导入的只画不检查更新的卡，不取状态、不挂弹窗。路由带 `open: "modpack-history"` 时实例页不论路由里的标签先按概览画，区块打开记录后交回，页面 `replace` 成不带它的概览路由；实例已不是 Modrinth 整合包时概览直接去掉它。概览上 Mod 预览卡的「全部更新」与 Mod 页一样按整合包记录先标好行，预览里写其中几个来自整合包。
-- 第三方文字：整合包名、版本号、版本名、文件名、路径、Mod 标题都是作者写的，显示前一律经 `domain/third-party-text.ts`：先规整（NFKC，遮字用的全角「＊」不折，后端已遮的字样照原样显示，后端整段隐藏掉的换成当前语言的说法；去掉控制、零宽与双向控制字符），微软登录地址与带登录上下文的登录代码整段隐藏，冒充本产品、微软、Mojang 与官方渠道的字样逐字隐去并标「作者写的名称」，提到系统命令的加警告标记，最后按码点限长。判定用的中文词简体、繁体各列一份，与后端 `pack_signed/subscribe.rs` 的词表保持一致。只要纯文字的地方（任务标题、通知正文、下拉选项）用 `thirdPartyPlain`，界面上用 `pages/shared/ThirdPartyText`，不提供复制。
+- 第三方文字：整合包名、版本号、版本名、文件名、路径、Mod 标题都是作者写的，显示前一律经 `domain/third-party-text.ts`：先规整（NFKC，遮字用的全角「＊」不折，后端已遮的字样照原样显示，后端整段隐藏掉的换成当前语言的说法；去掉控制、零宽与双向控制字符），微软登录地址与带登录上下文的登录代码整段隐藏，冒充本产品、微软、Mojang 与官方渠道的字样逐字隐去并标「作者写的名称」（说明与更新日志标「作者写的说明」），后端先遮好的（自托管整合包的文字）按连续两个以上的「＊」认出，同样标上，提到系统命令的加警告标记，最后按码点限长。判定用的中文词简体、繁体各列一份，与后端 `pack_signed/subscribe.rs` 的词表保持一致。只要纯文字的地方（任务标题、通知正文、下拉选项）用 `thirdPartyPlain`，界面上用 `pages/shared/ThirdPartyText`，不提供复制。
 - 文案守卫：整合包卡与弹窗的文案、第三方文字的说法不写「已过审」「已验证」「安全」「审核通过」（`copy/copy-lint.test.ts` 里限定这几处文件的一条用例）；「安全」在设置、账户与更新器里有正当用法，不进全站的禁用词表。
 
 ## 磁盘布局

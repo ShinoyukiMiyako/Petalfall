@@ -59,6 +59,7 @@ export const LANGUAGE_COPY = {
   blocked: {
     tasks: "下載任務進行中，暫時無法重新載入",
     game: "遊戲執行中，暫時無法重新載入",
+    update: `${APP_NAME_ZH_TW}更新進行中，暫時無法重新載入`,
   },
 } satisfies Copy<typeof zh.LANGUAGE_COPY>;
 

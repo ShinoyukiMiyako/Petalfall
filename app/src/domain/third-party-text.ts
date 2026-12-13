@@ -6,7 +6,7 @@
 import { THIRD_PARTY_COPY } from "../copy/third-party";
 import { APP_NAME, APP_NAME_EN, APP_NAME_ZH_TW } from "../lib/app-info";
 
-export type ThirdPartyField = "project_name" | "version" | "version_name" | "file_name" | "path" | "mod_title" | "member";
+export type ThirdPartyField = "project_name" | "version" | "version_name" | "file_name" | "path" | "mod_title" | "member" | "description";
 
 /** 各种字段显示的上限，按码点计。 */
 export const THIRD_PARTY_LIMITS: Readonly<Record<ThirdPartyField, number>> = {
@@ -17,6 +17,7 @@ export const THIRD_PARTY_LIMITS: Readonly<Record<ThirdPartyField, number>> = {
   path: 160,
   mod_title: 64,
   member: 40,
+  description: 80,
 };
 
 export type ThirdPartyText =
@@ -46,6 +47,12 @@ const CODE_CONTEXT = /微软|微軟|microsoft|登录|登入|登錄|login|link|�
 const IMPERSONATION = /微软|微軟|Microsoft|Mojang|客服|安全中心/;
 const IMPERSONATION_PATTERN = new RegExp([APP_NAME, APP_NAME_ZH_TW, APP_NAME_EN, IMPERSONATION.source].join("|"), "gi");
 
+/**
+ * 遮过字样的痕迹：连续两个以上的遮字，冒充性字样最短两个字。自托管整合包的文字由后端先遮好再送来，前端只能从遮字本身认出。
+ * 单个全角星号多是作者自己写的装饰，不算。
+ */
+const MASKED_WORD = THIRD_PARTY_COPY.mask.repeat(2);
+
 /** 「复制这段，按 Win+R 粘贴」一类骗局会提到的系统命令。 */
 const SYSTEM_COMMAND = /powershell|pwsh|mshta|cmd\.exe|wscript|cscript|rundll32|regsvr32|certutil|win\s*\+\s*r/i;
 
@@ -72,11 +79,8 @@ export function filterThirdParty(raw: string, field: ThirdPartyField): ThirdPart
   if (LOGIN_ADDRESSES.some((address) => probe.includes(address))) return { kind: "hidden" };
   if (hasLoginCode(text, probe)) return { kind: "hidden" };
 
-  let authored = false;
-  const masked = text.replace(IMPERSONATION_PATTERN, (word) => {
-    authored = true;
-    return THIRD_PARTY_COPY.mask.repeat(Array.from(word).length);
-  });
+  const masked = text.replace(IMPERSONATION_PATTERN, (word) => THIRD_PARTY_COPY.mask.repeat(Array.from(word).length));
+  const authored = masked.includes(MASKED_WORD);
   const commandHint = SYSTEM_COMMAND.test(probe);
 
   const points = Array.from(masked);

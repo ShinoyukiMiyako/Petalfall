@@ -8,12 +8,14 @@ import { UI_LANGUAGES, type ConfigDto, type UiLanguage } from "../../../ipc/conf
 import { IpcError } from "../../../ipc/errors";
 import type { RepairResultDto } from "../../../ipc/instances";
 import { GAME_LOG_EVENT } from "../../../ipc/launch";
+import type { UpdateDto, UpdaterInfoDto } from "../../../ipc/system";
 import { APP_NAME } from "../../../lib/app-info";
 import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../../state/appearance";
 import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } from "../../../state/launcher";
 import { sessionById } from "../../../state/selectors";
+import { useUpdater, type UpdaterApi } from "../../../state/updater/useUpdater";
 import { focusByKeyboard, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, settle } from "../../../test/launcher";
@@ -72,6 +74,7 @@ const RELOAD_NOTE = "更改将在重新加载界面后生效";
 let view: Rendered | undefined;
 let nav: NavApi;
 let launcher: LauncherApi;
+let updater: UpdaterApi;
 let config: ConfigDto;
 
 // 整份订阅放在与页面平级的探针里：放进页面的父级会让整页随每次状态变化重渲染，数不出分区自己的订阅
@@ -113,6 +116,11 @@ function InterfaceCardHarness({ languages }: { languages: readonly UiLanguage[] 
   return loaded ? <InterfaceCard languages={languages} /> : null;
 }
 
+function UpdaterProbe() {
+  updater = useUpdater();
+  return null;
+}
+
 /** 只挂「界面」卡，可选的语言由用例给。 */
 async function mountInterfaceCard(languages: readonly UiLanguage[]) {
   view = render(
@@ -120,6 +128,7 @@ async function mountInterfaceCard(languages: readonly UiLanguage[]) {
       <LauncherProvider>
         <ShellProvider>
           <Probe />
+          <UpdaterProbe />
           <InterfaceCardHarness languages={languages} />
           <OverlayRoot />
         </ShellProvider>
@@ -321,6 +330,44 @@ describe("设置页常规分区：界面语言", () => {
     expect(await blockedReason()).toBe("游戏运行中，暂时无法重新加载");
     await click(reloadButton());
     expect(reloadUi).not.toHaveBeenCalled();
+  });
+
+  it("启动器更新下载中：「重新加载」不可用，原因是更新；下载完可用", async () => {
+    const update: UpdateDto = { version: "0.2.0", current_version: "0.1.0", notes: null, date: null, channel: "stable", switch: false };
+    const info: UpdaterInfoDto = {
+      current_version: "0.1.0",
+      supported: true,
+      unsupported_reason: null,
+      package_channel: "stable",
+      preference: "stable",
+      relation: "same",
+      available: update,
+      channel_heads: [],
+      refused: [],
+      downloaded_version: null,
+      downloaded_channel: null,
+      downloaded_intent: null,
+      install_on_exit: false,
+      switch: null,
+    };
+    const downloading = deferred<UpdateDto>();
+    ipc.overrides.set("updater_info", () => info);
+    ipc.overrides.set("download_update", () => downloading.promise);
+    config = configDto({ language: "en-US" });
+    await mountInterfaceCard(UI_LANGUAGES);
+    act(() => void updater.download());
+    await flush();
+    expect(await blockedReason()).toBe(`${APP_NAME}更新进行中，暂时无法重新加载`);
+    await click(reloadButton());
+    expect(reloadUi).not.toHaveBeenCalled();
+
+    ipc.overrides.set("updater_info", () => ({ ...info, downloaded_version: "0.2.0", downloaded_channel: "stable", downloaded_intent: "update" }));
+    await act(async () => {
+      downloading.resolve(update);
+      await settle(20);
+    });
+    await click(reloadButton());
+    expect(reloadUi).toHaveBeenCalledTimes(1);
   });
 });
 

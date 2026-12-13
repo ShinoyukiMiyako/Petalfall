@@ -38,6 +38,9 @@ export const MICROSOFT_FAILURE_COPY = {
     reacquire: "重新获取代码",
     signInAgain: "重新登录",
     openXbox: "打开 xbox.com",
+    openFamily: "打开 Microsoft 家庭",
+    openXboxSite: "打开 Xbox 官网",
+    openMinecraftSite: "打开 Minecraft 官网",
     useOffline: "改用离线账户",
     copyError: "复制错误信息",
   },
@@ -54,7 +57,7 @@ export const MICROSOFT_FAILURE_COPY = {
     body: (xerr: number | null) => (xerr === null ? "请先在 Xbox 官网完成身份验证，然后重试。" : `请先在 Xbox 官网完成身份验证，然后重试（XErr ${xerr}）。`),
   },
   banned: { title: "此 Xbox 账户已被封禁", body: "无法使用该账户登录 Minecraft（XErr 2148916227）。" },
-  noMinecraft: { title: "此账户没有 Minecraft", body: "未找到 Minecraft Java 版的购买记录或游戏档案。如已购买，请先在官方启动器中创建一次档案。" },
+  noMinecraft: { title: "此账户没有 Minecraft", body: "未找到 Minecraft Java 版的购买记录或游戏档案。如已购买，请先在 Minecraft 官网设置档案名称，然后重试。" },
   serviceUnavailable: { title: "微软登录服务暂时不可用", body: "微软服务出现故障，并非账户或网络问题。请稍后重试。" },
   /** 没有专门说法的失败：原文加错误码。 */
   other: { title: "微软登录失败", body: (message: string, code: string) => `${message}（${code}）` },

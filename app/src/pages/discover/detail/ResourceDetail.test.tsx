@@ -1447,6 +1447,22 @@ describe("资源详情：可选前置", () => {
     expect(footNote()).toBe(`已选 1 个实例 · 共 1 个文件待下载 · 约 ${formatBytes(1024)}`);
   });
 
+  it("必需前置的标签只写「前置」，是谁的前置在标签的提示里", async () => {
+    ipc.overrides.set("plan_install", () => ({
+      items: [
+        { version: V2, title: "Sodium", icon_url: null, required_by: null, already_satisfied: false },
+        { version: REI_VERSION, title: "Roughly Enough Items", icon_url: null, required_by: "AANobbMI", already_satisfied: false },
+      ],
+      optional: [],
+      skipped: [],
+    }));
+    await mount(SINGLE);
+    const name = [...dialog().querySelectorAll<HTMLElement>(`.${styles.previewName}`)].find((el) => el.textContent === "Roughly Enough Items");
+    if (name === undefined) throw new Error("预览里没有 REI 这一行");
+    expect(rowText(name)).toBe("Roughly Enough Items前置rei-16");
+    expect(await tagTip(name)).toBe("Sodium 的前置");
+  });
+
   it("换版本后上一版的勾选不带进新请求；点安装时按计划排任务，用的是预览里同一份勾选", async () => {
     await mount(SINGLE);
     act(() => optionalBox().click());

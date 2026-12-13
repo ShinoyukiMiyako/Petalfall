@@ -257,6 +257,7 @@ export const INSTALL_COPY = {
   irisFailed: "無法查詢 Iris 可安裝到哪些實例",
   previewTitle: "將一併安裝",
   previewGroup: (name) => `「${name}」`,
+  requiredTag: "前置",
   requiredBy: (name) => `${name} 的前置`,
   optionalTag: "選用前置",
   optionalOf: (name) => `${name} 的選用前置`,

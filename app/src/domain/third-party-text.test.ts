@@ -79,10 +79,13 @@ describe("第三方文字过滤", () => {
   });
 
   it("后端已遮的全角「＊」原样保留，不随规整折成半角", () => {
-    // 后端遮过之后前端不会再命中冒充字样，所以不标作者写的名称
-    expect(filterThirdParty(`${mask(2)}官方生存服`, "project_name")).toEqual(plainText(`${mask(2)}官方生存服`));
-    expect(filterThirdParty(`${mask(2)}ＡＴＭ１０`, "project_name")).toEqual(plainText(`${mask(2)}ATM10`));
-    expect(thirdPartyPlain(`${mask(9)} ${mask(2)}主服`, "project_name")).toBe(`${mask(9)} ${mask(2)}主服`);
+    expect(filterThirdParty(`${mask(2)}ＡＴＭ１０`, "project_name")).toMatchObject({ kind: "text", text: `${mask(2)}ATM10` });
+  });
+
+  it("后端已遮的名称同样标作者写的名称；作者自己写的单个全角星号不算遮过", () => {
+    expect(filterThirdParty(`${mask(2)}官方生存服`, "project_name")).toEqual({ ...plainText(`${mask(2)}官方生存服`), authored: true });
+    expect(thirdPartyPlain(`${mask(9)} ${mask(2)}主服`, "project_name")).toBe(`${mask(9)} ${mask(2)}主服（${THIRD_PARTY_COPY.authored}）`);
+    expect(filterThirdParty("＊生存服＊", "project_name")).toEqual(plainText("＊生存服＊"));
   });
 
   it("按码点截到上限，超出时末尾换成省略号；四字节的字只算一个", () => {

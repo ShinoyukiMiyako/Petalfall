@@ -11,5 +11,7 @@ export const THIRD_PARTY_COPY = {
   authored: AUTHORED,
   authoredText: (text: string) => `${text}（${AUTHORED}）`,
   authoredWhy: "名稱中冒充他人的字樣已遮蔽。",
+  authoredDescription: "作者寫的說明",
+  authoredDescriptionWhy: "說明中冒充他人的字樣已遮蔽。",
   commandWhy: "此處文字提到了系統命令。請勿依他人要求執行命令。",
 } satisfies Copy<typeof zh.THIRD_PARTY_COPY>;

@@ -264,6 +264,7 @@ export const INSTALL_COPY = {
   irisFailed: "Couldn't check which instances Iris can be installed to",
   previewTitle: "Included in this install",
   previewGroup: (name) => `“${name}”`,
+  requiredTag: "Required",
   requiredBy: (name) => `Required by ${name}`,
   optionalTag: "Optional",
   optionalOf: (name) => `Optional dependency of ${name}`,

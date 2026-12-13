@@ -351,6 +351,16 @@ export const checkUpdate = (): Promise<UpdateDto | null> => invoke<UpdateDto | n
 /** 一个下载源失败的种类。connect、timeout 是网络层失败；http 是非 2xx；signature 是包与签名对不上或签名本身不合法；too_large 是下载的字节超过清单声明的大小。 */
 export type UpdateSourceFailureKind = "connect" | "timeout" | "http" | "signature" | "too_large" | "other";
 
+/** 更新清单给的下载地址没过校验的原因。 */
+export type UpdateUrlRejection = "not_https" | "host_not_allowed" | "has_port" | "has_credentials" | "not_repo_release";
+
+/** 由落樱自己判定的失败原因，limit 为字节数。其余失败来自更新插件，只有原文。 */
+export type UpdateOwnReason =
+  | { kind: "stalled" }
+  | { kind: "over_hard_limit"; limit: number }
+  | { kind: "over_declared_size"; limit: number }
+  | { kind: "url_rejected"; url: string; reason: UpdateUrlRejection };
+
 /** 自更新下载里一个源的失败，见 downloadUpdate 的 detail.sources。 */
 export interface UpdateSourceFailureDto {
   /** 源的短名，同 core-event kind source 的 name。 */
@@ -358,6 +368,8 @@ export interface UpdateSourceFailureDto {
   failure: UpdateSourceFailureKind;
   /** 这个源失败的后端原文。 */
   message: string;
+  /** 落樱自己判定的原因，界面按它写当前语言的句子；更新插件报的失败没有这个键，照写 message。 */
+  own_reason?: UpdateOwnReason;
   /** 这个源失败的原因链（DNS、TCP、TLS 那几层的原文）；没有原因链时后端不写这个键。 */
   causes?: string[];
 }

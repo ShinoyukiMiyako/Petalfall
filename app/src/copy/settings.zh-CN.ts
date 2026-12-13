@@ -2,6 +2,7 @@
 
 import type { AccentName, AppearanceMode } from "../domain/types";
 import type { JavaSource } from "../ipc/java";
+import { APP_NAME } from "../lib/app-info";
 import type { UiReloadBlocker } from "../state/ui-reload";
 
 /** 明暗三档；图标随取值固定（ui 的 MODE_ICON），这里只给名称与说明。 */
@@ -37,5 +38,6 @@ export const INTERFACE_COPY = {
   reloadBlocked: {
     tasks: "下载任务进行中，暂时无法重新加载",
     game: "游戏运行中，暂时无法重新加载",
+    update: `${APP_NAME}更新进行中，暂时无法重新加载`,
   } satisfies Readonly<Record<UiReloadBlocker, string>>,
 } as const;

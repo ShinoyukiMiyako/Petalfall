@@ -259,6 +259,25 @@ describe("SubscribeDialog：链接解析与路由跳转", () => {
     expect(text).toContain("请向服主索取完整链接");
   });
 
+  it("拖进来的订阅链接缺了 #petalfall-key= 时，弹窗一打开就给出与粘贴后相同的提示，改动输入后不再标错", async () => {
+    await mountDialog({ initialUrl: "http://192.168.1.5:8080/packs/manifest.json" });
+
+    expect(urlInput().value).toBe("http://192.168.1.5:8080/packs/manifest.json");
+    expect(dialog().textContent).toContain(PACK_LINK_COPY.error.unknown_host);
+    expect(urlInput().getAttribute("aria-invalid")).toBe("true");
+    expect(callsOf(ipc, "resolve_pack_link")).toEqual([]);
+
+    setInput(urlInput(), "https://modrinth.com/modpack/fabulously-optimized");
+    expect(urlInput().getAttribute("aria-invalid")).not.toBe("true");
+  });
+
+  it("拖进来的平台链接只填进输入框，不带提示", async () => {
+    await mountDialog({ initialUrl: "https://modrinth.com/modpack/fabulously-optimized" });
+
+    expect(urlInput().value).toBe("https://modrinth.com/modpack/fabulously-optimized");
+    expect(dialog().textContent).not.toContain(PACK_LINK_COPY.error.unknown_host);
+  });
+
   it("链接输入框的占位示例列出两个平台与服务器整合包订阅链接的样式", async () => {
     await mountDialog();
     expect(urlInput().placeholder).toBe("https://modrinth.com/…、https://www.curseforge.com/… 或 …#petalfall-key=…");

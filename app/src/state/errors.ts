@@ -23,7 +23,7 @@ import {
   type RepairRefusedDetail,
 } from "../ipc/instances";
 import { PACK_FILE_UNAVAILABLE } from "../ipc/modpack";
-import type { UpdateSourceFailureDto, UpdateSourceFailureKind } from "../ipc/system";
+import type { UpdateOwnReason, UpdateSourceFailureDto, UpdateSourceFailureKind, UpdateUrlRejection } from "../ipc/system";
 import { activeLanguage } from "../lib/i18n";
 import { wordedDataFormat } from "./worded-reasons";
 
@@ -92,11 +92,29 @@ export function networkFailureOf(error: unknown): NetworkFailure | null {
 // 写成以种类为键的表：后端加了种类、IPC 类型跟着加时，这里漏写会在编译期报出来
 const SOURCE_FAILURE_KINDS: Readonly<Record<UpdateSourceFailureKind, true>> = { connect: true, timeout: true, http: true, signature: true, too_large: true, other: true };
 
+const URL_REJECTIONS: Readonly<Record<UpdateUrlRejection, true>> = { not_https: true, host_not_allowed: true, has_port: true, has_credentials: true, not_repo_release: true };
+
+function isOwnReason(value: unknown): value is UpdateOwnReason {
+  if (typeof value !== "object" || value === null) return false;
+  const { kind, limit, url, reason } = value as Record<string, unknown>;
+  switch (kind) {
+    case "stalled":
+      return true;
+    case "over_hard_limit":
+    case "over_declared_size":
+      return typeof limit === "number";
+    case "url_rejected":
+      return typeof url === "string" && typeof reason === "string" && Object.hasOwn(URL_REJECTIONS, reason);
+    default:
+      return false;
+  }
+}
+
 function isSourceFailure(value: unknown): value is UpdateSourceFailureDto {
   if (typeof value !== "object" || value === null) return false;
-  const { source, failure, message, causes } = value as Record<string, unknown>;
+  const { source, failure, message, own_reason: own, causes } = value as Record<string, unknown>;
   const causesOk = causes === undefined || (Array.isArray(causes) && causes.every((cause) => typeof cause === "string"));
-  return typeof source === "string" && typeof failure === "string" && Object.hasOwn(SOURCE_FAILURE_KINDS, failure) && typeof message === "string" && causesOk;
+  return typeof source === "string" && typeof failure === "string" && Object.hasOwn(SOURCE_FAILURE_KINDS, failure) && typeof message === "string" && (own === undefined || isOwnReason(own)) && causesOk;
 }
 
 /**
