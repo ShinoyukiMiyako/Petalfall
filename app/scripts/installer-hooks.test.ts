@@ -226,11 +226,12 @@ describe("安装包配置", () => {
     expect(conf.bundle.windows.webviewInstallMode).toEqual({ type: "embedBootstrapper" });
   });
 
-  // 语言只在安装进度页结束时记进注册表的「Installer Language」，引导程序的静默安装不经过这一页；卸载程序读不到它就弹
-  // LangDLL 的语言框，只有一种语言时 LangDLL 直接取它、不弹框（NSIS 3.11 Contrib/LangDLL/LangDLL.c）。
-  // 向导本身只在 displayLanguageSelector 打开时才弹框。启动器只有中文，不必先问语言。
-  it("向导与卸载程序只有简体中文，不弹语言选择框", () => {
-    expect(conf.bundle.windows.nsis.languages).toEqual(["SimpChinese"]);
+  // NSIS 拿系统显示语言来挑：先找完全对上的，再找主语言相同、排在最前的，都没有就用第一个。所以英文放第一，
+  // 繁体排在简体前面（zh-HK、zh-MO 落到繁体），挑出来的与引导程序、启动器按系统语言定的一致；只差 zh-SG，它在这里
+  // 也落到繁体，Windows 没有这一种显示语言，不必为它另做。
+  // 向导只在 displayLanguageSelector 打开时才弹语言框；卸载程序弹不弹看安装后钩子有没有写语言，见下文。
+  it("向导与卸载程序带英文、繁体、简体三种语言，向导不弹语言选择框", () => {
+    expect(conf.bundle.windows.nsis.languages).toEqual(["English", "TradChinese", "SimpChinese"]);
     expect(conf.bundle.windows.nsis.displayLanguageSelector).toBeUndefined();
   });
 
@@ -413,7 +414,7 @@ describe("更新器静默更新老安装", () => {
   });
 });
 
-describe("安装完成后清掉老键", () => {
+describe("安装完成后清掉老键、记下语言", () => {
   const code = instructions(macroBody("NSIS_HOOK_POSTINSTALL"));
 
   it("编译期核对新键就是模板的 MANUPRODUCTKEY，且和老键不同；写死的卸载项就是模板的 UNINSTKEY", () => {
@@ -432,11 +433,19 @@ describe("安装完成后清掉老键", () => {
 
   it("只删老键和空了的老发布者键", () => {
     const legacy = fileDefine("PETALFALL_LEGACY_DIR_KEY");
-    expect(code.slice(9)).toEqual([
+    expect(code.slice(9, 11)).toEqual([
       'DeleteRegKey HKCU "${PETALFALL_LEGACY_DIR_KEY}"',
       `DeleteRegKey /ifempty HKCU "${legacy.slice(0, legacy.lastIndexOf("\\"))}"`,
     ]);
     // 上面只看了安装后钩子，这里确认整份钩子没有别的删注册表
     expect(hooks.match(/^\s*DeleteReg(?:Key|Value) /gm)).toHaveLength(2);
+  });
+
+  // 卸载程序读不到「Installer Language」就弹 LangDLL 的语言框（MUI 的 MUI_UNGETLANGUAGE），模板只在安装进度页结束时写它，
+  // 静默安装不经过那一页。键名取 MUI 自己读的那三个常量，两边不会写岔
+  it("静默安装也无条件写下卸载程序要读的语言", () => {
+    expect(code.slice(11)).toEqual([
+      'WriteRegStr "${MUI_LANGDLL_REGISTRY_ROOT}" "${MUI_LANGDLL_REGISTRY_KEY}" "${MUI_LANGDLL_REGISTRY_VALUENAME}" $LANGUAGE',
+    ]);
   });
 });
