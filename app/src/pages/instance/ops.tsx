@@ -5,7 +5,7 @@
 import { ACTION_ERROR, LAUNCH_COPY, lockReason } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf, type InstanceLocks } from "../../domain/instance-locks";
-import { instanceNameError, repairExit, repairRefusal } from "../../domain/rules";
+import { instanceNameError, instanceNameNote, repairExit, repairRefusal } from "../../domain/rules";
 import { useRunner } from "../../shell/useRunner";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { activeSession } from "../../state/selectors";
@@ -29,6 +29,8 @@ export interface InstanceOps {
   installing: boolean;
   /** 校验新名字；与当前名字相同（只改大小写也算不同）时为 null。 */
   nameError(name: string): string | null;
+  /** 新名字能用但有条件时的提示（见 rules 的 instanceNameNote）；没有为 null。 */
+  nameNote(name: string): string | null;
   /** 成功返回 true；失败已由统一错误处理报告。 */
   rename(name: string): Promise<boolean>;
   togglePin(): void;
@@ -173,7 +175,8 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
   const work = workLock(installing, inst.activity);
   const name = inst.name;
 
-  const nameError = (next: string) => (next.trim() === name ? null : instanceNameError(next.trim(), ids, id));
+  const nameError = (next: string) => (next.trim() === name ? null : instanceNameError(next.trim(), ids, id, inst.nameOnJavaPath));
+  const nameNote = (next: string) => (next.trim() === name ? null : instanceNameNote(next.trim(), inst));
 
   const rename = async (next: string): Promise<boolean> => {
     const trimmed = next.trim();
@@ -222,6 +225,7 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
     busy,
     installing,
     nameError,
+    nameNote,
     rename,
     togglePin,
     openFolder,

@@ -48,6 +48,7 @@ use crate::error::{CoreError, Result};
 use crate::event::{CoreEvent, EventSink, InstallPhase, emit};
 use crate::facade::Petalfall;
 use crate::instance_install::PhaseAnnouncer;
+use crate::instances::java_readable_name;
 use crate::modpack::{
     InstanceDirCreated, base_install_phases, create_instance_dir, name_error, natural_versions_of,
     remove_instance_dir, validate_instance_name, write_marker,
@@ -1879,7 +1880,10 @@ fn sanitize_instance_name(raw: &str) -> Option<String> {
     let filtered: String = raw
         .chars()
         .filter(|c| {
-            !ILLEGAL_NAME_CHARS.contains(c) && !c.is_control() && !is_invisible_third_party(*c)
+            !ILLEGAL_NAME_CHARS.contains(c)
+                && !c.is_control()
+                && !is_invisible_third_party(*c)
+                && java_readable_name(c.encode_utf8(&mut [0; 4])).is_ok()
         })
         .collect();
     let trimmed = filtered

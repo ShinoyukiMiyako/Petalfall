@@ -107,8 +107,11 @@ export const COVER_LABEL: Readonly<Record<string, string>> = {
 
 // ---------------------------------------------------------------- 实例名与离线用户名
 
-/** 实例名校验的错误文案，按后端规则码一一对应。leading_dot 是后端额外拒绝的一条，文案按同一语气补写。 */
-export const INSTANCE_NAME_ERROR: Readonly<Record<NameRule, string>> = {
+/**
+ * 实例名校验的错误文案，按后端规则码一一对应。leading_dot 是后端额外拒绝的一条，文案按同一语气补写。
+ * Java 读不了的字符（unreadable）要点出是哪一个，在 INSTANCE_NAME_UNREADABLE。
+ */
+export const INSTANCE_NAME_ERROR: Readonly<Record<Exclude<NameRule, "unreadable">, string>> = {
   empty: "请输入实例名称",
   too_long: "名称最多 32 个字",
   illegal_char: '名称中不能包含 \\ / : * ? " < > | 这些字符',
@@ -116,6 +119,16 @@ export const INSTANCE_NAME_ERROR: Readonly<Record<NameRule, string>> = {
   leading_dot: "名称不能以 . 开头",
   duplicate: "已存在同名实例，请使用其他名称",
 };
+
+/** 实例名里有系统编码表示不了、Java 读不了的字符。 */
+export const INSTANCE_NAME_UNREADABLE = {
+  /** 用这个名字一定启动不了，不收。 */
+  error: (char: string) => `此电脑上的 Java 无法读取「${char}」，请更换此字符`,
+  /** 实例此刻没有开启版本隔离，启动时用不到自己的名字：照收，只提示。 */
+  note: (char: string) => `Java 无法读取「${char}」，开启版本隔离后将无法启动`,
+  /** 实例已损坏或设置读不出，说不准启动时用不用得到自己的名字：照收，只提示。 */
+  unsure: (char: string) => `Java 无法读取「${char}」，实例可能无法启动`,
+} as const;
 
 export const OFFLINE_NAME_COPY = {
   /** 未输入时的默认提示。 */

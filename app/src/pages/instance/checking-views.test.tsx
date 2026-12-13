@@ -74,6 +74,7 @@ function makeOps(): InstanceOps {
     busy: false,
     installing: false,
     nameError: () => null,
+    nameNote: () => null,
     rename: async () => true,
     togglePin: vi.fn(),
     openFolder: vi.fn(),

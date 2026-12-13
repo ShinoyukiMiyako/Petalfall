@@ -225,8 +225,8 @@
   display: inline-flex;
 }
 
-/* 改名输入校验出错时，错误叠在标签行的位置上，标签让出来 */
-.heroText:has(> .renameRow[data-invalid]) > .heroChips {
+/* 改名输入校验出错或有提示时，那一句叠在标签行的位置上，标签让出来 */
+.heroText:has(> .renameRow[data-noted]) > .heroChips {
   opacity: 0;
 }
 
@@ -247,9 +247,9 @@
 
 /*
  * 落在输入行下面一个文字列间距处、与标签行同高（标签 22）：不进流，出现、消失时什么都不挪。
- * 接收指针：截断的长错误要悬停看全文；它盖着的标签行此时已淡出，标签本身也不可交互
+ * 接收指针：截断的长句要悬停看全文；它盖着的标签行此时已淡出，标签本身也不可交互
  */
-.renameError {
+.renameNote {
   position: absolute;
   top: calc(100% + var(--sk-space-6));
   right: 0;
@@ -261,6 +261,10 @@
   color: var(--sk-danger);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);
+}
+
+.renameNote[data-tone="warn"] {
+  color: var(--sk-warn);
 }
 
 .tabBar {

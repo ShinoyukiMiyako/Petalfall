@@ -148,7 +148,7 @@ export const MSA_CLIENT_ID_MISSING = {
   fixLabel: "打开设置",
 } as const;
 
-/** 失败修复动作的按钮文字。重新安装加载器与打开设置的两个按钮用别处已有的同一句，不在这里。 */
+/** 失败修复动作的按钮文字。重新安装加载器、打开设置、重命名实例与更换游戏目录的几个按钮用别处已有的同一句，不在这里。 */
 export const FIX_LABEL = {
   downloadJava: (major: number) => `下载 Java ${major}`,
   pickJava: "选择 Java",
@@ -169,6 +169,8 @@ export const FAILURE_TOAST_LABEL = {
   auto_java: "改为自动",
   auto_default_java: "改回自动",
   reinstall_loader: "重新安装",
+  rename_instance: "重命名",
+  change_game_dir: "更换目录",
 } as const;
 
 /**

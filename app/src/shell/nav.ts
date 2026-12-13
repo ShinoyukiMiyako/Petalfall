@@ -40,10 +40,15 @@ export function currentEntry(history: NavHistory): HistoryEntry {
 export const canBack = (history: NavHistory): boolean => history.index > 0;
 export const canForward = (history: NavHistory): boolean => history.index < history.entries.length - 1;
 
-/** 与当前项相同时什么都不做；否则截掉前进分支、压入新项，总长超限丢最早的项。 */
+/**
+ * 与当前项相同时什么都不做；否则截掉前进分支、压入新项，总长超限丢最早的项。人已经在那个实例标签上、这一趟只是带去一件
+ * 进页后直接做的事（open）时，新项顶掉当前项：页面接手后会去掉 open，压着的话历史里就是两个相同的项，后退一下原地不动。
+ */
 export function navGo(history: NavHistory, route: Route): NavHistory {
-  if (sameRoute(currentEntry(history).route, route)) return history;
-  const entries = [...history.entries.slice(0, history.index + 1), { seq: history.nextSeq, route, scrollTop: 0 }];
+  const current = currentEntry(history).route;
+  if (sameRoute(current, route)) return history;
+  const alreadyThere = route.page === "instance" && sameRoute(current, { ...route, open: undefined });
+  const entries = [...history.entries.slice(0, alreadyThere ? history.index : history.index + 1), { seq: history.nextSeq, route, scrollTop: 0 }];
   const overflow = Math.max(0, entries.length - NAV_HISTORY_LIMIT);
   const kept = entries.slice(overflow);
   return { entries: kept, index: kept.length - 1, nextSeq: history.nextSeq + 1 };

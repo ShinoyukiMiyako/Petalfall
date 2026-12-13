@@ -47,7 +47,7 @@ import { findMockSource, type MockPackManifest } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameDir, MOCK_DATA_DIR, mockDownloadRestrictedCurseforgeFiles, mockNewInstanceTemplate, mockWatchDownloadsForCurseforgeFiles, tauriArgError } from "./config";
 import { MOCK_GAME_DIR, argReader, emitCoreEvent, parsePlatform, runMockTask } from "./discover";
-import { NAME_MESSAGES, acquireMockInstance, acquireMockInstanceWithBases, addMockInstance, ensureMockSavesSettledForReading, handlers as instanceHandlers, markMockSavesRead, recordMockExport, mockInstanceFacts, mockInstanceIds, mockInstanceModpack, mockInstanceWorlds, MOCK_INSTALL_STEPS, MOCK_STEP_MS, phase, type MockInstanceHold } from "./instances";
+import { acquireMockInstance, acquireMockInstanceWithBases, addMockInstance, ensureMockSavesSettledForReading, handlers as instanceHandlers, markMockSavesRead, recordMockExport, mockInstanceFacts, mockInstanceIds, mockInstanceModpack, mockInstanceWorlds, mockNameProblem, MOCK_INSTALL_STEPS, MOCK_STEP_MS, phase, type MockInstanceHold } from "./instances";
 import { checkMockModpackUpdate, recordMockModpackImport } from "./modpack-sync";
 import { DISABLED_SUFFIX, ledgerKey, mockInstance, mockModsDir, placeMockPackMods } from "./mods";
 import { isMockTaskCancelled } from "./tasks";
@@ -162,7 +162,8 @@ function checkName(raw: string): { name: string } | { rule: NameRule } {
 }
 
 function nameError(name: string, rule: NameRule): IpcError {
-  return new IpcError("instance_name_invalid", `实例名 ${name} 不可用：${NAME_MESSAGES[rule]}`, { name, rule });
+  const { message, detail } = mockNameProblem(name, rule);
+  return new IpcError("instance_name_invalid", `实例名 ${name} 不可用：${message}`, detail);
 }
 
 function formatOf(path: string): PackFormat {

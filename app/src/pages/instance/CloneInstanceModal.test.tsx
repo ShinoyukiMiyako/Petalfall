@@ -2,13 +2,13 @@
 // 复制实例弹窗：从头图菜单打开、默认名与重名顺延、预检的摘要与提示、拦截项与锁的禁用原因、提交入队复制任务。
 import { MotionGlobalConfig } from "framer-motion";
 import { act, type ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { clonePreviewFromWire } from "../../domain/blockers";
 import { formatBytes } from "../../domain/format";
 import type { ClonePreviewWire } from "../../ipc/clone-upgrade";
 import { IpcError } from "../../ipc/errors";
-import type { InstanceDto } from "../../ipc/instances";
+import { loadNameCharset, type InstanceDto } from "../../ipc/instances";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
@@ -381,6 +381,16 @@ describe("复制实例：主按钮的判定与默认名", () => {
     expect(cloneSubmitReason(undefined, null, { status: "error" })).toBe("实例文件检查失败。请重试后再复制");
     expect(cloneSubmitReason(undefined, null, blocked)).toBe("实例文件夹中有符号链接或目录联接，无法复制");
     expect(cloneSubmitReason(undefined, null, ready)).toBeUndefined();
+  });
+
+  it("默认名里 Java 读不了的字换掉：「副本」读不了时退到原名加序号", async () => {
+    ipc.overrides.set("get_name_charset", () => "生存");
+    await loadNameCharset();
+    onTestFinished(async () => {
+      ipc.overrides.set("get_name_charset", () => null);
+      await loadNameCharset();
+    });
+    expect(defaultCloneName("生存", ["生存"])).toBe("生存 2");
   });
 
   it("默认名：「<原名> 副本」，重名时追加序号", () => {

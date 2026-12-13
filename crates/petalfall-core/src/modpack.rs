@@ -60,6 +60,7 @@ use crate::install::LoaderChoice;
 use crate::instance_install::{
     MarkerSettlement, PhaseAnnouncer, PhaseCursor, now_millis, template_stage,
 };
+use crate::instances::java_readable_name;
 use crate::pack_landing::{ProtectedLanding, protected_landing};
 use crate::pack_sync::hash::{Checksum, ChecksumAlgo, checksum_file};
 use crate::pack_sync::import_ledger::{ImportFacts, ImportedFile, build_import_ledger};
@@ -282,10 +283,12 @@ pub struct InstanceModpack {
     pub recommended_ram_mb: Option<u32>,
 }
 
-/// 校验实例名的写法（不查重），返回去掉首尾空白后的名字。规则与新建、改名是同一套。
+/// 校验导入得到的新实例的名字（不查重），返回去掉首尾空白后的名字。规则与新建、改名是同一套；导入的实例一律隔离，
+/// 名字总落在交给 Java 的路径上，Java 读不了的不收。
 pub fn validate_instance_name(raw: &str) -> std::result::Result<String, NameViolation> {
     let name = raw.trim();
     check_name_format(name)?;
+    java_readable_name(name)?;
     Ok(name.to_owned())
 }
 
@@ -2524,13 +2527,29 @@ pub(crate) mod tests {
     /// 名字长度按 UTF-16 码元算，与新建、改名和界面输入框同一计法：补充平面字符占两个码元。
     #[test]
     fn instance_name_length_counts_utf16_units() {
-        assert_eq!(
-            validate_instance_name(&"\u{1F338}".repeat(16)).as_deref(),
-            Ok("\u{1F338}".repeat(16).as_str())
+        // 正好 32 个码元过得了长度这一关。系统代码页不含它时随后按 Java 读不了拒收，那是另一条规则。
+        assert_ne!(
+            validate_instance_name(&"\u{1F338}".repeat(16)),
+            Err(NameViolation::TooLong)
         );
         assert_eq!(
             validate_instance_name(&"\u{1F338}".repeat(17)),
             Err(NameViolation::TooLong)
+        );
+    }
+
+    /// 导入的实例一律隔离，名字总在交给 Java 的路径上：启动前会被拦下的名字，导入时就不收。
+    #[cfg(windows)]
+    #[test]
+    fn names_java_cannot_read_are_refused_on_import() {
+        let name = "Pack\u{20BB7}";
+        // 系统代码页切成 UTF-8 的机器上什么名字都读得了。
+        let Some(ch) = petalfall_launch::path_char_outside_code_page(Path::new(name)) else {
+            return;
+        };
+        assert_eq!(
+            validate_instance_name(name),
+            Err(NameViolation::UnreadableByJava(ch))
         );
     }
 

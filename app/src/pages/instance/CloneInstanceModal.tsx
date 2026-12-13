@@ -7,7 +7,7 @@ import { useState, type JSX } from "react";
 import { ACTION_ERROR, cloneBlockerReason } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatBytes } from "../../domain/format";
-import { defaultInstanceName, instanceNameError } from "../../domain/rules";
+import { defaultInstanceName, instanceNameError, instanceNameNote } from "../../domain/rules";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
@@ -60,7 +60,8 @@ export function CloneInstanceModal({ inst, lockReason, onClose }: CloneInstanceM
   const [name, setName] = useState(() => defaultCloneName(inst.name, ids));
   // 校验与提交用同一个去掉首尾空格的名字
   const trimmed = name.trim();
-  const nameError = instanceNameError(trimmed, ids);
+  const nameError = instanceNameError(trimmed, ids, null, inst.nameOnJavaPath);
+  const nameNote = instanceNameNote(trimmed, inst);
   const preview = useClonePreview(inst.id);
   const gate = useLoadingGate(preview.status === "loading");
   // 能确认的只有已经摆出来的那份结果：加载门还亮着加载态时（含骨架至少停留的那段）不算回来
@@ -91,7 +92,7 @@ export function CloneInstanceModal({ inst, lockReason, onClose }: CloneInstanceM
   return (
     <Modal open onClose={onClose} closeOnScrim={false} title={CLONE_COPY.title} icon="copy" subtitle={CLONE_COPY.subtitle(inst.name)} size="md" footer={footer} layoutKey={layoutKey}>
       <div ref={bodyReflow} className={styles.body}>
-        <Field label={CLONE_COPY.nameLabel} error={nameError === null ? undefined : nameError} reserve>
+        <Field label={CLONE_COPY.nameLabel} hint={nameNote} error={nameError === null ? undefined : nameError} reserve>
           <TextInput
             size="md"
             value={name}

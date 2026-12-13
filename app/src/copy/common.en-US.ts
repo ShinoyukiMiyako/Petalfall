@@ -101,6 +101,12 @@ export const INSTANCE_NAME_ERROR = {
   duplicate: "An instance with this name already exists. Use another name",
 } satisfies Copy<typeof zh.INSTANCE_NAME_ERROR>;
 
+export const INSTANCE_NAME_UNREADABLE = {
+  error: (char: string) => `Java can't read “${char}” on this computer. Use a different character`,
+  note: (char: string) => `Java can't read “${char}”. The instance won't launch if version isolation is turned on`,
+  unsure: (char: string) => `Java can't read “${char}”. The instance may not launch`,
+} satisfies Copy<typeof zh.INSTANCE_NAME_UNREADABLE>;
+
 export const OFFLINE_NAME_COPY = {
   hint: "3 to 16 English letters, digits, or underscores recommended. Servers show this name when you join",
   empty: "Enter a username",

@@ -1483,6 +1483,7 @@ function placeholderOf(meta: Extract<TaskMeta, { type: "create" | "modpack" }>, 
     worldCount: null,
     resourcePackCount: null,
     isolated: null,
+    nameOnJavaPath: true,
     memoryMb: null,
     modpack: null,
     modpackError: null,
@@ -2179,6 +2180,15 @@ export class LauncherStore {
     return this.getState().instances.map((i) => i.id);
   }
 
+  /**
+   * 实例的名字是否落在启动时交给 Java 的路径上：改名、复制出来的名字据此拦不拦 Java 读不了的字符。
+   * 列表里还没有它（失败的新建留下的半成品、没重扫到）时这里不拦，由后端照盘上的布局判。
+   */
+  private nameOnJavaPath(id: string): boolean {
+    const found = this.getState().instances.find((i) => i.id === id);
+    return found !== undefined && found.nameOnJavaPath;
+  }
+
   /** 正在移到别的游戏目录的实例（见 movingKeys），按派生后的实例列表取：排着的移动任务也算。 */
   private movingInstances(): Set<string> {
     return movingKeys(this.getState().instances);
@@ -2531,7 +2541,7 @@ export class LauncherStore {
    * 界面已校验过，这里是第二道防线，后端开工前照样再校验。
    */
   private enqueueClone(id: string, newName: string): { id: string; fresh: boolean } {
-    const nameError = instanceNameError(newName, this.instanceIds());
+    const nameError = instanceNameError(newName, this.instanceIds(), null, this.nameOnJavaPath(id));
     if (nameError !== null) throw new Error(nameError);
     const title = TASK_TEXT.cloneTitle(id);
     const spec = { command: CLONE_TASK_COMMAND, args: { id, newName } };
@@ -3274,7 +3284,7 @@ export class LauncherStore {
         // 补全会按未完成标记装回升级前的版本，升级记录对不对得上要重读
         invalidateResources(`${UPGRADE_RECORD_RESOURCE}:${id}`);
         // 排在接着启动之前：启动可能停在登录弹窗上不换会话，失败卡留着的话入口只剩再修一次，和修好了对不上
-        this.dismissRepairedFailure(id);
+        this.dismissRepairedFailure(id, ["repair", "reinstall_loader"]);
         if (meta.starter.length > 0) this.enqueueStarter(id, meta.starter, task.gameDir);
         const elsewhere = this.landedElsewhere(task);
         if (elsewhere !== null) {
@@ -4038,12 +4048,12 @@ export class LauncherStore {
     );
   }
 
-  /** 修好了失败横幅说的问题，横幅再留着就是过时的话。账户、网络这些修复管不到的失败下次启动还会撞上，留着。 */
-  private dismissRepairedFailure(id: string): void {
+  /** 失败横幅的主按钮正是刚做完的这件事（done），横幅再留着就是过时的话。这件事管不到的失败（账户、网络）下次启动还会撞上，留着。 */
+  private dismissRepairedFailure(id: string, done: readonly FailureFixKind[]): void {
     const s = sessionOf(this.raw, id);
     if (s === null || s.phase !== "failed" || s.failure === null) return;
     const { fix } = failureCopy(s.failure.code, s.failure.params, { accountName: s.accountName, accountKind: s.accountKind, javaPinned: false });
-    if (fix.kind === "repair" || fix.kind === "reinstall_loader") this.removeSession(s.taskId);
+    if (done.includes(fix.kind)) this.removeSession(s.taskId);
   }
 
   private failLaunch(s: SessionState, code: FailureCode, detail: unknown): void {
@@ -4150,6 +4160,10 @@ export class LauncherStore {
       case "open_client_id_settings":
         // client_id 在常规分区的高级卡片里
         return { to: { page: "settings", section: "general" } };
+      case "rename_instance":
+        return { to: { page: "instance", id: instanceId, tab: "overview", open: "rename" } };
+      case "change_game_dir":
+        return { to: { page: "settings", section: "game" } };
     }
   }
 
@@ -4565,7 +4579,7 @@ export class LauncherStore {
         if (lagged !== null) store.playRecordsLagged(id, lagged);
       },
       async renameInstance(id, name) {
-        const nameError = instanceNameError(name, store.instanceIds(), id);
+        const nameError = instanceNameError(name, store.instanceIds(), id, store.nameOnJavaPath(id));
         if (nameError !== null) throw new Error(nameError);
         // 后端按此刻的快照改名：等它期间切换了目录，迁移也照这一刻的目录来
         const dir = store.currentGameDir();
@@ -4582,6 +4596,7 @@ export class LauncherStore {
         invalidateResources("play-stats");
         invalidateResources("servers");
         store.migrateRenamed(id, newId, dir);
+        store.dismissRepairedFailure(newId, ["rename_instance"]);
         // 旧名字下的排查结论不跟过去，也不留给之后同名的新实例
         forgetBisectOutcome(dir, id);
         store.scheduleJournal();

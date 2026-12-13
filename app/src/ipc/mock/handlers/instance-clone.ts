@@ -5,12 +5,11 @@
 
 import { INSTANCE_CLONE_BLOCKED_ERROR_CODE, type CloneBlockerWire, type CloneOutcomeDto } from "../../clone-upgrade";
 import { IpcError } from "../../errors";
-import { checkInstanceName } from "../../instances";
 import type { InstallPhase } from "../../../domain/types";
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameDir } from "./config";
-import { NAME_MESSAGES, acquireMockInstance, cloneMockInstance, mockClonePreview, mockInstanceIds, MOCK_INSTALL_STEPS, MOCK_STEP_MS, notReadyMessage, phase, type MockInstanceHold } from "./instances";
+import { acquireMockInstance, checkMockName, cloneMockInstance, mockClonePreview, MOCK_INSTALL_STEPS, MOCK_STEP_MS, notReadyMessage, phase, type MockInstanceHold } from "./instances";
 import { cloneMockMods } from "./mods";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
@@ -51,12 +50,6 @@ function blockerText(blocker: CloneBlockerWire): string {
     case "insufficient_space":
       return `磁盘空间不足：需要 ${sizeText(blocker.needed)}，可用 ${sizeText(blocker.available)}`;
   }
-}
-
-/** 与后端 check_new_instance_name 一致：按实例名规则校验，不分大小写查重；detail 带 field、rule 与名字。 */
-function checkNewName(name: string): void {
-  const rule = checkInstanceName(name, mockInstanceIds());
-  if (rule !== null) throw new IpcError("invalid_argument", `实例名称「${name}」不可用：${NAME_MESSAGES[rule]}`, { field: "name", rule, name });
 }
 
 function cancelled(): IpcError {
@@ -100,7 +93,7 @@ async function cloneInstance(args: MockArgs): Promise<CloneOutcomeDto> {
     throw error;
   }
   try {
-    checkNewName(newName);
+    checkMockName(newName, null, id);
     const preview = mockClonePreview(id);
     const blocker = preview.blockers[0];
     if (blocker !== undefined) throw new IpcError(INSTANCE_CLONE_BLOCKED_ERROR_CODE, `无法复制实例「${id}」：${blockerText(blocker)}`, { id, blocker });

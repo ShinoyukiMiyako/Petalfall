@@ -2,22 +2,40 @@
 // 代理服务器的主机与端口。
 // 纯函数，页面、流程、启动入口与状态层共用同一份。
 
-import { INSTANCE_NAME_ERROR, MODPACK_REIMPORT_COPY, OFFLINE_NAME_COPY } from "../copy/flows";
+import { INSTANCE_NAME_ERROR, INSTANCE_NAME_UNREADABLE, MODPACK_REIMPORT_COPY, OFFLINE_NAME_COPY } from "../copy/flows";
 import { checkProxyHost, normalizeProxyHost, PROXY_PORT_RANGE, type ProxyHostRule } from "../ipc/config";
-import { checkInstanceName, ILLEGAL_NAME_CHARS, INSTANCE_NAME_MAX_UNITS } from "../ipc/instances";
+import { checkInstanceName, ILLEGAL_NAME_CHARS, INSTANCE_NAME_MAX_UNITS, unreadableNameChar } from "../ipc/instances";
 import type { JavaInstallationDto } from "../ipc/java";
 import type { InstanceSummary, Settings } from "./adapt";
 
 // ---------------------------------------------------------------- 实例名
 
 /**
- * 实例名校验，返回第一条不满足的中文错误；全部满足为 null。规则与后端落盘前的校验逐条一致（大小写不敏感的重名、
- * Windows 保留名、结尾的点与空格）。改名时 currentId 传实例自己的 id，只改大小写不算重名。
+ * 实例名校验，返回第一条不满足的错误；全部满足为 null。规则与后端落盘前的校验逐条一致（大小写不敏感的重名、
+ * Windows 保留名、结尾的点与空格、Java 读不了的字符）。改名时 currentId 传实例自己的 id，只改大小写不算重名；改名与复制时
+ * onJavaPath 传现有实例的 nameOnJavaPath，为 false 时 Java 读不了的字符不拦，由 instanceNameNote 提示。
  */
-export function instanceNameError(name: string, existingIds: readonly string[], currentId: string | null = null): string | null {
-  const rule = checkInstanceName(name, existingIds, currentId);
-  return rule === null ? null : INSTANCE_NAME_ERROR[rule];
+export function instanceNameError(name: string, existingIds: readonly string[], currentId: string | null = null, onJavaPath = true): string | null {
+  const rule = checkInstanceName(name, existingIds, currentId, onJavaPath);
+  if (rule === null) return null;
+  if (rule !== "unreadable") return INSTANCE_NAME_ERROR[rule];
+  const ch = unreadableNameChar(name);
+  if (ch === null) throw new Error(`「${name}」判为 Java 读不了，却没有读不了的字符`);
+  return INSTANCE_NAME_UNREADABLE.error(ch);
 }
+
+/**
+ * 改名与复制时，名字含 Java 读不了的字符却不拦（nameOnJavaPath 为 false）的提示，别的情形为 null。没隔离的现在能启动，开启版本
+ * 隔离后就启动不了；隔离读不出来的（已损坏、设置读不出）说不准，它们修好之后名字多半就在交给 Java 的路径上，不能说成现在没事。
+ */
+export function instanceNameNote(name: string, inst: Pick<InstanceSummary, "nameOnJavaPath" | "isolated">): string | null {
+  const ch = inst.nameOnJavaPath ? null : unreadableNameChar(name);
+  if (ch === null) return null;
+  return inst.isolated === null ? INSTANCE_NAME_UNREADABLE.unsure(ch) : INSTANCE_NAME_UNREADABLE.note(ch);
+}
+
+/** 后备名自己也是 Java 读不了的字时用它：中文界面配别的语言的系统，「整合包」整个用不了。 */
+const ASCII_FALLBACK_NAME = "Instance";
 
 /** 按 UTF-16 码元截到上限（与校验的计法一致），不切开代理对：放不下整个字就整个不要。 */
 function fitUnits(name: string, maxUnits: number): string {
@@ -32,7 +50,7 @@ function fitUnits(name: string, maxUnits: number): string {
 const trimEdges = (name: string): string => name.replace(/^[\s.]+/u, "").replace(/[\s.]+$/u, "");
 
 function cleanName(raw: string): string {
-  const replaced = [...raw].map((ch) => (ILLEGAL_NAME_CHARS.includes(ch) || /\p{Cc}/u.test(ch) ? " " : ch)).join("");
+  const replaced = [...raw].map((ch) => (ILLEGAL_NAME_CHARS.includes(ch) || /\p{Cc}/u.test(ch) || unreadableNameChar(ch) !== null ? " " : ch)).join("");
   let name = trimEdges(fitUnits(trimEdges(replaced.replace(/ {2,}/g, " ")), INSTANCE_NAME_MAX_UNITS));
   // 设备名（CON、NUL、COM1…）带扩展名时，在后面追加什么都还是保留名；点换成空格后不再带扩展名，追加序号就能避开
   if (checkInstanceName(name, []) === "reserved") name = trimEdges(name.replace(/\./g, " ").replace(/ {2,}/g, " "));
@@ -40,14 +58,14 @@ function cleanName(raw: string): string {
 }
 
 /**
- * 把外来的名称（整合包名等）整理成能直接提交的默认实例名。Windows 不允许的字符与控制字符换成空格、连续空格并成一个，
- * 去掉开头与结尾的点和空白，按长度上限截断；整理完什么都不剩时用 fallback。与现有实例不分大小写重名，或本身是 Windows
- * 保留的设备名时，依次追加「 2」「 3」…，追加之后仍不超过上限：截短的是名字本身，序号不截。
+ * 把外来的名称（整合包名等）整理成能直接提交的默认实例名。Windows 不允许的字符、控制字符与 Java 读不了的字符换成空格、
+ * 连续空格并成一个，去掉开头与结尾的点和空白，按长度上限截断；整理完什么都不剩时用 fallback。与现有实例不分大小写重名，
+ * 或本身是 Windows 保留的设备名时，依次追加「 2」「 3」…，追加之后仍不超过上限：截短的是名字本身，序号不截。
  */
 export function defaultInstanceName(raw: string, existingIds: readonly string[], fallback: string): string {
-  const cleaned = cleanName(raw);
-  const base = cleaned === "" ? cleanName(fallback) : cleaned;
-  if (base === "") throw new Error(`默认实例名的后备名「${fallback}」整理后是空的`);
+  const candidates = [raw, fallback, ...(unreadableNameChar(fallback) === null ? [] : [ASCII_FALLBACK_NAME])];
+  const base = candidates.map(cleanName).find((name) => name !== "");
+  if (base === undefined) throw new Error(`默认实例名的后备名「${fallback}」整理后是空的`);
   // 序号候选不会撞上别的规则，只可能与现有实例重名，所以最多试到现有实例数 + 1 个序号就一定有空位
   for (let n = 1; n <= existingIds.length + 2; n++) {
     const suffix = n === 1 ? "" : ` ${n}`;

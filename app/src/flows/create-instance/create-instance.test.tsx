@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
 import { act } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { DEFAULT_COVER } from "../../art/iso/covers";
-import { coverLabel, INSTANCE_NAME_ERROR, SLOW_LOADING_HINT } from "../../copy/flows";
+import { coverLabel, INSTANCE_NAME_ERROR, INSTANCE_NAME_UNREADABLE, SLOW_LOADING_HINT } from "../../copy/flows";
 import { SLOW_HINT_MS } from "../../domain/limits";
 // 版本清单、加载器版本、Java 这几条查询落到假后端。静态引入让假后端在首个查询之前就加载完：
 // 几条查询同时触发桥里的动态引入时，后到的会拿到还没执行完的模块。
 import { IpcError } from "../../ipc/errors";
+import { loadNameCharset } from "../../ipc/instances";
 import { fade, springAt } from "../../lib/motion";
 import type { JavaInstallationDto } from "../../ipc/java";
 import type { ManifestDto } from "../../state/queries/catalog";
@@ -272,6 +273,23 @@ describe("新建实例：名称", () => {
     setInput(nameInput(), "周末生存");
     expect(button(CREATE_COPY.next).disabled).toBe(false);
     expect(dialog().textContent).toContain("4/32");
+  });
+
+  it("含 Java 读不了的字符：点名是哪个字符并挡住下一步；同样读不了的建议名称不摆出来", async () => {
+    ipc.overrides.set("get_name_charset", () => "建筑创造");
+    await loadNameCharset();
+    onTestFinished(async () => {
+      ipc.overrides.set("get_name_charset", () => null);
+      await loadNameCharset();
+    });
+    await mount();
+    const ideas = () => [...dialog().querySelectorAll("button")].map((b) => b.textContent).filter((text) => CREATE_COPY.name.ideas.some((idea) => idea === text));
+    expect(ideas()).toEqual(["建筑创造"]);
+    setInput(nameInput(), "建筑 한글");
+    expect(dialog().textContent).toContain(INSTANCE_NAME_UNREADABLE.error("한"));
+    expect(button(CREATE_COPY.next).disabled).toBe(true);
+    setInput(nameInput(), "建筑 2");
+    expect(button(CREATE_COPY.next).disabled).toBe(false);
   });
 
   it("灵感片填入名称，预览随之更新；Enter 进入下一步", async () => {

@@ -38,10 +38,10 @@ export type Route =
       id: string;
       tab: InstanceTab;
       /**
-       * 进页后直接打开整合包卡的更新记录（整合包更新、回滚完成通知的「查看」）。页面接手后用 replace 去掉它，
-       * 后退、前进不会再次打开。
+       * 进页后直接做的事：modpack-history 打开整合包卡的更新记录（整合包更新、回滚完成通知的「查看」），rename 在头图就地改名
+       * （启动失败的「重命名实例」）。页面接手后用 replace 去掉它，后退、前进不会再次打开。
        */
-      open?: "modpack-history";
+      open?: "modpack-history" | "rename";
     }
   | {
       page: "discover";

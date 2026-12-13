@@ -844,6 +844,8 @@ function ManageCard({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps }) 
   useEffect(() => setName(inst.name), [inst.name]);
   const changed = name.trim() !== inst.name;
   const error = changed ? ops.nameError(name) : null;
+  const hint = changed ? ops.nameNote(name) : null;
+  const nameNote = error !== null ? error : hint !== null ? hint : SETTINGS_COPY.nameNote;
   const renameReason = lockReason(ops.locks.rename, "rename");
   const repairReason = ops.repairReason;
   const deleteReason = lockReason(ops.locks.delete, "delete");
@@ -863,14 +865,14 @@ function ManageCard({ inst, ops }: { inst: InstanceSummary; ops: InstanceOps }) 
     <Card padding="lg" className={styles.settingsWide}>
       <CardHeader icon="box" title={SETTINGS_COPY.manageTitle} />
       <div>
-        {/* 校验错误换进说明位：说明槽常驻原来的说明占位，格高取它与当前错误里高的那条（现有的错误都比它短），
+        {/* 校验错误与提示换进说明位：说明槽常驻原来的说明占位，格高取它与当前这条里高的那条（现有的错误与提示都比它短），
             出错、改对时这一行不变高，下面的行与危险区不跳 */}
         <SettingRow
           title={SETTINGS_COPY.nameTitle}
           description={
             <NoteSlot
-              current={error === null ? SETTINGS_COPY.nameNote : error}
-              options={error === null ? [SETTINGS_COPY.nameNote] : [SETTINGS_COPY.nameNote, error]}
+              current={nameNote}
+              options={[SETTINGS_COPY.nameNote, nameNote]}
               tone={error === null ? undefined : "danger"}
             />
           }

@@ -3,6 +3,7 @@ import type { ClonePreviewWire, NotReadyReasonDto } from "../../clone-upgrade";
 import { IpcError } from "../../errors";
 import {
   checkInstanceName,
+  unreadableNameChar,
   LOADER_CHOICES,
   type BackupKind,
   type BackupResultDto,
@@ -100,7 +101,7 @@ const GIB = 1024 * MB;
 /** 后端的备份根（<游戏目录>/.petalfall/backups）；ipc/ 引用不到元数据目录名常量，mock 按后端的布局写一份。 */
 const MOCK_BACKUPS_ROOT = "D:/Games/.minecraft/.petalfall/backups";
 
-export const NAME_MESSAGES: Record<NameRule, string> = {
+export const NAME_MESSAGES: Record<Exclude<NameRule, "unreadable">, string> = {
   empty: "请输入实例名称",
   too_long: "名称最多 32 个字",
   illegal_char: '名称中不能包含 \\ / : * ? " < > | 这些字符',
@@ -108,6 +109,21 @@ export const NAME_MESSAGES: Record<NameRule, string> = {
   leading_dot: "名称不能以 . 开头",
   duplicate: "已存在同名实例，请使用其他名称",
 };
+
+/** 名称不满足一条规则时的说明与 detail，与后端一致：Java 读不了的带上是哪个字符。 */
+export function mockNameProblem(name: string, rule: NameRule): { message: string; detail: { rule: NameRule; name: string; char?: string } } {
+  if (rule !== "unreadable") return { message: NAME_MESSAGES[rule], detail: { rule, name } };
+  const char = unreadableNameChar(name);
+  if (char === null) throw new Error(`mock：「${name}」里没有 Java 读不了的字符`);
+  return { message: `此电脑上的 Java 无法读取「${char}」，请更换此字符`, detail: { rule, name, char } };
+}
+
+/** 假装系统代码页只表示得了这些非 ASCII 字符；null 为什么字符都表示得了。 */
+let nameCharset: string | null = null;
+
+export function setMockNameCharset(charset: string | null): void {
+  nameCharset = charset;
+}
 
 const LOADER_NAMES: Record<LoaderChoice, string> = {
   fabric: "Fabric",
@@ -138,6 +154,7 @@ type DerivedField =
   | "world_count"
   | "resource_pack_count"
   | "isolated"
+  | "name_on_java_path"
   | "modpack"
   | "modpack_error"
   | "signed_pack"
@@ -615,17 +632,17 @@ function requireInstance(id: string): MockInstance {
   return found;
 }
 
-function nameError(name: string, rule: NameRule): IpcError {
-  return new IpcError("invalid_argument", `实例名称「${name}」不可用：${NAME_MESSAGES[rule]}`, { field: "name", rule, name });
-}
-
-function checkName(name: string, current: string | null): void {
+/** 与后端的改名、新建与复制一致：按实例名规则校验，不分大小写查重。like 是照着谁的布局判 Java 读不读得了，新建为 null。 */
+export function checkMockName(name: string, current: string | null, like: string | null): void {
   const rule = checkInstanceName(
     name,
     instances.map((i) => i.dto.id),
     current,
+    like === null || nameOnJavaPathOf(requireInstance(like)),
   );
-  if (rule) throw nameError(name, rule);
+  if (rule === null) return;
+  const { message, detail } = mockNameProblem(name, rule);
+  throw new IpcError("invalid_argument", `实例名称「${name}」不可用：${message}`, { field: "name", ...detail });
 }
 
 /** 同一实例上几件事并行时的先后：实例自己的事（备份存档也算）最要紧，Mod 与设置的改动其次，被当作基底最后，与后端的 report_rank 一致。 */
@@ -859,6 +876,11 @@ function isolatedOf(instance: MockInstance): boolean {
   return instance.dto.loaders.some((l) => l.kind !== "optifine" && l.kind !== "liteloader") || !instance.dto.is_release;
 }
 
+/** 与后端一致：没有继承别的版本、或隔离的实例，名字落在启动时交给 Java 的路径上；损坏的不算。 */
+function nameOnJavaPathOf(instance: MockInstance): boolean {
+  return instance.dto.status === "ready" && (instance.inheritsFrom === null || isolatedOf(instance));
+}
+
 /** 同一输入得同一串 length 位小写十六进制：每 8 位一轮 FNV-1a，各轮只靠输入前缀的轮次区分。 */
 function stableHex(text: string, length: number): string {
   let out = "";
@@ -904,6 +926,7 @@ function toDto(instance: MockInstance): InstanceDto {
     // 数的是 list_instance_content 给出的同一份资源包表，概览按它占位的行数与读到之后的行数对得上
     resource_pack_count: ready ? instance.content.resource_packs.length : null,
     isolated: ready ? isolatedOf(instance) : null,
+    name_on_java_path: nameOnJavaPathOf(instance),
     modpack: instance.modpack,
     modpack_error: null,
     signed_pack: instance.signedPack ?? false,
@@ -1383,7 +1406,7 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
     throw new IpcError("loader_version_not_found", `${LOADER_NAMES[loader]} 暂无适用于 ${mcVersion} 的可用 loader 版本`);
   }
   ensureMockGameDir(args, "install_version");
-  checkName(name, null);
+  checkMockName(name, null, null);
   const release = acquire(name, "installing");
   try {
     beginMockTask(taskId);
@@ -1594,7 +1617,7 @@ function renamableMisnamed(instance: MockInstance): string | null {
   if (instance.misnamedJson === null) return null;
   const { name } = instance.misnamedJson;
   const existing = instances.map((i) => i.dto.id);
-  return checkInstanceName(name, existing, instance.dto.id) === null ? name : null;
+  return checkInstanceName(name, existing, instance.dto.id, nameOnJavaPathOf(instance)) === null ? name : null;
 }
 
 async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
@@ -2292,6 +2315,7 @@ async function moveInstance(args: MockArgs): Promise<MoveOutcomeDto> {
 }
 
 export const handlers: MockHandlers = {
+  get_name_charset: () => nameCharset,
   // 与后端一样按小写 id 的码位顺序排，不按语言区域排序。
   list_instances: () =>
     instances.map(toDto).sort((a, b) => {
@@ -2422,7 +2446,7 @@ export const handlers: MockHandlers = {
     try {
       if (!sameKey) releaseNew = acquire(newName, "renaming");
       const instance = requireInstance(id);
-      checkName(newName, id);
+      checkMockName(newName, id, id);
       if (id === newName) return { id };
       ensureNoDependents(id);
       const misnamed = instance.misnamedJson;
@@ -2564,6 +2588,7 @@ export function reset(): void {
   savesWriters.length = 0;
   mockRevealedPaths.length = 0;
   exportedFiles.clear();
+  nameCharset = null;
 }
 
 interface InstancesSnapshot {

@@ -109,6 +109,7 @@ describe("同一个码下的几种情形", () => {
     [{ reason: "plugin_preview_expired" }, "The installation preview has expired. Choose the plugin again."],
     [{ reason: "plugin_changed", id: "clock-plus" }, "The plugin clock-plus was just changed. Try again."],
     [{ field: "name", rule: "too_long", name: "a".repeat(33) }, "Names can have up to 32 characters"],
+    [{ field: "name", rule: "unreadable", name: "한글", char: "한" }, "Java can't read “한” on this computer. Use a different character"],
     [{ field: "pack_name", rule: "too_long", max: 64 }, "The modpack name can have up to 64 characters."],
     [{ field: "version", rule: "empty" }, "Enter a version number."],
     [{ field: "summary", rule: "too_long", max: 256 }, "The summary can have up to 256 characters."],

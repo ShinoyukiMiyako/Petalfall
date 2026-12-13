@@ -933,6 +933,8 @@ pub struct InstanceDto {
     pub resource_pack_count: Option<u32>,
     /// 隔离的生效值；何时为 null 同 mod_count。
     pub isolated: Option<bool>,
+    /// 名字是否落在启动时交给 Java 的路径上。是的话改名、复制不收 Java 读不了的字符，不是的话收，界面给提示。
+    pub name_on_java_path: bool,
     pub description: Option<String>,
     pub cover: Option<String>,
     /// 封面方块用的玩家图片在材质协议 `/cover/` 下的取图键；没设、设置读不出或文件不见了为 null。
@@ -1464,6 +1466,7 @@ fn instance_dto(
         world_count: None,
         resource_pack_count: None,
         isolated: None,
+        name_on_java_path: summary.version.name_is_on_java_path(),
         description,
         cover,
         // 取图键要登记进材质服务，由 list_instances_with 补上；色调跟着取图键走，一起补
@@ -1709,6 +1712,13 @@ pub(crate) fn parse_loader_choice(name: &str) -> Result<LoaderChoice, CommandErr
 }
 
 // ---------------------------------------------------------------- 列表、设置、内容
+
+/// 实例名里除 ASCII 外 Java 读得了的字符，按码点排，界面在输入时据此提示；什么字符都读得了时为 null。只随系统代码页
+/// 变，改系统代码页要重启系统，界面启动时读一次。新建、导入、复制与改名落盘前照同一条规则再查一遍。
+#[tauri::command]
+pub async fn get_name_charset() -> Result<Option<String>, CommandError> {
+    Ok(petalfall_core::command_line_charset())
+}
 
 /// 列出全部实例：版本、加载器、设置、未完成标记、Mod 文件数、创建时间与正在做的事一次给齐。
 #[tauri::command]
