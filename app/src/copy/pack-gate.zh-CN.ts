@@ -80,6 +80,8 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   askModeSerialOnly: (serial: number) => `发现新版本（序号 ${serial}），当前为每次更新前询问`,
   /** 只因改选可选组而确认时的副标题，此时整合包没有新版本。 */
   groupsChangedSubtitle: "可选组的选择已更改，启动前需要确认",
+  /** 同上，整合包卡上点「立即更新」时。 */
+  groupsChangedUpdateSubtitle: "可选组的选择已更改，更新前需要确认",
   groupsAdded: (names: readonly string[]) => `将添加可选组：${names.join("、")}`,
   groupsRemoved: (names: readonly string[]) => `将移除可选组：${names.join("、")}`,
   notice: {

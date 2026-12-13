@@ -4,6 +4,8 @@
 // - takedown：当前版本已从平台撤下，按是否已用此版本启动过区分普通警告与账户安全提示（后者附微软账户安全设置入口），
 //   按允许集合提供「回到上一版」「改用新版本 / 较早版本」「仍然按现有文件启动」「取消」；
 // - blocked：命中安全吊销列表或平台恶意标记，绝不提供「仍然启动」；工程吊销不提供「回到上一版」，只给「停用整合包的 Mod 后转为普通实例」与「取消」。
+// 整合包卡上「立即更新」挂出的同一张卡（purpose 为 update）不启动游戏：底栏去掉启动类的按钮，「更新并启动」改为「更新」。
+// 签名档有新版本时，服主写的更新说明放在正文最后。
 //
 // 第三方文字（版本号、工程名、Mod 标题、文件名、路径）显示前一律经 thirdPartyPlain 或 ThirdPartyText 过滤。
 // 关闭弹窗保留上一次提示内容、只把 open 置为 false，让 Modal 完整播完退场动画；开着时被新请求顶替则换 requestKey 重做聚焦。
@@ -22,6 +24,7 @@ import { cx } from "../lib/util";
 import {
   allowedPackGateChoices,
   answerPackGate,
+  signedLaunchPreviousOnly,
   usePackGatePrompt,
   type BlockCauseDto,
   type PackGateChoice,
@@ -218,8 +221,10 @@ interface PackGateModalProps {
 
 function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGateModalProps) {
   const openExternal = useExternalLinkOpener();
-  const { verdict } = prompt;
-  const allowed = new Set(allowedPackGateChoices(verdict));
+  const { verdict, purpose } = prompt;
+  const allowed = new Set(allowedPackGateChoices(verdict, purpose));
+  // 整合包卡上「立即更新」打开的卡：只更新、不启动，底栏没有启动类的按钮
+  const launching = purpose === "launch";
 
   let icon: ReactNode;
   let title: string;
@@ -261,15 +266,7 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
         break;
       }
 
-      const offlineAskOnly =
-        signed !== null &&
-        signedBlock === null &&
-        verdict.reasons.length === 0 &&
-        signed.confirm.length === 0 &&
-        signed.notices.some((n) => n.kind === "unreachable" && n.ask);
-      const launchPreviousOnly = (signedBlock !== null && signedBlock.kind !== "signer_revoked") || offlineAskOnly;
-
-      if (launchPreviousOnly && signed !== null) {
+      if (signedLaunchPreviousOnly(verdict) && signed !== null) {
         icon = (
           <span className={signedBlock !== null && signedBlockTone(signedBlock) === "danger" ? styles.dangerBase : styles.warnBase}>
             <Icon name="alert" size={20} />
@@ -289,9 +286,11 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
             <Button variant="ghost" onClick={onClose} data-gate-choice="cancel" {...{ [AUTOFOCUS_ATTR]: "" }}>
               {PACK_GATE_COPY.confirm.cancel}
             </Button>
-            <Button variant="secondary" onClick={() => onAnswer("launch_current")} data-gate-choice="launch_current">
-              {SIGNED_SYNC_NOTICE_COPY.launchPrevious}
-            </Button>
+            {allowed.has("launch_current") && (
+              <Button variant="secondary" onClick={() => onAnswer("launch_current")} data-gate-choice="launch_current">
+                {SIGNED_SYNC_NOTICE_COPY.launchPrevious}
+              </Button>
+            )}
             {allowed.has("enable_restricted") && (
               <Button variant="primary" onClick={() => onAnswer("enable_restricted")} data-gate-choice="enable_restricted">
                 {SIGNED_SYNC_NOTICE_COPY.enableRestrictedAndUpdate}
@@ -306,19 +305,23 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
       const groupsChanged = signed !== null && signed.confirm.some((reason) => reason.kind === "groups_changed");
       icon = "modpack";
       title = PACK_GATE_COPY.confirm.title;
-      subtitle = groupsChanged ? SIGNED_SYNC_NOTICE_COPY.groupsChangedSubtitle : PACK_GATE_COPY.confirm.subtitle(version);
+      if (groupsChanged) subtitle = launching ? SIGNED_SYNC_NOTICE_COPY.groupsChangedSubtitle : SIGNED_SYNC_NOTICE_COPY.groupsChangedUpdateSubtitle;
+      else subtitle = launching ? PACK_GATE_COPY.confirm.subtitle(version) : PACK_GATE_COPY.confirm.updateSubtitle(version);
       layoutKey = `confirm:${requestKey}:${verdict.plan_digest}`;
       body = <ConfirmBody reasons={verdict.reasons} summary={verdict.summary} signed={signed} />;
+      // 初始焦点落在不改动整合包的那个键上：启动前是按当前版本启动，立即更新时是取消
       footer = (
         <div className={styles.footerGroup}>
-          <Button variant="ghost" onClick={onClose} data-gate-choice="cancel">
+          <Button variant="ghost" onClick={onClose} data-gate-choice="cancel" {...(launching ? {} : { [AUTOFOCUS_ATTR]: "" })}>
             {PACK_GATE_COPY.confirm.cancel}
           </Button>
-          <Button variant="secondary" onClick={() => onAnswer("launch_current")} data-gate-choice="launch_current" {...{ [AUTOFOCUS_ATTR]: "" }}>
-            {PACK_GATE_COPY.confirm.launchCurrent}
-          </Button>
+          {launching && (
+            <Button variant="secondary" onClick={() => onAnswer("launch_current")} data-gate-choice="launch_current" {...{ [AUTOFOCUS_ATTR]: "" }}>
+              {PACK_GATE_COPY.confirm.launchCurrent}
+            </Button>
+          )}
           <Button variant="primary" onClick={() => onAnswer("update_and_launch")} data-gate-choice="update_and_launch">
-            {PACK_GATE_COPY.confirm.updateAndLaunch}
+            {launching ? PACK_GATE_COPY.confirm.updateAndLaunch : PACK_GATE_COPY.confirm.update}
           </Button>
         </div>
       );
@@ -377,9 +380,11 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
       );
       footer = (
         <div className={styles.footerSplit}>
-          <Button variant="ghost" onClick={() => onAnswer("launch_anyway")} data-gate-choice="launch_anyway">
-            {PACK_GATE_COPY.takedown.launchAnyway}
-          </Button>
+          {allowed.has("launch_anyway") && (
+            <Button variant="ghost" onClick={() => onAnswer("launch_anyway")} data-gate-choice="launch_anyway">
+              {PACK_GATE_COPY.takedown.launchAnyway}
+            </Button>
+          )}
           <div className={styles.footerGroup}>
             <Button variant="ghost" onClick={onClose} data-gate-choice="cancel" {...{ [AUTOFOCUS_ATTR]: "" }}>
               {PACK_GATE_COPY.takedown.cancel}

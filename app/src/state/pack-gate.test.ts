@@ -35,6 +35,7 @@ const EMPTY_SUMMARY: PlanSummaryDto = {
 
 const CONFIRM_PROMPT: PackGatePrompt = {
   instanceId: "pack-a",
+  purpose: "launch",
   verdict: {
     kind: "confirm",
     version_id: "v2",
@@ -47,6 +48,7 @@ const CONFIRM_PROMPT: PackGatePrompt = {
 
 const TAKEDOWN_PROMPT: PackGatePrompt = {
   instanceId: "pack-b",
+  purpose: "launch",
   verdict: {
     kind: "takedown",
     version_label: "1.0.0",
@@ -107,35 +109,42 @@ describe("门禁卡容器", () => {
   });
 
   it("各卡允许的选择按规则约束：吊销卡不许仍然启动，工程吊销不许回到上一版", async () => {
-    expect(allowedPackGateChoices(CONFIRM_PROMPT.verdict)).toEqual(["update_and_launch", "launch_current", "cancel"]);
-    expect(allowedPackGateChoices(TAKEDOWN_PROMPT.verdict)).toEqual(["roll_back", "use_latest", "launch_anyway", "cancel"]);
+    expect(allowedPackGateChoices(CONFIRM_PROMPT.verdict, "launch")).toEqual(["update_and_launch", "launch_current", "cancel"]);
+    expect(allowedPackGateChoices(TAKEDOWN_PROMPT.verdict, "launch")).toEqual(["roll_back", "use_latest", "launch_anyway", "cancel"]);
     expect(
-      allowedPackGateChoices({
-        kind: "takedown",
-        version_label: "1.0.0",
-        launched_with_it: false,
-        can_roll_back: false,
-        latest: null,
-      }),
+      allowedPackGateChoices(
+        {
+          kind: "takedown",
+          version_label: "1.0.0",
+          launched_with_it: false,
+          can_roll_back: false,
+          latest: null,
+        },
+        "launch",
+      ),
     ).toEqual(["launch_anyway", "cancel"]);
 
     expect(
-      allowedPackGateChoices({
-        kind: "blocked",
-        cause: { kind: "revoked_version" },
-        can_roll_back: true,
-      }),
+      allowedPackGateChoices(
+        {
+          kind: "blocked",
+          cause: { kind: "revoked_version" },
+          can_roll_back: true,
+        },
+        "launch",
+      ),
     ).toEqual(["roll_back", "detach", "cancel"]);
 
     const projectRevoked: PackGatePrompt = {
       instanceId: "pack-c",
+      purpose: "launch",
       verdict: {
         kind: "blocked",
         cause: { kind: "revoked_project" },
         can_roll_back: true,
       },
     };
-    expect(allowedPackGateChoices(projectRevoked.verdict)).toEqual(["detach", "cancel"]);
+    expect(allowedPackGateChoices(projectRevoked.verdict, "launch")).toEqual(["detach", "cancel"]);
 
     const pending = askPackGate(projectRevoked);
     expect(() => answerPackGate("launch_anyway")).toThrow(/不允许选择/);
@@ -149,6 +158,7 @@ describe("门禁卡容器", () => {
   it("签名密钥被吊销（signer_revoked）：即使落入 blocked(can_roll_back=true) 或 confirm，状态层也只允许 detach 与 cancel", async () => {
     const blockedSigned: PackGatePrompt = {
       instanceId: "signed-revoked-b",
+      purpose: "launch",
       verdict: {
         kind: "blocked",
         cause: { kind: "revoked_version" },
@@ -156,7 +166,7 @@ describe("门禁卡容器", () => {
         signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [], update_notes: null },
       },
     };
-    expect(allowedPackGateChoices(blockedSigned.verdict)).toEqual(["detach", "cancel"]);
+    expect(allowedPackGateChoices(blockedSigned.verdict, "launch")).toEqual(["detach", "cancel"]);
     const p1 = askPackGate(blockedSigned);
     expect(() => answerPackGate("roll_back")).toThrow(/不允许选择/);
     expect(() => answerPackGate("launch_anyway")).toThrow(/不允许选择/);
@@ -165,6 +175,7 @@ describe("门禁卡容器", () => {
 
     const confirmSigned: PackGatePrompt = {
       instanceId: "signed-revoked-c",
+      purpose: "launch",
       verdict: {
         kind: "confirm",
         version_id: "v2",
@@ -175,7 +186,7 @@ describe("门禁卡容器", () => {
         signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [], update_notes: null },
       },
     };
-    expect(allowedPackGateChoices(confirmSigned.verdict)).toEqual(["detach", "cancel"]);
+    expect(allowedPackGateChoices(confirmSigned.verdict, "launch")).toEqual(["detach", "cancel"]);
     const p2 = askPackGate(confirmSigned);
     expect(() => answerPackGate("launch_current")).toThrow(/不允许选择/);
     expect(() => answerPackGate("update_and_launch")).toThrow(/不允许选择/);
@@ -186,6 +197,7 @@ describe("门禁卡容器", () => {
   it("下载设置未开启（restricted_files_disabled）：只允许开启并更新、按上次的内容启动与取消，不许直接更新", async () => {
     const restricted: PackGatePrompt = {
       instanceId: "signed-restricted",
+      purpose: "launch",
       verdict: {
         kind: "confirm",
         version_id: "signed-1-13",
@@ -196,14 +208,42 @@ describe("门禁卡容器", () => {
         signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [], update_notes: null },
       },
     };
-    expect(allowedPackGateChoices(restricted.verdict)).toEqual(["enable_restricted", "launch_current", "cancel"]);
+    expect(allowedPackGateChoices(restricted.verdict, "launch")).toEqual(["enable_restricted", "launch_current", "cancel"]);
     // 其余确认卡不给这个选择
-    expect(allowedPackGateChoices(CONFIRM_PROMPT.verdict)).not.toContain("enable_restricted");
+    expect(allowedPackGateChoices(CONFIRM_PROMPT.verdict, "launch")).not.toContain("enable_restricted");
 
     const pending = askPackGate(restricted);
     expect(() => answerPackGate("update_and_launch")).toThrow(/不允许选择/);
     answerPackGate("enable_restricted");
     expect(await pending).toBe("enable_restricted");
+  });
+
+  it("整合包卡上「立即更新」挂出的卡不给任何启动类的选择：确认只剩更新与取消，离线时只剩取消", async () => {
+    expect(allowedPackGateChoices(CONFIRM_PROMPT.verdict, "update")).toEqual(["update_and_launch", "cancel"]);
+    expect(allowedPackGateChoices(TAKEDOWN_PROMPT.verdict, "update")).toEqual(["roll_back", "use_latest", "cancel"]);
+
+    const signedConfirm = (signed: NonNullable<Extract<PackGatePrompt["verdict"], { kind: "confirm" }>["signed"]>): PackGatePrompt["verdict"] => ({
+      kind: "confirm",
+      version_id: "signed-1-13",
+      version_label: "1.5.0",
+      plan_digest: "",
+      reasons: [],
+      summary: EMPTY_SUMMARY,
+      signed,
+    });
+    expect(allowedPackGateChoices(signedConfirm({ confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [], update_notes: null }), "update")).toEqual([
+      "enable_restricted",
+      "cancel",
+    ]);
+    expect(allowedPackGateChoices(signedConfirm({ confirm: [], block: { kind: "signature_invalid" }, notices: [], update_notes: null }), "update")).toEqual(["cancel"]);
+    expect(
+      allowedPackGateChoices(signedConfirm({ confirm: [], block: null, notices: [{ kind: "unreachable", serial: 12, ask: true }], update_notes: null }), "update"),
+    ).toEqual(["cancel"]);
+
+    const pending = askPackGate({ ...CONFIRM_PROMPT, purpose: "update" });
+    expect(() => answerPackGate("launch_current")).toThrow(/不允许选择/);
+    answerPackGate("update_and_launch");
+    expect(await pending).toBe("update_and_launch");
   });
 });
 

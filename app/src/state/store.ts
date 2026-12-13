@@ -121,7 +121,7 @@ import { forgetBisectOutcome } from "./crash-bisect";
 import { describeError, errorRecord, errorRecordText, errorText, gameDirDataRejectionOf, itemFailureReason } from "./errors";
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type LoginState } from "./login";
 import { network as appNetwork, type NetworkMonitor } from "./online";
-import { askPackGate, cancelPackGateFor, renamePackGatePrompt, requestAutoFollow } from "./pack-gate";
+import { allowedPackGateChoices, askPackGate, cancelPackGateFor, renamePackGatePrompt, requestAutoFollow, type PackGateChoice } from "./pack-gate";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
 import { LAUNCHER_SETTINGS_RESOURCE } from "./queries/foreign";
 import { MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "./queries/modpack";
@@ -611,6 +611,12 @@ export interface LauncherActions {
    * 同一实例同时只排一个（重复时只提示）。完成通知带「查看」，跳到整合包卡的更新记录。
    */
   updateModpack(spec: ModpackUpdateSpec): Promise<void>;
+  /**
+   * 签名档整合包卡上的「立即更新」：与启动前走同一套检查、确认卡与更新任务，更新完不启动游戏。known 是卡上刚检查出、
+   * 正显示着的结论，就地确认时照它挂确认卡，不再联网检查。没有可应用的更新、确认卡上只能取消或在卡上点了取消时，
+   * 把这次的结论交回卡上显示；排上了任务或作了别的选择时返回 null。
+   */
+  updateSignedPackNow(id: string, known?: PackGateVerdictDto): Promise<PackGateVerdictDto | null>;
   rollbackModpack(spec: ModpackRollbackSpec): Promise<void>;
   finishModpackUpdate(spec: ModpackFinishSpec): Promise<void>;
   /** 整合包的跟随级别；写完让整合包状态失效重读。 */
@@ -941,6 +947,17 @@ function loaderOfArg(value: string | null): LoaderKind {
 /** 整合包版本号在任务详情与通知里的写法：第三方文字先过滤；导入时不知道（null）写「版本未知」。 */
 function packVersion(versionNumber: string | null): string {
   return versionNumber === null ? MODPACK_SYNC_COPY.versionUnknown : thirdPartyPlain(versionNumber, "version");
+}
+
+/** 门禁结论落定之后接着做什么：启动前检查放行就启动、更新完接着启动；整合包卡上的「立即更新」只更新。 */
+type GateFollowUp =
+  | { kind: "launch"; accountUuid: string; quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean }
+  | { kind: "update" };
+
+/** 启动类的选择只出现在启动前检查的门禁卡上（allowedPackGateChoices 按来源去掉了它们），立即更新的卡交回它就是违约。 */
+function launchFollowUp(follow: GateFollowUp, choice: PackGateChoice): Extract<GateFollowUp, { kind: "launch" }> {
+  if (follow.kind !== "launch") throw new Error(`立即更新的门禁卡不提供 ${choice}`);
+  return follow;
 }
 
 /** 重启后恢复的任务没有入队时的上下文，按命令参数推出能推出的部分。 */
@@ -3699,7 +3716,34 @@ export class LauncherStore {
     // 进入门禁卡等待前先占住 packGatePending，再清 packChecks，保证重入拦截无空窗
     if (needsPrompt) this.packGatePending.add(curId);
     this.clearPackCheck(curId, token);
-    await this.applyPackGateVerdict(id, renameMark, accountUuid, quickPlay, sameAccountConfirmed, verdict);
+    await this.applyPackGateVerdict(id, renameMark, { kind: "launch", accountUuid, quickPlay, sameAccountConfirmed }, verdict);
+  }
+
+  /**
+   * 签名档整合包卡上的「立即更新」。从检查到确认卡作答一直占着 packGatePending：这期间点启动按重入挡掉，
+   * 不会并行再跑一遍启动前检查、排出第二个更新任务。
+   */
+  private async runUpdateNow(id: string, known: PackGateVerdictDto | undefined): Promise<PackGateVerdictDto | null> {
+    this.instance(id);
+    if (this.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
+    // 启动前检查或它的门禁卡正占着这个实例：同一个新版本由那边处理
+    if (this.raw.packChecks[id] !== undefined || this.packGatePending.has(id)) return null;
+    const renameMark = this.renames.length;
+    const currentId = () => this.renamedSince(id, renameMark);
+    this.packGatePending.add(id);
+    try {
+      let verdict = known;
+      if (verdict === undefined) {
+        verdict = await packGateIpc.packGateCheck(id, "full");
+        // 检查会记下核对时刻，也可能见到新清单
+        invalidateResources(signedStatusKey(currentId()));
+        invalidateResources(modpackSyncStatusKey(currentId()));
+      }
+      if (this.disposed) return null;
+      return await this.applyPackGateVerdict(id, renameMark, { kind: "update" }, verdict);
+    } finally {
+      this.packGatePending.delete(currentId());
+    }
   }
 
   private clearPackCheck(id: string, token?: number): void {
@@ -3770,13 +3814,14 @@ export class LauncherStore {
     }
   }
 
+  /** launchAfter：启动前检查排的更新，做完接着启动；「立即更新」排的不带。 */
   private enqueueGateUpdate(
     id: string,
     versionId: string,
     versionLabel: string,
     planDigest: string,
     confirmed: readonly string[],
-    launchAfter: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean },
+    launchAfter: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean } | undefined,
   ): void {
     const inst = this.instance(id);
     const packName = inst.modpack?.name ?? inst.name;
@@ -3794,7 +3839,11 @@ export class LauncherStore {
     this.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: { command: UPDATE_MODPACK_COMMAND, args } }, "update", launchAfter);
   }
 
-  private async enqueueGateRollback(id: string, renameMark: number, launchAfter: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean }): Promise<void> {
+  private async enqueueGateRollback(
+    id: string,
+    renameMark: number,
+    launchAfter: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean } | undefined,
+  ): Promise<void> {
     const beforeId = this.renamedSince(id, renameMark);
     this.instance(beforeId);
     if (this.sessionActiveFor(beforeId)) throw new Error(STATE_ERROR_COPY.gameRunning(beforeId));
@@ -3846,35 +3895,36 @@ export class LauncherStore {
     }
   }
 
-  private async applyPackGateVerdict(
-    initialId: string,
-    renameMark: number,
-    accountUuid: string,
-    quickPlay: launchIpc.QuickPlayArg | null,
-    sameAccountConfirmed: boolean,
-    verdict: PackGateVerdictDto,
-  ): Promise<void> {
+  /**
+   * 按门禁结论放行、排更新或挂出门禁卡。立即更新（follow 为 update）不启动游戏：放行的结论原样交回；门禁卡上除了取消
+   * 没有别的可选时不挂卡，也把结论交回；在卡上点了取消同样交回。交回的结论由整合包卡显示，其余情形返回 null。
+   */
+  private async applyPackGateVerdict(initialId: string, renameMark: number, follow: GateFollowUp, verdict: PackGateVerdictDto): Promise<PackGateVerdictDto | null> {
     const currentId = () => this.renamedSince(initialId, renameMark);
+    const launchAfter = follow.kind === "launch" ? { quickPlay: follow.quickPlay, sameAccountConfirmed: follow.sameAccountConfirmed } : undefined;
     switch (verdict.kind) {
       case "proceed": {
+        if (follow.kind === "update") return verdict;
         const curId = currentId();
         if (this.getState().instances.some((i) => i.id === curId)) {
           this.handlePackGateNotice(curId, verdict.notice);
           this.handleSignedGateNotices(curId, verdict.signed?.notices);
         }
-        await this.launchAfterPackGate(curId, quickPlay, sameAccountConfirmed, accountUuid);
-        return;
+        await this.launchAfterPackGate(curId, follow.quickPlay, follow.sameAccountConfirmed, follow.accountUuid);
+        return null;
       }
       case "update": {
         const curId = currentId();
-        if (this.sessionActiveFor(curId)) return;
+        if (this.sessionActiveFor(curId)) return null;
         this.handleSignedGateNotices(curId, verdict.signed?.notices);
-        this.enqueueGateUpdate(curId, verdict.version_id, verdict.version_label, verdict.plan_digest, [], { quickPlay, sameAccountConfirmed });
-        return;
+        this.enqueueGateUpdate(curId, verdict.version_id, verdict.version_label, verdict.plan_digest, [], launchAfter);
+        return null;
       }
       case "confirm":
       case "takedown":
       case "blocked": {
+        const purpose = follow.kind === "launch" ? "launch" : "update";
+        if (follow.kind === "update" && allowedPackGateChoices(verdict, purpose).every((choice) => choice === "cancel")) return verdict;
         let holdingPending = true;
         const releasePending = () => {
           if (!holdingPending) return;
@@ -3882,37 +3932,35 @@ export class LauncherStore {
           this.packGatePending.delete(currentId());
         };
         try {
-          const choice = await askPackGate({ instanceId: currentId(), verdict });
+          const choice = await askPackGate({ instanceId: currentId(), verdict, purpose });
           const curId = currentId();
-          if (this.disposed || choice === "cancel") return;
+          if (this.disposed) return null;
+          // 立即更新的卡上点了取消：这次检查的结论照样交回整合包卡显示，卡上还可以就地确认
+          if (choice === "cancel") return follow.kind === "update" ? verdict : null;
           if (choice === "update_and_launch" && verdict.kind === "confirm") {
-            if (this.sessionActiveFor(curId)) return;
-            this.enqueueGateUpdate(
-              curId,
-              verdict.version_id,
-              verdict.version_label,
-              verdict.plan_digest,
-              verdict.reasons.map((r) => r.key),
-              { quickPlay, sameAccountConfirmed },
-            );
-            return;
+            if (this.sessionActiveFor(curId)) return null;
+            this.enqueueGateUpdate(curId, verdict.version_id, verdict.version_label, verdict.plan_digest, verdict.reasons.map((r) => r.key), launchAfter);
+            return null;
           }
           if (choice === "launch_current") {
+            const launch = launchFollowUp(follow, choice);
             releasePending();
-            await this.launchAfterPackGate(curId, quickPlay, sameAccountConfirmed, accountUuid);
-            return;
+            await this.launchAfterPackGate(curId, launch.quickPlay, launch.sameAccountConfirmed, launch.accountUuid);
+            return null;
           }
           if (choice === "enable_restricted") {
             await this.actions.updateSettings({ downloadRestrictedCurseforgeFiles: true });
-            if (this.disposed) return;
-            // 重跑的放行要过启动拦截链，占着会被当成重入挡掉；重跑同步占上 packChecks，放开与占上之间没有空窗
+            if (this.disposed) return null;
+            // 重跑的放行要过启动拦截链，占着会被当成重入挡掉；重跑同步占上 packChecks，放开与占上之间没有空窗。
+            // 立即更新的重跑同样先放开，它进门时自己再占上
             releasePending();
-            await this.runPackGate(currentId(), accountUuid, quickPlay, sameAccountConfirmed, "full");
-            return;
+            if (follow.kind === "update") return await this.runUpdateNow(currentId(), undefined);
+            await this.runPackGate(currentId(), follow.accountUuid, follow.quickPlay, follow.sameAccountConfirmed, "full");
+            return null;
           }
           if (choice === "roll_back") {
-            await this.enqueueGateRollback(initialId, renameMark, { quickPlay, sameAccountConfirmed });
-            return;
+            await this.enqueueGateRollback(initialId, renameMark, launchAfter);
+            return null;
           }
           if (choice === "use_latest") {
             invalidateResources(`${MODPACK_UPDATE_RESOURCE}:${curId}`);
@@ -3924,26 +3972,27 @@ export class LauncherStore {
                 packHash: null,
               });
             }
-            return;
+            return null;
           }
           if (choice === "launch_anyway") {
+            const launch = launchFollowUp(follow, choice);
             this.instance(curId);
             const untilMs = await packGateIpc.packGateAcknowledgeTakedown(curId);
-            if (this.disposed) return;
+            if (this.disposed) return null;
             const afterAckId = currentId();
             if (this.getState().instances.some((i) => i.id === afterAckId)) {
               const hint = PACK_GATE_COPY.notice.takedownAcknowledgedHint(formatDate(untilMs));
               this.set((raw) => ({ packEntryHints: { ...raw.packEntryHints, [afterAckId]: hint } }));
             }
             releasePending();
-            await this.launchAfterPackGate(afterAckId, quickPlay, sameAccountConfirmed, accountUuid);
-            return;
+            await this.launchAfterPackGate(afterAckId, launch.quickPlay, launch.sameAccountConfirmed, launch.accountUuid);
+            return null;
           }
           if (choice === "detach") {
             const inst = this.instance(curId);
             if (inst.signedPack === true || verdict.signed?.block?.kind === "signer_revoked") {
               await packSignedIpc.unsubscribeSigned(curId, true);
-              if (this.disposed) return;
+              if (this.disposed) return null;
               const afterDetachId = currentId();
               this.modsChanged(afterDetachId);
               invalidateResources(signedStatusKey(afterDetachId));
@@ -3951,10 +4000,10 @@ export class LauncherStore {
               this.set((raw) => ({ packEntryHints: omitRecordKey(raw.packEntryHints, afterDetachId) }));
               await this.fetchInstances();
               this.pushToast("success", SIGNED_NOTICE_COPY.unsubscribed.title, SIGNED_NOTICE_COPY.unsubscribed.body);
-              return;
+              return null;
             }
             const outcome = await packGateIpc.detachModpack(curId);
-            if (this.disposed) return;
+            if (this.disposed) return null;
             const afterDetachId = currentId();
             this.modsChanged(afterDetachId);
             for (const prefix of [MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_UPDATE_RESOURCE]) {
@@ -3963,8 +4012,9 @@ export class LauncherStore {
             this.set((raw) => ({ packEntryHints: omitRecordKey(raw.packEntryHints, afterDetachId) }));
             await this.fetchInstances();
             this.pushToast("success", PACK_GATE_COPY.detached.title, PACK_GATE_COPY.detached.body(outcome.disabled));
-            return;
+            return null;
           }
+          throw new Error(`门禁卡 ${verdict.kind} 交回了无法处理的选择 ${choice}`);
         } finally {
           releasePending();
         }
@@ -4637,6 +4687,9 @@ export class LauncherStore {
         const args = { id, versionId: spec.target.versionId, planDigest: spec.planDigest, confirmed: [...spec.confirmed], choices: spec.choices };
         const detail = TASK_TEXT.modpackUpdateDetail(packVersion(spec.fromVersion), packVersion(spec.target.versionNumber), id);
         store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: { command: UPDATE_MODPACK_COMMAND, args } }, "update");
+      },
+      async updateSignedPackNow(id, known) {
+        return store.runUpdateNow(id, known);
       },
       async rollbackModpack(spec) {
         const id = spec.instanceId;

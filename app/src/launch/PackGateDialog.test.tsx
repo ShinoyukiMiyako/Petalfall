@@ -126,10 +126,11 @@ function kvValue(label: string): string {
   return dd.textContent;
 }
 
-function ask(prompt: PackGatePrompt): Promise<PackGateChoice> {
+/** 不写来源的按启动前检查挂卡。 */
+function ask(prompt: Omit<PackGatePrompt, "purpose"> & { purpose?: PackGatePrompt["purpose"] }): Promise<PackGateChoice> {
   let pending!: Promise<PackGateChoice>;
   act(() => {
-    pending = askPackGate(prompt);
+    pending = askPackGate({ purpose: "launch", ...prompt });
   });
   return pending;
 }
@@ -686,6 +687,52 @@ describe("门禁弹窗：自托管签名整合包", () => {
     expect(hidden?.textContent).not.toContain("microsoft.com/link");
     await click(choiceButton("cancel"));
     expect(await second).toBe("cancel");
+  });
+
+  it("整合包卡上「立即更新」挂出的确认卡：不提供任何启动类的选择，主按钮是「更新」，初始焦点在「取消」", async () => {
+    const pending = ask({
+      instanceId: "signed-1",
+      purpose: "update",
+      verdict: {
+        kind: "confirm",
+        version_id: "signed-1-15",
+        version_label: "1.5.0",
+        plan_digest: "d-signed-15",
+        reasons: [],
+        summary: makeSummary(),
+        signed: { confirm: [{ kind: "ask_mode", serial: 15, version: "1.5.0" }], block: null, notices: [], update_notes: null },
+      },
+    });
+
+    expect(heading().subtitle).toBe(PACK_GATE_COPY.confirm.updateSubtitle("1.5.0"));
+    expect(choiceButtons().map((b) => [b.dataset.gateChoice, b.textContent])).toEqual([
+      ["cancel", PACK_GATE_COPY.confirm.cancel],
+      ["update_and_launch", PACK_GATE_COPY.confirm.update],
+    ]);
+    expect(document.activeElement).toBe(choiceButton("cancel"));
+
+    await click(choiceButton("update_and_launch"));
+    expect(await pending).toBe("update_and_launch");
+  });
+
+  it("「立即更新」遇到下载设置未开启：只给「取消」与「开启并更新」，没有「按上次的内容启动」", async () => {
+    const pending = ask({
+      instanceId: "signed-restricted",
+      purpose: "update",
+      verdict: {
+        kind: "confirm",
+        version_id: "signed-1-13",
+        version_label: "1.5.0",
+        plan_digest: "",
+        reasons: [],
+        summary: makeSummary(),
+        signed: { confirm: [], block: { kind: "restricted_files_disabled", count: 4 }, notices: [], update_notes: null },
+      },
+    });
+
+    expect(choiceButtons().map((b) => b.dataset.gateChoice)).toEqual(["cancel", "enable_restricted"]);
+    await click(choiceButton("enable_restricted"));
+    expect(await pending).toBe("enable_restricted");
   });
 
   it("改选可选组的确认卡不说发现新版本，列出增减的组并支持更新并启动", async () => {
