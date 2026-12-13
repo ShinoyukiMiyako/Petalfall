@@ -1608,6 +1608,7 @@ describe("发现页：整合包", () => {
       mods: [],
       optional_extras: [],
       blocked_files: [],
+      left_out: [],
     }));
     ipc.overrides.set("install_modpack", () => new Promise(() => {}));
     await mount();
@@ -1721,6 +1722,7 @@ describe("发现页：整合包", () => {
         mods: packMods(96),
         optional_extras: [],
         blocked_files: [],
+        left_out: [],
       };
     });
     ipc.overrides.set("install_modpack", () => new Promise(() => {}));
@@ -1733,7 +1735,7 @@ describe("发现页：整合包", () => {
     act(() => buttonByText("读取", dialog()).click());
     await flush();
     expect(callsOf(ipc, "preview_modpack")).toEqual([{ path: "D:\\Downloads\\pack.mrpack" }]);
-    expect(dialog().textContent).toContain("此压缩包中未找到 modrinth.index.json 或 manifest.json，可能不是整合包");
+    expect(dialog().textContent).toContain("此压缩包中未找到可识别的整合包清单，可能不是整合包");
 
     broken = false;
     act(() => buttonByText("读取", dialog()).click());
@@ -2006,6 +2008,7 @@ describe("发现页：本地整合包的三种入口", () => {
     mods: packMods(10),
     optional_extras: [],
     blocked_files: [],
+    left_out: [],
   });
   const fire = (event: WindowDropEvent) =>
     act(async () => {
@@ -2177,7 +2180,7 @@ describe("发现页：本地整合包的三种入口", () => {
     await flush();
     await fire({ type: "drop", content: { kind: "files", paths: ["D:\\a.png", "D:\\b.jar"] } });
     expect(callsOf(ipc, "preview_modpack")).toEqual([{ path: "D:\\a.png" }]);
-    expect(dialog().textContent).toContain("只支持 .mrpack 与 CurseForge 导出的 .zip");
+    expect(dialog().textContent).toContain("只支持 .mrpack 与 .zip 文件");
     expect(dropZone()).toBeDefined();
   });
 
@@ -2239,7 +2242,7 @@ describe("发现页：本地整合包的三种入口", () => {
   it("已有读取错误时再读：等待期错误照旧留着，很快又失败就原地换成新原因；读得慢时读取面露出才收起", async () => {
     const { IpcError } = await import("../../ipc/errors");
     const CORRUPT = "文件不完整或已损坏，请重新下载后重试";
-    const EXTENSION = "只支持 .mrpack 与 CurseForge 导出的 .zip";
+    const EXTENSION = "只支持 .mrpack 与 .zip 文件";
     let gate = deferred<void>();
     let code = "modpack_corrupt";
     ipc.overrides.set("preview_modpack", () =>

@@ -118,7 +118,7 @@ export const DROP_COPY = {
   authServerHint: "Drop to add the authentication server",
   packLinkHint: "Drop to subscribe to the modpack",
   modsHint: "Drop to add mods",
-  notModpack: { title: "This file isn't a modpack", body: "Only .mrpack files and .zip files exported from CurseForge are supported" },
+  notModpack: { title: "This file isn't a modpack", body: "Only .mrpack and .zip files are supported" },
   jarElsewhere: { title: "Drop mods on an instance's Mods tab", body: "Open the instance, switch to the Mods tab, then drop them there" },
   modsLocked: "Can't add mods right now",
 } satisfies Copy<typeof zh.DROP_COPY>;

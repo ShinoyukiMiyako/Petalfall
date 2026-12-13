@@ -11,10 +11,10 @@ use petalfall_core::modpack::BundledJar;
 use petalfall_core::{
     is_safe_file_name, BlockedFile, BundleReason, ClaimReport, DiscardedImport, EventSink,
     ExportBundledMod, ExportExtra, ExportMatch, GameSessions, ImportSelection, InstanceDirCreated,
-    InstanceModpack, MarkerError, MarkerSettlement, ModpackExportOptions, ModpackExportOutcome,
-    ModpackExportPreview, ModpackExportTarget, ModpackInstallOutcome, ModpackPreview,
-    ModpackSource, ModpackSummary, ModpackUpdateCheck, PackFileAvailability, PackFileOrigin,
-    PackFormat, PackLoader, PackModEntry, Petalfall,
+    InstanceModpack, LeftOut, MarkerError, MarkerSettlement, ModpackExportOptions,
+    ModpackExportOutcome, ModpackExportPreview, ModpackExportTarget, ModpackInstallOutcome,
+    ModpackPreview, ModpackSource, ModpackSummary, ModpackUpdateCheck, PackFileAvailability,
+    PackFileOrigin, PackFormat, PackLoader, PackModEntry, Petalfall,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -77,6 +77,9 @@ pub struct ModpackPreviewDto {
     pub bundled_jars: Vec<BundledJarDto>,
     /// 要到 CurseForge 网页手动下载、还没认领到的文件；不为空时导入会以 distribution_blocked 失败。
     pub blocked_files: Vec<BlockedFileDto>,
+    /// 包里写着、导入时不采用的内容，每项 `{ kind }`，组件另带 `name`：jvm_args、game_args、commands、update_server、
+    /// component（装不了的组件）、customized（对组件的自定义修改）。
+    pub left_out: Vec<LeftOut>,
 }
 
 /// 覆盖层里随包自带的一个 jar，未经平台验证。
@@ -811,6 +814,7 @@ fn preview_dto(preview: ModpackPreview) -> ModpackPreviewDto {
             .iter()
             .map(BlockedFileDto::from)
             .collect(),
+        left_out: preview.left_out,
     }
 }
 

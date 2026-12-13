@@ -336,7 +336,7 @@ export const MODPACK_COPY = {
 export const IMPORT_COPY = {
   title: "匯入整合包檔案",
   dropTitle: "將整合包檔案拖放到此處",
-  dropHint: "支援 Modrinth 的 .mrpack 與 CurseForge 匯出的 .zip",
+  dropHint: "支援 Modrinth、CurseForge、MCBBS、HMCL 與 MultiMC 格式的 .mrpack 與 .zip",
   pick: "選擇檔案",
   pickFailed: "無法開啟選擇檔案的對話方塊",
   pathCaption: "或輸入檔案的完整路徑",
@@ -350,8 +350,8 @@ export const IMPORT_COPY = {
   submit: "匯入為新實例",
   started: (name) => `已開始匯入「${name}」`,
   startedBody: "進度請見下載任務",
-  errorExtension: "只支援 .mrpack 與 CurseForge 匯出的 .zip",
-  errorManifestMissing: "此壓縮檔中找不到 modrinth.index.json 或 manifest.json，可能不是整合包",
+  errorExtension: "只支援 .mrpack 與 .zip 檔案",
+  errorManifestMissing: "此壓縮檔中找不到可辨識的整合包清單，可能不是整合包",
   errorManifestInvalid: (message) => `無法讀取整合包清單：${message}`,
   errorCorrupt: "檔案不完整或已損毀，請重新下載後重試",
   errorNetwork: "CurseForge 整合包需要連網向平台查詢檔案資訊。請連上網路後重新讀取",
@@ -373,6 +373,14 @@ export const IMPORT_COPY = {
   viewBlocked: "檢視這些檔案",
   submitBlocked: (n) => `仍有 ${n} 個檔案需要手動下載`,
   rereading: (file) => `正在重新讀取 ${file}…`,
+  leftOutTitle: "以下內容不會匯入",
+  leftOut: {
+    jvm_args: "JVM 參數",
+    game_args: "遊戲參數",
+    commands: "啟動前後執行的命令",
+    update_server: "伺服器自動更新位址",
+  },
+  leftOutList: (items) => items.join("、"),
 } satisfies Copy<typeof zh.IMPORT_COPY>;
 
 export const BLOCKED_COPY = {

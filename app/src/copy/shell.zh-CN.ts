@@ -129,7 +129,7 @@ export const DROP_COPY = {
   authServerHint: "松开以添加外置登录服务器",
   packLinkHint: "松开以订阅整合包",
   modsHint: "松开以添加 Mod",
-  notModpack: { title: "拖入的不是整合包", body: "只支持 .mrpack 与 CurseForge 导出的 .zip" },
+  notModpack: { title: "拖入的不是整合包", body: "只支持 .mrpack 与 .zip 文件" },
   jarElsewhere: { title: "Mod 需要拖入实例的 Mod 页", body: "请打开实例，切换到 Mod 标签后再拖入" },
   /** 正文是这个实例此刻改不了 Mod 的原因，与页面上按钮的禁用原因同一条。 */
   modsLocked: "当前无法添加 Mod",

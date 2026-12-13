@@ -118,7 +118,7 @@ export const DROP_COPY = {
   authServerHint: "放開以新增外置登入伺服器",
   packLinkHint: "放開以訂閱整合包",
   modsHint: "放開以新增模組",
-  notModpack: { title: "拖入的不是整合包", body: "只支援 .mrpack 與 CurseForge 匯出的 .zip" },
+  notModpack: { title: "拖入的不是整合包", body: "只支援 .mrpack 與 .zip 檔案" },
   jarElsewhere: { title: "模組需要拖入實例的模組頁", body: "請開啟實例，切換至模組分頁後再拖入" },
   modsLocked: "目前無法新增模組",
 } satisfies Copy<typeof zh.DROP_COPY>;

@@ -350,7 +350,7 @@ export const MODPACK_COPY = {
 export const IMPORT_COPY = {
   title: "Import modpack file",
   dropTitle: "Drop a modpack file here",
-  dropHint: "Supports .mrpack files from Modrinth and .zip files exported from CurseForge",
+  dropHint: "Supports .mrpack and .zip files in Modrinth, CurseForge, MCBBS, HMCL, and MultiMC formats",
   pick: "Choose file",
   pickFailed: "Couldn't open the file picker",
   pathCaption: "Or enter the full path of the file",
@@ -364,8 +364,8 @@ export const IMPORT_COPY = {
   submit: "Import as new instance",
   started: (name) => `Started importing “${name}”`,
   startedBody: "See Downloads for progress",
-  errorExtension: "Only .mrpack files and .zip files exported from CurseForge are supported",
-  errorManifestMissing: "This archive contains no modrinth.index.json or manifest.json, so it might not be a modpack",
+  errorExtension: "Only .mrpack and .zip files are supported",
+  errorManifestMissing: "This archive contains no recognizable modpack manifest, so it might not be a modpack",
   errorManifestInvalid: (message) => `Couldn't read the modpack manifest: ${message}`,
   errorCorrupt: "The file is incomplete or damaged. Please download it again, then retry",
   errorNetwork: "Importing a CurseForge modpack requires an internet connection to look up its files on the platform. Connect to the internet, then load the file again",
@@ -390,6 +390,14 @@ export const IMPORT_COPY = {
   viewBlocked: "View these files",
   submitBlocked: (n) => (n === 1 ? "1 file still needs to be downloaded manually" : `${n} files still need to be downloaded manually`),
   rereading: (file) => `Reading ${file} again…`,
+  leftOutTitle: "These items won't be imported",
+  leftOut: {
+    jvm_args: "JVM arguments",
+    game_args: "game arguments",
+    commands: "commands run before or after launch",
+    update_server: "server auto-update address",
+  },
+  leftOutList: (items) => items.join(", "),
 } satisfies Copy<typeof zh.IMPORT_COPY>;
 
 export const BLOCKED_COPY = {

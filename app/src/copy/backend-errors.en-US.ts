@@ -502,10 +502,10 @@ export const BACKEND_ERROR_TEXT = {
   // ---------------------------------------------------------------- 整合包导入与导出
   modpack_unsupported_extension: withDetail(
     { path: "text" },
-    ({ path }) => `${path} isn't supported. Only .mrpack files and .zip files exported from CurseForge can be imported.`,
-    "Only .mrpack files and .zip files exported from CurseForge can be imported.",
+    ({ path }) => `${path} isn't supported. Only .mrpack and .zip files can be imported.`,
+    "Only .mrpack and .zip files can be imported.",
   ),
-  modpack_manifest_missing: withDetail({ path: "text" }, ({ path }) => `${path} doesn't contain modrinth.index.json or manifest.json.`, "The archive doesn't contain modrinth.index.json or manifest.json."),
+  modpack_manifest_missing: withDetail({ path: "text" }, ({ path }) => `${path} doesn't contain a recognizable modpack manifest.`, "The archive doesn't contain a recognizable modpack manifest."),
   modpack_manifest_invalid: withDetail(
     { document: "text" },
     ({ document }) => `Couldn't parse ${document} in the modpack.`,

@@ -358,7 +358,7 @@ export const MODPACK_COPY = {
 export const IMPORT_COPY = {
   title: "导入整合包文件",
   dropTitle: "将整合包文件拖放到此处",
-  dropHint: "支持 Modrinth 的 .mrpack 与 CurseForge 导出的 .zip",
+  dropHint: "支持 Modrinth、CurseForge、MCBBS、HMCL 与 MultiMC 格式的 .mrpack 与 .zip",
   pick: "选择文件",
   /** 打开系统选择文件对话框失败时的通知标题。 */
   pickFailed: "无法打开文件选择",
@@ -375,8 +375,8 @@ export const IMPORT_COPY = {
   submit: "导入为新实例",
   started: (name: string) => `已开始导入「${name}」`,
   startedBody: "进度见下载任务",
-  errorExtension: "只支持 .mrpack 与 CurseForge 导出的 .zip",
-  errorManifestMissing: "此压缩包中未找到 modrinth.index.json 或 manifest.json，可能不是整合包",
+  errorExtension: "只支持 .mrpack 与 .zip 文件",
+  errorManifestMissing: "此压缩包中未找到可识别的整合包清单，可能不是整合包",
   errorManifestInvalid: (message: string) => `无法读取整合包清单：${message}`,
   errorCorrupt: "文件不完整或已损坏，请重新下载后重试",
   errorNetwork: "CurseForge 整合包需要联网向平台查询文件信息。请连接网络后重新读取",
@@ -399,6 +399,15 @@ export const IMPORT_COPY = {
   viewBlocked: "查看这些文件",
   submitBlocked: (n: number) => `仍有 ${n} 个文件需要手动下载`,
   rereading: (file: string) => `正在重新读取 ${file}…`,
+  /** 包里写着、导入时不采用的内容；组件的写法与从其他启动器导入相同。 */
+  leftOutTitle: "以下内容不会导入",
+  leftOut: {
+    jvm_args: "JVM 参数",
+    game_args: "游戏参数",
+    commands: "启动前后执行的命令",
+    update_server: "服务器自动更新地址",
+  },
+  leftOutList: (items: readonly string[]) => items.join("、"),
 } as const;
 
 export const BLOCKED_COPY = {

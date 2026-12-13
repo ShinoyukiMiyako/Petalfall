@@ -28,6 +28,7 @@ import type {
   ExportExtra,
   ExportExtraStatDto,
   ExportIndexedModDto,
+  LeftOutDto,
   ModpackExportOptions,
   ModpackExportOutcomeDto,
   ModpackExportPreviewDto,
@@ -135,6 +136,14 @@ export function mockBundledJars(overlay: readonly MockOverlayFile[]): BundledJar
 }
 
 const BUNDLED_JARS = mockBundledJars(MOCK_OVERLAY);
+
+/** 文件名含 mcbbs 的本地包：清单里带着启动参数、服务器自动更新地址与 OptiFine，预览要列出这些不带入的内容。 */
+const MCBBS_LEFT_OUT: readonly LeftOutDto[] = [
+  { kind: "component", name: "OptiFine" },
+  { kind: "jvm_args" },
+  { kind: "game_args" },
+  { kind: "update_server" },
+];
 /** 覆盖层 mods/ 直下随包自带的 jar：本地预览的 Mod 清单里标「包内自带」的那几项，三种本地夹具都有。 */
 const BUNDLED_MODS = BUNDLED_JARS.filter((jar) => jar.loaded).map((jar) => jar.path);
 
@@ -170,7 +179,7 @@ function formatOf(path: string): PackFormat {
   const lower = path.toLowerCase();
   if (lower.endsWith(".mrpack")) return "modrinth";
   if (lower.endsWith(".zip")) return "curseforge";
-  throw new IpcError("modpack_unsupported_extension", `只支持 .mrpack 与 CurseForge 导出的 .zip：${path}`, { path });
+  throw new IpcError("modpack_unsupported_extension", `只支持 .mrpack 与 .zip：${path}`, { path });
 }
 
 function fileOf(path: string): string {
@@ -372,6 +381,7 @@ function previewModpack(args: MockArgs): ModpackPreviewDto {
     optional_extras: fixture === "mrpack" ? [packEntry(OPTIONAL_EXTRA, null, true)] : [],
     blocked_files: fixture === "blocked" && !mockDownloadRestrictedCurseforgeFiles() ? unclaimedBlocked() : [],
     bundled_jars: BUNDLED_JARS.map((jar) => ({ ...jar })),
+    left_out: stemOf(path).toLowerCase().includes("mcbbs") ? MCBBS_LEFT_OUT.map((item) => ({ ...item })) : [],
   };
 }
 
