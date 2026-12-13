@@ -1551,7 +1551,7 @@ async fn installed_mod_ids(dirs: &InstanceDirs) -> Result<HashMap<String, String
 }
 
 /// 本次改动独占的暂存子目录，见 [`STAGING_DIR`]。
-fn new_staging_dir(working_dir: &Path) -> PathBuf {
+pub(crate) fn new_staging_dir(working_dir: &Path) -> PathBuf {
     working_dir
         .join(PETALFALL_META_DIR)
         .join(STAGING_DIR)
@@ -1775,7 +1775,7 @@ fn describe_placement(placement: &Placement) -> String {
 /// 删掉本次安装的暂存子目录。
 ///
 /// 清理失败只发告警不冒泡：它既不该把「已经装好了」翻案成失败，也不该盖住真正的根因错误。
-async fn discard_staging(staging_dir: &Path, events: Option<&EventSink>) {
+pub(crate) async fn discard_staging(staging_dir: &Path, events: Option<&EventSink>) {
     if let Err(err) = tokio::fs::remove_dir_all(staging_dir).await
         && err.kind() != std::io::ErrorKind::NotFound
     {

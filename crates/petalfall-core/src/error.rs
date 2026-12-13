@@ -67,6 +67,18 @@ pub enum CoreError {
         path: PathBuf,
         reason: crate::mods::LocalModRefusal,
     },
+    /// 本地文件或文件夹不能作为资源包或光影加进实例，理由同上不走 IO 错误。
+    #[error("{reason}")]
+    LocalPackRefused {
+        path: PathBuf,
+        reason: crate::packs::LocalPackRefusal,
+    },
+    /// 游戏还没写出这种包的设置文件（没运行过），改不了启用状态；新建一份会让整合包默认设置模组要铺的那份不再生效。
+    #[error("{}", match kind {
+        petalfall_instance::PackKind::ResourcePack => "游戏尚未生成 options.txt。请启动一次游戏后再启用资源包",
+        petalfall_instance::PackKind::Shader => "光影 Mod 尚未生成设置文件。请启动一次游戏后再切换光影",
+    })]
+    PackSettingsMissing { kind: petalfall_instance::PackKind },
     /// 请求安装的模组版本/文件在平台上不存在。
     #[error("平台 {platform} 上工程 {project_id} 未找到版本 {version_id}")]
     ModVersionNotFound {
