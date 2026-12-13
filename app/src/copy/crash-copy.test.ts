@@ -282,7 +282,7 @@ describe("一键尝试：内存目标", () => {
     "\t - 模组 'Fabric API' (fabric-api) 0.92.2+1.20.1 需要 'Fabric Loader' (fabricloader) 的 0.15.0 及以上版本，但已经安装了的版本 0.14.21 不对！",
     "[main/INFO]: Immediate reason: [HARD_DEP_INCOMPATIBLE_PRESELECTED fabric-api 0.92.2+1.20.1 {depends fabricloader @ [>=0.15.0]}]",
     "36 mods requires version [0.25.0, ∞) of quilt_loader, which is missing!",
-    "\tMod ID: 'neoforge', Requested by: 'jei', Expected range: '[21.1.0,)', Actual version: '21.0.40'",
+    "\tMod ID: 'neoforge', Requested by: 'jei', Expected range: '[21.1.200,)', Actual version: '21.1.72'",
     "\tMod ID: 'forge', Requested by: 'create', Expected range: '[47.1.3,)', Actual version: '47.0.1'",
     "\tMod ID: 'fml', Requested by: 'create', Expected range: '[47,)', Actual version: '[MISSING]'",
   ])("命中行要求的是加载器版本：%s", (line) => {
@@ -296,6 +296,10 @@ describe("一键尝试：内存目标", () => {
     "Immediate reason: [HARD_DEP_INCOMPATIBLE_PRESELECTED a 1 {depends fabricloader @ [>=0.15.0]}, HARD_DEP_INCOMPATIBLE_PRESELECTED b 1 {depends minecraft @ [1.21]}]",
     // Forge 的 Mod 装进了 NeoForge：缺的是另一种加载器
     "\tMod ID: 'forge', Requested by: 'create', Expected range: '[49,)', Actual version: '[MISSING]'",
+    // 只写了加载器一条，要的却是别的游戏版本的加载器：1.21.4 的 NeoForge 装不进 1.21.1，1.20.2 的 Forge 装不进 1.20.1
+    "\tMod ID: 'neoforge', Requested by: 'jei', Expected range: '[21.4.0-beta,)', Actual version: '21.1.72'",
+    "\tMod ID: 'neoforge', Requested by: 'jei', Expected range: '[21,)', Actual version: '20.4.237'",
+    "\tMod ID: 'forge', Requested by: 'create', Expected range: '[48,)', Actual version: '47.2.0'",
   ])("命中行要求的不是加载器版本，或只换加载器不够：%s", (line) => {
     expect(requiresLoaderVersion(line)).toBe(false);
   });

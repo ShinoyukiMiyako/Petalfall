@@ -143,10 +143,25 @@ const LOADER_REQUIREMENT =
   /\(fabricloader\), but only the wrong version|\(fabricloader\) 的 .*不对|of quilt_loader, which is missing|\{depends (?:fabricloader|quilt_loader) @|mod id: 'fml', requested by:|mod id: '(?:forge|neoforge)', requested by:(?!.*actual version: '\[missing\]')/i;
 /** Fabric Loader 把几条原因写在同一行里：其中有要求别的游戏版本的，只换加载器还是起不来。 */
 const GAME_REQUIREMENT = /\{depends minecraft @/i;
+/** Forge 与 NeoForge 的依赖报错里，要求的加载器版本下界与实际版本。 */
+const FORGE_VERSIONS = /mod id: '(forge|neoforge)', requested by: '[^']*', expected range: '[[(](\d+(?:\.\d+)*)[^']*', actual version: '(\d+(?:\.\d+)*)/i;
 
-/** 命中行要求的是别的加载器版本，而不是别的游戏版本。同一次报错里两种都有时，后端指到的是要求游戏版本的那一行。 */
+/**
+ * 要求的加载器属于别的游戏版本。Forge 的主版本、NeoForge 的前两段跟着游戏版本走（Forge 47 对应 1.20.1，NeoForge 21.1 对应 1.21.1），
+ * 这几段不同时，当前游戏版本下没有满足要求的加载器可换。Mod 的游戏版本范围写得宽时，日志里只有加载器这一条要求。
+ */
+function wantsLoaderOfAnotherGame(matchedLine: string): boolean {
+  const match = FORGE_VERSIONS.exec(matchedLine);
+  if (match === null) return false;
+  const wanted = match[2].split(".");
+  const actual = match[3].split(".");
+  const segments = Math.min(match[1].toLowerCase() === "forge" ? 1 : 2, wanted.length, actual.length);
+  return wanted.slice(0, segments).some((part, i) => part !== actual[i]);
+}
+
+/** 命中行要求的是当前游戏版本的另一个加载器版本，而不是别的游戏版本。同一次报错里两种都有时，后端指到的是要求游戏版本的那一行。 */
 export function requiresLoaderVersion(matchedLine: string): boolean {
-  return LOADER_REQUIREMENT.test(matchedLine) && !GAME_REQUIREMENT.test(matchedLine);
+  return LOADER_REQUIREMENT.test(matchedLine) && !GAME_REQUIREMENT.test(matchedLine) && !wantsLoaderOfAnotherGame(matchedLine);
 }
 
 // ---------------------------------------------------------------- 崩溃一键尝试：Java
