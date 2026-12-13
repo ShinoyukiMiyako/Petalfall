@@ -1125,6 +1125,20 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 
 前端的任务类型是 `world_backup`（备份与导出存档）与 `world_restore`。
 
+### 实例截图
+
+截图在实例此刻工作目录的 `screenshots/` 下（不隔离的实例共用游戏目录里那一份），只看这一层的 png、jpg、jpeg 文件（`petalfall-instance` 的 `screenshots.rs`），按修改时刻新的在前，同一时刻按文件名倒序；目录不在时为空。前端只传实例 id 与文件名，文件名不是单段图片文件名（`is_screenshot_file_name`）时报 `invalid_argument`（`field` 为 `file_name`，`reason` 为 `unsafe`）；列表之后截图已被删掉或改名时，定位、复制与设为卡面背景报 `invalid_argument`（`reason` 为 `screenshot_missing`，`detail.file_name` 为文件名）。
+
+| 命令 | 长任务 | 占用 | 说明 |
+| --- | --- | --- | --- |
+| `list_screenshots` | 否 | 不占 | 每张给 `{ file_name, size_bytes, taken_at, key, width, height }`；宽高只读文件头，读不懂（坏文件、游戏还没写完）时为 null |
+| `reveal_screenshot` | 否 | 不占 | 在资源管理器里定位并选中；系统打不开报 `open_failed` |
+| `copy_screenshot` | 否 | 不占 | 解码后以 `CF_DIB` 放进系统剪贴板，原文件是 PNG 时另放一份原样的 `PNG` 格式；解码限额与报错同卡面图片的导入，剪贴板被别的程序占着、写不进去报 `clipboard_failed` |
+| `set_screenshot_as_cover` | 否 | `modifying` | 走 `import_cover_image` 的背景位 |
+| `trash_screenshots` | 否 | `modifying` | 移至回收站，返回实际移走的张数，已经不在的跳过；文件名有一个不合规就什么都不动 |
+
+列截图时把每张登记给材质协议：键是 `sha1(路径、大小、修改时刻)`，文件改过键就跟着变，缓存不会给出旧图。`/shot/<键>` 原样给文件；`/shot-thumb/<键>` 给长边 480 的 JPEG，第一次取时生成，缓存在数据目录的 `cache/shots/`，同时现做的张数取核数的一半、限在 1 到 4。启动时与远程缩略图一样清理：30 天没取过的删掉，总量超过 256 MB 时从最久没用的删起。文件头的尺寸并行读，读过的随登记表留在内存里。前端按 `content:<id>:shots` 缓存列表，游戏退出时随实例内容一起失效，打开截图窗口时重读一次；网格是虚拟列表，缩略图进视口附近才取。
+
 ### 新实例的默认设置与开局 Mod
 
 默认设置（模板）放在 `<数据目录>/templates/default/`，只认白名单里的文件（`TEMPLATE_FILES`：`options.txt`、`servers.dat`、`optionsof.txt`、`optionsshaders.txt`），手放的别的东西不会带进实例。
@@ -1794,7 +1808,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 内嵌前端的 `index.html` 带内容安全策略（`tauri.conf.json` 的 `app.security.csp`，按指令写的对象）：`default-src 'none'`；`script-src 'self'`（Tauri 构建时给打包的脚本补上 sha256），不放 `'unsafe-inline'` 与 `'unsafe-eval'`；`style-src 'self' 'unsafe-inline'`；`img-src` 与 `font-src` 只认 `'self'`；`connect-src` 只放 IPC 与材质协议（`ipc:`、`http://ipc.localhost`、`petalfall-tex:`、`http://petalfall-tex.localhost`，两种写法分别对应其他平台与 Windows）和 `data:`；`base-uri`、`form-action`、`frame-ancestors` 为 `'none'`。
 
-- 页面没有 `<img>`，远程图片一律由后端下载进缓存，前端经 `petalfall-tex` 的 `/thumb/`、`/skin/`、`/cape/` 路径 fetch 字节再画进 canvas；服务器图标是 `data:` 地址，同样走 fetch，所以 `connect-src` 放 `data:`。换皮肤或披风时玩家选的本机图片也不由页面读：后端读入、重新编码后登记成草稿，页面经同一个协议的 `/draft/` 路径取回，策略与能力文件都不用为它改。之后新增任何运行期来源（新的自定义协议、页面直连的远端主机、`<img>` / `<video>` / `<iframe>`、Worker、内联脚本或内联事件处理器、`eval` 或字符串定时器）都要同步改策略，否则会被拦下并触发 `securitypolicyviolation`。
+- 页面没有 `<img>`，远程图片一律由后端下载进缓存，前端经 `petalfall-tex` 的 `/thumb/`、`/skin/`、`/cape/` 路径 fetch 字节再画进 canvas，实例截图同样经 `/shot/`、`/shot-thumb/` 取；服务器图标是 `data:` 地址，同样走 fetch，所以 `connect-src` 放 `data:`。换皮肤或披风时玩家选的本机图片也不由页面读：后端读入、重新编码后登记成草稿，页面经同一个协议的 `/draft/` 路径取回，策略与能力文件都不用为它改。之后新增任何运行期来源（新的自定义协议、页面直连的远端主机、`<img>` / `<video>` / `<iframe>`、Worker、内联脚本或内联事件处理器、`eval` 或字符串定时器）都要同步改策略，否则会被拦下并触发 `securitypolicyviolation`。
 - `style-src` 保留 `'unsafe-inline'`：framer-motion 的 `AnimatePresence mode="popLayout"` 会插入一个空 `<style>` 再 `insertRule`，严格策略下退出中的元素不再脱离文档流。React 与 framer-motion 改行内样式走 CSSOM，不受 `style-src` 约束。
 - 桌面端 `pnpm tauri dev` 直接加载开发服务器，不注入策略；涉及策略的改动要用 `pnpm tauri build --debug --no-bundle` 产出的构建验证。
 - 插件不进 WebView：插件代码只在后端的沙箱里跑，界面由页面按插件交来的界面描述代绘，插件图标经 `plugin_icon` 命令回 PNG 字节再画进 canvas。插件系统没有新增 WebView、自定义协议与能力项，策略与能力文件都不为它改。
@@ -1998,7 +2012,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 | `runtime/<主版本>/` | 托管 Java 运行时 |
 | `authlib-injector/authlib-injector-<构建号>.jar` | 第三方验证服务器账户启动时注入的 javaagent。每次用这类账户启动都先查最新构建，本地没有这个构建或校验不过就下到这里；每个构建一个文件、不覆盖旧的，另一局游戏可能正占着旧的那份；查不到最新构建、新版下载不了或校验不过时，沿用本地最新的一份并在启动日志里记一条提醒，一份都没有才启动失败。本地已有时，查最新构建的每个地址只等 5 秒 |
 | `logs/<unix 秒>.log` | 启动器日志，每次启动一个文件，只保留最近 10 份（含本次，`logging.rs` 的 `KEEP_SESSIONS`）：开新的一份之前按文件名删掉最老的，删不掉不拦启动 |
-| `cache/` | 缓存。`modpacks/<平台>-<版本 id>-<8 位十六进制随机后缀>/` 是平台整合包的下载缓存，每次导入一个（同一版本同时导入两次时，先结束的一路不能删掉另一路手里的包），导入结束或下载失败即删。导入没成（准备或落盘哪一步失败、取消、调用方放弃）时，下好的包先挪进 `modpacks/<平台>-<版本 id>-retry/` 再删目录；下一次导入同一个版本时原子地挪回新目录，下载引擎按平台给的大小与哈希核对，对得上就不再下载（链接带的哈希前缀对不上的不留；到下载这一步时已经取消就不取，取回后下载被取消就放回去）。进程被杀或取消宽限期满留下的目录与没人来取的重试位按七天清掉（修改时间比七天老的算残留，认领暂存位不动）：落樱启动时在后台清一次（`Petalfall::sweep_pack_caches`，外壳的 `sweep_pack_caches_in_background` 调，清不掉只记日志），每次下载平台整合包时也清一次。`modpacks/claims/curseforge-<文件 id>/<文件名>` 是认领到的受限文件，导入后不删。`meta/` 是版本清单与加载器列表的元数据缓存，拉取失败时新建实例页退回它。这两项在设了 `cache_directory` 时改在那里；其余几项始终在数据目录下：`vanilla-art/` 是从原版客户端 jar 抽出的材质，`skins/` 与 `thumbs/` 是下载来的远程皮肤与缩略图，`capes/` 是下载来的远程披风（含正版账户拥有、没在穿的那几件的预览，启动时只留各账户此刻的披风），`signed-preview/` 是预览自托管整合包的订阅链接时取清单的暂存，读进内存后就删，`news.json` 是主页资讯，`server-history.json` 是固定服务器最近一次连通的时刻与在线人数 |
+| `cache/` | 缓存。`modpacks/<平台>-<版本 id>-<8 位十六进制随机后缀>/` 是平台整合包的下载缓存，每次导入一个（同一版本同时导入两次时，先结束的一路不能删掉另一路手里的包），导入结束或下载失败即删。导入没成（准备或落盘哪一步失败、取消、调用方放弃）时，下好的包先挪进 `modpacks/<平台>-<版本 id>-retry/` 再删目录；下一次导入同一个版本时原子地挪回新目录，下载引擎按平台给的大小与哈希核对，对得上就不再下载（链接带的哈希前缀对不上的不留；到下载这一步时已经取消就不取，取回后下载被取消就放回去）。进程被杀或取消宽限期满留下的目录与没人来取的重试位按七天清掉（修改时间比七天老的算残留，认领暂存位不动）：落樱启动时在后台清一次（`Petalfall::sweep_pack_caches`，外壳的 `sweep_pack_caches_in_background` 调，清不掉只记日志），每次下载平台整合包时也清一次。`modpacks/claims/curseforge-<文件 id>/<文件名>` 是认领到的受限文件，导入后不删。`meta/` 是版本清单与加载器列表的元数据缓存，拉取失败时新建实例页退回它。这两项在设了 `cache_directory` 时改在那里；其余几项始终在数据目录下：`vanilla-art/` 是从原版客户端 jar 抽出的材质，`skins/` 与 `thumbs/` 是下载来的远程皮肤与缩略图，`capes/` 是下载来的远程披风（含正版账户拥有、没在穿的那几件的预览，启动时只留各账户此刻的披风），`shots/` 是实例截图的缩略图（见「实例截图」），`signed-preview/` 是预览自托管整合包的订阅链接时取清单的暂存，读进内存后就删，`news.json` 是主页资讯，`server-history.json` 是固定服务器最近一次连通的时刻与在线人数 |
 | `templates/default/` | 新实例的默认设置：白名单里的文件加元数据 `template.json`（来源实例、保存时刻） |
 | `moves/<token>.json` | 移实例的日志（`move_journal.rs`），token 形如 `<unix 毫秒>-<序号>`：这次移动走到了哪一步，以及两边游戏目录里暂存与旧目录的位置。`move_instance` 开工时写下、每过一步改写，调用方改好配置确认之后、残留也清完才删；启动时后台的 `recover_instance_moves` 按它与盘面把中断的移动回滚或补完，移动的预检见到同一实例、涉及同一游戏目录的未收尾日志就拦下。启动收尾读不懂的日志改名为 `<token>.json.broken` 留着、不删：里面可能有人工收尾要用的路径 |
 | `plugins/plugins.json` | 插件登记表（自带格式版本 `registry_version`，恒为 1）：插件系统与开发者模式的开关、装了哪些插件、来源、发布者公钥、授权、停用原因、设置取值与待确认的更新，见「插件系统」。只有带插件系统的构建读写它 |

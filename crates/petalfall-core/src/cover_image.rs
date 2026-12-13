@@ -166,7 +166,7 @@ fn read_source(path: &Path) -> std::result::Result<Vec<u8>, CoverImageError> {
     Ok(bytes)
 }
 
-fn decode_limits() -> Limits {
+pub(crate) fn decode_limits() -> Limits {
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DECODE_SIDE);
     limits.max_image_height = Some(MAX_DECODE_SIDE);

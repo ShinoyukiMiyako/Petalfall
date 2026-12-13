@@ -71,6 +71,7 @@ windows-core = "0.62"
 # 主窗口的原生拖放（drop.rs）要自己注册 IDropTarget、读拖入数据里的文件列表与文字。
 # 设置页判断有没有两块能切换的显卡（gpu.rs）要经 DXGI 按高性能与省电偏好枚举适配器。
 # 同一数据目录只跑一个启动器（single_instance.rs）要具名事件。
+# 复制截图（clipboard.rs）要往系统剪贴板里放位图。
 # 版本同样跟着 webview2-com 所用的 windows 走，HWND 等类型才是同一个。
 windows = { version = "0.62", features = [
     "Win32_Foundation",
@@ -80,6 +81,7 @@ windows = { version = "0.62", features = [
     "Win32_Security",
     "Win32_System_Com",
     "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_SystemServices",

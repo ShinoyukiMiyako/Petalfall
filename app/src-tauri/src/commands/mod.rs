@@ -34,6 +34,7 @@ pub mod pack_publish_keys;
 pub mod pack_signed;
 pub mod plugins;
 pub mod revocation;
+pub mod screenshots;
 pub mod servers;
 pub mod skins;
 pub mod system;
