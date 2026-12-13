@@ -1018,6 +1018,10 @@ mod tests {
         for (id, len) in READ_BOUNDARY_SIZES.into_iter().enumerate() {
             let mut bytes = vec![0u8; len];
             rng.fill(&mut bytes);
+            // 单字节 0x00 的指纹恰好是 0，而 0 表示平台没给指纹，按无从确认处理：换一份内容。
+            while curseforge_fingerprint(&bytes) == 0 {
+                rng.fill(&mut bytes);
+            }
             let path = tmp.path().join(format!("fp-{len}.jar"));
             std::fs::write(&path, &bytes).unwrap();
             let mut file = blocked(id as u32, "x.jar", &bytes);
