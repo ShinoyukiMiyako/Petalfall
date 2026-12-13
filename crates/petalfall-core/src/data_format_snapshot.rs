@@ -1329,6 +1329,7 @@ fn history_entry(i: usize, last: bool) -> HistoryEntry {
         unlinked: vec!["config/old.json".into()],
         disabled_maybe_reenabled: vec!["mods/iris.jar".into()],
         backup_ids: vec!["1767229200000-pack".into(), "1767229200000-player".into()],
+        update_notes: Some("修复若干问题".into()),
         extra: future_keys(),
     }
 }

@@ -545,6 +545,7 @@ pub async fn rollback_journal(
         unlinked: Vec::new(),
         disabled_maybe_reenabled: Vec::new(),
         backup_ids: backup_ids.clone(),
+        update_notes: None,
         extra: Default::default(),
     };
     let mut extra = BTreeMap::new();
@@ -2195,6 +2196,7 @@ mod tests {
             unlinked: Vec::new(),
             disabled_maybe_reenabled: Vec::new(),
             backup_ids: Vec::new(),
+            update_notes: None,
             extra: BTreeMap::new(),
         };
 

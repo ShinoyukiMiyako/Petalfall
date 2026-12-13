@@ -220,6 +220,8 @@ pub struct SignedCheck {
     pub confirm: Vec<SignedConfirmReason>,
     pub block: Option<SignedBlock>,
     pub notices: Vec<SignedNotice>,
+    /// 有新版本待应用时，服主为这一版写的更新说明（已过滤）。
+    pub update_notes: Option<String>,
 }
 
 /// 启动前检查的最终裁决。
@@ -4505,6 +4507,7 @@ mod tests {
                 unlinked: Vec::new(),
                 disabled_maybe_reenabled: Vec::new(),
                 backup_ids: Vec::new(),
+                update_notes: None,
                 extra: Default::default(),
             },
             backup_ids: Vec::new(),
@@ -4683,6 +4686,7 @@ mod tests {
                         }],
                     },
                 ],
+                update_notes: None,
             }),
         };
         let value = serde_json::to_value(&verdict).unwrap();
@@ -4791,6 +4795,7 @@ mod tests {
                         confirm: Vec::new(),
                         block: Some(SignedBlock::SignerRevoked),
                         notices: Vec::new(),
+                        update_notes: None,
                     }),
                 }
             );
@@ -4869,6 +4874,7 @@ mod tests {
                                 serial: Some(1),
                                 ask: false,
                             }],
+                            update_notes: None,
                         }),
                     }
                 );
@@ -4989,6 +4995,7 @@ mod tests {
                         confirm: Vec::new(),
                         block: None,
                         notices: vec![SignedNotice::Retired],
+                        update_notes: None,
                     }),
                 }
             );

@@ -481,6 +481,8 @@ pub struct ModpackHistoryEntryDto {
     pub unlinked: Vec<String>,
     pub disabled_maybe_reenabled: Vec<String>,
     pub backup_ids: Vec<String>,
+    /// 服主为这一版写的更新说明（已过滤），只有自托管签名整合包的更新才有。
+    pub update_notes: Option<String>,
 }
 
 impl From<HistoryEntry> for ModpackHistoryEntryDto {
@@ -509,6 +511,7 @@ impl From<HistoryEntry> for ModpackHistoryEntryDto {
             unlinked: entry.unlinked,
             disabled_maybe_reenabled: entry.disabled_maybe_reenabled,
             backup_ids: entry.backup_ids,
+            update_notes: entry.update_notes,
         }
     }
 }
@@ -1609,6 +1612,7 @@ mod tests {
             unlinked: Vec::new(),
             disabled_maybe_reenabled: Vec::new(),
             backup_ids: Vec::new(),
+            update_notes: None,
             extra: Default::default(),
         };
         let dto = serde_json::to_value(ModpackHistoryEntryDto::from(entry)).unwrap();
@@ -1898,6 +1902,7 @@ mod tests {
             unlinked: vec!["config/b.toml".into()],
             disabled_maybe_reenabled: vec!["mods/d.jar".into()],
             backup_ids: vec!["1767229200000-pack".into()],
+            update_notes: Some("修复了刷怪笼掉落".into()),
             extra: Default::default(),
         };
         let mod_json = |path: &str, provenance: &str| json!({ "path": path, "project_id": "AANobbMI", "title": "Sodium", "provenance": provenance });
@@ -1924,6 +1929,7 @@ mod tests {
                 "unlinked": ["config/b.toml"],
                 "disabled_maybe_reenabled": ["mods/d.jar"],
                 "backup_ids": ["1767229200000-pack"],
+                "update_notes": "修复了刷怪笼掉落",
             })
         );
     }

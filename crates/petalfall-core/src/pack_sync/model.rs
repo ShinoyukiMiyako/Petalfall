@@ -173,6 +173,8 @@ pub struct SignedDesired {
     pub new_known_groups: Vec<String>,
     /// 本次生效的已选可选组 id，应用成功后写回 `groups`。
     pub new_selected_groups: Vec<String>,
+    /// 换到新版本时这一版的更新说明（已过滤），写进更新记录。
+    pub update_notes: Option<String>,
 }
 
 /// 落樱在导入时会改写的文件（options.txt 与三份模组默认设置）改写之后是什么样。

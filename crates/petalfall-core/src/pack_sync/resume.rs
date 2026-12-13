@@ -164,6 +164,7 @@ async fn revert(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Result
         unlinked: unlinked.clone(),
         disabled_maybe_reenabled: Vec::new(),
         backup_ids: Vec::new(),
+        update_notes: None,
         extra: Default::default(),
     };
     store::append_history_once(cx.version_dir, entry.clone()).await?;
@@ -547,6 +548,7 @@ mod tests {
             unlinked: Vec::new(),
             disabled_maybe_reenabled: Vec::new(),
             backup_ids: Vec::new(),
+            update_notes: None,
             extra: BTreeMap::new(),
         }
     }
@@ -783,6 +785,7 @@ mod tests {
             unlinked,
             disabled_maybe_reenabled: Vec::new(),
             backup_ids: Vec::new(),
+            update_notes: None,
             extra: BTreeMap::new(),
         }
     }
