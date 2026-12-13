@@ -121,6 +121,7 @@ export const BACKEND_ERROR_TEXT = {
       ),
       summary: byKind("rule", { too_long: withDetail({ max: "number" }, ({ max }) => `簡介最多 ${max} 個字元`, "簡介過長") }, INVALID_ARGUMENT),
       destination: byKind("rule", { empty: "請選擇輸出位置", relative: "輸出位置必須是從磁碟機代號開始的完整路徑" }, INVALID_ARGUMENT),
+      level_name: byKind("reason", { empty: "請填寫存檔名稱", too_long: "存檔名稱最多 128 個字元", control_char: "存檔名稱含有換行或其他控制字元，請刪除後重試" }, INVALID_ARGUMENT),
     },
     INVALID_ARGUMENT,
   ),
@@ -384,6 +385,17 @@ export const BACKEND_ERROR_TEXT = {
     { renamed_to: "text", path: "text" },
     ({ renamed_to, path }) => `實例已重新命名為「${renamed_to}」，但存檔備份未能隨之移動，仍在 ${path}`,
     "實例已重新命名，但存檔備份未能隨之移動",
+  ),
+  world_unusable: byKind(
+    "problem",
+    {
+      archive: withDetail({ path: "text" }, ({ path }) => `無法讀取 ${path}，檔案可能已損毀或不是 .zip 檔案`, "無法讀取壓縮檔，檔案可能已損毀或不是 .zip 檔案"),
+      no_world: withDetail({ path: "text" }, ({ path }) => `${path} 中未找到存檔。存檔資料夾中應有 level.dat 檔案`, "未找到存檔。存檔資料夾中應有 level.dat 檔案"),
+      level: withDetail({ world: "text" }, ({ world }) => `無法讀取存檔「${world}」的 level.dat，存檔可能已損毀`, "無法讀取存檔的 level.dat，存檔可能已損毀"),
+      entry: withDetail({ path: "text", entry: "text" }, ({ path, entry }) => `${path} 中的「${entry}」無法安全複製`, "來源中有無法安全複製的項目"),
+      gone: withDetail({ path: "text", world: "text" }, ({ path, world }) => `${path} 中已沒有存檔「${world}」，請重新選擇`, "所選的存檔已不在原處，請重新選擇"),
+    },
+    "所選的存檔無法使用",
   ),
 
   // ---------------------------------------------------------------- Mod 与资源平台

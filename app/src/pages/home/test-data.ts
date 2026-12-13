@@ -59,6 +59,7 @@ export function world(dirName: string, overrides: Partial<WorldDto> = {}): World
     name: dirName,
     mode: "survival",
     last_played: null,
+    game_version: null,
     size_bytes: 1024,
     modified_at: null,
     ...overrides,

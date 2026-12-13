@@ -882,6 +882,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `world_in_use` | 存档正被游戏打开（`session.lock` 被占着） | `{ path }` |
 | `world_restore_incomplete` | 原存档已进回收站，恢复出的副本没能放到位 | `{ path, staged }`，`staged` 是唯一解出来的副本，不删 |
 | `world_backups_not_moved` | 改名已完成，只差存档备份没挪过去，前端照成功处理再提示 | `{ id, renamed_to, path }`，`path` 是留在旧名下的备份目录 |
+| `world_unusable` | 要导入或复制的存档用不了：压缩包读不了、来源里没有存档、level.dat 读不懂、有不安全的条目、选中的已经不在；目标里什么都没留下 | `{ path, problem, reason?, world?, entry?, rule? }`，`problem` 取 `archive`、`no_world`、`level`、`entry`、`gone` |
 | `server_not_pinned` | 要改的服务器不在固定列表里 | `{ address }` |
 | `quick_play_unsupported` | 实例的版本不支持这种直达方式 | `{ version_id, mode }`，`mode` 取 `singleplayer`、`multiplayer` |
 | `busy` | `launch_game` 此刻不收这次启动：另一局正在加载、另一局占着同一个工作目录（同一游戏目录里两个不隔离的实例）、开机接回上次的游戏还没做完，或同时加载与运行的局数到了上限（只在退回单开时出现；见「实例互斥」里 `launch_game` 的占用顺序与准入规则）；被拒的启动不登记任务，已占下的实例与基底一并放开。同一个 `task_id` 已登记过一局时另报 `invalid_argument`，`detail.field` 为 `taskId` | `{ reason, version_id, phase }`，`reason` 取 `loading`、`working_dir`、`reattaching`、`limit`；`version_id` 是挡住它的那一局的实例，`phase` 是那一局此刻的 `loading` 或 `running`；`reattaching` 时这两项为 null |
@@ -941,7 +942,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 ### 长任务
 
-需要较长时间的命令（新建实例、补全、导入与导出整合包、从其他启动器导入、装 Mod 与资源、更新 Mod、装 Java、备份、恢复与导出存档、移动、复制与升级实例、启动游戏）都带一个由前端分配的 `task_id`。启动游戏的 `task_id` 只作为加载阶段的取消句柄使用，不进入前端的下载队列，阶段进度经 `petalfall://launch-phase` 推送。它同时是这一局的会话 id：游戏日志、游戏退出与自动备份三个事件的 `session_id` 就是它，`stop_game(session_id)` 凭它结束这一局（加载中的启动照旧用 `cancel_task` 取消）。开机接回的局没有 `task_id`，会话 id 由后端按 `reattach-<pid>-<进程创建时刻>` 给出，经 `running_game` 交给前端。
+需要较长时间的命令（新建实例、补全、导入与导出整合包、从其他启动器导入、装 Mod 与资源、更新 Mod、装 Java、备份、恢复、导出、导入与复制存档、移动、复制与升级实例、启动游戏）都带一个由前端分配的 `task_id`。启动游戏的 `task_id` 只作为加载阶段的取消句柄使用，不进入前端的下载队列，阶段进度经 `petalfall://launch-phase` 推送。它同时是这一局的会话 id：游戏日志、游戏退出与自动备份三个事件的 `session_id` 就是它，`stop_game(session_id)` 凭它结束这一局（加载中的启动照旧用 `cancel_task` 取消）。开机接回的局没有 `task_id`，会话 id 由后端按 `reattach-<pid>-<进程创建时刻>` 给出，经 `running_game` 交给前端。
 
 按实例名动手的任务命令（新建、补全与重装加载器、导入与导出整合包、从其他启动器导入、装 Mod 与资源、更新 Mod、备份、恢复与导出存档）另带必填的 `game_dir`：前端入队那一刻的游戏目录。任务记录只存实例名，同名实例在别的游戏目录里是另一个实例，切换目录之后重试就会作用到它身上。命令取快照之后、占锁与登记任务之前，用同一份快照按 `same_path` 比对（`commands::tasks::ensure_game_dir`），对不上报 `game_dir_changed`，什么都不动；再取一份快照来比的话，两次之间切换了目录就漏过去。前端重试前已按同一口径比对（`state/tasks.ts` 的 `retryGameDirReason`，`domain/paths.ts` 的 `sameGameDir`），目录对不上或不知道（旧任务日志）的不进「全部重试」与断网恢复的计数，单条重试拒绝并写明发起于哪个目录；后端这道核对兜的是切换与重试撞在一起的窗口。重试「全部更新」前按工程重新对一遍的检查更新（`check_updates`）也带上任务的 `game_dir`，同样先核对再占锁：它按名字查、还会给反查到身份的文件写卷宗，不核对的话排队期间切了目录就读写到新目录里的同名实例，那边没有可更新的时组合任务零项做完、原任务被误记为完成；Mod 页的检查更新不带，查当前目录。移动实例另有 `source`，执行时它已不是当前目录就报 `instance_move_blocked`（拦截项 `source_changed`）；装 Java 与游戏目录无关，不带。移动与同一实例上的一切互斥，移动期间排进来的任务都等在它后面；移动成功时实例已不在发起时的目录里，这些任务一开工就报 `version_not_installed`，切到目标目录又因 `game_dir` 对不上不能重试，所以前端在把移动记为完成的同一次更新里把它们记为取消（`state/tasks.ts` 的 `strandedByMove`，新建与导入不算），随后补一条通知列出它们；移动失败或取消时它们照常开工。同一次更新里，这个实例上已结束的失败与取消任务（连同刚取消的这些）把 `game_dir` 换成目标目录（`followMove`，与改名时迁移任务参数同一个思路），切到目标目录就能照常重试，命令带的也是目标目录；只迁已知发起于源目录的，新建与导入、移动本身（参数自带 `source`）、已完成的与不知道目录的旧记录不迁。移动进行期间（排着的移动也算），挂在这个实例上的失败任务不让重试：单条重试与通知上的重试拒绝并说明，任务行的重试置灰，「全部重试」与断网恢复的计数跳过它们（`retryBlockedReason`，先看原样重试是不是必然同样失败，再看目录，最后看移动），免得排进去又在移动成功时被取消。原样重试必然同样失败的（`retryRepeatsReason`，按错误码认：`modpack_unsafe_path`、`modpack_manifest_missing`、`modpack_unsupported_extension`、`modpack_unsupported_compression`，都只有导入整合包会报，结果只取决于包的字节与实例名，平台的包重新下载后核对过大小与哈希、还是同一份字节；`foreign_instance_unsupported`，任务里只有从其他启动器导入会报，重试按同一份来源引用与实例名重读来源，来源原样时结论相同；整合包就地更新另有十个 `modpack_sync_` 码，见前端的「整合包就地更新」；`modpack_manifest_invalid` 导出也会报、`modpack_corrupt` 读盘的暂时故障也会报，不算）同样不让重试、不进「全部重试」与断网恢复的计数，失败通知不带重试、改带「查看」转去失败筛选（出路写在原因末尾，通知正文最多三行会截掉），实例页的失败说明里重试置灰，发现页的整合包安装面板不给重试，表单与取消后一样放开、改好再「重新安装」；它在哪个目录都成立，排在目录前面，免得玩家照着「请切换回该目录后重试」切回去之后重试仍然点不了。
 
@@ -967,7 +968,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `cloning` | 复制实例（`clone_instance`）：整份读实例目录，新名字另以 `installing` 占住（与源同键时由名字校验报错，不另占）；不占基底 | 只与另一份 `cloning`、`inherited` 兼容 |
 | `upgrading` | 升级游戏版本（`upgrade_instance`）与回滚升级（`revert_instance_upgrade`）：重写版本 JSON、客户端 jar 与 Mod；只占实例本身，不占基底 | 互斥 |
 | `launching` -> `running` | 启动命令（Quick Play 直达同样走 `launch_game`），从启动一直持有到游戏退出 | 只与 `modifying` 兼容 |
-| `backing_up` | 备份、导出、恢复存档（都不占基底，基底的删除、改名由依赖检查挡着）；开着自动备份时，游戏退出后由启动命令把 `running` 转成它，基底当即放开（备份只读实例自己的版本 JSON、设置与存档，不碰基底的目录），备份做完才放开实例 | 只与 `modifying`、`inherited` 兼容 |
+| `backing_up` | 备份、导出、恢复、导入存档，存档改名与移到回收站，复制存档（源与目标两个实例都占）（都不占基底，基底的删除、改名由依赖检查挡着）；开着自动备份时，游戏退出后由启动命令把 `running` 转成它，基底当即放开（备份只读实例自己的版本 JSON、设置与存档，不碰基底的目录），备份做完才放开实例 | 只与 `modifying`、`inherited` 兼容 |
 | `modifying` | 装、删、启停、更新、回滚 Mod，批量启停、添加本地 Mod、更新检查设置，装资源包、光影、数据包，写实例设置，检查 Mod 更新（会回写卷宗），打开文件夹时创建缺失的工作子目录，导出整合包，删除存档备份，把实例存为新实例的默认设置，写入 PCL、HMCL 的版本设置（逐个实例占） | 与自身、`launching`、`running`、`backing_up`、`inherited` 兼容 |
 | `inherited` | 继承链上的基底版本：别的实例启动到游戏退出（之后的自动备份不再占）、补全、移到其他游戏目录、导入整合包与从其他启动器导入期间（导入时占将要继承的原版与要写的加载器自然版本目录），以那个实例的名义占住 | 与 `backing_up`、`modifying`、`cloning` 及别的 `inherited` 兼容，与基底自己的 `launching`、`running` 互斥：游戏映射着 natives，补全或导入要重写它们时会中途报 IO 错误，提前报 `instance_busy` 比让任务半路失败好 |
 
@@ -1124,6 +1125,24 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 - 改名与删除：隔离实例改名时 `instances/<旧名>` 并进 `instances/<新名>`（`merge_scope_dir`，撞名时毫秒加 1），共用存档的备份不动。没挪成报 `world_backups_not_moved`。删除实例不删备份，`preview_instance_deletion` 带上 `backups_dir` 与 `backup_count`。
 
 前端的任务类型是 `world_backup`（备份与导出存档）与 `world_restore`。
+
+### 存档的导入、复制、改名与移到回收站
+
+文件层在 `petalfall-instance` 的 `world_source.rs`（找存档、暂存、就位）与 `level.rs`（改 LevelName），门面在 `petalfall-core` 的 `worlds.rs`，命令在外壳的 `commands/worlds.rs`。
+
+| 命令 | 长任务 | 占用 | 说明 |
+| --- | --- | --- | --- |
+| `find_importable_worlds` | 否 | 不占 | `source` 是 `.zip` 或文件夹的绝对路径；列出 level.dat 所在的那一层（外面套几层都认，最深 5 层），一个包里几个都列；出参每项 `{ path, folder, name, mode, last_played, game_version, size_bytes }`，`path` 是来源里的位置，来源本身就是存档时为空串 |
+| `import_worlds` | 是 | `backing_up` | 把选中的几个（`worlds` 为 `path` 的列表）放进实例的 saves，出参 `{ folders }`，与传入一一对应 |
+| `copy_worlds` | 是 | 两边都 `backing_up` | 把实例的几个存档（文件夹名）复制到 `target`（可以就是它自己），出参 `{ folders }` |
+| `rename_world` | 否 | `backing_up`，要换掉存档 | 只改 level.dat 的 `Data.LevelName`（没有时补上），存档文件夹名不动；名字去掉首尾空白后不能为空、不超过 128 个 UTF-16 码元、不含控制字符，否则报 `invalid_argument`（`field` 为 `level_name`，`reason` 为 `empty`、`too_long`、`control_char`） |
+| `trash_world` | 否 | `backing_up`，要换掉存档 | 存档文件夹交给回收站，它的备份不动 |
+
+- 导入与复制都先写暂存目录 `<目标 saves>/import-<毫秒>.petalfall-restore`（存档列表藏起以这个后缀结尾的条目），全部写完再逐个改名就位。目标里已有同名的（不分大小写，查不了的也算占用）时依次试 `<名字> (1)`、`<名字> (2)`，不覆盖。暂存目录不论成败都删掉；就位到一半失败时已放好的留着。取消在写暂存期间生效。
+- 压缩包的条目沿用恢复备份的校验（越界、绝对路径、盘符、符号链接、Windows 不允许的名字），条目名按整合包导入的同一套解码认出 GBK 等旧编码。文件夹来源逐段校验路径，存档被游戏打开着报 `world_in_use`，存档里有符号链接按条目不安全拒绝。`session.lock` 一律不带过去。
+- 来源用不了报 `world_unusable`，`detail.problem` 为 `archive`（压缩包读不了）、`no_world`（没有 level.dat）、`level`（level.dat 读不懂）、`entry`（有不安全的条目）、`gone`（选中的已经不在）。
+- `Petalfall::copy_worlds(from_saves, worlds, to_saves, events)` 是公开的复制接口，只做文件复制、不占实例，调用方自己占锁；`copy_worlds` 命令经 `copy_worlds_between` 调它。
+- 前端：概览存档卡头的「导入存档」可选压缩包或文件夹，存档行菜单加「复制存档」「重命名」「移到回收站」。导入与复制是下载任务里的 `world_import`、`world_copy`，写进任务日志时分别折成 `world_restore`、`world_backup`，读回时按命令认回。勾选存档的共用件是 `pages/shared/world-picker`。存档的 level.dat 里写着更新的游戏版本、目标实例较旧时，导入与复制的弹窗给一句提醒（按版本清单的先后比，任一方不在清单里不提醒）。
 
 ### 新实例的默认设置与开局 Mod
 

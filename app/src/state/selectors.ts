@@ -5,7 +5,7 @@ import { SIDEBAR_PIN_LIMIT, USED_AUTH_SERVERS_LIMIT } from "../domain/limits";
 import type { LaunchAdmission, Task } from "../domain/types";
 import { isLoadingPhase, isSessionActive, type SessionState } from "./session";
 import type { LauncherState } from "./store";
-import { DOWNLOADS_WHEN_RUNNING, INSTANCE_TASK_COMMANDS, isActiveTask, queuePosition as taskQueuePosition, WORLD_TASK_COMMANDS } from "./tasks";
+import { COPY_WORLDS_COMMAND, copyWorldsTarget, DOWNLOADS_WHEN_RUNNING, IMPORT_WORLDS_COMMAND, INSTANCE_TASK_COMMANDS, isActiveTask, queuePosition as taskQueuePosition, WORLD_TASK_COMMANDS } from "./tasks";
 
 export function activeAccount(state: LauncherState): Account | null {
   if (state.currentAccountId === null) return null;
@@ -166,7 +166,14 @@ export function clearableFinishedCount(state: LauncherState): number {
 export function busyWorlds(state: LauncherState, instanceId: string): string[] {
   const worlds = new Set<string>();
   for (const task of state.tasks) {
-    if (!isActiveTask(task) || task.instanceId !== instanceId || !WORLD_TASK_COMMANDS.has(task.spec.command)) continue;
+    // 导入带来的是新存档，不占已有的哪一个
+    if (!isActiveTask(task) || task.instanceId !== instanceId || !WORLD_TASK_COMMANDS.has(task.spec.command) || task.spec.command === IMPORT_WORLDS_COMMAND) continue;
+    if (task.spec.command === COPY_WORLDS_COMMAND) {
+      const picked = task.spec.args.worlds;
+      if (!Array.isArray(picked) || picked.some((w) => typeof w !== "string")) throw new Error(`任务 ${task.title} 的参数 worlds 应为字符串数组`);
+      for (const world of picked as string[]) worlds.add(world);
+      continue;
+    }
     const world = task.spec.args.world;
     if (typeof world !== "string") throw new Error(`任务 ${task.title} 的参数 world 应为字符串`);
     worlds.add(world);
@@ -174,12 +181,23 @@ export function busyWorlds(state: LauncherState, instanceId: string): string[] {
   return [...worlds].sort();
 }
 
+/** 这个实例的存档上有任务在排队或进行中：本实例的存档任务，或别的实例往这里复制存档。只随任务的增减变。 */
+export function savesTask(state: LauncherState, instanceId: string): boolean {
+  const key = instanceId.toLowerCase();
+  return state.tasks.some((task) => {
+    if (!isActiveTask(task) || !WORLD_TASK_COMMANDS.has(task.spec.command)) return false;
+    if (task.instanceId === instanceId) return true;
+    const target = copyWorldsTarget(task);
+    return target !== null && target.toLowerCase() === key;
+  });
+}
+
 /**
- * 实例的存档此刻正被备份、恢复或导出，后端会以 instance_busy 拒绝启动：后端报着 backing_up，或者前端有它的存档任务
- * 在排队或进行中（列表是任务开始前扫的，排着的任务一开始就会占住实例，这时点启动正好撞上它）。
+ * 实例的存档此刻正被备份、恢复、导出、导入或复制，后端会以 instance_busy 拒绝启动：后端报着 backing_up，或者前端有它的
+ * 存档任务在排队或进行中（列表是任务开始前扫的，排着的任务一开始就会占住实例，这时点启动正好撞上它）。
  */
 export function savesBusy(state: LauncherState, inst: InstanceSummary): boolean {
-  return inst.activity === "backing_up" || busyWorlds(state, inst.id).length > 0;
+  return inst.activity === "backing_up" || savesTask(state, inst.id);
 }
 
 /** 存档正被备份、恢复或导出的实例 id，按实例列表的顺序。只随实例列表与任务的增减变，按 shallowArrayEqual 订阅。 */

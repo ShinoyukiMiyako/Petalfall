@@ -63,6 +63,7 @@ export const TOAST_COPY = {
   autoBackupFailed: (instance: string, message: string) => ({ title: `Automatic backup of “${instance}” didn't finish`, body: message }),
   backupsNotMoved: (name: string, path: string) => ({ title: `World backups for “${name}” weren't renamed along with it`, body: `The backups are still in ${path}` }),
   backupDeleted: { title: "Deleted 1 backup", body: "Moved to the Recycle Bin" },
+  worldTrashed: (world: string) => ({ title: `Moved “${world}” to the Recycle Bin` }),
   gameReattached: (name: string) => `Reconnected to “${name}”, which is still running`,
   brokenGameRecord: (path: string, movedTo: string | null) => ({
     title: "Couldn't read the record of the last running game",
@@ -118,6 +119,11 @@ export const ACTION_ERROR = {
   restoreWorld: "Couldn't start restoring the world",
   exportWorld: "Couldn't start exporting the world",
   deleteWorldBackup: "Couldn't delete this backup",
+  findWorlds: "Couldn't read the worlds",
+  importWorlds: "Couldn't start importing worlds",
+  copyWorlds: "Couldn't start copying worlds",
+  renameWorld: "Couldn't rename the world",
+  trashWorld: "Couldn't move the world to the Recycle Bin",
   installJava: "Couldn't start downloading Java",
   dedicatedGpu: "Couldn't switch to the dedicated graphics card",
   servers: "Couldn't save the server list",
@@ -208,6 +214,11 @@ export const CONFIRM_COPY = {
     title: `Restore the backup of “${world}”?`,
     body: `The world will go back to the state it was in when it was backed up (${moment}). The current world will be moved to the Recycle Bin, and you can restore it from there if needed.`,
     confirmLabel: "Restore backup",
+  }),
+  trashWorld: (world: string) => ({
+    title: `Move “${world}” to the Recycle Bin?`,
+    body: "You can restore it from the Recycle Bin if needed. Its backups will be kept.",
+    confirmLabel: "Move to Recycle Bin",
   }),
   sameAccount: (next: string, other: string, account: string) => ({
     title: `Launch “${next}” with the same account?`,

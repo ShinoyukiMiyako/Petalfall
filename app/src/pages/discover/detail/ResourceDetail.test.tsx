@@ -1001,7 +1001,7 @@ describe("资源详情：数据包目标的顺序", () => {
       waiting.set(String(args.id), d);
       return d.promise;
     });
-    const world = { dir_name: "w", level_status: "ok", level_error: null, name: "主世界", mode: null, last_played: null, size_bytes: 0, modified_at: null };
+    const world = { dir_name: "w", level_status: "ok", level_error: null, name: "主世界", mode: null, last_played: null, game_version: null, size_bytes: 0, modified_at: null };
     const read = async (id: string, worlds: (typeof world)[]) => {
       const d = waiting.get(id);
       if (d === undefined) throw new Error(`「${id}」的存档还没开始读`);
