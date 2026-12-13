@@ -37,7 +37,8 @@ use petalfall_launch::{
 };
 use petalfall_modplatform::depcheck::{DependencyIssue, check_dependencies};
 use petalfall_version::{
-    AssetLayout, AssetObjectsIndex, RuntimeContext, VersionJson, detect_loaders, resolve,
+    AssetLayout, AssetObjectsIndex, LibraryReplacement, RuntimeContext, VersionJson,
+    detect_loaders, replace_libraries, resolve,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -753,7 +754,10 @@ fn dependency_warning(issue: &DependencyIssue) -> (LaunchWarning, String) {
 /// 继承链只读目标及其祖先，不扫整个 `versions/`。
 struct VersionChain {
     target: DiscoveredVersion,
+    /// 合并后的版本 JSON，有问题的库已经换掉。
     merged: VersionJson,
+    /// 换掉了哪些库。
+    replaced: Vec<&'static LibraryReplacement>,
     /// 继承链根（持有客户端 jar 与 natives 的版本）。
     base_id: String,
 }
@@ -786,6 +790,23 @@ fn loader_library_missing(err: petalfall_install::Error) -> LaunchFailed {
         .param("path", path)
         .caused_by(err)
         .into()
+}
+
+/// 启动日志里说明换了哪些库。本地库跟着主件一起换，同一个库只写一次。
+fn replaced_libraries_text(replaced: &[&LibraryReplacement]) -> String {
+    let main = |coordinate: &'static str| {
+        coordinate
+            .split_once(":natives-")
+            .map_or(coordinate, |(main, _)| main)
+    };
+    let mut swaps: Vec<String> = Vec::new();
+    for rule in replaced {
+        let swap = format!("{} 换成 {}", main(rule.from), main(rule.to));
+        if !swaps.contains(&swap) {
+            swaps.push(swap);
+        }
+    }
+    format!("使用 Mojang 修正过的游戏库：{}", swaps.join("；"))
 }
 
 fn version_broken(reason: impl Into<String>) -> LaunchFailure {
@@ -828,11 +849,13 @@ async fn read_version_chain(
         base_id = parent.clone();
         provider.insert(parent, parent_json);
     }
-    let merged =
+    let mut merged =
         resolve(&json, &provider).map_err(|err| version_broken(err.to_string()).caused_by(err))?;
+    let replaced = replace_libraries(&mut merged);
     Ok(VersionChain {
         target: discovered(&versions_dir, version_id, json),
         merged,
+        replaced,
         base_id,
     })
 }
@@ -1296,6 +1319,11 @@ impl Petalfall {
 
         // -- 3 补全库文件
         reporter.stage(LaunchStage::CompleteLibraries).await;
+        if !chain.replaced.is_empty() {
+            reporter
+                .info(replaced_libraries_text(&chain.replaced))
+                .await;
+        }
         let libraries = petalfall_install::plan::library_tasks(merged, self.runtime(), &layout)?;
         plan.files.extend(libraries);
         if let Some(logging) = petalfall_install::plan::logging_task(merged, &layout)? {
@@ -5830,6 +5858,118 @@ mod tests {
         assert_eq!(run.working_dir(), given);
         assert!(given.is_dir());
         run.finish().await;
+    }
+
+    /// 旧版本 JSON 装出来的加载器实例：启动用的是换过的库，旧库不在本地也不去补，类路径里只有新的那份；启动日志
+    /// 写明换了什么，磁盘上的版本 JSON 不动。命令行照所选的 Java 带上 Base64 漏洞的缓解参数。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_loader_instance_launches_with_the_replaced_libraries() {
+        const BASE: &str = "26.1.2";
+        const LOADER: &str = "fabric-loader-0.19.3-26.1.2";
+        let fx = fixture();
+        let mc = fx.root.join(".minecraft");
+        let library = |name: &str, path: &str| {
+            serde_json::json!({"name": name, "downloads": {"artifact": {
+                "path": path, "sha1": "0", "size": 1, "url": format!("https://libraries.minecraft.net/{path}")
+            }}})
+        };
+        let base = serde_json::json!({
+            "id": BASE, "type": "release", "mainClass": "net.minecraft.client.main.Main",
+            "javaVersion": {"component": "java-runtime-epsilon", "majorVersion": 25},
+            "arguments": {
+                "game": ["--username", "${auth_player_name}"],
+                "jvm": ["-Djava.library.path=${natives_directory}/java", "-cp", "${classpath}"]
+            },
+            "libraries": [
+                library("org.lwjgl:lwjgl-freetype:3.4.1", "org/lwjgl/lwjgl-freetype/3.4.1/lwjgl-freetype-3.4.1.jar"),
+                library("org.lwjgl:lwjgl-freetype:3.4.1:natives-windows", "org/lwjgl/lwjgl-freetype/3.4.1/lwjgl-freetype-3.4.1-natives-windows.jar")
+            ]
+        })
+        .to_string();
+        install_json(&mc, BASE, &base);
+        install_json(
+            &mc,
+            LOADER,
+            &format!(
+                r#"{{"id":"{LOADER}","inheritsFrom":"{BASE}","mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient"}}"#
+            ),
+        );
+        // 只放换上的那几个 jar：启动前只比大小，内容不必是真的。
+        let chain = read_version_chain(&mc, LOADER)
+            .await
+            .unwrap_or_else(|err| panic!("{err}"));
+        let tasks = petalfall_install::plan::library_tasks(
+            &chain.merged,
+            fx.petalfall.runtime(),
+            &fx.petalfall.layout(),
+        )
+        .unwrap();
+        for task in &tasks {
+            std::fs::create_dir_all(task.dest.parent().unwrap()).unwrap();
+            let jar = std::fs::File::create(&task.dest).unwrap();
+            jar.set_len(task.size.unwrap()).unwrap();
+        }
+        let java = fx.root.join("java.cmd");
+        std::fs::write(
+            &java,
+            "@echo off\r\n\
+             if \"%~1\"==\"-version\" goto version\r\n\
+             echo %*>\"%~dp0args.txt\"\r\n\
+             exit /b 0\r\n\
+             :version\r\n\
+             >&2 echo openjdk version \"25.0.1\" 2025-10-21\r\n\
+             >&2 echo OpenJDK 64-Bit Server VM (build 25.0.1+8, mixed mode)\r\n\
+             exit /b 0\r\n",
+        )
+        .unwrap();
+
+        let (result, events) = launch_request(
+            &fx.petalfall,
+            LaunchRequest {
+                version_id: LOADER.to_owned(),
+                ..request()
+            },
+            java,
+        )
+        .await;
+        let run = match result {
+            Ok(run) => run,
+            Err(err) => panic!("启动应成功：{err:?}"),
+        };
+        run.finish().await;
+
+        let args = std::fs::read_to_string(fx.root.join("args.txt")).unwrap();
+        let mut jars: Vec<&str> = args
+            .split([';', ' ', '\\', '"'])
+            .filter(|part| part.starts_with("lwjgl") && part.ends_with(".jar"))
+            .collect();
+        jars.sort_unstable();
+        assert_eq!(
+            jars,
+            vec![
+                "lwjgl-freetype-3.4.1-mojang-2.15.0.3-natives-windows.jar",
+                "lwjgl-freetype-3.4.1-mojang-2.15.0.3.jar",
+            ],
+            "{args}"
+        );
+        assert!(
+            args.contains("-XX:+UnlockDiagnosticVMOptions -XX:-UseBASE64Intrinsics"),
+            "{args}"
+        );
+        assert!(
+            launcher_lines(&events).contains(
+                &"使用 Mojang 修正过的游戏库：\
+                  org.lwjgl:lwjgl-freetype:3.4.1 换成 org.lwjgl:lwjgl-freetype:3.4.1-mojang-2.15.0.3"
+                    .to_owned()
+            ),
+            "{:?}",
+            launcher_lines(&events)
+        );
+        let on_disk = mc
+            .join(VERSIONS_DIR)
+            .join(BASE)
+            .join(format!("{BASE}.json"));
+        assert_eq!(std::fs::read_to_string(on_disk).unwrap(), base);
     }
 
     const NATIVE_JAR: &str = "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows.jar";

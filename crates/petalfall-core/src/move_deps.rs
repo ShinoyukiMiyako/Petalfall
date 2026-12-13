@@ -1,8 +1,8 @@
 //! 移动实例时要补到目标游戏目录的共用文件：库、资源、日志配置、加载器处理器产物与继承链上的基底版本。
 //!
-//! 清单与启动时的文件计划同一套规则：继承链合并后按运行环境筛出的库（含 natives）、启动解压 natives 时读的
-//! jar、日志配置、资源索引与索引里的对象。只看存在不看大小与哈希：目标里已有的文件可能正被那边的别的实例
-//! 使用，一律不碰；源里的文件按原样带过去，坏了的由目标那边启动时的校验补下载。
+//! 清单与启动时的文件计划同一套规则：继承链合并、换掉有问题的库之后按运行环境筛出的库（含 natives）、启动解压
+//! natives 时读的 jar、日志配置、资源索引与索引里的对象。只看存在不看大小与哈希：目标里已有的文件可能正被那边
+//! 的别的实例使用，一律不碰；源里的文件按原样带过去，坏了的由目标那边启动时的校验补下载。
 //!
 //! 1.20.4 之前的 Forge 补丁 jar 与反混淆产物是安装时处理器在本地生成的，不在库清单里，也下载不回来，只能按
 //! 合并后版本 JSON 的 `--fml.*` 启动参数推出产物所在的库目录，整目录带上。旧版资源布局的展开目录不带：启动时
@@ -16,7 +16,7 @@ use petalfall_install::natives::native_jar_relpath;
 use petalfall_install::plan::{asset_object_tasks, library_tasks, logging_task, processor_outputs};
 use petalfall_instance::{discover_versions, is_safe_instance_id};
 use petalfall_version::{
-    RuntimeContext, VersionJson, check_path_segment, resolve, select_libraries,
+    RuntimeContext, VersionJson, check_path_segment, replace_libraries, resolve, select_libraries,
 };
 use serde_json::Value;
 
@@ -86,7 +86,8 @@ pub(crate) async fn plan_dependencies(
     let source = GameLayout::new(source_game_dir);
     let target = GameLayout::new(target_game_dir);
     let chain = read_chain(&source, id).await?;
-    let merged = resolve(&chain.root, &chain.provider)?;
+    let mut merged = resolve(&chain.root, &chain.provider)?;
+    replace_libraries(&mut merged);
 
     let mut listed: Vec<PathBuf> = library_tasks(&merged, runtime, &source)?
         .into_iter()
@@ -692,6 +693,29 @@ mod tests {
         assert!(plan.files.is_empty());
         assert_eq!(plan.missing_in_source, 1);
         assert_eq!(plan.total_bytes(), 0);
+    }
+
+    /// 启动用的是换掉有问题的库之后的清单，带过去的也得是换上的那份，旧的留在原处。
+    #[tokio::test]
+    async fn replaced_libraries_are_carried_instead_of_the_flawed_ones() {
+        let (_tmp, source, target) = game_dirs();
+        let old = "org/lwjgl/lwjgl-freetype/3.4.3/lwjgl-freetype-3.4.3.jar";
+        let new = "libraries/org/lwjgl/lwjgl-freetype/3.4.3-mojang-2.15.0/lwjgl-freetype-3.4.3-mojang-2.15.0.jar";
+        let instance = json!({
+            "id": "26.3",
+            "libraries": [artifact("org.lwjgl:lwjgl-freetype:3.4.3", old)]
+        });
+        put_version(&source, "26.3", &instance.to_string());
+        put(&at(&source, &format!("libraries/{old}")), b"old");
+        put(&at(&source, new), b"fixed");
+
+        let plan = plan_between(&source, &target, "26.3").await;
+
+        assert_eq!(
+            relative(&plan.files, &source, &target),
+            vec![(new.to_owned(), 5)]
+        );
+        assert_eq!(plan.missing_in_source, 0);
     }
 
     /// 1.20.4 之前的 Forge：补丁 jar 与反混淆产物不在库清单里，按 `--fml.*` 参数推出的目录整个带上（递归），
