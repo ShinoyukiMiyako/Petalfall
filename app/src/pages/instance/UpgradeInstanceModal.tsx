@@ -66,7 +66,7 @@ export interface UpgradeInstanceModalProps {
   lockReason: string | undefined;
   /** 从崩溃页来更新加载器：目标一开始就是当前游戏版本加推荐的加载器版本，并改为就地升级。三样都还能改。 */
   updateLoader?: boolean;
-  /** 升级已入队，随后弹窗关上。 */
+  /** 就地升级已入队，随后弹窗关上。改成在副本上升级时不调用：此实例没有变。 */
   onQueued?: () => void;
   onClose: () => void;
 }
@@ -145,7 +145,7 @@ export function UpgradeInstanceModal({ inst, lockReason, updateLoader = false, o
     const outcome = await run(() => actions.upgradeInstance(plan), ACTION_ERROR.upgradeInstance);
     setSubmitting(false);
     if (!outcome.ok) return;
-    onQueued?.();
+    if (plan.cloneAs === null) onQueued?.();
     onClose();
   };
 

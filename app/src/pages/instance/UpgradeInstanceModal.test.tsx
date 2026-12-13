@@ -555,7 +555,7 @@ describe("升级游戏版本：从崩溃页更新加载器", () => {
     scanned_files: [],
   };
 
-  it("目标预选为当前游戏版本加推荐的加载器版本，就地升级；确认后入队，崩溃页那一行变完成态", async () => {
+  async function openFromCrash() {
     ipc.overrides.set("last_crash", () => REPORT);
     ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID }));
     await openPage();
@@ -563,6 +563,10 @@ describe("升级游戏版本：从崩溃页更新加载器", () => {
     await flush();
     click(button("更新加载器"));
     await flush();
+  }
+
+  it("目标预选为当前游戏版本加推荐的加载器版本，就地升级；确认后入队，崩溃页那一行变完成态", async () => {
+    await openFromCrash();
     expect(textOf(control("游戏版本"))).toContain("1.20.1（当前）");
     expect(textOf(control("加载器"))).toContain("Fabric");
     expect(textOf(control("加载器版本"))).toContain("0.16.14（推荐）");
@@ -578,5 +582,20 @@ describe("升级游戏版本：从崩溃页更新加载器", () => {
     await elapse();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(textOf(document.body)).toContain("已加入下载队列，升级完成后下次启动生效");
+  });
+
+  it("改成在副本上升级：此实例没有变，崩溃页那一行不变完成态", async () => {
+    await openFromCrash();
+    await answer(SAME_GAME, previewDto(SAME_GAME, { mods: [] }));
+    click(cloneSwitch());
+    click(button("升级", dialog()));
+    await flush();
+    const upgrade = launcher.state.tasks.find((t) => t.kind === "instance_upgrade");
+    if (upgrade === undefined) throw new Error("没有入队升级任务");
+    expect(upgrade.spec.args).toMatchObject({ target: SAME_GAME, backupWorlds: false });
+    await elapse();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(button("更新加载器")).toBeDefined();
+    expect(textOf(document.body)).not.toContain("升级完成后下次启动生效");
   });
 });
