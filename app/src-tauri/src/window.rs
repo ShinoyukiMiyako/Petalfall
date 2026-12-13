@@ -139,7 +139,8 @@ async fn show_if_still_hidden<E: Display>(
 
 /// 关闭 WebView2 的浏览器加速键：F5 / Ctrl+R 刷新、Ctrl+P 打印、Ctrl+F / F3 查找、Ctrl+加减号
 /// 缩放、F12 / Ctrl+Shift+I 开发者工具与浏览器前进后退键一次全部屏蔽。页面仍收得到这些按键事件，
-/// 应用自己的快捷键照常工作。Tauri 没有暴露这个开关，只能直接调 WebView2 的设置接口。
+/// 应用自己的快捷键照常工作。窗口配置里也有同样的开关（`browserAcceleratorKeys`），但配置文件不分构建类型，
+/// 写进去会连开发构建的刷新与开发者工具一起关掉，所以在这里直接调 WebView2 的设置接口。
 #[cfg(windows)]
 fn disable_browser_accelerator_keys(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
