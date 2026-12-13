@@ -83,6 +83,8 @@ pub enum InstallPhase {
     CloneCopy,
     /// 复制实例：暂存目录换位成新实例。
     CloneCommit,
+    /// 升级游戏版本：实例不隔离时，先把选中的共用存档与按键设置、服务器列表复制进实例自己的目录，开启隔离。
+    UpgradeCarry,
     /// 升级游戏版本：动手之前逐个备份存档。
     UpgradeBackup,
     /// 升级游戏版本：按预检的选择更新、停用 Mod。
@@ -136,6 +138,7 @@ impl InstallPhase {
             Self::ForeignCopy => "foreign_copy",
             Self::CloneCopy => "clone_copy",
             Self::CloneCommit => "clone_commit",
+            Self::UpgradeCarry => "upgrade_carry",
             Self::UpgradeBackup => "upgrade_backup",
             Self::UpgradeMods => "upgrade_mods",
             Self::ModpackSyncPlan => "modpack_sync_plan",

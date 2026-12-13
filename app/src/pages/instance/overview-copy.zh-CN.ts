@@ -337,7 +337,7 @@ export const OVERVIEW_COPY = {
   modsPartial: (total: number, shown: number) => `共 ${total} 个 · 此处展示 ${shown} 个代表`,
   modsCount: (total: number) => `共 ${total} 个`,
   manage: "管理",
-  vanillaPeek: "原版实例不加载 Mod。如需安装 Sodium、JEI 等 Mod，请新建 Fabric 或 NeoForge 实例。",
+  vanillaPeek: "原版实例不加载 Mod。如需安装 Sodium、JEI 等 Mod，请为此实例安装加载器。",
   newInstance: "新建实例",
   noModsPeek: "尚未安装任何 Mod。",
   findMods: "去发现查找 Mod",

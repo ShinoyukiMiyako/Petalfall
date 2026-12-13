@@ -153,6 +153,7 @@ export const INSTALL_PHASE_LABEL = {
   foreign_copy: "複製實例檔案",
   clone_copy: "複製實例檔案",
   clone_commit: "建立新實例",
+  upgrade_carry: "複製存檔與設定",
   upgrade_backup: "備份存檔",
   upgrade_mods: "更新模組",
 } satisfies Copy<typeof zh.INSTALL_PHASE_LABEL>;
@@ -369,6 +370,9 @@ export const TASK_TOAST = {
   cloneStarted: (instance) => ({ title: `已開始複製「${instance}」`, body: SEE_DOWNLOADS }),
   cloned: (newName) => ({ title: `已複製為「${newName}」`, body: "新實例已加入實例庫" }),
   upgradeStarted: (instance) => ({ title: `已開始升級「${instance}」`, body: SEE_DOWNLOADS }),
+  loaderStarted: (instance, loader) => ({ title: `已開始為「${instance}」安裝 ${loader}`, body: SEE_DOWNLOADS }),
+  loaderAdded: (instance, loader, version) => ({ title: `「${instance}」已安裝 ${loader} ${version}` }),
+  findModsAction: "前往探索",
   upgraded: (instance, to, body) => ({ title: `「${instance}」已升級到 ${to}`, body }),
   reverted: (instance) => ({
     title: `已將「${instance}」回復至升級前`,

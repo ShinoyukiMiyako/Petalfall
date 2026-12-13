@@ -1058,12 +1058,6 @@ export function mockIsolated(id: string, isolation?: IsolationOverride): boolean
   return isolatedOf(isolation === undefined ? instance : { ...instance, settings: { ...instance.settings, isolation } });
 }
 
-/** 只改实例设置里的隔离，与整份写入设置时这一项的效果相同。 */
-export function setMockIsolation(id: string, isolation: IsolationOverride): void {
-  const instance = requireInstance(id);
-  instance.settings = { ...instance.settings, isolation };
-}
-
 /** 实例存档的目录名；实例不存在或损坏为 null。 */
 export function mockInstanceWorlds(id: string): string[] | null {
   if (mockInstanceFacts(id) === null) return null;
@@ -1717,8 +1711,13 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
 /** 存档文件夹名与实例 id 同一套路径安全规则；不过报 invalid_argument，detail.field 为 world。 */
 function worldArg(args: MockArgs): string {
   const world = str(args, "world");
-  if (!isSafeId(world)) throw invalid("world", "unsafe", `存档文件夹名不合法：${JSON.stringify(world)}`);
+  checkMockWorldName(world);
   return world;
+}
+
+/** 存档文件夹名的路径安全检查，同 worldArg；参数是一组存档时逐个过。 */
+export function checkMockWorldName(world: string): void {
+  if (!isSafeId(world)) throw invalid("world", "unsafe", `存档文件夹名不合法：${JSON.stringify(world)}`);
 }
 
 function requireWorld(instance: MockInstance, world: string): WorldDto {
@@ -1856,18 +1855,21 @@ export function ensureMockGameClosed(id: string): void {
 }
 
 /**
- * 与后端 ensure_shared_worlds_settled 一致，方向与上面相反：另一个也不隔离的实例正在备份、恢复或导出共用存档时，
- * 这个实例的游戏一起来就可能打开同一份存档，启动报 instance_busy，detail 为那个实例与 backing_up。
- * 启动 mock 占住实例之后、登记任务之前调用。
+ * 与后端 ensure_shared_worlds_settled 一致，方向与上面相反：另一个也不隔离的实例正在备份、恢复或导出共用存档，或在
+ * 升级前把共用存档复制进自己的目录时，这个实例的游戏一起来就可能打开同一份存档，启动报 instance_busy，detail 为那个
+ * 实例与它占着的 backing_up 或 upgrading。启动 mock 占住实例之后、登记任务之前调用。
  */
 export function ensureMockSharedWorldsSettled(id: string): void {
   const key = id.toLowerCase();
-  const others = instances.filter((other) => other.dto.id.toLowerCase() !== key && heldActivity(other, ["backing_up"]) !== null);
+  const others = instances.filter((other) => other.dto.id.toLowerCase() !== key && heldActivity(other, ["backing_up", "upgrading"]) !== null);
   // 没有别的实例在备份时不看自己的存档作用域：每次启动都会经过这里
   if (others.length === 0) return;
   if (isolatedOf(requireInstance(id))) return;
   const shared = others.find((other) => !isolatedOf(other));
-  if (shared !== undefined) throw busyError(shared.dto.id, "backing_up");
+  if (shared === undefined) return;
+  const activity = heldActivity(shared, ["backing_up", "upgrading"]);
+  if (activity === null) throw new Error(`mock 实例 ${shared.dto.id} 刚筛出来却没占着备份或升级`);
+  throw busyError(shared.dto.id, activity);
 }
 
 /** 存档正被导出整合包整份读走的实例（原样 id，同一实例可有多份），与后端互斥表里那份记录同一口径。 */
@@ -1977,6 +1979,20 @@ export function occupyMockSaves(id: string, replacesSaves: boolean): () => void 
     throw error;
   }
   return release;
+}
+
+/** 与后端 ensure_shared_saves_readable 一致：已占住的实例要从共用存档里复制时，同 occupyMockSaves 只读的那几条。 */
+export function ensureMockSharedSavesReadable(id: string): void {
+  ensureSharedWorldFree(id);
+  ensureSavesNotWritten(id);
+}
+
+/** 改实例的隔离设置，返回原来的值；升级前转成隔离与退回时用。 */
+export function setMockIsolation(id: string, isolation: InstanceSettingsDto["isolation"]): InstanceSettingsDto["isolation"] {
+  const instance = requireInstance(id);
+  const previous = instance.settings.isolation;
+  instance.settings = { ...instance.settings, isolation };
+  return previous;
 }
 
 /** 导入、复制存档的长任务外壳，同备份（见 worldTask）。 */

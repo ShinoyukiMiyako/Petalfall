@@ -62,8 +62,7 @@ export const MODS_COPY = {
   offlineCheck: "Couldn't check for updates: you're offline",
 
   vanillaTitle: "Vanilla instances don't load mods",
-  vanillaBody: (name: string) =>
-    `“${name}” has no loader installed. To use mods, create a new instance with Fabric, Quilt, or NeoForge. You can copy your vanilla worlds into the new instance and keep playing them.`,
+  vanillaBody: (name: string) => `“${name}” has no loader installed. To use mods, install a loader on this instance. Its existing worlds stay playable.`,
   vanillaAction: "New instance",
   emptyTitle: "No mods installed",
   emptyBody: "Choose mods in Discover and select this instance when you install them. Dependencies are installed automatically.",

@@ -178,6 +178,7 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   foreign_copy: "复制实例文件",
   clone_copy: "复制实例文件",
   clone_commit: "创建新实例",
+  upgrade_carry: "复制存档与设置",
   upgrade_backup: "备份存档",
   upgrade_mods: "更新 Mod",
 };
@@ -444,6 +445,10 @@ export const TASK_TOAST = {
   cloneStarted: (instance: string) => ({ title: `已开始复制「${instance}」`, body: "进度见下载任务" }),
   cloned: (newName: string) => ({ title: `已复制为「${newName}」`, body: "新实例已加入实例库" }),
   upgradeStarted: (instance: string) => ({ title: `已开始升级「${instance}」`, body: "进度见下载任务" }),
+  /** 原版实例安装加载器（游戏版本不变）：同一个升级任务，通知按玩家做的事说。 */
+  loaderStarted: (instance: string, loader: string) => ({ title: `已开始为「${instance}」安装 ${loader}`, body: "进度见下载任务" }),
+  loaderAdded: (instance: string, loader: string, version: string) => ({ title: `「${instance}」已安装 ${loader} ${version}` }),
+  findModsAction: "去发现",
   /** to 是升级后的版本（含加载器）。 */
   upgraded: (instance: string, to: string, body: string) => ({ title: `「${instance}」已升级到 ${to}`, body }),
   reverted: (instance: string) => ({

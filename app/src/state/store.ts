@@ -438,6 +438,11 @@ export interface UpgradePlan {
   disable: string[];
   /** 在副本上升级时副本的名字；就地升级为 null。 */
   cloneAs: string | null;
+  /**
+   * 不隔离的实例先转成隔离时要带走的共用存档（文件夹名，可以一个都不选），随升级任务复制进实例自己的文件夹，按键设置与
+   * 服务器列表一并带上；不转为 null。转隔离时不另做备份：共用文件夹里的原件不动。
+   */
+  carryWorlds: string[] | null;
 }
 
 export type AuthlibLoginOutcome =
@@ -841,7 +846,11 @@ export interface LauncherActions {
   moveInstance(id: string, source: string, target: string, targetName: string): Promise<string>;
   /** 复制实例：入队 clone_instance，返回任务 id；同样的任务已在队里时返回那一个。 */
   cloneInstance(id: string, newName: string): Promise<string>;
-  /** 升级游戏版本：cloneAs 不为 null 时先入队复制、再在副本上入队升级（backupWorlds 为 false）；否则就地升级（backupWorlds 为 true）。返回升级任务的 id。 */
+  /**
+   * 升级游戏版本：cloneAs 不为 null 时先入队复制、再在副本上入队升级（backupWorlds 为 false）；否则就地升级，带着 carryWorlds 时
+   * 先转成隔离（backupWorlds 为 false），不带时先备份存档（backupWorlds 为 true）。原版实例在同一游戏版本上装加载器也走这里。返回
+   * 升级任务的 id。
+   */
   upgradeInstance(plan: UpgradePlan): Promise<string>;
   /** 回滚最近一次升级：直接调后端，完成后重扫实例并失效该实例的 mods、history、mod-updates、content、upgrade-record。 */
   revertUpgrade(id: string): Promise<RevertOutcomeDto>;
@@ -1111,6 +1120,11 @@ type GateFollowUp =
 function launchFollowUp(follow: GateFollowUp, choice: PackGateChoice): Extract<GateFollowUp, { kind: "launch" }> {
   if (follow.kind !== "launch") throw new Error(`立即更新的门禁卡不提供 ${choice}`);
   return follow;
+}
+
+/** 这次升级是给原版实例就地装上加载器、游戏版本不变：开工通知按这件事说。 */
+function addsLoader(inst: Pick<InstanceSummary, "loader" | "mcVersion">, plan: UpgradePlan): boolean {
+  return plan.cloneAs === null && inst.loader === "vanilla" && plan.target.loader !== null && plan.target.mc_version === inst.mcVersion;
 }
 
 /** 重启后恢复的任务没有入队时的上下文，按命令参数推出能推出的部分。 */
@@ -3770,8 +3784,18 @@ export class LauncherStore {
       case "upgrade": {
         const outcome = result as UpgradeOutcomeDto;
         this.upgradeChanged(meta.instanceId);
+        const mark = this.renames.length;
         // 撤下 landing 与新的列表在同一次更新里：分两次的话中间那一拍实例按升级前扫的那份画成旧版本
         await this.fetchInstances((raw) => this.withoutLanding(raw, task.id));
+        // 原版在同一游戏版本上装好了加载器：说装了什么，带着去发现页给它装 Mod 的入口。入口按实例名跳，做的途中切了游戏目录
+        // 就会落到这边的同名实例上，那时不带
+        if (outcome.from.loader === null && outcome.to.loader !== null && outcome.to.loader_version !== null && outcome.from.mc_version === outcome.to.mc_version) {
+          const id = this.renamedSince(meta.instanceId, mark);
+          const copy = TASK_TOAST.loaderAdded(id, LOADER_NAME[outcome.to.loader], outcome.to.loader_version);
+          const action = this.landedElsewhere(task) === null ? { label: TASK_TOAST.findModsAction, to: { page: "discover" as const, kind: "mod" as const, forInstance: id } } : undefined;
+          this.pushToast("success", copy.title, undefined, action);
+          return;
+        }
         const to = versionWithLoader(outcome.to.mc_version, outcome.to.loader === null ? "vanilla" : outcome.to.loader, outcome.to.loader_version, " · ");
         const copy = TASK_TOAST.upgraded(meta.instanceId, to, outcome.migrated.length, outcome.disabled.length, outcome.failed.length);
         this.pushToast("success", copy.title, copy.body);
@@ -4848,7 +4872,14 @@ export class LauncherStore {
         const loader: LoaderKind = plan.target.loader === null ? "vanilla" : plan.target.loader;
         const spec = {
           command: UPGRADE_TASK_COMMAND,
-          args: { id: target, target: plan.target, migrations: plan.migrations, disable: plan.disable, backupWorlds: plan.cloneAs === null },
+          args: {
+            id: target,
+            target: plan.target,
+            migrations: plan.migrations,
+            disable: plan.disable,
+            backupWorlds: plan.cloneAs === null && plan.carryWorlds === null,
+            ...(plan.carryWorlds === null ? {} : { carryWorlds: plan.carryWorlds }),
+          },
         };
         const task = store.enqueue(
           { kind: "instance_upgrade", title, detail: TASK_TEXT.upgradeDetail(plan.target.mc_version, loader, plan.target.loader_version), instanceId: target, spec },
@@ -4860,7 +4891,7 @@ export class LauncherStore {
           if (existing === undefined) throw new Error(`${title}没有入队，队列里也没有同样的任务`);
           return existing.id;
         }
-        const copy = TASK_TOAST.upgradeStarted(target);
+        const copy = addsLoader(store.instance(plan.id), plan) ? TASK_TOAST.loaderStarted(target, LOADER_NAME[loader]) : TASK_TOAST.upgradeStarted(target);
         store.pushToast("info", copy.title, copy.body);
         return task.id;
       },

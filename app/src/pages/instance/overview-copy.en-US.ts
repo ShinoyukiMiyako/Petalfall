@@ -318,7 +318,7 @@ export const OVERVIEW_COPY = {
   modsPartial: (total, shown) => `${count(total, "mod", "mods")} · ${shown} shown here`,
   modsCount: (total) => count(total, "mod", "mods"),
   manage: "Manage",
-  vanillaPeek: "Vanilla doesn't load mods. To use them, create a Fabric or NeoForge instance.",
+  vanillaPeek: "Vanilla doesn't load mods. To use them, install a loader on this instance.",
   newInstance: "New instance",
   noModsPeek: "No mods installed yet.",
   findMods: "Find mods in Discover",

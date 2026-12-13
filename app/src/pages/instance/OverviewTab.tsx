@@ -76,6 +76,8 @@ import { StatGrid, StatTile } from "../../ui/StatTile";
 import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Tooltip } from "../../ui/Tooltip";
+import { AddLoaderModal, addLoaderReason } from "./AddLoaderModal";
+import { ADD_LOADER_COPY } from "./add-loader-copy";
 import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_OPS_COPY } from "./copy";
 import { DataPacksModal } from "./DataPacksModal";
 import { useJavaInfo, useMemoryInfo } from "./hooks";
@@ -978,6 +980,8 @@ function ModsPeekCard({
   const outdated = rows.filter((r) => r.update !== null);
   // 「全部更新」先打开更新预览，与 Mod 标签同一个弹窗；key 每次打开递增，勾选从默认全选重新开始
   const [preview, setPreview] = useState<{ key: number; open: boolean } | null>(null);
+  const [addingLoader, setAddingLoader] = useState(false);
+  const addLoaderLock = addLoaderReason(inst, ops.upgradeReason);
 
   const loading = load.view === "pending" || load.view === "skeleton";
   // 读到之前先占住副标题那一行（null），卡头不因数量晚到变高；实例列表已说没有 Mod 时读到后也没有这一行，不占
@@ -1008,9 +1012,14 @@ function ModsPeekCard({
         <Callout
           tone="info"
           action={
-            <Button size="sm" icon="plus" onClick={() => openCreateInstance({ mcVersion: inst.mcVersion ?? undefined, loaders: "any" })}>
-              {OVERVIEW_COPY.newInstance}
-            </Button>
+            <div className={styles.vanillaActions}>
+              <Button size="sm" icon="layers" disabledReason={addLoaderLock} onClick={() => setAddingLoader(true)}>
+                {ADD_LOADER_COPY.action}
+              </Button>
+              <Button variant="ghost" size="sm" icon="plus" onClick={() => openCreateInstance({ mcVersion: inst.mcVersion ?? undefined, loaders: "any" })}>
+                {OVERVIEW_COPY.newInstance}
+              </Button>
+            </div>
           }
         >
           {OVERVIEW_COPY.vanillaPeek}
@@ -1085,6 +1094,10 @@ function ModsPeekCard({
           }}
         />
       )}
+      {/* 装上加载器之后去 Mod 页：入队即转过去，装好时那里就是 Mod 列表，直接去发现页挑 Mod */}
+      <AnimatePresence>
+        {addingLoader && <AddLoaderModal key="add-loader" inst={inst} lockReason={addLoaderLock} onQueued={() => onTab("mods")} onClose={() => setAddingLoader(false)} />}
+      </AnimatePresence>
     </Card>
   );
 }

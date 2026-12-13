@@ -168,6 +168,7 @@ export const INSTALL_PHASE_LABEL = {
   foreign_copy: "Copying instance files",
   clone_copy: "Copying instance files",
   clone_commit: "Creating the new instance",
+  upgrade_carry: "Copying worlds and settings",
   upgrade_backup: "Backing up worlds",
   upgrade_mods: "Updating mods",
 } satisfies Copy<typeof zh.INSTALL_PHASE_LABEL>;
@@ -387,6 +388,9 @@ export const TASK_TOAST = {
   cloneStarted: (instance) => ({ title: `Started duplicating “${instance}”`, body: SEE_DOWNLOADS }),
   cloned: (newName) => ({ title: `Duplicated as “${newName}”`, body: "The new instance is in the Library" }),
   upgradeStarted: (instance) => ({ title: `Started upgrading “${instance}”`, body: SEE_DOWNLOADS }),
+  loaderStarted: (instance, loader) => ({ title: `Started installing ${loader} on “${instance}”`, body: SEE_DOWNLOADS }),
+  loaderAdded: (instance, loader, version) => ({ title: `${loader} ${version} was installed on “${instance}”` }),
+  findModsAction: "Go to Discover",
   upgraded: (instance, to, body) => ({ title: `“${instance}” was upgraded to ${to}`, body }),
   reverted: (instance) => ({
     title: `Rolled back the upgrade of “${instance}”`,

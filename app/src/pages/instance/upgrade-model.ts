@@ -191,5 +191,5 @@ export function planFromChoices(preview: UpgradePreviewDto, choices: ReadonlyMap
     }
   }
   const { mc_version, loader, loader_version } = preview.target;
-  return { id: preview.id, target: { mc_version, loader, loader_version }, migrations, disable, cloneAs };
+  return { id: preview.id, target: { mc_version, loader, loader_version }, migrations, disable, cloneAs, carryWorlds: null };
 }

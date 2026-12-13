@@ -3437,19 +3437,25 @@ async fn ensure_shared_world_free(
 }
 
 /// 启动前的共用存档检查，与 [`ensure_shared_world_free`] 方向相反：另一个也不隔离的实例正在备份、恢复或
-/// 导出共用存档时，这个实例的游戏一起来就可能打开同一份存档，边写边打包得到的备份是半截的。
+/// 导出共用存档时，这个实例的游戏一起来就可能打开同一份存档，边写边打包得到的备份是半截的。还不隔离的实例在升级，
+/// 就是正把共用存档复制进自己的目录（升级前转成隔离），同样算。
 pub(crate) async fn ensure_shared_worlds_settled(
     petalfall: &Petalfall,
     locks: &InstanceLocks,
     id: &str,
 ) -> Result<(), CommandError> {
     // 只看同一个游戏目录里的：共用存档在游戏目录根下，别的目录里备份的不会是这一份。
-    let others: Vec<String> = locks
-        .in_dir(petalfall.game_dir())
-        .holding(InstanceActivity::BackingUp)
-        .into_iter()
-        .filter(|other| lock_key(other) != lock_key(id))
-        .collect();
+    let dir = locks.in_dir(petalfall.game_dir());
+    let others: Vec<(String, InstanceActivity)> =
+        [InstanceActivity::BackingUp, InstanceActivity::Upgrading]
+            .into_iter()
+            .flat_map(|activity| {
+                dir.holding(activity)
+                    .into_iter()
+                    .map(move |other| (other, activity))
+            })
+            .filter(|(other, _)| lock_key(other) != lock_key(id))
+            .collect();
     // 没有别的实例在备份时不碰盘：每次启动都会经过这里。
     if others.is_empty() {
         return Ok(());
@@ -3457,14 +3463,14 @@ pub(crate) async fn ensure_shared_worlds_settled(
     if petalfall.world_scope(id).await.map_err(instance_error)? != WorldScope::Shared {
         return Ok(());
     }
-    for other in others {
+    for (other, activity) in others {
         if petalfall
             .world_scope(&other)
             .await
             .map_err(instance_error)?
             == WorldScope::Shared
         {
-            return Err(busy(&other, InstanceActivity::BackingUp));
+            return Err(busy(&other, activity));
         }
     }
     Ok(())
@@ -3676,6 +3682,18 @@ pub(crate) async fn occupy_saves(
     }
     ensure_saves_not_written(snapshot, locks, id).await?;
     Ok(guard)
+}
+
+/// 已经占住的实例要从共用存档里复制（升级前转成隔离）：同 [`occupy_saves`] 只读的那几条，别的不隔离实例开着游戏、
+/// 或有实例正往共用存档里写时报 instance_busy。
+pub(crate) async fn ensure_shared_saves_readable(
+    snapshot: &Petalfall,
+    locks: &InstanceLocks,
+    sessions: &GameSessions,
+    id: &str,
+) -> Result<(), CommandError> {
+    ensure_shared_world_free(snapshot, sessions, id).await?;
+    ensure_saves_not_written(snapshot, locks, id).await
 }
 
 /// 手动备份一个存档（工作目录下 `saves/<world>`）。长任务：进度经 core-event 推送并带 `task_id`，可取消，
@@ -9491,6 +9509,22 @@ pub(crate) mod tests {
             .await
             .unwrap();
         drop((isolated, modifying));
+
+        // 不隔离的实例在升级，是正把共用存档复制进自己的目录；隔离的实例升级不碰共用存档。
+        let carrying = locks.acquire("甲", InstanceActivity::Upgrading).unwrap();
+        let err = ensure_shared_worlds_settled(&petalfall, &locks, "乙")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.detail,
+            Some(json!({ "id": "甲", "activity": "upgrading" }))
+        );
+        drop(carrying);
+        let upgrading = locks.acquire("丙", InstanceActivity::Upgrading).unwrap();
+        ensure_shared_worlds_settled(&petalfall, &locks, "乙")
+            .await
+            .unwrap();
+        drop(upgrading);
     }
 
     /// 换资源包、光影、数据包的旧文件要等游戏关掉：本实例在启动、运行时拒绝；另一个不隔离的实例开着时，不隔离的实例用

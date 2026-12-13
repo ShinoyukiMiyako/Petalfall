@@ -146,6 +146,7 @@ describe("升级计划", () => {
       ],
       disable: ["old.jar"],
       cloneAs: "生存 副本",
+      carryWorlds: null,
     });
   });
 

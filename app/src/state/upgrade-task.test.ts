@@ -24,7 +24,7 @@ const DISABLE = ["old-lib.jar"];
 const COPY = "生存 副本";
 
 function plan(cloneAs: string | null): UpgradePlan {
-  return { id: "生存", target: TARGET, migrations: MIGRATIONS, disable: DISABLE, cloneAs };
+  return { id: "生存", target: TARGET, migrations: MIGRATIONS, disable: DISABLE, cloneAs, carryWorlds: null };
 }
 
 function upgraded(id: string, over: Partial<UpgradeOutcomeDto> = {}): UpgradeOutcomeDto {
@@ -202,6 +202,43 @@ describe("落地", () => {
     for (const [index, key] of KEYS.entries()) expect(await readCount(key, fetchers[index])).toBe(2);
     const toast = store.getState().toasts.at(-1);
     expect([toast?.tone, toast?.title, toast?.body]).toEqual(["error", "升级「生存」失败", "installer jar 内缺少条目: 版本清单中的 1.21.1"]);
+  });
+});
+
+describe("原版实例装加载器", () => {
+  const FABRIC_SAME: UpgradeTargetArg = { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" };
+
+  async function bootVanilla(): Promise<void> {
+    store.stop();
+    resetRecorder(ipc);
+    instances = [instanceDto("原版", { mc_version: "1.21.1", loaders: [], isolated: false })];
+    bootOverrides(ipc, { instances, config: configDto({ game_dir: GAME_DIR }) });
+    ipc.overrides.set("list_instances", () => instances);
+    store = await startedStore();
+  }
+
+  it("带着存档转隔离：参数带 carryWorlds、backupWorlds 为 false；开工通知说装的是哪个加载器", async () => {
+    await bootVanilla();
+    ipc.overrides.set("upgrade_instance", () => new Promise(() => undefined));
+    await store.actions.upgradeInstance({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], cloneAs: null, carryWorlds: ["家"] });
+    await settle();
+    expect(callsOf(ipc, "upgrade_instance")).toEqual([
+      expect.objectContaining({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], backupWorlds: false, carryWorlds: ["家"] }),
+    ]);
+    expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["info", "已开始为「原版」安装 Fabric", "进度见下载任务"]]);
+  });
+
+  it("装好后通知写装上的加载器与版本，带去发现页给它装 Mod 的入口", async () => {
+    await bootVanilla();
+    ipc.overrides.set("upgrade_instance", () => {
+      instances = [instanceDto("原版", { mc_version: "1.21.1", loaders: [{ kind: "fabric", version: "0.16.10" }], isolated: true })];
+      return upgraded("原版", { from: { mc_version: "1.21.1", loader: null, loader_version: null }, to: FABRIC_SAME, migrated: [], disabled: [] });
+    });
+    await store.actions.upgradeInstance({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], cloneAs: null, carryWorlds: [] });
+    await settle();
+    const toast = store.getState().toasts.at(-1);
+    expect([toast?.tone, toast?.title, toast?.body]).toEqual(["success", "「原版」已安装 Fabric 0.16.10", undefined]);
+    expect(toast?.action).toMatchObject({ label: "去发现", to: { page: "discover", kind: "mod", forInstance: "原版" } });
   });
 });
 

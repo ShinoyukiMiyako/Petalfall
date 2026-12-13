@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // 升级游戏版本弹窗：选目标即预检、Mod 按结论分组与默认去留、「在副本上升级」开关前后的说明、主按钮的禁用原因、
-// 提交后入队的任务与参数。
+// 提交后入队的任务与参数；原版实例安装加载器走的是同一个升级任务，也在这里。
 import { MotionGlobalConfig } from "framer-motion";
 import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { formatBytes } from "../../domain/format";
 import type { ModMigrationItemWire, UpgradePreviewWire, UpgradeTargetArg } from "../../ipc/clone-upgrade";
 import type { CrashReportDto } from "../../ipc/diagnostics";
-import type { InstanceDto, ManifestDto } from "../../ipc/instances";
+import type { InstanceDto, ManifestDto, WorldDto } from "../../ipc/instances";
 import type { ModVersionInfo } from "../../ipc/mods";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
@@ -597,5 +597,39 @@ describe("升级游戏版本：从崩溃页更新加载器", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(button("更新加载器")).toBeDefined();
     expect(textOf(document.body)).not.toContain("升级完成后下次启动生效");
+  });
+});
+
+describe("原版实例安装加载器", () => {
+  const VANILLA = "原版";
+  const TO_FABRIC: UpgradeTargetArg = { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.14" };
+
+  function world(name: string): WorldDto {
+    return { dir_name: name, level_status: "ok", level_error: null, name, mode: "survival", last_played: NOW - 3_600_000, game_version: "1.21.1", size_bytes: 20 * 1_048_576, modified_at: NOW };
+  }
+
+  it("不隔离时列出共用的存档、默认全选；选好加载器后入队就地升级，带上勾选的存档、不另做备份", async () => {
+    instances.push(instanceDto(VANILLA, { mc_version: "1.21.1", loaders: [], isolated: false, world_count: 2 }));
+    ipc.overrides.set("list_instance_content", (args) => ({ resource_packs: [], shader_packs: [], worlds: args.id === VANILLA ? [world("家"), world("空岛")] : [] }));
+    await openPage();
+    act(() => nav.go({ page: "instance", id: VANILLA, tab: "mods" }));
+    await flush();
+    click(button("安装加载器"));
+    await flush();
+    await elapse();
+    expect(textOf(dialog())).toContain("「原版」· 游戏版本 1.21.1");
+    expect(await reasonOf(button("安装", dialog()))).toBe("请选择加载器");
+    await pick("加载器", "Fabric");
+    expect(textOf(control("加载器版本"))).toContain("0.16.14（推荐）");
+    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, isolated: false, mods: [], blockers: [{ kind: "not_isolated" }] }));
+    expect(textOf(dialog())).toContain("按键设置与服务器列表将一并复制。");
+    click(button("选择 空岛", dialog()));
+    click(button("安装", dialog()));
+    await flush();
+    const upgrade = launcher.state.tasks.find((t) => t.kind === "instance_upgrade");
+    if (upgrade === undefined) throw new Error("没有入队升级任务");
+    expect(upgrade.spec.args).toEqual({ id: VANILLA, target: TO_FABRIC, migrations: [], disable: [], backupWorlds: false, carryWorlds: ["家"] });
+    await elapse();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 });

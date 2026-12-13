@@ -315,12 +315,20 @@ export function sharedSavesKeys(instances: readonly Pick<InstanceSummary, "id" |
 }
 
 /**
+ * 后端按备份看待的任务：存档任务，以及带着共用存档转成隔离的升级（参数里有 carryWorlds）。后者复制共用存档期间，
+ * 共用这份存档的别的实例装数据包、导出整合包都会被拒。
+ */
+function touchesSaves(task: Task): boolean {
+  return WORLD_TASK_COMMANDS.has(task.spec.command) || (task.spec.command === UPGRADE_TASK_COMMAND && task.spec.args.carryWorlds !== undefined);
+}
+
+/**
  * a 与 b 在抢这份存档：存档任务撞上导出整合包（后端只拒勾了存档的导出，这里不拆开导出参数，一律排开）或装数据包，
  * 导出整合包撞上装数据包。两个数据包各写各的，不算。
  */
 function savesConflict(a: Task, b: Task): boolean {
   const dataPack = b.spec.command === "install_resource" && b.spec.args.resourceType === "data_pack";
-  return (dataPack && (WORLD_TASK_COMMANDS.has(a.spec.command) || a.spec.command === "export_modpack")) || (WORLD_TASK_COMMANDS.has(a.spec.command) && b.spec.command === "export_modpack");
+  return (dataPack && (touchesSaves(a) || a.spec.command === "export_modpack")) || (touchesSaves(a) && b.spec.command === "export_modpack");
 }
 
 /** 复制任务要建的新实例的锁键（小写的 newName）；别的任务为 null。 */
@@ -521,6 +529,8 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   foreign_copy: 8,
   clone_copy: 6,
   clone_commit: 1,
+  // 复制存档按文件推进度，与备份打包差不多慢
+  upgrade_carry: 3,
   upgrade_backup: 3,
   upgrade_mods: 8,
 };

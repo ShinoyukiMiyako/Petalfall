@@ -363,7 +363,7 @@ pub(crate) fn rewrite_pack_bytes(relative: &str, bytes: &[u8], drop_language: bo
 }
 
 /// 文件的内容，不存在时为 `None`。
-async fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
+pub(crate) async fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
     match tokio::fs::read(path).await {
         Ok(bytes) => Ok(Some(bytes)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
