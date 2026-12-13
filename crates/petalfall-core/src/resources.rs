@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use petalfall_base::PathLocks;
 use petalfall_download::DownloadTask;
 use petalfall_instance::{
     Disposer, PackKind, is_dos_short_name, is_pack_active, reselect_packs, selected_packs,
@@ -27,10 +28,18 @@ use crate::error::{CoreError, Result};
 use crate::event::{CoreEvent, EventSink, emit};
 use crate::facade::Petalfall;
 use crate::modfs::{ensure_not_held, try_exists};
+use crate::world_backup::acquire;
 
 /// 更新时新文件先落到的临时名：`<新文件名>.new`。与旧文件同一个目录，换上时是同卷改名；不以 `.zip` 结尾，游戏不会把
 /// 它当成包。
 const STAGED_SUFFIX: &str = ".new";
+
+/// 同一个工程装进同一个目录的排队，键是目录加工程 id。不隔离的几个实例共用资源包目录，一起更新时各装各的会抢同一个
+/// 临时文件、重复处置同一个旧文件。
+static PROJECT_TURNS: PathLocks = PathLocks::new();
+
+/// 按工作目录加的锁：游戏设置是读出来改完再整份写回，同时更新两个包时后写的会盖掉先写的。
+static SETTINGS_LOCKS: PathLocks = PathLocks::new();
 
 /// 一次资源安装的结果。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +111,12 @@ impl Petalfall {
     {
         self.guard_game_dir(GuardMode::Use).await?;
         let at = self.resource_dir(target).await?;
+        let turn = acquire(
+            &PROJECT_TURNS,
+            &at.dir.join(project_id),
+            self.cancel_token(),
+        )
+        .await?;
         emit(
             events,
             CoreEvent::stage(format!(
@@ -135,10 +150,13 @@ impl Petalfall {
         }
         let file_name = placement.file_name.clone();
         let dest = placement.dest();
-        // 开始换之后不半途撒手：放到单独的任务里，安装被取消、外层不再等它时也照样做完。
-        let placed = tokio::spawn(placement.commit(replacing.disposer))
-            .await
-            .map_err(CoreError::from)??;
+        // 开始换之后不半途撒手：放到单独的任务里，安装被取消、外层不再等它时也照样做完，做完才轮到下一个。
+        let placed = tokio::spawn(async move {
+            let _turn = turn;
+            placement.commit(replacing.disposer).await
+        })
+        .await
+        .map_err(CoreError::from)??;
         emit(
             events,
             CoreEvent::stage(format!("{file_name} 已安装到 {}", dest.display())),
@@ -513,6 +531,7 @@ impl Placement {
             .cloned()
             .collect();
         if let Some(kind) = self.at.kind {
+            let _settings = SETTINGS_LOCKS.slot(&self.at.working_dir).lock_owned().await;
             reselect_packs(&self.at.working_dir, kind, &replaced, &self.file_name).await?;
         }
         for name in &self.outdated {
@@ -883,7 +902,7 @@ mod tests {
         }
     }
 
-    /// 平台上的工程 `proj`，版本依次为 (版本 id, 文件名, 内容)，新的在前；实例 1.21.1 开着隔离。
+    /// 平台上的工程 `proj`，版本依次为 (版本 id, 文件名, 内容)，新的在前；实例 1.21.1 默认开着隔离。
     struct Updating {
         server: MockServer,
         tmp: tempfile::TempDir,
@@ -953,6 +972,37 @@ mod tests {
 
         fn trash(&self) -> Vec<(String, String)> {
             listing(&self.tmp.path().join("trash"))
+        }
+
+        /// 关掉隔离，再放一个同样不隔离的实例：两个实例共用 .minecraft 下的资源包目录与 options.txt。
+        async fn shared_with(&mut self, other: &str) {
+            put_version(&self.tmp.path().join("mc"), other).await;
+            self.petalfall
+                .set_isolation_policy(IsolationPolicy::Disabled);
+        }
+
+        async fn install_pack_into(
+            &self,
+            instance: &str,
+            version: &str,
+        ) -> Result<ResourceInstallOutcome> {
+            self.petalfall
+                .install_resource(
+                    ResourceTarget {
+                        version_id: instance,
+                        resource_type: ResourceType::ResourcePack,
+                        world: None,
+                    },
+                    Platform::Modrinth,
+                    "proj",
+                    version,
+                    Replacing {
+                        disposer: MoveTo(self.tmp.path().join("trash")),
+                        ensure_game_closed: || async { Ok::<(), CoreError>(()) },
+                    },
+                    None,
+                )
+                .await
         }
 
         async fn install(
@@ -1220,6 +1270,40 @@ mod tests {
             assert_eq!(env.files("resourcepacks"), pairs(&[("Pack-1.zip", "one")]));
             assert_eq!(env.read("options.txt"), options);
         }
+    }
+
+    /// 共用资源包目录的两个实例一起更新同一个包：后一个等前一个换完，看到新文件已经在位，两个都成功。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn instances_sharing_the_folder_can_update_together() {
+        let mut env =
+            Updating::new(&[("v2", "Pack-2.zip", b"two"), ("v1", "Pack-1.zip", b"one")]).await;
+        env.shared_with("1.21").await;
+        env.put("../../resourcepacks/Pack-1.zip", b"one");
+        env.put(
+            "../../options.txt",
+            b"resourcePacks:[\"file/Pack-1.zip\"]\n",
+        );
+
+        let (first, second) = tokio::join!(
+            env.install_pack_into("1.21.1", "v2"),
+            env.install_pack_into("1.21", "v2")
+        );
+
+        let (first, second) = (first.unwrap(), second.unwrap());
+        assert_eq!(
+            [first.replaced, second.replaced].concat(),
+            vec!["Pack-1.zip".to_owned()]
+        );
+        assert_eq!((first.active, second.active), (Some(true), Some(true)));
+        assert_eq!(
+            env.files("../../resourcepacks"),
+            pairs(&[("Pack-2.zip", "two")])
+        );
+        assert_eq!(env.trash(), pairs(&[("Pack-1.zip", "one")]));
+        assert_eq!(
+            env.read("../../options.txt"),
+            "resourcePacks:[\"file/Pack-2.zip\"]\n"
+        );
     }
 
     /// 回收站收不下旧文件时照实报错；重试接着做完，不再多下载一份。

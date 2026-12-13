@@ -785,7 +785,7 @@ static WORLD_LOCKS: PathLocks = PathLocks::new();
 static ROOT_LOCKS: PathLocks = PathLocks::new();
 
 /// 占住 `path` 对应的锁。等锁期间响应取消，令牌已触发时不再去拿锁。
-async fn acquire(
+pub(crate) async fn acquire(
     table: &PathLocks,
     path: &Path,
     cancel: Option<&CancellationToken>,
