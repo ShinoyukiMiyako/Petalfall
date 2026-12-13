@@ -333,6 +333,11 @@
   z-index: 2;
 }
 
+/* 强调与成功两种标签的底是半透明的，整合包的预览图深浅不一，压在上面读不清：有图时垫一层表面色 */
+.band:has(> [data-source="remote"]) :is(.kindTag, .installedTag) > [data-tone] {
+  background-color: var(--sk-surface);
+}
+
 /* 图标压在色带下沿，一半落进正文 */
 .cardIcon {
   position: absolute;
