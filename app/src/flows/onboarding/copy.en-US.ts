@@ -58,6 +58,7 @@ export const LANGUAGE_COPY = {
   blocked: {
     tasks: "Can't reload while downloads are in progress",
     game: "Can't reload while the game is running",
+    update: `Can't reload while ${APP_NAME_EN} is updating`,
   },
 } satisfies Copy<typeof zh.LANGUAGE_COPY>;
 

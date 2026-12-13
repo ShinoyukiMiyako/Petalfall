@@ -1,5 +1,6 @@
 // 全局设置项选项文案的繁体中文译表。
 
+import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
 import type * as zh from "./settings.zh-CN";
 
@@ -32,5 +33,6 @@ export const INTERFACE_COPY = {
   reloadBlocked: {
     tasks: "下載任務進行中，暫時無法重新載入",
     game: "遊戲執行中，暫時無法重新載入",
+    update: `${APP_NAME_ZH_TW}更新進行中，暫時無法重新載入`,
   },
 } satisfies Copy<typeof zh.INTERFACE_COPY>;

@@ -14,7 +14,7 @@ import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import type { LauncherState } from "../../../state/store";
-import { reloadUi, uiReloadBlocker } from "../../../state/ui-reload";
+import { reloadUi, useUiReloadBlocker } from "../../../state/ui-reload";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Card } from "../../../ui/Card";
@@ -113,9 +113,9 @@ function languageOption(value: Language) {
   return option;
 }
 
-/** 「重新加载」一行：选好的语言要等界面重新加载才换上。有下载任务或游戏在进行时不能重新加载，按钮带上原因。 */
+/** 「重新加载」一行：选好的语言要等界面重新加载才换上。有下载任务、游戏或启动器更新在进行时不能重新加载，按钮带上原因。 */
 function ReloadRow({ saving }: { saving: boolean }) {
-  const blocker = useLauncherSelector(uiReloadBlocker);
+  const blocker = useUiReloadBlocker();
   return (
     <SettingRow title={INTERFACE_COPY.reloadNote}>
       {/* 又改选了一种、还没写完时转圈：这时重新加载，读到的可能还是上一次选的 */}
