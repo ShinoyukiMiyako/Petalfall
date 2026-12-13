@@ -25,9 +25,9 @@ use petalfall_core::{
     InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion, IsolationOverride,
     JavaSelection, LevelInfo, LoaderChoice, LoaderKind, ManifestOverview, MarkerError,
     MarkerSettlement, MoveFollowUp, MoveFollowUpReason, MoveOutcome, MovePreview, MoveRecovery,
-    MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable, RecycleBin, RepairOutcome,
-    Resolution, TemplateInfo, TemplateOutcome, TemplateSkip, TextureService, VersionSettings,
-    WorldBackup, WorldBackupList, WorldEntry, WorldScope,
+    MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable, RecoverableWorlds,
+    RecycleBin, RepairOutcome, Resolution, TemplateInfo, TemplateOutcome, TemplateSkip,
+    TextureService, VersionSettings, WorldBackup, WorldBackupList, WorldEntry, WorldScope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -3214,6 +3214,38 @@ pub struct WorldBackupListDto {
     pub total_bytes: u64,
 }
 
+/// 备份归在哪份存档名下；从别处找回时前端把列表里的这一项原样传回来。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "scope", rename_all = "snake_case")]
+pub enum WorldSourceDto {
+    /// 隔离实例自己的存档；这个实例可能已经删除。
+    Instance { id: String },
+    /// 不隔离的实例共用的存档。
+    Shared,
+}
+
+/// 一个能从备份找回的存档。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RecoverableWorldDto {
+    pub world: String,
+    pub source: WorldSourceDto,
+    /// 这个实例自己的存档、文件夹已经不在；为 false 时来自别的实例或共用存档。
+    pub missing: bool,
+    /// 来源实例已经不在当前游戏目录里。
+    pub instance_deleted: bool,
+    /// 新的在前，至少一份。
+    pub backups: Vec<WorldBackupDto>,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RecoverableWorldsDto {
+    /// 这个实例里已经不在的在前，两组各按最近一份备份从新到旧。
+    pub worlds: Vec<RecoverableWorldDto>,
+    /// 清单读不懂、没能列出的存档备份目录。
+    pub unreadable: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BackupResultDto {
     pub backup: WorldBackupDto,
@@ -3223,8 +3255,9 @@ pub struct BackupResultDto {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RestoreResultDto {
+    /// 恢复出的存档文件夹名；从别处找回又撞上同名存档时与备份的存档名不同。
     pub world: String,
-    /// 原来的存档是否移进了回收站；恢复时存档文件夹已经不在则为 false。
+    /// 原来的存档是否移进了回收站；恢复时存档文件夹已经不在，或是从别处找回时为 false。
     pub previous_in_recycle_bin: bool,
 }
 
@@ -3258,6 +3291,31 @@ fn world_backup_list_dto(list: WorldBackupList) -> WorldBackupListDto {
         dir: list.dir.display().to_string(),
         backups: list.backups.into_iter().map(world_backup_dto).collect(),
         total_bytes: list.total_bytes,
+    }
+}
+
+fn recoverable_worlds_dto(found: RecoverableWorlds) -> RecoverableWorldsDto {
+    RecoverableWorldsDto {
+        worlds: found
+            .worlds
+            .into_iter()
+            .map(|world| RecoverableWorldDto {
+                world: world.world,
+                source: match world.source {
+                    WorldScope::Instance(id) => WorldSourceDto::Instance { id },
+                    WorldScope::Shared => WorldSourceDto::Shared,
+                },
+                missing: world.missing,
+                instance_deleted: world.instance_deleted,
+                backups: world.backups.into_iter().map(world_backup_dto).collect(),
+                total_bytes: world.total_bytes,
+            })
+            .collect(),
+        unreadable: found
+            .unreadable
+            .iter()
+            .map(|dir| dir.display().to_string())
+            .collect(),
     }
 }
 
@@ -3669,11 +3727,36 @@ pub(crate) async fn list_world_backups_with(
     Ok(world_backup_list_dto(list))
 }
 
+/// 这个实例能从备份找回的存档：它自己的存档里文件夹已经不在的，加上别的实例（含已删除的）与共用存档留下的备份。
+/// 只读，不占实例。
+#[tauri::command]
+pub async fn list_recoverable_worlds(
+    id: String,
+    facade: State<'_, Facade>,
+) -> Result<RecoverableWorldsDto, CommandError> {
+    list_recoverable_worlds_with(&facade, &id).await
+}
+
+pub(crate) async fn list_recoverable_worlds_with(
+    facade: &Facade,
+    id: &str,
+) -> Result<RecoverableWorldsDto, CommandError> {
+    let petalfall = facade.snapshot().await;
+    let found = petalfall
+        .recoverable_worlds(id)
+        .await
+        .map_err(instance_error)?;
+    Ok(recoverable_worlds_dto(found))
+}
+
 /// 用一份备份替换现在的存档：先解压到临时目录并确认 level.dat 读得出，再把现在的存档移入回收站、换上新的。
 /// 长任务，解压期间可取消，取消或失败时现在的存档原样不动；开始换存档之后不再响应取消，换完才返回，结果按
 /// 实际报。占用规则与 `backup_world` 相同。备份不在报 `world_backup_not_found`，备份损坏或有越界条目报
 /// `world_backup_corrupt`；原存档已进回收站、新的没放到位时报 `world_restore_incomplete`，detail.staged 为恢复
 /// 出的副本。
+///
+/// 带上 `source`（`list_recoverable_worlds` 给出的来源）时改为找回：`world` 与 `file` 指来源名下的那份备份，恢复成
+/// 实例 `id` 的新存档，从不替换已有的存档，见 [`recover_world_with`]。
 ///
 /// `game_dir`（前端传 `gameDir`）是入队那一刻的游戏目录，当前目录已经不是它（切换目录后重试）就报
 /// `game_dir_changed`，什么都不动。
@@ -3686,6 +3769,7 @@ pub async fn restore_world_backup(
     id: String,
     world: String,
     file: String,
+    source: Option<WorldSourceDto>,
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
@@ -3698,17 +3782,18 @@ pub async fn restore_world_backup(
         sessions: running.sessions(),
     };
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
-    let outcome = restore_world_backup_with(
-        &env,
-        &task_id,
-        &game_dir,
-        &id,
-        &world,
-        &file,
-        RecycleBin,
-        events.sink(),
-    )
-    .await;
+    let sink = events.sink();
+    let outcome = match source {
+        None => {
+            restore_world_backup_with(
+                &env, &task_id, &game_dir, &id, &world, &file, RecycleBin, sink,
+            )
+            .await
+        }
+        Some(source) => {
+            recover_world_with(&env, &task_id, &game_dir, &id, source, &world, &file, sink).await
+        }
+    };
     events.finish().await;
     outcome
 }
@@ -3733,6 +3818,50 @@ pub(crate) async fn restore_world_backup_with(
     // 新副本没能就位时也得照实报出它在哪，不能被 run 盖成取消。
     let outcome = petalfall
         .restore_world_backup(id, world, file, disposer, Some(events))
+        .await
+        .map_err(instance_error)?;
+    Ok(RestoreResultDto {
+        world: outcome.world,
+        previous_in_recycle_bin: outcome.previous_in_recycle_bin,
+    })
+}
+
+/// 把 `source` 名下存档 `world` 的一份备份恢复成实例 `id` 的新存档；已有同名存档文件夹时另起名字，出参的 `world`
+/// 是实际的文件夹名。占用规则、取消与报错同恢复；来源是别的隔离实例时还以「改动」占住它，挡开改名时挪走备份目录，
+/// 它的游戏开着、存档在备份都不碍事。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn recover_world_with(
+    env: &WorldTaskEnv<'_>,
+    task_id: &str,
+    game_dir: &str,
+    id: &str,
+    source: WorldSourceDto,
+    world: &str,
+    file: &str,
+    events: &EventSink,
+) -> Result<RestoreResultDto, CommandError> {
+    check_instance_id(id)?;
+    check_world(world)?;
+    check_backup_file(file)?;
+    let source = match source {
+        WorldSourceDto::Instance { id } => {
+            check_instance_id(&id)?;
+            WorldScope::Instance(id)
+        }
+        WorldSourceDto::Shared => WorldScope::Shared,
+    };
+    let (_guard, _task, petalfall) = begin_world_task(env, task_id, game_dir, id, true).await?;
+    let _source_guard = match &source {
+        WorldScope::Instance(other) if lock_key(other) != lock_key(id) => Some(
+            env.locks
+                .in_dir(petalfall.game_dir())
+                .acquire(other, InstanceActivity::Modifying)?,
+        ),
+        _ => None,
+    };
+    // 不走 TaskHandle::run，理由同恢复：就位一旦开始就停不下来，结果按实际报。
+    let outcome = petalfall
+        .recover_world(id, &source, world, file, Some(events))
         .await
         .map_err(instance_error)?;
     Ok(RestoreResultDto {
@@ -8022,6 +8151,95 @@ mod tests {
         .unwrap();
         assert_eq!(restored.world, "新的世界");
         assert_eq!(disposer.disposed(), vec![world.clone()]);
+    }
+
+    /// 从别的实例找回：列表把来源原样交给前端，找回时以「改动」占住来源实例，挡开它的改名，不挡它的游戏；
+    /// 同名的现有存档不动，找回的另起名字。
+    #[tokio::test]
+    async fn recovering_from_another_instance_holds_it_against_a_rename_but_not_its_game() {
+        let env = Env::new();
+        env.isolated_world("甲", "新的世界");
+        let own = env.isolated_world("乙", "新的世界");
+        let w = WorldEnv::new();
+        let (events, _rx) = sink();
+        let made = backup_world_with(
+            &w.with(&env),
+            "bk",
+            &current_game_dir(w.with(&env).facade).await,
+            "甲",
+            "新的世界",
+            &events,
+        )
+        .await
+        .unwrap();
+
+        let listed = list_recoverable_worlds_with(&env.facade, "乙")
+            .await
+            .unwrap();
+        assert_eq!(listed.worlds.len(), 1);
+        let found = &listed.worlds[0];
+        assert_eq!(
+            serde_json::to_value(&found.source).unwrap(),
+            json!({ "scope": "instance", "id": "甲" })
+        );
+        assert_eq!((found.missing, found.instance_deleted), (false, false));
+        assert_eq!(found.backups, vec![made.backup.clone()]);
+        assert!(listed.unreadable.is_empty());
+        let source: WorldSourceDto =
+            serde_json::from_value(json!({ "scope": "instance", "id": "甲" })).unwrap();
+
+        let renaming = w.locks.acquire("甲", InstanceActivity::Renaming).unwrap();
+        let err = recover_world_with(
+            &w.with(&env),
+            "rs",
+            &current_game_dir(w.with(&env).facade).await,
+            "乙",
+            source.clone(),
+            "新的世界",
+            &made.backup.file,
+            &events,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, code::INSTANCE_BUSY);
+        assert_eq!(
+            err.detail,
+            Some(json!({ "id": "甲", "activity": "renaming" }))
+        );
+        assert!(!w.registry.is_running("rs"));
+        assert!(!own.with_file_name("新的世界 (1)").exists());
+        drop(renaming);
+
+        let _game = w.locks.acquire("甲", InstanceActivity::Running).unwrap();
+        let before = std::fs::read(own.join("region").join("r.0.0.mca")).unwrap();
+        let restored = recover_world_with(
+            &w.with(&env),
+            "rs",
+            &current_game_dir(w.with(&env).facade).await,
+            "乙",
+            source,
+            "新的世界",
+            &made.backup.file,
+            &events,
+        )
+        .await
+        .unwrap();
+        assert_eq!(restored.world, "新的世界 (1)");
+        assert!(!restored.previous_in_recycle_bin);
+        assert!(own
+            .with_file_name("新的世界 (1)")
+            .join("level.dat")
+            .is_file());
+        assert_eq!(
+            std::fs::read(own.join("region").join("r.0.0.mca")).unwrap(),
+            before
+        );
+        assert_eq!(
+            w.locks.activity("甲"),
+            Some(InstanceActivity::Running),
+            "来源的占用已释放"
+        );
+        assert_eq!(w.locks.activity("乙"), None);
     }
 
     /// 参数先于实例锁校验：游戏运行中传错参数报 invalid_argument 而不是 instance_busy，不登记任务。
