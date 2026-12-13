@@ -465,7 +465,8 @@ impl Petalfall {
     }
 
     /// 首次订阅第二步：建实例目录、写 `IncompleteKind::Modpack` 标记、装游戏与加载器、开启隔离、
-    /// 写绑定与 `seen`、执行首次对齐并清理未完成标记。
+    /// 写绑定与 `seen`、执行首次对齐并清理未完成标记。失败或取消时删掉这个实例目录，删之前把已经下好的文件留进
+    /// 重试位，再次订阅时先取回来（见 `pack_retry`）。
     pub async fn execute_signed_subscription(
         &self,
         prepared: PreparedSignedSubscription,
@@ -485,6 +486,7 @@ impl Petalfall {
                     .map(|l| l.kind),
             ),
         );
+        let created = &prepared.dir_created();
         self.execute_signed_subscription_with(
             prepared,
             task_id,
@@ -513,6 +515,7 @@ impl Petalfall {
                             &signed,
                             revocations,
                             &task_id,
+                            created,
                             announcer,
                             events,
                         )
@@ -674,6 +677,7 @@ impl Petalfall {
                 missing_assets,
             }),
             Err(err) => {
+                self.keep_downloads(&dir_created).await;
                 match remove_instance_dir(&version_dir).await {
                     Ok(()) => dir_created.set_removed_by_import(),
                     Err(cleanup) => {
@@ -4008,6 +4012,116 @@ mod tests {
             .unwrap();
         assert_eq!(status.state, SignedState::Ok);
         assert_eq!(status.applied_serial, Some(1));
+    }
+
+    /// 首次订阅在下载这一步没成（有一个文件下不到）：半成品实例照常删掉，已下好的文件留进重试位。再订阅时先取回，
+    /// 核对得上就不再下载，只补没下完的那一个。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn retrying_a_failed_first_subscription_reuses_the_downloaded_files() {
+        let server = MockServer::start().await;
+        let modrinth = MockServer::start().await;
+        mount_minimal_vanilla(&server, "1.21.1").await;
+
+        let key = generate_key("pass").unwrap();
+        let manifest_url = Url::parse(&format!("{}/retry/manifest.json", server.uri())).unwrap();
+        let (core, late) = (&b"core-mod-content"[..], &b"late-mod-content"[..]);
+        let (core_sha256, late_sha256) = (sha256_hex_bytes(core), sha256_hex_bytes(late));
+        let core_route = format!("/files/{}/{core_sha256}", &core_sha256[..2]);
+        let late_route = format!("/files/{}/{late_sha256}", &late_sha256[..2]);
+        // late 先不挂：假服务器回 404，这一个文件下不到。
+        Mock::given(method("GET"))
+            .and(path(core_route.as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(core.to_vec()))
+            .mount(&server)
+            .await;
+        let payload = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "retry-pack", "name": "续下测试服" },
+            "release": { "epoch": 1, "serial": 1, "version": "1.0.0" },
+            "game": { "minecraft": "1.21.1" },
+            "files_base": format!("{}/files/", server.uri()),
+            "files": [
+                { "path": "mods/core.jar", "sha256": core_sha256, "size": core.len() },
+                { "path": "mods/late.jar", "sha256": late_sha256, "size": late.len() }
+            ]
+        });
+        let (bytes, sig) = sign_manifest_json(&manifest_url, &key, "pass", &payload);
+        mount_signed_manifest(&server, "/retry/manifest.json", bytes, sig).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), &modrinth.uri())
+            .with_manifest_url(format!("{}/mc/version_manifest_v2.json", server.uri()));
+        let link = super::super::link::subscription_link(&manifest_url, &key.public);
+        let subscribe = || async {
+            let preview = facade
+                .preview_signed_subscription_with(&link, &no_revocation)
+                .await
+                .unwrap();
+            let prepared = facade
+                .prepare_signed_subscription_with(
+                    &SubscribeSignedRequest {
+                        link: link.clone(),
+                        digest: preview.digest,
+                        name: Some("续下实例".into()),
+                        groups: vec![],
+                        pin_servers: vec![],
+                        mode: SignedMode::Auto,
+                    },
+                    &no_revocation,
+                )
+                .await
+                .unwrap();
+            Box::pin(facade.execute_signed_subscription(prepared, None, "task-retry-sub", None))
+                .await
+        };
+        let fetched = |route: String| {
+            let server = &server;
+            async move {
+                server
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .filter(|request| request.url.path() == route)
+                    .count()
+            }
+        };
+
+        let err = subscribe().await.unwrap_err();
+        assert!(matches!(err, CoreError::Download(_)), "{err:?}");
+        let version_dir = facade.game_dir().join("versions").join("续下实例");
+        assert!(!version_dir.exists(), "半成品实例照常删掉");
+        let slots = dir.path().join("data").join("cache").join("modpacks");
+        let kept: Vec<String> = std::fs::read_dir(&slots)
+            .unwrap()
+            .flat_map(|slot| std::fs::read_dir(slot.unwrap().path()).unwrap())
+            .map(|file| file.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(kept, vec![format!("sha256-{core_sha256}")]);
+
+        Mock::given(method("GET"))
+            .and(path(late_route.as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(late.to_vec()))
+            .mount(&server)
+            .await;
+        let outcome = subscribe().await.unwrap();
+
+        assert_eq!(
+            std::fs::read(outcome.version_dir.join("mods/core.jar")).unwrap(),
+            core
+        );
+        assert_eq!(
+            std::fs::read(outcome.version_dir.join("mods/late.jar")).unwrap(),
+            late
+        );
+        assert_eq!(fetched(core_route).await, 1, "取回的 core 没有再下");
+        assert_eq!(fetched(late_route).await, 2);
+        assert_eq!(
+            std::fs::read_dir(&slots).unwrap().count(),
+            0,
+            "取空的重试位删掉"
+        );
     }
 
     /// 声明了 tacz@1 的清单：预览把服主自己提供的枪包算进文件数与字节数，但不逐个列名；订阅后枪包原样落在实例的

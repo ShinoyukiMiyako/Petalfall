@@ -29,7 +29,7 @@ use super::model::{
 use super::planner::{self, PlanInput};
 use super::policy::DISABLED_SUFFIX;
 use super::probe::{ProbeSource, needs_local};
-use super::staging::{StagedPack, discard_staging, sweep_stale_staging};
+use super::staging::{StagedPack, discard_staging, keepable_files, sweep_stale_staging};
 use super::store::{
     self, Established, HashSource, HistoryKind, JournalKind, Lenient, ModifiedVersion, PackRecord,
     Pause, PauseReason, SYNC_STATE_FORMAT, SignedSettlePayload, Subscription, SyncState,
@@ -40,7 +40,9 @@ use crate::error::{CoreError, Result};
 use crate::event::{EventSink, InstallPhase};
 use crate::facade::Petalfall;
 use crate::instance_install::{PhaseAnnouncer, now_millis};
-use crate::modpack::{InstanceModpack, base_and_loader_phases, read_instance_modpack};
+use crate::modpack::{
+    InstanceDirCreated, InstanceModpack, base_and_loader_phases, read_instance_modpack,
+};
 use crate::modpack_summary::RemotePackReader;
 use crate::pack_desired_curseforge::{DesiredPackSource, DesiredPurpose};
 use crate::pack_signed::source::{
@@ -357,12 +359,15 @@ impl Petalfall {
     /// 复用调用方的 [`PhaseAnnouncer`] 顺序播报 `ModpackSyncPlan`、`ModpackSyncFetch`、`ModpackSyncApply`；
     /// 在下载前与暂存后两道关口核对文件级吊销列表；首次对齐绝不静默并入未确认新主机或迁址地址；
     /// 清单不含文件时同样通过应用日志落盘 `sync-state.json` 并结算 `binding.applied`。
+    /// 要下载的文件登记在 `created` 上，上一次没成时留下的先取回（见 `pack_retry`）；失败时由调用方留存并删目录。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn initial_signed_align(
         &self,
         id: &str,
         signed: &SignedManifest,
         revocations: Option<&RevocationList>,
         task_id: &str,
+        created: &InstanceDirCreated,
         announcer: &PhaseAnnouncer,
         events: Option<&EventSink>,
     ) -> Result<SyncOutcome> {
@@ -430,7 +435,18 @@ impl Petalfall {
 
         let version_dir = bound.version_dir.as_path();
         stop_if_cancelled(self)?;
-        ensure_space(version_dir, staged_bytes(&plan.items)).await?;
+        // 取回的已经占着磁盘，不能再按整包的大小要空间：上一次几乎下完时，剩下的空间只够补没下完的。
+        let reused = self
+            .reuse_kept_files(
+                created,
+                keepable_files(version_dir, &staging, &plan, &desired),
+            )
+            .await?;
+        ensure_space(
+            version_dir,
+            staged_bytes(&plan.items).saturating_sub(reused),
+        )
+        .await?;
 
         announcer.enter(InstallPhase::ModpackSyncFetch);
         let staged = self

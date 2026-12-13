@@ -195,6 +195,12 @@ export const CONFIRM_COPY = {
     body: `「${instance}」尚未安装完成，取消后此实例将被删除。`,
     confirmLabel: "取消任务",
   }),
+  /** 整合包导入与首次订阅：实例照样删除，已下载的文件留在重试位里，再次安装时先取回。 */
+  cancelImport: (taskTitle: string, instance: string) => ({
+    title: `取消${quoted(taskTitle)}？`,
+    body: `「${instance}」尚未安装完成，取消后此实例将被删除。已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载。`,
+    confirmLabel: "取消任务",
+  }),
   cancelRepair: (taskTitle: string, instance: string) => ({
     title: `取消${quoted(taskTitle)}？`,
     body: `「${instance}」的文件将保持不完整。之后可再次点击「修复实例」。`,

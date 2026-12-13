@@ -203,6 +203,12 @@ export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set([
   FINISH_MODPACK_UPDATE_COMMAND,
 ]);
 
+/**
+ * 失败或取消后已下载的文件留给下一次的新建命令：平台与本地整合包导入、首次订阅服务器整合包。后端把核对过的文件留在
+ * 重试位里 7 天，再次安装时先取回。从其他启动器导入只复制本机文件，不在此列。
+ */
+export const KEEPS_DOWNLOADS_COMMANDS: ReadonlySet<string> = new Set(["install_modpack", SUBSCRIBE_SIGNED_COMMAND]);
+
 /** 整合包就地更新的三条任务命令：任务类别同导入（modpack），入队上下文与界面说法另算，见 modpackTaskOp。 */
 export const MODPACK_SYNC_COMMANDS: ReadonlySet<string> = new Set([UPDATE_MODPACK_COMMAND, ROLLBACK_MODPACK_COMMAND, FINISH_MODPACK_UPDATE_COMMAND]);
 

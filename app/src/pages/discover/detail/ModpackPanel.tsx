@@ -528,7 +528,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
             </div>
           )}
           {progress !== null && progress.kind === "cancelled" && (
-            <Callout key="cancelled" tone="info">
+            <Callout key="cancelled" tone="info" fullText>
               {MODPACK_COPY.cancelled}
             </Callout>
           )}

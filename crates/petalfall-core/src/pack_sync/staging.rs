@@ -34,6 +34,7 @@ use crate::facade::Petalfall;
 use crate::game_lang::{Rewritten, is_rewrite_target, rewrite_pack_bytes};
 use crate::modpack::RemoteDownload;
 use crate::pack_fetch_curseforge::CfFetchItem;
+use crate::pack_retry::KeptFile;
 use crate::pack_signed::SignedSyncError;
 use crate::resources::is_safe_platform_file_name;
 
@@ -623,6 +624,37 @@ impl Petalfall {
         }
         Ok(candidate)
     }
+}
+
+/// 首次订阅没成、实例目录要删掉时值得留下的文件：计划里要放入的远程文件，先下在暂存区，落地后在各自的落点上。
+pub(crate) fn keepable_files(
+    version_dir: &Path,
+    staging: &StagingDir,
+    plan: &Plan,
+    desired: &DesiredState,
+) -> Vec<KeptFile> {
+    let placed: HashSet<&PathKey> = plan
+        .items
+        .iter()
+        .filter(|item| matches!(item.action, Action::Add | Action::Replace { .. }))
+        .map(|item| &item.key)
+        .collect();
+    desired
+        .files
+        .iter()
+        .filter(|file| placed.contains(&file.key))
+        .filter_map(|file| {
+            let blob = staging.blob_path(&file.key);
+            let kept = match &file.fetch {
+                FileFetch::Guarded { sha256, .. } => KeptFile::sha256(sha256, blob),
+                FileFetch::Remote { .. } | FileFetch::CurseForge { .. } => {
+                    KeptFile::sha1(file.pack.as_str().strip_prefix("sha1:")?, blob)
+                }
+                FileFetch::PackEntry(_) => None,
+            }?;
+            Some(kept.moved_to(file.path.resolve_under(version_dir)))
+        })
+        .collect()
 }
 
 /// 删掉整个暂存目录，目录已经不在也算删掉了。应用日志还在时不能删：续做与撤回要从这里改名。
