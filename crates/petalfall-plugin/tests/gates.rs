@@ -180,7 +180,6 @@ fn g1_module_imports_only_the_host_abi() {
 /// 能力表里由 JS 调用的名字，以及它们在 JS 里对应的路径。容器对象（`petalfall.net` 这类）见 [`expected_surface`]。
 const JS_PATHS: &[(&str, &[&str])] = &[
     ("notify", &["petalfall.notify"]),
-    ("open_url", &["petalfall.openUrl"]),
     ("net.fetch", &["petalfall.net.fetch"]),
     (
         "storage.global",
@@ -289,7 +288,8 @@ async fn js_surface_matches_capability_table() {
     assert_eq!(surface, expected_surface());
 
     let mut names: Vec<&str> = CAPABILITIES.iter().map(|cap| cap.name).collect();
-    names.extend(["files.write", "account.token"]);
+    // open_url 只是权限名，不是能力名：插件代码没有主动打开网址的宿主函数。
+    names.extend(["files.write", "account.token", "open_url"]);
     let event = ViewEvent {
         action: "has".into(),
         payload: Some(json!({ "names": names })),
@@ -308,6 +308,7 @@ async fn js_surface_matches_capability_table() {
         .collect();
     expected.push(("files.write".into(), "false".into()));
     expected.push(("account.token".into(), "false".into()));
+    expected.push(("open_url".into(), "false".into()));
     assert_eq!(kv_items(&answered), expected);
 }
 

@@ -100,8 +100,6 @@ export interface Petalfall {
   has(capability: string): boolean;
   /** @capability notify @since 1 */
   notify(level: "info" | "success" | "warning" | "error", text: string): Promise<void>;
-  /** @capability open_url @since 1 宿主弹确认框并显示完整网址；用户确认且已交给浏览器时为 true。 */
-  openUrl(url: string): Promise<boolean>;
   readonly net: {
     /** @capability net.fetch @since 1 */
     fetch(request: FetchRequest): Promise<FetchResponse>;

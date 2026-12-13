@@ -10,7 +10,6 @@
 //! | 调用 | 需要 |
 //! | --- | --- |
 //! | `Notify` | `notify` |
-//! | `OpenUrl` | `open_url` 授予非空，且 `check_url(url, &open_url)` 通过 |
 //! | `Fetch` | `network` 授予非空，且 `check_url(url, &network)` 通过 |
 //! | `InstancesList`、`InstanceGet` | `instances_read` |
 //! | 存储，`scope == Global` | 不需要 |
@@ -326,7 +325,6 @@ impl Grants {
         // 网址类的「授予非空」不单独判：主机列表为空时 check_url 必然拒绝。
         let allowed = match call {
             HostCall::Notify { .. } => self.notify,
-            HostCall::OpenUrl { url } => check_url(url, &self.open_url).is_ok(),
             HostCall::Fetch(request) => check_url(&request.url, &self.network).is_ok(),
             HostCall::InstancesList | HostCall::InstanceGet { .. } => self.instances_read,
             HostCall::StorageGet { scope, .. }

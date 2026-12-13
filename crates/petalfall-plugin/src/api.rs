@@ -4,8 +4,8 @@
 //!
 //! 交还给插件的错误不带路径与启动器内部的原因（那些只进会话日志）：插件看得到的文字可能被它发到网上。
 //!
-//! `open_url`（插件代码主动打开网址）这一期不提供：它要宿主在插件调用的中途弹确认框等用户回答，
-//! 前端没有这条路。插件给的链接一律经界面里带 `openUrl` 的按钮或说明块，由前端确认后再经外壳核对打开。
+//! 没有让插件代码主动打开网址的宿主函数：那要宿主在插件调用的中途弹确认框等用户回答，前端没有这条路。
+//! 插件给的链接一律经界面里带 `openUrl` 的按钮、说明块或清单里的网址命令，由前端确认后再经外壳核对打开。
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -382,19 +382,6 @@ impl PluginApi {
         match call {
             HostCall::Notify { level, text } => self.notify(caller, level, text).await,
             HostCall::Fetch(request) => self.fetch(caller, request, grants.network).await,
-            HostCall::OpenUrl { url } => {
-                self.log_line(
-                    &caller.plugin,
-                    LogLevel::Warn,
-                    &format!(
-                        "插件代码不能主动打开网址（{}），请改用界面里带 openUrl 的按钮",
-                        loggable(&url)
-                    ),
-                );
-                Err(unavailable(
-                    "插件代码不能主动打开网址，请改用界面里带 openUrl 的按钮",
-                ))
-            }
             HostCall::StorageGet { scope, key } => {
                 let (path, quota, lease) = self.store_target(caller, &scope).await?;
                 let anchor_dir = lease.as_ref().and_then(InstanceStoreLease::instance_root);

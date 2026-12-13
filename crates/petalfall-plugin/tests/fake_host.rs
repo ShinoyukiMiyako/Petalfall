@@ -105,7 +105,7 @@ async fn storage_enforces_the_quota_and_counts_replacements_once() {
 }
 
 #[tokio::test]
-async fn notify_and_open_url_are_recorded() {
+async fn notify_is_recorded() {
     let host = FakeHost::new();
     let board = caller("org.example.board", None);
     let notify =
@@ -118,15 +118,6 @@ async fn notify_and_open_url_are_recorded() {
             level: NotifyLevel::Success,
             text: "公告已更新".into()
         }]
-    );
-
-    let open = wire(json!({"method": "open_url", "args": {"url": "https://example.org/notes"}}));
-    assert_eq!(host.call(&board, open.clone()).await, Ok(Value::Bool(true)));
-    host.set_open_url_result(false);
-    assert_eq!(host.call(&board, open).await, Ok(Value::Bool(false)));
-    assert_eq!(
-        host.opened_urls(),
-        ["https://example.org/notes", "https://example.org/notes"]
     );
 }
 

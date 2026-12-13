@@ -163,16 +163,14 @@ type StorageBucket = (PluginId, Option<String>);
 struct FakeState {
     storage: BTreeMap<StorageBucket, BTreeMap<String, Value>>,
     notifications: Vec<Notification>,
-    opened_urls: Vec<String>,
     fetched_urls: Vec<String>,
     logs: Vec<LogLine>,
     calls: BTreeMap<&'static str, usize>,
-    open_url_result: bool,
     fetch_responses: HashMap<String, FetchResponse>,
     fetch_delay: Duration,
 }
 
-/// 内存里的假宿主。存储照 `STORAGE_*` 配额执行；`open_url` 默认回 true；联网只认登记过的网址，
+/// 内存里的假宿主。存储照 `STORAGE_*` 配额执行；联网只认登记过的网址，
 /// 可以配一个人为延迟让调用走异步等待的路径；实例列表固定，其中 `survival` 带 3 个 Mod。
 pub struct FakeHost {
     state: Mutex<FakeState>,
@@ -261,11 +259,9 @@ impl FakeHost {
             state: Mutex::new(FakeState {
                 storage: BTreeMap::new(),
                 notifications: Vec::new(),
-                opened_urls: Vec::new(),
                 fetched_urls: Vec::new(),
                 logs: Vec::new(),
                 calls: BTreeMap::new(),
-                open_url_result: true,
                 fetch_responses: HashMap::new(),
                 fetch_delay: Duration::ZERO,
             }),
@@ -296,21 +292,12 @@ impl FakeHost {
         self.state().fetch_delay = delay;
     }
 
-    /// open_url 的回答：true 是已交给浏览器，false 是用户在确认框里取消。
-    pub fn set_open_url_result(&self, result: bool) {
-        self.state().open_url_result = result;
-    }
-
     pub fn instances(&self) -> &[InstanceDetail] {
         &self.instances
     }
 
     pub fn notifications(&self) -> Vec<Notification> {
         self.state().notifications.clone()
-    }
-
-    pub fn opened_urls(&self) -> Vec<String> {
-        self.state().opened_urls.clone()
     }
 
     pub fn fetched_urls(&self) -> Vec<String> {
@@ -403,11 +390,6 @@ impl HostServices for FakeHost {
                         text,
                     });
                     Ok(Value::Null)
-                }
-                HostCall::OpenUrl { url } => {
-                    let mut state = self.state();
-                    state.opened_urls.push(url.to_string());
-                    Ok(Value::Bool(state.open_url_result))
                 }
                 HostCall::Fetch(request) => self.fetch(request.url.to_string()).await,
                 HostCall::StorageGet { scope, key } => {

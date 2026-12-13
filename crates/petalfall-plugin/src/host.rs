@@ -7,7 +7,6 @@
 //! | 方法 | args | 返回给 JS 的 JSON |
 //! | --- | --- | --- |
 //! | `notify` | `{level, text}`，`text` 不超过 200 字、不含控制字符 | `null` |
-//! | `open_url` | `{url}` | `true` 已交给浏览器；`false` 用户在确认框里取消 |
 //! | `net.fetch` | `{url, method?, headers?, body?, timeoutMs?}`，`timeoutMs` 缺省 15000、不超过 30000 | [`FetchResponse`] |
 //! | `storage.get` | `{instance: string \| null, key}` | `{found: bool, value: any}` |
 //! | `storage.set` | `{instance, key, value}` | `null` |
@@ -91,9 +90,6 @@ pub enum HostCall {
         level: NotifyLevel,
         text: String,
     },
-    OpenUrl {
-        url: url::Url,
-    },
     Fetch(FetchRequest),
     StorageGet {
         scope: StorageScope,
@@ -166,12 +162,6 @@ struct NoArgs {}
 struct NotifyArgs {
     level: NotifyLevel,
     text: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UrlArgs {
-    url: String,
 }
 
 #[derive(Deserialize)]
@@ -306,7 +296,6 @@ impl HostCall {
     pub fn method(&self) -> &'static str {
         match self {
             Self::Notify { .. } => "notify",
-            Self::OpenUrl { .. } => "open_url",
             Self::Fetch(_) => "net.fetch",
             Self::StorageGet { .. } => "storage.get",
             Self::StorageSet { .. } => "storage.set",
@@ -337,12 +326,6 @@ impl HostCall {
                 Self::Notify {
                     level,
                     text: notify_text(text)?,
-                }
-            }
-            "open_url" => {
-                let UrlArgs { url } = args(method, raw)?;
-                Self::OpenUrl {
-                    url: parse_url(&url)?,
                 }
             }
             "net.fetch" => Self::Fetch(fetch_request(args(method, raw)?)?),
@@ -525,12 +508,6 @@ mod tests {
                 HostCall::Notify {
                     level: NotifyLevel::Warning,
                     text: "公告已更新".into(),
-                },
-            ),
-            (
-                json!({"method": "open_url", "args": {"url": "https://example.org/a"}}),
-                HostCall::OpenUrl {
-                    url: url("https://example.org/a"),
                 },
             ),
             (
