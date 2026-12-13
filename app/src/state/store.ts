@@ -1363,11 +1363,16 @@ function renamedTitle(task: Task, to: string): string {
 }
 
 function renamedTask(task: Task, from: string, to: string): Task {
-  if (task.instanceId !== from) return task;
-  const key = INSTANCE_ARG[task.spec.command];
-  const args = key !== undefined && task.spec.args[key] === from ? { ...task.spec.args, [key]: to } : task.spec.args;
-  const title = renamedTitle(task, to);
-  return { ...task, instanceId: to, title, detail: TASK_TEXT.renamedDetail(task.detail, from, to), spec: { ...task.spec, args } };
+  // 复制存档另按 target 指着目标实例（可以就是自己）：目标改了名，重试要复制进新名字，不能落到旧名字（之后可能是另一个实例）上
+  const retargeted =
+    task.spec.command === COPY_WORLDS_COMMAND && task.spec.args.target === from
+      ? { ...task, detail: TASK_TEXT.renamedDetail(task.detail, from, to), spec: { ...task.spec, args: { ...task.spec.args, target: to } } }
+      : task;
+  if (retargeted.instanceId !== from) return retargeted;
+  const key = INSTANCE_ARG[retargeted.spec.command];
+  const args = key !== undefined && retargeted.spec.args[key] === from ? { ...retargeted.spec.args, [key]: to } : retargeted.spec.args;
+  const title = renamedTitle(retargeted, to);
+  return { ...retargeted, instanceId: to, title, detail: TASK_TEXT.renamedDetail(retargeted.detail, from, to), spec: { ...retargeted.spec, args } };
 }
 
 /** 入队上下文里指向实例的字段：落地时的失效、通知文案与装好后的启动、固定都按它走。 */

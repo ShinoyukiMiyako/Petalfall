@@ -71,8 +71,8 @@ impl Petalfall {
     /// 重名时加序号，不覆盖已有的存档，所以两处是同一个目录时就是复制一份。`session.lock` 不带过去。进度经
     /// `events` 发下载事件（文件数与字节数按选中的总量算），取消看快照上的令牌，取消或失败时目标里什么都不留。
     ///
-    /// 选中的不是 `from_saves` 下的存档（没有 level.dat）报 `Instance(WorldUnusable)`，problem 为 gone；正被游戏打开
-    /// 报 `Instance(WorldInUse)`。只管文件：调用方负责占住两边的实例。
+    /// 选中的文件夹不在 `from_saves` 下报 `Instance(WorldUnusable)`，problem 为 gone；没有 level.dat 的照样复制，同
+    /// 备份。正被游戏打开报 `Instance(WorldInUse)`。只管文件：调用方负责占住两边的实例。
     pub async fn copy_worlds(
         &self,
         from_saves: &Path,

@@ -513,6 +513,27 @@ describe("导入与复制存档", () => {
     expect(to.fetcher).toHaveBeenCalledTimes(2);
   });
 
+  it("复制失败后目标实例改名：任务的目标与详情跟到新名字，重试复制进新名字；复制到本实例时目标随本实例一起改", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    ipc.overrides.set("copy_worlds", () => Promise.reject(new IpcError("io", "拒绝访问")));
+    await store.actions.copyWorlds("生存", [{ dir: "w1", name: "旧世界" }], "创造");
+    await store.actions.copyWorlds("创造", [{ dir: "w2", name: "新世界" }], "创造");
+    await settle();
+    ipc.overrides.set("rename_instance", () => {
+      instances = instances.map((i) => (i.id === "创造" ? { ...i, id: "创造二" } : i));
+      return { id: "创造二" };
+    });
+    await store.actions.renameInstance("创造", "创造二");
+    const [toOther, toSelf] = store.getState().tasks;
+    expect(toOther).toMatchObject({ instanceId: "生存", detail: "「生存」 → 「创造二」", spec: { args: { id: "生存", target: "创造二" } } });
+    expect(toSelf).toMatchObject({ instanceId: "创造二", detail: "「创造二」", spec: { args: { id: "创造二", target: "创造二" } } });
+    ipc.overrides.set("copy_worlds", () => ({ folders: ["w1"] }));
+    store.actions.retryTask(toOther.id);
+    await settle();
+    expect(callsOf(ipc, "copy_worlds").at(-1)).toEqual({ gameDir: "D:/Games/.minecraft", id: "生存", worlds: ["w1"], target: "创造二", taskId: `${toOther.id}#2` });
+    expect(toasts()).toContainEqual(["success", "已复制「旧世界」", "已复制到「创造二」"]);
+  });
+
   it("游戏运行中直接拒绝，不入队：复制看两边", async () => {
     ipc.overrides.set("launch_game", () => new Promise(() => undefined));
     void store.actions.launch("创造");
@@ -522,7 +543,7 @@ describe("导入与复制存档", () => {
     expect(store.getState().tasks).toEqual([]);
   });
 
-  it("重命名与移到回收站直接调用命令，存档列表重读；移到回收站后提示", async () => {
+  it("重命名与移至回收站直接调用命令，存档列表重读；移至回收站后提示", async () => {
     ipc.overrides.set("rename_world", () => null);
     ipc.overrides.set("trash_world", () => null);
     const content = cacheProbe("content:生存");
@@ -534,7 +555,7 @@ describe("导入与复制存档", () => {
     expect(callsOf(ipc, "trash_world")).toEqual([{ id: "生存", world: "w1" }]);
     await content.read();
     expect(content.fetcher).toHaveBeenCalledTimes(3);
-    expect(toasts()).toContainEqual(["info", "已将「海岛据点」移到回收站", undefined]);
+    expect(toasts()).toContainEqual(["info", "已将「海岛据点」移至回收站", undefined]);
   });
 });
 

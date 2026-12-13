@@ -432,7 +432,7 @@ export const WORLD_OPS_COPY = {
   importFolder: "从文件夹导入",
   copy: "复制存档",
   rename: "重命名",
-  trash: "移到回收站",
+  trash: "移至回收站",
   /** 启动中或游戏中：导入、复制、重命名与移到回收站都要等游戏退出。 */
   runningManage: "游戏退出后才能管理存档",
 
