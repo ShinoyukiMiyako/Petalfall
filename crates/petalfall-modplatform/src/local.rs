@@ -307,8 +307,7 @@ pub async fn scan_mods_dir_cached(
 /// 坏掉的三种（校验和不对、压缩流损坏、文件被截断）对同一份字节每次都一样，与描述文件内容损坏一样
 /// 是确定性的结果，可以缓存。
 ///
-/// 打开失败与 zip 读出的 io 错误按同一条线分：描述文件内容不对也会以 io 错误报出（mods.toml 不是合法
-/// UTF-8 时报 `InvalidData`），只看错误类别的话，这个 jar 每一轮扫描都会被重开重解析。
+/// 打开失败与 zip 读出的 io 错误按同一条线分。
 pub(crate) fn is_transient_read_failure(error: &Error) -> bool {
     let source = match error {
         Error::Base(petalfall_base::Error::Io { source, .. }) => source,
@@ -1024,14 +1023,15 @@ fn normalize_icon_entry(raw: &str) -> Option<String> {
 /// 把 JSON 描述文件整理成 serde_json 能读的严格 JSON，放行范围与 Fabric / Quilt 加载器对齐。
 ///
 /// 两个加载器都用 Gson 派生的 JsonReader 读描述文件，它的字符串词法比 JSON 规范宽：字符串里的裸控制
-/// 字符原样收下，`\'` 与「反斜杠 + 换行」算合法转义，文件开头的一个 BOM 跳过。真实 Mod 确实依赖这份
-/// 宽容：Gradle 展开模板时会把源码里的 `\n` 变成真换行，判成损坏的话，游戏能加载的 Mod 在列表里就成了
-/// 无元数据。
+/// 字符原样收下，`\'` 与「反斜杠 + 换行」算合法转义，文件开头的一个 BOM 跳过；不是 UTF-8 的字节解码成
+/// 替换字符。真实 Mod 确实依赖这份宽容：Gradle 展开模板时会把源码里的 `\n` 变成真换行，判成损坏的话，
+/// 游戏能加载的 Mod 在列表里就成了无元数据。
 ///
 /// 只改写这几处，其余字节原样交给 serde_json，注释、尾逗号、单引号串这些加载器同样拒绝的写法继续报错。
 /// 按字节走不会切开字符：UTF-8 多字节序列里不会出现 ASCII 字节。
 fn loader_tolerant_json(bytes: &[u8]) -> Vec<u8> {
-    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let text = String::from_utf8_lossy(bytes);
+    let body = text.strip_prefix('\u{FEFF}').unwrap_or(&text).as_bytes();
     let mut out = Vec::with_capacity(body.len());
     let mut in_string = false;
     let mut rest = body.iter().copied();
@@ -1362,10 +1362,26 @@ struct ModsToml {
     /// 顶层作者（部分模组把 authors 写在顶层而非 `[[mods]]` 内）。
     #[serde(default)]
     authors: Option<TomlAuthors>,
+    #[serde(default)]
+    dependencies: TomlDependencies,
+}
+
+/// `mods.toml` 里依赖表的两种写法。两种都认的理由同 [`TomlAuthors`]：认不出的话，整份文件连同 modId 一起作废。
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum TomlDependencies {
     /// `[[dependencies.<modid>]]`：键是「声明这些依赖的那个 mod 的 id」，值是它的依赖数组。
     /// 一个 jar 里塞多个 mod 时会有多组。
-    #[serde(default)]
-    dependencies: BTreeMap<String, Vec<ModsTomlDependency>>,
+    ByMod(BTreeMap<String, Vec<ModsTomlDependency>>),
+    /// `[[dependencies]]`：没写是谁的，算主 Mod 的。加载器不认这种写法、启动时不核对，缺了前置要到运行中才报错，
+    /// 所以更该由依赖检查指出来。
+    Flat(Vec<ModsTomlDependency>),
+}
+
+impl Default for TomlDependencies {
+    fn default() -> Self {
+        Self::ByMod(BTreeMap::new())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1432,16 +1448,9 @@ fn parse_toml_metadata(
     format: MetadataFormat,
     path: &Path,
 ) -> Result<Option<ModMetadata>> {
-    let text = std::str::from_utf8(bytes).map_err(|_| {
-        Error::Base(petalfall_base::Error::Io {
-            path: path.to_owned(),
-            source: std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "mods.toml 不是合法 UTF-8",
-            ),
-        })
-    })?;
-    let parsed: ModsToml = toml::from_str(text).map_err(|source| Error::Toml {
+    // 简介里夹着坏编码的 Mod 照样能玩：1.20.1 的加载器读这份文件时，不是 UTF-8 的字节也是换成替换字符。
+    let text = String::from_utf8_lossy(bytes);
+    let parsed: ModsToml = toml::from_str(&text).map_err(|source| Error::Toml {
         context: format!("mods.toml in {}", path.display()),
         source,
     })?;
@@ -1463,12 +1472,12 @@ fn parse_toml_metadata(
 
     // 依赖表以「声明方 mod id」为键。个别模组这里的大小写与 [[mods]] 的 modId 对不上（Forge 自身
     // 是精确匹配，这类文件在游戏里其实也不生效），我们放宽成大小写不敏感，尽量把依赖读出来。
-    let declared: &[ModsTomlDependency] = match dependencies
-        .iter()
-        .find(|(owner, _)| owner.eq_ignore_ascii_case(&entry.mod_id))
-    {
-        Some((_, deps)) => deps,
-        None => &[],
+    let declared: &[ModsTomlDependency] = match &dependencies {
+        TomlDependencies::ByMod(groups) => groups
+            .iter()
+            .find(|(owner, _)| owner.eq_ignore_ascii_case(&entry.mod_id))
+            .map_or(&[], |(_, deps)| deps),
+        TomlDependencies::Flat(deps) => deps,
     };
     let minecraft_version = declared
         .iter()
@@ -1871,6 +1880,31 @@ mandatory=true
         assert_eq!(meta.depends, vec!["forge"]);
         // 首个之外的 [[mods]] 由同一个 jar 提供。
         assert_eq!(meta.provides, vec!["secondary"]);
+    }
+
+    /// Ars Énergistique 的写法：依赖直接写成 `[[dependencies]]`，不带 Mod id。
+    #[tokio::test]
+    async fn toml_dependencies_without_an_owner_belong_to_the_main_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("arseng.jar");
+        build_jar(
+            &jar,
+            &[(
+                NEOFORGE_DESCRIPTOR,
+                b"modLoader=\"javafml\"\nloaderVersion=\"[1,)\"\n[[mods]]\nmodId=\"arseng\"\nversion=\"2.1.1-beta\"\n[[dependencies]]\nmodId=\"ae2\"\nversionRange=\"[19,)\"\n[[dependencies]]\nmodId=\"ars_nouveau\"\nversionRange=\"[5.2,)\"\n",
+            )],
+        );
+
+        let meta = parse_mod_metadata(&jar).await.unwrap().unwrap();
+        assert_eq!(meta.mod_id, "arseng");
+        assert_eq!(meta.version.as_deref(), Some("2.1.1-beta"));
+        assert_eq!(
+            meta.requires,
+            vec![
+                requirement("ae2", Some("[19,)")),
+                requirement("ars_nouveau", Some("[5.2,)")),
+            ]
+        );
     }
 
     #[tokio::test]
@@ -2855,40 +2889,35 @@ authors="Snownee, TrainGuys"
         assert_eq!(entry.stamp.mtime_ms, 1_000_000);
     }
 
-    /// mods.toml 不是合法 UTF-8 也是描述文件内容坏了，与 JSON 写坏同属确定性的结果：缓存下来，
-    /// 不能因为它报出来的是 io 错误就当成读盘故障、每一轮都重开这个 jar。
+    /// 描述文件里夹着不是 UTF-8 的字节（GBK 写的简介）：坏字节换成替换字符，其余照常读出。
     #[tokio::test]
-    async fn non_utf8_mods_toml_is_cached_like_other_descriptor_corruption() {
+    async fn descriptors_with_undecodable_bytes_are_still_read() {
         let dir = tempfile::tempdir().unwrap();
-        let cache = dir.path().join("cache.json");
-        let broken = dir.path().join("gbk-toml.jar");
+        let toml = dir.path().join("catburger.jar");
         build_jar(
-            &broken,
+            &toml,
             &[(
                 FORGE_DESCRIPTOR,
-                b"modLoader=\"javafml\"\n# \xd6\xd0\xce\xc4\n",
+                b"modLoader=\"javafml\"\n[[mods]]\nmodId=\"catburger\"\nversion=\"1.0.6\"\ndescription=\"a \xd6\xd0\"\n[[dependencies.catburger]]\nmodId=\"geckolib\"\nmandatory=true\n",
             )],
         );
-        std::fs::File::options()
-            .write(true)
-            .open(&broken)
-            .unwrap()
-            .set_modified(epoch_plus(2_000))
-            .unwrap();
+        let meta = parse_mod_metadata(&toml).await.unwrap().unwrap();
+        assert_eq!(meta.mod_id, "catburger");
+        assert_eq!(meta.version.as_deref(), Some("1.0.6"));
+        assert_eq!(meta.description.as_deref(), Some("a \u{FFFD}\u{FFFD}"));
+        assert_eq!(meta.requires, vec![requirement("geckolib", None)]);
 
-        let mods = scan_mods_dir_cached(dir.path(), Some(&cache))
-            .await
-            .unwrap();
-        assert_eq!(mods.len(), 1);
-        assert!(mods[0].metadata.is_none());
-        let persisted: ModMetadataCache =
-            serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
-        let entry = persisted
-            .entries
-            .get("gbk-toml.jar")
-            .expect("mods.toml 编码不对是确定性的结果，应当缓存");
-        assert_eq!(entry.metadata, None);
-        assert_eq!(entry.stamp.mtime_ms, 2_000_000);
+        let json = dir.path().join("fabric.jar");
+        build_jar(
+            &json,
+            &[(
+                FABRIC_DESCRIPTOR,
+                b"{\"id\":\"burger\",\"description\":\"a \xd6\xd0\"}",
+            )],
+        );
+        let meta = parse_mod_metadata(&json).await.unwrap().unwrap();
+        assert_eq!(meta.mod_id, "burger");
+        assert_eq!(meta.description.as_deref(), Some("a \u{FFFD}\u{FFFD}"));
     }
 
     #[test]
