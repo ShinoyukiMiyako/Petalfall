@@ -4,6 +4,7 @@
 
 import { useState } from "react";
 import { ACTION_ERROR, CONFIRM_COPY } from "../../copy/flows";
+import { SHORTCUT_COPY } from "../../copy/shortcut";
 import type { InstanceSummary } from "../../domain/adapt";
 import { clock, formatBytes, formatDateShort, formatRelativeLabel } from "../../domain/format";
 import { autoBackupOutcome, type AutoBackupOutcome } from "../../domain/rules";
@@ -26,7 +27,7 @@ import type { MenuEntry } from "../../ui/Menu";
 import { Modal } from "../../ui/Modal";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
-import { WORLD_BACKUP_COPY, WORLD_BLOCKER_LABEL } from "./copy";
+import { OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_BLOCKER_LABEL } from "./copy";
 import styles from "./instance.module.css";
 import { worldName } from "./model";
 import type { InstanceOps } from "./ops";
@@ -111,7 +112,7 @@ export interface WorldOps {
   backup(world: WorldRef): void;
   /** 先弹系统保存对话框，选定位置后入队；取消对话框什么都不做。 */
   exportTo(world: WorldRef): void;
-  /** 存档行菜单：备份存档、查看备份、导出存档。 */
+  /** 存档行菜单：备份存档、查看备份、导出存档、创建桌面快捷方式。 */
   menu(world: WorldRef, onViewBackups: () => void): MenuEntry[];
 }
 
@@ -155,12 +156,20 @@ export function useWorldOps(inst: InstanceSummary, ops: InstanceOps): WorldOps {
     }, ACTION_ERROR.exportWorld);
   };
 
+  // 快捷方式双击就直接进这个存档：版本不支持直达时不给建，原因与「进入」同一句；游戏运行、备份这些一时的占用不挡
+  const shortcutBlocked = inst.quickPlay === null ? OVERVIEW_COPY.enterWorldBlocked.unknownVersion : inst.quickPlay.singleplayer ? undefined : OVERVIEW_COPY.enterWorldBlocked.legacy;
+  const createShortcut = (world: WorldRef) => {
+    void run(() => actions.createDesktopShortcut(id, { kind: "singleplayer", world_dir_name: world.dir }, SHORTCUT_COPY.worldName(inst.name, world.name)), SHORTCUT_COPY.createError);
+  };
+
   const menu = (world: WorldRef, onViewBackups: () => void): MenuEntry[] => {
     const locked = reasons.backup !== undefined;
     return [
       { label: COPY.backup, icon: "archive", disabled: locked, disabledReason: reasons.backup, onSelect: () => backup(world) },
       { label: COPY.viewBackups, icon: "history", onSelect: onViewBackups },
       { label: COPY.export, icon: "upload", disabled: locked, disabledReason: reasons.backup, onSelect: () => exportTo(world) },
+      { kind: "separator" },
+      { label: SHORTCUT_COPY.create, icon: "monitor", disabled: shortcutBlocked !== undefined, disabledReason: shortcutBlocked, onSelect: () => createShortcut(world) },
     ];
   };
 

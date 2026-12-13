@@ -87,6 +87,8 @@ function makeOps(): InstanceOps {
     cloneReason: undefined,
     upgradeReason: undefined,
     repairReason: undefined,
+    shortcutReason: undefined,
+    createShortcut: vi.fn(),
     modpackUpdateReason: undefined,
     updateHoldReason: undefined,
     modsReason: undefined,

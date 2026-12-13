@@ -1,8 +1,9 @@
 // 头图菜单、设置页「实例管理」与崩溃页共用的一组实例操作：重命名、固定、打开文件夹、导出整合包、移到别的游戏目录、复制、
-// 升级游戏版本、补全与删除。
+// 升级游戏版本、补全、删除与创建桌面快捷方式。
 // 几处入口的锁定判断与反馈都从这里出，保证完全一致（删除确认与实例库共用 delete.tsx）。动作一律经外层统一错误处理执行。
 
 import { ACTION_ERROR, LAUNCH_COPY, lockReason } from "../../copy/flows";
+import { SHORTCUT_COPY } from "../../copy/shortcut";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf, type InstanceLocks } from "../../domain/instance-locks";
 import { instanceNameError, instanceNameNote, repairExit, repairRefusal } from "../../domain/rules";
@@ -53,6 +54,10 @@ export interface InstanceOps {
   upgradeReason: string | undefined;
   /** 此刻不能补全的原因；能补全为 undefined。头图菜单、概览横幅、设置页与崩溃页的补全入口共用它。 */
   repairReason: string | undefined;
+  /** 此刻不能创建桌面快捷方式的原因；能创建为 undefined。 */
+  shortcutReason: string | undefined;
+  /** 在桌面创建双击即启动此实例的快捷方式。 */
+  createShortcut(): void;
   /**
    * 此刻不能更新或回滚整合包的原因；能做为 undefined。整合包卡的更新、回到上一版、继续完成与回到中断前的版本，
    * 以及差异摘要与回滚确认的主按钮共用它。跟随级别与清除备份只写记录，用 settingsReason。
@@ -154,6 +159,14 @@ export function repairReason(inst: InstanceSummary, locks: InstanceLocks): strin
 }
 
 /**
+ * 桌面快捷方式只记下实例名与游戏目录，不碰实例目录：游戏、安装、损坏都不挡，启动时再照常拦截。占位项的目录可能还没建，后端会报实例不存在。
+ * 实例库卡片的菜单与头图菜单共用。
+ */
+export function shortcutReason(inst: Pick<InstanceSummary, "placeholder">): string | undefined {
+  return inst.placeholder ? SHORTCUT_COPY.placeholder : undefined;
+}
+
+/**
  * 整合包的就地更新、回滚与中断后的收尾：后端按安装中占住实例连同基底链，挡它的与补全同一套锁（InstanceLocks.repair）。
  * 占位项（新建、导入还没装完）的状态就是安装中，由这把锁挡住。损坏的实例要先修复，修不好的照 repairRefusal 说。
  */
@@ -219,6 +232,10 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
     void deleteInstance(inst);
   };
 
+  const createShortcut = () => {
+    void run(() => actions.createDesktopShortcut(id, null, name), SHORTCUT_COPY.createError);
+  };
+
   return {
     locks,
     work,
@@ -238,6 +255,8 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
     cloneReason: cloneReason(inst, locks),
     upgradeReason: upgradeReason(inst, locks),
     repairReason: repairReason(inst, locks),
+    shortcutReason: shortcutReason(inst),
+    createShortcut,
     modpackUpdateReason: modpackUpdateReason(inst, locks),
     updateHoldReason,
     modsReason: modsLock !== undefined ? modsLock : updateHoldReason,

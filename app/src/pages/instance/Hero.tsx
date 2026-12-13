@@ -8,6 +8,7 @@ import { Icon } from "../../art/Icon";
 import { InstanceBlock } from "../../art/iso/InstanceBlock";
 import { EXTRA_LOADER_NAME, lockReason, MODPACK_REIMPORT_COPY, modpackLabel, TOAST_COPY } from "../../copy/flows";
 import { PACK_CHECK_COPY } from "../../copy/pack-follow";
+import { SHORTCUT_COPY } from "../../copy/shortcut";
 import type { InstanceSummary } from "../../domain/adapt";
 import { percent } from "../../domain/format";
 import { needsReimport, repairExit } from "../../domain/rules";
@@ -130,6 +131,7 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
         ? [{ label: HERO_COPY.revertUpgrade, icon: "rollback" as const, disabled: upgradeReason !== undefined, disabledReason: upgradeReason, onSelect: () => setReverting(true) }]
         : []),
     { label: PUBLISH_MENU_COPY.menuLabel, icon: "upload", disabled: publishReason !== undefined, disabledReason: publishReason, onSelect: () => setPublishing(true) },
+    { label: SHORTCUT_COPY.create, icon: "monitor", disabled: ops.shortcutReason !== undefined, disabledReason: ops.shortcutReason, onSelect: ops.createShortcut },
     { kind: "separator" },
     needsReimport(inst)
       ? { label: MODPACK_REIMPORT_COPY.menuReimport, icon: "modpack", onSelect: () => go(reimportRoute(inst)) }

@@ -1621,6 +1621,36 @@ describe("主页：固定服务器的「加入」", () => {
     expect(callsOf(ipc, "set_pinned_server_instance")).toHaveLength(0);
   });
 
+  it("创建桌面快捷方式：用「加入」记住的实例，名称写成「实例名 - 服务器名」，不弹实例选择", async () => {
+    pinned = [{ name: "晨星", address: "play.example", instance: "创造" }];
+    ipc.overrides.set("create_desktop_shortcut", () => "C:\\Users\\Player\\Desktop\\创造 - 晨星.lnk");
+    await mount();
+    await openMenu(buttonByLabel("晨星 的更多操作"));
+    click(menuItem("创建桌面快捷方式"));
+    await flush();
+    expect(picker()).toBeNull();
+    expect(callsOf(ipc, "create_desktop_shortcut")).toEqual([{ versionId: "创造", quickPlay: SERVER, name: "创造 - 晨星" }]);
+    expect(callsOf(ipc, "launch_game")).toHaveLength(0);
+  });
+
+  it("创建桌面快捷方式：还没选加入用的实例时先在面板里选，确认键是建快捷方式、不问记不记住，不启动也不保存选择", async () => {
+    ipc.overrides.set("create_desktop_shortcut", () => "C:\\Users\\Player\\Desktop\\创造 - 晨星.lnk");
+    await mount();
+    await openMenu(buttonByLabel("晨星 的更多操作"));
+    click(menuItem("创建桌面快捷方式"));
+    await flush();
+    const panel = picker();
+    if (panel === null) throw new Error("没有弹出实例选择");
+    expect(panel.querySelector('[role="checkbox"]')).toBeNull();
+    click(radios(panel)[1]);
+    click(buttonByText("创建快捷方式", panel));
+    await flush();
+    expect(callsOf(ipc, "create_desktop_shortcut")).toEqual([{ versionId: "创造", quickPlay: SERVER, name: "创造 - 晨星" }]);
+    expect(callsOf(ipc, "launch_game")).toHaveLength(0);
+    expect(callsOf(ipc, "set_pinned_server_instance")).toHaveLength(0);
+    expect(picker()).toBeNull();
+  });
+
   it("没记住：弹出锚在「加入」上的实例选择，只列能加入的实例（按上次游玩倒序），默认选中当前实例", async () => {
     await mount();
     click(joinButton());
@@ -1697,7 +1727,7 @@ describe("主页：固定服务器的「加入」", () => {
     expect(picker()).toBeNull();
 
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例红石", "不再记住实例", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例红石", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("不勾选「记住」：不保存，直接以选定的实例启动", async () => {
@@ -1745,7 +1775,7 @@ describe("主页：固定服务器的「加入」", () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "已删除" }];
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "重新选择实例原实例已不存在", "不再记住实例", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "重新选择实例原实例已不存在", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
     click(menuItem("重新选择实例"));
     await flush();
     const panel = picker();
@@ -1757,7 +1787,7 @@ describe("主页：固定服务器的「加入」", () => {
     expect(callsOf(ipc, "launch_game").map((a) => [a.versionId, a.quickPlay])).toEqual([["生存", SERVER]]);
 
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例生存", "不再记住实例", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例生存", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("实例列表没读出来：手里的列表是空的，不能断定记住的实例不在了，菜单照旧写它的名字", async () => {
@@ -1767,14 +1797,14 @@ describe("主页：固定服务器的「加入」", () => {
     });
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例生存", "不再记住实例", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例生存", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("记住的实例损坏或版本不支持：它还在列表里，菜单照旧写它的名字，不说它不在了", async () => {
     pinned = [{ name: "晨星", address: "play.example", instance: "空岛" }];
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例空岛", "不再记住实例", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "更换加入用的实例空岛", "不再记住实例", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("记住的实例正在运行：「加入」aria-disabled 并写明原因，点了不启动；换成记住隔离的另一个实例时照常以它进服，两局并存", async () => {
@@ -2021,7 +2051,7 @@ describe("主页：固定服务器的「加入」", () => {
     await flush();
     expect(callsOf(ipc, "set_pinned_server_instance")).toEqual([{ address: "play.example", instance: null }]);
     await openMenu(buttonByLabel("晨星 的更多操作"));
-    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "取消固定"]);
+    expect(menuItems().map((el) => el.textContent)).toEqual(["复制地址play.example", "创建桌面快捷方式", "取消固定"]);
   });
 
   it("只有一个能加入的实例：不给单选组，直接写明用它", async () => {

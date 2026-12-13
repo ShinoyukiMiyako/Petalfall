@@ -648,9 +648,9 @@ describe("实例详情：后端正在改动实例", () => {
   const reason = (what: string) => `正在改动此实例的 Mod、资源或设置，完成后才能${what}`;
 
   it.each([
-    ["compact", 1024, ["重命名", "固定到侧栏", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "升级游戏版本…", "发布为服务器整合包", "补全游戏文件", "删除实例"]],
-    ["regular", 1200, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "升级游戏版本…", "发布为服务器整合包", "补全游戏文件", "删除实例"]],
-    ["wide", 1440, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "升级游戏版本…", "发布为服务器整合包", "补全游戏文件", "删除实例"]],
+    ["compact", 1024, ["重命名", "固定到侧栏", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "升级游戏版本…", "发布为服务器整合包", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
+    ["regular", 1200, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "升级游戏版本…", "发布为服务器整合包", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
+    ["wide", 1440, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "升级游戏版本…", "发布为服务器整合包", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
   ])("%s 档：头图菜单的重命名、移动、补全与删除提前禁用，每项只写标签、原因放进悬停的提示气泡；F2 不进入改名", async (_tier, width, labels) => {
     vi.stubGlobal("innerWidth", width);
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "modifying" } : i));
@@ -5022,17 +5022,37 @@ describe("实例详情：存档备份", () => {
     expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
   }
 
-  it("存档行的更多菜单有三项：备份存档、查看备份、导出存档，平时都能用", async () => {
+  it("存档行的更多菜单有四项：备份存档、查看备份、导出存档、创建桌面快捷方式，平时都能用", async () => {
     await open("overview");
     click(rowMenu("新世界"));
-    expect(menuItems().map(textOf)).toEqual(["备份存档", "查看备份", "导出存档"]);
+    expect(menuItems().map(textOf)).toEqual(["备份存档", "查看备份", "导出存档", "创建桌面快捷方式"]);
     expect(menuItem("备份存档").querySelector("svg path")?.getAttribute("d")).toBe(ICON_PATHS.archive.s);
-    expect(menuItems().map((el) => el.getAttribute("aria-disabled"))).toEqual([null, null, null]);
+    expect(menuItems().map((el) => el.getAttribute("aria-disabled"))).toEqual([null, null, null, null]);
     click(menuItem("备份存档"));
     await flush();
     expect(callsOf(ipc, "backup_world")).toEqual([{ gameDir: "D:/Games/.minecraft", id: ID, world: "w2", taskId: `${launcher.state.tasks[0].id}#1` }]);
     expect(launcher.state.tasks[0]).toMatchObject({ kind: "world_backup", title: "备份「新世界」" });
     expect(toastTitles()).toContain("已开始备份「新世界」");
+  });
+
+  it("创建桌面快捷方式：按存档文件夹名直接进入，快捷方式名写成「实例名 - 存档名」", async () => {
+    ipc.overrides.set("create_desktop_shortcut", () => `C:\\Users\\Player\\Desktop\\${ID} - 新世界.lnk`);
+    await open("overview");
+    click(rowMenu("新世界"));
+    click(menuItem("创建桌面快捷方式"));
+    await flush();
+    expect(callsOf(ipc, "create_desktop_shortcut")).toEqual([{ versionId: ID, quickPlay: { kind: "singleplayer", world_dir_name: "w2" }, name: `${ID} - 新世界` }]);
+    expect(toastTitles()).toContain(`已在桌面创建「${ID} - 新世界」的快捷方式`);
+  });
+
+  it("版本不支持直接进入存档：存档行的「创建桌面快捷方式」禁用，原因与「进入」相同", async () => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, mc_version: "1.12.2", quick_play: { singleplayer: false, multiplayer: true } } : i));
+    await open("overview");
+    click(rowMenu("新世界"));
+    expect(menuItem("创建桌面快捷方式").getAttribute("aria-disabled")).toBe("true");
+    click(menuItem("创建桌面快捷方式"));
+    await flush();
+    expect(callsOf(ipc, "create_desktop_shortcut")).toEqual([]);
   });
 
   it.each([
