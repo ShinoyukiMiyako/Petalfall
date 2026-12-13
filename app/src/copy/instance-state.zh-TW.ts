@@ -60,7 +60,7 @@ export const DELETE_INSTANCE_COPY = {
   worldsTail: (bytes) => `（共 ${formatBytes(bytes)}）也將一併刪除：`,
   backupHint: "如需保留存檔，請先在總覽的存檔選單中選擇「備份存檔」。",
   backupsKeptLead: (count) => `這些存檔已有 ${count} 份備份，保留在 `,
-  backupsKeptTail: "，不會隨實例刪除。",
+  backupsKeptTail: "，不會隨實例刪除。刪除後可在其他實例的存檔卡片中選擇「從備份還原」。",
   backupsLeftLead: (count) => `此實例以前的存檔仍有 ${count} 份備份，保留在 `,
   noWorlds: "此實例沒有存檔。實例資料夾、模組與設定檔將一併移至資源回收筒。",
   pendingTask: "將先取消正在進行的安裝任務。",
