@@ -1,10 +1,12 @@
 // 行更多菜单「更换版本…」的弹窗：列出这个 Mod 在平台上与本实例匹配的版本，当前版本标出来，带发布日期与版本类型；
-// 选定一个由页面换上（与更新同一条命令）。版本列表与发现页详情共用同一个查询：不带过滤取全部、在这里按实例筛，
-// 打开过详情的工程不再取一次。列表晚到时弹窗随外形形变，layoutKey 只取外形，点选不量布局。
+// 选定一个由页面换上（与更新同一条命令）。版本列表按实例的游戏版本与能跑的加载器下推过滤：CurseForge 不带游戏版本时
+// 只翻得到最新的几百个文件，文件多的大 Mod 在较早的游戏版本上会列不出版本；后端缓存里有这个工程完整的列表时直接在它上面筛，
+// 打开过发现页详情的不再多发请求。列表晚到时弹窗随外形形变，layoutKey 只取外形，点选不量布局。
 
 import { useState } from "react";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatBytes, formatIsoDate } from "../../domain/format";
+import { runnableLoaders } from "../../domain/runnable-loaders";
 import { useModVersions, type ModVersionInfo } from "../../state/queries/discover";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
@@ -37,10 +39,11 @@ export interface SwitchVersionModalProps {
 export function SwitchVersionModal({ open, inst, row, lock, onClose, onConfirm }: SwitchVersionModalProps) {
   const { platform, projectId, versionId } = row;
   if (platform === null || projectId === null || versionId === null) throw new Error(`${row.fileName} 没有平台来源，不能更换版本`);
-  const versions = useModVersions(platform, projectId, [], []);
+  const mc = inst.mcVersion;
+  const versions = useModVersions(platform, projectId, mc === null ? [] : [mc], runnableLoaders(inst.loader, mc));
   const load = useModuleView(versions);
-  // 当前版本也列出来，即使它不在匹配的版本里（实例升级过游戏版本）：玩家要知道现在装的是哪一个
-  const listed = versions.status === "ready" ? versions.data.versions.filter((v) => v.version_id === versionId || fitsInstance(v, inst, "mod")) : null;
+  // 只列装得进实例的：页面拿这份判断换上后检查更新还会不会报出较新的版本，混进不匹配的当前版本就会误报
+  const listed = versions.status === "ready" ? versions.data.versions.filter((v) => fitsInstance(v, inst, "mod")) : null;
   // 先选中当前版本：列表一打开就看得出现在装的是哪一个，键盘焦点也落在它上面
   const [picked, setPicked] = useState<string>(versionId);
   const chosen = listed === null ? undefined : listed.find((v) => v.version_id === picked);

@@ -1688,7 +1688,7 @@ describe("查看详情、更换版本与锁定版本", () => {
     expect(toasts()).toContainEqual(["info", "已取消锁定 1 个 Mod", undefined]);
   });
 
-  it("更换版本：只列与实例匹配的版本和当前版本，先选中当前版本、确认键说明已是当前版本；选定另一个后与更新同一条命令入队", async () => {
+  it("更换版本：按实例的游戏版本与加载器取版本列表，只列匹配的，先选中当前版本、确认键说明已是当前版本；选定另一个后与更新同一条命令入队", async () => {
     ipc.overrides.set("list_mod_versions", () => ({
       versions: [
         listedVersion("AANobbMI-v3", "0.7.0-beta", { release_channel: "beta", date_published: "2026-10-01T00:00:00Z" }),
@@ -1702,7 +1702,7 @@ describe("查看详情、更换版本与锁定版本", () => {
     click(button("Sodium 的更多操作"));
     click(menuItem("更换版本…"));
     await flush();
-    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "AANobbMI", gameVersions: [], loaders: [] }]);
+    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "AANobbMI", gameVersions: ["1.21.1"], loaders: ["fabric"] }]);
     const options = () => [...dialog().querySelectorAll<HTMLElement>('[role="option"]')];
     expect(options().map(textOf)).toEqual([
       `0.7.0-beta测试版${formatDate(Date.parse("2026-10-01T00:00:00Z"))} · 1.0 MB`,
