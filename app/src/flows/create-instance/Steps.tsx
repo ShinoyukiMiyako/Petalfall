@@ -9,6 +9,7 @@ import { InstanceBlock } from "../../art/iso/InstanceBlock";
 import { LoaderTile } from "../../art/illustrations/FeatureTile";
 import { coverLabel, LOADER_NAME, SLOW_LOADING_HINT } from "../../copy/flows";
 import type { Settings } from "../../domain/adapt";
+import { instanceNameError } from "../../domain/rules";
 import type { LoaderKind } from "../../domain/types";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { fade, insertItem, shake } from "../../lib/motion";
@@ -146,6 +147,8 @@ export interface NameStepProps {
 
 export function NameStep({ name, error, onChange, rejected }: NameStepProps) {
   const shownError = name.trim() === "" || error === null ? undefined : error;
+  // 界面语言的字不一定在系统代码页里（英文系统上的中文界面）：点了也过不了校验的建议不摆出来
+  const ideas = CREATE_COPY.name.ideas.filter((idea) => instanceNameError(idea, []) === null);
   const [shaker, animate] = useAnimate<HTMLDivElement>();
   const reduced = useReducedMotionConfig() === true;
   // 只认挂载之后的变化：回到这一步时不重播上一次的拒绝
@@ -173,14 +176,16 @@ export function NameStep({ name, error, onChange, rejected }: NameStepProps) {
           />
         </div>
       </Field>
-      <div className={styles.ideas}>
-        <span className={styles.ideasLabel}>{CREATE_COPY.name.ideasLabel}</span>
-        {CREATE_COPY.name.ideas.map((idea) => (
-          <Button key={idea} size="sm" variant="ghost" onClick={() => onChange(idea)}>
-            {idea}
-          </Button>
-        ))}
-      </div>
+      {ideas.length > 0 && (
+        <div className={styles.ideas}>
+          <span className={styles.ideasLabel}>{CREATE_COPY.name.ideasLabel}</span>
+          {ideas.map((idea) => (
+            <Button key={idea} size="sm" variant="ghost" onClick={() => onChange(idea)}>
+              {idea}
+            </Button>
+          ))}
+        </div>
+      )}
       <Callout tone="info" icon="sparkle" className={styles.pushDown}>
         {CREATE_COPY.name.roadmap}
       </Callout>

@@ -131,7 +131,7 @@ pub(crate) async fn clone_instance_with(
     // 名字在占锁之前查：新名字是一个正在运行的实例时，该报的是名字已被占用，而不是那个实例在忙。门面开工后在
     // 占住名字的情况下还会再查一次，挡住这里查完之后才冒出来的同名实例。
     snapshot
-        .check_new_instance_name(new_name)
+        .check_clone_name(id, new_name)
         .await
         .map_err(instance_error)?;
     let locks = locks.in_dir(snapshot.game_dir());

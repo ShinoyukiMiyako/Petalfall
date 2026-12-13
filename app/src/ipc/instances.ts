@@ -145,6 +145,8 @@ export interface InstanceDto {
   resource_pack_count: number | null;
   /** 隔离的生效值（实例覆盖、全局档位与已有数据共同决定）；何时为 null 同 mod_count。 */
   isolated: boolean | null;
+  /** 名字是否落在启动时交给 Java 的路径上。是的话改名、复制不收 Java 读不了的字符，不是的话收，界面给提示。 */
+  name_on_java_path: boolean;
   description: string | null;
   /** 封面方块 id；null 时按默认规则推导。 */
   cover: string | null;
@@ -437,7 +439,7 @@ export type FolderTarget =
 export const INSTANCE_NAME_MAX_UNITS = 32;
 
 /** 名称规则码，按校验顺序；与后端 invalid_argument 的 detail.rule 一致。 */
-export type NameRule = "empty" | "too_long" | "illegal_char" | "reserved" | "leading_dot" | "duplicate";
+export type NameRule = "empty" | "too_long" | "illegal_char" | "reserved" | "leading_dot" | "duplicate" | "unreadable";
 
 export const ILLEGAL_NAME_CHARS: readonly string[] = ["\\", "/", ":", "*", "?", '"', "<", ">", "|"];
 
@@ -450,12 +452,30 @@ const RESERVED_NAMES = [
   ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`),
 ];
 
+/** 除 ASCII 外 Java 读得了的字符，由后端按系统代码页给出；null 为什么字符都读得了，没读到之前也按它算，后端落盘前会再查。 */
+let nameCharset: string | null = null;
+
+/** 读一次 Java 读得了的字符，入口在首帧之前调用：名称校验在渲染里同步算，等不了后端。 */
+export async function loadNameCharset(): Promise<void> {
+  nameCharset = await invoke<string | null>("get_name_charset");
+}
+
+/** 名称里第一个 Java 读不了的字符（按码点，不切开代理对）；没有为 null。 */
+export function unreadableNameChar(name: string): string | null {
+  const charset = nameCharset;
+  if (charset === null) return null;
+  const found = [...name].find((ch) => ch > "\u007f" && !charset.includes(ch));
+  return found === undefined ? null : found;
+}
+
 /**
  * 实例名称校验，返回第一条不满足的规则，全部满足为 null。与后端落盘前的校验逐条一致：
  * 去空白后为空、超长、含非法字符、Windows 不接受（以点或空格结尾、保留设备名含带扩展名的、控制字符）、
- * 以点开头、与现有实例不分大小写重名。改名时 current 传实例自己的 id，与自己同名（含只改大小写）不算重名。
+ * 以点开头、与现有实例不分大小写重名、含 Java 读不了的字符。改名时 current 传实例自己的 id，与自己同名（含只改大小写）
+ * 不算重名。新实例的名字总落在交给 Java 的路径上；改名与复制时 onJavaPath 传现有实例的 name_on_java_path，为 false 时
+ * 不看最后一条。
  */
-export function checkInstanceName(name: string, existing: readonly string[], current: string | null = null): NameRule | null {
+export function checkInstanceName(name: string, existing: readonly string[], current: string | null = null, onJavaPath = true): NameRule | null {
   if (name.trim() === "") return "empty";
   if (name.length > INSTANCE_NAME_MAX_UNITS) return "too_long";
   if ([...name].some((c) => ILLEGAL_NAME_CHARS.includes(c))) return "illegal_char";
@@ -464,6 +484,7 @@ export function checkInstanceName(name: string, existing: readonly string[], cur
   if (name.startsWith(".")) return "leading_dot";
   const folded = name.toLowerCase();
   if (existing.some((other) => other !== current && other.toLowerCase() === folded)) return "duplicate";
+  if (onJavaPath && unreadableNameChar(name) !== null) return "unreadable";
   return null;
 }
 

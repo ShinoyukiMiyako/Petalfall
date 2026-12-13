@@ -19,6 +19,7 @@ function instanceDto(id: string, overrides: Partial<InstanceDto> = {}): Instance
     world_count: 0,
     resource_pack_count: 0,
     isolated: false,
+    name_on_java_path: true,
     description: null,
     cover: null,
     cover_image: null,

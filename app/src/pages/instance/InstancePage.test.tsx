@@ -7,7 +7,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import type { CrashReportDto, LaunchLogDto } from "../../ipc/diagnostics";
 import { IpcError } from "../../ipc/errors";
 import type { HistoryEvent } from "../../ipc/history";
-import type { InstallResultDto, InstanceContentDto, InstanceDto, InstanceSettingsDto, RepairResultDto, TemplateInfoDto, WorldBackupDto, WorldBackupListDto } from "../../ipc/instances";
+import { loadNameCharset, type InstallResultDto, type InstanceContentDto, type InstanceDto, type InstanceSettingsDto, type RepairResultDto, type TemplateInfoDto, type WorldBackupDto, type WorldBackupListDto } from "../../ipc/instances";
 import type { JavaInstallationDto } from "../../ipc/java";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
 import type { InstalledMod, UpdateCandidate } from "../../ipc/mods";
@@ -32,6 +32,7 @@ import { invalidate, resources } from "../../state/resource";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import type { ModpackSyncOutcomeDto } from "../../ipc/modpack-sync";
 import { modpackSyncOutcomeDto } from "../../test/modpack-update";
+import { INSTANCE_NAME_UNREADABLE } from "../../copy/flows";
 import { INSTALL_STAGE_COPY } from "../../copy/install-stage";
 import { HERO_COPY } from "./copy";
 import InstancePage from "./index";
@@ -3409,6 +3410,24 @@ describe("实例详情：概览", () => {
     expect(document.querySelector('input[aria-label="实例名称"]')).toBeNull();
   });
 
+  it("名字此刻不在交给 Java 的路径上时，Java 读不了的字符只提示：输入行的提示不是错误，保存按钮可用", async () => {
+    ipc.overrides.set("get_name_charset", () => "樱花生存");
+    await loadNameCharset();
+    onTestFinished(async () => {
+      ipc.overrides.set("get_name_charset", () => null);
+      await loadNameCharset();
+    });
+    instances = instances.map((i) => (i.id === ID ? { ...i, name_on_java_path: false } : i));
+    await open("overview");
+    act(() => nav.go({ page: "instance", id: ID, tab: "overview", open: "rename" }));
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="实例名称"]');
+    if (input === null) throw new Error("没有进入改名");
+    typeInto(input, "생존");
+    expect(document.querySelector('[class*="_renameNote_"]')?.textContent).toBe(INSTANCE_NAME_UNREADABLE.note("생"));
+    expect(input.hasAttribute("aria-invalid")).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>(`button[aria-label="${HERO_COPY.saveName}"]`)?.disabled).toBe(false);
+  });
+
   it("改名输入出错：错误挂在输入行上（不进流，叠在标签行的位置），输入行带出错标记；改回合法后标记撤掉", async () => {
     await open("overview");
     const scope = document.querySelector("h1")?.closest("section");
@@ -3418,15 +3437,15 @@ describe("实例详情：概览", () => {
     if (input === null) throw new Error("F2 没有进入改名");
     const renameRow = input.closest('[class*="_renameRow_"]');
     if (renameRow === null) throw new Error("找不到改名输入行");
-    expect(renameRow.hasAttribute("data-invalid")).toBe(false);
+    expect(renameRow.hasAttribute("data-noted")).toBe(false);
     typeInto(input, "创造");
-    expect(renameRow.hasAttribute("data-invalid")).toBe(true);
+    expect(renameRow.hasAttribute("data-noted")).toBe(true);
     const alert = [...renameRow.querySelectorAll('[role="alert"]')].find((el) => el.textContent === "已存在同名实例，请使用其他名称");
     if (alert === undefined) throw new Error("没有改名错误");
     // 错误单行截断，窄的文字列里放不下时悬停看全文
     expect(alert.querySelector('[class*="_ellipsis_"]')?.getAttribute("title")).toBe("已存在同名实例，请使用其他名称");
     typeInto(input, "樱花生存二周目");
-    expect(renameRow.hasAttribute("data-invalid")).toBe(false);
+    expect(renameRow.hasAttribute("data-noted")).toBe(false);
   });
 });
 

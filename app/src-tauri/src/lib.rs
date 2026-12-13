@@ -321,6 +321,7 @@ pub fn run() {
             commands::capes::upload_cape,
             commands::capes::reset_cape,
             // -- instances --
+            commands::instances::get_name_charset,
             commands::instances::list_instances,
             commands::instances::get_instance_settings,
             commands::instances::set_instance_settings,

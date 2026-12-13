@@ -206,6 +206,8 @@ export interface InstanceSummary {
   resourcePackCount: number | null;
   /** 隔离的生效值；何时为 null 同 modCount。 */
   isolated: boolean | null;
+  /** 名字是否落在启动时交给 Java 的路径上：是的话改名、复制不收 Java 读不了的字符，不是的话只提示。 */
+  nameOnJavaPath: boolean;
   /** 实例设置里的最大内存 MB；null 为跟随全局（或设置读不出）。 */
   memoryMb: number | null;
   /** 从整合包导入的实例记下的整合包；不是整合包实例或记录读不出时为 null。 */
@@ -375,6 +377,7 @@ export function instanceFromDto(dto: InstanceDto, ctx: InstanceContext): Instanc
     worldCount: dto.world_count,
     resourcePackCount: dto.resource_pack_count,
     isolated: dto.isolated,
+    nameOnJavaPath: dto.name_on_java_path,
     memoryMb: dto.memory_mb,
     modpack: dto.modpack === null ? null : modpackFromDto(dto.modpack),
     modpackError: readFailureText(dto.modpack_error),

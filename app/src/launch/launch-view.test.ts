@@ -45,6 +45,7 @@ function inst(id: string, overrides: Partial<InstanceSummary> = {}): InstanceSum
     worldCount: 0,
     resourcePackCount: 0,
     isolated: false,
+    nameOnJavaPath: true,
     memoryMb: null,
     modpack: null,
     modpackError: null,

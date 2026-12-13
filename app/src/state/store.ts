@@ -1476,6 +1476,7 @@ function placeholderOf(meta: Extract<TaskMeta, { type: "create" | "modpack" }>, 
     worldCount: null,
     resourcePackCount: null,
     isolated: null,
+    nameOnJavaPath: true,
     memoryMb: null,
     modpack: null,
     modpackError: null,
@@ -2172,6 +2173,15 @@ export class LauncherStore {
     return this.getState().instances.map((i) => i.id);
   }
 
+  /**
+   * 实例的名字是否落在启动时交给 Java 的路径上：改名、复制出来的名字据此拦不拦 Java 读不了的字符。
+   * 列表里还没有它（失败的新建留下的半成品、没重扫到）时这里不拦，由后端照盘上的布局判。
+   */
+  private nameOnJavaPath(id: string): boolean {
+    const found = this.getState().instances.find((i) => i.id === id);
+    return found !== undefined && found.nameOnJavaPath;
+  }
+
   /** 正在移到别的游戏目录的实例（见 movingKeys），按派生后的实例列表取：排着的移动任务也算。 */
   private movingInstances(): Set<string> {
     return movingKeys(this.getState().instances);
@@ -2524,7 +2534,7 @@ export class LauncherStore {
    * 界面已校验过，这里是第二道防线，后端开工前照样再校验。
    */
   private enqueueClone(id: string, newName: string): { id: string; fresh: boolean } {
-    const nameError = instanceNameError(newName, this.instanceIds());
+    const nameError = instanceNameError(newName, this.instanceIds(), null, this.nameOnJavaPath(id));
     if (nameError !== null) throw new Error(nameError);
     const title = TASK_TEXT.cloneTitle(id);
     const spec = { command: CLONE_TASK_COMMAND, args: { id, newName } };
@@ -4529,7 +4539,7 @@ export class LauncherStore {
         if (lagged !== null) store.playRecordsLagged(id, lagged);
       },
       async renameInstance(id, name) {
-        const nameError = instanceNameError(name, store.instanceIds(), id);
+        const nameError = instanceNameError(name, store.instanceIds(), id, store.nameOnJavaPath(id));
         if (nameError !== null) throw new Error(nameError);
         // 后端按此刻的快照改名：等它期间切换了目录，迁移也照这一刻的目录来
         const dir = store.currentGameDir();

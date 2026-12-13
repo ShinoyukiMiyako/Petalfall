@@ -37,11 +37,11 @@ import { argReader, emitCoreEvent, runMockTask } from "./discover";
 import {
   MOCK_INSTALL_STEPS,
   MOCK_STEP_MS,
-  NAME_MESSAGES,
   acquireMockInstanceWithBases,
   addMockInstance,
   handlers as instanceHandlers,
   mockInstanceIds,
+  mockNameProblem,
   phase,
   withMockInstance,
   type MockInstanceHold,
@@ -450,7 +450,8 @@ function importPlan(loader: PackLoader | null): InstallPhase[] {
 }
 
 function nameError(name: string, rule: NameRule): IpcError {
-  return new IpcError("instance_name_invalid", `实例名 ${name} 不可用：${NAME_MESSAGES[rule]}`, { name, rule });
+  const { message, detail } = mockNameProblem(name, rule);
+  return new IpcError("instance_name_invalid", `实例名 ${name} 不可用：${message}`, detail);
 }
 
 /** 与后端 validate_instance_name 加 ensure_modpack_name_free 一致：去掉首尾空白后校验写法；与游戏版本或已有实例同名（不分大小写）按重名。 */

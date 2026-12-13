@@ -21,8 +21,8 @@ use petalfall_core::plugin::PluginError;
 use petalfall_core::{
     AuthError, BaseError, CloneBlocker, CoreError, CoverImageError, CredentialRealm,
     CurrentUnknownReason, DownloadError, InstallError, InstanceError, JavaError, LaunchError,
-    ModPlatformError, ModpackError, MoveBlocker, NotReadyReason, SkinFileError, SyncError,
-    UpgradeBlocker, VersionError, TEMPLATE_FILES,
+    ModPlatformError, ModpackError, MoveBlocker, NameViolation, NotReadyReason, SkinFileError,
+    SyncError, UpgradeBlocker, VersionError, TEMPLATE_FILES,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -686,6 +686,15 @@ fn insert_reason(detail: &mut Map<String, Value>, reason: &impl Serialize) {
     }
 }
 
+/// 实例名不满足哪条规则。Java 读不了时带上是哪个字符，界面的说法要点出它。
+fn insert_name_rule(detail: &mut Map<String, Value>, name: &str, rule: NameViolation) {
+    detail.insert("name".to_owned(), json!(name));
+    detail.insert("rule".to_owned(), json!(rule.code()));
+    if let NameViolation::UnreadableByJava(ch) = rule {
+        detail.insert("char".to_owned(), json!(ch));
+    }
+}
+
 /// 两种数据格式拦截项与同名错误的 detail 只差一个 `kind`，字段由同一个函数给出。
 fn with_kind(kind: &str, mut fields: Map<String, Value>) -> Value {
     fields.insert("kind".to_owned(), json!(kind));
@@ -1223,8 +1232,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         }
         CoreError::Instance(InstanceError::InvalidName { name, violation }) => {
             detail.insert("field".to_owned(), json!("name"));
-            detail.insert("rule".to_owned(), json!(violation.code()));
-            detail.insert("name".to_owned(), json!(name));
+            insert_name_rule(&mut detail, name, *violation);
         }
         CoreError::Instance(InstanceError::InvalidSettings { field, reason }) => {
             detail.insert("field".to_owned(), json!(field));
@@ -1330,10 +1338,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         CoreError::ClaimFolderInvalid { path, .. } => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
         }
-        CoreError::InstanceNameInvalid { name, rule } => {
-            detail.insert("name".to_owned(), json!(name));
-            detail.insert("rule".to_owned(), json!(rule.code()));
-        }
+        CoreError::InstanceNameInvalid { name, rule } => insert_name_rule(&mut detail, name, *rule),
         CoreError::BaseVersionOccupied {
             id, inherited_by, ..
         } => {
@@ -2379,6 +2384,18 @@ mod tests {
         assert_eq!(
             name.detail,
             Some(json!({ "field": "name", "rule": "reserved", "name": "CON" }))
+        );
+
+        let unreadable: CommandError = InstanceError::InvalidName {
+            name: "空岛\u{1F338}".into(),
+            violation: NameViolation::UnreadableByJava('\u{1F338}'),
+        }
+        .into();
+        assert_eq!(
+            unreadable.detail,
+            Some(json!({
+                "field": "name", "rule": "unreadable", "name": "空岛\u{1F338}", "char": "\u{1F338}"
+            }))
         );
 
         let settings: CommandError = InstanceError::InvalidSettings {

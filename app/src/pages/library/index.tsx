@@ -245,7 +245,7 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
       case "rename": {
         // 就地改名，不带去详情页：概览一次只画一条横幅，有启动失败或上次崩溃时画的是那一条，带改名按钮的横幅不在。
         // 改不成时带原因禁用：名字校验排在锁前面，它是状态容器发请求之前先拒的，锁放开了照样改不成
-        const nameError = instanceNameError(exit.to, ids, inst.id);
+        const nameError = instanceNameError(exit.to, ids, inst.id, inst.nameOnJavaPath);
         const reason = nameError !== null ? nameError : lockReason(locksOf(inst, activeIds.includes(inst.id)).rename, "rename");
         return (
           <Button key="rename" size="sm" icon="edit" loading={renaming} disabledReason={reason} onClick={() => rename(inst.id, exit.to)}>

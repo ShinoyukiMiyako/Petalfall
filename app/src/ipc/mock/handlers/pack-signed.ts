@@ -16,7 +16,7 @@ import {
 } from "../../pack-signed";
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameDir, mockDownloadRestrictedCurseforgeFiles } from "./config";
-import { addMockInstance, mockInstanceIds, requireMockInstanceId, setMockInstanceSignedPack } from "./instances";
+import { addMockInstance, mockInstanceIds, mockNameProblem, requireMockInstanceId, setMockInstanceSignedPack } from "./instances";
 import { setMockSignedStatus } from "./pack-signed-card";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
@@ -228,7 +228,7 @@ export const handlers: MockHandlers = {
       const targetName = (name ?? preview.suggested_name).trim();
       const rule = checkInstanceName(targetName, mockInstanceIds());
       if (rule !== null) {
-        throw new IpcError("instance_name_invalid", `实例名称不可用：${targetName}`, { name: targetName, rule });
+        throw new IpcError("instance_name_invalid", `实例名称不可用：${targetName}`, mockNameProblem(targetName, rule).detail);
       }
       const restrictedCount = preview.groups.reduce(
         (sum, group) => (selectedGroups.includes(group.id) ? sum + group.restricted_files : sum),

@@ -23,6 +23,7 @@ describe("后端错误的繁体正文", () => {
 
   it("按原因码、种类分句", () => {
     expect(text("busy", { reason: "limit", phase: "running", version_id: "1.21" })).toBe("「1.21」正在執行，同一時間只能執行一個遊戲");
+    expect(text("instance_name_invalid", { name: "한글", rule: "unreadable", char: "한" })).toBe("此電腦上的 Java 無法讀取「한」，請更換此字元");
     expect(text("install_failed", { stage: "metadata" })).toBe("下載來源未傳回可用的內容");
     expect(text("instance_busy", { id: "1.21", activity: "modifying" })).toBe("實例「1.21」正在變更或匯出，請稍後重試");
     expect(text("instance_move_blocked", { id: "1.21", blocker: { kind: "insufficient_space", needed: 3 * 1024 ** 3, available: 1024 ** 3 } })).toBe("目標磁碟空間不足：需要 3.0 GB，可用 1.0 GB");

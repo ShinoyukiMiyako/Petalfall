@@ -176,7 +176,7 @@ impl Petalfall {
         Ok(self.inspect_clone(id, &CloneEnv::default()).await?.preview)
     }
 
-    /// 执行。`new_name` 先过 [`Petalfall::check_new_instance_name`]；重新预检有拦截项报
+    /// 执行。`new_name` 先过 [`Petalfall::check_clone_name`]；重新预检有拦截项报
     /// [`CoreError::InstanceCloneBlocked`](crate::CoreError::InstanceCloneBlocked)（第一个）。取消看门面快照上的
     /// 令牌，换位提交开始后不再理会。提交前失败或取消时删掉暂存再报错，原实例不动。
     pub async fn clone_instance_files(
@@ -291,7 +291,7 @@ impl Petalfall {
         env: &CloneEnv,
     ) -> Result<CloneOutcome> {
         self.guard_game_dir(GuardMode::Use).await?;
-        self.check_new_instance_name(new_name).await?;
+        self.check_clone_name(id, new_name).await?;
         let target = self.instance_dir(new_name)?;
         let inspection = self.inspect_clone(id, env).await?;
         if let Some(blocker) = inspection.preview.blockers.first() {

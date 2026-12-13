@@ -101,6 +101,11 @@ export const INSTANCE_NAME_ERROR = {
   duplicate: "已有同名實例，請使用其他名稱",
 } satisfies Copy<typeof zh.INSTANCE_NAME_ERROR>;
 
+export const INSTANCE_NAME_UNREADABLE = {
+  error: (char: string) => `此電腦上的 Java 無法讀取「${char}」，請更換此字元`,
+  note: (char: string) => `Java 無法讀取「${char}」，開啟版本隔離後將無法啟動`,
+} satisfies Copy<typeof zh.INSTANCE_NAME_UNREADABLE>;
+
 export const OFFLINE_NAME_COPY = {
   hint: "建議使用 3 到 16 個英文字母、數字或底線，進入伺服器時將顯示此名稱",
   empty: "請輸入使用者名稱",

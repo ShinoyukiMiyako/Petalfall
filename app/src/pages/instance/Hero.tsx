@@ -339,6 +339,7 @@ function RenameField({ inst, ops, onDone }: { inst: InstanceSummary; ops: Instan
   const [saveFocused, setSaveFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const error = ops.nameError(draft);
+  const note = error !== null ? error : ops.nameNote(draft);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -363,9 +364,9 @@ function RenameField({ inst, ops, onDone }: { inst: InstanceSummary; ops: Instan
   };
 
   return (
-    // 输入行换上来时淡入，不和名称在同一帧硬切。校验错误不进这一行的流：叠在下面标签行的位置上（标签同时淡出），
+    // 输入行换上来时淡入，不和名称在同一帧硬切。校验错误与提示不进这一行的流：叠在下面标签行的位置上（标签同时淡出），
     // 出现、消失时输入框不收窄、按钮不左跳，文字列也不变高
-    <motion.div className={styles.renameRow} data-invalid={error !== null || undefined} initial={{ opacity: 0 }} animate={{ opacity: 1, transition: fade.in }}>
+    <motion.div className={styles.renameRow} data-noted={note !== null || undefined} initial={{ opacity: 0 }} animate={{ opacity: 1, transition: fade.in }}>
       <TextInput
         ref={inputRef}
         value={draft}
@@ -392,12 +393,20 @@ function RenameField({ inst, ops, onDone }: { inst: InstanceSummary; ops: Instan
       />
       <IconButton icon="x" label={HERO_COPY.cancelRename} size="sm" onClick={onDone} />
       <AnimatePresence>
-        {error !== null && (
-          <motion.span key={error} className={styles.renameError} role="alert" initial={{ opacity: 0 }} animate={{ opacity: 1, transition: fade.in }} exit={{ opacity: 0, transition: fade.out }}>
+        {note !== null && (
+          <motion.span
+            key={note}
+            className={styles.renameNote}
+            data-tone={error !== null ? "danger" : "warn"}
+            role={error !== null ? "alert" : "status"}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1, transition: fade.in }}
+            exit={{ opacity: 0, transition: fade.out }}
+          >
             <Icon name="alert" size={14} />
-            {/* 单行截断：文字列窄时长的错误放不下，悬停看全文（读屏经 role=alert 读到全文） */}
-            <span className={styles.ellipsis} title={error}>
-              {error}
+            {/* 单行截断：文字列窄时长的一句放不下，悬停看全文（读屏经 role 读到全文） */}
+            <span className={styles.ellipsis} title={note}>
+              {note}
             </span>
           </motion.span>
         )}

@@ -2,7 +2,7 @@
 // 「这一行不变高」靠「其余候选不比占位的那几条宽」成立。这里守住这些前提：改长某条文案时在这里挂，而不是等界面跳了才发现。
 // 英文与繁体各有一份同样的断言（copy.en-US.test.ts、copy.zh-TW.test.ts）。
 import { describe, expect, it } from "vitest";
-import { INSTANCE_NAME_ERROR } from "../../copy/flows";
+import { INSTANCE_NAME_ERROR, INSTANCE_NAME_UNREADABLE } from "../../copy/flows";
 import { displayWidth } from "../../test/display-width";
 import { COVER_STYLE_LABEL } from "../settings/copy";
 import { SETTINGS_COPY } from "./copy";
@@ -26,9 +26,9 @@ describe("外观卡：卡面背景一行的说明", () => {
 });
 
 describe("实例管理卡：名称一行的说明", () => {
-  // 名称一行的说明槽只拿原说明与此刻这条错误占位：每条校验错误都不比原说明宽，出错、改对时这一行才不变高。
+  // 名称一行的说明槽只拿原说明与此刻这条错误、提示占位：每一条都不比原说明宽，出错、改对时这一行才不变高。
   // 确需更长的错误时，把最长的那条错误也放进说明槽的候选（备用最多两条，装得下）
-  it.each(Object.entries(INSTANCE_NAME_ERROR))("校验错误 %s 不比原说明宽", (_rule, message) => {
+  it.each([...Object.entries(INSTANCE_NAME_ERROR), ["unreadable", INSTANCE_NAME_UNREADABLE.error("한")], ["note", INSTANCE_NAME_UNREADABLE.note("한")]])("名称的 %s 一句不比原说明宽", (_rule, message) => {
     expect(displayWidth(message)).toBeLessThanOrEqual(displayWidth(SETTINGS_COPY.nameNote));
   });
 });

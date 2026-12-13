@@ -4,7 +4,7 @@ import { formatBytes } from "../domain/format";
 import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type * as en from "./backend-errors.en-US";
 import { INSTANCE_NAME_ERROR } from "./common";
-import { SETTINGS_SECTION_LABEL } from "./common.zh-TW";
+import { INSTANCE_NAME_UNREADABLE, SETTINGS_SECTION_LABEL } from "./common.zh-TW";
 import { DATA_FORMAT_TASK_FAILURE } from "./data-format";
 import { byKind, withDetail, within, type ErrorText, type LaunchCauseText } from "./error-detail";
 import { fileUnavailableText } from "./pack-source";
@@ -20,6 +20,12 @@ function listed(names: readonly string[]): string {
     .join("、");
   return names.length > NAMED ? `${shown}等 ${names.length} 個` : shown;
 }
+
+/** 实例名不满足的规则，一条规则一句。 */
+const INSTANCE_NAME: Readonly<Record<string, ErrorText>> = {
+  ...INSTANCE_NAME_ERROR,
+  unreadable: withDetail({ char: "text" }, ({ char }) => INSTANCE_NAME_UNREADABLE.error(char), "實例名稱含有此電腦上的 Java 無法讀取的字元，請更換此字元"),
+};
 
 const INTERNAL = `${APP_NAME_ZH_TW}發生錯誤。問題反覆出現時，請回報問題並附上錯誤訊息`;
 const APP_NOT_APPROVED = `${APP_NAME_ZH_TW}使用的 Microsoft 應用程式未獲准存取 Minecraft 服務（Invalid app registration）`;
@@ -94,7 +100,7 @@ export const BACKEND_ERROR_TEXT = {
   invalid_argument: byKind(
     "field",
     {
-      name: byKind("rule", INSTANCE_NAME_ERROR, INVALID_ARGUMENT),
+      name: byKind("rule", INSTANCE_NAME, INVALID_ARGUMENT),
       pack_name: byKind(
         "rule",
         {
@@ -294,7 +300,7 @@ export const BACKEND_ERROR_TEXT = {
     instanceBusy("正在使用中"),
   ),
   instance_has_dependents: withDetail({ id: "text", dependents: "names" }, ({ id, dependents }) => `無法重新命名或刪除「${id}」，有其他實例依賴它：${listed(dependents)}`, "無法重新命名或刪除此實例，有其他實例依賴它"),
-  instance_name_invalid: byKind("rule", INSTANCE_NAME_ERROR, withDetail({ name: "text" }, ({ name }) => `實例名稱「${name}」無法使用`, "此實例名稱無法使用")),
+  instance_name_invalid: byKind("rule", INSTANCE_NAME,withDetail({ name: "text" }, ({ name }) => `實例名稱「${name}」無法使用`, "此實例名稱無法使用")),
   play_records_failed: withDetail({ renamed_to: "text" }, ({ renamed_to }) => `實例已重新命名為「${renamed_to}」，但未能更新遊玩記錄`, "實例已重新命名或刪除，但未能更新遊玩記錄"),
   template_source_empty: withDetail(
     { id: "text" },

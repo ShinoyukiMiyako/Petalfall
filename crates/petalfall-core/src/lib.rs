@@ -272,7 +272,7 @@ pub use petalfall_launch::{
     LauncherLevel, LimitReason, LoaderClass, LogBatchSink, LogEntry, LogLine, LogMarker, LogSource,
     LogStream, MemoryAdvice, MemoryEstimate, MemoryLimit, NeedFactor, QuickPlayMode,
     QuickPlaySupport, QuickPlayTarget, SessionEnded, SessionOutcome, SystemMemory, analyze,
-    detect_crash, game_line_level, probe_system_memory,
+    command_line_charset, detect_crash, game_line_level, probe_system_memory,
 };
 pub use petalfall_modplatform::{
     AggregateResult, DependencyKind, InstalledMod, MetadataFormat, ModDependency, ModLoader,

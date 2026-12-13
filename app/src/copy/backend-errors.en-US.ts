@@ -5,7 +5,7 @@
 
 import { formatBytes } from "../domain/format";
 import { APP_NAME_EN } from "../lib/app-info";
-import { INSTANCE_NAME_ERROR, SETTINGS_SECTION_LABEL } from "./common.en-US";
+import { INSTANCE_NAME_ERROR, INSTANCE_NAME_UNREADABLE, SETTINGS_SECTION_LABEL } from "./common.en-US";
 import { DATA_FORMAT_TASK_FAILURE } from "./data-format.en-US";
 import { byKind, withDetail, within, type ErrorText, type LaunchCauseText } from "./error-detail";
 import { fileUnavailableText } from "./pack-source";
@@ -21,6 +21,12 @@ function listed(names: readonly string[]): string {
   const rest = names.length - shown.length;
   return LIST.format(rest === 0 ? shown : [...shown, `${rest} ${rest === 1 ? "other" : "others"}`]);
 }
+
+/** 实例名不满足的规则，一条规则一句。 */
+const INSTANCE_NAME: Readonly<Record<string, ErrorText>> = {
+  ...INSTANCE_NAME_ERROR,
+  unreadable: withDetail({ char: "text" }, ({ char }) => INSTANCE_NAME_UNREADABLE.error(char), "The instance name contains a character that Java can't read on this computer. Use a different character"),
+};
 
 const INTERNAL = `Something went wrong in ${APP_NAME_EN}. If this keeps happening, please report it and include the error details.`;
 const APP_NOT_APPROVED = `The Microsoft app that ${APP_NAME_EN} uses isn't approved to access Minecraft services (Invalid app registration).`;
@@ -106,7 +112,7 @@ export const BACKEND_ERROR_TEXT = {
   invalid_argument: byKind(
     "field",
     {
-      name: byKind("rule", INSTANCE_NAME_ERROR, INVALID_ARGUMENT),
+      name: byKind("rule", INSTANCE_NAME, INVALID_ARGUMENT),
       pack_name: byKind(
         "rule",
         {
@@ -355,7 +361,7 @@ export const BACKEND_ERROR_TEXT = {
     ({ id, dependents }) => `“${id}” can't be renamed or deleted because other instances depend on it: ${listed(dependents)}.`,
     "The instance can't be renamed or deleted because other instances depend on it.",
   ),
-  instance_name_invalid: byKind("rule", INSTANCE_NAME_ERROR, withDetail({ name: "text" }, ({ name }) => `“${name}” can't be used as an instance name.`, "This instance name can't be used.")),
+  instance_name_invalid: byKind("rule", INSTANCE_NAME,withDetail({ name: "text" }, ({ name }) => `“${name}” can't be used as an instance name.`, "This instance name can't be used.")),
   play_records_failed: withDetail(
     { renamed_to: "text" },
     ({ renamed_to }) => `The instance was renamed to “${renamed_to}”, but its play history couldn't be updated.`,
