@@ -14,6 +14,7 @@ import { describeError } from "../../state/errors";
 import { useLauncherActions, useNowSince } from "../../state/launcher";
 import {
   checkSignedPackUpdates,
+  resumeSignedPack,
   SIGNED_STATES,
   unsubscribeSignedPack,
   updateSignedGroups,
@@ -121,6 +122,7 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
 
   const [checking, setChecking] = useState(false);
   const [savingMode, setSavingMode] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const [savingGroups, setSavingGroups] = useState(false);
   const [unsubscribing, setUnsubscribing] = useState(false);
   const [optimisticMode, setOptimisticMode] = useState<SignedMode | null>(null);
@@ -154,17 +156,25 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
     }, SIGNED_PACK_COPY.actionError.check).finally(() => setChecking(false));
   };
 
-  const handleModeChange = (next: SignedMode, resuming = false) => {
+  const handleModeChange = (next: SignedMode) => {
     setOptimisticMode(next);
     setSavingMode(true);
     void run(async () => {
       await updateSignedMode(inst.id, next);
       setLastCheck(null);
-      if (resuming) actions.toast("success", SIGNED_PACK_COPY.resumedToast);
     }, SIGNED_PACK_COPY.actionError.mode).then((outcome) => {
       setSavingMode(false);
       if (!outcome.ok) setOptimisticMode(null);
     });
+  };
+
+  const handleResume = () => {
+    setResuming(true);
+    void run(async () => {
+      await resumeSignedPack(inst.id);
+      setLastCheck(null);
+      actions.toast("success", SIGNED_PACK_COPY.resumedToast);
+    }, SIGNED_PACK_COPY.actionError.resume).finally(() => setResuming(false));
   };
 
   const handleToggleGroup = (groupId: string, selected: readonly string[]) => {
@@ -292,10 +302,10 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
                           <SegmentedControl
                             size="sm"
                             value={mode}
-                            onChange={(next) => handleModeChange(next)}
+                            onChange={handleModeChange}
                             options={MODE_OPTIONS}
                             ariaLabel={SIGNED_PACK_COPY.modeLabel}
-                            disabled={settingsLock !== undefined || savingMode}
+                            disabled={settingsLock !== undefined || savingMode || resuming}
                           />
                         </span>
                       </Tooltip>
@@ -316,9 +326,9 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
                 key={data.state}
                 status={data}
                 lock={settingsLock}
-                savingMode={savingMode}
+                resuming={resuming}
                 unsubscribing={unsubscribing}
-                onResume={() => handleModeChange("auto", true)}
+                onResume={handleResume}
                 onRevokedUnsubscribe={handleRevokedUnsubscribe}
               />
             )}
@@ -359,12 +369,12 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
                       <Button
                         size="sm"
                         icon="refresh"
-                        loading={savingMode}
+                        loading={resuming}
                         disabledReason={settingsLock}
-                        onClick={() => handleModeChange("auto", true)}
+                        onClick={handleResume}
                         data-signed-action="resume"
                       >
-                        {SIGNED_PACK_COPY.resumeAuto}
+                        {SIGNED_PACK_COPY.resume}
                       </Button>
                     )}
                     <Button
@@ -507,14 +517,14 @@ function GroupsSection({
 function StateCallout({
   status,
   lock,
-  savingMode,
+  resuming,
   unsubscribing,
   onResume,
   onRevokedUnsubscribe,
 }: {
   status: SignedStatusDto;
   lock: string | undefined;
-  savingMode: boolean;
+  resuming: boolean;
   unsubscribing: boolean;
   onResume(): void;
   onRevokedUnsubscribe(): void;
@@ -531,8 +541,8 @@ function StateCallout({
             <span className={styles.noticeTitle}>{SIGNED_PACK_COPY.notice.pausedTitle}</span>
             <span className={styles.noticeBody}>{SIGNED_PACK_COPY.notice.pausedBody}</span>
             <span className={styles.noticeActions}>
-              <Button size="sm" icon="refresh" loading={savingMode} disabledReason={lock} onClick={onResume} data-signed-action="resume">
-                {SIGNED_PACK_COPY.resumeAuto}
+              <Button size="sm" icon="refresh" loading={resuming} disabledReason={lock} onClick={onResume} data-signed-action="resume">
+                {SIGNED_PACK_COPY.resume}
               </Button>
             </span>
           </Callout>

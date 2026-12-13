@@ -304,6 +304,9 @@ export const getSignedStatus = (id: string): Promise<SignedStatusDto | null> =>
 export const setSignedMode = (id: string, mode: SignedMode): Promise<SignedStatusDto> =>
   invoke<SignedStatusDto>("set_signed_mode", { id, mode });
 
+/** 解除回到上一版留下的暂停，更新模式不变。 */
+export const resumeSignedUpdates = (id: string): Promise<SignedStatusDto> => invoke<SignedStatusDto>("resume_signed_updates", { id });
+
 export const setSignedGroups = (id: string, groups: string[]): Promise<SignedStatusDto> =>
   invoke<SignedStatusDto>("set_signed_groups", { id, groups });
 

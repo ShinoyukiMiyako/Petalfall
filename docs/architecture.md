@@ -1528,7 +1528,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
   - `publish.json`：实例最近一次保存的发布选项（`InstancePublish`），为实例生成发布密钥成功、从备份文件恢复发布密钥成功或发布成功时写入。
 - 数据格式号保持 `DATA_FORMAT = 1` 不变：上述文件旧版本均不读取，订阅建实例的未完成标记复用 `IncompleteKind::Modpack`，不写 `modpack.json` 也不向 `PackFormat` 加枚举，不改动平台 `subscription.json` 受控枚举。`crates/petalfall-core/src/data_format_snapshot.rs` 与 `crates/petalfall-core/testdata/data-format/current/` 新增 3 份快照样本：`pack-sync-signed.json`、`sync-publisher-state.json`、`instance-publish.json`。
 
-**IPC 命令、长任务与错误码（接「IPC 约定」）**：14 条命令分置于 `app/src-tauri/src/commands/{pack_signed,pack_publish_keys,pack_publish}.rs`，统一注册于 `app/src-tauri/src/lib.rs` 的 `// -- pack_signed --` 块；前端封装在 `app/src/ipc/pack-signed.ts`，模拟后端分置于 `app/src/ipc/mock/handlers/{pack-signed,pack-signed-card,pack-publish}.ts`。窗口拖放复用 `DropContent::PackLink`（支持 `http://` 与 `https://` 带 `#petalfall-key=` 链接）并在前端订阅入口分流到签名档确认页。
+**IPC 命令、长任务与错误码（接「IPC 约定」）**：15 条命令分置于 `app/src-tauri/src/commands/{pack_signed,pack_publish_keys,pack_publish}.rs`，统一注册于 `app/src-tauri/src/lib.rs` 的 `// -- pack_signed --` 块；前端封装在 `app/src/ipc/pack-signed.ts`，模拟后端分置于 `app/src/ipc/mock/handlers/{pack-signed,pack-signed-card,pack-publish}.ts`。窗口拖放复用 `DropContent::PackLink`（支持 `http://` 与 `https://` 带 `#petalfall-key=` 链接）并在前端订阅入口分流到签名档确认页。
 
 | 命令 | 入参（前端 camelCase） | 出参 | 所在模块 | 实例锁占用 |
 | --- | --- | --- | --- | --- |
@@ -1537,7 +1537,8 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | `preview_signed_resubscribe` | `id, link` | `SignedResubscribePreviewDto` | `commands/pack_signed.rs` | 无 |
 | `resubscribe_signed` | `id, link, digest` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
 | `get_signed_status` | `id` | `SignedStatusDto \| null` | `commands/pack_signed.rs` | 无 |
-| `set_signed_mode`（切到 `auto`，含「恢复自动更新」，同时解除暂停；切到 `ask` 暂停保留） | `id, mode` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
+| `set_signed_mode`（切到 `auto` 同时解除暂停；切到 `ask` 暂停保留） | `id, mode` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
+| `resume_signed_updates`（整合包卡的「恢复更新」：解除回到上一版留下的暂停，模式不变） | `id` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
 | `set_signed_groups` | `id, groups` | `SignedStatusDto` | `commands/pack_signed.rs` | `Modifying` |
 | `unsubscribe_signed` | `id, disablePackMods` | `null` | `commands/pack_signed.rs` | `Modifying` |
 | `get_publisher_for_instance` | `id` | `PublisherDto \| null` | `commands/pack_publish_keys.rs` | 无 |

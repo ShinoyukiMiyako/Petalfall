@@ -6,6 +6,7 @@ import { packGateCheck, type PackGateVerdictDto } from "../../ipc/pack-gate";
 import {
   getSignedStatus,
   PACK_SIGNED_ERROR,
+  resumeSignedUpdates,
   setSignedGroups,
   setSignedMode,
   SIGNED_MODES,
@@ -62,9 +63,16 @@ export function invalidateSignedStatus(id: string): void {
   invalidate(signedStatusKey(id));
 }
 
-/** 切换签名档更新模式（自动 / 每次先问；从暂停恢复自动更新也走此命令），并刷新卡片缓存。 */
+/** 切换签名档更新模式（自动 / 每次先问；切到自动同时解除暂停），并刷新卡片缓存。 */
 export async function updateSignedMode(id: string, mode: SignedMode): Promise<SignedStatusDto> {
   const next = await setSignedMode(id, mode);
+  invalidate(signedStatusKey(id));
+  return next;
+}
+
+/** 解除回到上一版留下的暂停，更新模式不变，并刷新卡片缓存。 */
+export async function resumeSignedPack(id: string): Promise<SignedStatusDto> {
+  const next = await resumeSignedUpdates(id);
   invalidate(signedStatusKey(id));
   return next;
 }

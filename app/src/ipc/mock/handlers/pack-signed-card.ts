@@ -1,5 +1,5 @@
 // 自托管签名整合包卡片状态与操作的假后端。
-// 覆盖 get_signed_status、set_signed_mode、set_signed_groups、unsubscribe_signed 四条命令，
+// 覆盖 get_signed_status、set_signed_mode、resume_signed_updates、set_signed_groups、unsubscribe_signed 五条命令，
 // 并提供测试与陈列页钩子（setMockSignedStatus、makeMockSignedStatus）构造全部八种卡片状态。
 
 import { IpcError } from "../../errors";
@@ -113,6 +113,13 @@ function requireStatus(id: string): SignedStatusDto {
   return current;
 }
 
+/** 解除暂停后的状态：卡上写着暂停的改成有无新版本，停服、过期这些优先级更高的状态不变。 */
+function unpaused(current: SignedStatusDto): SignedStatusDto {
+  if (!current.paused) return current;
+  const hasNewer = current.seen_serial !== null && (current.applied_serial === null || current.seen_serial > current.applied_serial);
+  return { ...current, paused: false, state: current.state !== "paused" ? current.state : hasNewer ? "update_available" : "ok" };
+}
+
 function getSignedStatus(args: MockArgs): SignedStatusDto | null {
   const id = argReader("get_signed_status", args).string("id");
   return mockSignedStatus(id);
@@ -122,19 +129,14 @@ function setSignedMode(args: MockArgs): SignedStatusDto {
   const id = argReader("set_signed_mode", args).string("id");
   const mode = readMode(args);
   const current = requireStatus(id);
-  const resumeFromPaused = mode === "auto" && current.paused;
-  const nextPaused = resumeFromPaused ? false : current.paused;
-  let nextState = current.state;
-  if (resumeFromPaused && current.state === "paused") {
-    const hasNewer = current.seen_serial !== null && (current.applied_serial === null || current.seen_serial > current.applied_serial);
-    nextState = hasNewer ? "update_available" : "ok";
-  }
-  const updated: SignedStatusDto = {
-    ...current,
-    mode,
-    paused: nextPaused,
-    state: nextState,
-  };
+  const updated: SignedStatusDto = { ...(mode === "auto" ? unpaused(current) : current), mode };
+  statuses.set(id.toLowerCase(), updated);
+  return structuredClone(updated);
+}
+
+function resumeSignedUpdates(args: MockArgs): SignedStatusDto {
+  const id = argReader("resume_signed_updates", args).string("id");
+  const updated = unpaused(requireStatus(id));
   statuses.set(id.toLowerCase(), updated);
   return structuredClone(updated);
 }
@@ -178,6 +180,7 @@ function unsubscribeSigned(args: MockArgs): null {
 export const handlers: MockHandlers = {
   get_signed_status: getSignedStatus,
   set_signed_mode: setSignedMode,
+  resume_signed_updates: resumeSignedUpdates,
   set_signed_groups: setSignedGroups,
   unsubscribe_signed: unsubscribeSigned,
 };

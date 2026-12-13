@@ -172,21 +172,25 @@ describe("SignedPackCard：八种状态与隐私约束", () => {
 });
 
 describe("SignedPackCard：交互操作", () => {
-  it("切换更新模式调用 set_signed_mode；暂停态点「恢复自动更新」调用 set_signed_mode(auto)", async () => {
+  it("先问模式下点「恢复更新」只解除暂停，模式仍是每次先问；切换更新模式调用 set_signed_mode", async () => {
     await mountCard(makeMockSignedStatus({ state: "paused", paused: true, mode: "ask" }));
+    const radio = (label: string) => {
+      const found = [...(view?.container.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find((b) => b.textContent === label);
+      if (found === undefined) throw new Error(`找不到选项「${label}」`);
+      return found;
+    };
     const resumeBtn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="resume"]');
-    if (resumeBtn === null || resumeBtn === undefined) throw new Error("暂停态缺少恢复自动更新按钮");
+    if (resumeBtn === null || resumeBtn === undefined) throw new Error("暂停态缺少恢复更新按钮");
     act(() => resumeBtn.click());
     await flush();
-    expect(callsOf(ipc, "set_signed_mode")).toEqual([{ id: ID, mode: "auto" }]);
+    expect(callsOf(ipc, "resume_signed_updates")).toEqual([{ id: ID }]);
+    expect(callsOf(ipc, "set_signed_mode")).toEqual([]);
+    expect(view?.container.querySelector('[data-signed-state="ok"]')).not.toBeNull();
+    expect(radio(SIGNED_PACK_COPY.mode.ask).getAttribute("aria-checked")).toBe("true");
 
-    const askRadio = [...(view?.container.querySelectorAll<HTMLButtonElement>('[role="radio"]') ?? [])].find(
-      (b) => b.textContent === SIGNED_PACK_COPY.mode.ask,
-    );
-    if (askRadio === undefined) throw new Error("找不到每次先问选项");
-    act(() => askRadio.click());
+    act(() => radio(SIGNED_PACK_COPY.mode.auto).click());
     await flush();
-    expect(callsOf(ipc, "set_signed_mode")).toContainEqual({ id: ID, mode: "ask" });
+    expect(callsOf(ipc, "set_signed_mode")).toEqual([{ id: ID, mode: "auto" }]);
   });
 
   it("勾选可选组调用 set_signed_groups，状态行改说下次启动时应用；点「用新链接重新订阅」触发回调", async () => {

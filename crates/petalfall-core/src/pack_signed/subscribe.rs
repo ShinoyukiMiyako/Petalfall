@@ -816,7 +816,7 @@ impl Petalfall {
         Ok(Some(status))
     }
 
-    /// 切换签名档实例的例行更新模式（自动或每次先问）；切到自动（含「恢复自动更新」）同时解除暂停。
+    /// 切换签名档实例的例行更新模式（自动或每次先问）；切到自动同时解除暂停。
     pub async fn set_signed_mode_with(
         &self,
         id: &str,
@@ -830,10 +830,26 @@ impl Petalfall {
             .ok_or_else(|| SignedSyncError::NotSubscribed(id.to_owned()))?;
         binding.mode = mode;
         // 选「自动更新」就是要求恢复例行更新，留着暂停会让启动与检查继续跳过取清单；与平台整合包开启自动跟随时
-        // 清暂停一致。切到「每次先问」只换确认方式，回到上一版留下的暂停保留到明确恢复。
+        // 清暂停一致。切到「每次先问」只换确认方式，回到上一版留下的暂停保留到用恢复按钮解除。
         if mode == SignedMode::Auto {
             binding.paused = false;
         }
+        write_binding(&version_dir, &binding).await?;
+        load_status(&version_dir, &binding, is_revoked).await
+    }
+
+    /// 解除回到上一版留下的暂停，更新模式不变：先问模式下恢复之后仍每次先问。
+    pub async fn resume_signed_updates_with(
+        &self,
+        id: &str,
+        is_revoked: &(dyn Fn(&SignerKey) -> bool + Sync),
+    ) -> Result<SignedStatus> {
+        self.guard_game_dir(GuardMode::Use).await?;
+        let version_dir = self.existing_instance_dir(id).await?;
+        let mut binding = read_binding(&version_dir)
+            .await?
+            .ok_or_else(|| SignedSyncError::NotSubscribed(id.to_owned()))?;
+        binding.paused = false;
         write_binding(&version_dir, &binding).await?;
         load_status(&version_dir, &binding, is_revoked).await
     }
@@ -3831,7 +3847,37 @@ mod tests {
         assert!(asked.paused);
         assert_eq!(asked.state, SignedState::Paused);
 
-        // 「恢复自动更新」清掉暂停，随后的检查重新取清单并给出第 2 版。
+        // 先问模式下恢复：只清暂停，模式仍是先问，随后的检查取清单并先确认第 2 版。
+        let resumed = facade
+            .resume_signed_updates_with("全链路实例", &no_revocation)
+            .await
+            .unwrap();
+        assert_eq!(resumed.mode, SignedMode::Ask);
+        assert!(!resumed.paused);
+        assert_eq!(resumed.state, SignedState::UpdateAvailable);
+        match launch_gate(&facade, "全链路实例").await {
+            PackGateVerdict::Confirm {
+                version_id,
+                signed: Some(check),
+                ..
+            } => {
+                assert_eq!(version_id, "signed-1-2");
+                assert_eq!(
+                    check.confirm,
+                    vec![SignedConfirmReason::AskMode {
+                        serial: 2,
+                        version: Some("1.0.2".into()),
+                    }]
+                );
+            }
+            other => panic!("先问模式恢复更新后应先确认第 2 版，实际为 {other:?}"),
+        }
+
+        // 暂停时切到「自动更新」同样清掉暂停，随后的检查给出第 2 版。
+        let mut repaused = read_binding(&version_dir).await.unwrap().unwrap();
+        repaused.paused = true;
+        write_binding(&version_dir, &repaused).await.unwrap();
+        let fetched_before = manifest_requests().await;
         let resumed = facade
             .set_signed_mode_with("全链路实例", SignedMode::Auto, &no_revocation)
             .await
@@ -3845,7 +3891,7 @@ mod tests {
         assert!(manifest_requests().await > fetched_before);
         match resumed_gate.verdict {
             PackGateVerdict::Update { version_id, .. } => assert_eq!(version_id, "signed-1-2"),
-            other => panic!("恢复自动更新后应重新给出第 2 版，实际为 {other:?}"),
+            other => panic!("切到自动更新后应重新给出第 2 版，实际为 {other:?}"),
         }
     }
 

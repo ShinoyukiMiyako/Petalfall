@@ -492,6 +492,7 @@ pub fn run() {
             commands::pack_signed::resubscribe_signed,
             commands::pack_signed::get_signed_status,
             commands::pack_signed::set_signed_mode,
+            commands::pack_signed::resume_signed_updates,
             commands::pack_signed::set_signed_groups,
             commands::pack_signed::unsubscribe_signed,
             commands::pack_publish_keys::get_publisher_for_instance,
