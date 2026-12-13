@@ -225,6 +225,7 @@ export const INSTALL_COPY = {
   noInstances: "尚無實例。請先建立實例再安裝。",
   createInstance: "建立實例",
   noneSuits: "現有實例均不支援此模組。",
+  noneSuitsVersion: "現有實例均不支援此版本。",
   createForMod: "建立可安裝此模組的實例",
   versionLabel: "版本",
   versionAuto: "自動（為每個實例選擇最合適的版本）",

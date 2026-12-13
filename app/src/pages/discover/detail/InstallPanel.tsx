@@ -425,7 +425,13 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     notices.push({ key: "no-instances", tone: "info", text: INSTALL_COPY.noInstances, reason: null, action: { label: INSTALL_COPY.createInstance, run: createInstance } });
   }
   if (noneSuits && home !== null && !blockedByAuthor) {
-    notices.push({ key: "none-suits", tone: "info", text: INSTALL_COPY.noneSuits, reason: null, action: { label: INSTALL_COPY.createForMod, run: createInstance } });
+    notices.push({
+      key: "none-suits",
+      tone: "info",
+      text: pinned === null ? INSTALL_COPY.noneSuits : INSTALL_COPY.noneSuitsVersion,
+      reason: null,
+      action: { label: INSTALL_COPY.createForMod, run: createInstance },
+    });
   }
   const footer = (
     <>

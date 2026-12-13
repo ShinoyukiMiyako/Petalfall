@@ -232,6 +232,7 @@ export const INSTALL_COPY = {
   noInstances: "No instances yet. Create one before installing.",
   createInstance: "New instance",
   noneSuits: "No existing instances support this mod.",
+  noneSuitsVersion: "No existing instances support this version.",
   createForMod: "New instance for this mod",
   versionLabel: "Version",
   versionAuto: "Automatic (best version for each instance)",

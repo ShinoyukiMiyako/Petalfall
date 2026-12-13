@@ -238,6 +238,8 @@ export const INSTALL_COPY = {
   createInstance: "新建实例",
   /** 有实例、但没有一个装得了这个 Mod。按钮打开新建流程，游戏版本与加载器已按这个 Mod 选好。 */
   noneSuits: "现有实例均不支持此 Mod。",
+  /** 同上，但选定了具体版本：别的版本可能装得进现有实例，只说这一个版本。 */
+  noneSuitsVersion: "现有实例均不支持此版本。",
   createForMod: "新建可安装此 Mod 的实例",
   versionLabel: "版本",
   versionAuto: "自动（每个实例取最合适的版本）",
