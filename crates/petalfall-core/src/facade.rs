@@ -18,8 +18,8 @@ use petalfall_auth::MsaEndpoints;
 use petalfall_base::fs::DataDirResolution;
 use petalfall_base::retry::RetryPolicy;
 use petalfall_download::{
-    CancellationToken, DownloadConfig, DownloadPool, DownloadProgress, Downloader, MirrorResolver,
-    SourceHealth, SourceResolver, SourceSpeedCache,
+    CancellationToken, DownloadConfig, DownloadPool, DownloadProgress, DownloadTask, Downloader,
+    MirrorResolver, SourceHealth, SourceResolver, SourceSpeedCache,
 };
 use petalfall_install::{GameLayout, InstallContext, VERSION_MANIFEST_V2};
 use petalfall_instance::IsolationPolicy;
@@ -196,6 +196,8 @@ pub struct Petalfall {
     pub(crate) source_resolver: Arc<dyn SourceResolver>,
     /// 下载源健康表。跨池、跨任务共享：一个任务刚证明某个源不通，紧接着的任务不必把同一轮重试再赔一遍。
     source_health: Arc<SourceHealth>,
+    /// 启动前补文件没有进展时，为可以先放过的资源文件最多等多久，恒为 [`crate::launch::ASSET_PATIENCE`]；测试调短。
+    pub(crate) asset_patience: Duration,
     /// Windows 图形设置里按程序显卡偏好的读写；测试注入替身，不碰真实注册表。
     gpu_preferences: Arc<dyn GpuPreferenceStore>,
     /// 读系统显示语言；测试注入替身，断言才不随本机语言漂移。
@@ -314,6 +316,7 @@ impl Petalfall {
             source_speed: Arc::new(SourceSpeedCache::new(VERSION_MANIFEST_V2)),
             source_resolver: Arc::new(MirrorResolver),
             source_health: Arc::new(SourceHealth::new()),
+            asset_patience: crate::launch::ASSET_PATIENCE,
             gpu_preferences: Arc::new(RegistryGpuPreferences),
             system_language: sys_locale::get_locale,
             account_failures: Default::default(),
@@ -820,6 +823,20 @@ pub(crate) struct ReportingPool {
     _forward: Option<ProgressForward>,
 }
 
+impl ReportingPool {
+    /// 见 [`DownloadPool::with_stall_cutoff`]。
+    pub(crate) fn with_stall_cutoff(
+        self,
+        idle: Duration,
+        may_leave: impl Fn(&[&DownloadTask]) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            pool: self.pool.with_stall_cutoff(idle, may_leave),
+            ..self
+        }
+    }
+}
+
 impl std::ops::Deref for ReportingPool {
     type Target = DownloadPool;
 
@@ -937,6 +954,7 @@ impl Petalfall {
             )),
             source_resolver: Arc::new(MirrorResolver),
             source_health: Arc::new(SourceHealth::new()),
+            asset_patience: crate::launch::ASSET_PATIENCE,
             gpu_preferences: Arc::new(crate::gpu::testing::UnsetGpuPreferences),
             system_language: || None,
             account_failures: Default::default(),

@@ -8,7 +8,8 @@
 //! [`LaunchFailure`]；其余照常作为 [`CoreError`] 冒泡。取消始终是 [`CoreError`]，由上层识别。
 //!
 //! 文件校验只看存在与大小、不算哈希：每次启动给几千个资源文件算 sha1 要几十秒。缺了或大小不对的
-//! 才交给下载池，下载池对它们做完整校验。
+//! 才交给下载池，下载池对它们做完整校验。缺的只剩可以先放过的资源文件、下载又一直没有进展时不久等
+//! （[`ASSET_PATIENCE`]），带着提醒照常启动。
 //!
 //! 直达存档或服务器（[`QuickPlay`]）在校验游戏文件阶段预检：版本不支持、存档不在、地址写错都在这里
 //! 失败，不会先下载一堆文件再告诉玩家进不去。
@@ -16,6 +17,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use petalfall_auth::{Account, AccountCredentials, AccountStatus, unix_millis};
 use petalfall_base::error_with_causes;
@@ -52,6 +54,16 @@ use crate::launch_cause::{LaunchCause, LaunchCauseKind};
 use crate::memory::scan_loaded_mods;
 use crate::session::{GameRun, TrialRun};
 use crate::workdir::{discovered, read_version_json};
+
+/// 启动前补文件时，缺的只剩可以先放过的资源文件（[`petalfall_install::missing_assets`]）、又连续这么久没有任何下载
+/// 进展，就不再等，照常启动。
+///
+/// 线路挂着不回应时，一个文件要把每个源上的建连超时与重试都耗完才算失败，一波约两分钟，缺得多时排好几波；这些文件
+/// 下次启动前还会再补，不值得让玩家每次启动都等这么久。取得比单次建连超时（15 秒）长一点：首次连接慢的线路仍有机会。
+pub(crate) const ASSET_PATIENCE: Duration = Duration::from_secs(20);
+
+/// 判断还没下完的文件能不能先放过，见 [`petalfall_download::DownloadPool::with_stall_cutoff`]。
+type MayLeave = Box<dyn Fn(&[&DownloadTask]) -> bool + Send + Sync>;
 
 /// 启动的九个阶段，判别值即阶段下标。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
@@ -2017,7 +2029,8 @@ impl Petalfall {
     }
 
     /// 下载一批游戏文件，返回没下完、先放过的资源文件（判据见 [`MissingAssets::tolerate`]，`asset_total` 是这个
-    /// 版本的资源文件总数）；别的文件失败、资源文件缺得太多照旧让启动失败。
+    /// 版本的资源文件总数）；别的文件失败、资源文件缺得太多照旧让启动失败。没下完的只剩放得过的资源文件、又一直没有
+    /// 进展时不等它们重试完，见 [`ASSET_PATIENCE`]。
     async fn download_game_files(
         &self,
         files: Vec<DownloadTask>,
@@ -2027,7 +2040,15 @@ impl Petalfall {
     ) -> Result<MissingAssets, LaunchFailed> {
         let count = files.len();
         let root = self.game_dir();
-        let report = self.fetch_files(files, root, reporter).await?;
+        let may_leave: MayLeave = {
+            let layout = layout.clone();
+            Box::new(move |unfinished| {
+                petalfall_install::missing_assets::may_leave(unfinished, &layout, asset_total)
+            })
+        };
+        let report = self
+            .fetch_files(files, root, Some(may_leave), reporter)
+            .await?;
         MissingAssets::tolerate(&report, layout, asset_total)
             .ok_or_else(|| classify_download(&report, count, root, reporter.other_games).into())
     }
@@ -2050,7 +2071,7 @@ impl Petalfall {
         reporter: &mut Reporter<'_>,
     ) -> Result<(), LaunchFailed> {
         let count = files.len();
-        let report = self.fetch_files(files, root, reporter).await?;
+        let report = self.fetch_files(files, root, None, reporter).await?;
         if report.is_success() {
             return Ok(());
         }
@@ -2058,11 +2079,12 @@ impl Petalfall {
     }
 
     /// 下载一批落在 `root` 下的文件，进度转成阶段 4 的事件；下载前先看 `root` 所在的盘够不够。失败的文件照样交回，
-    /// 由调用方决定怎么处置。
+    /// 由调用方决定怎么处置。给了 `may_leave` 时，剩下的文件都可以先放过、又一直没有进展就不再等。
     async fn fetch_files(
         &self,
         files: Vec<DownloadTask>,
         root: &Path,
+        may_leave: Option<MayLeave>,
         reporter: &mut Reporter<'_>,
     ) -> Result<BatchReport, LaunchFailed> {
         if files.is_empty() {
@@ -2082,17 +2104,21 @@ impl Petalfall {
                 return Err(disk_full(root, needed - available).into());
             }
         }
-        self.run_download(files, reporter).await
+        self.run_download(files, may_leave, reporter).await
     }
 
     async fn run_download(
         &self,
         files: Vec<DownloadTask>,
+        may_leave: Option<MayLeave>,
         reporter: &mut Reporter<'_>,
     ) -> Result<BatchReport, LaunchFailed> {
         self.prepare_sources().await?;
         let (tx, mut rx) = mpsc::unbounded_channel::<CoreEvent>();
-        let pool = self.download_pool_reporting(Some(&tx));
+        let mut pool = self.download_pool_reporting(Some(&tx));
+        if let Some(may_leave) = may_leave {
+            pool = pool.with_stall_cutoff(self.asset_patience, may_leave);
+        }
         drop(tx);
         // 进度直接转进启动事件通道；等转发任务收完最后一份快照再往下走，阶段事件才不会插到进度前面。
         let events = reporter.events.clone();
@@ -3272,6 +3298,47 @@ mod tests {
         assert_eq!(run.info().warnings, Vec::<LaunchWarning>::new());
         assert_eq!(warn_lines(&events), Vec::new());
         assert_eq!(std::fs::read(expanded.join("3.ogg")).unwrap(), body);
+        run.finish().await;
+    }
+
+    /// 下载源挂着不回应：缺的只剩放得过的资源文件时，等满耐心上限就带着提醒启动，不等它把重试与超时耗完。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_hanging_source_does_not_hold_the_launch_for_a_few_assets() {
+        assert_eq!(ASSET_PATIENCE, Duration::from_secs(20));
+        let server = wiremock::MockServer::start().await;
+        let fx = fixture();
+        install_with_ten_sounds(&fx.root.join(".minecraft"), "b1.7.3", &[3]);
+        let (route, body) = sound(3);
+        wiremock::Mock::given(wiremock::matchers::path(route))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200)
+                    .set_body_bytes(body)
+                    .set_delay(Duration::from_secs(60)),
+            )
+            .mount(&server)
+            .await;
+        let mut petalfall = fx
+            .petalfall
+            .clone()
+            .with_download_resolver(Arc::new(crate::facade::AssetsToMock(server.uri())));
+        petalfall.asset_patience = Duration::from_millis(400);
+        let request = LaunchRequest {
+            version_id: "b1.7.3".to_owned(),
+            ..request()
+        };
+
+        let started = std::time::Instant::now();
+        let (result, _) =
+            launch_request(&petalfall, request, complete_fake_java(&fx.root, 17, 0)).await;
+        let run = result.expect("只缺一个资源文件不拦启动");
+
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(run.info().warnings, vec![LaunchWarning::AssetsIncomplete]);
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
         run.finish().await;
     }
 
