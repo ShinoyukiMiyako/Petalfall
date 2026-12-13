@@ -44,6 +44,7 @@ pub mod crashdiag;
 pub mod data_format;
 #[cfg(test)]
 mod data_format_snapshot;
+pub mod data_packs;
 pub mod deps;
 pub mod diag_bundle;
 pub mod error;
@@ -138,6 +139,7 @@ pub use config::{
 };
 pub use cover_image::CoverImageError;
 pub use crashdiag::{CrashClue, CrashReport, CrashSource, CrashSuspect, LaunchLog, ScannedFile};
+pub use data_packs::DataPackUpdate;
 pub use deps::{InstallPlan, OptionalDependency, PlannedItem, SkipNote};
 pub use diag_bundle::{DiagnosticBundleOutcome, DiagnosticBundleRequest, HostFacts};
 pub use error::{
@@ -312,11 +314,12 @@ pub use instances::{
 };
 pub use loaders::{LoaderEndpoints, LoaderVersionInfo, ManifestOverview, VersionRequirements};
 pub use petalfall_instance::{
-    BackupArgumentProblem, CoverBackground, CoverImageSlot, Disposer, GameMode, IncompleteKind,
-    IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent, IsolationOverride,
-    JavaSelection, LevelInfo, LevelSummary, MarkerError, MarkerStore, NameViolation, PackEntry,
-    PinsViolation, RecycleBin, Resolution, ResolvedIsolation, ResourcePackEntry, SettingsViolation,
-    ShaderPackEntry, VersionSettings, WorldEntry, cover_image_dir, is_safe_instance_id,
+    BackupArgumentProblem, CoverBackground, CoverImageSlot, DataPackEntry, Disposer, GameMode,
+    IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent,
+    IsolationOverride, JavaSelection, LevelInfo, LevelSummary, MarkerError, MarkerStore,
+    NameViolation, PackEntry, PackMeta, PinsViolation, RecycleBin, Resolution, ResolvedIsolation,
+    ResourcePackEntry, SettingsViolation, ShaderPackEntry, VersionSettings, WorldDataPacks,
+    WorldEntry, cover_image_dir, is_safe_instance_id,
 };
 
 // 各下层 crate 的错误类型：上层（命令边界）要把每一种都映射成稳定的错误码，故全部透传。

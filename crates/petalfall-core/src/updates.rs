@@ -736,7 +736,7 @@ impl Petalfall {
     ///
     /// 未配置 CurseForge API key 时这条反查通道整体停用，返回空表：缺一把可选的钥匙不该连带毁掉
     /// Modrinth 通道，这与聚合搜索「无 key 即禁用该源」是同一约定。其它错误照常冒泡。
-    async fn curseforge_fingerprint_lookup(
+    pub(crate) async fn curseforge_fingerprint_lookup(
         &self,
         fingerprints: &[u32],
     ) -> Result<HashMap<u32, CurseForgeFile>> {

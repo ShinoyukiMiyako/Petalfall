@@ -9,8 +9,8 @@
 //! 文件名就能把文件写到实例目录之外。
 //!
 //! 目录里已有同一工程的旧版本时是更新：新文件下载、校验好之后换掉旧文件，旧文件交给回收站，游戏设置里原来指着它的
-//! 那一项改指新文件，没启用的不替玩家启用。没有卷宗，旧文件靠落位矩阵认已装版本的同一套办法认，认不出，或共用目录的
-//! 别的实例还要用它，就只放新文件。
+//! 那一项改指新文件（数据包是存档 level.dat 里的那一项，停用着的照旧停用），没启用的不替玩家启用。没有卷宗，旧文件靠落位
+//! 矩阵认已装版本的同一套办法认，认不出，或共用目录的别的实例还要用它，就只放新文件。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,13 +18,15 @@ use std::sync::Arc;
 use petalfall_base::PathLocks;
 use petalfall_download::DownloadTask;
 use petalfall_instance::{
-    Disposer, PackKind, is_dos_short_name, is_pack_active, reselect_packs, selected_packs,
+    Disposer, PackKind, is_dos_short_name, is_pack_active, reselect_data_packs, reselect_packs,
+    selected_packs,
 };
 use petalfall_modplatform::{CurseForgeClient, ModrinthClient, Platform, ResourceType};
 
 use crate::blocked::{BlockedFile, ClaimedCopy, place_claimed, single_blocked};
 use crate::compat::recognize_packs;
 use crate::data_format::GuardMode;
+use crate::data_packs::{LEVEL_DAT_LOCKS, existing_world};
 use crate::error::{CoreError, Result};
 use crate::event::{CoreEvent, EventSink, emit};
 use crate::facade::Petalfall;
@@ -234,11 +236,13 @@ impl Petalfall {
                 .await?
                 .into_iter()
                 // 存档里的数据包同时生效，留着两份比缺一份更糟，不看别的实例。
-                .filter(|old| at.kind.is_none() || !around.needed_elsewhere(old, file_version_id))
+                .filter(|old| {
+                    at.selection.kind().is_none() || !around.needed_elsewhere(old, file_version_id)
+                })
                 .map(|version| version.file_name.clone())
                 .filter(|name| !same_slot(name))
                 .collect();
-            match at.kind {
+            match at.selection.kind() {
                 // 存档里的数据包放着就生效，旧版本一个都不能留。
                 None => recognized,
                 Some(kind) => {
@@ -308,34 +312,17 @@ impl Petalfall {
                     dir: working_dir.join(sub),
                     landing: sub.to_owned(),
                     working_dir,
-                    kind: Some(kind),
+                    selection: Selection::Settings(kind),
                 });
             }
             Dest::World(world) => world,
         };
-        let world_dir = working_dir.join("saves").join(world);
-        let is_dir = match tokio::fs::metadata(&world_dir).await {
-            Ok(meta) => meta.is_dir(),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
-            Err(source) => {
-                return Err(petalfall_base::Error::Io {
-                    path: world_dir,
-                    source,
-                }
-                .into());
-            }
-        };
-        if !is_dir {
-            return Err(CoreError::WorldNotFound {
-                version_id: target.version_id.to_owned(),
-                world: world.to_owned(),
-            });
-        }
+        let world_dir = existing_world(&working_dir, target.version_id, world).await?;
         Ok(ResourceDir {
             dir: world_dir.join("datapacks"),
             landing: format!("saves/{world}/datapacks"),
             working_dir,
-            kind: None,
+            selection: Selection::World(world_dir),
         })
     }
 
@@ -421,8 +408,24 @@ struct ResourceDir {
     /// `dir` 相对工作目录、正斜杠分隔的写法，受限文件的落点用。
     landing: String,
     working_dir: PathBuf,
-    /// 启用状态记在游戏设置里的是哪一种；数据包为 `None`。
-    kind: Option<PackKind>,
+    selection: Selection,
+}
+
+/// 启用状态记在哪里。
+enum Selection {
+    /// 游戏设置里，按包的种类。
+    Settings(PackKind),
+    /// 存档文件夹里的 level.dat；数据包。
+    World(PathBuf),
+}
+
+impl Selection {
+    fn kind(&self) -> Option<PackKind> {
+        match self {
+            Self::Settings(kind) => Some(*kind),
+            Self::World(_) => None,
+        }
+    }
 }
 
 /// 新文件从哪里来。
@@ -537,9 +540,17 @@ impl Placement {
             .chain(&self.outdated)
             .cloned()
             .collect();
-        if let Some(kind) = self.at.kind {
-            let _settings = SETTINGS_LOCKS.slot(&self.at.working_dir).lock_owned().await;
-            reselect_packs(&self.at.working_dir, kind, &replaced, &self.file_name).await?;
+        match &self.at.selection {
+            Selection::Settings(kind) => {
+                let _settings = SETTINGS_LOCKS.slot(&self.at.working_dir).lock_owned().await;
+                reselect_packs(&self.at.working_dir, *kind, &replaced, &self.file_name).await?;
+            }
+            // 首次装进来的不用记：游戏打开存档时自己启用新出现的包。
+            Selection::World(world_dir) if !replaced.is_empty() => {
+                let _level = LEVEL_DAT_LOCKS.slot(world_dir).lock_owned().await;
+                reselect_data_packs(world_dir, &replaced, &self.file_name).await?;
+            }
+            Selection::World(_) => {}
         }
         for name in &self.outdated {
             dispose(&disposer, self.at.dir.join(name)).await?;
@@ -547,7 +558,7 @@ impl Placement {
         if !replaced.is_empty() {
             tracing::info!(dir = %self.at.dir.display(), ?replaced, new = %self.file_name, "资源更新：旧文件移入回收站");
         }
-        let active = match self.at.kind {
+        let active = match self.at.selection.kind() {
             Some(kind) => Some(is_pack_active(&self.at.working_dir, kind, &self.file_name).await?),
             None => None,
         };
@@ -555,7 +566,7 @@ impl Placement {
     }
 }
 
-async fn dispose<D: Disposer + 'static>(disposer: &Arc<D>, path: PathBuf) -> Result<()> {
+pub(crate) async fn dispose<D: Disposer + 'static>(disposer: &Arc<D>, path: PathBuf) -> Result<()> {
     let disposer = Arc::clone(disposer);
     tokio::task::spawn_blocking(move || disposer.dispose(&path)).await??;
     Ok(())
@@ -575,7 +586,7 @@ fn outdated_packs(recognized: Vec<String>, selected: &[String], occupied: bool) 
 }
 
 /// 目录里普通文件的名字；目录不存在即没有。转不成 UTF-8 的名字与平台给的对不上，不列。
-async fn file_names_in(dir: &Path) -> Result<Vec<String>> {
+pub(crate) async fn file_names_in(dir: &Path) -> Result<Vec<String>> {
     let io = |source| petalfall_base::Error::Io {
         path: dir.to_owned(),
         source,
@@ -749,7 +760,7 @@ pub(crate) fn is_safe_platform_file_name(name: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::config::PetalfallConfig;
     use crate::data_format::testing::with_fixture;
@@ -761,7 +772,7 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    async fn put_version(mc: &Path, id: &str) {
+    pub(crate) async fn put_version(mc: &Path, id: &str) {
         let dir = mc.join("versions").join(id);
         tokio::fs::create_dir_all(&dir).await.unwrap();
         tokio::fs::write(
@@ -1252,6 +1263,149 @@ mod tests {
             env.files("saves/乙/datapacks"),
             pairs(&[("dp-1.zip", "one"), ("dp-2.zip", "two")])
         );
+    }
+
+    /// 只记着数据包启用状态的 gzip 压缩的 level.dat；包 id 只用 ASCII。
+    pub(crate) fn level_dat(enabled: &[&str], disabled: &[&str]) -> Vec<u8> {
+        use std::io::Write as _;
+        fn named(out: &mut Vec<u8>, tag: u8, name: &str) {
+            out.push(tag);
+            out.extend((name.len() as u16).to_be_bytes());
+            out.extend(name.as_bytes());
+        }
+        fn strings(out: &mut Vec<u8>, name: &str, items: &[&str]) {
+            named(out, 9, name);
+            out.push(if items.is_empty() { 0 } else { 8 });
+            out.extend((items.len() as i32).to_be_bytes());
+            for item in items {
+                out.extend((item.len() as u16).to_be_bytes());
+                out.extend(item.as_bytes());
+            }
+        }
+        let mut raw = Vec::new();
+        named(&mut raw, 10, "");
+        named(&mut raw, 10, "Data");
+        named(&mut raw, 10, "DataPacks");
+        strings(&mut raw, "Enabled", enabled);
+        strings(&mut raw, "Disabled", disabled);
+        raw.extend([0, 0, 0]);
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gzip.write_all(&raw).unwrap();
+        gzip.finish().unwrap()
+    }
+
+    /// 换版本时 level.dat 里改指新文件：落在原来那一项的位置上，有一份旧版本启用着就照旧启用；首次装进来的不记。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn updating_a_data_pack_takes_over_its_place_in_the_world() {
+        let env = Updating::new(&[
+            ("v3", "dp-3.zip", b"three"),
+            ("v2", "dp-2.zip", b"two"),
+            ("v1", "dp-1.zip", b"one"),
+        ])
+        .await;
+        env.put(
+            "saves/甲/level.dat",
+            &level_dat(
+                &["vanilla", "file/dp-1.zip", "file/b.zip"],
+                &["file/dp-2.zip"],
+            ),
+        );
+        env.put("saves/甲/datapacks/dp-1.zip", b"one");
+        env.put("saves/甲/datapacks/dp-2.zip", b"two");
+        let fresh = level_dat(&["vanilla"], &[]);
+        env.put("saves/乙/level.dat", &fresh);
+
+        env.install(ResourceType::DataPack, Some("甲"), "v3").await;
+        env.install(ResourceType::DataPack, Some("乙"), "v3").await;
+
+        let selection = petalfall_instance::read_data_pack_selection(&env.at("saves/甲"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (selection.enabled, selection.disabled),
+            (
+                vec![
+                    "vanilla".to_owned(),
+                    "file/dp-3.zip".to_owned(),
+                    "file/b.zip".to_owned()
+                ],
+                Vec::new()
+            )
+        );
+        assert_eq!(std::fs::read(env.at("saves/乙/level.dat")).unwrap(), fresh);
+    }
+
+    /// 检查更新按哈希认出存档里的包，报出与安装面板同一个新版本；改过名的、认不出的、文件夹形式的不报。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_pack_updates_are_found_by_hash() {
+        let env = Updating::new(&[
+            ("v3", "dp-3.zip", b"three"),
+            ("v2", "dp-2.zip", b"two"),
+            ("v1", "dp-1.zip", b"one"),
+        ])
+        .await;
+        env.put("saves/甲/datapacks/dp-1.zip", b"one");
+        env.put("saves/甲/datapacks/改过名.zip", b"two");
+        env.put("saves/甲/datapacks/自己做的.zip", b"local");
+        env.put("saves/甲/datapacks/folder/pack.mcmeta", b"{}");
+        let listed: serde_json::Value =
+            reqwest::get(format!("{}/project/proj/version", env.server.uri()))
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+        let by_id = |id: &str| {
+            listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|version| version["id"] == id)
+                .unwrap()
+                .clone()
+        };
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                sha1_hex(b"one"): by_id("v1"),
+                sha1_hex(b"two"): by_id("v2"),
+            })))
+            .mount(&env.server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v1/fingerprints"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({"data": {"exactMatches": []}})),
+            )
+            .mount(&env.server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/projects"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                "id": "proj", "title": "地形", "description": "", "project_type": "mod", "downloads": 1
+            }])))
+            .mount(&env.server)
+            .await;
+
+        let updates = env
+            .petalfall
+            .check_data_pack_updates("1.21.1", "甲")
+            .await
+            .unwrap();
+        let seen: Vec<_> = updates
+            .iter()
+            .map(|u| {
+                (
+                    u.file_name.as_str(),
+                    u.title.as_deref(),
+                    u.current.version_id.as_str(),
+                    u.latest.version_id.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(seen, [("dp-1.zip", Some("地形"), "v1", "v3")]);
     }
 
     /// 游戏开着时不换：开工前就开着的，一个字节都不下载；下载途中打开的，下好的新文件也不留下。旧文件与设置原样。

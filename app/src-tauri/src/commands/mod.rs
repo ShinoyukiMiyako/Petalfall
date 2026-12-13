@@ -12,6 +12,7 @@ pub mod art;
 pub mod capes;
 pub mod config;
 pub mod crash_bisect;
+pub mod data_packs;
 pub mod diagnostics;
 pub mod discover;
 pub mod error;
