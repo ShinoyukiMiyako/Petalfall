@@ -352,6 +352,15 @@ describe("主页：问候与继续游玩", () => {
     click(buttonByText("添加账户"));
     expect(nav.route).toEqual({ page: "accounts" });
   });
+
+  it("没有实例：空状态的「导入整合包」去发现页的整合包", async () => {
+    bootOverrides(ipc, { instances: [] });
+    instances = [];
+    await mount();
+    expect(buttonByText("导入整合包").getAttribute("data-variant")).toBe("secondary");
+    click(buttonByText("导入整合包"));
+    expect(nav.route).toEqual({ page: "discover", kind: "modpack" });
+  });
 });
 
 describe("主页：当前目录没有实例", () => {
@@ -377,6 +386,8 @@ describe("主页：当前目录没有实例", () => {
     expect(text()).not.toContain("暂无可继续的实例");
     expect(buttonByText("切换到 PCL2").getAttribute("data-variant")).toBe("primary");
     expect(buttonByText("新建实例").getAttribute("data-variant")).toBe("secondary");
+    // 这一面的正文不提整合包，也不给导入按钮
+    expect(() => buttonByText("导入整合包")).toThrow();
   });
 
   it("主按钮走切换流程：确认之后才切到那个目录", async () => {

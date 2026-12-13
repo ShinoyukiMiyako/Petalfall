@@ -95,4 +95,5 @@ export const NO_ACCOUNT_COPY = {
   body: "You need an account to play. If you own Minecraft, add a Microsoft account. For singleplayer or offline-mode servers, an offline account is enough.",
   addOffline: "Add offline account",
   addMicrosoft: "Add Microsoft account",
+  addAuthlib: "authlib-injector",
 } satisfies Copy<typeof zh.NO_ACCOUNT_COPY>;

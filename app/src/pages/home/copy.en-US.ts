@@ -55,6 +55,7 @@ export const HOME_COPY = {
   continueEmptyTitle: "Nothing to continue yet",
   continueEmptyBody: "Create an instance, or import a modpack from Discover.",
   createInstance: "New instance",
+  importModpack: "Import modpack",
   retry: "Retry",
 
   // ---- 最近游玩

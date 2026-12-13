@@ -92,4 +92,5 @@ export const NO_ACCOUNT_COPY = {
   body: "启动游戏需要一个账户。正版玩家请添加微软账户，单人游戏或离线服务器可使用离线账户。",
   addOffline: "添加离线账户",
   addMicrosoft: "添加微软账户",
+  addAuthlib: "外置登录",
 } as const;

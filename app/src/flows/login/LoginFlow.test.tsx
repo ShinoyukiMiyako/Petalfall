@@ -192,18 +192,34 @@ describe("暂无账户", () => {
     await flush();
     expect(title()).toBe(NO_ACCOUNT_COPY.title);
     const panel = dialog();
-    expect(panel?.dataset.size).toBe("sm");
+    expect(panel?.dataset.size).toBe("md");
     act(() => button(NO_ACCOUNT_COPY.addOffline).click());
     await flush();
     expect(launcher.state.login).toEqual({ kind: "offline", intent: { kind: "launch", instanceId: "生存", quickPlay: null } });
     expect(title()).toBe(OFFLINE_DIALOG_COPY.title);
-    // 不是旧弹窗退场、新弹窗入场：同一块面板形变到离线的尺寸，浮层根里始终只有一层遮罩
+    // 不是旧弹窗退场、新弹窗入场：同一块面板形变到离线的内容，浮层根里始终只有一层遮罩
     expect(dialog()).toBe(panel);
     expect(panel?.dataset.size).toBe("md");
     expect(document.querySelectorAll("[data-sk-modal-layer]")).toHaveLength(1);
     // 被点的按钮随旧内容消失，焦点交给新内容里带 data-autofocus 的输入框
     expect(document.activeElement).toBe(inputs()[0]);
     expect(inputs()[0].placeholder).toBe(OFFLINE_DIALOG_COPY.placeholder);
+  });
+
+  it("底栏左侧的外置登录：同一个弹窗换成外置登录，保留启动意图", async () => {
+    bootOverrides(ipc, { accounts: [], instances: [instanceDto("生存")] });
+    ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
+    await mount({ presence: true });
+    await act(async () => {
+      await launcher.actions.launch("生存");
+    });
+    await flush();
+    const panel = dialog();
+    act(() => button(NO_ACCOUNT_COPY.addAuthlib).click());
+    await flush();
+    expect(launcher.state.login).toEqual({ kind: "authlib", intent: { kind: "launch", instanceId: "生存", quickPlay: null }, prefill: null, dropped: null });
+    expect(title()).toBe(AUTHLIB_COPY.title);
+    expect(dialog()).toBe(panel);
   });
 
   it("构建里没有微软登录 client_id：添加微软账户置灰并挂上原因，点了不发起登录", async () => {

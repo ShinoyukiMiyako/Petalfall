@@ -48,6 +48,7 @@ export const HOME_COPY = {
   continueEmptyTitle: "暂无可继续的实例",
   continueEmptyBody: "请新建实例，或在发现页导入整合包。",
   createInstance: "新建实例",
+  importModpack: "导入整合包",
   retry: "重试",
 
   // ---- 最近游玩
