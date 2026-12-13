@@ -34,6 +34,24 @@ export interface InstalledRuntimeDto {
   java_executable: string;
 }
 
+/** 托管运行时有新版本。版本是给人看的写法（21.0.13.1、8u51），不带清单的打包修订号。 */
+export interface JavaUpdateDto {
+  major: number;
+  /** 托管目录里此刻那一份。 */
+  installed: string;
+  /** Mojang 清单上的版本，更新时下载的那一份。 */
+  latest: string;
+}
+
+/**
+ * 一次更新的结果。updated：已换上新版本，原先没有托管运行时或识别不出时 from 为 null；deferred：新版本已下载，
+ * 旧版本正被进程使用，这次没有替换，下一次更新直接用已下载的文件；current：已是清单上的版本。
+ */
+export type JavaUpdateOutcomeDto =
+  | { status: "updated"; from: string | null; to: string }
+  | { status: "deferred"; to: string }
+  | { status: "current"; version: string };
+
 export interface RemoveJavaPathDto {
   /** 记录里确实有这一条并删掉了；本来就不在时为 false。 */
   removed: boolean;
@@ -70,6 +88,13 @@ export const detectJava = (): Promise<JavaInstallationDto[]> => invoke<JavaInsta
 /** 长任务：进度经 core-event 推送并带 task_id，可用 cancelTask(taskId) 取消。 */
 export const installJava = (taskId: string, requiredMajor: number): Promise<InstalledRuntimeDto> =>
   invoke<InstalledRuntimeDto>("install_java", { taskId, requiredMajor });
+
+/** 托管运行时与 Mojang 清单比较，列出有新版本的；没有托管运行时时后端不联网。 */
+export const checkJavaUpdates = (): Promise<JavaUpdateDto[]> => invoke<JavaUpdateDto[]>("check_java_updates");
+
+/** 长任务：把托管运行时换成清单上的版本，新版本下载齐、能运行后才替换，失败时保留旧版本。 */
+export const updateJava = (taskId: string, requiredMajor: number): Promise<JavaUpdateOutcomeDto> =>
+  invoke<JavaUpdateOutcomeDto>("update_java", { taskId, requiredMajor });
 
 /**
  * 记下一个手动指定的 java.exe / javaw.exe：后端识别一次（最多 10 秒），残缺的拒绝。javaw.exe 按同目录的 java.exe 记录，

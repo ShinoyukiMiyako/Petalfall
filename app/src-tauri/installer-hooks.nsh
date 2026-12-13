@@ -152,6 +152,8 @@ FunctionEnd
     RMDir /r "${ROOT}\logs"
     RMDir /r "${ROOT}\cache"
     RMDir /r "${ROOT}\runtime"
+    ; 托管 Java 换新版本时下载的暂存与换下来的旧版本
+    RMDir /r "${ROOT}\runtime-update"
     RMDir /r "${ROOT}\authlib-injector"
     RMDir /r "${ROOT}\templates"
     ; 移实例的日志，没收尾的移动也在里面
