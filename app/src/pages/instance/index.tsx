@@ -1,6 +1,6 @@
-// 实例详情：头图 + 五个标签页（概览 / Mod / 设置 / 日志与历史 / 崩溃诊断），有插件面板时末尾另有「扩展」。
+// 实例详情：头图 + 六个标签页（概览 / Mod / 资源 / 设置 / 日志与历史 / 崩溃诊断），有插件面板时末尾另有「扩展」。
 // 同一实例换标签不重新挂载页面（页面按实例 id 挂载），标签内容跟着路由走；切标签用 replace，后退不逐格退标签。
-// 头图与标签条只用实例列表里的摘要先画出来，五个标签各自加载，任何一个都不等其他标签的数据。
+// 头图与标签条只用实例列表里的摘要先画出来，各个标签各自加载，任何一个都不等其他标签的数据。
 // 新建、导入还没装好时标签内容换成安装说明（见 InstallStage），装好、扫到实例后自动换回。
 
 import { motion, useReducedMotionConfig } from "framer-motion";
@@ -27,6 +27,7 @@ import styles from "./instance.module.css";
 import { LogsTab } from "./LogsTab";
 import { crashRanAfter, creationFinished, creationRef, creationRefEqual, heldInstallStage, installStage, isCrashActive, modpackSyncHolds, pageViewEqual, tabStep } from "./model";
 import { ModsTab } from "./ModsTab";
+import { ResourcesTab } from "./ResourcesTab";
 import { useInstanceOps } from "./ops";
 import { OverviewTab } from "./OverviewTab";
 import { SettingsTab } from "./SettingsTab";
@@ -34,13 +35,14 @@ import { SettingsTab } from "./SettingsTab";
 const TAB_ICON = {
   overview: "grid",
   mods: "mod",
+  resources: "image",
   settings: "sliders",
   logs: "terminal",
   crash: "bug",
   extensions: "layers",
 } as const;
 
-const TAB_ORDER: readonly InstanceTab[] = ["overview", "mods", "settings", "logs", "crash"];
+const TAB_ORDER: readonly InstanceTab[] = ["overview", "mods", "resources", "settings", "logs", "crash"];
 /** 「扩展」只在有插件面板时接在末尾；换标签的方向按这份全序列算，标签条上一时没有它也算得出。 */
 const TAB_SEQUENCE: readonly InstanceTab[] = [...TAB_ORDER, "extensions"];
 
@@ -180,6 +182,7 @@ export default function InstancePage({ route }: PageProps<"instance">) {
               />
             )}
             {tab === "mods" && <ModsTab inst={inst} queryId={queryId} ops={ops} updates={updates} />}
+            {tab === "resources" && <ResourcesTab inst={inst} queryId={queryId} ops={ops} />}
             {tab === "settings" && <SettingsTab inst={inst} queryId={queryId} ops={ops} />}
             {tab === "logs" && <LogsTab inst={inst} queryId={queryId} ops={ops} />}
             {tab === "crash" && <CrashTab inst={inst} queryId={queryId} ops={ops} view={view} crash={crash} crashActive={crashActive} onTab={onTab} onRename={() => setRenaming(true)} />}

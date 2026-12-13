@@ -353,6 +353,7 @@ export const OVERVIEW_COPY = {
   shaderSub: "光影 · 需要 Iris 或 OptiFine",
   shaderVanilla: "原版无法加载光影",
   shaderHint: "可在发现页安装光影",
+  shaderInstalled: (count: number) => `已添加 ${count} 个光影，均未启用`,
   shaderActive: "已启用",
   noResourcePack: "未添加资源包",
   vanillaTextures: "使用原版材质",

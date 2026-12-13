@@ -113,6 +113,7 @@ import * as modsIpc from "../ipc/mods";
 import * as packGateIpc from "../ipc/pack-gate";
 import type { GateMode, PackGateNoticeDto, PackGateVerdictDto, SignedNotice } from "../ipc/pack-gate";
 import * as packSignedIpc from "../ipc/pack-signed";
+import * as packsIpc from "../ipc/packs";
 import * as pluginsIpc from "../ipc/plugins";
 import { completeFirstRun, isFirstRun, listPinnedServers, setPinnedServerInstance, setPinnedServers, type PinnedServerDto } from "../ipc/system";
 import * as tasksIpc from "../ipc/tasks";
@@ -672,6 +673,13 @@ export interface LauncherActions {
   removeMod(instanceId: string, fileName: string, name: string): Promise<void>;
   /** 逐项移除；被拒的那几项记为失败、不中断其余的，结束后按结果给一条通知。 */
   removeMods(instanceId: string, files: readonly { fileName: string; name: string }[]): Promise<void>;
+  /** 资源包的启用列表整份换成 enabled（按加载顺序，先加载的在前）。游戏开着时后端拒绝。 */
+  setResourcePacks(instanceId: string, enabled: readonly string[]): Promise<void>;
+  /** 选用光影 fileName；null 为关闭光影。游戏开着时后端拒绝。 */
+  selectShader(instanceId: string, fileName: string | null): Promise<void>;
+  removePack(instanceId: string, kind: packsIpc.PackKindDto, fileName: string): Promise<void>;
+  /** 把本地 .zip 与文件夹按内容放进资源包或光影文件夹：逐个文件，一个被拒不中断其余的，结束后按结果给一条通知。 */
+  addLocalPacks(instanceId: string, paths: readonly string[]): Promise<void>;
   /**
    * 安装缺少的前置：按补装计划排一个组合任务，对每个要求方按它当前版本调一次 install_missing_dependencies，只装它缺的前置，
    * 前置以要求方工程记进卷宗；执行时要求方已不是这个版本的跳过并说明。plan.targets 为空时直接报错（界面在没有可装项时不调它）。
@@ -2216,6 +2224,18 @@ export class LauncherStore {
     for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE, SIGNED_STATUS_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
     invalidateResources("match");
     invalidateResources("installed-sources");
+  }
+
+  /**
+   * 实例的资源包或光影变了：资源与存档列表失效。不隔离的实例共用同一个工作目录（同一份 options.txt、同一个资源包文件夹），
+   * 别的不隔离实例的列表也跟着变。
+   */
+  private packsChanged(instanceId: string): void {
+    invalidateResources(`content:${instanceId}`);
+    if (this.instance(instanceId).isolated !== false) return;
+    for (const other of this.getState().instances) {
+      if (other.id !== instanceId && other.isolated === false) invalidateResources(`content:${other.id}`);
+    }
   }
 
   /**
@@ -4897,6 +4917,41 @@ export class LauncherStore {
         await store.fetchInstances();
         if (failed.length > 0) store.pushToast("warning", TOAST_COPY.modsRemoveFailed(failed.length), batchFailureReason(failed));
         else store.pushToast("info", TOAST_COPY.modsRemoved(files.length));
+      },
+      async setResourcePacks(instanceId, enabled) {
+        try {
+          await packsIpc.setResourcePacks(instanceId, enabled);
+        } finally {
+          // 失败也重读：后端拒绝时列表退回盘上的状态，界面不停在乐观的那一份上
+          store.packsChanged(instanceId);
+        }
+      },
+      async selectShader(instanceId, fileName) {
+        try {
+          await packsIpc.selectShader(instanceId, fileName);
+        } finally {
+          store.packsChanged(instanceId);
+        }
+      },
+      async removePack(instanceId, kind, fileName) {
+        await packsIpc.removePack(instanceId, kind, fileName);
+        store.packsChanged(instanceId);
+        await store.fetchInstances();
+        store.pushToast("info", TOAST_COPY.packRemoved(fileName));
+      },
+      async addLocalPacks(instanceId, paths) {
+        if (paths.length === 0) throw new Error("添加本地资源包至少要有一个文件");
+        let results: packsIpc.LocalPackResult[];
+        try {
+          results = await packsIpc.addLocalPacks(instanceId, paths);
+        } finally {
+          store.packsChanged(instanceId);
+        }
+        await store.fetchInstances();
+        const added = results.flatMap((r) => (r.status === "ok" ? [r.file_name] : []));
+        const failed = results.flatMap((r) => (r.status === "error" ? [r.error] : []));
+        if (failed.length > 0) store.pushToast("warning", TOAST_COPY.packsAddFailed(added.length, failed.length), batchFailureReason(failed));
+        else store.pushToast("success", added.length === 1 ? TOAST_COPY.packAdded(added[0]) : TOAST_COPY.packsAdded(added.length));
       },
       async repairModDependencies(instanceId, plan) {
         const { targets } = plan;

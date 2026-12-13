@@ -9,6 +9,8 @@ const LIST = new Intl.ListFormat("en-US", { type: "conjunction" });
 const ASSET_EFFECT: Readonly<Record<AssetEffect, string>> = { glyphs: "Chinese text shown as boxes", language: "an English interface", sound: "no sound" };
 
 const mods = (count: number) => (count === 1 ? "1 mod" : `${count} mods`);
+const packs = (count: number) => (count === 1 ? "1 pack" : `${count} packs`);
+const files = (count: number) => (count === 1 ? "1 file" : `${count} files`);
 const instances = (count: number) => (count === 1 ? "1 instance" : `${count} instances`);
 
 const interrupted = (count: number, noun: string) =>
@@ -32,6 +34,10 @@ export const TOAST_COPY = {
   modsAddFailed: (added: number, failed: number) => (added === 0 ? `Couldn't add ${mods(failed)}` : `Added ${mods(added)}, ${failed} couldn't be added`),
   modsRemoved: (count: number) => `Removed ${mods(count)}`,
   modsRemoveFailed: (count: number) => `Couldn't remove ${mods(count)}`,
+  packRemoved: (name: string) => `Removed ${name}`,
+  packAdded: (fileName: string) => `Added ${fileName}`,
+  packsAdded: (count: number) => `Added ${packs(count)}`,
+  packsAddFailed: (added: number, failed: number) => (added === 0 ? `Couldn't add ${files(failed)}` : `Added ${packs(added)}, ${failed} couldn't be added`),
   mixedReasons: "They failed for different reasons",
   updateIgnored: (name: string) => ({ title: `Ignoring updates for ${name}`, body: "Update checks will skip this mod. You can resume them from its “More actions” menu" }),
   updateRestored: (name: string) => `Resumed update checks for ${name}`,
@@ -104,6 +110,11 @@ export const ACTION_ERROR = {
   toggleMod: "Couldn't enable or disable the mod",
   addMod: "Couldn't add the mod",
   removeMod: "Couldn't remove the mod",
+  addPack: "Couldn't add the pack",
+  removePack: "Couldn't remove the pack",
+  togglePack: "Couldn't enable or disable the resource pack",
+  reorderPack: "Couldn't save the resource pack order",
+  selectShader: "Couldn't change the shader pack",
   updateMods: "Couldn't check for mod updates",
   updateHold: "Couldn't save the update check setting",
   install: "Couldn't add to the download queue",
