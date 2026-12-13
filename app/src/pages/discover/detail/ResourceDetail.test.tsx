@@ -1069,7 +1069,7 @@ describe("资源详情：数据包目标的顺序", () => {
     const dv = modVersion("dp-1", { project_id: "DP1", loaders: [] });
     ipc.overrides.set("project_detail", () => ({ ...detail("modrinth", "DP1", "地形"), resource_type: "data_pack", loaders: [] }));
     ipc.overrides.set("list_mod_versions", () => ({ versions: [dv], truncated: false }));
-    ipc.overrides.set("match_instances", () => ["一号", "二号", "三号"].map((id) => match(id, { best_version: dv })));
+    ipc.overrides.set("match_instances", () => ["一号", "二号", "三号"].map((id) => match(id, { best_version: dv, world_copies: [] })));
     const waiting = new Map<string, Deferred<unknown>>();
     ipc.overrides.set("list_instance_content", (args: IpcArgs) => {
       const d = deferred<unknown>();

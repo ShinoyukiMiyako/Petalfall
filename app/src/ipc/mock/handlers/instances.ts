@@ -90,6 +90,7 @@ const FOLDER_TARGETS: readonly FolderTarget[] = [
   "session_logs",
   "screenshots",
   "world",
+  "world_datapacks",
 ];
 
 /** 假安装、假补全每一步之间的间隔，测试用假时钟按它推进。 */
@@ -2683,7 +2684,7 @@ export const handlers: MockHandlers = {
     if (!(FOLDER_TARGETS as readonly string[]).includes(target)) throw invalid("target", "unknown", `无法识别的文件夹类型 ${target}`);
     if (target === "game_dir" || target === "data_dir" || target === "launcher_logs") return;
     if (id === null) throw invalid("id", "missing", `打开 ${target} 需要实例 id`);
-    if (target === "world") {
+    if (target === "world" || target === "world_datapacks") {
       if (world === null) throw invalid("world", "missing", "打开存档需要存档文件夹名");
       if (!isSafeId(world)) throw invalid("world", "unsafe", `存档文件夹名不合法：${JSON.stringify(world)}`);
     }
@@ -2691,7 +2692,7 @@ export const handlers: MockHandlers = {
       const instance = requireInstance(id);
       // 工作目录要从版本 JSON 推出来，版本 JSON 坏了的实例只能打开实例目录本身。
       if (target !== "instance" && instance.dto.status === "broken") throw versionJsonUnusable(instance);
-      if (target === "world" && !instance.content.worlds.some((w) => w.dir_name === world)) {
+      if ((target === "world" || target === "world_datapacks") && !instance.content.worlds.some((w) => w.dir_name === world)) {
         throw invalid("world", "world_missing", `存档 ${world} 不存在`, { world });
       }
     };

@@ -2952,7 +2952,8 @@ pub async fn version_requirements(
 /// - `instance`：实例目录 `versions/<id>`；
 /// - `mods` / `saves` / `resourcepacks` / `shaderpacks` / `logs` / `screenshots`：实例工作目录下的子目录，
 ///   不存在时先建出来；建目录期间占住实例，改名、删除进行中报 `instance_busy`，免得按旧路径建出空目录；
-/// - `world`：工作目录下 `saves/<world>`，必须已存在。
+/// - `world`：工作目录下 `saves/<world>`，必须已存在；
+/// - `world_datapacks`：这个存档的 `datapacks` 文件夹，存档必须已存在，文件夹不存在时与工作子目录一样占住实例建出来。
 ///
 /// 路径一律在这里按实例 id 解析，前端不传路径。
 #[tauri::command]
@@ -3124,27 +3125,15 @@ pub(crate) async fn folder_path(
             ensure_dir(&dir).await?;
             Ok(dir)
         }
-        "world" => {
-            let world = world
-                .ok_or_else(|| invalid_field("world", "missing", "打开存档需要存档文件夹名"))?;
-            if !is_safe_instance_id(world) {
-                return Err(invalid_field(
-                    "world",
-                    "unsafe",
-                    format!("存档文件夹名不合法：{world:?}"),
-                ));
-            }
-            let resolved = petalfall
-                .resolve_working_dir(require_id()?)
-                .await
-                .map_err(instance_error)?;
-            let dir = resolved.working_dir.join("saves").join(world);
-            if !dir.is_dir() {
-                let mut err =
-                    invalid_field("world", "world_missing", format!("存档 {world} 不存在"));
-                merge_detail(&mut err, json!({ "world": world }));
-                return Err(err);
-            }
+        "world" => world_folder(&petalfall, require_id()?, world).await,
+        "world_datapacks" => {
+            let id = require_id()?;
+            // 缺了要建出来：和工作子目录一样先占住实例
+            let _guard = locks
+                .in_dir(petalfall.game_dir())
+                .acquire(id, InstanceActivity::Modifying)?;
+            let dir = world_folder(&petalfall, id, world).await?.join("datapacks");
+            ensure_dir(&dir).await?;
             Ok(dir)
         }
         sub if WORKING_SUBDIRS.contains(&sub) => {
@@ -3166,6 +3155,34 @@ pub(crate) async fn folder_path(
             format!("无法识别的文件夹类型 {other}"),
         )),
     }
+}
+
+/// 实例 `id` 里存档文件夹 `world` 的位置；没给、不合法或存档不在时报 `invalid_argument`，detail.field 为 world。
+async fn world_folder(
+    petalfall: &Petalfall,
+    id: &str,
+    world: Option<&str>,
+) -> Result<PathBuf, CommandError> {
+    let world =
+        world.ok_or_else(|| invalid_field("world", "missing", "打开存档需要存档文件夹名"))?;
+    if !is_safe_instance_id(world) {
+        return Err(invalid_field(
+            "world",
+            "unsafe",
+            format!("存档文件夹名不合法：{world:?}"),
+        ));
+    }
+    let resolved = petalfall
+        .resolve_working_dir(id)
+        .await
+        .map_err(instance_error)?;
+    let dir = resolved.working_dir.join("saves").join(world);
+    if !dir.is_dir() {
+        let mut err = invalid_field("world", "world_missing", format!("存档 {world} 不存在"));
+        merge_detail(&mut err, json!({ "world": world }));
+        return Err(err);
+    }
+    Ok(dir)
 }
 
 async fn ensure_dir(dir: &Path) -> Result<(), CommandError> {
@@ -6835,6 +6852,18 @@ pub(crate) mod tests {
                 .unwrap(),
             env.game_dir().join("saves").join("w1")
         );
+        // 存档里的数据包文件夹还没有时先建出来。
+        let datapacks = folder_path(
+            facade,
+            &locks,
+            "world_datapacks",
+            Some("1.21.1"),
+            Some("w1"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(datapacks, env.game_dir().join("saves/w1/datapacks"));
+        assert!(datapacks.is_dir());
         let field = |err: CommandError| {
             assert_eq!(err.code, common::INVALID_ARGUMENT);
             let detail = err.detail.unwrap();

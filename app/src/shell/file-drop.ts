@@ -57,6 +57,8 @@ export const FILE_KINDS = {
   world: { extensions: ["zip"] },
   // 资源包与光影包；种类由后端按内容认，文件夹形式的包经选择文件夹添加
   pack: { extensions: ["zip"] },
+  // 存档里的数据包，只经选择文件添加；拖进窗口的 .zip 归整合包导入
+  datapack: { extensions: ["zip"] },
 } as const satisfies Record<string, { extensions: readonly string[] }>;
 
 export type FileKind = keyof typeof FILE_KINDS;

@@ -383,6 +383,23 @@ function outdatedPacks(versionId: string, type: MockPackFile["type"], world: str
   return inUse.length > 0 ? inUse : recognized.slice(0, 1);
 }
 
+/** 存档里的数据包文件：从平台装的与本地添加的。 */
+export function mockWorldPacks(versionId: string, world: string): MockPackFile[] {
+  return mockPackFiles(versionId).filter((f) => f.type === "data_pack" && f.world === world);
+}
+
+/** 本地添加的数据包落进存档，同名的换掉，与 add_data_packs 一致。 */
+export function putMockWorldPack(versionId: string, world: string, fileName: string, size: number): void {
+  recordPackFile(versionId, { type: "data_pack", world, file_name: fileName, size }, []);
+}
+
+export function dropMockWorldPack(versionId: string, world: string, fileName: string): void {
+  packFiles.set(
+    versionId,
+    mockPackFiles(versionId).filter((f) => !(f.type === "data_pack" && f.world === world && f.file_name === fileName)),
+  );
+}
+
 /** 实例改名时资源文件跟着走（它们就在实例目录里）。 */
 export function renameMockPackFiles(from: string, to: string): void {
   const known = packFiles.get(from);

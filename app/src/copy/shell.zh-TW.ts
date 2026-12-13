@@ -134,6 +134,7 @@ export const FILE_PICK_COPY = {
   plugin: { title: "選擇外掛套件", filter: `${APP_NAME_ZH_TW}外掛套件` },
   world: { title: "選擇存檔壓縮檔", filter: "存檔壓縮檔（*.zip）" },
   pack: { title: "選擇資源包或光影", filter: "資源包或光影（*.zip）" },
+  datapack: { title: "選擇資料包", filter: "資料包（*.zip）" },
 } satisfies Copy<typeof zh.FILE_PICK_COPY>;
 
 export const FOLDER_PICK_COPY = {

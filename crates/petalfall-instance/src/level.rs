@@ -17,7 +17,7 @@ pub(crate) const MAX_DECOMPRESSED: u64 = 32 * 1024 * 1024;
 /// 嵌套深度上限，与游戏自己的 NBT 读取上限相同。
 const MAX_DEPTH: usize = 512;
 
-const TAG_END: u8 = 0;
+pub(crate) const TAG_END: u8 = 0;
 const TAG_BYTE: u8 = 1;
 const TAG_SHORT: u8 = 2;
 const TAG_INT: u8 = 3;
@@ -25,9 +25,9 @@ const TAG_LONG: u8 = 4;
 const TAG_FLOAT: u8 = 5;
 const TAG_DOUBLE: u8 = 6;
 const TAG_BYTE_ARRAY: u8 = 7;
-const TAG_STRING: u8 = 8;
-const TAG_LIST: u8 = 9;
-const TAG_COMPOUND: u8 = 10;
+pub(crate) const TAG_STRING: u8 = 8;
+pub(crate) const TAG_LIST: u8 = 9;
+pub(crate) const TAG_COMPOUND: u8 = 10;
 const TAG_INT_ARRAY: u8 = 11;
 const TAG_LONG_ARRAY: u8 = 12;
 
@@ -82,7 +82,7 @@ impl std::fmt::Display for LevelDatError {
 
 /// 解析 gzip 压缩的 `level.dat` 字节。
 pub fn parse_level_dat(compressed: &[u8]) -> Result<LevelSummary, LevelDatError> {
-    parse_nbt(&decompress(compressed)?)
+    parse_nbt(&inflate_level_dat(compressed)?)
 }
 
 /// `name` 能不能作存档名（写进 `LevelName`，与文件夹名无关，所以不受 Windows 文件名的限制）。
@@ -102,7 +102,7 @@ pub fn check_level_name(name: &str) -> Result<(), BackupArgumentProblem> {
 /// 把 `level.dat` 里的存档名换成 `name`，返回重新压缩的字节；没有 `LevelName` 时补在 `Data` 的开头。其余标签
 /// 原样保留。`name` 先过 [`check_level_name`]。
 pub fn rename_level(compressed: &[u8], name: &str) -> Result<Vec<u8>, LevelDatError> {
-    let raw = decompress(compressed)?;
+    let raw = inflate_level_dat(compressed)?;
     let site = level_name_site(&raw)?;
     let value = encode_modified_utf8(name);
     let len = u16::try_from(value.len()).map_err(|_| LevelDatError("存档名过长".into()))?;
@@ -131,7 +131,8 @@ pub fn rename_level(compressed: &[u8], name: &str) -> Result<Vec<u8>, LevelDatEr
     encoder.finish().map_err(failed)
 }
 
-fn decompress(compressed: &[u8]) -> Result<Vec<u8>, LevelDatError> {
+/// 解开 `level.dat` 的 gzip。
+pub(crate) fn inflate_level_dat(compressed: &[u8]) -> Result<Vec<u8>, LevelDatError> {
     if compressed.len() < 2 || compressed[..2] != [0x1f, 0x8b] {
         return Err(LevelDatError("不是 gzip 压缩的 NBT 文件".into()));
     }
@@ -199,12 +200,7 @@ fn scan_root<'a>(
     raw: &'a [u8],
     mut data: impl FnMut(&mut Reader<'a>) -> Result<(), LevelDatError>,
 ) -> Result<(), LevelDatError> {
-    let mut r = Reader { buf: raw, pos: 0 };
-    if r.u8()? != TAG_COMPOUND {
-        return Err(LevelDatError("根标签不是复合标签".into()));
-    }
-    r.string()?;
-    r.compound(0, |r, tag, name| {
+    Reader::open(raw)?.compound(0, |r, tag, name| {
         if tag == TAG_COMPOUND && name == "Data" {
             data(r)?;
             Ok(true)
@@ -259,12 +255,28 @@ fn read_data(r: &mut Reader<'_>) -> Result<LevelSummary, LevelDatError> {
     Ok(summary)
 }
 
-struct Reader<'a> {
+/// 顺序读解压后的 NBT。
+pub(crate) struct Reader<'a> {
     buf: &'a [u8],
     pos: usize,
 }
 
 impl<'a> Reader<'a> {
+    /// 读掉根复合标签的类型与名字，接下来用 [`Reader::compound`] 逐个读它的子标签。
+    pub(crate) fn open(buf: &'a [u8]) -> Result<Self, LevelDatError> {
+        let mut r = Self { buf, pos: 0 };
+        if r.u8()? != TAG_COMPOUND {
+            return Err(LevelDatError("根标签不是复合标签".into()));
+        }
+        r.string()?;
+        Ok(r)
+    }
+
+    /// 读到了第几个字节。
+    pub(crate) fn position(&self) -> usize {
+        self.pos
+    }
+
     fn take(&mut self, n: usize) -> Result<&'a [u8], LevelDatError> {
         let end = self
             .pos
@@ -307,8 +319,18 @@ impl<'a> Reader<'a> {
         decode_modified_utf8(self.take(n)?)
     }
 
+    /// 字符串列表的负载；空列表的元素类型可能是 End。
+    pub(crate) fn string_list(&mut self) -> Result<Vec<String>, LevelDatError> {
+        let item = self.u8()?;
+        let n = self.array_len()?;
+        if item != TAG_STRING && n > 0 {
+            return Err(LevelDatError("列表的元素不是字符串".into()));
+        }
+        (0..n).map(|_| self.string()).collect()
+    }
+
     /// 逐个读复合标签里的子标签。`visit` 返回 `true` 表示它已读掉这个子标签的负载，否则在这里跳过。
-    fn compound(
+    pub(crate) fn compound(
         &mut self,
         depth: usize,
         mut visit: impl FnMut(&mut Self, u8, &str) -> Result<bool, LevelDatError>,
@@ -404,7 +426,7 @@ fn decode_modified_utf8(bytes: &[u8]) -> Result<String, LevelDatError> {
 }
 
 /// [`decode_modified_utf8`] 的反向。
-fn encode_modified_utf8(text: &str) -> Vec<u8> {
+pub(crate) fn encode_modified_utf8(text: &str) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(text.len());
     for unit in text.encode_utf16() {
         match unit {
@@ -474,6 +496,22 @@ pub(crate) mod tests {
             for i in 0..count {
                 self.int("x", i);
                 self.0.push(TAG_END);
+            }
+            self
+        }
+        /// 空列表的元素类型写 End，与游戏一致。
+        pub fn string_list(&mut self, name: &str, values: &[&str]) -> &mut Self {
+            self.name(TAG_LIST, name);
+            self.0.push(if values.is_empty() {
+                TAG_END
+            } else {
+                TAG_STRING
+            });
+            self.0.extend((values.len() as i32).to_be_bytes());
+            for value in values {
+                let encoded = encode_modified_utf8(value);
+                self.0.extend((encoded.len() as u16).to_be_bytes());
+                self.0.extend(encoded);
             }
             self
         }
@@ -622,7 +660,7 @@ pub(crate) mod tests {
         // U+1F338 在修改版 UTF-8 里是两个各三字节的代理项。
         let mut name = "周末".as_bytes().to_vec();
         name.extend([0xED, 0xA0, 0xBC, 0xED, 0xBC, 0xB8]);
-        assert_eq!(decompress(&renamed).unwrap(), data(&name).0);
+        assert_eq!(inflate_level_dat(&renamed).unwrap(), data(&name).0);
         assert_eq!(
             parse_level_dat(&renamed).unwrap().name.as_deref(),
             Some("周末\u{1F338}")

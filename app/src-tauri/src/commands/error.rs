@@ -236,6 +236,9 @@ pub mod code {
     /// world 为存档文件夹名、reason 为原因）、entry（有不能照搬的条目，entry 为条目名、rule 为恢复备份同一套规则码）、
     /// gone（选中的存档已经不在，world 为它在来源里的路径）。
     pub const WORLD_UNUSABLE: &str = "world_unusable";
+    /// 读写数据包的启用状态时，存档的 level.dat 读不懂，或里面没有这份记录（存档没被 1.13 及以后的版本打开过）。
+    /// detail：`{ path, reason }`。
+    pub const LEVEL_DAT_UNREADABLE: &str = "level_dat_unreadable";
     /// 恢复时原存档已移进回收站，恢复出的副本却没能放到位。detail：`{ path, staged }`，path 是存档原来的
     /// 位置，staged 是恢复出的副本，那是这份备份唯一解出来的拷贝，不会被删掉。
     pub const WORLD_RESTORE_INCOMPLETE: &str = "world_restore_incomplete";
@@ -1051,6 +1054,7 @@ fn instance_code(err: &InstanceError) -> &'static str {
         InstanceError::BackupIndexInvalid { .. } => code::JSON_FILE_INVALID,
         InstanceError::WorldInUse { .. } => code::WORLD_IN_USE,
         InstanceError::WorldUnusable { .. } => code::WORLD_UNUSABLE,
+        InstanceError::LevelDat { .. } => code::LEVEL_DAT_UNREADABLE,
         InstanceError::RestoreNotPlaced { .. } => code::WORLD_RESTORE_INCOMPLETE,
         InstanceError::Cancelled => code::CANCELLED,
         _ => code::INSTANCE_FAILED,
@@ -1317,7 +1321,8 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         }
         CoreError::Instance(
             InstanceError::BackupArchive { path, reason }
-            | InstanceError::BackupLevelUnreadable { path, reason },
+            | InstanceError::BackupLevelUnreadable { path, reason }
+            | InstanceError::LevelDat { path, reason },
         ) => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
             detail.insert("reason".to_owned(), json!(reason));

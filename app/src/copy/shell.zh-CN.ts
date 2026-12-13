@@ -148,6 +148,7 @@ export const FILE_PICK_COPY = {
   plugin: { title: "选择插件包", filter: `${APP_NAME}插件包` },
   world: { title: "选择存档压缩包", filter: "存档压缩包（*.zip）" },
   pack: { title: "选择资源包或光影", filter: "资源包或光影（*.zip）" },
+  datapack: { title: "选择数据包", filter: "数据包（*.zip）" },
 } as const;
 
 /** 系统选择文件夹对话框的标题，按用途取。 */

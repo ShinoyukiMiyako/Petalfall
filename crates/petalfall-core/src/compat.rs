@@ -125,8 +125,11 @@ pub struct InstanceMatch {
     pub compatibility: Compatibility,
     /// 该实例下最合适的版本（无可用版本时为 `None`）。
     pub best_version: Option<ModVersionInfo>,
-    /// 该工程已装在此实例里时给出已装的那份（据卷宗与磁盘 join）。
+    /// 该工程已装在此实例里时给出已装的那份（据卷宗与磁盘 join）。数据包是 `world_copies` 的第一份。
     pub installed: Option<InstalledCopy>,
+    /// 只在数据包的矩阵里给出：各存档里认出的那一份，按存档文件夹名排序，哪个存档都没装时为空。数据包按存档生效，
+    /// 装没装、要不要更新都要逐个存档看。其他资源类型为 `None`。
+    pub world_copies: Option<Vec<InstalledCopy>>,
     /// 只在光影的矩阵里给出：实例能不能加载光影（版本带着 OptiFine，或启用着
     /// [`SHADER_LOADER_MOD_IDS`] 里的 Mod）；其他资源类型为 `None`。
     pub shader_loader: Option<bool>,
@@ -949,7 +952,7 @@ impl Petalfall {
                 } else {
                     None
                 };
-                let installed = petalfall
+                let (installed, world_copies) = petalfall
                     .installed_copy_of(discovered, platform, &project, resource_type, &known)
                     .await?;
                 let state = match (&installed, &compatibility) {
@@ -966,6 +969,7 @@ impl Petalfall {
                     compatibility,
                     best_version,
                     installed,
+                    world_copies,
                     shader_loader,
                     bridge,
                 })
@@ -1011,6 +1015,28 @@ impl Petalfall {
                 .await?,
             sharing,
         })
+    }
+
+    /// 实例下某工程最合适的版本，与不指定版本时落位矩阵对这个实例的结论同一口径。第一项是挑选时用的版本列表，发布时间
+    /// 倒序。
+    pub(crate) async fn best_for_instance(
+        &self,
+        discovered: &DiscoveredVersion,
+        platform: Platform,
+        project_id: &str,
+        resource_type: ResourceType,
+    ) -> Result<(Vec<ModVersionInfo>, Compatibility, Option<ModVersionInfo>)> {
+        let mc_version = instance_mc_version(discovered);
+        let versions = self
+            .match_candidates(platform, project_id, &mc_version.iter().cloned().collect())
+            .await?;
+        let (compatibility, best) = pick_best(
+            resource_type,
+            &versions,
+            mc_version.as_deref(),
+            &instance_loaders(discovered),
+        );
+        Ok((versions, compatibility, best))
     }
 
     /// 落位矩阵的候选版本，发布时间倒序。
@@ -1068,9 +1094,6 @@ impl Petalfall {
             .any(|installed| installed.enabled && is_connector(installed)))
     }
 
-    /// 该工程是否已装在这个实例里，按资源类型去游戏读取它的位置找：Mod 在卷宗与 mods 目录，
-    /// 资源包在 `resourcepacks/`，光影在 `shaderpacks/`，数据包在任一存档的 `datapacks/`。
-    /// `known` 是该工程的版本列表（发布时间倒序），资源包这类没有卷宗的靠它认出盘上的文件。
     /// 实例能不能加载光影：版本 JSON 带着 OptiFine，或 mods 目录里启用着能加载光影的 Mod。按 mod_id 认、不按平台
     /// 项目认，从 CurseForge 装的、手动放进来的、整合包自带的都算；Forge 上装的是 Oculus 而不是 Iris。
     async fn has_shader_loader(
@@ -1091,6 +1114,10 @@ impl Petalfall {
         }))
     }
 
+    /// 该工程是否已装在这个实例里，按资源类型去游戏读取它的位置找：Mod 在卷宗与 mods 目录，
+    /// 资源包在 `resourcepacks/`，光影在 `shaderpacks/`，数据包在各个存档的 `datapacks/`。
+    /// `known` 是该工程的版本列表（发布时间倒序），资源包这类没有卷宗的靠它认出盘上的文件。
+    /// 两项依次是 [`InstanceMatch::installed`] 与 [`InstanceMatch::world_copies`]。
     async fn installed_copy_of(
         &self,
         discovered: DiscoveredVersion,
@@ -1098,18 +1125,20 @@ impl Petalfall {
         project_id: &str,
         resource_type: ResourceType,
         known: &[ModVersionInfo],
-    ) -> Result<Option<InstalledCopy>> {
+    ) -> Result<(Option<InstalledCopy>, Option<Vec<InstalledCopy>>)> {
         let sub = match resource_type {
             ResourceType::Mod => {
-                return self
+                let installed = self
                     .installed_mod_of(discovered, platform, project_id)
-                    .await;
+                    .await?;
+                return Ok((installed, None));
             }
             ResourceType::ResourcePack => "resourcepacks",
             ResourceType::Shader => "shaderpacks",
             ResourceType::DataPack => {
                 let working = self.instance_dirs(&discovered).await?.working_dir;
-                return find_data_pack(&working.join("saves"), known).await;
+                let copies = find_data_packs(&working.join("saves"), known).await?;
+                return Ok((copies.first().cloned(), Some(copies)));
             }
             ResourceType::Modpack | ResourceType::Plugin => {
                 return Err(CoreError::InvalidResourceTarget(format!(
@@ -1118,9 +1147,10 @@ impl Petalfall {
             }
         };
         let working = self.instance_dirs(&discovered).await?.working_dir;
-        Ok(find_pack_in(&working.join(sub), known)
+        let installed = find_pack_in(&working.join(sub), known)
             .await?
-            .map(|version| InstalledCopy::of_version(version, None)))
+            .map(|version| InstalledCopy::of_version(version, None));
+        Ok((installed, None))
     }
 
     /// Mod 是否已装在这个实例里：卷宗给身份，磁盘给存在性，两者都成立才算装了。
@@ -1329,9 +1359,9 @@ pub(crate) async fn recognize_packs<'v>(
     Ok(recognized.into_iter().map(|i| &known[i]).collect())
 }
 
-/// 数据包按存档生效：任一存档的 `datapacks/` 里有它即算已装，结果带上是哪个存档。几个存档都有时
-/// 取目录名排在最前的那个，同一份盘面每次给出同一个答案。
-async fn find_data_pack(saves: &Path, known: &[ModVersionInfo]) -> Result<Option<InstalledCopy>> {
+/// 数据包按存档生效：逐个存档认 `datapacks/` 里装着哪个版本，每个装着的存档一份，按存档目录名排序，同一份盘面每次给出
+/// 同一个答案。
+async fn find_data_packs(saves: &Path, known: &[ModVersionInfo]) -> Result<Vec<InstalledCopy>> {
     let io = |source| -> CoreError {
         petalfall_base::Error::Io {
             path: saves.to_owned(),
@@ -1341,7 +1371,7 @@ async fn find_data_pack(saves: &Path, known: &[ModVersionInfo]) -> Result<Option
     };
     let mut entries = match tokio::fs::read_dir(saves).await {
         Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => return Err(io(source)),
     };
     let mut worlds = Vec::new();
@@ -1355,13 +1385,14 @@ async fn find_data_pack(saves: &Path, known: &[ModVersionInfo]) -> Result<Option
         }
     }
     worlds.sort();
+    let mut copies = Vec::new();
     for world in worlds {
         let datapacks = saves.join(&world).join("datapacks");
         if let Some(version) = find_pack_in(&datapacks, known).await? {
-            return Ok(Some(InstalledCopy::of_version(version, Some(world))));
+            copies.push(InstalledCopy::of_version(version, Some(world)));
         }
     }
-    Ok(None)
+    Ok(copies)
 }
 
 #[cfg(test)]
@@ -1757,6 +1788,7 @@ mod tests {
                 version_number: None,
                 world: None,
             }),
+            world_copies: None,
             shader_loader: None,
             bridge: None,
         };
@@ -4030,9 +4062,9 @@ version=\"1.0.0-beta.49+1.20.1\"
         );
     }
 
-    /// 数据包装在存档里：任一存档的 datapacks 有它即算已装。
+    /// 数据包装在存档里：逐个存档认出装着的那一份，任一存档有它实例即判已装。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn data_packs_are_found_in_any_world() {
+    async fn data_packs_are_found_in_every_world() {
         let server = MockServer::start().await;
         mount_project(
             &server,
@@ -4083,25 +4115,27 @@ version=\"1.0.0-beta.49+1.20.1\"
             )
             .await
             .unwrap();
-        assert_eq!(state_of(&matches, "in-world").state, MatchState::Installed);
-        // Beta 与 Gamma 都有：取目录名排在前面的 Beta，Alpha 没有 datapacks 目录不影响。
+        let copy = |world: &str| InstalledCopy {
+            file_name: "Terralith_2.5.zip".to_owned(),
+            version_id: "t1".to_owned(),
+            version_number: Some("v-t1".to_owned()),
+            world: Some(world.to_owned()),
+        };
+        let in_world = state_of(&matches, "in-world");
+        assert_eq!(in_world.state, MatchState::Installed);
+        // Beta 与 Gamma 都有，按目录名排；Alpha 没有 datapacks 目录不影响。
         assert_eq!(
-            state_of(&matches, "in-world").installed,
-            Some(InstalledCopy {
-                file_name: "Terralith_2.5.zip".to_owned(),
-                version_id: "t1".to_owned(),
-                version_number: Some("v-t1".to_owned()),
-                world: Some("Beta".to_owned()),
-            })
+            in_world.world_copies,
+            Some(vec![copy("Beta"), copy("Gamma")])
         );
-        assert_eq!(
-            state_of(&matches, "other-pack").state,
-            MatchState::Compatible
-        );
+        assert_eq!(in_world.installed, Some(copy("Beta")));
+        let other = state_of(&matches, "other-pack");
+        assert_eq!(other.state, MatchState::Compatible);
+        assert_eq!(other.world_copies, Some(Vec::new()));
         assert_eq!(state_of(&matches, "no-saves").state, MatchState::Compatible);
 
-        let json = serde_json::to_value(state_of(&matches, "in-world")).unwrap();
-        assert_eq!(json["installed"]["world"], "Beta");
+        let json = serde_json::to_value(in_world).unwrap();
+        assert_eq!(json["world_copies"][1]["world"], "Gamma");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

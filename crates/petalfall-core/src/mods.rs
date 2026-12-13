@@ -1654,7 +1654,7 @@ async fn add_local_jar(
 
 /// 逐字节写成一个新文件，不用 `fs::copy`：系统复制在 Windows 上把修改时刻一起带过来，而本地 Mod 的安装时间
 /// 取的就是这个时刻，「新增」标注与按安装时间排序都会算错。
-async fn copy_as_new_file(source: &Path, dest: &Path) -> Result<()> {
+pub(crate) async fn copy_as_new_file(source: &Path, dest: &Path) -> Result<()> {
     if let Some(dir) = dest.parent() {
         tokio::fs::create_dir_all(dir)
             .await

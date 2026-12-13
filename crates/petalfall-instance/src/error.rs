@@ -124,6 +124,10 @@ pub enum Error {
     #[error("存档 {path} 正被游戏打开，请结束游戏后重试")]
     WorldInUse { path: PathBuf },
 
+    /// 要读写数据包的启用状态时，存档的 level.dat 读不懂，或里面没有这份记录。
+    #[error("无法读取存档文件 {path}：{reason}")]
+    LevelDat { path: PathBuf, reason: String },
+
     /// 原来的存档已移入回收站，恢复出的副本却没能改名就位；副本留在 `staged`，那是用户唯一的新副本。
     #[error("原存档已移至回收站，但恢复出的存档未能移动到 {world_dir}，仍在 {staged}")]
     RestoreNotPlaced { world_dir: PathBuf, staged: PathBuf },
@@ -323,6 +327,7 @@ impl RetryableError for Error {
             | Error::BackupLevelUnreadable { .. }
             | Error::BackupIndexInvalid { .. }
             | Error::WorldInUse { .. }
+            | Error::LevelDat { .. }
             | Error::RestoreNotPlaced { .. }
             | Error::WorldUnusable { .. }
             | Error::InvalidBackupArgument { .. }

@@ -77,6 +77,7 @@ import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Tooltip } from "../../ui/Tooltip";
 import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_OPS_COPY } from "./copy";
+import { DataPacksModal } from "./DataPacksModal";
 import { useJavaInfo, useMemoryInfo } from "./hooks";
 import styles from "./instance.module.css";
 import {
@@ -630,6 +631,8 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
   const [recovering, setRecovering] = useState(false);
   // 导入、复制、重命名的弹窗只在打开时挂载，同时只开一个
   const [dialog, setDialog] = useState<{ kind: "import"; source: string } | { kind: "copy"; world: string } | { kind: "rename"; world: WorldRef } | null>(null);
+  const [packsOf, setPacksOf] = useState<WorldRef | null>(null);
+  const [packsOpen, setPacksOpen] = useState(false);
   const load = useModuleView(content);
   const worlds = content.status === "ready" ? sortWorlds(content.data.worlds) : [];
   const total = worlds.reduce((sum, w) => sum + w.size_bytes, 0);
@@ -722,6 +725,10 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
                           },
                           copy: () => setDialog({ kind: "copy", world: w.dir_name }),
                           rename: () => setDialog({ kind: "rename", world: worldRef(w) }),
+                          dataPacks: () => {
+                            setPacksOf(worldRef(w));
+                            setPacksOpen(true);
+                          },
                         })}
                       />
                     </>
@@ -758,6 +765,8 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
         )}
         {dialog !== null && dialog.kind === "rename" && <RenameWorldModal key="rename" inst={inst} world={dialog.world} lockReason={worldOps.replaceReason} onClose={() => setDialog(null)} />}
       </AnimatePresence>
+      {/* 按存档重挂：上一个存档的检查结果不带到这一个 */}
+      {packsOf !== null && <DataPacksModal key={packsOf.dir} inst={inst} world={packsOf} open={packsOpen} onClose={() => setPacksOpen(false)} ops={ops} worldOps={worldOps} />}
     </Card>
   );
 }

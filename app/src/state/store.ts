@@ -92,6 +92,8 @@ import { installMod, type InstallableResourceType, type ResourceInstallOutcomeDt
 import { CANCELLED_ERROR_CODE, IpcError, isCancelled, isIpcError } from "../ipc/errors";
 import * as foreignIpc from "../ipc/foreign";
 import { listHistory, rollback as rollbackIpc, rollbackChecks } from "../ipc/history";
+import * as dataPacksIpc from "../ipc/data-packs";
+import type { DataPackUpdateDto, WorldDataPacksDto } from "../ipc/data-packs";
 import * as instancesIpc from "../ipc/instances";
 import * as worldsIpc from "../ipc/worlds";
 import type { ImportableWorldDto } from "../ipc/worlds";
@@ -521,6 +523,7 @@ type TaskMeta =
   | { type: "upgrade"; instanceId: string; mcVersion: string; loader: LoaderKind; loaderVersion: string | null };
 
 export type { RecoverableWorldDto, RecoverableWorldsDto, WorldBackupDto, WorldBackupListDto, WorldSourceDto } from "../ipc/instances";
+export type { DataPackDto, DataPackUpdateDto, WorldDataPacksDto } from "../ipc/data-packs";
 export type { CoverImageSlotDto } from "../ipc/instances";
 
 /** 存档备份列表的查询 key：world-backups:<实例 id>:<存档文件夹名>。共用存档的几个实例看到同一份，失效时按前缀整个失效。 */
@@ -544,6 +547,14 @@ export function worldBackupsKey(instanceId: string, world: string): string {
  */
 export function recoverableWorldsKey(instanceId: string): string {
   return `${WORLD_BACKUPS_RESOURCE}:${instanceId}:*`;
+}
+
+/**
+ * 存档里的数据包列表的查询 key：挂在实例内容（content:<实例 id>）底下，实例内容失效（装完数据包、存档变了）时一起重取，
+ * 换游戏目录、实例 id 落到新实例上时与实例内容一起丢掉。
+ */
+export function dataPacksKey(instanceId: string, world: string): string {
+  return `content:${instanceId}:datapacks:${world}`;
 }
 
 interface RawState {
@@ -830,6 +841,13 @@ export interface LauncherActions {
   deleteWorldBackup(instanceId: string, world: string, file: string): Promise<void>;
   listWorldBackups(instanceId: string, world: string): Promise<WorldBackupListDto>;
   listRecoverableWorlds(instanceId: string): Promise<RecoverableWorldsDto>;
+  // 存档里的数据包（不经任务队列）。添加与移除后失效实例内容与落位矩阵：存档大小、发现页的已装情况跟着变
+  listDataPacks(instanceId: string, world: string): Promise<WorldDataPacksDto>;
+  /** 返回落盘的文件名。 */
+  addDataPacks(instanceId: string, world: string, paths: readonly string[]): Promise<string[]>;
+  trashDataPack(instanceId: string, world: string, fileName: string): Promise<void>;
+  setDataPackEnabled(instanceId: string, world: string, fileName: string, enabled: boolean): Promise<void>;
+  checkDataPackUpdates(instanceId: string, world: string): Promise<DataPackUpdateDto[]>;
   /** 在系统文件管理器里选中启动器自己产出的文件或文件夹（存档备份区里的、这次运行里导出的）；别的路径与打开失败原样抛出。 */
   revealPath(path: string): Promise<void>;
   // 下载任务
@@ -5417,7 +5435,7 @@ export class LauncherStore {
             {
               kind: RESOURCE_KIND[spec.resourceType],
               title: TASK_TEXT.installTitle(spec.name),
-              detail: TASK_TEXT.installDetail(target.instanceId, 0),
+              detail: target.world === null ? TASK_TEXT.installDetail(target.instanceId, 0) : TASK_TEXT.installWorldDetail(target.instanceId, target.world),
               instanceId: target.instanceId,
               spec: {
                 command: "install_resource",
@@ -5437,7 +5455,8 @@ export class LauncherStore {
           if (task !== null) enqueued.push(target.instanceId);
         }
         if (enqueued.length > 0) {
-          const copy = TASK_TOAST.enqueued(spec.name, enqueued);
+          // 数据包一个存档一个任务，几个任务可能都在同一个实例里
+          const copy = spec.resourceType === "data_pack" && enqueued.length > 1 ? TASK_TOAST.enqueuedWorlds(spec.name, enqueued.length) : TASK_TOAST.enqueued(spec.name, enqueued);
           store.pushToast("info", copy.title, copy.body);
         }
         // 只有一个没排上时原样抛出它的错误，错误码与联网判定照旧；几个时合成一句，逐个写明实例与原因
@@ -5586,6 +5605,27 @@ export class LauncherStore {
       },
       async listRecoverableWorlds(instanceId) {
         return instancesIpc.listRecoverableWorlds(instanceId);
+      },
+      async listDataPacks(instanceId, world) {
+        return dataPacksIpc.listDataPacks(instanceId, world);
+      },
+      async addDataPacks(instanceId, world, paths) {
+        const names = await dataPacksIpc.addDataPacks(instanceId, world, paths);
+        invalidateResources(`content:${instanceId}`);
+        invalidateResources("match");
+        return names;
+      },
+      async trashDataPack(instanceId, world, fileName) {
+        await dataPacksIpc.trashDataPack(instanceId, world, fileName);
+        invalidateResources(`content:${instanceId}`);
+        invalidateResources("match");
+      },
+      async setDataPackEnabled(instanceId, world, fileName, enabled) {
+        await dataPacksIpc.setDataPackEnabled(instanceId, world, fileName, enabled);
+        invalidateResources(dataPacksKey(instanceId, world));
+      },
+      async checkDataPackUpdates(instanceId, world) {
+        return dataPacksIpc.checkDataPackUpdates(instanceId, world);
       },
 
       // ---- 下载任务

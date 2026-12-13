@@ -83,6 +83,7 @@ describe("mock 持久化", () => {
       "slug.mock.accounts",
       "slug.mock.appearance",
       "slug.mock.config",
+      "slug.mock.data-packs",
       "slug.mock.discover",
       "slug.mock.instances",
       "slug.mock.java",

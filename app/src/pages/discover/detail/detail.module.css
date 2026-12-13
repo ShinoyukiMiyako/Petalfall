@@ -502,6 +502,26 @@
   white-space: nowrap;
 }
 
+/* 存档名在左，装着的版本或挡住的原因靠右；栏窄时原因先截断，存档名留着 */
+.worldChoice {
+  display: flex;
+  gap: var(--sk-space-8);
+  align-items: center;
+  min-width: 0;
+}
+
+.worldNote {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+  color: var(--sk-text-2);
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---- 会一起安装 ---- */
 .preview {
   display: flex;

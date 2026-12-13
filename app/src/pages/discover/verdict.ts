@@ -1,11 +1,11 @@
 // 安装目标的判定：后端落位矩阵（matchInstances）给出兼容性与已装情况，界面在它之上叠加本机才知道的事
 // （实例正在安装、已损坏、正在移到别的游戏目录或正在复制，数据包要有存档、光影要有 Iris、Oculus 或 OptiFine，游戏运行中不能更新这几类文件），
-// 映射成六种判定与可勾选性。纯函数。
+// 映射成六种判定与可勾选性；数据包另外逐个存档给出能不能装、要不要更新。纯函数。
 
 import type { InstanceSummary } from "../../domain/adapt";
 import { needsReimport } from "../../domain/rules";
 import { compareText } from "../../lib/i18n";
-import type { InstallableResourceType, InstanceMatch, ModVersionInfo } from "../../state/queries/discover";
+import type { InstallableResourceType, InstalledCopy, InstanceMatch, ModVersionInfo } from "../../state/queries/discover";
 import type { WorldDto } from "../../state/queries/instance";
 import { INSTALL_COPY } from "./copy";
 
@@ -35,6 +35,30 @@ export interface TargetVerdict {
   version: ModVersionInfo | null;
   /** 要装的是经 Sinytra Connector 跑的 Fabric 构建：预览里要另作说明。 */
   bridged: boolean;
+  /** 数据包可勾选时各存档的情况，按存档列表的顺序；其余为 null。 */
+  worlds: readonly WorldPlan[] | null;
+}
+
+/**
+ * 数据包目标里一个存档：install 尚未安装，update 装着旧版本，current 已是要装的版本，held 装着旧版本、游戏正在运行。
+ * 前两种可勾选。
+ */
+export type WorldPlanKind = "install" | "update" | "current" | "held";
+
+export interface WorldPlan {
+  world: WorldDto;
+  kind: WorldPlanKind;
+  /** 存档里认出的那一份；未安装时为 null。 */
+  copy: InstalledCopy | null;
+}
+
+export function worldSelectable(plan: WorldPlan): boolean {
+  return plan.kind === "install" || plan.kind === "update";
+}
+
+/** 界面上的存档名：level.dat 里读不出名字时用文件夹名。 */
+export function worldLabel(world: WorldDto): string {
+  return world.name === null ? world.dir_name : world.name;
 }
 
 /** 数据包目标的存档读取情况。 */
@@ -59,7 +83,7 @@ export interface TargetInput {
 function verdict(instanceId: string, kind: VerdictKind, reason: string | null, version: ModVersionInfo | null): TargetVerdict {
   const selectable = SELECTABLE.has(kind);
   if (selectable && version === null) throw new Error(`实例 ${instanceId} 判为可安装却没有要装的版本`);
-  return { instanceId, kind, selectable, reason, version: selectable ? version : null, bridged: false };
+  return { instanceId, kind, selectable, reason, version: selectable ? version : null, bridged: false, worlds: null };
 }
 
 /**
@@ -84,6 +108,11 @@ function fromBridge(id: string, match: InstanceMatch, bridging: boolean): Target
   return null;
 }
 
+/** 已装那一份的版本号；平台没给版本号时用版本 id。 */
+function copyVersion(copy: InstalledCopy): string {
+  return copy.version_number === null ? copy.version_id : copy.version_number;
+}
+
 function fromMatch(id: string, match: InstanceMatch): TargetVerdict {
   const compat = match.compatibility;
   switch (match.state) {
@@ -100,8 +129,7 @@ function fromMatch(id: string, match: InstanceMatch): TargetVerdict {
       if (installed === null) throw new Error(`实例 ${id} 判为已安装却没有已装文件`);
       const best = match.best_version;
       if (best !== null && compat.kind !== "mismatch" && best.version_id !== installed.version_id) {
-        const from = installed.version_number === null ? installed.version_id : installed.version_number;
-        return verdict(id, "updatable", INSTALL_COPY.updateReason(from, best.version_number), best);
+        return verdict(id, "updatable", INSTALL_COPY.updateReason(copyVersion(installed), best.version_number), best);
       }
       return verdict(id, "installed", null, null);
     }
@@ -116,12 +144,55 @@ function brokenReason(inst: InstanceSummary): string {
 }
 
 /**
- * 更新资源包、光影、数据包要换掉旧文件、改写游戏设置，后端在游戏启动与运行中拒绝，这里提前写明；首次安装只新增文件，不受影响。
+ * 更新资源包、光影要换掉旧文件、改写游戏设置，后端在游戏启动与运行中拒绝，这里提前写明；首次安装只新增文件，不受影响。
+ * 数据包逐个存档判断，见 dataPackVerdict。
  */
 function heldByGame(base: TargetVerdict, running: boolean | undefined): TargetVerdict {
   if (base.kind !== "updatable") return base;
-  if (running === undefined) throw new Error("更新资源包、光影、数据包的目标必须给出游戏是否在运行");
+  if (running === undefined) throw new Error("更新资源包、光影的目标必须给出游戏是否在运行");
   return running ? verdict(base.instanceId, "unavailable", INSTALL_COPY.updateRunning, null) : base;
+}
+
+/** 已装在哪些存档：一个写存档名，几个写个数。 */
+function installedIn(plans: readonly WorldPlan[]): string {
+  const placed = plans.filter((p) => p.copy !== null);
+  if (placed.length === 0) throw new Error("没有装着它的存档，不能说已安装到哪里");
+  return placed.length === 1 ? INSTALL_COPY.installedInWorld(worldLabel(placed[0].world)) : INSTALL_COPY.installedInWorlds(placed.length);
+}
+
+/**
+ * 数据包按存档生效，逐个存档判断：没装的存档可以装，装着旧版本的可以更新（游戏运行中不行），已是这个版本的不动。
+ * 实例这一行有可更新的存档时判为可更新；只有能新装的存档时按兼容性判为兼容或可能可行；一个都勾不了时，有被游戏挡住的
+ * 判为不可用，否则判为已安装并写明在哪些存档里。平台上没有适合这个实例的版本时哪个存档都装不了。
+ */
+function dataPackVerdict(id: string, match: InstanceMatch, worlds: readonly WorldDto[], running: boolean | undefined): TargetVerdict {
+  if (running === undefined) throw new Error("数据包的安装目标必须给出游戏是否在运行");
+  const copies = match.world_copies;
+  if (copies === null) throw new Error(`数据包的落位矩阵没有给出实例 ${id} 各存档的已装情况`);
+  if (match.state === "incompatible") return fromMatch(id, match);
+  const best = match.best_version;
+  const compat = match.compatibility;
+  // 存档以读到的存档列表为准：矩阵里有、列表里没有的存档（两次读盘之间删掉的）不列
+  const plans = worlds.map((world): WorldPlan => {
+    const found = copies.find((c) => c.world === world.dir_name);
+    const copy = found === undefined ? null : found;
+    if (best === null || compat.kind === "mismatch") return { world, kind: "current", copy };
+    const kind = copy === null ? "install" : copy.version_id === best.version_id ? "current" : running ? "held" : "update";
+    return { world, kind, copy };
+  });
+  if (best === null || compat.kind === "mismatch") return verdict(id, "installed", installedIn(plans), null);
+  const update = plans.find((p) => p.kind === "update");
+  if (update !== undefined) {
+    if (update.copy === null) throw new Error(`实例 ${id} 的存档 ${update.world.dir_name} 判为可更新却没有已装文件`);
+    return { ...verdict(id, "updatable", INSTALL_COPY.updateReason(copyVersion(update.copy), best.version_number), best), worlds: plans };
+  }
+  if (plans.some((p) => p.kind === "install")) {
+    if (compat.kind === "unknown") return { ...verdict(id, "maybe", compat.reason, best), worlds: plans };
+    const placed = plans.some((p) => p.copy !== null);
+    return { ...verdict(id, "compatible", placed ? installedIn(plans) : null, best), worlds: plans };
+  }
+  if (plans.some((p) => p.kind === "held")) return verdict(id, "unavailable", INSTALL_COPY.updateRunning, null);
+  return verdict(id, "installed", installedIn(plans), null);
 }
 
 /** 单个实例的判定。 */
@@ -142,12 +213,7 @@ export function targetVerdict(input: TargetInput): TargetVerdict {
     if (worlds.status === "loading") return verdict(id, "unavailable", INSTALL_COPY.readingWorlds, null);
     if (worlds.status === "error") return verdict(id, "unavailable", INSTALL_COPY.worldsFailed(worlds.message), null);
     if (worlds.worlds.length === 0) return verdict(id, "unavailable", INSTALL_COPY.noWorlds, null);
-    const base = fromMatch(id, match);
-    // 任一存档里有就算已装：说明是哪个存档，否则玩家看不出为什么别的存档也勾不了
-    const world = match.installed === null ? null : match.installed.world;
-    if (base.kind !== "installed" || world === null) return heldByGame(base, input.running);
-    const known = worlds.worlds.find((w) => w.dir_name === world);
-    return verdict(id, "installed", INSTALL_COPY.installedInWorld(known === undefined || known.name === null ? world : known.name), null);
+    return dataPackVerdict(id, match, worlds.worlds, input.running);
   }
 
   const base = fromMatch(id, match);
@@ -207,20 +273,28 @@ export function primaryLabel(selected: readonly TargetRow[]): string {
 }
 
 /**
- * 数据包默认装进哪个存档。已装过的（可更新）默认装回旧版本所在的存档：更新针对的是那个存档里的那一份，
- * 装进别的存档就成了两个存档各有一个版本。没装过、或旧版本所在的存档已不在列表里时，取最近游玩的存档，
- * 都没有游玩时刻时取第一个。
+ * 勾上一个数据包目标时默认勾哪些存档（文件夹名）。有装着旧版本的存档时勾这些：更新针对的是各存档里已有的那一份。
+ * 否则勾可以新装的存档里最近游玩的一个，都没有游玩时刻时取第一个。
  */
-export function defaultWorld(worlds: readonly WorldDto[], installedIn: string | null): string {
-  if (worlds.length === 0) throw new Error("没有存档时不该选默认存档");
-  if (installedIn !== null && worlds.some((w) => w.dir_name === installedIn)) return installedIn;
-  let best = worlds[0];
-  for (const w of worlds) {
-    const lw = w.last_played === null ? -Infinity : w.last_played;
+export function defaultWorlds(plans: readonly WorldPlan[]): string[] {
+  const updates = plans.filter((p) => p.kind === "update");
+  if (updates.length > 0) return updates.map((p) => p.world.dir_name);
+  const installs = plans.filter((p) => p.kind === "install");
+  if (installs.length === 0) throw new Error("没有可以安装的存档时不该选默认存档");
+  let best = installs[0].world;
+  for (const { world } of installs) {
+    const lw = world.last_played === null ? -Infinity : world.last_played;
     const lb = best.last_played === null ? -Infinity : best.last_played;
-    if (lw > lb) best = w;
+    if (lw > lb) best = world;
   }
-  return best.dir_name;
+  return [best.dir_name];
+}
+
+/** 数据包的主按钮文案：只勾了要更新的存档写「更新」，一个写「安装」，几个写「安装到 n 个存档」。 */
+export function dataPackLabel(picks: readonly WorldPlan[]): string {
+  if (picks.length === 0) return INSTALL_COPY.install;
+  if (picks.every((p) => p.kind === "update")) return INSTALL_COPY.update;
+  return picks.length === 1 ? INSTALL_COPY.install : INSTALL_COPY.installManyWorlds(picks.length);
 }
 
 export interface PlanSummary {

@@ -44,6 +44,7 @@ pub mod crashdiag;
 pub mod data_format;
 #[cfg(test)]
 mod data_format_snapshot;
+pub mod data_packs;
 pub mod deps;
 pub mod diag_bundle;
 pub mod error;
@@ -144,6 +145,7 @@ pub use config::{
 };
 pub use cover_image::CoverImageError;
 pub use crashdiag::{CrashClue, CrashReport, CrashSource, CrashSuspect, LaunchLog, ScannedFile};
+pub use data_packs::DataPackUpdate;
 pub use deps::{InstallPlan, OptionalDependency, PlannedItem, SkipNote};
 pub use diag_bundle::{DiagnosticBundleOutcome, DiagnosticBundleRequest, HostFacts};
 pub use error::{
@@ -323,13 +325,13 @@ pub use instances::{
 };
 pub use loaders::{LoaderEndpoints, LoaderVersionInfo, ManifestOverview, VersionRequirements};
 pub use petalfall_instance::{
-    BackupArgumentProblem, CoverBackground, CoverImageSlot, Disposer, FoundWorld, GameMode,
-    IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent,
+    BackupArgumentProblem, CoverBackground, CoverImageSlot, DataPackEntry, Disposer, FoundWorld,
+    GameMode, IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent,
     InstancePacks, IsolationOverride, JavaSelection, LevelInfo, LevelSummary, ListedResourcePack,
     ListedShaderPack, MarkerError, MarkerStore, NameViolation, PackEntry, PackInfo, PackKind,
-    PinsViolation, RecycleBin, Resolution, ResolvedIsolation, ResourcePackEntry, SettingsViolation,
-    ShaderPackEntry, VersionSettings, WorldEntry, WorldProblem, cover_image_dir,
-    is_safe_instance_id,
+    PackMeta, PinsViolation, RecycleBin, Resolution, ResolvedIsolation, ResourcePackEntry,
+    SettingsViolation, ShaderPackEntry, VersionSettings, WorldDataPacks, WorldEntry, WorldProblem,
+    cover_image_dir, is_safe_instance_id,
 };
 
 pub use petalfall_instance::{ScreenshotFile, is_screenshot_file_name};

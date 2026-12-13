@@ -27,7 +27,7 @@ import type { MenuEntry } from "../../ui/Menu";
 import { Modal } from "../../ui/Modal";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
-import { OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_BLOCKER_LABEL, WORLD_OPS_COPY } from "./copy";
+import { DATA_PACK_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_BLOCKER_LABEL, WORLD_OPS_COPY } from "./copy";
 import styles from "./instance.module.css";
 import { worldName } from "./model";
 import type { InstanceOps } from "./ops";
@@ -134,8 +134,8 @@ export interface WorldOps {
   exportTo(world: WorldRef): void;
   /** 先确认，确认后移到回收站。 */
   trash(world: WorldRef): void;
-  /** 存档行菜单：备份存档、查看备份、导出存档、复制存档、重命名、创建桌面快捷方式、移到回收站；复制与重命名的弹窗由调用方开。 */
-  menu(world: WorldRef, open: { viewBackups(): void; copy(): void; rename(): void }): MenuEntry[];
+  /** 存档行菜单：备份存档、查看备份、导出存档、复制存档、重命名、数据包、创建桌面快捷方式、移到回收站；复制、重命名与数据包的弹窗由调用方开。 */
+  menu(world: WorldRef, open: { viewBackups(): void; copy(): void; rename(): void; dataPacks(): void }): MenuEntry[];
 }
 
 /** 设置还没读到时为 null：还不知道会不会自动备份，哪句都不许诺。 */
@@ -195,7 +195,7 @@ export function useWorldOps(inst: InstanceSummary, ops: InstanceOps): WorldOps {
     }, ACTION_ERROR.trashWorld);
   };
 
-  const menu = (world: WorldRef, open: { viewBackups(): void; copy(): void; rename(): void }): MenuEntry[] => {
+  const menu = (world: WorldRef, open: { viewBackups(): void; copy(): void; rename(): void; dataPacks(): void }): MenuEntry[] => {
     const locked = reasons.backup !== undefined;
     const replaceReason = manage.replace;
     return [
@@ -204,6 +204,7 @@ export function useWorldOps(inst: InstanceSummary, ops: InstanceOps): WorldOps {
       { label: COPY.export, icon: "upload", disabled: locked, disabledReason: reasons.backup, onSelect: () => exportTo(world) },
       { label: WORLD_OPS_COPY.copy, icon: "copy", disabled: manage.manage !== undefined, disabledReason: manage.manage, onSelect: open.copy },
       { label: WORLD_OPS_COPY.rename, icon: "edit", disabled: replaceReason !== undefined, disabledReason: replaceReason, onSelect: open.rename },
+      { label: DATA_PACK_COPY.menu, icon: "datapack", onSelect: open.dataPacks },
       { kind: "separator" },
       { label: SHORTCUT_COPY.create, icon: "monitor", disabled: shortcutBlocked !== undefined, disabledReason: shortcutBlocked, onSelect: () => createShortcut(world) },
       { kind: "separator" },

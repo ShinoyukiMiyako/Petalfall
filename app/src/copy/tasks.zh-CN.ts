@@ -77,6 +77,8 @@ export const TASK_TEXT = {
   installTitle: (name: string) => `安装 ${name}`,
   installDetail: (instance: string, dependencies: number) =>
     dependencies > 0 ? `到${instanceMention(instance)}，含 ${dependencies} 个前置` : `到${instanceMention(instance)}`,
+  /** 数据包装进存档：存档名不加引号，改名时 renamedDetail 不会把与实例同名的存档名也换掉。 */
+  installWorldDetail: (instance: string, world: string) => `到${instanceMention(instance)} · 存档 ${world}`,
   updateTitle: (modName: string) => `更新 ${modName}`,
   updateDetail: (from: string, to: string, instance: string) => `${from} → ${to} · ${instanceMention(instance)}`,
   /** Mod 页「更换版本…」选定版本后的任务；详情与更新同用 updateDetail。 */
@@ -490,6 +492,8 @@ export const TASK_TOAST = {
     title: `已加入下载队列：${name}`,
     body: instances.length === 1 ? `安装到「${instances[0]}」` : `安装到 ${instances.length} 个实例，进度见下载任务`,
   }),
+  /** 数据包装进几个存档：一个存档一个任务。 */
+  enqueuedWorlds: (name: string, worlds: number) => ({ title: `已加入下载队列：${name}`, body: `安装到 ${worlds} 个存档，进度见下载任务` }),
   launchAction: "启动",
   lockVersionAction: "锁定此版本",
   /** 在资源管理器里选中刚生成的文件。 */

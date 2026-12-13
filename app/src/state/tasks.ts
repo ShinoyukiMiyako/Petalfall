@@ -85,6 +85,9 @@ export function taskDedupeKey(spec: TaskSpec): string {
     case UPDATE_JAVA_COMMAND:
       return `${UPDATE_JAVA_COMMAND}|${String(a.requiredMajor)}`;
     case "install_resource":
+      // 数据包按存档各装一份：同一实例的几个存档是几件事
+      if (typeof a.world === "string") return `install|${String(a.versionId).toLowerCase()}|${String(a.platform)}|${String(a.projectId)}|${a.world}`;
+      return `install|${String(a.versionId).toLowerCase()}|${String(a.platform)}|${String(a.projectId)}`;
     case "install_mod":
     case "install_mods":
       return `install|${String(a.versionId).toLowerCase()}|${String(a.platform)}|${String(a.projectId)}`;
