@@ -1202,13 +1202,15 @@ impl Petalfall {
                 Some(_) => ledger.find(&placement.file_name).cloned(),
                 None => None,
             };
-            // 更新换的是版本不是 Mod：装进实例的时刻、是谁带进来的与玩家的更新设置都跟着这个 Mod 走。
-            // 顶替来路不明的文件时没有旧记录可继承，按新装算。
+            // 更新换的是版本不是 Mod：装进实例的时刻、是谁带进来的与玩家的更新设置都跟着这个 Mod 走，
+            // 锁在原版本上的锁定改锁换上的版本。顶替来路不明的文件时没有旧记录可继承，按新装算。
             let (installed_at, dependency_of, update_hold) = match previous {
                 Some(old) => (
                     old.installed_at,
                     old.installed_as_dependency_of,
-                    old.update_hold,
+                    old.update_hold.map(|hold| {
+                        hold.after_switch(&old.version_id, &placement.version.version_id)
+                    }),
                 ),
                 None => (at, placement.required_by.clone(), None),
             };
@@ -2633,11 +2635,11 @@ mod tests {
         let mut ledger = store.load().await.unwrap();
         ledger.find_mut("sodium-v1.jar").unwrap().installed_at = 1_600_000_000;
         store.save(&ledger).await.unwrap();
-        let pin = UpdateHold::Pinned {
-            version_id: "v2".to_owned(),
+        let pin = |v: &str| UpdateHold::Pinned {
+            version_id: v.to_owned(),
         };
         petalfall
-            .set_mod_update_hold("1.21", "sodium-v1.jar.disabled", Some(pin.clone()))
+            .set_mod_update_hold("1.21", "sodium-v1.jar.disabled", Some(pin("v1")))
             .await
             .unwrap();
 
@@ -2673,9 +2675,9 @@ mod tests {
         let entry = ledger.find("sodium-v2.jar").unwrap();
         assert_eq!(entry.version_id, "v2");
         assert_eq!(entry.sha1.as_deref(), Some(sha1_hex(&new_jar).as_str()));
-        // 换的是版本不是 Mod：装进实例的时刻与更新设置原样带到新条目上。
+        // 换的是版本不是 Mod：装进实例的时刻带到新条目上，锁在当前版本上的锁定跟到换上的版本。
         assert_eq!(entry.installed_at, 1_600_000_000);
-        assert_eq!(entry.update_hold, Some(pin.clone()));
+        assert_eq!(entry.update_hold, Some(pin("v2")));
 
         let history = petalfall.history("1.21").await.unwrap();
         assert_eq!(history.events.len(), 2);
@@ -2712,7 +2714,7 @@ mod tests {
         assert_eq!(restored.version_number.as_deref(), Some("v1.0"));
         // 回滚同样不改装进实例的时刻，更新设置也还在。
         assert_eq!(restored.installed_at, 1_600_000_000);
-        assert_eq!(restored.update_hold, Some(pin));
+        assert_eq!(restored.update_hold, Some(pin("v1")));
     }
 
     /// 更新不走确认计划：必需前置没有照办的说明随结果带回去。可选、内嵌这类声明不算，它们每次更新都在，
