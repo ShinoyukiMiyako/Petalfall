@@ -1045,7 +1045,10 @@ function stage(taskId: string, step: number | null, message: string): void {
   emitMockEvent(CORE_EVENT, { kind: "stage", ...eventOwner(taskId, step), message });
 }
 
-/** 与后端 install_mod 同一条管线：按计划装上主项与缺的必需前置，卷宗登记来源，历史记一条安装事件。 */
+/**
+ * 与后端 install_mod 同一条管线：按计划装上主项与缺的必需前置，卷宗登记来源，历史记一条安装事件。
+ * 假后端的文件没有 Mod 标识，认不出别处来的同一个 Mod，所以不看 asDependency，kept 恒为空。
+ */
 function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
   const read = argReader("install_mod", args);
   const taskId = read.string("taskId");
@@ -1071,7 +1074,7 @@ function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
     place(instance, result.items);
     stage(taskId, step, `Mod ${main.file_name} 已安装`);
     const onDisk = diskName(instance, main.file_name);
-    return { file_name: onDisk, path: `${mockModsDir(versionId)}/${onDisk}`, platform: main.platform, skipped: result.unmet };
+    return { file_name: onDisk, path: `${mockModsDir(versionId)}/${onDisk}`, platform: main.platform, skipped: result.unmet, kept: [] };
   }).finally(() => hold.release());
 }
 
@@ -1319,7 +1322,7 @@ export const handlers: MockHandlers = {
     if (args.gameDir !== undefined) ensureMockGameDir(args, "check_updates");
     return withMockInstance(id, "modifying", () => checkUpdates(mockInstance(id)));
   },
-  update_mod: async (args): Promise<ModUpdateOutcomeDto> => {
+  update_mod: async (args): Promise<ModUpdateOutcomeDto | null> => {
     const taskId = requireString(args.taskId, "taskId");
     const step = argReader("update_mod", args).nullableInteger("step");
     const id = requireString(args.versionId, "versionId");
@@ -1335,6 +1338,8 @@ export const handlers: MockHandlers = {
     }
     try {
       const instance = mockInstance(id);
+      // 作为组合任务的一项：旧文件已随前面某个 Mod 的更新换掉或已移除时跳过，与后端一致
+      if (step !== null && !present(instance, ledgerKey(fileName))) return null;
       const row = instance.ledger.find((r) => r.file_name === ledgerKey(fileName));
       if (!row) throw refuse(`${mockModsDir(id)}/${fileName}`, `${fileName} 没有平台来源记录，无法自动更新。请先检查更新以识别此文件`);
       stage(taskId, step, `准备将 ${fileName} 更新到版本 ${modVersionId}`);

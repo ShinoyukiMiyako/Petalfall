@@ -144,6 +144,8 @@ export interface ModInstallOutcomeDto {
   platform: PlatformId;
   /** 这个版本要的必需前置里没有照办的。 */
   skipped: SkipNoteDto[];
+  /** 计划要装、落盘前认出实例里已有同一个 Mod 而没装的前置（工程标识）；asDependency 的主项自己没装时也在内。 */
+  kept: string[];
 }
 
 export interface ResourceInstallOutcomeDto {
@@ -179,6 +181,7 @@ export const projectDetail = (platform: PlatformId, projectId: string): Promise<
  * 长任务：进度经 core-event 推送并带 task_id，可用 cancelTask(taskId) 取消。gameDir 是入队那一刻的游戏目录，当前目录已经不是它时
  * 以 game_dir_changed 拒绝、什么都不动。作为组合任务的一项调用时 step 给第几项（从 0 计），后端把它标在这次调用的每条事件上；
  * 单独调用不给。主项或要补的前置不是 .jar 时以 mod_file_unsupported 拒绝（见 ipc/mods 的 MOD_FILE_UNSUPPORTED_ERROR_CODE）。
+ * asDependency 为 true 时它是安装计划带进来的前置：实例里已有同一个 Mod 就保留原来那份，写进出参的 kept；否则照旧换掉旧文件。
  */
 export const installMod = (
   taskId: string,
@@ -188,7 +191,9 @@ export const installMod = (
   projectId: string,
   modVersionId: string,
   step?: number,
-): Promise<ModInstallOutcomeDto> => invoke<ModInstallOutcomeDto>("install_mod", { taskId, gameDir, versionId, platform, projectId, modVersionId, step });
+  asDependency?: boolean,
+): Promise<ModInstallOutcomeDto> =>
+  invoke<ModInstallOutcomeDto>("install_mod", { taskId, gameDir, versionId, platform, projectId, modVersionId, step, asDependency });
 
 /** 长任务：资源包进 resourcepacks/，光影进 shaderpacks/，数据包进 saves/<存档>/datapacks/。Mod 不走这里（报 invalid_argument），用 installMod。 */
 export const installResource = (args: InstallResourceArgs): Promise<ResourceInstallOutcomeDto> =>

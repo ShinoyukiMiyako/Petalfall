@@ -293,9 +293,9 @@ export const TASK_TOAST = {
   modpackBodyWithUnlinked: (body, unlinked) => `${body}；${unlinked}`,
   loaderReinstalled: (name) => ({ title: `「${name}」的載入器已重新安裝` }),
   installFinishedBeforeInterrupt: (name) => ({ title: `「${name}」已安裝完成` }),
-  modInstalled: (mod, dependencies, instance) => ({
+  modInstalled: (mod, dependencies, kept, instance) => ({
     title: dependencies > 0 ? `已安裝 ${mod} 及 ${dependencies} 個前置` : `已安裝 ${mod}`,
-    body: `安裝到「${instance}」`,
+    body: kept > 0 ? `安裝到「${instance}」，已保留實例中現有的 ${kept} 個前置` : `安裝到「${instance}」`,
   }),
   modUpdated: (mod, instance) => ({ title: `已更新 ${mod}`, body: `「${instance}」· 舊版本已保留，可以回復` }),
   modsUpdated: (count, instance) => ({ title: `已更新 ${count} 個模組`, body: `「${instance}」· 舊版本已保留，可以回復` }),

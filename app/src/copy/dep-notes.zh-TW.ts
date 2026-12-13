@@ -11,6 +11,7 @@ export const DEP_NOTE_COPY = {
   projectGone: (project) => `前置 ${project} 在平台上已不存在，未加入計畫`,
   heldBack: (project, file) => `前置 ${project} 已依更新設定保留現有版本，未更換為 ${file} 指定的版本`,
   pinOlderThanInstalled: (project, file) => `前置 ${project} 已保留現有的較新版本，未更換為 ${file} 指定的舊版本`,
+  keptExisting: (project, file) => `前置 ${project} 的現有版本無法與 ${file} 指定的版本比較新舊，已保留現有版本`,
   pinIncompatible: (project, file) => `${file} 指定的前置 ${project} 版本與此實例不相容，已改用相容的版本`,
   optional: "有一項選用前置未標明專案，未自動安裝，需要時請手動新增",
   incompatible: (file, project) => `${file} 宣告與 ${project} 不相容，未做任何處理`,

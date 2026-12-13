@@ -309,9 +309,9 @@ export const TASK_TOAST = {
   modpackBodyWithUnlinked: (body, unlinked) => `${body}; ${unlinked}`,
   loaderReinstalled: (name) => ({ title: `The loader for “${name}” was reinstalled` }),
   installFinishedBeforeInterrupt: (name) => ({ title: `“${name}” is installed` }),
-  modInstalled: (mod, count, instance) => ({
+  modInstalled: (mod, count, kept, instance) => ({
     title: count > 0 ? `Installed ${mod} and ${dependencies(count)}` : `Installed ${mod}`,
-    body: `Added to “${instance}”`,
+    body: kept > 0 ? `Added to “${instance}”, keeping ${dependencies(kept)} it already had` : `Added to “${instance}”`,
   }),
   modUpdated: (mod, instance) => ({ title: `Updated ${mod}`, body: `“${instance}” · The old version was kept, so you can roll back` }),
   modsUpdated: (count, instance) => ({ title: `Updated ${mods(count)}`, body: `“${instance}” · The old versions were kept, so you can roll back` }),

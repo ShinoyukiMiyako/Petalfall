@@ -10,6 +10,7 @@ describe("前置没有照办的说明", () => {
     [{ kind: "project_gone", project: "Cloth Config" }, "前置 Cloth Config 在平台上已不存在，未加入计划"],
     [{ kind: "held_back", project: "Cloth Config", file_name: "a.jar" }, "前置 Cloth Config 已按更新设置保留现有版本，未更换为 a.jar 指定的版本"],
     [{ kind: "pin_older_than_installed", project: "Cloth Config", file_name: "a.jar" }, "前置 Cloth Config 已保留现有的较新版本，未更换为 a.jar 指定的旧版本"],
+    [{ kind: "kept_existing", project: "Cloth Config", file_name: "a.jar" }, "前置 Cloth Config 的现有版本无法与 a.jar 指定的版本比较新旧，已保留现有版本"],
     [{ kind: "pin_incompatible", project: "Cloth Config", file_name: "a.jar" }, "a.jar 指定的前置 Cloth Config 版本不适配此实例，已改用适配的版本"],
     [{ kind: "optional" }, "可选前置 未标明工程的前置 未自动安装，需要时请手动添加"],
     [{ kind: "incompatible", file_name: "a.jar", project: "OptiFine" }, "a.jar 声明与 OptiFine 不兼容，未做任何处理"],

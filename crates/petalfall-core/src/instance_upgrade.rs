@@ -479,7 +479,7 @@ impl Petalfall {
                 continue;
             }
             match self
-                .update_mod(id, &choice.file_name, &choice.mod_version_id, events)
+                .update_mod_for_upgrade(id, &choice.file_name, &choice.mod_version_id, events)
                 .await
             {
                 Ok(outcome) => record.migrated.push(outcome.file_name),
@@ -1372,6 +1372,96 @@ mod tests {
             ]
         );
         assert_eq!(indices, (0..plan.len()).collect::<Vec<_>>());
+    }
+
+    /// 实例里有一份没有来源记录的前置，玩家选了停用它：更新要它的 Mod 时按 Mod 标识认出来，换成适配目标的版本，不
+    /// 保留原来那份，否则随后一停用，刚更新好的 Mod 就缺前置。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upgrade_replaces_an_unrecognized_copy_of_a_dependency() {
+        use std::io::{Cursor, Write};
+
+        let server = MockServer::start().await;
+        mock_meta(&server).await;
+        mount_mod_version(&server, "addon", "a1", "addon-a1.jar", None).await;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(br#"{"schemaVersion":1,"id":"geckolib","version":"1.0.0"}"#)
+            .unwrap();
+        let gecko_jar = zip.finish().unwrap().into_inner();
+        let base = server.uri();
+        let release = |project: &str, version: &str, bytes: &[u8], dependencies: &str| {
+            format!(
+                r#"{{"id":"{version}","project_id":"{project}","name":"{version}","version_number":"{version}",
+                    "version_type":"release","date_published":"2026-01-01T00:00:00Z",
+                    "game_versions":["1.21.1"],"loaders":["fabric"],"dependencies":[{dependencies}],
+                    "files":[{{"hashes":{{"sha1":"{}"}},"url":"{base}/{project}-{version}.jar",
+                        "filename":"{project}-{version}.jar","primary":true,"size":{}}}]}}"#,
+                sha1_hex(bytes),
+                bytes.len()
+            )
+        };
+        let addon = release(
+            "addon",
+            "a2",
+            b"addon a2",
+            r#"{"project_id":"gecko","dependency_type":"required"}"#,
+        );
+        let gecko = format!("[{}]", release("gecko", "g2", &gecko_jar, ""));
+        for (route, body) in [
+            ("/version/a2", addon.into_bytes()),
+            ("/addon-a2.jar", b"addon a2".to_vec()),
+            ("/project/gecko/version", gecko.into_bytes()),
+            ("/gecko-g2.jar", gecko_jar.clone()),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                .mount(&server)
+                .await;
+        }
+        mount_projects(&server, &["addon", "gecko"]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(tmp.path(), &server);
+        let dir = install_fabric(&petalfall, "生存", "1.20.1", "0.15.11").await;
+        petalfall
+            .install_mod("生存", Platform::Modrinth, "addon", "a1", None)
+            .await
+            .unwrap();
+        std::fs::write(dir.join("mods").join("gecko-custom.jar"), &gecko_jar).unwrap();
+
+        let outcome = petalfall
+            .upgrade_instance_files(
+                &UpgradeRequest {
+                    id: "生存".into(),
+                    target: fabric("1.21.1", Some("0.16.10")),
+                    migrations: vec![MigrationChoice {
+                        file_name: "addon-a1.jar".into(),
+                        mod_version_id: "a2".into(),
+                    }],
+                    disable: vec!["gecko-custom.jar".into()],
+                    backup_worlds: false,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(outcome.failed, vec![]);
+        assert_eq!(outcome.disabled, Vec::<String>::new());
+        let mods: Vec<String> = files_of(&dir, "生存")
+            .into_keys()
+            .filter_map(|name| name.strip_prefix("mods/").map(str::to_owned))
+            .collect();
+        assert_eq!(
+            mods,
+            vec![
+                "addon-a1.jar.old",
+                "addon-a2.jar",
+                "gecko-custom.jar.old",
+                "gecko-g2.jar"
+            ]
+        );
     }
 
     /// 在副本上升级不备份存档（原实例的存档就是备份），步骤表里也没有这一步；没选 Mod 时不报迁移那一步。

@@ -1030,6 +1030,8 @@ interface ModItem {
   title: string;
   /** 平台声明的文件大小（组合任务的进度按它折算）；平台没声明、或较早写入任务日志的记录没有这一项时为 null。 */
   fileSize: number | null;
+  /** 随计划带进来的前置：实例里已有同一个 Mod 时不动它。较早写入任务日志的记录没有这一项，按点名安装处理。 */
+  asDependency: boolean;
 }
 
 /** 组合任务一项的声明大小。较早写入任务日志的记录没有这个键，与平台没声明大小同样按 null 处理。 */
@@ -1054,6 +1056,7 @@ function modItems(args: Record<string, unknown>): ModItem[] {
       modVersionId: strArg(r, "modVersionId", "install_mods"),
       title: strArg(r, "title", "install_mods"),
       fileSize: fileSizeArg(r, "install_mods"),
+      asDependency: r.asDependency === true,
     };
   });
 }
@@ -1086,6 +1089,8 @@ interface UpdateItem {
   title: string | null;
   /** 新版本的声明大小，含义同 ModItem.fileSize。 */
   fileSize: number | null;
+  /** 入队时装着的版本；较早写入任务日志的记录没有这一项，为 null。 */
+  fromVersionId: string | null;
 }
 
 function updateItems(args: Record<string, unknown>): UpdateItem[] {
@@ -1103,6 +1108,7 @@ function updateItems(args: Record<string, unknown>): UpdateItem[] {
       modVersionId: strArg(r, "modVersionId", "update_mods"),
       title: "title" in r ? strArg(r, "title", "update_mods") : null,
       fileSize: fileSizeArg(r, "update_mods"),
+      fromVersionId: "fromVersionId" in r ? strArg(r, "fromVersionId", "update_mods") : null,
     };
   });
 }
@@ -1113,9 +1119,10 @@ interface UpdatesOutcome {
   skipped: modsIpc.SkipNoteDto[];
 }
 
-/** 组合安装任务里各项没有照办的前置。 */
+/** 组合安装任务里各项没有照办的前置；kept 是实例里已有同一个 Mod、因此没装的项数。 */
 interface InstallsOutcome {
   skipped: modsIpc.SkipNoteDto[];
+  kept: number;
 }
 
 /**
@@ -2648,19 +2655,26 @@ export class LauncherStore {
     if (command === "install_mods") {
       const versionId = strArg(args, "versionId", command);
       const skipped: modsIpc.SkipNoteDto[] = [];
+      const items = modItems(args);
+      const kept = new Set<string>();
       const dir = requiredGameDir(gameDir, command);
       try {
         await this.runSteps(
           taskId,
-          modItems(args).map((item) => ({
+          items.map((item) => ({
             size: item.fileSize,
             run: async (step) => {
               // 补装的一项只补要求方缺的前置：执行时它已不是计划里的版本（被更新或移除）就跳过，按 installMod 的口径会降级或装回来
-              const outcome =
-                args.depRepair === true
-                  ? await modsIpc.installMissingDependencies(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step)
-                  : await installMod(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step);
+              if (args.depRepair === true) {
+                const outcome = await modsIpc.installMissingDependencies(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step);
+                skipped.push(...outcome.skipped);
+                return;
+              }
+              // 装主项时后端已连同前置一起算过，认出实例里已有它：再装一次只会重新下载一遍再丢掉
+              if (item.asDependency && kept.has(item.projectId)) return;
+              const outcome = await installMod(taskId, dir, versionId, item.platform, item.projectId, item.modVersionId, step, item.asDependency);
               skipped.push(...outcome.skipped);
+              for (const project of outcome.kept) kept.add(project);
             },
           })),
         );
@@ -2669,7 +2683,7 @@ export class LauncherStore {
         if (args.starter === true || args.depRepair === true) this.reportSkippedDeps(task.id, versionId, skipped);
         throw error;
       }
-      const outcome: InstallsOutcome = { skipped };
+      const outcome: InstallsOutcome = { skipped, kept: items.filter((item) => item.asDependency && kept.has(item.projectId)).length };
       return outcome;
     }
     if (command === "update_mods") {
@@ -2685,6 +2699,8 @@ export class LauncherStore {
             size: item.fileSize,
             run: async (step) => {
               const outcome = await modsIpc.updateMod(taskId, dir, versionId, item.fileName, item.modVersionId, step);
+              // 已随前面某个 Mod 的更新换掉（更新 Iris 时换掉它指定版本的 Sodium），或已被移除
+              if (outcome === null) return;
               updated.push(item);
               skipped.push(...outcome.skipped);
             },
@@ -2710,8 +2726,9 @@ export class LauncherStore {
   }
 
   /**
-   * 重试「全部更新」时，上一次尝试里已经换过的不再更新：更新会把文件换成新版本的文件名，按原文件名再调一次只会失败。
-   * 按工程重新对一遍：已经是目标版本的、或者 Mod 已被移除不再有更新的跳过，其余用它现在的文件名。
+   * 重试「全部更新」时，上一次尝试里已经换过的不再更新。按工程重新对一遍：Mod 已被移除不再有更新的、装着的已不是入队时那一版的
+   * 跳过，其余用它现在的文件名。换成了别的版本的也不再追到目标版本：那是随别的 Mod 的更新换上的，往上更新会超出那个 Mod 指定的版本。
+   * 较早的记录没写入队时的版本，只跳过已经是目标版本的。
    * 带上任务发起时的目录：之后的各项更新由后端核对，这一步按名字查的话，排队期间切了目录就读到新目录里的同名实例，
    * 还会给它反查身份写卷宗；那边没有可更新的，组合任务就零项做完，原任务被误记为完成。
    */
@@ -2720,6 +2737,7 @@ export class LauncherStore {
     return items.flatMap((item) => {
       const current = candidates.find((c) => c.latest.platform === item.platform && c.latest.project_id === item.projectId);
       if (current === undefined || current.current_version_id === item.modVersionId) return [];
+      if (item.fromVersionId !== null && current.current_version_id !== item.fromVersionId) return [];
       return [{ ...item, fileName: current.file_name }];
     });
   }
@@ -3297,8 +3315,21 @@ export class LauncherStore {
       case "mods": {
         this.modsChanged(meta.instanceId);
         await this.fetchInstances();
-        const copy = TASK_TOAST.modInstalled(meta.name, meta.dependencies, meta.instanceId);
-        this.pushToast("success", copy.title, this.withRunningSuffix(meta.instanceId, copy.body));
+        const { kept, skipped } = result as InstallsOutcome;
+        const dependencies = Math.max(0, meta.dependencies - kept);
+        if (kept > 0) {
+          // 入队时按计划写的前置个数里有几个其实没装
+          this.set((raw) => ({ tasks: raw.tasks.map((t) => (t.id === task.id ? { ...t, detail: TASK_TEXT.installDetail(meta.instanceId, dependencies) } : t)) }));
+          this.scheduleJournal();
+        }
+        // 主项早已装着、要补的前置实例里也都有：这一次什么都没装
+        if (kept > meta.dependencies) this.pushToast("info", TASK_TOAST.alreadyInstalled(meta.name, meta.instanceId).title);
+        else {
+          const copy = TASK_TOAST.modInstalled(meta.name, dependencies, kept, meta.instanceId);
+          this.pushToast("success", copy.title, this.withRunningSuffix(meta.instanceId, copy.body));
+        }
+        // 其余说明在确认计划里已经列过，只有落盘时才认出来的要在这里说
+        this.reportSkippedDeps(task.id, meta.instanceId, skipped.filter((note) => note.kind === "kept_existing"));
         return;
       }
       case "starter": {
@@ -3328,7 +3359,7 @@ export class LauncherStore {
               ? TASK_TOAST.shader(meta.name, meta.instanceId)
               : outcome.resource_type === "data_pack"
                 ? TASK_TOAST.datapack(meta.name, outcome.world)
-                : TASK_TOAST.modInstalled(meta.name, 0, meta.instanceId);
+                : TASK_TOAST.modInstalled(meta.name, 0, 0, meta.instanceId);
         if (outcome.resource_type === "mod") {
           this.modsChanged(meta.instanceId);
           await this.fetchInstances();
@@ -4806,6 +4837,7 @@ export class LauncherStore {
                   modVersionId: c.latest.version_id,
                   title: c.title === null ? c.file_name : c.title,
                   fileSize: c.latest.file_size,
+                  fromVersionId: c.current_version_id,
                 })),
               },
             },
@@ -4920,6 +4952,8 @@ export class LauncherStore {
                       modVersionId: item.version.version_id,
                       title: i === 0 ? spec.name : item.title === null ? item.version.name : item.title,
                       fileSize: item.version.file_size,
+                      // 计划写明要换掉旧文件的前置照点名安装处理，其余的不动实例里已有的同一个 Mod
+                      asDependency: item.required_by !== null && item.replaces === undefined,
                     })),
                   },
                 },

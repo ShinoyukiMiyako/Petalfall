@@ -15,6 +15,8 @@
 //!
 //! 三、实例里已经装着的前置（任何版本）不动，计划项标成已满足。作者没钉版本就是「有就行」，
 //! 启动器擅自把玩家现有的前置换成最新版，换来的可能是一个别的 Mod 不认的版本；要升级走更新检查。
+//! 从别的平台装来的、整合包自带或手动放进来而没有来源记录的同样算：计划按文件名去对这个工程的版本列表
+//! （见 [`Petalfall::adopt_installed_copy`]），对不上的由落位层按 jar 里的 Mod 标识认出来并保留原来那份。
 //! 装着的那一版在平台上已经下架也一样算已满足，计划只按卷宗列出它（[`PlannedItem::delisted`]）。
 //! 玩家给这个前置设了更新检查（忽略或锁定）时，作者钉了版本也不换，计划如实说明：更新不走确认计划，
 //! 换了玩家都不知道，他的设置就成了摆设。
@@ -23,7 +25,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 use petalfall_modplatform::{
-    DependencyIssue, DependencyKind, ModLoader, ModVersionInfo, Platform, ReleaseChannel,
+    DependencyIssue, DependencyKind, InstalledMod, ModLoader, ModVersionInfo, Platform,
+    ReleaseChannel,
 };
 use serde::Serialize;
 
@@ -32,6 +35,7 @@ use crate::compat::{
     instance_mod_loaders, prefer_own_builds, runnable_loaders,
 };
 use crate::connector::{self, CONNECTOR_PROJECT, FFAPI_PROJECT};
+use crate::data_format::GuardMode;
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::install::LoaderChoice;
@@ -58,6 +62,13 @@ pub struct PlannedItem {
     /// 其余计划项的形状不变。
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub delisted: bool,
+    /// 作者钉的版本比实例里那份新、落盘时要换掉的旧文件（启用态文件名）；没有要换的为 `None`，不序列化。
+    /// 前置只有在这里写明了才换掉现有的文件，其余一律保留原来那份。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
+    /// 这一版是作者钉的：钉它的那个文件名。只在后端流转，落盘时没有照办要在说明里写出是谁钉的。
+    #[serde(skip)]
+    pub pinned_by: Option<String>,
 }
 
 /// 计划里某一项声明、实例里还没有的可选前置：装不装由玩家勾选。
@@ -212,6 +223,8 @@ pub enum SkipNote {
     HeldBack { project: String, file_name: String },
     /// 现有的版本比 `file_name` 指定的新，没有换。
     PinOlderThanInstalled { project: String, file_name: String },
+    /// 落盘前才按 Mod 标识认出实例里已有它，与 `file_name` 指定的版本比不出新旧，没有换。
+    KeptExisting { project: String, file_name: String },
     /// `file_name` 指定的版本不适配这个实例，已改用适配的版本。
     PinIncompatible { project: String, file_name: String },
     /// 可选前置的声明没有工程标识：无从列给玩家勾选。有标识的进 [`InstallPlan::optional`]。
@@ -242,6 +255,7 @@ impl SkipNote {
                 | SkipNote::NoCompatibleVersion { .. }
                 | SkipNote::ProjectGone { .. }
                 | SkipNote::HeldBack { .. }
+                | SkipNote::KeptExisting { .. }
         )
     }
 
@@ -256,6 +270,7 @@ impl SkipNote {
             | SkipNote::ProjectGone { project }
             | SkipNote::HeldBack { project, .. }
             | SkipNote::PinOlderThanInstalled { project, .. }
+            | SkipNote::KeptExisting { project, .. }
             | SkipNote::PinIncompatible { project, .. } => Some(project),
             SkipNote::Incompatible { project, .. }
             | SkipNote::Embedded { project, .. }
@@ -325,6 +340,8 @@ impl PlannedItem {
             required_by,
             already_satisfied,
             delisted: false,
+            replaces: None,
+            pinned_by: None,
         }
     }
 
@@ -361,7 +378,23 @@ impl PlannedItem {
             required_by: Some(required_by),
             already_satisfied: true,
             delisted: true,
+            replaces: None,
+            pinned_by: None,
         }
+    }
+}
+
+/// mods 目录的扫描结果，一份计划里第一次要看已装的 jar 时才扫，之后复用。
+#[derive(Default)]
+struct InstalledJars(Option<Vec<InstalledMod>>);
+
+impl InstalledJars {
+    async fn get(&mut self, dirs: &InstanceDirs) -> Result<&[InstalledMod]> {
+        let jars = match self.0.take() {
+            Some(jars) => jars,
+            None => scan_installed(dirs).await?,
+        };
+        Ok(self.0.insert(jars))
     }
 }
 
@@ -378,6 +411,8 @@ impl Petalfall {
     /// 已装的不列，其余列进 [`InstallPlan::optional`]；勾选了的从去重开始与必需前置走同一段，`required_by`
     /// 是声明它的那一项。对不上任何一条可选声明的标识不起作用：玩家取消上一层勾选后，下一层的勾选还留在
     /// 集合里。没有勾选时只多一份清单，不多发请求。
+    ///
+    /// 认前置要扫 mods 目录，扫描会写元数据缓存，所以先以「使用」方式核对游戏目录的数据格式记号。
     pub async fn plan_install(
         &self,
         version_id: &str,
@@ -386,6 +421,7 @@ impl Petalfall {
         mod_version_id: &str,
         optional: &[String],
     ) -> Result<InstallPlan> {
+        self.guard_game_dir(GuardMode::Use).await?;
         // 先把本地事实拿全：实例不存在时在触网之前就短路。
         let instance = self.resolve_instance(version_id).await?;
         let mut facts = InstanceFacts {
@@ -395,7 +431,9 @@ impl Petalfall {
             bridged: false,
         };
         let dirs = self.instance_dirs(&instance).await?;
-        let ledger = self.ledger_store(version_id).load().await?;
+        // 这份拷贝只供本次计划用：认出来的前置记进它，不写回卷宗。
+        let mut ledger = self.ledger_store(version_id).load().await?;
+        let mut jars = InstalledJars::default();
 
         // 主项按版本 id 精确取（单版本端点），不做择优、也不带实例过滤：玩家在版本下拉里选了哪个就是
         // 哪个。带上过滤条件会把他刻意选的「不完全匹配但想试试」的版本筛没，然后报一句「版本不存在」。
@@ -453,7 +491,8 @@ impl Petalfall {
                                     &dep_project,
                                     &facts,
                                     &ledger,
-                                    &dirs.mods_dir,
+                                    &dirs,
+                                    &mut jars,
                                 )
                                 .await?
                             }
@@ -494,6 +533,28 @@ impl Petalfall {
                         if !visited.insert(dep_project.clone()) {
                             continue;
                         }
+                        self.adopt_installed_copy(
+                            platform,
+                            &dep_project,
+                            &facts,
+                            &dirs,
+                            &mut jars,
+                            &mut ledger,
+                        )
+                        .await?;
+                        let existing = installed_version(
+                            &ledger,
+                            &dirs.mods_dir,
+                            platform,
+                            &dep_project,
+                            None,
+                        )
+                        .await?
+                        .map(|entry| entry.file_name.clone());
+                        // 实例里已装着的可选前置本来就不列给玩家；这一份是他勾选之后才认出来的，同样不动。
+                        if dep.kind == DependencyKind::Optional && existing.is_some() {
+                            author_pin = None;
+                        }
                         if let Some(wanted) = author_pin
                             && held_back(&ledger, &dirs.mods_dir, platform, &dep_project, wanted)
                                 .await?
@@ -517,7 +578,18 @@ impl Petalfall {
                         notes.extend(rejected.map(|rejection| {
                             rejection.note(dep_project.clone(), version.file_name.clone())
                         }));
-                        children.extend(resolved.into_child(&version.project_id, &mut notes));
+                        let Some(mut child) = resolved.into_child(&version.project_id, &mut notes)
+                        else {
+                            continue;
+                        };
+                        if !child.already_satisfied {
+                            // 实例里已有却仍要装的，只有作者钉的版本更新这一种。
+                            child.replaces = existing;
+                            child.pinned_by = author_pin
+                                .filter(|pin| *pin == child.version.version_id)
+                                .map(|_| version.file_name.clone());
+                        }
+                        children.push(child);
                     }
                     DependencyKind::Incompatible => notes.push(SkipNote::Incompatible {
                         file_name: version.file_name.clone(),
@@ -724,6 +796,83 @@ impl Petalfall {
         }
         repair.unresolved.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(repair)
+    }
+
+    /// 认出实例里已有、却没有 `platform` 来源记录的同一个前置（从别的平台装的、整合包自带的、手动放进来的），按它在
+    /// `platform` 上的身份记进 `ledger`。之后的已装判定、更新设置与防降级都照同平台的记录走，不用各认一遍。
+    ///
+    /// 平台的版本信息里没有 Mod 标识，能对的只有文件：同一份发布传到两个平台时文件名相同，内容却常因平台改写而
+    /// 不同，所以先比文件名，玩家改过名的再比卷宗记着的 SHA-1。对不上的留给落位层按 Mod 标识认。
+    ///
+    /// 没有这样的文件时不发请求。更新设置跟着这个 Mod 走，照旧保留。
+    async fn adopt_installed_copy(
+        &self,
+        platform: Platform,
+        dep_project: &str,
+        facts: &InstanceFacts,
+        dirs: &InstanceDirs,
+        jars: &mut InstalledJars,
+        ledger: &mut Ledger,
+    ) -> Result<()> {
+        if installed_version(ledger, &dirs.mods_dir, platform, dep_project, None)
+            .await?
+            .is_some()
+        {
+            return Ok(());
+        }
+        // 已记着本平台别的工程的 jar 身份是定的，不会是它。
+        let unclaimed: Vec<&InstalledMod> = jars
+            .get(dirs)
+            .await?
+            .iter()
+            .filter(|jar| {
+                ledger
+                    .find(ledger_key(&jar.file_name))
+                    .is_none_or(|entry| entry.platform != platform)
+            })
+            .collect();
+        if unclaimed.is_empty() {
+            return Ok(());
+        }
+        let Some(releases) = self
+            .dependency_candidates(platform, dep_project, facts, &facts.mod_loaders.all)
+            .await?
+        else {
+            return Ok(());
+        };
+        let found = unclaimed.into_iter().find_map(|jar| {
+            let key = ledger_key(&jar.file_name);
+            let known = ledger.find(key);
+            let sha1 = known.and_then(|entry| entry.sha1.as_deref());
+            let release = releases.iter().find(|release| {
+                release.file_name.eq_ignore_ascii_case(key)
+                    || (sha1.is_some() && release.sha1.as_deref() == sha1)
+            })?;
+            Some(LedgerEntry {
+                file_name: key.to_owned(),
+                platform,
+                project_id: dep_project.to_owned(),
+                version_id: release.version_id.clone(),
+                version_number: Some(release.version_number.clone()),
+                title: known.and_then(|entry| entry.title.clone()),
+                icon_url: known.and_then(|entry| entry.icon_url.clone()),
+                sha1: release.sha1.clone(),
+                installed_at: known.map_or(jar.modified_ms / 1000, |entry| entry.installed_at),
+                installed_as_dependency_of: known
+                    .and_then(|entry| entry.installed_as_dependency_of.clone()),
+                update_hold: known.and_then(|entry| entry.update_hold.clone()),
+            })
+        });
+        if let Some(entry) = found {
+            tracing::debug!(
+                file = %entry.file_name,
+                project_id = dep_project,
+                version_id = %entry.version_id,
+                "实例里已有这个前置，按文件认出"
+            );
+            ledger.upsert(entry);
+        }
+        Ok(())
     }
 
     /// 解析一条必需依赖，连同作者钉的版本没被采用的原因（有的话）一起交回。
@@ -969,13 +1118,15 @@ fn bridge_stand_in(
 ///
 /// Fabric Mod 写的前置是 Fabric API，而 Quilt 上这个位置由 QFAPI 占着：它声明自己提供 fabric-api。
 /// Quilt 实例放行只标 fabric 的版本，按原样解析会把 Fabric API 本体装进来，所以在解析之前换掉。实例里
-/// 已经装着 Fabric API 时不换，再添一份 QFAPI 只会重复加载。工程 id 只记了 Modrinth 的。
+/// 已经装着 Fabric API 时不换，再添一份 QFAPI 只会重复加载；卷宗里没有本平台记录的按 Mod 标识认，QFAPI 与它
+/// 标识不同，落位层认不出这种重复。工程 id 只记了 Modrinth 的。
 async fn quilt_stand_in(
     platform: Platform,
     dep_project: &str,
     facts: &InstanceFacts,
     ledger: &Ledger,
-    mods_dir: &Path,
+    dirs: &InstanceDirs,
+    jars: &mut InstalledJars,
 ) -> Result<Option<&'static str>> {
     if platform != Platform::Modrinth
         || dep_project != FABRIC_API_PROJECT
@@ -983,10 +1134,19 @@ async fn quilt_stand_in(
     {
         return Ok(None);
     }
-    let has_fabric_api = installed_version(ledger, mods_dir, platform, dep_project, None)
+    let has_fabric_api = installed_version(ledger, &dirs.mods_dir, platform, dep_project, None)
         .await?
-        .is_some();
+        .is_some()
+        || jars.get(dirs).await?.iter().any(is_fabric_api);
     Ok((!has_fabric_api).then_some(QFAPI_PROJECT))
+}
+
+/// 这个已装文件是不是 Fabric API 本体。它的 Mod 标识早年是 `fabric`，后来改成 `fabric-api`。
+fn is_fabric_api(installed: &InstalledMod) -> bool {
+    installed
+        .metadata
+        .as_ref()
+        .is_some_and(|meta| matches!(meta.mod_id.as_str(), "fabric-api" | "fabric"))
 }
 
 /// 这个错误说的是不是工程在平台上已经没有了。
@@ -1279,6 +1439,8 @@ mod tests {
                     required_by: None,
                     already_satisfied: false,
                     delisted: false,
+                    replaces: None,
+                    pinned_by: None,
                 },
                 PlannedItem {
                     version: version("P7dR8mSH", "QwErTyUi"),
@@ -1287,6 +1449,8 @@ mod tests {
                     required_by: Some("AANobbMI".to_owned()),
                     already_satisfied: true,
                     delisted: false,
+                    replaces: None,
+                    pinned_by: None,
                 },
             ],
             optional: vec![OptionalDependency {
@@ -1315,6 +1479,8 @@ mod tests {
         assert_eq!(json["items"][1]["required_by"], "AANobbMI");
         assert_eq!(json["items"][1]["already_satisfied"], true);
         assert_eq!(json["items"][1]["title"], serde_json::Value::Null);
+        // 没有要换的旧文件时整个键不出现，前端据此判断。
+        assert!(json["items"][0].get("replaces").is_none());
         assert_eq!(
             json["optional"],
             serde_json::json!([
@@ -2292,6 +2458,36 @@ mod tests {
         assert!(plan.items[1].already_satisfied);
     }
 
+    /// Quilt 实例里的 Fabric API 没有来源记录、文件名也对不上平台：照样不换成 QFAPI。两者标识不同，落盘时认不出
+    /// 重复，换了就是两份一起加载。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn quilt_instance_recognizes_an_unrecorded_fabric_api_by_its_mod_id() {
+        use std::io::Write;
+
+        let server = MockServer::start().await;
+        mount_quilt_dependency_case(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        put_quilt_instance(tmp.path(), "1.20.1-quilt").await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+        let mods_dir = petalfall.resolve_mods_dir("1.20.1-quilt").await.unwrap();
+        tokio::fs::create_dir_all(&mods_dir).await.unwrap();
+        let mut zip =
+            zip::ZipWriter::new(std::fs::File::create(mods_dir.join("from-a-pack.jar")).unwrap());
+        zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(br#"{"schemaVersion":1,"id":"fabric-api","version":"0.92.2"}"#)
+            .unwrap();
+        zip.finish().unwrap();
+
+        let plan = petalfall
+            .plan_install("1.20.1-quilt", Platform::Modrinth, "appleskin", "v1", &[])
+            .await
+            .unwrap();
+
+        assert_eq!(plan.items.len(), 2);
+        assert_eq!(plan.items[1].version.project_id, FABRIC_API_PROJECT);
+    }
+
     /// Fabric 实例照旧：前置就是 Fabric API，不会被换成 QFAPI。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn fabric_instance_never_swaps_fabric_api_for_qfapi() {
@@ -3188,6 +3384,201 @@ mod tests {
         let dep = &plan.items[1];
         assert_eq!(dep.version.version_id, "pinned");
         assert!(!dep.already_satisfied);
+        // 落盘时只换计划写明的这一份。
+        assert_eq!(dep.replaces.as_deref(), Some("fabric-api.jar"));
+        assert_eq!(dep.pinned_by.as_deref(), Some("appleskin-v1.jar"));
+        assert!(plan.skipped.is_empty());
+    }
+
+    /// 主 Mod 要 geckolib，依赖声明是 `dep`；平台上有 2025 年的 `current` 与 2026 年的 `latest` 两版。实例里放着
+    /// `file_name`，卷宗记录是 `record`（`None` 是没有来源记录）。返回算出的计划，以及算完后盘上的卷宗。
+    async fn plan_over_a_foreign_geckolib(
+        dep: &str,
+        file_name: &str,
+        record: Option<LedgerEntry>,
+        optional: &[String],
+    ) -> (InstallPlan, Ledger) {
+        let server = MockServer::start().await;
+        mount_versions(
+            &server,
+            "addon",
+            &[modrinth_version(
+                "v1",
+                "addon",
+                "2026-03-01T00:00:00Z",
+                &["1.20.1"],
+                &["fabric"],
+                dep,
+            )],
+        )
+        .await;
+        let release = |id: &str, date: &str| {
+            modrinth_version(id, "geckolib", date, &["1.20.1"], &["fabric"], "")
+        };
+        mount_versions(
+            &server,
+            "geckolib",
+            &[
+                release("current", "2025-01-01T00:00:00Z"),
+                release("latest", "2026-01-01T00:00:00Z"),
+            ],
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        put_fabric_instance(tmp.path(), "1.20.1-fabric").await;
+        let petalfall = petalfall_at(tmp.path(), server.uri());
+        let store = petalfall.ledger_store("1.20.1-fabric");
+        store
+            .save(&Ledger {
+                entries: record.into_iter().collect(),
+            })
+            .await
+            .unwrap();
+        let mods_dir = petalfall.resolve_mods_dir("1.20.1-fabric").await.unwrap();
+        tokio::fs::create_dir_all(&mods_dir).await.unwrap();
+        tokio::fs::write(mods_dir.join(file_name), b"jar")
+            .await
+            .unwrap();
+
+        let plan = petalfall
+            .plan_install("1.20.1-fabric", Platform::Modrinth, "addon", "v1", optional)
+            .await
+            .unwrap();
+        (plan, store.load().await.unwrap())
+    }
+
+    /// 记着 CurseForge 来源的 geckolib。
+    fn curseforge_geckolib(file_name: &str) -> LedgerEntry {
+        LedgerEntry {
+            platform: Platform::CurseForge,
+            ..entry(file_name, "388172", "4407429")
+        }
+    }
+
+    /// 实例里的前置是从另一个平台装的、整合包自带而没有来源记录的、停用着的，或改过名但卷宗记着 SHA-1 的：都认得
+    /// 出是同一个前置，算已满足，不换成平台上的最新版。盘上的卷宗不因此改写。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dependency_from_another_source_is_already_satisfied() {
+        let required = r#"{"project_id":"geckolib","dependency_type":"required"}"#;
+        let renamed = LedgerEntry {
+            sha1: Some("aabbcc".to_owned()),
+            ..curseforge_geckolib("前置-gecko.jar")
+        };
+        for (file_name, record, installed) in [
+            (
+                "geckolib-current.jar",
+                Some(curseforge_geckolib("geckolib-current.jar")),
+                Some("current"),
+            ),
+            ("geckolib-current.jar", None, Some("current")),
+            ("geckolib-current.jar.disabled", None, Some("current")),
+            // 夹具里两版的 SHA-1 相同，只看得出是这个工程。
+            ("前置-gecko.jar", Some(renamed), None),
+        ] {
+            let before: Vec<LedgerEntry> = record.clone().into_iter().collect();
+            let (plan, ledger) =
+                plan_over_a_foreign_geckolib(required, file_name, record, &[]).await;
+
+            assert_eq!(plan.items.len(), 2, "{file_name}");
+            let dep = &plan.items[1];
+            assert_eq!(dep.version.project_id, "geckolib", "{file_name}");
+            assert!(dep.already_satisfied, "{file_name}");
+            assert_eq!(dep.replaces, None, "{file_name}");
+            if let Some(installed) = installed {
+                assert_eq!(dep.version.version_id, installed, "{file_name}");
+            }
+            assert!(plan.skipped.is_empty(), "{file_name}: {:?}", plan.skipped);
+            assert_eq!(ledger.entries, before, "{file_name}");
+        }
+    }
+
+    /// 文件名对不上平台上的任何一版：计划认不出，照常列成要装，也不说要换掉谁，由落位层按 Mod 标识认。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unrecognized_copy_leaves_the_dependency_pending_without_a_replacement() {
+        let (plan, _) = plan_over_a_foreign_geckolib(
+            r#"{"project_id":"geckolib","version_id":"latest","dependency_type":"required"}"#,
+            "gecko-custom-build.jar",
+            Some(curseforge_geckolib("gecko-custom-build.jar")),
+            &[],
+        )
+        .await;
+
+        let dep = &plan.items[1];
+        assert_eq!(dep.version.version_id, "latest");
+        assert!(!dep.already_satisfied);
+        assert_eq!(dep.replaces, None);
+        assert_eq!(dep.pinned_by.as_deref(), Some("addon-v1.jar"));
+    }
+
+    /// 作者钉了版本时，防降级、更新设置与「钉的更新就换」对别的平台装来的那份同样成立。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn author_pin_is_judged_against_a_copy_from_another_platform() {
+        let pin = |id: &str| {
+            format!(
+                r#"{{"project_id":"geckolib","version_id":"{id}","dependency_type":"required"}}"#
+            )
+        };
+        let newer = "geckolib-latest.jar";
+        let (plan, _) = plan_over_a_foreign_geckolib(
+            &pin("current"),
+            newer,
+            Some(curseforge_geckolib(newer)),
+            &[],
+        )
+        .await;
+        assert_eq!(plan.items[1].version.version_id, "latest");
+        assert!(plan.items[1].already_satisfied);
+        assert_eq!(
+            plan.skipped,
+            vec![SkipNote::PinOlderThanInstalled {
+                project: "geckolib".to_owned(),
+                file_name: "addon-v1.jar".to_owned(),
+            }]
+        );
+
+        let older = "geckolib-current.jar";
+        let (plan, _) = plan_over_a_foreign_geckolib(
+            &pin("latest"),
+            older,
+            Some(curseforge_geckolib(older)),
+            &[],
+        )
+        .await;
+        assert_eq!(plan.items[1].version.version_id, "latest");
+        assert!(!plan.items[1].already_satisfied);
+        assert_eq!(plan.items[1].replaces.as_deref(), Some(older));
+
+        let held = LedgerEntry {
+            update_hold: Some(UpdateHold::Ignored),
+            ..curseforge_geckolib(older)
+        };
+        let (plan, _) = plan_over_a_foreign_geckolib(&pin("latest"), older, Some(held), &[]).await;
+        assert_eq!(plan.items[1].version.version_id, "current");
+        assert!(plan.items[1].already_satisfied);
+        assert_eq!(
+            plan.skipped,
+            vec![SkipNote::HeldBack {
+                project: "geckolib".to_owned(),
+                file_name: "addon-v1.jar".to_owned(),
+            }]
+        );
+    }
+
+    /// 勾选的可选前置其实已从别的平台装着：作者钉了更新的版本也不换，它本来就不该问玩家。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ticked_optional_dependency_from_another_platform_is_left_alone() {
+        let file = "geckolib-current.jar";
+        let (plan, _) = plan_over_a_foreign_geckolib(
+            r#"{"project_id":"geckolib","version_id":"latest","dependency_type":"optional"}"#,
+            file,
+            Some(curseforge_geckolib(file)),
+            &["geckolib".to_owned()],
+        )
+        .await;
+
+        assert_eq!(plan.items[1].version.version_id, "current");
+        assert!(plan.items[1].already_satisfied);
         assert!(plan.skipped.is_empty());
     }
 
