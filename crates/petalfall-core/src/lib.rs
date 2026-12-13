@@ -104,6 +104,7 @@ pub mod reattach;
 pub mod redact;
 pub mod resources;
 pub mod revocation;
+pub mod screenshots;
 pub mod search;
 pub mod servers;
 pub mod session;
@@ -223,6 +224,7 @@ pub use revocation::{
     RevocationList, RevocationParseError, RevocationStatus, RevokedHash, RevokedProject,
     RevokedVersion, StoredRevocations, SwitchLevel, SwitchState, parse_revocation_list,
 };
+pub use screenshots::InstanceScreenshots;
 pub use servers::{KnownServer, ServerMonitor, ServerStatus};
 pub use session::{
     BusyReason, DuplicateSession, Finished, GameExit, GameRun, GameSessions, JavaUsed, Occupant,
@@ -255,6 +257,7 @@ pub use art::{
     CapeDraft, CapeDraftError, CapeInfo, DraftKind, DraftSkin, MAX_SKIN_FILE_BYTES, SkinDraft,
     SkinFileError, SkinFormat, prepare_skin_file,
 };
+pub use art::{ClipboardImage, RegisteredShot, clipboard_image};
 pub use auth::{
     AheadOutcome, AuthServerInfo, AuthlibLogin, AuthlibPending, RENEW_AHEAD_CHECK_EVERY,
     RENEW_AHEAD_WITHIN, RotationGate, SettledRotations, VerifyTiming,
@@ -323,6 +326,8 @@ pub use petalfall_instance::{
     PinsViolation, RecycleBin, Resolution, ResolvedIsolation, ResourcePackEntry, SettingsViolation,
     ShaderPackEntry, VersionSettings, WorldEntry, cover_image_dir, is_safe_instance_id,
 };
+
+pub use petalfall_instance::{ScreenshotFile, is_screenshot_file_name};
 
 // 各下层 crate 的错误类型：上层（命令边界）要把每一种都映射成稳定的错误码，故全部透传。
 pub use petalfall_auth::AuthError;

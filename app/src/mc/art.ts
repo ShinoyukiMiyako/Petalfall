@@ -6,6 +6,7 @@
 //   /draft/<sha1(PNG 字节)>.png      换皮肤、换披风时还没上传的草稿与换下的上一张皮肤（只在后端内存）
 //   /thumb/<sha1(远程图 URL)>        已登记并缓存的远程缩略图
 //   /cover/<sha1(本机路径)>          实例卡面的玩家图片（列实例时由后端登记）
+//   /shot/<键>、/shot-thumb/<键>      实例截图的原图与缩略图（列截图时由后端登记）
 // 材质只从玩家本机的游戏文件读取：材质源为 null（还没装任何游戏）时 artUrl 返回 null，调用方直接画回落图形，
 // 一个请求都不发。材质源版本写进 v 参数，协议响应是 immutable 缓存，换版本时旧缓存自然失效。
 
@@ -130,6 +131,18 @@ export function draftSkinUrl(key: string): string {
 export function coverImageUrl(key: string): string {
   if (!SHA1_HEX.test(key)) throw new Error(`卡面图片的取图键不是 40 位小写十六进制：${key}`);
   return `${texOrigin()}/cover/${key}`;
+}
+
+/** 实例截图的原图：键由截图列表给出（后端登记时算好）。 */
+export function shotUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`截图的取图键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/shot/${key}`;
+}
+
+/** 实例截图的缩略图：长边不超过 480 的 JPEG，由后端第一次取时生成并缓存。 */
+export function shotThumbUrl(key: string): string {
+  if (!SHA1_HEX.test(key)) throw new Error(`截图的取图键不是 40 位小写十六进制：${key}`);
+  return `${texOrigin()}/shot-thumb/${key}`;
 }
 
 /** 远程缩略图在协议里的地址。只接受 http(s) 地址；地址要先经后端登记、下载进缓存才取得到。 */

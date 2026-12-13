@@ -91,6 +91,11 @@ const INVALID_ARGUMENT: ErrorText = byKind(
     bad_proxy_address: withDetail({ url: "text" }, ({ url }) => `“${url}” isn't a valid proxy address. Check the host and the port.`, "The proxy address isn't valid. Check the host and the port."),
     java_missing: withDetail({ path: "text" }, ({ path }) => `${path} no longer exists. Choose another Java.`, "This Java no longer exists. Choose another one."),
     world_missing: withDetail({ world: "text" }, ({ world }) => `The world “${world}” doesn't exist.`, "The world doesn't exist."),
+    screenshot_missing: withDetail(
+      { file_name: "text" },
+      ({ file_name }) => `The screenshot ${file_name} no longer exists. It may have been moved or deleted.`,
+      "The screenshot no longer exists. It may have been moved or deleted.",
+    ),
     not_launcher_output: `Only files created by ${APP_NAME_EN} can be shown in their folder. The file may have been moved or deleted.`,
     dest_parent_missing: "The folder to export to doesn't exist.",
     dest_inside_world: "A world can't be exported into its own folder. Choose another location.",
@@ -159,6 +164,7 @@ export const BACKEND_ERROR_TEXT = {
   platform_unsupported: "This isn't supported on the current operating system. Microsoft sign-in credentials can only be encrypted on Windows.",
   memory_unavailable: "Couldn't read the memory information of this computer.",
   open_failed: withDetail({ path: "text" }, ({ path }) => `Couldn't open ${path}.`, withDetail({ url: "text" }, ({ url }) => `Couldn't open ${url}.`, "Couldn't open the folder or link.")),
+  clipboard_failed: "Couldn't copy to the clipboard. Another program may be using it. Try again later.",
 
   // ---------------------------------------------------------------- 配置
   config_io: withDetail({ path: "text" }, ({ path }) => `Couldn't read or write the settings file ${path}.`, "Couldn't read or write the settings file."),

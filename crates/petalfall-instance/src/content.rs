@@ -160,7 +160,7 @@ fn read_content(working_dir: &Path) -> Result<InstanceContent> {
 }
 
 /// 目录项；目录不存在返回 `None`。
-fn read_dir_entries(dir: &Path) -> Result<Option<Vec<std::fs::DirEntry>>> {
+pub(crate) fn read_dir_entries(dir: &Path) -> Result<Option<Vec<std::fs::DirEntry>>> {
     let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),

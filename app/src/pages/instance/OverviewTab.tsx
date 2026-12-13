@@ -103,6 +103,7 @@ import { brokenBlockReason, type InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
 import { RECOVER_WORLD_COPY } from "./recover-copy";
 import { RecoverWorldsModal } from "./RecoverWorldsModal";
+import { ShotsCard } from "./ShotsCard";
 import { SIGNED_PACK_COPY } from "./signed-pack-copy";
 import { useWorldOps, WorldBackupsModal, worldRef, type WorldRef } from "./WorldBackupsModal";
 import { UpdatePreviewModal } from "./UpdatePreviewModal";
@@ -178,6 +179,7 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
         <ModsPeekCard inst={inst} queryId={queryId} mods={mods} updates={updates} ops={ops} onTab={onTab} />
         <PacksCard inst={inst} content={content} />
       </div>
+      <ShotsCard instanceId={inst.id} queryId={queryId} ops={ops} />
     </div>
   );
 }

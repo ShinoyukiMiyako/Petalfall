@@ -16,6 +16,8 @@
 //! 新增 managed state 同样写在 setup 里本领域的分块内。
 
 mod channel_handoff;
+#[cfg(windows)]
+mod clipboard;
 mod commands;
 mod data_gate;
 mod drop;
@@ -381,6 +383,12 @@ pub fn run() {
             // -- hidden_versions --
             commands::hidden_versions::list_hidden_versions,
             commands::hidden_versions::delete_hidden_version,
+            // -- screenshots --
+            commands::screenshots::list_screenshots,
+            commands::screenshots::reveal_screenshot,
+            commands::screenshots::copy_screenshot,
+            commands::screenshots::set_screenshot_as_cover,
+            commands::screenshots::trash_screenshots,
             // -- launch --
             commands::launch::launch_game,
             commands::launch::stop_game,

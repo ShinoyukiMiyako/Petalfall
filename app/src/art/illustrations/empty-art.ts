@@ -31,6 +31,8 @@ export const EMPTY_SCENES = {
   compass: { category: "empty", glyph: { icon: "compass" } },
   /** 没有存档。 */
   map: { category: "empty", glyph: { icon: "world" } },
+  /** 没有截图。 */
+  photo: { category: "empty", glyph: { icon: "image" } },
   /** 原版实例没有 Mod。 */
   book: { category: "empty", glyph: { art: "art-book" } },
   /** 还没装 Mod。 */

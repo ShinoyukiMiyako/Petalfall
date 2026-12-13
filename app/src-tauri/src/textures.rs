@@ -71,7 +71,7 @@ pub async fn refresh_on_success<T, E>(app: &AppHandle, outcome: &Result<T, E>) {
     }
 }
 
-/// 删掉不再被任何账户引用的皮肤与披风缓存，以及过期缩略图。读不了账户库时皮肤与披风都跳过并记 warn：
+/// 删掉不再被任何账户引用的皮肤与披风缓存，以及过期的远程缩略图与截图缩略图。读不了账户库时皮肤与披风都跳过并记 warn：
 /// 不知道哪些地址还在用，清了就会删掉正在用的图。
 async fn prune_caches(app: &AppHandle) {
     let service = app.state::<TextureService>();
@@ -90,6 +90,7 @@ async fn prune_caches(app: &AppHandle) {
         }
     }
     service.prune_thumbs().await;
+    service.prune_shot_thumbs().await;
 }
 
 /// 各账户档案里记着的皮肤与披风地址：清理缓存时只留这些地址对应的文件。

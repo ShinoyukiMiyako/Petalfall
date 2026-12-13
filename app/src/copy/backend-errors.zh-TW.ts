@@ -85,6 +85,7 @@ const INVALID_ARGUMENT: ErrorText = byKind(
     bad_proxy_address: withDetail({ url: "text" }, ({ url }) => `代理伺服器位址「${url}」無效，請檢查主機與連接埠`, "代理伺服器位址無效，請檢查主機與連接埠"),
     java_missing: withDetail({ path: "text" }, ({ path }) => `${path} 已不存在，請選擇其他 Java`, "此 Java 已不存在，請選擇其他 Java"),
     world_missing: withDetail({ world: "text" }, ({ world }) => `存檔「${world}」不存在`, "此存檔不存在"),
+    screenshot_missing: withDetail({ file_name: "text" }, ({ file_name }) => `螢幕截圖 ${file_name} 已不存在，可能已移動或刪除`, "此螢幕截圖已不存在，可能已移動或刪除"),
     not_launcher_output: `只能定位由${APP_NAME_ZH_TW}產生的檔案。檔案可能已移動或刪除`,
     dest_parent_missing: "匯出位置所在的資料夾不存在",
     dest_inside_world: "不能匯出到此存檔自身的資料夾中，請選擇其他位置",
@@ -139,6 +140,7 @@ export const BACKEND_ERROR_TEXT = {
   platform_unsupported: "目前的作業系統不支援此功能。Microsoft 登入憑證只能在 Windows 上加密",
   memory_unavailable: "無法讀取此電腦的記憶體資訊",
   open_failed: withDetail({ path: "text" }, ({ path }) => `無法開啟 ${path}`, withDetail({ url: "text" }, ({ url }) => `無法開啟 ${url}`, "無法開啟資料夾或連結")),
+  clipboard_failed: "無法複製到剪貼簿，剪貼簿可能正被其他程式使用。請稍後再試",
 
   // ---------------------------------------------------------------- 配置
   config_io: withDetail({ path: "text" }, ({ path }) => `無法讀寫設定檔 ${path}`, "無法讀寫設定檔"),

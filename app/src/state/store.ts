@@ -119,6 +119,7 @@ import * as packSignedIpc from "../ipc/pack-signed";
 import * as pluginsIpc from "../ipc/plugins";
 import * as shortcutsIpc from "../ipc/shortcuts";
 import type { ExternalLaunchDto } from "../ipc/shortcuts";
+import * as screenshotsIpc from "../ipc/screenshots";
 import { completeFirstRun, isFirstRun, listPinnedServers, setPinnedServerInstance, setPinnedServers, type PinnedServerDto } from "../ipc/system";
 import * as tasksIpc from "../ipc/tasks";
 import type { CoreEvent } from "../ipc/tasks";
@@ -656,6 +657,8 @@ export interface LauncherActions {
    * 排同一条读改写链；完成后实例设置的查询失效、实例列表重扫（取图键只由列表给出）。失败原样抛给调用方。
    */
   importCoverImage(id: string, slot: instancesIpc.CoverImageSlotDto, path: string): Promise<InstanceSettings>;
+  /** 把实例的一张截图用作卡面背景，排队、失效与重扫同 importCoverImage。 */
+  setScreenshotAsCover(id: string, fileName: string): Promise<InstanceSettings>;
   /** reinstallLoader：把加载器原样重装一遍，走同一个补全任务；游戏版本、Mod、配置与存档都不变。 */
   repairInstance(id: string, opts?: { launchAfter?: boolean; reinstallLoader?: boolean }): Promise<void>;
   /**
@@ -4765,6 +4768,13 @@ export class LauncherStore {
         // 导入也写实例设置：与设置的读改写交错时，读改写拿导入之前读到的设置写回会冲掉新图的文件名，
         // 后端保存后随即清掉这张不再被引用的新图，所以排进同一条链
         const saved = await store.queueInstanceSettings(id, async () => instanceSettingsFromDto(await instancesIpc.importCoverImage(id, slot, path)));
+        invalidateResources(`settings:${id}`);
+        await store.fetchInstances();
+        return saved;
+      },
+      async setScreenshotAsCover(id, fileName) {
+        // 同 importCoverImage：写的是同一份实例设置，排进同一条读改写链
+        const saved = await store.queueInstanceSettings(id, async () => instanceSettingsFromDto(await screenshotsIpc.setScreenshotAsCover(id, fileName)));
         invalidateResources(`settings:${id}`);
         await store.fetchInstances();
         return saved;

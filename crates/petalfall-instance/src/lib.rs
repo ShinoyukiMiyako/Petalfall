@@ -14,6 +14,7 @@
 //! - [`folder`]：官方启动器的游戏目录位置。
 //! - [`discovery`]：`versions/` 扫描与单版本读取（含加载器探测、出错版本单列与解析缓存）。
 //! - [`naming`]：实例名称规则与实例 id 的路径安全检查。
+//! - [`screenshots`]：截图的列表。
 //! - [`settings`]：实例设置（介绍 / 封面 / 隔离覆盖 / 内存 / Java / JVM 参数 / 窗口）持久化。
 //! - [`marker`]：安装与修复的未完成标记。
 //! - [`isolation`]：版本隔离档位、版本级覆盖、已有 mods/saves 强制隔离与工作目录产出。
@@ -36,6 +37,7 @@ pub mod level;
 pub mod marker;
 pub mod naming;
 pub mod pack_settings;
+pub mod screenshots;
 pub mod settings;
 pub mod trash;
 pub mod world_backup;
@@ -86,6 +88,8 @@ pub use content::{
 pub use pack_settings::{PackKind, is_pack_active, reselect_packs, selected_packs};
 
 pub use level::{GameMode, LevelSummary};
+
+pub use screenshots::{SCREENSHOTS_DIR, ScreenshotFile, is_screenshot_file_name, list_screenshots};
 
 pub use trash::{Disposer, RecycleBin};
 

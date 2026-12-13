@@ -14,6 +14,7 @@
 //! - 远程皮肤、披风与缩略图：按 `sha1(url)` 缓存在 `<缓存目录>/skins`、`<缓存目录>/capes`、`<缓存目录>/thumbs`。
 //!   披风只认 64 × 32。
 //! - 卡面图片：玩家给实例卡面选的图片存在实例自己的目录里，列实例时按 `sha1(路径)` 登记给 `/cover/`。
+//! - 截图：列截图时按文件登记给 `/shot/` 与 `/shot-thumb/`，缩略图缓存在 `<缓存目录>/shots`（见 `shots`）。
 //! - 皮肤草稿：玩家选的本机皮肤图与披风图重新编码后共用一张表，只在内存里留最近几张，连同每个账户换下的那张
 //!   皮肤，按字节的 SHA-1 登记给 `/draft/`，不落盘。
 //!
@@ -26,6 +27,7 @@ mod download;
 mod image_rules;
 mod lru;
 mod remote;
+mod shots;
 mod skin_file;
 mod source;
 pub mod whitelist;
@@ -41,6 +43,7 @@ pub use catalog::{BlockCatalog, CatalogBlock};
 pub use default_skin::{DefaultSkin, DefaultSkinSet, default_skin};
 pub use download::{ArtDownloadProgress, ArtDownloadStage};
 pub use remote::{THUMB_HOSTS, ThumbError};
+pub use shots::{ClipboardImage, RegisteredShot, clipboard_image};
 pub use skin_file::{
     DraftKind, MAX_SKIN_FILE_BYTES, SkinDraft, SkinFileError, SkinFormat, prepare_skin_file,
 };
@@ -216,6 +219,7 @@ struct State {
     capes: HashMap<String, PathBuf>,
     thumbs: HashMap<String, PathBuf>,
     covers: HashMap<String, PathBuf>,
+    shots: HashMap<String, shots::Shot>,
     /// 草稿表，最新登记的在队尾，至多 [`MAX_DRAFTS`] 张。
     drafts: VecDeque<(String, DraftSkin)>,
     /// 每个账户换下的那张皮肤：账户 uuid 到（键，图）。不进草稿轮换，换了几张新图也还能换回。
@@ -232,6 +236,8 @@ struct Inner {
     /// 准备披风（读缓存或下载、落盘、登记）持读锁，清理披风缓存持写锁。清理按登记表决定留哪些，不排开的话，
     /// 一张刚落盘、还没登记的披风会被当成没人用的删掉。
     capes_io: tokio::sync::RwLock<()>,
+    /// 同时出截图缩略图的名额。
+    shot_jobs: tokio::sync::Semaphore,
 }
 
 /// 原版材质服务。
@@ -270,7 +276,7 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 impl TextureService {
-    /// `cache_root` 是缓存根目录（其下建 vanilla-art、skins、capes、thumbs），`http` 用于下载远程皮肤、披风与缩略图。
+    /// `cache_root` 是缓存根目录（其下建 vanilla-art、skins、capes、thumbs、shots），`http` 用于下载远程皮肤、披风与缩略图。
     pub fn new(cache_root: PathBuf, http: reqwest::Client) -> Self {
         Self::with_parts(cache_root, http, PanoramaSpec::default(), default_opener())
     }
@@ -297,11 +303,13 @@ impl TextureService {
                     capes: HashMap::new(),
                     thumbs: HashMap::new(),
                     covers: HashMap::new(),
+                    shots: HashMap::new(),
                     drafts: VecDeque::new(),
                     previous: HashMap::new(),
                 }),
                 refreshing: tokio::sync::Mutex::new(()),
                 capes_io: tokio::sync::RwLock::new(()),
+                shot_jobs: tokio::sync::Semaphore::new(shots::thumb_jobs()),
             }),
         }
     }
@@ -510,6 +518,18 @@ impl TextureService {
                 self.respond_cover(key).await
             } else {
                 TexResponse::BadRequest(format!("卡面图片路径不合法：{path}"))
+            }
+        } else if let Some(key) = path.strip_prefix("/shot/") {
+            if remote::is_cache_key(key) {
+                self.respond_shot(key).await
+            } else {
+                TexResponse::BadRequest(format!("截图路径不合法：{path}"))
+            }
+        } else if let Some(key) = path.strip_prefix("/shot-thumb/") {
+            if remote::is_cache_key(key) {
+                self.respond_shot_thumb(key).await
+            } else {
+                TexResponse::BadRequest(format!("截图缩略图路径不合法：{path}"))
             }
         } else if let Some(rest) = path.strip_prefix("/draft/") {
             match rest.strip_suffix(".png") {

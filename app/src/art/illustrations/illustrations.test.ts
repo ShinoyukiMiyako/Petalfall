@@ -179,9 +179,9 @@ describe("空状态图几何", () => {
     expect(emptyArtGeometry(72)).toMatchObject({ circle: { cx: 36, cy: 39, r: 30 }, glyph: { size: 42, x: 15, y: 18 } });
   });
 
-  it("场景目录 15 个，每个都有可描边的字形；类别决定花瓣", () => {
+  it("场景目录 16 个，每个都有可描边的字形；类别决定花瓣", () => {
     const scenes = Object.keys(EMPTY_SCENES) as EmptyScene[];
-    expect(scenes).toHaveLength(15);
+    expect(scenes).toHaveLength(16);
     for (const s of scenes) expect(sceneGlyphPath(s).length).toBeGreaterThan(10);
     expect(EMPTY_SCENES.error.category).toBe("error");
     expect(EMPTY_CATEGORIES.error).toEqual({ a: { glyph: "P2", tone: "deep" }, b: null });
