@@ -1127,9 +1127,10 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 `launch_game` 的参数 `quickPlay` 让游戏起来后直接进入存档或加入服务器，取值为 `{ kind: "singleplayer", world_dir_name }`、`{ kind: "multiplayer", address }`，普通启动传 `null`；多余的字段直接报错。`world_dir_name` 是 `saves/` 下的文件夹名，不是存档里写的显示名。
 
 - 支持与否只看版本 JSON（`petalfall-launch` 的 `quickplay.rs`，`quick_play_support`），不按版本号判断：`arguments.game` 里有以 `is_quick_play_singleplayer`、`is_quick_play_multiplayer` 为条件的参数块就置上对应 feature 并填入占位符。Realms 与记录路径两个 feature 永远不置。实例列表的 `quick_play`（`{ singleplayer, multiplayer }`，继承链断了或损坏时为 null）让前端提前禁用入口。
-- 没有这些块、但启动参数是 joptsimple 形式的版本（新式 `arguments.game`，或旧式参数里有 `--username`），多人改为追加 `--server <host> --port <port>`（`legacy_server_args`）。`minecraftArguments` 的版本先拼 `--width` / `--height`，后拼 `--server` / `--port`，都在玩家自定义参数之前。单人报 `quick_play_unsupported`；更早的位置参数式版本两种都不支持。
+- 没有这些块、但启动参数是 joptsimple 形式的版本（新式 `arguments.game`，或旧式参数里有 `--username`），多人改为追加 `--server <host> --port <port>`（`legacy_server_args`）。1.16.5 及更早的版本拿到这组参数就直接连，不查 SRV 记录，所以传过去的是启动器查好的主机与端口；有参数块的版本拿到的是地址原文，由游戏自己解析。`minecraftArguments` 的版本先拼 `--width` / `--height`，后拼 `--server` / `--port`，都在玩家自定义参数之前。单人报 `quick_play_unsupported`；更早的位置参数式版本两种都不支持。
 - 校验放在校验游戏文件阶段：版本不支持报 `quick_play_unsupported`，存档不在报 `world_not_found`，存档文件夹名过不了系统代码页报 `world_name_unencodable`（`detail` 为 `version_id`、`world`、`char`，`message` 直接给玩家看，说清是哪个字符、请启动游戏后在单人列表里进入或把文件夹改名），地址写错报 `invalid_argument`（`detail.address`），不会先下载一堆文件再告诉玩家进不去。`world_name_unencodable` 的原因：java.exe 在 Windows 上按系统代码页读命令行，`--quickPlaySingleplayer` 的值里表示不了的字符（只能近似映射的也算）变成 `?`，游戏找不到存档、只在窗口里报一句世界标识符无效；参数文件与 `sun.jnu.encoding` 都绕不过去，所以提前拒绝。
 - 主页固定的服务器可以记住「加入」用的实例（`PinnedServer.instance`）。`set_pinned_server_instance(address, instance)` 按地址的身份找固定项（没写端口等于 25565），只改配置、不占实例，返回整份固定列表；不在列表里报 `server_not_pinned`，实例不存在报 `version_not_installed`。实例改名时绑定跟着改，删除时清空。
+- 服务器的 SRV 记录（`servers/srv.rs`）：主页查服务器状态与旧版本直达共用。规则照游戏自己的来：端口是 25565（没写也算）且主机是域名时，用系统的 DNS（`DnsQuery_W`）查 `_minecraft._tcp.<域名>`，查到就连记录指向的主机与端口，多条时取优先级数字最小、同级权重最大的一条；没有记录、查询出错或 1.5 秒内没有结果，照原地址连。查状态时握手里报的仍是玩家写的地址。
 
 `offlineFallback` 与 `quickPlay` 可以同时传。前端以离线方式进单人时沿用失败那一局的单人直达目标，服务器目标丢掉，按普通启动进标题画面：离线方式只保证单人游戏。
 

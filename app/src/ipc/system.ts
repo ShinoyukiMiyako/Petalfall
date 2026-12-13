@@ -126,7 +126,7 @@ export const probeNetwork = (): Promise<boolean> => invoke<boolean>("probe_netwo
 
 export interface PinnedServerDto {
   name: string;
-  /** host、host:port、[IPv6]:port；不写端口为 25565。 */
+  /** host、host:port、[IPv6]:port；不写端口时先看域名的 SRV 记录，没有记录为 25565。 */
   address: string;
   /** 「加入」时默认用的实例 id；没记住为 null。后端不保证它此刻还在实例列表里。 */
   instance: string | null;
@@ -179,7 +179,7 @@ export const setPinnedServerInstance = (address: string, instance: string | null
 
 export const listKnownServers = (): Promise<KnownServerDto[]> => invoke<KnownServerDto[]>("list_known_servers");
 
-/** 查询状态，结果与入参顺序一致；不给 addresses 查全部固定的服务器。单台限时 3000 ms，结果缓存 60 s。 */
+/** 查询状态，结果与入参顺序一致；不给 addresses 查全部固定的服务器。没写端口的域名先查 SRV 记录（限时 1500 ms），随后单台限时 3000 ms，结果缓存 60 s。 */
 export const pingServers = (addresses?: string[]): Promise<ServerStatusDto[]> =>
   invoke<ServerStatusDto[]>("ping_servers", { addresses });
 

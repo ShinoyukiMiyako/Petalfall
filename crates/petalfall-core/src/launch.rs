@@ -28,12 +28,12 @@ use petalfall_instance::{
 use petalfall_java::{DetectSource, JavaInstallation, select_for_major};
 use petalfall_launch::logfile::{SessionOutcome, logs_dir};
 use petalfall_launch::{
-    AuthValues, AuthlibInjector, CommandBuilder, GamePaths, GameSession, JvmMemoryIssue,
-    LaunchCommand, LauncherLevel, LogBatchSink, LogSource, MemoryConfig, PathWarning,
-    QuickPlayMode, QuickPlayTarget, SessionClock, SessionLog, SyncProvider, effective_max_heap_mb,
-    estimate_memory, jvm_memory_issue, long_player_name, non_ascii_path_at_risk,
-    path_char_outside_code_page, path_warnings, player_name_chars_rejected, quick_play_support,
-    required_java_major, sync_folder, sync_roots_from_env,
+    AuthValues, AuthlibInjector, CommandBuilder, FEATURE_MULTIPLAYER, GamePaths, GameSession,
+    JvmMemoryIssue, LaunchCommand, LauncherLevel, LogBatchSink, LogSource, MemoryConfig,
+    PathWarning, QuickPlayMode, QuickPlayTarget, SessionClock, SessionLog, SyncProvider,
+    effective_max_heap_mb, estimate_memory, has_feature_block, jvm_memory_issue, long_player_name,
+    non_ascii_path_at_risk, path_char_outside_code_page, path_warnings, player_name_chars_rejected,
+    quick_play_support, required_java_major, sync_folder, sync_roots_from_env,
 };
 use petalfall_modplatform::depcheck::{DependencyIssue, check_dependencies};
 use petalfall_version::{
@@ -50,6 +50,7 @@ use crate::event::{CoreEvent, DownloadProgress};
 use crate::facade::Petalfall;
 use crate::launch_cause::{LaunchCause, LaunchCauseKind};
 use crate::memory::scan_loaded_mods;
+use crate::servers::srv;
 use crate::session::{GameRun, TrialRun};
 use crate::workdir::{discovered, read_version_json};
 
@@ -1272,8 +1273,14 @@ impl Petalfall {
         }
         let quick_play = match quick_play {
             Some(quick_play) => {
-                let target =
-                    quick_play_target(&version_id, merged, &working_dir, quick_play).await?;
+                let target = quick_play_target(
+                    &version_id,
+                    merged,
+                    &working_dir,
+                    quick_play,
+                    &srv::system_lookup(),
+                )
+                .await?;
                 reporter
                     .info(match &target {
                         QuickPlayTarget::Singleplayer { world_dir_name } => {
@@ -2281,12 +2288,14 @@ fn agent_unavailable(err: crate::authlib::LatestLookupError) -> LaunchFailure {
 /// 直达目标的预检，顺序即报错的先后：版本不支持（不新增失败码，照常作为启动链路错误冒泡）、存档不在
 /// 或文件夹名不安全（复用 [`CoreError::WorldNotFound`]）、文件夹名过不了系统代码页
 /// （[`CoreError::WorldNameUnencodable`]）、地址写法不对（[`CoreError::InvalidServerAddress`]）。
-/// 不联网解析地址，也不查 SRV：没写端口的地址原样交给游戏自己解析。
+/// 不查地址连不连得上。有 Quick Play 的版本拿到的是地址原文，由游戏自己解析；走 `--server` / `--port` 的旧版本里，
+/// 1.16.5 及更早的拿到就直接连、不查 SRV 记录，所以在这里查好，把记录指向的主机与端口给它。
 async fn quick_play_target(
     version_id: &str,
     merged: &VersionJson,
     working_dir: &Path,
     quick_play: QuickPlay,
+    lookup: &srv::SrvLookup,
 ) -> Result<QuickPlayTarget, LaunchFailed> {
     let mode = quick_play.mode();
     if !quick_play_support(merged).supports(mode) {
@@ -2332,11 +2341,14 @@ async fn quick_play_target(
             Ok(QuickPlayTarget::Singleplayer { world_dir_name })
         }
         QuickPlay::Multiplayer { address } => {
-            let parsed = crate::servers::parse_server_address(&address)?;
+            let mut server = crate::servers::parse_server_address(&address)?;
+            if !has_feature_block(merged, FEATURE_MULTIPLAYER) {
+                server = srv::resolve(&server, lookup, srv::SRV_TIMEOUT).await?;
+            }
             Ok(QuickPlayTarget::Multiplayer {
                 address: address.trim().to_owned(),
-                host: parsed.host,
-                port: parsed.port,
+                host: server.host,
+                port: server.port,
             })
         }
     }
@@ -4866,7 +4878,7 @@ mod tests {
     }
 
     /// 预检得出的目标原样进命令行：新版走 Quick Play、地址不补端口；旧版换算成 --server/--port，
-    /// 没写端口时显式写 25565，IPv6 不带方括号。
+    /// 有 SRV 记录的用记录指向的主机与端口，没有的显式写 25565，IPv6 不带方括号。
     #[tokio::test]
     async fn checked_targets_reach_the_command_line() {
         let tmp = tempfile::tempdir().unwrap();
@@ -4875,12 +4887,18 @@ mod tests {
         let multiplayer = |address: &str| QuickPlay::Multiplayer {
             address: address.to_owned(),
         };
+        let lookup = srv::tests::fixed_lookup(
+            "play.example.com",
+            vec![srv::tests::record(0, 5, "node.example.net", 30001)],
+        );
 
+        // 游戏自己会查 SRV 的版本，这里不查。
         let bare = quick_play_target(
             VERSION,
             &modern,
             tmp.path(),
             multiplayer(" play.example.com "),
+            &lookup,
         )
         .await
         .unwrap();
@@ -4903,10 +4921,30 @@ mod tests {
                 .any(|a| a == "--server" || a == "--quickPlayPath")
         );
 
-        let default_port =
-            quick_play_target("1.12.2", &legacy, tmp.path(), multiplayer("mc.example.com"))
-                .await
-                .unwrap();
+        let behind_srv = quick_play_target(
+            "1.12.2",
+            &legacy,
+            tmp.path(),
+            multiplayer("play.example.com"),
+            &lookup,
+        )
+        .await
+        .unwrap();
+        let args = assembled(&legacy, Some(behind_srv)).unwrap().args;
+        assert_eq!(
+            tail(&args, 4),
+            vec!["--server", "node.example.net", "--port", "30001"]
+        );
+
+        let default_port = quick_play_target(
+            "1.12.2",
+            &legacy,
+            tmp.path(),
+            multiplayer("mc.example.com"),
+            &lookup,
+        )
+        .await
+        .unwrap();
         let args = assembled(&legacy, Some(default_port)).unwrap().args;
         assert_eq!(
             tail(&args, 4),
@@ -4918,6 +4956,7 @@ mod tests {
             &legacy,
             tmp.path(),
             multiplayer("[2001:db8::1]:25570"),
+            &lookup,
         )
         .await
         .unwrap();
