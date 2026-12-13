@@ -339,6 +339,8 @@ export const MODPACK_COPY = {
   viewBlocked: "檢視這些檔案",
   bundledJars: (n) => `包內附帶 ${n} 個 jar，未經平台驗證`,
   viewBundledJars: "檢視",
+  autoUpdate: "遊戲啟動前自動更新",
+  autoUpdateHint: "安裝完成後，將詢問是否開啟。",
 } satisfies Copy<typeof zh.MODPACK_COPY>;
 
 export const IMPORT_COPY = {

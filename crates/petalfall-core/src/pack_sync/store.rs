@@ -318,7 +318,7 @@ impl SyncState {
 pub struct PackRecord {
     pub platform: Option<Platform>,
     pub project_id: Option<String>,
-    /// 当前对齐到的版本；本地文件导入为 None。
+    /// 当前对齐到的版本；认不出来源的本地文件为 None。
     pub version: Option<VersionRef>,
     /// 包文件的 sha512 与大小。
     pub sha512: Option<String>,
@@ -329,6 +329,24 @@ pub struct PackRecord {
     pub loader: Option<PackLoader>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// 包记录 `extra` 里的键：值为真表示平台答复过没有这个包文件，打开整合包卡时不再问。
+const PACK_UNMATCHED_KEY: &str = "unmatched";
+
+impl PackRecord {
+    /// 平台是否答复过没有这个包文件。
+    pub(crate) fn is_unmatched(&self) -> bool {
+        self.extra
+            .get(PACK_UNMATCHED_KEY)
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    }
+
+    pub(crate) fn mark_unmatched(&mut self) {
+        self.extra
+            .insert(PACK_UNMATCHED_KEY.to_owned(), true.into());
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -354,7 +372,7 @@ pub struct LedgerFile {
     pub project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_id: Option<String>,
-    /// 来自哪个整合包版本 id；本地文件导入为 None。
+    /// 来自哪个整合包版本 id；认不出来源的本地文件为 None。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_version: Option<String>,
     /// 补账时玩家选了「保持不要」。

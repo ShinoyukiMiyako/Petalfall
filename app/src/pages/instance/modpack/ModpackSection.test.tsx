@@ -8,10 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../../art/illustrations/test-canvas";
 import { TASK_TOAST } from "../../../copy/flows";
 import { TOASTS_COPY } from "../../../copy/shell";
+import type { InstanceModpackDto } from "../../../ipc/instances";
 import { installModpack } from "../../../ipc/modpack";
 import { resetMocks } from "../../../ipc/mock";
 import { mockGameDir } from "../../../ipc/mock/handlers/config";
-import { setMockInstanceSignedPack } from "../../../ipc/mock/handlers/instances";
+import { mockInstanceModpack, mockInstanceSpec, setMockInstanceModpack, setMockInstanceSignedPack } from "../../../ipc/mock/handlers/instances";
 import { setMockModpackFault } from "../../../ipc/mock/handlers/modpack-sync";
 import { makeMockSignedStatus, setMockSignedStatus } from "../../../ipc/mock/handlers/pack-signed-card";
 import { FO_PROJECT_ID } from "../../../ipc/mock/modpack-sync-fixtures";
@@ -174,6 +175,13 @@ async function click(el: HTMLElement) {
 
 const taskOf = (command: string) => launcher.state.tasks.find((t) => t.instanceId === FO && t.spec.command === command);
 
+/** 把假后端里实例的整合包记录换成 modpack，游戏版本与加载器不动。 */
+function rebindMockPack(id: string, modpack: InstanceModpackDto) {
+  const spec = mockInstanceSpec(id);
+  const loader = spec.loader === null || spec.loader_version === null ? null : { kind: spec.loader, version: spec.loader_version };
+  setMockInstanceModpack(id, modpack, { mcVersion: spec.mc_version, loader });
+}
+
 beforeEach(async () => {
   resetRecorder(ipc);
   resetMocks();
@@ -284,6 +292,20 @@ describe("概览的整合包区块", () => {
     expect(callsOf(ipc, "rollback_modpack")).toEqual([expect.objectContaining({ id: FO, allowUnlisted: true })]);
     await until("回滚任务做完", () => taskOf("rollback_modpack")?.status === "done");
     await until("卡上的版本回到 6.4.1", () => kv(MODPACK_CARD_COPY.kvVersion) === "6.4.1");
+  });
+
+  it("本地文件导入的整合包：打开概览时补认一次来源，认出来后换成可更新的卡", async () => {
+    const bound = mockInstanceModpack(FO);
+    if (bound === null) throw new Error(`${FO} 应有整合包记录`);
+    rebindMockPack(FO, { ...bound, platform: null, project_id: null, version_id: null });
+    ipc.overrides.set("identify_modpack_origin", () => {
+      rebindMockPack(FO, bound);
+      return true;
+    });
+
+    await open();
+    await until("卡换成可更新的那张", () => document.querySelector(`[role="combobox"][aria-label="${MODPACK_CARD_COPY.versionLabel}"]`) !== null);
+    expect(callsOf(ipc, "identify_modpack_origin")).toEqual([{ id: FO }]);
   });
 
   it("实例不是 Modrinth 整合包时，路由带来的打开记录按概览接住后直接从路由里去掉", async () => {

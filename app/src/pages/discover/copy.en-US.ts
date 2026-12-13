@@ -353,6 +353,8 @@ export const MODPACK_COPY = {
   viewBlocked: "View these files",
   bundledJars: (n) => `${count(n, "JAR", "JARs")} included in the modpack, not verified by the platform`,
   viewBundledJars: "View",
+  autoUpdate: "Update automatically before launch",
+  autoUpdateHint: "After the installation, you'll be asked to confirm before it's turned on.",
 } satisfies Copy<typeof zh.MODPACK_COPY>;
 
 export const IMPORT_COPY = {

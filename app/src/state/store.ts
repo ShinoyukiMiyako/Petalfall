@@ -661,6 +661,8 @@ export interface LauncherActions {
   setModpackFollow(id: string, level: SettableFollowLevel): Promise<void>;
   /** 清除整合包更新留下的全部备份（旧版本与被换下的文件）；写完让整合包状态失效并通知。调用前由界面确认。 */
   clearModpackBackups(id: string): Promise<void>;
+  /** 本地文件导入的整合包补认一次平台来源；认出来时重读实例列表，整合包卡随之换成可更新的那张。 */
+  identifyModpackOrigin(id: string): Promise<void>;
   /** 把实例的设置文件存为新实例的默认设置；成功后默认设置的查询失效并通知。 */
   saveInstanceAsTemplate(id: string): Promise<void>;
   clearTemplate(): Promise<void>;
@@ -4758,6 +4760,12 @@ export class LauncherStore {
         await modpackSyncIpc.clearModpackBackups(id, "all");
         invalidateResources(modpackSyncStatusKey(id));
         store.pushToast("success", MODPACK_SYNC_COPY.cleared);
+      },
+      async identifyModpackOrigin(id) {
+        if (!(await modpackSyncIpc.identifyModpackOrigin(id))) return;
+        // 账本与跟随状态都改写过：卡换成可更新的那张时重新读
+        invalidateResources(modpackSyncStatusKey(id));
+        await store.fetchInstances();
       },
       async saveInstanceAsTemplate(id) {
         await instancesIpc.saveInstanceAsTemplate(id);

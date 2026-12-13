@@ -1817,7 +1817,8 @@ mod tests {
             dir.path().join("config.json"),
         )
         .unwrap()
-        .with_manifest_url(format!("{base}/manifest.json"));
+        .with_manifest_url(format!("{base}/manifest.json"))
+        .with_platform_bases(&base, &base);
         let facade = std::sync::Arc::new(Facade::new(petalfall));
         let registry = std::sync::Arc::new(TaskRegistry::default());
         let locks = InstanceLocks::default();
@@ -1931,7 +1932,8 @@ mod tests {
         };
         let petalfall = Petalfall::open(config, dir.to_path_buf(), dir.join("config.json"))
             .unwrap()
-            .with_manifest_url(format!("{}/manifest.json", server.uri()));
+            .with_manifest_url(format!("{}/manifest.json", server.uri()))
+            .with_platform_bases(server.uri(), server.uri());
         std::sync::Arc::new(Facade::new(petalfall))
     }
 
@@ -2279,7 +2281,8 @@ mod tests {
             dir.path().join("config.json"),
         )
         .unwrap()
-        .with_manifest_url(format!("{base}/manifest.json"));
+        .with_manifest_url(format!("{base}/manifest.json"))
+        .with_platform_bases(&base, &base);
         let facade = std::sync::Arc::new(Facade::new(petalfall));
         // 用户手里已有的原版与加载器版本：导入把它们装进这两个自然版本目录，导入出的实例继承前者、照抄后者的
         // 版本 JSON。
@@ -2431,7 +2434,8 @@ mod tests {
             dir.path().join("config.json"),
         )
         .unwrap()
-        .with_manifest_url(format!("{base}/manifest.json"));
+        .with_manifest_url(format!("{base}/manifest.json"))
+        .with_platform_bases(&base, &base);
         let facade = std::sync::Arc::new(Facade::new(petalfall));
         let registry = std::sync::Arc::new(TaskRegistry::default());
         let locks = InstanceLocks::default();

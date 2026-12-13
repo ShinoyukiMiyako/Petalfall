@@ -88,6 +88,7 @@ pub mod pack_detach;
 mod pack_fetch_curseforge;
 pub mod pack_follow;
 pub mod pack_gate;
+pub mod pack_identify;
 pub mod pack_landing;
 pub mod pack_link;
 pub mod pack_signals;
@@ -200,6 +201,7 @@ pub use pack_gate::{
     BlockCause, GateInputs, GateMode, GateResult, PackGateNotice, PackGateVerdict,
     VersionChoice as PackGateVersionChoice,
 };
+pub use pack_identify::OriginLookup;
 pub use pack_link::{
     PackLink, PackLinkError, PackLinkPreview, VersionLink, pack_hash_prefix, parse_pack_link,
 };

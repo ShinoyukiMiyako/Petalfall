@@ -61,6 +61,7 @@ use crate::instance_install::{
     MarkerSettlement, PhaseAnnouncer, PhaseCursor, now_millis, template_stage,
 };
 use crate::instances::java_readable_name;
+use crate::pack_identify::PackOrigin;
 use crate::pack_landing::{ProtectedLanding, protected_landing};
 use crate::pack_sync::hash::{Checksum, ChecksumAlgo, checksum_file};
 use crate::pack_sync::import_ledger::{ImportFacts, ImportedFile, build_import_ledger};
@@ -264,7 +265,7 @@ pub struct ModpackInstallOutcome {
 pub struct InstanceModpack {
     pub schema: u32,
     pub format: PackFormat,
-    /// 来自平台时的平台与工程、版本；来自本地文件时都为 `None`。
+    /// 平台、工程与版本：从平台装来的，或本地文件按内容认出来的；认不出的本地文件都为 `None`。
     pub platform: Option<Platform>,
     pub project_id: Option<String>,
     pub version_id: Option<String>,
@@ -375,7 +376,7 @@ impl RemoteLanding {
 /// 要先下载下来才读得到清单里的名字，而目录一旦建出来，启动、改名、删除就都能看见它。
 #[derive(Debug)]
 pub struct PreparedModpack {
-    source: ModpackSource,
+    origin: PackOrigin,
     name: String,
     pack_path: PathBuf,
     archive: PackArchive,
@@ -772,7 +773,7 @@ impl Petalfall {
     /// 文件、定下实例名并查重，把远程文件换成下载任务（CurseForge 禁止分发、落点又没被覆盖层盖住的文件在
     /// 设置打开时先拼 CDN 地址探测，能下就直接下载；还拿不到、又没认领到副本的文件在这里整体报错，认领到的
     /// 改为从暂存位复制）。
-    /// `name` 缺省用整合包自己的名字。
+    /// `name` 缺省用整合包自己的名字。本地文件另向平台问一次它是哪个版本（见 `pack_identify`），问不成不影响导入。
     ///
     /// 步骤报到读包为止；读完包把步骤表改写成确切的，报到哪随准备结果交给落盘一步接着报。
     ///
@@ -813,6 +814,7 @@ impl Petalfall {
             .await
         {
             Ok((name, archive, remote)) => {
+                let origin = self.pack_origin(source, archive.manifest.format).await?;
                 let phases = announcer.revise(import_plan(
                     source,
                     archive.manifest.loader.as_ref().map(|loader| loader.kind),
@@ -821,7 +823,7 @@ impl Petalfall {
                     self.config().new_instance_template,
                 ));
                 Ok(PreparedModpack {
-                    source: source.clone(),
+                    origin,
                     name,
                     pack_path,
                     archive,
@@ -860,7 +862,7 @@ impl Petalfall {
         events: Option<&EventSink>,
     ) -> Result<ModpackInstallOutcome> {
         let PreparedModpack {
-            source,
+            origin,
             name,
             pack_path,
             archive,
@@ -876,7 +878,7 @@ impl Petalfall {
             .import_into_new_dir(
                 &archive,
                 &pack_path,
-                &source,
+                &origin,
                 name,
                 RemotePlan {
                     downloads: remote,
@@ -1085,7 +1087,7 @@ impl Petalfall {
         &self,
         archive: &PackArchive,
         pack_path: &Path,
-        source: &ModpackSource,
+        origin: &PackOrigin,
         name: String,
         remote: RemotePlan,
         created: &InstanceDirCreated,
@@ -1123,7 +1125,7 @@ impl Petalfall {
             .populate_instance(
                 archive,
                 pack_path,
-                source,
+                origin,
                 &name,
                 &version_dir,
                 remote,
@@ -1224,7 +1226,7 @@ impl Petalfall {
         &self,
         archive: &PackArchive,
         pack_path: &Path,
-        source: &ModpackSource,
+        origin: &PackOrigin,
         name: &str,
         version_dir: &Path,
         remote: RemotePlan,
@@ -1348,7 +1350,7 @@ impl Petalfall {
         let ledger = build_import_ledger(
             version_dir,
             ImportFacts {
-                source,
+                origin,
                 manifest,
                 pack_path,
                 files,
@@ -1361,24 +1363,13 @@ impl Petalfall {
         .await?;
         crate::pack_sync::store::save_state(version_dir, &ledger).await?;
 
-        let (platform, project_id, version_id) = match source {
-            ModpackSource::Platform {
-                platform,
-                project_id,
-                version_id,
-            } => (
-                Some(*platform),
-                Some(project_id.clone()),
-                Some(version_id.clone()),
-            ),
-            ModpackSource::File { .. } => (None, None, None),
-        };
+        let bound = origin.platform();
         let info = InstanceModpack {
             schema: MODPACK_INFO_SCHEMA,
             format: manifest.format,
-            platform,
-            project_id,
-            version_id,
+            platform: bound.map(|pack| pack.platform),
+            project_id: bound.map(|pack| pack.project_id.clone()),
+            version_id: bound.map(|pack| pack.version_id.clone()),
             name: manifest.name.clone(),
             version: manifest.version.clone(),
             minecraft: manifest.minecraft.clone(),
@@ -2796,7 +2787,8 @@ pub(crate) mod tests {
             tmp.path().join("data"),
             tmp.path().join("mc"),
         )
-        .with_manifest_url(format!("{}/manifest.json", server.uri()));
+        .with_manifest_url(format!("{}/manifest.json", server.uri()))
+        .with_modrinth_base(server.uri());
         off.set_isolation_policy(IsolationPolicy::Disabled);
         let outcome = off
             .install_modpack(
@@ -2869,7 +2861,8 @@ pub(crate) mod tests {
             tmp.path().join("data-off"),
             tmp.path().join("mc-off"),
         )
-        .with_manifest_url(format!("{}/manifest.json", server.uri()));
+        .with_manifest_url(format!("{}/manifest.json", server.uri()))
+        .with_modrinth_base(server.uri());
         off.set_isolation_policy(IsolationPolicy::Disabled);
         let outcome = off
             .install_modpack(
@@ -3174,7 +3167,8 @@ pub(crate) mod tests {
             tmp.path().join("data"),
             tmp.path().join("mc"),
         )
-        .with_manifest_url(format!("{}/manifest.json", server.uri()));
+        .with_manifest_url(format!("{}/manifest.json", server.uri()))
+        .with_modrinth_base(server.uri());
         off.set_isolation_policy(IsolationPolicy::Disabled);
         let template = off.template_dir();
         std::fs::create_dir_all(&template).unwrap();
@@ -7960,7 +7954,7 @@ pub(crate) mod tests {
 
     /// 游戏目录原本不存在：导入开头的核对看到目录不存在，建好 `versions/` 之后的第二次核对被拒，一种是别处刚写下了
     /// 更高的号，一种是这一刻够不着这个位置（网络盘断开）。导入报第二次核对的错误，不装游戏、不建实例目录、不写
-    /// 记号：游戏目录里只有空的 `versions/`，模拟端点一个请求都没收到。
+    /// 记号：游戏目录里只有空的 `versions/`，模拟端点除了准备时问整合包来源的那一次，一个请求都没收到。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_refused_check_after_creating_the_game_dir_imports_nothing() {
         for case in ["更高的号", "够不着"] {
@@ -8046,7 +8040,14 @@ pub(crate) mod tests {
                 BTreeMap::from([(PathBuf::from("versions"), None)]),
                 "{case}"
             );
-            assert_eq!(server.received_requests().await.unwrap().len(), 0, "{case}");
+            let paths: Vec<String> = server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .map(|request| request.url.path().to_owned())
+                .collect();
+            assert_eq!(paths, ["/version_files"], "{case}");
         }
     }
 
@@ -8622,6 +8623,7 @@ pub(crate) mod tests {
         let mc = tmp.path().join("mc");
         let petalfall = Petalfall::for_test(config, tmp.path().join("data"), mc.clone())
             .with_manifest_url(format!("{}/manifest.json", server.uri()))
+            .with_modrinth_base(server.uri())
             .with_source_routes(
                 Arc::new(crate::sources::tests::Routes {
                     official: server.uri(),

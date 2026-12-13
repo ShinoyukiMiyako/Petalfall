@@ -285,6 +285,8 @@ export const modpackUpdateHistory = (id: string): Promise<ModpackHistoryEntryDto
 export const clearModpackBackups = (id: string, which: BackupClear): Promise<ModpackBackupUsageDto> =>
   invoke<ModpackBackupUsageDto>("clear_modpack_backups", { id, which });
 export const setModpackFollowLevel = (id: string, level: SettableFollowLevel): Promise<null> => invoke<null>("set_modpack_follow_level", { id, level });
+/** 本地文件导入的整合包按包文件补认一次平台来源；这次认出并写下了来源时回 true，不用问、没问成、平台上没有都回 false。 */
+export const identifyModpackOrigin = (id: string): Promise<boolean> => invoke<boolean>("identify_modpack_origin", { id });
 
 // ---------------------------------------------------------------- 取值校验
 

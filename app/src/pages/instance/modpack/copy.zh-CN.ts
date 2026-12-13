@@ -80,6 +80,7 @@ export const MODPACK_CARD_COPY = {
     clearBackups: "无法清除整合包备份",
     finish: "无法处理中断的整合包操作",
     openAccountPage: "无法打开微软账户页面",
+    identify: "无法识别整合包来源",
   },
 } as const;
 

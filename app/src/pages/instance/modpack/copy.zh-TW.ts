@@ -73,6 +73,7 @@ export const MODPACK_CARD_COPY = {
     clearBackups: "無法清除整合包備份",
     finish: "無法處理中斷的整合包操作",
     openAccountPage: "無法開啟 Microsoft 帳號頁面",
+    identify: "無法識別整合包來源",
   },
 } satisfies Copy<typeof zh.MODPACK_CARD_COPY>;
 
