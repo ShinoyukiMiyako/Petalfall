@@ -92,6 +92,19 @@ describe("筛选与搜索", () => {
     expect(matchesView(list[2], { ...DEFAULT_VIEW, query: "空" })).toBe(true);
   });
 
+  it("搜索也认游戏版本与加载器名；按空白拆开的几段各自对上即可", () => {
+    const more = [
+      inst("周末生存", { mcVersion: "1.20.1", loader: "neoforge" }),
+      inst("建筑创造", { mcVersion: "1.21.4", loader: "fabric", modpack: { platform: "modrinth", projectId: "p", versionId: "v", name: "Fabulously Optimized", version: "6.4.1" } }),
+      inst("还在装", { mcVersion: null }),
+    ];
+    expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "1.20" }))).toEqual(["周末生存"]);
+    expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "NeoForge" }))).toEqual(["周末生存"]);
+    expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "1.21.4 fabric" }))).toEqual(["建筑创造"]);
+    expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "1.20.1 fabric" }))).toEqual([]);
+    expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "optimized" }))).toEqual(["建筑创造"]);
+  });
+
   it("只有空白的搜索词不算在搜索", () => {
     expect(isFiltered({ ...DEFAULT_VIEW, query: "   " })).toBe(false);
     expect(isFiltered({ ...DEFAULT_VIEW, query: "a" })).toBe(true);

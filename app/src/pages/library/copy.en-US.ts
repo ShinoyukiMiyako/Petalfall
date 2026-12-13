@@ -20,7 +20,7 @@ export const LIBRARY_COPY = {
 
   filterLabel: "Filter by loader",
   filterAll: "All",
-  searchPlaceholder: "Search instances",
+  searchPlaceholder: "Name or version",
   sortLabel: "Sort by",
   sort: { recent: "Last played", name: "Name", playtime: "Playtime" },
   directoryLabel: "Game directory",

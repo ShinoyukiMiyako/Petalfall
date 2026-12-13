@@ -18,7 +18,7 @@ export const LIBRARY_COPY = {
 
   filterLabel: "依載入器篩選",
   filterAll: "全部",
-  searchPlaceholder: "搜尋實例或整合包",
+  searchPlaceholder: "搜尋名稱或版本",
   sortLabel: "排序方式",
   sort: { recent: "最近遊玩", name: "名稱", playtime: "遊玩時間" },
   directoryLabel: "遊戲目錄",

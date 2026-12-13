@@ -17,7 +17,7 @@ export const LIBRARY_COPY = {
 
   filterLabel: "按加载器筛选",
   filterAll: "全部",
-  searchPlaceholder: "搜索实例或整合包",
+  searchPlaceholder: "搜索名称或版本",
   sortLabel: "排序方式",
   sort: { recent: "最近游玩", name: "名称", playtime: "游玩时长" } satisfies Readonly<Record<SortKey, string>>,
   directoryLabel: "游戏目录",
