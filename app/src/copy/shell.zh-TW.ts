@@ -121,6 +121,8 @@ export const DROP_COPY = {
   notModpack: { title: "拖入的不是整合包", body: "只支援 .mrpack 與 CurseForge 匯出的 .zip" },
   jarElsewhere: { title: "模組需要拖入實例的模組頁", body: "請開啟實例，切換至模組分頁後再拖入" },
   modsLocked: "目前無法新增模組",
+  packsHint: "放開以新增資源包或光影",
+  packsLocked: "目前無法新增資源包或光影",
 } satisfies Copy<typeof zh.DROP_COPY>;
 
 export const FILE_PICK_COPY = {
@@ -130,10 +132,12 @@ export const FILE_PICK_COPY = {
   skin: { title: "選擇皮膚圖片", filter: "PNG 圖片" },
   cape: { title: "選擇披風圖片", filter: "PNG 圖片" },
   plugin: { title: "選擇外掛套件", filter: `${APP_NAME_ZH_TW}外掛套件` },
+  pack: { title: "選擇資源包或光影", filter: "資源包或光影（*.zip）" },
 } satisfies Copy<typeof zh.FILE_PICK_COPY>;
 
 export const FOLDER_PICK_COPY = {
   foreignLauncher: { title: "選擇其他啟動器或實例所在的資料夾" },
+  pack: { title: "選擇資源包或光影所在的資料夾" },
 } satisfies Copy<typeof zh.FOLDER_PICK_COPY>;
 
 export const FILE_SAVE_COPY = {
