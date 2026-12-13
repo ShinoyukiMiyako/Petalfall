@@ -1294,7 +1294,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | --- | --- | --- | --- | --- |
 | D 有，L 无，K 无 | 放入 | 放入 | 放入 | 放入；命中文件头或可执行扩展名的不放 |
 | D 有，L 无，K 有且等于 D | 只入账 | 只入账 | 只入账 | 不动，不入账 |
-| D 有，L 无，K 有且不同 | 玩家的进玩家备份，换上整合包的 | 留着，以 D 作基线入账，提「整合包有新版」 | 留着，以 D 作基线入账 | 不动，不入账 |
+| D 有，L 无，K 有且不同 | 玩家的进玩家备份，换上整合包的 | 留着，以 D 作基线入账，提「整合包有新版」；玩家选了改用整合包的（`adopt_pack`）才换 | 留着，以 D 作基线入账 | 不动，不入账 |
 | D 有，L 有，K 无（玩家删了） | 补回；选了保持不要（`kept_away`）的不补 | 同左 | 同左 | 同左，可执行类不放 |
 | D 有，L 有，K 未改，D 变了 | 旧的进整合包备份，换新的；停用着的照停用名落地 | 同左 | 不动，账本的 `pack` 换成新值 | 同左 |
 | D 有，L 有，K 未改，D 没变 | 不动 | 不动 | 不动 | 不动 |
@@ -1328,11 +1328,13 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 
 **续做与撤回**（`resume.rs`）：日志写下之后中断（进程被结束、出错），日志留着，实例进入「未完成」：启动被拒（外壳 `reserve_launch` 在核对游戏目录之后、读继承链之前调 `ensure_no_pending_apply`，报 `modpack_sync_pending`，`detail` 带 `id` 与 `to_version`），计划、更新、回到上一版与清备份同样报这个码。`finish_modpack_update` 逐步核对此刻做到了哪里：没开始、已完成、只做了前一半（换文件的一步断在两次改名之间：旧文件已进备份、新文件还在暂存处），或两次核对都对不上（`diverged`，多半是中断后被玩家改过）。`complete` 顺着做完，`revert` 倒序移回，已经到位的跳过；对不上的那一步不碰，落点移出账本，记进结果与更新记录的 `unlinked`（版本 JSON 写成 `<实例名>.json`）。`complete` 照应用的收尾写账本、`modpack.json` 与一条 `finish` 记录；`revert` 写回日志里更新前的账本（没有就删掉 `sync-state.json`，回到未建账）与 `modpack.json`，删掉这次的备份，记一条 `revert` 记录。收尾中途再断时日志还在，下次从头核对得到同样的结果，同一 id 的记录不重复追加。完成或撤回之后都轮换一次备份；完成的是一次中断的回到上一版时，同样写下暂停 `rollback`。
 
-**两类备份与轮换**（`backups.rs`）：一次更新最多写两份备份，id 为 `<更新 id>-pack` 与 `<更新 id>-player`（更新 id 是开工时刻的 Unix 毫秒）。整合包那份收要删的与整合包换新的旧文件，总会生成：它带着更新之前的账本（`ledger_before`）、`modpack.json`（`modpack_before`）、版本 JSON 的副本（`instance_json_blob`）与这次新放入的落点（`added`），回到上一版靠它，哪怕这次只加了文件；玩家那份收玩家改过而被换回的文件，没有文件就不生成。记录里文件的 `path` 与 `added` 是账本写法（不含 `.disabled`），盘上是不是停用名看 `disabled`。轮换（`rotate_backups`）：blob 已全部移回实例的（回到上一版用掉的）删掉；整合包那类按创建时刻只留最新两份（回到上一版时写的也算一份），玩家那类放满 90 天删。自托管签名整合包照已应用的同一版重新对齐（改选可选组、补下缺的文件）留下的整合包那份不算一版：它新放入的落点并进换成这一版的那份的 `added`，然后删掉（`fold_realigns`），否则更新之后改选两次可选组就把真正的上一版挤掉。占用按份累计 blob 大小，整合包那类按版本列出、玩家那类只给合计；`clear_modpack_backups` 可清整合包、玩家或全部（全部连同认不出类别的与没写下记录的残留目录）。
+**两类备份与轮换**（`backups.rs`）：一次更新最多写两份备份，id 为 `<更新 id>-pack` 与 `<更新 id>-player`（更新 id 是开工时刻的 Unix 毫秒）。整合包那份收要删的与整合包换新的旧文件，总会生成：它带着更新之前的账本（`ledger_before`）、`modpack.json`（`modpack_before`）、版本 JSON 的副本（`instance_json_blob`）与这次新放入的落点（`added`），回到上一版靠它，哪怕这次只加了文件；玩家那份收玩家改过而被换回的文件，没有文件就不生成。改用整合包的配置只写玩家那份（`origin` 为 `adopt`，`replaced_by` 是当时的版本），换下的模组默认设置的补行记账记在这一份上。记录里文件的 `path` 与 `added` 是账本写法（不含 `.disabled`），盘上是不是停用名看 `disabled`。轮换（`rotate_backups`）：blob 已全部移回实例的（回到上一版用掉的）删掉；整合包那类按创建时刻只留最新两份（回到上一版时写的也算一份），玩家那类放满 90 天删。自托管签名整合包照已应用的同一版重新对齐（改选可选组、补下缺的文件）留下的整合包那份不算一版：它新放入的落点并进换成这一版的那份的 `added`，然后删掉（`fold_realigns`），否则更新之后改选两次可选组就把真正的上一版挤掉。占用按份累计 blob 大小，整合包那类按版本列出、玩家那类只给合计；`clear_modpack_backups` 可清整合包、玩家或全部（全部连同认不出类别的与没写下记录的残留目录）。
 
-**回到上一版**（`backups.rs` 的 `rollback_target`、`rollback_journal`，`admin.rs` 的 `rollback_modpack`）：目标是换成当前版本的那次更新留下的整合包备份里最新的一份，连同同一次的玩家备份，两份的 blob 都得齐（在盘上、大小与记录相符）才给出；传入的 `backupId` 不是它报 `modpack_sync_no_backup`。`allowUnlisted` 不为真时先向平台核对上一版还看得见（取得到、属于这个工程、状态为 `listed`），看不见报 `modpack_sync_rollback_unlisted`，请求失败照实报错；为真时不发请求，离线也能回去。回去走同一套应用日志：备份里的每个文件排成「盘上此刻那份移进新写的回滚备份、备份那份移回原处」，盘上已是备份那份的不排；那次新放入、此刻仍在账本里的落点排成移走；版本 JSON 在最后；收尾写回备份记着的账本与 `modpack.json`。换下来的文件按此刻的账本分类：与账本 `written` 相同的进整合包类、其余进玩家类，两份新备份的 `origin` 为 `rollback`。做完写下暂停 `rollback`、轮换备份。已知局限：那次更新已去掉的模组默认设置补行记录补不回来，之后对盘这几份可能被判成玩家改过，结果是保留不覆盖。
+**回到上一版**（`backups.rs` 的 `rollback_target`、`rollback_journal`，`admin.rs` 的 `rollback_modpack`）：目标是换成当前版本的那次更新留下的整合包备份里最新的一份，连同同一次的玩家备份，两份的 blob 都得齐（在盘上、大小与记录相符）才给出；那次更新之后在当前版本上改用整合包的配置留下的玩家备份（`origin` 为 `adopt`、`replaced_by` 是当前版本、不早于那份整合包备份、blob 齐的）从旧到新一并带上，排在那次更新的两份之后，同一落点已经排过的不再排，回去的是更新之前的那一份；传入的 `backupId` 不是它报 `modpack_sync_no_backup`。`allowUnlisted` 不为真时先向平台核对上一版还看得见（取得到、属于这个工程、状态为 `listed`），看不见报 `modpack_sync_rollback_unlisted`，请求失败照实报错；为真时不发请求，离线也能回去。回去走同一套应用日志：备份里的每个文件排成「盘上此刻那份移进新写的回滚备份、备份那份移回原处」，盘上已是备份那份的不排；那次新放入、此刻仍在账本里的落点排成移走；版本 JSON 在最后；收尾写回备份记着的账本与 `modpack.json`。换下来的文件按此刻的账本分类：与账本 `written` 相同的进整合包类、其余进玩家类，两份新备份的 `origin` 为 `rollback`。做完写下暂停 `rollback`、轮换备份。已知局限：那次更新已去掉的模组默认设置补行记录补不回来，之后对盘这几份可能被判成玩家改过，结果是保留不覆盖。
 
-**占用与取消**：三个长任务（更新、回到上一版、处理中断的更新）都以「安装中」（`InstanceActivity::Installing`）占住实例，连同继承链与要换上的基底一并占住（`acquire_with_chain`）：更新取 `begin_modpack_update` 算出的目标原版与加载器的自然版本 id，回到上一版取 `rollback_bases`（还原后的版本 JSON 继承的），处理中断取 `pending_bases`（日志前后两份 `modpack.json` 各自的）。期间启动、改名、删除、补全与改 Mod 都报 `instance_busy`。任务类别都是现有的 `modpack`，`TASK_KINDS` 不加取值。更新与回到上一版在应用日志写下之前随时可以取消，1 秒内以 `cancelled` 返回，实例不动，暂存区留给下次接着用；日志写下之后不看取消，做完照常返回，中途出错报错误本身、日志留给 `finish_modpack_update`（命令层走 `run_until_applied`，不用 `TaskHandle::run` 在宽限期满后丢下主体，免得改名做到一半被截断）。处理中断的更新从一开始就有日志，全程不看取消。计划命令占「修改中」（与游戏运行兼容），登记任务只为能取消，只在要先把整包下到暂存区时推下载快照，不推步骤。清备份与设跟随级别占「修改中」、不登记任务；状态、版本表与更新记录不占实例。
+**改用整合包的配置**（`adopt.rs` 的 `adoptable_pack_files`、`adopt_pack_files`）：soft 策略的配置被玩家改过、整合包又出了新版时，更新保留玩家那份，账本的 `pack` 换成新值而 `written` 不动，之后的计划判为没有变化，不再给改用的机会。差异摘要里可以逐个勾选改用（`adopt_pack`）；事后改用走这一条，自动更新与签名整合包启动前的更新不出差异摘要，只有这一个入口。可改用的是在某条更新记录的 `soft_kept` 里出现过、此刻仍在账本里、是 soft 策略、不是保持不要、盘上与 `written` 不同（玩家改过）、也与 `pack` 不同的落点；带着应用日志或还没建账时为空，只读本机。改用取整合包当前版本的期望状态：平台整合包要求账本的版本就是 `modpack.json` 记的版本，按它重取；签名整合包取缓存的已验签清单，它已不是当前这一版时拒绝。传来的每个路径都要在账本里、在当前版本里且是 soft 策略、改写后不是「不该放下」，盘上也还在，否则整次报 `modpack_sync_adopt_unavailable`，什么都不动。盘上已与整合包那份相同的只把账本记成整合包写下的样子，其余排成换掉（玩家那份进玩家备份）；覆盖文件只在整合包本体里，暂存区里没有核对得上的一份就重新下载。排同一套应用日志（`kind` 为 `adopt`），两端都是当前版本，收尾把这些落点的 `written`、大小、修改时刻记成落地后的样子，`modpack.json` 不变，追加一条 `adopt` 记录（`player_backed_up` 列换下的文件），签名整合包不结算绑定。中断后的续做与撤回同更新，完成时不结算绑定。
+
+**占用与取消**：四个长任务（更新、回到上一版、处理中断的更新、改用整合包的配置）都以「安装中」（`InstanceActivity::Installing`）占住实例，连同继承链与要换上的基底一并占住（`acquire_with_chain`）：更新取 `begin_modpack_update` 算出的目标原版与加载器的自然版本 id，回到上一版取 `rollback_bases`（还原后的版本 JSON 继承的），处理中断取 `pending_bases`（日志前后两份 `modpack.json` 各自的），改用配置不换版本，只占继承链。期间启动、改名、删除、补全与改 Mod 都报 `instance_busy`。任务类别都是现有的 `modpack`，`TASK_KINDS` 不加取值。更新、回到上一版与改用配置在应用日志写下之前随时可以取消，1 秒内以 `cancelled` 返回，实例不动，暂存区留给下次接着用；日志写下之后不看取消，做完照常返回，中途出错报错误本身、日志留给 `finish_modpack_update`（命令层走 `run_until_applied`，不用 `TaskHandle::run` 在宽限期满后丢下主体，免得改名做到一半被截断）。处理中断的更新从一开始就有日志，全程不看取消。计划命令占「修改中」（与游戏运行兼容），登记任务只为能取消，只在要先把整包下到暂存区时推下载快照，不推步骤。清备份与设跟随级别占「修改中」、不登记任务；状态、版本表、更新记录与可改用的配置不占实例。
 
 **命令**（`lib.rs` 的 `generate_handler!` 里 `// -- modpack sync --` 一块；`id` 是实例名，`versionId` 是平台上整合包的版本 id，嵌套对象的键与出参都是 snake_case）：
 
@@ -1345,10 +1347,12 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | `rollback_modpack` | `{ taskId, gameDir, id, backupId, allowUnlisted? }` | 结果 | 见上面的回到上一版 |
 | `finish_modpack_update` | `{ taskId, gameDir, id, mode }`，`mode` 为 `complete` 或 `revert` | 结果，含 `unlinked` | 没有日志报 `modpack_sync_nothing_pending` |
 | `modpack_update_history` | `{ id }` | 更新记录，新的在前 | 没有记录文件时为空 |
+| `modpack_adoptable_files` | `{ id }` | 可改用整合包版本的配置（盘上写法），按比较键排 | 见上面的改用整合包的配置；不联网 |
+| `adopt_modpack_files` | `{ taskId, gameDir, id, paths }` | 结果 | `paths` 为空报 `invalid_argument`；远程开关与签名者吊销同 `update_modpack`，当前版本被吊销同样拒绝 |
 | `clear_modpack_backups` | `{ id, which }`，`which` 为 `pack`、`player` 或 `all` | 清完之后的占用 | 带着日志报 `modpack_sync_pending`：日志的移出位置就在备份区里，清掉就撤不回去了 |
 | `set_modpack_follow_level` | `{ id, level }` | `null` | 这一版只收 `none` 与 `prompt`，本地文件导入的只收 `none`；设为 `prompt` 时同时解除暂停（启动前门禁与后台检查只对「自动」看暂停，选「提示」即恢复跟随，整合包卡上「提示」级别暂停时的「恢复跟随」就走这条），`none` 保留暂停，此时卡上不显示暂停行，改选别的级别再照上面处理 |
 
-`mode`、`which`、`level` 认不出，以及 `auto` 与本地文件导入的实例设 `prompt`，都报 `invalid_argument`（`detail { field, value }`）。三个任务命令带 `gameDir`，开工时当前游戏目录已不是它报 `game_dir_changed`。新版本检查 `check_modpack_update` 仍在 `// -- modpack --` 一块，见「导入与导出整合包」。
+`mode`、`which`、`level` 认不出，以及 `auto` 与本地文件导入的实例设 `prompt`，都报 `invalid_argument`（`detail { field, value }`）。四个任务命令带 `gameDir`，开工时当前游戏目录已不是它报 `game_dir_changed`。新版本检查 `check_modpack_update` 仍在 `// -- modpack --` 一块，见「导入与导出整合包」。
 
 **错误码**（core 的 `SyncError` 经 `CoreError::PackSync` 到命令边界，`commands/error.rs` 的 `code` 模块各有一个常量；原文不嵌整合包给出的文字，要点名时放 `detail`）：
 
@@ -1370,6 +1374,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | `modpack_sync_rollback_unlisted` | 上一版在平台上看不见 | `{ version_id }` |
 | `modpack_sync_disk_space` | 删到只剩一份整合包备份仍不够 | `{ needed, available }` |
 | `modpack_sync_nothing_pending` | 处理中断时没有日志 | `{ id }` |
+| `modpack_sync_adopt_unavailable` | 要改用的配置有一个对不上此刻可改用的文件，或取不到整合包当前版本的内容 | 无 |
 
 **步骤键**（`petalfall-install` 的 `InstallPhase`；前端 `INSTALL_PHASES`、`PHASE_WEIGHT`、`INSTALL_PHASE_LABEL` 三处同加，否则前端读到事件就抛错）：
 
@@ -1380,8 +1385,9 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | `modpack_sync_apply` | 更新：替换实例里的文件 | 2 |
 | `modpack_sync_restore` | 回到上一版 | 2 |
 | `modpack_sync_resume` | 完成或撤回中断的更新 | 2 |
+| `modpack_sync_adopt` | 改用整合包的配置：取出这些文件（覆盖文件要先把整包下到暂存区） | 10 |
 
-更新开工按不换加载器预排 `[modpack_sync_plan, modpack_sync_fetch, modpack_sync_apply]`；复核出版本线或加载器版本变了时，经 `PhaseAnnouncer::revise` 在 `fetch` 与 `apply` 之间插入原版与加载器各步（口径同导入的 `import_plan`，可能含 `java`）。回到上一版只报 `modpack_sync_restore`，处理中断只报 `modpack_sync_resume`。
+更新开工按不换加载器预排 `[modpack_sync_plan, modpack_sync_fetch, modpack_sync_apply]`；复核出版本线或加载器版本变了时，经 `PhaseAnnouncer::revise` 在 `fetch` 与 `apply` 之间插入原版与加载器各步（口径同导入的 `import_plan`，可能含 `java`）。回到上一版只报 `modpack_sync_restore`，处理中断只报 `modpack_sync_resume`，改用整合包的配置报 `[modpack_sync_adopt, modpack_sync_apply]`。
 
 ### 整合包跟随的 CurseForge 适配
 
@@ -1963,10 +1969,10 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 记着平台（Modrinth、CurseForge）来源的整合包实例，在实例概览的整合包卡上检查新版本、看差异摘要后更新、看更新记录、回到上一版；本地文件导入的整合包实例只显示来源与「不检查更新」那一行。前端的 IPC 封装在 `ipc/modpack-sync.ts`，枚举取值在那里校验，认不出就抛错，后端把这一版不认识的落盘取值报成 `unknown`，`unknown` 是合法取值。
 
-- 查询（`state/queries/modpack.ts`，页面从这里引入类型）：`modpack-sync-status:<id>`（跟随级别、整合包记录、备份占用、未完成的操作、整合包带来的 Mod）、`modpack-versions:<id>`（版本表，打开版本下拉或点「检查更新」时才订阅）、`modpack-plan:<id>:<版本 id>:<选择>`（更新计划，每次挂上先丢掉旧结果；计划命令占着实例的「改动中」，换了 key、重取或卸载时还在算就取消）、`modpack-history:<id>`（更新记录）。新版本检查沿用 `modpack-update:<id>`（`queries/modpack-follow.ts`），它要先读到状态：跟随级别为「不跟随」时打开页面不发，卡上点「检查更新」照查；每次检查取完都让状态失效，卡才读得到检查顺带记下的撤下与内容被改的信号。回到上一版的预览不另设命令，由状态、版本表与更新记录推出（`rollbackPreview`）。这些前缀与别的按实例划分的数据一样，在 id 落到新实例上、换游戏目录时丢掉（`store.ts` 的 `INSTANCE_SCOPED_RESOURCES`、`GAME_DIR_SCOPED_RESOURCES`）；Mod 页改动 Mod 后（`modsChanged`）状态跟着失效。
-- 任务：更新、回到上一版与处理上次中断的操作是三条任务命令（`update_modpack`、`rollback_modpack`、`finish_modpack_update`），复用 `modpack` 类别，不加任务类别。入队上下文另立一种（`TaskMeta` 的 `modpack_update`），不当成新建：不生占位实例，实例页也不换成安装视图；重启后从任务日志恢复的按命令与 `mode` 推出（`metaFromSpec`），改名时随实例迁移。界面上算更新还是回滚只经 `state/tasks.ts` 的 `modpackTaskOp` 判断（收尾的 `complete` 算更新，`revert` 算回滚），启动入口、取消确认都按它换说法。同一实例同时只排一个（去重键 `modpack_sync|<实例名小写>`）。三条都在 `INSTANCE_TASK_COMMANDS` 里：期间实例借「安装中」的占用，与这个实例上的别的任务互斥，连同基底一起占住（`BASE_HOLDING_COMMANDS`），基底的占用在第一条步骤事件到时重扫；成功后与补全一样留在 landing 里，落地重扫回来之前照旧按安装中派生。更新、回滚、继续完成与回到中断前的版本的按钮共用 `pages/instance/ops.tsx` 的 `modpackUpdateReason`（锁与补全相同，损坏的实例先修复）。
-- 落地：完成通知标题固定（「整合包已更新」「整合包已回滚」），正文的版本号先过滤，有没处理的文件时接一句；「查看」带路由的 `open: "modpack-history"` 跳到整合包卡的更新记录，页面接手后 `replace` 去掉它。失败与取消走通用路径，另让状态与更新记录失效（中途停下会留下未完成的状态）。计划已变、补账取不到、有未完成的操作这类码原样重试必然同样失败，在 `REPEATS_ON_RETRY_CODES` 里，重试置灰。状态层要写的「版本未知」等几句在 `copy/modpack-sync.ts`，整合包卡与弹窗的文案表引用其中的「版本未知」。
-- 界面：概览在统计卡与下方网格之间插入 `pages/instance/modpack/ModpackSection`。平台整合包（Modrinth、CurseForge）由它持有选中的目标版本与差异摘要、更新记录、回到上一版三个弹窗的开关，卡与弹窗只经属性往来（`modpack/types.ts`）；弹窗一直挂着、只切 `open`，退场画完才收起，差异摘要每次打开从头挂载、卸载时取消还在算的计划。记录里点「回到上一版」先关记录再开回滚确认，两层弹窗不叠着。卡上、记录里的「回到上一版」与回滚确认用同一个原因（`card-model.ts` 的 `updateBlockReason`：实例的锁、上次的操作未完成、关了版本隔离），回滚确认自己再等状态读到。本地文件导入的只画不检查更新的卡，不取状态、不挂弹窗。路由带 `open: "modpack-history"` 时实例页不论路由里的标签先按概览画，区块打开记录后交回，页面 `replace` 成不带它的概览路由；实例已不是 Modrinth 整合包时概览直接去掉它。概览上 Mod 预览卡的「全部更新」与 Mod 页一样按整合包记录先标好行，预览里写其中几个来自整合包。
+- 查询（`state/queries/modpack.ts`，页面从这里引入类型）：`modpack-sync-status:<id>`（跟随级别、整合包记录、备份占用、未完成的操作、整合包带来的 Mod）、`modpack-versions:<id>`（版本表，打开版本下拉或点「检查更新」时才订阅）、`modpack-plan:<id>:<版本 id>:<选择>`（更新计划，每次挂上先丢掉旧结果；计划命令占着实例的「改动中」，换了 key、重取或卸载时还在算就取消）、`modpack-history:<id>`（更新记录）、`modpack-adoptable:<id>`（可改用整合包版本的配置，更新记录弹窗开着时订阅，任务落地时与更新记录一起失效）。新版本检查沿用 `modpack-update:<id>`（`queries/modpack-follow.ts`），它要先读到状态：跟随级别为「不跟随」时打开页面不发，卡上点「检查更新」照查；每次检查取完都让状态失效，卡才读得到检查顺带记下的撤下与内容被改的信号。回到上一版的预览不另设命令，由状态、版本表与更新记录推出（`rollbackPreview`）。这些前缀与别的按实例划分的数据一样，在 id 落到新实例上、换游戏目录时丢掉（`store.ts` 的 `INSTANCE_SCOPED_RESOURCES`、`GAME_DIR_SCOPED_RESOURCES`）；Mod 页改动 Mod 后（`modsChanged`）状态跟着失效。
+- 任务：更新、回到上一版、处理上次中断的操作与改用整合包的配置是四条任务命令（`update_modpack`、`rollback_modpack`、`finish_modpack_update`、`adopt_modpack_files`），复用 `modpack` 类别，不加任务类别。入队上下文另立一种（`TaskMeta` 的 `modpack_update`），不当成新建：不生占位实例，实例页也不换成安装视图；重启后从任务日志恢复的按命令与 `mode` 推出（`metaFromSpec`），改名时随实例迁移。界面上算更新还是回滚只经 `state/tasks.ts` 的 `modpackTaskOp` 判断（收尾的 `complete` 与改用配置算更新，`revert` 算回滚），启动入口、取消确认都按它换说法；改用配置只在 `TaskMeta` 里另记 `op: "adopt"`，落地通知据此换标题。同一实例同时只排一个（去重键 `modpack_sync|<实例名小写>`）。四条都在 `INSTANCE_TASK_COMMANDS` 里：期间实例借「安装中」的占用，与这个实例上的别的任务互斥，连同基底一起占住（`BASE_HOLDING_COMMANDS`），基底的占用在第一条步骤事件到时重扫；成功后与补全一样留在 landing 里，落地重扫回来之前照旧按安装中派生。更新、回滚、继续完成与回到中断前的版本的按钮共用 `pages/instance/ops.tsx` 的 `modpackUpdateReason`（锁与补全相同，损坏的实例先修复）。
+- 落地：完成通知标题固定（「整合包已更新」「整合包已回滚」「已改用整合包的配置」），正文的版本号先过滤，有没处理的文件时接一句；「查看」带路由的 `open: "modpack-history"` 跳到整合包卡的更新记录，页面接手后 `replace` 去掉它。失败与取消走通用路径，另让状态与更新记录失效（中途停下会留下未完成的状态）。计划已变、补账取不到、有未完成的操作这类码原样重试必然同样失败，在 `REPEATS_ON_RETRY_CODES` 里，重试置灰。状态层要写的「版本未知」等几句在 `copy/modpack-sync.ts`，整合包卡与弹窗的文案表引用其中的「版本未知」。
+- 界面：概览在统计卡与下方网格之间插入 `pages/instance/modpack/ModpackSection`。平台整合包（Modrinth、CurseForge）由它持有选中的目标版本与差异摘要、更新记录、回到上一版三个弹窗的开关，卡与弹窗只经属性往来（`modpack/types.ts`）；弹窗一直挂着、只切 `open`，退场画完才收起，差异摘要每次打开从头挂载、卸载时取消还在算的计划。记录里点「回到上一版」先关记录再开回滚确认，两层弹窗不叠着；「改用整合包的配置」同样先关记录，再开 `AdoptModal`：列出可改用的配置，默认一个不勾，勾了的以 `paths` 入队，确认键与「回到上一版」用同一个原因。差异摘要里玩家改过、要保留的配置（计划的 `soft_kept`）单列成可勾选的一节，勾了的进 `adopt_pack`，确认时按新选择重算计划；重算后这些落点进了 `player_replaced`，仍留在这一节里显示为勾着，不挪到「换回整合包版本的文件」。卡上、记录里的「回到上一版」与回滚确认用同一个原因（`card-model.ts` 的 `updateBlockReason`：实例的锁、上次的操作未完成、关了版本隔离），回滚确认自己再等状态读到。本地文件导入的只画不检查更新的卡，不取状态、不挂弹窗。路由带 `open: "modpack-history"` 时实例页不论路由里的标签先按概览画，区块打开记录后交回，页面 `replace` 成不带它的概览路由；实例已不是 Modrinth 整合包时概览直接去掉它。概览上 Mod 预览卡的「全部更新」与 Mod 页一样按整合包记录先标好行，预览里写其中几个来自整合包。
 - 第三方文字：整合包名、版本号、版本名、文件名、路径、Mod 标题都是作者写的，显示前一律经 `domain/third-party-text.ts`：先规整（NFKC，遮字用的全角「＊」不折，后端已遮的字样照原样显示，后端整段隐藏掉的换成当前语言的说法；去掉控制、零宽与双向控制字符），微软登录地址与带登录上下文的登录代码整段隐藏，冒充本产品、微软、Mojang 与官方渠道的字样逐字隐去并标「作者写的名称」（说明与更新日志标「作者写的说明」），后端先遮好的（自托管整合包的文字）按连续两个以上的「＊」认出，同样标上，提到系统命令的加警告标记，最后按码点限长。判定用的中文词简体、繁体各列一份，与后端 `pack_signed/subscribe.rs` 的词表保持一致。只要纯文字的地方（任务标题、通知正文、下拉选项）用 `thirdPartyPlain`，界面上用 `pages/shared/ThirdPartyText`，不提供复制。
 - 文案守卫：整合包卡与弹窗的文案、第三方文字的说法不写「已过审」「已验证」「安全」「审核通过」（`copy/copy-lint.test.ts` 里限定这几处文件的一条用例）；「安全」在设置、账户与更新器里有正当用法，不进全站的禁用词表。
 
