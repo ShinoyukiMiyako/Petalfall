@@ -239,7 +239,7 @@ fn identify(path: &Path) -> Result<PackContent> {
         source,
     })?;
     match zip::ZipArchive::new(BufReader::new(file)) {
-        Ok(archive) => Ok(classify(
+        Ok(archive) => Ok(classify_pack_entries(
             archive.file_names().map(|name| name.replace('\\', "/")),
         )),
         Err(err) => {
@@ -272,10 +272,12 @@ fn identify_dir(dir: &Path) -> Result<PackContent> {
             name
         });
     }
-    Ok(classify(names.into_iter()))
+    Ok(classify_pack_entries(names.into_iter()))
 }
 
-fn classify(names: impl Iterator<Item = String>) -> PackContent {
+/// 按根上的条目名（以 `/` 分隔，目录以 `/` 结尾）认出包的种类，规则见 [`PackContent`]。名字区分大小写：游戏与光影 Mod
+/// 从压缩包里按原样的名字取 `pack.mcmeta` 与 `shaders/`。
+pub fn classify_pack_entries(names: impl Iterator<Item = String>) -> PackContent {
     let (mut meta, mut shaders, mut assets, mut data, mut modpack) =
         (false, false, false, false, false);
     for name in names {

@@ -1877,6 +1877,11 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 前端只在外壳接这个事件（`shell/file-drop.ts`），规则见下文「装配与状态」。
 
+拖进窗口的 `.zip`（以及导入整合包时选到的 `.zip`）先经只读命令 `identify_local_file(path)` 认出装的是什么（`petalfall-core` 的 `local_file.rs`），出参 `{ kind, folder }`：
+
+- `kind` 依次判定：整合包清单认得出（与导入整合包同一套识别，根上或下一层）为 `modpack`；任意一层有 `level.dat`（不分大小写）为 `world`；根上按资源标签的同一套规则认出的为 `resource_pack`、`shader`、`data_pack`，名字区分大小写（游戏按原样的名字取）；都不是时看下一层的各个文件夹（不分大小写），认出包时同样给种类，并在 `folder` 写上那个文件夹名，游戏不认这样的包，前端据此说明要解压；还认不出为 `unknown`，不是 zip 或已损坏为 `unreadable`，其余读不了的情况报错。
+- 路径要是绝对路径，否则报 `invalid_argument`。
+
 ### 内容安全策略与能力
 
 内嵌前端的 `index.html` 带内容安全策略（`tauri.conf.json` 的 `app.security.csp`，按指令写的对象）：`default-src 'none'`；`script-src 'self'`（Tauri 构建时给打包的脚本补上 sha256），不放 `'unsafe-inline'` 与 `'unsafe-eval'`；`style-src 'self' 'unsafe-inline'`；`img-src` 与 `font-src` 只认 `'self'`；`connect-src` 只放 IPC 与材质协议（`ipc:`、`http://ipc.localhost`、`petalfall-tex:`、`http://petalfall-tex.localhost`，两种写法分别对应其他平台与 Windows）和 `data:`；`base-uri`、`form-action`、`frame-ancestors` 为 `'none'`。

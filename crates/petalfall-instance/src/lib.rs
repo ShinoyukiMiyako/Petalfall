@@ -97,8 +97,8 @@ pub use pack_settings::{
 };
 
 pub use packs::{
-    InstancePacks, ListedResourcePack, ListedShaderPack, PackContent, PackInfo, identify_pack,
-    read_instance_packs,
+    InstancePacks, ListedResourcePack, ListedShaderPack, PackContent, PackInfo,
+    classify_pack_entries, identify_pack, read_instance_packs,
 };
 
 pub use data_packs::{
@@ -121,6 +121,6 @@ pub use world_backup::{
 };
 
 pub use world_source::{
-    FoundWorld, NameDecoder, WorldArchive, WorldSource, find_worlds_in_dir, place_staged,
-    stage_folder_worlds,
+    FoundWorld, NameDecoder, WorldArchive, WorldSource, find_worlds_in_dir, is_level_dat_entry,
+    place_staged, stage_folder_worlds,
 };

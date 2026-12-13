@@ -24,6 +24,7 @@ pub mod instance_upgrade;
 pub mod instances;
 pub mod java;
 pub mod launch;
+pub mod local_files;
 pub mod modpack;
 pub mod modpack_sync;
 pub mod mods;
