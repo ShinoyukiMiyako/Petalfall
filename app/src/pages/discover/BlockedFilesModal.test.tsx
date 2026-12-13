@@ -172,6 +172,18 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
     ["开着、从失败任务打开：说直接下载不到的才留在清单里，旧清单点「重新安装」会再试", "failed", true, ON_FAILED],
     ["开着、从失败的更新任务打开：旧清单点「重新更新」会再试", "update_failed", true, PACK_UPDATE_BLOCKED_COPY.restrictedOn],
     ["开着、从导入打开：说清单里的直接下载也下不到，仍要手动下载", "import", true, ON_IMPORT],
+    [
+      "关着、从失败的另存任务打开：文件不装进实例，说重新下载",
+      "save_failed",
+      false,
+      `在「设置 → 下载」中开启「自动下载受限的 CurseForge 文件」后，重新下载时${APP_NAME}将先尝试直接下载。`,
+    ],
+    [
+      "开着、从失败的另存任务打开：旧清单点「重新下载」会再试",
+      "save_failed",
+      true,
+      `已开启「自动下载受限的 CurseForge 文件」。清单中只保留${APP_NAME}无法直接下载的文件。如清单在开启此项前生成，点击「重新下载」将再次尝试。`,
+    ],
   ])("开关%s", async (_name, origin, enabled, hint) => {
     restricted(enabled);
     await mount(origin);
@@ -202,6 +214,12 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
       await flush();
       expect(onAllFound).toHaveBeenCalledTimes(1);
       expect(callsOf(ipc, "claim_blocked_files")).toEqual([]);
+    });
+
+    it("开着、从失败的另存任务打开：这一颗写「重新下载」", async () => {
+      restricted(true);
+      await mount("save_failed");
+      expect(footer()).toEqual(["重新下载", "关闭", "已下载，重新检查"]);
     });
 
     it.each<[string, BlockedOrigin, boolean]>([

@@ -425,8 +425,11 @@ export const BLOCKED_COPY = {
    */
   restrictedSetting: {
     off: (section: string, setting: string) => `在「设置 → ${section}」中开启「${setting}」后，重新安装或重新导入时${APP_NAME}将先尝试直接下载。`,
+    /** 另存任务失败后的清单：文件不装进实例，说「重新下载」。 */
+    offSave: (section: string, setting: string) => `在「设置 → ${section}」中开启「${setting}」后，重新下载时${APP_NAME}将先尝试直接下载。`,
     on: {
       failed: (setting: string) => `已开启「${setting}」。清单中只保留${APP_NAME}无法直接下载的文件。如清单在开启此项前生成，点击「重新安装」将再次尝试。`,
+      save_failed: (setting: string) => `已开启「${setting}」。清单中只保留${APP_NAME}无法直接下载的文件。如清单在开启此项前生成，点击「重新下载」将再次尝试。`,
       import: (setting: string) => `已开启「${setting}」。清单中的文件${APP_NAME}也无法直接下载，仍需手动下载。`,
     },
   },
@@ -445,6 +448,7 @@ export const BLOCKED_COPY = {
   allFound: (n: number) => `${n} 个文件都已找到。`,
   continueImport: "继续导入",
   reinstall: "重新安装",
+  redownload: "重新下载",
   pickTitle: "选择已下载文件所在的文件夹",
   /** 打开网页、取下载文件夹、选文件夹失败时的通知标题。 */
   openFailed: "无法打开网页",

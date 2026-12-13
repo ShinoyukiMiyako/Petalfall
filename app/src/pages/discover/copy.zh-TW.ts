@@ -388,8 +388,10 @@ export const BLOCKED_COPY = {
   introWatching: (n) => `這 ${n} 個檔案的作者不允許啟動器直接下載。請從 CurseForge 網頁下載。檔案儲存到系統的下載資料夾後將自動辨識。`,
   restrictedSetting: {
     off: (section, setting) => `在「設定 > ${section}」中開啟「${setting}」後，${APP_NAME_ZH_TW}在重新安裝或重新匯入時將先嘗試直接下載。`,
+    offSave: (section, setting) => `在「設定 > ${section}」中開啟「${setting}」後，${APP_NAME_ZH_TW}在重新下載時將先嘗試直接下載。`,
     on: {
       failed: (setting) => `已開啟「${setting}」。清單中只保留${APP_NAME_ZH_TW}無法直接下載的檔案。如清單是在開啟此項之前產生的，點選「重新安裝」將再次嘗試。`,
+      save_failed: (setting) => `已開啟「${setting}」。清單中只保留${APP_NAME_ZH_TW}無法直接下載的檔案。如清單是在開啟此項之前產生的，點選「重新下載」將再次嘗試。`,
       import: (setting) => `已開啟「${setting}」。清單中的檔案${APP_NAME_ZH_TW}也無法直接下載，仍需手動下載。`,
     },
   },
@@ -407,6 +409,7 @@ export const BLOCKED_COPY = {
   allFound: (n) => `${n} 個檔案都已找到。`,
   continueImport: "繼續匯入",
   reinstall: "重新安裝",
+  redownload: "重新下載",
   pickTitle: "選擇已下載檔案所在的資料夾",
   openFailed: "無法開啟網頁",
   checkFailed: "無法檢查已下載的檔案",

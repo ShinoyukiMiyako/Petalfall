@@ -26,7 +26,8 @@ import styles from "./pack.module.css";
 import { usePickFolder } from "./platform";
 
 /** 打开清单的入口：决定全部找到之后主按钮做什么，以及开关开着时没找齐能不能先重新安装或重新更新。 */
-export type BlockedOrigin = "import" | "failed" | "update_failed";
+/** 清单从哪里打开：导入预览，或失败的安装、整合包更新、另存任务（失败任务按做的事说「重新安装」「重新更新」「重新下载」）。 */
+export type BlockedOrigin = "import" | "failed" | "update_failed" | "save_failed";
 
 type FileStatus = "found" | "missing";
 
@@ -39,8 +40,8 @@ export interface BlockedFilesModalProps {
   origin: BlockedOrigin;
   onClose: () => void;
   /**
-   * 全部找到后点主按钮：import 回到打开清单的地方，failed 重新安装。清单由调用方关掉。
-   * failed 且开关开着时没找齐也会经底栏的「重新安装」走到这里：调用方不能假定文件都已认领。
+   * 全部找到后点主按钮：import 回到打开清单的地方，失败任务重排一次。清单由调用方关掉。
+   * 失败任务且开关开着时没找齐也会经底栏的「重新安装」（或重新更新、重新下载）走到这里：调用方不能假定文件都已认领。
    */
   onAllFound: () => void;
 }
@@ -188,7 +189,7 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
   const allFound = statuses !== null && found === files.length;
   // 开关开着时失败任务重跑会先试直接下载，打开这一项之前留下的清单不必等文件找齐就能再试。全部找到后主按钮就是
   // 「重新安装」或「重新更新」，这一颗随即拿掉，不留两颗做同一件事的按钮。导入时的清单来自刚读的预览，开着时已经试过，不给
-  const retryEarly = (origin === "failed" || origin === "update_failed") && restricted === true && !allFound;
+  const retryEarly = origin !== "import" && restricted === true && !allFound;
 
   // 调用方每次渲染都可能给一个新数组：按文件编号判断清单换没换，没换不重建定时器
   const fileIds = files.map((f) => f.file_id).join(",");
@@ -261,7 +262,9 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
       ? BLOCKED_COPY.continueImport
       : origin === "update_failed"
         ? PACK_UPDATE_BLOCKED_COPY.reupdate
-        : BLOCKED_COPY.reinstall;
+        : origin === "save_failed"
+          ? BLOCKED_COPY.redownload
+          : BLOCKED_COPY.reinstall;
   // 同一颗按钮换文案、换图标（图标位自己交叉淡化），不重挂：聚焦着它时检查完焦点还在。
   // 三条文案叠在同一格按最宽的留宽：检查开始、结束与全部找到时按钮不变宽变窄，同一排的「关闭」不被挤动
   const primary = (
@@ -312,7 +315,9 @@ export function BlockedFilesModal({ open, files, origin, onClose, onAllFound }: 
                 : PACK_UPDATE_BLOCKED_COPY.restrictedOff
               : restricted
                 ? BLOCKED_COPY.restrictedSetting.on[origin]
-                : BLOCKED_COPY.restrictedSetting.off}
+                : origin === "save_failed"
+                  ? BLOCKED_COPY.restrictedSetting.offSave
+                  : BLOCKED_COPY.restrictedSetting.off}
           </p>
         )}
         <div className={styles.blockedList}>

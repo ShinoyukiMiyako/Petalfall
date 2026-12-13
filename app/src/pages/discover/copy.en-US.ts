@@ -411,8 +411,10 @@ export const BLOCKED_COPY = {
       : `The authors of these ${n} files don't allow launchers to download them directly. Please download them from the CurseForge website. They will be detected automatically once they're saved to the system's Downloads folder.`,
   restrictedSetting: {
     off: (section, setting) => `After “${setting}” is turned on in Settings > ${section}, ${APP_NAME_EN} will try a direct download first when you install or import again.`,
+    offSave: (section, setting) => `After “${setting}” is turned on in Settings > ${section}, ${APP_NAME_EN} will try a direct download first when you download again.`,
     on: {
       failed: (setting) => `“${setting}” is on. This list only includes files that ${APP_NAME_EN} can't download directly. If the list was created before this setting was turned on, choose “Install again” to try once more.`,
+      save_failed: (setting) => `“${setting}” is on. This list only includes files that ${APP_NAME_EN} can't download directly. If the list was created before this setting was turned on, choose “Download again” to try once more.`,
       import: (setting) => `“${setting}” is on, but ${APP_NAME_EN} can't download the files on this list directly either, so they still need to be downloaded manually.`,
     },
   },
@@ -430,6 +432,7 @@ export const BLOCKED_COPY = {
   allFound: (n) => (n === 1 ? "The file has been found." : `All ${n} files have been found.`),
   continueImport: "Continue importing",
   reinstall: "Install again",
+  redownload: "Download again",
   pickTitle: "Choose the folder the downloaded files are in",
   openFailed: "Couldn't open the web page",
   checkFailed: "Couldn't check the downloaded files",
