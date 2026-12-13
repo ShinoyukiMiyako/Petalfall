@@ -3107,6 +3107,171 @@ mod tests {
         assert_eq!(history.len(), 3);
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_signed_pack_config_kept_on_update_can_take_the_pack_version_afterwards() {
+        let server = MockServer::start().await;
+        let jar = b"signed-core-jar".as_slice();
+        let cfg_v1 = b"x=1".as_slice();
+        let cfg_v2 = b"x=2".as_slice();
+        let sha256 = |bytes: &[u8]| {
+            crate::pack_sync::hash::checksum_bytes(bytes, ChecksumAlgo::Sha256)
+                .as_str()
+                .strip_prefix("sha256:")
+                .unwrap()
+                .to_owned()
+        };
+        for body in [jar, cfg_v1, cfg_v2] {
+            let hex = sha256(body);
+            Mock::given(method("GET"))
+                .and(path(format!("/files/{}/{}", &hex[..2], hex)))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                .mount(&server)
+                .await;
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let mut petalfall = petalfall_at(tmp.path());
+        petalfall.set_isolation_policy(IsolationPolicy::All);
+        let id = "签名包";
+        write_version(petalfall.game_dir(), id, &vanilla_json("1.21.1"));
+        let dir = petalfall.game_dir().join("versions").join(id);
+
+        let key = petalfall_base::minisign::generate_key("pass").unwrap();
+        let manifest_url = Url::parse(&format!("{}/manifest.json", server.uri())).unwrap();
+        let files_base = format!("{}/files/", server.uri());
+        let sign_v = |serial: u64, cfg: &[u8]| {
+            let body = serde_json::json!({
+                "format": "petalfall-sync",
+                "requires": ["sync@1"],
+                "pack": { "id": "lotus", "name": "莲花服" },
+                "release": { "epoch": 1, "serial": serial, "version": format!("1.{serial}.0") },
+                "game": { "minecraft": "1.21.1" },
+                "files_base": files_base,
+                "files": [
+                    { "path": "mods/core.jar", "sha256": sha256(jar), "size": jar.len(), "policy": "managed" },
+                    { "path": "config/a.toml", "sha256": sha256(cfg), "size": cfg.len(), "policy": "soft" }
+                ]
+            });
+            let bytes = serde_json::to_vec_pretty(&body).unwrap();
+            let parsed =
+                petalfall_modpack::sync_manifest::parse_sync_manifest(&bytes, &manifest_url)
+                    .unwrap();
+            let comment = petalfall_modpack::sync_manifest::trusted_comment_for(&parsed);
+            let sig =
+                petalfall_base::minisign::sign_detached(&key.secret, "pass", &bytes, &comment)
+                    .unwrap();
+            petalfall_modpack::sync_manifest::open_signed_manifest(
+                &bytes,
+                &sig,
+                &key.public,
+                &manifest_url,
+            )
+            .unwrap()
+        };
+        let binding = SignedBinding {
+            schema: crate::pack_signed::BINDING_SCHEMA,
+            manifest_url: manifest_url.to_string(),
+            signer: key.public.as_base64().to_owned(),
+            epoch: 1,
+            next_key: None,
+            backup_keys: Vec::new(),
+            mode: crate::pack_signed::SignedMode::Auto,
+            groups: Vec::new(),
+            known_groups: Vec::new(),
+            confirmed_hosts: Vec::new(),
+            allow_lan: true,
+            paused: false,
+            applied: None,
+            recommended_memory_mb: None,
+            java_major: None,
+            subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
+        };
+        crate::pack_signed::write_binding(&dir, &binding)
+            .await
+            .unwrap();
+        let align = |version_id: &'static str, task_id: &'static str| {
+            let petalfall = &petalfall;
+            async move {
+                let planned = petalfall
+                    .plan_modpack_update(id, version_id, &PlanChoices::default(), None)
+                    .await
+                    .unwrap();
+                let target = petalfall
+                    .begin_modpack_update(id, version_id)
+                    .await
+                    .unwrap();
+                petalfall
+                    .update_modpack(
+                        id,
+                        target,
+                        &UpdateRequest {
+                            digest: planned.digest,
+                            confirmed: vec![SIGNED_NEW_HOSTS_CONFIRM_KEY.to_owned()],
+                            choices: PlanChoices::default(),
+                        },
+                        task_id,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+            }
+        };
+
+        crate::pack_signed::write_seen(&dir, &sign_v(1, cfg_v1))
+            .await
+            .unwrap();
+        align("signed-1-1", "task-s1").await;
+        std::fs::write(dir.join("config/a.toml"), b"x=mine").unwrap();
+        crate::pack_signed::write_seen(&dir, &sign_v(2, cfg_v2))
+            .await
+            .unwrap();
+        align("signed-1-2", "task-s2").await;
+        assert_eq!(std::fs::read(dir.join("config/a.toml")).unwrap(), b"x=mine");
+        assert_eq!(
+            petalfall.adoptable_pack_files(id).await.unwrap(),
+            ["config/a.toml"]
+        );
+
+        let outcome = petalfall
+            .adopt_pack_files(id, &["config/a.toml".into()], "task-adopt", None)
+            .await
+            .unwrap();
+        assert_eq!(outcome.version.version_id, "signed-1-2");
+        assert_eq!(std::fs::read(dir.join("config/a.toml")).unwrap(), cfg_v2);
+        assert!(petalfall.adoptable_pack_files(id).await.unwrap().is_empty());
+        assert!(
+            read_instance_modpack(&dir).await.unwrap().is_none(),
+            "签名档实例绝不写出 modpack.json"
+        );
+        let bound = read_binding(&dir).await.unwrap().unwrap();
+        assert_eq!(
+            bound.applied,
+            Some(petalfall_modpack::sync_manifest::ReleaseStamp {
+                epoch: 1,
+                serial: 2,
+            })
+        );
+        let history = store::load_history(&dir).await.unwrap();
+        let entry = history.entries.last().unwrap();
+        assert_eq!(entry.kind, Lenient::Known(HistoryKind::Adopt));
+        assert_eq!(entry.player_backed_up, ["config/a.toml"]);
+
+        let target = petalfall
+            .modpack_sync_status(id)
+            .await
+            .unwrap()
+            .rollback_target
+            .expect("更新后应可回到上一版");
+        assert_eq!(target.version.version_id, "signed-1-1");
+        assert_eq!(target.adopted_backups.len(), 1);
+        petalfall
+            .rollback_modpack(id, &target.pack_backup, false, "task-rb", None)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(dir.join("config/a.toml")).unwrap(), b"x=mine");
+    }
+
     #[tokio::test]
     async fn finish_modpack_update_complete_settles_all_signed_binding_fields() {
         let dir = tempfile::tempdir().unwrap();
