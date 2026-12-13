@@ -83,6 +83,7 @@ export function match(instanceId: string, overrides: Partial<InstanceMatch | Ins
     compatibility: { kind: "match" },
     best_version: modVersion("v2"),
     installed: null,
+    world_copies: null,
     shader_loader: null,
     bridge: null,
     ...overrides,

@@ -345,7 +345,7 @@ function parseMatchType(value: unknown): InstallableResourceType {
   }
 }
 
-function pickBest(type: InstallableResourceType, versions: ModVersionInfo[], instance: MockInstance): [CompatibilityWire, ModVersionInfo | null] {
+export function pickBest(type: InstallableResourceType, versions: ModVersionInfo[], instance: MockInstance): [CompatibilityWire, ModVersionInfo | null] {
   let unknown: [CompatibilityWire, ModVersionInfo] | null = null;
   let firstReason: CompatibilityWire | null = null;
   for (const v of newestFirst(versions)) {
@@ -754,14 +754,24 @@ export function forgetMockMods(versionId: string): void {
  * 资源包、光影、数据包没有卷宗，与后端一样拿装着的文件对工程的版本列表：同名且大小对得上才认作那个版本。
  * 数据包看全部存档，几个存档都有时取存档名排在最前的那个。
  */
-function installedPack(versionId: string, type: Exclude<InstallableResourceType, "mod">, known: readonly ModVersionInfo[]): InstalledCopy | null {
+function installedPack(versionId: string, type: "resource_pack" | "shader", known: readonly ModVersionInfo[]): InstalledCopy | null {
   const files = mockPackFiles(versionId).filter((f) => f.type === type);
-  if (type === "data_pack") files.sort((a, b) => byCodeUnit(packWorld(a), packWorld(b)));
   for (const file of files) {
     const version = known.find((v) => v.file_name === file.file_name && (v.file_size === null || v.file_size === file.size));
     if (version !== undefined) return { file_name: file.file_name, version_id: version.version_id, version_number: version.version_number, world: file.world };
   }
   return null;
+}
+
+/** 数据包按存档各认各的：每个存档取认得出的里面发布最新的那个，按存档文件夹名排序，与后端 find_data_packs 一致。 */
+function installedWorldPacks(versionId: string, known: readonly ModVersionInfo[]): InstalledCopy[] {
+  const files = mockPackFiles(versionId).filter((f) => f.type === "data_pack");
+  const worlds = [...new Set(files.map(packWorld))].sort(byCodeUnit);
+  return worlds.flatMap((world) => {
+    const here = files.filter((f) => f.world === world);
+    const version = known.find((v) => here.some((f) => f.file_name === v.file_name && (v.file_size === null || v.file_size === f.size)));
+    return version === undefined ? [] : [{ file_name: version.file_name, version_id: version.version_id, version_number: version.version_number, world }];
+  });
 }
 
 function packWorld(file: MockPackFile): string {
@@ -1390,9 +1400,13 @@ export const handlers: MockHandlers = {
         best = compatibility.kind === "mismatch" ? null : versions[0];
       }
       let installed: InstalledCopy | null;
+      let worldCopies: InstalledCopy[] | null = null;
       if (type === "mod") {
         const row = instance.ledger.find((r) => r.platform === platform && r.project_id === projectId && present(instance, r.file_name));
         installed = row ? { file_name: row.file_name, version_id: row.version_id, version_number: row.version_number, world: null } : null;
+      } else if (type === "data_pack") {
+        worldCopies = installedWorldPacks(id, newestFirst(known));
+        installed = worldCopies.length === 0 ? null : worldCopies[0];
       } else {
         installed = installedPack(id, type, newestFirst(known));
       }
@@ -1405,6 +1419,7 @@ export const handlers: MockHandlers = {
         compatibility,
         best_version: best,
         installed,
+        world_copies: worldCopies,
         shader_loader: type === "shader" ? hasShaderLoader(id, instance) : null,
         bridge: mockBridge(platform, type, versions, instance, best),
       };

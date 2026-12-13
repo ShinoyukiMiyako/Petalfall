@@ -29,6 +29,7 @@ import {
   type ProjectDetail,
 } from "../../../state/queries/discover";
 import type { ResourceResult } from "../../../state/resource";
+import type { InstallResourceSpec } from "../../../state/store";
 import { activeSessions } from "../../../state/selectors";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
@@ -45,17 +46,21 @@ import { Tooltip } from "../../../ui/Tooltip";
 import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, SEARCH_COPY } from "../copy";
 import { PROBE_CONCURRENCY, probeWindow, useCollected, WorldsProbe, worldsProgress } from "../probes";
 import {
+  dataPackLabel,
   defaultPick,
-  defaultWorld,
+  defaultWorlds,
   effectiveSelection,
   primaryLabel,
   sortTargets,
   sumPlans,
   targetVerdict,
   VERDICT_TONE,
+  worldLabel,
+  worldSelectable,
   type PlanSummary,
   type ShaderLoaderState,
   type TargetRow,
+  type WorldPlan,
   type WorldsState,
 } from "../verdict";
 import styles from "./detail.module.css";
@@ -109,9 +114,11 @@ interface OptionalPick {
 /**
  * 主按钮的文案：按最长的「安装到 n 个实例」（n 取实例总数）占宽，勾选数变化、换成「更新」时按钮不变宽，不挤动左边的「取消」。
  * 详情还没到时底栏的占位用同一份，到达时按钮宽度不变。勾选数与总数位数相同时（勾 10 个、共 11 个）同宽，靠文案槽的等宽数字。
+ * 数据包按存档计数，worldCount 是可勾选的存档总数，按「安装到 n 个存档」占宽。
  */
-export function InstallLabel({ current, instanceCount }: { current: string; instanceCount: number }) {
-  const widest = instanceCount > 1 ? INSTALL_COPY.installMany(instanceCount) : INSTALL_COPY.install;
+export function InstallLabel({ current, instanceCount, worldCount }: { current: string; instanceCount: number; worldCount?: number }) {
+  const widest =
+    worldCount !== undefined ? (worldCount > 1 ? INSTALL_COPY.installManyWorlds(worldCount) : INSTALL_COPY.install) : instanceCount > 1 ? INSTALL_COPY.installMany(instanceCount) : INSTALL_COPY.install;
   return <LabelSlot current={current} options={[current, widest]} />;
 }
 
@@ -183,7 +190,8 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   const [iris, setIris] = useState<IrisReport | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const [filter, setFilter] = useState("");
-  const [worldChoice, setWorldChoice] = useState<ReadonlyMap<string, string>>(() => new Map());
+  // 玩家在各实例下改过的存档勾选（文件夹名）；没改过的实例按 defaultWorlds 勾
+  const [worldChoice, setWorldChoice] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
   const [optionalPicks, setOptionalPicks] = useState<ReadonlyMap<string, OptionalPick>>(() => new Map());
   const [withIris, setWithIris] = useState(true);
   const [withConnector, setWithConnector] = useState(false);
@@ -285,7 +293,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     if (picked === null && settled) setPicked(new Set(defaultPick(rows, fitInstance, selectedInstanceId)));
   }, [picked, settled, rows, fitInstance, selectedInstanceId]);
 
-  const selected = effectiveSelection(rows, picked === null ? new Set() : picked);
+  const selectedRows = effectiveSelection(rows, picked === null ? new Set() : picked);
   const installableCount = rows.filter((r) => r.verdict.selectable).length;
   const toggle = (id: string) =>
     setPicked((prev) => {
@@ -295,15 +303,28 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
       return next;
     });
 
-  const worldOf = (id: string): string | null => {
-    if (type !== "data_pack") return null;
-    const chosen = worldChoice.get(id);
-    if (chosen !== undefined) return chosen;
-    const w = worlds.get(id);
-    if (w === undefined || w.status !== "ready") throw new Error(`实例 ${id} 的存档还没读出来，不能确定装进哪个存档`);
-    const m = matchOf(id);
-    return defaultWorld(w.worlds, m === null || m.installed === null ? null : m.installed.world);
+  const plansOf = (row: TargetRow): readonly WorldPlan[] => {
+    if (row.verdict.worlds === null) throw new Error(`已勾选的实例 ${row.instance.id} 没有可装的存档`);
+    return row.verdict.worlds;
   };
+  const chosenWorlds = (row: TargetRow): ReadonlySet<string> => {
+    const chosen = worldChoice.get(row.instance.id);
+    return chosen !== undefined ? chosen : new Set(defaultWorlds(plansOf(row)));
+  };
+  // 勾着、此刻仍能装的存档；判定变化后不能再装的自动去掉，与实例的勾选同一口径
+  const picksOf = (row: TargetRow): WorldPlan[] => {
+    const chosen = chosenWorlds(row);
+    return plansOf(row).filter((p) => worldSelectable(p) && chosen.has(p.world.dir_name));
+  };
+  const toggleWorld = (row: TargetRow, dir: string) => {
+    const next = new Set(chosenWorlds(row));
+    if (next.has(dir)) next.delete(dir);
+    else next.add(dir);
+    setWorldChoice((prev) => new Map(prev).set(row.instance.id, next));
+  };
+  // 数据包的实例勾着却一个存档都没勾时不装进去，预览与底栏都不算它
+  const selected = type === "data_pack" ? selectedRows.filter((r) => picksOf(r).length > 0) : selectedRows;
+  const worldPicks = type === "data_pack" ? selected.flatMap(picksOf) : [];
 
   // 勾选只对记下时这一行要装的那个版本作数：换版本、换来源后上一份自然作废，不必另行清理
   const pickedOptional = (row: TargetRow): readonly string[] => {
@@ -339,10 +360,12 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
       actions.toast("warning", SEARCH_COPY.offlineInstall, SEARCH_COPY.offlineInstallBody);
       return;
     }
-    const targets = selected.map((r) => {
+    const targets = selected.flatMap((r): InstallResourceSpec["targets"] => {
       const version = r.verdict.version;
       if (version === null) throw new Error(`已勾选的实例 ${r.instance.id} 没有要装的版本`);
-      return { instanceId: r.instance.id, fileVersionId: version.version_id, world: worldOf(r.instance.id), optional: type === "mod" ? pickedOptional(r) : NO_OPTIONAL };
+      // 数据包每个勾着的存档各装一份
+      if (type === "data_pack") return picksOf(r).map((p) => ({ instanceId: r.instance.id, fileVersionId: version.version_id, world: p.world.dir_name, optional: NO_OPTIONAL }));
+      return [{ instanceId: r.instance.id, fileVersionId: version.version_id, world: null, optional: type === "mod" ? pickedOptional(r) : NO_OPTIONAL }];
     });
     const irisSpec = irisTargets.map((r) => {
       const v = irisInstallable(r.instance);
@@ -398,7 +421,11 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
         {INSTALL_COPY.cancel}
       </Button>
       <Button variant="primary" icon="download" disabled={selected.length === 0 || blockedByAuthor || matchesStale || showingPrevious} loading={submitting} onClick={() => void confirm()}>
-        <InstallLabel current={primaryLabel(selected)} instanceCount={instances.length} />
+        {type === "data_pack" ? (
+          <InstallLabel current={dataPackLabel(worldPicks)} instanceCount={instances.length} worldCount={rows.reduce((n, r) => n + (r.verdict.worlds === null ? 0 : r.verdict.worlds.filter(worldSelectable).length), 0)} />
+        ) : (
+          <InstallLabel current={primaryLabel(selected)} instanceCount={instances.length} />
+        )}
       </Button>
     </>
   );
@@ -458,29 +485,27 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
               ) : (
                 <List variant="inset">
                   {visibleRows.map((row) => (
-                    <TargetItem key={row.instance.id} row={row} checked={selected.some((s) => s.instance.id === row.instance.id)} onToggle={() => toggle(row.instance.id)} />
+                    <TargetItem key={row.instance.id} row={row} checked={selectedRows.some((s) => s.instance.id === row.instance.id)} onToggle={() => toggle(row.instance.id)} />
                   ))}
                 </List>
               )}
             </div>
             <Appear>
               {type === "data_pack" &&
-                selected.map((row) => {
-                  const w = worlds.get(row.instance.id);
-                  const world = worldOf(row.instance.id);
-                  // 能勾选的数据包目标一定已经读出了至少一个存档（见判定规则）
-                  if (w === undefined || w.status !== "ready" || world === null) throw new Error(`已勾选的实例 ${row.instance.id} 没有可装的存档`);
+                selectedRows.map((row) => {
+                  const chosen = chosenWorlds(row);
                   return (
-                    <div key={row.instance.id} className={styles.worldRow}>
+                    <div key={row.instance.id} className={styles.worldRow} role="group" aria-label={INSTALL_COPY.worldSelect(row.instance.name)}>
                       <span className={styles.worldLabel}>{row.instance.name}</span>
-                      <Select<string>
-                        size="sm"
-                        block
-                        ariaLabel={INSTALL_COPY.worldSelect(row.instance.name)}
-                        value={world}
-                        onChange={(dir) => setWorldChoice((prev) => new Map(prev).set(row.instance.id, dir))}
-                        options={w.worlds.map((item) => ({ value: item.dir_name, label: item.name === null ? item.dir_name : item.name, hint: item.name === null ? undefined : item.dir_name }))}
-                      />
+                      {plansOf(row).map((plan) => (
+                        <WorldChoice
+                          key={plan.world.dir_name}
+                          plan={plan}
+                          version={row.verdict.version}
+                          checked={worldSelectable(plan) && chosen.has(plan.world.dir_name)}
+                          onToggle={() => toggleWorld(row, plan.world.dir_name)}
+                        />
+                      ))}
                     </div>
                   );
                 })}
@@ -518,6 +543,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
                       connectorInstalled={null}
                       onReport={reportPlan}
                       verdictStale={matchesStale}
+                      copies={type === "data_pack" ? picksOf(row).length : 1}
                     />
                   ),
                 )}
@@ -767,8 +793,43 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled
   );
 }
 
-/** 资源包、光影、数据包没有前置：要下载的就是所选版本这一个文件。 */
-function FilePlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled, onReport, verdictStale }: PlanGroupProps) {
+/**
+ * 一个数据包目标存档里的一行：勾选框写存档名，装着的版本或挡住的原因写在后面。已是要装的版本、游戏运行中不能更新的存档不能勾。
+ */
+function WorldChoice({ plan, version, checked, onToggle }: { plan: WorldPlan; version: ModVersionInfo | null; checked: boolean; onToggle: () => void }) {
+  const note =
+    plan.kind === "update"
+      ? updateNote(plan, version)
+      : plan.kind === "current"
+        ? INSTALL_COPY.verdict.installed
+        : plan.kind === "held"
+          ? INSTALL_COPY.updateRunning
+          : null;
+  return (
+    <div className={styles.worldChoice}>
+      <Checkbox checked={checked} onChange={onToggle} disabled={!worldSelectable(plan)} label={worldLabel(plan.world)} />
+      {note !== null && (
+        <span className={styles.worldNote} title={note}>
+          {note}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function updateNote(plan: WorldPlan, version: ModVersionInfo | null): string {
+  if (plan.copy === null || version === null) throw new Error(`存档 ${plan.world.dir_name} 判为可更新，却没有已装文件或要装的版本`);
+  const from = plan.copy.version_number === null ? plan.copy.version_id : plan.copy.version_number;
+  return INSTALL_COPY.updateReason(from, version.version_number);
+}
+
+interface FilePlanGroupProps extends PlanGroupProps {
+  /** 要装几份：数据包是勾着的存档数，其余为 1。 */
+  copies: number;
+}
+
+/** 资源包、光影、数据包没有前置：要下载的就是所选版本这一个文件，数据包每个存档各下载一份。 */
+function FilePlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled, onReport, verdictStale, copies }: FilePlanGroupProps) {
   const version = row.verdict.version;
   if (version === null) throw new Error(`已勾选的实例 ${row.instance.id} 没有要装的版本`);
   const id = row.instance.id;
@@ -776,8 +837,8 @@ function FilePlanGroup({ row, detail, showHead, coveredByIris, connectorInstalle
   const reflow = useReflow<HTMLDivElement>();
   // 与 Mod 同一口径：判定沿用上一份时这个文件不是要装的那个，底栏写「正在计算」，不报另一个平台那个文件的大小
   useEffect(() => {
-    onReport(id, verdictStale ? null : { files: 1, bytes: size });
-  }, [id, size, verdictStale, onReport]);
+    onReport(id, verdictStale ? null : { files: copies, bytes: size === null ? null : size * copies });
+  }, [id, size, copies, verdictStale, onReport]);
   useEffect(() => () => onReport(id, null), [id, onReport]);
   return (
     <div ref={reflow} className={styles.previewGroup}>

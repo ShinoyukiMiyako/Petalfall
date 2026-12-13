@@ -1337,7 +1337,7 @@ describe("发现页：资源详情与安装", () => {
     pages = () => result([dp]);
     ipc.overrides.set("project_detail", () => detailOf(dp, { latest_version: dv }));
     ipc.overrides.set("list_mod_versions", () => ({ versions: [dv], truncated: false }));
-    ipc.overrides.set("match_instances", () => ids.map((id) => match(id, { best_version: dv })));
+    ipc.overrides.set("match_instances", () => ids.map((id) => match(id, { best_version: dv, world_copies: [] })));
     const waiting = new Map<string, Deferred<unknown>>();
     let inFlight = 0;
     let peak = 0;
@@ -1367,29 +1367,60 @@ describe("发现页：资源详情与安装", () => {
     expect(dialog().querySelector('[role="checkbox"][aria-label^="乙，不可用，暂无存档"]')).not.toBeNull();
   });
 
-  it("数据包可更新：新版本默认装进旧版本所在的存档，不是最近游玩的那个", async () => {
+  it("数据包可更新：默认勾上装着旧版本的存档，不是最近游玩的那个；再勾上别的存档时一次装进几个存档", async () => {
     const dp = entry("D2", { title: "地形扩展", resource_type: "data_pack", loaders: [] });
     const next = modVersion("dp-2", { project_id: "D2", loaders: [], version_number: "1.1.0" });
     bootOverrides(ipc, { instances: [instanceDto("甲")], config: configDto({ selected_version: "甲" }) });
     pages = () => result([dp]);
     ipc.overrides.set("project_detail", () => detailOf(dp, { latest_version: next }));
     ipc.overrides.set("list_mod_versions", () => ({ versions: [next], truncated: false }));
-    ipc.overrides.set("match_instances", () => [
-      match("甲", { state: "installed", best_version: next, installed: { file_name: "terrain-1.0.0.zip", version_id: "dp-1", version_number: "1.0.0", world: "Old" } }),
-    ]);
+    const old = { file_name: "terrain-1.0.0.zip", version_id: "dp-1", version_number: "1.0.0", world: "Old" };
+    const current = { file_name: "terrain-1.1.0.zip", version_id: "dp-2", version_number: "1.1.0", world: "Done" };
+    ipc.overrides.set("match_instances", () => [match("甲", { state: "installed", best_version: next, installed: current, world_copies: [current, old] })]);
     const world = (dir: string, name: string, lastPlayed: number) => ({ dir_name: dir, level_status: "ok", level_error: null, name, mode: null, last_played: lastPlayed, size_bytes: 0, modified_at: null });
-    // 最近玩的是「新世界」，旧版本装在「老世界」
-    ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [world("New", "新世界", 2_000), world("Old", "老世界", 1_000)] }));
+    // 最近玩的是「新世界」，旧版本装在「老世界」，「已更新」里已是新版本
+    ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [world("New", "新世界", 2_000), world("Old", "老世界", 1_000), world("Done", "已更新", 500)] }));
     await mount();
     act(() => card("地形扩展").click());
     await flush();
     expect(dialog().querySelector('[role="checkbox"][aria-label^="甲，可更新，已安装 1.0.0，将更换为 1.1.0"]')?.getAttribute("aria-checked")).toBe("true");
+    const worldBox = (name: string) => {
+      const box = [...dialog().querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="甲：安装到存档"] [role="checkbox"]')].find((b) => b.textContent === name);
+      if (box === undefined) throw new Error(`没有存档「${name}」的勾选框`);
+      return box;
+    };
+    expect(["新世界", "老世界", "已更新"].map((name) => [worldBox(name).getAttribute("aria-checked"), worldBox(name).disabled])).toEqual([
+      ["false", false],
+      ["true", false],
+      ["false", true],
+    ]);
 
     act(() => buttonByText("更新", dialog()).click());
     await flush();
-    const installs = callsOf(ipc, "install_resource");
-    expect(installs).toHaveLength(1);
-    expect(installs[0]).toMatchObject({ versionId: "甲", resourceType: "data_pack", world: "Old", fileVersionId: "dp-2" });
+    expect(callsOf(ipc, "install_resource")).toEqual([expect.objectContaining({ versionId: "甲", resourceType: "data_pack", world: "Old", fileVersionId: "dp-2" })]);
+  });
+
+  it("数据包勾选几个存档时每个存档各排一个任务，主按钮写存档数", async () => {
+    const dp = entry("D3", { title: "地形", resource_type: "data_pack", loaders: [] });
+    const dv = modVersion("dp-1", { project_id: "D3", loaders: [] });
+    bootOverrides(ipc, { instances: [instanceDto("甲")], config: configDto({ selected_version: "甲" }) });
+    pages = () => result([dp]);
+    ipc.overrides.set("project_detail", () => detailOf(dp, { latest_version: dv }));
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [dv], truncated: false }));
+    ipc.overrides.set("match_instances", () => [match("甲", { best_version: dv, world_copies: [] })]);
+    const world = (dir: string, lastPlayed: number) => ({ dir_name: dir, level_status: "ok", level_error: null, name: dir, mode: null, last_played: lastPlayed, size_bytes: 0, modified_at: null });
+    ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [world("一", 1), world("二", 9), world("三", 5)] }));
+    await mount();
+    act(() => card("地形").click());
+    await flush();
+    const boxes = () => [...dialog().querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="甲：安装到存档"] [role="checkbox"]')];
+    // 默认只勾最近游玩的
+    expect(boxes().map((b) => b.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
+    act(() => boxes()[0].click());
+    await flush();
+    act(() => buttonByText("安装到 2 个存档", dialog()).click());
+    await flush();
+    expect(callsOf(ipc, "install_resource").map((a) => a.world).sort()).toEqual(["一", "二"]);
   });
 
   it("路由带 open 时进页直接打开该资源的详情", async () => {

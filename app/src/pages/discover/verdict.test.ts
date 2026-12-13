@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { WorldDto } from "../../state/queries/instance";
 import { match, modVersion, summary } from "./fixtures";
-import { defaultPick, defaultWorld, effectiveSelection, primaryLabel, sortTargets, sumPlans, targetVerdict, type TargetRow } from "./verdict";
+import type { InstalledCopy } from "../../state/queries/discover";
+import { dataPackLabel, defaultPick, defaultWorlds, effectiveSelection, primaryLabel, sortTargets, sumPlans, targetVerdict, type TargetRow, type WorldPlan } from "./verdict";
 
 function world(dir: string, lastPlayed: number | null): WorldDto {
   return { dir_name: dir, level_status: "ok", level_error: null, name: dir, mode: null, last_played: lastPlayed, size_bytes: 0, modified_at: null };
@@ -125,7 +126,7 @@ describe("单个目标的判定", () => {
   });
 
   it("数据包：存档读取中、读不出、没有存档都不可用；有存档才按矩阵判定", () => {
-    const base = { instance: summary("a"), match: match("a"), resourceType: "data_pack" as const, bridging: false };
+    const base = { instance: summary("a"), match: match("a", { world_copies: [] }), resourceType: "data_pack" as const, bridging: false, running: false };
     expect(targetVerdict({ ...base, worlds: { status: "loading" } }).reason).toBe("正在读取存档…");
     expect(targetVerdict({ ...base, worlds: { status: "error", message: "拒绝访问" } }).reason).toBe("无法读取存档：拒绝访问");
     expect(targetVerdict({ ...base, worlds: { status: "ready", worlds: [] } }).reason).toBe("暂无存档，请先在游戏中创建世界");
@@ -133,15 +134,66 @@ describe("单个目标的判定", () => {
     expect(() => targetVerdict(base)).toThrow(/存档/);
   });
 
-  it("数据包已装：原因写出装在哪个存档，存档有名字用名字，没有名字或已不在列表里时写目录名", () => {
-    const installedIn = (dir: string) =>
-      match("a", { state: "installed", best_version: modVersion("dp-1"), installed: { file_name: "t.zip", version_id: "dp-1", version_number: null, world: dir } });
-    const worlds = { status: "ready" as const, worlds: [{ ...world("Alpha", 9), name: "阿尔法" }, { ...world("Beta", 1), name: null }] };
-    const named = targetVerdict({ instance: summary("a"), match: installedIn("Alpha"), resourceType: "data_pack", bridging: false, worlds });
-    expect([named.kind, named.selectable, named.reason]).toEqual(["installed", false, "已安装到存档「阿尔法」"]);
-    expect(targetVerdict({ instance: summary("a"), match: installedIn("Beta"), resourceType: "data_pack", bridging: false, worlds }).reason).toBe("已安装到存档「Beta」");
-    expect(targetVerdict({ instance: summary("a"), match: installedIn("Gone"), resourceType: "data_pack", bridging: false, worlds }).reason).toBe("已安装到存档「Gone」");
-    // 其余类型没有存档，已安装照旧不写原因
+  describe("数据包逐个存档判断", () => {
+    const worlds = { status: "ready" as const, worlds: [{ ...world("Alpha", 9), name: "阿尔法" }, { ...world("Beta", 1), name: null }, world("Gamma", 5)] };
+    const copy = (dir: string, versionId: "dp-1" | "dp-2"): InstalledCopy => ({ file_name: `${versionId}.zip`, version_id: versionId, version_number: versionId === "dp-1" ? "1.0" : "2.0", world: dir });
+    const judge = (copies: InstalledCopy[], running = false, compatibility: "match" | "unknown" | "mismatch" = "match") =>
+      targetVerdict({
+        instance: summary("a"),
+        match: match("a", {
+          state: copies.length > 0 ? "installed" : compatibility === "unknown" ? "maybe" : "compatible",
+          compatibility: compatibility === "match" ? { kind: "match" } : { kind: compatibility, reason: "平台没标注游戏版本" },
+          best_version: compatibility === "mismatch" ? null : modVersion("dp-2", { version_number: "2.0" }),
+          installed: copies.length === 0 ? null : copies[0],
+          world_copies: copies,
+        }),
+        resourceType: "data_pack",
+        bridging: false,
+        running,
+        worlds,
+      });
+    const kinds = (v: ReturnType<typeof judge>) => (v.worlds === null ? null : v.worlds.map((p) => p.kind));
+
+    it("哪个存档都没装：兼容，每个存档都能装", () => {
+      const v = judge([]);
+      expect([v.kind, v.selectable, v.reason, v.version?.version_id, kinds(v)]).toEqual(["compatible", true, null, "dp-2", ["install", "install", "install"]]);
+    });
+
+    it("一个存档装着这一版：别的存档仍能装，原因写出装在哪个存档，没有名字时写目录名", () => {
+      const named = judge([copy("Alpha", "dp-2")]);
+      expect([named.kind, named.selectable, named.reason, kinds(named)]).toEqual(["compatible", true, "已安装到存档「阿尔法」", ["current", "install", "install"]]);
+      expect(judge([copy("Beta", "dp-2")]).reason).toBe("已安装到存档「Beta」");
+      // 矩阵里有、存档列表里已经没有的存档不算
+      expect([judge([copy("Gone", "dp-2")]).reason, kinds(judge([copy("Gone", "dp-2")]))]).toEqual([null, ["install", "install", "install"]]);
+    });
+
+    it("装着旧版本的存档可更新；每个存档都装着这一版时已安装，写出存档个数", () => {
+      const up = judge([copy("Alpha", "dp-1"), copy("Beta", "dp-1"), copy("Gamma", "dp-2")]);
+      expect([up.kind, up.selectable, up.reason, kinds(up)]).toEqual(["updatable", true, "已安装 1.0，将更换为 2.0", ["update", "update", "current"]]);
+      const all = judge([copy("Alpha", "dp-2"), copy("Beta", "dp-2"), copy("Gamma", "dp-2")]);
+      expect([all.kind, all.selectable, all.reason, all.worlds]).toEqual(["installed", false, "已安装到 3 个存档", null]);
+    });
+
+    it("游戏运行中：装着旧版本的存档不能更新，没装的存档照常能装；没有能装的存档时不可用", () => {
+      const partly = judge([copy("Alpha", "dp-1")], true);
+      expect([partly.kind, partly.reason, kinds(partly)]).toEqual(["compatible", "已安装到存档「阿尔法」", ["held", "install", "install"]]);
+      const held = judge([copy("Alpha", "dp-1"), copy("Beta", "dp-1"), copy("Gamma", "dp-2")], true);
+      expect([held.kind, held.selectable, held.reason]).toEqual(["unavailable", false, "游戏正在运行，退出后才能更新"]);
+    });
+
+    it("拿不准时可能可行并写后端原因；平台上没有适合的版本时哪个存档都不能装", () => {
+      const maybe = judge([], false, "unknown");
+      expect([maybe.kind, maybe.reason, kinds(maybe)]).toEqual(["maybe", "平台没标注游戏版本", ["install", "install", "install"]]);
+      const none = judge([copy("Alpha", "dp-1")], false, "mismatch");
+      expect([none.kind, none.selectable, none.reason]).toEqual(["installed", false, "已安装到存档「阿尔法」"]);
+    });
+
+    it("矩阵没给各存档的情况时直接报错", () => {
+      expect(() => targetVerdict({ instance: summary("a"), match: match("a"), resourceType: "data_pack", bridging: false, running: false, worlds })).toThrow(/各存档/);
+    });
+  });
+
+  it("资源包已安装不写原因", () => {
     const rp = targetVerdict({
       instance: summary("a"),
       match: match("a", { state: "installed", best_version: modVersion("rp-1"), installed: { file_name: "r.zip", version_id: "rp-1", version_number: null, world: null } }),
@@ -151,11 +203,11 @@ describe("单个目标的判定", () => {
     expect([rp.kind, rp.reason]).toEqual(["installed", null]);
   });
 
-  it("游戏运行中：资源包、光影、数据包不能更新并写明原因，首次安装照常；Mod 的更新不受影响", () => {
+  it("游戏运行中：资源包、光影不能更新并写明原因，首次安装照常；Mod 的更新不受影响", () => {
     const outdated = match("a", { state: "installed", best_version: modVersion("v2"), installed: { file_name: "x.zip", version_id: "v1", version_number: "1.0", world: null } });
-    const judge = (resourceType: "mod" | "resource_pack" | "shader" | "data_pack", running: boolean, found = outdated) =>
-      targetVerdict({ instance: summary("a"), match: found, resourceType, bridging: false, running, shaderLoader: true, worlds: { status: "ready", worlds: [world("w", 1)] } });
-    for (const type of ["resource_pack", "shader", "data_pack"] as const) {
+    const judge = (resourceType: "mod" | "resource_pack" | "shader", running: boolean, found = outdated) =>
+      targetVerdict({ instance: summary("a"), match: found, resourceType, bridging: false, running, shaderLoader: true });
+    for (const type of ["resource_pack", "shader"] as const) {
       expect([judge(type, true).kind, judge(type, true).reason]).toEqual(["unavailable", "游戏正在运行，退出后才能更新"]);
       expect(judge(type, false).kind).toBe("updatable");
       expect(judge(type, true, match("a")).kind).toBe("compatible");
@@ -230,7 +282,7 @@ describe("单个目标的判定", () => {
 
 function row(id: string, kind: TargetRow["verdict"]["kind"], lastPlayedAt: number | null = null): TargetRow {
   const selectable = kind === "compatible" || kind === "updatable" || kind === "maybe";
-  return { instance: summary(id, { lastPlayedAt }), verdict: { instanceId: id, kind, selectable, reason: null, version: selectable ? modVersion("v") : null, bridged: false } };
+  return { instance: summary(id, { lastPlayedAt }), verdict: { instanceId: id, kind, selectable, reason: null, version: selectable ? modVersion("v") : null, bridged: false, worlds: null } };
 }
 
 describe("目标列表", () => {
@@ -260,18 +312,23 @@ describe("目标列表", () => {
     expect(primaryLabel([row("a", "compatible"), row("b", "updatable"), row("c", "maybe")])).toBe("安装到 3 个实例");
   });
 
-  it("数据包默认装进最近游玩的存档，都没有游玩时刻时取第一个；没有存档时报错", () => {
-    expect(defaultWorld([world("旧", 1), world("新", 9), world("从没玩", null)], null)).toBe("新");
-    expect(defaultWorld([world("甲", null), world("乙", null)], null)).toBe("甲");
-    expect(() => defaultWorld([], null)).toThrow();
+  const plan = (dir: string, lastPlayed: number | null, kind: WorldPlan["kind"]): WorldPlan => ({ world: world(dir, lastPlayed), kind, copy: null });
+
+  it("数据包默认勾最近游玩的、可以新装的存档，都没有游玩时刻时取第一个；没有能装的存档时报错", () => {
+    expect(defaultWorlds([plan("旧", 1, "install"), plan("新", 9, "install"), plan("已装", 20, "current"), plan("从没玩", null, "install")])).toEqual(["新"]);
+    expect(defaultWorlds([plan("甲", null, "install"), plan("乙", null, "install")])).toEqual(["甲"]);
+    expect(() => defaultWorlds([plan("已装", 1, "current"), plan("运行中", 2, "held")])).toThrow();
   });
 
-  it("数据包可更新：默认装回旧版本所在的存档；那个存档已不在列表里时退回最近游玩的", () => {
-    const worlds = [world("旧", 1), world("新", 9), world("从没玩", null)];
-    expect(defaultWorld(worlds, "从没玩")).toBe("从没玩");
-    expect(defaultWorld(worlds, "旧")).toBe("旧");
-    expect(defaultWorld(worlds, "已删除")).toBe("新");
-    expect(() => defaultWorld([], "旧")).toThrow();
+  it("数据包有装着旧版本的存档时，默认勾上全部这些存档", () => {
+    expect(defaultWorlds([plan("旧", 1, "update"), plan("新", 9, "install"), plan("也旧", null, "update")])).toEqual(["旧", "也旧"]);
+  });
+
+  it("数据包的主按钮按存档计数：全是更新写「更新」，一个写「安装」，几个写存档数", () => {
+    expect(dataPackLabel([])).toBe("安装");
+    expect(dataPackLabel([plan("甲", 1, "update"), plan("乙", 1, "update")])).toBe("更新");
+    expect(dataPackLabel([plan("甲", 1, "install")])).toBe("安装");
+    expect(dataPackLabel([plan("甲", 1, "install"), plan("乙", 1, "update")])).toBe("安装到 2 个存档");
   });
 
   it("底栏合计：任一组没算出时为 null，任一组不知道大小时字节为 null", () => {

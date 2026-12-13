@@ -169,7 +169,7 @@ export interface InstalledCopy {
   file_name: string;
   version_id: string;
   version_number: string | null;
-  /** 数据包装在哪个存档（存档目录名，几个存档都有时取名字排在最前的）；其余类型为 null。 */
+  /** 数据包装在哪个存档（存档目录名）；其余类型为 null。 */
   world: string | null;
 }
 
@@ -181,7 +181,12 @@ export interface InstanceMatch {
   state: MatchState;
   compatibility: Compatibility;
   best_version: ModVersionInfo | null;
+  /** 数据包是 world_copies 的第一份。 */
   installed: InstalledCopy | null;
+  /**
+   * 只在数据包的矩阵里给出：各存档里认出的那一份，按存档文件夹名排序，哪个存档都没装时为空数组；其他资源类型为 null。
+   */
+  world_copies: InstalledCopy[] | null;
   /** 只在光影的矩阵里给出：实例能不能加载光影（版本带着 OptiFine，或启用着 Iris、Oculus、OptiFabric）；其他资源类型为 null。 */
   shader_loader: boolean | null;
   /**

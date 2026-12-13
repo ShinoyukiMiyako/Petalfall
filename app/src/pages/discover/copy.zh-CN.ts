@@ -253,6 +253,7 @@ export const INSTALL_COPY = {
   targetLabel: (instance: string, verdict: string, reason: string | null) => (reason === null ? `${instance}，${verdict}` : `${instance}，${verdict}，${reason}`),
   updateReason: (from: string, to: string) => `已安装 ${from}，将更换为 ${to}`,
   installedInWorld: (world: string) => `已安装到存档「${world}」`,
+  installedInWorlds: (count: number) => `已安装到 ${count} 个存档`,
   instanceInstalling: "实例正在安装",
   instanceBroken: "实例已损坏，请先修复",
   /** 补全修不好的损坏实例：叫人先修复是让人去做做不成的事，改为写出后端给的原因（原文照登，过长时悬停看全文）。 */
@@ -268,6 +269,7 @@ export const INSTALL_COPY = {
   worldsFailed: (message: string) => `无法读取存档：${message}`,
   noWorlds: "暂无存档，请先在游戏中创建世界",
   shaderNeedsLoader: "需要先安装 Iris、Oculus 或 OptiFine 才能加载光影",
+  /** 一个实例下的存档勾选组的读屏名。 */
   worldSelect: (instance: string) => `${instance}：安装到存档`,
   matchesFailed: "无法判断可安装到哪些实例",
   irisFailed: "无法查询 Iris 可安装到哪些实例",
@@ -302,6 +304,7 @@ export const INSTALL_COPY = {
   update: "更新",
   install: "安装",
   installMany: (n: number) => `安装到 ${n} 个实例`,
+  installManyWorlds: (n: number) => `安装到 ${n} 个存档`,
   blocked: "作者不允许在启动器中下载此资源，只能从 CurseForge 网页下载。",
   /** 打开了「自动下载受限的 CurseForge 文件」时的同一处：只说明，不拦安装。下不到的以失败的任务给出清单。 */
   blockedAutoTry: (setting: string) => `作者不允许启动器直接下载此资源。已开启「${setting}」。安装时将先尝试直接下载，无法下载时再列出需要手动下载的文件。`,

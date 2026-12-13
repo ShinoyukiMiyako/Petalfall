@@ -4992,7 +4992,7 @@ export class LauncherStore {
             {
               kind: RESOURCE_KIND[spec.resourceType],
               title: TASK_TEXT.installTitle(spec.name),
-              detail: TASK_TEXT.installDetail(target.instanceId, 0),
+              detail: target.world === null ? TASK_TEXT.installDetail(target.instanceId, 0) : TASK_TEXT.installWorldDetail(target.instanceId, target.world),
               instanceId: target.instanceId,
               spec: {
                 command: "install_resource",
@@ -5012,7 +5012,8 @@ export class LauncherStore {
           if (task !== null) enqueued.push(target.instanceId);
         }
         if (enqueued.length > 0) {
-          const copy = TASK_TOAST.enqueued(spec.name, enqueued);
+          // 数据包一个存档一个任务，几个任务可能都在同一个实例里
+          const copy = spec.resourceType === "data_pack" && enqueued.length > 1 ? TASK_TOAST.enqueuedWorlds(spec.name, enqueued.length) : TASK_TOAST.enqueued(spec.name, enqueued);
           store.pushToast("info", copy.title, copy.body);
         }
         // 只有一个没排上时原样抛出它的错误，错误码与联网判定照旧；几个时合成一句，逐个写明实例与原因
