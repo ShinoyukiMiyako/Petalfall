@@ -409,6 +409,7 @@ fn adopt_history(id: &str, at: u64, plan: &Plan, ledger: &SyncState) -> HistoryE
         unlinked: Vec::new(),
         disabled_maybe_reenabled: Vec::new(),
         backup_ids: Vec::new(),
+        update_notes: None,
         extra: Default::default(),
     }
 }

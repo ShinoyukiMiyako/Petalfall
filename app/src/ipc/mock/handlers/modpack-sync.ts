@@ -1460,6 +1460,7 @@ function adoptModpackFiles(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
       unlinked: [],
       disabled_maybe_reenabled: [],
       backup_ids: target === null ? [] : [backupId],
+      update_notes: null,
     };
     record(state, entry);
     return { instance_id: id, version: current, history_id: entry.id, loader_changed: false, backup_ids: [...entry.backup_ids], unlinked: [] };
