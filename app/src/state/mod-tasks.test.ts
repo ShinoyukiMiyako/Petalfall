@@ -684,6 +684,76 @@ describe("更新预览里勾选的几项", () => {
   });
 });
 
+describe("更换版本", () => {
+  const switched = (fileName: string) => () => ({ file_name: fileName, path: "", platform: "modrinth", skipped: [] });
+  const change = (to: string, offerLock: boolean) => ({ fileName: "sodium-s2.jar", name: "Sodium", from: "s2", version: version("sodium", to), offerLock });
+  const successToasts = () => store.getState().toasts.filter((t) => t.tone === "success");
+
+  it("与更新同一条命令入队，标题写更换版本；换上较新的版本时通知只说原版本已保留", async () => {
+    ipc.overrides.set("update_mod", switched("sodium-s3.jar"));
+    await store.actions.switchModVersion("生存", change("s3", false));
+    expect(store.getState().tasks.map((t) => [t.title, t.detail, t.spec.command])).toEqual([["更换 Sodium 的版本", "s2 → s3 · 「生存」", "update_mod"]]);
+    await settle();
+    expect(callsOf(ipc, "update_mod").map((a) => [a.versionId, a.fileName, a.modVersionId])).toEqual([["生存", "sodium-s2.jar", "s3"]]);
+    expect(successToasts().map((t) => [t.title, t.body, t.action])).toEqual([["已将 Sodium 更换为 s3", "「生存」· 原版本已保留，可回滚", undefined]]);
+  });
+
+  it("换到较旧的版本、没设更新检查：通知说检查更新仍将提示，带「锁定此版本」，按落盘的新文件名锁在换上的版本", async () => {
+    ipc.overrides.set("update_mod", switched("sodium-s1.jar"));
+    ipc.overrides.set("set_mod_update_hold", () => null);
+    await store.actions.switchModVersion("生存", change("s1", true));
+    await settle();
+    const [toast] = successToasts();
+    expect([toast.title, toast.body]).toEqual(["已将 Sodium 更换为 s1", "「生存」· 检查更新时仍将提示较新的版本"]);
+    const action = toast.action;
+    if (action === undefined || !("run" in action)) throw new Error("通知上没有可执行的动作");
+    expect(action.label).toBe("锁定此版本");
+    await action.run();
+    expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: "生存", fileName: "sodium-s1.jar", hold: { kind: "pinned", version_id: "s1" } }]);
+    expect(store.getState().toasts.map((t) => [t.title, t.body])).toContainEqual(["已锁定 Sodium 的版本", "检查更新时将跳过此项，可在更多菜单中取消锁定"]);
+  });
+});
+
+describe("批量锁定版本", () => {
+  const targets = [
+    { fileName: "sodium.jar", versionId: "s1" },
+    { fileName: "lithium.jar.disabled", versionId: "l1" },
+    { fileName: "iris.jar", versionId: "i1" },
+  ];
+  const toastsNow = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
+
+  it("逐项锁在各自的当前版本上，全成功给一条通知；取消锁定逐项写回 null", async () => {
+    ipc.overrides.set("set_mod_update_hold", () => null);
+    await store.actions.setModsLocked("生存", targets, true);
+    expect(callsOf(ipc, "set_mod_update_hold").map((a) => [a.fileName, a.hold])).toEqual([
+      ["sodium.jar", { kind: "pinned", version_id: "s1" }],
+      ["lithium.jar.disabled", { kind: "pinned", version_id: "l1" }],
+      ["iris.jar", { kind: "pinned", version_id: "i1" }],
+    ]);
+    expect(toastsNow()).toEqual([["info", "已锁定 3 个 Mod 的版本", undefined]]);
+
+    await store.actions.setModsLocked("生存", targets.slice(0, 2), false);
+    expect(callsOf(ipc, "set_mod_update_hold").slice(3).map((a) => [a.fileName, a.hold])).toEqual([
+      ["sodium.jar", null],
+      ["lithium.jar.disabled", null],
+    ]);
+    expect(toastsNow().at(-1)).toEqual(["info", "已取消锁定 2 个 Mod", undefined]);
+  });
+
+  it("个别失败不中断其余：warning 通知写失败个数与原因，可更新项照常失效", async () => {
+    const reason = "mods 目录里没有 lithium.jar.disabled，可能已被移除";
+    ipc.overrides.set("set_mod_update_hold", (args) => {
+      if (args.fileName === "lithium.jar.disabled") throw new IpcError("io", reason);
+      return null;
+    });
+    const updates = await cached("mod-updates:生存");
+    await store.actions.setModsLocked("生存", targets, true);
+    expect(callsOf(ipc, "set_mod_update_hold")).toHaveLength(3);
+    expect(toastsNow()).toEqual([["warning", "1 个 Mod 锁定失败", reason]]);
+    expect(await readAgain("mod-updates:生存", updates)).toBe(2);
+  });
+});
+
 describe("添加本地 Mod", () => {
   const toastsNow = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
   const ok = (source: string, fileName: string) => ({ status: "ok", source, file_name: fileName });

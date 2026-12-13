@@ -78,6 +78,13 @@ export const MODS_COPY = {
   ignoreUpdates: "忽略此模組的更新",
   restoreUpdates: "恢復檢查更新",
   localNoUpdates: "本機檔案不納入更新檢查",
+  viewDetails: "檢視詳細資訊",
+  localNoDetails: "無法辨識此檔案的來源，無法開啟詳細資訊",
+  switchVersion: "變更版本…",
+  localNoVersions: "無法辨識此檔案的來源，無法變更版本",
+  switchUpdating: "此模組正在更新，完成後才能變更版本",
+  lockVersion: "鎖定目前版本",
+  unlockVersion: "取消鎖定",
   selectAll: "選取列出的所有模組",
   selectRow: (name: string) => `選取 ${name}`,
 
@@ -86,11 +93,15 @@ export const MODS_COPY = {
   batchDisable: "停用",
   batchUpdate: "更新",
   batchRemove: "移除",
+  batchLock: "鎖定版本",
+  batchUnlock: "取消鎖定",
   clearSelection: "取消選取",
   batchAllEnabled: "選取的模組都已啟用",
   batchAllDisabled: "選取的模組都已停用",
   batchNoUpdates: "選取的模組沒有可用的更新",
   batchAllUpdating: "選取的模組都正在更新",
+  batchNoneLockable: "選取的模組都已鎖定版本或不檢查更新",
+  batchNoneLocked: "選取的模組都未鎖定版本",
   batchRemoveTitle: (count: number) => `移除 ${count} 個模組？`,
   batchRemoveBody: (count: number, size: number) => `選取的 ${count} 個檔案（共 ${formatBytes(size)}）將移至資源回收筒，需要時可從資源回收筒還原。`,
   batchRemoveDependents: (names: readonly string[]) => `${names.join("、")} 以選取的模組為前置，移除後可能無法載入。`,
@@ -163,6 +174,20 @@ export const UPDATE_PREVIEW_COPY = {
   nonePicked: "請至少勾選一個模組",
   packNote: (n: number) => `其中 ${n} 個來自整合包，下次更新整合包時將換回整合包的版本。`,
 } satisfies Copy<typeof zh.UPDATE_PREVIEW_COPY>;
+
+export const SWITCH_VERSION_COPY = {
+  title: (name: string) => `變更 ${name} 的版本`,
+  subtitle: "列出與此實例相符的版本。目前版本將保留，之後可在變更記錄中回復。",
+  listLabel: "可變更的版本",
+  current: "目前版本",
+  empty: "沒有與此實例相符的版本",
+  loadFailed: "無法載入版本清單",
+  truncated: "CurseForge 上的檔案過多，此處只列出其中一部分",
+  cancel: "取消",
+  confirm: "變更",
+  nonePicked: "請選擇一個版本",
+  alreadyCurrent: "已是目前版本",
+} satisfies Copy<typeof zh.SWITCH_VERSION_COPY>;
 
 // ---------------------------------------------------------------- 设置
 

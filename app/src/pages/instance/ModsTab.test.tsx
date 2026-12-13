@@ -9,7 +9,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { formatDate } from "../../domain/format";
 import { IpcError } from "../../ipc/errors";
 import type { InstanceDto } from "../../ipc/instances";
-import type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyReport, ModSource, UpdateCandidate } from "../../ipc/mods";
+import type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyReport, ModSource, ModVersionInfo, UpdateCandidate } from "../../ipc/mods";
 import { ACTION_ERROR, SLOW_LOADING_HINT } from "../../copy/flows";
 import { DROP_COPY } from "../../copy/shell";
 import { LOADING_DELAY_MS, SLOW_HINT_MS } from "../../domain/limits";
@@ -1587,6 +1587,145 @@ describe("忽略更新", () => {
     click(ignoreItem());
     await flush();
     expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "sodium.jar", hold: { kind: "ignored" } }]);
+  });
+});
+
+describe("查看详情、更换版本与锁定版本", () => {
+  /** 最后打开的那个菜单里的项：上一个菜单可能还在播退场。 */
+  const menuItems = (): HTMLElement[] => {
+    const menu = [...document.querySelectorAll<HTMLElement>('[role="menu"]')].at(-1);
+    if (menu === undefined) throw new Error("没有打开的菜单");
+    return [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  };
+  const menuItem = (label: string): HTMLElement => {
+    const item = menuItems().find((el) => textOf(el) === label);
+    if (item === undefined) throw new Error(`菜单里没有「${label}」`);
+    return item;
+  };
+  const listedVersion = (versionId: string, versionNumber: string, over: Partial<ModVersionInfo> = {}): ModVersionInfo => ({
+    version_id: versionId,
+    project_id: "AANobbMI",
+    platform: "modrinth",
+    name: versionNumber,
+    version_number: versionNumber,
+    release_channel: "release",
+    game_versions: ["1.21.1"],
+    loaders: ["fabric"],
+    file_name: `sodium-${versionNumber}.jar`,
+    file_size: 1_048_576,
+    sha1: null,
+    download_url: null,
+    date_published: "2026-09-01T00:00:00Z",
+    dependencies: [],
+    ...over,
+  });
+
+  it("菜单顺序：查看详情、依赖关系、更换版本，分隔之后是锁定与忽略；查看详情到发现页打开这个工程并选好当前实例", async () => {
+    await open();
+    click(button("Sodium 的更多操作"));
+    expect(menuItems().map(textOf)).toEqual(["查看详情", "依赖关系", "更换版本…", "锁定当前版本", "忽略此 Mod 的更新"]);
+    click(menuItem("查看详情"));
+    await flush();
+    expect(nav.route).toMatchObject({ page: "discover", kind: "mod", forInstance: ID, open: { platform: "modrinth", projectId: "AANobbMI" } });
+  });
+
+  it("本地文件认不出来源：查看详情、更换版本、锁定都带原因禁用，点了什么都不做", async () => {
+    await open();
+    click(button("Handmade 的更多操作"));
+    expect(menuItems().map((el) => [textOf(el), el.getAttribute("aria-disabled")])).toEqual([
+      ["查看详情", "true"],
+      ["依赖关系", null],
+      ["更换版本…", "true"],
+      ["锁定当前版本", "true"],
+      ["忽略此 Mod 的更新", "true"],
+    ]);
+    expect(await hoverReason(menuItem("查看详情"))).toBe(MODS_COPY.localNoDetails);
+    expect(await hoverReason(menuItem("更换版本…"))).toBe(MODS_COPY.localNoVersions);
+    click(menuItem("查看详情"));
+    await flush();
+    expect(nav.route).toMatchObject({ page: "instance", id: ID });
+  });
+
+  it("锁定当前版本：锁在卷宗记的当前版本上并说明怎么撤；锁定过的菜单只给取消锁定，写回 null", async () => {
+    await open();
+    click(button("Sodium 的更多操作"));
+    mods = mods.map((m) => (m.file_name === "sodium.jar" && m.source !== null ? { ...m, source: { ...m.source, update_hold: { kind: "pinned", version_id: "AANobbMI-v1" } } } : m));
+    click(menuItem("锁定当前版本"));
+    await flush();
+    expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "sodium.jar", hold: { kind: "pinned", version_id: "AANobbMI-v1" } }]);
+    expect(toasts()).toContainEqual(["info", "已锁定 Sodium 的版本", "检查更新时将跳过此项，可在更多菜单中取消锁定"]);
+
+    click(button("Sodium 的更多操作"));
+    expect(menuItems().map(textOf)).toEqual(["查看详情", "依赖关系", "更换版本…", "取消锁定"]);
+    click(menuItem("取消锁定"));
+    await flush();
+    expect(callsOf(ipc, "set_mod_update_hold").at(-1)).toEqual({ versionId: ID, fileName: "sodium.jar", hold: null });
+  });
+
+  it("批量锁定只锁有来源、没设置的，各锁在自己的当前版本上；选中里没有锁定的时取消锁定带原因禁用", async () => {
+    await open();
+    click(find("checkbox", "选择 Sodium"));
+    click(find("checkbox", "选择 Iris"));
+    click(find("checkbox", "选择 Handmade"));
+    expect(await hoverReason(button("取消锁定"))).toBe(MODS_COPY.batchNoneLocked);
+    click(button("锁定版本"));
+    await flush();
+    expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "sodium.jar", hold: { kind: "pinned", version_id: "AANobbMI-v1" } }]);
+    expect(toasts()).toContainEqual(["info", "已锁定 1 个 Mod 的版本", undefined]);
+    expect(textOf(document.body)).not.toContain("已选");
+  });
+
+  it("批量取消锁定只动锁定过的；选中里全是本地文件时锁定带原因禁用", async () => {
+    mods = mods.map((m) => (m.file_name === "fabric-api.jar" && m.source !== null ? { ...m, source: { ...m.source, update_hold: { kind: "pinned", version_id: "P7dR8mSH-v1" } } } : m));
+    await open();
+    click(find("checkbox", "选择 Handmade"));
+    expect(await hoverReason(button("锁定版本"))).toBe(MODS_COPY.localNoUpdates);
+    click(find("checkbox", "选择 Fabric API"));
+    click(find("checkbox", "选择 Iris"));
+    click(button("取消锁定"));
+    await flush();
+    expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "fabric-api.jar", hold: null }]);
+    expect(toasts()).toContainEqual(["info", "已取消锁定 1 个 Mod", undefined]);
+  });
+
+  it("更换版本：只列与实例匹配的版本和当前版本，先选中当前版本、确认键说明已是当前版本；选定另一个后与更新同一条命令入队", async () => {
+    ipc.overrides.set("list_mod_versions", () => ({
+      versions: [
+        listedVersion("AANobbMI-v3", "0.7.0-beta", { release_channel: "beta", date_published: "2026-10-01T00:00:00Z" }),
+        listedVersion("AANobbMI-forge", "0.6.5-forge", { loaders: ["forge"] }),
+        listedVersion("AANobbMI-v1", "1.0"),
+        listedVersion("AANobbMI-v0", "0.5.0", { date_published: "2026-06-01T00:00:00Z" }),
+      ],
+      truncated: false,
+    }));
+    await open();
+    click(button("Sodium 的更多操作"));
+    click(menuItem("更换版本…"));
+    await flush();
+    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "AANobbMI", gameVersions: [], loaders: [] }]);
+    const options = () => [...dialog().querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(options().map(textOf)).toEqual([
+      `0.7.0-beta测试版${formatDate(Date.parse("2026-10-01T00:00:00Z"))} · 1.0 MB`,
+      `1.0当前版本${formatDate(Date.parse("2026-09-01T00:00:00Z"))} · 1.0 MB`,
+      `0.5.0${formatDate(Date.parse("2026-06-01T00:00:00Z"))} · 1.0 MB`,
+    ]);
+    expect(options().map((o) => o.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
+    expect(await hoverReason(button("更换", dialog()))).toBe("已是当前版本");
+
+    click(options()[2]);
+    click(button("更换", dialog()));
+    await flush();
+    expect(launcher.state.tasks.map((t) => [t.title, t.spec.command, t.spec.args.fileName, t.spec.args.modVersionId])).toEqual([["更换 Sodium 的版本", "update_mod", "sodium.jar", "AANobbMI-v0"]]);
+  });
+
+  it("这一行正在更新时更换版本带原因禁用", async () => {
+    updates = [candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1")];
+    await open();
+    click(button("更新"));
+    await flush();
+    click(button("Sodium 的更多操作"));
+    expect(menuItem("更换版本…").getAttribute("aria-disabled")).toBe("true");
+    expect(await hoverReason(menuItem("更换版本…"))).toBe(MODS_COPY.switchUpdating);
   });
 });
 
