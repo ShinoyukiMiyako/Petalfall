@@ -33,7 +33,7 @@ pub const APP_NAME: &str = app_name!();
 pub const APP_NAME_EN: &str = app_name_en!();
 pub const APP_SLUG: &str = app_slug!();
 
-/// 繁体中文名：繁体对话框里指代产品。不进 `concat!`，不需要宏形式。
+/// 繁体中文名：繁体界面与对话框里指代产品。不进 `concat!`，不需要宏形式。
 pub const APP_NAME_ZH_TW: &str = "落櫻";
 
 /// 源代码仓库；启动器资讯读它的 GitHub Releases。不进 `concat!`，不需要宏形式。
