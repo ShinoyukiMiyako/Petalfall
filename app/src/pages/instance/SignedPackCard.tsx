@@ -81,7 +81,7 @@ const MODE_OPTIONS: readonly SegmentOption<SignedMode>[] = [
 
 type CheckNote = keyof typeof SIGNED_PACK_COPY.checkNote;
 
-/** 上一次「检查更新」里状态行说不出来的部分；改了设置就不再作数。 */
+/** 上一次「检查更新」里状态行说不出来的部分；改了设置、开始更新或启动之后就不再作数。 */
 interface CheckResult {
   note: CheckNote | null;
   signed: SignedCheckDto | null;
@@ -147,6 +147,11 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
 
   const settingsLock = ops.settingsReason;
   const checkLock = ops.modpackUpdateReason;
+
+  // 启动前检查与更新会给出新的结论，卡上还写着「将添加可选组」或「本次未检查新版本」就与状态行对不上了
+  if (lastCheck !== null && checkLock !== undefined) {
+    setLastCheck(null);
+  }
 
   const handleCheck = () => {
     setChecking(true);

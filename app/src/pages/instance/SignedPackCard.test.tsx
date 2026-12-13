@@ -10,7 +10,7 @@ import { resetMocks } from "../../ipc/mock";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
-import { LauncherProvider, useLauncherSelector } from "../../state/launcher";
+import { LauncherProvider, useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import type { SignedState, SignedStatusDto } from "../../state/queries/pack-signed-card";
 import { resources } from "../../state/resource";
 import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
@@ -28,6 +28,7 @@ const ID = "莲华生存服";
 const NOW = new Date(2026, 11, 2, 12, 0, 0).getTime();
 
 let view: Rendered | undefined;
+let refreshInstances: () => Promise<unknown> = () => Promise.resolve();
 
 function Harness({ onResubscribe, onOpenHistory }: { onResubscribe(): void; onOpenHistory?(): void }) {
   const inst = useLauncherSelector((s) => s.instances.find((i) => i.id === ID));
@@ -36,6 +37,7 @@ function Harness({ onResubscribe, onOpenHistory }: { onResubscribe(): void; onOp
 
 function WithOps({ inst, onResubscribe, onOpenHistory }: { inst: InstanceSummary; onResubscribe(): void; onOpenHistory?(): void }) {
   const ops = useInstanceOps(inst);
+  refreshInstances = useLauncherActions().refreshInstances;
   return <SignedPackCard inst={inst} queryId={inst.id} ops={ops} onResubscribe={onResubscribe} onOpenHistory={onOpenHistory} />;
 }
 
@@ -272,6 +274,28 @@ describe("SignedPackCard：交互操作", () => {
     act(() => autoRadio.click());
     await flush();
     expect(note()).toBeNull();
+  });
+
+  it("检查后列出的可选组变更，在实例开始更新后收起", async () => {
+    await mountCard(makeMockSignedStatus({ mode: "ask", selected_groups: ["shaders"] }));
+    const click = async (selector: string) => {
+      const btn = view?.container.querySelector<HTMLButtonElement>(selector);
+      if (btn === null || btn === undefined) throw new Error(`找不到 ${selector}`);
+      act(() => btn.click());
+      await flush();
+    };
+    await click('[data-signed-group="voice"] [role="checkbox"]');
+    await click('[data-signed-action="check"]');
+    expect(view?.container.querySelector("[data-signed-confirm]")?.textContent).toContain("将添加可选组：语音聊天");
+
+    bootOverrides(ipc, {
+      instances: [instanceDto(ID, { isolated: true, modpack: null, signed_pack: true, loaders: [{ kind: "fabric", version: "0.16.10" }], activity: "installing" })],
+    });
+    await act(async () => {
+      await refreshInstances();
+    });
+    await flush();
+    expect(view?.container.querySelector("[data-signed-confirm]")).toBeNull();
   });
 
   it("「检查更新」拿到下载设置未开启的拦截项：内联展示与启动前拦截相同的原文，不另加按钮", async () => {
