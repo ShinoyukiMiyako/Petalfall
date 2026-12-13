@@ -225,6 +225,11 @@
   display: inline-flex;
 }
 
+/* 状态标签的柔色底是半透明的，压在图片上透出底图，深色处读不清：垫一层表面色，字照常用各自的色调色 */
+.heroCover:is([data-source="texture"], [data-source="remote"]) .heroChip > [data-tone] {
+  background-color: var(--sk-surface);
+}
+
 /* 改名输入校验出错或有提示时，那一句叠在标签行的位置上，标签让出来 */
 .heroText:has(> .renameRow[data-noted]) > .heroChips {
   opacity: 0;
