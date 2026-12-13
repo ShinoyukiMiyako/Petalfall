@@ -1757,6 +1757,19 @@ Mod 依赖的三项提醒由 `petalfall_core::launch` 在校验游戏文件阶�
 
 前端：状态在 `state/crash-bisect.ts`（第一次被用到时订阅事件并问一次 `crash_bisect_status`；任务 id 形如 `bisect-<时间 36 进制>-<序号>`；进行中的排查与结局都按游戏目录与实例 id 认，目录按 `sameGameDir` 的口径比，排查中途或之后切换游戏目录，那边的同名实例既不算在排查、也看不到这里的结论，排查进行中那边的开始按钮写明是其他游戏目录在排查；实例被删除、改名或移出目录时 store 丢掉它的结局，之后再建同名实例不会挂上），卡片是 `pages/instance/BisectCard.tsx`（文案在同目录 `copy.ts` 的 `BISECT_COPY`），放在崩溃页右栏 `SuspectsCard` 之下，只在实例装了加载器、且不是手动触发的崩溃时出现。有游戏在加载或运行（任一实例，与启动同一条「同时只放一局」的规矩）、别的实例在排查、实例被占时按钮置灰，由前端按自己的状态判断，后端照样会拒，拒绝原文记成失败结局。排查期间本实例的启动入口不置灰，点了由后端以现有的 `busy` 拒绝。上次崩溃距会话开始超过 5 分钟（`report.at - report.session_started_at`）时，卡上先说明只能复现启动阶段的崩溃。结论是 `found` 且 `verified` 时卡上给「停用这些 Mod」，确认后经 `actions.toggleMods(实例 id, disable, false)`（即 `set_mods_enabled`）落回原实例，照崩溃页现有的做法给撤销（已停用的状态与撤销只在这次停留在本页时有效，离开再回来按钮恢复原样）。`toggleMods` 交回逐个文件的结果，卡上按它只记真正停用了的文件：逐个失败的（例如玩家已在别处停用过）由 `toggleMods` 发 warning 通知，不算进「已停用 N 个」，撤销也只启用回这次停用了的，一个都没停用成时不进完成态；没通过复跑的只列名单与说明，不给一键停用；`narrowed` 列出嫌疑范围并带去 Mod 页；任一轮的线索里有 `out_of_memory` 时另加一句：停用任意较大的 Mod 都可能让内存不足类崩溃暂时不出现，请先按线索调整内存。模拟后端在 `ipc/mock/handlers/crash-bisect.ts`：测试可换剧本（`setMockBisectScript`）、让每一轮停在运行中逐轮放行（`setMockBisectHold`、`releaseMockBisectTrial`）；它不模拟会话表，游戏运行时开始排查、排查期间启动游戏都不报 `busy`。
 
+### 会话日志的读取与定位
+
+每局的会话日志在 `<实例>/.petalfall/logs/`：本局写 `latest.log`，开新的一局时上一份改名为 `<开始时刻的 Unix 毫秒>.log`，连同 `latest.log` 只留 5 份（`logfile.rs` 的 `KEEP_SESSIONS`）。日志页读这几份用下面四个命令，都只读、不占实例锁；实例不存在报 `version_not_installed`。
+
+| 命令 | 说明 |
+| --- | --- |
+| `last_launch_log(versionId)` | 最近一次启动（`latest.log`）的末尾，最多 5000 行；从没启动过为 null |
+| `list_launch_logs(versionId)` | 保留着的各局 `{ started_at, ended }`，新的在前，第一项就是 `last_launch_log` 读的那一局。`ended` 与 `last_launch_log` 出参里的同形，只读每份的头部与末尾 4 KiB 里最后一个完整的行；会话还在进行、或落樱在会话中途退出时为 null。`latest.log` 的头部读不懂时跳过它并记一条 warn |
+| `launch_log(versionId, startedAt)` | 开始于 `startedAt` 的那一局，出参同 `last_launch_log`；已被轮换淘汰时为 null |
+| `reveal_launch_log(versionId, startedAt)` | 在资源管理器里定位并选中那一份，`startedAt` 为 null 时是 `latest.log`。路径只按实例 id 与开始时刻在会话日志目录里算，前端不传路径；已不再保留报 `invalid_argument`（`field` 为 `started_at`，`reason` 为 `launch_log_missing`），系统打不开报 `open_failed` |
+
+前端按 `log:<id>`（最近一次）、`log:<id>:sessions`（列表）与 `log:<id>:<started_at>`（以前的某一局）缓存，同一前缀整批失效：一局的第一条阶段事件到达时（后端已建好这一局的日志，上一局已归档）、启动被拒（失败与取消也写下了结局）与游戏退出时。日志页的对局选择默认是在跑的这一局或最近一次启动，开了新的一局就回到默认；选中的那一局被轮换淘汰时同样回到默认。搜索只在前端做：在当前筛选下显示的行的正文里找，不分大小写，不筛行。
+
 ### 诊断包与分享前脱敏
 
 `export_diagnostic_bundle(versionId, dest)` 把排查要用的日志与本机信息脱敏后打成一个 zip，只写到 `dest`（系统保存对话框选定的 `.zip`，已存在则覆盖，覆盖由对话框问过），不上传、不生成分享链接，数据目录与游戏目录里不留副本。`versionId` 为 null 时只收落樱自身的日志与环境。它不是长任务：不带 `task_id`、不报进度、不可取消，体积有上限，一次导出在秒级；只读，不占实例锁，与 `last_crash`、`last_launch_log` 一样。出参 `{ path, size_bytes, skipped }`，`skipped` 是没能收进包的项，每条「条目或节名：原因」，已脱敏，全部收齐时为空数组。命令行没有对应的子命令。
@@ -1914,7 +1927,7 @@ Tauri 自带的原生拖放只认文件，开着时它占住 WebView2 的放置�
 
 `ipc/bridge.ts` 是全项目唯一引入 `@tauri-apps/api/core` 和 `@tauri-apps/api/event` 的文件。它在每次调用时判断运行环境：在 Tauri 窗口里走真实命令；在纯浏览器（`pnpm dev`）和 vitest 里，动态加载 `ipc/mock`。模拟后端尽量复刻真实后端的参数校验、错误码和状态变化，方便调界面和测试前端，但不能替代 Rust 侧的测试。真机运行时不会加载这个分块。
 
-插件命令（如 `plugin:opener|open_url`）同样经 `bridge.ts` 调用，模拟后端有同名的处理。`bridge.test.ts` 检查模拟后端的命令与 `generate_handler!` 注册的命令一一对应，插件命令则必须在 `capabilities/default.json` 里有对应的权限。opener 插件只授予 `opener:allow-open-url` 与 `opener:allow-default-urls`（http、https、mailto、tel），不用 `opener:default`：它连带授予不受路径范围约束的 `reveal_item_in_dir`。打开文件夹走后端的 `open_folder`；在文件管理器里定位并选中走后端的 `reveal_in_folder`，只放行启动器自己产出的路径（当前游戏目录的存档备份区，这次运行里导出的存档、整合包与诊断包），别的路径报 `invalid_argument`。dialog 插件只授予 `dialog:allow-open` 与 `dialog:allow-save`（`shell/platform.ts` 的选择文件、选择文件夹与保存文件对话框；选择文件夹与选择文件同属 `dialog:allow-open`，页面经外壳的 `useShell().pickFolder` 拿到它）。保存对话框只有 `pickSaveFile` 一份实现，页面一律经外壳的 `useShell().saveFile` 拿到它（导出整合包、导出存档、导出诊断包）。
+插件命令（如 `plugin:opener|open_url`）同样经 `bridge.ts` 调用，模拟后端有同名的处理。`bridge.test.ts` 检查模拟后端的命令与 `generate_handler!` 注册的命令一一对应，插件命令则必须在 `capabilities/default.json` 里有对应的权限。opener 插件只授予 `opener:allow-open-url` 与 `opener:allow-default-urls`（http、https、mailto、tel），不用 `opener:default`：它连带授予不受路径范围约束的 `reveal_item_in_dir`。打开文件夹走后端的 `open_folder`；在文件管理器里定位并选中走后端的 `reveal_in_folder`，只放行启动器自己产出的路径（当前游戏目录的存档备份区，这次运行里导出的存档、整合包与诊断包），别的路径报 `invalid_argument`；截图与会话日志各有按实例 id 在后端算出路径的 `reveal_screenshot`、`reveal_launch_log`，前端不传路径。dialog 插件只授予 `dialog:allow-open` 与 `dialog:allow-save`（`shell/platform.ts` 的选择文件、选择文件夹与保存文件对话框；选择文件夹与选择文件同属 `dialog:allow-open`，页面经外壳的 `useShell().pickFolder` 拿到它）。保存对话框只有 `pickSaveFile` 一份实现，页面一律经外壳的 `useShell().saveFile` 拿到它（导出整合包、导出存档、导出诊断包）。
 
 开发构建在纯浏览器里运行时，`main.tsx` 在第一条命令之前调用 `enableMockPersistence(localStorage, APP_SLUG)`：首次启动是否完成、配置、外观、账户、实例、Mod 与 Java 探测结果的状态存进键 `<slug>.mock.<领域>`，刷新页面后接着上次的状态。存下的数据读不出或快照版本不符时启动直接报错，在控制台执行 `__sk.resetMockData()` 恢复种子数据并刷新。vitest 不启用持久化。
 
