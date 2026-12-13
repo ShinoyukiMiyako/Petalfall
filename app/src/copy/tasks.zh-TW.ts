@@ -123,7 +123,7 @@ export const INSTALL_PHASE_LABEL = {
   export_verify: "驗證匯出的整合包",
   restore_verify: "驗證備份",
   restore_extract: "解壓縮備份",
-  restore_commit: "以還原出的存檔取代原存檔",
+  restore_commit: "放入還原出的存檔",
   modpack_sync_plan: "核對整合包的新版本",
   modpack_sync_fetch: "下載新版本的檔案",
   modpack_sync_apply: "取代實例中的檔案",

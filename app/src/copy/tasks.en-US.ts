@@ -138,7 +138,7 @@ export const INSTALL_PHASE_LABEL = {
   export_verify: "Verifying exported modpack",
   restore_verify: "Verifying the backup",
   restore_extract: "Extracting the backup",
-  restore_commit: "Swapping in restored world",
+  restore_commit: "Placing the restored world",
   modpack_sync_plan: "Checking the new version",
   modpack_sync_fetch: "Downloading new version files",
   modpack_sync_apply: "Replacing files in the instance",

@@ -141,7 +141,7 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   export_verify: "校验导出的整合包",
   restore_verify: "校验备份",
   restore_extract: "解压备份",
-  restore_commit: "替换为恢复出的存档",
+  restore_commit: "放入恢复出的存档",
   modpack_sync_plan: "核对整合包的新版本",
   modpack_sync_fetch: "下载新版本的文件",
   modpack_sync_apply: "替换实例里的文件",
