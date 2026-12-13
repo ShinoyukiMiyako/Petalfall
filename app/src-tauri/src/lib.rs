@@ -38,6 +38,8 @@ mod update_attempt;
 #[cfg(windows)]
 mod update_leftovers;
 mod window;
+#[cfg(windows)]
+mod window_drag;
 mod window_state;
 
 use petalfall_core::{Petalfall, ServerMonitor};
