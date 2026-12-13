@@ -1724,7 +1724,6 @@ mod tests {
         assert_eq!(scene.options().unwrap(), original);
     }
 
-    /// 版本没有资源索引时无从判断写法，语言行原样留着，也不算失败。
     /// 补全之前推出的语言与补全之后文件里写着的是同一门：已写的照旧，没写的按系统语言，都没有的是默认语言。
     #[tokio::test]
     async fn the_language_is_known_before_the_options_file_is_filled() {
@@ -1762,6 +1761,7 @@ mod tests {
         );
     }
 
+    /// 版本没有资源索引时无从判断写法，语言行原样留着，也不算失败。
     #[tokio::test]
     async fn existing_language_stays_without_an_asset_index() {
         let scene = scene(V1_8_9);
