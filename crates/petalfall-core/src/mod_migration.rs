@@ -4,14 +4,16 @@
 use std::sync::Arc;
 
 use petalfall_base::error_with_causes;
+use petalfall_instance::discover_versions;
 use petalfall_modplatform::ModVersionInfo;
 
-use crate::compat::{Compatibility, classify, instance_loaders, instance_mc_version};
+use crate::compat::{Compatibility, classify};
 use crate::deps::{InstanceFacts, pick_latest_compatible, project_gone};
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::install::LoaderChoice;
 use crate::instance_install::InstanceRequest;
+use crate::instance_upgrade::current_install_spec;
 use crate::modfs::{NETWORK_CONCURRENCY, bounded_map};
 use crate::mods::{InstanceMod, ModSource};
 use crate::modversions::ModVersionList;
@@ -86,21 +88,21 @@ impl Petalfall {
         id: &str,
         target: &UpgradeTarget,
     ) -> Result<Vec<ModMigrationItem>> {
-        let current = self.resolve_instance(id).await?;
         let installed = self.list_mods(id).await?;
+        // 当前装的是什么与预检判「目标与当前相同」取自同一处：叠在改过名的基底上的实例，游戏版本要沿继承链认。
+        let scan = discover_versions(self.game_dir()).await?;
+        let only_loader_version = current_install_spec(&scan, id).is_ok_and(|current| {
+            current.mc_version == target.mc_version
+                && current.loader.as_deref() == target.loader.map(|choice| choice.key())
+        });
         let mut items = match target.loader {
             // 游戏版本与加载器种类都没变，已装的 Mod 就是在这上面跑着的，全部保持。不按平台的版本列表判：经
             // Connector 运行的 Fabric Mod 没有原生构建，平台上只标了相近游戏版本的 Mod 也筛不出来，都会判成
             // 未适配、默认停用。
-            Some(loader)
-                if instance_loaders(&current) == [loader.key()]
-                    && instance_mc_version(&current).as_ref() == Some(&target.mc_version) =>
-            {
-                installed
-                    .into_iter()
-                    .map(|item| migration_item(item, ModMigration::Keep))
-                    .collect()
-            }
+            Some(_) if only_loader_version => installed
+                .into_iter()
+                .map(|item| migration_item(item, ModMigration::Keep))
+                .collect(),
             // 原版跑不了任何 Mod，有来源的一律未适配，不必问平台。
             None => installed
                 .into_iter()
@@ -658,6 +660,30 @@ mod tests {
                 "{changed:?}"
             );
         }
+
+        // 叠在改过名的原版基底上：版本 JSON 里继承的是玩家起的名字，游戏版本在基底那一份里。
+        let versions = mc.join("versions");
+        std::fs::create_dir_all(versions.join("基底")).unwrap();
+        std::fs::write(
+            versions.join("基底").join("基底.json"),
+            r#"{"id":"基底","type":"release","clientVersion":"1.20.1","mainClass":"M"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            versions.join(ID).join(format!("{ID}.json")),
+            FABRIC_JSON.replace(r#""inheritsFrom":"1.20.1""#, r#""inheritsFrom":"基底""#),
+        )
+        .unwrap();
+        let items = petalfall
+            .plan_mod_migration(ID, &target("1.20.1", LoaderChoice::Fabric))
+            .await
+            .unwrap();
+        assert!(
+            items
+                .iter()
+                .all(|item| matches!(item.migration, ModMigration::Keep)),
+            "{items:?}"
+        );
     }
 
     /// CurseForge 的文件列表翻到页数上限还没完，按目标又挑不出版本：页外可能有，记查询失败而不是未适配。
