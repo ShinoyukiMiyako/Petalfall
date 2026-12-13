@@ -629,6 +629,45 @@ impl SourceResolver for TwoWayResolver {
     }
 }
 
+/// 标了每个源只试一次的任务：主源失败一次就换备源，不在主源上重试。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_try_per_source_moves_on_after_the_first_failure() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/primary"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/mirror"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("served-by-mirror"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let config = DownloadConfig {
+        chunk: ChunkConfig::default(),
+        retry: fast_policy(),
+        sources: SourcePlan::with_resolver(
+            vec![MirrorSource::Official, MirrorSource::BmclApi],
+            Arc::new(TwoWayResolver { base: server.uri() }),
+        ),
+        watchdog: WatchdogConfig::default(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("once.bin");
+    let mut task = DownloadTask::new("https://official.example/whatever", &dest);
+    task.one_try_per_source = true;
+
+    Downloader::new(client(), config)
+        .download(&task)
+        .await
+        .expect("换源后应成功");
+
+    assert_eq!(std::fs::read(&dest).unwrap(), b"served-by-mirror");
+    server.verify().await;
+}
+
 /// 主源在同一源上重试耗尽后，切换到备源并成功。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn exhausted_primary_switches_to_mirror() {

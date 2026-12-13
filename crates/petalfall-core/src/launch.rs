@@ -65,6 +65,28 @@ use crate::workdir::{discovered, read_version_json};
 /// 下次启动前还会再补，不值得让玩家每次启动都等这么久。取得比单次建连超时（15 秒）长一点：首次连接慢的线路仍有机会。
 pub(crate) const ASSET_PATIENCE: Duration = Duration::from_secs(20);
 
+/// 缺的资源文件少到可以先放过时，它们在每个源上只试一次。[`ASSET_PATIENCE`] 比一个挂着不回应的源把重试用完的
+/// 时间短，照常重试的话轮不到后面能用的源，这几个文件每次启动都补不上。缺得多时照常重试：那时放不过，失败了要
+/// 拦下启动。
+fn one_try_per_source_for_leftovers(
+    mut files: Vec<DownloadTask>,
+    layout: &GameLayout,
+    asset_total: usize,
+) -> Vec<DownloadTask> {
+    let objects_dir = layout.asset_objects_dir();
+    let mut assets: Vec<&mut DownloadTask> = files
+        .iter_mut()
+        .filter(|task| task.dest.starts_with(&objects_dir))
+        .collect();
+    let leftovers: Vec<&DownloadTask> = assets.iter().map(|task| &**task).collect();
+    if petalfall_install::missing_assets::may_leave(&leftovers, layout, asset_total) {
+        for task in &mut assets {
+            task.one_try_per_source = true;
+        }
+    }
+    files
+}
+
 /// 判断还没下完的文件能不能先放过，见 [`petalfall_download::DownloadPool::with_stall_cutoff`]。
 type MayLeave = Box<dyn Fn(&[&DownloadTask]) -> bool + Send + Sync>;
 
@@ -2116,6 +2138,7 @@ impl Petalfall {
     ) -> Result<MissingAssets, LaunchFailed> {
         let count = files.len();
         let root = self.game_dir();
+        let files = one_try_per_source_for_leftovers(files, layout, asset_total);
         let may_leave: MayLeave = {
             let layout = layout.clone();
             Box::new(move |unfinished| {
@@ -3456,6 +3479,28 @@ mod tests {
         assert_eq!(run.info().warnings, vec![LaunchWarning::AssetsIncomplete]);
         assert_eq!(server.received_requests().await.unwrap().len(), 1);
         run.finish().await;
+    }
+
+    /// 缺的资源文件少到放得过时每个源只试一次；超过一成、或不是资源文件的照常重试。
+    #[test]
+    fn only_assets_that_may_be_left_get_one_try_per_source() {
+        let layout = GameLayout::new("mc");
+        let asset = |n: usize| {
+            DownloadTask::new(
+                "https://example.invalid/a",
+                layout.asset_objects_dir().join(n.to_string()),
+            )
+        };
+        let jar = DownloadTask::new("https://example.invalid/jar", "mc/versions/a/a.jar");
+        let once = |files: Vec<DownloadTask>| -> Vec<bool> {
+            one_try_per_source_for_leftovers(files, &layout, 10)
+                .iter()
+                .map(|task| task.one_try_per_source)
+                .collect()
+        };
+
+        assert_eq!(once(vec![jar.clone(), asset(1)]), vec![false, true]);
+        assert_eq!(once(vec![jar, asset(1), asset(2)]), vec![false; 3]);
     }
 
     /// 补过之后仍缺的超过一成：照旧拦住启动。

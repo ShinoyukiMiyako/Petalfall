@@ -2103,6 +2103,7 @@ mod tests {
                 host_policy: None,
                 size_limit: None,
                 tail_retry: true,
+                one_try_per_source: false,
             }
         );
         server.verify().await;

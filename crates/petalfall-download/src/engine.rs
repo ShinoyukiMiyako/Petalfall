@@ -472,6 +472,9 @@ impl Downloader {
         watch: Watch<'_>,
     ) -> Result<u64> {
         let attempt = || self.attempt(url, task, file, cancel, transfer, watch);
+        if task.one_try_per_source {
+            return attempt().await;
+        }
         match cancel {
             // 退避等待里观察到取消即视为取消；进行中的尝试自己在网络等待点上响应。
             Some(token) => retry_async_until(&self.config.retry, token.cancelled(), attempt)

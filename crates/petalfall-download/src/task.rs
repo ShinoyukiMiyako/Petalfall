@@ -33,6 +33,9 @@ pub struct DownloadTask {
     /// 批量池收尾重试时算不算上它，默认算。调用方手里还有别的地址可换时关掉：在同一个地址上多等几轮，
     /// 不如失败了立刻换地址。
     pub tail_retry: bool,
+    /// 每个源上只试一次，失败就换下一个，默认不这样。调用方只肯等很短的时间时用：在挂着不回应的源上把重试用完，
+    /// 轮不到后面能用的源。
+    pub one_try_per_source: bool,
 }
 
 impl DownloadTask {
@@ -48,6 +51,7 @@ impl DownloadTask {
             host_policy: None,
             size_limit: None,
             tail_retry: true,
+            one_try_per_source: false,
         }
     }
 
