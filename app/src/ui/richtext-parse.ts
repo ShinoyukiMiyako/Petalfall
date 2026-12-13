@@ -412,9 +412,7 @@ function inlineChildren(el: Element): Inline[] {
   return out;
 }
 
-function hasBlockChild(el: Element): boolean {
-  return [...el.children].some((c) => BLOCKS.has(tagOf(c)) || HEADINGS.has(tagOf(c)));
-}
+const BLOCK_SELECTOR = [...BLOCKS, ...HEADINGS].join(",");
 
 const STYLE_TEXT_ALIGN = /(?:^|;)\s*text-align\s*:\s*([a-z-]+)/i;
 
@@ -437,11 +435,6 @@ function textBlock(t: "p" | "heading", inlines: readonly Inline[], align: Align 
   return [align === undefined ? { t, c } : { t, c, align }];
 }
 
-/** 块级元素里的内容。 */
-function contentOf(el: Element, align: Align | undefined): Block[] {
-  return hasBlockChild(el) ? htmlBlocks(el, align) : textBlock("p", inlineChildren(el), align);
-}
-
 /** 介绍里常拿表格排版图片：整行、整列的空格子只是间隔，不画。有跨行跨列的格子时对不齐列号，列不动。 */
 function dropBlank(rows: readonly TableCell[][]): TableCell[][] {
   const filled = rows.filter((row) => row.some((cell) => cell.c.length > 0));
@@ -454,64 +447,130 @@ function tableBlocks(table: HTMLTableElement): Block[] {
   const rows = [...table.rows].map((row) => {
     const rowAlign = alignOf(row, tableAlign);
     return [...row.cells].map((cell): TableCell => {
-      const out: TableCell = { header: tagOf(cell) === "TH", c: contentOf(cell, alignOf(cell, rowAlign)) };
+      const out: TableCell = { header: tagOf(cell) === "TH", c: htmlBlocks(cell.childNodes, alignOf(cell, rowAlign)) };
       if (cell.colSpan > 1) out.colSpan = cell.colSpan;
       if (cell.rowSpan > 1) out.rowSpan = cell.rowSpan;
       return out;
     });
   });
   const kept = dropBlank(rows);
-  const caption = table.caption === null ? [] : contentOf(table.caption, undefined);
+  const caption = table.caption === null ? [] : htmlBlocks(table.caption.childNodes, undefined);
   return kept.length === 0 ? caption : [...caption, { t: "table", rows: kept }];
 }
 
-function htmlBlocks(container: Element, align: Align | undefined): Block[] {
+/**
+ * 直接写在 <ul> 里、不在 <li> 里的内容（下一层列表、段落、文字）网页上照样显示：并进上一项，前面还没有项的排在列表前面。
+ * 列表里不沿用外层的居中：符号在左、文字居中，读起来是散的。
+ */
+function listBlocks(list: Element): Block[] {
+  const before: Block[] = [];
+  const items: Block[][] = [];
+  let loose: Node[] = [];
+  const flush = () => {
+    const target = items.length === 0 ? before : items[items.length - 1];
+    target.push(...htmlBlocks(loose, undefined));
+    loose = [];
+  };
+  list.childNodes.forEach((node) => {
+    if (!(node instanceof Element) || tagOf(node) !== "LI") {
+      loose.push(node);
+      return;
+    }
+    flush();
+    items.push(htmlBlocks(node.childNodes, undefined));
+  });
+  flush();
+  const kept = items.filter((item) => item.length > 0);
+  return kept.length === 0 ? before : [...before, { t: "list", ordered: tagOf(list) === "OL", items: kept }];
+}
+
+function mapText(blocks: readonly Block[], wrap: (c: Inline[]) => Inline[]): Block[] {
+  return blocks.map((block) => {
+    switch (block.t) {
+      case "heading":
+      case "p":
+        return { ...block, c: wrap(block.c) };
+      case "list":
+        return { ...block, items: block.items.map((item) => mapText(item, wrap)) };
+      case "table":
+        return { ...block, rows: block.rows.map((row) => row.map((cell) => ({ ...cell, c: mapText(cell.c, wrap) }))) };
+      case "code":
+        return block;
+    }
+  });
+}
+
+/**
+ * 行内元素里包着块：没写结尾的 <b>、<a> 会把它后面的整篇都包进去。照里面的块切开，粗体、斜体与链接落到每一块的文字上，
+ * 否则整篇的标题、列表与段落会并成一段。
+ */
+function wrappedBlocks(el: Element, align: Align | undefined): Block[] {
+  const blocks = htmlBlocks(el.childNodes, align);
+  switch (tagOf(el)) {
+    case "STRONG":
+    case "B":
+      return mapText(blocks, (c) => [{ t: "strong", c }]);
+    case "EM":
+    case "I":
+      return mapText(blocks, (c) => [{ t: "em", c }]);
+    case "A": {
+      const raw = el.getAttribute("href");
+      const href = raw === null ? null : safeUrl(raw);
+      // 表格的格子里可以再有链接：那一块照自己的，不套成链接里的链接
+      return href === null ? blocks : mapText(blocks, (c) => (c.some((node) => node.t === "link") ? c : [{ t: "link", href, c }]));
+    }
+    default:
+      return blocks;
+  }
+}
+
+function htmlBlocks(nodes: Iterable<Node>, align: Align | undefined): Block[] {
   const blocks: Block[] = [];
   let pending: Inline[] = [];
   const flush = () => {
     blocks.push(...textBlock("p", pending, align));
     pending = [];
   };
-  container.childNodes.forEach((node) => {
+  for (const node of nodes) {
     if (!(node instanceof Element)) {
       walkInline(node, pending);
-      return;
+      continue;
     }
     const el = node;
     const tag = tagOf(el);
-    if (DROP.has(tag) || tag === "HR") return;
+    if (DROP.has(tag) || tag === "HR") continue;
     if (HEADINGS.has(tag)) {
       flush();
       blocks.push(...textBlock("heading", inlineChildren(el), alignOf(el, align)));
-      return;
+      continue;
     }
     if (tag === "PRE") {
       flush();
       blocks.push({ t: "code", v: textOf(el).replace(/\n$/, "") });
-      return;
+      continue;
     }
     if (tag === "UL" || tag === "OL") {
       flush();
-      const items = [...el.children]
-        .filter((c) => tagOf(c) === "LI")
-        // 列表里不沿用外层的居中：符号在左、文字居中，读起来是散的
-        .map((li) => contentOf(li, undefined))
-        .filter((item) => item.length > 0);
-      if (items.length > 0) blocks.push({ t: "list", ordered: tag === "OL", items });
-      return;
+      blocks.push(...listBlocks(el));
+      continue;
     }
     if (el instanceof HTMLTableElement) {
       flush();
       blocks.push(...tableBlocks(el));
-      return;
+      continue;
     }
     if (BLOCKS.has(tag)) {
       flush();
-      blocks.push(...contentOf(el, alignOf(el, align)));
-      return;
+      blocks.push(...htmlBlocks(el.childNodes, alignOf(el, align)));
+      continue;
+    }
+    if (el.querySelector(BLOCK_SELECTOR) !== null) {
+      flush();
+      blocks.push(...wrappedBlocks(el, align));
+      continue;
     }
     walkInline(el, pending);
-  });
+  }
   flush();
   return blocks;
 }
@@ -519,15 +578,18 @@ function htmlBlocks(container: Element, align: Align | undefined): Block[] {
 /** HTML 正文到受限节点树。解析交给 DOMParser：解析出的文档不执行脚本、不加载资源。 */
 export function parseHtml(html: string): Block[] {
   const doc = new DOMParser().parseFromString(html, "text/html");
-  return htmlBlocks(doc.body, undefined);
+  return htmlBlocks(doc.body.childNodes, undefined);
 }
 
 // ---------------------------------------------------------------- 平台的 Markdown（夹带 HTML）
 
 /** 交给 HTML 解析的标签；其余标签去掉、只留文字。脚本、样式、文本框这类会把后文整段吞进去的标签都不在其中。 */
 const PAGE_TAGS = new Set([...BLOCKS, ...HEADINGS, "A", "IMG", "BR", "STRONG", "B", "EM", "I", "CODE"]);
-/** 一个标签（引号里的 > 不算结尾，属性可以换行）、尖括号写的网址，或原文恰好写成占位样子的 <数字>。 */
-const PAGE_TAG = /<(?:\/?[A-Za-z](?:"[^"]*"|'[^']*'|[^<>"'])*|\d+)>/g;
+/**
+ * 一个标签（属性值引号里的 > 不算结尾，属性可以换行）、尖括号写的网址，或原文恰好写成占位样子的 <数字>。
+ * 引号照浏览器的读法只在等号后面才起作用：作者写漏、写多引号的标签（alt='Bob's Mods'、width="400";"）网页上照样生效。
+ */
+const PAGE_TAG = /<(?:\/?[A-Za-z](?:=\s*(?:"[^"]*"|'[^']*')|=(?!\s*["'])|[^<>=])*|\d+)>/g;
 /** 标签在切块与行内解析期间的占位：地址里的下划线、星号与竖线不会被当成 Markdown 记号。数字是标签的序号。 */
 const PLACEHOLDER = /<(\d+)>/g;
 /** 换行的前后都是标签、图片或图片链接：一排徽章与按钮常一行写一个，网页上它们并排，换行只是空白。行尾写了两个空格的是真要换行。 */
@@ -630,7 +692,8 @@ function parsePageMarkdown(markdown: string): Block[] {
       return url === null || inLink ? escapeText(tag) : `<a href="${escapeText(url[1])}">${escapeText(url[1])}</a>`;
     }
     if (!PAGE_TAGS.has(name)) return "";
-    if (name === "A") inLink = !tag.startsWith("</");
+    // 没有 href 的 <a> 只是锚点，常不写结尾，后面的链接照旧
+    if (name === "A") inLink = /\shref\s*=/i.test(tag);
     return tag;
   };
   const textHtml = (text: string): string => {

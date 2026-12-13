@@ -471,7 +471,56 @@ describe("平台的 Markdown 正文", () => {
     ]);
     expect(body("<b>甲", "", "乙")).toEqual([
       { t: "p", c: [{ t: "strong", c: [{ t: "text", v: "甲" }] }] },
-      { t: "p", c: [{ t: "strong", c: [{ t: "text", v: " 乙" }] }] },
+      { t: "p", c: [{ t: "strong", c: [{ t: "text", v: "乙" }] }] },
+    ]);
+  });
+
+  it("没写结尾的标签包住后面整篇时，标题、列表与段落照旧分开，各自带上粗体或链接", () => {
+    const strong = (v: string): Inline => ({ t: "strong", c: [{ t: "text", v }] });
+    expect(body("<b>甲", "", "- 一", "- 二", "", "## 标题", "", "尾")).toEqual([
+      { t: "p", c: [strong("甲")] },
+      { t: "list", ordered: false, items: [[{ t: "p", c: [strong("一")] }], [{ t: "p", c: [strong("二")] }]] },
+      { t: "heading", c: [strong("标题")] },
+      { t: "p", c: [strong("尾")] },
+    ]);
+    const link = (href: string, v: string): Inline => ({ t: "link", href, c: [{ t: "text", v }] });
+    expect(body('<a href="https://x.io">甲', "", "## 标题", "", '<table><tr><td><a href="https://y.io">乙</a></td><td>丙</td></tr></table>')).toEqual([
+      { t: "p", c: [link("https://x.io", "甲")] },
+      { t: "heading", c: [link("https://x.io", "标题")] },
+      {
+        t: "table",
+        rows: [
+          [
+            { header: false, c: [{ t: "p", c: [link("https://y.io", "乙")] }] },
+            { header: false, c: [{ t: "p", c: [link("https://x.io", "丙")] }] },
+          ],
+        ],
+      },
+    ]);
+  });
+
+  it("直接写在 <ul> 里的内容不丢：下一层列表并进上一项，排在各项前面的放到列表前面", () => {
+    const p = (v: string) => ({ t: "p", c: [{ t: "text", v }] });
+    expect(body("<ul>说明", "<li>一</li>", "", "<ul><li>一之一</li></ul>", "", "<li>二</li>", "</ul>", "", "<ul>只有文字</ul>")).toEqual([
+      p("说明"),
+      { t: "list", ordered: false, items: [[p("一"), { t: "list", ordered: false, items: [[p("一之一")]] }], [p("二")]] },
+      p("只有文字"),
+    ]);
+  });
+
+  it("引号写漏、写多的标签照浏览器的读法生效，不当文字显示", () => {
+    expect(
+      body("[<img alt='Bob's Mods' width='400' src='https://i.io/a.png'>](https://x.io)", "", '<img src="https://i.io/b.png" width="400";">', "", '<p style=color: red;">一</p>'),
+    ).toEqual([
+      { t: "p", c: [{ t: "link", href: "https://x.io", c: [{ t: "image", src: "https://i.io/a.png", alt: "Bob", size: { width: 400 } }] }] },
+      { t: "p", c: [{ t: "image", src: "https://i.io/b.png", alt: "", size: { width: 400 } }] },
+      { t: "p", c: [{ t: "text", v: "一" }] },
+    ]);
+  });
+
+  it("没写结尾的锚点不让同一段里后面的链接失效", () => {
+    expect(body('## <a id="install"/>见 [文档](https://x.io)')).toEqual([
+      { t: "heading", c: [{ t: "text", v: "见 " }, { t: "link", href: "https://x.io", c: [{ t: "text", v: "文档" }] }] },
     ]);
   });
 
