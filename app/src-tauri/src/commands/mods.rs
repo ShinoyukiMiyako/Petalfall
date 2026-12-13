@@ -953,6 +953,7 @@ mod tests {
             path: "mods/sodium-v2.jar".into(),
             platform: Platform::Modrinth,
             skipped,
+            kept: Vec::new(),
         };
         let note = SkipNote::NoCompatibleVersion {
             project: "Lib".to_owned(),

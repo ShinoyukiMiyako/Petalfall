@@ -12,6 +12,9 @@
 //! 新文件移入，历史记 [`HistoryEvent::Update`]。那个 `.old` 就是回滚的全部凭据，没有它「更新」就是
 //! 一条单行道。启用状态是玩家对这个 Mod 的决定，换版本不改它：旧文件是停用态时新文件也以停用态落盘。
 //!
+//! 换掉旧文件只对玩家点名要装、要更新的那个 Mod 与作者钉了更新版本的前置。别的前置在实例里已有同一个 Mod
+//! 时保留原来那份（见 [`kept_copy`]）：计划认不出的，下载后读得到 Mod 标识，在这里认。
+//!
 //! 实例的 mods 目录随版本隔离判定走：隔离版本落到 `versions/<id>/mods`，共享版本落到游戏目录的
 //! `mods`。判定读版本级隔离覆盖，与启动链路同一套输入，避免「装进去的 mod 启动时不生效」。
 //!
@@ -79,14 +82,18 @@ const UNKNOWN_VERSION: &str = "未知";
 /// 本次连带装上的前置的落盘明细记在变更历史里，而不是塞进本结构——调用方要的是「我点的那个装到哪了」。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModInstallOutcome {
-    /// 落盘的模组文件名（磁盘上的原名，顶替了停用态的旧文件时带 `.disabled`）。
+    /// 落盘的模组文件名（磁盘上的原名，顶替了停用态的旧文件时带 `.disabled`）；它自己作为前置安装、实例里已有
+    /// 而没装时是保留的那一份。
     pub file_name: String,
     /// 模组文件完整路径。
     pub path: PathBuf,
     /// 来源平台。
     pub platform: Platform,
-    /// 这个版本要的必需前置里没有照办的，见 [`InstallPlan::unmet`]。
+    /// 这个版本要的必需前置里没有照办的，见 [`InstallPlan::unmet`]；另含落盘时没照办的作者钉的版本
+    /// （[`SkipNote::KeptExisting`]）。
     pub skipped: Vec<SkipNote>,
+    /// 计划要装、落盘前认出实例里已有同一个 Mod 而没装的前置（工程标识）。
+    pub kept: Vec<String>,
 }
 
 /// 一个实例与 Mod 相关的全部目录，同源于一次隔离判定。
@@ -210,6 +217,12 @@ struct StagedItem {
     title: Option<String>,
     icon_url: Option<String>,
     required_by: Option<String>,
+    /// 作为前置安装：实例里已有同一个 Mod 时保留原来那份，见 [`kept_copy`]。
+    as_dependency: bool,
+    /// 见 [`PlannedItem::replaces`]。
+    replaces: Option<String>,
+    /// 见 [`PlannedItem::pinned_by`]。
+    pinned_by: Option<String>,
     /// 平台给的文件名，也是最终落进 `mods/` 的名字。
     file_name: String,
     /// 下载任务，`dest` 指向暂存区。
@@ -248,6 +261,17 @@ struct Placement {
     backup_file: Option<String>,
 }
 
+/// 一批文件落位的结果。
+#[derive(Default)]
+struct Committed {
+    /// 玩家选的那一项此刻在磁盘上的文件名；它不在这一批里（已满足、不用下载）时为 `None`。
+    main: Option<String>,
+    /// 实例里已有、没有落盘的前置（工程标识）。
+    kept: Vec<String>,
+    /// 其中作者钉了版本、没有照办的说明。
+    notes: Vec<SkipNote>,
+}
+
 impl Petalfall {
     /// 按安装计划把某平台上的一个模组版本（连同它的必需前置）安装到指定实例的 mods 目录。
     ///
@@ -265,6 +289,47 @@ impl Petalfall {
         mod_version_id: &str,
         events: Option<&EventSink>,
     ) -> Result<ModInstallOutcome> {
+        self.install_as(
+            version_id,
+            platform,
+            project_id,
+            mod_version_id,
+            false,
+            events,
+        )
+        .await
+    }
+
+    /// 与 [`Petalfall::install_mod`] 相同，只是这个 Mod 是作为别的 Mod 的前置装的（安装计划带进来的前置逐个安装时）：
+    /// 实例里已有同一个 Mod 时保留原来那份，什么都不换，结果的 `kept` 里写着它。
+    pub async fn install_dependency(
+        &self,
+        version_id: &str,
+        platform: Platform,
+        project_id: &str,
+        mod_version_id: &str,
+        events: Option<&EventSink>,
+    ) -> Result<ModInstallOutcome> {
+        self.install_as(
+            version_id,
+            platform,
+            project_id,
+            mod_version_id,
+            true,
+            events,
+        )
+        .await
+    }
+
+    async fn install_as(
+        &self,
+        version_id: &str,
+        platform: Platform,
+        project_id: &str,
+        mod_version_id: &str,
+        as_dependency: bool,
+        events: Option<&EventSink>,
+    ) -> Result<ModInstallOutcome> {
         self.guard_game_dir(GuardMode::Use).await?;
         emit(
             events,
@@ -280,6 +345,7 @@ impl Petalfall {
             version_id,
             plan,
             (platform, project_id, mod_version_id),
+            as_dependency,
             events,
         )
         .await
@@ -328,6 +394,7 @@ impl Petalfall {
                 version_id,
                 plan,
                 (platform, project_id, mod_version_id),
+                false,
                 events,
             )
             .await?;
@@ -370,6 +437,7 @@ impl Petalfall {
             version_id,
             plan,
             (platform, &project_id, mod_version_id),
+            false,
             events,
         )
         .await
@@ -615,15 +683,20 @@ impl Petalfall {
         Ok(self.resolved_dirs(version_id).await?.mods_dir)
     }
 
-    /// 执行一份安装计划。`root` 只用于计划为空时给出可读的错误。
+    /// 执行一份安装计划。`root` 只用于计划为空时给出可读的错误；`root_as_dependency` 为真时主项也按前置的规矩落位。
     async fn install_planned(
         &self,
         version_id: &str,
         plan: InstallPlan,
         root: (Platform, &str, &str),
+        root_as_dependency: bool,
         events: Option<&EventSink>,
     ) -> Result<ModInstallOutcome> {
-        let InstallPlan { items, unmet, .. } = plan;
+        let InstallPlan {
+            items,
+            unmet: mut skipped,
+            ..
+        } = plan;
         // plan_install 在结构上保证计划至少含主项。这里给错误而不是 panic：万一那条保证被后续改动
         // 打破，玩家该看到一句能读懂的失败，而不是整个命令被 panic 掀掉。
         let Some(main) = items.first() else {
@@ -634,6 +707,7 @@ impl Petalfall {
             });
         };
         let main_platform = main.version.platform;
+        let main_project = main.version.project_id.clone();
         let main_planned_file = main.version.file_name.clone();
 
         let dirs = self.resolved_dirs(version_id).await?;
@@ -667,7 +741,10 @@ impl Petalfall {
         let mut blocked: Vec<BlockedFile> = Vec::new();
         for item in pending {
             match self.stage_item(item, &staging_dir).await {
-                Ok(item) => staged.push(item),
+                Ok(mut item) => {
+                    item.as_dependency |= root_as_dependency;
+                    staged.push(item);
+                }
                 // 一次报全：不让玩家手动下完一个、重试，才发现还有下一个。
                 Err(CoreError::FileDistributionBlocked { files }) => blocked.extend(files),
                 Err(err) => return Err(err),
@@ -691,7 +768,7 @@ impl Petalfall {
         let mods_dir = dirs.mods_dir.clone();
         let metadata_cache = dirs.metadata_cache.clone();
         let sink = events.cloned();
-        let placed_main = tokio::spawn(async move {
+        let committed = tokio::spawn(async move {
             let outcome = petalfall
                 .commit_staged(
                     &owned_version,
@@ -707,17 +784,21 @@ impl Petalfall {
         .await??;
 
         // 主项已满足时没进下载队列，磁盘上那份就叫计划里的名字。
-        let main_file = placed_main.unwrap_or(main_planned_file);
+        let main_file = committed.main.unwrap_or(main_planned_file);
         let dest = dirs.mods_dir.join(&main_file);
-        emit(
-            events,
-            CoreEvent::stage(format!("Mod {main_file} 已安装到 {}", dest.display())),
-        );
+        if !committed.kept.contains(&main_project) {
+            emit(
+                events,
+                CoreEvent::stage(format!("Mod {main_file} 已安装到 {}", dest.display())),
+            );
+        }
+        skipped.extend(committed.notes);
         Ok(ModInstallOutcome {
             file_name: main_file,
             path: dest,
             platform: main_platform,
-            skipped: unmet,
+            skipped,
+            kept: committed.kept,
         })
     }
 
@@ -731,6 +812,8 @@ impl Petalfall {
             title,
             icon_url,
             required_by,
+            replaces,
+            pinned_by,
             ..
         } = item;
         let file_name = version.file_name.clone();
@@ -768,7 +851,10 @@ impl Petalfall {
             version,
             title,
             icon_url,
+            as_dependency: required_by.is_some(),
             required_by,
+            replaces,
+            pinned_by,
             file_name,
             task,
             claimed,
@@ -887,8 +973,8 @@ impl Petalfall {
         Ok(())
     }
 
-    /// 在 mods 目录写锁下完成落位决策、占用检查、移入与记账，返回玩家选的那一项落盘后的磁盘文件名；
-    /// 它不在这一批里（已满足、不用下载）时为 `None`。
+    /// 在 mods 目录写锁下完成落位决策、占用检查、移入与记账。实例里已有同一个 Mod 的前置在这里退出这一批：
+    /// 下载好的那份留在暂存区，随暂存区一起删掉。
     async fn commit_staged(
         &self,
         version_id: &str,
@@ -896,18 +982,53 @@ impl Petalfall {
         metadata_cache: &Path,
         staged: Vec<StagedItem>,
         events: Option<&EventSink>,
-    ) -> Result<Option<String>> {
+    ) -> Result<Committed> {
+        let mut committed = Committed::default();
         if staged.is_empty() {
-            return Ok(None);
+            return Ok(committed);
         }
         let _guard = lock_mods_dir(mods_dir).await;
 
         // 落位决策全部先算清楚再动第一次盘：与已有文件的冲突、被占用的旧文件都必须在移动开始之前
         // 暴露，而不是移到一半才发现，那时候撤不回来。
         let ledger = self.ledger_store(version_id).load().await?;
+        let mut placing = Vec::with_capacity(staged.len());
         let mut decisions = Vec::with_capacity(staged.len());
-        for item in &staged {
-            decisions.push(plan_placement(&ledger, mods_dir, metadata_cache, item).await?);
+        for item in staged {
+            if let Some(existing) = kept_copy(&ledger, mods_dir, metadata_cache, &item).await? {
+                tracing::info!(
+                    version_id,
+                    existing = %existing,
+                    planned = %item.file_name,
+                    "实例里已有这个前置，保留现有文件"
+                );
+                emit(
+                    events,
+                    CoreEvent::stage(format!(
+                        "实例中已有 {existing}，未安装前置 {}",
+                        item.file_name
+                    )),
+                );
+                if item.required_by.is_none() {
+                    committed.main = Some(existing);
+                }
+                let StagedItem {
+                    version,
+                    title,
+                    pinned_by,
+                    ..
+                } = item;
+                committed
+                    .notes
+                    .extend(pinned_by.map(|file_name| SkipNote::KeptExisting {
+                        project: title.unwrap_or_else(|| version.project_id.clone()),
+                        file_name,
+                    }));
+                committed.kept.push(version.project_id);
+                continue;
+            }
+            decisions.push(plan_placement(&ledger, mods_dir, metadata_cache, &item).await?);
+            placing.push(item);
         }
         let touched: Vec<PathBuf> = decisions
             .iter()
@@ -928,9 +1049,9 @@ impl Petalfall {
                 source,
             })?;
 
-        let mut placements: Vec<Placement> = Vec::with_capacity(staged.len());
+        let mut placements: Vec<Placement> = Vec::with_capacity(placing.len());
         let mut place_failure: Option<CoreError> = None;
-        for (item, replaced) in staged.into_iter().zip(decisions) {
+        for (item, replaced) in placing.into_iter().zip(decisions) {
             match place_file(mods_dir, item, replaced).await {
                 Ok(placement) => {
                     emit(events, CoreEvent::stage(describe_placement(&placement)));
@@ -963,10 +1084,13 @@ impl Petalfall {
             return Err(err);
         }
         recorded?;
-        Ok(placements
+        if let Some(main) = placements
             .into_iter()
             .find(|placement| placement.required_by.is_none())
-            .map(|placement| placement.disk_name))
+        {
+            committed.main = Some(main.disk_name);
+        }
+        Ok(committed)
     }
 
     /// 把已落盘的文件写进卷宗与变更历史。调用方持有 mods 目录写锁，`ledger` 是锁内读到的那份。
@@ -1182,6 +1306,50 @@ async fn verify_staged(task: &DownloadTask) -> Result<()> {
     Ok(())
 }
 
+/// 作为前置安装的文件，实例里已有同一个 Mod 时给出那一份的磁盘文件名：任何版本都不动，来自哪个平台、有没有来源
+/// 记录都一样。作者钉的版本更新、计划里写明要换掉旧文件的不算；玩家点名安装的不算。
+///
+/// 计划阶段只能拿文件名去对平台的版本列表，改过名的、平台上查不到那一版的认不出来；下载后有了 jar，才能按 Mod
+/// 标识认。读不出标识的 jar 只剩文件名可认，同名就当成同一份。
+async fn kept_copy(
+    ledger: &Ledger,
+    mods_dir: &Path,
+    metadata_cache: &Path,
+    item: &StagedItem,
+) -> Result<Option<String>> {
+    if !item.as_dependency || item.replaces.is_some() {
+        return Ok(None);
+    }
+    let version = &item.version;
+    for entry in &ledger.entries {
+        if entry.platform == version.platform
+            && entry.project_id == version.project_id
+            && let Some(on_disk) = disk_name(mods_dir, &entry.file_name).await?
+        {
+            return Ok(Some(on_disk));
+        }
+    }
+    match mod_id_of(&item.task.dest).await {
+        Some(mod_id) => Ok(installed_with_id(mods_dir, metadata_cache, &mod_id)
+            .await?
+            .map(|jar| jar.file_name)),
+        None => disk_name(mods_dir, &item.file_name).await,
+    }
+}
+
+/// 启用态文件名在磁盘上的真实名字（停用态多一个后缀）；两种都不在为 `None`。
+async fn disk_name(mods_dir: &Path, file_name: &str) -> Result<Option<String>> {
+    for candidate in [
+        file_name.to_owned(),
+        format!("{file_name}{DISABLED_SUFFIX}"),
+    ] {
+        if try_exists(&mods_dir.join(&candidate)).await? {
+            return Ok(Some(candidate));
+        }
+    }
+    Ok(None)
+}
+
 /// 算出一个待落盘文件该怎么落：是新装，还是先把同一个 Mod 的旧文件备份掉再覆上去。
 async fn plan_placement(
     ledger: &Ledger,
@@ -1209,9 +1377,9 @@ async fn plan_placement(
     Ok(replaced)
 }
 
-/// 在卷宗与磁盘里找这个 Mod 已装的旧文件。
+/// 在卷宗与磁盘里找这个 Mod 已装的旧文件。计划里写明了要换掉哪一份的，就是那一份。
 ///
-/// 三道判据依次放宽：
+/// 没写明的按三道判据依次放宽：
 /// 一、卷宗里同平台同工程且文件还在磁盘上——文件名从 `sodium-0.5.jar` 换成 `sodium-0.6.jar` 也认得出。
 ///    只比 project_id 不够，两个平台的工程标识各自成命名空间，撞上就会把别人的 jar 当成旧版备份掉。
 /// 二、目标文件名已经被占：那是玩家手动丢进来或别的启动器装的文件，版本无从查考，但绝不能就这么覆盖。
@@ -1223,6 +1391,11 @@ async fn find_previous(
     metadata_cache: &Path,
     item: &StagedItem,
 ) -> Result<Option<Replaced>> {
+    if let Some(old_file) = &item.replaces
+        && present(mods_dir, old_file).await?
+    {
+        return Ok(Some(replaced_from(ledger, old_file)));
+    }
     let version = &item.version;
     for entry in &ledger.entries {
         if entry.platform != version.platform || entry.project_id != version.project_id {
@@ -1238,50 +1411,45 @@ async fn find_previous(
         }
     }
     if present(mods_dir, &item.file_name).await? {
-        let known = ledger.find(&item.file_name);
-        return Ok(Some(Replaced {
-            old_file: item.file_name.clone(),
-            from_version: known
-                .map(|e| e.version_id.clone())
-                .unwrap_or_else(|| UNKNOWN_VERSION.to_owned()),
-            from_version_number: known.and_then(|e| e.version_number.clone()),
-        }));
+        return Ok(Some(replaced_from(ledger, &item.file_name)));
     }
-    find_previous_by_mod_id(ledger, mods_dir, metadata_cache, &item.task.dest).await
+    let Some(mod_id) = mod_id_of(&item.task.dest).await else {
+        return Ok(None);
+    };
+    Ok(installed_with_id(mods_dir, metadata_cache, &mod_id)
+        .await?
+        .map(|jar| replaced_from(ledger, ledger_key(&jar.file_name))))
+}
+
+/// 要顶替的旧文件（启用态文件名）连同它在卷宗里的版本。
+fn replaced_from(ledger: &Ledger, old_file: &str) -> Replaced {
+    let known = ledger.find(old_file);
+    Replaced {
+        old_file: old_file.to_owned(),
+        from_version: known
+            .map(|e| e.version_id.clone())
+            .unwrap_or_else(|| UNKNOWN_VERSION.to_owned()),
+        from_version_number: known.and_then(|e| e.version_number.clone()),
+    }
 }
 
 /// 按 `mod_id` 在 mods 目录里找同一个 Mod 的另一份拷贝（跨平台、跨来源）。
-async fn find_previous_by_mod_id(
-    ledger: &Ledger,
+async fn installed_with_id(
     mods_dir: &Path,
     metadata_cache: &Path,
-    staged_file: &Path,
-) -> Result<Option<Replaced>> {
-    let Some(new_id) = mod_id_of(staged_file).await else {
-        return Ok(None);
-    };
+    mod_id: &str,
+) -> Result<Option<InstalledMod>> {
     if !try_exists(mods_dir).await? {
         return Ok(None);
     }
-    let installed = scan_mods_dir_cached(mods_dir, Some(metadata_cache)).await?;
-    for item in installed {
-        let Some(meta) = &item.metadata else {
-            continue;
-        };
-        if meta.mod_id != new_id {
-            continue;
-        }
-        let key = ledger_key(&item.file_name).to_owned();
-        let known = ledger.find(&key);
-        return Ok(Some(Replaced {
-            from_version: known
-                .map(|e| e.version_id.clone())
-                .unwrap_or_else(|| UNKNOWN_VERSION.to_owned()),
-            from_version_number: known.and_then(|e| e.version_number.clone()),
-            old_file: key,
-        }));
-    }
-    Ok(None)
+    Ok(scan_mods_dir_cached(mods_dir, Some(metadata_cache))
+        .await?
+        .into_iter()
+        .find(|jar| {
+            jar.metadata
+                .as_ref()
+                .is_some_and(|meta| meta.mod_id == mod_id)
+        }))
 }
 
 /// 读一个 jar 的 `mod_id`；没有可识别的描述文件返回 `None`。
@@ -3762,6 +3930,226 @@ mod tests {
         }
     }
 
+    /// 平台上的一个版本连同它的 jar（描述文件里的 Mod 标识是 `mod_id`）；返回版本 JSON，供拼版本列表。
+    async fn publish(
+        server: &MockServer,
+        (project, mod_id): (&str, &str),
+        version: &str,
+        date: &str,
+        deps: &str,
+    ) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("build.jar");
+        build_mod_jar(&jar, mod_id);
+        let bytes = std::fs::read(&jar).unwrap();
+        let file = format!("{project}-{version}.jar");
+        let body = modrinth_version(
+            version,
+            project,
+            date,
+            &file,
+            &format!("{}/{file}", server.uri()),
+            &format!(r#"{{"sha1":"{}"}}"#, sha1_hex(&bytes)),
+            bytes.len(),
+            deps,
+        );
+        mount_version(server, version, &body).await;
+        mount_jar(server, &file, bytes).await;
+        body
+    }
+
+    /// 平台上有 addon 的 a1、a2 两版（都要 geckolib，声明是 `dep`）与 geckolib 的 g1、g2 两版；实例里放着一份
+    /// Mod 标识相同的 geckolib，文件名是 `file_name`，记着 CurseForge 来源。
+    async fn foreign_geckolib(
+        server: &MockServer,
+        mc: &Path,
+        dep: &str,
+        file_name: &str,
+    ) -> (Petalfall, PathBuf, LedgerEntry) {
+        for (version, date) in [
+            ("a1", "2026-03-01T00:00:00Z"),
+            ("a2", "2026-04-01T00:00:00Z"),
+        ] {
+            publish(server, ("addon", "addon"), version, date, dep).await;
+        }
+        let mut releases = Vec::new();
+        for (version, date) in [
+            ("g1", "2025-01-01T00:00:00Z"),
+            ("g2", "2026-01-01T00:00:00Z"),
+        ] {
+            releases.push(publish(server, ("gecko", "geckolib"), version, date, "").await);
+        }
+        mount_versions(server, "gecko", format!("[{}]", releases.join(","))).await;
+        mount_projects(server, &[("addon", "Addon"), ("gecko", "GeckoLib")]).await;
+
+        put_version(mc, "1.21").await;
+        let petalfall = isolated_petalfall(mc, server.uri());
+        let mods_dir = petalfall.resolve_mods_dir("1.21").await.unwrap();
+        tokio::fs::create_dir_all(&mods_dir).await.unwrap();
+        build_mod_jar(&mods_dir.join(file_name), "geckolib");
+        let record = LedgerEntry {
+            file_name: ledger_key(file_name).to_owned(),
+            platform: Platform::CurseForge,
+            project_id: "388172".to_owned(),
+            version_id: "4407429".to_owned(),
+            version_number: Some("4.7".to_owned()),
+            title: Some("GeckoLib".to_owned()),
+            icon_url: None,
+            sha1: None,
+            installed_at: 1_700_000_000,
+            installed_as_dependency_of: None,
+            update_hold: None,
+        };
+        petalfall
+            .ledger_store("1.21")
+            .save(&Ledger {
+                entries: vec![record.clone()],
+            })
+            .await
+            .unwrap();
+        (petalfall, mods_dir, record)
+    }
+
+    /// 前置已从别的平台装着、计划又认不出它（文件名对不上）：下载后按 Mod 标识认出来，安装与更新要它的 Mod 时都
+    /// 保留原来那份，停用着的也一样；卷宗里它还是原来的身份，历史里没有它，结果说明它没装。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dependency_already_installed_from_another_platform_is_kept() {
+        let required = r#"{"project_id":"gecko","dependency_type":"required"}"#;
+        for file_name in ["gecko-custom.jar", "gecko-custom.jar.disabled"] {
+            let server = MockServer::start().await;
+            let tmp = tempfile::tempdir().unwrap();
+            let (petalfall, mods_dir, record) =
+                foreign_geckolib(&server, tmp.path(), required, file_name).await;
+
+            let installed = petalfall
+                .install_mod("1.21", Platform::Modrinth, "addon", "a1", None)
+                .await
+                .unwrap();
+            assert_eq!(installed.file_name, "addon-a1.jar");
+            assert_eq!(installed.kept, vec!["gecko".to_owned()]);
+            assert!(installed.skipped.is_empty());
+            assert_eq!(dir_names(&mods_dir).await, vec!["addon-a1.jar", file_name]);
+
+            let updated = petalfall
+                .update_mod("1.21", "addon-a1.jar", "a2", None)
+                .await
+                .unwrap();
+            assert_eq!(updated.kept, vec!["gecko".to_owned()]);
+            assert_eq!(
+                dir_names(&mods_dir).await,
+                vec!["addon-a1.jar.old", "addon-a2.jar", file_name]
+            );
+
+            let ledger = petalfall.ledger_store("1.21").load().await.unwrap();
+            assert_eq!(ledger.find("gecko-custom.jar"), Some(&record));
+            let files: Vec<String> = petalfall
+                .history("1.21")
+                .await
+                .unwrap()
+                .events
+                .iter()
+                .flat_map(|event| match event {
+                    HistoryEvent::Install { files, .. } => files.clone(),
+                    HistoryEvent::Update { file_name, .. } => vec![file_name.clone()],
+                    other => panic!("意外的事件 {other:?}"),
+                })
+                .collect();
+            assert_eq!(files, vec!["addon-a1.jar", "addon-a2.jar"]);
+        }
+    }
+
+    /// 作者钉了版本而实例里那份认不出是哪一版：比不出新旧就不换，随结果说明没有照办。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pinned_dependency_that_cannot_be_compared_is_kept_and_reported() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let (petalfall, mods_dir, _) = foreign_geckolib(
+            &server,
+            tmp.path(),
+            r#"{"project_id":"gecko","version_id":"g2","dependency_type":"required"}"#,
+            "gecko-custom.jar",
+        )
+        .await;
+
+        let outcome = petalfall
+            .install_mod("1.21", Platform::Modrinth, "addon", "a1", None)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            outcome.skipped,
+            vec![SkipNote::KeptExisting {
+                project: "GeckoLib".to_owned(),
+                file_name: "addon-a1.jar".to_owned(),
+            }]
+        );
+        assert_eq!(
+            dir_names(&mods_dir).await,
+            vec!["addon-a1.jar", "gecko-custom.jar"]
+        );
+    }
+
+    /// 认得出那一版、作者钉的又更新：照旧换上去，旧文件留作备份，卷宗换成新身份。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn newer_pin_replaces_the_copy_from_another_platform() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let (petalfall, mods_dir, _) = foreign_geckolib(
+            &server,
+            tmp.path(),
+            r#"{"project_id":"gecko","version_id":"g2","dependency_type":"required"}"#,
+            "gecko-g1.jar",
+        )
+        .await;
+
+        let outcome = petalfall
+            .install_mod("1.21", Platform::Modrinth, "addon", "a1", None)
+            .await
+            .unwrap();
+
+        assert!(outcome.kept.is_empty());
+        assert_eq!(
+            dir_names(&mods_dir).await,
+            vec!["addon-a1.jar", "gecko-g1.jar.old", "gecko-g2.jar"]
+        );
+        let ledger = petalfall.ledger_store("1.21").load().await.unwrap();
+        assert_eq!(ledger.find("gecko-g1.jar"), None);
+        let gecko = ledger.find("gecko-g2.jar").unwrap();
+        assert_eq!(
+            (gecko.platform, gecko.version_id.as_str()),
+            (Platform::Modrinth, "g2")
+        );
+    }
+
+    /// 同一个版本，作为前置安装时保留实例里那份并如实返回它的文件名，玩家点名安装时照旧换掉。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn only_a_named_install_replaces_the_copy_from_another_platform() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let (petalfall, mods_dir, _) =
+            foreign_geckolib(&server, tmp.path(), "", "gecko-custom.jar").await;
+
+        let kept = petalfall
+            .install_dependency("1.21", Platform::Modrinth, "gecko", "g2", None)
+            .await
+            .unwrap();
+        assert_eq!(kept.file_name, "gecko-custom.jar");
+        assert_eq!(kept.path, mods_dir.join("gecko-custom.jar"));
+        assert_eq!(kept.kept, vec!["gecko".to_owned()]);
+        assert_eq!(dir_names(&mods_dir).await, vec!["gecko-custom.jar"]);
+
+        let replaced = petalfall
+            .install_mod("1.21", Platform::Modrinth, "gecko", "g2", None)
+            .await
+            .unwrap();
+        assert_eq!(replaced.file_name, "gecko-g2.jar");
+        assert!(replaced.kept.is_empty());
+        assert_eq!(
+            dir_names(&mods_dir).await,
+            vec!["gecko-custom.jar.old", "gecko-g2.jar"]
+        );
+    }
+
     /// 改名式更新时目标名上另有一个来路不明的文件：拒绝，不覆盖它。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn rename_update_refuses_to_clobber_an_unrelated_file_on_the_target_name() {
@@ -3822,6 +4210,8 @@ mod tests {
             required_by: None,
             already_satisfied: false,
             delisted: false,
+            replaces: None,
+            pinned_by: None,
         }
     }
 
@@ -4033,6 +4423,7 @@ mod tests {
                 "1.21",
                 plan_of(vec![planned(blocked_version(9, 90, bytes))]),
                 (Platform::CurseForge, "9", "90"),
+                false,
                 None,
             )
             .await
@@ -4084,6 +4475,7 @@ mod tests {
                 "1.21",
                 plan_of(vec![planned(blocked_version(9, 90, bytes))]),
                 (Platform::CurseForge, "9", "90"),
+                false,
                 None,
             )
             .await
@@ -4123,6 +4515,7 @@ mod tests {
                     planned(blocked_version(11, 110, b"third")),
                 ]),
                 (Platform::CurseForge, "9", "90"),
+                false,
                 None,
             )
             .await
@@ -4507,6 +4900,7 @@ mod tests {
                 "1.21",
                 plan_of(vec![planned(blocked_version(9, 9000, bytes))]),
                 (Platform::CurseForge, "9", "9000"),
+                false,
                 None,
             )
             .await

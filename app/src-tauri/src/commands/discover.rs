@@ -48,6 +48,8 @@ pub struct ModInstallOutcomeDto {
     pub platform: Platform,
     /// 这个版本要的必需前置里没有照办的。开局 Mod 不走确认计划，靠它告诉玩家。
     pub skipped: Vec<SkipNote>,
+    /// 计划要装、落盘前认出实例里已有同一个 Mod 而没装的前置（工程标识）；作为前置安装的主项自己没装时也在内。
+    pub kept: Vec<String>,
 }
 
 fn search_result_dto(result: AggregateResult) -> SearchResultDto {
@@ -218,6 +220,9 @@ pub async fn project_detail(
 ///
 /// `game_dir`（前端传 `gameDir`）是入队那一刻的游戏目录，当前目录已经不是它（切换目录后重试）就报
 /// `game_dir_changed`，什么都不动。
+///
+/// `as_dependency`（前端传 `asDependency`）为真表示它是安装计划带进来的前置，不是玩家点名要装的：实例里已有同一个
+/// Mod 时保留原来那份，写进出参的 `kept`。不传等于假，此时照旧换掉旧文件。
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn install_mod(
@@ -225,6 +230,7 @@ pub async fn install_mod(
     task_id: String,
     game_dir: String,
     step: Option<u32>,
+    as_dependency: Option<bool>,
     version_id: String,
     platform: String,
     project_id: String,
@@ -246,6 +252,7 @@ pub async fn install_mod(
             platform: target_platform,
             project_id: &project_id,
             mod_version_id: &mod_version_id,
+            as_dependency: as_dependency == Some(true),
         },
         events.sink(),
     )
@@ -262,6 +269,8 @@ pub(crate) struct ModTarget<'a> {
     pub platform: Platform,
     pub project_id: &'a str,
     pub mod_version_id: &'a str,
+    /// 作为别的 Mod 的前置安装。
+    pub as_dependency: bool,
 }
 
 pub(crate) async fn install_mod_with(
@@ -279,15 +288,34 @@ pub(crate) async fn install_mod_with(
     let petalfall = snapshot.with_cancel(task.token().clone());
     let outcome = task
         .run(async {
-            Ok(petalfall
-                .install_mod(
-                    target.version_id,
-                    target.platform,
-                    target.project_id,
-                    target.mod_version_id,
-                    Some(events),
-                )
-                .await?)
+            let ModTarget {
+                version_id,
+                platform,
+                project_id,
+                mod_version_id,
+                ..
+            } = target;
+            Ok(if target.as_dependency {
+                petalfall
+                    .install_dependency(
+                        version_id,
+                        platform,
+                        project_id,
+                        mod_version_id,
+                        Some(events),
+                    )
+                    .await?
+            } else {
+                petalfall
+                    .install_mod(
+                        version_id,
+                        platform,
+                        project_id,
+                        mod_version_id,
+                        Some(events),
+                    )
+                    .await?
+            })
         })
         .await?;
     Ok(ModInstallOutcomeDto {
@@ -295,6 +323,7 @@ pub(crate) async fn install_mod_with(
         path: outcome.path.display().to_string(),
         platform: outcome.platform,
         skipped: outcome.skipped,
+        kept: outcome.kept,
     })
 }
 
@@ -733,6 +762,7 @@ mod tests {
                     platform: Platform::Modrinth,
                     project_id: project,
                     mod_version_id: version,
+                    as_dependency: false,
                 },
                 forwarder.sink(),
             )
@@ -820,6 +850,7 @@ mod tests {
                     platform: Platform::Modrinth,
                     project_id: "sodium",
                     mod_version_id: "v1",
+                    as_dependency: false,
                 },
                 &sink,
             )
@@ -1281,6 +1312,7 @@ mod tests {
             platform: Platform::Modrinth,
             project_id: "sodium",
             mod_version_id: "s1",
+            as_dependency: false,
         };
 
         let err = install_mod_with(&facade, &registry, &locks, "mod#1", target(), &sink)

@@ -343,9 +343,10 @@ export const TASK_TOAST = {
   loaderReinstalled: (name: string) => ({ title: `「${name}」的加载器已重新安装` }),
   /** 重试「关闭时中断」的新建时，发现它在中断之前已经装完了。 */
   installFinishedBeforeInterrupt: (name: string) => ({ title: `「${name}」已安装完成` }),
-  modInstalled: (mod: string, dependencies: number, instance: string) => ({
+  /** dependencies 是实际安装的前置个数；kept 是计划要装、实例里已有同一个 Mod 因而没动的个数。 */
+  modInstalled: (mod: string, dependencies: number, kept: number, instance: string) => ({
     title: dependencies > 0 ? `已安装 ${mod} 及 ${dependencies} 个前置` : `已安装 ${mod}`,
-    body: `安装到「${instance}」`,
+    body: kept > 0 ? `安装到「${instance}」，已保留实例中现有的 ${kept} 个前置` : `安装到「${instance}」`,
   }),
   modUpdated: (mod: string, instance: string) => ({ title: `已更新 ${mod}`, body: `「${instance}」· 旧版本已保留，可回滚` }),
   modsUpdated: (count: number, instance: string) => ({ title: `已更新 ${count} 个 Mod`, body: `「${instance}」· 旧版本已保留，可回滚` }),

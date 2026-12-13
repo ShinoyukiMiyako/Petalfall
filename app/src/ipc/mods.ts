@@ -115,6 +115,7 @@ export interface UpdateCandidate {
 /**
  * 一条前置没有照办的说明：种类加参数，句子由 copy/dep-notes 按界面语言写。project 是工程标题，平台没给出标题时是工程标识；为 null 的是
  * 声明里没有工程标识。file_name 是声明它的那个文件。requirer_changed 只出自补装前置：name 在动手之前已更换版本或已移除。
+ * kept_existing 只出自安装与更新的结果，安装计划里没有：落盘前才认出实例里已有它，与 file_name 指定的版本比不出新旧。
  */
 export type SkipNoteDto =
   | { kind: "missing_project_id"; file_name: string }
@@ -123,6 +124,7 @@ export type SkipNoteDto =
   | { kind: "project_gone"; project: string }
   | { kind: "held_back"; project: string; file_name: string }
   | { kind: "pin_older_than_installed"; project: string; file_name: string }
+  | { kind: "kept_existing"; project: string; file_name: string }
   | { kind: "pin_incompatible"; project: string; file_name: string }
   | { kind: "optional" }
   | { kind: "incompatible"; file_name: string; project: string | null }
@@ -214,6 +216,8 @@ export interface PlannedItem {
    * 版本 id、工程、平台、文件名与版本号可信，平台才有的字段为空，它的前置也没有展开。
    */
   delisted?: true;
+  /** 作者指定的版本比实例里那份新、安装时要换掉的旧文件；没有要换的不出现。没有它的前置安装时不动实例里已有的同一个 Mod。 */
+  replaces?: string;
 }
 
 /** 计划里某一项声明的可选前置：实例里还没有，装不装由玩家定。 */

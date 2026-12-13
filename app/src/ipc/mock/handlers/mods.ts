@@ -1045,7 +1045,10 @@ function stage(taskId: string, step: number | null, message: string): void {
   emitMockEvent(CORE_EVENT, { kind: "stage", ...eventOwner(taskId, step), message });
 }
 
-/** 与后端 install_mod 同一条管线：按计划装上主项与缺的必需前置，卷宗登记来源，历史记一条安装事件。 */
+/**
+ * 与后端 install_mod 同一条管线：按计划装上主项与缺的必需前置，卷宗登记来源，历史记一条安装事件。
+ * 假后端的文件没有 Mod 标识，认不出别处来的同一个 Mod，所以不看 asDependency，kept 恒为空。
+ */
 function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
   const read = argReader("install_mod", args);
   const taskId = read.string("taskId");
@@ -1071,7 +1074,7 @@ function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
     place(instance, result.items);
     stage(taskId, step, `Mod ${main.file_name} 已安装`);
     const onDisk = diskName(instance, main.file_name);
-    return { file_name: onDisk, path: `${mockModsDir(versionId)}/${onDisk}`, platform: main.platform, skipped: result.unmet };
+    return { file_name: onDisk, path: `${mockModsDir(versionId)}/${onDisk}`, platform: main.platform, skipped: result.unmet, kept: [] };
   }).finally(() => hold.release());
 }
 

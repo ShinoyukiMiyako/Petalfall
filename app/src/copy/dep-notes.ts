@@ -24,6 +24,8 @@ export function skipNoteText(note: SkipNoteDto): string {
       return DEP_NOTE_COPY.heldBack(note.project, note.file_name);
     case "pin_older_than_installed":
       return DEP_NOTE_COPY.pinOlderThanInstalled(note.project, note.file_name);
+    case "kept_existing":
+      return DEP_NOTE_COPY.keptExisting(note.project, note.file_name);
     case "pin_incompatible":
       return DEP_NOTE_COPY.pinIncompatible(note.project, note.file_name);
     case "optional":
