@@ -15,7 +15,8 @@ use crate::game_lang::language_code;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssetEffect {
-    /// 缺 `unifont.zip`：游戏自带的小字体里没有的文字（中文都在内）显示为方块。
+    /// 缺 `unifont.zip`，或缺引用它的 `include/unifont.json`（客户端 jar 里的同名文件是空的）：游戏自带的小字体里没有
+    /// 的文字（中文都在内）显示为方块。
     Glyphs,
     /// 缺当前语言的语言文件，或缺列着全部语言的 `pack.mcmeta`：界面变成英文。
     Language,
@@ -55,7 +56,7 @@ pub(crate) fn effects_of_missing(
 /// 缺这一个资源文件的后果，`logical` 是它在资源索引里的逻辑名。1.6 的索引不带 `minecraft/` 这一级。
 fn effect_of(logical: &str, language: Option<&str>) -> Option<AssetEffect> {
     match logical.strip_prefix("minecraft/").unwrap_or(logical) {
-        "font/unifont.zip" => Some(AssetEffect::Glyphs),
+        "font/unifont.zip" | "font/include/unifont.json" => Some(AssetEffect::Glyphs),
         "sounds.json" => Some(AssetEffect::Sound),
         "pack.mcmeta" => language.map(|_| AssetEffect::Language),
         _ => {
@@ -84,7 +85,8 @@ mod tests {
 
     use super::*;
 
-    const INDEX: [&str; 7] = [
+    const INDEX: [&str; 8] = [
+        "minecraft/font/include/unifont.json",
         "minecraft/font/unifont.zip",
         "minecraft/font/unifont_jp.zip",
         "minecraft/lang/ja_jp.json",
@@ -137,6 +139,7 @@ mod tests {
         assert_eq!(of(&["minecraft/sounds/step/grass1.ogg"], zh), []);
         assert_eq!(of(&["minecraft/font/unifont_jp.zip"], zh), []);
         assert_eq!(of(&["minecraft/font/unifont.zip"], zh), [Glyphs]);
+        assert_eq!(of(&["minecraft/font/include/unifont.json"], zh), [Glyphs]);
         assert_eq!(of(&["minecraft/sounds.json"], zh), [Sound]);
         assert_eq!(of(&["minecraft/lang/zh_cn.json"], zh), [Language]);
         assert_eq!(of(&["minecraft/lang/ja_jp.json"], zh), [], "别的语言");
