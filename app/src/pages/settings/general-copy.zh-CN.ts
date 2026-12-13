@@ -210,6 +210,9 @@ export const ABOUT_COPY = {
   infoText: (rows: { name: string; version: string; channel: string; built: string; license: string; assetLicense: string; source: string }) =>
     [`${rows.name} ${rows.version}`, `发布通道：${rows.channel}`, `构建日期：${rows.built}`, `开源协议：${rows.license}`, `素材许可：${rows.assetLicense}`, `源代码：${rows.source}`].join("\n"),
   supportTitle: "支持",
+  docs: "使用文档",
+  docsDesc: `${APP_NAME}官网上的整合包订阅与插件说明，将使用系统浏览器打开`,
+  docsFailed: "无法打开使用文档",
   /** 「导出诊断包」一行的按钮字；行标题与说明在 DIAG_BUNDLE_COPY，与崩溃诊断页共用。 */
   exportDiagnostics: "导出",
   openLogs: "打开日志目录",

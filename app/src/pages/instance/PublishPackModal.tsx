@@ -8,6 +8,7 @@ import { Spinner } from "../../art/Spinner";
 import { LOADER_NAME, taskFailureReason } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatBytes } from "../../domain/format";
+import { DOCS_PUBLISH_PACK_URL } from "../../lib/app-info";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
@@ -770,10 +771,15 @@ export function PublishPackModal({ inst, lockReason, onClose }: PublishPackModal
     });
   };
 
+  // 文档讲的是发布前怎样填、发布后怎样上传与分享，所以开头与结束两步都给；发布一步左侧是「上一步」
   const footerStart =
     step === "publish" ? (
       <Button variant="ghost" onClick={() => setStep("configure")}>
         {PUBLISH_COPY.back}
+      </Button>
+    ) : step === "configure" || step === "done" ? (
+      <Button variant="ghost" icon="external" onClick={() => void run(() => actions.openExternal(DOCS_PUBLISH_PACK_URL), PUBLISH_COPY.docsFailed)}>
+        {PUBLISH_COPY.docs}
       </Button>
     ) : undefined;
 

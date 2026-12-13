@@ -23,6 +23,13 @@ export const APP_SLUG = "petalfall";
 /** 源代码仓库。问题反馈地址由它派生，仓库改名只改这一处。 */
 export const REPO_URL = "https://github.com/ShinoyukiMiyako/Petalfall";
 export const ISSUES_URL = `${REPO_URL}/issues`;
+
+/** 官网的使用文档。各页地址照线上现有页面写，带末尾斜杠（不带时站点多一跳重定向）；文档改版挪了页面要跟着改。 */
+export const DOCS_URL = "https://petalfall.org/docs/";
+/** 「发布服务器整合包」一页：服主怎样把实例发布成可订阅的服务器整合包。 */
+export const DOCS_PUBLISH_PACK_URL = `${DOCS_URL}subscriptions/publishing/`;
+/** 「订阅服务器整合包」一页：玩家订阅服主自托管的整合包时确认的是什么。 */
+export const DOCS_SUBSCRIBE_SIGNED_URL = `${DOCS_URL}subscriptions/self-hosted/`;
 /** 开源协议的 SPDX 写法，与仓库根目录的 LICENSE 一致：只授权第 3 版，没有「或任何更高版本」，故为 -only。Rust 侧的 Cargo 元数据由一致性测试钉住同值。 */
 export const APP_LICENSE = "AGPL-3.0-only";
 /** 美术与品牌素材的许可，按知识共享官方的简称写（SPDX 写作 CC-BY-NC-ND-4.0）：素材不随代码按 AGPL 授权，范围与署名方式见仓库根目录的素材许可。 */

@@ -30,6 +30,8 @@ export const PUBLISH_COPY = {
   retry: "Retry",
   cancel: "Cancel",
   back: "Back",
+  docs: "View docs (Simplified Chinese)",
+  docsFailed: "Couldn't open the documentation",
   nextToPublish: "Next: key and publish",
   startPublish: "Publish modpack",
   cancelPublish: "Cancel publishing",
