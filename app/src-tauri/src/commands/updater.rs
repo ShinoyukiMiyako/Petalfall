@@ -4122,6 +4122,7 @@ mod tests {
                     "source": "default",
                     "failure": "timeout",
                     "message": "下载长时间无进展，已中止",
+                    "own_reason": { "kind": "stalled" },
                 }],
             }))
         );

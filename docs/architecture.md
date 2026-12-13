@@ -611,7 +611,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 - 平台条目在 `Update.raw_json` 的 `platforms` 里找 `url` 与 `signature` 都等于插件选中值的那一条，不按 `Update.target`：它只是操作系统名（`windows`），插件实际依次找 `windows-x86_64-nsis` 与 `windows-x86_64`，只有地址与签名能确定扩展字段与插件要校验的是同一个包。找不到时打 warn，只用插件选中的地址，大小上限取硬上限 `MAX_PACKAGE_SIZE`。
 - `x-sources` 逐条校验、保持清单里的先后，不合法的那条跳过并打 warn：没有源名或源名不在四个之列、没有地址或不是合法 URL、不是 https、主机不在白名单、带端口或用户信息、`github.com` 上的地址不是本仓库 Releases 的附件、与前面的源重名或地址相同（同一个源不重试，列两遍只会把同一次失败再等一遍）。只看前 6 条（`MAX_SOURCES`），多出的打 warn 不用。
 - `x-sources` 整段缺失（扩展字段上线前发的清单，只记 info）、不是数组或一条都不剩时，退回只有一个源：`{ name: "default", url: 插件选中的 url }`。
-- 退回插件选中的 `url` 时（上面两种情形都是）也过同一道校验（https、主机白名单、不带端口与用户信息、`github.com` 的仓库前缀）：它同样出自不签名的清单，插件自己只校验清单端点、不校验下载地址。不过就一个源都不试、立即停，报 `update_download_failed`，`detail.sources` 是一条 `source` 为 `default`、`failure` 为 `other` 的记录，`message` 写明是哪个地址、为什么被拒。
+- 退回插件选中的 `url` 时（上面两种情形都是）也过同一道校验（https、主机白名单、不带端口与用户信息、`github.com` 的仓库前缀）：它同样出自不签名的清单，插件自己只校验清单端点、不校验下载地址。不过就一个源都不试、立即停，报 `update_download_failed`，`detail.sources` 是一条 `source` 为 `default`、`failure` 为 `other` 的记录，`message` 与 `own_reason` 写明是哪个地址、为什么被拒。
 - `x-size` 缺失、不是非负整数或超过 `MAX_PACKAGE_SIZE` 时打 warn，按 `MAX_PACKAGE_SIZE` 截断。下载时的大小上限因此总有值，不会不设限。
 
 选源顺序（`petalfall-core` 的 `launcher_update.rs`：`Petalfall::package_sources` 按需探测，排序是纯函数 `order_package_sources`）复用「文件下载源」设置（`DownloadSourcePolicy`），不另设开关：
@@ -651,7 +651,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 源都试完、或判定立即停时，按全部已试的源汇总成一个错误（`sources_failed`）：
 
 - 已试的源全是 `signature`，或最后一个源是判定立即停的 `signature`（签名本身出了与源无关的问题，前面的源败在哪都不改变「包被拒」的结论），报 `update_signature_invalid`；否则报 `update_download_failed`。
-- `detail.sources` 总是带上，按尝试顺序列出每个已试源的 `{ source, failure, message, causes }`，`failure` 取 `connect`、`timeout`、`http`、`signature`、`too_large`、`other`，`causes` 是插件错误的原因链，为空时不写这个键；前端经 `state/errors.ts` 的 `sourceFailuresOf` 读取。
+- `detail.sources` 总是带上，按尝试顺序列出每个已试源的 `{ source, failure, message, own_reason, causes }`，`failure` 取 `connect`、`timeout`、`http`、`signature`、`too_large`、`other`，`own_reason` 只在由落樱自己判定的失败上带（长时间无进展 `stalled`、超过硬上限 `over_hard_limit`、超过清单声明的大小 `over_declared_size`、地址没过校验 `url_rejected`，各带参数），界面按它写当前语言的句子，插件报的失败照写 `message` 原文；`causes` 是插件错误的原因链，为空时不写这个键；前端经 `state/errors.ts` 的 `sourceFailuresOf` 读取。
 - 已试的源全败在网络层（`connect` 或 `timeout`）时给 `detail.network`：全是 `timeout` 报 `timeout`，否则报 `connect`；有一个源败在别处就不给。
 - 只试了一个源时 `message` 就是那个源的原文，原因链另放一份在 `detail.causes`（为空不写），与多源下载上线前相同；试了多个时 `message` 逐行写成「cn：原文」，不写 `detail.causes`，原因链各自留在 `detail.sources[i].causes`，混在一起就分不清是哪个源的底层原因。
 

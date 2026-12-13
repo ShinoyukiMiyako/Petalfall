@@ -1,6 +1,7 @@
 // 启动器更新文案的简体中文源表。只放文字：字符串，或只做插值的函数；挑句子的逻辑在 updater.ts。产品名一律经 APP_NAME 拼入。
 
-import type { UpdateChannel, UpdaterUnsupportedReason } from "../ipc/system";
+import { formatBytes } from "../domain/format";
+import type { UpdateChannel, UpdaterUnsupportedReason, UpdateUrlRejection } from "../ipc/system";
 import { APP_NAME } from "../lib/app-info";
 import { RELEASE_CHANNEL_LABEL, updateChannelLabel } from "./common";
 
@@ -19,6 +20,22 @@ const NETWORK_FAILED = {
 
 /** 已下载或正在下载的那一版：通道名两侧不加空格，只写版本号时两侧加。 */
 const packageName = (version: string, versionChannel: UpdateChannel | null) => (versionChannel === null ? ` ${version} ` : `${L(versionChannel)} ${version} `);
+
+/** 下载源失败里由落樱自己判定的几种原因，放在原文区；更新插件报的失败照写原文。 */
+export const SOURCE_OWN_REASON = {
+  stalled: "下载长时间无进展，已中止",
+  overHardLimit: (limit: number) => `下载的数据超过更新包大小的上限 ${formatBytes(limit)}，已中止`,
+  overDeclaredSize: (limit: number) => `下载的数据超过更新清单声明的 ${formatBytes(limit)}，已中止`,
+  urlRejected: (url: string, reason: string) => `更新清单中的下载地址 ${url} 未通过校验：${reason}`,
+} as const;
+
+export const URL_REJECTION = {
+  not_https: "地址未使用 https",
+  host_not_allowed: "主机不在允许的范围内",
+  has_port: "地址包含端口",
+  has_credentials: "地址包含用户信息",
+  not_repo_release: "GitHub 上的地址不是本项目发布的文件",
+} as const satisfies Readonly<Record<UpdateUrlRejection, string>>;
 
 export const UPDATE_COPY = {
   cardTitle: `${APP_NAME}更新`,
@@ -133,7 +150,7 @@ export const UPDATE_COPY = {
     timeout: "所有下载源均无响应",
   },
   sourcesFailed: (tried: number) => `${tried} 个下载源均未能完成下载`,
-  /** 试过多个源时原文区里的一行：源的短名与它失败的原文，原文不翻译。 */
+  /** 试过多个源时原文区里的一行：源的短名与它失败的原因，见 sourceFailureReason。 */
   sourceFailure: (source: string, message: string) => `${source}：${message}`,
   signatureInvalid: "更新包签名校验未通过，已丢弃，不会安装",
   /** 面板里的通道说明行，见 updateChannelNote：装上就换到了新版本所属的、也是偏好的那条线。 */

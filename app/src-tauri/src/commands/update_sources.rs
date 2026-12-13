@@ -12,6 +12,8 @@
 //!
 //! 插件和旧客户端都忽略多余的键，扩展字段放在平台条目里不影响它们：旧客户端只认标准的 `url`。
 
+use std::fmt;
+
 use petalfall_base::http::NetworkFailure;
 use petalfall_core::SourceRegion;
 use serde::Serialize;
@@ -66,9 +68,6 @@ const SIZE_KEY: &str = "x-size";
 /// 清单没给出可用的候选源时，插件选中的地址就是唯一的源。
 const DEFAULT_SOURCE_NAME: &str = "default";
 
-/// 卡死时的原文与第一批单源下载一致，前端照旧按网络超时提示。
-const STALLED_MESSAGE: &str = "下载长时间无进展，已中止";
-
 /// 一个下载源。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PackageSource {
@@ -93,7 +92,7 @@ pub(crate) struct PackagePlan {
 ///
 /// 退回的 chosen_url 与 x-sources 的每一条过同一道 [`check_source_url`]。过不了就一个源都不试，直接返回
 /// [`sources_failed`] 汇总的 update_download_failed，detail.sources 是一条
-/// `{ source: "default", failure: "other", message }`，message 写明是哪个地址、为什么被拒。
+/// `{ source: "default", failure: "other", message, own_reason }`，写明是哪个地址、为什么被拒。
 pub(crate) fn package_plan(
     raw_json: &Value,
     chosen_url: &Url,
@@ -146,12 +145,17 @@ fn platform_entry<'a>(
 /// 插件选中的地址作唯一的源；它同样来自不签名的清单，过不了 [`check_source_url`] 就不下载，立即报下载失败。
 fn default_source(chosen_url: &Url) -> Result<PackageSource, CommandError> {
     if let Err(reason) = check_source_url(chosen_url) {
-        tracing::warn!(url = %chosen_url, reason, "插件选中的下载地址没有通过校验，不下载");
+        tracing::warn!(url = %chosen_url, reason = reason.as_str(), "插件选中的下载地址没有通过校验，不下载");
+        let own = OwnReason::UrlRejected {
+            url: chosen_url.to_string(),
+            reason,
+        };
         return Err(sources_failed(vec![SourceFailure {
             source: DEFAULT_SOURCE_NAME.to_owned(),
             failure: FailureKind::Other,
             verdict: Verdict::Stop,
-            message: format!("清单中的下载地址 {chosen_url} 未通过校验：{reason}"),
+            message: own.to_string(),
+            own_reason: Some(own),
             causes: Vec::new(),
         }]));
     }
@@ -205,7 +209,7 @@ fn listed_source(item: &Value, accepted: &[PackageSource]) -> Result<PackageSour
     let region = region_of(name).ok_or("源名不在认得的四个之列")?;
     let raw_url = item.get("url").and_then(Value::as_str).ok_or("没有地址")?;
     let url = Url::parse(raw_url).map_err(|_| "地址不是合法的 URL")?;
-    check_source_url(&url)?;
+    check_source_url(&url).map_err(UrlRejection::as_str)?;
     // 同一个源不重试：重名或同一地址再列一次，只会把同一次失败再等一遍。
     if accepted.iter().any(|source| source.name == name) {
         return Err("与前面的源重名");
@@ -222,25 +226,48 @@ fn listed_source(item: &Value, accepted: &[PackageSource]) -> Result<PackageSour
 
 /// 一个下载地址能不能用：x-sources 的每一条与退回的插件选中地址共用这一道。除 github.com 外只比主机不比路径，
 /// 白名单主机回的跳转照跟（GitHub 的下载地址本来就会跳到别的主机），包的完整性靠插件验签。不能用时给出原因。
-fn check_source_url(url: &Url) -> Result<(), &'static str> {
+fn check_source_url(url: &Url) -> Result<(), UrlRejection> {
     if url.scheme() != "https" {
-        return Err("地址不是 https");
+        return Err(UrlRejection::NotHttps);
     }
     if !allowed_host(url) {
-        return Err("主机不在白名单中");
+        return Err(UrlRejection::HostNotAllowed);
     }
     // 端口会把请求引到同一主机上的另一个服务，用户信息会被当作凭据发出去；CI 生成清单时同样拒收这两样。
     // 写明默认端口 443 的地址解析后等于没写，照收。
     if url.port().is_some() {
-        return Err("地址包含端口");
+        return Err(UrlRejection::HasPort);
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("地址包含用户信息");
+        return Err(UrlRejection::HasCredentials);
     }
     if is_github(url) && !in_repo_releases(url) {
-        return Err("GitHub 上的地址不是本仓库 Releases 的附件");
+        return Err(UrlRejection::NotRepoRelease);
     }
     Ok(())
+}
+
+/// 一个下载地址为什么没过 [`check_source_url`]。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum UrlRejection {
+    NotHttps,
+    HostNotAllowed,
+    HasPort,
+    HasCredentials,
+    NotRepoRelease,
+}
+
+impl UrlRejection {
+    fn as_str(self) -> &'static str {
+        match self {
+            UrlRejection::NotHttps => "地址不是 https",
+            UrlRejection::HostNotAllowed => "主机不在白名单中",
+            UrlRejection::HasPort => "地址包含端口",
+            UrlRejection::HasCredentials => "地址包含用户信息",
+            UrlRejection::NotRepoRelease => "GitHub 上的地址不是本仓库 Releases 的附件",
+        }
+    }
 }
 
 fn is_github(url: &Url) -> bool {
@@ -325,6 +352,42 @@ pub(crate) enum FailureKind {
     Other,
 }
 
+/// 由落樱自己判定、不是插件报上来的失败原因。界面按种类与参数写当前语言的句子；这里的简体原文作
+/// [`SourceFailure::message`]，进日志与复制的错误信息。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum OwnReason {
+    Stalled,
+    /// 超过 [`MAX_PACKAGE_SIZE`]。清单可能根本没声明大小，所以不与下一种合成一条。
+    OverHardLimit {
+        limit: u64,
+    },
+    OverDeclaredSize {
+        limit: u64,
+    },
+    UrlRejected {
+        url: String,
+        reason: UrlRejection,
+    },
+}
+
+impl fmt::Display for OwnReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            OwnReason::Stalled => f.write_str("下载长时间无进展，已中止"),
+            OwnReason::OverHardLimit { limit } => {
+                write!(f, "下载的数据超过更新包大小的硬上限 {limit} 字节，已中止")
+            }
+            OwnReason::OverDeclaredSize { limit } => {
+                write!(f, "下载的数据超过清单声明的 {limit} 字节，已中止")
+            }
+            OwnReason::UrlRejected { url, reason } => {
+                write!(f, "清单中的下载地址 {url} 未通过校验：{}", reason.as_str())
+            }
+        }
+    }
+}
+
 /// 一个已试源的失败，除判定外原样进 detail.sources。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct SourceFailure {
@@ -334,6 +397,9 @@ pub(crate) struct SourceFailure {
     #[serde(skip)]
     pub verdict: Verdict,
     pub message: String,
+    /// 落樱自己判定的原因；插件报上来的失败不写这个键，界面照写 message。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own_reason: Option<OwnReason>,
     /// 插件错误 source 链上的各层（DNS、TCP、TLS 那几层的原文），复制错误信息时靠它看出底层原因。
     /// 与 detail.causes 一样，没有原因链就不写这个键。
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -357,23 +423,25 @@ pub(crate) enum AttemptError {
 
 /// 判定一个源的失败：记成哪一类，换不换下一个源（[`SourceFailure::verdict`]）。
 pub(crate) fn judge(source: &PackageSource, err: AttemptError) -> SourceFailure {
-    let (failure, verdict, message, causes) = match err {
-        AttemptError::Stalled => (
-            FailureKind::Timeout,
+    let own = |failure: FailureKind, reason: OwnReason| {
+        (
+            failure,
             Verdict::NextSource,
-            STALLED_MESSAGE.to_owned(),
+            reason.to_string(),
+            Some(reason),
             Vec::new(),
-        ),
-        AttemptError::TooLarge { limit } => (
+        )
+    };
+    let (failure, verdict, message, own_reason, causes) = match err {
+        AttemptError::Stalled => own(FailureKind::Timeout, OwnReason::Stalled),
+        AttemptError::TooLarge { limit } => own(
             FailureKind::TooLarge,
-            Verdict::NextSource,
             // 上限压在硬上限上时，清单可能根本没声明大小，不能说成清单声明的。
             if limit >= MAX_PACKAGE_SIZE {
-                format!("下载的数据超过更新包大小的硬上限 {limit} 字节，已中止")
+                OwnReason::OverHardLimit { limit }
             } else {
-                format!("下载的数据超过清单声明的 {limit} 字节，已中止")
+                OwnReason::OverDeclaredSize { limit }
             },
-            Vec::new(),
         ),
         AttemptError::Plugin(err) => {
             let (failure, verdict) = plugin_verdict(&err);
@@ -390,7 +458,7 @@ pub(crate) fn judge(source: &PackageSource, err: AttemptError) -> SourceFailure 
                     "这个源下来的更新包与签名对不上，换下一个源"
                 );
             }
-            (failure, verdict, err.to_string(), source_chain(&err))
+            (failure, verdict, err.to_string(), None, source_chain(&err))
         }
     };
     match verdict {
@@ -417,6 +485,7 @@ pub(crate) fn judge(source: &PackageSource, err: AttemptError) -> SourceFailure 
         failure,
         verdict,
         message,
+        own_reason,
         causes,
     }
 }
@@ -1124,20 +1193,31 @@ mod tests {
     fn a_fallback_url_failing_the_source_checks_is_refused() {
         let github = ALLOWED_SOURCE_HOSTS[3];
         let path = "owner/repo/releases/download/dev-build/pkg-0.1.0-dev.36-x64.exe";
-        for (chosen, reason) in [
+        for (chosen, reason, rejection) in [
             (
                 format!("https://{github}/{path}"),
                 "GitHub 上的地址不是本仓库 Releases 的附件",
+                "not_repo_release",
             ),
-            (format!("http://{github}/{path}"), "地址不是 https"),
+            (
+                format!("http://{github}/{path}"),
+                "地址不是 https",
+                "not_https",
+            ),
             (
                 format!("https://downloads.example.com/{path}"),
                 "主机不在白名单中",
+                "host_not_allowed",
             ),
-            (format!("https://{github}:8443/{path}"), "地址包含端口"),
+            (
+                format!("https://{github}:8443/{path}"),
+                "地址包含端口",
+                "has_port",
+            ),
             (
                 format!("https://mirror@{github}/{path}"),
                 "地址包含用户信息",
+                "has_credentials",
             ),
         ] {
             for raw in fallback_manifests(&chosen) {
@@ -1149,7 +1229,12 @@ mod tests {
                 assert_eq!(
                     err.detail,
                     Some(json!({
-                        "sources": [{ "source": "default", "failure": "other", "message": message }],
+                        "sources": [{
+                            "source": "default",
+                            "failure": "other",
+                            "message": message,
+                            "own_reason": { "kind": "url_rejected", "url": chosen, "reason": rejection },
+                        }],
                     })),
                     "{raw}"
                 );
@@ -1324,22 +1409,37 @@ mod tests {
                 "下载长时间无进展，已中止".to_owned()
             )
         );
+        assert_eq!(
+            serde_json::to_value(judge(&cn_source(), AttemptError::Stalled)).unwrap()["own_reason"],
+            json!({ "kind": "stalled" })
+        );
     }
 
     /// 超过清单声明的大小与超过硬上限都换下一个源；压在硬上限上的不说成清单声明的，清单可能根本没写大小。
     #[test]
     fn an_oversized_download_moves_on_to_the_next_source() {
-        for (limit, expected) in [
-            (SIZE, "下载的数据超过清单声明的 22846361 字节，已中止"),
+        for (limit, expected, kind) in [
+            (
+                SIZE,
+                "下载的数据超过清单声明的 22846361 字节，已中止",
+                "over_declared_size",
+            ),
             (
                 MAX_PACKAGE_SIZE - 1,
                 "下载的数据超过清单声明的 268435455 字节，已中止",
+                "over_declared_size",
             ),
             (
                 MAX_PACKAGE_SIZE,
                 "下载的数据超过更新包大小的硬上限 268435456 字节，已中止",
+                "over_hard_limit",
             ),
         ] {
+            let failure = judge(&cn_source(), AttemptError::TooLarge { limit });
+            assert_eq!(
+                serde_json::to_value(&failure.own_reason).unwrap(),
+                json!({ "kind": kind, "limit": limit })
+            );
             let (failure, verdict, message) = judged(AttemptError::TooLarge { limit });
             assert_eq!(
                 (failure, verdict),
@@ -1523,6 +1623,7 @@ mod tests {
             failure,
             verdict: Verdict::NextSource,
             message: message.to_owned(),
+            own_reason: None,
             causes: Vec::new(),
         }
     }
@@ -1827,12 +1928,20 @@ mod tests {
         );
 
         let failure = judge(&cn_source(), AttemptError::Stalled);
-        let err = sources_failed(vec![failure.clone()]);
+        let err = sources_failed(vec![failure]);
         assert_eq!(err.code, code::UPDATE_DOWNLOAD_FAILED);
         assert_eq!(err.message, "下载长时间无进展，已中止");
         assert_eq!(
             err.detail,
-            Some(json!({ "network": "timeout", "sources": sources_json(&[failure]) }))
+            Some(json!({
+                "network": "timeout",
+                "sources": [{
+                    "source": "cn",
+                    "failure": "timeout",
+                    "message": "下载长时间无进展，已中止",
+                    "own_reason": { "kind": "stalled" },
+                }],
+            }))
         );
 
         for rejected in [
@@ -1888,7 +1997,12 @@ mod tests {
                 "network": "connect",
                 "sources": [
                     { "source": "cn", "failure": "connect", "message": raw, "causes": causes },
-                    { "source": "hk", "failure": "timeout", "message": "下载长时间无进展，已中止" },
+                    {
+                        "source": "hk",
+                        "failure": "timeout",
+                        "message": "下载长时间无进展，已中止",
+                        "own_reason": { "kind": "stalled" },
+                    },
                 ],
             }))
         );
