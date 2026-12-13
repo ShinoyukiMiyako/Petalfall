@@ -83,6 +83,9 @@ export const TASK_TEXT = {
   depRepairTitle: "安装缺少的前置",
   depRepairDetail: (instance: string, count: number) => `为${instanceMention(instance)}中 ${count} 个 Mod 安装缺少的前置`,
   javaTitle: (major: number) => `下载 Java ${major}`,
+  /** 发现页的「另存为…」：把一个资源文件存到玩家选的文件夹，不装进实例。 */
+  saveTitle: (name: string) => `下载 ${name}`,
+  saveDetail: (folder: string) => `保存到 ${folder}`,
   javaDetailPending: "Mojang 运行时 · 手动",
   javaDetail: (version: string) => `Mojang ${version} · 手动`,
   backupTitle: (world: string) => `备份「${world}」`,
@@ -429,6 +432,9 @@ export const TASK_TOAST = {
     body: `${backupSizeLine(size, pruned)} · 备份位于游戏目录 ${dir}，请切换回该目录后查看`,
   }),
   worldExported: (world: string, path: string) => ({ title: `已导出「${world}」`, body: path }),
+  saveEnqueued: (name: string, folder: string) => ({ title: `已加入下载队列：${name}`, body: `保存到 ${folder}` }),
+  /** file：落盘的文件名，文件夹里已有同名的别的文件时带着序号。 */
+  saved: (file: string, path: string) => ({ title: `已保存「${file}」`, body: path }),
   worldRestored: (world: string, previousInRecycleBin: boolean) =>
     previousInRecycleBin ? { title: `已恢复「${world}」`, body: "原存档已移至回收站" } : { title: `已恢复「${world}」` },
   viewBackupsAction: "查看备份",

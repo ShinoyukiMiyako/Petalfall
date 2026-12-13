@@ -87,7 +87,7 @@ import { invoke, type UnlistenFn } from "../ipc/bridge";
 import { revertInstanceUpgrade, type CloneOutcomeDto, type MigrationChoiceArg, type RevertOutcomeDto, type UpgradeOutcomeDto, type UpgradeTargetArg } from "../ipc/clone-upgrade";
 import * as configIpc from "../ipc/config";
 import { exportDiagnosticBundle, lastCrash, lastLaunchLog } from "../ipc/diagnostics";
-import { installMod, type InstallableResourceType, type ResourceInstallOutcomeDto } from "../ipc/discover";
+import { installMod, type InstallableResourceType, type ResourceInstallOutcomeDto, type SavedFileDto } from "../ipc/discover";
 import { CANCELLED_ERROR_CODE, IpcError, isCancelled, isIpcError } from "../ipc/errors";
 import * as foreignIpc from "../ipc/foreign";
 import { listHistory, rollback as rollbackIpc, rollbackChecks } from "../ipc/history";
@@ -182,6 +182,7 @@ import {
   retryBlockedReason,
   retryRepeatsReason,
   retryTask,
+  SAVE_RESOURCE_COMMAND,
   sharedSavesKeys,
   startComposite,
   SUBSCRIBE_SIGNED_COMMAND,
@@ -339,6 +340,19 @@ export interface InstallResourceSpec {
   targets: { instanceId: string; fileVersionId: string; world: string | null; optional: readonly string[] }[];
 }
 
+/** 发现页「另存为…」的入参：把一个版本的主文件存到 folder，不装进实例。 */
+export interface SaveResourceSpec {
+  resourceType: InstallableResourceType;
+  platform: Platform;
+  projectId: string;
+  /** Modrinth 版本 id / CurseForge 文件 id。 */
+  fileVersionId: string;
+  /** 资源名（任务标题、通知用）。 */
+  name: string;
+  /** 玩家在系统对话框里选的文件夹。 */
+  folder: string;
+}
+
 /** 整合包就地更新的入参：摘要、确认过的理由与选择都取自玩家在差异摘要里确认过的那份计划。 */
 export interface ModpackUpdateSpec {
   instanceId: string;
@@ -432,6 +446,8 @@ type TaskMeta =
   /** Mod 页的「安装缺少的前置」：对 count 个缺前置的 Mod 各重装一次当前版本，只补它们缺的前置。 */
   | { type: "dep_repair"; instanceId: string; count: number }
   | { type: "resource"; instanceId: string; resourceType: InstallableResourceType; name: string }
+  /** 另存到文件夹：不挂在实例上，完成通知写落盘的文件名，用不着入队时的上下文。 */
+  | { type: "saved" }
   | { type: "update"; instanceId: string; name: string }
   | { type: "updates"; instanceId: string }
   /** 备份、导出、恢复存档。world 是存档文件夹名，name 是任务标题与通知里写的存档名。 */
@@ -680,6 +696,8 @@ export interface LauncherActions {
   /** 忽略（或锁定）这个 Mod 的更新；hold 为 null 恢复检查。只改记录不碰文件，游戏运行中也可用。 */
   setModUpdateHold(instanceId: string, fileName: string, name: string, hold: modsIpc.UpdateHold | null): Promise<void>;
   installResource(spec: InstallResourceSpec): Promise<void>;
+  /** 入队一个另存任务；同一个文件已在排着存到同一个文件夹时只提示重复。 */
+  saveResourceFile(spec: SaveResourceSpec): Promise<void>;
   rollback(instanceId: string, eventId: string): Promise<void>;
   /** launchAfter：装好后通知带「启动」这个实例；pinFor：装好后把这个实例的 Java 固定为新装的运行时。 */
   installJava(major: number, opts?: { launchAfter?: string; pinFor?: string }): Promise<void>;
@@ -767,6 +785,7 @@ const TASK_COMMANDS = new Set([
   "install_mod",
   "install_mods",
   "install_resource",
+  SAVE_RESOURCE_COMMAND,
   "update_mod",
   "update_mods",
   ...WORLD_TASK_COMMANDS,
@@ -977,6 +996,8 @@ function metaFromSpec(task: Task): TaskMeta | null {
     }
     case "update_mods":
       return { type: "updates", instanceId: strArg(args, "versionId", command) };
+    case SAVE_RESOURCE_COMMAND:
+      return { type: "saved" };
     // 任务日志只记了文件夹名，恢复出来的任务按文件夹名称呼存档
     case "backup_world":
     case "export_world":
@@ -1343,6 +1364,7 @@ function renamedMeta(meta: TaskMeta, from: string, to: string): TaskMeta {
       return meta.name === from ? { ...meta, name: to } : meta;
     case "repair":
     case "export":
+    case "saved":
       return meta;
   }
 }
@@ -3379,6 +3401,13 @@ export class LauncherStore {
         this.pushToast("success", copy.title, inGame ? copy.body : this.withRunningSuffix(meta.instanceId, copy.body));
         return;
       }
+      case "saved": {
+        // 不改实例：没有要失效的缓存
+        const outcome = result as SavedFileDto;
+        const copy = TASK_TOAST.saved(outcome.file_name, outcome.path);
+        this.pushToast("success", copy.title, copy.body, { label: TASK_TOAST.openContainingAction, run: () => this.actions.revealPath(outcome.path), errorTitle: ACTION_ERROR.openFolder });
+        return;
+      }
       case "update": {
         this.modsChanged(meta.instanceId);
         const copy = TASK_TOAST.modUpdated(meta.name, meta.instanceId);
@@ -5020,6 +5049,22 @@ export class LauncherStore {
         if (failures.length > 1) {
           throw new Error(STATE_ERROR_COPY.enqueueFailed(failures.map((f) => ({ instance: f.instanceId, reason: describeError(f.error) }))));
         }
+      },
+      async saveResourceFile(spec) {
+        const task = store.enqueue(
+          {
+            kind: RESOURCE_KIND[spec.resourceType],
+            title: TASK_TEXT.saveTitle(spec.name),
+            detail: TASK_TEXT.saveDetail(spec.folder),
+            instanceId: null,
+            spec: { command: SAVE_RESOURCE_COMMAND, args: { folder: spec.folder, platform: spec.platform, projectId: spec.projectId, fileVersionId: spec.fileVersionId } },
+          },
+          { type: "saved" },
+          spec.name,
+        );
+        if (task === null) return;
+        const copy = TASK_TOAST.saveEnqueued(spec.name, spec.folder);
+        store.pushToast("info", copy.title, copy.body);
       },
       async rollback(instanceId, eventId) {
         store.assertModsEditable(instanceId);

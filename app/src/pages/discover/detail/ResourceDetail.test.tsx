@@ -13,7 +13,7 @@ import { OverlayRoot } from "../../../shell/overlay";
 import { ShellProvider, useShell, type ShellApi } from "../../../shell/shell";
 import { LauncherProvider } from "../../../state/launcher";
 import type { InstanceMatch, ModVersionList, ProjectDetail } from "../../../state/queries/discover";
-import { render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
+import { focusByKeyboard, render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, instanceDto, resetRecorder, settle, type Deferred } from "../../../test/launcher";
 import { DETAIL_COPY, INSTALL_COPY, MODPACK_COPY } from "../copy";
@@ -22,6 +22,7 @@ import type { PackLinkPreviewDto } from "../../../ipc/pack-gate";
 import { resources } from "../../../state/resource";
 import type { DiscoverSubscribe } from "../../../state/route";
 import { match, modVersion } from "../fixtures";
+import { PickFolderProvider } from "../platform";
 import styles from "./detail.module.css";
 import { ResourceDetail, type DetailTarget } from "./ResourceDetail";
 
@@ -708,6 +709,48 @@ describe("资源详情：安装面板", () => {
     act(() => create.click());
     if (shell === undefined) throw new Error("没有拿到外壳");
     expect(shell.createInstance).toEqual({ open: true, preset: { mcVersion: "1.21.1", loaders: ["fabric"], onCreated: expect.any(Function) } });
+  });
+
+  it("「另存为…」：「自动」时不可用并说明要先选版本；选定版本后从下载文件夹打开选择框，选好就排一个另存任务", async () => {
+    const pickFolder = vi.fn((defaultPath: string, title: string) => Promise.resolve<string | null>(`${defaultPath}\\服务器 Mod|${title}`));
+    view = render(
+      <LauncherProvider>
+        <ShellProvider>
+          <PickFolderProvider value={pickFolder}>
+            <ResourceDetail target={SINGLE} onClose={() => undefined} fitInstance={null} online />
+          </PickFolderProvider>
+          <OverlayRoot />
+        </ShellProvider>
+      </LauncherProvider>,
+    );
+    await flush();
+    const [saveAs] = buttonsByText(INSTALL_COPY.saveAs);
+    expect(saveAs.getAttribute("aria-disabled")).toBe("true");
+    focusByKeyboard(saveAs);
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(INSTALL_COPY.saveAsNeedsVersion);
+    act(() => saveAs.click());
+    await flush();
+    expect(pickFolder).not.toHaveBeenCalled();
+
+    const versionsTab = [...dialog().querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "版本");
+    if (versionsTab === undefined) throw new Error("没有版本标签");
+    act(() => versionsTab.click());
+    await flush();
+    const row = [...dialog().querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent !== null && o.textContent.includes("modrinth-v1"));
+    if (row === undefined) throw new Error("版本列表里没有 modrinth-v1");
+    act(() => row.click());
+    await flush();
+    expect(saveAs.hasAttribute("aria-disabled")).toBe(false);
+    act(() => saveAs.click());
+    await flush();
+    const downloads = callsOf(ipc, "downloads_folder");
+    expect(downloads).toHaveLength(1);
+    expect(pickFolder).toHaveBeenCalledTimes(1);
+    const [defaultPath, title] = pickFolder.mock.calls[0];
+    expect(title).toBe(INSTALL_COPY.saveAsTitle);
+    expect(callsOf(ipc, "save_resource_file")).toEqual([
+      { taskId: expect.any(String), folder: `${defaultPath}\\服务器 Mod|${title}`, platform: "modrinth", projectId: "AANobbMI", fileVersionId: "modrinth-v1" },
+    ]);
   });
 
   it("主按钮的文案随勾选数换，占宽始终是最长的一条", async () => {

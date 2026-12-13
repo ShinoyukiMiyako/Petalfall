@@ -380,6 +380,19 @@
   gap: var(--sk-space-2);
 }
 
+/* 版本选择与「另存为…」同一行：按钮按文字宽，下拉占满余下的宽度 */
+.versionRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.versionSelect {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .panelTitle {
   margin: 0;
   font-size: var(--sk-fs-section);

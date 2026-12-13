@@ -45,6 +45,7 @@ import { Select, type SelectOption } from "../../../ui/Select";
 import { Tag } from "../../../ui/Tag";
 import { Tooltip } from "../../../ui/Tooltip";
 import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, SEARCH_COPY } from "../copy";
+import { usePickFolder } from "../platform";
 import { PROBE_CONCURRENCY, probeWindow, useCollected, WorldsProbe, worldsProgress } from "../probes";
 import {
   defaultPick,
@@ -178,6 +179,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   const actions = useLauncherActions();
   const run = useRunner();
   const shell = useShell();
+  const pickFolder = usePickFolder();
   const type = installableType(detail);
   // 打开了自动下载受限的 CurseForge 文件时后端会按拼出的地址先试着下，下不到才以 distribution_blocked 失败并给出清单，前端不再先拦
   const blockedByAuthor = !detail.distribution_allowed && !restrictedDownloads;
@@ -383,6 +385,20 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     if (result.ok) onClose();
   };
 
+  // 另存只存选定的那一个版本；作者不允许启动器下载时与安装同样拦着，提醒里已经给出网页
+  const saveReason = pinned === null ? INSTALL_COPY.saveAsNeedsVersion : blockedByAuthor ? INSTALL_COPY.blocked : null;
+  const saveAs = (fileVersionId: string) => {
+    if (!online) {
+      actions.toast("warning", SEARCH_COPY.offlineInstall, INSTALL_COPY.saveAsOffline);
+      return;
+    }
+    void run(async () => {
+      const folder = await pickFolder(await actions.downloadsFolder(), INSTALL_COPY.saveAsTitle);
+      if (folder === null) return;
+      await actions.saveResourceFile({ resourceType: type, platform: detail.platform, projectId: detail.project_id, fileVersionId, name: detail.title, folder });
+    }, ACTION_ERROR.install);
+  };
+
   const versionSelect: SelectOption<string>[] = [
     { value: AUTO, label: INSTALL_COPY.versionAuto },
     ...(versions.status === "ready" ? versionOptions(versions.data.versions) : []),
@@ -440,16 +456,32 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
           <span className={styles.panelHint}>{installableCount > 0 ? INSTALL_COPY.installable(installableCount) : INSTALL_COPY.noneInstallable}</span>
         </div>
 
-        {/* 版本列表还在读时不能展开：读到时列表在展开着的下拉里从一项撑到满高 */}
-        <Select<string>
-          size="sm"
-          block
-          ariaLabel={INSTALL_COPY.versionLabel}
-          value={pinned === null ? AUTO : pinned}
-          options={versionSelect}
-          onChange={(v) => onPin(v === AUTO ? null : v)}
-          disabled={versions.status === "loading"}
-        />
+        <div className={styles.versionRow}>
+          {/* 版本列表还在读时不能展开：读到时列表在展开着的下拉里从一项撑到满高 */}
+          <Select<string>
+            size="sm"
+            block
+            className={styles.versionSelect}
+            ariaLabel={INSTALL_COPY.versionLabel}
+            value={pinned === null ? AUTO : pinned}
+            options={versionSelect}
+            onChange={(v) => onPin(v === AUTO ? null : v)}
+            disabled={versions.status === "loading"}
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            icon="folder-open"
+            disabled={versions.status !== "ready" || showingPrevious}
+            disabledReason={saveReason === null ? undefined : saveReason}
+            onClick={() => {
+              if (pinned === null) throw new Error("没有选定版本，「另存为」不应可点");
+              saveAs(pinned);
+            }}
+          >
+            {INSTALL_COPY.saveAs}
+          </Button>
+        </div>
         <Appear>
           {versions.status === "ready" && versions.data.truncated && (
             <span key="truncated" className={styles.panelHint}>

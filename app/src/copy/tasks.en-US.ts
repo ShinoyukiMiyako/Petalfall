@@ -88,6 +88,8 @@ export const TASK_TEXT = {
   depRepairTitle: "Install missing dependencies",
   depRepairDetail: (instance, count) => `Missing dependencies of ${mods(count)} in ${instanceMention(instance)}`,
   javaTitle: (major) => `Download Java ${major}`,
+  saveTitle: (name) => `Download ${name}`,
+  saveDetail: (folder) => `Save to ${folder}`,
   javaDetailPending: "Mojang runtime · Manual",
   javaDetail: (version) => `Mojang ${version} · Manual`,
   backupTitle: (world) => `Back up “${world}”`,
@@ -377,6 +379,8 @@ export const TASK_TOAST = {
     body: `${backupSizeLine(size, pruned)} · The backup is in the game directory ${dir}. Switch back to it to view the backup`,
   }),
   worldExported: (world, path) => ({ title: `Exported “${world}”`, body: path }),
+  saveEnqueued: (name, folder) => ({ title: `Added to the download queue: ${name}`, body: `Saving to ${folder}` }),
+  saved: (file, path) => ({ title: `Saved “${file}”`, body: path }),
   worldRestored: (world, previousInRecycleBin) =>
     previousInRecycleBin ? { title: `Restored “${world}”`, body: "The previous world was moved to the Recycle Bin" } : { title: `Restored “${world}”` },
   viewBackupsAction: "View backups",

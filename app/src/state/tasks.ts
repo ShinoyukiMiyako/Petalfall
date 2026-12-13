@@ -236,6 +236,12 @@ export const MOVE_TASK_COMMAND = "move_instance";
 export const CLONE_TASK_COMMAND = "clone_instance";
 
 /**
+ * 发现页「另存为…」的任务命令，带着 folder（玩家选的文件夹）、platform、projectId 与 fileVersionId 四个参数。
+ * 不挂在实例上，也与游戏目录无关。
+ */
+export const SAVE_RESOURCE_COMMAND = "save_resource_file";
+
+/**
  * 会报步骤的任务命令（新建、导入整合包、从其他启动器导入、补全、移动、复制与升级实例，导出与就地更新整合包，恢复存档备份）。
  * 开工到第一条步骤事件之间 phase 还是 null，只能靠命令认出它分步。
  */
@@ -749,8 +755,8 @@ export function retryRepeatsReason(task: Pick<Task, "error">): string | null {
   return task.error !== null && REPEATS_ON_RETRY_CODES.has(task.error.code) ? RETRY_REPEATS_REASON : null;
 }
 
-/** Java 运行时装在数据目录里，与游戏目录无关：这些任务的重试不看游戏目录，命令也不带它。 */
-export const GAME_DIR_FREE_COMMANDS: ReadonlySet<string> = new Set(["install_java"]);
+/** Java 运行时装在数据目录里，另存的文件落在玩家选的文件夹里，都与游戏目录无关：这些任务的重试不看游戏目录，命令也不带它。 */
+export const GAME_DIR_FREE_COMMANDS: ReadonlySet<string> = new Set(["install_java", SAVE_RESOURCE_COMMAND]);
 
 /**
  * 任务发起时所在的游戏目录；不知道为 null（加上这一项之前写的任务日志）。移动的源目录就是发起时的游戏目录，

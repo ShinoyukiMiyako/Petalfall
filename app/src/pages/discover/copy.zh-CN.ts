@@ -241,6 +241,13 @@ export const INSTALL_COPY = {
   createForMod: "新建可安装此 Mod 的实例",
   versionLabel: "版本",
   versionAuto: "自动（每个实例取最合适的版本）",
+  /** 版本选择旁的按钮：把选定版本的文件存到玩家选的文件夹，不装进实例。 */
+  saveAs: "另存为…",
+  /** 「另存为…」在「自动」时不可用的原因：自动是每个实例各取一个版本，没有单独的一个文件。 */
+  saveAsNeedsVersion: "请先选择版本",
+  /** 系统选择文件夹对话框的标题。 */
+  saveAsTitle: "选择保存位置",
+  saveAsOffline: "请在网络恢复后下载",
   filterInstances: "筛选实例",
   targetsLabel: "选择目标实例",
   noMatchedTargets: "未找到名称匹配的实例",
