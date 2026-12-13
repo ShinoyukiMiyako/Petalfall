@@ -3466,8 +3466,8 @@ mod tests {
             wire["extras"][0]["skipped"],
             serde_json::json!(["config/nul.json"])
         );
-        assert_eq!(wire["extras"][6]["extra"], "saves");
-        assert_eq!(wire["extras"][6]["skipped"], serde_json::json!([]));
+        assert_eq!(wire["extras"][9]["extra"], "saves");
+        assert_eq!(wire["extras"][9]["skipped"], serde_json::json!([]));
         assert_eq!(wire["mod_skipped"], serde_json::json!(["mods/con.jar"]));
         assert_eq!(
             wire["disabled_skipped"],

@@ -780,13 +780,16 @@ const MOCK_WORLD_BYTES = 40 * MB;
 /** 索引文件本身按每条这么多字节估，产物体积 = 覆盖文件 + 索引。 */
 const MOCK_INDEX_ENTRY_BYTES = 512;
 
-/** 额外项的固定盘面：config 有内容，defaultconfigs 与 kubejs 不存在，存档按实例的存档数现算。 */
+/** 额外项的固定盘面：config、资源包、光影与游戏选项有内容，其余不存在，存档按实例的存档数现算。 */
 const MOCK_EXTRAS: Readonly<Record<Exclude<ExportExtra, "saves">, { files: number; bytes: number }>> = {
   config: { files: 37, bytes: 412 * KB },
   defaultconfigs: { files: 0, bytes: 0 },
   kubejs: { files: 0, bytes: 0 },
+  scripts: { files: 0, bytes: 0 },
+  datapacks: { files: 0, bytes: 0 },
   resourcepacks: { files: 2, bytes: 18 * MB },
   shaderpacks: { files: 1, bytes: 3 * MB },
+  tacz: { files: 0, bytes: 0 },
   options: { files: 1, bytes: 6 * KB },
 };
 

@@ -302,8 +302,19 @@ export function blockedFilesOf(error: unknown): BlockedFileDto[] | null {
 // ---------------------------------------------------------------- 导出
 
 /** 随整合包一起打包的实例内容；顺序即界面顺序，也是发给后端的顺序。 */
-export type ExportExtra = "config" | "defaultconfigs" | "kubejs" | "resourcepacks" | "shaderpacks" | "options" | "saves";
-export const EXPORT_EXTRAS: readonly ExportExtra[] = ["config", "defaultconfigs", "kubejs", "resourcepacks", "shaderpacks", "options", "saves"];
+export type ExportExtra = "config" | "defaultconfigs" | "kubejs" | "scripts" | "datapacks" | "resourcepacks" | "shaderpacks" | "tacz" | "options" | "saves";
+export const EXPORT_EXTRAS: readonly ExportExtra[] = [
+  "config",
+  "defaultconfigs",
+  "kubejs",
+  "scripts",
+  "datapacks",
+  "resourcepacks",
+  "shaderpacks",
+  "tacz",
+  "options",
+  "saves",
+];
 
 /** 在 Modrinth 上找得到的启用 Mod：只写进索引，导入的人从 Modrinth 下载。 */
 export interface ExportIndexedModDto {
@@ -329,7 +340,7 @@ export interface ExportBundledModDto {
 
 export interface ExportExtraStatDto {
   extra: ExportExtra;
-  /** 过滤后的文件数；为 0 即实例里没有这一项。 */
+  /** 过滤后的文件数；为 0 即实例里没有这一项。tacz 只数直接放在目录下的 zip，目录在、枪包一个没有时也是 0。 */
   files: number;
   bytes: number;
   /** 存档以外、实例里有的项默认勾选。 */

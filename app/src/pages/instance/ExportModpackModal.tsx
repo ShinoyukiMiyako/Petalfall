@@ -270,7 +270,7 @@ function ExportForm({ preview, draft, savesReason, skipped, listOpen, onListOpen
           {EXPORT_EXTRAS.map((extra) => {
             const stat = statOf(preview, extra);
             const present = stat.files > 0;
-            const missing = extra === "options" ? EXPORT_COPY.missingOptions : EXPORT_COPY.missingFolder;
+            const missing = extra === "options" ? EXPORT_COPY.missingOptions : extra === "tacz" ? EXPORT_COPY.missingGunPacks : EXPORT_COPY.missingFolder;
             const held = extra === "saves" ? savesReason : undefined;
             const disabledReason = present ? held : missing;
             return (

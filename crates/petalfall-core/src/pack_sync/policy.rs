@@ -117,7 +117,8 @@ pub fn is_mod_path(path: &str) -> bool {
     fold_case(strip_disabled(name)).ends_with(".jar")
 }
 
-/// 直接放在 tacz/ 下、以 .zip 结尾（不分大小写）的枪包。就地更新按它把枪包判成受管，发布服务器整合包也只收它。
+/// 直接放在 tacz/ 下、以 .zip 结尾（不分大小写）的枪包。就地更新按它把枪包判成受管，发布服务器整合包
+/// 与导出 `.mrpack` 也只收它。
 ///
 /// 枪包带 Lua 脚本，客户端的枪包要与服务器一致，所以以整合包为准。tacz/ 里的文件夹与其余文件分不清哪些是 TaCZ
 /// 自己生成、启动或 Mod 升级时会重写的（默认枪包文件夹、附属 Mod 释放的文件夹、`.export-state.json`、
