@@ -1195,8 +1195,20 @@
  * 工作区时起作用，取 640 时的值：下限再高，最小窗口里控制台的下沿就压到窗口底边外
  */
 .console {
+  --log-picker-width: 176px;
   height: max(310px, 100vh - 330px);
   min-width: 0;
+}
+
+/* 选项写「多久以前 · 钟点」，英文的「3 hours ago」比中文长 */
+.console:lang(en) {
+  --log-picker-width: 208px;
+}
+
+/* 对局选择定宽：列表晚到、换了选中的一局，后面的搜索框都不被挤动 */
+.sessionPicker {
+  flex: none;
+  width: var(--log-picker-width);
 }
 
 /* 日志区贴着卡片下沿：下角圆角取卡片内沿的半径（扣掉 1px 描边） */
@@ -1246,6 +1258,20 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sk-space-8);
+}
+
+/* 查找一组的占位：伸缩与控制台工具行里的查找组相同（LogConsole.module.css 的 .find 与 .search），换行的位置一致 */
+.consoleSkeletonFind {
+  display: flex;
+  flex: 1 1 440px;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.consoleSkeletonSearch {
+  flex: 1 1 160px;
+  min-width: 120px;
 }
 
 /* 日志区的骨架行：与日志行同高（22），左右内边距同日志行 */

@@ -26,6 +26,25 @@ export const LOGS_COPY = {
   noOutputBody: `${APP_NAME}在本次游戏中途退出，此后的输出未在此处记录。游戏自身的日志位于 logs 文件夹中。`,
   error: "无法读取上次的日志",
   retry: "重试",
+  earlierLaunch: (relative: string) => `较早的启动 · ${relative}`,
+  earlierLaunchCrashed: (relative: string) => `较早的启动 · ${relative} · 以崩溃结束`,
+  earlierError: "无法读取该次启动的日志",
+  /** 对局选择的读屏名。 */
+  sessionPicker: "选择启动记录",
+  /** 一次启动在选项里的名字：多久以前 · 开始的钟点。 */
+  sessionLabel: (relative: string, time: string) => `${relative} · ${time}`,
+  /** 选项第二行：玩了多久 · 怎么结束的。 */
+  sessionHint: (lasted: string, outcome: string) => `时长 ${lasted} · ${outcome}`,
+  sessionRunning: "进行中",
+  /** 落樱在那一局中途退出，结局没有写下。 */
+  sessionEndUnknown: "未记录结束情况",
+  sessionOutcome: {
+    exited: "正常退出",
+    crashed: "已崩溃",
+    killed: "手动结束",
+    failed: "启动失败",
+    cancelled: "已取消启动",
+  },
 
   historyTitle: "变更历史",
   historySubtitle: (n: number, rollbackable: number) => `${n} 条记录 · ${rollbackable} 条可回滚`,

@@ -1,7 +1,9 @@
 // 实例详情页文案：日志与历史、崩溃诊断、排查问题 Mod。按界面语言选表；挑句子的逻辑只写这一份。
 
 import { CRASH_SOURCE_LABEL } from "../../copy/crash";
+import { formatElapsed } from "../../domain/format";
 import { selectCopy } from "../../lib/i18n";
+import type { LaunchSessionDto } from "../../state/queries/instance";
 import { GPU_COPY } from "../settings/copy";
 import * as enUS from "./logs-copy.en-US";
 import * as zhCN from "./logs-copy.zh-CN";
@@ -26,6 +28,17 @@ export const CRASH_READ_ERROR = {
 /** 控制台副标题：最近一次启动在什么时候，是不是以崩溃结束。 */
 export function lastLaunchLabel(relative: string, crashed: boolean): string {
   return crashed ? LOGS_COPY.lastLaunchCrashed(relative) : LOGS_COPY.lastLaunch(relative);
+}
+
+/** 控制台副标题：选中的以前那一局在什么时候，是不是以崩溃结束。 */
+export function earlierLaunchLabel(relative: string, crashed: boolean): string {
+  return crashed ? LOGS_COPY.earlierLaunchCrashed(relative) : LOGS_COPY.earlierLaunch(relative);
+}
+
+/** 对局选项的第二行：写下了结局的给时长与结局；没写下的，正在跑的那一局是进行中，其余是落樱中途退出、没记下。 */
+export function launchSessionHint(session: LaunchSessionDto, running: boolean): string {
+  if (session.ended === null) return running ? LOGS_COPY.sessionRunning : LOGS_COPY.sessionEndUnknown;
+  return LOGS_COPY.sessionHint(formatElapsed(session.ended.at - session.started_at), LOGS_COPY.sessionOutcome[session.ended.outcome]);
 }
 
 /** 命中的日志行在哪里。会话日志是默认来源，不写来源名；其余来源写在行号前。 */

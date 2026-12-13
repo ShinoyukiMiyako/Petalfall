@@ -16,9 +16,9 @@ use std::time::UNIX_EPOCH;
 
 use petalfall_launch::logfile::{LATEST_LOG, logs_dir};
 use petalfall_launch::{
-    CrashCategory, ExitCodeNote, LogEntry, LogTail, SessionEnded, analyze_lines, exit_code_clue,
-    explain_exit_code, extract_mod_ids, has_crash_marker, jvm_exception_clue, read_log_tail,
-    redact_access_tokens, session_log_path, suspected_mods,
+    CrashCategory, ExitCodeNote, LogEntry, LogTail, SessionEnded, SessionSummary, analyze_lines,
+    exit_code_clue, explain_exit_code, extract_mod_ids, has_crash_marker, jvm_exception_clue,
+    list_sessions, read_log_tail, redact_access_tokens, session_log_path, suspected_mods,
 };
 use petalfall_modplatform::{ForgeDescriptor, InstalledMod, scan_mods_dir};
 use serde::{Deserialize, Serialize};
@@ -650,8 +650,38 @@ impl Petalfall {
 
     /// 该实例最近一次启动的日志；从没启动过为 `None`。
     pub async fn last_launch_log(&self, version_id: &str) -> Result<Option<LaunchLog>> {
+        let Some(path) = self.launch_log_path(version_id, None).await? else {
+            return Ok(None);
+        };
+        Ok(Some(read_launch_log(&path).await?))
+    }
+
+    /// 该实例保留着的各局启动日志，新的在前；从没启动过为空。
+    pub async fn launch_sessions(&self, version_id: &str) -> Result<Vec<SessionSummary>> {
         let version_dir = self.existing_instance_dir(version_id).await?;
-        let path = logs_dir(&version_dir).join(LATEST_LOG);
+        Ok(list_sessions(&logs_dir(&version_dir)).await?)
+    }
+
+    /// 该实例开始于 `started_at` 的那一局的启动日志；已被轮换淘汰为 `None`。
+    pub async fn launch_log(&self, version_id: &str, started_at: u64) -> Result<Option<LaunchLog>> {
+        let Some(path) = self.launch_log_path(version_id, Some(started_at)).await? else {
+            return Ok(None);
+        };
+        Ok(Some(read_launch_log(&path).await?))
+    }
+
+    /// 某一局启动日志的文件：`started_at` 为 `None` 时是最近一次启动的 `latest.log`。文件已不在（从没启动过，
+    /// 或那一局已被轮换淘汰）为 `None`。
+    pub async fn launch_log_path(
+        &self,
+        version_id: &str,
+        started_at: Option<u64>,
+    ) -> Result<Option<PathBuf>> {
+        let logs = logs_dir(&self.existing_instance_dir(version_id).await?);
+        if let Some(started_at) = started_at {
+            return Ok(session_log_path(&logs, started_at).await?);
+        }
+        let path = logs.join(LATEST_LOG);
         let exists =
             tokio::fs::try_exists(&path)
                 .await
@@ -659,18 +689,20 @@ impl Petalfall {
                     path: path.clone(),
                     source,
                 })?;
-        if !exists {
-            return Ok(None);
-        }
-        let tail = read_log_tail(&path, LAUNCH_LOG_TAIL_BYTES, LAUNCH_LOG_MAX_LINES).await?;
-        Ok(Some(LaunchLog {
-            path: tail.path.display().to_string(),
-            started_at: tail.started_at,
-            omitted: tail.omitted(),
-            ended: tail.ended,
-            lines: tail.entries,
-        }))
+        Ok(exists.then_some(path))
     }
+}
+
+/// 日志页读一局日志：末尾至多 [`LAUNCH_LOG_MAX_LINES`] 行。
+async fn read_launch_log(path: &Path) -> Result<LaunchLog> {
+    let tail = read_log_tail(path, LAUNCH_LOG_TAIL_BYTES, LAUNCH_LOG_MAX_LINES).await?;
+    Ok(LaunchLog {
+        path: tail.path.display().to_string(),
+        started_at: tail.started_at,
+        omitted: tail.omitted(),
+        ended: tail.ended,
+        lines: tail.entries,
+    })
 }
 
 #[cfg(test)]
@@ -1122,6 +1154,8 @@ mod tests {
         for err in [
             petalfall.last_crash("ghost").await.unwrap_err(),
             petalfall.last_launch_log("ghost").await.unwrap_err(),
+            petalfall.launch_sessions("ghost").await.unwrap_err(),
+            petalfall.launch_log("ghost", 1).await.unwrap_err(),
             petalfall.diagnose_crash("ghost", "x").await.unwrap_err(),
         ] {
             assert!(
@@ -1858,5 +1892,74 @@ mod tests {
                 outcome: SessionOutcome::Exited,
             })
         );
+    }
+
+    /// 以前的某一局按开始时刻读回，读的是轮换后的那份归档；淘汰了的那一局读不到，也找不到文件。
+    #[tokio::test]
+    async fn an_earlier_session_is_read_back_by_its_start_until_rotated_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let version_dir = put_version(tmp.path(), "1.21");
+        let logs = logs_dir(&version_dir);
+        assert_eq!(petalfall.launch_sessions("1.21").await.unwrap(), Vec::new());
+        assert_eq!(petalfall.launch_log_path("1.21", None).await.unwrap(), None);
+        for (started_at, outcome) in [
+            (1_000, SessionOutcome::Crashed),
+            (2_000, SessionOutcome::Exited),
+        ] {
+            let mut log = SessionLog::create(&logs, "1.21", started_at).await.unwrap();
+            log.write(
+                started_at + 1,
+                LogSource::Game,
+                None,
+                &format!("from {started_at}"),
+            )
+            .await
+            .unwrap();
+            log.finish(started_at + 500, outcome).await.unwrap();
+        }
+
+        let sessions = petalfall.launch_sessions("1.21").await.unwrap();
+        let starts: Vec<u64> = sessions.iter().map(|s| s.started_at).collect();
+        assert_eq!(starts, [2_000, 1_000]);
+        let earlier = petalfall.launch_log("1.21", 1_000).await.unwrap().unwrap();
+        assert_eq!(earlier.started_at, 1_000);
+        assert_eq!(earlier.lines[0].text, "from 1000");
+        assert_eq!(
+            earlier.ended,
+            Some(SessionEnded {
+                at: 1_500,
+                outcome: SessionOutcome::Crashed,
+            })
+        );
+        assert_eq!(
+            petalfall
+                .launch_log_path("1.21", Some(1_000))
+                .await
+                .unwrap(),
+            Some(logs.join("1000.log"))
+        );
+        assert_eq!(
+            petalfall.launch_log_path("1.21", None).await.unwrap(),
+            Some(logs.join(LATEST_LOG))
+        );
+
+        for started_at in 3_000..3_004 {
+            SessionLog::create(&logs, "1.21", started_at)
+                .await
+                .unwrap()
+                .finish(started_at + 1, SessionOutcome::Exited)
+                .await
+                .unwrap();
+        }
+        assert_eq!(petalfall.launch_log("1.21", 1_000).await.unwrap(), None);
+        assert_eq!(
+            petalfall
+                .launch_log_path("1.21", Some(1_000))
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(petalfall.launch_sessions("1.21").await.unwrap().len(), 5);
     }
 }

@@ -1,11 +1,11 @@
-// 诊断的假后端：崩溃报告与启动日志取自启动 mock 的会话记录；前端诊断日志记在内存里供测试检查；
+// 诊断的假后端：崩溃报告与启动日志取自启动 mock 的会话记录，定位启动日志只记下路径；前端诊断日志记在内存里供测试检查；
 // 导出诊断包只校验参数、记下导出的路径（「打开所在文件夹」据此放行），不写文件。
 
 import type { DiagnosticBundleDto, DiagnosticLevel } from "../../diagnostics";
 import { IpcError } from "../../errors";
 import type { MockArgs, MockHandlers } from "../types";
 import { recordMockExport, requireMockInstanceId } from "./instances";
-import { mockCrashReport, mockLaunchLog } from "./launch";
+import { mockCrashReport, mockLaunchLog, mockLaunchSessions, mockSessionLog } from "./launch";
 
 /** 假诊断包的大小。 */
 const MOCK_BUNDLE_BYTES = 2_516_582;
@@ -19,10 +19,17 @@ export interface MockDiagnosticEntry {
 }
 
 let diagnosticLog: MockDiagnosticEntry[] = [];
+/** 在资源管理器里定位过的启动日志路径，按先后。 */
+let revealedLogs: string[] = [];
 
 /** 测试检查用：已写下的前端诊断。 */
 export function mockDiagnosticLog(): MockDiagnosticEntry[] {
   return diagnosticLog.map((entry) => ({ ...entry, fields: { ...entry.fields } }));
+}
+
+/** 测试检查用：定位过的启动日志路径。 */
+export function mockRevealedLaunchLogs(): string[] {
+  return [...revealedLogs];
 }
 
 function argError(command: string, key: string): IpcError {
@@ -35,9 +42,26 @@ function stringArg(command: string, args: MockArgs, key: string): string {
   return value;
 }
 
+/** 后端形参是 u64：不是非负整数时 Tauri 自己就拒绝了。 */
+function startedAtArg(command: string, args: MockArgs): number {
+  const value = args.startedAt;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) throw argError(command, "startedAt");
+  return value;
+}
+
 export const handlers: MockHandlers = {
   last_crash: (args) => mockCrashReport(stringArg("last_crash", args, "versionId")),
   last_launch_log: (args) => mockLaunchLog(stringArg("last_launch_log", args, "versionId")),
+  list_launch_logs: (args) => mockLaunchSessions(stringArg("list_launch_logs", args, "versionId")),
+  launch_log: (args) => mockSessionLog(stringArg("launch_log", args, "versionId"), startedAtArg("launch_log", args)),
+  reveal_launch_log: (args) => {
+    const versionId = stringArg("reveal_launch_log", args, "versionId");
+    const startedAt = args.startedAt === null ? null : startedAtArg("reveal_launch_log", args);
+    requireMockInstanceId(versionId);
+    const log = startedAt === null ? mockLaunchLog(versionId) : mockSessionLog(versionId, startedAt);
+    if (log === null) throw new IpcError("invalid_argument", "该次启动的日志已不再保留", { field: "started_at", reason: "launch_log_missing" });
+    revealedLogs.push(log.path);
+  },
   log_diagnostic: (args) => {
     const level = stringArg("log_diagnostic", args, "level");
     const message = stringArg("log_diagnostic", args, "message");
@@ -66,4 +90,5 @@ export const handlers: MockHandlers = {
 
 export function reset(): void {
   diagnosticLog = [];
+  revealedLogs = [];
 }

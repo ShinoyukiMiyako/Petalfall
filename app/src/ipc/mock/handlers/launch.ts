@@ -6,7 +6,7 @@
 import type { FailureCode } from "../../../domain/types";
 import type { FailureReasonDto, LaunchCauseDto } from "../../backend-reasons";
 import type { ConfigDto } from "../../config";
-import type { CrashClueDto, CrashReportDto, ExitCodeKind, ExitCodeNoteDto, LaunchLogDto, LaunchWarningCode, SessionOutcome } from "../../diagnostics";
+import type { CrashClueDto, CrashReportDto, ExitCodeKind, ExitCodeNoteDto, LaunchLogDto, LaunchSessionDto, LaunchWarningCode, SessionOutcome } from "../../diagnostics";
 import { IpcError } from "../../errors";
 import {
   BUSY_ERROR_CODE,
@@ -193,7 +193,10 @@ let pendingFailure: PendingFailure | null = null;
  */
 let accountFailures = new Map<string, string>();
 let lastQuickPlay: QuickPlayArg | null = null;
-let logs = new Map<string, LaunchLogDto>();
+/** 各实例保留着的会话日志，旧的在前、最后一份是 latest.log。 */
+let logs = new Map<string, LaunchLogDto[]>();
+/** 与后端 logfile.rs 的 KEEP_SESSIONS 一致：连同 latest.log 保留的份数。 */
+const KEEP_SESSION_LOGS = 5;
 let crashes = new Map<string, CrashReportDto>();
 /** 下一份崩溃报告带的启动提醒；用一次就清空。 */
 let pendingWarnings: LaunchWarningCode[] = [];
@@ -284,8 +287,25 @@ function emitPhase(taskId: string, stageIndex: number, download?: LaunchPhaseEve
   emitMockEvent(LAUNCH_PHASE_EVENT, payload);
 }
 
+/** 某实例最近一局的会话日志（latest.log）；从没启动过为 undefined。 */
+function latestLog(versionId: string): LaunchLogDto | undefined {
+  return logs.get(versionId)?.at(-1);
+}
+
+/** 会话日志目录里某个文件的路径。 */
+function sessionLogPath(versionId: string, fileName: string): string {
+  return `D:/mc/versions/${versionId}/logs/${fileName}`;
+}
+
+/** 新开一局的会话日志：上一份 latest.log 按它的开始时刻改名归档，与后端一样连同新的这份只留最近 KEEP_SESSION_LOGS 份。 */
+function openLog(versionId: string, startedAt: number): void {
+  const kept = (logs.get(versionId) ?? []).map((log) => (log.path.endsWith("/latest.log") ? { ...log, path: sessionLogPath(versionId, `${log.started_at}.log`) } : log));
+  kept.push({ path: sessionLogPath(versionId, "latest.log"), started_at: startedAt, lines: [], omitted: 0, ended: null });
+  logs.set(versionId, kept.slice(-KEEP_SESSION_LOGS));
+}
+
 function pushLines(sessionId: string, versionId: string, lines: LogLineDto[]): void {
-  const log = logs.get(versionId);
+  const log = latestLog(versionId);
   if (log) log.lines.push(...lines);
   const payload: GameLogEvent = { session_id: sessionId, version_id: versionId, lines };
   emitMockEvent(GAME_LOG_EVENT, payload);
@@ -296,7 +316,7 @@ function line(source: LogLineDto["source"], level: LogLevelName, text: string): 
 }
 
 function endLog(versionId: string, outcome: SessionOutcome): void {
-  const log = logs.get(versionId);
+  const log = latestLog(versionId);
   if (log) log.ended = { at: Date.now(), outcome };
 }
 
@@ -449,7 +469,7 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
   const startedAt = Date.now();
   const played = quickPlay !== null && quickPlay.kind === "singleplayer" ? [quickPlay.world_dir_name] : [];
   sessions.set(taskId, { sessionId: taskId, versionId, phase: "loading", startedAt, runningSince: startedAt, hold, gameDir, workingDir, played });
-  logs.set(versionId, { path: `D:/mc/versions/${versionId}/logs/latest.log`, started_at: startedAt, lines: [], omitted: 0, ended: null });
+  openLog(versionId, startedAt);
   const failure = pendingFailure;
   pendingFailure = null;
   try {
@@ -498,7 +518,7 @@ function finishGame(sessionId: string, exitCode: number | null, killed: boolean,
   const occupant = sessions.get(sessionId);
   if (occupant === undefined || occupant.phase !== "running") throw new Error(`mock 里没有运行中的会话 ${sessionId}`);
   const { versionId } = occupant;
-  const log = logs.get(versionId);
+  const log = latestLog(versionId);
   if (log === undefined) throw new Error(`mock 丢了 ${versionId} 的会话日志`);
   const crashed = !killed && exitCode !== 0;
   const outcome: SessionOutcome = killed ? "killed" : crashed ? "crashed" : "exited";
@@ -644,8 +664,31 @@ export function mockPlaySummary(versionId: string): { playtime_min: number; last
 }
 
 export function mockLaunchLog(versionId: string): LaunchLogDto | null {
-  const log = logs.get(versionId);
+  const log = latestLog(versionId);
   return log === undefined ? null : log;
+}
+
+/** 保留着的各局，新的在前。 */
+export function mockLaunchSessions(versionId: string): LaunchSessionDto[] {
+  return (logs.get(versionId) ?? []).map((log) => ({ started_at: log.started_at, ended: log.ended })).reverse();
+}
+
+/** 开始于 startedAt 的那一局；已被轮换淘汰为 null。 */
+export function mockSessionLog(versionId: string, startedAt: number): LaunchLogDto | null {
+  const log = logs.get(versionId)?.find((l) => l.started_at === startedAt);
+  return log === undefined ? null : log;
+}
+
+/**
+ * 直接放进一个实例保留着的几局日志（旧的在前，最后一份是 latest.log），超出保留份数的从旧的丢起；测试与截图用，
+ * 不经过启动。路径按后端的轮换规则给出。
+ */
+export function seedMockLaunchLogs(versionId: string, sessions: readonly Omit<LaunchLogDto, "path">[]): void {
+  const kept = sessions.slice(-KEEP_SESSION_LOGS);
+  logs.set(
+    versionId,
+    kept.map((log, i) => ({ ...log, path: sessionLogPath(versionId, i === kept.length - 1 ? "latest.log" : `${log.started_at}.log`) })),
+  );
 }
 
 export function mockCrashReport(versionId: string): CrashReportDto | null {
@@ -698,7 +741,7 @@ export function renameMockLaunchRecords(from: string, to: string): void {
     moveKey(book.totals, from, to);
     for (const day of book.days.values()) moveKey(day, from, to);
   }
-  moveKey(logs, from, to, (log) => ({ ...log, path: relocated(log.path, from, to) }));
+  moveKey(logs, from, to, (kept) => kept.map((log) => ({ ...log, path: relocated(log.path, from, to) })));
   moveKey(crashes, from, to, (report) => ({
     ...report,
     log_path: report.log_path === null ? null : relocated(report.log_path, from, to),

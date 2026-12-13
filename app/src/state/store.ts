@@ -2596,14 +2596,17 @@ export class LauncherStore {
 
   private onLaunchPhase(event: launchIpc.LaunchPhaseEvent): void {
     const taskId = event.task_id;
-    if (sessionById(this.raw, taskId) === null) return;
+    const s = sessionById(this.raw, taskId);
+    if (s === null) return;
     const download = event.download === undefined ? null : sessionDownloadFromDto(event.download);
-    this.updateSession(taskId, (s) => applyPhase(s, { taskId, phase: event.phase, stageIndex: event.stage_index, download }, Date.now()));
+    this.updateSession(taskId, (cur) => applyPhase(cur, { taskId, phase: event.phase, stageIndex: event.stage_index, download }, Date.now()));
     // 第一条阶段事件推出来时后端已占住实例与基底，一局游戏可能开几个小时，不重扫的话基底这段时间一直按空闲显示。
     // 下载进度也走这个事件，所以一次启动只扫一回；结束时退出事件与备份事件各自重扫，启动被拒时 startLaunch 重扫。
     if (!this.launchScanned.has(taskId)) {
       this.launchScanned.add(taskId);
       this.background(ACTION_ERROR.refreshInstances, this.fetchInstances());
+      // 这时后端也已建好这一局的日志、把上一局归了档：日志页的对局列表要重读才有这一局
+      invalidateResources(`log:${s.instanceId}`);
     }
   }
 
@@ -4409,6 +4412,8 @@ export class LauncherStore {
       (error: unknown) => {
         this.net.reportFailure(error);
         this.rescanHeld(instanceId);
+        // 失败与取消也写下了这一局的结局，日志页的对局列表与最近一次启动的日志都要重读
+        invalidateResources(`log:${instanceId}`);
         const s = sessionById(this.raw, taskId);
         if (s === null) throw error;
         if (isCancelled(error)) {
