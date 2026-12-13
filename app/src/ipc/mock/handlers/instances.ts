@@ -147,6 +147,7 @@ type DerivedField =
   | "background"
   | "background_image"
   | "memory_mb"
+  | "isolation"
   | "playtime_min"
   | "last_played_at"
   | "play_error"
@@ -925,6 +926,7 @@ function toDto(instance: MockInstance): InstanceDto {
     background: instance.settings.background,
     background_image: coverImageKey(instance, instance.settings.background_image),
     memory_mb: instance.settings.memory_mb,
+    isolation: instance.settings.isolation,
     // 与 list_mods 数的是同一份文件表，两边不会对不上。
     mod_count: ready ? mockModFileCount(instance.dto.id) : null,
     world_count: ready ? instance.content.worlds.length : null,

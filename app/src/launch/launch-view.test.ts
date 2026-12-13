@@ -47,6 +47,7 @@ function inst(id: string, overrides: Partial<InstanceSummary> = {}): InstanceSum
     isolated: false,
     nameOnJavaPath: true,
     memoryMb: null,
+    isolationSetting: "follow_global",
     modpack: null,
     modpackError: null,
     lastCrashAt: null,

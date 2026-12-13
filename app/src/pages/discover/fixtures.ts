@@ -37,6 +37,7 @@ export function summary(id: string, overrides: Partial<InstanceSummary> = {}): I
     isolated: false,
     nameOnJavaPath: true,
     memoryMb: null,
+    isolationSetting: "follow_global",
     modpack: null,
     modpackError: null,
     lastCrashAt: null,

@@ -104,6 +104,12 @@ export const ISOLATION_COPY = {
   setting: "隔離等級",
   note: "既有實例的存檔不會移動。",
   recommended: "建議",
+  confirmTitle: "變更隔離等級？",
+  confirmBody: (count, saves) =>
+    count === 1
+      ? `1 個實例將改用自己的資料夾，${saves} 中的存檔在該實例中將不再顯示。原有存檔不會移動，需要時可在該實例的存檔卡中匯入。`
+      : `${count} 個實例將改用各自的資料夾，${saves} 中的存檔在這些實例中將不再顯示。原有存檔不會移動，需要時可在這些實例的存檔卡中匯入。`,
+  confirmLabel: "變更等級",
 } satisfies Copy<typeof zh.ISOLATION_COPY>;
 
 export const ISOLATION_LEVEL = {

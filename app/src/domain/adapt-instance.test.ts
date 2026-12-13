@@ -27,6 +27,7 @@ function instanceDto(id: string, overrides: Partial<InstanceDto> = {}): Instance
     background: "follow",
     background_image: null,
     memory_mb: null,
+    isolation: "follow_global",
     settings_error: null,
     modpack: null,
     modpack_error: null,
@@ -230,15 +231,16 @@ describe("实例 DTO 适配：状态", () => {
 
   it("存档数、资源包数、隔离生效值、自定内存与最近崩溃原样带过，读不出的原因各自写成一句", () => {
     const inst = instanceFromDto(
-      instanceDto("隔离", { world_count: 3, resource_pack_count: 4, isolated: true, memory_mb: 6144, last_crash_at: 1_720_000_000_000, modpack_error: { kind: "json", path: "modpack.json", error: "EOF" } }),
+      instanceDto("隔离", { world_count: 3, resource_pack_count: 4, isolated: true, memory_mb: 6144, isolation: "disabled", last_crash_at: 1_720_000_000_000, modpack_error: { kind: "json", path: "modpack.json", error: "EOF" } }),
       idle,
     );
-    expect(inst).toMatchObject({ worldCount: 3, resourcePackCount: 4, isolated: true, memoryMb: 6144, lastCrashAt: 1_720_000_000_000, lastCrashError: null, modpack: null, modpackError: "无法解析 modpack.json：EOF" });
+    expect(inst).toMatchObject({ worldCount: 3, resourcePackCount: 4, isolated: true, memoryMb: 6144, isolationSetting: "disabled", lastCrashAt: 1_720_000_000_000, lastCrashError: null, modpack: null, modpackError: "无法解析 modpack.json：EOF" });
     const unread = instanceFromDto(
       instanceDto("坏", {
         world_count: null,
         resource_pack_count: null,
         isolated: null,
+        isolation: null,
         settings_error: { kind: "instance_settings", path: "settings.json", error: "EOF" },
         last_crash_error: { kind: "record_format", path: "last-crash.json", record: "crash_report", found: 9, supported: [1, 2] },
       }),
@@ -249,6 +251,7 @@ describe("实例 DTO 适配：状态", () => {
       resourcePackCount: null,
       isolated: null,
       memoryMb: null,
+      isolationSetting: null,
       settingsError: "解析 版本设置 失败: settings.json：EOF",
       lastCrashAt: null,
       lastCrashError: "解析 崩溃报告 失败: last-crash.json：格式版本为 9，当前只支持 [1, 2]",

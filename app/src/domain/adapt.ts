@@ -210,6 +210,8 @@ export interface InstanceSummary {
   nameOnJavaPath: boolean;
   /** 实例设置里的最大内存 MB；null 为跟随全局（或设置读不出）。 */
   memoryMb: number | null;
+  /** 实例设置里的版本隔离（不是生效值，生效值见 isolated）；设置读不出时为 null。 */
+  isolationSetting: IsolationOverride | null;
   /** 从整合包导入的实例记下的整合包；不是整合包实例或记录读不出时为 null。 */
   modpack: InstanceModpack | null;
   /** 整合包记录读不出来的原因。 */
@@ -379,6 +381,7 @@ export function instanceFromDto(dto: InstanceDto, ctx: InstanceContext): Instanc
     isolated: dto.isolated,
     nameOnJavaPath: dto.name_on_java_path,
     memoryMb: dto.memory_mb,
+    isolationSetting: dto.isolation === null ? null : isolationOverride(dto.isolation),
     modpack: dto.modpack === null ? null : modpackFromDto(dto.modpack),
     modpackError: readFailureText(dto.modpack_error),
     signedPack: dto.signed_pack ?? false,
