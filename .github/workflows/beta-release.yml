@@ -888,20 +888,16 @@ jobs:
           " "$MANIFEST" "$signature")"
           node .github/scripts/verify-update-signature.mjs .github/release-updater.pub "$BOOTSTRAP" "$signature" "$manifest_version"
 
-      # Release 正文以更新说明开头：启动器资讯的摘要取正文第一行。SHA-256 同时写进正文和附件，没有代码签名，
-      # 用户手动下载时靠它核对。
+      # 正文与正式版共用一份写法：更新说明在前，之后是安装、核对与 SmartScreen 的说明。SHA-256 同时写进正文和附件，
+      # 没有代码签名，用户手动下载时靠它核对。
       - name: 生成 SHA256SUMS 与 Release 正文
         id: body
         run: |
-          (cd "$(dirname "$BOOTSTRAP")" && sha256sum -- "$(basename "$BOOTSTRAP")" "$(basename "$INSTALLER")") > "$SUMS"
+          bootstrap_name="$(basename "$BOOTSTRAP")"
+          installer_name="$(basename "$INSTALLER")"
+          (cd "$(dirname "$BOOTSTRAP")" && sha256sum -- "$bootstrap_name" "$installer_name") > "$SUMS"
           body="$RUNNER_TEMP/release-body.md"
-          {
-            cat "$NOTES"
-            printf '\n\n---\n\n两个安装包的 SHA-256（与附件 SHA256SUMS 相同）：\n\n```\n'
-            cat "$SUMS"
-            printf '```\n\n'
-            echo "beta 分支 ${GITHUB_SHA::8} 的构建，构建记录见 $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID。首次安装用 Petalfall-Installer，被安全软件拦下时换原生 NSIS 包。交叉编译，没有代码签名证书。"
-          } > "$body"
+          node .github/scripts/release-body.mjs beta "$NOTES" "$SUMS" "$bootstrap_name" "$installer_name" "$body"
           cat "$body"
           echo "body=$body" >> "$GITHUB_OUTPUT"
 

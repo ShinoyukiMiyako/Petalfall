@@ -727,13 +727,13 @@ describe('更新公钥', () => {
   });
 });
 
-// 正式版的发布作业在演练里一律跳过，第一次真跑就是发正式版的那一次。这两步的脚本与测试版的不同、那边没替它验过，
+// 挂环境的作业在演练里一律跳过，第一次真跑就是发版的那一次：正式版自己的「确定版本号」与两边共用的 Release 正文，
 // 按 GitHub 跑 shell: bash 的方式真跑一遍。
-describe('stable 发布工作流里另写的脚本', () => {
-  const LINES = parseWorkflow(readWorkflow('stable-release.yml'), ['branches: [main]', ...FLOW_ALLOWED]).lines;
+describe('发布工作流里的脚本', () => {
+  const linesOf = (channel, branch) => parseWorkflow(readWorkflow(`${channel}-release.yml`), [`branches: [${branch}]`, ...FLOW_ALLOWED]).lines;
   const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
   const BASE = JSON.parse(readFileSync(new URL('../../app/src-tauri/tauri.conf.json', import.meta.url), 'utf8')).version;
-  const root = mkdtempSync(join(tmpdir(), 'stable-release-contract-'));
+  const root = mkdtempSync(join(tmpdir(), 'release-contract-'));
   after(() => rmSync(root, { recursive: true, force: true }));
   let nextCase = 0;
   // Windows 上 bash 的 basename、dirname 不认反斜杠
@@ -773,8 +773,8 @@ describe('stable 发布工作流里另写的脚本', () => {
     return spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', posix(file)], { encoding: 'utf8', cwd: REPO_ROOT, env: { ...env, ...extra } });
   }
 
-  it('版本号原样取 tauri.conf.json 的 version；main 上已经有同名 tag 时失败，不在 main 上只是演练、不查 tag', () => {
-    const step = stepNamed(LINES, 'build', '确定版本号');
+  it('stable 的版本号原样取 tauri.conf.json 的 version；main 上已经有同名 tag 时失败，不在 main 上只是演练、不查 tag', () => {
+    const step = stepNamed(linesOf('stable', 'main'), 'build', '确定版本号');
     const fresh = workspace();
     const released = run(step, fresh, { GITHUB_REF: 'refs/heads/main' });
     assert.equal(released.status, 0, released.stdout + released.stderr);
@@ -800,34 +800,41 @@ describe('stable 发布工作流里另写的脚本', () => {
     assert.equal(taken.output(), `version=${BASE}\n`);
   });
 
-  it('Release 正文以更新说明开头，带两个包的 SHA-256、核对命令与 SmartScreen 的放行办法', () => {
-    const ws = workspace();
-    const dist = join(ws.dir, 'dist');
-    mkdirSync(dist);
-    const bootstrap = 'Petalfall-Installer-1.0.0-x64.exe';
-    const installer = 'Petalfall_1.0.0_x64-setup.exe';
-    writeFileSync(join(dist, bootstrap), 'bootstrap');
-    writeFileSync(join(dist, installer), 'installer');
-    writeFileSync(join(dist, 'release-notes.md'), '首个正式版。\n\n- 第二条');
-    const result = run(stepNamed(LINES, 'stage', '生成 SHA256SUMS 与 Release 正文'), ws, {
-      BOOTSTRAP: posix(join(dist, bootstrap)),
-      INSTALLER: posix(join(dist, installer)),
-      NOTES: posix(join(dist, 'release-notes.md')),
-      SUMS: posix(join(dist, 'SHA256SUMS')),
+  for (const { channel, branch, version, installed } of [
+    { channel: 'beta', branch: 'beta', version: '1.0.0-beta.7', installed: '已经安装测试版的，在「设置 · 关于」里检查更新即可' },
+    { channel: 'stable', branch: 'main', version: '1.0.0', installed: '已经安装落樱的，在「设置 · 关于」里检查更新即可' },
+  ]) {
+    it(`${channel} 的 Release 正文以更新说明开头，带安装步骤、两个包的 SHA-256、核对命令与 SmartScreen 的放行办法`, () => {
+      const ws = workspace();
+      const dist = join(ws.dir, 'dist');
+      mkdirSync(dist);
+      const bootstrap = `Petalfall-Installer-${version}-x64.exe`;
+      const installer = `Petalfall_${version}_x64-setup.exe`;
+      writeFileSync(join(dist, bootstrap), 'bootstrap');
+      writeFileSync(join(dist, installer), 'installer');
+      writeFileSync(join(dist, 'release-notes.md'), '第一句说明。\n\n- 第二条');
+      const result = run(stepNamed(linesOf(channel, branch), 'stage', '生成 SHA256SUMS 与 Release 正文'), ws, {
+        BOOTSTRAP: posix(join(dist, bootstrap)),
+        INSTALLER: posix(join(dist, installer)),
+        NOTES: posix(join(dist, 'release-notes.md')),
+        SUMS: posix(join(dist, 'SHA256SUMS')),
+      });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      const body = readFileSync(join(ws.dir, 'temp', 'release-body.md'), 'utf8');
+      assert.ok(body.startsWith('第一句说明。\n\n- 第二条\n\n---\n\n### 安装\n'), body);
+      assert.ok(body.includes(`首次安装请下载 \`${bootstrap}\`；它被安全软件拦下时，改用原生 NSIS 包 \`${installer}\`。${installed}`), body);
+      const sums = readFileSync(join(dist, 'SHA256SUMS'), 'utf8');
+      const digest = (content) => createHash('sha256').update(content).digest('hex');
+      // Windows 上的 sha256sum 在文件名前写 * 而不是空格
+      assert.equal(sums.replaceAll(' *', '  '), `${digest('bootstrap')}  ${bootstrap}\n${digest('installer')}  ${installer}\n`);
+      assert.ok(body.includes(`\`\`\`\n${sums}\`\`\`\n`), body);
+      assert.ok(body.includes(`\`\`\`powershell\n(Get-FileHash .\\${bootstrap} -Algorithm SHA256).Hash\n\`\`\`\n`), body);
+      assert.ok(body.includes('再点「更多信息」，然后点「仍要运行」'), body);
+      assert.ok(body.includes(`https://github.com/ShinoyukiMiyako/Petalfall/blob/${branch}/SECURITY.md`), body);
+      assert.ok(body.includes(`\n${branch} 分支 01234567 的构建，构建记录见 https://github.com/ShinoyukiMiyako/Petalfall/actions/runs/4242，`), body);
+      assert.equal(ws.output(), `body=${ws.env.RUNNER_TEMP}/release-body.md\n`);
     });
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    const body = readFileSync(join(ws.dir, 'temp', 'release-body.md'), 'utf8');
-    assert.ok(body.startsWith('首个正式版。\n\n- 第二条\n\n---\n\n### 安装\n'), body);
-    const sums = readFileSync(join(dist, 'SHA256SUMS'), 'utf8');
-    const digest = (content) => createHash('sha256').update(content).digest('hex');
-    // Windows 上的 sha256sum 在文件名前写 * 而不是空格
-    assert.equal(sums.replaceAll(' *', '  '), `${digest('bootstrap')}  ${bootstrap}\n${digest('installer')}  ${installer}\n`);
-    assert.ok(body.includes(`\`\`\`\n${sums}\`\`\`\n`), body);
-    assert.ok(body.includes(`\`\`\`powershell\n(Get-FileHash .\\${bootstrap} -Algorithm SHA256).Hash\n\`\`\`\n`), body);
-    assert.ok(body.includes('再点「更多信息」，然后点「仍要运行」'), body);
-    assert.ok(body.includes('https://github.com/ShinoyukiMiyako/Petalfall/blob/main/SECURITY.md'), body);
-    assert.equal(ws.output(), `body=${ws.env.RUNNER_TEMP}/release-body.md\n`);
-  });
+  }
 });
 
 describe('契约用到的解析', () => {

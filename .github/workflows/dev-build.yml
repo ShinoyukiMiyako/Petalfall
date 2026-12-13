@@ -696,7 +696,7 @@ jobs:
             --prerelease \
             --target "$GITHUB_SHA" \
             --title "Dev 构建 $VERSION" \
-            --notes "dev 分支 ${GITHUB_SHA::8} 的自动构建，用于内部试用。首次安装用 Petalfall-Installer，被安全软件拦下时换原生 NSIS 包。交叉编译，没有代码签名证书；装好后启动器会自动检查开发版更新，下载的更新包就是 Petalfall-Installer，可能来自国内外几个下载源，都有签名校验。"
+            --notes "dev 分支 ${GITHUB_SHA::8} 的自动构建：每合入一次就发一版，改动最先到，也最可能有问题。首次安装用 Petalfall-Installer，被安全软件拦下时换原生 NSIS 包。交叉编译，没有代码签名证书；装好后启动器会自动检查开发版更新，下载的更新包就是 Petalfall-Installer，可能来自国内外几个下载源，都有签名校验。"
 
   # 预发布重建之后的步骤单独成一个作业。这之后失败时 publish 不能重跑：GitHub 上已是这个版本，版本检查会挡下；
   # 放过它，重新生成的清单换了对象目录和 pub_date，put-manifest 也不收同版本、不同字节的清单。香港却还停在旧版，

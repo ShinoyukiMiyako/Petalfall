@@ -54,7 +54,7 @@ export const REVOCATION_CN_TARGET = Object.freeze({
 });
 
 export const VALID_PLATFORMS = Object.freeze(["modrinth", "curseforge"]);
-export const VALID_KINDS = Object.freeze(["project", "version", "file", "switch"]);
+export const VALID_KINDS = Object.freeze(["project", "version", "file", "signer_key", "switch"]);
 export const VALID_SWITCH_ACTIONS = Object.freeze(["stop_auto", "stop_apply", "stop_source"]);
 
 export const FETCH_RETRIES = 3;
@@ -66,6 +66,8 @@ export const READBACK_DELAY_MS = 5_000;
 const TRUSTED_PREFIX = "trusted comment: ";
 const SHA1_LOWER_HEX = /^[0-9a-f]{40}$/;
 const SHA512_LOWER_HEX = /^[0-9a-f]{128}$/;
+// 42 字节编码成标准 base64 恰好是 56 个字符、没有填充
+const SIGNER_KEY_BASE64 = /^[A-Za-z0-9+/]{56}$/;
 const RFC3339_UTC = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{3}))?Z$/;
 const JSON_CONTENT_TYPE = /^application\/json(?:\s*;.*)?$/i;
 
@@ -148,6 +150,21 @@ function requireNonEmptyString(value, what) {
 function requirePlatform(value, what) {
   if (typeof value !== "string" || !VALID_PLATFORMS.includes(value)) {
     throw new Error(`${what}的平台名应为 ${VALID_PLATFORMS.join(" 或 ")}，实际为 ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+/**
+ * 服主签名公钥，规则与客户端 petalfall-base 的 SignerKey::from_base64 相同：解不开的公钥客户端只记一条警告就跳过，
+ * 列表照样生效却封不住任何整合包，所以要在签发之前拦下。Buffer.from 会悄悄忽略 base64 里的杂字符，先按字符集查一遍。
+ */
+function requireSignerKey(value, what) {
+  if (typeof value !== "string" || !SIGNER_KEY_BASE64.test(value)) {
+    throw new Error(`${what}应为 minisign 公钥那一行的 56 个标准 base64 字符（从订阅链接里取时先做百分号解码）：${JSON.stringify(value)}`);
+  }
+  const algorithm = Buffer.from(value, "base64").subarray(0, 2).toString("latin1");
+  if (algorithm !== "Ed") {
+    throw new Error(`${what}的算法标记应为 Ed，实际为 ${JSON.stringify(algorithm)}`);
   }
   return value;
 }
@@ -248,6 +265,15 @@ function validateEntry(entry, index) {
         throw new Error(`${label}（file）必须至少提供 sha1 或 sha512 之一`);
       }
       return normalized;
+    }
+    case "signer_key": {
+      requireExactKeys(entry, ["kind", "action", "public_key"], label);
+      if (entry.action !== "block") throw new Error(`${label}（signer_key）的 action 应为 block，实际为 ${JSON.stringify(entry.action)}`);
+      return {
+        kind: "signer_key",
+        action: "block",
+        public_key: requireSignerKey(entry.public_key, `${label}的 public_key`),
+      };
     }
     case "switch": {
       const { action } = entry;
