@@ -20,7 +20,7 @@ const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }))
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
 
 const MB = 1024 * 1024;
-const JAVA_8 = { component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" };
+const JAVA_8 = { component: "java-runtime-delta", version: { major: 8, minor: 0, security: 1, patch: 0, build: 1, raw: "1.8.0_1" }, java_executable: "C:/java8.exe" };
 
 let view: Rendered | undefined;
 let store: LauncherStore;

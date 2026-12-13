@@ -19,6 +19,8 @@ pub struct JavaVersionDto {
     pub major: u32,
     pub minor: u32,
     pub security: u32,
+    /// 紧急修复号，`21.0.13.1` 的第四段；没有为 0。
+    pub patch: u32,
     pub build: u32,
     pub raw: String,
 }
@@ -109,6 +111,7 @@ fn java_version_dto(version: &JavaVersion) -> JavaVersionDto {
         major: version.major,
         minor: version.minor,
         security: version.security,
+        patch: version.patch,
         build: version.build,
         raw: version.raw.clone(),
     }

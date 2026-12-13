@@ -10,7 +10,7 @@ function seedInstallations(): JavaInstallationDto[] {
   return [
     {
       path: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.5.11-hotspot\\bin\\java.exe",
-      version: { major: 21, minor: 0, security: 5, build: 11, raw: "21.0.5" },
+      version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" },
       is_64bit: true,
       vendor: "Eclipse Adoptium",
       source: "registry",
@@ -18,7 +18,7 @@ function seedInstallations(): JavaInstallationDto[] {
     },
     {
       path: "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe",
-      version: { major: 8, minor: 0, security: 421, build: 0, raw: "1.8.0_421" },
+      version: { major: 8, minor: 0, security: 421, patch: 0, build: 0, raw: "1.8.0_421" },
       is_64bit: true,
       vendor: "Oracle Corporation",
       source: "registry",
@@ -38,12 +38,12 @@ function seedGpuAdapters(): GpuAdaptersDto {
   };
 }
 
-// Mojang 运行时清单里按主版本可下载的组件。
+// Mojang 运行时清单里按主版本可下载的组件。版本各段与后端解析的一致：旧式 1.8.0_51 的 update 号记在 build。
 const RUNTIMES: Record<number, { component: string; version: JavaVersionDto }> = {
-  8: { component: "jre-legacy", version: { major: 8, minor: 0, security: 51, build: 0, raw: "1.8.0_51" } },
-  17: { component: "java-runtime-gamma", version: { major: 17, minor: 0, security: 8, build: 0, raw: "17.0.8" } },
-  21: { component: "java-runtime-delta", version: { major: 21, minor: 0, security: 7, build: 0, raw: "21.0.7" } },
-  25: { component: "java-runtime-epsilon", version: { major: 25, minor: 0, security: 1, build: 0, raw: "25.0.1" } },
+  8: { component: "jre-legacy", version: { major: 8, minor: 0, security: 0, patch: 0, build: 51, raw: "1.8.0_51" } },
+  17: { component: "java-runtime-gamma", version: { major: 17, minor: 0, security: 8, patch: 0, build: 0, raw: "17.0.8" } },
+  21: { component: "java-runtime-delta", version: { major: 21, minor: 0, security: 7, patch: 0, build: 0, raw: "21.0.7" } },
+  25: { component: "java-runtime-epsilon", version: { major: 25, minor: 0, security: 1, patch: 0, build: 0, raw: "25.0.1" } },
 };
 
 const RUNTIME_FILES = 320;
@@ -129,7 +129,7 @@ function inspectManual(input: string): JavaInstallationDto {
   const legacy = major <= 8;
   return {
     path: exe,
-    version: { major, minor: 0, security: legacy ? 452 : 2, build: 0, raw: legacy ? `1.${major}.0_452` : `${major}.0.2` },
+    version: { major, minor: 0, security: legacy ? 452 : 2, patch: 0, build: 0, raw: legacy ? `1.${major}.0_452` : `${major}.0.2` },
     is_64bit: true,
     vendor: MANUAL_VENDOR,
     source: "manual",

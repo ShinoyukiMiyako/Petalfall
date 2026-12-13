@@ -163,7 +163,7 @@ describe("「清除已结束」能清掉的个数", () => {
     ipc.overrides.set("install_java", () => java.promise);
     await store.actions.installJava(21);
     await settle();
-    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 1, build: 1, raw: "21.0.1" }, java_executable: "C:/java21.exe" });
+    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 1, patch: 0, build: 1, raw: "21.0.1" }, java_executable: "C:/java21.exe" });
     await settle();
     const repair = deferred<unknown>();
     ipc.overrides.set("repair_instance", () => repair.promise);

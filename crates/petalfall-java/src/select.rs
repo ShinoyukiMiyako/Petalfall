@@ -41,21 +41,12 @@ fn is_eligible(java: &JavaInstallation, required_major: u32) -> bool {
     java.version.major == required_major && java.is_complete()
 }
 
-/// 排序键：`(是否 64 位, 四段版本号)`。`true > false` 使 64 位优先，其后版本号高者优先。
+/// 排序键：`(是否 64 位, 五段版本号)`。`true > false` 使 64 位优先，其后版本号高者优先。
 ///
 /// 不比版本的原始串：`21.0.3+9` 与 `21.0.3+9-LTS` 是同一个版本，相同时交给候选顺序（来源优先级）定，
 /// 与界面推断「自动会选哪个」同一条规则。
-fn rank_key(java: &JavaInstallation) -> (bool, [u32; 4]) {
-    let version = &java.version;
-    (
-        java.is_64bit,
-        [
-            version.major,
-            version.minor,
-            version.security,
-            version.build,
-        ],
-    )
+fn rank_key(java: &JavaInstallation) -> (bool, [u32; 5]) {
+    (java.is_64bit, java.version.numbers())
 }
 
 #[cfg(test)]

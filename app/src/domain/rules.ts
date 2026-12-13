@@ -201,7 +201,7 @@ export function javaMajorFromDetail(detail: string | null): number | null {
 // ---------------------------------------------------------------- 本机 Java 的自动挑选
 
 function compareJavaVersion(a: JavaInstallationDto["version"], b: JavaInstallationDto["version"]): number {
-  return a.major - b.major || a.minor - b.minor || a.security - b.security || a.build - b.build;
+  return a.major - b.major || a.minor - b.minor || a.security - b.security || a.patch - b.patch || a.build - b.build;
 }
 
 /** 运行时文件齐全。后端挑选先滤掉不完整的，前端推断「自动会选哪个、缺哪个主版本、托管的装没装」时同样跳过它们，两边才说得一致。 */

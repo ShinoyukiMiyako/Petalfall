@@ -1022,7 +1022,7 @@ describe("设置页：Java", () => {
   it("本机扫出 7 个运行时：列表照常列出全部 8 项（含自动选择），可以选中最后一个", async () => {
     const runtimes = [8, 11, 16, 17, 21, 22, 25].map((major) => ({
       path: `C:\\Java\\jdk-${major}\\bin\\java.exe`,
-      version: { major, minor: 0, security: 1, build: 1, raw: `${major}.0.1` },
+      version: { major, minor: 0, security: 1, patch: 0, build: 1, raw: `${major}.0.1` },
       is_64bit: true,
       vendor: "Eclipse Adoptium",
       source: "common_dir",
@@ -1048,7 +1048,7 @@ describe("设置页：Java", () => {
     const JDK21 = "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.5.11-hotspot\\bin\\java.exe";
     const jdk21 = {
       path: JDK21,
-      version: { major: 21, minor: 0, security: 5, build: 11, raw: "21.0.5" },
+      version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" },
       is_64bit: true,
       vendor: "Eclipse Adoptium",
       source: "registry",
@@ -1084,7 +1084,7 @@ describe("设置页：Java", () => {
     });
 
     it("扫描结果里的路径只差大小写：不报找不到，列表里照常选中它", async () => {
-      ipc.overrides.set("detect_java", () => [{ ...jdk21, path: JRE8.toUpperCase(), version: { major: 8, minor: 0, security: 421, build: 9, raw: "1.8.0_421" } }]);
+      ipc.overrides.set("detect_java", () => [{ ...jdk21, path: JRE8.toUpperCase(), version: { major: 8, minor: 0, security: 421, patch: 0, build: 9, raw: "1.8.0_421" } }]);
       await mount("java");
       expect(radio("Java 8").getAttribute("aria-checked")).toBe("true");
       expect(text()).not.toContain(warnTitle);
@@ -1100,7 +1100,7 @@ describe("设置页：Java", () => {
     });
 
     it("排在最前的运行时不完整：「重新选择」跳过它，焦点落到第一个能选的运行时", async () => {
-      const jdk17 = { ...jdk21, path: "D:\\Java\\jdk-17\\bin\\java.exe", version: { major: 17, minor: 0, security: 12, build: 7, raw: "17.0.12" } };
+      const jdk17 = { ...jdk21, path: "D:\\Java\\jdk-17\\bin\\java.exe", version: { major: 17, minor: 0, security: 12, patch: 0, build: 7, raw: "17.0.12" } };
       ipc.overrides.set("detect_java", () => [{ ...jdk21, missing_files: ["lib/modules"] }, jdk17]);
       await mount("java");
       await click(button("重新选择"));
@@ -1133,7 +1133,7 @@ describe("设置页：Java", () => {
     const X86 = "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe";
     const x86 = {
       path: X86,
-      version: { major: 8, minor: 0, security: 421, build: 9, raw: "1.8.0_421" },
+      version: { major: 8, minor: 0, security: 421, patch: 0, build: 9, raw: "1.8.0_421" },
       is_64bit: false,
       vendor: "Oracle",
       source: "registry",
@@ -1324,7 +1324,7 @@ const MANUAL_LIST = 'ul[aria-label="手动添加的 Java"]';
 function installation(path: string, major: number, overrides: Partial<JavaInstallationDto> = {}): JavaInstallationDto {
   return {
     path,
-    version: { major, minor: 0, security: 5, build: 0, raw: `${major}.0.5` },
+    version: { major, minor: 0, security: 5, patch: 0, build: 0, raw: `${major}.0.5` },
     is_64bit: true,
     vendor: "Eclipse Adoptium",
     source: "registry",

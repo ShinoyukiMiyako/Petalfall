@@ -6,6 +6,8 @@ export interface JavaVersionDto {
   major: number;
   minor: number;
   security: number;
+  /** 紧急修复号，21.0.13.1 的第四段；没有为 0。 */
+  patch: number;
   build: number;
   raw: string;
 }
