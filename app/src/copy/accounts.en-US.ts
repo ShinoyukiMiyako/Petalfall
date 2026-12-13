@@ -38,6 +38,9 @@ export const MICROSOFT_FAILURE_COPY = {
     reacquire: "Get a new code",
     signInAgain: "Sign in again",
     openXbox: "Open xbox.com",
+    openFamily: "Open Microsoft Family Safety",
+    openXboxSite: "Open Xbox website",
+    openMinecraftSite: "Open Minecraft website",
     useOffline: "Use an offline account",
     copyError: "Copy error details",
   },
@@ -55,7 +58,7 @@ export const MICROSOFT_FAILURE_COPY = {
   banned: { title: "This Xbox account is banned", body: "It can't be used to sign in to Minecraft (XErr 2148916227)." },
   noMinecraft: {
     title: "This account doesn't have Minecraft",
-    body: "No purchase or game profile was found for Minecraft: Java Edition. If you already own it, create a profile in the official launcher first.",
+    body: "No purchase or game profile was found for Minecraft: Java Edition. If you already own it, choose a profile name on the Minecraft website, then try again.",
   },
   serviceUnavailable: { title: "Microsoft sign-in is temporarily unavailable", body: "This is an outage on Microsoft's side, not a problem with your account or network. Try again later." },
   other: { title: "Microsoft sign-in failed", body: (message: string, code: string) => `${message} (${code})` },

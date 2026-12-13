@@ -820,6 +820,25 @@ describe("微软设备码弹窗", () => {
     expect(opened).toEqual(["https://www.xbox.com/"]);
   });
 
+  it.each([
+    { code: "XstsChildAccount", button: "打开 Microsoft 家庭", url: "https://account.microsoft.com/family", others: ["关闭", "重试"] },
+    { code: "XstsAdultVerificationRequired", button: "打开 Xbox 官网", url: "https://aka.ms/XboxAgeVerification", others: ["关闭", "重试"] },
+    { code: "MinecraftProfileNotFound", button: "打开 Minecraft 官网", url: "https://www.minecraft.net/msaprofile/mygames/editprofile", others: ["关闭", "改用离线账户", "重试"] },
+  ])("要到网页上处理的失败 $code：「$button」打开对应网页，其余按钮照旧，弹窗不关", async ({ code, button: label, url, others }) => {
+    ipc.overrides.set("microsoft_login", () => {
+      throw new IpcError(code, "登录被拒绝");
+    });
+    await mount();
+    act(() => void launcher.actions.startMicrosoftLogin());
+    await flush();
+    const labels = buttons().map(labelOf);
+    for (const other of others) expect(labels).toContain(other);
+    act(() => button(label).click());
+    await flush();
+    expect(opened).toEqual([url]);
+    expect(dialog()).not.toBeNull();
+  });
+
   it("微软一侧服务故障：说明不是账户或网络的问题，「重试」重新发起登录", async () => {
     ipc.overrides.set("microsoft_login", () => {
       throw new IpcError("ServiceUnavailable", "微软登录服务暂时不可用（XSTS 授权：HTTP 503）", { step: "XSTS 授权", status: 503 });

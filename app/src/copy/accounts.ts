@@ -24,10 +24,16 @@ export function accountKindLabel(kind: AccountKind, authServer: string | null): 
 /** 前端判定的失败：发起登录后 15 s 内没收到设备码。 */
 export const DEVICE_CODE_TIMEOUT_CODE = "device_code_timeout";
 
-export type LoginFailureActionKind = "retry" | "open_xbox" | "use_offline" | "copy_error" | "close" | "open_client_id_settings";
+export type LoginFailureActionKind = "retry" | "use_offline" | "copy_error" | "close" | "open_client_id_settings";
 
 export interface LoginFailureAction {
   kind: LoginFailureActionKind;
+  label: string;
+}
+
+/** 要到网页上处理的失败：打开对应网页的按钮。 */
+export interface LoginFailurePage {
+  url: string;
   label: string;
 }
 
@@ -36,12 +42,24 @@ export interface LoginFailureCopy {
   body: string | null;
   primary: LoginFailureAction | null;
   secondary: LoginFailureAction | null;
+  page: LoginFailurePage | null;
   /** 没有主按钮：初始焦点落在「关闭」上。 */
   closeOnly: boolean;
 }
 
 const LOGIN_RETRY: LoginFailureAction = { kind: "retry", label: FAILURE.action.retry };
 const COPY_ERROR: LoginFailureAction = { kind: "copy_error", label: FAILURE.action.copyError };
+
+/** 各种失败该去的官方网页。都不带地区，网站按浏览器语言自己跳。 */
+const FAILURE_PAGE = {
+  xbox: { url: "https://www.xbox.com", label: FAILURE.action.openXbox },
+  // Microsoft 支持「将成员添加到家庭组」给出的入口
+  family: { url: "https://account.microsoft.com/family", label: FAILURE.action.openFamily },
+  // Xbox 支持对错误 0x8015DC0C（即 XErr 2148916236）给出的年龄验证入口
+  ageVerification: { url: "https://aka.ms/XboxAgeVerification", label: FAILURE.action.openXboxSite },
+  // Minecraft 帮助中心对「已购买却没有 Java 版档案」给出的设置档案名称页
+  javaProfile: { url: "https://www.minecraft.net/msaprofile/mygames/editprofile", label: FAILURE.action.openMinecraftSite },
+} as const satisfies Readonly<Record<string, LoginFailurePage>>;
 
 function xerrOf(detail: unknown): number | null {
   if (typeof detail !== "object" || detail === null) return null;
@@ -54,11 +72,17 @@ function xerrOf(detail: unknown): number | null {
  * message 由调用方经 state/errors 的 errorRecordText 取，跟着界面语言走。
  */
 export function microsoftLoginFailure(code: string, message: string, detail: unknown): LoginFailureCopy {
-  const card = (text: { title: string; body: string | null }, primary: LoginFailureAction | null, secondary: LoginFailureAction | null = null): LoginFailureCopy => ({
+  const card = (
+    text: { title: string; body: string | null },
+    primary: LoginFailureAction | null,
+    secondary: LoginFailureAction | null = null,
+    page: LoginFailurePage | null = null,
+  ): LoginFailureCopy => ({
     title: text.title,
     body: text.body,
     primary,
     secondary,
+    page,
     closeOnly: primary === null,
   });
   switch (code) {
@@ -71,17 +95,17 @@ export function microsoftLoginFailure(code: string, message: string, detail: unk
     case "Http":
       return card(FAILURE.network, LOGIN_RETRY);
     case "XstsNoXboxAccount":
-      return card(FAILURE.noXboxAccount, LOGIN_RETRY, { kind: "open_xbox", label: FAILURE.action.openXbox });
+      return card(FAILURE.noXboxAccount, LOGIN_RETRY, null, FAILURE_PAGE.xbox);
     case "XstsChildAccount":
-      return card(FAILURE.childAccount, LOGIN_RETRY);
+      return card(FAILURE.childAccount, LOGIN_RETRY, null, FAILURE_PAGE.family);
     case "XstsRegionUnavailable":
       return card(FAILURE.regionUnavailable, null);
     case "XstsAdultVerificationRequired":
-      return card({ title: FAILURE.adultVerification.title, body: FAILURE.adultVerification.body(xerrOf(detail)) }, LOGIN_RETRY);
+      return card({ title: FAILURE.adultVerification.title, body: FAILURE.adultVerification.body(xerrOf(detail)) }, LOGIN_RETRY, null, FAILURE_PAGE.ageVerification);
     case "XstsBanned":
       return card(FAILURE.banned, null);
     case "MinecraftProfileNotFound":
-      return card(FAILURE.noMinecraft, LOGIN_RETRY, { kind: "use_offline", label: FAILURE.action.useOffline });
+      return card(FAILURE.noMinecraft, LOGIN_RETRY, { kind: "use_offline", label: FAILURE.action.useOffline }, FAILURE_PAGE.javaProfile);
     case "ServiceUnavailable":
       return card(FAILURE.serviceUnavailable, LOGIN_RETRY);
     // 不给「重试」：同一个 client_id 重试只会得到同样的结果

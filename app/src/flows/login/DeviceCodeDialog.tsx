@@ -41,9 +41,6 @@ import { useLoginSkin } from "./skin";
 import { Swap } from "./Swap";
 import { useReportView, type ReportView } from "./view";
 
-/** 没有 Xbox 档案时引导去建档案的网址。 */
-const XBOX_URL = "https://www.xbox.com";
-
 /** 字符数超过这个值换小一号的格子，免得一行放不下。 */
 const LONG_CODE = 9;
 /** 获取代码时占位的格子：微软的代码通常是 8 位、中间一个连字符，骨架按 4 格、短横、4 格排。 */
@@ -124,13 +121,11 @@ export const DeviceCodeDialog = memo(function DeviceCodeDialog({ login, report }
     case "failed": {
       const failure = microsoftLoginFailure(device.code, errorRecordText(device), device.detail);
       const copy = onboarding ? withoutSettingsAction(failure) : failure;
+      const { page } = copy;
       const act = (action: LoginFailureAction) => () => {
         switch (action.kind) {
           case "retry":
             restart();
-            return;
-          case "open_xbox":
-            void run(() => actions.openExternal(XBOX_URL), LOGIN_ERROR.openPage);
             return;
           case "use_offline":
             void run(() => actions.openLogin("offline", login.intent), ACTION_ERROR.addOffline);
@@ -163,6 +158,11 @@ export const DeviceCodeDialog = memo(function DeviceCodeDialog({ login, report }
           {copy.secondary !== null && (
             <Button variant="secondary" onClick={act(copy.secondary)}>
               {copy.secondary.label}
+            </Button>
+          )}
+          {page !== null && (
+            <Button variant="secondary" onClick={() => void run(() => actions.openExternal(page.url), LOGIN_ERROR.openPage)}>
+              {page.label}
             </Button>
           )}
           {copy.primary !== null && (
