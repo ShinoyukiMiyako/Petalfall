@@ -714,9 +714,11 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled
             </span>
             <span className={styles.previewName}>{itemName(item)}</span>
             {item.required_by !== null && (
-              <Tag size="sm" tone="outline">
-                {INSTALL_COPY.requiredBy(titleOf(item.required_by))}
-              </Tag>
+              <Tooltip content={INSTALL_COPY.requiredBy(titleOf(item.required_by))}>
+                <Tag size="sm" tone="outline">
+                  {INSTALL_COPY.requiredTag}
+                </Tag>
+              </Tooltip>
             )}
             <span className={styles.previewVersion}>{planItemNote(item)}</span>
           </div>

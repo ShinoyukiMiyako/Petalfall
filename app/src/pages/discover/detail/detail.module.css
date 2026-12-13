@@ -515,10 +515,13 @@
   color: var(--sk-text-2);
 }
 
+/* 版本号与右端说明长短不定，全排在一行会把名称挤没：名称按自己的宽度占位，放不下的换到下一行靠右 */
 .previewRow {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sk-space-8);
+  justify-content: flex-end;
+  gap: var(--sk-space-2) var(--sk-space-8);
   min-width: 0;
   font-size: var(--sk-fs-small);
   line-height: var(--sk-lh-small);
@@ -555,25 +558,14 @@
   background: var(--sk-line-2);
 }
 
+/* 最宽让出行首那一格（18）与它后面的间距（8），再长的名称才截断，不会自己换到下一行 */
 .previewName {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
+  max-width: calc(100% - 26px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* 英文的「谁的前置」与右端说明长，排在一行会把名称挤没：名称按自己的宽度占位，放不下的换到下一行靠右 */
-.previewRow:lang(en) {
-  flex-wrap: wrap;
-  row-gap: var(--sk-space-2);
-  justify-content: flex-end;
-}
-
-/* 最宽让出行首那一格（18）与它后面的间距（8），再长的名称才截断，不会自己换到下一行 */
-.previewName:lang(en) {
-  flex: 1 1 auto;
-  max-width: calc(100% - 26px);
 }
 
 .previewVersion {

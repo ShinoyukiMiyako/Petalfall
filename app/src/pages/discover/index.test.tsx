@@ -1210,7 +1210,7 @@ describe("发现页：资源详情与安装", () => {
     act(() => card("钠").click());
     await flush();
     const rows = [...dialog().querySelectorAll<HTMLElement>("[data-satisfied]")].map((row) => row.textContent);
-    expect(rows).toEqual(["织布机钠 的前置已安装，平台上未找到此版本", "线团钠 的前置已满足，跳过"]);
+    expect(rows).toEqual(["织布机前置已安装，平台上未找到此版本", "线团前置已满足，跳过"]);
     expect(dialog().textContent).not.toContain("0.9.1");
     expect(dialog().textContent).toContain("已选 1 个实例 · 共 1 个文件待下载");
   });

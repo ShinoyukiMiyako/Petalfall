@@ -272,8 +272,9 @@ export const INSTALL_COPY = {
   irisFailed: "无法查询 Iris 可安装到哪些实例",
   previewTitle: "将一并安装",
   previewGroup: (name: string) => `「${name}」`,
+  /** 前置行的标签不带声明方：声明方的名字长短不定，写进标签会把这一行的名称挤没。是谁的前置、谁的可选前置放在标签的提示里。 */
+  requiredTag: "前置",
   requiredBy: (name: string) => `${name} 的前置`,
-  /** 可选行的标签不带声明方：声明方的名字长短不定，写进标签会把这一行的名称挤没。是谁的可选前置放在标签的提示里。 */
   optionalTag: "可选前置",
   optionalOf: (name: string) => `${name} 的可选前置`,
   /** 可选前置复选框的无障碍名。 */
