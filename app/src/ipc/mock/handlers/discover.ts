@@ -1,6 +1,6 @@
 // 发现页的假后端：搜索与详情读共用的工程目录（ipc/mock/catalog），五种可搜类型、两个平台（含双平台合并卡与只在
 // 单个平台上的工程）都在里面。参数按后端同样的规则校验（任一项非法整体报 invalid_argument），筛选、排序、翻页语义
-// 与后端一致；装资源包、光影、数据包的长任务登记任务、推送带 task_id 的进度事件并响应取消。Mod 走 install_mod，
+// 与后端一致；装资源包、光影、数据包与另存到文件夹的长任务登记任务、推送带 task_id 的进度事件并响应取消。Mod 走 install_mod，
 // 在 handlers/mods 里，与实例的 Mod 状态放在一起。
 
 import type {
@@ -12,6 +12,7 @@ import type {
   ProjectDetail,
   ResourceInstallOutcomeDto,
   ResourceType,
+  SavedFileDto,
   SearchCursor,
   SearchEntry,
   SearchResultDto,
@@ -467,10 +468,32 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
   }).finally(release);
 }
 
+/** 另存到文件夹：不核对游戏目录、不占实例。mock 不记文件夹里有什么，总按原名落盘。 */
+function saveResourceFile(args: MockArgs): Promise<SavedFileDto> {
+  const read = argReader("save_resource_file", args);
+  const taskId = read.string("taskId");
+  const folder = read.string("folder");
+  const platform = parsePlatform(read.string("platform"));
+  const projectId = read.string("projectId");
+  const fileVersionId = read.string("fileVersionId");
+  if (!/^([A-Za-z]:[\\/]|\\\\)/.test(folder)) throw invalid(`另存的文件夹必须是绝对路径：${folder}`);
+  return runMockTask(taskId, async () => {
+    const version = findMockVersion(platform, projectId, fileVersionId);
+    if (version === undefined) {
+      throw new IpcError("mod_version_not_found", `平台 ${platform === "modrinth" ? "Modrinth" : "CurseForge"} 上工程 ${projectId} 未找到版本 ${fileVersionId}`);
+    }
+    const { file_name, file_size } = version.info;
+    if (file_size === null) throw new Error(`mock 目录里的版本 ${fileVersionId} 缺少 file_size`);
+    await simulateDownload(taskId, file_name, file_size);
+    return { file_name, path: `${folder.replace(/[\\/]$/, "")}\\${file_name}` };
+  });
+}
+
 export const handlers: MockHandlers = {
   search_resources: searchResources,
   project_detail: projectDetail,
   install_resource: installResource,
+  save_resource_file: saveResourceFile,
 };
 
 export function reset(): void {

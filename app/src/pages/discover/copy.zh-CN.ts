@@ -236,8 +236,20 @@ export const INSTALL_COPY = {
   noneInstallable: "暂无可安装的实例",
   noInstances: "暂无实例。请先新建实例再安装。",
   createInstance: "新建实例",
+  /** 有实例、但没有一个装得了这个 Mod。按钮打开新建流程，游戏版本与加载器已按这个 Mod 选好。 */
+  noneSuits: "现有实例均不支持此 Mod。",
+  /** 同上，但选定了具体版本：别的版本可能装得进现有实例，只说这一个版本。 */
+  noneSuitsVersion: "现有实例均不支持此版本。",
+  createForMod: "新建可安装此 Mod 的实例",
   versionLabel: "版本",
   versionAuto: "自动（每个实例取最合适的版本）",
+  /** 版本选择旁的按钮：把选定版本的文件存到玩家选的文件夹，不装进实例。 */
+  saveAs: "另存为…",
+  /** 「另存为…」在「自动」时不可用的原因：自动是每个实例各取一个版本，没有单独的一个文件。 */
+  saveAsNeedsVersion: "请先选择版本",
+  /** 系统选择文件夹对话框的标题。 */
+  saveAsTitle: "选择保存位置",
+  saveAsOffline: "请在网络恢复后下载",
   filterInstances: "筛选实例",
   targetsLabel: "选择目标实例",
   noMatchedTargets: "未找到名称匹配的实例",
@@ -295,6 +307,8 @@ export const INSTALL_COPY = {
   connectorEol: "Connector 的 1.20.1 版本已停止维护。",
   /** 宽窗口里实例列表在右侧，窄窗口里排在介绍下面：不指方位。 */
   footNone: "请勾选实例后安装",
+  /** 从面板新建的实例还在安装。 */
+  footAwaiting: (instance: string) => `「${instance}」安装完成后将自动勾选`,
   footSelected: (instances: number, files: number, bytes: number | null) =>
     bytes === null ? `已选 ${instances} 个实例 · 共 ${files} 个文件待下载` : `已选 ${instances} 个实例 · 共 ${files} 个文件待下载 · 约 ${formatBytes(bytes)}`,
   footCounting: (instances: number) => `已选 ${instances} 个实例 · 正在计算需要下载的文件…`,
@@ -413,8 +427,11 @@ export const BLOCKED_COPY = {
    */
   restrictedSetting: {
     off: (section: string, setting: string) => `在「设置 → ${section}」中开启「${setting}」后，重新安装或重新导入时${APP_NAME}将先尝试直接下载。`,
+    /** 另存任务失败后的清单：文件不装进实例，说「重新下载」。 */
+    offSave: (section: string, setting: string) => `在「设置 → ${section}」中开启「${setting}」后，重新下载时${APP_NAME}将先尝试直接下载。`,
     on: {
       failed: (setting: string) => `已开启「${setting}」。清单中只保留${APP_NAME}无法直接下载的文件。如清单在开启此项前生成，点击「重新安装」将再次尝试。`,
+      save_failed: (setting: string) => `已开启「${setting}」。清单中只保留${APP_NAME}无法直接下载的文件。如清单在开启此项前生成，点击「重新下载」将再次尝试。`,
       import: (setting: string) => `已开启「${setting}」。清单中的文件${APP_NAME}也无法直接下载，仍需手动下载。`,
     },
   },
@@ -433,6 +450,7 @@ export const BLOCKED_COPY = {
   allFound: (n: number) => `${n} 个文件都已找到。`,
   continueImport: "继续导入",
   reinstall: "重新安装",
+  redownload: "重新下载",
   pickTitle: "选择已下载文件所在的文件夹",
   /** 打开网页、取下载文件夹、选文件夹失败时的通知标题。 */
   openFailed: "无法打开网页",

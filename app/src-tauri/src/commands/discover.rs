@@ -506,6 +506,63 @@ pub(crate) async fn install_resource_with(
     Ok(resource_outcome_dto(outcome))
 }
 
+/// 一次另存的结果 DTO。
+#[derive(Debug, Serialize)]
+pub struct SavedFileDto {
+    /// 落盘的文件名：文件夹里已有同名的别的文件时带着序号。
+    pub file_name: String,
+    pub path: String,
+}
+
+/// 把平台上一个 Mod、资源包、光影或数据包版本的主文件另存到玩家选的文件夹（`folder`，绝对路径），不装进任何实例。
+/// 长任务：进度经 core-event 推送并带 `task_id`，可经 `cancel_task(taskId)` 取消。
+///
+/// 与游戏目录、实例都无关，不带 `game_dir`、不占实例。文件的取法、校验与 CurseForge 受限文件的处理同
+/// [`install_resource`]；文件夹里已有同名的别的文件时不覆盖，换一个带序号的名字，见出参的 `file_name`。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn save_resource_file(
+    app: AppHandle,
+    task_id: String,
+    folder: String,
+    platform: String,
+    project_id: String,
+    file_version_id: String,
+    facade: State<'_, Facade>,
+    tasks: State<'_, TaskRegistry>,
+) -> Result<SavedFileDto, CommandError> {
+    let platform = parse_platform(&platform)?;
+    let folder = std::path::PathBuf::from(folder);
+    if !folder.is_absolute() {
+        return Err(CommandError::invalid_argument(format!(
+            "另存的文件夹必须是绝对路径：{}",
+            folder.display()
+        )));
+    }
+    let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
+    let task = tasks.register(&task_id)?;
+    let petalfall = facade.snapshot().await.with_cancel(task.token().clone());
+    let saved = task
+        .run(async {
+            Ok(petalfall
+                .save_platform_file(
+                    platform,
+                    &project_id,
+                    &file_version_id,
+                    &folder,
+                    Some(events.sink()),
+                )
+                .await?)
+        })
+        .await;
+    events.finish().await;
+    let saved = saved?;
+    Ok(SavedFileDto {
+        file_name: saved.file_name,
+        path: saved.path.display().to_string(),
+    })
+}
+
 // 字符串取值统一用核心类型 serde 的 snake_case 表示，与出参 DTO 同一套命名。
 
 pub(crate) fn parse_platform(name: &str) -> Result<Platform, CommandError> {

@@ -161,6 +161,15 @@ export interface ResourceInstallOutcomeDto {
   active: boolean | null;
 }
 
+/**
+ * save_resource_file（长任务，由任务队列按命令名调用）的出参：一个版本的主文件另存到玩家选的文件夹。
+ * file_name 是落盘的名字，文件夹里已有同名的别的文件时带着序号；已有的就是这个文件时不再下载，名字照旧。
+ */
+export interface SavedFileDto {
+  file_name: string;
+  path: string;
+}
+
 export interface InstallResourceArgs {
   taskId: string;
   /** 入队那一刻的游戏目录：当前目录已经不是它时后端以 game_dir_changed 拒绝，什么都不动。 */

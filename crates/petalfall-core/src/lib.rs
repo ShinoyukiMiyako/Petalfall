@@ -213,7 +213,7 @@ pub use pack_sync::{
 pub use playtime::{InstanceMinutes, PlayDay, PlayRange, PlayStats, PlaySummary};
 pub use reattach::{RecordAccount, RecordFile, RecordSlot, RunningRecord, ScannedRecord};
 pub use resources::is_safe_file_name;
-pub use resources::{Replacing, ResourceInstallOutcome, ResourceTarget};
+pub use resources::{Replacing, ResourceInstallOutcome, ResourceTarget, SavedFile};
 pub use revocation::{
     InstancePackFacts, KillSwitch as RevocationKillSwitch, LedgerFileHash, RevocationHit,
     RevocationList, RevocationParseError, RevocationStatus, RevokedHash, RevokedProject,

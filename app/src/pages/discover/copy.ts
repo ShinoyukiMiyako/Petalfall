@@ -39,13 +39,18 @@ export const INSTALL_COPY = {
   blockedAutoTry: TEXT.INSTALL_COPY.blockedAutoTry(DOWNLOAD_COPY.restricted),
 } as const;
 
-const { off, on } = TEXT.BLOCKED_COPY.restrictedSetting;
+const { off, offSave, on } = TEXT.BLOCKED_COPY.restrictedSetting;
 
 /** 说到设置项的几句，设置项与分区的名字取自设置页，两处改名时一起变。 */
 export const BLOCKED_COPY = {
   ...TEXT.BLOCKED_COPY,
   restrictedSetting: {
     off: off(SETTINGS_SECTION_LABEL.download, DOWNLOAD_COPY.restricted),
-    on: { failed: on.failed(DOWNLOAD_COPY.restricted), import: on.import(DOWNLOAD_COPY.restricted) },
+    offSave: offSave(SETTINGS_SECTION_LABEL.download, DOWNLOAD_COPY.restricted),
+    on: {
+      failed: on.failed(DOWNLOAD_COPY.restricted),
+      save_failed: on.save_failed(DOWNLOAD_COPY.restricted),
+      import: on.import(DOWNLOAD_COPY.restricted),
+    },
   },
 } as const;

@@ -146,6 +146,31 @@ describe("装好资源包、光影、数据包的通知照实际发生的写", (
   });
 });
 
+describe("另存到文件夹", () => {
+  it("排一个不挂在实例上、不带游戏目录的任务；完成通知写落盘的文件名与路径，带「打开所在文件夹」", async () => {
+    ipc.overrides.set("save_resource_file", (args) => ({ file_name: "sodium (1).jar", path: `${String(args.folder)}\\sodium (1).jar` }));
+    await store.actions.saveResourceFile({ resourceType: "mod", platform: "modrinth", projectId: "sodium", fileVersionId: "v2", name: "Sodium", folder: "D:\\服务器\\mods" });
+    await settle();
+    expect(callsOf(ipc, "save_resource_file")).toEqual([{ taskId: expect.any(String), folder: "D:\\服务器\\mods", platform: "modrinth", projectId: "sodium", fileVersionId: "v2" }]);
+    expect(store.getState().tasks.map((t) => [t.kind, t.instanceId, t.title, t.detail, t.status])).toEqual([["mod", null, "下载 Sodium", "保存到 D:\\服务器\\mods", "done"]]);
+    const toasts = store.getState().toasts.map((t) => [t.tone, t.title, t.body, t.action === undefined ? null : t.action.label]);
+    expect(toasts).toEqual([
+      ["info", "已加入下载队列：Sodium", "保存到 D:\\服务器\\mods", null],
+      ["success", "已保存「sodium (1).jar」", "D:\\服务器\\mods\\sodium (1).jar", "打开所在文件夹"],
+    ]);
+  });
+
+  it("同一个文件已在排着存到同一个文件夹：只提示重复，不再排", async () => {
+    ipc.overrides.set("save_resource_file", () => deferred<unknown>().promise);
+    const spec = { resourceType: "shader", platform: "modrinth", projectId: "bsl", fileVersionId: "b1", name: "BSL", folder: "D:\\光影" } as const;
+    await store.actions.saveResourceFile(spec);
+    await store.actions.saveResourceFile(spec);
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.kind, t.status])).toEqual([["shader", "running"]]);
+    expect(store.getState().toasts.map((t) => t.title)).toContain("BSL 已在下载队列中");
+  });
+});
+
 function candidate(projectId: string, current: string, latest: string): UpdateCandidate {
   return { file_name: `${projectId}-${current}.jar`, title: projectId, current_version_id: current, current_version_number: current, latest: version(projectId, latest) };
 }

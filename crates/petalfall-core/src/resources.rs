@@ -61,6 +61,15 @@ pub struct ResourceInstallOutcome {
     pub active: Option<bool>,
 }
 
+/// 另存到文件夹的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedFile {
+    /// 落盘的文件名：文件夹里已有同名的别的文件时带着序号。
+    pub file_name: String,
+    /// 文件完整路径。
+    pub path: PathBuf,
+}
+
 /// 换掉旧文件要调用方给的两样东西；没有旧文件要换时都用不上。
 pub struct Replacing<D, G> {
     /// 旧文件交给它处置（生产是系统回收站）。
@@ -126,16 +135,9 @@ impl Petalfall {
                 target.version_id
             )),
         );
-        let source = match self
-            .platform_file_task(platform, project_id, file_version_id, &at.dir, &at.landing)
-            .await
-        {
-            Ok((file_name, task)) => FileSource::Download { file_name, task },
-            Err(err) => {
-                let (file, staged) = self.claimed_instead_of(err).await?;
-                FileSource::Claimed { file, staged }
-            }
-        };
+        let source = self
+            .file_source(platform, project_id, file_version_id, &at.dir, &at.landing)
+            .await?;
         let placement = self
             .plan_placement(target, platform, project_id, file_version_id, at, &source)
             .await?;
@@ -171,6 +173,60 @@ impl Petalfall {
             replaced: placed.replaced,
             active: placed.active,
         })
+    }
+
+    /// 把平台上某工程一个版本（Modrinth 版本 id / CurseForge 文件 id）的主文件另存到玩家选的文件夹，不装进任何实例，
+    /// Mod 也只存它自己，不带前置。
+    ///
+    /// 取文件、下载与校验、CurseForge 受限文件的处理都与 [`Self::install_resource`] 同一套。文件夹里已有同名文件时不覆盖：
+    /// 就是平台给的这一个（大小与 sha1 都对得上）就不再下载，是别的文件就像浏览器那样在扩展名前加 ` (1)`、` (2)`……，
+    /// 取第一个空着的名字。不碰游戏目录，不核对它的数据格式记号。
+    pub async fn save_platform_file(
+        &self,
+        platform: Platform,
+        project_id: &str,
+        file_version_id: &str,
+        folder: &Path,
+        events: Option<&EventSink>,
+    ) -> Result<SavedFile> {
+        emit(
+            events,
+            CoreEvent::stage(format!("准备从 {} 下载", platform.display_name())),
+        );
+        // 受限文件的落点只写文件名：它不装进实例的哪个目录
+        let source = self
+            .file_source(platform, project_id, file_version_id, folder, "")
+            .await?;
+        let (file_name, size, sha1) = source.identity();
+        let file_name = free_name(folder, file_name, size, sha1).await?;
+        let path = folder.join(&file_name);
+        self.fetch(source, path.clone(), events).await?;
+        emit(
+            events,
+            CoreEvent::stage(format!("{file_name} 已保存到 {}", folder.display())),
+        );
+        Ok(SavedFile { file_name, path })
+    }
+
+    /// 新文件从哪里来：平台给的下载任务（落到 `dir` 下），拿不到下载地址时认领过的手动下载副本。
+    async fn file_source(
+        &self,
+        platform: Platform,
+        project_id: &str,
+        file_version_id: &str,
+        dir: &Path,
+        landing: &str,
+    ) -> Result<FileSource> {
+        match self
+            .platform_file_task(platform, project_id, file_version_id, dir, landing)
+            .await
+        {
+            Ok((file_name, task)) => Ok(FileSource::Download { file_name, task }),
+            Err(err) => {
+                let (file, staged) = self.claimed_instead_of(err).await?;
+                Ok(FileSource::Claimed { file, staged })
+            }
+        }
     }
 
     /// 把新文件放到 `dest`：下载，或者复制认领过的副本。
@@ -617,6 +673,27 @@ async fn is_this_file(path: &Path, size: Option<u64>, sha1: Option<&str>) -> Res
             .await?
             .eq_ignore_ascii_case(sha1)),
         None => Ok(true),
+    }
+}
+
+/// 另存时在 `folder` 里用的文件名：原名空着，或占着它的就是平台给的这一个文件时用原名；否则在扩展名前依次加
+/// ` (1)`、` (2)`……，取第一个满足同样条件的。
+async fn free_name(
+    folder: &Path,
+    file_name: &str,
+    size: Option<u64>,
+    sha1: Option<&str>,
+) -> Result<String> {
+    let (stem, extension) = file_name.split_at(file_name.rfind('.').unwrap_or(file_name.len()));
+    let mut candidate = file_name.to_owned();
+    let mut n = 0u32;
+    loop {
+        let path = folder.join(&candidate);
+        if !try_exists(&path).await? || is_this_file(&path, size, sha1).await? {
+            return Ok(candidate);
+        }
+        n += 1;
+        candidate = format!("{stem} ({n}){extension}");
     }
 }
 
@@ -1587,6 +1664,60 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(names, ["faithful-32x.zip"]);
+    }
+
+    /// 另存到文件夹：同名的别的文件不覆盖，换成带序号的名字；已经存过的同一个文件不再下载，名字照旧。不碰游戏目录。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn saved_file_keeps_other_files_and_reuses_the_same_one() {
+        let server = MockServer::start().await;
+        mount_modrinth_version(&server, "m1", "sodium.jar", b"sodium").await;
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path().join(".minecraft");
+        let folder = tmp.path().join("服务器 Mod");
+        tokio::fs::create_dir_all(&folder).await.unwrap();
+        tokio::fs::write(folder.join("sodium.jar"), b"player-patched")
+            .await
+            .unwrap();
+        let petalfall = petalfall(&mc, IsolationPolicy::All, &server.uri());
+
+        let saved = petalfall
+            .save_platform_file(Platform::Modrinth, "sodium", "m1", &folder, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            saved,
+            SavedFile {
+                file_name: "sodium (1).jar".into(),
+                path: folder.join("sodium (1).jar"),
+            }
+        );
+        assert_eq!(tokio::fs::read(&saved.path).await.unwrap(), b"sodium");
+        assert_eq!(
+            tokio::fs::read(folder.join("sodium.jar")).await.unwrap(),
+            b"player-patched"
+        );
+
+        let again = petalfall
+            .save_platform_file(Platform::Modrinth, "sodium", "m1", &folder, None)
+            .await
+            .unwrap();
+        assert_eq!(again, saved);
+        let downloads = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter(|request| request.url.path() == "/sodium.jar")
+            .count();
+        assert_eq!(downloads, 1);
+        let mut names = Vec::new();
+        let mut entries = tokio::fs::read_dir(&folder).await.unwrap();
+        while let Some(entry) = entries.next_entry().await.unwrap() {
+            names.push(entry.file_name().into_string().unwrap());
+        }
+        names.sort();
+        assert_eq!(names, ["sodium (1).jar", "sodium.jar"]);
+        assert!(!mc.exists());
     }
 
     /// Mod 也不行：直接下到 mods/ 会绕过 Mod 管理，同名 jar 被无备份地覆盖。目录里原有的文件不动。

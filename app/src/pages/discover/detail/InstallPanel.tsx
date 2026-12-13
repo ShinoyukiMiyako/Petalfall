@@ -2,11 +2,12 @@
 // 判定由后端落位矩阵给出，本机才知道的条件（实例状态、存档、Iris / OptiFine）在 verdict.ts 里叠加。
 // 底栏渲染进弹窗页脚（footerHost），面板与底栏共用同一份勾选状态。
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ACTION_ERROR, LOADER_NAME } from "../../../copy/flows";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { formatBytes } from "../../../domain/format";
+import { gameVersionsFromManifest } from "../../../domain/game-versions";
 import { locksOf } from "../../../domain/instance-locks";
 import { InstanceAvatar } from "../../../launch/InstanceAvatar";
 import { useLoadingGate } from "../../../lib/loading-gate";
@@ -16,6 +17,7 @@ import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { errorText } from "../../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../../state/launcher";
+import { useManifest } from "../../../state/queries/catalog";
 import {
   useInstallPlan,
   useInstanceMatches,
@@ -43,6 +45,7 @@ import { Select, type SelectOption } from "../../../ui/Select";
 import { Tag } from "../../../ui/Tag";
 import { Tooltip } from "../../../ui/Tooltip";
 import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, SEARCH_COPY } from "../copy";
+import { usePickFolder } from "../platform";
 import { PROBE_CONCURRENCY, probeWindow, useCollected, WorldsProbe, worldsProgress } from "../probes";
 import {
   defaultPick,
@@ -58,6 +61,7 @@ import {
   type TargetRow,
   type WorldsState,
 } from "../verdict";
+import { homeForMod, suitsInstance } from "../versions";
 import styles from "./detail.module.css";
 import { useKept } from "./kept";
 import { PanelNotices, type PanelNotice } from "./PanelNotices";
@@ -175,10 +179,12 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   const actions = useLauncherActions();
   const run = useRunner();
   const shell = useShell();
+  const pickFolder = usePickFolder();
   const type = installableType(detail);
   // 打开了自动下载受限的 CurseForge 文件时后端会按拼出的地址先试着下，下不到才以 distribution_blocked 失败并给出清单，前端不再先拦
   const blockedByAuthor = !detail.distribution_allowed && !restrictedDownloads;
   const matches = useInstanceMatches(detail.platform, detail.project_id, type, pinned);
+  const manifest = useManifest();
   const [worlds, reportWorlds] = useCollected<WorldsState>();
   const [iris, setIris] = useState<IrisReport | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
@@ -287,6 +293,25 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
 
   const selected = effectiveSelection(rows, picked === null ? new Set() : picked);
   const installableCount = rows.filter((r) => r.verdict.selectable).length;
+  // 从这里新建的实例：装好之前已经记在勾选里，矩阵覆盖到它、判定为可安装后自动勾上
+  const awaited = rows.find((r) => picked !== null && picked.has(r.instance.id) && matchOf(r.instance.id) === null && r.instance.status !== "broken");
+
+  // 装得了这个 Mod 的新实例该怎么选。换来源期间版本列表沿用上一份，提醒不先撤下再出现
+  const keptVersions = useKept(versions).data;
+  const candidates = keptVersions === null ? [] : keptVersions.versions.filter((v) => pinned === null || v.version_id === pinned);
+  const current = instances.find((i) => i.id === (fitInstance !== null ? fitInstance : selectedInstanceId));
+  const games = useMemo(() => (manifest.status === "ready" ? gameVersionsFromManifest(manifest.data) : []), [manifest]);
+  const home = type === "mod" ? homeForMod(candidates, games, current === undefined ? null : current.mcVersion) : null;
+  const createInstance = () =>
+    shell.openCreateInstance(home === null ? undefined : { ...home, onCreated: (id) => setPicked((prev) => new Set([...(prev === null ? [] : prev), id])) });
+  // 现有实例没有一个装得了它：不兼容或已损坏的算；安装、移动、复制中的只看游戏版本与加载器，忙完装得了的不算。已经装着它的不算
+  const noneSuits =
+    shownMatches.data !== null &&
+    rows.length > 0 &&
+    rows.every(
+      ({ instance, verdict }) =>
+        verdict.kind === "incompatible" || instance.status === "broken" || (verdict.kind === "unavailable" && !candidates.some((v) => suitsInstance(v, instance, type))),
+    );
   const toggle = (id: string) =>
     setPicked((prev) => {
       const next = new Set(prev === null ? [] : prev);
@@ -360,6 +385,20 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     if (result.ok) onClose();
   };
 
+  // 另存只存选定的那一个版本；作者不允许启动器下载时与安装同样拦着，提醒里已经给出网页
+  const saveReason = pinned === null ? INSTALL_COPY.saveAsNeedsVersion : blockedByAuthor ? INSTALL_COPY.blocked : null;
+  const saveAs = (fileVersionId: string) => {
+    if (!online) {
+      actions.toast("warning", SEARCH_COPY.offlineInstall, INSTALL_COPY.saveAsOffline);
+      return;
+    }
+    void run(async () => {
+      const folder = await pickFolder(await actions.downloadsFolder(), INSTALL_COPY.saveAsTitle);
+      if (folder === null) return;
+      await actions.saveResourceFile({ resourceType: type, platform: detail.platform, projectId: detail.project_id, fileVersionId, name: detail.title, folder });
+    }, ACTION_ERROR.install);
+  };
+
   const versionSelect: SelectOption<string>[] = [
     { value: AUTO, label: INSTALL_COPY.versionAuto },
     ...(versions.status === "ready" ? versionOptions(versions.data.versions) : []),
@@ -368,7 +407,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   const pageUrl = detail.page_url;
   const openWeb = pageUrl === null ? null : { label: INSTALL_COPY.openWeb, run: () => void run(() => actions.openExternal(pageUrl), BLOCKED_COPY.openFailed) };
   // 重的在前：判断失败时不知道能装进哪些实例，手动下载挡着安装，Iris 只影响光影的判断；
-  // 会先试着直接下载的说明不挡安装，排在它们之后；没有实例时列表本来就是空的
+  // 会先试着直接下载的说明不挡安装，排在它们之后；没有实例时列表本来就是空的，没有合适的实例时每一行都写着原因
   const notices: PanelNotice[] = [];
   if (matches.status === "error") {
     notices.push({ key: "matches-failed", tone: "danger", text: INSTALL_COPY.matchesFailed, reason: errorText(matches.error), action: { label: SEARCH_COPY.retry, run: matches.reload } });
@@ -383,13 +422,24 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     notices.push({ key: "restricted", tone: "info", text: INSTALL_COPY.blockedAutoTry, reason: null, action: openWeb });
   }
   if (instances.length === 0) {
-    notices.push({ key: "no-instances", tone: "info", text: INSTALL_COPY.noInstances, reason: null, action: { label: INSTALL_COPY.createInstance, run: () => shell.openCreateInstance() } });
+    notices.push({ key: "no-instances", tone: "info", text: INSTALL_COPY.noInstances, reason: null, action: { label: INSTALL_COPY.createInstance, run: createInstance } });
+  }
+  if (noneSuits && home !== null && !blockedByAuthor) {
+    notices.push({
+      key: "none-suits",
+      tone: "info",
+      text: pinned === null ? INSTALL_COPY.noneSuits : INSTALL_COPY.noneSuitsVersion,
+      reason: null,
+      action: { label: INSTALL_COPY.createForMod, run: createInstance },
+    });
   }
   const footer = (
     <>
       <span className={styles.footNote}>
         {selected.length === 0
-          ? INSTALL_COPY.footNone
+          ? awaited !== undefined
+            ? INSTALL_COPY.footAwaiting(awaited.instance.name)
+            : INSTALL_COPY.footNone
           : total === null
             ? INSTALL_COPY.footCounting(selected.length)
             : INSTALL_COPY.footSelected(selected.length, total.files, total.bytes)}
@@ -412,16 +462,32 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
           <span className={styles.panelHint}>{installableCount > 0 ? INSTALL_COPY.installable(installableCount) : INSTALL_COPY.noneInstallable}</span>
         </div>
 
-        {/* 版本列表还在读时不能展开：读到时列表在展开着的下拉里从一项撑到满高 */}
-        <Select<string>
-          size="sm"
-          block
-          ariaLabel={INSTALL_COPY.versionLabel}
-          value={pinned === null ? AUTO : pinned}
-          options={versionSelect}
-          onChange={(v) => onPin(v === AUTO ? null : v)}
-          disabled={versions.status === "loading"}
-        />
+        <div className={styles.versionRow}>
+          {/* 版本列表还在读时不能展开：读到时列表在展开着的下拉里从一项撑到满高 */}
+          <Select<string>
+            size="sm"
+            block
+            className={styles.versionSelect}
+            ariaLabel={INSTALL_COPY.versionLabel}
+            value={pinned === null ? AUTO : pinned}
+            options={versionSelect}
+            onChange={(v) => onPin(v === AUTO ? null : v)}
+            disabled={versions.status === "loading"}
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            icon="folder-open"
+            disabled={versions.status !== "ready" || showingPrevious}
+            disabledReason={saveReason === null ? undefined : saveReason}
+            onClick={() => {
+              if (pinned === null) throw new Error("没有选定版本，「另存为」不应可点");
+              saveAs(pinned);
+            }}
+          >
+            {INSTALL_COPY.saveAs}
+          </Button>
+        </div>
         <Appear>
           {versions.status === "ready" && versions.data.truncated && (
             <span key="truncated" className={styles.panelHint}>

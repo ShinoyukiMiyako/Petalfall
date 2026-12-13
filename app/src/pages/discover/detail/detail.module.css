@@ -380,6 +380,19 @@
   gap: var(--sk-space-2);
 }
 
+/* 版本选择与「另存为…」同一行：按钮按文字宽，下拉占满余下的宽度 */
+.versionRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+.versionSelect {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .panelTitle {
   margin: 0;
   font-size: var(--sk-fs-section);
@@ -403,16 +416,17 @@
   min-width: 0;
 }
 
-/* 提醒的三个子元素依次是图标、正文、按钮。英文带着按钮时正文只剩一行三四个词：栏宽不够就把按钮换到正文下面靠右 */
-.notice:lang(en) {
+/* 提醒的三个子元素依次是图标、正文、按钮。按钮长（英文，或「新建可安装此 Mod 的实例」）时正文只剩一行三四个字词：
+   栏宽不够就把按钮换到正文下面靠右 */
+.notice {
   flex-wrap: wrap;
 }
 
-.notice:lang(en) > :nth-child(2) {
+.notice > :nth-child(2) {
   flex-basis: 180px;
 }
 
-.notice:lang(en) > :nth-child(3) {
+.notice > :nth-child(3) {
   margin-inline-start: auto;
 }
 

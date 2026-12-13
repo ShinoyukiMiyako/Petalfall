@@ -231,8 +231,15 @@ export const INSTALL_COPY = {
   noneInstallable: "No instances to install to",
   noInstances: "No instances yet. Create one before installing.",
   createInstance: "New instance",
+  noneSuits: "No existing instances support this mod.",
+  noneSuitsVersion: "No existing instances support this version.",
+  createForMod: "New instance for this mod",
   versionLabel: "Version",
   versionAuto: "Automatic (best version for each instance)",
+  saveAs: "Save as…",
+  saveAsNeedsVersion: "Select a version first",
+  saveAsTitle: "Choose where to save the file",
+  saveAsOffline: "Download it once you're back online",
   filterInstances: "Filter instances",
   targetsLabel: "Select target instances",
   noMatchedTargets: "No instances with a matching name",
@@ -284,6 +291,7 @@ export const INSTALL_COPY = {
     "Sinytra Connector and Forgified Fabric API will be installed too. If something goes wrong, remove this mod first. Please don't report problems that occur with Connector to the mod's author.",
   connectorEol: "Connector for 1.20.1 is no longer maintained.",
   footNone: "To install, select one or more instances",
+  footAwaiting: (instance) => `“${instance}” will be selected once it's installed`,
   footSelected: (selected, fileCount, bytes) =>
     bytes === null
       ? `${instances(selected)} selected · ${files(fileCount)} to download`
@@ -404,8 +412,10 @@ export const BLOCKED_COPY = {
       : `The authors of these ${n} files don't allow launchers to download them directly. Please download them from the CurseForge website. They will be detected automatically once they're saved to the system's Downloads folder.`,
   restrictedSetting: {
     off: (section, setting) => `After “${setting}” is turned on in Settings > ${section}, ${APP_NAME_EN} will try a direct download first when you install or import again.`,
+    offSave: (section, setting) => `After “${setting}” is turned on in Settings > ${section}, ${APP_NAME_EN} will try a direct download first when you download again.`,
     on: {
       failed: (setting) => `“${setting}” is on. This list only includes files that ${APP_NAME_EN} can't download directly. If the list was created before this setting was turned on, choose “Install again” to try once more.`,
+      save_failed: (setting) => `“${setting}” is on. This list only includes files that ${APP_NAME_EN} can't download directly. If the list was created before this setting was turned on, choose “Download again” to try once more.`,
       import: (setting) => `“${setting}” is on, but ${APP_NAME_EN} can't download the files on this list directly either, so they still need to be downloaded manually.`,
     },
   },
@@ -423,6 +433,7 @@ export const BLOCKED_COPY = {
   allFound: (n) => (n === 1 ? "The file has been found." : `All ${n} files have been found.`),
   continueImport: "Continue importing",
   reinstall: "Install again",
+  redownload: "Download again",
   pickTitle: "Choose the folder the downloaded files are in",
   openFailed: "Couldn't open the web page",
   checkFailed: "Couldn't check the downloaded files",

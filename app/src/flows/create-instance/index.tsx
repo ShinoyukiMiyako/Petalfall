@@ -4,6 +4,7 @@
 // 选择之间的联动：关掉快照或远古版本的显示而当前版本被藏起来时回到最新正式版；换了游戏版本而当前加载器
 // 不支持时回到原版；换了加载器（含被动回到原版）时已到达的进度收回到当前步，免得跳过新出现的「加载器版本」。
 // 加载器版本默认取推荐版，只有用户在那一步明确选过才记住，且只对选它时的加载器与游戏版本有效。
+// 带预设打开时游戏版本与加载器停在预设的那个上，照样逐步走过，随时能改。
 //
 // 创建只是把安装任务放进下载队列：成功后通知「开始安装」、把新实例设为当前实例、关闭弹窗，
 // 勾选了「创建后打开」就进实例详情；失败时弹窗停在确认步，顶部给出原因。
@@ -17,6 +18,7 @@ import { Icon } from "../../art/Icon";
 import { DEFAULT_COVER, type InstanceCover } from "../../art/iso/covers";
 import { InstanceAvatarBase } from "../../art/iso/InstanceAvatarBase";
 import { ACTION_ERROR, coverLabel, LOADER_NAME } from "../../copy/flows";
+import { preselectedLoader } from "../../domain/game-versions";
 import { instanceNameError } from "../../domain/rules";
 import type { LoaderKind } from "../../domain/types";
 import { springAt, stepPane, stepPaneFade } from "../../lib/motion";
@@ -202,10 +204,10 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   const [snapshotsPick, setSnapshotsPick] = useState<boolean | null>(null);
   const [oldPick, setOldPick] = useState<boolean | null>(null);
   const [query, setQuery] = useState("");
-  const [loader, setLoader] = useState<LoaderKind>("vanilla");
+  const [loaderPick, setLoaderPick] = useState<LoaderKind | null>(null);
   const [loaderVersionPick, setLoaderVersionPick] = useState<LoaderVersionPick | null>(null);
   const [cover, setCover] = useState<InstanceCover>(DEFAULT_COVER);
-  const [openAfter, setOpenAfter] = useState(true);
+  const [openAfter, setOpenAfter] = useState(preset === null || preset.onCreated === undefined);
   const [picks, setPicks] = useState<StarterPicks>(NO_PICKS);
 
   // ---- 步骤
@@ -239,6 +241,10 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   const version: GameVersion | null = !usable ? null : picked !== undefined ? picked : defaultVersion;
   const shownVersions = versions === null ? [] : filterVersions(versions, filter);
 
+  // 预选的加载器按打开时的默认版本定，之后换了版本也不跟着另挑：新版本装不了它时与手选的一样回到原版（见 pickVersion）
+  const preselected = preset === null || preset.loaders === undefined || defaultVersion === null ? null : preselectedLoader(defaultVersion, preset.loaders);
+  const defaultLoader: LoaderKind = preselected === null ? "vanilla" : preselected;
+  const loader = loaderPick !== null ? loaderPick : defaultLoader;
   const loaderChoice = loader === "vanilla" ? null : loader;
   const loaderVersions = useLoaderVersions(loaderChoice, version === null ? null : version.id);
   const recommended = loaderVersions.data === undefined ? null : recommendedLoaderVersion(loaderVersions.data);
@@ -292,7 +298,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
 
   // ---- 联动
   const changeLoader = (next: LoaderKind) => {
-    setLoader(next);
+    setLoaderPick(next);
     setReached(index);
   };
   const pickVersion = (target: GameVersion) => {
@@ -311,7 +317,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   const filled = filledCount({
     name: trimmed,
     versionChanged: version !== null && defaultVersion !== null && version.id !== defaultVersion.id,
-    loader,
+    loaderChanged: loader !== defaultLoader,
     loaderVersionChanged: loaderVersion !== null && recommended !== null && loaderVersion !== recommended,
     coverChanged: cover.block !== DEFAULT_COVER.block,
   });
@@ -343,6 +349,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
     const id = result.value;
     actions.toast("info", CREATE_COPY.started(trimmed), CREATE_COPY.startedBody);
     onClose();
+    if (preset !== null && preset.onCreated !== undefined) preset.onCreated(id);
     if (openAfter) go({ page: "instance", id, tab: "overview" });
   };
 

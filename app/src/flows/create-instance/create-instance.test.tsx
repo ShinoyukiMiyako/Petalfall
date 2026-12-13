@@ -826,6 +826,27 @@ describe("新建实例：版本与加载器的联动", () => {
     expect(button(CREATE_COPY.version.snapshots).getAttribute("aria-checked")).toBe("true");
   });
 
+  it("为装 Mod 带预设打开：加载器停在预设的那个上，不勾「创建后打开」，建好后把新实例交给打开它的地方", async () => {
+    const onCreated = vi.fn<(id: string) => void>();
+    await mount({ mcVersion: "1.20.1", loaders: ["neoforge", "forge"], onCreated });
+    await fillName("装 Mod");
+    expect(checkedRadio()?.textContent).toContain("1.20.1");
+    await next();
+    // 1.20.1 上 Forge 排在 NeoForge 前面
+    expect(checkedRadio()?.textContent).toContain("Forge");
+    expect(checkedRadio()?.textContent).not.toContain("NeoForge");
+    await next();
+    await next();
+    await next();
+    expect(subtitle()).toBe("第 6 步，共 6 步 · 确认");
+    expect(button(CREATE_COPY.confirm.openAfter).getAttribute("aria-checked")).toBe("false");
+    click(button(CREATE_COPY.create));
+    await flush();
+    expect(callsOf(ipc, "install_version")).toEqual([expect.objectContaining({ id: "1.20.1", loader: "forge", targetName: "装 Mod" })]);
+    expect(onCreated).toHaveBeenCalledWith("装 Mod");
+    expect(nav.route).toEqual({ page: "home" });
+  });
+
   it("版本搜索按版本号子串过滤，没有结果时说明", async () => {
     await mount();
     await fillName("搜索");

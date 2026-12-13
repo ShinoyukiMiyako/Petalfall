@@ -956,7 +956,7 @@ function ModsPeekCard({
         <Callout
           tone="info"
           action={
-            <Button size="sm" icon="plus" onClick={() => openCreateInstance()}>
+            <Button size="sm" icon="plus" onClick={() => openCreateInstance({ mcVersion: inst.mcVersion ?? undefined, loaders: "any" })}>
               {OVERVIEW_COPY.newInstance}
             </Button>
           }

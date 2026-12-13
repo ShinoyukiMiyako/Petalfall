@@ -27,7 +27,7 @@ import { useOnline } from "../../state/online";
 import type { PageProps, TaskFilter } from "../../state/route";
 import { clearableFinishedCount } from "../../state/selectors";
 import type { BlockedFileDto } from "../../state/store";
-import { isActiveTask, modpackTaskOp, movingKeys, queuePosition, retryBlockedReason } from "../../state/tasks";
+import { isActiveTask, modpackTaskOp, movingKeys, queuePosition, retryBlockedReason, SAVE_RESOURCE_COMMAND } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
 import { Banner, BannerSlot } from "../../ui/Banner";
 import { Button } from "../../ui/Button";
@@ -230,7 +230,7 @@ export default function TasksPage({ route }: PageProps<"tasks">) {
                 open: true,
                 files: task.error.blocked_files,
                 taskId: task.id,
-                origin: modpackTaskOp(task) === "update" ? "update_failed" : "failed",
+                origin: task.spec.command === SAVE_RESOURCE_COMMAND ? "save_failed" : modpackTaskOp(task) === "update" ? "update_failed" : "failed",
               });
             }}
             onViewInstance={(id) => nav.go({ page: "instance", id, tab: "overview" })}

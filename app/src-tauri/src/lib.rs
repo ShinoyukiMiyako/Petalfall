@@ -402,6 +402,7 @@ pub fn run() {
             commands::discover::project_detail,
             commands::discover::install_mod,
             commands::discover::install_resource,
+            commands::discover::save_resource_file,
             // -- modpack --
             commands::modpack::preview_modpack,
             commands::modpack::summarize_platform_modpack,
