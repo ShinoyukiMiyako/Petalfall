@@ -1,8 +1,9 @@
 // 启动前门禁弹窗嵌入的自托管签名整合包提示区。
 // 渲染 SignedCheckDto 的拦截（签名无效、未知签名者、密钥已吊销、需要更新应用、下载设置未开启、下载地址不加密）、
-// 确认理由（新增主机含加密与局域网标记、游戏版本或加载器变化、每次先问模式）与通知（离线、过期、停服、迁址、换钥、新增可选组）。
+// 确认理由（新增主机含加密与局域网标记、游戏版本或加载器变化、每次先问模式、改选可选组）与通知（离线、过期、停服、迁址、换钥、新增可选组）。
 // 任何卡片上都不提供「信任新的签名」或吊销后的「仍然启动」。第三方文字一律经 thirdPartyPlain 过滤。
 
+import { Fragment } from "react";
 import { SIGNED_SYNC_NOTICE_COPY } from "../copy/pack-gate";
 import { formatIsoDate } from "../domain/format";
 import { thirdPartyPlain } from "../domain/third-party-text";
@@ -33,6 +34,10 @@ export function hasSignedCheckContent(check: SignedCheckDto | null | undefined):
 function formatLine(line: { minecraft: string; loader: string | null }): string {
   const mc = thirdPartyPlain(line.minecraft, "version");
   return line.loader === null ? mc : `${mc} · ${thirdPartyPlain(line.loader, "version")}`;
+}
+
+function groupName(name: string): string {
+  return thirdPartyPlain(name, "project_name");
 }
 
 function BlockCallout({ block }: { block: SignedBlock }) {
@@ -119,6 +124,13 @@ function ConfirmCallout({ reasons }: { reasons: readonly SignedConfirmReason[] }
                       : SIGNED_SYNC_NOTICE_COPY.askModeSerialOnly(reason.serial)}
                   </li>
                 );
+              case "groups_changed":
+                return (
+                  <Fragment key={`groups_changed-${index}`}>
+                    {reason.added.length > 0 && <li className={styles.reason}>{SIGNED_SYNC_NOTICE_COPY.groupsAdded(reason.added.map(groupName))}</li>}
+                    {reason.removed.length > 0 && <li className={styles.reason}>{SIGNED_SYNC_NOTICE_COPY.groupsRemoved(reason.removed.map(groupName))}</li>}
+                  </Fragment>
+                );
             }
           })}
         </ul>
@@ -154,7 +166,7 @@ function NoticeCallout({ notice }: { notice: SignedNotice }) {
       text = SIGNED_SYNC_NOTICE_COPY.notice.signerRotated(notice.signer.fingerprint);
       break;
     case "new_groups":
-      text = SIGNED_SYNC_NOTICE_COPY.notice.newGroups(notice.groups.map((g) => thirdPartyPlain(g.name, "project_name")));
+      text = SIGNED_SYNC_NOTICE_COPY.notice.newGroups(notice.groups.map((g) => groupName(g.name)));
       break;
   }
   return (

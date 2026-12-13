@@ -81,6 +81,9 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   gameChanged: (from: string, to: string) => `The game version or loader will change: ${from} → ${to}`,
   askModeWithVersion: (version: string, serial: number) => `New version ${version} (release ${serial}) is available, and updates are set to “Ask first”`,
   askModeSerialOnly: (serial: number) => `A new version (release ${serial}) is available, and updates are set to “Ask first”`,
+  groupsChangedSubtitle: "Changes to the selected optional groups need confirmation before launch",
+  groupsAdded: (names: readonly string[]) => `${names.length === 1 ? "Optional group" : "Optional groups"} to add: ${names.join(", ")}`,
+  groupsRemoved: (names: readonly string[]) => `${names.length === 1 ? "Optional group" : "Optional groups"} to remove: ${names.join(", ")}`,
   notice: {
     unreachableAsk: (serial: number | null) =>
       serial === null

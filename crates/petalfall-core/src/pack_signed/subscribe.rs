@@ -37,6 +37,7 @@ use super::classify::{
     is_restricted_curseforge, manifest_allows_http,
 };
 use super::link::{SubscriptionLink, parse_subscription_link};
+use super::source::pending_group_changes;
 use super::{
     BINDING_SCHEMA, SignedBinding, SignedMode, SignedSyncError, binding_path, read_binding,
     read_seen_with_fallback, remove_signed_state, write_binding, write_seen,
@@ -213,6 +214,8 @@ pub struct SignedResubscribePreview {
 pub enum SignedState {
     Ok,
     UpdateAvailable,
+    /// 版本没变，改选的可选组还没落地，下次启动时应用。
+    GroupsPending,
     Paused,
     Expired,
     Retired,
@@ -792,6 +795,7 @@ impl Petalfall {
             &new_binding,
             &parsed.signer,
             Some(&signed),
+            None,
             is_revoked(&parsed.signer),
             Utc::now(),
         ))
@@ -863,10 +867,12 @@ impl Petalfall {
         };
         binding.groups = selected;
         write_binding(&version_dir, &binding).await?;
+        let ledger = load_state(&version_dir).await?;
         Ok(build_status(
             &binding,
             &signer,
             seen.as_ref(),
+            ledger.as_ref(),
             is_revoked(&signer),
             Utc::now(),
         ))
@@ -993,10 +999,12 @@ async fn load_status(
         &binding.confirmed_hosts,
     )
     .await?;
+    let ledger = load_state(version_dir).await?;
     Ok(build_status(
         binding,
         &signer,
         seen.as_ref(),
+        ledger.as_ref(),
         is_revoked(&signer),
         Utc::now(),
     ))
@@ -1015,6 +1023,7 @@ fn build_status(
     binding: &SignedBinding,
     signer: &SignerKey,
     seen: Option<&SignedManifest>,
+    ledger: Option<&SyncState>,
     revoked: bool,
     now: DateTime<Utc>,
 ) -> SignedStatus {
@@ -1054,6 +1063,11 @@ fn build_status(
             .is_none_or(|applied| s.manifest.release.stamp > *applied)
     }) {
         SignedState::UpdateAvailable
+    } else if let (Some(signed), Some(ledger)) = (seen, ledger)
+        && binding.applied.as_ref() == Some(&signed.manifest.release.stamp)
+        && pending_group_changes(binding, &signed.manifest, ledger).is_some()
+    {
+        SignedState::GroupsPending
     } else {
         SignedState::Ok
     };
@@ -3340,9 +3354,43 @@ mod tests {
             .await;
     }
 
+    // 检查与更新的 future 都很大，未优化构建下一起内联进全链路测试会撑爆测试线程的栈，所以放到堆上。
+    async fn launch_gate(facade: &Petalfall, id: &str) -> crate::pack_gate::PackGateVerdict {
+        use crate::pack_gate::{GateInputs, GateMode};
+        use crate::revocation::SwitchState;
+
+        let switches = SwitchState::default();
+        let inputs = GateInputs {
+            revocations: None,
+            switches: &switches,
+            cached_latest: None,
+            platform_unreachable: None,
+        };
+        Box::pin(facade.pack_gate(id, GateMode::Full, inputs))
+            .await
+            .unwrap()
+            .verdict
+    }
+
+    async fn apply_gate_update(facade: &Petalfall, id: &str, version_id: &str, digest: String) {
+        use crate::pack_sync::model::{PlanChoices, UpdateRequest};
+
+        let target = Box::pin(facade.begin_modpack_update(id, version_id))
+            .await
+            .unwrap();
+        let request = UpdateRequest {
+            digest,
+            choices: PlanChoices::default(),
+            confirmed: Vec::new(),
+        };
+        Box::pin(facade.update_modpack(id, target, &request, "task-gate-update", None))
+            .await
+            .unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn real_signed_subscribe_initial_align_gate_update_and_rollback_full_chain() {
-        use crate::pack_gate::{GateInputs, GateMode, PackGateVerdict};
+        use crate::pack_gate::{GateInputs, GateMode, PackGateVerdict, SignedConfirmReason};
         use crate::pack_signed::ReleaseStamp;
         use crate::pack_sync::model::{PlanChoices, UpdateRequest};
         use crate::revocation::SwitchState;
@@ -3497,6 +3545,89 @@ mod tests {
         assert_eq!(status.applied_serial, Some(1));
         assert_eq!(status.seen_serial, Some(1));
         assert_eq!(status.checked_at, None, "订阅后还没检查过");
+
+        // 改选可选组：服主没发新版，下一次启动前检查也照已应用的这一版补下音效、移走光影，落地后不再重复。
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/files/{}/{extra_v1_sha256}",
+                &extra_v1_sha256[..2]
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(extra_v1.to_vec()))
+            .mount(&server)
+            .await;
+        let picked = facade
+            .set_signed_groups_with("全链路实例", &["audio".into()], &no_revocation)
+            .await
+            .unwrap();
+        assert_eq!(picked.state, SignedState::GroupsPending);
+        match launch_gate(&facade, "全链路实例").await {
+            PackGateVerdict::Update {
+                version_id,
+                plan_digest,
+                ..
+            } => {
+                assert_eq!(version_id, "signed-1-1");
+                apply_gate_update(&facade, "全链路实例", &version_id, plan_digest).await;
+            }
+            other => panic!("自动模式改选可选组应直接更新，实际为 {other:?}"),
+        }
+        assert_eq!(
+            std::fs::read(version_dir.join("resourcepacks/audio.zip")).unwrap(),
+            extra_v1
+        );
+        assert!(!version_dir.join("shaderpacks/glow.zip").exists());
+        let settled = facade
+            .get_signed_status_with("全链路实例", &no_revocation)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled.state, SignedState::Ok);
+        assert_eq!(settled.selected_groups, vec!["audio"]);
+        let again = launch_gate(&facade, "全链路实例").await;
+        assert!(
+            matches!(again, PackGateVerdict::Proceed { .. }),
+            "改选已落地应直接放行，实际为 {again:?}"
+        );
+
+        // 先问模式给出的是改选可选组这条理由，不说发现新版本。
+        facade
+            .set_signed_mode_with("全链路实例", SignedMode::Ask, &no_revocation)
+            .await
+            .unwrap();
+        facade
+            .set_signed_groups_with("全链路实例", &["shaders".into()], &no_revocation)
+            .await
+            .unwrap();
+        match launch_gate(&facade, "全链路实例").await {
+            PackGateVerdict::Confirm {
+                version_id,
+                plan_digest,
+                reasons,
+                signed: Some(check),
+                ..
+            } => {
+                assert!(reasons.is_empty(), "{reasons:?}");
+                assert_eq!(
+                    check.confirm,
+                    vec![SignedConfirmReason::GroupsChanged {
+                        added: vec!["光影".into()],
+                        removed: vec!["音效".into()],
+                    }]
+                );
+                apply_gate_update(&facade, "全链路实例", &version_id, plan_digest).await;
+            }
+            other => panic!("先问模式改选可选组应先确认，实际为 {other:?}"),
+        }
+        assert_eq!(
+            std::fs::read(version_dir.join("shaderpacks/glow.zip")).unwrap(),
+            shader_v1
+        );
+        assert!(!version_dir.join("resourcepacks/audio.zip").exists());
+        let back_to_auto = facade
+            .set_signed_mode_with("全链路实例", SignedMode::Auto, &no_revocation)
+            .await
+            .unwrap();
+        assert_eq!(back_to_auto.state, SignedState::Ok);
 
         // 挂载第 2 版清单（替换 core.jar 并新增 helper.jar），经 pack_gate -> update_modpack -> rollback_modpack。
         server.reset().await;

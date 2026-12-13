@@ -183,6 +183,11 @@ pub enum SignedConfirmReason {
         serial: u64,
         version: Option<String>,
     },
+    /// 整合包版本没变，只是改选了可选组；两项都是组名。
+    GroupsChanged {
+        added: Vec<String>,
+        removed: Vec<String>,
+    },
 }
 
 /// 签名整合包阻断项（对应前端 `SignedBlock`）。
@@ -4645,6 +4650,10 @@ mod tests {
                         serial: 5,
                         version: Some("1.5.0".into()),
                     },
+                    SignedConfirmReason::GroupsChanged {
+                        added: vec!["光影".into()],
+                        removed: vec!["音效".into()],
+                    },
                 ],
                 block: None,
                 notices: vec![
@@ -4688,6 +4697,10 @@ mod tests {
         assert_eq!(value["signed"]["confirm"][0]["hosts"][0]["lan"], true);
         assert_eq!(value["signed"]["confirm"][1]["kind"], "game_changed");
         assert_eq!(value["signed"]["confirm"][2]["kind"], "ask_mode");
+        assert_eq!(
+            value["signed"]["confirm"][3],
+            json!({ "kind": "groups_changed", "added": ["光影"], "removed": ["音效"] })
+        );
         assert_eq!(value["signed"]["notices"][0]["kind"], "unreachable");
         assert_eq!(value["signed"]["notices"][0]["ask"], true);
         assert_eq!(value["signed"]["notices"][1]["kind"], "expired");

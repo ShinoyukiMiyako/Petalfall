@@ -1,6 +1,6 @@
 // 自托管签名整合包卡片状态与操作的假后端。
 // 覆盖 get_signed_status、set_signed_mode、set_signed_groups、unsubscribe_signed 四条命令，
-// 并提供测试与陈列页钩子（setMockSignedStatus、makeMockSignedStatus）构造全部七种卡片状态。
+// 并提供测试与陈列页钩子（setMockSignedStatus、makeMockSignedStatus）构造全部八种卡片状态。
 
 import { IpcError } from "../../errors";
 import {
@@ -30,6 +30,9 @@ export const MOCK_SIGNED_GROUPS: readonly SignedGroupDto[] = [
 /** 按实例名（小写）存放的签名档状态。 */
 const statuses = new Map<string, SignedStatusDto>();
 
+/** 按实例名（小写）存放的已应用的可选组，从第一次改选起记；后端拿账本与清单比，这里没有账本。 */
+const appliedGroups = new Map<string, readonly string[]>();
+
 /** 构造一份完整的默认签名档状态，供测试与陈列页按字段覆写。 */
 export function makeMockSignedStatus(overrides: Partial<SignedStatusDto> = {}): SignedStatusDto {
   return {
@@ -52,6 +55,7 @@ export function makeMockSignedStatus(overrides: Partial<SignedStatusDto> = {}): 
 /** 测试与陈列页钩子：为实例设置签名档状态；传 null 清除。 */
 export function setMockSignedStatus(id: string, status: SignedStatusDto | null): void {
   const key = id.toLowerCase();
+  appliedGroups.delete(key);
   if (status === null) {
     statuses.delete(key);
     return;
@@ -65,6 +69,16 @@ export function mockSignedStatus(id: string): SignedStatusDto | null {
   return hit === undefined ? null : structuredClone(hit);
 }
 
+/** 供 pack-gate 假后端列出改选后还没应用的可选组，元素为组名。 */
+export function mockPendingGroups(status: SignedStatusDto, id: string): { added: string[]; removed: string[] } {
+  const applied = appliedGroups.get(id.toLowerCase()) ?? status.selected_groups;
+  const selected = status.selected_groups;
+  return {
+    added: status.groups.filter((g) => selected.includes(g.id) && !applied.includes(g.id)).map((g) => g.name),
+    removed: status.groups.filter((g) => !selected.includes(g.id) && applied.includes(g.id)).map((g) => g.name),
+  };
+}
+
 /** 供 pack-gate 假后端在联网检查后记下时刻；暂停时不取清单，时刻不动。 */
 export function recordMockSignedCheck(id: string): void {
   const key = id.toLowerCase();
@@ -74,6 +88,7 @@ export function recordMockSignedCheck(id: string): void {
 
 export function reset(): void {
   statuses.clear();
+  appliedGroups.clear();
 }
 
 function readMode(args: MockArgs): SignedMode {
@@ -131,11 +146,20 @@ function setSignedGroups(args: MockArgs): SignedStatusDto {
   const current = requireStatus(id);
   const validIds = new Set(current.groups.map((g) => g.id));
   const selected = [...new Set(groups.filter((g) => validIds.has(g)))];
+  const key = id.toLowerCase();
+  const applied = appliedGroups.get(key) ?? current.selected_groups;
+  appliedGroups.set(key, applied);
+  let nextState = current.state;
+  if (nextState === "ok" || nextState === "groups_pending") {
+    const same = selected.length === applied.length && selected.every((g) => applied.includes(g));
+    nextState = same ? "ok" : "groups_pending";
+  }
   const updated: SignedStatusDto = {
     ...current,
     selected_groups: selected,
+    state: nextState,
   };
-  statuses.set(id.toLowerCase(), updated);
+  statuses.set(key, updated);
   return structuredClone(updated);
 }
 

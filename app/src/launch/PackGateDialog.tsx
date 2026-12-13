@@ -297,9 +297,10 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
       }
 
       const version = thirdPartyPlain(verdict.version_label, "version");
+      const groupsChanged = signed !== null && signed.confirm.some((reason) => reason.kind === "groups_changed");
       icon = "modpack";
       title = PACK_GATE_COPY.confirm.title;
-      subtitle = PACK_GATE_COPY.confirm.subtitle(version);
+      subtitle = groupsChanged ? SIGNED_SYNC_NOTICE_COPY.groupsChangedSubtitle : PACK_GATE_COPY.confirm.subtitle(version);
       layoutKey = `confirm:${requestKey}:${verdict.plan_digest}`;
       body = <ConfirmBody reasons={verdict.reasons} summary={verdict.summary} signed={signed} />;
       footer = (

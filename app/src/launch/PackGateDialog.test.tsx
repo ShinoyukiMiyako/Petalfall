@@ -644,6 +644,29 @@ describe("门禁弹窗：自托管签名整合包", () => {
     expect(await pending).toBe("update_and_launch");
   });
 
+  it("改选可选组的确认卡不说发现新版本，列出增减的组并支持更新并启动", async () => {
+    const pending = ask({
+      instanceId: "signed-1",
+      verdict: {
+        kind: "confirm",
+        version_id: "signed-1-15",
+        version_label: "1.5.0",
+        plan_digest: "d-signed-15",
+        reasons: [],
+        summary: makeSummary(),
+        signed: { confirm: [{ kind: "groups_changed", added: ["光影支持"], removed: ["语音聊天"] }], block: null, notices: [] },
+      },
+    });
+
+    expect(dialogText()).toContain(SIGNED_SYNC_NOTICE_COPY.groupsChangedSubtitle);
+    expect(dialogText()).not.toContain("发现新版本");
+    expect(dialogText()).toContain("将添加可选组：光影支持");
+    expect(dialogText()).toContain("将移除可选组：语音聊天");
+
+    await click(choiceButton("update_and_launch"));
+    expect(await pending).toBe("update_and_launch");
+  });
+
   it.each([
     ["签名无效", { kind: "signature_invalid" } as SignedBlock, SIGNED_SYNC_NOTICE_COPY.blockTitle.signature_invalid],
     ["未知签名者", { kind: "unknown_signer", key_id: "deadbeef01020304" } as SignedBlock, SIGNED_SYNC_NOTICE_COPY.blockTitle.unknown_signer],

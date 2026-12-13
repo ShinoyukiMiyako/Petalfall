@@ -238,6 +238,47 @@ pub(crate) fn effective_selected_groups(
     out
 }
 
+/// 选中的可选组与账本对不上的地方：等着补下与等着移除的组，按清单里的先后，记的是组名。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GroupChanges {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+/// 同一版清单下，选中的可选组与账本记着的文件差在哪里；没有差异为 `None`。
+///
+/// 对齐之后账本里恰是不分组的文件加选中各组的文件（玩家删掉的也还记着），所以拿清单与账本就比得出改选之后
+/// 还没落地的部分，不必另存一份「已应用的组」。只能拿已应用的那一版清单来比，换了版本差的就不止可选组。
+pub(crate) fn pending_group_changes(
+    binding: &SignedBinding,
+    manifest: &SyncManifest,
+    ledger: &SyncState,
+) -> Option<GroupChanges> {
+    let selected = effective_selected_groups(binding, manifest);
+    let tracked = ledger.index();
+    let mut changes = GroupChanges {
+        added: Vec::new(),
+        removed: Vec::new(),
+    };
+    for group in &manifest.groups {
+        let is_selected = selected.contains(&group.id);
+        let out_of_step = manifest
+            .files
+            .iter()
+            .filter(|file| file.group.as_deref() == Some(group.id.as_str()))
+            .any(|file| tracked.contains_key(&PathKey::of(file.path.as_str())) != is_selected);
+        if out_of_step {
+            let names = if is_selected {
+                &mut changes.added
+            } else {
+                &mut changes.removed
+            };
+            names.push(group.name.clone());
+        }
+    }
+    (!changes.added.is_empty() || !changes.removed.is_empty()).then_some(changes)
+}
+
 /// 判断主机是否属于编进程序的平台主机或跳转目标主机（无需玩家额外确认）。
 pub(crate) fn is_builtin_platform_host(host: &str) -> bool {
     SIGNED_PLATFORM_HOSTS
@@ -707,6 +748,7 @@ impl Petalfall {
 
         let mut notices: Vec<SignedNotice> = Vec::new();
         let mut active_binding = binding.clone();
+        let mut group_changes: Option<GroupChanges> = None;
 
         let target_signed: SignedManifest = match eval {
             Err(SignedSyncError::SignerRevoked) => return Ok(signed_revoked_blocked()),
@@ -757,7 +799,11 @@ impl Petalfall {
                         Some(state) => has_missing_managed_files(dir, state).await?,
                         None => false,
                     };
-                    if !needs_repair {
+                    // 改选可选组不会让服主的版本变新，差异要在这里比出来，照已应用的这一版重新对齐。
+                    group_changes = ledger.as_ref().and_then(|state| {
+                        pending_group_changes(&binding, &cached_seen.manifest, state)
+                    });
+                    if !needs_repair && group_changes.is_none() {
                         return Ok(signed_proceed(SignedCheck::default()));
                     }
                 }
@@ -1025,11 +1071,19 @@ impl Petalfall {
             });
         }
 
-        if active_binding.mode == SignedMode::Ask {
-            signed_confirm.push(SignedConfirmReason::AskMode {
+        let asks = active_binding.mode == SignedMode::Ask;
+        match group_changes {
+            // 自动模式下改选照常直接应用；因别的理由要确认时一并说明，否则确认卡看着像服主发了新版本。
+            Some(GroupChanges { added, removed })
+                if asks || !planned.reasons.is_empty() || !signed_confirm.is_empty() =>
+            {
+                signed_confirm.push(SignedConfirmReason::GroupsChanged { added, removed });
+            }
+            None if asks => signed_confirm.push(SignedConfirmReason::AskMode {
                 serial: target_signed.manifest.release.stamp.serial,
                 version: target_signed.manifest.release.version.clone(),
-            });
+            }),
+            _ => {}
         }
 
         let check = SignedCheck {

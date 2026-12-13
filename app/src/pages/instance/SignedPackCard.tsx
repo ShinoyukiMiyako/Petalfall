@@ -1,6 +1,6 @@
 // 实例概览页的自托管签名整合包卡片。
 // 打开实例页只读取本机绑定与已知状态（get_signed_status），不发起网络请求；仅点击「检查更新」时联网核对。
-// 覆盖全部七种状态：ok、update_available、paused、expired、retired、moved、signer_revoked。
+// 覆盖全部八种状态：ok、update_available、groups_pending、paused、expired、retired、moved、signer_revoked。
 // 签名密钥被吊销（signer_revoked）时只提供「取消订阅，并停用整合包的 Mod」；任何状态下都不提供「信任新的签名」或吊销后「仍然启动」。
 
 import { useState, type ReactNode } from "react";
@@ -59,6 +59,7 @@ type StateTone = "accent" | "warn" | "danger" | null;
 const STATE_TONE: Readonly<Record<SignedState, StateTone>> = {
   ok: null,
   update_available: "accent",
+  groups_pending: "accent",
   paused: "warn",
   expired: "warn",
   retired: null,
@@ -170,7 +171,10 @@ export function SignedPackCard({ inst, queryId, ops, onResubscribe, onOpenHistor
     const next = selected.includes(groupId) ? selected.filter((id) => id !== groupId) : [...selected, groupId];
     setOptimisticGroups(next);
     setSavingGroups(true);
-    void run(() => updateSignedGroups(inst.id, next), SIGNED_PACK_COPY.actionError.groups).then((outcome) => {
+    void run(async () => {
+      await updateSignedGroups(inst.id, next);
+      setLastCheck(null);
+    }, SIGNED_PACK_COPY.actionError.groups).then((outcome) => {
       setSavingGroups(false);
       if (!outcome.ok) setOptimisticGroups(null);
     });
@@ -518,6 +522,7 @@ function StateCallout({
   switch (status.state) {
     case "ok":
     case "update_available":
+    case "groups_pending":
       return null;
     case "paused":
       return (

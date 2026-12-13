@@ -105,7 +105,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("SignedPackCard：七种状态与隐私约束", () => {
+describe("SignedPackCard：八种状态与隐私约束", () => {
   it("打开卡片只调用 get_signed_status 读本机记录，不自动调用 pack_gate_check；展示指纹、清单地址与版本", async () => {
     const status = makeMockSignedStatus({
       applied_serial: 12,
@@ -126,6 +126,7 @@ describe("SignedPackCard：七种状态与隐私约束", () => {
 
   const nonRevokedCases: readonly [SignedState, string][] = [
     ["update_available", "有新版本 1.5.0"],
+    ["groups_pending", SIGNED_PACK_COPY.stateLabel.groups_pending],
     ["paused", SIGNED_PACK_COPY.notice.pausedTitle],
     ["expired", SIGNED_PACK_COPY.notice.expiredTitle],
     ["retired", SIGNED_PACK_COPY.notice.retiredTitle],
@@ -188,7 +189,7 @@ describe("SignedPackCard：交互操作", () => {
     expect(callsOf(ipc, "set_signed_mode")).toContainEqual({ id: ID, mode: "ask" });
   });
 
-  it("勾选可选组调用 set_signed_groups；点「用新链接重新订阅」触发回调", async () => {
+  it("勾选可选组调用 set_signed_groups，状态行改说下次启动时应用；点「用新链接重新订阅」触发回调", async () => {
     const onResubscribe = vi.fn();
     await mountCard(makeMockSignedStatus({ selected_groups: ["shaders"] }), { onResubscribe });
     const voiceCheckbox = view?.container.querySelector<HTMLButtonElement>('[data-signed-group="voice"] [role="checkbox"]');
@@ -196,6 +197,7 @@ describe("SignedPackCard：交互操作", () => {
     act(() => voiceCheckbox.click());
     await flush();
     expect(callsOf(ipc, "set_signed_groups")).toEqual([{ id: ID, groups: ["shaders", "voice"] }]);
+    expect(view?.container.querySelector('[data-signed-state="groups_pending"]')).not.toBeNull();
 
     const resubBtn = view?.container.querySelector<HTMLButtonElement>('[data-signed-action="resubscribe"]');
     if (resubBtn === null || resubBtn === undefined) throw new Error("找不到用新链接重新订阅按钮");

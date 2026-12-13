@@ -90,6 +90,7 @@ export interface SignedResubscribePreviewDto {
 export const SIGNED_STATES = [
   "ok",
   "update_available",
+  "groups_pending",
   "paused",
   "expired",
   "retired",
@@ -118,7 +119,9 @@ export interface SignedStatusDto {
 export type SignedConfirmReason =
   | { kind: "new_hosts"; hosts: SignedHostDto[] }
   | { kind: "game_changed"; from: { minecraft: string; loader: string | null }; to: { minecraft: string; loader: string | null } }
-  | { kind: "ask_mode"; serial: number; version: string | null };
+  | { kind: "ask_mode"; serial: number; version: string | null }
+  /** 整合包版本没变，只是改选了可选组；两项都是组名。 */
+  | { kind: "groups_changed"; added: string[]; removed: string[] };
 
 export type SignedBlock =
   | { kind: "signature_invalid" }

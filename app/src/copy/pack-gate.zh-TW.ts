@@ -74,6 +74,9 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   gameChanged: (from: string, to: string) => `遊戲版本或載入器將變更：${from} → ${to}`,
   askModeWithVersion: (version: string, serial: number) => `發現新版本 ${version}（序號 ${serial}），目前設定為每次更新前詢問`,
   askModeSerialOnly: (serial: number) => `發現新版本（序號 ${serial}），目前設定為每次更新前詢問`,
+  groupsChangedSubtitle: "選取的選用群組已變更，啟動前需要確認",
+  groupsAdded: (names: readonly string[]) => `將新增選用群組：${names.join("、")}`,
+  groupsRemoved: (names: readonly string[]) => `將移除選用群組：${names.join("、")}`,
   notice: {
     unreachableAsk: (serial: number | null) =>
       serial === null

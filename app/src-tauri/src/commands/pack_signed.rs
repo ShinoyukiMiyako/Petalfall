@@ -331,6 +331,7 @@ impl From<SignedResubscribePreview> for SignedResubscribePreviewDto {
 pub enum SignedStateDto {
     Ok,
     UpdateAvailable,
+    GroupsPending,
     Paused,
     Expired,
     Retired,
@@ -343,6 +344,7 @@ impl From<SignedState> for SignedStateDto {
         match state {
             SignedState::Ok => Self::Ok,
             SignedState::UpdateAvailable => Self::UpdateAvailable,
+            SignedState::GroupsPending => Self::GroupsPending,
             SignedState::Paused => Self::Paused,
             SignedState::Expired => Self::Expired,
             SignedState::Retired => Self::Retired,
