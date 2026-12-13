@@ -29,7 +29,16 @@ export function richImageBox(declared: ImageSize | undefined, natural: ImageSize
   return natural === null ? null : richImageSize(natural.width, natural.height);
 }
 
-function RichImage({ src, alt, size }: { src: string; alt: string; size: ImageSize | undefined }) {
+interface RichImageProps {
+  src: string;
+  /** 读屏念的文字。 */
+  label: string;
+  size: ImageSize | undefined;
+  /** 取不到图时写在原处的文字；为 null 时整个不画。 */
+  fallback: string | null;
+}
+
+function RichImage({ src, label, size, fallback }: RichImageProps) {
   const ref = useRef<HTMLSpanElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const dpr = useDevicePixelRatio();
@@ -48,8 +57,8 @@ function RichImage({ src, alt, size }: { src: string; alt: string; size: ImageSi
     prepareDisplayCanvas(canvas, width, height, dpr, true).drawImage(bitmap, 0, 0, bitmap.width, bitmap.height, 0, 0, canvas.width, canvas.height);
   }, [image, width, height, dpr]);
 
-  // 取不到的图不占位、不显示裂图：当这张图不存在
-  if (image.status === "failed") return null;
+  // 取不到的图不占位、不显示裂图：当这张图不存在。链接里只有图时例外，留下文字，链接才还能点
+  if (image.status === "failed") return fallback;
   return (
     <span
       ref={ref}
@@ -57,7 +66,7 @@ function RichImage({ src, alt, size }: { src: string; alt: string; size: ImageSi
       data-reserved={size === undefined ? undefined : ""}
       data-ready={ready ? "" : undefined}
       role={ready ? "img" : undefined}
-      aria-label={ready ? alt : undefined}
+      aria-label={ready ? label : undefined}
       style={box === null ? undefined : { width: box.width, aspectRatio: `${box.width} / ${box.height}` }}
     >
       {ready && <canvas ref={canvasRef} className={styles.canvas} />}
@@ -82,16 +91,41 @@ function linkHandlers(href: string, open: ExternalLinkOpener) {
   };
 }
 
-function renderInline(nodes: readonly Inline[], prefix: string, open: ExternalLinkOpener): ReactNode[] {
+/** 链接里除了图没有别的内容：介绍里的徽章与横幅多是这样写的。 */
+function imagesOnly(nodes: readonly Inline[]): boolean {
+  return nodes.every((node) => {
+    switch (node.t) {
+      case "image":
+      case "br":
+        return true;
+      case "text":
+        return node.v.trim() === "";
+      case "strong":
+      case "em":
+        return imagesOnly(node.c);
+      case "code":
+      case "link":
+        return false;
+    }
+  });
+}
+
+/** 网址当文字显示时去掉协议与末尾的斜杠。 */
+function linkText(href: string): string {
+  return href.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+}
+
+/** imageLink：这些节点所在的链接只有图时，它的文字；不在这样的链接里时为 null。 */
+function renderInline(nodes: readonly Inline[], prefix: string, open: ExternalLinkOpener, imageLink: string | null = null): ReactNode[] {
   return nodes.map((node, i) => {
     const key = `${prefix}${i}`;
     switch (node.t) {
       case "text":
         return node.v;
       case "strong":
-        return <strong key={key}>{renderInline(node.c, `${key}.`, open)}</strong>;
+        return <strong key={key}>{renderInline(node.c, `${key}.`, open, imageLink)}</strong>;
       case "em":
-        return <em key={key}>{renderInline(node.c, `${key}.`, open)}</em>;
+        return <em key={key}>{renderInline(node.c, `${key}.`, open, imageLink)}</em>;
       case "code":
         return (
           <code key={key} className={styles.inlineCode}>
@@ -102,11 +136,13 @@ function renderInline(nodes: readonly Inline[], prefix: string, open: ExternalLi
         // target 只作兜底：万一有绕过点击的打开途径，也交给系统浏览器而不是在启动器窗口里跳走
         return (
           <a key={key} className={styles.link} href={node.href} target="_blank" rel="noreferrer noopener" {...linkHandlers(node.href, open)}>
-            {renderInline(node.c, `${key}.`, open)}
+            {renderInline(node.c, `${key}.`, open, imagesOnly(node.c) ? linkText(node.href) : null)}
           </a>
         );
-      case "image":
-        return <RichImage key={key} src={node.src} alt={node.alt} size={node.size} />;
+      case "image": {
+        const label = node.alt === "" && imageLink !== null ? imageLink : node.alt;
+        return <RichImage key={key} src={node.src} label={label} size={node.size} fallback={imageLink === null ? null : label} />;
+      }
       case "br":
         return <br key={key} />;
     }
@@ -119,13 +155,13 @@ function renderBlocks(blocks: readonly Block[], prefix: string, open: ExternalLi
     switch (block.t) {
       case "heading":
         return (
-          <h4 key={key} className={styles.heading}>
+          <h4 key={key} className={styles.heading} data-align={block.align}>
             {renderInline(block.c, `${key}.`, open)}
           </h4>
         );
       case "p":
         return (
-          <p key={key} className={styles.paragraph}>
+          <p key={key} className={styles.paragraph} data-align={block.align}>
             {renderInline(block.c, `${key}.`, open)}
           </p>
         );
@@ -134,6 +170,27 @@ function renderBlocks(blocks: readonly Block[], prefix: string, open: ExternalLi
           <pre key={key} className={styles.codeBlock}>
             <code>{block.v}</code>
           </pre>
+        );
+      case "table":
+        return (
+          <div key={key} className={styles.tableScroll}>
+            <table className={styles.table}>
+              <tbody>
+                {block.rows.map((row, j) => (
+                  <tr key={`${key}.${j}`}>
+                    {row.map((cell, k) => {
+                      const Cell = cell.header ? "th" : "td";
+                      return (
+                        <Cell key={`${key}.${j}.${k}`} className={styles.cell} colSpan={cell.colSpan} rowSpan={cell.rowSpan}>
+                          {renderBlocks(cell.c, `${key}.${j}.${k}.`, open)}
+                        </Cell>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         );
       case "list": {
         const items = block.items.map((item, j) => <li key={`${key}.${j}`}>{renderBlocks(item, `${key}.${j}.`, open)}</li>);
