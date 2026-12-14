@@ -85,6 +85,7 @@ export function SwitchVersionModal({ open, inst, row, lock, onClose, onConfirm }
                 ))}
               </List>
               {truncated && <p className={styles.hint}>{SWITCH_VERSION_COPY.truncated}</p>}
+              {row.pack !== null && <p className={styles.hint}>{SWITCH_VERSION_COPY.packNote}</p>}
             </div>
           );
         }}

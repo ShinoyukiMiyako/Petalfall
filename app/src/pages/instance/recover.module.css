@@ -3,3 +3,24 @@
   flex: none;
   width: 30px;
 }
+
+/* 别处存档行的第二行：只有来源收缩截断，时刻保持整段，间隔号画在时刻前 */
+.meta {
+  display: flex;
+  min-width: 0;
+}
+
+.source {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.moment {
+  flex: none;
+}
+
+.moment::before {
+  content: "·";
+  margin-inline: var(--sk-space-4);
+}

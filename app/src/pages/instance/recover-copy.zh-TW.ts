@@ -11,7 +11,6 @@ export const RECOVER_WORLD_COPY = {
   sourceInstance: (instance) => `實例「${instance}」`,
   sourceDeleted: (instance) => `已刪除的實例「${instance}」`,
   sourceShared: "共用存檔",
-  rowMeta: (source, moment) => `${source} · ${moment}`,
   showOlder: (n) => `顯示較早的 ${n} 份備份`,
   hideOlder: "收合較早的備份",
   restore: "還原",
@@ -19,7 +18,6 @@ export const RECOVER_WORLD_COPY = {
   emptyTitle: "尚無可還原的存檔",
   emptyBody: "已刪除的存檔與其他實例的存檔有備份時，將顯示在此處。",
   loadError: "無法讀取可還原的存檔",
-  retry: "重試",
   unreadable: (n) => `無法解析 ${n} 個存檔的備份清單，這些存檔未列出。`,
   confirm: (world, moment, instance) => ({
     title: `還原「${world}」？`,

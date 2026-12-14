@@ -581,6 +581,28 @@ describe("实例设置：切换版本隔离", () => {
     expect(callsOf(ipc, "set_instance_settings")).toMatchObject([{ id: ID, settings: { isolation: "enabled" } }]);
   });
 
+  it("共用处没有存档、只有键位与服务器列表时开启隔离：先读预览，弹窗只问带不带设置，复制并切换带上设置文件", async () => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], world_count: 0, isolated: false })];
+    ipc.overrides.set("preview_isolation_switch", () => ({ from_saves: FROM, to_saves: TO, worlds: [], settings_files: ["options.txt", "servers.dat"] }));
+    ipc.overrides.set("switch_isolation", () => new Promise(() => undefined));
+    await pickOn();
+    expect(callsOf(ipc, "preview_isolation_switch")).toEqual([{ id: ID, isolation: "enabled" }]);
+    expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
+    expect(textOf(dialog())).toContain(ISOLATION_SWITCH_COPY.carrySettings);
+    act(() => button(ISOLATION_SWITCH_COPY.copyAndSwitch, dialog()).click());
+    await flush();
+    expect(callsOf(ipc, "switch_isolation")).toMatchObject([{ id: ID, isolation: "enabled", worlds: [], carrySettings: true }]);
+  });
+
+  it("共用处存档与游戏设置都没有时开启隔离：读过预览后直接写设置，不弹窗", async () => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], world_count: 0, isolated: false })];
+    ipc.overrides.set("preview_isolation_switch", () => ({ from_saves: FROM, to_saves: TO, worlds: [], settings_files: [] }));
+    await pickOn();
+    expect(callsOf(ipc, "preview_isolation_switch")).toEqual([{ id: ID, isolation: "enabled" }]);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(callsOf(ipc, "set_instance_settings")).toMatchObject([{ id: ID, settings: { isolation: "enabled" } }]);
+  });
+
   it("关掉隔离不弹窗，照常写设置", async () => {
     await openSettings();
     const off = radio(SETTINGS_COPY.isolationOff, row(SETTINGS_COPY.isolation, card(SETTINGS_COPY.windowTitle)));

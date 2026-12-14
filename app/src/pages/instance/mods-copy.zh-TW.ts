@@ -183,6 +183,7 @@ export const SWITCH_VERSION_COPY = {
   empty: "沒有與此實例相符的版本",
   loadFailed: "無法載入版本清單",
   truncated: "CurseForge 上的檔案過多，此處只列出其中一部分",
+  packNote: "此 Mod 來自整合包。變更版本後，下次更新整合包時將換回整合包的版本。",
   cancel: "取消",
   confirm: "變更",
   nonePicked: "請選擇一個版本",

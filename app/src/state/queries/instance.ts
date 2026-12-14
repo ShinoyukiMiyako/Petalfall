@@ -66,9 +66,18 @@ export function isolationMoveKey(id: string): string {
   return `content:${id}:isolation`;
 }
 
+function isolationMoveEntry(id: string, isolation: IsolationOverride): string {
+  return `${isolationMoveKey(id)}:${isolation}`;
+}
+
 /** content:<id>:isolation:<isolation> —— 把隔离设置改成 isolation 时工作目录怎么换，原位置有哪些存档与游戏设置；不换为 null。 */
 export function useIsolationMove(id: string | null, isolation: IsolationOverride): ResourceResult<IsolationMoveDto | null> {
-  return useResource(id === null ? null : `${isolationMoveKey(id)}:${isolation}`, () => previewIsolationSwitch(need(id), isolation));
+  return useResource(id === null ? null : isolationMoveEntry(id, isolation), () => previewIsolationSwitch(need(id), isolation));
+}
+
+/** 命令式读同一份预览：设置页先读它决定直接切换还是弹窗，弹窗随后订阅到的就是这一份，不再读第二遍。 */
+export function readIsolationMove(id: string, isolation: IsolationOverride): Promise<IsolationMoveDto | null> {
+  return resources.read(isolationMoveEntry(id, isolation), () => previewIsolationSwitch(id, isolation));
 }
 
 /** settings:<id> —— updateInstanceSettings 后失效。 */

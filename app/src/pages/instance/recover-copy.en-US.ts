@@ -13,7 +13,6 @@ export const RECOVER_WORLD_COPY = {
   sourceInstance: (instance) => `Instance “${instance}”`,
   sourceDeleted: (instance) => `Deleted instance “${instance}”`,
   sourceShared: "Shared worlds",
-  rowMeta: (source, moment) => `${source} · ${moment}`,
   showOlder: (n) => `Show ${count(n, "older backup", "older backups")}`,
   hideOlder: "Hide older backups",
   restore: "Restore",
@@ -21,7 +20,6 @@ export const RECOVER_WORLD_COPY = {
   emptyTitle: "No worlds to restore",
   emptyBody: "Deleted worlds and worlds from other instances appear here when they have backups.",
   loadError: "Couldn't read the worlds that can be restored",
-  retry: "Retry",
   unreadable: (n) => `Couldn't read the backup list of ${count(n, "world", "worlds")}, so ${n === 1 ? "it isn't" : "they aren't"} listed.`,
   confirm: (world, moment, instance) => ({
     title: `Restore “${world}”?`,

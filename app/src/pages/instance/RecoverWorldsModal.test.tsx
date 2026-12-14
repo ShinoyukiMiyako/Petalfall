@@ -178,10 +178,13 @@ describe("从备份恢复", () => {
     expect(texts[0]).toContain("2026年10月31日 10:00 · 2 小时前");
     expect(texts[0]).not.toContain("实例「");
     expect(texts[1]).toContain("主城");
-    expect(texts[1]).toContain("已删除的实例「旧服」 · 2026年10月30日 12:00 · 昨天");
+    expect(texts[1]).toContain("2026年10月30日 12:00 · 昨天");
+    // 来源单独成段，放不下时只截它、不截后面的时刻，悬停看全名
+    const source = (li: Element, label: string) => li.querySelector(`[title="${label}"]`)?.textContent;
+    expect(source(rows()[1], "已删除的实例「旧服」")).toBe("已删除的实例「旧服」");
     // level.dat 读不出名字的用文件夹名
     expect(texts[2]).toContain("共用");
-    expect(texts[2]).toContain("共用存档 · ");
+    expect(source(rows()[2], "共用存档")).toBe("共用存档");
     expect(dlg.textContent).toContain("无法解析 1 个存档的备份清单，这些存档未列出。");
   });
 

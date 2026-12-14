@@ -58,16 +58,20 @@ export function deletableWorldCount(inst: Pick<InstanceSummary, "isolated" | "wo
   return inst.isolated ? inst.worldCount : 0;
 }
 
+/** 改隔离设置的下一步：直接保存、先读一次预览再定、先弹窗。 */
+export type IsolationSwitchStep = "save" | "probe" | "dialog";
+
 /**
- * 把隔离设置改成 next 之前要不要先弹窗说明存档的去向：实例此刻共用 .minecraft，那里有存档，改完会换到自己的文件夹。
- * 反过来从隔离换回共用时，实例文件夹里没有存档才换得了（有的话后端强制隔离），没什么要说的。跟随全局时全局档位还没读到，
- * 推断不了，也先弹窗，换不换由弹窗里的预览说了算。
+ * 把隔离设置改成 next 之前要不要先弹窗说明存档与游戏设置的去向：实例此刻共用 .minecraft，改完会换到自己的文件夹时，
+ * 原位置的存档与键位、服务器列表都可以带过去。共用处有存档就弹窗；没有存档时那里仍可能有游戏设置文件，实例列表里看不出来，
+ * 先读一次预览（probe），存档与设置文件都没有才直接切换。反过来从隔离换回共用时，实例文件夹里没有存档才换得了
+ * （有的话后端强制隔离），没什么要说的。跟随全局时全局档位还没读到，推断不了，也按会换处理，换不换由预览说了算。
  */
-export function isolationSwitchNeedsDialog(inst: Pick<InstanceSummary, "isolated" | "worldCount" | "loader" | "extraLoaders" | "releaseType">, policy: Settings["isolationPolicy"] | null, next: InstanceSettings["isolation"]): boolean {
-  if (inst.isolated !== false || inst.worldCount === null || inst.worldCount === 0) return false;
-  if (next === "enabled") return true;
-  if (next === "disabled") return false;
-  return policy === null || isolationByPolicy(policy, inst);
+export function isolationSwitchStep(inst: Pick<InstanceSummary, "isolated" | "worldCount" | "loader" | "extraLoaders" | "releaseType">, policy: Settings["isolationPolicy"] | null, next: InstanceSettings["isolation"]): IsolationSwitchStep {
+  if (inst.isolated !== false || inst.worldCount === null) return "save";
+  const moves = next === "enabled" || (next === "follow_global" && (policy === null || isolationByPolicy(policy, inst)));
+  if (!moves) return "save";
+  return inst.worldCount === 0 ? "probe" : "dialog";
 }
 
 // ---------------------------------------------------------------- 锁定
