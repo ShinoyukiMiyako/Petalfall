@@ -35,6 +35,8 @@ export const HERO_COPY = {
   /** 整合包的就地更新与回滚借安装中的占用，标签按任务换说法。 */
   updating: (pct: string) => `更新中 ${pct}`,
   rollingBack: (pct: string) => `回滚中 ${pct}`,
+  /** 安装、更新、回滚或升级的下载在下载任务页或下载快览里暂停着，不分是哪一种任务。 */
+  paused: (pct: string) => `已暂停 ${pct}`,
   installingQueued: "等待安装",
   /**
    * 后端报告实例的存档正被占着：备份、恢复、导出（游戏退出后的自动备份也算），以及导入、复制存档与切换隔离时带走存档。

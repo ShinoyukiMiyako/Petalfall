@@ -1163,7 +1163,7 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(text()).toContain("50% · 1.0 MB/s · 共 40.0 KB");
   });
 
-  it("头图的安装标签：排队时就是「等待安装」本身的宽度，不为百分比留白；开始之后按「100%」占住、居中", async () => {
+  it("头图的安装标签：排队时就是「等待安装」本身的宽度，不为百分比留白；开始之后按「100%」与已暂停的满格占住、居中", async () => {
     const installTag = () => {
       const chips = [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => el.closest("[inert]") === null);
       const found = chips.find((el) => /等待安装|安装中/.test(textOf(el)));
@@ -1186,7 +1186,35 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(launcher.state.tasks.find((t) => t.instanceId === NAME)?.status).toBe("running");
     const slot = installTag().querySelector("[data-align]");
     expect(slot?.getAttribute("data-align")).toBe("center");
-    expect([...(slot === null ? [] : slot.children)].map(textOf)).toEqual(["安装中 0%", "安装中 100%"]);
+    expect([...(slot === null ? [] : slot.children)].map(textOf)).toEqual(["安装中 0%", "安装中 100%", "已暂停 100%"]);
+  });
+
+  it("头图的安装标签：下载暂停着写「已暂停」、换成 warn 色调，与概览横幅一致；继续后换回安装中", async () => {
+    const installTag = () => {
+      const chips = [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => el.closest("[inert]") === null);
+      const found = chips.find((el) => /安装中|已暂停/.test(textOf(el)));
+      const tag = found?.querySelector<HTMLElement>("[data-tone]");
+      const current = found?.querySelector("[data-current]");
+      if (tag === undefined || tag === null || current === undefined || current === null) throw new Error("头图上没有安装标签");
+      return [textOf(current), tag.getAttribute("data-tone")];
+    };
+    await openCreating("overview");
+    const task = launcher.state.tasks.find((t) => t.instanceId === NAME);
+    if (task === undefined || task.status !== "running") throw new Error("新建任务应在进行中");
+    act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 40, finished: 16, bytes: 16_384, total_bytes: 40_960, speed: 1_048_576 }));
+    await flush();
+    expect(installTag()).toEqual(["安装中 40%", "info"]);
+    await act(async () => {
+      await launcher.actions.pauseTask(task.id);
+      await settle();
+    });
+    expect(installTag()).toEqual(["已暂停 40%", "warn"]);
+    expect(byRole("progressbar", TITLE).getAttribute("data-tone")).toBe("warn");
+    await act(async () => {
+      await launcher.actions.resumeTask(task.id);
+      await settle();
+    });
+    expect(installTag()).toEqual(["安装中 40%", "info"]);
   });
 
   it("排在前面的任务占满了通道：写排队中，不说正在安装", async () => {
@@ -1874,7 +1902,7 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
     });
   const live = (el: Element) => el.closest("[inert]") === null;
   const installChips = () => [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => live(el) && /等待安装|安装中|更新中|回滚中/.test(textOf(el)));
-  /** 头图安装标签里的候选：第一条是正在显示的，第二条是占宽的满格。 */
+  /** 头图安装标签里的候选：第一条是正在显示的，后面是占宽的满格（同一说法与已暂停）。 */
   const tagOptions = () => {
     const [chip] = installChips();
     const slot = chip?.querySelector("[data-align]");
@@ -1890,7 +1918,7 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
     ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.updating],
     ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.rollingBack],
     ["补全（照旧）", "repair_instance", () => launcher.actions.repairInstance(ID), HERO_COPY.installing],
-  ])("%s在跑：头图标签按任务写，按同一说法的满格占宽", async (_name, command, start, label) => {
+  ])("%s在跑：头图标签按任务写，按同一说法与已暂停的满格占宽", async (_name, command, start, label) => {
     ipc.overrides.set(command, () => new Promise(() => undefined));
     await open("overview");
     await act(async () => {
@@ -1902,7 +1930,7 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
     progress(task.id);
     await flush();
     expect(installChips()).toHaveLength(1);
-    expect(tagOptions()).toEqual([label("40%"), label("100%")]);
+    expect(tagOptions()).toEqual([label("40%"), label("100%"), HERO_COPY.paused("100%")]);
   });
 
   it.each([
@@ -1957,7 +1985,7 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
     });
     expect(launcher.state.tasks.find((t) => t.id === task.id)?.status).toBe("done");
     expect(installChips()).toHaveLength(1);
-    expect(textOf(installChips()[0])).toBe(HERO_COPY.updating("100%"));
+    expect(tagOptions()[0]).toBe(HERO_COPY.updating("100%"));
 
     await act(async () => {
       if (release === null) throw new Error("挂起的重扫没有放行函数");

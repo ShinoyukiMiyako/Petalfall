@@ -404,6 +404,16 @@ describe("头像指示与胶囊换面", () => {
     expect(later.track).toBe(b.track);
   });
 
+  it("安装的下载暂停着：头像的环与启动胶囊的填充换成 warn 色调，标识与进度不变；继续后换回 info", () => {
+    const running = installTask("A", "t1", "running", 0.37);
+    const paused = { ...running, status: "paused" as const };
+    const installing = (task: Task): LaunchView => ({ kind: "installing", task, queuePosition: null });
+    expect(avatarIndicator(installing(paused), 40)).toEqual({ ...avatarIndicator(installing(running), 40), tone: "warn" });
+    expect(avatarIndicator(installing(running), 40)).toMatchObject({ type: "ring", tone: "info", progress: 0.37 });
+    expect(fillOf(installing(paused), false)).toEqual({ ...fillOf(installing(running), false), tone: "warn" });
+    expect(fillOf(installing(running), false)).toMatchObject({ value: 0.37, tone: "info" });
+  });
+
   it("安装连跑两批：启动胶囊的填充换了批次跟着换标识，第二批从当批进度重新走", () => {
     const first = { ...installTask("A", "t1", "running", 1), totalBytes: 3_000, bytes: 3_000 };
     const second = { ...first, progress: 0.05, totalBytes: 100_000, bytes: 5_000 };

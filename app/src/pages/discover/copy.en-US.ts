@@ -357,6 +357,7 @@ export const MODPACK_COPY = {
   versionsFailed: "Couldn't load the modpack's version list, so only the latest version can be installed",
   queued: "Queued until the tasks ahead of it finish",
   downloading: (pct) => `Downloading · ${pct}`,
+  paused: (pct) => `Paused · ${pct}`,
   background: "It's already in the sidebar and the Library. Closing this dialog doesn't affect the download.",
   backgroundUnpinned: "It's already in the Library. Closing this dialog doesn't affect the download.",
   ready: (name) => `“${name}” is ready.`,

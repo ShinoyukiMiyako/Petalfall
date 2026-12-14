@@ -165,4 +165,16 @@ describe("头像状态层", () => {
     view.rerender(layer({ type: "none" }));
     expect(rings()).toHaveLength(1);
   });
+
+  it("安装的下载暂停、继续：同一枚环留在原位只换色调，不淡出再重建", () => {
+    view = render(layer({ type: "ring", tone: "info", progress: 0.37, track: "install-1" }));
+    const [svg] = rings();
+    expect(svg.getAttribute("data-tone")).toBe("info");
+    view.rerender(layer({ type: "ring", tone: "warn", progress: 0.37, track: "install-1" }));
+    expect(rings()).toEqual([svg]);
+    expect(svg.getAttribute("data-tone")).toBe("warn");
+    view.rerender(layer({ type: "ring", tone: "info", progress: 0.37, track: "install-1" }));
+    expect(rings()).toEqual([svg]);
+    expect(svg.getAttribute("data-tone")).toBe("info");
+  });
 });

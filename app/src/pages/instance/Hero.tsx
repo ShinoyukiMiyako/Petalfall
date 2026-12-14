@@ -346,13 +346,20 @@ const INSTALLING_LABEL = {
   addLoader: ADD_LOADER_COPY.installing,
 } as const;
 
-/** 头图上的安装标签：自己订阅本实例任务的百分比文字，进度怎么走都只换这一枚标签，头图其余部分不重渲染。 */
+/**
+ * 头图上的安装标签：自己订阅本实例任务的百分比文字，进度怎么走都只换这一枚标签，头图其余部分不重渲染。
+ * 下载暂停着时与概览横幅、启动胶囊一样写已暂停、换成 warn 色调。
+ */
 function InstallingTag({ instanceId }: { instanceId: string }) {
   const mode = useLauncherSelector((s) => {
     const task = installTask(s, instanceId);
     if (task === null) return "install" as const;
     if (task.spec.command === UPGRADE_TASK_COMMAND) return addsLoaderTask(task) ? ("addLoader" as const) : ("upgrade" as const);
     return modpackTaskOp(task) ?? ("install" as const);
+  });
+  const paused = useLauncherSelector((s) => {
+    const task = installTask(s, instanceId);
+    return task !== null && task.status === "paused";
   });
   const pct = useLauncherSelector((s) => {
     const task = installTask(s, instanceId);
@@ -371,10 +378,11 @@ function InstallingTag({ instanceId }: { instanceId: string }) {
       </Tag>
     );
   const label = INSTALLING_LABEL[mode];
-  const text = label(pct);
+  const text = (paused ? HERO_COPY.paused : label)(pct);
+  // 暂停与继续之间来回换字时标签不变宽：两种说法的满格都占住
   return (
-    <Tag tone="info" icon="download" className={styles.num}>
-      <LabelSlot current={text} options={[text, label(percent(1))]} />
+    <Tag tone={paused ? "warn" : "info"} icon="download" className={styles.num}>
+      <LabelSlot current={text} options={[text, label(percent(1)), HERO_COPY.paused(percent(1))]} />
     </Tag>
   );
 }

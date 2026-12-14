@@ -153,6 +153,10 @@
   background: var(--sk-info-soft);
 }
 
+.fill[data-tone="warn"] {
+  background: var(--sk-warn-soft);
+}
+
 /* ---- 面 ---- */
 .face {
   display: flex;

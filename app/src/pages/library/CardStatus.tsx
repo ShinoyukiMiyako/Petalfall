@@ -259,19 +259,24 @@ function aroundPercent(text: string): readonly [string, string] {
   return [parts[0], parts[1]];
 }
 
-/** 安装中的标题按任务分三种：整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，换成各自的说法。 */
-const INSTALLING_TITLE: Readonly<Record<"install" | "update" | "rollback", readonly [string, string]>> = {
+/**
+ * 安装中的标题按任务分三种：整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，换成各自的说法。
+ * 下载暂停着时与启动胶囊同一句已暂停，不分是哪一种。
+ */
+const INSTALLING_TITLE: Readonly<Record<"install" | "update" | "rollback" | "paused", readonly [string, string]>> = {
   install: aroundPercent(LAUNCH_COPY.installingTitle(PERCENT_SLOT)),
   update: aroundPercent(LAUNCH_COPY.updatingTitle(PERCENT_SLOT)),
   rollback: aroundPercent(LAUNCH_COPY.rollingBackTitle(PERCENT_SLOT)),
+  paused: aroundPercent(LAUNCH_COPY.pausedTitle(PERCENT_SLOT)),
 };
 
 function InstallingStatus({ view }: { view: Extract<LaunchView, { kind: "installing" }> }) {
   const task = view.task;
   // 排队（或后端在装、本次运行没有对应任务）时不画进度段：排队可能很久，不定进度条不允许常驻
   const queued = task === null || task.status === "queued";
+  const paused = !queued && task.status === "paused";
   const op = queued ? null : modpackTaskOp(task);
-  const [before, after] = INSTALLING_TITLE[op === null ? "install" : op];
+  const [before, after] = INSTALLING_TITLE[paused ? "paused" : op === null ? "install" : op];
   return (
     <div className={styles.statusProgress}>
       <span className={styles.statusLine}>
@@ -291,7 +296,7 @@ function InstallingStatus({ view }: { view: Extract<LaunchView, { kind: "install
       </span>
       <ProgressBar
         value={queued ? 0 : task.progress}
-        tone="info"
+        tone={paused ? "warn" : "info"}
         size="sm"
         track={queued ? undefined : progressTrack(task)}
         label={queued ? LAUNCH_COPY.queuedTitle : task.title}

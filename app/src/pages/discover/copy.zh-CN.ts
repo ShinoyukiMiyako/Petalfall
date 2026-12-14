@@ -371,6 +371,8 @@ export const MODPACK_COPY = {
   versionsFailed: "无法加载整合包的版本列表，只能安装最新版本",
   queued: "排队中，前面的任务完成后开始",
   downloading: (pct: string) => `正在下载 · ${pct}`,
+  /** 在下载任务页或下载快览里暂停了这个安装。 */
+  paused: (pct: string) => `已暂停 · ${pct}`,
   background: "已显示在侧栏与实例库中。关闭此窗口不影响下载。",
   /** 入队时侧栏固定位已满，新实例没有排进侧栏。 */
   backgroundUnpinned: "已显示在实例库中。关闭此窗口不影响下载。",

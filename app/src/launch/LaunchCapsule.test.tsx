@@ -1011,7 +1011,7 @@ describe("安装中面：整合包的更新与回滚换说法", () => {
     ]);
   });
 
-  it("下载暂停着：标题写已暂停，继续后换回原来的说法", async () => {
+  it("下载暂停着：标题写已暂停、进度填充换成 warn 色调，继续后换回原来的说法与 info 色调", async () => {
     ipc.overrides.set("update_modpack", () => new Promise(() => undefined));
     await act(async () => {
       await launcher.actions.updateModpack({
@@ -1029,17 +1029,21 @@ describe("安装中面：整合包的更新与回滚换说法", () => {
       if (line === null) throw new Error("安装中面没有标题槽");
       return [...line.children].filter((c) => c.getAttribute("aria-hidden") !== "true").map((c) => c.textContent);
     };
+    const fillTones = () => [...document.querySelectorAll("[data-fill]")].filter((el) => el.closest("[inert]") === null).map((el) => el.getAttribute("data-fill"));
     const [task] = launcher.state.tasks;
+    expect(fillTones()).toEqual(["info"]);
     await act(async () => {
       await launcher.actions.pauseTask(task.id);
       await settle();
     });
     expect(title()).toEqual(["已暂停 0%"]);
+    expect(fillTones()).toEqual(["warn"]);
     await act(async () => {
       await launcher.actions.resumeTask(task.id);
       await settle();
     });
     expect(title()).toEqual([LAUNCH_COPY.updatingTitle("0%")]);
+    expect(fillTones()).toEqual(["info"]);
   });
 });
 

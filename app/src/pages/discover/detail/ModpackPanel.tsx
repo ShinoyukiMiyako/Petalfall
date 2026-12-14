@@ -167,7 +167,8 @@ function importTask(tasks: readonly Task[], instanceId: string): Task | null {
 
 type Progress =
   | { kind: "queued" }
-  | { kind: "downloading"; progress: number }
+  /** paused：在下载任务页或快览里暂停着，同一块里换成已暂停的说法与 warn 色调。 */
+  | { kind: "downloading"; progress: number; paused: boolean }
   | { kind: "ready" }
   /** started：开始下载过（不是排队时就取消的），已下载的文件留着。 */
   | { kind: "cancelled"; started: boolean }
@@ -195,16 +196,17 @@ export interface ModpackPanelProps {
   subscribe?: DiscoverSubscribe | null;
 }
 
-/** 「正在下载」文案里百分数的占位：百分数是与进度条同步平滑的文字节点（ui/SmoothPercent），按模板摆到它的位置上。 */
+/** 「正在下载」「已暂停」文案里百分数的占位：百分数是与进度条同步平滑的文字节点（ui/SmoothPercent），按模板摆到它的位置上。 */
 const PERCENT_SLOT = "\u0000";
 
 /**
- * 下载中的那一行字。百分数与下面的进度条走同一条平滑（同一个 track），不随每条进度事件跳字，也不在条还没走到时先报出数来。
- * 任务已经结束、只等新实例落地的那一小段没有 track，这时进度恒为满格，直接写字。
+ * 下载中的那一行字，暂停着时写已暂停。百分数与下面的进度条走同一条平滑（同一个 track），不随每条进度事件跳字，
+ * 也不在条还没走到时先报出数来。任务已经结束、只等新实例落地的那一小段没有 track，这时进度恒为满格，直接写字。
  */
-export function DownloadingLine({ progress, track }: { progress: number; track: string | undefined }) {
-  if (track === undefined) return <>{MODPACK_COPY.downloading(percent(progress))}</>;
-  const parts = MODPACK_COPY.downloading(PERCENT_SLOT).split(PERCENT_SLOT);
+export function DownloadingLine({ progress, track, paused }: { progress: number; track: string | undefined; paused: boolean }) {
+  const line = paused ? MODPACK_COPY.paused : MODPACK_COPY.downloading;
+  if (track === undefined) return <>{line(percent(progress))}</>;
+  const parts = line(PERCENT_SLOT).split(PERCENT_SLOT);
   if (parts.length !== 2) throw new Error(`整合包的下载文案里百分数应当恰好出现一次，实为 ${parts.length - 1} 次`);
   return (
     <>
@@ -282,13 +284,14 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
     switch (task.status) {
       case "queued":
         return { kind: "queued" };
-      // 暂停在下载任务页与快览里操作，这里照样按下载中画进度
       case "running":
+        return { kind: "downloading", progress: task.progress, paused: false };
+      // 暂停在下载任务页与快览里操作，这里与那几处说法、色调一致
       case "paused":
-        return { kind: "downloading", progress: task.progress };
+        return { kind: "downloading", progress: task.progress, paused: true };
       case "done":
         // 任务完成后还要写封面、固定、重扫实例，实例就绪才算装好
-        return created !== undefined && created.status === "ready" ? { kind: "ready" } : { kind: "downloading", progress: 1 };
+        return created !== undefined && created.status === "ready" ? { kind: "ready" } : { kind: "downloading", progress: 1, paused: false };
       case "cancelled":
         return { kind: "cancelled", started: task.startedAt !== null };
       case "failed":
@@ -513,11 +516,11 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
         <Appear>
           {progress !== null && (progress.kind === "queued" || progress.kind === "downloading") && (
             <div key="progress" className={styles.progress}>
-              <span className={styles.panelHint}>{progress.kind === "queued" ? MODPACK_COPY.queued : <DownloadingLine progress={progress.progress} track={task === null ? undefined : progressTrack(task)} />}</span>
+              <span className={styles.panelHint}>{progress.kind === "queued" ? MODPACK_COPY.queued : <DownloadingLine progress={progress.progress} track={task === null ? undefined : progressTrack(task)} paused={progress.paused} />}</span>
               {/* 排队是静态的空轨道，开跑后从 0 走起；同一个任务只增不减 */}
               <ProgressBar
                 value={progress.kind === "queued" ? 0 : progress.progress}
-                tone={progress.kind === "queued" ? "muted" : "info"}
+                tone={progress.kind === "queued" ? "muted" : progress.paused ? "warn" : "info"}
                 track={task === null ? undefined : progressTrack(task)}
                 label={MODPACK_COPY.title}
               />
