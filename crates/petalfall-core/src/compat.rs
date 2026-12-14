@@ -131,7 +131,7 @@ pub struct InstanceMatch {
     /// 装没装、要不要更新都要逐个存档看。其他资源类型为 `None`。
     pub world_copies: Option<Vec<InstalledCopy>>,
     /// 只在光影的矩阵里给出：实例能不能加载光影（版本带着 OptiFine，或启用着
-    /// [`SHADER_LOADER_MOD_IDS`] 里的 Mod）；其他资源类型为 `None`。
+    /// [`SHADER_LOADER_MOD_IDS`] 里的 Mod，或装着 Forge、mods 里启用着 OptiFine）；其他资源类型为 `None`。
     pub shader_loader: Option<bool>,
     /// 只在 Modrinth 上 Mod 的矩阵里给出：原生构建一份都用不上、实例能经 Sinytra Connector 跑这个工程的
     /// Fabric 构建时，经桥接要装的那一份（见 [`crate::connector`]）。判定（`state`、`compatibility`）仍按原生
@@ -151,6 +151,9 @@ pub struct BridgeMatch {
 /// 能加载光影包的 Mod 的 mod_id：Iris（Fabric、Quilt，以及 NeoForge 上的官方版）、Oculus（Iris 的 Forge 移植）、
 /// OptiFabric（让 Fabric 加载 OptiFine）。
 pub const SHADER_LOADER_MOD_IDS: [&str; 3] = ["iris", "oculus", "optifabric"];
+
+/// OptiFine 的 jar 里 mods.toml 写的 mod_id。
+const OPTIFINE_MOD_ID: &str = "optifine";
 
 /// 实例里一个已装 Mod 的平台来源。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1112,8 +1115,10 @@ impl Petalfall {
     /// 实例能不能加载光影：版本 JSON 带着 OptiFine，或 mods 目录里启用着能加载光影的 Mod。按 mod_id 认、不按平台
     /// 项目认，从 CurseForge 装的、手动放进来的、整合包自带的都算；Forge 上装的是 Oculus 而不是 Iris。
     ///
-    /// Forge 实例的 mods 里还可能放着 OptiFine 本身（与 Forge 一起安装的、手动放进去的）：Forge 会加载它，但它没有
-    /// Mod 描述文件、认不出 mod_id，只能读 jar 里 OptiFine 自己写的版本号认。
+    /// Forge 实例的 mods 里还可能放着 OptiFine 本身（与 Forge 一起安装的、手动放进去的），Forge 会加载它。1.20.1 这类
+    /// 新版的 jar 带着 mod_id 为 `optifine` 的 mods.toml；1.12.2 这类老版没有描述文件，只能读 jar 里 OptiFine 自己写的
+    /// 版本号认。Fabric 实例读同一个 jar 也会读出这个 mod_id，但 Fabric 不加载它，所以它不进 [`SHADER_LOADER_MOD_IDS`]，
+    /// 只在 Forge 上算。
     async fn has_shader_loader(
         &self,
         discovered: &DiscoveredVersion,
@@ -1136,10 +1141,12 @@ impl Petalfall {
         if !loaders.iter().any(|loader| loader == "forge") {
             return Ok(false);
         }
-        for jar in installed
-            .iter()
-            .filter(|installed| installed.enabled && installed.metadata.is_none())
-        {
+        for jar in installed.iter().filter(|installed| installed.enabled) {
+            match &jar.metadata {
+                Some(meta) if meta.mod_id == OPTIFINE_MOD_ID => return Ok(true),
+                Some(_) => continue,
+                None => {}
+            }
             match petalfall_install::optifine::jar_version(&jar.path).await {
                 Ok(Some(_)) => return Ok(true),
                 Ok(None) => {}
@@ -3719,8 +3726,8 @@ mod tests {
     }
 
     /// 光影的矩阵按 mod_id 认能加载光影的 Mod：Forge 上的 Oculus、Fabric 上的 Iris、版本里的 OptiFine 都算，
-    /// 停用的不算，没有卷宗也照样认；Forge 的 mods 里放着的 OptiFine 按 jar 里的版本号认，Fabric 不加载它，不算；
-    /// mods 里打不开的 jar 不影响判定。别的资源类型不给这一项。
+    /// 停用的不算，没有卷宗也照样认；Forge 的 mods 里放着的 OptiFine 新版按 mods.toml 的 mod_id、老版按 jar 里的版本号认，
+    /// Fabric 不加载它，不算；mods 里打不开的 jar 不影响判定。别的资源类型不给这一项。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn shader_matrix_recognises_shader_loaders_by_mod_id() {
         let server = MockServer::start().await;
@@ -3754,15 +3761,40 @@ mod tests {
         .await;
         put_instance(&mc, "forge-optifine", "1.20.1", FORGE_LIB).await;
         put_instance(&mc, "fabric-optifine", "1.20.1", FABRIC_LIB).await;
+        put_instance(
+            &mc,
+            "forge-optifine-legacy",
+            "1.12.2",
+            "net.minecraftforge:forge:1.12.2-14.23.5.2860",
+        )
+        .await;
         let mods = |id: &str| mc.join("versions").join(id).join("mods");
-        // OptiFine 的 jar 没有 Mod 描述文件，版本号写在 Config 类的常量池里。
-        let optifine_class: &[u8] = b"\x01\x00\x17OptiFine_1.20.1_HD_U_I6\x01";
+        // 照真实的 OptiFine_1.20.1_HD_U_I6.jar：带一份 mod_id 为 optifine 的 mods.toml，版本号写在 Config 类的常量池里。
+        let optifine_toml = b"modLoader=\"javafml\"
+loaderVersion=\"[14,)\"
+license=\"All rights reserved\"
+[[mods]]
+modId=\"optifine\"
+version=\"1.0.0\"
+displayName=\"OptiFine\"
+";
         for id in ["forge-optifine", "fabric-optifine"] {
             put_jar(
                 &mods(id).join("OptiFine_1.20.1_HD_U_I6.jar"),
-                &[("net/optifine/Config.class", optifine_class)],
+                &[
+                    ("META-INF/mods.toml", optifine_toml),
+                    (
+                        "notch/net/optifine/Config.class",
+                        b"\x01\x00\x17OptiFine_1.20.1_HD_U_I6\x01",
+                    ),
+                ],
             );
         }
+        // 1.12.2 的 OptiFine 没有描述文件，只有根上的 Config 类。
+        put_jar(
+            &mods("forge-optifine-legacy").join("OptiFine_1.12.2_HD_U_G5.jar"),
+            &[("Config.class", b"\x01\x00\x17OptiFine_1.12.2_HD_U_G5\x01")],
+        );
         put_file(mods("forge-plain").join("broken.jar"), b"not a zip").await;
         put_descriptor_jar(
             &mods("forge-oculus").join("oculus-mc1.20.1-1.8.0.jar"),
@@ -3815,6 +3847,7 @@ version=\"15.0.0\"
             ("forge-plain", false),
             ("optifine", true),
             ("forge-optifine", true),
+            ("forge-optifine-legacy", true),
             ("fabric-optifine", false),
         ] {
             assert_eq!(state_of(&shaders, id).shader_loader, Some(expected), "{id}");
