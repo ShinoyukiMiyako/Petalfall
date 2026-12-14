@@ -115,6 +115,7 @@ export interface UpdateCandidate {
 /**
  * 一条前置没有照办的说明：种类加参数，句子由 copy/dep-notes 按界面语言写。project 是工程标题，平台没给出标题时是工程标识；为 null 的是
  * 声明里没有工程标识。file_name 是声明它的那个文件。requirer_changed 只出自补装前置：name 在动手之前已更换版本或已移除。
+ * kept_existing 只出自安装与更新的结果，安装计划里没有：落盘前才认出实例里已有它，与 file_name 指定的版本比不出新旧。
  */
 export type SkipNoteDto =
   | { kind: "missing_project_id"; file_name: string }
@@ -123,6 +124,7 @@ export type SkipNoteDto =
   | { kind: "project_gone"; project: string }
   | { kind: "held_back"; project: string; file_name: string }
   | { kind: "pin_older_than_installed"; project: string; file_name: string }
+  | { kind: "kept_existing"; project: string; file_name: string }
   | { kind: "pin_incompatible"; project: string; file_name: string }
   | { kind: "optional" }
   | { kind: "incompatible"; file_name: string; project: string | null }
@@ -167,7 +169,7 @@ export interface InstalledCopy {
   file_name: string;
   version_id: string;
   version_number: string | null;
-  /** 数据包装在哪个存档（存档目录名，几个存档都有时取名字排在最前的）；其余类型为 null。 */
+  /** 数据包装在哪个存档（存档目录名）；其余类型为 null。 */
   world: string | null;
 }
 
@@ -179,7 +181,12 @@ export interface InstanceMatch {
   state: MatchState;
   compatibility: Compatibility;
   best_version: ModVersionInfo | null;
+  /** 数据包是 world_copies 的第一份。 */
   installed: InstalledCopy | null;
+  /**
+   * 只在数据包的矩阵里给出：各存档里认出的那一份，按存档文件夹名排序，哪个存档都没装时为空数组；其他资源类型为 null。
+   */
+  world_copies: InstalledCopy[] | null;
   /** 只在光影的矩阵里给出：实例能不能加载光影（版本带着 OptiFine，或启用着 Iris、Oculus、OptiFabric）；其他资源类型为 null。 */
   shader_loader: boolean | null;
   /**
@@ -214,6 +221,8 @@ export interface PlannedItem {
    * 版本 id、工程、平台、文件名与版本号可信，平台才有的字段为空，它的前置也没有展开。
    */
   delisted?: true;
+  /** 作者指定的版本比实例里那份新、安装时要换掉的旧文件；没有要换的不出现。没有它的前置安装时不动实例里已有的同一个 Mod。 */
+  replaces?: string;
 }
 
 /** 计划里某一项声明的可选前置：实例里还没有，装不装由玩家定。 */
@@ -296,10 +305,14 @@ export const modUpdateChangelog = (versionId: string, fileName: string, modVersi
  * 长任务：进度经 core-event 推送并带 task_id，可用 cancelTask(taskId) 取消。旧文件留作 `.old` 备份，可在变更历史里回滚。
  * gameDir 是入队那一刻的游戏目录，当前目录已经不是它时以 game_dir_changed 拒绝、什么都不动。新版本或它要补的前置不是 .jar
  * 时以 MOD_FILE_UNSUPPORTED_ERROR_CODE 拒绝，一个文件都不下。
- * 作为组合任务的一项调用时 step 给第几项（从 0 计），后端把它标在这次调用的每条事件上；单独调用不给。
+ * 作为组合任务的一项调用时 step 给第几项（从 0 计），后端把它标在这次调用的每条事件上；此时 fileName 已不在 mods 目录里（随前面
+ * 某个 Mod 的更新一并换掉，或已移除）就跳过这一项，返回 null。单独调用不给 step，文件不在就报错。
  */
-export const updateMod = (taskId: string, gameDir: string, versionId: string, fileName: string, modVersionId: string, step?: number): Promise<ModUpdateOutcomeDto> =>
-  invoke<ModUpdateOutcomeDto>("update_mod", { taskId, gameDir, versionId, fileName, modVersionId, step });
+export function updateMod(taskId: string, gameDir: string, versionId: string, fileName: string, modVersionId: string): Promise<ModUpdateOutcomeDto>;
+export function updateMod(taskId: string, gameDir: string, versionId: string, fileName: string, modVersionId: string, step: number): Promise<ModUpdateOutcomeDto | null>;
+export function updateMod(taskId: string, gameDir: string, versionId: string, fileName: string, modVersionId: string, step?: number): Promise<ModUpdateOutcomeDto | null> {
+  return invoke<ModUpdateOutcomeDto | null>("update_mod", { taskId, gameDir, versionId, fileName, modVersionId, step });
+}
 
 /** 某工程的版本列表。 */
 export interface ModVersionList {

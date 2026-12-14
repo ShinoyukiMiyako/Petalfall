@@ -27,6 +27,9 @@ export const PUBLISH_COPY = {
   retry: "重试",
   cancel: "取消",
   back: "上一步",
+  /** 底栏左侧，打开官网上「发布服务器整合包」一页。 */
+  docs: "查看使用文档",
+  docsFailed: "无法打开使用文档",
   nextToPublish: "下一步：密钥与发布",
   startPublish: "发布整合包",
   cancelPublish: "取消发布",

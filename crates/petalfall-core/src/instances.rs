@@ -16,13 +16,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use petalfall_base::error_with_causes;
 use petalfall_instance::{
     BrokenReason, BrokenVersion, DiscoveredVersion, Disposer, FileFault, IncompleteMarker,
-    InstanceContent, MarkerStore, PETALFALL_META_DIR, PinsViolation, VersionProbe, VersionScan,
-    VersionSettings, VersionSettingsStore, WorldEntry, check_instance_name, count_mod_files,
-    count_resource_packs, count_worlds, dir_footprint, discover_versions,
-    has_existing_mods_or_saves, is_backup_file_name, is_safe_instance_id, list_version_dirs,
-    list_worlds, probe_version, read_instance_content, resolve_isolation,
+    InstanceContent, LaunchHooks, LaunchHooksStore, MarkerStore, NameViolation, PETALFALL_META_DIR,
+    PinsViolation, VersionProbe, VersionScan, VersionSettings, VersionSettingsStore, WorldEntry,
+    check_instance_name, count_mod_files, count_resource_packs, count_worlds, dir_footprint,
+    discover_versions, has_existing_mods_or_saves, is_backup_file_name, is_safe_instance_id,
+    list_version_dirs, list_worlds, probe_version, read_instance_content, resolve_isolation,
 };
-use petalfall_launch::{QuickPlaySupport, quick_play_support};
+use petalfall_launch::{QuickPlaySupport, path_char_outside_code_page, quick_play_support};
 use petalfall_version::{LoaderInfo, VersionJson, identify_mc_version};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
@@ -107,6 +107,19 @@ pub struct InstanceSummary {
 pub enum InstanceVersion {
     Ready(ReadyVersion),
     Broken(BrokenReason),
+}
+
+impl InstanceVersion {
+    /// 实例的名字是否落在启动时交给 Java 的路径上：没有继承别的版本时客户端 jar 与 natives 就在 `versions/<名字>` 里，
+    /// 隔离时工作目录是它。落在路径上的名字含 Java 读不了的字符就一定启动不了。说不准的（损坏、读不出隔离）为 false。
+    pub fn name_is_on_java_path(&self) -> bool {
+        match self {
+            InstanceVersion::Ready(version) => {
+                version.bases.is_empty() || version.isolated == Some(true)
+            }
+            InstanceVersion::Broken(_) => false,
+        }
+    }
 }
 
 /// 版本 JSON 可用的实例。
@@ -287,6 +300,26 @@ impl Petalfall {
             })?;
         let dir = self.existing_instance_dir(id).await?;
         crate::cover_image::save_settings_and_prune(&dir, &settings).await
+    }
+
+    /// 读取实例的启动前后命令与环境变量；没设过时为默认值。
+    pub async fn launch_hooks(&self, id: &str) -> Result<LaunchHooks> {
+        let dir = self.existing_instance_dir(id).await?;
+        Ok(LaunchHooksStore::for_version_dir(&dir).load().await?)
+    }
+
+    /// 整份写入实例的启动前后命令与环境变量；任一项不合法报 [`InstanceError::InvalidSettings`]，不改动文件。
+    /// 与实例设置一样先以「使用」方式核对游戏目录的数据格式记号。
+    pub async fn set_launch_hooks(&self, id: &str, hooks: &LaunchHooks) -> Result<()> {
+        self.guard_game_dir(GuardMode::Use).await?;
+        hooks
+            .validate()
+            .map_err(|violation| InstanceError::InvalidSettings {
+                field: violation.field,
+                reason: violation.reason,
+            })?;
+        let dir = self.existing_instance_dir(id).await?;
+        Ok(LaunchHooksStore::for_version_dir(&dir).save(hooks).await?)
     }
 
     /// 版本 JSON 可用的实例；目录不在报未安装，JSON 缺失或损坏报 [`InstanceError::Broken`]。
@@ -478,21 +511,19 @@ impl Petalfall {
     ///
     /// 新名字按命名规则校验（不分大小写重名，自己除外）；有实例依赖它时拒绝，启动器自己落下、没人用的依赖版本
     /// 目录不算（`blocking_dependents`）。中途失败时把已经改掉的逐项改回去再报错。只处理文件；配置里的引用由调用方随后经 [`Petalfall::rename_instance_refs`] 同步。
+    /// 名字落在交给 Java 的路径上时，还要 Java 读得了（[`java_readable_name`]）。
     /// 改成之后依赖版本记录里的旧名随之去掉（见 [`forget_departed_base_version`]），新名不记：改名后的实例是玩家的。
     /// 先核对游戏目录的数据格式记号，规则同 [`Petalfall::set_instance_settings`]。
     pub async fn rename_instance_files(&self, old: &str, new: &str) -> Result<()> {
         self.guard_game_dir(GuardMode::Use).await?;
         let old_dir = self.existing_instance_dir(old).await?;
         let names = self.instance_names().await?;
-        check_instance_name(new, names.iter().map(String::as_str), Some(old)).map_err(
-            |violation| InstanceError::InvalidName {
-                name: new.to_owned(),
-                violation,
-            },
-        )?;
+        check_instance_name(new, names.iter().map(String::as_str), Some(old))
+            .map_err(|violation| invalid_name(new, violation))?;
         if old == new {
             return Ok(());
         }
+        self.check_readable_like(old, new).await?;
         let scan = discover_versions(self.game_dir()).await?;
         ensure_no_dependents(self.game_dir(), &scan, old).await?;
         let new_dir = self.instance_dir(new)?;
@@ -643,16 +674,78 @@ impl Petalfall {
         Ok(())
     }
 
-    /// 新建实例时的名称校验：命名规则 + 不分大小写不与现有实例重名。
+    /// 新建实例时的名称校验：命名规则 + 不分大小写不与现有实例重名 + Java 读得了。新建的实例自带客户端 jar 与 natives，
+    /// 隔不隔离名字都落在路径上，Java 读不了的名字装完也启动不了。
     pub async fn check_new_instance_name(&self, name: &str) -> Result<()> {
-        let names = self.instance_names().await?;
-        check_instance_name(name, names.iter().map(String::as_str), None).map_err(|violation| {
-            InstanceError::InvalidName {
-                name: name.to_owned(),
-                violation,
-            }
-        })?;
+        self.check_name_is_free(name).await?;
+        java_readable_name(name).map_err(|violation| invalid_name(name, violation))?;
         Ok(())
+    }
+
+    /// 复制实例 `id` 时副本的名称校验：同新建，只是 Java 读不了的名字按副本实际的去处定：副本带着原实例的版本 JSON 与
+    /// 隔离设置，原实例的名字不在路径上的，副本的也不在。
+    pub async fn check_clone_name(&self, id: &str, name: &str) -> Result<()> {
+        self.check_name_is_free(name).await?;
+        self.check_readable_like(id, name).await
+    }
+
+    async fn check_name_is_free(&self, name: &str) -> Result<()> {
+        let names = self.instance_names().await?;
+        check_instance_name(name, names.iter().map(String::as_str), None)
+            .map_err(|violation| invalid_name(name, violation))?;
+        Ok(())
+    }
+
+    /// 把 `name` 用在与现有实例 `id` 同样布局的实例上：名字确定落在交给 Java 的路径上、Java 又读不了时报错。
+    /// 不在路径上的照常放行，界面另给提示。
+    async fn check_readable_like(&self, id: &str, name: &str) -> Result<()> {
+        match java_readable_name(name) {
+            Err(violation) if self.name_is_on_java_path(id).await? => {
+                Err(invalid_name(name, violation).into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// 实例的名字是否落在启动时交给 Java 的路径上，口径同 [`InstanceVersion::name_is_on_java_path`]。
+    async fn name_is_on_java_path(&self, id: &str) -> Result<bool> {
+        let VersionProbe::Found(version) = probe_version(self.game_dir(), id).await? else {
+            return Ok(false);
+        };
+        let inherits = version
+            .json
+            .inherits_from
+            .as_deref()
+            .is_some_and(|parent| !parent.trim().is_empty());
+        if !inherits {
+            return Ok(true);
+        }
+        let settings = self.version_settings(id).await?;
+        let resolved = self
+            .resolve_working_dir_from(
+                id,
+                settings.isolation,
+                version.has_mod_loader(),
+                version.is_release(),
+            )
+            .await?;
+        Ok(resolved.isolated)
+    }
+}
+
+/// 名字里有没有 Java 读不了的字符。启动时 `versions/<名字>` 下的路径要过的是同一个函数，这里说读得了，启动时就不会
+/// 因为实例名报 `path_unsupported`。
+pub(crate) fn java_readable_name(name: &str) -> std::result::Result<(), NameViolation> {
+    match path_char_outside_code_page(Path::new(name)) {
+        Some(ch) => Err(NameViolation::UnreadableByJava(ch)),
+        None => Ok(()),
+    }
+}
+
+fn invalid_name(name: &str, violation: NameViolation) -> InstanceError {
+    InstanceError::InvalidName {
+        name: name.to_owned(),
+        violation,
     }
 }
 
@@ -1581,7 +1674,6 @@ pub(crate) mod tests {
     use crate::config::PetalfallConfig;
     use petalfall_instance::{
         IncompleteKind, IncompleteOutcome, InstallSpec, IsolationOverride, IsolationPolicy,
-        NameViolation,
     };
     use serde_json::json;
     use std::sync::Mutex;
@@ -1677,6 +1769,7 @@ pub(crate) mod tests {
                         loader: None,
                         loader_version: None,
                         use_template: false,
+                        optifine: None,
                     },
                 },
                 42,
@@ -2272,6 +2365,7 @@ pub(crate) mod tests {
                 loader: Some("fabric".into()),
                 loader_version: Some("0.16.10".into()),
                 use_template: false,
+                optifine: None,
             })
             .await
             .unwrap();
@@ -2397,6 +2491,7 @@ pub(crate) mod tests {
                 loader: None,
                 loader_version: None,
                 use_template: false,
+                optifine: None,
             })
             .await
             .unwrap();
@@ -2600,13 +2695,13 @@ pub(crate) mod tests {
 
     /// 收下装上订阅器之后当前线程打出的日志（不带颜色）。
     #[derive(Clone)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
+    pub(crate) struct Captured(Arc<Mutex<Vec<u8>>>);
 
     impl Captured {
         /// tracing-core 只登记着一个调度器时，日志点头一回被走到就按走到它的那条线程的默认调度器定兴趣并全局缓存：
         /// 并行的别的用例先走到同一个日志点，会把它缓存成「不启用」。先常驻登记一个级别上限为 OFF 的调度器，兴趣就
         /// 按所有存活的调度器合起来算。
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             use tracing_subscriber::layer::SubscriberExt as _;
             static GATE: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
             GATE.get_or_init(|| {
@@ -2619,7 +2714,7 @@ pub(crate) mod tests {
         }
 
         /// 在当前线程上装一个把日志写到这里的订阅器，守卫放掉时卸下。
-        fn install(&self) -> tracing::subscriber::DefaultGuard {
+        pub(crate) fn install(&self) -> tracing::subscriber::DefaultGuard {
             let writer = self.clone();
             tracing::subscriber::set_default(
                 tracing_subscriber::fmt()
@@ -2630,7 +2725,7 @@ pub(crate) mod tests {
             )
         }
 
-        fn lines_with(&self, needle: &str) -> Vec<String> {
+        pub(crate) fn lines_with(&self, needle: &str) -> Vec<String> {
             String::from_utf8(self.0.lock().unwrap().clone())
                 .unwrap()
                 .lines()
@@ -4031,6 +4126,55 @@ pub(crate) mod tests {
                 ..
             })
         ));
+    }
+
+    /// 新建的实例名字总落在交给 Java 的路径上，读不了的不收；改名与复制看现有实例的布局：自带客户端 jar 的、隔离的不收，
+    /// 继承原版又不隔离的照收，它启动时路径上没有自己的名字。
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn names_java_cannot_read_are_refused_only_where_they_reach_the_launch_path() {
+        let name = "Sky\u{20BB7}";
+        // 系统代码页切成 UTF-8 的机器上什么名字都读得了。
+        let Err(expected) = java_readable_name(name) else {
+            return;
+        };
+        let refused = |result: Result<()>| match result {
+            Err(CoreError::Instance(InstanceError::InvalidName { violation, .. })) => {
+                assert_eq!(violation, expected)
+            }
+            other => panic!("应报名称里有 Java 读不了的字符，实际：{other:?}"),
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let mut petalfall = petalfall_at(tmp.path());
+        petalfall.set_isolation_policy(IsolationPolicy::Disabled);
+        let game = petalfall.game_dir().to_path_buf();
+        write_version(&game, "1.21.1", &vanilla_json("1.21.1"));
+        write_version(&game, "shared", &fabric_json("shared", "1.21.1"));
+        let isolated = write_version(&game, "isolated", &fabric_json("isolated", "1.21.1"));
+        std::fs::create_dir_all(isolated.join("saves").join("world")).unwrap();
+        write_version(&game, "own", &vanilla_json("own"));
+
+        let listed: BTreeMap<String, bool> = petalfall
+            .list_instances()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|one| (one.id, one.version.name_is_on_java_path()))
+            .collect();
+        assert!(listed["own"] && listed["isolated"] && !listed["shared"]);
+
+        refused(petalfall.check_new_instance_name(name).await);
+        for id in ["own", "isolated"] {
+            refused(petalfall.check_clone_name(id, name).await);
+            refused(petalfall.rename_instance_files(id, name).await);
+            assert!(game.join("versions").join(id).is_dir(), "{id} 应原样留着");
+        }
+        petalfall.check_clone_name("shared", name).await.unwrap();
+        petalfall
+            .rename_instance_files("shared", name)
+            .await
+            .unwrap();
+        assert!(game.join("versions").join(name).is_dir());
     }
 
     // ---- 游戏目录的数据格式记号 ----

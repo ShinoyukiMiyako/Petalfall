@@ -33,6 +33,8 @@ it("列举用半角逗号，密钥号可缺", () => {
   expect(SIGNED_SYNC_NOTICE_COPY.notice.newGroups(["HD textures", "Minimap"])).toBe(
     "The manifest adds new optional groups: HD textures, Minimap. The server owner's defaults have been applied. You can change this on the modpack card.",
   );
+  expect(SIGNED_SYNC_NOTICE_COPY.groupsAdded(["HD textures"])).toBe("Optional group to add: HD textures");
+  expect(SIGNED_SYNC_NOTICE_COPY.groupsRemoved(["HD textures", "Minimap"])).toBe("Optional groups to remove: HD textures, Minimap");
   expect(SIGNED_SYNC_NOTICE_COPY.blockBody.needs_newer_launcher(["sync@2", "delta@1"])).toBe(
     `This modpack's manifest can only be applied by a newer version of ${APP_NAME_EN} (required capabilities: sync@2, delta@1). Update ${APP_NAME_EN} first.`,
   );

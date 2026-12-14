@@ -24,7 +24,7 @@ import s from "./onboarding.module.css";
 const VISIBLE_RUNTIMES = 4;
 
 function byVersionDesc(a: JavaInstallationDto, b: JavaInstallationDto): number {
-  return b.version.major - a.version.major || b.version.minor - a.version.minor || b.version.security - a.version.security || a.path.localeCompare(b.path);
+  return b.version.major - a.version.major || b.version.minor - a.version.minor || b.version.security - a.version.security || b.version.patch - a.version.patch || a.path.localeCompare(b.path);
 }
 
 function RuntimeRows({ runtimes }: { runtimes: readonly JavaInstallationDto[] }) {

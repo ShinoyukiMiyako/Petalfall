@@ -1,5 +1,6 @@
-//! 从其他启动器导入实例（Prism Launcher、MultiMC、Modrinth App、CurseForge），以及把 PCL、HMCL 为各版本单独设置的
-//! 启动参数读进落樱的实例设置。只读来源启动器的文件，不改它们。导入复用整合包导入的落盘流程（见 `import`）。
+//! 从其他启动器导入实例（Prism Launcher、MultiMC、Modrinth App、CurseForge，以及官方启动器的安装配置），以及把 PCL、
+//! HMCL 为各版本单独设置的启动参数读进落樱的实例设置。只读来源启动器的文件，不改它们。导入复用整合包导入的落盘流程
+//! （见 `import`）。
 
 mod curseforge;
 #[cfg(test)]
@@ -7,6 +8,7 @@ mod e2e_tests;
 mod hmcl;
 mod import;
 mod modrinth_app;
+mod official;
 mod pcl;
 mod prism;
 mod reason;
@@ -14,13 +16,16 @@ mod settings_migrate;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
+use petalfall_base::retry::RetryPolicy;
 use petalfall_instance::settings::{
     MEMORY_MIN_MB, MEMORY_STEP_MB, RESOLUTION_HEIGHT, RESOLUTION_WIDTH,
 };
 use petalfall_instance::{IsolationOverride, JavaSelection, Resolution, VersionSettings};
 use petalfall_modpack::PackLoader;
+use petalfall_version::LatestVersions;
 use serde::{Deserialize, Serialize};
 use serde_json::error::Category;
 
@@ -29,6 +34,7 @@ use crate::facade::Petalfall;
 use crate::failure::FailureReason;
 
 pub use import::{ForeignImportOutcome, PreparedForeignImport};
+pub(crate) use prism::{Patches, read_exported_instance};
 pub use reason::{
     ExpectedType, ForeignInvalidReason, ForeignUnsupportedReason, IgnoredReason, JsonFault,
     JsonProblem, UnsupportedComponent,
@@ -48,6 +54,9 @@ pub enum ForeignLauncher {
     ModrinthApp,
     #[serde(rename = "curseforge")]
     CurseForge,
+    /// 官方启动器（Minecraft Launcher）。
+    #[serde(rename = "official")]
+    Official,
 }
 
 impl ForeignLauncher {
@@ -58,6 +67,24 @@ impl ForeignLauncher {
             Self::MultiMc => "MultiMC",
             Self::ModrinthApp => "Modrinth App",
             Self::CurseForge => "CurseForge",
+            Self::Official => "Minecraft Launcher",
+        }
+    }
+}
+
+/// 官方启动器列安装配置的文件：都在 `.minecraft` 下，微软商店版写的是另一个名字。serde 名即 IPC 里的取值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfilesFile {
+    Standard,
+    MicrosoftStore,
+}
+
+impl ProfilesFile {
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Self::Standard => "launcher_profiles.json",
+            Self::MicrosoftStore => "launcher_profiles_microsoft_store.json",
         }
     }
 }
@@ -66,13 +93,19 @@ impl ForeignLauncher {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ForeignInstanceRef {
     /// Prism、MultiMC、CurseForge：实例文件夹（含 instance.cfg 与 mmc-pack.json，或 minecraftinstance.json）。
-    /// `launcher` 不会是 ModrinthApp。
+    /// `launcher` 不会是 ModrinthApp 或 Official。
     Folder {
         launcher: ForeignLauncher,
         dir: PathBuf,
     },
     /// Modrinth App：设置目录（含 app.db）与实例在库里的 `path` 列（profiles 下的文件夹名）。
     ModrinthApp { data_dir: PathBuf, profile: String },
+    /// 官方启动器：`.minecraft`、列安装配置的那份文件与配置在文件里的键。
+    Official {
+        data_dir: PathBuf,
+        file: ProfilesFile,
+        profile: String,
+    },
 }
 
 impl ForeignInstanceRef {
@@ -81,8 +114,37 @@ impl ForeignInstanceRef {
         match self {
             Self::Folder { launcher, .. } => *launcher,
             Self::ModrinthApp { .. } => ForeignLauncher::ModrinthApp,
+            Self::Official { .. } => ForeignLauncher::Official,
         }
     }
+}
+
+/// 官方启动器的安装配置选的版本。serde 名即 IPC 里的取值。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileKind {
+    /// 「最新版本」：随官方启动器更新到最新的正式版。
+    LatestRelease,
+    /// 「最新快照」。
+    LatestSnapshot,
+    /// 指定了版本。
+    Custom,
+}
+
+/// 来源实例是官方启动器的安装配置时多带的信息。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LauncherProfile {
+    pub kind: ProfileKind,
+    /// 最近游玩的时刻，文件里的原样（ISO 8601）；没玩过为 None。几个配置共用游戏文件夹时，界面据此决定存档随哪个导入。
+    pub last_used: Option<String>,
+}
+
+/// 读不出的是官方启动器的一个安装配置时，指认它的键、名字与版本类型。默认的两个配置名字是空的，界面按类型称呼。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProfileLabel {
+    pub id: String,
+    pub name: String,
+    pub kind: ProfileKind,
 }
 
 /// 读到了、但落樱不迁移的一项设置。
@@ -117,10 +179,10 @@ pub struct ForeignLaunchSettings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForeignInstance {
     pub source: ForeignInstanceRef,
-    /// 来源里的显示名（新实例名的默认值）。
+    /// 来源里的显示名（新实例名的默认值）。官方启动器默认的两个配置是空串，界面按 `profile` 的类型称呼。
     pub name: String,
     /// 要复制进新实例的游戏文件夹：Prism 为 `<实例>/minecraft` 或 `<实例>/.minecraft`，CurseForge 为实例文件夹，
-    /// Modrinth App 为 `profiles/<path>`。
+    /// Modrinth App 为 `profiles/<path>`，官方启动器为配置的 `gameDir`（没设时是 `.minecraft` 本身）。
     pub game_dir: PathBuf,
     /// 复制时额外跳过的顶层项（文件或目录名，不分大小写），如 CurseForge 的 `minecraftinstance.json`。
     pub skip_top_level: Vec<String>,
@@ -130,13 +192,18 @@ pub struct ForeignInstance {
     pub settings: ForeignLaunchSettings,
     /// 来源里有、落樱不导入的组件（如 OptiFine 的 jar 修改、LiteLoader、patches 里的自定义组件）。不为空时仍可导入。
     pub unsupported: Vec<UnsupportedComponent>,
+    /// 官方启动器的安装配置才有。
+    pub profile: Option<LauncherProfile>,
 }
 
 /// 来源里一个读不出的实例（或整个来源读不出时的根目录）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForeignBroken {
+    /// 实例文件夹、来源根目录，或读不出的安装配置的游戏文件夹。
     pub dir: PathBuf,
     pub reason: FailureReason,
+    /// 读不出的是官方启动器的安装配置时指认它；按文件夹认的来源为 None，界面显示文件夹名。
+    pub profile: Option<ProfileLabel>,
 }
 
 /// 一个来源启动器的扫描结果。
@@ -432,6 +499,37 @@ pub(crate) fn join_jvm_args(args: &[String]) -> String {
     joined
 }
 
+/// 来源指定的 Java 是目录还是可执行文件没有定论（CurseForge 的 `javaDirOverride`、官方启动器的 `javaDir`）：是名为
+/// `java.exe`、`javaw.exe` 的文件就用它；是目录就依次找 `bin\javaw.exe`、`bin\java.exe`。相对路径与不存在的路径原样
+/// 交回，由映射一步说明为什么不迁移。阻塞。
+pub(super) fn java_executable(path: &Path) -> std::result::Result<PathBuf, IgnoredReason> {
+    if !path.is_absolute() {
+        return Ok(path.to_owned());
+    }
+    if path.is_dir() {
+        let bin = path.join("bin");
+        return ["javaw.exe", "java.exe"]
+            .into_iter()
+            .map(|exe| bin.join(exe))
+            .find(|exe| exe.is_file())
+            .ok_or_else(|| IgnoredReason::JavaNotInFolder {
+                path: path.to_owned(),
+            });
+    }
+    if path.is_file() {
+        let is_java = path.file_name().is_some_and(|file| {
+            let file = file.to_string_lossy();
+            file.eq_ignore_ascii_case("java.exe") || file.eq_ignore_ascii_case("javaw.exe")
+        });
+        if !is_java {
+            return Err(IgnoredReason::NotJava {
+                path: path.to_owned(),
+            });
+        }
+    }
+    Ok(path.to_owned())
+}
+
 /// 一个版本目录里 PCL 或 HMCL 的版本设置：两份都有时取文件修改时间较新的一份（一样新时取 PCL）；都没有为
 /// `Ok(None)`。任一份读不出即报错。阻塞。
 pub(crate) fn read_launcher_settings(
@@ -494,6 +592,10 @@ enum FolderShape {
     CurseForgeRoot,
     /// 子文件夹里有 instance.cfg：Prism 系放实例的文件夹。上一级是 MultiMC 的数据目录时为 MultiMC，否则为 Prism。
     PrismInstances(ForeignLauncher),
+    /// 含 launcher_profiles.json 或微软商店版的同类文件：官方启动器的 `.minecraft`。
+    OfficialData,
+    /// 含 PCL、HMCL 这类启动器为 Forge 安装器放的 launcher_profiles.json：那个启动器的游戏目录。
+    GameDirectory,
 }
 
 /// 按 [`Petalfall::scan_foreign_folder`] 文档里的顺序认文件夹；都不是为 `Ok(None)`。列不出子文件夹时报错。阻塞。
@@ -532,6 +634,15 @@ fn classify_folder(path: &Path) -> io::Result<Option<FolderShape>> {
             .unwrap_or(ForeignLauncher::Prism);
         return Ok(Some(FolderShape::PrismInstances(launcher)));
     }
+    // 排在最后：别的启动器为了让 Forge 安装器能用，也会在自己的游戏目录里放一份 launcher_profiles.json。认得出是
+    // 这样放的，就不当作官方启动器：那里的版本切换游戏目录后直接是实例，PCL、HMCL 的版本设置也只在那条路上迁移。
+    if official::holds_profiles(path) {
+        return Ok(Some(if official::holds_placeholder_profiles(path) {
+            FolderShape::GameDirectory
+        } else {
+            FolderShape::OfficialData
+        }));
+    }
     Ok(None)
 }
 
@@ -559,20 +670,46 @@ fn default_roots() -> Vec<(ForeignLauncher, PathBuf)> {
             .into_iter()
             .map(|root| (ForeignLauncher::CurseForge, root)),
     );
+    roots.extend(
+        official::default_roots()
+            .into_iter()
+            .map(|root| (ForeignLauncher::Official, root)),
+    );
     roots
 }
 
-/// 扫一个默认位置。阻塞。
-fn scan_default_root(launcher: ForeignLauncher, root: &Path) -> Result<ForeignSource> {
-    match launcher {
-        ForeignLauncher::Prism | ForeignLauncher::MultiMc => prism::scan_root(launcher, root),
-        ForeignLauncher::ModrinthApp => modrinth_app::scan_root(root),
-        ForeignLauncher::CurseForge => curseforge::scan_root(root),
+/// 阻塞线程上读完的一个来源。官方启动器选「最新」的配置还要按版本清单定下版本，读完交回异步一侧接着做。
+#[derive(Debug)]
+enum Scanned {
+    Done(ForeignSource),
+    Official(official::Scan),
+}
+
+#[cfg(test)]
+impl Scanned {
+    /// 按文件夹认的来源读完就是结果。
+    fn done(self) -> ForeignSource {
+        match self {
+            Self::Done(source) => source,
+            Self::Official(scan) => panic!("读到的是官方启动器的配置：{scan:?}"),
+        }
     }
 }
 
+/// 扫一个默认位置。阻塞。
+fn scan_default_root(launcher: ForeignLauncher, root: &Path) -> Result<Scanned> {
+    Ok(match launcher {
+        ForeignLauncher::Prism | ForeignLauncher::MultiMc => {
+            Scanned::Done(prism::scan_root(launcher, root)?)
+        }
+        ForeignLauncher::ModrinthApp => Scanned::Done(modrinth_app::scan_root(root)?),
+        ForeignLauncher::CurseForge => Scanned::Done(curseforge::scan_root(root)?),
+        ForeignLauncher::Official => Scanned::Official(official::scan_root(root)?),
+    })
+}
+
 /// 读用户选的文件夹。阻塞。
-fn scan_folder(path: &Path) -> Result<ForeignSource> {
+fn scan_folder(path: &Path) -> Result<Scanned> {
     let shape = classify_folder(path).map_err(|source| petalfall_base::Error::Io {
         path: path.to_owned(),
         source,
@@ -584,13 +721,24 @@ fn scan_folder(path: &Path) -> Result<ForeignSource> {
         });
     };
     Ok(match shape {
-        FolderShape::PrismInstance => single_instance(path, prism::read_instance(None, path)?),
-        FolderShape::CurseForgeInstance => single_instance(path, curseforge::read_instance(path)?),
-        FolderShape::ModrinthAppData => modrinth_app::scan_root(path)?,
-        FolderShape::PrismData(launcher) | FolderShape::PrismInstances(launcher) => {
-            prism::scan_root(launcher, path)?
+        FolderShape::PrismInstance => {
+            Scanned::Done(single_instance(path, prism::read_instance(None, path)?))
         }
-        FolderShape::CurseForgeRoot => curseforge::scan_root(path)?,
+        FolderShape::CurseForgeInstance => {
+            Scanned::Done(single_instance(path, curseforge::read_instance(path)?))
+        }
+        FolderShape::ModrinthAppData => Scanned::Done(modrinth_app::scan_root(path)?),
+        FolderShape::PrismData(launcher) | FolderShape::PrismInstances(launcher) => {
+            Scanned::Done(prism::scan_root(launcher, path)?)
+        }
+        FolderShape::CurseForgeRoot => Scanned::Done(curseforge::scan_root(path)?),
+        FolderShape::OfficialData => Scanned::Official(official::scan_root(path)?),
+        FolderShape::GameDirectory => {
+            return Err(CoreError::ForeignInstanceUnsupported {
+                dir: path.to_owned(),
+                reason: ForeignUnsupportedReason::GameDirectory,
+            });
+        }
     })
 }
 
@@ -624,39 +772,163 @@ fn broken_source(launcher: ForeignLauncher, root: PathBuf, err: &CoreError) -> F
         broken: vec![ForeignBroken {
             dir: root,
             reason: FailureReason::from(err),
+            profile: None,
         }],
     }
 }
 
+/// 阻塞线程上按引用读到的一个实例；官方启动器的配置交回异步一侧定版本，理由同 [`Scanned`]。
+enum Read {
+    Done(ForeignInstance),
+    Official(official::Profile),
+}
+
 /// 按引用读一个实例。阻塞。
-fn read_instance(source: &ForeignInstanceRef) -> Result<ForeignInstance> {
-    match source {
+fn read_instance(source: &ForeignInstanceRef) -> Result<Read> {
+    let not_by_folder = |dir: &PathBuf, reason| CoreError::ForeignInstanceUnsupported {
+        dir: dir.clone(),
+        reason,
+    };
+    Ok(match source {
         ForeignInstanceRef::Folder {
             launcher: launcher @ (ForeignLauncher::Prism | ForeignLauncher::MultiMc),
             dir,
-        } => prism::read_instance(Some(*launcher), dir),
+        } => Read::Done(prism::read_instance(Some(*launcher), dir)?),
         ForeignInstanceRef::Folder {
             launcher: ForeignLauncher::CurseForge,
             dir,
-        } => curseforge::read_instance(dir),
+        } => Read::Done(curseforge::read_instance(dir)?),
         ForeignInstanceRef::Folder {
             launcher: ForeignLauncher::ModrinthApp,
             dir,
-        } => Err(CoreError::ForeignInstanceUnsupported {
-            dir: dir.clone(),
-            reason: ForeignUnsupportedReason::ModrinthByFolder,
-        }),
-        ForeignInstanceRef::ModrinthApp { data_dir, profile } => {
-            modrinth_app::read_instance(data_dir, profile)
+        } => {
+            return Err(not_by_folder(
+                dir,
+                ForeignUnsupportedReason::ModrinthByFolder,
+            ));
         }
+        ForeignInstanceRef::Folder {
+            launcher: ForeignLauncher::Official,
+            dir,
+        } => {
+            return Err(not_by_folder(
+                dir,
+                ForeignUnsupportedReason::OfficialByFolder,
+            ));
+        }
+        ForeignInstanceRef::ModrinthApp { data_dir, profile } => {
+            Read::Done(modrinth_app::read_instance(data_dir, profile)?)
+        }
+        ForeignInstanceRef::Official {
+            data_dir,
+            file,
+            profile,
+        } => Read::Official(official::read_profile(data_dir, *file, profile)?),
+    })
+}
+
+/// 「最新」配置定版本用的结论留多久。扫描、选文件夹、预览与导入常在几分钟里接连发生，各取一次清单只是重复等；
+/// 新版本按周发布，几分钟的陈旧无碍。
+const LATEST_VERSIONS_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// 版本清单里的最新正式版与最新快照，连同取到的时刻。放在门面上随快照共享；只记取到的，取不到时下次照常再取。
+#[derive(Default)]
+pub(crate) struct LatestVersionsCache(Mutex<Option<(Instant, LatestVersions)>>);
+
+impl LatestVersionsCache {
+    fn get(&self, now: Instant) -> Option<LatestVersions> {
+        // 锁里只有一份可整个换掉的值，中毒时照常读写。
+        let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        held.as_ref()
+            .filter(|(at, _)| now.saturating_duration_since(*at) < LATEST_VERSIONS_TTL)
+            .map(|(_, latest)| latest.clone())
+    }
+
+    fn put(&self, now: Instant, latest: LatestVersions) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some((now, latest));
     }
 }
 
 impl Petalfall {
+    /// 版本清单里此刻的最新正式版与最新快照，给官方启动器里选「最新」的配置定版本。取到的在门面上留
+    /// [`LATEST_VERSIONS_TTL`]，扫描、预览与导入共用。取清单只问一次，连接与首字节各等 3 秒：扫描要等各来源一起返回，
+    /// 离线时按默认的几轮退避重试会把别的来源一起拖住，而取不到只是把这些配置列为读不出。
+    async fn latest_versions(&self) -> Result<LatestVersions> {
+        if let Some(latest) = self.official_latest.get(Instant::now()) {
+            return Ok(latest);
+        }
+        let http = self.gate_http(crate::pack_gate::GATE_FIRST_BYTE_BUDGET)?;
+        let once = RetryPolicy {
+            max_attempts: 1,
+            ..RetryPolicy::default()
+        };
+        let latest = self.fetch_manifest_with(&http, &once).await?.latest;
+        self.official_latest.put(Instant::now(), latest.clone());
+        Ok(latest)
+    }
+
+    /// 给官方启动器的配置定版本：指定了版本的原样交出；选「最新」的按版本清单定，清单取不到时这些配置连同原因列进
+    /// `broken`，指定了版本的照常列出。只在有选「最新」的配置时才取清单。
+    async fn finish_official(&self, scan: official::Scan) -> ForeignSource {
+        let official::Scan {
+            root,
+            profiles,
+            mut broken,
+        } = scan;
+        let mut instances = Vec::with_capacity(profiles.len());
+        let mut waiting = Vec::new();
+        for profile in profiles {
+            match profile.into_pinned() {
+                Ok(instance) => instances.push(instance),
+                Err(profile) => waiting.push(*profile),
+            }
+        }
+        if !waiting.is_empty() {
+            match self.latest_versions().await {
+                Ok(latest) => {
+                    for profile in waiting {
+                        let label = profile.label();
+                        let dir = profile.game_dir().to_owned();
+                        match profile.pin(&latest) {
+                            Ok(instance) => instances.push(instance),
+                            Err(err) => broken.push(official::broken(dir, label, &err)),
+                        }
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        root = %root.display(),
+                        error = %petalfall_base::error_with_causes(&err),
+                        "取不到版本清单，官方启动器里选最新版本的配置无法定下版本"
+                    );
+                    for profile in waiting {
+                        let label = profile.label();
+                        broken.push(official::broken(profile.game_dir().to_owned(), label, &err));
+                    }
+                }
+            }
+        }
+        ForeignSource {
+            launcher: ForeignLauncher::Official,
+            root,
+            instances,
+            broken,
+        }
+    }
+
+    async fn finish_scan(&self, scanned: Scanned) -> ForeignSource {
+        match scanned {
+            Scanned::Done(source) => source,
+            Scanned::Official(scan) => self.finish_official(scan).await,
+        }
+    }
+
     /// 扫各家的默认位置（不存在的跳过）。各来源互不牵连：一个来源整体读不出（库打不开、cfg 读不懂）时，
-    /// 该来源照样返回，`instances` 为空，`broken` 里一条记根目录与原因。各来源在阻塞线程上并发读。
+    /// 该来源照样返回，`instances` 为空，`broken` 里一条记根目录与原因。各来源在阻塞线程上并发读；官方启动器里
+    /// 选「最新」的配置读完后再取版本清单定版本。
     pub async fn scan_foreign_launchers(&self) -> Vec<ForeignSource> {
-        // 找默认位置只看环境变量与几个文件在不在；它的线程异常结束是程序缺陷，没有可归到的来源，照原样抛出。
+        // 找默认位置只看环境变量、几个文件在不在与官方启动器的配置文件是不是占位文件；它的线程异常结束是程序缺陷，
+        // 没有可归到的来源，照原样抛出。
         let roots = match tokio::task::spawn_blocking(default_roots).await {
             Ok(roots) => roots,
             Err(join) => std::panic::resume_unwind(join.into_panic()),
@@ -677,7 +949,7 @@ impl Petalfall {
                 .map_err(CoreError::from)
                 .and_then(|scanned| scanned);
             sources.push(match scanned {
-                Ok(source) => sort_instances(source),
+                Ok(scanned) => sort_instances(self.finish_scan(scanned).await),
                 Err(err) => {
                     tracing::warn!(
                         launcher = launcher.display_name(),
@@ -695,8 +967,10 @@ impl Petalfall {
     /// 读用户选的文件夹，按下面的顺序认：含 `instance.cfg` → Prism 系单个实例；含 `minecraftinstance.json` →
     /// CurseForge 单个实例；含 `app.db` → Modrinth App 设置目录；含 `prismlauncher.cfg` / `polymc.cfg` → Prism，
     /// 含 `multimc.cfg` → MultiMC；含 `Instances` 子目录或子文件夹里有 `minecraftinstance.json` → CurseForge；
-    /// 子文件夹里有 `instance.cfg` → Prism 系的实例目录。都不是报 `ForeignInstanceUnsupported`（原因「未识别出其他
-    /// 启动器的实例」）。路径须为绝对路径。
+    /// 子文件夹里有 `instance.cfg` → Prism 系的实例目录；含 `launcher_profiles.json` 或微软商店版的同类文件 → 官方
+    /// 启动器的 `.minecraft`，其中的 `launcher_profiles.json` 是 PCL、HMCL 这类启动器放的占位文件时报
+    /// `ForeignInstanceUnsupported`（原因 [`ForeignUnsupportedReason::GameDirectory`]）。都不是报
+    /// `ForeignInstanceUnsupported`（原因「未识别出其他启动器的实例」）。路径须为绝对路径。
     pub async fn scan_foreign_folder(&self, path: &Path) -> Result<ForeignSource> {
         if !path.is_absolute() {
             return Err(CoreError::ForeignInstanceUnsupported {
@@ -705,17 +979,24 @@ impl Petalfall {
             });
         }
         let path = path.to_owned();
-        let source = tokio::task::spawn_blocking(move || scan_folder(&path)).await??;
-        Ok(sort_instances(source))
+        let scanned = tokio::task::spawn_blocking(move || scan_folder(&path)).await??;
+        Ok(sort_instances(self.finish_scan(scanned).await))
     }
 
-    /// 按引用读一个实例（分派到各家的 read_instance，阻塞读放进 spawn_blocking）。
+    /// 按引用读一个实例（分派到各家的 read_instance，阻塞读放进 spawn_blocking）。官方启动器里选「最新」的配置按
+    /// 此刻的版本清单定版本，清单取不到时报那个错误。
     pub async fn read_foreign_instance(
         &self,
         source: &ForeignInstanceRef,
     ) -> Result<ForeignInstance> {
         let source = source.clone();
-        tokio::task::spawn_blocking(move || read_instance(&source)).await?
+        match tokio::task::spawn_blocking(move || read_instance(&source)).await?? {
+            Read::Done(instance) => Ok(instance),
+            Read::Official(profile) => match profile.into_pinned() {
+                Ok(instance) => Ok(instance),
+                Err(profile) => (*profile).pin(&self.latest_versions().await?),
+            },
+        }
     }
 }
 
@@ -1227,6 +1508,57 @@ mod tests {
         );
     }
 
+    /// PCL、HMCL 为 Forge 安装器放的 launcher_profiles.json（PCL 的游戏目录里跑过 Forge 安装器后还会多一个 forge
+    /// 配置）：按那个启动器的游戏目录报，不列成官方启动器的安装配置。官方启动器自己的配置照旧。
+    #[test]
+    fn placeholder_profiles_mark_another_launchers_game_directory() {
+        let pcl = r#"{
+    "profiles":  {
+        "PCL": {
+            "icon": "Grass",
+            "name": "PCL",
+            "lastVersionId": "latest-release",
+            "type": "latest-release",
+            "lastUsed": "2026-12-14T10:00:00.0000Z"
+        }
+    },
+    "selectedProfile": "PCL",
+    "clientToken": "23323323323323323323323323323333"
+}"#;
+        let hmcl = r#"{"selectedProfile": "(Default)","profiles": {"(Default)": {"name": "(Default)"}},"clientToken": "88888888-8888-8888-8888-888888888888"}"#;
+        let pcl_with_forge = serde_json::json!({ "profiles": {
+            "PCL": { "name": "PCL", "type": "latest-release", "lastVersionId": "latest-release" },
+            "forge": { "name": "forge", "type": "custom", "lastVersionId": "1.20.1-forge-47.2.0" }
+        } })
+        .to_string();
+        let official = r#"{"profiles":{"6e1c2a0b":{"name":"","type":"latest-release","lastVersionId":"latest-release","icon":"Grass"}}}"#;
+        let shape = |content: &str| {
+            shape_of(|d| fs::write(d.join("launcher_profiles.json"), content).unwrap())
+        };
+        for content in [
+            pcl,
+            hmcl,
+            pcl_with_forge.as_str(),
+            r#"{"selectedProfile": "PCL"}"#,
+        ] {
+            assert_eq!(
+                shape(content),
+                Some(FolderShape::GameDirectory),
+                "{content}"
+            );
+        }
+        assert_eq!(shape(official), Some(FolderShape::OfficialData));
+
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("launcher_profiles.json"), pcl).unwrap();
+        let err = scan_folder(temp.path()).unwrap_err();
+        assert!(
+            matches!(&err, CoreError::ForeignInstanceUnsupported { dir, reason }
+                if dir == temp.path() && *reason == ForeignUnsupportedReason::GameDirectory),
+            "{err:?}"
+        );
+    }
+
     #[test]
     fn instances_folder_under_multimc_data_dir_is_multimc() {
         let temp = tempfile::tempdir().unwrap();
@@ -1244,6 +1576,61 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let err = classify_folder(&temp.path().join("gone")).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// 给「最新」配置定版本取的清单：取不到时只问一次、不按退避重试，也不留结论；取到之后再扫描与预览共用这一份，
+    /// 不再联网。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn latest_versions_are_fetched_once_without_retrying_then_shared() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        crate::modpack::tests::mount_vanilla(&server).await;
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join(".minecraft");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(
+            data.join("launcher_profiles.json"),
+            r#"{"profiles":{"release":{"name":"","type":"latest-release","lastVersionId":"latest-release"}}}"#,
+        )
+        .unwrap();
+        let petalfall = crate::modpack::tests::petalfall(temp.path(), &server);
+        let manifest_requests = || async {
+            server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .filter(|request| request.url.path() == "/manifest.json")
+                .count()
+        };
+
+        let offline = petalfall.scan_foreign_folder(&data).await.unwrap();
+        assert!(offline.instances.is_empty(), "{:?}", offline.instances);
+        assert_eq!(offline.broken.len(), 1);
+        assert_eq!(manifest_requests().await, 1);
+
+        let online = petalfall.scan_foreign_folder(&data).await.unwrap();
+        let versions: Vec<&str> = online
+            .instances
+            .iter()
+            .map(|instance| instance.minecraft.as_str())
+            .collect();
+        assert_eq!(versions, ["test"]);
+        let read = petalfall
+            .read_foreign_instance(&online.instances[0].source)
+            .await
+            .unwrap();
+        assert_eq!(read.minecraft, "test");
+        assert_eq!(manifest_requests().await, 2);
     }
 
     #[test]

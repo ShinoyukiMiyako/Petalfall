@@ -16,7 +16,7 @@ body:
     id: version
     attributes:
       label: 落樱版本
-      description: 在「设置 · 关于」里看，例如 1.0.0-beta.5。
+      description: 在「设置 · 关于」里看，例如 1.0.0-beta.5。落樱打不开时，看 Windows「设置 · 应用 · 已安装的应用」里 Petalfall 一项的版本号，或者安装程序的文件名，例如 Petalfall-Installer-1.0.0-beta.6-x64.exe。
     validations:
       required: true
   - type: dropdown
@@ -74,6 +74,13 @@ body:
         在「设置 · 关于」点「导出诊断包」；问题与某个实例有关时，改在这个实例的「崩溃诊断」页点「导出诊断包」，它会多带上这个实例的日志。把导出的 zip 拖进下面的输入框。
 
         诊断包只保存到你选的位置，不会自动上传。导出时已经隐藏访问令牌、玩家名、UUID、邮箱、聊天内容、Windows 用户名、计算机名与 IP 地址；路径里的其他文字、服务器域名、实例与存档的名称没有处理，上传前请先看一眼包里的 summary.txt。
+
+        **打不开时**：安装失败或落樱打不开、导不出诊断包时，请改为附上日志文件。把下面的路径粘贴到资源管理器的地址栏即可打开：
+
+        - 安装或更新出错：安装程序的日志 `%LOCALAPPDATA%\Petalfall-Setup\setup.log`。
+        - 落樱打不开或启动后闪退：`%LOCALAPPDATA%\Petalfall\logs` 里修改时间最新的 `.log` 文件。落樱装在别的位置、而那个文件夹可以写入时，日志在落樱所在文件夹下的 `logs` 里。
+
+        这些日志没有经过脱敏，带有玩家名与本机路径（路径里通常有 Windows 用户名）。上传前请打开看一眼，把不想公开的内容替换掉。
   - type: checkboxes
     id: checks
     attributes:

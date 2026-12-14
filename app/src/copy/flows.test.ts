@@ -86,6 +86,7 @@ const PARAMS: Readonly<Record<FailureCode, Record<string, string | number>>> = {
   path_unsupported: { char: "한", path: "D:/Games/versions/한글/한글.jar" },
   spawn_failed: { message: "CreateProcess error=2" },
   natives_in_use: { instance: "生存", dir: "D:/mc/versions/1.21/1.21-natives" },
+  pre_launch_failed: { exit_code: 1 },
 };
 
 const ctx = (accountName: string): FailureContext => ({ accountName, accountKind: "microsoft", javaPinned: false });
@@ -285,7 +286,7 @@ describe("取消实例级任务的确认", () => {
     const copy = CONFIRM_COPY.cancelRepair(TASK_TEXT.repairTitle("生存"), "生存");
     expect(copy.title).toBe("取消「补全『生存』的游戏文件」？");
     expect(copy.body).toBe("「生存」的文件将保持不完整。之后可再次点击「修复实例」。");
-    expect(CONFIRM_COPY.cancelCreate(TASK_TEXT.createTitle("1.21.1", "vanilla", null), "周末生存").title).toBe("取消「安装 1.21.1」？");
+    expect(CONFIRM_COPY.cancelCreate(TASK_TEXT.createTitle("1.21.1", "vanilla", null, null), "周末生存").title).toBe("取消「安装 1.21.1」？");
     expect(CONFIRM_COPY.cancelCreate(TASK_TEXT.modpackTitle("RLCraft"), "RLCraft").title).toBe("取消「导入整合包 RLCraft」？");
   });
 });
@@ -422,6 +423,14 @@ describe("启动失败：账户验证暂时不可用", () => {
   it("以离线方式启动的通知：标题带实例名，正文说明只能玩单人", () => {
     expect(TOAST_COPY.offlineLaunched("周末生存")).toEqual({ title: "「周末生存」以离线方式启动", body: "本次游戏只能进入单人游戏，多人服务器与 Realms 不可用" });
     expect(TOAST_COPY.offlineLaunched("周末生存").body.length).toBeLessThanOrEqual(40);
+  });
+
+  it("资源文件没补全而波及整局的通知：写明会看到什么、什么时候再补", () => {
+    expect(TOAST_COPY.assetsMissingInGame("周末生存", ["glyphs", "language", "sound"])).toEqual({
+      title: "「周末生存」的部分资源文件未下载完",
+      body: "本次游戏可能中文显示为方块、界面变为英文、没有声音。下次启动前将再次补全",
+    });
+    expect(TOAST_COPY.assetsMissingInGame("周末生存", ["sound"]).body).toBe("本次游戏可能没有声音。下次启动前将再次补全");
   });
 
   it("新增与改动的文案不含禁用词", () => {
@@ -589,8 +598,26 @@ describe("启动失败：路径含 Java 无法读取的字符", () => {
     expect(copy.body).toContain("「한」");
     expect(copy.body).toContain("D:/Games/versions/한글/한글.jar");
     expect(copy.body).toContain("更改实例名称");
-    expect(copy.fix.kind).toBe("open_logs");
     expect(bannedIn([copy.title, copy.body])).toEqual([]);
+  });
+
+  const RENAME = { kind: "rename_instance", label: "重命名实例" };
+  const CHANGE_DIR = { kind: "change_game_dir", label: "更换游戏目录" };
+  const fixes = (path: string) => {
+    const { fix, secondary } = failureCopy("path_unsupported", { char: "한", path }, ctx("Steve"));
+    return [fix, secondary];
+  };
+
+  it("字符在实例名里时先给重命名实例，在游戏目录里时先给更换游戏目录，另一个放第二个按钮", () => {
+    expect(fixes("D:/Games/versions/한글/한글.jar")).toEqual([RENAME, CHANGE_DIR]);
+    expect(fixes("D:\\Games\\versions\\한글")).toEqual([RENAME, CHANGE_DIR]);
+    expect(fixes("D:\\한글\\.minecraft\\versions\\1.21\\1.21.jar")).toEqual([CHANGE_DIR, RENAME]);
+    // 两段都有：只改实例名消不掉，先换游戏目录
+    expect(fixes("D:\\한글\\versions\\한글\\한글.jar")).toEqual([CHANGE_DIR, RENAME]);
+  });
+
+  it("没有隔离的实例以游戏目录为工作目录，路径里没有 versions 那一段：给更换游戏目录", () => {
+    expect(fixes("D:\\한글\\.minecraft")).toEqual([CHANGE_DIR, RENAME]);
   });
 });
 
@@ -601,6 +628,7 @@ describe("微软登录失败：服务故障与应用未获批准", () => {
       body: "微软服务出现故障，并非账户或网络问题。请稍后重试。",
       primary: { kind: "retry", label: "重试" },
       secondary: null,
+      page: null,
       closeOnly: false,
     });
   });
@@ -618,6 +646,7 @@ describe("微软登录失败：服务故障与应用未获批准", () => {
       body: `${APP_NAME}使用的微软应用（client_id）尚未获准访问 Minecraft 服务，与账户或网络无关。可在「设置 · 常规 · 高级」中更换为已获批准的 client_id。`,
       primary: { kind: "open_client_id_settings", label: "打开设置" },
       secondary: { kind: "copy_error", label: "复制错误信息" },
+      page: null,
       closeOnly: false,
     });
     expect([copy.primary?.kind, copy.secondary?.kind]).not.toContain("retry");
@@ -630,6 +659,7 @@ describe("微软登录失败：服务故障与应用未获批准", () => {
       body: `此版本的${APP_NAME}未内置微软应用的 client_id，自行构建与 fork 的版本都是这样。如需登录，请在「设置 · 常规 · 高级」中填入自行注册并获准的 client_id。`,
       primary: { kind: "open_client_id_settings", label: "打开设置" },
       secondary: null,
+      page: null,
       closeOnly: false,
     });
   });
@@ -652,17 +682,19 @@ describe("微软登录失败：服务故障与应用未获批准", () => {
       body: "b。",
       primary: { kind: "retry", label: "重试" },
       secondary: { kind: "open_client_id_settings", label: "打开设置" },
+      page: null,
       closeOnly: false,
     });
-    expect(copy).toEqual({ title: "t", body: "b。请先完成向导，再到设置中填写或更换。", primary: { kind: "retry", label: "重试" }, secondary: null, closeOnly: false });
+    expect(copy).toEqual({ title: "t", body: "b。请先完成向导，再到设置中填写或更换。", primary: { kind: "retry", label: "重试" }, secondary: null, page: null, closeOnly: false });
   });
 
   it("新增的登录失败文案不含禁用词", () => {
-    const texts = (["ServiceUnavailable", "AppNotApproved", "MsaClientIdMissing"] as const).flatMap((code) => {
+    const codes = ["ServiceUnavailable", "AppNotApproved", "MsaClientIdMissing", "XstsChildAccount", "XstsAdultVerificationRequired", "MinecraftProfileNotFound"] as const;
+    const texts = codes.flatMap((code) => {
       const copy = microsoftLoginFailure(code, "x", undefined);
-      return [copy.title, copy.body, copy.primary === null ? null : copy.primary.label, copy.secondary === null ? null : copy.secondary.label];
+      return [copy.title, copy.body, copy.primary === null ? null : copy.primary.label, copy.secondary === null ? null : copy.secondary.label, copy.page === null ? null : copy.page.label];
     });
-    expect(texts).toHaveLength(12);
+    expect(texts).toHaveLength(30);
     expect(bannedIn(texts)).toEqual([]);
   });
 });

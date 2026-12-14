@@ -1,5 +1,6 @@
 // 启动器更新文案的繁体中文译表，与 updater.zh-CN.ts 同形；各条在哪里用、为什么这么写见那一份。
 
+import { formatBytes } from "../domain/format";
 import type { UpdateChannel } from "../ipc/system";
 import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
@@ -18,6 +19,21 @@ const NETWORK_FAILED = {
 
 /** 已下载或正在下载的那一版：通道名两侧不加空格，只写版本号时两侧加。 */
 const packageName = (version: string, versionChannel: UpdateChannel | null) => (versionChannel === null ? ` ${version} ` : `${L(versionChannel)} ${version} `);
+
+export const SOURCE_OWN_REASON = {
+  stalled: "下載長時間沒有進展，已中止",
+  overHardLimit: (limit: number) => `下載的資料超過更新套件大小的上限 ${formatBytes(limit)}，已中止`,
+  overDeclaredSize: (limit: number) => `下載的資料超過更新清單宣告的 ${formatBytes(limit)}，已中止`,
+  urlRejected: (url: string, reason: string) => `更新清單中的下載網址 ${url} 未通過驗證：${reason}`,
+} satisfies Copy<typeof zh.SOURCE_OWN_REASON>;
+
+export const URL_REJECTION = {
+  not_https: "網址未使用 https",
+  host_not_allowed: "主機不在允許的範圍內",
+  has_port: "網址包含連接埠",
+  has_credentials: "網址包含使用者資訊",
+  not_repo_release: "GitHub 上的網址不是本專案發布的檔案",
+} satisfies Copy<typeof zh.URL_REJECTION>;
 
 export const UPDATE_COPY = {
   cardTitle: `${APP_NAME_ZH_TW}更新`,

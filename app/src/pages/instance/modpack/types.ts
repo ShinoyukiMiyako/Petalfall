@@ -1,4 +1,4 @@
-// 整合包区块里卡片与三个弹窗的属性：区块持有选中的目标版本与各弹窗的开关，卡片与弹窗只经这些属性往来。
+// 整合包区块里卡片与各弹窗的属性：区块持有选中的目标版本与各弹窗的开关，卡片与弹窗只经这些属性往来。
 
 import type { InstanceSummary } from "../../../domain/adapt";
 import type { ModpackVersionDto } from "../../../state/queries/modpack";
@@ -31,16 +31,27 @@ export interface HistoryModalProps {
   open: boolean;
   inst: InstanceSummary;
   queryId: string | null;
-  /** 「回到上一版」此刻不能点的原因；能点为 undefined。 */
+  /** 「回到上一版」与「改用整合包的配置」此刻不能点的原因；能点为 undefined。 */
   rollbackLock: string | undefined;
   onClose(): void;
   onRollback(): void;
+  onAdopt(): void;
 }
 
 export interface RollbackModalProps {
   open: boolean;
   inst: InstanceSummary;
   queryId: string | null;
+  lock: string | undefined;
+  onClose(): void;
+}
+
+export interface AdoptModalProps {
+  open: boolean;
+  inst: InstanceSummary;
+  queryId: string | null;
+  /** 任务标题里的整合包名：平台整合包取整合包记录的名称，签名整合包取实例名。 */
+  packName: string;
   lock: string | undefined;
   onClose(): void;
 }

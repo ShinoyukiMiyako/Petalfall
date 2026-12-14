@@ -1,5 +1,5 @@
 // 第一步页头的界面语言下拉：各语言用自称列出，选了就写配置并重新加载界面，向导随之从头以新语言画出来。
-// 有下载任务或游戏在进行时不能重新加载（见 state/ui-reload），选的语言只记下，页头下面出现说明与「重新加载」按钮。
+// 有下载任务、游戏或启动器更新在进行时不能重新加载（见 state/ui-reload），选的语言只记下，页头下面出现说明与「重新加载」按钮。
 
 import { useState } from "react";
 import { Icon } from "../../art/Icon";
@@ -9,7 +9,7 @@ import { textLanguage } from "../../domain/ui-language";
 import { activeLanguage } from "../../lib/i18n";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
-import { reloadUi, uiReloadBlocker } from "../../state/ui-reload";
+import { reloadUi, useUiReloadBlocker } from "../../state/ui-reload";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Select";
@@ -34,7 +34,7 @@ export interface LanguagePickerProps {
 
 export function LanguagePicker({ languages, disabled, enter }: LanguagePickerProps) {
   const settings = useLauncherSelector((state) => state.settings);
-  const blocker = useLauncherSelector(uiReloadBlocker);
+  const blocker = useUiReloadBlocker();
   const actions = useLauncherActions();
   const run = useRunner();
   const [draft, setDraft] = useState<Language | null>(null);

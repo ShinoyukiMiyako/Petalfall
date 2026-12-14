@@ -6,7 +6,7 @@ import type { LoaderKind, Platform, ResourceKind } from "../../domain/types";
 import type { LoaderChoice } from "../../state/queries/catalog";
 import type { DiscoverableType, InstanceSources, ResourceType, SearchArgs, SearchEntry, SearchResultDto, SortField } from "../../state/queries/discover";
 import type { DiscoverKind, RouteOf } from "../../state/route";
-import { CATEGORY_NAME, type CategoryKey } from "./copy";
+import { CATEGORY_NAME, type CategoryGroupId, type CategoryKey } from "./copy";
 
 /** 每页 24 条：2 / 3 / 4 列的公倍数，末行不留半排。 */
 export const PAGE_SIZE = 24;
@@ -53,29 +53,82 @@ export function resourceKindOf(type: ResourceType): ResourceKind {
   }
 }
 
-export interface HotCategory {
+export interface CategoryChip {
   key: string;
   label: string;
 }
 
-const hot = (...keys: CategoryKey[]): HotCategory[] => keys.map((key) => ({ key, label: CATEGORY_NAME[key] }));
+const chips = (keys: readonly CategoryKey[]): CategoryChip[] => keys.map((key) => ({ key, label: CATEGORY_NAME[key] }));
 
-const COMMON_CATEGORIES = hot("optimization", "technology", "magic", "adventure", "decoration", "utility", "worldgen");
+const COMMON_HOT: readonly CategoryKey[] = ["optimization", "technology", "magic", "adventure", "decoration", "utility", "worldgen"];
+const MODPACK_HOT: readonly CategoryKey[] = ["adventure", "technology", "magic", "lightweight", "quests", "multiplayer", "optimization"];
+const RESOURCEPACK_HOT: readonly CategoryKey[] = ["vanilla-like", "simplistic", "realistic", "themed", "gui", "fonts", "audio"];
+const SHADER_HOT: readonly CategoryKey[] = ["vanilla-like", "realistic", "semi-realistic", "cartoon", "fantasy", "potato", "screenshot"];
 
-/** 每种类型固定 7 枚热门分类；键是 Modrinth 的分类名，CurseForge 的对应由后端换算。 */
-export const HOT_CATEGORIES: Readonly<Record<DiscoverKind, readonly HotCategory[]>> = {
-  all: COMMON_CATEGORIES,
-  mod: COMMON_CATEGORIES,
-  datapack: COMMON_CATEGORIES,
-  modpack: hot("adventure", "technology", "magic", "lightweight", "quests", "multiplayer", "optimization"),
-  resourcepack: hot("vanilla-like", "simplistic", "realistic", "themed", "gui", "fonts", "audio"),
-  shader: hot("vanilla-like", "realistic", "semi-realistic", "cartoon", "fantasy", "potato", "screenshot"),
+/** 每种类型固定 7 枚热门分类，常驻在搜索框下面；键是 Modrinth 的分类名，CurseForge 的对应由后端换算。 */
+export const HOT_CATEGORIES: Readonly<Record<DiscoverKind, readonly CategoryChip[]>> = {
+  all: chips(COMMON_HOT),
+  mod: chips(COMMON_HOT),
+  datapack: chips(COMMON_HOT),
+  modpack: chips(MODPACK_HOT),
+  resourcepack: chips(RESOURCEPACK_HOT),
+  shader: chips(SHADER_HOT),
 };
 
+/** 展开后的一组分类，照 Modrinth 标签表的分组：资源包分风格、内容与分辨率，光影分风格、特性与性能档，其余类型只有一组。 */
+export interface CategoryGroup {
+  id: CategoryGroupId;
+  categories: readonly CategoryChip[];
+}
+
+// 热门的几枚排在各组最前、顺序与常驻那一排相同：展开时它们原地不动，其余的接在后面出现。
+// 分辨率与性能档按档位高低排，不按名字
+const COMMON_GROUPS: readonly CategoryGroup[] = [
+  {
+    id: "all",
+    categories: chips([...COMMON_HOT, "food", "equipment", "mobs", "storage", "transportation", "library", "game-mechanics", "management", "economy", "social", "minigame", "cursed"]),
+  },
+];
+
+/**
+ * 每种类型在 Modrinth 上的全部分类，点「更多」展开时列出。数据包沿用 Mod 的分类；「全部」也用 Mod 的这一套，
+ * 与它的热门分类一致（整合包、资源包、光影特有的分类到各自的类型下选）。
+ */
+export const CATEGORY_GROUPS: Readonly<Record<DiscoverKind, readonly CategoryGroup[]>> = {
+  all: COMMON_GROUPS,
+  mod: COMMON_GROUPS,
+  datapack: COMMON_GROUPS,
+  modpack: [{ id: "all", categories: chips([...MODPACK_HOT, "kitchen-sink", "combat", "challenging"]) }],
+  resourcepack: [
+    { id: "style", categories: chips(["vanilla-like", "simplistic", "realistic", "themed", "modded", "tweaks", "utility", "decoration", "combat", "cursed"]) },
+    { id: "content", categories: chips(["gui", "fonts", "audio", "blocks", "items", "entities", "equipment", "environment", "models", "locale", "core-shaders"]) },
+    { id: "resolution", categories: chips(["8x-", "16x", "32x", "48x", "64x", "128x", "256x", "512x+"]) },
+  ],
+  shader: [
+    { id: "style", categories: chips(["vanilla-like", "realistic", "semi-realistic", "cartoon", "fantasy", "cursed"]) },
+    { id: "features", categories: chips(["shadows", "reflections", "colored-lighting", "path-tracing", "pbr", "bloom", "atmosphere", "foliage"]) },
+    { id: "performance", categories: chips(["potato", "low", "medium", "high", "screenshot"]) },
+  ],
+};
+
+/** 一种类型的全部分类键，按展开后的先后。已选分类按它排序：同一组分类不论点选的先后，搜索参数与说明行都一样。 */
+function catalogKeys(kind: DiscoverKind): string[] {
+  return CATEGORY_GROUPS[kind].flatMap((g) => g.categories.map((c) => c.key));
+}
+
 export function categoryLabel(kind: DiscoverKind, key: string): string {
-  const found = HOT_CATEGORIES[kind].find((c) => c.key === key);
-  if (found === undefined) throw new Error(`分类 ${key} 不在「${kind}」的热门分类里`);
-  return found.label;
+  for (const group of CATEGORY_GROUPS[kind]) {
+    const found = group.categories.find((c) => c.key === key);
+    if (found !== undefined) return found.label;
+  }
+  throw new Error(`分类 ${key} 不在「${kind}」的分类里`);
+}
+
+/** 收起时那一排：热门分类，再接上选中却不在热门里的分类（按展开后的先后），收起了也看得到选了什么。 */
+export function collapsedCategories(kind: DiscoverKind, selected: readonly string[]): CategoryChip[] {
+  const hotKeys = new Set(HOT_CATEGORIES[kind].map((c) => c.key));
+  const extra = selected.filter((key) => !hotKeys.has(key)).map((key) => ({ key, label: categoryLabel(kind, key) }));
+  return [...HOT_CATEGORIES[kind], ...extra];
 }
 
 /** 详情标签行的分类名。平台新加的分类与 CurseForge 的英文分类名没有中文名，为 null，界面上不显示：标签行不夹英文原文。 */
@@ -92,7 +145,8 @@ export interface DiscoverFilters {
   /** 搜索框里的文字（未防抖）。 */
   query: string;
   kind: DiscoverKind;
-  category: string | null;
+  /** 选中的分类键，要同时满足；按展开后的先后排，空为不限。 */
+  categories: string[];
   platform: Platform | null;
   gameVersion: string | null;
   showSnapshots: boolean;
@@ -105,7 +159,7 @@ export interface DiscoverFilters {
 export const DEFAULT_FILTERS: DiscoverFilters = {
   query: "",
   kind: "all",
-  category: null,
+  categories: [],
   platform: null,
   gameVersion: null,
   showSnapshots: false,
@@ -114,16 +168,22 @@ export const DEFAULT_FILTERS: DiscoverFilters = {
   fitInstance: null,
 };
 
-/** 切换类型：已选分类不在新类型的列表里就清掉。 */
+/** 切换类型：已选分类不在新类型的分类里就清掉，在的保留。 */
 export function withKind(filters: DiscoverFilters, kind: DiscoverKind): DiscoverFilters {
-  const keep = filters.category !== null && HOT_CATEGORIES[kind].some((c) => c.key === filters.category);
-  return { ...filters, kind, category: keep ? filters.category : null };
+  return { ...filters, kind, categories: catalogKeys(kind).filter((key) => filters.categories.includes(key)) };
 }
 
-/** 再点一次已选的分类即取消；同一时刻最多一个分类。 */
+/** 点一下选中、再点一次取消；可同时选几个，搜索时同时满足。 */
 export function toggleCategory(filters: DiscoverFilters, key: string): DiscoverFilters {
-  if (!HOT_CATEGORIES[filters.kind].some((c) => c.key === key)) throw new Error(`分类 ${key} 不在「${filters.kind}」的热门分类里`);
-  return { ...filters, category: filters.category === key ? null : key };
+  const keys = catalogKeys(filters.kind);
+  if (!keys.includes(key)) throw new Error(`分类 ${key} 不在「${filters.kind}」的分类里`);
+  const on = filters.categories.includes(key);
+  return { ...filters, categories: keys.filter((k) => (k === key ? !on : filters.categories.includes(k))) };
+}
+
+/** 分类旁的「清除」：只清分类，不动别的条件。 */
+export function clearCategories(filters: DiscoverFilters): DiscoverFilters {
+  return { ...filters, categories: [] };
 }
 
 /** 适配实例写进筛选的加载器：原版实例没有加载器，为不限。选中时与核对它是否还成立时同一种取法。 */
@@ -166,7 +226,7 @@ export function resetPopoverFilters(filters: DiscoverFilters): DiscoverFilters {
 
 /** 结果说明行的「清除筛选」：清分类、浮层与适配实例，不清搜索词，不动类型与排序。 */
 export function clearFilters(filters: DiscoverFilters): DiscoverFilters {
-  return { ...resetPopoverFilters(filters), category: null };
+  return clearCategories(resetPopoverFilters(filters));
 }
 
 /** 筛选按钮后缀的条件数：只数浮层里生效的条件。 */
@@ -179,7 +239,7 @@ export function popoverFilterCount(filters: DiscoverFilters): number {
 }
 
 export function hasConditions(filters: DiscoverFilters): boolean {
-  return filters.category !== null || filters.fitInstance !== null || popoverFilterCount(filters) > 0;
+  return filters.categories.length > 0 || filters.fitInstance !== null || popoverFilterCount(filters) > 0;
 }
 
 /**
@@ -207,7 +267,7 @@ export function searchArgsOf(filters: DiscoverFilters, query: string, candidates
   return {
     query: trimmed === "" ? null : trimmed,
     resourceTypes: resourceTypesOf(filters.kind),
-    category: filters.category,
+    categories: [...filters.categories],
     platform: filters.platform,
     loaders: searchLoaders(filters, candidates),
     gameVersions: filters.gameVersion === null ? [] : [filters.gameVersion],
@@ -227,12 +287,12 @@ export interface ConditionLabels {
   platformName: Readonly<Record<Platform, string>>;
 }
 
-/** 结果说明行里的生效条件，按「版本 · 加载器 · 分类 · 平台」排列。 */
+/** 结果说明行里的生效条件，按「版本 · 加载器 · 分类 · 平台」排列，几个分类各占一段。 */
 export function conditionParts(filters: DiscoverFilters, labels: ConditionLabels): string[] {
   const parts: string[] = [];
   if (filters.gameVersion !== null) parts.push(filters.gameVersion);
   if (filters.loader !== null && loaderFilterApplies(filters.kind)) parts.push(labels.loaderName[filters.loader]);
-  if (filters.category !== null) parts.push(categoryLabel(filters.kind, filters.category));
+  for (const key of filters.categories) parts.push(categoryLabel(filters.kind, key));
   if (filters.platform !== null) parts.push(labels.platformName[filters.platform]);
   return parts;
 }
@@ -285,11 +345,26 @@ export function allPlatformsFailed(result: SearchResultDto): boolean {
   return (["modrinth", "curseforge"] as const).every((p) => failed.has(p) || skipped.has(p)) && result.hits.length === 0;
 }
 
-/** CurseForge 因换算不到分类或缺少密钥没有参与时的说明；用户自己只选 Modrinth（filtered）不说明。 */
-export function curseForgeSkipNote(result: SearchResultDto): "category_unmapped" | "key_missing" | null {
+/** modrinthOnly：Modrinth 照常参与，结果只来自它。用户只选了 CurseForge 时 Modrinth 也没参与，结果是空的，说明里不能写「仅 Modrinth」。 */
+export type CurseForgeSkip = { reason: "key_missing"; modrinthOnly: boolean } | { reason: "category_unmapped"; names: string[]; modrinthOnly: boolean };
+
+/**
+ * CurseForge 因换算不到分类或缺少密钥没有参与时的说明；用户自己只选 Modrinth（filtered）不说明。
+ * 换算不到时给出是哪几个分类（显示名）：选了几个分类时，取消这几个就能把 CurseForge 的结果找回来。
+ */
+export function curseForgeSkipNote(result: SearchResultDto): CurseForgeSkip | null {
   const skip = result.skipped.find((s) => s.platform === "curseforge");
   if (skip === undefined || skip.reason === "filtered") return null;
-  return skip.reason;
+  const modrinthOnly = !result.skipped.some((s) => s.platform === "modrinth");
+  if (skip.reason === "key_missing") return { reason: "key_missing", modrinthOnly };
+  if (skip.categories.length === 0) throw new Error("CurseForge 因分类没有参与搜索，却没有列出是哪几个分类");
+  const names = skip.categories.map((key) => {
+    // 键是这一页请求自己带上的分类，都有显示名；不按当前类型查：换类型之后、新结果到之前，旧的一页还在显示
+    const name = categoryDisplay(key);
+    if (name === null) throw new Error(`CurseForge 没有对应的分类 ${key} 不是发现页能选的分类`);
+    return name;
+  });
+  return { reason: "category_unmapped", names, modrinthOnly };
 }
 
 /** 一个工程在各平台上的身份：合并卡有两个来源，单平台卡与从路由直接打开的只有自己。 */
@@ -344,6 +419,11 @@ export function parsePlatformTime(value: string | null): number | null {
   const ts = Date.parse(value);
   if (Number.isNaN(ts)) throw new Error(`平台返回了无法解析的时间：${value}`);
   return ts;
+}
+
+/** 各实例用到的游戏版本，去重后排好：版本列表被截断时按它们补拉，实例的先后变了仍是同一组。认不出游戏版本的实例不算。 */
+export function instanceGameVersions(instances: readonly InstanceSummary[]): string[] {
+  return [...new Set(instances.flatMap((i) => (i.mcVersion === null ? [] : [i.mcVersion])))].sort();
 }
 
 /** 能当「适配实例」的实例：就绪、认得出游戏版本、不是还没扫到目录的占位项。 */

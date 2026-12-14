@@ -11,6 +11,7 @@ export const DEP_NOTE_COPY = {
   projectGone: (project) => `${project} wasn't added: it's no longer on the platform`,
   heldBack: (project, file) => `${project} was kept at its current version because of its update settings, not changed to the version ${file} specifies`,
   pinOlderThanInstalled: (project, file) => `${project} was kept at its newer current version, not changed to the older version ${file} specifies`,
+  keptExisting: (project, file) => `${project} was kept at its current version because it can't be compared with the version ${file} specifies`,
   pinIncompatible: (project, file) => `The ${project} version specified by ${file} isn't compatible with this instance, so a compatible version is used instead`,
   optional: "An unidentified optional dependency wasn't installed automatically; add it yourself if you need it",
   incompatible: (file, project) => `${file} declares itself incompatible with ${project}; nothing was changed`,

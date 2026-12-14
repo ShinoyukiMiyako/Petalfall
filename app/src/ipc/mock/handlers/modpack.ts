@@ -28,6 +28,7 @@ import type {
   ExportExtra,
   ExportExtraStatDto,
   ExportIndexedModDto,
+  LeftOutDto,
   ModpackExportOptions,
   ModpackExportOutcomeDto,
   ModpackExportPreviewDto,
@@ -47,7 +48,7 @@ import { findMockSource, type MockPackManifest } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameDir, MOCK_DATA_DIR, mockDownloadRestrictedCurseforgeFiles, mockNewInstanceTemplate, mockWatchDownloadsForCurseforgeFiles, tauriArgError } from "./config";
 import { MOCK_GAME_DIR, argReader, emitCoreEvent, parsePlatform, runMockTask } from "./discover";
-import { NAME_MESSAGES, acquireMockInstance, acquireMockInstanceWithBases, addMockInstance, ensureMockSavesSettledForReading, handlers as instanceHandlers, markMockSavesRead, recordMockExport, mockInstanceFacts, mockInstanceIds, mockInstanceModpack, mockInstanceWorlds, MOCK_INSTALL_STEPS, MOCK_STEP_MS, phase, type MockInstanceHold } from "./instances";
+import { acquireMockInstance, acquireMockInstanceWithBases, addMockInstance, ensureMockSavesSettledForReading, handlers as instanceHandlers, markMockSavesRead, recordMockExport, mockInstanceFacts, mockInstanceIds, mockInstanceModpack, mockInstanceWorlds, mockNameProblem, MOCK_INSTALL_STEPS, MOCK_STEP_MS, phase, type MockInstanceHold } from "./instances";
 import { checkMockModpackUpdate, recordMockModpackImport } from "./modpack-sync";
 import { DISABLED_SUFFIX, ledgerKey, mockInstance, mockModsDir, placeMockPackMods } from "./mods";
 import { isMockTaskCancelled } from "./tasks";
@@ -135,6 +136,14 @@ export function mockBundledJars(overlay: readonly MockOverlayFile[]): BundledJar
 }
 
 const BUNDLED_JARS = mockBundledJars(MOCK_OVERLAY);
+
+/** 文件名含 mcbbs 的本地包：清单里带着启动参数、服务器自动更新地址与 OptiFine，预览要列出这些不带入的内容。 */
+const MCBBS_LEFT_OUT: readonly LeftOutDto[] = [
+  { kind: "component", name: "OptiFine" },
+  { kind: "jvm_args" },
+  { kind: "game_args" },
+  { kind: "update_server" },
+];
 /** 覆盖层 mods/ 直下随包自带的 jar：本地预览的 Mod 清单里标「包内自带」的那几项，三种本地夹具都有。 */
 const BUNDLED_MODS = BUNDLED_JARS.filter((jar) => jar.loaded).map((jar) => jar.path);
 
@@ -162,14 +171,15 @@ function checkName(raw: string): { name: string } | { rule: NameRule } {
 }
 
 function nameError(name: string, rule: NameRule): IpcError {
-  return new IpcError("instance_name_invalid", `实例名 ${name} 不可用：${NAME_MESSAGES[rule]}`, { name, rule });
+  const { message, detail } = mockNameProblem(name, rule);
+  return new IpcError("instance_name_invalid", `实例名 ${name} 不可用：${message}`, detail);
 }
 
 function formatOf(path: string): PackFormat {
   const lower = path.toLowerCase();
   if (lower.endsWith(".mrpack")) return "modrinth";
   if (lower.endsWith(".zip")) return "curseforge";
-  throw new IpcError("modpack_unsupported_extension", `只支持 .mrpack 与 CurseForge 导出的 .zip：${path}`, { path });
+  throw new IpcError("modpack_unsupported_extension", `只支持 .mrpack 与 .zip：${path}`, { path });
 }
 
 function fileOf(path: string): string {
@@ -371,6 +381,7 @@ function previewModpack(args: MockArgs): ModpackPreviewDto {
     optional_extras: fixture === "mrpack" ? [packEntry(OPTIONAL_EXTRA, null, true)] : [],
     blocked_files: fixture === "blocked" && !mockDownloadRestrictedCurseforgeFiles() ? unclaimedBlocked() : [],
     bundled_jars: BUNDLED_JARS.map((jar) => ({ ...jar })),
+    left_out: stemOf(path).toLowerCase().includes("mcbbs") ? MCBBS_LEFT_OUT.map((item) => ({ ...item })) : [],
   };
 }
 
@@ -780,13 +791,16 @@ const MOCK_WORLD_BYTES = 40 * MB;
 /** 索引文件本身按每条这么多字节估，产物体积 = 覆盖文件 + 索引。 */
 const MOCK_INDEX_ENTRY_BYTES = 512;
 
-/** 额外项的固定盘面：config 有内容，defaultconfigs 与 kubejs 不存在，存档按实例的存档数现算。 */
+/** 额外项的固定盘面：config、资源包、光影与游戏选项有内容，其余不存在，存档按实例的存档数现算。 */
 const MOCK_EXTRAS: Readonly<Record<Exclude<ExportExtra, "saves">, { files: number; bytes: number }>> = {
   config: { files: 37, bytes: 412 * KB },
   defaultconfigs: { files: 0, bytes: 0 },
   kubejs: { files: 0, bytes: 0 },
+  scripts: { files: 0, bytes: 0 },
+  datapacks: { files: 0, bytes: 0 },
   resourcepacks: { files: 2, bytes: 18 * MB },
   shaderpacks: { files: 1, bytes: 3 * MB },
+  tacz: { files: 0, bytes: 0 },
   options: { files: 1, bytes: 6 * KB },
 };
 

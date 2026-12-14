@@ -204,7 +204,7 @@ describe("命令面板的插件组", () => {
     const [toast] = launcher.state.toasts;
     expect(toast.tone).toBe("error");
     expect(toast.title).toBe(PLUGIN_COPY.commandFailed("服务器公告板"));
-    expect(toast.body).toBe("插件运行出错，详细信息已记录到插件日志。");
+    expect(toast.body).toBe("插件运行出错，详细信息已记录到插件日志");
     expect(toast.body).not.toContain("microsoft.com");
     expect(toast.body).not.toContain("ABCD-EFGH");
     expect(toast.body).not.toContain("powershell");
@@ -218,7 +218,7 @@ describe("命令面板的插件组", () => {
     await mount();
     await runCommand("gonggao");
     expect(launcher.state.toasts.map((t) => [t.tone, t.title, t.body])).toEqual([
-      ["error", PLUGIN_COPY.commandFailed("服务器公告板"), "插件运行出错，详细信息已记录到插件日志。"],
+      ["error", PLUGIN_COPY.commandFailed("服务器公告板"), "插件运行出错，详细信息已记录到插件日志"],
     ]);
   });
 

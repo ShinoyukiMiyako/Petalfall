@@ -1,7 +1,7 @@
 //! 下载任务描述。
 //!
 //! 一个 [`DownloadTask`] 是下载引擎的最小工作单元：源 URL、落盘目标、以及可选的完整性与安全契约
-//! （sha1 / sha256、大小 / 大小上限、凭据或主机访问策略）。哈希一旦提供，引擎会在落盘前强制校验、
+//! （sha1 / sha256 / md5、大小 / 大小上限、凭据或主机访问策略）。哈希一旦提供，引擎会在落盘前强制校验、
 //! 不符即重下；大小一旦提供，会用于判定是否值得多线程分块以及最终的截断检查。
 
 use std::path::PathBuf;
@@ -22,6 +22,9 @@ pub struct DownloadTask {
     pub sha1: Option<String>,
     /// 期望的 sha256（小写或大写均可）。提供则落盘前校验，不符触发重下/换源。
     pub sha256: Option<String>,
+    /// 期望的 md5（小写或大写均可）。只给来源只标了 md5 的文件用（BMCLAPI 上较早上传的 OptiFine），
+    /// 校验与重下同 sha1。
+    pub md5: Option<String>,
     /// 期望的文件大小（字节）。提供则用于分块决策与最终截断检查。
     pub size: Option<u64>,
     /// 下载凭据。提供则这个任务的请求都由引擎逐跳跟随跳转，只有凭据作用域内的那一跳才带上它。
@@ -33,6 +36,9 @@ pub struct DownloadTask {
     /// 批量池收尾重试时算不算上它，默认算。调用方手里还有别的地址可换时关掉：在同一个地址上多等几轮，
     /// 不如失败了立刻换地址。
     pub tail_retry: bool,
+    /// 每个源上只试一次，失败就换下一个，默认不这样。调用方只肯等很短的时间时用：在挂着不回应的源上把重试用完，
+    /// 轮不到后面能用的源。
+    pub one_try_per_source: bool,
 }
 
 impl DownloadTask {
@@ -43,11 +49,13 @@ impl DownloadTask {
             dest: dest.into(),
             sha1: None,
             sha256: None,
+            md5: None,
             size: None,
             credential: None,
             host_policy: None,
             size_limit: None,
             tail_retry: true,
+            one_try_per_source: false,
         }
     }
 
@@ -60,6 +68,12 @@ impl DownloadTask {
     /// 附加期望 sha256。
     pub fn with_sha256(mut self, sha256: impl Into<String>) -> Self {
         self.sha256 = Some(sha256.into());
+        self
+    }
+
+    /// 附加期望 md5。
+    pub fn with_md5(mut self, md5: impl Into<String>) -> Self {
+        self.md5 = Some(md5.into());
         self
     }
 

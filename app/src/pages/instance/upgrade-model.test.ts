@@ -137,7 +137,7 @@ describe("每个 Mod 的去留", () => {
 
 describe("升级计划", () => {
   it("按默认去留：更新的进 migrations（带目标版本 id），未适配且启用的进 disable；目标取预检报的那一个", () => {
-    expect(planFromChoices(preview(), new Map(), "生存 副本")).toEqual({
+    expect(planFromChoices(preview(), new Map(), "生存 副本", null)).toEqual({
       id: "生存",
       target: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.14" },
       migrations: [
@@ -146,6 +146,7 @@ describe("升级计划", () => {
       ],
       disable: ["old.jar"],
       cloneAs: "生存 副本",
+      carryWorlds: null,
     });
   });
 
@@ -156,7 +157,7 @@ describe("升级计划", () => {
       ["modmenu.jar", "disable"],
       ["old.jar", "keep"],
     ]);
-    const plan = planFromChoices(preview(), choices, null);
+    const plan = planFromChoices(preview(), choices, null, null);
     expect(plan.migrations).toEqual([]);
     expect(plan.disable).toEqual(["sodium.jar", "modmenu.jar"]);
     expect(plan.cloneAs).toBeNull();
@@ -165,8 +166,14 @@ describe("升级计划", () => {
   });
 
   it("原版目标：加载器与加载器版本照预检写 null", () => {
-    const plan = planFromChoices(preview({ target: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [] }), new Map(), null);
+    const plan = planFromChoices(preview({ target: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [] }), new Map(), null, null);
     expect(plan.target).toEqual({ mc_version: "1.21.1", loader: null, loader_version: null });
+  });
+
+  it("带着共用存档转隔离：勾选的存档原样进 carryWorlds，就地升级与在副本上升级都带", () => {
+    const shared = preview({ isolated: false, mods: [], blockers: [{ kind: "not_isolated" }] });
+    expect(planFromChoices(shared, new Map(), null, ["主世界"]).carryWorlds).toEqual(["主世界"]);
+    expect(planFromChoices(shared, new Map(), "生存 副本", [])).toMatchObject({ cloneAs: "生存 副本", carryWorlds: [] });
   });
 });
 
@@ -177,27 +184,34 @@ describe("拦截项", () => {
 
   it("就地升级：照升级的拦截项原样列出，被依赖也拦；复制的拦截项不看", () => {
     const p = preview({ blockers: [dependents, notIsolated], clone: clonePreview({ blockers: [space] }) });
-    expect(blockersFor(p, false)).toEqual([
+    expect(blockersFor(p, false, false)).toEqual([
       { source: "upgrade", blocker: dependents },
       { source: "upgrade", blocker: notIsolated },
     ]);
-    expect(blockerReason(blockersFor(p, false)[0])).toBe("实例「生存 光影版」依赖此实例，无法升级");
+    expect(blockerReason(blockersFor(p, false, false)[0])).toBe("实例「生存 光影版」依赖此实例，无法升级");
   });
 
   it("在副本上升级：复制的拦截项排在前面，被依赖不算（依赖的是原实例），其余升级的照列", () => {
     const p = preview({ blockers: [dependents, notIsolated], clone: clonePreview({ blockers: [space] }) });
-    expect(blockersFor(p, true)).toEqual([
+    expect(blockersFor(p, true, false)).toEqual([
       { source: "clone", blocker: space },
       { source: "upgrade", blocker: notIsolated },
     ]);
-    expect(blockerReason(blockersFor(p, true)[0])).toMatch(/^磁盘空间不足：需要 /);
-    expect(blockersFor(preview({ blockers: [dependents] }), true)).toEqual([]);
+    expect(blockerReason(blockersFor(p, true, false)[0])).toMatch(/^磁盘空间不足：需要 /);
+    expect(blockersFor(preview({ blockers: [dependents] }), true, false)).toEqual([]);
+  });
+
+  it("带着共用存档转隔离：不隔离不再拦着，就地升级与在副本上升级都是；别的拦截项照列", () => {
+    const p = preview({ isolated: false, blockers: [dependents, notIsolated], clone: clonePreview({ blockers: [space] }) });
+    expect(blockersFor(p, false, true)).toEqual([{ source: "upgrade", blocker: dependents }]);
+    expect(blockersFor(p, true, true)).toEqual([{ source: "clone", blocker: space }]);
+    expect(blockersFor(preview({ isolated: false, blockers: [notIsolated] }), true, true)).toEqual([]);
   });
 
   it("在副本上升级时两边都报未就绪：只留复制的那一条", () => {
     const p = preview({ blockers: [{ kind: "not_ready", reason: "版本文件缺失" }], clone: clonePreview({ blockers: [{ kind: "not_ready", reason: "版本文件缺失" }] }) });
-    expect(blockersFor(p, true).map(blockerReason)).toEqual(["实例需要先修复：版本文件缺失"]);
-    expect(blockersFor(p, false).map(blockerReason)).toEqual(["实例需要先修复：版本文件缺失"]);
+    expect(blockersFor(p, true, false).map(blockerReason)).toEqual(["实例需要先修复：版本文件缺失"]);
+    expect(blockersFor(p, false, false).map(blockerReason)).toEqual(["实例需要先修复：版本文件缺失"]);
   });
 });
 
@@ -259,7 +273,7 @@ describe("目标", () => {
 });
 
 describe("主按钮的禁用原因", () => {
-  const base = { lockReason: undefined, targetReason: undefined, preview: { status: "ready", data: preview() }, cloneFirst: true, nameError: null } as const;
+  const base = { lockReason: undefined, targetReason: undefined, preview: { status: "ready", data: preview() }, cloneFirst: true, nameError: null, carryWorlds: null } as const;
 
   it("实例被锁、目标没选完、预检中、预检失败、拦截项、副本名不合法依次挡住；都没有时能点", () => {
     const blocked = preview({ blockers: [{ kind: "same_as_current" }] });
@@ -277,5 +291,14 @@ describe("主按钮的禁用原因", () => {
     expect(upgradeSubmitReason({ ...base, cloneFirst: false, nameError: "请输入实例名称" })).toBeUndefined();
     expect(upgradeSubmitReason({ ...base, cloneFirst: false, preview: { status: "ready", data: depended } })).toBe("实例「生存 光影版」依赖此实例，无法升级");
     expect(upgradeSubmitReason({ ...base, preview: { status: "ready", data: depended } })).toBeUndefined();
+  });
+
+  it("不隔离、带着共用存档转隔离：不隔离不挡；存档列表读失败、还在读时挡住，先于副本名", () => {
+    const shared = { status: "ready", data: preview({ isolated: false, mods: [], blockers: [{ kind: "not_isolated" }] }) } as const;
+    expect(upgradeSubmitReason({ ...base, preview: shared })).toBe("此实例未启用版本隔离，Mod 与存档和其他实例共用，无法单独升级");
+    expect(upgradeSubmitReason({ ...base, preview: shared, carryWorlds: "ready" })).toBeUndefined();
+    expect(upgradeSubmitReason({ ...base, preview: shared, cloneFirst: false, carryWorlds: "ready" })).toBeUndefined();
+    expect(upgradeSubmitReason({ ...base, preview: shared, carryWorlds: "error", nameError: "请输入实例名称" })).toBe("无法读取存档列表。请重试后再升级");
+    expect(upgradeSubmitReason({ ...base, preview: shared, carryWorlds: "loading", nameError: "请输入实例名称" })).toBe("正在读取存档列表");
   });
 });

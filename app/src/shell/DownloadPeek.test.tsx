@@ -4,9 +4,10 @@ import { CONFIRM_COPY } from "../copy/flows";
 import type { InstanceSummary } from "../domain/adapt";
 import type { Task } from "../domain/types";
 import type { LauncherState } from "../state/store";
+import { SUBSCRIBE_SIGNED_COMMAND } from "../state/tasks";
 import { PEEK_COPY } from "../copy/shell";
 import { formatSpeed, percent } from "../domain/format";
-import { cancelTaskConfirm, overallProgress, overallTrack, peekRows, ROW_STATE_WIDEST } from "./DownloadPeek";
+import { allPaused, cancelTaskConfirm, entryLabel, overallProgress, overallTrack, peekRows, ROW_STATE_WIDEST } from "./DownloadPeek";
 
 function task(id: string, patch: Partial<Task> = {}): Task {
   return {
@@ -27,6 +28,8 @@ function task(id: string, patch: Partial<Task> = {}): Task {
     phase: null,
     speedBps: 0,
     startedAt: null,
+    pausedMs: 0,
+    pausedAt: null,
     attempt: 1,
     error: null,
     createdAt: 0,
@@ -91,9 +94,24 @@ describe("快览的列表与失败点", () => {
     expect(peekRows(tasks, new Set(["d1", "f1"])).map((t) => t.id)).toEqual(["r1", "d1", "r2", "q1"]);
   });
 
+  it("暂停着的留在运行组里原来的位置；开始了的全都暂停着时入口才换色调", () => {
+    const tasks = [task("r1"), task("q1", { status: "queued" }), task("p1", { status: "paused" })];
+    expect(peekRows(tasks).map((t) => t.id)).toEqual(["r1", "p1", "q1"]);
+    expect(allPaused(tasks)).toBe(false);
+    expect(allPaused([task("p1", { status: "paused" }), task("q1", { status: "queued" })])).toBe(true);
+    expect(allPaused([task("q1", { status: "queued" })])).toBe(false);
+  });
+
   it("入口名称并入计数与失败数", () => {
-    expect(PEEK_COPY.button(0, 0)).toBe("下载任务");
-    expect(PEEK_COPY.button(2, 1)).toBe("下载任务，2 个进行中，1 个任务失败");
+    expect(PEEK_COPY.button(0, 0, 0)).toBe("下载任务");
+    expect(PEEK_COPY.button(2, 0, 1)).toBe("下载任务，2 个进行中，1 个任务失败");
+  });
+
+  it("入口名称把暂停着的单列，不算作进行中；已结束的不算", () => {
+    const tasks = [task("r1"), task("q1", { status: "queued" }), task("p1", { status: "paused" }), task("d1", { status: "done" })];
+    expect(entryLabel(tasks, 1)).toBe("下载任务，2 个进行中，1 个已暂停，1 个任务失败");
+    expect(entryLabel([task("p1", { status: "paused" }), task("p2", { status: "paused" })], 0)).toBe("下载任务，2 个已暂停");
+    expect(entryLabel([], 0)).toBe("下载任务");
   });
 });
 
@@ -121,6 +139,10 @@ describe("快览行状态文字的留宽字样", () => {
   it("排队中的状态词也在留宽字样里：从排队轮到运行时这一格不变宽", () => {
     expect(ROW_STATE_WIDEST).toContain(PEEK_COPY.queued);
   });
+
+  it("暂停着的写法也在留宽字样里：暂停、继续时这一格不变宽", () => {
+    expect(ROW_STATE_WIDEST).toContain(PEEK_COPY.progress(percent(1), PEEK_COPY.paused));
+  });
 });
 
 describe("取消任务前的确认", () => {
@@ -134,8 +156,17 @@ describe("取消任务前的确认", () => {
     const state = stateWith([{ id: "整合包", name: "整合包" }]);
     const create = task("c", { kind: "game", title: "安装 1.21.1", instanceId: "新实例" });
     expect(cancelTaskConfirm(state, create)).toEqual({ ...CONFIRM_COPY.cancelCreate("安装 1.21.1", "新实例"), cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" });
-    const pack = task("p", { kind: "modpack", title: "导入整合包 X", instanceId: "整合包" });
-    expect(cancelTaskConfirm(state, pack)?.body).toBe(CONFIRM_COPY.cancelCreate("导入整合包 X", "整合包").body);
+    const foreign = task("f", { kind: "modpack", title: "从 PCL 导入 整合包", instanceId: "整合包", spec: { command: "import_foreign_instance", args: {} } });
+    expect(cancelTaskConfirm(state, foreign)?.body).toBe(CONFIRM_COPY.cancelCreate("从 PCL 导入 整合包", "整合包").body);
+  });
+
+  it("运行中的整合包导入与首次订阅：另写明已下载的文件会保留，再次安装时无需重新下载", () => {
+    const state = stateWith([{ id: "整合包", name: "整合包" }]);
+    const pack = task("p", { kind: "modpack", title: "导入整合包 X", instanceId: "整合包", spec: { command: "install_modpack", args: {} } });
+    expect(cancelTaskConfirm(state, pack)).toEqual({ ...CONFIRM_COPY.cancelImport("导入整合包 X", "整合包"), cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" });
+    expect(cancelTaskConfirm(state, pack)?.body).toBe("「整合包」尚未安装完成，取消后此实例将被删除。已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载。");
+    const subscribe = task("s", { kind: "modpack", title: "订阅整合包 X", instanceId: "整合包", spec: { command: SUBSCRIBE_SIGNED_COMMAND, args: {} } });
+    expect(cancelTaskConfirm(state, subscribe)?.body).toBe(CONFIRM_COPY.cancelImport("订阅整合包 X", "整合包").body);
   });
 
   it("运行中的修复：说明实例会停在文件不完整的状态", () => {
@@ -155,7 +186,7 @@ describe("取消任务前的确认", () => {
     it("运行中的更新：说明替换开始后会做完，不说实例会被删除，取消键是「继续下载」", () => {
       const update = syncTask("update_modpack", { versionId: "fo-650", planDigest: "d", confirmed: [], choices: { keep_missing: [] } }, "更新整合包 FO");
       expect(cancelTaskConfirm(state, update)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("更新整合包 FO", "优化包"), cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" });
-      expect(cancelTaskConfirm(state, update)?.body).toBe("开始替换文件之前取消，「优化包」保持原样；替换一旦开始，会做完再结束。");
+      expect(cancelTaskConfirm(state, update)?.body).toBe("开始替换文件之前取消，「优化包」将保持原样。替换一旦开始，将完成后再结束。");
     });
 
     it("运行中的回滚：同一句说明，只从备份放回文件，取消键是「不取消」", () => {
@@ -173,7 +204,7 @@ describe("取消任务前的确认", () => {
     it("排队中的更新直接取消；导入整合包仍写「将被删除」", () => {
       expect(cancelTaskConfirm(state, { ...syncTask("rollback_modpack", { backupId: "b1", allowUnlisted: false }, "回滚整合包 FO"), status: "queued" })).toBeNull();
       const importing = task("p", { kind: "modpack", title: "导入整合包 FO", instanceId: "fo", spec: { command: "install_modpack", args: { id: "fo" } } });
-      expect(cancelTaskConfirm(state, importing)?.body).toBe("「优化包」尚未安装完成，取消后此实例将被删除。");
+      expect(cancelTaskConfirm(state, importing)?.body).toBe("「优化包」尚未安装完成，取消后此实例将被删除。已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载。");
     });
   });
 });

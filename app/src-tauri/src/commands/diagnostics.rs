@@ -1,16 +1,19 @@
-//! 诊断：最近一次崩溃报告、最近一次启动日志、导出诊断包，以及前端自己的诊断日志。
+//! 诊断：最近一次崩溃报告、保留着的各局启动日志、导出诊断包，以及前端自己的诊断日志。
 
 use std::future::Future;
+use std::path::PathBuf;
 
 use petalfall_core::{
     CrashReport, DiagnosticBundleOutcome, DiagnosticBundleRequest, HostFacts, LaunchLog,
-    SessionEnded,
+    SessionEnded, SessionSummary,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
 
-use crate::commands::instances::{check_export_dest, ExportedFiles};
+use crate::commands::error::code;
+use crate::commands::instances::{check_export_dest, invalid_field, ExportedFiles};
 use crate::commands::launch::LogLineDto;
 use crate::commands::CommandError;
 use crate::facade::Facade;
@@ -77,6 +80,94 @@ pub async fn last_launch_log(
         .last_launch_log(&version_id)
         .await?
         .map(Into::into))
+}
+
+/// 保留着的一局启动日志。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct LaunchSessionDto {
+    /// 会话开始的 Unix 毫秒，读这一局的日志凭它指定。
+    pub started_at: u64,
+    /// 会话结局；会话还在进行、或启动器在会话中途退出时为 `null`。
+    pub ended: Option<SessionEnded>,
+    /// 这一局是不是 `last_launch_log` 读的 `latest.log`。
+    pub latest: bool,
+}
+
+impl From<SessionSummary> for LaunchSessionDto {
+    fn from(summary: SessionSummary) -> Self {
+        Self {
+            started_at: summary.started_at,
+            ended: summary.ended,
+            latest: summary.latest,
+        }
+    }
+}
+
+/// 该实例保留着的各局启动日志，新的在前；`latest.log` 在列时排第一、`latest` 为 true，它不存在或头部读不懂时
+/// 不列，第一项就是一份归档。从没启动过为空数组。
+#[tauri::command]
+pub async fn list_launch_logs(
+    version_id: String,
+    facade: State<'_, Facade>,
+) -> Result<Vec<LaunchSessionDto>, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall
+        .launch_sessions(&version_id)
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect())
+}
+
+/// 该实例开始于 `started_at` 的那一局的启动日志，形状同 `last_launch_log`；那一局已被轮换淘汰为 `null`。
+#[tauri::command]
+pub async fn launch_log(
+    version_id: String,
+    started_at: u64,
+    facade: State<'_, Facade>,
+) -> Result<Option<LaunchLogDto>, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall
+        .launch_log(&version_id, started_at)
+        .await?
+        .map(Into::into))
+}
+
+/// 在资源管理器里定位并选中一局启动日志：`started_at` 为 `null` 时是最近一次启动的那份。文件已不在报
+/// `invalid_argument`（detail.reason 为 `launch_log_missing`），系统打不开报 `open_failed`。
+#[tauri::command]
+pub async fn reveal_launch_log(
+    app: AppHandle,
+    version_id: String,
+    started_at: Option<u64>,
+    facade: State<'_, Facade>,
+) -> Result<(), CommandError> {
+    let path = launch_log_target(&facade, &version_id, started_at).await?;
+    tracing::info!(path = %path.display(), "在文件管理器里定位启动日志");
+    app.opener().reveal_item_in_dir(&path).map_err(|err| {
+        tracing::warn!(path = %path.display(), error = %err, "在文件管理器里定位启动日志失败");
+        CommandError::new(code::OPEN_FAILED, format!("打开所在文件夹失败：{err}"))
+            .with_detail(json!({ "path": path.display().to_string() }))
+    })
+}
+
+/// 路径只按实例 id 与开始时刻在实例的会话日志目录里解析，前端不传路径。
+async fn launch_log_target(
+    facade: &Facade,
+    version_id: &str,
+    started_at: Option<u64>,
+) -> Result<PathBuf, CommandError> {
+    let petalfall = facade.snapshot().await;
+    petalfall
+        .launch_log_path(version_id, started_at)
+        .await?
+        .ok_or_else(|| {
+            invalid_field(
+                "started_at",
+                "launch_log_missing",
+                "该次启动的日志已不再保留",
+            )
+        })
 }
 
 /// 导出诊断包的结果。
@@ -540,6 +631,81 @@ mod tests {
         assert_eq!(
             gpu_line(&adapter("Old GPU", false, false)),
             "Old GPU · 显存 8192 MB"
+        );
+    }
+
+    /// 定位启动日志只在实例的会话日志目录里按开始时刻解析：最近一次是 latest.log，以前的是归档；轮换淘汰了的报
+    /// launch_log_missing，不存在的实例照常报 version_not_installed。
+    #[tokio::test]
+    async fn launch_log_target_resolves_sessions_by_their_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_at(dir.path());
+        let version_dir = dir.path().join(".minecraft/versions/1.21");
+        std::fs::create_dir_all(&version_dir).unwrap();
+        std::fs::write(
+            version_dir.join("1.21.json"),
+            r#"{"id":"1.21","type":"release","mainClass":"M"}"#,
+        )
+        .unwrap();
+        let logs = version_dir
+            .join(concat!(".", petalfall_base::app_slug!()))
+            .join("logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let header = |started_at: u64| {
+            format!(
+                "# {}-launch-log 1\n# started_at {started_at}\n# instance 1.21\n",
+                petalfall_base::app_slug!()
+            )
+        };
+        std::fs::write(logs.join("1000.log"), header(1_000)).unwrap();
+        std::fs::write(logs.join("latest.log"), header(2_000)).unwrap();
+
+        assert_eq!(
+            launch_log_target(&facade, "1.21", None).await.unwrap(),
+            logs.join("latest.log")
+        );
+        assert_eq!(
+            launch_log_target(&facade, "1.21", Some(1_000))
+                .await
+                .unwrap(),
+            logs.join("1000.log")
+        );
+        let gone = launch_log_target(&facade, "1.21", Some(500))
+            .await
+            .unwrap_err();
+        assert_eq!(gone.code, crate::commands::error::code::INVALID_ARGUMENT);
+        assert_eq!(
+            gone.detail,
+            Some(json!({ "field": "started_at", "reason": "launch_log_missing" }))
+        );
+        let ghost = launch_log_target(&facade, "ghost", None).await.unwrap_err();
+        assert_eq!(
+            ghost.code,
+            crate::commands::error::code::VERSION_NOT_INSTALLED
+        );
+    }
+
+    #[test]
+    fn launch_session_json_has_the_start_and_the_outcome() {
+        let ended = LaunchSessionDto::from(SessionSummary {
+            started_at: 1_000,
+            ended: Some(SessionEnded {
+                at: 2_000,
+                outcome: SessionOutcome::Crashed,
+            }),
+            latest: false,
+        });
+        let running = LaunchSessionDto::from(SessionSummary {
+            started_at: 3_000,
+            ended: None,
+            latest: true,
+        });
+        assert_eq!(
+            serde_json::to_value([ended, running]).unwrap(),
+            json!([
+                { "started_at": 1_000, "ended": { "at": 2_000, "outcome": "crashed" }, "latest": false },
+                { "started_at": 3_000, "ended": null, "latest": true }
+            ])
         );
     }
 

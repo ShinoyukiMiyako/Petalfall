@@ -1,6 +1,6 @@
 // 发现页的假后端：搜索与详情读共用的工程目录（ipc/mock/catalog），五种可搜类型、两个平台（含双平台合并卡与只在
 // 单个平台上的工程）都在里面。参数按后端同样的规则校验（任一项非法整体报 invalid_argument），筛选、排序、翻页语义
-// 与后端一致；装资源包、光影、数据包的长任务登记任务、推送带 task_id 的进度事件并响应取消。Mod 走 install_mod，
+// 与后端一致；装资源包、光影、数据包与另存到文件夹的长任务登记任务、推送带 task_id 的进度事件并响应取消。Mod 走 install_mod，
 // 在 handlers/mods 里，与实例的 Mod 状态放在一起。
 
 import type {
@@ -12,6 +12,7 @@ import type {
   ProjectDetail,
   ResourceInstallOutcomeDto,
   ResourceType,
+  SavedFileDto,
   SearchCursor,
   SearchEntry,
   SearchResultDto,
@@ -25,8 +26,8 @@ import { findMockSource, findMockVersion, mockProjects, newestFirst, sourceVersi
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
 import { ensureMockGameDir } from "./config";
-import { acquireMockInstance, ensureMockSavesFreeForWriting, markMockSavesWritten, mockInstanceWorlds, recordMockPack } from "./instances";
-import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
+import { acquireMockInstance, ensureMockGameClosed, ensureMockSavesFreeForWriting, markMockSavesWritten, mockInstanceWorlds, mockPackContent, mockSelectedPacks, recordMockPack } from "./instances";
+import { beginMockTask, endMockTask, isMockTaskCancelled, untilMockTaskResumed } from "./tasks";
 
 /** 假游戏目录；只用来拼返回给界面的路径。 */
 export const MOCK_GAME_DIR = "D:/Games/.minecraft";
@@ -167,8 +168,9 @@ function searchResources(args: MockArgs): SearchResultDto {
   const read = argReader("search_resources", args);
   const limit = read.integer("limit");
   if (limit < 1 || limit > MAX_SEARCH_LIMIT) throw invalid(`每页条数须在 1 到 ${MAX_SEARCH_LIMIT} 之间，收到 ${limit}`);
-  const category = read.nullableString("category");
-  if (category !== null && !CATEGORY_KEY.test(category)) throw invalid(`分类键不合法：${category}`);
+  const categories = read.strings("categories");
+  const badCategory = categories.find((c) => !CATEGORY_KEY.test(c));
+  if (badCategory !== undefined) throw invalid(`分类键不合法：${badCategory}`);
   const gameVersions = read.strings("gameVersions").map((v) => v.trim());
   if (gameVersions.some((v) => v === "" || /\p{Cc}/u.test(v))) throw invalid("游戏版本不能为空或含控制字符");
   const cursor = parseCursor(args.cursor);
@@ -188,7 +190,7 @@ function searchResources(args: MockArgs): SearchResultDto {
     // 只搜一个平台时，合并卡只剩那个平台的一份：卡面、数字、来源都只按它算
     const sources = only === null ? project.sources : project.sources.filter((s) => s.platform === only);
     if (sources.length === 0 || !wanted.includes(project.resourceType)) continue;
-    if (category !== null && !project.categories.includes(category)) continue;
+    if (!categories.every((c) => project.categories.includes(c))) continue;
     if (loaders.length > 0 && !sourcesLoaders(sources).some((l) => loaders.includes(l))) continue;
     if (gameVersions.length > 0 && !sourcesGameVersions(sources).some((v) => gameVersions.includes(v))) continue;
     if (query !== "" && !`${project.title} ${project.description}`.toLowerCase().includes(query)) continue;
@@ -206,7 +208,7 @@ function searchResources(args: MockArgs): SearchResultDto {
   const nextOffset = offset + page.length;
   const exhausted = nextOffset >= sorted.length;
   const side = { offset: nextOffset, exhausted, total: sorted.length, absorbed: [] };
-  const skipped: SkippedPlatform[] = only === null ? [] : PLATFORMS.filter((p) => p !== only).map((platform) => ({ platform, reason: "filtered" }));
+  const skipped: SkippedPlatform[] = only === null ? [] : PLATFORMS.filter((p) => p !== only).map((platform) => ({ platform, reason: "filtered", categories: [] }));
   return {
     hits: page,
     total: sorted.length,
@@ -304,6 +306,7 @@ export async function simulateDownload(taskId: string, label: string, totalBytes
   const owner = eventOwner(taskId, step);
   emitCoreEvent({ ...owner, kind: "stage", message: `开始下载 ${label}` });
   for (let quarter = 0; quarter <= 4; quarter++) {
+    await untilMockTaskResumed(taskId);
     if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
     const bytes = Math.round((totalBytes * quarter) / 4);
     emitCoreEvent({
@@ -361,10 +364,54 @@ export function mockPackFiles(versionId: string): readonly MockPackFile[] {
   return known === undefined ? [] : known;
 }
 
-/** 同一目录下同名文件覆盖旧的那份，与落盘时一致。 */
-function recordPackFile(versionId: string, file: MockPackFile): void {
-  const kept = mockPackFiles(versionId).filter((f) => !(f.type === file.type && f.world === file.world && f.file_name === file.file_name));
-  packFiles.set(versionId, [...kept, file]);
+/**
+ * 实例里此刻在的资源包、光影文件（文件夹形式的不算）。取实例内容里资源标签那一份：本地添加、移除与从平台装的都在里面，
+ * 与后端读同一个目录一致；只记平台装过的那一份认不出本地添加的旧版本。
+ */
+export function mockPresentPacks(versionId: string, type: "resource_pack" | "shader"): { file_name: string; size: number }[] {
+  const content = mockPackContent(versionId);
+  const packs = type === "resource_pack" ? content.resource_packs : content.shader_packs;
+  return packs.filter((p) => !p.is_dir).map((p) => ({ file_name: p.file_name, size: p.size_bytes }));
+}
+
+/** 同一目录下同名文件覆盖旧的那份，换下来的旧文件（replaced）一并去掉，与落盘时一致。 */
+function recordPackFile(versionId: string, file: MockPackFile, replaced: readonly string[]): void {
+  const outgoing = (f: MockPackFile) => f.type === file.type && f.world === file.world && (f.file_name === file.file_name || replaced.includes(f.file_name));
+  packFiles.set(versionId, [...mockPackFiles(versionId).filter((f) => !outgoing(f)), file]);
+}
+
+/**
+ * 装 fileName 时要换下来的旧版本，挑法与后端一致：认得出的里面，存档中的数据包全换；资源包与光影换启用着的那些，一个都没启用时
+ * 只换最新的那个。
+ */
+export function outdatedPacks(versionId: string, type: MockPackFile["type"], world: string | null, source: MockSource, fileName: string): string[] {
+  const present = (type === "data_pack" ? mockPackFiles(versionId).filter((f) => f.type === type && f.world === world) : mockPresentPacks(versionId, type)).filter(
+    (f) => f.file_name !== fileName,
+  );
+  const recognized = newestFirst(sourceVersions(source))
+    .filter((v) => present.some((f) => f.file_name === v.file_name && (v.file_size === null || v.file_size === f.size)))
+    .map((v) => v.file_name);
+  if (type === "data_pack") return recognized;
+  const selected = mockSelectedPacks(versionId, type);
+  const inUse = recognized.filter((name) => selected.includes(name));
+  return inUse.length > 0 ? inUse : recognized.slice(0, 1);
+}
+
+/** 存档里的数据包文件：从平台装的与本地添加的。 */
+export function mockWorldPacks(versionId: string, world: string): MockPackFile[] {
+  return mockPackFiles(versionId).filter((f) => f.type === "data_pack" && f.world === world);
+}
+
+/** 本地添加的数据包落进存档，同名的换掉，与 add_data_packs 一致。 */
+export function putMockWorldPack(versionId: string, world: string, fileName: string, size: number): void {
+  recordPackFile(versionId, { type: "data_pack", world, file_name: fileName, size }, []);
+}
+
+export function dropMockWorldPack(versionId: string, world: string, fileName: string): void {
+  packFiles.set(
+    versionId,
+    mockPackFiles(versionId).filter((f) => !(f.type === "data_pack" && f.world === world && f.file_name === fileName)),
+  );
 }
 
 /** 实例改名时资源文件跟着走（它们就在实例目录里）。 */
@@ -423,17 +470,22 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
     if (world !== null && !worlds.includes(world)) {
       throw new IpcError("world_not_found", `未找到实例 ${versionId} 中的存档 ${world}`, { version_id: versionId, world });
     }
-    if (findMockSource(platform, projectId) === undefined) throw notFound(platform, projectId);
+    const found = findMockSource(platform, projectId);
+    if (found === undefined) throw notFound(platform, projectId);
     const version = findMockVersion(platform, projectId, fileVersionId);
     if (version === undefined) {
       throw new IpcError("mod_version_not_found", `平台 ${platform === "modrinth" ? "Modrinth" : "CurseForge"} 上工程 ${projectId} 未找到版本 ${fileVersionId}`);
     }
     const { file_name, file_size } = version.info;
     if (file_size === null) throw new Error(`mock 目录里的版本 ${fileVersionId} 缺少 file_size`);
+    // 与后端一样在下载前定下要换的旧文件；要换时游戏必须关着，下载完、换之前再查一次
+    const replaced = outdatedPacks(versionId, resourceType, world, found.source, file_name);
+    if (replaced.length > 0) ensureMockGameClosed(versionId);
     await simulateDownload(taskId, file_name, file_size);
+    if (replaced.length > 0) ensureMockGameClosed(versionId);
     // 数据包装进存档，实例内容里没有它的列表
-    if (resourceType !== "data_pack") recordMockPack(versionId, resourceType, file_name, file_size);
-    recordPackFile(versionId, { type: resourceType, world, file_name, size: file_size });
+    if (resourceType !== "data_pack") recordMockPack(versionId, resourceType, file_name, file_size, replaced);
+    recordPackFile(versionId, { type: resourceType, world, file_name, size: file_size }, replaced);
     const dir = world === null ? RESOURCE_DIRS[resourceType] : `saves/${world}/${RESOURCE_DIRS[resourceType]}`;
     return {
       file_name,
@@ -441,14 +493,38 @@ function installResource(args: MockArgs): Promise<ResourceInstallOutcomeDto> {
       platform,
       resource_type: resourceType,
       world,
+      replaced,
+      active: resourceType === "data_pack" ? null : mockSelectedPacks(versionId, resourceType).includes(file_name),
     };
   }).finally(release);
+}
+
+/** 另存到文件夹：不核对游戏目录、不占实例。mock 不记文件夹里有什么，总按原名落盘。 */
+function saveResourceFile(args: MockArgs): Promise<SavedFileDto> {
+  const read = argReader("save_resource_file", args);
+  const taskId = read.string("taskId");
+  const folder = read.string("folder");
+  const platform = parsePlatform(read.string("platform"));
+  const projectId = read.string("projectId");
+  const fileVersionId = read.string("fileVersionId");
+  if (!/^([A-Za-z]:[\\/]|\\\\)/.test(folder)) throw invalid(`另存的文件夹必须是绝对路径：${folder}`);
+  return runMockTask(taskId, async () => {
+    const version = findMockVersion(platform, projectId, fileVersionId);
+    if (version === undefined) {
+      throw new IpcError("mod_version_not_found", `平台 ${platform === "modrinth" ? "Modrinth" : "CurseForge"} 上工程 ${projectId} 未找到版本 ${fileVersionId}`);
+    }
+    const { file_name, file_size } = version.info;
+    if (file_size === null) throw new Error(`mock 目录里的版本 ${fileVersionId} 缺少 file_size`);
+    await simulateDownload(taskId, file_name, file_size);
+    return { file_name, path: `${folder.replace(/[\\/]$/, "")}\\${file_name}` };
+  });
 }
 
 export const handlers: MockHandlers = {
   search_resources: searchResources,
   project_detail: projectDetail,
   install_resource: installResource,
+  save_resource_file: saveResourceFile,
 };
 
 export function reset(): void {

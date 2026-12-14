@@ -1,6 +1,7 @@
 // 整合包：预览本地整合包文件，把平台或本地整合包导入为新实例。
 
 import type { Platform } from "../domain/types";
+import type { UnsupportedComponentDto } from "./backend-reasons";
 import { invoke } from "./bridge";
 import { isIpcError } from "./errors";
 import type { UnreachableReason } from "./modpack-sync";
@@ -90,7 +91,20 @@ export interface ModpackPreviewDto {
   blocked_files: BlockedFileDto[];
   /** 覆盖层里随包自带的 jar，按落点不分大小写排序。mods/ 直下的那些同时以「包内自带」列在 mods 里。 */
   bundled_jars: BundledJarDto[];
+  /** 包里写着、导入时不采用的内容。 */
+  left_out: LeftOutDto[];
 }
+
+/**
+ * 整合包里写着、导入时不采用的一项：JVM 参数、游戏参数、启动前后执行的命令、服务器自动更新地址，
+ * 以及装不了的组件和对组件的自定义修改（与从其他启动器导入同一种写法）。
+ */
+export type LeftOutDto =
+  | { kind: "jvm_args" }
+  | { kind: "game_args" }
+  | { kind: "commands" }
+  | { kind: "update_server" }
+  | UnsupportedComponentDto;
 
 /** 平台整合包某个版本的清单摘要：不下载整包，只读包末尾的目录与清单。 */
 export interface ModpackSummaryDto {
@@ -302,8 +316,19 @@ export function blockedFilesOf(error: unknown): BlockedFileDto[] | null {
 // ---------------------------------------------------------------- 导出
 
 /** 随整合包一起打包的实例内容；顺序即界面顺序，也是发给后端的顺序。 */
-export type ExportExtra = "config" | "defaultconfigs" | "kubejs" | "resourcepacks" | "shaderpacks" | "options" | "saves";
-export const EXPORT_EXTRAS: readonly ExportExtra[] = ["config", "defaultconfigs", "kubejs", "resourcepacks", "shaderpacks", "options", "saves"];
+export type ExportExtra = "config" | "defaultconfigs" | "kubejs" | "scripts" | "datapacks" | "resourcepacks" | "shaderpacks" | "tacz" | "options" | "saves";
+export const EXPORT_EXTRAS: readonly ExportExtra[] = [
+  "config",
+  "defaultconfigs",
+  "kubejs",
+  "scripts",
+  "datapacks",
+  "resourcepacks",
+  "shaderpacks",
+  "tacz",
+  "options",
+  "saves",
+];
 
 /** 在 Modrinth 上找得到的启用 Mod：只写进索引，导入的人从 Modrinth 下载。 */
 export interface ExportIndexedModDto {
@@ -329,7 +354,7 @@ export interface ExportBundledModDto {
 
 export interface ExportExtraStatDto {
   extra: ExportExtra;
-  /** 过滤后的文件数；为 0 即实例里没有这一项。 */
+  /** 过滤后的文件数；为 0 即实例里没有这一项。tacz 只数直接放在目录下的 zip，目录在、枪包一个没有时也是 0。 */
   files: number;
   bytes: number;
   /** 存档以外、实例里有的项默认勾选。 */

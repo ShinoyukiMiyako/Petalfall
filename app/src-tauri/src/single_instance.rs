@@ -21,6 +21,9 @@
 //! 拉起安装程序这一种是放行，另置一个放行事件，后来者不清它：放行之后、先来者退出之前才到的后来者照常清应答
 //! 的话，先前在等的后来者读不到放行，它自己也等不到应答，先来者一退出就有人接手开窗口。放行事件只由新占到
 //! 占位的进程清掉，那时上一代的先来者已经不在了。
+//!
+//! 事件带不了内容。后来者有启动请求要交（快捷方式带来的参数，见 [`crate::external_launch`]）时先写成文件再唤醒：
+//! 先来者叫到了窗口，应答之前去读；叫不到时不读，留给接手的那个进程。
 
 use std::path::Path;
 use std::sync::Arc;
@@ -145,7 +148,7 @@ fn wait_event(event: &Event, within: Duration) -> windows_core::Result<bool> {
     match unsafe { WaitForSingleObject(event.0, within.as_millis() as u32) } {
         WAIT_OBJECT_0 => Ok(true),
         WAIT_TIMEOUT => Ok(false),
-        _ => Err(windows_core::Error::from_win32()),
+        _ => Err(windows_core::Error::from_thread()),
     }
 }
 
@@ -193,10 +196,10 @@ impl Instance {
     }
 }
 
-/// 按当前数据目录占位。
-pub fn claim() -> Result<Claim, Box<dyn std::error::Error>> {
+/// 按当前数据目录占位。已有启动器占着时，唤醒它之前先调一次 `before_wake`：要交给它的内容在这里写好，它醒来就读得到。
+pub fn claim(before_wake: impl FnOnce()) -> Result<Claim, Box<dyn std::error::Error>> {
     let dir = petalfall_base::fs::data_dir()?;
-    Ok(claim_name(&event_name(&dir), TAKEOVER_WAIT)?)
+    Ok(claim_name(&event_name(&dir), TAKEOVER_WAIT, before_wake)?)
 }
 
 /// 事件名。名字里不能有反斜杠（它是命名空间分隔符）；Windows 路径不分大小写，同一个目录换种写法也要落到同一个名字上。
@@ -217,8 +220,12 @@ fn released_name(claim: &str) -> String {
 }
 
 /// 占位；已被占着就唤醒先来者，等它应答或退出，最多等 `wait`。
-fn claim_name(name: &str, wait: Duration) -> windows_core::Result<Claim> {
-    match ask(name)? {
+fn claim_name(
+    name: &str,
+    wait: Duration,
+    before_wake: impl FnOnce(),
+) -> windows_core::Result<Claim> {
+    match ask(name, before_wake)? {
         Asked::Free(instance) => Ok(Claim::First(instance)),
         Asked::Taken(waiting) => waiting.wait(wait),
     }
@@ -238,7 +245,7 @@ struct Waiting {
     started: Instant,
 }
 
-fn ask(name: &str) -> windows_core::Result<Asked> {
+fn ask(name: &str, before_wake: impl FnOnce()) -> windows_core::Result<Asked> {
     // 先于唤醒打开：先来者收到唤醒时，应答要落在后来者也拿着的这个对象上。
     let (answer, _) = open_event(&answer_name(name), true)?;
     let (released, _) = open_event(&released_name(name), true)?;
@@ -259,6 +266,7 @@ fn ask(name: &str) -> windows_core::Result<Asked> {
     if !answer.is_released()? {
         answer.clear()?;
     }
+    before_wake();
     // SAFETY: claim 是上面拿到的有效句柄
     unsafe { SetEvent(claim.0) }?;
     // 不拿着占位等（函数返回时 claim 随之关掉）：先来者退出时，只有所有句柄都关了系统才回收这个对象，
@@ -317,14 +325,14 @@ mod tests {
     const BRIEF: Duration = Duration::from_millis(300);
 
     fn first(name: &str) -> Instance {
-        match ask(name).unwrap() {
+        match ask(name, || {}).unwrap() {
             Asked::Free(instance) => instance,
             Asked::Taken(_) => panic!("{name} 上不该已有启动器"),
         }
     }
 
     fn waiting(name: &str) -> Waiting {
-        match ask(name).unwrap() {
+        match ask(name, || {}).unwrap() {
             Asked::Taken(waiting) => waiting,
             Asked::Free(_) => panic!("{name} 上应已有启动器"),
         }
@@ -355,7 +363,10 @@ mod tests {
         let name = unique("wake");
         let woken = listening(first(&name), true);
         for _ in 0..3 {
-            assert_eq!(outcome(claim_name(&name, ENOUGH).unwrap()), "forwarded");
+            assert_eq!(
+                outcome(claim_name(&name, ENOUGH, || {}).unwrap()),
+                "forwarded"
+            );
             woken
                 .recv_timeout(Duration::from_secs(5))
                 .expect("后来者要唤醒先来者");
@@ -364,6 +375,31 @@ mod tests {
             woken.recv_timeout(Duration::from_millis(200)).is_err(),
             "事件自动复位，三次启动只醒三次"
         );
+    }
+
+    /// 后来者要交的内容在唤醒之前写好：先来者醒来就去读，晚一步它什么都读不到。没人占着时不必交。
+    #[test]
+    fn the_hand_over_is_written_before_the_owner_wakes_and_only_when_there_is_one() {
+        let name = unique("content");
+        let written = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let Claim::First(owner) = claim_name(&name, BRIEF, || panic!("没人占着时不该交")).unwrap()
+        else {
+            panic!("{name} 上不该已有启动器");
+        };
+        let (tx, seen) = mpsc::channel();
+        let read = written.clone();
+        owner
+            .listen(move || {
+                tx.send(read.load(std::sync::atomic::Ordering::SeqCst))
+                    .unwrap();
+                true
+            })
+            .expect("起监听线程");
+        let claimed = claim_name(&name, ENOUGH, || {
+            written.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        assert_eq!(outcome(claimed.unwrap()), "forwarded");
+        assert!(seen.recv_timeout(Duration::from_secs(5)).unwrap());
     }
 
     /// 窗口还没建好时就有人双击第二下：唤醒留在事件上，开始监听时才生效，不能丢；后来者等到那时的应答再走。
@@ -432,7 +468,10 @@ mod tests {
     fn an_owner_that_neither_answers_nor_exits_is_woken_once_and_left_alone() {
         let name = unique("silent");
         let woken = listening(first(&name), false);
-        assert_eq!(outcome(claim_name(&name, BRIEF).unwrap()), "unanswered");
+        assert_eq!(
+            outcome(claim_name(&name, BRIEF, || {}).unwrap()),
+            "unanswered"
+        );
         woken
             .recv_timeout(Duration::from_secs(5))
             .expect("后来者要唤醒先来者");
@@ -449,7 +488,10 @@ mod tests {
         let owner = first(&name);
         owner.answer().acknowledge();
         let _woken = listening(owner, false);
-        assert_eq!(outcome(claim_name(&name, BRIEF).unwrap()), "unanswered");
+        assert_eq!(
+            outcome(claim_name(&name, BRIEF, || {}).unwrap()),
+            "unanswered"
+        );
     }
 
     /// 先来者放行之后、退出之前又来了一个后来者：它不能清掉放行，先前在等的那个与它自己都要走，谁也不赶在安装
@@ -479,7 +521,10 @@ mod tests {
         let answer = owner.answer();
         let _woken = listening(owner, false);
         answer.release_waiting();
-        assert_eq!(outcome(claim_name(&name, BRIEF).unwrap()), "forwarded");
+        assert_eq!(
+            outcome(claim_name(&name, BRIEF, || {}).unwrap()),
+            "forwarded"
+        );
     }
 
     /// 上一代先来者放行退出后，放行事件跟着还没走的后来者的句柄还在；新占到占位的进程清掉它，自己的后来者不被
@@ -493,7 +538,10 @@ mod tests {
         drop(owner);
         let successor = first(&name);
         let _woken = listening(successor, false);
-        assert_eq!(outcome(claim_name(&name, BRIEF).unwrap()), "unanswered");
+        assert_eq!(
+            outcome(claim_name(&name, BRIEF, || {}).unwrap()),
+            "unanswered"
+        );
         drop(lingering);
     }
 
@@ -503,7 +551,7 @@ mod tests {
         let b = unique("dir-b");
         let _first = first(&a);
         assert_eq!(
-            outcome(claim_name(&b, BRIEF).unwrap()),
+            outcome(claim_name(&b, BRIEF, || {}).unwrap()),
             "first",
             "别的数据目录不受影响"
         );
@@ -570,6 +618,9 @@ mod tests {
         let dir = format!(r"D:\游戏 目录\{}\Petalfall", std::process::id());
         let name = event_name(&PathBuf::from(dir));
         let _woken = listening(first(&name), true);
-        assert_eq!(outcome(claim_name(&name, ENOUGH).unwrap()), "forwarded");
+        assert_eq!(
+            outcome(claim_name(&name, ENOUGH, || {}).unwrap()),
+            "forwarded"
+        );
     }
 }

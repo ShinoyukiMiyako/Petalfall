@@ -144,10 +144,11 @@ export const RETRY_MOVING_REASON = INSTANCE_LOCK_REASON.moving.move;
 /**
  * 锁定原因的悬停文字；没有锁为 undefined，可以直接交给 disabledReason。
  * modpackUpdate 是整合包的就地更新、回滚与处理中断：它们连同依赖的版本一起占住、借安装中的占用，锁的矩阵与补全相同。
+ * addLoader 是为原版实例安装加载器：底下就是升级任务，锁的矩阵与 upgrade 相同，只是原因要说按钮上的那个动作。
  */
 export function lockReason(
   lock: InstanceLock | BaseBusyLock | null,
-  kind: "mods" | "rename" | "repair" | "reinstallLoader" | "delete" | "move" | "modpackUpdate" | "clone" | "upgrade",
+  kind: "mods" | "rename" | "repair" | "reinstallLoader" | "delete" | "move" | "modpackUpdate" | "clone" | "upgrade" | "addLoader",
 ): string | undefined {
   if (lock === null) return undefined;
   if (typeof lock === "object") {
@@ -172,6 +173,7 @@ export function lockReason(
   if (kind === "move") return lock === "running" ? INSTANCE_LOCK_REASON.moveRunning : INSTANCE_LOCK_REASON.moveInstalling;
   if (kind === "clone") return lock === "running" ? INSTANCE_LOCK_REASON.cloneRunning : INSTANCE_LOCK_REASON.cloneInstalling;
   if (kind === "upgrade") return lock === "running" ? INSTANCE_LOCK_REASON.upgradeRunning : INSTANCE_LOCK_REASON.upgradeInstalling;
+  if (kind === "addLoader") return lock === "running" ? INSTANCE_LOCK_REASON.addLoaderRunning : INSTANCE_LOCK_REASON.addLoaderInstalling;
   if (kind === "mods") return lock === "running" ? INSTANCE_LOCK_REASON.runningMods : INSTANCE_LOCK_REASON.installing;
   if ((kind === "repair" || kind === "reinstallLoader" || kind === "modpackUpdate") && lock === "installing") return INSTANCE_LOCK_REASON.repairInProgress;
   return INSTANCE_LOCK_REASON.running;

@@ -2,20 +2,21 @@
 // 输入一律是状态层给出的领域模型与 DTO；页面组件只负责把这里的结论画出来。
 
 import { isForgeBuiltinProvider } from "../../copy/flows";
-import type { InstanceSummary, Settings } from "../../domain/adapt";
+import type { InstanceSettings, InstanceSummary, Settings } from "../../domain/adapt";
 import type { BaseBusyLock, InheritedLock } from "../../domain/instance-locks";
 import { updateVersions } from "../../domain/mod-history";
 import { samePath } from "../../domain/paths";
-import { bestLocalRuntime, isHeapReserveFailure, javaMajorFromDetail, memoryLowerTarget, memoryTarget } from "../../domain/rules";
+import { bestLocalRuntime, isHeapReserveFailure, isolationByPolicy, javaMajorFromDetail, memoryLowerTarget, memoryTarget, requiresLoaderVersion } from "../../domain/rules";
 import type { LaunchAdmission, Task, TaskError, TaskStatus } from "../../domain/types";
 import type { LaunchView, LaunchViewKind } from "../../launch/launchView";
 import { compareText } from "../../lib/i18n";
 import type { FinishedItem } from "../../lib/progress-display";
 import type { GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
+import type { ModVersionInfo } from "../../state/queries/discover";
 import { sameAdmission } from "../../state/selectors";
 import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
 import type { ManagedModDto } from "../../state/queries/modpack";
-import { isActiveTask, MODPACK_SYNC_COMMANDS, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
+import { isActiveTask, isStartedTask, MODPACK_SYNC_COMMANDS, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import type { TableSort } from "../../ui/Table";
 import { gpuSummary } from "../settings/java-model";
 import { MODS_COPY, OVERVIEW_COPY } from "./copy";
@@ -55,6 +56,22 @@ export function crashRanAfter(prev: number | null, crashAt: number | null, view:
 export function deletableWorldCount(inst: Pick<InstanceSummary, "isolated" | "worldCount">): number | null {
   if (inst.isolated === null || inst.worldCount === null) return null;
   return inst.isolated ? inst.worldCount : 0;
+}
+
+/** 改隔离设置的下一步：直接保存、先读一次预览再定、先弹窗。 */
+export type IsolationSwitchStep = "save" | "probe" | "dialog";
+
+/**
+ * 把隔离设置改成 next 之前要不要先弹窗说明存档与游戏设置的去向：实例此刻共用 .minecraft，改完会换到自己的文件夹时，
+ * 原位置的存档与键位、服务器列表都可以带过去。共用处有存档就弹窗；没有存档时那里仍可能有游戏设置文件，实例列表里看不出来，
+ * 先读一次预览（probe），存档与设置文件都没有才直接切换。反过来从隔离换回共用时，实例文件夹里没有存档才换得了
+ * （有的话后端强制隔离），没什么要说的。跟随全局时全局档位还没读到，推断不了，也按会换处理，换不换由预览说了算。
+ */
+export function isolationSwitchStep(inst: Pick<InstanceSummary, "isolated" | "worldCount" | "loader" | "extraLoaders" | "releaseType">, policy: Settings["isolationPolicy"] | null, next: InstanceSettings["isolation"]): IsolationSwitchStep {
+  if (inst.isolated !== false || inst.worldCount === null) return "save";
+  const moves = next === "enabled" || (next === "follow_global" && (policy === null || isolationByPolicy(policy, inst)));
+  if (!moves) return "save";
+  return inst.worldCount === 0 ? "probe" : "dialog";
 }
 
 // ---------------------------------------------------------------- 锁定
@@ -269,7 +286,9 @@ export type InstallStage =
   | { kind: "failed"; taskId: string; modpack: boolean; error: TaskError };
 
 export function installStage(inst: Pick<InstanceSummary, "id" | "placeholder" | "activity">, creation: CreationRef | null, modpackSync: boolean): InstallStage {
-  if (creation !== null && (creation.status === "queued" || creation.status === "running")) return { kind: creation.status, title: creation.title };
+  // 暂停着的新建与导入照样是在跑：命令没返回，实例目录还是装了一半的现场
+  if (creation !== null && creation.status === "queued") return { kind: "queued", title: creation.title };
+  if (creation !== null && isStartedTask(creation)) return { kind: "running", title: creation.title };
   if (inst.placeholder) {
     if (creation === null) throw new Error(`占位实例「${inst.id}」没有对应的新建或导入任务`);
     if (creation.status !== "failed") return { kind: "landing" };
@@ -485,11 +504,13 @@ export interface ModRow {
   seed: string;
   platform: "modrinth" | "curseforge" | null;
   projectId: string | null;
+  /** 卷宗里记的当前平台版本；本地文件没有来源记录，为 null。 */
+  versionId: string | null;
   /** 作为谁的前置被带进来的（那个 Mod 的显示名）；对不上已装 Mod 时为 null。 */
   dependencyOf: string | null;
   /** 带它进来的工程 id（对不上已装 Mod 时也保留，用于移除确认里的说明）。 */
   dependencyOfProject: string | null;
-  /** 已忽略更新的行恒为 null：设置刚改、可更新项还没重取时也不再给「更新」。 */
+  /** 已忽略更新与锁在当前版本上的行恒为 null：设置刚改、可更新项还没重取时也不再给「更新」。 */
   update: UpdateCandidate | null;
   size: number;
   modId: string | null;
@@ -519,8 +540,8 @@ export function modRows(mods: readonly InstalledMod[], updates: readonly UpdateC
     const depProject = source === null ? null : source.dependency_of;
     const depName = depProject === null ? undefined : nameByProject.get(depProject);
     const hold = source === null ? null : source.update_hold;
-    const ignored = hold !== null && hold.kind === "ignored";
-    const update = updates === null || ignored ? undefined : updates.find((u) => u.file_name === enabledFileName(m.file_name));
+    const silenced = silencesUpdates(hold, source === null ? null : source.version_id);
+    const update = updates === null || silenced ? undefined : updates.find((u) => u.file_name === enabledFileName(m.file_name));
     const version = meta !== null && meta.version !== null ? meta.version : source !== null ? source.version_number : null;
     return {
       fileName: m.file_name,
@@ -533,6 +554,7 @@ export function modRows(mods: readonly InstalledMod[], updates: readonly UpdateC
       seed: meta !== null ? meta.mod_id : enabledFileName(m.file_name),
       platform: source === null ? null : source.platform,
       projectId: source === null ? null : source.project_id,
+      versionId: source === null ? null : source.version_id,
       dependencyOf: depName === undefined ? null : depName,
       dependencyOfProject: depProject,
       update: update === undefined ? null : update,
@@ -575,10 +597,15 @@ export function modTotals(inst: Pick<InstanceSummary, "modCount" | "modpack">, l
   return { total, partial: total > listed };
 }
 
-export type ModFilter = "all" | "enabled" | "disabled" | "outdated" | "ignored";
+export type ModFilter = "all" | "enabled" | "disabled" | "outdated" | "silenced";
 
-function isIgnored(row: ModRow): boolean {
-  return row.hold !== null && row.hold.kind === "ignored";
+/** 忽略更新与锁在当前版本上一样没有可报的更新，后端也不查这两种；锁在别的版本上的仍会报出不晚于上限的新版本。 */
+function silencesUpdates(hold: UpdateHold | null, versionId: string | null): boolean {
+  return hold !== null && (hold.kind === "ignored" || hold.version_id === versionId);
+}
+
+function isSilenced(row: ModRow): boolean {
+  return silencesUpdates(row.hold, row.versionId);
 }
 
 export function modCounts(rows: readonly ModRow[]): Readonly<Record<ModFilter, number>> {
@@ -588,7 +615,7 @@ export function modCounts(rows: readonly ModRow[]): Readonly<Record<ModFilter, n
     enabled,
     disabled: rows.length - enabled,
     outdated: rows.filter((r) => r.update !== null).length,
-    ignored: rows.filter(isIgnored).length,
+    silenced: rows.filter(isSilenced).length,
   };
 }
 
@@ -599,7 +626,7 @@ export function filterMods(rows: readonly ModRow[], query: string, filter: ModFi
     if (filter === "enabled" && !r.enabled) return false;
     if (filter === "disabled" && r.enabled) return false;
     if (filter === "outdated" && r.update === null) return false;
-    if (filter === "ignored" && !isIgnored(r)) return false;
+    if (filter === "silenced" && !isSilenced(r)) return false;
     if (q === "") return true;
     return [r.name, r.author, r.fileName, r.summary].some((field) => field !== null && field.toLowerCase().includes(q));
   });
@@ -645,6 +672,40 @@ export function batchAvailability(selected: readonly ModRow[], lock: string | un
     update: updatable.length === 0 ? MODS_COPY.batchNoUpdates : updatable.every(isUpdating) ? MODS_COPY.batchAllUpdating : undefined,
     remove: undefined,
   };
+}
+
+/** 能锁定版本的行：有来源、尚未设置更新检查。忽略更新的要先恢复检查，锁定与忽略各有各的撤销。 */
+export function lockableRows(rows: readonly ModRow[]): ModRow[] {
+  return rows.filter((r) => r.platform !== null && r.hold === null);
+}
+
+/** 已锁定版本的行。 */
+export function lockedRows(rows: readonly ModRow[]): ModRow[] {
+  return rows.filter((r) => r.hold !== null && r.hold.kind === "pinned");
+}
+
+/**
+ * 批量操作条「锁定版本」「取消锁定」的禁用原因；undefined 为可用。只改记录、不碰 jar，锁的是更新检查设置的那一条
+ * （holdLock），游戏运行不挡。选中项里没有能做的就带原因禁用，有就只对能做的那几个做。
+ */
+export function batchLockAvailability(selected: readonly ModRow[], holdLock: string | undefined): { lock: string | undefined; unlock: string | undefined } {
+  if (holdLock !== undefined) return { lock: holdLock, unlock: holdLock };
+  const noneLockable = selected.every((r) => r.platform === null) ? MODS_COPY.localNoUpdates : MODS_COPY.batchNoneLockable;
+  return {
+    lock: lockableRows(selected).length > 0 ? undefined : noneLockable,
+    unlock: lockedRows(selected).length > 0 ? undefined : MODS_COPY.batchNoneLocked,
+  };
+}
+
+/**
+ * 换上 target 之后，检查更新会不会又把列表里更新的版本报出来：与后端挑更新同一条通道规则，正式版只认正式版，测试版认正式版与测试版，
+ * 预览版三种都认。versions 按发布时间倒序。换到旧版本时据此提示可以锁定。
+ */
+export function offersUpdateAfter(target: ModVersionInfo, versions: readonly ModVersionInfo[]): boolean {
+  const rank: Readonly<Record<ModVersionInfo["release_channel"], number>> = { release: 0, beta: 1, alpha: 2 };
+  const at = versions.findIndex((v) => v.version_id === target.version_id);
+  if (at === -1) throw new Error(`版本 ${target.version_id} 不在列出的版本里`);
+  return versions.slice(0, at).some((v) => rank[v.release_channel] <= rank[target.release_channel] && v.date_published > target.date_published);
 }
 
 const NEW_MOD_MS = 7 * 24 * 60 * 60 * 1000;
@@ -843,8 +904,12 @@ export type CrashFix =
   | { kind: "switch_java"; major: number; path: string }
   | { kind: "download_java"; major: number }
   | { kind: "enable_mod"; fileName: string; name: string }
-  | { kind: "search_dependency"; category: "missing_dependency" | "missing_language_provider"; detail: string }
-  | { kind: "find_dependency" }
+  /** 走 Mod 页依赖检查的补装流程，算出该装哪些、一次装好；算不出来时去发现页按 detail 查找，没有 detail 时不带关键词。 */
+  | { kind: "install_dependency"; detail: string | null }
+  /** 语言支持库不在依赖检查的口径里（缺了不算缺前置），补装算不出它，只能去搜。 */
+  | { kind: "search_provider"; detail: string }
+  /** 日志要求的是别的加载器版本：打开升级弹窗，游戏版本不动、只换加载器版本。 */
+  | { kind: "update_loader" }
   /** 要换版本的 Mod 对不上唯一一个已装 Mod：去发现页按 detail 找适配的版本，没有 detail 时不带关键词。 */
   | { kind: "find_mod_version"; category: "game_version_mismatch" | "dependency_version_mismatch"; detail: string | null }
   | { kind: "disable_mod"; category: DisableCategory; fileName: string; name: string }
@@ -1000,21 +1065,22 @@ export function crashFixes(report: CrashReportDto, ctx: CrashFixContext): CrashF
         break;
       }
       case "missing_dependency": {
-        if (clue.detail === null) {
-          push({ kind: "find_dependency" });
-          break;
-        }
-        const installed = modsByDetail(clue.detail, ctx.mods);
+        const installed = clue.detail === null ? [] : modsByDetail(clue.detail, ctx.mods);
         const disabled = installed.find((m) => !m.enabled);
         if (disabled !== undefined) push({ kind: "enable_mod", fileName: disabled.file_name, name: modName(disabled) });
-        else if (installed.length === 0) push({ kind: "search_dependency", category: "missing_dependency", detail: clue.detail });
+        else if (installed.length === 0) push({ kind: "install_dependency", detail: clue.detail });
         break;
       }
       case "missing_language_provider":
         // Forge 自带的语言支持装不上：缺它说明 Mod 不是给这个版本的 Forge 做的，没有可搜的东西
-        if (clue.detail !== null && !isForgeBuiltinProvider(clue.detail)) push({ kind: "search_dependency", category: "missing_language_provider", detail: clue.detail });
+        if (clue.detail !== null && !isForgeBuiltinProvider(clue.detail)) push({ kind: "search_provider", detail: clue.detail });
         break;
       case "game_version_mismatch": {
+        // 日志点名的是提出要求的 Mod，要换的却是加载器：点名的常是 Fabric API 这类前置，更新它照样起不来
+        if (requiresLoaderVersion(clue.matched)) {
+          push({ kind: "update_loader" });
+          break;
+        }
         const hits = clue.detail === null ? [] : modsByDetail(clue.detail, ctx.mods).filter((m) => m.enabled);
         if (hits.length === 1) pushDisable("game_version_mismatch", hits[0]);
         else push({ kind: "find_mod_version", category: "game_version_mismatch", detail: clue.detail });
@@ -1135,7 +1201,7 @@ export function crashFixKey(fix: CrashFix): string {
     case "disable_mod":
     case "view_mod":
       return `${fix.kind}:${fix.fileName}`;
-    case "search_dependency":
+    case "search_provider":
       return `${fix.kind}:${fix.detail.toLowerCase()}`;
     case "find_mod_version":
       return fix.detail === null ? fix.kind : `${fix.kind}:${fix.detail.toLowerCase()}`;

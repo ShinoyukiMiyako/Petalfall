@@ -10,7 +10,7 @@ import { IpcError } from "../../ipc/errors";
 import { APP_NAME, APP_NAME_EN, ISSUES_URL, REPO_URL } from "../../lib/app-info";
 import type { GpuAdapterDto, JavaInstallationDto } from "../../ipc/java";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
-import { setMockGpuAdapters, setMockJavaInstallations } from "../../ipc/mock/handlers/java";
+import { setMockGpuAdapters, setMockJavaInstallations, setMockJavaRuntimeInUse } from "../../ipc/mock/handlers/java";
 import { setMockRevocationStatus } from "../../ipc/mock/handlers/pack-gate";
 import {
   setMockUpdateDataTooNew,
@@ -359,7 +359,7 @@ describe("设置页：骨架与分区导航", () => {
     expect(skeleton()?.hasAttribute("data-pending")).toBe(false);
 
     await click(navItem("关于"));
-    expect(shape()).toEqual(["plain", { subtitle: false, rows: 1 }, { subtitle: false, rows: 0 }, { subtitle: false, rows: 9 }, "plain"]);
+    expect(shape()).toEqual(["plain", { subtitle: false, rows: 1 }, { subtitle: false, rows: 0 }, { subtitle: false, rows: 10 }, "plain"]);
     // 换分区不让加载门从头计时：新面板里的骨架接着显着，不先隐身再等一个出现延迟
     expect([skeleton()?.hasAttribute("data-pending"), skeleton()?.style.opacity]).toEqual([false, "1"]);
     expect(text()).not.toContain("检查更新");
@@ -375,7 +375,7 @@ describe("设置页：骨架与分区导航", () => {
     expect(text()).toContain("检查更新");
     expect(document.querySelector('[role="region"] [aria-busy="true"]')).toBeNull();
     // 支持卡的骨架行数就是读到后真实的设置行数，换上内容时这张卡不变高变矮
-    expect(section("支持").querySelectorAll(':scope > [class*="row"]').length).toBe(9);
+    expect(section("支持").querySelectorAll(':scope > [class*="row"]').length).toBe(10);
     // 「启动」卡的设置行包在让位的 RowFlow 里，不是卡片的直接子元素；读到后的行数同样要等于骨架画的三行
     await click(navItem("常规"));
     const launchRows = [...section("启动").querySelectorAll<HTMLElement>('[class*="flow"] > [class*="row"]')];
@@ -661,7 +661,7 @@ describe("设置页：下载", () => {
     const skeleton = shapes(layer);
     expect(skeleton).toEqual([
       { subtitle: true, rows: 1 },
-      { subtitle: false, rows: 2 },
+      { subtitle: false, rows: 3 },
       { subtitle: false, rows: 2 },
       { subtitle: true, rows: 1 },
     ]);
@@ -782,6 +782,97 @@ describe("设置页：下载", () => {
       expect(await stored()).toEqual({ watch: true, restricted: true });
       expect(button(WATCH).disabled).toBe(false);
       expect(button(RESTRICTED).disabled).toBe(false);
+    });
+  });
+
+  describe("限制下载速度", () => {
+    const LIMIT = "限制下载速度";
+    const HINT = "可设为 0.1 至 1000 MB/s";
+    const INVALID = "最高速度须为 0.1 至 1000 之间的数值";
+    const stored = async () => {
+      const config = await mockInvoke<{ limit_download_speed: boolean; download_speed_limit: number }>("get_config");
+      return { on: config.limit_download_speed, limit: config.download_speed_limit };
+    };
+    // 收起的那一行在退场中（假定时器下走不完）还留在文档里，只认不在退场中的
+    const speedInput = () => live<HTMLInputElement>('input[aria-label="最高速度"]')[0] as HTMLInputElement | undefined;
+    const type = (value: string) => {
+      const input = speedInput();
+      if (input === undefined) throw new Error("最高速度的输入框没有显示");
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const enter = async () => {
+      const input = speedInput();
+      if (input === undefined) throw new Error("最高速度的输入框没有显示");
+      act(() => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      await flush();
+    };
+    const leave = async () => {
+      const input = speedInput();
+      if (input === undefined) throw new Error("最高速度的输入框没有显示");
+      act(() => {
+        input.focus();
+        input.blur();
+      });
+      await flush();
+    };
+
+    it("在「速度」卡里、排在同时下载的文件数之后；默认关，上限一行收起，说明写清管哪些下载、改了对进行中的下载即时生效", async () => {
+      await mount("download");
+      const card = section("速度");
+      const toggle = button(LIMIT);
+      expect(card.contains(toggle)).toBe(true);
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(liveText(card)).toContain(`开启后，游戏文件、Mod、整合包、Java 与${APP_NAME}更新的下载速度合计不超过设定值。修改后，进行中的下载立即按新设置进行。`);
+      expect(speedInput()).toBeUndefined();
+    });
+
+    it("打开只写 limitDownloadSpeed，上限一行显示存下的值；改成 2.5 回车按字节写 downloadSpeedLimit，开关不动", async () => {
+      await mount("download");
+      await click(button(LIMIT));
+      expect(callsOf(ipc, "update_config")).toEqual([{ limitDownloadSpeed: true }]);
+      expect(launcher.state.settings).toMatchObject({ limitDownloadSpeed: true, downloadSpeedLimit: 4 * 1024 * 1024 });
+      expect(speedInput()?.value).toBe("4");
+      expect(liveText(section("速度"))).toContain(HINT);
+
+      type("2.5");
+      await enter();
+      expect(callsOf(ipc, "update_config")).toEqual([{ limitDownloadSpeed: true }, { downloadSpeedLimit: 2.5 * 1024 * 1024 }]);
+      expect(await stored()).toEqual({ on: true, limit: 2.5 * 1024 * 1024 });
+      expect(speedInput()?.value).toBe("2.5");
+
+      // 没改动时离开输入框不再写
+      await leave();
+      expect(callsOf(ipc, "update_config")).toHaveLength(2);
+    });
+
+    it("填的不是数、低于 0.1 或高于 1000 时就地提示、标红、不写；离开输入框退回存下的值", async () => {
+      await mockInvoke("update_config", { limitDownloadSpeed: true, downloadSpeedLimit: 8 * 1024 * 1024 });
+      await mount("download");
+      expect(speedInput()?.value).toBe("8");
+      for (const text of ["abc", "0.05", "1001", "-1", ""]) {
+        type(text);
+        expect(liveText(section("速度")), text).toContain(INVALID);
+        expect(liveText(section("速度")), text).not.toContain(HINT);
+        expect(speedInput()?.getAttribute("aria-invalid"), text).toBe("true");
+        await enter();
+      }
+      expect(callsOf(ipc, "update_config")).toEqual([]);
+      await leave();
+      expect(speedInput()?.value).toBe("8");
+      expect(speedInput()?.getAttribute("aria-invalid")).toBeNull();
+      expect(await stored()).toEqual({ on: true, limit: 8 * 1024 * 1024 });
+    });
+
+    it("关掉只写 limitDownloadSpeed: false，上限一行收起，存下的值留着", async () => {
+      await mockInvoke("update_config", { limitDownloadSpeed: true, downloadSpeedLimit: 8 * 1024 * 1024 });
+      await mount("download");
+      await click(button(LIMIT));
+      expect(callsOf(ipc, "update_config")).toEqual([{ limitDownloadSpeed: false }]);
+      expect(speedInput()).toBeUndefined();
+      expect(await stored()).toEqual({ on: false, limit: 8 * 1024 * 1024 });
     });
   });
 
@@ -1022,7 +1113,7 @@ describe("设置页：Java", () => {
   it("本机扫出 7 个运行时：列表照常列出全部 8 项（含自动选择），可以选中最后一个", async () => {
     const runtimes = [8, 11, 16, 17, 21, 22, 25].map((major) => ({
       path: `C:\\Java\\jdk-${major}\\bin\\java.exe`,
-      version: { major, minor: 0, security: 1, build: 1, raw: `${major}.0.1` },
+      version: { major, minor: 0, security: 1, patch: 0, build: 1, raw: `${major}.0.1` },
       is_64bit: true,
       vendor: "Eclipse Adoptium",
       source: "common_dir",
@@ -1048,7 +1139,7 @@ describe("设置页：Java", () => {
     const JDK21 = "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.5.11-hotspot\\bin\\java.exe";
     const jdk21 = {
       path: JDK21,
-      version: { major: 21, minor: 0, security: 5, build: 11, raw: "21.0.5" },
+      version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" },
       is_64bit: true,
       vendor: "Eclipse Adoptium",
       source: "registry",
@@ -1084,7 +1175,7 @@ describe("设置页：Java", () => {
     });
 
     it("扫描结果里的路径只差大小写：不报找不到，列表里照常选中它", async () => {
-      ipc.overrides.set("detect_java", () => [{ ...jdk21, path: JRE8.toUpperCase(), version: { major: 8, minor: 0, security: 421, build: 9, raw: "1.8.0_421" } }]);
+      ipc.overrides.set("detect_java", () => [{ ...jdk21, path: JRE8.toUpperCase(), version: { major: 8, minor: 0, security: 421, patch: 0, build: 9, raw: "1.8.0_421" } }]);
       await mount("java");
       expect(radio("Java 8").getAttribute("aria-checked")).toBe("true");
       expect(text()).not.toContain(warnTitle);
@@ -1100,7 +1191,7 @@ describe("设置页：Java", () => {
     });
 
     it("排在最前的运行时不完整：「重新选择」跳过它，焦点落到第一个能选的运行时", async () => {
-      const jdk17 = { ...jdk21, path: "D:\\Java\\jdk-17\\bin\\java.exe", version: { major: 17, minor: 0, security: 12, build: 7, raw: "17.0.12" } };
+      const jdk17 = { ...jdk21, path: "D:\\Java\\jdk-17\\bin\\java.exe", version: { major: 17, minor: 0, security: 12, patch: 0, build: 7, raw: "17.0.12" } };
       ipc.overrides.set("detect_java", () => [{ ...jdk21, missing_files: ["lib/modules"] }, jdk17]);
       await mount("java");
       await click(button("重新选择"));
@@ -1133,7 +1224,7 @@ describe("设置页：Java", () => {
     const X86 = "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe";
     const x86 = {
       path: X86,
-      version: { major: 8, minor: 0, security: 421, build: 9, raw: "1.8.0_421" },
+      version: { major: 8, minor: 0, security: 421, patch: 0, build: 9, raw: "1.8.0_421" },
       is_64bit: false,
       vendor: "Oracle",
       source: "registry",
@@ -1191,6 +1282,66 @@ describe("设置页：Java", () => {
     const java = launcher.state.tasks.filter((t) => t.kind === "java" && t.status !== "done");
     expect(java.map((t) => t.spec)).toEqual([{ command: "install_java", args: { requiredMajor: 25 } }]);
     expect(toasts()).toContainEqual({ tone: "info", title: "已加入下载队列：Java 25", body: undefined });
+  });
+
+  describe("更新托管的 Java", () => {
+    const MANAGED_21 = "D:\\Games\\Launcher\\runtime\\21\\bin\\java.exe";
+    const managed21 = () => installation(MANAGED_21, 21, { source: "managed", vendor: "Mojang" });
+    const rows = () => live('ul[aria-label="可更新的托管 Java"] > li').map((row) => row.textContent);
+    // 假后端的任务记录里还有一条早已完成的自动下载，只看这里排的更新任务
+    const updateTasks = () => launcher.state.tasks.filter((t) => t.spec.command === "update_java");
+    const finishTasks = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+
+    it("列出托管目录里的版本与清单上的版本，点「更新」排一个更新任务；换上新版本后通知，这一行随之移走", async () => {
+      setMockJavaInstallations([managed21(), installation("C:\\Java\\jdk-17\\bin\\java.exe", 17)]);
+      await mount("java");
+      const card = section("下载运行时");
+      expect(card.textContent).toContain("可更新的托管 Java");
+      // 系统里别处装的 Java 17 不列
+      expect(rows()).toEqual(["Java 2121.0.5 → 21.0.7更新"]);
+
+      await click(contentButton("更新"));
+      expect(updateTasks().map((t) => [t.title, t.status, t.spec])).toEqual([["更新 Java 21", "running", { command: "update_java", args: { requiredMajor: 21 } }]]);
+      expect(toasts()).toContainEqual({ tone: "info", title: "已加入下载队列：更新 Java 21", body: undefined });
+      expect(contentButton("更新").getAttribute("aria-busy")).toBe("true");
+
+      await finishTasks();
+      await flush();
+      expect(updateTasks().map((t) => [t.status, t.detail])).toEqual([["done", "Mojang 21.0.7 · 已更新"]]);
+      expect(toasts()).toContainEqual({ tone: "success", title: "Java 21 已更新到 21.0.7", body: undefined });
+      expect(rows()).toEqual([]);
+    });
+
+    it("旧版本正被使用：新版本只下载不替换，通知说明下次更新时替换，这一行留着", async () => {
+      setMockJavaInstallations([managed21()]);
+      setMockJavaRuntimeInUse(21, true);
+      await mount("java");
+      await click(contentButton("更新"));
+      await finishTasks();
+      await flush();
+      expect(updateTasks().map((t) => [t.status, t.detail])).toEqual([["done", "Mojang 21.0.7 · 等待替换"]]);
+      expect(toasts()).toContainEqual({ tone: "info", title: "Java 21 正在使用中，暂未更新", body: "新版本 21.0.7 已下载，将在下次更新时替换" });
+      expect(rows()).toEqual(["Java 2121.0.5 → 21.0.7更新"]);
+    });
+
+    it("检查失败：原位写出原因，点重试再查一次", async () => {
+      setMockJavaInstallations([managed21()]);
+      let fail = true;
+      ipc.overrides.set("check_java_updates", async (args) => {
+        if (fail) throw new Error("连接 piston-meta.mojang.com 超时");
+        return mockInvoke("check_java_updates", args);
+      });
+      await mount("java");
+      const alert = section("下载运行时").querySelector<HTMLElement>('[data-tone="danger"]');
+      if (alert === null) throw new Error("下载卡里没有检查失败的说明块");
+      expect(alert.textContent).toBe("无法检查 Java 更新连接 piston-meta.mojang.com 超时重试");
+      fail = false;
+      await click(alert.querySelector<HTMLButtonElement>("button") ?? alert);
+      expect(rows()).toEqual(["Java 2121.0.5 → 21.0.7更新"]);
+    });
   });
 
   describe("下载运行时的默认主版本", () => {
@@ -1324,7 +1475,7 @@ const MANUAL_LIST = 'ul[aria-label="手动添加的 Java"]';
 function installation(path: string, major: number, overrides: Partial<JavaInstallationDto> = {}): JavaInstallationDto {
   return {
     path,
-    version: { major, minor: 0, security: 5, build: 0, raw: `${major}.0.5` },
+    version: { major, minor: 0, security: 5, patch: 0, build: 0, raw: `${major}.0.5` },
     is_64bit: true,
     vendor: "Eclipse Adoptium",
     source: "registry",
@@ -1761,6 +1912,59 @@ describe("设置页：游戏", () => {
     await mount("game");
     expect(text()).toContain("所有实例共用同一目录，Mod 与配置可能互相干扰（mods 或 saves 中有内容的实例仍单独存放）");
     expect(text()).not.toContain("已有 mods 或 saves");
+  });
+
+  describe("改全局隔离档位", () => {
+    const choose = async (label: string) => {
+      await click(button("隔离档位"));
+      const option = all('[role="option"]').find((o) => o.closest("[data-exiting]") === null && o.textContent?.startsWith(label));
+      if (option === undefined) throw new Error(`隔离档位里没有「${label}」`);
+      await click(option);
+    };
+    const dialogButton = (label: string) => {
+      const found = live<HTMLButtonElement>(OPEN_DIALOG + " button").find((b) => b.textContent === label);
+      if (found === undefined) throw new Error(`确认框里没有「${label}」`);
+      return found;
+    };
+
+    it("有跟随全局、共用存档的实例会因此换到自己的文件夹时先确认，写出个数与存档位置；取消不改，确认才写", async () => {
+      ipc.overrides.set("list_instances", () => [
+        instanceDto("原版", { world_count: 2 }),
+        instanceDto("没存档", { world_count: 0 }),
+        instanceDto("单独关掉", { world_count: 2, isolation: "disabled" }),
+        instanceDto("已隔离", { world_count: 1, isolated: true }),
+      ]);
+      const saves = `${(await mockInvoke<{ game_dir: string }>("get_config")).game_dir}\\saves`;
+      await mount("game");
+      await choose("全部隔离");
+      expect(all(OPEN_DIALOG + " h2").map((h) => h.textContent)).toEqual(["更改隔离档位？"]);
+      expect(text()).toContain(`1 个实例将改用自己的文件夹，${saves} 中的存档在该实例中将不再显示。`);
+      await click(dialogButton("取消"));
+      expect(callsOf(ipc, "update_config")).toEqual([]);
+
+      await choose("全部隔离");
+      await click(dialogButton("更改档位"));
+      expect(callsOf(ipc, "update_config")).toEqual([{ isolationPolicy: "all" }]);
+    });
+
+    it("按档位隔离、文件夹里没有 Mod 与存档的实例会因此换回共用目录时也先确认，写出个数与不再生效的设置", async () => {
+      ipc.overrides.set("list_instances", () => [instanceDto("Fabric", { loaders: [{ kind: "fabric", version: "0.16.10" }], isolated: true }), instanceDto("原版", { world_count: 2 })]);
+      await mount("game");
+      await choose("关闭隔离");
+      expect(all(OPEN_DIALOG + " h2").map((h) => h.textContent)).toEqual(["更改隔离档位？"]);
+      expect(text()).toContain("1 个实例将改用共用的 .minecraft，该实例文件夹中的 config 与游戏设置将不再生效。");
+      expect(text()).not.toContain("将改用自己的文件夹");
+      await click(dialogButton("更改档位"));
+      expect(callsOf(ipc, "update_config")).toEqual([{ isolationPolicy: "disabled" }]);
+    });
+
+    it("没有实例受影响时直接改，不确认", async () => {
+      ipc.overrides.set("list_instances", () => [instanceDto("原版", { world_count: 2 })]);
+      await mount("game");
+      await choose("仅加载器版本");
+      expect(openDialogs()).toEqual([]);
+      expect(callsOf(ipc, "update_config")).toEqual([{ isolationPolicy: "mod_loaders_only" }]);
+    });
   });
 
   describe("新实例沿用默认设置", () => {
@@ -2799,10 +3003,10 @@ describe("设置页：关于与启动器更新", () => {
     ]);
   });
 
-  it("支持卡依次列出诊断包、日志目录、使用须知、隐私说明、协议全文、附加条款、素材许可、第三方许可与问题反馈", async () => {
+  it("支持卡依次列出使用文档、诊断包、日志目录、使用须知、隐私说明、协议全文、附加条款、素材许可、第三方许可与问题反馈", async () => {
     await mount("about");
     const titles = [...section("支持").querySelectorAll("button")].map((b) => b.closest('[class*="row"]')?.firstElementChild?.firstElementChild?.textContent);
-    expect(titles).toEqual(["导出诊断包", "打开日志目录", "使用须知", "隐私说明", "协议全文", "附加条款", "素材许可", "第三方许可", "问题反馈"]);
+    expect(titles).toEqual(["使用文档", "导出诊断包", "打开日志目录", "使用须知", "隐私说明", "协议全文", "附加条款", "素材许可", "第三方许可", "问题反馈"]);
   });
 
   describe.each([
@@ -3221,5 +3425,12 @@ describe("设置页：关于与启动器更新", () => {
     await mount("about");
     await click(rowButton("问题反馈", "打开"));
     expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: ISSUES_URL }]);
+  });
+
+  it("使用文档：用系统浏览器打开官网的文档首页", async () => {
+    ipc.overrides.set("plugin:opener|open_url", () => null);
+    await mount("about");
+    await click(rowButton("使用文档", "打开"));
+    expect(callsOf(ipc, "plugin:opener|open_url")).toEqual([{ url: "https://petalfall.org/docs/" }]);
   });
 });

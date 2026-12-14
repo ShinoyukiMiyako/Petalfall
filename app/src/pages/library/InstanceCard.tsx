@@ -11,6 +11,7 @@ import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
 import { useState } from "react";
 import { Icon, type IconName } from "../../art/Icon";
 import { ACTION_ERROR, lockReason, modpackLabel, TOAST_COPY } from "../../copy/flows";
+import { SHORTCUT_COPY } from "../../copy/shortcut";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatPlaytimeShort, formatRelativeLabel } from "../../domain/format";
 import { locksOf } from "../../domain/instance-locks";
@@ -37,7 +38,7 @@ import { useDeleteInstance } from "../instance/delete";
 import { MODPACK_CARD_COPY } from "../instance/modpack/copy";
 import { isCrashActive } from "../instance/model";
 import { MoveInstanceModal } from "../instance/MoveInstanceModal";
-import { moveReason } from "../instance/ops";
+import { moveReason, shortcutReason } from "../instance/ops";
 import { CardStatus } from "./CardStatus";
 import { LIBRARY_COPY } from "./copy";
 import styles from "./library.module.css";
@@ -77,6 +78,7 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
   const locks = locksOf(inst, busy);
   const deleteReason = lockReason(locks.delete, "delete");
   const moveBlocked = moveReason(inst, locks);
+  const shortcutBlocked = shortcutReason(inst);
   const pinAllowed = inst.pinned || canPin;
   const cover = useInstanceCover(inst);
   const backdrop = useCoverBackdrop(inst);
@@ -126,6 +128,13 @@ export function InstanceCard({ inst, now }: InstanceCardProps) {
       onSelect: () => void run(() => actions.openFolder("instance", id), ACTION_ERROR.openFolder),
     },
     { label: LIBRARY_COPY.menu.move, icon: "folder-open", disabled: moveBlocked !== undefined, disabledReason: moveBlocked, onSelect: () => setMoving(true) },
+    {
+      label: SHORTCUT_COPY.create,
+      icon: "monitor",
+      disabled: shortcutBlocked !== undefined,
+      disabledReason: shortcutBlocked,
+      onSelect: () => void run(() => actions.createDesktopShortcut(id, null, name), SHORTCUT_COPY.createError),
+    },
     { kind: "separator" },
     ...(inst.loader === "vanilla"
       ? []

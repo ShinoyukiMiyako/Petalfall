@@ -29,11 +29,13 @@ export const PACK_GATE_COPY = {
   confirm: {
     title: "Confirm modpack update",
     subtitle: (version: string) => `New version ${version} needs confirmation before launch`,
+    updateSubtitle: (version: string) => `New version ${version} needs confirmation before updating`,
     reasonsTitle: "The following needs confirmation",
     summaryTitle: "Summary of changes",
     authoredNote: "Names, version numbers, and file names are provided by the modpack author",
     trustNote: "Files included in the modpack come from its author and can run any program on this computer. Update only if you trust the author.",
     updateAndLaunch: "Update and play",
+    update: "Update",
     launchCurrent: "Play current version",
     cancel: "Cancel",
   },

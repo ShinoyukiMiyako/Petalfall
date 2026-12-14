@@ -34,6 +34,7 @@ export const EXPECTED_TYPE_COPY = {
 
 export const IGNORED_REASON_COPY = {
   no_counterpart: `${APP_NAME_EN} has no matching setting`,
+  enter_manually: "Not imported automatically. You can enter it in the instance settings",
   max_memory_only: `${APP_NAME_EN} only sets the maximum memory`,
   maximized_window: `${APP_NAME_EN} can't start the game in a maximized window`,
   custom_running_dir: `${APP_NAME_EN} doesn't support a custom working directory`,
@@ -88,15 +89,19 @@ export const FOREIGN_UNSUPPORTED_COPY = {
   unrecognized: "No instance from another launcher was recognized",
   not_absolute: "The path isn't an absolute path",
   modrinth_by_folder: "Modrinth App instances have to be read by their settings folder and instance folder name",
+  official_by_folder: "Minecraft Launcher installations have to be read by their profiles file and installation name",
   no_game_version: "The game version is missing",
   curseforge_loader: ({ name }) => `The loader ${name} isn't supported`,
   modrinth_loader: ({ name }) => `The loader ${name} isn't supported`,
+  prism_loader: ({ name }) => `The loader ${name} isn't supported`,
   instance_type: "This type of instance isn't supported",
   several_loaders: ({ names }) => `The instance uses more than one loader: ${names.join(", ")}`,
   not_in_modrinth: "The instance wasn't found in Modrinth App",
+  profile_not_found: "The installation wasn't found in the Minecraft Launcher",
   not_installed: "The instance hasn't finished installing in Modrinth App",
   no_instance_folder: "The instance folder doesn't exist",
   version_file_name: ({ name }) => `${name} in the instance folder has the same name as a version file of the new instance. Use a different instance name`,
+  game_directory: "This folder is another launcher's game directory. Switch to it or add it in “Game directory”, and its versions will appear as instances",
 } satisfies Copy<typeof zh.FOREIGN_UNSUPPORTED_COPY>;
 
 export const FOREIGN_ERROR_COPY = {

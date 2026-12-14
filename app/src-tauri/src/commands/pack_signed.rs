@@ -331,6 +331,7 @@ impl From<SignedResubscribePreview> for SignedResubscribePreviewDto {
 pub enum SignedStateDto {
     Ok,
     UpdateAvailable,
+    GroupsPending,
     Paused,
     Expired,
     Retired,
@@ -343,6 +344,7 @@ impl From<SignedState> for SignedStateDto {
         match state {
             SignedState::Ok => Self::Ok,
             SignedState::UpdateAvailable => Self::UpdateAvailable,
+            SignedState::GroupsPending => Self::GroupsPending,
             SignedState::Paused => Self::Paused,
             SignedState::Expired => Self::Expired,
             SignedState::Retired => Self::Retired,
@@ -367,6 +369,7 @@ pub struct SignedStatusDto {
     pub selected_groups: Vec<String>,
     pub state: SignedStateDto,
     pub checked_at: Option<u64>,
+    pub update_notes: Option<String>,
 }
 
 impl From<SignedStatus> for SignedStatusDto {
@@ -384,6 +387,7 @@ impl From<SignedStatus> for SignedStatusDto {
             selected_groups: status.selected_groups,
             state: status.state.into(),
             checked_at: status.checked_at,
+            update_notes: status.update_notes,
         }
     }
 }
@@ -488,7 +492,9 @@ pub(crate) async fn subscribe_signed_with(
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let task = tasks.register(task_id)?;
-    let petalfall = snapshot.with_cancel(task.token().clone());
+    let petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let revocation_list = revocations.current(facade).await;
     let is_revoked = {
         let list = revocation_list.clone();
@@ -633,13 +639,11 @@ pub(crate) async fn get_signed_status_with(
     let id = non_blank("id", id)?;
     let petalfall = facade.snapshot().await;
     let is_revoked = signer_revocation_check(facade, revocations).await;
-    let status = petalfall
-        .get_signed_status_with(id, &is_revoked, None)
-        .await?;
+    let status = petalfall.get_signed_status_with(id, &is_revoked).await?;
     Ok(status.map(Into::into))
 }
 
-/// 切换签名档实例的例行更新模式（自动或每次先问）；切到自动更新（含「恢复自动更新」）同时解除暂停，
+/// 切换签名档实例的例行更新模式（自动或每次先问）；切到自动更新同时解除暂停，
 /// 切到每次先问时暂停保留。
 #[tauri::command]
 pub async fn set_signed_mode(
@@ -669,6 +673,37 @@ pub(crate) async fn set_signed_mode_with(
     let is_revoked = signer_revocation_check(facade, revocations).await;
     let status = petalfall
         .set_signed_mode_with(id, mode, &is_revoked)
+        .await?;
+    Ok(status.into())
+}
+
+/// 解除回到上一版留下的暂停，更新模式不变。
+#[tauri::command]
+pub async fn resume_signed_updates(
+    id: String,
+    facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
+    revocations: State<'_, RevocationState>,
+) -> Result<SignedStatusDto, CommandError> {
+    resume_signed_updates_with(&facade, &locks, &revocations, &id).await
+}
+
+pub(crate) async fn resume_signed_updates_with(
+    facade: &Facade,
+    locks: &InstanceLocks,
+    revocations: &RevocationState,
+    id: &str,
+) -> Result<SignedStatusDto, CommandError> {
+    let id = non_blank("id", id)?;
+    let petalfall = facade.snapshot().await;
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
+    let version_dir = petalfall.instance_dir(id)?;
+    let _write_lock = lock_signed_instance(&version_dir).await;
+    let is_revoked = signer_revocation_check(facade, revocations).await;
+    let status = petalfall
+        .resume_signed_updates_with(id, &is_revoked)
         .await?;
     Ok(status.into())
 }
@@ -818,6 +853,7 @@ mod tests {
             recommended_memory_mb: None,
             java_major: None,
             subscribed_at: 100,
+            checked_at_ms: None,
         };
         std::fs::write(
             dir.join(".petalfall").join(BINDING_FILE),
@@ -914,7 +950,18 @@ mod tests {
                 .await
                 .unwrap_err();
         assert_eq!(busy_err.code, code::INSTANCE_BUSY);
+        let busy_err = resume_signed_updates_with(&facade, &locks, &revocations, "测试服")
+            .await
+            .unwrap_err();
+        assert_eq!(busy_err.code, code::INSTANCE_BUSY);
         drop(_busy);
+
+        // 恢复更新不改模式，仍是先问。
+        let resumed = resume_signed_updates_with(&facade, &locks, &revocations, "测试服")
+            .await
+            .unwrap();
+        assert_eq!(resumed.mode, SignedMode::Ask);
+        assert!(!resumed.paused);
 
         let resub_preview = preview_signed_resubscribe_with(&facade, &revocations, "测试服", &link)
             .await

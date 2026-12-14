@@ -23,8 +23,8 @@ use petalfall_core::pack_sync::store::{
 };
 use petalfall_core::{
     BackupClear, BackupUsage, EventSink, FinishMode, FollowLevel, HistoryEntry, ManagedMod,
-    ModpackVersionBrief, PackLoader, PendingApply, Petalfall, PlanChoices, PlannedUpdate, Platform,
-    SyncOutcome, SyncStatus, UpdateRequest, VersionChoice,
+    ModpackVersionBrief, OriginLookup, PackLoader, PendingApply, Petalfall, PlanChoices,
+    PlannedUpdate, Platform, SyncOutcome, SyncStatus, UpdateRequest, VersionChoice,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -481,6 +481,8 @@ pub struct ModpackHistoryEntryDto {
     pub unlinked: Vec<String>,
     pub disabled_maybe_reenabled: Vec<String>,
     pub backup_ids: Vec<String>,
+    /// 服主为这一版写的更新说明（已过滤），只有自托管签名整合包的更新才有。
+    pub update_notes: Option<String>,
 }
 
 impl From<HistoryEntry> for ModpackHistoryEntryDto {
@@ -509,6 +511,7 @@ impl From<HistoryEntry> for ModpackHistoryEntryDto {
             unlinked: entry.unlinked,
             disabled_maybe_reenabled: entry.disabled_maybe_reenabled,
             backup_ids: entry.backup_ids,
+            update_notes: entry.update_notes,
         }
     }
 }
@@ -558,6 +561,7 @@ fn journal_label(kind: JournalKind) -> &'static str {
     match kind {
         JournalKind::Update => "update",
         JournalKind::Rollback => "rollback",
+        JournalKind::Adopt => "adopt",
     }
 }
 
@@ -567,6 +571,7 @@ fn history_label(kind: HistoryKind) -> &'static str {
         HistoryKind::Rollback => "rollback",
         HistoryKind::Finish => "finish",
         HistoryKind::Revert => "revert",
+        HistoryKind::Adopt => "adopt",
     }
 }
 
@@ -755,6 +760,17 @@ pub async fn modpack_update_history(
         .into_iter()
         .map(Into::into)
         .collect())
+}
+
+/// 此刻可以改用整合包版本的配置：曾在更新时保留现有内容、玩家改过、又与整合包当前版本那份不同的文件，按路径排序，
+/// 写法取盘上的。只读本机，不联网，不占实例；带着没做完的更新或还没建立整合包记录时为空数组。
+#[tauri::command]
+pub async fn modpack_adoptable_files(
+    id: String,
+    facade: State<'_, Facade>,
+) -> Result<Vec<String>, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall.adoptable_pack_files(&id).await?)
 }
 
 // ---------------------------------------------------------------- 计划
@@ -1004,6 +1020,7 @@ async fn update_modpack_with_revocations(
     let committed = Arc::new(AtomicBool::new(false));
     let mut petalfall = snapshot
         .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone())
         .with_apply_committed(Arc::clone(&committed));
     if let Some(list) = revocation_list.clone() {
         petalfall = petalfall.with_revocations(list);
@@ -1145,6 +1162,7 @@ async fn rollback_modpack_with_revocations(
     let committed = Arc::new(AtomicBool::new(false));
     let mut petalfall = snapshot
         .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone())
         .with_apply_committed(Arc::clone(&committed));
     if let Some(list) = revocation_list {
         petalfall = petalfall.with_revocations(list);
@@ -1161,6 +1179,93 @@ async fn rollback_modpack_with_revocations(
             .await?;
         Ok(petalfall
             .rollback_modpack(id, backup_id, allow_unlisted, task_id, Some(events))
+            .await?)
+    })
+    .await?;
+    Ok(outcome_dto(id, outcome))
+}
+
+/// 长任务：把 `paths` 里的配置换成整合包当前版本里的内容，版本不变：玩家那份进玩家备份，记一条 `adopt` 更新记录，
+/// 回到上一版时随换成当前版本的那次更新一起放回。路径取 modpack_adoptable_files 的结果，为空报 `invalid_argument`；
+/// 有一个对不上可改用的文件（清单过时）或签名整合包缓存的清单已不是当前版本时报 `modpack_sync_adopt_unavailable`，
+/// 什么都不动。覆盖文件要重新下载整合包本体。
+///
+/// 远程开关与吊销同 update_modpack（当前版本被吊销同样拒绝）；占用、取消与 `game_dir` 同 update_modpack，连同占住的
+/// 基底只是实例自己的继承链。
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn adopt_modpack_files(
+    app: AppHandle,
+    task_id: String,
+    game_dir: String,
+    id: String,
+    paths: Vec<String>,
+    facade: State<'_, Facade>,
+    revocations: State<'_, RevocationState>,
+    tasks: State<'_, TaskRegistry>,
+    locks: State<'_, InstanceLocks>,
+) -> Result<ModpackSyncOutcomeDto, CommandError> {
+    let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
+    let outcome = adopt_modpack_files_with_revocations(
+        &facade,
+        &revocations,
+        &app.package_info().version,
+        &tasks,
+        &locks,
+        &task_id,
+        &game_dir,
+        &id,
+        &paths,
+        events.sink(),
+    )
+    .await;
+    events.finish().await;
+    outcome
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn adopt_modpack_files_with_revocations(
+    facade: &Facade,
+    revocations: &RevocationState,
+    launcher_version: &semver::Version,
+    tasks: &TaskRegistry,
+    locks: &InstanceLocks,
+    task_id: &str,
+    game_dir: &str,
+    id: &str,
+    paths: &[String],
+    events: &EventSink,
+) -> Result<ModpackSyncOutcomeDto, CommandError> {
+    if paths.is_empty() {
+        return Err(CommandError::invalid_argument("paths 不能为空"));
+    }
+    let snapshot = facade.snapshot().await;
+    ensure_game_dir(&snapshot, game_dir)?;
+    let journal = journal_path(&snapshot, id)?;
+    let binding = instance_platform_binding(&snapshot, id).await;
+    let (revocation_list, switches) =
+        active_revocations_and_switches(facade, revocations, launcher_version).await;
+    ensure_apply_allowed(&switches, binding.as_ref().map(|(platform, _)| *platform))?;
+    ensure_signed_not_revoked(&snapshot, revocation_list.as_deref(), id).await?;
+    let task = tasks.register(task_id)?;
+    let committed = Arc::new(AtomicBool::new(false));
+    let mut petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone())
+        .with_apply_committed(Arc::clone(&committed));
+    if let Some(list) = revocation_list {
+        petalfall = petalfall.with_revocations(list);
+    }
+    let outcome = run_until_applied(&task, &journal, &committed, async {
+        petalfall.guard_game_dir(GuardMode::Use).await?;
+        let _guard = locks
+            .in_dir(petalfall.game_dir())
+            .acquire_with_chain(id, InstanceActivity::Installing, async {
+                Ok(petalfall.inheritance_chain(id).await?)
+            })
+            .await?;
+        Ok(petalfall
+            .adopt_pack_files(id, paths, task_id, Some(events))
             .await?)
     })
     .await?;
@@ -1351,6 +1456,34 @@ async fn set_modpack_follow_level_with(
     Ok(petalfall.set_modpack_follow_level(id, level).await?)
 }
 
+/// 从本地 `.mrpack` 导入、还不知道平台来源的整合包实例补认一次来源，整合包卡打开时调：按账本记的包 sha512 问 Modrinth，
+/// 认出来就把 `modpack.json` 与归属账本改写成与从平台装来的一样；平台答复没有时记下，以后不再问。这次认出并写下了来源时返回
+/// 真，前端据此重读实例列表。不用问的（来源已知、答复过没有、不是 `.mrpack`、没有账本或账本没记 sha512）不联网；没问成（断网、
+/// 平台出错或超时）只记日志、不写，下次打开再问。问平台时不占实例，写之前以「改动」占住。实例不存在报 `version_not_installed`。
+#[tauri::command]
+pub async fn identify_modpack_origin(
+    id: String,
+    facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
+) -> Result<bool, CommandError> {
+    identify_modpack_origin_with(&facade, &locks, &id).await
+}
+
+async fn identify_modpack_origin_with(
+    facade: &Facade,
+    locks: &InstanceLocks,
+    id: &str,
+) -> Result<bool, CommandError> {
+    let petalfall = facade.snapshot().await;
+    let OriginLookup::Answered(answer) = petalfall.look_up_modpack_origin(id).await? else {
+        return Ok(false);
+    };
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(id, InstanceActivity::Modifying)?;
+    Ok(petalfall.record_modpack_origin(id, &answer).await?)
+}
+
 /// 测试用：在实例目录里放一份没做完的更新留下的应用日志（自带格式快照里的第一份）。
 #[cfg(test)]
 pub(crate) fn write_pending_journal(version_dir: &Path) {
@@ -1487,6 +1620,7 @@ mod tests {
             rollback_target: Some(RollbackTarget {
                 pack_backup: "1767229200000-pack".into(),
                 player_backup: Some("1767229200000-player".into()),
+                adopted_backups: Vec::new(),
                 version: version("Ver12345", "1.2.0", "2026-01-01T10:00:00Z"),
             }),
             managed_mods: vec![ManagedMod {
@@ -1609,6 +1743,7 @@ mod tests {
             unlinked: Vec::new(),
             disabled_maybe_reenabled: Vec::new(),
             backup_ids: Vec::new(),
+            update_notes: None,
             extra: Default::default(),
         };
         let dto = serde_json::to_value(ModpackHistoryEntryDto::from(entry)).unwrap();
@@ -1898,6 +2033,7 @@ mod tests {
             unlinked: vec!["config/b.toml".into()],
             disabled_maybe_reenabled: vec!["mods/d.jar".into()],
             backup_ids: vec!["1767229200000-pack".into()],
+            update_notes: Some("修复了刷怪笼掉落".into()),
             extra: Default::default(),
         };
         let mod_json = |path: &str, provenance: &str| json!({ "path": path, "project_id": "AANobbMI", "title": "Sodium", "provenance": provenance });
@@ -1924,6 +2060,7 @@ mod tests {
                 "unlinked": ["config/b.toml"],
                 "disabled_maybe_reenabled": ["mods/d.jar"],
                 "backup_ids": ["1767229200000-pack"],
+                "update_notes": "修复了刷怪笼掉落",
             })
         );
     }
@@ -3142,6 +3279,7 @@ mod tests {
                 recommended_memory_mb: None,
                 java_major: None,
                 subscribed_at: 1_767_225_600,
+                checked_at_ms: None,
             };
             std::fs::write(
                 meta.join(petalfall_core::pack_signed::BINDING_FILE),

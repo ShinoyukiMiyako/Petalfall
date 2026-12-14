@@ -80,7 +80,8 @@ export type UnrepairableDto =
 
 /**
  * 补全或重新安装加载器被拒的原因（instance_failed 的 detail.reason）。unrepairable 与列表上的 unrepairable、broken_reason 同形状，
- * broken_reason 在判定用不上版本 JSON 时为 null；其余是加载器不能原样装回：external_loader 装着 OptiFine 或 LiteLoader，no_loader 没有装
+ * broken_reason 在判定用不上版本 JSON 时为 null；其余是加载器不能原样装回：external_loader 装着 LiteLoader、叠在其他加载器上、预览版或读不出
+ * 版本号的 OptiFine（单独安装的正式版照原样重装），no_loader 没有装
  * 加载器，loader_version、game_version 读不出版本号。loader 是加载器显示名。
  */
 export type RepairRefusalDto =
@@ -145,6 +146,8 @@ export interface InstanceDto {
   resource_pack_count: number | null;
   /** 隔离的生效值（实例覆盖、全局档位与已有数据共同决定）；何时为 null 同 mod_count。 */
   isolated: boolean | null;
+  /** 名字是否落在启动时交给 Java 的路径上。是的话改名、复制不收 Java 读不了的字符，不是的话收，界面给提示。 */
+  name_on_java_path: boolean;
   description: string | null;
   /** 封面方块 id；null 时按默认规则推导。 */
   cover: string | null;
@@ -158,7 +161,9 @@ export interface InstanceDto {
   background_image: string | null;
   /** 实例设置里的最大内存 MB；null 为跟随全局（或设置读不出）。 */
   memory_mb: number | null;
-  /** 实例设置读不出来的原因；此时 description、cover、memory_mb 为 null。 */
+  /** 实例设置里的版本隔离（不是生效值，生效值见 isolated）；设置读不出时为 null。 */
+  isolation: IsolationOverride | null;
+  /** 实例设置读不出来的原因；此时 description、cover、memory_mb、isolation 为 null。 */
   settings_error: FailureReasonDto | null;
   /** 从整合包导入时记下的整合包；不是整合包实例或记录读不出时为 null。 */
   modpack: InstanceModpackDto | null;
@@ -230,6 +235,8 @@ export interface WorldDto {
   mode: GameModeDto | null;
   /** 最后游玩时刻（毫秒时间戳，来自 level.dat）。 */
   last_played: number | null;
+  /** 最后写下这个存档的游戏版本（level.dat 的 Version.Name）；1.9 之前的存档与读不出来时为 null。 */
+  game_version: string | null;
   size_bytes: number;
   modified_at: number | null;
 }
@@ -302,6 +309,30 @@ export interface WorldBackupListDto {
   total_bytes: number;
 }
 
+/** 备份归在哪份存档名下：隔离实例自己的（这个实例可能已经删除），或不隔离的实例共用的。找回时原样传回。 */
+export type WorldSourceDto = { scope: "instance"; id: string } | { scope: "shared" };
+
+/** 一个能从备份找回的存档。 */
+export interface RecoverableWorldDto {
+  /** 存档文件夹名。 */
+  world: string;
+  source: WorldSourceDto;
+  /** 来自这个实例此刻用的那份存档，文件夹已经不在；为 false 时来自别的实例或共用存档。 */
+  missing: boolean;
+  /** 来源实例已不在当前游戏目录里。 */
+  instance_deleted: boolean;
+  /** 新的在前，至少一份。 */
+  backups: WorldBackupDto[];
+  total_bytes: number;
+}
+
+export interface RecoverableWorldsDto {
+  /** 这个实例里已经不在的在前，两组各按最近一份备份从新到旧。 */
+  worlds: RecoverableWorldDto[];
+  /** 清单无法解析、没能列出的存档备份目录。 */
+  unreadable: string[];
+}
+
 export interface BackupResultDto {
   backup: WorldBackupDto;
   /** 这次写完后按保留规则清掉的旧自动备份份数。 */
@@ -309,8 +340,9 @@ export interface BackupResultDto {
 }
 
 export interface RestoreResultDto {
+  /** 恢复出的存档文件夹名；从别处找回又撞上同名存档时与备份的存档名不同。 */
   world: string;
-  /** 恢复前的存档是否移进了回收站；存档目录原本不存在时为 false。 */
+  /** 恢复前的存档是否移进了回收站；存档目录原本不存在、或是从别处找回时为 false。 */
   previous_in_recycle_bin: boolean;
 }
 
@@ -387,6 +419,17 @@ export interface LoaderVersionDto {
   stable: boolean;
 }
 
+/** OptiFine 的一版能否与所选 Forge 一起安装：needs_newer 要求更新的 Forge，unsupported 这一版不支持 Forge。 */
+export type OptiFineForgeFit = "fits" | "needs_newer" | "unsupported";
+
+/** BMCLAPI 收录的一个 OptiFine 正式版。 */
+export interface OptiFineBuildDto {
+  /** 版本号，如 HD_U_I6；新建时原样交回。 */
+  edition: string;
+  /** 查询时给了 Forge 版本才有。 */
+  forge_fit: OptiFineForgeFit | null;
+}
+
 export interface ManifestVersionDto {
   id: string;
   /** release / snapshot / old_beta / old_alpha。 */
@@ -415,7 +458,8 @@ export type ManifestWire = Omit<ManifestDto, "loader_errors" | "fetch_error"> & 
 
 /**
  * open_folder 能打开的文件夹。game_dir、data_dir（启动器数据目录）、launcher_logs（启动器自己的日志目录）
- * 不需要 id；world 还需要存档文件夹名。logs 是游戏自己写的日志，session_logs 是启动器记下的每局会话日志。
+ * 不需要 id；world 与 world_datapacks（存档里的 datapacks 文件夹，缺了先建出来）还需要存档文件夹名。logs 是游戏自己写的日志，
+ * session_logs 是启动器记下的每局会话日志。
  */
 export type FolderTarget =
   | "game_dir"
@@ -429,7 +473,8 @@ export type FolderTarget =
   | "logs"
   | "session_logs"
   | "screenshots"
-  | "world";
+  | "world"
+  | "world_datapacks";
 
 // ---------------------------------------------------------------- 命名规则
 
@@ -437,7 +482,7 @@ export type FolderTarget =
 export const INSTANCE_NAME_MAX_UNITS = 32;
 
 /** 名称规则码，按校验顺序；与后端 invalid_argument 的 detail.rule 一致。 */
-export type NameRule = "empty" | "too_long" | "illegal_char" | "reserved" | "leading_dot" | "duplicate";
+export type NameRule = "empty" | "too_long" | "illegal_char" | "reserved" | "leading_dot" | "duplicate" | "unreadable";
 
 export const ILLEGAL_NAME_CHARS: readonly string[] = ["\\", "/", ":", "*", "?", '"', "<", ">", "|"];
 
@@ -450,12 +495,30 @@ const RESERVED_NAMES = [
   ...Array.from({ length: 9 }, (_, i) => `LPT${i + 1}`),
 ];
 
+/** 除 ASCII 外 Java 读得了的字符，由后端按系统代码页给出；null 为什么字符都读得了，没读到之前也按它算，后端落盘前会再查。 */
+let nameCharset: string | null = null;
+
+/** 读一次 Java 读得了的字符，入口在首帧之前调用：名称校验在渲染里同步算，等不了后端。 */
+export async function loadNameCharset(): Promise<void> {
+  nameCharset = await invoke<string | null>("get_name_charset");
+}
+
+/** 名称里第一个 Java 读不了的字符（按码点，不切开代理对）；没有为 null。 */
+export function unreadableNameChar(name: string): string | null {
+  const charset = nameCharset;
+  if (charset === null) return null;
+  const found = [...name].find((ch) => ch > "\u007f" && !charset.includes(ch));
+  return found === undefined ? null : found;
+}
+
 /**
  * 实例名称校验，返回第一条不满足的规则，全部满足为 null。与后端落盘前的校验逐条一致：
  * 去空白后为空、超长、含非法字符、Windows 不接受（以点或空格结尾、保留设备名含带扩展名的、控制字符）、
- * 以点开头、与现有实例不分大小写重名。改名时 current 传实例自己的 id，与自己同名（含只改大小写）不算重名。
+ * 以点开头、与现有实例不分大小写重名、含 Java 读不了的字符。改名时 current 传实例自己的 id，与自己同名（含只改大小写）
+ * 不算重名。新实例的名字总落在交给 Java 的路径上；改名与复制时 onJavaPath 传现有实例的 name_on_java_path，为 false 时
+ * 不看最后一条。
  */
-export function checkInstanceName(name: string, existing: readonly string[], current: string | null = null): NameRule | null {
+export function checkInstanceName(name: string, existing: readonly string[], current: string | null = null, onJavaPath = true): NameRule | null {
   if (name.trim() === "") return "empty";
   if (name.length > INSTANCE_NAME_MAX_UNITS) return "too_long";
   if ([...name].some((c) => ILLEGAL_NAME_CHARS.includes(c))) return "illegal_char";
@@ -464,6 +527,7 @@ export function checkInstanceName(name: string, existing: readonly string[], cur
   if (name.startsWith(".")) return "leading_dot";
   const folded = name.toLowerCase();
   if (existing.some((other) => other !== current && other.toLowerCase() === folded)) return "duplicate";
+  if (onJavaPath && unreadableNameChar(name) !== null) return "unreadable";
   return null;
 }
 
@@ -478,6 +542,35 @@ export const getInstanceSettings = (id: string): Promise<InstanceSettingsDto> =>
 /** 整份写入，返回写下的内容。任一字段不合法时整次不生效。 */
 export const setInstanceSettings = (id: string, settings: InstanceSettingsDto): Promise<InstanceSettingsDto> =>
   invoke<InstanceSettingsDto>("set_instance_settings", { id, settings });
+
+/** 落樱要自己设、或不让玩家设的环境变量，与后端 RESERVED_ENV_NAMES 一致；Windows 的变量名不分大小写，比较时也不分。 */
+export const RESERVED_ENV_NAMES = ["PATH", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"] as const;
+
+/** 传给游戏进程的一个环境变量。 */
+export interface EnvVarDto {
+  name: string;
+  value: string;
+}
+
+/** 实例的启动前后命令与环境变量，与实例设置分开存：只由玩家在实例设置里填，复制实例与导出整合包都不带。 */
+export interface LaunchHooksDto {
+  /** 启动前执行的命令；null 为不执行。 */
+  pre_launch: string | null;
+  /** 等启动前命令执行完再启动；它以非 0 退出时中止这次启动（pre_launch_failed）。 */
+  wait_pre_launch: boolean;
+  /** 游戏退出后执行的命令；null 为不执行。 */
+  post_exit: string | null;
+  env: EnvVarDto[];
+}
+
+/** 没设过时为默认值：两条命令为 null、等启动前命令执行完、没有变量。 */
+export const getLaunchHooks = (id: string): Promise<LaunchHooksDto> => invoke<LaunchHooksDto>("get_launch_hooks", { id });
+
+/**
+ * 整份写入，返回写下的内容。取值不合法时整次不生效，报 invalid_argument（detail.field 为 pre_launch、post_exit 或 env），
+ * 校验规则见 domain/launch-hooks；实例忙碌报 instance_busy。
+ */
+export const setLaunchHooks = (id: string, hooks: LaunchHooksDto): Promise<LaunchHooksDto> => invoke<LaunchHooksDto>("set_launch_hooks", { id, hooks });
 
 /**
  * 把本机一张图片用作卡面背景或封面方块：后端解码、重新编码进实例目录，把文件名写进实例设置（背景位同时把
@@ -504,6 +597,7 @@ export const setSidebarPins = (pins: string[]): Promise<string[]> => invoke<stri
  * 原版安装时 loader 与 loaderVersion 都传 null；Forge / NeoForge 必须给 loaderVersion。
  * useTemplate 为 true 时装好后沿用默认设置（只补实例里没有的文件），结果见 InstallResultDto.template；
  * 不传与 false 相同，后端对旧任务表里重放的、没有这个键的新建任务也这样处理。
+ * optifine 是 listOptiFineBuilds 给出的版本号：原版时单独安装 OptiFine，Forge 时作为 Mod 放进 mods；其他加载器以 install_failed 拒绝。
  */
 export const installVersion = (
   taskId: string,
@@ -513,8 +607,9 @@ export const installVersion = (
   loaderVersion: string | null,
   targetName: string,
   useTemplate?: boolean,
+  optifine?: string,
 ): Promise<InstallResultDto> =>
-  invoke<InstallResultDto>("install_version", { taskId, gameDir, id, loader, loaderVersion, targetName, useTemplate });
+  invoke<InstallResultDto>("install_version", { taskId, gameDir, id, loader, loaderVersion, targetName, useTemplate, optifine });
 
 /** 默认设置的现状：有哪些文件、取自哪个实例、配置里开没开。只读。 */
 export const templateInfo = (): Promise<TemplateInfoDto> => invoke<TemplateInfoDto>("template_info");
@@ -531,7 +626,8 @@ export const clearTemplate = (): Promise<TemplateInfoDto> => invoke<TemplateInfo
 
 /**
  * 长任务：补全实例文件；新建没装完的实例照当初的内容重装。可取消。reinstallLoader 把版本 JSON 里读出的加载器原样重装一遍，
- * 版本号、Mod、配置与存档不变；读不出能原样装回的内容（原版、叠着 OptiFine 或 LiteLoader、版本号读不出来）时报 instance_failed。
+ * 版本号、Mod、配置与存档不变，单独安装的 OptiFine 正式版同样装回同一版；读不出能原样装回的内容（原版、叠着 OptiFine 或 LiteLoader、版本号读不出来）
+ * 时报 instance_failed。
  * 上次补全败在 loader_library_missing 时，不带它也走重装。列表上补全修不好的实例（unrepairable 非空，含版本 JSON 读不出来的）
  * 补全与重装加载器都以 instance_failed 拒绝，detail 见 RepairRefusedDetail，判定与列表给的是同一个（读不出来时再读了一次盘，系统给的
  * 那段可能与列表上的不同）。
@@ -570,6 +666,10 @@ export const listManifest = (): Promise<ManifestWire> => invoke<ManifestWire>("l
 export const listLoaderVersions = (loader: LoaderChoice, mcVersion: string): Promise<LoaderVersionDto[]> =>
   invoke<LoaderVersionDto[]>("list_loader_versions", { loader, mcVersion });
 
+/** 某游戏版本能安装的 OptiFine 正式版，新的在前；给了 forgeVersion 时每一版带上能否与它一起安装。断网时退回缓存。 */
+export const listOptiFineBuilds = (mcVersion: string, forgeVersion: string | null): Promise<OptiFineBuildDto[]> =>
+  invoke<OptiFineBuildDto[]>("list_optifine_builds", { mcVersion, forgeVersion });
+
 /** 新建这个游戏版本的实例需要的 Java 主版本。 */
 export const requiredJava = (mcVersion: string): Promise<number> => invoke<number>("required_java", { mcVersion });
 
@@ -596,11 +696,20 @@ export const listWorldBackups = (id: string, world: string): Promise<WorldBackup
   invoke<WorldBackupListDto>("list_world_backups", { id, world });
 
 /**
+ * 实例 id 能从备份找回的存档：它自己的存档里文件夹已经不在的，加上别的实例（含已删除的）与共用存档留下的备份。
+ * 只读，不占实例；清单无法解析的存档记进 unreadable，不拦住其余的。
+ */
+export const listRecoverableWorlds = (id: string): Promise<RecoverableWorldsDto> => invoke<RecoverableWorldsDto>("list_recoverable_worlds", { id });
+
+/**
  * 长任务：用一份备份替换现在的存档，现在的存档移入回收站。file 不在备份表里时以 world_backup_not_found 拒绝；
  * 备份校验不过（含越出存档目录的条目）以 world_backup_corrupt 拒绝，这时现在的存档原样不动。
+ *
+ * 带上 source（listRecoverableWorlds 给出的来源）时改为找回：world 与 file 指来源名下的那份备份，恢复成实例 id 的
+ * 新存档，从不替换已有的存档，撞上同名存档时另起名字，结果里的 world 是实际的文件夹名。
  */
-export const restoreWorldBackup = (taskId: string, gameDir: string, id: string, world: string, file: string): Promise<RestoreResultDto> =>
-  invoke<RestoreResultDto>("restore_world_backup", { taskId, gameDir, id, world, file });
+export const restoreWorldBackup = (taskId: string, gameDir: string, id: string, world: string, file: string, source?: WorldSourceDto): Promise<RestoreResultDto> =>
+  invoke<RestoreResultDto>("restore_world_backup", { taskId, gameDir, id, world, file, source });
 
 /** 把一份备份移入回收站并从备份表里去掉。不占实例，可以在游戏运行时做。 */
 export const deleteWorldBackup = (id: string, world: string, file: string): Promise<void> =>

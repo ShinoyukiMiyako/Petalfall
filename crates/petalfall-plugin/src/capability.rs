@@ -44,7 +44,6 @@ const fn stable(name: &'static str, since: u32) -> Capability {
 pub const CAPABILITIES: &[Capability] = &[
     // 宿主接口（JS 侧 petalfall.*）
     stable("notify", 1),
-    stable("open_url", 1),
     stable("net.fetch", 1),
     stable("storage.global", 1),
     stable("storage.instance", 1),

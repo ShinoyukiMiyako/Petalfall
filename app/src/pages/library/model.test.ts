@@ -52,7 +52,9 @@ function inst(id: string, overrides: Partial<InstanceSummary> = {}): InstanceSum
     worldCount: 0,
     resourcePackCount: 0,
     isolated: false,
+    nameOnJavaPath: true,
     memoryMb: null,
+    isolationSetting: "follow_global",
     modpack: null,
     modpackError: null,
     lastCrashAt: null,
@@ -89,6 +91,19 @@ describe("筛选与搜索", () => {
     expect(ids(visibleInstances(list, { ...DEFAULT_VIEW, query: "  fabric " }))).toEqual(["Fabric 生存"]);
     expect(ids(visibleInstances(list, { ...DEFAULT_VIEW, query: "生存", loader: "vanilla" }))).toEqual([]);
     expect(matchesView(list[2], { ...DEFAULT_VIEW, query: "空" })).toBe(true);
+  });
+
+  it("搜索也认游戏版本与加载器名；按空白拆开的几段各自对上即可", () => {
+    const more = [
+      inst("周末生存", { mcVersion: "1.20.1", loader: "neoforge" }),
+      inst("建筑创造", { mcVersion: "1.21.4", loader: "fabric", modpack: { platform: "modrinth", projectId: "p", versionId: "v", name: "Fabulously Optimized", version: "6.4.1" } }),
+      inst("还在装", { mcVersion: null }),
+    ];
+    expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "1.20" }))).toEqual(["周末生存"]);
+    expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "NeoForge" }))).toEqual(["周末生存"]);
+    expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "1.21.4 fabric" }))).toEqual(["建筑创造"]);
+    expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "1.20.1 fabric" }))).toEqual([]);
+    expect(ids(visibleInstances(more, { ...DEFAULT_VIEW, query: "optimized" }))).toEqual(["建筑创造"]);
   });
 
   it("只有空白的搜索词不算在搜索", () => {
@@ -363,8 +378,8 @@ describe("文案", () => {
   });
 
   it("筛选无结果的正文：带加载器时中西文之间留空格，原版不留", () => {
-    expect(LIBRARY_COPY.noMatchQuery("abc", "fabric")).toBe("未找到名称包含「abc」的 Fabric 实例。");
-    expect(LIBRARY_COPY.noMatchQuery("abc", null)).toBe("未找到名称包含「abc」的实例。");
+    expect(LIBRARY_COPY.noMatchQuery("abc", "fabric")).toBe("未找到与「abc」相关的 Fabric 实例。");
+    expect(LIBRARY_COPY.noMatchQuery("abc", null)).toBe("未找到与「abc」相关的实例。");
     expect(LIBRARY_COPY.noMatchLoader("quilt")).toBe("暂无 Quilt 实例。");
     expect(LIBRARY_COPY.noMatchLoader("vanilla")).toBe("暂无原版实例。");
   });

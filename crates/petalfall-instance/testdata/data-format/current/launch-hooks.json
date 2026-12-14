@@ -1,0 +1,11 @@
+{
+  "pre_launch": "\"$INST_JAVA\" -jar packwiz-installer-bootstrap.jar",
+  "wait_pre_launch": false,
+  "post_exit": "robocopy saves D:/backup /E",
+  "env": [
+    {
+      "name": "MESA_GL_VERSION_OVERRIDE",
+      "value": "4.5"
+    }
+  ]
+}

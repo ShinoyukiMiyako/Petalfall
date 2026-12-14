@@ -130,7 +130,8 @@ function SubscribeFactsBody({ preview, subscribe }: { preview: PackLinkPreviewDt
         </div>
       </dl>
       {hashPending && <p className={styles.note}>{PACK_LINK_COPY.hashPendingNote}</p>}
-      {!hashMismatch && <p className={styles.note}>{subscribe.follow === "auto" ? PACK_LINK_COPY.followAutoNote : PACK_LINK_COPY.followPromptNote}</p>}
+      {/* 工程链接装完是否引导开启自动更新，由安装面板里预先勾上、可以取消的「启动前自动更新」决定，这里写死会与取消勾选后的结果对不上 */}
+      {!hashMismatch && subscribe.follow !== "auto" && <p className={styles.note}>{PACK_LINK_COPY.followPromptNote}</p>}
     </>
   );
 }

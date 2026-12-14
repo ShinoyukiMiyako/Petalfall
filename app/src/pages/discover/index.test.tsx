@@ -4,9 +4,11 @@ import { MotionConfig } from "framer-motion";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi, type Mock } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
+import { LOCAL_FILE_COPY } from "../../copy/shell";
 import { mockInvoke } from "../../ipc/mock";
 import { MOCK_DOWNLOADS_DIR, reset as resetModpackMock, seedMockDownloads } from "../../ipc/mock/handlers/modpack";
 import type { InstanceSources } from "../../ipc/mods";
+import { APP_NAME } from "../../lib/app-info";
 import { OverlayRoot } from "../../shell/overlay";
 import { pickFile } from "../../shell/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
@@ -292,7 +294,7 @@ describe("发现页：搜索", () => {
     expect(lastSearch()).toEqual({
       query: "sod",
       resourceTypes: ["mod"],
-      category: null,
+      categories: [],
       platform: null,
       loaders: [],
       gameVersions: [],
@@ -425,12 +427,12 @@ describe("发现页：搜索", () => {
     await mount();
     act(() => buttonByText("优化").click());
     await flush();
-    expect(lastSearch().category).toBe("optimization");
+    expect(lastSearch().categories).toEqual(["optimization"]);
     expect(buttonByText("优化").getAttribute("aria-pressed")).toBe("true");
     act(() => buttonByText("优化").click());
     await flush();
     expect(buttonByText("优化").getAttribute("aria-pressed")).toBe("false");
-    expect(searchCalls().map((a) => a.category)).toEqual([null, "optimization"]);
+    expect(searchCalls().map((a) => a.categories)).toEqual([[], ["optimization"]]);
     expect(cardTitles()).toEqual(["资源 A，查看详情", "资源 B，查看详情"]);
     act(() => buttonByText("优化").click());
     await flush();
@@ -438,8 +440,107 @@ describe("发现页：搜索", () => {
     if (shaderTab === undefined) throw new Error("找不到光影标签");
     act(() => shaderTab.click());
     await flush();
-    expect([lastSearch().resourceTypes, lastSearch().category]).toEqual([["shader"], null]);
+    expect([lastSearch().resourceTypes, lastSearch().categories]).toEqual([["shader"], []]);
+  });
+
+  it("「更多」展开全部分类并可同时选几个；收起后选中的仍在那一排，「清除分类」一次清掉；CurseForge 没有对应分类时说明行写出是哪几个", async () => {
+    pages = (args) => {
+      const unmapped = (args.categories as string[]).filter((c) => c === "decoration" || c === "cursed");
+      return result([entry("A")], { total: 1, skipped: unmapped.length === 0 ? [] : [{ platform: "curseforge", reason: "category_unmapped", categories: unmapped }] });
+    };
+    await mount({ page: "discover", kind: "mod" });
+    const chipsOf = (label: string) => {
+      const group = [...document.querySelectorAll(`[role="group"][aria-label="${label}"]`)].find((g) => g.closest("[inert]") === null);
+      if (group === undefined) throw new Error(`找不到分类组 ${label}`);
+      return [...group.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].filter((b) => b.closest("[inert]") === null);
+    };
+    const pressed = (label: string) => chipsOf(label).filter((b) => b.getAttribute("aria-pressed") === "true").map(labelOf);
+    const toggle = buttonByText("更多");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(chipsOf("热门分类")).toHaveLength(7);
+
+    act(() => toggle.click());
+    await flush();
+    expect([toggle.getAttribute("aria-expanded"), labelOf(toggle)]).toEqual(["true", "收起"]);
+    expect(chipsOf("全部分类").map(labelOf).slice(0, 9)).toEqual(["优化", "科技", "魔法", "冒险", "装饰", "实用", "世界生成", "食物", "装备"]);
+    expect(chipsOf("全部分类")).toHaveLength(19);
+    act(() => buttonByText("食物").click());
+    await flush();
+    act(() => buttonByText("科技").click());
+    await flush();
+    expect(lastSearch().categories).toEqual(["technology", "food"]);
+
+    // 收起：展开键还是同一个按钮，选中的「食物」接在热门分类后面
+    act(() => toggle.click());
+    await flush();
+    expect(labelOf(toggle)).toBe("更多");
+    expect(chipsOf("热门分类").map(labelOf)).toEqual(["优化", "科技", "魔法", "冒险", "装饰", "实用", "世界生成", "食物"]);
+    expect(pressed("热门分类")).toEqual(["科技", "食物"]);
+
+    act(() => buttonByText("装饰").click());
+    await flush();
+    expect(lastSearch().categories).toEqual(["technology", "decoration", "food"]);
+    expect(liveText()).toContain("仅 Modrinth（CurseForge 无「装饰」分类）");
+
+    // 点掉接在后面的那枚：它从这一排撤下，焦点交给展开键
+    act(() => buttonByText("食物").click());
+    await flush();
+    expect(chipsOf("热门分类")).toHaveLength(7);
+    expect(document.activeElement).toBe(toggle);
+
+    // 回到不带分类的条件：进页时搜过，直接用缓存
+    act(() => buttonByText("清除分类").click());
+    await flush();
+    expect(pressed("热门分类")).toEqual([]);
+    expect(liveText()).not.toContain("仅 Modrinth");
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("资源包与光影展开后按组列出：资源包分风格、内容、分辨率，光影分风格、特性、性能；换类型时保留新类型也有的分类", async () => {
+    await mount({ page: "discover", kind: "resourcepack" });
+    const more = buttonByText("更多");
+    act(() => more.focus());
+    act(() => more.click());
+    await flush();
+    const groups = () => [...document.querySelectorAll('[role="group"]')].filter((g) => g.closest("[inert]") === null).map((g) => g.getAttribute("aria-label"));
+    expect(groups()).toEqual(expect.arrayContaining(["风格", "内容", "分辨率"]));
+    // 展开键换到最后一排的末尾，焦点跟着过去
+    const less = document.activeElement;
+    if (!(less instanceof HTMLButtonElement)) throw new Error("焦点不在按钮上");
+    expect([labelOf(less), less.closest('[role="group"]')?.getAttribute("aria-label")]).toEqual(["收起", "分辨率"]);
+    act(() => buttonByText("64x").click());
+    await flush();
+    act(() => buttonByText("写实").click());
+    await flush();
+    expect(lastSearch().categories).toEqual(["realistic", "64x"]);
+    const shaderTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "光影");
+    if (shaderTab === undefined) throw new Error("找不到光影标签");
+    act(() => shaderTab.click());
+    await flush();
+    expect(groups()).toEqual(expect.arrayContaining(["风格", "特性", "性能"]));
+    expect(groups()).not.toContain("分辨率");
+    expect([lastSearch().resourceTypes, lastSearch().categories]).toEqual([["shader"], ["realistic"]]);
     expect(nav.route).toEqual({ page: "discover", kind: "shader" });
+  });
+
+  it("资源包收起后、下面几排还没淡完就再展开：焦点落在被拉回的最后一排的展开键上，不掉回页面开头", async () => {
+    await mount({ page: "discover", kind: "resourcepack" });
+    const focusedToggle = () => {
+      const el = document.activeElement;
+      if (!(el instanceof HTMLButtonElement)) throw new Error("焦点不在按钮上");
+      return { label: labelOf(el), row: el.closest('[role="group"]')?.getAttribute("aria-label"), leaving: el.closest("[inert]") !== null };
+    };
+    act(() => buttonByText("更多").focus());
+    act(() => buttonByText("更多").click());
+    await flush();
+    expect(focusedToggle()).toEqual({ label: "收起", row: "分辨率", leaving: false });
+    // 收起：下面几排开始淡出（jsdom 不出帧，一直停在退场中），展开键换到第一排
+    act(() => (document.activeElement as HTMLButtonElement).click());
+    expect(focusedToggle()).toEqual({ label: "更多", row: "热门分类", leaving: false });
+    // 再展开：退场中的几排被拉回、节点没有重挂，焦点要交给最后一排原来那个展开键
+    act(() => (document.activeElement as HTMLButtonElement).click());
+    await flush();
+    expect(focusedToggle()).toEqual({ label: "收起", row: "分辨率", leaving: false });
   });
 
   it("换类型时新面板从所选标签在标签条上的那一侧横移淡入：往右换从右边来，往左换从左边来", async () => {
@@ -465,7 +566,7 @@ describe("发现页：搜索", () => {
 
   it("热门分类每枚都留着对勾位：选中与取消只换对勾的显隐与按钮底色，胶囊不变宽", async () => {
     await mount();
-    const chips = () => [...document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="热门分类"] button')];
+    const chips = () => [...document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="热门分类"] button[aria-pressed]')];
     const glyphs = () => chips().map((b) => b.querySelector('[data-glyph="check"]') !== null);
     const ALL = [true, true, true, true, true, true, true];
     expect(glyphs()).toEqual(ALL);
@@ -1043,7 +1144,7 @@ describe("发现页：换一组条件时回到结果区顶", () => {
     const scrollTop = scrolledTo(1500);
     act(() => buttonByText("优化").click());
     await flush();
-    expect(lastSearch().category).toBe("optimization");
+    expect(lastSearch().categories).toEqual(["optimization"]);
     expect(scrollTop()).toBe(REVEALED);
   });
 
@@ -1085,7 +1186,7 @@ describe("发现页：换一组条件时回到结果区顶", () => {
     const scrollTop = scrolledTo(120);
     act(() => buttonByText("优化").click());
     await flush();
-    expect(lastSearch().category).toBe("optimization");
+    expect(lastSearch().categories).toEqual(["optimization"]);
     expect(scrollTop()).toBe(120);
   });
 });
@@ -1158,7 +1259,7 @@ describe("发现页：资源详情与安装", () => {
       match("生存", { best_version: v }),
       match("创造", { state: "incompatible", compatibility: { kind: "mismatch", reason: { kind: "game_version_mismatch", mc_version: "1.21.1" } }, best_version: null }),
     ]);
-    ipc.overrides.set("install_resource", (args) => ({ file_name: "rp.zip", path: "x", platform: "modrinth", resource_type: "resource_pack", world: args.world }));
+    ipc.overrides.set("install_resource", (args) => ({ file_name: "rp.zip", path: "x", platform: "modrinth", resource_type: "resource_pack", world: args.world, replaced: [], active: false }));
   });
 
   it("默认勾选当前实例；确认后按勾选的实例与版本发起安装并关闭弹窗", async () => {
@@ -1210,7 +1311,7 @@ describe("发现页：资源详情与安装", () => {
     act(() => card("钠").click());
     await flush();
     const rows = [...dialog().querySelectorAll<HTMLElement>("[data-satisfied]")].map((row) => row.textContent);
-    expect(rows).toEqual(["织布机钠 的前置已安装，平台上未找到此版本", "线团钠 的前置已满足，跳过"]);
+    expect(rows).toEqual(["织布机前置已安装，平台上未找到此版本", "线团前置已满足，跳过"]);
     expect(dialog().textContent).not.toContain("0.9.1");
     expect(dialog().textContent).toContain("已选 1 个实例 · 共 1 个文件待下载");
   });
@@ -1292,8 +1393,11 @@ describe("发现页：资源详情与安装", () => {
     await mount();
     act(() => card("柔光材质").click());
     await flush();
-    // 只请求一份不过滤的列表，截断标记随它一起来
-    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "R1", gameVersions: [], loaders: [] }]);
+    // 不过滤的列表带回截断标记，再按实例用到的游戏版本补拉一份；补过仍不全，照样说明
+    expect(callsOf(ipc, "list_mod_versions")).toEqual([
+      { platform: "modrinth", projectId: "R1", gameVersions: [], loaders: [] },
+      { platform: "modrinth", projectId: "R1", gameVersions: ["1.21.1"], loaders: [] },
+    ]);
     expect(notes()).toBe(1);
     const versionsTab = [...dialog().querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "版本");
     if (versionsTab === undefined) throw new Error("没有版本标签");
@@ -1337,7 +1441,7 @@ describe("发现页：资源详情与安装", () => {
     pages = () => result([dp]);
     ipc.overrides.set("project_detail", () => detailOf(dp, { latest_version: dv }));
     ipc.overrides.set("list_mod_versions", () => ({ versions: [dv], truncated: false }));
-    ipc.overrides.set("match_instances", () => ids.map((id) => match(id, { best_version: dv })));
+    ipc.overrides.set("match_instances", () => ids.map((id) => match(id, { best_version: dv, world_copies: [] })));
     const waiting = new Map<string, Deferred<unknown>>();
     let inFlight = 0;
     let peak = 0;
@@ -1352,7 +1456,7 @@ describe("发现页：资源详情与安装", () => {
     act(() => card("地形").click());
     await flush();
     expect(callsOf(ipc, "list_instance_content").map((a) => a.id)).toEqual(["甲", "乙"]);
-    const world = { dir_name: "w", level_status: "ok", level_error: null, name: "主世界", mode: null, last_played: null, size_bytes: 0, modified_at: null };
+    const world = { dir_name: "w", level_status: "ok", level_error: null, name: "主世界", mode: null, last_played: null, game_version: null, size_bytes: 0, modified_at: null };
     for (const id of ids) {
       const d = waiting.get(id);
       if (d === undefined) throw new Error(`「${id}」的存档还没开始读`);
@@ -1367,29 +1471,60 @@ describe("发现页：资源详情与安装", () => {
     expect(dialog().querySelector('[role="checkbox"][aria-label^="乙，不可用，暂无存档"]')).not.toBeNull();
   });
 
-  it("数据包可更新：新版本默认装进旧版本所在的存档，不是最近游玩的那个", async () => {
+  it("数据包可更新：默认勾上装着旧版本的存档，不是最近游玩的那个；再勾上别的存档时一次装进几个存档", async () => {
     const dp = entry("D2", { title: "地形扩展", resource_type: "data_pack", loaders: [] });
     const next = modVersion("dp-2", { project_id: "D2", loaders: [], version_number: "1.1.0" });
     bootOverrides(ipc, { instances: [instanceDto("甲")], config: configDto({ selected_version: "甲" }) });
     pages = () => result([dp]);
     ipc.overrides.set("project_detail", () => detailOf(dp, { latest_version: next }));
     ipc.overrides.set("list_mod_versions", () => ({ versions: [next], truncated: false }));
-    ipc.overrides.set("match_instances", () => [
-      match("甲", { state: "installed", best_version: next, installed: { file_name: "terrain-1.0.0.zip", version_id: "dp-1", version_number: "1.0.0", world: "Old" } }),
-    ]);
-    const world = (dir: string, name: string, lastPlayed: number) => ({ dir_name: dir, level_status: "ok", level_error: null, name, mode: null, last_played: lastPlayed, size_bytes: 0, modified_at: null });
-    // 最近玩的是「新世界」，旧版本装在「老世界」
-    ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [world("New", "新世界", 2_000), world("Old", "老世界", 1_000)] }));
+    const old = { file_name: "terrain-1.0.0.zip", version_id: "dp-1", version_number: "1.0.0", world: "Old" };
+    const current = { file_name: "terrain-1.1.0.zip", version_id: "dp-2", version_number: "1.1.0", world: "Done" };
+    ipc.overrides.set("match_instances", () => [match("甲", { state: "installed", best_version: next, installed: current, world_copies: [current, old] })]);
+    const world = (dir: string, name: string, lastPlayed: number) => ({ dir_name: dir, level_status: "ok", level_error: null, name, mode: null, last_played: lastPlayed, game_version: null, size_bytes: 0, modified_at: null });
+    // 最近玩的是「新世界」，旧版本装在「老世界」，「已更新」里已是新版本
+    ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [world("New", "新世界", 2_000), world("Old", "老世界", 1_000), world("Done", "已更新", 500)] }));
     await mount();
     act(() => card("地形扩展").click());
     await flush();
     expect(dialog().querySelector('[role="checkbox"][aria-label^="甲，可更新，已安装 1.0.0，将更换为 1.1.0"]')?.getAttribute("aria-checked")).toBe("true");
+    const worldBox = (name: string) => {
+      const box = [...dialog().querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="甲：安装到存档"] [role="checkbox"]')].find((b) => b.textContent === name);
+      if (box === undefined) throw new Error(`没有存档「${name}」的勾选框`);
+      return box;
+    };
+    expect(["新世界", "老世界", "已更新"].map((name) => [worldBox(name).getAttribute("aria-checked"), worldBox(name).disabled])).toEqual([
+      ["false", false],
+      ["true", false],
+      ["false", true],
+    ]);
 
     act(() => buttonByText("更新", dialog()).click());
     await flush();
-    const installs = callsOf(ipc, "install_resource");
-    expect(installs).toHaveLength(1);
-    expect(installs[0]).toMatchObject({ versionId: "甲", resourceType: "data_pack", world: "Old", fileVersionId: "dp-2" });
+    expect(callsOf(ipc, "install_resource")).toEqual([expect.objectContaining({ versionId: "甲", resourceType: "data_pack", world: "Old", fileVersionId: "dp-2" })]);
+  });
+
+  it("数据包勾选几个存档时每个存档各排一个任务，主按钮写存档数", async () => {
+    const dp = entry("D3", { title: "地形", resource_type: "data_pack", loaders: [] });
+    const dv = modVersion("dp-1", { project_id: "D3", loaders: [] });
+    bootOverrides(ipc, { instances: [instanceDto("甲")], config: configDto({ selected_version: "甲" }) });
+    pages = () => result([dp]);
+    ipc.overrides.set("project_detail", () => detailOf(dp, { latest_version: dv }));
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [dv], truncated: false }));
+    ipc.overrides.set("match_instances", () => [match("甲", { best_version: dv, world_copies: [] })]);
+    const world = (dir: string, lastPlayed: number) => ({ dir_name: dir, level_status: "ok", level_error: null, name: dir, mode: null, last_played: lastPlayed, size_bytes: 0, modified_at: null });
+    ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [world("一", 1), world("二", 9), world("三", 5)] }));
+    await mount();
+    act(() => card("地形").click());
+    await flush();
+    const boxes = () => [...dialog().querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="甲：安装到存档"] [role="checkbox"]')];
+    // 默认只勾最近游玩的
+    expect(boxes().map((b) => b.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
+    act(() => boxes()[0].click());
+    await flush();
+    act(() => buttonByText("安装到 2 个存档", dialog()).click());
+    await flush();
+    expect(callsOf(ipc, "install_resource").map((a) => a.world).sort()).toEqual(["一", "二"]);
   });
 
   it("路由带 open 时进页直接打开该资源的详情", async () => {
@@ -1608,6 +1743,7 @@ describe("发现页：整合包", () => {
       mods: [],
       optional_extras: [],
       blocked_files: [],
+      left_out: [],
     }));
     ipc.overrides.set("install_modpack", () => new Promise(() => {}));
     await mount();
@@ -1699,6 +1835,42 @@ describe("发现页：整合包", () => {
     expect(line("内存跟随全局设置")?.querySelector("span")).toBeNull();
   });
 
+  it("选到的 .zip 先认种类：存档关上弹窗到实例页问放进哪个实例（默认适配实例），游戏不认的写明原因，整合包照常读取", async () => {
+    const kinds: Record<string, { kind: string; folder: string | null }> = {
+      "D:\\Downloads\\Skyblock.zip": { kind: "world", folder: null },
+      "D:\\Downloads\\Wrapped.zip": { kind: "shader", folder: "BSL_v8.2" },
+      "D:\\Downloads\\pack.zip": { kind: "modpack", folder: null },
+    };
+    ipc.overrides.set("identify_local_file", (args) => kinds[args.path as string]);
+    const { IpcError } = await import("../../ipc/errors");
+    ipc.overrides.set("preview_modpack", () => {
+      throw new IpcError("modpack_manifest_missing", "manifest not found");
+    });
+    await mount({ page: "discover", forInstance: "创造" });
+    act(() => buttonByText("导入整合包文件").click());
+    await flush();
+    const path = dialog().querySelector<HTMLInputElement>('input[aria-label="整合包文件的完整路径"]');
+    if (path === null) throw new Error("没有路径输入框");
+
+    typeInto(path, "D:\\Downloads\\pack.zip");
+    act(() => buttonByText("读取", dialog()).click());
+    await flush();
+    expect(callsOf(ipc, "preview_modpack")).toEqual([{ path: "D:\\Downloads\\pack.zip" }]);
+
+    typeInto(path, "D:\\Downloads\\Wrapped.zip");
+    act(() => buttonByText("读取", dialog()).click());
+    await flush();
+    expect(dialog().textContent).toContain(LOCAL_FILE_COPY.wrappedShader("BSL_v8.2"));
+    expect(callsOf(ipc, "preview_modpack")).toHaveLength(1);
+
+    typeInto(path, "D:\\Downloads\\Skyblock.zip");
+    act(() => buttonByText("读取", dialog()).click());
+    await flush();
+    expect(nav.route).toEqual({ page: "instance", id: "创造", tab: "overview", place: { kind: "world", file: "D:\\Downloads\\Skyblock.zip" } });
+    expect(callsOf(ipc, "preview_modpack")).toHaveLength(1);
+    expect(openDialogs()).toHaveLength(0);
+  });
+
   it("本地整合包：读取失败按错误码说明原因并留在第一步；读取成功后导入为新实例", async () => {
     const { IpcError } = await import("../../ipc/errors");
     let broken = true;
@@ -1721,6 +1893,7 @@ describe("发现页：整合包", () => {
         mods: packMods(96),
         optional_extras: [],
         blocked_files: [],
+        left_out: [],
       };
     });
     ipc.overrides.set("install_modpack", () => new Promise(() => {}));
@@ -1733,7 +1906,7 @@ describe("发现页：整合包", () => {
     act(() => buttonByText("读取", dialog()).click());
     await flush();
     expect(callsOf(ipc, "preview_modpack")).toEqual([{ path: "D:\\Downloads\\pack.mrpack" }]);
-    expect(dialog().textContent).toContain("此压缩包中未找到 modrinth.index.json 或 manifest.json，可能不是整合包");
+    expect(dialog().textContent).toContain("此压缩包中未找到可识别的整合包清单，可能不是整合包");
 
     broken = false;
     act(() => buttonByText("读取", dialog()).click());
@@ -1842,7 +2015,7 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
     expect(liveText(dialog())).not.toContain("无法预先读取整合包清单");
   });
 
-  it("CurseForge 拒绝了下载密钥：摘要失败处写出怎么换密钥，不只给后端原文", async () => {
+  it("CurseForge 拒绝了下载密钥：摘要失败处写统一说法，不只给后端原文", async () => {
     const { IpcError } = await import("../../ipc/errors");
     ipc.overrides.set("summarize_platform_modpack", () => {
       throw new IpcError("curseforge_key_rejected", "CurseForge 拒绝了下载密钥（HTTP 401）：https://edge.forgecdn.net/files/1/2/p.zip", {
@@ -1853,7 +2026,7 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
     });
     await openPack();
     expect(dialog().textContent).toContain("无法预先读取整合包清单");
-    expect(dialog().textContent).toContain("CurseForge 拒绝了下载密钥。请在环境变量 PETALFALL_CURSEFORGE_API_KEY 中设置可用的密钥后重试");
+    expect(dialog().textContent).toContain(`无法连接 CurseForge，更新${APP_NAME}后可能恢复`);
     expect(dialog().textContent).not.toContain("HTTP 401");
   });
 
@@ -2006,6 +2179,7 @@ describe("发现页：本地整合包的三种入口", () => {
     mods: packMods(10),
     optional_extras: [],
     blocked_files: [],
+    left_out: [],
   });
   const fire = (event: WindowDropEvent) =>
     act(async () => {
@@ -2177,8 +2351,25 @@ describe("发现页：本地整合包的三种入口", () => {
     await flush();
     await fire({ type: "drop", content: { kind: "files", paths: ["D:\\a.png", "D:\\b.jar"] } });
     expect(callsOf(ipc, "preview_modpack")).toEqual([{ path: "D:\\a.png" }]);
-    expect(dialog().textContent).toContain("只支持 .mrpack 与 CurseForge 导出的 .zip");
+    expect(dialog().textContent).toContain("只支持 .mrpack 与 .zip 文件");
     expect(dropZone()).toBeDefined();
+  });
+
+  it("认 .zip 的种类期间又拖进 .mrpack：读后来的整合包，先前那个 .zip 认出的种类不再作数", async () => {
+    const sorted = deferred<{ kind: string; folder: string | null }>();
+    ipc.overrides.set("identify_local_file", () => sorted.promise);
+    await mount();
+    act(() => buttonByText("导入整合包文件").click());
+    await flush();
+    await fire({ type: "drop", content: { kind: "files", paths: ["D:\\Downloads\\Skyblock.zip"] } });
+    await fire({ type: "drop", content: { kind: "files", paths: [PACK] } });
+    await act(async () => {
+      sorted.resolve({ kind: "world", folder: null });
+      await settle();
+    });
+    expect(nav.route).toEqual({ page: "discover" });
+    expect(callsOf(ipc, "preview_modpack")).toEqual([{ path: PACK }]);
+    expect(nameValue()).toBe("生存包");
   });
 
   const advance = (ms: number) =>
@@ -2239,7 +2430,7 @@ describe("发现页：本地整合包的三种入口", () => {
   it("已有读取错误时再读：等待期错误照旧留着，很快又失败就原地换成新原因；读得慢时读取面露出才收起", async () => {
     const { IpcError } = await import("../../ipc/errors");
     const CORRUPT = "文件不完整或已损坏，请重新下载后重试";
-    const EXTENSION = "只支持 .mrpack 与 CurseForge 导出的 .zip";
+    const EXTENSION = "只支持 .mrpack 与 .zip 文件";
     let gate = deferred<void>();
     let code = "modpack_corrupt";
     ipc.overrides.set("preview_modpack", () =>

@@ -61,7 +61,7 @@ async fn import_as(
     events: Option<&EventSink>,
 ) -> ForeignImportOutcome {
     let prepared = petalfall
-        .prepare_foreign_import(source, name, events)
+        .prepare_foreign_import(source, name, false, events)
         .await
         .unwrap();
     petalfall
@@ -160,7 +160,7 @@ async fn prism_instances_go_from_the_picked_data_folder_to_new_instances() {
     );
 
     let preview = petalfall
-        .preview_foreign_import(&fabric.source)
+        .preview_foreign_import(&fabric.source, false)
         .await
         .unwrap();
     assert_eq!(preview.instance, *fabric);
@@ -227,7 +227,7 @@ async fn prism_instances_go_from_the_picked_data_folder_to_new_instances() {
     );
 
     let preview = petalfall
-        .preview_foreign_import(&fresh.source)
+        .preview_foreign_import(&fresh.source, false)
         .await
         .unwrap();
     assert_eq!((preview.files, preview.bytes), (0, 0));
@@ -296,7 +296,7 @@ async fn curseforge_instance_goes_from_the_instances_folder_to_a_new_instance() 
     );
 
     let preview = petalfall
-        .preview_foreign_import(&instance.source)
+        .preview_foreign_import(&instance.source, false)
         .await
         .unwrap();
     assert_eq!(preview.files, 3);
@@ -546,4 +546,206 @@ async fn launcher_settings_in_the_game_directory_are_previewed_and_written() {
 
     let after: Vec<Vec<u8>> = sources.iter().map(|path| fs::read(path).unwrap()).collect();
     assert_eq!(after, before, "来源的设置文件一个字节都不动");
+}
+
+/// 官方启动器的 `.minecraft`：一个选「最新版本」、共用 `.minecraft` 的默认配置，一个游戏文件夹另设的 Fabric 配置。选
+/// 文件夹扫出两个，「最新版本」按版本清单定下；导入时启动器自己的目录与账户文件不复制，`skip_saves` 时存档也不复制，
+/// 游戏文件夹里的 Mod 与设置照常复制。来源一个字节都不动。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn official_profiles_go_from_the_picked_minecraft_folder_to_new_instances() {
+    let server = MockServer::start().await;
+    mount_vanilla(&server).await;
+    mount_fabric(&server).await;
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join("official").join(".minecraft");
+    let fabric_game = tmp.path().join("official").join("fabric");
+    write(
+        &data.join("launcher_profiles.json"),
+        serde_json::to_string_pretty(&json!({
+            "profiles": {
+                "6e1c2a0b5d7f4e3a9c8b7a6f5e4d3c2b": {
+                    "created": "1970-01-02T00:00:00.000Z",
+                    "icon": "Grass",
+                    "lastUsed": "2026-12-10T12:00:00.000Z",
+                    "lastVersionId": "latest-release",
+                    "name": "",
+                    "type": "latest-release"
+                },
+                "fabric": {
+                    "gameDir": fabric_game.to_str().unwrap(),
+                    "javaArgs": "-Xmx6G -XX:+UseG1GC",
+                    "lastUsed": "2026-12-01T12:00:00.000Z",
+                    "lastVersionId": "fabric-loader-0.15.0-test",
+                    "name": "Fabric 生存",
+                    "type": "custom"
+                }
+            },
+            "settings": { "profileSorting": "ByLastPlayed" },
+            "version": 3
+        }))
+        .unwrap()
+        .as_bytes(),
+    );
+    write(
+        &data
+            .join("versions")
+            .join("fabric-loader-0.15.0-test")
+            .join("fabric-loader-0.15.0-test.json"),
+        serde_json::to_string(&json!({
+            "id": "fabric-loader-0.15.0-test",
+            "inheritsFrom": "test",
+            "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            "libraries": [{ "name": "net.fabricmc:fabric-loader:0.15.0" }]
+        }))
+        .unwrap()
+        .as_bytes(),
+    );
+    write(&data.join("versions/test/test.jar"), &random_bytes(256));
+    write(&data.join("libraries/a/b.jar"), &random_bytes(128));
+    write(&data.join("assets/indexes/test.json"), b"{}");
+    write(&data.join("launcher_accounts_microsoft_store.json"), b"{}");
+    write(&data.join("launcher_log.txt"), b"log");
+    write(&data.join("options.txt"), b"lang:zh_cn\n");
+    write(
+        &data.join("saves").join("新世界").join("level.dat"),
+        &random_bytes(512),
+    );
+    write(&data.join("logs").join("latest.log"), b"[main/INFO]");
+    write(
+        &fabric_game.join("mods").join("sodium.jar"),
+        &random_bytes(1024),
+    );
+    write(
+        &fabric_game.join("saves").join("空岛").join("level.dat"),
+        &random_bytes(300),
+    );
+    let before = (tree(&data), tree(&fabric_game));
+    let petalfall = petalfall(tmp.path(), &server);
+
+    let source = petalfall.scan_foreign_folder(&data).await.unwrap();
+    assert_eq!(source.launcher, ForeignLauncher::Official);
+    assert_eq!(source.root, data);
+    assert!(source.broken.is_empty(), "{:?}", source.broken);
+    let release = &source.instances[0];
+    let fabric = &source.instances[1];
+    assert_eq!(
+        (release.name.as_str(), release.minecraft.as_str()),
+        ("", "test")
+    );
+    assert_eq!(release.game_dir, data);
+    assert_eq!(
+        release.profile.as_ref().unwrap().kind,
+        ProfileKind::LatestRelease
+    );
+    assert_eq!(fabric.name, "Fabric 生存");
+    assert_eq!(
+        fabric.loader,
+        Some(PackLoader {
+            kind: PackLoaderKind::Fabric,
+            version: "0.15.0".into(),
+        })
+    );
+
+    // 共用 `.minecraft`：只数 options.txt 与存档，启动器的目录、账户文件与日志都不算。
+    let preview = petalfall
+        .preview_foreign_import(&release.source, false)
+        .await
+        .unwrap();
+    assert_eq!((preview.files, preview.bytes), (2, 11 + 512));
+    let without_saves = petalfall
+        .preview_foreign_import(&release.source, true)
+        .await
+        .unwrap();
+    assert_eq!((without_saves.files, without_saves.bytes), (1, 11));
+
+    let outcome = import_as(&petalfall, &release.source, "最新版本", None).await;
+    assert_eq!(outcome.launcher, ForeignLauncher::Official);
+    assert_eq!(
+        (outcome.copied_files, outcome.copied_bytes),
+        (preview.files, preview.bytes)
+    );
+    let dir = outcome.version_dir;
+    let mut top: Vec<String> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    top.sort();
+    assert_eq!(top, [".petalfall", "options.txt", "saves", "最新版本.json"]);
+    let json: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("最新版本.json")).unwrap()).unwrap();
+    assert_eq!(json["id"], "最新版本");
+
+    let prepared = petalfall
+        .prepare_foreign_import(&fabric.source, "Fabric 生存", true, None)
+        .await
+        .unwrap();
+    let outcome = petalfall
+        .import_foreign_instance(prepared, "task-e2e", None)
+        .await
+        .unwrap();
+    let dir = outcome.version_dir;
+    assert_eq!((outcome.copied_files, outcome.copied_bytes), (1, 1024));
+    assert!(dir.join("mods").join("sodium.jar").is_file());
+    assert!(!dir.join("saves").exists());
+    assert_eq!(
+        settings_of(&dir).await,
+        VersionSettings {
+            jvm_args: "-Xmx6G -XX:+UseG1GC".into(),
+            isolation: IsolationOverride::Enabled,
+            ..VersionSettings::default()
+        }
+    );
+
+    assert_eq!(
+        (tree(&data), tree(&fabric_game)),
+        before,
+        "来源一个字节都不动"
+    );
+}
+
+/// 版本清单取不到时：选「最新」的配置列进读不出的一栏、带着配置名与类型，指定了版本的照常列出。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn latest_profiles_are_listed_as_unreadable_without_the_manifest() {
+    let server = MockServer::start().await;
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path().join(".minecraft");
+    write(
+        &data.join("launcher_profiles.json"),
+        serde_json::to_string(&json!({
+            "profiles": {
+                "snap": { "name": "", "type": "latest-snapshot", "lastVersionId": "latest-snapshot" },
+                "pinned": { "name": "固定版本", "type": "custom", "lastVersionId": "1.20.1" }
+            }
+        }))
+        .unwrap()
+        .as_bytes(),
+    );
+    let petalfall = petalfall(tmp.path(), &server);
+
+    let source = petalfall.scan_foreign_folder(&data).await.unwrap();
+    let names: Vec<&str> = source.instances.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, ["固定版本"]);
+    assert_eq!(source.broken.len(), 1);
+    let broken = &source.broken[0];
+    assert_eq!(broken.dir, data);
+    assert_eq!(
+        broken.profile,
+        Some(ProfileLabel {
+            id: "snap".into(),
+            name: String::new(),
+            kind: ProfileKind::LatestSnapshot,
+        })
+    );
+
+    let source = ForeignInstanceRef::Official {
+        data_dir: data.clone(),
+        file: ProfilesFile::Standard,
+        profile: "snap".into(),
+    };
+    assert!(
+        petalfall
+            .preview_foreign_import(&source, false)
+            .await
+            .is_err()
+    );
 }

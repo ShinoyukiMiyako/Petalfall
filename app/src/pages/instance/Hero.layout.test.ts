@@ -29,14 +29,14 @@ describe("头图动作行", () => {
 
 describe("改名的校验错误", () => {
   it("错误不进输入行的流：绝对定位叠在下面标签行的位置上；接收指针，截断的长错误悬停看得到全文", () => {
-    const own = declarations(".renameError");
+    const own = declarations(".renameNote");
     expect(own).toContain("position: absolute;");
     expect(own).toContain("top: calc(100% + var(--sk-space-6));");
     expect(own).not.toContain("pointer-events");
   });
 
   it("出错时标签行淡出让位给错误，只动透明度", () => {
-    expect(declarations(".heroText:has(> .renameRow[data-invalid]) > .heroChips")).toContain("opacity: 0;");
+    expect(declarations(".heroText:has(> .renameRow[data-noted]) > .heroChips")).toContain("opacity: 0;");
     expect(declarations(".heroChips")).toContain("transition: opacity var(--sk-dur-hover) var(--sk-ease);");
   });
 });

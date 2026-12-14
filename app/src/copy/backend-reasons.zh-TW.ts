@@ -32,6 +32,7 @@ export const EXPECTED_TYPE_COPY = {
 
 export const IGNORED_REASON_COPY = {
   no_counterpart: `${APP_NAME_ZH_TW}沒有對應的設定項目`,
+  enter_manually: "不會自動匯入，可在實例設定中自行填寫",
   max_memory_only: `${APP_NAME_ZH_TW}只設定最大記憶體`,
   maximized_window: `${APP_NAME_ZH_TW}不支援以最大化視窗啟動`,
   custom_running_dir: `${APP_NAME_ZH_TW}不支援自訂執行目錄`,
@@ -86,15 +87,19 @@ export const FOREIGN_UNSUPPORTED_COPY = {
   unrecognized: "無法辨識為其他啟動器的實例",
   not_absolute: "路徑不是絕對路徑",
   modrinth_by_folder: "Modrinth App 的實例須依設定目錄與實例資料夾名稱讀取",
+  official_by_folder: "Minecraft 啟動器的安裝設定須依設定檔與設定名稱讀取",
   no_game_version: "缺少遊戲版本",
   curseforge_loader: ({ name }) => `不支援載入器 ${name}`,
   modrinth_loader: ({ name }) => `不支援的載入器：${name}`,
+  prism_loader: ({ name }) => `不支援載入器 ${name}`,
   instance_type: "不支援此類實例",
   several_loaders: ({ names }) => `實例同時使用了多個載入器：${names.join("、")}`,
   not_in_modrinth: "Modrinth App 中找不到此實例",
+  profile_not_found: "Minecraft 啟動器中找不到此安裝設定",
   not_installed: "Modrinth App 中尚未安裝完成",
   no_instance_folder: "實例資料夾不存在",
   version_file_name: ({ name }) => `實例資料夾中的 ${name} 與新實例的版本檔案同名。請使用其他實例名稱`,
+  game_directory: "此資料夾是其他啟動器的遊戲目錄。請在「遊戲目錄」中切換至或新增此資料夾，其中的版本將直接作為實例顯示",
 } satisfies Copy<typeof zh.FOREIGN_UNSUPPORTED_COPY>;
 
 export const FOREIGN_ERROR_COPY = {

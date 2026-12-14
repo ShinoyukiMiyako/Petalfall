@@ -205,7 +205,7 @@ describe("FollowControls", () => {
     );
   });
 
-  it("「自动」级别暂停时显示原因与「恢复自动更新」，点击后打开确认页；「不跟随」时不显示恢复按钮", async () => {
+  it("「自动」级别暂停时显示原因与「恢复自动更新」，点击后打开确认页；「不跟随」时不显示暂停行", async () => {
     await mount({ level: "auto", paused: "rollback" });
     const pausedRow = document.querySelector<HTMLElement>('[data-follow-paused="rollback"]');
     expect(pausedRow?.textContent).toContain(MODPACK_CARD_COPY.pausedReason.rollback);
@@ -215,8 +215,7 @@ describe("FollowControls", () => {
 
     view?.unmount();
     await mount({ level: "none", paused: "rollback" });
-    const nonePausedRow = document.querySelector<HTMLElement>('[data-follow-paused="rollback"]');
-    expect(nonePausedRow?.querySelector("button")).toBeNull();
+    expect(document.querySelector("[data-follow-paused]")).toBeNull();
   });
 
   it("「提示」级别暂停时显示「恢复跟随」：点击只把级别再设为「提示」以清掉暂停，不打开确认页，失败时提示", async () => {

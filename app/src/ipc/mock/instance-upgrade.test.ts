@@ -4,14 +4,14 @@ import { getUpgradeRecord, previewInstanceUpgrade, revertInstanceUpgrade, upgrad
 import { installMod } from "../discover";
 import { IpcError } from "../errors";
 import { listHistory, rollback } from "../history";
-import { deleteInstance, listInstances, listWorldBackups, renameInstance, type LoaderChoice } from "../instances";
+import { deleteInstance, getInstanceSettings, listInstanceContent, listInstances, listWorldBackups, renameInstance, type LoaderChoice } from "../instances";
 import { listMods, removeMod, setModEnabled, updateMod } from "../mods";
 import { CORE_EVENT } from "../tasks";
 import { resetMocks } from ".";
 import { clearMockEventListeners, subscribeMockEvent } from "./events";
 import { mockGameDir } from "./handlers/config";
 import { setMockMigrationLookupFailure } from "./handlers/instance-upgrade";
-import { acquireMockInstance, addMockInstance, addMockWorld, MOCK_INSTALL_STEPS, MOCK_STEP_MS, setMockInstanceVersion } from "./handlers/instances";
+import { acquireMockInstance, addMockInstance, addMockWorld, MOCK_INSTALL_STEPS, MOCK_STEP_MS, setMockInstanceVersion, setMockIsolation } from "./handlers/instances";
 import { handlers as taskHandlers } from "./handlers/tasks";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -117,6 +117,13 @@ describe("预检", () => {
     setMockMigrationLookupFailure("modrinth", "gvQqBUqZ", null);
     const preview = await previewInstanceUpgrade(FABRIC, { mc_version: "1.20.1", loader: "quilt", loader_version: null });
     expect(preview.mods.map((m) => m.migration.kind)).toEqual(["keep", "keep", "keep", "unidentified"]);
+    expect(preview.blockers).toEqual([]);
+  });
+
+  it("只换加载器版本：所有 Mod 保持不变，不查平台", async () => {
+    setMockMigrationLookupFailure("modrinth", "gvQqBUqZ", "超时");
+    const preview = await previewInstanceUpgrade(FABRIC, { mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.10" });
+    expect(preview.mods.map((m) => m.migration.kind)).toEqual(["keep", "keep", "keep", "keep"]);
     expect(preview.blockers).toEqual([]);
   });
 
@@ -264,6 +271,32 @@ describe("升级", () => {
     expect(await pending).toMatchObject({ to: { mc_version: "1.20.1", loader: "forge", loader_version: "47.3.0" }, backed_up: [], migrated: [], disabled: [], failed: [] });
     expect(phases.map((p) => p.plan[p.index])).toEqual(["metadata", "libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"]);
     expect(await fileNames(FABRIC)).toEqual(FABRIC_MODS);
+  });
+
+  it("原版不隔离时带着存档装加载器：先复制选中的存档、开启隔离，不另做备份；装失败时存档与隔离都退回", async () => {
+    vi.useFakeTimers();
+    addMockInstance("原版", "1.21.1", null, null);
+    setMockIsolation("原版", "follow_global");
+    addMockWorld("原版", "家");
+    addMockWorld("原版", "空岛");
+    const phases = recordPhases("t-carry");
+    const pending = upgradeInstance("t-carry", mockGameDir(), "原版", { mc_version: "1.21.1", loader: "fabric", loader_version: null }, [], [], false, ["家"]);
+    await vi.advanceTimersByTimeAsync(10 * PROGRESS_MS);
+    expect(await pending).toMatchObject({ from: { mc_version: "1.21.1", loader: null }, to: { mc_version: "1.21.1", loader: "fabric" }, backed_up: [] });
+    expect(phases[0].plan[0]).toBe("upgrade_carry");
+    expect(phases.map((p) => p.plan[p.index])).not.toContain("upgrade_backup");
+    expect((await listInstanceContent("原版")).worlds.map((w) => w.dir_name)).toEqual(["家"]);
+    expect((await getInstanceSettings("原版")).isolation).toBe("enabled");
+    expect((await listInstances()).find((i) => i.id === "原版")?.isolated).toBe(true);
+
+    addMockInstance("原版二", "1.19.4", null, null);
+    setMockIsolation("原版二", "follow_global");
+    addMockWorld("原版二", "旧世界");
+    const failing = rejection(upgradeInstance("t-carry-fail", mockGameDir(), "原版二", { mc_version: "1.19.4", loader: "fabric", loader_version: null }, [], [], false, []));
+    await vi.advanceTimersByTimeAsync(10 * PROGRESS_MS);
+    expect((await failing).code).toBe("install_failed");
+    expect((await listInstanceContent("原版二")).worlds.map((w) => w.dir_name)).toEqual(["旧世界"]);
+    expect((await getInstanceSettings("原版二")).isolation).toBe("follow_global");
   });
 
   it("安装失败：报原来的错，版本与 Mod 都没动，不留升级记录", async () => {

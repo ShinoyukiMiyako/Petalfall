@@ -13,6 +13,7 @@ export const PLUGIN_COPY = {
   urlConfirmBody: "將在瀏覽器中開啟以下網址：",
   urlConfirmAction: "開啟",
   screenedDeviceCode: "此處文字疑似引導輸入 Microsoft 登入代碼，已隱藏。請勿輸入他人提供的代碼。",
+  screenedDeviceCodeNotice: "此處文字疑似引導輸入 Microsoft 登入代碼，已隱藏。請勿輸入他人提供的代碼",
   screenedRunCommand: SCREENED_RUN_COMMAND,
   screenedRunCommandNotice: (text: string) => `${SCREENED_RUN_COMMAND}${text}`,
   installWarning: `外掛無法透過${APP_NAME_ZH_TW}讀取已登入的帳號。請勿在任何外掛中輸入密碼，也不要依外掛的提示到別處輸入代碼或執行命令。`,

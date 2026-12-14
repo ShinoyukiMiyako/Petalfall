@@ -378,8 +378,9 @@ pub(crate) async fn check_updates_with(
 /// 可经 `cancel_task(taskId)` 取消（只能打断下载阶段，落位一旦开始就走完）。旧文件改名为 `.old`
 /// 保留，变更历史里可回滚。
 ///
-/// 作为组合任务（全部更新）的一项调用时传 `step`（第几项，从 0 计），它原样标在这次调用的每条事件上；
-/// 单独调用不传。
+/// 作为组合任务（全部更新）的一项调用时传 `step`（第几项，从 0 计），它原样标在这次调用的每条事件上，且
+/// `file_name` 已不在 mods 目录里时跳过这一项、返回 null：前面的项更新时会把它钉了版本的前置一并换掉。
+/// 单独调用不传，文件不在照常报错。
 ///
 /// `game_dir`（前端传 `gameDir`）是入队那一刻的游戏目录，当前目录已经不是它（切换目录后重试）就报
 /// `game_dir_changed`，什么都不动。
@@ -396,7 +397,7 @@ pub async fn update_mod(
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
-) -> Result<ModUpdateOutcomeDto, CommandError> {
+) -> Result<Option<ModUpdateOutcomeDto>, CommandError> {
     // 参数在登记任务、起事件转发之前校验：非法调用不该占用一个任务 id。
     validate_update_args(&file_name, &mod_version_id)?;
     let events = CoreEventForwarder::to_app_step(&app, Some(task_id.clone()), step);
@@ -409,6 +410,7 @@ pub async fn update_mod(
         &version_id,
         &file_name,
         &mod_version_id,
+        step.is_some(),
         Some(events.sink()),
     )
     .await;
@@ -431,23 +433,33 @@ pub(crate) async fn update_mod_with(
     version_id: &str,
     file_name: &str,
     mod_version_id: &str,
+    in_batch: bool,
     events: Option<&EventSink>,
-) -> Result<ModUpdateOutcomeDto, CommandError> {
+) -> Result<Option<ModUpdateOutcomeDto>, CommandError> {
     validate_update_args(file_name, mod_version_id)?;
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
     let task = tasks.register(task_id)?;
-    let petalfall: Petalfall = snapshot.with_cancel(task.token().clone());
+    let petalfall: Petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let outcome = task
         .run(async {
-            petalfall
-                .update_mod(version_id, file_name, mod_version_id, events)
-                .await
-                .map_err(mods_error)
+            if in_batch {
+                petalfall
+                    .update_mod_if_present(version_id, file_name, mod_version_id, events)
+                    .await
+            } else {
+                petalfall
+                    .update_mod(version_id, file_name, mod_version_id, events)
+                    .await
+                    .map(Some)
+            }
+            .map_err(mods_error)
         })
         .await?;
-    Ok(outcome.into())
+    Ok(outcome.map(Into::into))
 }
 
 /// 补装一个已装 Mod 缺的前置的结果 DTO。
@@ -509,7 +521,9 @@ async fn install_missing_dependencies_with(
     ensure_game_dir(&snapshot, game_dir)?;
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
     let task = tasks.register(task_id)?;
-    let petalfall: Petalfall = snapshot.with_cancel(task.token().clone());
+    let petalfall: Petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let skipped = task
         .run(async {
             petalfall
@@ -953,6 +967,7 @@ mod tests {
             path: "mods/sodium-v2.jar".into(),
             platform: Platform::Modrinth,
             skipped,
+            kept: Vec::new(),
         };
         let note = SkipNote::NoCompatibleVersion {
             project: "Lib".to_owned(),
@@ -985,6 +1000,7 @@ mod tests {
             VERSION_ID,
             "a.jar",
             " ",
+            false,
             None,
         )
         .await
@@ -1019,6 +1035,7 @@ mod tests {
             VERSION_ID,
             "manual.jar",
             "v2",
+            false,
             None,
         )
         .await
@@ -1123,6 +1140,7 @@ mod tests {
                 VERSION_ID,
                 "sodium.jar",
                 "v2",
+                false,
                 None,
             )
             .await
@@ -2025,6 +2043,7 @@ mod tests {
             VERSION_ID,
             "sodium.jar",
             "v2",
+            false,
             None,
         )
         .await
@@ -2055,6 +2074,7 @@ mod tests {
             VERSION_ID,
             "sodium.jar",
             "v2",
+            false,
             None,
         )
         .await

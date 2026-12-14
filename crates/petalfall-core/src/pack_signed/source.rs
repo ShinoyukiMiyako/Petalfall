@@ -28,9 +28,10 @@ use super::classify::{
     is_restricted_curseforge, manifest_allows_http, usable_download_urls,
 };
 use super::identity::{self, IdentityVerdict};
+use super::subscribe::sanitize_multiline;
 use super::{
     SignedBinding, SignedMode, SignedSyncError, lock_signed_instance, read_binding,
-    read_seen_with_fallback, write_binding, write_seen,
+    read_seen_with_fallback, update_binding_in_place, write_binding, write_seen,
 };
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
@@ -158,6 +159,27 @@ pub(crate) fn signed_version_label(manifest: &SyncManifest) -> String {
         .unwrap_or_else(|| format!("#{}", manifest.release.stamp.serial))
 }
 
+/// 清单是不是比已应用的更新；还没同步过时见到的都算新版本。
+pub(crate) fn is_newer_release(binding: &SignedBinding, manifest: &SyncManifest) -> bool {
+    binding
+        .applied
+        .as_ref()
+        .is_none_or(|applied| manifest.release.stamp > *applied)
+}
+
+/// 待应用的新版本的更新说明（已过滤）；服主没写时为 `None`。
+///
+/// 改选可选组与补回缺失的文件会照已应用的那一版重新对齐，那时没有新版本，说明不再给一遍。
+pub(crate) fn update_notes(binding: &SignedBinding, manifest: &SyncManifest) -> Option<String> {
+    manifest
+        .release
+        .notes
+        .as_deref()
+        .filter(|_| is_newer_release(binding, manifest))
+        .map(sanitize_multiline)
+        .filter(|notes| !notes.is_empty())
+}
+
 /// 判断主机名或 IP 字面量是否属于局域网地址。
 pub(crate) fn is_lan_host(host: &str) -> bool {
     let trimmed = host.trim().trim_start_matches('[').trim_end_matches(']');
@@ -236,6 +258,47 @@ pub(crate) fn effective_selected_groups(
         }
     }
     out
+}
+
+/// 选中的可选组与账本对不上的地方：等着补下与等着移除的组，按清单里的先后，记的是组名。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GroupChanges {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+/// 同一版清单下，选中的可选组与账本记着的文件差在哪里；没有差异为 `None`。
+///
+/// 对齐之后账本里恰是不分组的文件加选中各组的文件（玩家删掉的也还记着），所以拿清单与账本就比得出改选之后
+/// 还没落地的部分，不必另存一份「已应用的组」。只能拿已应用的那一版清单来比，换了版本差的就不止可选组。
+pub(crate) fn pending_group_changes(
+    binding: &SignedBinding,
+    manifest: &SyncManifest,
+    ledger: &SyncState,
+) -> Option<GroupChanges> {
+    let selected = effective_selected_groups(binding, manifest);
+    let tracked = ledger.index();
+    let mut changes = GroupChanges {
+        added: Vec::new(),
+        removed: Vec::new(),
+    };
+    for group in &manifest.groups {
+        let is_selected = selected.contains(&group.id);
+        let out_of_step = manifest
+            .files
+            .iter()
+            .filter(|file| file.group.as_deref() == Some(group.id.as_str()))
+            .any(|file| tracked.contains_key(&PathKey::of(file.path.as_str())) != is_selected);
+        if out_of_step {
+            let names = if is_selected {
+                &mut changes.added
+            } else {
+                &mut changes.removed
+            };
+            names.push(group.name.clone());
+        }
+    }
+    (!changes.added.is_empty() || !changes.removed.is_empty()).then_some(changes)
 }
 
 /// 判断主机是否属于编进程序的平台主机或跳转目标主机（无需玩家额外确认）。
@@ -525,6 +588,7 @@ impl Petalfall {
                 java_major: manifest.recommended.java_major,
                 new_known_groups,
                 new_selected_groups: selected_groups,
+                update_notes: update_notes(binding, manifest),
             }),
             version: VersionRef {
                 version_id,
@@ -658,12 +722,23 @@ impl Petalfall {
         // 5. 联网获取清单与签名（带主体预算与主机策略）。
         let fetch_policy =
             host_policy_for(&manifest_url, &binding.confirmed_hosts, binding.allow_lan);
-        let fetched = match tokio::time::timeout(
+        let answer = tokio::time::timeout(
             latest_budget,
             self.fetch_signed_manifest(dir, &manifest_url, fetch_policy, None),
         )
-        .await
-        {
+        .await;
+        // 服务器有回应就算检查过一次，回应的清单用不了也算；连不上时不动这个时刻，卡上仍写上一次核对是什么时候。
+        if matches!(
+            answer,
+            Ok(Ok(_)) | Ok(Err(CoreError::SignedSync(SignedSyncError::Manifest(_))))
+        ) {
+            update_binding_in_place(dir, |latest| {
+                latest.checked_at_ms = u64::try_from(now.timestamp_millis()).ok();
+                true
+            })
+            .await?;
+        }
+        let fetched = match answer {
             Ok(Ok(fetched)) => fetched,
             Ok(Err(CoreError::SignedSync(SignedSyncError::Manifest(err)))) => {
                 return Ok(map_manifest_error_to_verdict(&binding, seen.as_ref(), err));
@@ -696,6 +771,7 @@ impl Petalfall {
 
         let mut notices: Vec<SignedNotice> = Vec::new();
         let mut active_binding = binding.clone();
+        let mut group_changes: Option<GroupChanges> = None;
 
         let target_signed: SignedManifest = match eval {
             Err(SignedSyncError::SignerRevoked) => return Ok(signed_revoked_blocked()),
@@ -725,6 +801,7 @@ impl Petalfall {
                         confirm: Vec::new(),
                         block: None,
                         notices: vec![SignedNotice::Retired],
+                        update_notes: None,
                     }));
                 }
                 if let Some(valid_until) = cached_seen.manifest.release.valid_until
@@ -736,6 +813,7 @@ impl Petalfall {
                         notices: vec![SignedNotice::Expired {
                             valid_until: valid_until.to_rfc3339(),
                         }],
+                        update_notes: None,
                     }));
                 }
                 let already_applied =
@@ -746,7 +824,11 @@ impl Petalfall {
                         Some(state) => has_missing_managed_files(dir, state).await?,
                         None => false,
                     };
-                    if !needs_repair {
+                    // 改选可选组不会让服主的版本变新，差异要在这里比出来，照已应用的这一版重新对齐。
+                    group_changes = ledger.as_ref().and_then(|state| {
+                        pending_group_changes(&binding, &cached_seen.manifest, state)
+                    });
+                    if !needs_repair && group_changes.is_none() {
                         return Ok(signed_proceed(SignedCheck::default()));
                     }
                 }
@@ -782,6 +864,7 @@ impl Petalfall {
                         notices: vec![SignedNotice::Expired {
                             valid_until: valid_until.to_rfc3339(),
                         }],
+                        update_notes: None,
                     }));
                 }
 
@@ -848,6 +931,7 @@ impl Petalfall {
                 confirm: Vec::new(),
                 block: None,
                 notices,
+                update_notes: None,
             }));
         }
 
@@ -891,6 +975,7 @@ impl Petalfall {
 
         let version_id = signed_version_id(&target_signed.manifest.release.stamp);
         let version_label = signed_version_label(&target_signed.manifest);
+        let notes = update_notes(&active_binding, &target_signed.manifest);
 
         // 要在算计划之前拦：计划里的期望状态会因同一原因报错，走到下面就只剩一条笼统的「未能核对」。
         // 只给了 http 地址的文件确认了主机也下载不了，所以先于主机确认拦下，不弹新主机确认。
@@ -918,6 +1003,7 @@ impl Petalfall {
                         confirm: Vec::new(),
                         block: Some(block),
                         notices,
+                        update_notes: notes,
                     }),
                 },
                 fresh_latest: None,
@@ -951,6 +1037,7 @@ impl Petalfall {
                             confirm: Vec::new(),
                             block: None,
                             notices,
+                            update_notes: None,
                         }),
                     },
                     fresh_latest: None,
@@ -972,6 +1059,7 @@ impl Petalfall {
                             confirm: Vec::new(),
                             block: None,
                             notices,
+                            update_notes: None,
                         }),
                     },
                     fresh_latest: None,
@@ -994,6 +1082,7 @@ impl Petalfall {
                         confirm: Vec::new(),
                         block: None,
                         notices,
+                        update_notes: None,
                     }),
                 },
                 fresh_latest: None,
@@ -1014,17 +1103,26 @@ impl Petalfall {
             });
         }
 
-        if active_binding.mode == SignedMode::Ask {
-            signed_confirm.push(SignedConfirmReason::AskMode {
+        let asks = active_binding.mode == SignedMode::Ask;
+        match group_changes {
+            // 自动模式下改选照常直接应用；因别的理由要确认时一并说明，否则确认卡看着像服主发了新版本。
+            Some(GroupChanges { added, removed })
+                if asks || !planned.reasons.is_empty() || !signed_confirm.is_empty() =>
+            {
+                signed_confirm.push(SignedConfirmReason::GroupsChanged { added, removed });
+            }
+            None if asks => signed_confirm.push(SignedConfirmReason::AskMode {
                 serial: target_signed.manifest.release.stamp.serial,
                 version: target_signed.manifest.release.version.clone(),
-            });
+            }),
+            _ => {}
         }
 
         let check = SignedCheck {
             confirm: signed_confirm,
             block: None,
             notices,
+            update_notes: notes,
         };
         if planned.reasons.is_empty() && check.confirm.is_empty() {
             clear_signed_host_confirmation(dir);
@@ -1120,6 +1218,7 @@ fn signed_revoked_blocked() -> GateResult {
                 confirm: Vec::new(),
                 block: Some(SignedBlock::SignerRevoked),
                 notices: Vec::new(),
+                update_notes: None,
             }),
         },
         fresh_latest: None,
@@ -1143,6 +1242,7 @@ fn signed_block_confirm(
                 confirm: Vec::new(),
                 block: Some(block),
                 notices: Vec::new(),
+                update_notes: None,
             }),
         },
         fresh_latest: None,
@@ -1191,6 +1291,7 @@ fn offline_verdict(binding: &SignedBinding, seen: Option<&SignedManifest>) -> Ga
                     confirm: Vec::new(),
                     block: None,
                     notices: vec![SignedNotice::Unreachable { serial, ask: true }],
+                    update_notes: None,
                 }),
             },
             fresh_latest: None,
@@ -1200,6 +1301,7 @@ fn offline_verdict(binding: &SignedBinding, seen: Option<&SignedManifest>) -> Ga
             confirm: Vec::new(),
             block: None,
             notices: vec![SignedNotice::Unreachable { serial, ask: false }],
+            update_notes: None,
         }),
     }
 }
@@ -1319,6 +1421,7 @@ mod tests {
             recommended_memory_mb: None,
             java_major: None,
             subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
         }
     }
 
@@ -2083,6 +2186,7 @@ mod tests {
                             restricted_files: 0,
                         }],
                     }],
+                    update_notes: None,
                 }),
             }
         );

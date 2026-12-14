@@ -148,7 +148,7 @@ describe("换通道与数据拦截的文案", () => {
       `此電腦已安裝預覽版 1.1.0-dev.61，此安裝檔為較舊的測試版 1.0.0-beta.5。切換後，${APP_NAME_ZH_TW}將依測試版檢查更新。帳號與遊戲檔案保持不變。預覽版中新增的設定項目，在測試版中變更設定後可能重設為預設值。`,
     );
     expect(installed.kind.newer.lead.faster_channel("正式版", "1.0.0", "測試版", "1.0.0-beta.4")).toBe(
-      `已安裝正式版 1.0.0，此安裝檔為較舊的測試版 1.0.0-beta.4，無法以此方式切換。如需切換至測試版，請在${APP_NAME_ZH_TW}的「設定 > 關於」中將更新通道設為測試版。測試版發布比 1.0.0 新的版本後將自動安裝。`,
+      `已安裝正式版 1.0.0，此安裝檔為較舊的測試版 1.0.0-beta.4，無法以此方式切換。如需切換至測試版，請在${APP_NAME_ZH_TW}的「設定 > 關於」中將更新通道設為測試版。測試版發布比 1.0.0 新的版本後，${APP_NAME_ZH_TW}將提示更新。`,
     );
     expect(installed.dataTooNew.named("預覽版", "1.1.0-dev.61", "1.0.0-beta.5")).toBe(
       `此電腦上的資料已由預覽版 1.1.0-dev.61 使用，此安裝檔（1.0.0-beta.5）無法讀取，因此未安裝。${APP_NAME_ZH_TW}的程式與資料均未變動。如需繼續使用這些資料，請安裝預覽版 1.1.0-dev.61 或更新的版本。`,
@@ -174,7 +174,7 @@ describe("换通道与数据拦截的文案", () => {
       "已安装预览版 1.1.0-dev.61，此安装包为版本更早的测试版 1.0.0-beta.5。自动更新不会以此方式切换通道，因此未安装。如需切换到测试版，请直接运行测试版的安装包。",
     );
     expect(kind.newer.lead.faster_channel("正式版", "1.0.0", "测试版", "1.0.0-beta.4")).toBe(
-      `已安装正式版 1.0.0，此安装包为版本更早的测试版 1.0.0-beta.4，无法以此方式切换。如需切换到测试版，请在${APP_NAME}的「设置 · 关于」中将更新通道设为测试版。测试版发布比 1.0.0 更新的版本后将自动安装。`,
+      `已安装正式版 1.0.0，此安装包为版本更早的测试版 1.0.0-beta.4，无法以此方式切换。如需切换到测试版，请在${APP_NAME}的「设置 · 关于」中将更新通道设为测试版。测试版发布比 1.0.0 更新的版本后，${APP_NAME}将提示更新。`,
     );
     expect(kind.newer.lead.unknown_channel("0.3.0-rc.1", "0.2.0")).toBe("已安装 0.3.0-rc.1，此安装包为 0.2.0，无法安装更早的版本。");
   });
@@ -197,7 +197,7 @@ describe("换通道与数据拦截的文案", () => {
       "Preview 1.1.0-dev.61 is installed, and this installer is for the earlier Beta 1.0.0-beta.5. Automatic updates don't switch channels this way, so nothing was installed. To move to Beta, run a Beta installer directly.",
     );
     expect(kind.newer.lead.faster_channel("Stable", "1.0.0", "Beta", "1.0.0-beta.4")).toBe(
-      `Stable 1.0.0 is installed, and this installer is for the earlier Beta 1.0.0-beta.4. You can't switch this way. To move to Beta, choose Beta as the update channel in ${APP_NAME_EN} under Settings > About. The update will be installed automatically once Beta has a version newer than 1.0.0.`,
+      `Stable 1.0.0 is installed, and this installer is for the earlier Beta 1.0.0-beta.4. You can't switch this way. To move to Beta, choose Beta as the update channel in ${APP_NAME_EN} under Settings > About. ${APP_NAME_EN} will notify you of the update once Beta has a version newer than 1.0.0.`,
     );
     expect(kind.newer.lead.unknown_channel("0.3.0-rc.1", "0.2.0")).toBe("0.3.0-rc.1 is installed. This installer is for 0.2.0, and an earlier version can't be installed over it.");
   });

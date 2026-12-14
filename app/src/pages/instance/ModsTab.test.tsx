@@ -9,7 +9,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { formatDate } from "../../domain/format";
 import { IpcError } from "../../ipc/errors";
 import type { InstanceDto } from "../../ipc/instances";
-import type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyReport, ModSource, UpdateCandidate } from "../../ipc/mods";
+import type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyReport, ModSource, ModVersionInfo, UpdateCandidate } from "../../ipc/mods";
 import { ACTION_ERROR, SLOW_LOADING_HINT } from "../../copy/flows";
 import { DROP_COPY } from "../../copy/shell";
 import { LOADING_DELAY_MS, SLOW_HINT_MS } from "../../domain/limits";
@@ -24,7 +24,7 @@ import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, instanceDto, resetRecorder, settle } from "../../test/launcher";
 import { modpackSyncStatusDto, modpackUpdateCheckDto } from "../../test/modpack-update";
 import type { ManagedModDto } from "../../state/queries/modpack";
-import { RemoteImageProvider } from "../../ui/remote-image";
+import { RemoteImageProvider, type RemoteImageResolver, type RemoteImageScope } from "../../ui/remote-image";
 import { ROW_HEIGHT } from "../../ui/Table";
 import { MODS_COPY, UPDATE_PREVIEW_COPY } from "./copy";
 import InstancePage from "./index";
@@ -101,6 +101,13 @@ let mods: InstalledMod[];
 let updates: UpdateCandidate[];
 /** 依赖体检的问题；关系图与孤儿由 reportFor 按 mods 现算。 */
 let depIssues: DependencyIssue[];
+/** 经外壳登记的远程图片：地址与按哪种来源登记。 */
+let imageRequests: { url: string; scope: RemoteImageScope }[];
+
+const resolveImage: RemoteImageResolver = (url, scope) => {
+  imageRequests.push({ url, scope });
+  return Promise.resolve(url);
+};
 
 function Probe() {
   nav = useNav();
@@ -120,7 +127,7 @@ function Providers({ children }: { children: ReactNode }) {
       <AppearanceProvider initial={DEFAULT_APPEARANCE}>
         <LauncherProvider>
           <ShellProvider>
-            <RemoteImageProvider resolve={(url) => Promise.resolve(url)}>
+            <RemoteImageProvider resolve={resolveImage}>
               {children}
               <OverlayRoot />
             </RemoteImageProvider>
@@ -344,6 +351,7 @@ beforeEach(() => {
   ];
   updates = [];
   depIssues = [];
+  imageRequests = [];
   bootOverrides(ipc, { instances, config: configDto() });
   ipc.overrides.set("list_instances", () => instances);
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
@@ -641,26 +649,26 @@ describe("工具条不随数据到达变宽", () => {
     return { options: options.map(textOf), current };
   };
 
-  it("列表读到之前计数槽空着、不写 0；可更新数等更新检查回来才填；「不检查更新」一直在，计数槽按三位数定宽", async () => {
+  it("列表读到之前计数槽空着、不写 0；可更新数等更新检查回来才填；「不提示更新」一直在，计数槽按三位数定宽", async () => {
     const listing = deferred<InstalledMod[]>();
     const checking = deferred<UpdateCandidate[]>();
     ipc.overrides.set("list_mods", () => listing.promise);
     ipc.overrides.set("check_updates", () => checking.promise);
     await open();
-    expect(radioNames()).toEqual(["全部", "已启用", "已停用", "可更新", "不检查更新"]);
+    expect(radioNames()).toEqual(["全部", "已启用", "已停用", "可更新", "不提示更新"]);
     expect(document.querySelector<HTMLElement>('[role="radiogroup"]')?.style.getPropertyValue("--segment-count-digits")).toBe("3");
 
     await act(async () => {
       listing.resolve(mods);
       await settle(20);
     });
-    expect(radioNames()).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新", "不检查更新，1 个"]);
+    expect(radioNames()).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新", "不提示更新，1 个"]);
 
     await act(async () => {
       checking.resolve([candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1")]);
       await settle(20);
     });
-    expect(radioNames()).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新，1 个", "不检查更新，1 个"]);
+    expect(radioNames()).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新，1 个", "不提示更新，1 个"]);
   });
 
   it("「检查更新」与「全部更新 · N」是同一个按钮：查到更新只换文案，按两位数留宽，名称取当前这条", async () => {
@@ -1501,10 +1509,10 @@ describe("批量操作与启停窗口", () => {
 });
 
 describe("忽略更新", () => {
-  it("被忽略的行带「不检查更新」，筛选里按它数；更多菜单恢复检查，本地文件的忽略项禁用", async () => {
+  it("被忽略的行带「不检查更新」，「不提示更新」筛选里按它数；更多菜单恢复检查，本地文件的忽略项禁用", async () => {
     await open();
     expect(textOf(grid())).toContain("不检查更新");
-    click(find("radio", "不检查更新，1 个"));
+    click(find("radio", "不提示更新，1 个"));
     expect(gridNames()).toEqual(["Iris"]);
 
     click(button("Iris 的更多操作"));
@@ -1516,9 +1524,9 @@ describe("忽略更新", () => {
     await flush();
     expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "iris.jar", hold: null }]);
     expect(toasts()).toContainEqual(["info", "已恢复检查 Iris 的更新", undefined]);
-    // 不检查更新数到 0：筛选项留在原位（工具条不变宽），和别的筛选数到 0 一样留在空结果上
-    expect([...document.querySelectorAll('[role="radio"]')].map(nameOf)).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新，0 个", "不检查更新，0 个"]);
-    expect(find("radio", "不检查更新，0 个").getAttribute("aria-checked")).toBe("true");
+    // 不提示更新数到 0：筛选项留在原位（工具条不变宽），和别的筛选数到 0 一样留在空结果上
+    expect([...document.querySelectorAll('[role="radio"]')].map(nameOf)).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新，0 个", "不提示更新，0 个"]);
+    expect(find("radio", "不提示更新，0 个").getAttribute("aria-checked")).toBe("true");
     expect(gridNames()).toEqual([]);
     click(find("radio", "全部，4 个"));
     expect(gridNames()).toEqual(["Fabric API", "Handmade", "Iris", "Sodium"]);
@@ -1587,6 +1595,145 @@ describe("忽略更新", () => {
     click(ignoreItem());
     await flush();
     expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "sodium.jar", hold: { kind: "ignored" } }]);
+  });
+});
+
+describe("查看详情、更换版本与锁定版本", () => {
+  /** 最后打开的那个菜单里的项：上一个菜单可能还在播退场。 */
+  const menuItems = (): HTMLElement[] => {
+    const menu = [...document.querySelectorAll<HTMLElement>('[role="menu"]')].at(-1);
+    if (menu === undefined) throw new Error("没有打开的菜单");
+    return [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  };
+  const menuItem = (label: string): HTMLElement => {
+    const item = menuItems().find((el) => textOf(el) === label);
+    if (item === undefined) throw new Error(`菜单里没有「${label}」`);
+    return item;
+  };
+  const listedVersion = (versionId: string, versionNumber: string, over: Partial<ModVersionInfo> = {}): ModVersionInfo => ({
+    version_id: versionId,
+    project_id: "AANobbMI",
+    platform: "modrinth",
+    name: versionNumber,
+    version_number: versionNumber,
+    release_channel: "release",
+    game_versions: ["1.21.1"],
+    loaders: ["fabric"],
+    file_name: `sodium-${versionNumber}.jar`,
+    file_size: 1_048_576,
+    sha1: null,
+    download_url: null,
+    date_published: "2026-09-01T00:00:00Z",
+    dependencies: [],
+    ...over,
+  });
+
+  it("菜单顺序：查看详情、依赖关系、更换版本，分隔之后是锁定与忽略；查看详情到发现页打开这个工程并选好当前实例", async () => {
+    await open();
+    click(button("Sodium 的更多操作"));
+    expect(menuItems().map(textOf)).toEqual(["查看详情", "依赖关系", "更换版本…", "锁定当前版本", "忽略此 Mod 的更新"]);
+    click(menuItem("查看详情"));
+    await flush();
+    expect(nav.route).toMatchObject({ page: "discover", kind: "mod", forInstance: ID, open: { platform: "modrinth", projectId: "AANobbMI" } });
+  });
+
+  it("本地文件认不出来源：查看详情、更换版本、锁定都带原因禁用，点了什么都不做", async () => {
+    await open();
+    click(button("Handmade 的更多操作"));
+    expect(menuItems().map((el) => [textOf(el), el.getAttribute("aria-disabled")])).toEqual([
+      ["查看详情", "true"],
+      ["依赖关系", null],
+      ["更换版本…", "true"],
+      ["锁定当前版本", "true"],
+      ["忽略此 Mod 的更新", "true"],
+    ]);
+    expect(await hoverReason(menuItem("查看详情"))).toBe(MODS_COPY.localNoDetails);
+    expect(await hoverReason(menuItem("更换版本…"))).toBe(MODS_COPY.localNoVersions);
+    click(menuItem("查看详情"));
+    await flush();
+    expect(nav.route).toMatchObject({ page: "instance", id: ID });
+  });
+
+  it("锁定当前版本：锁在卷宗记的当前版本上并说明怎么撤；锁定过的菜单只给取消锁定，写回 null", async () => {
+    await open();
+    click(button("Sodium 的更多操作"));
+    mods = mods.map((m) => (m.file_name === "sodium.jar" && m.source !== null ? { ...m, source: { ...m.source, update_hold: { kind: "pinned", version_id: "AANobbMI-v1" } } } : m));
+    click(menuItem("锁定当前版本"));
+    await flush();
+    expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "sodium.jar", hold: { kind: "pinned", version_id: "AANobbMI-v1" } }]);
+    expect(toasts()).toContainEqual(["info", "已锁定 Sodium 的版本", "检查更新时将跳过此项，可在更多菜单中取消锁定。升级游戏版本与更新整合包时仍将更换此 Mod"]);
+
+    click(button("Sodium 的更多操作"));
+    expect(menuItems().map(textOf)).toEqual(["查看详情", "依赖关系", "更换版本…", "取消锁定"]);
+    click(menuItem("取消锁定"));
+    await flush();
+    expect(callsOf(ipc, "set_mod_update_hold").at(-1)).toEqual({ versionId: ID, fileName: "sodium.jar", hold: null });
+  });
+
+  it("批量锁定只锁有来源、没设置的，各锁在自己的当前版本上；选中里没有锁定的时取消锁定带原因禁用", async () => {
+    await open();
+    click(find("checkbox", "选择 Sodium"));
+    click(find("checkbox", "选择 Iris"));
+    click(find("checkbox", "选择 Handmade"));
+    expect(await hoverReason(button("取消锁定"))).toBe(MODS_COPY.batchNoneLocked);
+    click(button("锁定版本"));
+    await flush();
+    expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "sodium.jar", hold: { kind: "pinned", version_id: "AANobbMI-v1" } }]);
+    expect(toasts()).toContainEqual(["info", "已锁定 1 个 Mod 的版本", undefined]);
+    expect(textOf(document.body)).not.toContain("已选");
+  });
+
+  it("批量取消锁定只动锁定过的；选中里全是本地文件时锁定带原因禁用", async () => {
+    mods = mods.map((m) => (m.file_name === "fabric-api.jar" && m.source !== null ? { ...m, source: { ...m.source, update_hold: { kind: "pinned", version_id: "P7dR8mSH-v1" } } } : m));
+    await open();
+    click(find("checkbox", "选择 Handmade"));
+    expect(await hoverReason(button("锁定版本"))).toBe(MODS_COPY.localNoUpdates);
+    click(find("checkbox", "选择 Fabric API"));
+    click(find("checkbox", "选择 Iris"));
+    click(button("取消锁定"));
+    await flush();
+    expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "fabric-api.jar", hold: null }]);
+    expect(toasts()).toContainEqual(["info", "已取消锁定 1 个 Mod", undefined]);
+  });
+
+  it("更换版本：按实例的游戏版本与加载器取版本列表，只列匹配的，先选中当前版本、确认键说明已是当前版本；选定另一个后与更新同一条命令入队", async () => {
+    ipc.overrides.set("list_mod_versions", () => ({
+      versions: [
+        listedVersion("AANobbMI-v3", "0.7.0-beta", { release_channel: "beta", date_published: "2026-10-01T00:00:00Z" }),
+        listedVersion("AANobbMI-forge", "0.6.5-forge", { loaders: ["forge"] }),
+        listedVersion("AANobbMI-v1", "1.0"),
+        listedVersion("AANobbMI-v0", "0.5.0", { date_published: "2026-06-01T00:00:00Z" }),
+      ],
+      truncated: false,
+    }));
+    await open();
+    click(button("Sodium 的更多操作"));
+    click(menuItem("更换版本…"));
+    await flush();
+    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "AANobbMI", gameVersions: ["1.21.1"], loaders: ["fabric"] }]);
+    const options = () => [...dialog().querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(options().map(textOf)).toEqual([
+      `0.7.0-beta测试版${formatDate(Date.parse("2026-10-01T00:00:00Z"))} · 1.0 MB`,
+      `1.0当前版本${formatDate(Date.parse("2026-09-01T00:00:00Z"))} · 1.0 MB`,
+      `0.5.0${formatDate(Date.parse("2026-06-01T00:00:00Z"))} · 1.0 MB`,
+    ]);
+    expect(options().map((o) => o.getAttribute("aria-selected"))).toEqual(["false", "true", "false"]);
+    expect(await hoverReason(button("更换", dialog()))).toBe("已是当前版本");
+
+    click(options()[2]);
+    click(button("更换", dialog()));
+    await flush();
+    expect(launcher.state.tasks.map((t) => [t.title, t.spec.command, t.spec.args.fileName, t.spec.args.modVersionId])).toEqual([["更换 Sodium 的版本", "update_mod", "sodium.jar", "AANobbMI-v0"]]);
+  });
+
+  it("这一行正在更新时更换版本带原因禁用", async () => {
+    updates = [candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1")];
+    await open();
+    click(button("更新"));
+    await flush();
+    click(button("Sodium 的更多操作"));
+    expect(menuItem("更换版本…").getAttribute("aria-disabled")).toBe("true");
+    expect(await hoverReason(menuItem("更换版本…"))).toBe(MODS_COPY.switchUpdating);
   });
 });
 
@@ -1867,6 +2014,32 @@ describe("更新预览", () => {
     expect(textOf(dialog())).not.toContain("无法获取更新日志");
     // 日志失败不影响勾选与确认
     expect(textOf(dialog())).toContain("已勾选 3/3");
+  });
+
+  it("更新日志里的配图与资源介绍一样不限主机：图床上的图按介绍配图登记", async () => {
+    // 配图一挂上就算进了视口；这里只看登记，取回的地址一律 404
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        private readonly callback: IntersectionObserverCallback;
+        constructor(callback: IntersectionObserverCallback) {
+          this.callback = callback;
+        }
+        observe(target: Element) {
+          this.callback([{ isIntersecting: true, target } as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+        }
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404 })));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    ipc.overrides.set("mod_update_changelog", () => ({ version_id: "AANobbMI-1.1", format: "markdown", body: "- 修好了夜视闪烁\n\n![对比](https://i.imgur.com/night-vision.png)" }));
+    await open();
+    click(button("全部更新 · 3"));
+    await flush();
+    click(button("Sodium 的更新日志", dialog()));
+    await flush();
+    expect(imageRequests.filter((r) => r.url.startsWith("https://i.imgur.com/"))).toEqual([{ url: "https://i.imgur.com/night-vision.png", scope: "body" }]);
   });
 
   /** 定宽文案槽里叠着的全部候选与当前这条。 */
@@ -2900,5 +3073,16 @@ describe("整合包记录里的 Mod", () => {
     click(button("全部更新 · 1"));
     await flush();
     expect(textOf(dialog())).not.toContain("来自整合包");
+  });
+
+  it("CurseForge 整合包在概览 Mod 速览点「全部更新」：预览与 Mod 页一样写出来自整合包的个数", async () => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4, modpack: { ...PACK, platform: "curseforge", project_id: "396246", version_id: "5880001" } })];
+    bootOverrides(ipc, { instances, config: configDto() });
+    ipc.overrides.set("list_instances", () => instances);
+    updates = [candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1"), candidate("handmade.jar", "Handmade", "Hm4dE001", "1.0", "1.1")];
+    await open("overview");
+    click(button("全部更新"));
+    await flush();
+    expect(presentText(dialog())).toContain(UPDATE_PREVIEW_COPY.packNote(1));
   });
 });

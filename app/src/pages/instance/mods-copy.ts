@@ -6,7 +6,7 @@ import * as enUS from "./mods-copy.en-US";
 import * as zhCN from "./mods-copy.zh-CN";
 import * as zhTW from "./mods-copy.zh-TW";
 
-export const { MODS_COPY, DEPS_COPY, UPDATE_PREVIEW_COPY, SETTINGS_COPY, ISOLATION_POLICY_LABEL, JVM_PRESET_LABEL } = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
+export const { MODS_COPY, DEPS_COPY, UPDATE_PREVIEW_COPY, SWITCH_VERSION_COPY, SETTINGS_COPY, JVM_PRESET_LABEL } = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
 export const SOURCE_LABEL = { modrinth: "Modrinth", curseforge: "CurseForge" } as const;
 

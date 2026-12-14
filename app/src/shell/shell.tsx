@@ -7,6 +7,8 @@
 
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ACTION_ERROR, TOAST_COPY } from "../copy/flows";
+import { planLocalFiles, type IdentifiedFile, type PlaceRequest } from "../domain/local-files";
+import { lastSegment } from "../domain/paths";
 import { artBlocks, artStatus, onArtChanged } from "../ipc/art";
 import { endBreathWindow, startBreathWindow } from "../launch/breath";
 import { LaunchHostProvider, type ConfirmHandle, type ConfirmOptions, type LaunchHost } from "../launch/host";
@@ -16,20 +18,21 @@ import { invalidate as invalidateResources } from "../state/resource";
 import type { CreateInstancePreset } from "../state/flows";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { LIBRARY_ROUTE, routeInstanceId, routeKey, sameRoute, type Route } from "../state/route";
-import { activeDownloads, activeTasks, pinnedInstances, sessionOf } from "../state/selectors";
+import { activeDownloads, activeTasks, pinnedInstances, placeTargetIds, sessionOf } from "../state/selectors";
 import { gameDirDataRejectionOf } from "../state/errors";
 import { launchPromptCopy, type LauncherState, type SliceStatus } from "../state/store";
 import type { Toast } from "../state/toasts";
 import { isSwitchPhase, phaseUpdate } from "../state/updater/machine";
 import { UpdaterProvider, useUpdater, type UpdaterApi } from "../state/updater/useUpdater";
-import { DROP_COPY, FILE_PICK_COPY, FILE_SAVE_COPY, FOLDER_PICK_COPY, SHELL_ACTION_ERROR } from "../copy/shell";
+import { DROP_COPY, FILE_PICK_COPY, FILE_SAVE_COPY, FOLDER_PICK_COPY, localFileRefusal, SHELL_ACTION_ERROR } from "../copy/shell";
 import { UPDATE_COPY } from "../copy/updater";
 import { holdScroll } from "../lib/scroll-hold";
 import { isTypingTarget } from "../lib/util";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
 import { NAV_ANCHOR_ATTR } from "../ui/Page";
 import type { ChromeApi } from "./chrome";
-import { FILE_KINDS, useFileDrop, type FileDropHint, type FileDropTarget, type FileKind, type JarDropTarget } from "./file-drop";
+import { FILE_KINDS, fileExtension, useFileDrop, type FileDropHint, type FileDropTarget, type FileKind, type JarDropTarget, type PackDropTarget } from "./file-drop";
+import { useJavaAutoUpdate } from "./java-auto-update";
 import { assertPageCombo, matchesCombo, useGlobalShortcuts, type KeyCombo, type Shortcut } from "./keys";
 import {
   canBack,
@@ -49,6 +52,7 @@ import {
 import { OverlayProvider, useOverlayControls, useScrimOpen } from "./overlay";
 import {
   pickFile as pickNativeFile,
+  pickFiles as pickNativeFiles,
   pickFolder as pickNativeFolder,
   pickSaveFile as saveNativeFile,
   SAVE_FILE_KINDS,
@@ -143,15 +147,29 @@ export interface ShellApi {
   registerShortcut(combo: KeyCombo, handler: () => void): () => void;
   /**
    * 接收窗口级文件拖放：登记期间（通常是导入弹窗打开期间）独占全部文件拖放，外壳不再自己导航或提示，拖进来的服务器链接也不处理。
-   * 没有接收方时，拖进 .mrpack / .zip 由外壳导航到发现页并带上 importFile；拖进外置登录服务器链接打开外置登录弹窗。
+   * 没有接收方时，拖进 .mrpack / .zip 由外壳按内容分流：整合包导航到发现页并带上 importFile，存档、资源包与光影、数据包经
+   * placeLocalFiles 到实例页；拖进外置登录服务器链接打开外置登录弹窗。
    */
   registerFileDrop(target: FileDropTarget): () => void;
+  /**
+   * 把认出种类的存档、资源包与光影或数据包放进实例：导航到实例页（已停在那一页就留在原处），由实例页问放进哪个实例。默认放进 into，
+   * 没给或它此刻放不了时放进当前路由指着的实例，再没有就放进当前选中的实例，都不行时放进第一个能放的（安装中的不算）；
+   * 一个能放的实例都没有时用通知说明。拖进窗口的文件与导入整合包时选到的文件都经这里。
+   */
+  placeLocalFiles(place: PlaceRequest, into?: string): void;
   /** 登记收 .jar 的页面：只拿走 .jar，别的拖放仍归外壳；返回注销函数。 */
   registerJarDrop(target: JarDropTarget): () => void;
+  /**
+   * 登记收资源包与光影的页面（实例的资源页）：拖进来的文件仍由外壳按内容分流，认出的资源包与光影交给它添加，
+   * 别的照外壳的规则走；返回注销函数。
+   */
+  registerPackDrop(target: PackDropTarget): () => void;
   /** 拖动经过窗口时外壳要显示的放置提示（外壳布局据此绘制）。 */
   fileDropHint: FileDropHint;
   /** 系统选择文件对话框，按文件种类给出标题与扩展名过滤；用户取消为 null。浏览器预览里没有这个对话框，如实拒绝。 */
   pickFile(kind: FileKind): Promise<string | null>;
+  /** 同 pickFile，可一次选多个文件（能一次添加几个的地方用它）；用户取消为 null。 */
+  pickFiles(kind: FileKind): Promise<string[] | null>;
   /** 系统选择文件夹对话框，标题按用途取；用户取消为 null。浏览器预览里没有这个对话框，如实拒绝。 */
   pickFolder(kind: FolderKind): Promise<string | null>;
   /**
@@ -580,6 +598,7 @@ function ShellCore({ children }: { children: ReactNode }) {
     await run(() => updater().install(), target === null ? UPDATE_COPY.installFailed : UPDATE_COPY.switchInstallFailed(target));
   }, [actions, confirm, run, updater]);
   useUpdaterAutoCheck(openUpdatePanel, updater);
+  useJavaAutoUpdate();
 
   const findHandlers = useRef<(() => void)[]>([]);
   const registerFind = useCallback((handler: () => void) => {
@@ -690,11 +709,74 @@ function ShellCore({ children }: { children: ReactNode }) {
 
   // ---------------------------------------------------------------- 文件与服务器链接：拖放与选择文件
 
+  // 放进哪个实例在松开那一刻定：只订阅能放的实例 id，实例的进度与别的状态变化不让外壳重渲染
+  const placeTargets = useLauncherSelector(placeTargetIds, shallowArrayEqual);
+  const placeTargetsRef = useRef(placeTargets);
+  useLayoutEffect(() => {
+    placeTargetsRef.current = placeTargets;
+  });
+
+  const placeLocalFiles = useCallback(
+    (place: PlaceRequest, into?: string) => {
+      const now = currentEntry(historyRef.current).route;
+      const targets = placeTargetsRef.current;
+      const routed = routeInstanceId(now);
+      const target = into !== undefined && targets.includes(into) ? into : routed !== null && targets.includes(routed) ? routed : targets.length > 0 ? targets[0] : null;
+      if (target === null) {
+        actions.toast("warning", DROP_COPY.noInstance.title, DROP_COPY.noInstance.body);
+        return;
+      }
+      // 换到放完之后能看到结果的标签：资源包与光影在「资源」，存档与数据包在概览的存档卡。停在这个实例页时不压历史：
+      // 页面接手后会把 place 去掉，压着的话后退一下原地不动
+      const next: Route = { page: "instance", id: target, tab: place.kind === "packs" ? "resources" : "overview", place };
+      if (now.page === "instance" && now.id === target) replace(next);
+      else go(next);
+    },
+    [actions, go, replace],
+  );
+
+  // 拖进来的 .mrpack 一定是整合包，不问后端；.zip 逐个认出种类后按 domain/local-files 的规则分流。资源页登记了接收方时，
+  // 分流到资源包与光影的直接交给它添加到那一页的实例：人已经停在要放的地方，不再问放进哪个实例
+  const openLocalFiles = useCallback(
+    (paths: readonly string[], packs: PackDropTarget | undefined) => {
+      void run(async () => {
+        const files = await Promise.all(
+          paths.map(async (path): Promise<IdentifiedFile> => (fileExtension(path) === "mrpack" ? { path, kind: "modpack", folder: null } : { path, ...(await actions.identifyLocalFile(path)) })),
+        );
+        const plan = planLocalFiles(files);
+        const action = plan.action;
+        let opened: string | null = null;
+        if (action !== null && action.kind === "modpack") {
+          opened = action.file;
+          go({ page: "discover", importFile: action.file });
+        } else if (action !== null && action.kind === "place" && action.place.kind === "packs" && packs !== undefined) {
+          const reason = packs.lockReason();
+          if (reason === undefined) packs.onDrop(action.place.files.map((file) => file.path));
+          else actions.toast("warning", DROP_COPY.packsLocked, reason);
+        } else if (action !== null && action.kind === "place") {
+          if (action.place.kind === "world") opened = action.place.file;
+          placeLocalFiles(action.place);
+        } else if (action !== null) {
+          actions.toast("warning", DROP_COPY.mixedTitle, DROP_COPY.mixedBody(action.groups.map((group) => DROP_COPY.groupName[group])));
+        }
+        if (opened !== null && plan.skipped.length > 0) actions.toast("info", DROP_COPY.oneAtATimeTitle, DROP_COPY.oneAtATimeBody(lastSegment(opened)));
+        const refused = plan.refused;
+        if (refused.length === 1) actions.toast("warning", DROP_COPY.refusedOne(lastSegment(refused[0].path)), localFileRefusal(refused[0], "toast"));
+        if (refused.length > 1) {
+          const reasons = [...new Set(refused.map((file) => localFileRefusal(file, "toast")))];
+          actions.toast("warning", DROP_COPY.refusedSome(refused.length), reasons.length === 1 ? reasons[0] : TOAST_COPY.mixedReasons);
+        }
+      }, SHELL_ACTION_ERROR.readDropped);
+    },
+    [actions, go, placeLocalFiles, run],
+  );
+
   const port = useWindowPort();
   const fileDrop = useFileDrop(port, {
     blocked: () => shortcutState.firstRun === true || overlay.isOpen() || shortcutState.paletteOpen,
     go,
-    rejectNonModpack: () => void actions.toast("warning", DROP_COPY.notModpack.title, DROP_COPY.notModpack.body),
+    openFiles: openLocalFiles,
+    rejectUnsupported: () => void actions.toast("warning", DROP_COPY.notImportable.title, DROP_COPY.notImportable.body),
     rejectJars: () => void actions.toast("warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body),
     rejectLockedJars: (reason) => void actions.toast("warning", DROP_COPY.modsLocked, reason),
     openAuthServer: (url) => void run(() => actions.openAuthlibServer(url), ACTION_ERROR.authlib),
@@ -704,6 +786,11 @@ function ShellCore({ children }: { children: ReactNode }) {
   const pickFile = useCallback((kind: FileKind) => {
     const copy = FILE_PICK_COPY[kind];
     return pickNativeFile({ title: copy.title, filter: { name: copy.filter, extensions: FILE_KINDS[kind].extensions } });
+  }, []);
+
+  const pickFiles = useCallback((kind: FileKind) => {
+    const copy = FILE_PICK_COPY[kind];
+    return pickNativeFiles({ title: copy.title, filter: { name: copy.filter, extensions: FILE_KINDS[kind].extensions } });
   }, []);
 
   const pickFolder = useCallback((kind: FolderKind) => pickNativeFolder(FOLDER_PICK_COPY[kind].title), []);
@@ -880,8 +967,11 @@ function ShellCore({ children }: { children: ReactNode }) {
       registerShortcut,
       registerFileDrop: fileDrop.registerFileDrop,
       registerJarDrop: fileDrop.registerJarDrop,
+      registerPackDrop: fileDrop.registerPackDrop,
+      placeLocalFiles,
       fileDropHint: fileDrop.hint,
       pickFile,
+      pickFiles,
       pickFolder,
       saveFile,
       runToastAction,
@@ -902,6 +992,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       fileDrop.hint,
       fileDrop.registerFileDrop,
       fileDrop.registerJarDrop,
+      fileDrop.registerPackDrop,
       installUpdate,
       openConfirm,
       openCreateInstance,
@@ -909,7 +1000,9 @@ function ShellCore({ children }: { children: ReactNode }) {
       openUpdatePanel,
       palette,
       pickFile,
+      pickFiles,
       pickFolder,
+      placeLocalFiles,
       registerFind,
       registerShortcut,
       runToastAction,

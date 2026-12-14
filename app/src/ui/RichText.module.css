@@ -12,28 +12,57 @@
 }
 
 .paragraph {
+  position: relative;
   margin: 0;
+}
+
+/* 只有一张图、图又没取到的段落：不留一道空隙 */
+.paragraph:empty {
+  display: none;
 }
 
 /* 原文里不论几级标题，一律降为小节标题：正文里的大标题会盖过外层页面与弹窗的标题层级 */
 .heading {
+  position: relative;
   margin: var(--sk-space-6) 0 0;
   font-size: var(--sk-fs-section);
   line-height: var(--sk-lh-section);
   font-weight: var(--sk-w-title);
 }
 
+.paragraph[data-align="center"],
+.heading[data-align="center"] {
+  text-align: center;
+}
+
+.paragraph[data-align="right"],
+.heading[data-align="right"] {
+  text-align: right;
+}
+
 /*
  * 配图位，进入视口附近才开始取图。原文写了宽高的，取图前就按比例占好位置、垫一层骨架底色，
  * 解码后图淡入盖上、骨架淡出，下面的正文一像素都不动；没写宽高的只能解码后才撑开，由正文容器的让位接住。
  * 宽度由组件写在行内，窄于它的正文列里按 max-width 缩小，高度跟着 aspect-ratio 走。
+ * 图排在文字行里：一排徽章并排放，居中的段落里图也跟着居中，与网页一致。
  */
 .image {
   position: relative;
-  display: block;
+  display: inline-block;
   max-width: 100%;
   overflow: hidden;
   border-radius: var(--sk-r-sm);
+  vertical-align: middle;
+}
+
+/* 还不知道尺寸的图先不进文字行：哪怕是空的，它也会撑出一行的高度，取不到图时这一行又要收回去 */
+.image:not([data-reserved], [data-ready]) {
+  position: absolute;
+}
+
+/* 代替图的文字：徽章之间常没有空格，留出间距，免得几个链接连成一个词 */
+.imageText {
+  margin-inline-end: var(--sk-space-6);
 }
 
 .image[data-reserved]::before {
@@ -44,8 +73,32 @@
   transition: opacity var(--sk-dur-reveal) var(--sk-ease-out);
 }
 
-.image[data-reserved][data-ready]::before {
+/* 过了一阵才取不到、又正在视口里的配图先留着位置（见 RichText 的 useHoldWhileVisible），骨架照样撤掉：读者看得出它不会再来 */
+.image[data-reserved]:is([data-ready], [data-failed])::before {
   opacity: 0;
+}
+
+/* 留着的空位中央写出替代文字，盖在空位上、不撑开它；字比正文小一档，长的在空位里折行，放不下的裁掉 */
+.imageAlt {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sk-space-6);
+  overflow: hidden;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  text-align: center;
+  animation: reveal var(--sk-dur-reveal) var(--sk-ease-out);
+}
+
+/* 链接里的写成链接文字：行内块挡住了链接下划线的传递，这里补上 */
+.link .imageAlt {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 /* 只动透明度：减少动画时照样淡入，与缩略图、封面的远程图一致 */
@@ -91,6 +144,38 @@
 /* 序号画在缩进里、右缘贴着正文：两位数的「10. 」按等宽数字约 23.4px，20px 的缩进放不下，会伸出正文左缘 */
 ol.list {
   padding-left: var(--sk-space-24);
+}
+
+/* 表格窄处在自己这一块里横向滚动，不把正文列撑宽 */
+.tableScroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.table {
+  border-collapse: collapse;
+}
+
+/*
+ * 正文的 anywhere 会让每一列都能缩到一个字宽，表格就不会滚动、只会把字挤成竖条：这里只在放不下整个词时才断。
+ * 中文逐字都能断行，另给一个四个字左右的下限。
+ */
+.cell {
+  min-width: 6em;
+  padding: var(--sk-space-6) var(--sk-space-10);
+  border: 1px solid var(--sk-line-2);
+  overflow-wrap: break-word;
+  text-align: start;
+  vertical-align: top;
+}
+
+.cell > * + * {
+  margin-top: var(--sk-space-6);
+}
+
+th.cell {
+  background: var(--sk-bg-2);
+  font-weight: var(--sk-w-title);
 }
 
 /* 代码底用更深一档的凹陷色：更新说明本身就放在凹陷底的内容块里，同色会看不出代码块 */

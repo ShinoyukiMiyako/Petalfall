@@ -210,7 +210,7 @@ function Changelog({ queryId, fileName, modVersionId }: { queryId: string | null
             );
           }
           if (blocks.length === 0) return <p className={styles.changelogEmpty}>{UPDATE_PREVIEW_COPY.changelogEmpty}</p>;
-          return <RichText blocks={blocks} />;
+          return <RichText blocks={blocks} imageScope="body" />;
         }}
       </Loadable>
     </motion.div>

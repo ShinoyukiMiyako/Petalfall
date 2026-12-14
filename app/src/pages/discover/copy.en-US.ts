@@ -12,6 +12,9 @@ const instances = (n: number) => count(n, "instance", "instances");
 const mods = (n: number) => count(n, "mod", "mods");
 const files = (n: number) => count(n, "file", "files");
 
+/** 没有对应分类的那几个：英文否定句里并列用 or（has no “A” or “B” category）。 */
+const EITHER = new Intl.ListFormat("en-US", { type: "disjunction" });
+
 const UNKNOWN_AUTHOR = "Unknown author";
 const NO_VERSION = "No versions available";
 
@@ -120,6 +123,15 @@ export const CATEGORY_NAME = {
   worldgen: "Worldgen",
 } satisfies Copy<typeof zh.CATEGORY_NAME>;
 
+export const CATEGORY_GROUP_LABEL = {
+  all: "All categories",
+  style: "Style",
+  content: "Content",
+  features: "Features",
+  resolution: "Resolution",
+  performance: "Performance",
+} satisfies Copy<typeof zh.CATEGORY_GROUP_LABEL>;
+
 export const SORT_LABEL = {
   relevance: "Relevance",
   downloads: "Downloads",
@@ -135,6 +147,9 @@ export const SEARCH_COPY = {
   placeholder: "Search mods, modpacks, resource packs, shader packs…",
   label: "Search content",
   hotCategories: "Popular categories",
+  moreCategories: "Show more",
+  lessCategories: "Show less",
+  clearCategories: "Clear categories",
   kindTabs: "Content type",
   fitLabel: "Compatible with instance",
   fitAny: "For any instance",
@@ -156,8 +171,10 @@ export const SEARCH_COPY = {
   /** 说明行按这几条里最宽的留位：通用的慢提示太长，搜到结果后总数与条件之间会空出一大截。 */
   searchingSlow: "Slower than usual…",
   clearFilters: "Clear filters",
-  onlyModrinthUnmapped: "Modrinth only (no matching category on CurseForge)",
+  onlyModrinthUnmapped: (names) => `Modrinth only (CurseForge has no ${EITHER.format(names.map((name) => `“${name}”`))} category)`,
   onlyModrinthKeyMissing: "Modrinth only (no CurseForge key set up)",
+  curseForgeUnmapped: (names) => `CurseForge has no ${EITHER.format(names.map((name) => `“${name}”`))} category`,
+  curseForgeKeyMissing: "No CurseForge key set up",
   end: "All results shown",
   tooMany: "Too many results; use more specific keywords",
   nextFailed: (reason) => `Couldn't load the next page: ${reason}`,
@@ -231,8 +248,17 @@ export const INSTALL_COPY = {
   noneInstallable: "No instances to install to",
   noInstances: "No instances yet. Create one before installing.",
   createInstance: "New instance",
+  noneSuits: "No existing instances support this mod.",
+  noneSuitsVersion: "No existing instances support this version.",
+  noneSuitsBridgeable: "No existing instances support this mod natively. It can also be installed through Connector.",
+  noneSuitsVersionBridgeable: "No existing instances support this version natively. It can also be installed through Connector.",
+  createForMod: "New instance for this mod",
   versionLabel: "Version",
   versionAuto: "Automatic (best version for each instance)",
+  saveAs: "Save as…",
+  saveAsNeedsVersion: "Select a version first",
+  saveAsTitle: "Choose where to save the file",
+  saveAsOffline: "Download it once you're back online",
   filterInstances: "Filter instances",
   targetsLabel: "Select target instances",
   noMatchedTargets: "No instances with a matching name",
@@ -247,12 +273,14 @@ export const INSTALL_COPY = {
   targetLabel: (instance, verdict, reason) => (reason === null ? `${instance}, ${verdict}` : `${instance}, ${verdict}, ${reason}`),
   updateReason: (from, to) => `Replaces the installed ${from} with ${to}`,
   installedInWorld: (world) => `Installed in the world “${world}”`,
+  installedInWorlds: (count) => `Installed in ${count} worlds`,
   instanceInstalling: "Still being installed",
   instanceBroken: "Damaged, needs to be repaired first",
   instanceUnrepairable: (reason) => `Damaged: ${reason}`,
   instanceNeedsReimport: "The modpack import didn't finish, so delete this instance and import the modpack again",
   instanceMoving: "Moving to another game directory",
   instanceCloning: "Being duplicated",
+  updateRunning: "Can't update while the game is running",
   judging: "Checking whether this can be installed…",
   readingWorlds: "Reading worlds…",
   worldsFailed: (message) => `Couldn't read worlds: ${message}`,
@@ -263,6 +291,7 @@ export const INSTALL_COPY = {
   irisFailed: "Couldn't check which instances Iris can be installed to",
   previewTitle: "Included in this install",
   previewGroup: (name) => `“${name}”`,
+  requiredTag: "Required",
   requiredBy: (name) => `Required by ${name}`,
   optionalTag: "Optional",
   optionalOf: (name) => `Optional dependency of ${name}`,
@@ -282,6 +311,7 @@ export const INSTALL_COPY = {
     "Sinytra Connector and Forgified Fabric API will be installed too. If something goes wrong, remove this mod first. Please don't report problems that occur with Connector to the mod's author.",
   connectorEol: "Connector for 1.20.1 is no longer maintained.",
   footNone: "To install, select one or more instances",
+  footAwaiting: (instance) => `“${instance}” will be selected once it's installed`,
   footSelected: (selected, fileCount, bytes) =>
     bytes === null
       ? `${instances(selected)} selected · ${files(fileCount)} to download`
@@ -291,6 +321,7 @@ export const INSTALL_COPY = {
   update: "Update",
   install: "Install",
   installMany: (n) => `Install to ${instances(n)}`,
+  installManyWorlds: (n) => `Install to ${n} worlds`,
   blocked: "The author doesn't allow launchers to download this. It can only be downloaded from the CurseForge website.",
   blockedAutoTry: (setting) => `The author doesn't allow launchers to download this directly. “${setting}” is on, so a direct download will be tried first. Any files that can't be downloaded that way will then be listed for manual download.`,
   openWeb: "Open web page",
@@ -328,10 +359,12 @@ export const MODPACK_COPY = {
   versionsFailed: "Couldn't load the modpack's version list, so only the latest version can be installed",
   queued: "Queued until the tasks ahead of it finish",
   downloading: (pct) => `Downloading · ${pct}`,
+  paused: (pct) => `Paused · ${pct}`,
   background: "It's already in the sidebar and the Library. Closing this dialog doesn't affect the download.",
   backgroundUnpinned: "It's already in the Library. Closing this dialog doesn't affect the download.",
   ready: (name) => `“${name}” is ready.`,
-  cancelled: "Installation canceled. The unfinished instance has been removed.",
+  cancelled: "Installation canceled. The unfinished instance has been removed. Downloaded files are kept for 7 days, so installing again within that time won't download them again.",
+  cancelledQueued: "Installation canceled. The unfinished instance has been removed.",
   failed: (reason) => `Installation failed: ${reason}`,
   footNote: (mcVersion, loader, modCount) => [mcVersion, loader, modCount === null ? null : mods(modCount)].filter((part): part is string => part !== null).join(" · "),
   cancel: "Cancel",
@@ -343,12 +376,14 @@ export const MODPACK_COPY = {
   viewBlocked: "View these files",
   bundledJars: (n) => `${count(n, "JAR", "JARs")} included in the modpack, not verified by the platform`,
   viewBundledJars: "View",
+  autoUpdate: "Update automatically before launch",
+  autoUpdateHint: "After the installation, you'll be asked to confirm before it's turned on.",
 } satisfies Copy<typeof zh.MODPACK_COPY>;
 
 export const IMPORT_COPY = {
   title: "Import modpack file",
   dropTitle: "Drop a modpack file here",
-  dropHint: "Supports .mrpack files from Modrinth and .zip files exported from CurseForge",
+  dropHint: "Supports .mrpack and .zip files in Modrinth, CurseForge, MCBBS, HMCL, and MultiMC formats",
   pick: "Choose file",
   pickFailed: "Couldn't open the file picker",
   pathCaption: "Or enter the full path of the file",
@@ -362,8 +397,8 @@ export const IMPORT_COPY = {
   submit: "Import as new instance",
   started: (name) => `Started importing “${name}”`,
   startedBody: "See Downloads for progress",
-  errorExtension: "Only .mrpack files and .zip files exported from CurseForge are supported",
-  errorManifestMissing: "This archive contains no modrinth.index.json or manifest.json, so it might not be a modpack",
+  errorExtension: "Only .mrpack and .zip files are supported",
+  errorManifestMissing: "This archive contains no recognizable modpack manifest, so it might not be a modpack",
   errorManifestInvalid: (message) => `Couldn't read the modpack manifest: ${message}`,
   errorCorrupt: "The file is incomplete or damaged. Please download it again, then retry",
   errorNetwork: "Importing a CurseForge modpack requires an internet connection to look up its files on the platform. Connect to the internet, then load the file again",
@@ -388,6 +423,14 @@ export const IMPORT_COPY = {
   viewBlocked: "View these files",
   submitBlocked: (n) => (n === 1 ? "1 file still needs to be downloaded manually" : `${n} files still need to be downloaded manually`),
   rereading: (file) => `Reading ${file} again…`,
+  leftOutTitle: "These items won't be imported",
+  leftOut: {
+    jvm_args: "JVM arguments",
+    game_args: "game arguments",
+    commands: "commands run before or after launch",
+    update_server: "server auto-update address",
+  },
+  leftOutList: (items) => items.join(", "),
 } satisfies Copy<typeof zh.IMPORT_COPY>;
 
 export const BLOCKED_COPY = {
@@ -402,8 +445,10 @@ export const BLOCKED_COPY = {
       : `The authors of these ${n} files don't allow launchers to download them directly. Please download them from the CurseForge website. They will be detected automatically once they're saved to the system's Downloads folder.`,
   restrictedSetting: {
     off: (section, setting) => `After “${setting}” is turned on in Settings > ${section}, ${APP_NAME_EN} will try a direct download first when you install or import again.`,
+    offSave: (section, setting) => `After “${setting}” is turned on in Settings > ${section}, ${APP_NAME_EN} will try a direct download first when you download again.`,
     on: {
       failed: (setting) => `“${setting}” is on. This list only includes files that ${APP_NAME_EN} can't download directly. If the list was created before this setting was turned on, choose “Install again” to try once more.`,
+      save_failed: (setting) => `“${setting}” is on. This list only includes files that ${APP_NAME_EN} can't download directly. If the list was created before this setting was turned on, choose “Download again” to try once more.`,
       import: (setting) => `“${setting}” is on, but ${APP_NAME_EN} can't download the files on this list directly either, so they still need to be downloaded manually.`,
     },
   },
@@ -421,6 +466,7 @@ export const BLOCKED_COPY = {
   allFound: (n) => (n === 1 ? "The file has been found." : `All ${n} files have been found.`),
   continueImport: "Continue importing",
   reinstall: "Install again",
+  redownload: "Download again",
   pickTitle: "Choose the folder the downloaded files are in",
   openFailed: "Couldn't open the web page",
   checkFailed: "Couldn't check the downloaded files",

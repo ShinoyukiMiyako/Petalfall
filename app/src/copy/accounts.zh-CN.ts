@@ -16,6 +16,8 @@ export const MICROSOFT_LOGIN_COPY = {
   fetching: "正在向微软获取登录代码…",
   stepOpen: "打开验证页面",
   copyLink: "复制链接",
+  /** 链接旁的打开键：带代码打开的网页在代码失效时只有错误页，从这里打开原网址手动输入。 */
+  openPlain: "打开网页，手动输入代码",
   stepCode: "输入下方的代码",
   copyAndOpen: "复制并打开网页",
   waiting: "正在等待在浏览器中完成登录…",
@@ -38,6 +40,9 @@ export const MICROSOFT_FAILURE_COPY = {
     reacquire: "重新获取代码",
     signInAgain: "重新登录",
     openXbox: "打开 xbox.com",
+    openFamily: "打开 Microsoft 家庭",
+    openXboxSite: "打开 Xbox 官网",
+    openMinecraftSite: "打开 Minecraft 官网",
     useOffline: "改用离线账户",
     copyError: "复制错误信息",
   },
@@ -54,7 +59,7 @@ export const MICROSOFT_FAILURE_COPY = {
     body: (xerr: number | null) => (xerr === null ? "请先在 Xbox 官网完成身份验证，然后重试。" : `请先在 Xbox 官网完成身份验证，然后重试（XErr ${xerr}）。`),
   },
   banned: { title: "此 Xbox 账户已被封禁", body: "无法使用该账户登录 Minecraft（XErr 2148916227）。" },
-  noMinecraft: { title: "此账户没有 Minecraft", body: "未找到 Minecraft Java 版的购买记录或游戏档案。如已购买，请先在官方启动器中创建一次档案。" },
+  noMinecraft: { title: "此账户没有 Minecraft", body: "未找到 Minecraft Java 版的购买记录或游戏档案。如已购买，请先在 Minecraft 官网设置档案名称，然后重试。" },
   serviceUnavailable: { title: "微软登录服务暂时不可用", body: "微软服务出现故障，并非账户或网络问题。请稍后重试。" },
   /** 没有专门说法的失败：原文加错误码。 */
   other: { title: "微软登录失败", body: (message: string, code: string) => `${message}（${code}）` },
@@ -89,4 +94,7 @@ export const NO_ACCOUNT_COPY = {
   body: "启动游戏需要一个账户。正版玩家请添加微软账户，单人游戏或离线服务器可使用离线账户。",
   addOffline: "添加离线账户",
   addMicrosoft: "添加微软账户",
+  addAuthlib: "外置登录",
+  /** 断网时微软与外置登录按钮的禁用原因，与账户页添加卡的说法一致。 */
+  needsNetwork: "联网后才能登录",
 } as const;

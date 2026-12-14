@@ -16,6 +16,8 @@ import {
   droppedHead,
   ERROR_ANNOUNCE_INTERVAL_MS,
   filterLogLines,
+  findLogMatches,
+  foldCase,
   formatLogLines,
   LOG_ROW_HEIGHT,
   LogConsole,
@@ -111,6 +113,8 @@ const base: LogConsoleProps = {
   live: false,
   level: "all",
   source: "all",
+  query: "",
+  onQueryChange: () => undefined,
   onCopy: () => Promise.resolve(),
   copyFeedbackMs: 2000,
 };
@@ -828,7 +832,7 @@ describe("上翻阅读时的位置找补", () => {
       mount({ lines: lines(WRAP_RENDER_LIMIT + 3) });
       userScroll(0);
       toggleWrap();
-      expect(omittedNote()).toBe("较早的 3 行已省略，完整日志见 latest.log");
+      expect(omittedNote()).toBe("较早的 3 行已省略");
       expect(scroller().style.getPropertyValue("--log-omitted-pad")).toBe(`${BAR}px`);
       expect(scroller().scrollTop).toBe(0);
       userScroll(500);
@@ -844,7 +848,7 @@ describe("上翻阅读时的位置找补", () => {
       expect(omittedNote()).toBeUndefined();
       userScroll(0);
       view?.rerender(ui({ lines: mixed, level: "all" }));
-      expect(omittedNote()).toBe("较早的 10 行已省略，完整日志见 latest.log");
+      expect(omittedNote()).toBe("较早的 10 行已省略");
       expect(scroller().style.getPropertyValue("--log-omitted-pad")).toBe(`${BAR}px`);
       expect(scroller().scrollTop).toBe(0);
     });
@@ -1032,7 +1036,7 @@ describe("省略说明与换行", () => {
     const onOpenLogFile = vi.fn();
     mount({ lines: lines(3), dropped: 120, onOpenLogFile });
     const note = [...document.querySelectorAll("span")].find((s) => s.textContent?.startsWith("较早的"));
-    expect(note?.textContent).toBe("较早的 120 行已省略，完整日志见 latest.log");
+    expect(note?.textContent).toBe("较早的 120 行已省略");
     const open = [...document.querySelectorAll("button")].find((b) => b.textContent === "打开日志文件");
     act(() => open?.click());
     expect(onOpenLogFile).toHaveBeenCalledTimes(1);
@@ -1046,7 +1050,7 @@ describe("省略说明与换行", () => {
     view?.rerender(ui({ lines: lines(3), dropped: 100 }));
     expect(note()?.querySelector(`.${styles.omittedCount}`)).toBe(slot);
     expect(slot?.textContent).toBe("100");
-    expect(note()?.textContent).toBe("较早的 100 行已省略，完整日志见 latest.log");
+    expect(note()?.textContent).toBe("较早的 100 行已省略");
   });
 
   it("没有丢弃时不显示说明", () => {
@@ -1082,7 +1086,7 @@ describe("省略说明与换行", () => {
     act(() => toggle.click());
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     const note = [...document.querySelectorAll("span")].find((s) => s.textContent?.startsWith("较早的"));
-    expect(note?.textContent).toBe("较早的 10 行已省略，完整日志见 latest.log");
+    expect(note?.textContent).toBe("较早的 10 行已省略");
     expect(rendered().length).toBeLessThan(60);
   });
 
@@ -1306,17 +1310,26 @@ describe("复制", () => {
     expect(document.querySelector<HTMLButtonElement>('button[aria-label="复制当前显示的日志"]')?.disabled).toBe(true);
   });
 
-  it("给了入口才出现「打开日志文件夹」", () => {
+  it("给了入口才出现「打开游戏日志文件夹」", () => {
     const onOpenFolder = vi.fn();
     mount({ lines: lines(1), onOpenFolder });
-    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="打开日志文件夹"]')?.click());
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="打开游戏日志文件夹"]')?.click());
     expect(onOpenFolder).toHaveBeenCalledTimes(1);
+  });
+
+  it("给了入口才在头部出现「打开日志文件」：与省略说明条上的同名按钮走同一个回调", () => {
+    expect(mount({ lines: lines(1) }).querySelector('button[aria-label="打开日志文件"]')).toBeNull();
+    view?.unmount();
+    const onOpenLogFile = vi.fn();
+    mount({ lines: lines(1), onOpenLogFile });
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-label="打开日志文件"]')?.click());
+    expect(onOpenLogFile).toHaveBeenCalledTimes(1);
   });
 
   it("给了 openFolderDisabledReason：文件夹按钮置灰但可聚焦，点了不打开，聚焦时写明原因", () => {
     const onOpenFolder = vi.fn();
     mount({ lines: lines(1), onOpenFolder, openFolderDisabledReason: "安装进行中，暂时不能打开" });
-    const folder = document.querySelector<HTMLButtonElement>('button[aria-label="打开日志文件夹"]') as HTMLButtonElement;
+    const folder = document.querySelector<HTMLButtonElement>('button[aria-label="打开游戏日志文件夹"]') as HTMLButtonElement;
     expect(folder.disabled).toBe(false);
     expect(folder.getAttribute("aria-disabled")).toBe("true");
     act(() => folder.click());
@@ -1328,6 +1341,157 @@ describe("复制", () => {
   it("没有文件夹入口却给了原因：直接报装配错误", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(() => mount({ lines: lines(1), openFolderDisabledReason: "安装进行中，暂时不能打开" })).toThrow("要与 onOpenFolder 一起给");
+  });
+});
+
+describe("搜索", () => {
+  const said = (i: number, text: string, level: LogConsoleLine["level"] = "info"): LogConsoleLine => ({ ...line(i, level), text });
+  const marks = () => [...document.querySelectorAll<HTMLElement>(`mark.${styles.match}`)];
+  const currentMark = () => document.querySelector<HTMLElement>("[data-current-match]");
+  const count = () => document.querySelector(`.${styles.matchCount}`)?.textContent;
+  const input = () => document.querySelector<HTMLInputElement>('input[aria-label="搜索日志"]') as HTMLInputElement;
+  const step = (label: "上一处" | "下一处") => act(() => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.click());
+  /** 当前一处在第几行、行内第几个字符起。 */
+  const at = () => {
+    const mark = currentMark();
+    if (mark === null) return null;
+    const row = mark.closest<HTMLElement>("[data-index]") as HTMLElement;
+    const before = [...(mark.parentElement as HTMLElement).childNodes].slice(0, [...(mark.parentElement as HTMLElement).childNodes].indexOf(mark));
+    return [Number(row.dataset.index), before.reduce((n, node) => n + (node.textContent as string).length, 0)];
+  };
+
+  it("找的是正文，不分大小写、一处不重叠；大小写折成小写后变长的字符保留原样，位置不错开", () => {
+    const found = findLogMatches([said(0, "Error: error ERROR"), said(1, "无关"), said(2, "aaaa")], "error");
+    expect([found.line, found.start, found.length]).toEqual([[0, 0, 0], [0, 7, 13], 5]);
+    expect(findLogMatches([said(0, "aaaa")], "aa").start).toEqual([0, 2]);
+    expect(findLogMatches([said(0, "第 1 行")], "").line).toEqual([]);
+    expect(foldCase("İstanbul Kraków")).toBe("İstanbul kraków");
+    expect(findLogMatches([said(0, "İ Kraków")], "KRAKÓW").start).toEqual([2]);
+  });
+
+  it("每一处都高亮，当前一处另加标记；计数写第几处 / 共几处，读屏念完整的说法", () => {
+    mount({ lines: [said(0, "Loading mod a"), said(1, "nothing here"), said(2, "Mod b and mod c")], query: "MOD" });
+    expect(marks().map((m) => m.textContent)).toEqual(["mod", "Mod", "mod"]);
+    expect(rendered()[2].children[3].textContent).toBe("Mod b and mod c");
+    expect(at()).toEqual([0, 8]);
+    expect(count()).toBe("1/3第 1 处，共 3 处");
+    expect(document.querySelector(`.${styles.matchCount} [aria-hidden="true"]`)?.textContent).toBe("1/3");
+  });
+
+  it("回车、Shift+回车与两个箭头键前后跳，首尾相接", () => {
+    mount({ lines: [said(0, "a x"), said(1, "x x"), said(2, "none")], query: "x" });
+    expect(at()).toEqual([0, 2]);
+    keydown(input(), "Enter");
+    expect(at()).toEqual([1, 0]);
+    step("下一处");
+    expect(at()).toEqual([1, 2]);
+    step("下一处");
+    expect([at(), count()]).toEqual([[0, 2], "1/3第 1 处，共 3 处"]);
+    keydown(input(), "Enter", { shiftKey: true });
+    expect(at()).toEqual([1, 2]);
+    step("上一处");
+    expect(at()).toEqual([1, 0]);
+  });
+
+  it("只在当前筛选下显示的行里找，筛掉的行不计数；只找不筛，不含关键词的行照常显示", () => {
+    const all = [said(0, "fail one"), said(1, "fail two", "error"), said(2, "ok"), said(3, "fail three", "warn")];
+    mount({ lines: all, query: "fail" });
+    expect(count()).toBe("1/3第 1 处，共 3 处");
+    expect(rendered()).toHaveLength(4);
+    view?.rerender(ui({ lines: all, query: "fail", level: "error" }));
+    expect(count()).toBe("1/1第 1 处，共 1 处");
+    expect(rendered().map((r) => r.children[3].textContent)).toEqual(["fail two"]);
+  });
+
+  it("一处都没有：计数写无结果，两个箭头键置灰；清空后计数也清空", () => {
+    mount({ lines: lines(3), query: "不存在" });
+    expect(count()).toBe("无结果");
+    expect(marks()).toEqual([]);
+    const next = document.querySelector<HTMLButtonElement>('button[aria-label="下一处"]') as HTMLButtonElement;
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    view?.rerender(ui({ lines: lines(3), query: "" }));
+    expect(count()).toBe("");
+  });
+
+  it("计数槽按五位数的计数与无结果撑宽：两层占位与计数在同一个槽里，读屏读不到占位", () => {
+    mount({ lines: lines(3), query: "不存在" });
+    const slot = document.querySelector(`.${styles.matchCount}`)?.parentElement;
+    const reserves = [...document.querySelectorAll<HTMLElement>(`.${styles.matchReserve}`)];
+    expect(reserves.map((r) => [r.textContent, r.getAttribute("aria-hidden"), r.parentElement === slot])).toEqual([
+      ["99999/99999", "true", true],
+      ["无结果", "true", true],
+    ]);
+  });
+
+  it("新行进来、头部截掉行时当前一处还是同一处，不跟着下标走", () => {
+    const all = [said(0, "x"), said(1, "x"), said(2, "x"), said(3, "x")];
+    mount({ lines: all.slice(0, 3), query: "x" });
+    step("下一处");
+    expect(at()).toEqual([1, 0]);
+    view?.rerender(ui({ lines: all.slice(1, 4), query: "x" }));
+    expect([at(), count()]).toEqual([[0, 0], "1/3第 1 处，共 3 处"]);
+  });
+
+  it("贴底时搜索：视口里与视口以下都没有，就落在离视口最近的上方那一处，滚过去并停下贴底跟随", () => {
+    const all = Array.from({ length: 200 }, (_, i) => said(i, i === 5 ? "Exception in thread" : `第 ${i} 行`));
+    mount({ lines: all });
+    // 贴底写入的位置夹到能滚到的最大处，并像浏览器那样派发滚动事件，虚拟列表据此换上底部的行
+    userScroll(maxTop(200));
+    instantImpl = (el, options) => {
+      if (options.top === undefined) throw new Error("scrollTo 没给 top");
+      el.scrollTop = options.top;
+      el.dispatchEvent(new Event("scroll"));
+    };
+    view?.rerender(ui({ lines: all, query: "exception" }));
+    expect(at()).toEqual([5, 0]);
+    const top = 8 + 5 * LOG_ROW_HEIGHT;
+    expect(scroller().scrollTop).toBeLessThanOrEqual(top);
+    expect(scroller().scrollTop + VIEWPORT).toBeGreaterThanOrEqual(top + LOG_ROW_HEIGHT);
+    expect(jump()).toBeDefined();
+    // 新行进来不再把视口拽回底部
+    const before = scroller().scrollTop;
+    view?.rerender(ui({ lines: [...all, said(200, "tail")], query: "exception" }));
+    expect(scroller().scrollTop).toBe(before);
+  });
+
+  it("视口里就有的一处不滚动，贴底照常跟随", () => {
+    const all = lines(200);
+    mount({ lines: all });
+    userScroll(maxTop(200));
+    view?.rerender(ui({ lines: all, query: "第 199 行" }));
+    expect(at()).toEqual([199, 0]);
+    expect(jump()).toBeUndefined();
+    view?.rerender(ui({ lines: [...all, line(200)], query: "第 199 行" }));
+    // 贴底写入的是内容高（jsdom 的替身不夹到能滚到的最大处）
+    expect(scroller().scrollTop).toBe(201 * LOG_ROW_HEIGHT + PADDING);
+  });
+
+  it("换了一份日志：从第一处起，换之前停在哪一处不带过去", () => {
+    instantImpl = (el, options) => {
+      el.scrollTop = options.top as number;
+      el.dispatchEvent(new Event("scroll"));
+    };
+    mount({ lines: [said(0, "x"), said(1, "x"), said(2, "x")], query: "x", viewKey: "latest" });
+    step("下一处");
+    step("下一处");
+    expect(at()).toEqual([2, 0]);
+    view?.rerender(ui({ lines: [said(10, "y"), said(11, "x"), said(12, "x")], query: "x", viewKey: "1" }));
+    expect([at(), count()]).toEqual([[1, 0], "1/2第 1 处，共 2 处"]);
+  });
+
+  it("搜索框显示 Ctrl+F 键帽，输入经 onQueryChange 交回页面，Esc 清空", () => {
+    const onQueryChange = vi.fn();
+    mount({ lines: lines(3), query: "abc", onQueryChange });
+    expect(input().getAttribute("aria-keyshortcuts")).toBe("Control+F");
+    keydown(input(), "Escape");
+    expect(onQueryChange).toHaveBeenLastCalledWith("");
+  });
+
+  it("页面放进的选择控件排在搜索框前面", () => {
+    mount({ lines: lines(1), picker: <span data-picker="" /> });
+    const find = document.querySelector(`.${styles.find}`) as HTMLElement;
+    expect(find.firstElementChild?.hasAttribute("data-picker")).toBe(true);
+    expect(find.querySelector("input")).toBe(input());
   });
 });
 

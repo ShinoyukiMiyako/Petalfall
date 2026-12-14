@@ -37,6 +37,7 @@ export const PAGE_LABEL = {
 export const INSTANCE_TAB_LABEL = {
   overview: "Overview",
   mods: "Mods",
+  resources: "Resources",
   settings: "Settings",
   logs: "Logs and history",
   crash: "Crash diagnosis",
@@ -60,6 +61,8 @@ export const RELEASE_CHANNEL_LABEL = {
 } satisfies Copy<typeof zh.RELEASE_CHANNEL_LABEL>;
 
 export const VANILLA_NAME = "Vanilla" satisfies Copy<typeof zh.VANILLA_NAME>;
+
+export const OFFICIAL_LAUNCHER_NAME = "Minecraft Launcher" satisfies Copy<typeof zh.OFFICIAL_LAUNCHER_NAME>;
 
 export const UNKNOWN_MOD_VERSION = "unknown version" satisfies Copy<typeof zh.UNKNOWN_MOD_VERSION>;
 
@@ -100,6 +103,12 @@ export const INSTANCE_NAME_ERROR = {
   leading_dot: "Names can't start with a period",
   duplicate: "An instance with this name already exists. Use another name",
 } satisfies Copy<typeof zh.INSTANCE_NAME_ERROR>;
+
+export const INSTANCE_NAME_UNREADABLE = {
+  error: (char: string) => `Java can't read “${char}” on this computer. Use a different character`,
+  note: (char: string) => `Java can't read “${char}”. The instance won't launch if version isolation is turned on`,
+  unsure: (char: string) => `Java can't read “${char}”. The instance may not launch`,
+} satisfies Copy<typeof zh.INSTANCE_NAME_UNREADABLE>;
 
 export const OFFLINE_NAME_COPY = {
   hint: "3 to 16 English letters, digits, or underscores recommended. Servers show this name when you join",

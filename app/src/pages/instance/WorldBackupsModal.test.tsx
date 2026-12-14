@@ -46,7 +46,7 @@ function contentDto(): InstanceContentDto {
   return {
     resource_packs: [],
     shader_packs: [],
-    worlds: [{ dir_name: "w2", level_status: "ok", level_error: null, name: "新世界", mode: "survival", last_played: NOW - 60_000, size_bytes: 2 * MB, modified_at: null }],
+    worlds: [{ dir_name: "w2", level_status: "ok", level_error: null, name: "新世界", mode: "survival", last_played: NOW - 60_000, game_version: null, size_bytes: 2 * MB, modified_at: null }],
   };
 }
 

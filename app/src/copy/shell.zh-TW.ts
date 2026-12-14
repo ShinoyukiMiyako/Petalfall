@@ -42,11 +42,13 @@ export const ISLAND_COPY = {
 
 export const PEEK_COPY = {
   title: PAGE_LABEL.tasks,
-  button: (active: number, failed: number) =>
-    [PAGE_LABEL.tasks, active > 0 ? `${active} 個進行中` : null, failed > 0 ? `${failed} 個任務失敗` : null].filter((part) => part !== null).join("，"),
+  button: (active: number, paused: number, failed: number) =>
+    [PAGE_LABEL.tasks, active > 0 ? `${active} 個進行中` : null, paused > 0 ? `${paused} 個已暫停` : null, failed > 0 ? `${failed} 個任務失敗` : null].filter((part) => part !== null).join("，"),
   activeSummary: (count: number) => `${count} 個進行中 · 最多同時進行 ${MAX_PARALLEL_TASKS} 個`,
   idle: "佇列中沒有任務",
   cancel: "取消任務",
+  pause: "暫停任務",
+  resume: "繼續任務",
   progress: (pct: string, speed: string) => `${pct} · ${speed}`,
   rowProgress: (title: string) => joinMixed(title, "的進度"),
   totalProgress: "下載總進度",
@@ -103,7 +105,7 @@ export const PALETTE_COPY = {
   addOffline: "新增離線帳號",
   searchDiscover: (query: string) => `在探索頁搜尋「${query}」`,
   pluginsUnreadable: "無法讀取外掛命令",
-  pluginCrashed: "外掛執行時發生錯誤，詳細資訊已寫入外掛記錄檔。",
+  pluginCrashed: "外掛執行時發生錯誤，詳細資訊已寫入外掛記錄檔",
   footSelect: "選擇",
   footRun: "執行",
   footOpen: "隨時開啟",
@@ -114,14 +116,35 @@ export const TOASTS_COPY = {
 } satisfies Copy<typeof zh.TOASTS_COPY>;
 
 export const DROP_COPY = {
-  modpackHint: "放開以匯入整合包",
+  importHint: "放開以匯入",
   authServerHint: "放開以新增外置登入伺服器",
   packLinkHint: "放開以訂閱整合包",
   modsHint: "放開以新增模組",
-  notModpack: { title: "拖入的不是整合包", body: "只支援 .mrpack 與 CurseForge 匯出的 .zip" },
+  notImportable: { title: "無法匯入拖入的檔案", body: "只支援 .mrpack 與 .zip 檔案" },
   jarElsewhere: { title: "模組需要拖入實例的模組頁", body: "請開啟實例，切換至模組分頁後再拖入" },
   modsLocked: "目前無法新增模組",
+  packsHint: "放開以新增資源包或光影",
+  packsLocked: "目前無法新增資源包或光影",
+  mixedTitle: "無法同時匯入不同種類的檔案",
+  mixedBody: (kinds) => `拖入的檔案包含${kinds.join("、")}。請按種類分別拖入`,
+  groupName: { modpack: "整合包", world: "存檔", packs: "資源包或光影", data_packs: "資料包" },
+  oneAtATimeTitle: "部分檔案未匯入",
+  oneAtATimeBody: (name) => `整合包與存檔每次只能匯入一個，已開啟「${name}」`,
+  refusedOne: (name) => `無法匯入「${name}」`,
+  refusedSome: (count) => `${count} 個檔案無法匯入`,
+  noInstance: { title: "沒有可用的實例", body: "存檔、資源包、光影與資料包需要放入實例。請先建立實例" },
 } satisfies Copy<typeof zh.DROP_COPY>;
+
+export const LOCAL_FILE_COPY = {
+  unknown: "此檔案不是整合包、存檔、資源包、光影或資料包",
+  unreadable: "此檔案不是有效的壓縮檔，或已損毀",
+  wrappedResourcePack: (folder) => `資源包位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，在實例的「資源」分頁中新增此資料夾。`,
+  wrappedShader: (folder) => `光影位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，在實例的「資源」分頁中新增此資料夾。`,
+  wrappedDataPack: (folder) => `資料包位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，將此資料夾放入存檔的 datapacks 資料夾。`,
+  wrappedResourcePackToast: (folder) => `資源包位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，在實例的「資源」分頁中新增此資料夾`,
+  wrappedShaderToast: (folder) => `光影位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，在實例的「資源」分頁中新增此資料夾`,
+  wrappedDataPackToast: (folder) => `資料包位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，將此資料夾放入存檔的 datapacks 資料夾`,
+} satisfies Copy<typeof zh.LOCAL_FILE_COPY>;
 
 export const FILE_PICK_COPY = {
   modpack: { title: "選擇整合包檔案", filter: "整合包" },
@@ -130,10 +153,15 @@ export const FILE_PICK_COPY = {
   skin: { title: "選擇皮膚圖片", filter: "PNG 圖片" },
   cape: { title: "選擇披風圖片", filter: "PNG 圖片" },
   plugin: { title: "選擇外掛套件", filter: `${APP_NAME_ZH_TW}外掛套件` },
+  world: { title: "選擇存檔壓縮檔", filter: "存檔壓縮檔（*.zip）" },
+  pack: { title: "選擇資源包或光影", filter: "資源包或光影（*.zip）" },
+  datapack: { title: "選擇資料包", filter: "資料包（*.zip）" },
 } satisfies Copy<typeof zh.FILE_PICK_COPY>;
 
 export const FOLDER_PICK_COPY = {
   foreignLauncher: { title: "選擇其他啟動器或實例所在的資料夾" },
+  world: { title: "選擇存檔資料夾" },
+  pack: { title: "選擇資源包或光影所在的資料夾" },
 } satisfies Copy<typeof zh.FOLDER_PICK_COPY>;
 
 export const FILE_SAVE_COPY = {
@@ -170,6 +198,7 @@ export const SHELL_ACTION_ERROR = {
   updater: "無法讀取更新狀態",
   pagePreload: "無法預先載入頁面元件",
   fileDrop: "無法啟用檔案拖放",
+  readDropped: "無法讀取拖入的檔案",
   startupNotices: "無法讀取啟動提示",
   openDataDir: "無法開啟資料目錄",
   openLink: "無法開啟連結",

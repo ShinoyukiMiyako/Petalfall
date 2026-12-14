@@ -13,7 +13,7 @@ export const JAVA_COPY = {
   subtitle: "适用于设为「自动选择」的实例，单个实例仍可单独指定",
   rescan: "重新扫描",
   autoDownload: "自动下载 Java",
-  autoDownloadDesc: "启动时缺少匹配的运行时，自动下载对应版本",
+  autoDownloadDesc: "启动时缺少匹配的运行时，自动下载对应版本。托管的 Java 有新版本时，在游戏未运行时自动更新",
   defaultJava: "默认 Java",
   auto: "自动选择",
   recommended: "推荐",
@@ -51,6 +51,12 @@ export const JAVA_COPY = {
   majorUsers: (n: number) => `${n} 个实例需要`,
   noMajors: "暂无实例用到需要下载的 Java。新建实例后，此处将列出这些实例所需的主版本。",
   enqueued: (major: number) => `已加入下载队列：Java ${major}`,
+  updatesTitle: "可更新的托管 Java",
+  updatesDesc: "新版本下载完成并验证可运行后，才替换当前版本",
+  versionChange: (from: string, to: string) => `${from} → ${to}`,
+  update: "更新",
+  updateEnqueued: (major: number) => `已加入下载队列：更新 Java ${major}`,
+  updatesFailed: "无法检查 Java 更新",
   add: "添加 Java",
   added: (major: number) => `已添加 Java ${major}`,
   addedBody: (vendor: string, version: string) => `${vendor} ${version}`,
@@ -105,6 +111,17 @@ export const ISOLATION_COPY = {
   setting: "隔离档位",
   note: "已有实例的存档不会移动。",
   recommended: "推荐",
+  /** 改档位会让跟随全局的实例换到自己的文件夹（共用的 saves 里有存档时），或换回共用的 .minecraft 时先确认。 */
+  confirmTitle: "更改隔离档位？",
+  confirmIsolated: (count: number, saves: string) =>
+    count === 1
+      ? `1 个实例将改用自己的文件夹，${saves} 中的存档在该实例中将不再显示。原有存档不会移动，需要时可在该实例的存档卡中导入。`
+      : `${count} 个实例将改用各自的文件夹，${saves} 中的存档在这些实例中将不再显示。原有存档不会移动，需要时可在这些实例的存档卡中导入。`,
+  confirmShared: (count: number) =>
+    count === 1 ? "1 个实例将改用共用的 .minecraft，该实例文件夹中的 config 与游戏设置将不再生效。" : `${count} 个实例将改用共用的 .minecraft，这些实例文件夹中的 config 与游戏设置将不再生效。`,
+  /** 两种实例都有时两段接着写。 */
+  confirmBody: (sentences: readonly string[]) => sentences.join(""),
+  confirmLabel: "更改档位",
 } as const;
 
 export const ISOLATION_LEVEL = {
@@ -190,6 +207,57 @@ export const HIDDEN_VERSIONS_TEXT = {
   cleanFailed: (id: string) => `无法清理「${id}」`,
   cleaned: (count: number) => `已清理 ${count} 个依赖版本`,
   cleanedBody: (bytes: number) => `${formatBytes(bytes)} 已移至回收站`,
+} as const;
+
+// ---------------------------------------------------------------- 磁盘占用
+
+export const DISK_USAGE_TEXT = {
+  title: "磁盘占用",
+  subtitle: `当前游戏目录与${APP_NAME}自身文件占用的空间`,
+  recalc: "重新计算",
+  readFailed: "无法统计磁盘占用",
+  total: (bytes: number) => `共 ${formatBytes(bytes)}`,
+  gameDirTitle: "游戏目录",
+  instances: (count: number) => `实例（${count} 个）`,
+  baseVersions: "依赖版本",
+  libraries: "库文件",
+  assets: "资源文件",
+  other: "其他文件",
+  otherNote: "未开启版本隔离的实例共用的存档与 Mod，以及日志、截图等，计入其他文件",
+  instancesTitle: "实例",
+  /** 实例多时只列占用最大的几个，其余收起。 */
+  instancesShowAll: (count: number) => `显示全部 ${count} 个`,
+  instancesShowLess: "收起",
+  launcherTitle: `${APP_NAME}的文件`,
+  java: "Java",
+  worldBackups: "存档备份",
+  cache: "缓存",
+  unusedTitle: "不再使用的文件",
+  unusedDesc: "没有任何版本使用的库文件与资源文件，包括其他启动器安装的版本",
+  unusedSome: (files: number, bytes: number) => `${files} 个文件，共 ${formatBytes(bytes)}`,
+  unusedNone: "暂无不再使用的文件",
+  clean: "清理",
+  nothingToClean: "暂无可清理的文件",
+  unresolvedReason: "部分版本无法判断使用哪些文件，暂不能清理",
+  busyReason: "有游戏正在运行，或有实例正在安装、移动或复制，结束后才能清理",
+  unresolvedTitle: "无法判断哪些文件不再使用",
+  /** 前几个版本逐行列出，之后的只计数。 */
+  unresolvedVersionJson: (id: string) => `「${id}」：版本 JSON 无法读取`,
+  /** 多半是依赖版本的父版本已被删除，在「依赖版本」卡中清理此版本即可解开。 */
+  unresolvedMissingParent: (id: string) => `「${id}」：继承的版本缺失，请先在「依赖版本」中清理此版本`,
+  unresolvedFiles: (id: string) => `「${id}」：继承的版本无法读取或资源索引已损坏`,
+  unresolvedMore: (count: number) => `另有 ${count} 个版本`,
+  unresolvedTail: "请修复或删除这些版本后重新计算。",
+  confirmTitle: "清理不再使用的文件？",
+  /** 别的游戏目录把自己的库文件或资源文件联接到这里时，那边的版本用到哪些文件查不出，只能在这里写明。 */
+  confirmBody: (files: number, bytes: number) => `将删除 ${files} 个库文件与资源文件，共 ${formatBytes(bytes)}。这些文件不移至回收站，之后安装或启动用到时将重新下载。如有其他游戏目录以目录联接共用此处的库文件与资源文件，该目录中的版本用到的文件同样将被删除。`,
+  confirmLabel: (files: number) => `清理 ${files} 个文件`,
+  cleanFailed: "无法清理不再使用的文件",
+  cleaned: (files: number) => `已清理 ${files} 个文件`,
+  cleanedBody: (bytes: number) => `已释放 ${formatBytes(bytes)}`,
+  cleanedWithFailures: (bytes: number, failed: number) => `已释放 ${formatBytes(bytes)}。${failed} 个文件无法删除，已跳过`,
+  notCleaned: "未清理任何文件",
+  notCleanedBody: "部分版本无法判断使用哪些文件",
 } as const;
 
 // ---------------------------------------------------------------- 插件

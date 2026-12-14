@@ -18,11 +18,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use petalfall_base::PathLocks;
 use petalfall_download::DownloadTask;
 use petalfall_java::{
-    DetectScope, DetectSource, InstalledRuntime, JAVA_EXE, JavaInstallation, ProbeCache,
-    RuntimePlan, SystemSources, detect_with, java_exe_in_home, managed_runtime_root, probe_cached,
-    rank_for_major, select_for_major,
+    DetectScope, DetectSource, InstalledRuntime, JAVA_EXE, JavaInstallation, JavaRunner,
+    JavaVersion, ProbeCache, RuntimePlan, SystemSources, current_platform, detect_with,
+    java_exe_in_home, managed_runtime_root, offered_version, probe_cached, rank_for_major,
+    select_for_major,
 };
 
 use crate::error::{CoreError, JavaPathProblem, Result};
@@ -31,6 +33,44 @@ use crate::facade::Petalfall;
 
 /// 探测缓存文件名，位于数据目录下。
 const PROBE_CACHE_FILE: &str = "java-probe-cache.json";
+
+/// 托管运行时换新版本时的暂存目录名，位于数据目录下：新版本先整份下载到 `<主版本>/`，换下来的旧版本移到
+/// `<主版本>.old-<Unix 毫秒>/` 再删除。不放在 `runtime/` 下：托管目录被当作运行时来源扫描，下载到一半或等着
+/// 替换的新版本不能被启动挑中。
+pub(crate) const RUNTIME_UPDATE_DIR: &str = "runtime-update";
+
+/// 同一个托管运行时目录同一时刻只许一件事改它。启动时补齐与下载 Java 直接往 `runtime/<主版本>` 里写，「更新 Java」
+/// 先下到暂存目录再整份换进来；两边交错时，换目录那一步要么改名失败，要么把补到一半的目录换走。前端的任务队列不会
+/// 把 Java 任务与启动排开，只能在这里排队。键是运行时目录，不同数据目录互不相干。
+static RUNTIME_TURNS: PathLocks = PathLocks::new();
+
+/// 托管的一个运行时在 Mojang 清单上有新版本。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JavaUpdate {
+    /// 主版本，也是托管目录名。
+    pub major: u32,
+    /// 托管目录里此刻那一份，取 `java -version` 给出的版本。
+    pub installed: JavaVersion,
+    /// 清单上的版本，更新时下载的那一份。
+    pub latest: JavaVersion,
+}
+
+/// 一次更新托管运行时的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JavaUpdateOutcome {
+    /// 已换上新版本；`from` 是换下来的那一份，原先没有托管运行时或识别不出时为 `None`。
+    Updated {
+        from: Option<JavaVersion>,
+        to: JavaVersion,
+    },
+    /// 新版本已下载并验证过，旧版本正被进程使用，这次不替换。
+    Deferred { to: JavaVersion },
+    /// 托管运行时已是清单上的版本，没有改动。
+    Current { version: JavaVersion },
+}
+
+/// 看某个运行时目录此刻有没有进程在用；生产为 [`runtime_in_use`]，测试注入固定的回答。
+pub(crate) type InUseProbe = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
 /// 不带控制台窗口的 Java 启动器文件名。用户在「添加 Java」里选它时按同目录的 java 记下：
 /// 启动链路拉起的是 java，显卡偏好也要写给真正拉起的那个文件，同一个 Java 也不该记成两条。
@@ -262,6 +302,7 @@ impl Petalfall {
         manifest_url: String,
         events: Option<&EventSink>,
     ) -> Result<InstalledRuntime> {
+        let _turn = self.runtime_turn(required_major).await?;
         let install_dir = runtime_install_dir(self.data_dir(), required_major);
         emit(
             events,
@@ -275,15 +316,7 @@ impl Petalfall {
             .java_installer(&manifest_url)
             .plan(required_major, &install_dir)
             .await?;
-        let tasks = runtime_download_tasks(&plan);
-        let report = self
-            .download_pool_reporting(events)
-            .download_all(tasks, None)
-            .await?;
-        if let Some(failure) = report.failures.into_iter().next() {
-            return Err(failure.error.into());
-        }
-        plan.finalize().await?;
+        self.fetch_runtime(&plan, events).await?;
         emit(
             events,
             CoreEvent::stage(format!(
@@ -292,6 +325,213 @@ impl Petalfall {
             )),
         );
         Ok(plan.installed())
+    }
+
+    /// 按计划把运行时的文件下载齐并收尾（建目录、可执行位、链接）。
+    async fn fetch_runtime(&self, plan: &RuntimePlan, events: Option<&EventSink>) -> Result<()> {
+        let tasks = runtime_download_tasks(plan);
+        let report = self
+            .download_pool_reporting(events)
+            .download_all(tasks, None)
+            .await?;
+        if let Some(failure) = report.failures.into_iter().next() {
+            return Err(failure.error.into());
+        }
+        plan.finalize().await?;
+        Ok(())
+    }
+
+    /// 占住 `major` 的托管运行时目录，见 [`RUNTIME_TURNS`]。等的时候响应取消：占着的那一边可能正在下几百兆的运行时。
+    pub(crate) async fn runtime_turn(
+        &self,
+        major: u32,
+    ) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        let slot = RUNTIME_TURNS.slot(&runtime_install_dir(self.data_dir(), major));
+        match self.cancel_token() {
+            Some(token) => token
+                .run_until_cancelled(slot.lock_owned())
+                .await
+                .ok_or_else(|| petalfall_download::Error::Cancelled.into()),
+            None => Ok(slot.lock_owned().await),
+        }
+    }
+
+    /// 比较托管目录里的各个运行时与 Mojang 清单，列出有新版本的，按主版本排列。没有托管运行时时不联网。
+    ///
+    /// 取清单前与 [`update_java`](Self::update_java) 一样先确保有未过期的测速结论（有效期内不再测）：只读已有结论时，
+    /// 结论一过期这里就按兜底顺序取清单，更新却现测一轮，两边可能落到不同的源；清单滞后的那个源会让更新答「已是
+    /// 最新版本」，与这里报的新版本对不上。
+    pub async fn check_java_updates(&self) -> Result<Vec<JavaUpdate>> {
+        self.check_java_updates_with(&self.java_env()).await
+    }
+
+    pub(crate) async fn check_java_updates_with(&self, env: &JavaEnv) -> Result<Vec<JavaUpdate>> {
+        let installed = self.managed_runtimes_with(env).await?;
+        if installed.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.prepare_sources().await?;
+        let manifest = self
+            .java_installer(&env.runtime_manifest)
+            .fetch_manifest()
+            .await?;
+        let platform = current_platform();
+        Ok(installed
+            .into_iter()
+            .filter_map(|java| {
+                let major = java.version.major;
+                let latest = offered_version(&manifest, platform, major)?;
+                latest.is_newer_than(&java.version).then_some(JavaUpdate {
+                    major,
+                    installed: java.version,
+                    latest,
+                })
+            })
+            .collect())
+    }
+
+    /// 把 `required_major` 的托管运行时换成 Mojang 清单上的版本。
+    ///
+    /// 新版本先整份下载到 `runtime-update/<主版本>/`，能运行（`java -version` 答得出）且文件齐全后才替换。替换是把
+    /// 旧目录移开、新目录移进 `runtime/<主版本>`：路径不变，固定了这个 Java 的实例与显卡偏好照常有效。下载或验证失败时
+    /// 旧版本原样留着。旧版本正被进程使用时不替换，返回 [`JavaUpdateOutcome::Deferred`]，已下载的文件留给下一次，
+    /// 那时按 sha1 跳过、不再下载。系统里别处装的 Java 不碰。与同一主版本的下载、启动时补齐排队进行（见
+    /// [`RUNTIME_TURNS`]）。
+    pub async fn update_java(
+        &self,
+        required_major: u32,
+        events: Option<&EventSink>,
+    ) -> Result<JavaUpdateOutcome> {
+        self.update_java_with(
+            required_major,
+            events,
+            &self.java_env(),
+            Arc::new(runtime_in_use),
+        )
+        .await
+    }
+
+    pub(crate) async fn update_java_with(
+        &self,
+        required_major: u32,
+        events: Option<&EventSink>,
+        env: &JavaEnv,
+        in_use: InUseProbe,
+    ) -> Result<JavaUpdateOutcome> {
+        let _turn = self.runtime_turn(required_major).await?;
+        let home = runtime_install_dir(self.data_dir(), required_major);
+        let staging = self.data_dir().join(RUNTIME_UPDATE_DIR);
+        let staged = staging.join(required_major.to_string());
+        remove_swapped_out(&staging, required_major).await?;
+        let installed = self
+            .managed_runtime_with(required_major, &home, env)
+            .await?;
+        self.prepare_sources().await?;
+        let plan = self
+            .java_installer(&env.runtime_manifest)
+            .plan(required_major, &staged)
+            .await?;
+        if let Some(java) = &installed
+            && java.is_complete()
+            && !plan.version.is_newer_than(&java.version)
+        {
+            // 推迟替换之后托管目录已是这一版（启动时补齐过）：留着的那份用不上了
+            remove_leftover(&staged).await;
+            return Ok(JavaUpdateOutcome::Current {
+                version: java.version.clone(),
+            });
+        }
+        emit(
+            events,
+            CoreEvent::stage(format!(
+                "开始下载 Java {required_major} 的新版本 {}",
+                plan.version.short()
+            )),
+        );
+        self.fetch_runtime(&plan, events).await?;
+        verify_runtime(&plan.java_executable, env).await?;
+
+        let old = staging.join(format!(
+            "{required_major}.old-{}",
+            crate::instance_install::now_millis()
+        ));
+        let swapped = {
+            let (home, old) = (home.clone(), old.clone());
+            tokio::task::spawn_blocking(move || swap_runtime(&home, &staged, &old, &*in_use))
+                .await??
+        };
+        let to = plan.version.clone();
+        if !swapped {
+            emit(
+                events,
+                CoreEvent::stage(format!(
+                    "Java {required_major} 正在使用中，新版本 {} 已下载，下次更新时替换",
+                    to.short()
+                )),
+            );
+            return Ok(JavaUpdateOutcome::Deferred { to });
+        }
+        remove_leftover(&old).await;
+        emit(
+            events,
+            CoreEvent::stage(format!(
+                "Java {required_major} 已更新到 {}：{}",
+                to.short(),
+                home.display()
+            )),
+        );
+        Ok(JavaUpdateOutcome::Updated {
+            from: installed.map(|java| java.version),
+            to,
+        })
+    }
+
+    /// 托管目录里以主版本命名、识别得出的各个运行时，按主版本排列。
+    async fn managed_runtimes_with(&self, env: &JavaEnv) -> Result<Vec<JavaInstallation>> {
+        let root = managed_runtime_root(self.data_dir());
+        let cache = load_probe_cache(self.data_dir()).await;
+        let runner = env.runner.clone();
+        let (found, cache) = tokio::task::spawn_blocking(move || {
+            let mut cache = cache;
+            let found = managed_runtimes(&root, &mut cache, &*runner);
+            (found, cache)
+        })
+        .await?;
+        save_probe_cache(self.data_dir(), &cache).await;
+        found
+    }
+
+    /// `home` 里的托管运行时；没有、识别不了或主版本与目录名不符时为 `None`，更新时整份换掉它。
+    async fn managed_runtime_with(
+        &self,
+        required_major: u32,
+        home: &Path,
+        env: &JavaEnv,
+    ) -> Result<Option<JavaInstallation>> {
+        let exe = java_exe_in_home(home);
+        if !exe.is_file() {
+            return Ok(None);
+        }
+        let cache = load_probe_cache(self.data_dir()).await;
+        let runner = env.runner.clone();
+        let (probed, cache) = tokio::task::spawn_blocking(move || {
+            let mut cache = cache;
+            let probed = probe_cached(&exe, DetectSource::Managed, &mut cache, &*runner);
+            (probed, cache)
+        })
+        .await?;
+        save_probe_cache(self.data_dir(), &cache).await;
+        Ok(match probed {
+            Ok(java) if java.version.major == required_major => Some(java),
+            Ok(java) => {
+                tracing::warn!(path = %java.path.display(), found = java.version.major, required_major, "托管目录里的运行时主版本与目录名不符，更新时整份替换");
+                None
+            }
+            Err(err) => {
+                tracing::warn!(home = %home.display(), error = %err, "托管运行时识别失败，更新时整份替换");
+                None
+            }
+        })
     }
 
     /// 识别用户在「添加 Java」里选的文件，通过后返回来源为手动添加的安装项。
@@ -501,6 +741,173 @@ pub(crate) fn runtime_install_dir(data_dir: &Path, required_major: u32) -> PathB
     managed_runtime_root(data_dir).join(required_major.to_string())
 }
 
+/// 托管目录下以主版本命名的子目录逐个识别，按主版本排列。识别不了或主版本与目录名不符的跳过、记一条告警：
+/// 它们在启动时由自动下载补齐（见 [`pick_local_java`]），检查更新不替它们报错。
+fn managed_runtimes(
+    root: &Path,
+    cache: &mut ProbeCache,
+    runner: &JavaRunner<'_>,
+) -> Result<Vec<JavaInstallation>> {
+    let io = |source| petalfall_base::Error::Io {
+        path: root.to_path_buf(),
+        source,
+    };
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => return Err(io(source).into()),
+    };
+    let mut majors = Vec::new();
+    for entry in entries {
+        let name = entry.map_err(io)?.file_name();
+        if let Some(major) = name.to_str().and_then(|name| name.parse::<u32>().ok()) {
+            majors.push(major);
+        }
+    }
+    majors.sort_unstable();
+
+    let mut found = Vec::new();
+    for major in majors {
+        let exe = java_exe_in_home(&root.join(major.to_string()));
+        if !exe.is_file() {
+            continue;
+        }
+        match probe_cached(&exe, DetectSource::Managed, cache, runner) {
+            Ok(java) if java.version.major == major => found.push(java),
+            Ok(java) => tracing::warn!(
+                path = %exe.display(),
+                found = java.version.major,
+                major,
+                "托管目录里的运行时主版本与目录名不符，不检查更新"
+            ),
+            Err(err) => {
+                tracing::warn!(path = %exe.display(), error = %err, "托管运行时识别失败，不检查更新")
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// 新下载的运行时能运行、文件齐全才算就位。识别不经识别缓存：暂存目录不是运行时来源，不能记进去被启动挑中。
+async fn verify_runtime(exe: &Path, env: &JavaEnv) -> Result<JavaInstallation> {
+    let runner = env.runner.clone();
+    let probe_exe = exe.to_path_buf();
+    let java = tokio::task::spawn_blocking(move || {
+        probe_cached(
+            &probe_exe,
+            DetectSource::Managed,
+            &mut ProbeCache::default(),
+            &*runner,
+        )
+    })
+    .await??;
+    if !java.is_complete() {
+        return Err(CoreError::JavaRuntimeIncomplete {
+            path: java.path,
+            missing: java.missing_files,
+        });
+    }
+    Ok(java)
+}
+
+/// 用 `staged` 换下 `home`，旧的那份移到 `old`；`home` 正被进程使用时什么都不动，返回 `false`。
+///
+/// 查占用与两次改名在同一个阻塞任务里紧挨着做，留给新进程从旧目录启动的空当只有几毫秒。新目录移不进去时把旧目录
+/// 移回原处，托管目录不会空着。
+fn swap_runtime(
+    home: &Path,
+    staged: &Path,
+    old: &Path,
+    in_use: &(dyn Fn(&Path) -> bool + Send + Sync),
+) -> Result<bool> {
+    let io = |path: &Path, source| -> CoreError {
+        petalfall_base::Error::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+        .into()
+    };
+    let had_old = home.exists();
+    if had_old {
+        if in_use(home) {
+            return Ok(false);
+        }
+        std::fs::rename(home, old).map_err(|source| io(home, source))?;
+    } else if let Some(root) = home.parent() {
+        std::fs::create_dir_all(root).map_err(|source| io(root, source))?;
+    }
+    if let Err(source) = std::fs::rename(staged, home) {
+        if had_old && let Err(back) = std::fs::rename(old, home) {
+            tracing::error!(old = %old.display(), home = %home.display(), error = %back, "新版本没能移入托管目录，旧版本也没能移回");
+        }
+        return Err(io(staged, source));
+    }
+    Ok(true)
+}
+
+/// 删掉此前换下来、当时没删成的 `<主版本>.old-*`：删到一半落樱被关掉或文件被占着时会留下来，暂存目录里的新版本
+/// 下次照样续上，换下来的旧版本却没有别处会再去删，不清就一直占着一整份运行时的空间。
+async fn remove_swapped_out(staging: &Path, required_major: u32) -> Result<()> {
+    let io = |source| -> CoreError {
+        petalfall_base::Error::Io {
+            path: staging.to_path_buf(),
+            source,
+        }
+        .into()
+    };
+    let mut entries = match tokio::fs::read_dir(staging).await {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => return Err(io(source)),
+    };
+    let prefix = format!("{required_major}.old-");
+    while let Some(entry) = entries.next_entry().await.map_err(io)? {
+        if entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(&prefix))
+        {
+            remove_leftover(&entry.path()).await;
+        }
+    }
+    Ok(())
+}
+
+/// 删掉用不上的运行时目录（换下来的旧版本、过时的暂存）。删不掉只记告警：它不在托管目录里，不会被当成运行时，
+/// 下次更新同一个主版本时再删。
+async fn remove_leftover(dir: &Path) {
+    match tokio::fs::remove_dir_all(dir).await {
+        Ok(()) => {}
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+        Err(err) => {
+            tracing::warn!(dir = %dir.display(), error = %err, "无法删除用不上的 Java 运行时目录")
+        }
+    }
+}
+
+/// 是否有进程正从 `home` 下的可执行文件运行：落樱启动的游戏、安装加载器时跑的处理器，或落樱之外的程序。
+/// 换掉正被使用的运行时，那个 JVM 之后按需加载的类库与 DLL 就找不到了。
+fn runtime_in_use(home: &Path) -> bool {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_exe(UpdateKind::Always),
+    );
+    let home = lowercase_path(home);
+    system
+        .processes()
+        .values()
+        .filter_map(|process| process.exe())
+        .any(|exe| lowercase_path(exe).starts_with(&home))
+}
+
+/// Windows 路径不区分大小写：按小写后的各段比较，`runtime\21` 不会被当成 `runtime\210` 的前缀。
+fn lowercase_path(path: &Path) -> PathBuf {
+    PathBuf::from(path.to_string_lossy().to_lowercase())
+}
+
 /// 运行时计划里的文件换成下载池的任务（带 sha1 与已知大小）。设置里手动安装与启动时自动下载
 /// 共用这一份：两条路径的并发、换源与进度应当完全一样。
 pub(crate) fn runtime_download_tasks(plan: &RuntimePlan) -> Vec<DownloadTask> {
@@ -562,6 +969,7 @@ pub(crate) mod tests {
         OpenJDK 64-Bit Server VM Microsoft-8035246 (build 17.0.8+7-LTS, mixed mode)\n";
     const RELEASE_BODY: &[u8] = b"JAVA_VERSION=\"17.0.8\"\n";
     const MODULES_BODY: &[u8] = b"fake modules image";
+    const JAVA_17_0_8: &[u8] = b"MZ-fake-managed-java";
 
     fn sha1_hex(bytes: &[u8]) -> String {
         let mut hasher = Sha1::new();
@@ -584,10 +992,20 @@ pub(crate) mod tests {
     /// 在 mock 上挂好一个 17 运行时（java 可执行文件、release、lib/modules，与 Mojang 运行时的根目录一样
     /// 齐全），返回清单地址与 java 可执行文件的内容。
     pub(crate) async fn mount_runtime(server: &MockServer) -> (String, Vec<u8>) {
+        mount_runtime_version(server, "17.0.8", RELEASE_BODY, JAVA_17_0_8).await
+    }
+
+    /// 同 [`mount_runtime`]，清单上的版本名、release 与 java 可执行文件的内容由调用方给。
+    async fn mount_runtime_version(
+        server: &MockServer,
+        version: &str,
+        release: &[u8],
+        java: &[u8],
+    ) -> (String, Vec<u8>) {
         let base = server.uri();
         let platform = petalfall_java::current_platform();
-        let java_bytes = b"MZ-fake-managed-java".to_vec();
-        let release_bytes = RELEASE_BODY.to_vec();
+        let java_bytes = java.to_vec();
+        let release_bytes = release.to_vec();
         let modules_bytes = MODULES_BODY.to_vec();
         let exe_rel = format!("bin/{}", petalfall_java::JAVA_EXE);
         let file = |sha: String, size: usize, object: &str, executable: bool| {
@@ -612,7 +1030,7 @@ pub(crate) mod tests {
             ),
         );
         let all_json = format!(
-            r#"{{"{platform}":{{"java-runtime-gamma":[{{"manifest":{{"sha1":"{}","url":"{}/gamma.json"}},"version":{{"name":"17.0.8"}}}}]}}}}"#,
+            r#"{{"{platform}":{{"java-runtime-gamma":[{{"manifest":{{"sha1":"{}","url":"{}/gamma.json"}},"version":{{"name":"{version}"}}}}]}}}}"#,
             sha1_hex(component_manifest.as_bytes()),
             base,
         );
@@ -1353,5 +1771,396 @@ pub(crate) mod tests {
             stage_texts(rx).first().map(String::as_str),
             Some("本地未找到 Java 17，开始下载 Mojang 运行时")
         );
+    }
+
+    const RELEASE_17_0_9: &[u8] = b"JAVA_VERSION=\"17.0.9\"\n";
+    const JAVA_17_0_9: &[u8] = b"MZ-java-17.0.9";
+
+    /// 照 Java 根目录里 release 写的版本作答，像真的 java 一样：放进来的是哪一版的文件就答哪一版。
+    fn release_env(manifest: String) -> JavaEnv {
+        JavaEnv {
+            runner: Arc::new(|exe: &Path| {
+                let home = exe
+                    .parent()
+                    .and_then(Path::parent)
+                    .expect("测试里的 java 都在 <home>/bin 下");
+                let release = std::fs::read_to_string(home.join("release"))
+                    .expect("测试里的运行时都带 release");
+                let version = release
+                    .split('"')
+                    .nth(1)
+                    .expect("release 里写着 JAVA_VERSION");
+                Ok(format!(
+                    "openjdk version \"{version}\" 2026-11-30 LTS\n\
+                     OpenJDK 64-Bit Server VM Microsoft (build {version}+7-LTS, mixed mode)\n"
+                ))
+            }),
+            system: false,
+            runtime_manifest: manifest,
+        }
+    }
+
+    fn never_in_use() -> InUseProbe {
+        Arc::new(|_| false)
+    }
+
+    /// 两台 mock：一台给 17.0.8（先装上它），一台给 17.0.9。
+    async fn old_and_new_runtimes() -> (MockServer, String, MockServer, String) {
+        let old = MockServer::start().await;
+        let (old_manifest, _) = mount_runtime(&old).await;
+        let new = MockServer::start().await;
+        let (new_manifest, _) =
+            mount_runtime_version(&new, "17.0.9", RELEASE_17_0_9, JAVA_17_0_9).await;
+        (old, old_manifest, new, new_manifest)
+    }
+
+    /// 没有托管运行时时不联网；清单上的版本更新才列出，同一版不列。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn check_lists_managed_runtimes_with_a_newer_version() {
+        let (_old, old_manifest, new, new_manifest) = old_and_new_runtimes().await;
+        let dir = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_with(PetalfallConfig::default(), dir.path());
+
+        let none = petalfall
+            .check_java_updates_with(&release_env(new_manifest.clone()))
+            .await
+            .unwrap();
+        assert_eq!(none, Vec::new());
+        assert_eq!(
+            requests_to(&new, "/all.json").await,
+            0,
+            "没有托管运行时不该联网"
+        );
+
+        petalfall
+            .install_java_from(17, old_manifest.clone(), None)
+            .await
+            .unwrap();
+        let updates = petalfall
+            .check_java_updates_with(&release_env(new_manifest))
+            .await
+            .unwrap();
+        assert_eq!(
+            updates
+                .iter()
+                .map(|u| (u.major, u.installed.short(), u.latest.short()))
+                .collect::<Vec<_>>(),
+            vec![(17, "17.0.8".to_owned(), "17.0.9".to_owned())]
+        );
+        let same = petalfall
+            .check_java_updates_with(&release_env(old_manifest))
+            .await
+            .unwrap();
+        assert_eq!(same, Vec::new());
+    }
+
+    /// 检查更新先测一轮下载源，随后的更新沿用这份结论、不再测：两边按同一个先后取清单。官方答得上、镜像探不通，
+    /// 测出来官方在前；只读已有结论的话，这里按兜底顺序（镜像在前）取清单，更新却现测出官方在前。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn checking_for_updates_measures_the_sources_the_update_then_reuses() {
+        use crate::config::DownloadSourcePolicy;
+        use crate::sources::tests::{Routes, probe_count};
+        use petalfall_base::mirror::MirrorSource;
+
+        let old = MockServer::start().await;
+        let (old_manifest, _) = mount_runtime(&old).await;
+        let dir = tempfile::tempdir().unwrap();
+        // 先装上旧版本；测试门面默认的探针答不上，不留测速结论
+        petalfall_with(PetalfallConfig::default(), dir.path())
+            .install_java_from(17, old_manifest, None)
+            .await
+            .unwrap();
+        // 下载池按源改写文件地址：新版本的文件就放在「官方」那台上
+        let official = MockServer::start().await;
+        let (new_manifest, _) =
+            mount_runtime_version(&official, "17.0.9", RELEASE_17_0_9, JAVA_17_0_9).await;
+        let mirror = MockServer::start().await;
+        for (server, status) in [(&official, 206), (&mirror, 503)] {
+            Mock::given(method("GET"))
+                .and(match_path("/mc/game/version_manifest_v2.json"))
+                .and(wiremock::matchers::header("range", "bytes=0-0"))
+                .respond_with(
+                    ResponseTemplate::new(status).insert_header("content-range", "bytes 0-0/100"),
+                )
+                .mount(server)
+                .await;
+        }
+        let petalfall = petalfall_with(PetalfallConfig::default(), dir.path()).with_source_routes(
+            Arc::new(Routes {
+                official: official.uri(),
+                mirror: mirror.uri(),
+            }),
+            std::time::Duration::from_secs(600),
+            std::time::Duration::from_secs(30),
+        );
+        let env = release_env(new_manifest);
+
+        let updates = petalfall.check_java_updates_with(&env).await.unwrap();
+        assert_eq!(updates.len(), 1, "{updates:?}");
+        assert_eq!(
+            (probe_count(&official).await, probe_count(&mirror).await),
+            (1, 1)
+        );
+        assert_eq!(
+            petalfall.preferred_source(DownloadSourcePolicy::Auto),
+            MirrorSource::Official
+        );
+        let outcome = petalfall
+            .update_java_with(17, None, &env, never_in_use())
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, JavaUpdateOutcome::Updated { .. }),
+            "实际：{outcome:?}"
+        );
+        assert_eq!(
+            (probe_count(&official).await, probe_count(&mirror).await),
+            (1, 1),
+            "更新沿用检查时测出的结论"
+        );
+    }
+
+    /// 新版本整份就位才替换，路径不变，暂存与换下来的旧版本都不留；再更新一次什么都不做。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn update_swaps_in_the_new_runtime_at_the_same_path() {
+        let (_old, old_manifest, new, new_manifest) = old_and_new_runtimes().await;
+        let dir = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_with(PetalfallConfig::default(), dir.path());
+        petalfall
+            .install_java_from(17, old_manifest, None)
+            .await
+            .unwrap();
+        let home = runtime_install_dir(dir.path(), 17);
+        let env = release_env(new_manifest);
+        // 上一次换下来、没删成的旧版本，这一次一并删掉
+        let stale = dir.path().join(RUNTIME_UPDATE_DIR).join("17.old-1");
+        std::fs::create_dir_all(stale.join("bin")).unwrap();
+        std::fs::write(java_exe_in_home(&stale), JAVA_17_0_8).unwrap();
+
+        let outcome = petalfall
+            .update_java_with(17, None, &env, never_in_use())
+            .await
+            .unwrap();
+        let JavaUpdateOutcome::Updated {
+            from: Some(from),
+            to,
+        } = outcome
+        else {
+            panic!("应换上新版本，实际：{outcome:?}");
+        };
+        assert_eq!(
+            (from.short(), to.short()),
+            ("17.0.8".into(), "17.0.9".into())
+        );
+        assert_eq!(std::fs::read(java_exe_in_home(&home)).unwrap(), JAVA_17_0_9);
+        assert_eq!(std::fs::read(home.join("release")).unwrap(), RELEASE_17_0_9);
+        assert_eq!(
+            std::fs::read_dir(dir.path().join(RUNTIME_UPDATE_DIR))
+                .unwrap()
+                .count(),
+            0,
+            "暂存与换下来的旧版本都不该留下"
+        );
+        let found = petalfall.detect_java_with(&env).await.unwrap();
+        assert_eq!(
+            found
+                .iter()
+                .map(|java| (java.path.clone(), java.version.short()))
+                .collect::<Vec<_>>(),
+            vec![(java_exe_in_home(&home), "17.0.9".to_owned())]
+        );
+
+        let again = petalfall
+            .update_java_with(17, None, &env, never_in_use())
+            .await
+            .unwrap();
+        assert!(
+            matches!(&again, JavaUpdateOutcome::Current { version } if version.short() == "17.0.9"),
+            "实际：{again:?}"
+        );
+        assert_eq!(requests_to(&new, "/objects/java").await, 1);
+    }
+
+    /// 旧版本正被使用时不替换，启动照常挑中旧版本；下一次更新不再下载，直接换上。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_runtime_in_use_is_replaced_next_time() {
+        let (_old, old_manifest, new, new_manifest) = old_and_new_runtimes().await;
+        let dir = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_with(PetalfallConfig::default(), dir.path());
+        petalfall
+            .install_java_from(17, old_manifest, None)
+            .await
+            .unwrap();
+        let home = runtime_install_dir(dir.path(), 17);
+        let env = release_env(new_manifest);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let busy: InUseProbe = {
+            let seen = seen.clone();
+            Arc::new(move |dir: &Path| {
+                seen.lock().unwrap().push(dir.to_path_buf());
+                true
+            })
+        };
+
+        let outcome = petalfall
+            .update_java_with(17, None, &env, busy)
+            .await
+            .unwrap();
+        assert!(
+            matches!(&outcome, JavaUpdateOutcome::Deferred { to } if to.short() == "17.0.9"),
+            "实际：{outcome:?}"
+        );
+        assert_eq!(*seen.lock().unwrap(), vec![home.clone()]);
+        assert_eq!(std::fs::read(java_exe_in_home(&home)).unwrap(), JAVA_17_0_8);
+        let found = petalfall.detect_java_with(&env).await.unwrap();
+        assert_eq!(
+            found
+                .iter()
+                .map(|java| java.version.short())
+                .collect::<Vec<_>>(),
+            vec!["17.0.8".to_owned()],
+            "等着替换的新版本不能被当成运行时"
+        );
+
+        let outcome = petalfall
+            .update_java_with(17, None, &env, never_in_use())
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, JavaUpdateOutcome::Updated { .. }),
+            "实际：{outcome:?}"
+        );
+        assert_eq!(std::fs::read(java_exe_in_home(&home)).unwrap(), JAVA_17_0_9);
+        assert_eq!(
+            requests_to(&new, "/objects/java").await,
+            1,
+            "已下载的文件不再下载"
+        );
+    }
+
+    /// 同一主版本的运行时目录被占着时，下载与更新都不动手，等它放开才开始。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn downloads_and_updates_of_one_major_wait_their_turn() {
+        let (old, old_manifest, new, new_manifest) = old_and_new_runtimes().await;
+        let dir = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_with(PetalfallConfig::default(), dir.path());
+        let home = runtime_install_dir(dir.path(), 17);
+        let pause = std::time::Duration::from_millis(500);
+
+        let held = petalfall.runtime_turn(17).await.unwrap();
+        let install = tokio::spawn({
+            let petalfall = petalfall.clone();
+            async move { petalfall.install_java_from(17, old_manifest, None).await }
+        });
+        tokio::time::sleep(pause).await;
+        assert!(!install.is_finished(), "目录被占着时下载不该开始");
+        assert_eq!(requests_to(&old, "/all.json").await, 0);
+        drop(held);
+        install.await.unwrap().unwrap();
+        assert_eq!(std::fs::read(java_exe_in_home(&home)).unwrap(), JAVA_17_0_8);
+
+        let held = petalfall.runtime_turn(17).await.unwrap();
+        let update = tokio::spawn({
+            let petalfall = petalfall.clone();
+            async move {
+                let env = release_env(new_manifest);
+                petalfall
+                    .update_java_with(17, None, &env, never_in_use())
+                    .await
+            }
+        });
+        tokio::time::sleep(pause).await;
+        assert!(!update.is_finished(), "目录被占着时更新不该开始");
+        assert_eq!(requests_to(&new, "/all.json").await, 0);
+        drop(held);
+        let outcome = update.await.unwrap().unwrap();
+        assert!(
+            matches!(outcome, JavaUpdateOutcome::Updated { .. }),
+            "实际：{outcome:?}"
+        );
+        assert_eq!(std::fs::read(java_exe_in_home(&home)).unwrap(), JAVA_17_0_9);
+    }
+
+    /// 下载失败、新版本跑不起来时旧版本原样留着。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_update_keeps_the_old_runtime() {
+        let (_old, old_manifest, _new, new_manifest) = old_and_new_runtimes().await;
+        let dir = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_with(PetalfallConfig::default(), dir.path());
+        petalfall
+            .install_java_from(17, old_manifest, None)
+            .await
+            .unwrap();
+        let home = runtime_install_dir(dir.path(), 17);
+        let kept = || {
+            assert_eq!(std::fs::read(java_exe_in_home(&home)).unwrap(), JAVA_17_0_8);
+            assert_eq!(std::fs::read(home.join("release")).unwrap(), RELEASE_BODY);
+            assert_eq!(
+                std::fs::read(home.join("lib").join("modules")).unwrap(),
+                MODULES_BODY
+            );
+        };
+
+        let missing = MockServer::start().await;
+        let (missing_manifest, _) =
+            mount_runtime_version(&missing, "17.0.9", RELEASE_17_0_9, JAVA_17_0_9).await;
+        Mock::given(method("GET"))
+            .and(match_path("/objects/modules"))
+            .respond_with(ResponseTemplate::new(404))
+            .with_priority(1)
+            .mount(&missing)
+            .await;
+        petalfall
+            .update_java_with(17, None, &release_env(missing_manifest), never_in_use())
+            .await
+            .expect_err("缺文件的新版本不该换上");
+        kept();
+
+        // 文件都下好了，java -version 却答不出版本
+        let mut broken = release_env(new_manifest);
+        broken.runner = Arc::new(|_: &Path| Ok("Error: could not find java.dll".to_owned()));
+        let err = petalfall
+            .update_java_with(17, None, &broken, never_in_use())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                CoreError::Java(petalfall_java::Error::JavaVersionParse { .. })
+            ),
+            "实际：{err:?}"
+        );
+        kept();
+    }
+
+    /// 从运行时目录里启动的进程算作在用，别的目录不算，进程结束后也不算。
+    #[cfg(windows)]
+    #[test]
+    fn a_process_started_from_the_runtime_counts_as_in_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("runtime").join("17");
+        let exe = home.join("bin").join("cmd.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        let system_root = std::env::var_os("SystemRoot").expect("Windows 上总有 SystemRoot");
+        std::fs::copy(
+            Path::new(&system_root).join("System32").join("cmd.exe"),
+            &exe,
+        )
+        .unwrap();
+        let mut child = std::process::Command::new(&exe)
+            .arg("/k")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let busy = runtime_in_use(&home);
+        let sibling = runtime_in_use(&dir.path().join("runtime").join("1"));
+        child.kill().unwrap();
+        child.wait().unwrap();
+
+        assert!(busy, "从 {} 启动的进程应算作在用", home.display());
+        assert!(!sibling, "runtime\\1 不是 runtime\\17 的上级");
+        assert!(!runtime_in_use(&home), "进程结束后不再算在用");
     }
 }

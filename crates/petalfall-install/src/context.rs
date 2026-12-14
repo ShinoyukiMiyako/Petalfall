@@ -43,6 +43,10 @@ pub enum InstallPhase {
     LoaderInstaller,
     LoaderLibraries,
     LoaderProcessors,
+    /// OptiFine：下载它的文件。单独安装时下到实例的元数据目录、打完补丁即删；与 Forge 一起安装时直接放进 mods。
+    OptiFineDownload,
+    /// 单独安装 OptiFine：运行它自带的补丁程序生成库文件，写出版本 JSON。
+    OptiFinePatch,
     Verify,
     Template,
     /// 移动：把目标游戏目录里缺的共用文件（库、资源、基底版本）补过去。
@@ -83,6 +87,8 @@ pub enum InstallPhase {
     CloneCopy,
     /// 复制实例：暂存目录换位成新实例。
     CloneCommit,
+    /// 升级游戏版本：实例不隔离时，先把选中的共用存档与按键设置、服务器列表复制进实例自己的目录，开启隔离。
+    UpgradeCarry,
     /// 升级游戏版本：动手之前逐个备份存档。
     UpgradeBackup,
     /// 升级游戏版本：按预检的选择更新、停用 Mod。
@@ -97,6 +103,8 @@ pub enum InstallPhase {
     ModpackSyncRestore,
     /// 完成或撤回上次中断的整合包更新。
     ModpackSyncResume,
+    /// 改用整合包的配置：取出整合包当前版本里的这些文件，覆盖文件要先把整包下到暂存区。
+    ModpackSyncAdopt,
 }
 
 impl InstallPhase {
@@ -113,6 +121,8 @@ impl InstallPhase {
             Self::LoaderInstaller => "loader_installer",
             Self::LoaderLibraries => "loader_libraries",
             Self::LoaderProcessors => "loader_processors",
+            Self::OptiFineDownload => "optifine_download",
+            Self::OptiFinePatch => "optifine_patch",
             Self::Verify => "verify",
             Self::Template => "template",
             Self::MoveDependencies => "move_dependencies",
@@ -134,6 +144,7 @@ impl InstallPhase {
             Self::ForeignCopy => "foreign_copy",
             Self::CloneCopy => "clone_copy",
             Self::CloneCommit => "clone_commit",
+            Self::UpgradeCarry => "upgrade_carry",
             Self::UpgradeBackup => "upgrade_backup",
             Self::UpgradeMods => "upgrade_mods",
             Self::ModpackSyncPlan => "modpack_sync_plan",
@@ -141,6 +152,7 @@ impl InstallPhase {
             Self::ModpackSyncApply => "modpack_sync_apply",
             Self::ModpackSyncRestore => "modpack_sync_restore",
             Self::ModpackSyncResume => "modpack_sync_resume",
+            Self::ModpackSyncAdopt => "modpack_sync_adopt",
         }
     }
 }

@@ -26,6 +26,21 @@ export const LOGS_COPY = {
   noOutputBody: `${APP_NAME_ZH_TW}在本次遊戲進行中關閉，此後的輸出未記錄在此處。遊戲本身的記錄檔位於 logs 資料夾中。`,
   error: "無法讀取上次的記錄檔",
   retry: "重試",
+  earlierLaunch: (relative) => `較早的啟動 · ${relative}`,
+  earlierLaunchCrashed: (relative) => `較早的啟動 · ${relative} · 以崩潰結束`,
+  earlierError: "無法讀取該次啟動的記錄檔",
+  sessionPicker: "選擇啟動記錄",
+  sessionLabel: (relative, time) => `${relative} · ${time}`,
+  sessionHint: (lasted, outcome) => `時長 ${lasted} · ${outcome}`,
+  sessionRunning: "進行中",
+  sessionEndUnknown: "未記錄結束情況",
+  sessionOutcome: {
+    exited: "正常結束",
+    crashed: "已崩潰",
+    killed: "手動結束",
+    failed: "啟動失敗",
+    cancelled: "已取消啟動",
+  },
 
   historyTitle: "變更記錄",
   historySubtitle: (n, rollbackable) => `${n} 筆記錄 · ${rollbackable} 筆可回復`,
@@ -57,7 +72,7 @@ export const HISTORY_KIND_LABEL = {
 // ---------------------------------------------------------------- 崩溃诊断
 
 export const CRASH_PAGE_COPY = {
-  copyPath: "複製報告路徑",
+  copyPath: "複製記錄檔路徑",
   fullLog: "完整記錄檔",
   clueCount: (n) => `找到 ${n} 條線索`,
   clueTail: (labels) => `，${cluePointer(labels)}`,
@@ -94,11 +109,14 @@ export const CRASH_PAGE_COPY = {
   jvmArgsNote: "自訂 JVM 參數位於實例設定中，請更正或刪除有誤的參數",
   enableMod: (name) => `啟用 ${name}`,
   enableModNote: "記錄檔指向的前置已安裝，但處於停用狀態",
+  installDependencyNote: "自動尋找此實例缺少的前置並安裝",
+  installDependencyQueued: "已加入下載佇列，安裝完成後下次啟動時生效",
   searchMod: (detail) => `搜尋 ${detail}`,
-  searchModNote: "在探索頁尋找該前置，安裝目標預選為此實例",
   searchProviderNote: "在探索頁尋找該語言支援程式庫，安裝目標預選為此實例",
   findOnDiscover: "在探索頁尋找",
-  findOnDiscoverNote: "在探索頁尋找缺少的前置，安裝目標預選為此實例",
+  updateLoader: "更新載入器",
+  updateLoaderNote: "記錄檔要求的是其他版本的載入器，遊戲版本保持不變",
+  updateLoaderQueued: "已加入下載佇列，升級完成後下次啟動時生效",
   findModVersionNote: "在探索頁尋找適用於此實例的版本，安裝目標預選為此實例",
   viewMods: "檢視模組",
   viewModNote: (name) => `其他模組需要 ${name} 才能啟動，請在模組頁更新，不建議停用`,
@@ -123,7 +141,7 @@ export const CRASH_PAGE_COPY = {
   gpuDone: "已改用獨立顯示卡，下次啟動時生效",
   gpuToast: "已改用獨立顯示卡",
   gpuToastBody: (highPerformance) =>
-    `下次啟動遊戲時將使用 ${highPerformance}。如需改回，請參閱「設定 > ${SETTINGS_SECTION_LABEL.java}」中的「${GPU_COPY.title}」。`,
+    `下次啟動遊戲時將使用 ${highPerformance}。如需改回，請參閱「設定 > ${SETTINGS_SECTION_LABEL.java}」中的「${GPU_COPY.title}」`,
   memoryItem: "記憶體",
   javaItem: "Java",
 

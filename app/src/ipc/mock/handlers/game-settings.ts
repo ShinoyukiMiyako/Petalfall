@@ -1,0 +1,117 @@
+import { IpcError } from "../../errors";
+import { GAME_SETTINGS_BACKUP_MISSING_ERROR_CODE } from "../../game-settings";
+import type { KeysFit, SettingsAppliedDto, SettingsBackupDto, SettingsPart, SettingsSharePlanDto } from "../../game-settings";
+import type { MockArgs, MockHandlers } from "../types";
+import { mockPlaySummary } from "./launch";
+import { acquireMockInstance, ensureMockGameClosed, mockInstanceFacts, mockInstanceIds, mockIsolated, requireMockInstanceId, withMockInstance } from "./instances";
+
+const PARTS: readonly SettingsPart[] = ["keys", "video", "sound", "servers"];
+/** 不隔离的实例共用游戏目录根下的设置，备份也只有一份，记在这个键上。 */
+const SHARED_DIR = "<shared>";
+
+/** 备份按工作目录记，与后端放在工作目录的元数据目录下一致。 */
+let backups = new Map<string, SettingsBackupDto>();
+
+function str(args: MockArgs, key: string): string {
+  const value = args[key];
+  if (typeof value !== "string") throw new Error(`mock：${key} 应为字符串`);
+  return value;
+}
+
+function strings(args: MockArgs, key: string): string[] {
+  const value = args[key];
+  if (!Array.isArray(value) || value.some((v) => typeof v !== "string")) throw new Error(`mock：${key} 应为字符串数组`);
+  return value as string[];
+}
+
+function dirKey(id: string): string {
+  return mockIsolated(id) ? id.toLowerCase() : SHARED_DIR;
+}
+
+/** 与后端按游戏版本推断的口径一致：1.13 起写按键名，之前写按键编号；认不出的版本号为 null。 */
+function keyFormat(mc: string): "codes" | "names" | null {
+  const release = /^1\.(\d+)/.exec(mc);
+  if (release !== null) return Number(release[1]) >= 13 ? "names" : "codes";
+  const snapshot = /^(\d\d)w(\d\d)/.exec(mc);
+  if (snapshot !== null) return Number(snapshot[1]) * 100 + Number(snapshot[2]) >= 1743 ? "names" : "codes";
+  return /^[2-9]\d*\./.test(mc) ? "names" : null;
+}
+
+function keysFit(source: string, target: string): KeysFit {
+  const a = keyFormat(source);
+  const b = keyFormat(target);
+  if (a === null || b === null) return "unknown";
+  return a === b ? "same" : "different";
+}
+
+export const handlers: MockHandlers = {
+  // mock 没有真实的工作目录：没进过游戏的实例按「还没写出 options.txt 与服务器列表」处理，没有可带的部分
+  game_settings_plan: (args): SettingsSharePlanDto => {
+    const id = str(args, "id");
+    requireMockInstanceId(id);
+    const source = mockInstanceFacts(id);
+    if (source === null) throw new IpcError("version_not_installed", `本地未安装版本 ${id}`, { id });
+    const own = dirKey(id);
+    const targets = mockInstanceIds().flatMap((other) => {
+      const facts = mockInstanceFacts(other);
+      if (other === id || facts === null || dirKey(other) === own) return [];
+      return [{ id: other, keys: keysFit(source.mc_version, facts.mc_version) }];
+    });
+    return { parts: mockPlaySummary(id) === null ? [] : [...PARTS], servers_unreadable: false, targets };
+  },
+
+  // 与后端同序：先查参数，再占住来源与每个目标，目标开着游戏报 instance_busy，最后才写
+  apply_game_settings: (args): SettingsAppliedDto => {
+    const source = str(args, "source");
+    const targets = strings(args, "targets");
+    const parts = strings(args, "parts");
+    const unknown = parts.find((part) => !PARTS.includes(part as SettingsPart));
+    if (unknown !== undefined) throw new IpcError("invalid_argument", `未知的游戏设置部分：${unknown}`);
+    if (parts.length === 0 || targets.length === 0) throw new IpcError("invalid_argument", "应用游戏设置至少要选一部分内容和一个目标实例");
+    const seen = new Set([source.toLowerCase()]);
+    for (const id of targets) {
+      if (seen.has(id.toLowerCase())) throw new IpcError("invalid_argument", `目标实例 ${id} 重复或就是来源实例`);
+      seen.add(id.toLowerCase());
+    }
+    const holds = [acquireMockInstance(source, "modifying")];
+    try {
+      for (const id of targets) {
+        holds.push(acquireMockInstance(id, "modifying"));
+        ensureMockGameClosed(id);
+      }
+      const own = dirKey(source);
+      const shared = targets.find((id) => dirKey(id) === own);
+      if (shared !== undefined) throw new IpcError("invalid_argument", `实例 ${shared} 与来源实例共用同一份游戏设置`, { id: shared });
+      const backup = { applied_at: Date.now(), source };
+      const backedUp = new Map<string, string>();
+      for (const id of targets) {
+        backups.set(dirKey(id), backup);
+        if (!backedUp.has(dirKey(id))) backedUp.set(dirKey(id), id);
+      }
+      return { changed: [...targets], backed_up: [...backedUp.values()], unchanged: [] };
+    } finally {
+      for (const hold of holds) hold.release();
+    }
+  },
+
+  game_settings_backup: (args): SettingsBackupDto | null => {
+    const id = str(args, "id");
+    requireMockInstanceId(id);
+    return backups.get(dirKey(id)) ?? null;
+  },
+
+  restore_game_settings: (args): void => {
+    const id = str(args, "id");
+    requireMockInstanceId(id);
+    withMockInstance(id, "modifying", () => {
+      ensureMockGameClosed(id);
+      if (!backups.delete(dirKey(id))) {
+        throw new IpcError(GAME_SETTINGS_BACKUP_MISSING_ERROR_CODE, `无法恢复实例 ${id} 的游戏设置：未找到应用之前的备份`, { id });
+      }
+    });
+  },
+};
+
+export function reset(): void {
+  backups = new Map();
+}

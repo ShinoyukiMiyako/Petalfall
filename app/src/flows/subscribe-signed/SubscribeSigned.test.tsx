@@ -3,6 +3,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { INSTANCE_NAME_ERROR } from "../../copy/flows";
+import { SIGNED_SYNC_NOTICE_COPY } from "../../copy/pack-gate";
 import { THIRD_PARTY_COPY } from "../../copy/third-party";
 import { IpcError } from "../../ipc/errors";
 import { APP_NAME } from "../../lib/app-info";
@@ -23,6 +24,7 @@ import {
   canConfirmSubscribe,
   initialSelection,
   isSignedSubscriptionLink,
+  lacksSignerKey,
   restrictedFilesForSelection,
   signersDiffer,
   toggleGroup,
@@ -194,6 +196,16 @@ describe("subscribe-signed/model 纯函数", () => {
     expect(isSignedSubscriptionLink("")).toBe(false);
   });
 
+  it("缺密钥的订阅链接：http 或 https、路径以 .json 结尾且没有 petalfall-key=；普通网页与平台链接不算", () => {
+    expect(lacksSignerKey("https://pack.example.org/manifest.json")).toBe(true);
+    expect(lacksSignerKey("http://192.168.1.25:8080/packs/Pack.JSON?v=3#petalfall-ke")).toBe(true);
+    expect(lacksSignerKey(HTTPS_LINK)).toBe(false);
+    expect(lacksSignerKey("https://modrinth.com/modpack/fo#petalfall-pack=01234567")).toBe(false);
+    expect(lacksSignerKey("https://example.org/page?file=manifest.json")).toBe(false);
+    expect(lacksSignerKey("ftp://example.org/manifest.json")).toBe(false);
+    expect(lacksSignerKey("manifest.json")).toBe(false);
+  });
+
   it("默认勾选与切换：可选组按 default 预选，服务器默认全选，更新模式默认自动", () => {
     const preview = makePreview();
     const sel = initialSelection(preview);
@@ -287,9 +299,20 @@ describe("SubscribeSigned 首次订阅确认页", () => {
     expect(text).not.toContain("不再提示");
   });
 
-  it("后端已遮的冒充字样在确认页显示为全角「＊」", async () => {
+  it("这一版的更新说明全文可见：超过一行的长度不截断，换行保留", async () => {
+    const longLine = "调整了刷怪笼的掉落与经验，平衡了下界要塞的战利品，修复了多人联机时偶发的区块加载停顿，并补全了任务书的说明文字。";
+    const notes = `${longLine}\n\n- 新增冬季装饰`;
+    ipc.overrides.set("preview_signed_subscription", () => makePreview({ release: { ...makePreview().release, notes } }));
+    await mountSubscribe();
+
+    const shown = dialog().querySelector("[data-update-notes]");
+    expect(shown?.textContent).toContain(SIGNED_SYNC_NOTICE_COPY.notesTitle);
+    expect(shown?.querySelector("p")?.textContent).toBe(notes);
+  });
+
+  it("后端已遮的冒充字样在确认页显示为全角「＊」，名称与说明各自跟上原因标签", async () => {
     const preview = makePreview({
-      pack: { id: "lotus", name: "＊＊官方莲花服", summary: "联机专用", homepage: "https://lotus.example.org" },
+      pack: { id: "lotus", name: "＊＊官方莲花服", summary: "＊＊联机专用", homepage: "https://lotus.example.org" },
       servers: [{ name: "＊＊＊＊＊＊＊＊＊ ＊＊主服", address: "play.lotus.example.org" }],
     });
     ipc.overrides.set("preview_signed_subscription", () => preview);
@@ -297,8 +320,13 @@ describe("SubscribeSigned 首次订阅确认页", () => {
 
     const text = dialog().textContent ?? "";
     expect(text).toContain("＊＊官方莲花服");
-    expect(text).toContain("＊＊＊＊＊＊＊＊＊ ＊＊主服");
     expect(text).not.toContain("**");
+    const labels = [...dialog().querySelectorAll('[data-tone="warn"][data-size="sm"]')].map((tag) => [tag.closest("[data-third-party]")?.textContent, tag.textContent]);
+    expect(labels).toEqual([
+      ["＊＊官方莲花服作者写的名称", "作者写的名称"],
+      ["＊＊联机专用作者写的说明", "作者写的说明"],
+      ["＊＊＊＊＊＊＊＊＊ ＊＊主服作者写的名称", "作者写的名称"],
+    ]);
   });
 
   it("HTTP 与局域网场景照实标出「不加密」「局域网」与完整不加密警告；未核对 Modrinth 与过期同时提示", async () => {
@@ -619,6 +647,7 @@ describe("ResubscribeSigned 使用新链接重新订阅", () => {
       selected_groups: ["cosmetics"],
       state: "ok",
       checked_at: 1_700_000_000_000,
+      update_notes: null,
     };
     ipc.overrides.set("preview_signed_resubscribe", () => resubPreview);
     ipc.overrides.set("resubscribe_signed", () => nextStatus);

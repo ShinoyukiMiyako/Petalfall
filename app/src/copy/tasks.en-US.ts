@@ -6,7 +6,7 @@ import type { BaseConflictReason, TemplateSkipReason } from "../ipc/instances";
 import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
 import { SETTINGS_SECTION_LABEL } from "./common.en-US";
-import { versionWithKnownLoader, versionWithLoader } from "./loader-version";
+import { optifineLabel, versionWithKnownLoader, versionWithLoader } from "./loader-version";
 import type * as zh from "./tasks.zh-CN";
 
 const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
@@ -27,6 +27,7 @@ const couldnt = (title: string): string => `Couldn't ${title.charAt(0).toLowerCa
 export const TASK_STATUS_LABEL = {
   queued: "Queued",
   running: "Downloading",
+  paused: "Paused",
   done: "Completed",
   failed: "Failed",
   cancelled: "Canceled",
@@ -38,6 +39,8 @@ export const LOCAL_RUNNING_LABEL = {
   world_restore: "Restoring",
   instance_move: "Moving",
   instance_clone: "Duplicating",
+  world_import: "Importing",
+  world_copy: "Copying",
 } satisfies Copy<typeof zh.LOCAL_RUNNING_LABEL>;
 
 export const TASK_KIND_LABEL = {
@@ -56,13 +59,15 @@ export const TASK_KIND_LABEL = {
   instance_move: "Move",
   instance_clone: "Duplicate",
   instance_upgrade: "Upgrade",
+  world_import: "World",
+  world_copy: "World",
 } satisfies Copy<typeof zh.TASK_KIND_LABEL>;
 
 /** 任务详情里写实例名的写法。改名时 tasks.ts 的 renamedDetail 靠这对引号认出句子里的实例名，换写法要连那边一起改。 */
 const instanceMention = (name: string): string => `“${name}”`;
 
 export const TASK_TEXT = {
-  createTitle: (mcVersion, loader, loaderVersion) => `Install ${versionWithLoader(mcVersion, loader, loaderVersion, " + ")}`,
+  createTitle: (mcVersion, loader, loaderVersion, optifine) => `Install ${versionWithLoader(mcVersion, loader, loaderVersion, " + ")}${optifine === null ? "" : ` + ${optifineLabel(optifine)}`}`,
   createDetail: (name) => `New instance ${instanceMention(name)}`,
   modpackTitle: (name) => `Import modpack ${name}`,
   subscribeTitle: (name) => `Subscribe to modpack ${name}`,
@@ -71,15 +76,19 @@ export const TASK_TEXT = {
   modpackRollbackTitle: (pack) => `Roll back modpack ${pack}`,
   modpackResumeTitle: (pack) => `Continue the interrupted operation on modpack ${pack}`,
   modpackRevertTitle: (pack) => `Revert modpack ${pack} to the version before the interruption`,
+  modpackAdoptTitle: (pack) => `Use the config files from modpack ${pack}`,
+  modpackAdoptDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
   modpackUpdateDetail: (from, to, instance) => `${from} → ${to} · ${instanceMention(instance)}`,
   repairTitle: (name) => `Download missing files for “${name}”`,
   reinstallLoaderTitle: (name) => `Reinstall the loader for “${name}”`,
-  repairDetail: (mcVersion, loader, loaderVersion) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
+  repairDetail: (mcVersion, loader, loaderVersion, optifine) => `${versionWithKnownLoader(mcVersion, loader, loaderVersion)}${optifine === null ? "" : ` · ${optifineLabel(optifine)}`}`,
   repairDetailUnknown: "Couldn't read the game version",
   installTitle: (name) => `Install ${name}`,
   installDetail: (instance, count) => (count > 0 ? `To ${instanceMention(instance)}, with ${dependencies(count)}` : `To ${instanceMention(instance)}`),
+  installWorldDetail: (instance, world) => `To ${instanceMention(instance)} · World ${world}`,
   updateTitle: (modName) => `Update ${modName}`,
   updateDetail: (from, to, instance) => `${from} → ${to} · ${instanceMention(instance)}`,
+  switchTitle: (modName) => `Change the version of ${modName}`,
   updateAllTitle: (count) => `Update ${mods(count)}`,
   updateAllDetail: instanceMention,
   updateDetailWithDeps: (detail, deps) => `${detail} · ${deps}`,
@@ -88,11 +97,22 @@ export const TASK_TEXT = {
   depRepairTitle: "Install missing dependencies",
   depRepairDetail: (instance, count) => `Missing dependencies of ${mods(count)} in ${instanceMention(instance)}`,
   javaTitle: (major) => `Download Java ${major}`,
+  saveTitle: (name) => `Download ${name}`,
+  saveDetail: (folder) => `Save to ${folder}`,
   javaDetailPending: "Mojang runtime · Manual",
   javaDetail: (version) => `Mojang ${version} · Manual`,
+  javaUpdateTitle: (major) => `Update Java ${major}`,
+  javaUpdateDetailPending: "Mojang runtime · Update",
+  javaUpdatedDetail: (version) => `Mojang ${version} · Updated`,
+  javaUpdateDeferredDetail: (version) => `Mojang ${version} · Waiting to replace`,
+  javaCurrentDetail: (version) => `Mojang ${version} · Up to date`,
   backupTitle: (world) => `Back up “${world}”`,
   exportWorldTitle: (world) => `Export “${world}”`,
   restoreTitle: (world) => `Restore “${world}”`,
+  importWorldsTitle: (names) => (names.length === 1 ? `Import world “${names[0]}”` : `Import ${names.length} worlds`),
+  copyWorldsTitle: (names) => (names.length === 1 ? `Copy “${names[0]}”` : `Copy ${names.length} worlds`),
+  copyWorldsDetail: (from, to) => (from === to ? instanceMention(from) : `${instanceMention(from)} → ${instanceMention(to)}`),
+  switchIsolationTitle: "Change version isolation",
   backupDetail: instanceMention,
   exportTitle: (name) => `Export modpack ${name}`,
   exportDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
@@ -102,6 +122,8 @@ export const TASK_TEXT = {
   cloneDetail: (newName) => `New instance ${instanceMention(newName)}`,
   upgradeTitle: (instance) => `Upgrade ${instanceMention(instance)}`,
   upgradeDetail: (mcVersion, loader, loaderVersion) => `To ${versionWithKnownLoader(mcVersion, loader, loaderVersion)}`,
+  addLoaderTitle: (instance, loader) => `Install ${loader} on ${instanceMention(instance)}`,
+  addLoaderDetail: (mcVersion, loader, loaderVersion) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
   queuePosition: (n) => `Queued · #${n} in line`,
   attempt: (k) => `Attempt ${k}`,
 } satisfies Copy<typeof zh.TASK_TEXT>;
@@ -122,6 +144,8 @@ export const INSTALL_PHASE_LABEL = {
   loader_installer: "Downloading loader installer",
   loader_libraries: "Downloading loader libraries",
   loader_processors: "Running the loader installer",
+  optifine_download: "Downloading OptiFine",
+  optifine_patch: "Installing OptiFine",
   verify: "Verifying game files",
   template: "Applying default settings",
   modpack_download: "Downloading the modpack",
@@ -138,16 +162,18 @@ export const INSTALL_PHASE_LABEL = {
   export_verify: "Verifying exported modpack",
   restore_verify: "Verifying the backup",
   restore_extract: "Extracting the backup",
-  restore_commit: "Swapping in restored world",
+  restore_commit: "Placing the restored world",
   modpack_sync_plan: "Checking the new version",
   modpack_sync_fetch: "Downloading new version files",
   modpack_sync_apply: "Replacing files in the instance",
   modpack_sync_restore: "Restoring previous version",
   modpack_sync_resume: "Resolving interrupted update",
+  modpack_sync_adopt: "Getting the modpack's config files",
   foreign_read: "Reading instance info",
   foreign_copy: "Copying instance files",
   clone_copy: "Copying instance files",
   clone_commit: "Creating the new instance",
+  upgrade_carry: "Copying worlds and settings",
   upgrade_backup: "Backing up worlds",
   upgrade_mods: "Updating mods",
 } satisfies Copy<typeof zh.INSTALL_PHASE_LABEL>;
@@ -224,6 +250,12 @@ export const UPGRADE_BLOCKER = {
   same_as_current: "The target is the same as the current version",
 } satisfies Copy<typeof zh.UPGRADE_BLOCKER>;
 
+export const ADD_LOADER_BLOCKER = {
+  not_isolated: "Version isolation is off for this instance, so it shares mods and worlds with other instances and a loader can't be installed on it alone",
+  has_dependents: (dependents) => `${instances(dependents, dependents.length, "depends", "depend")} on this one, so a loader can't be installed on it`,
+  external_loader: (name) => `${name} is installed, so another loader can't be installed`,
+} satisfies Copy<typeof zh.ADD_LOADER_BLOCKER>;
+
 export const FAILURE_REASON = {
   interrupted: `Interrupted when ${APP_NAME_EN} closed`,
   moveInterrupted: `Interrupted when ${APP_NAME_EN} closed, then resolved automatically when it reopened: the instance is either in the target game directory or still in its original place`,
@@ -233,7 +265,7 @@ export const FAILURE_REASON = {
   hashMismatch: "The downloaded file doesn't match the official record",
   unsafePath: "The version files contain paths outside the game directory, so they weren't written",
   modFileUnsupported: "The file to install isn't a .jar. This version only supports mods in .jar format",
-  curseforgeKeyRejected: "CurseForge rejected the download key. Set a valid key in the PETALFALL_CURSEFORGE_API_KEY environment variable, then retry",
+  curseforgeKeyRejected: `Couldn't connect to CurseForge. Updating ${APP_NAME_EN} may fix this`,
   curseforgeKeyMissing: "Some files can only be downloaded from CurseForge. Set the PETALFALL_CURSEFORGE_API_KEY environment variable first",
   blockedFiles: (count) => `${counted(count, "file has", "files have")} to be downloaded manually from the CurseForge website`,
   unsupportedCompression: "The modpack uses an unsupported compression method. Retry with the original file published by the modpack's author",
@@ -292,6 +324,16 @@ export const UPGRADED_MODS = {
 
 export const MIXED_REASONS = "They failed for different reasons" satisfies Copy<typeof zh.MIXED_REASONS>;
 
+export const PACK_LANDED = {
+  resourcePackActive: "This resource pack is enabled",
+  resourcePackIdle: "Enable it on the instance's Resources tab",
+  shaderActive: (instance) => `It's the active shader pack in “${instance}”`,
+  shaderIdle: (instance) => `Added to “${instance}”. Select it in the shader pack list in the game`,
+  datapack: (world) => `Added to the world “${world}”`,
+  datapackNoWorld: "This instance has no worlds yet. When creating a new world, select this data pack under Data Packs",
+  withReplaced: (state) => `${state}. The old file was moved to the Recycle Bin`,
+} satisfies Copy<typeof zh.PACK_LANDED>;
+
 const SEE_DOWNLOADS = "See Downloads for progress";
 
 const backupSizeLine = (size: number, pruned: number): string =>
@@ -306,25 +348,31 @@ export const TASK_TOAST = {
   repaired: (name) => ({ title: `“${name}” was repaired` }),
   modpackUpdated: (instance, version) => ({ title: "Modpack updated", body: `“${instance}” is now on ${version}` }),
   modpackRolledBack: (instance, version) => ({ title: "Modpack rolled back", body: `“${instance}” is back on ${version}` }),
+  modpackAdopted: (instance, version) => ({ title: "Switched to the modpack's config files", body: `“${instance}” now uses the config files from ${version}` }),
   modpackBodyWithUnlinked: (body, unlinked) => `${body}; ${unlinked}`,
   loaderReinstalled: (name) => ({ title: `The loader for “${name}” was reinstalled` }),
   installFinishedBeforeInterrupt: (name) => ({ title: `“${name}” is installed` }),
-  modInstalled: (mod, count, instance) => ({
+  modInstalled: (mod, count, kept, instance) => ({
     title: count > 0 ? `Installed ${mod} and ${dependencies(count)}` : `Installed ${mod}`,
-    body: `Added to “${instance}”`,
+    body: kept > 0 ? `Added to “${instance}”, keeping ${dependencies(kept)} it already had` : `Added to “${instance}”`,
   }),
   modUpdated: (mod, instance) => ({ title: `Updated ${mod}`, body: `“${instance}” · The old version was kept, so you can roll back` }),
   modsUpdated: (count, instance) => ({ title: `Updated ${mods(count)}`, body: `“${instance}” · The old versions were kept, so you can roll back` }),
+  modSwitched: (mod, version, instance) => ({ title: `Changed ${mod} to ${version}`, body: `“${instance}” · The previous version was kept, so you can roll back` }),
+  modSwitchedBehind: (mod, version, instance) => ({ title: `Changed ${mod} to ${version}`, body: `“${instance}” · Update checks will still offer newer versions` }),
   updateDepsSkipped: (instance, notes) => ({ title: `“${instance}” has ${counted(notes.length, "dependency that needs", "dependencies that need")} attention`, body: notes.join(". ") }),
   modsAlreadyLatest: (instance) => ({ title: ALL_MODS_LATEST, body: `“${instance}”` }),
-  resourcePack: (name) => ({ title: `Installed resource pack ${name}`, body: "Enable it in the game under Options > Resource Packs" }),
-  shader: (name, instance) => ({ title: `Installed shader pack ${name}`, body: `It's now the active shader pack in “${instance}”` }),
-  datapack: (name, world) => ({
-    title: `Installed data pack ${name}`,
-    body: world === null ? "This instance has no worlds yet. When creating a new world, select this data pack under Data Packs" : `Added to the world “${world}”`,
-  }),
+  resourcePack: (name, body) => ({ title: `Installed resource pack ${name}`, body }),
+  resourcePackUpdated: (name, body) => ({ title: `Updated resource pack ${name}`, body }),
+  shader: (name, body) => ({ title: `Installed shader pack ${name}`, body }),
+  shaderUpdated: (name, body) => ({ title: `Updated shader pack ${name}`, body }),
+  datapack: (name, body) => ({ title: `Installed data pack ${name}`, body }),
+  datapackUpdated: (name, body) => ({ title: `Updated data pack ${name}`, body }),
   java: (major) => ({ title: `Java ${major} is ready`, body: "Instances that need this Java will use it automatically" }),
   javaPinned: (major, instance) => ({ title: `Java ${major} is ready`, body: `“${instance}” will use it at next launch` }),
+  javaUpdated: (major, version) => ({ title: `Java ${major} updated to ${version}` }),
+  javaUpdateDeferred: (major, version) => ({ title: `Java ${major} is in use and wasn't updated`, body: `Version ${version} has been downloaded and will replace it at the next update` }),
+  javaCurrent: (major) => ({ title: `Java ${major} is up to date` }),
   javaElsewhere: (major, instance, dir) => ({ title: `Java ${major} is ready`, body: `“${instance}” is in the game directory ${dir}. Switch back to it to launch the instance` }),
   javaNotPinned: (major, instance, dir) => ({
     title: `Java ${major} is ready`,
@@ -351,14 +399,18 @@ export const TASK_TOAST = {
   cloneStarted: (instance) => ({ title: `Started duplicating “${instance}”`, body: SEE_DOWNLOADS }),
   cloned: (newName) => ({ title: `Duplicated as “${newName}”`, body: "The new instance is in the Library" }),
   upgradeStarted: (instance) => ({ title: `Started upgrading “${instance}”`, body: SEE_DOWNLOADS }),
+  loaderStarted: (instance, loader) => ({ title: `Started installing ${loader} on “${instance}”`, body: SEE_DOWNLOADS }),
+  loaderAdded: (instance, loader, version) => ({ title: `${loader} ${version} was installed on “${instance}”` }),
+  findModsAction: "Go to Discover",
   upgraded: (instance, to, body) => ({ title: `“${instance}” was upgraded to ${to}`, body }),
   reverted: (instance) => ({
     title: `Rolled back the upgrade of “${instance}”`,
-    body: "The game version, loader, and mods are back to how they were before the upgrade. Worlds weren't changed. To restore them, go to World backups and choose a backup made before the upgrade.",
+    body: "The game version, loader, and mods are back to how they were before the upgrade. Worlds weren't changed. To restore them, go to World backups and choose a backup made before the upgrade",
   }),
   switchAction: "Switch directory",
   failedMany: (count, body) => ({ title: `${counted(count, "download", "downloads")} failed`, body }),
   cancelled: (title) => ({ title: `Canceled: ${title}` }),
+  cancelledKeeping: (title) => ({ title: `Canceled: ${title}`, body: "Downloaded files are kept for 7 days, so installing this modpack again within that time won't download them again" }),
   worldFailed: (title, reason) => ({ title: couldnt(title), body: reason }),
   backupStarted: (world) => ({ title: `Started backing up “${world}”`, body: SEE_DOWNLOADS }),
   worldBackedUp: (world, size, pruned) => ({ title: `Backed up “${world}”`, body: backupSizeLine(size, pruned) }),
@@ -367,8 +419,21 @@ export const TASK_TOAST = {
     body: `${backupSizeLine(size, pruned)} · The backup is in the game directory ${dir}. Switch back to it to view the backup`,
   }),
   worldExported: (world, path) => ({ title: `Exported “${world}”`, body: path }),
+  saveEnqueued: (name, folder) => ({ title: `Added to the download queue: ${name}`, body: `Saving to ${folder}` }),
+  saved: (file, path) => ({ title: `Saved “${file}”`, body: path }),
   worldRestored: (world, previousInRecycleBin) =>
     previousInRecycleBin ? { title: `Restored “${world}”`, body: "The previous world was moved to the Recycle Bin" } : { title: `Restored “${world}”` },
+  worldRestoredAs: (world, dir) => ({ title: `Restored “${world}”`, body: `A world with the same name already exists, so it was saved as “${dir}”` }),
+  worldsImported: (names) => ({ title: names.length === 1 ? `Imported world “${names[0]}”` : `Imported ${names.length} worlds` }),
+  worldsCopied: (names, target) => {
+    const title = names.length === 1 ? `Copied “${names[0]}”` : `Copied ${names.length} worlds`;
+    return target === null ? { title } : { title, body: `Copied to “${target}”` };
+  },
+  isolationSwitched: (names) => {
+    const title = "Version isolation changed";
+    if (names.length === 0) return { title };
+    return { title, body: names.length === 1 ? `Copied “${names[0]}”` : `Copied ${names.length} worlds` };
+  },
   viewBackupsAction: "View backups",
   openContainingAction: "Show in folder",
   duplicate: (name) => ({ title: `${name} is already in the download queue` }),
@@ -381,7 +446,9 @@ export const TASK_TOAST = {
     title: `Added to the download queue: ${name}`,
     body: targets.length === 1 ? `Installing to “${targets[0]}”` : `Installing to ${counted(targets.length, "instance", "instances")}. ${SEE_DOWNLOADS}`,
   }),
+  enqueuedWorlds: (name, worlds) => ({ title: `Added to the download queue: ${name}`, body: `Installing to ${counted(worlds, "world", "worlds")}. ${SEE_DOWNLOADS}` }),
   launchAction: "Play",
+  lockVersionAction: "Lock this version",
   revealAction: "Show in folder",
   retryAction: "Retry",
   viewAction: "View",

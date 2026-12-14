@@ -160,16 +160,16 @@ describe("确认与关闭", () => {
   });
 
   it("填过几项：名称、改过的版本、加载器、改过的加载器版本、改过的封面各算一项", () => {
-    const base = { name: "", versionChanged: false, loader: "vanilla" as const, loaderVersionChanged: false, coverChanged: false };
+    const base = { name: "", versionChanged: false, loaderChanged: false, loaderVersionChanged: false, coverChanged: false };
     expect(filledCount(base)).toBe(0);
     expect(filledCount({ ...base, name: "周末生存" })).toBe(1);
     expect(filledCount({ ...base, name: "周末生存", coverChanged: true })).toBe(2);
-    expect(filledCount({ name: "a", versionChanged: true, loader: "fabric", loaderVersionChanged: true, coverChanged: true })).toBe(5);
+    expect(filledCount({ name: "a", versionChanged: true, loaderChanged: true, loaderVersionChanged: true, coverChanged: true })).toBe(5);
   });
 });
 
 function runtime(path: string, major: number, vendor: string): JavaInstallationDto {
-  return { path, version: { major, minor: 0, security: 1, build: 0, raw: `${major}.0.1` }, is_64bit: true, vendor, source: "registry", missing_files: [] };
+  return { path, version: { major, minor: 0, security: 1, patch: 0, build: 0, raw: `${major}.0.1` }, is_64bit: true, vendor, source: "registry", missing_files: [] };
 }
 
 describe("确认步的 Java", () => {

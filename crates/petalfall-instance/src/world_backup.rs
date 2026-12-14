@@ -36,11 +36,11 @@ pub const RESTORE_SUFFIX: &str = concat!(".", petalfall_base::app_slug!(), "-res
 const INSTANCES_SCOPE: &str = "instances";
 const SHARED_SCOPE: &str = "shared";
 /// 游戏打开存档时对它持有排他锁；锁着的文件读不出来，恢复后游戏也会自己重建，所以不进备份。
-const SESSION_LOCK: &str = "session.lock";
-const LEVEL_DAT: &str = "level.dat";
+pub(crate) const SESSION_LOCK: &str = "session.lock";
+pub(crate) const LEVEL_DAT: &str = "level.dat";
 const PART_SUFFIX: &str = ".part";
 /// 拷贝与解压的块大小，也是检查取消的粒度：一块 64 KiB 在机械盘上也是毫秒级，取消能在 1 秒内生效。
-const COPY_CHUNK: usize = 64 * 1024;
+pub(crate) const COPY_CHUNK: usize = 64 * 1024;
 
 /// 备份是自动做的（退出游戏后）还是玩家手动做的。自动清理只删自动备份。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,6 +242,46 @@ pub async fn scan_backup_indices(root: &Path) -> Result<Vec<(PathBuf, BackupInde
     Ok(indices)
 }
 
+/// 备份区里的一个存档：它归哪份存档、文件夹名，以及它的清单。清单读不懂时带着原因，由调用方决定怎么办。
+#[derive(Debug)]
+pub struct StoredWorld {
+    pub scope: WorldScope,
+    pub world: String,
+    /// 这个存档的备份目录。
+    pub dir: PathBuf,
+    pub index: Result<BackupIndex>,
+}
+
+/// 备份根下的全部存档，先各隔离实例的、再共用的，各按名排序。与 [`scan_backup_indices`] 不同，一份清单读不懂
+/// 只影响它自己：玩家来找回存档时，别的存档的备份不该跟着看不到。
+pub async fn stored_worlds(root: &Path) -> Result<Vec<StoredWorld>> {
+    let mut scopes = Vec::new();
+    for dir in subdirs(&root.join(INSTANCES_SCOPE)).await? {
+        scopes.push((WorldScope::Instance(dir_name(&dir)), dir));
+    }
+    scopes.push((WorldScope::Shared, root.join(SHARED_SCOPE)));
+    let mut worlds = Vec::new();
+    for (scope, scope_dir) in scopes {
+        for dir in subdirs(&scope_dir).await? {
+            worlds.push(StoredWorld {
+                scope: scope.clone(),
+                world: dir_name(&dir),
+                index: read_backup_index(&dir).await,
+                dir,
+            });
+        }
+    }
+    Ok(worlds)
+}
+
+/// 备份区里的目录名都是本工程按 Unicode 的实例名与存档名建的。
+fn dir_name(dir: &Path) -> String {
+    dir.file_name()
+        .expect("目录来自列目录的结果，一定有名字")
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// `dir` 下的子目录（不跟随符号链接），按名排序；`dir` 不存在为空。
 async fn subdirs(dir: &Path) -> Result<Vec<PathBuf>> {
     let io = |source| Error::Io {
@@ -296,12 +336,13 @@ pub fn remove_partial_backups(world_backup_dir: &Path) -> Result<u32> {
 
 /// 存档文件夹的内容，路径都相对存档根、用正斜杠连接。
 #[derive(Default)]
-struct WorldTree {
-    dirs: Vec<String>,
-    files: Vec<(PathBuf, String, u64)>,
+pub(crate) struct WorldTree {
+    pub(crate) dirs: Vec<String>,
+    pub(crate) files: Vec<(PathBuf, String, u64)>,
 }
 
-fn walk(world_dir: &Path) -> Result<WorldTree> {
+/// 列出存档文件夹的内容：任何层级的 `session.lock` 都不列，有符号链接或目录联接时报 [`Error::BackupEntryUnsafe`]。
+pub(crate) fn walk(world_dir: &Path) -> Result<WorldTree> {
     let mut tree = WorldTree::default();
     let mut pending = vec![(world_dir.to_path_buf(), String::new())];
     while let Some((dir, rel)) = pending.pop() {
@@ -488,12 +529,12 @@ fn write_archive(
 // ---- 恢复 ----
 
 /// 校验通过、要解出的一个条目，路径已去掉顶层目录。
-struct PlannedEntry {
-    index: usize,
-    name: String,
-    rel: Vec<String>,
-    is_dir: bool,
-    size: u64,
+pub(crate) struct PlannedEntry {
+    pub(crate) index: usize,
+    pub(crate) name: String,
+    pub(crate) rel: Vec<String>,
+    pub(crate) is_dir: bool,
+    pub(crate) size: u64,
 }
 
 /// 从备份 `zip` 解出存档到同级临时目录 `<saves_dir>/<world><RESTORE_SUFFIX>`，返回这个目录。
@@ -594,7 +635,7 @@ fn plan_extraction(
 }
 
 /// zip 条目名的检查，通过时返回各路径段。除了设备名要问这台机器的系统，其余都按字面判断。
-fn check_entry_name(name: &str) -> std::result::Result<Vec<&str>, &'static str> {
+pub(crate) fn check_entry_name(name: &str) -> std::result::Result<Vec<&str>, &'static str> {
     if name.starts_with('/') || name.starts_with('\\') {
         return Err("absolute");
     }
@@ -651,14 +692,14 @@ fn check_component(component: &str) -> std::result::Result<(), &'static str> {
 /// 这样的设备路径，与原样不再相等。规整失败同样说明系统不会原样认下这个名字，一并拒收。调用前必须已挡掉
 /// 冒号、斜杠与反斜杠，否则拼出来的不是「目录下的一个名字」。
 #[cfg(windows)]
-fn is_reserved_name(component: &str) -> bool {
+pub(crate) fn is_reserved_name(component: &str) -> bool {
     let joined = Path::new(r"C:\name-check").join(component);
     !std::path::absolute(&joined).is_ok_and(|full| full.as_os_str() == joined.as_os_str())
 }
 
 /// 别的系统上这些名字没有特殊含义。
 #[cfg(not(windows))]
-fn is_reserved_name(_component: &str) -> bool {
+pub(crate) fn is_reserved_name(_component: &str) -> bool {
     false
 }
 
@@ -676,11 +717,12 @@ pub fn unsafe_entry_text(reason: &str) -> &'static str {
         "trailing_dot_or_space" => "以点或空格结尾",
         "symlink" => "是符号链接",
         "multiple_roots" => "不在同一个存档文件夹里",
+        "not_unicode" => "的名称不是合法的 Unicode",
         _ => "不合规则",
     }
 }
 
-fn extract(
+pub(crate) fn extract(
     archive: &mut ZipArchive<BufReader<File>>,
     zip: &Path,
     plan: &[PlannedEntry],
@@ -823,6 +865,39 @@ pub fn commit_restore(staged: &Path, world_dir: &Path, disposer: &dyn Disposer) 
             })
         }
     }
+}
+
+/// 把解好的 `staged` 作为新存档放进 `saves_dir`，返回实际用的文件夹名。从不碰已有的存档：`world` 已被占用时按
+/// 游戏给重名世界起名的写法，依次试「world (1)」「world (2)」。改名失败时删掉 `staged`，备份还在，可以重来。
+pub fn place_restored(staged: &Path, saves_dir: &Path, world: &str) -> Result<String> {
+    let mut name = world.to_owned();
+    let mut taken = 0u32;
+    let placed = loop {
+        let target = saves_dir.join(&name);
+        match fs::symlink_metadata(&target) {
+            Ok(_) => {
+                taken += 1;
+                name = format!("{world} ({taken})");
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                break fs::rename(staged, &target).map_err(|source| Error::Io {
+                    path: target,
+                    source,
+                });
+            }
+            Err(source) => {
+                break Err(Error::Io {
+                    path: target,
+                    source,
+                });
+            }
+        }
+    };
+    if let Err(err) = placed {
+        remove_dir_logged(staged);
+        return Err(err);
+    }
+    Ok(name)
 }
 
 // ---- 改名搬运 ----
@@ -1651,6 +1726,26 @@ mod tests {
     }
 
     #[test]
+    fn a_placed_world_takes_the_next_free_name_and_leaves_the_others_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (zip, expected) = backup_of(tmp.path(), "w");
+        let saves = tmp.path().join("saves");
+
+        let staged = stage_restore(&zip, &saves, "w", &|| false, &mut |_| {}).unwrap();
+        assert_eq!(place_restored(&staged, &saves, "w").unwrap(), "w");
+        assert!(!staged.exists());
+        assert_eq!(snapshot(&saves.join("w")), expected);
+
+        let taken = sample_world(&saves, "w (1)", "别的世界", b"other-region");
+        let before = (snapshot(&saves.join("w")), snapshot(&taken));
+        let staged = stage_restore(&zip, &saves, "w", &|| false, &mut |_| {}).unwrap();
+        assert_eq!(place_restored(&staged, &saves, "w").unwrap(), "w (2)");
+        assert!(!staged.exists());
+        assert_eq!(snapshot(&saves.join("w (2)")), expected);
+        assert_eq!((snapshot(&saves.join("w")), snapshot(&taken)), before);
+    }
+
+    #[test]
     fn leftover_staging_directory_is_replaced() {
         let tmp = tempfile::tempdir().unwrap();
         let (zip, expected) = backup_of(tmp.path(), "w");
@@ -2053,6 +2148,54 @@ mod tests {
         assert_eq!(found, vec![(other, 3), (instance_shared, 1), (shared, 2)]);
         assert!(
             scan_backup_indices(&tmp.path().join("nowhere"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn stored_worlds_name_their_scope_and_a_broken_index_stays_with_its_world() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = BackupLayout::new(tmp.path());
+        let gone = WorldScope::Instance("已删除".into());
+        for (scope, world, n) in [
+            (&gone, "w1", 1u64),
+            (&WorldScope::Instance("a".into()), "w2", 2),
+            (&WorldScope::Shared, "w3", 3),
+        ] {
+            write_backup_index(&layout.world_dir(scope, world), &index(autos(n..=n, n)))
+                .await
+                .unwrap();
+        }
+        let broken = layout.world_dir(&gone, "坏的");
+        write(&broken.join(BACKUP_INDEX_FILE), b"{ broken");
+
+        let found = stored_worlds(layout.root()).await.unwrap();
+        let named: Vec<(WorldScope, &str, Option<u64>)> = found
+            .iter()
+            .map(|w| {
+                let first = w.index.as_ref().ok().map(|i| i.entries[0].created_at);
+                (w.scope.clone(), w.world.as_str(), first)
+            })
+            .collect();
+        assert_eq!(
+            named,
+            vec![
+                (WorldScope::Instance("a".into()), "w2", Some(2)),
+                (gone.clone(), "w1", Some(1)),
+                (gone.clone(), "坏的", None),
+                (WorldScope::Shared, "w3", Some(3)),
+            ]
+        );
+        assert_eq!(found[2].dir, broken);
+        assert!(
+            matches!(found[2].index, Err(Error::BackupIndexInvalid { .. })),
+            "{:?}",
+            found[2].index
+        );
+        assert!(
+            stored_worlds(&tmp.path().join("nowhere"))
                 .await
                 .unwrap()
                 .is_empty()

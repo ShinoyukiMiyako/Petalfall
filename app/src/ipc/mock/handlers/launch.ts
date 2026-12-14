@@ -6,7 +6,7 @@
 import type { FailureCode } from "../../../domain/types";
 import type { FailureReasonDto, LaunchCauseDto } from "../../backend-reasons";
 import type { ConfigDto } from "../../config";
-import type { CrashClueDto, CrashReportDto, ExitCodeKind, ExitCodeNoteDto, LaunchLogDto, LaunchWarningCode, SessionOutcome } from "../../diagnostics";
+import type { CrashClueDto, CrashReportDto, ExitCodeKind, ExitCodeNoteDto, LaunchLogDto, LaunchSessionDto, LaunchWarningCode, SessionOutcome } from "../../diagnostics";
 import { IpcError } from "../../errors";
 import {
   BUSY_ERROR_CODE,
@@ -86,6 +86,7 @@ const FAILURE_STAGE: Readonly<Record<FailureCode, number>> = {
   disk_full: 4,
   natives_in_use: 5,
   spawn_failed: 7,
+  pre_launch_failed: 2,
 };
 
 /** 崩溃时追加的游戏输出，最后一行是诊断命中的那一行。 */
@@ -193,7 +194,10 @@ let pendingFailure: PendingFailure | null = null;
  */
 let accountFailures = new Map<string, string>();
 let lastQuickPlay: QuickPlayArg | null = null;
-let logs = new Map<string, LaunchLogDto>();
+/** 各实例保留着的会话日志，旧的在前、最后一份是 latest.log。 */
+let logs = new Map<string, LaunchLogDto[]>();
+/** 与后端 logfile.rs 的 KEEP_SESSIONS 一致：连同 latest.log 保留的份数。 */
+const KEEP_SESSION_LOGS = 5;
 let crashes = new Map<string, CrashReportDto>();
 /** 下一份崩溃报告带的启动提醒；用一次就清空。 */
 let pendingWarnings: LaunchWarningCode[] = [];
@@ -284,8 +288,25 @@ function emitPhase(taskId: string, stageIndex: number, download?: LaunchPhaseEve
   emitMockEvent(LAUNCH_PHASE_EVENT, payload);
 }
 
+/** 某实例最近一局的会话日志（latest.log）；从没启动过为 undefined。 */
+function latestLog(versionId: string): LaunchLogDto | undefined {
+  return logs.get(versionId)?.at(-1);
+}
+
+/** 会话日志目录里某个文件的路径。 */
+function sessionLogPath(versionId: string, fileName: string): string {
+  return `D:/mc/versions/${versionId}/logs/${fileName}`;
+}
+
+/** 新开一局的会话日志：上一份 latest.log 按它的开始时刻改名归档，与后端一样连同新的这份只留最近 KEEP_SESSION_LOGS 份。 */
+function openLog(versionId: string, startedAt: number): void {
+  const kept = (logs.get(versionId) ?? []).map((log) => (log.path.endsWith("/latest.log") ? { ...log, path: sessionLogPath(versionId, `${log.started_at}.log`) } : log));
+  kept.push({ path: sessionLogPath(versionId, "latest.log"), started_at: startedAt, lines: [], omitted: 0, ended: null });
+  logs.set(versionId, kept.slice(-KEEP_SESSION_LOGS));
+}
+
 function pushLines(sessionId: string, versionId: string, lines: LogLineDto[]): void {
-  const log = logs.get(versionId);
+  const log = latestLog(versionId);
   if (log) log.lines.push(...lines);
   const payload: GameLogEvent = { session_id: sessionId, version_id: versionId, lines };
   emitMockEvent(GAME_LOG_EVENT, payload);
@@ -296,7 +317,7 @@ function line(source: LogLineDto["source"], level: LogLevelName, text: string): 
 }
 
 function endLog(versionId: string, outcome: SessionOutcome): void {
-  const log = logs.get(versionId);
+  const log = latestLog(versionId);
   if (log) log.ended = { at: Date.now(), outcome };
 }
 
@@ -327,22 +348,22 @@ function optionalStringArg(command: string, args: MockArgs, key: string): string
 }
 
 /** Rust 侧的 Option<QuickPlayArg>（按 kind 区分的内部标签枚举）：缺键与 null 都是普通启动。 */
-function quickPlayArg(args: MockArgs): QuickPlayArg | null {
+export function quickPlayArg(args: MockArgs, command = "launch_game"): QuickPlayArg | null {
   const raw = args.quickPlay;
   if (raw === undefined || raw === null) return null;
-  if (typeof raw !== "object" || Array.isArray(raw)) throw tauriArgError("launch_game", "quickPlay", "expected an internally tagged enum");
+  if (typeof raw !== "object" || Array.isArray(raw)) throw tauriArgError(command, "quickPlay", "expected an internally tagged enum");
   const kind = (raw as Record<string, unknown>).kind;
   if (kind === "singleplayer") {
-    const record = requireStruct(raw, ["kind", "world_dir_name"], "launch_game", "quickPlay");
-    if (typeof record.world_dir_name !== "string") throw tauriArgError("launch_game", "quickPlay", "missing field `world_dir_name`");
+    const record = requireStruct(raw, ["kind", "world_dir_name"], command, "quickPlay");
+    if (typeof record.world_dir_name !== "string") throw tauriArgError(command, "quickPlay", "missing field `world_dir_name`");
     return { kind, world_dir_name: record.world_dir_name };
   }
   if (kind === "multiplayer") {
-    const record = requireStruct(raw, ["kind", "address"], "launch_game", "quickPlay");
-    if (typeof record.address !== "string") throw tauriArgError("launch_game", "quickPlay", "missing field `address`");
+    const record = requireStruct(raw, ["kind", "address"], command, "quickPlay");
+    if (typeof record.address !== "string") throw tauriArgError(command, "quickPlay", "missing field `address`");
     return { kind, address: record.address };
   }
-  throw tauriArgError("launch_game", "quickPlay", `unknown variant \`${String(kind)}\`, expected \`singleplayer\` or \`multiplayer\``);
+  throw tauriArgError(command, "quickPlay", `unknown variant \`${String(kind)}\`, expected \`singleplayer\` or \`multiplayer\``);
 }
 
 /** 与后端「校验游戏文件」阶段的检查同序：版本支持这种直达方式，世界文件夹还在，服务器地址合法。 */
@@ -412,6 +433,7 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
   const uuid = optionalStringArg("launch_game", args, "accountUuid");
   const name = optionalStringArg("launch_game", args, "offlineName");
   const offlineFallback = boolArg("launch_game", args, "offlineFallback");
+  const skipPreLaunch = boolArg("launch_game", args, "skipPreLaunch");
   const quickPlay = quickPlayArg(args);
   if ((uuid === null) === (name === null)) throw new IpcError("invalid_argument", "启动需提供 account_uuid 与 offline_name 二者之一");
   // 与后端一样取启动这一刻的游戏目录（启动用的是那一刻的门面快照）。
@@ -449,7 +471,7 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
   const startedAt = Date.now();
   const played = quickPlay !== null && quickPlay.kind === "singleplayer" ? [quickPlay.world_dir_name] : [];
   sessions.set(taskId, { sessionId: taskId, versionId, phase: "loading", startedAt, runningSince: startedAt, hold, gameDir, workingDir, played });
-  logs.set(versionId, { path: `D:/mc/versions/${versionId}/logs/latest.log`, started_at: startedAt, lines: [], omitted: 0, ended: null });
+  openLog(versionId, startedAt);
   const failure = pendingFailure;
   pendingFailure = null;
   try {
@@ -465,8 +487,9 @@ async function launchGame(args: MockArgs): Promise<LaunchedDto> {
       if (index === 0 && offlineAs !== null) {
         pushLines(taskId, versionId, [line("launcher", "warn", `以离线方式进单人：${offlineAs} 本次游戏未验证账户，只能游玩单人游戏`)]);
       }
-      // 降级启动不刷新登录，账户验证类的失败轮不到它；别的阶段的失败照常
-      const skipped = failure !== null && offlineAs !== null && ACCOUNT_FAILURE_CODES.has(failure.code);
+      // 降级启动不刷新登录，账户验证类的失败轮不到它；跳过启动前命令的那一次不会再因它失败；别的阶段的失败照常
+      const skipped =
+        failure !== null && ((offlineAs !== null && ACCOUNT_FAILURE_CODES.has(failure.code)) || (skipPreLaunch && failure.code === "pre_launch_failed"));
       if (failure && !skipped && FAILURE_STAGE[failure.code] === index) {
         pushLines(taskId, versionId, [line("launcher", "error", `启动失败：${failure.message}`)]);
         endLog(versionId, "failed");
@@ -498,7 +521,7 @@ function finishGame(sessionId: string, exitCode: number | null, killed: boolean,
   const occupant = sessions.get(sessionId);
   if (occupant === undefined || occupant.phase !== "running") throw new Error(`mock 里没有运行中的会话 ${sessionId}`);
   const { versionId } = occupant;
-  const log = logs.get(versionId);
+  const log = latestLog(versionId);
   if (log === undefined) throw new Error(`mock 丢了 ${versionId} 的会话日志`);
   const crashed = !killed && exitCode !== 0;
   const outcome: SessionOutcome = killed ? "killed" : crashed ? "crashed" : "exited";
@@ -644,8 +667,31 @@ export function mockPlaySummary(versionId: string): { playtime_min: number; last
 }
 
 export function mockLaunchLog(versionId: string): LaunchLogDto | null {
-  const log = logs.get(versionId);
+  const log = latestLog(versionId);
   return log === undefined ? null : log;
+}
+
+/** 保留着的各局，新的在前。 */
+export function mockLaunchSessions(versionId: string): LaunchSessionDto[] {
+  return (logs.get(versionId) ?? []).map((log) => ({ started_at: log.started_at, ended: log.ended, latest: log.path.endsWith("/latest.log") })).reverse();
+}
+
+/** 开始于 startedAt 的那一局；已被轮换淘汰为 null。 */
+export function mockSessionLog(versionId: string, startedAt: number): LaunchLogDto | null {
+  const log = logs.get(versionId)?.find((l) => l.started_at === startedAt);
+  return log === undefined ? null : log;
+}
+
+/**
+ * 直接放进一个实例保留着的几局日志（旧的在前，最后一份是 latest.log），超出保留份数的从旧的丢起；测试与截图用，
+ * 不经过启动。路径按后端的轮换规则给出。
+ */
+export function seedMockLaunchLogs(versionId: string, sessions: readonly Omit<LaunchLogDto, "path">[]): void {
+  const kept = sessions.slice(-KEEP_SESSION_LOGS);
+  logs.set(
+    versionId,
+    kept.map((log, i) => ({ ...log, path: sessionLogPath(versionId, i === kept.length - 1 ? "latest.log" : `${log.started_at}.log`) })),
+  );
 }
 
 export function mockCrashReport(versionId: string): CrashReportDto | null {
@@ -698,7 +744,7 @@ export function renameMockLaunchRecords(from: string, to: string): void {
     moveKey(book.totals, from, to);
     for (const day of book.days.values()) moveKey(day, from, to);
   }
-  moveKey(logs, from, to, (log) => ({ ...log, path: relocated(log.path, from, to) }));
+  moveKey(logs, from, to, (kept) => kept.map((log) => ({ ...log, path: relocated(log.path, from, to) })));
   moveKey(crashes, from, to, (report) => ({
     ...report,
     log_path: report.log_path === null ? null : relocated(report.log_path, from, to),

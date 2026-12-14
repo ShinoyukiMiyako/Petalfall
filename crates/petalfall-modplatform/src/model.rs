@@ -282,9 +282,9 @@ pub struct SearchQuery {
     pub query: Option<String>,
     /// 资源类型，多个之间为「或」；为空表示 [`ResourceType::DISCOVERABLE`] 全部。
     pub resource_types: Vec<ResourceType>,
-    /// 分类条件，取 Modrinth 的分类键（如 `optimization`）；CurseForge 侧经
-    /// [`crate::category_map`] 换成分类 id，换不到时该次搜索不发往 CurseForge。
-    pub category: Option<String>,
+    /// 分类条件，取 Modrinth 的分类键（如 `optimization`），多个之间为「与」；为空表示不限。
+    /// CurseForge 侧经 [`crate::category_map`] 换成分类 id，有一个换不到时该次搜索不发往 CurseForge。
+    pub categories: Vec<String>,
     /// 目标加载器过滤。多个之间为「或」，两个平台都整份下推。
     pub loaders: Vec<ModLoader>,
     /// 目标游戏版本过滤。多个之间为「或」；CurseForge 单次仅支持一个版本，取列表首个。
@@ -302,7 +302,7 @@ impl Default for SearchQuery {
         Self {
             query: None,
             resource_types: vec![ResourceType::Mod],
-            category: None,
+            categories: Vec::new(),
             loaders: Vec::new(),
             game_versions: Vec::new(),
             sort: SortField::Relevance,
@@ -333,9 +333,9 @@ impl SearchQuery {
         self
     }
 
-    /// 链式设置分类条件（Modrinth 分类键）。
+    /// 链式追加一个分类条件（Modrinth 分类键）。
     pub fn with_category(mut self, category: impl Into<String>) -> Self {
-        self.category = Some(category.into());
+        self.categories.push(category.into());
         self
     }
 
@@ -561,7 +561,7 @@ mod tests {
         assert_eq!(q.limit, 50);
         assert_eq!(q.offset, 100);
         assert_eq!(q.resource_types, vec![ResourceType::Mod]);
-        assert_eq!(q.category, None);
+        assert!(q.categories.is_empty());
     }
 
     #[test]

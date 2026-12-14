@@ -77,6 +77,7 @@ export const FAILURE_CODES = [
   "path_unsupported",
   "spawn_failed",
   "natives_in_use",
+  "pre_launch_failed",
 ] as const;
 export type FailureCode = (typeof FAILURE_CODES)[number];
 
@@ -125,12 +126,20 @@ export interface Session {
  * instance_move：把实例移到其他游戏目录，后端记为 moving，与一切互斥。
  * instance_clone：复制实例，后端记为 cloning；instance_upgrade：升级游戏版本，后端记为 upgrading。这两种写进任务日志时
  * 折成旧种类（见 adapt.ts 的 JOURNAL_KIND），读回时按命令认回。
+ * world_import：从压缩包或文件夹导入存档；world_copy：复制存档到本实例或别的实例，以及切换版本隔离时把存档复制到新位置。
+ * 后端同样记为 backing_up，写进任务日志时分别折成 world_restore、world_backup。
  */
-export const TASK_KINDS = ["game", "loader", "mod", "modpack", "java", "resourcepack", "shader", "datapack", "repair", "world_backup", "world_restore", "modpack_export", "instance_move", "instance_clone", "instance_upgrade"] as const;
+export const TASK_KINDS = ["game", "loader", "mod", "modpack", "java", "resourcepack", "shader", "datapack", "repair", "world_backup", "world_restore", "modpack_export", "instance_move", "instance_clone", "instance_upgrade", "world_import", "world_copy"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
+/** 任务日志里的任务状态。 */
 export const TASK_STATUSES = ["queued", "running", "done", "failed", "cancelled"] as const;
-export type TaskStatus = (typeof TASK_STATUSES)[number];
+export type JournalTaskStatus = (typeof TASK_STATUSES)[number];
+/**
+ * 任务状态。paused 是进行中的下载被玩家暂停：命令还在跑、占着并行名额与实例锁，只是不再下载。暂停只在本次运行内有效，
+ * 写进任务日志时记为 running（见 adapt.ts 的 taskToRecord），重启后与别的进行中任务一样按「关闭时中断」处理。
+ */
+export type TaskStatus = JournalTaskStatus | "paused";
 
 /**
  * 重试与重启后恢复所需的完整入参：重新调用 command，参数为 args 加上这一次调用专用的 taskId。
@@ -158,6 +167,8 @@ export const INSTALL_PHASES = [
   "loader_installer",
   "loader_libraries",
   "loader_processors",
+  "optifine_download",
+  "optifine_patch",
   "verify",
   "template",
   "modpack_download",
@@ -180,10 +191,12 @@ export const INSTALL_PHASES = [
   "modpack_sync_apply",
   "modpack_sync_restore",
   "modpack_sync_resume",
+  "modpack_sync_adopt",
   "foreign_read",
   "foreign_copy",
   "clone_copy",
   "clone_commit",
+  "upgrade_carry",
   "upgrade_backup",
   "upgrade_mods",
 ] as const;
@@ -242,8 +255,12 @@ export interface Task {
   /** 新建、补全实例这类分步任务当前在哪一步；别的任务或还没报第一步时为 null。不落盘：读回的任务都已结束。 */
   phase: TaskPhase | null;
   speedBps: number;
-  /** 这一次尝试开始运行的时刻；排队中、还没开始过为 null。「用时」是 finishedAt 减去它，不含排队等待。 */
+  /** 这一次尝试开始运行的时刻；排队中、还没开始过为 null。「用时」是 finishedAt 减去它再扣掉 pausedMs，不含排队等待与暂停。 */
   startedAt: number | null;
+  /** 这一次尝试已结束的各段暂停共计多少毫秒，正在暂停的这一段不在内（见 pausedAt）。较早写入的任务记录没有这一项，那时还不能暂停，为 0。 */
+  pausedMs: number;
+  /** 正在暂停的这一段从何时开始；没在暂停为 null。不落盘：暂停只在本次运行内有效。 */
+  pausedAt: number | null;
   /** 第几次尝试，从 1 计。 */
   attempt: number;
   error: TaskError | null;

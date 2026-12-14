@@ -62,7 +62,7 @@ function today(): string {
 }
 
 function offline(versionId: string, taskId: string): LaunchArgs {
-  return { taskId, versionId, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null };
+  return { taskId, versionId, accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null };
 }
 
 async function recordEvents() {
@@ -296,11 +296,11 @@ describe("启动 mock", () => {
   });
 
   it("账户必须二选一；参数类型不对是 Tauri 自己的参数错误", async () => {
-    const neither = await rejection(launchGame({ taskId: "t", versionId: "1.21", accountUuid: null, offlineName: null, offlineFallback: false, quickPlay: null } as never));
+    const neither = await rejection(launchGame({ taskId: "t", versionId: "1.21", accountUuid: null, offlineName: null, offlineFallback: false, skipPreLaunch: false, quickPlay: null } as never));
     expect(neither.code).toBe("invalid_argument");
-    const both = await rejection(launchGame({ taskId: "t", versionId: "1.21", accountUuid: "u", offlineName: "Steve", offlineFallback: false, quickPlay: null } as never));
+    const both = await rejection(launchGame({ taskId: "t", versionId: "1.21", accountUuid: "u", offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null } as never));
     expect(both.code).toBe("invalid_argument");
-    const wrongType = await rejection(launchGame({ taskId: "t", versionId: 7, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null } as never));
+    const wrongType = await rejection(launchGame({ taskId: "t", versionId: 7, accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null } as never));
     expect(wrongType.code).toBe("unknown");
     // 被拒的启动不进会话表。
     expect(await launchGame(offline("1.21", "t-ok"))).toEqual({ pid: 4242, offline: false });
@@ -313,7 +313,7 @@ describe("以离线方式进单人 mock", () => {
   const YOZAKURA = "b7c2d3e4f5a64b7c8d9e0f1a2b3c4d5e";
   const WARN_LINE = "以离线方式进单人：Hanami_Walker 本次游戏未验证账户，只能游玩单人游戏";
 
-  const stored = (uuid: string, taskId: string, offlineFallback: boolean): LaunchArgs => ({ taskId, versionId: "1.21", accountUuid: uuid, offlineName: null, offlineFallback, quickPlay: null });
+  const stored = (uuid: string, taskId: string, offlineFallback: boolean): LaunchArgs => ({ taskId, versionId: "1.21", accountUuid: uuid, offlineName: null, offlineFallback, skipPreLaunch: false, quickPlay: null });
 
   /** 用这个账户普通启动一次，在阶段 0 以账户类失败码失败。 */
   async function failWith(code: string, uuid = HANAMI): Promise<void> {
@@ -357,7 +357,7 @@ describe("以离线方式进单人 mock", () => {
   });
 
   it("离线角色名与账户库里的离线账户：offline_account", async () => {
-    const byName = await refusal({ taskId: "t-1", versionId: "1.21", accountUuid: null, offlineName: "Steve", offlineFallback: true, quickPlay: null });
+    const byName = await refusal({ taskId: "t-1", versionId: "1.21", accountUuid: null, offlineName: "Steve", offlineFallback: true, skipPreLaunch: false, quickPlay: null });
     expect(byName.detail).toEqual({ field: "offlineFallback", reason: "offline_account", account: "Steve" });
     expect(byName.message).toBe("Steve 无法以离线方式进单人：离线账户本身不经过验证");
 
@@ -500,11 +500,11 @@ describe("以离线方式进单人 mock", () => {
 
   it("quickPlay 形状不对是 Tauri 自己的参数错误；缺键等于普通启动", async () => {
     for (const quickPlay of ["New World", { kind: "realms", id: "1" }, { kind: "singleplayer" }, { kind: "multiplayer", address: "a", extra: 1 }]) {
-      const error = await rejection(invoke("launch_game", { taskId: "t", versionId: "1.21", accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay }));
+      const error = await rejection(invoke("launch_game", { taskId: "t", versionId: "1.21", accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay }));
       expect(error.code).toBe("unknown");
       expect(error.message).toContain("quickPlay");
     }
-    expect(await invoke("launch_game", { taskId: "t-ok", versionId: "1.21", accountUuid: null, offlineName: "Steve", offlineFallback: false })).toEqual({ pid: 4242, offline: false });
+    expect(await invoke("launch_game", { taskId: "t-ok", versionId: "1.21", accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false })).toEqual({ pid: 4242, offline: false });
     expect(lastMockQuickPlay()).toBeNull();
   });
 });
@@ -637,8 +637,8 @@ describe("Tauri 窗口里", () => {
     expect(await runningGame()).toEqual(running);
     await playStats({ from: "2026-10-01", to: "2026-10-31" });
     expect(vi.mocked(tauriInvoke).mock.calls).toEqual([
-      ["launch_game", { taskId: "t-run", versionId: "1.21", accountUuid: null, offlineFallback: false, offlineName: "Steve", quickPlay: null }],
-      ["launch_game", { taskId: "t-qp", versionId: "1.21", accountUuid: null, offlineFallback: false, offlineName: "Steve", quickPlay: { kind: "multiplayer", address: "play.example" } }],
+      ["launch_game", { taskId: "t-run", versionId: "1.21", accountUuid: null, offlineFallback: false, skipPreLaunch: false, offlineName: "Steve", quickPlay: null }],
+      ["launch_game", { taskId: "t-qp", versionId: "1.21", accountUuid: null, offlineFallback: false, skipPreLaunch: false, offlineName: "Steve", quickPlay: { kind: "multiplayer", address: "play.example" } }],
       ["stop_game", { sessionId: "t-run" }],
       ["running_game", undefined],
       ["play_stats", { range: { from: "2026-10-01", to: "2026-10-31" } }],

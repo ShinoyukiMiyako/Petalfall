@@ -2,11 +2,13 @@
 //!
 //! 两者都以 `sha1(url)` 为文件名（地址变了就是另一个文件），下载走一次 GET、整体校验后原子写入。
 //! 缩略图只接受固定几个图片域名：任意地址都能下的话，这个接口就成了一个替网页去访问任意主机的代理。
+//! 资源介绍正文里的配图主机不限，另走 `body_image`，落点由那边守住。
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use image::ImageFormat;
+use image::{ImageFormat, ImageReader};
 use sha1::{Digest, Sha1};
 
 /// 皮肤下载的时限。
@@ -18,6 +20,10 @@ pub const SKIN_MAX_BYTES: usize = 1024 * 1024;
 pub const THUMB_TIMEOUT: Duration = Duration::from_secs(15);
 /// 单张缩略图的大小上限，挡住把超大文件当图片塞进缓存。
 pub const THUMB_MAX_BYTES: usize = 20 * 1024 * 1024;
+/// 单张缩略图（含介绍配图）宽、高各自的上限（像素）。页面先把整张图解码再缩小，解码要的内存与宽高之积成正比，
+/// 只限文件大小挡不住：几 MB 的 PNG 就能写成几万像素见方，解码要上 GB。8192 见方的 RGBA 是 256 MiB，与卡面图片的
+/// 解码边长上限同一个数。
+pub const THUMB_MAX_SIDE: u32 = 8192;
 /// 缩略图缓存的总量上限，超出按最近使用时间淘汰。
 pub const THUMB_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
 /// 缩略图多久没用就在启动时删掉。
@@ -54,6 +60,13 @@ pub enum ThumbError {
     },
     #[error("{url} 的内容不是 PNG / JPEG / GIF / WebP 图片")]
     NotImage { url: String },
+    #[error("{url} 是 {width}×{height} 像素的图片，宽或高超过 {limit} 像素的上限")]
+    TooManyPixels {
+        url: String,
+        width: u32,
+        height: u32,
+        limit: u32,
+    },
     #[error("读写缩略图缓存 {} 失败", path.display())]
     Io {
         path: PathBuf,
@@ -62,6 +75,20 @@ pub enum ThumbError {
     },
     #[error("写入缩略图缓存失败")]
     Write(#[from] petalfall_base::Error),
+    /// 介绍配图的某一跳不能发：不是 https、带账户信息，或指向局域网与本机地址。
+    #[error("不下载介绍配图 {url}")]
+    Refused {
+        url: String,
+        #[source]
+        reason: petalfall_base::net_guard::HostRefusal,
+    },
+    #[error("介绍配图 {url} 跳转超过 {limit} 次")]
+    TooManyRedirects { url: String, limit: usize },
+    #[error("介绍配图 {url} 在 {seconds} 秒内没有下载完")]
+    TimedOut { url: String, seconds: u64 },
+    /// 同一主机刚有图连不上、超时，这次不再发请求。
+    #[error("主机 {host} 刚才连不上，介绍配图 {url} 暂不下载")]
+    HostUnreachable { url: String, host: String },
 }
 
 /// 40 位小写十六进制的 SHA-1。
@@ -103,6 +130,21 @@ pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+
+/// 图片头里写的宽高，不解码像素；读不出为 None。GIF 的解码器没编进来（`image` 只开了 png、jpeg、webp），按逻辑
+/// 屏幕描述符读：签名之后紧跟两个小端 u16。
+pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if image::guess_format(bytes).ok()? == ImageFormat::Gif {
+        let screen = bytes.get(6..10)?;
+        let side = |at: usize| u32::from(u16::from_le_bytes([screen[at], screen[at + 1]]));
+        return Some((side(0), side(2)));
+    }
+    ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
 }
 
 /// GET 一个地址，正文最多 `max_bytes` 字节（皮肤用 [`SKIN_MAX_BYTES`]）。

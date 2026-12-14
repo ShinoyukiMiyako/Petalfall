@@ -9,7 +9,7 @@ import type { InstanceSummary } from "../domain/adapt";
 import { MAX_PARALLEL_TASKS, TASK_HISTORY_LIMIT } from "../domain/limits";
 import { sameGameDir } from "../domain/paths";
 import type { InstallPhase, Task, TaskKind, TaskPhase, TaskSpec } from "../domain/types";
-import { FINISH_MODPACK_UPDATE_COMMAND, MODPACK_SYNC_ERROR, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND } from "../ipc/modpack-sync";
+import { ADOPT_MODPACK_FILES_COMMAND, FINISH_MODPACK_UPDATE_COMMAND, MODPACK_SYNC_ERROR, ROLLBACK_MODPACK_COMMAND, UPDATE_MODPACK_COMMAND } from "../ipc/modpack-sync";
 import { PACK_SIGNED_ERROR, PUBLISH_PACK_COMMAND, SUBSCRIBE_SIGNED_COMMAND } from "../ipc/pack-signed";
 
 export { PUBLISH_PACK_COMMAND, SUBSCRIBE_SIGNED_COMMAND };
@@ -26,7 +26,12 @@ export interface TaskDraft {
 }
 
 export function isActiveTask(task: Task): boolean {
-  return task.status === "queued" || task.status === "running";
+  return task.status === "queued" || isStartedTask(task);
+}
+
+/** 命令已经发出、还没返回的任务：运行中的与暂停着的。暂停着的照样占着并行名额与后端的实例锁。 */
+export function isStartedTask(task: Pick<Task, "status">): boolean {
+  return task.status === "running" || task.status === "paused";
 }
 
 export function isFinishedTask(task: Task): boolean {
@@ -82,7 +87,12 @@ export function taskDedupeKey(spec: TaskSpec): string {
       return `repair_instance|${String(a.id).toLowerCase()}`;
     case "install_java":
       return `install_java|${String(a.requiredMajor)}`;
+    case UPDATE_JAVA_COMMAND:
+      return `${UPDATE_JAVA_COMMAND}|${String(a.requiredMajor)}`;
     case "install_resource":
+      // 数据包按存档各装一份：同一实例的几个存档是几件事
+      if (typeof a.world === "string") return `install|${String(a.versionId).toLowerCase()}|${String(a.platform)}|${String(a.projectId)}|${a.world}`;
+      return `install|${String(a.versionId).toLowerCase()}|${String(a.platform)}|${String(a.projectId)}`;
     case "install_mod":
     case "install_mods":
       return `install|${String(a.versionId).toLowerCase()}|${String(a.platform)}|${String(a.projectId)}`;
@@ -94,6 +104,7 @@ export function taskDedupeKey(spec: TaskSpec): string {
     case UPDATE_MODPACK_COMMAND:
     case ROLLBACK_MODPACK_COMMAND:
     case FINISH_MODPACK_UPDATE_COMMAND:
+    case ADOPT_MODPACK_FILES_COMMAND:
       return `modpack_sync|${String(a.id).toLowerCase()}`;
     case CLONE_TASK_COMMAND:
       return `clone_instance|${String(a.id).toLowerCase()}|${String(a.newName).toLowerCase()}`;
@@ -137,6 +148,28 @@ export function modFilesBeingUpdated(tasks: readonly Task[], instanceId: string)
   return files;
 }
 
+/** 资源包、光影安装任务装的工程的键：平台与工程标识，与去重键同一口径。 */
+export function packProjectKey(platform: string, projectId: string): string {
+  return `${platform}|${projectId}`;
+}
+
+/**
+ * 一个实例（不分大小写）上活动中的资源包与光影安装任务装的工程（键见 packProjectKey）。资源标签据此把这一行的「更新」画成
+ * 进行中：任务装好、可更新项重查回来之前，同一个工程再点只会撞上去重。
+ */
+export function packProjectsBeingInstalled(tasks: readonly Task[], instanceId: string): Set<string> {
+  const key = instanceId.toLowerCase();
+  const projects = new Set<string>();
+  for (const task of tasks) {
+    if (!isActiveTask(task) || task.instanceId === null || task.instanceId.toLowerCase() !== key) continue;
+    const { command, args } = task.spec;
+    if (command !== "install_resource" || (args.resourceType !== "resource_pack" && args.resourceType !== "shader")) continue;
+    if (typeof args.platform !== "string" || typeof args.projectId !== "string") throw new Error(`install_resource 任务缺少平台或工程：${JSON.stringify(args)}`);
+    projects.add(packProjectKey(args.platform, args.projectId));
+  }
+  return projects;
+}
+
 export function newTask(draft: TaskDraft, now: number): Task {
   return {
     ...draft,
@@ -152,6 +185,8 @@ export function newTask(draft: TaskDraft, now: number): Task {
     phase: null,
     speedBps: 0,
     startedAt: null,
+    pausedMs: 0,
+    pausedAt: null,
     attempt: 1,
     error: null,
     createdAt: now,
@@ -179,6 +214,8 @@ export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
   instance_move: false,
   instance_clone: false,
   instance_upgrade: true,
+  world_import: false,
+  world_copy: false,
 };
 
 /**
@@ -188,7 +225,16 @@ export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
 export const UPGRADE_TASK_COMMAND = "upgrade_instance";
 
 /**
- * 写整个实例目录的命令（新建、导入、从其他启动器导入、补全、升级游戏版本，以及整合包的就地更新、回滚与中断后的收尾）：
+ * 任务行上标出的类别。原版实例的「安装加载器」走升级任务（参数带 addLoader），按玩家做的事归在「加载器」名下；
+ * 任务本身的种类不变，与升级同样排队与互斥。
+ */
+export function shownKind(task: Pick<Task, "kind" | "spec">): TaskKind {
+  return task.spec.command === UPGRADE_TASK_COMMAND && task.spec.args.addLoader === true ? "loader" : task.kind;
+}
+
+/**
+ * 写整个实例目录的命令（新建、导入、从其他启动器导入、补全、升级游戏版本，以及整合包的就地更新、回滚、中断后的收尾与
+ * 改用整合包的配置）：
  * 期间实例算「安装中」，后端的实例锁里它与这个实例上的任何别的事都互斥。
  */
 export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set([
@@ -201,18 +247,25 @@ export const INSTANCE_TASK_COMMANDS: ReadonlySet<string> = new Set([
   UPDATE_MODPACK_COMMAND,
   ROLLBACK_MODPACK_COMMAND,
   FINISH_MODPACK_UPDATE_COMMAND,
+  ADOPT_MODPACK_FILES_COMMAND,
 ]);
 
-/** 整合包就地更新的三条任务命令：任务类别同导入（modpack），入队上下文与界面说法另算，见 modpackTaskOp。 */
-export const MODPACK_SYNC_COMMANDS: ReadonlySet<string> = new Set([UPDATE_MODPACK_COMMAND, ROLLBACK_MODPACK_COMMAND, FINISH_MODPACK_UPDATE_COMMAND]);
+/**
+ * 失败或取消后已下载的文件留给下一次的新建命令：平台与本地整合包导入、首次订阅服务器整合包。后端把核对过的文件留在
+ * 重试位里 7 天，再次安装时先取回。从其他启动器导入只复制本机文件，不在此列。
+ */
+export const KEEPS_DOWNLOADS_COMMANDS: ReadonlySet<string> = new Set(["install_modpack", SUBSCRIBE_SIGNED_COMMAND]);
+
+/** 整合包就地更新的四条任务命令：任务类别同导入（modpack），入队上下文与界面说法另算，见 modpackTaskOp。 */
+export const MODPACK_SYNC_COMMANDS: ReadonlySet<string> = new Set([UPDATE_MODPACK_COMMAND, ROLLBACK_MODPACK_COMMAND, FINISH_MODPACK_UPDATE_COMMAND, ADOPT_MODPACK_FILES_COMMAND]);
 
 /**
  * 整合包任务在界面上算更新还是回滚，不是就地更新的任务为 null。中断后的收尾按方向算：继续完成（complete）是更新，
- * 回到中断前的版本（revert）是回滚。启动入口、取消确认等处都只经它判断，只看命令与参数，重启后从任务日志恢复的任务同样认得。
+ * 回到中断前的版本（revert）是回滚。改用整合包的配置同样取整合包的文件换掉实例里的，算更新。启动入口、取消确认等处都只经它判断，只看命令与参数，重启后从任务日志恢复的任务同样认得。
  */
 export function modpackTaskOp(task: Pick<Task, "spec">): "update" | "rollback" | null {
   const { command, args } = task.spec;
-  if (command === UPDATE_MODPACK_COMMAND) return "update";
+  if (command === UPDATE_MODPACK_COMMAND || command === ADOPT_MODPACK_FILES_COMMAND) return "update";
   if (command === ROLLBACK_MODPACK_COMMAND) return "rollback";
   if (command !== FINISH_MODPACK_UPDATE_COMMAND) return null;
   if (args.mode === "complete") return "update";
@@ -220,8 +273,34 @@ export function modpackTaskOp(task: Pick<Task, "spec">): "update" | "rollback" |
   throw new Error(`${FINISH_MODPACK_UPDATE_COMMAND} 任务的参数 mode 不认识：${JSON.stringify(args.mode)}`);
 }
 
-/** 备份、导出与恢复存档的任务命令；它们都带着 id（实例）与 world（存档文件夹名）两个参数。 */
-export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world", "export_world", "restore_world_backup"]);
+/** 往实例里导入存档的任务命令，带着 id（实例）、source（压缩包或文件夹）与 worlds（来源里选中的存档位置）。 */
+export const IMPORT_WORLDS_COMMAND = "import_worlds";
+
+/**
+ * 复制存档的任务命令，带着 id（源实例）、worlds（存档文件夹名）与 target（目标实例，可以就是源实例）。后端把两边都记为
+ * backing_up，所以目标实例上的存档任务、安装与移动也要等它。
+ */
+export const COPY_WORLDS_COMMAND = "copy_worlds";
+
+/**
+ * 切换版本隔离并把存档复制到新工作目录的任务命令，带着 id（实例）、isolation（新的隔离设置）、worlds（原位置的存档
+ * 文件夹名，可以为空）与 carrySettings（是否连游戏设置一起复制）。复制完才写设置。
+ */
+export const SWITCH_ISOLATION_COMMAND = "switch_isolation";
+
+/**
+ * 动实例存档的任务命令：备份、导出、恢复带着 id 与 world（存档文件夹名）；导入、复制与切换隔离见上面三条，参数不同。
+ * 后端对它们一律记 backing_up，彼此互斥。
+ */
+export const WORLD_TASK_COMMANDS: ReadonlySet<string> = new Set(["backup_world", "export_world", "restore_world_backup", IMPORT_WORLDS_COMMAND, COPY_WORLDS_COMMAND, SWITCH_ISOLATION_COMMAND]);
+
+/** 复制存档到别的实例时目标实例的 id；别的任务、或目标就是源实例（不分大小写）时为 null。 */
+export function copyWorldsTarget(task: Pick<Task, "id" | "instanceId" | "spec">): string | null {
+  if (task.spec.command !== COPY_WORLDS_COMMAND) return null;
+  const target = task.spec.args.target;
+  if (typeof target !== "string") throw new Error(`复制存档任务 ${task.id} 的参数 target 应为字符串`);
+  return task.instanceId !== null && target.toLowerCase() === task.instanceId.toLowerCase() ? null : target;
+}
 
 /**
  * 把实例移到别的游戏目录的任务命令，带着 id（实例）、source（发起时实例所在的游戏目录）与 target（目标游戏目录）三个参数。
@@ -234,6 +313,18 @@ export const MOVE_TASK_COMMAND = "move_instance";
  * 前端让它与同一实例上的一切排开（另一份复制也排队），新实例名上排着的任务（在副本上升级）也等它做完。
  */
 export const CLONE_TASK_COMMAND = "clone_instance";
+
+/**
+ * 发现页「另存为…」的任务命令，带着 folder（玩家选的文件夹）、platform、projectId 与 fileVersionId 四个参数。
+ * 不挂在实例上，也与游戏目录无关。
+ */
+export const SAVE_RESOURCE_COMMAND = "save_resource_file";
+
+/**
+ * 把托管 Java 运行时换成 Mojang 清单上的版本的任务命令，带着 requiredMajor 一个参数。后端按进程的映像路径判断旧版本有没有被使用，
+ * 有就只下载、不替换（结果为 deferred），所以不与任何任务排开。
+ */
+export const UPDATE_JAVA_COMMAND = "update_java";
 
 /**
  * 会报步骤的任务命令（新建、导入整合包、从其他启动器导入、补全、移动、复制与升级实例，导出与就地更新整合包，恢复存档备份）。
@@ -261,12 +352,20 @@ export function sharedSavesKeys(instances: readonly Pick<InstanceSummary, "id" |
 }
 
 /**
+ * 后端按备份看待的任务：存档任务，以及带着共用存档转成隔离的升级（参数里有 carryWorlds）。后者复制共用存档期间，
+ * 共用这份存档的别的实例装数据包、导出整合包都会被拒。
+ */
+function touchesSaves(task: Task): boolean {
+  return WORLD_TASK_COMMANDS.has(task.spec.command) || (task.spec.command === UPGRADE_TASK_COMMAND && task.spec.args.carryWorlds !== undefined);
+}
+
+/**
  * a 与 b 在抢这份存档：存档任务撞上导出整合包（后端只拒勾了存档的导出，这里不拆开导出参数，一律排开）或装数据包，
  * 导出整合包撞上装数据包。两个数据包各写各的，不算。
  */
 function savesConflict(a: Task, b: Task): boolean {
   const dataPack = b.spec.command === "install_resource" && b.spec.args.resourceType === "data_pack";
-  return (dataPack && (WORLD_TASK_COMMANDS.has(a.spec.command) || a.spec.command === "export_modpack")) || (WORLD_TASK_COMMANDS.has(a.spec.command) && b.spec.command === "export_modpack");
+  return (dataPack && (touchesSaves(a) || a.spec.command === "export_modpack")) || (touchesSaves(a) && b.spec.command === "export_modpack");
 }
 
 /** 复制任务要建的新实例的锁键（小写的 newName）；别的任务为 null。 */
@@ -282,8 +381,19 @@ function cloneTargetKey(task: Task): string | null {
  * 或都是存档任务（backing_up 彼此互斥）；或在抢存档（savesConflict）。
  * 复制要建的新实例名与另一个任务挂的实例同名时也排开：在副本上升级排在复制后面，要等副本建好才有实例可升级。
  * 挂在共用存档的两个实例上时只有抢存档一种：实例锁只管各自的实例，后端另外看共用存档的实例有没有在备份、恢复、读写存档。
+ * 复制存档到别的实例时，按挂在目标实例上再比一次：后端两边都占。
  */
 function excludes(a: Task, b: Task, sharedSaves: ReadonlySet<string>): boolean {
+  return occupied(a).some((x) => occupied(b).some((y) => excludesOn(x, y, sharedSaves)));
+}
+
+/** 任务占着的实例，各按一个挂在那里的任务看：复制存档到别的实例时多一份挂在目标上的。 */
+function occupied(task: Task): Task[] {
+  const target = copyWorldsTarget(task);
+  return target === null ? [task] : [task, { ...task, instanceId: target }];
+}
+
+function excludesOn(a: Task, b: Task, sharedSaves: ReadonlySet<string>): boolean {
   if (a.instanceId === null || b.instanceId === null) return false;
   const worldA = WORLD_TASK_COMMANDS.has(a.spec.command);
   const worldB = WORLD_TASK_COMMANDS.has(b.spec.command);
@@ -305,9 +415,9 @@ function excludes(a: Task, b: Task, sharedSaves: ReadonlySet<string>): boolean {
  * （见 sharedSavesKeys），调度时现取：实例的隔离随时能改，从任务日志恢复的任务也没有入队时的实例列表。
  */
 export function tasksToStart(tasks: readonly Task[], sharedSaves: ReadonlySet<string>): Task[] {
-  const free = MAX_PARALLEL_TASKS - tasks.filter((t) => t.status === "running").length;
+  const free = MAX_PARALLEL_TASKS - tasks.filter(isStartedTask).length;
   if (free <= 0) return [];
-  const ahead = tasks.filter((t) => t.status === "running");
+  const ahead = tasks.filter(isStartedTask);
   const start: Task[] = [];
   for (const task of tasks) {
     if (start.length === free) break;
@@ -332,7 +442,7 @@ function update(tasks: readonly Task[], id: string, fn: (task: Task) => Task): T
 
 export function markRunning(tasks: readonly Task[], id: string, now: number): Task[] {
   return update(tasks, id, (t) =>
-    t.status === "queued" ? { ...t, status: "running", progress: 0, bytes: 0, totalBytes: null, doneBytes: 0, transferredBytes: 0, batchTransferred: 0, batchFiles: 0, batchId: null, phase: null, speedBps: 0, startedAt: now } : t,
+    t.status === "queued" ? { ...t, status: "running", progress: 0, bytes: 0, totalBytes: null, doneBytes: 0, transferredBytes: 0, batchTransferred: 0, batchFiles: 0, batchId: null, phase: null, speedBps: 0, startedAt: now, pausedMs: 0, pausedAt: null } : t,
   );
 }
 
@@ -391,7 +501,7 @@ function transferredAfter(task: Task, added: number): number {
  */
 export function applyTaskDownload(tasks: readonly Task[], attemptId: string, event: DownloadSnapshot): Task[] {
   return tasks.map((t) => {
-    if (t.status !== "running" || attemptTaskId(t) !== attemptId) return t;
+    if (!isStartedTask(t) || attemptTaskId(t) !== attemptId) return t;
     const fraction = snapshotFraction(event);
     const byId = sameBatchById(t.batchId, event);
     const sameBatch = byId === null ? event.totalBytes === t.totalBytes && event.total === t.batchFiles && event.bytes >= t.bytes : byId;
@@ -404,7 +514,8 @@ export function applyTaskDownload(tasks: readonly Task[], attemptId: string, eve
       batchTransferred: event.transferred,
       batchFiles: event.total,
       batchId: batchIdOf(event),
-      speedBps: event.speed,
+      // 速度是平滑过的，暂停后还要过一阵才落到 0；暂停着的直接记 0，合计速度不算它
+      speedBps: t.status === "paused" ? 0 : event.speed,
     };
     if (t.phase === null) return { ...counted, progress: sameBatch ? Math.max(t.progress, fraction) : fraction };
     const phase = phaseBatch(t.phase, event, fraction);
@@ -427,6 +538,9 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   loader_installer: 1,
   loader_libraries: 3,
   loader_processors: 6,
+  optifine_download: 2,
+  // 补丁程序要把游戏本体逐个类比对一遍，耗时与 Forge 的处理器相近
+  optifine_patch: 4,
   verify: 2,
   template: 1,
   modpack_download: 2,
@@ -450,10 +564,14 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   modpack_sync_apply: 2,
   modpack_sync_restore: 2,
   modpack_sync_resume: 2,
+  // 覆盖文件要先把整包下到暂存区，同下载新版本的文件
+  modpack_sync_adopt: 10,
   foreign_read: 1,
   foreign_copy: 8,
   clone_copy: 6,
   clone_commit: 1,
+  // 复制存档按文件推进度，与备份打包差不多慢
+  upgrade_carry: 3,
   upgrade_backup: 3,
   upgrade_mods: 8,
 };
@@ -472,7 +590,7 @@ function phaseProgress(phase: TaskPhase, fraction: number): number {
  */
 export function applyTaskPhase(tasks: readonly Task[], attemptId: string, plan: readonly InstallPhase[], index: number): Task[] {
   return tasks.map((t) => {
-    if (t.status !== "running" || attemptTaskId(t) !== attemptId) return t;
+    if (!isStartedTask(t) || attemptTaskId(t) !== attemptId) return t;
     if (!Number.isInteger(index) || index < 0 || index >= plan.length) throw new Error(`任务 ${t.id} 的步骤表只有 ${plan.length} 步，收到了第 ${index} 步`);
     if (t.phase !== null && index <= t.phase.index) throw new Error(`任务 ${t.id} 已在第 ${t.phase.index} 步，又收到了第 ${index} 步`);
     const walked = t.phase === null ? [] : t.phase.plan.slice(0, t.phase.index + 1);
@@ -603,12 +721,12 @@ function withCompositeProgress(task: Task, cursor: CompositeProgress, fraction: 
 }
 
 function runningAttempt(tasks: readonly Task[], attemptId: string): Task | undefined {
-  return tasks.find((t) => t.status === "running" && attemptTaskId(t) === attemptId);
+  return tasks.find((t) => isStartedTask(t) && attemptTaskId(t) === attemptId);
 }
 
 /** 组合任务开始：总量一开始就按全部项的声明大小给出，进度环与总进度不必等第一条进度事件。 */
 export function startComposite(tasks: readonly Task[], attemptId: string, cursor: CompositeProgress): Task[] {
-  return tasks.map((t) => (t.status === "running" && attemptTaskId(t) === attemptId ? withCompositeProgress(t, cursor, 0, t.doneBytes) : t));
+  return tasks.map((t) => (isStartedTask(t) && attemptTaskId(t) === attemptId ? withCompositeProgress(t, cursor, 0, t.doneBytes) : t));
 }
 
 /**
@@ -644,7 +762,7 @@ export function applyCompositeDownload(
     cursor.totalBytes === null
       ? (before + cursor.weights[step] * snapshotFraction(event)) / whole
       : Math.min(1, (before + itemBytes[step]) / whole);
-  const current: Task = { ...withCompositeProgress(task, cursor, fraction, doneBytes), transferredBytes, speedBps: event.speed };
+  const current: Task = { ...withCompositeProgress(task, cursor, fraction, doneBytes), transferredBytes, speedBps: task.status === "paused" ? 0 : event.speed };
   return { tasks: tasks.map((t) => (t === task ? current : t)), cursor: next };
 }
 
@@ -665,19 +783,49 @@ export function taskByAttempt(tasks: readonly Task[], attemptId: string): Task |
   return tasks.find((t) => attemptTaskId(t) === attemptId);
 }
 
+/** 正在暂停的这一段到 now 为止（继续，或暂停着就此结束），时长并进 pausedMs；没在暂停的原样返回。 */
+function endPause(task: Task, now: number): Task {
+  if (task.status !== "paused") return task;
+  if (task.pausedAt === null) throw new Error(`暂停着的任务 ${task.id} 没有暂停起点`);
+  return { ...task, pausedMs: task.pausedMs + (now - task.pausedAt), pausedAt: null };
+}
+
+/** 暂停着的命令也可能就此返回：暂停只停下载，不下载的步骤照常做完。 */
 export function markDone(tasks: readonly Task[], id: string, attempt: number, now: number): Task[] {
   return update(tasks, id, (t) =>
-    t.status === "running" && t.attempt === attempt ? { ...t, status: "done", progress: 1, speedBps: 0, finishedAt: now } : t,
+    isStartedTask(t) && t.attempt === attempt ? { ...endPause(t, now), status: "done", progress: 1, speedBps: 0, finishedAt: now } : t,
   );
 }
 
 export function markFailed(tasks: readonly Task[], id: string, attempt: number, error: { code: string; message: string }, now: number): Task[] {
-  return update(tasks, id, (t) => (t.status === "running" && t.attempt === attempt ? { ...t, status: "failed", speedBps: 0, error, finishedAt: now } : t));
+  return update(tasks, id, (t) => (isStartedTask(t) && t.attempt === attempt ? { ...endPause(t, now), status: "failed", speedBps: 0, error, finishedAt: now } : t));
+}
+
+/**
+ * 这一类任务支不支持暂停：会下载的任务。整合包中断后的收尾只把文件换回去，不下载。启动前补文件不进下载队列，玩家正等着它，
+ * 本就不在这里。
+ */
+export function supportsPause(task: Pick<Task, "kind" | "spec">): boolean {
+  return DOWNLOADS_WHEN_RUNNING[task.kind] && task.spec.command !== FINISH_MODPACK_UPDATE_COMMAND;
+}
+
+/** 此刻能不能暂停：支持暂停、正在运行。 */
+export function canPause(task: Task): boolean {
+  return task.status === "running" && supportsPause(task);
+}
+
+/** 暂停这一次尝试：速度归零，进度与已下载的字节照旧留着；记下暂停的起点，「用时」要扣掉暂停的时长。 */
+export function markPaused(tasks: readonly Task[], id: string, attempt: number, now = Date.now()): Task[] {
+  return update(tasks, id, (t) => (t.status === "running" && t.attempt === attempt ? { ...t, status: "paused", speedBps: 0, pausedAt: now } : t));
+}
+
+export function markResumed(tasks: readonly Task[], id: string, attempt: number, now = Date.now()): Task[] {
+  return update(tasks, id, (t) => (t.status === "paused" && t.attempt === attempt ? { ...endPause(t, now), status: "running" } : t));
 }
 
 /** 命令以 cancelled 返回（运行中被取消），或排队中直接取消。 */
 export function markCancelled(tasks: readonly Task[], id: string, now: number): Task[] {
-  return update(tasks, id, (t) => (isActiveTask(t) ? { ...t, status: "cancelled", speedBps: 0, finishedAt: now } : t));
+  return update(tasks, id, (t) => (isActiveTask(t) ? { ...endPause(t, now), status: "cancelled", speedBps: 0, finishedAt: now } : t));
 }
 
 /**
@@ -708,8 +856,8 @@ export function settledOnRestart(task: Task): boolean {
  * 不在内的：modpack_manifest_invalid，导出整合包也会报它，导出的重试按那一刻盘上的文件重新规划；modpack_corrupt，读盘的
  * 暂时故障也报它，平台的包重新下载正是它的出路；modpack_base_occupied，玩家照原文处理完占着那个版本目录名的版本（改名；
  * 有别的版本继承它时先把它们移走或删掉）之后，原样重试就能成。
- * 其余十个是整合包就地更新的：任务参数里带着确认过的计划摘要、备份 id 或收尾方式，实例与平台的状态变了之后同一份参数只会
- * 再被拒一次，要回到整合包卡重新取计划或处理未完成的那次。隔离关闭、路径别名、空间不足、网络与校验类不在内：玩家改了设置
+ * 其余十一个是整合包就地更新的：任务参数里带着确认过的计划摘要、备份 id、收尾方式或要改用的配置，实例与平台的状态变了之后
+ * 同一份参数只会再被拒一次，要回到整合包卡重新取计划、重新选配置或处理未完成的那次。隔离关闭、路径别名、空间不足、网络与校验类不在内：玩家改了设置
  * 或环境之后原样重试就能成。
  */
 export const REPEATS_ON_RETRY_CODES: ReadonlySet<string> = new Set([
@@ -727,6 +875,7 @@ export const REPEATS_ON_RETRY_CODES: ReadonlySet<string> = new Set([
   MODPACK_SYNC_ERROR.notPlatform,
   MODPACK_SYNC_ERROR.platformUnsupported,
   MODPACK_SYNC_ERROR.protectedPath,
+  MODPACK_SYNC_ERROR.adoptUnavailable,
   "foreign_instance_unsupported",
   PACK_SIGNED_ERROR.linkInvalid,
   PACK_SIGNED_ERROR.needsNewerLauncher,
@@ -749,8 +898,8 @@ export function retryRepeatsReason(task: Pick<Task, "error">): string | null {
   return task.error !== null && REPEATS_ON_RETRY_CODES.has(task.error.code) ? RETRY_REPEATS_REASON : null;
 }
 
-/** Java 运行时装在数据目录里，与游戏目录无关：这些任务的重试不看游戏目录，命令也不带它。 */
-export const GAME_DIR_FREE_COMMANDS: ReadonlySet<string> = new Set(["install_java"]);
+/** Java 运行时装在数据目录里，另存的文件落在玩家选的文件夹里，都与游戏目录无关：这些任务的重试不看游戏目录，命令也不带它。 */
+export const GAME_DIR_FREE_COMMANDS: ReadonlySet<string> = new Set(["install_java", UPDATE_JAVA_COMMAND, SAVE_RESOURCE_COMMAND]);
 
 /**
  * 任务发起时所在的游戏目录；不知道为 null（加上这一项之前写的任务日志）。移动的源目录就是发起时的游戏目录，
@@ -852,6 +1001,8 @@ export function retryTask(tasks: readonly Task[], id: string): Task[] {
     phase: null,
     speedBps: 0,
     startedAt: null,
+    pausedMs: 0,
+    pausedAt: null,
     finishedAt: null,
   };
   return [...tasks.filter((t) => t.id !== id), retried];

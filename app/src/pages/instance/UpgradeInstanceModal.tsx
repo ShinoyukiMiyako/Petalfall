@@ -7,6 +7,10 @@
 //
 // 逐个 Mod 的去留存在这一层，按文件名记；换了目标后选过的那一项不可选时回到默认（见 upgrade-model 的 effectiveChoice）。
 // Mod 列表与每一行都包着 memo：输入副本名称时整个弹窗逐字重渲染，几百行的列表不跟着重画。
+//
+// 实例不隔离时（默认档位下的原版正式版）Mod 与存档和别的实例共用，不能就这样升级：与安装加载器一样列出共用的存档让玩家
+// 勾选（见 CarryWorlds），升级任务先带着它们转成隔离再升级，两种升级方式都是；在副本上升级时转的是副本，原实例不动。
+// 共用文件夹里的原件不动，就地升级时也不另做备份。
 
 import { memo, useCallback, useMemo, useState } from "react";
 import { Spinner } from "../../art/Spinner";
@@ -38,6 +42,8 @@ import { Tag } from "../../ui/Tag";
 import { TextInput } from "../../ui/TextInput";
 import { Toggle } from "../../ui/Toggle";
 import { WarnNote } from "../../ui/WarnNote";
+import { ADD_LOADER_COPY } from "./add-loader-copy";
+import { CarryWorldsPicker, useCarryWorlds } from "./CarryWorlds";
 import { defaultCloneName } from "./CloneInstanceModal";
 import { currentVersionLabel, UPGRADE_COPY } from "./upgrade-copy";
 import {
@@ -64,18 +70,22 @@ export interface UpgradeInstanceModalProps {
   inst: InstanceSummary;
   /** 实例此刻不能升级的原因（与菜单项同一条）；能升级为 undefined。 */
   lockReason: string | undefined;
+  /** 从崩溃页来更新加载器：目标一开始就是当前游戏版本加推荐的加载器版本，并改为就地升级。三样都还能改。 */
+  updateLoader?: boolean;
+  /** 就地升级已入队，随后弹窗关上。改成在副本上升级时不调用：此实例没有变。 */
+  onQueued?: () => void;
   onClose: () => void;
 }
 
 /** 加载器下拉的次序：原版在前，其后同清单里的加载器次序。 */
 const LOADER_KINDS: readonly LoaderKind[] = ["vanilla", "fabric", "quilt", "forge", "neoforge"];
 
-function loaderVersionLabel(version: LoaderVersionDto, recommended: string | null): string {
+export function loaderVersionLabel(version: LoaderVersionDto, recommended: string | null): string {
   if (version.version === recommended) return UPGRADE_COPY.recommendedOption(version.version);
   return version.stable ? version.version : UPGRADE_COPY.betaOption(version.version);
 }
 
-export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInstanceModalProps) {
+export function UpgradeInstanceModal({ inst, lockReason, updateLoader = false, onQueued, onClose }: UpgradeInstanceModalProps) {
   const run = useRunner();
   const actions = useLauncherActions();
   // 副本名称的校验要全部实例名；只订阅名字，别的实例的进度与状态变化不让弹窗重渲染
@@ -90,12 +100,12 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
     manifestProblem = manifest.data.fetch_error;
   }
 
-  const [mcVersion, setMcVersion] = useState<string | null>(null);
+  const [mcVersion, setMcVersion] = useState<string | null>(updateLoader ? inst.mcVersion : null);
   const [loaderPick, setLoaderPick] = useState<LoaderKind | null>(inst.loader);
   const [versionPick, setVersionPick] = useState<LoaderVersionPick | null>(null);
   // 当前就是快照时一开始就列出快照：目标多半也在快照里
   const [showSnapshots, setShowSnapshots] = useState(inst.releaseType === "snapshot");
-  const [cloneFirst, setCloneFirst] = useState(true);
+  const [cloneFirst, setCloneFirst] = useState(!updateLoader);
   const [cloneName, setCloneName] = useState(() => defaultCloneName(inst.name, ids));
   const [choices, setChoices] = useState<ReadonlyMap<string, ModChoice>>(() => new Map());
   const [submitting, setSubmitting] = useState(false);
@@ -116,6 +126,7 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
   const check = heldView(checkGate.view, preview, held);
   if (checkGate.view === "content" && held !== check.shown) setHeld(check.shown);
 
+  const carry = useCarryWorlds(inst);
   const bodyReflow = useReflow<HTMLDivElement>();
 
   const trimmedName = cloneName.trim();
@@ -128,6 +139,7 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
     preview: checkGate.view === "content" ? preview : { status: "loading" },
     cloneFirst,
     nameError,
+    carryWorlds: carry.status,
   });
 
   const choose = useCallback((fileName: string, choice: ModChoice) => {
@@ -136,15 +148,19 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
 
   const submit = async () => {
     if (ready === null) throw new Error("没有预检结果时不能升级");
-    const plan = planFromChoices(ready, choices, cloneFirst ? trimmedName : null);
+    const plan = planFromChoices(ready, choices, cloneFirst ? trimmedName : null, carry.picked);
     setSubmitting(true);
     const outcome = await run(() => actions.upgradeInstance(plan), ACTION_ERROR.upgradeInstance);
     setSubmitting(false);
-    if (outcome.ok) onClose();
+    if (!outcome.ok) return;
+    if (plan.cloneAs === null) onQueued?.();
+    onClose();
   };
 
-  const listed = listedVersions(versions, showSnapshots, [inst.mcVersion, mcVersion]);
-  const versionOptions: SelectOption<string>[] = listed.map((v) => ({ value: v.id, label: v.id === inst.mcVersion ? UPGRADE_COPY.currentOption(v.id) : v.id }));
+  const listed = listedVersions(versions, showSnapshots, [inst.mcVersion, mcVersion]).map((v) => v.id);
+  // 更新加载器时目标一开始就是当前版本，清单还没读到、读不出来或没收录它时也要列得出来
+  if (mcVersion !== null && !listed.includes(mcVersion)) listed.unshift(mcVersion);
+  const versionOptions: SelectOption<string>[] = listed.map((id) => ({ value: id, label: id === inst.mcVersion ? UPGRADE_COPY.currentOption(id) : id }));
   const loaderOptions: SelectOption<LoaderKind>[] = LOADER_KINDS.map((kind) => {
     const supported = kind === "vanilla" || selected === undefined || selected.loaders.includes(kind);
     return supported
@@ -154,11 +170,11 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
   const recommended = available === undefined ? null : recommendedLoaderVersion(available);
   const loaderVersionOptions: SelectOption<string>[] = available === undefined ? [] : available.map((v) => ({ value: v.version, label: loaderVersionLabel(v, recommended) }));
   const downgrade = mcVersion !== null && isDowngrade(versions, inst.mcVersion, mcVersion);
-  const blockers = check.shown === null ? [] : blockersFor(check.shown, cloneFirst);
+  const blockers = check.shown === null ? [] : blockersFor(check.shown, cloneFirst, carry.carrying);
 
   // 副本名称逐字输入时这一层每次都重渲染：面板只在会改变布局的状态变了时才量尺寸、形变（Mod 列表几百行时一次强制布局不便宜）
   const shownKey = check.shown === null ? "none" : `${check.shown.target.mc_version}:${check.shown.target.loader}:${check.shown.target.loader_version}:${check.shown.mods.length}`;
-  const layoutKey = [manifest.status, manifestProblem !== null, loader, loaderVersions.status === "error", downgrade, cloneFirst, nameError === null, check.view, check.failed, blockers.length, shownKey].join("|");
+  const layoutKey = [manifest.status, manifestProblem !== null, loader, loaderVersions.status === "error", downgrade, cloneFirst, nameError === null, check.view, check.failed, blockers.length, shownKey, carry.layoutKey].join("|");
 
   const footer = (
     <>
@@ -264,14 +280,24 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
                 <TextInput value={cloneName} onChange={setCloneName} />
               </Field>
             ) : (
-              <p key="backup" className={styles.hint}>
-                {check.shown === null ? UPGRADE_COPY.backupPending : UPGRADE_COPY.backup(check.shown.worlds.length, check.shown.saves_bytes)}
-              </p>
+              // 转隔离时不备份：共用文件夹里的原件就是升级前的那一份
+              !carry.carrying && (
+                <p key="backup" className={styles.hint}>
+                  {check.shown === null ? UPGRADE_COPY.backupPending : UPGRADE_COPY.backup(check.shown.worlds.length, check.shown.saves_bytes)}
+                </p>
+              )
             )}
           </Appear>
           <p className={styles.hint}>{UPGRADE_COPY.extras}</p>
           <Appear>{inst.modpack !== null && <WarnNote key="modpack">{UPGRADE_COPY.modpack}</WarnNote>}</Appear>
         </section>
+
+        {carry.carrying && (
+          <section className={styles.block}>
+            <SectionTitle level={3}>{UPGRADE_COPY.worldsLabel}</SectionTitle>
+            <CarryWorldsPicker carry={carry} hint={cloneFirst ? ADD_LOADER_COPY.worldsHintCopy : UPGRADE_COPY.worldsHint} />
+          </section>
+        )}
 
         <Appear>
           {(target !== null || checking) && (
@@ -312,7 +338,8 @@ export function UpgradeInstanceModal({ inst, lockReason, onClose }: UpgradeInsta
                             ))}
                           </ul>
                         )}
-                        {check.shown.mods.length === 0 && check.shown.blockers.length === 0 && (
+                        {/* 拦着的时候多半没查 Mod；不隔离而要转隔离时没查的是共用的，转过去之后实例自己的文件夹里没有 Mod */}
+                        {check.shown.mods.length === 0 && blockers.length === 0 && (
                           <p key="no-mods" className={styles.hint}>
                             {UPGRADE_COPY.noMods}
                           </p>

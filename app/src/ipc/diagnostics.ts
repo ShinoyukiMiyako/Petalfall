@@ -142,6 +142,28 @@ export const lastCrash = (versionId: string): Promise<CrashReportDto | null> => 
 /** 该实例最近一次启动的日志；从没启动过为 null。 */
 export const lastLaunchLog = (versionId: string): Promise<LaunchLogDto | null> => invoke<LaunchLogDto | null>("last_launch_log", { versionId });
 
+/** 保留着的一局启动日志。 */
+export interface LaunchSessionDto {
+  /** 会话开始的 Unix 毫秒，读这一局的日志凭它指定。 */
+  started_at: number;
+  /** 会话还在进行、或启动器在会话中途退出时为 null。 */
+  ended: { at: number; outcome: SessionOutcome } | null;
+  /** 这一局是不是 lastLaunchLog 读的 latest.log。 */
+  latest: boolean;
+}
+
+/**
+ * 该实例保留着的各局启动日志（至多 5 局），新的在前；从没启动过为空。latest.log 在列时排第一、latest 为 true，
+ * 它不存在或头部读不懂时不列，第一项就是一份归档。
+ */
+export const listLaunchLogs = (versionId: string): Promise<LaunchSessionDto[]> => invoke<LaunchSessionDto[]>("list_launch_logs", { versionId });
+
+/** 开始于 startedAt 的那一局的启动日志；那一局已被较新的启动轮换淘汰时为 null。 */
+export const launchLog = (versionId: string, startedAt: number): Promise<LaunchLogDto | null> => invoke<LaunchLogDto | null>("launch_log", { versionId, startedAt });
+
+/** 在资源管理器里定位一局启动日志；startedAt 为 null 时是最近一次启动的那份。文件已不在时报 invalid_argument（reason 为 launch_log_missing）。 */
+export const revealLaunchLog = (versionId: string, startedAt: number | null): Promise<void> => invoke<void>("reveal_launch_log", { versionId, startedAt });
+
 /** 把一条前端诊断写进启动器日志文件，不弹任何界面。没有附加字段时传 {}。 */
 export const logDiagnostic = (level: DiagnosticLevel, message: string, fields: Record<string, unknown>): Promise<void> =>
   invoke<void>("log_diagnostic", { level, message, fields });

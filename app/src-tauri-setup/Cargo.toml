@@ -20,7 +20,7 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 # 次版本与 package.json 里的 @tauri-apps/plugin-dialog 配对，tauri 构建会比对两边的主次版本，这里与启动器保持同一写法。
-tauri-plugin-dialog = "~2.7"
+tauri-plugin-dialog = "~2.9"
 # 失败页的问题反馈和协议页的源代码链接要交给系统浏览器。
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
@@ -37,9 +37,9 @@ semver = "1"
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
-# 与启动器同版本：Tauri 没有暴露浏览器加速键的开关，只能直接调 WebView2 的设置接口。
-webview2-com = "0.38.2"
-windows-core = "0.61"
+# 关闭浏览器加速键直接调 WebView2 的设置接口。版本与启动器一致，跟着 Cargo.lock 里 wry 所用的走。
+webview2-com = "0.39.1"
+windows-core = "0.62"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Globalization",

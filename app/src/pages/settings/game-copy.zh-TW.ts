@@ -14,7 +14,7 @@ export const JAVA_COPY = {
   subtitle: "適用於設為「自動選擇」的實例，個別實例仍可單獨指定",
   rescan: "重新掃描",
   autoDownload: "自動下載 Java",
-  autoDownloadDesc: "啟動時若缺少相符的執行環境，將自動下載對應版本",
+  autoDownloadDesc: "啟動時若缺少相符的執行環境，將自動下載對應版本。託管的 Java 有新版本時，將在遊戲未執行時自動更新",
   defaultJava: "預設 Java",
   auto: "自動選擇",
   recommended: "建議",
@@ -50,6 +50,12 @@ export const JAVA_COPY = {
   majorUsers: (n: number) => `${n} 個實例需要`,
   noMajors: "目前沒有實例用到需要下載的 Java。建立實例後，此處將列出這些實例所需的主要版本。",
   enqueued: (major: number) => `已加入下載佇列：Java ${major}`,
+  updatesTitle: "可更新的託管 Java",
+  updatesDesc: "新版本下載完成並確認可執行後，才會取代目前的版本",
+  versionChange: (from: string, to: string) => `${from} → ${to}`,
+  update: "更新",
+  updateEnqueued: (major: number) => `已加入下載佇列：更新 Java ${major}`,
+  updatesFailed: "無法檢查 Java 更新",
   add: "新增 Java",
   added: (major: number) => `已新增 Java ${major}`,
   addedBody: (vendor: string, version: string) => `${vendor} ${version}`,
@@ -104,6 +110,15 @@ export const ISOLATION_COPY = {
   setting: "隔離等級",
   note: "既有實例的存檔不會移動。",
   recommended: "建議",
+  confirmTitle: "變更隔離等級？",
+  confirmIsolated: (count, saves) =>
+    count === 1
+      ? `1 個實例將改用自己的資料夾，${saves} 中的存檔在該實例中將不再顯示。原有存檔不會移動，需要時可在該實例的存檔卡中匯入。`
+      : `${count} 個實例將改用各自的資料夾，${saves} 中的存檔在這些實例中將不再顯示。原有存檔不會移動，需要時可在這些實例的存檔卡中匯入。`,
+  confirmShared: (count) =>
+    count === 1 ? "1 個實例將改用共用的 .minecraft，該實例資料夾中的 config 與遊戲設定將不再生效。" : `${count} 個實例將改用共用的 .minecraft，這些實例資料夾中的 config 與遊戲設定將不再生效。`,
+  confirmBody: (sentences) => sentences.join(""),
+  confirmLabel: "變更等級",
 } satisfies Copy<typeof zh.ISOLATION_COPY>;
 
 export const ISOLATION_LEVEL = {
@@ -186,6 +201,53 @@ export const HIDDEN_VERSIONS_TEXT = {
   cleaned: (count: number) => `已清理 ${count} 個相依版本`,
   cleanedBody: (bytes: number) => `${formatBytes(bytes)} 已移至資源回收筒`,
 } satisfies Copy<typeof zh.HIDDEN_VERSIONS_TEXT>;
+
+// ---------------------------------------------------------------- 磁碟使用量
+
+export const DISK_USAGE_TEXT = {
+  title: "磁碟使用量",
+  subtitle: `目前遊戲目錄與${APP_NAME_ZH_TW}本身檔案佔用的空間`,
+  recalc: "重新計算",
+  readFailed: "無法統計磁碟使用量",
+  total: (bytes: number) => `共 ${formatBytes(bytes)}`,
+  gameDirTitle: "遊戲目錄",
+  instances: (count: number) => `實例（${count} 個）`,
+  baseVersions: "相依版本",
+  libraries: "程式庫",
+  assets: "資源檔案",
+  other: "其他檔案",
+  otherNote: "未開啟版本隔離的實例共用的存檔與 Mod，以及記錄檔、截圖等，計入其他檔案",
+  instancesTitle: "實例",
+  instancesShowAll: (count: number) => `顯示全部 ${count} 個`,
+  instancesShowLess: "收合",
+  launcherTitle: `${APP_NAME_ZH_TW}的檔案`,
+  java: "Java",
+  worldBackups: "存檔備份",
+  cache: "快取",
+  unusedTitle: "不再使用的檔案",
+  unusedDesc: "沒有任何版本使用的程式庫與資源檔案，包括其他啟動器安裝的版本",
+  unusedSome: (files: number, bytes: number) => `${files} 個檔案，共 ${formatBytes(bytes)}`,
+  unusedNone: "沒有不再使用的檔案",
+  clean: "清理",
+  nothingToClean: "沒有可清理的檔案",
+  unresolvedReason: "部分版本無法判斷使用哪些檔案，暫時無法清理",
+  busyReason: "有遊戲正在執行，或有實例正在安裝、移動或複製，結束後才能清理",
+  unresolvedTitle: "無法判斷哪些檔案不再使用",
+  unresolvedVersionJson: (id: string) => `「${id}」：無法讀取版本 JSON`,
+  unresolvedMissingParent: (id: string) => `「${id}」：繼承的版本遺失，請先在「相依版本」中清理此版本`,
+  unresolvedFiles: (id: string) => `「${id}」：無法讀取繼承的版本或資源索引已損毀`,
+  unresolvedMore: (count: number) => `另有 ${count} 個版本`,
+  unresolvedTail: "請修復或刪除這些版本後重新計算。",
+  confirmTitle: "清理不再使用的檔案？",
+  confirmBody: (files: number, bytes: number) => `將刪除 ${files} 個程式庫與資源檔案，共 ${formatBytes(bytes)}。這些檔案不會移至資源回收筒，之後安裝或啟動需要時將重新下載。如有其他遊戲目錄以目錄連接點共用此處的程式庫與資源檔案，該目錄中的版本使用的檔案同樣將被刪除。`,
+  confirmLabel: (files: number) => `清理 ${files} 個檔案`,
+  cleanFailed: "無法清理不再使用的檔案",
+  cleaned: (files: number) => `已清理 ${files} 個檔案`,
+  cleanedBody: (bytes: number) => `已釋放 ${formatBytes(bytes)}`,
+  cleanedWithFailures: (bytes: number, failed: number) => `已釋放 ${formatBytes(bytes)}。${failed} 個檔案無法刪除，已略過`,
+  notCleaned: "未清理任何檔案",
+  notCleanedBody: "部分版本無法判斷使用哪些檔案",
+} satisfies Copy<typeof zh.DISK_USAGE_TEXT>;
 
 // ---------------------------------------------------------------- 插件
 

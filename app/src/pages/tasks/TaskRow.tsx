@@ -6,7 +6,7 @@ import type { Task, TaskStatus } from "../../domain/types";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useDisplayCount, useDisplaySpeed } from "../../lib/progress-display";
 import { cx } from "../../lib/util";
-import { isActiveTask, isPhasedTask, progressTrack, settledOnRestart, stageProgress } from "../../state/tasks";
+import { isActiveTask, isPhasedTask, progressTrack, settledOnRestart, shownKind, stageProgress, supportsPause } from "../../state/tasks";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { ListRow } from "../../ui/ListRow";
@@ -36,9 +36,9 @@ function KindTile({ task, active }: { task: Task; active: boolean }) {
       className={styles.tile}
       data-active={active ? "" : undefined}
       role="img"
-      aria-label={TASKS_COPY.row.tileLabel(TASK_KIND_LABEL[task.kind], taskStatusLabel(task))}
+      aria-label={TASKS_COPY.row.tileLabel(TASK_KIND_LABEL[shownKind(task)], taskStatusLabel(task))}
     >
-      <Icon name={KIND_ICON[task.kind]} size={20} />
+      <Icon name={KIND_ICON[shownKind(task)]} size={20} />
       {badge !== undefined && (
         <span className={styles.badge} data-tone={badge.tone}>
           <Icon name={badge.icon} size={12} />
@@ -81,9 +81,16 @@ function TaskMeta({ task, context }: { task: Task; context: TaskMetaContext }) {
  */
 function StageBar({ task }: { task: Task }) {
   const stage = stageProgress(task);
+  // 暂停着不画不定进度：不下载的步骤可能还在做完，但这一行写着已暂停，横扫的光带与它说的相反
   const gate = useLoadingGate(task.status === "running" && stage.value === null);
   const value = task.status === "queued" ? 0 : gate.view === "skeleton" ? null : stage.value === null ? 0 : stage.value;
   return <ProgressBar className={styles.stageBar} value={value} size="sm" track={stage.track} label={TASKS_COPY.row.stageLabel(task.title)} />;
+}
+
+/** 进度条的色调：排队中是静态空轨道；暂停着用 warn，与运行中的强调色分开，一眼看出这条停着。 */
+function barTone(task: Task): "accent" | "warn" | "muted" {
+  if (task.status === "queued") return "muted";
+  return task.status === "paused" ? "warn" : "accent";
 }
 
 export interface TaskRowProps {
@@ -101,14 +108,20 @@ export interface TaskRowProps {
   /** 「查看这些文件」此刻被挡住的原因（见 retryBlockedReason）；不含断网：清单里看文件、认领文件不用联网，重新安装时另有断网提示。不挡为 undefined。 */
   viewBlockedReason: string | undefined;
   onCancel(): void;
+  /** 暂停运行中的任务；只有能暂停的（canPause）才有这个按钮。 */
+  onPause(): void;
+  onResume(): void;
   onRetry(): void;
   /** 打开需要手动下载的文件清单；只有以这个原因失败的任务才有入口。 */
   onViewBlocked(): void;
   onViewInstance(): void;
 }
 
-export function TaskRow({ task, finishing, meta, hasInstance, retryBlocked, viewBlockedReason, onCancel, onRetry, onViewBlocked, onViewInstance }: TaskRowProps) {
+export function TaskRow({ task, finishing, meta, hasInstance, retryBlocked, viewBlockedReason, onCancel, onPause, onResume, onRetry, onViewBlocked, onViewInstance }: TaskRowProps) {
   const active = isActiveTask(task) || finishing;
+  // 暂停与继续是同一个位置上的两种样子。这个位置与百分数槽一样从排队起就占着（排队时不可见），收尾期跟着取消键留位置灰：
+  // 轮到运行、暂停、继续、完成时尾部都不变宽
+  const pausable = supportsPause(task);
   const viewInstance = hasInstance && (
     <Button variant="ghost" size="sm" iconRight="arrow-right" onClick={onViewInstance}>
       {TASKS_COPY.row.viewInstance}
@@ -126,7 +139,7 @@ export function TaskRow({ task, finishing, meta, hasInstance, retryBlocked, view
             {task.title}
           </span>
           <Tag size="sm" tone="outline">
-            {TASK_KIND_LABEL[task.kind]}
+            {TASK_KIND_LABEL[shownKind(task)]}
           </Tag>
           {task.status === "failed" && (
             <Tag size="sm" tone="danger">
@@ -142,7 +155,7 @@ export function TaskRow({ task, finishing, meta, hasInstance, retryBlocked, view
             // 排队中给静态空轨道，不用不定进度：一屏几十条循环光带会让同屏动画失控
             <ProgressBar
               value={task.status === "queued" ? 0 : task.progress}
-              tone={task.status === "queued" ? "muted" : "accent"}
+              tone={barTone(task)}
               size="sm"
               track={progressTrack(task)}
               label={TASKS_COPY.row.progressLabel(task.title)}
@@ -161,6 +174,17 @@ export function TaskRow({ task, finishing, meta, hasInstance, retryBlocked, view
               <span className={styles.pct} aria-hidden="true" />
             ) : (
               <SmoothPercent className={styles.pct} value={task.progress} track={progressTrack(task)} />
+            ))}
+          {active &&
+            pausable &&
+            (task.status === "queued" ? (
+              <span className={styles.slotReserved} aria-hidden="true">
+                <IconButton icon="pause" label={TASKS_COPY.row.pause} size="sm" disabled onClick={onPause} />
+              </span>
+            ) : task.status === "paused" ? (
+              <IconButton icon="play" label={TASKS_COPY.row.resume} size="sm" onClick={onResume} />
+            ) : (
+              <IconButton icon="pause" label={TASKS_COPY.row.pause} size="sm" disabled={finishing} focusableWhenDisabled onClick={onPause} />
             ))}
           {/* 收尾期任务已经完成：取消键留在原位、尾部不变宽，但不可用，读屏不会听到一个点了没反应的操作；
               焦点可能正停在它上面，所以保持可聚焦，不用原生禁用把焦点丢回页面开头 */}

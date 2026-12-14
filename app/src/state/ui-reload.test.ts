@@ -1,4 +1,4 @@
-// 换语言要重新加载界面：有任务进行中、游戏在加载或运行时挡住，结束了就放行。
+// 换语言要重新加载界面：有任务进行中、游戏在加载或运行、启动器更新在下载或安装时挡住，结束了就放行。
 import { describe, expect, it } from "vitest";
 import type { Task } from "../domain/types";
 import { sessionExited, sessionLaunched, startSession, type SessionState } from "./session";
@@ -15,21 +15,27 @@ const crashed = sessionExited(running, { versionId: "生存", crashed: true, kil
 
 describe("重新加载界面的阻挡原因", () => {
   it("什么都没在跑时可以重新加载", () => {
-    expect(uiReloadBlocker({ tasks: [], sessions: [] })).toBeNull();
+    expect(uiReloadBlocker({ tasks: [], sessions: [] }, false)).toBeNull();
   });
 
   it("任务排队或运行中挡住，完成、失败、取消之后放行", () => {
-    for (const status of ["queued", "running"] as const) expect(uiReloadBlocker({ tasks: [{ ...task, status }], sessions: [] })).toBe("tasks");
-    for (const status of ["done", "failed", "cancelled"] as const) expect(uiReloadBlocker({ tasks: [{ ...task, status }], sessions: [] })).toBeNull();
+    for (const status of ["queued", "running"] as const) expect(uiReloadBlocker({ tasks: [{ ...task, status }], sessions: [] }, false)).toBe("tasks");
+    for (const status of ["done", "failed", "cancelled"] as const) expect(uiReloadBlocker({ tasks: [{ ...task, status }], sessions: [] }, false)).toBeNull();
   });
 
   it("任一局游戏在加载或运行时挡住，退出与崩溃之后放行", () => {
-    expect(uiReloadBlocker({ tasks: [], sessions: [loading] })).toBe("game");
-    expect(uiReloadBlocker({ tasks: [], sessions: [stopped, running] })).toBe("game");
-    expect(uiReloadBlocker({ tasks: [], sessions: [stopped, crashed] })).toBeNull();
+    expect(uiReloadBlocker({ tasks: [], sessions: [loading] }, false)).toBe("game");
+    expect(uiReloadBlocker({ tasks: [], sessions: [stopped, running] }, false)).toBe("game");
+    expect(uiReloadBlocker({ tasks: [], sessions: [stopped, crashed] }, false)).toBeNull();
+  });
+
+  it("启动器更新进行中挡住；另有任务或游戏时先报那一样", () => {
+    expect(uiReloadBlocker({ tasks: [], sessions: [] }, true)).toBe("update");
+    expect(uiReloadBlocker({ tasks: [], sessions: [running] }, true)).toBe("game");
+    expect(uiReloadBlocker({ tasks: [{ ...task, status: "running" }], sessions: [] }, true)).toBe("tasks");
   });
 
   it("任务与游戏都在时报任务", () => {
-    expect(uiReloadBlocker({ tasks: [{ ...task, status: "running" }], sessions: [running] })).toBe("tasks");
+    expect(uiReloadBlocker({ tasks: [{ ...task, status: "running" }], sessions: [running] }, false)).toBe("tasks");
   });
 });

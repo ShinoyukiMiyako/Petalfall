@@ -13,7 +13,7 @@ import { lastCrash, type CrashClueDto, type CrashReportDto } from "../../ipc/dia
 import { IpcError } from "../../ipc/errors";
 import type { InstanceDto } from "../../ipc/instances";
 import { GAME_EXIT_EVENT, launchGame } from "../../ipc/launch";
-import type { InstalledMod } from "../../ipc/mods";
+import type { DependencyRepairPlan, InstalledMod } from "../../ipc/mods";
 import { mockInvoke, resetMocks } from "../../ipc/mock";
 import { setMockGpuAdapters } from "../../ipc/mock/handlers/java";
 import { endMockGame, mockCrashReport, setMockLaunchWarnings } from "../../ipc/mock/handlers/launch";
@@ -94,7 +94,7 @@ async function open(tab: InstanceTab, id = ID) {
 
 /** 在假后端里跑一局，以 exitCode 崩掉；崩溃报告由 mock 按会话日志与退出码生成。 */
 async function crashWith(exitCode: number) {
-  await launchGame({ taskId: `t-${exitCode}`, versionId: ID, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null });
+  await launchGame({ taskId: `t-${exitCode}`, versionId: ID, accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null });
   vi.setSystemTime(NOW - 60_000);
   endMockGame(exitCode, 30 * 60_000);
   vi.setSystemTime(NOW);
@@ -733,6 +733,114 @@ describe("崩溃诊断：JVM 参数被拒", () => {
   });
 });
 
+describe("崩溃诊断：安装缺少的前置", () => {
+  const INSTALL = "安装缺少的前置";
+  const PLAN: DependencyRepairPlan = {
+    targets: [{ platform: "modrinth", project_id: "YL57xq9U", version_id: "iris-v1", file_name: "iris.jar", title: "Iris", download_bytes: 1_048_576 }],
+    items: [
+      {
+        version: {
+          version_id: "cloth-v1",
+          project_id: "9s6osm5g",
+          platform: "modrinth",
+          name: "Cloth Config",
+          version_number: "11.0",
+          release_channel: "release",
+          game_versions: [ID],
+          loaders: ["fabric"],
+          file_name: "cloth-config-11.jar",
+          file_size: 1_048_576,
+          sha1: null,
+          download_url: null,
+          date_published: "",
+          dependencies: [],
+        },
+        title: "Cloth Config",
+        icon_url: null,
+        required_by: "YL57xq9U",
+        already_satisfied: false,
+      },
+    ],
+    skipped: [],
+    unresolved: [],
+  };
+  const EMPTY: DependencyRepairPlan = { targets: [], items: [], skipped: [], unresolved: [{ id: "cloth-config", required_by: ["iris.jar"], reason: "local_dependent" }] };
+
+  async function openMissing(detail: string | null) {
+    await crashWith(1);
+    ipc.overrides.set("last_crash", (args) => {
+      const base = mockCrashReport(String(args.versionId));
+      if (base === null) throw new Error("mock 里应有崩溃报告");
+      const report: CrashReportDto = {
+        ...base,
+        diagnoses: [{ category: "missing_dependency", summary: "", advice: "", detail, matched: "Incompatible mods found!", line: 9, context: [], source: "session_log" }],
+      };
+      return report;
+    });
+    await open("crash");
+  }
+
+  function dialog(): HTMLElement {
+    const el = document.querySelector<HTMLElement>('[data-sk-modal-layer]:not([data-exiting]) [role="dialog"]');
+    if (el === null) throw new Error("没有打开的对话框");
+    return el;
+  }
+
+  function dialogButton(name: string): HTMLButtonElement {
+    const found = [...dialog().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === name);
+    if (found === undefined) throw new Error(`对话框里没有按钮「${name}」`);
+    return found;
+  }
+
+  const repairTasks = () => launcher.state.tasks.filter((t) => t.spec.command === "install_mods");
+
+  it("算得出来：确认框列出前置，确认后入队补装，这一行变完成态", async () => {
+    ipc.overrides.set("plan_dependency_repair", () => PLAN);
+    ipc.overrides.set("install_mod", () => new Promise(() => undefined));
+    await openMissing("cloth-config");
+    click(button(INSTALL));
+    await flush();
+    expect(callsOf(ipc, "plan_dependency_repair")).toEqual([{ versionId: ID }]);
+    expect(textOf(dialog())).toContain("Cloth Config");
+    click(dialogButton("安装"));
+    await flush();
+    expect(repairTasks().map((t) => t.spec.args)).toMatchObject([{ versionId: ID, depRepair: true, items: [{ projectId: "YL57xq9U", modVersionId: "iris-v1" }] }]);
+    expect(text()).toContain("已加入下载队列，安装完成后下次启动生效");
+    expect(buttons(INSTALL)).toHaveLength(0);
+  });
+
+  it("没有能自动安装的：确认键换成搜索，带着日志点名的 id 去发现页", async () => {
+    ipc.overrides.set("plan_dependency_repair", () => EMPTY);
+    await openMissing("cloth-config");
+    click(button(INSTALL));
+    await flush();
+    expect(textOf(dialog())).toContain("缺少的前置均无法自动安装。");
+    click(dialogButton("搜索 cloth-config"));
+    await flush();
+    expect(nav.route).toMatchObject({ page: "discover", kind: "mod", query: "cloth-config", forInstance: ID });
+    expect(repairTasks()).toEqual([]);
+  });
+
+  it("计划算不出来（离线）、日志也没点名：写明原因，确认键去发现页但不带关键词；取消时这一行还在", async () => {
+    ipc.overrides.set("plan_dependency_repair", () => {
+      throw new IpcError("network_failed", "网络请求失败");
+    });
+    await openMissing(null);
+    click(button(INSTALL));
+    await flush();
+    expect(textOf(dialog())).toContain("未能计算需要安装的前置：网络请求失败");
+    click(dialogButton("关闭"));
+    await flush();
+    expect(nav.route).toMatchObject({ page: "instance", tab: "crash" });
+
+    click(button(INSTALL));
+    await flush();
+    click(dialogButton("在发现页查找"));
+    await flush();
+    expect(nav.route).toEqual({ page: "discover", kind: "mod", forInstance: ID });
+  });
+});
+
 describe("崩溃诊断：Java 无法建立本机连接", () => {
   it("线索卡照常画出解释与命中行，一键尝试只有对照完整日志，点了去日志页", async () => {
     await crashWith(1);
@@ -1058,7 +1166,7 @@ describe("崩溃诊断：改用独立显卡", () => {
     expect(toasts()).toContainEqual([
       "success",
       "已改用独立显卡",
-      "下次启动游戏时将使用 NVIDIA GeForce RTX 4060 Laptop GPU。如需改回，请查看设置 Java 分区的「显卡」。",
+      "下次启动游戏时将使用 NVIDIA GeForce RTX 4060 Laptop GPU。如需改回，请查看设置 Java 分区的「显卡」",
     ]);
     expect(text()).toContain("已改用独立显卡，下次启动生效");
     expect(buttons("改用独立显卡")).toHaveLength(0);

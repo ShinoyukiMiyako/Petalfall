@@ -12,13 +12,15 @@
 //! - 磁盘缓存：选中材质源后把目录引用到的方块面、必抽名单与皮肤一次抽到 `<缓存目录>/vanilla-art/<版本>/`。
 //! - 全景：只认一张固定哈希的资源对象，直接从 `assets/objects` 读。
 //! - 远程皮肤、披风与缩略图：按 `sha1(url)` 缓存在 `<缓存目录>/skins`、`<缓存目录>/capes`、`<缓存目录>/thumbs`。
-//!   披风只认 64 × 32。
+//!   披风只认 64 × 32。资源介绍正文里的配图主机不限（见 `body_image`），与缩略图共用一份缓存。
 //! - 卡面图片：玩家给实例卡面选的图片存在实例自己的目录里，列实例时按 `sha1(路径)` 登记给 `/cover/`。
+//! - 截图：列截图时按文件登记给 `/shot/` 与 `/shot-thumb/`，缩略图缓存在 `<缓存目录>/shots`（见 `shots`）。
 //! - 皮肤草稿：玩家选的本机皮肤图与披风图重新编码后共用一张表，只在内存里留最近几张，连同每个账户换下的那张
 //!   皮肤，按字节的 SHA-1 登记给 `/draft/`，不落盘。
 //!
 //! [`TextureService`] 不依赖门面锁：长任务持锁时取图照常。它可以廉价克隆（内部是 `Arc`）。
 
+mod body_image;
 mod catalog;
 pub mod default_skin;
 mod disk_cache;
@@ -26,21 +28,24 @@ mod download;
 mod image_rules;
 mod lru;
 mod remote;
+mod shots;
 mod skin_file;
 mod source;
 pub mod whitelist;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use petalfall_auth::{CapeRef, SkinModel, SkinRef};
 use petalfall_instance::official_minecraft_dir;
 
+pub(crate) use body_image::BodyImageNet;
 pub use catalog::{BlockCatalog, CatalogBlock};
 pub use default_skin::{DefaultSkin, DefaultSkinSet, default_skin};
 pub use download::{ArtDownloadProgress, ArtDownloadStage};
 pub use remote::{THUMB_HOSTS, ThumbError};
+pub use shots::{ClipboardImage, RegisteredShot, clipboard_image};
 pub use skin_file::{
     DraftKind, MAX_SKIN_FILE_BYTES, SkinDraft, SkinFileError, SkinFormat, prepare_skin_file,
 };
@@ -61,6 +66,9 @@ const LRU_MAX_ENTRIES: usize = 512;
 const LRU_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// 草稿表留几张：来回比较几张图时刚看过的不被挤掉；每张是 64 见方重新编码的 PNG，至多几十 KB。
 const MAX_DRAFTS: usize = 8;
+/// 资源包图标留多少张、共多少字节：几个实例的资源包页来回切换时不必重新登记，又不让几百个大图标常驻内存。
+const PACK_ICONS_MAX_ENTRIES: usize = 512;
+const PACK_ICONS_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 /// 原版标题全景的正面在资源索引里的对象：只认这一个哈希，不认版本号。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,15 +224,19 @@ struct State {
     capes: HashMap<String, PathBuf>,
     thumbs: HashMap<String, PathBuf>,
     covers: HashMap<String, PathBuf>,
+    shots: HashMap<String, shots::Shot>,
     /// 草稿表，最新登记的在队尾，至多 [`MAX_DRAFTS`] 张。
     drafts: VecDeque<(String, DraftSkin)>,
     /// 每个账户换下的那张皮肤：账户 uuid 到（键，图）。不进草稿轮换，换了几张新图也还能换回。
     previous: HashMap<String, (String, DraftSkin)>,
+    /// 资源包自带的图标（`pack.png`），键是字节的 SHA-1。只在内存：图标在包里，下次列出时从包里重新读。
+    pack_icons: Lru,
 }
 
 struct Inner {
     cache_root: PathBuf,
-    http: reqwest::Client,
+    /// 改代理设置之后要换成门面的新客户端（见 [`Petalfall::refresh_texture_client`]），所以可替换。
+    http: RwLock<reqwest::Client>,
     panorama: PanoramaSpec,
     opener: JarOpener,
     state: Mutex<State>,
@@ -232,6 +244,8 @@ struct Inner {
     /// 准备披风（读缓存或下载、落盘、登记）持读锁，清理披风缓存持写锁。清理按登记表决定留哪些，不排开的话，
     /// 一张刚落盘、还没登记的披风会被当成没人用的删掉。
     capes_io: tokio::sync::RwLock<()>,
+    /// 同时出截图缩略图的名额。
+    shot_jobs: tokio::sync::Semaphore,
 }
 
 /// 原版材质服务。
@@ -244,6 +258,28 @@ impl Petalfall {
     /// 用门面的 HTTP 客户端与 `<数据目录>/cache` 建一个材质服务。
     pub fn texture_service(&self) -> TextureService {
         TextureService::new(self.data_dir().join("cache"), self.http())
+    }
+
+    /// 让材质服务改用这个门面此刻的 HTTP 客户端。外壳托管的那个材质服务是启动时用门面当时的客户端建的，改代理设置
+    /// 重建的只是门面的共享客户端；不换的话远程皮肤、披风与缩略图的下载一直走旧线路，要重启才跟上。
+    pub fn refresh_texture_client(&self, textures: &TextureService) {
+        *textures
+            .inner
+            .http
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = self.http();
+    }
+
+    /// 登记资源介绍正文里的一张配图，见 [`TextureService::body_image_register`]。用的是这个门面此刻的受守卫客户端，
+    /// 代理设置改了就跟着走新线路，所以要在命令里取快照来调，不经材质服务里建好的那个客户端。
+    pub async fn body_image_register(
+        &self,
+        textures: &TextureService,
+        url: &str,
+    ) -> Result<String, ThumbError> {
+        textures
+            .body_image_register(url, self.body_image_net())
+            .await
     }
 
     /// 材质的候选游戏目录，按优先级：设置里的游戏目录、与它并存登记的其他游戏目录，最后是官方启动器
@@ -270,7 +306,7 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 impl TextureService {
-    /// `cache_root` 是缓存根目录（其下建 vanilla-art、skins、capes、thumbs），`http` 用于下载远程皮肤、披风与缩略图。
+    /// `cache_root` 是缓存根目录（其下建 vanilla-art、skins、capes、thumbs、shots），`http` 用于下载远程皮肤、披风与缩略图。
     pub fn new(cache_root: PathBuf, http: reqwest::Client) -> Self {
         Self::with_parts(cache_root, http, PanoramaSpec::default(), default_opener())
     }
@@ -285,7 +321,7 @@ impl TextureService {
         Self {
             inner: Arc::new(Inner {
                 cache_root,
-                http,
+                http: RwLock::new(http),
                 panorama,
                 opener,
                 state: Mutex::new(State {
@@ -297,13 +333,25 @@ impl TextureService {
                     capes: HashMap::new(),
                     thumbs: HashMap::new(),
                     covers: HashMap::new(),
+                    shots: HashMap::new(),
                     drafts: VecDeque::new(),
                     previous: HashMap::new(),
+                    pack_icons: Lru::new(PACK_ICONS_MAX_ENTRIES, PACK_ICONS_MAX_BYTES),
                 }),
                 refreshing: tokio::sync::Mutex::new(()),
                 capes_io: tokio::sync::RwLock::new(()),
+                shot_jobs: tokio::sync::Semaphore::new(shots::thumb_jobs()),
             }),
         }
+    }
+
+    /// 此刻的 HTTP 客户端（克隆廉价：内部 `Arc`）。锁只护着换客户端那一下，不跨 await 持有。
+    fn http(&self) -> reqwest::Client {
+        self.inner
+            .http
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn art_root(&self) -> PathBuf {
@@ -511,10 +559,28 @@ impl TextureService {
             } else {
                 TexResponse::BadRequest(format!("卡面图片路径不合法：{path}"))
             }
+        } else if let Some(key) = path.strip_prefix("/shot/") {
+            if remote::is_cache_key(key) {
+                self.respond_shot(key).await
+            } else {
+                TexResponse::BadRequest(format!("截图路径不合法：{path}"))
+            }
+        } else if let Some(key) = path.strip_prefix("/shot-thumb/") {
+            if remote::is_cache_key(key) {
+                self.respond_shot_thumb(key).await
+            } else {
+                TexResponse::BadRequest(format!("截图缩略图路径不合法：{path}"))
+            }
         } else if let Some(rest) = path.strip_prefix("/draft/") {
             match rest.strip_suffix(".png") {
                 Some(key) if remote::is_cache_key(key) => self.respond_draft(key),
                 _ => TexResponse::BadRequest(format!("皮肤草稿路径不合法：{path}")),
+            }
+        } else if let Some(key) = path.strip_prefix("/pack/") {
+            if remote::is_cache_key(key) {
+                self.respond_pack_icon(key)
+            } else {
+                TexResponse::BadRequest(format!("资源包图标路径不合法：{path}"))
             }
         } else {
             TexResponse::BadRequest(format!("材质协议不提供这个路径：{path}"))
@@ -661,6 +727,26 @@ impl TextureService {
         key
     }
 
+    /// 登记一张资源包图标（包里的 `pack.png`），返回协议 `/pack/<键>` 用的键（字节的 SHA-1，内容不变键就不变，响应可以按
+    /// 不可变缓存）。按最近使用淘汰：被挤掉的键取图答 404，界面回落到类型图标，下次列出时重新登记。
+    pub fn register_pack_icon(&self, png: Vec<u8>) -> String {
+        let key = remote::sha1_hex(&png);
+        lock(&self.inner.state)
+            .pack_icons
+            .put(key.clone(), Cached::Bytes(Arc::new(png)));
+        key
+    }
+
+    fn respond_pack_icon(&self, key: &str) -> TexResponse {
+        let Some(Cached::Bytes(body)) = lock(&self.inner.state).pack_icons.get(key) else {
+            return TexResponse::NotFound(format!("资源包图标 {key} 没有登记过"));
+        };
+        match remote::image_mime(&body) {
+            Some(content_type) => TexResponse::Found { content_type, body },
+            None => TexResponse::Failed(format!("资源包图标 {key} 不是图片")),
+        }
+    }
+
     async fn respond_cover(&self, key: &str) -> TexResponse {
         let Some(path) = lock(&self.inner.state).covers.get(key).cloned() else {
             return TexResponse::NotFound(format!("卡面图片 {key} 没有登记过"));
@@ -741,7 +827,7 @@ impl TextureService {
 
     async fn download_skin(&self, url: &str, path: &Path) -> Option<image::RgbaImage> {
         let bytes = match remote::fetch(
-            &self.inner.http,
+            &self.http(),
             url,
             remote::SKIN_TIMEOUT,
             remote::SKIN_MAX_BYTES,
@@ -837,7 +923,7 @@ impl TextureService {
 
     async fn download_cape(&self, url: &str, path: &Path) -> Option<()> {
         let bytes = match remote::fetch(
-            &self.inner.http,
+            &self.http(),
             url,
             remote::SKIN_TIMEOUT,
             remote::SKIN_MAX_BYTES,
@@ -887,22 +973,69 @@ impl TextureService {
     pub async fn thumb_register(&self, url: &str) -> Result<String, ThumbError> {
         remote::check_thumb_url(url)?;
         let key = remote::sha1_hex(url.as_bytes());
-        let path = self.thumbs_dir().join(&key);
+        if self.cached_thumb(&key)? {
+            return Ok(key);
+        }
+        let bytes = remote::fetch_thumb(&self.http(), url).await?;
+        self.store_thumb(url, key, &bytes).await
+    }
+
+    /// 登记资源介绍正文里的一张配图，返回 `/thumb/` 路径的键。名单内的主机照缩略图登记（http 也认）；名单外的
+    /// 只认 https，经 `net` 的受守卫客户端逐跳核对下载（见 `body_image`）。与缩略图共用缓存、大小与格式的限额和淘汰。
+    pub(crate) async fn body_image_register(
+        &self,
+        url: &str,
+        net: &BodyImageNet,
+    ) -> Result<String, ThumbError> {
+        if remote::check_thumb_url(url).is_ok() {
+            return self.thumb_register(url).await;
+        }
+        let parsed = net.admit(url)?;
+        let key = remote::sha1_hex(url.as_bytes());
+        if self.cached_thumb(&key)? {
+            return Ok(key);
+        }
+        let bytes = net.fetch(parsed).await?;
+        self.store_thumb(url, key, &bytes).await
+    }
+
+    /// 缓存里已经有这张图时登记上、刷新使用时间，返回 true；没有时返回 false。
+    fn cached_thumb(&self, key: &str) -> Result<bool, ThumbError> {
+        let path = self.thumbs_dir().join(key);
         match remote::touch(&path) {
             Ok(()) => {
-                lock(&self.inner.state).thumbs.insert(key.clone(), path);
-                return Ok(key);
+                lock(&self.inner.state).thumbs.insert(key.to_owned(), path);
+                Ok(true)
             }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
-            Err(source) => return Err(ThumbError::Io { path, source }),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(source) => Err(ThumbError::Io { path, source }),
         }
-        let bytes = remote::fetch_thumb(&self.inner.http, url).await?;
-        if remote::image_mime(&bytes).is_none() {
-            return Err(ThumbError::NotImage {
+    }
+
+    /// 认过格式与宽高再落盘、登记，并按总量上限淘汰。图片头读不出宽高的与认不出格式的同样不收。
+    async fn store_thumb(
+        &self,
+        url: &str,
+        key: String,
+        bytes: &[u8],
+    ) -> Result<String, ThumbError> {
+        let not_image = || ThumbError::NotImage {
+            url: url.to_owned(),
+        };
+        if remote::image_mime(bytes).is_none() {
+            return Err(not_image());
+        }
+        let (width, height) = remote::image_dimensions(bytes).ok_or_else(not_image)?;
+        if width > remote::THUMB_MAX_SIDE || height > remote::THUMB_MAX_SIDE {
+            return Err(ThumbError::TooManyPixels {
                 url: url.to_owned(),
+                width,
+                height,
+                limit: remote::THUMB_MAX_SIDE,
             });
         }
-        petalfall_base::fs::atomic_write(&path, &bytes).await?;
+        let path = self.thumbs_dir().join(&key);
+        petalfall_base::fs::atomic_write(&path, bytes).await?;
         lock(&self.inner.state).thumbs.insert(key.clone(), path);
         self.evict_thumbs(None).await;
         Ok(key)

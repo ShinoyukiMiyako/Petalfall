@@ -90,6 +90,20 @@ describe("同一个码下的几种情形", () => {
     expect(text("TextureUploadNotAllowed", { texture: "cape" })).toBe(`The authentication server doesn't allow uploading capes from ${APP_NAME_EN}.`);
   });
 
+  it("OptiFine 装不上时按原因写出是哪一种", () => {
+    expect(text("install_failed", { reason: "optifine_build_not_found", mc_version: "1.20.1", edition: "HD_U_I6" })).toBe("OptiFine HD_U_I6 for Minecraft 1.20.1 wasn't found.");
+    expect(text("install_failed", { reason: "optifine_loader_unsupported", loader: "Fabric" })).toBe("OptiFine can't be installed with Fabric. It can only be installed on its own or with Forge.");
+    expect(text("install_failed", { reason: "optifine_forge_incompatible", edition: "HD_U_I6", forge_version: "47.1.0" })).toBe("OptiFine HD_U_I6 doesn't support Forge 47.1.0.");
+    expect(text("install_failed", { reason: "optifine_jar_mismatch", expected: "OptiFine_1.20.1_HD_U_I6", found: "OptiFine_1.20.1_HD_U_I5" })).toBe(
+      "The OptiFine file doesn't match the selected version. Expected OptiFine_1.20.1_HD_U_I6, but found OptiFine_1.20.1_HD_U_I5.",
+    );
+    expect(text("install_failed", { reason: "optifine_jar_mismatch", expected: "OptiFine_1.20.1_HD_U_I6", found: null })).toBe(
+      "The OptiFine file doesn't match the selected version. Expected OptiFine_1.20.1_HD_U_I6, but the version in the file couldn't be read.",
+    );
+    expect(text("install_failed", { reason: "optifine_patch_failed", exit_code: 1, causes: ["处理器无任何输出"] })).toBe("The OptiFine patcher failed (exit code 1).");
+    expect(text("install_failed", { reason: "optifine_patch_failed", exit_code: null })).toBe("The OptiFine patcher failed.");
+  });
+
   it.each([
     [{ field: "ui_scale", reason: "scale_too_large", percent: 150 }, "The display doesn't have enough room to show the interface at 150%. Choose a smaller scale."],
     [{ field: "url", reason: "bad_auth_server", url: "ftp://x" }, "“ftp://x” isn't a valid web address."],
@@ -102,6 +116,7 @@ describe("同一个码下的几种情形", () => {
     [{ reason: "bad_proxy_address", url: "http://a%b:80" }, "“http://a%b:80” isn't a valid proxy address. Check the host and the port."],
     [{ field: "defaultJava", reason: "java_missing", path: "D:/jdk/bin/java.exe" }, "D:/jdk/bin/java.exe no longer exists. Choose another Java."],
     [{ field: "world", reason: "world_missing", world: "w1" }, "The world “w1” doesn't exist."],
+    [{ field: "started_at", reason: "launch_log_missing" }, "The log of this launch is no longer kept."],
     [{ field: "path", reason: "not_launcher_output" }, `Only files created by ${APP_NAME_EN} can be shown in their folder. The file may have been moved or deleted.`],
     [{ field: "dest", reason: "dest_parent_missing" }, "The folder to export to doesn't exist."],
     [{ field: "dest", reason: "dest_inside_world" }, "A world can't be exported into its own folder. Choose another location."],
@@ -109,6 +124,7 @@ describe("同一个码下的几种情形", () => {
     [{ reason: "plugin_preview_expired" }, "The installation preview has expired. Choose the plugin again."],
     [{ reason: "plugin_changed", id: "clock-plus" }, "The plugin clock-plus was just changed. Try again."],
     [{ field: "name", rule: "too_long", name: "a".repeat(33) }, "Names can have up to 32 characters"],
+    [{ field: "name", rule: "unreadable", name: "한글", char: "한" }, "Java can't read “한” on this computer. Use a different character"],
     [{ field: "pack_name", rule: "too_long", max: 64 }, "The modpack name can have up to 64 characters."],
     [{ field: "version", rule: "empty" }, "Enter a version number."],
     [{ field: "summary", rule: "too_long", max: 256 }, "The summary can have up to 256 characters."],

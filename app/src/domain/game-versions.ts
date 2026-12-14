@@ -3,6 +3,7 @@
 import type { LoaderChoice, LoaderVersionDto, ManifestDto, ManifestWire } from "../ipc/instances";
 import { errorRecordText } from "../state/errors";
 import { knownReleaseType, type ReleaseType } from "./adapt";
+import { NEOFORGE_RUNS_FORGE_ON } from "./runnable-loaders";
 
 export interface GameVersion {
   id: string;
@@ -36,6 +37,20 @@ export function gameVersionsFromManifest(manifest: ManifestDto): GameVersion[] {
     if (Number.isNaN(releasedAt)) throw new Error(`版本 ${v.id} 的发布时间读不出来：${v.release_time}`);
     return { id: v.id, type: manifestReleaseType(v.id, v.release_type), releasedAt, loaders: v.loaders };
   });
+}
+
+const PRESELECT_ORDER: readonly LoaderChoice[] = ["fabric", "neoforge", "forge", "quilt"];
+
+/**
+ * 1.20.1 的 NeoForge 刚从 Forge 分出来，这一版的大型 Mod 仍以 Forge 为准；别的版本上 NeoForge 是 Forge 的继任者，排在它前面。
+ */
+const PRESELECT_ORDER_AT_FORK: readonly LoaderChoice[] = ["fabric", "forge", "neoforge", "quilt"];
+
+/** 替玩家预选的加载器：这个游戏版本装得了、又在 among 里的第一个；一个都没有为 null。 */
+export function preselectedLoader(version: GameVersion, among: readonly string[] | "any"): LoaderChoice | null {
+  const order = version.id === NEOFORGE_RUNS_FORGE_ON ? PRESELECT_ORDER_AT_FORK : PRESELECT_ORDER;
+  const found = order.find((loader) => version.loaders.includes(loader) && (among === "any" || among.includes(loader)));
+  return found === undefined ? null : found;
 }
 
 /** 推荐版本：最新的稳定版；没有稳定版时取最新的；列表为空（没有适配这个游戏版本的）为 null。 */

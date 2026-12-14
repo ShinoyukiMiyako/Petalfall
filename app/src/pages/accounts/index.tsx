@@ -182,14 +182,14 @@ const AccountsView = memo(function AccountsView({ view }: { view: AccountsSnapsh
                     title={ACCOUNTS_COPY.empty.title}
                     body={ACCOUNTS_COPY.empty.body}
                     action={
-                      <div className={styles.emptyActions}>
+                      <>
                         <Button icon="user" onClick={() => openLogin("offline")}>
                           {ACCOUNTS_COPY.empty.addOffline}
                         </Button>
                         <Button icon="server" disabledReason={offlineReason} onClick={() => openLogin("authlib")}>
                           {ACCOUNTS_COPY.empty.addAuthlib}
                         </Button>
-                      </div>
+                      </>
                     }
                   />
                 </Card>

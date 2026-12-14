@@ -1,27 +1,36 @@
 //! 批量并发下载池。
 //!
-//! [`DownloadPool`] 用一个信号量控住「同时在下的文件数」，把上千个小文件（如 assets）以合并
+//! [`DownloadPool`] 控住「同时在下的文件数」，把上千个小文件（如 assets）以合并
 //! 并发池的形式跑完，并把总进度经 [`watch`] channel 推给前端。发起前按目标路径去重，避免重复入队
 //! 同名任务，再按声明大小从大到小派发。单个文件失败（重试并换源后仍失败）不拖垮整批：失败被收集进
 //! [`BatchReport`]，由调用方决定后续处置。
 //!
+//! 同时在下的文件数还按下载闸的限额封顶（[`DownloadGate::capped_concurrency`]），每派一个文件之前按当时的
+//! 限额算：限额在一批下到一半时改了，改低了就等在下的文件减下来再派，改高了立刻多派。
+//!
 //! 挂了取消令牌的池在文件粒度上响应取消：令牌触发后不再派发新文件，进行中的文件在网络等待点上
-//! 停下并清掉自己的临时文件，整批以 [`Error::Cancelled`] 返回。
+//! 停下并清掉自己的临时文件，整批以 [`Error::Cancelled`] 返回。引擎装了暂停开关（[`Downloader::with_pause`]）时，
+//! 暂停期间不再派发新文件，继续后接着派。
 //!
 //! 第一轮跑完若只剩少数文件因网络故障失败，等一会儿再把它们跑几轮（收尾重试），见
 //! [`DownloadPool::download_all`]：几千个文件的一批里，常有几个文件恰好撞上代理或节点的一阵抖动，
 //! 在每个源上都连不上；整批因此判失败、玩家重试时连同前面的步骤再来一遍，代价远大于在这里多等几秒。
+//!
+//! 线路挂着不回应时，一个文件要把每个源的重试与建连超时都耗完才算失败，一波就是约两分钟。剩下的文件缺了也不要紧的
+//! 调用方可以设一个耐心上限，见 [`DownloadPool::with_stall_cutoff`]。
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{Notify, watch};
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 
 use crate::engine::Downloader;
 use crate::error::{Error, Result};
+use crate::gate::DownloadGate;
 use crate::progress::{DownloadProgress, ProgressReporter};
 use crate::task::DownloadTask;
 
@@ -33,6 +42,7 @@ const RETRY_DELAY: Duration = Duration::from_secs(2);
 ///
 /// 给收尾重试的耗时封顶。重试轮把剩下的文件一次全派出去（并发取文件数与池的文件并发上限中较小者，
 /// 门面层默认 64，高于这个上限），一轮就只有一波，耗时约是轮间等待加一个文件在每个源上试满的时间。
+/// 限速较低时并发还要按下载闸封顶，可能分成几波，那时限速本来就是瓶颈。
 /// 某一轮一个都没救回就停，所以没救回时只多等一轮，每轮都有进展时最多 [`RETRY_ROUNDS`] 轮。
 /// 按总数比例放行做不到这一点：几千个文件的一批能放进几十个，并发一旦压不到一波，建连超时下
 /// 每个文件约两分钟，一轮就是十几分钟。
@@ -65,6 +75,16 @@ impl BatchReport {
     }
 }
 
+/// 判断还没下完的这些文件能不能都先放过。
+type MayLeave = dyn Fn(&[&DownloadTask]) -> bool + Send + Sync;
+
+/// 没有进展时不再等剩下的文件，见 [`DownloadPool::with_stall_cutoff`]。
+#[derive(Clone)]
+struct StallCutoff {
+    idle: Duration,
+    may_leave: Arc<MayLeave>,
+}
+
 /// 批量并发下载池。
 pub struct DownloadPool {
     downloader: Downloader,
@@ -72,6 +92,7 @@ pub struct DownloadPool {
     sample_interval: Duration,
     progress: Option<watch::Sender<DownloadProgress>>,
     cancel: Option<CancellationToken>,
+    stall: Option<StallCutoff>,
     /// 每轮收尾重试前的等待，恒为 `RETRY_DELAY`；单元测试调短。
     retry_delay: Duration,
 }
@@ -85,6 +106,7 @@ impl DownloadPool {
             sample_interval: Duration::from_millis(100),
             progress: None,
             cancel: None,
+            stall: None,
             retry_delay: RETRY_DELAY,
         }
     }
@@ -110,6 +132,23 @@ impl DownloadPool {
         self
     }
 
+    /// 连续 `idle` 没有任何下载进展，而还没下完的文件按 `may_leave` 判断都可以先放过时，不再等它们：停下进行中的，
+    /// 连同还没轮到的一起以 [`Error::Stalled`] 记进失败明细，照常返回报告。之前已经失败的文件留着自己的错误。
+    ///
+    /// 进展指网络上读到了字节或有文件下完；重试、换源、又失败了一个都不算。还在往下走、或剩下的里面有放不过的
+    /// 文件时照常等。
+    pub fn with_stall_cutoff(
+        mut self,
+        idle: Duration,
+        may_leave: impl Fn(&[&DownloadTask]) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.stall = Some(StallCutoff {
+            idle,
+            may_leave: Arc::new(may_leave),
+        });
+        self
+    }
+
     /// 批量下载。`sender` 提供则全程推送进度快照（含起始与最终快照），否则回落到
     /// [`with_progress`](Self::with_progress) 挂的观察者。
     ///
@@ -131,14 +170,35 @@ impl DownloadPool {
         let started = Instant::now();
         let mut tasks = dedup_by_dest(tasks);
         order_largest_first(&mut tasks);
-        // 派发的任务只读借用同一份列表，不再逐个克隆；只有失败的任务才克隆进报告。
-        let tasks: Arc<[DownloadTask]> = tasks.into();
         let total = tasks.len();
         // 任一任务大小未知即无总量：拿部分和冒充总量，进度条会在最后一刻倒退。
         let total_bytes = tasks.iter().map(|t| t.size).sum::<Option<u64>>();
         let sender = sender.or_else(|| self.progress.clone());
         let reporter = ProgressReporter::new(total as u64, total_bytes, sender);
         reporter.publish(); // 先把 total 发出去，前端立刻能画出「0/total」。
+        // 不再等剩下的文件时只停这一批：另起一个令牌，用户的取消仍会传下来。
+        let stop = match (&self.stall, &self.cancel) {
+            (None, cancel) => cancel.clone(),
+            (Some(_), Some(cancel)) => Some(cancel.child_token()),
+            (Some(_), None) => Some(CancellationToken::new()),
+        };
+        // 派发的任务只读借用同一份列表，不再逐个克隆；只有失败的任务才克隆进报告。
+        let batch = Arc::new(Batch {
+            done: tasks.iter().map(|_| AtomicBool::new(false)).collect(),
+            tasks,
+            reporter,
+            stop,
+        });
+        let Batch {
+            tasks, reporter, ..
+        } = batch.as_ref();
+        let _stall_watch = self.stall.clone().map(|cutoff| {
+            AbortOnDrop(tokio::spawn(stop_when_stalled(
+                batch.clone(),
+                cutoff,
+                self.downloader.clone(),
+            )))
+        });
 
         // 守卫保证本 future 被上层丢弃时采样循环也随之停下，不留一个永远在跑的后台任务。
         let _sampler = if reporter.has_sender() {
@@ -148,12 +208,7 @@ impl DownloadPool {
         };
 
         let first = self
-            .run_round(
-                &tasks,
-                (0..total).collect(),
-                self.file_concurrency,
-                &reporter,
-            )
+            .run_round(&batch, (0..total).collect(), self.file_concurrency)
             .await;
         let mut succeeded = first.succeeded;
         let mut failures = first.failures;
@@ -185,7 +240,7 @@ impl DownloadPool {
                     delay_ms = self.retry_delay.as_millis() as u64,
                     "批量下载有文件因网络故障失败，稍后收尾重试"
                 );
-                if !self.pause().await {
+                if !self.pause(batch.stop.as_ref()).await {
                     failures.extend(retry);
                     stopped = true;
                     break;
@@ -193,9 +248,7 @@ impl DownloadPool {
                 let indices: Vec<usize> = retry.into_iter().map(|(index, _)| index).collect();
                 // 一轮只派一波：每多分一波，这一轮就多一次完整换源重试的时间。
                 let concurrency = indices.len().min(self.file_concurrency);
-                let round = self
-                    .run_round(&tasks, indices, concurrency, &reporter)
-                    .await;
+                let round = self.run_round(&batch, indices, concurrency).await;
                 succeeded += round.succeeded;
                 rescued += round.succeeded;
                 failures.extend(round.failures);
@@ -205,6 +258,17 @@ impl DownloadPool {
                     break;
                 }
             }
+        }
+        // 停下来却不是用户取消，就是不再等剩下的文件了：它们算失败，整批照常交报告。
+        if let Some(cutoff) = &self.stall
+            && (stopped || any_cancelled(&failures))
+            && !self
+                .cancel
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+        {
+            failures = batch.give_up_on_rest(failures, cutoff.idle);
+            stopped = false;
         }
         // 可能重跑的失败文件跑 run_round 时没计入已结束，到这里结局已定。
         let deferred = failures
@@ -247,54 +311,67 @@ impl DownloadPool {
         })
     }
 
-    /// 以 `concurrency` 为文件并发上限，把 `indices` 指向的文件各跑一遍。
+    /// 以 `concurrency` 为文件并发上限（限速时再按下载闸封顶），把 `indices` 指向的文件各跑一遍。
     ///
     /// 可能在收尾重试里重跑的失败文件（见 [`may_retry`]）不计入进度的已结束数：先计了再重下，已结束数就会
     /// 超过总数；由 [`download_all`](Self::download_all) 在结局定了以后补记。
     async fn run_round(
         &self,
-        tasks: &Arc<[DownloadTask]>,
+        batch: &Arc<Batch>,
         indices: Vec<usize>,
         concurrency: usize,
-        reporter: &ProgressReporter,
     ) -> Round {
-        let semaphore = Arc::new(Semaphore::new(concurrency));
+        let gate = self.downloader.gate();
+        let capped = gate.capped_concurrency(concurrency);
+        if capped < concurrency {
+            tracing::info!(
+                concurrency,
+                capped,
+                limit = gate.limit().map(|rate| rate.get()),
+                "限速较低，压低同时下载的文件数"
+            );
+        }
+        let slots = Arc::new(Slots::default());
         let mut set: JoinSet<(usize, Result<()>)> = JoinSet::new();
         let mut round = Round::default();
         let planned = indices.len();
         let mut dispatched = 0usize;
         for index in indices {
-            // 先取信号量再 spawn：并发满时在此自然阻塞，起到「文件级并发上限」的节流作用。
-            // 等信号量期间取消即停止派发：没开始的文件不产生任何临时文件，无需清理。
-            let acquire = semaphore.clone().acquire_owned();
-            let acquired = match &self.cancel {
-                Some(token) => match token.run_until_cancelled(acquire).await {
-                    Some(acquired) => acquired,
+            // 先占位置再 spawn：在下的文件满了就在此等，起到「文件级并发上限」的节流作用。
+            // 等位置期间取消即停止派发：没开始的文件不产生任何临时文件，无需清理。
+            let take = slots.take(gate, concurrency);
+            let slot = match &batch.stop {
+                Some(token) => match token.run_until_cancelled(take).await {
+                    Some(slot) => slot,
                     None => break,
                 },
-                None => acquire.await,
+                None => take.await,
             };
-            // 信号量是本函数的局部变量且从不关闭。
-            let Ok(permit) = acquired else {
-                round.fatal = Some(Error::Internal {
-                    what: "文件信号量已关闭",
-                });
-                break;
-            };
+            // 任务暂停时不再派新文件：已派出的在各自的请求与读取上停住，没派出的连本地已有文件的校验都不做，
+            // 进度不会在暂停期间往前走。
+            if let Some(pause) = self.downloader.pause_switch() {
+                let resumed = match &batch.stop {
+                    Some(token) => token.run_until_cancelled(pause.resumed()).await.is_some(),
+                    None => {
+                        pause.resumed().await;
+                        true
+                    }
+                };
+                if !resumed {
+                    break;
+                }
+            }
             let downloader = self.downloader.clone();
-            let reporter = reporter.clone();
-            let cancel = self.cancel.clone();
-            let tasks = tasks.clone();
+            let batch = batch.clone();
             set.spawn(async move {
-                let _permit = permit;
+                let _slot = slot;
+                let task = &batch.tasks[index];
                 let result = downloader
-                    .run(&tasks[index], Some(&reporter), cancel.as_ref())
+                    .run(task, Some(&batch.reporter), batch.stop.as_ref())
                     .await;
-                if !result
-                    .as_ref()
-                    .is_err_and(|err| may_retry(&tasks[index], err))
-                {
-                    reporter.finish_file();
+                batch.done[index].store(result.is_ok(), Ordering::Relaxed);
+                if !result.as_ref().is_err_and(|err| may_retry(task, err)) {
+                    batch.reporter.finish_file();
                 }
                 (index, result)
             });
@@ -318,10 +395,10 @@ impl DownloadPool {
         round
     }
 
-    /// 收尾重试前的等待；等待中取消返回 `false`。此刻没有派发中的文件，不必等谁收尾。
-    async fn pause(&self) -> bool {
+    /// 收尾重试前的等待；等待中整批被叫停返回 `false`。此刻没有派发中的文件，不必等谁收尾。
+    async fn pause(&self, stop: Option<&CancellationToken>) -> bool {
         let sleep = tokio::time::sleep(self.retry_delay);
-        match &self.cancel {
+        match stop {
             Some(token) => token.run_until_cancelled(sleep).await.is_some(),
             None => {
                 sleep.await;
@@ -331,13 +408,143 @@ impl DownloadPool {
     }
 }
 
+/// 一轮里在下的文件占着的位置。
+#[derive(Default)]
+struct Slots {
+    busy: AtomicUsize,
+    /// 有文件下完、让出了位置。
+    freed: Notify,
+}
+
+impl Slots {
+    /// 等到在下的文件数低于上限再占一个位置。上限是 `concurrency` 按下载闸此刻的限额封顶后的值，限额改了就重新算：
+    /// 改低了等在下的减下来，改高了立刻放行。只有派发那一处调用，占位置不会和别人抢。
+    async fn take(self: &Arc<Self>, gate: &DownloadGate, concurrency: usize) -> Slot {
+        loop {
+            // 先拿到两个通知再看数：看完到开始等之间有文件下完或限额改了，也叫得醒。
+            let changed = gate.limit_changed();
+            let freed = self.freed.notified();
+            if self.busy.load(Ordering::Acquire) < gate.capped_concurrency(concurrency) {
+                self.busy.fetch_add(1, Ordering::AcqRel);
+                return Slot(self.clone());
+            }
+            tokio::select! {
+                () = changed => {}
+                () = freed => {}
+            }
+        }
+    }
+}
+
+/// 一个在下的文件占着的位置，放下即让出。
+struct Slot(Arc<Slots>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.busy.fetch_sub(1, Ordering::AcqRel);
+        self.0.freed.notify_one();
+    }
+}
+
+/// 一批下载里各轮共用的东西。
+struct Batch {
+    tasks: Vec<DownloadTask>,
+    /// 各个文件下完了没有，下标同 `tasks`。
+    done: Vec<AtomicBool>,
+    reporter: ProgressReporter,
+    /// 叫停这一批的令牌：用户取消，或没有进展、不再等剩下的文件。
+    stop: Option<CancellationToken>,
+}
+
+impl Batch {
+    /// 还没下完的文件的下标，失败过的也在内。
+    fn unfinished(&self) -> impl Iterator<Item = usize> {
+        self.done
+            .iter()
+            .enumerate()
+            .filter(|(_, done)| !done.load(Ordering::Relaxed))
+            .map(|(index, _)| index)
+    }
+
+    /// 不再等剩下的文件：被停下的与还没轮到的都记成 [`Error::Stalled`]，`failures` 里原有的失败留着自己的错误。
+    fn give_up_on_rest(
+        &self,
+        failures: Vec<(usize, Error)>,
+        idle: Duration,
+    ) -> Vec<(usize, Error)> {
+        let (halted, mut failures): (Vec<_>, Vec<_>) = failures
+            .into_iter()
+            .partition(|(_, err)| err.is_cancelled());
+        let failed: HashSet<usize> = failures.iter().map(|(index, _)| *index).collect();
+        let halted: HashSet<usize> = halted.into_iter().map(|(index, _)| index).collect();
+        for index in self.unfinished().filter(|index| !failed.contains(index)) {
+            // 跑到一半停下的在 run_round 里已计入已结束，没轮到的在这里补。
+            if !halted.contains(&index) {
+                self.reporter.finish_file();
+            }
+            failures.push((
+                index,
+                Error::Stalled {
+                    url: self.tasks[index].url.clone(),
+                    idle_secs: idle.as_secs(),
+                },
+            ));
+        }
+        failures
+    }
+}
+
+/// 盯着整批的进展，满足 [`DownloadPool::with_stall_cutoff`] 的条件时叫停这一批。
+///
+/// 没有进展的时长按走过的节拍累计，不看时钟：电脑睡眠一小时再醒来，网络刚要恢复，不能当成等了一小时。
+///
+/// 下载闸前有读取在等、任务暂停着也不算停住：那是落樱自己在限速、玩家让它停，不是线路不通。
+async fn stop_when_stalled(batch: Arc<Batch>, cutoff: StallCutoff, downloader: Downloader) {
+    let tick = (cutoff.idle / 20).clamp(Duration::from_millis(1), Duration::from_secs(1));
+    let progress = || {
+        (
+            batch.reporter.transferred_bytes(),
+            batch.unfinished().count(),
+            downloader.held(),
+        )
+    };
+    let mut seen = progress();
+    let mut idle = Duration::ZERO;
+    loop {
+        tokio::time::sleep(tick).await;
+        let now = progress();
+        if now != seen {
+            seen = now;
+            idle = Duration::ZERO;
+            continue;
+        }
+        idle += tick;
+        if idle < cutoff.idle {
+            continue;
+        }
+        let left: Vec<&DownloadTask> = batch.unfinished().map(|i| &batch.tasks[i]).collect();
+        if left.is_empty() || !(cutoff.may_leave)(&left) {
+            continue;
+        }
+        tracing::warn!(
+            left = left.len(),
+            idle_secs = idle.as_secs(),
+            "批量下载一直没有进展，剩下的文件都可以先放过，不再等待"
+        );
+        if let Some(stop) = &batch.stop {
+            stop.cancel();
+        }
+        return;
+    }
+}
+
 /// 一轮派发的结果。
 #[derive(Default)]
 struct Round {
     succeeded: usize,
     /// 失败文件在任务列表里的下标与这一轮的错误。
     failures: Vec<(usize, Error)>,
-    /// 取消令牌触发后还有文件没派发。
+    /// 整批被叫停时还有文件没派发。
     stopped: bool,
     /// 让整批失败的错误（任务 panic、内部错误）。记下后继续收完已派发的文件，再统一返回。
     fatal: Option<Error>,
@@ -395,7 +602,13 @@ fn order_largest_first(tasks: &mut [DownloadTask]) {
 }
 
 #[cfg(test)]
+mod cap_tests;
+
+#[cfg(test)]
 mod retry_tests;
+
+#[cfg(test)]
+mod stall_tests;
 
 #[cfg(test)]
 mod tests {

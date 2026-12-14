@@ -172,6 +172,9 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
   const awaitingDirs = ready && all.length === 0 && dirs.status === "loading";
   // 300 ms 内读到就不出骨架；骨架一旦出现至少停留一段，数据早到也等满再换成卡片
   const gate = useLoadingGate(slice.kind === "loading" || awaitingDirs);
+  // 正文给出「更换游戏目录」或「切换到<目录>」时，这一屏要做的是换目录：主按钮让给它，页头的新建实例降为次按钮。
+  // 目录被拒时新建实例到提交那一步也会被同一道数据格式检查拒绝。跟着正文换：骨架还在时页头仍是主按钮
+  const switchFirst = gate.view === "content" && (blocked || (ready && all.length === 0 && suggestion !== null));
   const counts = useMemo(() => loaderCounts(all), [all]);
   const shown = useMemo(() => visibleInstances(all, view), [all, view]);
   const broken = useMemo(() => brokenInstances(all), [all]);
@@ -245,7 +248,7 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
       case "rename": {
         // 就地改名，不带去详情页：概览一次只画一条横幅，有启动失败或上次崩溃时画的是那一条，带改名按钮的横幅不在。
         // 改不成时带原因禁用：名字校验排在锁前面，它是状态容器发请求之前先拒的，锁放开了照样改不成
-        const nameError = instanceNameError(exit.to, ids, inst.id);
+        const nameError = instanceNameError(exit.to, ids, inst.id, inst.nameOnJavaPath);
         const reason = nameError !== null ? nameError : lockReason(locksOf(inst, activeIds.includes(inst.id)).rename, "rename");
         return (
           <Button key="rename" size="sm" icon="edit" loading={renaming} disabledReason={reason} onClick={() => rename(inst.id, exit.to)}>
@@ -300,7 +303,7 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
             <Button variant="ghost" icon="upload" onClick={() => setImportingLauncher(true)}>
               {LIBRARY_COPY.importLauncher}
             </Button>
-            <Button variant="primary" icon="plus" onClick={() => openCreateInstance()}>
+            <Button variant={switchFirst ? "secondary" : "primary"} icon="plus" onClick={() => openCreateInstance()}>
               {LIBRARY_COPY.create}
             </Button>
           </>

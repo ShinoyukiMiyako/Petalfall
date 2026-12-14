@@ -3,7 +3,10 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { SignedStatusDto } from "../../../domain/adapt";
+import { DOCS_SUBSCRIBE_SIGNED_URL } from "../../../lib/app-info";
+import { useRunner } from "../../../shell/useRunner";
 import { describeError } from "../../../state/errors";
+import { useLauncherActions } from "../../../state/launcher";
 import {
   isSignedPreviewStaleError,
   previewSignedResubscribe,
@@ -31,6 +34,8 @@ export interface ResubscribeSignedProps {
 }
 
 export function ResubscribeSigned({ instanceId, open, onClose, onCompleted }: ResubscribeSignedProps) {
+  const actions = useLauncherActions();
+  const run = useRunner();
   const formId = useId();
   const [link, setLink] = useState("");
   const [inputError, setInputError] = useState<string | null>(null);
@@ -178,6 +183,11 @@ export function ResubscribeSigned({ instanceId, open, onClose, onCompleted }: Re
       dismissible={!submitting}
       layoutKey={layoutKey}
       requestKey={step}
+      footerStart={
+        <Button variant="ghost" icon="external" onClick={() => void run(() => actions.openExternal(DOCS_SUBSCRIBE_SIGNED_URL), SUBSCRIBE_SIGNED_COPY.docsFailed)}>
+          {SUBSCRIBE_SIGNED_COPY.docs}
+        </Button>
+      }
       footer={footer}
     >
       {step === "input" ? (

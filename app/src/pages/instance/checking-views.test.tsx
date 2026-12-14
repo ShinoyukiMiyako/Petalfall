@@ -74,6 +74,7 @@ function makeOps(): InstanceOps {
     busy: false,
     installing: false,
     nameError: () => null,
+    nameNote: () => null,
     rename: async () => true,
     togglePin: vi.fn(),
     openFolder: vi.fn(),
@@ -85,7 +86,10 @@ function makeOps(): InstanceOps {
     moveReason: undefined,
     cloneReason: undefined,
     upgradeReason: undefined,
+    addLoaderLockReason: undefined,
     repairReason: undefined,
+    shortcutReason: undefined,
+    createShortcut: vi.fn(),
     modpackUpdateReason: undefined,
     updateHoldReason: undefined,
     modsReason: undefined,
@@ -137,7 +141,7 @@ beforeEach(() => {
   ipc.overrides.set("list_instance_content", () => ({
     resource_packs: [],
     shader_packs: [],
-    worlds: [{ dir_name: "w1", level_status: "ok", level_error: null, name: "主世界", mode: "survival", last_played: NOW - 60_000, size_bytes: 1024, modified_at: null }],
+    worlds: [{ dir_name: "w1", level_status: "ok", level_error: null, name: "主世界", mode: "survival", last_played: NOW - 60_000, game_version: null, size_bytes: 1024, modified_at: null }],
   } satisfies InstanceContentDto));
   ipc.overrides.set("list_mods", () => []);
   ipc.overrides.set("get_instance_settings", () => ({

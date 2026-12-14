@@ -135,7 +135,7 @@ fn base_builder(config: &HttpConfig) -> reqwest::ClientBuilder {
 }
 
 /// 共享客户端的配置：[`base_builder`] 加上代理与公共 DNS 兜底。受守卫与钉住地址的客户端不用它：那两种的地址要先
-/// 核对才能连，不能换成另外查来的。
+/// 核对才能连，不能因为连不上就换成另外查来的（受守卫客户端改问公共 DNS 的情形见 [`GuardedDnsResolver`]）。
 fn configured_builder(config: &HttpConfig) -> reqwest::ClientBuilder {
     let (builder, proxy_hosts) =
         crate::proxy::apply_with_guard(base_builder(config), &config.proxy);
@@ -228,7 +228,8 @@ pub fn build_guarded_client(allow_lan: bool) -> Result<reqwest::Client> {
 /// 按给定配置构建受守卫的不跳转客户端：3xx 原样交回调用方，由下载引擎逐跳按
 /// [`crate::net_guard::HostPolicy`] 核对；`allow_lan` 为 `false` 时额外安装自定义 DNS 解析器，
 /// 只要主机名解析出的任一 IP 属于局域网地址（[`is_lan_ip`]），整次解析即以
-/// [`HostRefusal::LanAddress`] 拒绝，防止域名指向内网或 DNS 重绑定。
+/// [`HostRefusal::LanAddress`] 拒绝，防止域名指向内网或 DNS 重绑定。系统 DNS 给公网主机的地址全是未指定地址或本机
+/// 地址时改问公共 DNS（[`DnsFallback::resolve_for_guard`]，用 `config.dns_fallback` 的记录），查来的地址照样核对。
 ///
 /// 代理下的局限：HTTP 或 SOCKS5h 代理生效时，域名在代理一侧解析，reqwest 不会为目标主机调用本地
 /// `dns_resolver`。发请求前应另调 [`check_host_not_lan`] 对主机名做一次尽力而为的本地解析判定；
@@ -240,7 +241,10 @@ pub fn build_guarded_client_with(config: &HttpConfig, allow_lan: bool) -> Result
         crate::proxy::apply_with_guard(base_builder(config), &config.proxy);
     builder = builder.redirect(reqwest::redirect::Policy::none());
     if !allow_lan {
-        builder = builder.dns_resolver(GuardedDnsResolver { proxy_hosts });
+        builder = builder.dns_resolver(GuardedDnsResolver {
+            proxy_hosts,
+            dns_fallback: config.dns_fallback.clone(),
+        });
     }
     builder.build().map_err(Error::HttpClientBuild)
 }
@@ -248,20 +252,30 @@ pub fn build_guarded_client_with(config: &HttpConfig, allow_lan: bool) -> Result
 /// 拒收局域网地址的 DNS 解析器：用系统解析器查出全部地址，只要其中包含任意一个 [`is_lan_ip`]，
 /// 整次解析即失败并返回 [`HostRefusal::LanAddress`]。
 ///
+/// 有的网络把封锁的域名解析成 0.0.0.0 或 127.0.0.1，系统 DNS 给公网主机的地址全是这两类时改用公共 DNS 的地址
+/// （[`DnsFallback::resolve_for_guard`]），同样逐个核对。
+///
 /// 对当前生效代理服务器自身的主机名豁免局域网拦截，使本地/内网域名代理（如 `localhost:7890` 或
 /// `proxy.corp.lan:8080`）可正常建连；目标 URL 仍由每跳 `HostPolicy::admits` 与 `check_host_not_lan` 把关。
+/// 代理服务器自身的主机名也不拿去问公共 DNS。
 struct GuardedDnsResolver {
     proxy_hosts: ProxyHostFilter,
+    dns_fallback: DnsFallback,
 }
 
 impl reqwest::dns::Resolve for GuardedDnsResolver {
     fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
         let host = name.as_str().to_owned();
         let exempt_proxy = self.proxy_hosts.is_proxy_host(&host);
+        let dns_fallback = self.dns_fallback.clone();
         Box::pin(async move {
-            let addrs = resolve_host_addrs(host.clone())
-                .await
-                .map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>)?;
+            let lookup = if exempt_proxy {
+                resolve_host_addrs(host.clone()).await
+            } else {
+                dns_fallback.resolve_for_guard(host.clone()).await
+            };
+            let addrs =
+                lookup.map_err(|err| Box::new(err) as Box<dyn std::error::Error + Send + Sync>)?;
             if !exempt_proxy
                 && let Err(refusal) = check_resolved_ips(&host, addrs.iter().map(SocketAddr::ip))
             {
@@ -298,12 +312,17 @@ fn check_resolved_ips(
 }
 
 /// 代理生效时的尽力而为本地解析判定：若 `url` 的主机是局域网 IP 字面量，或经本机 DNS 解析出任一
-/// 局域网地址（[`is_lan_ip`]），返回 [`HostRefusal::LanAddress`]。
+/// 局域网地址（[`is_lan_ip`]），返回 [`HostRefusal::LanAddress`]。本机 DNS 给公网主机的地址全是未指定地址或本机
+/// 地址时，与受守卫客户端的解析器一样改问公共 DNS（[`DnsFallback::resolve_for_guard`]），核对查来的地址；
+/// `dns_fallback` 应与发请求的受守卫客户端出自同一份 [`HttpConfig`]。
 ///
 /// 代理生效时目标域名由代理一侧解析，reqwest 的 `dns_resolver` 看不到目标主机名；发请求前调此函数
 /// 可尽早拦下在本机就指向内网的域名。若本机解析无结果（例如目标仅经代理可达），记录调试日志并放行，
 /// 直连场景仍由 [`build_guarded_client_with`] 内的解析器在建连前强制把关。
-pub async fn check_host_not_lan(url: &url::Url) -> std::result::Result<(), HostRefusal> {
+pub async fn check_host_not_lan(
+    url: &url::Url,
+    dns_fallback: &DnsFallback,
+) -> std::result::Result<(), HostRefusal> {
     match url.host() {
         Some(url::Host::Ipv4(v4)) => {
             if is_lan_ip(IpAddr::V4(v4)) {
@@ -323,7 +342,7 @@ pub async fn check_host_not_lan(url: &url::Url) -> std::result::Result<(), HostR
         }
         Some(url::Host::Domain(domain)) => {
             let host = domain.to_ascii_lowercase();
-            match resolve_host_addrs(host.clone()).await {
+            match dns_fallback.resolve_for_guard(host.clone()).await {
                 Ok(addrs) => check_resolved_ips(&host, addrs.iter().map(SocketAddr::ip)),
                 Err(err) => {
                     tracing::debug!(
@@ -940,20 +959,29 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn check_host_not_lan_rejects_local_lan_targets_and_allows_fake_ip() {
+        let dns = DnsFallback::default();
         assert_eq!(
-            check_host_not_lan(&url::Url::parse("http://localhost:8080/m.json").unwrap()).await,
+            check_host_not_lan(
+                &url::Url::parse("http://localhost:8080/m.json").unwrap(),
+                &dns
+            )
+            .await,
             Err(HostRefusal::LanAddress {
                 host: "localhost".into(),
             })
         );
         assert_eq!(
-            check_host_not_lan(&url::Url::parse("http://127.0.0.1:8080/m.json").unwrap()).await,
+            check_host_not_lan(
+                &url::Url::parse("http://127.0.0.1:8080/m.json").unwrap(),
+                &dns
+            )
+            .await,
             Err(HostRefusal::LanAddress {
                 host: "127.0.0.1".into(),
             })
         );
         assert_eq!(
-            check_host_not_lan(&url::Url::parse("https://198.18.0.1/m.json").unwrap()).await,
+            check_host_not_lan(&url::Url::parse("https://198.18.0.1/m.json").unwrap(), &dns).await,
             Ok(())
         );
     }

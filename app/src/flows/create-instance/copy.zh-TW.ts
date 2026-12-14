@@ -157,6 +157,11 @@ export const CREATE_COPY = {
       apiNote: (loader) => `大多數 ${LOADER_NAME[loader]} 模組都需要它`,
       apiMissing: (name, mcVersion) => `${name} 尚無支援 ${mcVersion} 的版本`,
       apiNotFound: (name) => `在 Modrinth 上找不到 ${name}`,
+      optifine: "同時安裝 OptiFine（高清修復）",
+      optifineNote: (label, withForge) => (withForge ? `將安裝 ${label}，作為模組放入 mods 資料夾` : `將安裝 ${label}`),
+      optifineNone: (mcVersion) => `OptiFine 尚無支援 ${mcVersion} 的正式版`,
+      optifineForgeUnsupported: (mcVersion) => `支援 ${mcVersion} 的 OptiFine 無法與 Forge 一起安裝`,
+      optifineForgeNewer: (forge) => `OptiFine 不支援 Forge ${forge}。請在「${STEP_LABEL.loaderVersion}」步驟選擇較新的版本`,
       performance: (names) =>
         names.length === 0
           ? "安裝效能最佳化組合"

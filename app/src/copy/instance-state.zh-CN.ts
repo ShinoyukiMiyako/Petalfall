@@ -62,7 +62,7 @@ export const UNREPAIRABLE_COPY = {
 /** 补全、重新安装加载器被拒的整句与加载器不能原样装回的原因。简体中文界面直接用后端原文（与这里逐字相同），这几条是译表的底本。 */
 export const REPAIR_REFUSED_COPY = {
   sentence: (id: string, reason: string) => `实例 ${id} 无法补全：${reason}`,
-  externalLoader: (loader: string) => `已安装 ${loader}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失`,
+  externalLoader: (loader: string) => `已安装 ${loader}。重新安装只支持 Fabric、Quilt、Forge、NeoForge 与单独安装的 OptiFine 正式版，该加载器将丢失`,
   noLoader: "未安装加载器，无需重新安装",
   loaderVersion: (loader: string) => `无法读取 ${loader} 的版本号，不能按原样重新安装`,
   gameVersion: "无法读取游戏版本号，不能按原样重新安装",
@@ -88,9 +88,9 @@ export const DELETE_INSTANCE_COPY = {
   worldsTail: (bytes: number) => `（共 ${formatBytes(bytes)}）也将一并删除：`,
   /** 这个实例的存档还没有备份时的末句。 */
   backupHint: "如需保留存档，请先在概览的存档菜单中选择「备份存档」。",
-  /** 已有备份时的末句，分三段：前半句、备份目录（等宽、可选中）、后半句。 */
+  /** 已有备份时的末句，分三段：前半句、备份目录（等宽、可选中）、后半句；后半句接着说以后怎么找回。 */
   backupsKeptLead: (count: number) => `这些存档已有 ${count} 份备份，保留在 `,
-  backupsKeptTail: "，不会随实例删除。",
+  backupsKeptTail: "，不会随实例删除。删除后可在其他实例的存档卡中选择「从备份恢复」。",
   /** 实例已经没有存档、游戏目录里还留着它以前的存档备份时，接在 noWorlds 之后，同样分三段。 */
   backupsLeftLead: (count: number) => `此实例以前的存档仍有 ${count} 份备份，保留在 `,
   noWorlds: "此实例没有存档。实例文件夹、Mod 与配置将一并移至回收站。",
@@ -160,6 +160,7 @@ export const INSTANCE_IN_USE_COPY = {
   move: (user: string) => `实例「${user}」正在使用它，结束后才能移动`,
   modpackUpdate: (user: string) => `实例「${user}」正在使用它，结束后才能更新整合包`,
   upgrade: (user: string) => `实例「${user}」正在使用它，结束后才能升级`,
+  addLoader: (user: string) => `实例「${user}」正在使用它，结束后才能安装加载器`,
 } as const;
 
 /** 依赖的实例在做什么，接在「正在」之后。 */
@@ -195,6 +196,8 @@ export const INSTANCE_LOCK_REASON = {
   cloneInstalling: "安装任务正在写入此实例的文件夹，完成后才能复制",
   upgradeRunning: "游戏正在运行，结束后才能升级",
   upgradeInstalling: "安装任务正在写入此实例的文件夹，完成后才能升级",
+  addLoaderRunning: "游戏正在运行，结束后才能安装加载器",
+  addLoaderInstalling: "安装任务正在写入此实例的文件夹，完成后才能安装加载器",
   repairInProgress: "进行中",
   modifying: {
     rename: "正在改动此实例的 Mod、资源或设置，完成后才能重命名",
@@ -205,6 +208,7 @@ export const INSTANCE_LOCK_REASON = {
     modpackUpdate: "正在改动此实例的 Mod、资源或设置，完成后才能更新整合包",
     clone: "正在改动此实例的 Mod、资源或设置，完成后才能复制",
     upgrade: "正在改动此实例的 Mod、资源或设置，完成后才能升级",
+    addLoader: "正在改动此实例的 Mod、资源或设置，完成后才能安装加载器",
   },
   /** 备份、恢复或导出存档进行中，游戏退出后的自动备份也算。 */
   backingUp: {
@@ -216,6 +220,7 @@ export const INSTANCE_LOCK_REASON = {
     modpackUpdate: "正在备份或恢复此实例的存档，完成后才能更新整合包",
     clone: "正在备份或恢复此实例的存档，完成后才能复制",
     upgrade: "正在备份或恢复此实例的存档，完成后才能升级",
+    addLoader: "正在备份或恢复此实例的存档，完成后才能安装加载器",
   },
   /** 移到其他游戏目录进行中（排着的移动任务也算），与一切互斥。 */
   moving: {
@@ -228,6 +233,7 @@ export const INSTANCE_LOCK_REASON = {
     modpackUpdate: "实例正在移动到其他游戏目录，完成后才能更新整合包",
     clone: "实例正在移动到其他游戏目录，完成后才能复制",
     upgrade: "实例正在移动到其他游戏目录，完成后才能升级",
+    addLoader: "实例正在移动到其他游戏目录，完成后才能安装加载器",
   },
   /** 复制进行中（排着的复制任务也算）。另一份复制不被它挡（复制任务在前端排队），所以没有 clone 一项。 */
   cloning: {
@@ -239,6 +245,7 @@ export const INSTANCE_LOCK_REASON = {
     move: "正在复制此实例，完成后才能移动",
     modpackUpdate: "正在复制此实例，完成后才能更新整合包",
     upgrade: "正在复制此实例，完成后才能升级",
+    addLoader: "正在复制此实例，完成后才能安装加载器",
   },
 } as const;
 

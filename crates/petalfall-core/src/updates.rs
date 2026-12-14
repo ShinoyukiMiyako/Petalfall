@@ -280,7 +280,11 @@ impl Petalfall {
             let Some(entry) = ledger.find(key) else {
                 continue;
             };
-            if entry.update_hold == Some(UpdateHold::Ignored) {
+            // 锁在当前版本上的没有可报的候选，与忽略的一样不查：锁定走的是逐个取版本列表，锁了上百个
+            // Mod 的实例不该每次检查都多发上百个注定没有结果的请求。
+            if entry.update_hold.as_ref().is_some_and(|hold| {
+                *hold == UpdateHold::Ignored || hold.is_pinned_at(&entry.version_id)
+            }) {
                 continue;
             }
             // 批量查更新要拿「当前版本」的发布时间与通道作比较，只有这一轮按哈希问过当前版本的才走批量。
@@ -736,7 +740,7 @@ impl Petalfall {
     ///
     /// 未配置 CurseForge API key 时这条反查通道整体停用，返回空表：缺一把可选的钥匙不该连带毁掉
     /// Modrinth 通道，这与聚合搜索「无 key 即禁用该源」是同一约定。其它错误照常冒泡。
-    async fn curseforge_fingerprint_lookup(
+    pub(crate) async fn curseforge_fingerprint_lookup(
         &self,
         fingerprints: &[u32],
     ) -> Result<HashMap<u32, CurseForgeFile>> {
@@ -3357,6 +3361,7 @@ version="1.0.0"
             release_channel: ReleaseChannel::Release,
             game_versions: vec!["1.20.1".to_owned()],
             loaders: Vec::new(),
+            kinds: Vec::new(),
             file_name: format!("{id}.jar"),
             file_size: None,
             sha1: None,
@@ -3674,8 +3679,8 @@ version="1.0.0"
         assert!(server.received_requests().await.unwrap().is_empty());
     }
 
-    /// Modrinth 上锁定了版本的 Mod 走版本列表在本地挑：候选里有更新的 v3 也只报 v2，锁在当前版本就不报，
-    /// 批量查更新不带它。
+    /// Modrinth 上锁定了版本的 Mod 走版本列表在本地挑：候选里有更新的 v3 也只报 v2，批量查更新不带它。
+    /// 锁在当前版本上的不报，也不为它取版本列表。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pinned_mod_never_goes_past_its_pinned_version() {
         let tmp = tempfile::tempdir().unwrap();
@@ -3734,6 +3739,8 @@ version="1.0.0"
         assert_eq!(count_requests(&requests, "/version_files"), 0);
         assert_eq!(count_requests(&requests, "/project/AANobbMI/version"), 1);
 
+        // 换一个新建的 Petalfall 再查：上一个里版本列表已有缓存，请求数说明不了有没有去取。
+        let petalfall = petalfall_at(mc, &server.uri());
         save_ledger(&petalfall, "1.20.1-fabric", vec![pinned("v1")]).await;
         assert!(
             petalfall
@@ -3742,6 +3749,8 @@ version="1.0.0"
                 .unwrap()
                 .is_empty()
         );
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(count_requests(&requests, "/project/AANobbMI/version"), 1);
     }
 
     /// 收到请求时先改写卷宗再答：模拟玩家在更新检查的网络往返期间点了「恢复检查更新」。
@@ -4379,6 +4388,7 @@ version="1.0.0"
             recommended_memory_mb: Some(4096),
             java_major: Some(21),
             subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
         };
         write_binding(&version_dir, &binding).await.unwrap();
 

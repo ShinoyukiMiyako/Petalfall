@@ -31,6 +31,7 @@ export const EXPECTED_TYPE_COPY = {
 
 export const IGNORED_REASON_COPY = {
   no_counterpart: `${APP_NAME}没有对应的设置项`,
+  enter_manually: "不自动导入，可在实例设置中自行填写",
   max_memory_only: `${APP_NAME}只设置最大内存`,
   maximized_window: `${APP_NAME}不支持以最大化窗口启动`,
   custom_running_dir: `${APP_NAME}不支持自定义运行目录`,
@@ -85,15 +86,19 @@ export const FOREIGN_UNSUPPORTED_COPY = {
   unrecognized: "未识别出其他启动器的实例",
   not_absolute: "路径不是绝对路径",
   modrinth_by_folder: "Modrinth App 的实例须按设置目录与实例文件夹名读取",
+  official_by_folder: "官方启动器的安装配置须按配置文件与配置名读取",
   no_game_version: "缺少游戏版本",
   curseforge_loader: ({ name }: { name: string }) => `不支持加载器 ${name}`,
   modrinth_loader: ({ name }: { name: string }) => `不支持的加载器：${name}`,
+  prism_loader: ({ name }: { name: string }) => `不支持加载器 ${name}`,
   instance_type: "不支持此类实例",
   several_loaders: ({ names }: { names: readonly string[] }) => `实例同时使用了多个加载器：${names.join("、")}`,
   not_in_modrinth: "Modrinth App 中未找到此实例",
+  profile_not_found: "官方启动器中未找到此安装配置",
   not_installed: "Modrinth App 中尚未安装完成",
   no_instance_folder: "实例文件夹不存在",
   version_file_name: ({ name }: { name: string }) => `实例文件夹中的 ${name} 与新实例的版本文件同名。请使用其他实例名称`,
+  game_directory: "此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示",
 };
 
 /** 读取、导入其他启动器的实例报错时的整句。简体中文界面直接用后端原文（与这里逐字相同），这两条是译表的底本。 */

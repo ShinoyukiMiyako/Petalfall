@@ -1,16 +1,19 @@
 // 整合包的更新记录：新的在前，每条一行（种类、来回两版、相对时刻），点开看这次改了什么。
+// 自托管签名整合包的更新还留着服主为那一版写的更新说明，排在详情最前面。
 // 只在开着时订阅记录与整合包状态：关着的弹窗不为每个整合包实例多读一次记录。关上后退场画的是关上那一刻的样子。
 // 展开收起与记录晚到时弹窗面板沿形变弹簧变尺寸：弹窗、记录行与变更清单的分区放在同一个布局组里，哪一块换了外形，
 // 组里的节点一起量布局、一起动；展开的详情淡入淡出，下面的行像幕布一样滑开、滑回。
-// 底栏的「回到上一版」只在有可回的上一版时出现（与整合包卡同一口径），排在左侧：它晚到时「关闭」不挪位置。
+// 底栏的「回到上一版」只在有可回的上一版时出现（与整合包卡同一口径），「改用整合包的配置」只在有更新时保留下来、此刻
+// 仍可改用的配置时出现，都排在左侧：它们晚到时「关闭」不挪位置。
 
 import { LayoutGroup, motion, type Transition } from "framer-motion";
 import { useState } from "react";
 import { Icon } from "../../../art/Icon";
 import { formatRelativeLabel } from "../../../domain/format";
+import { UpdateNotes } from "../../../launch/UpdateNotes";
 import { springs } from "../../../lib/motion";
 import { useNow } from "../../../state/launcher";
-import { useModpackHistory, useModpackSyncStatus, type ModpackHistoryEntryDto } from "../../../state/queries/modpack";
+import { useModpackAdoptable, useModpackHistory, useModpackSyncStatus, type ModpackHistoryEntryDto } from "../../../state/queries/modpack";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { EmptyState } from "../../../ui/EmptyState";
@@ -30,10 +33,11 @@ const COPY = MODPACK_HISTORY_COPY;
 /** 记录行的位移与弹窗面板的形变走同一条弹簧。 */
 const MORPH: Transition = { layout: springs.morph };
 
-export function HistoryModal({ open, queryId, rollbackLock, onClose, onRollback }: HistoryModalProps) {
+export function HistoryModal({ open, queryId, rollbackLock, onClose, onRollback, onAdopt }: HistoryModalProps) {
   const id = open ? queryId : null;
   const history = useModpackHistory(id);
   const status = useModpackSyncStatus(id);
+  const adoptable = useModpackAdoptable(id);
   // 加载门放在渲染 Modal 的这一层：骨架换成记录时这一层重渲染，面板才接得住尺寸变化
   const view = useModuleView(history);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
@@ -43,6 +47,8 @@ export function HistoryModal({ open, queryId, rollbackLock, onClose, onRollback 
   // 弹窗的外形：加载、出错还是记录，以及哪几条展开着。只有它变了才量布局
   const signature = `${view.view}|${entries === null ? "" : entries.map((e) => (expanded.has(e.id) ? `${e.id}+` : e.id)).join(",")}`;
   const canRollback = status.status === "ready" && status.data.rollback_target !== null;
+  // 读不出可改用的配置时只是不给这个入口：记录本身照常看
+  const canAdopt = adoptable.status === "ready" && adoptable.data.length > 0;
 
   const toggle = (entryId: string) =>
     setExpanded((prev) => {
@@ -61,10 +67,19 @@ export function HistoryModal({ open, queryId, rollbackLock, onClose, onRollback 
         title={COPY.title}
         layoutKey={signature}
         footerStart={
-          canRollback ? (
-            <Button variant="ghost" icon="rollback" disabledReason={rollbackLock} onClick={onRollback}>
-              {COPY.rollback}
-            </Button>
+          canRollback || canAdopt ? (
+            <>
+              {canRollback && (
+                <Button variant="ghost" icon="rollback" disabledReason={rollbackLock} onClick={onRollback}>
+                  {COPY.rollback}
+                </Button>
+              )}
+              {canAdopt && (
+                <Button variant="ghost" icon="switch" disabledReason={rollbackLock} onClick={onAdopt}>
+                  {COPY.adopt}
+                </Button>
+              )}
+            </>
           ) : undefined
         }
         footer={<Button onClick={onClose}>{COPY.close}</Button>}
@@ -163,6 +178,7 @@ function HistoryEntryRow({ entry, now, unfolded, signature, onToggle }: { entry:
       <Appear>
         {unfolded && details && (
           <div key="details" className={styles.details}>
+            {entry.update_notes !== null && <UpdateNotes text={entry.update_notes} />}
             {loader !== null && <p className={styles.loader}>{loader}</p>}
             <ChangeSections changes={recordChanges(entry)} tense="done" />
           </div>

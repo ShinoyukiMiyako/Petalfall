@@ -305,10 +305,6 @@ fn fetch(raw: &str) -> HostCall {
     })
 }
 
-fn open(raw: &str) -> HostCall {
-    HostCall::OpenUrl { url: url(raw) }
-}
-
 fn storage_calls(scope: StorageScope) -> [HostCall; 4] {
     [
         HostCall::StorageGet {
@@ -341,47 +337,6 @@ fn check_notify_needs_notify() {
     let mut revoked = full.clone();
     revoked.revoke(PermissionKind::Notify);
     assert_eq!(revoked.check(&caller(None), &call), DENIED);
-}
-
-#[test]
-fn check_open_url_needs_a_granted_host() {
-    let full = Grants::all_declared(&decls());
-    assert_eq!(
-        full.check(&caller(None), &open("https://example.net/notice/1")),
-        Ok(())
-    );
-    assert_eq!(
-        full.check(&caller(None), &open("https://www.example.net/")),
-        Ok(())
-    );
-    assert_eq!(
-        full.check(&caller(None), &open("https://example.org/")),
-        DENIED
-    );
-    assert_eq!(
-        full.check(&caller(None), &open("http://example.net/")),
-        DENIED
-    );
-    assert_eq!(
-        full.check(&caller(None), &open("https://u:p@example.net/")),
-        DENIED
-    );
-    // 联网授权不顶替打开网址的授权。
-    let network_only = Grants {
-        network: vec![pattern("api.example.net")],
-        ..Grants::default()
-    };
-    assert_eq!(
-        network_only.check(&caller(None), &open("https://api.example.net/")),
-        DENIED
-    );
-
-    let mut revoked = full.clone();
-    revoked.revoke(PermissionKind::OpenUrl);
-    assert_eq!(
-        revoked.check(&caller(None), &open("https://example.net/")),
-        DENIED
-    );
 }
 
 #[test]

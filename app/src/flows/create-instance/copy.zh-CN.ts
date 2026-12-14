@@ -160,6 +160,12 @@ export const CREATE_COPY = {
       apiNote: (loader: LoaderKind) => `大多数 ${LOADER_NAME[loader]} Mod 都需要它`,
       apiMissing: (name: string, mcVersion: string) => `${name} 暂无适配 ${mcVersion} 的版本`,
       apiNotFound: (name: string) => `Modrinth 上未找到 ${name}`,
+      optifine: "同时安装 OptiFine（高清修复）",
+      /** 能装时说明装哪一版：原版单独安装，Forge 时作为 Mod 放进 mods。 */
+      optifineNote: (label: string, withForge: boolean) => (withForge ? `将安装 ${label}，作为 Mod 放入 mods 文件夹` : `将安装 ${label}`),
+      optifineNone: (mcVersion: string) => `OptiFine 暂无适配 ${mcVersion} 的正式版`,
+      optifineForgeUnsupported: (mcVersion: string) => `适配 ${mcVersion} 的 OptiFine 不支持与 Forge 一起安装`,
+      optifineForgeNewer: (forge: string) => `OptiFine 不支持 Forge ${forge}。请在「${STEP_LABEL.loaderVersion}」一步选择更新的版本`,
       /** 组合标签里只数能装的项：1、2 项全写出来，3 项及以上写前两个加总数。 */
       performance: (names: readonly string[]) =>
         names.length === 0

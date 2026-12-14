@@ -10,7 +10,11 @@ use zip::read::{ZipFile, read_zipfile_from_stream};
 use zip::result::ZipError;
 
 use crate::error::{Error, Result};
-use crate::manifest::{CURSEFORGE_DOCUMENT, MODRINTH_DOCUMENT, PackManifest};
+use crate::identify::{ArchiveKind, ManifestFormat, ManifestLayout};
+use crate::manifest::{
+    CURSEFORGE_DOCUMENT, HMCL_DOCUMENT, HMCL_VERSION_DOCUMENT, LeftOut, MCBBS_DOCUMENT,
+    MODRINTH_DOCUMENT, PackManifest, component_bundled,
+};
 use crate::path::SafeRelativePath;
 
 /// 清单正常只有几十到几百 KiB；设上限是为了让一个伪造的超大清单不能把内存吃满。
@@ -60,13 +64,12 @@ pub struct PackArchive {
     pub overrides: Vec<OverrideEntry>,
     /// 覆盖文件解压后的总字节数。
     pub overrides_bytes: u64,
+    /// 包里写着、导入时不采用的内容，见 [`LeftOut`]。
+    pub left_out: Vec<LeftOut>,
 }
 
-/// 打开整合包，读清单并列出覆盖文件。不解压任何覆盖文件。
-///
-/// 格式按包内容认：根目录有 `modrinth.index.json` 即 Modrinth，有 `manifest.json` 即 CurseForge。
 /// 扩展名只用来挡掉明显不是整合包的文件（改了扩展名的 .mrpack 照样认）。
-pub fn read_pack(path: &Path) -> Result<PackArchive> {
+pub fn check_extension(path: &Path) -> Result<()> {
     let extension = path
         .extension()
         .and_then(|e| e.to_str())
@@ -76,35 +79,209 @@ pub fn read_pack(path: &Path) -> Result<PackArchive> {
             path: path.to_path_buf(),
         });
     }
-    let mut archive = open(path)?;
+    Ok(())
+}
 
-    let manifest = if let Some(index) = archive.index_for_name(MODRINTH_DOCUMENT) {
-        PackManifest::parse_modrinth(&read_manifest(
-            &mut archive,
-            index,
-            path,
-            MODRINTH_DOCUMENT,
-        )?)?
-    } else if let Some(index) = archive.index_for_name(CURSEFORGE_DOCUMENT) {
-        PackManifest::parse_curseforge(&read_manifest(
-            &mut archive,
-            index,
-            path,
-            CURSEFORGE_DOCUMENT,
-        )?)?
-    } else {
-        return Err(Error::ManifestMissing {
+/// 打开整合包，读清单并列出覆盖文件。不解压任何覆盖文件。
+///
+/// 格式按包内容认（[`PackZip::identify`]），清单可以在根目录，也可以在下一层文件夹里。只读清单由本 crate 读得懂的
+/// 几种：MultiMC 实例要借上层的实例解析，带启动器的压缩包要先把里层的包取出来，这两种与不是整合包一样报
+/// [`Error::ManifestMissing`]，由上层先分流（见 [`PackZip`]）。
+pub fn read_pack(path: &Path) -> Result<PackArchive> {
+    check_extension(path)?;
+    let mut zip = PackZip::open(path)?;
+    match zip.identify()? {
+        ArchiveKind::Pack(layout) => zip.read_pack(&layout),
+        ArchiveKind::MultiMcInstance { .. }
+        | ArchiveKind::Bundled { .. }
+        | ArchiveKind::Unknown => Err(Error::ManifestMissing {
             path: path.to_path_buf(),
-        });
-    };
+        }),
+    }
+}
 
-    let overrides = list_overrides(&mut archive, path, &manifest.override_layers)?;
-    let overrides_bytes = overrides.iter().map(|e| e.size).sum();
-    Ok(PackArchive {
-        manifest,
-        overrides,
-        overrides_bytes,
-    })
+/// 打开着的压缩包：条目表只读一遍，名字按 [`entry_name`] 解码。认格式、读清单、列覆盖文件、取出里层的包都从它
+/// 出发，按解码后的名字找条目：中文系统上打的包外层文件夹名常是 GBK，按 zip 自己的 CP437 解码找不到。
+pub struct PackZip {
+    path: PathBuf,
+    archive: ZipArchive<BufReader<File>>,
+    entries: Vec<EntryMeta>,
+    /// 解码后的文件条目名 -> 条目序号；同名的取第一个。
+    files: HashMap<String, usize>,
+}
+
+impl PackZip {
+    /// 打开压缩包、读出条目表。
+    pub fn open(path: &Path) -> Result<Self> {
+        let mut archive = open(path)?;
+        let entries = entry_metas(&mut archive, path)?;
+        let mut files = HashMap::with_capacity(entries.len());
+        for meta in entries.iter().filter(|meta| !meta.is_dir) {
+            files.entry(meta.name.clone()).or_insert(meta.index);
+        }
+        Ok(Self {
+            path: path.to_path_buf(),
+            archive,
+            entries,
+            files,
+        })
+    }
+
+    /// 压缩包的路径。
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// 全部条目，按序号排列。
+    pub fn entries(&self) -> &[EntryMeta] {
+        &self.entries
+    }
+
+    /// 有没有这个文件条目（解码后的完整条目名，区分大小写）。
+    pub fn has_file(&self, name: &str) -> bool {
+        self.files.contains_key(name)
+    }
+
+    /// 读一个清单一类的小文件。`name` 为完整条目名，`document` 是报错时说的文件名；超过 16 MiB 报清单无效，没有这个
+    /// 文件报 [`Error::ManifestMissing`]。
+    pub fn read_document(&mut self, name: &str, document: &'static str) -> Result<Vec<u8>> {
+        let index = *self.files.get(name).ok_or_else(|| Error::ManifestMissing {
+            path: self.path.clone(),
+        })?;
+        read_manifest(&mut self.archive, index, &self.path, document)
+    }
+
+    /// 读 [`PackZip::identify`] 认出的清单，列出覆盖文件。
+    pub fn read_pack(&mut self, layout: &ManifestLayout) -> Result<PackArchive> {
+        let root = layout.root.as_str();
+        let (mut manifest, left_out) = match layout.format {
+            ManifestFormat::Modrinth => {
+                let bytes =
+                    self.read_document(&format!("{root}{MODRINTH_DOCUMENT}"), MODRINTH_DOCUMENT)?;
+                (PackManifest::parse_modrinth(&bytes)?, Vec::new())
+            }
+            ManifestFormat::CurseForge => {
+                let bytes = self
+                    .read_document(&format!("{root}{CURSEFORGE_DOCUMENT}"), CURSEFORGE_DOCUMENT)?;
+                (PackManifest::parse_curseforge(&bytes)?, Vec::new())
+            }
+            ManifestFormat::Mcbbs => {
+                // 两份都在时 mcbbs.packmeta 为准：HMCL 另写的 manifest.json 只是给只认 CurseForge 的启动器看的。
+                let packmeta = format!("{root}{MCBBS_DOCUMENT}");
+                let document = if self.has_file(&packmeta) {
+                    MCBBS_DOCUMENT
+                } else {
+                    CURSEFORGE_DOCUMENT
+                };
+                let bytes = self.read_document(&format!("{root}{document}"), document)?;
+                PackManifest::parse_mcbbs(&bytes, document)?
+            }
+            ManifestFormat::Hmcl => {
+                let modpack =
+                    self.read_document(&format!("{root}{HMCL_DOCUMENT}"), HMCL_DOCUMENT)?;
+                let version_name = format!("{root}{HMCL_VERSION_DOCUMENT}");
+                let version = if self.has_file(&version_name) {
+                    Some(self.read_document(&version_name, HMCL_VERSION_DOCUMENT)?)
+                } else {
+                    None
+                };
+                PackManifest::parse_hmcl(&modpack, version.as_deref())?
+            }
+        };
+        for layer in &mut manifest.override_layers {
+            layer.insert_str(0, root);
+        }
+        // HMCL 的覆盖目录里放着实例的版本 JSON，它只用来认加载器，不落进实例（HMCL 自己装包时同样跳过它）。
+        let skip: &[&str] = match layout.format {
+            ManifestFormat::Hmcl => &["pack.json"],
+            _ => &[],
+        };
+        let mut archive = self.archive_of(manifest, left_out, skip)?;
+        // MCBBS 的 Fabric API 一类组件是当 Mod 装的，覆盖层 mods/ 里已带着它的 jar 时不缺，不列成装不了的组件。
+        if layout.format == ManifestFormat::Mcbbs {
+            let mod_jars: Vec<String> = archive
+                .overrides
+                .iter()
+                .filter_map(|entry| {
+                    let path = entry.path.as_str().to_ascii_lowercase();
+                    let name = path.strip_prefix("mods/")?;
+                    (!name.contains('/') && name.ends_with(".jar")).then(|| name.to_owned())
+                })
+                .collect();
+            archive
+                .left_out
+                .retain(|item| !component_bundled(item, &mod_jars));
+        }
+        Ok(archive)
+    }
+
+    /// 按 `manifest` 的覆盖层从这个压缩包列出覆盖文件，拼成 [`PackArchive`]。清单由上层读出来的格式（MultiMC 实例）
+    /// 用它，与本 crate 读的格式走同一套分层与校验。
+    pub fn pack_with(
+        &mut self,
+        manifest: PackManifest,
+        left_out: Vec<LeftOut>,
+    ) -> Result<PackArchive> {
+        self.archive_of(manifest, left_out, &[])
+    }
+
+    /// `skip` 是不落进实例的覆盖文件，按去掉覆盖层前缀之后的落点比。
+    fn archive_of(
+        &mut self,
+        manifest: PackManifest,
+        left_out: Vec<LeftOut>,
+        skip: &[&str],
+    ) -> Result<PackArchive> {
+        let mut overrides = list_overrides(
+            &mut self.archive,
+            &self.path,
+            &self.entries,
+            &manifest.override_layers,
+        )?;
+        overrides.retain(|entry| !skip.contains(&entry.path.as_str()));
+        let overrides_bytes = overrides.iter().map(|e| e.size).sum();
+        Ok(PackArchive {
+            manifest,
+            overrides,
+            overrides_bytes,
+            left_out,
+        })
+    }
+
+    /// 把条目 `name`（解码后的完整条目名）解成文件 `dest`，读法、大小上限与取消检查同 [`extract_overrides`]。
+    /// `dest` 已存在即报 [`Error::Io`]：调用方给的是新建的临时目录。带启动器的压缩包取出里层的包用它。
+    pub fn extract_entry(
+        &mut self,
+        name: &str,
+        dest: &Path,
+        is_cancelled: &dyn Fn() -> bool,
+    ) -> Result<()> {
+        let index = *self.files.get(name).ok_or_else(|| Error::ManifestMissing {
+            path: self.path.clone(),
+        })?;
+        let size = self.entries[index].size;
+        let mut file = self
+            .archive
+            .by_index(index)
+            .map_err(|source| zip_error(&self.path, name, source))?;
+        let mut out = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dest)
+            .map_err(|source| Error::Io {
+                path: dest.to_path_buf(),
+                source,
+            })?;
+        copy_entry(
+            &mut file,
+            &self.path,
+            name,
+            size,
+            &mut out,
+            dest,
+            is_cancelled,
+        )
+    }
 }
 
 /// 把 [`read_pack`] 列出的覆盖文件解到 `dest_root` 下，已有同名文件直接覆盖。返回写出的文件数。
@@ -131,7 +308,15 @@ pub fn extract_overrides(
             path: target.clone(),
             source,
         })?;
-        copy_entry(&mut file, pack_path, entry, &mut out, &target, is_cancelled)?;
+        copy_entry(
+            &mut file,
+            pack_path,
+            &entry.entry_name,
+            entry.size,
+            &mut out,
+            &target,
+            is_cancelled,
+        )?;
     }
     Ok(entries.len())
 }
@@ -160,7 +345,15 @@ pub fn extract_entries_to(
                 path: target.clone(),
                 source,
             })?;
-        copy_entry(&mut file, pack_path, entry, &mut out, target, is_cancelled)?;
+        copy_entry(
+            &mut file,
+            pack_path,
+            &entry.entry_name,
+            entry.size,
+            &mut out,
+            target,
+            is_cancelled,
+        )?;
     }
     Ok(entries.len())
 }
@@ -199,12 +392,13 @@ fn ensure_parent(target: &Path, created: &mut HashSet<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-/// 把打开的条目写进 `out`：大文件解压途中每隔 [`CANCEL_CHECK_BYTES`] 看一次取消，解出的字节超过声明大小即报包
-/// 损坏。读到结尾时 zip 顺带核对 CRC。
+/// 把打开的条目写进 `out`：大文件解压途中每隔 [`CANCEL_CHECK_BYTES`] 看一次取消，解出的字节超过声明大小 `size`
+/// 即报包损坏。读到结尾时 zip 顺带核对 CRC。`name` 是条目名，报错用。
 fn copy_entry(
     file: &mut ZipFile<'_, BufReader<File>>,
     pack_path: &Path,
-    entry: &OverrideEntry,
+    name: &str,
+    size: u64,
     out: &mut File,
     target: &Path,
     is_cancelled: &dyn Fn() -> bool,
@@ -216,7 +410,7 @@ fn copy_entry(
     loop {
         let n = file
             .read(&mut buffer)
-            .map_err(|source| read_error(pack_path, &entry.entry_name, source))?;
+            .map_err(|source| read_error(pack_path, name, source))?;
         if n == 0 {
             return Ok(());
         }
@@ -227,12 +421,10 @@ fn copy_entry(
             }
             next_check = written + CANCEL_CHECK_BYTES;
         }
-        if written > entry.size {
+        if written > size {
             return Err(corrupt(
                 pack_path,
-                ZipError::InvalidArchive(
-                    format!("{} 解压后超过声明的大小", entry.entry_name).into(),
-                ),
+                ZipError::InvalidArchive(format!("{name} 解压后超过声明的大小").into()),
             ));
         }
         io::Write::write_all(out, &buffer[..n]).map_err(|source| Error::Io {
@@ -431,13 +623,9 @@ fn read_manifest(
     Ok(bytes)
 }
 
-fn list_overrides(
-    archive: &mut ZipArchive<BufReader<File>>,
-    path: &Path,
-    layers: &[String],
-) -> Result<Vec<OverrideEntry>> {
-    // 元数据用 by_index_raw 读，不建解压器：不在覆盖层里的条目（modlist.html 之类）用了什么压缩方式都与
-    // 安装无关，不该因为它们拒收整个包。每个条目只读一遍，再按层筛。
+/// 读出全部条目的元数据。用 by_index_raw 读，不建解压器：不在覆盖层里的条目（modlist.html 之类）用了什么压缩方式
+/// 都与安装无关，不该因为它们拒收整个包。
+fn entry_metas(archive: &mut ZipArchive<BufReader<File>>, path: &Path) -> Result<Vec<EntryMeta>> {
     let mut metas = Vec::with_capacity(archive.len());
     for index in 0..archive.len() {
         let file = archive
@@ -452,7 +640,16 @@ fn list_overrides(
             crc32: file.crc32(),
         });
     }
-    let entries = overrides_from_entries(&metas, layers)?;
+    Ok(metas)
+}
+
+fn list_overrides(
+    archive: &mut ZipArchive<BufReader<File>>,
+    path: &Path,
+    metas: &[EntryMeta],
+    layers: &[String],
+) -> Result<Vec<OverrideEntry>> {
+    let entries = overrides_from_entries(metas, layers)?;
 
     // 真正要解的条目先按解压方式打开一次：压缩方式不支持、加密这类问题在读包时就报，不拖到装到一半。
     for entry in &entries {

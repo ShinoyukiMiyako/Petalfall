@@ -4,7 +4,7 @@ import { instanceFromDto, type InstanceSummary } from "../../domain/adapt";
 import { locksOf } from "../../domain/instance-locks";
 import type { InstanceDto } from "../../ipc/instances";
 import { instanceDto, unreadableJson } from "../../test/launcher";
-import { brokenBlockReason, exportReason, moveReason, publishReason, repairReason } from "./ops";
+import { addLoaderLockReason, brokenBlockReason, exportReason, moveReason, publishReason, repairReason, upgradeReason } from "./ops";
 
 const idle = { pins: [] as string[], busyTaskInstanceIds: new Set<string>() };
 const LOST = "缺少版本 JSON，且未记录原先安装的内容";
@@ -114,5 +114,19 @@ describe("损坏实例被挡住的原因", () => {
     expect(publishReason(ready, "renaming")).toBe("正在重命名此实例，完成后才能发布");
     expect(publishReason(of({ status: "broken", broken_reason: { kind: "missing_json" } }), null)).toBe("实例文件不完整，修复后才能发布");
     expect(publishReason(lost(), null)).toBe(`实例文件不完整，无法通过补全修复：${LOST}`);
+  });
+
+  it("安装加载器的不可用原因：挡它的与升级相同，说的是安装加载器而不是升级", () => {
+    const ready = of({});
+    const reason = (inst: InstanceSummary, busy = false) => addLoaderLockReason(inst, locksOf(inst, busy));
+    expect(reason(ready)).toBeUndefined();
+    expect(reason(ready, true)).toBe("游戏正在运行，结束后才能安装加载器");
+    expect(upgradeReason(ready, locksOf(ready, true))).toBe("游戏正在运行，结束后才能升级");
+    expect(reason({ ...ready, status: "installing" })).toBe("安装任务正在写入此实例的文件夹，完成后才能安装加载器");
+    expect(reason({ ...ready, activity: "backing_up" })).toBe("正在备份或恢复此实例的存档，完成后才能安装加载器");
+    expect(reason({ ...ready, activity: "moving" })).toBe("实例正在移动到其他游戏目录，完成后才能安装加载器");
+    expect(reason({ ...ready, usedBy: "整合包" })).toBe("实例「整合包」正在使用它，结束后才能安装加载器");
+    expect(reason({ ...ready, placeholder: true })).toBe("新建的实例尚未安装完成，完成后才能安装加载器");
+    expect(reason(of({ status: "broken", broken_reason: { kind: "missing_json" } }))).toBe("实例文件不完整，修复后才能安装加载器");
   });
 });

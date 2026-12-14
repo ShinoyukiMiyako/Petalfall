@@ -8,7 +8,7 @@ import styles from "./EmptyState.module.css";
 interface EmptyStateBase {
   title: ReactNode;
   body?: ReactNode;
-  /** 下一步动作；默认用次按钮，只有占满整个视图且是唯一出路时用主按钮。 */
+  /** 下一步动作；默认用次按钮，只有占满整个视图且是唯一出路时用主按钮。几个按钮直接并列传入，由插槽排开，不另加包裹。 */
   action?: ReactNode;
   /** 标题的元素：放在有层级的位置时传对应的标题标签，否则是普通文本。 */
   titleAs?: "h2" | "h3" | "h4" | "p";

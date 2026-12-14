@@ -1,6 +1,8 @@
 // 微软设备码登录。状态全部来自状态容器（获取代码中 -> 等待浏览器 -> 成功 / 失败），这里只负责呈现与按钮：
 // - 代码过期由界面按 expiresAt 判定（不等后端的错误到达），过期后只能关闭或重新获取。
 // - 「复制并打开网页」先把代码写进剪贴板再打开验证页；复制失败就不打开，免得用户到了网页却没有代码。
+//   验证页是微软的 link 页时网址带上代码，网页打开时已经填好；代码失效时那个网址只有错误页，
+//   所以链接行另有一个打开原网址的键，到那里粘贴剪贴板里的代码。
 // - 点遮罩不关（流程里有要抄的代码）；Esc、关闭按钮与「取消登录」都会请后端停掉轮询。
 // - 获取代码时按拿到代码后的样子画：两步说明照常显示，只有链接、代码格与倒计时条是骨架，代码到了原位交叉淡化，
 //   弹窗不变高。骨架过了加载门的延迟才出现、出现了至少停留同样久，代码很快回来时界面不闪。
@@ -25,11 +27,12 @@ import { useRunner } from "../../shell/useRunner";
 import { errorDetailOf, errorRecordText } from "../../state/errors";
 import { onboardingActive } from "../../state/selectors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
-import { deviceCodeExpired, deviceCodeRemaining, type DeviceLogin, type LoginState } from "../../state/login";
+import { deviceCodeExpired, deviceCodeRemaining, prefilledVerificationUri, type DeviceLogin, type LoginState } from "../../state/login";
 import { ArtDownload, useSkinArtMissing } from "../../pages/shared/cover-picker/ArtDownload";
 import { Appear } from "../../ui/Appear";
 import { Banner } from "../../ui/Banner";
 import { Button, GlyphSlot } from "../../ui/Button";
+import { IconButton } from "../../ui/IconButton";
 import { CopyButton } from "../../ui/KV";
 import { LabelSlot } from "../../ui/LabelSlot";
 import { Loadable } from "../../ui/Loadable";
@@ -40,9 +43,6 @@ import styles from "./login.module.css";
 import { useLoginSkin } from "./skin";
 import { Swap } from "./Swap";
 import { useReportView, type ReportView } from "./view";
-
-/** 没有 Xbox 档案时引导去建档案的网址。 */
-const XBOX_URL = "https://www.xbox.com";
 
 /** 字符数超过这个值换小一号的格子，免得一行放不下。 */
 const LONG_CODE = 9;
@@ -92,7 +92,7 @@ export const DeviceCodeDialog = memo(function DeviceCodeDialog({ login, report }
       const expired = waiting !== null && deviceCodeExpired(waiting, now);
       const copyAndOpen = (code: WaitingDevice) => () =>
         void copyText(code.userCode).then((copied) => {
-          if (copied) void run(() => actions.openExternal(code.verificationUri), LOGIN_ERROR.openPage);
+          if (copied) void run(() => actions.openExternal(prefilledVerificationUri(code.verificationUri, code.userCode)), LOGIN_ERROR.openPage);
         });
       body = <DeviceSteps view={gate.view} device={waiting} expired={expired} now={now} totalMs={totalMs} />;
       footer = (
@@ -124,13 +124,11 @@ export const DeviceCodeDialog = memo(function DeviceCodeDialog({ login, report }
     case "failed": {
       const failure = microsoftLoginFailure(device.code, errorRecordText(device), device.detail);
       const copy = onboarding ? withoutSettingsAction(failure) : failure;
+      const { page } = copy;
       const act = (action: LoginFailureAction) => () => {
         switch (action.kind) {
           case "retry":
             restart();
-            return;
-          case "open_xbox":
-            void run(() => actions.openExternal(XBOX_URL), LOGIN_ERROR.openPage);
             return;
           case "use_offline":
             void run(() => actions.openLogin("offline", login.intent), ACTION_ERROR.addOffline);
@@ -163,6 +161,11 @@ export const DeviceCodeDialog = memo(function DeviceCodeDialog({ login, report }
           {copy.secondary !== null && (
             <Button variant="secondary" onClick={act(copy.secondary)}>
               {copy.secondary.label}
+            </Button>
+          )}
+          {page !== null && (
+            <Button variant="secondary" onClick={() => void run(() => actions.openExternal(page.url), LOGIN_ERROR.openPage)}>
+              {page.label}
             </Button>
           )}
           {copy.primary !== null && (
@@ -225,6 +228,7 @@ function DeviceSteps({ view, device, expired, now, totalMs }: DeviceStepsProps) 
                 return (
                   <div className={styles.link}>
                     <span className={styles.linkText}>{code.verificationUri}</span>
+                    <OpenPlainLink url={code.verificationUri} />
                     <CopyLink text={code.verificationUri} />
                   </div>
                 );
@@ -276,13 +280,14 @@ function DeviceSteps({ view, device, expired, now, totalMs }: DeviceStepsProps) 
   );
 }
 
-/** 链接行的骨架：同样的边框底色与高度，网址是骨架条，复制键的位置空着。 */
+/** 链接行的骨架：同样的边框底色与高度，网址是骨架条，打开键与复制键的位置空着。 */
 function LinkSkeleton() {
   return (
     <div className={styles.link}>
       <span className={styles.linkText}>
         <Skeleton shape="text" width="64%" />
       </span>
+      <span className={styles.copySpace} />
       <span className={styles.copySpace} />
     </div>
   );
@@ -315,6 +320,13 @@ export function CodeCells({ code, expired }: { code: string; expired: boolean })
       ))}
     </div>
   );
+}
+
+/** 打开不带代码的验证页：带代码的网址在代码失效时只有错误页，到这里粘贴剪贴板里的代码。 */
+function OpenPlainLink({ url }: { url: string }) {
+  const actions = useLauncherActions();
+  const run = useRunner();
+  return <IconButton icon="external" label={MICROSOFT_LOGIN_COPY.openPlain} size="sm" onClick={() => void run(() => actions.openExternal(url), LOGIN_ERROR.openPage)} />;
 }
 
 /** 复制验证页链接：与别处的复制键同一个组件，复制成功后强制显示「已复制」，指针不在按钮上、用键盘触发时也看得到。 */

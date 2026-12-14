@@ -14,6 +14,7 @@ export const PLUGIN_COPY = {
   urlConfirmBody: "This address will open in your browser:",
   urlConfirmAction: "Open",
   screenedDeviceCode: "Text hidden. It may ask for a Microsoft sign-in code. Don't enter codes from anyone else.",
+  screenedDeviceCodeNotice: "Text hidden. It may ask for a Microsoft sign-in code. Don't enter codes from anyone else",
   screenedRunCommand: SCREENED_RUN_COMMAND,
   screenedRunCommandNotice: (text: string) => `${SCREENED_RUN_COMMAND} ${text}`,
   installWarning: `Plugins can't read your signed-in accounts through ${APP_NAME_EN}. Don't enter passwords in any plugin, and don't follow a plugin's prompts to enter codes or run commands elsewhere.`,

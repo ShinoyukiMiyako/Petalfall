@@ -27,15 +27,19 @@
 //! 观察到就让当前尝试正常返回 [`Error::Cancelled`]，再由 [`Downloader::run`] 统一清掉该文件的
 //! 临时文件与分片。不在落盘中途丢弃 future，否则进行中的阻塞文件操作会在清理之后才落地。
 //!
+//! 暂停（[`Downloader::with_pause`]）对上面各层不可见：发请求时等到继续，发出去还没回响应头的作废重发
+//! （[`Route::get`]）；读响应体时一暂停就断开连接，已写下的字节留在原文件里，继续后从断点发 Range 接着写
+//! （[`stream_to_file`]）。所以暂停不会变成错误，不占重试次数、不换源、不记健康账。
+//!
 //! 带凭据的任务（[`DownloadTask::credential`]）换用不自动跳转的客户端，跳转由引擎逐跳跟随，
 //! 每一跳各自按凭据作用域决定带不带头（见 [`follow_redirects`]）；带了凭据的那一跳回 401 时，
 //! 不重试、不换源、不回退整文件，直接以 [`Error::CredentialRejected`] 结束。
 //!
-//! 带主机策略的任务（[`DownloadTask::host_policy`]）走受守卫路由（[`Route::Guarded`]）：
+//! 带主机策略的任务（[`DownloadTask::host_policy`]）走受守卫路由（[`Via::Guarded`]）：
 //! 不自动跟随跳转，每一跳在发出前按 [`HostPolicy::admits`] 与局域网地址规则核对（见 [`follow_guarded_redirects`]）；
 //! 与 `credential` 互斥，同时设置时在开工前报 [`Error::PolicyConflict`]。
 //! 大小未知但设了 [`DownloadTask::size_limit`] 的任务按同样方式流式截断并报 [`Error::TooLarge`]。
-//! 校验同时支持 `sha1` 与 `sha256`：边写边算，两者都提供时两个都必须匹配。
+//! 校验同时支持 `sha1`、`sha256` 与 `md5`：边写边算，提供了几种就几种都必须匹配。
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -43,13 +47,14 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use petalfall_base::PathLocks;
+use petalfall_base::dns_fallback::DnsFallback;
 use petalfall_base::error_with_causes;
-use petalfall_base::fs::{Sha1Hasher, Sha256Hasher};
+use petalfall_base::fs::{Md5Hasher, Sha1Hasher, Sha256Hasher};
 use petalfall_base::http::HttpConfig;
 use petalfall_base::net_guard::HostPolicy;
 use petalfall_base::proxy::ProxySetting;
 use petalfall_base::retry::{RetryPolicy, retry_async, retry_async_until};
-use tokio::io::{AsyncReadExt, AsyncWriteExt, BufWriter};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufWriter};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -57,11 +62,13 @@ use tokio_util::sync::CancellationToken;
 use crate::chunk::{Chunk, ChunkConfig, ChunkPlan};
 use crate::credential::DownloadCredential;
 use crate::error::{Error, Result};
+use crate::gate::DownloadGate;
 use crate::health::SourceHealth;
+use crate::pause::PauseSwitch;
 use crate::progress::{FileProgress, ProgressReporter};
 use crate::source::SourcePlan;
 use crate::task::DownloadTask;
-use crate::watchdog::{Armed, Carrier, Lane, Slow, WatchdogConfig};
+use crate::watchdog::{Armed, Carrier, Lane, LaneGroup, Slow, WatchdogConfig};
 
 /// 下载引擎的运行参数。
 #[derive(Clone, Default)]
@@ -83,10 +90,10 @@ pub struct Downloader {
     clients: Arc<[reqwest::Client]>,
     /// 不自动跟随跳转的客户端，带凭据的任务全靠它们发请求；没装时带凭据的任务直接报错。
     manual_clients: Option<Arc<[reqwest::Client]>>,
-    /// 带主机策略（`allow_lan = false`）时用的受守卫客户端；未显式装入时按 `guarded_http` 惰性构建。
-    guarded_public: Arc<OnceLock<reqwest::Client>>,
-    /// 带主机策略（`allow_lan = true`）时用的受守卫客户端；未显式装入时按 `guarded_http` 惰性构建。
-    guarded_lan: Arc<OnceLock<reqwest::Client>>,
+    /// 带主机策略（`allow_lan = false`）时轮流用的受守卫客户端；未显式装入时按 `guarded_http` 惰性构建一个。
+    guarded_public: Arc<OnceLock<Arc<[reqwest::Client]>>>,
+    /// 带主机策略（`allow_lan = true`）时轮流用的受守卫客户端；未显式装入时按 `guarded_http` 惰性构建一个。
+    guarded_lan: Arc<OnceLock<Arc<[reqwest::Client]>>>,
     /// 惰性构建受守卫客户端与判定代理兜底检查所用的 HTTP 配置。
     guarded_http: Arc<HttpConfig>,
     /// 下一个请求用第几个客户端。克隆出的引擎共用一个计数，一批文件整体轮转。
@@ -94,6 +101,10 @@ pub struct Downloader {
     config: Arc<DownloadConfig>,
     /// 跨任务共享的源健康表：克隆出的引擎共用同一份，一个文件学到的教训整批受用。
     health: Arc<SourceHealth>,
+    /// 每一路读响应体之前都要过的闸，见 [`Downloader::with_gate`]。
+    gate: Arc<DownloadGate>,
+    /// 任务的暂停开关，见 [`Downloader::with_pause`]；不能暂停的下载为 `None`。
+    pause: Option<Arc<PauseSwitch>>,
 }
 
 impl Downloader {
@@ -118,7 +129,41 @@ impl Downloader {
             next_lane: Arc::new(AtomicUsize::new(0)),
             config: Arc::new(config),
             health,
+            gate: Arc::default(),
+            pause: None,
         }
+    }
+
+    /// 换上共用的下载闸（默认是一个不限速的）。限速要管住全部下载，门面给每批引擎装的是同一个。
+    pub fn with_gate(mut self, gate: Arc<DownloadGate>) -> Self {
+        self.gate = gate;
+        self
+    }
+
+    /// 这个引擎读响应体之前过的闸。
+    pub fn gate(&self) -> &Arc<DownloadGate> {
+        &self.gate
+    }
+
+    /// 装上任务的暂停开关。暂停期间不发新请求，正在读的响应体断开连接、已写下的留着；继续后从断点发 Range
+    /// 接着取，服务器不给分段的整文件从头再取。暂停不算失败，不占重试次数、不换源，看门狗也不判慢。
+    pub fn with_pause(mut self, pause: Arc<PauseSwitch>) -> Self {
+        self.pause = Some(pause);
+        self
+    }
+
+    /// 装上的暂停开关；没装为 `None`。
+    pub fn pause_switch(&self) -> Option<&Arc<PauseSwitch>> {
+        self.pause.as_ref()
+    }
+
+    /// 落樱自己让读取停着的累计时长：下载闸前等着的加上任务暂停着的。只增不减。
+    pub(crate) fn held(&self) -> std::time::Duration {
+        let paused = self
+            .pause
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |pause| pause.held());
+        self.gate.held() + paused
     }
 
     /// 装上不自动跟随跳转的客户端，应由 [`petalfall_base::http::build_manual_redirect_client`] 构建。
@@ -128,32 +173,24 @@ impl Downloader {
         self
     }
 
-    /// 同时装入受守卫客户端与对应的 [`HttpConfig`]：复用外部预建的连接池，并按配置判定代理兜底行为。
+    /// 装入两组轮流使用的受守卫客户端（`public` 拒绝局域网解析结果，`lan` 放行局域网）与构建它们所用的
+    /// [`HttpConfig`]：复用外部预建的连接池，并按配置判定代理兜底行为。客户端应由
+    /// [`petalfall_base::http::build_guarded_client_with`] 构建，两组都不能为空；要一组而不是一个的原因见
+    /// [`with_lanes`](Self::with_lanes)。
     pub fn with_guarded(
         mut self,
         http: Arc<HttpConfig>,
-        public: reqwest::Client,
-        lan: reqwest::Client,
+        public: impl Into<Arc<[reqwest::Client]>>,
+        lan: impl Into<Arc<[reqwest::Client]>>,
     ) -> Self {
+        let (public, lan) = (public.into(), lan.into());
+        assert!(
+            !public.is_empty() && !lan.is_empty(),
+            "受守卫的两组客户端各至少要一个"
+        );
         self.guarded_http = http;
-        let public_slot = OnceLock::new();
-        let _ = public_slot.set(public);
-        let lan_slot = OnceLock::new();
-        let _ = lan_slot.set(lan);
-        self.guarded_public = Arc::new(public_slot);
-        self.guarded_lan = Arc::new(lan_slot);
-        self
-    }
-
-    /// 显式装入带主机策略任务所用的受守卫客户端（`public` 拒绝局域网解析结果，`lan` 放行局域网），
-    /// 应由 [`petalfall_base::http::build_guarded_client_with`] 构建。
-    pub fn with_guarded_clients(mut self, public: reqwest::Client, lan: reqwest::Client) -> Self {
-        let public_slot = OnceLock::new();
-        let _ = public_slot.set(public);
-        let lan_slot = OnceLock::new();
-        let _ = lan_slot.set(lan);
-        self.guarded_public = Arc::new(public_slot);
-        self.guarded_lan = Arc::new(lan_slot);
+        self.guarded_public = Arc::new(OnceLock::from(public));
+        self.guarded_lan = Arc::new(OnceLock::from(lan));
         self
     }
 
@@ -225,7 +262,12 @@ impl Downloader {
         // 还会被记成源的故障。
         self.check_routable(task)?;
         let _dest = lock_dest(&task.dest, cancel).await?;
-        let file = FileProgress::on_link(progress, self.health.link().clone());
+        let file = FileProgress::on_link(
+            progress,
+            self.health.link().clone(),
+            self.gate.clone(),
+            self.pause.clone(),
+        );
         if let Some(len) = self.already_complete(task).await? {
             tracing::debug!(dest = %task.dest.display(), "目标文件已存在且校验通过，跳过下载");
             // 本就完整的文件也是这一批里已就绪的字节，不计入的话补全类批次的进度会停在 0。
@@ -480,6 +522,9 @@ impl Downloader {
         watch: Watch<'_>,
     ) -> Result<u64> {
         let attempt = || self.attempt(url, task, file, cancel, transfer, watch);
+        if task.one_try_per_source {
+            return attempt().await;
+        }
         match cancel {
             // 退避等待里观察到取消即视为取消；进行中的尝试自己在网络等待点上响应。
             Some(token) => retry_async_until(&self.config.retry, token.cancelled(), attempt)
@@ -572,9 +617,17 @@ impl Downloader {
                         status: status.as_u16(),
                     });
                 }
-                match stream_to_file(
+                let mut from = Resume {
+                    route: &route,
+                    origin: url,
+                    endpoint: endpoint.clone(),
+                    start: 0,
+                    end: job.task.size.and_then(|size| size.checked_sub(1)),
+                    whole: true,
+                };
+                let streamed = stream_to_file(
                     resp,
-                    route.lane(),
+                    &mut from,
                     &temp,
                     job.file,
                     net,
@@ -582,8 +635,10 @@ impl Downloader {
                     stream_cap_for(job.task),
                     durable,
                 )
-                .await
-                {
+                .await;
+                // 暂停后续传时可能换过终点，看门狗判慢要算在真正送数据的那个头上。
+                endpoint = from.endpoint;
+                match streamed {
                     Ok(len) => Ok(len),
                     Err(err) => {
                         // 单流不做续传，失败即清掉半截临时文件，下次从头再来。
@@ -659,7 +714,7 @@ impl Downloader {
             let armed = job.arm();
             let net = armed.as_ref().map(Armed::token).or(job.cancel);
             let result = self
-                .fetch_chunks(&endpoint, job, net, total, landing, resume)
+                .fetch_chunks(url, &endpoint, job, net, total, landing, resume)
                 .await;
             let fired = armed.and_then(Armed::disarm);
             let err = match result {
@@ -723,12 +778,15 @@ impl Downloader {
     /// 在一个终点上把分片收齐，不合并。
     ///
     /// `url` 必须是 [`probe_final_url`] 解出的最终地址：所有 Range 请求都直接打在源站上，
-    /// 不再经过任何跳转。`cancel` 是网络操作观察的令牌，武装看门狗时是它的子令牌。
+    /// 不再经过任何跳转。`origin` 是解出它之前的地址，暂停之后终点不认续传时回那里重新解。
+    /// `cancel` 是网络操作观察的令牌，武装看门狗时是它的子令牌。
     ///
     /// 首次进入时首片每次都重下，兼任 Range 支持探测。`resume`（换终点续传）时首片与其余分片一视同仁：
     /// 完整的跳过，没完整的一律要求 206，新终点支不支持 Range 由它回的第一个 206 证明。
+    #[allow(clippy::too_many_arguments)]
     async fn fetch_chunks(
         &self,
+        origin: &str,
         url: &str,
         job: Job<'_>,
         cancel: Option<&CancellationToken>,
@@ -755,9 +813,17 @@ impl Downloader {
             let resp0 = ranged_get(&route, url, first.start, first.end, cancel).await?;
             if resp0.status() == reqwest::StatusCode::OK {
                 // 服务器忽略了 Range、返回整体 200：此响应即完整文件，直接落到合并临时文件。
+                let mut whole = Resume {
+                    route: &route,
+                    origin,
+                    endpoint: url.to_owned(),
+                    start: 0,
+                    end: total.checked_sub(1),
+                    whole: true,
+                };
                 return match stream_to_file(
                     resp0,
-                    route.lane(),
+                    &mut whole,
                     &temp,
                     file,
                     cancel,
@@ -778,9 +844,17 @@ impl Downloader {
             // 206：写首片。首片每次尝试都重下（一个块尺寸，代价可忽略），确保 Range 支持性判定可靠。
             // 分片不算摘要：合并时按序读回来一次性算，乱序到达的分片没法边写边算。
             let part0 = part_path(&task.dest, first.index);
+            let mut part = Resume {
+                route: &route,
+                origin,
+                endpoint: url.to_owned(),
+                start: first.start,
+                end: Some(first.end),
+                whole: false,
+            };
             let written0 = stream_to_file(
                 resp0,
-                route.lane(),
+                &mut part,
                 &part0,
                 file,
                 cancel,
@@ -828,12 +902,14 @@ impl Downloader {
                 }
             };
             let url = url.to_owned();
+            let origin = origin.to_owned();
             let chunk_file = file.clone();
             let token = owned_cancel.clone();
             set.spawn(async move {
                 let _permit = permit;
                 download_one_chunk(
                     &route,
+                    &origin,
                     &url,
                     chunk,
                     &part,
@@ -1018,38 +1094,47 @@ impl Downloader {
     }
 
     /// 这个任务的下一个请求怎么发：普通任务走共享客户端，带凭据走不自动跳转的客户端，
-    /// 带主机策略走受守卫的不自动跳转客户端。每调一次轮到下一个客户端，见 [`Downloader::with_lanes`]。
+    /// 带主机策略走受守卫的不自动跳转客户端。每调一次轮到各自那组的下一个客户端，见 [`Downloader::with_lanes`]。
     fn route_for(&self, task: &DownloadTask) -> Result<Route> {
-        match (&task.credential, &task.host_policy) {
-            (Some(_), Some(_)) => Err(Error::PolicyConflict {
-                url: task.url.clone(),
-            }),
+        let via = match (&task.credential, &task.host_policy) {
+            (Some(_), Some(_)) => {
+                return Err(Error::PolicyConflict {
+                    url: task.url.clone(),
+                });
+            }
             (None, None) => {
                 let lane = self.lane(self.clients.len());
-                Ok(Route::Auto {
+                Via::Auto {
                     client: self.clients[lane].clone(),
                     lane,
-                })
+                }
             }
             (Some(credential), None) => {
                 let clients = self.manual_lanes()?;
                 let lane = self.lane(clients.len());
-                Ok(Route::Credentialed {
+                Via::Credentialed {
                     client: clients[lane].clone(),
                     credential: credential.clone(),
                     lane,
-                })
+                }
             }
             (None, Some(policy)) => {
-                let client = self.guarded_client(policy.allow_lan())?;
-                Ok(Route::Guarded {
-                    client,
+                let clients = self.guarded_lanes(policy.allow_lan())?;
+                let lane = self.lane(clients.len());
+                Via::Guarded {
+                    client: clients[lane].clone(),
                     policy: Arc::clone(policy),
-                    check_local_dns: !policy.allow_lan()
-                        && !matches!(self.guarded_http.proxy, ProxySetting::Direct),
-                })
+                    lane,
+                    check_local_dns: (!policy.allow_lan()
+                        && !matches!(self.guarded_http.proxy, ProxySetting::Direct))
+                    .then(|| self.guarded_http.dns_fallback.clone()),
+                }
             }
-        }
+        };
+        Ok(Route {
+            via,
+            pause: self.pause.clone(),
+        })
     }
 
     /// 只核对这个任务发得出请求，不占轮转的次序：开头核对也占一次的话，每个文件真正的请求总落在同一半客户端上。
@@ -1071,17 +1156,17 @@ impl Downloader {
         })
     }
 
-    fn guarded_client(&self, allow_lan: bool) -> Result<reqwest::Client> {
+    fn guarded_lanes(&self, allow_lan: bool) -> Result<&Arc<[reqwest::Client]>> {
         let slot = if allow_lan {
             &self.guarded_lan
         } else {
             &self.guarded_public
         };
-        if let Some(client) = slot.get() {
-            return Ok(client.clone());
+        if let Some(clients) = slot.get() {
+            return Ok(clients);
         }
         let built = petalfall_base::http::build_guarded_client_with(&self.guarded_http, allow_lan)?;
-        Ok(slot.get_or_init(|| built).clone())
+        Ok(slot.get_or_init(|| Arc::from([built])))
     }
 
     /// 目标是否已存在且满足完整性契约：声明了大小先比大小，有 sha256 / sha1 则全部校验，
@@ -1110,6 +1195,13 @@ impl Downloader {
         }
         if let Some(sha1) = &task.sha1 {
             match petalfall_base::fs::verify_sha1(&task.dest, sha1).await {
+                Ok(()) => {}
+                Err(petalfall_base::Error::HashMismatch { .. }) => return Ok(None),
+                Err(err) => return Err(err.into()),
+            }
+        }
+        if let Some(md5) = &task.md5 {
+            match petalfall_base::fs::verify_md5(&task.dest, md5).await {
                 Ok(()) => {}
                 Err(petalfall_base::Error::HashMismatch { .. }) => return Ok(None),
                 Err(err) => return Err(err.into()),
@@ -1177,12 +1269,12 @@ struct Assembled {
     parts: Vec<PathBuf>,
 }
 
-/// 任务是否带了至少一种内容哈希（sha1 或 sha256）。
+/// 任务是否带了至少一种内容哈希（sha1、sha256 或 md5）。
 fn has_hash(task: &DownloadTask) -> bool {
-    task.sha1.is_some() || task.sha256.is_some()
+    task.sha1.is_some() || task.sha256.is_some() || task.md5.is_some()
 }
 
-/// 一次尝试的落盘约定，由任务有没有哈希（sha1 / sha256）决定。
+/// 一次尝试的落盘约定，由任务有没有哈希（sha1 / sha256 / md5）决定。
 ///
 /// 带哈希：边写边算摘要，合并后直接比对，不再把刚写完的文件整份读回来；也不 fsync——掉电后
 /// 留下的残缺文件会在下次 `already_complete` 的哈希校验里被识破并重下，不依赖掉电一致性。
@@ -1191,6 +1283,7 @@ fn has_hash(task: &DownloadTask) -> bool {
 struct Landing<'a> {
     sha1: Option<(&'a str, Sha1Hasher)>,
     sha256: Option<(&'a str, Sha256Hasher)>,
+    md5: Option<(&'a str, Md5Hasher)>,
 }
 
 impl<'a> Landing<'a> {
@@ -1204,12 +1297,16 @@ impl<'a> Landing<'a> {
                 .sha256
                 .as_deref()
                 .map(|expected| (expected, Sha256Hasher::new())),
+            md5: task
+                .md5
+                .as_deref()
+                .map(|expected| (expected, Md5Hasher::new())),
         }
     }
 
     /// 落盘后是否需要 fsync。
     fn durable(&self) -> bool {
-        self.sha1.is_none() && self.sha256.is_none()
+        self.sha1.is_none() && self.sha256.is_none() && self.md5.is_none()
     }
 
     /// 把刚写入临时文件的一段字节同时喂给启用的摘要计算器。
@@ -1220,14 +1317,33 @@ impl<'a> Landing<'a> {
         if let Some((_, hasher)) = &mut self.sha256 {
             hasher.update(bytes);
         }
+        if let Some((_, hasher)) = &mut self.md5 {
+            hasher.update(bytes);
+        }
     }
 
-    /// 比对全部已启用的摘要；sha1 与 sha256 都提供时两个都必须匹配。
+    /// 从头再写同一个文件：已喂进去的字节作废。
+    fn restart(&mut self) {
+        if let Some((_, hasher)) = &mut self.sha1 {
+            *hasher = Sha1Hasher::new();
+        }
+        if let Some((_, hasher)) = &mut self.sha256 {
+            *hasher = Sha256Hasher::new();
+        }
+        if let Some((_, hasher)) = &mut self.md5 {
+            *hasher = Md5Hasher::new();
+        }
+    }
+
+    /// 比对全部已启用的摘要；提供了几种就几种都必须匹配。
     fn verify(self) -> petalfall_base::Result<()> {
         if let Some((expected, hasher)) = self.sha1 {
             hasher.verify(expected)?;
         }
         if let Some((expected, hasher)) = self.sha256 {
+            hasher.verify(expected)?;
+        }
+        if let Some((expected, hasher)) = self.md5 {
             hasher.verify(expected)?;
         }
         Ok(())
@@ -1270,9 +1386,17 @@ fn ends_the_download(err: &Error) -> bool {
 /// 逐跳跟随时引擎最多跟随的跳数，与 reqwest 默认跳转策略的上限相同。
 const MAX_REDIRECTS: usize = 10;
 
-/// 一个任务的请求怎么发。克隆只是增加引用计数，分片任务各持一份。
+/// 一个任务的请求怎么发，以及发之前要看的暂停开关。克隆只是增加引用计数，分片任务各持一份。
 #[derive(Clone)]
-enum Route {
+struct Route {
+    via: Via,
+    /// 任务的暂停开关，见 [`Downloader::with_pause`]。
+    pause: Option<Arc<PauseSwitch>>,
+}
+
+/// 请求经哪个客户端、按什么规矩跟随跳转。
+#[derive(Clone)]
+enum Via {
     /// 共享客户端，跳转由 reqwest 自动跟随。`lane` 是它在组内的序号。
     Auto {
         client: reqwest::Client,
@@ -1288,36 +1412,64 @@ enum Route {
     Guarded {
         client: reqwest::Client,
         policy: Arc<HostPolicy>,
-        /// 代理可能生效且不放行局域网时，发请求前先做一次尽力而为的本地解析判定。
-        check_local_dns: bool,
+        lane: usize,
+        /// 代理可能生效且不放行局域网时，发请求前先做一次尽力而为的本地解析判定，用这份公共 DNS 兜底的记录。
+        check_local_dns: Option<DnsFallback>,
     },
 }
 
 impl Route {
     /// 发请求的是哪个客户端：每个客户端各有连接池，看门狗靠它认出 HTTP/2 下共用的连接。
     fn lane(&self) -> Lane {
+        self.via.lane()
+    }
+
+    /// 发一次 GET，返回跳转链末端的响应；状态码交给调用方判定。`range` 每一跳都带同一个值。
+    ///
+    /// 任务暂停期间不发，等到继续；发出去还没回响应头就暂停了的那一次作废，继续后重发。暂停因此不会变成这次请求的失败。
+    async fn get(
+        &self,
+        url: &str,
+        range: Option<&str>,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<reqwest::Response> {
+        let Some(pause) = &self.pause else {
+            return self.via.get(url, range, cancel).await;
+        };
+        loop {
+            until_cancelled(cancel, pause.resumed()).await?;
+            tokio::select! {
+                biased;
+                () = pause.paused() => {}
+                resp = self.via.get(url, range, cancel) => return resp,
+            }
+        }
+    }
+}
+
+impl Via {
+    fn lane(&self) -> Lane {
         match self {
-            Route::Auto { lane, .. } => Lane {
-                credentialed: false,
+            Via::Auto { lane, .. } => Lane {
+                group: LaneGroup::Shared,
                 index: *lane,
             },
-            Route::Credentialed { lane, .. } => Lane {
-                credentialed: true,
+            Via::Credentialed { lane, .. } => Lane {
+                group: LaneGroup::Credentialed,
                 index: *lane,
             },
-            Route::Guarded { policy, .. } => Lane {
-                credentialed: true,
-                // 受守卫客户端有各自独立的连接池，取高位序号避免与 manual_clients 撞号。
-                index: if policy.allow_lan() {
-                    usize::MAX - 1
+            Via::Guarded { policy, lane, .. } => Lane {
+                group: if policy.allow_lan() {
+                    LaneGroup::GuardedLan
                 } else {
-                    usize::MAX
+                    LaneGroup::GuardedPublic
                 },
+                index: *lane,
             },
         }
     }
 
-    /// 发一次 GET，返回跳转链末端的响应；状态码交给调用方判定。`range` 每一跳都带同一个值。
+    /// 发一次 GET，不看暂停。
     async fn get(
         &self,
         url: &str,
@@ -1325,7 +1477,7 @@ impl Route {
         cancel: Option<&CancellationToken>,
     ) -> Result<reqwest::Response> {
         match self {
-            Route::Auto { client, .. } => {
+            Via::Auto { client, .. } => {
                 let mut request = client.get(url);
                 if let Some(range) = range {
                     request = request.header(reqwest::header::RANGE, range);
@@ -1338,15 +1490,24 @@ impl Route {
                         remote: None,
                     })
             }
-            Route::Credentialed {
+            Via::Credentialed {
                 client, credential, ..
             } => follow_redirects(client, credential, url, range, cancel).await,
-            Route::Guarded {
+            Via::Guarded {
                 client,
                 policy,
                 check_local_dns,
+                ..
             } => {
-                follow_guarded_redirects(client, policy, *check_local_dns, url, range, cancel).await
+                follow_guarded_redirects(
+                    client,
+                    policy,
+                    check_local_dns.as_ref(),
+                    url,
+                    range,
+                    cancel,
+                )
+                .await
             }
         }
     }
@@ -1358,7 +1519,7 @@ impl Route {
 async fn follow_guarded_redirects(
     client: &reqwest::Client,
     policy: &HostPolicy,
-    check_local_dns: bool,
+    check_local_dns: Option<&DnsFallback>,
     url: &str,
     range: Option<&str>,
     cancel: Option<&CancellationToken>,
@@ -1377,13 +1538,16 @@ async fn follow_guarded_redirects(
                 reason,
             });
         }
-        if check_local_dns {
-            until_cancelled(cancel, petalfall_base::http::check_host_not_lan(&hop))
-                .await?
-                .map_err(|reason| Error::HostRefused {
-                    url: hop.as_str().to_owned(),
-                    reason,
-                })?;
+        if let Some(dns_fallback) = check_local_dns {
+            until_cancelled(
+                cancel,
+                petalfall_base::http::check_host_not_lan(&hop, dns_fallback),
+            )
+            .await?
+            .map_err(|reason| Error::HostRefused {
+                url: hop.as_str().to_owned(),
+                reason,
+            })?;
         }
         let mut request = client.get(hop.clone());
         if let Some(range) = range {
@@ -1658,8 +1822,11 @@ async fn ranged_get(
 }
 
 /// 下载单个分片到其分片文件（首片只在换终点续传时走这里），并校验落盘字节数与区间长度一致。
+/// `origin` 是解出终点 `url` 之前的地址，见 [`Resume::origin`]。
+#[allow(clippy::too_many_arguments)]
 async fn download_one_chunk(
     route: &Route,
+    origin: &str,
     url: &str,
     chunk: Chunk,
     part: &Path,
@@ -1674,9 +1841,17 @@ async fn download_one_chunk(
             url: url.to_owned(),
         });
     }
+    let mut from = Resume {
+        route,
+        origin,
+        endpoint: url.to_owned(),
+        start: chunk.start,
+        end: Some(chunk.end),
+        whole: false,
+    };
     let written = stream_to_file(
         resp,
-        route.lane(),
+        &mut from,
         part,
         file,
         cancel,
@@ -1719,8 +1894,81 @@ fn stream_cap_for(task: &DownloadTask) -> Option<StreamCap> {
     }
 }
 
+/// 一条响应体从哪来。任务暂停时这条连接要断开，继续后按它从断点接着取：先在原终点上发 Range，终点不认了
+/// （带签名的节点地址过期、节点下线）就向原地址重新解一次终点再发。
+struct Resume<'a> {
+    /// 发出这条请求的路由，续传的请求也走它。
+    route: &'a Route,
+    /// 解出终点之前的地址：分发入口这类每次跳转都给新节点的，要回这里重新要一个。
+    origin: &'a str,
+    /// 这条响应体此刻所在的终点（跳转之后的那个）；续传时换过终点就跟着换。
+    endpoint: String,
+    /// 这条响应体的第一个字节在文件里的位置：整文件为 0，分片为区间起点。
+    start: u64,
+    /// 最后一个字节在文件里的位置（含）；大小未知的整文件为 `None`，取到末尾。
+    end: Option<u64>,
+    /// 这条是整个文件：服务器不给分段时可以从头再取；分片不能，只能报错交给外层。
+    whole: bool,
+}
+
+impl Resume<'_> {
+    /// 这条响应体已写下 `written` 字节时是不是已经取全：暂停恰好落在最后一块之后、读到结尾之前。
+    fn covered(&self, written: u64) -> bool {
+        self.end
+            .is_some_and(|end| self.start.saturating_add(written) > end)
+    }
+
+    /// 暂停之后从这条响应体的第 `written` 字节接着取，发请求前等到继续（见 [`Route::get`]）。返回从断点接着的 206，
+    /// 或整文件从头来的 200，后者带着 `true`。
+    async fn reopen(
+        &mut self,
+        written: u64,
+        cancel: Option<&CancellationToken>,
+    ) -> Result<(reqwest::Response, bool)> {
+        let from = self.start.saturating_add(written);
+        let range = match self.end {
+            Some(end) => format!("bytes={from}-{end}"),
+            None => format!("bytes={from}-"),
+        };
+        let resp = self.route.get(&self.endpoint, Some(&range), cancel).await?;
+        let status = resp.status();
+        if let Some(found) = self.accept(resp)? {
+            return Ok(found);
+        }
+        tracing::info!(
+            endpoint = %self.endpoint,
+            origin = %self.origin,
+            http_status = status.as_u16(),
+            "暂停前的下载终点不再接受续传，向原地址重新解终点"
+        );
+        self.endpoint = probe_final_url(self.route, self.origin, cancel).await?;
+        let resp = self.route.get(&self.endpoint, Some(&range), cancel).await?;
+        let status = resp.status();
+        self.accept(resp)?.ok_or_else(|| Error::Status {
+            url: self.endpoint.clone(),
+            status: status.as_u16(),
+        })
+    }
+
+    /// 续传请求的回应用不用得上：206 从断点接着；整文件的 200 从头来；分片的 200 说明终点不认 Range；
+    /// 别的状态为 `None`，交给调用方换终点或报错。
+    fn accept(&self, resp: reqwest::Response) -> Result<Option<(reqwest::Response, bool)>> {
+        match resp.status() {
+            reqwest::StatusCode::PARTIAL_CONTENT => Ok(Some((resp, false))),
+            reqwest::StatusCode::OK if self.whole => Ok(Some((resp, true))),
+            reqwest::StatusCode::OK => Err(Error::RangeUnsupported {
+                url: self.endpoint.clone(),
+            }),
+            _ => Ok(None),
+        }
+    }
+}
+
 /// 流式把响应体写入文件（覆盖），逐段累加进度；`landing` 提供时同时喂给启用的摘要（sha1 / sha256），
-/// `durable` 时写完 fsync。返回写入字节数。`lane` 是发出这个请求的客户端。
+/// `durable` 时写完 fsync。返回写入字节数。`from` 是这条响应体的来处，暂停后据它续传。
+///
+/// 任务暂停时断开这条连接（已写下的字节留在文件里，不算失败），等到继续再按 `from` 从断点接着取；服务器不给分段的
+/// 整文件把已写的清掉从头再写，摘要与已计入的字节一并作废。
 ///
 /// `cap` 是这条响应体最多该有的字节数：
 /// - [`StreamCap::Exact`]：整文件为任务声明的大小，分片为区间长度；超出时这一段不写盘、不计进度，
@@ -1730,12 +1978,14 @@ fn stream_cap_for(task: &DownloadTask) -> Option<StreamCap> {
 ///   [`Error::TooLarge`]。
 /// - `None` 不截断。
 ///
-/// 取消只在读下一段响应体时观察；返回任何错误前都先等在途的写完成，半截文件交给调用方清理时
-/// 不会与那次写赛跑。
+/// 读每一段之前先过下载闸（见 [`crate::gate`]），读到即记账；在闸前等着时照样响应取消。
+///
+/// 取消只在过闸、读下一段响应体与暂停后等着续传时观察；返回任何错误前都先等在途的写完成，半截文件交给调用方
+/// 清理时不会与那次写赛跑。
 #[allow(clippy::too_many_arguments)]
 async fn stream_to_file(
-    mut resp: reqwest::Response,
-    lane: Lane,
+    resp: reqwest::Response,
+    from: &mut Resume<'_>,
     path: &Path,
     progress: &FileProgress,
     cancel: Option<&CancellationToken>,
@@ -1743,62 +1993,101 @@ async fn stream_to_file(
     cap: Option<StreamCap>,
     durable: bool,
 ) -> Result<u64> {
-    let url = resp.url().as_str().to_owned();
-    let remote = resp.remote_addr();
-    if let Some(StreamCap::Limit(limit)) = cap
-        && let Some(declared) = resp.content_length()
-        && declared > limit
-    {
-        return Err(Error::TooLarge { url, limit });
-    }
-    let carrier = Carrier::of(&resp, lane);
+    check_declared(&resp, cap)?;
+    let lane = from.route.lane();
+    let pause = from.route.pause.clone();
     let file = tokio::fs::File::create(path)
         .await
         .map_err(|source| io_error(path, source))?;
     let mut writer = BufWriter::with_capacity(WRITE_BUFFER, file);
     let mut written = 0u64;
     let pumped: Result<()> = async {
-        // 落盘时的 fsync 不占带宽，这条连接只算到响应体读完。
-        let _reading = progress.open_stream(carrier);
+        let mut resp = resp;
         loop {
-            match until_cancelled(cancel, resp.chunk()).await? {
-                Ok(Some(bytes)) => {
-                    let reached = written + bytes.len() as u64;
-                    match cap {
-                        Some(StreamCap::Exact(limit)) if reached > limit => {
-                            return Err(Error::SizeMismatch {
-                                url: url.clone(),
-                                expected: limit,
-                                actual: reached,
-                            });
+            let url = resp.url().as_str().to_owned();
+            let remote = resp.remote_addr();
+            // 落盘时的 fsync 不占带宽，这条连接只算到响应体读完；暂停断开时也随之下线。
+            let reading = progress.open_stream(Carrier::of(&resp, lane));
+            let ended = loop {
+                let read = async {
+                    until_cancelled(cancel, reading.ticket().admit()).await?;
+                    until_cancelled(cancel, resp.chunk()).await
+                };
+                let next = match &pause {
+                    None => Some(read.await?),
+                    Some(pause) => tokio::select! {
+                        biased;
+                        () = pause.paused() => None,
+                        next = read => Some(next?),
+                    },
+                };
+                let Some(next) = next else {
+                    break false;
+                };
+                match next {
+                    Ok(Some(bytes)) => {
+                        // 读到就记账，下面截断报错的那一段也算：它同样占了带宽。
+                        reading.ticket().charge(bytes.len() as u64);
+                        let reached = written + bytes.len() as u64;
+                        match cap {
+                            Some(StreamCap::Exact(limit)) if reached > limit => {
+                                return Err(Error::SizeMismatch {
+                                    url: url.clone(),
+                                    expected: limit,
+                                    actual: reached,
+                                });
+                            }
+                            Some(StreamCap::Limit(limit)) if reached > limit => {
+                                return Err(Error::TooLarge {
+                                    url: url.clone(),
+                                    limit,
+                                });
+                            }
+                            _ => {}
                         }
-                        Some(StreamCap::Limit(limit)) if reached > limit => {
-                            return Err(Error::TooLarge {
-                                url: url.clone(),
-                                limit,
-                            });
+                        writer
+                            .write_all(&bytes)
+                            .await
+                            .map_err(|source| io_error(path, source))?;
+                        if let Some(landing) = &mut landing {
+                            landing.update(&bytes);
                         }
-                        _ => {}
+                        written = reached;
+                        progress.transferred(bytes.len() as u64);
                     }
-                    writer
-                        .write_all(&bytes)
-                        .await
-                        .map_err(|source| io_error(path, source))?;
-                    if let Some(landing) = &mut landing {
-                        landing.update(&bytes);
+                    Ok(None) => break true,
+                    Err(source) => {
+                        return Err(Error::Request {
+                            url: url.clone(),
+                            source,
+                            remote,
+                        });
                     }
-                    written = reached;
-                    progress.transferred(bytes.len() as u64);
                 }
-                Ok(None) => break,
-                Err(source) => {
-                    return Err(Error::Request {
-                        url: url.clone(),
-                        source,
-                        remote,
-                    });
-                }
+            };
+            if ended {
+                break;
             }
+            // 暂停：断开这条连接，已写下的留在文件里。
+            drop(reading);
+            drop(resp);
+            if from.covered(written) {
+                break;
+            }
+            tracing::debug!(file = %path.display(), written, "任务已暂停，断开下载连接");
+            let (next, restart) = from.reopen(written, cancel).await?;
+            if restart {
+                // 服务器不给分段：已写下的作废，整个文件从头再取。
+                tracing::info!(file = %path.display(), written, "续传的终点不支持分段，这个文件从头下载");
+                check_declared(&next, cap)?;
+                restart_file(&mut writer, path).await?;
+                written = 0;
+                if let Some(landing) = &mut landing {
+                    landing.restart();
+                }
+                progress.reset();
+            }
+            resp = next;
         }
         flush_all(&mut writer, path).await
     }
@@ -1814,6 +2103,33 @@ async fn stream_to_file(
         sync_to_disk(writer.get_ref(), path).await?;
     }
     Ok(written)
+}
+
+/// 大小未知时的硬上限（[`StreamCap::Limit`]）下，响应头声明的长度已经超出：不读响应体就拒收。
+fn check_declared(resp: &reqwest::Response, cap: Option<StreamCap>) -> Result<()> {
+    if let Some(StreamCap::Limit(limit)) = cap
+        && let Some(declared) = resp.content_length()
+        && declared > limit
+    {
+        return Err(Error::TooLarge {
+            url: resp.url().as_str().to_owned(),
+            limit,
+        });
+    }
+    Ok(())
+}
+
+/// 清空写了一半的文件，写入位置回到开头：续传的终点不给分段，只能从头再写。
+async fn restart_file(writer: &mut BufWriter<tokio::fs::File>, path: &Path) -> Result<()> {
+    flush_all(writer, path).await?;
+    let file = writer.get_mut();
+    file.set_len(0)
+        .await
+        .map_err(|source| io_error(path, source))?;
+    file.seek(std::io::SeekFrom::Start(0))
+        .await
+        .map_err(|source| io_error(path, source))?;
+    Ok(())
 }
 
 /// 按序号顺序把分片拼接进合并临时文件，同时喂给摘要；`durable` 时写完 fsync。返回合并后的字节数。
@@ -2125,6 +2441,17 @@ mod tests {
             None
         );
 
+        // MD5("abc")
+        let only_md5 = DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest)
+            .with_md5("900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(
+            downloader.already_complete(&only_md5).await.unwrap(),
+            Some(3)
+        );
+        let md5_bad =
+            DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest).with_md5("0".repeat(32));
+        assert_eq!(downloader.already_complete(&md5_bad).await.unwrap(), None);
+
         let only_limit = DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest).with_size_limit(10);
         assert_eq!(
             downloader.already_complete(&only_limit).await.unwrap(),
@@ -2157,6 +2484,17 @@ mod tests {
                 assert_eq!(algorithm, "SHA-256");
             }
             other => panic!("sha1 通过但 sha256 不符时应报 SHA-256 校验失败：{other:?}"),
+        }
+
+        let with_md5 = DownloadTask::new("http://127.0.0.1/a", "a").with_md5("0".repeat(32));
+        let mut landing = Landing::for_task(&with_md5);
+        assert!(!landing.durable());
+        landing.update(b"abc");
+        match landing.verify() {
+            Err(petalfall_base::Error::HashMismatch { algorithm, .. }) => {
+                assert_eq!(algorithm, "MD5");
+            }
+            other => panic!("md5 不符时应报 MD5 校验失败：{other:?}"),
         }
     }
 

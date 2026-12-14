@@ -45,7 +45,7 @@ import { byCodeUnit, findMockSource, newestFirst, sourceVersions, type MockProje
 import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
 import { ensureMockGameDir } from "./config";
-import { argReader, cloneMockPackFiles, eventOwner, forgetMockPackFiles, mockPackFiles, parsePlatform as parsePlatformArg, renameMockPackFiles, runMockTask, simulateDownload, type MockPackFile } from "./discover";
+import { argReader, cloneMockPackFiles, eventOwner, forgetMockPackFiles, mockPackFiles, mockPresentPacks, parsePlatform as parsePlatformArg, renameMockPackFiles, runMockTask, simulateDownload, type MockPackFile } from "./discover";
 import { acquireMockInstance, mockInstanceFacts, mockInstanceIds, withMockInstance } from "./instances";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
@@ -345,7 +345,7 @@ function parseMatchType(value: unknown): InstallableResourceType {
   }
 }
 
-function pickBest(type: InstallableResourceType, versions: ModVersionInfo[], instance: MockInstance): [CompatibilityWire, ModVersionInfo | null] {
+export function pickBest(type: InstallableResourceType, versions: ModVersionInfo[], instance: MockInstance): [CompatibilityWire, ModVersionInfo | null] {
   let unknown: [CompatibilityWire, ModVersionInfo] | null = null;
   let firstReason: CompatibilityWire | null = null;
   for (const v of newestFirst(versions)) {
@@ -692,6 +692,11 @@ function sameHold(a: UpdateHold | null, b: UpdateHold | null): boolean {
   return a.version_id === b.version_id;
 }
 
+/** 与后端 UpdateHold::after_switch 一致：更新、回滚把 Mod 从 from 换到 to 时，锁在 from 上的锁定跟到 to，别的设置照旧。 */
+export function holdAfterSwitch(hold: UpdateHold | null, from: string, to: string): UpdateHold | null {
+  return hold !== null && hold.kind === "pinned" && hold.version_id === from ? { kind: "pinned", version_id: to } : hold;
+}
+
 const changelogOverrides = new Map<string, string | null>();
 
 /** 测试与演示用：登记某个平台版本的更新日志原文（null 表示平台没写）；没登记的版本给一段固定的合成内容。 */
@@ -754,14 +759,23 @@ export function forgetMockMods(versionId: string): void {
  * 资源包、光影、数据包没有卷宗，与后端一样拿装着的文件对工程的版本列表：同名且大小对得上才认作那个版本。
  * 数据包看全部存档，几个存档都有时取存档名排在最前的那个。
  */
-function installedPack(versionId: string, type: Exclude<InstallableResourceType, "mod">, known: readonly ModVersionInfo[]): InstalledCopy | null {
-  const files = mockPackFiles(versionId).filter((f) => f.type === type);
-  if (type === "data_pack") files.sort((a, b) => byCodeUnit(packWorld(a), packWorld(b)));
-  for (const file of files) {
+function installedPack(versionId: string, type: "resource_pack" | "shader", known: readonly ModVersionInfo[]): InstalledCopy | null {
+  for (const file of mockPresentPacks(versionId, type)) {
     const version = known.find((v) => v.file_name === file.file_name && (v.file_size === null || v.file_size === file.size));
-    if (version !== undefined) return { file_name: file.file_name, version_id: version.version_id, version_number: version.version_number, world: file.world };
+    if (version !== undefined) return { file_name: file.file_name, version_id: version.version_id, version_number: version.version_number, world: null };
   }
   return null;
+}
+
+/** 数据包按存档各认各的：每个存档取认得出的里面发布最新的那个，按存档文件夹名排序，与后端 find_data_packs 一致。 */
+function installedWorldPacks(versionId: string, known: readonly ModVersionInfo[]): InstalledCopy[] {
+  const files = mockPackFiles(versionId).filter((f) => f.type === "data_pack");
+  const worlds = [...new Set(files.map(packWorld))].sort(byCodeUnit);
+  return worlds.flatMap((world) => {
+    const here = files.filter((f) => f.world === world);
+    const version = known.find((v) => here.some((f) => f.file_name === v.file_name && (v.file_size === null || v.file_size === f.size)));
+    return version === undefined ? [] : [{ file_name: version.file_name, version_id: version.version_id, version_number: version.version_number, world }];
+  });
 }
 
 function packWorld(file: MockPackFile): string {
@@ -968,8 +982,9 @@ function checkUpdates(instance: MockInstance): UpdateCandidate[] {
   const found: UpdateCandidate[] = [];
   for (const key of keys) {
     const row = instance.ledger.find((r) => r.file_name === key);
-    // 忽略更新的 Mod 连版本列表都不去取
-    if (!row || (row.update_hold !== null && row.update_hold.kind === "ignored")) continue;
+    // 忽略更新与锁在当前版本上的 Mod 连版本列表都不去取
+    const hold = row === undefined ? null : row.update_hold;
+    if (!row || (hold !== null && (hold.kind === "ignored" || hold.version_id === row.version_id))) continue;
     const versions = newestFirst(projectVersions(row.platform, row.project_id)).filter((v) => matchesFilters(v, [mc], kinds));
     const latest = pickUpdate(versions, row.version_id, row.update_hold);
     if (latest === null) continue;
@@ -1001,7 +1016,7 @@ function place(instance: MockInstance, items: PlannedItem[]): void {
     if (v.file_size === null) throw new Error(`mock 目录里的版本 ${v.version_id} 缺少 file_size`);
     // 启用状态跟着 Mod 走，停用的旧版换下来新版也停用；卷宗与历史仍按启用态文件名记账，与后端一致
     instance.files.push({ file_name: wasDisabled ? `${target}${DISABLED_SUFFIX}` : target, size: v.file_size, modified_ms: Date.now(), metadata: null });
-    // 换版本还是同一个 Mod：装进实例的时刻与更新检查设置跟着走
+    // 换版本还是同一个 Mod：装进实例的时刻与更新检查设置跟着走，锁在原版本上的锁定改锁换上的版本
     instance.ledger.push({
       file_name: target,
       platform: v.platform,
@@ -1012,7 +1027,7 @@ function place(instance: MockInstance, items: PlannedItem[]): void {
       icon_url: item.icon_url,
       dependency_of: item.required_by,
       installed_at: previous ? previous.installed_at : at,
-      update_hold: previous ? previous.update_hold : null,
+      update_hold: previous ? holdAfterSwitch(previous.update_hold, previous.version_id, v.version_id) : null,
     });
     if (previous) {
       instance.history.push({
@@ -1045,7 +1060,10 @@ function stage(taskId: string, step: number | null, message: string): void {
   emitMockEvent(CORE_EVENT, { kind: "stage", ...eventOwner(taskId, step), message });
 }
 
-/** 与后端 install_mod 同一条管线：按计划装上主项与缺的必需前置，卷宗登记来源，历史记一条安装事件。 */
+/**
+ * 与后端 install_mod 同一条管线：按计划装上主项与缺的必需前置，卷宗登记来源，历史记一条安装事件。
+ * 假后端的文件没有 Mod 标识，认不出别处来的同一个 Mod，所以不看 asDependency，kept 恒为空。
+ */
 function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
   const read = argReader("install_mod", args);
   const taskId = read.string("taskId");
@@ -1071,7 +1089,7 @@ function installMod(args: MockArgs): Promise<ModInstallOutcomeDto> {
     place(instance, result.items);
     stage(taskId, step, `Mod ${main.file_name} 已安装`);
     const onDisk = diskName(instance, main.file_name);
-    return { file_name: onDisk, path: `${mockModsDir(versionId)}/${onDisk}`, platform: main.platform, skipped: result.unmet };
+    return { file_name: onDisk, path: `${mockModsDir(versionId)}/${onDisk}`, platform: main.platform, skipped: result.unmet, kept: [] };
   }).finally(() => hold.release());
 }
 
@@ -1319,7 +1337,7 @@ export const handlers: MockHandlers = {
     if (args.gameDir !== undefined) ensureMockGameDir(args, "check_updates");
     return withMockInstance(id, "modifying", () => checkUpdates(mockInstance(id)));
   },
-  update_mod: async (args): Promise<ModUpdateOutcomeDto> => {
+  update_mod: async (args): Promise<ModUpdateOutcomeDto | null> => {
     const taskId = requireString(args.taskId, "taskId");
     const step = argReader("update_mod", args).nullableInteger("step");
     const id = requireString(args.versionId, "versionId");
@@ -1335,6 +1353,8 @@ export const handlers: MockHandlers = {
     }
     try {
       const instance = mockInstance(id);
+      // 作为组合任务的一项：旧文件已随前面某个 Mod 的更新换掉或已移除时跳过，与后端一致
+      if (step !== null && !present(instance, ledgerKey(fileName))) return null;
       const row = instance.ledger.find((r) => r.file_name === ledgerKey(fileName));
       if (!row) throw refuse(`${mockModsDir(id)}/${fileName}`, `${fileName} 没有平台来源记录，无法自动更新。请先检查更新以识别此文件`);
       stage(taskId, step, `准备将 ${fileName} 更新到版本 ${modVersionId}`);
@@ -1385,9 +1405,13 @@ export const handlers: MockHandlers = {
         best = compatibility.kind === "mismatch" ? null : versions[0];
       }
       let installed: InstalledCopy | null;
+      let worldCopies: InstalledCopy[] | null = null;
       if (type === "mod") {
         const row = instance.ledger.find((r) => r.platform === platform && r.project_id === projectId && present(instance, r.file_name));
         installed = row ? { file_name: row.file_name, version_id: row.version_id, version_number: row.version_number, world: null } : null;
+      } else if (type === "data_pack") {
+        worldCopies = installedWorldPacks(id, newestFirst(known));
+        installed = worldCopies.length === 0 ? null : worldCopies[0];
       } else {
         installed = installedPack(id, type, newestFirst(known));
       }
@@ -1400,6 +1424,7 @@ export const handlers: MockHandlers = {
         compatibility,
         best_version: best,
         installed,
+        world_copies: worldCopies,
         shader_loader: type === "shader" ? hasShaderLoader(id, instance) : null,
         bridge: mockBridge(platform, type, versions, instance, best),
       };

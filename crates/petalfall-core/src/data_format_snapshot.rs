@@ -1,6 +1,6 @@
 //! 落盘类型的快照守卫：改了写进数据目录或游戏目录的类型，却忘了判断要不要加数据格式号时，这里的测试会挂。
 //!
-//! 覆盖本 crate 写下的二十一种文件，每种在 `testdata/data-format/current/` 下有一份样本：
+//! 覆盖本 crate 写下的二十二种文件，每种在 `testdata/data-format/current/` 下有一份样本：
 //! - 数据目录：全局配置 `config.json`、游玩记录 `playtime.json`、运行中游戏的记录 `running-game.json`、
 //!   模板元数据 `templates/default/template.json`、移动日志 `moves/<token>.json`（文件名随每次移动变，样本叫
 //!   `move-journal.json`）、吊销列表拉取时刻 `revocations/fetched.json`（样本叫 `revocations-fetched.json`）、
@@ -11,7 +11,8 @@
 //!   `sync-state.json`、应用日志 `sync-journal.json`、更新记录 `sync-history.json`、备份记录
 //!   `sync-backups/<备份 id>/backup.json`（样本叫 `sync-backup.json`），以及自托管签名整合包的订阅绑定
 //!   `pack-sync-signed.json` 与实例发布选项 `publish.json`（样本叫 `instance-publish.json`）；工作目录
-//!   `.petalfall/` 下补进模组默认设置的行的记账 `filled-options.json`（隔离实例在实例目录下，不隔离的在游戏目录下）。
+//!   `.petalfall/` 下补进模组默认设置的行的记账 `filled-options.json`、应用游戏设置之前留的备份记录
+//!   `settings-backup/backup.json`（样本叫 `settings-backup.json`；隔离实例在实例目录下，不隔离的在游戏目录下）。
 //!
 //! 就地更新的五种文件各带自己的格式号、永远是 1，读到不认识的键与取值原样写回：样本里另放一份不认识的取值
 //! （`future_value`）与不认识的键，读回再写出要与盘上逐字节相同。
@@ -45,7 +46,7 @@ use petalfall_auth::AccountType;
 use petalfall_instance::{InstallSpec, IsolationPolicy, PETALFALL_META_DIR};
 use petalfall_launch::{CrashCategory, ExitCodeKind, ExitCodeNote, ProcessIdentity};
 use petalfall_modpack::sync_manifest::{ReleaseStamp, SyncPolicy};
-use petalfall_modpack::{PackFormat, PackLoader, PackLoaderKind};
+use petalfall_modpack::{PackFormat, PackLoader, PackLoaderKind, SourceFormat};
 use petalfall_modplatform::Platform;
 use petalfall_release::data_format::DATA_FORMAT;
 use serde::de::DeserializeOwned;
@@ -62,6 +63,7 @@ use crate::crashdiag::{
 };
 use crate::facade::Petalfall;
 use crate::game_lang::{FilledLines, record_filled_lines};
+use crate::game_settings::{BACKUP_DIR, BACKUP_RECORD, SettingsBackup, SettingsFile, write_backup};
 use crate::history::{HistoryEvent, HistoryStore};
 use crate::instances::record_base_versions_in;
 use crate::launch::LaunchWarning;
@@ -472,6 +474,15 @@ fn upgrade_stage_spelling(value: UpgradeStage) -> &'static str {
     }
 }
 
+const SETTINGS_FILES: [SettingsFile; 2] = [SettingsFile::Options, SettingsFile::Servers];
+
+fn settings_file_spelling(value: SettingsFile) -> &'static str {
+    match value {
+        SettingsFile::Options => "options",
+        SettingsFile::Servers => "servers",
+    }
+}
+
 const SNAPSHOT_ITEMS: [SnapshotItem; 3] = [
     SnapshotItem::VersionJson,
     SnapshotItem::ClientJar,
@@ -492,6 +503,20 @@ fn pack_format_spelling(value: PackFormat) -> &'static str {
     match value {
         PackFormat::Modrinth => "modrinth",
         PackFormat::CurseForge => "curseforge",
+    }
+}
+
+const SOURCE_FORMATS: [SourceFormat; 3] = [
+    SourceFormat::Mcbbs,
+    SourceFormat::Hmcl,
+    SourceFormat::MultiMc,
+];
+
+fn source_format_spelling(value: SourceFormat) -> &'static str {
+    match value {
+        SourceFormat::Mcbbs => "mcbbs",
+        SourceFormat::Hmcl => "hmcl",
+        SourceFormat::MultiMc => "multimc",
     }
 }
 
@@ -687,12 +712,17 @@ fn provenance_spelling(value: Provenance) -> &'static str {
     }
 }
 
-const JOURNAL_KINDS: [JournalKind; 2] = [JournalKind::Update, JournalKind::Rollback];
+const JOURNAL_KINDS: [JournalKind; 3] = [
+    JournalKind::Update,
+    JournalKind::Rollback,
+    JournalKind::Adopt,
+];
 
 fn journal_kind_spelling(value: JournalKind) -> &'static str {
     match value {
         JournalKind::Update => "update",
         JournalKind::Rollback => "rollback",
+        JournalKind::Adopt => "adopt",
     }
 }
 
@@ -705,20 +735,26 @@ fn backup_class_spelling(value: BackupClass) -> &'static str {
     }
 }
 
-const BACKUP_ORIGINS: [BackupOrigin; 2] = [BackupOrigin::Update, BackupOrigin::Rollback];
+const BACKUP_ORIGINS: [BackupOrigin; 3] = [
+    BackupOrigin::Update,
+    BackupOrigin::Rollback,
+    BackupOrigin::Adopt,
+];
 
 fn backup_origin_spelling(value: BackupOrigin) -> &'static str {
     match value {
         BackupOrigin::Update => "update",
         BackupOrigin::Rollback => "rollback",
+        BackupOrigin::Adopt => "adopt",
     }
 }
 
-const HISTORY_KINDS: [HistoryKind; 4] = [
+const HISTORY_KINDS: [HistoryKind; 5] = [
     HistoryKind::Update,
     HistoryKind::Rollback,
     HistoryKind::Finish,
     HistoryKind::Revert,
+    HistoryKind::Adopt,
 ];
 
 fn history_kind_spelling(value: HistoryKind) -> &'static str {
@@ -727,6 +763,7 @@ fn history_kind_spelling(value: HistoryKind) -> &'static str {
         HistoryKind::Rollback => "rollback",
         HistoryKind::Finish => "finish",
         HistoryKind::Revert => "revert",
+        HistoryKind::Adopt => "adopt",
     }
 }
 
@@ -776,6 +813,8 @@ fn config_samples() -> Vec<PetalfallConfig> {
             download_source: pick(&DOWNLOAD_SOURCE_POLICIES, i),
             version_list_source: pick(&DOWNLOAD_SOURCE_POLICIES, i + 1),
             download_concurrency: 32,
+            limit_download_speed: true,
+            download_speed_limit: 2 * 1024 * 1024,
             memory: MemorySettings {
                 max_mb: 6144,
                 min_mb: Some(1024),
@@ -980,6 +1019,16 @@ fn crash_report_sample() -> CrashReport {
     }
 }
 
+/// 两份文件各在一栏：应用之前就在的 options.txt 存进了备份，servers.dat 是应用时新建的。
+fn settings_backup_sample() -> SettingsBackup {
+    SettingsBackup {
+        applied_at: 1_767_225_600_000,
+        source: INSTANCE_ID.into(),
+        saved: vec![SettingsFile::Options],
+        absent: vec![SettingsFile::Servers],
+    }
+}
+
 fn template_meta_sample() -> TemplateMeta {
     TemplateMeta {
         source_instance: Some(INSTANCE_ID.into()),
@@ -1027,12 +1076,14 @@ fn upgrade_record_samples() -> Vec<UpgradeRecord> {
                     loader: Some("fabric".into()),
                     loader_version: Some("0.16.9".into()),
                     use_template: true,
+                    optifine: None,
                 },
                 to: InstallSpec {
                     mc_version: "1.21.1".into(),
                     loader: Some("neoforge".into()),
                     loader_version: Some("21.1.77".into()),
                     use_template: true,
+                    optifine: None,
                 },
                 stage,
                 history_mark: 12,
@@ -1061,7 +1112,8 @@ fn modpack_samples() -> Vec<InstanceModpack> {
     let count = PACK_FORMATS
         .len()
         .max(PLATFORMS.len())
-        .max(PACK_LOADER_KINDS.len());
+        .max(PACK_LOADER_KINDS.len())
+        .max(SOURCE_FORMATS.len());
     (0..count)
         .map(|i| InstanceModpack {
             schema: MODPACK_INFO_SCHEMA,
@@ -1080,6 +1132,7 @@ fn modpack_samples() -> Vec<InstanceModpack> {
             override_files: 35,
             installed_at: 1_767_225_600,
             recommended_ram_mb: Some(6144),
+            source_format: Some(pick(&SOURCE_FORMATS, i)),
         })
         .collect()
 }
@@ -1329,6 +1382,7 @@ fn history_entry(i: usize, last: bool) -> HistoryEntry {
         unlinked: vec!["config/old.json".into()],
         disabled_maybe_reenabled: vec!["mods/iris.jar".into()],
         backup_ids: vec!["1767229200000-pack".into(), "1767229200000-player".into()],
+        update_notes: Some("修复若干问题".into()),
         extra: future_keys(),
     }
 }
@@ -1480,6 +1534,7 @@ fn signed_binding_samples() -> Vec<SignedBinding> {
             recommended_memory_mb: Some(6144),
             java_major: Some(21),
             subscribed_at: 1_767_225_600,
+            checked_at_ms: Some(1_767_229_200_000),
         })
         .collect()
 }
@@ -1767,6 +1822,26 @@ async fn template_json_matches_snapshot() {
     .expect("写模板元数据");
     let written = read_written(&staging.join(TEMPLATE_META_FILE));
     assert_matches_snapshot(TEMPLATE_META_FILE, TEMPLATE_META_FILE, &written);
+}
+
+#[tokio::test]
+async fn settings_backup_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    // 交给应用游戏设置时写备份的同一个函数，只写记录、不拷文件。记录的位置也是落盘形状的一部分：恢复按这个位置找它。
+    write_backup(dir.path(), &settings_backup_sample(), &[])
+        .await
+        .expect("写游戏设置备份");
+    let written = read_written(
+        &dir.path()
+            .join(PETALFALL_META_DIR)
+            .join(BACKUP_DIR)
+            .join(BACKUP_RECORD),
+    );
+    assert_matches_snapshot(
+        "settings-backup/backup.json",
+        "settings-backup.json",
+        &written,
+    );
 }
 
 #[tokio::test]
@@ -2185,9 +2260,19 @@ fn persisted_enum_arrays_cover_every_variant() {
         declared_variants::<SnapshotItem>(json!("")),
     );
     check(
+        "SettingsFile",
+        SETTINGS_FILES.map(settings_file_spelling).to_vec(),
+        declared_variants::<SettingsFile>(json!("")),
+    );
+    check(
         "PackFormat",
         PACK_FORMATS.map(pack_format_spelling).to_vec(),
         declared_variants::<PackFormat>(json!("")),
+    );
+    check(
+        "SourceFormat",
+        SOURCE_FORMATS.map(source_format_spelling).to_vec(),
+        declared_variants::<SourceFormat>(json!("")),
     );
     check(
         "Platform",

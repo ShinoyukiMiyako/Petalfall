@@ -93,6 +93,9 @@ pub struct SignedBinding {
     pub java_major: Option<u32>,
     /// 订阅时刻（Unix 秒）。
     pub subscribed_at: u64,
+    /// 最近一次检查时整合包服务器有回应的时刻（Unix 毫秒），只供整合包卡显示；订阅后还没检查过为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at_ms: Option<u64>,
 }
 
 /// 自托管签名整合包订阅与发布过程中的错误。
@@ -389,6 +392,7 @@ mod tests {
             recommended_memory_mb: Some(6144),
             java_major: Some(21),
             subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
         }
     }
 

@@ -23,6 +23,7 @@ use super::store::{
     HistoryEntry, HistoryKind, HistoryMod, JOURNAL_SIGNED_KEY, JournalKind, JournalStep,
     LedgerFile, Lenient, PackRecord, Provenance, SYNC_BACKUP_FORMAT, SYNC_BACKUPS_DIR,
     SYNC_JOURNAL_FORMAT, SyncState, backup_dir, list_backups, meta_dir, remove_backup,
+    save_backup_record,
 };
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
@@ -61,12 +62,17 @@ pub async fn backup_usage(version_dir: &Path) -> Result<BackupUsage> {
 /// 删掉 blob 已经全部移回实例的备份（回到上一版用掉的那份），pack 类按创建时刻只留最新 [`PACK_KEEP`] 份，
 /// player 类放满 90 天的删掉。返回删掉的 id，按创建时刻从旧到新。
 ///
-/// 一个 blob 都没记的备份（那次只新放了文件）认不出用没用过，照 pack 类的份数轮换。
+/// 一个 blob 都没记的备份（那次只新放了文件）认不出用没用过，照 pack 类的份数轮换。签名档照同一版重新对齐留下的
+/// 那份不算一版，先并进换成这一版的那份再删，见 [`fold_realigns`]。
 pub async fn rotate_backups(version_dir: &Path, now: u64) -> Result<Vec<String>> {
-    let records = list_backups(version_dir).await?;
-    let mut doomed = HashSet::new();
+    let mut records = list_backups(version_dir).await?;
+    let folded = fold_realigns(version_dir, &mut records).await?;
+    let mut doomed: HashSet<&str> = folded.iter().map(String::as_str).collect();
     let mut live_packs = Vec::new();
     for record in &records {
+        if doomed.contains(record.backup_id.as_str()) {
+            continue;
+        }
         let presence = blob_presence(version_dir, record).await?;
         if !presence.is_empty() && presence.iter().all(|present| !present) {
             doomed.insert(record.backup_id.as_str());
@@ -89,6 +95,61 @@ pub async fn rotate_backups(version_dir: &Path, now: u64) -> Result<Vec<String>>
         doomed.contains(record.backup_id.as_str())
     })
     .await
+}
+
+/// 签名档照已应用的同一版重新对齐（改选可选组、补下缺的文件）时留下的整合包备份。签名档同一序号的清单不会变，
+/// 里面只有取消选择的组的文件，重新选上就能下回来。平台整合包同一版本 id 的包可能被换过内容，不算在内。
+fn is_signed_realign(record: &BackupRecord) -> bool {
+    record.class.known() == Some(&BackupClass::Pack)
+        && record.origin.known() == Some(&BackupOrigin::Update)
+        && record.modpack_before.is_none()
+        && record
+            .version
+            .as_ref()
+            .is_some_and(|version| record.replaced_by.as_deref() == Some(&version.version_id))
+}
+
+/// 把重新对齐留下的备份并进换成这一版的那份，返回并完可以删掉的 id。
+///
+/// 留着它们的话，更新之后改选两次可选组就把真正的上一版挤出轮换，再也回不去。并进去的只有新放入的落点：回到上一版
+/// 时要把更新之后才选上的组一并移走；上一版的账本本来就记着的（取消之后又选回来的）不算新放入。
+async fn fold_realigns(
+    version_dir: &Path,
+    records: &mut [BackupRecord],
+) -> Result<HashSet<String>> {
+    let mut folded = HashSet::new();
+    for at in 0..records.len() {
+        let (earlier, rest) = records.split_at_mut(at);
+        let realign = &rest[0];
+        if !is_signed_realign(realign) {
+            continue;
+        }
+        folded.insert(realign.backup_id.clone());
+        let Some(update) = earlier.iter_mut().rev().find(|record| {
+            record.class.known() == Some(&BackupClass::Pack)
+                && record.origin.known() == Some(&BackupOrigin::Update)
+                && record.replaced_by == realign.replaced_by
+                && !is_signed_realign(record)
+        }) else {
+            continue;
+        };
+        let mut known: HashSet<PathKey> =
+            update.added.iter().map(|path| PathKey::of(path)).collect();
+        if let Some(ledger) = &update.ledger_before {
+            known.extend(ledger.index().into_keys());
+        }
+        let fresh: Vec<String> = realign
+            .added
+            .iter()
+            .filter(|path| known.insert(PathKey::of(path)))
+            .cloned()
+            .collect();
+        if !fresh.is_empty() {
+            update.added.extend(fresh);
+            save_backup_record(version_dir, update).await?;
+        }
+    }
+    Ok(folded)
 }
 
 /// 实例所在的卷上剩余空间不到 `needed` 加 64 MiB 时，从旧到新删 pack 类备份，删到够了或只剩一份为止；仍不够报
@@ -156,6 +217,9 @@ pub async fn clear_backups(version_dir: &Path, which: BackupClear) -> Result<Bac
 
 /// 回到上一版的目标：换成当前版本的那次更新留下的 pack 类备份里最新的一份，连同同一次更新的 player 类备份。
 /// 两份的 blob 都得齐（在盘上、大小与记录相符）才算：回到上一版用掉的那份 blob 已移回实例，缺了的还原不全。
+///
+/// 那次更新之后在当前版本上改用整合包的配置时换下的玩家文件一并带上，从旧到新；blob 不齐的（被清掉了）不带，
+/// 那几个文件回去之后留着整合包的版本。
 pub async fn rollback_target(
     version_dir: &Path,
     current_version: &str,
@@ -178,9 +242,21 @@ pub async fn rollback_target(
         {
             continue;
         }
+        let mut adopted_backups = Vec::new();
+        for record in records.iter().filter(|record| {
+            record.class.known() == Some(&BackupClass::Player)
+                && record.origin.known() == Some(&BackupOrigin::Adopt)
+                && record.replaced_by.as_deref() == Some(current_version)
+                && record.created_at >= pack.created_at
+        }) {
+            if blobs_intact(version_dir, record).await? {
+                adopted_backups.push(record.backup_id.clone());
+            }
+        }
         return Ok(Some(RollbackTarget {
             pack_backup: pack.backup_id.clone(),
             player_backup: player.map(|record| record.backup_id.clone()),
+            adopted_backups,
             version: pack_version(version_dir, pack)?.clone(),
         }));
     }
@@ -246,7 +322,7 @@ async fn target_visible_curseforge_with(
 /// 备份里的每个文件排成一步：盘上此刻那份改名进这次新写的备份，备份那份改名回原处；盘上已经是备份那份的不排。
 /// 受管文件在盘上换成了另一种启用状态（停用名与启用名互换）的，那份也移进备份，免得两份同时在。那次更新新放进来、
 /// 此刻仍在账本里的落点排成移走。实例的版本 JSON 排在最后。日志写下之前什么都不动：账本与 `modpack.json` 换回
-/// 备份记着的那两份由应用日志的收尾去写。
+/// 备份记着的那两份由应用日志的收尾去写。那次更新之后改用整合包配置时换下的玩家文件同样放回。
 ///
 /// 换下来的文件按此刻的账本分两类：与账本记的 written 相同的是整合包的，进 pack 类；玩家改过的、玩家自己放在那个
 /// 位置的进 player 类。两份新备份的 `origin` 都是 `rollback`，没有文件的那类不生成。
@@ -270,7 +346,15 @@ pub async fn rollback_journal(
     };
     let pack = find(&target.pack_backup)?;
     let player = target.player_backup.as_deref().map(find).transpose()?;
-    for record in std::iter::once(pack).chain(player) {
+    let adopted = target
+        .adopted_backups
+        .iter()
+        .map(|id| find(id))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    for record in std::iter::once(pack)
+        .chain(player)
+        .chain(adopted.iter().copied())
+    {
         if !blobs_intact(version_dir, record).await? {
             return Err(SyncError::NoRollbackTarget.into());
         }
@@ -312,6 +396,8 @@ pub async fn rollback_journal(
 
     // 先收成 Vec 再遍历：带闭包的迭代器跨 await 存活时，编译器证不出闭包对任意生命周期都成立，
     // 命令层要求的 Send future 就过不了。
+    // 改用配置的玩家备份排在最后、从旧到新：同一个落点那次更新的备份或更早一次改用已经放回时不再排，回去的是
+    // 更新之前的那一份。
     let restorable: Vec<(&BackupRecord, &BackupFile)> = pack
         .files
         .iter()
@@ -319,6 +405,7 @@ pub async fn rollback_journal(
         .chain(
             player
                 .into_iter()
+                .chain(adopted.iter().copied())
                 .flat_map(|record| record.files.iter().map(move |file| (record, file))),
         )
         .collect();
@@ -326,10 +413,18 @@ pub async fn rollback_journal(
         check_path(version_dir, record, &file.path)?;
         let staged = meta_relative(version_dir, record, &file.blob)?;
         let target_rel = on_disk(&file.path, file.disabled);
-        seen.insert(PathKey::of(&target_rel));
+        let adoption = record.origin.known() == Some(&BackupOrigin::Adopt);
+        if !seen.insert(PathKey::of(&target_rel)) && adoption {
+            continue;
+        }
+        // 改用配置时的补行记账记在那份玩家备份上，其余记在那次更新的整合包备份上。
+        let filled = if adoption {
+            &record.filled_lines_before
+        } else {
+            &pack.filled_lines_before
+        };
         if let Some(known) = mod_default_key(&file.path)
-            && let Some((_, lines)) = pack
-                .filled_lines_before
+            && let Some((_, lines)) = filled
                 .iter()
                 .find(|(path, lines)| path.eq_ignore_ascii_case(known) && !lines.is_empty())
         {
@@ -484,6 +579,7 @@ pub async fn rollback_journal(
         unlinked: Vec::new(),
         disabled_maybe_reenabled: Vec::new(),
         backup_ids: backup_ids.clone(),
+        update_notes: None,
         extra: Default::default(),
     };
     let mut extra = BTreeMap::new();
@@ -531,6 +627,7 @@ fn signed_pack_placeholder(pack: &PackRecord, instance_name: &str, now: u64) -> 
         override_files: 0,
         installed_at: now,
         recommended_ram_mb: None,
+        source_format: None,
     }
 }
 
@@ -852,7 +949,7 @@ mod tests {
     use crate::pack_sync::policy::FilePolicy;
     use crate::pack_sync::steps::{StepContext, backward, forward};
     use crate::pack_sync::store::{
-        Established, FileOrigin, HashSource, PackRecord, SYNC_STATE_FORMAT, save_backup_record,
+        Established, FileOrigin, HashSource, PackRecord, SYNC_STATE_FORMAT,
     };
 
     const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -1069,6 +1166,7 @@ mod tests {
             override_files: 2,
             installed_at: 1,
             recommended_ram_mb: None,
+            source_format: None,
         }
     }
 
@@ -1196,6 +1294,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rotation_folds_signed_realigns_into_the_update_they_follow() {
+        let fx = Fixture::new();
+        let mut older = pack_record("u1-pack", 1, "v2");
+        fx.put(&mut older, "mods/a.jar", b"a1", false);
+        save(&fx, &older).await;
+        let mut update = pack_record("u2-pack", 2, "v3");
+        update.version = Some(vref("v2"));
+        fx.put(&mut update, "mods/a.jar", b"a2", false);
+        update.added = vec!["mods/helper.jar".into()];
+        update.ledger_before = Some(ledger(
+            "v2",
+            "1.21.1",
+            "0.16.0",
+            vec![ledger_file(
+                "shaderpacks/glow.zip",
+                b"glow",
+                ChecksumAlgo::Sha256,
+                None,
+            )],
+        ));
+        save(&fx, &update).await;
+        // 更新之后取消光影、选上音效，再把光影选回来。
+        let mut swapped = pack_record("u3-pack", 3, "v3");
+        swapped.version = Some(vref("v3"));
+        fx.put(&mut swapped, "shaderpacks/glow.zip", b"glow", false);
+        swapped.added = vec!["resourcepacks/audio.zip".into()];
+        save(&fx, &swapped).await;
+        let mut back = pack_record("u4-pack", 4, "v3");
+        back.version = Some(vref("v3"));
+        back.added = vec!["shaderpacks/glow.zip".into()];
+        save(&fx, &back).await;
+
+        let removed = rotate_backups(&fx.dir, 100).await.unwrap();
+        assert_eq!(removed, vec!["u3-pack".to_owned(), "u4-pack".to_owned()]);
+        assert_eq!(fx.backup_ids(), vec!["u1-pack", "u2-pack"]);
+        let kept = list_backups(&fx.dir).await.unwrap();
+        assert_eq!(
+            kept[1].added,
+            vec!["mods/helper.jar", "resourcepacks/audio.zip"]
+        );
+        let target = rollback_target(&fx.dir, "v3").await.unwrap().unwrap();
+        assert_eq!(target.version, vref("v2"));
+
+        // 平台整合包同一版本 id 换了包内容的那份照常算一版。
+        let mut replaced = pack_record("u5-pack", 5, "v3");
+        replaced.version = Some(vref("v3"));
+        replaced.modpack_before = Some(modpack("v3", "0.16.0"));
+        fx.put(&mut replaced, "mods/a.jar", b"a3", false);
+        save(&fx, &replaced).await;
+        assert_eq!(
+            rotate_backups(&fx.dir, 100).await.unwrap(),
+            vec!["u1-pack".to_owned()]
+        );
+        assert_eq!(fx.backup_ids(), vec!["u2-pack", "u5-pack"]);
+    }
+
+    #[tokio::test]
     async fn ensure_space_frees_old_pack_backups_down_to_one() {
         let fx = Fixture::new();
         for (id, at) in [("p1-pack", 1), ("p2-pack", 2), ("p3-pack", 3)] {
@@ -1309,6 +1464,7 @@ mod tests {
             Some(RollbackTarget {
                 pack_backup: "u1-pack".into(),
                 player_backup: Some("u1-player".into()),
+                adopted_backups: Vec::new(),
                 version: vref("v1"),
             })
         );
@@ -1317,6 +1473,7 @@ mod tests {
             Some(RollbackTarget {
                 pack_backup: "u4-pack".into(),
                 player_backup: None,
+                adopted_backups: Vec::new(),
                 version: vref("v2"),
             })
         );
@@ -1328,6 +1485,7 @@ mod tests {
         let target = RollbackTarget {
             pack_backup: "u1-pack".into(),
             player_backup: Some("u1-player".into()),
+            adopted_backups: Vec::new(),
             version: vref("v1"),
         };
         let current = ledger("v2", "1.21.1", "0.16.0", Vec::new());
@@ -1742,6 +1900,7 @@ mod tests {
             RollbackTarget {
                 pack_backup: "u1-pack".into(),
                 player_backup: Some("u1-player".into()),
+                adopted_backups: Vec::new(),
                 version: vref("v1"),
             }
         );
@@ -2077,6 +2236,7 @@ mod tests {
             unlinked: Vec::new(),
             disabled_maybe_reenabled: Vec::new(),
             backup_ids: Vec::new(),
+            update_notes: None,
             extra: BTreeMap::new(),
         };
 

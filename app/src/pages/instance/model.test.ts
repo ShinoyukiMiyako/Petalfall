@@ -12,6 +12,7 @@ import {
   adjustModSort,
   autoJavaPick,
   batchAvailability,
+  batchLockAvailability,
   batchRemovalRelations,
   crashFixes,
   crashFixRowEstimate,
@@ -33,17 +34,21 @@ import {
   historyItems,
   installStage,
   instanceFolderPath,
+  isolationSwitchStep,
   isNewMod,
   isCrashActive,
   isPendingModUpdate,
   javaChoice,
   javaFit,
+  lockableRows,
+  lockedRows,
   markPackRows,
   matchSuspect,
   modCounts,
   modpackSyncHolds,
   modRows,
   modTotals,
+  offersUpdateAfter,
   overridesHeap,
   overviewBanner,
   packModCount,
@@ -70,7 +75,7 @@ import {
 import { isolationByPolicy } from "../../domain/rules";
 
 function java(path: string, major: number, minor: number, is64 = true, vendor = "Microsoft"): JavaInstallationDto {
-  return { path, version: { major, minor, security: 0, build: 0, raw: `${major}.${minor}` }, is_64bit: is64, vendor, source: "registry", missing_files: [] };
+  return { path, version: { major, minor, security: 0, patch: 0, build: 0, raw: `${major}.${minor}` }, is_64bit: is64, vendor, source: "registry", missing_files: [] };
 }
 
 function mod(fileName: string, over: Partial<InstalledMod> = {}, meta: Partial<NonNullable<InstalledMod["metadata"]>> | null = {}): InstalledMod {
@@ -337,6 +342,35 @@ describe("删除时一起走的存档", () => {
     expect(deletableWorldCount({ isolated: false, worldCount: 7 })).toBe(0);
     expect(deletableWorldCount({ isolated: null, worldCount: 7 })).toBeNull();
     expect(deletableWorldCount({ isolated: true, worldCount: null })).toBeNull();
+  });
+});
+
+describe("切换隔离前要不要先说明存档去向", () => {
+  const vanilla = { isolated: false, worldCount: 2, loader: "vanilla" as const, extraLoaders: [], releaseType: "release" as const };
+  const fabric = { ...vanilla, loader: "fabric" as const };
+
+  it("共用 .minecraft、那里有存档、改完要隔离时才弹", () => {
+    expect(isolationSwitchStep(vanilla, "mod_loaders_and_non_release", "enabled")).toBe("dialog");
+    expect(isolationSwitchStep(vanilla, "all", "follow_global")).toBe("dialog");
+    expect(isolationSwitchStep(fabric, "disabled", "follow_global")).toBe("save");
+    expect(isolationSwitchStep(vanilla, "mod_loaders_and_non_release", "follow_global")).toBe("save");
+    expect(isolationSwitchStep(vanilla, "all", "disabled")).toBe("save");
+  });
+
+  it("共用处没有存档、改完要隔离时先读预览：那里可能只有键位与服务器列表；不换位置时照常直接保存", () => {
+    const empty = { ...vanilla, worldCount: 0 };
+    expect(isolationSwitchStep(empty, "all", "enabled")).toBe("probe");
+    expect(isolationSwitchStep(empty, "all", "follow_global")).toBe("probe");
+    expect(isolationSwitchStep(empty, null, "follow_global")).toBe("probe");
+    expect(isolationSwitchStep(empty, "all", "disabled")).toBe("save");
+    expect(isolationSwitchStep({ ...empty, loader: "fabric" }, "disabled", "follow_global")).toBe("save");
+  });
+
+  it("已隔离、读不出时都不弹；全局档位还没读到时交给弹窗里的预览", () => {
+    expect(isolationSwitchStep({ ...vanilla, isolated: true }, "all", "enabled")).toBe("save");
+    expect(isolationSwitchStep({ ...vanilla, isolated: null }, "all", "enabled")).toBe("save");
+    expect(isolationSwitchStep({ ...vanilla, worldCount: null }, "all", "enabled")).toBe("save");
+    expect(isolationSwitchStep(vanilla, null, "follow_global")).toBe("dialog");
   });
 });
 
@@ -685,7 +719,7 @@ describe("Mod 列表", () => {
     const apiRow = rows.find((r) => r.fileName === api.file_name);
     expect(apiRow?.dependencyOf).toBe("Sodium");
     expect(apiRow?.update?.latest.version_number).toBe("0.2");
-    expect(modCounts(rows)).toEqual({ all: 2, enabled: 1, disabled: 1, outdated: 1, ignored: 0 });
+    expect(modCounts(rows)).toEqual({ all: 2, enabled: 1, disabled: 1, outdated: 1, silenced: 0 });
   });
 
   it("搜索不分大小写，匹配作者与文件名，并叠加状态筛选", () => {
@@ -820,25 +854,60 @@ describe("Mod 安装时间、新增标注与更新检查设置", () => {
     expect(isNewMod({ addedAt: NOW + DAY }, NOW)).toBe(true);
   });
 
-  it("忽略更新：筛选与计数只算 ignored，锁定的不算；被忽略的行即使还拿着旧的可更新项也不给更新", () => {
+  it("不提示更新：筛选与计数算忽略的与锁在当前版本上的，锁在别的版本上的仍可更新、不算；这两种行即使还拿着旧的可更新项也不给更新", () => {
     const rows = modRows(
       [
         named("a.jar", "Alpha", { source: source("pa", 1, { kind: "ignored" }) }),
-        named("b.jar", "Bravo", { source: source("pb", 1, { kind: "pinned", version_id: "pb-v1" }) }),
+        named("b.jar", "Bravo", { source: source("pb", 1, { kind: "pinned", version_id: "pb-v2" }) }),
         named("c.jar.disabled", "Charlie", { source: source("pc", 1, { kind: "ignored" }) }),
         named("d.jar", "Delta"),
+        named("e.jar", "Echo", { source: source("pe", 1, { kind: "pinned", version_id: "pe-v1" }) }),
       ],
-      [candidate("a.jar", "2.0"), candidate("b.jar", "1.1")],
+      [candidate("a.jar", "2.0"), candidate("b.jar", "1.1"), candidate("e.jar", "1.1")],
     );
-    expect(modCounts(rows)).toEqual({ all: 4, enabled: 3, disabled: 1, outdated: 1, ignored: 2 });
-    expect(filterMods(rows, "", "ignored").map((r) => r.name)).toEqual(["Alpha", "Charlie"]);
-    expect(filterMods(rows, "char", "ignored").map((r) => r.name)).toEqual(["Charlie"]);
-    expect(rows.map((r) => [r.name, r.hold === null ? null : r.hold.kind, r.update === null ? null : r.update.latest.version_number])).toEqual([
-      ["Alpha", "ignored", null],
-      ["Bravo", "pinned", "1.1"],
-      ["Charlie", "ignored", null],
-      ["Delta", null, null],
+    expect(modCounts(rows)).toEqual({ all: 5, enabled: 4, disabled: 1, outdated: 1, silenced: 3 });
+    expect(filterMods(rows, "", "silenced").map((r) => r.name)).toEqual(["Alpha", "Charlie", "Echo"]);
+    expect(filterMods(rows, "char", "silenced").map((r) => r.name)).toEqual(["Charlie"]);
+    expect(rows.map((r) => [r.name, r.hold === null ? null : r.hold.kind, r.versionId, r.update === null ? null : r.update.latest.version_number])).toEqual([
+      ["Alpha", "ignored", "pa-v1", null],
+      ["Bravo", "pinned", "pb-v1", "1.1"],
+      ["Charlie", "ignored", "pc-v1", null],
+      ["Delta", null, null, null],
+      ["Echo", "pinned", "pe-v1", null],
     ]);
+  });
+
+  it("批量锁定与取消锁定：只对能做的做，都做不了时带原因禁用，更新检查设置上锁时两项都沿用锁的原因", () => {
+    const rows = modRows(
+      [
+        named("a.jar", "Alpha", { source: source("pa", 1) }),
+        named("b.jar", "Bravo", { source: source("pb", 1, { kind: "pinned", version_id: "pb-v1" }) }),
+        named("c.jar", "Charlie", { source: source("pc", 1, { kind: "ignored" }) }),
+        named("d.jar", "Delta"),
+      ],
+      null,
+    );
+    const pick = (...names: string[]) => rows.filter((r) => names.includes(r.name));
+    expect(lockableRows(pick("Alpha", "Bravo", "Charlie", "Delta")).map((r) => r.name)).toEqual(["Alpha"]);
+    expect(lockedRows(pick("Alpha", "Bravo", "Charlie", "Delta")).map((r) => r.name)).toEqual(["Bravo"]);
+    expect(batchLockAvailability(pick("Alpha", "Bravo"), undefined)).toEqual({ lock: undefined, unlock: undefined });
+    expect(batchLockAvailability(pick("Bravo", "Charlie"), undefined)).toEqual({ lock: MODS_COPY.batchNoneLockable, unlock: undefined });
+    expect(batchLockAvailability(pick("Alpha", "Delta"), undefined)).toEqual({ lock: undefined, unlock: MODS_COPY.batchNoneLocked });
+    expect(batchLockAvailability(pick("Delta"), undefined)).toEqual({ lock: MODS_COPY.localNoUpdates, unlock: MODS_COPY.batchNoneLocked });
+    const lock = "正在删除此实例";
+    expect(batchLockAvailability(pick("Alpha", "Bravo"), lock)).toEqual({ lock, unlock: lock });
+  });
+
+  it("换上某个版本后检查更新会不会再报：只看比它新、通道不比它不稳定的版本", () => {
+    const version = (id: string, date: string, channel: "release" | "beta" | "alpha") => ({ ...candidate("x.jar", id).latest, version_id: id, date_published: date, release_channel: channel });
+    const listed = [version("v4", "2026-04-01", "alpha"), version("v3", "2026-03-01", "beta"), version("v2", "2026-02-01", "release"), version("v1", "2026-01-01", "release")];
+    expect(offersUpdateAfter(listed[0], listed)).toBe(false);
+    // 正式版只认正式版：v3、v4 都不稳定，v2 是正式版
+    expect(offersUpdateAfter(listed[3], listed)).toBe(true);
+    expect(offersUpdateAfter(listed[2], listed)).toBe(false);
+    // 测试版认正式版与测试版：比它新的只有预览版
+    expect(offersUpdateAfter(listed[1], listed)).toBe(false);
+    expect(() => offersUpdateAfter(version("v9", "2026-05-01", "release"), listed)).toThrow("不在列出的版本里");
   });
 
   it("批量操作条的禁用原因：全启用、全停用、都没有更新、上锁", () => {
@@ -955,6 +1024,7 @@ describe("存档排序", () => {
     name: dir,
     mode: "survival",
     last_played: lastPlayed,
+    game_version: null,
     size_bytes: 0,
     modified_at: null,
   });
@@ -1050,7 +1120,7 @@ describe("一键尝试", () => {
     expect(crashFixes(report([clue("java_version_mismatch")]), ctx({ requiredJava: 17 }))[0]).toEqual({ kind: "download_java", major: 17 });
   });
 
-  it("缺少前置：停用着的启用它，没装的去搜索，没有 detail 去发现页", () => {
+  it("缺少前置：停用着的启用它，没装的与日志没点名的都走补装", () => {
     const mods = [mod("cloth-config-1.jar.disabled")];
     expect(crashFixes(report([clue("missing_dependency", { detail: "cloth" })]), ctx({ mods }))[0]).toEqual({
       kind: "enable_mod",
@@ -1058,11 +1128,10 @@ describe("一键尝试", () => {
       name: "cloth-config-1",
     });
     expect(crashFixes(report([clue("missing_dependency", { detail: "architectury" })]), ctx({ mods }))[0]).toEqual({
-      kind: "search_dependency",
-      category: "missing_dependency",
+      kind: "install_dependency",
       detail: "architectury",
     });
-    expect(crashFixes(report([clue("missing_dependency")]), ctx())[0]).toEqual({ kind: "find_dependency" });
+    expect(crashFixes(report([clue("missing_dependency")]), ctx())[0]).toEqual({ kind: "install_dependency", detail: null });
   });
 
   it("Mixin 注入失败：恰好对上一个已启用的 Mod 才给停用按钮", () => {
@@ -1136,7 +1205,7 @@ describe("一键尝试：每个诊断类别都有落点", () => {
     missing_language_provider: ["compare_log"],
     game_version_mismatch: ["find_mod_version", "compare_log"],
     dependency_version_mismatch: ["find_mod_version", "compare_log"],
-    missing_dependency: ["find_dependency", "compare_log"],
+    missing_dependency: ["install_dependency", "compare_log"],
     optifine_incompatible: ["compare_log"],
     mixin_failure: ["compare_log"],
     duplicate_mod: ["compare_log"],
@@ -1199,7 +1268,7 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
 
   it("缺少语言支持：第三方语言支持去搜索；Forge 自带的 javafml / lowcodefml 与没有 detail 时不出按钮", () => {
     expect(crashFixes(report([clue("missing_language_provider", { detail: "kotlinforforge" })]), ctx())).toEqual([
-      { kind: "search_dependency", category: "missing_language_provider", detail: "kotlinforforge" },
+      { kind: "search_provider", detail: "kotlinforforge" },
       { kind: "compare_log" },
     ]);
     expect(crashFixes(report([clue("missing_language_provider", { detail: "javafml" })]), ctx())).toEqual([{ kind: "compare_log" }]);
@@ -1207,12 +1276,15 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
     expect(crashFixes(report([clue("missing_language_provider")]), ctx())).toEqual([{ kind: "compare_log" }]);
   });
 
-  it("缺少语言支持与缺少前置指向同一个 Mod 时只留一条搜索，键不重复", () => {
+  it("缺少语言支持与缺少前置指向同一个 Mod：搜索与补装各出一行，补装算得出它时不必去搜", () => {
     const fixes = crashFixes(
       report([clue("missing_language_provider", { detail: "kotlinforforge" }), clue("missing_dependency", { detail: "KotlinForForge" })]),
       ctx(),
     );
-    expect(fixes).toEqual([{ kind: "search_dependency", category: "missing_language_provider", detail: "kotlinforforge" }, { kind: "compare_log" }]);
+    expect(only(fixes)).toEqual([
+      { kind: "search_provider", detail: "kotlinforforge" },
+      { kind: "install_dependency", detail: "KotlinForForge" },
+    ]);
   });
 
   it("版本不符：detail 恰好对上一个已启用的 Mod 给停用按钮", () => {
@@ -1221,6 +1293,16 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
       { kind: "disable_mod", category: "game_version_mismatch", fileName: "sodium-0.5.3.jar", name: "Sodium" },
       { kind: "compare_log" },
     ]);
+  });
+
+  it("版本不符、要求的是加载器版本：只给更新加载器，不让人去停用或更新提出要求的 Mod", () => {
+    const sodium = mod("sodium-0.5.3.jar", {}, { name: "Sodium" });
+    const api = mod("fabric-api-0.92.2.jar", {}, { mod_id: "fabric-api", name: "Fabric API" });
+    const requested = (id: string) =>
+      clue("game_version_mismatch", { detail: id, matched: `- Mod 'X' (${id}) 1.0 requires version 0.15.0 or later of 'Fabric Loader' (fabricloader), but only the wrong version is present: 0.14.21!` });
+    for (const id of ["sodium", "fabric-api", "not-installed"]) {
+      expect(only(crashFixes(report([requested(id)]), ctx({ mods: [sodium, api] }))), id).toEqual([{ kind: "update_loader" }]);
+    }
   });
 
   it("版本不符：对不上、只对上停用着的、对上多个时改去发现页按 detail 查找；没有 detail 时不带关键词", () => {
@@ -1426,9 +1508,9 @@ describe("一键尝试：版本、语言支持、OptiFine 与本地崩溃", () =
     expect(keys).toEqual([
       "download_java:21",
       "raise_memory",
-      "search_dependency:kotlinforforge",
+      "search_provider:kotlinforforge",
       "disable_mod:sodium-1.jar",
-      "search_dependency:architectury",
+      "install_dependency",
       "disable_mod:OptiFine_HD_U_I6.jar",
       "keep_latest",
       "repair:native_library_missing",

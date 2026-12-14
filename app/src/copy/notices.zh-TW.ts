@@ -1,9 +1,12 @@
 // 通知、动作失败的标题与确认对话框文案的繁体中文译表。
 
+import type { AssetEffect } from "../ipc/launch";
 import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
 import { joinMixed, REINSTALL_LOADER_LABEL } from "./common";
 import type * as zh from "./notices.zh-CN";
+
+const ASSET_EFFECT: Readonly<Record<AssetEffect, string>> = { glyphs: "中文顯示為方塊", language: "介面變為英文", sound: "沒有聲音" };
 
 // ---------------------------------------------------------------- 通知目录
 
@@ -21,9 +24,21 @@ export const TOAST_COPY = {
   modsAddFailed: (added: number, failed: number) => (added === 0 ? `${failed} 個模組新增失敗` : `已新增 ${added} 個模組，${failed} 個新增失敗`),
   modsRemoved: (count: number) => `已移除 ${count} 個模組`,
   modsRemoveFailed: (count: number) => `${count} 個模組移除失敗`,
+  packRemoved: (name: string) => `已移除 ${name}`,
+  packAdded: (fileName: string) => `已新增 ${fileName}`,
+  packsAdded: (count: number) => `已新增 ${count} 個資源包或光影`,
+  packsAddFailed: (added: number, failed: number) => (added === 0 ? `${failed} 個檔案新增失敗` : `已新增 ${added} 個資源包或光影，${failed} 個檔案新增失敗`),
   mixedReasons: "原因各不相同",
   updateIgnored: (name: string) => ({ title: `已忽略 ${name} 的更新`, body: "檢查更新時將略過此項目，可在「更多動作」選單中恢復" }),
   updateRestored: (name: string) => `已恢復檢查 ${name} 的更新`,
+  versionLocked: (name: string) => ({
+    title: `已鎖定 ${name} 的版本`,
+    body: "檢查更新時將略過此項目，可在「更多動作」選單中取消鎖定。升級遊戲版本與更新整合包時仍將更換此模組",
+  }),
+  modsLocked: (count: number) => `已鎖定 ${count} 個模組的版本`,
+  modsUnlocked: (count: number) => `已取消鎖定 ${count} 個模組`,
+  modsLockFailed: (count: number) => `${count} 個模組鎖定失敗`,
+  modsUnlockFailed: (count: number) => `${count} 個模組取消鎖定失敗`,
   rolledBack: (name: string, from: string, to: string) => ({ title: `已回復 ${name}`, body: `${to} → ${from}` }),
   cannotRollback: "此記錄無法回復",
   instanceDeleted: (name: string, worlds: number) =>
@@ -44,10 +59,15 @@ export const TOAST_COPY = {
   templateSaved: (instance: string) => ({ title: `已將「${instance}」的設定儲存為預設`, body: "建立實例時可在確認步驟沿用" }),
   templateCleared: "已清除預設設定",
   offlineLaunched: (name: string) => ({ title: `「${name}」以離線方式啟動`, body: "本次只能進行單人遊戲，無法使用多人伺服器與 Realms" }),
+  assetsMissingInGame: (name, effects) => ({
+    title: `「${name}」的部分資源檔案未下載完成`,
+    body: `本次遊戲可能${effects.map((effect) => ASSET_EFFECT[effect]).join("、")}。下次啟動前將再次補齊`,
+  }),
   viewCrashAction: "檢視診斷",
   autoBackupFailed: (instance: string, message: string) => ({ title: `「${instance}」的自動備份未完成`, body: message }),
   backupsNotMoved: (name: string, path: string) => ({ title: `「${name}」的存檔備份未能一併重新命名`, body: `備份仍在 ${path}` }),
   backupDeleted: { title: "已刪除一份備份", body: "已移至資源回收筒" },
+  worldTrashed: (world: string) => ({ title: `已將「${world}」移至資源回收筒` }),
   gameReattached: (name: string) => `已重新連接仍在執行的「${name}」`,
   brokenGameRecord: (path: string, movedTo: string | null) => ({
     title: "無法讀取上次關閉時執行中的遊戲記錄",
@@ -73,6 +93,7 @@ export const ACTION_ERROR = {
   moveInstance: "無法開始移動實例",
   cloneInstance: "無法複製實例",
   upgradeInstance: "無法開始升級",
+  addLoader: "無法開始安裝載入器",
   revertUpgrade: "無法回復至升級前",
   revealExport: "無法開啟匯出檔案所在的資料夾",
   repair: "無法開始補齊遊戲檔案",
@@ -88,21 +109,38 @@ export const ACTION_ERROR = {
   toggleMod: "模組開關未生效",
   addMod: "無法新增模組",
   removeMod: "無法移除模組",
+  addPack: "無法新增資源包或光影",
+  removePack: "無法移除資源包或光影",
+  togglePack: "資源包開關未生效",
+  reorderPack: "資源包順序未儲存",
+  selectShader: "光影開關未生效",
+  checkPackUpdates: "無法檢查資源包與光影更新",
   updateMods: "無法檢查模組更新",
   updateHold: "更新檢查設定未儲存",
+  switchModVersion: "無法變更模組版本",
   install: "無法加入下載佇列",
   updateModpack: "無法開始更新整合包",
+  adoptModpack: "無法開始改用整合包的設定檔",
   probeNetwork: "無法偵測網路連線",
   rollback: "無法回復",
   saveTemplate: "無法儲存預設設定",
   clearTemplate: "無法清除預設設定",
   cancelTask: "無法取消任務",
+  pauseTask: "無法暫停任務",
+  resumeTask: "無法繼續任務",
   openFolder: "無法開啟資料夾",
   backupWorld: "無法開始備份存檔",
   restoreWorld: "無法開始還原存檔",
   exportWorld: "無法開始匯出存檔",
   deleteWorldBackup: "無法刪除此備份",
+  findWorlds: "無法讀取存檔",
+  importWorlds: "無法開始匯入存檔",
+  copyWorlds: "無法開始複製存檔",
+  switchIsolation: "無法開始切換版本隔離",
+  renameWorld: "無法重新命名存檔",
+  trashWorld: "無法將存檔移至資源回收筒",
   installJava: "無法開始下載 Java",
+  updateJava: "無法開始更新 Java",
   dedicatedGpu: "無法改用獨立顯示卡",
   servers: "伺服器清單未儲存",
   firstRun: "無法儲存首次設定",
@@ -169,6 +207,11 @@ export const CONFIRM_COPY = {
     body: `「${instance}」尚未安裝完成，取消後此實例將被刪除。`,
     confirmLabel: "取消任務",
   }),
+  cancelImport: (taskTitle: string, instance: string) => ({
+    title: `取消${quoted(taskTitle)}？`,
+    body: `「${instance}」尚未安裝完成，取消後此實例將被刪除。已下載的檔案將保留 7 天，期間再次安裝此整合包時無需重新下載。`,
+    confirmLabel: "取消任務",
+  }),
   cancelRepair: (taskTitle: string, instance: string) => ({
     title: `取消${quoted(taskTitle)}？`,
     body: `「${instance}」的檔案將維持不完整。之後可再次點選「修復實例」。`,
@@ -176,7 +219,7 @@ export const CONFIRM_COPY = {
   }),
   cancelModpackUpdate: (taskTitle: string, instance: string) => ({
     title: `取消${quoted(taskTitle)}？`,
-    body: `若在開始取代檔案前取消，「${instance}」會維持原狀；一旦開始取代，將執行到完成為止。`,
+    body: `若在開始取代檔案前取消，「${instance}」將維持原狀。一旦開始取代，將執行到完成為止。`,
     confirmLabel: "取消任務",
   }),
   cancelAll: (count: number, body: string) => ({ title: `取消全部 ${count} 個任務？`, body, confirmLabel: "全部取消" }),
@@ -192,6 +235,11 @@ export const CONFIRM_COPY = {
     body: `存檔將還原到 ${moment} 備份時的狀態。目前的存檔將移至資源回收筒，需要時可從資源回收筒還原。`,
     confirmLabel: "還原備份",
   }),
+  trashWorld: (world: string) => ({
+    title: `將「${world}」移至資源回收筒？`,
+    body: "需要時可從資源回收筒還原。此存檔的備份將保留。",
+    confirmLabel: "移至資源回收筒",
+  }),
   sameAccount: (next: string, other: string, account: string) => ({
     title: `使用同一帳號啟動「${next}」？`,
     body: `「${other}」正在使用帳號 ${account}。兩個遊戲進入同一伺服器時，後進入的遊戲將使先進入的遊戲中斷連線。請勿讓兩個遊戲同時加入伺服器。好友看到的線上狀態以最後加入的為準。`,
@@ -201,6 +249,8 @@ export const CONFIRM_COPY = {
   closeWithSessions: (count: number) => `${count} 個遊戲將繼續執行。遊戲結束前重新開啟${APP_NAME_ZH_TW}可重新連接這些遊戲，否則不會記錄這些遊戲的遊玩時間與崩潰診斷。`,
   closeWithDownloads: (count: number) => `仍有 ${count} 個下載未完成，關閉後將中斷。下次開啟時可重試。`,
   closeWithTasks: (count: number) => `仍有 ${count} 個任務未完成，關閉後將中斷。下次開啟時可重試。`,
+  closeWithPaused: (count: number) => `其中 ${count} 個已暫停，暫停狀態在關閉後不會保留。`,
+  closeAllPaused: (count: number) => (count === 1 ? "該下載已暫停，暫停狀態在關閉後不會保留。" : "這些下載均已暫停，暫停狀態在關閉後不會保留。"),
   closeWithBackups: (count: number) => `有 ${count} 個實例正在自動備份存檔，關閉後此次備份將無法完成。`,
   closeBody: (sentences: readonly string[]) => sentences.join(""),
   closeTitle: `關閉${APP_NAME_ZH_TW}？`,

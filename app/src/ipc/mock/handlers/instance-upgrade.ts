@@ -5,6 +5,8 @@
 // Mod 的结论按 mods mock 的工程目录现算，规则与后端同序：没有来源的无法识别，目标是原版的一律未适配，
 // 已装版本在目标的版本列表里的保持不变，挑得出新版本的更新（平台没标加载器或游戏版本的标为未核实），工程已下架或列表为空的未适配，
 // 其余查询失败。
+// 带着 carryWorlds 升级不隔离的实例时先转成隔离：假后端没有真的共用存档，实例的存档列表换成带走的那几个、隔离设为开启，
+// 升级没成时换回原样。
 
 import type { RollbackBlockDto } from "../../backend-reasons";
 import type {
@@ -37,6 +39,8 @@ import { handlers as historyHandlers } from "./history";
 import {
   acquireMockInstance,
   brokenMessage,
+  checkMockWorldName,
+  ensureMockSharedSavesReadable,
   fakeDownload,
   handlers as instancesHandlers,
   MOCK_STEP_MS,
@@ -45,12 +49,17 @@ import {
   mockInstallPlan,
   mockInstanceIds,
   mockInstanceSpec,
+  mockFakePack,
   mockInstanceWorlds,
+  mockWorldsOf,
   notReadyMessage,
   phase,
   recordMockManualBackup,
   requireMockInstanceId,
+  requireMockWorld,
   setMockInstanceVersion,
+  setMockIsolation,
+  setMockWorlds,
   type MockInstanceHold,
 } from "./instances";
 import { DISABLED_SUFFIX, hasFile, handlers as modsHandlers, ledgerKey, mockInstance as modsOf } from "./mods";
@@ -323,14 +332,16 @@ function migrationOf(mod: InstalledMod, target: UpgradeTargetArg): ModMigrationW
   return { kind: "unadapted" };
 }
 
-function planMigration(id: string, target: UpgradeTargetArg): ModMigrationItemWire[] {
+function planMigration(id: string, current: InstallSpecDto | null, target: UpgradeTargetArg): ModMigrationItemWire[] {
   const mods = modsHandlers.list_mods({ versionId: id }) as InstalledMod[];
+  // 与后端一致：只换加载器版本时全部保持不变，不查平台
+  const onlyLoaderVersion = current !== null && target.loader !== null && current.mc_version === target.mc_version && current.loader === target.loader;
   return mods.map((mod) => ({
     file_name: mod.file_name,
     enabled: mod.enabled,
     title: mod.source !== null && mod.source.title !== null ? mod.source.title : mod.metadata !== null ? mod.metadata.name : null,
     source: mod.source,
-    migration: migrationOf(mod, target),
+    migration: onlyLoaderVersion ? { kind: "keep" } : migrationOf(mod, target),
   }));
 }
 
@@ -345,7 +356,8 @@ function previewUpgrade(args: MockArgs): UpgradePreviewWire {
     const content = instancesHandlers.list_instance_content({ id }) as InstanceContentDto;
     savesBytes = content.worlds.reduce((sum, w) => sum + w.size_bytes, 0);
   }
-  const skipMods = judgement.blockers.some((b) => SKIPS_MOD_LOOKUP.has(b.kind));
+  // 与后端一致：不隔离时 mods 是共用的，转成隔离之后实例用自己的（原本是空的），同样不查
+  const skipMods = !judgement.isolated || judgement.blockers.some((b) => SKIPS_MOD_LOOKUP.has(b.kind));
   return {
     id,
     current: judgement.current,
@@ -353,7 +365,7 @@ function previewUpgrade(args: MockArgs): UpgradePreviewWire {
     isolated: judgement.isolated,
     worlds: worlds === null ? [] : worlds,
     saves_bytes: savesBytes,
-    mods: skipMods ? [] : planMigration(id, target),
+    mods: skipMods ? [] : planMigration(id, judgement.current, target),
     blockers: judgement.blockers,
     clone,
   };
@@ -472,11 +484,15 @@ async function upgradeInstance(args: MockArgs): Promise<UpgradeOutcomeDto> {
   const disable = read.strings("disable");
   const backupWorlds = args.backupWorlds;
   if (typeof backupWorlds !== "boolean") throw argError(UPGRADE_COMMAND, "backupWorlds", "a boolean");
+  const carryWorlds = args.carryWorlds === undefined || args.carryWorlds === null ? null : read.strings("carryWorlds");
   checkChoices(migrations, disable);
+  for (const world of carryWorlds === null ? [] : carryWorlds) checkMockWorldName(world);
   ensureMockGameDir(args, UPGRADE_COMMAND);
   const gameDir = read.string("gameDir");
   const hold = acquireMockInstance(id, "upgrading");
   try {
+    // 与后端同序：转隔离要从共用存档里复制，先查别的实例，再登记任务
+    if (carryWorlds !== null) ensureMockSharedSavesReadable(id);
     beginMockTask(taskId);
   } catch (error) {
     hold.release();
@@ -485,89 +501,130 @@ async function upgradeInstance(args: MockArgs): Promise<UpgradeOutcomeDto> {
   try {
     if (isMockTaskCancelled(taskId)) throw cancelledError();
     const judgement = judge(id, target, mockClonePreview(id));
-    if (judgement.blockers.length > 0) {
-      const blocker = judgement.blockers[0];
+    const carry = judgement.isolated ? null : carryWorlds;
+    const blocker = judgement.blockers.find((b) => carry === null || b.kind !== "not_isolated");
+    if (blocker !== undefined) {
       throw new IpcError(INSTANCE_UPGRADE_BLOCKED_ERROR_CODE, `无法升级实例「${id}」：${blockerText(blocker)}`, { id, blocker });
     }
     const from = judgement.current;
     if (from === null) throw new Error(`mock：实例 ${id} 没有拦截项却读不出当前版本`);
-    const worlds = backupWorlds ? mockInstanceWorlds(id) : [];
+    // 转隔离时不备份：共用目录里的原件就是升级前的那一份
+    const worlds = backupWorlds && carry === null ? mockInstanceWorlds(id) : [];
     if (worlds === null) throw new Error(`mock：实例 ${id} 没有拦截项却读不出存档`);
     const touchesMods = migrations.length > 0 || disable.length > 0;
-    const plan: InstallPhase[] = [...(worlds.length > 0 ? (["upgrade_backup"] as const) : []), ...mockInstallPlan(target.loader, false), ...(touchesMods ? (["upgrade_mods"] as const) : [])];
-
-    // 动手之前逐个备份存档；这一步被取消或失败时什么都还没改
-    const backups: RecordedBackupDto[] = [];
-    if (worlds.length > 0) {
-      phase(taskId, plan, "upgrade_backup");
-      // 与后端一样以手动备份写进备份表，存档备份列表里看得到
-      for (const world of worlds) {
-        await fakeDownload(taskId, 24, 256 * 1024);
-        backups.push({ world, file: recordMockManualBackup(id, world).file });
-      }
-    }
+    const plan: InstallPhase[] = [
+      ...(carry !== null ? (["upgrade_carry"] as const) : []),
+      ...(worlds.length > 0 ? (["upgrade_backup"] as const) : []),
+      ...mockInstallPlan(target.loader, false),
+      ...(touchesMods ? (["upgrade_mods"] as const) : []),
+    ];
+    if (carry === null) return await upgradeIn(taskId, gameDir, id, hold, { from, target, plan, worlds, migrations, disable });
+    phase(taskId, plan, "upgrade_carry");
+    const chosen = carry.map((world) => requireMockWorld(id, world));
+    await mockFakePack(
+      taskId,
+      chosen.reduce((sum, w) => sum + w.size_bytes, 0),
+    );
     if (isMockTaskCancelled(taskId)) throw cancelledError();
-
-    const mods = modsOf(id);
-    // 开工即顶掉上一次的记录，与后端 begin_upgrade_record 一致：只有最近一次升级能整次回滚
-    const record: MockUpgradeRecord = {
-      startedAt: Date.now(),
-      from,
-      to: { mc_version: target.mc_version, loader: target.loader, loader_version: target.loader_version },
-      stage: "installing",
-      historyMark: mods.history.length,
-      events: [],
-      migrated: [],
-      disabled: [],
-      worldBackups: backups,
-    };
-    records.set(id, record);
-
-    let to: InstallSpecDto;
+    const previousWorlds = [...mockWorldsOf(id)];
+    const previousIsolation = setMockIsolation(id, "enabled");
+    setMockWorlds(id, chosen);
     try {
-      to = await installTarget(taskId, plan, target);
+      return await upgradeIn(taskId, gameDir, id, hold, { from, target, plan, worlds, migrations, disable });
     } catch (error) {
-      return await abandon(id, record, hold, error);
+      setMockIsolation(id, previousIsolation);
+      setMockWorlds(id, previousWorlds);
+      throw error;
     }
-    setMockInstanceVersion(id, to);
-    record.to = to;
-    record.stage = "migrating";
-
-    const failed: ModFailureDto[] = [];
-    if (touchesMods) {
-      phase(taskId, plan, "upgrade_mods");
-      for (const [index, choice] of migrations.entries()) {
-        if (isMockTaskCancelled(taskId)) return await abandon(id, record, hold, cancelledError());
-        try {
-          const outcome = await asModifying(
-            hold,
-            () => modsHandlers.update_mod({ taskId: `${taskId}:mod:${index}`, gameDir, versionId: id, fileName: choice.file_name, modVersionId: choice.mod_version_id }) as Promise<ModUpdateOutcomeDto>,
-          );
-          record.migrated.push(outcome.file_name);
-        } catch (error) {
-          if (!(error instanceof IpcError)) return await abandon(id, record, hold, error);
-          failed.push({ file_name: choice.file_name, reason: withCauses(error) });
-        }
-        record.events = mods.history.slice(record.historyMark).map((e) => e.id);
-      }
-      if (isMockTaskCancelled(taskId)) return await abandon(id, record, hold, cancelledError());
-      // 已经停用着的不再记：回滚升级只重新启用这次停用的
-      const toDisable = [...disable, ...failed.map((f) => f.file_name)].filter((name) => !name.endsWith(DISABLED_SUFFIX));
-      if (toDisable.length > 0) {
-        const results = await asModifying(hold, () => modsHandlers.set_mods_enabled({ versionId: id, fileNames: toDisable, enabled: false }) as ModToggleResult[]);
-        for (const result of results) {
-          const failure = toggleFailure(result);
-          if (failure !== null) return await abandon(id, record, hold, failure);
-        }
-        record.disabled = toDisable.map((name) => `${name}${DISABLED_SUFFIX}`);
-      }
-    }
-    record.stage = "done";
-    return { id, from, to, backed_up: backups, migrated: [...record.migrated], disabled: [...record.disabled], failed };
   } finally {
     endMockTask(taskId);
     hold.release();
   }
+}
+
+interface UpgradeWork {
+  from: InstallSpecDto;
+  target: UpgradeTargetArg;
+  plan: readonly InstallPhase[];
+  /** 要先备份的存档。 */
+  worlds: readonly string[];
+  migrations: readonly MigrationChoiceArg[];
+  disable: readonly string[];
+}
+
+/** 判定与转隔离之后动手的部分：备份、装目标版本、更新与停用 Mod，失败或取消时按记录退回。 */
+async function upgradeIn(taskId: string, gameDir: string, id: string, hold: MockInstanceHold, work: UpgradeWork): Promise<UpgradeOutcomeDto> {
+  const { from, target, plan, worlds, migrations, disable } = work;
+  const touchesMods = migrations.length > 0 || disable.length > 0;
+
+  // 动手之前逐个备份存档；这一步被取消或失败时什么都还没改
+  const backups: RecordedBackupDto[] = [];
+  if (worlds.length > 0) {
+    phase(taskId, plan, "upgrade_backup");
+    // 与后端一样以手动备份写进备份表，存档备份列表里看得到
+    for (const world of worlds) {
+      await fakeDownload(taskId, 24, 256 * 1024);
+      backups.push({ world, file: recordMockManualBackup(id, world).file });
+    }
+  }
+  if (isMockTaskCancelled(taskId)) throw cancelledError();
+
+  const mods = modsOf(id);
+  // 开工即顶掉上一次的记录，与后端 begin_upgrade_record 一致：只有最近一次升级能整次回滚
+  const record: MockUpgradeRecord = {
+    startedAt: Date.now(),
+    from,
+    to: { mc_version: target.mc_version, loader: target.loader, loader_version: target.loader_version },
+    stage: "installing",
+    historyMark: mods.history.length,
+    events: [],
+    migrated: [],
+    disabled: [],
+    worldBackups: backups,
+  };
+  records.set(id, record);
+
+  let to: InstallSpecDto;
+  try {
+    to = await installTarget(taskId, plan, target);
+  } catch (error) {
+    return await abandon(id, record, hold, error);
+  }
+  setMockInstanceVersion(id, to);
+  record.to = to;
+  record.stage = "migrating";
+
+  const failed: ModFailureDto[] = [];
+  if (touchesMods) {
+    phase(taskId, plan, "upgrade_mods");
+    for (const [index, choice] of migrations.entries()) {
+      if (isMockTaskCancelled(taskId)) return await abandon(id, record, hold, cancelledError());
+      try {
+        const outcome = await asModifying(
+          hold,
+          () => modsHandlers.update_mod({ taskId: `${taskId}:mod:${index}`, gameDir, versionId: id, fileName: choice.file_name, modVersionId: choice.mod_version_id }) as Promise<ModUpdateOutcomeDto>,
+        );
+        record.migrated.push(outcome.file_name);
+      } catch (error) {
+        if (!(error instanceof IpcError)) return await abandon(id, record, hold, error);
+        failed.push({ file_name: choice.file_name, reason: withCauses(error) });
+      }
+      record.events = mods.history.slice(record.historyMark).map((e) => e.id);
+    }
+    if (isMockTaskCancelled(taskId)) return await abandon(id, record, hold, cancelledError());
+    // 已经停用着的不再记：回滚升级只重新启用这次停用的
+    const toDisable = [...disable, ...failed.map((f) => f.file_name)].filter((name) => !name.endsWith(DISABLED_SUFFIX));
+    if (toDisable.length > 0) {
+      const results = await asModifying(hold, () => modsHandlers.set_mods_enabled({ versionId: id, fileNames: toDisable, enabled: false }) as ModToggleResult[]);
+      for (const result of results) {
+        const failure = toggleFailure(result);
+        if (failure !== null) return await abandon(id, record, hold, failure);
+      }
+      record.disabled = toDisable.map((name) => `${name}${DISABLED_SUFFIX}`);
+    }
+  }
+  record.stage = "done";
+  return { id, from, to, backed_up: backups, migrated: [...record.migrated], disabled: [...record.disabled], failed };
 }
 
 // ---------------------------------------------------------------- 记录与回滚

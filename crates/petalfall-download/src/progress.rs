@@ -25,6 +25,8 @@ use std::time::Duration;
 use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
+use crate::gate::{DownloadGate, GateTicket};
+use crate::pause::PauseSwitch;
 use crate::watchdog::{Carrier, LinkMeter, Occupancy};
 
 /// 面向前端进度条的进度快照。字段语义见模块文档。
@@ -191,24 +193,51 @@ pub(crate) struct FileProgress {
     id: u64,
     /// 整条下载链路的计量，该文件读到的字节与占的连接都计入。
     link: Arc<LinkMeter>,
+    /// 该文件的每一路读下一块之前都要过的闸。
+    gate: Arc<DownloadGate>,
+    /// 该文件所属任务的暂停开关；不能暂停的下载为 `None`。
+    pause: Option<Arc<PauseSwitch>>,
 }
 
 impl FileProgress {
-    /// 挂到批次累加器与链路计量上；`reporter` 为 `None` 时有效字节记账都是空操作，原始字节照计。
-    pub(crate) fn on_link(reporter: Option<&ProgressReporter>, link: Arc<LinkMeter>) -> Self {
+    /// 挂到批次累加器、链路计量、下载闸与暂停开关上；`reporter` 为 `None` 时有效字节记账都是空操作，原始字节照计。
+    pub(crate) fn on_link(
+        reporter: Option<&ProgressReporter>,
+        link: Arc<LinkMeter>,
+        gate: Arc<DownloadGate>,
+        pause: Option<Arc<PauseSwitch>>,
+    ) -> Self {
         Self {
             reporter: reporter.cloned(),
             credited: Arc::new(AtomicU64::new(0)),
             wire: Arc::new(AtomicU64::new(0)),
             id: link.enroll(),
             link,
+            gate,
+            pause,
         }
     }
 
-    /// 独占一条链路的文件，供不关心链路计量的单元测试用。
+    /// 独占一条链路、不限速的文件，供不关心链路计量的单元测试用。
     #[cfg(test)]
     pub(crate) fn new(reporter: Option<&ProgressReporter>) -> Self {
-        Self::on_link(reporter, Arc::default())
+        Self::on_link(reporter, Arc::default(), Arc::default(), None)
+    }
+
+    /// 挂在 `link` 上、不限速的文件，供关心链路计量、不关心限速的单元测试用。
+    #[cfg(test)]
+    pub(crate) fn on_test_link(link: Arc<LinkMeter>) -> Self {
+        Self::on_link(None, link, Arc::default(), None)
+    }
+
+    /// 落樱自己让读取停着的累计时长：下载闸前等着的（见 [`DownloadGate::held`]）加上任务暂停着的
+    /// （见 [`PauseSwitch::held`]）。
+    pub(crate) fn held(&self) -> std::time::Duration {
+        let paused = self
+            .pause
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |pause| pause.held());
+        self.gate.held() + paused
     }
 
     /// 该文件迄今在网络上读到的原始字节。
@@ -227,13 +256,14 @@ impl FileProgress {
     }
 
     /// 开始在 `carrier` 上读一条响应体；返回的守卫释放即下线。走守卫是因为读响应体的路径上有好几处
-    /// 提前返回，漏减一次，这条链路此后每个传输的份额都会偏低。
+    /// 提前返回，漏减一次，这条链路此后每个传输的份额都会偏低。守卫带着这一路在下载闸上的票。
     pub(crate) fn open_stream(&self, carrier: Carrier) -> OpenStream {
         self.link.stream_opened(self.id, &carrier);
         OpenStream {
             link: self.link.clone(),
             file: self.id,
             carrier,
+            ticket: self.gate.ticket(),
         }
     }
 
@@ -279,6 +309,14 @@ pub(crate) struct OpenStream {
     link: Arc<LinkMeter>,
     file: u64,
     carrier: Carrier,
+    ticket: GateTicket,
+}
+
+impl OpenStream {
+    /// 这一路在下载闸上的票：读下一块之前过闸，读到之后记账。
+    pub(crate) fn ticket(&self) -> &GateTicket {
+        &self.ticket
+    }
 }
 
 impl Drop for OpenStream {
@@ -440,8 +478,8 @@ mod tests {
     #[test]
     fn files_on_one_link_add_up_and_streams_close_on_drop() {
         let link = Arc::new(LinkMeter::default());
-        let first = FileProgress::on_link(None, link.clone());
-        let second = FileProgress::on_link(None, link.clone());
+        let first = FileProgress::on_test_link(link.clone());
+        let second = FileProgress::on_test_link(link.clone());
         first.transferred(1000);
         second.transferred(24);
         // 重置只退回有效字节：链路上真走过的字节不随文件的重试退回。

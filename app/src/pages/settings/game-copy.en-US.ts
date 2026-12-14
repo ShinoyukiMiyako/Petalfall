@@ -18,7 +18,7 @@ export const JAVA_COPY = {
   subtitle: "For instances set to “Automatic”. Each can still use its own Java",
   rescan: "Rescan",
   autoDownload: "Download Java automatically",
-  autoDownloadDesc: "Downloads the right version if no matching runtime is found at launch",
+  autoDownloadDesc: "Downloads the right version if no matching runtime is found at launch. Managed Java is updated automatically while no game is running",
   defaultJava: "Default Java",
   auto: "Automatic",
   recommended: "Recommended",
@@ -55,6 +55,12 @@ export const JAVA_COPY = {
   majorUsers: (n: number) => `Needed by ${instances(n)}`,
   noMajors: "No instances need a Java download yet. Once you create instances, the major versions they need will be listed here.",
   enqueued: (major: number) => `Added to the download queue: Java ${major}`,
+  updatesTitle: "Managed Java updates",
+  updatesDesc: "The current version is replaced only after the new one is downloaded and verified to run",
+  versionChange: (from: string, to: string) => `${from} → ${to}`,
+  update: "Update",
+  updateEnqueued: (major: number) => `Added to the download queue: update Java ${major}`,
+  updatesFailed: "Couldn't check for Java updates",
   add: "Add Java",
   added: (major: number) => `Java ${major} added`,
   addedBody: (vendor: string, version: string) => `${vendor} ${version}`,
@@ -110,6 +116,17 @@ export const ISOLATION_COPY = {
   setting: "Isolation level",
   note: "Worlds in existing instances won't be moved.",
   recommended: "Recommended",
+  confirmTitle: "Change isolation level?",
+  confirmIsolated: (count, saves) =>
+    count === 1
+      ? `1 instance will switch to its own folder, and the worlds in ${saves} will no longer appear in it. Those worlds stay where they are and can be imported from the instance's Worlds card if needed.`
+      : `${count} instances will switch to their own folders, and the worlds in ${saves} will no longer appear in them. Those worlds stay where they are and can be imported from each instance's Worlds card if needed.`,
+  confirmShared: (count) =>
+    count === 1
+      ? "1 instance will switch to the shared .minecraft, and the configs and game options in its folder will no longer take effect."
+      : `${count} instances will switch to the shared .minecraft, and the configs and game options in their folders will no longer take effect.`,
+  confirmBody: (sentences) => sentences.join(" "),
+  confirmLabel: "Change level",
 } satisfies Copy<typeof zh.ISOLATION_COPY>;
 
 export const ISOLATION_LEVEL = {
@@ -200,6 +217,56 @@ export const HIDDEN_VERSIONS_TEXT = {
   cleaned: (count: number) => `${count} base ${count === 1 ? "version" : "versions"} cleaned up`,
   cleanedBody: (bytes: number) => `${formatBytes(bytes)} moved to the Recycle Bin`,
 } satisfies Copy<typeof zh.HIDDEN_VERSIONS_TEXT>;
+
+// ---------------------------------------------------------------- Disk usage
+
+const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+
+export const DISK_USAGE_TEXT = {
+  title: "Disk usage",
+  subtitle: `Space used by the current game directory and by ${APP_NAME_EN} itself`,
+  recalc: "Recalculate",
+  readFailed: "Couldn't calculate disk usage",
+  total: (bytes: number) => `${formatBytes(bytes)} in total`,
+  gameDirTitle: "Game directory",
+  instances: (count: number) => `Instances (${count})`,
+  baseVersions: "Base versions",
+  libraries: "Libraries",
+  assets: "Assets",
+  other: "Other files",
+  otherNote: "Includes worlds and mods shared by instances without version isolation, plus logs, screenshots, and similar files",
+  instancesTitle: "Instances",
+  instancesShowAll: (count: number) => `Show all ${count}`,
+  instancesShowLess: "Show less",
+  launcherTitle: `${APP_NAME_EN} files`,
+  java: "Java",
+  worldBackups: "World backups",
+  cache: "Cache",
+  unusedTitle: "Unused files",
+  unusedDesc: "Libraries and assets that no version uses, including versions installed by other launchers",
+  unusedSome: (count: number, bytes: number) => `${files(count)}, ${formatBytes(bytes)} in total`,
+  unusedNone: "No unused files",
+  clean: "Clean up",
+  nothingToClean: "No files to clean up",
+  unresolvedReason: "Can't tell which files some versions use, so nothing can be cleaned up yet",
+  busyReason: "A game is running, or an instance is being installed, moved, or duplicated. You can clean up once that finishes",
+  unresolvedTitle: "Can't tell which files are unused",
+  unresolvedVersionJson: (id: string) => `“${id}”: the version JSON can't be read`,
+  unresolvedMissingParent: (id: string) => `“${id}”: an inherited version is missing. Clean up this version under “Base versions” first`,
+  unresolvedFiles: (id: string) => `“${id}”: an inherited version can't be read or the asset index is damaged`,
+  unresolvedMore: (count: number) => (count === 1 ? "1 more version" : `${count} more versions`),
+  unresolvedTail: "Repair or delete these versions, then recalculate.",
+  confirmTitle: "Clean up unused files?",
+  confirmBody: (count: number, bytes: number) =>
+    `${count === 1 ? "1 library or asset file" : `${count} library and asset files`} (${formatBytes(bytes)}) will be deleted. They won't be moved to the Recycle Bin and will be downloaded again when an install or launch needs them. If another game directory shares these libraries and assets through a directory junction, files its versions use will be deleted as well.`,
+  confirmLabel: (count: number) => `Clean up ${files(count)}`,
+  cleanFailed: "Couldn't clean up unused files",
+  cleaned: (count: number) => `${files(count)} cleaned up`,
+  cleanedBody: (bytes: number) => `${formatBytes(bytes)} freed`,
+  cleanedWithFailures: (bytes: number, failed: number) => `${formatBytes(bytes)} freed. ${files(failed)} couldn't be deleted and ${failed === 1 ? "was" : "were"} skipped`,
+  notCleaned: "No files were cleaned up",
+  notCleanedBody: "Can't tell which files some versions use",
+} satisfies Copy<typeof zh.DISK_USAGE_TEXT>;
 
 // ---------------------------------------------------------------- 插件
 

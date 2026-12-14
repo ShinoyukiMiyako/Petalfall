@@ -93,6 +93,7 @@ mod tests {
             release_channel: ReleaseChannel::Beta,
             game_versions: games.iter().map(|g| (*g).to_owned()).collect(),
             loaders: loaders.to_vec(),
+            kinds: Vec::new(),
             file_name: "f.jar".into(),
             file_size: None,
             sha1: None,

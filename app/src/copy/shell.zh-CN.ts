@@ -48,12 +48,18 @@ export const ISLAND_COPY = {
 
 export const PEEK_COPY = {
   title: PAGE_LABEL.tasks,
-  /** 入口按钮的可访问名称：角标的计数与失败点并入名称，读屏不会念出孤零零的数字。 */
-  button: (active: number, failed: number) =>
-    [PAGE_LABEL.tasks, active > 0 ? `${active} 个进行中` : null, failed > 0 ? `${failed} 个任务失败` : null].filter((part) => part !== null).join("，"),
+  /**
+   * 入口按钮的可访问名称：角标的计数与失败点并入名称，读屏不会念出孤零零的数字。角标数的是进行中与已暂停的总和，
+   * 名称里分开说，暂停着的不算作进行中。
+   */
+  button: (active: number, paused: number, failed: number) =>
+    [PAGE_LABEL.tasks, active > 0 ? `${active} 个进行中` : null, paused > 0 ? `${paused} 个已暂停` : null, failed > 0 ? `${failed} 个任务失败` : null].filter((part) => part !== null).join("，"),
   activeSummary: (count: number) => `${count} 个进行中 · 最多 ${MAX_PARALLEL_TASKS} 个同时进行`,
   idle: "队列空闲",
   cancel: "取消任务",
+  pause: "暂停任务",
+  resume: "继续任务",
+  /** speed 也可以是状态词：暂停着的行写「已暂停」。 */
   progress: (pct: string, speed: string) => `${pct} · ${speed}`,
   rowProgress: (title: string) => joinMixed(title, "的进度"),
   totalProgress: "下载总进度",
@@ -113,7 +119,7 @@ export const PALETTE_COPY = {
   searchDiscover: (query: string) => `在发现中搜索「${query}」`,
   pluginsUnreadable: "无法读取插件命令",
   /** 插件命令抛错时的通知正文：异常正文出自插件脚本，不原样显示。 */
-  pluginCrashed: "插件运行出错，详细信息已记录到插件日志。",
+  pluginCrashed: "插件运行出错，详细信息已记录到插件日志",
   footSelect: "选择",
   footRun: "执行",
   footOpen: "随时打开",
@@ -125,14 +131,42 @@ export const TOASTS_COPY = {
 
 /** 窗口级文件拖放：放置提示与松开了别的文件时的说明。 */
 export const DROP_COPY = {
-  modpackHint: "松开以导入整合包",
+  importHint: "松开以导入",
   authServerHint: "松开以添加外置登录服务器",
   packLinkHint: "松开以订阅整合包",
   modsHint: "松开以添加 Mod",
-  notModpack: { title: "拖入的不是整合包", body: "只支持 .mrpack 与 CurseForge 导出的 .zip" },
+  notImportable: { title: "无法导入拖入的文件", body: "只支持 .mrpack 与 .zip 文件" },
   jarElsewhere: { title: "Mod 需要拖入实例的 Mod 页", body: "请打开实例，切换到 Mod 标签后再拖入" },
   /** 正文是这个实例此刻改不了 Mod 的原因，与页面上按钮的禁用原因同一条。 */
   modsLocked: "当前无法添加 Mod",
+  packsHint: "松开以添加资源包或光影",
+  /** 正文是这个实例此刻改不了资源包与光影文件夹的原因，与页面上按钮的禁用原因同一条。 */
+  packsLocked: "当前无法添加资源包或光影",
+  /** 拖进来的文件分属不止一处：一个都不处理。kinds 取 groupName 里的名称，按拖入的先后。 */
+  mixedTitle: "无法同时导入不同种类的文件",
+  mixedBody: (kinds: readonly string[]) => `拖入的文件包含${kinds.join("、")}。请按种类分别拖入`,
+  groupName: { modpack: "整合包", world: "存档", packs: "资源包或光影", data_packs: "数据包" },
+  /** 同类的几个只导入第一个。 */
+  oneAtATimeTitle: "部分文件未导入",
+  oneAtATimeBody: (name: string) => `整合包与存档每次只能导入一个，已打开「${name}」`,
+  refusedOne: (name: string) => `无法导入「${name}」`,
+  refusedSome: (count: number) => `${count} 个文件无法导入`,
+  noInstance: { title: "暂无可用的实例", body: "存档、资源包、光影与数据包需要放入实例。请先新建实例" },
+} as const;
+
+/**
+ * 本地压缩包不能导入的原因：拖进窗口时写在通知正文里，在导入整合包的窗口里选到时写在原位。包在文件夹里的三条两处各用一份：
+ * 通知正文句末不加句号，窗口里照常加。
+ */
+export const LOCAL_FILE_COPY = {
+  unknown: "此文件不是整合包、存档、资源包、光影或数据包",
+  unreadable: "此文件不是有效的压缩包，或已损坏",
+  wrappedResourcePack: (folder: string) => `资源包位于压缩包内的文件夹「${folder}」中，游戏无法识别。请解压后，在实例的「资源」标签中添加此文件夹。`,
+  wrappedShader: (folder: string) => `光影位于压缩包内的文件夹「${folder}」中，游戏无法识别。请解压后，在实例的「资源」标签中添加此文件夹。`,
+  wrappedDataPack: (folder: string) => `数据包位于压缩包内的文件夹「${folder}」中，游戏无法识别。请解压后，将此文件夹放入存档的 datapacks 文件夹。`,
+  wrappedResourcePackToast: (folder: string) => `资源包位于压缩包内的文件夹「${folder}」中，游戏无法识别。请解压后，在实例的「资源」标签中添加此文件夹`,
+  wrappedShaderToast: (folder: string) => `光影位于压缩包内的文件夹「${folder}」中，游戏无法识别。请解压后，在实例的「资源」标签中添加此文件夹`,
+  wrappedDataPackToast: (folder: string) => `数据包位于压缩包内的文件夹「${folder}」中，游戏无法识别。请解压后，将此文件夹放入存档的 datapacks 文件夹`,
 } as const;
 
 /** 系统选择文件对话框：标题与文件类型下拉里的名称。 */
@@ -143,11 +177,16 @@ export const FILE_PICK_COPY = {
   skin: { title: "选择皮肤图片", filter: "PNG 图片" },
   cape: { title: "选择披风图片", filter: "PNG 图片" },
   plugin: { title: "选择插件包", filter: `${APP_NAME}插件包` },
+  world: { title: "选择存档压缩包", filter: "存档压缩包（*.zip）" },
+  pack: { title: "选择资源包或光影", filter: "资源包或光影（*.zip）" },
+  datapack: { title: "选择数据包", filter: "数据包（*.zip）" },
 } as const;
 
 /** 系统选择文件夹对话框的标题，按用途取。 */
 export const FOLDER_PICK_COPY = {
   foreignLauncher: { title: "选择其他启动器或实例所在的文件夹" },
+  world: { title: "选择存档文件夹" },
+  pack: { title: "选择资源包或光影所在的文件夹" },
 } as const;
 
 /** 系统保存对话框。Windows 的类型下拉原样显示过滤名，不会自己补「（*.mrpack）」，所以写进名字里。 */
@@ -188,6 +227,7 @@ export const SHELL_ACTION_ERROR = {
   updater: "无法读取更新状态",
   pagePreload: "无法预载页面模块",
   fileDrop: "无法启用文件拖放",
+  readDropped: "无法读取拖入的文件",
   startupNotices: "无法读取启动提示",
   openDataDir: "无法打开数据目录",
   openLink: "无法打开链接",

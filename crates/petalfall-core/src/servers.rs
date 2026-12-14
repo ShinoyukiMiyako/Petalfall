@@ -1,11 +1,12 @@
 //! 主页「固定的服务器」：固定列表的读写（含「加入」时记住的实例）、游戏多人列表的读取，以及带缓存的状态查询。
 //!
-//! 状态查询走 Server List Ping（[`slp`]），每台单独限时 [`PING_TIMEOUT`]，全部并发；结果按地址缓存
-//! [`STATUS_TTL`]，主页定时刷新不会每次都去敲一遍服务器。最近一次连通的时刻与在线人数另记一份落盘，
-//! 服务器连不上时界面能写「上次 2 小时前在线 1.2 万」。
+//! 状态查询走 Server List Ping（[`slp`]），只写了域名的先查 SRV 记录定出真正的主机与端口（[`srv`]）；
+//! 每台单独限时 [`PING_TIMEOUT`]，全部并发。结果按地址缓存 [`STATUS_TTL`]，主页定时刷新不会每次都去敲一遍
+//! 服务器。最近一次连通的时刻与在线人数另记一份落盘，服务器连不上时界面能写「上次 2 小时前在线 1.2 万」。
 
-mod nbt;
+pub(crate) mod nbt;
 pub mod slp;
+pub(crate) mod srv;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -25,7 +26,8 @@ pub use nbt::{ListedServer, NbtError, parse_servers_dat};
 
 /// Java 版服务器的默认端口。
 pub const DEFAULT_PORT: u16 = 25565;
-/// 单台服务器一次查询（解析、建连、握手、状态、ping）的总时限。
+/// 单台服务器一次查询（解析、建连、握手、状态、ping）的总时限。查 SRV 记录另有时限（[`srv::SRV_TIMEOUT`]），
+/// 不占这里的：DNS 应答慢时，照默认端口连的服务器仍有完整的时间。
 pub const PING_TIMEOUT: Duration = Duration::from_millis(3000);
 /// 查询结果的缓存时长。
 pub const STATUS_TTL: Duration = Duration::from_secs(60);
@@ -43,14 +45,14 @@ pub struct ServerAddress {
 
 impl ServerAddress {
     /// 缓存键：主机名不区分大小写。
-    fn key(&self) -> String {
+    pub(crate) fn key(&self) -> String {
         format!("{}:{}", self.host.to_lowercase(), self.port)
     }
 }
 
 /// 解析 `host`、`host:port`、`[IPv6]:port` 或裸 IPv6。没写端口时用 [`DEFAULT_PORT`]。
 ///
-/// 不查 `_minecraft._tcp` SRV 记录：只写域名、端口靠 SRV 指定的服务器会连到 25565。
+/// 只管写法，不联网。要连这台服务器时先经 [`srv::resolve`]：只写域名的，真正的主机与端口可能写在 SRV 记录里。
 pub fn parse_server_address(raw: &str) -> Result<ServerAddress> {
     let address = raw.trim();
     let invalid = |reason: &'static str| CoreError::InvalidServerAddress {
@@ -142,6 +144,7 @@ pub struct ServerMonitor {
     timeout: Duration,
     ttl: Duration,
     history_path: PathBuf,
+    srv: srv::SrvLookup,
     state: Mutex<MonitorState>,
 }
 
@@ -158,6 +161,7 @@ impl ServerMonitor {
             timeout: PING_TIMEOUT,
             ttl: STATUS_TTL,
             history_path: data_dir.join("cache").join(HISTORY_FILE),
+            srv: srv::system_lookup(),
             state: Mutex::new(MonitorState::default()),
         }
     }
@@ -166,6 +170,13 @@ impl ServerMonitor {
     pub fn with_timing(mut self, timeout: Duration, ttl: Duration) -> Self {
         self.timeout = timeout;
         self.ttl = ttl;
+        self
+    }
+
+    /// 换上 SRV 查询的替身。
+    #[cfg(test)]
+    fn with_srv_lookup(mut self, lookup: srv::SrvLookup) -> Self {
+        self.srv = lookup;
         self
     }
 
@@ -202,20 +213,18 @@ impl ServerMonitor {
         for (index, address, seen) in misses {
             let raw = addresses[index].clone();
             let timeout = self.timeout;
+            let lookup = self.srv.clone();
             set.spawn(async move {
                 let started = Instant::now();
-                let outcome = slp::ping(&address, timeout).await;
-                (
-                    index,
-                    address,
-                    started,
-                    status_from(raw, outcome, seen, now_ms()),
-                )
+                let target = srv::resolve(&address, &lookup, srv::SRV_TIMEOUT).await?;
+                let outcome = slp::ping(&address, &target, timeout).await;
+                let status = status_from(raw, outcome, seen, now_ms());
+                Ok::<_, tokio::task::JoinError>((index, address, started, status))
             });
         }
         let mut fresh = Vec::new();
         while let Some(joined) = set.join_next().await {
-            fresh.push(joined?);
+            fresh.push(joined??);
         }
 
         let mut state = self.state.lock().await;
@@ -815,6 +824,33 @@ mod tests {
         assert_eq!(statuses[1].max, Some(10));
         assert_eq!(statuses[1].last_seen_at, Some(statuses[1].checked_at));
         assert!(statuses[1].latency_ms.is_some());
+    }
+
+    /// 只写域名、端口写在 SRV 记录里的服务器：照记录指向的主机与端口查，状态记在玩家写的地址名下。
+    #[tokio::test]
+    async fn ping_all_follows_the_srv_record_of_a_bare_domain() {
+        let connections = Arc::new(AtomicUsize::new(0));
+        let server = slp::tests::fake_server(
+            json!({"players": {"online": 7, "max": 20}, "description": "behind srv"}),
+            true,
+            connections.clone(),
+        )
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let monitor = ServerMonitor::new(dir.path()).with_srv_lookup(srv::tests::fixed_lookup(
+            "mc.example.invalid",
+            vec![srv::tests::record(0, 5, "127.0.0.1", server.port())],
+        ));
+
+        let statuses = monitor
+            .ping_all(&["mc.example.invalid".to_owned()])
+            .await
+            .unwrap();
+
+        assert!(statuses[0].reachable, "{:?}", statuses[0].error);
+        assert_eq!(statuses[0].address, "mc.example.invalid");
+        assert_eq!(statuses[0].online, Some(7));
+        assert_eq!(connections.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

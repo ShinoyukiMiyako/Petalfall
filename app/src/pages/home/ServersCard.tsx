@@ -1,4 +1,4 @@
-// 固定的服务器：在线人数、版本与延迟信号。右上角的加号从游戏的多人服务器列表里挑服务器固定；
+// 固定的服务器：在线人数、版本与延迟信号。右上角的加号从游戏的多人服务器列表里挑服务器固定，也可以输入地址固定；
 // 主页可见期间每 60 秒重测一次（后端单台限时 3 秒、结果缓存 60 秒）。
 // 单台测速分不出是本机断网还是服务器宕机，后端也不另给字段，由全应用的联网状态来分：
 // 本机离线时整张卡在副标题注明「本机离线」并暂停测速，每台的信号都不下结论（不标连不上），
@@ -10,6 +10,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, ty
 import { Icon } from "../../art/Icon";
 import { serverHue } from "../../art/illustrations/seed";
 import { ACTION_ERROR, LAUNCH_COPY, LOADER_NAME, SLOW_LOADING_HINT } from "../../copy/flows";
+import { SHORTCUT_COPY } from "../../copy/shortcut";
 import type { InstanceSummary } from "../../domain/adapt";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
 import { formatRelative } from "../../domain/format";
@@ -47,6 +48,7 @@ import { Skeleton } from "../../ui/Skeleton";
 import { Thumb } from "../../ui/Thumb";
 import { HOME_COPY } from "./copy";
 import { SKELETON_SIZE } from "./layout";
+import { PinAddressDialog } from "./PinAddressDialog";
 import { useReportOnce } from "./report";
 import {
   SIGNAL_BARS,
@@ -79,6 +81,8 @@ const SKELETON_ROWS = 2;
 
 /** 挑选弹窗底栏的「关闭」：列表挑空之后焦点交给它。 */
 const PICKER_CLOSE_ATTR = "data-picker-close";
+/** 行上的实例选择面板为什么打开：加入服务器，或为建桌面快捷方式选实例。 */
+type PickerPurpose = "join" | "shortcut";
 /** 服务器行上记着地址：取消固定回来时认出焦点是不是还在这一行。 */
 const SERVER_ROW_ATTR = "data-server-row";
 /** 卡片头的加号：取消固定后接手焦点。 */
@@ -112,6 +116,10 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
   const [picker, setPicker] = useState<{ session: number; open: boolean } | null>(null);
   const openPicker = () => setPicker((p) => ({ session: p === null ? 1 : p.session + 1, open: true }));
   const closePicker = () => setPicker((p) => (p === null ? p : { ...p, open: false }));
+  // 输入地址的弹窗同样打开过才挂上；每次打开换一个 session，上次填了一半的名称与地址不留
+  const [manual, setManual] = useState<{ session: number; open: boolean } | null>(null);
+  const openManual = () => setManual((m) => ({ session: m === null ? 1 : m.session + 1, open: true }));
+  const closeManual = () => setManual((m) => (m === null ? m : { ...m, open: false }));
   useReportOnce(known.status === "error" ? known.error : null, HOME_COPY.knownError);
 
   const reloadStatus = status.reload;
@@ -172,7 +180,8 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
       plus.focus();
     });
 
-  const addItems = (): MenuEntry[] => {
+  // 多人列表里挑的在前（或一条说明为什么没得挑），末尾总有「输入地址…」：没进过多人游戏的人也能固定朋友给的地址
+  const knownItems = (): MenuEntry[] => {
     if (known.status === "loading") return [{ label: HOME_COPY.knownLoading, disabled: true, onSelect: inert }];
     if (known.status === "error") return [{ label: HOME_COPY.knownError, disabled: true, onSelect: inert }];
     if (known.data.length === 0) return [{ label: HOME_COPY.knownEmpty, disabled: true, onSelect: inert }];
@@ -182,6 +191,12 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
     const items: MenuEntry[] = plan.inline.map((server) => ({ label: server.name, hint: server.address, icon: "pin", onSelect: () => toggle(server) }));
     if (plan.overflow !== null) items.push({ kind: "separator" }, { label: HOME_COPY.pickAll(plan.overflow), icon: "server", onSelect: openPicker });
     return items;
+  };
+  const addItems = (): MenuEntry[] => {
+    const head = knownItems();
+    const manualItem: MenuEntry = { label: HOME_COPY.enterAddress, icon: "edit", onSelect: openManual };
+    // 「全部 N 台」前已有一条分隔线，「输入地址…」与它同在末尾一组，不再隔一条
+    return head.some((item) => item.kind === "separator") ? [...head, manualItem] : [...head, { kind: "separator" }, manualItem];
   };
 
   const count = pinned.status === "ready" ? pinned.data.length : 0;
@@ -290,6 +305,7 @@ export function ServersCard({ span }: { span: ResponsiveValue }) {
         )}
       </Appear>
       {picker !== null && <ServerPicker key={picker.session} open={picker.open} known={known} onPin={pin} onClose={closePicker} />}
+      {manual !== null && <PinAddressDialog key={manual.session} open={manual.open} onClose={closeManual} />}
     </Card>
   );
 }
@@ -492,11 +508,12 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
   // 实例选择锚在「加入」上：从「更多」菜单打开时也锚在这里。打开过才挂上，之后保持挂载好播完关闭的退场；
   // 每次打开换一个 session，选择与「记住」都从默认值开始
   const joinRef = useRef<HTMLSpanElement>(null);
-  const [picker, setPicker] = useState<{ session: number; open: boolean; anchor: Element; remember: boolean } | null>(null);
-  const openPicker = (remember: boolean) => {
+  // 还没选加入用的实例时建快捷方式也用这块面板选实例，purpose 为 shortcut：确认键改成建快捷方式，不问记不记住
+  const [picker, setPicker] = useState<{ session: number; open: boolean; anchor: Element; remember: boolean; purpose: PickerPurpose } | null>(null);
+  const openPicker = (remember: boolean, purpose: PickerPurpose = "join") => {
     const anchor = joinRef.current;
     if (anchor === null) throw new Error("服务器行的「加入」尚未挂载");
-    setPicker((p) => ({ session: p === null ? 1 : p.session + 1, open: true, anchor, remember }));
+    setPicker((p) => ({ session: p === null ? 1 : p.session + 1, open: true, anchor, remember, purpose }));
   };
   const closePicker = () => setPicker((p) => (p === null ? p : { ...p, open: false }));
   const pickerId = useId();
@@ -522,6 +539,14 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
     await quickPlay(instanceId);
   };
   const forget = () => void run(() => actions.setPinnedServerInstance(row.address, null), HOME_COPY.saveJoinError);
+  const createShortcut = (instanceId: string) =>
+    void run(() => actions.createDesktopShortcut(instanceId, { kind: "multiplayer", address: row.address }, SHORTCUT_COPY.serverName(instanceId, row.name)), SHORTCUT_COPY.createError);
+  const pick = (instanceId: string, remember: boolean) => {
+    if (picker !== null && picker.purpose === "shortcut") {
+      closePicker();
+      createShortcut(instanceId);
+    } else void joinWith(instanceId, remember);
+  };
   const joinBlocked = join.kind === "direct" || join.kind === "pick" ? undefined : blockReason(join.instanceId, join);
 
   useEffect(() => {
@@ -548,6 +573,8 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
       { label: HOME_COPY.forgetJoinInstance, icon: "x", onSelect: forget },
     );
   }
+  // 快捷方式用「加入」会用的那个实例；还没选或记住的已不能用时先选实例
+  menu.push({ label: SHORTCUT_COPY.create, icon: "monitor", onSelect: () => (join.kind === "pick" ? openPicker(false, "shortcut") : createShortcut(join.instanceId)) });
   menu.push({ kind: "separator" }, { label: HOME_COPY.unpin, icon: "pin-off", onSelect: onUnpin });
 
   const signal = row.signal;
@@ -631,7 +658,8 @@ function ServerRowView({ row, join, instanceGone, candidates, selectedInstanceId
           savesBusy={savesBusy}
           admissions={admissions}
           rememberDefault={picker.remember}
-          onJoin={(instanceId, remember) => void joinWith(instanceId, remember)}
+          purpose={picker.purpose}
+          onPick={pick}
           onClose={closePicker}
         />
       )}
@@ -650,32 +678,38 @@ interface JoinPickerProps {
   savesBusy: readonly string[];
   admissions: readonly AdmissionBlock[];
   rememberDefault: boolean;
-  onJoin: (instanceId: string, remember: boolean) => void;
+  purpose: PickerPurpose;
+  onPick: (instanceId: string, remember: boolean) => void;
   onClose: () => void;
 }
 
-/** 选用哪个实例加入：只列能加入服务器的实例；一个都没有时换成紧凑空状态，不给复选框与主按钮。 */
-function JoinPicker({ id, open, anchor, server, candidates, selectedInstanceId, busy, savesBusy, admissions, rememberDefault, onJoin, onClose }: JoinPickerProps) {
+/**
+ * 选用哪个实例加入：只列能加入服务器的实例；一个都没有时换成紧凑空状态，不给复选框与主按钮。为建快捷方式选实例时不问记不记住，
+ * 正在运行这类一时的占用也不挡：快捷方式要等双击时才启动。
+ */
+function JoinPicker({ id, open, anchor, server, candidates, selectedInstanceId, busy, savesBusy, admissions, rememberDefault, purpose, onPick, onClose }: JoinPickerProps) {
   const [choice, setChoice] = useState<string | null>(() => defaultJoinChoice(candidates, selectedInstanceId));
   const [remember, setRemember] = useState(rememberDefault);
   // 开着的时候实例列表可能变了（被删除、开始安装）：选中的那一项不在候选里就退回默认
   const current = choice !== null && candidates.some((c) => c.id === choice) ? choice : defaultJoinChoice(candidates, selectedInstanceId);
   // 默认选中的当前实例常常就是正在运行的那个：照常列出、可以改选，只是不能拿它加入
   const chosen = candidates.find((c) => c.id === current);
-  const block = chosen === undefined ? null : joinBlock(chosen, busy, savesBusy, admissions);
+  const block = chosen === undefined || purpose === "shortcut" ? null : joinBlock(chosen, busy, savesBusy, admissions);
   const blocked = current === null || block === null ? undefined : blockReason(current, block);
+  const title = purpose === "join" ? HOME_COPY.joinPickerTitle : SHORTCUT_COPY.pickerTitle;
+  const label = purpose === "join" ? HOME_COPY.joinPickerLabel(server) : SHORTCUT_COPY.pickerLabel(server);
   return (
-    <Popover id={id} open={open} anchor={anchor} onClose={onClose} placement="bottom-end" autoFocus aria-label={HOME_COPY.joinPickerLabel(server)} className={s.joinPanel}>
+    <Popover id={id} open={open} anchor={anchor} onClose={onClose} placement="bottom-end" autoFocus aria-label={label} className={s.joinPanel}>
       {current === null ? (
         <EmptyState icon="server" compact title={HOME_COPY.joinEmptyTitle} body={HOME_COPY.joinEmptyBody} />
       ) : (
         <div className={s.joinBody}>
-          <span className={s.joinTitle}>{HOME_COPY.joinPickerTitle}</span>
-          <JoinChoice candidates={candidates} value={current} onChange={setChoice} />
-          <Checkbox checked={remember} onChange={setRemember} label={HOME_COPY.rememberChoice} />
+          <span className={s.joinTitle}>{title}</span>
+          <JoinChoice candidates={candidates} value={current} label={title} onChange={setChoice} />
+          {purpose === "join" && <Checkbox checked={remember} onChange={setRemember} label={HOME_COPY.rememberChoice} />}
           <div className={s.joinFoot}>
-            <Button variant="primary" size="sm" disabledReason={blocked} onClick={() => onJoin(current, remember)}>
-              {HOME_COPY.joinServer}
+            <Button variant="primary" size="sm" disabledReason={blocked} onClick={() => onPick(current, remember)}>
+              {purpose === "join" ? HOME_COPY.joinServer : SHORTCUT_COPY.pickerAction}
             </Button>
           </div>
         </div>
@@ -692,7 +726,7 @@ function versionLine(inst: InstanceSummary): string | null {
 /**
  * 候选的单选：单选组只收 2 到 6 项，所以只有一个候选时直接写明用它，7 个以上改用下拉选择（与单选组的用法约定一致）。
  */
-function JoinChoice({ candidates, value, onChange }: { candidates: readonly InstanceSummary[]; value: string; onChange: (id: string) => void }) {
+function JoinChoice({ candidates, value, label, onChange }: { candidates: readonly InstanceSummary[]; value: string; label: string; onChange: (id: string) => void }) {
   if (candidates.length < RADIO_MIN_OPTIONS) {
     const only = candidates[0];
     const version = versionLine(only);
@@ -708,14 +742,14 @@ function JoinChoice({ candidates, value, onChange }: { candidates: readonly Inst
       const version = versionLine(inst);
       return version === null ? { value: inst.id, label: inst.name } : { value: inst.id, label: inst.name, hint: version };
     });
-    return <Select size="sm" block value={value} onChange={onChange} options={options} ariaLabel={HOME_COPY.joinPickerTitle} />;
+    return <Select size="sm" block value={value} onChange={onChange} options={options} ariaLabel={label} />;
   }
   return (
     <RadioGroup
       className={s.joinList}
       value={value}
       onChange={onChange}
-      ariaLabel={HOME_COPY.joinPickerTitle}
+      ariaLabel={label}
       options={candidates.map((inst) => {
         const version = versionLine(inst);
         return {

@@ -98,6 +98,7 @@ export function pinLine(view: LaunchView, inst: InstanceSummary, now: number): s
         if (view.queuePosition === null) throw new Error(`排队中的任务 ${task.id} 没有名次`);
         return AVATAR_LINE.queued(view.queuePosition);
       }
+      if (task.status === "paused") return AVATAR_LINE.paused(percent(task.progress));
       // 整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，副行按任务换说法
       const op = modpackTaskOp(task);
       const line = op === "update" ? AVATAR_LINE.updating : op === "rollback" ? AVATAR_LINE.rollingBack : AVATAR_LINE.installing;

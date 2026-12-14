@@ -18,7 +18,7 @@ export const LIBRARY_COPY = {
 
   filterLabel: "依載入器篩選",
   filterAll: "全部",
-  searchPlaceholder: "搜尋實例或整合包",
+  searchPlaceholder: "搜尋名稱或版本",
   sortLabel: "排序方式",
   sort: { recent: "最近遊玩", name: "名稱", playtime: "遊玩時間" },
   directoryLabel: "遊戲目錄",
@@ -89,7 +89,7 @@ export const LIBRARY_COPY = {
 
   noMatchTitle: "沒有符合條件的實例",
   noMatchQuery: (query: string, loader: LoaderKind | null) =>
-    loader === null ? `找不到名稱包含「${query}」的實例。` : `找不到名稱包含「${query}」${joinMixed("的", LOADER_NAME[loader], "實例。")}`,
+    loader === null ? `找不到與「${query}」相關的實例。` : `找不到與「${query}」相關${joinMixed("的", LOADER_NAME[loader], "實例。")}`,
   noMatchLoader: (loader: LoaderKind) => joinMixed("尚無", LOADER_NAME[loader], "實例。"),
   clearFilter: "清除篩選",
 

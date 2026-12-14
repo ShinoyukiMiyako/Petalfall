@@ -265,6 +265,13 @@
   color: var(--sk-text-2);
 }
 
+/* 暂停着时写在百分数前：自动外边距把它推到右侧，标题照旧从左边起、放不下时省略 */
+.laneState {
+  flex: none;
+  margin-left: auto;
+  color: var(--sk-text-2);
+}
+
 .laneIdle {
   display: flex;
   align-items: center;
@@ -474,14 +481,13 @@
   color: var(--sk-text);
 }
 
-/* ---------------------------------------------------------------- 空状态与错误 */
-
-.emptyActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sk-space-8);
+/* 排队中先占着暂停键的位置：放一个看不见的同款按钮撑宽，不另写像素；不可见的元素不进焦点顺序，读屏也跳过 */
+.slotReserved {
+  display: inline-flex;
+  visibility: hidden;
 }
+
+/* ---------------------------------------------------------------- 空状态与错误 */
 
 .errorLine {
   display: block;

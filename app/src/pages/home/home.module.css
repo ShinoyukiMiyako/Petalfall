@@ -290,13 +290,6 @@
   pointer-events: none;
 }
 
-.emptyActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sk-space-10);
-}
-
 .heroFrame {
   position: relative;
   display: flex;
@@ -901,6 +894,11 @@ button.weekDay:focus-visible {
   gap: var(--sk-space-8);
 }
 
+/* 标签的柔色底是半透明的，压在配图上读不清：垫一层表面色，字照常用各自的色调色 */
+[data-source="remote"] .newsHeroText > [data-tone] {
+  background-color: var(--sk-surface);
+}
+
 .newsHeroTitle {
   margin: 0;
   font-size: var(--sk-fs-lead);
@@ -1175,4 +1173,11 @@ button.weekDay:focus-visible {
 .joinFoot {
   display: flex;
   justify-content: flex-end;
+}
+
+.addressForm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-16);
+  min-width: 0;
 }

@@ -35,7 +35,7 @@ describe("Java", () => {
     const runtime = await settle(installJava("j-1", 21));
     expect(runtime).toEqual({
       component: "java-runtime-delta",
-      version: { major: 21, minor: 0, security: 7, build: 0, raw: "21.0.7" },
+      version: { major: 21, minor: 0, security: 7, patch: 0, build: 0, raw: "21.0.7" },
       java_executable: "D:\\Games\\Launcher\\runtime\\21\\bin\\java.exe",
     });
     const last = events[events.length - 1];

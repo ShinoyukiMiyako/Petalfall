@@ -2,13 +2,13 @@
 //!
 //! 一个版本有三四千个资源文件，多是声音与语言，缺几个游戏照样能玩。国内常有几个到几十个怎么都下不动，为它们把
 //! 整次安装判失败、把启动拦下都不值得：安装时先放过，启动前的补全再下；那时仍下不动，带一条提醒照常启动。安装与
-//! 启动共用这里的判据。
+//! 启动共用这里的判据。启动前的补全还用它决定线路没有进展时要不要接着等（[`may_leave`]）。
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use petalfall_base::error_with_causes;
-use petalfall_download::BatchReport;
+use petalfall_download::{BatchReport, DownloadTask};
 
 use crate::error::{Result, io_err};
 use crate::layout::GameLayout;
@@ -18,6 +18,21 @@ const TOLERATED_SHARE: usize = 10;
 
 /// 放过时日志里写出原因的文件数。
 const LOGGED_FILES: usize = 5;
+
+/// 没下完的 `missing` 个资源文件少到可以先放过；`asset_total` 是这个版本的资源文件总数。
+fn few_enough(missing: usize, asset_total: usize) -> bool {
+    missing * TOLERATED_SHARE <= asset_total
+}
+
+/// 还没下完的这些文件能不能先放过：全是资源文件，个数不超过 `asset_total` 的一成。下载途中用；下载结束之后要连失败的
+/// 原因一起看，用 [`MissingAssets::tolerate`]。
+pub fn may_leave(unfinished: &[&DownloadTask], layout: &GameLayout, asset_total: usize) -> bool {
+    let objects_dir = layout.asset_objects_dir();
+    few_enough(unfinished.len(), asset_total)
+        && unfinished
+            .iter()
+            .all(|task| task.dest.starts_with(&objects_dir))
+}
 
 /// 没下完、先放过的资源文件，按落点记。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -37,7 +52,7 @@ impl MissingAssets {
             return Some(Self::default());
         }
         let objects_dir = layout.asset_objects_dir();
-        let tolerable = report.failures.len() * TOLERATED_SHARE <= asset_total
+        let tolerable = few_enough(report.failures.len(), asset_total)
             && report.failures.iter().all(|failure| {
                 failure.task.dest.starts_with(&objects_dir) && failure.error.is_source_fault()
             });
@@ -103,7 +118,7 @@ impl MissingAssets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use petalfall_download::{DownloadTask, Error, TaskFailure};
+    use petalfall_download::{Error, TaskFailure};
 
     fn layout() -> GameLayout {
         GameLayout::new("/mc")
@@ -152,6 +167,38 @@ mod tests {
         assert!(!tolerated.contains(&object(3)));
         assert_eq!(missing(4), None);
         assert_eq!(missing(0), Some(MissingAssets::default()));
+    }
+
+    /// 下载途中的判据与结束之后的同一条线：全是资源文件、不超过一成；因此不再等的文件事后也一定放得过。
+    #[test]
+    fn unfinished_files_may_be_left_on_the_same_terms() {
+        let task = |dest: PathBuf| {
+            DownloadTask::new("https://resources.download.minecraft.net/00/0", dest)
+        };
+        let assets: Vec<DownloadTask> = (0..4).map(|n| task(object(n))).collect();
+        let jar = task(layout().library_path("com/example/lib/1.0/lib-1.0.jar"));
+        let three: Vec<&DownloadTask> = assets.iter().take(3).collect();
+
+        assert!(may_leave(&three, &layout(), 30));
+        assert!(!may_leave(
+            &assets.iter().collect::<Vec<_>>(),
+            &layout(),
+            30
+        ));
+        assert!(!may_leave(&[&assets[0], &jar], &layout(), 1000));
+
+        let stalled = |n: usize| {
+            failed(
+                object(n),
+                Error::Stalled {
+                    url: "https://resources.download.minecraft.net/00/0".to_owned(),
+                    idle_secs: 20,
+                },
+            )
+        };
+        let tolerated =
+            MissingAssets::tolerate(&report((0..3).map(stalled).collect()), &layout(), 30);
+        assert_eq!(tolerated.map(|missing| missing.len()), Some(3));
     }
 
     /// 同一批里有别的文件失败，或资源文件是因为本地写不进去、被取消而没下完的，都不放过。

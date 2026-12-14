@@ -37,6 +37,7 @@ use super::classify::{
     is_restricted_curseforge, manifest_allows_http,
 };
 use super::link::{SubscriptionLink, parse_subscription_link};
+use super::source::{is_newer_release, pending_group_changes, update_notes};
 use super::{
     BINDING_SCHEMA, SignedBinding, SignedMode, SignedSyncError, binding_path, read_binding,
     read_seen_with_fallback, remove_signed_state, write_binding, write_seen,
@@ -47,6 +48,7 @@ use crate::error::{CoreError, Result};
 use crate::event::{CoreEvent, EventSink, InstallPhase, emit};
 use crate::facade::Petalfall;
 use crate::instance_install::PhaseAnnouncer;
+use crate::instances::java_readable_name;
 use crate::modpack::{
     InstanceDirCreated, base_install_phases, create_instance_dir, name_error, natural_versions_of,
     remove_instance_dir, validate_instance_name, write_marker,
@@ -213,6 +215,8 @@ pub struct SignedResubscribePreview {
 pub enum SignedState {
     Ok,
     UpdateAvailable,
+    /// 版本没变，改选的可选组还没落地，下次启动时应用。
+    GroupsPending,
     Paused,
     Expired,
     Retired,
@@ -234,7 +238,10 @@ pub struct SignedStatus {
     pub groups: Vec<SignedGroupInfo>,
     pub selected_groups: Vec<String>,
     pub state: SignedState,
+    /// 最近一次检查时整合包服务器有回应的时刻（Unix 毫秒）；订阅后还没检查过为 `None`。
     pub checked_at: Option<u64>,
+    /// 有新版本可以应用时，服主为这一版写的更新说明（已过滤）。
+    pub update_notes: Option<String>,
 }
 
 /// 发起首次订阅的请求参数。
@@ -460,7 +467,8 @@ impl Petalfall {
     }
 
     /// 首次订阅第二步：建实例目录、写 `IncompleteKind::Modpack` 标记、装游戏与加载器、开启隔离、
-    /// 写绑定与 `seen`、执行首次对齐并清理未完成标记。
+    /// 写绑定与 `seen`、执行首次对齐并清理未完成标记。失败或取消时删掉这个实例目录，删之前把已经下好的文件留进
+    /// 重试位，再次订阅时先取回来（见 `pack_retry`）。
     pub async fn execute_signed_subscription(
         &self,
         prepared: PreparedSignedSubscription,
@@ -480,6 +488,7 @@ impl Petalfall {
                     .map(|l| l.kind),
             ),
         );
+        let created = &prepared.dir_created();
         self.execute_signed_subscription_with(
             prepared,
             task_id,
@@ -508,6 +517,7 @@ impl Petalfall {
                             &signed,
                             revocations,
                             &task_id,
+                            created,
                             announcer,
                             events,
                         )
@@ -637,6 +647,7 @@ impl Petalfall {
                 recommended_memory_mb: signed.manifest.recommended.memory_mb,
                 java_major: signed.manifest.recommended.java_major,
                 subscribed_at,
+                checked_at_ms: None,
             };
             write_binding(&version_dir, &binding).await?;
             write_seen(&version_dir, &signed).await?;
@@ -668,6 +679,7 @@ impl Petalfall {
                 missing_assets,
             }),
             Err(err) => {
+                self.keep_downloads(&dir_created).await;
                 match remove_instance_dir(&version_dir).await {
                     Ok(()) => dir_created.set_removed_by_import(),
                     Err(cleanup) => {
@@ -778,6 +790,8 @@ impl Petalfall {
             recommended_memory_mb: old_binding.recommended_memory_mb,
             java_major: old_binding.java_major,
             subscribed_at,
+            // 换了订阅地址，旧地址上的检查时刻不再作数。
+            checked_at_ms: None,
         };
         // 先提交新绑定再写 seen：若写绑定失败不会覆写旧绑定的 seen 高水位；
         // 若写 seen 失败，新绑定已生效且 read_seen 会安全忽略旧签名者缓存。
@@ -788,8 +802,8 @@ impl Petalfall {
             &new_binding,
             &parsed.signer,
             Some(&signed),
-            is_revoked(&parsed.signer),
             None,
+            is_revoked(&parsed.signer),
             Utc::now(),
         ))
     }
@@ -799,18 +813,17 @@ impl Petalfall {
         &self,
         id: &str,
         is_revoked: &(dyn Fn(&SignerKey) -> bool + Sync),
-        checked_at: Option<u64>,
     ) -> Result<Option<SignedStatus>> {
         self.guard_game_dir(GuardMode::Use).await?;
         let version_dir = self.existing_instance_dir(id).await?;
         let Some(binding) = read_binding(&version_dir).await? else {
             return Ok(None);
         };
-        let status = load_status(&version_dir, &binding, is_revoked, checked_at).await?;
+        let status = load_status(&version_dir, &binding, is_revoked).await?;
         Ok(Some(status))
     }
 
-    /// 切换签名档实例的例行更新模式（自动或每次先问）；切到自动（含「恢复自动更新」）同时解除暂停。
+    /// 切换签名档实例的例行更新模式（自动或每次先问）；切到自动同时解除暂停。
     pub async fn set_signed_mode_with(
         &self,
         id: &str,
@@ -824,12 +837,28 @@ impl Petalfall {
             .ok_or_else(|| SignedSyncError::NotSubscribed(id.to_owned()))?;
         binding.mode = mode;
         // 选「自动更新」就是要求恢复例行更新，留着暂停会让启动与检查继续跳过取清单；与平台整合包开启自动跟随时
-        // 清暂停一致。切到「每次先问」只换确认方式，回到上一版留下的暂停保留到明确恢复。
+        // 清暂停一致。切到「每次先问」只换确认方式，回到上一版留下的暂停保留到用恢复按钮解除。
         if mode == SignedMode::Auto {
             binding.paused = false;
         }
         write_binding(&version_dir, &binding).await?;
-        load_status(&version_dir, &binding, is_revoked, None).await
+        load_status(&version_dir, &binding, is_revoked).await
+    }
+
+    /// 解除回到上一版留下的暂停，更新模式不变：先问模式下恢复之后仍每次先问。
+    pub async fn resume_signed_updates_with(
+        &self,
+        id: &str,
+        is_revoked: &(dyn Fn(&SignerKey) -> bool + Sync),
+    ) -> Result<SignedStatus> {
+        self.guard_game_dir(GuardMode::Use).await?;
+        let version_dir = self.existing_instance_dir(id).await?;
+        let mut binding = read_binding(&version_dir)
+            .await?
+            .ok_or_else(|| SignedSyncError::NotSubscribed(id.to_owned()))?;
+        binding.paused = false;
+        write_binding(&version_dir, &binding).await?;
+        load_status(&version_dir, &binding, is_revoked).await
     }
 
     /// 更新签名档实例选中的可选组列表。
@@ -861,12 +890,13 @@ impl Petalfall {
         };
         binding.groups = selected;
         write_binding(&version_dir, &binding).await?;
+        let ledger = load_state(&version_dir).await?;
         Ok(build_status(
             &binding,
             &signer,
             seen.as_ref(),
+            ledger.as_ref(),
             is_revoked(&signer),
-            None,
             Utc::now(),
         ))
     }
@@ -981,7 +1011,6 @@ async fn load_status(
     version_dir: &Path,
     binding: &SignedBinding,
     is_revoked: &(dyn Fn(&SignerKey) -> bool + Sync),
-    checked_at: Option<u64>,
 ) -> Result<SignedStatus> {
     let signer = parse_stored_signer(&binding.signer, version_dir)?;
     let manifest_url = Url::parse(&binding.manifest_url)
@@ -993,12 +1022,13 @@ async fn load_status(
         &binding.confirmed_hosts,
     )
     .await?;
+    let ledger = load_state(version_dir).await?;
     Ok(build_status(
         binding,
         &signer,
         seen.as_ref(),
+        ledger.as_ref(),
         is_revoked(&signer),
-        checked_at,
         Utc::now(),
     ))
 }
@@ -1016,8 +1046,8 @@ fn build_status(
     binding: &SignedBinding,
     signer: &SignerKey,
     seen: Option<&SignedManifest>,
+    ledger: Option<&SyncState>,
     revoked: bool,
-    checked_at: Option<u64>,
     now: DateTime<Utc>,
 ) -> SignedStatus {
     let (seen_serial, seen_version, groups) = match seen {
@@ -1038,7 +1068,13 @@ fn build_status(
         SignedState::SignerRevoked
     } else if seen.is_some_and(|s| s.manifest.retired) {
         SignedState::Retired
-    } else if seen.is_some_and(|s| s.manifest.moved_to.is_some()) {
+    } else if seen.is_some_and(|s| {
+        // 迁址落地后 manifest_url 已换成新地址，旧 seen.json 要等新址发版才换掉，它的 moved_to 指的就是当前地址
+        s.manifest
+            .moved_to
+            .as_ref()
+            .is_some_and(|to| to.as_str() != binding.manifest_url)
+    }) {
         SignedState::Moved
     } else if seen.is_some_and(|s| {
         s.manifest
@@ -1049,16 +1085,20 @@ fn build_status(
         SignedState::Expired
     } else if binding.paused {
         SignedState::Paused
-    } else if seen.is_some_and(|s| {
-        binding
-            .applied
-            .as_ref()
-            .is_none_or(|applied| s.manifest.release.stamp > *applied)
-    }) {
+    } else if seen.is_some_and(|s| is_newer_release(binding, &s.manifest)) {
         SignedState::UpdateAvailable
+    } else if let (Some(signed), Some(ledger)) = (seen, ledger)
+        && binding.applied.as_ref() == Some(&signed.manifest.release.stamp)
+        && pending_group_changes(binding, &signed.manifest, ledger).is_some()
+    {
+        SignedState::GroupsPending
     } else {
         SignedState::Ok
     };
+    // 停服、过期与暂停时新版本不会应用；迁址的那一版确认新主机后照常应用。
+    let update_notes = seen
+        .filter(|_| matches!(state, SignedState::UpdateAvailable | SignedState::Moved))
+        .and_then(|signed| update_notes(binding, &signed.manifest));
 
     SignedStatus {
         manifest_url: binding.manifest_url.clone(),
@@ -1072,7 +1112,8 @@ fn build_status(
         groups,
         selected_groups: binding.groups.clone(),
         state,
-        checked_at,
+        checked_at: binding.checked_at_ms,
+        update_notes,
     }
 }
 
@@ -1558,7 +1599,7 @@ fn sanitize_single_line(raw: &str) -> String {
 
 /// 过滤第三方多行文字：保留常规换行与制表符，清危险控制符、零宽与 BiDi，
 /// 并执行与单行一致的登录链接/设备码、系统命令与官方冒充过滤。
-fn sanitize_multiline(raw: &str) -> String {
+pub(super) fn sanitize_multiline(raw: &str) -> String {
     let cleaned = normalize_multiline_text(raw);
     if cleaned.is_empty() {
         return cleaned;
@@ -1851,7 +1892,10 @@ fn sanitize_instance_name(raw: &str) -> Option<String> {
     let filtered: String = raw
         .chars()
         .filter(|c| {
-            !ILLEGAL_NAME_CHARS.contains(c) && !c.is_control() && !is_invisible_third_party(*c)
+            !ILLEGAL_NAME_CHARS.contains(c)
+                && !c.is_control()
+                && !is_invisible_third_party(*c)
+                && java_readable_name(c.encode_utf8(&mut [0; 4])).is_ok()
         })
         .collect();
     let trimmed = filtered
@@ -2750,6 +2794,7 @@ mod tests {
                 recommended_memory_mb: Some(4096),
                 java_major: Some(17),
                 subscribed_at: 100,
+                checked_at_ms: None,
             },
         )
         .await
@@ -2853,6 +2898,7 @@ mod tests {
                 recommended_memory_mb: None,
                 java_major: None,
                 subscribed_at: 1,
+                checked_at_ms: None,
             },
         )
         .await
@@ -3095,6 +3141,7 @@ mod tests {
                 recommended_memory_mb: None,
                 java_major: None,
                 subscribed_at: 1,
+                checked_at_ms: None,
             },
         )
         .await
@@ -3176,6 +3223,7 @@ mod tests {
                 recommended_memory_mb: None,
                 java_major: None,
                 subscribed_at: 1,
+                checked_at_ms: None,
             },
         )
         .await
@@ -3256,6 +3304,7 @@ mod tests {
                 recommended_memory_mb: None,
                 java_major: None,
                 subscribed_at: 1,
+                checked_at_ms: None,
             },
         )
         .await
@@ -3337,9 +3386,43 @@ mod tests {
             .await;
     }
 
+    // 检查与更新的 future 都很大，未优化构建下一起内联进全链路测试会撑爆测试线程的栈，所以放到堆上。
+    async fn launch_gate(facade: &Petalfall, id: &str) -> crate::pack_gate::PackGateVerdict {
+        use crate::pack_gate::{GateInputs, GateMode};
+        use crate::revocation::SwitchState;
+
+        let switches = SwitchState::default();
+        let inputs = GateInputs {
+            revocations: None,
+            switches: &switches,
+            cached_latest: None,
+            platform_unreachable: None,
+        };
+        Box::pin(facade.pack_gate(id, GateMode::Full, inputs))
+            .await
+            .unwrap()
+            .verdict
+    }
+
+    async fn apply_gate_update(facade: &Petalfall, id: &str, version_id: &str, digest: String) {
+        use crate::pack_sync::model::{PlanChoices, UpdateRequest};
+
+        let target = Box::pin(facade.begin_modpack_update(id, version_id))
+            .await
+            .unwrap();
+        let request = UpdateRequest {
+            digest,
+            choices: PlanChoices::default(),
+            confirmed: Vec::new(),
+        };
+        Box::pin(facade.update_modpack(id, target, &request, "task-gate-update", None))
+            .await
+            .unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn real_signed_subscribe_initial_align_gate_update_and_rollback_full_chain() {
-        use crate::pack_gate::{GateInputs, GateMode, PackGateVerdict};
+        use crate::pack_gate::{GateInputs, GateMode, PackGateVerdict, SignedConfirmReason};
         use crate::pack_signed::ReleaseStamp;
         use crate::pack_sync::model::{PlanChoices, UpdateRequest};
         use crate::revocation::SwitchState;
@@ -3486,13 +3569,97 @@ mod tests {
             })
         );
         let status = facade
-            .get_signed_status_with("全链路实例", &no_revocation, None)
+            .get_signed_status_with("全链路实例", &no_revocation)
             .await
             .unwrap()
             .expect("应读取到签名状态");
         assert_eq!(status.state, SignedState::Ok);
         assert_eq!(status.applied_serial, Some(1));
         assert_eq!(status.seen_serial, Some(1));
+        assert_eq!(status.checked_at, None, "订阅后还没检查过");
+
+        // 改选可选组：服主没发新版，下一次启动前检查也照已应用的这一版补下音效、移走光影，落地后不再重复。
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/files/{}/{extra_v1_sha256}",
+                &extra_v1_sha256[..2]
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(extra_v1.to_vec()))
+            .mount(&server)
+            .await;
+        let picked = facade
+            .set_signed_groups_with("全链路实例", &["audio".into()], &no_revocation)
+            .await
+            .unwrap();
+        assert_eq!(picked.state, SignedState::GroupsPending);
+        match launch_gate(&facade, "全链路实例").await {
+            PackGateVerdict::Update {
+                version_id,
+                plan_digest,
+                ..
+            } => {
+                assert_eq!(version_id, "signed-1-1");
+                apply_gate_update(&facade, "全链路实例", &version_id, plan_digest).await;
+            }
+            other => panic!("自动模式改选可选组应直接更新，实际为 {other:?}"),
+        }
+        assert_eq!(
+            std::fs::read(version_dir.join("resourcepacks/audio.zip")).unwrap(),
+            extra_v1
+        );
+        assert!(!version_dir.join("shaderpacks/glow.zip").exists());
+        let settled = facade
+            .get_signed_status_with("全链路实例", &no_revocation)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled.state, SignedState::Ok);
+        assert_eq!(settled.selected_groups, vec!["audio"]);
+        let again = launch_gate(&facade, "全链路实例").await;
+        assert!(
+            matches!(again, PackGateVerdict::Proceed { .. }),
+            "改选已落地应直接放行，实际为 {again:?}"
+        );
+
+        // 先问模式给出的是改选可选组这条理由，不说发现新版本。
+        facade
+            .set_signed_mode_with("全链路实例", SignedMode::Ask, &no_revocation)
+            .await
+            .unwrap();
+        facade
+            .set_signed_groups_with("全链路实例", &["shaders".into()], &no_revocation)
+            .await
+            .unwrap();
+        match launch_gate(&facade, "全链路实例").await {
+            PackGateVerdict::Confirm {
+                version_id,
+                plan_digest,
+                reasons,
+                signed: Some(check),
+                ..
+            } => {
+                assert!(reasons.is_empty(), "{reasons:?}");
+                assert_eq!(
+                    check.confirm,
+                    vec![SignedConfirmReason::GroupsChanged {
+                        added: vec!["光影".into()],
+                        removed: vec!["音效".into()],
+                    }]
+                );
+                apply_gate_update(&facade, "全链路实例", &version_id, plan_digest).await;
+            }
+            other => panic!("先问模式改选可选组应先确认，实际为 {other:?}"),
+        }
+        assert_eq!(
+            std::fs::read(version_dir.join("shaderpacks/glow.zip")).unwrap(),
+            shader_v1
+        );
+        assert!(!version_dir.join("resourcepacks/audio.zip").exists());
+        let back_to_auto = facade
+            .set_signed_mode_with("全链路实例", SignedMode::Auto, &no_revocation)
+            .await
+            .unwrap();
+        assert_eq!(back_to_auto.state, SignedState::Ok);
 
         // 挂载第 2 版清单（替换 core.jar 并新增 helper.jar），经 pack_gate -> update_modpack -> rollback_modpack。
         server.reset().await;
@@ -3524,12 +3691,25 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_bytes(shader_v1.to_vec()))
             .mount(&server)
             .await;
+        Mock::given(method("GET"))
+            .and(path(format!(
+                "/files/{}/{extra_v1_sha256}",
+                &extra_v1_sha256[..2]
+            )))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(extra_v1.to_vec()))
+            .mount(&server)
+            .await;
 
         let payload_v2 = json!({
             "format": "petalfall-sync",
             "requires": ["sync@1"],
             "pack": { "id": "e2e-pack", "name": "全链路测试服" },
-            "release": { "epoch": 1, "serial": 2, "version": "1.0.2" },
+            "release": {
+                "epoch": 1,
+                "serial": 2,
+                "version": "1.0.2",
+                "notes": "新增 helper\n\n修复进服崩溃"
+            },
             "game": { "minecraft": "1.21.1" },
             "recommended": { "memory_mb": 6144, "java_major": 21 },
             "files_base": format!("{}/files/", server.uri()),
@@ -3553,6 +3733,12 @@ mod tests {
                     "sha256": shader_v1_sha256,
                     "size": shader_v1.len(),
                     "group": "shaders"
+                },
+                {
+                    "path": "resourcepacks/audio.zip",
+                    "sha256": extra_v1_sha256,
+                    "size": extra_v1.len(),
+                    "group": "audio"
                 }
             ]
         });
@@ -3573,15 +3759,30 @@ mod tests {
             )
             .await
             .unwrap();
+        let notes_v2 = Some("新增 helper\n\n修复进服崩溃".to_owned());
         let (target_version_id, plan_digest) = match gate.verdict {
             PackGateVerdict::Update {
                 version_id,
                 plan_digest,
+                signed: Some(check),
                 ..
-            } => (version_id, plan_digest),
+            } => {
+                assert_eq!(
+                    check.update_notes, notes_v2,
+                    "启动前检查要带上这一版的更新说明"
+                );
+                (version_id, plan_digest)
+            }
             other => panic!("自动模式常规升级应返回 Update，实际为 {other:?}"),
         };
         assert_eq!(target_version_id, "signed-1-2");
+        let status_pending = facade
+            .get_signed_status_with("全链路实例", &no_revocation)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(status_pending.state, SignedState::UpdateAvailable);
+        assert_eq!(status_pending.update_notes, notes_v2);
 
         let target = facade
             .begin_modpack_update("全链路实例", &target_version_id)
@@ -3610,16 +3811,49 @@ mod tests {
             helper_v2
         );
         assert!(!update_outcome.backup_ids.is_empty());
+        let history = crate::pack_sync::store::load_history(&version_dir)
+            .await
+            .unwrap();
+        assert_eq!(history.entries.last().unwrap().update_notes, notes_v2);
+
+        // 更新之后反复改选可选组：每次都照第 2 版重新对齐，不占掉回到第 1 版要用的那份备份。
+        for groups in [
+            vec!["shaders".to_owned(), "audio".into()],
+            vec!["shaders".into()],
+            vec!["shaders".into(), "audio".into()],
+        ] {
+            facade
+                .set_signed_groups_with("全链路实例", &groups, &no_revocation)
+                .await
+                .unwrap();
+            match launch_gate(&facade, "全链路实例").await {
+                PackGateVerdict::Update {
+                    version_id,
+                    plan_digest,
+                    signed: Some(check),
+                    ..
+                } => {
+                    assert_eq!(check.update_notes, None, "照已应用的版本重新对齐不是新版本");
+                    apply_gate_update(&facade, "全链路实例", &version_id, plan_digest).await
+                }
+                other => panic!("自动模式改选可选组应直接更新，实际为 {other:?}"),
+            }
+        }
+        assert!(version_dir.join("resourcepacks/audio.zip").exists());
 
         let status_v2 = facade
-            .get_signed_status_with("全链路实例", &no_revocation, None)
+            .get_signed_status_with("全链路实例", &no_revocation)
             .await
             .unwrap()
             .unwrap();
         assert_eq!(status_v2.state, SignedState::Ok);
         assert_eq!(status_v2.applied_serial, Some(2));
+        assert_eq!(status_v2.update_notes, None, "已应用的版本不再显示更新说明");
+        let checked_at = status_v2
+            .checked_at
+            .expect("取到清单的那次检查应记下时刻，更新落地后仍在");
 
-        // 回到上一版（serial 1），应恢复 v1 文件、移除 helper.jar，并暂停自动更新。
+        // 回到上一版（serial 1），应恢复 v1 文件、移除 helper.jar 与更新之后才选上的音效，并暂停自动更新。
         let pack_backup_id = update_outcome.backup_ids[0].clone();
         facade
             .rollback_modpack("全链路实例", &pack_backup_id, false, "task-e2e-rb", None)
@@ -3630,9 +3864,10 @@ mod tests {
             mod_v1
         );
         assert!(!version_dir.join("mods/helper.jar").exists());
+        assert!(!version_dir.join("resourcepacks/audio.zip").exists());
 
         let status_after_rb = facade
-            .get_signed_status_with("全链路实例", &no_revocation, None)
+            .get_signed_status_with("全链路实例", &no_revocation)
             .await
             .unwrap()
             .unwrap();
@@ -3666,7 +3901,7 @@ mod tests {
                 .unwrap()
         };
 
-        // 暂停期间启动前检查不取清单，直接放行。
+        // 暂停期间启动前检查不取清单，直接放行，检查时刻不动。
         let fetched_before = manifest_requests().await;
         let paused_gate = gate_full().await;
         assert!(
@@ -3675,6 +3910,14 @@ mod tests {
             paused_gate.verdict
         );
         assert_eq!(manifest_requests().await, fetched_before);
+        assert_eq!(
+            read_binding(&version_dir)
+                .await
+                .unwrap()
+                .unwrap()
+                .checked_at_ms,
+            Some(checked_at)
+        );
 
         // 只切到「每次先问」不算恢复，暂停保留。
         let asked = facade
@@ -3685,7 +3928,37 @@ mod tests {
         assert!(asked.paused);
         assert_eq!(asked.state, SignedState::Paused);
 
-        // 「恢复自动更新」清掉暂停，随后的检查重新取清单并给出第 2 版。
+        // 先问模式下恢复：只清暂停，模式仍是先问，随后的检查取清单并先确认第 2 版。
+        let resumed = facade
+            .resume_signed_updates_with("全链路实例", &no_revocation)
+            .await
+            .unwrap();
+        assert_eq!(resumed.mode, SignedMode::Ask);
+        assert!(!resumed.paused);
+        assert_eq!(resumed.state, SignedState::UpdateAvailable);
+        match launch_gate(&facade, "全链路实例").await {
+            PackGateVerdict::Confirm {
+                version_id,
+                signed: Some(check),
+                ..
+            } => {
+                assert_eq!(version_id, "signed-1-2");
+                assert_eq!(
+                    check.confirm,
+                    vec![SignedConfirmReason::AskMode {
+                        serial: 2,
+                        version: Some("1.0.2".into()),
+                    }]
+                );
+            }
+            other => panic!("先问模式恢复更新后应先确认第 2 版，实际为 {other:?}"),
+        }
+
+        // 暂停时切到「自动更新」同样清掉暂停，随后的检查给出第 2 版。
+        let mut repaused = read_binding(&version_dir).await.unwrap().unwrap();
+        repaused.paused = true;
+        write_binding(&version_dir, &repaused).await.unwrap();
+        let fetched_before = manifest_requests().await;
         let resumed = facade
             .set_signed_mode_with("全链路实例", SignedMode::Auto, &no_revocation)
             .await
@@ -3699,7 +3972,7 @@ mod tests {
         assert!(manifest_requests().await > fetched_before);
         match resumed_gate.verdict {
             PackGateVerdict::Update { version_id, .. } => assert_eq!(version_id, "signed-1-2"),
-            other => panic!("恢复自动更新后应重新给出第 2 版，实际为 {other:?}"),
+            other => panic!("切到自动更新后应重新给出第 2 版，实际为 {other:?}"),
         }
     }
 
@@ -3770,12 +4043,122 @@ mod tests {
             })
         );
         let status = facade
-            .get_signed_status_with("空清单实例", &no_revocation, None)
+            .get_signed_status_with("空清单实例", &no_revocation)
             .await
             .unwrap()
             .unwrap();
         assert_eq!(status.state, SignedState::Ok);
         assert_eq!(status.applied_serial, Some(1));
+    }
+
+    /// 首次订阅在下载这一步没成（有一个文件下不到）：半成品实例照常删掉，已下好的文件留进重试位。再订阅时先取回，
+    /// 核对得上就不再下载，只补没下完的那一个。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn retrying_a_failed_first_subscription_reuses_the_downloaded_files() {
+        let server = MockServer::start().await;
+        let modrinth = MockServer::start().await;
+        mount_minimal_vanilla(&server, "1.21.1").await;
+
+        let key = generate_key("pass").unwrap();
+        let manifest_url = Url::parse(&format!("{}/retry/manifest.json", server.uri())).unwrap();
+        let (core, late) = (&b"core-mod-content"[..], &b"late-mod-content"[..]);
+        let (core_sha256, late_sha256) = (sha256_hex_bytes(core), sha256_hex_bytes(late));
+        let core_route = format!("/files/{}/{core_sha256}", &core_sha256[..2]);
+        let late_route = format!("/files/{}/{late_sha256}", &late_sha256[..2]);
+        // late 先不挂：假服务器回 404，这一个文件下不到。
+        Mock::given(method("GET"))
+            .and(path(core_route.as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(core.to_vec()))
+            .mount(&server)
+            .await;
+        let payload = json!({
+            "format": "petalfall-sync",
+            "requires": ["sync@1"],
+            "pack": { "id": "retry-pack", "name": "续下测试服" },
+            "release": { "epoch": 1, "serial": 1, "version": "1.0.0" },
+            "game": { "minecraft": "1.21.1" },
+            "files_base": format!("{}/files/", server.uri()),
+            "files": [
+                { "path": "mods/core.jar", "sha256": core_sha256, "size": core.len() },
+                { "path": "mods/late.jar", "sha256": late_sha256, "size": late.len() }
+            ]
+        });
+        let (bytes, sig) = sign_manifest_json(&manifest_url, &key, "pass", &payload);
+        mount_signed_manifest(&server, "/retry/manifest.json", bytes, sig).await;
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = test_facade(dir.path(), &modrinth.uri())
+            .with_manifest_url(format!("{}/mc/version_manifest_v2.json", server.uri()));
+        let link = super::super::link::subscription_link(&manifest_url, &key.public);
+        let subscribe = || async {
+            let preview = facade
+                .preview_signed_subscription_with(&link, &no_revocation)
+                .await
+                .unwrap();
+            let prepared = facade
+                .prepare_signed_subscription_with(
+                    &SubscribeSignedRequest {
+                        link: link.clone(),
+                        digest: preview.digest,
+                        name: Some("续下实例".into()),
+                        groups: vec![],
+                        pin_servers: vec![],
+                        mode: SignedMode::Auto,
+                    },
+                    &no_revocation,
+                )
+                .await
+                .unwrap();
+            Box::pin(facade.execute_signed_subscription(prepared, None, "task-retry-sub", None))
+                .await
+        };
+        let fetched = |route: String| {
+            let server = &server;
+            async move {
+                server
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .filter(|request| request.url.path() == route)
+                    .count()
+            }
+        };
+
+        let err = subscribe().await.unwrap_err();
+        assert!(matches!(err, CoreError::Download(_)), "{err:?}");
+        let version_dir = facade.game_dir().join("versions").join("续下实例");
+        assert!(!version_dir.exists(), "半成品实例照常删掉");
+        let slots = dir.path().join("data").join("cache").join("modpacks");
+        let kept: Vec<String> = std::fs::read_dir(&slots)
+            .unwrap()
+            .flat_map(|slot| std::fs::read_dir(slot.unwrap().path()).unwrap())
+            .map(|file| file.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(kept, vec![format!("sha256-{core_sha256}")]);
+
+        Mock::given(method("GET"))
+            .and(path(late_route.as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(late.to_vec()))
+            .mount(&server)
+            .await;
+        let outcome = subscribe().await.unwrap();
+
+        assert_eq!(
+            std::fs::read(outcome.version_dir.join("mods/core.jar")).unwrap(),
+            core
+        );
+        assert_eq!(
+            std::fs::read(outcome.version_dir.join("mods/late.jar")).unwrap(),
+            late
+        );
+        assert_eq!(fetched(core_route).await, 1, "取回的 core 没有再下");
+        assert_eq!(fetched(late_route).await, 2);
+        assert_eq!(
+            std::fs::read_dir(&slots).unwrap().count(),
+            0,
+            "取空的重试位删掉"
+        );
     }
 
     /// 声明了 tacz@1 的清单：预览把服主自己提供的枪包算进文件数与字节数，但不逐个列名；订阅后枪包原样落在实例的
@@ -4204,6 +4587,7 @@ mod tests {
                 recommended_memory_mb: None,
                 java_major: None,
                 subscribed_at: 100,
+                checked_at_ms: None,
             },
         )
         .await
@@ -4211,7 +4595,7 @@ mod tests {
         write_seen(&version_dir, &signed).await.unwrap();
 
         let status = facade
-            .get_signed_status_with("迁址状态服", &no_revocation, None)
+            .get_signed_status_with("迁址状态服", &no_revocation)
             .await
             .unwrap()
             .expect("迁址后应能通过 confirmed_hosts 兜底读取旧 seen");

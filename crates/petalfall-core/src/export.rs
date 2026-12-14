@@ -12,7 +12,7 @@
 //! 3. 额外项（配置、资源包、光影、存档……）只从白名单目录收集，跳过启动器元数据目录、`.old` 备份、
 //!    存档的 `session.lock`、下载没完成留下的续传分块与合并临时文件（见 [`is_download_scratch`]）、
 //!    存档根下恢复备份没完成留下的临时目录（以 [`RESTORE_SUFFIX`] 结尾）、符号链接与目录联接；日志、崩溃报告、
-//!    natives、版本 jar 与 JSON 不在白名单里，结构上就进不了包。
+//!    natives、版本 jar 与 JSON 不在白名单里，结构上就进不了包。`tacz/` 只收枪包 zip（见 [`is_gun_pack_path`]）。
 //!    配置里模组的默认设置去掉启动器补进去的行再写（见 [`crate::game_lang::FilledLines`]），盘上的文件不动。
 //!
 //! 写包在阻塞线程里进行，先写到目标旁边的临时文件，回读校验通过后才换到目标位置。
@@ -45,6 +45,7 @@ use crate::game_lang::{FilledLines, filled_lines_path, read_filled_lines, withou
 use crate::instance_install::PhaseAnnouncer;
 use crate::modfs::{BACKUP_SUFFIX, MODS_DIR, bounded_map, local_concurrency, try_exists};
 use crate::modpack::read_instance_modpack;
+use crate::pack_sync::policy::is_gun_pack_path;
 
 /// 实例没记下整合包版本时的默认版本号。
 const DEFAULT_PACK_VERSION: &str = "1.0.0";
@@ -74,10 +75,19 @@ pub enum ExportExtra {
     DefaultConfigs,
     #[serde(rename = "kubejs")]
     KubeJs,
+    /// CraftTweaker 等 Mod 的脚本。
+    #[serde(rename = "scripts")]
+    Scripts,
+    /// 实例根下的全局数据包，由全局数据包类 Mod 加载；存档自己的数据包随存档走。
+    #[serde(rename = "datapacks")]
+    DataPacks,
     #[serde(rename = "resourcepacks")]
     ResourcePacks,
     #[serde(rename = "shaderpacks")]
     ShaderPacks,
+    /// TaCZ 的枪包，只收直接放在目录下的 zip。
+    #[serde(rename = "tacz")]
+    Tacz,
     #[serde(rename = "options")]
     Options,
     #[serde(rename = "saves")]
@@ -86,12 +96,15 @@ pub enum ExportExtra {
 
 impl ExportExtra {
     /// 全部额外项，按界面顺序。
-    pub const ALL: [ExportExtra; 7] = [
+    pub const ALL: [ExportExtra; 10] = [
         ExportExtra::Config,
         ExportExtra::DefaultConfigs,
         ExportExtra::KubeJs,
+        ExportExtra::Scripts,
+        ExportExtra::DataPacks,
         ExportExtra::ResourcePacks,
         ExportExtra::ShaderPacks,
+        ExportExtra::Tacz,
         ExportExtra::Options,
         ExportExtra::Saves,
     ];
@@ -102,8 +115,11 @@ impl ExportExtra {
             ExportExtra::Config => "config",
             ExportExtra::DefaultConfigs => "defaultconfigs",
             ExportExtra::KubeJs => "kubejs",
+            ExportExtra::Scripts => "scripts",
+            ExportExtra::DataPacks => "datapacks",
             ExportExtra::ResourcePacks => "resourcepacks",
             ExportExtra::ShaderPacks => "shaderpacks",
+            ExportExtra::Tacz => "tacz",
             ExportExtra::Options => OPTIONS_FILE,
             ExportExtra::Saves => "saves",
         }
@@ -1154,6 +1170,14 @@ fn collect_extra(
         Err(source) => return Err(petalfall_base::Error::Io { path: root, source }),
     }
     walk(&root, extra.relative(), excluded, &mut collected)?;
+    if extra == ExportExtra::Tacz {
+        // TaCZ 自己也往这里写默认枪包文件夹、导出状态与预加载配置，启动或升级时会重写，带走没有用处。与发布服务器
+        // 整合包认的是同一批文件；不收的文件里名字写不进包的也不算跳过。
+        collected
+            .files
+            .retain(|file| is_gun_pack_path(file.path.as_str()));
+        collected.skipped.retain(|path| is_gun_pack_path(path));
+    }
     for file in &mut collected.files {
         leave_out_filled_lines(file, filled)?;
     }
@@ -1591,8 +1615,11 @@ mod tests {
                 (ExportExtra::Config, 2, config_bytes, true),
                 (ExportExtra::DefaultConfigs, 0, 0, false),
                 (ExportExtra::KubeJs, 0, 0, false),
+                (ExportExtra::Scripts, 0, 0, false),
+                (ExportExtra::DataPacks, 0, 0, false),
                 (ExportExtra::ResourcePacks, 1, 7, true),
                 (ExportExtra::ShaderPacks, 0, 0, false),
+                (ExportExtra::Tacz, 0, 0, false),
                 (ExportExtra::Options, 1, 10, true),
                 (ExportExtra::Saves, 1, 5, false),
             ]
@@ -1924,6 +1951,7 @@ mod tests {
                 override_files: 0,
                 installed_at: 1,
                 recommended_ram_mb: None,
+                source_format: None,
             };
             std::fs::write(
                 dir.join(PETALFALL_META_DIR).join("modpack.json"),
@@ -1963,8 +1991,11 @@ mod tests {
                 "config",
                 "defaultconfigs",
                 "kubejs",
+                "scripts",
+                "datapacks",
                 "resourcepacks",
                 "shaderpacks",
+                "tacz",
                 "options",
                 "saves"
             ]
@@ -3121,11 +3152,8 @@ mod tests {
         names
     }
 
-    /// 导出的包经现有导入流程装成新实例：下载的、打包的、停用的 Mod 一个不少，整合包信息是导出时填的。
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_exported_pack_imports_back_into_the_same_mods() {
-        let fixture = fixture().await;
-        mount_modrinth(&fixture, &cdn("pc", "vc", "c.jar")).await;
+    /// 导入夹具导出的包要用到的端点：版本清单、原版与 Fabric 的版本 JSON、走索引的三个 Mod。
+    async fn mount_import_back(fixture: &Fixture) {
         let base = fixture.server.uri();
         Mock::given(method("GET"))
             .and(path("/manifest.json"))
@@ -3165,17 +3193,25 @@ mod tests {
                 .mount(&fixture.server)
                 .await;
         }
+    }
+
+    /// 按 `options` 导出夹具的实例，再把导出的包装成新实例。
+    async fn export_and_import_back(
+        fixture: &Fixture,
+        options: &ModpackExportOptions,
+    ) -> crate::modpack::ModpackInstallOutcome {
+        mount_modrinth(fixture, &cdn("pc", "vc", "c.jar")).await;
+        mount_import_back(fixture).await;
         let petalfall = fixture
             .petalfall
             .clone()
-            .with_download_resolver(Arc::new(CdnToMock(base.clone())));
+            .with_download_resolver(Arc::new(CdnToMock(fixture.server.uri())));
         let target = ModpackExportTarget::new(fixture.root.join("往返.mrpack"));
         petalfall
-            .export_modpack(ID, &options(vec![ExportExtra::Config], true), &target, None)
+            .export_modpack(ID, options, &target, None)
             .await
             .unwrap();
-
-        let imported = petalfall
+        petalfall
             .install_modpack(
                 &ModpackSource::File {
                     path: target.destination().to_path_buf(),
@@ -3186,7 +3222,15 @@ mod tests {
                 None,
             )
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    /// 导出的包经现有导入流程装成新实例：下载的、打包的、停用的 Mod 一个不少，整合包信息是导出时填的。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_exported_pack_imports_back_into_the_same_mods() {
+        let fixture = fixture().await;
+        let imported =
+            export_and_import_back(&fixture, &options(vec![ExportExtra::Config], true)).await;
         assert_eq!(imported.modpack.name, "樱花林整合包");
         assert_eq!(imported.modpack.version.as_deref(), Some("2.1.0"));
         assert_eq!(imported.modpack.remote_files, 3);
@@ -3230,6 +3274,102 @@ mod tests {
             .filter(|r| r.url.path().starts_with("/cdn/"))
             .count();
         assert_eq!(cdn_hits, 3, "走索引的三个 Mod 各下载一次");
+    }
+
+    /// 目录下的全部文件：相对 `root` 的正斜杠路径与内容。
+    fn files_under(root: &Path, dir: &str) -> BTreeMap<String, Vec<u8>> {
+        let mut files = BTreeMap::new();
+        let mut pending = vec![dir.to_owned()];
+        while let Some(current) = pending.pop() {
+            for entry in std::fs::read_dir(root.join(&current)).unwrap() {
+                let entry = entry.unwrap();
+                let child = format!("{current}/{}", entry.file_name().to_string_lossy());
+                if entry.file_type().unwrap().is_dir() {
+                    pending.push(child);
+                } else {
+                    files.insert(child, std::fs::read(entry.path()).unwrap());
+                }
+            }
+        }
+        files
+    }
+
+    /// 枪包、脚本与全局数据包有文件就默认勾选，导出后再导入都在原位。脚本与数据包整个目录收；`tacz/` 只收直接
+    /// 放着的 zip，TaCZ 自己写的默认枪包文件夹、导出状态与预加载配置不进包，其中名字写不进包的也不报成跳过。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn gun_packs_scripts_and_global_data_packs_survive_the_round_trip() {
+        let fixture = fixture().await;
+        let kept: BTreeMap<String, Vec<u8>> = [
+            ("scripts/recipes.zs", "craftingTable.remove(\"樱花\");"),
+            ("scripts/loot/chests.zs", "// 战利品"),
+            ("datapacks/worldgen.zip", "PK-datapack"),
+            ("datapacks/unpacked/pack.mcmeta", "{\"pack\":{}}"),
+            (
+                "datapacks/unpacked/data/sakura/tags/blocks/logs.json",
+                "{\"values\":[]}",
+            ),
+            (
+                "tacz/[Tacz1.1.7+]CIBR_GunsPack_v0.3_1.1.7.zip",
+                "PK-cibr-guns",
+            ),
+            ("tacz/Loud.ZIP", "PK-loud-guns"),
+        ]
+        .into_iter()
+        .map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()))
+        .collect();
+        for (path, bytes) in &kept {
+            fixture.write(path, bytes);
+        }
+        for generated in [
+            "tacz/tacz_default_gun/gunpack.meta.json",
+            "tacz/tacz_default_gun/assets/bundled.zip",
+            "tacz/tacz_default_gun/nul.json",
+            "tacz/.export-state.json",
+            "tacz/tacz-pre.toml",
+        ] {
+            fixture.write(generated, b"generated by the mod");
+        }
+
+        let imported = export_and_import_back(
+            &fixture,
+            &options(
+                vec![
+                    ExportExtra::Scripts,
+                    ExportExtra::DataPacks,
+                    ExportExtra::Tacz,
+                ],
+                false,
+            ),
+        )
+        .await;
+        let mut landed = BTreeMap::new();
+        for dir in ["scripts", "datapacks", "tacz"] {
+            landed.extend(files_under(&imported.version_dir, dir));
+        }
+        assert_eq!(landed, kept);
+
+        let preview = fixture.petalfall.preview_modpack_export(ID).await.unwrap();
+        for (extra, files) in [
+            (ExportExtra::Scripts, 2),
+            (ExportExtra::DataPacks, 3),
+            (ExportExtra::Tacz, 2),
+        ] {
+            let bytes = kept
+                .iter()
+                .filter(|(path, _)| path.starts_with(&format!("{}/", extra.relative())))
+                .map(|(_, bytes)| bytes.len() as u64)
+                .sum();
+            assert_eq!(
+                preview.extras.iter().find(|s| s.extra == extra).unwrap(),
+                &ExportExtraStat {
+                    extra,
+                    files,
+                    bytes,
+                    default_selected: true,
+                    skipped: Vec::new(),
+                }
+            );
+        }
     }
 
     // ---- 启动器补进模组默认设置的行 ----

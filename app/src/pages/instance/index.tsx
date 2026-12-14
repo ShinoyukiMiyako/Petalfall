@@ -1,15 +1,17 @@
-// 实例详情：头图 + 五个标签页（概览 / Mod / 设置 / 日志与历史 / 崩溃诊断），有插件面板时末尾另有「扩展」。
+// 实例详情：头图 + 六个标签页（概览 / Mod / 资源 / 设置 / 日志与历史 / 崩溃诊断），有插件面板时末尾另有「扩展」。
 // 同一实例换标签不重新挂载页面（页面按实例 id 挂载），标签内容跟着路由走；切标签用 replace，后退不逐格退标签。
-// 头图与标签条只用实例列表里的摘要先画出来，五个标签各自加载，任何一个都不等其他标签的数据。
+// 头图与标签条只用实例列表里的摘要先画出来，各个标签各自加载，任何一个都不等其他标签的数据。
 // 新建、导入还没装好时标签内容换成安装说明（见 InstallStage），装好、扫到实例后自动换回。
 
-import { motion, useReducedMotionConfig } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotionConfig } from "framer-motion";
 import { useEffect, useId, useRef, useState } from "react";
 import { fade, popMark } from "../../lib/motion";
 import { useCompletionHold, useFinishing } from "../../lib/progress-display";
 import { useNav, useShell } from "../../shell/shell";
+import type { PlaceRequest } from "../../domain/local-files";
 import { useLauncherSelector } from "../../state/launcher";
-import { useLastCrash, useModUpdates } from "../../state/queries/instance";
+import { useLastCrash, useModUpdates, usePackUpdates } from "../../state/queries/instance";
+import { invalidate } from "../../state/resource";
 import type { InstanceTab, PageProps } from "../../state/route";
 import { getInstance } from "../../state/selectors";
 import { Badge } from "../../ui/Badge";
@@ -27,20 +29,24 @@ import styles from "./instance.module.css";
 import { LogsTab } from "./LogsTab";
 import { crashRanAfter, creationFinished, creationRef, creationRefEqual, heldInstallStage, installStage, isCrashActive, modpackSyncHolds, pageViewEqual, tabStep } from "./model";
 import { ModsTab } from "./ModsTab";
+import { PlaceFilesModal } from "./PlaceFilesModal";
+import { ResourcesTab } from "./ResourcesTab";
 import { useInstanceOps } from "./ops";
 import { OverviewTab } from "./OverviewTab";
 import { SettingsTab } from "./SettingsTab";
+import { IMPORTABLE_WORLDS_RESOURCE } from "./WorldOpsModals";
 
 const TAB_ICON = {
   overview: "grid",
   mods: "mod",
+  resources: "image",
   settings: "sliders",
   logs: "terminal",
   crash: "bug",
   extensions: "layers",
 } as const;
 
-const TAB_ORDER: readonly InstanceTab[] = ["overview", "mods", "settings", "logs", "crash"];
+const TAB_ORDER: readonly InstanceTab[] = ["overview", "mods", "resources", "settings", "logs", "crash"];
 /** 「扩展」只在有插件面板时接在末尾；换标签的方向按这份全序列算，标签条上一时没有它也算得出。 */
 const TAB_SEQUENCE: readonly InstanceTab[] = [...TAB_ORDER, "extensions"];
 
@@ -65,6 +71,9 @@ export default function InstancePage({ route }: PageProps<"instance">) {
   const modded = inst.loader !== "vanilla";
   const crash = useLastCrash(queryId);
   const updates = useModUpdates(modded ? queryId : null);
+  // 资源包与光影原版实例也有：与 Mod 一样打开实例页时查一次，「资源」标签挂「N 更新」
+  const packUpdates = usePackUpdates(queryId);
+  const packsOutdated = packUpdates.status === "ready" ? packUpdates.data.filter((o) => o.latest !== null).length : 0;
   // 头图与标签条只靠实例列表就能画：崩溃时刻先取列表里的，不等崩溃报告；报告到了且更新（列表还没重扫）时以报告为准
   const reportAt = crash.status === "ready" && crash.data !== null ? crash.data.at : null;
   const crashAt = inst.lastCrashAt === null ? reportAt : reportAt === null ? inst.lastCrashAt : Math.max(inst.lastCrashAt, reportAt);
@@ -118,6 +127,12 @@ export default function InstancePage({ route }: PageProps<"instance">) {
         );
       return inst.modCount === null ? undefined : <Badge key="count" count={inst.modCount} />;
     }
+    if (tab === "resources" && packsOutdated > 0)
+      return (
+        <Tag tone="accent" size="sm">
+          {PAGE_COPY.updatesBadge(packsOutdated)}
+        </Tag>
+      );
     if (tab === "logs" && live)
       return (
         <Tag tone="accent" size="sm">
@@ -142,6 +157,28 @@ export default function InstancePage({ route }: PageProps<"instance">) {
     if (renameLocked) return;
     return registerShortcut({ key: "F2" }, () => setRenaming(true));
   }, [registerShortcut, renameLocked]);
+
+  // 启动失败的「重命名实例」带着改名进页：接手后从路由里去掉。此刻改名被锁住就只到页面，不留着等锁放开再突然冒出输入框
+  const openRename = route.open === "rename";
+  useEffect(() => {
+    if (!openRename) return;
+    if (!renameLocked) setRenaming(true);
+    replace({ page: "instance", id: inst.id, tab });
+  }, [openRename, renameLocked, inst.id, tab, replace]);
+
+  // 拖进窗口、或导入整合包时选到的存档与包带着「放进哪个实例」进页：接手后从路由里去掉，后退、前进不再弹出
+  const placeRequest = route.place;
+  const [placing, setPlacing] = useState<{ seq: number; request: PlaceRequest } | null>(null);
+  // 每次打开一个新键：上一个还在退场时不与它混成一个
+  const placeSeq = useRef(0);
+  useEffect(() => {
+    if (placeRequest === undefined) return;
+    // 同一个文件改过之后再拖进来要重新读，不用上次查找存档的结果
+    if (placeRequest.kind === "world") invalidate(IMPORTABLE_WORLDS_RESOURCE);
+    placeSeq.current += 1;
+    setPlacing({ seq: placeSeq.current, request: placeRequest });
+    replace({ page: "instance", id: inst.id, tab });
+  }, [placeRequest, inst.id, tab, replace]);
 
   return (
     <Page className={styles.page}>
@@ -172,6 +209,7 @@ export default function InstancePage({ route }: PageProps<"instance">) {
               />
             )}
             {tab === "mods" && <ModsTab inst={inst} queryId={queryId} ops={ops} updates={updates} />}
+            {tab === "resources" && <ResourcesTab inst={inst} queryId={queryId} ops={ops} updates={packUpdates} />}
             {tab === "settings" && <SettingsTab inst={inst} queryId={queryId} ops={ops} />}
             {tab === "logs" && <LogsTab inst={inst} queryId={queryId} ops={ops} />}
             {tab === "crash" && <CrashTab inst={inst} queryId={queryId} ops={ops} view={view} crash={crash} crashActive={crashActive} onTab={onTab} onRename={() => setRenaming(true)} />}
@@ -179,6 +217,7 @@ export default function InstancePage({ route }: PageProps<"instance">) {
           </motion.div>
         )}
       </TabPanel>
+      <AnimatePresence>{placing !== null && <PlaceFilesModal key={placing.seq} request={placing.request} home={inst.id} onClose={() => setPlacing(null)} />}</AnimatePresence>
     </Page>
   );
 }

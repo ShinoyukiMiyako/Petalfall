@@ -11,13 +11,17 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
+use petalfall_base::error_with_causes;
+use petalfall_instance::LaunchHooksStore;
 use petalfall_launch::logfile::SessionOutcome;
 use petalfall_launch::{
-    AttachedSession, ExitReport, GameSession, KillSwitch, LauncherLevel, LogMarker, LogSource,
-    ProcessIdentity, SessionClock, SessionEnd, SessionLog, detect_crash,
+    AttachedSession, ExitReport, GameSession, HookEvent, HookVars, KillSwitch, LauncherLevel,
+    LogMarker, LogSource, ProcessIdentity, SessionClock, SessionEnd, SessionLog, detect_crash,
+    spawn_hook,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::asset_effect::AssetEffect;
 use crate::crashdiag::{
     CrashReport, CrashSource, ScanInput, find_crash_report, find_hs_err, read_head_for_diagnosis,
     read_tail_for_diagnosis, save_crash_report,
@@ -48,6 +52,8 @@ pub(crate) struct RunInfo {
     pub java: JavaUsed,
     pub max_memory_mb: u32,
     pub warnings: Vec<LaunchWarning>,
+    /// 先放过的资源文件让这一局变成什么样。只在启动那一刻告诉玩家，不进记录，接回的一局为空。
+    pub asset_effects: Vec<AssetEffect>,
     pub pid: Option<u32>,
     /// 这一局以离线方式进单人，没有经过账户验证。
     pub offline: bool,
@@ -156,6 +162,11 @@ impl GameRun {
         self.info.offline
     }
 
+    /// 启动时先放过的资源文件让这一局变成什么样，没有波及整局的为空。
+    pub fn asset_effects(&self) -> &[AssetEffect] {
+        &self.info.asset_effects
+    }
+
     pub fn running_since(&self) -> u64 {
         self.info.running_since
     }
@@ -213,16 +224,21 @@ impl GameRun {
     }
 }
 
-/// 按会话的结束产物收尾：写日志结局、记游玩时长、存崩溃报告。与真实子进程分开，等待失败的路径也能
-/// 确定地测到。
-async fn settle(info: RunInfo, end: SessionEnd) -> Finished {
+/// 按会话的结束产物收尾：执行实例的退出后命令，写日志结局、记游玩时长、存崩溃报告。与真实子进程分开，等待
+/// 失败的路径也能确定地测到。
+async fn settle(info: RunInfo, mut end: SessionEnd) -> Finished {
+    // 退出时刻取在退出后命令之前：命令执行的那段时间不算游玩时长。
+    let exited_at = info.clock.now();
+    // 退出后命令的输出接着写进同一份会话日志，诊断只读到游戏输出的终点，命令输出再多也挤不掉游戏的崩溃行。
+    let game_end = end.log.as_ref().map(SessionLog::byte_len);
+    run_post_exit(&info, &mut end).await;
     let Closed {
         exit,
         report,
         exited_at,
         log_path,
         mut problems,
-    } = close_session(&info, end).await;
+    } = close_session(&info, end, exited_at).await;
 
     if let Err(err) = crate::playtime::record_play(
         &info.data_dir,
@@ -242,6 +258,7 @@ async fn settle(info: RunInfo, end: SessionEnd) -> Finished {
             &report,
             exited_at,
             log_path.as_deref(),
+            game_end,
             &mut problems,
         )
         .await;
@@ -262,7 +279,7 @@ async fn settle_trial(info: RunInfo, end: SessionEnd) -> TrialFinished {
         exited_at,
         log_path,
         mut problems,
-    } = close_session(&info, end).await;
+    } = close_session(&info, end, info.clock.now()).await;
     let crash = if exit.crashed {
         Some(
             diagnose_crash(
@@ -270,6 +287,7 @@ async fn settle_trial(info: RunInfo, end: SessionEnd) -> TrialFinished {
                 &report,
                 exited_at,
                 log_path.as_deref(),
+                None,
                 &mut problems,
             )
             .await,
@@ -297,9 +315,118 @@ struct Closed {
     problems: Vec<CoreError>,
 }
 
-/// 判定退出结果，给会话日志写下结局并关闭。
-async fn close_session(info: &RunInfo, end: SessionEnd) -> Closed {
-    let exited_at = info.clock.now();
+/// 执行实例的退出后命令。接回的一局同样执行：命令在落樱这一侧、等到游戏退出才执行，与游戏是谁拉起的无关；
+/// 接不回的游戏退出时没有人在等，也就不执行。
+///
+/// 输出逐行写进这一局的会话日志，收尾不正常、日志已经关上时只进启动器日志；命令原文不进日志，理由同启动前命令。
+/// 执行期间界面还显示游戏在运行，玩家点「结束游戏」结束的是这条命令；命令开始之前就排着的结束请求是冲游戏来的，
+/// 按游戏已经退出作答，不结束命令。读不出命令文件、命令执行不了都只记日志：游戏已经退出，收尾照常往下走。
+async fn run_post_exit(info: &RunInfo, end: &mut SessionEnd) {
+    let log = &mut end.log;
+    let clock = info.clock;
+    let hooks = match LaunchHooksStore::for_version_dir(&info.version_dir)
+        .load()
+        .await
+    {
+        Ok(hooks) => hooks,
+        Err(err) => {
+            let text = format!("读取退出后命令失败，未执行：{}", error_with_causes(&err));
+            post_exit_note(log, clock, LauncherLevel::Error, &text).await;
+            return;
+        }
+    };
+    let Some(command) = hooks.post_exit else {
+        return;
+    };
+    let vars = HookVars {
+        instance_id: info.version_id.clone(),
+        instance_dir: info.version_dir.clone(),
+        game_dir: info.working_dir.clone(),
+        java: PathBuf::from(&info.java.path),
+    };
+    end.kill_requests.dismiss_queued();
+    let mut hook = match spawn_hook(&command, &vars) {
+        Ok(hook) => hook,
+        Err(err) => {
+            let text = format!("退出后命令未能执行：{}", error_with_causes(&err));
+            post_exit_note(log, clock, LauncherLevel::Error, &text).await;
+            return;
+        }
+    };
+    post_exit_note(log, clock, LauncherLevel::Info, "执行退出后命令").await;
+    let mut stopped = false;
+    loop {
+        let event = tokio::select! {
+            event = hook.next() => event,
+            kill = end.kill_requests.next() => {
+                let result = hook.stop();
+                stopped |= result.is_ok();
+                kill.answer(result);
+                continue;
+            }
+        };
+        let (level, text) = match event {
+            Ok(HookEvent::Line(line)) => {
+                let text = format!("[退出后命令] {}", line.text);
+                post_exit_note(log, clock, LauncherLevel::Info, &text).await;
+                continue;
+            }
+            Ok(HookEvent::Exited { status, output_cut }) => {
+                if output_cut {
+                    let text = format!(
+                        "退出后命令已退出，但它启动的程序在 {} 秒内仍占用输出，之后的输出不再记录",
+                        petalfall_launch::hooks::HOOK_OUTPUT_DRAIN.as_secs()
+                    );
+                    post_exit_note(log, clock, LauncherLevel::Warn, &text).await;
+                }
+                match status.code() {
+                    _ if stopped => (LauncherLevel::Info, "退出后命令已结束".to_owned()),
+                    Some(0) => (LauncherLevel::Info, "退出后命令执行完毕".to_owned()),
+                    Some(code) => (
+                        LauncherLevel::Warn,
+                        format!("退出后命令以退出码 {code} 结束"),
+                    ),
+                    None => (LauncherLevel::Warn, "退出后命令没有正常结束".to_owned()),
+                }
+            }
+            Err(err) => (
+                LauncherLevel::Error,
+                format!("等待退出后命令结束失败：{}", error_with_causes(&err)),
+            ),
+        };
+        post_exit_note(log, clock, level, &text).await;
+        return;
+    }
+}
+
+/// 退出后命令的一行记录：写进会话日志；日志已关或写不进时记启动器日志。
+async fn post_exit_note(
+    log: &mut Option<SessionLog>,
+    clock: SessionClock,
+    level: LauncherLevel,
+    text: &str,
+) {
+    if let Some(writer) = log.as_mut() {
+        match writer
+            .write(clock.now(), LogSource::Launcher, Some(level), text)
+            .await
+        {
+            Ok(()) => return,
+            Err(err) => {
+                tracing::warn!(error = %err, "会话日志写入失败，本次会话停止写日志");
+                *log = None;
+            }
+        }
+    }
+    match level {
+        LauncherLevel::Error => tracing::error!("{text}"),
+        LauncherLevel::Warn => tracing::warn!("{text}"),
+        LauncherLevel::Info => tracing::info!("{text}"),
+    }
+}
+
+/// 判定退出结果，给会话日志写下结局并关闭。`exited_at` 是游戏进程退出的时刻。
+async fn close_session(info: &RunInfo, end: SessionEnd, exited_at: u64) -> Closed {
     let report = end.report;
     let killed = report.terminated_by_launcher;
     let crashed = detect_crash(&report);
@@ -346,18 +473,20 @@ async fn close_session(info: &RunInfo, end: SessionEnd) -> Closed {
 }
 
 /// 诊断这一局的崩溃：会话日志尾部、工作目录里这一局写下的崩溃报告与 JVM 错误日志一并扫。哪一份读不了只跳过
-/// 那一份，原因记进 `problems`。
+/// 那一份，原因记进 `problems`。`game_end` 是会话日志里游戏输出的终点（之后是退出后命令的输出），见
+/// [`read_tail_for_diagnosis`]。
 async fn diagnose_crash(
     info: &RunInfo,
     report: &ExitReport,
     exited_at: u64,
     log_path: Option<&Path>,
+    game_end: Option<u64>,
     problems: &mut Vec<CoreError>,
 ) -> CrashReport {
     // 日志文件在就读文件尾部：崩溃报告本体常有几百行，退出时缓存的 500 行未必装得下。
     // 日志没能建立时退回到缓存的最近几行，那仍是这一局的现场。
     let tail = match log_path {
-        Some(path) => match read_tail_for_diagnosis(path).await {
+        Some(path) => match read_tail_for_diagnosis(path, game_end).await {
             Ok(tail) => Some(tail),
             Err(err) => {
                 problems.push(err);
@@ -916,6 +1045,7 @@ mod tests {
             args: args.iter().map(|a| (*a).to_owned()).collect(),
             working_dir: root.clone(),
             natives_dir: root.join("natives"),
+            env: Vec::new(),
         };
         let session = petalfall_launch::spawn(&command, clock, &mut Some(log), None).unwrap();
         let info = RunInfo {
@@ -933,6 +1063,7 @@ mod tests {
             },
             max_memory_mb: 4096,
             warnings: Vec::new(),
+            asset_effects: Vec::new(),
             pid: session.id(),
             offline: false,
             session_log: Some(logs_dir(&version_dir).join(LATEST_LOG)),
@@ -1488,6 +1619,7 @@ mod tests {
             },
             max_memory_mb: 4096,
             warnings: Vec::new(),
+            asset_effects: Vec::new(),
             pid: None,
             offline: false,
             session_log: Some(log_path.clone()),
@@ -1505,6 +1637,7 @@ mod tests {
                 error: LaunchError::Wait(std::io::Error::other("句柄已失效")),
                 log_path: Some(log_path),
             }),
+            kill_requests: Default::default(),
         };
         WaitFailed {
             _tmp: tmp,
@@ -1747,5 +1880,91 @@ mod tests {
         assert_eq!(clues[0]["source"], "hs_err");
         assert_eq!(clues[0]["line"], 3);
         assert_eq!(clues[0]["detail"], "ig9icd64.dll");
+    }
+
+    async fn save_post_exit(version_dir: &Path, command: &str) {
+        LaunchHooksStore::for_version_dir(version_dir)
+            .save(&petalfall_instance::LaunchHooks {
+                post_exit: Some(command.to_owned()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn launcher_texts(version_dir: &Path) -> Vec<String> {
+        read_log_tail(&logs_dir(version_dir).join(LATEST_LOG), 1 << 20, 100)
+            .await
+            .unwrap()
+            .entries
+            .into_iter()
+            .filter(|entry| entry.source == LogSource::Launcher)
+            .map(|entry| entry.text)
+            .collect()
+    }
+
+    /// 游戏自己退出、退出后命令还没开始时点下的「结束游戏」冲的是游戏：按没有可结束的进程作答，命令照常执行完。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_queued_before_the_post_exit_command_starts_leaves_the_command_alone() {
+        let started = start("cmd", &["/C", "exit 0"]).await;
+        save_post_exit(&started.version_dir, "ping -n 2 127.0.0.1 >nul").await;
+        let switch = started.run.kill_switch();
+        let (info, end) = started.run.wait().await;
+        let kill = switch.kill();
+        tokio::pin!(kill);
+        // 先推一下：结束请求在收尾开始之前就排进队列，回执要等收尾来答。
+        tokio::select! {
+            biased;
+            _ = &mut kill => panic!("游戏已退出，收尾开始之前没人作答"),
+            () = std::future::ready(()) => {}
+        }
+
+        let (finished, killed) = tokio::join!(settle(info, end), kill);
+
+        assert!(!killed.unwrap(), "游戏已经退出，没有可结束的进程");
+        assert!(!finished.exit.killed);
+        let texts = launcher_texts(&started.version_dir).await;
+        assert!(texts.iter().any(|t| t == "退出后命令执行完毕"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t == "退出后命令已结束"), "{texts:?}");
+    }
+
+    /// 退出后命令的输出比诊断读的日志尾部还多：诊断只读到游戏输出为止，游戏自己的崩溃行照样认得出。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn post_exit_output_does_not_push_the_game_crash_out_of_the_diagnosis() {
+        let started = start(
+            "cmd",
+            &[
+                "/C",
+                "echo java.lang.OutOfMemoryError: Java heap space& exit 1",
+            ],
+        )
+        .await;
+        save_post_exit(
+            &started.version_dir,
+            &format!("for /L %i in (1,1,6000) do @echo {}", "x".repeat(100)),
+        )
+        .await;
+
+        let finished = started.run.finish().await;
+
+        assert!(finished.problems.is_empty(), "{:?}", finished.problems);
+        assert!(finished.exit.crashed);
+        let log = logs_dir(&started.version_dir).join(LATEST_LOG);
+        assert!(
+            std::fs::metadata(&log).unwrap().len()
+                > crate::crashdiag::CRASH_LOG_TAIL_BYTES + 64 * 1024,
+            "退出后命令的输出要比诊断读的尾部多"
+        );
+        let crash = last_crash_of(&started.root)
+            .await
+            .expect("应存下这一局的崩溃");
+        assert_eq!(
+            crash
+                .diagnoses
+                .iter()
+                .map(|clue| clue.category)
+                .collect::<Vec<_>>(),
+            [petalfall_launch::CrashCategory::OutOfMemory]
+        );
     }
 }

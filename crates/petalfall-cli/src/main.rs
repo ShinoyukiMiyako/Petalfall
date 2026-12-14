@@ -427,6 +427,7 @@ async fn launch(
         // 命令行一次只起一局、不经会话表：工作目录交给 core 自己解析，也没有别的局。
         resolved_isolation: None,
         others: OtherSessions::default(),
+        skip_pre_launch: false,
     };
     let launched = petalfall.launch(request, &events).await;
     drop(events);

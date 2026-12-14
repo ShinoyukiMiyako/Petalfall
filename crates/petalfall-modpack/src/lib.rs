@@ -5,9 +5,11 @@
 
 //! petalfall-modpack（L2 整合包文件格式）
 //!
-//! 读两种平台整合包：Modrinth 的 `.mrpack`（根目录 `modrinth.index.json`）与 CurseForge 导出的
-//! `.zip`（根目录 `manifest.json`），归一到 [`PackManifest`]：MC 版本、加载器、要下载的远程文件、
-//! 包内自带的覆盖文件。再提供把覆盖文件安全解到实例目录的 [`extract_overrides`]。
+//! 读两种平台整合包：Modrinth 的 `.mrpack`（`modrinth.index.json`）与 CurseForge 导出的 `.zip`
+//! （`manifest.json`），以及 MCBBS（`mcbbs.packmeta`）与 HMCL 旧格式（`modpack.json`），归一到
+//! [`PackManifest`]：MC 版本、加载器、要下载的远程文件、包内自带的覆盖文件。清单可以在根目录，也可以在下一层
+//! 文件夹里。一个压缩包是哪种整合包由 [`identify_archive`] 认；MultiMC 实例与带启动器的压缩包也在这里认出来，
+//! 读法由上层接着做。再提供把覆盖文件安全解到实例目录的 [`extract_overrides`]。
 //!
 //! 反方向由 [`write_pack`] 把一份导出清单写成 `.mrpack`，写完用读包的同一套代码读回来自校验。
 //!
@@ -19,20 +21,22 @@
 
 pub mod archive;
 pub mod error;
+pub mod identify;
 pub mod manifest;
 pub mod path;
 pub mod sync_manifest;
 pub mod writer;
 
 pub use archive::{
-    EntryMeta, OverrideEntry, PackArchive, decode_entry_name, decompress_entry,
-    decompress_entry_head, extract_entries_to, extract_overrides, overrides_from_entries,
-    read_pack,
+    EntryMeta, OverrideEntry, PackArchive, PackZip, check_extension, decode_entry_name,
+    decompress_entry, decompress_entry_head, extract_entries_to, extract_overrides,
+    overrides_from_entries, read_pack,
 };
 pub use error::{Error, Result};
+pub use identify::{ArchiveKind, ManifestFormat, ManifestLayout, identify_archive};
 pub use manifest::{
-    CurseForgeFileRef, ModrinthFile, PackFormat, PackLoader, PackLoaderKind, PackManifest,
-    RemoteFiles,
+    CurseForgeFileRef, LeftOut, ModrinthFile, PackFormat, PackLoader, PackLoaderKind, PackManifest,
+    RemoteFiles, SourceFormat,
 };
 pub use path::{PathValidationError, SafeRelativePath, validate_relative_path};
 pub use sync_manifest::{

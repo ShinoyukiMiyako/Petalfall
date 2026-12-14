@@ -4,7 +4,7 @@ import { formatBytes } from "../domain/format";
 import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type * as en from "./backend-errors.en-US";
 import { INSTANCE_NAME_ERROR } from "./common";
-import { SETTINGS_SECTION_LABEL } from "./common.zh-TW";
+import { INSTANCE_NAME_UNREADABLE, SETTINGS_SECTION_LABEL } from "./common.zh-TW";
 import { DATA_FORMAT_TASK_FAILURE } from "./data-format";
 import { byKind, withDetail, within, type ErrorText, type LaunchCauseText } from "./error-detail";
 import { fileUnavailableText } from "./pack-source";
@@ -21,6 +21,12 @@ function listed(names: readonly string[]): string {
   return names.length > NAMED ? `${shown}等 ${names.length} 個` : shown;
 }
 
+/** 实例名不满足的规则，一条规则一句。 */
+const INSTANCE_NAME: Readonly<Record<string, ErrorText>> = {
+  ...INSTANCE_NAME_ERROR,
+  unreadable: withDetail({ char: "text" }, ({ char }) => INSTANCE_NAME_UNREADABLE.error(char), "實例名稱含有此電腦上的 Java 無法讀取的字元，請更換此字元"),
+};
+
 const INTERNAL = `${APP_NAME_ZH_TW}發生錯誤。問題反覆出現時，請回報問題並附上錯誤訊息`;
 const APP_NOT_APPROVED = `${APP_NAME_ZH_TW}使用的 Microsoft 應用程式未獲准存取 Minecraft 服務（Invalid app registration）`;
 const CLIENT_ID_MISSING = `此版本未內建 Microsoft 登入的 client_id。請在「設定 > ${SETTINGS_SECTION_LABEL.general} > 進階」中填入，或設定環境變數 PETALFALL_MSA_CLIENT_ID`;
@@ -28,6 +34,7 @@ const LOADER_REINSTALL = "這些檔案只能由載入器的安裝程式產生，
 const UPDATES_OFF = "已關閉自動更新";
 const SOURCE_BEHIND = "更新來源尚未同步";
 const LOCAL_MOD_REFUSED = "無法新增檔案：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案";
+const LOCAL_PACK_REFUSED = "無法新增檔案：它不是可用的資源包或光影，或已有同名檔案";
 const SIGNED_MANIFEST_INVALID = "整合包清單無效，無法套用";
 
 /** 账户不能以离线方式进单人的一种原因。 */
@@ -79,6 +86,8 @@ const INVALID_ARGUMENT: ErrorText = byKind(
     bad_proxy_address: withDetail({ url: "text" }, ({ url }) => `代理伺服器位址「${url}」無效，請檢查主機與連接埠`, "代理伺服器位址無效，請檢查主機與連接埠"),
     java_missing: withDetail({ path: "text" }, ({ path }) => `${path} 已不存在，請選擇其他 Java`, "此 Java 已不存在，請選擇其他 Java"),
     world_missing: withDetail({ world: "text" }, ({ world }) => `存檔「${world}」不存在`, "此存檔不存在"),
+    screenshot_missing: withDetail({ file_name: "text" }, ({ file_name }) => `螢幕截圖 ${file_name} 已不存在，可能已移動或刪除`, "此螢幕截圖已不存在，可能已移動或刪除"),
+    launch_log_missing: "該次啟動的記錄檔已不再保留",
     not_launcher_output: `只能定位由${APP_NAME_ZH_TW}產生的檔案。檔案可能已移動或刪除`,
     dest_parent_missing: "匯出位置所在的資料夾不存在",
     dest_inside_world: "不能匯出到此存檔自身的資料夾中，請選擇其他位置",
@@ -94,7 +103,7 @@ export const BACKEND_ERROR_TEXT = {
   invalid_argument: byKind(
     "field",
     {
-      name: byKind("rule", INSTANCE_NAME_ERROR, INVALID_ARGUMENT),
+      name: byKind("rule", INSTANCE_NAME, INVALID_ARGUMENT),
       pack_name: byKind(
         "rule",
         {
@@ -115,6 +124,7 @@ export const BACKEND_ERROR_TEXT = {
       ),
       summary: byKind("rule", { too_long: withDetail({ max: "number" }, ({ max }) => `簡介最多 ${max} 個字元`, "簡介過長") }, INVALID_ARGUMENT),
       destination: byKind("rule", { empty: "請選擇輸出位置", relative: "輸出位置必須是從磁碟機代號開始的完整路徑" }, INVALID_ARGUMENT),
+      level_name: byKind("reason", { empty: "請填寫存檔名稱", too_long: "存檔名稱最多 128 個字元", control_char: "存檔名稱含有換行或其他控制字元，請刪除後重試" }, INVALID_ARGUMENT),
     },
     INVALID_ARGUMENT,
   ),
@@ -133,6 +143,7 @@ export const BACKEND_ERROR_TEXT = {
   platform_unsupported: "目前的作業系統不支援此功能。Microsoft 登入憑證只能在 Windows 上加密",
   memory_unavailable: "無法讀取此電腦的記憶體資訊",
   open_failed: withDetail({ path: "text" }, ({ path }) => `無法開啟 ${path}`, withDetail({ url: "text" }, ({ url }) => `無法開啟 ${url}`, "無法開啟資料夾或連結")),
+  clipboard_failed: "無法複製到剪貼簿，剪貼簿可能正被其他程式使用。請稍後再試",
 
   // ---------------------------------------------------------------- 配置
   config_io: withDetail({ path: "text" }, ({ path }) => `無法讀寫設定檔 ${path}`, "無法讀寫設定檔"),
@@ -163,7 +174,33 @@ export const BACKEND_ERROR_TEXT = {
   install_failed: byKind(
     "network",
     unreachable("下載來源"),
-    byKind("stage", { metadata: "下載來源未傳回可用的內容" }, "安裝未完成：部分檔案無法下載或處理，或載入器的安裝程式執行失敗。如有使用相同載入器版本的遊戲正在執行，請結束該遊戲後重試"),
+    byKind(
+      "reason",
+      {
+        optifine_build_not_found: withDetail(
+          { mc_version: "text", edition: "text" },
+          ({ mc_version, edition }) => `找不到適用於 Minecraft ${mc_version} 的 OptiFine ${edition}`,
+          "找不到所選的 OptiFine 版本",
+        ),
+        optifine_loader_unsupported: withDetail(
+          { loader: "text" },
+          ({ loader }) => `OptiFine 無法與 ${loader} 一起安裝，只能單獨安裝或與 Forge 一起安裝`,
+          "OptiFine 只能單獨安裝或與 Forge 一起安裝",
+        ),
+        optifine_forge_incompatible: withDetail(
+          { edition: "text", forge_version: "text" },
+          ({ edition, forge_version }) => `OptiFine ${edition} 不支援 Forge ${forge_version}`,
+          "此 OptiFine 版本不支援所選的 Forge 版本",
+        ),
+        optifine_jar_mismatch: withDetail(
+          { expected: "text", found: "text" },
+          ({ expected, found }) => `OptiFine 檔案與所選版本不符：應為 ${expected}，實際為 ${found}`,
+          withDetail({ expected: "text" }, ({ expected }) => `OptiFine 檔案與所選版本不符：應為 ${expected}，無法讀取檔案中的版本`, "OptiFine 檔案與所選版本不符"),
+        ),
+        optifine_patch_failed: withDetail({ exit_code: "number" }, ({ exit_code }) => `OptiFine 修補程式執行失敗（結束代碼 ${exit_code}）`, "OptiFine 修補程式執行失敗"),
+      },
+      byKind("stage", { metadata: "下載來源未傳回可用的內容" }, "安裝未完成：部分檔案無法下載或處理，或載入器的安裝程式執行失敗。如有使用相同載入器版本的遊戲正在執行，請結束該遊戲後重試"),
+    ),
   ),
   install_unsafe_path: withDetail({ path: "text" }, ({ path }) => `版本檔案中的路徑「${path}」指向遊戲目錄以外的位置，已拒絕寫入`, "版本檔案中有指向遊戲目錄以外的路徑，已拒絕寫入"),
   loader_version_not_found: "載入器尚無適用於此遊戲版本的版本",
@@ -238,6 +275,7 @@ export const BACKEND_ERROR_TEXT = {
     "路徑中有系統字碼頁不支援的字元，Java 無法讀取。請重新命名實例或更換遊戲目錄",
   ),
   spawn_failed: "無法啟動遊戲處理程序",
+  pre_launch_failed: withDetail({ exit_code: "number" }, ({ exit_code }) => `啟動前命令以結束代碼 ${exit_code} 結束，已停止啟動`, "無法執行啟動前命令，已停止啟動"),
   natives_in_use: withDetail(
     { instance: "text" },
     ({ instance }) => `「${instance}」正在執行，且與此實例共用原生程式庫，本次啟動需要更新這些檔案。請先結束「${instance}」`,
@@ -294,12 +332,19 @@ export const BACKEND_ERROR_TEXT = {
     instanceBusy("正在使用中"),
   ),
   instance_has_dependents: withDetail({ id: "text", dependents: "names" }, ({ id, dependents }) => `無法重新命名或刪除「${id}」，有其他實例依賴它：${listed(dependents)}`, "無法重新命名或刪除此實例，有其他實例依賴它"),
-  instance_name_invalid: byKind("rule", INSTANCE_NAME_ERROR, withDetail({ name: "text" }, ({ name }) => `實例名稱「${name}」無法使用`, "此實例名稱無法使用")),
+  game_dir_cleaning: "正在清理遊戲目錄中不再使用的檔案，請稍後重試",
+  instance_name_invalid: byKind("rule", INSTANCE_NAME, withDetail({ name: "text" }, ({ name }) => `實例名稱「${name}」無法使用`, "此實例名稱無法使用")),
   play_records_failed: withDetail({ renamed_to: "text" }, ({ renamed_to }) => `實例已重新命名為「${renamed_to}」，但未能更新遊玩記錄`, "實例已重新命名或刪除，但未能更新遊玩記錄"),
   template_source_empty: withDetail(
     { id: "text" },
     ({ id }) => `「${id}」的遊戲資料夾中尚無 options.txt 或伺服器清單。請先啟動一次遊戲再儲存`,
     "此實例的遊戲資料夾中尚無 options.txt 或伺服器清單。請先啟動一次遊戲再儲存",
+  ),
+  server_list_invalid: withDetail({ path: "text" }, ({ path }) => `無法解析伺服器清單 ${path}`, "無法解析伺服器清單"),
+  game_settings_backup_missing: withDetail(
+    { id: "text" },
+    ({ id }) => `無法還原「${id}」的遊戲設定：找不到套用之前的備份`,
+    "無法還原遊戲設定：找不到套用之前的備份",
   ),
   server_not_pinned: withDetail({ address: "text" }, ({ address }) => `伺服器「${address}」未釘選`, "此伺服器未釘選"),
   instance_move_blocked: within(
@@ -369,6 +414,7 @@ export const BACKEND_ERROR_TEXT = {
   world_backup_not_found: withDetail({ id: "text", world: "text", file: "text" }, ({ id, world, file }) => `找不到「${id}」中存檔「${world}」的備份 ${file}`, "找不到此存檔備份"),
   world_backup_corrupt: withDetail({ path: "text" }, ({ path }) => `存檔備份 ${path} 已損毀，或包含無法解壓縮的項目`, "存檔備份已損毀，或包含無法解壓縮的項目"),
   world_in_use: withDetail({ path: "text" }, ({ path }) => `存檔 ${path} 正在遊戲中開啟，請結束遊戲後重試`, "此存檔正在遊戲中開啟，請結束遊戲後重試"),
+  level_dat_unreadable: withDetail({ path: "text" }, ({ path }) => `無法讀取存檔檔案 ${path}，或其中沒有記錄資料包的啟用狀態`, "無法讀取存檔檔案，或其中沒有記錄資料包的啟用狀態"),
   world_restore_incomplete: withDetail(
     { path: "text", staged: "text" },
     ({ path, staged }) => `原存檔已移至資源回收筒，但還原出的存檔未能移到 ${path}，仍在 ${staged}`,
@@ -378,6 +424,17 @@ export const BACKEND_ERROR_TEXT = {
     { renamed_to: "text", path: "text" },
     ({ renamed_to, path }) => `實例已重新命名為「${renamed_to}」，但存檔備份未能隨之移動，仍在 ${path}`,
     "實例已重新命名，但存檔備份未能隨之移動",
+  ),
+  world_unusable: byKind(
+    "problem",
+    {
+      archive: withDetail({ path: "text" }, ({ path }) => `無法讀取 ${path}，檔案可能已損毀或不是 .zip 檔案`, "無法讀取壓縮檔，檔案可能已損毀或不是 .zip 檔案"),
+      no_world: withDetail({ path: "text" }, ({ path }) => `${path} 中未找到存檔。存檔資料夾中應有 level.dat 檔案`, "未找到存檔。存檔資料夾中應有 level.dat 檔案"),
+      level: withDetail({ world: "text" }, ({ world }) => `無法讀取存檔「${world}」的 level.dat，存檔可能已損毀`, "無法讀取存檔的 level.dat，存檔可能已損毀"),
+      entry: withDetail({ path: "text", entry: "text" }, ({ path, entry }) => `${path} 中的「${entry}」無法安全複製`, "來源中有無法安全複製的項目"),
+      gone: withDetail({ path: "text", world: "text" }, ({ path, world }) => `${path} 中已沒有存檔「${world}」，請重新選擇`, "所選的存檔已不在原處，請重新選擇"),
+    },
+    "所選的存檔無法使用",
   ),
 
   // ---------------------------------------------------------------- Mod 与资源平台
@@ -405,6 +462,26 @@ export const BACKEND_ERROR_TEXT = {
     },
     LOCAL_MOD_REFUSED,
   ),
+  local_pack_refused: byKind(
+    "reason",
+    {
+      not_pack: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 不是資源包或光影`, LOCAL_PACK_REFUSED),
+      data_pack: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 是資料包。資料包需要放入存檔的 datapacks 資料夾`, LOCAL_PACK_REFUSED),
+      modpack: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 是整合包。請在探索頁匯入`, LOCAL_PACK_REFUSED),
+      unreadable: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} 無法作為壓縮檔讀取`, LOCAL_PACK_REFUSED),
+      unusable_name: withDetail({ file_name: "text", folder: "text" }, ({ file_name, folder }) => `「${file_name}」不是可放入 ${folder} 資料夾的名稱`, LOCAL_PACK_REFUSED),
+      name_taken: withDetail({ file_name: "text", folder: "text" }, ({ file_name, folder }) => `${folder} 資料夾中已有 ${file_name}。請先移除該檔案再新增`, LOCAL_PACK_REFUSED),
+    },
+    LOCAL_PACK_REFUSED,
+  ),
+  pack_settings_missing: byKind(
+    "kind",
+    {
+      resource_pack: "遊戲尚未產生 options.txt。請啟動一次遊戲後再啟用資源包",
+      shader: "光影模組尚未產生設定檔。請啟動一次遊戲後再切換光影",
+    },
+    "遊戲尚未產生設定檔。請啟動一次遊戲後重試",
+  ),
   unsafe_file_name: withDetail({ platform: "text", file_name: "text" }, ({ platform, file_name }) => `${platform} 傳回了不安全的檔案名稱「${file_name}」`, "平台傳回了不安全的檔案名稱"),
   mod_file_unsupported: withDetail(
     { platform: "text", file_name: "text" },
@@ -413,8 +490,8 @@ export const BACKEND_ERROR_TEXT = {
   ),
 
   // ---------------------------------------------------------------- 整合包导入与导出
-  modpack_unsupported_extension: withDetail({ path: "text" }, ({ path }) => `不支援 ${path}，只能匯入 .mrpack 與 CurseForge 匯出的 .zip`, "只能匯入 .mrpack 與 CurseForge 匯出的 .zip"),
-  modpack_manifest_missing: withDetail({ path: "text" }, ({ path }) => `${path} 中沒有 modrinth.index.json 或 manifest.json`, "壓縮檔中沒有 modrinth.index.json 或 manifest.json"),
+  modpack_unsupported_extension: withDetail({ path: "text" }, ({ path }) => `不支援 ${path}，只能匯入 .mrpack 與 .zip 檔案`, "只能匯入 .mrpack 與 .zip 檔案"),
+  modpack_manifest_missing: withDetail({ path: "text" }, ({ path }) => `${path} 中沒有可辨識的整合包清單`, "壓縮檔中沒有可辨識的整合包清單"),
   modpack_manifest_invalid: withDetail(
     { document: "text" },
     ({ document }) => `無法解析整合包中的 ${document}`,
@@ -495,6 +572,7 @@ export const BACKEND_ERROR_TEXT = {
   modpack_sync_rollback_unlisted: "上一版已不在平台的版本清單中，需要確認後才能回到該版本",
   modpack_sync_disk_space: noSpace("磁碟"),
   modpack_sync_nothing_pending: withDetail({ id: "text" }, ({ id }) => `「${id}」沒有未完成的更新`, "此實例沒有未完成的更新"),
+  modpack_sync_adopt_unavailable: "無法取得所選設定檔在整合包目前版本中的內容，請重新開啟更新記錄後再選取，或先更新整合包",
   // 带着 detail 时 state/errors 先按同一张表写好了
   pack_file_unavailable: (detail) => fileUnavailableText(String(detail.state)),
   pack_link_invalid: withDetail({ url: "text" }, ({ url }) => `無法將 ${url} 辨識為整合包連結`, "無法辨識整合包連結"),

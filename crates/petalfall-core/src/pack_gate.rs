@@ -183,6 +183,11 @@ pub enum SignedConfirmReason {
         serial: u64,
         version: Option<String>,
     },
+    /// 整合包版本没变，只是改选了可选组；两项都是组名。
+    GroupsChanged {
+        added: Vec<String>,
+        removed: Vec<String>,
+    },
 }
 
 /// 签名整合包阻断项（对应前端 `SignedBlock`）。
@@ -215,6 +220,8 @@ pub struct SignedCheck {
     pub confirm: Vec<SignedConfirmReason>,
     pub block: Option<SignedBlock>,
     pub notices: Vec<SignedNotice>,
+    /// 有新版本待应用时，服主为这一版写的更新说明（已过滤）。
+    pub update_notes: Option<String>,
 }
 
 /// 启动前检查的最终裁决。
@@ -1837,7 +1844,7 @@ async fn is_regular_non_symlink(path: &Path) -> bool {
         .is_ok_and(|meta| !meta.file_type().is_symlink() && meta.is_file())
 }
 
-fn ensure_version_not_revoked(
+pub(crate) fn ensure_version_not_revoked(
     id: &str,
     binding: &Binding,
     version_id: &str,
@@ -2239,6 +2246,7 @@ mod tests {
             override_files: 0,
             installed_at: 1_700_000_000,
             recommended_ram_mb: None,
+            source_format: None,
         }
     }
 
@@ -4316,6 +4324,7 @@ mod tests {
                 override_files: 0,
                 installed_at: 1_700_000_000,
                 recommended_ram_mb: None,
+                source_format: None,
             };
             let mut sub = auto_subscription(false);
             sub.delisted = Some(DelistSignal {
@@ -4500,6 +4509,7 @@ mod tests {
                 unlinked: Vec::new(),
                 disabled_maybe_reenabled: Vec::new(),
                 backup_ids: Vec::new(),
+                update_notes: None,
                 extra: Default::default(),
             },
             backup_ids: Vec::new(),
@@ -4608,6 +4618,7 @@ mod tests {
             recommended_memory_mb: None,
             java_major: None,
             subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
         }
     }
 
@@ -4644,6 +4655,10 @@ mod tests {
                         serial: 5,
                         version: Some("1.5.0".into()),
                     },
+                    SignedConfirmReason::GroupsChanged {
+                        added: vec!["光影".into()],
+                        removed: vec!["音效".into()],
+                    },
                 ],
                 block: None,
                 notices: vec![
@@ -4673,6 +4688,7 @@ mod tests {
                         }],
                     },
                 ],
+                update_notes: None,
             }),
         };
         let value = serde_json::to_value(&verdict).unwrap();
@@ -4687,6 +4703,10 @@ mod tests {
         assert_eq!(value["signed"]["confirm"][0]["hosts"][0]["lan"], true);
         assert_eq!(value["signed"]["confirm"][1]["kind"], "game_changed");
         assert_eq!(value["signed"]["confirm"][2]["kind"], "ask_mode");
+        assert_eq!(
+            value["signed"]["confirm"][3],
+            json!({ "kind": "groups_changed", "added": ["光影"], "removed": ["音效"] })
+        );
         assert_eq!(value["signed"]["notices"][0]["kind"], "unreachable");
         assert_eq!(value["signed"]["notices"][0]["ask"], true);
         assert_eq!(value["signed"]["notices"][1]["kind"], "expired");
@@ -4777,6 +4797,7 @@ mod tests {
                         confirm: Vec::new(),
                         block: Some(SignedBlock::SignerRevoked),
                         notices: Vec::new(),
+                        update_notes: None,
                     }),
                 }
             );
@@ -4855,6 +4876,7 @@ mod tests {
                                 serial: Some(1),
                                 ask: false,
                             }],
+                            update_notes: None,
                         }),
                     }
                 );
@@ -4975,6 +4997,7 @@ mod tests {
                         confirm: Vec::new(),
                         block: None,
                         notices: vec![SignedNotice::Retired],
+                        update_notes: None,
                     }),
                 }
             );
@@ -5538,6 +5561,112 @@ mod tests {
             assert_eq!(stored.epoch, 2);
             assert_eq!(stored.mode, crate::pack_signed::SignedMode::Ask);
             assert_eq!(stored.groups, vec!["shaders"]);
+        }
+    }
+
+    #[tokio::test]
+    async fn signed_gate_records_check_time_only_when_the_pack_server_answers() {
+        const EARLIER_MS: u64 = NOW_MS - 3_600_000;
+
+        let key = petalfall_base::minisign::generate_key(SIGNED_PASS).unwrap();
+        let stranger = petalfall_base::minisign::generate_key(SIGNED_PASS).unwrap();
+        let stopped = SwitchState {
+            stop_auto: true,
+            ..SwitchState::default()
+        };
+        // (场景, 签清单的钥，None 表示服务器连不上, 检查方式, 远程开关, 已暂停, 检查后应记着的时刻)
+        let cases = [
+            ("已是最新", Some(&key), GateMode::Full, false, false, NOW_MS),
+            (
+                "未获背书",
+                Some(&stranger),
+                GateMode::Full,
+                false,
+                false,
+                NOW_MS,
+            ),
+            ("连不上", None, GateMode::Full, false, false, EARLIER_MS),
+            (
+                "只查本机",
+                Some(&key),
+                GateMode::LocalOnly,
+                false,
+                false,
+                EARLIER_MS,
+            ),
+            (
+                "远程暂停",
+                Some(&key),
+                GateMode::Full,
+                true,
+                false,
+                EARLIER_MS,
+            ),
+            (
+                "回滚后暂停",
+                Some(&key),
+                GateMode::Full,
+                false,
+                true,
+                EARLIER_MS,
+            ),
+        ];
+        for (case, signer, mode, remote_stop, paused, expected) in cases {
+            let server = MockServer::start().await;
+            let url = match signer {
+                Some(_) => format!("{}/manifest.json", server.uri()),
+                None => "http://127.0.0.1:9/manifest.json".to_owned(),
+            };
+            let url = reqwest::Url::parse(&url).unwrap();
+            if let Some(signer) = signer {
+                let (raw, sig) = sign_raw_manifest(
+                    signer,
+                    &url,
+                    &json!({
+                        "format": "petalfall-sync",
+                        "requires": ["sync@1"],
+                        "pack": { "id": "lotus", "name": "Lotus" },
+                        "release": { "epoch": 1, "serial": 1 },
+                        "game": { "minecraft": "1.20.1" },
+                        "files": []
+                    }),
+                );
+                mount_signed(&server, raw, sig).await;
+            }
+            let tmp = tempfile::tempdir().unwrap();
+            let mut binding = signed_binding_at(
+                url.as_str(),
+                &key.public,
+                crate::pack_signed::SignedMode::Auto,
+            );
+            binding.paused = paused;
+            binding.checked_at_ms = Some(EARLIER_MS);
+            let dir = put_signed_instance(tmp.path(), INSTANCE, &binding, None).await;
+            let mut petalfall = facade(tmp.path(), &server.uri());
+            petalfall.set_isolation_policy(petalfall_instance::IsolationPolicy::All);
+
+            let open = SwitchState::default();
+            petalfall
+                .pack_gate_with_budgets(
+                    INSTANCE,
+                    mode,
+                    GateInputs {
+                        revocations: None,
+                        switches: if remote_stop { &stopped } else { &open },
+                        cached_latest: None,
+                        platform_unreachable: None,
+                    },
+                    Duration::from_secs(2),
+                    Duration::from_secs(2),
+                    NOW_MS,
+                )
+                .await
+                .unwrap();
+            let stored = crate::pack_signed::read_binding(&dir)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.checked_at_ms, Some(expected), "{case}");
         }
     }
 

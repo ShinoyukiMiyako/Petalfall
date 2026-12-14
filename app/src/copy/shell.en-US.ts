@@ -42,11 +42,13 @@ export const ISLAND_COPY = {
 
 export const PEEK_COPY = {
   title: PAGE_LABEL.tasks,
-  button: (active: number, failed: number) =>
-    [PAGE_LABEL.tasks, active > 0 ? `${active} in progress` : null, failed > 0 ? `${failed} failed` : null].filter((part) => part !== null).join(", "),
+  button: (active: number, paused: number, failed: number) =>
+    [PAGE_LABEL.tasks, active > 0 ? `${active} in progress` : null, paused > 0 ? `${paused} paused` : null, failed > 0 ? `${failed} failed` : null].filter((part) => part !== null).join(", "),
   activeSummary: (count: number) => `${count} in progress · up to ${MAX_PARALLEL_TASKS} at a time`,
   idle: "Nothing in the queue",
   cancel: "Cancel task",
+  pause: "Pause task",
+  resume: "Resume task",
   progress: (pct: string, speed: string) => `${pct} · ${speed}`,
   rowProgress: (title: string) => `Progress: ${title}`,
   totalProgress: "Overall download progress",
@@ -103,7 +105,7 @@ export const PALETTE_COPY = {
   addOffline: "Add offline account",
   searchDiscover: (query: string) => `Search Discover for “${query}”`,
   pluginsUnreadable: "Couldn't read plugin commands",
-  pluginCrashed: "The plugin ran into an error. Details are in the plugin log.",
+  pluginCrashed: "The plugin ran into an error. Details are in the plugin log",
   footSelect: "Select",
   footRun: "Run",
   footOpen: "Open anytime",
@@ -114,14 +116,35 @@ export const TOASTS_COPY = {
 } satisfies Copy<typeof zh.TOASTS_COPY>;
 
 export const DROP_COPY = {
-  modpackHint: "Drop to import the modpack",
+  importHint: "Drop to import",
   authServerHint: "Drop to add the authentication server",
   packLinkHint: "Drop to subscribe to the modpack",
   modsHint: "Drop to add mods",
-  notModpack: { title: "This file isn't a modpack", body: "Only .mrpack files and .zip files exported from CurseForge are supported" },
+  notImportable: { title: "Can't import this file", body: "Only .mrpack and .zip files are supported" },
   jarElsewhere: { title: "Drop mods on an instance's Mods tab", body: "Open the instance, switch to the Mods tab, then drop them there" },
   modsLocked: "Can't add mods right now",
+  packsHint: "Drop to add resource or shader packs",
+  packsLocked: "Can't add resource or shader packs right now",
+  mixedTitle: "Can't import different kinds of files at once",
+  mixedBody: (kinds) => `The dropped files include ${kinds.length === 2 ? kinds.join(" and ") : `${kinds.slice(0, -1).join(", ")}, and ${kinds[kinds.length - 1]}`}. Drop each kind separately`,
+  groupName: { modpack: "modpacks", world: "worlds", packs: "resource or shader packs", data_packs: "data packs" },
+  oneAtATimeTitle: "Some files weren't imported",
+  oneAtATimeBody: (name) => `Modpacks and worlds are imported one file at a time. Opened “${name}”`,
+  refusedOne: (name) => `Can't import “${name}”`,
+  refusedSome: (count) => (count === 1 ? "1 file can't be imported" : `${count} files can't be imported`),
+  noInstance: { title: "No instances available", body: "Worlds, resource packs, shader packs, and data packs go into an instance. Create an instance first" },
 } satisfies Copy<typeof zh.DROP_COPY>;
+
+export const LOCAL_FILE_COPY = {
+  unknown: "This file isn't a modpack, world, resource pack, shader pack, or data pack",
+  unreadable: "This file isn't a valid archive, or it's damaged",
+  wrappedResourcePack: (folder) => `The resource pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then add that folder on the instance's Resources tab.`,
+  wrappedShader: (folder) => `The shader pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then add that folder on the instance's Resources tab.`,
+  wrappedDataPack: (folder) => `The data pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then put that folder in the world's datapacks folder.`,
+  wrappedResourcePackToast: (folder) => `The resource pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then add that folder on the instance's Resources tab`,
+  wrappedShaderToast: (folder) => `The shader pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then add that folder on the instance's Resources tab`,
+  wrappedDataPackToast: (folder) => `The data pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then put that folder in the world's datapacks folder`,
+} satisfies Copy<typeof zh.LOCAL_FILE_COPY>;
 
 export const FILE_PICK_COPY = {
   modpack: { title: "Choose a modpack file", filter: "Modpacks" },
@@ -130,10 +153,15 @@ export const FILE_PICK_COPY = {
   skin: { title: "Choose a skin image", filter: "PNG images" },
   cape: { title: "Choose a cape image", filter: "PNG images" },
   plugin: { title: "Choose a plugin package", filter: `${APP_NAME_EN} plugin packages` },
+  world: { title: "Choose a world archive", filter: "World archive (*.zip)" },
+  pack: { title: "Choose resource or shader packs", filter: "Resource or shader packs (*.zip)" },
+  datapack: { title: "Choose data packs", filter: "Data packs (*.zip)" },
 } satisfies Copy<typeof zh.FILE_PICK_COPY>;
 
 export const FOLDER_PICK_COPY = {
   foreignLauncher: { title: "Choose another launcher's folder or an instance folder" },
+  world: { title: "Choose a world folder" },
+  pack: { title: "Choose a resource or shader pack folder" },
 } satisfies Copy<typeof zh.FOLDER_PICK_COPY>;
 
 export const FILE_SAVE_COPY = {
@@ -170,6 +198,7 @@ export const SHELL_ACTION_ERROR = {
   updater: "Couldn't read the update status",
   pagePreload: "Couldn't preload the pages",
   fileDrop: "Couldn't turn on drag and drop",
+  readDropped: "Couldn't read the dropped files",
   startupNotices: "Couldn't read the startup notices",
   openDataDir: "Couldn't open the data folder",
   openLink: "Couldn't open the link",

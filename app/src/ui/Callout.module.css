@@ -52,8 +52,10 @@
   line-clamp: none;
 }
 
-/* 小按钮比一行文字高：让按钮在首行中线上居中，而不是把整条撑高 */
+/* 小按钮比一行文字高：让按钮在首行中线上居中，而不是把整条撑高。几个按钮并排、留出间距 */
 .action {
+  display: flex;
   flex: none;
+  gap: var(--sk-space-8);
   margin: calc((var(--sk-lh-small) - 30px) / 2) 0;
 }

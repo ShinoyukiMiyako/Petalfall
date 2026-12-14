@@ -17,9 +17,9 @@ import type { Platform } from "../../../domain/types";
 import { useNav, useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { errorText } from "../../../state/errors";
-import { useLauncherActions, useLauncherSelector, useNow } from "../../../state/launcher";
+import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../../state/launcher";
 import { useManifest } from "../../../state/queries/catalog";
-import { useModVersions, useProjectDetail, type DependencyProject, type HitSource, type ModVersionList, type ProjectDetail, type ResourceType } from "../../../state/queries/discover";
+import { useModVersionsCovering, useProjectDetail, type DependencyProject, type HitSource, type ModVersionList, type ProjectDetail, type ResourceType } from "../../../state/queries/discover";
 import type { ResourceResult } from "../../../state/resource";
 import type { DiscoverSubscribe } from "../../../state/route";
 import { Icon, type IconName } from "../../../art/Icon";
@@ -44,7 +44,7 @@ import { parseBody } from "../../../ui/richtext-parse";
 import { Thumb } from "../../../ui/Thumb";
 import { tabStep } from "../../instance/model";
 import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, KIND_LABEL, MODPACK_COPY, PLATFORM_LABEL, SEARCH_COPY } from "../copy";
-import { categoryDisplay, entryHue, parsePlatformTime, projectOrigins, resourceKindOf } from "../model";
+import { categoryDisplay, entryHue, instanceGameVersions, parsePlatformTime, projectOrigins, resourceKindOf } from "../model";
 import { dotLoaders } from "../ResultCard";
 import { fitsAnyInstance, gameVersionSummary, sortGameVersions } from "../versions";
 import { InstallLabel, InstallPanel } from "./InstallPanel";
@@ -71,6 +71,8 @@ const TARGET_SKELETON_ROWS = 2;
 const LAYER_SHIFT = 16;
 /** 新一层的入场：位移走 soft，透明度走淡入补间。 */
 const LAYER_ENTER: Transition = { ...springs.soft, opacity: fade.in };
+/** 整合包的版本列表不按实例的游戏版本补拉：同一份空表，选择器每次给出的都是它。 */
+const NO_GAME_VERSIONS: readonly string[] = [];
 
 export interface DetailTarget {
   platform: Platform;
@@ -472,9 +474,11 @@ function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInst
   const [pin, setPin] = useState<{ key: string; versionId: string | null }>(() => ({ key: detailKey, versionId: subscribe === null ? null : subscribe.versionId }));
   const pinned = pin.key === detailKey ? pin.versionId : null;
   const onPin = useCallback((versionId: string | null) => setPin({ key: detailKey, versionId }), [detailKey]);
-  const versions = useModVersions(detail.platform, detail.project_id, [], []);
   const kind = resourceKindOf(detail.resource_type);
   const isPack = kind === "modpack";
+  // 整合包装出新实例，不装进已有实例：列表截断时不按实例的游戏版本补拉
+  const gameVersions = useLauncherSelector((s) => (isPack ? NO_GAME_VERSIONS : instanceGameVersions(s.instances)), shallowArrayEqual);
+  const versions = useModVersionsCovering(detail.platform, detail.project_id, gameVersions);
   const switching = sourceSwitch !== null && sourceSwitch.switching;
   // 画的这份详情不属于选中的平台：新平台的还在路上，或者没取到。两种情况下版本列表与右栏都是上一个平台的，
   // 点选会记在旧平台上、安装会装错平台，所以按「是不是这个平台的」判，不按「是不是正在加载」判
@@ -703,7 +707,7 @@ function IntroTab({ detail, onOpenDependency }: { detail: ProjectDetail; onOpenD
   const reflow = useReflow<HTMLDivElement>();
   return (
     <div ref={reflow} className={styles.intro}>
-      {blocks.length > 0 ? <RichText blocks={blocks} /> : <p className={styles.bodyParagraph}>{detail.summary === "" ? DETAIL_COPY.noBody : detail.summary}</p>}
+      {blocks.length > 0 ? <RichText blocks={blocks} imageScope="body" /> : <p className={styles.bodyParagraph}>{detail.summary === "" ? DETAIL_COPY.noBody : detail.summary}</p>}
       {(kind === "mod" || kind === "modpack") && loaders.length > 0 && (
         <section className={styles.section}>
           <h3 className={styles.sectionTitle}>{DETAIL_COPY.loadersTitle}</h3>

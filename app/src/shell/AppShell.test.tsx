@@ -495,7 +495,7 @@ describe("外壳布局", () => {
     if (fire === null) throw new Error("外壳没有订阅文件拖放");
     const send: (event: WindowDropEvent) => void = fire;
     act(() => send({ type: "enter", content: { kind: "files", paths: ["D:\\pack.mrpack"] } }));
-    expect(document.querySelector('[role="status"][data-hint="modpack"]')?.textContent).toBe(DROP_COPY.modpackHint);
+    expect(document.querySelector('[role="status"][data-hint="import"]')?.textContent).toBe(DROP_COPY.importHint);
   });
 
   it("启动提示：启动后读一次，逐条以 warning 通知显示；重渲染不再读", async () => {
@@ -544,6 +544,7 @@ describe("外壳布局", () => {
     act(() => {
       pending = askPackGate({
         instanceId: "生存",
+        purpose: "launch",
         verdict: {
           kind: "blocked",
           cause: { kind: "revoked_project" },

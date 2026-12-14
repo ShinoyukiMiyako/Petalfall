@@ -330,6 +330,17 @@ describe("游戏目录", () => {
     expect((await getConfig()).game_dir).toBe(OFFICIAL);
   });
 
+  it("默认目录的名字跟着界面语言，切走后记下的也一样；另起的名字不变", async () => {
+    await setGameDirectory(OFFICIAL);
+    const names = async () => (await listGameDirectories()).map((d) => d.name);
+    await updateConfig({ language: "en-US" });
+    expect(await names()).toEqual(["Roaming", "Default directory"]);
+    await updateConfig({ language: "zh-TW" });
+    expect(await names()).toEqual(["Roaming", "預設目錄"]);
+    await addGameDirectory("生存专用", DEFAULT_DIR);
+    expect(await names()).toEqual(["Roaming", "生存专用"]);
+  });
+
   it("访问不到的目录说不上有几个版本：版本数为 null，不是 0；可达但没有 versions 的才是 0", async () => {
     await addGameDirectory("移动硬盘", "F:\\.minecraft");
     expect(await listGameDirectories()).toEqual([

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BlockedFileDto } from "../ipc/modpack";
+import { APP_NAME } from "../lib/app-info";
 import { taskFailureReason } from "./flows";
 
 function blocked(n: number): BlockedFileDto[] {
@@ -16,9 +17,9 @@ function blocked(n: number): BlockedFileDto[] {
 }
 
 describe("taskFailureReason", () => {
-  it("CurseForge 拒绝下载密钥：说明怎么换密钥，不露后端的地址与状态码", () => {
+  it("CurseForge 拒绝下载密钥：提示更新后可能恢复，不让玩家去设环境变量，也不露后端的地址与状态码", () => {
     expect(taskFailureReason({ code: "curseforge_key_rejected", message: "CurseForge 拒绝了下载密钥（HTTP 401）：https://edge.forgecdn.net/files/1/2/a.jar" })).toBe(
-      "CurseForge 拒绝了下载密钥。请在环境变量 PETALFALL_CURSEFORGE_API_KEY 中设置可用的密钥后重试",
+      `无法连接 CurseForge，更新${APP_NAME}后可能恢复`,
     );
   });
 

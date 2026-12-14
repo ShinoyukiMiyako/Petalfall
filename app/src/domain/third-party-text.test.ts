@@ -79,10 +79,13 @@ describe("第三方文字过滤", () => {
   });
 
   it("后端已遮的全角「＊」原样保留，不随规整折成半角", () => {
-    // 后端遮过之后前端不会再命中冒充字样，所以不标作者写的名称
-    expect(filterThirdParty(`${mask(2)}官方生存服`, "project_name")).toEqual(plainText(`${mask(2)}官方生存服`));
-    expect(filterThirdParty(`${mask(2)}ＡＴＭ１０`, "project_name")).toEqual(plainText(`${mask(2)}ATM10`));
-    expect(thirdPartyPlain(`${mask(9)} ${mask(2)}主服`, "project_name")).toBe(`${mask(9)} ${mask(2)}主服`);
+    expect(filterThirdParty(`${mask(2)}ＡＴＭ１０`, "project_name")).toMatchObject({ kind: "text", text: `${mask(2)}ATM10` });
+  });
+
+  it("后端已遮的名称同样标作者写的名称；作者自己写的单个全角星号不算遮过", () => {
+    expect(filterThirdParty(`${mask(2)}官方生存服`, "project_name")).toEqual({ ...plainText(`${mask(2)}官方生存服`), authored: true });
+    expect(thirdPartyPlain(`${mask(9)} ${mask(2)}主服`, "project_name")).toBe(`${mask(9)} ${mask(2)}主服（${THIRD_PARTY_COPY.authored}）`);
+    expect(filterThirdParty("＊生存服＊", "project_name")).toEqual(plainText("＊生存服＊"));
   });
 
   it("按码点截到上限，超出时末尾换成省略号；四字节的字只算一个", () => {
@@ -97,6 +100,32 @@ describe("第三方文字过滤", () => {
     expect(shown.text.endsWith(`${wide}…`)).toBe(true);
     expect(shown.truncated).toBe(true);
     expect(filterThirdParty("a".repeat(THIRD_PARTY_LIMITS.path + 1), "path")).toMatchObject({ kind: "text", truncated: true });
+  });
+
+  it("更新说明保留换行：行内空白合并，行首行尾的空白去掉，连续空行只留一行，判定照样按整段做", () => {
+    expect(filterThirdParty("  新增 helper\t 组件 \r\n\r\n\r\n\r\n- 修复进服崩溃\n", "notes")).toEqual(plainText("新增 helper 组件\n\n- 修复进服崩溃"));
+    // 任何一行出现登录地址或登录代码，整段隐藏
+    expect(filterThirdParty("更新后请访问\naka.ms/remoteconnect 领取", "notes")).toEqual({ kind: "hidden" });
+    expect(filterThirdParty("第一行\n输入代码 ABCD1234", "notes")).toEqual({ kind: "hidden" });
+    expect(filterThirdParty("与微软合作\n第二行", "notes")).toMatchObject({ text: `与${mask(2)}合作\n第二行`, authored: true });
+    expect(filterThirdParty("第一行\n按 Win+R 运行", "notes")).toMatchObject({ text: "第一行\n按 Win+R 运行", commandHint: true });
+    // 常用的中文全角标点不折成半角；句点、斜杠与字母照常折，拆开登录地址的写法照样认得
+    expect(filterThirdParty("冬季更新，内容如下：（共三项）！？；", "notes")).toEqual(plainText("冬季更新，内容如下：（共三项）！？；"));
+    expect(filterThirdParty("说明\n访问 ａｋａ．ｍｓ／ｘ", "notes")).toEqual({ kind: "hidden" });
+    // 其余字段仍把换行合成空格
+    expect(filterThirdParty("第一行\n第二行", "description")).toEqual(plainText("第一行 第二行"));
+  });
+
+  it("名称、简介、版本名与成员名同样保留常用的中文全角标点，文件名、路径与版本号照旧折成半角", () => {
+    const prose = "轻量，联机：（生存）！？；";
+    for (const field of ["project_name", "version_name", "mod_title", "member", "description"] as const) {
+      expect(filterThirdParty(prose, field), field).toEqual(plainText(prose));
+    }
+    for (const field of ["version", "file_name", "path"] as const) {
+      expect(filterThirdParty("整合包（正式版），附件：说明", field), field).toEqual(plainText("整合包(正式版),附件:说明"));
+    }
+    // 留着标点不影响判定：全角字母与句点照常折，登录地址照样认得
+    expect(filterThirdParty("领取：ａｋａ．ｍｓ／ｘ", "description")).toEqual({ kind: "hidden" });
   });
 });
 

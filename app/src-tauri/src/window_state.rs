@@ -13,10 +13,10 @@
 //!
 //! 最小尺寸以窗口配置为底，按界面缩放放大（见 [`crate::ui_scale`]）；摆位与运行中改缩放后的夹回都用放大后的值。
 //!
-//! 最大化不能在隐藏时交给 Tauri：tao 对隐藏的窗口最大化是先 `SW_MAXIMIZE`（显示并激活）再 `SW_HIDE`，前端
-//! 还没画第一帧，窗口就先闪一下底色，激活权也落到了别的窗口上。所以隐藏期间先把窗口撑到工作区大小，让前端
-//! 按最大化的尺寸排版；显示时（[`reveal`]）一次 `SetWindowPlacement(SW_SHOWMAXIMIZED)` 直接最大化地显示，
-//! 还原矩形同时设成记下的常态矩形。
+//! 最大化不在隐藏时交给 Tauri：tao 对隐藏的窗口只记下要最大化，到显示时才真的最大化，前端的首帧就会按常态的
+//! 尺寸排版，一显示又重排；先撑到工作区大小再交给它，还原矩形又成了工作区大小。所以隐藏期间先把窗口撑到
+//! 工作区大小，让前端按最大化的尺寸排版；显示时（[`reveal`]）一次 `SetWindowPlacement(SW_SHOWMAXIMIZED)`
+//! 直接最大化地显示，还原矩形同时设成记下的常态矩形。
 //!
 //! 窗口停止变化 [`WRITE_DELAY`] 后写一次，退出时再补一次（[`flush_on_exit`]）：只在退出时写的话，进程被
 //! 结束或崩溃就丢了这次的改动。
@@ -713,7 +713,7 @@ fn show_maximized(window: &WebviewWindow, normal: Rect) -> tauri::Result<()> {
     match native::show_maximized(window.hwnd()?, frame) {
         Ok(()) => Ok(()),
         Err(err) => {
-            // 退回 Tauri 的最大化：会闪一下、还原矩形是工作区大小，但窗口照样最大化地出来
+            // 退回 Tauri 的最大化：还原矩形是工作区大小，但随后显示时窗口照样最大化地出来
             tracing::error!(error = %err, ?normal, "直接最大化地显示主窗口失败，改由 Tauri 最大化");
             window.maximize()
         }

@@ -43,6 +43,7 @@ import {
   GAME_DIR_COPY,
   ISOLATION_COPY,
   ISOLATION_OPTIONS,
+  isolationConfirmBody,
   KEEP_PER_WORLD_OPTIONS,
   LOAD_COPY,
   MAX_TOTAL_GB_OPTIONS,
@@ -51,12 +52,13 @@ import {
   RECOMMENDED_ISOLATION,
   WORLD_BACKUP_COPY,
 } from "../copy";
-import { overAvailable, unrecorded } from "../game-model";
+import { isolationLeavers, isolationMovers, overAvailable, sharedSavesPath, unrecorded } from "../game-model";
 import { InstanceStack } from "../InstanceStack";
 import { LauncherSettingsEntry } from "../LauncherSettingsModal";
 import { useLoadedSettings } from "../SettingsGate";
 import { useSettingWrite, type SettingWrite } from "../write";
 import s from "../settings.module.css";
+import { DiskUsageCard } from "./DiskUsage";
 import { HiddenVersionsCard } from "./HiddenVersions";
 
 type Isolation = Settings["isolationPolicy"];
@@ -217,7 +219,21 @@ function isolationOption(value: Isolation) {
 function IsolationCard() {
   const settings = useLoadedSettings();
   const actions = useLauncherActions();
+  const instances = useLauncherSelector((s) => s.instances);
+  const { confirm } = useShell();
   const write = useSettingWrite(settings.isolationPolicy, ISOLATION_COPY.setting, (isolationPolicy: Isolation) => actions.updateSettings({ isolationPolicy }));
+  // 一次影响一批实例，不替它们搬存档：有实例会因此看不到共用的存档，或换回共用目录、自己文件夹里的设置不再生效时先说清，确认了才改
+  const change = (next: Isolation) => {
+    const isolated = isolationMovers(instances, next).length;
+    const shared = isolationLeavers(instances, write.value, next).length;
+    if (isolated === 0 && shared === 0) {
+      write.set(next);
+      return;
+    }
+    void confirm({ title: ISOLATION_COPY.confirmTitle, body: isolationConfirmBody(isolated, shared, sharedSavesPath(settings.gameDir)), confirmLabel: ISOLATION_COPY.confirmLabel }).then((ok) => {
+      if (ok) write.set(next);
+    });
+  };
   return (
     <Card>
       <CardHeader title={ISOLATION_COPY.title} subtitle={isolationOption(write.value).desc} icon="layers" />
@@ -227,7 +243,7 @@ function IsolationCard() {
           size="sm"
           ariaLabel={ISOLATION_COPY.setting}
           value={write.value}
-          onChange={write.set}
+          onChange={change}
           options={ISOLATION_OPTIONS.map((o) => ({
             value: o.value,
             label: o.label,
@@ -573,6 +589,7 @@ export function GameSection() {
       <NewInstanceCard />
       <GameDirectoryCard />
       <HiddenVersionsCard />
+      <DiskUsageCard />
       <WorldBackupCard />
     </>
   );

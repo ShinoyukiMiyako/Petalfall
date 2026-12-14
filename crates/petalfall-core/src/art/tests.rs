@@ -1024,6 +1024,155 @@ async fn thumbs_are_limited_to_known_hosts_and_served_from_cache() {
     }
 }
 
+/// 介绍配图：名单外的主机也下，落进缩略图缓存、经 `/thumb/` 取；SVG 这类认不出的格式不落盘；名单外的 http 不下。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn body_images_from_any_host_share_the_thumb_cache() {
+    let fx = fixture();
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(url_path("/shot.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(png(4, 4, |_, _| PINK)))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(url_path("/badge.svg"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string(r#"<svg xmlns="http://www.w3.org/2000/svg"></svg>"#),
+        )
+        .mount(&server)
+        .await;
+    let net = BodyImageNet::local(petalfall_base::http::build_guarded_client(true).unwrap());
+
+    let shot = format!("{}/shot.png", server.uri());
+    let key = fx.service.body_image_register(&shot, &net).await.unwrap();
+    assert_eq!(key, remote::sha1_hex(shot.as_bytes()));
+    match fx.service.respond(&format!("/thumb/{key}"), None).await {
+        TexResponse::Found { content_type, .. } => assert_eq!(content_type, "image/png"),
+        other => panic!("期望 200，得到 {other:?}"),
+    }
+
+    let badge = format!("{}/badge.svg", server.uri());
+    let err = fx
+        .service
+        .body_image_register(&badge, &net)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ThumbError::NotImage { .. }), "{err:?}");
+    let badge_key = remote::sha1_hex(badge.as_bytes());
+    assert!(!fx.cache.join("thumbs").join(&badge_key).exists());
+    assert!(matches!(
+        fx.service
+            .respond(&format!("/thumb/{badge_key}"), None)
+            .await,
+        TexResponse::NotFound(_)
+    ));
+
+    // 生产的规矩：名单外只认 https，不发请求
+    let strict = BodyImageNet::new(
+        petalfall_base::http::build_guarded_client(false).unwrap(),
+        petalfall_base::dns_fallback::DnsFallback::default(),
+    );
+    let err = fx
+        .service
+        .body_image_register("http://i.imgur.com/a.png", &strict)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            ThumbError::Refused {
+                reason: petalfall_base::net_guard::HostRefusal::Scheme { .. },
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+
+    // 名单内的主机照缩略图登记：缓存里有就不联网
+    let listed = "http://media.forgecdn.net/attachments/1/2/a.png";
+    let listed_key = remote::sha1_hex(listed.as_bytes());
+    std::fs::write(
+        fx.cache.join("thumbs").join(&listed_key),
+        png(4, 4, |_, _| PINK),
+    )
+    .unwrap();
+    assert_eq!(
+        fx.service
+            .body_image_register(listed, &strict)
+            .await
+            .unwrap(),
+        listed_key
+    );
+}
+
+/// 文件不大、像素却多的图不落缓存：宽或高超过上限的报 TooManyPixels（GIF 按逻辑屏幕的宽高认），图片头读不出宽高的
+/// 按认不出的图片报；正好到上限的照收。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn thumbs_wider_or_taller_than_the_cap_are_not_cached() {
+    let fx = fixture();
+    let server = MockServer::start().await;
+    let side = remote::THUMB_MAX_SIDE;
+    let mut gif = b"GIF89a".to_vec();
+    gif.extend(9000u16.to_le_bytes());
+    gif.extend(2u16.to_le_bytes());
+    gif.extend([0u8; 16]);
+    let mut broken_png = png(1, 1, |_, _| PINK);
+    broken_png.truncate(12);
+    for (route, body) in [
+        ("/edge.png", png(side, 1, |_, _| PINK)),
+        ("/wide.png", png(side + 1, 1, |_, _| PINK)),
+        ("/tall.png", png(1, side + 1, |_, _| PINK)),
+        ("/wide.gif", gif),
+        ("/broken.png", broken_png),
+    ] {
+        Mock::given(method("GET"))
+            .and(url_path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+            .mount(&server)
+            .await;
+    }
+    let net = BodyImageNet::local(petalfall_base::http::build_guarded_client(true).unwrap());
+    let url = |route: &str| format!("{}{route}", server.uri());
+
+    let edge = url("/edge.png");
+    assert_eq!(
+        fx.service.body_image_register(&edge, &net).await.unwrap(),
+        remote::sha1_hex(edge.as_bytes())
+    );
+
+    for (route, expected) in [
+        ("/wide.png", (side + 1, 1)),
+        ("/tall.png", (1, side + 1)),
+        ("/wide.gif", (9000, 2)),
+    ] {
+        let image = url(route);
+        let err = fx
+            .service
+            .body_image_register(&image, &net)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                ThumbError::TooManyPixels { width, height, limit, .. }
+                    if (*width, *height) == expected && *limit == side
+            ),
+            "{route}：{err:?}"
+        );
+        let key = remote::sha1_hex(image.as_bytes());
+        assert!(!fx.cache.join("thumbs").join(key).exists(), "{route}");
+    }
+
+    let broken = url("/broken.png");
+    let err = fx
+        .service
+        .body_image_register(&broken, &net)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ThumbError::NotImage { .. }), "{err:?}");
+}
+
 #[tokio::test]
 async fn cover_images_are_served_only_after_registration() {
     let fx = fixture();
@@ -1078,6 +1227,35 @@ async fn cover_images_are_served_only_after_registration() {
     ));
     assert!(matches!(
         fx.service.respond("/cover/../settings.json", None).await,
+        TexResponse::BadRequest(_)
+    ));
+}
+
+/// 资源包图标按字节登记：键是内容的 SHA-1，登记前与不是图片的都取不到；路径不是键的形状直接拒绝。
+#[tokio::test]
+async fn pack_icons_are_served_from_memory_after_registration() {
+    let fx = fixture();
+    let pixels = png(8, 8, |_, _| PINK);
+    let key = remote::sha1_hex(&pixels);
+    assert!(matches!(
+        fx.service.respond(&format!("/pack/{key}"), None).await,
+        TexResponse::NotFound(_)
+    ));
+    assert_eq!(fx.service.register_pack_icon(pixels.clone()), key);
+    match fx.service.respond(&format!("/pack/{key}"), None).await {
+        TexResponse::Found { content_type, body } => {
+            assert_eq!(content_type, "image/png");
+            assert_eq!(body.as_ref(), &pixels);
+        }
+        other => panic!("期望 200，得到 {other:?}"),
+    }
+    let text = fx.service.register_pack_icon(b"not an image".to_vec());
+    assert!(matches!(
+        fx.service.respond(&format!("/pack/{text}"), None).await,
+        TexResponse::Failed(_)
+    ));
+    assert!(matches!(
+        fx.service.respond("/pack/../options.txt", None).await,
         TexResponse::BadRequest(_)
     ));
 }

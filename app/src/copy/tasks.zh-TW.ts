@@ -6,12 +6,13 @@ import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
 import { joinMixed } from "./common";
 import { SETTINGS_SECTION_LABEL } from "./common.zh-TW";
-import { versionWithKnownLoader, versionWithLoader } from "./loader-version";
+import { optifineLabel, versionWithKnownLoader, versionWithLoader } from "./loader-version";
 import type * as zh from "./tasks.zh-CN";
 
 export const TASK_STATUS_LABEL = {
   queued: "排隊中",
   running: "下載中",
+  paused: "已暫停",
   done: "已完成",
   failed: "失敗",
   cancelled: "已取消",
@@ -23,6 +24,8 @@ export const LOCAL_RUNNING_LABEL = {
   world_restore: "還原中",
   instance_move: "移動中",
   instance_clone: "複製中",
+  world_import: "匯入中",
+  world_copy: "複製中",
 } satisfies Copy<typeof zh.LOCAL_RUNNING_LABEL>;
 
 export const TASK_KIND_LABEL = {
@@ -41,13 +44,15 @@ export const TASK_KIND_LABEL = {
   instance_move: "移動",
   instance_clone: "複製",
   instance_upgrade: "升級",
+  world_import: "存檔",
+  world_copy: "存檔",
 } satisfies Copy<typeof zh.TASK_KIND_LABEL>;
 
 /** 任务详情里写实例名的写法。改名时 tasks.ts 的 renamedDetail 靠这对引号认出句子里的实例名，换写法要连那边一起改。 */
 const instanceMention = (name: string): string => `「${name}」`;
 
 export const TASK_TEXT = {
-  createTitle: (mcVersion, loader, loaderVersion) => `安裝 ${versionWithLoader(mcVersion, loader, loaderVersion, " + ")}`,
+  createTitle: (mcVersion, loader, loaderVersion, optifine) => `安裝 ${versionWithLoader(mcVersion, loader, loaderVersion, " + ")}${optifine === null ? "" : ` + ${optifineLabel(optifine)}`}`,
   createDetail: (name) => `新實例${instanceMention(name)}`,
   modpackTitle: (name) => `匯入整合包 ${name}`,
   subscribeTitle: (name) => `訂閱整合包 ${name}`,
@@ -56,15 +61,19 @@ export const TASK_TEXT = {
   modpackRollbackTitle: (pack) => `回復整合包 ${pack}`,
   modpackResumeTitle: (pack) => `繼續整合包 ${pack} 中斷的操作`,
   modpackRevertTitle: (pack) => `回到整合包 ${pack} 中斷前的版本`,
+  modpackAdoptTitle: (pack) => `改用整合包 ${pack} 的設定檔`,
+  modpackAdoptDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
   modpackUpdateDetail: (from, to, instance) => `${from} → ${to} · ${instanceMention(instance)}`,
   repairTitle: (name) => `補齊「${name}」的遊戲檔案`,
   reinstallLoaderTitle: (name) => `重新安裝「${name}」的載入器`,
-  repairDetail: (mcVersion, loader, loaderVersion) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
+  repairDetail: (mcVersion, loader, loaderVersion, optifine) => `${versionWithKnownLoader(mcVersion, loader, loaderVersion)}${optifine === null ? "" : ` · ${optifineLabel(optifine)}`}`,
   repairDetailUnknown: "無法讀取遊戲版本",
   installTitle: (name) => `安裝 ${name}`,
   installDetail: (instance, dependencies) => (dependencies > 0 ? `到${instanceMention(instance)}，含 ${dependencies} 個前置` : `到${instanceMention(instance)}`),
+  installWorldDetail: (instance, world) => `到${instanceMention(instance)} · 存檔 ${world}`,
   updateTitle: (modName) => `更新 ${modName}`,
   updateDetail: (from, to, instance) => `${from} → ${to} · ${instanceMention(instance)}`,
+  switchTitle: (modName) => `變更 ${modName} 的版本`,
   updateAllTitle: (count) => `更新 ${count} 個模組`,
   updateAllDetail: instanceMention,
   updateDetailWithDeps: (detail, deps) => `${detail} · ${deps}`,
@@ -73,11 +82,22 @@ export const TASK_TEXT = {
   depRepairTitle: "安裝缺少的前置",
   depRepairDetail: (instance, count) => `為${instanceMention(instance)}中的 ${count} 個模組安裝缺少的前置`,
   javaTitle: (major) => `下載 Java ${major}`,
+  saveTitle: (name) => `下載 ${name}`,
+  saveDetail: (folder) => `儲存到 ${folder}`,
   javaDetailPending: "Mojang 執行環境 · 手動",
   javaDetail: (version) => `Mojang ${version} · 手動`,
+  javaUpdateTitle: (major) => `更新 Java ${major}`,
+  javaUpdateDetailPending: "Mojang 執行環境 · 更新",
+  javaUpdatedDetail: (version) => `Mojang ${version} · 已更新`,
+  javaUpdateDeferredDetail: (version) => `Mojang ${version} · 等待取代`,
+  javaCurrentDetail: (version) => `Mojang ${version} · 已是最新版本`,
   backupTitle: (world) => `備份「${world}」`,
   exportWorldTitle: (world) => `匯出「${world}」`,
   restoreTitle: (world) => `還原「${world}」`,
+  importWorldsTitle: (names) => (names.length === 1 ? `匯入存檔「${names[0]}」` : `匯入 ${names.length} 個存檔`),
+  copyWorldsTitle: (names) => (names.length === 1 ? `複製「${names[0]}」` : `複製 ${names.length} 個存檔`),
+  copyWorldsDetail: (from, to) => (from === to ? instanceMention(from) : `${instanceMention(from)} → ${instanceMention(to)}`),
+  switchIsolationTitle: "切換版本隔離",
   backupDetail: instanceMention,
   exportTitle: (name) => `匯出整合包 ${name}`,
   exportDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
@@ -87,12 +107,14 @@ export const TASK_TEXT = {
   cloneDetail: (newName) => `新實例${instanceMention(newName)}`,
   upgradeTitle: (instance) => `升級${instanceMention(instance)}`,
   upgradeDetail: (mcVersion, loader, loaderVersion) => `升級到 ${versionWithKnownLoader(mcVersion, loader, loaderVersion)}`,
+  addLoaderTitle: (instance, loader) => `為${instanceMention(instance)}安裝 ${loader}`,
+  addLoaderDetail: (mcVersion, loader, loaderVersion) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
   queuePosition: (n) => `排隊中 · 第 ${n} 位`,
   attempt: (k) => `第 ${k} 次嘗試`,
 } satisfies Copy<typeof zh.TASK_TEXT>;
 
 export const FOREIGN_TASK_TEXT = {
-  title: (launcher, name) => `從 ${launcher} 匯入 ${name}`,
+  title: (launcher, name) => `${joinMixed("從", launcher, "匯入")} ${name}`,
   detail: (mcVersion, loader) => `${mcVersion} · ${loader}`,
 } satisfies Copy<typeof zh.FOREIGN_TASK_TEXT>;
 
@@ -107,6 +129,8 @@ export const INSTALL_PHASE_LABEL = {
   loader_installer: "下載載入器安裝程式",
   loader_libraries: "下載載入器的程式庫",
   loader_processors: "執行載入器安裝程式",
+  optifine_download: "下載 OptiFine",
+  optifine_patch: "安裝 OptiFine",
   verify: "驗證遊戲檔案",
   template: "沿用預設設定",
   modpack_download: "下載整合包",
@@ -123,16 +147,18 @@ export const INSTALL_PHASE_LABEL = {
   export_verify: "驗證匯出的整合包",
   restore_verify: "驗證備份",
   restore_extract: "解壓縮備份",
-  restore_commit: "以還原出的存檔取代原存檔",
+  restore_commit: "放入還原出的存檔",
   modpack_sync_plan: "核對整合包的新版本",
   modpack_sync_fetch: "下載新版本的檔案",
   modpack_sync_apply: "取代實例中的檔案",
   modpack_sync_restore: "換回上一版的檔案",
   modpack_sync_resume: "處理上次中斷的更新",
+  modpack_sync_adopt: "取出整合包中的設定檔",
   foreign_read: "讀取實例資訊",
   foreign_copy: "複製實例檔案",
   clone_copy: "複製實例檔案",
   clone_commit: "建立新實例",
+  upgrade_carry: "複製存檔與設定",
   upgrade_backup: "備份存檔",
   upgrade_mods: "更新模組",
 } satisfies Copy<typeof zh.INSTALL_PHASE_LABEL>;
@@ -209,6 +235,12 @@ export const UPGRADE_BLOCKER = {
   same_as_current: "目標與目前版本相同",
 } satisfies Copy<typeof zh.UPGRADE_BLOCKER>;
 
+export const ADD_LOADER_BLOCKER = {
+  not_isolated: "此實例未開啟版本隔離，模組與存檔和其他實例共用，無法單獨安裝載入器",
+  has_dependents: (dependents) => `實例${namedList(dependents, dependents.length)}依賴此實例，無法安裝載入器`,
+  external_loader: (name) => `已安裝 ${name}，無法再安裝其他載入器`,
+} satisfies Copy<typeof zh.ADD_LOADER_BLOCKER>;
+
 export const FAILURE_REASON = {
   interrupted: `${APP_NAME_ZH_TW}關閉時中斷`,
   moveInterrupted: `${APP_NAME_ZH_TW}關閉時中斷，重新開啟時已自動完成收尾：實例已在目標遊戲目錄，或仍在原處`,
@@ -218,7 +250,7 @@ export const FAILURE_REASON = {
   hashMismatch: "下載的檔案與官方記錄不一致",
   unsafePath: "版本檔案中有指向遊戲目錄以外的路徑，已拒絕寫入",
   modFileUnsupported: "要安裝的檔案不是 .jar，此版本只支援 .jar 格式的模組",
-  curseforgeKeyRejected: "CurseForge 拒絕了下載金鑰。請在環境變數 PETALFALL_CURSEFORGE_API_KEY 中設定可用的金鑰後重試",
+  curseforgeKeyRejected: `無法連線到 CurseForge，更新${APP_NAME_ZH_TW}後可能恢復`,
   curseforgeKeyMissing: "部分檔案只能從 CurseForge 下載。請先設定環境變數 PETALFALL_CURSEFORGE_API_KEY",
   blockedFiles: (count) => `有 ${count} 個檔案需要到 CurseForge 網頁手動下載`,
   unsupportedCompression: "整合包使用了不支援的壓縮方式。請使用整合包作者發布的原始檔案重試",
@@ -277,6 +309,16 @@ export const UPGRADED_MODS = {
 
 export const MIXED_REASONS = "原因各不相同" satisfies Copy<typeof zh.MIXED_REASONS>;
 
+export const PACK_LANDED = {
+  resourcePackActive: "此資源包已啟用",
+  resourcePackIdle: "請在實例的「資源」分頁中啟用",
+  shaderActive: (instance) => `「${instance}」目前使用此光影`,
+  shaderIdle: (instance) => `已放入「${instance}」，請進入遊戲後在光影清單中選擇`,
+  datapack: (world) => `已放入存檔「${world}」`,
+  datapackNoWorld: "此實例尚無存檔。建立新世界時，請在「資料包」中選擇此資料包",
+  withReplaced: (state) => `${state}。舊檔案已移至資源回收筒`,
+} satisfies Copy<typeof zh.PACK_LANDED>;
+
 const SEE_DOWNLOADS = "進度請見下載任務";
 
 const backupSizeLine = (size: number, pruned: number): string => (pruned > 0 ? `${formatBytes(size)} · 已清理 ${pruned} 份舊的自動備份` : formatBytes(size));
@@ -290,25 +332,31 @@ export const TASK_TOAST = {
   repaired: (name) => ({ title: `「${name}」已修復` }),
   modpackUpdated: (instance, version) => ({ title: "整合包已更新", body: `「${instance}」已更新到 ${version}` }),
   modpackRolledBack: (instance, version) => ({ title: "整合包已回復", body: `「${instance}」已回到 ${version}` }),
+  modpackAdopted: (instance, version) => ({ title: "已改用整合包的設定檔", body: `「${instance}」已改用 ${version} 中的設定檔` }),
   modpackBodyWithUnlinked: (body, unlinked) => `${body}；${unlinked}`,
   loaderReinstalled: (name) => ({ title: `「${name}」的載入器已重新安裝` }),
   installFinishedBeforeInterrupt: (name) => ({ title: `「${name}」已安裝完成` }),
-  modInstalled: (mod, dependencies, instance) => ({
+  modInstalled: (mod, dependencies, kept, instance) => ({
     title: dependencies > 0 ? `已安裝 ${mod} 及 ${dependencies} 個前置` : `已安裝 ${mod}`,
-    body: `安裝到「${instance}」`,
+    body: kept > 0 ? `安裝到「${instance}」，已保留實例中現有的 ${kept} 個前置` : `安裝到「${instance}」`,
   }),
   modUpdated: (mod, instance) => ({ title: `已更新 ${mod}`, body: `「${instance}」· 舊版本已保留，可以回復` }),
   modsUpdated: (count, instance) => ({ title: `已更新 ${count} 個模組`, body: `「${instance}」· 舊版本已保留，可以回復` }),
+  modSwitched: (mod, version, instance) => ({ title: `已將 ${mod} 變更為 ${version}`, body: `「${instance}」· 原版本已保留，可以回復` }),
+  modSwitchedBehind: (mod, version, instance) => ({ title: `已將 ${mod} 變更為 ${version}`, body: `「${instance}」· 檢查更新時仍將提示較新的版本` }),
   updateDepsSkipped: (instance, notes) => ({ title: `「${instance}」有 ${notes.length} 個前置需要注意`, body: notes.join("；") }),
   modsAlreadyLatest: (instance) => ({ title: ALL_MODS_LATEST, body: `「${instance}」` }),
-  resourcePack: (name) => ({ title: `已安裝資源包 ${name}`, body: "請進入遊戲後在「選項 > 資源包」中啟用" }),
-  shader: (name, instance) => ({ title: `已安裝光影 ${name}`, body: `已設為「${instance}」目前使用的光影` }),
-  datapack: (name, world) => ({
-    title: `已安裝資料包 ${name}`,
-    body: world === null ? "此實例尚無存檔。建立新世界時，請在「資料包」中選擇此資料包" : `已放入存檔「${world}」`,
-  }),
+  resourcePack: (name, body) => ({ title: `已安裝資源包 ${name}`, body }),
+  resourcePackUpdated: (name, body) => ({ title: `已更新資源包 ${name}`, body }),
+  shader: (name, body) => ({ title: `已安裝光影 ${name}`, body }),
+  shaderUpdated: (name, body) => ({ title: `已更新光影 ${name}`, body }),
+  datapack: (name, body) => ({ title: `已安裝資料包 ${name}`, body }),
+  datapackUpdated: (name, body) => ({ title: `已更新資料包 ${name}`, body }),
   java: (major) => ({ title: `Java ${major} 已就緒`, body: "需要此 Java 的實例將自動使用" }),
   javaPinned: (major, instance) => ({ title: `Java ${major} 已就緒`, body: `「${instance}」將在下次啟動時使用` }),
+  javaUpdated: (major, version) => ({ title: `Java ${major} 已更新至 ${version}` }),
+  javaUpdateDeferred: (major, version) => ({ title: `Java ${major} 正在使用中，暫未更新`, body: `新版本 ${version} 已下載，將在下次更新時取代` }),
+  javaCurrent: (major) => ({ title: `Java ${major} 已是最新版本` }),
   javaElsewhere: (major, instance, dir) => ({ title: `Java ${major} 已就緒`, body: `「${instance}」位於遊戲目錄 ${dir}，請切換回該目錄後啟動` }),
   javaNotPinned: (major, instance, dir) => ({
     title: `Java ${major} 已就緒`,
@@ -316,7 +364,7 @@ export const TASK_TOAST = {
   }),
   finished: (title) => ({ title: `已完成：${title}` }),
   failed: (title, reason) => ({ title: `下載失敗：${title}`, body: reason }),
-  repairFailed: (title, reason) => ({ title: `${title}失敗`, body: reason }),
+  repairFailed: (title, reason) => ({ title: joinMixed(title, "失敗"), body: reason }),
   importFailed: (instance, reason) => ({ title: `匯入「${instance}」失敗`, body: reason }),
   exportStarted: (name) => ({ title: `已開始匯出「${name}」`, body: SEE_DOWNLOADS }),
   exported: (name, bundled) =>
@@ -333,14 +381,18 @@ export const TASK_TOAST = {
   cloneStarted: (instance) => ({ title: `已開始複製「${instance}」`, body: SEE_DOWNLOADS }),
   cloned: (newName) => ({ title: `已複製為「${newName}」`, body: "新實例已加入實例庫" }),
   upgradeStarted: (instance) => ({ title: `已開始升級「${instance}」`, body: SEE_DOWNLOADS }),
+  loaderStarted: (instance, loader) => ({ title: `已開始為「${instance}」安裝 ${loader}`, body: SEE_DOWNLOADS }),
+  loaderAdded: (instance, loader, version) => ({ title: `「${instance}」已安裝 ${loader} ${version}` }),
+  findModsAction: "前往探索",
   upgraded: (instance, to, body) => ({ title: `「${instance}」已升級到 ${to}`, body }),
   reverted: (instance) => ({
     title: `已將「${instance}」回復至升級前`,
-    body: "遊戲版本、載入器與模組已回到升級前的狀態。存檔未變動，如需還原，請在存檔備份中選擇升級前的備份。",
+    body: "遊戲版本、載入器與模組已回到升級前的狀態。存檔未變動，如需還原，請在存檔備份中選擇升級前的備份",
   }),
   switchAction: "切換過去",
   failedMany: (count, body) => ({ title: `${count} 個下載失敗`, body }),
   cancelled: (title) => ({ title: `已取消：${title}` }),
+  cancelledKeeping: (title) => ({ title: `已取消：${title}`, body: "已下載的檔案將保留 7 天，期間再次安裝此整合包時無需重新下載" }),
   worldFailed: (title, reason) => ({ title: `${title}失敗`, body: reason }),
   backupStarted: (world) => ({ title: `已開始備份「${world}」`, body: SEE_DOWNLOADS }),
   worldBackedUp: (world, size, pruned) => ({ title: `已備份「${world}」`, body: backupSizeLine(size, pruned) }),
@@ -349,7 +401,20 @@ export const TASK_TOAST = {
     body: `${backupSizeLine(size, pruned)} · 備份位於遊戲目錄 ${dir}，請切換回該目錄後檢視`,
   }),
   worldExported: (world, path) => ({ title: `已匯出「${world}」`, body: path }),
+  saveEnqueued: (name, folder) => ({ title: `已加入下載佇列：${name}`, body: `儲存到 ${folder}` }),
+  saved: (file, path) => ({ title: `已儲存「${file}」`, body: path }),
   worldRestored: (world, previousInRecycleBin) => (previousInRecycleBin ? { title: `已還原「${world}」`, body: "原存檔已移至資源回收筒" } : { title: `已還原「${world}」` }),
+  worldRestoredAs: (world, dir) => ({ title: `已還原「${world}」`, body: `與現有存檔同名，已另存為「${dir}」` }),
+  worldsImported: (names) => ({ title: names.length === 1 ? `已匯入存檔「${names[0]}」` : `已匯入 ${names.length} 個存檔` }),
+  worldsCopied: (names, target) => {
+    const title = names.length === 1 ? `已複製「${names[0]}」` : `已複製 ${names.length} 個存檔`;
+    return target === null ? { title } : { title, body: `已複製到「${target}」` };
+  },
+  isolationSwitched: (names) => {
+    const title = "已切換版本隔離";
+    if (names.length === 0) return { title };
+    return { title, body: names.length === 1 ? `已複製「${names[0]}」` : `已複製 ${names.length} 個存檔` };
+  },
   viewBackupsAction: "檢視備份",
   openContainingAction: "開啟所在資料夾",
   duplicate: (name) => ({ title: `${name} 已在下載佇列中` }),
@@ -362,7 +427,9 @@ export const TASK_TOAST = {
     title: `已加入下載佇列：${name}`,
     body: instances.length === 1 ? `安裝到「${instances[0]}」` : `安裝到 ${instances.length} 個實例，${SEE_DOWNLOADS}`,
   }),
+  enqueuedWorlds: (name, worlds) => ({ title: `已加入下載佇列：${name}`, body: `安裝到 ${worlds} 個存檔，${SEE_DOWNLOADS}` }),
   launchAction: "啟動",
+  lockVersionAction: "鎖定此版本",
   revealAction: "開啟所在資料夾",
   retryAction: "重試",
   viewAction: "檢視",

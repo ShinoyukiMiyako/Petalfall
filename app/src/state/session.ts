@@ -141,7 +141,10 @@ export function applyPhase(
   if (event.taskId !== session.taskId || !isLoadingPhase(session.phase)) return session;
   if (event.phase === "running") return toRunning(session, now);
   const stageIndex = Math.max(session.stageIndex, event.stageIndex);
-  const download = event.download === null ? session.download : event.download;
+  // 下载阶段之前也会下载（启动前命令要等它执行完、本机又缺 Java 时，Java 在校验游戏文件那一步下载），那份进度离开那一步就作废：
+  // 带进下载阶段的话，下载阶段一开始的进度、文件数与速度都是 Java 的。下载阶段的那份留着，过了下载阶段，阶段清单的下载行靠它分辨下载过没有
+  const stale = stageIndex > session.stageIndex && session.stageIndex < DOWNLOAD_STAGE;
+  const download = event.download !== null ? event.download : stale ? null : session.download;
   const phase: SessionPhase = stageIndex < DOWNLOAD_STAGE ? "preparing" : stageIndex === DOWNLOAD_STAGE ? "downloading" : "launching";
   return {
     ...session,

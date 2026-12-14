@@ -1,11 +1,12 @@
 // 头图菜单、设置页「实例管理」与崩溃页共用的一组实例操作：重命名、固定、打开文件夹、导出整合包、移到别的游戏目录、复制、
-// 升级游戏版本、补全与删除。
+// 升级游戏版本、补全、删除与创建桌面快捷方式。
 // 几处入口的锁定判断与反馈都从这里出，保证完全一致（删除确认与实例库共用 delete.tsx）。动作一律经外层统一错误处理执行。
 
 import { ACTION_ERROR, LAUNCH_COPY, lockReason } from "../../copy/flows";
+import { SHORTCUT_COPY } from "../../copy/shortcut";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf, type InstanceLocks } from "../../domain/instance-locks";
-import { instanceNameError, repairExit, repairRefusal } from "../../domain/rules";
+import { instanceNameError, instanceNameNote, repairExit, repairRefusal } from "../../domain/rules";
 import { useRunner } from "../../shell/useRunner";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { activeSession } from "../../state/selectors";
@@ -19,7 +20,7 @@ import { PUBLISH_LOCK_REASON } from "./publish-copy";
 export type FolderTarget = Parameters<LauncherActions["openFolder"]>[0];
 
 /** 打开前后端要先占住实例（缺了要建出来）的工作子目录；实例文件夹本身与单个存档只是定位，不占。 */
-const WORK_FOLDERS: ReadonlySet<FolderTarget> = new Set<FolderTarget>(["mods", "saves", "resourcepacks", "shaderpacks", "logs", "session_logs", "screenshots"]);
+const WORK_FOLDERS: ReadonlySet<FolderTarget> = new Set<FolderTarget>(["mods", "saves", "resourcepacks", "shaderpacks", "logs", "session_logs", "screenshots", "world_datapacks"]);
 
 export interface InstanceOps {
   locks: InstanceLocks;
@@ -29,6 +30,8 @@ export interface InstanceOps {
   installing: boolean;
   /** 校验新名字；与当前名字相同（只改大小写也算不同）时为 null。 */
   nameError(name: string): string | null;
+  /** 新名字能用但有条件时的提示（见 rules 的 instanceNameNote）；没有为 null。 */
+  nameNote(name: string): string | null;
   /** 成功返回 true；失败已由统一错误处理报告。 */
   rename(name: string): Promise<boolean>;
   togglePin(): void;
@@ -49,8 +52,14 @@ export interface InstanceOps {
   cloneReason: string | undefined;
   /** 此刻不能升级游戏版本（或回滚升级）的原因；能升级为 undefined。菜单项、升级弹窗与回滚确认框的主按钮共用它。 */
   upgradeReason: string | undefined;
+  /** 实例上的活动挡着安装加载器的原因；没挡着为 undefined。入口按钮与弹窗的确认键再经 addLoaderReason 补上游戏版本那一条。 */
+  addLoaderLockReason: string | undefined;
   /** 此刻不能补全的原因；能补全为 undefined。头图菜单、概览横幅、设置页与崩溃页的补全入口共用它。 */
   repairReason: string | undefined;
+  /** 此刻不能创建桌面快捷方式的原因；能创建为 undefined。 */
+  shortcutReason: string | undefined;
+  /** 在桌面创建双击即启动此实例的快捷方式。 */
+  createShortcut(): void;
   /**
    * 此刻不能更新或回滚整合包的原因；能做为 undefined。整合包卡的更新、回到上一版、继续完成与回到中断前的版本，
    * 以及差异摘要与回滚确认的主按钮共用它。跟随级别与清除备份只写记录，用 settingsReason。
@@ -136,10 +145,19 @@ export function cloneReason(inst: InstanceSummary, locks: InstanceLocks): string
  * 占位项的目录还没落盘；损坏的实例后端按未就绪拦下。
  */
 export function upgradeReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
-  if (inst.placeholder) return LOCK_REASON.upgrade.placeholder;
-  const locked = lockReason(locks.upgrade, "upgrade");
+  return upgradeTaskReason(inst, locks, "upgrade");
+}
+
+/** 为原版实例安装加载器：底下就是升级任务，挡它的与升级完全相同，只是原因说的是安装加载器。 */
+export function addLoaderLockReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
+  return upgradeTaskReason(inst, locks, "addLoader");
+}
+
+function upgradeTaskReason(inst: InstanceSummary, locks: InstanceLocks, kind: "upgrade" | "addLoader"): string | undefined {
+  if (inst.placeholder) return LOCK_REASON[kind].placeholder;
+  const locked = lockReason(locks.upgrade, kind);
   if (locked !== undefined) return locked;
-  return inst.status === "broken" ? brokenBlockReason(inst, LOCK_REASON.upgrade.broken) : undefined;
+  return inst.status === "broken" ? brokenBlockReason(inst, LOCK_REASON[kind].broken) : undefined;
 }
 
 /**
@@ -149,6 +167,14 @@ export function upgradeReason(inst: InstanceSummary, locks: InstanceLocks): stri
 export function repairReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
   const refusal = repairRefusal(inst);
   return refusal === null ? lockReason(locks.repair, "repair") : refusal;
+}
+
+/**
+ * 桌面快捷方式只记下实例名与游戏目录，不碰实例目录：游戏、安装、损坏都不挡，启动时再照常拦截。占位项的目录可能还没建，后端会报实例不存在。
+ * 实例库卡片的菜单与头图菜单共用。
+ */
+export function shortcutReason(inst: Pick<InstanceSummary, "placeholder">): string | undefined {
+  return inst.placeholder ? SHORTCUT_COPY.placeholder : undefined;
 }
 
 /**
@@ -173,7 +199,8 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
   const work = workLock(installing, inst.activity);
   const name = inst.name;
 
-  const nameError = (next: string) => (next.trim() === name ? null : instanceNameError(next.trim(), ids, id));
+  const nameError = (next: string) => (next.trim() === name ? null : instanceNameError(next.trim(), ids, id, inst.nameOnJavaPath));
+  const nameNote = (next: string) => (next.trim() === name ? null : instanceNameNote(next.trim(), inst));
 
   const rename = async (next: string): Promise<boolean> => {
     const trimmed = next.trim();
@@ -216,12 +243,17 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
     void deleteInstance(inst);
   };
 
+  const createShortcut = () => {
+    void run(() => actions.createDesktopShortcut(id, null, name), SHORTCUT_COPY.createError);
+  };
+
   return {
     locks,
     work,
     busy,
     installing,
     nameError,
+    nameNote,
     rename,
     togglePin,
     openFolder,
@@ -233,7 +265,10 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
     moveReason: moveReason(inst, locks),
     cloneReason: cloneReason(inst, locks),
     upgradeReason: upgradeReason(inst, locks),
+    addLoaderLockReason: addLoaderLockReason(inst, locks),
     repairReason: repairReason(inst, locks),
+    shortcutReason: shortcutReason(inst),
+    createShortcut,
     modpackUpdateReason: modpackUpdateReason(inst, locks),
     updateHoldReason,
     modsReason: modsLock !== undefined ? modsLock : updateHoldReason,

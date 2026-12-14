@@ -46,6 +46,7 @@ function Demo() {
   const [level, setLevel] = useState<LogLevelFilter>("all");
   const [source, setSource] = useState<LogSourceFilter>("all");
   const [installing, setInstalling] = useState(false);
+  const [query, setQuery] = useState("");
 
   useEffect(() => {
     if (!live) return;
@@ -85,6 +86,8 @@ function Demo() {
             live={live}
             level={level}
             source={source}
+            query={query}
+            onQueryChange={setQuery}
             filters={
               <>
                 <FilterBar
@@ -107,7 +110,19 @@ function Demo() {
       <GalleryRow label="空日志">
         <span style={{ width: 520, height: 360, display: "grid" }}>
           <Card padding="none" clip>
-            <LogConsole title="启动日志" subtitle="还没有启动记录" lines={[]} dropped={0} live={false} level="all" source="all" onCopy={fakeCopy} copyFeedbackMs={2000} />
+            <LogConsole
+              title="启动日志"
+              subtitle="还没有启动记录"
+              lines={[]}
+              dropped={0}
+              live={false}
+              level="all"
+              source="all"
+              query=""
+              onQueryChange={() => undefined}
+              onCopy={fakeCopy}
+              copyFeedbackMs={2000}
+            />
           </Card>
         </span>
       </GalleryRow>

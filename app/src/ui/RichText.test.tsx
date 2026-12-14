@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../art/illustrations/test-canvas";
 import { render, stubMatchMedia, type Rendered } from "../test/dom";
 import { ExternalLinkProvider, useExternalLinkOpener } from "./external-link";
-import { RemoteImageProvider } from "./remote-image";
-import { parseHtml, parseMarkdown, type Block } from "./richtext-parse";
-import { RICH_IMAGE_MAX_WIDTH, richImageBox, richImageSize, RichText } from "./RichText";
+import { BODY_IMAGE_SLOTS, RemoteImageProvider, type RemoteImageResolver, type RemoteImageScope } from "./remote-image";
+import { parseBody, parseHtml, parseMarkdown, type Block } from "./richtext-parse";
+import { HOLD_FAILED_AFTER_MS, RICH_IMAGE_MAX_WIDTH, richImageBox, richImageSize, RichText } from "./RichText";
 
 let view: Rendered | undefined;
 let observers: { callback: IntersectionObserverCallback; targets: Element[] }[];
 let resolved: string[];
+let scopes: RemoteImageScope[];
 let opened: string[];
 
 beforeEach(() => {
@@ -18,6 +19,7 @@ beforeEach(() => {
   stubCanvas();
   observers = [];
   resolved = [];
+  scopes = [];
   opened = [];
   vi.stubGlobal(
     "IntersectionObserver",
@@ -48,28 +50,34 @@ afterEach(() => {
 
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
 
-function mount(blocks: readonly Block[]) {
+function mount(blocks: readonly Block[], imageScope?: RemoteImageScope, resolve?: RemoteImageResolver) {
   view = render(
     <RemoteImageProvider
-      resolve={async (url) => {
-        resolved.push(url);
-        return `asset://${url}`;
-      }}
+      resolve={
+        resolve ??
+        (async (url, scope) => {
+          resolved.push(url);
+          scopes.push(scope);
+          return `asset://${url}`;
+        })
+      }
     >
       <ExternalLinkProvider open={(url) => opened.push(url)}>
-        <RichText blocks={blocks} />
+        <RichText blocks={blocks} imageScope={imageScope} />
       </ExternalLinkProvider>
     </RemoteImageProvider>,
   );
   return view.container;
 }
 
-async function scrollAllIntoView() {
+async function crossViewport(isIntersecting: boolean) {
   await act(async () => {
-    for (const o of observers) for (const target of o.targets) o.callback([{ isIntersecting: true, target } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
+    for (const o of observers) for (const target of o.targets) o.callback([{ isIntersecting, target } as unknown as IntersectionObserverEntry], {} as IntersectionObserver);
   });
   for (let i = 0; i < 5; i++) await settle();
 }
+
+const scrollAllIntoView = () => crossViewport(true);
 
 describe("配图尺寸", () => {
   it("按原图比例缩到最宽 640，小图不放大，极扁的图高度至少 1", () => {
@@ -86,6 +94,13 @@ describe("配图尺寸", () => {
     expect(richImageBox({ width: 300, height: 150 }, { width: 1280, height: 720 })).toEqual({ width: 300, height: 150 });
     expect(richImageBox(undefined, null)).toBeNull();
     expect(richImageBox(undefined, { width: 1280, height: 720 })).toEqual({ width: 640, height: 360 });
+  });
+
+  it("只写了一边的等解码后按原图比例推出另一边，仍不超过最大宽度", () => {
+    expect(richImageBox({ width: 160 }, null)).toBeNull();
+    expect(richImageBox({ width: 160 }, { width: 1280, height: 720 })).toEqual({ width: 160, height: 90 });
+    expect(richImageBox({ height: 42 }, { width: 400, height: 120 })).toEqual({ width: 140, height: 42 });
+    expect(richImageBox({ width: 1600 }, { width: 800, height: 400 })).toEqual({ width: 640, height: 320 });
   });
 });
 
@@ -174,6 +189,53 @@ describe("RichText", () => {
     expect(document.querySelectorAll("img")).toHaveLength(0);
   });
 
+  it("链接里只有图、图又取不到时留下文字：有替代文字用它，没有就写网址；旁边另有文字的不补", async () => {
+    mount(
+      parseHtml(
+        `<p><a href="https://discord.gg/a"><img src="https://cdn.io/broken-1.svg" alt="Discord"></a>
+         <a href="https://github.com/x/y/"><strong><img src="https://cdn.io/broken-2.svg"></strong></a>
+         <a href="https://x.io"><img src="https://cdn.io/broken-3.svg" alt="图标"> 官网</a>
+         <a href="https://modrinth.com/mod/z"><img src="https://cdn.io/ok.png"></a></p>`,
+      ),
+    );
+    const texts = () => [...document.querySelectorAll("a")].map((a) => a.textContent?.trim());
+    expect(texts()).toEqual(["", "", "官网", ""]);
+    await scrollAllIntoView();
+    expect(texts()).toEqual(["Discord", "github.com/x/y", "官网", ""]);
+    // 取到了的没有替代文字，读屏念网址，不是一个没有名字的链接
+    expect(document.querySelector('a [role="img"]')?.getAttribute("aria-label")).toBe("modrinth.com/mod/z");
+  });
+
+  it("一个链接里有好几张图都取不到：有替代文字的只写替代文字，都没有的网址只写一遍", async () => {
+    mount(
+      parseBody(
+        "[![](https://cdn.io/broken-1.svg)![Twitter](https://cdn.io/broken-2.svg)![](https://cdn.io/broken-3.svg)](https://twitter.com/x)[![](https://cdn.io/broken-4.svg)![](https://cdn.io/broken-5.svg)](https://x.io)",
+        "markdown",
+      ),
+    );
+    await scrollAllIntoView();
+    expect([...document.querySelectorAll("a")].map((a) => a.textContent)).toEqual(["Twitter", "x.io"]);
+  });
+
+  it("平台正文的表格与对齐：表头用 th、跨列照写，表格放在自己的横向滚动块里，居中的段落与标题带标记", () => {
+    const container = mount(parseBody("<center>\n\n# 标题\n\n说明\n\n</center>\n\n| 命令 | 说明 |\n|---|:-:|\n| `/a` | [文档](https://x.io) |\n\n<table><tr><td colspan=2>整行</td></tr><tr><td>甲</td><td>乙</td></tr></table>", "markdown"));
+    const body = container.firstElementChild as HTMLElement;
+    expect([...body.children].map((el) => [el.tagName, el.getAttribute("data-align")])).toEqual([
+      ["H4", "center"],
+      ["P", "center"],
+      ["DIV", null],
+      ["DIV", null],
+    ]);
+    const [markdown, html] = [...body.querySelectorAll("div > table")];
+    expect([...markdown.querySelectorAll("tr")].map((tr) => [...tr.children].map((cell) => [cell.tagName, cell.textContent]))).toEqual([
+      [["TH", "命令"], ["TH", "说明"]],
+      [["TD", "/a"], ["TD", "文档"]],
+    ]);
+    expect(markdown.querySelector("a")?.getAttribute("href")).toBe("https://x.io");
+    expect(markdown.querySelector("tr:last-child > td:last-child > p")?.getAttribute("data-align")).toBe("center");
+    expect(html.querySelector("td")?.getAttribute("colspan")).toBe("2");
+  });
+
   it("写了宽高的配图取图之前就按比例占好位置，解码后尺寸不变，图画进同一格", async () => {
     mount(parseHtml('<p>前</p><img src="https://cdn.io/banner.png" alt="横幅" width="1000" height="250"><p>后</p>'));
     const slot = document.querySelector<HTMLElement>("[data-reserved]");
@@ -201,6 +263,82 @@ describe("RichText", () => {
     expect(slot.hasAttribute("data-reserved")).toBe(false);
     expect(slot.style.width).toBe("");
     expect(slot.style.aspectRatio).toBe("");
+  });
+
+  it("配图默认按缩略图登记，资源介绍正文传 body 时按介绍配图登记", async () => {
+    mount(parseMarkdown("![甲](https://cdn.io/a.png)"));
+    await scrollAllIntoView();
+    view?.unmount();
+    observers = [];
+    mount(parseMarkdown("![乙](https://i.imgur.com/b.png)"), "body");
+    await scrollAllIntoView();
+    expect(resolved).toEqual(["https://cdn.io/a.png", "https://i.imgur.com/b.png"]);
+    expect(scopes).toEqual(["thumb", "body"]);
+  });
+
+  it(`介绍配图同时至多登记 ${BODY_IMAGE_SLOTS} 张，登记完一张才放下一张；卸载时还在排队的不再登记`, async () => {
+    const calls: { url: string; finish: () => void }[] = [];
+    const resolve: RemoteImageResolver = (url) => new Promise((done) => calls.push({ url, finish: () => done(`asset://${url}`) }));
+    const urls = Array.from({ length: BODY_IMAGE_SLOTS + 2 }, (_, i) => `https://i.imgur.com/${i}.png`);
+    mount(parseMarkdown(urls.map((url, i) => `![图${i}](${url})`).join("\n\n")), "body", resolve);
+    await scrollAllIntoView();
+    expect(calls.map((call) => call.url)).toEqual(urls.slice(0, BODY_IMAGE_SLOTS));
+
+    await act(async () => calls[0].finish());
+    for (let i = 0; i < 5; i++) await settle();
+    expect(calls.map((call) => call.url)).toEqual(urls.slice(0, BODY_IMAGE_SLOTS + 1));
+
+    view?.unmount();
+    view = undefined;
+    // 卸载前已在登记的照常收尾、归还名额，排在最后的那张没有人要了
+    await act(async () => {
+      for (const call of calls.slice(1)) call.finish();
+    });
+    for (let i = 0; i < 5; i++) await settle();
+    expect(calls).toHaveLength(BODY_IMAGE_SLOTS + 1);
+  });
+
+  it("写了宽高的配图很快就取不到时当场收起成替代文字", async () => {
+    mount(parseHtml('<p>前</p><p><a href="https://x.io"><img src="https://cdn.io/broken.png" alt="横幅" width="1000" height="250"></a></p><p>后</p>'), "body");
+    await scrollAllIntoView();
+    expect(document.querySelector("[data-reserved]")).toBeNull();
+    expect(document.querySelector("a")?.textContent).toBe("横幅");
+  });
+
+  it("写了宽高的配图过了一阵才取不到：正在视口里就留着位置、撤掉骨架，空位中央写出替代文字，离开视口才收起", async () => {
+    let clock = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => clock);
+    const fails: ((error: Error) => void)[] = [];
+    mount(
+      parseHtml(
+        '<p>前</p><p><a href="https://x.io"><img src="https://i.imgur.com/slow.png" alt="横幅" width="1000" height="250"></a></p><p><img src="https://i.imgur.com/slow-2.png" alt="地图预览" width="800" height="400"></p><p>后</p>',
+      ),
+      "body",
+      () => new Promise((_, reject) => fails.push(reject)),
+    );
+    await scrollAllIntoView();
+    const [banner, picture] = [...document.querySelectorAll<HTMLElement>("[data-reserved]")];
+    // 还在取的时候只有骨架，不写字
+    expect([banner.textContent, picture.textContent]).toEqual(["", ""]);
+    clock = HOLD_FAILED_AFTER_MS;
+    await act(async () => {
+      for (const fail of fails) fail(new Error("连不上"));
+    });
+    for (let i = 0; i < 5; i++) await settle();
+    expect([...document.querySelectorAll("[data-reserved]")]).toEqual([banner, picture]);
+    expect(banner.hasAttribute("data-failed")).toBe(true);
+    expect(banner.hasAttribute("data-ready")).toBe(false);
+    expect([banner.style.width, banner.style.aspectRatio]).toEqual(["640px", "640 / 160"]);
+    // 链接里的替代文字写在留着的空位里，仍是这个链接的文字，点得到
+    expect(banner.textContent).toBe("横幅");
+    expect(document.querySelector("a")?.textContent).toBe("横幅");
+    expect(picture.textContent).toBe("地图预览");
+
+    await crossViewport(false);
+    expect(document.querySelector("[data-reserved]")).toBeNull();
+    expect(document.querySelector("a")?.textContent).toBe("横幅");
+    // 不在链接里的图收起后与名单外的图一样不留痕迹
+    expect(document.body.textContent).not.toContain("地图预览");
   });
 
   it("空节点树：只有一个空容器", () => {

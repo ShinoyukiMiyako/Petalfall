@@ -16,6 +16,9 @@ use crate::failure::display_path;
 pub enum IgnoredReason {
     #[error("{APP_NAME}没有对应的设置项")]
     NoCounterpart,
+    /// 启动前后命令与环境变量：会在玩家电脑上执行或影响游戏进程，只由玩家本人填写，不从别处带进来。
+    #[error("不自动导入，可在实例设置中自行填写")]
+    EnterManually,
     #[error("{APP_NAME}只设置最大内存")]
     MaxMemoryOnly,
     #[error("{APP_NAME}不支持以最大化窗口启动")]
@@ -210,6 +213,8 @@ pub enum ForeignUnsupportedReason {
     NotAbsolute,
     #[error("Modrinth App 的实例须按设置目录与实例文件夹名读取")]
     ModrinthByFolder,
+    #[error("官方启动器的安装配置须按配置文件与配置名读取")]
+    OfficialByFolder,
     #[error("缺少游戏版本")]
     NoGameVersion,
     /// CurseForge 实例的加载器，`name` 带版本号（如 `liteloader-1.12.2`）。
@@ -218,6 +223,9 @@ pub enum ForeignUnsupportedReason {
     /// Modrinth App 实例的加载器，`name` 是它库里的写法。
     #[error("不支持的加载器：{name}")]
     ModrinthLoader { name: String },
+    /// Prism、MultiMC 实例里借用 Forge、Fabric 组件的加载器，`name` 是加载器名（Cleanroom、Legacy Fabric）。
+    #[error("不支持加载器 {name}")]
+    PrismLoader { name: String },
     /// Prism、MultiMC 的旧式实例。
     #[error("不支持此类实例")]
     InstanceType,
@@ -225,12 +233,20 @@ pub enum ForeignUnsupportedReason {
     SeveralLoaders { names: Vec<String> },
     #[error("Modrinth App 中未找到此实例")]
     NotInModrinth,
+    #[error("官方启动器中未找到此安装配置")]
+    ProfileNotFound,
     #[error("Modrinth App 中尚未安装完成")]
     NotInstalled,
     #[error("实例文件夹不存在")]
     NoInstanceFolder,
     #[error("实例文件夹中的 {name} 与新实例的版本文件同名。请使用其他实例名称")]
     VersionFileName { name: String },
+    /// 选的是 PCL、HMCL 这类启动器的游戏目录（`launcher_profiles.json` 是它们为 Forge 安装器放的）：按游戏目录打开，
+    /// 不从这里导入。
+    #[error(
+        "此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示"
+    )]
+    GameDirectory,
 }
 
 #[cfg(test)]
@@ -255,6 +271,11 @@ mod tests {
                 NoCounterpart,
                 "落樱没有对应的设置项",
                 json!({ "kind": "no_counterpart" }),
+            ),
+            (
+                EnterManually,
+                "不自动导入，可在实例设置中自行填写",
+                json!({ "kind": "enter_manually" }),
             ),
             (
                 MaxMemoryOnly,
@@ -583,6 +604,11 @@ mod tests {
                 json!({ "kind": "modrinth_by_folder" }),
             ),
             (
+                OfficialByFolder,
+                "官方启动器的安装配置须按配置文件与配置名读取",
+                json!({ "kind": "official_by_folder" }),
+            ),
+            (
                 NoGameVersion,
                 "缺少游戏版本",
                 json!({ "kind": "no_game_version" }),
@@ -602,6 +628,13 @@ mod tests {
                 json!({ "kind": "modrinth_loader", "name": "liteloader" }),
             ),
             (
+                PrismLoader {
+                    name: "Cleanroom".into(),
+                },
+                "不支持加载器 Cleanroom",
+                json!({ "kind": "prism_loader", "name": "Cleanroom" }),
+            ),
+            (
                 InstanceType,
                 "不支持此类实例",
                 json!({ "kind": "instance_type" }),
@@ -619,6 +652,11 @@ mod tests {
                 json!({ "kind": "not_in_modrinth" }),
             ),
             (
+                ProfileNotFound,
+                "官方启动器中未找到此安装配置",
+                json!({ "kind": "profile_not_found" }),
+            ),
+            (
                 NotInstalled,
                 "Modrinth App 中尚未安装完成",
                 json!({ "kind": "not_installed" }),
@@ -634,6 +672,11 @@ mod tests {
                 },
                 "实例文件夹中的 生存.json 与新实例的版本文件同名。请使用其他实例名称",
                 json!({ "kind": "version_file_name", "name": "生存.json" }),
+            ),
+            (
+                GameDirectory,
+                "此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示",
+                json!({ "kind": "game_directory" }),
             ),
         ]);
     }

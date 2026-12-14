@@ -74,6 +74,10 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   gameChanged: (from: string, to: string) => `遊戲版本或載入器將變更：${from} → ${to}`,
   askModeWithVersion: (version: string, serial: number) => `發現新版本 ${version}（序號 ${serial}），目前設定為每次更新前詢問`,
   askModeSerialOnly: (serial: number) => `發現新版本（序號 ${serial}），目前設定為每次更新前詢問`,
+  groupsChangedSubtitle: "選取的選用群組已變更，啟動前需要確認",
+  groupsChangedUpdateSubtitle: "選取的選用群組已變更，更新前需要確認",
+  groupsAdded: (names: readonly string[]) => `將新增選用群組：${names.join("、")}`,
+  groupsRemoved: (names: readonly string[]) => `將移除選用群組：${names.join("、")}`,
   notice: {
     unreachableAsk: (serial: number | null) =>
       serial === null
@@ -94,4 +98,7 @@ export const SIGNED_SYNC_NOTICE_COPY = {
   launchPrevious: "使用上次的內容啟動",
   enableRestrictedAndUpdate: "開啟並更新",
   unsubscribeAndDisable: "取消訂閱，並停用整合包的模組",
+  notesTitle: "服主的更新說明",
+  notesExpand: "展開全文",
+  notesCollapse: "收合",
 } satisfies Copy<typeof zh.SIGNED_SYNC_NOTICE_COPY>;

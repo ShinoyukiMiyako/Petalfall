@@ -5,13 +5,12 @@
 // 把 .jar 拖进这一页就是添加本地 Mod：锁定规则与上面的文件操作同一条，只在这一页收。
 // Modrinth 整合包实例按整合包记录给 Mod 标「来自整合包」：删除的下次更新整合包时会被补回，移除确认与更新预览都说明这一点。
 
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefCallback } from "react";
 import { hueOf } from "../../art/illustrations/seed";
 import { ACTION_ERROR, TOAST_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatDate } from "../../domain/format";
-import type { ConfirmHandle } from "../../launch/host";
 import { activeLanguage } from "../../lib/i18n";
 import { fade, SPRING_PARAMS } from "../../lib/motion";
 import { observeReflow, useReflow } from "../../lib/reflow";
@@ -21,10 +20,11 @@ import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { describeError, errorRecord } from "../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
-import { planDependencyRepair, useInstanceMods, useModDependencies, type InstalledMod, type UpdateCandidate, type UpdateHold } from "../../state/queries/instance";
+import type { ModVersionInfo } from "../../state/queries/discover";
+import { useInstanceMods, useModDependencies, type InstalledMod, type UpdateCandidate, type UpdateHold } from "../../state/queries/instance";
 import { useModpackSyncStatus } from "../../state/queries/modpack";
 import type { ResourceResult } from "../../state/resource";
-import { modFilesBeingUpdated, progressTrack } from "../../state/tasks";
+import { isStartedTask, modFilesBeingUpdated, progressTrack } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
 import { Banner, BannerSlot } from "../../ui/Banner";
 import { Button } from "../../ui/Button";
@@ -46,23 +46,29 @@ import { Tag } from "../../ui/Tag";
 import { Thumb } from "../../ui/Thumb";
 import { Toggle } from "../../ui/Toggle";
 import { Tooltip } from "../../ui/Tooltip";
+import { AddLoaderModal, addLoaderReason } from "./AddLoaderModal";
+import { ADD_LOADER_COPY } from "./add-loader-copy";
 import { DEPS_COPY, LOCK_REASON, MODS_COPY, SOURCE_LABEL } from "./copy";
-import { dependentsOf, depsView, hasDepsFindings, modRelations, repairSummary, type MissingView } from "./deps-model";
+import { dependentsOf, depsView, hasDepsFindings, modRelations, type MissingView } from "./deps-model";
 import styles from "./instance.module.css";
-import { DEPS_IDLE, ModDepsPanel, ModRelationsModal, RepairConfirmBody, type DepsBusy, type RepairConfirmState } from "./ModDepsPanel";
+import { DEPS_IDLE, ModDepsPanel, ModRelationsModal, type DepsBusy } from "./ModDepsPanel";
 import {
   adjustModSort,
   batchAvailability,
+  batchLockAvailability,
   batchRemovalRelations,
   disabledFileName,
   enabledFileName,
   filterMods,
   isNewMod,
   isPendingModUpdate,
+  lockableRows,
+  lockedRows,
   markPackRows,
   modCounts,
   modRows,
   modTotals,
+  offersUpdateAfter,
   packModCount,
   removalRelations,
   sortRows,
@@ -71,7 +77,9 @@ import {
 } from "./model";
 import type { InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
+import { SwitchVersionModal } from "./SwitchVersionModal";
 import { UpdatePreviewModal } from "./UpdatePreviewModal";
+import { useDependencyRepair } from "./useDependencyRepair";
 
 export interface ModsTabProps {
   inst: InstanceSummary;
@@ -96,7 +104,7 @@ const NEW_TAG_TICK_MS = 60 * 60 * 1000;
  */
 const ROW_REFLOW_HOLD_MS = SPRING_PARAMS.settle.duration * 1000;
 
-type BatchAction = "enable" | "disable" | "update" | "remove";
+type BatchAction = "enable" | "disable" | "update" | "lock" | "unlock" | "remove";
 
 /** 更新预览一次打开的范围：null 为全部可更新的，否则为批量选中的那几个文件。key 每次打开递增，勾选状态从默认全选重新开始。 */
 interface PreviewScope {
@@ -143,12 +151,15 @@ function useHeld(active: boolean, holdMs: number): boolean {
 
 export function ModsTab({ inst, queryId, ops, updates }: ModsTabProps) {
   useJarDrop(inst, ops.modsReason);
-  if (inst.loader === "vanilla") return <VanillaMods inst={inst} />;
+  if (inst.loader === "vanilla") return <VanillaMods inst={inst} lockReason={ops.addLoaderLockReason} />;
   return <ModdedMods inst={inst} queryId={queryId} ops={ops} updates={updates} />;
 }
 
-function VanillaMods({ inst }: { inst: InstanceSummary }) {
+/** 原版实例：先给它装上加载器（装好后这一页就换成 Mod 列表），或者另建一个带加载器的实例。 */
+function VanillaMods({ inst, lockReason }: { inst: InstanceSummary; lockReason: string | undefined }) {
   const { openCreateInstance } = useShell();
+  const [adding, setAdding] = useState(false);
+  const reason = addLoaderReason(inst, lockReason);
   return (
     <Card padding="lg">
       <EmptyState
@@ -157,18 +168,24 @@ function VanillaMods({ inst }: { inst: InstanceSummary }) {
         title={MODS_COPY.vanillaTitle}
         body={MODS_COPY.vanillaBody(inst.name)}
         action={
-          <Button icon="plus" onClick={() => openCreateInstance()}>
-            {MODS_COPY.vanillaAction}
-          </Button>
+          <>
+            <Button icon="layers" disabledReason={reason} onClick={() => setAdding(true)}>
+              {ADD_LOADER_COPY.action}
+            </Button>
+            <Button variant="ghost" icon="plus" onClick={() => openCreateInstance({ mcVersion: inst.mcVersion ?? undefined, loaders: "any" })}>
+              {MODS_COPY.vanillaAction}
+            </Button>
+          </>
         }
       />
+      <AnimatePresence>{adding && <AddLoaderModal key="add-loader" inst={inst} lockReason={reason} onClose={() => setAdding(false)} />}</AnimatePresence>
     </Card>
   );
 }
 
 function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const actions = useLauncherActions();
-  const { tier, confirm, openConfirm, registerFind } = useShell();
+  const { tier, confirm, registerFind } = useShell();
   const { go } = useNav();
   const run = useRunner();
   const now = useNow(NEW_TAG_TICK_MS);
@@ -198,11 +215,13 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   // 忽略、恢复更新还没回来的个数：回来后列表与可更新项都要重读，行的第二行随之换状态标签
   const [holdsInFlight, setHoldsInFlight] = useState(0);
   const [depsBusy, setDepsBusy] = useState<DepsBusy>(DEPS_IDLE);
-  // 补装确认框在计划联网前即打开；离开本实例的 Mod 页时立即按取消结算，防止不带实例名的框留在别的页面上
-  const repairDialogRef = useRef<ConfirmHandle | null>(null);
+  const repairDeps = useDependencyRepair(inst.id);
   // 关上时保留这一行，弹窗照着它播完退场
   const [relationsRow, setRelationsRow] = useState<ModRow | null>(null);
   const [relationsOpen, setRelationsOpen] = useState(false);
+  // 同上：关上时保留这一行播完退场。key 每次打开递增，选中项从当前版本重新开始
+  const [switchTarget, setSwitchTarget] = useState<{ row: ModRow; key: number } | null>(null);
+  const [switchOpen, setSwitchOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   // 摘要、锁定横幅与表格卡互相让位：横幅随游戏启动退出插拔、摘要行因更新进度换行变高时，下面的块滑过去而不是跳过去。
   // 面板里的栈不在页面一级位置上，页面自带的让位管不到这里
@@ -222,13 +241,6 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const holdLock = ops.updateHoldReason;
 
   useEffect(() => registerFind(() => searchRef.current?.focus()), [registerFind]);
-  useEffect(
-    () => () => {
-      repairDialogRef.current?.dismiss();
-      repairDialogRef.current = null;
-    },
-    [id],
-  );
 
   // 玩家可能刚在资源管理器里动过 mods 目录：页面按标签挂载，切过来就重读一次；回到前台的重读在状态层。
   // 等第一帧画出来之后再发：重读一发出快照就换成「重读中」，经外部订阅同步重渲染整张表。点标签是离散事件，
@@ -452,6 +464,27 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
     setRelationsOpen(true);
   };
 
+  /** 「查看详情」：到发现页打开这个工程的详情，适配实例选好当前实例。菜单项只对有来源的行可用。 */
+  const openDetails = (r: ModRow) => {
+    if (r.platform === null || r.projectId === null) throw new Error(`${r.fileName} 没有平台来源，打不开详情`);
+    go({ page: "discover", kind: "mod", forInstance: id, open: { platform: r.platform, projectId: r.projectId } });
+  };
+
+  const openSwitch = (r: ModRow) => {
+    setSwitchTarget((prev) => ({ row: r, key: prev === null ? 0 : prev.key + 1 }));
+    setSwitchOpen(true);
+  };
+
+  const confirmSwitch = (version: ModVersionInfo, listed: readonly ModVersionInfo[]) => {
+    if (switchTarget === null) throw new Error("更换版本的弹窗没有对应的行");
+    const r = switchTarget.row;
+    setSwitchOpen(false);
+    // 锁在当前版本上的锁定会跟到换上的版本；忽略更新的本来就不提示。只有没设置的才需要提示可以锁定
+    const offerLock = r.hold === null && offersUpdateAfter(version, listed);
+    const change = { fileName: enabledFileName(r.fileName), name: r.name, from: r.version === null ? MODS_COPY.versionUnknown : r.version, version, offerLock };
+    void run(() => actions.switchModVersion(id, change), ACTION_ERROR.switchModVersion);
+  };
+
   /** 依赖检查卡上的「启用」：只启用挑出的那一份停用的提供方（见 depsView），与批量启用同一条命令。 */
   const enableProvider = (missing: MissingView) => {
     if (missing.enable === null) throw new Error(`缺少的 ${missing.id} 没有停用的提供方可启用`);
@@ -477,44 +510,6 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
         return { ...b, enabling };
       }),
     );
-  };
-
-  /**
-   * 安装缺少的前置：点击即开确认框，再联网算出每个要求方要补的前置，结果到了原地换内容并放开确认键。
-   * 全部装不了或计划失败时在框内写明原因、确认键保持不可按，取消键改叫「关闭」；
-   * 确认框先开挡住页面其他控件，离开本页或被别的确认顶掉时晚到的计划不再动当前确认框、也不入队。
-   */
-  const repairDeps = () => {
-    const body = (state: RepairConfirmState, onSettled?: () => void) => <RepairConfirmBody state={state} onSettled={onSettled} />;
-    const dialog = openConfirm({
-      title: DEPS_COPY.repairTitle,
-      confirmLabel: DEPS_COPY.repairConfirm,
-      confirmDisabled: true,
-      body: body({ kind: "loading" }),
-    });
-    repairDialogRef.current = dialog;
-    let active = true;
-    void dialog.result.finally(() => {
-      active = false;
-      if (repairDialogRef.current === dialog) repairDialogRef.current = null;
-    });
-    void (async () => {
-      const planned = await run(() => planDependencyRepair(id), DEPS_COPY.repairFailed);
-      if (!active) return;
-      if (!planned.ok) {
-        dialog.update({ body: body({ kind: "failed", reason: describeError(planned.error) }, () => dialog.update({ cancelLabel: DEPS_COPY.repairClose })) });
-        return;
-      }
-      const plan = planned.value;
-      const summary = repairSummary(plan);
-      if (summary.targets === 0) {
-        dialog.update({ body: body({ kind: "empty", unresolved: summary.unresolved }, () => dialog.update({ cancelLabel: DEPS_COPY.repairClose })) });
-        return;
-      }
-      dialog.update({ body: body({ kind: "ready", summary }, () => dialog.update({ confirmDisabled: false })) });
-      if (!(await dialog.result)) return;
-      await run(() => actions.repairModDependencies(id, plan), DEPS_COPY.repairFailed);
-    })();
   };
 
   const removeOrphans = (orphans: readonly ModRow[]) => {
@@ -545,9 +540,9 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
 
   // 行内操作经一份引用不变的转发调到这一次渲染的实现：列定义与行的单元格不因换了一份回调而重画。
   // 事件都发生在提交之后，转发时 latest 已是最新的那一份
-  const latest = useRef({ toggle, update, remove, setHold, openRelations });
+  const latest = useRef({ toggle, update, remove, setHold, openRelations, openDetails, openSwitch });
   useLayoutEffect(() => {
-    latest.current = { toggle, update, remove, setHold, openRelations };
+    latest.current = { toggle, update, remove, setHold, openRelations, openDetails, openSwitch };
   });
   const [rowActions] = useState<RowActions>(() => ({
     toggle: (r) => latest.current.toggle(r),
@@ -555,6 +550,8 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
     remove: (r) => latest.current.remove(r),
     setHold: (r, hold) => latest.current.setHold(r, hold),
     relations: (r) => latest.current.openRelations(r),
+    details: (r) => latest.current.openDetails(r),
+    switchVersion: (r) => latest.current.openSwitch(r),
     select: (fileName) =>
       setSelected((prev) => {
         const next = new Set(prev);
@@ -593,6 +590,21 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
         });
       },
       ACTION_ERROR.toggleMod,
+    );
+  };
+
+  /** 批量锁定只对有来源、尚未设置更新检查的做，各锁在自己的当前版本上；取消锁定只对已锁定的做。 */
+  const batchSetLocked = (locked: boolean) => {
+    const targets = (locked ? lockableRows(selectedRows) : lockedRows(selectedRows)).map((r) => {
+      if (r.versionId === null) throw new Error(`${r.fileName} 没有平台来源，不能锁定版本`);
+      return { fileName: r.fileName, versionId: r.versionId };
+    });
+    // 与单个忽略、锁定同一个让位窗口：回来后重读出来的状态标签换文案、变宽变窄
+    setHoldsInFlight((n) => n + 1);
+    runBatch(
+      locked ? "lock" : "unlock",
+      () => actions.setModsLocked(id, targets, locked).finally(() => setHoldsInFlight((n) => n - 1)),
+      ACTION_ERROR.updateHold,
     );
   };
 
@@ -682,7 +694,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   );
   // 选中的行有启停还没回来时盘上是哪个名字未知，批量动作和开关一样带原因等它
   const batchLock = lock === undefined && selectedRows.some((r) => toggling.has(r.fileName)) ? MODS_COPY.togglePending : lock;
-  const batch = selectedRows.length > 0 ? batchAvailability(selectedRows, batchLock, isUpdating) : null;
+  const batch = selectedRows.length > 0 ? { ...batchAvailability(selectedRows, batchLock, isUpdating), ...batchLockAvailability(selectedRows, holdLock) } : null;
   // 进行中的那个按钮转圈，其余批量按钮在它结束前一并禁用
   const batchBlocked = (action: BatchAction) => batchBusy !== null && batchBusy !== action;
   // 减少动画时只去掉位移与形变，200 ms 的淡入照常保留
@@ -726,6 +738,12 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
               >
                 {MODS_COPY.batchUpdate}
               </Button>
+              <Button disabled={batchBlocked("lock")} focusableWhenDisabled disabledReason={batch.lock} loading={batchBusy === "lock"} onClick={() => batchSetLocked(true)}>
+                {MODS_COPY.batchLock}
+              </Button>
+              <Button disabled={batchBlocked("unlock")} focusableWhenDisabled disabledReason={batch.unlock} loading={batchBusy === "unlock"} onClick={() => batchSetLocked(false)}>
+                {MODS_COPY.batchUnlock}
+              </Button>
               <Button variant="danger" icon="trash" disabled={batchBlocked("remove")} focusableWhenDisabled disabledReason={batch.remove} loading={batchBusy === "remove"} onClick={batchRemove}>
                 {MODS_COPY.batchRemove}
               </Button>
@@ -737,7 +755,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
         ) : (
           <motion.div key="tools" className={styles.toolbarRow} initial={barFade} animate={{ opacity: 1, transition: fade.in }}>
             <SearchInput ref={searchRef} value={query} onChange={setQuery} placeholder={MODS_COPY.search} shortcut={["Ctrl", "F"]} size="md" className={styles.toolSearch} />
-            {/* 「不检查更新」常驻：它随忽略、恢复或列表晚到来去的话，整段插进拔出会把搜索框挤窄、分段左移 */}
+            {/* 「不提示更新」常驻：它随忽略、锁定、恢复或列表晚到来去的话，整段插进拔出会把搜索框挤窄、分段左移 */}
             <SegmentedControl
               size="sm"
               value={filter}
@@ -749,14 +767,14 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
                 { value: "enabled", label: MODS_COPY.enabled, count: listedCount(counts.enabled) },
                 { value: "disabled", label: MODS_COPY.disabled, count: listedCount(counts.disabled) },
                 { value: "outdated", label: MODS_COPY.outdated, count: outdatedCount },
-                { value: "ignored", label: MODS_COPY.ignoredFilter, count: listedCount(counts.ignored) },
+                { value: "silenced", label: MODS_COPY.silencedFilter, count: listedCount(counts.silenced) },
               ]}
             />
             <div className={styles.toolRight}>
               <FolderButton ops={ops} target="mods" label={MODS_COPY.openFolder} variant="secondary" />
               {/* 「检查更新」与「全部更新 · N」是同一个按钮换文案：按两位数留宽，查到更新时左边的文件夹按钮不被挤动；名称直接给当前这条 */}
               <Button
-                icon="download"
+                icon="refresh"
                 aria-label={updateLabel}
                 loading={counts.outdated > 0 ? pending.size > 0 || updatingNames.length > 0 : checkLoading}
                 disabled={counts.outdated === 0 && queryId === null}
@@ -824,7 +842,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
             busy={depsBusy}
             onEnable={enableProvider}
             onSearch={(modId) => go({ page: "discover", kind: "mod", forInstance: id, query: modId })}
-            onRepair={repairDeps}
+            onRepair={() => void repairDeps()}
             onRemoveOrphans={removeOrphans}
             onRetry={deps.reload}
           />
@@ -891,6 +909,17 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
       {preview !== null && (
         <UpdatePreviewModal key={preview.key} open={previewOpen} queryId={queryId} rows={previewRows} lock={ops.modsReason} onClose={() => setPreviewOpen(false)} onConfirm={confirmPreview} />
       )}
+      {switchTarget !== null && (
+        <SwitchVersionModal
+          key={switchTarget.key}
+          open={switchOpen}
+          inst={inst}
+          row={switchTarget.row}
+          lock={lock !== undefined ? lock : isUpdating(switchTarget.row) ? MODS_COPY.switchUpdating : undefined}
+          onClose={() => setSwitchOpen(false)}
+          onConfirm={confirmSwitch}
+        />
+      )}
       {relationsRow !== null && (
         <ModRelationsModal
           open={relationsOpen}
@@ -914,7 +943,13 @@ function UpdateProgress({ instanceId }: { instanceId: string }) {
     <Appear itemClassName={styles.modTaskItem}>
       {task !== undefined && (
         <span key="task" className={styles.modTask}>
-          <ProgressBar value={task.status === "running" ? task.progress : 0} size="sm" track={progressTrack(task)} label={task.title} />
+          <ProgressBar
+            value={isStartedTask(task) ? task.progress : 0}
+            tone={task.status === "paused" ? "warn" : "accent"}
+            size="sm"
+            track={progressTrack(task)}
+            label={task.title}
+          />
           <span className={styles.ellipsis}>{task.title}</span>
         </span>
       )}
@@ -997,6 +1032,10 @@ interface RowActions {
   setHold(r: ModRow, hold: UpdateHold | null): void;
   /** 打开这一行的依赖关系弹窗。 */
   relations(r: ModRow): void;
+  /** 到发现页打开这个工程的详情。 */
+  details(r: ModRow): void;
+  /** 打开更换版本的弹窗。 */
+  switchVersion(r: ModRow): void;
   /** 勾选或取消勾选这一行。 */
   select(fileName: string): void;
 }
@@ -1276,24 +1315,71 @@ const ActionsCell = memo(function ActionsCell({ row, compact, updating, lock, ho
             </Button>
           ))}
       </Appear>
-      <MoreMenu items={rowMenu(row, holdLock, actions)} size="sm" label={MODS_COPY.more(row.name)} />
+      <MoreMenu items={rowMenu(row, { lock, holdLock, updating }, actions)} size="sm" label={MODS_COPY.more(row.name)} />
       {/* 启停还没回来时盘上是哪个名字未知：这时开确认框，确认时拿的是改名前的旧名字 */}
       <IconButton icon="trash" label={MODS_COPY.remove(row.name)} size="sm" variant="danger" disabledReason={removeReason} onClick={() => actions.remove(row)} />
     </div>
   );
 });
 
-/** 更多菜单里更新检查的那一项：有来源且没设置时可以忽略更新，忽略或锁定过的恢复检查；本地文件没有来源，忽略项禁用并写原因。 */
-function holdMenu(r: ModRow, holdLock: string | undefined, setHold: RowActions["setHold"]): MenuEntry[] {
-  const lockProps = holdLock === undefined ? {} : { disabled: true, disabledReason: holdLock };
-  if (r.platform === null) return [{ label: MODS_COPY.ignoreUpdates, disabled: true, disabledReason: MODS_COPY.localNoUpdates, onSelect: () => setHold(r, { kind: "ignored" }) }];
-  if (r.hold !== null) return [{ label: MODS_COPY.restoreUpdates, ...lockProps, onSelect: () => setHold(r, null) }];
-  return [{ label: MODS_COPY.ignoreUpdates, ...lockProps, onSelect: () => setHold(r, { kind: "ignored" }) }];
+/** 带原因禁用的菜单项属性；原因为 undefined 时可用。 */
+function disabledBy(reason: string | undefined): { disabled?: true; disabledReason?: string } {
+  return reason === undefined ? {} : { disabled: true, disabledReason: reason };
 }
 
-/** 行的更多菜单：依赖关系只读、不受锁，排在前面；后面是更新检查的设置。 */
-function rowMenu(r: ModRow, holdLock: string | undefined, actions: RowActions): MenuEntry[] {
-  return [{ label: DEPS_COPY.relationsMenu, onSelect: () => actions.relations(r) }, ...holdMenu(r, holdLock, actions.setHold)];
+/**
+ * 更多菜单里更新检查的设置。有来源且没设置时可以锁定当前版本或忽略更新；锁定过的取消锁定，忽略过的恢复检查，各撤各的。
+ * 本地文件没有来源，两项都禁用并写原因。
+ */
+function holdMenu(r: ModRow, holdLock: string | undefined, setHold: RowActions["setHold"]): MenuEntry[] {
+  const versionId = r.versionId;
+  if (versionId === null) {
+    const local = disabledBy(MODS_COPY.localNoUpdates);
+    return [
+      {
+        label: MODS_COPY.lockVersion,
+        ...local,
+        onSelect: () => {
+          throw new Error(`${r.fileName} 没有平台来源，没有可锁定的版本`);
+        },
+      },
+      { label: MODS_COPY.ignoreUpdates, ...local, onSelect: () => setHold(r, { kind: "ignored" }) },
+    ];
+  }
+  const lockProps = disabledBy(holdLock);
+  if (r.hold === null) {
+    return [
+      { label: MODS_COPY.lockVersion, ...lockProps, onSelect: () => setHold(r, { kind: "pinned", version_id: versionId }) },
+      { label: MODS_COPY.ignoreUpdates, ...lockProps, onSelect: () => setHold(r, { kind: "ignored" }) },
+    ];
+  }
+  if (r.hold.kind === "pinned") return [{ label: MODS_COPY.unlockVersion, ...lockProps, onSelect: () => setHold(r, null) }];
+  return [{ label: MODS_COPY.restoreUpdates, ...lockProps, onSelect: () => setHold(r, null) }];
+}
+
+interface RowMenuState {
+  /** Mod 文件操作的锁（游戏运行、安装中等）。 */
+  lock: string | undefined;
+  /** 更新检查设置的锁。 */
+  holdLock: string | undefined;
+  /** 这一行正在更新：换版本要等它换完，否则后跑的那个按旧文件名只会失败。 */
+  updating: boolean;
+}
+
+/**
+ * 行的更多菜单：查看详情与依赖关系只读、不受锁，排在前面；更换版本改动文件，受文件操作的锁；分隔之后是更新检查的设置。
+ * 本地文件认不出来源，查看详情与更换版本禁用并写原因。
+ */
+function rowMenu(r: ModRow, state: RowMenuState, actions: RowActions): MenuEntry[] {
+  const local = r.platform === null;
+  const switchReason = local ? MODS_COPY.localNoVersions : state.lock !== undefined ? state.lock : state.updating ? MODS_COPY.switchUpdating : undefined;
+  return [
+    { label: MODS_COPY.viewDetails, ...disabledBy(local ? MODS_COPY.localNoDetails : undefined), onSelect: () => actions.details(r) },
+    { label: DEPS_COPY.relationsMenu, onSelect: () => actions.relations(r) },
+    { label: MODS_COPY.switchVersion, ...disabledBy(switchReason), onSelect: () => actions.switchVersion(r) },
+    { kind: "separator" },
+    ...holdMenu(r, state.holdLock, actions.setHold),
+  ];
 }
 
 /**

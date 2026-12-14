@@ -55,12 +55,14 @@ import { Toggle } from "../../ui/Toggle";
 import { Tooltip } from "../../ui/Tooltip";
 import { useExportDiagnosticBundle } from "../shared/useExportDiagnosticBundle";
 import { BisectCard } from "./BisectCard";
-import { CRASH_PAGE_COPY, CRASH_READ_ERROR, matchedLineLabel, MODS_COPY, SETTINGS_COPY, suspectToggleLabel } from "./copy";
+import { CRASH_PAGE_COPY, CRASH_READ_ERROR, DEPS_COPY, matchedLineLabel, MODS_COPY, SETTINGS_COPY, suspectToggleLabel } from "./copy";
 import { useMemoryInfo, useRequiredMajor } from "./hooks";
 import styles from "./instance.module.css";
 import { crashFixes, crashFixKey, disabledFileName, enabledFileName, hasGraphicsClue, matchSuspect, modName, type CrashFix } from "./model";
 import type { InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
+import { UpgradeInstanceModal } from "./UpgradeInstanceModal";
+import { useDependencyRepair } from "./useDependencyRepair";
 
 export interface CrashTabProps {
   inst: InstanceSummary;
@@ -113,12 +115,12 @@ export function CrashTab({ inst, queryId, ops, view, crash, crashActive, onTab, 
                   title={CRASH_PAGE_COPY.emptyTitle}
                   body={CRASH_PAGE_COPY.emptyBody}
                   action={
-                    <div className={styles.emptyActions}>
+                    <>
                       <Button icon="terminal" onClick={() => onTab("logs")}>
                         {CRASH_PAGE_COPY.viewLogs}
                       </Button>
                       <ExportBundleButton instanceId={inst.id} />
-                    </div>
+                    </>
                   }
                 />
               </Card>
@@ -453,7 +455,7 @@ function ExitCodeLine({ report }: { report: CrashReportDto }) {
 
 type Done = { note: string; undo: (() => void) | null };
 
-const FIX_ICON: Readonly<Record<CrashFix["kind"], "memory" | "java" | "mod" | "compass" | "wrench" | "monitor" | "terminal" | "settings">> = {
+const FIX_ICON: Readonly<Record<CrashFix["kind"], "memory" | "java" | "mod" | "download" | "arrow-up" | "compass" | "wrench" | "monitor" | "terminal" | "settings">> = {
   raise_memory: "memory",
   memory_at_cap: "memory",
   lower_memory: "memory",
@@ -463,8 +465,9 @@ const FIX_ICON: Readonly<Record<CrashFix["kind"], "memory" | "java" | "mod" | "c
   switch_java: "java",
   download_java: "java",
   enable_mod: "mod",
-  search_dependency: "compass",
-  find_dependency: "compass",
+  install_dependency: "download",
+  search_provider: "compass",
+  update_loader: "arrow-up",
   find_mod_version: "compass",
   disable_mod: "mod",
   view_mod: "mod",
@@ -488,10 +491,13 @@ function fixTitle(fix: CrashFix): string {
     case "download_java":
       return CRASH_CATEGORY.java_version_mismatch.label;
     case "enable_mod":
-    case "find_dependency":
+    case "install_dependency":
       return CRASH_CATEGORY.missing_dependency.label;
+    case "search_provider":
+      return CRASH_CATEGORY.missing_language_provider.label;
+    case "update_loader":
+      return CRASH_CATEGORY.game_version_mismatch.label;
     case "find_mod_version":
-    case "search_dependency":
     case "disable_mod":
     case "view_mod":
     case "repair":
@@ -706,8 +712,10 @@ function FixRow({
   const { go } = useNav();
   const run = useRunner();
   const { copyText } = useShell();
+  const repairDeps = useDependencyRepair(inst.id);
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [upgrading, setUpgrading] = useState(false);
   const modLock = ops.modsReason;
   const settingsLock = ops.settingsReason;
 
@@ -747,6 +755,10 @@ function FixRow({
   // 同一个文件在「日志指向的 Mod」上的启停还没回来时，盘上是哪个名字未知
   const modReason = (files: readonly { fileName: string }[]): string | undefined =>
     modLock !== undefined ? modLock : switches.pending(files.map((f) => f.fileName)) ? MODS_COPY.togglePending : undefined;
+
+  /** 去发现页找 Mod，安装目标预选为此实例；日志没点名时不带关键词。 */
+  const searchMods = (query: string | null) =>
+    go(query === null ? { page: "discover", kind: "mod", forInstance: inst.id } : { page: "discover", query, kind: "mod", forInstance: inst.id });
 
   const button = (label: string, onClick: () => void, reason?: string) => (
     <Button size="sm" loading={busy} disabledReason={reason} onClick={onClick}>
@@ -819,22 +831,33 @@ function FixRow({
       note = CRASH_PAGE_COPY.enableModNote;
       action = button(CRASH_PAGE_COPY.enableMod(fix.name), () => toggleMods([fix], true, CRASH_PAGE_COPY.enabledDone(fix.name)), modReason([fix]));
       break;
-    case "search_dependency":
-      note = fix.category === "missing_language_provider" ? CRASH_PAGE_COPY.searchProviderNote : CRASH_PAGE_COPY.searchModNote;
-      action = button(CRASH_PAGE_COPY.searchMod(fix.detail), () => go({ page: "discover", query: fix.detail, kind: "mod", forInstance: inst.id }));
-      break;
-    case "find_dependency":
-      note = CRASH_PAGE_COPY.findOnDiscoverNote;
-      action = button(CRASH_PAGE_COPY.findOnDiscover, () => go({ page: "discover", kind: "mod", forInstance: inst.id }));
-      break;
-    case "find_mod_version": {
-      note = CRASH_PAGE_COPY.findModVersionNote;
-      const query = fix.detail;
-      action = button(CRASH_PAGE_COPY.findOnDiscover, () =>
-        go(query === null ? { page: "discover", kind: "mod", forInstance: inst.id } : { page: "discover", query, kind: "mod", forInstance: inst.id }),
+    case "install_dependency": {
+      const { detail } = fix;
+      note = CRASH_PAGE_COPY.installDependencyNote;
+      action = button(
+        DEPS_COPY.repair,
+        () => {
+          const fallback = { label: detail === null ? CRASH_PAGE_COPY.findOnDiscover : CRASH_PAGE_COPY.searchMod(detail), onPick: () => searchMods(detail) };
+          void repairDeps(fallback).then((queued) => {
+            if (queued) onDone({ note: CRASH_PAGE_COPY.installDependencyQueued, undo: null });
+          });
+        },
+        modLock,
       );
       break;
     }
+    case "search_provider":
+      note = CRASH_PAGE_COPY.searchProviderNote;
+      action = button(CRASH_PAGE_COPY.searchMod(fix.detail), () => searchMods(fix.detail));
+      break;
+    case "update_loader":
+      note = CRASH_PAGE_COPY.updateLoaderNote;
+      action = button(CRASH_PAGE_COPY.updateLoader, () => setUpgrading(true), ops.upgradeReason);
+      break;
+    case "find_mod_version":
+      note = CRASH_PAGE_COPY.findModVersionNote;
+      action = button(CRASH_PAGE_COPY.findOnDiscover, () => searchMods(fix.detail));
+      break;
     case "disable_mod":
       note = CRASH_PAGE_COPY.disableModNote;
       action = button(
@@ -945,6 +968,18 @@ function FixRow({
           </ol>
         )}
       </Appear>
+      <AnimatePresence>
+        {upgrading && (
+          <UpgradeInstanceModal
+            key="upgrade"
+            inst={inst}
+            lockReason={ops.upgradeReason}
+            updateLoader
+            onQueued={() => onDone({ note: CRASH_PAGE_COPY.updateLoaderQueued, undo: null })}
+            onClose={() => setUpgrading(false)}
+          />
+        )}
+      </AnimatePresence>
     </li>
   );
 }

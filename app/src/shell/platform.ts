@@ -39,10 +39,20 @@ export interface FileFilter {
   extensions: readonly string[];
 }
 
+/** 选择文件对话框的标题与类型过滤，单选与多选共用；浏览器预览里没有这个对话框，如实拒绝。 */
+function fileDialog(options: { title: string; filter: FileFilter }): { title: string; directory: false; filters: { name: string; extensions: string[] }[] } {
+  if (!inTauri()) throw new NoNativeDialogError("选择文件", TYPE_PATH_HINT);
+  return { title: options.title, directory: false, filters: [{ name: options.filter.name, extensions: [...options.filter.extensions] }] };
+}
+
 /** 系统选择文件对话框，只选一个文件；用户取消为 null。 */
 export async function pickFile(options: { title: string; filter: FileFilter }): Promise<string | null> {
-  if (!inTauri()) throw new NoNativeDialogError("选择文件", TYPE_PATH_HINT);
-  return open({ title: options.title, multiple: false, directory: false, filters: [{ name: options.filter.name, extensions: [...options.filter.extensions] }] });
+  return open({ ...fileDialog(options), multiple: false });
+}
+
+/** 系统选择文件对话框，可一次选多个文件；用户取消为 null。 */
+export async function pickFiles(options: { title: string; filter: FileFilter }): Promise<string[] | null> {
+  return open({ ...fileDialog(options), multiple: true });
 }
 
 /** 保存对话框的标题与保存类型：外壳的文件种类之外，页面可以自带（存档名进标题的场合）。 */

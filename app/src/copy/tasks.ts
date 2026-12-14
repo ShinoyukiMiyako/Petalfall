@@ -4,6 +4,7 @@
 import { formatBytes } from "../domain/format";
 import type { TaskError, TaskKind, TaskPhase, TaskStatus } from "../domain/types";
 import type { CloneBlockerDto, UpgradeBlockerDto } from "../ipc/clone-upgrade";
+import type { ResourceInstallOutcomeDto } from "../ipc/discover";
 import type { BaseConflictDto, MoveBlockerDto, MoveFollowUpDto } from "../ipc/instances";
 import { PACK_SIGNED_ERROR } from "../ipc/pack-signed";
 import { selectCopy } from "../lib/i18n";
@@ -156,6 +157,23 @@ export function upgradeBlockerReason(blocker: UpgradeBlockerDto): string {
   }
 }
 
+/** 在原版实例上安装加载器被拦下的原因：底下是同一份升级预检，说到升级的几条换成安装加载器的说法。 */
+export function addLoaderBlockerReason(blocker: UpgradeBlockerDto): string {
+  const text = copy.ADD_LOADER_BLOCKER;
+  switch (blocker.kind) {
+    case "not_isolated":
+      return text.not_isolated;
+    case "has_dependents":
+      return text.has_dependents(blocker.dependents);
+    case "external_loader":
+      return text.external_loader(blocker.name);
+    case "not_ready":
+    case "current_unknown":
+    case "same_as_current":
+      return upgradeBlockerReason(blocker);
+  }
+}
+
 /**
  * 任务失败原因（行内与 Toast 正文）。能归类的给统一说法，其余用记录里的 message：简体中文界面是后端原文，其他语言是
  * 记录失败时按错误码与结构化细节写好的一句（state/errors 的 errorRecord）。任务日志不存结构化细节，到这里再译就说不出
@@ -283,8 +301,21 @@ function upgradedModsLine(migrated: number, disabled: number, failed: number): s
 
 const toast = copy.TASK_TOAST;
 
+type PackLanding = Pick<ResourceInstallOutcomeDto, "replaced" | "active">;
+
+/** 装资源包、光影、数据包的通知：换下了旧文件才说「已更新」，并交代旧文件的去向。 */
+function packToast(name: string, landing: PackLanding, state: string, installed: typeof toast.shader, updated: typeof toast.shader) {
+  return landing.replaced.length === 0 ? installed(name, state) : updated(name, copy.PACK_LANDED.withReplaced(state));
+}
+
 export const TASK_TOAST = {
   ...toast,
+  resourcePack: (name: string, landing: PackLanding) =>
+    packToast(name, landing, landing.active === true ? copy.PACK_LANDED.resourcePackActive : copy.PACK_LANDED.resourcePackIdle, toast.resourcePack, toast.resourcePackUpdated),
+  shader: (name: string, instance: string, landing: PackLanding) =>
+    packToast(name, landing, (landing.active === true ? copy.PACK_LANDED.shaderActive : copy.PACK_LANDED.shaderIdle)(instance), toast.shader, toast.shaderUpdated),
+  datapack: (name: string, world: string | null, landing: PackLanding) =>
+    packToast(name, landing, world === null ? copy.PACK_LANDED.datapackNoWorld : copy.PACK_LANDED.datapack(world), toast.datapack, toast.datapackUpdated),
   readyElsewhere: (name: string, dir: string, cover: boolean, pin: boolean) => toast.readyElsewhere(name, landedElsewhere(dir, unsettled(cover, pin))),
   importedElsewhere: (name: string, dir: string, cover: boolean, pin: boolean) => toast.importedElsewhere(name, landedElsewhere(dir, unsettled(cover, pin))),
   repairedElsewhere: (name: string, dir: string, reinstalledLoader: boolean, launchAfter: boolean) => ({

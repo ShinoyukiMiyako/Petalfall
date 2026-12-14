@@ -81,20 +81,21 @@ const GAME_DIR_TYPES: [(&str, GameDirType); 3] = [
     ("CUSTOM", GameDirType::Custom),
 ];
 
-/// 落樱没有对应设置项、读到非空值时列为不迁移的键。新格式与旧格式各一份键名。
-const NO_COUNTERPART: [&str; 5] = [
-    "gameArguments",
-    "environmentVariables",
-    "commandWrapper",
-    "preLaunchCommand",
-    "postExitCommand",
+/// 读到非空值时列为不迁移的键与原因，新格式与旧格式各一份。游戏参数与包装命令落樱没有对应的设置项；启动前后
+/// 命令与环境变量有，但只由玩家本人填写。
+const NOT_MIGRATED: [(&str, IgnoredReason); 5] = [
+    ("gameArguments", IgnoredReason::NoCounterpart),
+    ("environmentVariables", IgnoredReason::EnterManually),
+    ("commandWrapper", IgnoredReason::NoCounterpart),
+    ("preLaunchCommand", IgnoredReason::EnterManually),
+    ("postExitCommand", IgnoredReason::EnterManually),
 ];
-const LEGACY_NO_COUNTERPART: [&str; 5] = [
-    "minecraftArgs",
-    "environmentVariables",
-    "wrapper",
-    "precalledCommand",
-    "postExitCommand",
+const LEGACY_NOT_MIGRATED: [(&str, IgnoredReason); 5] = [
+    ("minecraftArgs", IgnoredReason::NoCounterpart),
+    ("environmentVariables", IgnoredReason::EnterManually),
+    ("wrapper", IgnoredReason::NoCounterpart),
+    ("precalledCommand", IgnoredReason::EnterManually),
+    ("postExitCommand", IgnoredReason::EnterManually),
 ];
 
 /// 有新格式读 `version_dir/.hmcl/config/instance-game-settings.json`，否则读 `version_dir/hmclversion.cfg`；都没有为 Ok(None)。
@@ -221,9 +222,9 @@ impl Fields<'_> {
             }
         }
 
-        for key in NO_COUNTERPART {
+        for (key, reason) in NOT_MIGRATED {
             if own(key) && self.non_blank(key)? {
-                ignored.push(no_counterpart(key));
+                ignored.push(not_migrated(key, reason));
             }
         }
         Ok(settings)
@@ -267,9 +268,9 @@ impl Fields<'_> {
             settings.resolution = Some((whole(width), whole(height)));
         }
 
-        for key in LEGACY_NO_COUNTERPART {
+        for (key, reason) in LEGACY_NOT_MIGRATED {
             if self.non_blank(key)? {
-                ignored.push(no_counterpart(key));
+                ignored.push(not_migrated(key, reason));
             }
         }
         Ok(settings)
@@ -452,10 +453,6 @@ fn maximized(key: &str) -> IgnoredSetting {
 
 fn custom_running_dir(key: &str) -> IgnoredSetting {
     not_migrated(key, IgnoredReason::CustomRunningDir)
-}
-
-fn no_counterpart(key: &str) -> IgnoredSetting {
-    not_migrated(key, IgnoredReason::NoCounterpart)
 }
 
 fn java_by_version(key: &str) -> IgnoredSetting {
@@ -730,9 +727,9 @@ mod tests {
                     ignored("javaType", IgnoredReason::HmclJavaPathUnsaved),
                     ignored("windowType", IgnoredReason::MaximizedWindow),
                     ignored("gameArguments", IgnoredReason::NoCounterpart),
-                    ignored("environmentVariables", IgnoredReason::NoCounterpart),
+                    ignored("environmentVariables", IgnoredReason::EnterManually),
                     ignored("commandWrapper", IgnoredReason::NoCounterpart),
-                    ignored("preLaunchCommand", IgnoredReason::NoCounterpart),
+                    ignored("preLaunchCommand", IgnoredReason::EnterManually),
                 ],
                 ..Default::default()
             }

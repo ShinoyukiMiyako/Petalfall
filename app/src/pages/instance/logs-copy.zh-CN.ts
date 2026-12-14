@@ -26,6 +26,25 @@ export const LOGS_COPY = {
   noOutputBody: `${APP_NAME}在本次游戏中途退出，此后的输出未在此处记录。游戏自身的日志位于 logs 文件夹中。`,
   error: "无法读取上次的日志",
   retry: "重试",
+  earlierLaunch: (relative: string) => `较早的启动 · ${relative}`,
+  earlierLaunchCrashed: (relative: string) => `较早的启动 · ${relative} · 以崩溃结束`,
+  earlierError: "无法读取该次启动的日志",
+  /** 对局选择的读屏名。 */
+  sessionPicker: "选择启动记录",
+  /** 一次启动在选项里的名字：多久以前 · 开始的钟点。 */
+  sessionLabel: (relative: string, time: string) => `${relative} · ${time}`,
+  /** 选项第二行：玩了多久 · 怎么结束的。 */
+  sessionHint: (lasted: string, outcome: string) => `时长 ${lasted} · ${outcome}`,
+  sessionRunning: "进行中",
+  /** 落樱在那一局中途退出，结局没有写下。 */
+  sessionEndUnknown: "未记录结束情况",
+  sessionOutcome: {
+    exited: "正常退出",
+    crashed: "已崩溃",
+    killed: "手动结束",
+    failed: "启动失败",
+    cancelled: "已取消启动",
+  },
 
   historyTitle: "变更历史",
   historySubtitle: (n: number, rollbackable: number) => `${n} 条记录 · ${rollbackable} 条可回滚`,
@@ -57,7 +76,7 @@ export const HISTORY_KIND_LABEL = {
 // ---------------------------------------------------------------- 崩溃诊断
 
 export const CRASH_PAGE_COPY = {
-  copyPath: "复制报告路径",
+  copyPath: "复制日志路径",
   fullLog: "完整日志",
   clueCount: (n: number) => `找到 ${n} 条线索`,
   /** 接在线索数后面的半句。 */
@@ -96,11 +115,14 @@ export const CRASH_PAGE_COPY = {
   jvmArgsNote: "自定义 JVM 参数位于实例设置中，请更正或删除有误的一项",
   enableMod: (name: string) => `启用 ${name}`,
   enableModNote: "日志指向的前置已安装，但处于停用状态",
+  installDependencyNote: "自动查找此实例缺少的前置并安装",
+  installDependencyQueued: "已加入下载队列，安装完成后下次启动生效",
   searchMod: (detail: string) => `搜索 ${detail}`,
-  searchModNote: "在发现页查找该前置，安装目标预选为此实例",
   searchProviderNote: "在发现页查找该语言支持库，安装目标预选为此实例",
   findOnDiscover: "在发现页查找",
-  findOnDiscoverNote: "在发现页查找缺失的前置，安装目标预选为此实例",
+  updateLoader: "更新加载器",
+  updateLoaderNote: "日志要求的是其他版本的加载器，游戏版本保持不变",
+  updateLoaderQueued: "已加入下载队列，升级完成后下次启动生效",
   findModVersionNote: "在发现页查找适配此实例的版本，安装目标预选为此实例",
   viewMods: "查看 Mod",
   viewModNote: (name: string) => `其他 Mod 依赖 ${name} 才能启动，请在 Mod 页更新，不建议停用`,
@@ -127,7 +149,7 @@ export const CRASH_PAGE_COPY = {
   gpuToast: "已改用独立显卡",
   gpuToastBody: (highPerformance: string) =>
     // 关掉开关只是以后不再写，已经写进 Windows 的那一条要另外改回，办法写在设置的显卡卡片里
-    `下次启动游戏时将使用 ${highPerformance}。如需改回，请查看设置 ${SETTINGS_SECTION_LABEL.java} 分区的「${GPU_COPY.title}」。`,
+    `下次启动游戏时将使用 ${highPerformance}。如需改回，请查看设置 ${SETTINGS_SECTION_LABEL.java} 分区的「${GPU_COPY.title}」`,
   memoryItem: "内存",
   javaItem: "Java",
 

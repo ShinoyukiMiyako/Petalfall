@@ -130,7 +130,7 @@ export const SETUP_COPY: SetupCopy = {
           slower_channel: (ci, installed, cp, payload) =>
             `已安装${ci} ${installed}，此安装包为版本更早的${cp} ${payload}。自动更新不会以此方式切换通道，因此未安装。如需切换到${cp}，请直接运行${cp}的安装包。`,
           faster_channel: (ci, installed, cp, payload) =>
-            `已安装${ci} ${installed}，此安装包为版本更早的${cp} ${payload}，无法以此方式切换。如需切换到${cp}，请在${APP_NAME}的「设置 · 关于」中将更新通道设为${cp}。${cp}发布比 ${installed} 更新的版本后将自动安装。`,
+            `已安装${ci} ${installed}，此安装包为版本更早的${cp} ${payload}，无法以此方式切换。如需切换到${cp}，请在${APP_NAME}的「设置 · 关于」中将更新通道设为${cp}。${cp}发布比 ${installed} 更新的版本后，${APP_NAME}将提示更新。`,
           unknown_channel: (installed, payload) => `已安装 ${installed}，此安装包为 ${payload}，无法安装更早的版本。`,
         },
       },

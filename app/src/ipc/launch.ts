@@ -52,6 +52,8 @@ export type LaunchArgs = {
    * 判据是后端自己记下的那次失败码，不信前端；放行一次即消耗那条记录。普通启动传 false。
    */
   offlineFallback: boolean;
+  /** 这一次不执行实例的启动前命令：它失败（pre_launch_failed）后玩家选「这次跳过」时为 true，其余传 false。 */
+  skipPreLaunch: boolean;
   /** 普通启动显式传 null：入口不能因为漏传而悄悄变成普通启动。 */
   quickPlay: QuickPlayArg | null;
 } & LaunchAccountArgs;
@@ -69,11 +71,19 @@ export const WORLD_NOT_FOUND_CODE = "world_not_found";
 /** 启动时发现版本 JSON 不在了（在启动器之外被删掉）。 */
 export const VERSION_NOT_INSTALLED_CODE = "version_not_installed";
 
+/**
+ * 启动前没能补全、先放过的资源文件让这一局变成什么样。glyphs：缺字形文件，中文显示为方块；language：缺当前语言的语言文件或
+ * 语言列表，界面变成英文；sound：缺声音总表，没有声音。
+ */
+export type AssetEffect = "glyphs" | "language" | "sound";
+
 /** 启动成功：游戏进程已经起来。 */
 export interface LaunchedDto {
   pid: number | null;
   /** 这一局以离线方式进单人（未经账户验证）。 */
   offline: boolean;
+  /** 没有波及整局的缺失时不带这个键；只少几段声音不算。 */
+  asset_effects?: AssetEffect[];
 }
 
 /** 降级启动被拒绝时 invalid_argument 的 detail.field。 */
@@ -225,6 +235,7 @@ export const launchGame = (args: LaunchArgs): Promise<LaunchedDto> =>
     versionId: args.versionId,
     accountUuid: args.accountUuid,
     offlineFallback: args.offlineFallback,
+    skipPreLaunch: args.skipPreLaunch,
     offlineName: args.offlineName,
     quickPlay: args.quickPlay,
   });

@@ -119,6 +119,16 @@ export const CATEGORY_NAME = {
   worldgen: "世界生成",
 } as const;
 
+/** 点「更多」展开后各组分类的标题，照 Modrinth 标签表的分组；只有一组的类型写「全部分类」。 */
+export const CATEGORY_GROUP_LABEL = {
+  all: "全部分类",
+  style: "风格",
+  content: "内容",
+  features: "特性",
+  resolution: "分辨率",
+  performance: "性能",
+} as const;
+
 export const SORT_LABEL: Readonly<Record<SortField, string>> = {
   relevance: "相关度",
   downloads: "下载量",
@@ -134,6 +144,10 @@ export const SEARCH_COPY = {
   placeholder: "搜索 Mod、整合包、资源包、光影…",
   label: "搜索资源",
   hotCategories: "热门分类",
+  /** 热门分类那一排末尾的展开键：展开后列出这种类型的全部分类。 */
+  moreCategories: "更多",
+  lessCategories: "收起",
+  clearCategories: "清除分类",
   kindTabs: "资源类型",
   fitLabel: "适配实例",
   fitAny: "适配：不限",
@@ -155,8 +169,12 @@ export const SEARCH_COPY = {
   /** 说明行里接在「搜索中…」后面的慢提示：行宽按它留位，各语言按自己的长短定。 */
   searchingSlow: SLOW_LOADING_HINT,
   clearFilters: "清除筛选",
-  onlyModrinthUnmapped: "仅 Modrinth（CurseForge 无对应分类）",
+  /** 选中的分类里有 CurseForge 没有对应的：列出是哪几个，取消它们即可搜到 CurseForge 的结果。 */
+  onlyModrinthUnmapped: (names: readonly string[]) => `仅 Modrinth（CurseForge 无${names.map((name) => `「${name}」`).join("")}分类）`,
   onlyModrinthKeyMissing: "仅 Modrinth（未配置 CurseForge 密钥）",
+  /** 平台只选了 CurseForge、它又没有参与：结果是空的，只写原因。 */
+  curseForgeUnmapped: (names: readonly string[]) => `CurseForge 无${names.map((name) => `「${name}」`).join("")}分类`,
+  curseForgeKeyMissing: "未配置 CurseForge 密钥",
   end: "已显示全部结果",
   tooMany: "结果过多，请使用更具体的关键词",
   nextFailed: (reason: string) => `无法加载下一页：${reason}`,
@@ -236,8 +254,23 @@ export const INSTALL_COPY = {
   noneInstallable: "暂无可安装的实例",
   noInstances: "暂无实例。请先新建实例再安装。",
   createInstance: "新建实例",
+  /** 有实例、但没有一个装得了这个 Mod。按钮打开新建流程，游戏版本与加载器已按这个 Mod 选好。 */
+  noneSuits: "现有实例均不支持此 Mod。",
+  /** 同上，但选定了具体版本：别的版本可能装得进现有实例，只说这一个版本。 */
+  noneSuitsVersion: "现有实例均不支持此版本。",
+  /** 同上两句，但有实例能经 Sinytra Connector 安装、复选框尚未勾上：只说不原生支持，免得与复选框说法矛盾。 */
+  noneSuitsBridgeable: "现有实例均不原生支持此 Mod，也可经 Connector 安装。",
+  noneSuitsVersionBridgeable: "现有实例均不原生支持此版本，也可经 Connector 安装。",
+  createForMod: "新建可安装此 Mod 的实例",
   versionLabel: "版本",
   versionAuto: "自动（每个实例取最合适的版本）",
+  /** 版本选择旁的按钮：把选定版本的文件存到玩家选的文件夹，不装进实例。 */
+  saveAs: "另存为…",
+  /** 「另存为…」在「自动」时不可用的原因：自动是每个实例各取一个版本，没有单独的一个文件。 */
+  saveAsNeedsVersion: "请先选择版本",
+  /** 系统选择文件夹对话框的标题。 */
+  saveAsTitle: "选择保存位置",
+  saveAsOffline: "请在网络恢复后下载",
   filterInstances: "筛选实例",
   targetsLabel: "选择目标实例",
   noMatchedTargets: "未找到名称匹配的实例",
@@ -253,6 +286,7 @@ export const INSTALL_COPY = {
   targetLabel: (instance: string, verdict: string, reason: string | null) => (reason === null ? `${instance}，${verdict}` : `${instance}，${verdict}，${reason}`),
   updateReason: (from: string, to: string) => `已安装 ${from}，将更换为 ${to}`,
   installedInWorld: (world: string) => `已安装到存档「${world}」`,
+  installedInWorlds: (count: number) => `已安装到 ${count} 个存档`,
   instanceInstalling: "实例正在安装",
   instanceBroken: "实例已损坏，请先修复",
   /** 补全修不好的损坏实例：叫人先修复是让人去做做不成的事，改为写出后端给的原因（原文照登，过长时悬停看全文）。 */
@@ -262,18 +296,21 @@ export const INSTALL_COPY = {
   /** 目标行里放得下，不截断；说的是哪个实例，行上已经写着。 */
   instanceMoving: "正在移动到其他游戏目录",
   instanceCloning: "正在复制",
+  updateRunning: "游戏正在运行，退出后才能更新",
   judging: "正在判断能否安装…",
   readingWorlds: "正在读取存档…",
   worldsFailed: (message: string) => `无法读取存档：${message}`,
   noWorlds: "暂无存档，请先在游戏中创建世界",
   shaderNeedsLoader: "需要先安装 Iris、Oculus 或 OptiFine 才能加载光影",
+  /** 一个实例下的存档勾选组的读屏名。 */
   worldSelect: (instance: string) => `${instance}：安装到存档`,
   matchesFailed: "无法判断可安装到哪些实例",
   irisFailed: "无法查询 Iris 可安装到哪些实例",
   previewTitle: "将一并安装",
   previewGroup: (name: string) => `「${name}」`,
+  /** 前置行的标签不带声明方：声明方的名字长短不定，写进标签会把这一行的名称挤没。是谁的前置、谁的可选前置放在标签的提示里。 */
+  requiredTag: "前置",
   requiredBy: (name: string) => `${name} 的前置`,
-  /** 可选行的标签不带声明方：声明方的名字长短不定，写进标签会把这一行的名称挤没。是谁的可选前置放在标签的提示里。 */
   optionalTag: "可选前置",
   optionalOf: (name: string) => `${name} 的可选前置`,
   /** 可选前置复选框的无障碍名。 */
@@ -293,6 +330,8 @@ export const INSTALL_COPY = {
   connectorEol: "Connector 的 1.20.1 版本已停止维护。",
   /** 宽窗口里实例列表在右侧，窄窗口里排在介绍下面：不指方位。 */
   footNone: "请勾选实例后安装",
+  /** 从面板新建的实例还在安装。 */
+  footAwaiting: (instance: string) => `「${instance}」安装完成后将自动勾选`,
   footSelected: (instances: number, files: number, bytes: number | null) =>
     bytes === null ? `已选 ${instances} 个实例 · 共 ${files} 个文件待下载` : `已选 ${instances} 个实例 · 共 ${files} 个文件待下载 · 约 ${formatBytes(bytes)}`,
   footCounting: (instances: number) => `已选 ${instances} 个实例 · 正在计算需要下载的文件…`,
@@ -300,6 +339,7 @@ export const INSTALL_COPY = {
   update: "更新",
   install: "安装",
   installMany: (n: number) => `安装到 ${n} 个实例`,
+  installManyWorlds: (n: number) => `安装到 ${n} 个存档`,
   blocked: "作者不允许在启动器中下载此资源，只能从 CurseForge 网页下载。",
   /** 打开了「自动下载受限的 CurseForge 文件」时的同一处：只说明，不拦安装。下不到的以失败的任务给出清单。 */
   blockedAutoTry: (setting: string) => `作者不允许启动器直接下载此资源。已开启「${setting}」。安装时将先尝试直接下载，无法下载时再列出需要手动下载的文件。`,
@@ -334,11 +374,15 @@ export const MODPACK_COPY = {
   versionsFailed: "无法加载整合包的版本列表，只能安装最新版本",
   queued: "排队中，前面的任务完成后开始",
   downloading: (pct: string) => `正在下载 · ${pct}`,
+  /** 在下载任务页或下载快览里暂停了这个安装。 */
+  paused: (pct: string) => `已暂停 · ${pct}`,
   background: "已显示在侧栏与实例库中。关闭此窗口不影响下载。",
   /** 入队时侧栏固定位已满，新实例没有排进侧栏。 */
   backgroundUnpinned: "已显示在实例库中。关闭此窗口不影响下载。",
   ready: (name: string) => `「${name}」已就绪。`,
-  cancelled: "安装已取消，已移除未完成的实例。",
+  cancelled: "安装已取消，已移除未完成的实例。已下载的文件将保留 7 天，期间再次安装时无需重新下载。",
+  /** 排队时就取消了：还没下载任何文件。 */
+  cancelledQueued: "安装已取消，已移除未完成的实例。",
   failed: (reason: string) => `安装失败：${reason}`,
   footNote: (mcVersion: string | null, loader: string, modCount: number | null) =>
     [mcVersion, loader, modCount === null ? null : `${modCount} 个 Mod`].filter((part): part is string => part !== null).join(" · "),
@@ -351,12 +395,14 @@ export const MODPACK_COPY = {
   viewBlocked: "查看这些文件",
   bundledJars: (n: number) => `包内自带 ${n} 个 jar，未经平台验证`,
   viewBundledJars: "查看",
+  autoUpdate: "启动前自动更新",
+  autoUpdateHint: "安装完成后将引导确认开启。",
 } as const;
 
 export const IMPORT_COPY = {
   title: "导入整合包文件",
   dropTitle: "将整合包文件拖放到此处",
-  dropHint: "支持 Modrinth 的 .mrpack 与 CurseForge 导出的 .zip",
+  dropHint: "支持 Modrinth、CurseForge、MCBBS、HMCL 与 MultiMC 格式的 .mrpack 与 .zip",
   pick: "选择文件",
   /** 打开系统选择文件对话框失败时的通知标题。 */
   pickFailed: "无法打开文件选择",
@@ -373,8 +419,8 @@ export const IMPORT_COPY = {
   submit: "导入为新实例",
   started: (name: string) => `已开始导入「${name}」`,
   startedBody: "进度见下载任务",
-  errorExtension: "只支持 .mrpack 与 CurseForge 导出的 .zip",
-  errorManifestMissing: "此压缩包中未找到 modrinth.index.json 或 manifest.json，可能不是整合包",
+  errorExtension: "只支持 .mrpack 与 .zip 文件",
+  errorManifestMissing: "此压缩包中未找到可识别的整合包清单，可能不是整合包",
   errorManifestInvalid: (message: string) => `无法读取整合包清单：${message}`,
   errorCorrupt: "文件不完整或已损坏，请重新下载后重试",
   errorNetwork: "CurseForge 整合包需要联网向平台查询文件信息。请连接网络后重新读取",
@@ -397,6 +443,15 @@ export const IMPORT_COPY = {
   viewBlocked: "查看这些文件",
   submitBlocked: (n: number) => `仍有 ${n} 个文件需要手动下载`,
   rereading: (file: string) => `正在重新读取 ${file}…`,
+  /** 包里写着、导入时不采用的内容；组件的写法与从其他启动器导入相同。 */
+  leftOutTitle: "以下内容不会导入",
+  leftOut: {
+    jvm_args: "JVM 参数",
+    game_args: "游戏参数",
+    commands: "启动前后执行的命令",
+    update_server: "服务器自动更新地址",
+  },
+  leftOutList: (items: readonly string[]) => items.join("、"),
 } as const;
 
 export const BLOCKED_COPY = {
@@ -411,8 +466,11 @@ export const BLOCKED_COPY = {
    */
   restrictedSetting: {
     off: (section: string, setting: string) => `在「设置 → ${section}」中开启「${setting}」后，重新安装或重新导入时${APP_NAME}将先尝试直接下载。`,
+    /** 另存任务失败后的清单：文件不装进实例，说「重新下载」。 */
+    offSave: (section: string, setting: string) => `在「设置 → ${section}」中开启「${setting}」后，重新下载时${APP_NAME}将先尝试直接下载。`,
     on: {
       failed: (setting: string) => `已开启「${setting}」。清单中只保留${APP_NAME}无法直接下载的文件。如清单在开启此项前生成，点击「重新安装」将再次尝试。`,
+      save_failed: (setting: string) => `已开启「${setting}」。清单中只保留${APP_NAME}无法直接下载的文件。如清单在开启此项前生成，点击「重新下载」将再次尝试。`,
       import: (setting: string) => `已开启「${setting}」。清单中的文件${APP_NAME}也无法直接下载，仍需手动下载。`,
     },
   },
@@ -431,6 +489,7 @@ export const BLOCKED_COPY = {
   allFound: (n: number) => `${n} 个文件都已找到。`,
   continueImport: "继续导入",
   reinstall: "重新安装",
+  redownload: "重新下载",
   pickTitle: "选择已下载文件所在的文件夹",
   /** 打开网页、取下载文件夹、选文件夹失败时的通知标题。 */
   openFailed: "无法打开网页",

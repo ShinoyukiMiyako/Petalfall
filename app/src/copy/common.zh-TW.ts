@@ -37,6 +37,7 @@ export const PAGE_LABEL = {
 export const INSTANCE_TAB_LABEL = {
   overview: "總覽",
   mods: "模組",
+  resources: "資源",
   settings: "設定",
   logs: "記錄檔與歷史",
   crash: "崩潰診斷",
@@ -60,6 +61,8 @@ export const RELEASE_CHANNEL_LABEL = {
 } satisfies Copy<typeof zh.RELEASE_CHANNEL_LABEL>;
 
 export const VANILLA_NAME = "原版" satisfies Copy<typeof zh.VANILLA_NAME>;
+
+export const OFFICIAL_LAUNCHER_NAME = "Minecraft 啟動器" satisfies Copy<typeof zh.OFFICIAL_LAUNCHER_NAME>;
 
 export const UNKNOWN_MOD_VERSION = "未知" satisfies Copy<typeof zh.UNKNOWN_MOD_VERSION>;
 
@@ -100,6 +103,12 @@ export const INSTANCE_NAME_ERROR = {
   leading_dot: "名稱不能以 . 開頭",
   duplicate: "已有同名實例，請使用其他名稱",
 } satisfies Copy<typeof zh.INSTANCE_NAME_ERROR>;
+
+export const INSTANCE_NAME_UNREADABLE = {
+  error: (char: string) => `此電腦上的 Java 無法讀取「${char}」，請更換此字元`,
+  note: (char: string) => `Java 無法讀取「${char}」，開啟版本隔離後將無法啟動`,
+  unsure: (char: string) => `Java 無法讀取「${char}」，實例可能無法啟動`,
+} satisfies Copy<typeof zh.INSTANCE_NAME_UNREADABLE>;
 
 export const OFFLINE_NAME_COPY = {
   hint: "建議使用 3 到 16 個英文字母、數字或底線，進入伺服器時將顯示此名稱",

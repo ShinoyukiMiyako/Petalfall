@@ -1,6 +1,7 @@
 // 设置页的文案：Java 与显卡、游戏、依赖版本与插件。按界面语言选表；挑句子的逻辑与选项的取值只写这一份。
 
 import { selectCopy } from "../../lib/i18n";
+import type { UnresolvedVersionDto } from "../../state/disk-usage";
 import * as enUS from "./game-copy.en-US";
 import * as zhCN from "./game-copy.zh-CN";
 import * as zhTW from "./game-copy.zh-TW";
@@ -8,6 +9,21 @@ import * as zhTW from "./game-copy.zh-TW";
 const copy = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
 export const { JAVA_COPY, GPU_COPY, MEMORY_COPY, ISOLATION_COPY, NEW_INSTANCE_COPY, GAME_DIR_COPY, WORLD_BACKUP_COPY, PLUGINS_COPY } = copy;
+
+export const DISK_USAGE_COPY = {
+  ...copy.DISK_USAGE_TEXT,
+  /** 推不出用到哪些文件的一个版本，按原因挑一句。 */
+  unresolvedLine: ({ id, reason }: UnresolvedVersionDto): string => {
+    switch (reason) {
+      case "version_json":
+        return copy.DISK_USAGE_TEXT.unresolvedVersionJson(id);
+      case "missing_parent":
+        return copy.DISK_USAGE_TEXT.unresolvedMissingParent(id);
+      case "files":
+        return copy.DISK_USAGE_TEXT.unresolvedFiles(id);
+    }
+  },
+} as const;
 
 /** 「自动选择」的说明：majors 是实例要求的主版本，没有实例时为空；句尾随自动下载的开关换说法。 */
 export function autoJavaDesc(majors: readonly number[], autoDownload: boolean): string {
@@ -19,7 +35,18 @@ const ISOLATION_LEVELS = ["disabled", "mod_loaders_only", "non_release_only", "m
 
 export const ISOLATION_OPTIONS = ISOLATION_LEVELS.map((value) => ({ value, ...copy.ISOLATION_LEVEL[value] }));
 
+/** 隔离档位的名称：实例设置「跟随全局」的说明行也用它，玩家照着名字能在这里的下拉中找到同名选项。 */
+export function isolationLabel(value: (typeof ISOLATION_LEVELS)[number]): string {
+  return copy.ISOLATION_LEVEL[value].label;
+}
+
 export const RECOMMENDED_ISOLATION = "mod_loaders_and_non_release";
+
+/** 改隔离档位的确认框正文：换到自己文件夹的实例在前，换回共用 .minecraft 的在后，没有的那一种不写。 */
+export function isolationConfirmBody(isolated: number, shared: number, saves: string): string {
+  const sentences = [isolated > 0 ? ISOLATION_COPY.confirmIsolated(isolated, saves) : "", shared > 0 ? ISOLATION_COPY.confirmShared(shared) : ""].filter((sentence) => sentence !== "");
+  return ISOLATION_COPY.confirmBody(sentences);
+}
 
 /** 两个下拉的常用取值；配置里是别的值（手改过配置）时把它作为额外一项列出。 */
 export const KEEP_PER_WORLD_OPTIONS: readonly number[] = [3, 5, 10, 20];

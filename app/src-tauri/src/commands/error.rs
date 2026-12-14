@@ -21,14 +21,15 @@ use petalfall_core::plugin::PluginError;
 use petalfall_core::{
     AuthError, BaseError, CloneBlocker, CoreError, CoverImageError, CredentialRealm,
     CurrentUnknownReason, DownloadError, InstallError, InstanceError, JavaError, LaunchError,
-    ModPlatformError, ModpackError, MoveBlocker, NotReadyReason, SkinFileError, SyncError,
-    UpgradeBlocker, VersionError, TEMPLATE_FILES,
+    ModPlatformError, ModpackError, MoveBlocker, NameViolation, NotReadyReason, SkinFileError,
+    SyncError, UpgradeBlocker, VersionError, WorldProblem, TEMPLATE_FILES,
 };
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::commands::instances::{incomplete_dto, BrokenReasonDto, RepairRefusalDto};
 use crate::commands::modpack::BlockedFileDto;
+use crate::commands::packs::pack_kind_name;
 
 /// 命令层与门面错误映射用到的全部错误码（账户错误码见 [`auth_code`]）。
 pub mod code {
@@ -192,13 +193,24 @@ pub mod code {
     pub const INSTANCE_BUSY: &str = "instance_busy";
     /// 有别的实例经 inheritsFrom 依赖它，不能改名或删除。detail：`{ id, dependents }`。
     pub const INSTANCE_HAS_DEPENDENTS: &str = "instance_has_dependents";
+    /// 正在清理这个游戏目录里不再使用的库文件与资源文件，期间不能安装、补全、启动、改名、删除、移动、复制或升级
+    /// 这个目录里的实例。不带 detail。
+    pub const GAME_DIR_CLEANING: &str = "game_dir_cleaning";
     /// 系统没能打开文件夹。detail：`{ path }`。
     pub const OPEN_FAILED: &str = "open_failed";
-    /// 要改动的 Mod 文件正被占用（游戏运行中）。detail：`{ path }`，为被占用的文件。
+    /// 写不进系统剪贴板：多是其他程序一直开着剪贴板，或内存不够放下这张图。
+    pub const CLIPBOARD_FAILED: &str = "clipboard_failed";
+    /// 要改动的 Mod 文件，或更新时要换掉的资源包、光影、数据包正被占用（游戏运行中）。detail：`{ path }`，为被占用的文件。
     pub const MOD_FILE_BUSY: &str = "mod_file_busy";
     /// 本地 jar 不能加进实例（重名、同一个 Mod 已装、不是 jar 等），message 可以直接给玩家看。detail：`{ path }`，
     /// 为被拒的文件。
     pub const LOCAL_MOD_REFUSED: &str = "local_mod_refused";
+    /// 本地文件或文件夹不能作为资源包或光影加进实例（不是包、是数据包或整合包、重名等），message 可以直接给玩家看。
+    /// detail：`{ path, reason, file_name, folder? }`，path 为被拒的文件。
+    pub const LOCAL_PACK_REFUSED: &str = "local_pack_refused";
+    /// 游戏或光影 Mod 还没写出设置文件（没运行过），改不了资源包的启用状态或当前光影。detail：`{ kind }`，
+    /// 为 resource_pack / shader。
+    pub const PACK_SETTINGS_MISSING: &str = "pack_settings_missing";
     /// 这个实例写不成 Modrinth 整合包。detail：`{ id, reason, loader? }`，reason 为 version_unknown /
     /// loader_unsupported / loader_version_unknown / multiple_loaders / incomplete，loader 只在加载器
     /// 不受支持时给出。
@@ -215,6 +227,10 @@ pub mod code {
     pub const LOADER_LIBRARY_MISSING: &str = "loader_library_missing";
     /// 实例工作目录里没有可保存的设置文件。detail：`{ id, files }`，files 为白名单。
     pub const TEMPLATE_SOURCE_EMPTY: &str = "template_source_empty";
+    /// 服务器列表 servers.dat 解析不了，应用游戏设置时什么都没写。detail：`{ path }`，原因在原因链里。
+    pub const SERVER_LIST_INVALID: &str = "server_list_invalid";
+    /// 要恢复游戏设置的实例没有应用之前留下的备份。detail：`{ id }`。
+    pub const GAME_SETTINGS_BACKUP_MISSING: &str = "game_settings_backup_missing";
     /// 要恢复或删除的存档备份不在备份列表里，或文件已经不在盘上。detail：`{ id, world, file }`。
     pub const WORLD_BACKUP_NOT_FOUND: &str = "world_backup_not_found";
     /// 存档备份读不出来、有越界或符号链接条目、或解出来没有可读的 level.dat；现在的存档没有动。
@@ -222,6 +238,14 @@ pub mod code {
     pub const WORLD_BACKUP_CORRUPT: &str = "world_backup_corrupt";
     /// 存档正被游戏打开（session.lock 被占着）。detail：`{ path }`。
     pub const WORLD_IN_USE: &str = "world_in_use";
+    /// 要导入、复制或改名的存档用不了，什么都没写。detail：`{ path, problem, world?, entry?, rule?, reason? }`：
+    /// problem 为 archive（压缩包读不了，reason 为原因）、no_world（里面没有 level.dat）、level（level.dat 读不懂，
+    /// world 为存档文件夹名、reason 为原因）、entry（有不能照搬的条目，entry 为条目名、rule 为恢复备份同一套规则码）、
+    /// gone（选中的存档已经不在，world 为它在来源里的路径）。
+    pub const WORLD_UNUSABLE: &str = "world_unusable";
+    /// 读写数据包的启用状态时，存档的 level.dat 读不懂，或里面没有这份记录（存档没被 1.13 及以后的版本打开过）。
+    /// detail：`{ path, reason }`。
+    pub const LEVEL_DAT_UNREADABLE: &str = "level_dat_unreadable";
     /// 恢复时原存档已移进回收站，恢复出的副本却没能放到位。detail：`{ path, staged }`，path 是存档原来的
     /// 位置，staged 是恢复出的副本，那是这份备份唯一解出来的拷贝，不会被删掉。
     pub const WORLD_RESTORE_INCOMPLETE: &str = "world_restore_incomplete";
@@ -292,6 +316,8 @@ pub mod code {
     pub const MODPACK_SYNC_DISK_SPACE: &str = "modpack_sync_disk_space";
     /// 要收尾的实例没有未完成的更新。detail：`{ id }`。
     pub const MODPACK_SYNC_NOTHING_PENDING: &str = "modpack_sync_nothing_pending";
+    /// 要改用整合包版本的配置有一个对不上此刻可改用的文件，或取不到整合包当前版本的内容。无 detail。
+    pub const MODPACK_SYNC_ADOPT_UNAVAILABLE: &str = "modpack_sync_adopt_unavailable";
     /// 此构建不含插件系统（测试版与正式版的官方构建）。
     pub const PLUGIN_UNAVAILABLE: &str = "plugin_unavailable";
     /// 插件系统未开启。
@@ -686,6 +712,15 @@ fn insert_reason(detail: &mut Map<String, Value>, reason: &impl Serialize) {
     }
 }
 
+/// 实例名不满足哪条规则。Java 读不了时带上是哪个字符，界面的说法要点出它。
+fn insert_name_rule(detail: &mut Map<String, Value>, name: &str, rule: NameViolation) {
+    detail.insert("name".to_owned(), json!(name));
+    detail.insert("rule".to_owned(), json!(rule.code()));
+    if let NameViolation::UnreadableByJava(ch) = rule {
+        detail.insert("char".to_owned(), json!(ch));
+    }
+}
+
 /// 两种数据格式拦截项与同名错误的 detail 只差一个 `kind`，字段由同一个函数给出。
 fn with_kind(kind: &str, mut fields: Map<String, Value>) -> Value {
     fields.insert("kind".to_owned(), json!(kind));
@@ -757,6 +792,8 @@ fn core_code(err: &CoreError) -> &'static str {
         CoreError::ConfigSerialize(_) => code::CONFIG_SERIALIZE,
         CoreError::VersionNotInstalled { .. } => code::VERSION_NOT_INSTALLED,
         CoreError::LocalModRefused { .. } => code::LOCAL_MOD_REFUSED,
+        CoreError::LocalPackRefused { .. } => code::LOCAL_PACK_REFUSED,
+        CoreError::PackSettingsMissing { .. } => code::PACK_SETTINGS_MISSING,
         CoreError::ModVersionNotFound { .. } => code::MOD_VERSION_NOT_FOUND,
         CoreError::NoJava { .. } => code::JAVA_MISSING,
         CoreError::PrecheckFailed(_) => code::PRECHECK_FAILED,
@@ -806,6 +843,10 @@ fn core_code(err: &CoreError) -> &'static str {
         // 写注册表失败本质是一次读写失败；它只在启动链路里转成警告，到了命令边界与其余读写失败同码。
         CoreError::GpuPreferenceWrite { .. } => code::IO,
         CoreError::TemplateSourceEmpty { .. } => code::TEMPLATE_SOURCE_EMPTY,
+        CoreError::ServerListInvalid { .. } => code::SERVER_LIST_INVALID,
+        // 界面只列出与来源不共用设置的实例，选中的目标与来源共用设置说明传进来的目标不成立。
+        CoreError::GameSettingsTargetShared { .. } => code::INVALID_ARGUMENT,
+        CoreError::GameSettingsBackupMissing { .. } => code::GAME_SETTINGS_BACKUP_MISSING,
         // 降级被拒说明这次传入的 offlineFallback 不成立，按参数错误报；拒绝原因放在 detail 里供前端分支。
         CoreError::OfflineFallbackRefused { .. } => code::INVALID_ARGUMENT,
         CoreError::ModpackExportUnsupported { .. } => code::MODPACK_EXPORT_UNSUPPORTED,
@@ -943,6 +984,7 @@ fn pack_sync_code(err: &SyncError) -> &'static str {
         SyncError::DiskSpace { .. } => code::MODPACK_SYNC_DISK_SPACE,
         SyncError::NothingPending { .. } => code::MODPACK_SYNC_NOTHING_PENDING,
         SyncError::LevelUnsupported { .. } => code::INVALID_ARGUMENT,
+        SyncError::AdoptUnavailable => code::MODPACK_SYNC_ADOPT_UNAVAILABLE,
     }
 }
 
@@ -1001,7 +1043,7 @@ fn pack_sync_detail(err: &SyncError, detail: &mut Map<String, Value>) {
             detail.insert("field".to_owned(), json!("level"));
             detail.insert("value".to_owned(), json!(level));
         }
-        SyncError::NoRollbackTarget => {}
+        SyncError::NoRollbackTarget | SyncError::AdoptUnavailable => {}
     }
 }
 
@@ -1022,6 +1064,8 @@ fn instance_code(err: &InstanceError) -> &'static str {
         | InstanceError::BackupLevelUnreadable { .. } => code::WORLD_BACKUP_CORRUPT,
         InstanceError::BackupIndexInvalid { .. } => code::JSON_FILE_INVALID,
         InstanceError::WorldInUse { .. } => code::WORLD_IN_USE,
+        InstanceError::WorldUnusable { .. } => code::WORLD_UNUSABLE,
+        InstanceError::LevelDat { .. } => code::LEVEL_DAT_UNREADABLE,
         InstanceError::RestoreNotPlaced { .. } => code::WORLD_RESTORE_INCOMPLETE,
         InstanceError::Cancelled => code::CANCELLED,
         _ => code::INSTANCE_FAILED,
@@ -1223,8 +1267,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         }
         CoreError::Instance(InstanceError::InvalidName { name, violation }) => {
             detail.insert("field".to_owned(), json!("name"));
-            detail.insert("rule".to_owned(), json!(violation.code()));
-            detail.insert("name".to_owned(), json!(name));
+            insert_name_rule(&mut detail, name, *violation);
         }
         CoreError::Instance(InstanceError::InvalidSettings { field, reason }) => {
             detail.insert("field".to_owned(), json!(field));
@@ -1289,7 +1332,8 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         }
         CoreError::Instance(
             InstanceError::BackupArchive { path, reason }
-            | InstanceError::BackupLevelUnreadable { path, reason },
+            | InstanceError::BackupLevelUnreadable { path, reason }
+            | InstanceError::LevelDat { path, reason },
         ) => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
             detail.insert("reason".to_owned(), json!(reason));
@@ -1307,6 +1351,27 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
             InstanceError::BackupIndexInvalid { path, .. } | InstanceError::WorldInUse { path },
         ) => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
+        }
+        CoreError::Instance(InstanceError::WorldUnusable { path, problem }) => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+            detail.insert("problem".to_owned(), json!(problem.code()));
+            match problem {
+                WorldProblem::Archive(reason) => {
+                    detail.insert("reason".to_owned(), json!(reason));
+                }
+                WorldProblem::NoWorld => {}
+                WorldProblem::Level { world, cause } => {
+                    detail.insert("world".to_owned(), json!(world));
+                    detail.insert("reason".to_owned(), json!(cause));
+                }
+                WorldProblem::Entry { entry, rule } => {
+                    detail.insert("entry".to_owned(), json!(entry));
+                    detail.insert("rule".to_owned(), json!(rule));
+                }
+                WorldProblem::Gone(world) => {
+                    detail.insert("world".to_owned(), json!(world));
+                }
+            }
         }
         CoreError::Instance(InstanceError::RestoreNotPlaced { world_dir, staged }) => {
             detail.insert("path".to_owned(), json!(world_dir.display().to_string()));
@@ -1330,10 +1395,7 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         CoreError::ClaimFolderInvalid { path, .. } => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
         }
-        CoreError::InstanceNameInvalid { name, rule } => {
-            detail.insert("name".to_owned(), json!(name));
-            detail.insert("rule".to_owned(), json!(rule.code()));
-        }
+        CoreError::InstanceNameInvalid { name, rule } => insert_name_rule(&mut detail, name, *rule),
         CoreError::BaseVersionOccupied {
             id, inherited_by, ..
         } => {
@@ -1393,6 +1455,13 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         CoreError::LocalModRefused { path, reason } => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
             insert_reason(&mut detail, reason);
+        }
+        CoreError::LocalPackRefused { path, reason } => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+            insert_reason(&mut detail, reason);
+        }
+        CoreError::PackSettingsMissing { kind } => {
+            detail.insert("kind".to_owned(), json!(pack_kind_name(*kind)));
         }
         CoreError::Fetch { url, .. }
         | CoreError::FeedParse { url, .. }
@@ -1477,6 +1546,38 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         ) => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
         }
+        // OptiFine 装不上的几种原因同归 install_failed，界面按 reason 写出是哪一种。
+        CoreError::Install(InstallError::OptiFineBuildNotFound {
+            mc_version,
+            edition,
+        }) => {
+            detail.insert("reason".to_owned(), json!("optifine_build_not_found"));
+            detail.insert("mc_version".to_owned(), json!(mc_version));
+            detail.insert("edition".to_owned(), json!(edition));
+        }
+        CoreError::Install(InstallError::OptiFineLoaderUnsupported { loader }) => {
+            detail.insert("reason".to_owned(), json!("optifine_loader_unsupported"));
+            detail.insert("loader".to_owned(), json!(loader));
+        }
+        CoreError::Install(InstallError::OptiFineForgeIncompatible {
+            edition,
+            forge_version,
+        }) => {
+            detail.insert("reason".to_owned(), json!("optifine_forge_incompatible"));
+            detail.insert("edition".to_owned(), json!(edition));
+            detail.insert("forge_version".to_owned(), json!(forge_version));
+        }
+        CoreError::Install(InstallError::OptiFineJarMismatch {
+            expected, found, ..
+        }) => {
+            detail.insert("reason".to_owned(), json!("optifine_jar_mismatch"));
+            detail.insert("expected".to_owned(), json!(expected));
+            detail.insert("found".to_owned(), json!(found));
+        }
+        CoreError::Install(InstallError::OptiFinePatchFailed { status, .. }) => {
+            detail.insert("reason".to_owned(), json!("optifine_patch_failed"));
+            detail.insert("exit_code".to_owned(), json!(status));
+        }
         // 版本清单、加载器列表、版本 JSON 这类元数据没取到。列版本时也会报，那时没有在安装什么，
         // 界面的译文不能照 install_failed 的通用说法写成「安装未完成」。
         CoreError::Install(
@@ -1498,6 +1599,13 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         CoreError::TemplateSourceEmpty { id } => {
             detail.insert("id".to_owned(), json!(id));
             detail.insert("files".to_owned(), json!(TEMPLATE_FILES));
+        }
+        CoreError::ServerListInvalid { path, .. } => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+        }
+        CoreError::GameSettingsTargetShared { id }
+        | CoreError::GameSettingsBackupMissing { id } => {
+            detail.insert("id".to_owned(), json!(id));
         }
         CoreError::CoverImage(image) => {
             if !matches!(image, CoverImageError::Encode(_)) {
@@ -2381,6 +2489,18 @@ mod tests {
             Some(json!({ "field": "name", "rule": "reserved", "name": "CON" }))
         );
 
+        let unreadable: CommandError = InstanceError::InvalidName {
+            name: "空岛\u{1F338}".into(),
+            violation: NameViolation::UnreadableByJava('\u{1F338}'),
+        }
+        .into();
+        assert_eq!(
+            unreadable.detail,
+            Some(json!({
+                "field": "name", "rule": "unreadable", "name": "空岛\u{1F338}", "char": "\u{1F338}"
+            }))
+        );
+
         let settings: CommandError = InstanceError::InvalidSettings {
             field: "memory_mb",
             reason: "不能小于 512".into(),
@@ -2563,6 +2683,53 @@ mod tests {
         );
     }
 
+    /// OptiFine 装不上的几种原因同归 install_failed，detail.reason 分出是哪一种，并带上句子要写的版本与退出码。
+    #[test]
+    fn optifine_install_failures_carry_their_reason() {
+        let detail_of = |err: InstallError| {
+            let mapped: CommandError = err.into();
+            assert_eq!(mapped.code, code::INSTALL_FAILED);
+            let mut detail = mapped.detail.unwrap();
+            detail.as_object_mut().unwrap().remove("causes");
+            detail
+        };
+
+        assert_eq!(
+            detail_of(InstallError::OptiFineBuildNotFound {
+                mc_version: "1.20.1".into(),
+                edition: "HD_U_I6".into(),
+            }),
+            json!({ "reason": "optifine_build_not_found", "mc_version": "1.20.1", "edition": "HD_U_I6" })
+        );
+        assert_eq!(
+            detail_of(InstallError::OptiFineLoaderUnsupported { loader: "Fabric" }),
+            json!({ "reason": "optifine_loader_unsupported", "loader": "Fabric" })
+        );
+        assert_eq!(
+            detail_of(InstallError::OptiFineForgeIncompatible {
+                edition: "HD_U_I6".into(),
+                forge_version: "47.1.0".into(),
+            }),
+            json!({ "reason": "optifine_forge_incompatible", "edition": "HD_U_I6", "forge_version": "47.1.0" })
+        );
+        assert_eq!(
+            detail_of(InstallError::OptiFineJarMismatch {
+                path: PathBuf::from("C:/mc/versions/光影/mods/OptiFine_1.20.1_HD_U_I6.jar"),
+                expected: "OptiFine_1.20.1_HD_U_I6".into(),
+                found: None,
+            }),
+            json!({ "reason": "optifine_jar_mismatch", "expected": "OptiFine_1.20.1_HD_U_I6", "found": null })
+        );
+        let patch = detail_of(InstallError::OptiFinePatchFailed {
+            status: Some(1),
+            output: Default::default(),
+        });
+        assert_eq!(
+            patch,
+            json!({ "reason": "optifine_patch_failed", "exit_code": 1 })
+        );
+    }
+
     /// 存档备份的失败各自成码，detail 带前端分支与「打开文件夹」要的路径；取消从实例层冒上来也是 cancelled。
     #[test]
     fn world_backup_errors_map_to_codes_with_parameters() {
@@ -2665,6 +2832,64 @@ mod tests {
 
         let cancelled: CommandError = InstanceError::Cancelled.into();
         assert_eq!(cancelled, CommandError::cancelled());
+    }
+
+    /// 导入、复制、改名时存档用不了：一个码，detail 的 problem 指出是哪一种，带上前端写句子要的参数。
+    #[test]
+    fn unusable_worlds_say_which_problem() {
+        let zip = PathBuf::from("D:/下载/地图.zip");
+        let unusable = |problem| -> CommandError {
+            InstanceError::WorldUnusable {
+                path: zip.clone(),
+                problem,
+            }
+            .into()
+        };
+        let none = unusable(WorldProblem::NoWorld);
+        assert_eq!(none.code, code::WORLD_UNUSABLE);
+        assert_eq!(
+            none.message,
+            "D:/下载/地图.zip 中未找到存档（没有 level.dat）"
+        );
+        assert_eq!(
+            none.detail,
+            Some(json!({ "path": "D:/下载/地图.zip", "problem": "no_world" }))
+        );
+        let entry = unusable(WorldProblem::Entry {
+            entry: "Sky/../../x".into(),
+            rule: "parent_traversal",
+        });
+        assert_eq!(
+            entry.detail,
+            Some(json!({
+                "path": "D:/下载/地图.zip",
+                "problem": "entry",
+                "entry": "Sky/../../x",
+                "rule": "parent_traversal"
+            }))
+        );
+        let level = unusable(WorldProblem::Level {
+            world: "Sky".into(),
+            cause: "不是 gzip 压缩的 NBT 文件".into(),
+        });
+        assert_eq!(level.detail.as_ref().unwrap()["world"], json!("Sky"));
+        assert_eq!(
+            level.detail.unwrap()["reason"],
+            json!("不是 gzip 压缩的 NBT 文件")
+        );
+        let gone = unusable(WorldProblem::Gone("pack/Sky".into()));
+        assert_eq!(gone.detail.unwrap()["world"], json!("pack/Sky"));
+
+        let name: CommandError = InstanceError::InvalidBackupArgument {
+            field: "level_name",
+            reason: petalfall_core::BackupArgumentProblem::LevelNameTooLong,
+        }
+        .into();
+        assert_eq!(name.code, code::INVALID_ARGUMENT);
+        assert_eq!(
+            name.detail,
+            Some(json!({ "field": "level_name", "reason": "too_long" }))
+        );
     }
 
     /// 代理没填全、代理地址拼不成，以及插件预览过期、插件刚被改过：都是用户重填或重试就能过的，带上是哪一种。
@@ -3565,6 +3790,11 @@ mod tests {
                 },
                 code::INVALID_ARGUMENT,
                 Some(json!({ "field": "level", "value": "auto" })),
+            ),
+            (
+                SyncError::AdoptUnavailable,
+                code::MODPACK_SYNC_ADOPT_UNAVAILABLE,
+                None,
             ),
         ];
         for (sync, expected_code, expected_detail) in cases {

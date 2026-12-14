@@ -1,15 +1,24 @@
-//! 两种整合包清单归一到 [`PackManifest`]。
+//! 整合包清单归一到 [`PackManifest`]。
 //!
 //! - Modrinth `modrinth.index.json`：`formatVersion` 1、`game` 为 `minecraft`，`files` 每项给出
 //!   落点路径、sha1/sha512、可选的端侧要求 `env`、下载地址与大小，`dependencies` 给出 MC 与加载器版本；
 //!   覆盖文件在 `overrides/`，客户端专用的 `client-overrides/` 叠在其上。
 //! - CurseForge `manifest.json`：`manifestType` 为 `minecraftModpack`，`minecraft.modLoaders` 的 id 形如
 //!   `forge-47.2.0`，`files` 只给工程与文件 id，覆盖文件目录名由 `overrides` 字段给出。
+//! - MCBBS `mcbbs.packmeta`（HMCL 导出，也有写在带 `addons` 的 `manifest.json` 里的）：`addons` 给出游戏与
+//!   加载器版本，`files` 里 `type` 为 `curse` 的是 CurseForge 文件，覆盖文件在 `overrides/`。
+//! - HMCL 旧格式 `modpack.json`：`gameVersion` 给游戏版本，加载器要从 `minecraft/pack.json`（一份版本 JSON）
+//!   的库里认，覆盖文件在 `minecraft/`。
+//!
+//! 后两种的字段依据 HMCL 的读包代码（`McbbsModpackManifest`、`HMCLModpackProvider`）与 PCL 的安装代码。
+//! 包里写着、落樱不采用的内容（JVM 参数、游戏参数、服务器自动更新地址、装不了的组件）记进 [`LeftOut`]，由预览
+//! 逐项说明，不让整个包导不进来。
 //!
 //! 清单里任何一处越出约定都整体拒收并带上原因，不猜、不跳过半个清单去装一个不完整的实例。
 
 use std::collections::{BTreeMap, HashSet};
 
+use petalfall_version::LoaderKind;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
@@ -17,6 +26,10 @@ use crate::path::SafeRelativePath;
 
 pub(crate) const MODRINTH_DOCUMENT: &str = "modrinth.index.json";
 pub(crate) const CURSEFORGE_DOCUMENT: &str = "manifest.json";
+pub(crate) const MCBBS_DOCUMENT: &str = "mcbbs.packmeta";
+pub(crate) const HMCL_DOCUMENT: &str = "modpack.json";
+/// HMCL 旧格式里实例的版本 JSON，相对清单所在目录。
+pub(crate) const HMCL_VERSION_DOCUMENT: &str = "minecraft/pack.json";
 
 /// Modrinth 格式约定的下载主机：Modrinth 上架的整合包只会出现这四个。清单来自本地文件时地址是任意的，
 /// 不设白名单就等于让一个文件指挥启动器去请求任意主机（含内网地址）。
@@ -51,6 +64,21 @@ pub enum PackFormat {
     /// CurseForge 导出的 `.zip`。
     #[serde(rename = "curseforge")]
     CurseForge,
+}
+
+/// 整合包文件本身是哪种启动器的格式，只记平台两种格式以外的。这几种导入时借平台格式的形状读：MCBBS 要下载的是
+/// CurseForge 文件，记成 [`PackFormat::CurseForge`]；HMCL 与 MultiMC 的包没有要下载的文件，记成
+/// [`PackFormat::Modrinth`]。`PackFormat` 说的只是这层形状，包实际是什么格式看这里。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceFormat {
+    /// MCBBS 格式：`mcbbs.packmeta`，或带 `addons` 的 `manifest.json`。
+    Mcbbs,
+    /// HMCL 旧格式：`modpack.json`。
+    Hmcl,
+    /// MultiMC、Prism Launcher 导出的实例。
+    #[serde(rename = "multimc")]
+    MultiMc,
 }
 
 /// 整合包要求的加载器。
@@ -170,6 +198,8 @@ impl RemoteFiles {
 pub struct PackManifest {
     /// 格式。
     pub format: PackFormat,
+    /// 包本身的格式不是平台的两种时记下它，见 [`SourceFormat`]。
+    pub source_format: Option<SourceFormat>,
     /// 整合包名。
     pub name: String,
     /// 整合包版本；CurseForge 清单可以不写。
@@ -186,8 +216,28 @@ pub struct PackManifest {
     pub remote: RemoteFiles,
     /// 覆盖文件所在的目录前缀（含结尾 `/`），按叠加顺序：后面的覆盖前面的。
     pub override_layers: Vec<String>,
-    /// 作者写的推荐内存（MiB），仅 CurseForge 有（`minecraft.recommendedRam`）；没写或写 0 为 `None`。
+    /// 作者写的推荐内存（MiB）：CurseForge 的 `minecraft.recommendedRam`、MCBBS 的 `launchInfo.minMemory`；没写或写 0
+    /// 为 `None`。
     pub recommended_ram_mb: Option<u32>,
+}
+
+/// 包里写着、导入时不采用的一项。实例的启动参数归玩家自己定，包里写的参数与命令不照搬；服务器自动更新要信任
+/// 包里给的地址，落樱另有带签名的服务器整合包；落樱装不了的组件照常导入其余部分。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LeftOut {
+    /// 附加的 JVM 参数。
+    JvmArgs,
+    /// 附加的游戏参数。
+    GameArgs,
+    /// 启动前后执行的命令、包装命令。
+    Commands,
+    /// 服务器自动更新地址（MCBBS 的 `fileApi`）。
+    UpdateServer,
+    /// 落樱装不了的组件，如 OptiFine、LiteLoader。`name` 为组件名。
+    Component { name: String },
+    /// 认识的组件，但包里对它的自定义修改（MultiMC 的 `patches/<uid>.json`）不导入。
+    Customized { name: String },
 }
 
 #[derive(Deserialize)]
@@ -273,6 +323,80 @@ struct RawCurseForgeFile {
 
 fn default_required() -> bool {
     true
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawMcbbs {
+    manifest_type: String,
+    name: String,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    author: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    file_api: Option<String>,
+    addons: Vec<RawAddon>,
+    #[serde(default)]
+    files: Vec<RawMcbbsFile>,
+    #[serde(default)]
+    launch_info: Option<RawLaunchInfo>,
+}
+
+#[derive(Deserialize)]
+struct RawAddon {
+    id: String,
+    version: String,
+}
+
+/// `addon` 是覆盖层里文件的清单（路径与哈希，供服务器自动更新比对），文件本身已在 `overrides/` 里。
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+enum RawMcbbsFile {
+    Curse {
+        #[serde(rename = "projectID")]
+        project_id: u32,
+        #[serde(rename = "fileID")]
+        file_id: u32,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawLaunchInfo {
+    #[serde(default)]
+    min_memory: Option<serde_json::Value>,
+    #[serde(default)]
+    java_argument: Option<Vec<String>>,
+    #[serde(default)]
+    launch_argument: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawHmcl {
+    name: String,
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    author: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    game_version: Option<String>,
+}
+
+/// 有一项不是空白。
+fn any_text(values: Option<&[String]>) -> bool {
+    values.is_some_and(|values| values.iter().any(|v| !v.trim().is_empty()))
+}
+
+fn non_blank(value: Option<String>) -> Option<String> {
+    value.filter(|v| !v.trim().is_empty())
 }
 
 impl PackManifest {
@@ -365,6 +489,7 @@ impl PackManifest {
 
         Ok(PackManifest {
             format: PackFormat::Modrinth,
+            source_format: None,
             name,
             version: Some(version),
             summary: raw.summary.filter(|s| !s.trim().is_empty()),
@@ -432,6 +557,7 @@ impl PackManifest {
 
         Ok(PackManifest {
             format: PackFormat::CurseForge,
+            source_format: None,
             name,
             version: raw.version.filter(|v| !v.trim().is_empty()),
             summary: None,
@@ -440,21 +566,263 @@ impl PackManifest {
             loader,
             remote: RemoteFiles::CurseForge(files),
             override_layers: vec![format!("{}/", dir.as_str())],
-            recommended_ram_mb: curseforge_recommended_ram(raw.minecraft.recommended_ram.as_ref()),
+            recommended_ram_mb: recommended_ram(
+                "minecraft.recommendedRam",
+                raw.minecraft.recommended_ram.as_ref(),
+            ),
         })
+    }
+
+    /// 解析 MCBBS 清单。`document` 是它所在的文件：`mcbbs.packmeta`，或带 `addons` 的 `manifest.json`。
+    ///
+    /// `addons` 里 `game` 是游戏版本；Forge、NeoForge、Fabric、Quilt 是加载器；Cleanroom、Legacy Fabric 也是加载器，
+    /// 落樱装不了，没有它包里的 Mod 加载不起来，整体拒收；其余（OptiFine、LiteLoader、Fabric API 一类）记进
+    /// [`LeftOut::Component`]，其中 Fabric API 一类的 jar 已在覆盖层 `mods/` 里时由读包的一层去掉。`files` 里只有
+    /// CurseForge 文件要下载，按工程与文件 id 交给上层换地址。
+    pub fn parse_mcbbs(bytes: &[u8], document: &'static str) -> Result<(Self, Vec<LeftOut>)> {
+        let raw: RawMcbbs = serde_json::from_slice(bytes)
+            .map_err(|err| Error::invalid(document, err.to_string()))?;
+        if raw.manifest_type != "minecraftModpack" {
+            return Err(Error::invalid(
+                document,
+                format!(
+                    "manifestType 为 {}，只支持 minecraftModpack",
+                    raw.manifest_type
+                ),
+            ));
+        }
+        let name = required_text(document, "name", &raw.name)?;
+        let mut minecraft = None;
+        let mut loaders = Vec::new();
+        let mut left_out = Vec::new();
+        for addon in &raw.addons {
+            let field = format!("addons[{}]", addon.id);
+            let kind = match addon.id.as_str() {
+                "game" => {
+                    minecraft = Some(game_version(document, &field, &addon.version)?);
+                    continue;
+                }
+                "forge" => PackLoaderKind::Forge,
+                "neoforge" => PackLoaderKind::NeoForge,
+                "fabric" => PackLoaderKind::Fabric,
+                "quilt" => PackLoaderKind::Quilt,
+                "cleanroom" | "legacyfabric" => {
+                    return Err(Error::invalid(
+                        document,
+                        format!("加载器 {} 不支持", addon.id),
+                    ));
+                }
+                other => {
+                    left_out.push(LeftOut::Component {
+                        name: component_name(other),
+                    });
+                    continue;
+                }
+            };
+            loaders.push(PackLoader {
+                kind,
+                version: loader_version(document, &field, &addon.version)?,
+            });
+        }
+        let minecraft = minecraft.ok_or_else(|| Error::invalid(document, "addons 里没有 game"))?;
+        let loader = single_loader(document, "addons", loaders)?;
+
+        let mut seen = HashSet::new();
+        let files = raw
+            .files
+            .iter()
+            .filter_map(|file| match file {
+                RawMcbbsFile::Curse {
+                    project_id,
+                    file_id,
+                } => Some(CurseForgeFileRef {
+                    project_id: *project_id,
+                    file_id: *file_id,
+                }),
+                RawMcbbsFile::Other => None,
+            })
+            .filter(|file| seen.insert(file.file_id))
+            .collect();
+
+        let launch = raw.launch_info.as_ref();
+        if any_text(launch.and_then(|l| l.java_argument.as_deref())) {
+            left_out.push(LeftOut::JvmArgs);
+        }
+        if any_text(launch.and_then(|l| l.launch_argument.as_deref())) {
+            left_out.push(LeftOut::GameArgs);
+        }
+        if raw
+            .file_api
+            .as_deref()
+            .is_some_and(|api| !api.trim().is_empty())
+        {
+            left_out.push(LeftOut::UpdateServer);
+        }
+
+        Ok((
+            PackManifest {
+                format: PackFormat::CurseForge,
+                source_format: Some(SourceFormat::Mcbbs),
+                name,
+                version: non_blank(raw.version),
+                summary: non_blank(raw.description),
+                author: non_blank(raw.author),
+                minecraft,
+                loader,
+                remote: RemoteFiles::CurseForge(files),
+                override_layers: vec!["overrides/".to_owned()],
+                recommended_ram_mb: recommended_ram(
+                    "launchInfo.minMemory",
+                    launch.and_then(|l| l.min_memory.as_ref()),
+                ),
+            },
+            left_out,
+        ))
+    }
+
+    /// 解析 HMCL 旧格式：`modpack.json` 与（有的话）`minecraft/pack.json`。
+    ///
+    /// 游戏版本取 `gameVersion`。加载器从版本 JSON 的库里认（与识别实例加载器同一套规则），OptiFine、LiteLoader
+    /// 记进 [`LeftOut::Component`]。包里只有覆盖文件，没有要下载的文件；版本 JSON 本身不落进实例。
+    pub fn parse_hmcl(modpack: &[u8], version_json: Option<&[u8]>) -> Result<(Self, Vec<LeftOut>)> {
+        let raw: RawHmcl = serde_json::from_slice(modpack)
+            .map_err(|err| Error::invalid(HMCL_DOCUMENT, err.to_string()))?;
+        let name = required_text(HMCL_DOCUMENT, "name", &raw.name)?;
+        let minecraft = game_version(
+            HMCL_DOCUMENT,
+            "gameVersion",
+            raw.game_version.as_deref().unwrap_or_default(),
+        )?;
+        let mut loaders = Vec::new();
+        let mut left_out = Vec::new();
+        if let Some(bytes) = version_json {
+            let text = std::str::from_utf8(bytes)
+                .map_err(|err| Error::invalid(HMCL_VERSION_DOCUMENT, err.to_string()))?;
+            let version = petalfall_version::VersionJson::from_json_str(text)
+                .map_err(|err| Error::invalid(HMCL_VERSION_DOCUMENT, err.to_string()))?;
+            for found in petalfall_version::detect_loaders(&version) {
+                let kind = match found.kind {
+                    LoaderKind::Forge => PackLoaderKind::Forge,
+                    LoaderKind::NeoForge => PackLoaderKind::NeoForge,
+                    LoaderKind::Fabric => PackLoaderKind::Fabric,
+                    LoaderKind::Quilt => PackLoaderKind::Quilt,
+                    LoaderKind::OptiFine | LoaderKind::LiteLoader => {
+                        left_out.push(LeftOut::Component {
+                            name: found.kind.as_str().to_owned(),
+                        });
+                        continue;
+                    }
+                };
+                let version = found.version.ok_or_else(|| {
+                    Error::invalid(
+                        HMCL_VERSION_DOCUMENT,
+                        format!("libraries 里有 {}，但没有它的版本号", found.kind.as_str()),
+                    )
+                })?;
+                loaders.push(PackLoader {
+                    kind,
+                    version: loader_version(HMCL_VERSION_DOCUMENT, "libraries", &version)?,
+                });
+            }
+        }
+        let loader = single_loader(HMCL_VERSION_DOCUMENT, "libraries", loaders)?;
+        Ok((
+            PackManifest {
+                format: PackFormat::Modrinth,
+                source_format: Some(SourceFormat::Hmcl),
+                name,
+                version: non_blank(raw.version),
+                summary: non_blank(raw.description),
+                author: non_blank(raw.author),
+                minecraft,
+                loader,
+                remote: RemoteFiles::Modrinth(Vec::new()),
+                override_layers: vec!["minecraft/".to_owned()],
+                recommended_ram_mb: None,
+            },
+            left_out,
+        ))
     }
 }
 
-/// CurseForge 的 `minecraft.recommendedRam`：正整数（MiB）才算推荐值，0 是导出时没填。CurseForge 没有公开这一项的
-/// 规范，键名与单位依据 Prism Launcher 的读法与真实整合包；它只影响自动内存的估算，与装出来的实例无关，所以写坏了
-/// 只记日志、按没写处理，不像清单的其它部分那样整体拒收。
-fn curseforge_recommended_ram(value: Option<&serde_json::Value>) -> Option<u32> {
+/// 加载器至多一个：同时要求两个加载器的包装不出来。
+fn single_loader(
+    document: &'static str,
+    field: &str,
+    mut loaders: Vec<PackLoader>,
+) -> Result<Option<PackLoader>> {
+    match loaders.len() {
+        0 | 1 => Ok(loaders.pop()),
+        _ => Err(Error::invalid(
+            document,
+            format!("{field} 里同时要求了多个加载器"),
+        )),
+    }
+}
+
+/// MCBBS 里按 Mod 装进 `mods/` 的组件：HMCL 装包时把它们下成 `<id>-<版本>.jar`，平台上的 jar 另有自己的名字。
+/// 导出的包常把这个 jar 一并带在覆盖层里，带着时这个组件不缺，不必列成装不了的组件。
+struct ModComponent {
+    id: &'static str,
+    name: &'static str,
+    /// jar 文件名的开头（小写），后面紧跟 `-` 与版本号。
+    jars: &'static [&'static str],
+}
+
+const MOD_COMPONENTS: [ModComponent; 2] = [
+    ModComponent {
+        id: "fabric-api",
+        name: "Fabric API",
+        jars: &["fabric-api"],
+    },
+    // HMCL 装的是 Modrinth 上 QFAPI 与 QSL 合在一起的那个工程，它的 jar 有过这几种名字。
+    ModComponent {
+        id: "quilt-api",
+        name: "Quilted Fabric API",
+        jars: &["quilt-api", "quilted-fabric-api", "qfapi", "qsl"],
+    },
+];
+
+/// MCBBS 组件 id 的显示名：常见的几个给正式名称，其余原样。
+fn component_name(id: &str) -> String {
+    if let Some(component) = MOD_COMPONENTS.iter().find(|c| c.id == id) {
+        return component.name.to_owned();
+    }
+    match id {
+        "optifine" => "OptiFine".to_owned(),
+        "liteloader" => "LiteLoader".to_owned(),
+        other => other.to_owned(),
+    }
+}
+
+/// `item` 是按 Mod 装的组件，且 `mod_jars`（`mods/` 下的 jar 文件名，小写）里已经有它的 jar。
+pub(crate) fn component_bundled(item: &LeftOut, mod_jars: &[String]) -> bool {
+    let LeftOut::Component { name } = item else {
+        return false;
+    };
+    MOD_COMPONENTS
+        .iter()
+        .filter(|component| component.name == name)
+        .flat_map(|component| component.jars)
+        .any(|prefix| {
+            mod_jars.iter().any(|jar| {
+                jar.strip_prefix(prefix)
+                    .and_then(|rest| rest.strip_prefix('-'))
+                    .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
+            })
+        })
+}
+
+/// 清单里写的推荐内存：正整数（MiB）才算推荐值，0 是导出时没填。它只影响自动内存的估算，与装出来的实例无关，所以
+/// 写坏了只记日志、按没写处理，不像清单的其它部分那样整体拒收。CurseForge 没有公开 `recommendedRam` 的规范，键名与
+/// 单位依据 Prism Launcher 的读法与真实整合包；MCBBS 的 `minMemory` 由 HMCL 按 MiB 写出。
+fn recommended_ram(field: &str, value: Option<&serde_json::Value>) -> Option<u32> {
     let value = value?;
     match value.as_u64().map(u32::try_from) {
         Some(Ok(0)) => None,
         Some(Ok(mb)) => Some(mb),
         _ => {
-            tracing::warn!(value = %value, "CurseForge 清单的 recommendedRam 不是 MiB 整数，忽略");
+            tracing::warn!(field, value = %value, "整合包清单里的推荐内存不是 MiB 整数，忽略");
             None
         }
     }

@@ -31,6 +31,21 @@ export const LOGS_COPY = {
   noOutputBody: `${APP_NAME_EN} was closed partway through this session, so the output after that wasn't recorded here. The game's own logs are in the logs folder.`,
   error: "Couldn't read the last launch log",
   retry: "Retry",
+  earlierLaunch: (relative) => `Earlier launch · ${relative}`,
+  earlierLaunchCrashed: (relative) => `Earlier launch · ${relative} · Crashed`,
+  earlierError: "Couldn't read the log of this launch",
+  sessionPicker: "Choose a launch",
+  sessionLabel: (relative, time) => `${relative} · ${time}`,
+  sessionHint: (lasted, outcome) => `Lasted ${lasted} · ${outcome}`,
+  sessionRunning: "In progress",
+  sessionEndUnknown: "End not recorded",
+  sessionOutcome: {
+    exited: "Exited normally",
+    crashed: "Crashed",
+    killed: "Ended manually",
+    failed: "Launch failed",
+    cancelled: "Launch canceled",
+  },
 
   historyTitle: "Change history",
   historySubtitle: (n, rollbackable) => `${n === 1 ? "1 entry" : `${n} entries`} · ${rollbackable} can be rolled back`,
@@ -62,7 +77,7 @@ export const HISTORY_KIND_LABEL = {
 // ---------------------------------------------------------------- 崩溃诊断
 
 export const CRASH_PAGE_COPY = {
-  copyPath: "Copy report path",
+  copyPath: "Copy log path",
   fullLog: "Full log",
   clueCount: (n) => (n === 1 ? "1 finding" : `${n} findings`),
   clueTail: (labels) => `. ${cluePointer(labels)}.`,
@@ -99,11 +114,14 @@ export const CRASH_PAGE_COPY = {
   jvmArgsNote: "Fix or remove the invalid JVM argument in the instance settings",
   enableMod: (name) => `Enable ${name}`,
   enableModNote: "The dependency in the log is installed but disabled",
+  installDependencyNote: "Finds and installs the dependencies this instance is missing",
+  installDependencyQueued: "Queued. Takes effect at next launch once installed",
   searchMod: (detail) => `Search for ${detail}`,
-  searchModNote: "Find this dependency in Discover for this instance",
   searchProviderNote: "Find this language provider in Discover for this instance",
   findOnDiscover: "Find in Discover",
-  findOnDiscoverNote: "Find the missing dependency in Discover for this instance",
+  updateLoader: "Update loader",
+  updateLoaderNote: "The log asks for a different loader version. The game version stays the same",
+  updateLoaderQueued: "Queued. Takes effect at next launch once upgraded",
   findModVersionNote: "Find a compatible version in Discover for this instance",
   viewMods: "View mods",
   viewModNote: (name) => `Other mods need ${name} to start. Update it on the Mods tab instead of disabling it`,
@@ -129,7 +147,7 @@ export const CRASH_PAGE_COPY = {
   gpuDone: "Dedicated graphics card selected. Takes effect at next launch",
   gpuToast: "Switched to the dedicated graphics card",
   gpuToastBody: (highPerformance) =>
-    `The game will use ${highPerformance} from the next launch. To change this back, see “${GPU_COPY.title}” in Settings > ${SETTINGS_SECTION_LABEL.java}.`,
+    `The game will use ${highPerformance} from the next launch. To change this back, see “${GPU_COPY.title}” in Settings > ${SETTINGS_SECTION_LABEL.java}`,
   memoryItem: "Memory",
   javaItem: "Java",
 

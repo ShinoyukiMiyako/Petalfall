@@ -13,6 +13,9 @@ export const SUBSCRIBE_SIGNED_COPY = {
   staleHint: "整合包清单在确认期间已更新，请重新获取预览并核对后再订阅。",
   reloadPreview: "重新获取预览",
   cancel: "取消",
+  /** 底栏左侧，打开官网上「订阅服务器整合包」一页。 */
+  docs: "查看使用文档",
+  docsFailed: "无法打开使用文档",
   backToInput: "返回修改链接",
   confirmSubscribe: "确认订阅",
   confirmResubscribe: "确认重新订阅",
@@ -21,7 +24,7 @@ export const SUBSCRIBE_SIGNED_COPY = {
   /** 固定风险声明，不可跳过，不提供不再提示选项。 */
   trustWarning: "订阅之后，这位服主今后可以在这台电脑上运行任何程序。请只订阅信任的服务器。",
   /** 第三方文字来源标注。 */
-  ownerAuthoredNote: "以下名称、说明与更新日志由服主提供",
+  ownerAuthoredNote: "以下名称、简介与更新说明由服主提供",
   /** HTTP 不加密提示。 */
   unencryptedWarning: "传输不加密：内容受签名保护，但网络上的其他人能看到下载了哪些文件",
   /** 未能向平台核对时的说明。 */

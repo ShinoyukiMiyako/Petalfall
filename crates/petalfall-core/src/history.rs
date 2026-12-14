@@ -566,6 +566,10 @@ impl Petalfall {
             return Ok(());
         };
         entry.file_name = old_file.to_owned();
+        // 锁在被换下的那一版上的锁定跟着回到旧版本。
+        entry.update_hold = entry
+            .update_hold
+            .map(|hold| hold.after_switch(&entry.version_id, from_version));
         entry.version_id = from_version.to_owned();
         entry.version_number = from_version_number;
         // 旧版本的 sha1 平台侧已无从取得，但文件本身就躺在磁盘上，算一遍是唯一诚实的取值；留 None

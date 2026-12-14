@@ -7,7 +7,8 @@
 //!
 //! 除主 Mod 外还读出 jar 额外提供的 id 与内嵌的 Mod（Fabric/Quilt 的 `jars`、Forge/NeoForge 的
 //! Jar-in-Jar），依赖体检要靠它们判断前置是不是已经由别的 jar 带上了。外层没有描述文件、Mod 本体
-//! 全在 Jar-in-Jar 里的 Forge/NeoForge jar（Kotlin for Forge 这类）以第一个内嵌 Mod 作为自己的元数据。
+//! 全在内嵌 jar 里的 Forge/NeoForge jar（Kotlin for Forge、Sinytra Connector 这类）以第一个内嵌 Mod
+//! 作为自己的元数据。
 
 use std::collections::{BTreeMap, HashSet};
 use std::io::{Read, Seek};
@@ -30,6 +31,43 @@ pub enum MetadataFormat {
     ForgeToml,
     /// NeoForge 的 `META-INF/neoforge.mods.toml`。
     NeoForgeToml,
+}
+
+/// Forge 与 NeoForge 的加载器读哪一份描述文件。一个 jar 可以两份都带，两份写的依赖不一定相同，要看实例的加载器
+/// 读的那一份；那一份没有或读不出时看另一份。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForgeDescriptor {
+    /// `META-INF/mods.toml`：Forge，以及 1.20.4 及更早的 NeoForge。
+    ModsToml,
+    /// `META-INF/neoforge.mods.toml`：1.20.5 起的 NeoForge。实例装的不是这两家时也先看它。
+    #[default]
+    NeoForgeModsToml,
+}
+
+impl ForgeDescriptor {
+    /// 先看自己，再看另一份。
+    fn in_order(self) -> [Self; 2] {
+        match self {
+            Self::ModsToml => [self, Self::NeoForgeModsToml],
+            Self::NeoForgeModsToml => [self, Self::ModsToml],
+        }
+    }
+
+    /// 在 jar 里的条目名。
+    fn entry_name(self) -> &'static str {
+        match self {
+            Self::ModsToml => FORGE_DESCRIPTOR,
+            Self::NeoForgeModsToml => NEOFORGE_DESCRIPTOR,
+        }
+    }
+
+    fn loader_and_format(self) -> (ModLoader, MetadataFormat) {
+        match self {
+            Self::ModsToml => (ModLoader::Forge, MetadataFormat::ForgeToml),
+            Self::NeoForgeModsToml => (ModLoader::NeoForge, MetadataFormat::NeoForgeToml),
+        }
+    }
 }
 
 /// 从 jar 解析出的模组元数据。
@@ -73,6 +111,11 @@ pub struct ModMetadata {
     /// 对象，取 id）、Forge/NeoForge 同一 mods.toml 里首个之外的 `[[mods]]` modId。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub provides: Vec<String>,
+    /// Forge/NeoForge 主 Mod 用 `[[mods]]` 的 `provides` 声明的别名（Forgified Fabric API 写的 `fabric`、
+    /// `fabric-api`）：经 Sinytra Connector 运行的 Fabric Mod 靠它找到前置。与 [`Self::provides`] 分开记，是因为
+    /// Forge 与 NeoForge 自己不读这一项，两个文件写了同一个别名不算重复的 Mod。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub aliases: Vec<String>,
     /// 内嵌的 Mod。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub nested: Vec<NestedMod>,
@@ -100,7 +143,7 @@ pub struct NestedMod {
     pub path: String,
     pub mod_id: String,
     pub version: Option<String>,
-    /// 它自己声明的 provides（Forge/NeoForge 为同一 mods.toml 里首个之外的 modId）。
+    /// 它自己声明的 provides（Forge/NeoForge 为同一 mods.toml 里首个之外的 modId，加上声明的别名）。
     pub provides: Vec<String>,
 }
 
@@ -118,7 +161,7 @@ pub struct InstalledMod {
     /// 文件修改时刻（UNIX 毫秒，早于纪元为负）。与 `size` 一起构成「这个文件变没变」的判据，
     /// 上层据此给 jar 内图标之类的派生资源做缓存失效。
     pub modified_ms: i64,
-    /// 解析出的元数据；无可识别描述文件（外层与 Jar-in-Jar 里都没有）或不是合法 jar 时为 `None`。
+    /// 解析出的元数据；无可识别描述文件（外层与内嵌 jar 里都没有）或不是合法 jar 时为 `None`。
     pub metadata: Option<ModMetadata>,
 }
 
@@ -129,6 +172,8 @@ const NEOFORGE_DESCRIPTOR: &str = "META-INF/neoforge.mods.toml";
 /// Forge/NeoForge 的 Jar-in-Jar 清单，列出 jar 里内嵌的各个 jar。
 const JARJAR_METADATA: &str = "META-INF/jarjar/metadata.json";
 const MANIFEST: &str = "META-INF/MANIFEST.MF";
+/// Sinytra Connector 的 1.20.1 版在 MANIFEST 里用这一项写明自己内嵌的 Mod 在哪个条目。
+const CONNECTOR_EMBEDDED_MOD: &str = "Embedded-Dependencies-Mod";
 /// Forge/NeoForge 构建时没展开的版本占位符，加载器运行时从 MANIFEST 的 `Implementation-Version` 取值。
 const JAR_VERSION_PLACEHOLDER: &str = "${file.jarVersion}";
 /// Forge/NeoForge 自带的语言加载器（`modLoader` 的取值），不需要另装 Mod 提供。
@@ -168,26 +213,31 @@ pub(crate) fn scan_concurrency() -> usize {
         .clamp(4, 16)
 }
 
-/// 扫描 `mods/` 目录，返回所有模组条目（按文件名排序，结果稳定）。
+/// 扫描 `mods/` 目录，返回所有模组条目（按文件名排序，结果稳定）。`descriptor` 是实例的加载器读的那份描述文件。
 ///
 /// 单个 jar 元数据解析失败不会中断整轮扫描：记 `warn` 日志并把该条以「无元数据」列出——一个损坏
 /// 模组不应让整份列表瞎掉。目录本身不可读才向上冒泡。
 ///
-/// 不带缓存的版本，等价于 `scan_mods_dir_cached(dir, None)`。能拿到缓存文件路径的调用方一律走
+/// 不带缓存的版本，等价于 `scan_mods_dir_cached(dir, None, descriptor)`。能拿到缓存文件路径的调用方一律走
 /// [`scan_mods_dir_cached`]：本函数每次都要把每个 jar 重开一遍。
-pub async fn scan_mods_dir(dir: impl AsRef<Path>) -> Result<Vec<InstalledMod>> {
-    scan_mods_dir_cached(dir, None).await
+pub async fn scan_mods_dir(
+    dir: impl AsRef<Path>,
+    descriptor: ForgeDescriptor,
+) -> Result<Vec<InstalledMod>> {
+    scan_mods_dir_cached(dir, None, descriptor).await
 }
 
 /// 扫描 `mods/` 目录，可选复用磁盘上的元数据缓存。
 ///
-/// 缓存以「文件名 + 大小 + 修改时间」为判据，三者一致就直接复用上次的解析结果，不再开 zip。
+/// 缓存以「文件名 + 大小 + 修改时间」为判据，三者一致就直接复用上次的解析结果，不再开 zip；两份 Forge 系描述文件
+/// 都带的 jar 还要求上次看的是同一份。
 /// mods 目录的变更频率极低（装/删 Mod 才变），所以稳态下这一轮的 zip 解析次数是 0。
 /// `cache_path` 为 `None` 时退化成全量解析。解析失败的结果里，描述文件损坏这类确定性的照样缓存，
 /// 打不开文件这类读盘故障不缓存（见 [`is_transient_read_failure`]），下一轮重新解析。
 pub async fn scan_mods_dir_cached(
     dir: impl AsRef<Path>,
     cache_path: Option<&Path>,
+    descriptor: ForgeDescriptor,
 ) -> Result<Vec<InstalledMod>> {
     let dir = dir.as_ref().to_owned();
 
@@ -209,12 +259,12 @@ pub async fn scan_mods_dir_cached(
     // 先按缓存判据分流：命中的直接定案，未命中的才排队去开 zip。
     // 候选项与解析结果成对留到最后——重建缓存要的是判据，而判据只在候选项上，
     // 不能为此往过 IPC 的 InstalledMod 上加字段。
-    let mut resolved: Vec<Option<(ModCandidate, Option<ModMetadata>)>> =
+    let mut resolved: Vec<Option<(ModCandidate, CacheEntry)>> =
         Vec::with_capacity(candidates.len());
     let mut pending: Vec<(usize, ModCandidate)> = Vec::new();
     for (index, candidate) in candidates.into_iter().enumerate() {
-        match cache.hit(&candidate) {
-            Some(metadata) => resolved.push(Some((candidate, metadata))),
+        match cache.hit(&candidate, descriptor) {
+            Some(entry) => resolved.push(Some((candidate, entry.clone()))),
             None => {
                 resolved.push(None);
                 pending.push((index, candidate));
@@ -227,16 +277,19 @@ pub async fn scan_mods_dir_cached(
     let mut transient: HashSet<String> = HashSet::new();
     let limit = scan_concurrency();
     let mut queue = pending.into_iter();
-    let mut set: tokio::task::JoinSet<(usize, ModCandidate, Result<Option<ModMetadata>>)> =
-        tokio::task::JoinSet::new();
+    let mut set: tokio::task::JoinSet<ParsedJar> = tokio::task::JoinSet::new();
 
     // 固定窗口的有界并发：先灌满 limit 个，之后每回收一个就补一个，全程在飞的任务数不超过 limit。
     for (index, candidate) in queue.by_ref().take(limit) {
-        spawn_metadata_task(&mut set, index, candidate);
+        spawn_metadata_task(&mut set, index, candidate, descriptor);
     }
     while let Some(joined) = set.join_next().await {
-        let (index, candidate, outcome) =
-            joined.map_err(|source| Error::Base(petalfall_base::Error::HashTaskJoin(source)))?;
+        let ParsedJar {
+            index,
+            candidate,
+            outcome,
+            descriptor: read_for,
+        } = joined.map_err(|source| Error::Base(petalfall_base::Error::HashTaskJoin(source)))?;
         let metadata = match outcome {
             Ok(metadata) => metadata,
             Err(error) => {
@@ -253,14 +306,19 @@ pub async fn scan_mods_dir_cached(
                 None
             }
         };
-        resolved[index] = Some((candidate, metadata));
+        let entry = CacheEntry {
+            stamp: candidate.stamp,
+            metadata,
+            descriptor: read_for,
+        };
+        resolved[index] = Some((candidate, entry));
         if let Some((next_index, next_candidate)) = queue.next() {
-            spawn_metadata_task(&mut set, next_index, next_candidate);
+            spawn_metadata_task(&mut set, next_index, next_candidate, descriptor);
         }
     }
 
     // 每个下标都在上面两条路径之一里被填过，这里 expect 是对该不变量的断言而非兜底。
-    let mut entries: Vec<(ModCandidate, Option<ModMetadata>)> = resolved
+    let mut entries: Vec<(ModCandidate, CacheEntry)> = resolved
         .into_iter()
         .map(|slot| slot.expect("每个候选项要么命中缓存要么被解析，不存在空洞"))
         .collect();
@@ -288,7 +346,7 @@ pub async fn scan_mods_dir_cached(
     );
     Ok(entries
         .into_iter()
-        .map(|(candidate, metadata)| candidate.into_installed(metadata))
+        .map(|(candidate, entry)| candidate.into_installed(entry.metadata))
         .collect())
 }
 
@@ -299,8 +357,7 @@ pub async fn scan_mods_dir_cached(
 /// 坏掉的三种（校验和不对、压缩流损坏、文件被截断）对同一份字节每次都一样，与描述文件内容损坏一样
 /// 是确定性的结果，可以缓存。
 ///
-/// 打开失败与 zip 读出的 io 错误按同一条线分：描述文件内容不对也会以 io 错误报出（mods.toml 不是合法
-/// UTF-8 时报 `InvalidData`），只看错误类别的话，这个 jar 每一轮扫描都会被重开重解析。
+/// 打开失败与 zip 读出的 io 错误按同一条线分。
 pub(crate) fn is_transient_read_failure(error: &Error) -> bool {
     let source = match error {
         Error::Base(petalfall_base::Error::Io { source, .. }) => source,
@@ -318,15 +375,31 @@ pub(crate) fn is_transient_read_failure(error: &Error) -> bool {
     )
 }
 
-/// 把一个待解析项投进阻塞线程池。任务把候选项一并带回，省得再按下标回查。
-fn spawn_metadata_task(
-    set: &mut tokio::task::JoinSet<(usize, ModCandidate, Result<Option<ModMetadata>>)>,
+/// 一个待解析项的结果。候选项一并带回，省得再按下标回查。
+struct ParsedJar {
     index: usize,
     candidate: ModCandidate,
+    outcome: Result<Option<ModMetadata>>,
+    /// 同 [`CacheEntry::descriptor`]。
+    descriptor: Option<ForgeDescriptor>,
+}
+
+/// 把一个待解析项投进阻塞线程池。
+fn spawn_metadata_task(
+    set: &mut tokio::task::JoinSet<ParsedJar>,
+    index: usize,
+    candidate: ModCandidate,
+    descriptor: ForgeDescriptor,
 ) {
     set.spawn_blocking(move || {
-        let outcome = extract_metadata_blocking(&candidate.path);
-        (index, candidate, outcome)
+        let mut reading = Reading::new(descriptor);
+        let outcome = extract_metadata_blocking(&candidate.path, &mut reading);
+        ParsedJar {
+            index,
+            candidate,
+            outcome,
+            descriptor: reading.saw_both.then_some(descriptor),
+        }
     });
 }
 
@@ -400,7 +473,7 @@ struct ModMetadataCache {
 }
 
 /// 当前缓存格式版本，见 [`ModMetadataCache::schema`]。
-const CACHE_SCHEMA: u32 = 5;
+const CACHE_SCHEMA: u32 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct CacheEntry {
@@ -408,32 +481,27 @@ struct CacheEntry {
     /// 上次的解析结果。`None`（这个 jar 没有可识别的描述文件）同样要缓存，
     /// 否则每次扫描都得为它重开一次 zip——而没有描述文件的 jar 恰恰要把整份中央目录翻到底才能确定。
     metadata: Option<ModMetadata>,
+    /// jar（含内嵌）里同时带着两份 Forge 系描述文件时，结果是照哪一份读的。只有一份的 jar 为 `None`：换了
+    /// 加载器结果也一样，不必重读。未隔离的几个实例共用一份缓存、装着不同的加载器，所以逐个文件记。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    descriptor: Option<ForgeDescriptor>,
 }
 
 impl ModMetadataCache {
-    /// 判据完全一致才算命中，返回上次的解析结果。
-    fn hit(&self, candidate: &ModCandidate) -> Option<Option<ModMetadata>> {
+    /// 文件没变、照同一份描述文件读的才算命中。
+    fn hit(&self, candidate: &ModCandidate, descriptor: ForgeDescriptor) -> Option<&CacheEntry> {
         let entry = self.entries.get(&candidate.file_name)?;
-        (entry.stamp == candidate.stamp).then(|| entry.metadata.clone())
+        let same_descriptor = entry.descriptor.is_none_or(|read| read == descriptor);
+        (entry.stamp == candidate.stamp && same_descriptor).then_some(entry)
     }
 
     /// 按本轮扫描结果重建。只收本轮真实存在的文件，已删除 jar 的旧条目因此自动消失。
-    fn build<'a>(
-        entries: impl IntoIterator<Item = &'a (ModCandidate, Option<ModMetadata>)>,
-    ) -> Self {
+    fn build<'a>(entries: impl IntoIterator<Item = &'a (ModCandidate, CacheEntry)>) -> Self {
         Self {
             schema: CACHE_SCHEMA,
             entries: entries
                 .into_iter()
-                .map(|(candidate, metadata)| {
-                    (
-                        candidate.file_name.clone(),
-                        CacheEntry {
-                            stamp: candidate.stamp,
-                            metadata: metadata.clone(),
-                        },
-                    )
-                })
+                .map(|(candidate, entry)| (candidate.file_name.clone(), entry.clone()))
                 .collect(),
         }
     }
@@ -567,16 +635,38 @@ pub async fn read_jar_entry(
     .await
     .map_err(|source| Error::Base(petalfall_base::Error::HashTaskJoin(source)))?
 }
-/// 解析单个 jar 的模组元数据。无可识别描述文件（外层与 Jar-in-Jar 里都没有）或非合法 zip 返回
-/// `Ok(None)`；描述文件存在但内容损坏返回 `Err`（不掩盖）。
+/// 解析单个 jar 的模组元数据。无可识别描述文件（外层与内嵌 jar 里都没有）或非合法 zip 返回
+/// `Ok(None)`；描述文件存在但内容损坏返回 `Err`（不掩盖）。两份 Forge 系描述文件都带时看 NeoForge 那份：
+/// 这里不知道 jar 要进哪个实例，调用方也只用它认 mod id。
 pub async fn parse_mod_metadata(path: impl AsRef<Path>) -> Result<Option<ModMetadata>> {
     let path = path.as_ref().to_owned();
-    tokio::task::spawn_blocking(move || extract_metadata_blocking(&path))
-        .await
-        .map_err(|source| Error::Base(petalfall_base::Error::HashTaskJoin(source)))?
+    tokio::task::spawn_blocking(move || {
+        extract_metadata_blocking(&path, &mut Reading::new(ForgeDescriptor::default()))
+    })
+    .await
+    .map_err(|source| Error::Base(petalfall_base::Error::HashTaskJoin(source)))?
 }
 
-fn extract_metadata_blocking(path: &Path) -> Result<Option<ModMetadata>> {
+/// 解析一个 jar 时它与各层内嵌共用的设定，以及途中见到的情形。
+struct Reading {
+    descriptor: ForgeDescriptor,
+    /// 单个内嵌 jar 解压后的上限。
+    max_nested_bytes: u64,
+    /// 碰到了两份 Forge 系描述文件都带的 jar。
+    saw_both: bool,
+}
+
+impl Reading {
+    fn new(descriptor: ForgeDescriptor) -> Self {
+        Self {
+            descriptor,
+            max_nested_bytes: NESTED_MAX_BYTES,
+            saw_both: false,
+        }
+    }
+}
+
+fn extract_metadata_blocking(path: &Path, reading: &mut Reading) -> Result<Option<ModMetadata>> {
     let file = std::fs::File::open(path).map_err(|source| {
         Error::Base(petalfall_base::Error::Io {
             path: path.to_owned(),
@@ -594,10 +684,10 @@ fn extract_metadata_blocking(path: &Path) -> Result<Option<ModMetadata>> {
             });
         }
     };
-    if let Some(metadata) = read_archive_metadata(&mut archive, path, 0, NESTED_MAX_BYTES)? {
+    if let Some(metadata) = read_archive_metadata(&mut archive, path, 0, reading)? {
         return Ok(Some(metadata));
     }
-    read_jarjar_shell(&mut archive, path, NESTED_MAX_BYTES)
+    read_shell(&mut archive, path, reading)
 }
 
 /// 外层没有描述文件的 jar：Forge/NeoForge 照样按它的 Jar-in-Jar 清单加载里面的 Mod（Kotlin for Forge
@@ -605,14 +695,22 @@ fn extract_metadata_blocking(path: &Path) -> Result<Option<ModMetadata>> {
 /// 没装。清单里第一个读得出描述文件的内嵌 Mod 当作这个 jar 的元数据，Mod 列表与查重都以它为准；其余的与它
 /// 自己的内嵌照旧记为内嵌，路径仍相对磁盘上的这个 jar。一个都读不出时仍不算 Mod。
 ///
+/// Sinytra Connector 的 1.20.1 版连清单也没有：它自己是 Mod 定位器，启动时照 MANIFEST 里的
+/// [`CONNECTOR_EMBEDDED_MOD`] 把内嵌的 Mod 交给加载器。NeoForge 各版有清单或外层的描述文件。
+///
 /// 只看磁盘上这一层：这种壳是作为独立文件分发的，内嵌层里没有描述文件的 jar 照旧按纯库跳过。
-fn read_jarjar_shell<R: Read + Seek>(
+fn read_shell<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     path: &Path,
-    max_nested_bytes: u64,
+    reading: &mut Reading,
 ) -> Result<Option<ModMetadata>> {
-    let jars = jarjar_paths(archive, path)?;
-    let mut mods = read_nested_mods(archive, &jars, path, 1, max_nested_bytes)?.into_iter();
+    let mut jars = jarjar_paths(archive, path)?;
+    jars.extend(
+        manifest_value(archive, path, CONNECTOR_EMBEDDED_MOD)?
+            .as_deref()
+            .and_then(normalize_icon_entry),
+    );
+    let mut mods = read_nested_mods(archive, &jars, path, 1, reading)?.into_iter();
     let Some((entry, mut metadata)) = mods.next() else {
         return Ok(None);
     };
@@ -632,24 +730,20 @@ struct ParsedDescriptor {
 }
 
 /// 读出一个已打开的 jar 的元数据，并展开它的内嵌 jar。`layer` 是这个 jar 所在的嵌套层数，
-/// 磁盘上的 jar 为 0；`max_nested_bytes` 是单个内嵌 jar 解压后的上限。
+/// 磁盘上的 jar 为 0。
 fn read_archive_metadata<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     path: &Path,
     layer: usize,
-    max_nested_bytes: u64,
+    reading: &mut Reading,
 ) -> Result<Option<ModMetadata>> {
-    let Some(ParsedDescriptor { mut metadata, jars }) = read_descriptor(archive, path)? else {
+    let Some(ParsedDescriptor { mut metadata, jars }) = read_descriptor(archive, path, reading)?
+    else {
         return Ok(None);
     };
     if layer < NESTED_MAX_DEPTH {
-        metadata.nested = flatten_nested(read_nested_mods(
-            archive,
-            &jars,
-            path,
-            layer + 1,
-            max_nested_bytes,
-        )?);
+        metadata.nested =
+            flatten_nested(read_nested_mods(archive, &jars, path, layer + 1, reading)?);
     }
     Ok(Some(metadata))
 }
@@ -658,37 +752,32 @@ fn read_archive_metadata<R: Read + Seek>(
 fn read_descriptor<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     path: &Path,
+    reading: &mut Reading,
 ) -> Result<Option<ParsedDescriptor>> {
-    // 优先级：neoforge.mods.toml -> mods.toml -> quilt.mod.json -> fabric.mod.json。
+    // 优先级：实例的加载器读的那份 mods.toml -> 另一份 -> quilt.mod.json -> fabric.mod.json。
     // quilt 排在 fabric 前是因为 Quilt 模组普遍额外附带一份 fabric.mod.json 兼容垫片（Quilt 加载器
     // 也能直接读 Fabric 描述文件），显式声明的 quilt.mod.json 才是这个 jar 的真实身份。
-    if let Some(bytes) = read_entry(archive, NEOFORGE_DESCRIPTOR, path)? {
-        let parsed = read_toml_descriptor(
-            archive,
-            &bytes,
-            ModLoader::NeoForge,
-            MetadataFormat::NeoForgeToml,
-            path,
-        );
+    let [preferred, other] = reading.descriptor.in_order();
+    let has_other = archive.index_for_name(other.entry_name()).is_some();
+    if let Some(bytes) = read_entry(archive, preferred.entry_name(), path)? {
+        reading.saw_both |= has_other;
         // 只发 Forge 版的工程可能把没展开占位符的 NeoForge 模板一起打进 jar（`[[dependencies.${mod_id}]]`
-        // 不是合法 TOML）。Forge 只读 mods.toml、照常加载它，所以这一份坏了就看另一份。
-        match parsed {
-            Err(Error::Toml { source, .. })
-                if archive.index_for_name(FORGE_DESCRIPTOR).is_some() =>
-            {
-                tracing::info!(path = %path.display(), error = %source, "neoforge.mods.toml 解析失败，改读 mods.toml");
+        // 不是合法 TOML），反过来也一样；还有的只放一份空文件。这一份用不上就看另一份。
+        match read_toml_descriptor(archive, &bytes, preferred, path) {
+            Err(Error::Toml { source, .. }) if has_other => {
+                tracing::info!(
+                    path = %path.display(),
+                    broken = preferred.entry_name(),
+                    error = %source,
+                    "描述文件解析失败，改读另一份"
+                );
             }
+            Ok(None) if has_other => {}
             parsed => return parsed,
         }
     }
-    if let Some(bytes) = read_entry(archive, FORGE_DESCRIPTOR, path)? {
-        return read_toml_descriptor(
-            archive,
-            &bytes,
-            ModLoader::Forge,
-            MetadataFormat::ForgeToml,
-            path,
-        );
+    if let Some(bytes) = read_entry(archive, other.entry_name(), path)? {
+        return read_toml_descriptor(archive, &bytes, other, path);
     }
     if let Some(bytes) = read_entry(archive, QUILT_DESCRIPTOR, path)? {
         return parse_quilt_metadata(&bytes, path);
@@ -704,15 +793,15 @@ fn read_descriptor<R: Read + Seek>(
 fn read_toml_descriptor<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     bytes: &[u8],
-    loader: ModLoader,
-    format: MetadataFormat,
+    descriptor: ForgeDescriptor,
     path: &Path,
 ) -> Result<Option<ParsedDescriptor>> {
+    let (loader, format) = descriptor.loader_and_format();
     let Some(mut metadata) = parse_toml_metadata(bytes, loader, format, path)? else {
         return Ok(None);
     };
     if metadata.version.as_deref() == Some(JAR_VERSION_PLACEHOLDER)
-        && let Some(version) = manifest_implementation_version(archive, path)?
+        && let Some(version) = manifest_value(archive, path, "Implementation-Version")?
     {
         metadata.version = Some(version);
     }
@@ -720,20 +809,21 @@ fn read_toml_descriptor<R: Read + Seek>(
     Ok(Some(ParsedDescriptor { metadata, jars }))
 }
 
-/// 读 MANIFEST 主段的 `Implementation-Version`；没有 MANIFEST 或没有这一项为 `None`。
-fn manifest_implementation_version<R: Read + Seek>(
+/// 读 MANIFEST 主段的 `attribute`；没有 MANIFEST 或没有这一项为 `None`。
+fn manifest_value<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     path: &Path,
+    attribute: &str,
 ) -> Result<Option<String>> {
     let Some(bytes) = read_entry(archive, MANIFEST, path)? else {
         return Ok(None);
     };
-    Ok(implementation_version(&String::from_utf8_lossy(&bytes)))
+    Ok(main_attribute(&String::from_utf8_lossy(&bytes), attribute))
 }
 
-/// 从 MANIFEST 文本里取主段的 `Implementation-Version`。属性名不分大小写；按 jar 规范，超过 72 字节的
-/// 值会折行，续行以一个空格开头。主段到第一个空行为止，之后的是逐条目的段，加载器不从那里取版本。
-fn implementation_version(manifest: &str) -> Option<String> {
+/// 从 MANIFEST 文本里取主段的 `attribute`。属性名不分大小写；按 jar 规范，超过 72 字节的值会折行，
+/// 续行以一个空格开头。主段到第一个空行为止，之后的是逐条目的段，加载器不从那里取值。
+fn main_attribute(manifest: &str, attribute: &str) -> Option<String> {
     let mut lines = manifest.lines();
     while let Some(line) = lines.next() {
         if line.is_empty() {
@@ -742,7 +832,7 @@ fn implementation_version(manifest: &str) -> Option<String> {
         let Some((name, value)) = line.split_once(':') else {
             continue;
         };
-        if !name.eq_ignore_ascii_case("Implementation-Version") {
+        if !name.eq_ignore_ascii_case(attribute) {
             continue;
         }
         let mut value = value.to_owned();
@@ -806,12 +896,13 @@ fn read_nested_mods<R: Read + Seek>(
     jars: &[String],
     path: &Path,
     layer: usize,
-    max_bytes: u64,
+    reading: &mut Reading,
 ) -> Result<Vec<(String, ModMetadata)>> {
     let mut out = Vec::new();
     for entry in jars {
         let nested_path = PathBuf::from(format!("{}!/{entry}", path.display()));
-        let parsed = read_nested_jar(archive, entry, path, max_bytes).and_then(|bytes| {
+        let bytes = read_nested_jar(archive, entry, path, reading.max_nested_bytes);
+        let parsed = bytes.and_then(|bytes| {
             let Some(bytes) = bytes else {
                 return Ok(None);
             };
@@ -820,7 +911,7 @@ fn read_nested_mods<R: Read + Seek>(
                     path: nested_path.clone(),
                     source,
                 })?;
-            read_archive_metadata(&mut inner, &nested_path, layer, max_bytes)
+            read_archive_metadata(&mut inner, &nested_path, layer, reading)
         });
         let metadata = match parsed {
             Ok(Some(metadata)) => metadata,
@@ -847,10 +938,12 @@ fn flatten_nested(mods: impl IntoIterator<Item = (String, ModMetadata)>) -> Vec<
         let ModMetadata {
             mod_id,
             version,
-            provides,
+            mut provides,
+            aliases,
             nested,
             ..
         } = metadata;
+        provides.extend(aliases);
         out.push(NestedMod {
             path: entry.clone(),
             mod_id,
@@ -1005,14 +1098,15 @@ fn normalize_icon_entry(raw: &str) -> Option<String> {
 /// 把 JSON 描述文件整理成 serde_json 能读的严格 JSON，放行范围与 Fabric / Quilt 加载器对齐。
 ///
 /// 两个加载器都用 Gson 派生的 JsonReader 读描述文件，它的字符串词法比 JSON 规范宽：字符串里的裸控制
-/// 字符原样收下，`\'` 与「反斜杠 + 换行」算合法转义，文件开头的一个 BOM 跳过。真实 Mod 确实依赖这份
-/// 宽容：Gradle 展开模板时会把源码里的 `\n` 变成真换行，判成损坏的话，游戏能加载的 Mod 在列表里就成了
-/// 无元数据。
+/// 字符原样收下，`\'` 与「反斜杠 + 换行」算合法转义，文件开头的一个 BOM 跳过；不是 UTF-8 的字节解码成
+/// 替换字符。真实 Mod 确实依赖这份宽容：Gradle 展开模板时会把源码里的 `\n` 变成真换行，判成损坏的话，
+/// 游戏能加载的 Mod 在列表里就成了无元数据。
 ///
 /// 只改写这几处，其余字节原样交给 serde_json，注释、尾逗号、单引号串这些加载器同样拒绝的写法继续报错。
 /// 按字节走不会切开字符：UTF-8 多字节序列里不会出现 ASCII 字节。
 fn loader_tolerant_json(bytes: &[u8]) -> Vec<u8> {
-    let body = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    let text = String::from_utf8_lossy(bytes);
+    let body = text.strip_prefix('\u{FEFF}').unwrap_or(&text).as_bytes();
     let mut out = Vec::with_capacity(body.len());
     let mut in_string = false;
     let mut rest = body.iter().copied();
@@ -1122,6 +1216,7 @@ fn parse_fabric_metadata(bytes: &[u8], path: &Path) -> Result<Option<ParsedDescr
             format: MetadataFormat::Fabric,
             requires,
             provides: raw.provides,
+            aliases: Vec::new(),
             nested: Vec::new(),
             language_loader: None,
         },
@@ -1311,6 +1406,7 @@ fn parse_quilt_metadata(bytes: &[u8], path: &Path) -> Result<Option<ParsedDescri
             format: MetadataFormat::QuiltModJson,
             requires,
             provides,
+            aliases: Vec::new(),
             nested: Vec::new(),
             language_loader: None,
         },
@@ -1341,10 +1437,26 @@ struct ModsToml {
     /// 顶层作者（部分模组把 authors 写在顶层而非 `[[mods]]` 内）。
     #[serde(default)]
     authors: Option<TomlAuthors>,
+    #[serde(default)]
+    dependencies: TomlDependencies,
+}
+
+/// `mods.toml` 里依赖表的两种写法。两种都认的理由同 [`TomlAuthors`]：认不出的话，整份文件连同 modId 一起作废。
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum TomlDependencies {
     /// `[[dependencies.<modid>]]`：键是「声明这些依赖的那个 mod 的 id」，值是它的依赖数组。
     /// 一个 jar 里塞多个 mod 时会有多组。
-    #[serde(default)]
-    dependencies: BTreeMap<String, Vec<ModsTomlDependency>>,
+    ByMod(BTreeMap<String, Vec<ModsTomlDependency>>),
+    /// `[[dependencies]]`：没写是谁的，算主 Mod 的。加载器不认这种写法、启动时不核对，缺了前置要到运行中才报错，
+    /// 所以更该由依赖检查指出来。
+    Flat(Vec<ModsTomlDependency>),
+}
+
+impl Default for TomlDependencies {
+    fn default() -> Self {
+        Self::ByMod(BTreeMap::new())
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1401,6 +1513,8 @@ struct ModsTomlEntry {
     /// 模组列表界面用的图标文件名，规范要求放在 jar 根目录。
     #[serde(default, rename = "logoFile")]
     logo_file: Option<String>,
+    #[serde(default)]
+    provides: Vec<String>,
 }
 
 fn parse_toml_metadata(
@@ -1409,16 +1523,9 @@ fn parse_toml_metadata(
     format: MetadataFormat,
     path: &Path,
 ) -> Result<Option<ModMetadata>> {
-    let text = std::str::from_utf8(bytes).map_err(|_| {
-        Error::Base(petalfall_base::Error::Io {
-            path: path.to_owned(),
-            source: std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "mods.toml 不是合法 UTF-8",
-            ),
-        })
-    })?;
-    let parsed: ModsToml = toml::from_str(text).map_err(|source| Error::Toml {
+    // 简介里夹着坏编码的 Mod 照样能玩：1.20.1 的加载器读这份文件时，不是 UTF-8 的字节也是换成替换字符。
+    let text = String::from_utf8_lossy(bytes);
+    let parsed: ModsToml = toml::from_str(&text).map_err(|source| Error::Toml {
         context: format!("mods.toml in {}", path.display()),
         source,
     })?;
@@ -1440,12 +1547,12 @@ fn parse_toml_metadata(
 
     // 依赖表以「声明方 mod id」为键。个别模组这里的大小写与 [[mods]] 的 modId 对不上（Forge 自身
     // 是精确匹配，这类文件在游戏里其实也不生效），我们放宽成大小写不敏感，尽量把依赖读出来。
-    let declared: &[ModsTomlDependency] = match dependencies
-        .iter()
-        .find(|(owner, _)| owner.eq_ignore_ascii_case(&entry.mod_id))
-    {
-        Some((_, deps)) => deps,
-        None => &[],
+    let declared: &[ModsTomlDependency] = match &dependencies {
+        TomlDependencies::ByMod(groups) => groups
+            .iter()
+            .find(|(owner, _)| owner.eq_ignore_ascii_case(&entry.mod_id))
+            .map_or(&[], |(_, deps)| deps),
+        TomlDependencies::Flat(deps) => deps,
     };
     let minecraft_version = declared
         .iter()
@@ -1483,6 +1590,7 @@ fn parse_toml_metadata(
         format,
         requires,
         provides,
+        aliases: entry.provides,
         nested: Vec::new(),
         language_loader,
     }))
@@ -1572,6 +1680,18 @@ pub async fn disable_mod(path: impl AsRef<Path>) -> Result<PathBuf> {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    // 大多数用例与实例的加载器无关：以下两个遮住同名的正式函数，按默认的描述文件读。
+    async fn scan_mods_dir(dir: impl AsRef<Path>) -> Result<Vec<InstalledMod>> {
+        scan_mods_dir_cached(dir, None).await
+    }
+
+    async fn scan_mods_dir_cached(
+        dir: impl AsRef<Path>,
+        cache_path: Option<&Path>,
+    ) -> Result<Vec<InstalledMod>> {
+        super::scan_mods_dir_cached(dir, cache_path, ForgeDescriptor::default()).await
+    }
 
     /// 用给定条目写一个（deflate 压缩的）jar，读时会走真正的解压路径。
     fn build_jar(path: &Path, entries: &[(&str, &[u8])]) {
@@ -1790,6 +1910,103 @@ versionRange = "[0.8.9,)"
         assert!(matches!(error, Error::Toml { .. }), "{error:?}");
     }
 
+    /// 两份描述文件都带的 jar 按实例的加载器取，内嵌的也一样；要看的那份是空文件时取另一份。
+    #[tokio::test]
+    async fn the_descriptor_of_the_instance_loader_is_preferred() {
+        let toml = |id: &str, requires: &str| {
+            format!(
+                "modLoader=\"javafml\"\nloaderVersion=\"*\"\n[[mods]]\nmodId=\"{id}\"\n[[dependencies.{id}]]\nmodId=\"{requires}\"\n"
+            )
+        };
+        let inner = jar_bytes(&[
+            (
+                FORGE_DESCRIPTOR,
+                toml("inner_forge", "minecraft").as_bytes(),
+            ),
+            (
+                NEOFORGE_DESCRIPTOR,
+                toml("inner_neo", "minecraft").as_bytes(),
+            ),
+        ]);
+        let dir = tempfile::tempdir().unwrap();
+        build_jar(
+            &dir.path().join("both.jar"),
+            &[
+                (FORGE_DESCRIPTOR, toml("both", "curios").as_bytes()),
+                (NEOFORGE_DESCRIPTOR, toml("both", "accessories").as_bytes()),
+                (JARJAR_METADATA, br#"{"jars":[{"path":"inner.jar"}]}"#),
+                ("inner.jar", &inner),
+            ],
+        );
+        build_jar(
+            &dir.path().join("stub.jar"),
+            &[
+                (FORGE_DESCRIPTOR, b""),
+                (NEOFORGE_DESCRIPTOR, toml("stub", "minecraft").as_bytes()),
+            ],
+        );
+
+        for (descriptor, loader, requires, inner) in [
+            (
+                ForgeDescriptor::ModsToml,
+                ModLoader::Forge,
+                "curios",
+                "inner_forge",
+            ),
+            (
+                ForgeDescriptor::NeoForgeModsToml,
+                ModLoader::NeoForge,
+                "accessories",
+                "inner_neo",
+            ),
+        ] {
+            let mods = super::scan_mods_dir(dir.path(), descriptor).await.unwrap();
+            let both = mods[0].metadata.as_ref().unwrap();
+            assert_eq!(both.loader, loader);
+            assert_eq!(both.requires, vec![requirement(requires, None)]);
+            assert_eq!(both.nested[0].mod_id, inner);
+            assert_eq!(mods[1].metadata.as_ref().unwrap().mod_id, "stub");
+        }
+    }
+
+    /// 缓存按描述文件区分：两份都带的 jar 换了加载器要重读，只有一份的照常命中。
+    #[tokio::test]
+    async fn cache_reparses_only_jars_with_both_descriptors_for_another_loader() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        build_jar(
+            &dir.path().join("both.jar"),
+            &[
+                (FORGE_DESCRIPTOR, b"[[mods]]\nmodId=\"from_forge\"\n"),
+                (NEOFORGE_DESCRIPTOR, b"[[mods]]\nmodId=\"from_neoforge\"\n"),
+            ],
+        );
+        build_jar(
+            &dir.path().join("single.jar"),
+            &[(FORGE_DESCRIPTOR, b"[[mods]]\nmodId=\"single\"\n")],
+        );
+        let ids = async |descriptor| -> Vec<String> {
+            super::scan_mods_dir_cached(dir.path(), Some(&cache), descriptor)
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|item| item.metadata.unwrap().mod_id)
+                .collect()
+        };
+        assert_eq!(
+            ids(ForgeDescriptor::ModsToml).await,
+            ["from_forge", "single"]
+        );
+
+        // 在缓存里给 single.jar 改个名：之后读到这个名字，说明它没有重读。
+        let text = std::fs::read_to_string(&cache).unwrap();
+        std::fs::write(&cache, text.replace("\"single\"", "\"cached\"")).unwrap();
+        assert_eq!(
+            ids(ForgeDescriptor::NeoForgeModsToml).await,
+            ["from_neoforge", "cached"]
+        );
+    }
+
     #[tokio::test]
     async fn toml_empty_version_range_is_not_reported_as_constraint() {
         let dir = tempfile::tempdir().unwrap();
@@ -1847,6 +2064,31 @@ mandatory=true
         assert_eq!(meta.depends, vec!["forge"]);
         // 首个之外的 [[mods]] 由同一个 jar 提供。
         assert_eq!(meta.provides, vec!["secondary"]);
+    }
+
+    /// Ars Énergistique 的写法：依赖直接写成 `[[dependencies]]`，不带 Mod id。
+    #[tokio::test]
+    async fn toml_dependencies_without_an_owner_belong_to_the_main_mod() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("arseng.jar");
+        build_jar(
+            &jar,
+            &[(
+                NEOFORGE_DESCRIPTOR,
+                b"modLoader=\"javafml\"\nloaderVersion=\"[1,)\"\n[[mods]]\nmodId=\"arseng\"\nversion=\"2.1.1-beta\"\n[[dependencies]]\nmodId=\"ae2\"\nversionRange=\"[19,)\"\n[[dependencies]]\nmodId=\"ars_nouveau\"\nversionRange=\"[5.2,)\"\n",
+            )],
+        );
+
+        let meta = parse_mod_metadata(&jar).await.unwrap().unwrap();
+        assert_eq!(meta.mod_id, "arseng");
+        assert_eq!(meta.version.as_deref(), Some("2.1.1-beta"));
+        assert_eq!(
+            meta.requires,
+            vec![
+                requirement("ae2", Some("[19,)")),
+                requirement("ars_nouveau", Some("[5.2,)")),
+            ]
+        );
     }
 
     #[tokio::test]
@@ -2831,40 +3073,35 @@ authors="Snownee, TrainGuys"
         assert_eq!(entry.stamp.mtime_ms, 1_000_000);
     }
 
-    /// mods.toml 不是合法 UTF-8 也是描述文件内容坏了，与 JSON 写坏同属确定性的结果：缓存下来，
-    /// 不能因为它报出来的是 io 错误就当成读盘故障、每一轮都重开这个 jar。
+    /// 描述文件里夹着不是 UTF-8 的字节（GBK 写的简介）：坏字节换成替换字符，其余照常读出。
     #[tokio::test]
-    async fn non_utf8_mods_toml_is_cached_like_other_descriptor_corruption() {
+    async fn descriptors_with_undecodable_bytes_are_still_read() {
         let dir = tempfile::tempdir().unwrap();
-        let cache = dir.path().join("cache.json");
-        let broken = dir.path().join("gbk-toml.jar");
+        let toml = dir.path().join("catburger.jar");
         build_jar(
-            &broken,
+            &toml,
             &[(
                 FORGE_DESCRIPTOR,
-                b"modLoader=\"javafml\"\n# \xd6\xd0\xce\xc4\n",
+                b"modLoader=\"javafml\"\n[[mods]]\nmodId=\"catburger\"\nversion=\"1.0.6\"\ndescription=\"a \xd6\xd0\"\n[[dependencies.catburger]]\nmodId=\"geckolib\"\nmandatory=true\n",
             )],
         );
-        std::fs::File::options()
-            .write(true)
-            .open(&broken)
-            .unwrap()
-            .set_modified(epoch_plus(2_000))
-            .unwrap();
+        let meta = parse_mod_metadata(&toml).await.unwrap().unwrap();
+        assert_eq!(meta.mod_id, "catburger");
+        assert_eq!(meta.version.as_deref(), Some("1.0.6"));
+        assert_eq!(meta.description.as_deref(), Some("a \u{FFFD}\u{FFFD}"));
+        assert_eq!(meta.requires, vec![requirement("geckolib", None)]);
 
-        let mods = scan_mods_dir_cached(dir.path(), Some(&cache))
-            .await
-            .unwrap();
-        assert_eq!(mods.len(), 1);
-        assert!(mods[0].metadata.is_none());
-        let persisted: ModMetadataCache =
-            serde_json::from_slice(&std::fs::read(&cache).unwrap()).unwrap();
-        let entry = persisted
-            .entries
-            .get("gbk-toml.jar")
-            .expect("mods.toml 编码不对是确定性的结果，应当缓存");
-        assert_eq!(entry.metadata, None);
-        assert_eq!(entry.stamp.mtime_ms, 2_000_000);
+        let json = dir.path().join("fabric.jar");
+        build_jar(
+            &json,
+            &[(
+                FABRIC_DESCRIPTOR,
+                b"{\"id\":\"burger\",\"description\":\"a \xd6\xd0\"}",
+            )],
+        );
+        let meta = parse_mod_metadata(&json).await.unwrap().unwrap();
+        assert_eq!(meta.mod_id, "burger");
+        assert_eq!(meta.description.as_deref(), Some("a \u{FFFD}\u{FFFD}"));
     }
 
     #[test]
@@ -3106,6 +3343,44 @@ authors="Snownee, TrainGuys"
         );
     }
 
+    /// Forgified Fabric API 的写法：主 Mod 与内嵌的各个模块都用 `provides` 声明自己顶替的 Fabric id。
+    #[tokio::test]
+    async fn toml_provides_are_kept_as_aliases_and_folded_into_nested_provides() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("ffapi.jar");
+        let module = jar_bytes(&[(
+            "META-INF/mods.toml",
+            b"modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\n[[mods]]\nmodId=\"fabric_api_base\"\nversion=\"0.4.32\"\nprovides=[\"fabric-api-base\"]\n",
+        )]);
+        build_jar(
+            &jar,
+            &[
+                (
+                    "META-INF/mods.toml",
+                    b"modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\n[[mods]]\nmodId=\"fabric_api\"\nversion=\"0.92.6\"\nprovides=[\"fabric\", \"fabric-api\"]\n[[mods]]\nmodId=\"second\"\n",
+                ),
+                (
+                    JARJAR_METADATA,
+                    br#"{"jars":[{"path":"META-INF/jarjar/base.jar"}]}"#,
+                ),
+                ("META-INF/jarjar/base.jar", &module),
+            ],
+        );
+
+        let meta = parse_mod_metadata(&jar).await.unwrap().unwrap();
+        assert_eq!(meta.aliases, vec!["fabric", "fabric-api"]);
+        assert_eq!(meta.provides, vec!["second"]);
+        assert_eq!(
+            meta.nested,
+            vec![nested(
+                "META-INF/jarjar/base.jar",
+                "fabric_api_base",
+                Some("0.4.32"),
+                &["fabric-api-base"]
+            )]
+        );
+    }
+
     #[tokio::test]
     async fn forge_jar_in_jar_keeps_mods_and_skips_plain_libraries() {
         let dir = tempfile::tempdir().unwrap();
@@ -3251,15 +3526,15 @@ side="CLIENT"
     }
 
     #[test]
-    fn implementation_version_reads_only_the_main_section() {
+    fn manifest_attributes_are_read_only_from_the_main_section() {
+        let version = |manifest: &str| main_attribute(manifest, "Implementation-Version");
         assert_eq!(
-            implementation_version("Manifest-Version: 1.0\nimplementation-version: 3.1\n")
-                .as_deref(),
+            version("Manifest-Version: 1.0\nimplementation-version: 3.1\n").as_deref(),
             Some("3.1")
         );
         // 超过 72 字节的值按规范折行，续行以一个空格开头。
         assert_eq!(
-            implementation_version(
+            version(
                 "Manifest-Version: 1.0\r\nImplementation-Version: 1.20.1-0.5.1.f-build\r\n .1234\r\nBuilt-By: ci\r\n"
             )
             .as_deref(),
@@ -3267,13 +3542,11 @@ side="CLIENT"
         );
         // 逐条目段里的同名属性不是 jar 的版本。
         assert_eq!(
-            implementation_version(
-                "Manifest-Version: 1.0\n\nName: a/b\nImplementation-Version: 9\n"
-            ),
+            version("Manifest-Version: 1.0\n\nName: a/b\nImplementation-Version: 9\n"),
             None
         );
         assert_eq!(
-            implementation_version("Manifest-Version: 1.0\nImplementation-Version:   \n"),
+            version("Manifest-Version: 1.0\nImplementation-Version:   \n"),
             None
         );
     }
@@ -3301,7 +3574,11 @@ side="CLIENT"
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(outer)).unwrap();
         let limit = u64::try_from(small.len()).unwrap();
 
-        let meta = read_archive_metadata(&mut archive, Path::new("outer.jar"), 0, limit)
+        let mut reading = Reading {
+            max_nested_bytes: limit,
+            ..Reading::new(ForgeDescriptor::default())
+        };
+        let meta = read_archive_metadata(&mut archive, Path::new("outer.jar"), 0, &mut reading)
             .unwrap()
             .unwrap();
         assert_eq!(
@@ -3544,6 +3821,48 @@ side="BOTH"
         );
     }
 
+    /// 按 Sinytra Connector 1.0.0-beta.49+1.20.1 的真实结构写一个壳：外层没有描述文件也没有 Jar-in-Jar 清单，
+    /// 内嵌的 Mod 只写在 MANIFEST 里，路径超过 72 字节折成两行；内嵌 jar 的版本是占位符。
+    fn write_connector_shell(path: &Path) {
+        let module = jar_bytes(&[
+            (
+                MANIFEST,
+                b"Manifest-Version: 1.0\r\nImplementation-Version: 1.0.0-beta.49+1.20.1\r\n",
+            ),
+            (
+                "META-INF/mods.toml",
+                b"modLoader=\"javafml\"\nloaderVersion=\"[47,)\"\n[[mods]]\nmodId=\"connectormod\"\nversion=\"${file.jarVersion}\"\n",
+            ),
+        ]);
+        build_jar(
+            path,
+            &[
+                (
+                    MANIFEST,
+                    b"Manifest-Version: 1.0\r\nEmbedded-Dependencies-Mod: META-INF/jarjar/Connector-1.0.0-beta.49+1.20.\r\n 1-mod.jar\r\nImplementation-Version: outer\r\n",
+                ),
+                ("fabric-mixin.jar", &jar_bytes(&[("a.class", b"class")])),
+                (
+                    "META-INF/jarjar/Connector-1.0.0-beta.49+1.20.1-mod.jar",
+                    &module,
+                ),
+            ],
+        );
+    }
+
+    #[tokio::test]
+    async fn connector_shell_takes_the_mod_named_in_its_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let jar = dir.path().join("Connector-1.0.0-beta.49+1.20.1.jar");
+        write_connector_shell(&jar);
+
+        let meta = parse_mod_metadata(&jar).await.unwrap().expect("应认成 Mod");
+        assert_eq!(meta.mod_id, "connectormod");
+        assert_eq!(meta.version.as_deref(), Some("1.0.0-beta.49+1.20.1"));
+        assert_eq!(meta.loader, ModLoader::Forge);
+        assert!(meta.nested.is_empty());
+    }
+
     #[tokio::test]
     async fn dependency_check_sees_the_mod_inside_a_jarjar_shell() {
         use crate::depcheck::{DependencyIssue, check_dependencies};
@@ -3712,5 +4031,41 @@ side="BOTH"
                 .map(|meta| meta.mod_id.as_str()),
             Some("kotlinforforge")
         );
+    }
+
+    /// 格式号 5 的时候 Connector 的 1.20.1 版记成无元数据：jar 没变、判据一直命中的话，装着它的实例还是认不出。
+    #[tokio::test]
+    async fn cache_from_schema_5_is_discarded() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache.json");
+        let jar = dir.path().join("connector.jar");
+        write_connector_shell(&jar);
+        std::fs::File::options()
+            .write(true)
+            .open(&jar)
+            .unwrap()
+            .set_modified(epoch_plus(1_000))
+            .unwrap();
+        // schema 写死成 5，不引用常量：这个用例保护的就是这次版本提升。
+        let legacy = serde_json::json!({
+            "schema": 5,
+            "entries": {
+                "connector.jar": {
+                    "stamp": {"size": std::fs::metadata(&jar).unwrap().len(), "mtime_ms": 1_000_000},
+                    "metadata": null
+                }
+            }
+        });
+        std::fs::write(&cache, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+        let mods = scan_mods_dir_cached(dir.path(), Some(&cache))
+            .await
+            .unwrap();
+
+        let meta = mods[0]
+            .metadata
+            .as_ref()
+            .expect("旧缓存里的无元数据不能再命中");
+        assert_eq!(meta.mod_id, "connectormod");
     }
 }

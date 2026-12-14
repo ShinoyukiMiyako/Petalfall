@@ -11,10 +11,10 @@ use petalfall_core::modpack::BundledJar;
 use petalfall_core::{
     is_safe_file_name, BlockedFile, BundleReason, ClaimReport, DiscardedImport, EventSink,
     ExportBundledMod, ExportExtra, ExportMatch, GameSessions, ImportSelection, InstanceDirCreated,
-    InstanceModpack, MarkerError, MarkerSettlement, ModpackExportOptions, ModpackExportOutcome,
-    ModpackExportPreview, ModpackExportTarget, ModpackInstallOutcome, ModpackPreview,
-    ModpackSource, ModpackSummary, ModpackUpdateCheck, PackFileAvailability, PackFileOrigin,
-    PackFormat, PackLoader, PackModEntry, Petalfall,
+    InstanceModpack, LeftOut, MarkerError, MarkerSettlement, ModpackExportOptions,
+    ModpackExportOutcome, ModpackExportPreview, ModpackExportTarget, ModpackInstallOutcome,
+    ModpackPreview, ModpackSource, ModpackSummary, ModpackUpdateCheck, PackFileAvailability,
+    PackFileOrigin, PackFormat, PackLoader, PackModEntry, Petalfall,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -77,6 +77,9 @@ pub struct ModpackPreviewDto {
     pub bundled_jars: Vec<BundledJarDto>,
     /// 要到 CurseForge 网页手动下载、还没认领到的文件；不为空时导入会以 distribution_blocked 失败。
     pub blocked_files: Vec<BlockedFileDto>,
+    /// 包里写着、导入时不采用的内容，每项 `{ kind }`，组件另带 `name`：jvm_args、game_args、commands、update_server、
+    /// component（装不了的组件）、customized（对组件的自定义修改）。
+    pub left_out: Vec<LeftOut>,
 }
 
 /// 覆盖层里随包自带的一个 jar，未经平台验证。
@@ -455,7 +458,9 @@ pub(crate) async fn install_modpack_with_hash(
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let task = tasks.register(task_id)?;
-    let petalfall = snapshot.with_cancel(task.token().clone());
+    let petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     // 占用守卫与实例名放在导入的 future 之外：取消宽限期满时 run 会丢弃 future，实例名得一直占到下面
     // 按名字清理完半成品，否则清理前的空档里别的命令就能动这个目录。一起留着的还有「实例目录是不是这次导入
     // 建的」的记号：future 被丢弃之后只有它说得清名下的目录归谁。
@@ -811,6 +816,7 @@ fn preview_dto(preview: ModpackPreview) -> ModpackPreviewDto {
             .iter()
             .map(BlockedFileDto::from)
             .collect(),
+        left_out: preview.left_out,
     }
 }
 
@@ -1817,7 +1823,8 @@ mod tests {
             dir.path().join("config.json"),
         )
         .unwrap()
-        .with_manifest_url(format!("{base}/manifest.json"));
+        .with_manifest_url(format!("{base}/manifest.json"))
+        .with_platform_bases(&base, &base);
         let facade = std::sync::Arc::new(Facade::new(petalfall));
         let registry = std::sync::Arc::new(TaskRegistry::default());
         let locks = InstanceLocks::default();
@@ -1931,7 +1938,8 @@ mod tests {
         };
         let petalfall = Petalfall::open(config, dir.to_path_buf(), dir.join("config.json"))
             .unwrap()
-            .with_manifest_url(format!("{}/manifest.json", server.uri()));
+            .with_manifest_url(format!("{}/manifest.json", server.uri()))
+            .with_platform_bases(server.uri(), server.uri());
         std::sync::Arc::new(Facade::new(petalfall))
     }
 
@@ -2279,7 +2287,8 @@ mod tests {
             dir.path().join("config.json"),
         )
         .unwrap()
-        .with_manifest_url(format!("{base}/manifest.json"));
+        .with_manifest_url(format!("{base}/manifest.json"))
+        .with_platform_bases(&base, &base);
         let facade = std::sync::Arc::new(Facade::new(petalfall));
         // 用户手里已有的原版与加载器版本：导入把它们装进这两个自然版本目录，导入出的实例继承前者、照抄后者的
         // 版本 JSON。
@@ -2431,7 +2440,8 @@ mod tests {
             dir.path().join("config.json"),
         )
         .unwrap()
-        .with_manifest_url(format!("{base}/manifest.json"));
+        .with_manifest_url(format!("{base}/manifest.json"))
+        .with_platform_bases(&base, &base);
         let facade = std::sync::Arc::new(Facade::new(petalfall));
         let registry = std::sync::Arc::new(TaskRegistry::default());
         let locks = InstanceLocks::default();
@@ -3466,8 +3476,8 @@ mod tests {
             wire["extras"][0]["skipped"],
             serde_json::json!(["config/nul.json"])
         );
-        assert_eq!(wire["extras"][6]["extra"], "saves");
-        assert_eq!(wire["extras"][6]["skipped"], serde_json::json!([]));
+        assert_eq!(wire["extras"][9]["extra"], "saves");
+        assert_eq!(wire["extras"][9]["skipped"], serde_json::json!([]));
         assert_eq!(wire["mod_skipped"], serde_json::json!(["mods/con.jar"]));
         assert_eq!(
             wire["disabled_skipped"],
@@ -4213,6 +4223,7 @@ mod tests {
                 override_files: 0,
                 installed_at: 1_700_000_000_000,
                 recommended_ram_mb: None,
+                source_format: None,
             })
             .unwrap(),
         )

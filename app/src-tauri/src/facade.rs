@@ -78,6 +78,7 @@ impl Facade {
         next.save_config().await?;
         *current = next;
         self.sync_proxy(&current);
+        current.sync_download_gate();
         Ok(value)
     }
 
@@ -94,6 +95,7 @@ impl Facade {
         next.save_config().await?;
         *current = next;
         self.sync_proxy(&current);
+        current.sync_download_gate();
         Ok(true)
     }
 
@@ -195,6 +197,43 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, CoreError::Base(_)), "实际：{err:?}");
         assert_eq!(blocked.proxy_setting(), ProxySetting::System);
+    }
+
+    /// 下载闸跟着成功的修改走；没存进去的限速不作用到下载上。
+    #[tokio::test]
+    async fn download_gate_follows_committed_changes_only() {
+        let limit = std::num::NonZeroU64::new(1024 * 1024);
+        let blocked_dir = tempfile::tempdir().unwrap();
+        let blocked = facade_with_blocked_config(blocked_dir.path());
+        let gate = blocked.read().await.download_gate().clone();
+        let err = blocked
+            .update(|petalfall| {
+                petalfall.set_download_speed_limit(true, 1024 * 1024);
+                Ok::<_, CoreError>(())
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Base(_)), "实际：{err:?}");
+        assert_eq!(gate.limit(), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let facade = Facade::new(
+            Petalfall::open(
+                PetalfallConfig::default(),
+                dir.path().to_path_buf(),
+                dir.path().join("config.json"),
+            )
+            .unwrap(),
+        );
+        let gate = facade.read().await.download_gate().clone();
+        facade
+            .update(|petalfall| {
+                petalfall.set_download_speed_limit(true, 1024 * 1024);
+                Ok::<_, CoreError>(())
+            })
+            .await
+            .unwrap();
+        assert_eq!(gate.limit(), limit);
     }
 
     /// 失败的修改不会被之后一次成功的保存捎带写进文件；改到一半报错时前半截也不留。

@@ -519,17 +519,41 @@ describe("改名迁移启动会话", () => {
     expect(callsOf(ipc, "launch_game").map((a) => a.versionId)).toEqual(["生存", "生存二"]);
   });
 
+  it("失败卡让改的就是实例名：两个动作各带去头图改名与游戏设置，改名成功后失败卡撤下", async () => {
+    ipc.overrides.set("launch_game", () => {
+      throw new IpcError("path_unsupported", "路径含 Java 无法读取的字符", { char: "생", path: "D:/mc/versions/생존/생존.jar" });
+    });
+    await store.actions.launch("生存");
+    const session = sessionIdOf("生存");
+    expect(store.actions.failureFix(session, "rename_instance")).toEqual({ to: { page: "instance", id: "生存", tab: "overview", open: "rename" } });
+    expect(store.actions.failureFix(session, "change_game_dir")).toEqual({ to: { page: "settings", section: "game" } });
+
+    renameOnDisk("生存", "生存二");
+    await store.actions.renameInstance("生存", "生存二");
+    expect(store.getState().sessions).toEqual([]);
+  });
+
+  it("读不了的字符在游戏目录里：改了实例名照样启动不了，失败卡留着", async () => {
+    ipc.overrides.set("launch_game", () => {
+      throw new IpcError("path_unsupported", "路径含 Java 无法读取的字符", { char: "생", path: "D:/생존/versions/1.21/1.21.jar" });
+    });
+    await store.actions.launch("生存");
+    renameOnDisk("生存", "生存二");
+    await store.actions.renameInstance("生存", "生存二");
+    expect(store.getState().sessions).toMatchObject([{ instanceId: "生存二", phase: "failed", failure: { code: "path_unsupported" } }]);
+  });
+
   it("同号确认里的实例也换成新 id；与改名无关的会话不动", async () => {
     await restartWith([instanceDto("生存", { isolated: true }), instanceDto("创造", { isolated: true })], [MICROSOFT]);
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
     await store.actions.launch("创造");
     await store.actions.launch("生存");
     const otherSessionId = sessionIdOf("创造");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: null });
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: null , skipPreLaunch: false });
 
     renameOnDisk("生存", "生存二");
     await store.actions.renameInstance("生存", "生存二");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存二", sharedWith: "创造", accountName: "Steve", quickPlay: null });
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "生存二", sharedWith: "创造", accountName: "Steve", quickPlay: null , skipPreLaunch: false });
     expect(store.getState().sessions).toMatchObject([{ taskId: otherSessionId, instanceId: "创造", phase: "running" }]);
     await settle();
   });
@@ -594,7 +618,7 @@ describe("启动准入与同号确认", () => {
 
     await store.actions.launch("生存");
     const prompt = store.getState().launchPrompt;
-    expect(prompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: null });
+    expect(prompt).toEqual({ instanceId: "生存", sharedWith: "创造", accountName: "Steve", quickPlay: null, skipPreLaunch: false });
     if (prompt === null) throw new Error("应弹同号确认");
     const copy = launchPromptCopy(prompt);
     expect(copy).toMatchObject({ title: "用同一账户启动「生存」？", confirmLabel: "启动", tone: "primary" });
@@ -616,7 +640,7 @@ describe("启动准入与同号确认", () => {
     ]);
 
     await store.actions.launch("空岛");
-    expect(store.getState().launchPrompt).toEqual({ instanceId: "空岛", sharedWith: "创造", accountName: "Steve", quickPlay: null });
+    expect(store.getState().launchPrompt).toEqual({ instanceId: "空岛", sharedWith: "创造", accountName: "Steve", quickPlay: null , skipPreLaunch: false });
   });
 
   it("另一局用的是别的微软账户：不弹同号确认", async () => {
@@ -985,7 +1009,7 @@ describe("改名迁移任务", () => {
     let fail = true;
     ipc.overrides.set("install_resource", () => {
       if (fail) throw new IpcError("download_failed", "下载源暂时不可用");
-      return { resource_type: "shader", world: null, file_name: "bsl.zip" };
+      return { resource_type: "shader", world: null, file_name: "bsl.zip", replaced: [], active: false };
     });
     await store.actions.installResource({
       resourceType: "shader",
@@ -1009,12 +1033,12 @@ describe("改名迁移任务", () => {
     store.actions.retryTask(failed.id);
     await settle();
     expect(callsOf(ipc, "install_resource").map((a) => a.versionId)).toEqual(["生存", "生存二"]);
-    expect(store.getState().toasts.map((t) => t.body)).toContain("已设为「生存二」的当前光影");
+    expect(store.getState().toasts.map((t) => t.body)).toContain("已放入「生存二」，请进入游戏后在光影列表中选择");
 
     const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
-    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
+    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
     await settle();
     expect(callsOf(ipc, "set_instance_settings").map((a) => a.id)).toEqual(["生存二"]);
   });
@@ -1322,7 +1346,7 @@ describe("改名已落盘、之后的读取失败：内存里挂在旧 id 上的
     const settings = { description: null, cover: null, cover_image: null, background: "follow", background_image: null, isolation: "follow_global", memory_mb: null, java: "auto", jvm_args: "", resolution: { width: 854, height: 480 }, fullscreen: false };
     ipc.overrides.set("get_instance_settings", () => settings);
     ipc.overrides.set("set_instance_settings", (args) => args.settings);
-    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
+    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 5, patch: 0, build: 11, raw: "21.0.5" }, java_executable: "C:/jdk21/bin/java.exe" });
     await settle();
     expect(callsOf(ipc, "set_instance_settings").map((a) => a.id)).toEqual(["生存二"]);
   });
@@ -2194,6 +2218,18 @@ describe("补全失败的通知", () => {
   });
 });
 
+describe("单独安装 OptiFine 的实例", () => {
+  it("补全与重新安装加载器的任务详情带上 OptiFine，写法与新建时选的一样", async () => {
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }] }) : i));
+    await store.actions.reload("instances");
+    await settle();
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    await store.actions.repairInstance("生存", { reinstallLoader: true });
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.title, t.detail])).toEqual([["重新安装「生存」的加载器", "1.20.1 · OptiFine HD U I6"]]);
+  });
+});
+
 describe("少量资源文件没下完", () => {
   const toasts = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
 
@@ -2221,6 +2257,28 @@ describe("少量资源文件没下完", () => {
       ["success", "「新世界」已安装完成", undefined],
       ["info", "「新世界」有 12 个资源文件未下载完", "启动游戏前会自动补全"],
     ]);
+  });
+});
+
+describe("启动前没补全的资源文件", () => {
+  const warnings = () =>
+    store
+      .getState()
+      .toasts.filter((t) => t.tone === "warning")
+      .map((t) => [t.title, t.body]);
+
+  it("波及整局游戏时，游戏起来后说清会看到什么", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 7, offline: false, asset_effects: ["glyphs", "language"] }));
+    await store.actions.launch("生存");
+    expect(sessionOf(store.getState(), "生存")).toMatchObject({ phase: "running" });
+    expect(warnings()).toEqual([["「生存」的部分资源文件未下载完", "本次游戏可能中文显示为方块、界面变为英文。下次启动前将再次补全"]]);
+  });
+
+  it("只少几段声音或一个不缺时后端不带这一项，也就没有通知", async () => {
+    ipc.overrides.set("launch_game", () => ({ pid: 7, offline: false }));
+    await store.actions.launch("生存");
+    expect(sessionOf(store.getState(), "生存")).toMatchObject({ phase: "running" });
+    expect(warnings()).toEqual([]);
   });
 });
 

@@ -339,7 +339,11 @@ jobs:
             gh release upload revocations "$SIG" "$LIST" --clobber
             gh release edit revocations --title "吊销列表" --notes-file "$notes"
           else
+            # 这个 Release 只是列表的存放处，没有安装包：不标成预发布的话，已装的启动器会把它当成正式版列进主页资讯，
+            # 还会占掉仓库的 Latest。之后每次更新走上面的 edit，不改这两个属性。
             gh release create revocations "$SIG" "$LIST" \
+              --prerelease \
+              --latest=false \
               --target "$GITHUB_SHA" \
               --title "吊销列表" \
               --notes-file "$notes"

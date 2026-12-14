@@ -139,6 +139,8 @@ pub enum Provenance {
 pub enum JournalKind {
     Update,
     Rollback,
+    /// 把更新时保留下来的配置换成整合包当前版本里的内容，版本不变。
+    Adopt,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -153,6 +155,8 @@ pub enum BackupClass {
 pub enum BackupOrigin {
     Update,
     Rollback,
+    /// 只有 player 类；`replaced_by` 是当时的版本，回到上一版时与换成这一版的那次更新一起放回。
+    Adopt,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -162,6 +166,7 @@ pub enum HistoryKind {
     Rollback,
     Finish,
     Revert,
+    Adopt,
 }
 
 /// subscription.json。没有这个文件的平台实例按「提示」，本地文件导入的按「不跟随」。
@@ -318,7 +323,7 @@ impl SyncState {
 pub struct PackRecord {
     pub platform: Option<Platform>,
     pub project_id: Option<String>,
-    /// 当前对齐到的版本；本地文件导入为 None。
+    /// 当前对齐到的版本；认不出来源的本地文件为 None。
     pub version: Option<VersionRef>,
     /// 包文件的 sha512 与大小。
     pub sha512: Option<String>,
@@ -329,6 +334,24 @@ pub struct PackRecord {
     pub loader: Option<PackLoader>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// 包记录 `extra` 里的键：值为真表示平台答复过没有这个包文件，打开整合包卡时不再问。
+const PACK_UNMATCHED_KEY: &str = "unmatched";
+
+impl PackRecord {
+    /// 平台是否答复过没有这个包文件。
+    pub(crate) fn is_unmatched(&self) -> bool {
+        self.extra
+            .get(PACK_UNMATCHED_KEY)
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    }
+
+    pub(crate) fn mark_unmatched(&mut self) {
+        self.extra
+            .insert(PACK_UNMATCHED_KEY.to_owned(), true.into());
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -354,7 +377,7 @@ pub struct LedgerFile {
     pub project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version_id: Option<String>,
-    /// 来自哪个整合包版本 id；本地文件导入为 None。
+    /// 来自哪个整合包版本 id；认不出来源的本地文件为 None。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_version: Option<String>,
     /// 补账时玩家选了「保持不要」。
@@ -488,8 +511,8 @@ pub struct BackupRecord {
     pub modpack_before: Option<InstanceModpack>,
     #[serde(default)]
     pub instance_json_blob: Option<String>,
-    /// pack 类才有：那次更新前 filled-options.json 里与被换下或删掉的模组默认设置相关的补行记账；
-    /// 回到上一版放回旧文件时一并恢复，免得启动器当初补的行被当成玩家改过。
+    /// 换下或删掉之前 filled-options.json 里与这些模组默认设置相关的补行记账，记在更新的 pack 类与改用配置的
+    /// player 类上；回到上一版放回旧文件时一并恢复，免得启动器当初补的行被当成玩家改过。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub filled_lines_before: BTreeMap<String, Vec<String>>,
     #[serde(flatten)]
@@ -553,6 +576,9 @@ pub struct HistoryEntry {
     pub disabled_maybe_reenabled: Vec<String>,
     #[serde(default)]
     pub backup_ids: Vec<String>,
+    /// 服主为 `to` 这一版写的更新说明（已过滤）；只有自托管签名整合包的更新才有。
+    #[serde(default)]
+    pub update_notes: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -862,6 +888,7 @@ mod tests {
             unlinked: Vec::new(),
             disabled_maybe_reenabled: Vec::new(),
             backup_ids: Vec::new(),
+            update_notes: None,
             extra: Extra::new(),
         }
     }

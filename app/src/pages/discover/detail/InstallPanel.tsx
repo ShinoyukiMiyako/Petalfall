@@ -2,11 +2,13 @@
 // 判定由后端落位矩阵给出，本机才知道的条件（实例状态、存档、Iris / OptiFine）在 verdict.ts 里叠加。
 // 底栏渲染进弹窗页脚（footerHost），面板与底栏共用同一份勾选状态。
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ACTION_ERROR, LOADER_NAME } from "../../../copy/flows";
 import type { InstanceSummary } from "../../../domain/adapt";
 import { formatBytes } from "../../../domain/format";
+import { gameVersionsFromManifest } from "../../../domain/game-versions";
+import { locksOf } from "../../../domain/instance-locks";
 import { InstanceAvatar } from "../../../launch/InstanceAvatar";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useReflow } from "../../../lib/reflow";
@@ -14,7 +16,8 @@ import { cx } from "../../../lib/util";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { errorText } from "../../../state/errors";
-import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
+import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../../state/launcher";
+import { useManifest } from "../../../state/queries/catalog";
 import {
   useInstallPlan,
   useInstanceMatches,
@@ -28,6 +31,8 @@ import {
   type ProjectDetail,
 } from "../../../state/queries/discover";
 import type { ResourceResult } from "../../../state/resource";
+import type { InstallResourceSpec } from "../../../state/store";
+import { activeSessions } from "../../../state/selectors";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
@@ -40,22 +45,28 @@ import { SearchInput } from "../../../ui/SearchInput";
 import { Select, type SelectOption } from "../../../ui/Select";
 import { Tag } from "../../../ui/Tag";
 import { Tooltip } from "../../../ui/Tooltip";
-import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, SEARCH_COPY } from "../copy";
+import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, noneSuitsText, SEARCH_COPY } from "../copy";
+import { usePickFolder } from "../platform";
 import { PROBE_CONCURRENCY, probeWindow, useCollected, WorldsProbe, worldsProgress } from "../probes";
 import {
+  dataPackLabel,
   defaultPick,
-  defaultWorld,
+  defaultWorlds,
   effectiveSelection,
   primaryLabel,
   sortTargets,
   sumPlans,
   targetVerdict,
   VERDICT_TONE,
+  worldLabel,
+  worldSelectable,
   type PlanSummary,
   type ShaderLoaderState,
   type TargetRow,
+  type WorldPlan,
   type WorldsState,
 } from "../verdict";
+import { homeForMod, suitsInstance } from "../versions";
 import styles from "./detail.module.css";
 import { useKept } from "./kept";
 import { PanelNotices, type PanelNotice } from "./PanelNotices";
@@ -107,9 +118,11 @@ interface OptionalPick {
 /**
  * 主按钮的文案：按最长的「安装到 n 个实例」（n 取实例总数）占宽，勾选数变化、换成「更新」时按钮不变宽，不挤动左边的「取消」。
  * 详情还没到时底栏的占位用同一份，到达时按钮宽度不变。勾选数与总数位数相同时（勾 10 个、共 11 个）同宽，靠文案槽的等宽数字。
+ * 数据包按存档计数，worldCount 是可勾选的存档总数，按「安装到 n 个存档」占宽。
  */
-export function InstallLabel({ current, instanceCount }: { current: string; instanceCount: number }) {
-  const widest = instanceCount > 1 ? INSTALL_COPY.installMany(instanceCount) : INSTALL_COPY.install;
+export function InstallLabel({ current, instanceCount, worldCount }: { current: string; instanceCount: number; worldCount?: number }) {
+  const widest =
+    worldCount !== undefined ? (worldCount > 1 ? INSTALL_COPY.installManyWorlds(worldCount) : INSTALL_COPY.install) : instanceCount > 1 ? INSTALL_COPY.installMany(instanceCount) : INSTALL_COPY.install;
   return <LabelSlot current={current} options={[current, widest]} />;
 }
 
@@ -167,20 +180,24 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   const instances = useLauncherSelector((s) => s.instances);
   const instancesRead = useLauncherSelector((s) => s.status.instances.kind === "ready");
   const selectedInstanceId = useLauncherSelector((s) => s.selectedInstanceId);
+  const playing = useLauncherSelector((s) => activeSessions(s).map((session) => session.instanceId), shallowArrayEqual);
   // 设置还没读到时按关着算：与没有这个设置时一样，作者不允许的就拦着
   const restrictedDownloads = useLauncherSelector((s) => s.settings !== null && s.settings.downloadRestrictedCurseforgeFiles);
   const actions = useLauncherActions();
   const run = useRunner();
   const shell = useShell();
+  const pickFolder = usePickFolder();
   const type = installableType(detail);
   // 打开了自动下载受限的 CurseForge 文件时后端会按拼出的地址先试着下，下不到才以 distribution_blocked 失败并给出清单，前端不再先拦
   const blockedByAuthor = !detail.distribution_allowed && !restrictedDownloads;
   const matches = useInstanceMatches(detail.platform, detail.project_id, type, pinned);
+  const manifest = useManifest();
   const [worlds, reportWorlds] = useCollected<WorldsState>();
   const [iris, setIris] = useState<IrisReport | null>(null);
   const [picked, setPicked] = useState<ReadonlySet<string> | null>(null);
   const [filter, setFilter] = useState("");
-  const [worldChoice, setWorldChoice] = useState<ReadonlyMap<string, string>>(() => new Map());
+  // 玩家在各实例下改过的存档勾选（文件夹名）；没改过的实例按 defaultWorlds 勾
+  const [worldChoice, setWorldChoice] = useState<ReadonlyMap<string, ReadonlySet<string>>>(() => new Map());
   const [optionalPicks, setOptionalPicks] = useState<ReadonlyMap<string, OptionalPick>>(() => new Map());
   const [withIris, setWithIris] = useState(true);
   const [withConnector, setWithConnector] = useState(false);
@@ -245,6 +262,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
         resourceType: type,
         worlds: type === "data_pack" ? worldsOf(instance.id) : undefined,
         shaderLoader: type === "shader" ? shaderLoaderOf(instance) : undefined,
+        running: locksOf(instance, playing.includes(instance.id)).mods === "running",
         bridging: withConnector,
       }),
     })),
@@ -281,8 +299,27 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     if (picked === null && settled) setPicked(new Set(defaultPick(rows, fitInstance, selectedInstanceId)));
   }, [picked, settled, rows, fitInstance, selectedInstanceId]);
 
-  const selected = effectiveSelection(rows, picked === null ? new Set() : picked);
+  const selectedRows = effectiveSelection(rows, picked === null ? new Set() : picked);
   const installableCount = rows.filter((r) => r.verdict.selectable).length;
+  // 从这里新建的实例：装好之前已经记在勾选里，矩阵覆盖到它、判定为可安装后自动勾上
+  const awaited = rows.find((r) => picked !== null && picked.has(r.instance.id) && matchOf(r.instance.id) === null && r.instance.status !== "broken");
+
+  // 装得了这个 Mod 的新实例该怎么选。换来源期间版本列表沿用上一份，提醒不先撤下再出现
+  const keptVersions = useKept(versions).data;
+  const candidates = keptVersions === null ? [] : keptVersions.versions.filter((v) => pinned === null || v.version_id === pinned);
+  const current = instances.find((i) => i.id === (fitInstance !== null ? fitInstance : selectedInstanceId));
+  const games = useMemo(() => (manifest.status === "ready" ? gameVersionsFromManifest(manifest.data) : []), [manifest]);
+  const home = type === "mod" ? homeForMod(candidates, games, current === undefined ? null : current.mcVersion) : null;
+  const createInstance = () =>
+    shell.openCreateInstance(home === null ? undefined : { ...home, onCreated: (id) => setPicked((prev) => new Set([...(prev === null ? [] : prev), id])) });
+  // 现有实例没有一个装得了它：不兼容或已损坏的算；安装、移动、复制中的只看游戏版本与加载器，忙完装得了的不算。已经装着它的不算
+  const noneSuits =
+    shownMatches.data !== null &&
+    rows.length > 0 &&
+    rows.every(
+      ({ instance, verdict }) =>
+        verdict.kind === "incompatible" || instance.status === "broken" || (verdict.kind === "unavailable" && !candidates.some((v) => suitsInstance(v, instance, type))),
+    );
   const toggle = (id: string) =>
     setPicked((prev) => {
       const next = new Set(prev === null ? [] : prev);
@@ -291,15 +328,28 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
       return next;
     });
 
-  const worldOf = (id: string): string | null => {
-    if (type !== "data_pack") return null;
-    const chosen = worldChoice.get(id);
-    if (chosen !== undefined) return chosen;
-    const w = worlds.get(id);
-    if (w === undefined || w.status !== "ready") throw new Error(`实例 ${id} 的存档还没读出来，不能确定装进哪个存档`);
-    const m = matchOf(id);
-    return defaultWorld(w.worlds, m === null || m.installed === null ? null : m.installed.world);
+  const plansOf = (row: TargetRow): readonly WorldPlan[] => {
+    if (row.verdict.worlds === null) throw new Error(`已勾选的实例 ${row.instance.id} 没有可装的存档`);
+    return row.verdict.worlds;
   };
+  const chosenWorlds = (row: TargetRow): ReadonlySet<string> => {
+    const chosen = worldChoice.get(row.instance.id);
+    return chosen !== undefined ? chosen : new Set(defaultWorlds(plansOf(row)));
+  };
+  // 勾着、此刻仍能装的存档；判定变化后不能再装的自动去掉，与实例的勾选同一口径
+  const picksOf = (row: TargetRow): WorldPlan[] => {
+    const chosen = chosenWorlds(row);
+    return plansOf(row).filter((p) => worldSelectable(p) && chosen.has(p.world.dir_name));
+  };
+  const toggleWorld = (row: TargetRow, dir: string) => {
+    const next = new Set(chosenWorlds(row));
+    if (next.has(dir)) next.delete(dir);
+    else next.add(dir);
+    setWorldChoice((prev) => new Map(prev).set(row.instance.id, next));
+  };
+  // 数据包的实例勾着却一个存档都没勾时不装进去，预览与底栏都不算它
+  const selected = type === "data_pack" ? selectedRows.filter((r) => picksOf(r).length > 0) : selectedRows;
+  const worldPicks = type === "data_pack" ? selected.flatMap(picksOf) : [];
 
   // 勾选只对记下时这一行要装的那个版本作数：换版本、换来源后上一份自然作废，不必另行清理
   const pickedOptional = (row: TargetRow): readonly string[] => {
@@ -335,10 +385,12 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
       actions.toast("warning", SEARCH_COPY.offlineInstall, SEARCH_COPY.offlineInstallBody);
       return;
     }
-    const targets = selected.map((r) => {
+    const targets = selected.flatMap((r): InstallResourceSpec["targets"] => {
       const version = r.verdict.version;
       if (version === null) throw new Error(`已勾选的实例 ${r.instance.id} 没有要装的版本`);
-      return { instanceId: r.instance.id, fileVersionId: version.version_id, world: worldOf(r.instance.id), optional: type === "mod" ? pickedOptional(r) : NO_OPTIONAL };
+      // 数据包每个勾着的存档各装一份
+      if (type === "data_pack") return picksOf(r).map((p) => ({ instanceId: r.instance.id, fileVersionId: version.version_id, world: p.world.dir_name, optional: NO_OPTIONAL }));
+      return [{ instanceId: r.instance.id, fileVersionId: version.version_id, world: null, optional: type === "mod" ? pickedOptional(r) : NO_OPTIONAL }];
     });
     const irisSpec = irisTargets.map((r) => {
       const v = irisInstallable(r.instance);
@@ -356,6 +408,20 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     if (result.ok) onClose();
   };
 
+  // 另存只存选定的那一个版本；作者不允许启动器下载时与安装同样拦着，提醒里已经给出网页
+  const saveReason = pinned === null ? INSTALL_COPY.saveAsNeedsVersion : blockedByAuthor ? INSTALL_COPY.blocked : null;
+  const saveAs = (fileVersionId: string) => {
+    if (!online) {
+      actions.toast("warning", SEARCH_COPY.offlineInstall, INSTALL_COPY.saveAsOffline);
+      return;
+    }
+    void run(async () => {
+      const folder = await pickFolder(await actions.downloadsFolder(), INSTALL_COPY.saveAsTitle);
+      if (folder === null) return;
+      await actions.saveResourceFile({ resourceType: type, platform: detail.platform, projectId: detail.project_id, fileVersionId, name: detail.title, folder });
+    }, ACTION_ERROR.install);
+  };
+
   const versionSelect: SelectOption<string>[] = [
     { value: AUTO, label: INSTALL_COPY.versionAuto },
     ...(versions.status === "ready" ? versionOptions(versions.data.versions) : []),
@@ -364,7 +430,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
   const pageUrl = detail.page_url;
   const openWeb = pageUrl === null ? null : { label: INSTALL_COPY.openWeb, run: () => void run(() => actions.openExternal(pageUrl), BLOCKED_COPY.openFailed) };
   // 重的在前：判断失败时不知道能装进哪些实例，手动下载挡着安装，Iris 只影响光影的判断；
-  // 会先试着直接下载的说明不挡安装，排在它们之后；没有实例时列表本来就是空的
+  // 会先试着直接下载的说明不挡安装，排在它们之后；没有实例时列表本来就是空的，没有合适的实例时每一行都写着原因
   const notices: PanelNotice[] = [];
   if (matches.status === "error") {
     notices.push({ key: "matches-failed", tone: "danger", text: INSTALL_COPY.matchesFailed, reason: errorText(matches.error), action: { label: SEARCH_COPY.retry, run: matches.reload } });
@@ -379,13 +445,25 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     notices.push({ key: "restricted", tone: "info", text: INSTALL_COPY.blockedAutoTry, reason: null, action: openWeb });
   }
   if (instances.length === 0) {
-    notices.push({ key: "no-instances", tone: "info", text: INSTALL_COPY.noInstances, reason: null, action: { label: INSTALL_COPY.createInstance, run: () => shell.openCreateInstance() } });
+    notices.push({ key: "no-instances", tone: "info", text: INSTALL_COPY.noInstances, reason: null, action: { label: INSTALL_COPY.createInstance, run: createInstance } });
+  }
+  if (noneSuits && home !== null && !blockedByAuthor) {
+    notices.push({
+      key: "none-suits",
+      tone: "info",
+      // 复选框勾上后仍没有一个装得了，说明经 Connector 也不行，回到「均不支持」
+      text: noneSuitsText(pinned !== null, connectorOffered && !withConnector),
+      reason: null,
+      action: { label: INSTALL_COPY.createForMod, run: createInstance },
+    });
   }
   const footer = (
     <>
       <span className={styles.footNote}>
         {selected.length === 0
-          ? INSTALL_COPY.footNone
+          ? awaited !== undefined
+            ? INSTALL_COPY.footAwaiting(awaited.instance.name)
+            : INSTALL_COPY.footNone
           : total === null
             ? INSTALL_COPY.footCounting(selected.length)
             : INSTALL_COPY.footSelected(selected.length, total.files, total.bytes)}
@@ -394,7 +472,11 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
         {INSTALL_COPY.cancel}
       </Button>
       <Button variant="primary" icon="download" disabled={selected.length === 0 || blockedByAuthor || matchesStale || showingPrevious} loading={submitting} onClick={() => void confirm()}>
-        <InstallLabel current={primaryLabel(selected)} instanceCount={instances.length} />
+        {type === "data_pack" ? (
+          <InstallLabel current={dataPackLabel(worldPicks)} instanceCount={instances.length} worldCount={rows.reduce((n, r) => n + (r.verdict.worlds === null ? 0 : r.verdict.worlds.filter(worldSelectable).length), 0)} />
+        ) : (
+          <InstallLabel current={primaryLabel(selected)} instanceCount={instances.length} />
+        )}
       </Button>
     </>
   );
@@ -408,16 +490,32 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
           <span className={styles.panelHint}>{installableCount > 0 ? INSTALL_COPY.installable(installableCount) : INSTALL_COPY.noneInstallable}</span>
         </div>
 
-        {/* 版本列表还在读时不能展开：读到时列表在展开着的下拉里从一项撑到满高 */}
-        <Select<string>
-          size="sm"
-          block
-          ariaLabel={INSTALL_COPY.versionLabel}
-          value={pinned === null ? AUTO : pinned}
-          options={versionSelect}
-          onChange={(v) => onPin(v === AUTO ? null : v)}
-          disabled={versions.status === "loading"}
-        />
+        <div className={styles.versionRow}>
+          {/* 版本列表还在读时不能展开：读到时列表在展开着的下拉里从一项撑到满高 */}
+          <Select<string>
+            size="sm"
+            block
+            className={styles.versionSelect}
+            ariaLabel={INSTALL_COPY.versionLabel}
+            value={pinned === null ? AUTO : pinned}
+            options={versionSelect}
+            onChange={(v) => onPin(v === AUTO ? null : v)}
+            disabled={versions.status === "loading"}
+          />
+          <Button
+            size="sm"
+            variant="secondary"
+            icon="folder-open"
+            disabled={versions.status !== "ready" || showingPrevious}
+            disabledReason={saveReason === null ? undefined : saveReason}
+            onClick={() => {
+              if (pinned === null) throw new Error("没有选定版本，「另存为」不应可点");
+              saveAs(pinned);
+            }}
+          >
+            {INSTALL_COPY.saveAs}
+          </Button>
+        </div>
         <Appear>
           {versions.status === "ready" && versions.data.truncated && (
             <span key="truncated" className={styles.panelHint}>
@@ -438,7 +536,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
 
         <Appear>
           {connectorOffered && (
-            <div key="connector" className={styles.connectorOption}>
+            <div key="connector" className={styles.optionBlock}>
               <Checkbox checked={withConnector} onChange={setWithConnector} label={INSTALL_COPY.withConnector} />
               <span className={styles.panelHint}>{INSTALL_COPY.withConnectorHint}</span>
             </div>
@@ -454,29 +552,27 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
               ) : (
                 <List variant="inset">
                   {visibleRows.map((row) => (
-                    <TargetItem key={row.instance.id} row={row} checked={selected.some((s) => s.instance.id === row.instance.id)} onToggle={() => toggle(row.instance.id)} />
+                    <TargetItem key={row.instance.id} row={row} checked={selectedRows.some((s) => s.instance.id === row.instance.id)} onToggle={() => toggle(row.instance.id)} />
                   ))}
                 </List>
               )}
             </div>
             <Appear>
               {type === "data_pack" &&
-                selected.map((row) => {
-                  const w = worlds.get(row.instance.id);
-                  const world = worldOf(row.instance.id);
-                  // 能勾选的数据包目标一定已经读出了至少一个存档（见判定规则）
-                  if (w === undefined || w.status !== "ready" || world === null) throw new Error(`已勾选的实例 ${row.instance.id} 没有可装的存档`);
+                selectedRows.map((row) => {
+                  const chosen = chosenWorlds(row);
                   return (
-                    <div key={row.instance.id} className={styles.worldRow}>
+                    <div key={row.instance.id} className={styles.worldRow} role="group" aria-label={INSTALL_COPY.worldSelect(row.instance.name)}>
                       <span className={styles.worldLabel}>{row.instance.name}</span>
-                      <Select<string>
-                        size="sm"
-                        block
-                        ariaLabel={INSTALL_COPY.worldSelect(row.instance.name)}
-                        value={world}
-                        onChange={(dir) => setWorldChoice((prev) => new Map(prev).set(row.instance.id, dir))}
-                        options={w.worlds.map((item) => ({ value: item.dir_name, label: item.name === null ? item.dir_name : item.name, hint: item.name === null ? undefined : item.dir_name }))}
-                      />
+                      {plansOf(row).map((plan) => (
+                        <WorldChoice
+                          key={plan.world.dir_name}
+                          plan={plan}
+                          version={row.verdict.version}
+                          checked={worldSelectable(plan) && chosen.has(plan.world.dir_name)}
+                          onToggle={() => toggleWorld(row, plan.world.dir_name)}
+                        />
+                      ))}
                     </div>
                   );
                 })}
@@ -514,6 +610,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
                       connectorInstalled={null}
                       onReport={reportPlan}
                       verdictStale={matchesStale}
+                      copies={type === "data_pack" ? picksOf(row).length : 1}
                     />
                   ),
                 )}
@@ -714,9 +811,11 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled
             </span>
             <span className={styles.previewName}>{itemName(item)}</span>
             {item.required_by !== null && (
-              <Tag size="sm" tone="outline">
-                {INSTALL_COPY.requiredBy(titleOf(item.required_by))}
-              </Tag>
+              <Tooltip content={INSTALL_COPY.requiredBy(titleOf(item.required_by))}>
+                <Tag size="sm" tone="outline">
+                  {INSTALL_COPY.requiredTag}
+                </Tag>
+              </Tooltip>
             )}
             <span className={styles.previewVersion}>{planItemNote(item)}</span>
           </div>
@@ -761,8 +860,43 @@ function ModPlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled
   );
 }
 
-/** 资源包、光影、数据包没有前置：要下载的就是所选版本这一个文件。 */
-function FilePlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled, onReport, verdictStale }: PlanGroupProps) {
+/**
+ * 一个数据包目标存档里的一行：勾选框写存档名，装着的版本或挡住的原因写在后面。已是要装的版本、游戏运行中不能更新的存档不能勾。
+ */
+function WorldChoice({ plan, version, checked, onToggle }: { plan: WorldPlan; version: ModVersionInfo | null; checked: boolean; onToggle: () => void }) {
+  const note =
+    plan.kind === "update"
+      ? updateNote(plan, version)
+      : plan.kind === "current"
+        ? INSTALL_COPY.verdict.installed
+        : plan.kind === "held"
+          ? INSTALL_COPY.updateRunning
+          : null;
+  return (
+    <div className={styles.worldChoice}>
+      <Checkbox checked={checked} onChange={onToggle} disabled={!worldSelectable(plan)} label={worldLabel(plan.world)} />
+      {note !== null && (
+        <span className={styles.worldNote} title={note}>
+          {note}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function updateNote(plan: WorldPlan, version: ModVersionInfo | null): string {
+  if (plan.copy === null || version === null) throw new Error(`存档 ${plan.world.dir_name} 判为可更新，却没有已装文件或要装的版本`);
+  const from = plan.copy.version_number === null ? plan.copy.version_id : plan.copy.version_number;
+  return INSTALL_COPY.updateReason(from, version.version_number);
+}
+
+interface FilePlanGroupProps extends PlanGroupProps {
+  /** 要装几份：数据包是勾着的存档数，其余为 1。 */
+  copies: number;
+}
+
+/** 资源包、光影、数据包没有前置：要下载的就是所选版本这一个文件，数据包每个存档各下载一份。 */
+function FilePlanGroup({ row, detail, showHead, coveredByIris, connectorInstalled, onReport, verdictStale, copies }: FilePlanGroupProps) {
   const version = row.verdict.version;
   if (version === null) throw new Error(`已勾选的实例 ${row.instance.id} 没有要装的版本`);
   const id = row.instance.id;
@@ -770,8 +904,8 @@ function FilePlanGroup({ row, detail, showHead, coveredByIris, connectorInstalle
   const reflow = useReflow<HTMLDivElement>();
   // 与 Mod 同一口径：判定沿用上一份时这个文件不是要装的那个，底栏写「正在计算」，不报另一个平台那个文件的大小
   useEffect(() => {
-    onReport(id, verdictStale ? null : { files: 1, bytes: size });
-  }, [id, size, verdictStale, onReport]);
+    onReport(id, verdictStale ? null : { files: copies, bytes: size === null ? null : size * copies });
+  }, [id, size, copies, verdictStale, onReport]);
   useEffect(() => () => onReport(id, null), [id, onReport]);
   return (
     <div ref={reflow} className={styles.previewGroup}>

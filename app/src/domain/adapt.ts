@@ -206,8 +206,12 @@ export interface InstanceSummary {
   resourcePackCount: number | null;
   /** 隔离的生效值；何时为 null 同 modCount。 */
   isolated: boolean | null;
+  /** 名字是否落在启动时交给 Java 的路径上：是的话改名、复制不收 Java 读不了的字符，不是的话只提示。 */
+  nameOnJavaPath: boolean;
   /** 实例设置里的最大内存 MB；null 为跟随全局（或设置读不出）。 */
   memoryMb: number | null;
+  /** 实例设置里的版本隔离（不是生效值，生效值见 isolated）；设置读不出时为 null。 */
+  isolationSetting: IsolationOverride | null;
   /** 从整合包导入的实例记下的整合包；不是整合包实例或记录读不出时为 null。 */
   modpack: InstanceModpack | null;
   /** 整合包记录读不出来的原因。 */
@@ -375,7 +379,9 @@ export function instanceFromDto(dto: InstanceDto, ctx: InstanceContext): Instanc
     worldCount: dto.world_count,
     resourcePackCount: dto.resource_pack_count,
     isolated: dto.isolated,
+    nameOnJavaPath: dto.name_on_java_path,
     memoryMb: dto.memory_mb,
+    isolationSetting: dto.isolation === null ? null : isolationOverride(dto.isolation),
     modpack: dto.modpack === null ? null : modpackFromDto(dto.modpack),
     modpackError: readFailureText(dto.modpack_error),
     signedPack: dto.signed_pack ?? false,
@@ -399,6 +405,9 @@ export const JAVA_AUTO = "auto";
 export function javaPinned(settings: InstanceSettings): boolean {
   return settings.java !== JAVA_AUTO;
 }
+
+const ISOLATION_OVERRIDES: readonly IsolationOverride[] = ["follow_global", "enabled", "disabled"];
+const isolationOverride = (raw: string): IsolationOverride => oneOf(raw, ISOLATION_OVERRIDES, "隔离设置");
 
 export interface InstanceSettings {
   description: string | null;
@@ -425,7 +434,7 @@ export function instanceSettingsFromDto(dto: InstanceSettingsDto): InstanceSetti
     coverImage: dto.cover_image,
     background: oneOf(dto.background, COVER_BACKGROUNDS, "卡面背景"),
     backgroundImage: dto.background_image,
-    isolation: oneOf(dto.isolation, ["follow_global", "enabled", "disabled"] as const, "隔离设置"),
+    isolation: isolationOverride(dto.isolation),
     memoryMb: dto.memory_mb,
     java: dto.java,
     jvmArgs: dto.jvm_args,
@@ -460,6 +469,10 @@ export interface Settings {
   versionListSource: DownloadSourcePolicy;
   /** 同时下载的文件数。 */
   downloadConcurrency: number;
+  /** 限制下载速度：全部下载共用 `downloadSpeedLimit` 这个上限。 */
+  limitDownloadSpeed: boolean;
+  /** 下载速度上限，字节/秒。限速关着时也留着上次填的值。 */
+  downloadSpeedLimit: number;
   memory: { maxMb: number; minMb: number | null; auto: boolean };
   isolationPolicy: IsolationPolicy;
   hasClientId: boolean;
@@ -513,6 +526,8 @@ export function settingsFromDto(dto: ConfigDto): Settings {
     downloadSource: oneOf(dto.download_source, SOURCES, "下载源"),
     versionListSource: oneOf(dto.version_list_source, SOURCES, "版本列表源"),
     downloadConcurrency: dto.download_concurrency,
+    limitDownloadSpeed: dto.limit_download_speed,
+    downloadSpeedLimit: dto.download_speed_limit,
     memory: { maxMb: dto.memory.max_mb, minMb: dto.memory.min_mb, auto: dto.memory.auto },
     isolationPolicy: oneOf(dto.isolation_policy, ISOLATION, "版本隔离策略"),
     hasClientId: dto.has_client_id,
@@ -545,6 +560,9 @@ export interface SettingsPatch {
   downloadSource?: DownloadSourcePolicy;
   versionListSource?: DownloadSourcePolicy;
   downloadConcurrency?: number;
+  /** 开关与上限可以分开写：后端各改各的，只改上限不会把限速打开。 */
+  limitDownloadSpeed?: boolean;
+  downloadSpeedLimit?: number;
   memory?: { maxMb: number; minMb: number | null; auto: boolean };
   isolationPolicy?: IsolationPolicy;
   autoDownloadJava?: boolean;
@@ -611,10 +629,13 @@ export function installPhasesFromDto(plan: readonly string[]): InstallPhase[] {
  * 这一版新加、旧版本认不出的任务种类，写进任务日志时折成旧种类，读回时按命令认回。旧版本读任务日志时种类不认识会整份
  * 读不出来，折叠后旧版本照常读，只是把这两类任务显示成移动、补全；这样不必为任务日志加数据格式号。
  */
-const JOURNAL_KIND: Readonly<Partial<Record<TaskKind, TaskKind>>> = { instance_clone: "instance_move", instance_upgrade: "repair" };
+const JOURNAL_KIND: Readonly<Partial<Record<TaskKind, TaskKind>>> = { instance_clone: "instance_move", instance_upgrade: "repair", world_import: "world_restore", world_copy: "world_backup" };
 const KIND_BY_COMMAND: ReadonlyMap<string, TaskKind> = new Map([
   ["clone_instance", "instance_clone"],
   ["upgrade_instance", "instance_upgrade"],
+  ["import_worlds", "world_import"],
+  ["copy_worlds", "world_copy"],
+  ["switch_isolation", "world_copy"],
 ]);
 
 /** 写进日志的种类：要折叠的取折叠后的旧种类，其余原样。 */
@@ -655,6 +676,9 @@ export function taskFromRecord(dto: TaskRecordDto): Task {
     phase: null,
     speedBps: dto.speed_bps,
     startedAt: dto.started_at === undefined ? null : dto.started_at,
+    // 较早的日志没有暂停时长：写它们的版本还不能暂停
+    pausedMs: dto.paused_ms === undefined ? 0 : dto.paused_ms,
+    pausedAt: null,
     attempt: dto.attempt,
     error: dto.error,
     createdAt: dto.created_at,
@@ -679,7 +703,8 @@ export function taskToRecord(task: Task): TaskRecordDto {
     title: task.title,
     detail: task.detail,
     instance_id: task.instanceId,
-    status: task.status,
+    // 暂停不跨运行保留；记成 running 也让旧版本照样读得了这份日志
+    status: task.status === "paused" ? "running" : task.status,
     progress: task.progress,
     bytes: task.bytes,
     total_bytes: task.totalBytes,
@@ -687,6 +712,7 @@ export function taskToRecord(task: Task): TaskRecordDto {
     transferred_bytes: task.transferredBytes,
     speed_bps: task.speedBps,
     started_at: task.startedAt,
+    paused_ms: task.pausedMs,
     attempt: task.attempt,
     error: task.error,
     created_at: task.createdAt,

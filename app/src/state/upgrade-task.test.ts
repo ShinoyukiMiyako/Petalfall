@@ -12,6 +12,7 @@ import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, cancelledError, configDto, deferred, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
 import { resources } from "./resource";
 import type { LauncherStore, UpgradePlan } from "./store";
+import { shownKind } from "./tasks";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -24,7 +25,7 @@ const DISABLE = ["old-lib.jar"];
 const COPY = "生存 副本";
 
 function plan(cloneAs: string | null): UpgradePlan {
-  return { id: "生存", target: TARGET, migrations: MIGRATIONS, disable: DISABLE, cloneAs };
+  return { id: "生存", target: TARGET, migrations: MIGRATIONS, disable: DISABLE, cloneAs, carryWorlds: null };
 }
 
 function upgraded(id: string, over: Partial<UpgradeOutcomeDto> = {}): UpgradeOutcomeDto {
@@ -166,6 +167,8 @@ describe("落地", () => {
     "history:生存",
     "mod-updates:生存",
     "content:生存",
+    // 资源包与光影的可更新项按游戏版本挑
+    "pack-updates:生存",
     // 升级可能把实例的隔离设为开启
     "settings:生存",
     "upgrade-record:生存",
@@ -202,6 +205,84 @@ describe("落地", () => {
     for (const [index, key] of KEYS.entries()) expect(await readCount(key, fetchers[index])).toBe(2);
     const toast = store.getState().toasts.at(-1);
     expect([toast?.tone, toast?.title, toast?.body]).toEqual(["error", "升级「生存」失败", "installer jar 内缺少条目: 版本清单中的 1.21.1"]);
+  });
+});
+
+describe("原版实例装加载器", () => {
+  const FABRIC_SAME: UpgradeTargetArg = { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" };
+
+  async function bootVanilla(): Promise<void> {
+    store.stop();
+    resetRecorder(ipc);
+    instances = [instanceDto("原版", { mc_version: "1.21.1", loaders: [], isolated: false })];
+    bootOverrides(ipc, { instances, config: configDto({ game_dir: GAME_DIR }) });
+    ipc.overrides.set("list_instances", () => instances);
+    store = await startedStore();
+  }
+
+  it("带着存档转隔离：参数带 carryWorlds、backupWorlds 为 false；开工通知说装的是哪个加载器", async () => {
+    await bootVanilla();
+    ipc.overrides.set("upgrade_instance", () => new Promise(() => undefined));
+    await store.actions.upgradeInstance({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], cloneAs: null, carryWorlds: ["家"] });
+    await settle();
+    expect(callsOf(ipc, "upgrade_instance")).toEqual([
+      expect.objectContaining({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], backupWorlds: false, carryWorlds: ["家"] }),
+    ]);
+    expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([["info", "已开始为「原版」安装 Fabric", "进度见下载任务"]]);
+  });
+
+  it("装好后通知写装上的加载器与版本，带去发现页给它装 Mod 的入口", async () => {
+    await bootVanilla();
+    ipc.overrides.set("upgrade_instance", () => {
+      instances = [instanceDto("原版", { mc_version: "1.21.1", loaders: [{ kind: "fabric", version: "0.16.10" }], isolated: true })];
+      return upgraded("原版", { from: { mc_version: "1.21.1", loader: null, loader_version: null }, to: FABRIC_SAME, migrated: [], disabled: [] });
+    });
+    await store.actions.upgradeInstance({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], cloneAs: null, carryWorlds: [] });
+    await settle();
+    const toast = store.getState().toasts.at(-1);
+    expect([toast?.tone, toast?.title, toast?.body]).toEqual(["success", "「原版」已安装 Fabric 0.16.10", undefined]);
+    expect(toast?.action).toMatchObject({ label: "去发现", to: { page: "discover", kind: "mod", forInstance: "原版" } });
+  });
+
+  it("任务行与失败通知按安装加载器写，与开始通知一致；类别归在加载器", async () => {
+    await bootVanilla();
+    ipc.overrides.set("upgrade_instance", () => Promise.reject(new IpcError("install_failed", "安装器退出")));
+    const id = await store.actions.upgradeInstance({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], cloneAs: null, carryWorlds: [] });
+    await settle();
+    const task = store.getState().tasks.find((t) => t.id === id);
+    if (task === undefined) throw new Error("没有安装加载器的任务");
+    expect([task.kind, task.title, task.detail, task.status, shownKind(task)]).toEqual(["instance_upgrade", "为「原版」安装 Fabric", "1.21.1 · Fabric 0.16.10", "failed", "loader"]);
+    expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([
+      ["info", "已开始为「原版」安装 Fabric", "进度见下载任务"],
+      ["error", "为「原版」安装 Fabric 失败", "安装器退出"],
+    ]);
+  });
+
+  it("在副本上装：先入队复制，副本上的任务与开工通知照样按安装加载器写，参数带 addLoader", async () => {
+    await bootVanilla();
+    ipc.overrides.set("clone_instance", () => new Promise(() => undefined));
+    const id = await store.actions.upgradeInstance({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], cloneAs: "原版 副本", carryWorlds: ["家"] });
+    await settle();
+    const task = store.getState().tasks.find((t) => t.id === id);
+    if (task === undefined) throw new Error("没有安装加载器的任务");
+    expect([task.instanceId, task.title, task.detail, shownKind(task)]).toEqual(["原版 副本", "为「原版 副本」安装 Fabric", "1.21.1 · Fabric 0.16.10", "loader"]);
+    expect(task.spec.args).toEqual({ id: "原版 副本", target: FABRIC_SAME, migrations: [], disable: [], backupWorlds: false, carryWorlds: ["家"], addLoader: true });
+    expect(tasksView()[0]).toEqual(["clone_instance", "原版", "running"]);
+    expect(store.getState().toasts.map((t) => t.title)).toEqual(["已开始为「原版 副本」安装 Fabric"]);
+  });
+
+  it("失败后实例改名：标题照安装加载器写成新名字，不变回升级", async () => {
+    await bootVanilla();
+    ipc.overrides.set("upgrade_instance", () => Promise.reject(new IpcError("install_failed", "安装器退出")));
+    const id = await store.actions.upgradeInstance({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], cloneAs: null, carryWorlds: [] });
+    await settle();
+    ipc.overrides.set("rename_instance", () => {
+      instances = instances.map((i) => (i.id === "原版" ? { ...i, id: "原版二" } : i));
+      return { id: "原版二" };
+    });
+    await store.actions.renameInstance("原版", "原版二");
+    const task = store.getState().tasks.find((t) => t.id === id);
+    expect([task?.instanceId, task?.title]).toEqual(["原版二", "为「原版二」安装 Fabric"]);
   });
 });
 

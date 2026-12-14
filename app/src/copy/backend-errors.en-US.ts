@@ -5,7 +5,7 @@
 
 import { formatBytes } from "../domain/format";
 import { APP_NAME_EN } from "../lib/app-info";
-import { INSTANCE_NAME_ERROR, SETTINGS_SECTION_LABEL } from "./common.en-US";
+import { INSTANCE_NAME_ERROR, INSTANCE_NAME_UNREADABLE, SETTINGS_SECTION_LABEL } from "./common.en-US";
 import { DATA_FORMAT_TASK_FAILURE } from "./data-format.en-US";
 import { byKind, withDetail, within, type ErrorText, type LaunchCauseText } from "./error-detail";
 import { fileUnavailableText } from "./pack-source";
@@ -22,6 +22,12 @@ function listed(names: readonly string[]): string {
   return LIST.format(rest === 0 ? shown : [...shown, `${rest} ${rest === 1 ? "other" : "others"}`]);
 }
 
+/** 实例名不满足的规则，一条规则一句。 */
+const INSTANCE_NAME: Readonly<Record<string, ErrorText>> = {
+  ...INSTANCE_NAME_ERROR,
+  unreadable: withDetail({ char: "text" }, ({ char }) => INSTANCE_NAME_UNREADABLE.error(char), "The instance name contains a character that Java can't read on this computer. Use a different character"),
+};
+
 const INTERNAL = `Something went wrong in ${APP_NAME_EN}. If this keeps happening, please report it and include the error details.`;
 const APP_NOT_APPROVED = `The Microsoft app that ${APP_NAME_EN} uses isn't approved to access Minecraft services (Invalid app registration).`;
 const CLIENT_ID_MISSING = `This build doesn't include a client_id for Microsoft sign-in. Enter one in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced, or set the PETALFALL_MSA_CLIENT_ID environment variable.`;
@@ -29,6 +35,7 @@ const LOADER_REINSTALL = "They can only be created by the loader's installer, so
 const UPDATES_OFF = "so automatic updates are turned off";
 const SOURCE_BEHIND = "The update source hasn't caught up yet.";
 const LOCAL_MOD_REFUSED = "The file can't be added. It isn't a usable .jar file, or the instance already has this mod or a file with the same name.";
+const LOCAL_PACK_REFUSED = "The file can't be added. It isn't a usable resource pack or shader pack, or a file with the same name already exists.";
 const SIGNED_MANIFEST_INVALID = "The modpack manifest isn't valid, so it can't be applied.";
 
 /** 账户不能以离线方式进单人的一种原因。 */
@@ -85,6 +92,12 @@ const INVALID_ARGUMENT: ErrorText = byKind(
     bad_proxy_address: withDetail({ url: "text" }, ({ url }) => `“${url}” isn't a valid proxy address. Check the host and the port.`, "The proxy address isn't valid. Check the host and the port."),
     java_missing: withDetail({ path: "text" }, ({ path }) => `${path} no longer exists. Choose another Java.`, "This Java no longer exists. Choose another one."),
     world_missing: withDetail({ world: "text" }, ({ world }) => `The world “${world}” doesn't exist.`, "The world doesn't exist."),
+    screenshot_missing: withDetail(
+      { file_name: "text" },
+      ({ file_name }) => `The screenshot ${file_name} no longer exists. It may have been moved or deleted.`,
+      "The screenshot no longer exists. It may have been moved or deleted.",
+    ),
+    launch_log_missing: "The log of this launch is no longer kept.",
     not_launcher_output: `Only files created by ${APP_NAME_EN} can be shown in their folder. The file may have been moved or deleted.`,
     dest_parent_missing: "The folder to export to doesn't exist.",
     dest_inside_world: "A world can't be exported into its own folder. Choose another location.",
@@ -106,7 +119,7 @@ export const BACKEND_ERROR_TEXT = {
   invalid_argument: byKind(
     "field",
     {
-      name: byKind("rule", INSTANCE_NAME_ERROR, INVALID_ARGUMENT),
+      name: byKind("rule", INSTANCE_NAME, INVALID_ARGUMENT),
       pack_name: byKind(
         "rule",
         {
@@ -131,6 +144,15 @@ export const BACKEND_ERROR_TEXT = {
         INVALID_ARGUMENT,
       ),
       destination: byKind("rule", { empty: "Choose an output location.", relative: "The output location must be a full path, starting with the drive letter." }, INVALID_ARGUMENT),
+      level_name: byKind(
+        "reason",
+        {
+          empty: "Enter a world name.",
+          too_long: "The world name can have up to 128 characters.",
+          control_char: "The world name contains a line break or another control character. Remove it and try again.",
+        },
+        INVALID_ARGUMENT,
+      ),
     },
     INVALID_ARGUMENT,
   ),
@@ -153,6 +175,7 @@ export const BACKEND_ERROR_TEXT = {
   platform_unsupported: "This isn't supported on the current operating system. Microsoft sign-in credentials can only be encrypted on Windows.",
   memory_unavailable: "Couldn't read the memory information of this computer.",
   open_failed: withDetail({ path: "text" }, ({ path }) => `Couldn't open ${path}.`, withDetail({ url: "text" }, ({ url }) => `Couldn't open ${url}.`, "Couldn't open the folder or link.")),
+  clipboard_failed: "Couldn't copy to the clipboard. Another program may be using it. Try again later.",
 
   // ---------------------------------------------------------------- 配置
   config_io: withDetail({ path: "text" }, ({ path }) => `Couldn't read or write the settings file ${path}.`, "Couldn't read or write the settings file."),
@@ -191,11 +214,41 @@ export const BACKEND_ERROR_TEXT = {
   install_failed: byKind(
     "network",
     unreachable("the download source"),
-    // 列版本、列加载器时也会报，那时没有在安装什么
     byKind(
-      "stage",
-      { metadata: "The download source didn't return a usable response." },
-      "The installation didn't finish. Some files couldn't be downloaded or processed, or the loader's installer failed. If a game with the same loader version is running, close it and try again.",
+      "reason",
+      {
+        optifine_build_not_found: withDetail(
+          { mc_version: "text", edition: "text" },
+          ({ mc_version, edition }) => `OptiFine ${edition} for Minecraft ${mc_version} wasn't found.`,
+          "The selected version of OptiFine wasn't found.",
+        ),
+        optifine_loader_unsupported: withDetail(
+          { loader: "text" },
+          ({ loader }) => `OptiFine can't be installed with ${loader}. It can only be installed on its own or with Forge.`,
+          "OptiFine can only be installed on its own or with Forge.",
+        ),
+        optifine_forge_incompatible: withDetail(
+          { edition: "text", forge_version: "text" },
+          ({ edition, forge_version }) => `OptiFine ${edition} doesn't support Forge ${forge_version}.`,
+          "This version of OptiFine doesn't support the selected Forge version.",
+        ),
+        optifine_jar_mismatch: withDetail(
+          { expected: "text", found: "text" },
+          ({ expected, found }) => `The OptiFine file doesn't match the selected version. Expected ${expected}, but found ${found}.`,
+          withDetail(
+            { expected: "text" },
+            ({ expected }) => `The OptiFine file doesn't match the selected version. Expected ${expected}, but the version in the file couldn't be read.`,
+            "The OptiFine file doesn't match the selected version.",
+          ),
+        ),
+        optifine_patch_failed: withDetail({ exit_code: "number" }, ({ exit_code }) => `The OptiFine patcher failed (exit code ${exit_code}).`, "The OptiFine patcher failed."),
+      },
+      // 列版本、列加载器时也会报，那时没有在安装什么
+      byKind(
+        "stage",
+        { metadata: "The download source didn't return a usable response." },
+        "The installation didn't finish. Some files couldn't be downloaded or processed, or the loader's installer failed. If a game with the same loader version is running, close it and try again.",
+      ),
     ),
   ),
   install_unsafe_path: withDetail(
@@ -291,6 +344,11 @@ export const BACKEND_ERROR_TEXT = {
     "A path contains a character that the system code page doesn't support, so Java can't read it. Rename the instance or choose a different game directory.",
   ),
   spawn_failed: "The game process couldn't be started.",
+  pre_launch_failed: withDetail(
+    { exit_code: "number" },
+    ({ exit_code }) => `The pre-launch command exited with code ${exit_code}. The launch was stopped.`,
+    "The pre-launch command couldn't run. The launch was stopped.",
+  ),
   natives_in_use: withDetail(
     { instance: "text" },
     ({ instance }) => `“${instance}” is running with the same native libraries as this instance, and this launch needs to update them. Stop “${instance}” first.`,
@@ -355,7 +413,8 @@ export const BACKEND_ERROR_TEXT = {
     ({ id, dependents }) => `“${id}” can't be renamed or deleted because other instances depend on it: ${listed(dependents)}.`,
     "The instance can't be renamed or deleted because other instances depend on it.",
   ),
-  instance_name_invalid: byKind("rule", INSTANCE_NAME_ERROR, withDetail({ name: "text" }, ({ name }) => `“${name}” can't be used as an instance name.`, "This instance name can't be used.")),
+  game_dir_cleaning: "Unused files in the game directory are being cleaned up. Try again later.",
+  instance_name_invalid: byKind("rule", INSTANCE_NAME, withDetail({ name: "text" }, ({ name }) => `“${name}” can't be used as an instance name.`, "This instance name can't be used.")),
   play_records_failed: withDetail(
     { renamed_to: "text" },
     ({ renamed_to }) => `The instance was renamed to “${renamed_to}”, but its play history couldn't be updated.`,
@@ -365,6 +424,12 @@ export const BACKEND_ERROR_TEXT = {
     { id: "text" },
     ({ id }) => `The game folder of “${id}” has no options.txt or server list yet. Start the game once, then save again.`,
     "The game folder of the instance has no options.txt or server list yet. Start the game once, then save again.",
+  ),
+  server_list_invalid: withDetail({ path: "text" }, ({ path }) => `Couldn't parse the server list ${path}.`, "Couldn't parse the server list."),
+  game_settings_backup_missing: withDetail(
+    { id: "text" },
+    ({ id }) => `Couldn't restore the game options of “${id}”: no backup from before the options were applied was found.`,
+    "Couldn't restore the game options: no backup from before the options were applied was found.",
   ),
   server_not_pinned: withDetail({ address: "text" }, ({ address }) => `The server “${address}” isn't pinned.`, "This server isn't pinned."),
   instance_move_blocked: within(
@@ -450,6 +515,11 @@ export const BACKEND_ERROR_TEXT = {
     "The world backup is damaged or contains items that can't be extracted.",
   ),
   world_in_use: withDetail({ path: "text" }, ({ path }) => `The world ${path} is open in the game. Close the game and try again.`, "The world is open in the game. Close the game and try again."),
+  level_dat_unreadable: withDetail(
+    { path: "text" },
+    ({ path }) => `Couldn't read the world file ${path}, or it doesn't record which data packs are enabled.`,
+    "Couldn't read the world file, or it doesn't record which data packs are enabled.",
+  ),
   world_restore_incomplete: withDetail(
     { path: "text", staged: "text" },
     ({ path, staged }) => `The original world was moved to the Recycle Bin, but the restored world couldn't be moved to ${path}. It's still in ${staged}.`,
@@ -459,6 +529,21 @@ export const BACKEND_ERROR_TEXT = {
     { renamed_to: "text", path: "text" },
     ({ renamed_to, path }) => `The instance was renamed to “${renamed_to}”, but its world backups couldn't be moved along. They're still in ${path}.`,
     "The instance was renamed, but its world backups couldn't be moved along.",
+  ),
+  world_unusable: byKind(
+    "problem",
+    {
+      archive: withDetail({ path: "text" }, ({ path }) => `Couldn't read ${path}. It may be damaged or isn't a .zip file.`, "Couldn't read the archive. It may be damaged or isn't a .zip file."),
+      no_world: withDetail({ path: "text" }, ({ path }) => `No world was found in ${path}. A world folder contains a level.dat file.`, "No world was found. A world folder contains a level.dat file."),
+      level: withDetail({ world: "text" }, ({ world }) => `The level.dat of “${world}” can't be read. The world may be damaged.`, "The level.dat of the world can't be read. The world may be damaged."),
+      entry: withDetail(
+        { path: "text", entry: "text" },
+        ({ path, entry }) => `${path} contains an item that can't be copied safely: ${entry}.`,
+        "The source contains an item that can't be copied safely.",
+      ),
+      gone: withDetail({ path: "text", world: "text" }, ({ path, world }) => `“${world}” is no longer in ${path}. Choose the worlds again.`, "The selected world is no longer there. Choose the worlds again."),
+    },
+    "The selected worlds can't be used.",
   ),
 
   // ---------------------------------------------------------------- Mod 与资源平台
@@ -486,6 +571,34 @@ export const BACKEND_ERROR_TEXT = {
     },
     LOCAL_MOD_REFUSED,
   ),
+  local_pack_refused: byKind(
+    "reason",
+    {
+      not_pack: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} isn't a resource pack or shader pack.`, LOCAL_PACK_REFUSED),
+      data_pack: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} is a data pack. Data packs go in a world's datapacks folder.`, LOCAL_PACK_REFUSED),
+      modpack: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} is a modpack. Import it from Discover.`, LOCAL_PACK_REFUSED),
+      unreadable: withDetail({ file_name: "text" }, ({ file_name }) => `${file_name} can't be read as a .zip file.`, LOCAL_PACK_REFUSED),
+      unusable_name: withDetail(
+        { file_name: "text", folder: "text" },
+        ({ file_name, folder }) => `“${file_name}” isn't a name that can be used in the ${folder} folder.`,
+        LOCAL_PACK_REFUSED,
+      ),
+      name_taken: withDetail(
+        { file_name: "text", folder: "text" },
+        ({ file_name, folder }) => `The ${folder} folder already has ${file_name}. Remove that file before adding this one.`,
+        LOCAL_PACK_REFUSED,
+      ),
+    },
+    LOCAL_PACK_REFUSED,
+  ),
+  pack_settings_missing: byKind(
+    "kind",
+    {
+      resource_pack: "The game hasn't created options.txt yet. Launch the game once before enabling resource packs.",
+      shader: "The shader mod hasn't created its settings file yet. Launch the game once before changing the shader pack.",
+    },
+    "The game hasn't created its settings file yet. Launch the game once and try again.",
+  ),
   unsafe_file_name: withDetail({ platform: "text", file_name: "text" }, ({ platform, file_name }) => `${platform} returned an unsafe file name: “${file_name}”.`, "The platform returned an unsafe file name."),
   mod_file_unsupported: withDetail(
     { platform: "text", file_name: "text" },
@@ -496,10 +609,10 @@ export const BACKEND_ERROR_TEXT = {
   // ---------------------------------------------------------------- 整合包导入与导出
   modpack_unsupported_extension: withDetail(
     { path: "text" },
-    ({ path }) => `${path} isn't supported. Only .mrpack files and .zip files exported from CurseForge can be imported.`,
-    "Only .mrpack files and .zip files exported from CurseForge can be imported.",
+    ({ path }) => `${path} isn't supported. Only .mrpack and .zip files can be imported.`,
+    "Only .mrpack and .zip files can be imported.",
   ),
-  modpack_manifest_missing: withDetail({ path: "text" }, ({ path }) => `${path} doesn't contain modrinth.index.json or manifest.json.`, "The archive doesn't contain modrinth.index.json or manifest.json."),
+  modpack_manifest_missing: withDetail({ path: "text" }, ({ path }) => `${path} doesn't contain a recognizable modpack manifest.`, "The archive doesn't contain a recognizable modpack manifest."),
   modpack_manifest_invalid: withDetail(
     { document: "text" },
     ({ document }) => `Couldn't parse ${document} in the modpack.`,
@@ -588,6 +701,8 @@ export const BACKEND_ERROR_TEXT = {
   modpack_sync_rollback_unlisted: "The previous version is no longer in the platform's version list. Going back to it requires confirmation.",
   modpack_sync_disk_space: noSpace("the drive"),
   modpack_sync_nothing_pending: withDetail({ id: "text" }, ({ id }) => `“${id}” has no unfinished update.`, "The instance has no unfinished update."),
+  modpack_sync_adopt_unavailable:
+    "The selected config files couldn't be taken from the current version of the modpack. Reopen the update history and select them again, or update the modpack first.",
   // 带着 detail 时 state/errors 先按同一张表写好了
   pack_file_unavailable: (detail) => fileUnavailableText(String(detail.state)),
   pack_link_invalid: withDetail({ url: "text" }, ({ url }) => `${url} isn't a modpack link that can be recognized.`, "The modpack link couldn't be recognized."),

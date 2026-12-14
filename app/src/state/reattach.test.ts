@@ -211,7 +211,7 @@ describe("开机接回两局", () => {
     await s.actions.launch("生存");
     expect(s.getState().launchPrompt).toBeNull();
     await s.actions.launch("冒险");
-    expect(s.getState().launchPrompt).toEqual({ instanceId: "冒险", sharedWith: "生存", accountName: "Steve", quickPlay: null });
+    expect(s.getState().launchPrompt).toEqual({ instanceId: "冒险", sharedWith: "生存", accountName: "Steve", quickPlay: null , skipPreLaunch: false });
     expect(callsOf(ipc, "launch_game")).toEqual([]);
   });
 });

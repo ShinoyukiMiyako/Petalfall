@@ -173,6 +173,8 @@ pub struct SignedDesired {
     pub new_known_groups: Vec<String>,
     /// 本次生效的已选可选组 id，应用成功后写回 `groups`。
     pub new_selected_groups: Vec<String>,
+    /// 换到新版本时这一版的更新说明（已过滤），写进更新记录。
+    pub update_notes: Option<String>,
 }
 
 /// 落樱在导入时会改写的文件（options.txt 与三份模组默认设置）改写之后是什么样。
@@ -622,6 +624,8 @@ pub struct RollbackTarget {
     pub pack_backup: String,
     /// 同一次更新的玩家备份；那次没换下玩家的文件、或已被清掉时为 None。
     pub player_backup: Option<String>,
+    /// 更新之后改用整合包的配置时换下的玩家文件，从旧到新。
+    pub adopted_backups: Vec<String>,
     pub version: VersionRef,
 }
 

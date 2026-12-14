@@ -21,7 +21,7 @@ import { useDisplaySpeed } from "../lib/progress-display";
 import { cx } from "../lib/util";
 import { useNow } from "../state/launcher";
 import { DOWNLOAD_STAGE, type SessionState } from "../state/session";
-import { modpackTaskOp, progressTrack } from "../state/tasks";
+import { isStartedTask, modpackTaskOp, progressTrack } from "../state/tasks";
 import { softDisabledProps } from "../ui/Button";
 import { fillOffset, MIN_VISIBLE_PROGRESS, useSmoothProgress } from "../ui/ProgressBar";
 import { Tooltip } from "../ui/Tooltip";
@@ -100,11 +100,12 @@ export const TEXT_SLOTS = {
   runningTitle: [LAUNCH_COPY.runningTitle(((99 * 60 + 59) * 60 + 59) * 1000), SESSION_COPY.stopping],
   /** 崩溃线索读出来之前副行就在：标题不先居中再上移，线索到了只换字。 */
   crashSub: [...CRASH_CATEGORIES.map(crashClueLine), SESSION_COPY.noClue],
-  installingTitle: [LAUNCH_COPY.installingTitle(percent(1)), LAUNCH_COPY.updatingTitle(percent(1)), LAUNCH_COPY.rollingBackTitle(percent(1)), LAUNCH_COPY.queuedTitle],
+  installingTitle: [LAUNCH_COPY.installingTitle(percent(1)), LAUNCH_COPY.updatingTitle(percent(1)), LAUNCH_COPY.rollingBackTitle(percent(1)), LAUNCH_COPY.pausedTitle(percent(1)), LAUNCH_COPY.queuedTitle],
 } as const satisfies Record<string, readonly string[]>;
 
-/** 安装中面标题的模板：整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，按任务换说法。 */
-function installingTitleOf(task: Pick<Task, "spec">): (pct: string) => string {
+/** 安装中面标题的模板：整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，按任务换说法；下载暂停着时写已暂停。 */
+function installingTitleOf(task: Pick<Task, "spec" | "status">): (pct: string) => string {
+  if (task.status === "paused") return LAUNCH_COPY.pausedTitle;
   switch (modpackTaskOp(task)) {
     case "update":
       return LAUNCH_COPY.updatingTitle;
@@ -352,17 +353,20 @@ export function LaunchCapsule({ instanceId, size = "md", block = false, relaunch
 /**
  * 进度填充。安装中面在任务完成后、落地重扫回来之前拿到的是那个已完成的任务（launchView 的 installing.task）：文字写着 100%，
  * 填充也按满格留着，沿同一个 track 从完成前的位置走满，到就绪换面时才随面淡出，不在完成那一刻先没掉。
+ * 下载暂停着时与标题一起换成 warn 色调。
  */
-export function fillOf(face: LaunchView, seat: boolean): { value: number; track: string; tone: "loading" | "info" } | null {
+export function fillOf(face: LaunchView, seat: boolean): { value: number; track: string; tone: FillTone } | null {
   if (face.kind === "loading") return { value: seat ? 1 : face.session.progress, track: face.session.taskId, tone: "loading" };
-  if (face.kind === "installing" && face.task !== null && (face.task.status === "running" || face.task.status === "done")) {
-    return { value: seat || face.task.status === "done" ? 1 : face.task.progress, track: progressTrack(face.task), tone: "info" };
+  if (face.kind === "installing" && face.task !== null && (isStartedTask(face.task) || face.task.status === "done")) {
+    return { value: seat || face.task.status === "done" ? 1 : face.task.progress, track: progressTrack(face.task), tone: face.task.status === "paused" ? "warn" : "info" };
   }
   return null;
 }
 
+type FillTone = "loading" | "info" | "warn";
+
 /** appear：胶囊挂载之后才出现（排队的安装开始跑、点了启动），淡入；随胶囊一起挂载的直接显示。 */
-function Fill({ value, track, tone, appear }: { value: number; track: string; tone: "loading" | "info"; appear: boolean }) {
+function Fill({ value, track, tone, appear }: { value: number; track: string; tone: FillTone; appear: boolean }) {
   // 最少显示长度落在平滑的终点上，逐帧的位移不再加下限：从 0 起步时填充一帧帧长出来，不在第一帧冒出那一截
   const { smooth } = useSmoothProgress(value, track, MIN_VISIBLE_PROGRESS);
   const x = useTransform(smooth, fillOffset);

@@ -6,7 +6,7 @@ import { recommendedLoaderVersion, type GameVersion } from "../../domain/game-ve
 import { samePath } from "../../domain/paths";
 import type { LoaderKind } from "../../domain/types";
 import { bestLocalRuntime, isolationByPolicy, type IsolationPolicyName } from "../../domain/rules";
-import type { JavaInstallationDto, LoaderChoice, LoaderVersionDto, ManifestDto } from "../../state/queries/catalog";
+import type { JavaInstallationDto, LoaderChoice, LoaderVersionDto, ManifestDto, OptiFineBuildDto } from "../../state/queries/catalog";
 import type { StarterGroup, StarterMissingDto, StarterModDto, StarterModsDto, TemplateInfoDto } from "../../state/queries/starter";
 import type { StarterPick } from "../../state/store";
 
@@ -135,7 +135,8 @@ export interface DraftFacts {
   name: string;
   /** 用户明确选过版本（而不是停在默认版本上）。 */
   versionChanged: boolean;
-  loader: LoaderKind;
+  /** 用户换过加载器（而不是停在原版或预设的那个上）。 */
+  loaderChanged: boolean;
   /** 用户明确选过一个与推荐版不同的加载器版本。 */
   loaderVersionChanged: boolean;
   coverChanged: boolean;
@@ -143,16 +144,16 @@ export interface DraftFacts {
 
 /** 已经填写或选择过几项：两项及以上时中途关闭要先确认。 */
 export function filledCount(draft: DraftFacts): number {
-  return [draft.name !== "", draft.versionChanged, draft.loader !== "vanilla", draft.loaderVersionChanged, draft.coverChanged].filter(Boolean).length;
+  return [draft.name !== "", draft.versionChanged, draft.loaderChanged, draft.loaderVersionChanged, draft.coverChanged].filter(Boolean).length;
 }
 
 export const DISCARD_CONFIRM_THRESHOLD = 2;
 
 // ---------------------------------------------------------------- 开局选项
 
-/** 新实例会不会隔离：新实例的隔离设置是「跟随」，与实例设置页跟随全局时同一套推断。 */
-export function newInstanceIsolated(policy: IsolationPolicyName, loader: LoaderKind, type: ReleaseType): boolean {
-  return isolationByPolicy(policy, { loader, extraLoaders: [], releaseType: type });
+/** 新实例会不会隔离：新实例的隔离设置是「跟随」，与实例设置页跟随全局时同一套推断。单独安装的 OptiFine 与加载器一样算模组版本。 */
+export function newInstanceIsolated(policy: IsolationPolicyName, loader: LoaderKind, type: ReleaseType, optifine = false): boolean {
+  return isolationByPolicy(policy, { loader, extraLoaders: optifine ? [{ kind: "optifine", version: null }] : [], releaseType: type });
 }
 
 /** 查询在界面上要分的三种情况；error 带后端原文。 */
@@ -206,11 +207,13 @@ export interface StarterPicks {
   template: boolean | null;
   api: boolean | null;
   performance: boolean | null;
+  /** 同时安装 OptiFine，默认不勾。 */
+  optifine: boolean | null;
 }
 
-export const NO_PICKS: StarterPicks = { template: null, api: null, performance: null };
+export const NO_PICKS: StarterPicks = { template: null, api: null, performance: null, optifine: null };
 
-export function optionChecked(block: TemplateBlock | StarterBlock | null, pick: boolean | null, byDefault: boolean): boolean {
+export function optionChecked(block: TemplateBlock | StarterBlock | OptiFineBlock | null, pick: boolean | null, byDefault: boolean): boolean {
   if (block !== null) return false;
   return pick === null ? byDefault : pick;
 }
@@ -219,4 +222,29 @@ export function optionChecked(block: TemplateBlock | StarterBlock | null, pick: 
 export function starterSelection(data: StarterModsDto, api: boolean, performance: boolean): StarterPick[] {
   const chosen = [...(api ? starterGroup(data, "api").available : []), ...(performance ? starterGroup(data, "performance").available : [])];
   return chosen.map((m) => ({ projectId: m.project_id, modVersionId: m.version.version_id, title: m.name, fileSize: m.version.file_size }));
+}
+
+// ---------------------------------------------------------------- OptiFine
+
+/** 能与 OptiFine 一起安装的只有原版（单独安装）与 Forge（作为 Mod 放进 mods），与后端的判定一致。 */
+export function offersOptiFine(loader: LoaderKind): boolean {
+  return loader === "vanilla" || loader === "forge";
+}
+
+/** 勾选时要装的那一版：列表里第一个能装的（列表新的在前）；没有为 null。 */
+export function optifineChoice(builds: readonly OptiFineBuildDto[]): OptiFineBuildDto | null {
+  const found = builds.find((b) => b.forge_fit === null || b.forge_fit === "fits");
+  return found === undefined ? null : found;
+}
+
+/** 「同时安装 OptiFine」为什么勾不了：查询中、查不到、这个游戏版本没有正式版、都不支持 Forge、都要更新的 Forge。 */
+export type OptiFineBlock = "loading" | "error" | "none" | "forgeUnsupported" | "forgeNewer";
+
+/** 有一版要更新的 Forge 就说换 Forge 版本：换了就装得上，比「不支持」更有用。 */
+export function optifineBlock(query: QueryState<readonly OptiFineBuildDto[]>): OptiFineBlock | null {
+  if (query.status === "loading") return "loading";
+  if (query.status === "error") return "error";
+  if (query.data.length === 0) return "none";
+  if (optifineChoice(query.data) !== null) return null;
+  return query.data.some((b) => b.forge_fit === "needs_newer") ? "forgeNewer" : "forgeUnsupported";
 }

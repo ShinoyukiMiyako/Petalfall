@@ -128,6 +128,35 @@ pub(crate) fn char_outside_code_page(text: &str, code_page: u32) -> Option<char>
     })
 }
 
+/// 除 ASCII 外经命令行到得了 Java 的字符，按码点排；什么字符都到得了时（系统代码页是 UTF-8，或非 Windows
+/// 系统）为 `None`。界面拿它在输入实例名时就提示，逐字判断与 [`path_char_outside_code_page`] 是同一个函数。
+///
+/// 只列基本平面：系统代码页都不含补充平面的字符（表情符号、扩展 B 区汉字）。
+#[cfg(windows)]
+pub fn command_line_charset() -> Option<String> {
+    // SAFETY: 无参数，只读进程的系统代码页。
+    code_page_charset(unsafe { windows_sys::Win32::Globalization::GetACP() })
+}
+
+/// 除 ASCII 外经命令行到得了 Java 的字符。非 Windows 系统不受限。
+#[cfg(not(windows))]
+pub fn command_line_charset() -> Option<String> {
+    None
+}
+
+#[cfg(windows)]
+fn code_page_charset(code_page: u32) -> Option<String> {
+    if code_page == windows_sys::Win32::Globalization::CP_UTF8 {
+        return None;
+    }
+    let mut utf8 = [0u8; 4];
+    Some(
+        ('\u{80}'..='\u{FFFF}')
+            .filter(|ch| char_outside_code_page(ch.encode_utf8(&mut utf8), code_page).is_none())
+            .collect(),
+    )
+}
+
 /// 同步盘。它们在同步时会占用、替换或按需下载正在读写的文件，存档与 Mod 可能读不全。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncProvider {
@@ -502,6 +531,27 @@ mod tests {
     #[test]
     fn utf8_code_page_encodes_everything() {
         assert_eq!(char_outside_code_page("D:\\한글\\\u{20BB7}", 65001), None);
+    }
+
+    /// 界面照这张表在输入时提示，表里有没有一个字要与启动前的检查同一个结论。
+    #[cfg(windows)]
+    #[test]
+    fn charset_lists_exactly_the_characters_the_check_lets_through() {
+        for code_page in [936, 1252, 932] {
+            let charset = code_page_charset(code_page).unwrap();
+            for ch in "生한ðāé東\u{2B50}\u{E000}".chars() {
+                assert_eq!(
+                    charset.contains(ch),
+                    char_outside_code_page(&ch.to_string(), code_page).is_none(),
+                    "{ch} {code_page}"
+                );
+            }
+        }
+        let gbk = code_page_charset(936).unwrap();
+        assert!(gbk.contains('生') && gbk.contains('東'));
+        assert!(!gbk.contains('한') && !gbk.contains('\u{2B50}'));
+        assert!(!gbk.contains('a'), "ASCII 不列");
+        assert_eq!(code_page_charset(65001), None);
     }
 
     #[test]

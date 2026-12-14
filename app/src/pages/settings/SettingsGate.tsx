@@ -38,14 +38,15 @@ type GatedSection = Exclude<SettingsSection, "appearance" | "plugins">;
 const SECTION_SKELETON: Readonly<Record<GatedSection, readonly SkeletonShape[]>> = {
   // 启动（三行：游戏启动后、游戏语言跟随系统语言、跳过首次无障碍引导）、界面（可选的语言不止一种时才有）、高级
   general: [card(true, 3), ...(OFFERED_LANGUAGES.length > 1 ? [card(false, 1)] : []), card(false, 1)],
-  // 下载源（三张单选卡与版本列表源）、速度（同时下载数、下载队列）、CurseForge（两行开关）、代理（一行下拉，手动代理才多出的一行不算）
-  download: [card(true, 1, 90), card(false, 2), card(false, 2), card(true, 1)],
+  // 下载源（三张单选卡与版本列表源）、速度（同时下载数、限速开关、下载队列，开着限速才多出的上限一行不算）、CurseForge（两行开关）、
+  // 代理（一行下拉，手动代理才多出的一行不算）
+  download: [card(true, 1, 90), card(false, 3), card(false, 2), card(true, 1)],
   // 运行时（自动下载与运行时列表）、下载运行时（一行下拉）、显卡（开关与说明）
   java: [card(true, 1, 158), card(false, 0, 30), card(true, 1, 30)],
   // 内存（自动分配与滑杆）、版本隔离、新实例（一行开关）、游戏目录（路径、其他文件夹、数据目录）、存档备份（三行）
   game: [card(true, 1, 76), card(true, 1), card(false, 1), card(true, 0, 200), card(true, 3)],
-  // 品牌卡、启动器更新（状态行与自动检查）、版本信息（六行键值）、支持（九行）、页尾声明
-  about: [{ kind: "plain", height: 126, radius: "lg" }, card(false, 1, 46), card(false, 0, 160), card(false, 9), { kind: "plain", height: 220, radius: "md" }],
+  // 品牌卡、启动器更新（状态行与自动检查）、版本信息（六行键值）、支持（十行）、页尾声明
+  about: [{ kind: "plain", height: 126, radius: "lg" }, card(false, 1, 46), card(false, 0, 160), card(false, 10), { kind: "plain", height: 220, radius: "md" }],
 };
 
 /** 骨架卡用真实的卡头与设置行承载骨架条：行高、内边距、分隔线都与真实卡片一致。 */

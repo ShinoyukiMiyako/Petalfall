@@ -1,7 +1,7 @@
 // 更新状态机的执行者：把检查、下载、安装几条后端命令接到状态机上，供更新卡与更新面板共用一份状态。
 // 与 React 无关（订阅接口照 useSyncExternalStore 的形状），测试可以直接实例化并注入假的后端。
 
-import { UPDATE_COPY } from "../../copy/updater";
+import { sourceFailureReason, UPDATE_COPY } from "../../copy/updater";
 import type { SwitchPreparationDto, UpdateChannel, UpdateSourceFailureDto } from "../../ipc/system";
 import { describeError, networkFailureOf, sourceFailuresOf } from "../errors";
 import type { UpdaterInfoDto } from "../queries/catalog";
@@ -87,17 +87,17 @@ function staleChannelOf(error: unknown): UpdateChannel {
 }
 
 /**
- * 下载失败的原文，界面放进可选中的原文区。后端列了逐源失败时取各源的原文（多是更新插件的英文，不随界面语言翻），
- * 试过多个源时一行一个源；没列的是后端自己写的句子，照别处的错误写。
+ * 下载失败的原文，界面放进可选中的原文区。后端列了逐源失败时取各源的原因（更新插件的英文原文不随界面语言翻，落樱自己
+ * 判定的按界面语言写），试过多个源时一行一个源；没列的是后端自己写的句子，照别处的错误写。
  */
 function downloadReason(error: unknown, failures: readonly UpdateSourceFailureDto[]): string {
   switch (failures.length) {
     case 0:
       return describeError(error);
     case 1:
-      return failures[0].message;
+      return sourceFailureReason(failures[0]);
     default:
-      return failures.map(({ source, message }) => UPDATE_COPY.sourceFailure(source, message)).join("\n");
+      return failures.map((failure) => UPDATE_COPY.sourceFailure(failure.source, sourceFailureReason(failure))).join("\n");
   }
 }
 

@@ -28,6 +28,10 @@ pub struct InstallSpec {
     /// 装好后是否沿用默认设置。记在标记里，失败后重试重装时照样再套一次；旧标记没有这一项，读出 false。
     #[serde(default)]
     pub use_template: bool,
+    /// 一起安装的 OptiFine 版本号（如 `HD_U_I6`）：没有加载器时单独安装，加载器是 Forge 时放进 mods。旧文件没有这一项，
+    /// 读出 `None`；没装 OptiFine 时不写出，文件与之前的版本一样。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub optifine: Option<String>,
 }
 
 /// 未完成的是哪一类操作。
@@ -213,6 +217,7 @@ mod tests {
             loader: Some("fabric".into()),
             loader_version: Some("0.20.1".into()),
             use_template: false,
+            optifine: None,
         };
         store.save(&spec).await.unwrap();
         assert_eq!(store.load().await.unwrap(), Some(spec));
@@ -226,6 +231,7 @@ mod tests {
                     loader: Some("fabric".into()),
                     loader_version: Some("0.16.10".into()),
                     use_template: true,
+                    optifine: None,
                 },
             },
             1_700_000_000_000,

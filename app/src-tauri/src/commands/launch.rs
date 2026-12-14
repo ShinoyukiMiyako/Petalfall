@@ -26,11 +26,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use petalfall_base::error_with_causes;
 use petalfall_core::data_format::GuardMode;
 use petalfall_core::{
-    game_line_level, AccountType, AutoBackupOutcome, DownloadProgress, Finished, GameExit, GameRun,
-    GameSessions, LaunchAccount, LaunchEvent, LaunchFailed, LaunchPhase, LaunchRequest,
-    LaunchStage, LauncherLevel, LogBatchSink, LogLine, LogSource, OtherSessions, Petalfall,
-    PlayRange, PlayStats, QuickPlay, RecordFile, RecordSlot, ReserveRefused, ResolvedIsolation,
-    RunningRecord, RunningSnapshot, ScannedRecord, SessionBusy, SessionReservation, SessionTicket,
+    game_line_level, AccountType, AssetEffect, AutoBackupOutcome, DownloadProgress, Finished,
+    GameExit, GameRun, GameSessions, LaunchAccount, LaunchEvent, LaunchFailed, LaunchPhase,
+    LaunchRequest, LaunchStage, LauncherLevel, LogBatchSink, LogLine, LogSource, OtherSessions,
+    Petalfall, PlayRange, PlayStats, QuickPlay, RecordFile, RecordSlot, ReserveRefused,
+    ResolvedIsolation, RunningRecord, RunningSnapshot, ScannedRecord, SessionBusy,
+    SessionReservation, SessionTicket,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -215,6 +216,9 @@ pub struct LaunchedDto {
     pub pid: Option<u32>,
     /// 这一局以离线方式进单人（未经账户验证）。
     pub offline: bool,
+    /// 启动前没能补全、先放过的资源文件让这一局变成什么样；没有波及整局时不带这个键。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub asset_effects: Vec<AssetEffect>,
 }
 
 /// 阶段 4 的下载进度。字段与 core-event 的下载进度一致，只少传输量：启动过程不报它。
@@ -369,7 +373,7 @@ fn world_backup_event(
 ///
 /// 内部标签枚举叠 deny_unknown_fields 是有效的：serde_derive 1.0.228 先把 `kind` 从内容里取走，
 /// 再按容器属性反序列化结构体变体，多出的字段照样报错。
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum QuickPlayArg {
     /// `world_dir_name` 是 saves 下的世界文件夹名。
@@ -725,6 +729,8 @@ enum AccountArg {
 /// 后端凭这个账户上一次启动的失败判定，不能放行时报 `invalid_argument`（`detail.field` 为
 /// `offlineFallback`，`detail.reason` 为拒绝原因）。取消、占用与互斥的语义与普通启动相同。
 ///
+/// `skip_pre_launch` 为真时这一次不执行实例的启动前命令：它失败（`pre_launch_failed`）后玩家选「这次跳过」时用。
+///
 /// 开机接回上次关闭前在跑的游戏还没做完时先等它，最多等 [`REATTACH_WAIT`]，等不到报 BUSY（`detail.reason`
 /// 为 `reattaching`）。会话表不收时报 BUSY（`detail.reason` 为 `loading`、`working_dir`，或设了局数上限时的
 /// `limit`，`version_id` 与 `phase` 是挡住它的那一局）；工作目录被拒时实例与会话表的占用一起放开。`task_id` 与
@@ -739,6 +745,7 @@ pub async fn launch_game(
     account_uuid: Option<String>,
     offline_name: Option<String>,
     offline_fallback: bool,
+    skip_pre_launch: bool,
     quick_play: Option<QuickPlayArg>,
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
@@ -797,6 +804,7 @@ pub async fn launch_game(
                 quick_play: quick_play.map(QuickPlay::from),
                 resolved_isolation: Some(resolved),
                 others,
+                skip_pre_launch,
             };
             let launched = if offline_fallback {
                 petalfall.launch_offline_fallback(request, &events_tx).await
@@ -839,6 +847,7 @@ pub async fn launch_game(
     let launched = LaunchedDto {
         pid: run.pid(),
         offline: run.offline(),
+        asset_effects: run.asset_effects().to_vec(),
     };
     let ticket = reservation.occupy(run.kill_switch(), run.snapshot());
     instance.set_activity(InstanceActivity::Running);
@@ -2302,11 +2311,12 @@ mod tests {
     }
 
     #[test]
-    fn launched_payload_says_whether_the_run_is_offline() {
+    fn launched_payload_says_whether_the_run_is_offline_and_what_the_missing_assets_do() {
         assert_eq!(
             serde_json::to_value(LaunchedDto {
                 pid: Some(4242),
                 offline: true,
+                asset_effects: Vec::new(),
             })
             .unwrap(),
             json!({ "pid": 4242, "offline": true })
@@ -2315,9 +2325,14 @@ mod tests {
             serde_json::to_value(LaunchedDto {
                 pid: None,
                 offline: false,
+                asset_effects: vec![
+                    AssetEffect::Glyphs,
+                    AssetEffect::Language,
+                    AssetEffect::Sound
+                ],
             })
             .unwrap(),
-            json!({ "pid": null, "offline": false })
+            json!({ "pid": null, "offline": false, "asset_effects": ["glyphs", "language", "sound"] })
         );
     }
 

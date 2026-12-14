@@ -51,7 +51,7 @@ export const MODS_COPY = {
   offlineCheck: "無法檢查更新：目前離線",
 
   vanillaTitle: "原版實例不載入模組",
-  vanillaBody: (name: string) => `「${name}」未安裝載入器。如需安裝模組，請建立含 Fabric、Quilt 或 NeoForge 的新實例。原版存檔可複製到新實例中繼續遊玩。`,
+  vanillaBody: (name: string) => `「${name}」未安裝載入器。如需安裝模組，請為此實例安裝載入器，現有存檔可繼續遊玩。`,
   vanillaAction: "建立實例",
   emptyTitle: "尚未安裝模組",
   emptyBody: "請在探索頁選擇模組，安裝時選擇此實例。前置將自動一併安裝。",
@@ -69,7 +69,7 @@ export const MODS_COPY = {
   removeBroughtIn: (names: readonly string[]) => `隨此模組安裝的前置 ${names.join("、")} 將保留。如不再需要，可單獨移除。`,
   removeConfirm: "移除",
 
-  ignoredFilter: "不檢查更新",
+  silencedFilter: "不提示更新",
   colInstalled: "安裝時間",
   newTag: "新加入",
   ignoredTag: "不檢查更新",
@@ -78,6 +78,13 @@ export const MODS_COPY = {
   ignoreUpdates: "忽略此模組的更新",
   restoreUpdates: "恢復檢查更新",
   localNoUpdates: "本機檔案不納入更新檢查",
+  viewDetails: "檢視詳細資訊",
+  localNoDetails: "無法辨識此檔案的來源，無法開啟詳細資訊",
+  switchVersion: "變更版本…",
+  localNoVersions: "無法辨識此檔案的來源，無法變更版本",
+  switchUpdating: "此模組正在更新，完成後才能變更版本",
+  lockVersion: "鎖定目前版本",
+  unlockVersion: "取消鎖定",
   selectAll: "選取列出的所有模組",
   selectRow: (name: string) => `選取 ${name}`,
 
@@ -86,11 +93,15 @@ export const MODS_COPY = {
   batchDisable: "停用",
   batchUpdate: "更新",
   batchRemove: "移除",
+  batchLock: "鎖定版本",
+  batchUnlock: "取消鎖定",
   clearSelection: "取消選取",
   batchAllEnabled: "選取的模組都已啟用",
   batchAllDisabled: "選取的模組都已停用",
   batchNoUpdates: "選取的模組沒有可用的更新",
   batchAllUpdating: "選取的模組都正在更新",
+  batchNoneLockable: "選取的模組都已鎖定版本或不檢查更新",
+  batchNoneLocked: "選取的模組都未鎖定版本",
   batchRemoveTitle: (count: number) => `移除 ${count} 個模組？`,
   batchRemoveBody: (count: number, size: number) => `選取的 ${count} 個檔案（共 ${formatBytes(size)}）將移至資源回收筒，需要時可從資源回收筒還原。`,
   batchRemoveDependents: (names: readonly string[]) => `${names.join("、")} 以選取的模組為前置，移除後可能無法載入。`,
@@ -163,6 +174,21 @@ export const UPDATE_PREVIEW_COPY = {
   nonePicked: "請至少勾選一個模組",
   packNote: (n: number) => `其中 ${n} 個來自整合包，下次更新整合包時將換回整合包的版本。`,
 } satisfies Copy<typeof zh.UPDATE_PREVIEW_COPY>;
+
+export const SWITCH_VERSION_COPY = {
+  title: (name: string) => `變更 ${name} 的版本`,
+  subtitle: "列出與此實例相符的版本。目前版本將保留，之後可在變更記錄中回復。",
+  listLabel: "可變更的版本",
+  current: "目前版本",
+  empty: "沒有與此實例相符的版本",
+  loadFailed: "無法載入版本清單",
+  truncated: "CurseForge 上的檔案過多，此處只列出其中一部分",
+  packNote: "此 Mod 來自整合包。變更版本後，下次更新整合包時將換回整合包的版本。",
+  cancel: "取消",
+  confirm: "變更",
+  nonePicked: "請選擇一個版本",
+  alreadyCurrent: "已是目前版本",
+} satisfies Copy<typeof zh.SWITCH_VERSION_COPY>;
 
 // ---------------------------------------------------------------- 设置
 
@@ -303,14 +329,6 @@ export const SETTINGS_COPY = {
   deleteNoteRunning: (note: string) => `${note}遊戲正在執行，請先結束遊戲。`,
   settingsError: "無法讀取實例設定",
 } satisfies Copy<typeof zh.SETTINGS_COPY>;
-
-export const ISOLATION_POLICY_LABEL = {
-  disabled: "不隔離",
-  mod_loaders_only: "僅隔離載入器版本",
-  non_release_only: "僅隔離非正式版本",
-  mod_loaders_and_non_release: "隔離載入器與非正式版本",
-  all: "隔離全部版本",
-} satisfies Copy<typeof zh.ISOLATION_POLICY_LABEL>;
 
 export const JVM_PRESET_LABEL = {
   g1: "G1 回收器",

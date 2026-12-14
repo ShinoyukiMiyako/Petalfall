@@ -73,6 +73,8 @@ export const LAUNCH_COPY = {
   /** 整合包的就地更新与回滚借安装中的占用，启动入口按任务换说法。 */
   updatingTitle: (pct: string) => `正在更新整合包 ${pct}`,
   rollingBackTitle: (pct: string) => `正在回滚整合包 ${pct}`,
+  /** 安装、整合包的更新或回滚在下载中被暂停。 */
+  pausedTitle: (pct: string) => `已暂停 ${pct}`,
   /** 存档备份或恢复进行中，启动入口的禁用原因。 */
   savesBusy: "正在备份或恢复存档，完成后才能启动",
   /** 实例正在移到其他游戏目录（排着的移动任务也算），启动入口的禁用原因。 */
@@ -115,6 +117,8 @@ export const AVATAR_LINE = {
   installing: (pct: string) => `安装中 · ${pct}`,
   updating: (pct: string) => `更新整合包 · ${pct}`,
   rollingBack: (pct: string) => `回滚整合包 · ${pct}`,
+  /** 安装、整合包的更新或回滚在下载中被暂停。 */
+  paused: (pct: string) => `已暂停 · ${pct}`,
   /** 只给修得好的损坏实例。 */
   broken: "需要修复",
   /** 整合包没导入完：补全补不回整合包里的 Mod 与配置，菜单第一项是重新导入。 */
@@ -135,6 +139,8 @@ export const SENTENCE_END = "。";
 export const APP_NOT_APPROVED = {
   title: "登录应用未获批准",
   body: `${APP_NAME}使用的微软应用（client_id）尚未获准访问 Minecraft 服务，与账户或网络无关。可在「设置 · 常规 · 高级」中更换为已获批准的 client_id。`,
+  /** 同一句用作通知正文（账户刷新、更换皮肤时的通知）：句末不加句号。 */
+  toastBody: `${APP_NAME}使用的微软应用（client_id）尚未获准访问 Minecraft 服务，与账户或网络无关。可在「设置 · 常规 · 高级」中更换为已获批准的 client_id`,
   fixLabel: "打开设置",
 } as const;
 
@@ -142,13 +148,15 @@ export const APP_NOT_APPROVED = {
 export const MSA_CLIENT_ID_MISSING = {
   title: "此版本未内置微软登录",
   body: `此版本的${APP_NAME}未内置微软应用的 client_id，自行构建与 fork 的版本都是这样。如需登录，请在「设置 · 常规 · 高级」中填入自行注册并获准的 client_id。`,
+  /** 同一句用作通知正文：句末不加句号。 */
+  toastBody: `此版本的${APP_NAME}未内置微软应用的 client_id，自行构建与 fork 的版本都是这样。如需登录，请在「设置 · 常规 · 高级」中填入自行注册并获准的 client_id`,
   reason: "此版本未内置微软登录，在设置中填入 client_id 后可用",
   /** 首次启动向导里设置页还去不了。 */
   onboardingReason: "此版本未内置微软登录，请先完成向导，再到设置中填入 client_id",
   fixLabel: "打开设置",
 } as const;
 
-/** 失败修复动作的按钮文字。重新安装加载器与打开设置的两个按钮用别处已有的同一句，不在这里。 */
+/** 失败修复动作的按钮文字。重新安装加载器、打开设置、重命名实例与更换游戏目录的几个按钮用别处已有的同一句，不在这里。 */
 export const FIX_LABEL = {
   downloadJava: (major: number) => `下载 Java ${major}`,
   pickJava: "选择 Java",
@@ -162,6 +170,7 @@ export const FIX_LABEL = {
   openGameDir: "打开游戏目录",
   repair: "修复实例",
   openLogs: "完整日志",
+  skipPreLaunchOnce: "本次跳过",
 } as const;
 
 /** 失败通知的操作只放得下 2 到 4 个字：按钮文字更长的修复动作在通知里的短写法，键为修复动作的种类。 */
@@ -169,6 +178,8 @@ export const FAILURE_TOAST_LABEL = {
   auto_java: "改为自动",
   auto_default_java: "改回自动",
   reinstall_loader: "重新安装",
+  rename_instance: "重命名",
+  change_game_dir: "更换目录",
 } as const;
 
 /**
@@ -223,6 +234,12 @@ export const LAUNCH_FAILURE = {
   },
   /** message 是已按界面语言写好的原因，含系统给的那一段，句末没有标点。 */
   spawn_failed: { title: "游戏进程无法启动", body: (message: string) => message },
+  pre_launch_failed: {
+    title: "启动前命令执行失败",
+    body: (exitCode: number) => `启动前命令以退出码 ${exitCode} 结束，已停止启动。`,
+    /** 命令未能执行（cmd 无法启动等），没有退出码。 */
+    notRun: "无法执行启动前命令，已停止启动。",
+  },
 } as const;
 
 // ---------------------------------------------------------------- 启动提醒

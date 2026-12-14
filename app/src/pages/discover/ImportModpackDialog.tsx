@@ -1,8 +1,10 @@
 // 导入本地整合包文件：选文件 -> 读取 -> 确认三步。读取失败留在第一步，按错误码给出原因。
 // 文件有四个来源：拖进投放区（第一步期间独占窗口拖放）、「选择文件」的系统对话框、路径输入框，
-// 以及外壳在没有接收方时把拖进窗口的整合包经路由带进来（打开弹窗即读取）。
+// 以及外壳在没有接收方时把拖进窗口的整合包经路由带进来（打开弹窗即读取）。前三种来源的 .zip 先认出装的是什么：
+// 存档、资源包与光影、数据包关上弹窗交给实例页问放进哪个实例（默认适配实例），认不出或游戏不认的在原位写明原因，整合包照常读取。
 // 确认的内容与资源详情里的整合包面板相同（共用 PackForm），版本只读；其后列出包内每个 Mod 与其他可选文件，
 // 可选文件默认勾上，取消勾选的不下载。覆盖层里随包自带的 jar（任意深度）在包内 Mod 之后单独成节，标明未经平台验证。
+// 包里写着却不导入的内容（启动参数、启动命令、服务器自动更新地址、装不了的组件）列在最后。
 // 还有需要到 CurseForge 网页手动下载的文件时不能导入：打开清单认领完，
 // 回到确认步原地重新读一次（名字、封面、勾选都保留），受限数为 0 后才能提交。
 
@@ -12,6 +14,8 @@ import { createPortal } from "react-dom";
 import { Icon } from "../../art/Icon";
 import { defaultModpackCover, type InstanceCover } from "../../art/iso/covers";
 import { ACTION_ERROR, taskFailureReason } from "../../copy/flows";
+import { localFileRefusal } from "../../copy/shell";
+import { planLocalFiles } from "../../domain/local-files";
 import { instanceNameError } from "../../domain/rules";
 import { useLoadingGate, type LoadingView } from "../../lib/loading-gate";
 import { fade, tabPanel } from "../../lib/motion";
@@ -35,7 +39,7 @@ import { TextInput } from "../../ui/TextInput";
 import { Tooltip } from "../../ui/Tooltip";
 import { WarnNote } from "../../ui/WarnNote";
 import { BlockedFilesModal, Fade } from "./BlockedFilesModal";
-import { IMPORT_COPY, MODPACK_COPY, SEARCH_COPY } from "./copy";
+import { IMPORT_COPY, leftOutText, MODPACK_COPY, SEARCH_COPY } from "./copy";
 import { uniqueName } from "./names";
 import { PackForm, packFootNote, type PackFacts } from "./PackForm";
 import styles from "./pack.module.css";
@@ -86,6 +90,7 @@ export function typedPath(input: string): string {
 }
 
 const PACK_EXTENSION = /\.(mrpack|zip)$/i;
+const ZIP_EXTENSION = /\.zip$/i;
 
 /**
  * 一次拖进几个文件时读哪一个：第一个整合包；一个整合包都没有时读第一个，由后端按扩展名说明只认哪两种。
@@ -166,6 +171,8 @@ export interface ImportModpackDialogProps {
   request: ImportRequest | null;
   onClose: () => void;
   online: boolean;
+  /** 发现页的适配实例：选到的存档与包默认放进它；不限时为 null。 */
+  fitInstance: string | null;
 }
 
 /** 一次「开始读这个文件」：每次开始都是新对象，同一个文件连着读两次也分得清。 */
@@ -173,7 +180,9 @@ interface FreshRead {
   file: string;
 }
 
-export function ImportModpackDialog({ request, onClose, online }: ImportModpackDialogProps) {
+export function ImportModpackDialog({ request, onClose, online, fitInstance }: ImportModpackDialogProps) {
+  const actions = useLauncherActions();
+  const { placeLocalFiles } = useShell();
   const [input, setInput] = useState("");
   const [path, setPath] = useState<string | null>(null);
   // 预览缓存里可能还留着这个文件上次的结果：读失败的错误（文件当时没下载完）、文件换过之前的清单。
@@ -184,11 +193,24 @@ export function ImportModpackDialog({ request, onClose, online }: ImportModpackD
   const [rereading, setRereading] = useState(false);
   const [footerHost, setFooterHost] = useState<HTMLElement | null>(null);
   const preview = useModpackPreview(path);
+  // 正在认的 .zip：认完之前同样算读取中。换了文件、关上弹窗或离开页面后，上一次认出的结果不再作数
+  const [sorting, setSorting] = useState<FreshRead | null>(null);
+  const sortingRef = useRef<FreshRead | null>(null);
+  useEffect(
+    () => () => {
+      sortingRef.current = null;
+    },
+    [],
+  );
+  // 认出来不能当整合包读、也放不进实例的原因（认不出、读不了、游戏不认），代替读取的错误写在原位
+  const [refusal, setRefusal] = useState<string | null>(null);
 
   const startRead = (file: string | null) => {
     setPath(file);
     setFresh(file === null ? null : { file });
     setRereading(false);
+    setSorting(null);
+    setRefusal(null);
   };
 
   // 新的打开请求：带着文件就直接进入读取，否则从选文件开始
@@ -211,8 +233,44 @@ export function ImportModpackDialog({ request, onClose, online }: ImportModpackD
     setFresh(null);
   }, [fresh, previewStatus, reloadPreview]);
 
+  const sort = (file: string) => {
+    const token = { file };
+    sortingRef.current = token;
+    startRead(null);
+    setSorting(token);
+    void actions.identifyLocalFile(file).then(
+      (found) => {
+        if (sortingRef.current !== token) return;
+        sortingRef.current = null;
+        const identified = { path: file, ...found };
+        const plan = planLocalFiles([identified]);
+        const action = plan.action;
+        if (action !== null && action.kind === "place") {
+          close();
+          placeLocalFiles(action.place, fitInstance === null ? undefined : fitInstance);
+        } else if (plan.refused.length > 0) {
+          setSorting(null);
+          setRefusal(localFileRefusal(identified, "dialog"));
+        } else {
+          startRead(file);
+        }
+      },
+      (error: unknown) => {
+        if (sortingRef.current !== token) return;
+        sortingRef.current = null;
+        setSorting(null);
+        setRefusal(previewErrorText(error));
+      },
+    );
+  };
   const openFile = (file: string) => {
     setInput(file);
+    if (ZIP_EXTENSION.test(file)) {
+      sort(file);
+      return;
+    }
+    // 正在认的 .zip 期间又拖进了 .mrpack：那个 .zip 认出的种类不再作数，不然它认完会关掉弹窗或换掉这次读取
+    sortingRef.current = null;
     startRead(file);
   };
   const read = () => {
@@ -220,6 +278,7 @@ export function ImportModpackDialog({ request, onClose, online }: ImportModpackD
     if (next !== "") openFile(next);
   };
   const close = () => {
+    sortingRef.current = null;
     startRead(null);
     setInput("");
     onClose();
@@ -231,17 +290,18 @@ export function ImportModpackDialog({ request, onClose, online }: ImportModpackD
 
   // 重取已读成功的文件时缓存保留旧清单并标记 refreshing：这期间同样算读取中，确认页等新结果出来再画；
   // 认领完的重新读取除外，确认页留着
-  const reading = path !== null && (fresh !== null || preview.status === "loading" || (preview.refreshing && !rereading));
+  const reading = sorting !== null || (path !== null && (fresh !== null || preview.status === "loading" || (preview.refreshing && !rereading)));
+  const readingFile = sorting !== null ? sorting.file : path;
   // 读取面不换掉选文件这一步，叠在投放区里：路径区照常占位，读取开始时弹窗不先缩一截再被确认步撑高。
   // 读取面露着时结果先不画，等门收起再换成确认步或错误
   const readGate = useLoadingGate(reading);
-  const face = path === null ? null : readFace(reading, readGate.view);
+  const face = readingFile === null ? null : readFace(reading, readGate.view);
   const settled = face === null;
   const confirming = path !== null && settled && preview.status === "ready";
   // 认领完的原地重读同样过一道门：快读完时不闪「正在重新读取」
   const rereadGate = useLoadingGate(confirming && preview.refreshing);
   const rereadFace = confirming ? readFace(preview.refreshing, rereadGate.view) : null;
-  const settledError = path !== null && settled && preview.status === "error" ? previewErrorText(preview.error) : null;
+  const settledError = refusal !== null ? refusal : path !== null && settled && preview.status === "error" ? previewErrorText(preview.error) : null;
   // 读完时的错误记下来，下一次读取的等待期里照旧显示它
   const [heldError, setHeldError] = useState<string | null>(null);
   if (settled && heldError !== settledError) setHeldError(settledError);
@@ -286,7 +346,7 @@ export function ImportModpackDialog({ request, onClose, online }: ImportModpackD
             onInput={setInput}
             onRead={read}
             onFile={openFile}
-            reading={path === null || face === null ? null : { face, name: fileName(path) }}
+            reading={readingFile === null || face === null ? null : { face, name: fileName(readingFile) }}
             error={chooseError}
           />
         )}
@@ -412,7 +472,8 @@ function ChooseFile({ input, onInput, onRead, onFile, reading, error }: ChooseFi
       </div>
       <Appear>
         {error !== null && (
-          <Callout key="error" tone="danger" announce>
+          // 原因可能是后端原文，也可能是要玩家解压的一段说明：按实际行数显示，不截成两行
+          <Callout key="error" tone="danger" announce fullText>
             <span className={styles.selectable}>{error}</span>
           </Callout>
         )}
@@ -641,6 +702,12 @@ function ImportConfirm({ path, preview, refreshing, rereadFace, online, footerHo
               <PackFileRow key={entry.path} entry={entry} included={!excluded.has(entry.path)} narrow={narrow} disabled={submitting} onToggle={toggle} />
             ))}
           </List>
+        </section>
+      )}
+      {preview.left_out.length > 0 && (
+        <section className={styles.modSection} aria-label={IMPORT_COPY.leftOutTitle}>
+          <SectionTitle level={3}>{IMPORT_COPY.leftOutTitle}</SectionTitle>
+          <p className={styles.leftOut}>{IMPORT_COPY.leftOutList(preview.left_out.map(leftOutText))}</p>
         </section>
       )}
       {/* 受限文件的说明与「正在重新读取」轮流占底部这一处，弹窗随之形变（layoutKey）。重读的等待期界面照旧，说明连同按钮

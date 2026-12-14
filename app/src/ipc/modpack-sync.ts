@@ -15,7 +15,7 @@ export const LEDGER_ORIGINS = ["import", "backfill", "unknown"] as const;
 export const PAUSE_REASONS = ["rollback", "downgrade", "delisted", "team_changed", "unknown"] as const;
 export type PauseReason = (typeof PAUSE_REASONS)[number];
 export const DELIST_KINDS = ["version", "project", "unknown"] as const;
-export const PENDING_KINDS = ["update", "rollback", "unknown"] as const;
+export const PENDING_KINDS = ["update", "rollback", "adopt", "unknown"] as const;
 export const FILE_PROVENANCES = ["platform", "bundled", "unknown"] as const;
 export type FileProvenance = (typeof FILE_PROVENANCES)[number];
 export const GATE_RULES = ["mods_dir", "binary_header", "code_in_pack", "executable_ext"] as const;
@@ -33,7 +33,7 @@ export const CONFIRM_REASON_KINDS = [
   "new_uploader",
 ] as const;
 export const LINE_CHANGES = ["same", "loader_version", "line"] as const;
-export const HISTORY_KINDS = ["update", "rollback", "finish", "revert", "unknown"] as const;
+export const HISTORY_KINDS = ["update", "rollback", "finish", "revert", "adopt", "unknown"] as const;
 export type HistoryKind = (typeof HISTORY_KINDS)[number];
 export type FinishMode = "complete" | "revert";
 export type BackupClear = "pack" | "player" | "all";
@@ -236,6 +236,8 @@ export interface ModpackHistoryEntryDto {
   unlinked: string[];
   disabled_maybe_reenabled: string[];
   backup_ids: string[];
+  /** 服主为 to 这一版写的更新说明（后端已过滤，保留换行），只有自托管签名整合包的更新才有。 */
+  update_notes: string | null;
 }
 
 export const MODPACK_SYNC_ERROR = {
@@ -255,11 +257,13 @@ export const MODPACK_SYNC_ERROR = {
   rollbackUnlisted: "modpack_sync_rollback_unlisted",
   diskSpace: "modpack_sync_disk_space",
   nothingPending: "modpack_sync_nothing_pending",
+  adoptUnavailable: "modpack_sync_adopt_unavailable",
 } as const;
 
 export const UPDATE_MODPACK_COMMAND = "update_modpack";
 export const ROLLBACK_MODPACK_COMMAND = "rollback_modpack";
 export const FINISH_MODPACK_UPDATE_COMMAND = "finish_modpack_update";
+export const ADOPT_MODPACK_FILES_COMMAND = "adopt_modpack_files";
 
 export const modpackSyncStatus = (id: string): Promise<ModpackSyncStatusDto> =>
   invoke<ModpackSyncStatusDto>("modpack_sync_status", { id }).then(checkedStatus);
@@ -282,9 +286,15 @@ export const finishModpackUpdate = (args: { taskId: string; gameDir: string; id:
   invoke<ModpackSyncOutcomeDto>(FINISH_MODPACK_UPDATE_COMMAND, args);
 export const modpackUpdateHistory = (id: string): Promise<ModpackHistoryEntryDto[]> =>
   invoke<ModpackHistoryEntryDto[]>("modpack_update_history", { id }).then(checkedHistory);
+/** 此刻可以改用整合包版本的配置（路径），只读本机。 */
+export const modpackAdoptableFiles = (id: string): Promise<string[]> => invoke<string[]>("modpack_adoptable_files", { id });
+export const adoptModpackFiles = (args: { taskId: string; gameDir: string; id: string; paths: string[] }): Promise<ModpackSyncOutcomeDto> =>
+  invoke<ModpackSyncOutcomeDto>(ADOPT_MODPACK_FILES_COMMAND, args);
 export const clearModpackBackups = (id: string, which: BackupClear): Promise<ModpackBackupUsageDto> =>
   invoke<ModpackBackupUsageDto>("clear_modpack_backups", { id, which });
 export const setModpackFollowLevel = (id: string, level: SettableFollowLevel): Promise<null> => invoke<null>("set_modpack_follow_level", { id, level });
+/** 本地文件导入的整合包按包文件补认一次平台来源；这次认出并写下了来源时回 true，不用问、没问成、平台上没有都回 false。 */
+export const identifyModpackOrigin = (id: string): Promise<boolean> => invoke<boolean>("identify_modpack_origin", { id });
 
 // ---------------------------------------------------------------- 取值校验
 

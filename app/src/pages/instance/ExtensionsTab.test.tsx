@@ -158,7 +158,7 @@ afterEach(() => {
 describe("实例页的「扩展」标签", () => {
   it("插件系统开着、有可运行插件声明了面板时接在标签条末尾，打开后每个面板一张插件卡", async () => {
     await open("overview");
-    expect(tabValues()).toEqual(["overview", "mods", "settings", "logs", "crash", "extensions"]);
+    expect(tabValues()).toEqual(["overview", "mods", "resources", "settings", "logs", "crash", "extensions"]);
 
     act(() => nav.replace({ page: "instance", id: ID, tab: "extensions" }));
     await flush();

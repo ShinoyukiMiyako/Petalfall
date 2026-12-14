@@ -804,6 +804,7 @@ mod tests {
                 override_files: 1,
                 installed_at: 1_767_225_600,
                 recommended_ram_mb: None,
+                source_format: None,
             },
         )
         .await
@@ -1146,6 +1147,7 @@ mod tests {
                 override_files: 1,
                 installed_at: 1_767_225_600,
                 recommended_ram_mb: None,
+                source_format: None,
             },
         )
         .await
@@ -1457,6 +1459,7 @@ mod tests {
                 override_files: 0,
                 installed_at: 1_767_225_600,
                 recommended_ram_mb: None,
+                source_format: None,
             },
         )
         .await
@@ -1653,6 +1656,7 @@ mod tests {
                 override_files: 1,
                 installed_at: 1_767_225_600,
                 recommended_ram_mb: None,
+                source_format: None,
             },
         )
         .await
@@ -2024,6 +2028,7 @@ mod tests {
                         override_files: 0,
                         installed_at: 1_767_225_600,
                         recommended_ram_mb: None,
+                        source_format: None,
                     };
                     let bytes = serde_json::to_vec_pretty(&other).unwrap();
                     let _ = std::fs::write(meta_dir(&self.dir).join("modpack.json"), bytes);

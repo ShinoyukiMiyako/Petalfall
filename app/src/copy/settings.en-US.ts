@@ -1,5 +1,6 @@
 // 全局设置项选项文案的英文译表。
 
+import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
 import type * as zh from "./settings.zh-CN";
 
@@ -32,5 +33,6 @@ export const INTERFACE_COPY = {
   reloadBlocked: {
     tasks: "Can't reload while downloads are in progress",
     game: "Can't reload while the game is running",
+    update: `Can't reload while ${APP_NAME_EN} is updating`,
   },
 } satisfies Copy<typeof zh.INTERFACE_COPY>;

@@ -116,3 +116,30 @@ button.head:focus-visible {
   display: block;
   font-weight: var(--sk-w-medium);
 }
+
+/* 改用整合包的配置：说明、全选与逐行勾选，与差异摘要里缺失文件那一节同一排布 */
+.adopt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-10);
+  min-width: 0;
+}
+
+.adoptList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.adoptRow {
+  display: flex;
+  align-items: center;
+  gap: var(--sk-space-8);
+  min-width: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+}

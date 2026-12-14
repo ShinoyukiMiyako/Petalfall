@@ -450,7 +450,7 @@ function Notice({ platform, notice, inst, ops }: { platform: Platform; notice: C
       const pending = notice.pending;
       const lock = finishBlockReason(ops, inst);
       const finish = (mode: "complete" | "revert") =>
-        void run(() => actions.finishModpackUpdate({ instanceId: inst.id, packName: pack.name, mode, ...pendingVersions(pending) }), MODPACK_CARD_COPY.actionError.finish);
+        void run(() => actions.finishModpackUpdate({ instanceId: inst.id, packName: pack.name, mode, pendingKind: pending.kind, ...pendingVersions(pending) }), MODPACK_CARD_COPY.actionError.finish);
       return (
         <NoticeStrip
           tone="warn"

@@ -7,7 +7,8 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import type { CrashReportDto, LaunchLogDto } from "../../ipc/diagnostics";
 import { IpcError } from "../../ipc/errors";
 import type { HistoryEvent } from "../../ipc/history";
-import type { InstallResultDto, InstanceContentDto, InstanceDto, InstanceSettingsDto, RepairResultDto, TemplateInfoDto, WorldBackupDto, WorldBackupListDto } from "../../ipc/instances";
+import type { WorldDataPacksDto } from "../../ipc/data-packs";
+import { loadNameCharset, type InstallResultDto, type InstanceContentDto, type InstanceDto, type InstanceSettingsDto, type LaunchHooksDto, type RepairResultDto, type TemplateInfoDto, type WorldBackupDto, type WorldBackupListDto } from "../../ipc/instances";
 import type { JavaInstallationDto } from "../../ipc/java";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
 import type { InstalledMod, UpdateCandidate } from "../../ipc/mods";
@@ -15,12 +16,13 @@ import type { MemoryAdviceDto } from "../../ipc/system";
 import { APP_NAME } from "../../lib/app-info";
 import { COMPLETION_HOLD_S, SPEED_REFRESH_MS } from "../../lib/progress-display";
 import { OverlayRoot } from "../../shell/overlay";
-import { pickSaveFile } from "../../shell/platform";
+import { pickFile, pickFiles, pickSaveFile } from "../../shell/platform";
 import { MOCK_DOWNLOADS_DIR, reset as resetModpackMock, seedMockDownloads } from "../../ipc/mock/handlers/modpack";
 import { PickFolderProvider } from "../discover/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, useLauncherSelector, type LauncherApi } from "../../state/launcher";
+import type { PlaceRequest } from "../../domain/local-files";
 import { routeKey, type InstanceTab } from "../../state/route";
 import { sessionOf } from "../../state/selectors";
 import { fakeAnimate, focusByKeyboard, keydown, render, stepFrames, stubMatchMedia, stubResizeObserver, type Rendered, type ResizeObserverStub, type StubAnimation } from "../../test/dom";
@@ -32,6 +34,7 @@ import { invalidate, resources } from "../../state/resource";
 import { RemoteImageProvider } from "../../ui/remote-image";
 import type { ModpackSyncOutcomeDto } from "../../ipc/modpack-sync";
 import { modpackSyncOutcomeDto } from "../../test/modpack-update";
+import { INSTANCE_NAME_UNREADABLE } from "../../copy/flows";
 import { INSTALL_STAGE_COPY } from "../../copy/install-stage";
 import { HERO_COPY } from "./copy";
 import InstancePage from "./index";
@@ -64,10 +67,10 @@ vi.mock("../../lib/reflow", async (orig) => {
     },
   };
 });
-// 系统保存文件对话框的替身：各用例按需改写返回值
+// 系统保存、选择文件对话框的替身：各用例按需改写返回值
 vi.mock("../../shell/platform", async (orig) => {
   const actual = await orig<typeof import("../../shell/platform")>();
-  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile) };
+  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile), pickFile: vi.fn(actual.pickFile), pickFiles: vi.fn(actual.pickFiles) };
 });
 // 按可访问名称数进度条的渲染次数：计数外壳直接调用原组件函数，父级带来的重渲染都记在它上面。进度条的平滑走动画值，不自己重渲染
 const barRenders = vi.hoisted(() => new Map<string, number>());
@@ -242,7 +245,7 @@ function modDto(fileName: string, name: string, over: Partial<InstalledMod> = {}
 }
 
 function java(path: string, major: number, over: Partial<JavaInstallationDto> = {}): JavaInstallationDto {
-  return { path, version: { major, minor: 0, security: 5, build: 0, raw: `${major}.0.5` }, is_64bit: true, vendor: "Microsoft", source: "registry", missing_files: [], ...over };
+  return { path, version: { major, minor: 0, security: 5, patch: 0, build: 0, raw: `${major}.0.5` }, is_64bit: true, vendor: "Microsoft", source: "registry", missing_files: [], ...over };
 }
 
 function contentDto(): InstanceContentDto {
@@ -250,8 +253,8 @@ function contentDto(): InstanceContentDto {
     resource_packs: [{ file_name: "Faithful.zip", is_dir: false, size_bytes: 10, modified_at: null, load_order: 1 }],
     shader_packs: [{ file_name: "Complementary.zip", is_dir: false, size_bytes: 10, modified_at: null, active: true }],
     worlds: [
-      { dir_name: "w1", level_status: "ok", level_error: null, name: "旧世界", mode: "creative", last_played: NOW - 10 * DAY, size_bytes: 1024 * 1024, modified_at: null },
-      { dir_name: "w2", level_status: "ok", level_error: null, name: "新世界", mode: "hardcore", last_played: NOW - 60_000, size_bytes: 2 * 1024 * 1024, modified_at: null },
+      { dir_name: "w1", level_status: "ok", level_error: null, name: "旧世界", mode: "creative", last_played: NOW - 10 * DAY, game_version: null, size_bytes: 1024 * 1024, modified_at: null },
+      { dir_name: "w2", level_status: "ok", level_error: null, name: "新世界", mode: "hardcore", last_played: NOW - 60_000, game_version: null, size_bytes: 2 * 1024 * 1024, modified_at: null },
     ],
   };
 }
@@ -326,6 +329,8 @@ beforeEach(() => {
   ipc.overrides.set("rollback", () => null);
   // 没有升级过：头图菜单不给「回滚升级」
   ipc.overrides.set("get_upgrade_record", () => null);
+  // 没有被应用过别的实例的游戏设置：头图菜单不给「恢复应用前的游戏设置」
+  ipc.overrides.set("game_settings_backup", () => null);
   ipc.overrides.set("template_info", () => template);
   ipc.overrides.set("save_instance_as_template", (args) => {
     template = { present: true, files: [{ name: "options.txt", size: 2048 }], source_instance: String(args.id), saved_at: Date.now(), enabled: true };
@@ -647,9 +652,9 @@ describe("实例详情：后端正在改动实例", () => {
   const reason = (what: string) => `正在改动此实例的 Mod、资源或设置，完成后才能${what}`;
 
   it.each([
-    ["compact", 1024, ["重命名", "固定到侧栏", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "升级游戏版本…", "发布为服务器整合包", "补全游戏文件", "删除实例"]],
-    ["regular", 1200, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "升级游戏版本…", "发布为服务器整合包", "补全游戏文件", "删除实例"]],
-    ["wide", 1440, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "升级游戏版本…", "发布为服务器整合包", "补全游戏文件", "删除实例"]],
+    ["compact", 1024, ["重命名", "固定到侧栏", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
+    ["regular", 1200, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
+    ["wide", 1440, ["重命名", "打开实例文件夹", "导出整合包", "移动到其他游戏目录…", "复制实例…", "将游戏设置应用到其他实例…", "升级游戏版本…", "发布为服务器整合包", "创建桌面快捷方式", "补全游戏文件", "删除实例"]],
   ])("%s 档：头图菜单的重命名、移动、补全与删除提前禁用，每项只写标签、原因放进悬停的提示气泡；F2 不进入改名", async (_tier, width, labels) => {
     vi.stubGlobal("innerWidth", width);
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "modifying" } : i));
@@ -803,17 +808,18 @@ describe("实例详情：后端正在改动实例", () => {
     expect(byRole("switch", "停用 Sodium").getAttribute("aria-disabled")).toBeNull();
   });
 
-  it("头图状态标签：后端在备份或恢复存档时写「正在备份存档」，改动 Mod 时不写", async () => {
+  it("头图状态标签：后端占着存档时（备份、恢复，也可能是导入、复制存档或切换隔离）写「正在处理存档」，改动 Mod 时不写", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "modifying" } : i));
     await open("overview");
     const hero = () => document.querySelector("section");
-    expect(hero()?.textContent).not.toContain("正在备份存档");
+    expect(hero()?.textContent).not.toContain("正在处理存档");
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "backing_up" } : i));
     await act(async () => {
       await launcher.actions.refreshInstances();
     });
     await flush();
-    expect(hero()?.textContent).toContain("正在备份存档");
+    expect(hero()?.textContent).toContain("正在处理存档…");
+    expect(hero()?.textContent).not.toContain("正在备份存档");
   });
 
   it("后端在备份或恢复存档（含游戏退出后的自动备份）：重命名、删除带备份的原因禁用，Mod 开关照常可用", async () => {
@@ -1060,9 +1066,9 @@ describe("实例详情：新建与导入还没装好", () => {
   /** 概览安装横幅没有任务可画时的标题。 */
   const OVERVIEW_QUEUED = "安装任务排队中";
   const SLOW = "比平时慢一些，仍在加载…";
-  const TABS: readonly InstanceTab[] = ["overview", "mods", "settings", "logs", "crash"];
+  const TABS: readonly InstanceTab[] = ["overview", "mods", "resources", "settings", "logs", "crash"];
   /** 页面按需发的查询：盘上没有装好的实例目录时一条都不该发。 */
-  const QUERIES = new Set(["list_mods", "check_updates", "list_instance_content", "get_instance_settings", "memory_advice", "last_launch_log", "list_history", "rollback_checks", "last_crash"]);
+  const QUERIES = new Set(["list_mods", "check_updates", "list_instance_content", "list_packs", "get_instance_settings", "memory_advice", "last_launch_log", "list_history", "rollback_checks", "last_crash"]);
   // 看得见的骨架：加载门等待期里占位的骨架（data-pending）是透明的，在等待期读到时同一次提交就离开文档，不算出了骨架
   const skeletons = () => [...document.querySelectorAll('[class*="_skeleton_"]')].filter((el) => el.closest("[data-pending]") === null).length;
   const queriesFor = (id: string) => ipc.calls.filter((c) => QUERIES.has(c.cmd) && Object.values(c.args).includes(id)).map((c) => c.cmd);
@@ -1157,7 +1163,7 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(text()).toContain("50% · 1.0 MB/s · 共 40.0 KB");
   });
 
-  it("头图的安装标签：排队时就是「等待安装」本身的宽度，不为百分比留白；开始之后按「100%」占住、居中", async () => {
+  it("头图的安装标签：排队时就是「等待安装」本身的宽度，不为百分比留白；开始之后按「100%」与已暂停的满格占住、居中", async () => {
     const installTag = () => {
       const chips = [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => el.closest("[inert]") === null);
       const found = chips.find((el) => /等待安装|安装中/.test(textOf(el)));
@@ -1180,7 +1186,35 @@ describe("实例详情：新建与导入还没装好", () => {
     expect(launcher.state.tasks.find((t) => t.instanceId === NAME)?.status).toBe("running");
     const slot = installTag().querySelector("[data-align]");
     expect(slot?.getAttribute("data-align")).toBe("center");
-    expect([...(slot === null ? [] : slot.children)].map(textOf)).toEqual(["安装中 0%", "安装中 100%"]);
+    expect([...(slot === null ? [] : slot.children)].map(textOf)).toEqual(["安装中 0%", "安装中 100%", "已暂停 100%"]);
+  });
+
+  it("头图的安装标签：下载暂停着写「已暂停」、换成 warn 色调，与概览横幅一致；继续后换回安装中", async () => {
+    const installTag = () => {
+      const chips = [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => el.closest("[inert]") === null);
+      const found = chips.find((el) => /安装中|已暂停/.test(textOf(el)));
+      const tag = found?.querySelector<HTMLElement>("[data-tone]");
+      const current = found?.querySelector("[data-current]");
+      if (tag === undefined || tag === null || current === undefined || current === null) throw new Error("头图上没有安装标签");
+      return [textOf(current), tag.getAttribute("data-tone")];
+    };
+    await openCreating("overview");
+    const task = launcher.state.tasks.find((t) => t.instanceId === NAME);
+    if (task === undefined || task.status !== "running") throw new Error("新建任务应在进行中");
+    act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 40, finished: 16, bytes: 16_384, total_bytes: 40_960, speed: 1_048_576 }));
+    await flush();
+    expect(installTag()).toEqual(["安装中 40%", "info"]);
+    await act(async () => {
+      await launcher.actions.pauseTask(task.id);
+      await settle();
+    });
+    expect(installTag()).toEqual(["已暂停 40%", "warn"]);
+    expect(byRole("progressbar", TITLE).getAttribute("data-tone")).toBe("warn");
+    await act(async () => {
+      await launcher.actions.resumeTask(task.id);
+      await settle();
+    });
+    expect(installTag()).toEqual(["安装中 40%", "info"]);
   });
 
   it("排在前面的任务占满了通道：写排队中，不说正在安装", async () => {
@@ -1868,7 +1902,7 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
     });
   const live = (el: Element) => el.closest("[inert]") === null;
   const installChips = () => [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => live(el) && /等待安装|安装中|更新中|回滚中/.test(textOf(el)));
-  /** 头图安装标签里的候选：第一条是正在显示的，第二条是占宽的满格。 */
+  /** 头图安装标签里的候选：第一条是正在显示的，后面是占宽的满格（同一说法与已暂停）。 */
   const tagOptions = () => {
     const [chip] = installChips();
     const slot = chip?.querySelector("[data-align]");
@@ -1881,10 +1915,10 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
   it.each([
     ["更新", "update_modpack", update, HERO_COPY.updating],
     ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), HERO_COPY.rollingBack],
-    ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.updating],
-    ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.rollingBack],
+    ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.updating],
+    ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.rollingBack],
     ["补全（照旧）", "repair_instance", () => launcher.actions.repairInstance(ID), HERO_COPY.installing],
-  ])("%s在跑：头图标签按任务写，按同一说法的满格占宽", async (_name, command, start, label) => {
+  ])("%s在跑：头图标签按任务写，按同一说法与已暂停的满格占宽", async (_name, command, start, label) => {
     ipc.overrides.set(command, () => new Promise(() => undefined));
     await open("overview");
     await act(async () => {
@@ -1896,13 +1930,13 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
     progress(task.id);
     await flush();
     expect(installChips()).toHaveLength(1);
-    expect(tagOptions()).toEqual([label("40%"), label("100%")]);
+    expect(tagOptions()).toEqual([label("40%"), label("100%"), HERO_COPY.paused("100%")]);
   });
 
   it.each([
     ["更新", "update_modpack", update, ["modpack_sync_plan", "modpack_sync_fetch", "modpack_sync_apply"]],
     ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), ["modpack_sync_restore"]],
-    ["中断后的收尾", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), ["modpack_sync_resume"]],
+    ["中断后的收尾", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), ["modpack_sync_resume"]],
   ])("%s的第一步到达、重扫报着 installing：标签照常画，不换成安装说明", async (_name, command, start, plan) => {
     ipc.overrides.set(command, () => new Promise(() => undefined));
     await open("overview");
@@ -1951,7 +1985,7 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
     });
     expect(launcher.state.tasks.find((t) => t.id === task.id)?.status).toBe("done");
     expect(installChips()).toHaveLength(1);
-    expect(textOf(installChips()[0])).toBe(HERO_COPY.updating("100%"));
+    expect(tagOptions()[0]).toBe(HERO_COPY.updating("100%"));
 
     await act(async () => {
       if (release === null) throw new Error("挂起的重扫没有放行函数");
@@ -2091,7 +2125,7 @@ describe("实例详情：工作目录与实例设置的占用", () => {
     click(byRole("tab", /^日志与历史/));
     await flush();
     expect(text()).toContain("最近一次启动");
-    const consoleFolder = iconButton("打开日志文件夹");
+    const consoleFolder = iconButton("打开游戏日志文件夹");
     await expectLockedWith(consoleFolder, folderReason);
     click(consoleFolder);
 
@@ -2184,7 +2218,7 @@ describe("实例详情：工作目录与实例设置的占用", () => {
     click(iconButton("打开 mods 文件夹"));
     click(byRole("tab", /^日志与历史/));
     await flush();
-    click(iconButton("打开日志文件夹"));
+    click(iconButton("打开游戏日志文件夹"));
     click(byRole("tab", /^崩溃诊断/));
     await flush();
     click(iconButton("打开"));
@@ -2801,7 +2835,15 @@ describe("实例详情：概览", () => {
     expect(text()).not.toContain("世界 ·");
   });
 
-  it("存档按最近游玩排序，极限模式标红；资源包与光影按加载顺序列出", async () => {
+  it("存档按最近游玩排序，极限模式标红；资源包与「资源」标签同序，启用的越优先越靠上，未启用的在后", async () => {
+    ipc.overrides.set("list_instance_content", () => ({
+      ...contentDto(),
+      resource_packs: [
+        { file_name: "Faithful.zip", is_dir: false, size_bytes: 10, modified_at: null, load_order: 1 },
+        { file_name: "Old.zip", is_dir: false, size_bytes: 10, modified_at: null, load_order: null },
+        { file_name: "Fresh.zip", is_dir: false, size_bytes: 10, modified_at: null, load_order: 2 },
+      ],
+    }));
     await open("overview");
     const rows = [...document.querySelectorAll("li")].map(textOf);
     const worldRows = rows.filter((r) => r.includes("世界"));
@@ -2811,7 +2853,7 @@ describe("实例详情：概览", () => {
     expect(worldRows[1]).toContain("创造 · 10 天前");
     expect(text()).toContain("2 个存档 · 3.0 MB");
     expect(text()).toContain("Complementary.zip");
-    expect(text()).toContain("资源包 · 加载顺序 1");
+    expect(rows.filter((r) => r.includes("资源包 · "))).toEqual(["Fresh.zip资源包 · 已启用", "Faithful.zip资源包 · 已启用", "Old.zip资源包 · 未启用"]);
   });
 
   it("补全连跑两批下载：安装横幅的进度条第二批从当批进度重新走，不停在上一批的满格", async () => {
@@ -3398,6 +3440,35 @@ describe("实例详情：概览", () => {
     expect(anchors[0].querySelector('[role="tablist"]')).not.toBeNull();
   });
 
+  it("路由带 open=rename（启动失败的「重命名实例」）：进页就在改名，标记随即从路由里去掉，取消后不再冒出来", async () => {
+    await open("overview");
+    act(() => nav.go({ page: "instance", id: ID, tab: "overview", open: "rename" }));
+    expect(document.querySelector<HTMLInputElement>('input[aria-label="实例名称"]')?.value).toBe(ID);
+    expect(nav.route).toEqual({ page: "instance", id: ID, tab: "overview" });
+    act(() => {
+      document.querySelector<HTMLButtonElement>(`button[aria-label="${HERO_COPY.cancelRename}"]`)?.click();
+    });
+    expect(document.querySelector('input[aria-label="实例名称"]')).toBeNull();
+  });
+
+  it("名字此刻不在交给 Java 的路径上时，Java 读不了的字符只提示：输入行的提示不是错误，保存按钮可用", async () => {
+    ipc.overrides.set("get_name_charset", () => "樱花生存");
+    await loadNameCharset();
+    onTestFinished(async () => {
+      ipc.overrides.set("get_name_charset", () => null);
+      await loadNameCharset();
+    });
+    instances = instances.map((i) => (i.id === ID ? { ...i, name_on_java_path: false } : i));
+    await open("overview");
+    act(() => nav.go({ page: "instance", id: ID, tab: "overview", open: "rename" }));
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="实例名称"]');
+    if (input === null) throw new Error("没有进入改名");
+    typeInto(input, "생존");
+    expect(document.querySelector('[class*="_renameNote_"]')?.textContent).toBe(INSTANCE_NAME_UNREADABLE.note("생"));
+    expect(input.hasAttribute("aria-invalid")).toBe(false);
+    expect(document.querySelector<HTMLButtonElement>(`button[aria-label="${HERO_COPY.saveName}"]`)?.disabled).toBe(false);
+  });
+
   it("改名输入出错：错误挂在输入行上（不进流，叠在标签行的位置），输入行带出错标记；改回合法后标记撤掉", async () => {
     await open("overview");
     const scope = document.querySelector("h1")?.closest("section");
@@ -3407,15 +3478,15 @@ describe("实例详情：概览", () => {
     if (input === null) throw new Error("F2 没有进入改名");
     const renameRow = input.closest('[class*="_renameRow_"]');
     if (renameRow === null) throw new Error("找不到改名输入行");
-    expect(renameRow.hasAttribute("data-invalid")).toBe(false);
+    expect(renameRow.hasAttribute("data-noted")).toBe(false);
     typeInto(input, "创造");
-    expect(renameRow.hasAttribute("data-invalid")).toBe(true);
+    expect(renameRow.hasAttribute("data-noted")).toBe(true);
     const alert = [...renameRow.querySelectorAll('[role="alert"]')].find((el) => el.textContent === "已存在同名实例，请使用其他名称");
     if (alert === undefined) throw new Error("没有改名错误");
     // 错误单行截断，窄的文字列里放不下时悬停看全文
     expect(alert.querySelector('[class*="_ellipsis_"]')?.getAttribute("title")).toBe("已存在同名实例，请使用其他名称");
     typeInto(input, "樱花生存二周目");
-    expect(renameRow.hasAttribute("data-invalid")).toBe(false);
+    expect(renameRow.hasAttribute("data-noted")).toBe(false);
   });
 });
 
@@ -3744,6 +3815,42 @@ describe("实例详情：设置", () => {
     expect(button("保存参数").disabled).toBe(false);
   });
 
+  it("启动前后命令与环境变量：两张卡各自保存、只提交自己那几项，另一张没保存的草稿不被冲掉；变量有问题时指出第几行，保存不可用", async () => {
+    let hooks: LaunchHooksDto = { pre_launch: null, wait_pre_launch: true, post_exit: null, env: [] };
+    ipc.overrides.set("get_launch_hooks", () => hooks);
+    ipc.overrides.set("set_launch_hooks", (args) => {
+      hooks = args.hooks as LaunchHooksDto;
+      return hooks;
+    });
+    await open("settings");
+    expect(text()).toContain("请勿粘贴他人提供、自己不理解的命令");
+    expect(text()).toContain("未能重新连接的游戏退出时不执行");
+    const env = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="环境变量"]');
+    if (env === null) throw new Error("没有环境变量框");
+    typeInto(env, "A=1\npath=C:/x");
+    expect(text()).toContain(`第 2 行的 path 由${APP_NAME}管理，不能在此设置`);
+    expect(button("保存变量").disabled).toBe(true);
+    typeInto(env, "A = 1");
+    expect(button("保存变量").disabled).toBe(false);
+
+    const label = [...document.querySelectorAll("label")].find((l) => l.textContent === "启动前命令");
+    if (label === undefined) throw new Error("没有启动前命令框");
+    const pre = document.getElementById(label.htmlFor);
+    if (!(pre instanceof HTMLInputElement)) throw new Error("启动前命令的标签没有指向输入框");
+    typeInto(pre, "  update-pack.bat ");
+    click(button("保存命令"));
+    await flush();
+    expect(callsOf(ipc, "set_launch_hooks")).toEqual([{ id: ID, hooks: { pre_launch: "update-pack.bat", wait_pre_launch: true, post_exit: null, env: [] } }]);
+    expect(env.value).toBe("A = 1");
+
+    click(button("保存变量"));
+    await flush();
+    expect(callsOf(ipc, "set_launch_hooks")[1]).toEqual({ id: ID, hooks: { pre_launch: "update-pack.bat", wait_pre_launch: true, post_exit: null, env: [{ name: "A", value: "1" }] } });
+    expect(toastTitles()).toEqual(expect.arrayContaining(["命令已保存", "环境变量已保存"]));
+    expect(button("保存命令").disabled).toBe(true);
+    expect(button("保存变量").disabled).toBe(true);
+  });
+
   it("Java 下拉：手动添加的写明来源；不完整的禁用、提示写「不完整」，自动选择也跳过它", async () => {
     ipc.overrides.set("detect_java", () => [
       java("C:/Java/jdk-21/bin/java.exe", 21, { missing_files: ["release", "lib/modules"] }),
@@ -3821,21 +3928,21 @@ describe("实例详情：设置", () => {
     expect(area?.value).toBe("-XX:+UseZGC -XX:+ZGenerational");
   });
 
-  it("整页一个加载门：等待期五张卡照常画骨架占位、只是看不见；本机内存读得慢时 300 ms 后一起显出骨架，读到后一起换成内容", async () => {
+  it("整页一个加载门：等待期七张卡照常画骨架占位、只是看不见；本机内存读得慢时 300 ms 后一起显出骨架，读到后一起换成内容", async () => {
     const advice = deferred<MemoryAdviceDto>();
     ipc.overrides.set("memory_advice", () => advice.promise);
     await open("settings");
     // 加载中的卡体：外层 aria-busy，骨架层是它的直接子项；等待期骨架层带 data-pending（占着尺寸、不可见）
     const layers = () => [...document.querySelectorAll<HTMLElement>('[aria-busy="true"] > [aria-hidden="true"]')];
     const hidden = () => layers().filter((layer) => layer.hasAttribute("data-pending")).length;
-    expect(layers()).toHaveLength(5);
-    expect(hidden()).toBe(5);
+    expect(layers()).toHaveLength(7);
+    expect(hidden()).toBe(7);
     expect(layers().every((layer) => layer.querySelector('[class*="_skeleton_"]') !== null)).toBe(true);
     expect(document.querySelector('textarea[aria-label="JVM 参数"]')).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);
     });
-    expect(layers()).toHaveLength(5);
+    expect(layers()).toHaveLength(7);
     expect(hidden()).toBe(0);
     await act(async () => {
       advice.resolve(memoryAdviceDto({ version_id: ID }));
@@ -3871,13 +3978,23 @@ describe("实例详情：设置", () => {
 
     it.each<[string, Partial<InstanceDto>]>([
       ["原版实例没有加载器可装", { loaders: [] }],
-      ["只有 OptiFine", { loaders: [{ kind: "optifine", version: "1.21.1_HD_U_J1" }] }],
+      ["Forge 上叠着 OptiFine，重装会把它丢掉", { loaders: [{ kind: "forge", version: "52.0.20" }, { kind: "optifine", version: "1.21.1_HD_U_J1" }] }],
       ["Fabric 上叠着 LiteLoader，重装会把它丢掉", { loaders: [{ kind: "fabric", version: "0.16.10" }, { kind: "liteloader", version: "1.12.2" }] }],
     ])("%s：没有这一行，补全照常", async (_name, patch) => {
       patchInstance(patch);
       await open("settings");
       expect(text()).not.toContain("重新安装加载器");
       expect(button("补全").disabled).toBe(false);
+    });
+
+    it("单独安装的 OptiFine 也能重新安装：排的是同一个带 reinstallLoader 的补全任务", async () => {
+      ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+      patchInstance({ loaders: [{ kind: "optifine", version: "1.21.1_HD_U_J1" }] });
+      await open("settings");
+      expect(text()).toContain("重新安装加载器");
+      click(button("重新安装"));
+      await flush();
+      expect(callsOf(ipc, "repair_instance")).toMatchObject([{ id: ID, reinstallLoader: true }]);
     });
 
     it("整合包没导入完：这里只给重新导入，重装加载器补不回缺的 Mod", async () => {
@@ -4330,7 +4447,7 @@ describe("实例详情：崩溃诊断", () => {
 
   it("Java 版本不匹配、本机没有要求的版本：下载 Java N，装好后固定给这个实例", async () => {
     crash = report([{ category: "java_version_mismatch", detail: "has been compiled by a more recent version of the Java Runtime (class file version 66.0)" }], NOW - 60_000);
-    ipc.overrides.set("install_java", () => ({ component: "java-runtime-delta", version: { major: 22, minor: 0, security: 2, build: 9, raw: "22.0.2+9" }, java_executable: "C:/Petal/runtime/22/bin/java.exe" }));
+    ipc.overrides.set("install_java", () => ({ component: "java-runtime-delta", version: { major: 22, minor: 0, security: 2, patch: 0, build: 9, raw: "22.0.2+9" }, java_executable: "C:/Petal/runtime/22/bin/java.exe" }));
     await open("crash");
     expect(text()).toContain("本机未安装 Java 22，下载后此实例固定使用它");
     click(button("下载 Java 22"));
@@ -4343,12 +4460,12 @@ describe("实例详情：崩溃诊断", () => {
     expect(toastTitles()).toContain("Java 22 已就绪");
   });
 
-  it("复制报告路径：写入成功原位换成「已复制」；失败只报一次错，按钮保持原样", async () => {
+  it("复制日志路径：复制的是这一局的会话日志；写入成功原位换成「已复制」；失败只报一次错，按钮保持原样", async () => {
     crash = report([{ category: "out_of_memory" }], NOW - 60_000);
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     await open("crash");
-    click(button("复制报告路径"));
+    click(button("复制日志路径"));
     await flush();
     expect(writeText).toHaveBeenCalledWith(`D:/Games/.minecraft/versions/${ID}/logs/latest.log`);
     expect(button("已复制").getAttribute("aria-label")).toBe("已复制");
@@ -4356,7 +4473,7 @@ describe("实例详情：崩溃诊断", () => {
       vi.advanceTimersByTime(2000);
     });
     writeText.mockImplementation(() => Promise.reject(new Error("剪贴板被占用")));
-    click(button("复制报告路径"));
+    click(button("复制日志路径"));
     await flush();
     expect(toastTitles().filter((t) => t === "复制失败")).toHaveLength(1);
     expect(() => button("已复制")).toThrow();
@@ -4992,17 +5109,37 @@ describe("实例详情：存档备份", () => {
     expect(sessionOf(launcher.state, ID)?.phase).toBe("running");
   }
 
-  it("存档行的更多菜单有三项：备份存档、查看备份、导出存档，平时都能用", async () => {
+  it("存档行的更多菜单：备份存档、查看备份、导出存档、复制存档、重命名、数据包、创建桌面快捷方式，末尾隔开移至回收站，平时都能用", async () => {
     await open("overview");
     click(rowMenu("新世界"));
-    expect(menuItems().map(textOf)).toEqual(["备份存档", "查看备份", "导出存档"]);
+    expect(menuItems().map(textOf)).toEqual(["备份存档", "查看备份", "导出存档", "复制存档", "重命名", "数据包…", "创建桌面快捷方式", "移至回收站"]);
     expect(menuItem("备份存档").querySelector("svg path")?.getAttribute("d")).toBe(ICON_PATHS.archive.s);
-    expect(menuItems().map((el) => el.getAttribute("aria-disabled"))).toEqual([null, null, null]);
+    expect(menuItems().map((el) => el.getAttribute("aria-disabled"))).toEqual([null, null, null, null, null, null, null, null]);
     click(menuItem("备份存档"));
     await flush();
     expect(callsOf(ipc, "backup_world")).toEqual([{ gameDir: "D:/Games/.minecraft", id: ID, world: "w2", taskId: `${launcher.state.tasks[0].id}#1` }]);
     expect(launcher.state.tasks[0]).toMatchObject({ kind: "world_backup", title: "备份「新世界」" });
     expect(toastTitles()).toContain("已开始备份「新世界」");
+  });
+
+  it("创建桌面快捷方式：按存档文件夹名直接进入，快捷方式名写成「实例名 - 存档名」", async () => {
+    ipc.overrides.set("create_desktop_shortcut", () => `C:\\Users\\Player\\Desktop\\${ID} - 新世界.lnk`);
+    await open("overview");
+    click(rowMenu("新世界"));
+    click(menuItem("创建桌面快捷方式"));
+    await flush();
+    expect(callsOf(ipc, "create_desktop_shortcut")).toEqual([{ versionId: ID, quickPlay: { kind: "singleplayer", world_dir_name: "w2" }, name: `${ID} - 新世界` }]);
+    expect(toastTitles()).toContain(`已在桌面创建「${ID} - 新世界」的快捷方式`);
+  });
+
+  it("版本不支持直接进入存档：存档行的「创建桌面快捷方式」禁用，原因与「进入」相同", async () => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, mc_version: "1.12.2", quick_play: { singleplayer: false, multiplayer: true } } : i));
+    await open("overview");
+    click(rowMenu("新世界"));
+    expect(menuItem("创建桌面快捷方式").getAttribute("aria-disabled")).toBe("true");
+    click(menuItem("创建桌面快捷方式"));
+    await flush();
+    expect(callsOf(ipc, "create_desktop_shortcut")).toEqual([]);
   });
 
   it.each([
@@ -5038,6 +5175,131 @@ describe("实例详情：存档备份", () => {
     click(rowMenu("新世界"));
     expect(menuItem("备份存档").getAttribute("aria-disabled")).toBe("true");
     expect(await hoverReason(menuItem("备份存档"))).toBe("「樱花生存」正在重命名，完成后请重试");
+  });
+
+  it("游戏运行中：复制、重命名、移至回收站与导入都禁用，原因写游戏退出后才能管理存档", async () => {
+    await open("overview");
+    await startGame();
+    click(rowMenu("新世界"));
+    for (const label of ["复制存档", "重命名", "移至回收站"]) expect(menuItem(label).getAttribute("aria-disabled"), label).toBe("true");
+    expect(await hoverReason(menuItem("重命名"))).toBe("游戏退出后才能管理存档");
+    expect(await hoverReason(menuItem("复制存档"))).toBe("游戏退出后才能管理存档");
+    click(rowMenu("新世界"));
+    click(button("导入存档"));
+    expect(menuItem("从压缩包导入").getAttribute("aria-disabled")).toBe("true");
+    expect(await hoverReason(menuItem("从文件夹导入"))).toBe("游戏退出后才能管理存档");
+  });
+
+  it("重命名：去掉首尾空白后调用 rename_world，只改显示名；空名不能提交", async () => {
+    ipc.overrides.set("rename_world", () => null);
+    await open("overview");
+    click(rowMenu("新世界"));
+    click(menuItem("重命名"));
+    await flush();
+    const dlg = dialogs().at(-1);
+    if (dlg === undefined) throw new Error("没有重命名弹窗");
+    expect(dlg.querySelector("h2")?.textContent).toBe("重命名存档");
+    const input = dlg.querySelector("input");
+    if (input === null) throw new Error("没有名称输入框");
+    expect(input.value).toBe("新世界");
+    typeInto(input, "   ");
+    expect(button("重命名", dlg).getAttribute("aria-disabled")).toBe("true");
+    expect(dlg.textContent).toContain("请输入存档名称");
+    typeInto(input, "  海岛据点 ");
+    click(button("重命名", dlg));
+    await flush();
+    expect(callsOf(ipc, "rename_world")).toEqual([{ id: ID, world: "w2", name: "海岛据点" }]);
+  });
+
+  it("移至回收站先确认：确认前不调用，确认后调用 trash_world 并提示", async () => {
+    ipc.overrides.set("trash_world", () => null);
+    await open("overview");
+    click(rowMenu("新世界"));
+    click(menuItem("移至回收站"));
+    await flush();
+    const confirm = dialogs().at(-1);
+    if (confirm === undefined) throw new Error("没有确认框");
+    expect(confirm.querySelector("h2")?.textContent).toBe("将「新世界」移至回收站？");
+    expect(confirm.textContent).toContain("需要时可从回收站还原。此存档的备份将保留。");
+    expect(callsOf(ipc, "trash_world")).toHaveLength(0);
+    click(button("移至回收站", confirm));
+    await flush();
+    expect(callsOf(ipc, "trash_world")).toEqual([{ id: ID, world: "w2" }]);
+    expect(toastTitles()).toContain("已将「新世界」移至回收站");
+  });
+
+  it("从压缩包导入：列出包里的存档并默认全选；较新版本存过的给提醒，与已有文件夹重名的提一句；导入入队 import_worlds", async () => {
+    instances = instances.map((i) => (i.id === ID ? { ...i, mc_version: "1.20.1" } : i));
+    vi.mocked(pickFile).mockResolvedValueOnce("D:/下载/maps.zip");
+    ipc.overrides.set("find_importable_worlds", () => [
+      { path: "maps/Sky", folder: "Sky", name: "空岛", mode: "survival", last_played: NOW - DAY, game_version: "1.21.1", size_bytes: 3 * MB },
+      { path: "maps/w1", folder: "w1", name: "跑酷", mode: "adventure", last_played: null, game_version: "1.20.1", size_bytes: MB },
+    ]);
+    ipc.overrides.set("import_worlds", () => new Promise(() => undefined));
+    await open("overview");
+    click(button("导入存档"));
+    click(menuItem("从压缩包导入"));
+    await flush();
+    expect(callsOf(ipc, "find_importable_worlds")).toEqual([{ source: "D:/下载/maps.zip" }]);
+    const dlg = dialogs().at(-1);
+    if (dlg === undefined) throw new Error("没有导入弹窗");
+    expect(dlg.textContent).toContain("来自 maps.zip");
+    expect(dlg.textContent).toContain("已勾选 2/2");
+    expect(dlg.textContent).toContain("「空岛」由 1.21.1 保存，目标实例为 1.20.1。在较旧的版本中打开可能损坏存档。");
+    expect(dlg.textContent).toContain("已有同名的存档文件夹");
+    click(byRole("checkbox", "选择 跑酷"));
+    await flush();
+    expect(dlg.textContent).toContain("已勾选 1/2");
+    expect(dlg.textContent).not.toContain("已有同名的存档文件夹");
+    click(button("导入", dlg));
+    await flush();
+    expect(callsOf(ipc, "import_worlds")).toEqual([{ gameDir: "D:/Games/.minecraft", id: ID, source: "D:/下载/maps.zip", worlds: ["maps/Sky"], taskId: `${launcher.state.tasks[0].id}#1` }]);
+    expect(launcher.state.tasks[0]).toMatchObject({ kind: "world_import", title: "导入存档「空岛」" });
+  });
+
+  it("导入时什么都没勾：导入键带原因禁用", async () => {
+    vi.mocked(pickFile).mockResolvedValueOnce("D:/下载/maps.zip");
+    ipc.overrides.set("find_importable_worlds", () => [
+      { path: "a", folder: "a", name: "甲", mode: null, last_played: null, game_version: null, size_bytes: MB },
+      { path: "b", folder: "b", name: "乙", mode: null, last_played: null, game_version: null, size_bytes: MB },
+    ]);
+    await open("overview");
+    click(button("导入存档"));
+    click(menuItem("从压缩包导入"));
+    await flush();
+    const dlg = dialogs().at(-1);
+    if (dlg === undefined) throw new Error("没有导入弹窗");
+    click(byRole("checkbox", "全选"));
+    expect(dlg.textContent).toContain("已勾选 0/2");
+    expect(await hoverReason(button("导入", dlg))).toBe("请至少勾选一个存档");
+  });
+
+  it("复制存档：默认只勾当前行、复制到本实例；换成别的实例后入队 copy_worlds", async () => {
+    ipc.overrides.set("copy_worlds", () => new Promise(() => undefined));
+    await open("overview");
+    click(rowMenu("新世界"));
+    click(menuItem("复制存档"));
+    await flush();
+    const dlg = dialogs().at(-1);
+    if (dlg === undefined) throw new Error("没有复制弹窗");
+    expect(dlg.textContent).toContain("已勾选 1/2");
+    const target = dlg.querySelector<HTMLElement>('[role="combobox"]');
+    if (target === null) throw new Error("没有目标下拉");
+    expect(textOf(target)).toContain("樱花生存（此实例）");
+    click(target);
+    await flush();
+    const other = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => textOf(o).startsWith("创造"));
+    if (other === undefined) throw new Error("目标下拉里没有「创造」");
+    click(other);
+    await flush();
+    // 两个实例都不隔离：复制进的是同一个存档文件夹，按复制到本实例说重名，另说两者共用存档
+    expect(dlg.textContent).toContain("「创造」与此实例均未开启版本隔离，共用同一个存档文件夹。复制的存档将同时出现在两个实例中。");
+    expect(dlg.textContent).toContain("复制的存档将在名称后加序号，不覆盖原存档。");
+    expect(dlg.textContent).not.toContain("目标实例中已有同名的存档文件夹");
+    click(button("复制", dlg));
+    await flush();
+    expect(callsOf(ipc, "copy_worlds")).toEqual([{ gameDir: "D:/Games/.minecraft", id: ID, worlds: ["w2"], target: "创造", taskId: `${launcher.state.tasks[0].id}#1` }]);
+    expect(launcher.state.tasks[0]).toMatchObject({ kind: "world_copy", title: "复制「新世界」", detail: "「樱花生存」 → 「创造」" });
   });
 
   it("备份列表：按时间倒序列出，自动与手动各带 Tag，写大小、时刻与改名前的存档名；副标题写份数与总量", async () => {
@@ -5381,5 +5643,213 @@ describe("实例详情：存档备份", () => {
     await flush();
     expect(dialog().textContent).toContain("此实例没有存档。");
     expect(dialog().textContent).not.toContain("份备份");
+  });
+
+  describe("存档里的数据包", () => {
+    let packs: WorldDataPacksDto;
+    beforeEach(() => {
+      packs = {
+        recorded: true,
+        packs: [
+          { file_name: "a.zip", is_dir: false, size_bytes: 1024, modified_at: null, enabled: true, meta: { kind: "read", description: "更多的树" }, icon: null },
+          { file_name: "b.zip", is_dir: false, size_bytes: 2048, modified_at: null, enabled: false, meta: { kind: "read", description: null }, icon: null },
+          { file_name: "坏的", is_dir: true, size_bytes: 0, modified_at: null, enabled: true, meta: { kind: "missing" }, icon: null },
+        ],
+      };
+      ipc.overrides.set("list_data_packs", () => packs);
+      ipc.overrides.set("set_data_pack_enabled", (args) => {
+        packs = { ...packs, packs: packs.packs.map((p) => (p.file_name === args.fileName ? { ...p, enabled: args.enabled === true } : p)) };
+        return null;
+      });
+      ipc.overrides.set("trash_data_pack", (args) => {
+        packs = { ...packs, packs: packs.packs.filter((p) => p.file_name !== args.fileName) };
+        return null;
+      });
+    });
+
+    const packsDialog = () => {
+      const found = dialogs().find((d) => d.querySelector("h2")?.textContent === "「新世界」的数据包");
+      if (found === undefined) throw new Error("数据包弹窗没有打开");
+      return found;
+    };
+    const packRows = () => [...packsDialog().querySelectorAll("li:not([inert])")];
+
+    async function openPacks() {
+      await open("overview");
+      click(rowMenu("新世界"));
+      click(menuItem("数据包…"));
+      await flush();
+    }
+
+    it("列出包里的说明，游戏不会加载的写原因；启停写进存档后列表重读，移至回收站后那一行退场", async () => {
+      await openPacks();
+      expect(packsDialog().textContent).toContain("3 个 · 共 3.0 KB");
+      expect(packRows().map(textOf)).toEqual([expect.stringContaining("更多的树"), expect.stringContaining("2.0 KB"), expect.stringContaining("缺少 pack.mcmeta")]);
+
+      click(byRole("switch", "停用 a.zip"));
+      await flush();
+      expect(callsOf(ipc, "set_data_pack_enabled")).toEqual([{ id: ID, world: "w2", fileName: "a.zip", enabled: false }]);
+      expect(byRole("switch", "启用 a.zip").getAttribute("aria-checked")).toBe("false");
+
+      click(button("将 b.zip 移至回收站"));
+      await flush();
+      expect(callsOf(ipc, "trash_data_pack")).toEqual([{ id: ID, world: "w2", fileName: "b.zip" }]);
+      expect(toastTitles()).toContain("已将 b.zip 移至回收站");
+      expect(packRows()).toHaveLength(2);
+    });
+
+    it("游戏运行中：启停、移除与添加都禁用并写明原因，点了不发命令", async () => {
+      await open("overview");
+      await startGame();
+      click(rowMenu("新世界"));
+      click(menuItem("数据包…"));
+      await flush();
+      const toggle = byRole("switch", "停用 a.zip");
+      expect(await hoverReason(toggle)).toBe("游戏正在运行，退出后才能更改数据包");
+      expect(await hoverReason(button("添加数据包"))).toBe("游戏正在运行，退出后才能更改数据包");
+      click(toggle);
+      click(button("将 b.zip 移至回收站"));
+      await flush();
+      expect(callsOf(ipc, "set_data_pack_enabled")).toEqual([]);
+      expect(callsOf(ipc, "trash_data_pack")).toEqual([]);
+    });
+
+    it("存档没记着启用状态时说明原因，不给启停开关", async () => {
+      packs = { ...packs, recorded: false };
+      await openPacks();
+      expect(packsDialog().textContent).toContain("此存档尚未记录数据包的启用状态");
+      expect(packsDialog().querySelector('[role="switch"]')).toBeNull();
+    });
+
+    it("检查更新：有新版本的包带「更新」，点了排一个装进这个存档的安装任务", async () => {
+      const version = (id: string, number: string) => ({
+        version_id: id,
+        project_id: "trees",
+        platform: "modrinth" as const,
+        name: number,
+        version_number: number,
+        release_channel: "release" as const,
+        game_versions: ["1.21.1"],
+        loaders: ["minecraft"],
+        file_name: `a-${number}.zip`,
+        file_size: 1024,
+        sha1: null,
+        download_url: null,
+        date_published: "2026-10-01T00:00:00Z",
+        dependencies: [],
+      });
+      ipc.overrides.set("check_data_pack_updates", () => [
+        { file_name: "a.zip", platform: "modrinth", project_id: "trees", title: "更多的树", current: version("v1", "1.0"), latest: version("v2", "2.0") },
+      ]);
+      ipc.overrides.set("install_resource", () => new Promise(() => undefined));
+      await openPacks();
+      click(button("检查更新"));
+      await flush();
+      expect(packRows()[0].textContent).toContain("可更新到 2.0");
+      click(button("更新 a.zip"));
+      await flush();
+      expect(launcher.state.tasks.map((t) => t.spec.args)).toEqual([
+        expect.objectContaining({ versionId: ID, resourceType: "data_pack", world: "w2", platform: "modrinth", projectId: "trees", fileVersionId: "v2" }),
+      ]);
+      // 新版本可能与旧文件同名，装好后还是这一行：排上任务就不再标「可更新」
+      expect(packRows()[0].textContent).not.toContain("可更新到 2.0");
+      expect(packsDialog().querySelector('[aria-label="更新 a.zip"]')).toBeNull();
+    });
+
+    it("从本地添加：一次选中的几个文件一起交给后端，逐个通知", async () => {
+      ipc.overrides.set("add_data_packs", (args) => (args.paths as string[]).map((p) => p.split("/").at(-1)));
+      vi.mocked(pickFiles).mockClear();
+      vi.mocked(pickFiles).mockResolvedValueOnce(["D:/下载/Terralith.zip", "D:/下载/Incendium.zip"]);
+      await openPacks();
+      click(button("添加数据包"));
+      await flush();
+      expect(vi.mocked(pickFiles).mock.calls).toEqual([[{ title: "选择数据包", filter: { name: "数据包（*.zip）", extensions: ["zip"] } }]]);
+      expect(callsOf(ipc, "add_data_packs")).toEqual([{ id: ID, world: "w2", paths: ["D:/下载/Terralith.zip", "D:/下载/Incendium.zip"] }]);
+      expect(toastTitles()).toEqual(expect.arrayContaining(["已添加数据包 Terralith.zip", "已添加数据包 Incendium.zip"]));
+    });
+  });
+
+  describe("拖进窗口的文件放进实例", () => {
+    /** 外壳认出种类后带着请求进页（见 shell 的 placeLocalFiles）。 */
+    async function place(request: PlaceRequest, tab: InstanceTab = "overview") {
+      await open(tab);
+      act(() => nav.replace({ page: "instance", id: ID, tab, place: request }));
+      await flush();
+    }
+    const placeDialog = () => {
+      const found = dialogs().at(-1);
+      if (found === undefined) throw new Error("放进实例的弹窗没有打开");
+      return found;
+    };
+    const combos = (dlg: HTMLElement) => [...dlg.querySelectorAll<HTMLElement>('[role="combobox"]')];
+    const choose = async (combo: HTMLElement, name: string) => {
+      click(combo);
+      await flush();
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => textOf(o).startsWith(name));
+      if (option === undefined) throw new Error(`下拉里没有「${name}」`);
+      click(option);
+      await flush();
+    };
+
+    it("存档：导入存档弹窗默认放进本实例，接手后路由里不再带请求；改放进别的实例后按那个实例导入", async () => {
+      ipc.overrides.set("find_importable_worlds", () => [{ path: "Sky", folder: "Sky", name: "空岛", mode: "survival", last_played: null, game_version: null, size_bytes: MB }]);
+      ipc.overrides.set("import_worlds", () => new Promise(() => undefined));
+      await place({ kind: "world", file: "D:/下载/Skyblock.zip" });
+      expect(nav.route).toEqual({ page: "instance", id: ID, tab: "overview" });
+      const dlg = placeDialog();
+      expect(dlg.querySelector("h2")?.textContent).toBe("导入存档");
+      expect(dlg.textContent).toContain("来自 Skyblock.zip");
+      expect(combos(dlg).map(textOf)).toEqual([expect.stringContaining("樱花生存（此实例）")]);
+      expect(callsOf(ipc, "find_importable_worlds")).toEqual([{ source: "D:/下载/Skyblock.zip" }]);
+
+      await choose(combos(dlg)[0], "创造");
+      click(button("导入", dlg));
+      await flush();
+      expect(callsOf(ipc, "import_worlds")).toEqual([expect.objectContaining({ id: "创造", source: "D:/下载/Skyblock.zip", worlds: ["Sky"] })]);
+    });
+
+    it("资源包与光影：列出文件与种类，添加交给本地添加", async () => {
+      ipc.overrides.set("add_local_packs", (args) => (args.paths as string[]).map((source) => ({ status: "ok", source, file_name: source.split("/").at(-1), kind: "resource_pack" })));
+      await place(
+        {
+          kind: "packs",
+          files: [
+            { path: "D:/下载/Faithful.zip", kind: "resource_pack" },
+            { path: "D:/下载/BSL.zip", kind: "shader" },
+          ],
+        },
+        "resources",
+      );
+      const dlg = placeDialog();
+      expect(dlg.querySelector("h2")?.textContent).toBe("添加资源包与光影");
+      expect([...dlg.querySelectorAll("li")].map(textOf)).toEqual(["Faithful.zip资源包", "BSL.zip光影"]);
+      click(button("添加", dlg));
+      await flush();
+      expect(callsOf(ipc, "add_local_packs")).toEqual([{ id: ID, paths: ["D:/下载/Faithful.zip", "D:/下载/BSL.zip"] }]);
+      expect(dialogs()).toHaveLength(0);
+    });
+
+    it("数据包：默认放进最近游玩的存档，换了存档后放进所选的存档", async () => {
+      ipc.overrides.set("add_data_packs", () => ["Terralith.zip"]);
+      await place({ kind: "data_packs", files: ["D:/下载/Terralith.zip"] });
+      const dlg = placeDialog();
+      expect(dlg.querySelector("h2")?.textContent).toBe("添加数据包");
+      expect(dlg.textContent).toContain("将添加数据包「Terralith.zip」。");
+      expect(combos(dlg).map(textOf)).toEqual([expect.stringContaining("樱花生存（此实例）"), expect.stringContaining("新世界")]);
+
+      await choose(combos(dlg)[1], "旧世界");
+      click(button("添加", dlg));
+      await flush();
+      expect(callsOf(ipc, "add_data_packs")).toEqual([{ id: ID, world: "w1", paths: ["D:/下载/Terralith.zip"] }]);
+      expect(toastTitles()).toContain("已添加数据包 Terralith.zip");
+    });
+
+    it("数据包：实例里还没有存档时说明，不能添加", async () => {
+      ipc.overrides.set("list_instance_content", () => ({ ...contentDto(), worlds: [] }));
+      await place({ kind: "data_packs", files: ["D:/下载/Terralith.zip"] });
+      const dlg = placeDialog();
+      expect(dlg.textContent).toContain("此实例暂无存档。数据包需要放入存档。");
+      expect(await hoverReason(button("添加", dlg))).toBe("此实例暂无存档");
+    });
   });
 });

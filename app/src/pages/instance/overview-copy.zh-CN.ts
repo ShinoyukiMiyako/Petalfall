@@ -35,9 +35,14 @@ export const HERO_COPY = {
   /** 整合包的就地更新与回滚借安装中的占用，标签按任务换说法。 */
   updating: (pct: string) => `更新中 ${pct}`,
   rollingBack: (pct: string) => `回滚中 ${pct}`,
+  /** 安装、更新、回滚或升级的下载在下载任务页或下载快览里暂停着，不分是哪一种任务。 */
+  paused: (pct: string) => `已暂停 ${pct}`,
   installingQueued: "等待安装",
-  /** 后端报告实例在备份、恢复或导出存档（游戏退出后的自动备份也算）。 */
-  backingUp: "正在备份存档…",
+  /**
+   * 后端报告实例的存档正被占着：备份、恢复、导出（游戏退出后的自动备份也算），以及导入、复制存档与切换隔离时带走存档。
+   * 前端分不清是哪一种，所以不说具体动作。
+   */
+  backingUp: "正在处理存档…",
   /** 实例正在移到别的游戏目录，排着的移动任务也算。 */
   moving: "正在移动到其他游戏目录…",
   /** 实例正在被复制，排着的复制任务也算。 */
@@ -122,6 +127,11 @@ export const LOCK_REASON = {
     placeholder: "新建的实例尚未安装完成，完成后才能升级",
     broken: "实例文件不完整，修复后才能升级",
   },
+  /** 为原版实例安装加载器：底下是升级任务，同样两种，说的是安装加载器。 */
+  addLoader: {
+    placeholder: "新建的实例尚未安装完成，完成后才能安装加载器",
+    broken: "实例文件不完整，修复后才能安装加载器",
+  },
   /**
    * 后端说补全修不好的损坏实例：导出、移动与进入存档的 broken 那句都承诺修复后就能做，对它兑现不了，改为写明后端给的原因。
    * 原因原样接在末尾，它可能已带句末标点或跟着一句提示，不改写也不补句号。版本 JSON 读不出来的不用它：文件可能完好，直接用后端原因。
@@ -199,14 +209,19 @@ export const EXPORT_COPY = {
     config: "配置文件（config）",
     defaultconfigs: "默认配置（defaultconfigs）",
     kubejs: "KubeJS 脚本（kubejs）",
+    scripts: "CraftTweaker 脚本（scripts）",
+    datapacks: "全局数据包（datapacks）",
     resourcepacks: "资源包（resourcepacks）",
     shaderpacks: "光影（shaderpacks）",
+    tacz: "TaCZ 枪包（tacz）",
     options: "游戏选项（options.txt）",
     saves: "存档（saves）",
   },
   savesHint: "只有地图类整合包需要，体积可能很大",
   missingFolder: "实例中不存在此文件夹",
   missingOptions: "实例中不存在 options.txt",
+  /** TaCZ 自己会建 tacz 文件夹并写入默认枪包，只说文件夹不存在不对；只有直接放着的 zip 会打包。 */
+  missingGunPacks: "实例中不存在 zip 格式的枪包",
   none: "无",
   fileStat: (files: number, bytes: number) => `${files} 个文件 · ${formatBytes(bytes)}`,
   disabledMods: (count: number) => `包含已停用的 ${count} 个 Mod`,
@@ -332,7 +347,7 @@ export const OVERVIEW_COPY = {
   modsPartial: (total: number, shown: number) => `共 ${total} 个 · 此处展示 ${shown} 个代表`,
   modsCount: (total: number) => `共 ${total} 个`,
   manage: "管理",
-  vanillaPeek: "原版实例不加载 Mod。如需安装 Sodium、JEI 等 Mod，请新建 Fabric 或 NeoForge 实例。",
+  vanillaPeek: "原版实例不加载 Mod。如需安装 Sodium、JEI 等 Mod，请为此实例安装加载器。",
   newInstance: "新建实例",
   noModsPeek: "尚未安装任何 Mod。",
   findMods: "去发现查找 Mod",
@@ -348,10 +363,12 @@ export const OVERVIEW_COPY = {
   shaderSub: "光影 · 需要 Iris 或 OptiFine",
   shaderVanilla: "原版无法加载光影",
   shaderHint: "可在发现页安装光影",
+  shaderInstalled: (count: number) => `已添加 ${count} 个光影，均未启用`,
   shaderActive: "已启用",
   noResourcePack: "未添加资源包",
   vanillaTextures: "使用原版材质",
-  packOrder: (order: number) => `资源包 · 加载顺序 ${order}`,
+  /** 启用的资源包按优先级从上往下排，与「资源」标签一致，不另写序号。 */
+  packEnabled: "资源包 · 已启用",
   packInactive: "资源包 · 未启用",
   packsFoot: (loader: LoaderKind, mc: string) => `${LOADER_NAME[loader]} ${mc} 的资源可在发现页按版本筛选。`,
   packsError: "无法读取资源包与光影",
@@ -418,4 +435,94 @@ export const WORLD_BACKUP_COPY = {
   emptyBody: "游戏退出时将自动备份游玩过的存档，也可立即备份一份。",
   /** 不会自动备份（开关关着，或落樱那时已经关了）：只剩手动这一条路。 */
   emptyBodyManual: "可立即备份一份。",
+} as const;
+
+/** 存档的导入、复制、重命名与移到回收站。 */
+export const WORLD_OPS_COPY = {
+  importMenu: "导入存档",
+  importArchive: "从压缩包导入",
+  importFolder: "从文件夹导入",
+  copy: "复制存档",
+  rename: "重命名",
+  trash: "移至回收站",
+  /** 启动中或游戏中：导入、复制、重命名与移到回收站都要等游戏退出。 */
+  runningManage: "游戏退出后才能管理存档",
+
+  importTitle: "导入存档",
+  /** 副标题：选中的压缩包或文件夹的名称。 */
+  importSource: (name: string) => `来自 ${name}`,
+  /** 拖进窗口的存档可以改放进别的实例：实例下拉的标签。 */
+  importTarget: "导入到",
+  scanning: "正在查找存档…",
+  /** 来源里只有一个存档时不列勾选表，写一句要导入的是哪个。 */
+  importOne: (name: string, size: string) => `将导入存档「${name}」（${size}）。`,
+  importConfirm: "导入",
+  /** 后端就位时给重名的文件夹加序号；只在勾选的真与已有存档重名、或勾选的几个彼此同名时提一句。 */
+  numberedOnCollision: "已有同名的存档文件夹，导入的存档将在名称后加序号，不覆盖已有存档。",
+  copyNumberedOnCollision: "目标实例中已有同名的存档文件夹，复制的存档将在名称后加序号，不覆盖已有存档。",
+  nonePicked: "请至少勾选一个存档",
+  scanningReason: "正在查找存档",
+  scanFailedReason: "无法读取所选的压缩包或文件夹",
+  retry: "重试",
+  cancel: "取消",
+
+  copyTitle: "复制存档",
+  copySubtitle: (instance: string) => `从「${instance}」复制`,
+  copyTarget: "复制到",
+  /** 目标下拉里的本实例。 */
+  thisInstance: (instance: string) => `${instance}（此实例）`,
+  copyConfirm: "复制",
+  /** 复制进同一个存档文件夹（本实例，或与本实例共用存档的实例）：勾选的存档本身就在目标里，一定重名。 */
+  copySameSavesNumbered: "复制的存档将在名称后加序号，不覆盖原存档。",
+  /** 目标与本实例都不隔离：复制进的就是同一个存档文件夹。 */
+  sharedSaves: (target: string) => `「${target}」与此实例均未开启版本隔离，共用同一个存档文件夹。复制的存档将同时出现在两个实例中。`,
+
+  /** 存档由比目标实例更新的游戏版本保存过：只有一个时点名，几个时写个数。 */
+  newerOne: (world: string, saved: string, version: string) => `「${world}」由 ${saved} 保存，目标实例为 ${version}。在较旧的版本中打开可能损坏存档。`,
+  newerSome: (count: number, version: string) => `勾选的存档中有 ${count} 个由比 ${version} 更新的版本保存。在较旧的版本中打开可能损坏存档。`,
+
+  renameTitle: "重命名存档",
+  renameLabel: "存档名称",
+  renameHint: "只更改游戏中显示的名称，存档文件夹名不变。",
+  renameConfirm: "重命名",
+  nameEmpty: "请输入存档名称",
+  nameTooLong: (max: number) => `存档名称最多 ${max} 个字符`,
+  nameControlChar: "存档名称中不能包含换行等控制字符",
+} as const;
+
+/** 存档行菜单的「数据包…」与数据包弹窗。名称、说明与图标取自包里的 pack.mcmeta 与 pack.png。 */
+export const DATA_PACK_COPY = {
+  menu: "数据包…",
+  modalTitle: (world: string) => `「${world}」的数据包`,
+  modalSubtitle: (count: number, bytes: number) => `${count} 个 · 共 ${formatBytes(bytes)}`,
+  modalSubtitleEmpty: "暂无数据包",
+  loadError: "无法读取数据包",
+  retry: "重试",
+  emptyTitle: "暂无数据包",
+  emptyBody: "可在发现页安装数据包，也可从本地添加 .zip 文件。",
+  /** 存档没被 1.13 及以后的游戏打开过，level.dat 里没有启用状态。 */
+  unrecorded: "此存档尚未记录数据包的启用状态，暂时无法启用或停用。请先在游戏中进入一次此存档。",
+  folderPack: "文件夹",
+  metaMissing: "缺少 pack.mcmeta，游戏不会加载此数据包",
+  metaUnreadable: (reason: string) => `无法解析 pack.mcmeta，游戏不会加载此数据包：${reason}`,
+  updateTo: (version: string) => `可更新到 ${version}`,
+  update: "更新",
+  updateLabel: (name: string) => `更新 ${name}`,
+  toggleLabel: (name: string, enabled: boolean) => (enabled ? `停用 ${name}` : `启用 ${name}`),
+  trashLabel: (name: string) => `将 ${name} 移至回收站`,
+  openFolder: "打开数据包文件夹",
+  add: "添加数据包",
+  checkUpdates: "检查更新",
+  noUpdates: "暂无可更新的数据包",
+  /** 开着的游戏会按内存里的状态重写 level.dat，改了也留不住。 */
+  running: "游戏正在运行，退出后才能更改数据包",
+  added: (name: string) => `已添加数据包 ${name}`,
+  trashed: (name: string) => `已将 ${name} 移至回收站`,
+  error: {
+    add: "无法添加数据包",
+    trash: "无法移除数据包",
+    toggle: "无法更改数据包的启用状态",
+    check: "无法检查数据包更新",
+    update: "无法更新数据包",
+  },
 } as const;

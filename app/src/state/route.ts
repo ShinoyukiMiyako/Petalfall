@@ -3,10 +3,11 @@
 // 页面组件的 props 也要用到它，而页面只能从外壳引入 useShell / useNav / useRunner。
 
 import type { InstanceSummary } from "../domain/adapt";
+import type { PlaceRequest } from "../domain/local-files";
 import type { Platform } from "../domain/types";
 
 /** extensions（插件的面板）只在插件系统开着、有可运行的插件声明了面板时出现在标签条上。 */
-export const INSTANCE_TABS = ["overview", "mods", "settings", "logs", "crash", "extensions"] as const;
+export const INSTANCE_TABS = ["overview", "mods", "resources", "settings", "logs", "crash", "extensions"] as const;
 export type InstanceTab = (typeof INSTANCE_TABS)[number];
 
 /** plugins 只在含插件系统的构建（预览版与本机构建）里列出。 */
@@ -38,10 +39,15 @@ export type Route =
       id: string;
       tab: InstanceTab;
       /**
-       * 进页后直接打开整合包卡的更新记录（整合包更新、回滚完成通知的「查看」）。页面接手后用 replace 去掉它，
-       * 后退、前进不会再次打开。
+       * 进页后直接做的事：modpack-history 打开整合包卡的更新记录（整合包更新、回滚完成通知的「查看」），rename 在头图就地改名
+       * （启动失败的「重命名实例」）。页面接手后用 replace 去掉它，后退、前进不会再次打开。
        */
-      open?: "modpack-history";
+      open?: "modpack-history" | "rename";
+      /**
+       * 进页后打开「放进哪个实例」的弹窗，默认放进本实例：拖进窗口的、或导入整合包时选到的存档、资源包与光影、数据包。
+       * 每次都是新对象；页面接手后用 replace 去掉它，后退、前进不会再次打开。
+       */
+      place?: PlaceRequest;
     }
   | {
       page: "discover";
@@ -124,7 +130,7 @@ export function sameRoute(a: Route, b: Route): boolean {
     case "library":
       return b.page === "library" && a.subscribe === b.subscribe;
     case "instance":
-      return b.page === "instance" && a.id === b.id && a.tab === b.tab && a.open === b.open;
+      return b.page === "instance" && a.id === b.id && a.tab === b.tab && a.open === b.open && a.place === b.place;
     case "discover":
       return (
         b.page === "discover" &&

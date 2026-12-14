@@ -19,9 +19,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use petalfall_instance::{DiscoveredVersion, discover_versions};
+use petalfall_instance::{DiscoveredVersion, RESTORE_SUFFIX, discover_versions};
 use petalfall_modplatform::{
-    ModLoader, ModVersionInfo, Platform, ResourceType, parse_loader_name, scan_mods_dir_cached,
+    ForgeDescriptor, ModLoader, ModVersionInfo, Platform, ResourceType, parse_loader_name,
 };
 use petalfall_version::identify_mc_version;
 use serde::Serialize;
@@ -32,7 +32,7 @@ use crate::deps::project_gone;
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::instances::hide_base_versions;
-use crate::modfs::{bounded_map, ledger_key, local_concurrency, try_exists};
+use crate::modfs::{bounded_map, ledger_key, local_concurrency};
 use crate::mods::scan_installed;
 use crate::modversions::sort_by_published_desc;
 
@@ -125,10 +125,13 @@ pub struct InstanceMatch {
     pub compatibility: Compatibility,
     /// 该实例下最合适的版本（无可用版本时为 `None`）。
     pub best_version: Option<ModVersionInfo>,
-    /// 该工程已装在此实例里时给出已装的那份（据卷宗与磁盘 join）。
+    /// 该工程已装在此实例里时给出已装的那份（据卷宗与磁盘 join）。数据包是 `world_copies` 的第一份。
     pub installed: Option<InstalledCopy>,
+    /// 只在数据包的矩阵里给出：各存档里认出的那一份，按存档文件夹名排序，哪个存档都没装时为空。数据包按存档生效，
+    /// 装没装、要不要更新都要逐个存档看。其他资源类型为 `None`。
+    pub world_copies: Option<Vec<InstalledCopy>>,
     /// 只在光影的矩阵里给出：实例能不能加载光影（版本带着 OptiFine，或启用着
-    /// [`SHADER_LOADER_MOD_IDS`] 里的 Mod）；其他资源类型为 `None`。
+    /// [`SHADER_LOADER_MOD_IDS`] 里的 Mod，或装着 Forge、mods 里启用着 OptiFine）；其他资源类型为 `None`。
     pub shader_loader: Option<bool>,
     /// 只在 Modrinth 上 Mod 的矩阵里给出：原生构建一份都用不上、实例能经 Sinytra Connector 跑这个工程的
     /// Fabric 构建时，经桥接要装的那一份（见 [`crate::connector`]）。判定（`state`、`compatibility`）仍按原生
@@ -148,6 +151,9 @@ pub struct BridgeMatch {
 /// 能加载光影包的 Mod 的 mod_id：Iris（Fabric、Quilt，以及 NeoForge 上的官方版）、Oculus（Iris 的 Forge 移植）、
 /// OptiFabric（让 Fabric 加载 OptiFine）。
 pub const SHADER_LOADER_MOD_IDS: [&str; 3] = ["iris", "oculus", "optifabric"];
+
+/// OptiFine 的 jar 里 mods.toml 写的 mod_id。
+const OPTIFINE_MOD_ID: &str = "optifine";
 
 /// 实例里一个已装 Mod 的平台来源。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -185,6 +191,9 @@ const NEOFORGE_RUNS_FORGE: BorrowedLoader = BorrowedLoader {
 /// NeoForge 还能加载 Forge Mod 的唯一一代 MC 版本。NeoForge 从 Forge 47.1 分出来，1.20.1 上与同版本的 Forge
 /// 二进制兼容；从 20.2 起两边分道，之后的 NeoForge 不认 Forge 的 jar。
 const NEOFORGE_RUNS_FORGE_ON: &str = "1.20.1";
+
+/// NeoForge 仍读 `mods.toml` 的各代 MC 版本，从它的第一代 1.20.1 列起。1.20.5 起只读 `neoforge.mods.toml`。
+const NEOFORGE_READS_MODS_TOML_ON: [&str; 4] = ["1.20.1", "1.20.2", "1.20.3", "1.20.4"];
 
 impl BorrowedLoader {
     /// 版本号去掉这一对加载器字样后的各段。
@@ -598,6 +607,9 @@ fn tier(state: MatchState) -> u8 {
 ///
 /// 全部版本都对不上时取「最新那个版本的原因」作为该实例的说明：玩家最可能去试的就是最新版，
 /// 拿一个陈年旧版的失败原因去解释当前状况只会误导。
+///
+/// 平台标明是别种资源的版本不算候选：同一工程下常有几种并存（数据包工程另发 Mod 版本，资源包与数据包各发一份），
+/// 资源包、光影、数据包只判 MC 版本，不先分开就会挑中另一种资源的文件。
 fn pick_best(
     resource_type: ResourceType,
     versions: &[ModVersionInfo],
@@ -611,7 +623,11 @@ fn pick_best(
         .iter()
         .filter_map(|name| parse_loader_name(name))
         .collect();
-    let mut ordered: Vec<&ModVersionInfo> = versions.iter().collect();
+    let candidates: Vec<&ModVersionInfo> = versions
+        .iter()
+        .filter(|version| version.fits_kind(resource_type))
+        .collect();
+    let mut ordered = candidates.clone();
     prefer_own_builds(
         &mut ordered,
         &runnable_loaders(&kinds, instance_mc_version).borrowed,
@@ -646,7 +662,7 @@ fn pick_best(
             // 每个版本的原因只说它自己。工程在这个 MC 版本上一个文件都没有时，最新版的「需要某加载器」
             // 是误导：换了加载器也没得装。
             let reason = match instance_mc_version {
-                Some(mc) if !covers_game_version(versions, mc) => {
+                Some(mc) if !covers_game_version(&candidates, mc) => {
                     CompatReason::GameVersionMismatch {
                         mc_version: mc.to_owned(),
                     }
@@ -666,7 +682,7 @@ fn pick_best(
 }
 
 /// 工程是否可能有这个 MC 版本的文件。平台没标 MC 版本的算可能：不知道不等于没有。
-fn covers_game_version(versions: &[ModVersionInfo], mc: &str) -> bool {
+fn covers_game_version(versions: &[&ModVersionInfo], mc: &str) -> bool {
     versions
         .iter()
         .any(|v| v.game_versions.is_empty() || v.game_versions.iter().any(|g| g == mc))
@@ -788,6 +804,30 @@ pub(crate) fn instance_mod_loaders(version: &DiscoveredVersion) -> RunnableLoade
     runnable_loaders(&installed, instance_mc_version(version).as_deref())
 }
 
+/// 装着这些加载器、基于这个 MC 版本的实例读 jar 里的哪一份 Forge 系描述文件。
+pub(crate) fn forge_descriptor(loaders: &[String], mc_version: Option<&str>) -> ForgeDescriptor {
+    let installed = |kind| {
+        loaders
+            .iter()
+            .any(|name| parse_loader_name(name) == Some(kind))
+    };
+    let neoforge_reads_mods_toml =
+        mc_version.is_some_and(|mc| NEOFORGE_READS_MODS_TOML_ON.contains(&mc));
+    if installed(ModLoader::Forge) || installed(ModLoader::NeoForge) && neoforge_reads_mods_toml {
+        ForgeDescriptor::ModsToml
+    } else {
+        ForgeDescriptor::NeoForgeModsToml
+    }
+}
+
+/// [`forge_descriptor`] 对一个已装版本的结论。
+pub(crate) fn instance_forge_descriptor(version: &DiscoveredVersion) -> ForgeDescriptor {
+    forge_descriptor(
+        &instance_loaders(version),
+        instance_mc_version(version).as_deref(),
+    )
+}
+
 /// 按 MC 版本补拉 CurseForge 文件页时同时在途的请求数：实例用到的 MC 版本可能有十来种，
 /// 一起发会撞上平台限流，逐个发又让玩家多等好几个网络来回。
 const CURSEFORGE_PAGE_FETCHES: usize = 4;
@@ -882,6 +922,14 @@ impl Petalfall {
         } else {
             versions.clone()
         };
+        // 平台标明是别种资源的版本，与挑版本同一口径排除：不拿来认盘上的文件，也不算作能用的原生构建。
+        let known: Arc<Vec<ModVersionInfo>> = Arc::new(
+            known
+                .iter()
+                .filter(|version| version.fits_kind(resource_type))
+                .cloned()
+                .collect(),
+        );
         let petalfall = self.clone();
         let project = project_id.to_owned();
 
@@ -922,7 +970,7 @@ impl Petalfall {
                 } else {
                     None
                 };
-                let installed = petalfall
+                let (installed, world_copies) = petalfall
                     .installed_copy_of(discovered, platform, &project, resource_type, &known)
                     .await?;
                 let state = match (&installed, &compatibility) {
@@ -939,6 +987,7 @@ impl Petalfall {
                     compatibility,
                     best_version,
                     installed,
+                    world_copies,
                     shader_loader,
                     bridge,
                 })
@@ -952,6 +1001,60 @@ impl Petalfall {
                 .then_with(|| a.version_id.cmp(&b.version_id))
         });
         Ok(matches)
+    }
+
+    /// 换掉实例 `version_id` 里的旧资源包、光影、数据包之前要知道的：工程的版本列表，与共用工作目录 `working_dir` 的别的
+    /// 实例。
+    pub(crate) async fn pack_surroundings(
+        &self,
+        platform: Platform,
+        project_id: &str,
+        version_id: &str,
+        working_dir: &Path,
+    ) -> Result<PackSurroundings> {
+        let mut scan = discover_versions(self.game_dir()).await?;
+        hide_base_versions(self.game_dir(), &mut scan).await;
+        let mut mc_versions = BTreeSet::new();
+        let mut sharing = BTreeSet::new();
+        for discovered in &scan.versions {
+            let Some(mc_version) = instance_mc_version(discovered) else {
+                continue;
+            };
+            if !discovered.id.eq_ignore_ascii_case(version_id)
+                && self.instance_dirs(discovered).await?.working_dir == working_dir
+            {
+                sharing.insert(mc_version.clone());
+            }
+            mc_versions.insert(mc_version);
+        }
+        Ok(PackSurroundings {
+            versions: self
+                .match_candidates(platform, project_id, &mc_versions)
+                .await?,
+            sharing,
+        })
+    }
+
+    /// 实例下某工程最合适的版本，与不指定版本时落位矩阵对这个实例的结论同一口径。第一项是挑选时用的版本列表，发布时间
+    /// 倒序。
+    pub(crate) async fn best_for_instance(
+        &self,
+        discovered: &DiscoveredVersion,
+        platform: Platform,
+        project_id: &str,
+        resource_type: ResourceType,
+    ) -> Result<(Vec<ModVersionInfo>, Compatibility, Option<ModVersionInfo>)> {
+        let mc_version = instance_mc_version(discovered);
+        let versions = self
+            .match_candidates(platform, project_id, &mc_version.iter().cloned().collect())
+            .await?;
+        let (compatibility, best) = pick_best(
+            resource_type,
+            &versions,
+            mc_version.as_deref(),
+            &instance_loaders(discovered),
+        );
+        Ok((versions, compatibility, best))
     }
 
     /// 落位矩阵的候选版本，发布时间倒序。
@@ -1009,11 +1112,13 @@ impl Petalfall {
             .any(|installed| installed.enabled && is_connector(installed)))
     }
 
-    /// 该工程是否已装在这个实例里，按资源类型去游戏读取它的位置找：Mod 在卷宗与 mods 目录，
-    /// 资源包在 `resourcepacks/`，光影在 `shaderpacks/`，数据包在任一存档的 `datapacks/`。
-    /// `known` 是该工程的版本列表（发布时间倒序），资源包这类没有卷宗的靠它认出盘上的文件。
     /// 实例能不能加载光影：版本 JSON 带着 OptiFine，或 mods 目录里启用着能加载光影的 Mod。按 mod_id 认、不按平台
     /// 项目认，从 CurseForge 装的、手动放进来的、整合包自带的都算；Forge 上装的是 Oculus 而不是 Iris。
+    ///
+    /// Forge 实例的 mods 里还可能放着 OptiFine 本身（与 Forge 一起安装的、手动放进去的），Forge 会加载它。1.20.1 这类
+    /// 新版的 jar 带着 mod_id 为 `optifine` 的 mods.toml；1.12.2 这类老版没有描述文件，只能读 jar 里 OptiFine 自己写的
+    /// 版本号认。Fabric 实例读同一个 jar 也会读出这个 mod_id，但 Fabric 不加载它，所以它不进 [`SHADER_LOADER_MOD_IDS`]，
+    /// 只在 Forge 上算。
     async fn has_shader_loader(
         &self,
         discovered: &DiscoveredVersion,
@@ -1023,15 +1128,41 @@ impl Petalfall {
             return Ok(true);
         }
         let dirs = self.instance_dirs(discovered).await?;
-        Ok(scan_installed(&dirs).await?.iter().any(|installed| {
+        let installed = scan_installed(&dirs).await?;
+        if installed.iter().any(|installed| {
             installed.enabled
                 && installed
                     .metadata
                     .as_ref()
                     .is_some_and(|meta| SHADER_LOADER_MOD_IDS.contains(&meta.mod_id.as_str()))
-        }))
+        }) {
+            return Ok(true);
+        }
+        if !loaders.iter().any(|loader| loader == "forge") {
+            return Ok(false);
+        }
+        for jar in installed.iter().filter(|installed| installed.enabled) {
+            match &jar.metadata {
+                Some(meta) if meta.mod_id == OPTIFINE_MOD_ID => return Ok(true),
+                Some(_) => continue,
+                None => {}
+            }
+            match petalfall_install::optifine::jar_version(&jar.path).await {
+                Ok(Some(_)) => return Ok(true),
+                Ok(None) => {}
+                // 打不开成 zip 的文件 Forge 同样加载不了，不是 OptiFine；读盘出错照常冒泡。
+                Err(petalfall_install::Error::Zip { source, .. })
+                    if !matches!(source, zip::result::ZipError::Io(_)) => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Ok(false)
     }
 
+    /// 该工程是否已装在这个实例里，按资源类型去游戏读取它的位置找：Mod 在卷宗与 mods 目录，
+    /// 资源包在 `resourcepacks/`，光影在 `shaderpacks/`，数据包在各个存档的 `datapacks/`。
+    /// `known` 是该工程的版本列表（发布时间倒序），资源包这类没有卷宗的靠它认出盘上的文件。
+    /// 两项依次是 [`InstanceMatch::installed`] 与 [`InstanceMatch::world_copies`]。
     async fn installed_copy_of(
         &self,
         discovered: DiscoveredVersion,
@@ -1039,18 +1170,20 @@ impl Petalfall {
         project_id: &str,
         resource_type: ResourceType,
         known: &[ModVersionInfo],
-    ) -> Result<Option<InstalledCopy>> {
+    ) -> Result<(Option<InstalledCopy>, Option<Vec<InstalledCopy>>)> {
         let sub = match resource_type {
             ResourceType::Mod => {
-                return self
+                let installed = self
                     .installed_mod_of(discovered, platform, project_id)
-                    .await;
+                    .await?;
+                return Ok((installed, None));
             }
             ResourceType::ResourcePack => "resourcepacks",
             ResourceType::Shader => "shaderpacks",
             ResourceType::DataPack => {
                 let working = self.instance_dirs(&discovered).await?.working_dir;
-                return find_data_pack(&working.join("saves"), known).await;
+                let copies = find_data_packs(&working.join("saves"), known).await?;
+                return Ok((copies.first().cloned(), Some(copies)));
             }
             ResourceType::Modpack | ResourceType::Plugin => {
                 return Err(CoreError::InvalidResourceTarget(format!(
@@ -1059,9 +1192,10 @@ impl Petalfall {
             }
         };
         let working = self.instance_dirs(&discovered).await?.working_dir;
-        Ok(find_pack_in(&working.join(sub), known)
+        let installed = find_pack_in(&working.join(sub), known)
             .await?
-            .map(|version| InstalledCopy::of_version(version, None)))
+            .map(|version| InstalledCopy::of_version(version, None));
+        Ok((installed, None))
     }
 
     /// Mod 是否已装在这个实例里：卷宗给身份，磁盘给存在性，两者都成立才算装了。
@@ -1092,11 +1226,7 @@ impl Petalfall {
             return Ok(None);
         }
 
-        let dirs = self.instance_dirs(&discovered).await?;
-        if !try_exists(&dirs.mods_dir).await? {
-            return Ok(None);
-        }
-        let on_disk = scan_mods_dir_cached(&dirs.mods_dir, Some(&dirs.metadata_cache)).await?;
+        let on_disk = scan_installed(&self.instance_dirs(&discovered).await?).await?;
         let present: HashSet<&str> = on_disk
             .iter()
             .map(|installed| ledger_key(&installed.file_name))
@@ -1184,12 +1314,46 @@ async fn mod_file_keys(mods_dir: &Path) -> Result<HashSet<String>> {
 ///
 /// 没有卷宗，只能拿平台给的文件名比对：同名且大小对得上才算（同名的别家文件、解压开的同名目录都不是它）。
 /// 几个版本共用同一个文件名与大小时再算 sha1 分辨，都对不上就不认。玩家改过名的文件认不出来，按没装处理。
-/// 换版本时旧文件没删、几个版本同时在目录里的，认 `known` 里排在最前（发布最新）的那个：目录项的先后
-/// 随文件系统而变，拿它决定会把装着最新版的实例报成旧版。
+/// 几个版本同时在目录里的，认 `known` 里排在最前（发布最新）的那个：目录项的先后随文件系统而变，拿它决定会把
+/// 装着最新版的实例报成旧版。
 async fn find_pack_in<'v>(
     dir: &Path,
     known: &'v [ModVersionInfo],
 ) -> Result<Option<&'v ModVersionInfo>> {
+    Ok(recognize_packs(dir, known).await?.into_iter().next())
+}
+
+/// 见 [`Petalfall::pack_surroundings`]。
+pub(crate) struct PackSurroundings {
+    /// 认盘上的文件是哪个版本用的版本列表，发布时间倒序；与落位矩阵取的是同一份，多半命中版本列表缓存。
+    pub versions: Vec<ModVersionInfo>,
+    /// 共用工作目录的别的实例的 MC 版本；认不出的不列。
+    pub sharing: BTreeSet<String>,
+}
+
+impl PackSurroundings {
+    /// 共用目录的别的实例还要用 `old`：它支持那个实例的 MC 版本，而要装的 `new_version_id` 不支持（不在列表里时当作不
+    /// 支持）。原版实例默认共用一个目录，不少工程按 MC 版本分文件，这时几份并排放着各用各的，不是旧版本。
+    pub fn needed_elsewhere(&self, old: &ModVersionInfo, new_version_id: &str) -> bool {
+        let new = self
+            .versions
+            .iter()
+            .find(|version| version.version_id == new_version_id);
+        let supports = |version: &ModVersionInfo, mc_version: &str| {
+            classify_game_version(version, Some(mc_version)) == Compatibility::Match
+        };
+        self.sharing.iter().any(|mc_version| {
+            supports(old, mc_version) && !new.is_some_and(|new| supports(new, mc_version))
+        })
+    }
+}
+
+/// 一个资源目录里认得出的该工程的全部版本，按 `known` 的先后；认法见 [`find_pack_in`]。盘上的文件名就是版本的
+/// `file_name`。更新时换掉哪个旧文件也靠它认。
+pub(crate) async fn recognize_packs<'v>(
+    dir: &Path,
+    known: &'v [ModVersionInfo],
+) -> Result<Vec<&'v ModVersionInfo>> {
     let io = |source| -> CoreError {
         petalfall_base::Error::Io {
             path: dir.to_owned(),
@@ -1199,10 +1363,10 @@ async fn find_pack_in<'v>(
     };
     let mut entries = match tokio::fs::read_dir(dir).await {
         Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => return Err(io(source)),
     };
-    let mut newest: Option<usize> = None;
+    let mut recognized = Vec::new();
     while let Some(entry) = entries.next_entry().await.map_err(io)? {
         let name = entry.file_name();
         // 平台给的文件名都是 UTF-8，转不过来的一定不是它。
@@ -1234,16 +1398,16 @@ async fn find_pack_in<'v>(
                 })
             }
         };
-        if let Some(hit) = hit {
-            newest = Some(newest.map_or(hit, |best| best.min(hit)));
-        }
+        recognized.extend(hit);
     }
-    Ok(newest.map(|i| &known[i]))
+    recognized.sort_unstable();
+    Ok(recognized.into_iter().map(|i| &known[i]).collect())
 }
 
-/// 数据包按存档生效：任一存档的 `datapacks/` 里有它即算已装，结果带上是哪个存档。几个存档都有时
-/// 取目录名排在最前的那个，同一份盘面每次给出同一个答案。
-async fn find_data_pack(saves: &Path, known: &[ModVersionInfo]) -> Result<Option<InstalledCopy>> {
+/// 数据包按存档生效：逐个存档认 `datapacks/` 里装着哪个版本，每个装着的存档一份，按存档目录名排序，同一份盘面每次给出
+/// 同一个答案。恢复备份、导入存档时解出的暂存目录（以 [`RESTORE_SUFFIX`] 结尾）不是存档，与存档列表同一口径跳过：
+/// 安装面板只能往存档列表里的存档装，认出这里的一份会让实例判成已装、却说不出装在哪个存档。
+async fn find_data_packs(saves: &Path, known: &[ModVersionInfo]) -> Result<Vec<InstalledCopy>> {
     let io = |source| -> CoreError {
         petalfall_base::Error::Io {
             path: saves.to_owned(),
@@ -1253,7 +1417,7 @@ async fn find_data_pack(saves: &Path, known: &[ModVersionInfo]) -> Result<Option
     };
     let mut entries = match tokio::fs::read_dir(saves).await {
         Ok(entries) => entries,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(source) => return Err(io(source)),
     };
     let mut worlds = Vec::new();
@@ -1262,18 +1426,22 @@ async fn find_data_pack(saves: &Path, known: &[ModVersionInfo]) -> Result<Option
         let Ok(world) = entry.file_name().into_string() else {
             continue;
         };
+        if world.ends_with(RESTORE_SUFFIX) {
+            continue;
+        }
         if entry.metadata().await.map_err(io)?.is_dir() {
             worlds.push(world);
         }
     }
     worlds.sort();
+    let mut copies = Vec::new();
     for world in worlds {
         let datapacks = saves.join(&world).join("datapacks");
         if let Some(version) = find_pack_in(&datapacks, known).await? {
-            return Ok(Some(InstalledCopy::of_version(version, Some(world))));
+            copies.push(InstalledCopy::of_version(version, Some(world)));
         }
     }
-    Ok(None)
+    Ok(copies)
 }
 
 #[cfg(test)]
@@ -1298,6 +1466,7 @@ mod tests {
             release_channel: ReleaseChannel::Release,
             game_versions: game_versions.iter().map(|v| (*v).to_owned()).collect(),
             loaders: loaders.to_vec(),
+            kinds: Vec::new(),
             file_name: "sodium.jar".to_owned(),
             file_size: Some(204_800),
             sha1: Some("aabbcc".to_owned()),
@@ -1470,6 +1639,27 @@ mod tests {
                 borrowed: Vec::new(),
             }
         );
+    }
+
+    #[test]
+    fn neoforge_reads_mods_toml_until_1_20_4() {
+        use ForgeDescriptor::*;
+        for (loaders, mc, expected) in [
+            (&["forge"][..], Some("1.20.1"), ModsToml),
+            (&["forge", "optifine"], Some("1.21.1"), ModsToml),
+            (&["neoforge"], Some("1.20.1"), ModsToml),
+            (&["neoforge"], Some("1.20.4"), ModsToml),
+            (&["neoforge"], Some("1.20.6"), NeoForgeModsToml),
+            (&["neoforge"], Some("1.21.1"), NeoForgeModsToml),
+            (&["neoforge"], None, NeoForgeModsToml),
+            (&["fabric"], Some("1.20.1"), NeoForgeModsToml),
+        ] {
+            assert_eq!(
+                forge_descriptor(&names(loaders), mc),
+                expected,
+                "{loaders:?} {mc:?}"
+            );
+        }
     }
 
     #[test]
@@ -1648,6 +1838,7 @@ mod tests {
                 version_number: None,
                 world: None,
             }),
+            world_copies: None,
             shader_loader: None,
             bridge: None,
         };
@@ -2464,6 +2655,42 @@ mod tests {
         let (compat, best) = pick_best(ResourceType::Shader, &versions, Some("1.20.1"), &[]);
         assert_eq!(compat, Compatibility::Match);
         assert_eq!(best.unwrap().version_id, "fits");
+    }
+
+    /// 同一工程下平台标明是别种资源的版本不是候选：数据包不挑更新的资源包版本，反过来也一样；只有别种资源的版本时
+    /// 没有可装的。没标种类的（CurseForge）照常算。
+    #[test]
+    fn pick_best_skips_versions_tagged_as_another_kind() {
+        let tagged = |id: &str, year: u16, kinds: &[ResourceType]| ModVersionInfo {
+            kinds: kinds.to_vec(),
+            ..dated(id, year, &[], &["1.20.1"])
+        };
+        let versions = vec![
+            tagged("resource-pack", 2026, &[ResourceType::ResourcePack]),
+            tagged("data-pack", 2025, &[ResourceType::DataPack]),
+            tagged("mod", 2024, &[ResourceType::Mod]),
+        ];
+        let best_of = |resource_type| {
+            let (compat, best) = pick_best(resource_type, &versions, Some("1.20.1"), &[]);
+            (compat, best.map(|version| version.version_id))
+        };
+        assert_eq!(
+            best_of(ResourceType::DataPack),
+            (Compatibility::Match, Some("data-pack".to_owned()))
+        );
+        assert_eq!(
+            best_of(ResourceType::ResourcePack),
+            (Compatibility::Match, Some("resource-pack".to_owned()))
+        );
+        assert_eq!(
+            best_of(ResourceType::Shader),
+            (mismatch(CompatReason::NoVersions), None)
+        );
+
+        let untagged = vec![dated("untagged", 2026, &[], &["1.20.1"])];
+        let (compat, best) = pick_best(ResourceType::DataPack, &untagged, Some("1.20.1"), &[]);
+        assert_eq!(compat, Compatibility::Match);
+        assert_eq!(best.unwrap().version_id, "untagged");
     }
 
     #[test]
@@ -3431,19 +3658,76 @@ mod tests {
         assert_eq!(state_of(&shaders, "a-old").state, MatchState::Compatible);
     }
 
+    /// 同一工程既发资源包又发数据包时，资源包的矩阵按 Modrinth 版本上的种类标记只看资源包版本：更新的数据包版本
+    /// 不是它的最佳版本，装着的资源包认得出、判为最新。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn resource_pack_matrix_ignores_data_pack_versions_of_the_same_project() {
+        let server = MockServer::start().await;
+        mount_project(
+            &server,
+            "tweaks",
+            serde_json::json!([
+                pack_version(
+                    "dp2",
+                    "tweaks",
+                    "2026-03-01T00:00:00Z",
+                    "datapack",
+                    "tweaks-2.zip",
+                    "22",
+                    2
+                ),
+                pack_version(
+                    "rp1",
+                    "tweaks",
+                    "2026-01-01T00:00:00Z",
+                    "minecraft",
+                    "tweaks-1.zip",
+                    "11",
+                    1
+                ),
+            ]),
+        )
+        .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path().to_path_buf();
+        put_instance(&mc, "packs", "1.20.1", FABRIC_LIB).await;
+        put_file(mc.join("versions/packs/resourcepacks/tweaks-1.zip"), b"r").await;
+
+        let matches = isolated(&mc, server.uri())
+            .match_instances(
+                Platform::Modrinth,
+                "tweaks",
+                ResourceType::ResourcePack,
+                None,
+            )
+            .await
+            .unwrap();
+        let packs = state_of(&matches, "packs");
+        assert_eq!(packs.state, MatchState::Installed);
+        assert_eq!(packs.installed.as_ref().unwrap().version_id, "rp1");
+        assert_eq!(packs.best_version.as_ref().unwrap().version_id, "rp1");
+    }
+
     /// 在 `path` 落一个只含一份描述文件的 jar。
     fn put_descriptor_jar(path: &std::path::Path, descriptor: &str, content: &str) {
+        put_jar(path, &[(descriptor, content.as_bytes())]);
+    }
+
+    fn put_jar(path: &std::path::Path, entries: &[(&str, &[u8])]) {
         use std::io::Write;
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
-        zip.start_file(descriptor, zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(content.as_bytes()).unwrap();
+        for (name, content) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(content).unwrap();
+        }
         zip.finish().unwrap();
     }
 
     /// 光影的矩阵按 mod_id 认能加载光影的 Mod：Forge 上的 Oculus、Fabric 上的 Iris、版本里的 OptiFine 都算，
-    /// 停用的不算，没有卷宗也照样认；别的资源类型不给这一项。
+    /// 停用的不算，没有卷宗也照样认；Forge 的 mods 里放着的 OptiFine 新版按 mods.toml 的 mod_id、老版按 jar 里的版本号认，
+    /// Fabric 不加载它，不算；mods 里打不开的 jar 不影响判定。别的资源类型不给这一项。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn shader_matrix_recognises_shader_loaders_by_mod_id() {
         let server = MockServer::start().await;
@@ -3475,7 +3759,43 @@ mod tests {
             "optifine:OptiFine:1.20.1_HD_U_I6",
         )
         .await;
+        put_instance(&mc, "forge-optifine", "1.20.1", FORGE_LIB).await;
+        put_instance(&mc, "fabric-optifine", "1.20.1", FABRIC_LIB).await;
+        put_instance(
+            &mc,
+            "forge-optifine-legacy",
+            "1.12.2",
+            "net.minecraftforge:forge:1.12.2-14.23.5.2860",
+        )
+        .await;
         let mods = |id: &str| mc.join("versions").join(id).join("mods");
+        // 照真实的 OptiFine_1.20.1_HD_U_I6.jar：带一份 mod_id 为 optifine 的 mods.toml，版本号写在 Config 类的常量池里。
+        let optifine_toml = b"modLoader=\"javafml\"
+loaderVersion=\"[14,)\"
+license=\"All rights reserved\"
+[[mods]]
+modId=\"optifine\"
+version=\"1.0.0\"
+displayName=\"OptiFine\"
+";
+        for id in ["forge-optifine", "fabric-optifine"] {
+            put_jar(
+                &mods(id).join("OptiFine_1.20.1_HD_U_I6.jar"),
+                &[
+                    ("META-INF/mods.toml", optifine_toml),
+                    (
+                        "notch/net/optifine/Config.class",
+                        b"\x01\x00\x17OptiFine_1.20.1_HD_U_I6\x01",
+                    ),
+                ],
+            );
+        }
+        // 1.12.2 的 OptiFine 没有描述文件，只有根上的 Config 类。
+        put_jar(
+            &mods("forge-optifine-legacy").join("OptiFine_1.12.2_HD_U_G5.jar"),
+            &[("Config.class", b"\x01\x00\x17OptiFine_1.12.2_HD_U_G5\x01")],
+        );
+        put_file(mods("forge-plain").join("broken.jar"), b"not a zip").await;
         put_descriptor_jar(
             &mods("forge-oculus").join("oculus-mc1.20.1-1.8.0.jar"),
             "META-INF/mods.toml",
@@ -3526,6 +3846,9 @@ version=\"15.0.0\"
             ("fabric-iris-off", false),
             ("forge-plain", false),
             ("optifine", true),
+            ("forge-optifine", true),
+            ("forge-optifine-legacy", true),
+            ("fabric-optifine", false),
         ] {
             assert_eq!(state_of(&shaders, id).shader_loader, Some(expected), "{id}");
         }
@@ -3697,11 +4020,10 @@ version=\"15.0.0\"
         )
         .await;
         put_instance(&mc, "e-fabric", "1.20.1", FABRIC_LIB).await;
+        // Connector 的 1.20.1 版外层没有描述文件，内嵌的 Mod 只写在 MANIFEST 里。
+        let module = tmp.path().join("module.jar");
         put_descriptor_jar(
-            &mc.join("versions")
-                .join("b-forge-connector")
-                .join("mods")
-                .join("connector-1.0.0-beta.49+1.20.1.jar"),
+            &module,
             "META-INF/mods.toml",
             "modLoader=\"javafml\"
 loaderVersion=\"[47,)\"
@@ -3710,6 +4032,19 @@ license=\"MIT\"
 modId=\"connectormod\"
 version=\"1.0.0-beta.49+1.20.1\"
 ",
+        );
+        put_jar(
+            &mc.join("versions")
+                .join("b-forge-connector")
+                .join("mods")
+                .join("Connector-1.0.0-beta.49+1.20.1.jar"),
+            &[
+                (
+                    "META-INF/MANIFEST.MF",
+                    b"Manifest-Version: 1.0\r\nEmbedded-Dependencies-Mod: META-INF/jarjar/mod.jar\r\n",
+                ),
+                ("META-INF/jarjar/mod.jar", &std::fs::read(&module).unwrap()),
+            ],
         );
 
         let petalfall = isolated(&mc, server.uri());
@@ -3863,7 +4198,7 @@ version=\"1.0.0-beta.49+1.20.1\"
         );
     }
 
-    /// 同一工程的几个版本同时留在目录里（换版本时旧文件没删）：认最新发布的那份，与目录项的先后无关；
+    /// 同一工程的几个版本同时留在目录里（早先的落樱更新时不换掉旧文件，玩家也可能自己放着几份）：认最新发布的那份，与目录项的先后无关；
     /// 否则装着最新版也会被报成旧版，前端据此给出一个点了也没用的「可更新」。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn several_installed_versions_resolve_to_the_newest_published() {
@@ -3903,9 +4238,10 @@ version=\"1.0.0-beta.49+1.20.1\"
         );
     }
 
-    /// 数据包装在存档里：任一存档的 datapacks 有它即算已装。
+    /// 数据包装在存档里：逐个存档认出装着的那一份，任一存档有它实例即判已装。恢复与导入留下的暂存目录不是存档，
+    /// 里面的那一份不算。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn data_packs_are_found_in_any_world() {
+    async fn data_packs_are_found_in_every_world() {
         let server = MockServer::start().await;
         mount_project(
             &server,
@@ -3924,7 +4260,7 @@ version=\"1.0.0-beta.49+1.20.1\"
 
         let tmp = tempfile::tempdir().unwrap();
         let mc = tmp.path().to_path_buf();
-        for id in ["in-world", "other-pack", "no-saves"] {
+        for id in ["in-world", "other-pack", "no-saves", "restoring"] {
             put_instance(&mc, id, "1.20.1", FABRIC_LIB).await;
         }
         let saves = |id: &str| mc.join("versions").join(id).join("saves");
@@ -3946,6 +4282,16 @@ version=\"1.0.0-beta.49+1.20.1\"
             b"ttttttt",
         )
         .await;
+        put_file(
+            saves("in-world").join(format!("Delta{RESTORE_SUFFIX}/datapacks/Terralith_2.5.zip")),
+            b"ttttttt",
+        )
+        .await;
+        put_file(
+            saves("restoring").join(format!("Alpha{RESTORE_SUFFIX}/datapacks/Terralith_2.5.zip")),
+            b"ttttttt",
+        )
+        .await;
 
         let matches = isolated(&mc, server.uri())
             .match_instances(
@@ -3956,25 +4302,30 @@ version=\"1.0.0-beta.49+1.20.1\"
             )
             .await
             .unwrap();
-        assert_eq!(state_of(&matches, "in-world").state, MatchState::Installed);
-        // Beta 与 Gamma 都有：取目录名排在前面的 Beta，Alpha 没有 datapacks 目录不影响。
+        let copy = |world: &str| InstalledCopy {
+            file_name: "Terralith_2.5.zip".to_owned(),
+            version_id: "t1".to_owned(),
+            version_number: Some("v-t1".to_owned()),
+            world: Some(world.to_owned()),
+        };
+        let in_world = state_of(&matches, "in-world");
+        assert_eq!(in_world.state, MatchState::Installed);
+        // Beta 与 Gamma 都有，按目录名排；Alpha 没有 datapacks 目录不影响。
         assert_eq!(
-            state_of(&matches, "in-world").installed,
-            Some(InstalledCopy {
-                file_name: "Terralith_2.5.zip".to_owned(),
-                version_id: "t1".to_owned(),
-                version_number: Some("v-t1".to_owned()),
-                world: Some("Beta".to_owned()),
-            })
+            in_world.world_copies,
+            Some(vec![copy("Beta"), copy("Gamma")])
         );
-        assert_eq!(
-            state_of(&matches, "other-pack").state,
-            MatchState::Compatible
-        );
+        assert_eq!(in_world.installed, Some(copy("Beta")));
+        let other = state_of(&matches, "other-pack");
+        assert_eq!(other.state, MatchState::Compatible);
+        assert_eq!(other.world_copies, Some(Vec::new()));
         assert_eq!(state_of(&matches, "no-saves").state, MatchState::Compatible);
+        let restoring = state_of(&matches, "restoring");
+        assert_eq!(restoring.state, MatchState::Compatible);
+        assert_eq!(restoring.world_copies, Some(Vec::new()));
 
-        let json = serde_json::to_value(state_of(&matches, "in-world")).unwrap();
-        assert_eq!(json["installed"]["world"], "Beta");
+        let json = serde_json::to_value(in_world).unwrap();
+        assert_eq!(json["world_copies"][1]["world"], "Gamma");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

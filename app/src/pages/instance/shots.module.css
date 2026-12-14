@@ -1,0 +1,258 @@
+/* ---------------------------------------------------------------- 缩略图 */
+
+/* 概览卡里的一行缩略图：列数由组件按卡片内宽给出 */
+.row {
+  display: grid;
+  gap: var(--sk-space-8);
+}
+
+/* 缩略图是按钮：悬停叠一层浅色，按下与图块一样缩一点，聚焦给焦点环 */
+.tile {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--sk-r-sm);
+  background: transparent;
+  cursor: pointer;
+  transition: transform var(--sk-spring-tap-dur) var(--sk-spring-tap);
+}
+
+.tile::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: transparent;
+  pointer-events: none;
+  transition: background-color var(--sk-dur-hover) var(--sk-ease);
+}
+
+.tile:hover::after {
+  background: var(--sk-fill-hover);
+}
+
+.tile:active {
+  transform: scale(0.97);
+}
+
+.tile:focus-visible {
+  outline: none;
+  box-shadow: var(--sk-focus);
+}
+
+.thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--sk-bg-2);
+  color: var(--sk-text-3);
+}
+
+/* 已加载：内描边叠在图上，浅色截图与卡片底色分得开 */
+.thumb[data-view="image"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--sk-line);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  animation: reveal var(--sk-dur-reveal) var(--sk-ease-out);
+}
+
+/* 减少动画：只留不超过 200ms 的淡入。组件等这条动画结束才撤掉下面的光带，所以不能去掉 */
+:global([data-sk-reduced]) .canvas {
+  animation: reveal var(--sk-dur-in) var(--sk-ease-out);
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+  }
+}
+
+/* 取图中的光带用骨架本身，铺满这一格；图淡入期间垫在图下面，淡完由组件撤掉 */
+.shimmer {
+  position: absolute;
+  inset: 0;
+}
+
+/* ---------------------------------------------------------------- 截图窗口 */
+
+/* 截图多，打开就取满高（窗口内容区减四周留白），网格与大图之间切换时框不变 */
+.modal {
+  height: 100%;
+}
+
+.gridLoadable {
+  height: 100%;
+}
+
+/* 网格自己滚动：虚拟列表要拿到滚动容器。右内边距少给一个滚动条的宽度，与带内边距的弹窗主体一致 */
+.gridScroller {
+  box-sizing: border-box;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: 0 calc(var(--sk-space-24) - var(--sk-scrollbar-size)) var(--sk-space-20) var(--sk-space-24);
+}
+
+.gridInner {
+  position: relative;
+  width: 100%;
+}
+
+.gridRow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+}
+
+/* 日期标题一行的高度由组件按 DAY_ROW 给出，字贴着下沿，离下面的缩略图 10 */
+.dayRow {
+  box-sizing: border-box;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sk-space-8);
+  height: 100%;
+  padding-bottom: var(--sk-space-10);
+}
+
+.dayLabel {
+  margin: 0;
+  color: var(--sk-text);
+  font-size: var(--sk-fs-body);
+  font-weight: var(--sk-w-title);
+  line-height: var(--sk-lh-body);
+}
+
+.dayCount {
+  color: var(--sk-text-3);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.tilesRow {
+  display: flex;
+  gap: var(--sk-space-8);
+}
+
+.skeletonTiles {
+  display: grid;
+  gap: var(--sk-space-8);
+}
+
+.gridTile {
+  position: relative;
+  flex: none;
+  border-radius: var(--sk-r-sm);
+}
+
+.gridTile .tile,
+.gridTile .thumb {
+  height: 100%;
+}
+
+/* 选中：强调色描边，与复选框一起表明选中，不只靠颜色 */
+.gridTile[data-selected] .tile {
+  outline: 2px solid var(--sk-accent);
+  outline-offset: 2px;
+}
+
+/* 复选框平时藏着，悬停、键盘聚焦到这一格，或已经在多选时才显出来 */
+.check {
+  position: absolute;
+  top: var(--sk-space-8);
+  left: var(--sk-space-8);
+  opacity: 0;
+  transition: opacity var(--sk-dur-hover) var(--sk-ease);
+}
+
+.gridTile:hover .check,
+.gridTile:focus-within .check,
+.gridInner[data-selecting] .check {
+  opacity: 1;
+}
+
+.batchCount {
+  color: var(--sk-text);
+  font-size: var(--sk-fs-small);
+  font-weight: var(--sk-w-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------------------------------------------------------- 大图 */
+
+/* 左右各留出翻页按钮的位置，大图在中间的舞台里按原图比例完整显示。
+ * 查看区接住焦点只为听左右方向键，与弹窗面板一样不画聚焦环 */
+.viewer {
+  position: relative;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0 var(--sk-space-64) var(--sk-space-20);
+  outline: none;
+}
+
+.stage {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.full {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--sk-r-sm);
+  background: var(--sk-bg-2);
+}
+
+.fullLayer {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fullFailed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sk-space-8);
+  color: var(--sk-text-3);
+  font-size: var(--sk-fs-small);
+}
+
+.navPrevious,
+.navNext {
+  position: absolute;
+  top: 0;
+  bottom: var(--sk-space-20);
+  display: flex;
+  align-items: center;
+}
+
+.navPrevious {
+  left: var(--sk-space-14);
+}
+
+.navNext {
+  right: var(--sk-space-14);
+}

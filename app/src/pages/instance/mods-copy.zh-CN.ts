@@ -50,7 +50,7 @@ export const MODS_COPY = {
   offlineCheck: "无法检查更新：当前离线",
 
   vanillaTitle: "原版实例不加载 Mod",
-  vanillaBody: (name: string) => `「${name}」未安装加载器。如需安装 Mod，请新建带 Fabric、Quilt 或 NeoForge 的实例。原版存档可复制到新实例中继续游玩。`,
+  vanillaBody: (name: string) => `「${name}」未安装加载器。如需安装 Mod，请为此实例安装加载器，现有存档可继续游玩。`,
   vanillaAction: "新建实例",
   emptyTitle: "尚未安装 Mod",
   emptyBody: "请在发现页选择 Mod，安装时选择此实例。前置将自动一并安装。",
@@ -68,7 +68,8 @@ export const MODS_COPY = {
   removeBroughtIn: (names: readonly string[]) => `由此 Mod 带入的前置 ${names.join("、")} 将保留。如不再需要，可单独移除。`,
   removeConfirm: "移除",
 
-  ignoredFilter: "不检查更新",
+  /** 忽略更新的与锁在当前版本上的都算：两种都不会报出新版本，行上的标签仍各写各的。 */
+  silencedFilter: "不提示更新",
   colInstalled: "安装时间",
   newTag: "新增",
   ignoredTag: "不检查更新",
@@ -77,6 +78,13 @@ export const MODS_COPY = {
   ignoreUpdates: "忽略此 Mod 的更新",
   restoreUpdates: "恢复检查更新",
   localNoUpdates: "本地文件不参与更新检查",
+  viewDetails: "查看详情",
+  localNoDetails: "未能识别此文件的来源，无法打开详情",
+  switchVersion: "更换版本…",
+  localNoVersions: "未能识别此文件的来源，无法更换版本",
+  switchUpdating: "此 Mod 正在更新，完成后才能更换版本",
+  lockVersion: "锁定当前版本",
+  unlockVersion: "取消锁定",
   selectAll: "选择列出的全部 Mod",
   selectRow: (name: string) => `选择 ${name}`,
 
@@ -85,11 +93,15 @@ export const MODS_COPY = {
   batchDisable: "停用",
   batchUpdate: "更新",
   batchRemove: "移除",
+  batchLock: "锁定版本",
+  batchUnlock: "取消锁定",
   clearSelection: "取消选择",
   batchAllEnabled: "选中的 Mod 都已启用",
   batchAllDisabled: "选中的 Mod 都已停用",
   batchNoUpdates: "选中的 Mod 暂无可用更新",
   batchAllUpdating: "选中的 Mod 都已在更新",
+  batchNoneLockable: "选中的 Mod 都已锁定版本或不检查更新",
+  batchNoneLocked: "选中的 Mod 都未锁定版本",
   batchRemoveTitle: (count: number) => `移除 ${count} 个 Mod？`,
   batchRemoveBody: (count: number, size: number) => `选中的 ${count} 个文件（共 ${formatBytes(size)}）将移至回收站，需要时可从回收站还原。`,
   batchRemoveDependents: (names: readonly string[]) => `${names.join("、")} 以选中的 Mod 为前置，移除后可能无法加载。`,
@@ -163,6 +175,23 @@ export const UPDATE_PREVIEW_COPY = {
   confirm: (count: number) => `更新 ${count} 个`,
   nonePicked: "请至少勾选一个 Mod",
   packNote: (n: number) => `其中 ${n} 个来自整合包，下次更新整合包时将换回整合包的版本。`,
+} as const;
+
+/** 行更多菜单「更换版本…」打开的弹窗。 */
+export const SWITCH_VERSION_COPY = {
+  title: (name: string) => `更换 ${name} 的版本`,
+  subtitle: "列出与此实例匹配的版本。当前版本将保留，之后可在历史中回滚。",
+  listLabel: "可更换的版本",
+  current: "当前版本",
+  empty: "暂无与此实例匹配的版本",
+  loadFailed: "无法加载版本列表",
+  truncated: "CurseForge 上的文件过多，此处只列出其中一部分",
+  /** 整合包记录里的 Mod：换了版本就成了单独更改，更新整合包时按记录换回。 */
+  packNote: "此 Mod 来自整合包。更换版本后，下次更新整合包时将换回整合包的版本。",
+  cancel: "取消",
+  confirm: "更换",
+  nonePicked: "请选择一个版本",
+  alreadyCurrent: "已是当前版本",
 } as const;
 
 // ---------------------------------------------------------------- 设置
@@ -317,15 +346,6 @@ export const SETTINGS_COPY = {
   /** 游戏运行中接在删除说明（deleteWorlds、deleteNoWorlds）后面。 */
   deleteNoteRunning: (note: string) => `${note}游戏正在运行，需要先结束。`,
   settingsError: "无法读取实例设置",
-} as const;
-
-/** 全局版本隔离策略的说法（实例设置「跟随全局」时引用）。 */
-export const ISOLATION_POLICY_LABEL = {
-  disabled: "不隔离",
-  mod_loaders_only: "Mod 版本隔离",
-  non_release_only: "快照版本隔离",
-  mod_loaders_and_non_release: "Mod 与快照版本隔离",
-  all: "全部版本隔离",
 } as const;
 
 export const JVM_PRESET_LABEL = {

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use petalfall_download::DownloadTask;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{DependencyKind, ModLoader, Platform};
+use crate::model::{DependencyKind, ModLoader, Platform, ResourceType};
 
 /// 发布通道。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,6 +125,11 @@ pub struct ModVersionInfo {
     pub game_versions: Vec<String>,
     /// 支持的加载器，认不出的名字已丢弃。
     pub loaders: Vec<ModLoader>,
+    /// 平台按资源种类给这个版本打的标记，归成资源类型。Modrinth 把种类写在版本的 `loaders` 里：资源包标 `minecraft`，
+    /// 数据包标 `datapack`，光影标 `iris` 这类光影加载器，Mod 标 Mod 加载器。同一工程下常有几种并存（数据包工程另发
+    /// Mod 版本，资源包与数据包各发一份），挑版本时靠它分开。平台不按种类标时为空：CurseForge 的一个工程只有一种资源。
+    #[serde(default)]
+    pub kinds: Vec<ResourceType>,
     /// 主文件名（与磁盘上的 jar 同名，是与卷宗 join 的键）。
     pub file_name: String,
     /// 文件字节数；平台没给为 `None`。
@@ -144,6 +149,11 @@ pub struct ModVersionInfo {
 }
 
 impl ModVersionInfo {
+    /// 这个版本能不能当 `resource_type` 这种资源装：标了种类的要标着它，没标的不知道，不排除。
+    pub fn fits_kind(&self, resource_type: ResourceType) -> bool {
+        self.kinds.is_empty() || self.kinds.contains(&resource_type)
+    }
+
     /// 按版本自带的直链生成下载任务，并带上平台声明的大小与 SHA-1 作完整性契约；没有直链返回 `None`。
     pub fn to_download_task(&self, dest: impl Into<PathBuf>) -> Option<DownloadTask> {
         let url = self.download_url.as_ref()?;
@@ -316,6 +326,7 @@ mod tests {
             release_channel: ReleaseChannel::Beta,
             game_versions: vec!["1.20.1".to_string()],
             loaders: vec![ModLoader::Fabric, ModLoader::NeoForge],
+            kinds: vec![ResourceType::Mod],
             file_name: "sodium.jar".to_string(),
             file_size: Some(204_800),
             sha1: Some("ddeeff".to_string()),
@@ -359,6 +370,24 @@ mod tests {
         json.as_object_mut().unwrap().remove("download_url");
         let back: ModVersionInfo = serde_json::from_value(json).unwrap();
         assert_eq!(back.download_url, None);
+    }
+
+    /// 标了种类的只当标着的那几种用；没标的（CurseForge、早先缓存下来没有这一项的）哪种都不排除。
+    #[test]
+    fn fits_kind_follows_the_platform_tags_and_admits_untagged_versions() {
+        let tagged = ModVersionInfo {
+            kinds: vec![ResourceType::DataPack, ResourceType::Mod],
+            ..sample()
+        };
+        assert!(tagged.fits_kind(ResourceType::DataPack));
+        assert!(tagged.fits_kind(ResourceType::Mod));
+        assert!(!tagged.fits_kind(ResourceType::ResourcePack));
+
+        let mut json = serde_json::to_value(sample()).unwrap();
+        json.as_object_mut().unwrap().remove("kinds");
+        let untagged: ModVersionInfo = serde_json::from_value(json).unwrap();
+        assert!(untagged.kinds.is_empty());
+        assert!(untagged.fits_kind(ResourceType::Shader));
     }
 
     #[test]

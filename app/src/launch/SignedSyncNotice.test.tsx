@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { SIGNED_SYNC_NOTICE_COPY } from "../copy/pack-gate";
 import { THIRD_PARTY_COPY } from "../copy/third-party";
@@ -9,9 +10,10 @@ import { SignedSyncNotice } from "./SignedSyncNotice";
 
 let view: Rendered | undefined;
 
-function show(check: SignedCheckDto): HTMLElement {
+/** 更新说明不由这块提示画，测试里一律不带。 */
+function show(check: Omit<SignedCheckDto, "update_notes">, actions: { confirmAction?: ReactNode; blockAction?: ReactNode } = {}): HTMLElement {
   view?.unmount();
-  view = render(<SignedSyncNotice check={check} />);
+  view = render(<SignedSyncNotice check={{ ...check, update_notes: null }} {...actions} />);
   return view.container;
 }
 
@@ -112,6 +114,22 @@ describe("SignedSyncNotice", () => {
     expect(text).toContain(SIGNED_SYNC_NOTICE_COPY.askModeSerialOnly(8));
   });
 
+  it("改选可选组：分别列出将添加与将移除的组，空的一项不写，组名经过过滤", () => {
+    const el = show({
+      confirm: [{ kind: "groups_changed", added: ["光影支持", "aka.ms/login"], removed: [] }],
+      block: null,
+      notices: [],
+    });
+    const items = [...el.querySelectorAll("[data-signed-confirm] li")].map((li) => li.textContent);
+    expect(items).toEqual([`将添加可选组：光影支持、${THIRD_PARTY_COPY.hidden}`]);
+
+    const both = show({ confirm: [{ kind: "groups_changed", added: ["光影支持"], removed: ["语音聊天"] }], block: null, notices: [] });
+    expect([...both.querySelectorAll("[data-signed-confirm] li")].map((li) => li.textContent)).toEqual([
+      "将添加可选组：光影支持",
+      "将移除可选组：语音聊天",
+    ]);
+  });
+
   it("全部六种通知（离线询问/直接启动、过期、停服、迁址、换钥新指纹、新增可选组）均正确渲染", () => {
     const el = show({
       confirm: [],
@@ -161,5 +179,18 @@ describe("SignedSyncNotice", () => {
     expect(text).not.toContain("Microsoft");
     expect(text).not.toContain("\u202E");
     expect(text).toContain(THIRD_PARTY_COPY.hidden);
+  });
+
+  it("调用方给的按钮各自放进「需要确认」与拦截提示块里，不给时两块都没有按钮", () => {
+    const check = { confirm: [{ kind: "ask_mode" as const, serial: 9, version: null }], block: { kind: "restricted_files_disabled" as const, count: 2 }, notices: [] };
+    const bare = show(check);
+    expect(bare.querySelectorAll("button")).toHaveLength(0);
+
+    const el = show(check, {
+      confirmAction: <button type="button" data-probe="confirm" />,
+      blockAction: <button type="button" data-probe="block" />,
+    });
+    expect(el.querySelector("[data-signed-confirm]")?.querySelector("button")?.dataset.probe).toBe("confirm");
+    expect(el.querySelector('[data-signed-block="restricted_files_disabled"]')?.querySelector("button")?.dataset.probe).toBe("block");
   });
 });

@@ -911,8 +911,11 @@ describe("导出整合包 mock", () => {
       ["config", 37, true],
       ["defaultconfigs", 0, false],
       ["kubejs", 0, false],
+      ["scripts", 0, false],
+      ["datapacks", 0, false],
       ["resourcepacks", 2, true],
       ["shaderpacks", 1, true],
+      ["tacz", 0, false],
       ["options", 1, true],
       // 这个实例没有存档：0 个文件，不勾
       ["saves", 0, false],

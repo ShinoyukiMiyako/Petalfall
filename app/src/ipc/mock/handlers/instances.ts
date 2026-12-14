@@ -3,6 +3,7 @@ import type { ClonePreviewWire, NotReadyReasonDto } from "../../clone-upgrade";
 import { IpcError } from "../../errors";
 import {
   checkInstanceName,
+  unreadableNameChar,
   LOADER_CHOICES,
   type BackupKind,
   type BackupResultDto,
@@ -19,9 +20,13 @@ import {
   type InstanceModpackDto,
   type InstanceSettingsDto,
   type InstallSpecDto,
+  type IsolationOverride,
+  type LaunchHooksDto,
+  RESERVED_ENV_NAMES,
   type LoaderChoice,
   type LoaderVersionDto,
   type ManifestWire,
+  type OptiFineBuildDto,
   type ManifestVersionDto,
   type NameRule,
   type RepairRefusalDto,
@@ -40,10 +45,13 @@ import {
   type MoveFollowUpDto,
   type MoveOutcomeDto,
   type MovePreviewDto,
+  type RecoverableWorldDto,
+  type RecoverableWorldsDto,
   type RestoreResultDto,
   type WorldBackupDto,
   type WorldBackupListDto,
   type WorldDto,
+  type WorldSourceDto,
 } from "../../instances";
 import type { InstallPhase } from "../../../domain/types";
 import { emitMockEvent } from "../events";
@@ -68,7 +76,7 @@ import { forgetMockLaunchRecords, mockCrashReport, mockPlayRecordsError, mockPla
 import { forgetMockModpackSync, renameMockModpackSync } from "./modpack-sync";
 import { forgetMockMods, mockInstance as mockModsInstance, mockModFileCount, renameMockMods } from "./mods";
 import { forgetMockPinnedInstance, renameMockPinnedInstance } from "./system";
-import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
+import { beginMockTask, endMockTask, isMockTaskCancelled, untilMockTaskResumed } from "./tasks";
 
 // ipc/ 只能以类型方式引用别的模块，事件名与上限在这里按后端各写一份。
 const CORE_EVENT = "petalfall://core-event";
@@ -86,6 +94,7 @@ const FOLDER_TARGETS: readonly FolderTarget[] = [
   "session_logs",
   "screenshots",
   "world",
+  "world_datapacks",
 ];
 
 /** 假安装、假补全每一步之间的间隔，测试用假时钟按它推进。 */
@@ -100,7 +109,7 @@ const GIB = 1024 * MB;
 /** 后端的备份根（<游戏目录>/.petalfall/backups）；ipc/ 引用不到元数据目录名常量，mock 按后端的布局写一份。 */
 const MOCK_BACKUPS_ROOT = "D:/Games/.minecraft/.petalfall/backups";
 
-export const NAME_MESSAGES: Record<NameRule, string> = {
+export const NAME_MESSAGES: Record<Exclude<NameRule, "unreadable">, string> = {
   empty: "请输入实例名称",
   too_long: "名称最多 32 个字",
   illegal_char: '名称中不能包含 \\ / : * ? " < > | 这些字符',
@@ -108,6 +117,21 @@ export const NAME_MESSAGES: Record<NameRule, string> = {
   leading_dot: "名称不能以 . 开头",
   duplicate: "已存在同名实例，请使用其他名称",
 };
+
+/** 名称不满足一条规则时的说明与 detail，与后端一致：Java 读不了的带上是哪个字符。 */
+export function mockNameProblem(name: string, rule: NameRule): { message: string; detail: { rule: NameRule; name: string; char?: string } } {
+  if (rule !== "unreadable") return { message: NAME_MESSAGES[rule], detail: { rule, name } };
+  const char = unreadableNameChar(name);
+  if (char === null) throw new Error(`mock：「${name}」里没有 Java 读不了的字符`);
+  return { message: `此电脑上的 Java 无法读取「${char}」，请更换此字符`, detail: { rule, name, char } };
+}
+
+/** 假装系统代码页只表示得了这些非 ASCII 字符；null 为什么字符都表示得了。 */
+let nameCharset: string | null = null;
+
+export function setMockNameCharset(charset: string | null): void {
+  nameCharset = charset;
+}
 
 const LOADER_NAMES: Record<LoaderChoice, string> = {
   fabric: "Fabric",
@@ -130,6 +154,7 @@ type DerivedField =
   | "background"
   | "background_image"
   | "memory_mb"
+  | "isolation"
   | "playtime_min"
   | "last_played_at"
   | "play_error"
@@ -138,6 +163,7 @@ type DerivedField =
   | "world_count"
   | "resource_pack_count"
   | "isolated"
+  | "name_on_java_path"
   | "modpack"
   | "modpack_error"
   | "signed_pack"
@@ -152,6 +178,8 @@ interface MockInstance {
   modpack: InstanceModpackDto | null;
   /** 是否为自托管签名清单订阅的实例；缺省按 false 处理。 */
   signedPack?: boolean;
+  /** 启动前后命令与环境变量；没设过时缺省。复制实例时不随复制，与后端一致。 */
+  hooks?: LaunchHooksDto;
   /** 传统布局的加载器版本经 inheritsFrom 指向的原版实例。 */
   inheritsFrom: string | null;
   content: InstanceContentDto;
@@ -268,6 +296,7 @@ function seedInstances(): MockInstance[] {
             name: "樱花谷",
             mode: "survival",
             last_played: now - DAY,
+            game_version: "1.21.1",
             size_bytes: 180 * MB,
             modified_at: now - DAY,
           },
@@ -278,6 +307,7 @@ function seedInstances(): MockInstance[] {
             name: null,
             mode: null,
             last_played: null,
+            game_version: null,
             size_bytes: 2 * MB,
             modified_at: now - 20 * DAY,
           },
@@ -338,6 +368,7 @@ function seedInstances(): MockInstance[] {
             name: "新的世界",
             mode: "survival",
             last_played: now - 3 * DAY,
+            game_version: "1.21.1",
             size_bytes: 40 * MB,
             modified_at: now - 3 * DAY,
           },
@@ -348,6 +379,7 @@ function seedInstances(): MockInstance[] {
             name: "生存",
             mode: "survival",
             last_played: now - 8 * DAY,
+            game_version: "1.21.1",
             size_bytes: 85 * MB,
             modified_at: now - 8 * DAY,
           },
@@ -564,6 +596,34 @@ const LOADER_VERSIONS: Partial<Record<`${LoaderChoice}:${string}`, LoaderVersion
   "neoforge:1.20.1": [{ version: "47.1.106", stable: true }],
 };
 
+/** BMCLAPI 收录的 OptiFine 正式版，新的在前；forgeMin 是它声明需要的最低 Forge 版本，null 为不支持 Forge。 */
+const OPTIFINE_BUILDS: Partial<Record<string, { edition: string; forgeMin: string | null }[]>> = {
+  "1.21.1": [{ edition: "HD_U_J1", forgeMin: "52.0.16" }],
+  "1.20.1": [
+    { edition: "HD_U_I6", forgeMin: "47.2.18" },
+    { edition: "HD_U_I5", forgeMin: "47.0.35" },
+  ],
+  "1.12.2": [{ edition: "HD_U_G5", forgeMin: "14.23.5.2847" }],
+};
+
+/** 点分数字版本号逐段比较，只给假后端比 Forge 版本用。 */
+function compareDotted(a: string, b: string): number {
+  const left = a.split(".").map(Number);
+  const right = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const diff = (left[i] ?? 0) - (right[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function mockOptiFineBuilds(mcVersion: string, forgeVersion: string | null): OptiFineBuildDto[] {
+  return (OPTIFINE_BUILDS[mcVersion] ?? []).map((build) => ({
+    edition: build.edition,
+    forge_fit: forgeVersion === null ? null : build.forgeMin === null ? "unsupported" : compareDotted(forgeVersion, build.forgeMin) >= 0 ? "fits" : "needs_newer",
+  }));
+}
+
 let instances: MockInstance[] = seedInstances();
 let pins: string[] = ["樱花生存", "1.21.1"];
 
@@ -577,7 +637,7 @@ let template: MockTemplate | null = null;
 let backups: BackupBook = seedBackups();
 // 实例上的全部占用，键不分大小写，与后端 InstanceLocks 一致：同一实例可以同时有几件兼容的事。
 // usedBy 只在 inherited 时有：正以这个实例为基底的那个实例；readsOnly 为真时那个实例只读这里（移到其他游戏目录）。
-const holds = new Map<string, { token: number; activity: InstanceActivity; usedBy: string | null; readsOnly: boolean }[]>();
+const holds = new Map<string, { token: number; id: string; activity: InstanceActivity; usedBy: string | null; readsOnly: boolean }[]>();
 let nextHoldToken = 0;
 
 // ---------------------------------------------------------------- 共用
@@ -615,17 +675,17 @@ function requireInstance(id: string): MockInstance {
   return found;
 }
 
-function nameError(name: string, rule: NameRule): IpcError {
-  return new IpcError("invalid_argument", `实例名称「${name}」不可用：${NAME_MESSAGES[rule]}`, { field: "name", rule, name });
-}
-
-function checkName(name: string, current: string | null): void {
+/** 与后端的改名、新建与复制一致：按实例名规则校验，不分大小写查重。like 是照着谁的布局判 Java 读不读得了，新建为 null。 */
+export function checkMockName(name: string, current: string | null, like: string | null): void {
   const rule = checkInstanceName(
     name,
     instances.map((i) => i.dto.id),
     current,
+    like === null || nameOnJavaPathOf(requireInstance(like)),
   );
-  if (rule) throw nameError(name, rule);
+  if (rule === null) return;
+  const { message, detail } = mockNameProblem(name, rule);
+  throw new IpcError("invalid_argument", `实例名称「${name}」不可用：${message}`, { field: "name", ...detail });
 }
 
 /** 同一实例上几件事并行时的先后：实例自己的事（备份存档也算）最要紧，Mod 与设置的改动其次，被当作基底最后，与后端的 report_rank 一致。 */
@@ -798,7 +858,7 @@ function hold(id: string, activity: InstanceActivity, usedBy: string | null, rea
     for (const h of conflicts) if (reportRank(h.activity) < reportRank(conflict.activity)) conflict = h;
     throw busyError(id, conflict.activity, conflict.usedBy);
   }
-  const entry = { token: nextHoldToken, activity, usedBy, readsOnly };
+  const entry = { token: nextHoldToken, id, activity, usedBy, readsOnly };
   nextHoldToken += 1;
   holds.set(key, held === undefined ? [entry] : [...held, entry]);
   const ownEntry = () => {
@@ -818,6 +878,21 @@ function hold(id: string, activity: InstanceActivity, usedBy: string | null, rea
       ownEntry().found.activity = next;
     },
   };
+}
+
+/**
+ * 清理不再使用的文件之前的核对，与后端 ScopedLocks::sweep 一致：游戏目录里有改 Mod、存档备份以外的占用时报
+ * instance_busy，有几处时报列表里也报的那一件。
+ */
+export function assertMockSweepAllowed(): void {
+  let conflict: { id: string; activity: InstanceActivity; usedBy: string | null } | null = null;
+  for (const held of holds.values()) {
+    for (const h of held) {
+      if (h.activity === "modifying" || h.activity === "backing_up") continue;
+      if (conflict === null || reportRank(h.activity) < reportRank(conflict.activity)) conflict = h;
+    }
+  }
+  if (conflict !== null) throw busyError(conflict.id, conflict.activity, conflict.usedBy);
 }
 
 /** 占着实例执行 work，结束（含异步完成与失败）即放开；同步的处理函数仍同步返回。 */
@@ -859,6 +934,11 @@ function isolatedOf(instance: MockInstance): boolean {
   return instance.dto.loaders.some((l) => l.kind !== "optifine" && l.kind !== "liteloader") || !instance.dto.is_release;
 }
 
+/** 与后端一致：没有继承别的版本、或隔离的实例，名字落在启动时交给 Java 的路径上；损坏的不算。 */
+function nameOnJavaPathOf(instance: MockInstance): boolean {
+  return instance.dto.status === "ready" && (instance.inheritsFrom === null || isolatedOf(instance));
+}
+
 /** 同一输入得同一串 length 位小写十六进制：每 8 位一轮 FNV-1a，各轮只靠输入前缀的轮次区分。 */
 function stableHex(text: string, length: number): string {
   let out = "";
@@ -898,12 +978,14 @@ function toDto(instance: MockInstance): InstanceDto {
     background: instance.settings.background,
     background_image: coverImageKey(instance, instance.settings.background_image),
     memory_mb: instance.settings.memory_mb,
+    isolation: instance.settings.isolation,
     // 与 list_mods 数的是同一份文件表，两边不会对不上。
     mod_count: ready ? mockModFileCount(instance.dto.id) : null,
     world_count: ready ? instance.content.worlds.length : null,
     // 数的是 list_instance_content 给出的同一份资源包表，概览按它占位的行数与读到之后的行数对得上
     resource_pack_count: ready ? instance.content.resource_packs.length : null,
     isolated: ready ? isolatedOf(instance) : null,
+    name_on_java_path: nameOnJavaPathOf(instance),
     modpack: instance.modpack,
     modpack_error: null,
     signed_pack: instance.signedPack ?? false,
@@ -993,7 +1075,7 @@ export function loseMockCoverImage(id: string, file: string): void {
 /** 给实例加一个空存档（模拟游戏里新建的）。 */
 export function addMockWorld(id: string, world: string): void {
   const instance = requireInstance(id);
-  const created: WorldDto = { dir_name: world, level_status: "ok", level_error: null, name: world, mode: "survival", last_played: Date.now(), size_bytes: 10 * MB, modified_at: Date.now() };
+  const created: WorldDto = { dir_name: world, level_status: "ok", level_error: null, name: world, mode: "survival", last_played: Date.now(), game_version: null, size_bytes: 10 * MB, modified_at: Date.now() };
   instance.content.worlds = [...instance.content.worlds, created];
 }
 
@@ -1018,6 +1100,12 @@ export function mockWorkingDir(id: string, gameDir: string): string | null {
   return isolatedOf(instance) ? `${gameDir.replace(/[\\/]+$/, "")}/versions/${id}` : gameDir;
 }
 
+/** 实例的隔离设置改成 isolation 时的生效值，与列表的 isolated 同一口径；isolation 不给时就是当前的生效值。 */
+export function mockIsolated(id: string, isolation?: IsolationOverride): boolean {
+  const instance = requireInstance(id);
+  return isolatedOf(isolation === undefined ? instance : { ...instance, settings: { ...instance.settings, isolation } });
+}
+
 /** 实例存档的目录名；实例不存在或损坏为 null。 */
 export function mockInstanceWorlds(id: string): string[] | null {
   if (mockInstanceFacts(id) === null) return null;
@@ -1025,29 +1113,49 @@ export function mockInstanceWorlds(id: string): string[] | null {
   return found === undefined ? null : found.content.worlds.map((w) => w.dir_name);
 }
 
+/** 实例内容里启用着的资源包或当前光影的文件名；与后端 selected_packs 一样只看游戏设置里指着谁。 */
+export function mockSelectedPacks(id: string, type: "resource_pack" | "shader"): string[] {
+  const { content } = requireInstance(id);
+  return type === "resource_pack"
+    ? content.resource_packs.filter((p) => p.load_order !== null).map((p) => p.file_name)
+    : content.shader_packs.filter((p) => p.active).map((p) => p.file_name);
+}
+
 /**
  * 装好的资源包、光影记进实例内容，实例页的列表才看得到它（与后端读目录同一口径）。新装的还没在游戏里启用：
- * 资源包没有加载顺序、光影不是当前光影；同名文件覆盖时沿用原记录的启用状态（游戏的选项文件按文件名记）。
+ * 资源包没有加载顺序、光影不是当前光影；同名文件覆盖、换下 replaced 里的旧文件时沿用原记录的启用状态（后端把游戏设置里
+ * 指着旧文件的那一项改指新文件）。
  */
-export function recordMockPack(id: string, type: "resource_pack" | "shader", fileName: string, sizeBytes: number): void {
-  const found = find(id);
-  if (found === undefined) throw new Error(`mock 里没有实例 ${id}`);
+export function recordMockPack(id: string, type: "resource_pack" | "shader", fileName: string, sizeBytes: number, replaced: readonly string[] = []): void {
+  const { content } = requireInstance(id);
   const at = Date.now();
-  const content = found.content;
+  const outgoing = (p: { file_name: string }) => p.file_name === fileName || replaced.includes(p.file_name);
   if (type === "resource_pack") {
-    const previous = content.resource_packs.find((p) => p.file_name === fileName);
+    const previous = content.resource_packs.find((p) => outgoing(p) && p.load_order !== null);
     const entry = { file_name: fileName, is_dir: false, size_bytes: sizeBytes, modified_at: at, load_order: previous === undefined ? null : previous.load_order };
-    content.resource_packs = [...content.resource_packs.filter((p) => p.file_name !== fileName), entry];
+    content.resource_packs = [...content.resource_packs.filter((p) => !outgoing(p)), entry];
   } else {
-    const previous = content.shader_packs.find((p) => p.file_name === fileName);
-    const entry = { file_name: fileName, is_dir: false, size_bytes: sizeBytes, modified_at: at, active: previous !== undefined && previous.active };
-    content.shader_packs = [...content.shader_packs.filter((p) => p.file_name !== fileName), entry];
+    const active = content.shader_packs.some((p) => outgoing(p) && p.active);
+    const entry = { file_name: fileName, is_dir: false, size_bytes: sizeBytes, modified_at: at, active };
+    content.shader_packs = [...content.shader_packs.filter((p) => !outgoing(p)), entry];
   }
+}
+
+/** 实例页「资源」标签读写的实例内容：与后端一样，版本 JSON 坏了的实例推不出工作目录。返回的是假后端里那一份，改它就是改盘。 */
+export function mockPackContent(id: string): InstanceContentDto {
+  const instance = requireInstance(id);
+  if (instance.dto.status === "broken") throw versionJsonUnusable(instance);
+  return instance.content;
 }
 
 /** 全部实例 id（含损坏的），按种子与新建的先后。 */
 export function mockInstanceIds(): string[] {
   return instances.map((i) => i.dto.id);
+}
+
+/** 各实例的大小，与列表里的 size 同一份，供磁盘占用的假数据用。 */
+export function mockInstanceSizes(): { id: string; bytes: number }[] {
+  return instances.map((i) => ({ id: i.dto.id, bytes: i.sizeBytes }));
 }
 
 /**
@@ -1131,13 +1239,15 @@ function stage(taskId: string, message: string): void {
 
 /**
  * 与后端 install_plan 同一份步骤表：Forge / NeoForge 先补齐原版，排到队（同一时刻只装一个）再准备 Java、装加载器，
- * 装好后照合并后的版本 JSON 再校验一遍。
+ * 装好后照合并后的版本 JSON 再校验一遍。单独安装的 OptiFine 补齐原版后下载、打补丁再校验；与 Forge 一起安装的在校验之后放进 mods。
  */
-export function mockInstallPlan(loader: LoaderChoice | null, useTemplate: boolean): InstallPhase[] {
+export function mockInstallPlan(loader: LoaderChoice | null, useTemplate: boolean, optifine = false): InstallPhase[] {
   const plan: InstallPhase[] = ["metadata"];
   if (loader === "fabric" || loader === "quilt") plan.push("loader_profile", "libraries", "assets", "natives");
   else if (loader === "forge" || loader === "neoforge") plan.push("libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify");
+  else if (optifine) plan.push("libraries", "assets", "natives", "optifine_download", "java", "optifine_patch", "verify");
   else plan.push("libraries", "assets", "natives");
+  if (loader !== null && optifine) plan.push("optifine_download");
   if (useTemplate) plan.push("template");
   return plan;
 }
@@ -1156,10 +1266,11 @@ function phasesAfterLibraries(taskId: string, plan: readonly InstallPhase[]): vo
   for (const key of plan.slice(plan.indexOf("libraries") + 1)) if (key !== "template") phase(taskId, plan, key);
 }
 
-/** 一段假下载：逐步推进度，期间被取消即以 cancelled 拒绝。 */
+/** 一段假下载：逐步推进度，暂停着就停在两步之间，期间被取消即以 cancelled 拒绝。 */
 export async function fakeDownload(taskId: string, files: number, bytesPerFile: number): Promise<void> {
   for (let step = 1; step <= MOCK_INSTALL_STEPS; step++) {
     await sleep(MOCK_STEP_MS);
+    await untilMockTaskResumed(taskId);
     if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
     const finished = Math.round((files * step) / MOCK_INSTALL_STEPS);
     emitMockEvent(CORE_EVENT, {
@@ -1256,6 +1367,54 @@ function validateSettings(s: InstanceSettingsDto): void {
   if (width < 320 || width > 7680 || height < 240 || height > 4320) {
     throw violation("resolution", `宽应在 320-7680、高应在 240-4320 之间，收到 ${width}×${height}`);
   }
+}
+
+// ---------------------------------------------------------------- 启动前后命令（与后端逐项一致）
+
+const HOOKS_KEYS = ["pre_launch", "wait_pre_launch", "post_exit", "env"] as const;
+
+function defaultHooks(): LaunchHooksDto {
+  return { pre_launch: null, wait_pre_launch: true, post_exit: null, env: [] };
+}
+
+function parseHooks(raw: unknown): LaunchHooksDto {
+  const malformedHooks = (message: string) => invalid("hooks", "malformed", `启动前后命令格式无效：${message}`);
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw malformedHooks("应为对象");
+  const h = raw as Record<string, unknown>;
+  const unknown = Object.keys(h).find((k) => !(HOOKS_KEYS as readonly string[]).includes(k));
+  if (unknown !== undefined) throw malformedHooks(`无法识别的字段 ${unknown}`);
+  const command = (key: "pre_launch" | "post_exit"): string | null => {
+    const v = h[key];
+    if (v === null) return null;
+    if (typeof v !== "string") throw malformedHooks(`${key} 应为字符串或 null`);
+    return v;
+  };
+  if (typeof h.wait_pre_launch !== "boolean") throw malformedHooks("缺少 wait_pre_launch");
+  if (!Array.isArray(h.env)) throw malformedHooks("缺少 env");
+  const env = h.env.map((item: unknown) => {
+    if (typeof item !== "object" || item === null) throw malformedHooks("env 的每一项应为对象");
+    const { name, value, ...rest } = item as Record<string, unknown>;
+    if (typeof name !== "string" || typeof value !== "string" || Object.keys(rest).length > 0) throw malformedHooks("env 的每一项应为 { name, value }");
+    return { name, value };
+  });
+  return { pre_launch: command("pre_launch"), wait_pre_launch: h.wait_pre_launch, post_exit: command("post_exit"), env };
+}
+
+function validateHooks(hooks: LaunchHooksDto): void {
+  const violation = (field: string, reason: string) => new IpcError("invalid_argument", `启动前后命令的 ${field} 不合法：${reason}`, { field, reason });
+  for (const field of ["pre_launch", "post_exit"] as const) {
+    const command = hooks[field];
+    if (command === null) continue;
+    if (command.trim() === "") throw violation(field, "没有命令时应为 null，而不是空字符串");
+    if (/[\r\n\0]/.test(command)) throw violation(field, "命令只能有一行");
+  }
+  hooks.env.forEach((v, index) => {
+    const n = index + 1;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(v.name)) throw violation("env", `第 ${n} 个变量名 ${JSON.stringify(v.name)} 无效：只能由字母、数字与下划线组成，且不能以数字开头`);
+    if (RESERVED_ENV_NAMES.some((reserved) => reserved === v.name.toUpperCase())) throw violation("env", `第 ${n} 个变量 ${v.name} 由启动器管理，不能自行设置`);
+    if (hooks.env.slice(0, index).some((e) => e.name.toUpperCase() === v.name.toUpperCase())) throw violation("env", `第 ${n} 个变量 ${v.name} 与前面的变量重名`);
+    if (/[\r\n\0]/.test(v.value)) throw violation("env", `第 ${n} 个变量 ${v.name} 的值只能有一行`);
+  });
 }
 
 // ---------------------------------------------------------------- 卡面图片
@@ -1371,11 +1530,20 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
   const loaderVersionArg = optStr(args, "loaderVersion");
   const name = str(args, "targetName");
   const useTemplate = useTemplateArg(args);
+  const optifine = optStr(args, "optifine");
   if ((loader === "forge" || loader === "neoforge") && loaderVersionArg === null) {
     throw new IpcError("loader_version_not_found", `${LOADER_NAMES[loader]} 暂无适用于 ${mcVersion} 的可用 loader 版本`);
   }
+  if (optifine !== null && loader !== null && loader !== "forge") {
+    throw new IpcError("install_failed", `OptiFine 无法与 ${LOADER_NAMES[loader]} 一起安装，只能单独安装或与 Forge 一起安装`);
+  }
+  if (optifine !== null) {
+    const build = mockOptiFineBuilds(mcVersion, loader === "forge" ? loaderVersionArg : null).find((b) => b.edition === optifine);
+    if (build === undefined) throw new IpcError("install_failed", `未找到适用于 Minecraft ${mcVersion} 的 OptiFine ${optifine}`);
+    if (build.forge_fit !== null && build.forge_fit !== "fits") throw new IpcError("install_failed", `OptiFine ${optifine} 不支持 Forge ${String(loaderVersionArg)}`);
+  }
   ensureMockGameDir(args, "install_version");
-  checkName(name, null);
+  checkMockName(name, null, null);
   const release = acquire(name, "installing");
   try {
     beginMockTask(taskId);
@@ -1419,7 +1587,7 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
   // 与后端一样，名字下还留着的记录属于已经不在的同名旧实例（浏览器里刷新后游玩记录重新播种就会这样），新实例从零开始；
   // 会话日志与崩溃报告在后端存于实例目录，新目录里本来就没有。
   forgetMockLaunchRecords(name);
-  const plan = mockInstallPlan(loader, useTemplate);
+  const plan = mockInstallPlan(loader, useTemplate, optifine !== null);
   try {
     if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
     phase(taskId, plan, "metadata");
@@ -1443,8 +1611,11 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
     phase(taskId, plan, "libraries");
     await fakeDownload(taskId, 40, 512 * 1024);
     phasesAfterLibraries(taskId, plan);
+    // 单独安装的 OptiFine 与加载器并列认出；与 Forge 一起安装的只是 mods 里的一个 Mod
+    const loaders: InstanceDto["loaders"] =
+      loader && loaderVersion ? [{ kind: loader, version: loaderVersion }] : optifine !== null ? [{ kind: "optifine", version: `${mcVersion}_${optifine}` }] : [];
     instance.dto = {
-      ...readyDto(name, mcVersion, loader && loaderVersion ? [{ kind: loader, version: loaderVersion }] : [], entry.java, createdAt),
+      ...readyDto(name, mcVersion, loaders, entry.java, createdAt),
       release_type: entry.type,
       is_release: entry.type === "release",
     };
@@ -1497,12 +1668,14 @@ interface MockRefusal {
 
 const repairRefused = (id: string, refusal: MockRefusal): IpcError => new IpcError("instance_failed", `实例 ${id} 无法补全：${refusal.message}`, { id, reason: refusal.reason });
 
-/** 能原样装回的加载器，与后端 reinstallable_loader 同一套判定；装不回时给原因。 */
-function reinstallableMockLoader(loaders: InstanceDto["loaders"]): { kind: LoaderChoice; version: string } | MockRefusal {
+/** 能原样装回的加载器，与后端 reinstallable_optifine、reinstallable_loader 同一套判定：单独安装的 OptiFine 正式版装回同一版；装不回时给原因。 */
+function reinstallableMockLoader(loaders: InstanceDto["loaders"]): { kind: LoaderChoice | "optifine"; version: string } | MockRefusal {
+  const only = loaders.length === 1 ? loaders[0] : undefined;
+  if (only !== undefined && only.kind === "optifine" && only.version !== null && /^[^_]+_HD_U_[A-Za-z0-9.]+$/.test(only.version)) return { kind: "optifine", version: only.version };
   const external = loaders.find((l) => l.kind === "optifine" || l.kind === "liteloader");
   if (external !== undefined) {
     const loader = external.kind === "optifine" ? "OptiFine" : "LiteLoader";
-    return { reason: { kind: "external_loader", loader }, message: `已安装 ${loader}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失` };
+    return { reason: { kind: "external_loader", loader }, message: `已安装 ${loader}。重新安装只支持 Fabric、Quilt、Forge、NeoForge 与单独安装的 OptiFine 正式版，该加载器将丢失` };
   }
   const primary = (["neoforge", "forge", "fabric", "quilt"] as const).flatMap((kind) => {
     const found = loaders.find((l) => l.kind === kind);
@@ -1522,6 +1695,8 @@ function mockLoaderReinstallSpec(instance: MockInstance): NonNullable<Incomplete
   const loader = reinstallableMockLoader(loaders);
   if ("reason" in loader) throw repairRefused(id, loader);
   if (mcVersion === null) throw repairRefused(id, { reason: { kind: "game_version" }, message: "无法读取游戏版本号，不能按原样重新安装" });
+  // 单独安装的 OptiFine 记在后端的安装内容里，前端拿到的安装内容只有游戏版本与加载器
+  if (loader.kind === "optifine") return { mc_version: mcVersion, loader: null, loader_version: null };
   return { mc_version: mcVersion, loader: loader.kind, loader_version: loader.version };
 }
 
@@ -1586,7 +1761,7 @@ function renamableMisnamed(instance: MockInstance): string | null {
   if (instance.misnamedJson === null) return null;
   const { name } = instance.misnamedJson;
   const existing = instances.map((i) => i.dto.id);
-  return checkInstanceName(name, existing, instance.dto.id) === null ? name : null;
+  return checkInstanceName(name, existing, instance.dto.id, nameOnJavaPathOf(instance)) === null ? name : null;
 }
 
 async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
@@ -1617,7 +1792,7 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
       : { kind: "repair", outcome: "pending", started_at: startedAt, spec: null, error: null };
     stage(taskId, `补全实例 ${id} 的文件`);
     // 重装在后端就是走一遍新建（不套模板），步骤表也是新建那一份
-    const plan = spec ? mockInstallPlan(spec.loader, false) : MOCK_COMPLETE_PLAN;
+    const plan = spec ? mockInstallPlan(spec.loader, false, spec.loader === null && instance.dto.loaders.some((l) => l.kind === "optifine")) : MOCK_COMPLETE_PLAN;
     for (const key of plan.slice(0, plan.indexOf("libraries") + 1)) phase(taskId, plan, key);
     try {
       await fakeDownload(taskId, 12, 256 * 1024);
@@ -1640,7 +1815,8 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
         instance.dto.incomplete = { kind: "install", outcome: "failed", started_at: startedAt, spec, error: { code: error.code, message: error.message } };
         throw error;
       }
-      const loaders = spec.loader && spec.loader_version ? [{ kind: spec.loader, version: spec.loader_version }] : [];
+      const loaders: InstanceDto["loaders"] =
+        spec.loader && spec.loader_version ? [{ kind: spec.loader, version: spec.loader_version }] : instance.dto.loaders.filter((l) => l.kind === "optifine");
       instance.dto = readyDto(id, spec.mc_version, loaders, entry.java, instance.dto.created_at);
     }
     instance.dto.incomplete = null;
@@ -1656,8 +1832,13 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
 /** 存档文件夹名与实例 id 同一套路径安全规则；不过报 invalid_argument，detail.field 为 world。 */
 function worldArg(args: MockArgs): string {
   const world = str(args, "world");
-  if (!isSafeId(world)) throw invalid("world", "unsafe", `存档文件夹名不合法：${JSON.stringify(world)}`);
+  checkMockWorldName(world);
   return world;
+}
+
+/** 存档文件夹名的路径安全检查，同 worldArg；参数是一组存档时逐个过。 */
+export function checkMockWorldName(world: string): void {
+  if (!isSafeId(world)) throw invalid("world", "unsafe", `存档文件夹名不合法：${JSON.stringify(world)}`);
 }
 
 function requireWorld(instance: MockInstance, world: string): WorldDto {
@@ -1785,18 +1966,31 @@ function ensureSharedWorldFree(id: string): void {
 }
 
 /**
- * 与后端 ensure_shared_worlds_settled 一致，方向与上面相反：另一个也不隔离的实例正在备份、恢复或导出共用存档时，
- * 这个实例的游戏一起来就可能打开同一份存档，启动报 instance_busy，detail 为那个实例与 backing_up。
- * 启动 mock 占住实例之后、登记任务之前调用。
+ * 与后端 ensure_game_closed 一致：换资源包、光影、数据包的旧文件之前，本实例或共用同一个工作目录的另一个不隔离实例在启动、
+ * 运行时报 instance_busy。
+ */
+export function ensureMockGameClosed(id: string): void {
+  const game = heldActivity(requireInstance(id), GAME_ACTIVITIES);
+  if (game !== null) throw busyError(id, game);
+  ensureSharedWorldFree(id);
+}
+
+/**
+ * 与后端 ensure_shared_worlds_settled 一致，方向与上面相反：另一个也不隔离的实例正在备份、恢复或导出共用存档，或在
+ * 升级前把共用存档复制进自己的目录时，这个实例的游戏一起来就可能打开同一份存档，启动报 instance_busy，detail 为那个
+ * 实例与它占着的 backing_up 或 upgrading。启动 mock 占住实例之后、登记任务之前调用。
  */
 export function ensureMockSharedWorldsSettled(id: string): void {
   const key = id.toLowerCase();
-  const others = instances.filter((other) => other.dto.id.toLowerCase() !== key && heldActivity(other, ["backing_up"]) !== null);
+  const others = instances.filter((other) => other.dto.id.toLowerCase() !== key && heldActivity(other, ["backing_up", "upgrading"]) !== null);
   // 没有别的实例在备份时不看自己的存档作用域：每次启动都会经过这里
   if (others.length === 0) return;
   if (isolatedOf(requireInstance(id))) return;
   const shared = others.find((other) => !isolatedOf(other));
-  if (shared !== undefined) throw busyError(shared.dto.id, "backing_up");
+  if (shared === undefined) return;
+  const activity = heldActivity(shared, ["backing_up", "upgrading"]);
+  if (activity === null) throw new Error(`mock 实例 ${shared.dto.id} 刚筛出来却没占着备份或升级`);
+  throw busyError(shared.dto.id, activity);
 }
 
 /** 存档正被导出整合包整份读走的实例（原样 id，同一实例可有多份），与后端互斥表里那份记录同一口径。 */
@@ -1879,11 +2073,8 @@ export function ensureMockSavesFreeForLaunch(id: string): void {
  * 恢复再查有没有导出在读存档，最后登记任务，结束（含失败）放开。打包与解压按文件数推进度，期间被取消即以 cancelled 拒绝。
  */
 async function worldTask<T>(taskId: string, id: string, replacesSaves: boolean, work: () => Promise<T>): Promise<T> {
-  const release = acquire(id, "backing_up");
+  const release = occupyMockSaves(id, replacesSaves);
   try {
-    ensureSharedWorldFree(id);
-    if (replacesSaves) ensureSavesNotRead(id);
-    ensureSavesNotWritten(id);
     beginMockTask(taskId);
   } catch (error) {
     release();
@@ -1896,6 +2087,54 @@ async function worldTask<T>(taskId: string, id: string, replacesSaves: boolean, 
     release();
   }
 }
+
+/** 以「备份」占住实例去动它的存档，与后端 occupy_saves 同序；返回放开的函数。被拒时什么都不占。 */
+export function occupyMockSaves(id: string, replacesSaves: boolean): () => void {
+  const release = acquire(id, "backing_up");
+  try {
+    ensureSharedWorldFree(id);
+    if (replacesSaves) ensureSavesNotRead(id);
+    ensureSavesNotWritten(id);
+  } catch (error) {
+    release();
+    throw error;
+  }
+  return release;
+}
+
+/** 与后端 ensure_shared_saves_readable 一致：已占住的实例要从共用存档里复制时，同 occupyMockSaves 只读的那几条。 */
+export function ensureMockSharedSavesReadable(id: string): void {
+  ensureSharedWorldFree(id);
+  ensureSavesNotWritten(id);
+}
+
+/** 改实例的隔离设置，返回原来的值；升级前转成隔离与退回时用。 */
+export function setMockIsolation(id: string, isolation: InstanceSettingsDto["isolation"]): InstanceSettingsDto["isolation"] {
+  const instance = requireInstance(id);
+  const previous = instance.settings.isolation;
+  instance.settings = { ...instance.settings, isolation };
+  return previous;
+}
+
+/** 导入、复制存档的长任务外壳，同备份（见 worldTask）。 */
+export const mockWorldTask = worldTask;
+
+/** 实例的存档列表；改动经 setMockWorlds 写回。 */
+export function mockWorldsOf(id: string): readonly WorldDto[] {
+  return requireInstance(id).content.worlds;
+}
+
+export function setMockWorlds(id: string, worlds: WorldDto[]): void {
+  requireInstance(id).content.worlds = worlds;
+}
+
+/** 实例里的存档；不在报 world_not_found，与后端同形。 */
+export function requireMockWorld(id: string, world: string): WorldDto {
+  return requireWorld(requireInstance(id), world);
+}
+
+/** 打包、解压与复制的假进度，按体积推。 */
+export const mockFakePack = fakePack;
 
 /** 下一次改名时存档备份挪不动的原因；null 为照常。 */
 let pendingBackupsMoveFailure: string | null = null;
@@ -1968,12 +2207,92 @@ export function autoBackupMockWorlds(id: string, worlds: readonly string[]): str
 /** 与后端同一份步骤表：每次恢复都按这三步报全，现在的存档不在时换上那一步也照报。 */
 const RESTORE_PLAN: readonly InstallPhase[] = ["restore_verify", "restore_extract", "restore_commit"];
 
+/** 存档的来源：缺省为 null（替换本实例的存档），给了就要是列表交出的那两种形状之一。 */
+function sourceArg(args: MockArgs): WorldSourceDto | null {
+  const raw = args.source;
+  if (raw === undefined || raw === null) return null;
+  const source = raw as Record<string, unknown>;
+  if (source.scope === "shared") return { scope: "shared" };
+  if (source.scope === "instance" && typeof source.id === "string") {
+    if (!isSafeId(source.id)) throw invalid("id", "unsafe_id", `实例 id 不合法：${JSON.stringify(source.id)}`, { id: source.id });
+    return { scope: "instance", id: source.id };
+  }
+  throw invalid("source", "unknown", `无法识别的存档来源：${JSON.stringify(raw)}`);
+}
+
+/** 与后端 recoverable_worlds 一致：本实例那份存档里文件夹已不在的在前，别的实例（含已删除的）与共用存档的在后，两组各按最近一份备份从新到旧。 */
+function recoverableWorlds(id: string): RecoverableWorldsDto {
+  const instance = requireInstance(id);
+  const own = backupScope(id).toLowerCase();
+  const worlds: RecoverableWorldDto[] = [];
+  for (const [scope, book] of Object.entries(backups)) {
+    for (const [world, list] of Object.entries(book)) {
+      const missing = scope.toLowerCase() === own;
+      if (list.length === 0 || (missing && instance.content.worlds.some((w) => w.dir_name === world))) continue;
+      const sorted = [...list].sort((a, b) => b.created_at - a.created_at);
+      const shared = scope === SHARED_BACKUPS;
+      worlds.push({
+        world,
+        source: shared ? { scope: "shared" } : { scope: "instance", id: scope },
+        missing,
+        instance_deleted: !shared && !instances.some((i) => i.dto.id.toLowerCase() === scope.toLowerCase()),
+        backups: sorted,
+        total_bytes: sorted.reduce((sum, b) => sum + b.size_bytes, 0),
+      });
+    }
+  }
+  worlds.sort((a, b) => Number(b.missing) - Number(a.missing) || b.backups[0].created_at - a.backups[0].created_at);
+  return { worlds, unreadable: [] };
+}
+
+/**
+ * 与后端 recover_world 一致：把来源名下的一份备份恢复成实例 id 的新存档，从不替换已有的存档，撞上同名的按游戏的写法另起
+ * 「world (1)」。来源是别的实例时以改动占住它（挡开改名、删除、移动，不挡它的游戏）。
+ */
+function recoverWorld(taskId: string, id: string, source: WorldSourceDto, world: string, file: string): Promise<RestoreResultDto> {
+  const scope = source.scope === "shared" ? SHARED_BACKUPS : source.id;
+  return worldTask(taskId, id, true, async () => {
+    const release = source.scope === "instance" && source.id.toLowerCase() !== id.toLowerCase() ? acquire(source.id, "modifying") : null;
+    try {
+      const instance = requireInstance(id);
+      const entry = scopedBackups(scope, world).find((b) => b.file === file);
+      if (entry === undefined) throw backupNotFound(source.scope === "shared" ? id : source.id, world, file);
+      phase(taskId, RESTORE_PLAN, "restore_verify");
+      stage(taskId, "正在校验备份");
+      phase(taskId, RESTORE_PLAN, "restore_extract");
+      stage(taskId, "正在解压备份");
+      await fakePack(taskId, entry.size_bytes);
+      phase(taskId, RESTORE_PLAN, "restore_commit");
+      const taken = (name: string) => instance.content.worlds.some((w) => w.dir_name.toLowerCase() === name.toLowerCase());
+      let placed = world;
+      for (let n = 1; taken(placed); n += 1) placed = `${world} (${n})`;
+      const restored: WorldDto = {
+        dir_name: placed,
+        level_status: "ok",
+        level_error: null,
+        name: entry.level_name,
+        mode: null,
+        last_played: entry.created_at,
+        game_version: null,
+        size_bytes: Math.round(entry.size_bytes / 0.9),
+        modified_at: Date.now(),
+      };
+      instance.content.worlds = [...instance.content.worlds, restored];
+      return { world: placed, previous_in_recycle_bin: false };
+    } finally {
+      release?.();
+    }
+  });
+}
+
 async function restoreWorldBackup(args: MockArgs): Promise<RestoreResultDto> {
   const taskId = str(args, "taskId");
   const id = str(args, "id");
   const world = worldArg(args);
   const file = str(args, "file");
+  const source = sourceArg(args);
   ensureMockGameDir(args, "restore_world_backup");
+  if (source !== null) return recoverWorld(taskId, id, source, world, file);
   return worldTask(taskId, id, true, async () => {
     const instance = requireInstance(id);
     const entry = worldBackups(id, world).find((b) => b.file === file);
@@ -1993,6 +2312,7 @@ async function restoreWorldBackup(args: MockArgs): Promise<RestoreResultDto> {
       name: entry.level_name,
       mode: existing === undefined ? null : existing.mode,
       last_played: entry.created_at,
+      game_version: null,
       size_bytes: Math.round(entry.size_bytes / 0.9),
       modified_at: Date.now(),
     };
@@ -2274,6 +2594,7 @@ async function moveInstance(args: MockArgs): Promise<MoveOutcomeDto> {
 }
 
 export const handlers: MockHandlers = {
+  get_name_charset: () => nameCharset,
   // 与后端一样按小写 id 的码位顺序排，不按语言区域排序。
   list_instances: () =>
     instances.map(toDto).sort((a, b) => {
@@ -2296,6 +2617,19 @@ export const handlers: MockHandlers = {
   },
 
   import_cover_image: importCoverImage,
+
+  get_launch_hooks: (args) => requireInstance(str(args, "id")).hooks ?? defaultHooks(),
+
+  // 与后端同序：格式不对先报，再占住实例，之后才校验取值与实例是否存在。
+  set_launch_hooks: (args) => {
+    const id = str(args, "id");
+    const hooks = parseHooks(args.hooks);
+    return withMockInstance(id, "modifying", () => {
+      validateHooks(hooks);
+      requireInstance(id).hooks = hooks;
+      return hooks;
+    });
+  },
 
   list_instance_content: (args) => {
     const id = str(args, "id");
@@ -2404,7 +2738,7 @@ export const handlers: MockHandlers = {
     try {
       if (!sameKey) releaseNew = acquire(newName, "renaming");
       const instance = requireInstance(id);
-      checkName(newName, id);
+      checkMockName(newName, id, id);
       if (id === newName) return { id };
       ensureNoDependents(id);
       const misnamed = instance.misnamedJson;
@@ -2447,6 +2781,8 @@ export const handlers: MockHandlers = {
 
   list_manifest: () => manifestDto(),
 
+  list_optifine_builds: (args): OptiFineBuildDto[] => mockOptiFineBuilds(str(args, "mcVersion"), optStr(args, "forgeVersion")),
+
   list_loader_versions: (args) => {
     const loader = loaderChoice(str(args, "loader"));
     const mcVersion = str(args, "mcVersion");
@@ -2478,6 +2814,8 @@ export const handlers: MockHandlers = {
     const list = [...worldBackups(id, world)].sort((a, b) => b.created_at - a.created_at);
     return { world, ...backupDir(instance, world), backups: list, total_bytes: list.reduce((sum, b) => sum + b.size_bytes, 0) };
   },
+
+  list_recoverable_worlds: (args) => recoverableWorlds(str(args, "id")),
 
   restore_world_backup: restoreWorldBackup,
 
@@ -2513,7 +2851,7 @@ export const handlers: MockHandlers = {
     if (!(FOLDER_TARGETS as readonly string[]).includes(target)) throw invalid("target", "unknown", `无法识别的文件夹类型 ${target}`);
     if (target === "game_dir" || target === "data_dir" || target === "launcher_logs") return;
     if (id === null) throw invalid("id", "missing", `打开 ${target} 需要实例 id`);
-    if (target === "world") {
+    if (target === "world" || target === "world_datapacks") {
       if (world === null) throw invalid("world", "missing", "打开存档需要存档文件夹名");
       if (!isSafeId(world)) throw invalid("world", "unsafe", `存档文件夹名不合法：${JSON.stringify(world)}`);
     }
@@ -2521,7 +2859,7 @@ export const handlers: MockHandlers = {
       const instance = requireInstance(id);
       // 工作目录要从版本 JSON 推出来，版本 JSON 坏了的实例只能打开实例目录本身。
       if (target !== "instance" && instance.dto.status === "broken") throw versionJsonUnusable(instance);
-      if (target === "world" && !instance.content.worlds.some((w) => w.dir_name === world)) {
+      if ((target === "world" || target === "world_datapacks") && !instance.content.worlds.some((w) => w.dir_name === world)) {
         throw invalid("world", "world_missing", `存档 ${world} 不存在`, { world });
       }
     };
@@ -2546,6 +2884,7 @@ export function reset(): void {
   savesWriters.length = 0;
   mockRevealedPaths.length = 0;
   exportedFiles.clear();
+  nameCharset = null;
 }
 
 interface InstancesSnapshot {

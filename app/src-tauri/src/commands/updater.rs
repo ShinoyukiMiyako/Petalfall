@@ -38,7 +38,9 @@ use petalfall_core::release::order::{compare_versions, Channel};
 use petalfall_core::update_prefs::{
     LazyPreference, SeenUpdateEntries, SeenUpdateVersion, UpdateCheckRecord,
 };
-use petalfall_core::{CancellationToken, CoreEvent, DownloadProgress, EventSink, PackageCandidate};
+use petalfall_core::{
+    CancellationToken, CoreEvent, DownloadGate, DownloadProgress, EventSink, PackageCandidate,
+};
 use semver::Version;
 use serde::{Serialize, Serializer};
 use serde_json::{json, Map, Value};
@@ -998,7 +1000,7 @@ fn manifest_signature(release: &RemoteRelease) -> tauri_plugin_updater::Result<S
     }
 }
 
-/// 插件给安装类型起的名字，照插件自己的对照表：dmg 没有名字，只按 `<系统>-<架构>` 找。
+/// 插件给安装类型起的名字，照插件自己的对照表：dmg 与 pacman 没有名字，只按 `<系统>-<架构>` 找。
 fn installer_name(bundle: Option<tauri::utils::config::BundleType>) -> Option<&'static str> {
     use tauri::utils::config::BundleType;
     match bundle? {
@@ -1008,7 +1010,7 @@ fn installer_name(bundle: Option<tauri::utils::config::BundleType>) -> Option<&'
         BundleType::Msi => Some("msi"),
         BundleType::Nsis => Some("nsis"),
         BundleType::App => Some("app"),
-        BundleType::Dmg => None,
+        BundleType::Dmg | BundleType::Pacman => None,
     }
 }
 
@@ -1923,11 +1925,13 @@ pub async fn download_update(
             .update_to_download(ticket, heads, conclusion)?;
         let update = &candidate.update;
         let plan = unless_cancelled(token, download_plan(&facade, update)).await?;
+        let gate = facade.read().await.download_gate().clone();
         let (bytes, source) = task
             .run(download_with_progress(
                 update,
                 &plan.sources,
                 plan.size,
+                &gate,
                 events.sink(),
                 token,
                 || {
@@ -2157,11 +2161,12 @@ impl PackageDownload for Update {
 ///
 /// 每个源开始前推一条 [`CoreEvent::Source`]；失败由 [`judge`] 判定换不换下一个，同一个源不重试。换下一个源之前
 /// 先问 `still_current`：下载期间又检查过、换了版本或已无更新时，再从下一个源下好也会被槽位拒收，白下一遍。
-/// 用户取消立即返回，后面的源一个都不再试。
+/// 用户取消立即返回，后面的源一个都不再试。下载经 `gate` 限速，与其他下载共用一个总量。
 pub(crate) async fn download_with_progress<'s>(
     package: &impl PackageDownload,
     sources: &'s [PackageSource],
     size: Option<u64>,
+    gate: &Arc<DownloadGate>,
     sink: &EventSink,
     cancel: &CancellationToken,
     still_current: impl Fn() -> Result<(), CommandError>,
@@ -2187,7 +2192,7 @@ pub(crate) async fn download_with_progress<'s>(
         );
         let attempt = package.with_download_url(&source.url);
         let outcome = cancel
-            .run_until_cancelled(attempt_download(&attempt, size, sink))
+            .run_until_cancelled(attempt_download(&attempt, size, gate, sink))
             .await
             .ok_or_else(CommandError::cancelled)?;
         let err = match outcome {
@@ -2206,17 +2211,22 @@ pub(crate) async fn download_with_progress<'s>(
 
 /// 从一个源下载并校验更新包。进度计量与卡死检测每个源各建一份：换源后从零重下，进度与窗口都要从头算，
 /// 沿用上一个源的卡死检测会把新源还没开始的那几秒算成没有进展。
+///
+/// 插件自己读响应体，接不进下载引擎；这里给它一张闸上的票：读到一块就记账，每次推进下载之前先过闸。
 async fn attempt_download(
     package: &impl PackageDownload,
     size: Option<u64>,
+    gate: &Arc<DownloadGate>,
     sink: &EventSink,
 ) -> Result<Vec<u8>, AttemptError> {
     let mut meter = DownloadMeter::new(Instant::now(), PROGRESS_INTERVAL);
-    let stall = StallWatch::new(STALL_WINDOW, STALL_MIN_BYTES);
+    let stall = StallWatch::new(STALL_WINDOW, STALL_MIN_BYTES, gate.clone());
     let limit = SizeLimit::new(size);
+    let ticket = gate.ticket();
     let verify_sink = sink.clone();
     let download = package.download_package(
         |len, content_length| {
+            ticket.charge(len as u64);
             stall.record(len as u64, stall_clock());
             limit.record(len as u64);
             if let Some(progress) = meter.chunk(len, content_length, Instant::now()) {
@@ -2230,8 +2240,12 @@ async fn attempt_download(
             )
         },
     );
-    let Some(within_limit) =
-        unless_stalled(limit.cut_off(download), &stall, STALL_CHECK_INTERVAL).await
+    let Some(within_limit) = unless_stalled(
+        limit.cut_off(ticket.pace(download)),
+        &stall,
+        STALL_CHECK_INTERVAL,
+    )
+    .await
     else {
         tracing::warn!(
             window_secs = STALL_WINDOW.as_secs(),
@@ -2306,37 +2320,66 @@ fn stall_clock() -> Instant {
 /// 这一段算进窗口的话，慢线路上它就能用掉二十多秒，窗口剩下的几秒里收不够下限，稳定速率是阈值好几倍的下载
 /// 也会被判卡死，重试还是一样。这一段交给套上的读取超时：响应头阶段它是从发请求起算的总期限；
 /// 回了响应头、正文却一个字节都不来时，它又是读间隔的上限。
+///
+/// 最近一个窗口里有读取在下载闸前等过也不算卡住：慢在落樱自己的限速上，不是连接没有进展。
 struct StallWatch {
     window: Duration,
     min_bytes: u64,
-    guard: Mutex<Option<StallGuard>>,
+    gate: Arc<DownloadGate>,
+    state: Mutex<StallState>,
+}
+
+struct StallState {
+    guard: Option<StallGuard>,
+    /// 上次检查时闸前累计等过的时长。
+    held: Duration,
+    /// 最近一次发现闸前又等过的时刻。
+    held_at: Option<Instant>,
 }
 
 impl StallWatch {
-    fn new(window: Duration, min_bytes: u64) -> Self {
+    fn new(window: Duration, min_bytes: u64, gate: Arc<DownloadGate>) -> Self {
         Self {
             window,
             min_bytes,
-            guard: Mutex::new(None),
+            state: Mutex::new(StallState {
+                guard: None,
+                held: gate.held(),
+                held_at: None,
+            }),
+            gate,
         }
     }
 
     /// 在 `now` 收到 `bytes` 字节；第一次记的时刻就是窗口的起点。
     fn record(&self, bytes: u64, now: Instant) {
         self.lock()
+            .guard
             .get_or_insert_with(|| StallGuard::new(self.window, self.min_bytes, now))
             .record(bytes, now);
     }
 
     /// 正文还没开始时一律不算卡住。
     fn stalled(&self, now: Instant) -> bool {
-        self.lock().as_ref().is_some_and(|guard| guard.stalled(now))
+        let held = self.gate.held();
+        let mut state = self.lock();
+        if held > state.held {
+            state.held = held;
+            state.held_at = Some(now);
+        }
+        if state
+            .held_at
+            .is_some_and(|at| now.saturating_duration_since(at) < self.window)
+        {
+            return false;
+        }
+        state.guard.as_ref().is_some_and(|guard| guard.stalled(now))
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<StallGuard>> {
+    fn lock(&self) -> MutexGuard<'_, StallState> {
         // 逐块回调与定时检查在同一个任务里轮流跑，从不争锁；用 Mutex 只因命令的 future 要能跨线程。
         // 临界区里只有纯计算，真中毒说明程序已处于未知状态，直接崩。
-        self.guard.lock().expect("卡死检测的锁已中毒")
+        self.state.lock().expect("卡死检测的锁已中毒")
     }
 }
 
@@ -3675,7 +3718,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn waiting_for_the_first_chunk_is_never_a_stall() {
         let started = stall_clock();
-        let stall = StallWatch::new(TEST_WINDOW, TEST_MIN_BYTES);
+        let stall = StallWatch::new(TEST_WINDOW, TEST_MIN_BYTES, Arc::default());
         let download = async {
             tokio::time::sleep(TEST_WINDOW * 5).await;
             "下完了"
@@ -3694,7 +3737,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_window_starts_at_the_first_chunk() {
         let started = stall_clock();
-        let stall = StallWatch::new(TEST_WINDOW, TEST_MIN_BYTES);
+        let stall = StallWatch::new(TEST_WINDOW, TEST_MIN_BYTES, Arc::default());
         let first_chunk = Duration::from_secs(5);
         let download = async {
             tokio::time::sleep(first_chunk).await;
@@ -3720,7 +3763,7 @@ mod tests {
     /// 这一刻的检查本该判卡住，但下好的包不能丢。检查先被选中的话这条会挂，概率约一半。
     #[tokio::test(start_paused = true)]
     async fn a_download_finishing_as_the_window_closes_is_kept() {
-        let stall = StallWatch::new(TEST_WINDOW, TEST_MIN_BYTES);
+        let stall = StallWatch::new(TEST_WINDOW, TEST_MIN_BYTES, Arc::default());
         let download = async {
             stall.record(1, stall_clock());
             tokio::time::sleep(TEST_WINDOW).await;
@@ -3740,7 +3783,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_download_that_stops_moving_is_dropped_a_window_later() {
         let started = stall_clock();
-        let stall = StallWatch::new(TEST_WINDOW, TEST_MIN_BYTES);
+        let stall = StallWatch::new(TEST_WINDOW, TEST_MIN_BYTES, Arc::default());
         // 暂停的时钟下 sleep 只是排在定时器上的一个时刻，模拟每秒到一块。
         let download = async {
             for _ in 0..20 {
@@ -3772,7 +3815,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_slow_but_moving_download_is_never_dropped() {
         let started = stall_clock();
-        let stall = StallWatch::new(TEST_WINDOW, TEST_MIN_BYTES);
+        let stall = StallWatch::new(TEST_WINDOW, TEST_MIN_BYTES, Arc::default());
         // 每秒 200 字节，任何一个 10 秒窗口里都有 2000 字节，是下限的两倍；一共下 10 个窗口。
         let download = async {
             for _ in 0..100 {
@@ -3789,6 +3832,43 @@ mod tests {
         .unwrap();
         assert_eq!(outcome, Some("下完了"));
         assert_eq!(stall_clock() - started, Duration::from_secs(100));
+    }
+
+    /// 限速压得比卡死下限还低：每个窗口收到的字节不到下限，但慢在下载闸上，下多久都不丢。
+    #[tokio::test(start_paused = true)]
+    async fn a_download_held_back_by_the_speed_limit_is_not_a_stall() {
+        const KIB: usize = 1024;
+        let (package, sources) = fake_sources(vec![("only", Script::steady(16 * KIB, 10))]);
+        let gate = Arc::new(DownloadGate::with_limit(std::num::NonZeroU64::new(
+            KIB as u64,
+        )));
+        let (sink, _events) = tokio::sync::mpsc::unbounded_channel();
+        let started = stall_clock();
+
+        let (bytes, source) = tokio::time::timeout(
+            NEVER,
+            download_with_progress(
+                &package,
+                &sources,
+                None,
+                &gate,
+                &sink,
+                &CancellationToken::new(),
+                || Ok(()),
+            ),
+        )
+        .await
+        .expect("限速下的下载一直没有收场")
+        .expect("限速下应照常下完");
+
+        assert_eq!(bytes, package_from("only"));
+        assert_eq!(source.name, "only");
+        // 每秒只放 1 KiB：前九块共 144 KiB 要还清才读得到第十块，减去起步一秒的额度，要 143 秒上下，比卡死窗口长得多。
+        let took = stall_clock() - started;
+        assert!(took >= Duration::from_secs(140), "{took:?}");
+        // 每块之间隔 16 秒，一个卡死窗口里最多到两块，合 32 KiB，不到卡死下限：不看闸的话这次下载早被丢了。
+        assert!(STALL_WINDOW < Duration::from_secs(3 * 16));
+        assert!(((2 * 16 * KIB) as u64) < STALL_MIN_BYTES);
     }
 
     type UpdaterError = tauri_plugin_updater::Error;
@@ -4008,9 +4088,10 @@ mod tests {
         still_current: impl Fn() -> Result<(), CommandError>,
     ) -> (Outcome, Vec<CoreEvent>) {
         let (sink, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let gate = Arc::default();
         let outcome = tokio::time::timeout(
             NEVER,
-            download_with_progress(package, sources, size, &sink, cancel, still_current),
+            download_with_progress(package, sources, size, &gate, &sink, cancel, still_current),
         )
         .await
         .expect("多源下载一直没有收场")
@@ -4122,6 +4203,7 @@ mod tests {
                     "source": "default",
                     "failure": "timeout",
                     "message": "下载长时间无进展，已中止",
+                    "own_reason": { "kind": "stalled" },
                 }],
             }))
         );

@@ -67,6 +67,9 @@ pub struct LaunchCommand {
     pub working_dir: PathBuf,
     /// natives 解压目录，游戏进程的 PATH 里要有它，见 [`crate::process::spawn`]。
     pub natives_dir: PathBuf,
+    /// 玩家在实例设置里填的环境变量，在继承来的环境之上设给游戏进程。值不序列化，调试输出也只写名字。
+    #[serde(skip)]
+    pub env: Vec<petalfall_instance::EnvVar>,
 }
 
 impl LaunchCommand {
@@ -95,6 +98,7 @@ pub struct CommandBuilder<'a> {
     version: &'a VersionJson,
     ctx: RuntimeContext,
     java: PathBuf,
+    java_major: Option<u32>,
     paths: GamePaths,
     game_dir: PathBuf,
     auth: AuthValues,
@@ -141,6 +145,7 @@ impl<'a> CommandBuilder<'a> {
             version,
             ctx,
             java: java.into(),
+            java_major: None,
             paths,
             game_dir: game_dir.into(),
             auth,
@@ -155,6 +160,12 @@ impl<'a> CommandBuilder<'a> {
             extra_game_args: Vec::new(),
             quick_play: None,
         }
+    }
+
+    /// 告知所用 Java 的主版本，按它补上只有部分 Java 才认的安全参数（见 [`args::base64_flaw_args`]）。
+    pub fn with_java_major(mut self, major: u32) -> Self {
+        self.java_major = Some(major);
+        self
     }
 
     /// 设置内存配置。
@@ -360,8 +371,20 @@ impl<'a> CommandBuilder<'a> {
 
         // JVM 段模板：先注入的安全/编码/内存/authlib，再叠旧版基座（版本 jvm 参数没带 classpath 时）与版本
         // jvm 参数，最后日志参数。
+        let version_jvm = self
+            .version
+            .arguments
+            .as_ref()
+            .map(|arguments| args::expand_arguments(&arguments.jvm, &self.ctx))
+            .unwrap_or_default();
         let mut jvm_templates: Vec<String> = Vec::new();
         jvm_templates.extend(args::security_args());
+        if let Some(major) = self.java_major {
+            jvm_templates.extend(args::base64_flaw_args(
+                major,
+                version_jvm.iter().chain(&self.extra_jvm_args),
+            ));
+        }
         jvm_templates.extend(args::encoding_args());
         jvm_templates.extend(self.memory.jvm_args());
         if let Some(authlib) = &self.authlib {
@@ -370,12 +393,6 @@ impl<'a> CommandBuilder<'a> {
         if self.auth.access_token == OFFLINE_ACCESS_TOKEN {
             jvm_templates.extend(args::offline_api_args(self.version));
         }
-        let version_jvm = self
-            .version
-            .arguments
-            .as_ref()
-            .map(|arguments| args::expand_arguments(&arguments.jvm, &self.ctx))
-            .unwrap_or_default();
         // 不能按 arguments.jvm 是否为空判断：Legacy Fabric 这类加载器继承 minecraftArguments 的旧版，
         // arguments.jvm 里只有它自己的 -D，classpath 与 natives 路径仍要靠基座。基座排在前面，
         // 与新式版本合并后「原版参数在前、加载器参数在后」的顺序一致。
@@ -481,6 +498,7 @@ impl<'a> CommandBuilder<'a> {
             args: argv,
             working_dir: self.game_dir,
             natives_dir: self.paths.natives_dir,
+            env: Vec::new(),
         })
     }
 }
@@ -519,6 +537,7 @@ mod tests {
             ],
             working_dir: PathBuf::from("D:/mc"),
             natives_dir: PathBuf::from("D:/mc/natives"),
+            env: Vec::new(),
         };
         let line = command.command_line();
         assert!(line.starts_with("\"C:/Program Files/Java/bin/java.exe\""));

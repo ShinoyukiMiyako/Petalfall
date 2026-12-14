@@ -39,7 +39,7 @@ describe("自更新下载逐个源的失败", () => {
   it("按后端给的顺序原样取出 detail.sources 的每一条", () => {
     const sources = [
       { source: "cn", failure: "connect", message: "error sending request", causes: ["client error (Connect)", "由于目标计算机积极拒绝，无法连接。 (os error 10061)"] },
-      { source: "hk", failure: "too_large", message: "更新包超过清单声明的大小" },
+      { source: "hk", failure: "too_large", message: "更新包超过清单声明的大小", own_reason: { kind: "over_declared_size", limit: 1024 } },
       { source: "global", failure: "signature", message: "signature verification failed" },
       { source: "github", failure: "http", message: "404 Not Found" },
     ];
@@ -55,7 +55,7 @@ describe("自更新下载逐个源的失败", () => {
 
   it("有这一项却不成形是后端违约：抛出，不当作没有", () => {
     // 空列表：后端至少试过一个源才汇总，有这一项却一条没有同样是违约
-    const bad: unknown[] = [[], { list: true }, [{ source: "cn", failure: "dns", message: "x" }], [{ source: "cn", failure: "connect" }], [{ source: 1, failure: "other", message: "x" }], [null], [{ source: "cn", failure: "connect", message: "x", causes: "refused" }], [{ source: "cn", failure: "connect", message: "x", causes: ["refused", 10061] }]];
+    const bad: unknown[] = [[], { list: true }, [{ source: "cn", failure: "dns", message: "x" }], [{ source: "cn", failure: "connect" }], [{ source: 1, failure: "other", message: "x" }], [null], [{ source: "cn", failure: "connect", message: "x", causes: "refused" }], [{ source: "cn", failure: "connect", message: "x", causes: ["refused", 10061] }], [{ source: "cn", failure: "timeout", message: "x", own_reason: { kind: "slow" } }], [{ source: "cn", failure: "too_large", message: "x", own_reason: { kind: "over_hard_limit" } }], [{ source: "cn", failure: "other", message: "x", own_reason: { kind: "url_rejected", url: "x", reason: "bad" } }]];
     for (const sources of bad) {
       expect(() => sourceFailuresOf(new IpcError("update_download_failed", "x", { sources }))).toThrow("detail.sources 不成形");
     }

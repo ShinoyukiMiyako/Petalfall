@@ -1,9 +1,9 @@
-// 下载：文件下载源（三张单选卡）、版本列表源、同时下载的文件数与下载队列入口、CurseForge 上作者不允许第三方分发的文件要不要自动下载、
+// 下载：文件下载源（三张单选卡）、版本列表源、同时下载的文件数、限速与下载队列入口、CurseForge 上作者不允许第三方分发的文件要不要自动下载、
 // 手动下载清单打开期间要不要自动识别系统下载文件夹里的清单文件（要读用户的下载文件夹，所以默认关）、启动器自己联网走的代理。
 
 import { useEffect, useState } from "react";
 import type { Settings, SettingsPatch } from "../../../domain/adapt";
-import { checkProxyServer, type ProxyServerCheck } from "../../../domain/rules";
+import { checkProxyServer, parseSpeedLimit, speedLimitField, type ProxyServerCheck } from "../../../domain/rules";
 import { cx } from "../../../lib/util";
 import { useNav } from "../../../shell/shell";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
@@ -106,11 +106,81 @@ function ConcurrencyRow() {
   );
 }
 
+/**
+ * 开关即写；上限按 Enter 或离开输入框时写，填得不对就标红、不写，离开时退回存下的值。两项分开写，后端各改各的。
+ * 关着限速时上限那一行收起，存下的值留着，再开时沿用。
+ */
+function SpeedLimitRows() {
+  const settings = useLoadedSettings();
+  const actions = useLauncherActions();
+  const enabled = useSettingWrite(settings.limitDownloadSpeed, DOWNLOAD_COPY.speedLimit, (limitDownloadSpeed: boolean) =>
+    actions.updateSettings({ limitDownloadSpeed }),
+  );
+  const limit = useSettingWrite(settings.downloadSpeedLimit, DOWNLOAD_COPY.speedLimitValue, (downloadSpeedLimit: number) =>
+    actions.updateSettings({ downloadSpeedLimit }),
+  );
+  const [text, setText] = useState(speedLimitField(limit.value));
+  // 写入失败退回原值、别处改了配置，输入框都跟着存下的值走
+  useEffect(() => setText(speedLimitField(limit.value)), [limit.value]);
+  const parsed = parseSpeedLimit(text);
+  const problem = parsed === null ? DOWNLOAD_COPY.speedLimitInvalid : null;
+
+  const commit = () => {
+    if (parsed === null) {
+      setText(speedLimitField(limit.value));
+      return;
+    }
+    if (parsed !== limit.value) limit.set(parsed);
+    else setText(speedLimitField(parsed));
+  };
+
+  return (
+    <>
+      <SettingRow title={DOWNLOAD_COPY.speedLimit} description={DOWNLOAD_COPY.speedLimitDesc}>
+        <Toggle checked={enabled.value} onChange={enabled.set} ariaLabel={DOWNLOAD_COPY.speedLimit} />
+      </SettingRow>
+      <Appear itemClassName={s.speedLimitItem}>
+        {enabled.value && (
+          <SettingRow
+            key="limit"
+            title={DOWNLOAD_COPY.speedLimitValue}
+            description={
+              <NoteSlot
+                current={problem === null ? DOWNLOAD_COPY.speedLimitHint : problem}
+                options={[DOWNLOAD_COPY.speedLimitHint, DOWNLOAD_COPY.speedLimitInvalid]}
+                tone={problem === null ? undefined : "danger"}
+              />
+            }
+          >
+            {(ids) => (
+              <TextInput
+                className={s.speedLimitInput}
+                size="sm"
+                value={text}
+                onChange={setText}
+                onEnter={commit}
+                onBlur={commit}
+                invalid={problem !== null}
+                inputMode="decimal"
+                suffix={DOWNLOAD_COPY.speedLimitUnit}
+                aria-label={DOWNLOAD_COPY.speedLimitValue}
+                aria-describedby={ids.descriptionId}
+                spellCheck={false}
+                autoComplete="off"
+              />
+            )}
+          </SettingRow>
+        )}
+      </Appear>
+    </>
+  );
+}
+
 function TasksRow() {
   const busy = useLauncherSelector((s) => activeTasks(s).length);
   const { go } = useNav();
   return (
-    <SettingRow title={DOWNLOAD_COPY.tasks} description={busy > 0 ? DOWNLOAD_COPY.tasksBusy(busy) : DOWNLOAD_COPY.tasksIdle}>
+    <SettingRow className={s.tasksRow} title={DOWNLOAD_COPY.tasks} description={busy > 0 ? DOWNLOAD_COPY.tasksBusy(busy) : DOWNLOAD_COPY.tasksIdle}>
       <Button size="sm" variant="ghost" iconRight="arrow-right" onClick={() => go({ page: "tasks" })}>
         {DOWNLOAD_COPY.viewTasks}
       </Button>
@@ -287,6 +357,7 @@ export function DownloadSection() {
       <Card>
         <CardHeader title={DOWNLOAD_COPY.speedTitle} icon="activity" />
         <ConcurrencyRow />
+        <SpeedLimitRows />
         <TasksRow />
       </Card>
       <CurseForgeCard />

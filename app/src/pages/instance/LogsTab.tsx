@@ -1,8 +1,8 @@
-// 日志与历史：左侧日志控制台（本实例有会话就看会话日志，否则看最近一次启动的留底），右侧 Mod 变更时间线。
+// 日志与历史：左侧日志控制台（本实例有会话就看会话日志，否则看最近一次启动的留底，也可选保留着的以前几局），右侧 Mod 变更时间线。
 // 时间线上可回滚的给回滚按钮，不可回滚的如实写原因；回滚不确认，它本身会再记一条可追溯的回滚记录。
 
 import { motion } from "framer-motion";
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../art/Icon";
 import { ACTION_ERROR, phaseLabel } from "../../copy/flows";
 import { logLineFromDto, type InstanceSummary } from "../../domain/adapt";
@@ -16,7 +16,17 @@ import { useMounted } from "../../lib/useMounted";
 import { useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
-import { useHistory, useLastLaunchLog, useRollbackChecks, type HistoryEvent, type RollbackCheck } from "../../state/queries/instance";
+import {
+  revealLaunchLog,
+  useEarlierLaunchLog,
+  useHistory,
+  useLastLaunchLog,
+  useLaunchSessions,
+  useRollbackChecks,
+  type HistoryEvent,
+  type LaunchLogDto,
+  type RollbackCheck,
+} from "../../state/queries/instance";
 import { sessionOf } from "../../state/selectors";
 import { isSessionActive, type SessionState } from "../../state/session";
 import { Button } from "../../ui/Button";
@@ -26,10 +36,11 @@ import { EmptyState } from "../../ui/EmptyState";
 import { Loadable } from "../../ui/Loadable";
 import { countLogLevels, LOG_LEVEL_FILTER_LABEL, LOG_SOURCE_FILTER_LABEL, LogConsole, type LogLevelFilter, type LogSourceFilter } from "../../ui/LogConsole";
 import { SegmentedControl } from "../../ui/SegmentedControl";
+import { Select, type SelectOption } from "../../ui/Select";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { Tooltip } from "../../ui/Tooltip";
-import { HISTORY_KIND_LABEL, lastLaunchLabel, LOGS_COPY } from "./copy";
+import { earlierLaunchLabel, HISTORY_KIND_LABEL, lastLaunchLabel, launchSessionHint, LOGS_COPY } from "./copy";
 import styles from "./instance.module.css";
 import { HISTORY_PAGE, historyItems, type HistoryItem } from "./model";
 import type { InstanceOps } from "./ops";
@@ -52,6 +63,8 @@ export function LogsTab({ inst, queryId, ops }: LogsTabProps) {
 
 const SKELETON_LINES = 8;
 const NO_LINES: readonly LogLine[] = [];
+/** 对局选择里默认那一项（在跑的这一局，或最近一次启动）的值；其余各项的值是开始时刻。 */
+const LATEST_SESSION = "latest";
 
 /** 日志控制台卡画出来一样：同一份日志、同一个阶段与结束原因（两边都没有会话也算）。 */
 function sameConsoleSession(a: SessionState | null, b: SessionState | null): boolean {
@@ -65,9 +78,23 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
   // 卡上只画日志行与阶段，启动下载的进度（同样约 100 ms 一次）不让它重渲染，拿到的会话里进度字段可能是旧的
   const session = useLauncherSelector((s) => sessionOf(s, inst.id), sameConsoleSession);
   const now = useNow(30_000);
-  const { copyText } = useShell();
+  const { copyText, registerFind } = useShell();
+  const run = useRunner();
   const [level, setLevel] = useState<LogLevelFilter>("all");
   const [source, setSource] = useState<LogSourceFilter>("all");
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  // 控制台没画出来（加载中、空状态）时搜索框不在，Ctrl+F 什么也不做
+  useEffect(
+    () =>
+      registerFind(() => {
+        const input = searchRef.current;
+        if (input === null) return;
+        input.focus();
+        input.select();
+      }),
+    [registerFind],
+  );
   const live = session !== null && isSessionActive(session);
   // 会话一离开实时就去读留底（后端推送退出事件之前已经写好）：停留期满会话清空时留底多半已经在手，直接换数据
   const lastLog = useLastLaunchLog(live ? null : queryId);
@@ -81,29 +108,110 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
   // 行对象不变，控制台按行对象分配的键与测量缓存才不会每次整批作废
   const lastData = lastLog.status === "ready" ? lastLog.data : null;
   const lastLines = useMemo(() => (lastData === null ? NO_LINES : lastData.lines.map(logLineFromDto)), [lastData]);
-  const lines = shown !== null ? shown.logs : lastLines;
+
+  // 对局选择：null 是默认（在跑的这一局，或最近一次启动），否则是选中的以前那一局的开始时刻
+  const sessions = useLaunchSessions(queryId);
+  // 重读失败时 data 仍是上一次读到的列表：接着用它，选着的以前那一局还在选项里（下拉框的当前值不在选项里会直接抛错）
+  const listed = sessions.data === undefined ? null : sessions.data;
+  const [picked, setPicked] = useState<number | null>(null);
+  // 开了新的一局就回到默认，看它的实时输出
+  const liveTask = live && session !== null ? session.taskId : null;
+  const [seenTask, setSeenTask] = useState(liveTask);
+  if (seenTask !== liveTask) {
+    setSeenTask(liveTask);
+    if (liveTask !== null) setPicked(null);
+  }
+  const earlier = useEarlierLaunchLog(queryId, picked);
+  // 选中的那一局被较新的启动轮换淘汰了：回到默认
+  if (picked !== null && ((listed !== null && !listed.some((s) => s.started_at === picked)) || (earlier.status === "ready" && earlier.data === null))) setPicked(null);
+  // 换到另一局、新的还在读时接着画上一份（默认视图或上一局），不在中间闪一下空白；读不出时才换成报错
+  const earlierPending = picked !== null && earlier.status === "loading";
+  const [lastEarlier, setLastEarlier] = useState<LaunchLogDto | null>(null);
+  const earlierShown = picked !== null && earlier.status === "ready" ? earlier.data : earlierPending ? lastEarlier : null;
+  if (!earlierPending && lastEarlier !== earlierShown) setLastEarlier(earlierShown);
+  const earlierError = picked !== null && earlier.status === "error" ? earlier : null;
+  const earlierLines = useMemo(() => (earlierShown === null ? NO_LINES : earlierShown.lines.map(logLineFromDto)), [earlierShown]);
+
+  const lines = earlierShown !== null ? earlierLines : shown !== null ? shown.logs : lastLines;
   const counts = useMemo(() => countLogLevels(lines, source), [lines, source]);
-  // 只有既没有会话可画、留底又在读的时候才算加载
-  const gate = useLoadingGate(shown === null && lastLog.status === "loading");
+  // 只有要画默认视图、既没有会话可画、留底又在读的时候才算加载
+  const gate = useLoadingGate(earlierShown === null && earlierError === null && shown === null && lastLog.status === "loading");
+
+  // 选项是保留着的各局，新的在前。默认视图读的是 latest.log，只有标着 latest 的那一局映射成默认项：latest.log 没建出来
+  // 或头部读不懂时列表里没有它，排第一的那份归档仍按开始时刻读。列表里没有 latest.log 时按正在画的那一份写开始时刻
+  // （列表还没读回，或这一局在跑却没能建出日志）；那也没有时没有默认项，下拉框显示占位，只列以前各局
+  const defaultStart = session !== null ? session.startedAt : lastData !== null ? lastData.started_at : null;
+  const sessionOptions = useMemo((): SelectOption<string>[] => {
+    const option = (startedAt: number) => LOGS_COPY.sessionLabel(formatRelativeLabel(startedAt, now), clock(startedAt));
+    const kept = listed === null ? [] : listed;
+    const latest = kept.find((s) => s.latest);
+    const head: SelectOption<string>[] =
+      latest !== undefined
+        ? [{ value: LATEST_SESSION, label: option(latest.started_at), hint: launchSessionHint(latest, live) }]
+        : defaultStart === null
+          ? []
+          : [{ value: LATEST_SESSION, label: option(defaultStart) }];
+    return [...head, ...kept.filter((s) => !s.latest).map((s) => ({ value: String(s.started_at), label: option(s.started_at), hint: launchSessionHint(s, false) }))];
+  }, [listed, defaultStart, live, now]);
+  const hasDefault = sessionOptions.some((o) => o.value === LATEST_SESSION);
+  const picker =
+    sessionOptions.length === 0 ? undefined : (
+      <Select
+        size="sm"
+        value={picked !== null ? String(picked) : hasDefault ? LATEST_SESSION : null}
+        onChange={(value) => setPicked(value === LATEST_SESSION ? null : Number(value))}
+        options={sessionOptions}
+        placeholder={LOGS_COPY.sessionPicker}
+        ariaLabel={LOGS_COPY.sessionPicker}
+        className={styles.sessionPicker}
+      />
+    );
+  /** 在文件夹中定位正在画的这一份日志：startedAt 为 null 是最近一次启动的 latest.log。 */
+  const revealLog = (startedAt: number | null) => (queryId === null ? undefined : () => void run(() => revealLaunchLog(queryId, startedAt), ACTION_ERROR.openFolder));
 
   const content = (): ReactNode => {
     let dropped = 0;
     let subtitle: string;
-    if (shown !== null) {
+    let isLive = live;
+    let viewKey = LATEST_SESSION;
+    let logFile: number | null = null;
+    if (earlierShown !== null) {
+      isLive = false;
+      viewKey = String(earlierShown.started_at);
+      logFile = earlierShown.started_at;
+      const relative = formatRelativeLabel(earlierShown.started_at, now);
+      if (earlierShown.ended === null && earlierShown.lines.length === 0) {
+        return (
+          <div className={styles.consolePad}>
+            <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={earlierLaunchLabel(relative, false)} actions={picker} />
+            <EmptyState compact scene="book-pen" title={LOGS_COPY.noOutputTitle} body={LOGS_COPY.noOutputBody} />
+          </div>
+        );
+      }
+      dropped = earlierShown.omitted;
+      subtitle = earlierLaunchLabel(relative, earlierShown.ended !== null && earlierShown.ended.outcome === "crashed");
+    } else if (earlierError !== null) {
+      return (
+        <div className={styles.consolePad}>
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} actions={picker} />
+          <ModuleError title={LOGS_COPY.earlierError} error={earlierError.error} onRetry={earlierError.reload} />
+        </div>
+      );
+    } else if (shown !== null) {
       subtitle = live && session !== null ? LOGS_COPY.live(phaseLabel(session.phase, session.stopReason)) : LOGS_COPY.sessionEnded;
     } else if (lastLog.status === "loading") {
       throw new Error("加载门放行时最近一次启动的日志不可能还在读取");
     } else if (lastLog.status === "error") {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} actions={picker} />
           <ModuleError title={LOGS_COPY.error} error={lastLog.error} onRetry={lastLog.reload} />
         </div>
       );
     } else if (lastData !== null && lastData.ended === null && lastData.lines.length === 0) {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={lastLaunchLabel(formatRelativeLabel(lastData.started_at, now), false)} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={lastLaunchLabel(formatRelativeLabel(lastData.started_at, now), false)} actions={picker} />
           <EmptyState compact scene="book-pen" title={LOGS_COPY.noOutputTitle} body={LOGS_COPY.noOutputBody} />
         </div>
       );
@@ -114,7 +222,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
     } else {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={LOGS_COPY.noRecord} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={LOGS_COPY.noRecord} actions={picker} />
           <EmptyState compact scene="book-pen" title={LOGS_COPY.emptyTitle} body={LOGS_COPY.emptyBody} />
         </div>
       );
@@ -125,14 +233,20 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
         subtitle={subtitle}
         lines={lines}
         dropped={dropped}
-        live={live}
+        live={isLive}
+        viewKey={viewKey}
         level={level}
         source={source}
+        query={query}
+        onQueryChange={setQuery}
+        searchRef={searchRef}
+        picker={picker}
         onCopy={copyText}
         copyFeedbackMs={COPY_FEEDBACK_MS}
         // logs 打不开（安装、补全、改名、删除进行中）时按钮置灰并写明原因，而不是点了才报错
         onOpenFolder={() => ops.openFolder("logs")}
         openFolderDisabledReason={ops.folderReason("logs")}
+        onOpenLogFile={revealLog(logFile)}
         className={styles.consoleBody}
         filteredEmpty={LOGS_COPY.noLinesForFilter}
         filters={
@@ -188,15 +302,21 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
 /** 级别计数槽的定宽位数：会话日志与留底都至多 5000 行。 */
 const LEVEL_COUNT_DIGITS = 4;
 
-/** 控制台的加载占位：与控制台同一套框架（头部的图标、标题、副标题一行、两组筛选，下面是日志区的行）。 */
+/** 控制台的加载占位：与控制台同一套框架（头部的图标、标题、副标题一行，查找一组与两组筛选，下面是日志区的行）。 */
 function ConsoleSkeleton() {
   return (
     <>
       <div className={styles.consoleSkeletonHead}>
         <CardHeader className={styles.consoleSkeletonHeader} icon={<Skeleton shape="square" size={30} />} title={LOGS_COPY.consoleTitle} subtitle={null} />
         <div className={styles.consoleSkeletonFilters}>
-          <Skeleton shape="block" width={248} height={30} radius="sm" />
-          <Skeleton shape="block" width={176} height={30} radius="sm" />
+          <div className={styles.consoleSkeletonFind}>
+            <Skeleton shape="block" width="var(--log-picker-width)" height={30} radius="sm" className={styles.sessionPicker} />
+            <Skeleton shape="block" width="auto" height={30} radius="sm" className={styles.consoleSkeletonSearch} />
+          </div>
+          <div className={styles.consoleSkeletonFilters}>
+            <Skeleton shape="block" width={248} height={30} radius="sm" />
+            <Skeleton shape="block" width={176} height={30} radius="sm" />
+          </div>
         </div>
       </div>
       <div className={styles.consoleSkeletonLines}>

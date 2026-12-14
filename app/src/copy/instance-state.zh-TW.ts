@@ -42,7 +42,7 @@ export const UNREPAIRABLE_COPY = {
 
 export const REPAIR_REFUSED_COPY = {
   sentence: (id, reason) => `實例「${id}」無法補齊：${reason}`,
-  externalLoader: (loader) => `已安裝 ${loader}。重新安裝只支援 Fabric、Quilt、Forge 或 NeoForge，該載入器將會遺失`,
+  externalLoader: (loader) => `已安裝 ${loader}。重新安裝只支援 Fabric、Quilt、Forge、NeoForge 與單獨安裝的 OptiFine 正式版，該載入器將會遺失`,
   noLoader: "未安裝載入器，不需要重新安裝",
   loaderVersion: (loader) => `無法讀取 ${loader} 的版本號碼，不能依原樣重新安裝`,
   gameVersion: "無法讀取遊戲版本號碼，不能依原樣重新安裝",
@@ -60,7 +60,7 @@ export const DELETE_INSTANCE_COPY = {
   worldsTail: (bytes) => `（共 ${formatBytes(bytes)}）也將一併刪除：`,
   backupHint: "如需保留存檔，請先在總覽的存檔選單中選擇「備份存檔」。",
   backupsKeptLead: (count) => `這些存檔已有 ${count} 份備份，保留在 `,
-  backupsKeptTail: "，不會隨實例刪除。",
+  backupsKeptTail: "，不會隨實例刪除。刪除後可在其他實例的存檔卡片中選擇「從備份還原」。",
   backupsLeftLead: (count) => `此實例以前的存檔仍有 ${count} 份備份，保留在 `,
   noWorlds: "此實例沒有存檔。實例資料夾、模組與設定檔將一併移至資源回收筒。",
   pendingTask: "將先取消正在進行的安裝任務。",
@@ -102,6 +102,7 @@ export const INSTANCE_IN_USE_COPY = {
   move: (user) => `實例「${user}」正在使用它，結束後才能移動`,
   modpackUpdate: (user) => `實例「${user}」正在使用它，結束後才能更新整合包`,
   upgrade: (user) => `實例「${user}」正在使用它，結束後才能升級`,
+  addLoader: (user) => `實例「${user}」正在使用它，結束後才能安裝載入器`,
 } satisfies Copy<typeof zh.INSTANCE_IN_USE_COPY>;
 
 /** 接在「正在」之后。 */
@@ -135,6 +136,8 @@ export const INSTANCE_LOCK_REASON = {
   cloneInstalling: "安裝任務正在寫入此實例的資料夾，完成後才能複製",
   upgradeRunning: "遊戲正在執行，結束後才能升級",
   upgradeInstalling: "安裝任務正在寫入此實例的資料夾，完成後才能升級",
+  addLoaderRunning: "遊戲正在執行，結束後才能安裝載入器",
+  addLoaderInstalling: "安裝任務正在寫入此實例的資料夾，完成後才能安裝載入器",
   repairInProgress: "進行中",
   modifying: {
     rename: "正在變更此實例的模組、資源或設定，完成後才能重新命名",
@@ -145,6 +148,7 @@ export const INSTANCE_LOCK_REASON = {
     modpackUpdate: "正在變更此實例的模組、資源或設定，完成後才能更新整合包",
     clone: "正在變更此實例的模組、資源或設定，完成後才能複製",
     upgrade: "正在變更此實例的模組、資源或設定，完成後才能升級",
+    addLoader: "正在變更此實例的模組、資源或設定，完成後才能安裝載入器",
   },
   backingUp: {
     rename: "正在備份或還原此實例的存檔，完成後才能重新命名",
@@ -155,6 +159,7 @@ export const INSTANCE_LOCK_REASON = {
     modpackUpdate: "正在備份或還原此實例的存檔，完成後才能更新整合包",
     clone: "正在備份或還原此實例的存檔，完成後才能複製",
     upgrade: "正在備份或還原此實例的存檔，完成後才能升級",
+    addLoader: "正在備份或還原此實例的存檔，完成後才能安裝載入器",
   },
   moving: {
     mods: "實例正在移動到其他遊戲目錄，完成後才能變更模組",
@@ -166,6 +171,7 @@ export const INSTANCE_LOCK_REASON = {
     modpackUpdate: "實例正在移動到其他遊戲目錄，完成後才能更新整合包",
     clone: "實例正在移動到其他遊戲目錄，完成後才能複製",
     upgrade: "實例正在移動到其他遊戲目錄，完成後才能升級",
+    addLoader: "實例正在移動到其他遊戲目錄，完成後才能安裝載入器",
   },
   cloning: {
     mods: "正在複製此實例，完成後才能變更模組",
@@ -176,6 +182,7 @@ export const INSTANCE_LOCK_REASON = {
     move: "正在複製此實例，完成後才能移動",
     modpackUpdate: "正在複製此實例，完成後才能更新整合包",
     upgrade: "正在複製此實例，完成後才能升級",
+    addLoader: "正在複製此實例，完成後才能安裝載入器",
   },
 } satisfies Copy<typeof zh.INSTANCE_LOCK_REASON>;
 

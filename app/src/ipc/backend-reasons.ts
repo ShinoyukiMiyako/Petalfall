@@ -14,6 +14,8 @@ export interface JsonProblemDto {
 /** 其他启动器的一项设置读到了却不迁移的原因。 */
 export type IgnoredReasonDto =
   | { kind: "no_counterpart" }
+  /** 启动前后命令与环境变量：只由玩家本人在实例设置里填写，不从其他启动器带进来。 */
+  | { kind: "enter_manually" }
   | { kind: "max_memory_only" }
   | { kind: "maximized_window" }
   | { kind: "custom_running_dir" }
@@ -66,15 +68,19 @@ export type ForeignUnsupportedReasonDto =
   | { kind: "unrecognized" }
   | { kind: "not_absolute" }
   | { kind: "modrinth_by_folder" }
+  | { kind: "official_by_folder" }
   | { kind: "no_game_version" }
   | { kind: "curseforge_loader"; name: string }
   | { kind: "modrinth_loader"; name: string }
+  | { kind: "prism_loader"; name: string }
   | { kind: "instance_type" }
   | { kind: "several_loaders"; names: string[] }
   | { kind: "not_in_modrinth" }
+  | { kind: "profile_not_found" }
   | { kind: "not_installed" }
   | { kind: "no_instance_folder" }
-  | { kind: "version_file_name"; name: string };
+  | { kind: "version_file_name"; name: string }
+  | { kind: "game_directory" };
 
 /**
  * 一次失败的原因：io 是读写文件失败，json、instance_settings、play_records、crash_report 是启动器自己的文件读不懂，

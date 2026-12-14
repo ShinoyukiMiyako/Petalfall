@@ -371,7 +371,8 @@ mod tests {
             root.join("mc"),
         )
         .with_manifest_url(format!("{}/manifest.json", server.uri()))
-        .with_fabric_base(server.uri());
+        .with_fabric_base(server.uri())
+        .with_modrinth_base(server.uri());
         petalfall.set_isolation_policy(IsolationPolicy::Disabled);
         petalfall
     }

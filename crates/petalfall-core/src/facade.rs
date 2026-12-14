@@ -18,8 +18,8 @@ use petalfall_auth::MsaEndpoints;
 use petalfall_base::fs::DataDirResolution;
 use petalfall_base::retry::RetryPolicy;
 use petalfall_download::{
-    CancellationToken, DownloadConfig, DownloadPool, DownloadProgress, Downloader, MirrorResolver,
-    SourceHealth, SourceResolver, SourceSpeedCache,
+    CancellationToken, DownloadConfig, DownloadGate, DownloadPool, DownloadProgress, DownloadTask,
+    Downloader, MirrorResolver, PauseSwitch, SourceHealth, SourceResolver, SourceSpeedCache,
 };
 use petalfall_install::{GameLayout, InstallContext, VERSION_MANIFEST_V2};
 use petalfall_instance::IsolationPolicy;
@@ -54,7 +54,7 @@ fn http_config(
     }
 }
 
-/// 下载引擎轮流用的客户端个数，也就是同一个 HTTP/2 主机上的连接数（见 `Downloader::with_lanes`）。
+/// 下载引擎每一组轮流用的客户端个数，也就是同一个 HTTP/2 主机上的连接数（见 `Downloader::with_lanes`）。
 ///
 /// 取值来自 2026-11-28 在大陆家宽上直连实测（各约 50 个热门 Mod，64 路并发，每档 120 秒）：Modrinth（Fastly）与
 /// CurseForge（CloudFront）的吞吐都随连接数上升。一条连接时 Modrinth 只有 0.02 MiB/s，32 条时 0.36，
@@ -67,11 +67,14 @@ struct SharedClients {
     http: reqwest::Client,
     http_manual: reqwest::Client,
     http_update: reqwest::Client,
-    /// 启动前门禁专用的短连接/首字节超时客户端，不影响常规大文件下载与默认 15s/30s 客户端。
+    /// 启动前门禁与只为定个版本号的清单请求用的短连接/首字节超时客户端，不影响常规大文件下载与默认 15s/30s 客户端。
     http_gate: reqwest::Client,
-    /// 带主机策略的受守卫客户端（`guarded_public` 拒局域网、`guarded_lan` 放行局域网），与其余共享客户端同配置同生命周期。
-    guarded_public: reqwest::Client,
-    guarded_lan: reqwest::Client,
+    /// 带主机策略的下载轮流用的受守卫客户端（`guarded_public` 拒局域网、`guarded_lan` 放行局域网），与其余共享客户端
+    /// 同配置同生命周期。
+    guarded_public: Arc<[reqwest::Client]>,
+    guarded_lan: Arc<[reqwest::Client]>,
+    /// 下载资源介绍配图用：拒局域网的受守卫客户端，连同刚连不上的主机的记录（换了代理就清空）。
+    body_image: crate::art::BodyImageNet,
     /// 下载引擎轮流用的客户端，第一个就是 `http`。
     download: Arc<[reqwest::Client]>,
     /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
@@ -97,8 +100,11 @@ impl SharedClients {
             config,
             crate::pack_gate::GATE_FIRST_BYTE_BUDGET,
         ))?;
-        let guarded_public = petalfall_base::http::build_guarded_client_with(config, false)?;
-        let guarded_lan = petalfall_base::http::build_guarded_client_with(config, true)?;
+        let guarded = |allow_lan| {
+            (0..DOWNLOAD_LANES)
+                .map(|_| petalfall_base::http::build_guarded_client_with(config, allow_lan))
+                .collect::<petalfall_base::Result<Arc<[reqwest::Client]>>>()
+        };
         let mut download = vec![http.clone()];
         let mut download_manual = vec![http_manual.clone()];
         for _ in 1..DOWNLOAD_LANES {
@@ -107,14 +113,19 @@ impl SharedClients {
                 config,
             )?);
         }
+        let guarded_public = guarded(false)?;
         Ok(Self {
             http_config: Arc::new(config.clone()),
             http,
             http_manual,
             http_update: petalfall_base::http::build_https_redirect_client_with(config)?,
             http_gate,
+            body_image: crate::art::BodyImageNet::new(
+                guarded_public[0].clone(),
+                config.dns_fallback.clone(),
+            ),
             guarded_public,
-            guarded_lan,
+            guarded_lan: guarded(true)?,
             download: download.into(),
             download_manual: download_manual.into(),
         })
@@ -128,6 +139,7 @@ impl SharedClients {
         petalfall.http_gate = self.http_gate;
         petalfall.guarded_public = self.guarded_public;
         petalfall.guarded_lan = self.guarded_lan;
+        petalfall.body_image = self.body_image;
         petalfall.download_lanes = self.download;
         petalfall.download_manual_lanes = self.download_manual;
     }
@@ -145,12 +157,14 @@ pub struct Petalfall {
     /// 跳转只跟到 https 的客户端，只给自更新的请求用（给更新包下载源测速）：明文那一跳会泄露在下哪个版本，
     /// 还能被中间人替源站作答。其余请求的下载源可能合法地跳到 http，不跟着收紧。
     http_update: reqwest::Client,
-    /// 启动前门禁专用的短连接/首字节超时客户端，不影响大文件下载与常规 15s/30s 客户端。
+    /// 启动前门禁与只为定个版本号的清单请求用的短连接/首字节超时客户端，不影响大文件下载与常规 15s/30s 客户端。
     http_gate: reqwest::Client,
-    /// 带主机策略任务的受守卫客户端（拒绝局域网解析结果），与共享客户端一起建、一起换并复用连接池。
-    guarded_public: reqwest::Client,
-    /// 带主机策略任务的受守卫客户端（放行局域网地址）。
-    guarded_lan: reqwest::Client,
+    /// 带主机策略的任务轮流用的受守卫客户端（拒绝局域网解析结果），与共享客户端一起建、一起换并复用连接池。
+    guarded_public: Arc<[reqwest::Client]>,
+    /// 带主机策略的任务轮流用的受守卫客户端（放行局域网地址）。
+    guarded_lan: Arc<[reqwest::Client]>,
+    /// 下载资源介绍配图用的受守卫客户端与刚连不上的主机，与共享客户端一起建、一起换。
+    body_image: crate::art::BodyImageNet,
     /// 下载池轮流用的客户端（同一主机分摊到几条连接），第一个就是 `http`。与三个共享客户端一起建、一起换。
     download_lanes: Arc<[reqwest::Client]>,
     /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
@@ -166,6 +180,8 @@ pub struct Petalfall {
     curseforge_base: String,
     fabric_base: String,
     quilt_base: String,
+    /// OptiFine 的版本列表与文件所在的 BMCLAPI。
+    optifine_base: String,
     java_runtime_url: String,
     msa_endpoints: MsaEndpoints,
     /// 配置之外的微软登录 client_id（运行期环境变量或构建时内嵌），构造时取一次，见
@@ -173,6 +189,8 @@ pub struct Petalfall {
     msa_fallback_client_id: Option<String>,
     /// 长任务快照上挂的取消令牌；常驻门面上恒为 `None`。
     cancel: Option<CancellationToken>,
+    /// 长任务快照上挂的暂停开关；常驻门面与不能暂停的任务为 `None`。
+    pause: Option<Arc<PauseSwitch>>,
     /// 整合包更新或回滚任务跨过「写下应用日志」后的单调标记；常驻门面上恒为 `None`。
     apply_committed: Option<Arc<AtomicBool>>,
     /// 挂在任务快照上的当前生效吊销列表；供整合包更新、回滚与续做在落盘前做文件级哈希复核。
@@ -185,13 +203,19 @@ pub struct Petalfall {
     pub(crate) mod_versions: crate::modversions::SharedVersionCache,
     /// CurseForge 整合包文件列表的短时缓存，与上一项同样放在门面上。
     pub(crate) pack_lists: Arc<crate::pack_source_curseforge::PackListCache>,
+    /// 给官方启动器里选「最新」的配置定版本用的最新正式版与快照的短时缓存，与上一项同样放在门面上。
+    pub(crate) official_latest: Arc<crate::foreign::LatestVersionsCache>,
     /// 下载源测速结论。放在门面上随快照共享：各长任务生成下载计划时共用一份未过期的结论，
-    /// TTL 内不重复探测。
+    /// TTL 内不重复探测。改代理时整份换新（见 [`Petalfall::set_proxy`]），之前的快照仍用原来那份。
     pub(crate) source_speed: Arc<SourceSpeedCache>,
     /// 把官方地址改写到各下载源的解析器；生产为镜像改写表，测试把两个源钉到不同的本地 mock。
     pub(crate) source_resolver: Arc<dyn SourceResolver>,
     /// 下载源健康表。跨池、跨任务共享：一个任务刚证明某个源不通，紧接着的任务不必把同一轮重试再赔一遍。
     source_health: Arc<SourceHealth>,
+    /// 全部下载读响应体之前都过的闸，限速的总量在这里。随快照共享：改限额时正在跑的任务立刻按新限额走。
+    download_gate: Arc<DownloadGate>,
+    /// 启动前补文件没有进展时，为可以先放过的资源文件最多等多久，恒为 [`crate::launch::ASSET_PATIENCE`]；测试调短。
+    pub(crate) asset_patience: Duration,
     /// Windows 图形设置里按程序显卡偏好的读写；测试注入替身，不碰真实注册表。
     gpu_preferences: Arc<dyn GpuPreferenceStore>,
     /// 读系统显示语言；测试注入替身，断言才不随本机语言漂移。
@@ -278,6 +302,7 @@ impl Petalfall {
             .game_directory
             .clone()
             .unwrap_or_else(|| crate::folders::default_game_dir(&data_dir));
+        let download_gate = Arc::new(DownloadGate::with_limit(config.download_speed_cap()));
         Ok(Self {
             config,
             http_config: clients.http_config,
@@ -287,6 +312,7 @@ impl Petalfall {
             http_gate: clients.http_gate,
             guarded_public: clients.guarded_public,
             guarded_lan: clients.guarded_lan,
+            body_image: clients.body_image,
             download_lanes: clients.download,
             download_manual_lanes: clients.download_manual,
             runtime: RuntimeContext::current(),
@@ -298,18 +324,23 @@ impl Petalfall {
             curseforge_base: petalfall_modplatform::CURSEFORGE_BASE.to_owned(),
             fabric_base: "https://meta.fabricmc.net".to_owned(),
             quilt_base: "https://meta.quiltmc.org".to_owned(),
+            optifine_base: petalfall_base::mirror::BMCL_BASE.to_owned(),
             java_runtime_url: petalfall_java::MOJANG_JAVA_RUNTIME_ALL.to_owned(),
             msa_endpoints: MsaEndpoints::default(),
             msa_fallback_client_id: crate::auth::fallback_msa_client_id(),
             cancel: None,
+            pause: None,
             apply_committed: None,
             revocations: None,
             app_version: None,
             mod_versions: Default::default(),
             pack_lists: Default::default(),
+            official_latest: Default::default(),
             source_speed: Arc::new(SourceSpeedCache::new(VERSION_MANIFEST_V2)),
             source_resolver: Arc::new(MirrorResolver),
             source_health: Arc::new(SourceHealth::new()),
+            download_gate,
+            asset_patience: crate::launch::ASSET_PATIENCE,
             gpu_preferences: Arc::new(RegistryGpuPreferences),
             system_language: sys_locale::get_locale,
             account_failures: Default::default(),
@@ -341,8 +372,9 @@ impl Petalfall {
         Ok(self)
     }
 
-    /// 设置联网代理，并按新设置重建三个共享客户端：之后取客户端的请求立刻按新代理走，已经在跑的长任务拿的是
-    /// 快照，照旧用开始时的客户端。落盘仍需调用 [`Petalfall::save_config`]。
+    /// 设置联网代理，并按新设置重建全部共享客户端：之后取客户端的请求立刻按新代理走，已经在跑的长任务拿的是
+    /// 快照，照旧用开始时的客户端。下载源的测速结论一并作废：经旧线路测出的快慢对新线路不成立，留着的话接下来
+    /// 十分钟里开始的任务仍照它排先后。落盘仍需调用 [`Petalfall::save_config`]。
     ///
     /// 主机与端口照存，档位不是指定代理时也留着。指定代理却没填全、或主机拼不成代理地址时报错，设置与客户端都不动：
     /// 读配置时这种组合会退回跟随系统，用户以为开着的代理其实没开。
@@ -360,6 +392,7 @@ impl Petalfall {
             return Err(err);
         }
         SharedClients::build(&http_config(self.app_version.as_deref(), &next))?.install(self);
+        self.source_speed = Arc::new(self.source_speed.renewed());
         self.config = next;
         Ok(())
     }
@@ -393,6 +426,16 @@ impl Petalfall {
     /// 检查令牌，触发后以「已取消」返回并清掉临时文件。常驻门面不应挂令牌。
     pub fn with_cancel(mut self, token: CancellationToken) -> Self {
         self.cancel = Some(token);
+        self
+    }
+
+    /// 给这份门面挂上任务的暂停开关，返回挂好的门面。
+    ///
+    /// 之后经它装配的下载池（安装、装 Mod、整合包、Java 运行时）都看这个开关：暂停期间不派新文件、不发新请求，
+    /// 在读的连接断开，继续后从断点接着下。不下载的步骤（执行加载器安装器、解压）照常做完，到下一次下载前停住。
+    /// 玩家正等着的下载（启动前补文件）不挂，常驻门面不应挂。
+    pub fn with_pause(mut self, pause: Arc<PauseSwitch>) -> Self {
+        self.pause = Some(pause);
         self
     }
 
@@ -503,6 +546,29 @@ impl Petalfall {
     /// 设置批量下载的文件级并发上限。
     pub fn set_download_concurrency(&mut self, concurrency: usize) {
         self.config.download_concurrency = concurrency;
+    }
+
+    /// 设置下载限速：`enabled` 是开不开，`bytes_per_sec` 是上限（关着时也存下，再开时沿用）。只改配置，
+    /// 作用到下载上见 [`sync_download_gate`](Self::sync_download_gate)。
+    pub fn set_download_speed_limit(&mut self, enabled: bool, bytes_per_sec: u64) {
+        self.config.limit_download_speed = enabled;
+        self.config.download_speed_limit = bytes_per_sec;
+    }
+
+    /// 把配置里的限速放到闸上：正在进行的下载立刻按它走，自更新包的下载也在内。
+    ///
+    /// 闸由门面与各份快照共用。改配置是在门面的副本上改、存盘成功才换进门面，在副本上就动了闸的话，存盘失败时
+    /// 界面退回原值，下载却按没存进去的设置限速，所以由改配置的人在换进门面之后调。
+    pub fn sync_download_gate(&self) {
+        let cap = self.config.download_speed_cap();
+        if self.download_gate.limit() != cap {
+            self.download_gate.set_limit(cap);
+        }
+    }
+
+    /// 全部下载读响应体之前都过的闸。外壳下载自更新包时也经它限速。
+    pub fn download_gate(&self) -> &Arc<DownloadGate> {
+        &self.download_gate
     }
 
     /// 设置内存分配（-Xmx / -Xms）。
@@ -620,7 +686,8 @@ impl Petalfall {
         self.http.clone()
     }
 
-    /// 启动前门禁请求专用的短连接/首字节超时客户端；生产默认预算直接复用共享池，自定义预算按同 UA/代理构建。
+    /// 短连接/首字节超时客户端，给启动前门禁与只为定个版本号的清单请求用；生产默认预算直接复用共享池，自定义预算按
+    /// 同 UA/代理构建。
     pub(crate) fn gate_http(&self, first_byte_budget: Duration) -> Result<reqwest::Client> {
         if first_byte_budget == crate::pack_gate::GATE_FIRST_BYTE_BUDGET {
             return Ok(self.http_gate.clone());
@@ -642,6 +709,11 @@ impl Petalfall {
         self.http_update.clone()
     }
 
+    /// 下载资源介绍配图用的受守卫客户端与刚连不上的主机。
+    pub(crate) fn body_image_net(&self) -> &crate::art::BodyImageNet {
+        &self.body_image
+    }
+
     /// 运行环境快照。
     pub(crate) fn runtime(&self) -> &RuntimeContext {
         &self.runtime
@@ -661,7 +733,7 @@ impl Petalfall {
         }
     }
 
-    /// 按当前配置的下载源策略与并发上限装配一个批量下载池；门面挂了取消令牌时池也挂上。
+    /// 按当前配置的下载源策略与并发上限装配一个批量下载池；门面挂了取消令牌、暂停开关时池也挂上。
     pub(crate) fn download_pool(&self) -> DownloadPool {
         let config = self.download_config();
         #[cfg(test)]
@@ -685,7 +757,12 @@ impl Petalfall {
                     self.http_config.clone(),
                     self.guarded_public.clone(),
                     self.guarded_lan.clone(),
-                );
+                )
+                .with_gate(self.download_gate.clone());
+        let downloader = match &self.pause {
+            Some(pause) => downloader.with_pause(pause.clone()),
+            None => downloader,
+        };
         let pool = DownloadPool::new(downloader, self.config.download_concurrency);
         match &self.cancel {
             Some(token) => pool.with_cancel(token.clone()),
@@ -772,6 +849,10 @@ impl Petalfall {
         &self.quilt_base
     }
 
+    pub(crate) fn optifine_base(&self) -> &str {
+        &self.optifine_base
+    }
+
     pub(crate) fn java_runtime_url(&self) -> &str {
         &self.java_runtime_url
     }
@@ -812,6 +893,20 @@ pub(crate) struct ReportingPool {
     pool: DownloadPool,
     /// 只靠释放起作用（补发并停掉转发），不读它。
     _forward: Option<ProgressForward>,
+}
+
+impl ReportingPool {
+    /// 见 [`DownloadPool::with_stall_cutoff`]。
+    pub(crate) fn with_stall_cutoff(
+        self,
+        idle: Duration,
+        may_leave: impl Fn(&[&DownloadTask]) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            pool: self.pool.with_stall_cutoff(idle, may_leave),
+            ..self
+        }
+    }
 }
 
 impl std::ops::Deref for ReportingPool {
@@ -892,6 +987,7 @@ impl Petalfall {
     pub(crate) fn for_test(config: PetalfallConfig, data_dir: PathBuf, game_dir: PathBuf) -> Self {
         let clients =
             SharedClients::build(&http_config(None, &config)).expect("构建测试 HTTP 客户端");
+        let download_gate = Arc::new(DownloadGate::with_limit(config.download_speed_cap()));
         Self {
             config,
             http_config: clients.http_config,
@@ -901,6 +997,7 @@ impl Petalfall {
             http_gate: clients.http_gate,
             guarded_public: clients.guarded_public,
             guarded_lan: clients.guarded_lan,
+            body_image: clients.body_image,
             download_lanes: clients.download,
             download_manual_lanes: clients.download_manual,
             runtime: RuntimeContext::new(petalfall_version::OsName::Windows, "x86_64", 64),
@@ -912,15 +1009,18 @@ impl Petalfall {
             curseforge_base: petalfall_modplatform::CURSEFORGE_BASE.to_owned(),
             fabric_base: "https://meta.fabricmc.net".to_owned(),
             quilt_base: "https://meta.quiltmc.org".to_owned(),
+            optifine_base: petalfall_base::mirror::BMCL_BASE.to_owned(),
             java_runtime_url: petalfall_java::MOJANG_JAVA_RUNTIME_ALL.to_owned(),
             msa_endpoints: MsaEndpoints::default(),
             msa_fallback_client_id: None,
             cancel: None,
+            pause: None,
             apply_committed: None,
             revocations: None,
             app_version: None,
             mod_versions: Default::default(),
             pack_lists: Default::default(),
+            official_latest: Default::default(),
             // 默认测速指向一个不会应答的本机地址且 1 毫秒即超时：走到生成下载计划的既有测试不连真实网络，
             // 也不吃 Windows 上连接被拒要等秒级的延迟；探针全超时即按兜底顺序、不写缓存。
             source_speed: Arc::new(SourceSpeedCache::with_probe(
@@ -931,6 +1031,8 @@ impl Petalfall {
             )),
             source_resolver: Arc::new(MirrorResolver),
             source_health: Arc::new(SourceHealth::new()),
+            download_gate,
+            asset_patience: crate::launch::ASSET_PATIENCE,
             gpu_preferences: Arc::new(crate::gpu::testing::UnsetGpuPreferences),
             system_language: || None,
             account_failures: Default::default(),
@@ -981,6 +1083,11 @@ impl Petalfall {
 
     pub(crate) fn with_fabric_base(mut self, url: impl Into<String>) -> Self {
         self.fabric_base = url.into();
+        self
+    }
+
+    pub(crate) fn with_optifine_base(mut self, url: impl Into<String>) -> Self {
+        self.optifine_base = url.into();
         self
     }
 
@@ -1289,6 +1396,40 @@ mod tests {
         assert!(petalfall.cancel.is_none(), "常驻门面不应被快照的令牌影响");
     }
 
+    /// 快照挂了暂停开关后装配的下载池：暂停着一个请求都不发，继续后照常下完；常驻门面不受影响。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn snapshot_with_pause_holds_its_download_pools() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![1u8; 4096]))
+            .mount(&server)
+            .await;
+        let petalfall = test_petalfall();
+        let pause = Arc::new(PauseSwitch::new());
+        pause.pause();
+        let snapshot = petalfall.clone().with_pause(pause.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let task = DownloadTask::new(format!("{}/a.bin", server.uri()), dir.path().join("a.bin"))
+            .with_size(4096);
+
+        let download = tokio::spawn(async move {
+            snapshot
+                .download_pool()
+                .download_all(vec![task], None)
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(server.received_requests().await.unwrap().is_empty());
+        assert!(!download.is_finished());
+        pause.resume();
+        let report = download.await.unwrap().unwrap();
+        assert!(report.is_success(), "{:?}", report.failures);
+        assert!(petalfall.pause.is_none(), "常驻门面不应被快照的开关影响");
+    }
+
     /// 进度转发：池里一批下载的快照被节流成 Download 事件，最后一条是完成态且带总字节数；
     /// 池被丢弃后转发任务释放事件通道，接收端能读到结束。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1412,6 +1553,65 @@ mod tests {
             .unwrap()
             .status();
         assert_eq!(default.as_u16(), 404);
+    }
+
+    /// 限速先只写进配置，同步之后才改到门面的闸上：之前拿走的快照用的是同一个闸，正在跑的任务跟着变。
+    /// 关掉时上限照存。
+    #[test]
+    fn speed_limit_reaches_snapshots_already_handed_out() {
+        let mut petalfall = test_petalfall();
+        let snapshot = petalfall.clone();
+        assert_eq!(snapshot.download_gate().limit(), None);
+
+        petalfall.set_download_speed_limit(true, 2 * 1024 * 1024);
+        assert!(petalfall.config().limit_download_speed);
+        assert_eq!(petalfall.config().download_speed_limit, 2 * 1024 * 1024);
+        assert_eq!(snapshot.download_gate().limit(), None, "同步之前不动闸");
+        petalfall.sync_download_gate();
+        assert_eq!(
+            snapshot.download_gate().limit(),
+            std::num::NonZeroU64::new(2 * 1024 * 1024)
+        );
+
+        petalfall.set_download_speed_limit(false, 2 * 1024 * 1024);
+        petalfall.sync_download_gate();
+        assert_eq!(snapshot.download_gate().limit(), None);
+        assert_eq!(petalfall.config().download_speed_limit, 2 * 1024 * 1024);
+    }
+
+    /// 门面装配的下载池经门面的闸读：限额 1 MiB/s 时 3 MiB 的文件要两秒上下（起步有一秒的额度）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pools_from_the_facade_read_through_its_gate() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        const MIB: u64 = 1024 * 1024;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![7u8; 3 * MIB as usize]))
+            .mount(&server)
+            .await;
+        let mut petalfall = test_petalfall();
+        petalfall.set_download_speed_limit(true, MIB);
+        petalfall.sync_download_gate();
+        let dir = tempfile::tempdir().unwrap();
+        let task = DownloadTask::new(
+            format!("{}/big.bin", server.uri()),
+            dir.path().join("big.bin"),
+        )
+        .with_size(3 * MIB);
+
+        let started = std::time::Instant::now();
+        let report = petalfall
+            .download_pool()
+            .download_all(vec![task], None)
+            .await
+            .unwrap();
+        let elapsed = started.elapsed();
+
+        assert!(report.is_success(), "{:?}", report.failures);
+        assert!(elapsed >= Duration::from_millis(1500), "耗时 {elapsed:?}");
+        assert!(petalfall.download_gate().held() > Duration::ZERO);
     }
 
     /// 改成指定代理后三个共享客户端都经它走，带的仍是应用版本的 UA；改之前拿走的快照照旧直连。代理是一台本地 mock：
@@ -1927,6 +2127,13 @@ mod tests {
         petalfall
             .set_proxy(crate::config::ProxyMode::None, None, None)
             .unwrap();
+        for lanes in [&petalfall.guarded_public, &petalfall.guarded_lan] {
+            assert_eq!(
+                lanes.len(),
+                DOWNLOAD_LANES,
+                "受守卫的下载与普通下载分摊到同样多的连接"
+            );
+        }
         assert_eq!(
             petalfall.http_config.proxy,
             petalfall_base::proxy::ProxySetting::Direct

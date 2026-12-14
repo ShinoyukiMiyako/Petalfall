@@ -26,6 +26,7 @@ import {
   setAutoFollowDelay,
   type PackGateVerdictDto,
 } from "./pack-gate";
+import { setSignedGroups, setSignedMode } from "./pack-signed";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -133,7 +134,7 @@ describe("假后端默认行为与测试钩子", () => {
     // 已是最新版时没有内容要同步，设置关着也放行
     await updateConfig({ downloadRestrictedCurseforgeFiles: false });
     setMockSignedStatus(id, makeMockSignedStatus({ ...pending, seen_serial: 12, state: "ok" }));
-    expect(await packGateCheck(id, "full")).toEqual({ kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [] } });
+    expect(await packGateCheck(id, "full")).toEqual({ kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } });
 
     // 清单地址不含 restricted 的签名档有新版本时也不拦
     setMockSignedStatus("普通签名服", makeMockSignedStatus({ seen_serial: 13, state: "update_available" }));
@@ -152,6 +153,23 @@ describe("假后端默认行为与测试钩子", () => {
       signed: { confirm: [], block: { kind: "http_only_downloads", path: "mods/lotus-tweaks-1.2.0.jar" }, notices: [] },
     });
     expect(await packGateCheck(id, "local_only")).toMatchObject({ signed: { block: null } });
+  });
+
+  it("改选可选组后：自动模式直接更新，先问模式给出增减的组名，改回原样即放行；仅本地检查不判", async () => {
+    const id = "莲华可选组服";
+    setMockSignedStatus(id, makeMockSignedStatus({ mode: "auto", selected_groups: ["shaders"] }));
+    expect((await setSignedGroups(id, ["voice"])).state).toBe("groups_pending");
+    expect(await packGateCheck(id, "full")).toMatchObject({ kind: "update", version_id: "signed-1-12" });
+    expect(await packGateCheck(id, "local_only")).toMatchObject({ kind: "proceed" });
+
+    await setSignedMode(id, "ask");
+    expect(await packGateCheck(id, "full")).toMatchObject({
+      kind: "confirm",
+      signed: { confirm: [{ kind: "groups_changed", added: ["语音聊天"], removed: ["光影支持"] }] },
+    });
+
+    expect((await setSignedGroups(id, ["shaders"])).state).toBe("ok");
+    expect(await packGateCheck(id, "full")).toMatchObject({ kind: "proceed" });
   });
 
   it("resolve_pack_link 认 Modrinth 与 CurseForge 整合包链接，拒绝其他链接", async () => {

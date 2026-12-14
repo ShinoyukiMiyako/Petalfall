@@ -380,7 +380,8 @@ export function otherLineText(version: ModpackVersionBriefDto): string {
   return MODPACK_CARD_COPY.otherLine(games, loader);
 }
 
-/** 未完成提示的正文：从哪版到哪版时中断。 */
+/** 未完成提示的正文：从哪版到哪版时中断；改用整合包的配置不换版本，只说是哪种操作。 */
 export function unfinishedBody(pending: PendingApplyDto): string {
+  if (pending.kind === "adopt") return MODPACK_CARD_COPY.unfinishedAdoptBody;
   return MODPACK_CARD_COPY.unfinishedBody(versionName(pending.from), versionName(pending.to));
 }

@@ -7,7 +7,7 @@ import { CANCELLED_ERROR_CODE, IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, deferred, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
-import { activeInstallTask, activeSession, activeSessions, anyGameActive, clearableFinishedCount, focusSession, installTask, launchAdmission, loadingSession, sameAdmission, sessionById, sessionOf } from "./selectors";
+import { activeInstallTask, activeSession, activeSessions, anyGameActive, clearableFinishedCount, focusSession, installTask, launchAdmission, loadingSession, sameAdmission, sessionById, sessionOf, unusedCleanupBusy } from "./selectors";
 import { applyPhase, sessionExited, sessionFailed, sessionLaunched, startSession, type SessionState } from "./session";
 import type { LauncherStore } from "./store";
 import { isFinishedTask, newTask } from "./tasks";
@@ -163,7 +163,7 @@ describe("「清除已结束」能清掉的个数", () => {
     ipc.overrides.set("install_java", () => java.promise);
     await store.actions.installJava(21);
     await settle();
-    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 1, build: 1, raw: "21.0.1" }, java_executable: "C:/java21.exe" });
+    java.resolve({ component: "java-runtime-delta", version: { major: 21, minor: 0, security: 1, patch: 0, build: 1, raw: "21.0.1" }, java_executable: "C:/java21.exe" });
     await settle();
     const repair = deferred<unknown>();
     ipc.overrides.set("repair_instance", () => repair.promise);
@@ -347,5 +347,35 @@ describe("实例上写整个目录的任务", () => {
     const repaired = task("t1", "repair_instance", "repair", "done");
     expect(activeInstallTask(withTasks([repaired]), "生存")).toBeNull();
     expect(installTask(withTasks([repaired]), "生存")).toBe(repaired);
+  });
+});
+
+describe("能否清理不再使用的文件", () => {
+  const task = (id: string, command: string, kind: Task["kind"], status: Task["status"], instanceId: string | null = "生存"): Task => ({
+    ...newTask({ gameDir: "D:/Games/.minecraft", id, kind, title: command, detail: "", instanceId, spec: { command, args: { id: "生存" } } }, 1_720_000_000_000),
+    status,
+  });
+  const busyWith = (tasks: Task[], sessions: SessionState[] = []) => unusedCleanupBusy({ ...store.getState(), tasks, sessions });
+
+  it("Java 下载、装 Mod、备份存档与导出整合包在跑或排着时照样能清理", () => {
+    const tasks = [
+      task("t1", "install_java", "java", "running", null),
+      task("t2", "install_mods", "mod", "paused"),
+      task("t3", "backup_world", "world_backup", "running"),
+      task("t4", "export_modpack", "modpack_export", "queued"),
+    ];
+    expect(busyWith(tasks)).toBe(false);
+  });
+
+  it("新建、移动或复制实例排着或在跑时不能清理，已结束的不算", () => {
+    expect(busyWith([task("t1", "install_version", "game", "queued")])).toBe(true);
+    expect(busyWith([task("t1", "move_instance", "instance_move", "running")])).toBe(true);
+    expect(busyWith([task("t1", "clone_instance", "instance_clone", "running")])).toBe(true);
+    expect(busyWith([task("t1", "install_version", "game", "failed")])).toBe(false);
+  });
+
+  it("有游戏在运行时不能清理", () => {
+    const game = sessionLaunched(startSession("生存", "launch-a", { uuid: "u-1", name: "Steve", kind: "microsoft" }, 1_720_000_000_000, null), "launch-a", 1_720_000_001_000);
+    expect(busyWith([], [game])).toBe(true);
   });
 });

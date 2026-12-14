@@ -1767,6 +1767,7 @@ mod tests {
             loader: Some(LoaderChoice::Forge),
             loader_version: Some(RERUN_FORGE.to_owned()),
             use_template: false,
+            optifine: None,
         };
         petalfall
             .create_instance_dir("旧版铁砧", &request)
@@ -2004,6 +2005,7 @@ mod tests {
             loader: Some(LoaderChoice::Forge),
             loader_version: Some(RERUN_FORGE.to_owned()),
             use_template: false,
+            optifine: None,
         };
         petalfall
             .create_instance_dir("旧版铁砧", &request)

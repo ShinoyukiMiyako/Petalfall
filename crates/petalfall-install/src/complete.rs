@@ -11,6 +11,9 @@
 //!
 //! 资源文件没下完的不超过一成时先放过，别的文件缺一个都算没补全，见 [`crate::missing_assets`]。
 //!
+//! 已知有问题的库按 [`replace_libraries`] 换成 Mojang 的修正版再算计划，与启动时用的是同一批文件；磁盘上的版本
+//! JSON 不改写。
+//!
 //! 加载器安装器自带的库（版本 JSON 里地址留空）没有地方可以重下：盘上那份齐全就不进下载批次，缺了或坏了
 //! 报 [`Error::LoaderLibraryMissing`]，交给玩家重装加载器。处理器在本机生成、不在库清单里的产物另由
 //! [`reject_missing_processor_outputs`] 按启动参数核对。
@@ -18,7 +21,7 @@
 use std::path::{Path, PathBuf};
 
 use petalfall_download::{CancellationToken, DownloadTask};
-use petalfall_version::{AssetLayout, AssetObjectsIndex, VersionJson};
+use petalfall_version::{AssetLayout, AssetObjectsIndex, VersionJson, replace_libraries};
 
 use crate::context::{InstallContext, InstallPhase};
 use crate::dir_lock::lock_dir;
@@ -54,6 +57,9 @@ pub async fn ensure_complete(
 ) -> Result<CompletionReport> {
     // 原版安装时 target_id 就是远端版本 JSON 里的 id，客户端 jar 与 natives 目录都按它落盘。
     checked_segment(target_id, || "版本 id".to_owned())?;
+    let mut version = version.clone();
+    replace_libraries(&mut version);
+    let version = &version;
     cx.enter(InstallPhase::Libraries);
 
     // 第一批：库 + 日志配置 + 客户端 jar + assetIndex（都并入一池）。
@@ -560,6 +566,77 @@ mod tests {
             .unwrap();
 
         assert_eq!(std::fs::read(&jar).unwrap(), BODY);
+    }
+
+    /// 旧版本 JSON 列的是有漏洞的字体库：补全要的是 Mojang 的修复版，旧的那份不去下。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_flawed_library_is_completed_with_its_replacement() {
+        use petalfall_download::{DownloadConfig, MirrorSource, SourcePlan, SourceResolver};
+        use wiremock::MockServer;
+
+        struct ToMock(String);
+        impl SourceResolver for ToMock {
+            fn resolve(
+                &self,
+                url: &str,
+                _source: MirrorSource,
+            ) -> petalfall_download::Result<String> {
+                Ok(url.replacen("https://libraries.minecraft.net", &self.0, 1))
+            }
+        }
+
+        // 没挂任何响应：换上的 jar 校验值是写死的，这里只看请求了哪个文件。
+        let server = MockServer::start().await;
+        let version: VersionJson = serde_json::from_value(serde_json::json!({
+            "id": "26.2",
+            "libraries": [{
+                "name": "org.lwjgl:lwjgl-freetype:3.4.1",
+                "downloads": {"artifact": {
+                    "path": "org/lwjgl/lwjgl-freetype/3.4.1/lwjgl-freetype-3.4.1.jar",
+                    "sha1": "caa75a37e857efc9b0686e434d708d6420c5b6ea",
+                    "size": 464342,
+                    "url": "https://libraries.minecraft.net/org/lwjgl/lwjgl-freetype/3.4.1/lwjgl-freetype-3.4.1.jar"
+                }}
+            }]
+        }))
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let layout = crate::layout::GameLayout::new(dir.path());
+        let client = petalfall_base::http::build_client().unwrap();
+        let policy = RetryPolicy {
+            max_attempts: 1,
+            ..RetryPolicy::default()
+        };
+        let config = DownloadConfig {
+            retry: policy.clone(),
+            sources: SourcePlan::with_resolver(
+                vec![MirrorSource::Official],
+                std::sync::Arc::new(ToMock(server.uri())),
+            ),
+            ..Default::default()
+        };
+        let pool = DownloadPool::new(Downloader::new(client.clone(), config), 2);
+        let runtime = RuntimeContext::new(OsName::Windows, "x86_64", 64);
+        let cx = InstallContext::new(&client, &pool, &layout, &runtime, &policy);
+
+        ensure_complete(cx, &version, "26.2")
+            .await
+            .expect_err("下载不到应报错");
+
+        let mut requested: Vec<String> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|request| request.url.path().to_owned())
+            .collect();
+        requested.dedup();
+        assert_eq!(
+            requested,
+            vec![
+                "/org/lwjgl/lwjgl-freetype/3.4.1-mojang-2.15.0.3/lwjgl-freetype-3.4.1-mojang-2.15.0.3.jar"
+            ]
+        );
     }
 
     /// 每一步都在上一批下载返回之后才报：报「资源」时库那一批的快照已经下完，前端凭这一点把晚到的快照算回

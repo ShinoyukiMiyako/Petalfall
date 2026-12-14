@@ -159,7 +159,9 @@ fn download_kind(err: &DownloadError) -> LaunchCauseKind {
         DownloadError::Base(err) => base_kind(err),
         DownloadError::AllSourcesExhausted { last, .. } => download_kind(last),
         DownloadError::ChunkedFallbackFailed { fallback, .. } => download_kind(fallback),
-        DownloadError::Request { url, .. } => LaunchCauseKind::Request { url: url.clone() },
+        DownloadError::Request { url, .. } | DownloadError::Stalled { url, .. } => {
+            LaunchCauseKind::Request { url: url.clone() }
+        }
         DownloadError::Status { url, status }
         | DownloadError::CredentialRejected { url, status, .. } => LaunchCauseKind::Status {
             url: url.clone(),

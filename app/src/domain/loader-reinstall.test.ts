@@ -16,9 +16,18 @@ describe("重新安装加载器", () => {
     expect(canReinstallLoader(inst("vanilla"))).toBe(false);
   });
 
-  it("叠着 OptiFine 或 LiteLoader 时重装会把它们丢掉，只有它们的实例也装不了", () => {
+  it("叠着 OptiFine 或 LiteLoader 时重装会把它们丢掉；只有 LiteLoader 的实例也装不了", () => {
     expect(canReinstallLoader(inst("forge", ["optifine"]))).toBe(false);
     expect(canReinstallLoader(inst("fabric", ["liteloader"]))).toBe(false);
+    expect(canReinstallLoader(inst("vanilla", ["liteloader"]))).toBe(false);
+    expect(canReinstallLoader(inst("vanilla", ["optifine", "liteloader"]))).toBe(false);
+  });
+
+  it("单独安装的 OptiFine 正式版装回同一版；预览版与读不出版本号的不在可安装的列表里", () => {
+    const optifine = (version: string | null) => ({ loader: "vanilla" as const, extraLoaders: [{ kind: "optifine" as const, version }], placeholder: false });
+    expect(canReinstallLoader(optifine("1.20.1_HD_U_I6"))).toBe(true);
+    expect(canReinstallLoader(optifine("1.8_HD_U_I7"))).toBe(true);
+    expect(canReinstallLoader(optifine("1.20.1_HD_U_I7_pre1"))).toBe(false);
     expect(canReinstallLoader(inst("vanilla", ["optifine"]))).toBe(false);
   });
 

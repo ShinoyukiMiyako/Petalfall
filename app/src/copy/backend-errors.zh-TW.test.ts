@@ -23,9 +23,18 @@ describe("后端错误的繁体正文", () => {
 
   it("按原因码、种类分句", () => {
     expect(text("busy", { reason: "limit", phase: "running", version_id: "1.21" })).toBe("「1.21」正在執行，同一時間只能執行一個遊戲");
+    expect(text("instance_name_invalid", { name: "한글", rule: "unreadable", char: "한" })).toBe("此電腦上的 Java 無法讀取「한」，請更換此字元");
     expect(text("install_failed", { stage: "metadata" })).toBe("下載來源未傳回可用的內容");
     expect(text("instance_busy", { id: "1.21", activity: "modifying" })).toBe("實例「1.21」正在變更或匯出，請稍後重試");
     expect(text("instance_move_blocked", { id: "1.21", blocker: { kind: "insufficient_space", needed: 3 * 1024 ** 3, available: 1024 ** 3 } })).toBe("目標磁碟空間不足：需要 3.0 GB，可用 1.0 GB");
+  });
+
+  it("OptiFine 装不上时按原因写出是哪一种", () => {
+    expect(text("install_failed", { reason: "optifine_build_not_found", mc_version: "1.20.1", edition: "HD_U_I6" })).toBe("找不到適用於 Minecraft 1.20.1 的 OptiFine HD_U_I6");
+    expect(text("install_failed", { reason: "optifine_loader_unsupported", loader: "Fabric" })).toBe("OptiFine 無法與 Fabric 一起安裝，只能單獨安裝或與 Forge 一起安裝");
+    expect(text("install_failed", { reason: "optifine_forge_incompatible", edition: "HD_U_I6", forge_version: "47.1.0" })).toBe("OptiFine HD_U_I6 不支援 Forge 47.1.0");
+    expect(text("install_failed", { reason: "optifine_jar_mismatch", expected: "OptiFine_1.20.1_HD_U_I6", found: null })).toBe("OptiFine 檔案與所選版本不符：應為 OptiFine_1.20.1_HD_U_I6，無法讀取檔案中的版本");
+    expect(text("install_failed", { reason: "optifine_patch_failed", exit_code: 1 })).toBe("OptiFine 修補程式執行失敗（結束代碼 1）");
   });
 
   it("实例写不成整合包：同一句既单独显示，也接在「无法发布」后面", () => {
@@ -48,6 +57,7 @@ describe("后端错误的繁体正文", () => {
     [{ reason: "bad_proxy_address", url: "http://a%b:80" }, "代理伺服器位址「http://a%b:80」無效，請檢查主機與連接埠"],
     [{ field: "defaultJava", reason: "java_missing", path: "D:/jdk/bin/java.exe" }, "D:/jdk/bin/java.exe 已不存在，請選擇其他 Java"],
     [{ field: "world", reason: "world_missing", world: "w1" }, "存檔「w1」不存在"],
+    [{ field: "started_at", reason: "launch_log_missing" }, "該次啟動的記錄檔已不再保留"],
     [{ field: "path", reason: "not_launcher_output" }, `只能定位由${APP_NAME_ZH_TW}產生的檔案。檔案可能已移動或刪除`],
     [{ field: "dest", reason: "dest_parent_missing" }, "匯出位置所在的資料夾不存在"],
     [{ field: "dest", reason: "dest_inside_world" }, "不能匯出到此存檔自身的資料夾中，請選擇其他位置"],

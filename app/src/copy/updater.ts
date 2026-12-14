@@ -1,6 +1,6 @@
 // 启动器更新的文案：外壳的更新面板与发现新版本的通知、设置页关于分区的更新卡共用。按界面语言选表，挑句子的逻辑只写这一份。
 
-import type { RefusalReason, UpdateChannel } from "../ipc/system";
+import type { RefusalReason, UpdateChannel, UpdateSourceFailureDto } from "../ipc/system";
 import { selectCopy } from "../lib/i18n";
 import { CONFIRM_COPY } from "./notices";
 import * as enUS from "./updater.en-US";
@@ -9,7 +9,7 @@ import * as zhTW from "./updater.zh-TW";
 
 export { RELEASE_CHANNEL_OF, updateChannelLabel } from "./common";
 
-const { UPDATE_COPY: TEXT, CHANNEL_CONFIRM, RESTART_CONFIRM, REFUSAL_REASON, UPDATE_FOUND_TOAST } = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
+const { UPDATE_COPY: TEXT, SOURCE_OWN_REASON, URL_REJECTION, CHANNEL_CONFIRM, RESTART_CONFIRM, REFUSAL_REASON, UPDATE_FOUND_TOAST } = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
 export { UPDATE_FOUND_TOAST };
 
@@ -37,6 +37,21 @@ export const UPDATE_COPY = {
   /** 切换包的重启确认。 */
   switchRestartConfirm: (target: UpdateChannel, tasks: number, downloads: number) => ({ title: RESTART_CONFIRM.switchTitle(target), confirmLabel: TEXT.restartSwitch, ...restartCost(tasks, downloads) }),
 } as const;
+
+/** 一个下载源失败的原因：落樱自己判定的按界面语言写，更新插件报的照写原文。 */
+export function sourceFailureReason({ message, own_reason: own }: Pick<UpdateSourceFailureDto, "message" | "own_reason">): string {
+  if (own === undefined) return message;
+  switch (own.kind) {
+    case "stalled":
+      return SOURCE_OWN_REASON.stalled;
+    case "over_hard_limit":
+      return SOURCE_OWN_REASON.overHardLimit(own.limit);
+    case "over_declared_size":
+      return SOURCE_OWN_REASON.overDeclaredSize(own.limit);
+    case "url_rejected":
+      return SOURCE_OWN_REASON.urlRejected(own.url, URL_REJECTION[own.reason]);
+  }
+}
 
 interface DownloadFailure {
   reason: string;

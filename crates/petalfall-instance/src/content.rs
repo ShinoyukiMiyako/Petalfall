@@ -4,7 +4,8 @@
 //! 个区块文件，整段用同步 IO 放到阻塞线程池里做，不在异步 worker 上逐个 await。
 //!
 //! 资源包的启用与顺序、当前光影都由游戏与光影 Mod 自己记录（`options.txt`、`config/iris.properties`、
-//! `optionsshaders.txt`），这里只读不写。
+//! `optionsshaders.txt`），这里只读不写；启停、排序、切换光影与换版本时改指新文件见 [`crate::pack_settings`]，
+//! 实例页列表要的图标与说明见 [`crate::packs`]。
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -120,7 +121,7 @@ pub async fn dir_footprint(dir: &Path) -> Result<(u64, u64)> {
     blocking(dir, move || footprint(&owned)).await
 }
 
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     context: &Path,
     work: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
@@ -133,8 +134,17 @@ async fn blocking<T: Send + 'static>(
 }
 
 fn read_content(working_dir: &Path) -> Result<InstanceContent> {
+    Ok(InstanceContent {
+        resource_packs: resource_packs_in(working_dir)?,
+        shader_packs: shader_packs_in(working_dir)?,
+        worlds: worlds_in(&working_dir.join("saves"))?,
+    })
+}
+
+/// 工作目录里的资源包，按名称排序，带上在启用列表里的位置。
+pub(crate) fn resource_packs_in(working_dir: &Path) -> Result<Vec<ResourcePackEntry>> {
     let order = resource_pack_order(&working_dir.join("options.txt"))?;
-    let resource_packs = packs_in(&working_dir.join("resourcepacks"))?
+    Ok(packs_in(&working_dir.join("resourcepacks"))?
         .into_iter()
         .map(|pack| {
             let load_order = order
@@ -143,24 +153,23 @@ fn read_content(working_dir: &Path) -> Result<InstanceContent> {
                 .map(|i| i as u32 + 1);
             ResourcePackEntry { pack, load_order }
         })
-        .collect();
+        .collect())
+}
+
+/// 工作目录里的光影包，按名称排序，标出当前光影。
+pub(crate) fn shader_packs_in(working_dir: &Path) -> Result<Vec<ShaderPackEntry>> {
     let active = active_shader(working_dir)?;
-    let shader_packs = packs_in(&working_dir.join("shaderpacks"))?
+    Ok(packs_in(&working_dir.join("shaderpacks"))?
         .into_iter()
         .map(|pack| ShaderPackEntry {
             active: active.as_deref() == Some(pack.file_name.as_str()),
             pack,
         })
-        .collect();
-    Ok(InstanceContent {
-        resource_packs,
-        shader_packs,
-        worlds: worlds_in(&working_dir.join("saves"))?,
-    })
+        .collect())
 }
 
 /// 目录项；目录不存在返回 `None`。
-fn read_dir_entries(dir: &Path) -> Result<Option<Vec<std::fs::DirEntry>>> {
+pub(crate) fn read_dir_entries(dir: &Path) -> Result<Option<Vec<std::fs::DirEntry>>> {
     let read = match std::fs::read_dir(dir) {
         Ok(read) => read,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -181,7 +190,7 @@ fn read_dir_entries(dir: &Path) -> Result<Option<Vec<std::fs::DirEntry>>> {
     Ok(Some(entries))
 }
 
-fn millis(time: std::io::Result<SystemTime>) -> Option<u64> {
+pub(crate) fn millis(time: std::io::Result<SystemTime>) -> Option<u64> {
     time.ok()?
         .duration_since(UNIX_EPOCH)
         .ok()
@@ -305,7 +314,7 @@ fn packs_in(dir: &Path) -> Result<Vec<PackEntry>> {
 /// 资源包与光影包目录里的一项算不算包：文件夹算，文件名不分大小写以 `.zip` 结尾的普通文件算，其它都不算。
 /// `file_type` 要不跟随链接取，所以指向别处的链接（Windows 上含目录联接）不算。列出内容与列表页计数都经它
 /// 判断：两边各写一份，概览卡读到之前按计数画的占位就会和读到的行数对不上。
-fn is_pack(file_name: &str, file_type: std::fs::FileType) -> bool {
+pub(crate) fn is_pack(file_name: &str, file_type: std::fs::FileType) -> bool {
     file_type.is_dir() || (file_type.is_file() && file_name.to_ascii_lowercase().ends_with(".zip"))
 }
 
@@ -387,7 +396,7 @@ fn count_mods_in(mods: &Path) -> Result<u32> {
     Ok(count)
 }
 
-fn footprint(root: &Path) -> Result<(u64, u64)> {
+pub(crate) fn footprint(root: &Path) -> Result<(u64, u64)> {
     let mut bytes = 0u64;
     let mut files = 0u64;
     let mut stack = vec![root.to_path_buf()];
@@ -446,11 +455,11 @@ fn resource_pack_order(options: &Path) -> Result<Vec<String>> {
 }
 
 /// 1.13 起 `options.txt` 启用列表里本地资源包的 id 前缀。
-const PACK_FILE_PREFIX: &str = "file/";
+pub(crate) const PACK_FILE_PREFIX: &str = "file/";
 
 /// 当前启用的光影包文件名：Iris（及其 Forge 移植 Oculus）记在 `config/<mod>.properties`，
 /// OptiFine 记在 `optionsshaders.txt`。Iris 的配置优先：两者同时存在时游戏实际用的是 Iris。
-fn active_shader(working_dir: &Path) -> Result<Option<String>> {
+pub(crate) fn active_shader(working_dir: &Path) -> Result<Option<String>> {
     for file in ["iris.properties", "oculus.properties"] {
         let path = working_dir.join("config").join(file);
         if let Some(props) = read_properties(&path)? {
@@ -501,7 +510,7 @@ fn read_properties(path: &Path) -> Result<Option<Vec<(String, String)>>> {
 }
 
 /// properties 文件的转义：`\:`、`\=`、`\ `、`\\` 与 `\uXXXX`（Java 写出非 ASCII 文件名时用后者）。
-fn unescape_property(raw: &str) -> String {
+pub(crate) fn unescape_property(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let mut chars = raw.chars();
     while let Some(c) = chars.next() {

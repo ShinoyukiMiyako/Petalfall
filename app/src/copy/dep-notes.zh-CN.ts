@@ -11,6 +11,8 @@ export const DEP_NOTE_COPY = {
   projectGone: (project: string) => `前置 ${project} 在平台上已不存在，未加入计划`,
   heldBack: (project: string, file: string) => `前置 ${project} 已按更新设置保留现有版本，未更换为 ${file} 指定的版本`,
   pinOlderThanInstalled: (project: string, file: string) => `前置 ${project} 已保留现有的较新版本，未更换为 ${file} 指定的旧版本`,
+  /** 落盘前才认出实例里已有这个前置，查不到它是平台上的哪一版。 */
+  keptExisting: (project: string, file: string) => `前置 ${project} 的现有版本无法与 ${file} 指定的版本比较新旧，已保留现有版本`,
   pinIncompatible: (project: string, file: string) => `${file} 指定的前置 ${project} 版本不适配此实例，已改用适配的版本`,
   /** 可选前置没有工程标识，列不出来给人勾选。 */
   optional: "可选前置 未标明工程的前置 未自动安装，需要时请手动添加",

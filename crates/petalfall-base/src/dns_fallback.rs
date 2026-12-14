@@ -12,6 +12,9 @@
 //! 同一批并发连接里偶尔断一条是线路抖动，不是地址不对：一路上 [`HOLD`] 之内连成过，就不因为个别失败换走；断的那条先出
 //! 结果、已经换走了的，等同一批里有连成的再换回来。
 //!
+//! 受守卫的客户端不按上面这几条换：它的地址要先核对才能连。它只在系统 DNS 给公网主机的地址全是未指定地址或本机地址时
+//! 改用公共 DNS 的地址，见 [`DnsFallback::resolve_for_guard`]。
+//!
 //! 主机名从解析器这一侧拿（[`FallbackResolver`]），建连成没成从连接器外层看（[`ConnectLayer`]）：reqwest 交给外层的
 //! 请求类型读不到主机名。两头靠任务局部的 [`Attempt`] 对上：reqwest 在建连的同一个 future 里调用解析器。
 //! 地址写在网址里的、域名交给代理解析的连接都不经过解析器，这里也就不记账。
@@ -73,6 +76,8 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 type SystemLookup =
     Box<dyn Fn(String) -> BoxFuture<std::io::Result<Vec<SocketAddr>>> + Send + Sync>;
+/// 按主机记的选路。
+type Book = Mutex<HashMap<String, HostState>>;
 
 tokio::task_local! {
     /// 正在建的这条连接。由 [`ConnectLayer`] 设好，解析器往里写查了谁、从哪查到的。
@@ -87,7 +92,10 @@ pub struct DnsFallback(Arc<Inner>);
 struct Inner {
     system: SystemLookup,
     doh: Doh,
-    hosts: Mutex<HashMap<String, HostState>>,
+    hosts: Book,
+    /// 受守卫的客户端改问公共 DNS 的记录，见 [`DnsFallback::resolve_for_guard`]。不记进 `hosts`：系统 DNS 给的本机
+    /// 地址可能正是 hosts 文件指给本机加速工具的，共享客户端连得上，不能因为受守卫的一方拒收就让它也绕开。
+    guard_hosts: Book,
 }
 
 impl Default for DnsFallback {
@@ -117,6 +125,7 @@ impl DnsFallback {
                 client: OnceLock::new(),
             },
             hosts: Mutex::new(HashMap::new()),
+            guard_hosts: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -172,7 +181,8 @@ impl DnsFallback {
                     Ok(_) => std::io::Error::other("系统 DNS 没有给出地址"),
                     Err(err) => err,
                 };
-                match self.system_lookup_failed(&host, error_with_causes(&error)) {
+                let reason = error_with_causes(&error);
+                match self.system_lookup_failed(&self.0.hosts, &host, Vec::new(), reason) {
                     Some(switch) => (switch, Some(error), Instant::now()),
                     None => return Err(error),
                 }
@@ -180,7 +190,7 @@ impl DnsFallback {
         };
         note(Source::Public(Arc::clone(&switch)), Vec::new(), since);
         let answered = switch.answer.initialized();
-        if let Some(mut addrs) = self.public_addrs(&host, &switch).await {
+        if let Some(mut addrs) = self.public_addrs(&self.0.hosts, &host, &switch).await {
             if !answered {
                 since = Instant::now();
             }
@@ -199,8 +209,9 @@ impl DnsFallback {
         }
     }
 
-    /// 公共 DNS 给这个主机的地址；一次切换只查一次，同时来的几条连接等同一个结果。查不到时撤回到系统 DNS 并返回 `None`。
-    async fn public_addrs(&self, host: &str, switch: &Switch) -> Option<Vec<IpAddr>> {
+    /// 公共 DNS 给这个主机的地址；一次切换只查一次，同时来的几条连接等同一个结果。查不到时在 `book` 里撤回到系统 DNS
+    /// 并返回 `None`。
+    async fn public_addrs(&self, book: &Book, host: &str, switch: &Switch) -> Option<Vec<IpAddr>> {
         switch
             .answer
             .get_or_init(|| async {
@@ -223,7 +234,7 @@ impl DnsFallback {
                             error = %error,
                             "系统 DNS 的结果用不了，公共 DNS 也没有查到，仍用系统 DNS"
                         );
-                        self.pause(host, UNANSWERED_PAUSE);
+                        self.pause(book, host, UNANSWERED_PAUSE);
                         None
                     }
                 }
@@ -236,25 +247,60 @@ impl DnsFallback {
         state_of(&mut self.hosts(), host, now).route.clone()
     }
 
-    /// 系统 DNS 没解析出来，换到公共 DNS。解析期间别的连接已经把这个主机撤回到系统 DNS 时返回 `None`。
-    fn system_lookup_failed(&self, host: &str, reason: String) -> Option<Arc<Switch>> {
+    /// 受守卫的客户端解析 `name` 用：照旧用系统 DNS，只在它给公网主机的地址全是未指定地址或本机地址时改用公共 DNS 的地址。
+    /// 公共 DNS 查不到、或这个主机刚撤回到系统 DNS 时，交回系统 DNS 的原样结果。不论哪一路给的，地址都由调用方逐个核对。
+    ///
+    /// 有的网络把封锁的域名解析成 0.0.0.0 或 127.0.0.1，公网主机的地址全落在这两类，几乎只可能是这种污染；受守卫的客户端
+    /// 拒收这类地址，不改问的话一律被拒。混进了别的地址、或者指向私网段的不改问：那可能是内网自己的解析，照样拒掉。
+    /// 改问的结论只记在受守卫的客户端自己的记录里，解析器与发请求前的本地核对共用，一次切换只查一次公共 DNS。
+    pub(crate) async fn resolve_for_guard(&self, name: String) -> std::io::Result<Vec<SocketAddr>> {
+        let addrs = (self.0.system)(name.clone()).await?;
+        let host = host_key(&name);
+        let sinkholed = !addrs.is_empty() && addrs.iter().all(|addr| is_sinkhole(addr.ip()));
+        if !sinkholed || !is_public_name(&host) {
+            return Ok(addrs);
+        }
+        let book = &self.0.guard_hosts;
+        let system_addrs = addrs.iter().map(SocketAddr::ip).collect();
+        let reason = "系统 DNS 只给出了未指定地址或本机地址".to_owned();
+        let Some(switch) = self.system_lookup_failed(book, &host, system_addrs, reason) else {
+            return Ok(addrs);
+        };
+        match self.public_addrs(book, &host, &switch).await {
+            Some(public) => Ok(public
+                .into_iter()
+                .map(|ip| SocketAddr::new(ip, 0))
+                .collect()),
+            None => Ok(addrs),
+        }
+    }
+
+    /// 系统 DNS 没给出用得上的地址，在 `book` 里换到公共 DNS。`system_addrs` 是它给了却用不上的地址，解析失败时为空。
+    /// 解析期间别的连接已经把这个主机撤回到系统 DNS 时返回 `None`。
+    fn system_lookup_failed(
+        &self,
+        book: &Book,
+        host: &str,
+        system_addrs: Vec<IpAddr>,
+        reason: String,
+    ) -> Option<Arc<Switch>> {
         let now = Instant::now();
-        let mut hosts = self.hosts();
+        let mut hosts = lock(book);
         let state = state_of(&mut hosts, host, now);
         match &state.route {
             Route::Public { switch, .. } => Some(Arc::clone(switch)),
             Route::Paused { .. } => None,
             Route::System => {
-                let switch = Arc::new(Switch::new(Vec::new(), reason));
+                let switch = Arc::new(Switch::new(system_addrs, reason));
                 *state = HostState::public(Arc::clone(&switch), now);
                 Some(switch)
             }
         }
     }
 
-    fn pause(&self, host: &str, duration: Duration) {
+    fn pause(&self, book: &Book, host: &str, duration: Duration) {
         let now = Instant::now();
-        *state_of(&mut self.hosts(), host, now) = HostState::paused(now + duration);
+        *state_of(&mut lock(book), host, now) = HostState::paused(now + duration);
     }
 
     /// 一条连接连成了。同一批里断掉的往往比连成的先出结果，主机可能已经因此换走，这时换回连成的这一路。
@@ -326,9 +372,13 @@ impl DnsFallback {
     }
 
     fn hosts(&self) -> MutexGuard<'_, HashMap<String, HostState>> {
-        // 锁里只有取值与赋值，中毒了里面的记录也是完整的。
-        self.0.hosts.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.0.hosts)
     }
+}
+
+fn lock(book: &Book) -> MutexGuard<'_, HashMap<String, HostState>> {
+    // 锁里只有取值与赋值，中毒了里面的记录也是完整的。
+    book.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// 主机此刻的记录；过了期的当场还原成先用系统 DNS。
@@ -418,7 +468,7 @@ impl std::fmt::Display for AddrList<'_> {
 
 /// 一次从系统 DNS 换到公共 DNS。
 struct Switch {
-    /// 连不上的系统 DNS 地址；解析失败时为空。
+    /// 用不上的系统 DNS 地址：连不上的，或者受守卫的客户端拿到的未指定地址与本机地址；解析失败时为空。
     system_addrs: Vec<IpAddr>,
     /// 换走的原因，带错误链。
     reason: String,
@@ -479,6 +529,11 @@ impl Attempt {
 /// 主机名的归一写法：小写，去掉表示根的末尾句点。
 fn host_key(name: &str) -> String {
     name.trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// 污染常把域名解析到的地址：未指定地址（`0.0.0.0`、`::`）与本机地址。
+fn is_sinkhole(ip: IpAddr) -> bool {
+    ip.is_unspecified() || ip.is_loopback()
 }
 
 /// 这个主机名可不可以拿去问公共 DNS。不带点的是局域网里的机器名。
@@ -703,7 +758,10 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::http::{HttpConfig, build_client_with};
+    use crate::http::{
+        HttpConfig, build_client_with, build_guarded_client_with, check_host_not_lan, host_refusal,
+    };
+    use crate::net_guard::HostRefusal;
     use crate::proxy::{ManualProxy, ProxyProtocol, ProxySetting};
 
     const HOST: &str = "files.example.com";
@@ -1044,6 +1102,122 @@ mod tests {
         let failures = ask(&["/missing", "/broken"]).await.unwrap_err();
         assert!(failures.contains("没有 A 记录（应答状态 3）"), "{failures}");
         assert!(failures.contains("502"), "{failures}");
+    }
+
+    fn guarded_url() -> reqwest::Url {
+        reqwest::Url::parse(&format!("https://{HOST}/a.png")).unwrap()
+    }
+
+    fn lan_refusal() -> Result<(), HostRefusal> {
+        Err(HostRefusal::LanAddress {
+            host: HOST.to_owned(),
+        })
+    }
+
+    /// 被污染的域名解析成 0.0.0.0 或 127.0.0.1：受守卫的一方改用公共 DNS 的地址，核对过是公网地址就放行。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_guard_asks_public_dns_when_the_system_gives_only_sinkhole_addresses() {
+        for sinkhole in ["0.0.0.0", LOOPBACK] {
+            let rig = Rig::new(Some(sinkhole), "203.0.113.7").await;
+            assert_eq!(
+                check_host_not_lan(&guarded_url(), &rig.fallback).await,
+                Ok(()),
+                "{sinkhole}"
+            );
+            assert_eq!(
+                rig.fallback
+                    .resolve_for_guard(HOST.to_owned())
+                    .await
+                    .unwrap(),
+                ["203.0.113.7:0".parse::<SocketAddr>().unwrap()]
+            );
+            assert_eq!(
+                (rig.system_asked(), rig.doh_asked().await),
+                (2, 1),
+                "{sinkhole}：一次切换只查一次公共 DNS"
+            );
+        }
+    }
+
+    /// 公共 DNS 给的地址照样逐个核对：给了局域网地址，受守卫的客户端整次拒绝，请求不发出去。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn public_dns_addresses_for_a_guard_are_checked_like_the_system_ones() {
+        let (files, url) = file_server().await;
+        let rig = Rig::new(Some(LOOPBACK), "192.168.1.5").await;
+        let client = build_guarded_client_with(
+            &HttpConfig {
+                proxy: ProxySetting::Direct,
+                dns_fallback: rig.fallback.clone(),
+                ..HttpConfig::default()
+            },
+            false,
+        )
+        .unwrap();
+
+        let err = client.get(&url).send().await.unwrap_err();
+        assert_eq!(host_refusal(&err), lan_refusal().err());
+        assert_eq!(
+            check_host_not_lan(&guarded_url(), &rig.fallback).await,
+            lan_refusal()
+        );
+        assert_eq!(rig.doh_asked().await, 1, "解析器问过公共 DNS");
+        assert!(files.received_requests().await.unwrap().is_empty());
+    }
+
+    /// 只有公网主机的地址全是未指定地址或本机地址才改问。混进了别的地址的、内网主机名的不问公共 DNS，公共 DNS 查不到的
+    /// 一分钟内不再问；这几种都照系统 DNS 的结果拒掉。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_guard_keeps_the_system_answer_unless_it_is_all_sinkhole() {
+        let rig = Rig::new(Some(LOOPBACK), "203.0.113.7").await;
+        let mixed_system: [SocketAddr; 2] =
+            ["127.0.0.1:0", "203.0.113.9:0"].map(|addr| addr.parse().unwrap());
+        let mixed = DnsFallback::with(
+            Box::new(move |_| Box::pin(async move { Ok(mixed_system.to_vec()) })),
+            vec![endpoint(&rig.doh, "/resolve")],
+        );
+        assert_eq!(
+            mixed.resolve_for_guard(HOST.to_owned()).await.unwrap(),
+            mixed_system
+        );
+        assert_eq!(
+            check_host_not_lan(&guarded_url(), &mixed).await,
+            lan_refusal()
+        );
+        let local = reqwest::Url::parse("https://nas.lan/a.png").unwrap();
+        assert_eq!(
+            check_host_not_lan(&local, &rig.fallback).await,
+            Err(HostRefusal::LanAddress {
+                host: "nas.lan".to_owned(),
+            })
+        );
+        assert_eq!(rig.doh_asked().await, 0);
+
+        rig.doh.reset().await;
+        for _ in 0..2 {
+            assert_eq!(
+                check_host_not_lan(&guarded_url(), &rig.fallback).await,
+                lan_refusal()
+            );
+        }
+        assert_eq!(rig.doh_asked().await, 1, "刚查不通过，第二次不再问公共 DNS");
+    }
+
+    /// 系统 DNS 给的本机地址可能正是 hosts 文件指给本机加速工具的：受守卫的一方改问了公共 DNS，共享客户端照旧连系统
+    /// DNS 给的地址，不跟着绕开。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_guard_switch_leaves_the_shared_client_on_the_system_answer() {
+        let (_files, url) = file_server().await;
+        let rig = Rig::new(Some(LOOPBACK), "203.0.113.7").await;
+        assert_eq!(
+            rig.fallback
+                .resolve_for_guard(HOST.to_owned())
+                .await
+                .unwrap(),
+            ["203.0.113.7:0".parse::<SocketAddr>().unwrap()]
+        );
+
+        assert_eq!(fetch(&rig.client(PATIENT), &url).await.unwrap(), "jar");
+        assert_eq!(rig.doh_asked().await, 1);
     }
 
     #[test]

@@ -5,7 +5,19 @@ import { SIDEBAR_PIN_LIMIT, USED_AUTH_SERVERS_LIMIT } from "../domain/limits";
 import type { LaunchAdmission, Task } from "../domain/types";
 import { isLoadingPhase, isSessionActive, type SessionState } from "./session";
 import type { LauncherState } from "./store";
-import { DOWNLOADS_WHEN_RUNNING, INSTANCE_TASK_COMMANDS, isActiveTask, queuePosition as taskQueuePosition, WORLD_TASK_COMMANDS } from "./tasks";
+import {
+  COPY_WORLDS_COMMAND,
+  copyWorldsTarget,
+  DOWNLOADS_WHEN_RUNNING,
+  GAME_DIR_FREE_COMMANDS,
+  IMPORT_WORLDS_COMMAND,
+  INSTANCE_TASK_COMMANDS,
+  isActiveTask,
+  PUBLISH_PACK_COMMAND,
+  queuePosition as taskQueuePosition,
+  SWITCH_ISOLATION_COMMAND,
+  WORLD_TASK_COMMANDS,
+} from "./tasks";
 
 export function activeAccount(state: LauncherState): Account | null {
   if (state.currentAccountId === null) return null;
@@ -85,6 +97,20 @@ export function launchAdmission(state: Pick<LauncherState, "sessions" | "instanc
   return null;
 }
 
+/**
+ * 与这个实例共用工作目录、正有一局在加载或运行的另一个实例；没有为 null。两者都不隔离时才共用（工作目录都是游戏目录），
+ * 与 launchAdmission 的 working_dir 同一口径；隔离读不出（isolated 为 null）时不判，交给后端。
+ */
+export function sharedWorkingDirGame(state: Pick<LauncherState, "sessions" | "instances">, inst: InstanceSummary): string | null {
+  if (inst.isolated !== false) return null;
+  for (const s of state.sessions) {
+    if (s.instanceId === inst.id || !isSessionActive(s)) continue;
+    const other = findInstance(state, s.instanceId);
+    if (other !== undefined && other.isolated === false) return s.instanceId;
+  }
+  return null;
+}
+
 /** 按片订阅准入结果时的相等比较。 */
 export function sameAdmission(a: LaunchAdmission | null, b: LaunchAdmission | null): boolean {
   if (a === null || b === null) return a === b;
@@ -110,6 +136,28 @@ export function gameDirectoryBusy(state: LauncherState): boolean {
   return anyGameActive(state) || activeTasks(state).length > 0;
 }
 
+/**
+ * 清理不再使用的库文件与资源文件期间照样能做的任务命令，与后端清理时放行的占用同一口径：装、更新 Mod 与资源、导出与发布整合包
+ * 只改实例目录（后端记为 modifying），存档任务只碰存档与备份区（backing_up），Java 与另存为的文件不在游戏目录里。其余任务要读写
+ * 库文件与资源文件，或者挪动、重写版本目录，清理途中会让「哪些文件有版本在用」变得不准，后端拒绝。
+ */
+const CLEANUP_ADMITTED_COMMANDS: ReadonlySet<string> = new Set([
+  ...GAME_DIR_FREE_COMMANDS,
+  ...WORLD_TASK_COMMANDS,
+  "install_mod",
+  "install_mods",
+  "install_resource",
+  "update_mod",
+  "update_mods",
+  "export_modpack",
+  PUBLISH_PACK_COMMAND,
+]);
+
+/** 此刻不能清理游戏目录里不再使用的文件：有游戏在加载或运行，或有排队、进行中的任务会碰共用的文件与版本目录。 */
+export function unusedCleanupBusy(state: LauncherState): boolean {
+  return anyGameActive(state) || state.tasks.some((t) => isActiveTask(t) && !CLEANUP_ADMITTED_COMMANDS.has(t.spec.command));
+}
+
 /** 活动任务里下载类的个数：本地打包与备份不能说成下载。 */
 export function activeDownloads(state: LauncherState): number {
   return activeTasks(state).filter((t) => DOWNLOADS_WHEN_RUNNING[t.kind]).length;
@@ -124,6 +172,16 @@ export function getInstance(state: LauncherState, id: string): InstanceSummary {
   const inst = findInstance(state, id);
   if (inst === undefined) throw new Error(`实例 ${id} 不存在`);
   return inst;
+}
+
+/**
+ * 拖进窗口的存档、资源包与光影、数据包能放进的实例（安装中的没有可放的地方），当前选中的实例排第一，其余按实例列表的顺序。
+ * 停在别处、没有指定实例时默认放进第一个。
+ */
+export function placeTargetIds(state: LauncherState): string[] {
+  const ids = state.instances.filter((i) => i.status !== "installing").map((i) => i.id);
+  const selected = state.selectedInstanceId;
+  return selected !== null && ids.includes(selected) ? [selected, ...ids.filter((id) => id !== selected)] : ids;
 }
 
 /** 实例上未完成的、写整个目录的任务（新建、导入、补全）；装 Mod、导出整合包与存档任务不算。没有为 null。 */
@@ -166,7 +224,14 @@ export function clearableFinishedCount(state: LauncherState): number {
 export function busyWorlds(state: LauncherState, instanceId: string): string[] {
   const worlds = new Set<string>();
   for (const task of state.tasks) {
-    if (!isActiveTask(task) || task.instanceId !== instanceId || !WORLD_TASK_COMMANDS.has(task.spec.command)) continue;
+    // 导入带来的是新存档，不占已有的哪一个
+    if (!isActiveTask(task) || task.instanceId !== instanceId || !WORLD_TASK_COMMANDS.has(task.spec.command) || task.spec.command === IMPORT_WORLDS_COMMAND) continue;
+    if (task.spec.command === COPY_WORLDS_COMMAND || task.spec.command === SWITCH_ISOLATION_COMMAND) {
+      const picked = task.spec.args.worlds;
+      if (!Array.isArray(picked) || picked.some((w) => typeof w !== "string")) throw new Error(`任务 ${task.title} 的参数 worlds 应为字符串数组`);
+      for (const world of picked as string[]) worlds.add(world);
+      continue;
+    }
     const world = task.spec.args.world;
     if (typeof world !== "string") throw new Error(`任务 ${task.title} 的参数 world 应为字符串`);
     worlds.add(world);
@@ -174,12 +239,28 @@ export function busyWorlds(state: LauncherState, instanceId: string): string[] {
   return [...worlds].sort();
 }
 
+/** 实例有排队或进行中的切换版本隔离任务：隔离设置要等它复制完才写，期间不能再改。只随任务的增减变。 */
+export function isolationSwitching(state: LauncherState, instanceId: string): boolean {
+  return state.tasks.some((task) => isActiveTask(task) && task.instanceId === instanceId && task.spec.command === SWITCH_ISOLATION_COMMAND);
+}
+
+/** 这个实例的存档上有任务在排队或进行中：本实例的存档任务，或别的实例往这里复制存档。只随任务的增减变。 */
+export function savesTask(state: LauncherState, instanceId: string): boolean {
+  const key = instanceId.toLowerCase();
+  return state.tasks.some((task) => {
+    if (!isActiveTask(task) || !WORLD_TASK_COMMANDS.has(task.spec.command)) return false;
+    if (task.instanceId === instanceId) return true;
+    const target = copyWorldsTarget(task);
+    return target !== null && target.toLowerCase() === key;
+  });
+}
+
 /**
- * 实例的存档此刻正被备份、恢复或导出，后端会以 instance_busy 拒绝启动：后端报着 backing_up，或者前端有它的存档任务
- * 在排队或进行中（列表是任务开始前扫的，排着的任务一开始就会占住实例，这时点启动正好撞上它）。
+ * 实例的存档此刻正被备份、恢复、导出、导入或复制，后端会以 instance_busy 拒绝启动：后端报着 backing_up，或者前端有它的
+ * 存档任务在排队或进行中（列表是任务开始前扫的，排着的任务一开始就会占住实例，这时点启动正好撞上它）。
  */
 export function savesBusy(state: LauncherState, inst: InstanceSummary): boolean {
-  return inst.activity === "backing_up" || busyWorlds(state, inst.id).length > 0;
+  return inst.activity === "backing_up" || savesTask(state, inst.id);
 }
 
 /** 存档正被备份、恢复或导出的实例 id，按实例列表的顺序。只随实例列表与任务的增减变，按 shallowArrayEqual 订阅。 */
@@ -243,10 +324,11 @@ export function usedAuthServers(state: LauncherState, except: readonly string[])
  * 有活动会话、排队或进行中的任务、或自动备份在跑时，关闭窗口要先确认。
  * sessions 是加载或运行中的局数，停着的结束态不算：确认框要写清有几个游戏会继续运行。
  * 自动备份是后端在游戏退出后直接跑的，不在任务表里，只能看实例报的 backing_up；手动备份也报它，已经算在任务里，不重复数。
- * downloads 是 tasks 里下载类的个数，本地打包与备份不能说成下载。
+ * downloads 是 tasks 里下载类的个数，本地打包与备份不能说成下载；paused 是其中暂停着的个数。
  */
-export function closeNeedsConfirm(state: LauncherState): { sessions: number; tasks: number; downloads: number; backups: number } {
+export function closeNeedsConfirm(state: LauncherState): { sessions: number; tasks: number; downloads: number; paused: number; backups: number } {
   const tasks = activeTasks(state);
   const backups = state.instances.filter((inst) => inst.activity === "backing_up" && !tasks.some((t) => t.instanceId === inst.id)).length;
-  return { sessions: activeSessions(state).length, tasks: tasks.length, downloads: activeDownloads(state), backups };
+  const paused = tasks.filter((t) => t.status === "paused").length;
+  return { sessions: activeSessions(state).length, tasks: tasks.length, downloads: activeDownloads(state), paused, backups };
 }

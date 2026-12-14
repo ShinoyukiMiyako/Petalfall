@@ -6,6 +6,7 @@
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig, type Variants } from "framer-motion";
 import { useState, type ReactNode } from "react";
 import { Icon } from "../../art/Icon";
+import { TASK_STATUS_LABEL } from "../../copy/flows";
 import type { Task } from "../../domain/types";
 import { lineSwap, lineSwapFade } from "../../lib/motion";
 import { useMounted } from "../../lib/useMounted";
@@ -53,15 +54,29 @@ function LaneTask({ task: placed }: { task: Task }) {
   const task = landed ? live : placed;
   const progress = landed ? 1 : task.progress;
   const track = progressTrack(task);
+  const paused = task.status === "paused";
   return (
     <div className={styles.laneBody}>
       <div className={styles.laneTitle}>
         <span className={styles.laneName} title={task.title}>
           {task.title}
         </span>
+        {/* 与任务行一样写出「已暂停」，不只靠色调区分；读屏从进度条的名称里听到，这里不再重复念 */}
+        {paused && (
+          <span className={styles.laneState} aria-hidden="true">
+            {TASK_STATUS_LABEL.paused}
+          </span>
+        )}
         <SmoothPercent className={styles.lanePct} value={progress} track={track} />
       </div>
-      <ProgressBar value={progress} size="sm" track={track} label={TASKS_COPY.lanes.progressLabel(task.title)} />
+      {/* 暂停着的与任务行同一色调：通道还占着，只是不在下载 */}
+      <ProgressBar
+        value={progress}
+        tone={paused ? "warn" : "accent"}
+        size="sm"
+        track={track}
+        label={paused ? TASKS_COPY.lanes.pausedProgressLabel(task.title) : TASKS_COPY.lanes.progressLabel(task.title)}
+      />
     </div>
   );
 }

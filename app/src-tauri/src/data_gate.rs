@@ -373,7 +373,7 @@ fn ask_user(prompt: &Prompt) -> bool {
     };
     if answer.0 == 0 {
         tracing::error!(
-            error = %windows_core::Error::from_win32(),
+            error = %windows_core::Error::from_thread(),
             "拦截对话框没弹出来，按「否」直接退出"
         );
     }
@@ -916,7 +916,7 @@ mod tests {
         let gate = "    if data_gate::check_on_startup(&context.package_info().version) == data_gate::Gate::Exit {\n        return;\n    }\n";
 
         assert_eq!(source.matches("data_gate::check_on_startup(").count(), 1);
-        let claim = at("single_instance::claim()");
+        let claim = at("single_instance::claim(");
         let waited = at("single_instance::Instance::waited_for_exit");
         let checked = at(gate);
         let detect = at("commands::updater::detect_support(");

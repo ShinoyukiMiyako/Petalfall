@@ -4,6 +4,9 @@
 //! 动手之前把这三样存进升级记录的快照（[`crate::upgrade_record`]），安装失败或取消时照快照原样放回、Mod 不动；
 //! 迁移写进 Mod 历史，事件 id 记进升级记录，整次回滚照记录退回。就地升级前逐个备份存档：存档一旦被新版本的
 //! 游戏打开就升级了格式，回滚不动存档，备份是唯一的退路。
+//!
+//! 不隔离的实例与别的实例共用 mods 与 saves，不能单独升级；请求里带上要带走的存档时，先转成隔离再升级
+//! （[`crate::upgrade_carry`]），原版实例装加载器就走这条路。
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -135,6 +138,10 @@ pub struct UpgradeRequest {
     pub disable: Vec<String>,
     /// 动手前逐个备份存档。就地升级为 true；在副本上升级为 false（原实例的存档就是备份）。
     pub backup_worlds: bool,
+    /// 实例不隔离时先转成隔离：把共用 `saves` 下这几个存档（文件夹名，可以一个都不选）连同游戏设置文件（与切换隔离
+    /// 同一张白名单）复制进实例自己的目录，隔离设为开启，再升级。这时不备份存档：共用目录里的原件不动，就是升级前的那一份。为 None 时
+    /// 不隔离的实例照旧被拦下；实例已经隔离时不看。
+    pub carry_worlds: Option<Vec<String>>,
 }
 
 /// 一个没能更新的 Mod：已停用，原因写给人看。
@@ -171,6 +178,14 @@ struct Inspection {
     blockers: Vec<UpgradeBlocker>,
 }
 
+/// 判定之后、动手之前定下来的几样：升级前的规格、迁移 Mod 用的工作目录、实例目录与要备份的存档。
+struct Prepared {
+    from: InstallSpec,
+    working_dir: PathBuf,
+    instance_dir: PathBuf,
+    worlds: Vec<String>,
+}
+
 /// 迁移阶段的进展：更新、停用一个就记一次，中途失败时照它退回已做的部分。
 struct Migration {
     migrated: Vec<String>,
@@ -182,7 +197,8 @@ impl Petalfall {
     /// 预检：拦截项、存档与逐个 Mod 的结论，外加先复制再升级时复制那一步的预检。联网，不写盘。
     ///
     /// 先以「使用」方式核对数据格式记号；目标不合法（Forge / NeoForge 没给版本号、版本号不是安全的路径段）报错；
-    /// 实例不在报 [`CoreError::VersionNotInstalled`]。实例需要先修复、读不出当前装的是什么时不查 Mod，省一轮网络。
+    /// 实例不在报 [`CoreError::VersionNotInstalled`]。实例需要先修复、读不出当前装的是什么、不隔离时不查 Mod，省一轮
+    /// 网络。
     pub async fn preview_instance_upgrade(
         &self,
         id: &str,
@@ -211,7 +227,8 @@ impl Petalfall {
                     | UpgradeBlocker::ExternalLoader { .. }
             )
         });
-        let mods = if unknown_current {
+        // 不隔离时 mods 是共用的，不查：转成隔离之后实例用自己目录里的，而不隔离就说明那里是空的。
+        let mods = if unknown_current || !inspection.isolated {
             Vec::new()
         } else {
             self.plan_mod_migration(id, target).await?
@@ -236,6 +253,9 @@ impl Petalfall {
     /// 备份在写升级记录之前：任一备份失败整次不开工，实例什么都没改。安装期间未完成标记记的是升级前的规格，
     /// 进程中途被结束时补全照它装回，此时 Mod 还没动，两边一致。单个 Mod 更新失败不让整次失败：它被停用并记进
     /// [`UpgradeOutcome::failed`]，实例照样能启动；停用失败则整次退回。
+    ///
+    /// 带着 [`UpgradeRequest::carry_worlds`] 升级不隔离的实例时，先转成隔离（第一步），之后任何一步失败或取消，按升级
+    /// 记录退回之后再退回转隔离这一步，共用目录里的什么都没动过。
     pub async fn upgrade_instance_files(
         &self,
         request: &UpgradeRequest,
@@ -246,7 +266,15 @@ impl Petalfall {
         let install = request.target.request();
         install.validate()?;
         let inspection = self.inspect_upgrade(id, &request.target).await?;
-        if let Some(blocker) = inspection.blockers.into_iter().next() {
+        let carry = request
+            .carry_worlds
+            .as_deref()
+            .filter(|_| !inspection.isolated);
+        if let Some(blocker) = inspection
+            .blockers
+            .into_iter()
+            .find(|blocker| carry.is_none() || *blocker != UpgradeBlocker::NotIsolated)
+        {
             return Err(CoreError::InstanceUpgradeBlocked {
                 id: id.to_owned(),
                 blocker,
@@ -260,7 +288,7 @@ impl Petalfall {
             .expect("没有拦截项时版本 JSON 读得出，工作目录定得下");
         let instance_dir = self.existing_instance_dir(id).await?;
 
-        let worlds: Vec<String> = if request.backup_worlds {
+        let worlds: Vec<String> = if request.backup_worlds && carry.is_none() {
             list_worlds(&working_dir.join("saves"))
                 .await?
                 .into_iter()
@@ -271,6 +299,9 @@ impl Petalfall {
         };
         let migrating = !request.migrations.is_empty() || !request.disable.is_empty();
         let mut plan = Vec::new();
+        if carry.is_some() {
+            plan.push(InstallPhase::UpgradeCarry);
+        }
         if !worlds.is_empty() {
             plan.push(InstallPhase::UpgradeBackup);
         }
@@ -279,6 +310,55 @@ impl Petalfall {
             plan.push(InstallPhase::UpgradeMods);
         }
         let announcer = PhaseAnnouncer::new(events, plan);
+
+        let Some(carry) = carry else {
+            let prepared = Prepared {
+                from,
+                working_dir,
+                instance_dir,
+                worlds,
+            };
+            return self
+                .upgrade_prepared(request, prepared, &announcer, events)
+                .await;
+        };
+        announcer.enter(InstallPhase::UpgradeCarry);
+        let carried = self
+            .carry_into_instance(id, &working_dir, &instance_dir, carry, events)
+            .await?;
+        let prepared = Prepared {
+            from,
+            // 转成隔离之后，实例的工作目录就是实例目录。
+            working_dir: instance_dir.clone(),
+            instance_dir: instance_dir.clone(),
+            worlds,
+        };
+        match self
+            .upgrade_prepared(request, prepared, &announcer, events)
+            .await
+        {
+            Ok(outcome) => Ok(outcome),
+            Err(err) => Err(self.undo_carry(id, &instance_dir, carried, err).await),
+        }
+    }
+
+    /// 动手的部分：备份存档（按 `prepared.worlds`）、存快照写升级记录、安装目标版本、更新与停用 Mod，失败或取消时按
+    /// 升级记录退回。
+    async fn upgrade_prepared(
+        &self,
+        request: &UpgradeRequest,
+        prepared: Prepared,
+        announcer: &PhaseAnnouncer,
+        events: Option<&EventSink>,
+    ) -> Result<UpgradeOutcome> {
+        let id = request.id.as_str();
+        let install = request.target.request();
+        let Prepared {
+            from,
+            working_dir,
+            instance_dir,
+            worlds,
+        } = prepared;
 
         let mut backups = Vec::with_capacity(worlds.len());
         if !worlds.is_empty() {
@@ -314,7 +394,7 @@ impl Petalfall {
         let (active_marker, installed) = match markers.save(&pending).await {
             Ok(()) => (
                 Some(pending),
-                self.install_instance_reporting(id, &install, events, &announcer)
+                self.install_instance_reporting(id, &install, events, announcer)
                     .await,
             ),
             Err(err) => (None, Err(err.into())),
@@ -346,7 +426,7 @@ impl Petalfall {
                 .await);
         }
 
-        if migrating {
+        if !request.migrations.is_empty() || !request.disable.is_empty() {
             announcer.enter(InstallPhase::UpgradeMods);
         }
         let migration = match self
@@ -479,7 +559,7 @@ impl Petalfall {
                 continue;
             }
             match self
-                .update_mod(id, &choice.file_name, &choice.mod_version_id, events)
+                .update_mod_for_upgrade(id, &choice.file_name, &choice.mod_version_id, events)
                 .await
             {
                 Ok(outcome) => record.migrated.push(outcome.file_name),
@@ -706,6 +786,7 @@ pub(crate) fn current_install_spec(
         loader,
         loader_version,
         use_template: false,
+        optifine: None,
     })
 }
 
@@ -730,6 +811,7 @@ fn installed_spec(outcome: &InstanceInstallOutcome) -> InstallSpec {
             .map(|loader| loader.choice.key().to_owned()),
         loader_version: outcome.loader.as_ref().map(|loader| loader.version.clone()),
         use_template: false,
+        optifine: None,
     }
 }
 
@@ -768,6 +850,7 @@ mod tests {
             loader: loader.map(str::to_owned),
             loader_version: version.map(str::to_owned),
             use_template: false,
+            optifine: None,
         }
     }
 
@@ -911,7 +994,21 @@ mod tests {
 
     /// 经新建实例的正式链路装一个 Fabric 实例，返回实例目录。
     async fn install_fabric(petalfall: &Petalfall, name: &str, mc: &str, loader: &str) -> PathBuf {
-        let request = fabric(mc, Some(loader)).request();
+        install_target(petalfall, name, fabric(mc, Some(loader))).await
+    }
+
+    /// 经新建实例的正式链路装一个原版实例，返回实例目录。
+    async fn install_vanilla(petalfall: &Petalfall, name: &str, mc: &str) -> PathBuf {
+        let target = UpgradeTarget {
+            mc_version: mc.to_owned(),
+            loader: None,
+            loader_version: None,
+        };
+        install_target(petalfall, name, target).await
+    }
+
+    async fn install_target(petalfall: &Petalfall, name: &str, target: UpgradeTarget) -> PathBuf {
+        let request = target.request();
         let marker = petalfall.create_instance_dir(name, &request).await.unwrap();
         petalfall
             .install_instance(name, &request, None)
@@ -1278,6 +1375,7 @@ mod tests {
             ],
             disable: vec!["lithium.jar".into()],
             backup_worlds: true,
+            carry_worlds: None,
         };
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let outcome = petalfall
@@ -1374,6 +1472,97 @@ mod tests {
         assert_eq!(indices, (0..plan.len()).collect::<Vec<_>>());
     }
 
+    /// 实例里有一份没有来源记录的前置，玩家选了停用它：更新要它的 Mod 时按 Mod 标识认出来，换成适配目标的版本，不
+    /// 保留原来那份，否则随后一停用，刚更新好的 Mod 就缺前置。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn upgrade_replaces_an_unrecognized_copy_of_a_dependency() {
+        use std::io::{Cursor, Write};
+
+        let server = MockServer::start().await;
+        mock_meta(&server).await;
+        mount_mod_version(&server, "addon", "a1", "addon-a1.jar", None).await;
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file("fabric.mod.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(br#"{"schemaVersion":1,"id":"geckolib","version":"1.0.0"}"#)
+            .unwrap();
+        let gecko_jar = zip.finish().unwrap().into_inner();
+        let base = server.uri();
+        let release = |project: &str, version: &str, bytes: &[u8], dependencies: &str| {
+            format!(
+                r#"{{"id":"{version}","project_id":"{project}","name":"{version}","version_number":"{version}",
+                    "version_type":"release","date_published":"2026-01-01T00:00:00Z",
+                    "game_versions":["1.21.1"],"loaders":["fabric"],"dependencies":[{dependencies}],
+                    "files":[{{"hashes":{{"sha1":"{}"}},"url":"{base}/{project}-{version}.jar",
+                        "filename":"{project}-{version}.jar","primary":true,"size":{}}}]}}"#,
+                sha1_hex(bytes),
+                bytes.len()
+            )
+        };
+        let addon = release(
+            "addon",
+            "a2",
+            b"addon a2",
+            r#"{"project_id":"gecko","dependency_type":"required"}"#,
+        );
+        let gecko = format!("[{}]", release("gecko", "g2", &gecko_jar, ""));
+        for (route, body) in [
+            ("/version/a2", addon.into_bytes()),
+            ("/addon-a2.jar", b"addon a2".to_vec()),
+            ("/project/gecko/version", gecko.into_bytes()),
+            ("/gecko-g2.jar", gecko_jar.clone()),
+        ] {
+            Mock::given(method("GET"))
+                .and(path(route))
+                .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+                .mount(&server)
+                .await;
+        }
+        mount_projects(&server, &["addon", "gecko"]).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(tmp.path(), &server);
+        let dir = install_fabric(&petalfall, "生存", "1.20.1", "0.15.11").await;
+        petalfall
+            .install_mod("生存", Platform::Modrinth, "addon", "a1", None)
+            .await
+            .unwrap();
+        std::fs::write(dir.join("mods").join("gecko-custom.jar"), &gecko_jar).unwrap();
+
+        let outcome = petalfall
+            .upgrade_instance_files(
+                &UpgradeRequest {
+                    id: "生存".into(),
+                    target: fabric("1.21.1", Some("0.16.10")),
+                    migrations: vec![MigrationChoice {
+                        file_name: "addon-a1.jar".into(),
+                        mod_version_id: "a2".into(),
+                    }],
+                    disable: vec!["gecko-custom.jar".into()],
+                    backup_worlds: false,
+                    carry_worlds: None,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(outcome.failed, vec![]);
+        assert_eq!(outcome.disabled, Vec::<String>::new());
+        let mods: Vec<String> = files_of(&dir, "生存")
+            .into_keys()
+            .filter_map(|name| name.strip_prefix("mods/").map(str::to_owned))
+            .collect();
+        assert_eq!(
+            mods,
+            vec![
+                "addon-a1.jar.old",
+                "addon-a2.jar",
+                "gecko-custom.jar.old",
+                "gecko-g2.jar"
+            ]
+        );
+    }
+
     /// 在副本上升级不备份存档（原实例的存档就是备份），步骤表里也没有这一步；没选 Mod 时不报迁移那一步。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn upgrade_without_world_backups_leaves_saves_alone() {
@@ -1395,6 +1584,7 @@ mod tests {
                     migrations: vec![],
                     disable: vec![],
                     backup_worlds: false,
+                    carry_worlds: None,
                 },
                 Some(&tx),
             )
@@ -1450,6 +1640,7 @@ mod tests {
                     migrations: vec![],
                     disable: vec![],
                     backup_worlds: true,
+                    carry_worlds: None,
                 },
                 None,
             )
@@ -1463,6 +1654,7 @@ mod tests {
                     migrations: vec![],
                     disable: vec![],
                     backup_worlds: true,
+                    carry_worlds: None,
                 },
                 None,
             )
@@ -1488,6 +1680,182 @@ mod tests {
             petalfall.version_settings("整合").await.unwrap().isolation,
             IsolationOverride::FollowGlobal
         );
+    }
+
+    /// 共用目录里的两个存档、按键设置、服务器列表与 OptiFine 的两份设置，再在实例目录里放一份旧的按键设置。返回共用的
+    /// saves。
+    fn shared_saves_and_settings(petalfall: &Petalfall, instance_dir: &Path) -> PathBuf {
+        let game = petalfall.game_dir();
+        let saves = game.join("saves");
+        for world in ["家", "空岛"] {
+            let dir = saves.join(world);
+            std::fs::create_dir_all(dir.join("region")).unwrap();
+            std::fs::write(dir.join("level.dat"), format!("level {world}")).unwrap();
+            std::fs::write(dir.join("region").join("r.0.0.mca"), b"region").unwrap();
+            std::fs::write(dir.join("session.lock"), b"lock").unwrap();
+        }
+        std::fs::write(game.join("options.txt"), b"key_key.jump:key.keyboard.space").unwrap();
+        std::fs::write(game.join("servers.dat"), b"servers").unwrap();
+        std::fs::write(game.join("optionsof.txt"), b"ofRenderDistanceChunks:12").unwrap();
+        std::fs::write(game.join("optionsshaders.txt"), b"shaderPack=BSL.zip").unwrap();
+        std::fs::write(instance_dir.join("options.txt"), b"old options").unwrap();
+        saves
+    }
+
+    /// 目录下逐个文件的内容，键是以 `/` 连接的相对路径。
+    fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(dir: &Path, prefix: &str, files: &mut BTreeMap<String, Vec<u8>>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let name = format!("{prefix}{}", entry.file_name().to_string_lossy());
+                if entry.file_type().unwrap().is_dir() {
+                    walk(&entry.path(), &format!("{name}/"), files);
+                } else {
+                    files.insert(name, std::fs::read(entry.path()).unwrap());
+                }
+            }
+        }
+        let mut files = BTreeMap::new();
+        walk(dir, "", &mut files);
+        files
+    }
+
+    /// 默认档位下原版正式版不隔离：带上选中的存档升级时，先把它们与按键设置、服务器列表、OptiFine 的两份设置复制进
+    /// 实例目录（换掉实例里旧的设置，`session.lock` 不带），隔离设为开启，再装加载器；共用目录里的原样留着，这时不另做
+    /// 备份。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn carrying_worlds_isolates_a_shared_vanilla_instance_before_adding_a_loader() {
+        let server = MockServer::start().await;
+        mock_meta(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(tmp.path(), &server);
+        let dir = install_vanilla(&petalfall, "原版", "1.20.1").await;
+        assert!(
+            !petalfall
+                .resolve_working_dir("原版")
+                .await
+                .unwrap()
+                .isolated
+        );
+        let saves = shared_saves_and_settings(&petalfall, &dir);
+        let shared = tree(&saves);
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let outcome = petalfall
+            .upgrade_instance_files(
+                &UpgradeRequest {
+                    id: "原版".into(),
+                    target: fabric("1.20.1", Some("0.15.11")),
+                    migrations: vec![],
+                    disable: vec![],
+                    backup_worlds: true,
+                    carry_worlds: Some(vec!["家".into()]),
+                },
+                Some(&tx),
+            )
+            .await
+            .unwrap();
+        drop(tx);
+
+        assert_eq!(outcome.to, spec("1.20.1", Some("fabric"), Some("0.15.11")));
+        assert_eq!(outcome.backed_up, vec![]);
+        let resolved = petalfall.resolve_working_dir("原版").await.unwrap();
+        assert!(resolved.isolated);
+        assert_eq!(resolved.working_dir, dir);
+        assert_eq!(
+            petalfall.version_settings("原版").await.unwrap().isolation,
+            IsolationOverride::Enabled
+        );
+        let own = tree(&dir.join("saves"));
+        assert_eq!(
+            own.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["家/level.dat", "家/region/r.0.0.mca"]
+        );
+        assert_eq!(own["家/level.dat"], "level 家".as_bytes());
+        assert_eq!(
+            std::fs::read(dir.join("options.txt")).unwrap(),
+            b"key_key.jump:key.keyboard.space"
+        );
+        assert_eq!(std::fs::read(dir.join("servers.dat")).unwrap(), b"servers");
+        assert_eq!(
+            std::fs::read(dir.join("optionsof.txt")).unwrap(),
+            b"ofRenderDistanceChunks:12"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("optionsshaders.txt")).unwrap(),
+            b"shaderPack=BSL.zip"
+        );
+        assert_eq!(tree(&saves), shared);
+
+        use InstallPhase::*;
+        let (plan, _) = phases(&drain(rx));
+        assert_eq!(plan.first(), Some(&UpgradeCarry));
+        assert!(!plan.contains(&UpgradeBackup), "{plan:?}");
+    }
+
+    /// 转成隔离之后安装失败：复制进来的存档与设置撤掉，实例里旧的按键设置放回，隔离回到跟随全局，版本文件照升级
+    /// 记录退回；共用目录里的什么都没动。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_install_after_carrying_puts_the_instance_back_to_shared() {
+        let server = MockServer::start().await;
+        mock_meta(&server).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = facade(tmp.path(), &server);
+        let dir = install_vanilla(&petalfall, "原版", "1.21.1").await;
+        let saves = shared_saves_and_settings(&petalfall, &dir);
+        let shared = tree(&saves);
+        let before = files_of(&dir, "原版");
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let err = petalfall
+            .upgrade_instance_files(
+                &UpgradeRequest {
+                    id: "原版".into(),
+                    target: fabric("1.21.1", Some("0.16.9")),
+                    migrations: vec![],
+                    disable: vec![],
+                    backup_worlds: false,
+                    carry_worlds: Some(vec!["家".into(), "空岛".into()]),
+                },
+                Some(&tx),
+            )
+            .await
+            .unwrap_err();
+        drop(tx);
+
+        assert!(!err.is_cancelled(), "{err:?}");
+        assert!(
+            !matches!(
+                err,
+                CoreError::UpgradeRevertFailed { .. } | CoreError::InstanceUpgradeBlocked { .. }
+            ),
+            "{err:?}"
+        );
+        // 转隔离做完、安装已经开工才失败。
+        let (plan, indices) = phases(&drain(rx));
+        assert_eq!(plan[0], InstallPhase::UpgradeCarry);
+        assert!(indices.len() > 1, "{indices:?}");
+        assert_eq!(files_of(&dir, "原版"), before);
+        assert!(!dir.join("saves").exists());
+        assert_eq!(
+            std::fs::read(dir.join("options.txt")).unwrap(),
+            b"old options"
+        );
+        assert!(!dir.join("servers.dat").exists());
+        assert!(!dir.join("optionsof.txt").exists());
+        assert!(!dir.join("optionsshaders.txt").exists());
+        assert_eq!(
+            petalfall.version_settings("原版").await.unwrap().isolation,
+            IsolationOverride::FollowGlobal
+        );
+        assert!(
+            !petalfall
+                .resolve_working_dir("原版")
+                .await
+                .unwrap()
+                .isolated
+        );
+        assert_eq!(tree(&saves), shared);
     }
 
     /// 安装失败：版本 JSON、客户端 jar、安装记录与升级前逐字节一致，Mod 没动，没有未完成标记、没有升级记录。
@@ -1520,6 +1888,7 @@ mod tests {
                     }],
                     disable: vec![],
                     backup_worlds: true,
+                    carry_worlds: None,
                 },
                 None,
             )
@@ -1592,6 +1961,7 @@ mod tests {
                     migrations: vec![],
                     disable: vec![],
                     backup_worlds: false,
+                    carry_worlds: None,
                 },
                 None,
             )
@@ -1681,6 +2051,7 @@ mod tests {
                     migrations: vec![],
                     disable: vec![],
                     backup_worlds: false,
+                    carry_worlds: None,
                 },
                 None,
             )
@@ -1779,6 +2150,7 @@ mod tests {
                     ],
                     disable: vec![],
                     backup_worlds: false,
+                    carry_worlds: None,
                 },
                 Some(&tx),
             )
@@ -1893,6 +2265,7 @@ mod tests {
                     migrations: vec![],
                     disable: vec![],
                     backup_worlds: true,
+                    carry_worlds: None,
                 },
                 None,
             )

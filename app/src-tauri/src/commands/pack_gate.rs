@@ -543,6 +543,7 @@ mod tests {
             override_files: 0,
             installed_at: 1_700_000_000_000,
             recommended_ram_mb: None,
+            source_format: None,
         };
         let meta = store::meta_dir(&dir);
         std::fs::create_dir_all(&meta).unwrap();
@@ -974,6 +975,7 @@ mod tests {
             recommended_memory_mb: None,
             java_major: None,
             subscribed_at: 1_767_225_600,
+            checked_at_ms: None,
         };
         std::fs::write(
             meta.join(petalfall_core::pack_signed::BINDING_FILE),

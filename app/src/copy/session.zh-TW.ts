@@ -69,6 +69,7 @@ export const LAUNCH_COPY = {
   installingTitle: (pct: string) => `正在安裝 ${pct}`,
   updatingTitle: (pct: string) => `正在更新整合包 ${pct}`,
   rollingBackTitle: (pct: string) => `正在回復整合包 ${pct}`,
+  pausedTitle: (pct: string) => `已暫停 ${pct}`,
   savesBusy: "正在備份或還原存檔，完成後才能啟動",
   moving: "實例正在移動到其他遊戲目錄，完成後才能啟動",
   cloning: "正在複製此實例，完成後才能啟動",
@@ -93,6 +94,7 @@ export const AVATAR_LINE = {
   installing: (pct: string) => `安裝中 · ${pct}`,
   updating: (pct: string) => `更新整合包 · ${pct}`,
   rollingBack: (pct: string) => `回復整合包 · ${pct}`,
+  paused: (pct: string) => `已暫停 · ${pct}`,
   broken: "需要修復",
   brokenReimport: "整合包匯入未完成，需要重新匯入",
   brokenUnrepairable: "檔案不完整，補齊檔案也無法修復",
@@ -107,12 +109,14 @@ export const SENTENCE_END = "。" satisfies Copy<typeof zh.SENTENCE_END>;
 export const APP_NOT_APPROVED = {
   title: "登入應用程式未獲核准",
   body: `${APP_NAME_ZH_TW}使用的 Microsoft 應用程式（client_id）尚未獲准存取 Minecraft 服務，與帳號或網路無關。可在「設定 > ${SETTINGS_SECTION_LABEL.general} > 進階」中更換為已獲核准的 client_id。`,
+  toastBody: `${APP_NAME_ZH_TW}使用的 Microsoft 應用程式（client_id）尚未獲准存取 Minecraft 服務，與帳號或網路無關。可在「設定 > ${SETTINGS_SECTION_LABEL.general} > 進階」中更換為已獲核准的 client_id`,
   fixLabel: "開啟設定",
 } satisfies Copy<typeof zh.APP_NOT_APPROVED>;
 
 export const MSA_CLIENT_ID_MISSING = {
   title: "此版本未內建 Microsoft 登入",
   body: `此版本的${APP_NAME_ZH_TW}未內建 Microsoft 應用程式的 client_id，自行建置與 fork 的版本都是如此。如需登入，請在「設定 > ${SETTINGS_SECTION_LABEL.general} > 進階」中填入自行註冊並獲得核准的 client_id。`,
+  toastBody: `此版本的${APP_NAME_ZH_TW}未內建 Microsoft 應用程式的 client_id，自行建置與 fork 的版本都是如此。如需登入，請在「設定 > ${SETTINGS_SECTION_LABEL.general} > 進階」中填入自行註冊並獲得核准的 client_id`,
   reason: "此版本未內建 Microsoft 登入，在設定中填入 client_id 後即可使用",
   onboardingReason: "此版本未內建 Microsoft 登入，請先完成首次啟動精靈，再到設定中填入 client_id",
   fixLabel: "開啟設定",
@@ -130,12 +134,15 @@ export const FIX_LABEL = {
   openGameDir: "開啟遊戲目錄",
   repair: "修復實例",
   openLogs: "完整記錄檔",
+  skipPreLaunchOnce: "本次略過",
 } satisfies Copy<typeof zh.FIX_LABEL>;
 
 export const FAILURE_TOAST_LABEL = {
   auto_java: "改為自動",
   auto_default_java: "改回自動",
   reinstall_loader: "重新安裝",
+  rename_instance: "重新命名",
+  change_game_dir: "更換目錄",
 } satisfies Copy<typeof zh.FAILURE_TOAST_LABEL>;
 
 export const LAUNCH_FAILURE = {
@@ -180,6 +187,11 @@ export const LAUNCH_FAILURE = {
     body: (char: string, path: string) => `此電腦的系統編碼不含「${char}」，Java 無法讀取 ${path}。請變更實例名稱或更換遊戲目錄，避開該字元。`,
   },
   spawn_failed: { title: "遊戲處理程序無法啟動", body: (message: string) => `${message}。` },
+  pre_launch_failed: {
+    title: "啟動前命令執行失敗",
+    body: (exitCode: number) => `啟動前命令以結束代碼 ${exitCode} 結束，已停止啟動。`,
+    notRun: "無法執行啟動前命令，已停止啟動。",
+  },
 } satisfies Copy<typeof zh.LAUNCH_FAILURE>;
 
 // ---------------------------------------------------------------- 启动提醒

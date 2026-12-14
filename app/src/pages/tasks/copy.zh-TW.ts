@@ -8,6 +8,7 @@ import type * as zh from "./copy.zh-CN";
 
 export const TASKS_COPY = {
   subtitleActive: (downloading, queued) => `${downloading} 個下載中，${queued} 個排隊中 · 最多同時進行 ${MAX_PARALLEL_TASKS} 個`,
+  subtitlePaused: (downloading, paused, queued) => `${downloading} 個下載中，${paused} 個已暫停，${queued} 個排隊中 · 最多同時進行 ${MAX_PARALLEL_TASKS} 個`,
   subtitleLocal: (running) => `${running} 個任務進行中 · 最多同時進行 ${MAX_PARALLEL_TASKS} 個`,
   subtitleIdle: "佇列中沒有任務 · 建立實例、安裝模組、匯入整合包的任務將在此處排隊",
   cancelAll: "全部取消",
@@ -18,6 +19,7 @@ export const TASKS_COPY = {
     ringEmpty: { idle: "目前沒有進行中的下載", unknown: "任務大小未定，尚無總進度" },
     running: "目前總速度",
     waiting: "等待開始",
+    paused: "下載已暫停",
     idle: "全部下載已完成",
     remaining: (bytes, eta) => `剩餘 ${bytes} · ${eta}`,
     idleSub: "新任務開始後，此處將顯示傳輸速度曲線",
@@ -34,6 +36,7 @@ export const TASKS_COPY = {
     queued: (count) => `另有 ${count} 個任務排隊中，通道空出後依加入順序開始`,
     none: "目前沒有排隊中的任務",
     progressLabel: (title) => joinMixed(title, "的進度"),
+    pausedProgressLabel: (title) => `${joinMixed(title, "的進度")}，已暫停`,
   },
 
   filter: {
@@ -53,6 +56,8 @@ export const TASKS_COPY = {
     listLabel: "下載任務",
     tileLabel: (kind, status) => `${kind}，${status}`,
     cancel: "取消任務",
+    pause: "暫停任務",
+    resume: "繼續任務",
     retry: "重試",
     viewBlocked: "檢視這些檔案",
     viewInstance: "檢視實例",

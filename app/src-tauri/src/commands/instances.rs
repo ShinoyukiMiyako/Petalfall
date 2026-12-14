@@ -20,14 +20,15 @@ use petalfall_core::instance_install::{
 };
 use petalfall_core::{
     is_safe_instance_id, BackupKind, BrokenReason, CoreError, CoverBackground, CoverImageSlot,
-    DeletionPreview, Disposer, EventSink, FailureReason, FileFault, GameSessions, IncompleteKind,
-    IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent, InstanceError,
-    InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion, IsolationOverride,
-    JavaSelection, LevelInfo, LoaderChoice, LoaderKind, ManifestOverview, MarkerError,
-    MarkerSettlement, MoveFollowUp, MoveFollowUpReason, MoveOutcome, MovePreview, MoveRecovery,
-    MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable, RecycleBin, RepairOutcome,
-    Resolution, TemplateInfo, TemplateOutcome, TemplateSkip, TextureService, VersionSettings,
-    WorldBackup, WorldBackupList, WorldEntry, WorldScope,
+    DeletionPreview, Disposer, EnvVar, EventSink, FailureReason, FileFault, ForgeFit, GameSessions,
+    IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent,
+    InstanceError, InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion,
+    IsolationOverride, JavaSelection, LaunchHooks, LevelInfo, LevelSummary, LoaderChoice,
+    LoaderKind, ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp, MoveFollowUpReason,
+    MoveOutcome, MovePreview, MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform,
+    PlaySummary, Readable, RecoverableWorlds, RecycleBin, RepairOutcome, Resolution, TemplateInfo,
+    TemplateOutcome, TemplateSkip, TextureService, VersionSettings, WorldBackup, WorldBackupList,
+    WorldEntry, WorldScope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -204,12 +205,31 @@ struct SavesMark {
     scope: Scope,
 }
 
+/// 一次「清理游戏目录里不再使用的文件」占着的游戏目录：号与落在哪个游戏目录。
+struct Sweep {
+    token: u64,
+    scope: Scope,
+}
+
+/// 清理不再使用的库文件与资源文件期间，同一游戏目录里还能做的事：只碰实例目录与存档的改动与备份，不写共用的库
+/// 文件与资源文件，也不改 `versions/` 下有哪些版本、版本 JSON 写着什么。其余的事要么下载、解压、读这些文件
+/// （安装、补全、启动、运行、升级、移动），要么挪动或重写版本目录（改名、删除、复制），清理途中会让「哪些文件有
+/// 版本在用」变得不准。
+fn sweep_admits(activity: InstanceActivity) -> bool {
+    matches!(
+        activity,
+        InstanceActivity::Modifying | InstanceActivity::BackingUp
+    )
+}
+
 /// 全部占用，按不分大小写的 id 归在一起，每份各记着落在哪个游戏目录。`next` 给每次占用发一个号，守卫凭号释放
 /// 自己那一份。
 #[derive(Default)]
 struct LockTable {
     next: u64,
     held: HashMap<String, Vec<Hold>>,
+    /// 正在清理不再使用的文件的游戏目录（[`ScopedLocks::sweep`]）。
+    sweeps: Vec<Sweep>,
     /// 存档正被整份读走的实例（导出整合包勾了存档）。与占用分开记：导出对外仍是「改动中」，与备份兼容，只有要替换
     /// 存档的恢复需要看它。
     saves_readers: HashMap<String, Vec<SavesMark>>,
@@ -422,6 +442,14 @@ impl ScopedLocks<'_> {
     ) -> Result<InstanceGuard, CommandError> {
         let key = lock_key(id);
         let mut table = lock_table(&self.locks.table);
+        if !sweep_admits(activity)
+            && table
+                .sweeps
+                .iter()
+                .any(|sweep| sweep.scope.overlaps(&self.scope))
+        {
+            return Err(cleaning());
+        }
         if let Some(conflict) = table
             .held
             .get(&key)
@@ -555,6 +583,40 @@ impl ScopedLocks<'_> {
             .collect()
     }
 
+    /// 占住整个游戏目录去清理不再使用的库文件与资源文件；返回的守卫被丢弃即放开。这个目录里有容不下清理的事在做
+    /// （见 [`sweep_admits`]）时报 `instance_busy`，挑哪一份同 [`ScopedLocks::conflict`]；已有一次清理在做时报
+    /// `game_dir_cleaning`。占住期间同一目录里新来的这类占用都报 `game_dir_cleaning`。
+    pub fn sweep(&self) -> Result<SweepGuard, CommandError> {
+        let mut table = lock_table(&self.locks.table);
+        if let Some(conflict) = table
+            .held
+            .values()
+            .flatten()
+            .filter(|h| h.scope.overlaps(&self.scope) && !sweep_admits(h.activity))
+            .min_by_key(|h| h.activity.report_rank())
+        {
+            return Err(busy_by(&conflict.id, conflict));
+        }
+        if table
+            .sweeps
+            .iter()
+            .any(|sweep| sweep.scope.overlaps(&self.scope))
+        {
+            return Err(cleaning());
+        }
+        let token = table.next;
+        table.next += 1;
+        table.sweeps.push(Sweep {
+            token,
+            scope: self.scope.clone(),
+        });
+        tracing::debug!(scope = ?self.scope, "占用游戏目录，清理不再使用的文件");
+        Ok(SweepGuard {
+            table: self.locks.table.clone(),
+            token,
+        })
+    }
+
     /// 此刻占着 `activity` 的实例（原样的 id，每个实例一次）。
     pub fn holding(&self, activity: InstanceActivity) -> Vec<String> {
         lock_table(&self.locks.table)
@@ -624,6 +686,20 @@ impl Drop for InstanceGuard {
     }
 }
 
+/// 一次清理对游戏目录的占用；丢弃即放开。
+pub struct SweepGuard {
+    table: Arc<Mutex<LockTable>>,
+    token: u64,
+}
+
+impl Drop for SweepGuard {
+    fn drop(&mut self) {
+        lock_table(&self.table)
+            .sweeps
+            .retain(|sweep| sweep.token != self.token);
+    }
+}
+
 /// 一个实例连同它继承链上基底版本的占用：任务期间一起持有，丢弃即一起释放。
 pub struct ChainGuard {
     own: InstanceGuard,
@@ -645,7 +721,7 @@ impl ChainGuard {
 }
 
 /// 占用表里归在一起的键：不分大小写的 id。游戏目录不进键，记在每份占用里，比较时经 [`Scope::overlaps`]。
-fn lock_key(id: &str) -> String {
+pub(crate) fn lock_key(id: &str) -> String {
     id.to_lowercase()
 }
 
@@ -659,6 +735,14 @@ fn busy_by(id: &str, conflict: &Hold) -> CommandError {
         .with_detail(json!({ "id": id, "activity": conflict.activity, "used_by": user })),
         None => busy(id, conflict.activity),
     }
+}
+
+/// 游戏目录正被清理不再使用的文件占着。
+fn cleaning() -> CommandError {
+    CommandError::new(
+        code::GAME_DIR_CLEANING,
+        "正在清理游戏目录中不再使用的文件，请稍后重试",
+    )
 }
 
 pub(crate) fn busy(id: &str, activity: InstanceActivity) -> CommandError {
@@ -933,6 +1017,8 @@ pub struct InstanceDto {
     pub resource_pack_count: Option<u32>,
     /// 隔离的生效值；何时为 null 同 mod_count。
     pub isolated: Option<bool>,
+    /// 名字是否落在启动时交给 Java 的路径上。是的话改名、复制不收 Java 读不了的字符，不是的话收，界面给提示。
+    pub name_on_java_path: bool,
     pub description: Option<String>,
     pub cover: Option<String>,
     /// 封面方块用的玩家图片在材质协议 `/cover/` 下的取图键；没设、设置读不出或文件不见了为 null。
@@ -946,7 +1032,9 @@ pub struct InstanceDto {
     pub background_image: Option<String>,
     /// 实例设置里的最大内存 MB；null 为跟随全局（或设置读不出）。
     pub memory_mb: Option<u32>,
-    /// 实例设置文件读不出来的原因；此时 description、cover、memory_mb 为 null。
+    /// 实例设置里的版本隔离（不是生效值，生效值见 isolated）；设置读不出时为 null。
+    pub isolation: Option<IsolationOverride>,
+    /// 实例设置文件读不出来的原因；此时 description、cover、memory_mb、isolation 为 null。
     pub settings_error: Option<FailureReason>,
     /// 从整合包导入的实例记下的整合包；不是整合包实例或记录读不出时为 null。
     pub modpack: Option<InstanceModpackDto>,
@@ -1056,6 +1144,73 @@ impl From<InstanceSettingsDto> for VersionSettings {
     }
 }
 
+/// 实例的启动前后命令与环境变量。读写同一形状；写入时不认识的字段直接报错。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchHooksDto {
+    /// 启动前执行的命令；null 为不执行。
+    pub pre_launch: Option<String>,
+    /// 等启动前命令执行完再启动；它以非 0 退出时中止这次启动。
+    pub wait_pre_launch: bool,
+    /// 游戏退出后执行的命令；null 为不执行。
+    pub post_exit: Option<String>,
+    /// 传给游戏进程的环境变量，按填写的顺序。
+    pub env: Vec<EnvVarDto>,
+}
+
+/// 一个环境变量。
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvVarDto {
+    pub name: String,
+    pub value: String,
+}
+
+/// 值常是令牌，调试输出只写名字。
+impl std::fmt::Debug for EnvVarDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnvVarDto")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl From<LaunchHooks> for LaunchHooksDto {
+    fn from(hooks: LaunchHooks) -> Self {
+        Self {
+            pre_launch: hooks.pre_launch,
+            wait_pre_launch: hooks.wait_pre_launch,
+            post_exit: hooks.post_exit,
+            env: hooks
+                .env
+                .into_iter()
+                .map(|var| EnvVarDto {
+                    name: var.name,
+                    value: var.value,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<LaunchHooksDto> for LaunchHooks {
+    fn from(dto: LaunchHooksDto) -> Self {
+        Self {
+            pre_launch: dto.pre_launch,
+            wait_pre_launch: dto.wait_pre_launch,
+            post_exit: dto.post_exit,
+            env: dto
+                .env
+                .into_iter()
+                .map(|var| EnvVar {
+                    name: var.name,
+                    value: var.value,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// 一个存档。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WorldDto {
@@ -1070,6 +1225,8 @@ pub struct WorldDto {
     pub mode: Option<&'static str>,
     /// 最后游玩时刻（Unix 毫秒，来自 level.dat）。
     pub last_played: Option<i64>,
+    /// 最后写下这个存档的游戏版本（level.dat 的 Version.Name，例如 1.21.4）；1.9 之前的存档与读不出来时为 null。
+    pub game_version: Option<String>,
     pub size_bytes: u64,
     /// 文件夹修改时刻（Unix 毫秒）。
     pub modified_at: Option<u64>,
@@ -1317,6 +1474,25 @@ pub struct LoaderVersionDto {
     pub stable: bool,
 }
 
+/// 一个可选的 OptiFine 正式版。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OptiFineBuildDto {
+    /// 版本号，如 `HD_U_I6`；新建时原样交回。
+    pub edition: String,
+    /// 查询时给了 Forge 版本才有：这一版能不能与它一起安装。
+    pub forge_fit: Option<ForgeFitDto>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForgeFitDto {
+    Fits,
+    /// 要求的 Forge 比所选的新。
+    NeedsNewer,
+    /// 这一版不支持 Forge。
+    Unsupported,
+}
+
 /// 版本清单里的单个版本。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ManifestVersionDto {
@@ -1412,16 +1588,20 @@ fn instance_dto(
     activity: Option<InstanceActivity>,
     play: Readable<Option<&PlaySummary>>,
 ) -> InstanceDto {
-    let (description, cover, background, memory_mb, settings_error) = match summary.settings {
-        Readable::Read(settings) => (
-            settings.description,
-            settings.cover,
-            settings.background,
-            settings.memory_mb,
-            None,
-        ),
-        Readable::Unreadable(error) => (None, None, CoverBackground::Follow, None, Some(error)),
-    };
+    let (description, cover, background, memory_mb, isolation, settings_error) =
+        match summary.settings {
+            Readable::Read(settings) => (
+                settings.description,
+                settings.cover,
+                settings.background,
+                settings.memory_mb,
+                Some(settings.isolation),
+                None,
+            ),
+            Readable::Unreadable(error) => {
+                (None, None, CoverBackground::Follow, None, None, Some(error))
+            }
+        };
     let (modpack, modpack_error) = match summary.modpack {
         Readable::Read(modpack) => (
             modpack.map(|m| InstanceModpackDto {
@@ -1464,6 +1644,7 @@ fn instance_dto(
         world_count: None,
         resource_pack_count: None,
         isolated: None,
+        name_on_java_path: summary.version.name_is_on_java_path(),
         description,
         cover,
         // 取图键要登记进材质服务，由 list_instances_with 补上；色调跟着取图键走，一起补
@@ -1472,6 +1653,7 @@ fn instance_dto(
         background,
         background_image: None,
         memory_mb,
+        isolation,
         settings_error,
         modpack,
         modpack_error,
@@ -1519,31 +1701,26 @@ fn instance_dto(
     dto
 }
 
-fn world_dto(world: WorldEntry) -> WorldDto {
-    let (level_status, level_error, name, mode, last_played) = match world.level {
-        LevelInfo::Read(level) => (
-            "ok",
-            None,
-            level.name,
-            level.mode.map(|m| m.as_str()),
-            level.last_played,
-        ),
-        LevelInfo::Missing => ("missing", None, None, None, None),
-        LevelInfo::Unreadable(error) => ("unreadable", Some(error), None, None, None),
+pub(crate) fn world_dto(world: WorldEntry) -> WorldDto {
+    let (level_status, level_error, level) = match world.level {
+        LevelInfo::Read(level) => ("ok", None, level),
+        LevelInfo::Missing => ("missing", None, LevelSummary::default()),
+        LevelInfo::Unreadable(error) => ("unreadable", Some(error), LevelSummary::default()),
     };
     WorldDto {
         dir_name: world.dir_name,
         level_status,
         level_error,
-        name,
-        mode,
-        last_played,
+        name: level.name,
+        mode: level.mode.map(|m| m.as_str()),
+        last_played: level.last_played,
+        game_version: level.game_version,
         size_bytes: world.size_bytes,
         modified_at: world.modified_at,
     }
 }
 
-fn pack_dto(pack: PackEntry) -> PackDto {
+pub(crate) fn pack_dto(pack: PackEntry) -> PackDto {
     PackDto {
         file_name: pack.file_name,
         is_dir: pack.is_dir,
@@ -1710,6 +1887,13 @@ pub(crate) fn parse_loader_choice(name: &str) -> Result<LoaderChoice, CommandErr
 
 // ---------------------------------------------------------------- 列表、设置、内容
 
+/// 实例名里除 ASCII 外 Java 读得了的字符，按码点排，界面在输入时据此提示；什么字符都读得了时为 null。只随系统代码页
+/// 变，改系统代码页要重启系统，界面启动时读一次。新建、导入、复制与改名落盘前照同一条规则再查一遍。
+#[tauri::command]
+pub async fn get_name_charset() -> Result<Option<String>, CommandError> {
+    Ok(petalfall_core::command_line_charset())
+}
+
 /// 列出全部实例：版本、加载器、设置、未完成标记、Mod 文件数、创建时间与正在做的事一次给齐。
 #[tauri::command]
 pub async fn list_instances(
@@ -1848,6 +2032,45 @@ pub(crate) async fn set_instance_settings_with(
         .await
         .map_err(instance_error)?;
     Ok(settings.into())
+}
+
+/// 读取实例的启动前后命令与环境变量；没设过时为默认值（两条命令为 null、等启动前命令执行完、没有变量）。
+#[tauri::command]
+pub async fn get_launch_hooks(
+    id: String,
+    facade: State<'_, Facade>,
+) -> Result<LaunchHooksDto, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall
+        .launch_hooks(&id)
+        .await
+        .map_err(instance_error)?
+        .into())
+}
+
+/// 整份写入实例的启动前后命令与环境变量并返回写下的内容。字段缺失或多出报 `invalid_argument`（detail.field
+/// 为 hooks）；取值不合法报 `invalid_argument`，detail.field 为 pre_launch、post_exit 或 env，detail.reason 是原文；
+/// 文件不变。占用与写实例设置相同。游戏运行中可以写，退出后命令按游戏退出那一刻的文件执行。
+#[tauri::command]
+pub async fn set_launch_hooks(
+    id: String,
+    hooks: Value,
+    facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
+) -> Result<LaunchHooksDto, CommandError> {
+    let dto: LaunchHooksDto = serde_json::from_value(hooks).map_err(|err| {
+        invalid_field("hooks", "malformed", format!("启动前后命令格式无效：{err}"))
+    })?;
+    let petalfall = facade.snapshot().await;
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(&id, InstanceActivity::Modifying)?;
+    let hooks = LaunchHooks::from(dto);
+    petalfall
+        .set_launch_hooks(&id, &hooks)
+        .await
+        .map_err(instance_error)?;
+    Ok(hooks.into())
 }
 
 /// 把本机一张图片导入成卡面背景（slot 为 background，同时把 background 设为 image）或封面方块（block），
@@ -2054,6 +2277,7 @@ pub async fn install_version(
     loader_version: Option<String>,
     target_name: String,
     use_template: Option<bool>,
+    optifine: Option<String>,
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
@@ -2071,6 +2295,7 @@ pub async fn install_version(
             loader_version,
             target_name,
             use_template: use_template.unwrap_or(false),
+            optifine,
         },
         events.sink(),
     )
@@ -2087,6 +2312,8 @@ pub(crate) struct InstallArgs {
     pub loader_version: Option<String>,
     pub target_name: String,
     pub use_template: bool,
+    /// 一起安装的 OptiFine 版本号；没有加载器时单独安装，加载器是 Forge 时放进 mods。
+    pub optifine: Option<String>,
 }
 
 pub(crate) async fn install_version_with(
@@ -2107,6 +2334,7 @@ pub(crate) async fn install_version_with(
             .transpose()?,
         loader_version: args.loader_version,
         use_template: args.use_template,
+        optifine: args.optifine,
     };
     request.validate()?;
     let name = args.target_name;
@@ -2121,7 +2349,9 @@ pub(crate) async fn install_version_with(
         .in_dir(petalfall.game_dir())
         .acquire(&name, InstanceActivity::Installing)?;
     let task = tasks.register(task_id)?;
-    let petalfall = petalfall.with_cancel(task.token().clone());
+    let petalfall = petalfall
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let marker = petalfall
         .create_instance_dir(&name, &request)
         .await
@@ -2272,7 +2502,9 @@ async fn run_repair(
         })
         .await?;
     let task = tasks.register(task_id)?;
-    let petalfall = petalfall.with_cancel(task.token().clone());
+    let petalfall = petalfall
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let begun = if reinstall_loader {
         petalfall.begin_loader_reinstall(id).await
     } else {
@@ -2910,6 +3142,32 @@ pub async fn list_loader_versions(
         .collect())
 }
 
+/// 某游戏版本能安装的 OptiFine 正式版，新的在前。给了 `forge_version` 时附上每一版能否与这个 Forge 版本一起安装。
+/// 断网时退回上次的缓存，没有缓存时报错。
+#[tauri::command]
+pub async fn list_optifine_builds(
+    mc_version: String,
+    forge_version: Option<String>,
+    facade: State<'_, Facade>,
+) -> Result<Vec<OptiFineBuildDto>, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall
+        .list_optifine_builds(&mc_version)
+        .await?
+        .into_iter()
+        .map(|build| OptiFineBuildDto {
+            forge_fit: forge_version
+                .as_deref()
+                .map(|forge| match build.forge.fit(forge) {
+                    ForgeFit::Fits => ForgeFitDto::Fits,
+                    ForgeFit::NeedsNewer => ForgeFitDto::NeedsNewer,
+                    ForgeFit::Unsupported => ForgeFitDto::Unsupported,
+                }),
+            edition: build.edition,
+        })
+        .collect())
+}
+
 /// 新建这个游戏版本的实例需要的 Java 主版本。
 #[tauri::command]
 pub async fn required_java(
@@ -2944,7 +3202,8 @@ pub async fn version_requirements(
 /// - `instance`：实例目录 `versions/<id>`；
 /// - `mods` / `saves` / `resourcepacks` / `shaderpacks` / `logs` / `screenshots`：实例工作目录下的子目录，
 ///   不存在时先建出来；建目录期间占住实例，改名、删除进行中报 `instance_busy`，免得按旧路径建出空目录；
-/// - `world`：工作目录下 `saves/<world>`，必须已存在。
+/// - `world`：工作目录下 `saves/<world>`，必须已存在；
+/// - `world_datapacks`：这个存档的 `datapacks` 文件夹，存档必须已存在，文件夹不存在时与工作子目录一样占住实例建出来。
 ///
 /// 路径一律在这里按实例 id 解析，前端不传路径。
 #[tauri::command]
@@ -3116,27 +3375,15 @@ pub(crate) async fn folder_path(
             ensure_dir(&dir).await?;
             Ok(dir)
         }
-        "world" => {
-            let world = world
-                .ok_or_else(|| invalid_field("world", "missing", "打开存档需要存档文件夹名"))?;
-            if !is_safe_instance_id(world) {
-                return Err(invalid_field(
-                    "world",
-                    "unsafe",
-                    format!("存档文件夹名不合法：{world:?}"),
-                ));
-            }
-            let resolved = petalfall
-                .resolve_working_dir(require_id()?)
-                .await
-                .map_err(instance_error)?;
-            let dir = resolved.working_dir.join("saves").join(world);
-            if !dir.is_dir() {
-                let mut err =
-                    invalid_field("world", "world_missing", format!("存档 {world} 不存在"));
-                merge_detail(&mut err, json!({ "world": world }));
-                return Err(err);
-            }
+        "world" => world_folder(&petalfall, require_id()?, world).await,
+        "world_datapacks" => {
+            let id = require_id()?;
+            // 缺了要建出来：和工作子目录一样先占住实例
+            let _guard = locks
+                .in_dir(petalfall.game_dir())
+                .acquire(id, InstanceActivity::Modifying)?;
+            let dir = world_folder(&petalfall, id, world).await?.join("datapacks");
+            ensure_dir(&dir).await?;
             Ok(dir)
         }
         sub if WORKING_SUBDIRS.contains(&sub) => {
@@ -3158,6 +3405,34 @@ pub(crate) async fn folder_path(
             format!("无法识别的文件夹类型 {other}"),
         )),
     }
+}
+
+/// 实例 `id` 里存档文件夹 `world` 的位置；没给、不合法或存档不在时报 `invalid_argument`，detail.field 为 world。
+async fn world_folder(
+    petalfall: &Petalfall,
+    id: &str,
+    world: Option<&str>,
+) -> Result<PathBuf, CommandError> {
+    let world =
+        world.ok_or_else(|| invalid_field("world", "missing", "打开存档需要存档文件夹名"))?;
+    if !is_safe_instance_id(world) {
+        return Err(invalid_field(
+            "world",
+            "unsafe",
+            format!("存档文件夹名不合法：{world:?}"),
+        ));
+    }
+    let resolved = petalfall
+        .resolve_working_dir(id)
+        .await
+        .map_err(instance_error)?;
+    let dir = resolved.working_dir.join("saves").join(world);
+    if !dir.is_dir() {
+        let mut err = invalid_field("world", "world_missing", format!("存档 {world} 不存在"));
+        merge_detail(&mut err, json!({ "world": world }));
+        return Err(err);
+    }
+    Ok(dir)
 }
 
 async fn ensure_dir(dir: &Path) -> Result<(), CommandError> {
@@ -3204,6 +3479,38 @@ pub struct WorldBackupListDto {
     pub total_bytes: u64,
 }
 
+/// 备份归在哪份存档名下；从别处找回时前端把列表里的这一项原样传回来。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "scope", rename_all = "snake_case")]
+pub enum WorldSourceDto {
+    /// 隔离实例自己的存档；这个实例可能已经删除。
+    Instance { id: String },
+    /// 不隔离的实例共用的存档。
+    Shared,
+}
+
+/// 一个能从备份找回的存档。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RecoverableWorldDto {
+    pub world: String,
+    pub source: WorldSourceDto,
+    /// 这个实例自己的存档、文件夹已经不在；为 false 时来自别的实例或共用存档。
+    pub missing: bool,
+    /// 来源实例已经不在当前游戏目录里。
+    pub instance_deleted: bool,
+    /// 新的在前，至少一份。
+    pub backups: Vec<WorldBackupDto>,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RecoverableWorldsDto {
+    /// 这个实例里已经不在的在前，两组各按最近一份备份从新到旧。
+    pub worlds: Vec<RecoverableWorldDto>,
+    /// 清单读不懂、没能列出的存档备份目录。
+    pub unreadable: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BackupResultDto {
     pub backup: WorldBackupDto,
@@ -3213,8 +3520,9 @@ pub struct BackupResultDto {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RestoreResultDto {
+    /// 恢复出的存档文件夹名；从别处找回又撞上同名存档时与备份的存档名不同。
     pub world: String,
-    /// 原来的存档是否移进了回收站；恢复时存档文件夹已经不在则为 false。
+    /// 原来的存档是否移进了回收站；恢复时存档文件夹已经不在，或是从别处找回时为 false。
     pub previous_in_recycle_bin: bool,
 }
 
@@ -3251,6 +3559,31 @@ fn world_backup_list_dto(list: WorldBackupList) -> WorldBackupListDto {
     }
 }
 
+fn recoverable_worlds_dto(found: RecoverableWorlds) -> RecoverableWorldsDto {
+    RecoverableWorldsDto {
+        worlds: found
+            .worlds
+            .into_iter()
+            .map(|world| RecoverableWorldDto {
+                world: world.world,
+                source: match world.source {
+                    WorldScope::Instance(id) => WorldSourceDto::Instance { id },
+                    WorldScope::Shared => WorldSourceDto::Shared,
+                },
+                missing: world.missing,
+                instance_deleted: world.instance_deleted,
+                backups: world.backups.into_iter().map(world_backup_dto).collect(),
+                total_bytes: world.total_bytes,
+            })
+            .collect(),
+        unreadable: found
+            .unreadable
+            .iter()
+            .map(|dir| dir.display().to_string())
+            .collect(),
+    }
+}
+
 /// 存档文件夹名与备份文件名都要拼进路径，和实例 id 用同一套路径安全规则。
 fn check_path_segment(field: &str, value: &str, what: &str) -> Result<(), CommandError> {
     if is_safe_instance_id(value) {
@@ -3265,7 +3598,7 @@ fn check_path_segment(field: &str, value: &str, what: &str) -> Result<(), Comman
 }
 
 /// 长任务要在登记任务之前挡住不安全的实例 id；报法与门面一致（detail.field 为 id、reason 为 unsafe_id）。
-fn check_instance_id(id: &str) -> Result<(), CommandError> {
+pub(crate) fn check_instance_id(id: &str) -> Result<(), CommandError> {
     if is_safe_instance_id(id) {
         Ok(())
     } else {
@@ -3275,7 +3608,7 @@ fn check_instance_id(id: &str) -> Result<(), CommandError> {
     }
 }
 
-fn check_world(world: &str) -> Result<(), CommandError> {
+pub(crate) fn check_world(world: &str) -> Result<(), CommandError> {
     check_path_segment("world", world, "存档文件夹名")
 }
 
@@ -3347,19 +3680,25 @@ async fn ensure_shared_world_free(
 }
 
 /// 启动前的共用存档检查，与 [`ensure_shared_world_free`] 方向相反：另一个也不隔离的实例正在备份、恢复或
-/// 导出共用存档时，这个实例的游戏一起来就可能打开同一份存档，边写边打包得到的备份是半截的。
+/// 导出共用存档时，这个实例的游戏一起来就可能打开同一份存档，边写边打包得到的备份是半截的。还不隔离的实例在升级，
+/// 就是正把共用存档复制进自己的目录（升级前转成隔离），同样算。
 pub(crate) async fn ensure_shared_worlds_settled(
     petalfall: &Petalfall,
     locks: &InstanceLocks,
     id: &str,
 ) -> Result<(), CommandError> {
     // 只看同一个游戏目录里的：共用存档在游戏目录根下，别的目录里备份的不会是这一份。
-    let others: Vec<String> = locks
-        .in_dir(petalfall.game_dir())
-        .holding(InstanceActivity::BackingUp)
-        .into_iter()
-        .filter(|other| lock_key(other) != lock_key(id))
-        .collect();
+    let dir = locks.in_dir(petalfall.game_dir());
+    let others: Vec<(String, InstanceActivity)> =
+        [InstanceActivity::BackingUp, InstanceActivity::Upgrading]
+            .into_iter()
+            .flat_map(|activity| {
+                dir.holding(activity)
+                    .into_iter()
+                    .map(move |other| (other, activity))
+            })
+            .filter(|(other, _)| lock_key(other) != lock_key(id))
+            .collect();
     // 没有别的实例在备份时不碰盘：每次启动都会经过这里。
     if others.is_empty() {
         return Ok(());
@@ -3367,14 +3706,14 @@ pub(crate) async fn ensure_shared_worlds_settled(
     if petalfall.world_scope(id).await.map_err(instance_error)? != WorldScope::Shared {
         return Ok(());
     }
-    for other in others {
+    for (other, activity) in others {
         if petalfall
             .world_scope(&other)
             .await
             .map_err(instance_error)?
             == WorldScope::Shared
         {
-            return Err(busy(&other, InstanceActivity::BackingUp));
+            return Err(busy(&other, activity));
         }
     }
     Ok(())
@@ -3416,6 +3755,50 @@ pub(crate) async fn ensure_saves_free_for_writing(
     }
     ensure_shared_worlds_settled(petalfall, locks, id).await?;
     ensure_saves_not_read(petalfall, locks, id).await
+}
+
+/// 换掉资源包、光影、数据包的旧文件之前的检查：本实例，或共用同一个工作目录的另一个不隔离实例在启动或运行时报
+/// instance_busy。开着的游戏占着启用中的包，又会按内存里的状态重写 options.txt 与光影设置，换了也留不住。
+pub(crate) async fn ensure_game_closed(
+    petalfall: &Petalfall,
+    locks: &InstanceLocks,
+    id: &str,
+) -> Result<(), CommandError> {
+    let scoped = locks.in_dir(petalfall.game_dir());
+    let in_game: Vec<(String, InstanceActivity)> =
+        [InstanceActivity::Launching, InstanceActivity::Running]
+            .into_iter()
+            .flat_map(|activity| {
+                scoped
+                    .holding(activity)
+                    .into_iter()
+                    .map(move |other| (other, activity))
+            })
+            .collect();
+    // 没有别的局时不碰盘。
+    if in_game.is_empty() {
+        return Ok(());
+    }
+    if let Some((_, activity)) = in_game
+        .iter()
+        .find(|(other, _)| lock_key(other) == lock_key(id))
+    {
+        return Err(busy(id, *activity));
+    }
+    if petalfall.world_scope(id).await.map_err(instance_error)? != WorldScope::Shared {
+        return Ok(());
+    }
+    for (other, activity) in in_game {
+        if petalfall
+            .world_scope(&other)
+            .await
+            .map_err(instance_error)?
+            == WorldScope::Shared
+        {
+            return Err(busy(&other, activity));
+        }
+    }
+    Ok(())
 }
 
 /// 启动前的存档检查：别的不隔离实例在备份或恢复共用存档，或者本实例、共用这份存档的实例正把存档打进整合包时，
@@ -3508,7 +3891,7 @@ pub(crate) struct WorldTaskEnv<'a> {
 
 /// 三个长任务共同的开头（参数已由调用方校验过）：取快照核对游戏目录还是发起时的 `game_dir`，占住实例，
 /// 共用存档再查别的实例的游戏，最后登记任务、给快照挂上取消令牌。被拒绝的调用不占任务 id。
-async fn begin_world_task<'a>(
+pub(crate) async fn begin_world_task<'a>(
     env: &WorldTaskEnv<'a>,
     task_id: &str,
     game_dir: &str,
@@ -3517,19 +3900,43 @@ async fn begin_world_task<'a>(
 ) -> Result<(InstanceGuard, TaskHandle<'a>, Petalfall), CommandError> {
     let snapshot = env.facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
-    let guard = env
-        .locks
-        .in_dir(snapshot.game_dir())
-        .acquire(id, InstanceActivity::BackingUp)?;
-    ensure_shared_world_free(&snapshot, env.sessions, id).await?;
-    // 备份与导出存档只读，可以和读存档的导出整合包并行；恢复要替换存档，得等它读完。
-    if replaces_saves {
-        ensure_saves_not_read(&snapshot, env.locks, id).await?;
-    }
-    ensure_saves_not_written(&snapshot, env.locks, id).await?;
+    let guard = occupy_saves(&snapshot, env.locks, env.sessions, id, replaces_saves).await?;
     let task = env.tasks.register(task_id)?;
     let petalfall = snapshot.with_cancel(task.token().clone());
     Ok((guard, task, petalfall))
+}
+
+/// 以「备份」占住实例去动它的存档：先占自己，共用存档再查别的实例的游戏，最后查有没有实例正往存档里写或从里面读。
+/// `replaces_saves` 为 false 时只读或只往里添（备份、导出、导入、复制），可以和读存档的导出整合包并行；替换或改动
+/// 已有存档的（恢复、改名、移到回收站）得等它读完。
+pub(crate) async fn occupy_saves(
+    snapshot: &Petalfall,
+    locks: &InstanceLocks,
+    sessions: &GameSessions,
+    id: &str,
+    replaces_saves: bool,
+) -> Result<InstanceGuard, CommandError> {
+    let guard = locks
+        .in_dir(snapshot.game_dir())
+        .acquire(id, InstanceActivity::BackingUp)?;
+    ensure_shared_world_free(snapshot, sessions, id).await?;
+    if replaces_saves {
+        ensure_saves_not_read(snapshot, locks, id).await?;
+    }
+    ensure_saves_not_written(snapshot, locks, id).await?;
+    Ok(guard)
+}
+
+/// 已经占住的实例要从共用存档里复制（升级前转成隔离）：同 [`occupy_saves`] 只读的那几条，别的不隔离实例开着游戏、
+/// 或有实例正往共用存档里写时报 instance_busy。
+pub(crate) async fn ensure_shared_saves_readable(
+    snapshot: &Petalfall,
+    locks: &InstanceLocks,
+    sessions: &GameSessions,
+    id: &str,
+) -> Result<(), CommandError> {
+    ensure_shared_world_free(snapshot, sessions, id).await?;
+    ensure_saves_not_written(snapshot, locks, id).await
 }
 
 /// 手动备份一个存档（工作目录下 `saves/<world>`）。长任务：进度经 core-event 推送并带 `task_id`，可取消，
@@ -3615,11 +4022,36 @@ pub(crate) async fn list_world_backups_with(
     Ok(world_backup_list_dto(list))
 }
 
+/// 这个实例能从备份找回的存档：它自己的存档里文件夹已经不在的，加上别的实例（含已删除的）与共用存档留下的备份。
+/// 只读，不占实例。
+#[tauri::command]
+pub async fn list_recoverable_worlds(
+    id: String,
+    facade: State<'_, Facade>,
+) -> Result<RecoverableWorldsDto, CommandError> {
+    list_recoverable_worlds_with(&facade, &id).await
+}
+
+pub(crate) async fn list_recoverable_worlds_with(
+    facade: &Facade,
+    id: &str,
+) -> Result<RecoverableWorldsDto, CommandError> {
+    let petalfall = facade.snapshot().await;
+    let found = petalfall
+        .recoverable_worlds(id)
+        .await
+        .map_err(instance_error)?;
+    Ok(recoverable_worlds_dto(found))
+}
+
 /// 用一份备份替换现在的存档：先解压到临时目录并确认 level.dat 读得出，再把现在的存档移入回收站、换上新的。
 /// 长任务，解压期间可取消，取消或失败时现在的存档原样不动；开始换存档之后不再响应取消，换完才返回，结果按
 /// 实际报。占用规则与 `backup_world` 相同。备份不在报 `world_backup_not_found`，备份损坏或有越界条目报
 /// `world_backup_corrupt`；原存档已进回收站、新的没放到位时报 `world_restore_incomplete`，detail.staged 为恢复
 /// 出的副本。
+///
+/// 带上 `source`（`list_recoverable_worlds` 给出的来源）时改为找回：`world` 与 `file` 指来源名下的那份备份，恢复成
+/// 实例 `id` 的新存档，从不替换已有的存档，见 [`recover_world_with`]。
 ///
 /// `game_dir`（前端传 `gameDir`）是入队那一刻的游戏目录，当前目录已经不是它（切换目录后重试）就报
 /// `game_dir_changed`，什么都不动。
@@ -3632,6 +4064,7 @@ pub async fn restore_world_backup(
     id: String,
     world: String,
     file: String,
+    source: Option<WorldSourceDto>,
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
@@ -3644,17 +4077,18 @@ pub async fn restore_world_backup(
         sessions: running.sessions(),
     };
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
-    let outcome = restore_world_backup_with(
-        &env,
-        &task_id,
-        &game_dir,
-        &id,
-        &world,
-        &file,
-        RecycleBin,
-        events.sink(),
-    )
-    .await;
+    let sink = events.sink();
+    let outcome = match source {
+        None => {
+            restore_world_backup_with(
+                &env, &task_id, &game_dir, &id, &world, &file, RecycleBin, sink,
+            )
+            .await
+        }
+        Some(source) => {
+            recover_world_with(&env, &task_id, &game_dir, &id, source, &world, &file, sink).await
+        }
+    };
     events.finish().await;
     outcome
 }
@@ -3679,6 +4113,50 @@ pub(crate) async fn restore_world_backup_with(
     // 新副本没能就位时也得照实报出它在哪，不能被 run 盖成取消。
     let outcome = petalfall
         .restore_world_backup(id, world, file, disposer, Some(events))
+        .await
+        .map_err(instance_error)?;
+    Ok(RestoreResultDto {
+        world: outcome.world,
+        previous_in_recycle_bin: outcome.previous_in_recycle_bin,
+    })
+}
+
+/// 把 `source` 名下存档 `world` 的一份备份恢复成实例 `id` 的新存档；已有同名存档文件夹时另起名字，出参的 `world`
+/// 是实际的文件夹名。占用规则、取消与报错同恢复；来源是别的隔离实例时还以「改动」占住它，挡开改名时挪走备份目录，
+/// 它的游戏开着、存档在备份都不碍事。
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn recover_world_with(
+    env: &WorldTaskEnv<'_>,
+    task_id: &str,
+    game_dir: &str,
+    id: &str,
+    source: WorldSourceDto,
+    world: &str,
+    file: &str,
+    events: &EventSink,
+) -> Result<RestoreResultDto, CommandError> {
+    check_instance_id(id)?;
+    check_world(world)?;
+    check_backup_file(file)?;
+    let source = match source {
+        WorldSourceDto::Instance { id } => {
+            check_instance_id(&id)?;
+            WorldScope::Instance(id)
+        }
+        WorldSourceDto::Shared => WorldScope::Shared,
+    };
+    let (_guard, _task, petalfall) = begin_world_task(env, task_id, game_dir, id, true).await?;
+    let _source_guard = match &source {
+        WorldScope::Instance(other) if lock_key(other) != lock_key(id) => Some(
+            env.locks
+                .in_dir(petalfall.game_dir())
+                .acquire(other, InstanceActivity::Modifying)?,
+        ),
+        _ => None,
+    };
+    // 不走 TaskHandle::run，理由同恢复：就位一旦开始就停不下来，结果按实际报。
+    let outcome = petalfall
+        .recover_world(id, &source, world, file, Some(events))
         .await
         .map_err(instance_error)?;
     Ok(RestoreResultDto {
@@ -3789,7 +4267,7 @@ pub(crate) async fn export_world_with(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
@@ -3932,6 +4410,7 @@ mod tests {
             loader_version: None,
             target_name: name.into(),
             use_template: false,
+            optifine: None,
         }
     }
 
@@ -6118,6 +6597,7 @@ mod tests {
             override_files: 12,
             installed_at: 1,
             recommended_ram_mb: None,
+            source_format: None,
         };
         let settings = VersionSettings {
             memory_mb: Some(6144),
@@ -6336,6 +6816,7 @@ mod tests {
                         loader: None,
                         loader_version: None,
                         use_template: false,
+                        optifine: None,
                     },
                 },
                 1_761_800_000_000,
@@ -6642,6 +7123,18 @@ mod tests {
                 .unwrap(),
             env.game_dir().join("saves").join("w1")
         );
+        // 存档里的数据包文件夹还没有时先建出来。
+        let datapacks = folder_path(
+            facade,
+            &locks,
+            "world_datapacks",
+            Some("1.21.1"),
+            Some("w1"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(datapacks, env.game_dir().join("saves/w1/datapacks"));
+        assert!(datapacks.is_dir());
         let field = |err: CommandError| {
             assert_eq!(err.code, common::INVALID_ARGUMENT);
             let detail = err.detail.unwrap();
@@ -7444,6 +7937,57 @@ mod tests {
         drop(backup);
     }
 
+    /// 清理不再使用的文件占住整个游戏目录：目录里有游戏在跑（连同它占着的基底）就清理不了，报那一局；改 Mod 与存档
+    /// 备份不挡清理，清理期间也照样能做；其余的事在清理期间报 `game_dir_cleaning`，另一次清理也是。别的游戏目录不受
+    /// 影响，清理完即放开。
+    #[test]
+    fn a_sweep_holds_the_whole_game_dir() {
+        use InstanceActivity::*;
+        let locks = InstanceLocks::default();
+        let home = locks.in_dir(Path::new(r"C:\Games\.minecraft"));
+        let same_home = locks.in_dir(Path::new("c:/games/.MINECRAFT/"));
+        let elsewhere = locks.in_dir(Path::new(r"D:\别处\.minecraft"));
+
+        let game = home
+            .acquire_with_bases("Pack", Running, &["1.20.1".to_owned()])
+            .unwrap();
+        let err = same_home.sweep().err().unwrap();
+        assert_eq!(err.code, code::INSTANCE_BUSY);
+        assert_eq!(
+            err.detail.unwrap(),
+            json!({ "id": "Pack", "activity": "running" })
+        );
+        drop(elsewhere.sweep().unwrap());
+        drop(game);
+
+        let mods = home.acquire("Pack", Modifying).unwrap();
+        let backup = home.acquire("生存", BackingUp).unwrap();
+        let sweep = home.sweep().unwrap();
+        drop(home.acquire("小屋", Modifying).unwrap());
+        drop(home.acquire("小屋", BackingUp).unwrap());
+        for activity in [
+            Installing, Repairing, Launching, Deleting, Renaming, Moving, Cloning,
+        ] {
+            let err = same_home.acquire("新的", activity).err().unwrap();
+            assert_eq!(err.code, code::GAME_DIR_CLEANING, "{activity:?}");
+        }
+        let err = home
+            .acquire_with_bases("小屋", Launching, &["1.20.1".to_owned()])
+            .err()
+            .unwrap();
+        assert_eq!(err.code, code::GAME_DIR_CLEANING);
+        assert_eq!(home.occupancy("小屋"), (None, None), "挡下的不留半份占用");
+        assert_eq!(
+            same_home.sweep().err().unwrap().code,
+            code::GAME_DIR_CLEANING
+        );
+        drop(elsewhere.acquire("新的", Installing).unwrap());
+
+        drop(sweep);
+        drop(home.acquire("新的", Installing).unwrap());
+        drop((mods, backup));
+    }
+
     /// 别的游戏目录里的游戏（接回的那一局、切换目录之前开的游戏）占着的是那边的同名实例：当前目录里的这个在列表与
     /// 删除预览里是空闲的，照样能改名；当前目录里的游戏仍然挡着改名。
     #[tokio::test]
@@ -7577,7 +8121,7 @@ mod tests {
     }
 
     /// 只含 LevelName 的 level.dat：NBT 用 gzip 包一层，deflate 用不压缩的存储块（外壳不直接依赖压缩库）。
-    fn level_dat(name: &str) -> Vec<u8> {
+    pub(crate) fn level_dat(name: &str) -> Vec<u8> {
         let mut nbt = vec![10, 0, 0, 10, 0, 4];
         nbt.extend_from_slice(b"Data");
         nbt.extend_from_slice(&[8, 0, 9]);
@@ -7968,6 +8512,95 @@ mod tests {
         .unwrap();
         assert_eq!(restored.world, "新的世界");
         assert_eq!(disposer.disposed(), vec![world.clone()]);
+    }
+
+    /// 从别的实例找回：列表把来源原样交给前端，找回时以「改动」占住来源实例，挡开它的改名，不挡它的游戏；
+    /// 同名的现有存档不动，找回的另起名字。
+    #[tokio::test]
+    async fn recovering_from_another_instance_holds_it_against_a_rename_but_not_its_game() {
+        let env = Env::new();
+        env.isolated_world("甲", "新的世界");
+        let own = env.isolated_world("乙", "新的世界");
+        let w = WorldEnv::new();
+        let (events, _rx) = sink();
+        let made = backup_world_with(
+            &w.with(&env),
+            "bk",
+            &current_game_dir(w.with(&env).facade).await,
+            "甲",
+            "新的世界",
+            &events,
+        )
+        .await
+        .unwrap();
+
+        let listed = list_recoverable_worlds_with(&env.facade, "乙")
+            .await
+            .unwrap();
+        assert_eq!(listed.worlds.len(), 1);
+        let found = &listed.worlds[0];
+        assert_eq!(
+            serde_json::to_value(&found.source).unwrap(),
+            json!({ "scope": "instance", "id": "甲" })
+        );
+        assert_eq!((found.missing, found.instance_deleted), (false, false));
+        assert_eq!(found.backups, vec![made.backup.clone()]);
+        assert!(listed.unreadable.is_empty());
+        let source: WorldSourceDto =
+            serde_json::from_value(json!({ "scope": "instance", "id": "甲" })).unwrap();
+
+        let renaming = w.locks.acquire("甲", InstanceActivity::Renaming).unwrap();
+        let err = recover_world_with(
+            &w.with(&env),
+            "rs",
+            &current_game_dir(w.with(&env).facade).await,
+            "乙",
+            source.clone(),
+            "新的世界",
+            &made.backup.file,
+            &events,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.code, code::INSTANCE_BUSY);
+        assert_eq!(
+            err.detail,
+            Some(json!({ "id": "甲", "activity": "renaming" }))
+        );
+        assert!(!w.registry.is_running("rs"));
+        assert!(!own.with_file_name("新的世界 (1)").exists());
+        drop(renaming);
+
+        let _game = w.locks.acquire("甲", InstanceActivity::Running).unwrap();
+        let before = std::fs::read(own.join("region").join("r.0.0.mca")).unwrap();
+        let restored = recover_world_with(
+            &w.with(&env),
+            "rs",
+            &current_game_dir(w.with(&env).facade).await,
+            "乙",
+            source,
+            "新的世界",
+            &made.backup.file,
+            &events,
+        )
+        .await
+        .unwrap();
+        assert_eq!(restored.world, "新的世界 (1)");
+        assert!(!restored.previous_in_recycle_bin);
+        assert!(own
+            .with_file_name("新的世界 (1)")
+            .join("level.dat")
+            .is_file());
+        assert_eq!(
+            std::fs::read(own.join("region").join("r.0.0.mca")).unwrap(),
+            before
+        );
+        assert_eq!(
+            w.locks.activity("甲"),
+            Some(InstanceActivity::Running),
+            "来源的占用已释放"
+        );
+        assert_eq!(w.locks.activity("乙"), None);
     }
 
     /// 参数先于实例锁校验：游戏运行中传错参数报 invalid_argument 而不是 instance_busy，不登记任务。
@@ -9173,6 +9806,53 @@ mod tests {
             .await
             .unwrap();
         drop((isolated, modifying));
+
+        // 不隔离的实例在升级，是正把共用存档复制进自己的目录；隔离的实例升级不碰共用存档。
+        let carrying = locks.acquire("甲", InstanceActivity::Upgrading).unwrap();
+        let err = ensure_shared_worlds_settled(&petalfall, &locks, "乙")
+            .await
+            .unwrap_err();
+        assert_eq!(
+            err.detail,
+            Some(json!({ "id": "甲", "activity": "upgrading" }))
+        );
+        drop(carrying);
+        let upgrading = locks.acquire("丙", InstanceActivity::Upgrading).unwrap();
+        ensure_shared_worlds_settled(&petalfall, &locks, "乙")
+            .await
+            .unwrap();
+        drop(upgrading);
+    }
+
+    /// 换资源包、光影、数据包的旧文件要等游戏关掉：本实例在启动、运行时拒绝；另一个不隔离的实例开着时，不隔离的实例用
+    /// 的是同一份 options.txt，同样拒绝；各自隔离的互不相干，改动 Mod 不算。
+    #[tokio::test]
+    async fn replacing_a_pack_waits_for_games_in_the_same_working_dir() {
+        let env = Env::new();
+        env.shared_world("甲", "共用");
+        env.vanilla("乙");
+        env.isolated_world("丙", "自己的");
+        let locks = InstanceLocks::default();
+        let petalfall = env.facade.snapshot().await;
+
+        for activity in [InstanceActivity::Launching, InstanceActivity::Running] {
+            let _game = locks.acquire("甲", activity).unwrap();
+            for id in ["甲", "乙"] {
+                let err = ensure_game_closed(&petalfall, &locks, id)
+                    .await
+                    .unwrap_err();
+                assert_eq!(err.code, code::INSTANCE_BUSY);
+                assert_eq!(
+                    err.detail,
+                    Some(json!({ "id": "甲", "activity": activity }))
+                );
+            }
+            ensure_game_closed(&petalfall, &locks, "丙").await.unwrap();
+        }
+        let _modifying = locks.acquire("甲", InstanceActivity::Modifying).unwrap();
+        for id in ["甲", "乙", "丙"] {
+            ensure_game_closed(&petalfall, &locks, id).await.unwrap();
+        }
     }
 
     /// 本实例或共用这份存档的实例正把存档打进整合包时不能启动：游戏一起来就可能写存档，包里是半截的。

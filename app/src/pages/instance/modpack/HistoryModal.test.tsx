@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
-// 整合包更新记录弹窗：关着不读记录；空态；点开一行看这次改了什么；版本号与 Mod 名经第三方文字过滤；底栏的「回到上一版」。
+// 整合包更新记录弹窗：关着不读记录；空态；点开一行看这次改了什么；版本号与 Mod 名经第三方文字过滤；底栏的「回到上一版」
+// 与「改用整合包的配置」。
 import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+import { SIGNED_SYNC_NOTICE_COPY } from "../../../copy/pack-gate";
 import { THIRD_PARTY_COPY } from "../../../copy/third-party";
 import { instanceFromDto } from "../../../domain/adapt";
 import type { ModpackHistoryEntryDto, ModpackSyncStatusDto } from "../../../ipc/modpack-sync";
@@ -29,11 +31,12 @@ const AFTER_UPDATE = modpackSyncStatusDto({ current: V650, rollback_target: { ba
 
 let setOpen: (open: boolean) => void;
 let onRollback: Mock<() => void>;
+let onAdopt: Mock<() => void>;
 
 function Harness({ initiallyOpen, rollbackLock }: { initiallyOpen: boolean; rollbackLock?: string }) {
   const [open, set] = useState(initiallyOpen);
   setOpen = set;
-  return <HistoryModal open={open} inst={INST} queryId={ID} rollbackLock={rollbackLock} onClose={() => set(false)} onRollback={() => onRollback()} />;
+  return <HistoryModal open={open} inst={INST} queryId={ID} rollbackLock={rollbackLock} onClose={() => set(false)} onRollback={() => onRollback()} onAdopt={() => onAdopt()} />;
 }
 
 const flush = () =>
@@ -41,9 +44,22 @@ const flush = () =>
     await settle(20);
   });
 
-async function mount({ history, status = AFTER_UPDATE, open = true, rollbackLock }: { history: ModpackHistoryEntryDto[]; status?: ModpackSyncStatusDto; open?: boolean; rollbackLock?: string }) {
+async function mount({
+  history,
+  status = AFTER_UPDATE,
+  adoptable = [],
+  open = true,
+  rollbackLock,
+}: {
+  history: ModpackHistoryEntryDto[];
+  status?: ModpackSyncStatusDto;
+  adoptable?: string[];
+  open?: boolean;
+  rollbackLock?: string;
+}) {
   ipc.overrides.set("modpack_update_history", () => history);
   ipc.overrides.set("modpack_sync_status", () => status);
+  ipc.overrides.set("modpack_adoptable_files", () => adoptable);
   render(
     <OverlayProvider>
       <Harness initiallyOpen={open} rollbackLock={rollbackLock} />
@@ -82,6 +98,7 @@ beforeEach(() => {
   stubMatchMedia(false);
   stubResizeObserver();
   onRollback = vi.fn();
+  onAdopt = vi.fn();
 });
 
 afterEach(() => {
@@ -166,6 +183,20 @@ describe("更新记录弹窗", () => {
     expect(textOf(row)).toContain(MODPACK_CHANGES_COPY.unlinkedNote);
   });
 
+  it("留着服主更新说明的记录：只有两端版本也能展开，说明排在详情最前面、换行保留", async () => {
+    const bare = { loader_to: { kind: "fabric" as const, version: "0.16.9" }, added: [], updated: [], removed: [], bundled_changed: [], soft_kept: [] };
+    await mount({ history: [modpackHistoryEntryDto({ ...bare, update_notes: "新增 helper\n\n修复进服崩溃" })] });
+    const [row] = entries();
+    const toggle = toggleOf(row);
+    if (toggle === null) throw new Error("留着更新说明的记录不能展开");
+    act(() => toggle.click());
+    await flush();
+    const notes = row.querySelector("[data-update-notes]");
+    expect(notes?.textContent).toContain(SIGNED_SYNC_NOTICE_COPY.notesTitle);
+    expect(notes?.querySelector("p")?.textContent).toBe("新增 helper\n\n修复进服崩溃");
+    expect(notes?.parentElement?.firstElementChild).toBe(notes);
+  });
+
   it("版本号与 Mod 名经第三方文字过滤：登录地址整段隐藏，冒充字样隐去", async () => {
     const entry = modpackHistoryEntryDto({
       to: { ...V650, version_number: "6.5.0 aka.ms/remoteconnect" },
@@ -210,5 +241,20 @@ describe("更新记录弹窗", () => {
     expect(entries()).toHaveLength(1);
     expect(footerButton(MODPACK_HISTORY_COPY.rollback)).toBeUndefined();
     expect(footerButton(MODPACK_HISTORY_COPY.close)).toBeDefined();
+  });
+
+  it("有可改用的配置时底栏给「改用整合包的配置」，点了交给区块", async () => {
+    await mount({ history: [modpackHistoryEntryDto()], adoptable: ["config/sodium-options.json"] });
+    expect(callsOf(ipc, "modpack_adoptable_files")).toEqual([{ id: ID }]);
+    const button = footerButton(MODPACK_HISTORY_COPY.adopt);
+    if (button === undefined) throw new Error("底栏没有「改用整合包的配置」");
+    act(() => button.click());
+    expect(onAdopt).toHaveBeenCalledTimes(1);
+  });
+
+  it("没有可改用的配置时不出现「改用整合包的配置」", async () => {
+    await mount({ history: [modpackHistoryEntryDto()] });
+    expect(footerButton(MODPACK_HISTORY_COPY.rollback)).toBeDefined();
+    expect(footerButton(MODPACK_HISTORY_COPY.adopt)).toBeUndefined();
   });
 });

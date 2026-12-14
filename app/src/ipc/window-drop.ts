@@ -5,7 +5,7 @@ import { listen, type UnlistenFn } from "./bridge";
 
 export const WINDOW_DROP_EVENT = "petalfall://window-drop";
 
-/** 认出来的拖入内容：文件是系统给出的完整路径；服务器链接已解出认证服务器的 API 地址；整合包链接包含平台链接与带 #petalfall-key= 的自托管签名整合包链接。 */
+/** 认出来的拖入内容：文件是系统给出的完整路径；服务器链接已解出认证服务器的 API 地址；整合包链接包含平台链接与自托管签名整合包的订阅链接，后者缺了 #petalfall-key= 那一段的也在内（见 drop.rs 的 parse_pack_link）。 */
 export type DropContentDto =
   | { kind: "files"; paths: string[] }
   | { kind: "auth_server"; url: string }

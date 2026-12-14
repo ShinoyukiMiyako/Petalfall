@@ -21,7 +21,7 @@ use super::store::{
 };
 use crate::error::Result;
 use crate::game_lang::OPTIONS_FILE;
-use crate::modpack::ModpackSource;
+use crate::pack_identify::PackOrigin;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportedFile {
@@ -36,7 +36,7 @@ pub struct ImportedFile {
 
 #[derive(Debug)]
 pub struct ImportFacts<'a> {
-    pub source: &'a ModpackSource,
+    pub origin: &'a PackOrigin,
     pub manifest: &'a PackManifest,
     pub pack_path: &'a Path,
     /// 按落点去重后的全部文件（覆盖文件压过同落点的远程文件）。
@@ -47,15 +47,15 @@ pub struct ImportFacts<'a> {
     pub template_copied: &'a [&'static str],
 }
 
-/// 文件按落点比较键排序，逐个取盘上的大小与修改时间；包本身的 sha512 与大小从 `pack_path` 算。本地文件导入的
-/// 平台、工程与版本都为空。盘上缺了账里要记的文件照实报错，导入随之失败。
+/// 文件按落点比较键排序，逐个取盘上的大小与修改时间；包本身的 sha512 与大小从 `pack_path` 算。认不出来源的本地
+/// 文件，平台、工程与版本都为空，平台答复过没有的另记一笔。盘上缺了账里要记的文件照实报错，导入随之失败。
 pub async fn build_import_ledger(
     version_dir: &Path,
     facts: ImportFacts<'_>,
     now: u64,
 ) -> Result<SyncState> {
     let ImportFacts {
-        source,
+        origin,
         manifest,
         pack_path,
         mut files,
@@ -71,18 +71,8 @@ pub async fn build_import_ledger(
     if blank_options_removed {
         not_from_pack.insert(PathKey::of(OPTIONS_FILE));
     }
-    let (platform, project_id, version_id) = match source {
-        ModpackSource::Platform {
-            platform,
-            project_id,
-            version_id,
-        } => (
-            Some(*platform),
-            Some(project_id.clone()),
-            Some(version_id.clone()),
-        ),
-        ModpackSource::File { .. } => (None, None, None),
-    };
+    let bound = origin.platform();
+    let version_id = bound.map(|pack| pack.version_id.clone());
 
     files.sort_by_cached_key(|file| PathKey::of(file.path.as_str()));
     let mut ledger = Vec::with_capacity(files.len());
@@ -95,9 +85,9 @@ pub async fn build_import_ledger(
         ledger.push(ledger_file(version_dir, file, rewritten, version_id.as_deref()).await?);
     }
 
-    let pack = PackRecord {
-        platform,
-        project_id,
+    let mut pack = PackRecord {
+        platform: bound.map(|pack| pack.platform),
+        project_id: bound.map(|pack| pack.project_id.clone()),
         version: version_id.map(|version_id| VersionRef {
             version_id,
             version_number: manifest.version.clone(),
@@ -111,6 +101,9 @@ pub async fn build_import_ledger(
         loader: manifest.loader.clone(),
         extra: Default::default(),
     };
+    if matches!(origin, PackOrigin::File { unmatched: true }) {
+        pack.mark_unmatched();
+    }
     Ok(SyncState {
         format: SYNC_STATE_FORMAT,
         established: Lenient::Known(Established::Import),
@@ -186,6 +179,7 @@ mod tests {
 
     use super::*;
     use crate::error::CoreError;
+    use crate::pack_identify::PlatformPack;
     use crate::pack_sync::hash::checksum_bytes;
     use crate::pack_sync::policy::FilePolicy;
 
@@ -195,6 +189,7 @@ mod tests {
     fn manifest() -> PackManifest {
         PackManifest {
             format: PackFormat::Modrinth,
+            source_format: None,
             name: "樱花整合包".into(),
             version: Some("1.2.0".into()),
             summary: None,
@@ -269,11 +264,11 @@ mod tests {
         let gun_pack = "tacz/[Tacz1.1.7+]CIBR_GunsPack_v0.3_1.1.7.zip";
         let gun = put(&dir, gun_pack, b"gun pack");
         put(&dir, "servers.dat", b"from the template");
-        let source = ModpackSource::Platform {
+        let origin = PackOrigin::Platform(PlatformPack {
             platform: Platform::Modrinth,
             project_id: "Sakura01".into(),
             version_id: "Ver12345".into(),
-        };
+        });
         let manifest = manifest();
         let files = vec![
             remote(
@@ -291,7 +286,7 @@ mod tests {
         let state = build_import_ledger(
             &dir,
             ImportFacts {
-                source: &source,
+                origin: &origin,
                 manifest: &manifest,
                 pack_path: &pack_path,
                 files,
@@ -421,17 +416,14 @@ mod tests {
         assert!(state.files.iter().all(|file| file.mtime_ms.is_some()));
     }
 
-    /// 本地文件导入：平台、工程、版本与逐文件的来源版本都为空，包的 sha512 与大小照样记；调用方给的 CurseForge
-    /// 工程号与文件号原样进账。
+    /// 平台上没有的本地文件：平台、工程、版本与逐文件的来源版本都为空，记下平台答复过没有；包的 sha512 与大小照样记，
+    /// 调用方给的 CurseForge 工程号与文件号原样进账。
     #[tokio::test]
     async fn local_imports_record_no_platform_or_version() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("inst");
         let pack_path = put(tmp.path(), "pack.zip", b"zip");
         put(&dir, "mods/jei.jar", b"jei");
-        let source = ModpackSource::File {
-            path: pack_path.clone(),
-        };
         let manifest = PackManifest {
             format: PackFormat::CurseForge,
             version: None,
@@ -448,7 +440,7 @@ mod tests {
         let state = build_import_ledger(
             &dir,
             ImportFacts {
-                source: &source,
+                origin: &PackOrigin::File { unmatched: true },
                 manifest: &manifest,
                 pack_path: &pack_path,
                 files,
@@ -464,6 +456,7 @@ mod tests {
         assert_eq!(state.pack.platform, None);
         assert_eq!(state.pack.project_id, None);
         assert_eq!(state.pack.version, None);
+        assert!(state.pack.is_unmatched());
         assert_eq!(state.pack.loader, None);
         assert_eq!(state.pack.size, Some(3));
         let [file] = state.files.as_slice() else {
@@ -482,15 +475,12 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("inst");
         let pack_path = put(tmp.path(), "pack.mrpack", b"pack");
-        let source = ModpackSource::File {
-            path: pack_path.clone(),
-        };
         let manifest = manifest();
 
         let err = build_import_ledger(
             &dir,
             ImportFacts {
-                source: &source,
+                origin: &PackOrigin::File { unmatched: false },
                 manifest: &manifest,
                 pack_path: &pack_path,
                 files: vec![bundled("config/gone.txt", b"x")],

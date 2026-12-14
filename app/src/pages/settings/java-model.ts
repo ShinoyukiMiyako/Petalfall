@@ -1,11 +1,11 @@
 // Java 分区的推导：哪些主版本有实例在用、本机缺哪些、默认 Java 的提醒、重新扫描前后的差异、手动添加的记录、
-// 显卡卡片的说明。纯函数。
+// 版本号的写法、显卡卡片的说明。纯函数。
 
 import type { InstanceSummary } from "../../domain/adapt";
 import { JAVA_AUTO } from "../../domain/adapt";
 import { samePath } from "../../domain/paths";
 import { runtimeComplete } from "../../domain/rules";
-import type { GpuAdapterDto, GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
+import type { GpuAdapterDto, GpuAdaptersDto, JavaInstallationDto, JavaVersionDto } from "../../state/queries/catalog";
 import { JAVA_COPY } from "./game-copy";
 
 export type JavaNote =
@@ -16,15 +16,24 @@ export type JavaNote =
   | { kind: "missing"; majors: number[]; remedy: "auto" | "manual" | "pinned" }
   | { kind: "bits32" };
 
-/** 主版本降序；同主版本按小版本、补丁号降序，路径兜底保证顺序稳定。 */
+/** 主版本降序；同主版本按小版本、安全更新号、紧急修复号降序，路径兜底保证顺序稳定。 */
 export function sortRuntimes(list: readonly JavaInstallationDto[]): JavaInstallationDto[] {
   return [...list].sort(
     (a, b) =>
       b.version.major - a.version.major ||
       b.version.minor - a.version.minor ||
       b.version.security - a.version.security ||
+      b.version.patch - a.version.patch ||
       a.path.localeCompare(b.path),
   );
+}
+
+/**
+ * 运行时的版本号。Java 8 及更早的写成 8u51：同一页上托管 Java 的更新一行按 Mojang 清单写成 8u40 → 8u51，这里照
+ * `java -version` 写成 1.8.0_51 的话，读起来像两个不同的版本。9 起两边写法相同，照原样。
+ */
+export function javaVersionText(version: JavaVersionDto): string {
+  return version.major <= 8 ? `${version.major}u${version.build}` : version.raw;
 }
 
 /** 实例要求的主版本，去重降序；识别不出游戏版本的实例不计。 */

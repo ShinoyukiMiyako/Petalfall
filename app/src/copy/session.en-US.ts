@@ -75,6 +75,7 @@ export const LAUNCH_COPY = {
   installingTitle: (pct: string) => `Installing ${pct}`,
   updatingTitle: (pct: string) => `Updating modpack ${pct}`,
   rollingBackTitle: (pct: string) => `Rolling back modpack ${pct}`,
+  pausedTitle: (pct: string) => `Paused ${pct}`,
   savesBusy: "Can't launch while worlds are being backed up or restored",
   moving: "Can't launch while this instance is being moved to another game directory",
   cloning: "Can't launch while this instance is being duplicated",
@@ -99,6 +100,7 @@ export const AVATAR_LINE = {
   installing: (pct: string) => `Installing · ${pct}`,
   updating: (pct: string) => `Updating modpack · ${pct}`,
   rollingBack: (pct: string) => `Rolling back modpack · ${pct}`,
+  paused: (pct: string) => `Paused · ${pct}`,
   broken: "Needs repair",
   brokenReimport: "The modpack import didn't finish. Import it again",
   brokenUnrepairable: "Files are incomplete and can't be repaired",
@@ -113,12 +115,14 @@ export const SENTENCE_END = "." satisfies Copy<typeof zh.SENTENCE_END>;
 export const APP_NOT_APPROVED = {
   title: "Sign-in app not approved",
   body: `The Microsoft app (client_id) that ${APP_NAME_EN} uses isn't approved for Minecraft services. Your account and network aren't the cause. You can switch to an approved client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced.`,
+  toastBody: `The Microsoft app (client_id) that ${APP_NAME_EN} uses isn't approved for Minecraft services. Your account and network aren't the cause. You can switch to an approved client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced`,
   fixLabel: "Open Settings",
 } satisfies Copy<typeof zh.APP_NOT_APPROVED>;
 
 export const MSA_CLIENT_ID_MISSING = {
   title: "Microsoft sign-in not included",
   body: `This version of ${APP_NAME_EN} doesn't include a Microsoft app client_id, like all self-built versions and forks. To sign in, register an app, get it approved, and enter its client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced.`,
+  toastBody: `This version of ${APP_NAME_EN} doesn't include a Microsoft app client_id, like all self-built versions and forks. To sign in, register an app, get it approved, and enter its client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced`,
   reason: "This version doesn't include Microsoft sign-in. Enter a client_id in Settings to use it",
   onboardingReason: "This version doesn't include Microsoft sign-in. Finish the setup wizard first, then enter a client_id in Settings",
   fixLabel: "Open Settings",
@@ -136,12 +140,15 @@ export const FIX_LABEL = {
   openGameDir: "Open game directory",
   repair: "Repair instance",
   openLogs: "Full log",
+  skipPreLaunchOnce: "Skip this time",
 } satisfies Copy<typeof zh.FIX_LABEL>;
 
 export const FAILURE_TOAST_LABEL = {
   auto_java: "Set to automatic",
   auto_default_java: "Reset to automatic",
   reinstall_loader: "Reinstall",
+  rename_instance: "Rename",
+  change_game_dir: "Change directory",
 } satisfies Copy<typeof zh.FAILURE_TOAST_LABEL>;
 
 export const LAUNCH_FAILURE = {
@@ -189,6 +196,11 @@ export const LAUNCH_FAILURE = {
     body: (char: string, path: string) => `“${char}” isn't in this computer's system encoding, so Java can't read ${path}. Rename the instance or use a different game directory to avoid this character.`,
   },
   spawn_failed: { title: "Couldn't start the game process", body: (message: string) => `${message}.` },
+  pre_launch_failed: {
+    title: "Pre-launch command failed",
+    body: (exitCode: number) => `The pre-launch command exited with code ${exitCode}. The launch was stopped.`,
+    notRun: "The pre-launch command couldn't run. The launch was stopped.",
+  },
 } satisfies Copy<typeof zh.LAUNCH_FAILURE>;
 
 // ---------------------------------------------------------------- 启动提醒

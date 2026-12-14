@@ -91,20 +91,24 @@ describe("游戏退出后的缓存失效", () => {
     store.stop();
   });
 
-  it("没人订阅的存档内容与游玩统计被丢弃，下次读取重新请求；别的实例的内容不受影响", async () => {
+  it("没人订阅的存档内容与游玩统计被丢弃，下次读取重新请求；共用工作目录的不隔离实例一并重读，隔离的实例不受影响", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造", { isolated: true }), instanceDto("空岛")] });
     const store = await startedStore();
     let worlds = 1;
     const content = () => Promise.resolve({ worlds: Array.from({ length: worlds }, (_, i) => `世界 ${i + 1}`) });
     let minutes = 0;
     const stats = () => Promise.resolve({ total_min: minutes });
     const other = vi.fn(() => Promise.resolve({ worlds: [] }));
+    const shared = vi.fn(() => Promise.resolve({ worlds: [] }));
 
     expect(await resources.read("content:生存", content)).toEqual({ worlds: ["世界 1"] });
     expect(await resources.read("play-stats:2024-07-01:2024-07-31", stats)).toEqual({ total_min: 0 });
     await resources.read("content:创造", other);
+    await resources.read("content:空岛:packs", shared);
     expect(other).toHaveBeenCalledTimes(1);
+    expect(shared).toHaveBeenCalledTimes(1);
 
-    // 这一局新建了一个世界、玩了 30 分钟
+    // 这一局新建了一个世界、玩了 30 分钟，退出时写回了共用的 options.txt
     worlds = 2;
     minutes = 30;
     emit(GAME_EXIT_EVENT, exit("生存"));
@@ -113,18 +117,23 @@ describe("游戏退出后的缓存失效", () => {
     expect(await resources.read("content:生存", content)).toEqual({ worlds: ["世界 1", "世界 2"] });
     expect(await resources.read("play-stats:2024-07-01:2024-07-31", stats)).toEqual({ total_min: 30 });
     await resources.read("content:创造", other);
+    await resources.read("content:空岛:packs", shared);
     expect(other).toHaveBeenCalledTimes(1);
+    expect(shared).toHaveBeenCalledTimes(2);
     // 实例列表照常重扫：上次游玩与游玩时长由后端写好
     expect(callsOf(ipc, "list_instances")).toHaveLength(2);
     store.stop();
   });
 
-  it("启动前手动放进 mods 目录的文件，退出后的 Mod 列表里要有：诊断页按它对日志点名的 Mod", async () => {
+  it("启动前手动放进 mods 目录的文件，退出后的 Mod 列表里要有：诊断页按它对日志点名的 Mod；共用 mods 目录的不隔离实例一并重读", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造", { isolated: true }), instanceDto("空岛")] });
     const store = await startedStore();
     let files = ["fabric-api.jar"];
     const mods = () => Promise.resolve([...files]);
+    const shared = () => Promise.resolve([...files]);
     const other = vi.fn(() => Promise.resolve([]));
     expect(await resources.read("mods:生存", mods)).toEqual(["fabric-api.jar"]);
+    expect(await resources.read("mods:空岛", shared)).toEqual(["fabric-api.jar"]);
     await resources.read("mods:创造", other);
 
     files = ["fabric-api.jar", "sodium.jar"];
@@ -132,17 +141,21 @@ describe("游戏退出后的缓存失效", () => {
     await settle();
 
     expect(await resources.read("mods:生存", mods)).toEqual(["fabric-api.jar", "sodium.jar"]);
+    expect(await resources.read("mods:空岛", shared)).toEqual(["fabric-api.jar", "sodium.jar"]);
     await resources.read("mods:创造", other);
     expect(other).toHaveBeenCalledTimes(1);
     store.stop();
   });
 
-  it("启用的 Mod 在这一局前后变了：退出后这个实例的内存建议重新请求，别的实例不受影响", async () => {
+  it("启用的 Mod 在这一局前后变了：退出后这个实例与共用 mods 目录的实例的内存建议重新请求，隔离的实例不受影响", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造", { isolated: true }), instanceDto("空岛")] });
     const store = await startedStore();
     let mods = 2;
     const advice = () => Promise.resolve({ mods });
+    const shared = () => Promise.resolve({ mods });
     const other = vi.fn(() => Promise.resolve({ mods: 2 }));
     expect(await resources.read("memory-advice:生存", advice)).toEqual({ mods: 2 });
+    expect(await resources.read("memory-advice:空岛", shared)).toEqual({ mods: 2 });
     await resources.read("memory-advice:创造", other);
 
     mods = 3;
@@ -150,6 +163,7 @@ describe("游戏退出后的缓存失效", () => {
     await settle();
 
     expect(await resources.read("memory-advice:生存", advice)).toEqual({ mods: 3 });
+    expect(await resources.read("memory-advice:空岛", shared)).toEqual({ mods: 3 });
     await resources.read("memory-advice:创造", other);
     expect(other).toHaveBeenCalledTimes(1);
     store.stop();

@@ -31,6 +31,7 @@ describe("任务的适配：任务日志", () => {
       transferred_bytes: 25_035_014,
       speed_bps: 0,
       started_at: 1,
+      paused_ms: 0,
       attempt: 1,
       error: null,
       created_at: 0,
@@ -83,6 +84,7 @@ describe("任务的适配：任务日志", () => {
       transferred_bytes: null,
       speed_bps: 0,
       started_at: 1,
+      paused_ms: 0,
       attempt: 1,
       error: null,
       created_at: 0,
@@ -106,6 +108,15 @@ describe("任务的适配：任务日志", () => {
       expect(taskFromRecord(upgrade).kind).toBe("instance_upgrade");
       expect(taskToRecord(taskFromRecord(clone))).toEqual(clone);
       expect(taskToRecord(taskFromRecord(upgrade))).toEqual(upgrade);
+    });
+
+    it("导入存档写成 world_restore、复制存档写成 world_backup，读回时按命令认回", () => {
+      const imported = { ...base, kind: "world_restore" as const, spec: { command: "import_worlds", args: { id: "生存", source: "D:\\maps.zip", worlds: ["maps/Sky"] } } };
+      const copied = { ...base, kind: "world_backup" as const, spec: { command: "copy_worlds", args: { id: "生存", worlds: ["w1"], target: "创造" } } };
+      expect(taskFromRecord(imported).kind).toBe("world_import");
+      expect(taskFromRecord(copied).kind).toBe("world_copy");
+      expect(taskToRecord(taskFromRecord(imported))).toEqual(imported);
+      expect(taskToRecord(taskFromRecord(copied))).toEqual(copied);
     });
 
     it("别的命令不折叠：移动与补全的种类原样往返", () => {

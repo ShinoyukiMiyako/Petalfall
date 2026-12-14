@@ -258,15 +258,16 @@ function launchFace({ instance, view, failure, blocked, repairBlocked, launch, o
     case "installing": {
       const task = view.task;
       const queued = task === null || task.status === "queued";
+      const paused = !queued && task.status === "paused";
       const value = queued ? 0 : task.progress;
-      // 整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，进度环的名称按任务换说法
+      // 整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，进度环的名称按任务换说法；暂停着的与任务行一样换成 warn 色调
       const op = queued ? null : modpackTaskOp(task);
-      const line = op === "update" ? AVATAR_LINE.updating : op === "rollback" ? AVATAR_LINE.rollingBack : AVATAR_LINE.installing;
+      const line = paused ? AVATAR_LINE.paused : op === "update" ? AVATAR_LINE.updating : op === "rollback" ? AVATAR_LINE.rollingBack : AVATAR_LINE.installing;
       return (
         <ProgressRing
           value={value}
           size={36}
-          tone="info"
+          tone={paused ? "warn" : "info"}
           track={task === null ? undefined : progressTrack(task)}
           label={view.queuePosition !== null ? AVATAR_LINE.queued(view.queuePosition) : line(percent(value))}
         />

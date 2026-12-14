@@ -376,6 +376,24 @@ const MODRINTH_LOADER_TAGS: &[&str] = &[
     "waterfall",
 ];
 
+/// 版本 `loaders` 里一个标记说明的资源种类，按 `/v2/tag/loader` 里各加载器的 `supported_project_types`；不认识的为
+/// `None`。整合包的版本同样标 Mod 加载器，这里归为 Mod，整合包不按种类挑版本。
+fn loader_tag_kind(tag: &str) -> Option<ResourceType> {
+    if parse_loader_name(tag).is_some() {
+        return Some(ResourceType::Mod);
+    }
+    match tag {
+        "minecraft" => Some(ResourceType::ResourcePack),
+        "datapack" => Some(ResourceType::DataPack),
+        "canvas" | "iris" | "optifine" | "vanilla" => Some(ResourceType::Shader),
+        "babric" | "bta-babric" | "java-agent" | "legacy-fabric" | "modloader" | "nilloader"
+        | "ornithe" | "rift" => Some(ResourceType::Mod),
+        "bukkit" | "bungeecord" | "folia" | "geyser" | "paper" | "purpur" | "spigot" | "sponge"
+        | "velocity" | "waterfall" => Some(ResourceType::Plugin),
+        _ => None,
+    }
+}
+
 /// 搜索排序索引。没有搜索词时相关度无从谈起，按下载量给出热门结果（与 CurseForge 侧的
 /// Popularity 对齐），界面上的排序名不变。
 fn search_index(query: &SearchQuery) -> &'static str {
@@ -389,7 +407,7 @@ fn search_index(query: &SearchQuery) -> &'static str {
 
 /// 构造 Modrinth `facets` 查询串：形如 `[["project_type:mod"],["categories:fabric"],["versions:1.20.1"]]`。
 /// 组内为「或」、组间为「与」。加载器与分类都归入 `categories` facet（Modrinth 搜索约定），
-/// 但分别成组：分类条件与加载器条件是「与」的关系。
+/// 但分别成组：每个分类条件各成一组，彼此之间、与加载器条件之间都是「与」的关系。
 fn build_facets(query: &SearchQuery) -> Result<String> {
     let mut groups: Vec<Vec<String>> = Vec::new();
     groups.push(
@@ -399,7 +417,7 @@ fn build_facets(query: &SearchQuery) -> Result<String> {
             .map(|t| format!("project_type:{}", t.modrinth_project_type()))
             .collect(),
     );
-    if let Some(category) = &query.category {
+    for category in &query.categories {
         groups.push(vec![format!("categories:{category}")]);
     }
     if !query.loaders.is_empty() {
@@ -779,6 +797,12 @@ impl ModrinthVersion {
     /// 显式跳过，而不是塞个空文件名往下传——空文件名会一路污染卷宗与磁盘 join。
     pub fn to_version_info(&self) -> Option<ModVersionInfo> {
         let file = self.primary_file()?;
+        let mut kinds: Vec<ResourceType> = Vec::new();
+        for kind in self.loaders.iter().filter_map(|tag| loader_tag_kind(tag)) {
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
         Some(ModVersionInfo {
             version_id: self.id.clone(),
             project_id: self.project_id.clone(),
@@ -794,6 +818,7 @@ impl ModrinthVersion {
                 .iter()
                 .filter_map(|name| parse_loader_name(name))
                 .collect(),
+            kinds,
             file_name: file.filename.clone(),
             file_size: Some(file.size),
             sha1: file.hashes.sha1.clone(),
@@ -994,6 +1019,14 @@ mod tests {
         assert_eq!(
             build_facets(&query).unwrap(),
             r#"[["project_type:mod","project_type:datapack"],["categories:worldgen"],["categories:fabric"]]"#
+        );
+        // 几个分类同时满足：各成一组，不合进同一组（同组是「或」）
+        let both = SearchQuery::default()
+            .with_category("food")
+            .with_category("storage");
+        assert_eq!(
+            build_facets(&both).unwrap(),
+            r#"[["project_type:mod"],["categories:food"],["categories:storage"]]"#
         );
         let all = SearchQuery::default().with_resource_types(Vec::new());
         assert_eq!(
@@ -1647,6 +1680,45 @@ mod tests {
         let info = version.to_version_info().unwrap();
         assert_eq!(info.release_channel, ReleaseChannel::Alpha);
         assert_eq!(info.loaders, vec![ModLoader::Forge]);
+    }
+
+    /// 版本 `loaders` 里的种类标记归成资源类型：资源包、数据包、光影、Mod 各认各的，几个 Mod 加载器只记一次，
+    /// 不认识的标记不算。
+    #[test]
+    fn version_info_keeps_the_resource_kinds_the_tags_name() {
+        let kinds_of = |loaders: serde_json::Value| {
+            version_json(
+                "release",
+                loaders,
+                serde_json::json!([
+                    { "hashes": {"sha1": "aa"}, "url": "https://cdn/a.zip", "filename": "a.zip", "primary": true, "size": 1 }
+                ]),
+            )
+            .to_version_info()
+            .unwrap()
+            .kinds
+        };
+        assert_eq!(
+            kinds_of(serde_json::json!(["minecraft"])),
+            vec![ResourceType::ResourcePack]
+        );
+        assert_eq!(
+            kinds_of(serde_json::json!(["datapack"])),
+            vec![ResourceType::DataPack]
+        );
+        assert_eq!(
+            kinds_of(serde_json::json!(["iris", "optifine"])),
+            vec![ResourceType::Shader]
+        );
+        assert_eq!(
+            kinds_of(serde_json::json!(["fabric", "forge", "rift", "datapack"])),
+            vec![ResourceType::Mod, ResourceType::DataPack]
+        );
+        assert_eq!(
+            kinds_of(serde_json::json!(["paper"])),
+            vec![ResourceType::Plugin]
+        );
+        assert!(kinds_of(serde_json::json!(["某种新标记"])).is_empty());
     }
 
     #[test]

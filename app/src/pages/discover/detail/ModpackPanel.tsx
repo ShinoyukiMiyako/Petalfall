@@ -8,6 +8,7 @@
 // 原样重试必然同样失败的导入失败（如包里的文件落在实例自己的版本文件上），表单与取消后一样放开，改好再「重新安装」；
 // 其余失败表单只读。
 // 摘要列出覆盖层里随包自带的 jar 时，清单下多一行未经平台验证的提醒，「查看」打开与导入确认步同样的清单。
+// 「启动前自动更新」默认不勾，从工程链接进来时沿用链接预选的跟随方式；勾着装完弹通知，经现有的确认页开启。
 
 import { useState } from "react";
 import { createPortal } from "react-dom";
@@ -34,6 +35,7 @@ import { movingKeys, progressTrack, retryBlockedReason, retryRepeatsReason } fro
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
+import { Checkbox } from "../../../ui/Checkbox";
 import { Inset } from "../../../ui/Inset";
 import { Modal } from "../../../ui/Modal";
 import { ProgressBar } from "../../../ui/ProgressBar";
@@ -41,7 +43,7 @@ import { Select } from "../../../ui/Select";
 import { SmoothPercent } from "../../../ui/SmoothPercent";
 import { WarnNote } from "../../../ui/WarnNote";
 import { BlockedFilesModal } from "../BlockedFilesModal";
-import { DETAIL_COPY, IMPORT_COPY, MODPACK_COPY, SEARCH_COPY } from "../copy";
+import { DETAIL_COPY, IMPORT_COPY, MODPACK_COPY, modpackCancelledText, SEARCH_COPY } from "../copy";
 import { BundledJarList, type BundledJar } from "../ImportModpackDialog";
 import { instancesFromPack, type ProjectOrigin } from "../model";
 import { uniqueName } from "../names";
@@ -165,9 +167,11 @@ function importTask(tasks: readonly Task[], instanceId: string): Task | null {
 
 type Progress =
   | { kind: "queued" }
-  | { kind: "downloading"; progress: number }
+  /** paused：在下载任务页或快览里暂停着，同一块里换成已暂停的说法与 warn 色调。 */
+  | { kind: "downloading"; progress: number; paused: boolean }
   | { kind: "ready" }
-  | { kind: "cancelled" }
+  /** started：开始下载过（不是排队时就取消的），已下载的文件留着。 */
+  | { kind: "cancelled"; started: boolean }
   /**
    * blocked：以需要手动下载的文件失败时的清单，其余失败为 null。repeats：原样重试必然同样失败（见 retryRepeatsReason，
    * 失败通知对这类失败不给重试），这时不给重试、放开表单。retryBlocked：重试此刻被挡住时置灰的原因（见 retryBlockedReason：
@@ -192,16 +196,17 @@ export interface ModpackPanelProps {
   subscribe?: DiscoverSubscribe | null;
 }
 
-/** 「正在下载」文案里百分数的占位：百分数是与进度条同步平滑的文字节点（ui/SmoothPercent），按模板摆到它的位置上。 */
+/** 「正在下载」「已暂停」文案里百分数的占位：百分数是与进度条同步平滑的文字节点（ui/SmoothPercent），按模板摆到它的位置上。 */
 const PERCENT_SLOT = "\u0000";
 
 /**
- * 下载中的那一行字。百分数与下面的进度条走同一条平滑（同一个 track），不随每条进度事件跳字，也不在条还没走到时先报出数来。
- * 任务已经结束、只等新实例落地的那一小段没有 track，这时进度恒为满格，直接写字。
+ * 下载中的那一行字，暂停着时写已暂停。百分数与下面的进度条走同一条平滑（同一个 track），不随每条进度事件跳字，
+ * 也不在条还没走到时先报出数来。任务已经结束、只等新实例落地的那一小段没有 track，这时进度恒为满格，直接写字。
  */
-export function DownloadingLine({ progress, track }: { progress: number; track: string | undefined }) {
-  if (track === undefined) return <>{MODPACK_COPY.downloading(percent(progress))}</>;
-  const parts = MODPACK_COPY.downloading(PERCENT_SLOT).split(PERCENT_SLOT);
+export function DownloadingLine({ progress, track, paused }: { progress: number; track: string | undefined; paused: boolean }) {
+  const line = paused ? MODPACK_COPY.paused : MODPACK_COPY.downloading;
+  if (track === undefined) return <>{line(percent(progress))}</>;
+  const parts = line(PERCENT_SLOT).split(PERCENT_SLOT);
   if (parts.length !== 2) throw new Error(`整合包的下载文案里百分数应当恰好出现一次，实为 ${parts.length - 1} 次`);
   return (
     <>
@@ -237,6 +242,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
   const [name, setName] = useState(() => uniqueName(detail.title, existing));
   const [cover, setCover] = useState<InstanceCover>(() => defaultModpackCover(detail.project_id));
   const [createdId, setCreatedId] = useState<string | null>(null);
+  const [autoUpdate, setAutoUpdate] = useState(() => subscribe !== null && subscribe.follow === "auto");
   const [submitting, setSubmitting] = useState(false);
   // 打开过的清单留着它的文件与任务：重新安装后面板离开失败态，清单仍要播完退场。安装前打开的没有任务
   const [blocked, setBlocked] = useState<{ open: boolean; files: readonly BlockedFileDto[]; taskId: string | null } | null>(null);
@@ -279,12 +285,15 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
       case "queued":
         return { kind: "queued" };
       case "running":
-        return { kind: "downloading", progress: task.progress };
+        return { kind: "downloading", progress: task.progress, paused: false };
+      // 暂停在下载任务页与快览里操作，这里与那几处说法、色调一致
+      case "paused":
+        return { kind: "downloading", progress: task.progress, paused: true };
       case "done":
         // 任务完成后还要写封面、固定、重扫实例，实例就绪才算装好
-        return created !== undefined && created.status === "ready" ? { kind: "ready" } : { kind: "downloading", progress: 1 };
+        return created !== undefined && created.status === "ready" ? { kind: "ready" } : { kind: "downloading", progress: 1, paused: false };
       case "cancelled":
-        return { kind: "cancelled" };
+        return { kind: "cancelled", started: task.startedAt !== null };
       case "failed":
         if (task.error === null) throw new Error(`导入任务 ${task.id} 失败却没有错误记录`);
         return {
@@ -315,7 +324,6 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
               subscribe.packHash !== null && (subscribe.versionId === null || version.version_id === subscribe.versionId)
                 ? subscribe.packHash
                 : null,
-            followAfter: subscribe.follow === "auto" ? ("auto" as const) : null,
           };
     setSubmitting(true);
     const result = await run(
@@ -331,6 +339,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
           loader: facts.loader,
           loaderVersion,
           excludedOptional: [],
+          followAfter: autoUpdate ? "auto" : null,
           ...subscribeSpec,
         }),
       ACTION_ERROR.importModpack,
@@ -485,6 +494,15 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
             <BundledJarList jars={jarList.jars} />
           </Modal>
         )}
+        {/* 提交时才生效的选项，与名称、封面同样随开始安装收起，取消后回来 */}
+        <Appear>
+          {editable && (
+            <div key="auto-update" className={styles.optionBlock}>
+              <Checkbox checked={autoUpdate} onChange={setAutoUpdate} label={MODPACK_COPY.autoUpdate} />
+              <span className={styles.panelHint}>{MODPACK_COPY.autoUpdateHint}</span>
+            </div>
+          )}
+        </Appear>
         <PanelNotices notices={notices} />
         <Appear>
           {progress === null && versions.status === "ready" && versions.data.truncated && (
@@ -498,11 +516,11 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
         <Appear>
           {progress !== null && (progress.kind === "queued" || progress.kind === "downloading") && (
             <div key="progress" className={styles.progress}>
-              <span className={styles.panelHint}>{progress.kind === "queued" ? MODPACK_COPY.queued : <DownloadingLine progress={progress.progress} track={task === null ? undefined : progressTrack(task)} />}</span>
+              <span className={styles.panelHint}>{progress.kind === "queued" ? MODPACK_COPY.queued : <DownloadingLine progress={progress.progress} track={task === null ? undefined : progressTrack(task)} paused={progress.paused} />}</span>
               {/* 排队是静态的空轨道，开跑后从 0 走起；同一个任务只增不减 */}
               <ProgressBar
                 value={progress.kind === "queued" ? 0 : progress.progress}
-                tone={progress.kind === "queued" ? "muted" : "info"}
+                tone={progress.kind === "queued" ? "muted" : progress.paused ? "warn" : "info"}
                 track={task === null ? undefined : progressTrack(task)}
                 label={MODPACK_COPY.title}
               />
@@ -516,8 +534,8 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
             </div>
           )}
           {progress !== null && progress.kind === "cancelled" && (
-            <Callout key="cancelled" tone="info">
-              {MODPACK_COPY.cancelled}
+            <Callout key="cancelled" tone="info" fullText>
+              {modpackCancelledText(progress.started)}
             </Callout>
           )}
           {progress !== null && progress.kind === "failed" && (

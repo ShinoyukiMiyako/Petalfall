@@ -18,8 +18,8 @@ import type { MockArgs, MockHandlers, MockPersist } from "../types";
 
 export const MOCK_DATA_DIR = "D:\\Games\\Launcher";
 const DEFAULT_GAME_DIR = `${MOCK_DATA_DIR}\\.minecraft`;
-// 真后端给默认目录显示产品名；ipc/ 引用不到品牌常量，mock 用中性名字。
-const DEFAULT_DIR_NAME = "默认目录";
+// 真后端给默认目录显示界面语言下的产品名；ipc/ 引用不到品牌常量，mock 用中性名字。
+const DEFAULT_DIR_NAME: Readonly<Record<UiLanguage, string>> = { "zh-CN": "默认目录", "en-US": "Default directory", "zh-TW": "預設目錄" };
 
 // mock 的「磁盘」：这些目录视为存在。真后端限时探测磁盘，这里用集合代替。
 const SEED_DISK = [DEFAULT_GAME_DIR, "C:\\Users\\player\\AppData\\Roaming\\.minecraft", "D:\\HMCL\\.minecraft"];
@@ -59,6 +59,8 @@ const DEFAULT_JAVA_AUTO = "auto";
 /** 存档备份两项的取值范围，与后端命令层的校验一致。 */
 const KEEP_PER_WORLD_RANGE = { min: 1, max: 50 } as const;
 const MAX_TOTAL_GB_RANGE = { min: 1, max: 1000 } as const;
+/** 下载速度上限的范围（字节/秒），与后端命令层的校验一致。 */
+const SPEED_LIMIT_RANGE = { min: 104_858, max: 1000 * 1024 * 1024 } as const;
 
 function seedConfig(): ConfigDto {
   return {
@@ -68,6 +70,8 @@ function seedConfig(): ConfigDto {
     download_source: "auto",
     version_list_source: "auto",
     download_concurrency: 64,
+    limit_download_speed: false,
+    download_speed_limit: 4 * 1024 * 1024,
     memory: { max_mb: 4096, min_mb: null, auto: true },
     isolation_policy: "mod_loaders_and_non_release",
     has_client_id: true,
@@ -154,10 +158,12 @@ function invalidGameDir(path: string, problem: GameDirectoryProblem): IpcError {
   return new IpcError("invalid_game_directory", `游戏目录 ${path} 不可用：${PROBLEM_TEXT[problem]}`, { path, problem });
 }
 
+/** 与后端 directory_name 一致：默认目录记下的若是某种语言的默认名，仍按此刻的界面语言显示。 */
 function directoryName(path: string): string {
   const named = extras.find((d) => samePath(d.path, path));
+  const unnamed = named === undefined || Object.values(DEFAULT_DIR_NAME).includes(named.name);
+  if (unnamed && samePath(path, DEFAULT_GAME_DIR)) return DEFAULT_DIR_NAME[config.language];
   if (named) return named.name;
-  if (samePath(path, DEFAULT_GAME_DIR)) return DEFAULT_DIR_NAME;
   const parts = path.split(/[\\/]/).filter(Boolean);
   const label = parts[parts.length - 1] === ".minecraft" ? parts[parts.length - 2] : parts[parts.length - 1];
   // 盘根这类没有任何一级名字的路径，显示路径本身。
@@ -411,6 +417,17 @@ function updateConfig(args: MockArgs): void {
     if (value < 1 || value > 256) throw new IpcError("invalid_argument", `同时下载的文件数须在 1 到 256 之间，收到 ${value}`);
     next.download_concurrency = value;
   }
+  if (args.limitDownloadSpeed !== undefined) next.limit_download_speed = requireBoolean(args, "limitDownloadSpeed");
+  if (args.downloadSpeedLimit !== undefined) {
+    const value = args.downloadSpeedLimit;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+      throw tauriArgError("update_config", "downloadSpeedLimit", "expected u64");
+    }
+    if (value < SPEED_LIMIT_RANGE.min || value > SPEED_LIMIT_RANGE.max) {
+      throw new IpcError("invalid_argument", `下载速度上限须在 ${SPEED_LIMIT_RANGE.min} 到 ${SPEED_LIMIT_RANGE.max} 字节/秒之间，收到 ${value}`);
+    }
+    next.download_speed_limit = value;
+  }
   if (args.memory !== undefined) next.memory = parseMemory(args.memory);
   if (args.isolationPolicy !== undefined) next.isolation_policy = oneOf(args.isolationPolicy, ISOLATION_POLICIES, "隔离档位");
   if (args.autoDownloadJava !== undefined) next.auto_download_java = requireBoolean(args, "autoDownloadJava");
@@ -512,7 +529,7 @@ function listGameDirectories(): GameDirectoryDto[] {
   ];
   for (const extra of extras) {
     if (samePath(extra.path, current)) continue;
-    listed.push({ name: extra.name, path: extra.path, is_current: false, available: disk.has(norm(extra.path)), version_count: versionCount(extra.path) });
+    listed.push({ name: directoryName(extra.path), path: extra.path, is_current: false, available: disk.has(norm(extra.path)), version_count: versionCount(extra.path) });
   }
   return listed;
 }

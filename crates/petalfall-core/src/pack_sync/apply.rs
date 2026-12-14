@@ -72,7 +72,7 @@ pub fn modpack_after(before: &InstanceModpack, desired: &DesiredState) -> Instan
 ///
 /// 换下来的文件按类别进 `sync-backups/<update_id>-pack` 或 `-player`：要删的与整合包换新的进前者，玩家改过的进
 /// 后者。整合包那份总会生成：它带着更新之前的账本、`modpack.json` 与版本 JSON，回到上一版靠它，哪怕这次只加了
-/// 文件。玩家那份没有文件就不生成。
+/// 文件。玩家那份没有文件就不生成。改用整合包的配置（`JournalKind::Adopt`）不换版本，只写玩家那份。
 ///
 /// 计划之后盘上又有了变化时照此刻的样子记：要删的文件已经不在就不排这一步；要放新文件的位置上此刻有文件，就照样
 /// 先移进备份（计划里没料到的那一份进玩家备份），不留下被直接盖掉的文件。
@@ -197,10 +197,13 @@ pub async fn build_journal(
         }
     }
 
-    let filled_lines_before = snapshot_filled_lines(version_dir, &stashed_mod_defaults).await?;
+    let mut filled_lines_before = snapshot_filled_lines(version_dir, &stashed_mod_defaults).await?;
+    // 改用整合包的配置不换版本：没有整合包那份备份，换下的玩家文件连同补行记账都记在玩家那份上。
+    let adopting = inputs.kind == JournalKind::Adopt;
     let origin = match inputs.kind {
         JournalKind::Update => BackupOrigin::Update,
         JournalKind::Rollback => BackupOrigin::Rollback,
+        JournalKind::Adopt => BackupOrigin::Adopt,
     };
     let record = |draft: BackupDraft| BackupRecord {
         format: SYNC_BACKUP_FORMAT,
@@ -222,19 +225,24 @@ pub async fn build_journal(
     let is_signed = inputs.modpack_before.is_none();
     // 首次对齐尚无上一版（`plan.from == None`），不写 pack 类备份，避免写出缺少 `version` 的不可回退记录。
     let mut records = Vec::new();
-    if has_prev_version {
+    if has_prev_version && !adopting {
         records.push(BackupRecord {
             added,
             ledger_before: inputs.ledger_before.cloned(),
             modpack_before: inputs.modpack_before.cloned(),
             instance_json_blob: instance_json_blob.take(),
-            filled_lines_before,
+            filled_lines_before: std::mem::take(&mut filled_lines_before),
             ..record(pack)
         });
     }
     if !player.files.is_empty() || instance_json_blob.is_some() {
         records.push(BackupRecord {
             instance_json_blob,
+            filled_lines_before: if adopting {
+                filled_lines_before
+            } else {
+                BTreeMap::new()
+            },
             ..record(player)
         });
     }
@@ -243,22 +251,24 @@ pub async fn build_journal(
         .map(|record| record.backup_id.clone())
         .collect();
 
-    let (journal_modpack_before, journal_modpack_after) = match inputs.modpack_before {
-        Some(before) => (before.clone(), modpack_after(before, inputs.desired)),
-        None => {
-            let before = signed_journal_placeholder(
-                inputs.ledger_before.map(|l| &l.pack),
-                inputs.desired,
-                inputs.now,
-            );
-            let after = modpack_after(&before, inputs.desired);
-            (before, after)
-        }
+    let journal_modpack_before = match inputs.modpack_before {
+        Some(before) => before.clone(),
+        None => signed_journal_placeholder(
+            inputs.ledger_before.map(|l| &l.pack),
+            inputs.desired,
+            inputs.now,
+        ),
+    };
+    let journal_modpack_after = if adopting {
+        journal_modpack_before.clone()
+    } else {
+        modpack_after(&journal_modpack_before, inputs.desired)
     };
     let mut extra = BTreeMap::new();
     if is_signed {
         extra.insert(JOURNAL_SIGNED_KEY.to_owned(), serde_json::Value::Bool(true));
-        if let Some(meta) = &inputs.desired.signed {
+        // 改用配置不换版本，续做完成时不该再结算一遍绑定。
+        if let Some(meta) = inputs.desired.signed.as_ref().filter(|_| !adopting) {
             let payload = SignedSettlePayload {
                 stamp: meta.stamp.clone(),
                 moved_to: meta.moved_to.clone(),
@@ -276,6 +286,11 @@ pub async fn build_journal(
 
     let mut history = inputs.history;
     history.backup_ids = backup_ids.clone();
+    history.update_notes = inputs
+        .desired
+        .signed
+        .as_ref()
+        .and_then(|signed| signed.update_notes.clone());
     let journal = ApplyJournal {
         format: SYNC_JOURNAL_FORMAT,
         update_id: inputs.update_id.to_owned(),
@@ -326,6 +341,7 @@ pub(crate) fn signed_journal_placeholder(
         override_files: desired.override_files,
         installed_at: now,
         recommended_ram_mb: desired.recommended_ram_mb,
+        source_format: None,
     }
 }
 
@@ -703,6 +719,7 @@ mod tests {
             unlinked: Vec::new(),
             disabled_maybe_reenabled: Vec::new(),
             backup_ids: Vec::new(),
+            update_notes: None,
             extra: Default::default(),
         }
     }
@@ -722,6 +739,7 @@ mod tests {
             override_files: 3,
             installed_at: 1_767_225_600,
             recommended_ram_mb: Some(6144),
+            source_format: None,
         }
     }
 

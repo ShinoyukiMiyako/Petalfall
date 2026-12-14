@@ -141,6 +141,25 @@
 }
 
 /* ---- 确认 ---- */
+/* 批量确认：每个安装配置一块，块与块之间一条分隔线 */
+.batch {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-18);
+}
+
+.profileBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-14);
+  min-width: 0;
+}
+
+.profileBlock + .profileBlock {
+  padding-top: var(--sk-space-18);
+  border-top: 1px solid var(--sk-line);
+}
+
 .confirm {
   position: relative;
   display: flex;
@@ -201,6 +220,21 @@
 .factList > li > svg {
   flex: none;
   color: var(--sk-text-3);
+}
+
+/* 可能折行的一条（完整路径、几个名字）：图标对齐首行，路径可选中复制 */
+.factList > li.wrap {
+  align-items: flex-start;
+}
+
+.factList > li.wrap > svg {
+  margin-top: calc((var(--sk-lh-small) - 16px) / 2);
+}
+
+.factList > li.wrap > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 /* 按钮外面常驻一层 display: contents 的提示包裹，按后代选 */

@@ -62,8 +62,7 @@ export const MODS_COPY = {
   offlineCheck: "Couldn't check for updates: you're offline",
 
   vanillaTitle: "Vanilla instances don't load mods",
-  vanillaBody: (name: string) =>
-    `“${name}” has no loader installed. To use mods, create a new instance with Fabric, Quilt, or NeoForge. You can copy your vanilla worlds into the new instance and keep playing them.`,
+  vanillaBody: (name: string) => `“${name}” has no loader installed. To use mods, install a loader on this instance. Its existing worlds stay playable.`,
   vanillaAction: "New instance",
   emptyTitle: "No mods installed",
   emptyBody: "Choose mods in Discover and select this instance when you install them. Dependencies are installed automatically.",
@@ -84,7 +83,7 @@ export const MODS_COPY = {
       : `Dependencies added by this mod will be kept: ${list(names)}. If you no longer need them, remove them separately.`,
   removeConfirm: "Remove",
 
-  ignoredFilter: "Ignored",
+  silencedFilter: "Held back",
   colInstalled: "Installed",
   newTag: "New",
   ignoredTag: "Updates ignored",
@@ -93,6 +92,13 @@ export const MODS_COPY = {
   ignoreUpdates: "Ignore updates for this mod",
   restoreUpdates: "Resume update checks",
   localNoUpdates: "Local files aren't included in update checks",
+  viewDetails: "View details",
+  localNoDetails: "This file's source couldn't be identified, so its details can't be opened",
+  switchVersion: "Change version…",
+  localNoVersions: "This file's source couldn't be identified, so its version can't be changed",
+  switchUpdating: "This mod is being updated. Its version can be changed after the update finishes",
+  lockVersion: "Lock current version",
+  unlockVersion: "Unlock version",
   selectAll: "Select all listed mods",
   selectRow: (name: string) => `Select ${name}`,
 
@@ -101,11 +107,15 @@ export const MODS_COPY = {
   batchDisable: "Disable",
   batchUpdate: "Update",
   batchRemove: "Remove",
+  batchLock: "Lock version",
+  batchUnlock: "Unlock",
   clearSelection: "Clear selection",
   batchAllEnabled: "All selected mods are already enabled",
   batchAllDisabled: "All selected mods are already disabled",
   batchNoUpdates: "No updates available for the selected mods",
   batchAllUpdating: "All selected mods are already being updated",
+  batchNoneLockable: "All selected mods already have their version locked or updates ignored",
+  batchNoneLocked: "None of the selected mods have their version locked",
   batchRemoveTitle: (count: number) => `Remove ${mods(count)}?`,
   batchRemoveBody: (count: number, size: number) =>
     count === 1
@@ -196,6 +206,21 @@ export const UPDATE_PREVIEW_COPY = {
       ? "1 selected mod comes from the modpack. The next modpack update will switch it back to the modpack's version."
       : `${n} selected mods come from the modpack. The next modpack update will switch them back to the modpack's versions.`,
 } satisfies Copy<typeof zh.UPDATE_PREVIEW_COPY>;
+
+export const SWITCH_VERSION_COPY = {
+  title: (name: string) => `Change the version of ${name}`,
+  subtitle: "Versions that fit this instance are listed. The current version will be kept, and you can roll back later from the change history.",
+  listLabel: "Available versions",
+  current: "Current",
+  empty: "No versions fit this instance",
+  loadFailed: "Couldn't load the version list",
+  truncated: "There are too many files on CurseForge, so only some of them are listed here",
+  packNote: "This mod comes from the modpack. After a version change, the next modpack update will switch it back to the modpack's version.",
+  cancel: "Cancel",
+  confirm: "Change",
+  nonePicked: "Select a version",
+  alreadyCurrent: "This is already the current version",
+} satisfies Copy<typeof zh.SWITCH_VERSION_COPY>;
 
 // ---------------------------------------------------------------- 设置
 
@@ -339,15 +364,6 @@ export const SETTINGS_COPY = {
   deleteNoteRunning: (note: string) => `${note} The game is running. Stop it first.`,
   settingsError: "Couldn't read the instance settings",
 } satisfies Copy<typeof zh.SETTINGS_COPY>;
-
-/** 与设置页「隔离档位」各选项的英文名一致，照着名字能在那里找到。 */
-export const ISOLATION_POLICY_LABEL = {
-  disabled: "No isolation",
-  mod_loaders_only: "Modded only",
-  non_release_only: "Non-release only",
-  mod_loaders_and_non_release: "Modded and non-release",
-  all: "Full isolation",
-} satisfies Copy<typeof zh.ISOLATION_POLICY_LABEL>;
 
 export const JVM_PRESET_LABEL = {
   g1: "G1 collector",
