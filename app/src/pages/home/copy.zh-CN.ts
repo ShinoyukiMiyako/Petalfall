@@ -24,7 +24,9 @@ export const HOME_COPY = {
   noAccount: "尚未登录账户",
   addAccount: "添加账户",
   manageAccount: "管理账户",
-  downloads: (n: number) => `${n} 个下载中`,
+  /** 问候卡的下载行；active 是排队与运行中的个数，暂停着的单列，不算下载中。 */
+  downloads: (active: number, paused: number) =>
+    paused === 0 ? `${active} 个下载中` : active === 0 ? `${paused} 个下载已暂停` : `${active} 个下载中，${paused} 个已暂停`,
   downloadsProgress: "下载总进度",
   today: "今天",
   todayNone: "尚未开始",

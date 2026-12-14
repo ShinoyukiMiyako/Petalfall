@@ -12,6 +12,7 @@ const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Satur
 /** 月份的缩写取前三个字母。 */
 const monthShort = (month: number) => MONTHS[month - 1].slice(0, 3);
 const days = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+const downloadNoun = (n: number) => (n === 1 ? "download" : "downloads");
 
 export const WEEKDAY_CHAR = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const satisfies Copy<typeof zh.WEEKDAY_CHAR>;
 
@@ -31,7 +32,8 @@ export const HOME_COPY = {
   noAccount: "Not signed in",
   addAccount: "Add account",
   manageAccount: "Manage accounts",
-  downloads: (n: number) => (n === 1 ? "1 download" : `${n} downloads`),
+  downloads: (active: number, paused: number) =>
+    paused === 0 ? `${active} ${downloadNoun(active)}` : active === 0 ? `${paused} paused ${downloadNoun(paused)}` : `${active} downloading, ${paused} paused`,
   downloadsProgress: "Overall download progress",
   today: "Today",
   todayNone: "Not yet",

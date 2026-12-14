@@ -32,4 +32,10 @@ describe("问候与日期行", () => {
     expect(HOME_COPY.online(25_000, 200_000)).toBe("2.5 万/20 万 在线");
     expect(HOME_COPY.calendarSubtitle(2026, 10, 18, 2480)).toBe("2026年10月 · 18 天 · 共 41 小时 20 分钟");
   });
+
+  it("问候卡的下载行把暂停着的单列", () => {
+    expect(HOME_COPY.downloads(2, 0)).toBe("2 个下载中");
+    expect(HOME_COPY.downloads(1, 2)).toBe("1 个下载中，2 个已暂停");
+    expect(HOME_COPY.downloads(0, 2)).toBe("2 个下载已暂停");
+  });
 });

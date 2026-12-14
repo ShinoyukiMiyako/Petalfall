@@ -261,6 +261,35 @@ describe("主页：问候与继续游玩", () => {
     expect(text()).toContain("3 天连续游玩");
   });
 
+  it("下载行：暂停着的单列，不算下载中；开始了的全都暂停着时总进度条换成 warn", async () => {
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    await mount();
+    await act(async () => {
+      await launcher.actions.repairInstance("创造");
+      await launcher.actions.repairInstance("红石");
+      await settle();
+    });
+    const [first, second] = launcher.state.tasks;
+    const bar = () => buttonByLabel("下载总进度");
+    expect(text()).toContain("2 个下载中");
+    expect(bar().dataset.tone).toBe("info");
+
+    await act(async () => {
+      await launcher.actions.pauseTask(first.id);
+      await settle();
+    });
+    expect(text()).toContain("1 个下载中，1 个已暂停");
+    expect(bar().dataset.tone).toBe("info");
+
+    await act(async () => {
+      await launcher.actions.pauseTask(second.id);
+      await settle();
+    });
+    expect(text()).toContain("2 个下载已暂停");
+    expect(text()).not.toContain("个下载中");
+    expect(bar().dataset.tone).toBe("warn");
+  });
+
   it("大卡显示当前实例的名称、版本、加载器、Mod 数、累计时长与最近玩的存档", async () => {
     await mount();
     expect(document.querySelector("h2")?.textContent).toBe("生存");
