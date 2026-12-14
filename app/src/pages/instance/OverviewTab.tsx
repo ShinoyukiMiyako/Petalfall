@@ -153,7 +153,7 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
   // 修不好时剩下的出路：整合包没导入完的换一种横幅，其余由损坏横幅按出路给按钮
   const exit = repairExit(inst);
   // 打开更新记录只有可更新的平台整合包卡与签名档整合包卡接得住（见 ModpackSection）；其余实例直接去掉，不留在路由里
-  const historyHost = (inst.modpack !== null && inst.modpack.platform === "modrinth") || inst.signedPack === true;
+  const historyHost = (inst.modpack !== null && inst.modpack.platform !== null) || inst.signedPack === true;
   useEffect(() => {
     if (openModpackHistory && !historyHost) onModpackHistoryOpened();
     // 交回的回调每次渲染都是新的，只在要求出现或实例的整合包来源变了时判一次
@@ -976,7 +976,7 @@ function ModsPeekCard({
   const load = useModuleView(mods);
   // 与 Mod 页同一份整合包记录（与整合包卡同一个 key）：「全部更新」的预览据此说明其中几个来自整合包；读不出时不标
   const packStatus = useModpackSyncStatus(
-    (inst.modpack !== null && inst.modpack.platform === "modrinth") || inst.signedPack === true ? queryId : null,
+    (inst.modpack !== null && inst.modpack.platform !== null) || inst.signedPack === true ? queryId : null,
   );
   const listed: ModRow[] = mods.status === "ready" ? modRows(mods.data, updates.status === "ready" ? updates.data : null) : [];
   const rows = packStatus.data === undefined ? listed : markPackRows(listed, packStatus.data.managed_mods);
