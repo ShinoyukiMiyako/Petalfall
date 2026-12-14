@@ -93,16 +93,28 @@
   gap: var(--sk-space-2);
 }
 
-/* 计数槽按七个等宽数字定宽（「无结果」也放得下），数字变了位数不推动后面的箭头 */
-.matchCount {
+/*
+ * 计数槽：最宽的几种文案（五位数的「第几处/共几处」、当前语言的「无结果」）各占一层不可见的占位，与计数叠在同一格里，
+ * 槽宽取其中最宽的一条。计数变了位数、换成「无结果」都不推动后面的箭头；比占位还宽的极端计数照内容变宽
+ */
+.matchSlot {
+  display: inline-grid;
   flex: none;
-  min-width: 7ch;
+  justify-items: center;
   color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   font-variant-numeric: tabular-nums;
   line-height: var(--sk-lh-caption);
-  text-align: center;
   white-space: nowrap;
+}
+
+.matchReserve,
+.matchCount {
+  grid-area: 1 / 1;
+}
+
+.matchReserve {
+  visibility: hidden;
 }
 
 .filters {
