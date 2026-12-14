@@ -326,6 +326,19 @@ describe("mock：列表、内容与元数据", () => {
     expect((await rejection(versionRequirements("9.9.9"))).code).toBe("install_failed");
   });
 
+  it("种子里的原版 1.21 四种加载器都有可装的版本，新的在前", async () => {
+    expect(await listLoaderVersions("fabric", "1.21")).toEqual([
+      { version: "0.16.10", stable: true },
+      { version: "0.15.11", stable: true },
+    ]);
+    expect(await listLoaderVersions("neoforge", "1.21")).toEqual([
+      { version: "21.0.167", stable: true },
+      { version: "21.0.10-beta", stable: false },
+    ]);
+    expect(await listLoaderVersions("forge", "1.21")).toEqual([{ version: "51.0.33", stable: true }]);
+    expect(await listLoaderVersions("quilt", "1.21")).toEqual([{ version: "0.27.1", stable: true }]);
+  });
+
   it("打开文件夹的参数校验与后端一致", async () => {
     await openFolder("game_dir", null);
     // 数据目录与启动器日志目录不属于任何实例，不需要 id。

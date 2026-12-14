@@ -575,17 +575,23 @@ const LOADER_VERSIONS: Partial<Record<`${LoaderChoice}:${string}`, LoaderVersion
     { version: "0.16.9", stable: true },
     { version: "0.16.8-beta", stable: false },
   ],
+  "fabric:1.21": [
+    { version: "0.16.10", stable: true },
+    { version: "0.15.11", stable: true },
+  ],
   "fabric:24w14a": [{ version: "0.16.10", stable: true }],
   "fabric:1.20.1": [{ version: "0.16.10", stable: true }],
   "quilt:1.21.1": [
     { version: "0.27.1", stable: true },
     { version: "0.27.2-beta.1", stable: false },
   ],
+  "quilt:1.21": [{ version: "0.27.1", stable: true }],
   "quilt:1.20.1": [{ version: "0.27.1", stable: true }],
   "forge:1.21.1": [
     { version: "52.0.20", stable: true },
     { version: "52.0.2", stable: true },
   ],
+  "forge:1.21": [{ version: "51.0.33", stable: true }],
   "forge:1.20.1": [
     { version: "47.3.0", stable: true },
     { version: "47.2.0", stable: true },
@@ -594,6 +600,10 @@ const LOADER_VERSIONS: Partial<Record<`${LoaderChoice}:${string}`, LoaderVersion
   "neoforge:1.21.1": [
     { version: "21.1.77", stable: true },
     { version: "21.1.9-beta", stable: false },
+  ],
+  "neoforge:1.21": [
+    { version: "21.0.167", stable: true },
+    { version: "21.0.10-beta", stable: false },
   ],
   "neoforge:1.20.1": [{ version: "47.1.106", stable: true }],
 };
