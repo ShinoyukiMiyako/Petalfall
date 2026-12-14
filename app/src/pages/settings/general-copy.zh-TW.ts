@@ -201,7 +201,7 @@ export const ABOUT_COPY = {
     [`${rows.name} ${rows.version}`, `發布通道：${rows.channel}`, `組建日期：${rows.built}`, `開放原始碼授權：${rows.license}`, `素材授權：${rows.assetLicense}`, `原始碼：${rows.source}`].join("\n"),
   supportTitle: "支援",
   docs: "使用說明文件",
-  docsDesc: `${APP_NAME_ZH_TW}官網上的整合包訂閱與外掛說明，將使用系統瀏覽器開啟。僅提供簡體中文版本`,
+  docsDesc: `${APP_NAME_ZH_TW}官網上的使用說明，將使用系統瀏覽器開啟。僅提供簡體中文版本`,
   docsFailed: "無法開啟使用說明文件",
   exportDiagnostics: "匯出",
   openLogs: "開啟記錄檔目錄",

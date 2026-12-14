@@ -214,7 +214,7 @@ export const ABOUT_COPY = {
     ].join("\n"),
   supportTitle: "Support",
   docs: "Documentation",
-  docsDesc: `Guides to modpack subscriptions and plugins on the ${APP_NAME_EN} website, opened in the system browser. Available in Simplified Chinese only`,
+  docsDesc: `User guides on the ${APP_NAME_EN} website, opened in the system browser. Available in Simplified Chinese only`,
   docsFailed: "Couldn't open the documentation",
   exportDiagnostics: "Export",
   openLogs: "Open log folder",
