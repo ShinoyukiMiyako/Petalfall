@@ -19,6 +19,8 @@ export const ADD_LOADER_COPY = {
   worldsHint: "安装加载器后，此实例将使用独立的文件夹，不再与其他实例共用存档。请勾选要复制到此实例的存档，游戏目录中的原存档保持不变。",
   noWorlds: "游戏目录中暂无存档。",
   carriedSettings: "按键设置与服务器列表将一并复制。",
+  /** 转隔离只带存档与设置文件，其余要玩家自己搬：说在前面，免得切换后才发现资源包与光影不见了。 */
+  notCarried: "共用文件夹里的 Mod、资源包、光影与 config 不会复制。",
   worldsError: (reason: string) => `无法读取存档列表：${reason}`,
   backup: (count: number, bytes: number) => (count === 0 ? "此实例暂无存档，无需备份。" : `安装前将先备份 ${count} 个存档（约 ${formatBytes(bytes)}）。`),
   /** 检查还没回来，不知道有几个存档。 */

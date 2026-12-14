@@ -623,6 +623,7 @@ describe("原版实例安装加载器", () => {
     expect(textOf(control("加载器版本"))).toContain("0.16.14（推荐）");
     await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, isolated: false, mods: [], blockers: [{ kind: "not_isolated" }] }));
     expect(textOf(dialog())).toContain("按键设置与服务器列表将一并复制。");
+    expect(textOf(dialog())).toContain("共用文件夹里的 Mod、资源包、光影与 config 不会复制。");
     click(button("选择 空岛", dialog()));
     click(button("安装", dialog()));
     await flush();

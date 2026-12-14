@@ -3,7 +3,7 @@
 // Mod 页与概览的 Mod 卡经 AnimatePresence 只在打开时挂载它。
 //
 // 实例不隔离时（默认档位下的原版正式版）存档与别的实例共用，装上加载器之后实例改用自己的文件夹，共用的存档就看不到了：
-// 列出共用的存档让玩家勾选要带走的（默认全选），随升级任务复制过去，按键设置与服务器列表一并带上；原件不动，所以不另做备份。
+// 列出共用的存档让玩家勾选要带走的（默认全选），随升级任务复制过去，游戏设置文件一并带上；原件不动，所以不另做备份。
 // 已经隔离的实例照就地升级先备份存档。
 
 import { useState } from "react";
@@ -233,6 +233,7 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
               }}
             </Loadable>
             <p className={styles.hint}>{COPY.carriedSettings}</p>
+            <p className={styles.hint}>{COPY.notCarried}</p>
           </div>
         ) : (
           <p className={styles.hint}>{backup}</p>
