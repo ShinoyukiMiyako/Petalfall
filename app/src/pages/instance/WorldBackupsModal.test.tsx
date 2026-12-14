@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @module-tag heavy-page
 // 存档备份列表弹窗的读取占位与增删：读取中先占住副标题与列表的位置（等待期不可见），删除成功后那一行一直转圈，
 // 直到重读回来的列表里没有它、整行退场；列表与空状态互换时旧的原地淡出。
 import { readFileSync } from "node:fs";

@@ -975,7 +975,7 @@ describe("微软设备码弹窗", () => {
 
   it("构建里没有 client_id：说明是此版本未内置微软登录，只给「打开设置」，不给重试", async () => {
     ipc.overrides.set("microsoft_login", () => {
-      throw new IpcError("MsaClientIdMissing", "此版本未内置微软登录 client_id：在设置的「常规 · 高级」里填入，或者设环境变量 PETALFALL_MSA_CLIENT_ID");
+      throw new IpcError("MsaClientIdMissing", "此版本未内置微软登录 client_id。请在「设置 · 常规 · 高级」中填入，或设置环境变量 PETALFALL_MSA_CLIENT_ID");
     });
     await mount();
     act(() => void launcher.actions.startMicrosoftLogin());
