@@ -139,6 +139,15 @@ pub enum Error {
         problem: WorldProblem,
     },
 
+    /// 要备份或导出的存档里有打不进包的项：符号链接、目录联接，或名字不是合法的 Unicode。`path` 是存档文件夹，
+    /// `entry` 是那一项相对它的路径（以 `/` 连接，认不出的字换成替换字符），`rule` 取 `symlink` 或 `not_unicode`。
+    #[error("{} 中的条目「{entry}」{}，无法打包", .path.display(), crate::world_backup::unsafe_entry_text(.rule))]
+    WorldEntryUnpackable {
+        path: PathBuf,
+        entry: String,
+        rule: &'static str,
+    },
+
     /// 存档操作的参数不成立（存档文件夹名不安全、导出位置不对、存档名不合规则）；`field` 指出是哪个参数。
     #[error("{reason}")]
     InvalidBackupArgument {
@@ -330,6 +339,7 @@ impl RetryableError for Error {
             | Error::LevelDat { .. }
             | Error::RestoreNotPlaced { .. }
             | Error::WorldUnusable { .. }
+            | Error::WorldEntryUnpackable { .. }
             | Error::InvalidBackupArgument { .. }
             | Error::Cancelled => false,
         }

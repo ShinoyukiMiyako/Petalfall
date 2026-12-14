@@ -341,7 +341,8 @@ pub(crate) struct WorldTree {
     pub(crate) files: Vec<(PathBuf, String, u64)>,
 }
 
-/// 列出存档文件夹的内容：任何层级的 `session.lock` 都不列，有符号链接或目录联接时报 [`Error::BackupEntryUnsafe`]。
+/// 列出存档文件夹的内容：任何层级的 `session.lock` 都不列。有符号链接、目录联接或名字不是合法 Unicode 的项时报
+/// [`Error::WorldEntryUnpackable`]，`entry` 里认不出的字换成替换字符，界面上照样认得出是哪一项。
 pub(crate) fn walk(world_dir: &Path) -> Result<WorldTree> {
     let mut tree = WorldTree::default();
     let mut pending = vec![(world_dir.to_path_buf(), String::new())];
@@ -360,25 +361,23 @@ pub(crate) fn walk(world_dir: &Path) -> Result<WorldTree> {
                 path: path.clone(),
                 source,
             })?;
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|raw| Error::BackupArchive {
-                    path: path.clone(),
-                    reason: format!("文件名不是合法的 Unicode：{raw:?}"),
-                })?;
+            let raw = entry.file_name();
             let child = if rel.is_empty() {
-                name.clone()
+                raw.to_string_lossy().into_owned()
             } else {
-                format!("{rel}/{name}")
+                format!("{rel}/{}", raw.to_string_lossy())
+            };
+            let refuse = |entry: String, rule: &'static str| Error::WorldEntryUnpackable {
+                path: world_dir.to_path_buf(),
+                entry,
+                rule,
+            };
+            let Some(name) = raw.to_str() else {
+                return Err(refuse(child, "not_unicode"));
             };
             // 符号链接与目录联接会把打包带到存档之外，恢复时也还原不出原样，直接拒绝。
             if meta.file_type().is_symlink() {
-                return Err(Error::BackupEntryUnsafe {
-                    path: world_dir.to_path_buf(),
-                    entry: child,
-                    reason: "symlink",
-                });
+                return Err(refuse(child, "symlink"));
             }
             if meta.is_dir() {
                 tree.dirs.push(child.clone());
@@ -404,7 +403,8 @@ fn part_path(dest: &Path) -> PathBuf {
 /// 保留），任何层级的 `session.lock` 都跳过。先写 `<dest>.part`，写完再改名成 `dest`（已存在则覆盖）。
 ///
 /// 先遍历一遍算出总量，之后每拷 64 KiB 查一次 `is_cancelled`，刷完盘、改名就位之前再查一次。取消或失败时删掉 `.part`，返回
-/// [`Error::Cancelled`] 或原错误。存档里有符号链接或目录联接时拒绝打包。
+/// [`Error::Cancelled`] 或原错误。存档里有符号链接、目录联接或名字不是合法 Unicode 的项时拒绝打包，报
+/// [`Error::WorldEntryUnpackable`]，什么都不写。
 pub fn pack_world(
     world_dir: &Path,
     dest: &Path,
@@ -1434,13 +1434,49 @@ mod tests {
         assert!(status.status.success(), "{status:?}");
         let dest = tmp.path().join("b.zip");
         let err = pack_world(&world, &dest, &|| false, &mut |_| {}).unwrap_err();
-        match err {
-            Error::BackupEntryUnsafe { entry, reason, .. } => {
+        match &err {
+            Error::WorldEntryUnpackable { path, entry, rule } => {
+                assert_eq!(*path, world);
                 assert_eq!(entry, "link");
-                assert_eq!(reason, "symlink");
+                assert_eq!(*rule, "symlink");
             }
             other => panic!("应拒绝联接，实际：{other:?}"),
         }
+        assert_eq!(
+            err.to_string(),
+            format!("{} 中的条目「link」是符号链接，无法打包", world.display())
+        );
+        assert!(!dest.exists() && !part_path(&dest).exists());
+    }
+
+    /// 存档里有名字不是合法 Unicode 的文件（落单的代理项）：说的是这一项打不进包，带出能认的条目名，不当成备份坏了。
+    #[cfg(windows)]
+    #[test]
+    fn non_unicode_names_inside_the_world_are_refused_as_unpackable() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let world = sample_world(&tmp.path().join("saves"), "w", "w", b"r");
+        let odd = OsString::from_wide(&[u16::from(b'x'), 0xD800, u16::from(b'y')]);
+        fs::write(world.join("data").join(&odd), b"x").unwrap();
+        let dest = tmp.path().join("b.zip");
+        let err = pack_world(&world, &dest, &|| false, &mut |_| {}).unwrap_err();
+        match &err {
+            Error::WorldEntryUnpackable { path, entry, rule } => {
+                assert_eq!(*path, world);
+                assert_eq!(entry, "data/x\u{FFFD}y");
+                assert_eq!(*rule, "not_unicode");
+            }
+            other => panic!("应报这一项打不进包，实际：{other:?}"),
+        }
+        assert_eq!(
+            err.to_string(),
+            format!(
+                "{} 中的条目「data/x\u{FFFD}y」的名称不是合法的 Unicode，无法打包",
+                world.display()
+            )
+        );
         assert!(!dest.exists() && !part_path(&dest).exists());
     }
 

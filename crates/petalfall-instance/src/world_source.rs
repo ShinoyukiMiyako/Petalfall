@@ -186,16 +186,6 @@ pub fn find_worlds_in_dir(source: &Path) -> Result<Vec<FoundWorld>> {
     require_some(source, found, unreadable)
 }
 
-/// `path` 相对存档文件夹 `world` 的条目名，以 `/` 连接；不是合法 Unicode 的名字换上替换字符，界面上照样认得出是哪一项。
-fn relative_entry(world: &Path, path: &Path) -> String {
-    path.strip_prefix(world)
-        .unwrap_or(path)
-        .components()
-        .map(|part| part.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
 fn dir_source_name(source: &Path) -> String {
     source
         .file_name()
@@ -234,22 +224,11 @@ pub fn stage_folder_worlds(
         if world_in_use(&dir)? {
             return Err(Error::WorldInUse { path: dir });
         }
+        // 打不进包的项同样照搬不过来：是来源里的一项复制不了，按导入与复制的说法报。
         let tree = walk(&dir).map_err(|err| match err {
-            Error::BackupEntryUnsafe { entry, reason, .. } => unusable(
-                &dir,
-                WorldProblem::Entry {
-                    entry,
-                    rule: reason,
-                },
-            ),
-            // 列存档内容时报这一种只因为文件名不是合法的 Unicode：是来源里的一项复制不了，不是备份坏了。
-            Error::BackupArchive { path, .. } => unusable(
-                &dir,
-                WorldProblem::Entry {
-                    entry: relative_entry(&dir, &path),
-                    rule: "not_unicode",
-                },
-            ),
+            Error::WorldEntryUnpackable { entry, rule, .. } => {
+                unusable(&dir, WorldProblem::Entry { entry, rule })
+            }
             other => other,
         })?;
         jobs.push((staged.join(slot.to_string()), tree));
