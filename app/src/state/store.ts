@@ -477,6 +477,8 @@ type TaskMeta =
       mcVersion: string;
       loader: LoaderKind;
       loaderVersion: string | null;
+      /** 一起安装的 OptiFine 版本号（`HD_U_I6` 这样的写法），没装为 null；重启后恢复的新建任务从参数里的 optifine 读回。 */
+      optifine: string | null;
       cover: string | null;
       /**
        * 入队时侧栏还有空位：安装期间占位项就显示在侧栏末尾（带安装进度）。实例目录装好之前后端不认这个 id，
@@ -1191,6 +1193,8 @@ function metaFromSpec(task: Task): TaskMeta | null {
         mcVersion: strArg(args, "id", command),
         loader: loaderOfArg(nullableStrArg(args, "loader", command)),
         loaderVersion: nullableStrArg(args, "loaderVersion", command),
+        // 不装 OptiFine 时入队不写这个键
+        optifine: "optifine" in args ? nullableStrArg(args, "optifine", command) : null,
         cover: null,
         // 重启后恢复的新建任务不知道当时侧栏的余量：按「有空位就固定」处理
         autoPin: true,
@@ -1704,12 +1708,18 @@ function markedInstall(inst: InstanceSummary): (Pick<InstanceSummary, "loader" |
   if (inst.incomplete === null || inst.incomplete.kind !== "install" || inst.incomplete.spec === null) return null;
   const spec = inst.incomplete.spec;
   if (!isKnownLoaderKey(spec.loader)) return null;
-  return {
-    mcVersion: spec.mcVersion,
-    loader: spec.loader === null ? "vanilla" : spec.loader,
-    loaderVersion: spec.loaderVersion,
-    extraLoaders: spec.optifine === null || spec.loader !== null ? [] : [{ kind: "optifine", version: `${spec.mcVersion}_${spec.optifine}` }],
-  };
+  const loader = spec.loader === null ? "vanilla" : spec.loader;
+  return { mcVersion: spec.mcVersion, loader, loaderVersion: spec.loaderVersion, extraLoaders: standaloneOptifine(spec.mcVersion, loader, spec.optifine) };
+}
+
+/** 安装期间按这次要装的内容给的 OptiFine 标签：只给单独安装的（加载器为原版），写法见 markedInstall。 */
+function standaloneOptifine(mcVersion: string, loader: LoaderKind, optifine: string | null): InstanceSummary["extraLoaders"] {
+  return optifine === null || loader !== "vanilla" ? [] : [{ kind: "optifine", version: `${mcVersion}_${optifine}` }];
+}
+
+/** 新建或导入的入队上下文推出的 OptiFine 标签：导入整合包不单独安装 OptiFine，没有。 */
+function creationExtraLoaders(creation: CreationMeta): InstanceSummary["extraLoaders"] {
+  return creation.type === "create" ? standaloneOptifine(creation.mcVersion, creation.loader, creation.optifine) : [];
 }
 
 /**
@@ -1726,7 +1736,8 @@ function scannedOptifine(inst: Pick<InstanceSummary, "extraLoaders">): string | 
 /**
  * creation：正在新建或导入这个实例的任务的入队上下文。装到一半被重扫扫到的目录里，版本 JSON 说的不是这个实例装好后的样子：
  * 新建时还没写，扫出来既没有版本也没有加载器；装 Forge、NeoForge 期间盘上是只合并了原版的那份（给安装器的处理器读的），
- * 扫出来是原版。新建安装中一律沿用入队时的内容，与占位项说的一致，不写成「原版 · 版本未知」，也不在装到半路时变成原版。
+ * 扫出来是原版。新建安装中一律沿用入队时的内容（连同单独安装的 OptiFine 标签），与占位项说的一致，不写成「原版 · 版本未知」，
+ * 也不在装到半路时变成原版。
  * 导入整合包不经换原版 JSON 那一步，版本 JSON 在下载 Mod 之前就写成了真实内容，入队上下文反而不一定准（重启后恢复的导入不知道
  * 版本与加载器，发现页没读到清单摘要时不知道加载器版本），所以只在扫描项还没有版本时沿用。
  * 补全里照记录重装、重新安装加载器没有入队上下文，沿用未完成标记里记下的这次要装的内容（连同单独安装的 OptiFine 标签）；标记里的加载器
@@ -1743,7 +1754,7 @@ function applyTaskEffect(base: InstanceSummary, pinned: boolean, effect: TaskEff
     const marked = markedInstall(base);
     const facts =
       creation !== null && (creation.type === "create" || base.mcVersion === null)
-        ? { mcVersion: creation.mcVersion, loader: creation.loader, loaderVersion: creation.loaderVersion }
+        ? { mcVersion: creation.mcVersion, loader: creation.loader, loaderVersion: creation.loaderVersion, extraLoaders: creationExtraLoaders(creation) }
         : marked !== null
           ? marked
           : {};
@@ -1775,7 +1786,7 @@ function placeholderOf(meta: Extract<TaskMeta, { type: "create" | "modpack" }>, 
     mcVersion: meta.mcVersion,
     loader: meta.loader,
     loaderVersion: meta.loaderVersion,
-    extraLoaders: [],
+    extraLoaders: creationExtraLoaders(meta),
     releaseType: null,
     javaMajor: null,
     quickPlay: null,
@@ -4930,7 +4941,7 @@ export class LauncherStore {
               args: { id: spec.mcVersion, loader, loaderVersion: loader === null ? null : spec.loaderVersion, targetName: spec.name, useTemplate, ...starterArgs(starter), ...(optifine === null ? {} : { optifine }) },
             },
           },
-          { type: "create", name: spec.name, mcVersion: spec.mcVersion, loader: spec.loader, loaderVersion: spec.loaderVersion, cover: spec.cover, autoPin, starter },
+          { type: "create", name: spec.name, mcVersion: spec.mcVersion, loader: spec.loader, loaderVersion: spec.loaderVersion, optifine, cover: spec.cover, autoPin, starter },
           spec.name,
         );
         // 新实例即成为当前实例：主页「继续游玩」显示它的安装进度
