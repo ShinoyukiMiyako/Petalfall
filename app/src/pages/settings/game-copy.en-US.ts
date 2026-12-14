@@ -245,7 +245,7 @@ export const DISK_USAGE_TEXT = {
   busyReason: "A game or download is in progress. You can clean up once it finishes",
   unresolvedTitle: "Can't tell which files are unused",
   unresolvedVersionJson: (id: string) => `“${id}”: the version JSON can't be read`,
-  unresolvedFiles: (id: string) => `“${id}”: an inherited version or the asset index is missing`,
+  unresolvedFiles: (id: string) => `“${id}”: an inherited version is missing or the asset index is damaged`,
   unresolvedMore: (count: number) => (count === 1 ? "1 more version" : `${count} more versions`),
   unresolvedTail: "Repair or delete these versions, then recalculate.",
   confirmTitle: "Clean up unused files?",

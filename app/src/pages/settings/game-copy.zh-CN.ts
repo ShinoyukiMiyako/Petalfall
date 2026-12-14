@@ -236,7 +236,7 @@ export const DISK_USAGE_TEXT = {
   unresolvedTitle: "无法判断哪些文件不再使用",
   /** 前几个版本逐行列出，之后的只计数。 */
   unresolvedVersionJson: (id: string) => `「${id}」：版本 JSON 无法读取`,
-  unresolvedFiles: (id: string) => `「${id}」：继承的版本或资源索引缺失`,
+  unresolvedFiles: (id: string) => `「${id}」：继承的版本缺失或资源索引已损坏`,
   unresolvedMore: (count: number) => `另有 ${count} 个版本`,
   unresolvedTail: "请修复或删除这些版本后重新计算。",
   confirmTitle: "清理不再使用的文件？",
