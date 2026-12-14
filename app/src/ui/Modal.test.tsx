@@ -3,7 +3,7 @@ import { AnimatePresence, MotionConfig, visualElementStore } from "framer-motion
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { act, useState, type ReactNode } from "react";
+import { act, StrictMode, useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LOADING_DELAY_MS } from "../domain/limits";
 import { FOCUS_FALLBACK_ATTR, OverlayProvider, OverlayRoot } from "../shell/overlay";
@@ -127,6 +127,36 @@ describe("Modal 焦点", () => {
     }
     mount(<Host />);
     const trigger = byText("打开");
+    act(() => trigger.focus());
+    click(trigger);
+    expect(dialogs()).toHaveLength(1);
+    expect(document.activeElement).toBe(dialogs()[0]);
+    keydown(document.activeElement as Element, "Escape");
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  // 开发构建的 StrictMode 会把新挂载的 effect 拆掉再重跑：拆的那一步不能当作关闭去归还焦点，
+  // 否则焦点跳出弹窗、被圈定拉到「关闭」上，重跑时又把「关闭」记成打开前的焦点，Esc 关上后焦点掉回 body
+  it("StrictMode 下打开时才挂上的弹窗（截图网格）：焦点停在弹窗本身，Esc 关上后还给打开它的按钮", () => {
+    function Host() {
+      const [modal, setModal] = useState<{ open: boolean } | null>(null);
+      return (
+        <>
+          <Button onClick={() => setModal({ open: true })}>查看全部</Button>
+          {modal !== null && (
+            <Modal open={modal.open} onClose={() => setModal({ open: false })} title="截图">
+              <Button>第一张</Button>
+            </Modal>
+          )}
+        </>
+      );
+    }
+    mount(
+      <StrictMode>
+        <Host />
+      </StrictMode>,
+    );
+    const trigger = byText("查看全部");
     act(() => trigger.focus());
     click(trigger);
     expect(dialogs()).toHaveLength(1);

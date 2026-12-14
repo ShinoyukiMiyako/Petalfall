@@ -1,5 +1,8 @@
 // 将游戏设置应用到其他实例的弹窗、完成通知与恢复确认框文案的简体中文源表。
 
+/** 更多操作菜单里恢复一项的名称。菜单项带省略号，备份说明引用时不带，两处共用以免改了一处漏了另一处。 */
+const RESTORE_ITEM = "恢复应用前的游戏设置";
+
 export const SHARE_SETTINGS_COPY = {
   menu: "将游戏设置应用到其他实例…",
   title: "将游戏设置应用到其他实例",
@@ -38,7 +41,7 @@ export const SHARE_SETTINGS_COPY = {
   targetShared: (by: string) => `「${by}」正在运行，与此实例共用游戏设置，结束后才能应用`,
   keysDifferent: "键位写法与来源不同，将不应用键位",
   keysUnknown: "无法识别键位写法，将不应用键位",
-  backupNote: "应用前将备份每个目标实例原来的 options.txt 与服务器列表。如需恢复，请在该实例的更多菜单中操作。",
+  backupNote: `应用前将备份每个目标实例原来的 options.txt 与服务器列表。如需恢复，请在该实例的「更多操作」菜单中选择「${RESTORE_ITEM}」。`,
   cancel: "取消",
   confirm: "应用",
   checkingReason: "正在读取游戏设置",
@@ -56,7 +59,7 @@ export const SHARE_SETTINGS_COPY = {
   undoError: "无法恢复应用前的游戏设置",
   undone: "已恢复应用前的游戏设置",
 
-  restoreMenu: "恢复应用前的游戏设置…",
+  restoreMenu: `${RESTORE_ITEM}…`,
   restoreTitle: (name: string) => `恢复「${name}」的游戏设置？`,
   /** moment 为应用时刻「2026年10月31日 14:02」。 */
   restoreBody: (moment: string, source: string) =>
