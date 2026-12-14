@@ -411,11 +411,15 @@ describe("窗口级拖放：页面收 .jar", () => {
     expect(toastsNow()).toEqual([]);
   });
 
-  it(".jar 和整合包一起拖到此刻收不了 .jar 的页面：写明 .jar 为什么没加，整合包照常导入", async () => {
+  it(".jar 和整合包一起拖到此刻收不了 .jar 的页面：按整合包提示导入；松开写明 .jar 为什么没加，整合包照常导入", async () => {
     await mount();
     const target = jarTarget("游戏正在运行，Mod 文件被占用");
     act(() => void shell.registerJarDrop(target));
+    fire({ type: "enter", content: { kind: "files", paths: [JAR, PACK] } });
+    expect(shell.fileDropHint).toBe("import");
+    expect(hintText()).toBe(DROP_COPY.importHint);
     await drop([JAR, PACK]);
+    expect(shell.fileDropHint).toBeNull();
     expect(target.onDrop).not.toHaveBeenCalled();
     expect(toastsNow()).toEqual([["warning", DROP_COPY.modsLocked, "游戏正在运行，Mod 文件被占用"]]);
     expect(nav.route).toEqual({ page: "discover", importFile: PACK });

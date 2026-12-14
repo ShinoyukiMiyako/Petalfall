@@ -30,7 +30,10 @@ export interface FileDropTarget {
 
 /** 页面登记的 .jar 接收方：只会收到拖进来的文件里的 .jar。 */
 export interface JarDropTarget {
-  /** 此刻收不了的原因；能收为 undefined。有原因时不显示放置提示，松开后只说明这条原因。 */
+  /**
+   * 此刻收不了的原因；能收为 undefined。有原因时不为 .jar 显示放置提示，松开后 .jar 只说明这条原因；一起拖进来的 .mrpack、.zip
+   * 照样提示并分流。
+   */
   lockReason(): string | undefined;
   onDrop(paths: readonly string[]): void;
 }
@@ -97,13 +100,13 @@ function isZip(path: string): boolean {
 }
 
 /**
- * 拖进来的内容配哪种提示：有页面收 .jar 或 .zip 时它们优先，此刻收不了就不提示；其余文件里有 .mrpack 或 .zip 才提示，服务器链接与
- * 平台整合包链接总是提示。
+ * 拖进来的内容配哪种提示：有页面收 .jar 或 .zip 时它们优先。收 .zip 的页面此刻收不了就不提示；收 .jar 的页面此刻收不了时不为 .jar
+ * 提示，一起拖进来的 .mrpack、.zip 松开后照样分流，按它们提示。其余文件里有 .mrpack 或 .zip 才提示，服务器链接与平台整合包链接总是提示。
  */
 function hintFor(content: DropContent, jarTarget: JarDropTarget | undefined, packTarget: PackDropTarget | undefined): FileDropHint {
   if (content.kind === "auth_server") return "auth_server";
   if (content.kind === "pack_link") return "pack_link";
-  if (jarTarget !== undefined && content.paths.some(isJar)) return jarTarget.lockReason() === undefined ? "mods" : null;
+  if (jarTarget !== undefined && content.paths.some(isJar) && jarTarget.lockReason() === undefined) return "mods";
   if (packTarget !== undefined && content.paths.some(isZip)) return packTarget.lockReason() === undefined ? "packs" : null;
   return importableFiles(content.paths).length > 0 ? "import" : null;
 }
