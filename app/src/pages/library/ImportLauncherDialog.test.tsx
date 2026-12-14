@@ -191,7 +191,8 @@ describe("从其他启动器导入：选实例", () => {
     const broken = live("li").find((li) => li.textContent !== null && li.textContent.startsWith("旧版整合包"));
     expect(broken?.textContent).toBe(`旧版整合包无法读取：无法解析 ${PRISM_ROOT}\\instances\\旧版整合包\\mmc-pack.json：只支持格式版本 1`);
     const legacy = live("li").find((li) => li.textContent !== null && li.textContent.startsWith("怀旧服 1.8.9"));
-    expect(legacy?.textContent).toBe(`怀旧服 1.8.9无法读取：无法导入 ${PRISM_ROOT}\\instances\\怀旧服 1.8.9：不支持加载器 Legacy Fabric`);
+    // 导入不了的一行，标题已是实例名：原因只写不支持什么，不再重复「无法导入」与实例路径
+    expect(legacy?.textContent).toBe("怀旧服 1.8.9无法读取：不支持加载器 Legacy Fabric");
   });
 
   it("默认位置一个实例也没有时给出空状态，指向选择文件夹", async () => {
@@ -513,7 +514,7 @@ describe("从其他启动器导入：官方启动器", () => {
     expect(profileBox("fabric-loader-1.21.1").closest("li")?.textContent).toBe("fabric-loader-1.21.11.21.1 · Fabric · 默认游戏文件夹");
     expect(profileBox("生存服务器").closest("li")?.textContent).toBe("生存服务器1.20.1 · Forge · 生存服务器");
     const broken = live("li").find((li) => li.textContent !== null && li.textContent.startsWith("混合加载器"));
-    expect(broken?.textContent).toBe(`混合加载器无法读取：无法导入 ${OFFICIAL_ROOT}\\versions\\mixed：实例同时使用了多个加载器：Fabric、Quilt`);
+    expect(broken?.textContent).toBe("混合加载器无法读取：实例同时使用了多个加载器：Fabric、Quilt");
 
     expect(button(IMPORT_LAUNCHER_COPY.next).disabled).toBe(true);
     click(profileBox("生存服务器"));

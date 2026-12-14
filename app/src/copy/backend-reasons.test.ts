@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { IgnoredReasonDto } from "../ipc/backend-reasons";
 import { APP_NAME } from "../lib/app-info";
-import { failureReasonText, foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, rollbackBlockText, stampProblemText, unsupportedComponentText, versionsTruncatedText } from "./backend-reasons";
+import { failureReasonText, foreignBrokenReasonText, foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, rollbackBlockText, stampProblemText, unsupportedComponentText, versionsTruncatedText } from "./backend-reasons";
 
 // 这些句子与后端 Display 给出的逐字相同（crates/petalfall-core 的 foreign/reason.rs、failure.rs、instance_move.rs、event.rs
 // 与 crates/petalfall-release 的 data_format.rs），那边的用例拿同样的参数核对同样的句子。
@@ -33,6 +33,13 @@ describe("后端原因的简体说法", () => {
     );
     expect(failureReasonText({ kind: "instance_settings", path: "D:\\a.json", error: "EOF" })).toBe("解析 版本设置 失败: D:\\a.json：EOF");
     expect(failureReasonText({ kind: "other", text: "后端原文" })).toBe("后端原文");
+  });
+
+  it("导入列表里读不出的一行：导入不了的只写原因，不带「无法导入」与路径；其余同一次失败的原因", () => {
+    expect(foreignBrokenReasonText({ kind: "foreign_unsupported", dir: "D:\\Prism\\a", reason: { kind: "prism_loader", name: "Legacy Fabric" } })).toBe("不支持加载器 Legacy Fabric");
+    expect(foreignBrokenReasonText({ kind: "foreign_unsupported", dir: "D:\\Prism\\a", reason: { kind: "not_installed" } })).toBe("Modrinth App 中尚未安装完成");
+    expect(foreignBrokenReasonText({ kind: "foreign_invalid", path: "D:\\Prism\\a\\mmc-pack.json", reason: { kind: "pack_format" } })).toBe("无法解析 D:\\Prism\\a\\mmc-pack.json：只支持格式版本 1");
+    expect(foreignBrokenReasonText(IO)).toBe(IO_TEXT);
   });
 
   it("游玩记录与崩溃报告读不懂、格式版本不认识", () => {

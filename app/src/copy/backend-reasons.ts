@@ -96,6 +96,14 @@ export function failureReasonText(reason: FailureReasonDto): string {
   }
 }
 
+/**
+ * 从其他启动器导入的列表里，读不出的一行的原因。这一行的标题已经指认了实例，导入不了（foreign_unsupported）时
+ * 只写原因那一段，不再重复「无法导入」与实例的完整路径；其余种类同 failureReasonText。
+ */
+export function foreignBrokenReasonText(reason: FailureReasonDto): string {
+  return reason.kind === "foreign_unsupported" ? foreignUnsupportedText(reason.reason) : failureReasonText(reason);
+}
+
 /** 实例移好了、有一项没跟过去的原因。 */
 export function moveFollowUpReasonText(reason: MoveFollowUpReasonDto): string {
   const copy = COPY.MOVE_FOLLOW_UP_COPY;
