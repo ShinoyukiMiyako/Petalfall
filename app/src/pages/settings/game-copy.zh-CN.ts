@@ -173,7 +173,7 @@ export const WORLD_BACKUP_COPY = {
   total: "总量上限",
   totalDesc: "超过后先删除最旧的自动备份",
   totalOption: (gb: number) => `${gb} GB`,
-  /** 自动备份关着时后两项不起作用：清理只在写完一份自动备份后进行。 */
+  /** 自动备份关着时后两项不起作用：清理只在自动备份开着时进行，每写完一份备份（手动备份也算）清理一次。 */
   pruneOff: "自动备份关闭时不会清理",
 } as const;
 
