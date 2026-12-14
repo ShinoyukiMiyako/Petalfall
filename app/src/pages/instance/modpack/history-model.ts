@@ -16,11 +16,11 @@ export function versionLabel(version: PackVersionRefDto | null): string {
 }
 
 /**
- * 记录一行的摘要句「6.4.1 → 6.5.0」；回到中断前的记录 from 是中断时的目标，to 是回到的版本，照原样写。改用整合包的配置
- * 不换版本，只写那一版。
+ * 记录一行的摘要句「6.4.1 → 6.5.0」；回到中断前的记录 from 是中断时的目标，to 是回到的版本，照原样写。两端是同一版时只写
+ * 那一版：改用整合包的配置不换版本，回到一次中断的改用配置之前也是，写成「6.5.1 → 6.5.1」读不出意思。
  */
 export function historyEntryText(entry: Pick<ModpackHistoryEntryDto, "kind" | "from" | "to">): string {
-  if (entry.kind === "adopt") return versionLabel(entry.to);
+  if (entry.kind === "adopt" || entry.from?.version_id === entry.to.version_id) return versionLabel(entry.to);
   return MODPACK_HISTORY_COPY.entry(versionLabel(entry.from), versionLabel(entry.to));
 }
 
