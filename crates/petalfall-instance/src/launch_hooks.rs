@@ -146,9 +146,9 @@ impl LaunchHooks {
         Ok(())
     }
 
-    /// 什么都没设。
+    /// 什么都没设，与缺文件时读到的一样。只关掉「等执行完」、还没填命令也算设过：删了文件它会变回默认的「等」。
     pub fn is_empty(&self) -> bool {
-        self.pre_launch.is_none() && self.post_exit.is_none() && self.env.is_empty()
+        *self == Self::default()
     }
 }
 
@@ -330,6 +330,14 @@ mod tests {
         store.save(&LaunchHooks::default()).await.unwrap();
         assert!(!store.path().exists());
         assert_eq!(store.load().await.unwrap(), LaunchHooks::default());
+
+        // 只关掉「等执行完」也要留下来，不然读回来又是「等」
+        let no_wait = LaunchHooks {
+            wait_pre_launch: false,
+            ..LaunchHooks::default()
+        };
+        store.save(&no_wait).await.unwrap();
+        assert_eq!(store.load().await.unwrap(), no_wait);
     }
 
     #[tokio::test]
