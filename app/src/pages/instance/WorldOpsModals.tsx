@@ -32,7 +32,7 @@ import { WORLD_OPS_COPY as COPY } from "./copy";
 import { worldName } from "./model";
 import styles from "./move.module.css";
 import type { WorldRef } from "./WorldBackupsModal";
-import { collidesWithExisting, levelNameError, newerWorldsWarning } from "./world-ops-model";
+import { foldersCollide, levelNameError, newerWorldsWarning } from "./world-ops-model";
 
 /** 找存档的查询键前缀：每次选完来源都先让它失效，同一个文件改过之后再选不会拿到上次的结果。 */
 export const IMPORTABLE_WORLDS_RESOURCE = "importable-worlds";
@@ -76,7 +76,7 @@ export function ImportWorldsModal({ inst, source, existing, lockReason, target, 
     picked.map((w) => ({ name: w.name === null ? w.folder : w.name, gameVersion: w.game_version })),
     inst.mcVersion,
   );
-  const collision = collidesWithExisting(
+  const collision = foldersCollide(
     picked.map((w) => w.folder),
     existing,
   );
@@ -203,7 +203,7 @@ export function CopyWorldsModal({ inst, worlds, initial, lockReason, onClose }: 
         chosen.map((w) => ({ name: worldName(w), gameVersion: w.game_version })),
         targetInst === undefined ? null : targetInst.mcVersion,
       );
-  const collision = collidesWithExisting(
+  const collision = foldersCollide(
     chosen.map((w) => w.dir_name),
     targetWorlds.map((w) => w.dir_name),
   );

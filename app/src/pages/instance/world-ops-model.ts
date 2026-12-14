@@ -36,8 +36,16 @@ export function newerWorldsWarning(versions: readonly GameVersion[], worlds: rea
   return WORLD_OPS_COPY.newerSome(newer.length, target);
 }
 
-/** 勾选的文件夹名里有与已有存档同名的（不分大小写，与 Windows 一致）：后端会给它加序号，界面提一句。 */
-export function collidesWithExisting(folders: readonly string[], existing: readonly string[]): boolean {
+/**
+ * 勾选的文件夹名里有与已有存档同名的，或者勾选的几个彼此同名（不分大小写，与 Windows 一致）：后端会给后到的加序号，
+ * 界面提一句。从压缩包或文件夹导入时，不同子目录下的存档文件夹可以同名。
+ */
+export function foldersCollide(folders: readonly string[], existing: readonly string[]): boolean {
   const taken = new Set(existing.map((name) => name.toLowerCase()));
-  return folders.some((folder) => taken.has(folder.toLowerCase()));
+  return folders.some((folder) => {
+    const key = folder.toLowerCase();
+    if (taken.has(key)) return true;
+    taken.add(key);
+    return false;
+  });
 }

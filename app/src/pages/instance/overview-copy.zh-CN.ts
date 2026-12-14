@@ -455,7 +455,7 @@ export const WORLD_OPS_COPY = {
   /** 来源里只有一个存档时不列勾选表，写一句要导入的是哪个。 */
   importOne: (name: string, size: string) => `将导入存档「${name}」（${size}）。`,
   importConfirm: "导入",
-  /** 后端就位时给重名的文件夹加序号；只在勾选的真与已有存档重名时提一句。 */
+  /** 后端就位时给重名的文件夹加序号；只在勾选的真与已有存档重名、或勾选的几个彼此同名时提一句。 */
   numberedOnCollision: "已有同名的存档文件夹，导入的存档将在名称后加序号，不覆盖已有存档。",
   copyNumberedOnCollision: "目标实例中已有同名的存档文件夹，复制的存档将在名称后加序号，不覆盖已有存档。",
   nonePicked: "请至少勾选一个存档",

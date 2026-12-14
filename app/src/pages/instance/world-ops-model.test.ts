@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GameVersion } from "../../domain/game-versions";
-import { collidesWithExisting, LEVEL_NAME_MAX, levelNameError, newerWorldsWarning } from "./world-ops-model";
+import { foldersCollide, LEVEL_NAME_MAX, levelNameError, newerWorldsWarning } from "./world-ops-model";
 
 // 清单从新到旧排
 const VERSIONS: GameVersion[] = ["1.21.4", "1.21.1", "1.20.1"].map((id, i) => ({ id, type: "release", releasedAt: 1_700_000_000_000 - i, loaders: [] }));
@@ -42,10 +42,15 @@ describe("存档名", () => {
   });
 });
 
-describe("与已有存档重名", () => {
-  it("不分大小写比文件夹名", () => {
-    expect(collidesWithExisting(["New World"], ["new world", "w1"])).toBe(true);
-    expect(collidesWithExisting(["Sky"], ["w1"])).toBe(false);
-    expect(collidesWithExisting([], ["w1"])).toBe(false);
+describe("重名", () => {
+  it("与已有存档不分大小写比文件夹名", () => {
+    expect(foldersCollide(["New World"], ["new world", "w1"])).toBe(true);
+    expect(foldersCollide(["Sky"], ["w1"])).toBe(false);
+    expect(foldersCollide([], ["w1"])).toBe(false);
+  });
+
+  it("勾选的几个彼此同名（不分大小写）也算，目标里没有存档时同样提", () => {
+    expect(foldersCollide(["world", "World"], [])).toBe(true);
+    expect(foldersCollide(["world", "Sky"], ["w1"])).toBe(false);
   });
 });
