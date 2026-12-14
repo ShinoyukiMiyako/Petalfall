@@ -1,22 +1,31 @@
+import type { UiLanguage } from "../../config";
 import { IpcError } from "../../errors";
 import type { TaskJournalDto, TaskRecordDto } from "../../tasks";
 import type { MockHandlers } from "../types";
+import { mockUiLanguage } from "./config";
 
 const HOUR = 3_600_000;
 
+// ipc/ 引用不到文案表，预置记录的标题与详情在这里各写一份，句子与真实下载写进日志的相同。
+const SEED_JAVA_TEXT: Readonly<Record<UiLanguage, { title: string; detail: string }>> = {
+  "zh-CN": { title: "下载 Java 25", detail: "Mojang 25.0.1 · 手动" },
+  "en-US": { title: "Download Java 25", detail: "Mojang 25.0.1 · Manual" },
+  "zh-TW": { title: "下載 Java 25", detail: "Mojang 25.0.1 · 手動" },
+};
+
 /**
- * 一条已完成的 Java 下载，让下载任务页在浏览器里打开时不是空表。标题与详情与真实下载写下的一样按界面语言取：
- * 模拟后端在界面语言定下之前就加载了，文案表求值得等到第一次读日志时，所以这里动态引入。
+ * 一条已完成的 Java 下载，让下载任务页在浏览器里打开时不是空表。标题与详情按模拟配置的界面语言取：
+ * 语言在第一次读日志之前还可能改，所以到那时才种。
  */
-async function seedJournal(): Promise<TaskRecordDto[]> {
-  const { TASK_TEXT } = await import("../../../copy/tasks");
+function seedJournal(): TaskRecordDto[] {
+  const text = SEED_JAVA_TEXT[mockUiLanguage()];
   const now = Date.now();
   return [
     {
       id: "task-seed-1",
       kind: "java",
-      title: TASK_TEXT.javaTitle(25),
-      detail: TASK_TEXT.javaDetail("25.0.1"),
+      title: text.title,
+      detail: text.detail,
       instance_id: null,
       status: "done",
       progress: 1,
@@ -141,11 +150,8 @@ export const handlers: MockHandlers = {
     if (journal !== null && seq <= journal.seq) return;
     journal = { seq, tasks };
   },
-  load_task_journal: async () => {
-    if (journal !== null) return journal;
-    const seed = await seedJournal();
-    // 等文案表的这一拍里已经写进来的那份更新，不拿种子盖掉
-    journal ??= { seq: 0, tasks: seed };
+  load_task_journal: () => {
+    journal ??= { seq: 0, tasks: seedJournal() };
     return journal;
   },
   discard_export_leftovers: () => null,

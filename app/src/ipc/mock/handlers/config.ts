@@ -171,6 +171,11 @@ function directoryName(path: string): string {
 }
 
 /** 当前游戏目录。 */
+/** 模拟配置里的界面语言：别的处理函数要按语言造数据时取它。 */
+export function mockUiLanguage(): UiLanguage {
+  return config.language;
+}
+
 export function mockGameDir(): string {
   return config.game_dir;
 }
