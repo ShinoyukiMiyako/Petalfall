@@ -1508,8 +1508,9 @@ mod tests {
         );
     }
 
-    /// PCL、HMCL 为 Forge 安装器放的 launcher_profiles.json（PCL 的游戏目录里跑过 Forge 安装器后还会多一个 forge
-    /// 配置）：按那个启动器的游戏目录报，不列成官方启动器的安装配置。官方启动器自己的配置照旧。
+    /// PCL、HMCL 为 Forge 安装器放的 launcher_profiles.json（PCL 的游戏目录里跑过 Forge、NeoForge 安装器后还会多一个
+    /// forge、NeoForge 配置）：按那个启动器的游戏目录报，不列成官方启动器的安装配置。官方启动器自己的配置照旧；后来又
+    /// 装了官方启动器、它的配置与占位配置同在一份文件里时，也按官方启动器读。
     #[test]
     fn placeholder_profiles_mark_another_launchers_game_directory() {
         let pcl = r#"{
@@ -1531,7 +1532,24 @@ mod tests {
             "forge": { "name": "forge", "type": "custom", "lastVersionId": "1.20.1-forge-47.2.0" }
         } })
         .to_string();
+        let hmcl_with_neoforge = serde_json::json!({ "profiles": {
+            "(Default)": { "name": "(Default)" },
+            "NeoForge": { "name": "NeoForge", "type": "custom", "lastVersionId": "neoforge-21.1.77" }
+        } })
+        .to_string();
         let official = r#"{"profiles":{"6e1c2a0b":{"name":"","type":"latest-release","lastVersionId":"latest-release","icon":"Grass"}}}"#;
+        let pcl_then_official = serde_json::json!({ "profiles": {
+            "PCL": { "name": "PCL", "type": "latest-release", "lastVersionId": "latest-release" },
+            "forge": { "name": "forge", "type": "custom", "lastVersionId": "1.20.1-forge-47.2.0" },
+            "6e1c2a0b": { "name": "", "type": "latest-release", "lastVersionId": "latest-release" },
+            "c0ffee00": { "name": "生存", "type": "custom", "lastVersionId": "1.20.1-forge-47.2.0", "javaArgs": "-Xmx6G" }
+        } })
+        .to_string();
+        let hmcl_then_official = serde_json::json!({ "profiles": {
+            "(Default)": { "name": "(Default)" },
+            "6e1c2a0b": { "name": "", "type": "latest-release", "lastVersionId": "latest-release" }
+        } })
+        .to_string();
         let shape = |content: &str| {
             shape_of(|d| fs::write(d.join("launcher_profiles.json"), content).unwrap())
         };
@@ -1539,6 +1557,7 @@ mod tests {
             pcl,
             hmcl,
             pcl_with_forge.as_str(),
+            hmcl_with_neoforge.as_str(),
             r#"{"selectedProfile": "PCL"}"#,
         ] {
             assert_eq!(
@@ -1547,7 +1566,13 @@ mod tests {
                 "{content}"
             );
         }
-        assert_eq!(shape(official), Some(FolderShape::OfficialData));
+        for content in [
+            official,
+            pcl_then_official.as_str(),
+            hmcl_then_official.as_str(),
+        ] {
+            assert_eq!(shape(content), Some(FolderShape::OfficialData), "{content}");
+        }
 
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("launcher_profiles.json"), pcl).unwrap();
