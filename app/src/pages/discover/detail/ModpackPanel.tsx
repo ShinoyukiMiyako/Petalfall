@@ -493,7 +493,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
         {/* 提交时才生效的选项，与名称、封面同样随开始安装收起，取消后回来 */}
         <Appear>
           {editable && (
-            <div key="auto-update" className={styles.packOption}>
+            <div key="auto-update" className={styles.optionBlock}>
               <Checkbox checked={autoUpdate} onChange={setAutoUpdate} label={MODPACK_COPY.autoUpdate} />
               <span className={styles.panelHint}>{MODPACK_COPY.autoUpdateHint}</span>
             </div>

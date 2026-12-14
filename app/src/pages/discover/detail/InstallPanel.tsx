@@ -535,7 +535,7 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
 
         <Appear>
           {connectorOffered && (
-            <div key="connector" className={styles.connectorOption}>
+            <div key="connector" className={styles.optionBlock}>
               <Checkbox checked={withConnector} onChange={setWithConnector} label={INSTALL_COPY.withConnector} />
               <span className={styles.panelHint}>{INSTALL_COPY.withConnectorHint}</span>
             </div>
