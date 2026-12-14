@@ -64,6 +64,8 @@ export const MODS_COPY = {
   vanillaTitle: "Vanilla instances don't load mods",
   vanillaBody: (name: string) => `“${name}” has no loader installed. To use mods, install a loader on this instance. Its existing worlds stay playable.`,
   vanillaAction: "New instance",
+  externalTitle: "Can't install a loader on this instance",
+  externalBody: (name: string, loader: string) => `“${name}” has ${loader} installed, so another loader can't be installed. To use mods, create a new instance with a loader.`,
   emptyTitle: "No mods installed",
   emptyBody: "Choose mods in Discover and select this instance when you install them. Dependencies are installed automatically.",
   emptyAction: "Go to Discover",

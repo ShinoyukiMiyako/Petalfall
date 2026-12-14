@@ -1,4 +1,4 @@
-//! 版本隔离（PathIndie）：全局档位策略 + 版本级覆盖 + 已有 mods/saves 强制隔离，产出运行工作目录。
+//! 版本隔离：全局档位策略 + 版本级覆盖 + 已有 mods/saves 强制隔离，产出运行工作目录。
 //!
 //! 隔离即让某版本使用「自己的」游戏工作目录（`versions/<id>/`）而非共享的 `.minecraft` 根，从而各版本
 //! 的 mods/saves/配置互不污染。判定优先级（自高而低）：
@@ -6,7 +6,7 @@
 //! 1. 版本目录内的 `mods/` 或 `saves/` 里有内容 —— 强制隔离。共享根会无视这些本地数据，放任不隔离会造成
 //!    「装了却不生效」的困惑，故最高优先级强制开启。空目录不算：隔离时跑过一次游戏就会有，没有数据要保护。
 //! 2. 版本级覆盖 [`IsolationOverride`]（开启 / 关闭 / 跟随全局）。
-//! 3. 全局档位 [`IsolationPolicy`]（对应 PCL2 的五档：关闭 / 仅 Mod 版本 / 仅非正式版 / 两者 / 全部）。
+//! 3. 全局档位 [`IsolationPolicy`]（五档：关闭隔离 / 仅加载器版本 / 仅非正式版本 / 加载器与非正式版本 / 全部隔离）。
 
 use std::path::{Path, PathBuf};
 
@@ -15,17 +15,17 @@ use serde::{Deserialize, Serialize};
 use crate::VERSIONS_DIR;
 use crate::error::{Error, Result};
 
-/// 全局版本隔离档位，五档与 PCL2 设置里的选项一一对应。
+/// 全局版本隔离档位，五档与设置页「版本隔离」里的选项一一对应。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IsolationPolicy {
-    /// 关闭：一律不隔离（仍受「已有 mods/saves 强制隔离」约束）。
+    /// 关闭隔离：一律不隔离（仍受「已有 mods/saves 强制隔离」约束）。
     Disabled,
-    /// 仅隔离可安装 Mod 的版本（探测到任一加载器）。
+    /// 仅加载器版本：只隔离装了 Mod 加载器的版本（探测到任一加载器）。
     ModLoadersOnly,
-    /// 仅隔离非正式版（快照 / 远古测试版等，`type != release`）。
+    /// 仅非正式版本：只隔离非正式版（快照 / 远古测试版等，`type != release`）。
     NonReleaseOnly,
-    /// 隔离 Mod 版本与非正式版（上面两者的并集）。
+    /// 加载器与非正式版本：隔离装了加载器的版本与非正式版（上面两者的并集）。
     ///
     /// 作为推荐默认：既挡住加载器版本的 mods 互串，也隔开快照，避免跨版本污染共享 saves/mods。
     #[default]
@@ -190,16 +190,16 @@ mod tests {
         use IsolationPolicy as P;
         // (policy, override, has_mod_loader, is_release, forced, expected)
         let cases: &[(IsolationPolicy, IsolationOverride, bool, bool, bool, bool)] = &[
-            // 强制隔离：无视一切（连档位关闭 + 版本级关闭也照隔离）。
+            // 强制隔离：无视一切（连「关闭隔离」档位 + 版本级关闭也照隔离）。
             (P::Disabled, O::Disabled, false, true, true, true),
             (P::All, O::Enabled, true, false, true, true),
             // 版本级覆盖优先于全局档位（非强制）。
             (P::Disabled, O::Enabled, false, true, false, true),
             (P::All, O::Disabled, true, false, false, false),
-            // 跟随全局 + 档位「关闭」：永不隔离。
+            // 跟随全局 + 「关闭隔离」：永不隔离。
             (P::Disabled, O::FollowGlobal, true, false, false, false),
             (P::Disabled, O::FollowGlobal, false, true, false, false),
-            // 跟随全局 + 仅 Mod 版本：看 has_mod_loader。
+            // 跟随全局 + 「仅加载器版本」：看 has_mod_loader。
             (P::ModLoadersOnly, O::FollowGlobal, true, true, false, true),
             (
                 P::ModLoadersOnly,
@@ -209,7 +209,7 @@ mod tests {
                 false,
                 false,
             ),
-            // 跟随全局 + 仅非正式版：看 !is_release。
+            // 跟随全局 + 「仅非正式版本」：看 !is_release。
             (
                 P::NonReleaseOnly,
                 O::FollowGlobal,
@@ -227,7 +227,7 @@ mod tests {
                 true,
             ),
             (P::NonReleaseOnly, O::FollowGlobal, true, true, false, false),
-            // 跟随全局 + 两者：并集。
+            // 跟随全局 + 「加载器与非正式版本」：并集。
             (
                 P::ModLoadersAndNonRelease,
                 O::FollowGlobal,
@@ -260,7 +260,7 @@ mod tests {
                 false,
                 true,
             ),
-            // 跟随全局 + 全部：永远隔离。
+            // 跟随全局 + 「全部隔离」：永远隔离。
             (P::All, O::FollowGlobal, false, true, false, true),
             (P::All, O::FollowGlobal, true, false, false, true),
         ];
@@ -302,7 +302,7 @@ mod tests {
             .await
             .unwrap();
 
-        // 即使全局关闭、版本级关闭，仍应被强制隔离到版本目录。
+        // 即使全局档位为「关闭隔离」、版本级关闭，仍应被强制隔离到版本目录。
         let resolved = resolve_isolation(
             mc,
             "1.21",
@@ -327,7 +327,7 @@ mod tests {
             .await
             .unwrap();
 
-        // 正式原版 + 关闭档位 + 跟随全局 -> 不隔离 -> 工作目录为 .minecraft 根。
+        // 正式原版 + 「关闭隔离」档位 + 跟随全局 -> 不隔离 -> 工作目录为 .minecraft 根。
         let resolved = resolve_isolation(
             mc,
             "1.21",

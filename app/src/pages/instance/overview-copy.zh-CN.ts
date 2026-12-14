@@ -35,6 +35,10 @@ export const HERO_COPY = {
   /** 整合包的就地更新与回滚借安装中的占用，标签按任务换说法。 */
   updating: (pct: string) => `更新中 ${pct}`,
   rollingBack: (pct: string) => `回滚中 ${pct}`,
+  /** 中断的是改用整合包的配置时回到中断前：换回的是改用之前的配置，不说成回滚。 */
+  restoringConfig: (pct: string) => `恢复配置中 ${pct}`,
+  /** 不知道中断的是哪种整合包操作时继续完成或回到中断前：分不出方向，不说成更新或回滚。 */
+  processing: (pct: string) => `处理中 ${pct}`,
   /** 安装、更新、回滚或升级的下载在下载任务页或下载快览里暂停着，不分是哪一种任务。 */
   paused: (pct: string) => `已暂停 ${pct}`,
   installingQueued: "等待安装",
@@ -110,7 +114,7 @@ export const LOCK_REASON = {
     cloning: "正在复制此实例，完成后才能导出",
     broken: "实例文件不完整，修复后才能导出",
     savesInGame: "游戏运行时存档随时写入，游戏退出后才能打包存档",
-    savesBackingUp: "正在备份或恢复存档，完成后才能打包存档",
+    savesBackingUp: "正在处理存档，完成后才能打包存档",
   },
   /** 移到别的游戏目录：活动与基底的锁走 lockReason，这里是它管不到的两种。 */
   move: {
@@ -306,7 +310,7 @@ export const OVERVIEW_COPY = {
     legacy: "1.20 之前的版本无法直接进入存档",
     moving: "实例正在移动到其他游戏目录，完成后才能启动",
     cloning: "正在复制此实例，完成后才能启动",
-    backingUp: "正在备份或恢复存档，完成后才能启动",
+    backingUp: "正在处理存档，完成后才能启动",
     launching: "正在启动此实例",
     running: "游戏正在运行",
   },
@@ -348,6 +352,8 @@ export const OVERVIEW_COPY = {
   modsCount: (total: number) => `共 ${total} 个`,
   manage: "管理",
   vanillaPeek: "原版实例不加载 Mod。如需安装 Sodium、JEI 等 Mod，请为此实例安装加载器。",
+  /** 只装着 OptiFine 或 LiteLoader 的实例：装不了别的加载器。 */
+  externalPeek: (loader: string) => `此实例已安装 ${loader}，无法再安装其他加载器。如需安装 Sodium、JEI 等 Mod，请新建带加载器的实例。`,
   newInstance: "新建实例",
   noModsPeek: "尚未安装任何 Mod。",
   findMods: "去发现查找 Mod",
@@ -385,7 +391,8 @@ export const WORLD_BLOCKER_LABEL = {
   moving: "移动到其他游戏目录",
   cloning: "复制",
   upgrading: "升级游戏版本",
-  backing_up: "备份或恢复存档",
+  /** 后端以 backing_up 占着存档或前端排着存档任务：备份、导出、恢复、导入、复制存档与切换隔离都算，分不清是哪一种。 */
+  backing_up: "处理存档",
   /** 只挡恢复：导出整合包勾了存档时要读整份存档。 */
   exporting: "导出整合包",
 } as const;
@@ -402,7 +409,7 @@ export const WORLD_BACKUP_COPY = {
   runningBackupNoAuto: "游戏退出后才能备份",
   runningRestore: "游戏退出后才能恢复",
   blocked: (instance: string, activity: string) => `「${instance}」正在${activity}，完成后请重试`,
-  worldBusy: "此存档正在备份或恢复",
+  worldBusy: "正在处理此存档",
 
   exportDialogTitle: (world: string) => `导出「${world}」`,
   /** Windows 的类型下拉原样显示过滤名，不会自己补扩展名，所以写进名字里。 */
@@ -423,8 +430,8 @@ export const WORLD_BACKUP_COPY = {
   remove: "删除",
   removeLabel: (moment: string) => `删除 ${moment} 的备份`,
   autoOnNote: (keep: number) => `游戏退出后将自动备份游玩过的存档。每个存档保留 ${keep} 份自动备份。`,
-  autoOffNote: "自动备份已关闭，可在设置 · 游戏中开启。",
-  autoSkippedNote: `「游戏启动后」已选择「关闭${APP_NAME}」，游戏退出时将不会自动备份存档。可在设置 · 常规中更改。`,
+  autoOffNote: "自动备份已关闭，可在「设置 · 游戏」中开启。",
+  autoSkippedNote: `「游戏启动后」已选择「关闭${APP_NAME}」，游戏退出时将不会自动备份存档。可在「设置 · 常规」中更改。`,
   goSettings: "去设置",
   openFolder: "打开备份文件夹",
   /** 一份备份都还没写过时备份目录还不存在，文件管理器打不开它。 */

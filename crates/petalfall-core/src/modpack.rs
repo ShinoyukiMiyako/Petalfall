@@ -114,11 +114,11 @@ pub struct ModpackPreview {
     pub author: Option<String>,
     pub minecraft: String,
     pub loader: Option<PackLoader>,
-    /// 要下载的远程文件数。
+    /// 导入要下载的远程文件数，与 `remote_bytes` 同一批文件：落点被覆盖层盖住的不算。
     pub remote_files: usize,
     /// 导入后落进 `mods/` 的 Mod 数，与平台摘要同一口径（见 `count_pack_mods`）。
     pub mod_files: usize,
-    /// 远程文件总字节数；平台没给齐每个文件的大小时为 `None`。
+    /// 导入要下载的远程文件总字节数，落点被覆盖层盖住的不算；平台没给齐每个文件的大小时为 `None`。
     pub remote_bytes: Option<u64>,
     /// 包内自带的覆盖文件数。
     pub override_files: usize,
@@ -1671,7 +1671,7 @@ impl Petalfall {
         match remote {
             RemoteFiles::Modrinth(files) => {
                 let scope = self.curseforge_cdn_scope();
-                let credential = modrinth_cdn_credential(files, &scope, || {
+                let credential = modrinth_cdn_credential(files, covered, &scope, || {
                     self.curseforge_credential(&self.curseforge_client()?)
                 })?;
                 let mut plan = RemotePlan::default();
@@ -1782,7 +1782,7 @@ impl Petalfall {
         Ok(plan)
     }
 
-    /// 远程文件的落点与总字节数。Modrinth 清单自带；CurseForge 要多问两个批量接口，没配 API key 时
+    /// 远程文件的落点与大小。Modrinth 清单自带；CurseForge 要多问两个批量接口，没配 API key 时
     /// 与导入一样报 key 缺失（该源被禁用），没有远程文件时不问。`probe` 决定要不要逐个探出受限文件；探的时候
     /// 按设置 `download_restricted_curseforge_files` 决定要不要再拼 CDN 地址探测，与导入同一口径（落点被
     /// 覆盖层盖住的文件除外，见 [`curseforge_remote_facts`]）。
@@ -1798,16 +1798,15 @@ impl Petalfall {
                     .map(|f| RemoteEntry {
                         destination: f.path.as_str().to_owned(),
                         optional: f.optional,
+                        size: Some(f.size),
                         project_id: None,
                         file_id: None,
                         blocked: None,
                     })
                     .collect(),
-                bytes: Some(files.iter().map(|f| f.size).sum()),
             }),
             RemoteFiles::CurseForge(refs) if refs.is_empty() => Ok(RemoteFacts {
                 entries: Vec::new(),
-                bytes: Some(0),
             }),
             RemoteFiles::CurseForge(refs) => {
                 curseforge_remote_facts(
@@ -1884,11 +1883,19 @@ fn on_cdn(scope: &CredentialScope, url: &str) -> bool {
 ///
 /// 没配 key 时，每个文件都还有别的地址可换就只记日志（CDN 那个地址下不成时换下一个）；有文件只能从 CDN
 /// 下载就在这里报错，不先装几百 MB 游戏再告诉用户装不完。key 配了但不合法是用户要改的错，不在此列。
+///
+/// 落点在 `covered`（见 [`override_landings`]）里的文件导入时不下载，不参与判定：被盖住的文件只有 CDN 地址时
+/// 也不要 key。
 fn modrinth_cdn_credential(
     files: &[ModrinthFile],
+    covered: &HashSet<String>,
     scope: &CredentialScope,
     resolve: impl FnOnce() -> Result<DownloadCredential>,
 ) -> Result<Option<DownloadCredential>> {
+    let files: Vec<&ModrinthFile> = files
+        .iter()
+        .filter(|file| !covered.contains(&file.path.as_str().to_lowercase()))
+        .collect();
     let has_cdn_url = files
         .iter()
         .any(|file| file.urls.iter().any(|url| on_cdn(scope, url)));
@@ -2024,19 +2031,39 @@ pub(crate) enum BlockedProbe {
     Skip,
 }
 
-/// 清单里的远程文件导入后落在哪、一共多大：平台摘要与本地预览据此数 Mod、报下载量。
+/// 清单里的远程文件导入后落在哪、各多大：平台摘要与本地预览据此数 Mod、报下载量。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RemoteFacts {
     /// 清单顺序的每个远程文件。
     pub(crate) entries: Vec<RemoteEntry>,
-    /// 总字节数；平台没给齐每个文件的大小时为 `None`，不拿缺了几项的和冒充总量。
-    pub(crate) bytes: Option<u64>,
 }
 
 impl RemoteFacts {
     /// 相对实例目录的落点，正斜杠分隔。
     pub(crate) fn destinations(&self) -> impl Iterator<Item = &str> {
         self.entries.iter().map(|entry| entry.destination.as_str())
+    }
+
+    /// 导入要下载的总字节数，只算 [`Self::downloaded`] 里的文件；这些文件平台没给齐大小时为 `None`，不拿缺了
+    /// 几项的和冒充总量。
+    pub(crate) fn download_bytes(&self, covered: &HashSet<String>) -> Option<u64> {
+        self.downloaded(covered).map(|entry| entry.size).sum()
+    }
+
+    /// 导入要下载的文件数，与 [`Self::download_bytes`] 同一批文件，预览与摘要报的文件数和下载量才对得上。
+    pub(crate) fn download_files(&self, covered: &HashSet<String>) -> usize {
+        self.downloaded(covered).count()
+    }
+
+    /// 导入时要下载的远程文件：落点在 `covered`（覆盖文件的落点，已转小写，见 [`override_landings`]）里的导入时
+    /// 不下载，不在其中。
+    fn downloaded<'a>(
+        &'a self,
+        covered: &'a HashSet<String>,
+    ) -> impl Iterator<Item = &'a RemoteEntry> {
+        self.entries
+            .iter()
+            .filter(|entry| !covered.contains(&entry.destination.to_lowercase()))
     }
 }
 
@@ -2046,6 +2073,8 @@ pub(crate) struct RemoteEntry {
     /// 相对实例目录的落点，正斜杠分隔。
     pub(crate) destination: String,
     pub(crate) optional: bool,
+    /// 字节数；CurseForge 平台没给这个文件的大小时为 `None`。
+    pub(crate) size: Option<u64>,
     /// CurseForge 的工程与文件 id；Modrinth 文件为 `None`。
     pub(crate) project_id: Option<u32>,
     pub(crate) file_id: Option<u32>,
@@ -2067,7 +2096,6 @@ pub(crate) async fn curseforge_remote_facts(
 ) -> Result<RemoteFacts> {
     let index = CurseForgeIndex::fetch(client, refs).await?;
     let mut entries = Vec::with_capacity(refs.len());
-    let mut bytes = Some(0u64);
     // 逐个串行地问就够了：要问的只有作者禁止第三方分发的那几个文件，每个多一次端点请求、设置开着时
     // 再多一次 HEAD，并发省不下多少时间。
     for reference in refs {
@@ -2099,20 +2127,18 @@ pub(crate) async fn curseforge_remote_facts(
         entries.push(RemoteEntry {
             destination: join_landing(sub, &file.file_name),
             optional: false,
+            size: file.file_length,
             project_id: Some(reference.project_id),
             file_id: Some(reference.file_id),
             blocked,
         });
-        bytes = bytes
-            .zip(file.file_length)
-            .map(|(sum, length)| sum + length);
     }
-    Ok(RemoteFacts { entries, bytes })
+    Ok(RemoteFacts { entries })
 }
 
 /// 覆盖文件的落点，已转小写，与 Windows 上落盘的结果一致。覆盖文件在下载之后解出，落点相同的远程文件
-/// 反正会被盖掉，导入时不下载，受限的那些也不必让用户手动下载。
-fn override_landings(archive: &PackArchive) -> HashSet<String> {
+/// 反正会被盖掉，导入时不下载，受限的那些也不必让用户手动下载，也不算进预览与摘要报的下载量。
+pub(crate) fn override_landings(archive: &PackArchive) -> HashSet<String> {
     archive
         .overrides
         .iter()
@@ -2290,6 +2316,7 @@ fn preview_of(
 ) -> ModpackPreview {
     let manifest = &archive.manifest;
     let (mods, optional_extras) = pack_entries(archive, &remote, claimed);
+    let covered = override_landings(archive);
     ModpackPreview {
         format: manifest.format,
         name: manifest.name.clone(),
@@ -2298,12 +2325,12 @@ fn preview_of(
         author: manifest.author.clone(),
         minecraft: manifest.minecraft.clone(),
         loader: manifest.loader.clone(),
-        remote_files: manifest.remote.len(),
+        remote_files: remote.download_files(&covered),
         mod_files: count_pack_mods(
             remote.destinations(),
             archive.overrides.iter().map(|entry| entry.path.as_str()),
         ),
-        remote_bytes: remote.bytes,
+        remote_bytes: remote.download_bytes(&covered),
         override_files: archive.overrides.len(),
         override_bytes: archive.overrides_bytes,
         mods,
@@ -4653,14 +4680,24 @@ pub(crate) mod tests {
         let source = platform_source("pv9");
         let none = ImportSelection::default();
         let import = petalfall.install_modpack(&source, Some("中途取消"), &none, "task-mid", None);
-        let cancel = async {
+        tokio::pin!(import);
+        let requested = async {
             while requests_to(&server, "/files/pv9.mrpack").await == 0 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            token.cancel();
         };
 
-        let (result, ()) = tokio::join!(import, cancel);
+        // 等包本体的请求到了再取消。导入先结束时取消已落不到下载途中，带着导入的结果报失败，不再一直等请求。
+        let result = tokio::select! {
+            result = &mut import => panic!(
+                "导入在取消之前就结束了，包本体收到 {} 次请求：{result:?}",
+                requests_to(&server, "/files/pv9.mrpack").await
+            ),
+            () = requested => {
+                token.cancel();
+                import.await
+            }
+        };
 
         let err = result.unwrap_err();
         assert!(err.is_cancelled(), "{err:?}");
@@ -5673,21 +5710,23 @@ pub(crate) mod tests {
         };
         let key = || Ok(DownloadCredential::curseforge("k").unwrap());
 
+        let none = HashSet::new();
+
         let no_cdn = [file(&[MODRINTH])];
         assert!(
-            modrinth_cdn_credential(&no_cdn, &scope, || panic!("不该要 key"))
+            modrinth_cdn_credential(&no_cdn, &none, &scope, || panic!("不该要 key"))
                 .unwrap()
                 .is_none()
         );
 
         let cdn_only = [file(&[MODRINTH]), file(&[CDN])];
         assert!(
-            modrinth_cdn_credential(&cdn_only, &scope, key)
+            modrinth_cdn_credential(&cdn_only, &none, &scope, key)
                 .unwrap()
                 .is_some()
         );
         assert!(matches!(
-            modrinth_cdn_credential(&cdn_only, &scope, missing),
+            modrinth_cdn_credential(&cdn_only, &none, &scope, missing),
             Err(CoreError::ModPlatform(
                 petalfall_modplatform::Error::CurseForgeKeyMissing
             ))
@@ -5695,7 +5734,19 @@ pub(crate) mod tests {
 
         let with_fallback = [file(&[CDN, MODRINTH]), file(&[MODRINTH])];
         assert!(
-            modrinth_cdn_credential(&with_fallback, &scope, missing)
+            modrinth_cdn_credential(&with_fallback, &none, &scope, missing)
+                .unwrap()
+                .is_none()
+        );
+
+        // 只有 CDN 地址的文件落点被覆盖层盖住（不分大小写）时不下载，不为它要 key。
+        let covered_cdn = [
+            modrinth_file("mods/Covered.jar", &[CDN.to_owned()], b"x"),
+            file(&[MODRINTH]),
+        ];
+        let covered = HashSet::from(["mods/covered.jar".to_owned()]);
+        assert!(
+            modrinth_cdn_credential(&covered_cdn, &covered, &scope, || panic!("不该要 key"))
                 .unwrap()
                 .is_none()
         );
@@ -5707,7 +5758,7 @@ pub(crate) mod tests {
             ))
         };
         assert!(matches!(
-            modrinth_cdn_credential(&with_fallback, &scope, malformed),
+            modrinth_cdn_credential(&with_fallback, &none, &scope, malformed),
             Err(CoreError::Download(
                 petalfall_download::Error::InvalidCredential { .. }
             ))
@@ -5978,7 +6029,10 @@ pub(crate) mod tests {
                 "mods/sodium-extra.jar"
             ]
         );
-        assert_eq!(facts.bytes, Some(10_000_000 + u64::from(u32::MAX) + 1));
+        assert_eq!(
+            facts.download_bytes(&HashSet::new()),
+            Some(10_000_000 + u64::from(u32::MAX) + 1)
+        );
         server.verify().await;
         server.reset().await;
 
@@ -6004,7 +6058,16 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(facts.entries.len(), 2);
-        assert_eq!(facts.bytes, None, "缺一个文件的大小就不报总量");
+        assert_eq!(
+            facts.download_bytes(&HashSet::new()),
+            None,
+            "缺一个文件的大小就不报总量"
+        );
+        assert_eq!(
+            facts.download_bytes(&HashSet::from(["resourcepacks/faithful.zip".to_owned()])),
+            Some(1_000_000),
+            "缺大小的那个被覆盖层盖住、不用下载时照样报总量"
+        );
 
         let err = curseforge_remote_facts(&client, &refs, BlockedProbe::Skip, false)
             .await
@@ -6013,6 +6076,36 @@ pub(crate) mod tests {
             matches!(&err, CoreError::ModVersionNotFound { version_id, .. } if version_id == "33"),
             "{err:?}"
         );
+    }
+
+    /// 下载量与文件数只算导入要下载的：落点被覆盖层盖住（不分大小写）的不算，没给大小的被盖住了也不让总量
+    /// 变成未知。
+    #[test]
+    fn download_bytes_leave_out_files_covered_by_overrides() {
+        let entry = |destination: &str, size: Option<u64>| RemoteEntry {
+            destination: destination.to_owned(),
+            optional: false,
+            size,
+            project_id: None,
+            file_id: None,
+            blocked: None,
+        };
+        let facts = RemoteFacts {
+            entries: vec![
+                entry("mods/Kept.jar", Some(10)),
+                entry("mods/Covered.jar", Some(1_000)),
+                entry("config/unsized.json", None),
+            ],
+        };
+
+        assert_eq!(facts.download_bytes(&HashSet::new()), None);
+        assert_eq!(facts.download_files(&HashSet::new()), 3);
+        let covered = HashSet::from([
+            "mods/covered.jar".to_owned(),
+            "config/unsized.json".to_owned(),
+        ]);
+        assert_eq!(facts.download_bytes(&covered), Some(10));
+        assert_eq!(facts.download_files(&covered), 1, "只剩 mods/Kept.jar");
     }
 
     #[test]
@@ -6092,7 +6185,7 @@ pub(crate) mod tests {
     }
 
     /// 本地 .mrpack 预览：Mod 数是清单里落进 mods/ 的远程文件加上两层覆盖里的 .jar，同一落点只算一次；
-    /// 下载量是清单里的大小之和，整个预览不发任何请求。
+    /// 下载量是清单里的大小之和，被覆盖层盖住、导入时不下载的不算，整个预览不发任何请求。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn local_modrinth_preview_counts_remote_mods_and_override_jars() {
         let server = MockServer::start().await;
@@ -6128,9 +6221,16 @@ pub(crate) mod tests {
 
         let preview = petalfall.preview_modpack_file(&pack).await.unwrap();
         assert_eq!(preview.format, PackFormat::Modrinth);
-        assert_eq!(preview.remote_files, 3);
+        assert_eq!(
+            preview.remote_files, 2,
+            "清单 3 个文件，sodium.jar 被覆盖层盖住，不下载"
+        );
         assert_eq!(preview.mod_files, 4, "sodium、lithium、extra、zoom");
-        assert_eq!(preview.remote_bytes, Some(10_600_000));
+        assert_eq!(
+            preview.remote_bytes,
+            Some(9_600_000),
+            "sodium.jar 被覆盖层盖住，不下载"
+        );
         assert_eq!(preview.override_files, 6, "两层里的 extra.jar 只留一份");
         assert_eq!(
             preview
@@ -6183,7 +6283,8 @@ pub(crate) mod tests {
     }
 
     /// 本地 CurseForge 包：没有远程文件时不问平台（也就不需要 API key），Mod 数只来自覆盖层；有远程文件时
-    /// 按批量接口回的工程大类认，与覆盖层同名的 .jar 只算一次，下载量是平台给的大小之和。
+    /// 按批量接口回的工程大类认，与覆盖层同名的 .jar 只算一次，下载量是平台给的大小之和，被覆盖层盖住、
+    /// 导入时不下载的不算。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn local_curseforge_preview_counts_mods_by_class_and_override_jars() {
         let server = MockServer::start().await;
@@ -6251,12 +6352,19 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let preview = preview_of(&archive, remote, &HashSet::new(), Vec::new());
-        assert_eq!(preview.remote_files, 3);
+        assert_eq!(
+            preview.remote_files, 2,
+            "清单 3 个文件，被覆盖层盖住的 create 不下载"
+        );
         assert_eq!(
             preview.mod_files, 3,
             "create 与 jei 是 Mod、材质包不是；覆盖层的 create 盖掉下载的那份，再加 kubejs-extra"
         );
-        assert_eq!(preview.remote_bytes, Some(30), "每个文件 10 字节");
+        assert_eq!(
+            preview.remote_bytes,
+            Some(20),
+            "每个文件 10 字节，被覆盖层盖住的 create 不下载"
+        );
         assert_eq!(preview.override_files, 4);
         assert_eq!(
             preview

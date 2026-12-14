@@ -36,5 +36,5 @@ it("关闭确认：一局不写局数，全是下载才说下载，几句直接�
 });
 
 it("切不到目录的原因：先说进行中的游戏与下载", () => {
-  expect([gameDirSwitchReason(true, false), gameDirSwitchReason(false, false), gameDirSwitchReason(false, true)]).toEqual(["有遊戲或下載正在進行，結束後才能切換", "無法存取此位置，不能切換", undefined]);
+  expect([gameDirSwitchReason(true, false), gameDirSwitchReason(false, false), gameDirSwitchReason(false, true)]).toEqual(["有遊戲正在執行，或有任務正在使用目前的遊戲目錄，結束後才能切換", "無法存取此位置，不能切換", undefined]);
 });

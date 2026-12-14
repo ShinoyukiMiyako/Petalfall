@@ -5,11 +5,13 @@
 //   __sk.resetMockData()     纯浏览器里把模拟后端恢复到种子数据、清掉存下的状态并刷新页面
 //   __sk.mockLatency(400)    纯浏览器里给模拟后端的每条命令加 400ms 延迟并刷新页面，用来看数据晚到时界面跳不跳；传 0 关掉
 //   __sk.modpackFault({ kind: "interrupt" })  纯浏览器里给模拟后端的整合包就地更新注入故障，看界面在每种失败下有没有出路；传 null 清掉
+//   __sk.gameSettings("1.21", { serversUnreadable: true })  纯浏览器里设定模拟实例有没有游戏设置、服务器列表能不能读，看「应用游戏设置」的各种样子；传 null 回到默认
 // 这些检查都是近似测量，口径写在各函数的注释里；它们不进生产构建。
 
 import { parseComputedColor, resolveColorToken, sameColor, type Rgba } from "../art/petals/color";
 import { currentPetalStats, type PetalStats } from "../art/petals/engine";
 import { inTauri } from "../ipc/bridge";
+import type { MockGameSettingsFacts } from "../ipc/mock/handlers/game-settings";
 import type { MockModpackFault } from "../ipc/mock/handlers/modpack-sync";
 
 export interface Box {
@@ -347,6 +349,11 @@ export interface SkDiagnostics {
    * 正好用来看「重开落樱之后」的界面。Tauri 窗口里直接报错。
    */
   modpackFault(fault: MockModpackFault | null): Promise<void>;
+  /**
+   * 设定模拟实例工作目录里的游戏设置：有没有写出设置、服务器列表能不能读，没给的一项保持原样（null 为回到默认），
+   * 下次打开「应用游戏设置」起生效。只在内存里、不刷新页面。Tauri 窗口里直接报错。
+   */
+  gameSettings(id: string, facts: Partial<MockGameSettingsFacts> | null): Promise<void>;
 }
 
 declare global {
@@ -390,6 +397,11 @@ export function installDevDiagnostics(target: Window = window): SkDiagnostics {
       if (inTauri()) throw new Error("Tauri 窗口里走的是真实后端，没有模拟故障可注入");
       const sync = await import("../ipc/mock/handlers/modpack-sync");
       sync.setMockModpackFault(fault);
+    },
+    gameSettings: async (id, facts) => {
+      if (inTauri()) throw new Error("Tauri 窗口里走的是真实后端，没有模拟的游戏设置可改");
+      const settings = await import("../ipc/mock/handlers/game-settings");
+      settings.setMockGameSettingsFacts(id, facts);
     },
   };
   target.__sk = api;

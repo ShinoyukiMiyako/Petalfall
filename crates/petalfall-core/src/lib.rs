@@ -155,7 +155,8 @@ pub use data_packs::DataPackUpdate;
 pub use deps::{InstallPlan, OptionalDependency, PlannedItem, SkipNote};
 pub use diag_bundle::{DiagnosticBundleOutcome, DiagnosticBundleRequest, HostFacts};
 pub use disk_usage::{
-    CleanupOutcome, DiskUsage, InstanceUsage, UnresolvedReason, UnresolvedVersion, UnusedFiles,
+    CleanupOutcome, DiskUsage, InstanceUsage, UnresolvedKind, UnresolvedReason, UnresolvedVersion,
+    UnusedFiles,
 };
 pub use error::{
     CoreError, GameDirProblem, JavaPathProblem, OfflineFallbackRefusal, Result, SkinChangeRefusal,
@@ -234,7 +235,7 @@ pub use pack_sync::{
     PlanChoices, PlannedUpdate, SyncError, SyncOutcome, SyncStatus, UpdateRequest, UpdateTarget,
     VersionChoice,
 };
-pub use packs::{LocalPackOutcome, LocalPackRefusal, PackOrigin, pack_folder};
+pub use packs::{LocalPackOutcome, LocalPackRefusal, PackOrigin, PackUpdates, pack_folder};
 pub use playtime::{InstanceMinutes, PlayDay, PlayRange, PlayStats, PlaySummary};
 pub use reattach::{RecordAccount, RecordFile, RecordSlot, RunningRecord, ScannedRecord};
 pub use resources::is_safe_file_name;
@@ -256,7 +257,7 @@ pub use starter::{
 };
 pub use template::{TEMPLATE_FILES, TemplateFile, TemplateInfo, TemplateOutcome, TemplateSkip};
 pub use ui_shape::{MAX_RECENT_CARDS, UiShape, UiShapePatch};
-pub use updates::{ModChangelog, UpdateCandidate};
+pub use updates::{ModChangelog, ModUpdates, UpdateCandidate};
 pub use upgrade_record::{
     RecordedBackup, RevertOutcome, SnapshotItem, UpgradeRecord, UpgradeStage,
 };

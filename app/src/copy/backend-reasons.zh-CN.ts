@@ -99,6 +99,8 @@ export const FOREIGN_UNSUPPORTED_COPY = {
   no_instance_folder: "实例文件夹不存在",
   version_file_name: ({ name }: { name: string }) => `实例文件夹中的 ${name} 与新实例的版本文件同名。请使用其他实例名称`,
   game_directory: "此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示",
+  current_game_directory: `此文件夹已是${APP_NAME}的当前游戏目录，其中的版本已显示在实例库中`,
+  added_game_directory: `此文件夹已是${APP_NAME}的游戏目录。请在「游戏目录」中切换到此文件夹，其中的版本将直接作为实例显示`,
 };
 
 /** 读取、导入其他启动器的实例报错时的整句。简体中文界面直接用后端原文（与这里逐字相同），这两条是译表的底本。 */

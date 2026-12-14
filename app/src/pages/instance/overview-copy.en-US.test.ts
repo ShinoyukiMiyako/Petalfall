@@ -34,7 +34,7 @@ describe("有新版本的 Mod 提示", () => {
 describe("存档操作的禁用原因", () => {
   it("写明实例在忙什么；游戏开着时说退出后才能做", () => {
     expect(worldLockReasons({ ...IDLE, activity: "renaming" }).backup).toBe("“Sakura” is being renamed. Try again when it finishes");
-    expect(worldLockReasons({ ...IDLE, worldTask: true }).restore).toBe("“Sakura” is backing up or restoring a world. Try again when it finishes");
+    expect(worldLockReasons({ ...IDLE, worldTask: true }).restore).toBe("“Sakura” is processing worlds. Try again when it finishes");
     expect(worldLockReasons({ ...IDLE, savesExport: true })).toEqual({ backup: undefined, restore: "“Sakura” is being exported as a modpack. Try again when it finishes" });
     expect(worldLockReasons({ ...IDLE, sessionActive: true })).toEqual({
       backup: "Can't back up until the game exits. A backup will be made automatically when it does",

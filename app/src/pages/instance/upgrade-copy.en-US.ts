@@ -59,6 +59,7 @@ export const UPGRADE_COPY = {
   },
   unverified: "Unverified",
   unverifiedHint: "Versions marked “Unverified” aren't listed on the platform as supporting the target game version and loader.",
+  optifineMeta: (mcVersion) => `Install OptiFine for ${mcVersion} separately`,
   disabledTag: "Disabled",
   versionChange: (from, to) => (from === null ? `Update to ${to}` : `${from} → ${to}`),
   choice: { update: "Update", disable: "Disable", keep: "Keep" },

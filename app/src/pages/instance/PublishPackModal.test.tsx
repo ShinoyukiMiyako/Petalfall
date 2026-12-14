@@ -202,7 +202,7 @@ beforeEach(() => {
     fullscreen: false,
   }));
   ipc.overrides.set("list_mods", () => []);
-  ipc.overrides.set("check_updates", () => []);
+  ipc.overrides.set("check_updates", () => ({ checked: [], candidates: [] }));
   ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [] }));
   ipc.overrides.set("memory_advice", () => ({
     total_mb: 16384,

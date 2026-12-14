@@ -199,9 +199,9 @@ export const handlers: MockHandlers = {
       throw new IpcError("invalid_argument", `缩略图地址不合法：${raw}：${String(e)}`);
     }
     if ((url.protocol === "https:" || url.protocol === "http:") && THUMB_HOSTS.includes(url.hostname)) return sha1Hex(raw);
-    if (url.protocol !== "https:") throw new IpcError("invalid_argument", `不下载介绍配图 ${raw}`, { url: raw, causes: [`${raw} 的协议不被允许`] });
-    if (url.username !== "" || url.password !== "") throw new IpcError("invalid_argument", `不下载介绍配图 ${raw}`, { url: raw, causes: [`${raw} 带有用户凭据`] });
-    if (isLanLiteral(url.hostname)) throw new IpcError("invalid_argument", `不下载介绍配图 ${raw}`, { url: raw, causes: [`${url.hostname} 是局域网地址`] });
+    if (url.protocol !== "https:") throw new IpcError("invalid_argument", `不下载配图 ${raw}`, { url: raw, causes: [`${raw} 的协议不被允许`] });
+    if (url.username !== "" || url.password !== "") throw new IpcError("invalid_argument", `不下载配图 ${raw}`, { url: raw, causes: [`${raw} 带有用户凭据`] });
+    if (isLanLiteral(url.hostname)) throw new IpcError("invalid_argument", `不下载配图 ${raw}`, { url: raw, causes: [`${url.hostname} 是局域网地址`] });
     return sha1Hex(raw);
   },
 };

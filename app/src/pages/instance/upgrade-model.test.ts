@@ -55,7 +55,7 @@ function source(projectId: string, versionNumber: string | null): ModSource {
 }
 
 function item(fileName: string, migration: ModMigrationDto, enabled = true): ModMigrationItemDto {
-  return { file_name: fileName, enabled, title: fileName, source: migration.kind === "unidentified" ? null : source(fileName, "1.0"), migration };
+  return { file_name: fileName, enabled, title: fileName, source: migration.kind === "unidentified" ? null : source(fileName, "1.0"), optifine: false, migration };
 }
 
 const MIGRATE = item("sodium.jar", { kind: "migrate", to: versionInfo("sodium-new", "0.6.0"), unverified: false });
@@ -73,8 +73,8 @@ function clonePreview(over: Partial<ClonePreviewDto> = {}): ClonePreviewDto {
 function preview(over: Partial<UpgradePreviewDto> = {}): UpgradePreviewDto {
   return {
     id: "生存",
-    current: { mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.10" },
-    target: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.14" },
+    current: { mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
+    target: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.14", optifine: null },
     isolated: true,
     worlds: ["主世界"],
     saves_bytes: 1024,
@@ -166,7 +166,7 @@ describe("升级计划", () => {
   });
 
   it("原版目标：加载器与加载器版本照预检写 null", () => {
-    const plan = planFromChoices(preview({ target: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [] }), new Map(), null, null);
+    const plan = planFromChoices(preview({ target: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, mods: [] }), new Map(), null, null);
     expect(plan.target).toEqual({ mc_version: "1.21.1", loader: null, loader_version: null });
   });
 

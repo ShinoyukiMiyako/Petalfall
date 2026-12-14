@@ -63,7 +63,7 @@ export const MODPACK_CARD_COPY = {
     update: "The modpack update didn't finish",
     rollback: "The modpack rollback didn't finish",
     adopt: "Switching to the modpack's config files didn't finish",
-    unknown: "The modpack update didn't finish",
+    unknown: "The modpack operation didn't finish",
   },
   unfinishedBody: (from: string, to: string) => `It was interrupted (${from} → ${to}). Continue it, or revert to the version before the interruption.`,
   unfinishedAdoptBody: "Switching to the modpack's config files was interrupted. Continue it, or revert to the version before the interruption.",

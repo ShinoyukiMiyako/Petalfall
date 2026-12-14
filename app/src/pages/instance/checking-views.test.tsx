@@ -11,7 +11,7 @@ import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider } from "../../state/launcher";
-import type { CrashReportDto, InstanceContentDto } from "../../state/queries/instance";
+import type { CrashReportDto, InstanceContentDto, ModUpdatesDto } from "../../state/queries/instance";
 import type { ResourceResult } from "../../state/resource";
 import { render, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
@@ -210,7 +210,7 @@ describe("实例详情页：启动前检查视图", () => {
     const cancelCheck = vi.fn();
     mockLaunch.current = makeEntry({ skipCheck, cancelCheck });
     const noCrash: ResourceResult<CrashReportDto | null> = { status: "ready", data: null, error: null, refreshing: false, reload: vi.fn(), refresh: vi.fn() };
-    const noUpdates: ResourceResult<never[]> = { status: "ready", data: [], error: null, refreshing: false, reload: vi.fn(), refresh: vi.fn() };
+    const noUpdates: ResourceResult<ModUpdatesDto> = { status: "ready", data: { checked: [], candidates: [] }, error: null, refreshing: false, reload: vi.fn(), refresh: vi.fn() };
 
     const rendered = render(
       <Providers>

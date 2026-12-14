@@ -970,6 +970,7 @@ mod tests {
                     version: "0.16.0".into(),
                 }),
                 recommended_ram_mb: None,
+                source_format: None,
                 remote_files: 0,
                 override_files: 0,
                 files,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoJavaDesc, HIDDEN_VERSIONS_COPY, ISOLATION_OPTIONS, JAVA_COPY } from "./copy";
+import { autoJavaDesc, DISK_USAGE_COPY, HIDDEN_VERSIONS_COPY, ISOLATION_OPTIONS, JAVA_COPY } from "./copy";
 import { joinMajors } from "./java-model";
 
 const GB = 1024 ** 3;
@@ -26,6 +26,19 @@ describe("英文界面的 Java 与依赖版本文案", () => {
     expect(HIDDEN_VERSIONS_COPY.summaryWithUnused(5, 3 * GB, 2, GB)).toBe("5 versions, 3.0 GB in total, including 2 that no instance uses (1.0 GB)");
     expect(HIDDEN_VERSIONS_COPY.confirmLabel(1)).toBe("Clean up 1 version");
     expect(HIDDEN_VERSIONS_COPY.confirmLabel(2)).toBe("Clean up 2 versions");
+  });
+
+  it("挡住清理的版本按种类写明去处", () => {
+    expect(DISK_USAGE_COPY.unresolvedLine({ id: "Survival", reason: "missing_parent", kind: "instance" })).toBe("“Survival”: an inherited version is missing. Repair or delete this instance in the Library");
+    expect(DISK_USAGE_COPY.unresolvedLine({ id: "neoforge-21.1.1", reason: "missing_parent", kind: "base_version" })).toBe(
+      "“neoforge-21.1.1”: an inherited version is missing. Clean up this version under “Base versions” first",
+    );
+    expect(DISK_USAGE_COPY.unresolvedLine({ id: "fabric-loader-0.16.10-1.20.1", reason: "missing_parent", kind: "base_version_in_use" })).toBe(
+      "“fabric-loader-0.16.10-1.20.1”: an inherited version is missing. Repair or delete the instances that inherit this version in the Library",
+    );
+    expect(DISK_USAGE_COPY.unresolvedLine({ id: "Shared", reason: "version_json", kind: "linked" })).toBe(
+      "“Shared”: the version JSON can't be read. This version is a directory junction in the versions folder and isn't shown in the Library. Repair or remove it in that folder",
+    );
   });
 
   it("隔离档位的取值与说明对得上", () => {

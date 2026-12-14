@@ -8,10 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { FOREIGN_ACTION_ERROR, INSTANCE_NAME_ERROR } from "../../copy/flows";
 import type { GameDirectoryDto } from "../../ipc/config";
+import { IpcError } from "../../ipc/errors";
+import { FOREIGN_INSTANCE_UNSUPPORTED, type ForeignInstanceUnsupportedDetail } from "../../ipc/foreign";
 import { APP_NAME } from "../../lib/app-info";
 import { OverlayRoot } from "../../shell/overlay";
 import { pickFolder } from "../../shell/platform";
-import { ShellProvider } from "../../shell/shell";
+import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { DEFAULT_UI_SHAPE, UiShapeProvider } from "../../state/ui-shape";
@@ -45,9 +47,11 @@ const OFFICIAL_ROOT = "C:\\Users\\player\\AppData\\Roaming\\.minecraft";
 
 let view: Rendered | undefined;
 let launcher: LauncherApi;
+let nav: NavApi;
 
 function Probe() {
   launcher = useLauncher();
+  nav = useNav();
   return null;
 }
 
@@ -186,6 +190,9 @@ describe("从其他启动器导入：选实例", () => {
     expect(instanceRow("科技生存").textContent).toBe("科技生存1.21.1 · NeoForge");
     const broken = live("li").find((li) => li.textContent !== null && li.textContent.startsWith("旧版整合包"));
     expect(broken?.textContent).toBe(`旧版整合包无法读取：无法解析 ${PRISM_ROOT}\\instances\\旧版整合包\\mmc-pack.json：只支持格式版本 1`);
+    const legacy = live("li").find((li) => li.textContent !== null && li.textContent.startsWith("怀旧服 1.8.9"));
+    // 导入不了的一行，标题已是实例名：原因只写不支持什么，不再重复「无法导入」与实例路径
+    expect(legacy?.textContent).toBe("怀旧服 1.8.9无法读取：不支持加载器 Legacy Fabric");
   });
 
   it("默认位置一个实例也没有时给出空状态，指向选择文件夹", async () => {
@@ -228,6 +235,69 @@ describe("从其他启动器导入：选实例", () => {
     const alert = live('[role="alert"]')[0];
     expect(alert.textContent).toBe(`${FOREIGN_ACTION_ERROR.scan}无法导入 D:\\Games\\empty：未识别出其他启动器的实例`);
     expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App", "官方启动器"]);
+  });
+
+  it("选择的文件夹是其他启动器的游戏目录：不报查找失败，提示去游戏目录；点按钮关闭弹窗、到设置的游戏分区", async () => {
+    const dir = "D:\\PCL2\\.minecraft";
+    ipc.overrides.set("scan_foreign_folder", () => {
+      const detail: ForeignInstanceUnsupportedDetail = { dir, reason: { kind: "game_directory" } };
+      throw new IpcError(FOREIGN_INSTANCE_UNSUPPORTED, `无法导入 ${dir}：此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示`, detail);
+    });
+    await mount();
+    await openDialog();
+    vi.mocked(pickFolder).mockResolvedValueOnce(dir);
+    click(button(IMPORT_LAUNCHER_COPY.pickFolder));
+    await flush();
+    await afterMotion();
+    expect(live('[role="alert"]')).toEqual([]);
+    const hint = live('[role="status"]')[0];
+    expect(hint.textContent).toBe(
+      `${IMPORT_LAUNCHER_COPY.gameDirTitle}请在「游戏目录」中切换到或添加 D:\\PCL2\\.minecraft，其中的版本将直接作为实例显示，无需导入。${IMPORT_LAUNCHER_COPY.goGameDir}`,
+    );
+    expect(text()).not.toContain(FOREIGN_ACTION_ERROR.scan);
+    expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App", "官方启动器"]);
+
+    click(button(IMPORT_LAUNCHER_COPY.goGameDir));
+    await flush();
+    await afterMotion();
+    expect(document.querySelector('[role="dialog"]:not([inert])')).toBeNull();
+    expect(nav.route).toEqual({ page: "settings", section: "game" });
+  });
+
+  it("选择的文件夹已是当前或已添加的游戏目录：当前的只说明版本已在实例库中、没有按钮；已添加的提示切换过去，按钮同样去游戏目录", async () => {
+    const current = "D:\\Games\\Launcher\\.minecraft";
+    const added = "D:\\HMCL\\.minecraft";
+    ipc.overrides.set("scan_foreign_folder", (args) => {
+      const dir = args.path as string;
+      const kind = dir === current ? "current_game_directory" : "added_game_directory";
+      const detail: ForeignInstanceUnsupportedDetail = { dir, reason: { kind } };
+      throw new IpcError(FOREIGN_INSTANCE_UNSUPPORTED, `无法导入 ${dir}`, detail);
+    });
+    await mount();
+    await openDialog();
+
+    vi.mocked(pickFolder).mockResolvedValueOnce(current);
+    click(button(IMPORT_LAUNCHER_COPY.pickFolder));
+    await flush();
+    await afterMotion();
+    expect(live('[role="alert"]')).toEqual([]);
+    expect(live('[role="status"]')[0].textContent).toBe(`此文件夹已是${APP_NAME}的当前游戏目录其中的版本已显示在实例库中，无需导入。`);
+    expect(live<HTMLButtonElement>("button").map((b) => b.textContent)).not.toContain(IMPORT_LAUNCHER_COPY.goGameDir);
+    expect(text()).not.toContain("其他启动器的游戏目录");
+    expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App", "官方启动器"]);
+
+    vi.mocked(pickFolder).mockResolvedValueOnce(added);
+    click(button(IMPORT_LAUNCHER_COPY.pickFolder));
+    await flush();
+    await afterMotion();
+    expect(live('[role="status"]')[0].textContent).toBe(
+      `此文件夹已是${APP_NAME}的游戏目录请在「游戏目录」中切换到 D:\\HMCL\\.minecraft，其中的版本将直接作为实例显示，无需导入。${IMPORT_LAUNCHER_COPY.goGameDir}`,
+    );
+    click(button(IMPORT_LAUNCHER_COPY.goGameDir));
+    await flush();
+    await afterMotion();
+    expect(document.querySelector('[role="dialog"]:not([inert])')).toBeNull();
+    expect(nav.route).toEqual({ page: "settings", section: "game" });
   });
 
   it("关闭弹窗重开后再次选择同一个文件夹会重新扫描，不复用上次的就绪缓存", async () => {
@@ -444,7 +514,7 @@ describe("从其他启动器导入：官方启动器", () => {
     expect(profileBox("fabric-loader-1.21.1").closest("li")?.textContent).toBe("fabric-loader-1.21.11.21.1 · Fabric · 默认游戏文件夹");
     expect(profileBox("生存服务器").closest("li")?.textContent).toBe("生存服务器1.20.1 · Forge · 生存服务器");
     const broken = live("li").find((li) => li.textContent !== null && li.textContent.startsWith("混合加载器"));
-    expect(broken?.textContent).toBe(`混合加载器无法读取：无法导入 ${OFFICIAL_ROOT}\\versions\\mixed：实例同时使用了多个加载器：Fabric、Quilt`);
+    expect(broken?.textContent).toBe("混合加载器无法读取：实例同时使用了多个加载器：Fabric、Quilt");
 
     expect(button(IMPORT_LAUNCHER_COPY.next).disabled).toBe(true);
     click(profileBox("生存服务器"));

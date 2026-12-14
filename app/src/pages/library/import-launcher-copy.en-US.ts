@@ -3,6 +3,7 @@
 import { FOREIGN_LAUNCHER_LABEL } from "../../copy/common";
 import { OFFICIAL_LAUNCHER_NAME as official } from "../../copy/common.en-US";
 import { formatBytes, formatCount, formatMemory } from "../../domain/format";
+import { APP_NAME_EN } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
 import type * as zh from "./import-launcher-copy.zh-CN";
 
@@ -15,6 +16,13 @@ export const IMPORT_LAUNCHER_COPY = {
   pickFailed: "Couldn't open the folder picker",
   readingFolder: (path: string) => `Reading ${path}…`,
   folderEmpty: "No instances in this folder",
+  gameDirTitle: "This folder is another launcher's game directory",
+  gameDirBody: (path: string) => `Switch to or add ${path} in “Game directory”, and its versions will appear as instances without importing.`,
+  currentGameDirTitle: `This folder is already ${APP_NAME_EN}'s current game directory`,
+  currentGameDirBody: "Its versions already appear in the Library, so there's nothing to import.",
+  addedGameDirTitle: `This folder is already one of ${APP_NAME_EN}'s game directories`,
+  addedGameDirBody: (path: string) => `Switch to ${path} in “Game directory”, and its versions will appear as instances without importing.`,
+  goGameDir: "Go to Game directory",
   scanningLabel: "Looking for instances from other launchers",
   retry: "Retry",
   emptyTitle: "No instances to import",
@@ -22,7 +30,7 @@ export const IMPORT_LAUNCHER_COPY = {
   instancesLabel: (launcher: string) => `Instances in ${launcher}`,
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "Some components skipped",
-  /** 原因自己就是完整的一句（Couldn't parse …），不再加前缀。 */
+  /** 原因自己就是完整的一句（Couldn't parse …；导入不了的只有原因那一段，如 The loader … isn't supported），不再加前缀。 */
   broken: (reason: string) => reason,
 
   profilesHint: "Select the installations to import. Each installation becomes a separate instance.",

@@ -855,7 +855,7 @@ describe("新建实例：版本与加载器的联动", () => {
       if (el === null) throw new Error("版本步没有搜索框");
       return el;
     };
-    expect(dialog().textContent).toContain("共 4 个版本");
+    expect(dialog().textContent).toContain("共 5 个版本");
     setInput(search(), "1.20");
     expect(radios().map((r) => r.textContent?.split("正式版")[0])).toEqual(["1.20.1"]);
     expect(dialog().textContent).toContain("共 1 个版本");
@@ -1129,7 +1129,7 @@ describe("新建实例：确认步的开局选项", () => {
     await toConfirm("关了沿用", "Fabric");
     const off = checkbox(s.template);
     expect([isChecked(off), isBlocked(off)]).toEqual([false, true]);
-    expect(dialog().textContent).toContain("新建实例时沿用默认设置已关闭。可在设置的「游戏」分区开启。");
+    expect(dialog().textContent).toContain("新建实例时沿用默认设置已关闭。可在「设置 · 游戏」中开启。");
     expect(dialog().textContent).not.toContain("取自「樱花生存」");
     click(button(CREATE_COPY.create));
     await flush();
@@ -1599,7 +1599,7 @@ describe("新建实例：占位与换态", () => {
     await mount();
     await fillName("离线");
     const count = dialog().querySelector('[class*="_filterCount_"]');
-    expect(count?.textContent).toBe("共 4 个版本");
+    expect(count?.textContent).toBe("共 5 个版本");
     expect(count?.hasAttribute("data-pending")).toBe(false);
     expect(live('[class*="_listNote_"]').map((el) => el.textContent)).toEqual([CREATE_COPY.version.stale(since, Date.now())]);
   });
@@ -1621,7 +1621,7 @@ describe("新建实例：占位与换态", () => {
     await fillName("筛选");
     expect(reflowed.has(versionList())).toBe(true);
     const kept = radios();
-    expect(kept).toHaveLength(4);
+    expect(kept).toHaveLength(5);
 
     click(button(CREATE_COPY.version.snapshots));
     const entered = radio("24w14a");
@@ -1637,7 +1637,7 @@ describe("新建实例：占位与换态", () => {
     // 搜索收窄：删掉的行直接离开，留下的行不重播入场，列表也不重新淡入
     calls.length = 0;
     setInput(versionSearch(), "1.2");
-    expect(radios().map((r) => r.textContent?.match(/^[\w.]+/)?.[0])).toEqual(["1.21.1", "1.20.1"]);
+    expect(radios().map((r) => r.textContent?.match(/^[\w.]+/)?.[0])).toEqual(["1.21.1", "1.21", "1.20.1"]);
     expect(versionList().style.opacity).toBe("");
     expect(calls).toEqual([]);
     await flush();
@@ -1655,16 +1655,18 @@ describe("新建实例：占位与换态", () => {
   it("一次进出超过 40 行算换了一批：整个列表从透明淡入一次，这一批不让位、也不逐行入场", async () => {
     ipc.overrides.set("list_manifest", async () => {
       const base = await mockInvoke<ManifestDto>("list_manifest");
-      const snapshots = Array.from({ length: 41 }, (_, i) => ({ ...base.versions[1], id: `25w${10 + i}a` }));
+      const snapshot = base.versions.find((v) => v.release_type === "snapshot");
+      if (snapshot === undefined) throw new Error("模拟版本清单里没有快照");
+      const snapshots = Array.from({ length: 41 }, (_, i) => ({ ...snapshot, id: `25w${10 + i}a` }));
       return { ...base, versions: [...base.versions, ...snapshots] };
     });
     const calls = stubButtonAnimations();
     await mount();
     await fillName("筛选");
-    expect(radios()).toHaveLength(4);
+    expect(radios()).toHaveLength(5);
 
     click(button(CREATE_COPY.version.snapshots));
-    expect(radios()).toHaveLength(46);
+    expect(radios()).toHaveLength(47);
     // 透明度在提交时就压到 0；暂停开关与这一批增删同一次提交打开，下一帧关上
     expect(versionList().style.opacity).toBe("0");
     expect(versionList().hasAttribute("data-reflow-paused")).toBe(true);
@@ -1675,7 +1677,7 @@ describe("新建实例：占位与换态", () => {
 
     // 关回去：一次走掉 42 行，同样整批换上
     click(button(CREATE_COPY.version.snapshots));
-    expect(radios()).toHaveLength(4);
+    expect(radios()).toHaveLength(5);
     expect(versionList().style.opacity).toBe("0");
     expect(versionList().hasAttribute("data-reflow-paused")).toBe(true);
     await flush();

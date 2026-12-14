@@ -3,6 +3,9 @@
 import type { Copy } from "../../lib/i18n";
 import type * as zh from "./share-settings-copy.zh-CN";
 
+/** 更多操作菜单里恢复一项的名称。菜单项带省略号，备份说明引用时不带，两处共用以免改了一处漏了另一处。 */
+const RESTORE_ITEM = "Restore previous game options";
+
 export const SHARE_SETTINGS_COPY = {
   menu: "Apply game options to other instances…",
   title: "Apply game options to other instances",
@@ -36,7 +39,7 @@ export const SHARE_SETTINGS_COPY = {
   targetShared: (by) => `Can't apply while “${by}” is running. It shares game options with this instance`,
   keysDifferent: "Key binds are stored differently here and won't be applied",
   keysUnknown: "Couldn't tell how key binds are stored here, so they won't be applied",
-  backupNote: "The original options.txt and server list of each target are backed up first. To restore them, use the More actions menu of that instance.",
+  backupNote: `The original options.txt and server list of each target are backed up first. To restore them, choose “${RESTORE_ITEM}” from the “More actions” menu of that instance.`,
   cancel: "Cancel",
   confirm: "Apply",
   checkingReason: "Reading game options",
@@ -53,7 +56,7 @@ export const SHARE_SETTINGS_COPY = {
   undoError: "Couldn't restore the previous game options",
   undone: "Restored the previous game options",
 
-  restoreMenu: "Restore previous game options…",
+  restoreMenu: `${RESTORE_ITEM}…`,
   restoreTitle: (name) => `Restore the game options of “${name}”?`,
   restoreBody: (moment, source) =>
     `options.txt and the server list will go back to how they were before the options of “${source}” were applied on ${moment}. Options changed in the game since then will be lost.`,

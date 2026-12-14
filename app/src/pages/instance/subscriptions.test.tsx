@@ -303,7 +303,7 @@ beforeEach(() => {
   ipc.overrides.set("launch_game", () => ({ pid: 4242 }));
   ipc.overrides.set("get_instance_settings", () => settings);
   ipc.overrides.set("list_mods", () => [mod("sodium.jar", "Sodium"), mod("lithium.jar", "Lithium")]);
-  ipc.overrides.set("check_updates", () => []);
+  ipc.overrides.set("check_updates", () => ({ checked: ["lithium.jar", "sodium.jar"], candidates: [] }));
   ipc.overrides.set("list_instance_content", () => ({
     resource_packs: [],
     shader_packs: [],
@@ -625,7 +625,7 @@ describe("Mod 标签：本实例的更新任务在跑", () => {
 
   it("20 次下载进度：表格不重渲染，摘要行的进度条照走，这一行的更新键照旧挡着", async () => {
     ipc.overrides.set("list_mods", () => [{ ...mod("sodium.jar", "Sodium"), source }, mod("lithium.jar", "Lithium")]);
-    ipc.overrides.set("check_updates", (): UpdateCandidate[] => [{ file_name: "sodium.jar", title: "Sodium", current_version_id: "v1", current_version_number: "1.0.0", latest }]);
+    ipc.overrides.set("check_updates", () => ({ checked: ["lithium.jar", "sodium.jar"], candidates: [{ file_name: "sodium.jar", title: "Sodium", current_version_id: "v1", current_version_number: "1.0.0", latest }] }));
     ipc.overrides.set("update_mod", () => new Promise(() => undefined));
     await open("mods");
     const rowUpdate = () => {
@@ -704,7 +704,7 @@ describe("Mod 标签的批量条与更新预览：另一个实例在运行、第
     });
     ipc.overrides.set("last_crash", () => null);
     ipc.overrides.set("list_mods", () => [modWithSource("sodium.jar", "Sodium", "AANobbMI"), modWithSource("lithium.jar", "Lithium", "gvQqBUqZ")]);
-    ipc.overrides.set("check_updates", () => [candidate("sodium.jar", "Sodium", "AANobbMI"), candidate("lithium.jar", "Lithium", "gvQqBUqZ")]);
+    ipc.overrides.set("check_updates", () => ({ checked: ["lithium.jar", "sodium.jar"], candidates: [candidate("sodium.jar", "Sodium", "AANobbMI"), candidate("lithium.jar", "Lithium", "gvQqBUqZ")] }));
     ipc.overrides.set("mod_update_changelog", () => ({ version_id: "AANobbMI-v2", format: "markdown", body: "- 修复了区块边缘的闪烁" }));
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
     await open("mods");

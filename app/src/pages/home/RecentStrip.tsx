@@ -24,7 +24,7 @@ import { useMounted } from "../../lib/useMounted";
 import { useNav, useShell } from "../../shell/shell";
 import { useLauncherSelector, useNow } from "../../state/launcher";
 import { findInstance } from "../../state/selectors";
-import { modpackTaskOp, progressTrack } from "../../state/tasks";
+import { modpackTaskOp, progressTrack, type ModpackTaskOp } from "../../state/tasks";
 import { useUiShape } from "../../state/ui-shape";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
@@ -43,6 +43,13 @@ import { RECENT_COVER_HEIGHT, SKELETON_SIZE } from "./layout";
 import s from "./home.module.css";
 
 const TITLE_ID = "home-recent-title";
+
+const MODPACK_OP_LINE: Readonly<Record<ModpackTaskOp, (pct: string) => string>> = {
+  update: AVATAR_LINE.updating,
+  rollback: AVATAR_LINE.rollingBack,
+  adopt_revert: AVATAR_LINE.restoringConfig,
+  resolve: AVATAR_LINE.processing,
+};
 
 export function RecentStrip({ currentId }: { currentId: string | null }) {
   const status = useLauncherSelector((s) => s.status.instances);
@@ -262,7 +269,7 @@ function launchFace({ instance, view, failure, blocked, repairBlocked, launch, o
       const value = queued ? 0 : task.progress;
       // 整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，进度环的名称按任务换说法；暂停着的与任务行一样换成 warn 色调
       const op = queued ? null : modpackTaskOp(task);
-      const line = paused ? AVATAR_LINE.paused : op === "update" ? AVATAR_LINE.updating : op === "rollback" ? AVATAR_LINE.rollingBack : AVATAR_LINE.installing;
+      const line = paused ? AVATAR_LINE.paused : op === null ? AVATAR_LINE.installing : MODPACK_OP_LINE[op];
       return (
         <ProgressRing
           value={value}

@@ -21,9 +21,11 @@
   min-width: 0;
 }
 
+/* 底栏按钮：一行放不下时换到下一行靠右；换步时整块淡入 */
 .footer {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--sk-space-10);

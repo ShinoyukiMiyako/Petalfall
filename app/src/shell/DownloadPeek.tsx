@@ -24,7 +24,7 @@ import { usePaintedOnce } from "../lib/usePaintedOnce";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { clearableFinishedCount, findInstance } from "../state/selectors";
 import type { LauncherState } from "../state/store";
-import { batchTrack, isActiveTask, isStartedTask, KEEPS_DOWNLOADS_COMMANDS, modpackTaskOp, progressTrack, supportsPause } from "../state/tasks";
+import { allPaused, batchTrack, isActiveTask, isStartedTask, KEEPS_DOWNLOADS_COMMANDS, modpackTaskDownloads, modpackTaskOp, progressTrack, supportsPause } from "../state/tasks";
 import { Appear } from "../ui/Appear";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -77,12 +77,6 @@ export function peekRows(tasks: readonly Task[], finishing: ReadonlySet<string> 
   const held = (t: Task) => t.status === "done" && finishing.has(t.id);
   // 暂停着的命令还在跑，留在运行组里原来的位置，不因暂停挪到排队的后面
   return [...tasks.filter((t) => isStartedTask(t) || held(t)), ...tasks.filter((t) => t.status === "queued")];
-}
-
-/** 开始了的任务全都暂停着：入口的总进度环换成与暂停的行同一色调，不打开快览也看得出下载停着。 */
-export function allPaused(tasks: readonly Task[]): boolean {
-  const started = tasks.filter(isStartedTask);
-  return started.length > 0 && started.every((t) => t.status === "paused");
 }
 
 /**
@@ -141,7 +135,7 @@ export function peekLayoutKey(rows: readonly Task[], settled: number, failedCoun
  * 已下载的文件会保留），修复取消后实例停在文件不完整的状态，整合包的就地更新、回滚与中断后的收尾在替换文件开始之后不再理会取消，
  * 这几类要确认；其余直接取消。
  * 就地更新与导入同属 modpack 类别，只能按命令分（modpackTaskOp），否则会对更新任务说「实例将被删除」。
- * 回滚只从本机备份放回文件，取消键不写「继续下载」。
+ * 回滚与中断后的收尾不下载，取消键不写「继续下载」。
  */
 export function cancelTaskConfirm(state: Pick<LauncherState, "instances">, task: Task): ConfirmOptions | null {
   if (!isStartedTask(task)) return null;
@@ -152,7 +146,7 @@ export function cancelTaskConfirm(state: Pick<LauncherState, "instances">, task:
   const name = inst === undefined ? task.instanceId : inst.name;
   const op = task.kind === "modpack" ? modpackTaskOp(task) : null;
   if (op !== null) {
-    const cancelLabel = op === "rollback" ? CONFIRM_COPY.keepTasks : CONFIRM_COPY.keepDownloading;
+    const cancelLabel = modpackTaskDownloads(task) ? CONFIRM_COPY.keepDownloading : CONFIRM_COPY.keepTasks;
     return { ...CONFIRM_COPY.cancelModpackUpdate(task.title, name), cancelLabel, tone: "danger" };
   }
   const tail = { cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" } as const;

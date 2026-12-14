@@ -100,7 +100,15 @@ export const TEXT_SLOTS = {
   runningTitle: [LAUNCH_COPY.runningTitle(((99 * 60 + 59) * 60 + 59) * 1000), SESSION_COPY.stopping],
   /** 崩溃线索读出来之前副行就在：标题不先居中再上移，线索到了只换字。 */
   crashSub: [...CRASH_CATEGORIES.map(crashClueLine), SESSION_COPY.noClue],
-  installingTitle: [LAUNCH_COPY.installingTitle(percent(1)), LAUNCH_COPY.updatingTitle(percent(1)), LAUNCH_COPY.rollingBackTitle(percent(1)), LAUNCH_COPY.pausedTitle(percent(1)), LAUNCH_COPY.queuedTitle],
+  installingTitle: [
+    LAUNCH_COPY.installingTitle(percent(1)),
+    LAUNCH_COPY.updatingTitle(percent(1)),
+    LAUNCH_COPY.rollingBackTitle(percent(1)),
+    LAUNCH_COPY.restoringConfigTitle(percent(1)),
+    LAUNCH_COPY.processingTitle(percent(1)),
+    LAUNCH_COPY.pausedTitle(percent(1)),
+    LAUNCH_COPY.queuedTitle,
+  ],
 } as const satisfies Record<string, readonly string[]>;
 
 /** 安装中面标题的模板：整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，按任务换说法；下载暂停着时写已暂停。 */
@@ -111,6 +119,10 @@ function installingTitleOf(task: Pick<Task, "spec" | "status">): (pct: string) =
       return LAUNCH_COPY.updatingTitle;
     case "rollback":
       return LAUNCH_COPY.rollingBackTitle;
+    case "adopt_revert":
+      return LAUNCH_COPY.restoringConfigTitle;
+    case "resolve":
+      return LAUNCH_COPY.processingTitle;
     case null:
       return LAUNCH_COPY.installingTitle;
   }

@@ -1124,6 +1124,26 @@ describe("资源详情：安装面板", () => {
   });
 });
 
+describe("资源详情：版本列表按资源种类取", () => {
+  it("数据包工程的版本标签与版本下拉只要能当数据包装的版本：别种资源的版本选不到", async () => {
+    const dv = modVersion("kind-dp-1", { project_id: "KIND-DP", loaders: [] });
+    ipc.overrides.set("project_detail", () => ({ ...detail("modrinth", "KIND-DP", "地形"), resource_type: "data_pack", loaders: [] }));
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [dv], truncated: false }));
+    ipc.overrides.set("match_instances", () => [match("生存", { best_version: dv, world_copies: [] }), match("创造", { best_version: dv, world_copies: [] })]);
+    await mount({ platform: "modrinth", projectId: "KIND-DP", sources: [], listedType: "data_pack" });
+    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "KIND-DP", gameVersions: [], loaders: [], resourceType: "data_pack" }]);
+  });
+
+  it("整合包的版本同样标 Mod 加载器：不按种类筛", async () => {
+    const v = modVersion("kind-mp-1", { project_id: "KIND-MP", loaders: ["fabric"], game_versions: ["1.21.1"] });
+    ipc.overrides.set("project_detail", () => ({ ...detail("modrinth", "KIND-MP", "樱落"), resource_type: "modpack", latest_version: v }));
+    ipc.overrides.set("list_mod_versions", () => ({ versions: [v], truncated: false }));
+    ipc.overrides.set("summarize_platform_modpack", () => new Promise(() => {}));
+    await mount({ platform: "modrinth", projectId: "KIND-MP", sources: [], listedType: "modpack" });
+    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "KIND-MP", gameVersions: [], loaders: [], resourceType: null }]);
+  });
+});
+
 describe("资源详情：数据包目标的顺序", () => {
   it("存档陆续读回来期间行不换位，判定原地换；全部读完后按判定整批排一次", async () => {
     // 最近游玩：一号 > 二号 > 三号。存档读回来之前三行都是「正在读取存档」，按最近游玩排

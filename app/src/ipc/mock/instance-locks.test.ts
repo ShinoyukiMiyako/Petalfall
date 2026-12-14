@@ -172,7 +172,7 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
 
     const settings = await getInstanceSettings(FABRIC);
     await expect(setInstanceSettings(FABRIC, { ...settings, jvm_args: "-XX:+UseG1GC" })).resolves.toMatchObject({ jvm_args: "-XX:+UseG1GC" });
-    await expect(checkUpdates(FABRIC)).resolves.toBeInstanceOf(Array);
+    await expect(checkUpdates(FABRIC)).resolves.toHaveProperty("candidates");
     await expect(openFolder("mods", FABRIC)).resolves.toBeUndefined();
 
     expect(await busy(renameInstance(FABRIC, "改个名"))).toEqual([`实例 ${FABRIC} 正在运行，请稍后重试`, { id: FABRIC, activity: "running" }]);
@@ -189,7 +189,7 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     const chain = acquireMockInstanceWithBases(FABRIC, "running", ["1.21"]);
     const backup = acquireMockInstance("1.21", "backing_up");
     expect(await activityOf("1.21")).toBe("backing_up");
-    expect(await busy(deleteInstance("1.21"))).toEqual(["实例 1.21 正在备份或恢复存档，请稍后重试", { id: "1.21", activity: "backing_up" }]);
+    expect(await busy(deleteInstance("1.21"))).toEqual(["实例 1.21 正在处理存档，请稍后重试", { id: "1.21", activity: "backing_up" }]);
     backup.release();
     expect(await busy(deleteInstance("1.21"))).toEqual([`实例 1.21 正在被实例 ${FABRIC} 使用，请稍后重试`, { id: "1.21", activity: "inherited", used_by: FABRIC }]);
     chain.release();
@@ -315,7 +315,7 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     expect(await activityOf(FABRIC)).toBe("modifying");
     const settings = await getInstanceSettings(FABRIC);
     await expect(setInstanceSettings(FABRIC, settings)).resolves.toEqual(settings);
-    await expect(checkUpdates(FABRIC)).resolves.toBeInstanceOf(Array);
+    await expect(checkUpdates(FABRIC)).resolves.toHaveProperty("candidates");
     expect((await busy(renameInstance(FABRIC, "x")))[1]).toEqual({ id: FABRIC, activity: "modifying" });
     // 运行中的游戏与改动并存时报运行，界面关心的是它
     await launchGame(offline(FABRIC, "t-launch"));
@@ -500,7 +500,7 @@ describe("mock 的游戏退出后自动备份与后端同序", () => {
     endMockGame(0, MINUTE);
     expect(order).toEqual(["exit"]);
     expect(await activityOf(ISOLATED)).toBe("backing_up");
-    expect(await busy(renameInstance(ISOLATED, "改个名"))).toEqual([`实例 ${ISOLATED} 正在备份或恢复存档，请稍后重试`, { id: ISOLATED, activity: "backing_up" }]);
+    expect(await busy(renameInstance(ISOLATED, "改个名"))).toEqual([`实例 ${ISOLATED} 正在处理存档，请稍后重试`, { id: ISOLATED, activity: "backing_up" }]);
     expect((await rejection(launchGame(offline(ISOLATED, "t-again")))).detail).toEqual({ id: ISOLATED, activity: "backing_up" });
     expect(events).toEqual([]);
 
@@ -661,7 +661,7 @@ describe("mock 的存档备份按作用域存放，与后端的备份目录一�
     expect(error.detail).toEqual({
       id: ISOLATED,
       renamed_to: "樱花二号",
-      path: `D:/Games/.minecraft/.petalfall/backups/instances/${ISOLATED}`,
+      path: `D:\\Games\\Launcher\\.minecraft\\.petalfall\\backups\\instances\\${ISOLATED}`,
       causes: ["拒绝访问。 (os error 5)"],
     });
     expect((await listInstances()).some((i) => i.id === "樱花二号")).toBe(true);

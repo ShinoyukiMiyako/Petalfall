@@ -10,6 +10,7 @@ import {
   ACTION_ERROR,
   CRASH_COPY,
   crashCategoryLabel,
+  EXTRA_LOADER_NAME,
   INSTANCE_IN_USE_COPY,
   LAUNCH_COPY,
   lockReason,
@@ -26,7 +27,7 @@ import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatBytes, formatDate, formatMemory, formatRelativeLabel, formatSpeed } from "../../domain/format";
 import type { TaskPhase } from "../../domain/types";
-import { canReinstallLoader, lostLoaderLibrary, repairExit, repairRefusal, type RepairExit } from "../../domain/rules";
+import { canReinstallLoader, externalLoader, lostLoaderLibrary, repairExit, repairRefusal, type RepairExit } from "../../domain/rules";
 import type { LaunchView } from "../../launch/launchView";
 import { useLaunch } from "../../launch/useLaunch";
 import { useMounted } from "../../lib/useMounted";
@@ -47,7 +48,7 @@ import {
   type CrashReportDto,
   type InstalledMod,
   type InstanceContentDto,
-  type UpdateCandidate,
+  type ModUpdatesDto,
   type WorldDto,
 } from "../../state/queries/instance";
 import { useModpackSyncStatus } from "../../state/queries/modpack";
@@ -79,7 +80,7 @@ import { Thumb } from "../../ui/Thumb";
 import { Tooltip } from "../../ui/Tooltip";
 import { AddLoaderModal, addLoaderReason } from "./AddLoaderModal";
 import { ADD_LOADER_COPY } from "./add-loader-copy";
-import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_BLOCKER_LABEL, WORLD_OPS_COPY } from "./copy";
+import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_OPS_COPY } from "./copy";
 import { DataPacksModal } from "./DataPacksModal";
 import { useJavaInfo, useMemoryInfo } from "./hooks";
 import styles from "./instance.module.css";
@@ -124,7 +125,7 @@ export interface OverviewTabProps {
   /** 上次崩溃的时刻：实例列表与崩溃报告里较晚的那个，报告没到时取列表里的。 */
   crashAt: number | null;
   crashActive: boolean;
-  updates: ResourceResult<UpdateCandidate[]>;
+  updates: ResourceResult<ModUpdatesDto>;
   onTab(tab: InstanceTab): void;
   /** 路由要求打开整合包卡的更新记录（整合包更新、回滚完成通知的「查看」）。 */
   openModpackHistory: boolean;
@@ -137,7 +138,7 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
   const content = useInstanceContent(queryId);
   const mods = useInstanceMods(modded ? queryId : null);
   const banner = overviewBanner(view.kind, crashActive);
-  const outdated = updates.status === "ready" ? updates.data.length : null;
+  const outdated = updates.status === "ready" ? updates.data.candidates.length : null;
   // 横幅出现、消失与各模块数据晚到撑高时，下面的卡片从原位置滑过去（标签面板里的栈不在页面一级，要自己挂）
   const stack = useReflow<HTMLDivElement>();
   const grid = useReflow<HTMLDivElement>();
@@ -635,9 +636,6 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
   const [backupsOf, setBackupsOf] = useState<WorldRef | null>(null);
   const [backupsOpen, setBackupsOpen] = useState(false);
   const [recovering, setRecovering] = useState(false);
-  // 列出能找回的存档要先按实例此刻的隔离解析工作目录，安装、改名、删除、移动、复制进行中解析不出来，打开只会看到读取失败：
-  // 与打开存档文件夹同一把锁，说法与存档行的备份、恢复相同
-  const recoverReason = ops.work === null ? undefined : WORLD_BACKUP_COPY.blocked(inst.name, WORLD_BLOCKER_LABEL[ops.work]);
   // 导入、复制、重命名的弹窗只在打开时挂载，同时只开一个
   const [dialog, setDialog] = useState<{ kind: "import"; source: string } | { kind: "copy"; world: string } | { kind: "rename"; world: WorldRef } | null>(null);
   const [packsOf, setPacksOf] = useState<WorldRef | null>(null);
@@ -679,7 +677,7 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
         actions={
           <>
             <MenuButton items={importItems} placement="bottom-end" trigger={(props) => <IconButton {...props} icon="upload" size="sm" label={WORLD_OPS_COPY.importMenu} />} />
-            <IconButton icon="history" label={RECOVER_WORLD_COPY.open} size="sm" disabledReason={recoverReason} onClick={() => setRecovering(true)} />
+            <IconButton icon="history" label={RECOVER_WORLD_COPY.open} size="sm" disabledReason={worldOps.recoverReason} onClick={() => setRecovering(true)} />
             <FolderButton ops={ops} target="saves" label={OVERVIEW_COPY.openSaves} size="sm" />
           </>
         }
@@ -966,7 +964,7 @@ function ModsPeekCard({
   inst: InstanceSummary;
   queryId: string | null;
   mods: ResourceResult<InstalledMod[]>;
-  updates: ResourceResult<UpdateCandidate[]>;
+  updates: ResourceResult<ModUpdatesDto>;
   ops: InstanceOps;
   onTab(tab: InstanceTab): void;
 }) {
@@ -981,7 +979,7 @@ function ModsPeekCard({
   const packStatus = useModpackSyncStatus(
     (inst.modpack !== null && inst.modpack.platform !== null) || inst.signedPack === true ? queryId : null,
   );
-  const listed: ModRow[] = mods.status === "ready" ? modRows(mods.data, updates.status === "ready" ? updates.data : null) : [];
+  const listed: ModRow[] = mods.status === "ready" ? modRows(mods.data, updates.status === "ready" ? updates.data.candidates : null) : [];
   const rows = packStatus.data === undefined ? listed : markPackRows(listed, packStatus.data.managed_mods);
   const { total, partial } = modTotals(inst, rows.length);
   const outdated = rows.filter((r) => r.update !== null);
@@ -989,6 +987,8 @@ function ModsPeekCard({
   const [preview, setPreview] = useState<{ key: number; open: boolean } | null>(null);
   const [addingLoader, setAddingLoader] = useState(false);
   const addLoaderLock = addLoaderReason(inst, ops.addLoaderLockReason);
+  // 只装着 OptiFine 或 LiteLoader 的实例同样算原版（主加载器为原版），但装不了别的加载器，说明换一句
+  const external = externalLoader(inst);
 
   const loading = load.view === "pending" || load.view === "skeleton";
   // 读到之前先占住副标题那一行（null），卡头不因数量晚到变高；实例列表已说没有 Mod 时读到后也没有这一行，不占
@@ -1029,7 +1029,7 @@ function ModsPeekCard({
             </>
           }
         >
-          {OVERVIEW_COPY.vanillaPeek}
+          {external === null ? OVERVIEW_COPY.vanillaPeek : OVERVIEW_COPY.externalPeek(EXTRA_LOADER_NAME[external])}
         </Callout>
       ) : (
         <>

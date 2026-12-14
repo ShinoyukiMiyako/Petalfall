@@ -189,13 +189,14 @@ impl From<ThumbError> for CommandError {
     }
 }
 
-/// 介绍配图取不到是常事（SVG 徽章、失效的图床、被墙的主机），界面改写替代文字，只记 info；读写缓存失败照旧记 warn。
+/// 介绍与更新日志里的配图取不到是常事（SVG 徽章、失效的图床、被墙的主机），界面改写替代文字，只记 info；
+/// 读写缓存失败照旧记 warn。
 fn body_image_error(err: ThumbError) -> CommandError {
     let (code, detail) = thumb_error_parts(&err);
     if code == code::IO {
-        tracing::warn!(code, message = %err, ?detail, "介绍配图登记失败");
+        tracing::warn!(code, message = %err, ?detail, "配图登记失败");
     } else {
-        tracing::info!(code, message = %err, ?detail, "介绍配图登记失败，界面改写替代文字");
+        tracing::info!(code, message = %err, ?detail, "配图登记失败，界面改写替代文字");
     }
     thumb_command_error(&err, code, detail)
 }
@@ -419,7 +420,7 @@ pub async fn thumb_register(
     Ok(textures.thumb_register(&url).await?)
 }
 
-/// 登记资源介绍正文里的一张配图，返回取图键，前端同样经 `/thumb/<键>` 取图。名单内的主机同 `thumb_register`；
+/// 登记介绍与更新日志里的一张配图，返回取图键，前端同样经 `/thumb/<键>` 取图。名单内的主机同 `thumb_register`；
 /// 名单外的只认 https，不能指向局域网与本机地址，跳转逐跳核对（见 `petalfall_core` 的 `art::body_image`），
 /// 不合规矩的报 `invalid_argument`，取不到的报 `download_failed`。用门面快照里的客户端，代理设置改了跟着走新线路。
 #[tauri::command]

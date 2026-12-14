@@ -6,7 +6,7 @@ import { INSTANCE_NAME_ERROR, INSTANCE_NAME_UNREADABLE, MODPACK_REIMPORT_COPY, O
 import { checkProxyHost, normalizeProxyHost, PROXY_PORT_RANGE, type ProxyHostRule } from "../ipc/config";
 import { checkInstanceName, ILLEGAL_NAME_CHARS, INSTANCE_NAME_MAX_UNITS, unreadableNameChar } from "../ipc/instances";
 import type { JavaInstallationDto } from "../ipc/java";
-import type { InstanceSummary, Settings } from "./adapt";
+import type { ExtraLoaderKind, InstanceSummary, Settings } from "./adapt";
 
 // ---------------------------------------------------------------- 实例名
 
@@ -283,6 +283,14 @@ export function canReinstallLoader(inst: Pick<InstanceSummary, "loader" | "extra
     return only.kind === "optifine" && only.version !== null && /^[^_]+_HD_U_[A-Za-z0-9.]+$/.test(only.version);
   }
   return inst.extraLoaders.length === 0;
+}
+
+/**
+ * 装着的 OptiFine 或 LiteLoader：升级游戏版本与安装加载器都装不回它们，后端预检按 external_loader 拦下，入口据此直接给出原因，
+ * 不必等预检。两个都装着时取版本 JSON 里先探出的那个，与后端同序；都没有为 null。
+ */
+export function externalLoader(inst: Pick<InstanceSummary, "extraLoaders">): ExtraLoaderKind | null {
+  return inst.extraLoaders.length === 0 ? null : inst.extraLoaders[0].kind;
 }
 
 /** 上次的安装或补全败在加载器自带的库上：补全补不回来，修复入口要明说是重新安装加载器。 */

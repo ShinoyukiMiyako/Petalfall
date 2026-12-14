@@ -101,7 +101,7 @@ function installRecord(id: string, over: Partial<TaskRecordDto> = {}): TaskRecor
 }
 
 const LEFTOVER = instanceDto("新世界", {
-  incomplete: { kind: "install", outcome: "failed", started_at: T0, spec: { mc_version: "1.21.1", loader: null, loader_version: null }, error: { code: "network_failed", message: "连接超时" } },
+  incomplete: { kind: "install", outcome: "failed", started_at: T0, spec: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, error: { code: "network_failed", message: "连接超时" } },
 });
 
 beforeEach(async () => {
@@ -220,7 +220,7 @@ describe("切到别的游戏目录之后", () => {
     // 后端此刻在 B：B 里同名的「生存」没有可更新的 Mod；带着发起时目录来问的，照后端的核对拒绝
     ipc.overrides.set("check_updates", (args) => {
       if (typeof args.gameDir === "string" && args.gameDir !== B) throw new IpcError("game_dir_changed", "当前游戏目录已经换了", { expected: args.gameDir, current: B });
-      return [];
+      return { checked: [], candidates: [] };
     });
     store.actions.retryTask("task-updates");
     await settle();

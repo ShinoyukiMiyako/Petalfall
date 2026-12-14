@@ -1,6 +1,7 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listen } from "./bridge";
+import { addGameDirectory } from "./config";
 import {
   FOREIGN_INSTANCE_INVALID,
   FOREIGN_INSTANCE_UNSUPPORTED,
@@ -68,22 +69,28 @@ describe("Tauri 里命令名与参数键与 Rust 形参一致", () => {
 });
 
 describe("从其他启动器导入的 mock", () => {
-  it("默认位置：prism 两个实例与一条读不出，modrinth_app 一个 NeoForge 实例，官方启动器三个安装配置与一条读不出", async () => {
+  it("默认位置：prism 两个实例与两条读不出（一条是 Legacy Fabric），modrinth_app 一个 NeoForge 实例，官方启动器三个安装配置与一条读不出", async () => {
     const sources = await scanForeignLaunchers();
     expect(sources.map((s) => [s.launcher, s.root, s.instances.map((i) => i.name), s.broken.length])).toEqual([
-      ["prism", PRISM_ROOT, ["樱花小镇", "机械动力"], 1],
+      ["prism", PRISM_ROOT, ["樱花小镇", "机械动力"], 2],
       ["modrinth_app", "C:\\Users\\player\\AppData\\Roaming\\ModrinthApp", ["科技生存"], 0],
       ["official", OFFICIAL_ROOT, ["", "fabric-loader-1.21.1", "生存服务器"], 1],
     ]);
     expect(sources[2].instances[0]).toMatchObject({ minecraft: "1.21.4", loader: null, profile: { kind: "latest_release" } });
     expect(sources[2].broken[0].profile).toEqual({ id: "mixed", name: "混合加载器", kind: "custom" });
+    const legacy = `${PRISM_ROOT}\\instances\\怀旧服 1.8.9`;
+    expect(sources[0].broken[1]).toEqual({ dir: legacy, reason: { kind: "foreign_unsupported", dir: legacy, reason: { kind: "prism_loader", name: "Legacy Fabric" } }, profile: null });
     expect(sources[0].instances[1]).toMatchObject({ minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, unsupported: [{ kind: "component", name: "OptiFine" }] });
     expect(sources[1].instances[0]).toMatchObject({ source: MODRINTH, loader: { kind: "neoforge" } });
   });
 
-  it("选文件夹：以 \\empty 结尾的认不出；别的文件夹是一个实例，预览按同一引用读得到；路径须为绝对路径", async () => {
+  it("选文件夹：以 \\empty 结尾的认不出，以 \\.minecraft 结尾的是其他启动器的游戏目录；别的文件夹是一个实例，预览按同一引用读得到；路径须为绝对路径", async () => {
     const empty = await scanForeignFolder("D:\\Games\\empty").catch((e: unknown) => e);
     expect(empty).toMatchObject({ code: FOREIGN_INSTANCE_UNSUPPORTED, detail: { dir: "D:\\Games\\empty", reason: { kind: "unrecognized" } } });
+    const gameDir = await scanForeignFolder("D:\\PCL2\\.minecraft").catch((e: unknown) => e);
+    expect(gameDir).toMatchObject({ code: FOREIGN_INSTANCE_UNSUPPORTED, detail: { dir: "D:\\PCL2\\.minecraft", reason: { kind: "game_directory" } } });
+    // 选的正好是夹具里官方启动器的 .minecraft 时仍回夹具本身
+    expect(await scanForeignFolder(OFFICIAL_ROOT)).toMatchObject({ launcher: "official", root: OFFICIAL_ROOT });
     const source = await scanForeignFolder("  E:\\CurseForge\\Instances\\空岛  ");
     expect(source).toMatchObject({ launcher: "curseforge", root: "E:\\CurseForge\\Instances\\空岛", broken: [] });
     expect(source.instances).toHaveLength(1);
@@ -91,6 +98,18 @@ describe("从其他启动器导入的 mock", () => {
     expect(preview.instance).toEqual(source.instances[0]);
     expect(preview.instance.game_dir).toBe("E:\\CurseForge\\Instances\\空岛");
     expect(await scanForeignFolder("Games\\Prism").catch((e: unknown) => e)).toMatchObject({ code: "invalid_argument", detail: { field: "path" } });
+  });
+
+  it("选文件夹：选的已是当前或设置里已添加的游戏目录时不称作其他启动器的，两种分开说", async () => {
+    const current = await scanForeignFolder(`${mockGameDir()}\\`).catch((e: unknown) => e);
+    expect(current).toMatchObject({ code: FOREIGN_INSTANCE_UNSUPPORTED, detail: { reason: { kind: "current_game_directory" } } });
+    expect((current as Error).message).toBe(`无法导入 ${mockGameDir()}\\：此文件夹已是当前游戏目录，其中的版本已显示在实例库中`);
+    await addGameDirectory("HMCL", "D:\\HMCL\\.minecraft");
+    const added = await scanForeignFolder("d:\\hmcl\\.minecraft").catch((e: unknown) => e);
+    expect(added).toMatchObject({ code: FOREIGN_INSTANCE_UNSUPPORTED, detail: { dir: "d:\\hmcl\\.minecraft", reason: { kind: "added_game_directory" } } });
+    // 没添加过的同类文件夹照旧是其他启动器的游戏目录
+    const other = await scanForeignFolder("D:\\PCL2\\.minecraft").catch((e: unknown) => e);
+    expect(other).toMatchObject({ detail: { reason: { kind: "game_directory" } } });
   });
 
   it("引用的取值按命令层的规则校验：未知启动器、相对路径、带分隔符的 profile 报 invalid_argument 并指出哪一项；形状不对是 Tauri 的参数错误", async () => {

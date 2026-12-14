@@ -5,7 +5,7 @@ import { installMod } from "../discover";
 import { IpcError } from "../errors";
 import { listHistory, rollback } from "../history";
 import { deleteInstance, getInstanceSettings, listInstanceContent, listInstances, listWorldBackups, renameInstance, type LoaderChoice } from "../instances";
-import { listMods, removeMod, setModEnabled, updateMod } from "../mods";
+import { addLocalMods, listMods, removeMod, setModEnabled, updateMod } from "../mods";
 import { CORE_EVENT } from "../tasks";
 import { resetMocks } from ".";
 import { clearMockEventListeners, subscribeMockEvent } from "./events";
@@ -21,7 +21,7 @@ const MB = 1_048_576;
 const T0 = 1_720_000_000_000;
 /** 种子里装着 Fabric 0.15.11 与几个 Modrinth 来源 Mod 的隔离实例。 */
 const FABRIC = "1.20.1-Fabric";
-const FABRIC_FROM = { mc_version: "1.20.1", loader: "fabric", loader_version: "0.15.11" } as const;
+const FABRIC_FROM = { mc_version: "1.20.1", loader: "fabric", loader_version: "0.15.11", optifine: null } as const;
 const FABRIC_MODS = ["AANobbMI-0.5.3.jar", "P7dR8mSH-0.92.2.jar", "gvQqBUqZ-0.11.2.jar.disabled", "handmade-1.0.jar"];
 const TO_FABRIC_1_21_1: UpgradeTargetArg = { mc_version: "1.21.1", loader: "fabric", loader_version: null };
 /** 一段假进度推完要的时间。 */
@@ -95,7 +95,7 @@ describe("预检", () => {
   it("逐个 Mod 给出结论：能更新的带目标版本，平台上没有适配版本的未适配，查询失败带原因，没有来源的无法识别", async () => {
     setMockMigrationLookupFailure("modrinth", "gvQqBUqZ", "Modrinth 请求失败: HTTP 503");
     const preview = await previewInstanceUpgrade(FABRIC, { mc_version: "1.21.1", loader: "neoforge", loader_version: "21.1.77" });
-    expect([preview.id, preview.current, preview.target]).toEqual([FABRIC, FABRIC_FROM, { mc_version: "1.21.1", loader: "neoforge", loader_version: "21.1.77" }]);
+    expect([preview.id, preview.current, preview.target]).toEqual([FABRIC, FABRIC_FROM, { mc_version: "1.21.1", loader: "neoforge", loader_version: "21.1.77", optifine: null }]);
     expect([preview.isolated, preview.worlds, preview.saves_bytes, preview.blockers]).toEqual([true, [], 0, []]);
     expect(preview.mods.map((m) => [m.file_name, m.enabled, m.title, m.migration.kind])).toEqual([
       ["AANobbMI-0.5.3.jar", true, "Sodium", "migrate"],
@@ -130,6 +130,24 @@ describe("预检", () => {
   it("目标是原版：有来源的 Mod 一律未适配", async () => {
     const preview = await previewInstanceUpgrade(FABRIC, { mc_version: "1.20.1", loader: null, loader_version: null });
     expect(preview.mods.map((m) => m.migration.kind)).toEqual(["unadapted", "unadapted", "unadapted", "unidentified"]);
+  });
+
+  it("mods 里没有来源的 OptiFine：换了游戏版本时未适配，游戏版本不变时照旧无法识别，只换加载器版本时保持；别的 Mod 不标", async () => {
+    await addLocalMods(FABRIC, ["D:\\dl\\optifine.jar"]);
+    const kinds = async (target: UpgradeTargetArg) =>
+      (await previewInstanceUpgrade(FABRIC, target)).mods.filter((m) => m.source === null).map((m) => [m.file_name, m.optifine, m.migration.kind]);
+    expect(await kinds(TO_FABRIC_1_21_1)).toEqual([
+      ["handmade-1.0.jar", false, "unidentified"],
+      ["optifine.jar", true, "unadapted"],
+    ]);
+    expect(await kinds({ mc_version: "1.20.1", loader: "quilt", loader_version: null })).toEqual([
+      ["handmade-1.0.jar", false, "unidentified"],
+      ["optifine.jar", true, "unidentified"],
+    ]);
+    expect(await kinds({ mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.10" })).toEqual([
+      ["handmade-1.0.jar", false, "keep"],
+      ["optifine.jar", true, "keep"],
+    ]);
   });
 
   it("挑出的版本平台没标加载器时标为未核实；存档文件夹与总大小照实列出", async () => {
@@ -228,7 +246,7 @@ describe("升级", () => {
     expect(outcome).toEqual({
       id: FABRIC,
       from: FABRIC_FROM,
-      to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" },
+      to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
       backed_up: [{ world: "存档一", file: `${backedUpAt}-manual.zip` }],
       migrated: ["AANobbMI-0.6.5.jar", "P7dR8mSH-0.115.0.jar"],
       disabled: ["handmade-1.0.jar.disabled"],
@@ -252,7 +270,7 @@ describe("升级", () => {
     expect(await getUpgradeRecord(FABRIC)).toEqual({
       started_at: backedUpAt,
       from: FABRIC_FROM,
-      to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" },
+      to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
       stage: "done",
       migrated: 2,
       disabled: 1,
@@ -297,6 +315,14 @@ describe("升级", () => {
     expect((await failing).code).toBe("install_failed");
     expect((await listInstanceContent("原版二")).worlds.map((w) => w.dir_name)).toEqual(["旧世界"]);
     expect((await getInstanceSettings("原版二")).isolation).toBe("follow_global");
+  });
+
+  it("种子里的原版 1.21 装加载器：版本清单里有 1.21，装上 Fabric 推荐版", async () => {
+    vi.useFakeTimers();
+    const pending = upgradeInstance("t-vanilla-121", mockGameDir(), "1.21", { mc_version: "1.21", loader: "fabric", loader_version: null }, [], [], false, []);
+    await vi.advanceTimersByTimeAsync(10 * PROGRESS_MS);
+    expect(await pending).toMatchObject({ from: { mc_version: "1.21", loader: null }, to: { mc_version: "1.21", loader: "fabric", loader_version: "0.16.10" } });
+    expect(await listed("1.21")).toEqual({ mc_version: "1.21", loaders: [{ kind: "fabric", version: "0.16.10" }], activity: null });
   });
 
   it("安装失败：报原来的错，版本与 Mod 都没动，不留升级记录", async () => {
@@ -368,9 +394,9 @@ describe("回滚升级", () => {
     vi.useFakeTimers();
     await upgradeFabric("t-pre");
     vi.useRealTimers();
-    const upgraded = { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" } as const;
+    const upgraded = { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null } as const;
 
-    setMockInstanceVersion(FABRIC, { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.9" });
+    setMockInstanceVersion(FABRIC, { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.9", optifine: null });
     const changed = await rejection(revertInstanceUpgrade(FABRIC));
     expect([changed.code, changed.detail]).toEqual(["upgrade_not_revertible", { id: FABRIC, reason: "升级之后游戏版本或加载器已改动，无法回滚" }]);
     setMockInstanceVersion(FABRIC, upgraded);

@@ -98,7 +98,7 @@ export const DOWNLOAD_COPY = {
   recommended: "推荐",
   speedTitle: "速度",
   concurrency: "同时下载的文件数",
-  concurrencyDesc: "单个任务内同时下载的文件数。下载队列本身最多并行 3 个任务，此项调节的是每个任务的速度。",
+  concurrencyDesc: "单个任务内同时下载的文件数。下载队列本身最多并行 3 个任务，此项调节的是每个任务的速度。开启「限制下载速度」且最高速度较低时，实际同时下载的文件数会自动减少。",
   concurrencyValue: (n: number) => `${n} 个`,
   speedLimit: "限制下载速度",
   speedLimitDesc: `开启后，游戏文件、Mod、整合包、Java 与${APP_NAME}更新的下载速度合计不超过设定值。修改后，进行中的下载立即按新设置进行。`,
@@ -217,7 +217,7 @@ export const ABOUT_COPY = {
     [`${rows.name} ${rows.version}`, `发布通道：${rows.channel}`, `构建日期：${rows.built}`, `开源协议：${rows.license}`, `素材许可：${rows.assetLicense}`, `源代码：${rows.source}`].join("\n"),
   supportTitle: "支持",
   docs: "使用文档",
-  docsDesc: `${APP_NAME}官网上的整合包订阅与插件说明，将使用系统浏览器打开`,
+  docsDesc: `${APP_NAME}官网上的使用说明，将使用系统浏览器打开`,
   docsFailed: "无法打开使用文档",
   /** 「导出诊断包」一行的按钮字；行标题与说明在 DIAG_BUNDLE_COPY，与崩溃诊断页共用。 */
   exportDiagnostics: "导出",

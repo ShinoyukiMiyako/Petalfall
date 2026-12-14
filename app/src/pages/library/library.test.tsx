@@ -76,7 +76,7 @@ const unreadable = (id: string, overrides: Partial<InstanceDto> = {}) =>
     status: "broken",
     broken_reason: unreadableJson(`D:\\Games\\Launcher\\.minecraft\\versions\\${id}\\${id}.json`, "另一个程序正在使用此文件，进程无法访问。 (os error 32)"),
     unrepairable: { kind: "unreadable" },
-    incomplete: { kind: "install", outcome: "pending", started_at: null, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: null },
+    incomplete: { kind: "install", outcome: "pending", started_at: null, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null }, error: null },
     mc_version: null,
     ...overrides,
   });
@@ -1049,24 +1049,30 @@ describe("实例库：游戏目录", () => {
     expect(callsOf(ipc, "set_game_directory")).toEqual([]);
   });
 
-  it("有下载在进行：主按钮带原因禁用，点了不弹确认；目录选择里别的目录也切不了", async () => {
+  it("Java 下载不挡切换；有读写游戏目录的任务在进行时主按钮带原因禁用，点了不弹确认，目录选择里别的目录也切不了", async () => {
     instances = [];
     dirsAre([home, pcl]);
     ipc.overrides.set("install_java", () => new Promise(() => undefined));
+    ipc.overrides.set("backup_world", () => new Promise(() => undefined));
     await mount();
     await act(async () => {
       await launcher.actions.installJava(17);
     });
     await flush();
     const primary = byText<HTMLButtonElement>("button", "切换到 PCL2");
+    expect(primary.hasAttribute("aria-disabled")).toBe(false);
+    await act(async () => {
+      await launcher.actions.backupWorld("生存", "w1", "新的世界");
+    });
+    await flush();
     expect(primary.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(primary)).toBe("有游戏或下载正在进行，结束后才能切换");
+    expect(await reasonOf(primary)).toBe("有游戏正在运行，或有任务正在使用当前游戏目录，结束后才能切换");
     click(primary);
     await flush();
     expect(dialogTitle()).toBeUndefined();
     openPicker();
     const target = options()[1];
-    expect(target.textContent).toBe("PCL2有游戏或下载正在进行，结束后才能切换");
+    expect(target.textContent).toBe("PCL2有游戏正在运行，或有任务正在使用当前游戏目录，结束后才能切换");
     expect(target.getAttribute("aria-disabled")).toBe("true");
     click(target);
     await flush();
@@ -1588,7 +1594,7 @@ describe("实例库：动作", () => {
     await mount();
     const rename = () => byText<HTMLButtonElement>(`.${bannerStyles.banner} button`, REPAIR_EXIT_COPY.rename("1.20.1-NeoForge"));
     expect(rename().getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(rename())).toBe("正在备份或恢复此实例的存档，完成后才能重命名");
+    expect(await reasonOf(rename())).toBe("正在处理此实例的存档，完成后才能重命名");
     click(rename());
     await flush();
     expect(callsOf(ipc, "rename_instance")).toEqual([]);
@@ -2212,14 +2218,14 @@ describe("实例库：动作", () => {
     if (card === null) throw new Error("找不到卡片");
     const launch = byText<HTMLButtonElement>("button", "启动", card);
     expect(launch.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(launch)).toBe("正在备份或恢复存档，完成后才能启动");
+    expect(await reasonOf(launch)).toBe("正在处理存档，完成后才能启动");
     click(launch);
     await flush();
     expect(callsOf(ipc, "launch_game")).toEqual([]);
     click(byLabel("「原版」的更多操作"));
     const remove = menuItem(LIBRARY_COPY.menu.remove);
     expect(remove.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(remove)).toBe("正在备份或恢复此实例的存档，完成后才能删除");
+    expect(await reasonOf(remove)).toBe("正在处理此实例的存档，完成后才能删除");
     click(remove);
     await flush();
     expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);
@@ -2284,7 +2290,7 @@ describe("实例库：动作", () => {
     expect(banner.textContent).toBe("1 个实例需要修复「也坏了」缺少游戏文件，补全后即可启动。立即修复");
     const repairOne = byText<HTMLButtonElement>("button", LIBRARY_COPY.repairOne, banner);
     expect(repairOne.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(repairOne)).toBe("正在备份或恢复此实例的存档，完成后才能补全");
+    expect(await reasonOf(repairOne)).toBe("正在处理此实例的存档，完成后才能补全");
   });
 
   it("整合包没导入完的实例在备份或恢复存档：底栏「删除」带原因禁用，不发删除预览", async () => {
@@ -2295,7 +2301,7 @@ describe("实例库：动作", () => {
     if (card === null) throw new Error("找不到卡片");
     const remove = byText<HTMLButtonElement>("button", "删除", card);
     expect(remove.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(remove)).toBe("正在备份或恢复此实例的存档，完成后才能删除");
+    expect(await reasonOf(remove)).toBe("正在处理此实例的存档，完成后才能删除");
     click(remove);
     await flush();
     expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);

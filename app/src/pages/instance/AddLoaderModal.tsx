@@ -9,10 +9,10 @@
 // 「在副本上安装」先复制此实例、再给副本装，原实例与依赖它的实例都不动（依赖的是原实例，被依赖不再拦着）。
 
 import { useState } from "react";
-import { ACTION_ERROR, LOADER_NAME } from "../../copy/flows";
+import { ACTION_ERROR, addLoaderBlockerReason, EXTRA_LOADER_NAME, LOADER_NAME } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { gameVersionsFromManifest, recommendedLoaderVersion } from "../../domain/game-versions";
-import { instanceNameError } from "../../domain/rules";
+import { externalLoader, instanceNameError } from "../../domain/rules";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
@@ -27,22 +27,26 @@ import { Field } from "../../ui/Field";
 import { Modal } from "../../ui/Modal";
 import { Select, type SelectOption } from "../../ui/Select";
 import { TextInput } from "../../ui/TextInput";
-import { Toggle } from "../../ui/Toggle";
 import { WarnNote } from "../../ui/WarnNote";
 import { ADD_LOADER_COPY as COPY } from "./add-loader-copy";
 import { CarryWorldsPicker, useCarryWorlds } from "./CarryWorlds";
 import { defaultCloneName } from "./CloneInstanceModal";
 import { UPGRADE_COPY } from "./upgrade-copy";
 import { addLoaderBlockerItemReason, blockersFor, effectiveLoaderVersion, upgradeTarget, type LoaderVersionPick } from "./upgrade-model";
-import { loaderVersionLabel } from "./UpgradeInstanceModal";
+import { CopyFirstCheckbox, loaderVersionLabel } from "./UpgradeInstanceModal";
 import styles from "./upgrade.module.css";
 
 /** 下拉里的次序，同升级弹窗。 */
 const LOADERS: readonly LoaderChoice[] = ["fabric", "quilt", "forge", "neoforge"];
 
-/** 入口按钮此刻为什么不能点：与升级同一条锁；读不出游戏版本时不知道该装哪一版加载器。 */
-export function addLoaderReason(inst: Pick<InstanceSummary, "mcVersion">, upgradeReason: string | undefined): string | undefined {
+/**
+ * 入口按钮此刻为什么不能点：与升级同一条锁；装着 OptiFine 或 LiteLoader 的装不回它们，预检必定拦下，不等预检直接说；读不出游戏版本时
+ * 不知道该装哪一版加载器。
+ */
+export function addLoaderReason(inst: Pick<InstanceSummary, "mcVersion" | "extraLoaders">, upgradeReason: string | undefined): string | undefined {
   if (upgradeReason !== undefined) return upgradeReason;
+  const external = externalLoader(inst);
+  if (external !== null) return addLoaderBlockerReason({ kind: "external_loader", name: EXTRA_LOADER_NAME[external] });
   return inst.mcVersion === null ? COPY.versionUnknown : undefined;
 }
 
@@ -210,7 +214,7 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
         </div>
 
         <div className={styles.block}>
-          <Toggle checked={cloneFirst} onChange={setCloneFirst} label={COPY.onCopy} description={COPY.onCopyHint} />
+          <CopyFirstCheckbox checked={cloneFirst} onChange={setCloneFirst} label={COPY.onCopy} hint={COPY.onCopyHint} />
           <Appear>
             {cloneFirst ? (
               <Field key="copy-name" label={UPGRADE_COPY.copyName} error={nameError === null ? undefined : nameError}>

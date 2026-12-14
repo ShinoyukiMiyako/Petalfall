@@ -59,7 +59,7 @@ import { CRASH_PAGE_COPY, CRASH_READ_ERROR, DEPS_COPY, matchedLineLabel, MODS_CO
 import { useMemoryInfo, useRequiredMajor } from "./hooks";
 import styles from "./instance.module.css";
 import { crashFixes, crashFixKey, disabledFileName, enabledFileName, hasGraphicsClue, matchSuspect, modName, type CrashFix } from "./model";
-import type { InstanceOps } from "./ops";
+import { upgradeEntryReason, type InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
 import { UpgradeInstanceModal } from "./UpgradeInstanceModal";
 import { useDependencyRepair } from "./useDependencyRepair";
@@ -852,7 +852,8 @@ function FixRow({
       break;
     case "update_loader":
       note = CRASH_PAGE_COPY.updateLoaderNote;
-      action = button(CRASH_PAGE_COPY.updateLoader, () => setUpgrading(true), ops.upgradeReason);
+      // 与头图菜单的「升级游戏版本」同一个入口判断：装着 OptiFine 或 LiteLoader 的预检必定拦下，不等预检直接说
+      action = button(CRASH_PAGE_COPY.updateLoader, () => setUpgrading(true), upgradeEntryReason(inst, ops.upgradeReason));
       break;
     case "find_mod_version":
       note = CRASH_PAGE_COPY.findModVersionNote;

@@ -21,7 +21,7 @@ import { cx } from "../../lib/util";
 import { useNav } from "../../shell/shell";
 import { useNow } from "../../state/launcher";
 import { reimportRoute } from "../../state/route";
-import { modpackTaskOp, progressTrack } from "../../state/tasks";
+import { modpackTaskOp, progressTrack, type ModpackTaskOp } from "../../state/tasks";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { ProgressBar } from "../../ui/ProgressBar";
@@ -260,13 +260,15 @@ function aroundPercent(text: string): readonly [string, string] {
 }
 
 /**
- * 安装中的标题按任务分三种：整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，换成各自的说法。
+ * 安装中的标题按任务分：整合包的就地更新、回滚与恢复配置（含中断后的收尾）借安装中的占用，换成各自的说法。
  * 下载暂停着时与启动胶囊同一句已暂停，不分是哪一种。
  */
-const INSTALLING_TITLE: Readonly<Record<"install" | "update" | "rollback" | "paused", readonly [string, string]>> = {
+const INSTALLING_TITLE: Readonly<Record<"install" | ModpackTaskOp | "paused", readonly [string, string]>> = {
   install: aroundPercent(LAUNCH_COPY.installingTitle(PERCENT_SLOT)),
   update: aroundPercent(LAUNCH_COPY.updatingTitle(PERCENT_SLOT)),
   rollback: aroundPercent(LAUNCH_COPY.rollingBackTitle(PERCENT_SLOT)),
+  adopt_revert: aroundPercent(LAUNCH_COPY.restoringConfigTitle(PERCENT_SLOT)),
+  resolve: aroundPercent(LAUNCH_COPY.processingTitle(PERCENT_SLOT)),
   paused: aroundPercent(LAUNCH_COPY.pausedTitle(PERCENT_SLOT)),
 };
 

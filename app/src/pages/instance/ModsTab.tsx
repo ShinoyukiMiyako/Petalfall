@@ -3,14 +3,16 @@
 // 游戏运行中（含加载中）与安装中禁用全部 Mod 文件操作：JVM 占着文件，Windows 下改名、替换、删除都会失败。
 // 忽略更新只改记录、不碰 jar，游戏运行不挡；但写卷宗要占住实例，安装、补全、改名、删除进行中禁用。
 // 把 .jar 拖进这一页就是添加本地 Mod：锁定规则与上面的文件操作同一条，只在这一页收。
+// 可更新项在实例页打开时查一次；检查结果带着它查过哪些文件，切到这一页重读出的列表里有没查过的（玩家在资源管理器里放进来的）就再查一次。
 // Modrinth 整合包实例按整合包记录给 Mod 标「来自整合包」：删除的下次更新整合包时会被补回，移除确认与更新预览都说明这一点。
 
 import { AnimatePresence, motion } from "framer-motion";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefCallback } from "react";
 import { hueOf } from "../../art/illustrations/seed";
-import { ACTION_ERROR, TOAST_COPY } from "../../copy/flows";
+import { ACTION_ERROR, EXTRA_LOADER_NAME, TOAST_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatDate } from "../../domain/format";
+import { externalLoader } from "../../domain/rules";
 import { activeLanguage } from "../../lib/i18n";
 import { fade, SPRING_PARAMS } from "../../lib/motion";
 import { observeReflow, useReflow } from "../../lib/reflow";
@@ -21,7 +23,7 @@ import { useRunner } from "../../shell/useRunner";
 import { describeError, errorRecord } from "../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import type { ModVersionInfo } from "../../state/queries/discover";
-import { useInstanceMods, useModDependencies, type InstalledMod, type UpdateCandidate, type UpdateHold } from "../../state/queries/instance";
+import { useInstanceMods, useModDependencies, type InstalledMod, type ModUpdatesDto, type UpdateCandidate, type UpdateHold } from "../../state/queries/instance";
 import { useModpackSyncStatus } from "../../state/queries/modpack";
 import type { ResourceResult } from "../../state/resource";
 import { isStartedTask, modFilesBeingUpdated, progressTrack } from "../../state/tasks";
@@ -85,7 +87,7 @@ export interface ModsTabProps {
   inst: InstanceSummary;
   queryId: string | null;
   ops: InstanceOps;
-  updates: ResourceResult<UpdateCandidate[]>;
+  updates: ResourceResult<ModUpdatesDto>;
 }
 
 const SKELETON_ROWS = 6;
@@ -133,6 +135,27 @@ function useJarDrop(inst: InstanceSummary, modsReason: string | undefined) {
   );
 }
 
+/**
+ * 更新检查按检查那一刻 mods 目录里的文件查，列表却在每次切到这一页时重读：玩家在资源管理器里放进的 .jar 出现在列表里，却不在
+ * 检查结果查过的文件里。列表里有没查过的文件就再查一次（与「检查更新」同一份，后台重读，已在查时不重发）；为它重查过、回来仍不在
+ * 查过之列的不再为它重查，免得一直查下去。按启用态文件名比：启停只给文件改名，不算新文件。只在这时查：这一查要算哈希、问平台。
+ */
+function useRecheckNewMods(mods: ResourceResult<InstalledMod[]>, updates: ResourceResult<ModUpdatesDto>) {
+  const list = mods.status === "ready" ? mods.data : null;
+  const settled = updates.status === "ready" && !updates.refreshing ? updates.data : null;
+  const { refresh } = updates;
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    if (list === null || settled === null) return;
+    const checked = new Set(settled.checked);
+    for (const name of asked.current) if (checked.has(name)) asked.current.delete(name);
+    const unchecked = list.map((m) => enabledFileName(m.file_name)).filter((name) => !checked.has(name) && !asked.current.has(name));
+    if (unchecked.length === 0) return;
+    for (const name of unchecked) asked.current.add(name);
+    refresh();
+  }, [list, settled, refresh]);
+}
+
 /** active 为真时为真，转假之后再保持 holdMs 毫秒；保持期间又转真，下一次转假从头算。 */
 function useHeld(active: boolean, holdMs: number): boolean {
   const [held, setHeld] = useState(false);
@@ -155,18 +178,22 @@ export function ModsTab({ inst, queryId, ops, updates }: ModsTabProps) {
   return <ModdedMods inst={inst} queryId={queryId} ops={ops} updates={updates} />;
 }
 
-/** 原版实例：先给它装上加载器（装好后这一页就换成 Mod 列表），或者另建一个带加载器的实例。 */
+/**
+ * 原版实例：先给它装上加载器（装好后这一页就换成 Mod 列表），或者另建一个带加载器的实例。只装着 OptiFine 或 LiteLoader 的实例同样走这里，
+ * 但装不了别的加载器：说明换成已安装什么、请新建实例，安装加载器的按钮由 addLoaderReason 禁用。
+ */
 function VanillaMods({ inst, lockReason }: { inst: InstanceSummary; lockReason: string | undefined }) {
   const { openCreateInstance } = useShell();
   const [adding, setAdding] = useState(false);
   const reason = addLoaderReason(inst, lockReason);
+  const external = externalLoader(inst);
   return (
     <Card padding="lg">
       <EmptyState
         scene="book"
         titleAs="h2"
-        title={MODS_COPY.vanillaTitle}
-        body={MODS_COPY.vanillaBody(inst.name)}
+        title={external === null ? MODS_COPY.vanillaTitle : MODS_COPY.externalTitle}
+        body={external === null ? MODS_COPY.vanillaBody(inst.name) : MODS_COPY.externalBody(inst.name, EXTRA_LOADER_NAME[external])}
         action={
           <>
             <Button icon="layers" disabledReason={reason} onClick={() => setAdding(true)}>
@@ -190,6 +217,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const run = useRunner();
   const now = useNow(NEW_TAG_TICK_MS);
   const mods = useInstanceMods(queryId);
+  useRecheckNewMods(mods, updates);
   const deps = useModDependencies(queryId);
   // 整合包记录只有平台整合包与自托管签名整合包才有；读不出时不标，也不报错：标记只是附加说明，Mod 页照常可用
   const packQueryId = (inst.modpack !== null && inst.modpack.platform !== null) || inst.signedPack === true ? queryId : null;
@@ -303,7 +331,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
     if (!checking) return;
     if (updates.status === "ready" && !updates.refreshing) {
       setChecking(false);
-      if (updates.data.length === 0) actions.toast("info", TOAST_COPY.allModsLatest);
+      if (updates.data.candidates.length === 0) actions.toast("info", TOAST_COPY.allModsLatest);
     } else if (updates.status === "error") {
       setChecking(false);
       if (errorRecord(updates.error).code === NETWORK_FAILED) actions.toast("warning", MODS_COPY.offlineCheck);
@@ -318,7 +346,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   // 行对象只在列表、可更新项或乐观开关值变了时重算，重算后内容没变的行沿用上一份：行里的单元格按引用比对，
   // 重读（快照只翻 refreshing）不动任何一行，重扫出一份新列表时也只有真正变了的行重画。
   // 上一份取自上一次提交（committedRows 在 layout effect 里更新）：渲染被丢弃时沿用到的也只是内容相同的对象
-  const updatesData = updates.status === "ready" ? updates.data : null;
+  const updatesData = updates.status === "ready" ? updates.data.candidates : null;
   const committedRows = useRef<readonly ModRow[]>([]);
   const rows: readonly ModRow[] = useMemo(() => {
     if (modsData === null) return shareRows(committedRows.current, []);

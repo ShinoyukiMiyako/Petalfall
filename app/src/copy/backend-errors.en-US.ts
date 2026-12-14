@@ -37,6 +37,7 @@ const SOURCE_BEHIND = "The update source hasn't caught up yet.";
 const LOCAL_MOD_REFUSED = "The file can't be added. It isn't a usable .jar file, or the instance already has this mod or a file with the same name.";
 const LOCAL_PACK_REFUSED = "The file can't be added. It isn't a usable resource pack or shader pack, or a file with the same name already exists.";
 const SIGNED_MANIFEST_INVALID = "The modpack manifest isn't valid, so it can't be applied.";
+const WORLD_ENTRY_UNPACKABLE = "The world contains an item that can't be packed.";
 
 /** 账户不能以离线方式进单人的一种原因。 */
 const offlineRefused = (why: string): ErrorText =>
@@ -199,11 +200,8 @@ export const BACKEND_ERROR_TEXT = {
   feed_invalid: withDetail({ url: "text" }, ({ url }) => `The content returned by ${url} is too large or can't be parsed.`, "The content returned by the server is too large or can't be parsed."),
   remote_pack_unreadable: withDetail({ url: "text" }, ({ url }) => `Couldn't read the manifest of the modpack at ${url}.`, "Couldn't read the manifest of the modpack on the server."),
   curseforge_key_missing: "No CurseForge API key is set, so CurseForge can't be used. Set the PETALFALL_CURSEFORGE_API_KEY environment variable first.",
-  curseforge_key_rejected: withDetail(
-    { status: "number" },
-    ({ status }) => `CurseForge rejected the download key (HTTP ${status}). Set a valid key in the PETALFALL_CURSEFORGE_API_KEY environment variable and try again.`,
-    "CurseForge rejected the download key. Set a valid key in the PETALFALL_CURSEFORGE_API_KEY environment variable and try again.",
-  ),
+  // 官方构建内置了密钥，玩家换不了；与任务失败原因同一说法，状态码与被拒的地址留在「复制错误信息」里
+  curseforge_key_rejected: `Couldn't connect to CurseForge. Updating ${APP_NAME_EN} may fix this.`,
   distribution_blocked: withDetail(
     { files: "files" },
     ({ files }) => `Some files can't be downloaded by launchers because their authors don't allow it. Please download them from the CurseForge website: ${listed(files)}.`,
@@ -401,7 +399,7 @@ export const BACKEND_ERROR_TEXT = {
       running: instanceBusy("is running"),
       modifying: instanceBusy("is being changed or exported"),
       inherited: withDetail({ id: "text", used_by: "text" }, ({ id, used_by }) => `“${id}” is being used by “${used_by}”. Try again later.`, instanceBusy("is being used by another instance")),
-      backing_up: instanceBusy("is backing up or restoring a world"),
+      backing_up: instanceBusy("is processing worlds"),
       moving: instanceBusy("is being moved to another game directory"),
       cloning: instanceBusy("is being duplicated"),
       upgrading: instanceBusy("is being upgraded to another game version"),
@@ -544,6 +542,14 @@ export const BACKEND_ERROR_TEXT = {
       gone: withDetail({ path: "text", world: "text" }, ({ path, world }) => `“${world}” is no longer in ${path}. Choose the worlds again.`, "The selected world is no longer there. Choose the worlds again."),
     },
     "The selected worlds can't be used.",
+  ),
+  world_entry_unpackable: byKind(
+    "rule",
+    {
+      symlink: withDetail({ path: "text", entry: "text" }, ({ path, entry }) => `${path} contains a symbolic link, which can't be packed: ${entry}.`, WORLD_ENTRY_UNPACKABLE),
+      not_unicode: withDetail({ path: "text", entry: "text" }, ({ path, entry }) => `${path} contains an item whose name isn't valid Unicode, so it can't be packed: ${entry}.`, WORLD_ENTRY_UNPACKABLE),
+    },
+    WORLD_ENTRY_UNPACKABLE,
   ),
 
   // ---------------------------------------------------------------- Mod 与资源平台

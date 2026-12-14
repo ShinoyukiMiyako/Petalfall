@@ -62,10 +62,11 @@ pub struct ModpackPreviewDto {
     pub author: Option<String>,
     pub minecraft: String,
     pub loader: Option<PackLoader>,
+    /// 导入要下载的远程文件数，与 `remote_bytes` 同一批文件：落点被覆盖层盖住的不算。
     pub remote_files: usize,
     /// 导入后落进 mods/ 的 Mod 数，与平台摘要同一口径。
     pub mod_files: usize,
-    /// 平台没给齐每个文件的大小时为 `null`。
+    /// 导入要下载的远程文件总字节数，落点被覆盖层盖住的不算；平台没给齐每个文件的大小时为 `null`。
     pub remote_bytes: Option<u64>,
     pub override_files: usize,
     pub override_bytes: u64,
@@ -202,11 +203,11 @@ pub struct ModpackSummaryDto {
     pub loader: Option<PackLoader>,
     /// 整合包文件本身的字节数。
     pub pack_bytes: u64,
-    /// 导入时要另外下载的远程文件数。
+    /// 导入时要另外下载的远程文件数，与 `remote_bytes` 同一批文件：落点被覆盖层盖住的不算。
     pub remote_files: usize,
     /// 导入后落进 mods/ 的 Mod 数，与本地预览同一口径；CurseForge 的远程文件按工程大类认。
     pub mod_files: usize,
-    /// 远程文件总字节数；平台没给齐每个文件的大小时为 `null`。
+    /// 导入要下载的远程文件总字节数，落点被覆盖层盖住的不算；平台没给齐每个文件的大小时为 `null`。
     pub remote_bytes: Option<u64>,
     pub override_files: usize,
     pub override_bytes: u64,

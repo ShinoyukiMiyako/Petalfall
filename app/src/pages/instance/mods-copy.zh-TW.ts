@@ -53,6 +53,8 @@ export const MODS_COPY = {
   vanillaTitle: "原版實例不載入模組",
   vanillaBody: (name: string) => `「${name}」未安裝載入器。如需安裝模組，請為此實例安裝載入器，現有存檔可繼續遊玩。`,
   vanillaAction: "建立實例",
+  externalTitle: "此實例無法安裝載入器",
+  externalBody: (name: string, loader: string) => `「${name}」已安裝 ${loader}，無法再安裝其他載入器。如需使用模組，請建立帶有載入器的實例。`,
   emptyTitle: "尚未安裝模組",
   emptyBody: "請在探索頁選擇模組，安裝時選擇此實例。前置將自動一併安裝。",
   emptyAction: "前往探索",

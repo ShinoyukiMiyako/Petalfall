@@ -11,7 +11,7 @@ import type { WorldDataPacksDto } from "../../ipc/data-packs";
 import { loadNameCharset, type InstallResultDto, type InstanceContentDto, type InstanceDto, type InstanceSettingsDto, type LaunchHooksDto, type RepairResultDto, type TemplateInfoDto, type WorldBackupDto, type WorldBackupListDto } from "../../ipc/instances";
 import type { JavaInstallationDto } from "../../ipc/java";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
-import type { InstalledMod, UpdateCandidate } from "../../ipc/mods";
+import type { InstalledMod, ModUpdatesDto, UpdateCandidate } from "../../ipc/mods";
 import type { MemoryAdviceDto } from "../../ipc/system";
 import { APP_NAME } from "../../lib/app-info";
 import { COMPLETION_HOLD_S, SPEED_REFRESH_MS } from "../../lib/progress-display";
@@ -265,6 +265,11 @@ beforeAll(async () => {
   await import("../../ipc/mock");
 });
 
+/** 后端查的是检查那一刻 mods 目录里的文件：查过的照此刻的列表给（启用态文件名），可更新的是 found。 */
+function checkResult(found: UpdateCandidate[]): ModUpdatesDto {
+  return { checked: [...new Set(mods.map((m) => m.file_name.replace(/\.disabled$/, "")))].sort(), candidates: found };
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   resetRecorder(ipc);
@@ -316,7 +321,7 @@ beforeEach(() => {
     return settings;
   });
   ipc.overrides.set("list_mods", () => mods);
-  ipc.overrides.set("check_updates", () => updates);
+  ipc.overrides.set("check_updates", () => checkResult(updates));
   ipc.overrides.set("list_instance_content", () => contentDto());
   ipc.overrides.set("detect_java", () => [java("C:/Java/jdk-21/bin/java.exe", 21), java("C:/Java/jdk-17/bin/java.exe", 17)]);
   ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID }));
@@ -426,14 +431,14 @@ describe("实例详情：头图与标签", () => {
     });
     /** 「N 更新」那一层挂载时的起点：弹出的从透明起，不弹的一挂上就是终态。 */
     const chipOpacity = async (modCount: number | null) => {
-      const pending = deferred<UpdateCandidate[]>();
+      const pending = deferred<ModUpdatesDto>();
       ipc.overrides.set("check_updates", () => pending.promise);
       instances = instances.map((i) => (i.id === ID ? { ...i, mod_count: modCount } : i));
       resetRecorderKeepOverrides();
       await open("overview");
       expect(byRole("tab", /^Mod/).textContent).toBe(modCount === null ? "Mod" : `Mod${modCount}`);
       await act(async () => {
-        pending.resolve([sodiumUpdate()]);
+        pending.resolve(checkResult([sodiumUpdate()]));
         await settle(20);
       });
       expect(byRole("tab", /^Mod/).textContent).toBe("Mod1 更新");
@@ -839,7 +844,7 @@ describe("实例详情：后端正在改动实例", () => {
       });
       const tipId = el.getAttribute("aria-describedby");
       if (tipId === null) throw new Error(`「${label}」悬停后没有关联提示气泡`);
-      expect(document.getElementById(tipId)?.textContent).toBe(`正在备份或恢复此实例的存档，完成后才能${what}`);
+      expect(document.getElementById(tipId)?.textContent).toBe(`正在处理此实例的存档，完成后才能${what}`);
     }
     click(button("删除实例"));
     await flush();
@@ -1083,7 +1088,7 @@ describe("实例详情：新建与导入还没装好", () => {
       mod_count: null,
       world_count: null,
       activity: "installing",
-      incomplete: { kind: "install", outcome: "pending", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: null },
+      incomplete: { kind: "install", outcome: "pending", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null }, error: null },
     });
   let install: Deferred<InstallResultDto>;
 
@@ -1272,7 +1277,7 @@ describe("实例详情：新建与导入还没装好", () => {
             status: "broken",
             mc_version: null,
             java_major: null,
-            incomplete: { kind: "install", outcome: "failed", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: { code: "network_failed", message: "连接超时" } },
+            incomplete: { kind: "install", outcome: "failed", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null }, error: { code: "network_failed", message: "连接超时" } },
           })
         : i,
     );
@@ -1385,7 +1390,7 @@ describe("实例详情：新建与导入还没装好", () => {
         status: "broken",
         mc_version: null,
         java_major: null,
-        incomplete: { kind: "install", outcome: "failed", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: { code: "network_failed", message: "连接超时" } },
+        incomplete: { kind: "install", outcome: "failed", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null }, error: { code: "network_failed", message: "连接超时" } },
       }),
     ];
     await act(async () => {
@@ -1872,7 +1877,7 @@ describe("实例详情：新建与导入还没装好", () => {
           status: "broken",
           mc_version: null,
           java_major: null,
-          incomplete: { kind: "install", outcome: "failed", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: { code: "network_failed", message: "连接超时" } },
+          incomplete: { kind: "install", outcome: "failed", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null }, error: { code: "network_failed", message: "连接超时" } },
         }),
       ];
       await act(async () => {
@@ -1901,7 +1906,7 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
       choices: { restore_missing: [], keep_missing: [], adopt_pack: [] },
     });
   const live = (el: Element) => el.closest("[inert]") === null;
-  const installChips = () => [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => live(el) && /等待安装|安装中|更新中|回滚中/.test(textOf(el)));
+  const installChips = () => [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => live(el) && /等待安装|安装中|更新中|回滚中|恢复配置中|处理中/.test(textOf(el)));
   /** 头图安装标签里的候选：第一条是正在显示的，后面是占宽的满格（同一说法与已暂停）。 */
   const tagOptions = () => {
     const [chip] = installChips();
@@ -1917,6 +1922,15 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
     ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), HERO_COPY.rollingBack],
     ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.updating],
     ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.rollingBack],
+    [
+      "中断的改用配置回到中断前",
+      "finish_modpack_update",
+      () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "adopt", pendingFrom: "6.4.1", pendingTo: "6.4.1" }),
+      HERO_COPY.restoringConfig,
+    ],
+    ["继续完成中断的回滚", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "rollback", pendingFrom: "6.5.0", pendingTo: "6.4.1" }), HERO_COPY.rollingBack],
+    ["中断的回滚回到中断前", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "rollback", pendingFrom: "6.5.0", pendingTo: "6.4.1" }), HERO_COPY.updating],
+    ["不知道中断的是哪种操作", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "unknown", pendingFrom: null, pendingTo: "6.5.0" }), HERO_COPY.processing],
     ["补全（照旧）", "repair_instance", () => launcher.actions.repairInstance(ID), HERO_COPY.installing],
   ])("%s在跑：头图标签按任务写，按同一说法与已暂停的满格占宽", async (_name, command, start, label) => {
     ipc.overrides.set(command, () => new Promise(() => undefined));
@@ -2457,7 +2471,7 @@ describe("实例详情：补全修不好的损坏实例", () => {
       kind: "install",
       outcome: "pending",
       started_at: NOW - DAY,
-      spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" },
+      spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
       error: null,
     };
     const unreadable = (over: Partial<InstanceDto> = {}) =>
@@ -2649,7 +2663,7 @@ describe("实例详情：补全修不好的损坏实例", () => {
     // 名字改不成是状态容器发请求之前先拒的，锁放开了照样改不成：两样都在时说名字，不让玩家白等备份结束；与实例库横幅同一个先后
     it.each<[string, InstanceDto["activity"], boolean, string]>([
       ["正在备份存档、同时改名目标已被排队中的新建占着：说重名，不说等备份完成", "backing_up", true, "已存在同名实例，请使用其他名称"],
-      ["只在备份存档：说等备份完成", "backing_up", false, "正在备份或恢复此实例的存档，完成后才能重命名"],
+      ["只在备份存档：说等存档处理完成", "backing_up", false, "正在处理此实例的存档，完成后才能重命名"],
       ["只有改名目标被排队中的新建占着：说重名", null, true, "已存在同名实例，请使用其他名称"],
     ])("「重命名为」此刻改不成，%s；点了不改名", async (_name, activity, taken, reason) => {
       instances = instances.map((i) => (i.id === ID ? renamable({ activity }) : i));
@@ -3875,6 +3889,19 @@ describe("实例详情：设置", () => {
     expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
   });
 
+  it("Java 下拉：Java 8 的版本号写成 8u421，与设置页 Java 分区的写法一致", async () => {
+    const legacy = { major: 8, minor: 0, security: 0, patch: 0, build: 421, raw: "1.8.0_421" };
+    ipc.overrides.set("detect_java", () => [
+      java("C:/Java/jre-8/bin/java.exe", 8, { version: legacy }),
+      java("D:/Broken/jre-8/bin/java.exe", 8, { version: legacy, vendor: "Oracle", missing_files: ["release"] }),
+    ]);
+    await open("settings");
+    click(byRole("combobox", "Java 运行时"));
+    await flush();
+    const hints = [...document.querySelectorAll<HTMLElement>('[role="option"]')].filter((o) => textOf(o).startsWith("Java 8")).map(textOf);
+    expect(hints).toEqual(["Java 8 · Microsoft8u421 · 注册表 · 版本过低", "Java 8 · Oracle8u421 · 不完整"]);
+  });
+
   it("全局关了自动下载 Java、本机又没有要求的版本：自动选择项的提示写自动下载已关闭，与下面的说明一致，不说启动时下载", async () => {
     bootOverrides(ipc, { instances, config: configDto({ auto_download_java: false, memory: { max_mb: 4096, min_mb: null, auto: false } }) });
     ipc.overrides.set("list_instances", () => instances);
@@ -4856,12 +4883,12 @@ describe("实例详情：存档直达", () => {
     expect(folder?.getAttribute("aria-disabled")).toBeNull();
   });
 
-  it("后端在备份或恢复存档（含游戏退出后的自动备份）：每行「进入」写明备份中，点了不发 launch_game；打开文件夹照常", async () => {
+  it("后端在备份或恢复存档（含游戏退出后的自动备份）：每行「进入」写明正在处理存档，点了不发 launch_game；打开文件夹照常", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "backing_up" } : i));
     await open("overview");
     for (const name of ["新世界", "旧世界"]) {
       expect(playButton(name).getAttribute("aria-disabled")).toBe("true");
-      expect(await hoverTip(playButton(name))).toContain("正在备份或恢复存档，完成后才能启动");
+      expect(await hoverTip(playButton(name))).toContain("正在处理存档，完成后才能启动");
     }
     click(playButton("新世界"));
     await flush();
@@ -4882,7 +4909,7 @@ describe("实例详情：存档直达", () => {
     expect(capsule().textContent).toBe("启动游戏");
     expect(capsule().getAttribute("aria-disabled")).toBe("true");
     expect(capsule().disabled).toBe(false);
-    expect(await hoverTip(capsule())).toBe("正在备份或恢复存档，完成后才能启动");
+    expect(await hoverTip(capsule())).toBe("正在处理存档，完成后才能启动");
     click(capsule());
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
@@ -5355,7 +5382,7 @@ describe("实例详情：存档备份", () => {
     expect(launcher.state.tasks).toEqual([]);
   });
 
-  it("这个存档有任务在进行：各行的恢复与删除禁用，原因写此存档正在备份或恢复", async () => {
+  it("这个存档有任务在进行：各行的恢复与删除禁用，原因写正在处理此存档", async () => {
     await openBackups();
     click(button("备份存档", backupsDialog()));
     await flush();
@@ -5364,7 +5391,7 @@ describe("实例详情：存档备份", () => {
     const remove = button("删除 2026年10月31日 10:00 的备份", backupsDialog());
     expect(restore.getAttribute("aria-disabled")).toBe("true");
     expect(remove.getAttribute("aria-disabled")).toBe("true");
-    expect(await hoverReason(restore)).toBe("此存档正在备份或恢复");
+    expect(await hoverReason(restore)).toBe("正在处理此存档");
     expect(button("备份存档", backupsDialog()).getAttribute("aria-disabled")).toBe("true");
     click(remove);
     await flush();
@@ -5412,7 +5439,7 @@ describe("实例详情：存档备份", () => {
     expect(callsOf(ipc, "backup_world")).toHaveLength(1);
   });
 
-  it("别的存档有任务在进行：弹窗里的「备份存档」不转圈，写明实例正在备份或恢复存档", async () => {
+  it("别的存档有任务在进行：弹窗里的「备份存档」不转圈，写明实例正在处理存档", async () => {
     await openBackups();
     await act(async () => {
       await launcher.actions.backupWorld(ID, "w1", "旧世界");
@@ -5420,7 +5447,7 @@ describe("实例详情：存档备份", () => {
     });
     const start = button("备份存档", backupsDialog());
     expect(start.getAttribute("aria-busy")).toBeNull();
-    expect(await hoverReason(start)).toBe("「樱花生存」正在备份或恢复存档，完成后请重试");
+    expect(await hoverReason(start)).toBe("「樱花生存」正在处理存档，完成后请重试");
   });
 
   it("删除请求还没回来：这一行的删除转圈，再按不重复发；失败后恢复可点，错误照常报出", async () => {
@@ -5513,7 +5540,7 @@ describe("实例详情：存档备份", () => {
     ipc.overrides.set("list_instances", () => instances);
     await openBackups();
     const dlg = backupsDialog();
-    expect(dlg.textContent).toContain(`「游戏启动后」已选择「关闭${APP_NAME}」，游戏退出时将不会自动备份存档。可在设置 · 常规中更改。`);
+    expect(dlg.textContent).toContain(`「游戏启动后」已选择「关闭${APP_NAME}」，游戏退出时将不会自动备份存档。可在「设置 · 常规」中更改。`);
     expect(dlg.textContent).toContain("可立即备份一份。");
     expect(dlg.textContent).not.toContain("将自动备份游玩过的存档");
     click(button("去设置", dlg));
@@ -5550,7 +5577,7 @@ describe("实例详情：存档备份", () => {
     bootOverrides(ipc, { instances, config: configDto({ memory: { max_mb: 4096, min_mb: null, auto: false }, world_backup: { auto: false, keep_per_world: 5, max_total_gb: 20 } }) });
     ipc.overrides.set("list_instances", () => instances);
     await openBackups();
-    expect(backupsDialog().textContent).toContain("自动备份已关闭，可在设置 · 游戏中开启。");
+    expect(backupsDialog().textContent).toContain("自动备份已关闭，可在「设置 · 游戏」中开启。");
     click(button("去设置", backupsDialog()));
     await flush();
     expect(nav.route).toEqual({ page: "settings", section: "game" });

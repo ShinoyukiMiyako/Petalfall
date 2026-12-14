@@ -486,11 +486,19 @@ fn loader_kind(uid: &str) -> Option<PackLoaderKind> {
 }
 
 /// 借用 Forge、Fabric 组件的加载器，按补丁加进来的库的组名认：Cleanroom 的实例模板把自己写成对 Forge 组件的补丁，
-/// Legacy Fabric 的把中间映射的补丁换成自己的库。落樱装不了它们，按 Forge、Fabric 导入出来的实例启动不了。
-const BORROWING_LOADERS: [(&str, &str); 2] = [
+/// Legacy Fabric、Ornithe（安装器生成的实例，配 Fabric 或 Quilt）与 Babric 的把中间映射的补丁换成自己的库。落樱装
+/// 不了它们，按 Forge、Fabric、Quilt 导入出来的实例启动不了。
+const BORROWING_LOADERS: [(&str, &str); 4] = [
     ("com.cleanroommc", "Cleanroom"),
     ("net.legacyfabric", "Legacy Fabric"),
+    ("net.ornithemc", "Ornithe"),
+    ("babric", "Babric"),
 ];
+
+/// 不借 Fabric 中间映射组件、自带一个替身组件的加载器，按组件 uid 认：2022 年 3 月到 2025 年 1 月的 Babric 实例模板
+/// 把中间映射写成独立组件 `babric.intermediary`（库 `babric:intermediary:b1.7.3`，后来是 `intermediary-upstream`），
+/// 这类实例按 Fabric 导入出来同样启动不了。
+const REPLACING_COMPONENTS: [(&str, &str); 1] = [("babric.intermediary", "Babric")];
 
 /// 补丁里只读库名：`libraries` 整个换掉组件的库，`+libraries` 往后追加。
 #[derive(Deserialize)]
@@ -554,7 +562,8 @@ fn parse_pack(bytes: &[u8], dir: &Path, patches: &mut dyn Patches) -> Result<Pac
 }
 
 /// 停用的组件不看；随原版与加载器带上的组件不报；其余组件与对已认组件的自定义修改（`patches/<uid>.json`）
-/// 列为不导入。加载器与随附组件的补丁换成了借用它们的加载器（[`BORROWING_LOADERS`]）时报不支持。
+/// 列为不导入。加载器与随附组件的补丁换成了借用它们的加载器（[`BORROWING_LOADERS`]），或有替身组件
+/// （[`REPLACING_COMPONENTS`]）时报不支持。
 fn resolve_pack(
     components: &[RawComponent],
     dir: &Path,
@@ -571,6 +580,16 @@ fn resolve_pack(
             minecraft = Some(component);
         } else if let Some(kind) = loader_kind(uid) {
             loaders.push((kind, component));
+        } else if let Some((_, name)) = REPLACING_COMPONENTS
+            .iter()
+            .find(|(replacing, _)| *replacing == uid)
+        {
+            return Err(CoreError::ForeignInstanceUnsupported {
+                dir: dir.to_owned(),
+                reason: ForeignUnsupportedReason::PrismLoader {
+                    name: (*name).to_owned(),
+                },
+            });
         } else if !BUNDLED_UIDS.contains(&uid) {
             unsupported.push(UnsupportedComponent::Component {
                 name: component.display_name(),
@@ -1556,8 +1575,9 @@ mod tests {
         );
     }
 
-    /// 按两家实例模板的样子：Cleanroom 是对 Forge 组件的补丁，Legacy Fabric 把中间映射的补丁换成自己的库。补丁
-    /// 只换了 Forge 自己的库时照常按 Forge 读，只列出自定义修改。
+    /// 按各家实例模板的样子：Cleanroom 是对 Forge 组件的补丁，Legacy Fabric、Ornithe、Babric 把中间映射的补丁换成
+    /// 自己的库（Ornithe 配 Quilt 时同样借 Fabric 的中间映射组件），2025 年 1 月以前的 Babric 模板另用独立的中间映射
+    /// 组件。补丁只换了 Forge 自己的库时照常按 Forge 读，只列出自定义修改。
     #[test]
     fn loaders_borrowing_forge_or_fabric_components_are_unsupported() {
         let cases = [
@@ -1593,6 +1613,56 @@ mod tests {
                     ]
                 }),
                 "Legacy Fabric",
+            ),
+            (
+                json!([
+                    { "cachedName": "LWJGL 2", "uid": "org.lwjgl", "version": "2.9.4-nightly-20150209", "dependencyOnly": true },
+                    { "cachedName": "Minecraft", "uid": "net.minecraft", "version": "1.12.2" },
+                    { "cachedName": "Intermediary Mappings", "uid": "net.fabricmc.intermediary", "version": "1.12.2", "dependencyOnly": true },
+                    { "cachedName": "Quilt Loader", "uid": "org.quiltmc.quilt-loader", "version": "0.29.2" }
+                ]),
+                "net.fabricmc.intermediary",
+                json!({
+                    "formatVersion": 1, "name": "Intermediary Mappings", "uid": "net.fabricmc.intermediary", "version": "1.12.2",
+                    "libraries": [
+                        { "name": "net.ornithemc:calamus-intermediary-gen2:1.12.2", "url": "https://maven.ornithemc.net/releases" }
+                    ]
+                }),
+                "Ornithe",
+            ),
+            (
+                json!([
+                    { "cachedName": "LWJGL 2", "uid": "org.lwjgl", "version": "2.9.4+legacyfabric.17", "dependencyOnly": true },
+                    { "cachedName": "Minecraft", "uid": "net.minecraft", "version": "b1.7.3" },
+                    { "cachedName": "Babric", "uid": "babric", "cachedVersion": "b1.7.3" },
+                    { "cachedName": "Intermediary Mappings", "uid": "net.fabricmc.intermediary", "version": "b1.7.3", "dependencyOnly": true },
+                    { "cachedName": "Fabric Loader", "uid": "net.fabricmc.fabric-loader", "version": "0.19.5" }
+                ]),
+                "net.fabricmc.intermediary",
+                json!({
+                    "formatVersion": 1, "name": "Intermediary Mappings", "uid": "net.fabricmc.intermediary", "version": "b1.7.3",
+                    "libraries": [
+                        { "name": "babric:intermediary-upstream:b1.7.3", "url": "https://maven.glass-launcher.net/babric" }
+                    ]
+                }),
+                "Babric",
+            ),
+            (
+                json!([
+                    { "cachedName": "LWJGL 2", "uid": "org.lwjgl", "version": "2.9.4-babric.1", "dependencyOnly": true },
+                    { "cachedName": "Minecraft", "uid": "net.minecraft", "version": "b1.7.3" },
+                    { "cachedName": "Babric", "uid": "babric", "cachedVersion": "b1.7.3" },
+                    { "cachedName": "Intermediary Mappings", "uid": "babric.intermediary", "version": "b1.7.3", "dependencyOnly": true },
+                    { "cachedName": "Fabric Loader", "uid": "net.fabricmc.fabric-loader", "version": "0.15.6-babric.2" }
+                ]),
+                "babric.intermediary",
+                json!({
+                    "formatVersion": 1, "name": "Intermediary Mappings", "uid": "babric.intermediary", "version": "b1.7.3",
+                    "libraries": [
+                        { "name": "babric:intermediary:b1.7.3", "url": "https://maven.glass-launcher.net/babric" }
+                    ]
+                }),
+                "Babric",
             ),
         ];
         for (components, uid, patch, loader) in cases {
@@ -2010,12 +2080,16 @@ mod tests {
         write(&data, "prismlauncher.cfg", "[General]\nConfigVersion=1.2\n");
         let dir = make_instance(&data.join("instances"), "a", "name=A\n", &fabric_pack());
 
-        let source = super::super::scan_folder(&data).unwrap().done();
+        let source = super::super::scan_folder(&data, ForeignUnsupportedReason::GameDirectory)
+            .unwrap()
+            .done();
         assert_eq!(source.launcher, ForeignLauncher::Prism);
         assert_eq!(names(&source), ["A"]);
 
         // 直接选实例文件夹：按上两级的 cfg 认出启动器。
-        let single = super::super::scan_folder(&dir).unwrap().done();
+        let single = super::super::scan_folder(&dir, ForeignUnsupportedReason::GameDirectory)
+            .unwrap()
+            .done();
         assert_eq!(single.root, dir);
         assert_eq!(names(&single), ["A"]);
     }

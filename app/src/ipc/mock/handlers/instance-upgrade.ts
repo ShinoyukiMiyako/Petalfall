@@ -311,9 +311,15 @@ function lookupError({ code, message, detail }: IpcError): ModMigrationWire {
   return { kind: "lookup_failed", reason: { kind: "error", error: detail === undefined ? { code, message } : { code, message, detail } } };
 }
 
-function migrationOf(mod: InstalledMod, target: UpgradeTargetArg): ModMigrationWire {
+/** 与后端 is_optifine_jar 同一口径，只认没有来源的；假后端读不出 jar 的内容，只按描述文件里的 mod_id 认。 */
+function isOptifine(mod: InstalledMod): boolean {
+  return mod.source === null && mod.metadata !== null && mod.metadata.mod_id === "optifine";
+}
+
+/** 与后端一致：没有来源的无法识别；OptiFine 只能在自己那个游戏版本上运行，换了游戏版本时判未适配。 */
+function migrationOf(mod: InstalledMod, target: UpgradeTargetArg, sameGame: boolean): ModMigrationWire {
   const source = mod.source;
-  if (source === null) return { kind: "unidentified" };
+  if (source === null) return isOptifine(mod) && !sameGame ? { kind: "unadapted" } : { kind: "unidentified" };
   if (target.loader === null) return { kind: "unadapted" };
   const failure = lookupFailures.get(`${source.platform}:${source.project_id}`);
   if (failure !== undefined) return lookupError(new IpcError("mod_platform_failed", failure));
@@ -334,14 +340,16 @@ function migrationOf(mod: InstalledMod, target: UpgradeTargetArg): ModMigrationW
 
 function planMigration(id: string, current: InstallSpecDto | null, target: UpgradeTargetArg): ModMigrationItemWire[] {
   const mods = modsHandlers.list_mods({ versionId: id }) as InstalledMod[];
+  const sameGame = current !== null && current.mc_version === target.mc_version;
   // 与后端一致：只换加载器版本时全部保持不变，不查平台
-  const onlyLoaderVersion = current !== null && target.loader !== null && current.mc_version === target.mc_version && current.loader === target.loader;
+  const onlyLoaderVersion = sameGame && target.loader !== null && current.loader === target.loader;
   return mods.map((mod) => ({
     file_name: mod.file_name,
     enabled: mod.enabled,
     title: mod.source !== null && mod.source.title !== null ? mod.source.title : mod.metadata !== null ? mod.metadata.name : null,
     source: mod.source,
-    migration: onlyLoaderVersion ? { kind: "keep" } : migrationOf(mod, target),
+    optifine: isOptifine(mod),
+    migration: onlyLoaderVersion ? { kind: "keep" } : migrationOf(mod, target, sameGame),
   }));
 }
 
@@ -361,7 +369,7 @@ function previewUpgrade(args: MockArgs): UpgradePreviewWire {
   return {
     id,
     current: judgement.current,
-    target: { mc_version: target.mc_version, loader: target.loader, loader_version: target.loader_version },
+    target: { mc_version: target.mc_version, loader: target.loader, loader_version: target.loader_version, optifine: null },
     isolated: judgement.isolated,
     worlds: worlds === null ? [] : worlds,
     saves_bytes: savesBytes,
@@ -424,7 +432,7 @@ async function installTarget(taskId: string, plan: readonly InstallPhase[], targ
   phase(taskId, plan, "libraries");
   await fakeDownload(taskId, 40, 512 * 1024);
   for (const key of steps.slice(steps.indexOf("libraries") + 1)) phase(taskId, plan, key);
-  return { mc_version: target.mc_version, loader: target.loader, loader_version: loaderVersion };
+  return { mc_version: target.mc_version, loader: target.loader, loader_version: loaderVersion, optifine: null };
 }
 
 function revertedIds(history: readonly HistoryEvent[]): Set<string> {
@@ -574,7 +582,7 @@ async function upgradeIn(taskId: string, gameDir: string, id: string, hold: Mock
   const record: MockUpgradeRecord = {
     startedAt: Date.now(),
     from,
-    to: { mc_version: target.mc_version, loader: target.loader, loader_version: target.loader_version },
+    to: { mc_version: target.mc_version, loader: target.loader, loader_version: target.loader_version, optifine: null },
     stage: "installing",
     historyMark: mods.history.length,
     events: [],

@@ -1175,7 +1175,7 @@ describe("设置页：Java", () => {
     });
 
     it("扫描结果里的路径只差大小写：不报找不到，列表里照常选中它", async () => {
-      ipc.overrides.set("detect_java", () => [{ ...jdk21, path: JRE8.toUpperCase(), version: { major: 8, minor: 0, security: 421, patch: 0, build: 9, raw: "1.8.0_421" } }]);
+      ipc.overrides.set("detect_java", () => [{ ...jdk21, path: JRE8.toUpperCase(), version: { major: 8, minor: 0, security: 0, patch: 0, build: 421, raw: "1.8.0_421" } }]);
       await mount("java");
       expect(radio("Java 8").getAttribute("aria-checked")).toBe("true");
       expect(text()).not.toContain(warnTitle);
@@ -1224,7 +1224,7 @@ describe("设置页：Java", () => {
     const X86 = "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe";
     const x86 = {
       path: X86,
-      version: { major: 8, minor: 0, security: 421, patch: 0, build: 9, raw: "1.8.0_421" },
+      version: { major: 8, minor: 0, security: 0, patch: 0, build: 421, raw: "1.8.0_421" },
       is_64bit: false,
       vendor: "Oracle",
       source: "registry",
@@ -2125,14 +2125,24 @@ describe("设置页：游戏", () => {
     expect(all("button").some((b) => b.getAttribute("aria-label") === "已复制")).toBe(false);
   });
 
-  it("有下载在进行时「更改」「切换」带原因禁用", async () => {
+  it("Java 下载在进行时照样能更改与切换；有任务要读写游戏目录时「更改」「切换」带原因禁用", async () => {
     ipc.overrides.set("list_game_directories", () => [
       { name: "默认目录", path: "D:\\Games\\Launcher\\.minecraft", is_current: true, available: true, version_count: 0 },
       { name: "HMCL", path: "D:\\HMCL\\.minecraft", is_current: false, available: true, version_count: 3 },
     ]);
+    ipc.overrides.set("install_java", () => new Promise(() => undefined));
+    ipc.overrides.set("backup_world", () => new Promise(() => undefined));
     await mount("game");
     await act(async () => {
       await launcher.actions.installJava(17);
+    });
+    await flush();
+    expect(launcher.state.tasks.filter((t) => t.status !== "done").map((t) => [t.spec.command, t.status])).toEqual([["install_java", "running"]]);
+    expect(button("更改").hasAttribute("aria-disabled")).toBe(false);
+    expect(button("切换").hasAttribute("aria-disabled")).toBe(false);
+
+    await act(async () => {
+      await launcher.actions.backupWorld("生存", "新的世界", "新的世界");
     });
     await flush();
     expect(button("更改").getAttribute("aria-disabled")).toBe("true");

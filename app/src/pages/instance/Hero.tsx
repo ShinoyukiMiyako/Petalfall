@@ -47,7 +47,7 @@ import styles from "./instance.module.css";
 import { CREATE_COMMANDS } from "./model";
 import { MODPACK_CARD_COPY } from "./modpack/copy";
 import { MoveInstanceModal } from "./MoveInstanceModal";
-import { brokenBlockReason, type InstanceOps } from "./ops";
+import { brokenBlockReason, upgradeEntryReason, type InstanceOps } from "./ops";
 import { PUBLISH_MENU_COPY } from "./publish-copy";
 import { PublishPackModal } from "./PublishPackModal";
 import { RestoreSettingsDialog } from "./RestoreSettingsDialog";
@@ -86,6 +86,7 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
   const moveReason = ops.moveReason;
   const cloneReason = ops.cloneReason;
   const upgradeReason = ops.upgradeReason;
+  const upgradeEntry = upgradeEntryReason(inst, upgradeReason);
   const compact = tier === "compact";
   const [exporting, setExporting] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -157,7 +158,7 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
       : backup !== null
         ? [{ label: SHARE_SETTINGS_COPY.restoreMenu, icon: "history" as const, disabled: restoreReason !== undefined, disabledReason: restoreReason, onSelect: () => setRestoringSettings(true) }]
         : []),
-    { label: HERO_COPY.upgradeInstance, icon: "arrow-up", disabled: upgradeReason !== undefined, disabledReason: upgradeReason, onSelect: () => setUpgrading(true) },
+    { label: HERO_COPY.upgradeInstance, icon: "arrow-up", disabled: upgradeEntry !== undefined, disabledReason: upgradeEntry, onSelect: () => setUpgrading(true) },
     ...(upgradeRecord.status === "error"
       ? [{ label: HERO_COPY.revertUpgrade, icon: "rollback" as const, disabled: true, disabledReason: errorText(upgradeRecord.error), onSelect: () => setReverting(true) }]
       : record !== null
@@ -342,6 +343,8 @@ const INSTALLING_LABEL = {
   install: HERO_COPY.installing,
   update: HERO_COPY.updating,
   rollback: HERO_COPY.rollingBack,
+  adopt_revert: HERO_COPY.restoringConfig,
+  resolve: HERO_COPY.processing,
   upgrade: HERO_COPY.upgrading,
   addLoader: ADD_LOADER_COPY.installing,
 } as const;

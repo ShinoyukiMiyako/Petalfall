@@ -45,7 +45,7 @@ export const TOAST_COPY = {
     title: `Locked the version of ${name}`,
     body: "Update checks will skip this mod. You can unlock it from its “More actions” menu. It will still be replaced when the game version is upgraded or the modpack is updated",
   }),
-  modsLocked: (count: number) => `Locked the version of ${mods(count)}`,
+  modsLocked: (count: number) => ({ title: `Locked the version of ${mods(count)}`, body: "Locked mods will still be replaced when the game version is upgraded or the modpack is updated" }),
   modsUnlocked: (count: number) => `Unlocked ${mods(count)}`,
   modsLockFailed: (count: number) => `Couldn't lock ${mods(count)}`,
   modsUnlockFailed: (count: number) => `Couldn't unlock ${mods(count)}`,
@@ -178,7 +178,7 @@ export const FOREIGN_ACTION_ERROR = {
 } satisfies Copy<typeof zh.FOREIGN_ACTION_ERROR>;
 
 export const GAME_DIR_SWITCH_COPY = {
-  busyReason: "A game or download is in progress. You can switch once it finishes",
+  busyReason: "A game is running, or a task is using the current game directory. You can switch once that finishes",
   unavailableReason: "This location can't be accessed, so you can't switch to it",
   bangError: "The path can't contain “!”, or Java won't be able to read the game files there",
   confirmTitle: (name: string) => `Switch to “${name}”?`,

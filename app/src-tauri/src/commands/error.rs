@@ -188,8 +188,8 @@ pub mod code {
     /// version_id 与 phase（loading | running）是挡住它的那一局，reattaching 时两项都为 null。会话 id（task_id）
     /// 与表里某一局重复时不报这个码，报 invalid_argument，detail 为 `{ field: "taskId" }`。
     pub const BUSY: &str = "busy";
-    /// 实例正在安装、补全、改名、删除、启动、运行、改动、备份或恢复存档，或正被别的实例当作基底，暂时不能做
-    /// 这件事。detail：`{ id, activity, used_by? }`，used_by 只在 activity 为 inherited 时给出。
+    /// 实例正在安装、补全、改名、删除、启动、运行、改动、处理存档、移到其他游戏目录、复制或升级，或正被别的实例当作基底，
+    /// 暂时不能做这件事。detail：`{ id, activity, used_by? }`，used_by 只在 activity 为 inherited 时给出。
     pub const INSTANCE_BUSY: &str = "instance_busy";
     /// 有别的实例经 inheritsFrom 依赖它，不能改名或删除。detail：`{ id, dependents }`。
     pub const INSTANCE_HAS_DEPENDENTS: &str = "instance_has_dependents";
@@ -243,6 +243,10 @@ pub mod code {
     /// world 为存档文件夹名、reason 为原因）、entry（有不能照搬的条目，entry 为条目名、rule 为恢复备份同一套规则码）、
     /// gone（选中的存档已经不在，world 为它在来源里的路径）。
     pub const WORLD_UNUSABLE: &str = "world_unusable";
+    /// 要备份或导出的存档里有打不进包的项，什么都没写。detail：`{ path, entry, rule }`：path 是存档文件夹，entry 是那一项
+    /// 相对它的路径，rule 为 symlink（符号链接或目录联接）、not_unicode（名字不是合法的 Unicode）。存档文件夹自己的名字
+    /// 不是合法的 Unicode 时，path 是它所在的文件夹，entry 是存档文件夹名。
+    pub const WORLD_ENTRY_UNPACKABLE: &str = "world_entry_unpackable";
     /// 读写数据包的启用状态时，存档的 level.dat 读不懂，或里面没有这份记录（存档没被 1.13 及以后的版本打开过）。
     /// detail：`{ path, reason }`。
     pub const LEVEL_DAT_UNREADABLE: &str = "level_dat_unreadable";
@@ -1050,7 +1054,7 @@ fn pack_sync_detail(err: &SyncError, detail: &mut Map<String, Value>) {
 /// 实例 id、名称、设置与侧栏固定的问题是调用方传错了参数，不论从哪个命令冒上来都报 invalid_argument：
 /// 崩溃诊断、启动日志、Mod 与历史这些命令不经实例领域自己的映射。
 ///
-/// 存档备份的几种失败前端要分别处理（备份坏了、存档开着、恢复只做了一半），各自成码；备份索引读不懂与
+/// 存档备份的几种失败前端要分别处理（备份坏了、存档里有打不进包的项、存档开着、恢复只做了一半），各自成码；备份索引读不懂与
 /// 实例里别的启动器 JSON 读不懂是同一类问题，沿用 json_file_invalid。
 fn instance_code(err: &InstanceError) -> &'static str {
     match err {
@@ -1065,6 +1069,7 @@ fn instance_code(err: &InstanceError) -> &'static str {
         InstanceError::BackupIndexInvalid { .. } => code::JSON_FILE_INVALID,
         InstanceError::WorldInUse { .. } => code::WORLD_IN_USE,
         InstanceError::WorldUnusable { .. } => code::WORLD_UNUSABLE,
+        InstanceError::WorldEntryUnpackable { .. } => code::WORLD_ENTRY_UNPACKABLE,
         InstanceError::LevelDat { .. } => code::LEVEL_DAT_UNREADABLE,
         InstanceError::RestoreNotPlaced { .. } => code::WORLD_RESTORE_INCOMPLETE,
         InstanceError::Cancelled => code::CANCELLED,
@@ -1372,6 +1377,11 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
                     detail.insert("world".to_owned(), json!(world));
                 }
             }
+        }
+        CoreError::Instance(InstanceError::WorldEntryUnpackable { path, entry, rule }) => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+            detail.insert("entry".to_owned(), json!(entry));
+            detail.insert("rule".to_owned(), json!(rule));
         }
         CoreError::Instance(InstanceError::RestoreNotPlaced { world_dir, staged }) => {
             detail.insert("path".to_owned(), json!(world_dir.display().to_string()));
@@ -2776,6 +2786,25 @@ mod tests {
         .into();
         assert_eq!(level.code, code::WORLD_BACKUP_CORRUPT);
         assert_eq!(level.detail.unwrap()["reason"], json!("不是 gzip"));
+
+        // 备份与导出时存档里有打不进包的项：不是备份坏了，单独成码，带出是哪一项
+        let unpackable: CommandError = InstanceError::WorldEntryUnpackable {
+            path: PathBuf::from("D:/g/saves/w"),
+            entry: "data/x\u{FFFD}y".into(),
+            rule: "not_unicode",
+        }
+        .into();
+        assert_eq!(unpackable.code, code::WORLD_ENTRY_UNPACKABLE);
+        assert_eq!(
+            unpackable.message,
+            "D:/g/saves/w 中的条目「data/x\u{FFFD}y」的名称不是合法的 Unicode，无法打包"
+        );
+        assert_eq!(
+            unpackable.detail,
+            Some(
+                json!({ "path": "D:/g/saves/w", "entry": "data/x\u{FFFD}y", "rule": "not_unicode" })
+            )
+        );
 
         let index: CommandError = InstanceError::BackupIndexInvalid {
             path: PathBuf::from("D:/g/.petalfall/backups/shared/w/index.json"),

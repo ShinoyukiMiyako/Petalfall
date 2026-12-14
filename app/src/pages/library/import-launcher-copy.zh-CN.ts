@@ -4,6 +4,7 @@
 import { FOREIGN_LAUNCHER_LABEL, joinMixed } from "../../copy/common";
 import { OFFICIAL_LAUNCHER_NAME as official } from "../../copy/common.zh-CN";
 import { formatBytes, formatCount, formatMemory } from "../../domain/format";
+import { APP_NAME } from "../../lib/app-info";
 
 const { prism, multimc, modrinth_app: modrinthApp, curseforge } = FOREIGN_LAUNCHER_LABEL;
 
@@ -16,6 +17,16 @@ export const IMPORT_LAUNCHER_COPY = {
   readingFolder: (path: string) => `正在读取 ${path}…`,
   /** 用户选的文件夹认出了来源，里面却一个实例也没有。 */
   folderEmpty: "此文件夹中暂无实例",
+  /** 用户选的是 PCL、HMCL 这类启动器的游戏目录：其中的版本切换游戏目录后直接是实例，不从这里导入。按钮去设置页的游戏目录。 */
+  gameDirTitle: "此文件夹是其他启动器的游戏目录",
+  gameDirBody: (path: string) => `请在「游戏目录」中切换到或添加 ${path}，其中的版本将直接作为实例显示，无需导入。`,
+  /** 用户选的是落樱当前的游戏目录：其中的版本已在实例库里，没有去处可给。 */
+  currentGameDirTitle: `此文件夹已是${APP_NAME}的当前游戏目录`,
+  currentGameDirBody: "其中的版本已显示在实例库中，无需导入。",
+  /** 用户选的是设置里已添加、此刻没在用的游戏目录：切换过去即可，按钮同样去设置页的游戏目录。 */
+  addedGameDirTitle: `此文件夹已是${APP_NAME}的游戏目录`,
+  addedGameDirBody: (path: string) => `请在「游戏目录」中切换到 ${path}，其中的版本将直接作为实例显示，无需导入。`,
+  goGameDir: "前往游戏目录",
   scanningLabel: "正在查找其他启动器的实例",
   retry: "重试",
   emptyTitle: "暂无可导入的实例",
@@ -24,6 +35,7 @@ export const IMPORT_LAUNCHER_COPY = {
   instancesLabel: (launcher: string) => joinMixed(launcher, "中的实例"),
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "部分组件不导入",
+  /** 读不出的一行，标题已指认实例；导入不了的原因只有原因那一段（不再带「无法导入」与路径），接在前缀后面。 */
   broken: (reason: string) => `无法读取：${reason}`,
 
   /** 官方启动器一组的说明：这一组的行是勾选，不是点开。 */

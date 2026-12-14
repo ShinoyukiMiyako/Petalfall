@@ -49,7 +49,7 @@ export const MODPACK_CARD_COPY = {
   takenDownLaunched: "如已使用此版本啟動過遊戲，請變更 Microsoft 帳號的密碼並登出所有裝置，檢查其他常用帳號，並使用防毒軟體掃描此電腦。",
   openAccountPage: "開啟 Microsoft 帳號頁面",
   contentChangedTitle: "目前版本發布後內容已被變更",
-  unfinishedTitle: { update: "整合包更新未完成", rollback: "整合包回復未完成", adopt: "改用整合包的設定檔未完成", unknown: "整合包更新未完成" },
+  unfinishedTitle: { update: "整合包更新未完成", rollback: "整合包回復未完成", adopt: "改用整合包的設定檔未完成", unknown: "整合包操作未完成" },
   unfinishedBody: (from: string, to: string) => `從 ${from} 變更到 ${to} 時中斷。請繼續完成，或回到中斷前的版本。`,
   unfinishedAdoptBody: "改用整合包的設定檔時中斷。請繼續完成，或回到中斷前的版本。",
   resume: "繼續完成",

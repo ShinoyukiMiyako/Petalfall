@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use petalfall_instance::{
     DiscoveredVersion, Disposer, InstancePacks, PackContent, PackKind, identify_pack,
-    read_instance_packs, select_shader, selected_packs, set_enabled_resource_packs,
+    is_pack_active, read_instance_packs, select_shader, selected_packs, set_enabled_resource_packs,
 };
 use petalfall_modplatform::{ModVersionInfo, Platform, ResourceType, hash_mod_file};
 use serde::Serialize;
@@ -27,13 +27,23 @@ use crate::modfs::{
     try_exists,
 };
 use crate::mods::{discard_staging, new_staging_dir};
-use crate::resources::{SETTINGS_LOCKS, file_names_in, outdated_packs};
+use crate::resources::{
+    SETTINGS_LOCKS, file_names_in, is_this_file, outdated_packs, same_file_slot, versions_of_kind,
+};
 
 /// 工作目录下放这种包的文件夹。
 pub fn pack_folder(kind: PackKind) -> &'static str {
     match kind {
         PackKind::ResourcePack => "resourcepacks",
         PackKind::Shader => "shaderpacks",
+    }
+}
+
+/// 这种包在平台上算哪一种资源。
+fn resource_type_of(kind: PackKind) -> ResourceType {
+    match kind {
+        PackKind::ResourcePack => ResourceType::ResourcePack,
+        PackKind::Shader => ResourceType::Shader,
     }
 }
 
@@ -70,8 +80,25 @@ pub struct PackOrigin {
     /// 装着的版本。
     pub current: ModVersionInfo,
     /// 比装着的新、标明支持实例游戏版本的最新版本，与发现页安装面板判「可更新」时要装的是同一个；没有、或它的文件已经在
-    /// 同一个文件夹里时为 `None`。同一工程并排放着几份时只给更新会换下的那几份，其余为 `None`。
+    /// 同一个文件夹里时为 `None`。只给更新会换下的那几份，其余为 `None`；例外见 `keeps_current`。
     pub latest: Option<ModVersionInfo>,
+    /// 装 `latest` 换不下这份文件：工程在文件夹里的几份（或唯一一份）都是共用工作目录的别的实例在用的（工程按 MC 版本分
+    /// 文件），装上只是在旁边另放一份新版本，这份留着。并排几份时只标一份，挑法见 `keep_updates_on_replaced`。`latest` 为
+    /// `None` 时为 `false`。
+    pub keeps_current: bool,
+    /// 检查时这份在不在用：资源包在启用列表里，光影是当前光影（口径同列表，见 [`is_pack_active`]）。在读设置挑哪份报新版本
+    /// 之前读：之后才换过的，界面拿它与列表一比就知道「更新」该挪到哪一行、要再查一次。
+    pub enabled: bool,
+}
+
+/// 一次检查更新的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackUpdates {
+    /// 这次查过的文件：两个文件夹里的 `.zip` 文件，资源包在前、光影在后，各按文件名排；认不出来源的也在里面。检查之后才
+    /// 放进文件夹的不在：界面据此分清「还没查过」与「查过、认不出」。
+    pub checked: Vec<(PackKind, String)>,
+    /// 认出来源的那些，排法同 `checked`。
+    pub origins: Vec<PackOrigin>,
 }
 
 /// 添加本地包时一个文件的结果。
@@ -180,16 +207,17 @@ impl Petalfall {
         Ok(outcomes)
     }
 
-    /// 实例的资源包与光影各自是平台上哪个工程的哪一版，以及有没有适合本实例的新版本。资源包在前、光影在后，各按文件名排。
+    /// 实例的资源包与光影各自是平台上哪个工程的哪一版，以及有没有适合本实例的新版本，连同查过哪些文件。
     ///
     /// 资源包与光影没有卷宗，与存档里的数据包一样按文件哈希向平台反查：先 Modrinth（SHA-1），认不出的再问 CurseForge
     /// （指纹）。都认不出的（本地做的、改过内容的）与文件夹形式的包不列，不按名字猜。盘上的文件名还要与平台给的一致：更新时
     /// 按文件名认旧文件，改过名的认不出，装上新版本就成了新旧两份并排，所以也不列。
     ///
     /// 新版本只认标明支持实例游戏版本的：平台没标游戏版本、认不出实例的游戏版本时不报，拿不准能不能用的版本不当成更新推给
-    /// 玩家。新旧按平台版本列表的发布先后比。新版本的文件已经在同一个文件夹里时也不报。同一工程并排放着几份时只报在更新会
-    /// 换下的那几份上，挑法见 `keep_updates_on_replaced`。
-    pub async fn check_pack_updates(&self, version_id: &str) -> Result<Vec<PackOrigin>> {
+    /// 玩家。新旧按平台版本列表的发布先后比。新版本的文件已经在同一个文件夹里时也不报。只报在更新会换下的那几份上；一份都
+    /// 换不下、几份都是共用目录的别的实例在用的时照报在其中一份上，标明装上是另放一份（`keeps_current`）。挑法见
+    /// `keep_updates_on_replaced`。每份另带检查时在不在用（`enabled`），挑法随它变。
+    pub async fn check_pack_updates(&self, version_id: &str) -> Result<PackUpdates> {
         self.guard_game_dir(GuardMode::Use).await?;
         let instance = self.resolve_instance(version_id).await?;
         let working_dir = self.instance_dirs(&instance).await?.working_dir;
@@ -204,13 +232,16 @@ impl Petalfall {
             names.sort();
             files.extend(names.into_iter().map(|name| (kind, dir.join(&name), name)));
         }
-        if files.is_empty() {
-            return Ok(Vec::new());
-        }
-        let present: Vec<(PackKind, String)> = files
+        let checked: Vec<(PackKind, String)> = files
             .iter()
             .map(|(kind, _, name)| (*kind, name.clone()))
             .collect();
+        if files.is_empty() {
+            return Ok(PackUpdates {
+                checked,
+                origins: Vec::new(),
+            });
+        }
         let hashed = bounded_map(
             files,
             local_concurrency(),
@@ -244,6 +275,8 @@ impl Petalfall {
                         title: None,
                         current,
                         latest,
+                        keeps_current: false,
+                        enabled: false,
                     })
                 }
             },
@@ -258,13 +291,23 @@ impl Petalfall {
             origin.title = titles
                 .get(&(origin.platform.display_name(), origin.project_id.clone()))
                 .cloned();
+            origin.enabled = is_pack_active(&working_dir, origin.kind, &origin.file_name).await?;
             // 新版本已经在文件夹里（共用目录的另一个实例装的，或玩家自己放的）：旧文件留着多半是别的实例还在用，
-            // 再点更新也换不下它，不报
-            let installed = origin.latest.as_ref().is_some_and(|latest| {
-                present
-                    .iter()
-                    .any(|(kind, name)| *kind == origin.kind && *name == latest.file_name)
+            // 再点更新也换不下它，不报。与安装时同一个判定：只差大小写的名字算同一个文件，内容还要就是新版本；平台上
+            // 新版本沿用旧文件名时，占着这个名字的是旧版本，更新会换掉它，照报
+            let Some(latest) = &origin.latest else {
+                continue;
+            };
+            let occupant = checked.iter().find(|(kind, name)| {
+                *kind == origin.kind && same_file_slot(name, &latest.file_name)
             });
+            let installed = match occupant {
+                Some((kind, name)) => {
+                    let path = working_dir.join(pack_folder(*kind)).join(name);
+                    is_this_file(&path, latest.file_size, latest.sha1.as_deref()).await?
+                }
+                None => false,
+            };
             if installed {
                 origin.latest = None;
             }
@@ -275,7 +318,7 @@ impl Petalfall {
             (a.kind == PackKind::Shader, &a.file_name)
                 .cmp(&(b.kind == PackKind::Shader, &b.file_name))
         });
-        Ok(origins)
+        Ok(PackUpdates { checked, origins })
     }
 
     /// 比 `current` 新、标明支持实例游戏版本的最新版本，与落位矩阵对这个实例挑的是同一个；没有为 `None`。
@@ -285,16 +328,12 @@ impl Petalfall {
         kind: PackKind,
         current: &ModVersionInfo,
     ) -> Result<Option<ModVersionInfo>> {
-        let resource_type = match kind {
-            PackKind::ResourcePack => ResourceType::ResourcePack,
-            PackKind::Shader => ResourceType::Shader,
-        };
         let (versions, compatibility, best) = self
             .best_for_instance(
                 instance,
                 current.platform,
                 &current.project_id,
-                resource_type,
+                resource_type_of(kind),
             )
             .await?;
         let Some(latest) = best.filter(|_| compatibility == Compatibility::Match) else {
@@ -312,6 +351,9 @@ impl Petalfall {
     /// 同一工程在一个文件夹里并排放着几份（高清、轻量几种文件，或共用目录时各 MC 版本一份）时，点哪一份的「更新」装的都是
     /// 同一个新版本，换下的也都是同一批：与平台安装换旧版本时同一个认法（[`outdated_packs`]），设置里指着的都换，一份都没
     /// 指着时换最新的那份，共用目录的别的实例还要用的不换。新版本只留在这一批上，其余几份不报，玩家点的就是会被换下的那份。
+    /// 只有一份时同样按这个认法：换不下它就不报。例外是一份都换不下、而几份（或唯一一份）是共用目录的别的实例还要用的：这时
+    /// 新版本照报（这个实例也许正缺它那一版），报在其中一份上并标上 `keeps_current`（装上只是另放一份）：启用着的那份，都没
+    /// 启用时最新的那份。
     async fn keep_updates_on_replaced(
         &self,
         version_id: &str,
@@ -337,24 +379,54 @@ impl Petalfall {
             let Some(latest) = rows.iter().find_map(|&at| origins[at].latest.clone()) else {
                 continue;
             };
-            if rows.len() < 2 {
-                continue;
-            }
             let around = self
                 .pack_surroundings(platform, &project_id, version_id, working_dir)
                 .await?;
-            let recognized: Vec<String> =
-                recognize_packs(&working_dir.join(pack_folder(kind)), &around.versions)
+            let known = versions_of_kind(&around.versions, resource_type_of(kind));
+            let (kept_for_others, recognized): (Vec<_>, Vec<_>) =
+                recognize_packs(&working_dir.join(pack_folder(kind)), &known)
                     .await?
                     .into_iter()
-                    .filter(|old| !around.needed_elsewhere(old, &latest.version_id))
-                    .map(|old| old.file_name.clone())
-                    .collect();
+                    .partition(|old| around.needed_elsewhere(old, &latest.version_id));
+            let recognized = recognized
+                .into_iter()
+                .map(|old| old.file_name.clone())
+                .collect();
             let selected = selected_packs(working_dir, kind).await?;
             let replaced = outdated_packs(recognized, &selected, false);
+            // 一份都换不下、又有别的实例在用的那几份时，新版本照报在其中一份上：这个实例也许正缺新版本那一份。挑法与换哪份
+            // 同一个次序：启用着的，都没启用时最新的那份（`kept_for_others` 按发布新的在前）。装着的比新版本还新的那份不挑。
+            let alongside = if rows
+                .iter()
+                .any(|&at| replaced.contains(&origins[at].file_name))
+            {
+                None
+            } else {
+                let kept: Vec<&str> = kept_for_others
+                    .iter()
+                    .map(|old| old.file_name.as_str())
+                    .filter(|name| {
+                        rows.iter().any(|&at| {
+                            origins[at].file_name == *name && origins[at].latest.is_some()
+                        })
+                    })
+                    .collect();
+                kept.iter()
+                    .find(|name| selected.iter().any(|enabled| enabled == **name))
+                    .or(kept.first())
+                    .map(|name| name.to_string())
+            };
             for at in rows {
-                if !replaced.contains(&origins[at].file_name) {
-                    origins[at].latest = None;
+                let origin = &mut origins[at];
+                if replaced.contains(&origin.file_name) {
+                    continue;
+                }
+                // 其余的不报：并排的另几份，新版本已报在会被换下或另装时挑中的那份上；认不出是这种资源的旧版本的，点「更新」
+                // 只会在旁边多放一份。
+                if alongside.as_deref() == Some(origin.file_name.as_str()) {
+                    origin.keeps_current = true;
+                } else {
+                    origin.latest = None;
                 }
             }
         }

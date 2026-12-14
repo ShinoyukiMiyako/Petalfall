@@ -52,6 +52,9 @@ export const MODS_COPY = {
   vanillaTitle: "原版实例不加载 Mod",
   vanillaBody: (name: string) => `「${name}」未安装加载器。如需安装 Mod，请为此实例安装加载器，现有存档可继续游玩。`,
   vanillaAction: "新建实例",
+  /** 只装着 OptiFine 或 LiteLoader 的实例：主加载器同样是原版，但装不了别的加载器。 */
+  externalTitle: "此实例无法安装加载器",
+  externalBody: (name: string, loader: string) => `「${name}」已安装 ${loader}，无法再安装其他加载器。如需使用 Mod，请新建带加载器的实例。`,
   emptyTitle: "尚未安装 Mod",
   emptyBody: "请在发现页选择 Mod，安装时选择此实例。前置将自动一并安装。",
   emptyAction: "去发现",
@@ -327,7 +330,7 @@ export const SETTINGS_COPY = {
    * 关了沿用时的第二行，存没存过都这样写：新建与整合包导入一律不套，再写「取自某实例」就成了假话。
    * 开关在设置的「游戏」分区，点名分区，让人找得到在哪里打开。
    */
-  templateDisabled: "新建实例时沿用默认设置已关闭。可在设置的「游戏」分区开启。",
+  templateDisabled: "新建实例时沿用默认设置已关闭。可在「设置 · 游戏」中开启。",
   templateError: (message: string) => `无法读取默认设置：${message}`,
   templateSave: "保存为默认",
   templateClear: "清除",

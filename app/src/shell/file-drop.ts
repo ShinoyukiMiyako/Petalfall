@@ -6,11 +6,13 @@
 // - 没有接收方时外壳自己处理：拖进 .mrpack / .zip 显示放置提示，松开后交给外壳按内容分流（openFiles）：整合包导航到发现页的
 //   本地整合包导入弹窗，存档、资源包与光影、数据包到实例页问放进哪个实例，认不出的写明原因；松开的不是这两种文件，提示只认哪两种。
 // - 页面可以另外登记 .jar 接收方（registerJarDrop，只有实例的 Mod 页这么做）：它不独占，只拿走拖进来的 .jar，
-//   整合包、别的文件与链接仍按这里的规则走，也和外壳一样受下面第二条限制。.jar 和整合包一起拖进来时 .jar 优先。
+//   整合包、别的文件与链接仍按这里的规则走，也和外壳一样受下面第二条限制。.jar 和 .mrpack、.zip 一起拖进来时 .jar 交给页面
+//   （页面此刻收不了就说明原因），.mrpack 与 .zip 照样交给外壳按内容分流。
 //   没有页面收 .jar 时，松开 .jar 说明要到实例的 Mod 页。
 // - 页面同样可以登记资源包与光影的接收方（registerPackDrop，只有实例的资源页这么做）：拖进来的 .mrpack 与 .zip 照样按内容分流，
 //   分流的结果是资源包与光影时直接交给它，添加到这一页的实例，不再问放进哪个实例；它此刻收不了时只说明原因。存档、数据包、
-//   整合包与种类混在一起的，和别的页面一样处理。种类要松开后才认得出，拖动经过时有 .zip 就按这一页最常见的情形提示添加资源包或光影。
+//   整合包与种类混在一起的，和别的页面一样处理。种类要松开后才认得出，拖动经过时有 .zip 就按这一页最常见的情形提示添加资源包或光影；
+//   它此刻收不了时与收 .jar 的页面一样，不提示添加，按 .mrpack、.zip 提示导入：松开后别的种类照常分流。
 // - 拖进外置登录服务器链接（authlib-injector:yggdrasil-server:）显示放置提示，松开后打开外置登录弹窗、
 //   填好地址并自动执行「下一步」。
 // - 拖进整合包链接（平台 HTTPS 网址，或自托管签名整合包的订阅链接，缺了密钥那一段的也算）显示放置提示，松开后导航到实例库并按链接种类分流。
@@ -29,14 +31,20 @@ export interface FileDropTarget {
 
 /** 页面登记的 .jar 接收方：只会收到拖进来的文件里的 .jar。 */
 export interface JarDropTarget {
-  /** 此刻收不了的原因；能收为 undefined。有原因时不显示放置提示，松开后只说明这条原因。 */
+  /**
+   * 此刻收不了的原因；能收为 undefined。有原因时不为 .jar 显示放置提示，松开后 .jar 只说明这条原因；一起拖进来的 .mrpack、.zip
+   * 照样提示并分流。
+   */
   lockReason(): string | undefined;
   onDrop(paths: readonly string[]): void;
 }
 
 /** 页面登记的资源包与光影接收方：只会收到拖进来的文件里由外壳按内容认出的资源包与光影。 */
 export interface PackDropTarget {
-  /** 此刻收不了的原因；能收为 undefined。有原因时不显示放置提示，松开后认出的资源包与光影只说明这条原因。 */
+  /**
+   * 此刻收不了的原因；能收为 undefined。有原因时不提示添加资源包或光影，拖进来的 .mrpack、.zip 照样提示导入并分流，松开后认出的
+   * 资源包与光影只说明这条原因。
+   */
   lockReason(): string | undefined;
   onDrop(paths: readonly string[]): void;
 }
@@ -96,14 +104,14 @@ function isZip(path: string): boolean {
 }
 
 /**
- * 拖进来的内容配哪种提示：有页面收 .jar 或 .zip 时它们优先，此刻收不了就不提示；其余文件里有 .mrpack 或 .zip 才提示，服务器链接与
- * 平台整合包链接总是提示。
+ * 拖进来的内容配哪种提示：有页面收 .jar 或 .zip 时它们优先。收 .jar 或 .zip 的页面此刻收不了时不为它们提示添加，一起拖进来的
+ * .mrpack、.zip 松开后照样分流，按它们提示导入。其余文件里有 .mrpack 或 .zip 才提示，服务器链接与平台整合包链接总是提示。
  */
 function hintFor(content: DropContent, jarTarget: JarDropTarget | undefined, packTarget: PackDropTarget | undefined): FileDropHint {
   if (content.kind === "auth_server") return "auth_server";
   if (content.kind === "pack_link") return "pack_link";
-  if (jarTarget !== undefined && content.paths.some(isJar)) return jarTarget.lockReason() === undefined ? "mods" : null;
-  if (packTarget !== undefined && content.paths.some(isZip)) return packTarget.lockReason() === undefined ? "packs" : null;
+  if (jarTarget !== undefined && content.paths.some(isJar) && jarTarget.lockReason() === undefined) return "mods";
+  if (packTarget !== undefined && content.paths.some(isZip) && packTarget.lockReason() === undefined) return "packs";
   return importableFiles(content.paths).length > 0 ? "import" : null;
 }
 
@@ -207,13 +215,15 @@ export function useFileDrop(port: WindowPort, routing: FileDropRouting): FileDro
             return;
           }
           const jars = content.paths.filter(isJar);
+          const files = importableFiles(content.paths);
           if (jarTarget !== undefined && jars.length > 0) {
             const reason = jarTarget.lockReason();
             if (reason === undefined) jarTarget.onDrop(jars);
             else now.rejectLockedJars(reason);
+            // 页面只收 .jar：一起拖进来的整合包、存档与资源包照常分流，不跟着 .jar 被丢下
+            if (files.length > 0) now.openFiles(files, packTarget);
             return;
           }
-          const files = importableFiles(content.paths);
           if (files.length > 0) now.openFiles(files, packTarget);
           else if (jars.length > 0) now.rejectJars();
           else now.rejectUnsupported();

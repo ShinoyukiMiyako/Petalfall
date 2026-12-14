@@ -107,7 +107,7 @@ export interface ModalProps {
   icon?: IconName | ReactNode;
   /** sm 420 / md 560（默认）/ lg 760 / xl 940；实际宽不超过窗口内容区宽减 48。 */
   size?: ModalSize;
-  /** 底栏右侧：次要 / 取消在左、首要在右。 */
+  /** 底栏右侧：次要 / 取消在左、首要在右。整组放在一层里，一行放不下时整组换到下一行，不拆开。 */
   footer?: ReactNode;
   /** 底栏最左的辅助动作（「了解更多」，幽灵按钮）。 */
   footerStart?: ReactNode;
@@ -308,7 +308,7 @@ function ModalFrame({
         {(footer !== undefined || footerStart !== undefined) && (
           <motion.div className={styles.footer} layout="position" layoutDependency={layoutKey} transition={MORPH}>
             {footerStart !== undefined && <div className={styles.footerStart}>{footerStart}</div>}
-            {footer}
+            {footer !== undefined && <div className={styles.footerEnd}>{footer}</div>}
           </motion.div>
         )}
       </motion.div>

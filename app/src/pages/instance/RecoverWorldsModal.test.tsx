@@ -149,7 +149,7 @@ beforeEach(() => {
     fullscreen: false,
   }));
   ipc.overrides.set("list_mods", () => []);
-  ipc.overrides.set("check_updates", () => []);
+  ipc.overrides.set("check_updates", () => ({ checked: [], candidates: [] }));
   ipc.overrides.set("list_instance_content", () => content);
   ipc.overrides.set("last_crash", () => null);
   ipc.overrides.set("last_launch_log", () => null);
@@ -230,6 +230,26 @@ describe("从备份恢复", () => {
     expect(tipId === null ? null : document.getElementById(tipId)?.textContent).toBe("从备份恢复「樱花生存」正在重命名，完成后请重试");
     act(() => entry.click());
     await flush();
+    expect(callsOf(ipc, "list_recoverable_worlds")).toHaveLength(0);
+  });
+
+  it.each<[string, InstanceDto["activity"], string]>([
+    ["补全进行中", "repairing", "修复"],
+    ["升级游戏版本进行中", "upgrading", "升级游戏版本"],
+  ])("%s：入口的原因与存档行同一说法，不笼统说正在安装", async (_case, activity, doing) => {
+    instances = [{ ...instances[0], activity }];
+    bootOverrides(ipc, { instances });
+    await openRecover();
+    const entry = button("从备份恢复");
+    expect(entry.getAttribute("aria-disabled")).toBe("true");
+    act(() => {
+      entry.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = entry.getAttribute("aria-describedby");
+    expect(tipId === null ? null : document.getElementById(tipId)?.textContent).toBe(`从备份恢复「樱花生存」正在${doing}，完成后请重试`);
     expect(callsOf(ipc, "list_recoverable_worlds")).toHaveLength(0);
   });
 

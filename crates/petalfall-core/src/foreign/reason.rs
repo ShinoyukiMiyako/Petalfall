@@ -223,7 +223,8 @@ pub enum ForeignUnsupportedReason {
     /// Modrinth App 实例的加载器，`name` 是它库里的写法。
     #[error("不支持的加载器：{name}")]
     ModrinthLoader { name: String },
-    /// Prism、MultiMC 实例里借用 Forge、Fabric 组件的加载器，`name` 是加载器名（Cleanroom、Legacy Fabric）。
+    /// Prism、MultiMC 实例里借用 Forge、Fabric 组件的加载器，`name` 是加载器名（Cleanroom、Legacy Fabric、Ornithe、
+    /// Babric）。
     #[error("不支持加载器 {name}")]
     PrismLoader { name: String },
     /// Prism、MultiMC 的旧式实例。
@@ -241,12 +242,20 @@ pub enum ForeignUnsupportedReason {
     NoInstanceFolder,
     #[error("实例文件夹中的 {name} 与新实例的版本文件同名。请使用其他实例名称")]
     VersionFileName { name: String },
-    /// 选的是 PCL、HMCL 这类启动器的游戏目录（`launcher_profiles.json` 是它们为 Forge 安装器放的）：按游戏目录打开，
-    /// 不从这里导入。
+    /// 选的是 PCL、HMCL 这类启动器的游戏目录（`launcher_profiles.json` 是它们为 Forge 安装器放的，或没有这个文件、
+    /// `versions/` 下却有版本）：按游戏目录打开，不从这里导入。
     #[error(
         "此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示"
     )]
     GameDirectory,
+    /// 本该按 [`Self::GameDirectory`] 报的文件夹就是落樱当前的游戏目录：其中的版本已在实例库里。
+    #[error("此文件夹已是{APP_NAME}的当前游戏目录，其中的版本已显示在实例库中")]
+    CurrentGameDirectory,
+    /// 本该按 [`Self::GameDirectory`] 报的文件夹已添加为落樱的游戏目录、此刻没在用：切换过去即可。
+    #[error(
+        "此文件夹已是{APP_NAME}的游戏目录。请在「游戏目录」中切换到此文件夹，其中的版本将直接作为实例显示"
+    )]
+    AddedGameDirectory,
 }
 
 #[cfg(test)]
@@ -677,6 +686,16 @@ mod tests {
                 GameDirectory,
                 "此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示",
                 json!({ "kind": "game_directory" }),
+            ),
+            (
+                CurrentGameDirectory,
+                "此文件夹已是落樱的当前游戏目录，其中的版本已显示在实例库中",
+                json!({ "kind": "current_game_directory" }),
+            ),
+            (
+                AddedGameDirectory,
+                "此文件夹已是落樱的游戏目录。请在「游戏目录」中切换到此文件夹，其中的版本将直接作为实例显示",
+                json!({ "kind": "added_game_directory" }),
             ),
         ]);
     }

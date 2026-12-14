@@ -1,9 +1,10 @@
 /* 从其他启动器导入：选实例（按来源分组的列表）与确认（名称、复制量、迁移的设置）两步。 */
 
-/* ---- 底栏：左侧说明，右侧按钮；换步时整块淡入 ---- */
+/* ---- 底栏：左侧说明，右侧按钮；一行放不下时按钮换到下一行靠右；换步时整块淡入 ---- */
 .footer {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--sk-space-10);

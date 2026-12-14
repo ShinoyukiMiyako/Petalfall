@@ -554,10 +554,23 @@ describe("Modrinth 整合包卡", () => {
     await click(action);
     const task = launcher.state.tasks.find((t) => t.spec.command === "finish_modpack_update");
     if (task === undefined) throw new Error("没有入队处理中断的任务");
-    expect(task.spec.args).toEqual({ id: ID, mode });
+    expect(task.spec.args).toEqual({ id: ID, mode, pendingKind: "update" });
     expect(task.title).toBe(title);
     expect(task.detail).toContain(direction);
     expect(callsOf(ipc, "finish_modpack_update")).toEqual([expect.objectContaining({ id: ID, mode })]);
+  });
+
+  it("不知道中断的是哪种操作：标题不说成更新或回滚", async () => {
+    const pending: ModpackSyncStatusDto["pending"] = {
+      kind: "unknown",
+      from: { version_id: "fo-641", version_number: "6.4.1", name: null, published_at: null },
+      to: { version_id: "fo-650", version_number: "6.5.0", name: null, published_at: null },
+      created_at: 1,
+    };
+    ipc.overrides.set("modpack_sync_status", () => status({ pending }));
+    await mount();
+    expect(textOf(notice("unfinished"))).toContain("整合包操作未完成");
+    expect(textOf(notice("unfinished"))).toContain(MODPACK_CARD_COPY.unfinishedBody("6.4.1", "6.5.0"));
   });
 
   it("关了版本隔离：提示给「前往设置」，更新带原因禁用", async () => {

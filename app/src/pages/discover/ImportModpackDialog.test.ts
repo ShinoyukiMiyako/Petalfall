@@ -105,7 +105,7 @@ describe("readFace", () => {
 
 describe("shownChooseError", () => {
   const OLD = "文件不完整或已损坏，请重新下载后重试";
-  const NEW = "只支持 .mrpack 与 CurseForge 导出的 .zip";
+  const NEW = "只支持 .mrpack 与 .zip 文件";
 
   it("等待期界面照旧：上一次读完时的错误先留着，这一次的结果还不算", () => {
     expect(shownChooseError("pending", null, OLD)).toBe(OLD);

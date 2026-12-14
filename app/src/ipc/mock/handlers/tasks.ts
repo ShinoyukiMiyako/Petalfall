@@ -1,18 +1,31 @@
+import type { UiLanguage } from "../../config";
 import { IpcError } from "../../errors";
 import type { TaskJournalDto, TaskRecordDto } from "../../tasks";
 import type { MockHandlers } from "../types";
+import { mockUiLanguage } from "./config";
 
 const HOUR = 3_600_000;
 
-// 一条已完成的 Java 下载，让下载任务页在浏览器里打开时不是空表。
+// ipc/ 引用不到文案表，预置记录的标题与详情在这里各写一份，句子与真实下载写进日志的相同。
+const SEED_JAVA_TEXT: Readonly<Record<UiLanguage, { title: string; detail: string }>> = {
+  "zh-CN": { title: "下载 Java 25", detail: "Mojang 25.0.1 · 手动" },
+  "en-US": { title: "Download Java 25", detail: "Mojang 25.0.1 · Manual" },
+  "zh-TW": { title: "下載 Java 25", detail: "Mojang 25.0.1 · 手動" },
+};
+
+/**
+ * 一条已完成的 Java 下载，让下载任务页在浏览器里打开时不是空表。标题与详情按模拟配置的界面语言取：
+ * 语言在第一次读日志之前还可能改，所以到那时才种。
+ */
 function seedJournal(): TaskRecordDto[] {
+  const text = SEED_JAVA_TEXT[mockUiLanguage()];
   const now = Date.now();
   return [
     {
       id: "task-seed-1",
       kind: "java",
-      title: "下载 Java 25",
-      detail: "Eclipse Adoptium 25.0.1 · 自动下载",
+      title: text.title,
+      detail: text.detail,
       instance_id: null,
       status: "done",
       progress: 1,
@@ -34,8 +47,8 @@ const EARLY_CANCEL_MEMORY = 64;
 /** 记住多少个暂停着的 id，与后端的 PAUSED_MEMORY 一致。 */
 const PAUSED_MEMORY = 64;
 
-// 种子当作加序号之前写下的日志，序号为 0
-let journal: TaskJournalDto = { seq: 0, tasks: seedJournal() };
+/** 种子当作加序号之前写下的日志，序号为 0；null 是还没种：第一次读日志时才种，见 seedJournal。 */
+let journal: TaskJournalDto | null = null;
 /** 运行中的长任务：这一次登记有没有收到取消。 */
 const running = new Map<string, { cancelled: boolean }>();
 /**
@@ -133,16 +146,19 @@ export const handlers: MockHandlers = {
     if (!Array.isArray(args.tasks)) throw new Error("save_task_journal 缺少 tasks 数组");
     if (seq === 0) throw new IpcError("invalid_argument", "任务日志的序号从 1 起，收到 0");
     const tasks = validateJournal(args.tasks);
-    // 与后端一样：不比已落盘那份新的是晚到的旧版本，丢弃不报错
-    if (seq <= journal.seq) return;
+    // 与后端一样：不比已落盘那份新的是晚到的旧版本，丢弃不报错。还没种时盘上是序号 0 的种子，序号从 1 起的都比它新
+    if (journal !== null && seq <= journal.seq) return;
     journal = { seq, tasks };
   },
-  load_task_journal: () => journal,
+  load_task_journal: () => {
+    journal ??= { seq: 0, tasks: seedJournal() };
+    return journal;
+  },
   discard_export_leftovers: () => null,
 };
 
 export function reset(): void {
-  journal = { seq: 0, tasks: seedJournal() };
+  journal = null;
   running.clear();
   cancelledEarly = [];
   pausedIds = [];

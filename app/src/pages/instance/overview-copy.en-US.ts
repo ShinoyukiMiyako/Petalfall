@@ -42,6 +42,8 @@ export const HERO_COPY = {
   installing: (pct) => `Installing ${pct}`,
   updating: (pct) => `Updating ${pct}`,
   rollingBack: (pct) => `Rolling back ${pct}`,
+  restoringConfig: (pct) => `Restoring config files ${pct}`,
+  processing: (pct) => `Processing ${pct}`,
   paused: (pct) => `Paused ${pct}`,
   installingQueued: "Waiting to install",
   backingUp: "Processing worlds…",
@@ -104,7 +106,7 @@ export const LOCK_REASON = {
     cloning: "Can't export while this instance is being duplicated",
     broken: "This instance has incomplete files. Repair it before exporting",
     savesInGame: "Worlds can change at any time while the game is running. They can be included after the game exits",
-    savesBackingUp: "Can't include worlds until the world backup or restore finishes",
+    savesBackingUp: "Can't include worlds while they're being processed",
   },
   move: {
     placeholder: "Can't move until this new instance finishes installing",
@@ -283,7 +285,7 @@ export const OVERVIEW_COPY = {
     legacy: "Versions before 1.20 can't launch straight into a world",
     moving: "Can't launch while this instance is being moved to another game directory",
     cloning: "Can't launch while this instance is being duplicated",
-    backingUp: "Can't launch while worlds are being backed up or restored",
+    backingUp: "Can't launch while worlds are being processed",
     launching: "This instance is starting",
     running: "The game is running",
   },
@@ -324,6 +326,7 @@ export const OVERVIEW_COPY = {
   modsCount: (total) => count(total, "mod", "mods"),
   manage: "Manage",
   vanillaPeek: "Vanilla doesn't load mods. To use them, install a loader on this instance.",
+  externalPeek: (loader) => `This instance has ${loader} installed, so another loader can't be installed. To use mods, create a new instance with a loader.`,
   newInstance: "New instance",
   noModsPeek: "No mods installed yet.",
   findMods: "Find mods in Discover",
@@ -361,7 +364,7 @@ export const WORLD_BLOCKER_LABEL = {
   moving: "being moved to another game directory",
   cloning: "being duplicated",
   upgrading: "being upgraded to another game version",
-  backing_up: "backing up or restoring a world",
+  backing_up: "processing worlds",
   exporting: "being exported as a modpack",
 } satisfies Copy<typeof zh.WORLD_BLOCKER_LABEL>;
 
@@ -375,7 +378,7 @@ export const WORLD_BACKUP_COPY = {
   runningBackupNoAuto: "Can't back up until the game exits",
   runningRestore: "Can't restore until the game exits",
   blocked: (instance, activity) => `“${instance}” is ${activity}. Try again when it finishes`,
-  worldBusy: "This world is being backed up or restored",
+  worldBusy: "This world is being processed",
 
   exportDialogTitle: (world) => `Export “${world}”`,
   exportFilter: "World archive (*.zip)",

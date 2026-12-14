@@ -7,7 +7,7 @@ import { CANCELLED_ERROR_CODE, IpcError } from "../ipc/errors";
 import type { InstanceDto } from "../ipc/instances";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, deferred, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
-import { activeInstallTask, activeSession, activeSessions, anyGameActive, clearableFinishedCount, focusSession, installTask, launchAdmission, loadingSession, sameAdmission, sessionById, sessionOf, unusedCleanupBusy } from "./selectors";
+import { activeInstallTask, activeSession, activeSessions, anyGameActive, clearableFinishedCount, focusSession, gameDirInUse, installTask, launchAdmission, loadingSession, sameAdmission, sessionById, sessionOf, unusedCleanupBusy } from "./selectors";
 import { applyPhase, sessionExited, sessionFailed, sessionLaunched, startSession, type SessionState } from "./session";
 import type { LauncherStore } from "./store";
 import { isFinishedTask, newTask } from "./tasks";
@@ -375,6 +375,31 @@ describe("能否清理不再使用的文件", () => {
   });
 
   it("有游戏在运行时不能清理", () => {
+    const game = sessionLaunched(startSession("生存", "launch-a", { uuid: "u-1", name: "Steve", kind: "microsoft" }, 1_720_000_000_000, null), "launch-a", 1_720_000_001_000);
+    expect(busyWith([], [game])).toBe(true);
+  });
+});
+
+describe("能否切换游戏目录", () => {
+  const task = (id: string, command: string, kind: Task["kind"], status: Task["status"], instanceId: string | null = "生存"): Task => ({
+    ...newTask({ gameDir: "D:/Games/.minecraft", id, kind, title: command, detail: "", instanceId, spec: { command, args: { id: "生存" } } }, 1_720_000_000_000),
+    status,
+  });
+  const busyWith = (tasks: Task[], sessions: SessionState[] = []) => gameDirInUse({ ...store.getState(), tasks, sessions });
+
+  it("Java 下载、更新与另存为在跑或排着时照样能切换", () => {
+    const tasks = [task("t1", "install_java", "java", "running", null), task("t2", "update_java", "java", "queued", null), task("t3", "save_resource_file", "mod", "paused", null)];
+    expect(busyWith(tasks)).toBe(false);
+  });
+
+  it("装 Mod、备份存档或新建实例排着、在跑或暂停时不能切换，已结束的不算", () => {
+    expect(busyWith([task("t1", "install_mods", "mod", "paused")])).toBe(true);
+    expect(busyWith([task("t1", "backup_world", "world_backup", "running")])).toBe(true);
+    expect(busyWith([task("t1", "install_version", "game", "queued")])).toBe(true);
+    expect(busyWith([task("t1", "install_version", "game", "failed"), task("t2", "install_mods", "mod", "done")])).toBe(false);
+  });
+
+  it("有游戏在运行时不能切换", () => {
     const game = sessionLaunched(startSession("生存", "launch-a", { uuid: "u-1", name: "Steve", kind: "microsoft" }, 1_720_000_000_000, null), "launch-a", 1_720_000_001_000);
     expect(busyWith([], [game])).toBe(true);
   });

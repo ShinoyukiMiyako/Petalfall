@@ -12,7 +12,7 @@
 //! - 磁盘缓存：选中材质源后把目录引用到的方块面、必抽名单与皮肤一次抽到 `<缓存目录>/vanilla-art/<版本>/`。
 //! - 全景：只认一张固定哈希的资源对象，直接从 `assets/objects` 读。
 //! - 远程皮肤、披风与缩略图：按 `sha1(url)` 缓存在 `<缓存目录>/skins`、`<缓存目录>/capes`、`<缓存目录>/thumbs`。
-//!   披风只认 64 × 32。资源介绍正文里的配图主机不限（见 `body_image`），与缩略图共用一份缓存。
+//!   披风只认 64 × 32。介绍与更新日志里的配图主机不限（见 `body_image`），与缩略图共用一份缓存。
 //! - 卡面图片：玩家给实例卡面选的图片存在实例自己的目录里，列实例时按 `sha1(路径)` 登记给 `/cover/`。
 //! - 截图：列截图时按文件登记给 `/shot/` 与 `/shot-thumb/`，缩略图缓存在 `<缓存目录>/shots`（见 `shots`）。
 //! - 皮肤草稿：玩家选的本机皮肤图与披风图重新编码后共用一张表，只在内存里留最近几张，连同每个账户换下的那张
@@ -270,7 +270,7 @@ impl Petalfall {
             .unwrap_or_else(PoisonError::into_inner) = self.http();
     }
 
-    /// 登记资源介绍正文里的一张配图，见 [`TextureService::body_image_register`]。用的是这个门面此刻的受守卫客户端，
+    /// 登记介绍与更新日志里的一张配图，见 [`TextureService::body_image_register`]。用的是这个门面此刻的受守卫客户端，
     /// 代理设置改了就跟着走新线路，所以要在命令里取快照来调，不经材质服务里建好的那个客户端。
     pub async fn body_image_register(
         &self,
@@ -980,7 +980,7 @@ impl TextureService {
         self.store_thumb(url, key, &bytes).await
     }
 
-    /// 登记资源介绍正文里的一张配图，返回 `/thumb/` 路径的键。名单内的主机照缩略图登记（http 也认）；名单外的
+    /// 登记介绍与更新日志里的一张配图，返回 `/thumb/` 路径的键。名单内的主机照缩略图登记（http 也认）；名单外的
     /// 只认 https，经 `net` 的受守卫客户端逐跳核对下载（见 `body_image`）。与缩略图共用缓存、大小与格式的限额和淘汰。
     pub(crate) async fn body_image_register(
         &self,

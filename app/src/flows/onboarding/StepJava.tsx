@@ -2,6 +2,7 @@
 
 import { useRef, useState } from "react";
 import { Spinner } from "../../art/Spinner";
+import { javaVersionText } from "../../domain/format";
 import { runtimeComplete } from "../../domain/rules";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
@@ -36,7 +37,7 @@ function RuntimeRows({ runtimes }: { runtimes: readonly JavaInstallationDto[] })
       {shown.map((r) => (
         <li key={r.path} className={s.runtimeRow}>
           <span className={s.runtimeName}>{JAVA_STEP_COPY.runtime(r.version.major)}</span>
-          <span className={s.caption}>{JAVA_STEP_COPY.vendor(r.vendor, r.version.raw)}</span>
+          <span className={s.caption}>{JAVA_STEP_COPY.vendor(r.vendor, javaVersionText(r.version))}</span>
           <span className={s.runtimeTags}>
             <Tag size="sm" tone={r.is_64bit ? "neutral" : "warn"}>
               {r.is_64bit ? JAVA_STEP_COPY.bits64 : JAVA_STEP_COPY.bits32}

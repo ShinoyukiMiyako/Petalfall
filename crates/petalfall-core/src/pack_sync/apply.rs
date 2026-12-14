@@ -53,7 +53,8 @@ pub struct JournalInputs<'a> {
     pub now: u64,
 }
 
-/// 改写版本 id、版本号、游戏版本、加载器、两个计数与推荐内存；导入时刻、整合包名与来源保持原值。
+/// 改写版本 id、版本号、游戏版本、加载器、两个计数、推荐内存与包本身的格式；导入时刻、整合包名与来源保持原值。
+/// 包本身的格式照新版本的写：作者把 MCBBS 包改成普通 CurseForge 格式发布后，诊断包不再说它是 MCBBS 格式。
 pub fn modpack_after(before: &InstanceModpack, desired: &DesiredState) -> InstanceModpack {
     InstanceModpack {
         version_id: Some(desired.version.version_id.clone()),
@@ -63,6 +64,7 @@ pub fn modpack_after(before: &InstanceModpack, desired: &DesiredState) -> Instan
         remote_files: desired.remote_files,
         override_files: desired.override_files,
         recommended_ram_mb: desired.recommended_ram_mb,
+        source_format: desired.source_format,
         ..before.clone()
     }
 }
@@ -609,7 +611,7 @@ mod tests {
     use super::*;
     use std::time::{Duration, UNIX_EPOCH};
 
-    use petalfall_modpack::{PackFormat, PackLoader, PackLoaderKind};
+    use petalfall_modpack::{PackFormat, PackLoader, PackLoaderKind, SourceFormat};
     use petalfall_modplatform::Platform;
 
     use crate::error::CoreError;
@@ -763,6 +765,7 @@ mod tests {
             minecraft: "1.21.4".into(),
             loader: fabric("0.16.10"),
             recommended_ram_mb: None,
+            source_format: None,
             files: Vec::new(),
             remote_files: 5,
             override_files: 7,
@@ -1070,6 +1073,31 @@ mod tests {
         assert_eq!(after.name, "樱花整合包");
         assert_eq!(after.installed_at, 1_767_225_600);
         assert_eq!(after.project_id.as_deref(), Some("Sakura01"));
+    }
+
+    /// 包本身的格式照新版本写：导入时认出 CurseForge 来源的 MCBBS 包，新版本换成普通 CurseForge 格式发布后
+    /// 不再记 MCBBS；新版本仍是 MCBBS 包时照记。
+    #[test]
+    fn modpack_after_takes_the_source_format_of_the_new_version() {
+        let mcbbs = InstanceModpack {
+            format: PackFormat::CurseForge,
+            platform: Some(Platform::CurseForge),
+            source_format: Some(SourceFormat::Mcbbs),
+            ..modpack_before()
+        };
+
+        let plain = modpack_after(&mcbbs, &desired());
+        assert_eq!(plain.source_format, None);
+        assert_eq!(plain.format, PackFormat::CurseForge);
+
+        let still_mcbbs = DesiredState {
+            source_format: Some(SourceFormat::Mcbbs),
+            ..desired()
+        };
+        assert_eq!(
+            modpack_after(&mcbbs, &still_mcbbs).source_format,
+            Some(SourceFormat::Mcbbs)
+        );
     }
 
     #[tokio::test]

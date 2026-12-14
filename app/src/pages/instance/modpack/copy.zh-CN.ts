@@ -54,7 +54,7 @@ export const MODPACK_CARD_COPY = {
   openAccountPage: "打开微软账户页面",
   contentChangedTitle: "当前版本发布后内容已被更改",
   /** 按 pending.kind 取。 */
-  unfinishedTitle: { update: "整合包更新未完成", rollback: "整合包回滚未完成", adopt: "改用整合包的配置未完成", unknown: "整合包更新未完成" },
+  unfinishedTitle: { update: "整合包更新未完成", rollback: "整合包回滚未完成", adopt: "改用整合包的配置未完成", unknown: "整合包操作未完成" },
   unfinishedBody: (from: string, to: string) => `从 ${from} 到 ${to} 时中断。请继续完成，或回到中断前的版本。`,
   /** 改用整合包的配置不换版本，不写两端。 */
   unfinishedAdoptBody: "改用整合包的配置时中断。请继续完成，或回到中断前的版本。",

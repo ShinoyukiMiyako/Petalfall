@@ -453,40 +453,46 @@
   border-radius: var(--sk-r);
 }
 
-.extraText {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.extraName {
-  font-size: var(--sk-fs-small);
-  line-height: var(--sk-lh-small);
-  font-weight: var(--sk-w-medium);
-}
-
+/* 复选框说明里的路径：单行，放不下时截断；块级才截得出省略号 */
 .extraPath {
+  display: block;
   overflow: hidden;
   font-family: var(--sk-mono);
   font-size: var(--sk-fs-mono);
   line-height: var(--sk-lh-mono);
-  color: var(--sk-text-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* 文件夹卡的骨架：方框加名称、路径两行，行高沿用上面两条，卡高与真实的一致 */
+/*
+ * 文件夹卡的骨架：照带说明的复选框画，卡高与真实的一致。方框与名称那一行各自在 24 高的命中区里居中（方框下移 3px、
+ * 文字列上留 1px），名称一行正文行高、隔 2px、路径一行等宽行高
+ */
 .extraSkeleton {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--sk-space-8);
+}
+
+.extraSkeletonBox {
+  margin-top: calc((var(--sk-space-24) - var(--sk-space-18)) / 2);
 }
 
 .extraSkeletonText {
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: var(--sk-space-2);
   min-width: 0;
+  padding-top: calc((var(--sk-space-24) - var(--sk-lh-body)) / 2);
+}
+
+.extraSkeletonName {
+  line-height: var(--sk-lh-body);
+}
+
+.extraSkeletonPath {
+  line-height: var(--sk-lh-mono);
 }
 
 .noneBlock {

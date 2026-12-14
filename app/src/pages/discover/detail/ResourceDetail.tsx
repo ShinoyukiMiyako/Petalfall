@@ -47,7 +47,7 @@ import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, KIND_LABEL, MODPACK_COPY, PLAT
 import { categoryDisplay, entryHue, instanceGameVersions, parsePlatformTime, projectOrigins, resourceKindOf } from "../model";
 import { dotLoaders } from "../ResultCard";
 import { fitsAnyInstance, gameVersionSummary, sortGameVersions } from "../versions";
-import { InstallLabel, InstallPanel } from "./InstallPanel";
+import { InstallLabel, InstallPanel, installableType } from "./InstallPanel";
 import { useKept } from "./kept";
 import { ModpackPanel } from "./ModpackPanel";
 import { SubscribeFacts } from "./SubscribeFacts";
@@ -478,7 +478,8 @@ function DetailBody({ entry, detail, onTitle, onClose, onOpenDependency, fitInst
   const isPack = kind === "modpack";
   // 整合包装出新实例，不装进已有实例：列表截断时不按实例的游戏版本补拉
   const gameVersions = useLauncherSelector((s) => (isPack ? NO_GAME_VERSIONS : instanceGameVersions(s.instances)), shallowArrayEqual);
-  const versions = useModVersionsCovering(detail.platform, detail.project_id, gameVersions);
+  // 版本标签与安装面板的版本下拉都只列能当这种资源装的版本：同一工程下几种资源并存时，选不到别种资源的文件
+  const versions = useModVersionsCovering(detail.platform, detail.project_id, gameVersions, isPack ? null : installableType(detail));
   const switching = sourceSwitch !== null && sourceSwitch.switching;
   // 画的这份详情不属于选中的平台：新平台的还在路上，或者没取到。两种情况下版本列表与右栏都是上一个平台的，
   // 点选会记在旧平台上、安装会装错平台，所以按「是不是这个平台的」判，不按「是不是正在加载」判
@@ -614,7 +615,7 @@ function SwitchSpinner() {
 
 /**
  * 类型标与结果卡一致：同时发布成 Mod 与数据包的工程，Modrinth 的详情说不出它也是数据包，
- * 从「数据包」点进来却标 Mod 就对不上卡。只改这个标：安装面板仍按详情的类型走，这类工程的版本里 jar 与 zip 混着。
+ * 从「数据包」点进来却标 Mod 就对不上卡。只改这个标：安装面板与版本列表仍按详情的类型走，只标了数据包的版本不列。
  */
 function DetailHero({ detail, listedType, platforms, stale }: DetailHeroProps) {
   const kind = resourceKindOf(listedType === null ? detail.resource_type : listedType);

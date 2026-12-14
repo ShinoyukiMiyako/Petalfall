@@ -31,7 +31,7 @@ import { clamp, isImeComposing } from "../lib/util";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../state/launcher";
 import { sameRoute, type Route } from "../state/route";
 import { findInstance, pinnedInstances } from "../state/selectors";
-import { modpackTaskOp } from "../state/tasks";
+import { modpackTaskOp, type ModpackTaskOp } from "../state/tasks";
 import { phaseUpdate, showsUpdateDot } from "../state/updater/machine";
 import { useUpdater } from "../state/updater/useUpdater";
 import { Menu, type MenuEntry, type MenuItem, type MenuOpenedBy } from "../ui/Menu";
@@ -71,6 +71,13 @@ export function pinTarget(view: LaunchView, id: string): Route {
   return { page: "instance", id, tab: view.kind === "crashed" ? "crash" : "overview" };
 }
 
+const MODPACK_OP_LINE: Readonly<Record<ModpackTaskOp, (pct: string) => string>> = {
+  update: AVATAR_LINE.updating,
+  rollback: AVATAR_LINE.rollingBack,
+  adopt_revert: AVATAR_LINE.restoringConfig,
+  resolve: AVATAR_LINE.processing,
+};
+
 /** 固定实例名称提示的第二行（也并入按钮的可访问名称）。 */
 export function pinLine(view: LaunchView, inst: InstanceSummary, now: number): string {
   switch (view.kind) {
@@ -101,7 +108,7 @@ export function pinLine(view: LaunchView, inst: InstanceSummary, now: number): s
       if (task.status === "paused") return AVATAR_LINE.paused(percent(task.progress));
       // 整合包的就地更新与回滚（含中断后的收尾）借安装中的占用，副行按任务换说法
       const op = modpackTaskOp(task);
-      const line = op === "update" ? AVATAR_LINE.updating : op === "rollback" ? AVATAR_LINE.rollingBack : AVATAR_LINE.installing;
+      const line = op === null ? AVATAR_LINE.installing : MODPACK_OP_LINE[op];
       return line(percent(task.progress));
     }
     case "broken":

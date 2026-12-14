@@ -27,7 +27,7 @@ import { Hero } from "./Hero";
 import { InstallStageTab } from "./InstallStage";
 import styles from "./instance.module.css";
 import { LogsTab } from "./LogsTab";
-import { crashRanAfter, creationFinished, creationRef, creationRefEqual, heldInstallStage, installStage, isCrashActive, modpackSyncHolds, pageViewEqual, tabStep } from "./model";
+import { crashRanAfter, creationFinished, creationRef, creationRefEqual, heldInstallStage, installStage, isCrashActive, modpackSyncHolds, pageViewEqual, tabStep, updatablePacks } from "./model";
 import { ModsTab } from "./ModsTab";
 import { PlaceFilesModal } from "./PlaceFilesModal";
 import { ResourcesTab } from "./ResourcesTab";
@@ -73,7 +73,7 @@ export default function InstancePage({ route }: PageProps<"instance">) {
   const updates = useModUpdates(modded ? queryId : null);
   // 资源包与光影原版实例也有：与 Mod 一样打开实例页时查一次，「资源」标签挂「N 更新」
   const packUpdates = usePackUpdates(queryId);
-  const packsOutdated = packUpdates.status === "ready" ? packUpdates.data.filter((o) => o.latest !== null).length : 0;
+  const packsOutdated = packUpdates.status === "ready" ? updatablePacks(packUpdates.data.origins).length : 0;
   // 头图与标签条只靠实例列表就能画：崩溃时刻先取列表里的，不等崩溃报告；报告到了且更新（列表还没重扫）时以报告为准
   const reportAt = crash.status === "ready" && crash.data !== null ? crash.data.at : null;
   const crashAt = inst.lastCrashAt === null ? reportAt : reportAt === null ? inst.lastCrashAt : Math.max(inst.lastCrashAt, reportAt);
@@ -117,11 +117,11 @@ export default function InstancePage({ route }: PageProps<"instance">) {
   const badgeOf = (tab: InstanceTab) => {
     if (tab === "mods" && modded) {
       // 计数换成「N 更新」时那一格换了一件事：新标签弹出来；标签变宽挤开的后面几个标签由标签条的让位滑过去
-      if (updates.status === "ready" && updates.data.length > 0)
+      if (updates.status === "ready" && updates.data.candidates.length > 0)
         return (
           <motion.span key="updates" className={styles.tabBadge} initial={modsBadged.current ? chip.initial : false} animate={chip.animate}>
             <Tag tone="accent" size="sm">
-              {PAGE_COPY.updatesBadge(updates.data.length)}
+              {PAGE_COPY.updatesBadge(updates.data.candidates.length)}
             </Tag>
           </motion.span>
         );

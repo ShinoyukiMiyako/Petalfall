@@ -35,9 +35,9 @@ export function earlierLaunchLabel(relative: string, crashed: boolean): string {
   return crashed ? LOGS_COPY.earlierLaunchCrashed(relative) : LOGS_COPY.earlierLaunch(relative);
 }
 
-/** 对局选项的第二行：写下了结局的给时长与结局；没写下的，正在跑的那一局是进行中，其余是落樱中途退出、没记下。 */
-export function launchSessionHint(session: LaunchSessionDto, running: boolean): string {
-  if (session.ended === null) return running ? LOGS_COPY.sessionRunning : LOGS_COPY.sessionEndUnknown;
+/** 对局选项的第二行（在跑的那一局除外，日志页直接写进行中）：写下了结局的给时长与结局，没写下的是落樱中途退出、没记下。 */
+export function launchSessionHint(session: LaunchSessionDto): string {
+  if (session.ended === null) return LOGS_COPY.sessionEndUnknown;
   return LOGS_COPY.sessionHint(formatElapsed(session.ended.at - session.started_at), LOGS_COPY.sessionOutcome[session.ended.outcome]);
 }
 

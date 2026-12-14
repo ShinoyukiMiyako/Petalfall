@@ -24,7 +24,17 @@ export const HOME_COPY = {
   noAccount: "尚未登录账户",
   addAccount: "添加账户",
   manageAccount: "管理账户",
-  downloads: (n: number) => `${n} 个下载中`,
+  /** 问候卡下载行的各段；哪几段出现、怎么拼见 copy.ts 的 downloadsLine。 */
+  downloads: {
+    downloading: (n: number) => `${n} 个下载中`,
+    /** 没有下载在跑、只有备份与导出这类本地任务在跑时。 */
+    running: (n: number) => `${n} 个任务进行中`,
+    paused: (n: number) => `${n} 个已暂停`,
+    /** 前面没有在跑的一段时，暂停着的要说出是下载。 */
+    pausedOnly: (n: number) => `${n} 个下载已暂停`,
+    queued: (n: number) => `${n} 个排队`,
+    separator: "，",
+  },
   downloadsProgress: "下载总进度",
   today: "今天",
   todayNone: "尚未开始",
@@ -145,7 +155,7 @@ export const HOME_COPY = {
   join: "加入",
   joinRunning: (instance: string) => `「${instance}」正在运行`,
   joinLaunching: (instance: string) => `「${instance}」正在启动`,
-  joinBackingUp: (instance: string) => `「${instance}」正在备份或恢复存档，完成后才能加入`,
+  joinBackingUp: (instance: string) => `「${instance}」正在处理存档，完成后才能加入`,
   joinInherited: (instance: string, user: string) => `「${instance}」正被实例「${user}」使用，结束后才能加入`,
   joinPickerLabel: (server: string) => `选择用于加入「${server}」的实例`,
   joinPickerTitle: "选择加入用的实例",

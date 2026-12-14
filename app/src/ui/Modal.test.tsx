@@ -3,7 +3,7 @@ import { AnimatePresence, MotionConfig, visualElementStore } from "framer-motion
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { act, useState, type ReactNode } from "react";
+import { act, StrictMode, useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LOADING_DELAY_MS } from "../domain/limits";
 import { FOCUS_FALLBACK_ATTR, OverlayProvider, OverlayRoot } from "../shell/overlay";
@@ -12,6 +12,7 @@ import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import confirmStyles from "./ConfirmDialog.module.css";
 import { isModalExiting, Modal } from "./Modal";
+import styles from "./Modal.module.css";
 import { SearchInput } from "./SearchInput";
 import { TextInput } from "./TextInput";
 
@@ -126,6 +127,36 @@ describe("Modal 焦点", () => {
     }
     mount(<Host />);
     const trigger = byText("打开");
+    act(() => trigger.focus());
+    click(trigger);
+    expect(dialogs()).toHaveLength(1);
+    expect(document.activeElement).toBe(dialogs()[0]);
+    keydown(document.activeElement as Element, "Escape");
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  // 开发构建的 StrictMode 会把新挂载的 effect 拆掉再重跑：拆的那一步不能当作关闭去归还焦点，
+  // 否则焦点跳出弹窗、被圈定拉到「关闭」上，重跑时又把「关闭」记成打开前的焦点，Esc 关上后焦点掉回 body
+  it("StrictMode 下打开时才挂上的弹窗（截图网格）：焦点停在弹窗本身，Esc 关上后还给打开它的按钮", () => {
+    function Host() {
+      const [modal, setModal] = useState<{ open: boolean } | null>(null);
+      return (
+        <>
+          <Button onClick={() => setModal({ open: true })}>查看全部</Button>
+          {modal !== null && (
+            <Modal open={modal.open} onClose={() => setModal({ open: false })} title="截图">
+              <Button>第一张</Button>
+            </Modal>
+          )}
+        </>
+      );
+    }
+    mount(
+      <StrictMode>
+        <Host />
+      </StrictMode>,
+    );
+    const trigger = byText("查看全部");
     act(() => trigger.focus());
     click(trigger);
     expect(dialogs()).toHaveLength(1);
@@ -858,6 +889,37 @@ describe("弹窗样式", () => {
   it("读取中的副标题正好占一行字的高度", () => {
     expect(ruleOf(".subtitle")).toContain("line-height: var(--sk-lh-small);");
     expect(ruleOf(".subtitle[data-pending]")).toContain("height: var(--sk-lh-small);");
+  });
+
+  // 右侧按钮各自是底栏的一项时，窄面板里会第一个留在上一行、第二个落到下一行
+  it("底栏右侧的按钮同在一层、与左侧辅助动作各是底栏的一项：放不下时整组换到下一行，组内靠右", () => {
+    mount(
+      <Modal
+        open
+        onClose={() => undefined}
+        title="暂无账户"
+        footerStart={<Button variant="ghost">添加外置登录账户</Button>}
+        footer={
+          <>
+            <Button>添加离线账户</Button>
+            <Button variant="primary">微软账户登录</Button>
+          </>
+        }
+      >
+        正文
+      </Modal>,
+    );
+    const footer = byText("微软账户登录").closest<HTMLElement>(`.${styles.footer}`);
+    if (footer === null) throw new Error("没有底栏");
+    const [start, end, ...rest] = [...footer.children];
+    expect(rest).toEqual([]);
+    expect(start.className).toBe(styles.footerStart);
+    expect(start.textContent).toBe("添加外置登录账户");
+    expect(end.className).toBe(styles.footerEnd);
+    expect([...end.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["添加离线账户", "微软账户登录"]);
+    expect(ruleOf(".footer")).toContain("flex-wrap: wrap;");
+    expect(ruleOf(".footerEnd")).toContain("flex: 1 1 auto;");
+    expect(ruleOf(".footerEnd")).toContain("justify-content: flex-end;");
   });
 });
 

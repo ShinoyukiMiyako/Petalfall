@@ -90,6 +90,20 @@ describe("同一个码下的几种情形", () => {
     expect(text("TextureUploadNotAllowed", { texture: "cape" })).toBe(`The authentication server doesn't allow uploading capes from ${APP_NAME_EN}.`);
   });
 
+  it("备份或导出存档时有打不进包的项：说是哪一项、为什么，不说备份坏了", () => {
+    expect(text("world_entry_unpackable", { path: "D:/saves/w", entry: "link", rule: "symlink" })).toBe("D:/saves/w contains a symbolic link, which can't be packed: link.");
+    expect(text("world_entry_unpackable", { path: "D:/saves/w", entry: "data/x\u{FFFD}y", rule: "not_unicode" })).toBe(
+      "D:/saves/w contains an item whose name isn't valid Unicode, so it can't be packed: data/x\u{FFFD}y.",
+    );
+    expect(text("world_entry_unpackable", { path: "D:/saves/w", rule: "symlink" })).toBe("The world contains an item that can't be packed.");
+  });
+
+  it("CurseForge 拒绝下载密钥：带不带状态码都与任务失败原因同一说法，不让玩家去设环境变量", () => {
+    const sentence = `Couldn't connect to CurseForge. Updating ${APP_NAME_EN} may fix this.`;
+    expect(text("curseforge_key_rejected", { realm: "curseforge", url: "https://edge.forgecdn.net/files/1/2/a.jar", status: 401 })).toBe(sentence);
+    expect(text("curseforge_key_rejected")).toBe(sentence);
+  });
+
   it("OptiFine 装不上时按原因写出是哪一种", () => {
     expect(text("install_failed", { reason: "optifine_build_not_found", mc_version: "1.20.1", edition: "HD_U_I6" })).toBe("OptiFine HD_U_I6 for Minecraft 1.20.1 wasn't found.");
     expect(text("install_failed", { reason: "optifine_loader_unsupported", loader: "Fabric" })).toBe("OptiFine can't be installed with Fabric. It can only be installed on its own or with Forge.");

@@ -95,7 +95,7 @@ pub enum AuthError {
     /// 没有可用的微软登录 client_id：构建时没有内嵌，配置和环境变量里也没有。fork 与自行构建默认就是这样，
     /// 公开仓库不放落樱自己的 client_id。
     #[error(
-        "此版本未内置微软登录 client_id。请在设置的「常规 · 高级」中填入，或设置环境变量 PETALFALL_MSA_CLIENT_ID"
+        "此版本未内置微软登录 client_id。请在「设置 · 常规 · 高级」中填入，或设置环境变量 PETALFALL_MSA_CLIENT_ID"
     )]
     MsaClientIdMissing,
 

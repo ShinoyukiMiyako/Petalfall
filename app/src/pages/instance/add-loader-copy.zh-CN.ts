@@ -25,7 +25,7 @@ export const ADD_LOADER_COPY = {
   /** 先复制再升级或安装时，转成隔离的是副本。 */
   worldsHintCopy: "副本将使用独立的文件夹，不再与其他实例共用存档。请勾选要复制到副本的存档，游戏目录中的原存档保持不变。",
   noWorlds: "游戏目录中暂无存档。",
-  carriedSettings: "按键设置与服务器列表将一并复制。",
+  carriedSettings: "游戏设置（键位、视距等）、服务器列表与 OptiFine 设置将一并复制。",
   /** 转隔离只带存档与设置文件，其余要玩家自己搬：说在前面，免得切换后才发现资源包与光影不见了。 */
   notCarried: "共用文件夹里的 Mod、资源包、光影与 config 不会复制。",
   worldsError: (reason: string) => `无法读取存档列表：${reason}`,

@@ -2,10 +2,10 @@
 // 浏览器预览里点开任何一张卡都不会撞上 404。
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockGameDir } from "./handlers/config";
-import { installMod, installResource, projectDetail, searchResources, type SearchArgs } from "../discover";
+import { installMod, installResource, projectDetail, searchResources, type PlatformId, type SearchArgs } from "../discover";
 import { deleteInstance, listInstances, renameInstance } from "../instances";
 import { installModpack, summarizePlatformModpack } from "../modpack";
-import { listMods, matchInstances, modVersionList, planInstall } from "../mods";
+import { listMods, matchInstances, modVersionList, planInstall, type ModLoader } from "../mods";
 import { mockInvoke, resetMocks } from "./index";
 import { clearMockEventListeners } from "./events";
 import { addMockInstance } from "./handlers/instances";
@@ -25,7 +25,8 @@ async function readyInstanceIds(): Promise<string[]> {
 }
 
 /** 只看版本、不关心截断的断言用。 */
-const versionsOf = async (...args: Parameters<typeof modVersionList>) => (await modVersionList(...args)).versions;
+const versionsOf = async (platform: PlatformId, projectId: string, gameVersions: string[], loaders: ModLoader[]) =>
+  (await modVersionList(platform, projectId, gameVersions, loaders, null)).versions;
 
 describe("工程目录：搜得到就打得开、装得上", () => {
   it("每张卡的每个平台来源：详情、版本列表都取得到，最新版本与版本列表一致；能装进实例的还取得到落位矩阵", async () => {

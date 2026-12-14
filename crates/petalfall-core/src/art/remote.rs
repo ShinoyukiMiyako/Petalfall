@@ -2,7 +2,7 @@
 //!
 //! 两者都以 `sha1(url)` 为文件名（地址变了就是另一个文件），下载走一次 GET、整体校验后原子写入。
 //! 缩略图只接受固定几个图片域名：任意地址都能下的话，这个接口就成了一个替网页去访问任意主机的代理。
-//! 资源介绍正文里的配图主机不限，另走 `body_image`，落点由那边守住。
+//! 介绍与更新日志里的配图主机不限，另走 `body_image`，落点由那边守住。
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -20,9 +20,9 @@ pub const SKIN_MAX_BYTES: usize = 1024 * 1024;
 pub const THUMB_TIMEOUT: Duration = Duration::from_secs(15);
 /// 单张缩略图的大小上限，挡住把超大文件当图片塞进缓存。
 pub const THUMB_MAX_BYTES: usize = 20 * 1024 * 1024;
-/// 单张缩略图（含介绍配图）宽、高各自的上限（像素）。页面先把整张图解码再缩小，解码要的内存与宽高之积成正比，
-/// 只限文件大小挡不住：几 MB 的 PNG 就能写成几万像素见方，解码要上 GB。8192 见方的 RGBA 是 256 MiB，与卡面图片的
-/// 解码边长上限同一个数。
+/// 单张缩略图（含介绍与更新日志里的配图）宽、高各自的上限（像素）。页面先把整张图解码再缩小，解码要的内存与
+/// 宽高之积成正比，只限文件大小挡不住：几 MB 的 PNG 就能写成几万像素见方，解码要上 GB。8192 见方的 RGBA 是
+/// 256 MiB，与卡面图片的解码边长上限同一个数。
 pub const THUMB_MAX_SIDE: u32 = 8192;
 /// 缩略图缓存的总量上限，超出按最近使用时间淘汰。
 pub const THUMB_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
@@ -75,19 +75,19 @@ pub enum ThumbError {
     },
     #[error("写入缩略图缓存失败")]
     Write(#[from] petalfall_base::Error),
-    /// 介绍配图的某一跳不能发：不是 https、带账户信息，或指向局域网与本机地址。
-    #[error("不下载介绍配图 {url}")]
+    /// 介绍与更新日志里的配图，下载时某一跳不能发：不是 https、带账户信息，或指向局域网与本机地址。
+    #[error("不下载配图 {url}")]
     Refused {
         url: String,
         #[source]
         reason: petalfall_base::net_guard::HostRefusal,
     },
-    #[error("介绍配图 {url} 跳转超过 {limit} 次")]
+    #[error("配图 {url} 跳转超过 {limit} 次")]
     TooManyRedirects { url: String, limit: usize },
-    #[error("介绍配图 {url} 在 {seconds} 秒内没有下载完")]
+    #[error("配图 {url} 在 {seconds} 秒内没有下载完")]
     TimedOut { url: String, seconds: u64 },
     /// 同一主机刚有图连不上、超时，这次不再发请求。
-    #[error("主机 {host} 刚才连不上，介绍配图 {url} 暂不下载")]
+    #[error("主机 {host} 刚才连不上，配图 {url} 暂不下载")]
     HostUnreachable { url: String, host: String },
 }
 
@@ -132,19 +132,59 @@ pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// 图片头里写的宽高，不解码像素；读不出为 None。GIF 的解码器没编进来（`image` 只开了 png、jpeg、webp），按逻辑
-/// 屏幕描述符读：签名之后紧跟两个小端 u16。
+/// 图片头里写的宽高，不解码像素；读不出为 None。GIF 的解码器没编进来（`image` 只开了 png、jpeg、webp），
+/// 自己读，见 [`gif_dimensions`]。
 pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if image::guess_format(bytes).ok()? == ImageFormat::Gif {
-        let screen = bytes.get(6..10)?;
-        let side = |at: usize| u32::from(u16::from_le_bytes([screen[at], screen[at + 1]]));
-        return Some((side(0), side(2)));
+        return gif_dimensions(bytes);
     }
     ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?
         .into_dimensions()
         .ok()
+}
+
+/// GIF 在页面里解出来的画布大小：逻辑屏幕描述符写的宽高，第一帧超出时扩到第一帧的范围（偏移加宽高），Chromium 就是
+/// 这样解的。只看逻辑屏幕的话，写成 1 × 1、第一帧却几万像素见方的 GIF 能绕过边长上限。跳过全局色表与扩展块找到
+/// 第一个图像描述符；没找到（文件截断、先遇到结尾或认不出的块）的读不出。
+fn gif_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let side = |at: usize| {
+        let pair = bytes.get(at..at + 2)?;
+        Some(u32::from(u16::from_le_bytes([pair[0], pair[1]])))
+    };
+    let (screen_width, screen_height) = (side(6)?, side(8)?);
+    let packed = *bytes.get(10)?;
+    // 签名 6 字节、逻辑屏幕描述符 7 字节；有全局色表时紧跟 3 × 2^(n+1) 字节
+    let mut at = 13usize;
+    if packed & 0x80 != 0 {
+        at += 3 << ((packed & 0x07) + 1);
+    }
+    loop {
+        match *bytes.get(at)? {
+            // 扩展块：引导符与标签各一字节，之后是一串子块（长度一字节加内容），以长度 0 的子块结束
+            0x21 => {
+                at += 2;
+                loop {
+                    let len = usize::from(*bytes.get(at)?);
+                    at += 1 + len;
+                    if len == 0 {
+                        break;
+                    }
+                }
+            }
+            // 图像描述符：引导符之后是左、上、宽、高四个小端 u16
+            0x2C => {
+                let (left, top) = (side(at + 1)?, side(at + 3)?);
+                let (width, height) = (side(at + 5)?, side(at + 7)?);
+                return Some((
+                    screen_width.max(left + width),
+                    screen_height.max(top + height),
+                ));
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// GET 一个地址，正文最多 `max_bytes` 字节（皮肤用 [`SKIN_MAX_BYTES`]）。
@@ -558,6 +598,43 @@ mod tests {
         assert_eq!(image_mime(b"GIF89a...."), Some("image/gif"));
         assert_eq!(image_mime(b"BM......"), None, "BMP 不在允许之列");
         assert_eq!(image_mime(b"<html>"), None);
+    }
+
+    /// GIF 取逻辑屏幕与第一帧范围中较大的宽高：跳过全局色表与扩展块找到第一个图像描述符，偏移也算进去；
+    /// 第一帧之前就结尾、在描述符中途截断的读不出。
+    #[test]
+    fn gif_dimensions_cover_the_first_frame() {
+        let gif = |screen: [u16; 2], global_colors: bool, frame: Option<[u16; 4]>| {
+            let mut bytes = b"GIF89a".to_vec();
+            screen
+                .iter()
+                .for_each(|side| bytes.extend(side.to_le_bytes()));
+            // 有全局色表时 2 色（大小位为 0），即 6 字节
+            bytes.extend([if global_colors { 0x80 } else { 0 }, 0, 0]);
+            if global_colors {
+                bytes.extend([0; 6]);
+            }
+            // 图形控制扩展：一个 4 字节的子块加结束子块
+            bytes.extend([0x21, 0xF9, 4, 0, 0, 0, 0, 0]);
+            if let Some(frame) = frame {
+                bytes.push(0x2C);
+                frame
+                    .iter()
+                    .for_each(|value| bytes.extend(value.to_le_bytes()));
+                bytes.extend([0, 2, 2, 0x01, 0x44, 0]);
+            }
+            bytes.push(0x3B);
+            bytes
+        };
+        let offset = gif([1, 1], true, Some([8000, 0, 1000, 2]));
+        assert_eq!(image_dimensions(&offset), Some((9000, 2)));
+        assert_eq!(
+            image_dimensions(&gif([640, 480], false, Some([0, 0, 320, 240]))),
+            Some((640, 480))
+        );
+        assert_eq!(image_dimensions(&gif([640, 480], false, None)), None);
+        let cut = offset.iter().position(|&byte| byte == 0x2C).unwrap() + 6;
+        assert_eq!(image_dimensions(&offset[..cut]), None);
     }
 
     #[test]

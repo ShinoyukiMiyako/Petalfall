@@ -12,6 +12,7 @@ const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Satur
 /** 月份的缩写取前三个字母。 */
 const monthShort = (month: number) => MONTHS[month - 1].slice(0, 3);
 const days = (n: number) => `${n} ${n === 1 ? "day" : "days"}`;
+const downloadNoun = (n: number) => (n === 1 ? "download" : "downloads");
 
 export const WEEKDAY_CHAR = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const satisfies Copy<typeof zh.WEEKDAY_CHAR>;
 
@@ -31,7 +32,14 @@ export const HOME_COPY = {
   noAccount: "Not signed in",
   addAccount: "Add account",
   manageAccount: "Manage accounts",
-  downloads: (n: number) => (n === 1 ? "1 download" : `${n} downloads`),
+  downloads: {
+    downloading: (n: number) => `${n} downloading`,
+    running: (n: number) => `${n} ${n === 1 ? "task" : "tasks"} in progress`,
+    paused: (n: number) => `${n} paused`,
+    pausedOnly: (n: number) => `${n} paused ${downloadNoun(n)}`,
+    queued: (n: number) => `${n} queued`,
+    separator: ", ",
+  },
   downloadsProgress: "Overall download progress",
   today: "Today",
   todayNone: "Not yet",
@@ -150,7 +158,7 @@ export const HOME_COPY = {
   join: "Join",
   joinRunning: (instance: string) => `“${instance}” is running`,
   joinLaunching: (instance: string) => `“${instance}” is starting`,
-  joinBackingUp: (instance: string) => `Can't join while “${instance}” is backing up or restoring worlds`,
+  joinBackingUp: (instance: string) => `Can't join while worlds in “${instance}” are being processed`,
   joinInherited: (instance: string, user: string) => `Can't join while instance “${user}” is using “${instance}”`,
   joinPickerLabel: (server: string) => `Choose an instance for joining “${server}”`,
   joinPickerTitle: "Choose an instance to join with",

@@ -100,6 +100,13 @@ describe("固定实例名称提示的第二行", () => {
     ["整合包回滚写回滚整合包", running("rollback_modpack", { id: "生存" }), AVATAR_LINE.rollingBack("50%")],
     ["继续完成中断的更新算更新", running("finish_modpack_update", { id: "生存", mode: "complete" }), AVATAR_LINE.updating("50%")],
     ["回到中断前的版本算回滚", running("finish_modpack_update", { id: "生存", mode: "revert" }), AVATAR_LINE.rollingBack("50%")],
+    ["中断的改用配置回到中断前写恢复配置", running("finish_modpack_update", { id: "生存", mode: "revert", pendingKind: "adopt" }), AVATAR_LINE.restoringConfig("50%")],
+    ["中断的改用配置继续完成算更新", running("finish_modpack_update", { id: "生存", mode: "complete", pendingKind: "adopt" }), AVATAR_LINE.updating("50%")],
+    ["中断的更新回到中断前算回滚", running("finish_modpack_update", { id: "生存", mode: "revert", pendingKind: "update" }), AVATAR_LINE.rollingBack("50%")],
+    ["继续完成中断的回滚算回滚", running("finish_modpack_update", { id: "生存", mode: "complete", pendingKind: "rollback" }), AVATAR_LINE.rollingBack("50%")],
+    ["中断的回滚回到中断前算更新", running("finish_modpack_update", { id: "生存", mode: "revert", pendingKind: "rollback" }), AVATAR_LINE.updating("50%")],
+    ["不知道中断的是哪种操作：继续完成不分方向", running("finish_modpack_update", { id: "生存", mode: "complete", pendingKind: "unknown" }), AVATAR_LINE.processing("50%")],
+    ["不知道中断的是哪种操作：回到中断前不分方向", running("finish_modpack_update", { id: "生存", mode: "revert", pendingKind: "unknown" }), AVATAR_LINE.processing("50%")],
     ["安装暂停着写已暂停", { kind: "installing", task: { ...queuedTask, status: "paused", progress: 0.5 }, queuePosition: null }, "已暂停 · 50%"],
     ["整合包更新暂停着同样写已暂停", { kind: "installing", task: { ...queuedTask, status: "paused", progress: 0.5, spec: { command: "update_modpack", args: { id: "生存" } } }, queuePosition: null }, "已暂停 · 50%"],
     ["损坏、补全修得好", { kind: "broken", reason: "x", reimport: false }, "需要修复"],
@@ -198,7 +205,7 @@ describe("固定实例菜单的第一项", () => {
   });
 
   it("存档备份或恢复进行中：启动与重新启动是带原因的禁用项，点了不启动；取消、结束、诊断照常", () => {
-    const reason = "正在备份或恢复存档，完成后才能启动";
+    const reason = "正在处理存档，完成后才能启动";
     const launchable: LaunchView[] = [
       { kind: "ready", admission: null },
       { kind: "stopped", session, reason: "exited" },

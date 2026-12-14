@@ -3,6 +3,7 @@
 import { FOREIGN_LAUNCHER_LABEL, joinMixed } from "../../copy/common";
 import { OFFICIAL_LAUNCHER_NAME as official } from "../../copy/common.zh-TW";
 import { formatBytes, formatCount, formatMemory } from "../../domain/format";
+import { APP_NAME_ZH_TW } from "../../lib/app-info";
 import type { Copy } from "../../lib/i18n";
 import type * as zh from "./import-launcher-copy.zh-CN";
 
@@ -15,6 +16,13 @@ export const IMPORT_LAUNCHER_COPY = {
   pickFailed: "無法開啟選擇資料夾的對話方塊",
   readingFolder: (path: string) => `正在讀取 ${path}…`,
   folderEmpty: "此資料夾中沒有實例",
+  gameDirTitle: "此資料夾是其他啟動器的遊戲目錄",
+  gameDirBody: (path: string) => `請在「遊戲目錄」中切換至或新增 ${path}，其中的版本將直接作為實例顯示，無需匯入。`,
+  currentGameDirTitle: `此資料夾已是${APP_NAME_ZH_TW}目前的遊戲目錄`,
+  currentGameDirBody: "其中的版本已顯示在實例庫中，無需匯入。",
+  addedGameDirTitle: `此資料夾已是${APP_NAME_ZH_TW}的遊戲目錄`,
+  addedGameDirBody: (path: string) => `請在「遊戲目錄」中切換至 ${path}，其中的版本將直接作為實例顯示，無需匯入。`,
+  goGameDir: "前往遊戲目錄",
   scanningLabel: "正在尋找其他啟動器的實例",
   retry: "重試",
   emptyTitle: "沒有可匯入的實例",
@@ -22,7 +30,7 @@ export const IMPORT_LAUNCHER_COPY = {
   instancesLabel: (launcher: string) => joinMixed(launcher, "中的實例"),
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "部分元件不匯入",
-  /** 原因自己就是完整的一句（「無法解析」之类），不再加前缀。 */
+  /** 原因自己就是完整的一句（「無法解析」之类；导入不了的只有原因那一段，如「不支援載入器」），不再加前缀。 */
   broken: (reason: string) => reason,
 
   profilesHint: "勾選要匯入的安裝設定，每個安裝設定將匯入為一個實例。",

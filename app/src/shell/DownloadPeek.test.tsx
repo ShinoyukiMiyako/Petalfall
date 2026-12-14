@@ -4,10 +4,10 @@ import { CONFIRM_COPY } from "../copy/flows";
 import type { InstanceSummary } from "../domain/adapt";
 import type { Task } from "../domain/types";
 import type { LauncherState } from "../state/store";
-import { SUBSCRIBE_SIGNED_COMMAND } from "../state/tasks";
+import { allPaused, SUBSCRIBE_SIGNED_COMMAND } from "../state/tasks";
 import { PEEK_COPY } from "../copy/shell";
 import { formatSpeed, percent } from "../domain/format";
-import { allPaused, cancelTaskConfirm, entryLabel, overallProgress, overallTrack, peekRows, ROW_STATE_WIDEST } from "./DownloadPeek";
+import { cancelTaskConfirm, entryLabel, overallProgress, overallTrack, peekRows, ROW_STATE_WIDEST } from "./DownloadPeek";
 
 function task(id: string, patch: Partial<Task> = {}): Task {
   return {
@@ -194,11 +194,21 @@ describe("取消任务前的确认", () => {
       expect(cancelTaskConfirm(state, rollback)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("回滚整合包 FO", "优化包"), cancelLabel: CONFIRM_COPY.keepTasks, tone: "danger" });
     });
 
-    it("中断后的收尾：继续完成按更新、回到中断前的版本按回滚", () => {
+    it("中断后的收尾：只照日志把文件挪到位、不下载，两个方向的取消键都是「不取消」", () => {
       const complete = syncTask("finish_modpack_update", { mode: "complete" }, "继续整合包 FO 中断的操作");
       const revert = syncTask("finish_modpack_update", { mode: "revert" }, "回到整合包 FO 中断前的版本");
-      expect(cancelTaskConfirm(state, complete)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("继续整合包 FO 中断的操作", "优化包"), cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" });
+      expect(cancelTaskConfirm(state, complete)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("继续整合包 FO 中断的操作", "优化包"), cancelLabel: CONFIRM_COPY.keepTasks, tone: "danger" });
       expect(cancelTaskConfirm(state, revert)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("回到整合包 FO 中断前的版本", "优化包"), cancelLabel: CONFIRM_COPY.keepTasks, tone: "danger" });
+    });
+
+    it("中断的回滚回到中断前：进度算更新，取消键仍是「不取消」", () => {
+      const revert = syncTask("finish_modpack_update", { mode: "revert", pendingKind: "rollback" }, "回到整合包 FO 中断前的版本");
+      expect(cancelTaskConfirm(state, revert)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("回到整合包 FO 中断前的版本", "优化包"), cancelLabel: CONFIRM_COPY.keepTasks, tone: "danger" });
+    });
+
+    it("中断的改用配置回到中断前：同样只从备份放回文件，取消键是「不取消」", () => {
+      const revert = syncTask("finish_modpack_update", { mode: "revert", pendingKind: "adopt" }, "回到改用整合包 FO 的配置之前");
+      expect(cancelTaskConfirm(state, revert)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("回到改用整合包 FO 的配置之前", "优化包"), cancelLabel: CONFIRM_COPY.keepTasks, tone: "danger" });
     });
 
     it("排队中的更新直接取消；导入整合包仍写「将被删除」", () => {

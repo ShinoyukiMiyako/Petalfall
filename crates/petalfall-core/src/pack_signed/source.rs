@@ -608,6 +608,7 @@ impl Petalfall {
             minecraft: manifest.game.minecraft.clone(),
             loader: manifest.game.loader.clone(),
             recommended_ram_mb: manifest.recommended.memory_mb,
+            source_format: None,
             files,
             remote_files,
             override_files: 0,

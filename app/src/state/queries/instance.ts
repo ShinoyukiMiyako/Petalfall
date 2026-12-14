@@ -6,8 +6,8 @@ import { lastCrash, lastLaunchLog, launchLog, listLaunchLogs, type CrashReportDt
 import { listHistory, rollbackChecks, type HistoryEvent, type RollbackCheck } from "../../ipc/history";
 import { getInstanceSettings, getLaunchHooks, listInstanceContent, previewInstanceMove, type InstanceContentDto, type IsolationOverride, type LaunchHooksDto, type MovePreviewDto } from "../../ipc/instances";
 import { previewModpackExport, type ModpackExportPreviewDto } from "../../ipc/modpack";
-import { checkPackUpdates, listPacks, type InstancePacksDto, type PackOriginDto } from "../../ipc/packs";
-import { checkUpdates, listMods, modDependencyReport, modUpdateChangelog, type InstalledMod, type ModChangelog, type ModDependencyReport, type UpdateCandidate } from "../../ipc/mods";
+import { checkPackUpdates, listPacks, type InstancePacksDto, type PackUpdatesDto } from "../../ipc/packs";
+import { checkUpdates, listMods, modDependencyReport, modUpdateChangelog, type InstalledMod, type ModChangelog, type ModDependencyReport, type ModUpdatesDto } from "../../ipc/mods";
 import { previewIsolationSwitch, type IsolationMoveDto } from "../../ipc/worlds";
 import { invalidate, resources, useResource, type ResourceResult } from "../resource";
 import { wordedMovePreview, wordedRollbackCheck } from "../worded-reasons";
@@ -16,12 +16,12 @@ export type { CrashClueDto, CrashReportDto, CrashSuspectDto, LaunchLogDto, Launc
 export type { HistoryEvent, RollbackCheck } from "../../ipc/history";
 export type { EnvVarDto, InstanceContentDto, LaunchHooksDto, MoveBlockerDto, MovePreviewDto, PackDto, ResourcePackDto, ShaderPackDto, WorldDto } from "../../ipc/instances";
 export type { IsolationMoveDto } from "../../ipc/worlds";
-export type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyNode, ModDependencyReport, ModMetadata, ModSource, RepairTarget, UnresolvedRequirement, UpdateCandidate, UpdateHold } from "../../ipc/mods";
+export type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyNode, ModDependencyReport, ModMetadata, ModSource, ModUpdatesDto, RepairTarget, UnresolvedRequirement, UpdateCandidate, UpdateHold } from "../../ipc/mods";
 /** 补装计划只在点「安装缺少的前置」时联网算一次，结果直接交给确认框，不进资源缓存。 */
 export { planDependencyRepair } from "../../ipc/mods";
 /** 日志页的「打开日志文件」：路径由后端按实例与开始时刻解析，不进资源缓存。 */
 export { revealLaunchLog } from "../../ipc/diagnostics";
-export type { InstancePacksDto, ListedResourcePackDto, ListedShaderPackDto, PackKindDto, PackOriginDto } from "../../ipc/packs";
+export type { CheckedPackDto, InstancePacksDto, ListedResourcePackDto, ListedShaderPackDto, PackKindDto, PackOriginDto, PackUpdatesDto } from "../../ipc/packs";
 export { EXPORT_EXTRAS } from "../../ipc/modpack";
 export type { ExportBundledModDto, ExportExtra, ExportExtraStatDto, ModpackExportOptions, ModpackExportPreviewDto } from "../../ipc/modpack";
 
@@ -126,16 +126,16 @@ export function useEarlierLaunchLog(id: string | null, startedAt: number | null)
   });
 }
 
-/** mod-updates:<id> —— 平台上有新版本的 Mod；装、更新、移除 Mod 后失效。 */
-export function useModUpdates(id: string | null): ResourceResult<UpdateCandidate[]> {
+/** mod-updates:<id> —— 平台上有新版本的 Mod，连同查过哪些文件；装、更新、移除 Mod 后失效。 */
+export function useModUpdates(id: string | null): ResourceResult<ModUpdatesDto> {
   return useResource(key("mod-updates", id), () => checkUpdates(need(id)));
 }
 
 /**
- * pack-updates:<id> —— 资源包与光影的平台来源与可更新到的版本；装、更新、移除、添加资源包或光影后失效（不隔离时连同共用
+ * pack-updates:<id> —— 资源包与光影的平台来源与可更新到的版本，连同查过哪些文件；装、更新、移除、添加资源包或光影后失效（不隔离时连同共用
  * 文件夹的实例）。启停与排序不改文件，不失效：这一查要算全部包的哈希、问平台。
  */
-export function usePackUpdates(id: string | null): ResourceResult<PackOriginDto[]> {
+export function usePackUpdates(id: string | null): ResourceResult<PackUpdatesDto> {
   return useResource(key("pack-updates", id), () => checkPackUpdates(need(id)));
 }
 

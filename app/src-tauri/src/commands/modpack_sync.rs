@@ -2233,8 +2233,9 @@ mod tests {
         assert_eq!(disk_state(&current), before);
     }
 
-    /// 日志写下之前取消：主体不理会取消、一直不结束，也在期限内以 cancelled 返回。
-    #[tokio::test]
+    /// 日志写下之前取消：主体不理会取消、一直不结束，等满宽限期后在期限内以 cancelled 返回。
+    /// 用暂停的时钟计时：量的是宽限期本身，机器负载高时墙钟会把余量吃掉。
+    #[tokio::test(start_paused = true)]
     async fn cancelling_before_the_journal_returns_within_the_deadline() {
         let dir = tempfile::tempdir().unwrap();
         let journal = dir.path().join(store::SYNC_JOURNAL_FILE);
@@ -2243,7 +2244,7 @@ mod tests {
         let cancel = async {
             tokio::time::sleep(Duration::from_millis(50)).await;
             assert!(registry.cancel("u"));
-            Instant::now()
+            tokio::time::Instant::now()
         };
         let committed = AtomicBool::new(false);
         let (outcome, cancelled_at) = tokio::join!(
@@ -2255,10 +2256,10 @@ mod tests {
             ),
             cancel
         );
+        let waited = cancelled_at.elapsed();
         assert!(
-            cancelled_at.elapsed() < CANCEL_DEADLINE,
-            "{:?}",
-            cancelled_at.elapsed()
+            waited >= CANCEL_GRACE && waited < CANCEL_DEADLINE,
+            "{waited:?}"
         );
         assert!(outcome.unwrap_err().is_cancelled());
     }

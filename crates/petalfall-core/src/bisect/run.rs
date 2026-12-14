@@ -550,6 +550,9 @@ mod tests {
         Sandbox::root_in(&fx.game_dir).join("work")
     }
 
+    /// 一次排查最多等多久。
+    const BISECT_TIMEOUT: Duration = Duration::from_secs(120);
+
     /// 跑完一次排查，收齐它推出的全部事件。
     async fn bisect(
         petalfall: &Petalfall,
@@ -557,7 +560,7 @@ mod tests {
     ) -> (Result<BisectReport, LaunchFailed>, Vec<BisectEvent>) {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let result = tokio::time::timeout(
-            Duration::from_secs(120),
+            BISECT_TIMEOUT,
             petalfall.crash_bisect_with(ID, &tx, options),
         )
         .await
@@ -624,8 +627,12 @@ mod tests {
         let fx = fixture(&["a.jar", "b.jar", BAD, "c.jar"]).await;
         let before = untouched(&fx);
         let java = fake_java(&fx.root, Game::CrashWithBad);
+        // 启用 bad.jar 的轮次要自己崩出来才算复现：按 300 毫秒的余量，满载的机器上晚崩几百毫秒就会被按时间判成通过。
+        // 余量放到排查的总时限之外，崩溃的轮次只看进程自己崩没崩；通过的轮次照旧由就绪标记加宽限判定，不会变慢。
+        let mut options = options(java, Duration::from_secs(30));
+        options.timing.min_margin = BISECT_TIMEOUT;
 
-        let (result, events) = bisect(&fx.petalfall, options(java, Duration::from_secs(30))).await;
+        let (result, events) = bisect(&fx.petalfall, options).await;
         let report = result.unwrap();
 
         assert_eq!(
@@ -692,8 +699,13 @@ mod tests {
         let fx = fixture(&["a.jar", "b.jar"]).await;
         let before = untouched(&fx);
         let java = fake_java(&fx.root, Game::AlwaysCrash);
+        // 两轮的游戏都只会自己崩。基准一起来就崩，量出的标尺很短，按 300 毫秒的余量，全部停用那一轮在满载的机器上
+        // 晚起来几百毫秒就会被按时间判成通过、结束掉。两道按时间判通过的时限都放到排查的总时限之外，判定只看进程
+        // 自己崩没崩。
+        let mut options = options(java, BISECT_TIMEOUT);
+        options.timing.min_margin = BISECT_TIMEOUT;
 
-        let (result, events) = bisect(&fx.petalfall, options(java, Duration::from_secs(30))).await;
+        let (result, events) = bisect(&fx.petalfall, options).await;
         let report = result.unwrap();
 
         assert_eq!(report.conclusion, BisectConclusion::NotModRelated);

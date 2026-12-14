@@ -78,6 +78,8 @@ pub struct ModMigrationItemDto {
     pub enabled: bool,
     pub title: Option<String>,
     pub source: Option<ModSource>,
+    /// 这个 jar 是 OptiFine 本身，见 [`ModMigrationItem::optifine`]。
+    pub optifine: bool,
     pub migration: ModMigrationDto,
 }
 
@@ -164,6 +166,7 @@ fn target_dto(target: &UpgradeTarget) -> InstallSpecDto {
         mc_version: target.mc_version.clone(),
         loader: target.loader.map(|choice| choice.key().to_owned()),
         loader_version: target.loader_version.clone(),
+        optifine: None,
     }
 }
 
@@ -188,6 +191,7 @@ fn mod_migration_item_dto(item: ModMigrationItem) -> ModMigrationItemDto {
         enabled: item.enabled,
         title: item.title,
         source: item.source,
+        optifine: item.optifine,
         migration,
     }
 }
@@ -517,6 +521,7 @@ mod tests {
                 enabled: false,
                 title: Some("JEI".to_owned()),
                 source: None,
+                optifine: false,
                 migration: ModMigration::LookupFailed { reason },
             };
             serde_json::to_value(mod_migration_item_dto(item)).unwrap()
@@ -528,6 +533,7 @@ mod tests {
                 "enabled": false,
                 "title": "JEI",
                 "source": null,
+                "optifine": false,
                 "migration": { "kind": "lookup_failed", "reason": { "kind": "truncated" } },
             })
         );
@@ -888,8 +894,8 @@ mod tests {
             serde_json::to_value(upgrade_record_dto(record)).unwrap(),
             json!({
                 "started_at": 1_764_000_000_000u64,
-                "from": { "mc_version": "1.20.1", "loader": "fabric", "loader_version": "0.15.11" },
-                "to": { "mc_version": "1.21.1", "loader": "fabric", "loader_version": "0.16.9" },
+                "from": { "mc_version": "1.20.1", "loader": "fabric", "loader_version": "0.15.11", "optifine": null },
+                "to": { "mc_version": "1.21.1", "loader": "fabric", "loader_version": "0.16.9", "optifine": null },
                 "stage": "migrating",
                 "migrated": 2,
                 "disabled": 1,

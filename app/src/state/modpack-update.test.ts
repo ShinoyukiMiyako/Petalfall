@@ -111,7 +111,7 @@ describe("入队", () => {
     await settle();
     const complete = store.getState().tasks.find((t) => t.instanceId === "创造");
     expect(complete).toMatchObject({ kind: "modpack", title: "继续整合包 Fabulously Optimized 中断的操作", detail: "6.4.1 → 6.5.0 · 「创造」" });
-    expect(callsOf(ipc, "finish_modpack_update")).toEqual([{ taskId: `${complete?.id}#1`, gameDir: GAME_DIR, id: "创造", mode: "complete" }]);
+    expect(callsOf(ipc, "finish_modpack_update")).toEqual([{ taskId: `${complete?.id}#1`, gameDir: GAME_DIR, id: "创造", mode: "complete", pendingKind: "update" }]);
   });
 
   it("回到中断前的版本：详情从中断时的目标写回原来的版本", async () => {
@@ -127,6 +127,16 @@ describe("入队", () => {
     await settle();
     expect(onlyTask()).toMatchObject({ title: "改用整合包 Fabulously Optimized 的配置", detail: "6.4.1 · 「生存」", status: "done" });
     expect([lastToast().title, lastToast().body]).toEqual(["已改用整合包的配置", "「生存」已改用 6.4.1 中的配置"]);
+  });
+
+  it("回到中断的改用配置之前：任务行说回到改用之前，详情只写一版，完成通知不说成回滚；中断的种类记进命令参数", async () => {
+    ipc.overrides.set("finish_modpack_update", () => outcome({ version: V641 }));
+    await store.actions.finishModpackUpdate({ instanceId: ID, packName: "Fabulously Optimized", mode: "revert", pendingKind: "adopt", pendingFrom: "6.4.1", pendingTo: "6.4.1" });
+    await settle();
+    const task = onlyTask();
+    expect(task).toMatchObject({ title: "回到改用整合包 Fabulously Optimized 的配置之前", detail: "6.4.1 · 「生存」", status: "done" });
+    expect(callsOf(ipc, "finish_modpack_update")).toEqual([{ taskId: `${task.id}#1`, gameDir: GAME_DIR, id: ID, mode: "revert", pendingKind: "adopt" }]);
+    expect([lastToast().title, lastToast().body]).toEqual(["已回到改用整合包的配置之前", "「生存」已恢复改用之前的配置"]);
   });
 
   it("同一实例同时只排一个：更新还在进行时再排回滚或处理中断，都不入队，提示的是已在队列里的那个更新", async () => {
@@ -162,7 +172,7 @@ describe("完成与失败", () => {
     await settle();
     expect(onlyTask().status).toBe("done");
     const toast = lastToast();
-    expect([toast.tone, toast.title, toast.body]).toEqual(["success", "整合包已更新", "「生存」已更新到 已隐藏可疑内容；2 个文件与记录不一致，未做改动"]);
+    expect([toast.tone, toast.title, toast.body]).toEqual(["success", "整合包已更新", "「生存」已更新到 已隐藏可疑内容。2 个文件与记录不一致，未做改动"]);
     expect(toast.action).toEqual({ label: TASK_TOAST.viewAction, to: { page: "instance", id: ID, tab: "overview", open: "modpack-history" } });
     expect(callsOf(ipc, "list_instances").length).toBeGreaterThan(listed);
     // 落地之后不再按安装中派生
@@ -174,6 +184,19 @@ describe("完成与失败", () => {
     await store.actions.rollbackModpack({ instanceId: ID, packName: "Fabulously Optimized", fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false });
     await settle();
     expect([lastToast().title, lastToast().body]).toEqual(["整合包已回滚", "「生存」已回到 版本未知"]);
+  });
+
+  it.each([
+    ["继续完成中断的回滚：算回滚", "complete", "rollback", V641, ["整合包已回滚", "「生存」已回到 6.4.1"]],
+    ["中断的回滚回到中断前：算更新", "revert", "rollback", V650, ["整合包已更新", "「生存」已更新到 6.5.0"]],
+    ["不知道中断的是哪种操作：不说成更新或回滚", "complete", "unknown", V650, ["已处理中断的整合包操作", "「生存」当前版本为 6.5.0"]],
+    ["不知道中断的是哪种操作，回到中断前同样不分方向", "revert", "unknown", V641, ["已处理中断的整合包操作", "「生存」当前版本为 6.4.1"]],
+  ] as const)("处理中断：%s", async (_name, mode, pendingKind, version, toast) => {
+    ipc.overrides.set("finish_modpack_update", () => outcome({ version }));
+    await store.actions.finishModpackUpdate({ instanceId: ID, packName: "Fabulously Optimized", mode, pendingKind, pendingFrom: "6.5.0", pendingTo: "6.4.1" });
+    await settle();
+    expect(onlyTask().status).toBe("done");
+    expect([lastToast().title, lastToast().body]).toEqual(toast);
   });
 
   it("完成时让 Mod、内容、资源包与光影的可更新项、整合包状态、版本表、更新记录与新版本检查都失效", async () => {
@@ -256,6 +279,41 @@ describe("重启与改名", () => {
     expect(store.getState().instances.some((i) => i.placeholder)).toBe(false);
     expect(onlyTask().status).toBe("done");
     expect([lastToast().title, lastToast().body]).toEqual(["整合包已回滚", "「生存」已回到 6.4.1"]);
+  });
+
+  it.each([
+    ["complete", ["已改用整合包的配置", "「生存」已改用 6.4.1 中的配置"]],
+    ["revert", ["已回到改用整合包的配置之前", "「生存」已恢复改用之前的配置"]],
+  ] as const)("从任务日志恢复的改用配置收尾（%s）：按参数里中断的种类认出改用配置，通知不说成更新或回滚", async (mode, toast) => {
+    store.stop();
+    resetRecorder(ipc);
+    bootOverrides(ipc, { journal: [interrupted("old-adopt", { command: "finish_modpack_update", args: { id: ID, mode, pendingKind: "adopt" } })] });
+    ipc.overrides.set("list_instances", () => instances);
+    store = await startedStore();
+
+    ipc.overrides.set("finish_modpack_update", () => outcome({ version: V641 }));
+    store.actions.retryTask("old-adopt");
+    await settle();
+    expect(onlyTask().status).toBe("done");
+    expect([lastToast().title, lastToast().body]).toEqual(toast);
+  });
+
+  it.each([
+    ["rollback", "complete", V641, ["整合包已回滚", "「生存」已回到 6.4.1"]],
+    ["rollback", "revert", V650, ["整合包已更新", "「生存」已更新到 6.5.0"]],
+    ["unknown", "complete", V650, ["已处理中断的整合包操作", "「生存」当前版本为 6.5.0"]],
+  ] as const)("从任务日志恢复的收尾（中断的是 %s，%s）：按参数里中断的种类定方向", async (pendingKind, mode, version, toast) => {
+    store.stop();
+    resetRecorder(ipc);
+    bootOverrides(ipc, { journal: [interrupted("old-finish", { command: "finish_modpack_update", args: { id: ID, mode, pendingKind } })] });
+    ipc.overrides.set("list_instances", () => instances);
+    store = await startedStore();
+
+    ipc.overrides.set("finish_modpack_update", () => outcome({ version }));
+    store.actions.retryTask("old-finish");
+    await settle();
+    expect(onlyTask().status).toBe("done");
+    expect([lastToast().title, lastToast().body]).toEqual(toast);
   });
 
   it("改名后重试：命令参数与入队上下文都换成新名字，通知与「查看」指向新名字", async () => {

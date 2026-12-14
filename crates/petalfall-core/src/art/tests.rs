@@ -1024,7 +1024,7 @@ async fn thumbs_are_limited_to_known_hosts_and_served_from_cache() {
     }
 }
 
-/// 介绍配图：名单外的主机也下，落进缩略图缓存、经 `/thumb/` 取；SVG 这类认不出的格式不落盘；名单外的 http 不下。
+/// 介绍与更新日志里的配图：名单外的主机也下，落进缩略图缓存、经 `/thumb/` 取；SVG 这类认不出的格式不落盘；名单外的 http 不下。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn body_images_from_any_host_share_the_thumb_cache() {
     let fx = fixture();
@@ -1106,24 +1106,34 @@ async fn body_images_from_any_host_share_the_thumb_cache() {
     );
 }
 
-/// 文件不大、像素却多的图不落缓存：宽或高超过上限的报 TooManyPixels（GIF 按逻辑屏幕的宽高认），图片头读不出宽高的
-/// 按认不出的图片报；正好到上限的照收。
+/// 文件不大、像素却多的图不落缓存：宽或高超过上限的报 TooManyPixels（GIF 按逻辑屏幕与第一帧范围中较大的宽高认，
+/// 逻辑屏幕写成 1 × 1 的也挡得住），图片头读不出宽高的按认不出的图片报；正好到上限的照收。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn thumbs_wider_or_taller_than_the_cap_are_not_cached() {
     let fx = fixture();
     let server = MockServer::start().await;
     let side = remote::THUMB_MAX_SIDE;
-    let mut gif = b"GIF89a".to_vec();
-    gif.extend(9000u16.to_le_bytes());
-    gif.extend(2u16.to_le_bytes());
-    gif.extend([0u8; 16]);
+    // 逻辑屏幕的宽高，加一个只有图像描述符与空数据的帧（左、上、宽、高）
+    let gif = |screen: [u16; 2], frame: [u16; 4]| {
+        let mut bytes = b"GIF89a".to_vec();
+        screen
+            .iter()
+            .for_each(|value| bytes.extend(value.to_le_bytes()));
+        bytes.extend([0, 0, 0, 0x2C]);
+        frame
+            .iter()
+            .for_each(|value| bytes.extend(value.to_le_bytes()));
+        bytes.extend([0, 2, 0, 0x3B]);
+        bytes
+    };
     let mut broken_png = png(1, 1, |_, _| PINK);
     broken_png.truncate(12);
     for (route, body) in [
         ("/edge.png", png(side, 1, |_, _| PINK)),
         ("/wide.png", png(side + 1, 1, |_, _| PINK)),
         ("/tall.png", png(1, side + 1, |_, _| PINK)),
-        ("/wide.gif", gif),
+        ("/wide.gif", gif([9000, 2], [0, 0, 1, 1])),
+        ("/frame.gif", gif([1, 1], [0, 8000, 2, 1000])),
         ("/broken.png", broken_png),
     ] {
         Mock::given(method("GET"))
@@ -1145,6 +1155,7 @@ async fn thumbs_wider_or_taller_than_the_cap_are_not_cached() {
         ("/wide.png", (side + 1, 1)),
         ("/tall.png", (1, side + 1)),
         ("/wide.gif", (9000, 2)),
+        ("/frame.gif", (2, 9000)),
     ] {
         let image = url(route);
         let err = fx

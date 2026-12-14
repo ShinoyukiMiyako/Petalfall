@@ -5,6 +5,7 @@ import { useReducedMotionConfig } from "framer-motion";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../../art/Icon";
 import { JAVA_AUTO, type InstanceSummary } from "../../../domain/adapt";
+import { javaVersionText } from "../../../domain/format";
 import { runtimeComplete } from "../../../domain/rules";
 import { useLoadingGate } from "../../../lib/loading-gate";
 import { useReflow } from "../../../lib/reflow";
@@ -40,7 +41,6 @@ import {
   hasManaged,
   instancesNeeding,
   javaNotes,
-  javaVersionText,
   joinMajors,
   majorsInUse,
   manualJavas,
@@ -125,7 +125,7 @@ function PinnedMissingNote({ path, onUseAuto, onPickAgain }: { path: string; onU
       announce
       fullText
       action={
-        <span className={s.calloutActions}>
+        <>
           <Button size="sm" variant="ghost" onClick={onUseAuto}>
             {JAVA_COPY.useAuto}
           </Button>
@@ -134,7 +134,7 @@ function PinnedMissingNote({ path, onUseAuto, onPickAgain }: { path: string; onU
               {JAVA_COPY.pickAgain}
             </Button>
           )}
-        </span>
+        </>
       }
     >
       <span className={s.calloutTitle}>{JAVA_COPY.pinnedMissing}</span>

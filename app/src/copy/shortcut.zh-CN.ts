@@ -9,6 +9,9 @@ export const SHORTCUT_COPY = {
   pickerTitle: "选择快捷方式使用的实例",
   /** 选择面板的读屏名称。 */
   pickerLabel: (server: string) => `选择「${server}」快捷方式使用的实例`,
+  /** 同一块面板里一个能用的实例都没有时的空状态：快捷方式直接进服，同样要求版本支持。 */
+  pickerEmptyTitle: "暂无可供快捷方式使用的实例",
+  pickerEmptyBody: "请新建 1.6 及以上版本的实例后创建快捷方式。",
   /** 快捷方式的文件名：存档与服务器的写成「实例名 - 存档名」「实例名 - 服务器名」。 */
   worldName: (instance: string, world: string) => `${instance} - ${world}`,
   serverName: (instance: string, server: string) => `${instance} - ${server}`,
@@ -19,6 +22,6 @@ export const SHORTCUT_COPY = {
   launchError: "无法从快捷方式启动",
   invalid: "快捷方式的参数无效。请重新创建快捷方式",
   instanceGone: (name: string) => `未找到实例「${name}」，可能已被删除或重命名。请重新创建快捷方式`,
-  otherDirectoryBusy: "此实例位于其他游戏目录。有游戏或下载正在进行，结束后才能切换",
+  otherDirectoryBusy: "此实例位于其他游戏目录。有游戏正在运行，或有任务正在使用当前游戏目录，结束后才能切换",
   readError: "无法读取快捷方式的启动请求",
 } as const;

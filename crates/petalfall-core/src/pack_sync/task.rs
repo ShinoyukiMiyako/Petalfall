@@ -3386,6 +3386,7 @@ mod tests {
             minecraft: "1.21.1".into(),
             loader: None,
             recommended_ram_mb: Some(8192),
+            source_format: None,
             files: Vec::new(),
             remote_files: 0,
             override_files: 0,

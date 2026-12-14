@@ -2,9 +2,11 @@
 // 写入版本设置后由 store 的动作让 foreign:launcher-settings 失效。都是按需查询：弹窗没开、参数还没定时 key 为 null，不发请求。
 // 后端给的原因与不导入的组件是种类加参数，在这里写成当前语言的句子，组件拿到的都是字符串。
 
-import { failureReasonText, ignoredReasonText, unsupportedComponentText } from "../../copy/backend-reasons";
+import { failureReasonText, foreignBrokenReasonText, ignoredReasonText, unsupportedComponentText } from "../../copy/backend-reasons";
 import type { IgnoredReasonDto, UnsupportedComponentDto } from "../../ipc/backend-reasons";
+import { isIpcError } from "../../ipc/errors";
 import {
+  FOREIGN_INSTANCE_UNSUPPORTED,
   previewForeignImport,
   previewLauncherSettings,
   scanForeignFolder,
@@ -12,6 +14,7 @@ import {
   type ForeignImportPreviewDto,
   type ForeignInstanceDto,
   type ForeignInstanceRef,
+  type ForeignInstanceUnsupportedDetail,
   type ForeignSourceDto,
   type LauncherSettingsPreviewDto,
   type MappedSettingsDto,
@@ -48,7 +51,7 @@ const wordedSettings = (raw: MappedSettingsDto<IgnoredReasonDto>): MappedSetting
 const wordedSource = (raw: RawForeignSource): ForeignSourceDto => ({
   ...raw,
   instances: raw.instances.map(wordedInstance),
-  broken: raw.broken.map((broken) => ({ ...broken, reason: failureReasonText(broken.reason) })),
+  broken: raw.broken.map((broken) => ({ ...broken, reason: foreignBrokenReasonText(broken.reason) })),
 });
 
 const wordedImportPreview = (raw: RawForeignImportPreview): ForeignImportPreviewDto => ({ ...raw, instance: wordedInstance(raw.instance), mapped: wordedSettings(raw.mapped) });
@@ -72,6 +75,27 @@ export function foreignFolderKey(path: string): string {
 /** foreign:folder:<路径> —— 用户选的文件夹；path 为 null 时不请求。 */
 export function useForeignFolder(path: string | null): ResourceResult<ForeignSourceDto> {
   return useResource(path === null ? null : foreignFolderKey(path), async () => wordedSource(await scanForeignFolder(need(path))));
+}
+
+/** 选的文件夹是游戏目录时后端给的原因：其他启动器的（game_directory），或已是落樱当前的、设置里已添加的。 */
+export type GameDirectoryRefusal = "game_directory" | "current_game_directory" | "added_game_directory";
+
+/**
+ * 选的文件夹是游戏目录：后端以 foreign_instance_unsupported 拒绝、原因为上面三种之一，交回是哪一种，别的错误为 null。这不是读不出，
+ * 而是该到「游戏目录」中切换到或添加它，或者它本来就是当前游戏目录。前后端同包发布，这个错误码不带原因是违约，抛出。
+ */
+export function gameDirectoryRefusalOf(error: unknown): GameDirectoryRefusal | null {
+  if (!isIpcError(error) || error.code !== FOREIGN_INSTANCE_UNSUPPORTED) return null;
+  if (typeof error.detail !== "object" || error.detail === null) throw new Error(`后端错误 ${error.code} 没有带原因：${error.message}`);
+  const { reason } = error.detail as ForeignInstanceUnsupportedDetail;
+  switch (reason.kind) {
+    case "game_directory":
+    case "current_game_directory":
+    case "added_game_directory":
+      return reason.kind;
+    default:
+      return null;
+  }
 }
 
 /** 单个来源实例导入前确认的查询 key：选中实例进入确认页前令其失效，按此刻盘面重读。 */

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 升级游戏版本弹窗：选目标即预检、Mod 按结论分组与默认去留、「在副本上升级」开关前后的说明、主按钮的禁用原因、
+// 升级游戏版本弹窗：选目标即预检、Mod 按结论分组与默认去留、「在副本上升级」勾选前后的说明、主按钮的禁用原因、
 // 提交后入队的任务与参数；原版实例安装加载器走的是同一个升级任务，也在这里。
 import { MotionGlobalConfig } from "framer-motion";
 import { act, type ReactNode } from "react";
@@ -76,8 +76,14 @@ function mod(fileName: string, title: string | null, migration: ModMigrationItem
     source: identified
       ? { platform: "modrinth", project_id: fileName, version_id: `${fileName}-v1`, version_number: "1.0.0", title, dependency_of: null, installed_at: 1_700_000_000, update_hold: null }
       : null,
+    optifine: false,
     migration,
   };
+}
+
+/** mods 里没有来源的 OptiFine：换了游戏版本时后端判它未适配。 */
+function optifineMod(fileName: string, title: string | null): ModMigrationItemWire {
+  return { file_name: fileName, enabled: true, title, source: null, optifine: true, migration: { kind: "unadapted" } };
 }
 
 const MODS: ModMigrationItemWire[] = [
@@ -92,8 +98,8 @@ const MODS: ModMigrationItemWire[] = [
 function previewDto(target: UpgradeTargetArg, over: Partial<UpgradePreviewWire> = {}): UpgradePreviewWire {
   return {
     id: ID,
-    current: { mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.10" },
-    target,
+    current: { mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
+    target: { ...target, optifine: null },
     isolated: true,
     worlds: ["主世界", "空岛"],
     saves_bytes: 300 * 1_048_576,
@@ -282,9 +288,10 @@ function choose(name: string, option: string) {
   click(radio);
 }
 
-function cloneSwitch(): HTMLElement {
-  const found = dialog().querySelector<HTMLElement>('[role="switch"]');
-  if (found === null) throw new Error("没有「在副本上升级」开关");
+/** 「在副本上升级」或「在副本上安装」的复选框：标签与说明同属这一个复选框。 */
+function cloneCheckbox(): HTMLElement {
+  const found = [...dialog().querySelectorAll<HTMLElement>('[role="checkbox"]')].find((box) => textOf(box).startsWith("在副本上"));
+  if (found === undefined) throw new Error("没有「在副本上升级」或「在副本上安装」复选框");
   return found;
 }
 
@@ -339,7 +346,7 @@ beforeEach(() => {
     fullscreen: false,
   }));
   ipc.overrides.set("list_mods", () => []);
-  ipc.overrides.set("check_updates", () => []);
+  ipc.overrides.set("check_updates", () => ({ checked: [], candidates: [] }));
   ipc.overrides.set("list_instance_content", () => ({ resource_packs: [], shader_packs: [], worlds: [] }));
   ipc.overrides.set("last_crash", () => null);
   ipc.overrides.set("last_launch_log", () => null);
@@ -405,6 +412,33 @@ describe("升级游戏版本：选目标与预检", () => {
     expect(button("升级", dialog()).getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("mods 里的 OptiFine 换了游戏版本时列在未适配里、默认停用，这一行写明要另装适用于目标版本的 OptiFine", async () => {
+    await openPage();
+    await openUpgrade();
+    await previewTo(previewDto(TARGET, { mods: [optifineMod("OptiFine_1.20.1_HD_U_I6.jar", "OptiFine"), optifineMod("of.jar", null), mod("old.jar", "Old Mod", { kind: "unadapted" })] }));
+    expect(groupTitles()).toEqual(["未适配 · 3"]);
+    expect(choiceOf("OptiFine")).toEqual({ options: ["停用", "保留"], checked: "停用" });
+    expect(choiceOf("of.jar")).toEqual({ options: ["停用", "保留"], checked: "停用" });
+    const rowText = (name: string) => {
+      const row = choiceGroup(name).closest("li");
+      if (row === null) throw new Error(`${name} 不在列表行里`);
+      return textOf(row);
+    };
+    expect(rowText("OptiFine")).toContain("请另行安装适用于 1.21.1 的 OptiFine");
+    expect(rowText("OptiFine")).not.toContain("OptiFine_1.20.1_HD_U_I6.jar");
+    expect(rowText("of.jar")).toContain("请另行安装适用于 1.21.1 的 OptiFine");
+    // 别的未适配照旧写已安装的版本号
+    expect(rowText("Old Mod")).toContain("1.0.0");
+    expect(rowText("Old Mod")).not.toContain("OptiFine");
+    click(cloneCheckbox());
+    await elapse();
+    click(button("升级", dialog()));
+    await flush();
+    const upgrade = launcher.state.tasks.find((t) => t.kind === "instance_upgrade");
+    if (upgrade === undefined) throw new Error("没有入队升级任务");
+    expect(upgrade.spec.args).toMatchObject({ disable: ["OptiFine_1.20.1_HD_U_I6.jar", "of.jar", "old.jar"] });
+  });
+
   it("预检失败：写出原因并给重试，重试再发一次预检；失败期间主按钮禁用", async () => {
     await openPage();
     await openUpgrade();
@@ -426,11 +460,13 @@ describe("升级游戏版本：升级方式与禁用原因", () => {
   it("默认在副本上升级：说明原实例不变、给默认的副本名；关掉后说明先备份几个存档再就地升级；资源包说明一直在", async () => {
     await openPage();
     await openUpgrade();
-    expect(cloneSwitch().getAttribute("aria-checked")).toBe("true");
-    expect(textOf(dialog())).toContain("先复制此实例，再升级副本。原实例保持不变。");
+    expect(cloneCheckbox().getAttribute("aria-checked")).toBe("true");
+    // 点底栏的「升级」才生效：是复选框，说明属于它的标签；弹窗里没有开关
+    expect(textOf(cloneCheckbox())).toBe("在副本上升级先复制此实例，再升级副本。原实例保持不变。");
+    expect(dialog().querySelector('[role="switch"]')).toBeNull();
     expect((control("副本名称") as HTMLInputElement).value).toBe("樱花生存 副本");
     expect(textOf(dialog())).toContain("资源包、光影与数据包不随升级更新。");
-    click(cloneSwitch());
+    click(cloneCheckbox());
     await elapse();
     // 预检还没回来：不知道几个存档
     expect(textOf(dialog())).toContain("将先备份每个存档，再就地升级。");
@@ -438,7 +474,7 @@ describe("升级游戏版本：升级方式与禁用原因", () => {
     await previewTo();
     expect(textOf(dialog())).toContain(`将先备份 2 个存档（约 ${formatBytes(300 * 1_048_576)}），再就地升级。`);
     expect(textOf(dialog())).toContain("资源包、光影与数据包不随升级更新。");
-    click(cloneSwitch());
+    click(cloneCheckbox());
     await elapse();
     expect(textOf(dialog())).not.toContain("再就地升级");
     expect((control("副本名称") as HTMLInputElement).value).toBe("樱花生存 副本");
@@ -450,10 +486,10 @@ describe("升级游戏版本：升级方式与禁用原因", () => {
     expect(await reasonOf(button("升级", dialog()))).toBe("请选择游戏版本");
     await previewTo(previewDto(TARGET, { blockers: [{ kind: "has_dependents", dependents: ["樱花生存 光影版"] }] }));
     expect(button("升级", dialog()).getAttribute("aria-disabled")).toBeNull();
-    click(cloneSwitch());
+    click(cloneCheckbox());
     expect(await reasonOf(button("升级", dialog()))).toBe("实例「樱花生存 光影版」依赖此实例，无法升级");
     expect(textOf(dialog())).toContain("当前无法升级");
-    click(cloneSwitch());
+    click(cloneCheckbox());
     await elapse();
     expect(textOf(dialog())).not.toContain("当前无法升级");
     typeInto(control("副本名称") as HTMLInputElement, "创造");
@@ -466,7 +502,7 @@ describe("升级游戏版本：升级方式与禁用原因", () => {
     await openUpgrade();
     await previewTo(previewDto(TARGET, { clone: { id: ID, bytes: 420 * 1_048_576, files: 1830, available_bytes: 0, isolated: true, blockers: [{ kind: "links", paths: ["mods/link"] }] } }));
     expect(await reasonOf(button("升级", dialog()))).toBe("实例文件夹中有符号链接或目录联接，无法复制");
-    click(cloneSwitch());
+    click(cloneCheckbox());
     expect(button("升级", dialog()).getAttribute("aria-disabled")).toBeNull();
   });
 
@@ -508,7 +544,7 @@ describe("升级游戏版本：提交", () => {
     await openPage();
     await openUpgrade();
     typeInto(control("副本名称") as HTMLInputElement, "不会用到");
-    click(cloneSwitch());
+    click(cloneCheckbox());
     await previewTo();
     click(button("升级", dialog()));
     await flush();
@@ -545,17 +581,17 @@ describe("升级游戏版本：不隔离的实例", () => {
     await openUpgrade();
     // 加载器默认是当前的原版
     await pick("游戏版本", "1.21.1");
-    await answer(TO_RELEASE, previewDto(TO_RELEASE, { id: SHARED, current: { mc_version: "1.20.1", loader: null, loader_version: null }, isolated: false, worlds: ["家", "空岛"], mods: [], blockers: [{ kind: "not_isolated" }] }));
+    await answer(TO_RELEASE, previewDto(TO_RELEASE, { id: SHARED, current: { mc_version: "1.20.1", loader: null, loader_version: null, optifine: null }, isolated: false, worlds: ["家", "空岛"], mods: [], blockers: [{ kind: "not_isolated" }] }));
   }
 
   it("列出共用的存档、默认全选，不隔离不再挡着；说明不会复制哪些，在副本上升级时说的是副本", async () => {
     await openShared();
     expect(textOf(dialog())).not.toContain("当前无法升级");
     expect(textOf(dialog())).toContain("副本将使用独立的文件夹，不再与其他实例共用存档。请勾选要复制到副本的存档，游戏目录中的原存档保持不变。");
-    expect(textOf(dialog())).toContain("按键设置与服务器列表将一并复制。");
+    expect(textOf(dialog())).toContain("游戏设置（键位、视距等）、服务器列表与 OptiFine 设置将一并复制。");
     expect(textOf(dialog())).toContain("共用文件夹里的 Mod、资源包、光影与 config 不会复制。");
     expect(button("升级", dialog()).getAttribute("aria-disabled")).toBeNull();
-    click(cloneSwitch());
+    click(cloneCheckbox());
     await elapse();
     expect(textOf(dialog())).toContain("升级后，此实例将使用独立的文件夹，不再与其他实例共用存档。请勾选要复制到此实例的存档，游戏目录中的原存档保持不变。");
     // 转隔离时不备份存档
@@ -576,7 +612,7 @@ describe("升级游戏版本：不隔离的实例", () => {
 
   it("就地升级：只入队升级，带上勾选的存档、不另做备份", async () => {
     await openShared();
-    click(cloneSwitch());
+    click(cloneCheckbox());
     await elapse();
     click(button("升级", dialog()));
     await flush();
@@ -629,7 +665,7 @@ describe("升级游戏版本：从崩溃页更新加载器", () => {
     expect(textOf(control("游戏版本"))).toContain("1.20.1（当前）");
     expect(textOf(control("加载器"))).toContain("Fabric");
     expect(textOf(control("加载器版本"))).toContain("0.16.14（推荐）");
-    expect(cloneSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(cloneCheckbox().getAttribute("aria-checked")).toBe("false");
 
     await answer(SAME_GAME, previewDto(SAME_GAME, { mods: [mod("fabric-api.jar", "Fabric API", { kind: "keep" })] }));
     expect(textOf(dialog())).toContain("将先备份 2 个存档");
@@ -646,7 +682,7 @@ describe("升级游戏版本：从崩溃页更新加载器", () => {
   it("改成在副本上升级：此实例没有变，崩溃页那一行不变完成态", async () => {
     await openFromCrash();
     await answer(SAME_GAME, previewDto(SAME_GAME, { mods: [] }));
-    click(cloneSwitch());
+    click(cloneCheckbox());
     click(button("升级", dialog()));
     await flush();
     const upgrade = launcher.state.tasks.find((t) => t.kind === "instance_upgrade");
@@ -656,6 +692,25 @@ describe("升级游戏版本：从崩溃页更新加载器", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(button("更新加载器")).toBeDefined();
     expect(textOf(document.body)).not.toContain("升级完成后下次启动生效");
+  });
+
+  it("Forge 加 OptiFine 的实例：「更新加载器」与头图菜单的「升级游戏版本」一样直接禁用并说明原因，不发预检", async () => {
+    instances[0] = instanceDto(ID, { mc_version: "1.20.1", loaders: [{ kind: "forge", version: "47.0.1" }, { kind: "optifine", version: "1.20.1_HD_U_I6" }], isolated: true });
+    const [clue] = REPORT.diagnoses;
+    ipc.overrides.set("last_crash", () => ({
+      ...REPORT,
+      diagnoses: [{ ...clue, detail: "create", matched: "\tMod ID: 'forge', Requested by: 'create', Expected range: '[47.1.3,)', Actual version: '47.0.1'" }],
+    }));
+    ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID }));
+    await openPage();
+    act(() => nav.go({ page: "instance", id: ID, tab: "crash" }));
+    await flush();
+    const update = button("更新加载器");
+    expect(await reasonOf(update)).toBe("已安装 OptiFine，升级只支持 Fabric、Quilt、Forge 与 NeoForge");
+    click(update);
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(callsOf(ipc, "preview_instance_upgrade")).toEqual([]);
   });
 });
 
@@ -680,14 +735,14 @@ describe("原版实例安装加载器", () => {
     expect(await reasonOf(button("安装", dialog()))).toBe("请选择加载器");
     await pick("加载器", "Fabric");
     expect(textOf(control("加载器版本"))).toContain("0.16.14（推荐）");
-    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, isolated: false, mods: [], blockers: [{ kind: "not_isolated" }] }));
-    expect(textOf(dialog())).toContain("按键设置与服务器列表将一并复制。");
+    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, isolated: false, mods: [], blockers: [{ kind: "not_isolated" }] }));
+    expect(textOf(dialog())).toContain("游戏设置（键位、视距等）、服务器列表与 OptiFine 设置将一并复制。");
     expect(textOf(dialog())).toContain("共用文件夹里的 Mod、资源包、光影与 config 不会复制。");
     // 改成在副本上安装时，转隔离的是副本
-    click(cloneSwitch());
+    click(cloneCheckbox());
     await elapse();
     expect(textOf(dialog())).toContain("副本将使用独立的文件夹，不再与其他实例共用存档。");
-    click(cloneSwitch());
+    click(cloneCheckbox());
     await elapse();
     expect(textOf(dialog())).toContain("安装加载器后，此实例将使用独立的文件夹");
     click(button("选择 空岛", dialog()));
@@ -709,7 +764,7 @@ describe("原版实例安装加载器", () => {
     await flush();
     await elapse();
     await pick("加载器", "Fabric");
-    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [], blockers: [{ kind: "has_dependents", dependents: ["甲"] }] }));
+    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, mods: [], blockers: [{ kind: "has_dependents", dependents: ["甲"] }] }));
     expect(textOf(dialog())).toContain("实例「甲」依赖此实例，无法安装加载器");
     expect(await reasonOf(button("安装", dialog()))).toBe("实例「甲」依赖此实例，无法安装加载器");
   });
@@ -722,11 +777,12 @@ describe("原版实例安装加载器", () => {
     click(button("安装加载器"));
     await flush();
     await elapse();
-    expect(cloneSwitch().getAttribute("aria-checked")).toBe("false");
-    expect(textOf(dialog())).toContain("先复制此实例，再为副本安装加载器。原实例保持不变。");
+    expect(cloneCheckbox().getAttribute("aria-checked")).toBe("false");
+    expect(textOf(cloneCheckbox())).toBe("在副本上安装先复制此实例，再为副本安装加载器。原实例保持不变。");
+    expect(dialog().querySelector('[role="switch"]')).toBeNull();
     await pick("加载器", "Fabric");
-    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [], blockers: [{ kind: "has_dependents", dependents: ["甲"] }] }));
-    click(cloneSwitch());
+    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, mods: [], blockers: [{ kind: "has_dependents", dependents: ["甲"] }] }));
+    click(cloneCheckbox());
     await elapse();
     expect(textOf(dialog())).not.toContain("当前无法安装加载器");
     expect((control("副本名称") as HTMLInputElement).value).toBe("原版 副本");
@@ -754,12 +810,38 @@ describe("原版实例安装加载器", () => {
     await flush();
     await elapse();
     await pick("加载器", "Fabric");
-    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [] }));
+    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, mods: [] }));
     click(button("安装", dialog()));
     await flush();
     await elapse();
     expect(launcher.state.tasks.map((t) => [t.title, t.detail])).toEqual([["为「原版」安装 Fabric", "1.21.1 · Fabric 0.16.14"]]);
     expect(textOf(document.body)).toContain("安装加载器中 0%");
     expect(textOf(document.body)).not.toContain("升级中");
+  });
+
+  it("单独装着 OptiFine 的实例：概览与 Mod 页的说明换成已安装 OptiFine，安装加载器与升级游戏版本的入口直接禁用，不发预检", async () => {
+    const OPTIFINE = "光影";
+    instances.push(instanceDto(OPTIFINE, { mc_version: "1.21.1", loaders: [{ kind: "optifine", version: "1.21.1_HD_U_J1" }], isolated: true }));
+    await openPage();
+    act(() => nav.go({ page: "instance", id: OPTIFINE, tab: "overview" }));
+    await flush();
+    expect(textOf(document.body)).toContain("此实例已安装 OptiFine，无法再安装其他加载器。如需安装 Sodium、JEI 等 Mod，请新建带加载器的实例。");
+    expect(textOf(document.body)).not.toContain("原版实例不加载 Mod");
+    expect(await reasonOf(button("安装加载器"))).toBe("已安装 OptiFine，无法再安装其他加载器");
+    click(button("更多操作"));
+    const item = menuItem(MENU_LABEL);
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(item)).toBe("已安装 OptiFine，升级只支持 Fabric、Quilt、Forge 与 NeoForge");
+    act(() => nav.go({ page: "instance", id: OPTIFINE, tab: "mods" }));
+    await flush();
+    expect(textOf(document.body)).toContain("此实例无法安装加载器");
+    expect(textOf(document.body)).toContain("「光影」已安装 OptiFine，无法再安装其他加载器。如需使用 Mod，请新建带加载器的实例。");
+    expect(textOf(document.body)).not.toContain("未安装加载器");
+    const add = button("安装加载器");
+    expect(await reasonOf(add)).toBe("已安装 OptiFine，无法再安装其他加载器");
+    click(add);
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(callsOf(ipc, "preview_instance_upgrade")).toEqual([]);
   });
 });

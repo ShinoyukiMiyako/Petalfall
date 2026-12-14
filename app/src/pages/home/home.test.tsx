@@ -261,6 +261,70 @@ describe("主页：问候与继续游玩", () => {
     expect(text()).toContain("3 天连续游玩");
   });
 
+  it("下载行：暂停着的单列，不算下载中；开始了的全都暂停着时总进度条换成 warn", async () => {
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    await mount();
+    await act(async () => {
+      await launcher.actions.repairInstance("创造");
+      await launcher.actions.repairInstance("红石");
+      await settle();
+    });
+    const [first, second] = launcher.state.tasks;
+    const bar = () => buttonByLabel("下载总进度");
+    expect(text()).toContain("2 个下载中");
+    expect(bar().dataset.tone).toBe("info");
+
+    await act(async () => {
+      await launcher.actions.pauseTask(first.id);
+      await settle();
+    });
+    expect(text()).toContain("1 个下载中，1 个已暂停");
+    expect(bar().dataset.tone).toBe("info");
+
+    await act(async () => {
+      await launcher.actions.pauseTask(second.id);
+      await settle();
+    });
+    expect(text()).toContain("2 个下载已暂停");
+    expect(text()).not.toContain("个下载中");
+    expect(bar().dataset.tone).toBe("warn");
+  });
+
+  it("下载行：只有存档备份这类本地任务在跑时说任务进行中，不说成下载", async () => {
+    ipc.overrides.set("backup_world", () => new Promise(() => undefined));
+    await mount();
+    await act(async () => {
+      await launcher.actions.backupWorld("生存", "New World", "海岛据点");
+      await settle();
+    });
+    expect(launcher.state.tasks.map((t) => t.status)).toEqual(["running"]);
+    expect(text()).toContain("1 个任务进行中");
+    expect(text()).not.toContain("个下载中");
+  });
+
+  it("下载行：开始了的全都暂停着、另有任务在排队时，排队的单列，不算进下载中", async () => {
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    ipc.overrides.set("backup_world", () => new Promise(() => undefined));
+    await mount();
+    // 补全占着「生存」，同一实例上的备份只能排队
+    await act(async () => {
+      await launcher.actions.repairInstance("生存");
+      await launcher.actions.backupWorld("生存", "New World", "海岛据点");
+      await settle();
+    });
+    const [repair] = launcher.state.tasks;
+    expect(launcher.state.tasks.map((t) => t.status)).toEqual(["running", "queued"]);
+    expect(text()).toContain("1 个下载中，1 个排队");
+
+    await act(async () => {
+      await launcher.actions.pauseTask(repair.id);
+      await settle();
+    });
+    expect(text()).toContain("1 个下载已暂停，1 个排队");
+    expect(text()).not.toContain("个下载中");
+    expect(buttonByLabel("下载总进度").dataset.tone).toBe("warn");
+  });
+
   it("大卡显示当前实例的名称、版本、加载器、Mod 数、累计时长与最近玩的存档", async () => {
     await mount();
     expect(document.querySelector("h2")?.textContent).toBe("生存");
@@ -732,6 +796,10 @@ describe("主页：最近游玩", () => {
       ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), AVATAR_LINE.rollingBack],
       ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.updating],
       ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.rollingBack],
+      ["中断的改用配置回到中断前：写恢复配置，不写回滚", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "adopt", pendingFrom: "6.4.1", pendingTo: "6.4.1" }), AVATAR_LINE.restoringConfig],
+      ["继续完成中断的回滚：写回滚", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "rollback", pendingFrom: "6.5.0", pendingTo: "6.4.1" }), AVATAR_LINE.rollingBack],
+      ["中断的回滚回到中断前：写更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "rollback", pendingFrom: "6.5.0", pendingTo: "6.4.1" }), AVATAR_LINE.updating],
+      ["不知道中断的是哪种操作：不分方向", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "unknown", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.processing],
       ["补全", "repair_instance", () => launcher.actions.repairInstance("创造"), AVATAR_LINE.installing],
     ];
 
@@ -1965,7 +2033,7 @@ describe("主页：固定服务器的「加入」", () => {
     });
     const tipId = join.getAttribute("aria-describedby");
     if (tipId === null) throw new Error("「加入」悬停后没有关联提示气泡");
-    expect(document.getElementById(tipId)?.textContent).toBe("「创造」正在备份或恢复存档，完成后才能加入");
+    expect(document.getElementById(tipId)?.textContent).toBe("「创造」正在处理存档，完成后才能加入");
     click(join);
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
@@ -2165,6 +2233,19 @@ describe("主页：固定服务器的「加入」", () => {
     expect(panel.querySelector('[role="checkbox"]')).toBeNull();
     expect(radios(panel)).toHaveLength(0);
     expect([...panel.querySelectorAll("button")].some((b) => b.textContent === "加入服务器")).toBe(false);
+  });
+
+  it("为建快捷方式选实例、一个能用的实例都没有：空状态说快捷方式，不说加入，也不给建快捷方式的主按钮", async () => {
+    instances = instances.map((i) => ({ ...i, quick_play: { singleplayer: false, multiplayer: false } }));
+    await mount();
+    await openMenu(buttonByLabel("晨星 的更多操作"));
+    click(menuItem("创建桌面快捷方式"));
+    await flush();
+    const panel = shortcutPicker();
+    if (panel === null) throw new Error("没有弹出实例选择");
+    expect(panel.textContent).toBe("暂无可供快捷方式使用的实例请新建 1.6 及以上版本的实例后创建快捷方式。");
+    expect([...panel.querySelectorAll("button")].some((b) => b.textContent === "创建快捷方式")).toBe(false);
+    expect(callsOf(ipc, "create_desktop_shortcut")).toHaveLength(0);
   });
 });
 

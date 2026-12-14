@@ -34,6 +34,11 @@
   color: var(--sk-text-2);
 }
 
+/* 「在副本上升级 / 安装」：命中区只到文字为止，不铺满整行；说明在标签下面一行 */
+.copyFirst {
+  align-self: flex-start;
+}
+
 /* 预检结果：拦截项与逐个 Mod 的结论 */
 .preview {
   display: flex;

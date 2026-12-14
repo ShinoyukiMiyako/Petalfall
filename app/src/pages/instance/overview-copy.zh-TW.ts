@@ -35,6 +35,8 @@ export const HERO_COPY = {
   installing: (pct) => `安裝中 ${pct}`,
   updating: (pct) => `更新中 ${pct}`,
   rollingBack: (pct) => `回復中 ${pct}`,
+  restoringConfig: (pct) => `還原設定檔中 ${pct}`,
+  processing: (pct) => `處理中 ${pct}`,
   paused: (pct) => `已暫停 ${pct}`,
   installingQueued: "等待安裝",
   backingUp: "正在處理存檔…",
@@ -97,7 +99,7 @@ export const LOCK_REASON = {
     cloning: "正在複製此實例，完成後才能匯出",
     broken: "實例檔案不完整，修復後才能匯出",
     savesInGame: "遊戲執行時隨時會寫入存檔，遊戲結束後才能打包存檔",
-    savesBackingUp: "正在備份或還原存檔，完成後才能打包存檔",
+    savesBackingUp: "正在處理存檔，完成後才能打包存檔",
   },
   move: {
     placeholder: "新建立的實例尚未安裝完成，完成後才能移動",
@@ -270,7 +272,7 @@ export const OVERVIEW_COPY = {
     legacy: "1.20 之前的版本無法直接進入存檔",
     moving: "實例正在移動到其他遊戲目錄，完成後才能啟動",
     cloning: "正在複製此實例，完成後才能啟動",
-    backingUp: "正在備份或還原存檔，完成後才能啟動",
+    backingUp: "正在處理存檔，完成後才能啟動",
     launching: "正在啟動此實例",
     running: "遊戲正在執行",
   },
@@ -311,6 +313,7 @@ export const OVERVIEW_COPY = {
   modsCount: (total) => `共 ${total} 個`,
   manage: "管理",
   vanillaPeek: "原版實例不載入模組。如需安裝 Sodium、JEI 等模組，請為此實例安裝載入器。",
+  externalPeek: (loader) => `此實例已安裝 ${loader}，無法再安裝其他載入器。如需安裝 Sodium、JEI 等模組，請建立帶有載入器的實例。`,
   newInstance: "建立實例",
   noModsPeek: "尚未安裝任何模組。",
   findMods: "前往探索頁尋找模組",
@@ -345,7 +348,7 @@ export const WORLD_BLOCKER_LABEL = {
   moving: "移動到其他遊戲目錄",
   cloning: "複製",
   upgrading: "升級遊戲版本",
-  backing_up: "備份或還原存檔",
+  backing_up: "處理存檔",
   exporting: "匯出整合包",
 } satisfies Copy<typeof zh.WORLD_BLOCKER_LABEL>;
 
@@ -359,7 +362,7 @@ export const WORLD_BACKUP_COPY = {
   runningBackupNoAuto: "遊戲結束後才能備份",
   runningRestore: "遊戲結束後才能還原",
   blocked: (instance, activity) => `「${instance}」正在${activity}，完成後請重試`,
-  worldBusy: "正在備份或還原此存檔",
+  worldBusy: "正在處理此存檔",
 
   exportDialogTitle: (world) => `匯出「${world}」`,
   exportFilter: "存檔壓縮檔（*.zip）",

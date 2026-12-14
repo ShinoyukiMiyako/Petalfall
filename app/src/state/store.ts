@@ -42,7 +42,7 @@ import { PLUGIN_COPY } from "../copy/plugins";
 import { SHORTCUT_COPY } from "../copy/shortcut";
 import { SIGNED_NOTICE_COPY } from "../copy/signed-notices";
 import { STATE_ERROR_COPY } from "../copy/state-errors";
-import { formatDate } from "../domain/format";
+import { formatDate, javaVersionText } from "../domain/format";
 import {
   accountFromDto,
   accountKindFromDto,
@@ -148,7 +148,7 @@ import { SIGNED_STATUS_RESOURCE, signedStatusKey } from "./queries/pack-signed-c
 import { invalidatePluginOverview, PLUGIN_PANEL_RESOURCE } from "./queries/plugins";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
-import { activeSession, gameDirectoryBusy, launchAdmission, sessionById, sessionOf } from "./selectors";
+import { activeSession, gameDirInUse, launchAdmission, sessionById, sessionOf } from "./selectors";
 import {
   appendSessionLogs,
   applyPhase,
@@ -182,6 +182,7 @@ import {
   dropSuperseded,
   exportDestination,
   findDuplicate,
+  finishModpackOp,
   followMove,
   GAME_DIR_FREE_COMMANDS,
   IMPORT_WORLDS_COMMAND,
@@ -223,6 +224,7 @@ import {
   type CompositeProgress,
   WORLD_TASK_COMMANDS,
   type DownloadSnapshot,
+  type ModpackTaskOp,
   type TaskDraft,
 } from "./tasks";
 import {
@@ -440,7 +442,10 @@ export interface ModpackFinishSpec {
   instanceId: string;
   packName: string;
   mode: FinishMode;
-  /** 中断的是哪种操作（整合包状态 pending 的 kind）：继续完成改用配置的那次时，任务行与完成通知按改用配置说。 */
+  /**
+   * 中断的是哪种操作（整合包状态 pending 的 kind）：进度与完成通知按它定方向（见 tasks 的 finishModpackOp），继续完成改用配置的那次时，
+   * 任务行与完成通知按改用配置说。
+   */
   pendingKind: modpackSyncIpc.PendingApplyDto["kind"];
   /** 中断的那次操作从哪版到哪版（整合包状态 pending 的 from、to 的版本号），不知道为 null；任务详情按 mode 定方向。 */
   pendingFrom: string | null;
@@ -466,6 +471,12 @@ export type AuthlibLoginOutcome =
   | { status: "logged_in"; account: Account }
   | { status: "select_profile"; pendingId: string; serverName: string; profiles: AuthlibProfile[] };
 
+/**
+ * 整合包任务做的是哪件事，决定完成通知的说法：界面上的几种（见 tasks 的 modpackTaskOp）之外，改用配置另记 adopt。adopt_revert 是
+ * 回到一次中断的改用配置之前，resolve 是不知道中断的是哪种操作时的收尾。
+ */
+type ModpackSyncOp = ModpackTaskOp | "adopt";
+
 /** 入队时记下的、完成落地要用的上下文。任务日志不保存它：重启后恢复的任务按命令参数推出能推出的部分。 */
 type TaskMeta =
   | {
@@ -474,6 +485,8 @@ type TaskMeta =
       mcVersion: string;
       loader: LoaderKind;
       loaderVersion: string | null;
+      /** 一起安装的 OptiFine 版本号（`HD_U_I6` 这样的写法），没装为 null；重启后恢复的新建任务从参数里的 optifine 读回。 */
+      optifine: string | null;
       cover: string | null;
       /**
        * 入队时侧栏还有空位：安装期间占位项就显示在侧栏末尾（带安装进度）。实例目录装好之前后端不认这个 id，
@@ -534,13 +547,14 @@ type TaskMeta =
   | { type: "move"; instanceId: string }
   /**
    * 整合包的就地更新、回滚、中断后的收尾与改用整合包的配置。与导入同属 modpack 类别，但不是新建：不生占位实例，实例页也不换成
-   * 安装视图。op 由命令与参数推出（见 tasks 的 modpackTaskOp，改用配置另记 adopt），决定完成通知的说法。
+   * 安装视图。op 由命令与参数推出（见 tasks 的 modpackTaskOp，改用配置另记 adopt，回到一次中断的改用配置之前记 adopt_revert），
+   * 决定完成通知的说法。
    * launchAfter：启动前自动对齐或回滚触发的任务，落地后以本地模式再核对一次并带着同一份直达目标启动。
    */
   | {
       type: "modpack_update";
       instanceId: string;
-      op: "update" | "rollback" | "adopt";
+      op: ModpackSyncOp;
       launchAfter?: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean };
     }
   /** 复制实例：instanceId 是源实例，newName 是新实例的名字。 */
@@ -1187,6 +1201,8 @@ function metaFromSpec(task: Task): TaskMeta | null {
         mcVersion: strArg(args, "id", command),
         loader: loaderOfArg(nullableStrArg(args, "loader", command)),
         loaderVersion: nullableStrArg(args, "loaderVersion", command),
+        // 不装 OptiFine 时入队不写这个键
+        optifine: "optifine" in args ? nullableStrArg(args, "optifine", command) : null,
         cover: null,
         // 重启后恢复的新建任务不知道当时侧栏的余量：按「有空位就固定」处理
         autoPin: true,
@@ -1252,6 +1268,10 @@ function metaFromSpec(task: Task): TaskMeta | null {
     case FINISH_MODPACK_UPDATE_COMMAND: {
       const op = modpackTaskOp(task);
       if (op === null) throw new Error(`任务 ${command} 推不出整合包操作的方向`);
+      // 收尾的参数记着中断的是哪种操作：改用配置的收尾按改用配置说。较早写入任务日志的记录没有这一项，按方向说
+      if (command === FINISH_MODPACK_UPDATE_COMMAND && pendingKindArg(args, command) === "adopt") {
+        return { type: "modpack_update", instanceId: strArg(args, "id", command), op: op === "update" ? "adopt" : "adopt_revert" };
+      }
       return { type: "modpack_update", instanceId: strArg(args, "id", command), op };
     }
     case ADOPT_MODPACK_FILES_COMMAND:
@@ -1277,6 +1297,15 @@ function metaFromSpec(task: Task): TaskMeta | null {
     default:
       return null;
   }
+}
+
+/** 收尾任务参数里中断的操作种类。较早写入任务日志的记录没有这个键，为 null。 */
+function pendingKindArg(args: Record<string, unknown>, command: string): modpackSyncIpc.PendingApplyDto["kind"] | null {
+  if (!("pendingKind" in args)) return null;
+  const kind = args.pendingKind;
+  const known: readonly unknown[] = modpackSyncIpc.PENDING_KINDS;
+  if (!known.includes(kind)) throw new Error(`任务 ${command} 的 pendingKind 不认识：${JSON.stringify(kind)}`);
+  return kind as modpackSyncIpc.PendingApplyDto["kind"];
 }
 
 interface ModItem {
@@ -1680,12 +1709,25 @@ type CreationMeta = Extract<TaskMeta, { type: "create" | "modpack" }>;
 /**
  * install 标记里记下的这次要装的内容，换成实例摘要的说法。别的种类的标记、没有标记或标记里没记安装内容时为 null；标记里的加载器
  * 这一版认不出时（降级后读到新版写下的标记）也为 null，由调用方用扫到的内容，不把类型之外的键带进实例摘要。
+ * 单独安装的 OptiFine 同样取标记里的：重装它期间盘上是补丁前的原版 JSON，扫不出它。版本号拼成扫描到的那种写法（`1.20.1_HD_U_I6`），
+ * 装好重扫后标签不变样。与 Forge 一起安装的不给：它放进 mods，不在版本 JSON 里，装好后扫不出这个标签，安装期间也不该有。
  */
-function markedInstall(inst: InstanceSummary): { mcVersion: string; loader: LoaderKind; loaderVersion: string | null } | null {
+function markedInstall(inst: InstanceSummary): (Pick<InstanceSummary, "loader" | "loaderVersion" | "extraLoaders"> & { mcVersion: string }) | null {
   if (inst.incomplete === null || inst.incomplete.kind !== "install" || inst.incomplete.spec === null) return null;
   const spec = inst.incomplete.spec;
   if (!isKnownLoaderKey(spec.loader)) return null;
-  return { mcVersion: spec.mcVersion, loader: spec.loader === null ? "vanilla" : spec.loader, loaderVersion: spec.loaderVersion };
+  const loader = spec.loader === null ? "vanilla" : spec.loader;
+  return { mcVersion: spec.mcVersion, loader, loaderVersion: spec.loaderVersion, extraLoaders: standaloneOptifine(spec.mcVersion, loader, spec.optifine) };
+}
+
+/** 安装期间按这次要装的内容给的 OptiFine 标签：只给单独安装的（加载器为原版），写法见 markedInstall。 */
+function standaloneOptifine(mcVersion: string, loader: LoaderKind, optifine: string | null): InstanceSummary["extraLoaders"] {
+  return optifine === null || loader !== "vanilla" ? [] : [{ kind: "optifine", version: `${mcVersion}_${optifine}` }];
+}
+
+/** 新建或导入的入队上下文推出的 OptiFine 标签：导入整合包不单独安装 OptiFine，没有。 */
+function creationExtraLoaders(creation: CreationMeta): InstanceSummary["extraLoaders"] {
+  return creation.type === "create" ? standaloneOptifine(creation.mcVersion, creation.loader, creation.optifine) : [];
 }
 
 /**
@@ -1702,10 +1744,12 @@ function scannedOptifine(inst: Pick<InstanceSummary, "extraLoaders">): string | 
 /**
  * creation：正在新建或导入这个实例的任务的入队上下文。装到一半被重扫扫到的目录里，版本 JSON 说的不是这个实例装好后的样子：
  * 新建时还没写，扫出来既没有版本也没有加载器；装 Forge、NeoForge 期间盘上是只合并了原版的那份（给安装器的处理器读的），
- * 扫出来是原版。新建安装中一律沿用入队时的内容，与占位项说的一致，不写成「原版 · 版本未知」，也不在装到半路时变成原版。
+ * 扫出来是原版。新建安装中一律沿用入队时的内容（连同单独安装的 OptiFine 标签），与占位项说的一致，不写成「原版 · 版本未知」，
+ * 也不在装到半路时变成原版。
  * 导入整合包不经换原版 JSON 那一步，版本 JSON 在下载 Mod 之前就写成了真实内容，入队上下文反而不一定准（重启后恢复的导入不知道
  * 版本与加载器，发现页没读到清单摘要时不知道加载器版本），所以只在扫描项还没有版本时沿用。
- * 补全里照记录重装、重新安装加载器没有入队上下文，沿用未完成标记里记下的这次要装的内容；标记里的加载器认不出时保持扫到的。
+ * 补全里照记录重装、重新安装加载器没有入队上下文，沿用未完成标记里记下的这次要装的内容（连同单独安装的 OptiFine 标签）；标记里的加载器
+ * 认不出时保持扫到的。
  *
  * 没有任务在跑（以及别的 effect）时，版本与加载器一律是扫到的，即便带着 install 标记、盘上是装到一半留下的原版 JSON 也不按标记显示。
  * 实例页与设置页的 Mod 列表、拖放、启停、删除、检查更新、重新安装加载器等入口按这里的 loader 是不是原版放开，后端的 Mod 命令却按
@@ -1718,7 +1762,7 @@ function applyTaskEffect(base: InstanceSummary, pinned: boolean, effect: TaskEff
     const marked = markedInstall(base);
     const facts =
       creation !== null && (creation.type === "create" || base.mcVersion === null)
-        ? { mcVersion: creation.mcVersion, loader: creation.loader, loaderVersion: creation.loaderVersion }
+        ? { mcVersion: creation.mcVersion, loader: creation.loader, loaderVersion: creation.loaderVersion, extraLoaders: creationExtraLoaders(creation) }
         : marked !== null
           ? marked
           : {};
@@ -1750,7 +1794,7 @@ function placeholderOf(meta: Extract<TaskMeta, { type: "create" | "modpack" }>, 
     mcVersion: meta.mcVersion,
     loader: meta.loader,
     loaderVersion: meta.loaderVersion,
-    extraLoaders: [],
+    extraLoaders: creationExtraLoaders(meta),
     releaseType: null,
     javaMajor: null,
     quickPlay: null,
@@ -2507,9 +2551,14 @@ export class LauncherStore {
    * 它的 key 按工程而不是按实例划分，装上的前置也会改变别的工程的判定，所以整个 match 前缀一起失效。
    * 「已安装到 n 个实例」一次读全部实例的已装来源，同样整个前缀失效。自动内存按启用的 Mod 估算，内存建议跟着失效。
    * 整合包状态里记着整合包带来的 Mod 有没有被单独改过（Mod 页据此标注），也要重读。
+   * 不隔离的实例共用同一个 mods 目录，别的不隔离实例的这几份同样过时。换游戏目录之后才落地的任务，实例不在当前列表里，
+   * 只失效它自己的。
    */
   private modsChanged(instanceId: string): void {
-    for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE, SIGNED_STATUS_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
+    const listed = this.getState().instances.some((i) => i.id === instanceId);
+    for (const id of listed ? this.sharingPackFolders(instanceId) : [instanceId]) {
+      for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE, SIGNED_STATUS_RESOURCE]) invalidateResources(`${prefix}:${id}`);
+    }
     invalidateResources("match");
     invalidateResources("installed-sources");
   }
@@ -2862,7 +2911,7 @@ export class LauncherStore {
    */
   private enqueueModpackSync(
     draft: Omit<TaskDraft, "id" | "gameDir">,
-    op: "update" | "rollback" | "adopt",
+    op: ModpackSyncOp,
     launchAfter?: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean },
   ): Task | null {
     const instanceId = draft.instanceId;
@@ -3082,7 +3131,7 @@ export class LauncherStore {
    * 还会给它反查身份写卷宗；那边没有可更新的，组合任务就零项做完，原任务被误记为完成。
    */
   private async pendingUpdates(versionId: string, gameDir: string, items: UpdateItem[]): Promise<UpdateItem[]> {
-    const candidates = await modsIpc.checkUpdates(versionId, gameDir);
+    const { candidates } = await modsIpc.checkUpdates(versionId, gameDir);
     return items.flatMap((item) => {
       const current = candidates.find((c) => c.latest.platform === item.platform && c.latest.project_id === item.projectId);
       if (current === undefined || current.current_version_id === item.modVersionId) return [];
@@ -3653,7 +3702,7 @@ export class LauncherStore {
       }
       case "java": {
         const runtime = result as InstalledRuntimeDto;
-        this.set((raw) => ({ tasks: raw.tasks.map((t) => (t.id === task.id ? { ...t, detail: TASK_TEXT.javaDetail(runtime.version.raw) } : t)) }));
+        this.set((raw) => ({ tasks: raw.tasks.map((t) => (t.id === task.id ? { ...t, detail: TASK_TEXT.javaDetail(javaVersionText(runtime.version)) } : t)) }));
         this.scheduleJournal();
         invalidateResources("java");
         // 装进的是已有的托管目录时，那一份换成了清单上的版本
@@ -3926,7 +3975,13 @@ export class LauncherStore {
       if (outcome.unlinked.length === 0) return;
     }
     const version = packVersion(outcome.version.version_number);
-    const copy = meta.op === "update" ? TASK_TOAST.modpackUpdated(id, version) : meta.op === "adopt" ? TASK_TOAST.modpackAdopted(id, version) : TASK_TOAST.modpackRolledBack(id, version);
+    const copy = {
+      update: () => TASK_TOAST.modpackUpdated(id, version),
+      rollback: () => TASK_TOAST.modpackRolledBack(id, version),
+      adopt: () => TASK_TOAST.modpackAdopted(id, version),
+      adopt_revert: () => TASK_TOAST.modpackAdoptReverted(id),
+      resolve: () => TASK_TOAST.modpackResolved(id, version),
+    }[meta.op]();
     const body = outcome.unlinked.length === 0 ? copy.body : TASK_TOAST.modpackBodyWithUnlinked(copy.body, MODPACK_SYNC_COPY.unlinkedToast(outcome.unlinked.length));
     const action: ToastAction | undefined = elsewhere === null ? { label: TASK_TOAST.viewAction, to: { page: "instance", id, tab: "overview", open: "modpack-history" } } : undefined;
     this.pushToast("success", copy.title, body, action);
@@ -3962,11 +4017,11 @@ export class LauncherStore {
   }
 
   /**
-   * 移动完成通知上的「切换过去」。通知里已经说清楚实例在那边，点它就是要切，不再弹页面上那一步确认；游戏或任务在进行时
-   * 照页面上的规矩不切，原因经通知动作的统一错误处理报出来。
+   * 移动完成通知上的「切换过去」。通知里已经说清楚实例在那边，点它就是要切，不再弹页面上那一步确认；有游戏或读写游戏目录的
+   * 任务在进行时照页面上的规矩不切，原因经通知动作的统一错误处理报出来。
    */
   private async switchToMoved(target: string): Promise<void> {
-    if (gameDirectoryBusy(this.getState())) throw new Error(GAME_DIR_SWITCH_COPY.busyReason);
+    if (gameDirInUse(this.getState())) throw new Error(GAME_DIR_SWITCH_COPY.busyReason);
     await this.actions.setGameDirectory(target);
     invalidateResources(GAME_DIRS_RESOURCE);
   }
@@ -4895,7 +4950,7 @@ export class LauncherStore {
               args: { id: spec.mcVersion, loader, loaderVersion: loader === null ? null : spec.loaderVersion, targetName: spec.name, useTemplate, ...starterArgs(starter), ...(optifine === null ? {} : { optifine }) },
             },
           },
-          { type: "create", name: spec.name, mcVersion: spec.mcVersion, loader: spec.loader, loaderVersion: spec.loaderVersion, cover: spec.cover, autoPin, starter },
+          { type: "create", name: spec.name, mcVersion: spec.mcVersion, loader: spec.loader, loaderVersion: spec.loaderVersion, optifine, cover: spec.cover, autoPin, starter },
           spec.name,
         );
         // 新实例即成为当前实例：主页「继续游玩」显示它的安装进度
@@ -5186,19 +5241,21 @@ export class LauncherStore {
         if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         const pack = thirdPartyPlain(spec.packName, "project_name");
         const complete = spec.mode === "complete";
-        const taskSpec = { command: FINISH_MODPACK_UPDATE_COMMAND, args: { id, mode: spec.mode } };
-        // 改用配置不换版本：做完的照改用配置说，详情只写一版，不写成两端相同的「a → a」
-        if (complete && spec.pendingKind === "adopt") {
-          const title = TASK_TEXT.modpackAdoptTitle(pack);
-          const detail = TASK_TEXT.modpackAdoptDetail(packVersion(spec.pendingTo), id);
-          store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, "adopt");
+        // 中断的种类一并记进参数（后端不读它）：重启后从任务日志恢复的任务据此认出改用配置，见 metaFromSpec
+        const taskSpec = { command: FINISH_MODPACK_UPDATE_COMMAND, args: { id, mode: spec.mode, pendingKind: spec.pendingKind } };
+        // 改用配置不换版本：做完的照改用配置说，回到中断前的说成回到改用之前，不说成回滚；详情都只写一版，不写成两端相同的「a → a」
+        if (spec.pendingKind === "adopt") {
+          const title = complete ? TASK_TEXT.modpackAdoptTitle(pack) : TASK_TEXT.modpackAdoptRevertTitle(pack);
+          const detail = TASK_TEXT.modpackAdoptDetail(packVersion(complete ? spec.pendingTo : spec.pendingFrom), id);
+          store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, complete ? "adopt" : "adopt_revert");
           return;
         }
         const title = complete ? TASK_TEXT.modpackResumeTitle(pack) : TASK_TEXT.modpackRevertTitle(pack);
         // 继续完成是去往中断时的目标，回到中断前的版本是反过来
         const [from, to] = complete ? [spec.pendingFrom, spec.pendingTo] : [spec.pendingTo, spec.pendingFrom];
         const detail = TASK_TEXT.modpackUpdateDetail(packVersion(from), packVersion(to), id);
-        store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, complete ? "update" : "rollback");
+        // 完成通知与进度同一个说法：中断的是回滚时继续完成算回滚、回到中断前算更新，不知道中断的是哪种时不分方向
+        store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, finishModpackOp(spec.mode, spec.pendingKind));
       },
       async adoptModpackFiles(spec) {
         const id = spec.instanceId;
@@ -5311,7 +5368,7 @@ export class LauncherStore {
         const gone = () => !store.getState().instances.some((i) => i.id === request.version_id);
         // 几个游戏目录里可以有同名实例：先回到快捷方式记下的那个目录再找实例
         if (!sameGameDir(current, request.game_dir)) {
-          if (gameDirectoryBusy(store.getState())) throw new Error(SHORTCUT_COPY.otherDirectoryBusy);
+          if (gameDirInUse(store.getState())) throw new Error(SHORTCUT_COPY.otherDirectoryBusy);
           await store.actions.setGameDirectory(request.game_dir);
           invalidateResources(GAME_DIRS_RESOURCE);
           // 实例已从那个目录删除、改名或移走时切回原来的目录：失效的快捷方式不该换掉玩家当前用的游戏目录
@@ -5375,7 +5432,7 @@ export class LauncherStore {
       },
       async updateMod(instanceId, fileName) {
         store.assertModsEditable(instanceId);
-        const candidate = (await modsIpc.checkUpdates(instanceId)).find((c) => c.file_name === fileName);
+        const candidate = (await modsIpc.checkUpdates(instanceId)).candidates.find((c) => c.file_name === fileName);
         if (candidate === undefined) throw new Error(`${fileName} 没有可用的更新`);
         store.enqueueUpdate(instanceId, candidate);
       },
@@ -5415,7 +5472,7 @@ export class LauncherStore {
         store.assertModsEditable(instanceId);
         let found: readonly modsIpc.UpdateCandidate[];
         if (picked === undefined) {
-          found = await modsIpc.checkUpdates(instanceId);
+          found = (await modsIpc.checkUpdates(instanceId)).candidates;
           if (found.length === 0) {
             store.pushToast("info", TOAST_COPY.allModsLatest);
             return;
@@ -5604,7 +5661,10 @@ export class LauncherStore {
           store.pushToast("warning", title, batchFailureReason(failed));
           return;
         }
-        store.pushToast("info", locked ? TOAST_COPY.modsLocked(targets.length) : TOAST_COPY.modsUnlocked(targets.length));
+        if (locked) {
+          const copy = TOAST_COPY.modsLocked(targets.length);
+          store.pushToast("info", copy.title, copy.body);
+        } else store.pushToast("info", TOAST_COPY.modsUnlocked(targets.length));
       },
       async switchModVersion(instanceId, change) {
         store.assertModsEditable(instanceId);
@@ -6129,8 +6189,8 @@ export class LauncherStore {
    *
    * 详情先取 install 标记里记下的安装内容：后端补全见到 install 标记就照它记下的内容重装，而空闲时的实例摘要是扫到的
    * （可能是装到一半留下的原版，见 applyTaskEffect），照它写会说成原版。标记里的加载器认不出时后端照它装不回去，不取它。
-   * 没有这样的标记时，扫到版本就写扫到的，扫不到再看标记里记下的，都没有时写读不出来。OptiFine 只在照扫到的写时带上：
-   * 标记里记着的 OptiFine 后端没有交给前端。
+   * 没有这样的标记时，扫到版本就写扫到的，扫不到再看标记里记下的，都没有时写读不出来。OptiFine 与版本同源：照标记写时取标记里
+   * 记下的，照扫到的写时取扫到的。
    */
   private enqueueRepair(id: string, launchAfter: boolean, starter: StarterPick[], reinstallLoader: boolean): Task | null {
     const inst = this.instance(id);
@@ -6139,12 +6199,17 @@ export class LauncherStore {
     const mcVersion = inst.mcVersion !== null ? inst.mcVersion : spec === null ? null : spec.mcVersion;
     const detail =
       marked !== null
-        ? TASK_TEXT.repairDetail(marked.mcVersion, marked.loader, marked.loaderVersion, null)
+        ? TASK_TEXT.repairDetail(marked.mcVersion, marked.loader, marked.loaderVersion, spec === null ? null : spec.optifine)
         : mcVersion === null
           ? TASK_TEXT.repairDetailUnknown
           : inst.mcVersion !== null
             ? TASK_TEXT.repairDetail(mcVersion, inst.loader, inst.loaderVersion, scannedOptifine(inst))
-            : TASK_TEXT.repairDetail(mcVersion, loaderOfArg(spec === null ? null : spec.loader), spec === null ? null : spec.loaderVersion, null);
+            : TASK_TEXT.repairDetail(
+                mcVersion,
+                loaderOfArg(spec === null ? null : spec.loader),
+                spec === null ? null : spec.loaderVersion,
+                spec === null ? null : spec.optifine,
+              );
     return this.enqueue(
       {
         kind: "repair",
@@ -6225,14 +6290,19 @@ export class LauncherStore {
     );
   }
 
-  /** 资源包、光影的更新与发现页安装同一条命令：完成后照安装落地，换下了旧文件时通知写「已更新」。 */
+  /**
+   * 资源包、光影的更新与发现页安装同一条命令：完成后照安装落地，换下了旧文件时通知写「已更新」。换不下旧文件的（keeps_current，
+   * 资源标签上的「另装」）只在旁边另放一份新版本，任务行按安装写，与完成通知的「已安装」一致，不说成更新、不写旧版本。
+   */
   private enqueuePackUpdate(instanceId: string, origin: packsIpc.PackOriginDto, latest: modsIpc.ModVersionInfo): void {
     const name = origin.title === null ? origin.file_name : origin.title;
     this.enqueue(
       {
         kind: RESOURCE_KIND[origin.kind],
-        title: TASK_TEXT.updateTitle(name),
-        detail: TASK_TEXT.updateDetail(origin.current.version_number, latest.version_number, instanceId),
+        title: origin.keeps_current ? TASK_TEXT.installTitle(name) : TASK_TEXT.updateTitle(name),
+        detail: origin.keeps_current
+          ? TASK_TEXT.installVersionDetail(latest.version_number, instanceId)
+          : TASK_TEXT.updateDetail(origin.current.version_number, latest.version_number, instanceId),
         instanceId,
         spec: {
           command: "install_resource",

@@ -1,9 +1,10 @@
-// 展示用格式化。界面里的数字、大小、时长、相对时间全部经这里输出，页面不自己拼。
+// 展示用格式化。界面里的数字、大小、时长、相对时间与 Java 版本号全部经这里输出，页面不自己拼。
 // 计数单位、时长与相对时间的文字随界面语言，取自 copy/format：中文用万、亿与「x 小时 y 分钟」，英文用 K、M、B 与「x hr y min」。
 // 汉字与数字、数字与 MB 这类单位之间留半角空格，百分号与英文的 K、M、B 除外。绝对日期按界面语言的区域格式输出。
 
 import { COUNT_SCALE, DURATION_COPY, RELATIVE_COPY } from "../copy/format";
 import type { UiLanguage } from "../ipc/config";
+import type { JavaVersionDto } from "../ipc/java";
 import { activeLanguage } from "../lib/i18n";
 
 const SECOND = 1000;
@@ -153,4 +154,12 @@ const pad2 = (n: number) => String(n).padStart(2, "0");
 export function clock(ts: number): string {
   const d = new Date(ts);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+/**
+ * 运行时的版本号。Java 8 及更早的写成 8u51：设置页里托管 Java 的更新一行按 Mojang 清单写成 8u40 → 8u51，这里照
+ * `java -version` 写成 1.8.0_51 的话，读起来像两个不同的版本。9 起两边写法相同，照原样。
+ */
+export function javaVersionText(version: JavaVersionDto): string {
+  return version.major <= 8 ? `${version.major}u${version.build}` : version.raw;
 }

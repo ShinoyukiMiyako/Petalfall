@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { APP_NAME_EN } from "../lib/app-info";
-import { failureReasonText, foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, rollbackBlockText, stampProblemText, unsupportedComponentText, versionsTruncatedText } from "./backend-reasons";
+import { failureReasonText, foreignBrokenReasonText, foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, rollbackBlockText, stampProblemText, unsupportedComponentText, versionsTruncatedText } from "./backend-reasons";
 
 const IO = { kind: "io", path: "D:\\mc", error: "Access is denied. (os error 5)" } as const;
 
@@ -20,6 +20,8 @@ describe("后端原因的英文说法", () => {
     );
     expect(foreignUnsupportedErrorText("D:\\a", { kind: "several_loaders", names: ["Fabric Loader", "Forge"] })).toBe("Couldn't import D:\\a: The instance uses more than one loader: Fabric Loader, Forge.");
     expect(failureReasonText({ kind: "foreign_invalid", path: "D:\\a.json", reason: { kind: "pack_format" } })).toBe("Couldn't parse D:\\a.json: Only format version 1 is supported");
+    expect(foreignBrokenReasonText({ kind: "foreign_unsupported", dir: "D:\\a", reason: { kind: "prism_loader", name: "Legacy Fabric" } })).toBe("The loader Legacy Fabric isn't supported");
+    expect(foreignBrokenReasonText({ kind: "foreign_invalid", path: "D:\\a.json", reason: { kind: "pack_format" } })).toBe("Couldn't parse D:\\a.json: Only format version 1 is supported");
   });
 
   it("游玩记录与崩溃报告读不懂、格式版本不认识", () => {

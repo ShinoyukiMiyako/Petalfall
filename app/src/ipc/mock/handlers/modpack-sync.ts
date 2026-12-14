@@ -9,6 +9,10 @@
 //
 // 更新与回到上一版都先写下未完成（两端的整份状态），落地成功再清掉：停在半途时启动被拒，继续完成换上后一端，
 // 回到中断前的版本换回前一端。状态按实例名存、不分大小写，与后端放在实例目录里一致，改名、删除、移动由实例领域通知过来。
+//
+// 自托管签名整合包的实例没有平台整合包记录，绑定在 handlers/pack-signed-card：状态、更新与回到上一版照样走这里，
+// 版本 id 是 signed-<期号>-<序号>。账本记着的版本与服主最新的那一版在订阅时由 seedMockSignedSync 种下；更新只能到绑定上
+// 见过的那一版，不算计划，摘要哈希即启动前检查交出的那份；落地之后结算绑定。
 
 import type { InstallPhase, Platform } from "../../../domain/types";
 import { IpcError } from "../../errors";
@@ -36,6 +40,7 @@ import type {
   PlanModDto,
 } from "../../modpack-sync";
 import type { ReleaseChannel } from "../../mods";
+import type { SignedStatusDto } from "../../pack-signed";
 import { byCodeUnit } from "../catalog";
 import { findMockSyncVersion, FO_PROJECT_ID, mockStableHex, mockSyncVersions, type MockSyncFile, type MockSyncVersion } from "../modpack-sync-fixtures";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
@@ -51,11 +56,13 @@ import {
   phase,
   requireMockInstanceId,
   setMockInstanceModpack,
+  setMockInstanceVersion,
   withMockInstance,
   type MockChainHold,
 } from "./instances";
 import { fakeBatch, idleStep, paceTick, paceWait, runtimeSteps, walkRuntimeStep } from "./modpack";
 import { DISABLED_SUFFIX, ledgerKey, mockInstance, replaceMockPackMods } from "./mods";
+import { mockSignedPlanDigest, mockSignedStatus, mockSignedVersionId, parseMockSignedVersionId, settleMockSignedApply } from "./pack-signed-card";
 
 /** 与后端的大下载阈值一致（1 GiB）。 */
 const LARGE_DOWNLOAD_BYTES = 1 << 30;
@@ -286,7 +293,24 @@ interface PendingApply {
   unlinked: string[];
 }
 
+/** 服主发过的一版签名整合包：称呼、游戏版本与加载器、落樱照它写下的文件、服主为它写的更新说明。 */
+export interface MockSignedRelease {
+  version: PackVersionRefDto;
+  minecraft: string;
+  loader: PackLoader | null;
+  files: readonly MockSyncFile[];
+  notes: string | null;
+}
+
+/** 签名整合包实例才有的两样：账本记着的这一版，绑定上缓存的服主最新的那一版（后端的 seen 清单）。 */
+interface SignedBook {
+  current: PackVersionRefDto;
+  seen: MockSignedRelease;
+}
+
 interface SyncState {
+  /** 签名整合包实例订阅时种下；平台整合包实例与没经假后端订阅的为 null。 */
+  signed: SignedBook | null;
   level: FollowLevel;
   delay_24h: boolean;
   paused: PauseReason | null;
@@ -310,8 +334,9 @@ function keyOf(id: string): string {
   return id.toLowerCase();
 }
 
-function freshState(modpack: InstanceModpackDto): SyncState {
+function freshState(modpack: Pick<InstanceModpackDto, "platform">): SyncState {
   return {
+    signed: null,
     // 与后端一样：没有跟随设置的平台实例按提示，本地文件导入的不跟随
     level: modpack.platform === null ? "none" : "prompt",
     delay_24h: false,
@@ -335,7 +360,7 @@ function peekState(id: string, modpack: InstanceModpackDto): SyncState {
 }
 
 /** 要改状态时用：没有就建一份记下。 */
-function ensureState(id: string, modpack: InstanceModpackDto): SyncState {
+function ensureState(id: string, modpack: Pick<InstanceModpackDto, "platform">): SyncState {
   const known = states.get(keyOf(id));
   if (known !== undefined) return known;
   const fresh = freshState(modpack);
@@ -385,6 +410,33 @@ function modpackOf(id: string): InstanceModpackDto {
   const modpack = mockInstanceModpack(id);
   if (modpack === null) throw notPlatform(id);
   return modpack;
+}
+
+/** 签名整合包实例的绑定；有平台整合包记录的实例与没订阅签名整合包的为 null。 */
+function signedBindingOf(id: string): SignedStatusDto | null {
+  return mockInstanceModpack(id) === null ? mockSignedStatus(id) : null;
+}
+
+/** 要改状态时用：平台整合包与签名整合包的实例没有就建一份记下，两样都不是报 not_platform。 */
+function ensurePackState(id: string): SyncState {
+  const modpack = mockInstanceModpack(id);
+  if (modpack !== null) return ensureState(id, modpack);
+  if (mockSignedStatus(id) === null) throw notPlatform(id);
+  return ensureState(id, { platform: null });
+}
+
+/** 要落地的操作开工时实例的整合包版本：签名整合包取账本记着的那一版，平台整合包取整合包记录。 */
+function appliedVersion(id: string, state: SyncState): PackVersionRefDto {
+  return state.signed !== null ? state.signed.current : requireCurrent(modpackOf(id));
+}
+
+function releaseRuntime(release: MockSignedRelease): Runtime {
+  return { minecraft: release.minecraft, loader: release.loader === null ? null : { ...release.loader } };
+}
+
+/** 照服主那一版写下的整合包记录：签名整合包的账本与订阅一样算导入来的。 */
+function releaseLedger(release: MockSignedRelease): Ledger {
+  return { origin: "import", entries: release.files.map((f) => entryOf(f, false)) };
 }
 
 /** 就地更新支持 Modrinth 与 CurseForge：没有平台来源报 not_platform。 */
@@ -998,31 +1050,92 @@ function updateJournal(id: string, state: SyncState, plan: MockPlan): PendingApp
   return { kind: "update", from: plan.from, to: dto.target, created_at: now, before: { side: before, books: booksOf(state) }, after: { side: after, books }, entry, unlinked: [] };
 }
 
+function ledgerIndex(ledger: Ledger | null): Map<string, LedgerEntry> {
+  return new Map((ledger === null ? [] : ledger.entries).map((e) => [e.path.toLowerCase(), e]));
+}
+
+/** from 里换成 to 之后内容会变的落点：to 里没有，或两边内容不同。 */
+function differing(from: Map<string, LedgerEntry>, to: Map<string, LedgerEntry>): [string, LedgerEntry][] {
+  return [...from.entries()].filter(([key, e]) => {
+    const other = to.get(key);
+    return other === undefined || other.hash !== e.hash;
+  });
+}
+
+/** 整合包记录从 present 换成 incoming 时，更新记录里列的变更。 */
+function ledgerChanges(
+  present: Map<string, LedgerEntry>,
+  incoming: Map<string, LedgerEntry>,
+): Pick<ModpackHistoryEntryDto, "added" | "updated" | "removed" | "bundled_changed" | "scripts_changed"> {
+  const arriving = differing(incoming, present);
+  const arrivingMods = arriving.filter(([key]) => isModPath(key));
+  return {
+    added: arrivingMods.filter(([key]) => !present.has(key)).map(([, e]) => historyModOf(e)),
+    updated: arrivingMods.filter(([key]) => present.has(key)).map(([, e]) => historyModOf(e)),
+    removed: [...present.entries()].filter(([key]) => isModPath(key) && !incoming.has(key)).map(([, e]) => historyModOf(e)),
+    bundled_changed: arriving.filter(([, e]) => e.provenance !== "platform").map(([, e]) => e.path),
+    scripts_changed: arriving.filter(([key]) => isScriptPath(key)).length,
+  };
+}
+
+/**
+ * 签名整合包一次更新的未完成：换上服主那一版的整合包记录、游戏版本与加载器，此刻的状态进一份 pack 类备份。浏览器里没有
+ * 磁盘，mods/ 里的文件不动。
+ */
+function signedUpdateJournal(id: string, state: SyncState, current: PackVersionRefDto, target: MockSignedRelease, notes: string | null): PendingApply {
+  const now = Date.now();
+  const updateId = nextId("update");
+  const runtime = runtimeOf(id);
+  const ledger = releaseLedger(target);
+  const mods = namesOnDisk(diskView(id, state), [...modKeysOf(state.ledger), ...modKeysOf(ledger)]);
+  const before: PackSide = { version: current, runtime, ledger: state.ledger, modified: [...state.modified], missing: [...state.missing], mods };
+  const after: PackSide = { version: target.version, runtime: releaseRuntime(target), ledger, modified: [...state.modified], missing: [...state.missing], mods };
+  const present = ledgerIndex(state.ledger);
+  const incoming = ledgerIndex(ledger);
+  const stashed = differing(present, incoming).map(([, e]) => e);
+  const packBackup: PackBackup = { backup_id: `${updateId}-pack`, version: current, bytes: sumSizes(stashed), created_at: now, side: before };
+  // 与结算绑定一致：签名整合包更新之后不再暂停
+  const books: Books = { backups: [packBackup, ...state.backups].slice(0, PACK_BACKUPS_KEPT), player: [...state.player], paused: null };
+  const entry: ModpackHistoryEntryDto = {
+    id: updateId,
+    at: now,
+    kind: "update",
+    from: current,
+    to: target.version,
+    minecraft_from: runtime.minecraft,
+    minecraft_to: target.minecraft,
+    loader_from: runtime.loader,
+    loader_to: target.loader === null ? null : { ...target.loader },
+    ...ledgerChanges(present, incoming),
+    player_backed_up: [],
+    soft_kept: [],
+    not_placed: [],
+    unlinked: [],
+    disabled_maybe_reenabled: [],
+    backup_ids: [packBackup.backup_id],
+    update_notes: notes,
+  };
+  return { kind: "update", from: current, to: target.version, created_at: now, before: { side: before, books: booksOf(state) }, after: { side: after, books }, entry, unlinked: [] };
+}
+
 /** 回到上一版的未完成：此刻的状态进一份新的 pack 类备份，换上那份备份里的状态。 */
 function rollbackJournal(id: string, state: SyncState, backup: PackBackup): PendingApply {
   const now = Date.now();
   const rollbackId = nextId("rollback");
   const disk = diskView(id, state);
-  const current = requireCurrent(modpackOf(id));
+  const current = appliedVersion(id, state);
   const runtime = runtimeOf(id);
   const scope = [...modKeysOf(state.ledger), ...modKeysOf(backup.side.ledger), ...backup.side.mods.map((n) => `mods/${ledgerKey(n)}`.toLowerCase())];
   const side: PackSide = { version: current, runtime, ledger: state.ledger, modified: [...state.modified], missing: [...state.missing], mods: namesOnDisk(disk, scope) };
-  const present = new Map((state.ledger === null ? [] : state.ledger.entries).map((e) => [e.path.toLowerCase(), e]));
-  const restored = new Map((backup.side.ledger === null ? [] : backup.side.ledger.entries).map((e) => [e.path.toLowerCase(), e]));
-  /** 回去之后内容会变的落点：那边没有，或两边内容不同。 */
-  const differs = (from: Map<string, LedgerEntry>, key: string, e: LedgerEntry) => {
-    const other = from.get(key);
-    return other === undefined || other.hash !== e.hash;
-  };
-  const stashed = [...present.entries()].filter(([key, e]) => differs(restored, key, e)).map(([, e]) => e);
+  const present = ledgerIndex(state.ledger);
+  const restored = ledgerIndex(backup.side.ledger);
+  const stashed = differing(present, restored).map(([, e]) => e);
   const fresh: PackBackup = { backup_id: `${rollbackId}-pack`, version: current, bytes: sumSizes(stashed), created_at: now, side };
   const books: Books = {
     backups: [fresh, ...state.backups.filter((b) => b.backup_id !== backup.backup_id)].slice(0, PACK_BACKUPS_KEPT),
     player: state.player.filter((p) => p.pack_backup_id !== backup.backup_id),
     paused: "rollback",
   };
-  const incoming = [...restored.entries()].filter(([key, e]) => differs(present, key, e));
-  const incomingMods = incoming.filter(([key]) => isModPath(key));
   const entry: ModpackHistoryEntryDto = {
     id: rollbackId,
     at: now,
@@ -1033,11 +1146,7 @@ function rollbackJournal(id: string, state: SyncState, backup: PackBackup): Pend
     minecraft_to: backup.side.runtime.minecraft,
     loader_from: runtime.loader,
     loader_to: backup.side.runtime.loader,
-    added: incomingMods.filter(([key]) => !present.has(key)).map(([, e]) => historyModOf(e)),
-    updated: incomingMods.filter(([key]) => present.has(key)).map(([, e]) => historyModOf(e)),
-    removed: [...present.entries()].filter(([key]) => isModPath(key) && !restored.has(key)).map(([, e]) => historyModOf(e)),
-    bundled_changed: incoming.filter(([, e]) => e.provenance !== "platform").map(([, e]) => e.path),
-    scripts_changed: incoming.filter(([key]) => isScriptPath(key)).length,
+    ...ledgerChanges(present, restored),
     player_backed_up: [],
     soft_kept: [],
     not_placed: [],
@@ -1049,12 +1158,20 @@ function rollbackJournal(id: string, state: SyncState, backup: PackBackup): Pend
   return { kind: "rollback", from: current, to: backup.version, created_at: now, before: { side, books: booksOf(state) }, after: { side: backup.side, books }, entry, unlinked: [] };
 }
 
-/** 把实例换成 side 那份状态：整合包记录与版本、mods/ 里相关的文件、整合包记录与盘上的两张表，连同账。 */
+/**
+ * 把实例换成 side 那份状态：整合包记录与版本、mods/ 里相关的文件、整合包记录与盘上的两张表，连同账。签名整合包没有平台
+ * 整合包记录，版本记进状态，游戏版本与加载器直接改实例。
+ */
 function applySide(id: string, state: SyncState, target: { side: PackSide; books: Books }): void {
   const { side, books } = target;
-  const modpack = modpackOf(id);
   const loader = side.runtime.loader;
-  setMockInstanceModpack(id, { ...modpack, version_id: side.version.version_id, version: side.version.version_number }, { mcVersion: side.runtime.minecraft, loader: loader === null ? null : { ...loader } });
+  if (state.signed !== null) {
+    state.signed = { ...state.signed, current: side.version };
+    setMockInstanceVersion(id, { mc_version: side.runtime.minecraft, loader: loader === null ? null : loader.kind, loader_version: loader === null ? null : loader.version, optifine: null });
+  } else {
+    const modpack = modpackOf(id);
+    setMockInstanceModpack(id, { ...modpack, version_id: side.version.version_id, version: side.version.version_number }, { mcVersion: side.runtime.minecraft, loader: loader === null ? null : { ...loader } });
+  }
   const scope = new Set([...modKeysOf(state.ledger), ...modKeysOf(side.ledger), ...side.mods.map((n) => `mods/${ledgerKey(n)}`.toLowerCase())]);
   const files = mockInstance(id).files;
   const wanted = new Set(side.mods);
@@ -1111,6 +1228,11 @@ function completePending(id: string, state: SyncState, pending: PendingApply, fi
   const entry: ModpackHistoryEntryDto = finishing ? { ...pending.entry, id: nextId("finish"), at: Date.now(), kind, unlinked: [...pending.unlinked] } : pending.entry;
   record(state, entry);
   state.pending = null;
+  if (state.signed !== null) {
+    const applied = parseMockSignedVersionId(pending.to.version_id);
+    if (applied === null) throw new Error(`mock 签名整合包的版本 id ${pending.to.version_id} 不是 signed-<期号>-<序号>`);
+    settleMockSignedApply(id, applied.serial, pending.kind);
+  }
   return outcomeOf(id, before, pending.after.side, entry);
 }
 
@@ -1169,12 +1291,34 @@ function invalidArgument(field: "level" | "mode" | "which", value: string, messa
 
 // ---------------------------------------------------------------- 命令
 
-function syncStatus(args: MockArgs): ModpackSyncStatusDto {
-  const id = argReader("modpack_sync_status", args).string("id");
-  requireReady(id);
-  const modpack = modpackOf(id);
-  const state = peekState(id, modpack);
-  const runtime = runtimeOf(id);
+/**
+ * 签名整合包的状态，与后端同一口径：版本取账本记着的那一版，没有账本时按绑定上已应用的那一版；跟随级别固定为自动，暂停看
+ * 绑定；游戏版本与加载器只在有账本时才给。
+ */
+function signedSyncStatus(id: string, binding: SignedStatusDto): ModpackSyncStatusDto {
+  const known = states.get(keyOf(id));
+  const state = known === undefined ? freshState({ platform: null }) : known;
+  const book = state.signed;
+  const runtime = state.ledger === null ? null : runtimeOf(id);
+  const applied = binding.applied_serial === null ? null : { version_id: mockSignedVersionId(binding.epoch, binding.applied_serial), version_number: null, name: null, published_at: null };
+  return {
+    ...localStatus(id, state),
+    platform: null,
+    project_id: null,
+    current: book === null ? applied : book.current,
+    minecraft: runtime === null ? null : runtime.minecraft,
+    loader: runtime === null ? null : runtime.loader,
+    pack_sha512_known: false,
+    level: "auto",
+    delay_24h: false,
+    paused: binding.paused ? "rollback" : null,
+    delisted: null,
+    modified_versions: [],
+  };
+}
+
+/** 两种整合包共用的本机部分：账本来历、未完成的操作、备份与回滚目标、来自整合包的 Mod。 */
+function localStatus(id: string, state: SyncState): Pick<ModpackSyncStatusDto, "ledger" | "pending" | "backups" | "rollback_target" | "managed_mods"> {
   const disk = diskView(id, state);
   const target = rollbackTarget(state);
   const managed: ManagedModDto[] =
@@ -1188,6 +1332,23 @@ function syncStatus(args: MockArgs): ModpackSyncStatusDto {
           });
   return {
     ledger: state.ledger === null ? null : state.ledger.origin,
+    pending: state.pending === null ? null : { kind: state.pending.kind, from: state.pending.from, to: state.pending.to, created_at: state.pending.created_at },
+    backups: usageOf(state),
+    rollback_target: target === null ? null : { backup_id: target.backup_id, version: target.version },
+    managed_mods: managed,
+  };
+}
+
+function syncStatus(args: MockArgs): ModpackSyncStatusDto {
+  const id = argReader("modpack_sync_status", args).string("id");
+  requireReady(id);
+  const binding = signedBindingOf(id);
+  if (binding !== null) return signedSyncStatus(id, binding);
+  const modpack = modpackOf(id);
+  const state = peekState(id, modpack);
+  const runtime = runtimeOf(id);
+  return {
+    ...localStatus(id, state),
     platform: modpack.platform,
     project_id: modpack.project_id,
     current: currentRef(modpack),
@@ -1199,10 +1360,6 @@ function syncStatus(args: MockArgs): ModpackSyncStatusDto {
     paused: state.paused,
     delisted: state.delisted,
     modified_versions: [...state.modified_versions],
-    pending: state.pending === null ? null : { kind: state.pending.kind, from: state.pending.from, to: state.pending.to, created_at: state.pending.created_at },
-    backups: usageOf(state),
-    rollback_target: target === null ? null : { backup_id: target.backup_id, version: target.version },
-    managed_mods: managed,
   };
 }
 
@@ -1266,6 +1423,12 @@ function updateModpack(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
   let hold: MockChainHold | null = null;
   return runMockTask(taskId, async () => {
     requireReady(id);
+    const binding = signedBindingOf(id);
+    if (binding !== null) {
+      const target = signedTarget(id, binding, versionId);
+      hold = acquireMockInstanceWithBases(id, "installing", basesFor(id, [target.minecraft]));
+      return updateSigned(taskId, id, binding, target, planDigest);
+    }
     const modpack = modpackOf(id);
     const target = modpack.project_id === null ? undefined : findSyncVersionFor(modpack.project_id, versionId);
     hold = acquireMockInstanceWithBases(id, "installing", basesFor(id, target === undefined ? [] : [target.minecraft]));
@@ -1312,6 +1475,56 @@ function updateModpack(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
   });
 }
 
+/** 签名整合包更新的目标：只能是绑定上见过的那一版，没有见过的（没经假后端订阅）或不是它报 version_unavailable，与后端一致。 */
+function signedTarget(id: string, binding: SignedStatusDto, versionId: string): MockSignedRelease {
+  const known = states.get(keyOf(id));
+  const book = known === undefined ? null : known.signed;
+  const seenId = binding.seen_serial === null ? null : mockSignedVersionId(binding.epoch, binding.seen_serial);
+  if (book === null || versionId !== seenId || book.seen.version.version_id !== versionId) {
+    throw new IpcError("modpack_sync_version_unavailable", `平台上取不到版本 ${versionId}`, { version_id: versionId });
+  }
+  return book.seen;
+}
+
+/**
+ * 签名整合包的更新：步骤与平台整合包相同，不算计划，摘要哈希对不上启动前检查交出的那份即报 plan_changed。换了游戏版本或
+ * 加载器版本时多走装原版与加载器的几步；更新说明只在目标比已应用的那一版新时才有，与后端一致。
+ */
+async function updateSigned(taskId: string, id: string, binding: SignedStatusDto, target: MockSignedRelease, planDigest: string): Promise<ModpackSyncOutcomeDto> {
+  const prelude: InstallPhase[] = ["modpack_sync_plan", "modpack_sync_fetch", "modpack_sync_apply"];
+  phase(taskId, prelude, "modpack_sync_plan");
+  failAt("modpack_sync_plan");
+  await idleStep(taskId);
+  const state = ensurePackState(id);
+  if (state.pending !== null) throw pendingError(id, state.pending);
+  if (instanceDto(id).isolated === false) {
+    throw new IpcError("modpack_sync_isolation_off", `实例 ${id} 未开启版本隔离，就地更新会改到别的实例共用的文件，已停止`, { id });
+  }
+  const parsed = parseMockSignedVersionId(target.version.version_id);
+  if (parsed === null) throw new Error(`mock 签名整合包的版本 id ${target.version.version_id} 不是 signed-<期号>-<序号>`);
+  const digest = mockSignedPlanDigest(parsed.serial);
+  if (planDigest !== digest) throw new IpcError("modpack_sync_plan_changed", "要更新的内容与确认时不同，请重新查看后再确认", { digest, unconfirmed: [] });
+  const current = appliedVersion(id, state);
+  const runtime = releaseRuntime(target);
+  const steps: InstallPhase[] = sameRuntime(runtimeOf(id), runtime)
+    ? prelude
+    : ["modpack_sync_plan", "modpack_sync_fetch", ...(runtime.loader === null ? (["metadata", "libraries", "assets", "natives"] as const) : runtimeSteps(runtime.loader)), "modpack_sync_apply"];
+  phase(taskId, steps, "modpack_sync_fetch");
+  failAt("modpack_sync_fetch");
+  const fetched = differing(ledgerIndex(releaseLedger(target)), ledgerIndex(state.ledger)).map(([, e]) => e);
+  await fakeBatch(taskId, { files: fetched.length + 1, bytes: sumSizes(fetched) });
+  for (const key of steps.slice(2, -1)) await walkRuntimeStep(taskId, steps, key);
+  phase(taskId, steps, "modpack_sync_apply");
+  // 从这里起应用日志已经写下：不再理会取消，中途出错留下未完成
+  const newer = binding.applied_serial === null || parsed.serial > binding.applied_serial;
+  const pending = signedUpdateJournal(id, state, current, target, newer ? target.notes : null);
+  state.pending = pending;
+  failAt("modpack_sync_apply");
+  if (faultIs("interrupt")) throw new IpcError("io", `文件 IO 失败: ${id}/mods`, { causes: ["进程在替换文件时被结束"] });
+  for (let tick = 0; tick < APPLY_TICKS; tick++) await paceWait();
+  return completePending(id, state, pending, false);
+}
+
 function parseAllowUnlisted(raw: unknown): boolean {
   if (raw === undefined || raw === null) return false;
   if (typeof raw !== "boolean") throw tauriArgError("rollback_modpack", "allowUnlisted", "expected a boolean");
@@ -1328,14 +1541,14 @@ function rollbackModpack(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
   let hold: MockChainHold | null = null;
   return runMockTask(taskId, async () => {
     requireReady(id);
-    const modpack = modpackOf(id);
-    const state = ensureState(id, modpack);
+    const modpack = mockInstanceModpack(id);
+    const state = ensurePackState(id);
     const backup = rollbackTarget(state);
     hold = acquireMockInstanceWithBases(id, "installing", basesFor(id, backup === null ? [] : [backup.side.runtime.minecraft]));
     if (state.pending !== null) throw pendingError(id, state.pending);
     if (backup === null || backup.backup_id !== backupId) throw new IpcError("modpack_sync_no_backup", "没有可以回到的上一版");
-    // 勾了「仍然回到此版本」就不再向平台核对，离线也能回去
-    if (!allowUnlisted) {
+    // 勾了「仍然回到此版本」就不再向平台核对，离线也能回去；签名整合包没有平台可核对，与后端一样不核对
+    if (modpack !== null && !allowUnlisted) {
       if (unreachableFor("versions")) throw unreachable();
       const versionId = backup.version.version_id;
       const found = modpack.project_id === null ? undefined : findSyncVersionFor(modpack.project_id, versionId);
@@ -1366,7 +1579,7 @@ function finishModpackUpdate(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
   let hold: MockChainHold | null = null;
   return runMockTask(taskId, async () => {
     requireReady(id);
-    const state = ensureState(id, modpackOf(id));
+    const state = ensurePackState(id);
     const pending = state.pending;
     const ends = pending === null ? [] : [pending.before.side.runtime.minecraft, pending.after.side.runtime.minecraft];
     hold = acquireMockInstanceWithBases(id, "installing", basesFor(id, ends));
@@ -1594,6 +1807,33 @@ export function seedMockModpackState(id: string, seed: MockModpackSeed): void {
   }
 }
 
+/**
+ * 订阅自托管签名整合包之后种下就地更新的状态：账本记着订阅的这一版，它也是绑定上见过的那一版；上一版换下的文件留在一份
+ * pack 类备份里，「回到上一版」才有目标。同名实例留下的旧状态一并丢掉。
+ */
+export function seedMockSignedSync(id: string, seed: { current: MockSignedRelease; previous: MockSignedRelease; backupId: string; backedUpAt: number }): void {
+  requireReady(id);
+  const { current, previous } = seed;
+  const state = freshState({ platform: null });
+  const previousLedger = releaseLedger(previous);
+  state.ledger = releaseLedger(current);
+  const side: PackSide = { version: previous.version, runtime: releaseRuntime(previous), ledger: previousLedger, modified: [], missing: [], mods: [] };
+  const replaced = differing(ledgerIndex(previousLedger), ledgerIndex(state.ledger)).map(([, e]) => e);
+  state.backups = [{ backup_id: seed.backupId, version: previous.version, bytes: sumSizes(replaced), created_at: seed.backedUpAt, side }];
+  state.signed = { current: current.version, seen: current };
+  states.set(keyOf(id), state);
+}
+
+/** 给实例种几条更新记录（新的在前），排在已有的记录前面。自托管签名整合包订阅之前的更新记录只能这样来。 */
+export function seedMockModpackHistory(id: string, entries: readonly ModpackHistoryEntryDto[]): void {
+  requireMockInstanceId(id);
+  const known = states.get(keyOf(id));
+  const modpack = mockInstanceModpack(id);
+  const state = known === undefined ? freshState({ platform: modpack === null ? null : modpack.platform }) : known;
+  state.history = [...structuredClone(entries), ...state.history].slice(0, HISTORY_MAX);
+  states.set(keyOf(id), state);
+}
+
 /** 同步来自 pack-gate 假后端的自动跟随与 24 小时延迟设置。 */
 export function syncMockAutoFollowState(id: string, patch: { level?: FollowLevel; delay24h?: boolean; clearPause?: boolean }): void {
   const modpack = mockInstanceModpack(id);
@@ -1627,7 +1867,7 @@ export function reset(): void {
 
 // 故障是看界面用的开关，不存。
 export const persist: MockPersist = {
-  version: 1,
+  version: 2,
   snapshot: () => [...states.entries()],
   restore: (data) => {
     states = new Map(data as [string, SyncState][]);

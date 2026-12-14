@@ -1,4 +1,4 @@
-//! 下载闸：每一路下载读下一块响应体之前都经过这里。
+//! 下载闸：引擎每发一个下载请求、每一路读下一块响应体之前都经过这里。
 //!
 //! 眼下它只管限速：全部下载连接共用一个总量（每秒多少字节），设置页改了限额，正在读的各路立刻按新限额排。
 //! 读之前要等的条件都收在 [`GateTicket::admit`] 里。任务暂停不在这里：暂停要断开连接，而闸只让读取等着，见
@@ -14,16 +14,26 @@
 //!
 //! 额度按限额匀速涨，用不完的最多攒一秒的量：空闲一阵之后不会一口气放出很多，也不至于每读一块都要等。
 //!
-//! 限得低时同时下载的文件数也要跟着压，见 [`DownloadGate::capped_concurrency`]：几十路分一点额度，同一条连接
-//! 要隔几分钟才轮到下一次读，服务器会按发送超时把它断开；自更新包的下载排在这么多路后面，也会等满读取超时。
+//! 限得低时同时占着的连接也要跟着压：几十路分一点额度，同一条连接要隔几分钟才轮到下一次读，服务器会按发送超时
+//! 把它断开；自更新包的下载排在这么多路后面，也会等满读取超时。所以引擎每发一个请求先在闸上占一个连接名额
+//! （`DownloadGate::seat`），响应体读完或放下时让出。限速时名额不超过限额除以 [`CONNECTION_FLOOR_BYTES_PER_SEC`]，
+//! 至少 1 个；名额按请求算，大文件的每个分片、探测跳转的那一次请求各占一个，同一个闸上跑着的全部任务合计。
+//! 只按文件数封顶的话，大文件按分片各占一条连接，下载队列同时跑着几个任务时还要再乘上任务数。
+//!
+//! 暂停的任务不占名额：发请求之前先等到继续，在读的那一路一暂停就连同名额一起放下。名额按来的先后发，后来的
+//! 不插队，等着的被取消、被暂停时让出位置。不限速时照样记数、不拦，转为限速时才知道已经占了多少。
+//! 批量池派文件时另按同一个数封顶，见 [`DownloadGate::capped_concurrency`]：排着等名额的文件不必一下子派出几十个。
 //!
 //! 看门狗与卡死检测要分清慢是谁造成的：闸前有读取在等的时长累计在 [`DownloadGate::held`] 里，等过就说明
-//! 那一段是落樱自己在限速。
+//! 那一段是落樱自己在限速。等名额的不算进去：占着名额的连接在按限额读时，闸前本来就有读取在等；它们一个字节都
+//! 收不到时（线路挂着），排队等名额的再多也不是限速造成的，算进去的话只要有请求在排队，停滞截止与卡死检测就
+//! 永远不判。排队的那个文件自己不该因此被判慢，看门狗按文件另算（见 `crate::watchdog`）。
 
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::num::NonZeroU64;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
@@ -34,7 +44,7 @@ use tokio::time::Instant;
 /// 一秒的纳秒数。额度以「字节 × 纳秒数」为单位记，按纳秒累加也不丢零头。
 const NANOS_PER_SEC: u128 = 1_000_000_000;
 
-/// 限速时每条连接至少分到的速度，字节/秒；同时下载的文件数按限额除以它封顶。
+/// 限速时每条连接至少分到的速度，字节/秒；同时占着的连接与批量池同时下载的文件数都按限额除以它封顶。
 ///
 /// HTTP/1.1 下读取被闸拦住时，内核缓冲里攒满了数据，hyper 的读缓冲随之涨到约 400 KB，一次就读这么多。按这个速度，
 /// 同一条连接十几秒就能读一次，远在常见的发送超时（nginx 默认 60 秒）之内；HTTP/2 一帧不超过 16 KB，读得更勤。
@@ -44,8 +54,10 @@ pub const CONNECTION_FLOOR_BYTES_PER_SEC: u64 = 32 * 1024;
 #[derive(Debug, Default)]
 pub struct DownloadGate {
     state: Mutex<GateState>,
-    /// 限额改了就叫醒所有在等的：按新限额算，要等的时长不一样了。
+    /// 限额改了就叫醒所有在等的：按新限额算，要等的时长、能占的名额都不一样了。
     changed: Notify,
+    /// 有连接让出名额、或等名额的不等了，叫醒等名额的：排在后面的可能轮到了。
+    freed: Notify,
 }
 
 #[derive(Debug)]
@@ -57,12 +69,18 @@ struct GateState {
     /// 截至 `at` 额度涨到了哪里，单位同 [`NANOS_PER_SEC`]。
     allowance: u128,
     at: Instant,
-    /// 此刻在闸前等着的路数。
+    /// 此刻在闸前等着的读取数。
     waiting: usize,
     /// 从什么时候起闸前一直有读取在等；`waiting` 为 0 时没有意义。
     since: Instant,
     /// 闸前有读取在等的累计时长，不含正在进行的这一段。
     held: Duration,
+    /// 此刻占着名额的连接数。不限速时照记不拦：转为限速时要知道已经占了多少。
+    connections: usize,
+    /// 等名额的请求各自的号，号小的先来。
+    queue: BTreeSet<u64>,
+    /// 下一个来排队的请求拿的号。
+    next_number: u64,
 }
 
 impl Default for GateState {
@@ -76,6 +94,9 @@ impl Default for GateState {
             waiting: 0,
             since: now,
             held: Duration::ZERO,
+            connections: 0,
+            queue: BTreeSet::new(),
+            next_number: 0,
         }
     }
 }
@@ -106,6 +127,27 @@ impl GateState {
             u64::try_from(nanos).unwrap_or(u64::MAX),
         ))
     }
+
+    /// 号为 `number` 的请求（还没排队的为 `None`）此刻能不能占到名额：不限速时都能；限速时还有空名额，
+    /// 且排在它前面等着的比空出的少。还没排队的排在所有等着的后面。
+    fn may_seat(&self, number: Option<u64>) -> bool {
+        let Some(rate) = self.rate else {
+            return true;
+        };
+        let free = connection_cap(rate).saturating_sub(self.connections);
+        let ahead = match number {
+            Some(number) => self.queue.range(..number).count(),
+            None => self.queue.len(),
+        };
+        ahead < free
+    }
+}
+
+/// 限额 `rate` 下最多同时占着几条连接：限额除以 [`CONNECTION_FLOOR_BYTES_PER_SEC`]，至少 1 条。
+fn connection_cap(rate: NonZeroU64) -> usize {
+    usize::try_from(rate.get() / CONNECTION_FLOOR_BYTES_PER_SEC)
+        .unwrap_or(usize::MAX)
+        .max(1)
 }
 
 impl DownloadGate {
@@ -129,14 +171,61 @@ impl DownloadGate {
     /// 按当前限额，同时下载的文件最多几个：不限速时就是 `wanted`，限速时不超过限额除以
     /// [`CONNECTION_FLOOR_BYTES_PER_SEC`]，至少 1 个。
     ///
-    /// 限速本来就是瓶颈，压下来总速度不变，每一路分到的额度多了，两次读取之间隔得也短了。
+    /// 限速本来就是瓶颈，压下来总速度不变，每一路分到的额度多了，两次读取之间隔得也短了。这里只管派多少个文件；
+    /// 分片与别的任务占的连接由连接名额（`DownloadGate::seat`）一起算。
     pub fn capped_concurrency(&self, wanted: usize) -> usize {
-        let Some(rate) = self.limit() else {
-            return wanted;
-        };
-        let cap =
-            usize::try_from(rate.get() / CONNECTION_FLOOR_BYTES_PER_SEC).unwrap_or(usize::MAX);
-        wanted.min(cap.max(1))
+        match self.limit() {
+            Some(rate) => wanted.min(connection_cap(rate)),
+            None => wanted,
+        }
+    }
+
+    /// 发一个请求之前占一个连接名额，等到占上为止；名额随返回的 [`Seat`] 放下而让出。不限速时立刻占上。
+    ///
+    /// 名额按来的先后发：后来的排在所有等着的后面，限额改高、有连接让出时排在前面的先占。可以随时丢弃：
+    /// 等着的请求被取消或暂停时就这样不等了，排在它后面的随之往前挪。
+    ///
+    /// 等着的时长不计入 [`held`](Self::held)，理由见模块文档；排队期间 `queued` 加一，占上或不等了时减回，
+    /// 看门狗凭它认出一个文件此刻在排队等名额。立刻占上的不算排队。
+    pub(crate) async fn seat(self: &Arc<Self>, queued: &AtomicUsize) -> Seat {
+        let mut place: Option<Place<'_>> = None;
+        loop {
+            // 先登记再看数：看完、开始等之前有连接让出或限额改了，也叫得醒。
+            let changed = self.changed.notified();
+            let freed = self.freed.notified();
+            {
+                let mut state = self.lock();
+                let number = place.as_ref().map(|place| place.number);
+                if state.may_seat(number) {
+                    state.connections += 1;
+                    if let Some(number) = number {
+                        state.queue.remove(&number);
+                    }
+                    return Seat { gate: self.clone() };
+                }
+                if place.is_none() {
+                    let number = state.next_number;
+                    state.next_number += 1;
+                    state.queue.insert(number);
+                    queued.fetch_add(1, Ordering::Relaxed);
+                    place = Some(Place {
+                        gate: self,
+                        number,
+                        queued,
+                    });
+                }
+            }
+            tokio::select! {
+                () = changed => {}
+                () = freed => {}
+            }
+        }
+    }
+
+    /// 此刻占着名额的连接数，不限速时照样记。
+    #[cfg(test)]
+    pub(crate) fn connections(&self) -> usize {
+        self.lock().connections
     }
 
     /// 限额改了时完成。要按限额重新算并发的人先拿到它、再读限额：读完到开始等之间改了也叫得醒。
@@ -144,7 +233,8 @@ impl DownloadGate {
         self.changed.notified()
     }
 
-    /// 改限额，正在闸前等的各路按新限额重新算要等多久，不限速了就立刻放行。
+    /// 改限额，正在闸前等的各路按新限额重新算要等多久、等名额的按新限额重新算能不能占上，不限速了就立刻放行。
+    /// 改低时已经占着的名额不收回，等它们让出到新限额以下才再发。
     pub fn set_limit(&self, rate: Option<NonZeroU64>) {
         {
             let mut state = self.lock();
@@ -162,8 +252,8 @@ impl DownloadGate {
         self.changed.notify_waiters();
     }
 
-    /// 闸前有读取在等的累计时长，含此刻仍在进行的这一段。只增不减，两次读数相减即得这段时间里等了多久；
-    /// 不为 0 说明这段时间里落樱的限速拦住过读取。
+    /// 闸前有读取在等的累计时长，含此刻仍在进行的这一段。只增不减，两次读数相减即得这段时间里等了多久；不为 0
+    /// 说明这段时间里落樱的限速拦住过读取。等连接名额的不算，见模块文档。
     pub fn held(&self) -> Duration {
         let state = self.lock();
         if state.waiting == 0 {
@@ -271,6 +361,38 @@ impl<F: Future> Future for Paced<'_, F> {
         ready!(admit.as_mut().poll(cx));
         this.admit = None;
         this.download.as_mut().poll(cx)
+    }
+}
+
+/// 一个请求占着的连接名额，放下即让出。引擎让它跟着响应走，响应体读完或放下时一起放下。
+#[derive(Debug)]
+pub(crate) struct Seat {
+    gate: Arc<DownloadGate>,
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        self.gate.lock().connections -= 1;
+        self.gate.freed.notify_waiters();
+    }
+}
+
+/// 一个请求在名额队列里的位置。放下即出队：等着的那一路被取消、被暂停而丢弃时也不会占着队头。
+struct Place<'a> {
+    gate: &'a DownloadGate,
+    number: u64,
+    /// 请求方排队的计数，排上时已加一，见 [`DownloadGate::seat`]。
+    queued: &'a AtomicUsize,
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        self.queued.fetch_sub(1, Ordering::Relaxed);
+        // 占上名额时已经出队，不用再叫醒谁；没占上就不等了的，排在后面的可能因此轮到。
+        let left = self.gate.lock().queue.remove(&self.number);
+        if left {
+            self.gate.freed.notify_waiters();
+        }
     }
 }
 
@@ -420,6 +542,143 @@ mod tests {
         assert_eq!(limited(KIB << 10).capped_concurrency(64), 32);
         assert_eq!(limited(4 * (KIB << 10)).capped_concurrency(64), 64);
         assert_eq!(DownloadGate::new().capped_concurrency(64), 64);
+    }
+
+    /// 立刻占得上的名额；要等就是有错。
+    async fn seat_now(gate: &Arc<DownloadGate>) -> Seat {
+        let queued = AtomicUsize::new(0);
+        let seat = tokio::time::timeout(Duration::from_millis(100), gate.seat(&queued))
+            .await
+            .expect("应立刻占上名额");
+        assert_eq!(queued.load(Ordering::Relaxed), 0, "立刻占上的不算排队");
+        seat
+    }
+
+    /// 在后台等一个名额，占上后交回；等到之前任务一直没完成。
+    fn wait_for_seat(gate: &Arc<DownloadGate>) -> tokio::task::JoinHandle<Seat> {
+        queue_for_seat(gate, Arc::default())
+    }
+
+    /// 同 [`wait_for_seat`]，排队期间记在 `queued` 上。
+    fn queue_for_seat(
+        gate: &Arc<DownloadGate>,
+        queued: Arc<AtomicUsize>,
+    ) -> tokio::task::JoinHandle<Seat> {
+        let gate = gate.clone();
+        tokio::spawn(async move { gate.seat(&queued).await })
+    }
+
+    /// 最多等一秒拿到后台等着的那个名额。
+    async fn seated(waiting: tokio::task::JoinHandle<Seat>, why: &str) -> Seat {
+        tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .expect(why)
+            .expect("等名额的任务不该失败")
+    }
+
+    /// 限速时同时占着的连接按限额除以每条连接的最低速度封顶，名额按来的先后发：两个名额占满时后来的两个排队，
+    /// 让出一个只放排在前面的那个进来。
+    #[tokio::test]
+    async fn seats_are_capped_and_handed_out_in_arrival_order() {
+        let gate = limited(2 * CONNECTION_FLOOR_BYTES_PER_SEC);
+        let first = seat_now(&gate).await;
+        let second = seat_now(&gate).await;
+        let third = wait_for_seat(&gate);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let fourth = wait_for_seat(&gate);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(gate.connections(), 2);
+        assert!(
+            !third.is_finished() && !fourth.is_finished(),
+            "名额占满时后来的要等"
+        );
+
+        drop(first);
+        let third = seated(third, "让出的名额应给排在前面的").await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!fourth.is_finished(), "只让出一个名额，排在后面的接着等");
+        assert_eq!(gate.connections(), 2);
+
+        drop(second);
+        let fourth = seated(fourth, "再让出一个就轮到它").await;
+        drop((third, fourth));
+        assert_eq!(gate.connections(), 0);
+    }
+
+    /// 排在前面的不等了（请求被取消、任务暂停），后面的照样轮得到，不会被一个空位置挡住。
+    #[tokio::test]
+    async fn a_waiter_that_gives_up_does_not_block_the_queue() {
+        let gate = limited(CONNECTION_FLOOR_BYTES_PER_SEC);
+        let only = seat_now(&gate).await;
+        let quitter = wait_for_seat(&gate);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let next = wait_for_seat(&gate);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        quitter.abort();
+        assert!(quitter.await.unwrap_err().is_cancelled());
+
+        drop(only);
+        let next = seated(next, "不等了的那个让出了队头").await;
+        assert_eq!(gate.connections(), 1);
+        drop(next);
+    }
+
+    /// 取消限速时等名额的立刻都放进来；不限速时名额照记不拦，转为限速后先前占着的照样算数，让出到限额以下才再发。
+    #[tokio::test]
+    async fn seats_follow_limit_changes_and_count_while_unlimited() {
+        let gate = limited(CONNECTION_FLOOR_BYTES_PER_SEC);
+        let only = seat_now(&gate).await;
+        let waiting = wait_for_seat(&gate);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished());
+        gate.set_limit(None);
+        let mut seats = vec![only, seated(waiting, "取消限速后应立刻占上").await];
+        for _ in 0..3 {
+            seats.push(seat_now(&gate).await);
+        }
+        assert_eq!(gate.connections(), 5, "不限速时照样记数");
+
+        gate.set_limit(NonZeroU64::new(2 * CONNECTION_FLOOR_BYTES_PER_SEC));
+        let late = wait_for_seat(&gate);
+        seats.truncate(2);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !late.is_finished(),
+            "不限速时占上的照样算数，没让出到限额以下不再发"
+        );
+        seats.pop();
+        let late = seated(late, "让出到限额以下就轮到它").await;
+        assert_eq!(gate.connections(), 2);
+        drop((seats, late));
+    }
+
+    /// 占着名额的连接一个字节都没读、别的请求排着队时，闸前等着的累计时长不涨：没有读取被限速拦住，停滞截止与
+    /// 卡死检测照常判。排队的请求记在请求方给的计数上，占上或不等了就减回。
+    #[tokio::test]
+    async fn waiting_for_a_seat_is_not_held() {
+        let gate = limited(CONNECTION_FLOOR_BYTES_PER_SEC);
+        let only = seat_now(&gate).await;
+        let first = Arc::new(AtomicUsize::new(0));
+        let second = Arc::new(AtomicUsize::new(0));
+        let waiting = queue_for_seat(&gate, first.clone());
+        let quitter = queue_for_seat(&gate, second.clone());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(gate.held(), Duration::ZERO, "排队等名额不算在闸前等");
+        assert_eq!(
+            (
+                first.load(Ordering::Relaxed),
+                second.load(Ordering::Relaxed)
+            ),
+            (1, 1)
+        );
+
+        quitter.abort();
+        assert!(quitter.await.unwrap_err().is_cancelled());
+        assert_eq!(second.load(Ordering::Relaxed), 0, "不等了就不算排队");
+        drop(only);
+        let _seat = seated(waiting, "让出后应轮到它").await;
+        assert_eq!(first.load(Ordering::Relaxed), 0, "占上了就不算排队");
+        assert_eq!(gate.held(), Duration::ZERO);
     }
 
     /// 从不限速转为限速时，不限速期间读的字节不追账。

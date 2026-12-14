@@ -542,9 +542,16 @@ describe("取消前的确认", () => {
       });
     });
 
-    it("中断后的收尾两个方向都要确认：继续完成按更新、回到中断前的版本按回滚", () => {
-      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "complete" }))).toMatchObject({ body: "开始替换文件之前取消，「生存整合」将保持原样。替换一旦开始，将完成后再结束。", cancelLabel: "继续下载" });
-      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "revert" }))).toMatchObject({ body: "开始替换文件之前取消，「生存整合」将保持原样。替换一旦开始，将完成后再结束。", cancelLabel: "不取消" });
+    it("中断后的收尾两个方向都要确认；只照日志把文件挪到位、不下载，进度算更新的那一种取消键同样是不取消", () => {
+      const body = "开始替换文件之前取消，「生存整合」将保持原样。替换一旦开始，将完成后再结束。";
+      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "complete" }))).toMatchObject({ body, cancelLabel: "不取消" });
+      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "revert" }))).toMatchObject({ body, cancelLabel: "不取消" });
+      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "revert", pendingKind: "rollback" }))).toMatchObject({ body, cancelLabel: "不取消" });
+      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "complete", pendingKind: "adopt" }))).toMatchObject({ body, cancelLabel: "不取消" });
+    });
+
+    it("改用整合包的配置要取整合包的文件，取消键是继续下载", () => {
+      expect(cancelConfirm(syncTask("adopt_modpack_files", { paths: ["config/a.toml"] }))).toMatchObject({ cancelLabel: "继续下载" });
     });
 
     it("排队中的更新直接取消；导入整合包仍写实例将被删除", () => {

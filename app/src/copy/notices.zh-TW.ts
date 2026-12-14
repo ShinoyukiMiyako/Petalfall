@@ -35,7 +35,7 @@ export const TOAST_COPY = {
     title: `已鎖定 ${name} 的版本`,
     body: "檢查更新時將略過此項目，可在「更多動作」選單中取消鎖定。升級遊戲版本與更新整合包時仍將更換此模組",
   }),
-  modsLocked: (count: number) => `已鎖定 ${count} 個模組的版本`,
+  modsLocked: (count: number) => ({ title: `已鎖定 ${count} 個模組的版本`, body: "升級遊戲版本與更新整合包時仍將更換已鎖定的模組" }),
   modsUnlocked: (count: number) => `已取消鎖定 ${count} 個模組`,
   modsLockFailed: (count: number) => `${count} 個模組鎖定失敗`,
   modsUnlockFailed: (count: number) => `${count} 個模組取消鎖定失敗`,
@@ -166,7 +166,7 @@ export const FOREIGN_ACTION_ERROR = {
 } satisfies Copy<typeof zh.FOREIGN_ACTION_ERROR>;
 
 export const GAME_DIR_SWITCH_COPY = {
-  busyReason: "有遊戲或下載正在進行，結束後才能切換",
+  busyReason: "有遊戲正在執行，或有任務正在使用目前的遊戲目錄，結束後才能切換",
   unavailableReason: "無法存取此位置，不能切換",
   bangError: "路徑中不能包含「!」，否則 Java 無法讀取該位置的遊戲檔案",
   confirmTitle: (name: string) => `切換至「${name}」？`,

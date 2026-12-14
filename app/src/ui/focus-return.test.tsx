@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, useState } from "react";
+import { act, StrictMode, useLayoutEffect, useRef, useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import { render, type Rendered } from "../test/dom";
 import { FocusReturnPoint } from "./focus-return";
@@ -102,5 +102,50 @@ describe("焦点归还", () => {
     act(() => byText("清单").focus());
     act(() => handles.close?.());
     expect(document.activeElement).toBe(byText("查看这些文件"));
+  });
+
+  // 开发构建的 StrictMode 在新挂载后把 effect 拆掉再重跑。拆的那一步当作关闭去归还的话，焦点先跳回打开前的元素，
+  // 再被浮层抢回来；叠着焦点圈定时会被拉到头部的「关闭」，重跑时又把它记成打开前的焦点
+  it("StrictMode 重跑 effect 不算关闭：焦点不离开浮层；真正卸载时照常还给打开前的元素", () => {
+    const handles: { open?: () => void; close?: () => void } = {};
+    function Panel() {
+      const ref = useRef<HTMLButtonElement>(null);
+      useLayoutEffect(() => ref.current?.focus(), []);
+      return (
+        <>
+          <FocusReturnPoint active />
+          <button ref={ref}>清单</button>
+        </>
+      );
+    }
+    function Host() {
+      const [open, setOpen] = useState(false);
+      handles.open = () => setOpen(true);
+      handles.close = () => setOpen(false);
+      return (
+        <div>
+          <button>查看全部</button>
+          {open && <Panel />}
+        </div>
+      );
+    }
+    view = render(
+      <StrictMode>
+        <Host />
+      </StrictMode>,
+    );
+    const opener = byText("查看全部");
+    act(() => opener.focus());
+    const focused: string[] = [];
+    const record = (event: FocusEvent) => focused.push((event.target as HTMLElement).textContent ?? "");
+    document.addEventListener("focusin", record);
+    act(() => handles.open?.());
+    const list = byText("清单");
+    const whileOpen = document.activeElement;
+    act(() => handles.close?.());
+    document.removeEventListener("focusin", record);
+    expect(whileOpen).toBe(list);
+    expect(focused).toEqual(["清单", "查看全部"]);
+    expect(document.activeElement).toBe(opener);
   });
 });

@@ -4,7 +4,8 @@ import { instanceFromDto, type InstanceSummary } from "../../domain/adapt";
 import { locksOf } from "../../domain/instance-locks";
 import type { InstanceDto } from "../../ipc/instances";
 import { instanceDto, unreadableJson } from "../../test/launcher";
-import { addLoaderLockReason, brokenBlockReason, exportReason, moveReason, publishReason, repairReason, upgradeReason } from "./ops";
+import { addLoaderReason } from "./AddLoaderModal";
+import { addLoaderLockReason, brokenBlockReason, exportReason, moveReason, publishReason, repairReason, upgradeEntryReason, upgradeReason } from "./ops";
 
 const idle = { pins: [] as string[], busyTaskInstanceIds: new Set<string>() };
 const LOST = "缺少版本 JSON，且未记录原先安装的内容";
@@ -14,7 +15,7 @@ const INSTALL_PENDING: InstanceDto["incomplete"] = {
   kind: "install",
   outcome: "pending",
   started_at: 1_700_000_000_000,
-  spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" },
+  spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
   error: null,
 };
 const UNREADABLE = "无法读取版本 JSON：文件 IO 失败: D:\\Games\\.minecraft\\versions\\生存\\生存.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)";
@@ -123,10 +124,27 @@ describe("损坏实例被挡住的原因", () => {
     expect(reason(ready, true)).toBe("游戏正在运行，结束后才能安装加载器");
     expect(upgradeReason(ready, locksOf(ready, true))).toBe("游戏正在运行，结束后才能升级");
     expect(reason({ ...ready, status: "installing" })).toBe("安装任务正在写入此实例的文件夹，完成后才能安装加载器");
-    expect(reason({ ...ready, activity: "backing_up" })).toBe("正在备份或恢复此实例的存档，完成后才能安装加载器");
+    expect(reason({ ...ready, activity: "backing_up" })).toBe("正在处理此实例的存档，完成后才能安装加载器");
     expect(reason({ ...ready, activity: "moving" })).toBe("实例正在移动到其他游戏目录，完成后才能安装加载器");
     expect(reason({ ...ready, usedBy: "整合包" })).toBe("实例「整合包」正在使用它，结束后才能安装加载器");
     expect(reason({ ...ready, placeholder: true })).toBe("新建的实例尚未安装完成，完成后才能安装加载器");
     expect(reason(of({ status: "broken", broken_reason: { kind: "missing_json" } }))).toBe("实例文件不完整，修复后才能安装加载器");
+  });
+
+  it("装着 OptiFine 或 LiteLoader：升级与安装加载器的入口不等预检直接禁用，原因与预检的拦截项同一句；实例被锁时先说锁", () => {
+    const optifine = of({ loaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }] });
+    const forgeOptifine = of({ loaders: [{ kind: "forge", version: "47.2.0" }, { kind: "optifine", version: "1.20.1_HD_U_I6" }] });
+    const liteloader = of({ mc_version: "1.12.2", loaders: [{ kind: "liteloader", version: "1.12.2" }] });
+    expect(upgradeEntryReason(optifine, undefined)).toBe("已安装 OptiFine，升级只支持 Fabric、Quilt、Forge 与 NeoForge");
+    expect(upgradeEntryReason(forgeOptifine, undefined)).toBe("已安装 OptiFine，升级只支持 Fabric、Quilt、Forge 与 NeoForge");
+    expect(upgradeEntryReason(liteloader, undefined)).toBe("已安装 LiteLoader，升级只支持 Fabric、Quilt、Forge 与 NeoForge");
+    expect(addLoaderReason(optifine, undefined)).toBe("已安装 OptiFine，无法再安装其他加载器");
+    expect(addLoaderReason(liteloader, undefined)).toBe("已安装 LiteLoader，无法再安装其他加载器");
+    expect(upgradeEntryReason(optifine, "游戏正在运行，结束后才能升级")).toBe("游戏正在运行，结束后才能升级");
+    expect(addLoaderReason(optifine, "游戏正在运行，结束后才能安装加载器")).toBe("游戏正在运行，结束后才能安装加载器");
+    // 没装这两样的照旧：升级入口不挡，原版读不出游戏版本时才挡安装加载器
+    expect(upgradeEntryReason(of({}), undefined)).toBeUndefined();
+    expect(addLoaderReason(of({ loaders: [] }), undefined)).toBeUndefined();
+    expect(addLoaderReason(of({ loaders: [], mc_version: null }), undefined)).toBe("无法识别此实例的游戏版本");
   });
 });

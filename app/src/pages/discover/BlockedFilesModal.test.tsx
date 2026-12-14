@@ -101,7 +101,7 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
   });
   const FILES = [blockedFile("locked.jar", 90), blockedFile("dep.jar", 91)];
   const INTRO = "这 2 个文件的作者不允许启动器直接下载。请从 CurseForge 网页下载后，返回此处重新检查。";
-  const OFF = `在「设置 → 下载」中开启「自动下载受限的 CurseForge 文件」后，重新安装或重新导入时${APP_NAME}将先尝试直接下载。`;
+  const OFF = `在「设置 · 下载」中开启「自动下载受限的 CurseForge 文件」后，重新安装或重新导入时${APP_NAME}将先尝试直接下载。`;
   const ON_FAILED = `已开启「自动下载受限的 CurseForge 文件」。清单中只保留${APP_NAME}无法直接下载的文件。如清单在开启此项前生成，点击「重新安装」将再次尝试。`;
   const ON_IMPORT = `已开启「自动下载受限的 CurseForge 文件」。清单中的文件${APP_NAME}也无法直接下载，仍需手动下载。`;
 
@@ -176,7 +176,7 @@ describe("清单上关于「自动下载受限的 CurseForge 文件」的提示"
       "关着、从失败的另存任务打开：文件不装进实例，说重新下载",
       "save_failed",
       false,
-      `在「设置 → 下载」中开启「自动下载受限的 CurseForge 文件」后，重新下载时${APP_NAME}将先尝试直接下载。`,
+      `在「设置 · 下载」中开启「自动下载受限的 CurseForge 文件」后，重新下载时${APP_NAME}将先尝试直接下载。`,
     ],
     [
       "开着、从失败的另存任务打开：旧清单点「重新下载」会再试",

@@ -173,7 +173,7 @@ export const WORLD_BACKUP_COPY = {
   total: "总量上限",
   totalDesc: "超过后先删除最旧的自动备份",
   totalOption: (gb: number) => `${gb} GB`,
-  /** 自动备份关着时后两项不起作用：清理只在写完一份自动备份后进行。 */
+  /** 自动备份关着时后两项不起作用：清理只在自动备份开着时进行，每写完一份备份（手动备份也算）清理一次。 */
   pruneOff: "自动备份关闭时不会清理",
 } as const;
 
@@ -243,9 +243,19 @@ export const DISK_USAGE_TEXT = {
   unresolvedTitle: "无法判断哪些文件不再使用",
   /** 前几个版本逐行列出，之后的只计数。 */
   unresolvedVersionJson: (id: string) => `「${id}」：版本 JSON 无法读取`,
-  /** 多半是依赖版本的父版本已被删除，在「依赖版本」卡中清理此版本即可解开。 */
-  unresolvedMissingParent: (id: string) => `「${id}」：继承的版本缺失，请先在「依赖版本」中清理此版本`,
+  unresolvedMissingParent: (id: string) => `「${id}」：继承的版本缺失`,
   unresolvedFiles: (id: string) => `「${id}」：继承的版本无法读取或资源索引已损坏`,
+  /**
+   * 接在上面一句后面，按这个版本是哪一种指出在哪里处理。依赖版本多半是父版本已被删除，「依赖版本」卡清理得了的在那里清理即可
+   * 解开；清理不了的（其他启动器安装的加载器版本，或有实例继承着）要先处理继承它的实例；以目录联接放进来的版本实例库与
+   * 「依赖版本」卡都不列，只能到文件夹里处理。
+   */
+  unresolvedWhere: {
+    instance: (line: string) => `${line}，请在实例库中修复或删除此实例`,
+    base_version: (line: string) => `${line}，请先在「依赖版本」中清理此版本`,
+    base_version_in_use: (line: string) => `${line}，请在实例库中修复或删除继承它的实例`,
+    linked: (line: string) => `${line}。此版本是 versions 文件夹中的目录联接，实例库中不显示，请在该文件夹中修复或移除`,
+  },
   unresolvedMore: (count: number) => `另有 ${count} 个版本`,
   unresolvedTail: "请修复或删除这些版本后重新计算。",
   confirmTitle: "清理不再使用的文件？",

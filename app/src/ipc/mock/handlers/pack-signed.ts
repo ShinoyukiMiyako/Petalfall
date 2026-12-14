@@ -1,8 +1,11 @@
 // 自托管签名整合包订阅与重新订阅的假后端：覆盖 https、http 不加密、局域网、未核对 Modrinth、清单过期、
-// 预览过期、签名吊销与带受限的 CurseForge 文件等场景，便于浏览器预览与单元测试验证确认页。
+// 预览过期、签名吊销与带受限的 CurseForge 文件等场景，便于浏览器预览与单元测试验证确认页。订阅成功的实例另带两条
+// 早先的更新记录与就地更新的状态（账本、上一版的备份），见 seededSignedReleases。
 
 import { IpcError } from "../../errors";
 import { checkInstanceName } from "../../instances";
+import type { ModpackHistoryEntryDto, PackVersionRefDto } from "../../modpack-sync";
+import type { MockSyncFile } from "../modpack-sync-fixtures";
 import {
   PACK_SIGNED_ERROR,
   SUBSCRIBE_SIGNED_COMMAND,
@@ -17,7 +20,8 @@ import {
 import type { MockArgs, MockHandlers } from "../types";
 import { ensureMockGameDir, mockDownloadRestrictedCurseforgeFiles } from "./config";
 import { addMockInstance, mockInstanceIds, mockNameProblem, requireMockInstanceId, setMockInstanceSignedPack } from "./instances";
-import { setMockSignedStatus } from "./pack-signed-card";
+import { seedMockModpackHistory, seedMockSignedSync, type MockSignedRelease } from "./modpack-sync";
+import { mockSignedVersionId, setMockSignedStatus } from "./pack-signed-card";
 import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
 
 const DEFAULT_SIGNER: SignerDto = {
@@ -183,6 +187,110 @@ function buildPreview(rawLink: string, overrideSigner?: SignerDto): SignedPrevie
   };
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const LOTUS_TWEAKS: MockSyncFile = { path: "mods/lotus-tweaks-1.2.0.jar", size: 2_840_000, hash: "lotus-tweaks-1.2.0", provenance: "bundled", project_id: null, title: null };
+const LOTUS_COSMETICS: MockSyncFile = { path: "mods/lotus-cosmetics-0.4.jar", size: 1_260_000, hash: "lotus-cosmetics-0.4", provenance: "bundled", project_id: null, title: null };
+
+function sodiumFile(version: string, size: number): MockSyncFile {
+  return { path: `mods/sodium-fabric-${version}.jar`, size, hash: `sodium-fabric-${version}`, provenance: "platform", project_id: "AANobbMI", title: "Sodium" };
+}
+
+/** 订阅前那次更新换下的文件所在的备份；较新的那条更新记录也指向它。 */
+function seededBackupId(serial: number): string {
+  return `signed-seed-${serial}-pack`;
+}
+
+/**
+ * 订阅的这一版、上一版与再早一版，与种下的更新记录讲的是同一段经过：上一版到这一版加了外观装饰、换了 Sodium 与加载器的
+ * 小版本，再早一版到上一版只换了自带的调整 Mod。前两版带着落樱照它写下的文件，就地更新的状态按它们种。
+ */
+function seededSignedReleases(preview: SignedPreviewDto): { current: MockSignedRelease; previous: MockSignedRelease; older: PackVersionRefDto } {
+  const { epoch, serial } = preview.release;
+  const ref = (stampSerial: number, version: string | null, publishedAt: string | null): PackVersionRefDto => ({
+    version_id: mockSignedVersionId(epoch, stampSerial),
+    version_number: version,
+    name: preview.pack.name,
+    published_at: publishedAt,
+  });
+  const loader = preview.loader;
+  return {
+    current: {
+      version: ref(serial, preview.release.version, preview.release.published_at),
+      minecraft: preview.minecraft,
+      loader,
+      files: [LOTUS_COSMETICS, LOTUS_TWEAKS, sodiumFile("0.6.5", 1_120_000)],
+      notes: preview.release.notes,
+    },
+    previous: {
+      version: ref(serial - 1, "1.4.1", "2026-11-20T12:00:00Z"),
+      minecraft: preview.minecraft,
+      loader: loader === null ? null : { kind: loader.kind, version: "0.16.9" },
+      files: [LOTUS_TWEAKS, sodiumFile("0.6.4", 1_090_000)],
+      notes: "修复联机时刷怪笼不刷怪的问题\n\n新手礼包增加一组火把",
+    },
+    older: ref(serial - 2, "1.4.0", "2026-11-08T12:00:00Z"),
+  };
+}
+
+/**
+ * 订阅后实例的更新记录：先种两条早先的更新，都带服主为那一版写的更新说明，浏览器预览里才看得到记录里的这一块。较新的一条
+ * 更新到订阅的这一版。
+ */
+function seededSignedHistory(preview: SignedPreviewDto, releases: ReturnType<typeof seededSignedReleases>, now: number): ModpackHistoryEntryDto[] {
+  const { serial } = preview.release;
+  const current = releases.current.version;
+  const previous = releases.previous.version;
+  const older = releases.older;
+  // 订阅的这一版换了加载器的小版本，再早一次更新没换
+  const loader = preview.loader;
+  const earlierLoader = releases.previous.loader;
+  const entry = (
+    over: Pick<ModpackHistoryEntryDto, "id" | "at" | "from" | "to" | "loader_from" | "loader_to" | "added" | "updated" | "bundled_changed" | "update_notes"> &
+      Partial<Pick<ModpackHistoryEntryDto, "backup_ids">>,
+  ): ModpackHistoryEntryDto => ({
+    kind: "update",
+    minecraft_from: preview.minecraft,
+    minecraft_to: preview.minecraft,
+    removed: [],
+    scripts_changed: 0,
+    player_backed_up: [],
+    soft_kept: [],
+    not_placed: [],
+    unlinked: [],
+    disabled_maybe_reenabled: [],
+    backup_ids: [],
+    ...over,
+  });
+  return [
+    entry({
+      id: `signed-seed-${serial}`,
+      at: now - 2 * DAY_MS,
+      from: previous,
+      to: current,
+      loader_from: earlierLoader,
+      loader_to: loader,
+      added: [{ path: "mods/lotus-cosmetics-0.4.jar", project_id: null, title: null, provenance: "bundled" }],
+      updated: [{ path: "mods/sodium-fabric-0.6.5.jar", project_id: "AANobbMI", title: "Sodium", provenance: "platform" }],
+      bundled_changed: ["mods/lotus-cosmetics-0.4.jar"],
+      backup_ids: [seededBackupId(serial)],
+      update_notes: releases.current.notes,
+    }),
+    entry({
+      id: `signed-seed-${serial - 1}`,
+      at: now - 9 * DAY_MS,
+      from: older,
+      to: previous,
+      loader_from: earlierLoader,
+      loader_to: earlierLoader,
+      added: [],
+      updated: [{ path: "mods/lotus-tweaks-1.2.0.jar", project_id: null, title: null, provenance: "bundled" }],
+      bundled_changed: ["mods/lotus-tweaks-1.2.0.jar"],
+      update_notes: releases.previous.notes,
+    }),
+  ];
+}
+
 function str(args: MockArgs, key: string): string {
   const value = args[key];
   if (typeof value !== "string") throw new Error(`mock：${key} 应为字符串`);
@@ -238,7 +346,7 @@ export const handlers: MockHandlers = {
       if (restrictedCount > 0 && !mockDownloadRestrictedCurseforgeFiles()) {
         throw new IpcError(
           PACK_SIGNED_ERROR.restrictedFilesDisabled,
-          `此整合包有 ${restrictedCount} 个文件的作者不允许启动器直接下载，同步依赖「自动下载受限的 CurseForge 文件」。请在「设置 → 下载」中开启后重试。`,
+          `此整合包有 ${restrictedCount} 个文件的作者不允许启动器直接下载，同步依赖「自动下载受限的 CurseForge 文件」。请在「设置 · 下载」中开启后重试。`,
           { count: restrictedCount },
         );
       }
@@ -258,6 +366,10 @@ export const handlers: MockHandlers = {
         checked_at: Date.now(),
         update_notes: null,
       });
+      const now = Date.now();
+      const releases = seededSignedReleases(preview);
+      seedMockSignedSync(targetName, { current: releases.current, previous: releases.previous, backupId: seededBackupId(preview.release.serial), backedUpAt: now - 2 * DAY_MS });
+      seedMockModpackHistory(targetName, seededSignedHistory(preview, releases, now));
       return { instance_id: targetName };
     } finally {
       endMockTask(taskId);
