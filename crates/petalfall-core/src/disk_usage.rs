@@ -1,0 +1,937 @@
+//! 设置页的磁盘占用：当前游戏目录里各实例、依赖版本、库文件、资源文件与其他文件，以及落樱自己的 Java、存档备份与
+//! 缓存各占多少；另算出没有任何版本在用的库文件与资源文件，玩家确认后清理。
+//!
+//! 「在用」与启动、补全、移动实例算文件是同一份规则（[`crate::version_files`]）：`versions/` 下每个读得出版本 JSON
+//! 的版本都算，不论实例库列不列它、是不是别的启动器装的；继承的父版本经继承链合并带上，natives、资源索引与日志配置
+//! 都在其中，加载器处理器产物所在的库目录整目录算在用。有一个版本的 JSON 读不出来、或推不出它用到的文件，就不知道
+//! 它要什么：这时不清理，指明是哪些版本。没有版本 JSON 的目录（导入中断留下的半截目录）不声明任何文件，不拦。
+//!
+//! 清理只碰 `libraries/` 与 `assets/` 下启动器写的四处（`objects`、`indexes`、`log_configs`、`virtual`），游戏自己
+//! 写在 `assets/` 下的（如 `skins/`）不碰。符号链接与目录联接不顺着走、也不删：链到别处的库目录可能是另一个游戏
+//! 目录在用的那一份。文件直接删除，不移至回收站：这些文件都能重新下载，数量常常上万，逐个交给回收站要很久，超过
+//! 回收站容量的系统也会直接删除。
+
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Component, Path, PathBuf};
+
+use petalfall_base::error_with_causes;
+use petalfall_install::GameLayout;
+use petalfall_instance::{
+    BACKUPS_DIR, BrokenReason, PETALFALL_META_DIR, VERSIONS_DIR, VersionScan, dir_footprint,
+    discover_versions,
+};
+use petalfall_java::managed_runtime_root;
+use petalfall_version::RuntimeContext;
+
+use crate::blocked::PACK_CACHE_DIR;
+use crate::data_format::{GameDirCheck, GuardMode};
+use crate::error::{CoreError, Result};
+use crate::facade::Petalfall;
+use crate::folders::same_path;
+use crate::instances::hidden_base_version_ids;
+use crate::java::RUNTIME_UPDATE_DIR;
+use crate::version_files::{SharedFiles, read_chain, shared_files};
+
+/// 清理范围在游戏目录下的几处根，相对路径以 `/` 分隔、小写，与 [`path_key`] 同一写法。
+const SWEPT_ROOTS: [&str; 5] = [
+    "libraries",
+    "assets/objects",
+    "assets/indexes",
+    "assets/log_configs",
+    "assets/virtual",
+];
+
+/// 删除失败时逐条记进日志的个数；再多只记总数，免得一个整体没有权限的目录刷出几千行。
+const LOGGED_FAILURES: u64 = 10;
+
+/// 当前游戏目录与落樱数据目录的占用，字节数的口径同 `dir_footprint`（不顺着符号链接与目录联接）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskUsage {
+    /// 实例库列出的实例（含版本 JSON 用不了的）各自的版本文件夹，按占用从大到小，一样大时按 id 不分大小写升序。
+    /// 不隔离的实例共用游戏目录里的存档与 Mod，那部分算在 `other_bytes`。
+    pub instances: Vec<InstanceUsage>,
+    /// 实例库不列出的依赖版本文件夹合计，判据同依赖版本卡。
+    pub base_versions_bytes: u64,
+    pub libraries_bytes: u64,
+    pub assets_bytes: u64,
+    /// 游戏目录里其余的文件：不隔离的实例共用的存档、Mod、资源包与配置，游戏日志、截图，启动器的元数据等。
+    pub other_bytes: u64,
+    /// 落樱下载的托管 Java，含换新版本时的暂存。
+    pub java_bytes: u64,
+    /// 游戏目录里的存档备份。
+    pub world_backups_bytes: u64,
+    /// 数据目录下的缓存，设了缓存目录时加上放在那里的整合包与元数据缓存，以及游戏目录元数据区里的整合包重试位。
+    pub cache_bytes: u64,
+    pub unused: UnusedFiles,
+}
+
+/// 一个实例的版本文件夹占用。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstanceUsage {
+    pub id: String,
+    pub bytes: u64,
+}
+
+/// 没有任何版本在用的库文件与资源文件。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UnusedFiles {
+    Known {
+        files: u64,
+        bytes: u64,
+    },
+    /// 这些版本用到哪些文件推不出来，不知道哪些文件没人用。
+    Unresolved(Vec<UnresolvedVersion>),
+}
+
+/// 推不出用到哪些文件的版本，按 id 不分大小写升序。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnresolvedVersion {
+    pub id: String,
+    pub reason: UnresolvedReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnresolvedReason {
+    /// 它自己的版本 JSON 读不出来或解析不了。
+    VersionJson,
+    /// 版本 JSON 读得出，但继承链合并不了，或资源索引、库路径有问题，推不出它用到的文件。
+    Files,
+}
+
+/// 一次清理的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CleanupOutcome {
+    Cleaned {
+        deleted_files: u64,
+        deleted_bytes: u64,
+        /// 删不掉的文件数（多半正被别的程序占用），已跳过。
+        failed_files: u64,
+    },
+    /// 有版本推不出用到的文件，什么都没删。
+    Unresolved(Vec<UnresolvedVersion>),
+}
+
+impl Petalfall {
+    /// 统计当前游戏目录与数据目录的占用，并算出可以清理的文件。先以「使用」方式核对游戏目录的数据格式记号，规则同
+    /// [`Petalfall::list_instances`]；游戏目录不存在时游戏目录各项为 0。要遍历整个游戏目录，调用方在快照上调用。
+    pub async fn disk_usage(&self) -> Result<DiskUsage> {
+        let present = self.guard_game_dir(GuardMode::Use).await? != GameDirCheck::Absent;
+        let (game, (java_bytes, cache_bytes)) =
+            tokio::try_join!(self.game_dir_usage(present), self.launcher_usage())?;
+        Ok(DiskUsage {
+            instances: game.rest.instances,
+            base_versions_bytes: game.rest.base_versions,
+            libraries_bytes: game.shared.libraries,
+            assets_bytes: game.shared.assets,
+            other_bytes: game.rest.other,
+            java_bytes,
+            world_backups_bytes: game.rest.world_backups,
+            cache_bytes: cache_bytes + game.rest.cache,
+            unused: game.unused,
+        })
+    }
+
+    /// 删除没有任何版本在用的库文件与资源文件，删空的目录一并删掉。动手前按此刻的盘面重算，不沿用统计时的结果；有
+    /// 版本推不出用到的文件时什么都不删，交回这些版本。调用方要先占住这个游戏目录（外壳的实例互斥表），清理期间
+    /// 不能有安装、补全、启动或游戏在运行。核对数据格式记号同 [`Petalfall::disk_usage`]。
+    pub async fn clean_unused_files(&self) -> Result<CleanupOutcome> {
+        if self.guard_game_dir(GuardMode::Use).await? == GameDirCheck::Absent {
+            return Ok(CleanupOutcome::Cleaned {
+                deleted_files: 0,
+                deleted_bytes: 0,
+                failed_files: 0,
+            });
+        }
+        let game_dir = self.game_dir().to_path_buf();
+        let scan = discover_versions(&game_dir).await?;
+        let in_use = match files_in_use(&self.layout(), self.runtime(), &scan).await {
+            Ok(in_use) => in_use,
+            Err(unresolved) => return Ok(CleanupOutcome::Unresolved(unresolved)),
+        };
+        let cleanup = tokio::task::spawn_blocking(move || {
+            let walked = walk_shared(&game_dir, Some(&in_use))?;
+            Ok::<_, CoreError>(delete_unused(&game_dir, walked.unused))
+        })
+        .await??;
+        if let CleanupOutcome::Cleaned {
+            deleted_files,
+            deleted_bytes,
+            failed_files,
+        } = &cleanup
+        {
+            tracing::info!(
+                deleted_files,
+                deleted_bytes,
+                failed_files,
+                "已清理不再使用的库文件与资源文件"
+            );
+        }
+        Ok(cleanup)
+    }
+
+    async fn game_dir_usage(&self, present: bool) -> Result<GameDirUsage> {
+        if !present {
+            return Ok(GameDirUsage {
+                shared: SharedWalk::default(),
+                rest: RestUsage::default(),
+                unused: UnusedFiles::Known { files: 0, bytes: 0 },
+            });
+        }
+        let game_dir = self.game_dir().to_path_buf();
+        let scan = discover_versions(&game_dir).await?;
+        let hidden = hidden_base_version_ids(&game_dir, &scan).await;
+        let layout = self.layout();
+        let (in_use, rest) = tokio::join!(
+            files_in_use(&layout, self.runtime(), &scan),
+            measure_rest(&game_dir, &hidden)
+        );
+        let rest = rest?;
+        let (shared, unused) = tokio::task::spawn_blocking(move || {
+            let walked = walk_shared(&game_dir, in_use.as_ref().ok())?;
+            let unused = match in_use {
+                Ok(_) => UnusedFiles::Known {
+                    files: walked.unused.len() as u64,
+                    bytes: walked.unused.iter().map(|(_, size)| size).sum(),
+                },
+                Err(unresolved) => UnusedFiles::Unresolved(unresolved),
+            };
+            Ok::<_, CoreError>((walked, unused))
+        })
+        .await??;
+        Ok(GameDirUsage {
+            shared,
+            rest,
+            unused,
+        })
+    }
+
+    /// 托管 Java 与缓存的字节数。
+    async fn launcher_usage(&self) -> Result<(u64, u64)> {
+        let data_dir = self.data_dir();
+        let java = footprint(&managed_runtime_root(data_dir)).await?
+            + footprint(&data_dir.join(RUNTIME_UPDATE_DIR)).await?;
+        let default_cache = data_dir.join("cache");
+        let mut cache = footprint(&default_cache).await?;
+        if let Some(custom) = &self.config().cache_directory
+            && !same_path(custom, &default_cache)
+        {
+            // 设了缓存目录时只有整合包下载缓存与元数据缓存放在那里；那个文件夹里可能还有别的文件，不整个算。
+            cache += footprint(&custom.join(PACK_CACHE_DIR)).await?
+                + footprint(&self.meta_cache_dir()).await?;
+        }
+        Ok((java, cache))
+    }
+}
+
+struct GameDirUsage {
+    shared: SharedWalk,
+    rest: RestUsage,
+    unused: UnusedFiles,
+}
+
+/// 游戏目录里除 `libraries/`、`assets/` 以外各部分的字节数。
+#[derive(Default)]
+struct RestUsage {
+    instances: Vec<InstanceUsage>,
+    base_versions: u64,
+    other: u64,
+    world_backups: u64,
+    cache: u64,
+}
+
+/// 按顶层的项归类：`versions/` 下的版本文件夹按实例库列不列分成实例与依赖版本，元数据区里的存档备份与整合包重试位
+/// 另记，其余都算其他文件。`libraries/` 与 `assets/` 由 [`walk_shared`] 量。
+async fn measure_rest(game_dir: &Path, hidden: &HashSet<String>) -> Result<RestUsage> {
+    let mut rest = RestUsage::default();
+    for (name, path, is_dir) in entries(game_dir).await? {
+        if is_dir && (name.eq_ignore_ascii_case("libraries") || name.eq_ignore_ascii_case("assets"))
+        {
+            continue;
+        }
+        if is_dir && name.eq_ignore_ascii_case(VERSIONS_DIR) {
+            for (id, path, is_dir) in entries(&path).await? {
+                // 点开头的是启动器自己的元数据目录，不是版本，同 `list_version_dirs`。
+                if !is_dir || id.starts_with('.') {
+                    rest.other += entry_bytes(&path, is_dir).await?;
+                } else if hidden.contains(&id) {
+                    rest.base_versions += footprint(&path).await?;
+                } else {
+                    let bytes = footprint(&path).await?;
+                    rest.instances.push(InstanceUsage { id, bytes });
+                }
+            }
+        } else if is_dir && name.eq_ignore_ascii_case(PETALFALL_META_DIR) {
+            for (part, path, is_dir) in entries(&path).await? {
+                let bytes = entry_bytes(&path, is_dir).await?;
+                if is_dir && part.eq_ignore_ascii_case(BACKUPS_DIR) {
+                    rest.world_backups += bytes;
+                } else if is_dir && part.eq_ignore_ascii_case(PACK_CACHE_DIR) {
+                    rest.cache += bytes;
+                } else {
+                    rest.other += bytes;
+                }
+            }
+        } else {
+            rest.other += entry_bytes(&path, is_dir).await?;
+        }
+    }
+    rest.instances.sort_by(|a, b| {
+        b.bytes
+            .cmp(&a.bytes)
+            .then_with(|| a.id.to_lowercase().cmp(&b.id.to_lowercase()))
+    });
+    Ok(rest)
+}
+
+/// 目录下的一层：名字、路径与是否是目录（符号链接与目录联接不算目录）。目录不存在时为空，统计途中消失的项跳过。
+async fn entries(dir: &Path) -> Result<Vec<(String, PathBuf, bool)>> {
+    let io = |path: &Path, source: std::io::Error| -> CoreError {
+        petalfall_base::Error::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+        .into()
+    };
+    let mut read = match tokio::fs::read_dir(dir).await {
+        Ok(read) => read,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => return Err(io(dir, source)),
+    };
+    let mut listed = Vec::new();
+    while let Some(entry) = read.next_entry().await.map_err(|source| io(dir, source))? {
+        let path = entry.path();
+        let file_type = match entry.file_type().await {
+            Ok(file_type) => file_type,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(source) => return Err(io(&path, source)),
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        listed.push((name, path, file_type.is_dir()));
+    }
+    Ok(listed)
+}
+
+/// 一项的字节数：目录递归统计，其余取自身大小（符号链接只算链接本身）。统计途中消失的算 0。
+async fn entry_bytes(path: &Path, is_dir: bool) -> Result<u64> {
+    if is_dir {
+        return footprint(path).await;
+    }
+    match tokio::fs::symlink_metadata(path).await {
+        Ok(meta) => Ok(meta.len()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(source) => Err(petalfall_base::Error::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+        .into()),
+    }
+}
+
+async fn footprint(dir: &Path) -> Result<u64> {
+    Ok(dir_footprint(dir).await?.0)
+}
+
+/// `versions/` 下每个版本用到的共用文件。有版本的 JSON 读不出来、或推不出它用到的文件时交回这些版本。
+async fn files_in_use(
+    layout: &GameLayout,
+    runtime: &RuntimeContext,
+    scan: &VersionScan,
+) -> std::result::Result<InUse, Vec<UnresolvedVersion>> {
+    let mut unresolved: Vec<UnresolvedVersion> = scan
+        .broken
+        .iter()
+        .filter(|broken| {
+            matches!(
+                broken.reason,
+                BrokenReason::Parse { .. } | BrokenReason::Unreadable(_)
+            )
+        })
+        .map(|broken| UnresolvedVersion {
+            id: broken.id.clone(),
+            reason: UnresolvedReason::VersionJson,
+        })
+        .collect();
+    let mut in_use = InUse::default();
+    for version in &scan.versions {
+        match version_files(layout, runtime, &version.id).await {
+            Ok(shared) => in_use.add(layout.root(), shared),
+            Err(err) => {
+                let error = error_with_causes(&err);
+                tracing::warn!(id = %version.id, %error, "推不出版本用到的文件，不清理库文件与资源文件");
+                unresolved.push(UnresolvedVersion {
+                    id: version.id.clone(),
+                    reason: UnresolvedReason::Files,
+                });
+            }
+        }
+    }
+    if unresolved.is_empty() {
+        return Ok(in_use);
+    }
+    unresolved.sort_by_cached_key(|version| version.id.to_lowercase());
+    Err(unresolved)
+}
+
+async fn version_files(
+    layout: &GameLayout,
+    runtime: &RuntimeContext,
+    id: &str,
+) -> Result<SharedFiles> {
+    let merged = read_chain(layout, id).await?.merge()?;
+    shared_files(&merged, runtime, layout).await
+}
+
+/// 全部版本用到的共用文件，键见 [`path_key`]。
+#[derive(Default)]
+struct InUse {
+    files: HashSet<String>,
+    /// 整目录算在用的库目录（加载器处理器产物）。
+    dirs: Vec<String>,
+    /// 用到的资源索引 id（小写）：`assets/virtual/<id>` 是它展开出的目录。
+    asset_indexes: HashSet<String>,
+}
+
+impl InUse {
+    fn add(&mut self, root: &Path, shared: SharedFiles) {
+        self.files
+            .extend(shared.files.iter().filter_map(|file| path_key(root, file)));
+        self.dirs.extend(
+            shared
+                .processor_dirs
+                .iter()
+                .filter_map(|dir| path_key(root, dir)),
+        );
+        self.asset_indexes
+            .extend(shared.asset_index.map(|id| id.to_lowercase()));
+    }
+
+    fn covers(&self, key: &str) -> bool {
+        if self.files.contains(key) {
+            return true;
+        }
+        if self.dirs.iter().any(|dir| {
+            key.strip_prefix(dir.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+        }) {
+            return true;
+        }
+        key.strip_prefix("assets/virtual/")
+            .and_then(|rest| rest.split('/').next())
+            .is_some_and(|id| self.asset_indexes.contains(id))
+    }
+}
+
+/// 游戏目录下一个路径比较用的键：相对游戏目录、各段转小写、以 `/` 相连。Windows 上路径不分大小写，版本 JSON 里
+/// 写的坐标与盘上目录的大小写可以不同；按小写比只会多算在用，不会多删。不在游戏目录下的为 `None`。
+fn path_key(root: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?;
+    let parts = relative
+        .components()
+        .map(|component| match component {
+            Component::Normal(part) => Some(part.to_string_lossy().to_lowercase()),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(parts.join("/"))
+}
+
+/// `libraries/` 与 `assets/` 的字节数，以及其中没有版本在用的文件。
+#[derive(Default)]
+struct SharedWalk {
+    libraries: u64,
+    assets: u64,
+    unused: Vec<(PathBuf, u64)>,
+}
+
+/// 量 `libraries/` 与 `assets/`；给了 `in_use` 时挑出清理范围（[`SWEPT_ROOTS`]）里它不覆盖的文件。阻塞函数。
+fn walk_shared(game_dir: &Path, in_use: Option<&InUse>) -> Result<SharedWalk> {
+    let mut walked = SharedWalk::default();
+    for (top, total) in [
+        ("libraries", &mut walked.libraries),
+        ("assets", &mut walked.assets),
+    ] {
+        for (path, size) in walk_files(&game_dir.join(top))? {
+            *total += size;
+            let Some(in_use) = in_use else { continue };
+            // 算不出键的不碰：只会是走到了游戏目录外面，按理不会发生。
+            let Some(key) = path_key(game_dir, &path) else {
+                continue;
+            };
+            let swept = SWEPT_ROOTS.iter().any(|root| {
+                key.strip_prefix(root)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            });
+            if swept && !in_use.covers(&key) {
+                walked.unused.push((path, size));
+            }
+        }
+    }
+    Ok(walked)
+}
+
+/// 目录下（递归）的普通文件与大小。不顺着符号链接与目录联接走，链接本身也不列；目录不存在为空，统计途中消失的
+/// 项跳过（安装正往里写临时文件）。阻塞函数。
+fn walk_files(dir: &Path) -> Result<Vec<(PathBuf, u64)>> {
+    let io = |path: &Path, source: std::io::Error| -> CoreError {
+        petalfall_base::Error::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+        .into()
+    };
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Ok(Vec::new()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => return Err(io(dir, source)),
+    }
+    let mut files = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(current) = pending.pop() {
+        let entries = match std::fs::read_dir(&current) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(source) => return Err(io(&current, source)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|source| io(&current, source))?;
+            let path = entry.path();
+            let file_type = match entry.file_type() {
+                Ok(file_type) => file_type,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(source) => return Err(io(&path, source)),
+            };
+            if file_type.is_dir() {
+                pending.push(path);
+            } else if file_type.is_file() {
+                match entry.metadata() {
+                    Ok(meta) => files.push((path, meta.len())),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(source) => return Err(io(&path, source)),
+                }
+            }
+        }
+    }
+    Ok(files)
+}
+
+/// 逐个删除，删不掉的计数跳过；已经不在的不算。阻塞函数。
+fn delete_unused(game_dir: &Path, unused: Vec<(PathBuf, u64)>) -> CleanupOutcome {
+    let (mut deleted_files, mut deleted_bytes, mut failed_files) = (0u64, 0u64, 0u64);
+    let mut emptied = BTreeSet::new();
+    for (path, size) in unused {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {
+                deleted_files += 1;
+                deleted_bytes += size;
+                if let Some(parent) = path.parent() {
+                    emptied.insert(parent.to_path_buf());
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                failed_files += 1;
+                if failed_files <= LOGGED_FAILURES {
+                    tracing::warn!(path = %path.display(), error = %err, "删除不再使用的文件失败");
+                }
+            }
+        }
+    }
+    prune_empty_dirs(game_dir, &emptied);
+    CleanupOutcome::Cleaned {
+        deleted_files,
+        deleted_bytes,
+        failed_files,
+    }
+}
+
+/// 删过文件的目录空了就删掉，再往上一层，到清理范围的根为止（根本身留着）；目录里还有别的就停。几千个资源对象
+/// 删完会留下几百个空的分桶目录。删不掉只记日志：文件已经删了，空目录留着不影响什么。
+fn prune_empty_dirs(game_dir: &Path, emptied: &BTreeSet<PathBuf>) {
+    let roots: Vec<PathBuf> = SWEPT_ROOTS
+        .iter()
+        .map(|root| {
+            root.split('/')
+                .fold(game_dir.to_path_buf(), |p, s| p.join(s))
+        })
+        .collect();
+    // 路径按段比较，子目录排在父目录之后：倒着走先删深的。
+    for dir in emptied.iter().rev() {
+        let mut current = dir.as_path();
+        while roots
+            .iter()
+            .any(|root| current != root.as_path() && current.starts_with(root))
+        {
+            match remove_if_empty(current) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(err) => {
+                    tracing::warn!(dir = %current.display(), error = %err, "删除空目录失败");
+                    break;
+                }
+            }
+            let Some(parent) = current.parent() else {
+                break;
+            };
+            current = parent;
+        }
+    }
+}
+
+/// 目录空着就删掉；已经不在也算删掉了。
+fn remove_if_empty(dir: &Path) -> std::io::Result<bool> {
+    match std::fs::read_dir(dir) {
+        Ok(mut entries) => {
+            if entries.next().is_some() {
+                return Ok(false);
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(err) => return Err(err),
+    }
+    match std::fs::remove_dir(dir) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(err) => Err(err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::instances::tests::{petalfall_at, write_base_record};
+
+    fn put(path: &Path, bytes: &[u8]) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    /// `root` 下以 `/` 分隔的相对路径。
+    fn at(root: &Path, relative: &str) -> PathBuf {
+        relative
+            .split('/')
+            .fold(root.to_path_buf(), |p, s| p.join(s))
+    }
+
+    /// 写版本 JSON，返回它的字节数。
+    fn put_version(game: &Path, id: &str, json: &Value) -> u64 {
+        let text = json.to_string();
+        put(
+            &at(game, &format!("versions/{id}/{id}.json")),
+            text.as_bytes(),
+        );
+        text.len() as u64
+    }
+
+    fn hash(digit: char) -> String {
+        std::iter::repeat_n(digit, 40).collect()
+    }
+
+    fn artifact(name: &str, path: &str) -> Value {
+        json!({
+            "name": name,
+            "downloads": {"artifact": {
+                "path": path, "sha1": "0", "size": 1, "url": "https://example.invalid/x.jar"
+            }}
+        })
+    }
+
+    /// 只在 `os` 上用的库。
+    fn artifact_on(name: &str, path: &str, os: &str) -> Value {
+        let mut library = artifact(name, path);
+        library["rules"] = json!([{"action": "allow", "os": {"name": os}}]);
+        library
+    }
+
+    /// 原版、继承它的 Fabric 实例、别的启动器装的自包含版本（坐标与盘上目录大小写不同）、Forge 版本与旧版资源布局的
+    /// 版本用到的都留着：库、本平台的 natives、日志配置、资源索引与对象、处理器产物目录、展开过的旧版资源。没有版本
+    /// 用到的库（别的平台的 natives、安装器工具、早已删掉的实例留下的）、资源索引、对象、日志配置与展开目录都删掉，
+    /// 删空的目录一并删掉，清理范围的根与游戏自己写的 `assets/skins` 不动。没有版本 JSON 的半截目录不拦清理。
+    #[tokio::test]
+    async fn only_files_no_version_uses_are_cleaned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        let (used, stale) = (hash('a'), hash('b'));
+        let index = json!({"objects": {"minecraft/lang/zh_cn.json": {"hash": used, "size": 3}}});
+        put_version(
+            &game,
+            "1.21.1",
+            &json!({
+                "id": "1.21.1",
+                "mainClass": "net.minecraft.client.main.Main",
+                "assetIndex": {"id": "17", "sha1": "0", "size": 1, "url": "https://example.invalid/17.json"},
+                "logging": {"client": {
+                    "argument": "-Dlog4j.configurationFile=${path}", "type": "log4j2-xml",
+                    "file": {"id": "client-1.12.xml", "sha1": "0", "size": 1, "url": "https://example.invalid/l.xml"}
+                }},
+                "libraries": [
+                    artifact("com.mojang:brigadier:1.3.10", "com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar"),
+                    artifact_on(
+                        "org.lwjgl:lwjgl:3.3.3:natives-windows",
+                        "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows.jar",
+                        "windows"
+                    ),
+                    artifact_on(
+                        "org.lwjgl:lwjgl:3.3.3:natives-linux",
+                        "org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar",
+                        "linux"
+                    )
+                ]
+            }),
+        );
+        put_version(
+            &game,
+            "Fabric 生存",
+            &json!({
+                "id": "Fabric 生存",
+                "inheritsFrom": "1.21.1",
+                "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.10", "url": "https://maven.fabricmc.net/"}]
+            }),
+        );
+        put_version(
+            &game,
+            "别处装的",
+            &json!({
+                "id": "别处装的",
+                "libraries": [{"name": "com.Example:CaseLib:1", "url": "https://example.invalid/"}]
+            }),
+        );
+        put_version(
+            &game,
+            "机械动力",
+            &json!({
+                "id": "机械动力",
+                "arguments": {"game": [
+                    "--launchTarget", "forgeclient", "--fml.forgeVersion", "47.3.33",
+                    "--fml.mcVersion", "1.20.1", "--fml.mcpVersion", "20230612.114412"
+                ], "jvm": []},
+                "libraries": [artifact(
+                    "net.minecraftforge:fmlloader:1.20.1-47.3.33",
+                    "net/minecraftforge/fmlloader/1.20.1-47.3.33/fmlloader-1.20.1-47.3.33.jar"
+                )]
+            }),
+        );
+        put_version(
+            &game,
+            "1.5.2",
+            &json!({
+                "id": "1.5.2",
+                "assetIndex": {"id": "pre-1.6", "sha1": "0", "size": 1, "url": "https://example.invalid/p.json"}
+            }),
+        );
+        put(&at(&game, "versions/半截/半截.jar"), b"jar");
+
+        let kept = [
+            "libraries/com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar".to_owned(),
+            "libraries/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-windows.jar".to_owned(),
+            "libraries/net/fabricmc/fabric-loader/0.16.10/fabric-loader-0.16.10.jar".to_owned(),
+            "libraries/com/example/caselib/1/caselib-1.jar".to_owned(),
+            "libraries/net/minecraftforge/fmlloader/1.20.1-47.3.33/fmlloader-1.20.1-47.3.33.jar"
+                .to_owned(),
+            "libraries/net/minecraftforge/forge/1.20.1-47.3.33/forge-1.20.1-47.3.33-client.jar"
+                .to_owned(),
+            "libraries/net/minecraft/client/1.20.1-20230612.114412/nested/client-srg.jar"
+                .to_owned(),
+            "assets/log_configs/client-1.12.xml".to_owned(),
+            format!("assets/objects/aa/{used}"),
+            "assets/virtual/pre-1.6/sound/rain.ogg".to_owned(),
+            "assets/skins/ab/abcdef".to_owned(),
+        ];
+        for path in &kept {
+            put(&at(&game, path), b"kept");
+        }
+        put(
+            &at(&game, "assets/indexes/17.json"),
+            index.to_string().as_bytes(),
+        );
+        let removed = [
+            (
+                "libraries/org/lwjgl/lwjgl/3.3.3/lwjgl-3.3.3-natives-linux.jar".to_owned(),
+                5,
+            ),
+            (
+                "libraries/net/minecraftforge/installertools/1.4.1/installertools-1.4.1.jar"
+                    .to_owned(),
+                7,
+            ),
+            ("libraries/old/thing/1/thing-1.jar".to_owned(), 3),
+            ("assets/indexes/8.json".to_owned(), 4),
+            (format!("assets/objects/bb/{stale}"), 6),
+            ("assets/log_configs/client-1.7.xml".to_owned(), 2),
+            ("assets/virtual/legacy/sound/rain.ogg".to_owned(), 9),
+        ];
+        for (path, size) in &removed {
+            put(&at(&game, path), &vec![0u8; *size]);
+        }
+        let removed_bytes: u64 = removed.iter().map(|(_, size)| *size as u64).sum();
+
+        let usage = petalfall.disk_usage().await.unwrap();
+        assert_eq!(
+            usage.unused,
+            UnusedFiles::Known {
+                files: removed.len() as u64,
+                bytes: removed_bytes,
+            }
+        );
+
+        let outcome = petalfall.clean_unused_files().await.unwrap();
+
+        assert_eq!(
+            outcome,
+            CleanupOutcome::Cleaned {
+                deleted_files: removed.len() as u64,
+                deleted_bytes: removed_bytes,
+                failed_files: 0,
+            }
+        );
+        for path in &kept {
+            assert!(at(&game, path).is_file(), "{path}");
+        }
+        assert!(at(&game, "assets/indexes/17.json").is_file());
+        for (path, _) in &removed {
+            assert!(!at(&game, path).exists(), "{path}");
+        }
+        for emptied in [
+            "libraries/old",
+            "libraries/net/minecraftforge/installertools",
+            "assets/objects/bb",
+            "assets/virtual/legacy",
+        ] {
+            assert!(!at(&game, emptied).exists(), "{emptied}");
+        }
+        for root in [
+            "assets/virtual",
+            "assets/log_configs",
+            "libraries/org/lwjgl/lwjgl/3.3.3",
+        ] {
+            assert!(at(&game, root).is_dir(), "{root}");
+        }
+        assert_eq!(
+            petalfall.disk_usage().await.unwrap().unused,
+            UnusedFiles::Known { files: 0, bytes: 0 }
+        );
+    }
+
+    /// 自己的版本 JSON 读不懂、继承的版本不存在：都推不出它们用到的文件，统计与清理都交回这两个版本，什么都不删。
+    /// 没有版本 JSON 的半截目录不在其中。
+    #[tokio::test]
+    async fn versions_whose_files_are_unknown_block_the_cleanup() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        put_version(&game, "好的", &json!({"id": "好的"}));
+        put(&at(&game, "versions/坏的/坏的.json"), b"{oops");
+        put_version(
+            &game,
+            "缺前置",
+            &json!({"id": "缺前置", "inheritsFrom": "不存在"}),
+        );
+        put(&at(&game, "versions/半截/半截.jar"), b"jar");
+        let stale = at(&game, "libraries/old/thing/1/thing-1.jar");
+        put(&stale, b"old");
+        let unresolved = vec![
+            UnresolvedVersion {
+                id: "坏的".to_owned(),
+                reason: UnresolvedReason::VersionJson,
+            },
+            UnresolvedVersion {
+                id: "缺前置".to_owned(),
+                reason: UnresolvedReason::Files,
+            },
+        ];
+
+        let usage = petalfall.disk_usage().await.unwrap();
+        assert_eq!(usage.unused, UnusedFiles::Unresolved(unresolved.clone()));
+        assert_eq!(usage.libraries_bytes, 3, "占用照常统计");
+
+        let outcome = petalfall.clean_unused_files().await.unwrap();
+
+        assert_eq!(outcome, CleanupOutcome::Unresolved(unresolved));
+        assert!(stale.is_file());
+    }
+
+    /// 游戏目录按顶层归类：实例库列出的实例各算各的（按占用从大到小），依赖版本记录里的合进依赖版本，元数据区里的
+    /// 存档备份与整合包重试位分开记，其余都是其他文件。数据目录里的托管 Java 含换新版本的暂存，缓存含整合包重试位。
+    #[tokio::test]
+    async fn usage_splits_the_game_dir_and_the_launcher_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        let data = tmp.path();
+        let small = put_version(&game, "小的", &json!({"id": "小的"}));
+        let big = put_version(&game, "大的", &json!({"id": "大的"}));
+        put(&at(&game, "versions/大的/saves/世界/level.dat"), &[0; 100]);
+        let base = put_version(&game, "1.21.1", &json!({"id": "1.21.1"}));
+        put(&at(&game, "versions/1.21.1/1.21.1.jar"), &[0; 50]);
+        write_base_record(&game, &["1.21.1"]);
+        put(&at(&game, "libraries/a/b/1/b-1.jar"), &[0; 10]);
+        put(&at(&game, "assets/skins/ab/abcdef"), &[0; 20]);
+        put(&at(&game, "saves/共用/level.dat"), &[0; 30]);
+        put(&at(&game, "options.txt"), &[0; 5]);
+        put(&at(&game, "versions/说明.txt"), &[0; 4]);
+        let meta = game.join(PETALFALL_META_DIR);
+        put(&at(&meta, "backups/shared/共用/1-auto.zip"), &[0; 40]);
+        put(&at(&meta, "modpacks/files-0123abcd-retry/sha1-00"), &[0; 6]);
+        put(&at(data, "runtime/21/bin/java.exe"), &[0; 70]);
+        put(&at(data, "runtime-update/21/bin/java.exe"), &[0; 8]);
+        put(&at(data, "cache/meta/version_manifest.json"), &[0; 9]);
+        put(&at(data, "cache/skins/x.png"), &[0; 3]);
+
+        let usage = petalfall.disk_usage().await.unwrap();
+
+        // 依赖版本记录与核对时写下的数据格式记号
+        let meta_files: u64 = std::fs::read_dir(&meta)
+            .unwrap()
+            .map(|entry| entry.unwrap().metadata().unwrap())
+            .filter(|meta| meta.is_file())
+            .map(|meta| meta.len())
+            .sum();
+        assert_eq!(
+            usage,
+            DiskUsage {
+                instances: vec![
+                    InstanceUsage {
+                        id: "大的".to_owned(),
+                        bytes: big + 100,
+                    },
+                    InstanceUsage {
+                        id: "小的".to_owned(),
+                        bytes: small,
+                    },
+                ],
+                base_versions_bytes: base + 50,
+                libraries_bytes: 10,
+                assets_bytes: 20,
+                other_bytes: 30 + 5 + 4 + meta_files,
+                java_bytes: 78,
+                world_backups_bytes: 40,
+                cache_bytes: 9 + 3 + 6,
+                unused: UnusedFiles::Known {
+                    files: 1,
+                    bytes: 10,
+                },
+            }
+        );
+    }
+
+    /// 游戏目录还不存在：游戏目录各项为 0，落樱自己的照常统计，也不因为统计一下就把目录建出来。
+    #[tokio::test]
+    async fn absent_game_dir_counts_only_the_launcher_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        put(&at(tmp.path(), "runtime/17/release"), &[0; 7]);
+
+        let usage = petalfall.disk_usage().await.unwrap();
+
+        assert!(usage.instances.is_empty());
+        assert_eq!(
+            (usage.libraries_bytes, usage.other_bytes, usage.java_bytes),
+            (0, 0, 7)
+        );
+        assert_eq!(usage.unused, UnusedFiles::Known { files: 0, bytes: 0 });
+        assert!(!petalfall.game_dir().exists());
+    }
+}

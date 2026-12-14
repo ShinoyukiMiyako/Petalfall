@@ -36,7 +36,7 @@ const PROBE_CACHE_FILE: &str = "java-probe-cache.json";
 /// 托管运行时换新版本时的暂存目录名，位于数据目录下：新版本先整份下载到 `<主版本>/`，换下来的旧版本移到
 /// `<主版本>.old-<Unix 毫秒>/` 再删除。不放在 `runtime/` 下：托管目录被当作运行时来源扫描，下载到一半或等着
 /// 替换的新版本不能被启动挑中。
-const RUNTIME_UPDATE_DIR: &str = "runtime-update";
+pub(crate) const RUNTIME_UPDATE_DIR: &str = "runtime-update";
 
 /// 托管的一个运行时在 Mojang 清单上有新版本。
 #[derive(Debug, Clone, PartialEq, Eq)]

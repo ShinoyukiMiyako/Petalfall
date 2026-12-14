@@ -1,35 +1,23 @@
 //! 移动实例时要补到目标游戏目录的共用文件：库、资源、日志配置、加载器处理器产物与继承链上的基底版本。
 //!
-//! 清单与启动时的文件计划同一套规则：继承链合并、换掉有问题的库之后按运行环境筛出的库（含 natives）、启动解压
-//! natives 时读的 jar、日志配置、资源索引与索引里的对象。只看存在不看大小与哈希：目标里已有的文件可能正被那边
-//! 的别的实例使用，一律不碰；源里的文件按原样带过去，坏了的由目标那边启动时的校验补下载。
+//! 清单与启动时的文件计划同一套规则，由 [`crate::version_files`] 算出。只看存在不看大小与哈希：目标里已有的文件
+//! 可能正被那边的别的实例使用，一律不碰；源里的文件按原样带过去，坏了的由目标那边启动时的校验补下载。
 //!
-//! 1.20.4 之前的 Forge 补丁 jar 与反混淆产物是安装时处理器在本地生成的，不在库清单里，也下载不回来，只能按
-//! 合并后版本 JSON 的 `--fml.*` 启动参数推出产物所在的库目录，整目录带上。旧版资源布局的展开目录不带：启动时
-//! 由资源对象重新展开。
+//! 加载器处理器产物所在的库目录整目录带上。旧版资源布局的展开目录不带：启动时由资源对象重新展开。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use petalfall_install::GameLayout;
-use petalfall_install::natives::native_jar_relpath;
-use petalfall_install::plan::{asset_object_tasks, library_tasks, logging_task, processor_outputs};
-use petalfall_instance::{discover_versions, is_safe_instance_id};
-use petalfall_version::{
-    RuntimeContext, VersionJson, check_path_segment, replace_libraries, resolve, select_libraries,
-};
+use petalfall_instance::discover_versions;
+use petalfall_version::RuntimeContext;
 use serde_json::Value;
 
-use crate::InstanceError;
 use crate::error::{CoreError, Result};
 use crate::instance_move::{BaseConflict, BaseConflictReason};
 use crate::instances::{blocking_dependents, hide_base_versions};
-use crate::launch::read_asset_index;
 use crate::modfs::try_exists;
-use crate::workdir::read_version_json;
-
-/// 继承链的长度上限，与 `instances.rs` 里给实例锁取链的上限相同：两边取到的基底要一致。
-const MAX_INHERIT_DEPTH: usize = 16;
+use crate::version_files::{read_chain, shared_files};
 
 /// 一个要补到目标的文件。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,31 +74,10 @@ pub(crate) async fn plan_dependencies(
     let source = GameLayout::new(source_game_dir);
     let target = GameLayout::new(target_game_dir);
     let chain = read_chain(&source, id).await?;
-    let mut merged = resolve(&chain.root, &chain.provider)?;
-    replace_libraries(&mut merged);
-
-    let mut listed: Vec<PathBuf> = library_tasks(&merged, runtime, &source)?
-        .into_iter()
-        .map(|task| task.dest)
-        .collect();
-    listed.extend(native_jars(&merged, runtime, &source)?);
-    if let Some(task) = logging_task(&merged, &source)? {
-        listed.push(task.dest);
-    }
-    if let Some(index) = &merged.asset_index {
-        let index_path = source.asset_index_json(&index.id)?;
-        // 源里没有索引时它自己算一个缺失；对象无从知道，就不列。
-        if try_exists(&index_path).await? {
-            let objects = read_asset_index(&source, &index.id).await?;
-            listed.extend(
-                asset_object_tasks(&objects, &source)?
-                    .into_iter()
-                    .map(|task| task.dest),
-            );
-        }
-        listed.push(index_path);
-    }
-    let processor_dirs = processor_output_dirs(&merged, &source)?;
+    let merged = chain.merge()?;
+    // 源里没有资源索引时它自己算一个缺失。
+    let shared = shared_files(&merged, runtime, &source).await?;
+    let (listed, processor_dirs) = (shared.files, shared.processor_dirs);
 
     let source_root = source.root().to_path_buf();
     let target_root = target.root().to_path_buf();
@@ -133,122 +100,6 @@ pub(crate) async fn plan_dependencies(
         plan.conflicting_bases = describe_conflicts(&target, blocked).await?;
     }
     Ok(plan)
-}
-
-/// 源里的继承链：实例自己的版本 JSON、按 `inheritsFrom` 原文索引的祖先（交给 [`resolve`] 合并），以及祖先 id，
-/// 由近及远。
-struct Chain {
-    root: VersionJson,
-    provider: HashMap<String, VersionJson>,
-    bases: Vec<String>,
-}
-
-/// 沿 `inheritsFrom` 在源 `versions/` 里读继承链，口径同 [`crate::Petalfall::inheritance_chain`]：不分大小写判环、
-/// 空白的 `inheritsFrom` 当作没有、上限 [`MAX_INHERIT_DEPTH`] 层。那边链断了就停，这里要合并出完整的版本 JSON
-/// 才算得出库，所以缺环、坏 JSON、环、超长都照实报错。
-async fn read_chain(source: &GameLayout, id: &str) -> Result<Chain> {
-    if !is_safe_instance_id(id) {
-        return Err(InstanceError::InvalidId { id: id.to_owned() }.into());
-    }
-    let versions_dir = source.versions_dir();
-    let root = read_version_json(&versions_dir, id)
-        .await?
-        .map(without_blank_parent)
-        .ok_or_else(|| CoreError::VersionNotInstalled { id: id.to_owned() })?;
-
-    // 实例锁与 Windows 的目录名都不分大小写，判环也不分。
-    let mut seen = HashSet::from([id.to_lowercase()]);
-    let mut provider = HashMap::new();
-    let mut bases: Vec<String> = Vec::new();
-    let mut child = id.to_owned();
-    let mut next = root.inherits_from.clone();
-    while let Some(parent) = next.take() {
-        if bases.len() == MAX_INHERIT_DEPTH {
-            return Err(InstanceError::Broken {
-                id: id.to_owned(),
-                reason: format!("继承链超过 {MAX_INHERIT_DEPTH} 层"),
-            }
-            .into());
-        }
-        check_path_segment(&parent).map_err(|problem| petalfall_install::Error::UnsafePath {
-            entry: format!("版本 {child} 的 inheritsFrom"),
-            path: parent.clone(),
-            problem,
-        })?;
-        if !seen.insert(parent.to_lowercase()) {
-            let mut cycle = vec![id.to_owned()];
-            cycle.extend(bases);
-            cycle.push(parent);
-            return Err(petalfall_version::Error::InheritCycle { chain: cycle }.into());
-        }
-        let json = read_version_json(&versions_dir, &parent)
-            .await?
-            .map(without_blank_parent)
-            .ok_or_else(|| petalfall_version::Error::MissingInherited {
-                id: parent.clone(),
-                referenced_by: child.clone(),
-            })?;
-        next = json.inherits_from.clone();
-        provider.insert(parent.clone(), json);
-        bases.push(parent.clone());
-        child = parent;
-    }
-    Ok(Chain {
-        root,
-        provider,
-        bases,
-    })
-}
-
-/// 空白的 `inheritsFrom` 按没有处理（同 `inheritance_chain`），不留给 [`resolve`] 当成一个缺失的前置。
-fn without_blank_parent(mut json: VersionJson) -> VersionJson {
-    if json
-        .inherits_from
-        .as_deref()
-        .is_some_and(|parent| parent.trim().is_empty())
-    {
-        json.inherits_from = None;
-    }
-    json
-}
-
-/// 启动解压 natives 时读的 jar，口径同 `petalfall_install::natives::extract_all_natives`。旧式 natives 库只写了
-/// `natives` 映射、没有 `downloads.classifiers` 时下载计划不给它排任务，解压却按坐标拼出 jar 去读：漏带了，目标
-/// 那边启动卡在解压本地库，补全也补不回来。
-fn native_jars(
-    merged: &VersionJson,
-    runtime: &RuntimeContext,
-    layout: &GameLayout,
-) -> Result<Vec<PathBuf>> {
-    let mut jars = Vec::new();
-    for lib in select_libraries(merged, runtime) {
-        if !merged.extracts_native(lib) {
-            continue;
-        }
-        if let Some(relative) = native_jar_relpath(lib, runtime)? {
-            jars.push(layout.checked_library_path(&lib.name, &relative)?);
-        }
-    }
-    Ok(jars)
-}
-
-/// 加载器处理器产物所在的库目录：[`processor_outputs`] 按合并后版本 JSON 的 `--fml.*` 启动参数推出的补丁 jar
-/// 所在的目录，以及反混淆目录，都整目录带上。反混淆目录里有一个只在 1.13 到 1.15 的 Forge 上才有，别的版本
-/// 源里没有它，由 [`collect_files`] 跳过。不是 Forge 系的版本没有这些参数，得到空表。
-fn processor_output_dirs(merged: &VersionJson, layout: &GameLayout) -> Result<Vec<PathBuf>> {
-    let outputs = processor_outputs(merged)?;
-    let patched_dirs = outputs.patched_jars.iter().map(|jar| {
-        layout
-            .library_path(jar)
-            .parent()
-            .expect("补丁 jar 的路径带着坐标目录")
-            .to_path_buf()
-    });
-    let deobf_dirs = outputs
-        .deobf_dirs
-        .iter()
-        .map(|dir| layout.library_path(dir));
-    Ok(patched_dirs.chain(deobf_dirs).collect())
 }
 
 /// 把清单里的文件与处理器产物目录下的文件落到目标，去掉目标已有的。清单里源也缺的计数；产物目录在源里不存在
