@@ -166,7 +166,7 @@ export const FOREIGN_ACTION_ERROR = {
 } satisfies Copy<typeof zh.FOREIGN_ACTION_ERROR>;
 
 export const GAME_DIR_SWITCH_COPY = {
-  busyReason: "有遊戲或下載正在進行，結束後才能切換",
+  busyReason: "有遊戲正在執行，或有任務正在使用目前的遊戲目錄，結束後才能切換",
   unavailableReason: "無法存取此位置，不能切換",
   bangError: "路徑中不能包含「!」，否則 Java 無法讀取該位置的遊戲檔案",
   confirmTitle: (name: string) => `切換至「${name}」？`,

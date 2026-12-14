@@ -179,7 +179,7 @@ export const FOREIGN_ACTION_ERROR = {
 
 /** 切换游戏目录：设置页的其他文件夹、实例库的目录选择与空状态走同一个流程，说法也是同一套。 */
 export const GAME_DIR_SWITCH_COPY = {
-  busyReason: "有游戏或下载正在进行，结束后才能切换",
+  busyReason: "有游戏正在运行，或有任务正在使用当前游戏目录，结束后才能切换",
   unavailableReason: "位置不可访问，无法切换",
   bangError: "路径中不能包含「!」，否则 Java 无法读取该位置的游戏文件",
   confirmTitle: (name: string) => `切换到「${name}」？`,

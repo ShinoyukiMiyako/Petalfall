@@ -18,6 +18,6 @@ export const SHORTCUT_COPY = {
   launchError: "無法從捷徑啟動",
   invalid: "捷徑的參數無效。請重新建立捷徑",
   instanceGone: (name: string) => `找不到實例「${name}」，可能已被刪除或重新命名。請重新建立捷徑`,
-  otherDirectoryBusy: "此實例位於其他遊戲目錄。有遊戲或下載正在進行，結束後才能切換",
+  otherDirectoryBusy: "此實例位於其他遊戲目錄。有遊戲正在執行，或有任務正在使用目前的遊戲目錄，結束後才能切換",
   readError: "無法讀取捷徑的啟動要求",
 } satisfies Copy<typeof zh.SHORTCUT_COPY>;

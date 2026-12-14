@@ -131,14 +131,9 @@ export function microsoftLoginUnavailable(state: LauncherState): boolean {
   return state.settings !== null && !state.settings.microsoftLoginAvailable;
 }
 
-/** 游戏在跑或有任务在下时不能换游戏目录。 */
-export function gameDirectoryBusy(state: LauncherState): boolean {
-  return anyGameActive(state) || activeTasks(state).length > 0;
-}
-
 /**
- * 游戏目录此刻有人在用：有游戏在加载或运行，或有排队、进行中的任务要读写游戏目录。设置页的「更改」与「切换」按它；
- * Java 下载与另存为的文件不在游戏目录里（GAME_DIR_FREE_COMMANDS），不挡切换。
+ * 游戏目录此刻有人在用：有游戏在加载或运行，或有排队、进行中的任务要读写游戏目录。凡是更改、切换游戏目录的入口都按它
+ * （设置页、实例库、主页、移动完成的通知、快捷方式启动）；Java 下载与另存为的文件不在游戏目录里（GAME_DIR_FREE_COMMANDS），不挡切换。
  */
 export function gameDirInUse(state: LauncherState): boolean {
   return anyGameActive(state) || state.tasks.some((t) => isActiveTask(t) && !GAME_DIR_FREE_COMMANDS.has(t.spec.command));

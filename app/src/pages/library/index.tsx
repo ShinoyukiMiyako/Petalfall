@@ -22,7 +22,7 @@ import { describeError, gameDirDataRejectionOf } from "../../state/errors";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { useGameDirectories, type GameDirectoryDto } from "../../state/queries/catalog";
 import type { PageProps } from "../../state/route";
-import { activeSessions, gameDirectoryBusy } from "../../state/selectors";
+import { activeSessions, gameDirInUse } from "../../state/selectors";
 import { useUiShape } from "../../state/ui-shape";
 import { Appear } from "../../ui/Appear";
 import { Banner, BannerSlot } from "../../ui/Banner";
@@ -97,7 +97,7 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
   const pinCount = useLauncherSelector((s) => s.sidebarPins.length);
   // 加载或运行中的各局的实例 id：只随开局与结束变
   const activeIds = useLauncherSelector((s) => activeSessions(s).map((session) => session.instanceId), shallowArrayEqual);
-  const directoryBusy = useLauncherSelector(gameDirectoryBusy);
+  const directoryBusy = useLauncherSelector(gameDirInUse);
   const actions = useLauncherActions();
   const { route: navRoute, go, replace } = useNav();
   const activeRoute = route ?? (navRoute.page === "library" ? navRoute : undefined);
