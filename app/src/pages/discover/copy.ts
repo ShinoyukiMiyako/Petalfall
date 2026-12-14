@@ -10,6 +10,7 @@ import { DOWNLOAD_COPY } from "../settings/general-copy";
 import * as enUS from "./copy.en-US";
 import * as zhCN from "./copy.zh-CN";
 import * as zhTW from "./copy.zh-TW";
+import type { CurseForgeSkip } from "./model";
 
 const TEXT = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
@@ -41,6 +42,12 @@ export const SEARCH_COPY = {
   emptyNoQuery: (kind: DiscoverKind) => TEXT.EMPTY_NO_QUERY[kind],
 } as const;
 
+/** 说明行里 CurseForge 没有参与的那一段：Modrinth 照常参与时写明结果只来自它，它也没参与时只写原因。 */
+export function curseForgeSkipText(skip: CurseForgeSkip): string {
+  if (skip.reason === "category_unmapped") return skip.modrinthOnly ? SEARCH_COPY.onlyModrinthUnmapped(skip.names) : SEARCH_COPY.curseForgeUnmapped(skip.names);
+  return skip.modrinthOnly ? SEARCH_COPY.onlyModrinthKeyMissing : SEARCH_COPY.curseForgeKeyMissing;
+}
+
 export const DETAIL_COPY = {
   ...TEXT.DETAIL_COPY,
   // Mod 版本的不稳定通道沿用启动器自己发布通道的叫法，与实例页的 MOD_CHANNEL_LABEL 同源
@@ -52,6 +59,11 @@ export const INSTALL_COPY = {
   ...TEXT.INSTALL_COPY,
   blockedAutoTry: TEXT.INSTALL_COPY.blockedAutoTry(DOWNLOAD_COPY.restricted),
 } as const;
+
+/** 整合包安装取消后的说明：开始下载过的才有已下载的文件留着，排队时就取消的不提。 */
+export function modpackCancelledText(started: boolean): string {
+  return started ? MODPACK_COPY.cancelled : MODPACK_COPY.cancelledQueued;
+}
 
 const { off, offSave, on } = TEXT.BLOCKED_COPY.restrictedSetting;
 

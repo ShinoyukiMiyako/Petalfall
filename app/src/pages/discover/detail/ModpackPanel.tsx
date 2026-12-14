@@ -43,7 +43,7 @@ import { Select } from "../../../ui/Select";
 import { SmoothPercent } from "../../../ui/SmoothPercent";
 import { WarnNote } from "../../../ui/WarnNote";
 import { BlockedFilesModal } from "../BlockedFilesModal";
-import { DETAIL_COPY, IMPORT_COPY, MODPACK_COPY, SEARCH_COPY } from "../copy";
+import { DETAIL_COPY, IMPORT_COPY, MODPACK_COPY, modpackCancelledText, SEARCH_COPY } from "../copy";
 import { BundledJarList, type BundledJar } from "../ImportModpackDialog";
 import { instancesFromPack, type ProjectOrigin } from "../model";
 import { uniqueName } from "../names";
@@ -169,7 +169,8 @@ type Progress =
   | { kind: "queued" }
   | { kind: "downloading"; progress: number }
   | { kind: "ready" }
-  | { kind: "cancelled" }
+  /** started：开始下载过（不是排队时就取消的），已下载的文件留着。 */
+  | { kind: "cancelled"; started: boolean }
   /**
    * blocked：以需要手动下载的文件失败时的清单，其余失败为 null。repeats：原样重试必然同样失败（见 retryRepeatsReason，
    * 失败通知对这类失败不给重试），这时不给重试、放开表单。retryBlocked：重试此刻被挡住时置灰的原因（见 retryBlockedReason：
@@ -289,7 +290,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
         // 任务完成后还要写封面、固定、重扫实例，实例就绪才算装好
         return created !== undefined && created.status === "ready" ? { kind: "ready" } : { kind: "downloading", progress: 1 };
       case "cancelled":
-        return { kind: "cancelled" };
+        return { kind: "cancelled", started: task.startedAt !== null };
       case "failed":
         if (task.error === null) throw new Error(`导入任务 ${task.id} 失败却没有错误记录`);
         return {
@@ -493,7 +494,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
         {/* 提交时才生效的选项，与名称、封面同样随开始安装收起，取消后回来 */}
         <Appear>
           {editable && (
-            <div key="auto-update" className={styles.packOption}>
+            <div key="auto-update" className={styles.optionBlock}>
               <Checkbox checked={autoUpdate} onChange={setAutoUpdate} label={MODPACK_COPY.autoUpdate} />
               <span className={styles.panelHint}>{MODPACK_COPY.autoUpdateHint}</span>
             </div>
@@ -531,7 +532,7 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
           )}
           {progress !== null && progress.kind === "cancelled" && (
             <Callout key="cancelled" tone="info" fullText>
-              {MODPACK_COPY.cancelled}
+              {modpackCancelledText(progress.started)}
             </Callout>
           )}
           {progress !== null && progress.kind === "failed" && (

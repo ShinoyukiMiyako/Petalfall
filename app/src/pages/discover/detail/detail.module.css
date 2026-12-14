@@ -408,16 +408,8 @@
   color: var(--sk-text-2);
 }
 
-/* 「经 Sinytra Connector 安装」与下面那行说明是一体的，比面板里块与块之间靠得近 */
-.connectorOption {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-4);
-  min-width: 0;
-}
-
-/* 整合包面板的「启动前自动更新」与它的说明，同上 */
-.packOption {
+/* 面板里的勾选项与下面那行说明是一体的，比面板里块与块之间靠得近：安装面板的「经 Sinytra Connector 安装」、整合包面板的「启动前自动更新」 */
+.optionBlock {
   display: flex;
   flex-direction: column;
   gap: var(--sk-space-4);

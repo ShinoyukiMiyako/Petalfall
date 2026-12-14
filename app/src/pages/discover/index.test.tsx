@@ -522,6 +522,26 @@ describe("发现页：搜索", () => {
     expect(nav.route).toEqual({ page: "discover", kind: "shader" });
   });
 
+  it("资源包收起后、下面几排还没淡完就再展开：焦点落在被拉回的最后一排的展开键上，不掉回页面开头", async () => {
+    await mount({ page: "discover", kind: "resourcepack" });
+    const focusedToggle = () => {
+      const el = document.activeElement;
+      if (!(el instanceof HTMLButtonElement)) throw new Error("焦点不在按钮上");
+      return { label: labelOf(el), row: el.closest('[role="group"]')?.getAttribute("aria-label"), leaving: el.closest("[inert]") !== null };
+    };
+    act(() => buttonByText("更多").focus());
+    act(() => buttonByText("更多").click());
+    await flush();
+    expect(focusedToggle()).toEqual({ label: "收起", row: "分辨率", leaving: false });
+    // 收起：下面几排开始淡出（jsdom 不出帧，一直停在退场中），展开键换到第一排
+    act(() => (document.activeElement as HTMLButtonElement).click());
+    expect(focusedToggle()).toEqual({ label: "更多", row: "热门分类", leaving: false });
+    // 再展开：退场中的几排被拉回、节点没有重挂，焦点要交给最后一排原来那个展开键
+    act(() => (document.activeElement as HTMLButtonElement).click());
+    await flush();
+    expect(focusedToggle()).toEqual({ label: "收起", row: "分辨率", leaving: false });
+  });
+
   it("换类型时新面板从所选标签在标签条上的那一侧横移淡入：往右换从右边来，往左换从左边来", async () => {
     await mount();
     const kindTab = (label: string) => {
@@ -1372,8 +1392,11 @@ describe("发现页：资源详情与安装", () => {
     await mount();
     act(() => card("柔光材质").click());
     await flush();
-    // 只请求一份不过滤的列表，截断标记随它一起来
-    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "R1", gameVersions: [], loaders: [] }]);
+    // 不过滤的列表带回截断标记，再按实例用到的游戏版本补拉一份；补过仍不全，照样说明
+    expect(callsOf(ipc, "list_mod_versions")).toEqual([
+      { platform: "modrinth", projectId: "R1", gameVersions: [], loaders: [] },
+      { platform: "modrinth", projectId: "R1", gameVersions: ["1.21.1"], loaders: [] },
+    ]);
     expect(notes()).toBe(1);
     const versionsTab = [...dialog().querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "版本");
     if (versionsTab === undefined) throw new Error("没有版本标签");

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { CATEGORY_NAME } from "./copy";
+import { CATEGORY_NAME, curseForgeSkipText } from "./copy";
 import { entry, result, summary } from "./fixtures";
 import {
   allPlatformsFailed,
@@ -402,12 +402,30 @@ describe("平台结果的说明", () => {
   it("CurseForge 因分类换算不到或缺密钥没参与时说明，换算不到时写出是哪几个分类；用户只选 Modrinth 时不说明", () => {
     const skipped = (platform: "modrinth" | "curseforge", reason: "filtered" | "key_missing" | "category_unmapped", categories: string[] = []) =>
       result([], { skipped: [{ platform, reason, categories }] });
-    expect(curseForgeSkipNote(skipped("curseforge", "category_unmapped", ["decoration", "64x"]))).toEqual({ reason: "category_unmapped", names: ["装饰", "64x"] });
-    expect(curseForgeSkipNote(skipped("curseforge", "key_missing"))).toEqual({ reason: "key_missing" });
+    expect(curseForgeSkipNote(skipped("curseforge", "category_unmapped", ["decoration", "64x"]))).toEqual({ reason: "category_unmapped", names: ["装饰", "64x"], modrinthOnly: true });
+    expect(curseForgeSkipNote(skipped("curseforge", "key_missing"))).toEqual({ reason: "key_missing", modrinthOnly: true });
     expect(curseForgeSkipNote(skipped("curseforge", "filtered"))).toBeNull();
     expect(curseForgeSkipNote(skipped("modrinth", "filtered"))).toBeNull();
     // 后端说因分类没参与却没列出分类：契约被破坏，不写一句空的说明
     expect(() => curseForgeSkipNote(skipped("curseforge", "category_unmapped"))).toThrow(/哪几个分类/);
+  });
+
+  it("平台只选 CurseForge、它又没参与时 Modrinth 也被跳过：说明只写原因，不写「仅 Modrinth」", () => {
+    const onlyCurseForge = (reason: "key_missing" | "category_unmapped", categories: string[] = []) =>
+      result([], {
+        skipped: [
+          { platform: "modrinth", reason: "filtered", categories: [] },
+          { platform: "curseforge", reason, categories },
+        ],
+      });
+    const unmapped = curseForgeSkipNote(onlyCurseForge("category_unmapped", ["decoration"]));
+    const keyMissing = curseForgeSkipNote(onlyCurseForge("key_missing"));
+    expect([unmapped, keyMissing]).toEqual([
+      { reason: "category_unmapped", names: ["装饰"], modrinthOnly: false },
+      { reason: "key_missing", modrinthOnly: false },
+    ]);
+    if (unmapped === null || keyMissing === null) throw new Error("CurseForge 没有参与时应当有说明");
+    expect([curseForgeSkipText(unmapped), curseForgeSkipText(keyMissing)]).toEqual(["CurseForge 无「装饰」分类", "未配置 CurseForge 密钥"]);
   });
 });
 
