@@ -1,6 +1,6 @@
 //! 下载进度上报。
 //!
-//! [`DownloadProgress`] 是暴露给前端进度条的快照结构；[`ProgressReporter`] 是引擎内部的
+//! [`DownloadProgress`] 是暴露给前端进度条的快照结构；`ProgressReporter` 是引擎内部的
 //! 累加器（原子计数 + 采样器），通过 [`tokio::sync::watch`] 把快照推给观察者。
 //!
 //! 字节有两套计数，各司其职：
@@ -19,7 +19,7 @@
 //! 速度由独立采样任务按固定间隔对传输字节增量做 EWMA 平滑得到。
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -197,6 +197,8 @@ pub(crate) struct FileProgress {
     gate: Arc<DownloadGate>,
     /// 该文件所属任务的暂停开关；不能暂停的下载为 `None`。
     pause: Option<Arc<PauseSwitch>>,
+    /// 该文件此刻在下载闸上排队等连接名额的请求数，克隆出的分片共用，见 `DownloadGate::seat`。
+    queued: Arc<AtomicUsize>,
 }
 
 impl FileProgress {
@@ -215,6 +217,7 @@ impl FileProgress {
             link,
             gate,
             pause,
+            queued: Arc::default(),
         }
     }
 
@@ -238,6 +241,16 @@ impl FileProgress {
             .as_ref()
             .map_or(std::time::Duration::ZERO, |pause| pause.held());
         self.gate.held() + paused
+    }
+
+    /// 该文件排队等连接名额的计数，给为它发请求的路由用：排队时记在这里。
+    pub(crate) fn seat_queue(&self) -> Arc<AtomicUsize> {
+        self.queued.clone()
+    }
+
+    /// 该文件此刻有没有请求在排队等连接名额。
+    pub(crate) fn queued_for_seat(&self) -> bool {
+        self.queued.load(Ordering::Relaxed) > 0
     }
 
     /// 该文件迄今在网络上读到的原始字节。

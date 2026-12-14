@@ -18,6 +18,11 @@ const PROMPTLY: Duration = Duration::from_secs(10);
 
 /// 文件名带 `asset` 的才能先放过。
 fn pool(concurrency: usize) -> DownloadPool {
+    pool_on(Arc::default(), concurrency)
+}
+
+/// 同 [`pool`]，经 `gate` 读。
+fn pool_on(gate: Arc<DownloadGate>, concurrency: usize) -> DownloadPool {
     let config = DownloadConfig {
         chunk: ChunkConfig {
             enabled: false,
@@ -28,16 +33,14 @@ fn pool(concurrency: usize) -> DownloadPool {
         ..DownloadConfig::default()
     };
     let client = petalfall_base::http::build_client().expect("构建客户端");
-    DownloadPool::new(Downloader::new(client, config), concurrency).with_stall_cutoff(
-        IDLE,
-        |left| {
-            left.iter().all(|task| {
-                task.dest
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().contains("asset"))
-            })
-        },
-    )
+    let downloader = Downloader::new(client, config).with_gate(gate);
+    DownloadPool::new(downloader, concurrency).with_stall_cutoff(IDLE, |left| {
+        left.iter().all(|task| {
+            task.dest
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().contains("asset"))
+        })
+    })
 }
 
 async fn mount(server: &MockServer, route: &str, delay: Duration) {
@@ -96,6 +99,47 @@ async fn hanging_files_that_may_be_left_are_given_up_together() {
     assert_eq!(progress.borrow().finished, 4);
     let on_disk = std::fs::read_dir(dir.path()).unwrap().count();
     assert_eq!(on_disk, 1, "只留下下完的那个，没有临时文件");
+}
+
+/// 限速限得只剩一个连接名额、名额被别的任务挂着不回应的请求占着时，排队等名额不算进展：一个字节都没在走，
+/// 照样按耐心上限停下，不等占着名额的那个请求超时。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queueing_behind_a_hanging_request_is_not_progress() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    mount(&server, "/library", HANG).await;
+    mount(&server, "/asset0", Duration::ZERO).await;
+    let gate = Arc::new(DownloadGate::with_limit(std::num::NonZeroU64::new(
+        crate::gate::CONNECTION_FLOOR_BYTES_PER_SEC,
+    )));
+    // 别的任务里放不过的文件，它的请求占着唯一的名额、挂着不回应。
+    let other = tokio::spawn({
+        let pool = pool_on(gate.clone(), 1);
+        let tasks = vec![task(&server, dir.path(), "/library")];
+        async move { pool.download_all(tasks, None).await }
+    });
+    let deadline = Instant::now() + PROMPTLY;
+    while gate.connections() == 0 {
+        assert!(Instant::now() < deadline, "别的任务应占上名额");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let started = Instant::now();
+    let report = pool_on(gate.clone(), 1)
+        .download_all(vec![task(&server, dir.path(), "/asset0")], None)
+        .await
+        .unwrap();
+
+    assert!(started.elapsed() < PROMPTLY, "{:?}", started.elapsed());
+    assert_eq!((report.total, report.succeeded), (1, 0));
+    assert!(
+        matches!(report.failures[0].error, Error::Stalled { .. }),
+        "{:?}",
+        report.failures[0].error
+    );
+    assert_eq!(gate.held(), Duration::ZERO, "没有读取被限速拦住过");
+    assert!(!other.is_finished(), "占着名额的请求还挂着");
+    other.abort();
 }
 
 /// 剩下的里面有放不过的文件时照常等它；它下完之后没有进展的时长从头算起，再不等别的。
