@@ -29,6 +29,12 @@ describe("后端错误的繁体正文", () => {
     expect(text("instance_move_blocked", { id: "1.21", blocker: { kind: "insufficient_space", needed: 3 * 1024 ** 3, available: 1024 ** 3 } })).toBe("目標磁碟空間不足：需要 3.0 GB，可用 1.0 GB");
   });
 
+  it("备份或导出存档时有打不进包的项：说是哪一项、为什么，不说备份坏了", () => {
+    expect(text("world_entry_unpackable", { path: "D:/saves/w", entry: "link", rule: "symlink" })).toBe("D:/saves/w 中的「link」是符號連結，無法打包");
+    expect(text("world_entry_unpackable", { path: "D:/saves/w", entry: "data/x\u{FFFD}y", rule: "not_unicode" })).toBe("D:/saves/w 中的「data/x\u{FFFD}y」名稱不是有效的 Unicode，無法打包");
+    expect(text("world_entry_unpackable", {})).toBe("存檔中有無法打包的項目");
+  });
+
   it("OptiFine 装不上时按原因写出是哪一种", () => {
     expect(text("install_failed", { reason: "optifine_build_not_found", mc_version: "1.20.1", edition: "HD_U_I6" })).toBe("找不到適用於 Minecraft 1.20.1 的 OptiFine HD_U_I6");
     expect(text("install_failed", { reason: "optifine_loader_unsupported", loader: "Fabric" })).toBe("OptiFine 無法與 Fabric 一起安裝，只能單獨安裝或與 Forge 一起安裝");

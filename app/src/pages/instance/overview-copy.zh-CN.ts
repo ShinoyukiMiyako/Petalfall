@@ -110,7 +110,7 @@ export const LOCK_REASON = {
     cloning: "正在复制此实例，完成后才能导出",
     broken: "实例文件不完整，修复后才能导出",
     savesInGame: "游戏运行时存档随时写入，游戏退出后才能打包存档",
-    savesBackingUp: "正在备份或恢复存档，完成后才能打包存档",
+    savesBackingUp: "正在处理存档，完成后才能打包存档",
   },
   /** 移到别的游戏目录：活动与基底的锁走 lockReason，这里是它管不到的两种。 */
   move: {
@@ -306,7 +306,7 @@ export const OVERVIEW_COPY = {
     legacy: "1.20 之前的版本无法直接进入存档",
     moving: "实例正在移动到其他游戏目录，完成后才能启动",
     cloning: "正在复制此实例，完成后才能启动",
-    backingUp: "正在备份或恢复存档，完成后才能启动",
+    backingUp: "正在处理存档，完成后才能启动",
     launching: "正在启动此实例",
     running: "游戏正在运行",
   },

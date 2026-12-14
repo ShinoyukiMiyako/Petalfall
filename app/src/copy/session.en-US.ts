@@ -76,7 +76,7 @@ export const LAUNCH_COPY = {
   updatingTitle: (pct: string) => `Updating modpack ${pct}`,
   rollingBackTitle: (pct: string) => `Rolling back modpack ${pct}`,
   pausedTitle: (pct: string) => `Paused ${pct}`,
-  savesBusy: "Can't launch while worlds are being backed up or restored",
+  savesBusy: "Can't launch while worlds are being processed",
   moving: "Can't launch while this instance is being moved to another game directory",
   cloning: "Can't launch while this instance is being duplicated",
   needsRepair: "This instance needs to be repaired first",

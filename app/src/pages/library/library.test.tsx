@@ -1588,7 +1588,7 @@ describe("实例库：动作", () => {
     await mount();
     const rename = () => byText<HTMLButtonElement>(`.${bannerStyles.banner} button`, REPAIR_EXIT_COPY.rename("1.20.1-NeoForge"));
     expect(rename().getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(rename())).toBe("正在备份或恢复此实例的存档，完成后才能重命名");
+    expect(await reasonOf(rename())).toBe("正在处理此实例的存档，完成后才能重命名");
     click(rename());
     await flush();
     expect(callsOf(ipc, "rename_instance")).toEqual([]);
@@ -2212,14 +2212,14 @@ describe("实例库：动作", () => {
     if (card === null) throw new Error("找不到卡片");
     const launch = byText<HTMLButtonElement>("button", "启动", card);
     expect(launch.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(launch)).toBe("正在备份或恢复存档，完成后才能启动");
+    expect(await reasonOf(launch)).toBe("正在处理存档，完成后才能启动");
     click(launch);
     await flush();
     expect(callsOf(ipc, "launch_game")).toEqual([]);
     click(byLabel("「原版」的更多操作"));
     const remove = menuItem(LIBRARY_COPY.menu.remove);
     expect(remove.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(remove)).toBe("正在备份或恢复此实例的存档，完成后才能删除");
+    expect(await reasonOf(remove)).toBe("正在处理此实例的存档，完成后才能删除");
     click(remove);
     await flush();
     expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);
@@ -2284,7 +2284,7 @@ describe("实例库：动作", () => {
     expect(banner.textContent).toBe("1 个实例需要修复「也坏了」缺少游戏文件，补全后即可启动。立即修复");
     const repairOne = byText<HTMLButtonElement>("button", LIBRARY_COPY.repairOne, banner);
     expect(repairOne.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(repairOne)).toBe("正在备份或恢复此实例的存档，完成后才能补全");
+    expect(await reasonOf(repairOne)).toBe("正在处理此实例的存档，完成后才能补全");
   });
 
   it("整合包没导入完的实例在备份或恢复存档：底栏「删除」带原因禁用，不发删除预览", async () => {
@@ -2295,7 +2295,7 @@ describe("实例库：动作", () => {
     if (card === null) throw new Error("找不到卡片");
     const remove = byText<HTMLButtonElement>("button", "删除", card);
     expect(remove.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(remove)).toBe("正在备份或恢复此实例的存档，完成后才能删除");
+    expect(await reasonOf(remove)).toBe("正在处理此实例的存档，完成后才能删除");
     click(remove);
     await flush();
     expect(callsOf(ipc, "preview_instance_deletion")).toEqual([]);

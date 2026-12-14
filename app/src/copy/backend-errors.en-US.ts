@@ -37,6 +37,7 @@ const SOURCE_BEHIND = "The update source hasn't caught up yet.";
 const LOCAL_MOD_REFUSED = "The file can't be added. It isn't a usable .jar file, or the instance already has this mod or a file with the same name.";
 const LOCAL_PACK_REFUSED = "The file can't be added. It isn't a usable resource pack or shader pack, or a file with the same name already exists.";
 const SIGNED_MANIFEST_INVALID = "The modpack manifest isn't valid, so it can't be applied.";
+const WORLD_ENTRY_UNPACKABLE = "The world contains an item that can't be packed.";
 
 /** 账户不能以离线方式进单人的一种原因。 */
 const offlineRefused = (why: string): ErrorText =>
@@ -544,6 +545,14 @@ export const BACKEND_ERROR_TEXT = {
       gone: withDetail({ path: "text", world: "text" }, ({ path, world }) => `“${world}” is no longer in ${path}. Choose the worlds again.`, "The selected world is no longer there. Choose the worlds again."),
     },
     "The selected worlds can't be used.",
+  ),
+  world_entry_unpackable: byKind(
+    "rule",
+    {
+      symlink: withDetail({ path: "text", entry: "text" }, ({ path, entry }) => `${path} contains a symbolic link, which can't be packed: ${entry}.`, WORLD_ENTRY_UNPACKABLE),
+      not_unicode: withDetail({ path: "text", entry: "text" }, ({ path, entry }) => `${path} contains an item whose name isn't valid Unicode, so it can't be packed: ${entry}.`, WORLD_ENTRY_UNPACKABLE),
+    },
+    WORLD_ENTRY_UNPACKABLE,
   ),
 
   // ---------------------------------------------------------------- Mod 与资源平台

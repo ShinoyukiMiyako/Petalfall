@@ -36,6 +36,7 @@ const SOURCE_BEHIND = "更新來源尚未同步";
 const LOCAL_MOD_REFUSED = "無法新增檔案：它不是可用的 .jar 檔案，或實例中已有此模組或同名檔案";
 const LOCAL_PACK_REFUSED = "無法新增檔案：它不是可用的資源包或光影，或已有同名檔案";
 const SIGNED_MANIFEST_INVALID = "整合包清單無效，無法套用";
+const WORLD_ENTRY_UNPACKABLE = "存檔中有無法打包的項目";
 
 /** 账户不能以离线方式进单人的一种原因。 */
 const offlineRefused = (why: string): ErrorText => withDetail({ account: "text" }, ({ account }) => `${account} 無法以離線方式進入單人遊戲：${why}`, `此帳號無法以離線方式進入單人遊戲：${why}`);
@@ -435,6 +436,14 @@ export const BACKEND_ERROR_TEXT = {
       gone: withDetail({ path: "text", world: "text" }, ({ path, world }) => `${path} 中已沒有存檔「${world}」，請重新選擇`, "所選的存檔已不在原處，請重新選擇"),
     },
     "所選的存檔無法使用",
+  ),
+  world_entry_unpackable: byKind(
+    "rule",
+    {
+      symlink: withDetail({ path: "text", entry: "text" }, ({ path, entry }) => `${path} 中的「${entry}」是符號連結，無法打包`, WORLD_ENTRY_UNPACKABLE),
+      not_unicode: withDetail({ path: "text", entry: "text" }, ({ path, entry }) => `${path} 中的「${entry}」名稱不是有效的 Unicode，無法打包`, WORLD_ENTRY_UNPACKABLE),
+    },
+    WORLD_ENTRY_UNPACKABLE,
   ),
 
   // ---------------------------------------------------------------- Mod 与资源平台

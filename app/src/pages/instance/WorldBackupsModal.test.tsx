@@ -21,7 +21,7 @@ import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle, t
 import { RemoteImageProvider } from "../../ui/remote-image";
 import InstancePage from "./index";
 import styles from "./instance.module.css";
-import { worldLockReasons, type WorldLockInput } from "./WorldBackupsModal";
+import { recoverLockReason, worldLockReasons, type WorldLockInput } from "./WorldBackupsModal";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -338,6 +338,17 @@ describe("存档备份与恢复的禁用原因：复制与升级游戏版本", (
     expect(worldLockReasons({ ...idle, status: "installing", repairTask: true, upgradeTask: true })).toEqual(both("「樱花生存」正在修复，完成后请重试"));
     // 游戏在跑时照旧说游戏
     expect(worldLockReasons({ ...idle, status: "installing", activity: "upgrading", sessionActive: true }).restore).toBe("游戏退出后才能恢复");
+  });
+
+  it("「从备份恢复」：只看安装、改名、删除、移动、复制这把锁，安装类任务与存档行同样细分成修复、升级游戏版本", () => {
+    expect(recoverLockReason({ ...idle, status: "installing", activity: "repairing" }, "installing")).toBe("「樱花生存」正在修复，完成后请重试");
+    expect(recoverLockReason({ ...idle, status: "installing", repairTask: true }, "installing")).toBe("「樱花生存」正在修复，完成后请重试");
+    expect(recoverLockReason({ ...idle, status: "installing", activity: "upgrading" }, "installing")).toBe("「樱花生存」正在升级游戏版本，完成后请重试");
+    expect(recoverLockReason({ ...idle, status: "installing", upgradeTask: true }, "installing")).toBe("「樱花生存」正在升级游戏版本，完成后请重试");
+    expect(recoverLockReason({ ...idle, status: "installing" }, "installing")).toBe("「樱花生存」正在安装，完成后请重试");
+    expect(recoverLockReason({ ...idle, activity: "renaming" }, "renaming")).toBe("「樱花生存」正在重命名，完成后请重试");
+    // 存档在备份、游戏在运行都不挡打开：弹窗里的恢复按钮自己再看存档行的锁
+    expect(recoverLockReason({ ...idle, activity: "backing_up", worldTask: true }, null)).toBeUndefined();
   });
 
   it("弹窗里：后端报实例正在复制时「备份存档」带原因禁用，点了不发备份", async () => {

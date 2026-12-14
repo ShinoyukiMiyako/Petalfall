@@ -97,7 +97,7 @@ export const LOCK_REASON = {
     cloning: "正在複製此實例，完成後才能匯出",
     broken: "實例檔案不完整，修復後才能匯出",
     savesInGame: "遊戲執行時隨時會寫入存檔，遊戲結束後才能打包存檔",
-    savesBackingUp: "正在備份或還原存檔，完成後才能打包存檔",
+    savesBackingUp: "正在處理存檔，完成後才能打包存檔",
   },
   move: {
     placeholder: "新建立的實例尚未安裝完成，完成後才能移動",
@@ -270,7 +270,7 @@ export const OVERVIEW_COPY = {
     legacy: "1.20 之前的版本無法直接進入存檔",
     moving: "實例正在移動到其他遊戲目錄，完成後才能啟動",
     cloning: "正在複製此實例，完成後才能啟動",
-    backingUp: "正在備份或還原存檔，完成後才能啟動",
+    backingUp: "正在處理存檔，完成後才能啟動",
     launching: "正在啟動此實例",
     running: "遊戲正在執行",
   },

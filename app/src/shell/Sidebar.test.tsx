@@ -198,7 +198,7 @@ describe("固定实例菜单的第一项", () => {
   });
 
   it("存档备份或恢复进行中：启动与重新启动是带原因的禁用项，点了不启动；取消、结束、诊断照常", () => {
-    const reason = "正在备份或恢复存档，完成后才能启动";
+    const reason = "正在处理存档，完成后才能启动";
     const launchable: LaunchView[] = [
       { kind: "ready", admission: null },
       { kind: "stopped", session, reason: "exited" },

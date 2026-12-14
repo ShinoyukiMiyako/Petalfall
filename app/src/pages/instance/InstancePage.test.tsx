@@ -839,7 +839,7 @@ describe("实例详情：后端正在改动实例", () => {
       });
       const tipId = el.getAttribute("aria-describedby");
       if (tipId === null) throw new Error(`「${label}」悬停后没有关联提示气泡`);
-      expect(document.getElementById(tipId)?.textContent).toBe(`正在备份或恢复此实例的存档，完成后才能${what}`);
+      expect(document.getElementById(tipId)?.textContent).toBe(`正在处理此实例的存档，完成后才能${what}`);
     }
     click(button("删除实例"));
     await flush();
@@ -2649,7 +2649,7 @@ describe("实例详情：补全修不好的损坏实例", () => {
     // 名字改不成是状态容器发请求之前先拒的，锁放开了照样改不成：两样都在时说名字，不让玩家白等备份结束；与实例库横幅同一个先后
     it.each<[string, InstanceDto["activity"], boolean, string]>([
       ["正在备份存档、同时改名目标已被排队中的新建占着：说重名，不说等备份完成", "backing_up", true, "已存在同名实例，请使用其他名称"],
-      ["只在备份存档：说等备份完成", "backing_up", false, "正在备份或恢复此实例的存档，完成后才能重命名"],
+      ["只在备份存档：说等存档处理完成", "backing_up", false, "正在处理此实例的存档，完成后才能重命名"],
       ["只有改名目标被排队中的新建占着：说重名", null, true, "已存在同名实例，请使用其他名称"],
     ])("「重命名为」此刻改不成，%s；点了不改名", async (_name, activity, taken, reason) => {
       instances = instances.map((i) => (i.id === ID ? renamable({ activity }) : i));
@@ -4856,12 +4856,12 @@ describe("实例详情：存档直达", () => {
     expect(folder?.getAttribute("aria-disabled")).toBeNull();
   });
 
-  it("后端在备份或恢复存档（含游戏退出后的自动备份）：每行「进入」写明备份中，点了不发 launch_game；打开文件夹照常", async () => {
+  it("后端在备份或恢复存档（含游戏退出后的自动备份）：每行「进入」写明正在处理存档，点了不发 launch_game；打开文件夹照常", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "backing_up" } : i));
     await open("overview");
     for (const name of ["新世界", "旧世界"]) {
       expect(playButton(name).getAttribute("aria-disabled")).toBe("true");
-      expect(await hoverTip(playButton(name))).toContain("正在备份或恢复存档，完成后才能启动");
+      expect(await hoverTip(playButton(name))).toContain("正在处理存档，完成后才能启动");
     }
     click(playButton("新世界"));
     await flush();
@@ -4882,7 +4882,7 @@ describe("实例详情：存档直达", () => {
     expect(capsule().textContent).toBe("启动游戏");
     expect(capsule().getAttribute("aria-disabled")).toBe("true");
     expect(capsule().disabled).toBe(false);
-    expect(await hoverTip(capsule())).toBe("正在备份或恢复存档，完成后才能启动");
+    expect(await hoverTip(capsule())).toBe("正在处理存档，完成后才能启动");
     click(capsule());
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
