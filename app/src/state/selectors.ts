@@ -137,6 +137,14 @@ export function gameDirectoryBusy(state: LauncherState): boolean {
 }
 
 /**
+ * 游戏目录此刻有人在用：有游戏在加载或运行，或有排队、进行中的任务要读写游戏目录。设置页的「更改」与「切换」按它；
+ * Java 下载与另存为的文件不在游戏目录里（GAME_DIR_FREE_COMMANDS），不挡切换。
+ */
+export function gameDirInUse(state: LauncherState): boolean {
+  return anyGameActive(state) || state.tasks.some((t) => isActiveTask(t) && !GAME_DIR_FREE_COMMANDS.has(t.spec.command));
+}
+
+/**
  * 清理不再使用的库文件与资源文件期间照样能做的任务命令，与后端清理时放行的占用同一口径：装、更新 Mod 与资源、导出与发布整合包
  * 只改实例目录（后端记为 modifying），存档任务只碰存档与备份区（backing_up），Java 与另存为的文件不在游戏目录里。其余任务要读写
  * 库文件与资源文件，或者挪动、重写版本目录，清理途中会让「哪些文件有版本在用」变得不准，后端拒绝。

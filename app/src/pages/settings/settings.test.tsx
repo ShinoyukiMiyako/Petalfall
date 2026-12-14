@@ -2125,14 +2125,24 @@ describe("设置页：游戏", () => {
     expect(all("button").some((b) => b.getAttribute("aria-label") === "已复制")).toBe(false);
   });
 
-  it("有下载在进行时「更改」「切换」带原因禁用", async () => {
+  it("Java 下载在进行时照样能更改与切换；有任务要读写游戏目录时「更改」「切换」带原因禁用", async () => {
     ipc.overrides.set("list_game_directories", () => [
       { name: "默认目录", path: "D:\\Games\\Launcher\\.minecraft", is_current: true, available: true, version_count: 0 },
       { name: "HMCL", path: "D:\\HMCL\\.minecraft", is_current: false, available: true, version_count: 3 },
     ]);
+    ipc.overrides.set("install_java", () => new Promise(() => undefined));
+    ipc.overrides.set("backup_world", () => new Promise(() => undefined));
     await mount("game");
     await act(async () => {
       await launcher.actions.installJava(17);
+    });
+    await flush();
+    expect(launcher.state.tasks.filter((t) => t.status !== "done").map((t) => [t.spec.command, t.status])).toEqual([["install_java", "running"]]);
+    expect(button("更改").hasAttribute("aria-disabled")).toBe(false);
+    expect(button("切换").hasAttribute("aria-disabled")).toBe(false);
+
+    await act(async () => {
+      await launcher.actions.backupWorld("生存", "新的世界", "新的世界");
     });
     await flush();
     expect(button("更改").getAttribute("aria-disabled")).toBe("true");

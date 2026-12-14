@@ -5,7 +5,8 @@
 //! `instance_busy`，清理期间这些事报 `game_dir_cleaning`；门面在占住之后按此刻的盘面重算哪些文件没人用。
 
 use petalfall_core::{
-    CleanupOutcome, DiskUsage, InstanceUsage, UnresolvedReason, UnresolvedVersion, UnusedFiles,
+    CleanupOutcome, DiskUsage, InstanceUsage, UnresolvedKind, UnresolvedReason, UnresolvedVersion,
+    UnusedFiles,
 };
 use serde::Serialize;
 use tauri::State;
@@ -49,6 +50,9 @@ pub struct UnresolvedVersionDto {
     /// `version_json`：版本 JSON 读不出来或解析不了；`missing_parent`：继承的版本不在；`files`：推不出它用到的文件
     /// （继承关系有误、资源索引坏了等）。
     pub reason: &'static str,
+    /// `instance`：实例库列出的实例；`base_version`：依赖版本卡列出的依赖版本；`linked`：以目录联接或符号链接放进
+    /// `versions/` 的版本，实例库与依赖版本卡都不列。
+    pub kind: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -144,14 +148,21 @@ fn disk_usage_dto(usage: DiskUsage) -> DiskUsageDto {
 fn unresolved_dto(unresolved: Vec<UnresolvedVersion>) -> Vec<UnresolvedVersionDto> {
     unresolved
         .into_iter()
-        .map(|UnresolvedVersion { id, reason }| UnresolvedVersionDto {
-            id,
-            reason: match reason {
-                UnresolvedReason::VersionJson => "version_json",
-                UnresolvedReason::MissingParent => "missing_parent",
-                UnresolvedReason::Files => "files",
+        .map(
+            |UnresolvedVersion { id, reason, kind }| UnresolvedVersionDto {
+                id,
+                reason: match reason {
+                    UnresolvedReason::VersionJson => "version_json",
+                    UnresolvedReason::MissingParent => "missing_parent",
+                    UnresolvedReason::Files => "files",
+                },
+                kind: match kind {
+                    UnresolvedKind::Instance => "instance",
+                    UnresolvedKind::BaseVersion => "base_version",
+                    UnresolvedKind::Linked => "linked",
+                },
             },
-        })
+        )
         .collect()
 }
 
@@ -236,7 +247,7 @@ mod tests {
         assert_eq!(usage["unused"], json!(null));
         assert_eq!(
             usage["unresolved"],
-            json!([{ "id": "坏的", "reason": "version_json" }])
+            json!([{ "id": "坏的", "reason": "version_json", "kind": "instance" }])
         );
     }
 
@@ -267,6 +278,7 @@ mod tests {
             vec![UnresolvedVersionDto {
                 id: "坏的".to_owned(),
                 reason: "version_json",
+                kind: "instance",
             }]
         );
         assert!(exists(&stale));

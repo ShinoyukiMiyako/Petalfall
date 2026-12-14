@@ -20,7 +20,7 @@ import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { useDiscoveredGameDirectories, useGameDirectories, useMemoryAdvice, type GameDirectoryDto } from "../../../state/queries/catalog";
 import { invalidate } from "../../../state/resource";
-import { gameDirectoryBusy } from "../../../state/selectors";
+import { gameDirInUse } from "../../../state/selectors";
 import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
@@ -400,7 +400,7 @@ function DiscoveredBlock({ known, current }: { known: readonly GameDirectoryDto[
 
 function GameDirectoryCard() {
   const settings = useLoadedSettings();
-  const busy = useLauncherSelector(gameDirectoryBusy);
+  const busy = useLauncherSelector(gameDirInUse);
   const actions = useLauncherActions();
   const run = useRunner();
   const commands = useSettingsCommands();
