@@ -411,16 +411,20 @@ function detailsItem(updates: UpdatesView, origin: PackOriginDto | undefined, fi
 /** 段头的三个操作：打开文件夹、去发现页、从本地添加（压缩包或文件夹）。 */
 function PackActions({ inst, ops, lock, kind }: Omit<CardProps, "packs" | "updates"> & { kind: PackKindDto }) {
   const { go } = useNav();
-  const { pickFile, pickFolder } = useShell();
+  const { pickFiles, pickFolder } = useShell();
   const actions = useLauncherActions();
   const run = useRunner();
-  const add = async (pick: () => Promise<string | null>) => {
+  const add = async (pick: () => Promise<readonly string[] | null>) => {
     const picked = await run(pick, ACTION_ERROR.addPack);
-    if (picked.ok && picked.value !== null) await run(() => actions.addLocalPacks(inst.id, [picked.value as string]), ACTION_ERROR.addPack);
+    if (picked.ok && picked.value !== null) await run(() => actions.addLocalPacks(inst.id, picked.value as readonly string[]), ACTION_ERROR.addPack);
+  };
+  const pickFolderPack = async () => {
+    const folder = await pickFolder("pack");
+    return folder === null ? null : [folder];
   };
   const items: MenuEntry[] = [
-    { label: RESOURCES_COPY.addZip, icon: "file", onSelect: () => void add(() => pickFile("pack")) },
-    { label: RESOURCES_COPY.addFolder, icon: "folder", onSelect: () => void add(() => pickFolder("pack")) },
+    { label: RESOURCES_COPY.addZip, icon: "file", onSelect: () => void add(() => pickFiles("pack")) },
+    { label: RESOURCES_COPY.addFolder, icon: "folder", onSelect: () => void add(pickFolderPack) },
   ];
   const resource = kind === "resource_pack";
   return (

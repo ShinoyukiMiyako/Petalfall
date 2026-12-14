@@ -52,6 +52,7 @@ import {
 import { OverlayProvider, useOverlayControls, useScrimOpen } from "./overlay";
 import {
   pickFile as pickNativeFile,
+  pickFiles as pickNativeFiles,
   pickFolder as pickNativeFolder,
   pickSaveFile as saveNativeFile,
   SAVE_FILE_KINDS,
@@ -164,6 +165,8 @@ export interface ShellApi {
   fileDropHint: FileDropHint;
   /** 系统选择文件对话框，按文件种类给出标题与扩展名过滤；用户取消为 null。浏览器预览里没有这个对话框，如实拒绝。 */
   pickFile(kind: FileKind): Promise<string | null>;
+  /** 同 pickFile，可一次选多个文件（能一次添加几个的地方用它）；用户取消为 null。 */
+  pickFiles(kind: FileKind): Promise<string[] | null>;
   /** 系统选择文件夹对话框，标题按用途取；用户取消为 null。浏览器预览里没有这个对话框，如实拒绝。 */
   pickFolder(kind: FolderKind): Promise<string | null>;
   /**
@@ -778,6 +781,11 @@ function ShellCore({ children }: { children: ReactNode }) {
     return pickNativeFile({ title: copy.title, filter: { name: copy.filter, extensions: FILE_KINDS[kind].extensions } });
   }, []);
 
+  const pickFiles = useCallback((kind: FileKind) => {
+    const copy = FILE_PICK_COPY[kind];
+    return pickNativeFiles({ title: copy.title, filter: { name: copy.filter, extensions: FILE_KINDS[kind].extensions } });
+  }, []);
+
   const pickFolder = useCallback((kind: FolderKind) => pickNativeFolder(FOLDER_PICK_COPY[kind].title), []);
 
   const saveFile = useCallback(async (target: SaveFileKind | SaveFileDialog, defaultName: string) => {
@@ -956,6 +964,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       placeLocalFiles,
       fileDropHint: fileDrop.hint,
       pickFile,
+      pickFiles,
       pickFolder,
       saveFile,
       runToastAction,
@@ -984,6 +993,7 @@ function ShellCore({ children }: { children: ReactNode }) {
       openUpdatePanel,
       palette,
       pickFile,
+      pickFiles,
       pickFolder,
       placeLocalFiles,
       registerFind,

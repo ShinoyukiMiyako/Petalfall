@@ -16,7 +16,7 @@ export const RESOURCES_COPY = {
   findResource: "Find resource packs in Discover",
   findShader: "Find shader packs in Discover",
   addLocal: "Add from this PC",
-  addZip: "Choose a .zip file",
+  addZip: "Choose .zip files",
   addFolder: "Choose a folder",
   folderMeta: (size: string) => `Folder · ${size}`,
   toggleLabel: (name: string, enabled: boolean) => (enabled ? `Disable ${name}` : `Enable ${name}`),

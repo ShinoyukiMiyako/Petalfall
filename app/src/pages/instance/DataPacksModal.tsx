@@ -59,7 +59,7 @@ function useDataPacks(instanceId: string, world: string): ResourceResult<WorldDa
 export function DataPacksModal({ inst, world, open, onClose, ops, worldOps }: DataPacksModalProps) {
   const actions = useLauncherActions();
   const run = useRunner();
-  const { pickFile } = useShell();
+  const { pickFiles } = useShell();
   const list = useDataPacks(inst.id, world.dir);
   const view = useModuleView(list);
   const [updates, setUpdates] = useState<readonly DataPackUpdateDto[] | null>(null);
@@ -82,9 +82,9 @@ export function DataPacksModal({ inst, world, open, onClose, ops, worldOps }: Da
 
   const add = () => {
     void run(async () => {
-      const path = await pickFile("datapack");
-      if (path === null) return;
-      const names = await actions.addDataPacks(inst.id, world.dir, [path]);
+      const paths = await pickFiles("datapack");
+      if (paths === null) return;
+      const names = await actions.addDataPacks(inst.id, world.dir, paths);
       for (const name of names) actions.toast("success", COPY.added(name));
     }, COPY.error.add);
   };

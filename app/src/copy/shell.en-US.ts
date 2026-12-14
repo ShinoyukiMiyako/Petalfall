@@ -151,8 +151,8 @@ export const FILE_PICK_COPY = {
   cape: { title: "Choose a cape image", filter: "PNG images" },
   plugin: { title: "Choose a plugin package", filter: `${APP_NAME_EN} plugin packages` },
   world: { title: "Choose a world archive", filter: "World archive (*.zip)" },
-  pack: { title: "Choose a resource or shader pack", filter: "Resource or shader packs (*.zip)" },
-  datapack: { title: "Choose a data pack", filter: "Data packs (*.zip)" },
+  pack: { title: "Choose resource or shader packs", filter: "Resource or shader packs (*.zip)" },
+  datapack: { title: "Choose data packs", filter: "Data packs (*.zip)" },
 } satisfies Copy<typeof zh.FILE_PICK_COPY>;
 
 export const FOLDER_PICK_COPY = {
