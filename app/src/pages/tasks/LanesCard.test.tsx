@@ -6,6 +6,7 @@
 import { MotionConfig } from "framer-motion";
 import { act } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import { TASK_STATUS_LABEL } from "../../copy/flows";
 import type { Task } from "../../domain/types";
 import { CORE_EVENT } from "../../ipc/tasks";
 import { LauncherProvider } from "../../state/launcher";
@@ -14,6 +15,7 @@ import { progressTrack } from "../../state/tasks";
 import { render, type Rendered } from "../../test/dom";
 import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, deferred, emit, resetRecorder, settle, startedStore, type Deferred } from "../../test/launcher";
+import { TASKS_COPY } from "./copy";
 import { LanesCard } from "./LanesCard";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -89,4 +91,24 @@ it("换下的那份淡出途中任务被清除：沿用上一次读到的已完�
   expect(store.getState().tasks).toEqual([]);
   expect(bar.isConnected).toBe(true);
   expect(bar.getAttribute("aria-valuenow")).toBe("100");
+});
+
+it("暂停着的通道写出「已暂停」，读屏名称也带上状态；继续后两处一起撤掉", async () => {
+  await act(() => store.actions.installJava(8));
+  await flush();
+  const [{ id, title }] = store.getState().tasks;
+  await act(() => store.actions.pauseTask(id));
+  view = render(lanes([taskOf(id)]));
+  const bar = () => {
+    const found = view?.container.querySelector('[role="progressbar"]');
+    if (found === null || found === undefined) throw new Error("通道里没有进度条");
+    return found;
+  };
+  expect(bar().getAttribute("aria-label")).toBe(TASKS_COPY.lanes.pausedProgressLabel(title));
+  expect(view.container.textContent).toContain(TASK_STATUS_LABEL.paused);
+
+  await act(() => store.actions.resumeTask(id));
+  view.rerender(lanes([taskOf(id)]));
+  expect(bar().getAttribute("aria-label")).toBe(TASKS_COPY.lanes.progressLabel(title));
+  expect(view.container.textContent).not.toContain(TASK_STATUS_LABEL.paused);
 });

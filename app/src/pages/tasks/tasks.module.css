@@ -265,6 +265,13 @@
   color: var(--sk-text-2);
 }
 
+/* 暂停着时写在百分数前：自动外边距把它推到右侧，标题照旧从左边起、放不下时省略 */
+.laneState {
+  flex: none;
+  margin-left: auto;
+  color: var(--sk-text-2);
+}
+
 .laneIdle {
   display: flex;
   align-items: center;

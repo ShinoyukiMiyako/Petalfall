@@ -36,6 +36,7 @@ export const TASKS_COPY = {
     queued: (count) => (count === 1 ? "1 more queued, starting when a slot frees up" : `${count} more queued, starting in order as slots free up`),
     none: "No queued tasks",
     progressLabel: (title) => `Progress: ${title}`,
+    pausedProgressLabel: (title) => `Progress: ${title}, paused`,
   },
 
   filter: {
