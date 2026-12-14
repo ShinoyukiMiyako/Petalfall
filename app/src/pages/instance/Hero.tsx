@@ -187,7 +187,7 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
         {/* 方块、名称与标签在左侧，右侧的图钉、菜单与启动胶囊有自己的底 */}
         <Cover hue={cover.hue} seed={inst.id} height={HERO_HEIGHT[tier]} {...backdrop} shade="left" className={styles.heroCover}>
           <div ref={row} className={styles.heroInner}>
-            <span className={styles.heroBlock}>
+            <span className={styles.heroBlock} data-sk-instance-block={inst.id}>
               <InstanceBlock instanceId={inst.id} cover={cover} width={HERO_BLOCK[tier]} lift />
             </span>
             <div className={styles.heroText}>

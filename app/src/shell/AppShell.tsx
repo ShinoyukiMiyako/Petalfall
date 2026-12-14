@@ -187,6 +187,8 @@ const MAIN_STILL = { initial: false, animate: { opacity: 1, transition: fade.in 
 const PAGE_ARRIVAL: Readonly<Record<NavArrival, PageArrival>> = {
   boot: "still",
   go: "enter",
+  // 方块在内容区上层移动，头图只淡入，避免落点跟着一级区块一起上移。
+  card: "return",
   replace: "enter",
   back: "return",
   forward: "return",
