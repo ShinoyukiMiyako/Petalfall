@@ -1,7 +1,7 @@
 // 搜索头图与吸顶工具条：搜索框、热门分类与展开后的全部分类、类型标签、适配实例、筛选浮层、排序。
 
 import { AnimatePresence, motion, useReducedMotionConfig, type Variants } from "framer-motion";
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { BlossomBranch } from "../../art/illustrations/BlossomBranch";
 import { useDevicePixelRatio } from "../../art/illustrations/canvas";
 import { Icon } from "../../art/Icon";
@@ -135,14 +135,13 @@ interface CategoryRowView {
 function CategoryPicker({ filters, onFilters }: { filters: DiscoverFilters; onFilters: (next: DiscoverFilters) => void }) {
   const [expanded, setExpanded] = useState(false);
   const catalogId = useId();
-  // 换排时旧的展开键还在退场（留在 DOM 里淡完），卸载时不能把引用清成空：只记挂上来的那一个
-  const toggleEl = useRef<HTMLButtonElement | null>(null);
-  const keepToggle = useCallback((el: HTMLButtonElement | null) => {
-    if (el !== null) toggleEl.current = el;
-  }, []);
+  // 每次聚焦时现找在场的那个展开键，不按挂载记下：换排时旧的展开键留在 DOM 里退场；退场途中又被拉回的那一排不重挂，
+  // 不会再报一次挂载，记下的还是已卸载的另一个，焦点会掉回页面开头
   const focusToggle = () => {
-    const toggle = toggleEl.current;
-    if (toggle === null) throw new Error("分类的展开键尚未挂载");
+    const stackEl = document.getElementById(catalogId);
+    if (stackEl === null) throw new Error("分类区尚未挂载");
+    const toggle = [...stackEl.querySelectorAll<HTMLButtonElement>("button[aria-controls]")].find((b) => b.getAttribute("aria-controls") === catalogId && b.closest("[inert]") === null);
+    if (toggle === undefined) throw new Error("分类的展开键尚未挂载");
     toggle.focus();
   };
   const refocus = useRef(false);
@@ -164,15 +163,14 @@ function CategoryPicker({ filters, onFilters }: { filters: DiscoverFilters; onFi
   const tail = (
     <>
       <Button
-        ref={keepToggle}
         size="sm"
         variant="ghost"
         iconRight="chevron-down"
         iconRightFlipped={expanded}
         aria-expanded={expanded}
         aria-controls={catalogId}
-        onClick={() => {
-          refocus.current = document.activeElement === toggleEl.current;
+        onClick={(e) => {
+          refocus.current = document.activeElement === e.currentTarget;
           setExpanded(!expanded);
         }}
       >
