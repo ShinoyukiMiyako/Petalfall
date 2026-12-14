@@ -1,5 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { RUNTIME_SKELETON_DEFAULT, RUNTIME_SKELETON_MAX, runtimeSkeletonTiles } from "./java-model";
+import { javaVersionText, RUNTIME_SKELETON_DEFAULT, RUNTIME_SKELETON_MAX, runtimeSkeletonTiles } from "./java-model";
+
+describe("运行时的版本号", () => {
+  it("Java 8 及更早的写成 8u51，与托管 Java 更新一行的写法一致", () => {
+    expect(javaVersionText({ major: 8, minor: 0, security: 0, patch: 0, build: 51, raw: "1.8.0_51" })).toBe("8u51");
+    expect(javaVersionText({ major: 7, minor: 0, security: 0, patch: 0, build: 80, raw: "1.7.0_80" })).toBe("7u80");
+  });
+
+  it("9 起照 java -version 答的原样", () => {
+    expect(javaVersionText({ major: 21, minor: 0, security: 13, patch: 1, build: 1, raw: "21.0.13.1" })).toBe("21.0.13.1");
+    expect(javaVersionText({ major: 17, minor: 0, security: 8, patch: 0, build: 7, raw: "17.0.8" })).toBe("17.0.8");
+  });
+});
 
 describe("运行时列表骨架的块数", () => {
   it("本次会话还没扫过：按常见的 2 个画", () => {

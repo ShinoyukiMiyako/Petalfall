@@ -1,7 +1,7 @@
 // 「从其他启动器导入」弹窗文案的简体中文源表。来源启动器的产品名取 copy/common 的 FOREIGN_LAUNCHER_LABEL，原样显示；
 // 失败通知的标题取 FOREIGN_ACTION_ERROR，与写入版本设置的弹窗同一套。
 
-import { FOREIGN_LAUNCHER_LABEL } from "../../copy/common";
+import { FOREIGN_LAUNCHER_LABEL, joinMixed } from "../../copy/common";
 import { OFFICIAL_LAUNCHER_NAME as official } from "../../copy/common.zh-CN";
 import { formatBytes, formatCount, formatMemory } from "../../domain/format";
 
@@ -20,7 +20,8 @@ export const IMPORT_LAUNCHER_COPY = {
   retry: "重试",
   emptyTitle: "暂无可导入的实例",
   emptyBody: `未在默认位置找到 ${prism}、${multimc}、${modrinthApp}、${curseforge} 或${official}的实例。请选择其他启动器或实例所在的文件夹。`,
-  instancesLabel: (launcher: string) => `${launcher} 中的实例`,
+  /** 官方启动器的名称以汉字结尾，Prism Launcher 这类以字母结尾，空格按两边的字补。 */
+  instancesLabel: (launcher: string) => joinMixed(launcher, "中的实例"),
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "部分组件不导入",
   broken: (reason: string) => `无法读取：${reason}`,

@@ -182,6 +182,22 @@ describe("设置 · 游戏：磁盘占用", () => {
     expect(card().textContent).toContain("1200 个文件，共 300 MB");
   });
 
+  it("实例多于 5 个时只列占用最大的 5 个，其余收起，展开后按原顺序列出全部", async () => {
+    const ids = ["甲", "乙", "丙", "丁", "戊", "己", "庚"];
+    usage = usageOf({ instances: ids.map((id, i) => ({ id, bytes: (70 - i * 10) * MB })) });
+    await mountGame();
+    expect(group("游戏目录").rows[0]).toEqual(["实例（7 个）", "280 MB"]);
+    expect(group("实例").rows.map(([id]) => id)).toEqual(["甲", "乙", "丙", "丁", "戊"]);
+    const toggle = card().querySelector<HTMLButtonElement>('section[aria-label="实例"] button[aria-expanded]');
+    if (toggle === null) throw new Error("实例一组没有展开键");
+    expect(toggle.getAttribute("aria-label")).toBe("显示全部 7 个");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await click(toggle);
+    expect(group("实例").rows).toEqual(ids.map((id, i) => [id, `${70 - i * 10}.0 MB`]));
+    expect(toggle.getAttribute("aria-label")).toBe("收起");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  });
+
   it("「重新计算」再统计一次", async () => {
     await mountGame();
     const reads = callsOf(ipc, "disk_usage").length;

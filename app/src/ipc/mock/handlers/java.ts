@@ -27,7 +27,7 @@ function seedInstallations(): JavaInstallationDto[] {
     },
     {
       path: "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe",
-      version: { major: 8, minor: 0, security: 421, patch: 0, build: 0, raw: "1.8.0_421" },
+      version: { major: 8, minor: 0, security: 0, patch: 0, build: 421, raw: "1.8.0_421" },
       is_64bit: true,
       vendor: "Oracle Corporation",
       source: "registry",
@@ -201,7 +201,7 @@ function inspectManual(input: string): JavaInstallationDto {
   const legacy = major <= 8;
   return {
     path: exe,
-    version: { major, minor: 0, security: legacy ? 452 : 2, patch: 0, build: 0, raw: legacy ? `1.${major}.0_452` : `${major}.0.2` },
+    version: { major, minor: 0, security: legacy ? 0 : 2, patch: 0, build: legacy ? 452 : 0, raw: legacy ? `1.${major}.0_452` : `${major}.0.2` },
     is_64bit: true,
     vendor: MANUAL_VENDOR,
     source: "manual",

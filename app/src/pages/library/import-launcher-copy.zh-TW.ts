@@ -1,6 +1,6 @@
 // 「从其他启动器导入」弹窗文案的繁体中文译表。
 
-import { FOREIGN_LAUNCHER_LABEL } from "../../copy/common";
+import { FOREIGN_LAUNCHER_LABEL, joinMixed } from "../../copy/common";
 import { OFFICIAL_LAUNCHER_NAME as official } from "../../copy/common.zh-TW";
 import { formatBytes, formatCount, formatMemory } from "../../domain/format";
 import type { Copy } from "../../lib/i18n";
@@ -19,7 +19,7 @@ export const IMPORT_LAUNCHER_COPY = {
   retry: "重試",
   emptyTitle: "沒有可匯入的實例",
   emptyBody: `在預設位置找不到 ${prism}、${multimc}、${modrinthApp}、${curseforge} 或 ${official}的實例。請選擇啟動器或實例所在的資料夾。`,
-  instancesLabel: (launcher: string) => `${launcher} 中的實例`,
+  instancesLabel: (launcher: string) => joinMixed(launcher, "中的實例"),
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "部分元件不匯入",
   /** 原因自己就是完整的一句（「無法解析」之类），不再加前缀。 */
