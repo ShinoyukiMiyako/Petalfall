@@ -224,6 +224,10 @@ pub mod code {
     pub const LOADER_LIBRARY_MISSING: &str = "loader_library_missing";
     /// 实例工作目录里没有可保存的设置文件。detail：`{ id, files }`，files 为白名单。
     pub const TEMPLATE_SOURCE_EMPTY: &str = "template_source_empty";
+    /// 服务器列表 servers.dat 解析不了，应用游戏设置时什么都没写。detail：`{ path }`，原因在原因链里。
+    pub const SERVER_LIST_INVALID: &str = "server_list_invalid";
+    /// 要恢复游戏设置的实例没有应用之前留下的备份。detail：`{ id }`。
+    pub const GAME_SETTINGS_BACKUP_MISSING: &str = "game_settings_backup_missing";
     /// 要恢复或删除的存档备份不在备份列表里，或文件已经不在盘上。detail：`{ id, world, file }`。
     pub const WORLD_BACKUP_NOT_FOUND: &str = "world_backup_not_found";
     /// 存档备份读不出来、有越界或符号链接条目、或解出来没有可读的 level.dat；现在的存档没有动。
@@ -836,6 +840,10 @@ fn core_code(err: &CoreError) -> &'static str {
         // 写注册表失败本质是一次读写失败；它只在启动链路里转成警告，到了命令边界与其余读写失败同码。
         CoreError::GpuPreferenceWrite { .. } => code::IO,
         CoreError::TemplateSourceEmpty { .. } => code::TEMPLATE_SOURCE_EMPTY,
+        CoreError::ServerListInvalid { .. } => code::SERVER_LIST_INVALID,
+        // 界面只列出与来源不共用设置的实例，选中的目标与来源共用设置说明传进来的目标不成立。
+        CoreError::GameSettingsTargetShared { .. } => code::INVALID_ARGUMENT,
+        CoreError::GameSettingsBackupMissing { .. } => code::GAME_SETTINGS_BACKUP_MISSING,
         // 降级被拒说明这次传入的 offlineFallback 不成立，按参数错误报；拒绝原因放在 detail 里供前端分支。
         CoreError::OfflineFallbackRefused { .. } => code::INVALID_ARGUMENT,
         CoreError::ModpackExportUnsupported { .. } => code::MODPACK_EXPORT_UNSUPPORTED,
@@ -1556,6 +1564,13 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         CoreError::TemplateSourceEmpty { id } => {
             detail.insert("id".to_owned(), json!(id));
             detail.insert("files".to_owned(), json!(TEMPLATE_FILES));
+        }
+        CoreError::ServerListInvalid { path, .. } => {
+            detail.insert("path".to_owned(), json!(path.display().to_string()));
+        }
+        CoreError::GameSettingsTargetShared { id }
+        | CoreError::GameSettingsBackupMissing { id } => {
+            detail.insert("id".to_owned(), json!(id));
         }
         CoreError::CoverImage(image) => {
             if !matches!(image, CoverImageError::Encode(_)) {
