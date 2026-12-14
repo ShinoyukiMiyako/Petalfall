@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -25,9 +25,8 @@ use petalfall_base::error_with_causes;
 use petalfall_install::forge::ForgeTurn;
 use petalfall_install::instance::place_json_for_processors;
 use petalfall_install::{
-    ForgeFit, GameLayout, LoaderFlavor, LoaderInstaller, OptiFineInstaller, VanillaInstaller,
-    ensure_complete, forge_installer_url, merge_for_instance, neoforge_installer_url,
-    write_instance_json,
+    ForgeFit, LoaderFlavor, LoaderInstaller, OptiFineInstaller, VanillaInstaller, ensure_complete,
+    forge_installer_url, merge_for_instance, neoforge_installer_url, write_instance_json,
 };
 use petalfall_instance::{
     BrokenReason, BrokenVersion, DiscoveredVersion, FileFault, IncompleteKind, IncompleteMarker,
@@ -391,7 +390,9 @@ impl Petalfall {
                     emit(events, CoreEvent::stage(format!("补全原版 {mc} 的文件")));
                     let base = merge_for_instance(id, &vanilla, None)?;
                     ensure_complete(cx, &base, id).await?;
-                    let jar = optifine_cache_dir(&layout).join(&build.file_name);
+                    // 下到实例自己的元数据目录，重试时校验通过的旧文件直接复用。不放共用的缓存目录：两个实例同时装
+                    // 同一版时，先装完的会把后一个还要读的那份删掉。
+                    let jar = dir.join(PETALFALL_META_DIR).join(&build.file_name);
                     emit(
                         events,
                         CoreEvent::stage(format!("下载 OptiFine：{}", build.file_name)),
@@ -413,7 +414,7 @@ impl Petalfall {
                             &version,
                         )
                         .await?;
-                    discard_optifine_jar(&layout, &jar).await;
+                    discard_optifine_jar(&jar).await;
                     (
                         merge_for_instance(id, &vanilla, Some(&profile))?,
                         None,
@@ -1331,25 +1332,10 @@ pub(crate) fn install_plan(request: &InstanceRequest) -> Vec<InstallPhase> {
     plan
 }
 
-/// 单独安装时 OptiFine 文件的下载落点，与 Forge 安装器同一个缓存目录：重试时校验通过的旧文件直接复用。
-fn optifine_cache_dir(layout: &GameLayout) -> PathBuf {
-    layout
-        .root()
-        .join(concat!(".", petalfall_base::app_slug!(), "-cache"))
-}
-
 /// 补丁打完，OptiFine 文件就用不上了。删不掉不影响安装结果，只记日志。
-async fn discard_optifine_jar(layout: &GameLayout, jar: &Path) {
+async fn discard_optifine_jar(jar: &Path) {
     if let Err(err) = tokio::fs::remove_file(jar).await {
         tracing::warn!(path = %jar.display(), %err, "删除已用完的 OptiFine 文件失败");
-        return;
-    }
-    // 目录里还有别的文件（并行安装的 Forge 安装器、OptiFine）时删不掉，正是想要的结果。
-    let dir = optifine_cache_dir(layout);
-    match tokio::fs::remove_dir(&dir).await {
-        Ok(()) => {}
-        Err(err) if err.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
-        Err(err) => tracing::warn!(path = %dir.display(), %err, "删除空的缓存目录失败"),
     }
 }
 
