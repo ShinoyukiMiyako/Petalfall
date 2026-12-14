@@ -1103,6 +1103,73 @@ async fn body_images_from_any_host_share_the_thumb_cache() {
     );
 }
 
+/// 文件不大、像素却多的图不落缓存：宽或高超过上限的报 TooManyPixels（GIF 按逻辑屏幕的宽高认），图片头读不出宽高的
+/// 按认不出的图片报；正好到上限的照收。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn thumbs_wider_or_taller_than_the_cap_are_not_cached() {
+    let fx = fixture();
+    let server = MockServer::start().await;
+    let side = remote::THUMB_MAX_SIDE;
+    let mut gif = b"GIF89a".to_vec();
+    gif.extend(9000u16.to_le_bytes());
+    gif.extend(2u16.to_le_bytes());
+    gif.extend([0u8; 16]);
+    let mut broken_png = png(1, 1, |_, _| PINK);
+    broken_png.truncate(12);
+    for (route, body) in [
+        ("/edge.png", png(side, 1, |_, _| PINK)),
+        ("/wide.png", png(side + 1, 1, |_, _| PINK)),
+        ("/tall.png", png(1, side + 1, |_, _| PINK)),
+        ("/wide.gif", gif),
+        ("/broken.png", broken_png),
+    ] {
+        Mock::given(method("GET"))
+            .and(url_path(route))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(body))
+            .mount(&server)
+            .await;
+    }
+    let net = BodyImageNet::local(petalfall_base::http::build_guarded_client(true).unwrap());
+    let url = |route: &str| format!("{}{route}", server.uri());
+
+    let edge = url("/edge.png");
+    assert_eq!(
+        fx.service.body_image_register(&edge, &net).await.unwrap(),
+        remote::sha1_hex(edge.as_bytes())
+    );
+
+    for (route, expected) in [
+        ("/wide.png", (side + 1, 1)),
+        ("/tall.png", (1, side + 1)),
+        ("/wide.gif", (9000, 2)),
+    ] {
+        let image = url(route);
+        let err = fx
+            .service
+            .body_image_register(&image, &net)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                ThumbError::TooManyPixels { width, height, limit, .. }
+                    if (*width, *height) == expected && *limit == side
+            ),
+            "{route}：{err:?}"
+        );
+        let key = remote::sha1_hex(image.as_bytes());
+        assert!(!fx.cache.join("thumbs").join(key).exists(), "{route}");
+    }
+
+    let broken = url("/broken.png");
+    let err = fx
+        .service
+        .body_image_register(&broken, &net)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ThumbError::NotImage { .. }), "{err:?}");
+}
+
 #[tokio::test]
 async fn cover_images_are_served_only_after_registration() {
     let fx = fixture();

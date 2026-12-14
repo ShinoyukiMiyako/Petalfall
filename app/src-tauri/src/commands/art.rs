@@ -154,6 +154,7 @@ fn thumb_error_parts(err: &ThumbError) -> (&'static str, Option<serde_json::Valu
         ),
         ThumbError::TooLarge { url, .. }
         | ThumbError::NotImage { url }
+        | ThumbError::TooManyPixels { url, .. }
         | ThumbError::TooManyRedirects { url, .. }
         | ThumbError::TimedOut { url, .. } => (code::DOWNLOAD_FAILED, Some(json!({ "url": url }))),
         ThumbError::HostUnreachable { url, host } => (

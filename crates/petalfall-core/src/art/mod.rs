@@ -1012,16 +1012,26 @@ impl TextureService {
         }
     }
 
-    /// 认过格式再落盘、登记，并按总量上限淘汰。
+    /// 认过格式与宽高再落盘、登记，并按总量上限淘汰。图片头读不出宽高的与认不出格式的同样不收。
     async fn store_thumb(
         &self,
         url: &str,
         key: String,
         bytes: &[u8],
     ) -> Result<String, ThumbError> {
+        let not_image = || ThumbError::NotImage {
+            url: url.to_owned(),
+        };
         if remote::image_mime(bytes).is_none() {
-            return Err(ThumbError::NotImage {
+            return Err(not_image());
+        }
+        let (width, height) = remote::image_dimensions(bytes).ok_or_else(not_image)?;
+        if width > remote::THUMB_MAX_SIDE || height > remote::THUMB_MAX_SIDE {
+            return Err(ThumbError::TooManyPixels {
                 url: url.to_owned(),
+                width,
+                height,
+                limit: remote::THUMB_MAX_SIDE,
             });
         }
         let path = self.thumbs_dir().join(&key);
