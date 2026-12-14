@@ -1646,8 +1646,25 @@ pub(crate) mod tests {
             .mount(&env.server)
             .await;
 
-        let origins = env.petalfall.check_pack_updates("1.21.1").await.unwrap();
-        let seen: Vec<_> = origins
+        let updates = env.petalfall.check_pack_updates("1.21.1").await.unwrap();
+        let checked: Vec<_> = updates
+            .checked
+            .iter()
+            .map(|(kind, name)| (*kind, name.as_str()))
+            .collect();
+        assert_eq!(
+            checked,
+            [
+                (PackKind::ResourcePack, "p-1.zip"),
+                (PackKind::ResourcePack, "改过名.zip"),
+                (PackKind::ResourcePack, "自己做的.zip"),
+                (PackKind::Shader, "p-1.zip"),
+                (PackKind::Shader, "p-3.zip"),
+            ],
+            "认不出来源的也算查过，文件夹形式的不算"
+        );
+        let seen: Vec<_> = updates
+            .origins
             .iter()
             .map(|o| {
                 (
@@ -1705,7 +1722,12 @@ pub(crate) mod tests {
             }
             env.identifies(&[(b"one", "v1"), (b"two", "v2")]).await;
 
-            let origins = env.petalfall.check_pack_updates("1.21.1").await.unwrap();
+            let origins = env
+                .petalfall
+                .check_pack_updates("1.21.1")
+                .await
+                .unwrap()
+                .origins;
             let seen: Vec<_> = origins
                 .iter()
                 .map(|o| {
@@ -1739,7 +1761,12 @@ pub(crate) mod tests {
         env.put("resourcepacks/PACK-2.ZIP", b"two");
         env.identifies(&[(b"one", "v1"), (b"two", "v2")]).await;
 
-        let origins = env.petalfall.check_pack_updates("1.21.1").await.unwrap();
+        let origins = env
+            .petalfall
+            .check_pack_updates("1.21.1")
+            .await
+            .unwrap()
+            .origins;
         let seen: Vec<_> = origins
             .iter()
             .map(|o| {
@@ -1767,7 +1794,12 @@ pub(crate) mod tests {
         env.put("options.txt", b"resourcePacks:[\"vanilla\"]\n");
         env.identifies(&[(b"one", "v1"), (b"data", "d1")]).await;
 
-        let origins = env.petalfall.check_pack_updates("1.21.1").await.unwrap();
+        let origins = env
+            .petalfall
+            .check_pack_updates("1.21.1")
+            .await
+            .unwrap()
+            .origins;
         let seen: Vec<_> = origins
             .iter()
             .map(|o| {

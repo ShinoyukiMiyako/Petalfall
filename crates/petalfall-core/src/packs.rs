@@ -84,6 +84,16 @@ pub struct PackOrigin {
     pub latest: Option<ModVersionInfo>,
 }
 
+/// 一次检查更新的结果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackUpdates {
+    /// 这次查过的文件：两个文件夹里的 `.zip` 文件，资源包在前、光影在后，各按文件名排；认不出来源的也在里面。检查之后才
+    /// 放进文件夹的不在：界面据此分清「还没查过」与「查过、认不出」。
+    pub checked: Vec<(PackKind, String)>,
+    /// 认出来源的那些，排法同 `checked`。
+    pub origins: Vec<PackOrigin>,
+}
+
 /// 添加本地包时一个文件的结果。
 #[derive(Debug)]
 pub struct LocalPackOutcome {
@@ -190,7 +200,7 @@ impl Petalfall {
         Ok(outcomes)
     }
 
-    /// 实例的资源包与光影各自是平台上哪个工程的哪一版，以及有没有适合本实例的新版本。资源包在前、光影在后，各按文件名排。
+    /// 实例的资源包与光影各自是平台上哪个工程的哪一版，以及有没有适合本实例的新版本，连同查过哪些文件。
     ///
     /// 资源包与光影没有卷宗，与存档里的数据包一样按文件哈希向平台反查：先 Modrinth（SHA-1），认不出的再问 CurseForge
     /// （指纹）。都认不出的（本地做的、改过内容的）与文件夹形式的包不列，不按名字猜。盘上的文件名还要与平台给的一致：更新时
@@ -199,7 +209,7 @@ impl Petalfall {
     /// 新版本只认标明支持实例游戏版本的：平台没标游戏版本、认不出实例的游戏版本时不报，拿不准能不能用的版本不当成更新推给
     /// 玩家。新旧按平台版本列表的发布先后比。新版本的文件已经在同一个文件夹里时也不报。同一工程并排放着几份时只报在更新会
     /// 换下的那几份上，挑法见 `keep_updates_on_replaced`。
-    pub async fn check_pack_updates(&self, version_id: &str) -> Result<Vec<PackOrigin>> {
+    pub async fn check_pack_updates(&self, version_id: &str) -> Result<PackUpdates> {
         self.guard_game_dir(GuardMode::Use).await?;
         let instance = self.resolve_instance(version_id).await?;
         let working_dir = self.instance_dirs(&instance).await?.working_dir;
@@ -214,13 +224,16 @@ impl Petalfall {
             names.sort();
             files.extend(names.into_iter().map(|name| (kind, dir.join(&name), name)));
         }
-        if files.is_empty() {
-            return Ok(Vec::new());
-        }
-        let present: Vec<(PackKind, String)> = files
+        let checked: Vec<(PackKind, String)> = files
             .iter()
             .map(|(kind, _, name)| (*kind, name.clone()))
             .collect();
+        if files.is_empty() {
+            return Ok(PackUpdates {
+                checked,
+                origins: Vec::new(),
+            });
+        }
         let hashed = bounded_map(
             files,
             local_concurrency(),
@@ -271,7 +284,7 @@ impl Petalfall {
             // 新版本已经在文件夹里（共用目录的另一个实例装的，或玩家自己放的）：旧文件留着多半是别的实例还在用，
             // 再点更新也换不下它，不报。只差大小写的与安装时一样认作同一个文件
             let installed = origin.latest.as_ref().is_some_and(|latest| {
-                present.iter().any(|(kind, name)| {
+                checked.iter().any(|(kind, name)| {
                     *kind == origin.kind && same_file_slot(name, &latest.file_name)
                 })
             });
@@ -285,7 +298,7 @@ impl Petalfall {
             (a.kind == PackKind::Shader, &a.file_name)
                 .cmp(&(b.kind == PackKind::Shader, &b.file_name))
         });
-        Ok(origins)
+        Ok(PackUpdates { checked, origins })
     }
 
     /// 比 `current` 新、标明支持实例游戏版本的最新版本，与落位矩阵对这个实例挑的是同一个；没有为 `None`。

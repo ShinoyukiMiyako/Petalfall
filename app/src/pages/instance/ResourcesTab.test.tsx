@@ -7,7 +7,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { INSTANCE_TAB_LABEL, TASK_TEXT, TOAST_COPY } from "../../copy/flows";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
 import type { ModVersionInfo } from "../../ipc/mods";
-import type { InstancePacksDto, ListedResourcePackDto, ListedShaderPackDto, PackOriginDto } from "../../ipc/packs";
+import type { InstancePacksDto, ListedResourcePackDto, ListedShaderPackDto, PackOriginDto, PackUpdatesDto } from "../../ipc/packs";
 import { OverlayRoot } from "../../shell/overlay";
 import { pickFiles } from "../../shell/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
@@ -72,7 +72,7 @@ const flush = () =>
     await settle(20);
   });
 
-async function open() {
+async function open(tab: "resources" | "overview" = "resources") {
   render(
     <Providers>
       <Probe />
@@ -80,7 +80,7 @@ async function open() {
     </Providers>,
   );
   await flush();
-  act(() => nav.go({ page: "instance", id: ID, tab: "resources" }));
+  act(() => nav.go({ page: "instance", id: ID, tab }));
   await flush();
 }
 
@@ -247,6 +247,15 @@ describe("来源与更新", () => {
     { kind: "shader", file_name: "BSL.zip", platform: "modrinth", project_id: "bsl", title: "BSL", current: version("s1", "8.2", "BSL.zip"), latest: null },
   ];
 
+  /** 后端查的是检查那一刻文件夹里的 .zip：查过的文件照此刻的列表给，认出来源的是 found。 */
+  const checkResult = (found: PackOriginDto[]): PackUpdatesDto => ({
+    checked: [
+      ...packs.resource_packs.filter((p) => !p.is_dir).map((p) => ({ kind: "resource_pack" as const, file_name: p.file_name })),
+      ...packs.shader_packs.filter((p) => !p.is_dir).map((p) => ({ kind: "shader" as const, file_name: p.file_name })),
+    ],
+    origins: structuredClone(found),
+  });
+
   /** 标题里跟着「可更新到」时按文件名开头认行。 */
   function rowStarting(label: string, fileName: string): HTMLElement {
     const row = [...list(label).querySelectorAll<HTMLElement>(":scope > li")].find((li) => li.querySelector('[class*="title"]')?.textContent?.startsWith(fileName));
@@ -255,7 +264,7 @@ describe("来源与更新", () => {
   }
 
   beforeEach(() => {
-    ipc.overrides.set("check_pack_updates", () => structuredClone(origins));
+    ipc.overrides.set("check_pack_updates", () => checkResult(origins));
     // 任务一直装着：排上之后这一行的「更新」转圈
     ipc.overrides.set("install_resource", () => new Promise(() => undefined));
   });
@@ -300,7 +309,7 @@ describe("来源与更新", () => {
     // 在资源管理器里放进 D.zip：重读出的列表里有它，上次的检查没有查过它
     packs.resource_packs = [...packs.resource_packs, resource("D.zip", null)];
     const stayTrue: PackOriginDto = { kind: "resource_pack", file_name: "D.zip", platform: "modrinth", project_id: "stay-true", title: "Stay True", current: version("d1", "1.0", "D.zip"), latest: version("d2", "3.0", "D-3.zip") };
-    ipc.overrides.set("check_pack_updates", () => [...structuredClone(origins), stayTrue]);
+    ipc.overrides.set("check_pack_updates", () => checkResult([...origins, stayTrue]));
     await away();
     expect(callsOf(ipc, "check_pack_updates")).toHaveLength(2);
     expect(rowStarting(RESOURCES_COPY.resourceTitle, "D.zip").textContent).toContain(RESOURCES_COPY.updateTo("3.0"));
@@ -309,7 +318,7 @@ describe("来源与更新", () => {
   it("同一工程并排放着几份：启停换了其中启用着的就再查一次，「更新」跟着新结果挪到会被换下的行；别的包启停不重查", async () => {
     // C.zip 与 A.zip 是同一工程的另一份文件，没启用：更新换下的是启用着的 A.zip，后端只在它上面报
     const lite: PackOriginDto = { kind: "resource_pack", file_name: "C.zip", platform: "modrinth", project_id: "faithful", title: "Faithful 32x", current: version("v0", "0.9", "C.zip"), latest: null };
-    ipc.overrides.set("check_pack_updates", () => [...structuredClone(origins), structuredClone(lite)]);
+    ipc.overrides.set("check_pack_updates", () => checkResult([...origins, lite]));
     await open();
     expect(callsOf(ipc, "check_pack_updates")).toHaveLength(1);
     expect(rowStarting(RESOURCES_COPY.resourceTitle, "C.zip").textContent).not.toContain(RESOURCES_COPY.updateTo("2.0"));
@@ -318,7 +327,7 @@ describe("来源与更新", () => {
     expect(callsOf(ipc, "check_pack_updates")).toHaveLength(1);
 
     // 两份都启用着时更新两份都换下，后端两份都报
-    ipc.overrides.set("check_pack_updates", () => [...structuredClone(origins), { ...structuredClone(lite), latest: origins[0].latest }]);
+    ipc.overrides.set("check_pack_updates", () => checkResult([...origins, { ...lite, latest: origins[0].latest }]));
     await click(control(RESOURCES_COPY.toggleLabel("C.zip", false)));
     expect(callsOf(ipc, "check_pack_updates")).toHaveLength(2);
     expect(rowStarting(RESOURCES_COPY.resourceTitle, "C.zip").textContent).toContain(RESOURCES_COPY.updateTo("2.0"));
@@ -337,7 +346,7 @@ describe("来源与更新", () => {
     });
     packs.resource_packs = [...packs.resource_packs, resource("D.zip", null)];
     const stayTrue: PackOriginDto = { kind: "resource_pack", file_name: "D.zip", platform: "modrinth", project_id: "stay-true", title: "Stay True", current: version("d1", "1.0", "D.zip"), latest: version("d2", "3.0", "D-3.zip") };
-    ipc.overrides.set("check_pack_updates", () => [...structuredClone(origins), stayTrue]);
+    ipc.overrides.set("check_pack_updates", () => checkResult([...origins, stayTrue]));
     act(() => nav.replace({ page: "instance", id: ID, tab: "resources" }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(50);
@@ -345,6 +354,36 @@ describe("来源与更新", () => {
     });
     expect(callsOf(ipc, "check_pack_updates")).toHaveLength(2);
     expect(rowStarting(RESOURCES_COPY.resourceTitle, "D.zip").textContent).toContain(RESOURCES_COPY.updateTo("3.0"));
+  });
+
+  it("打开实例页后还没进过这一页、期间放进了新文件：第一次读到的列表里就有它，同样再查一次来源", async () => {
+    await open("overview");
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(1);
+    packs.resource_packs = [...packs.resource_packs, resource("D.zip", null)];
+    const stayTrue: PackOriginDto = { kind: "resource_pack", file_name: "D.zip", platform: "modrinth", project_id: "stay-true", title: "Stay True", current: version("d1", "1.0", "D.zip"), latest: version("d2", "3.0", "D-3.zip") };
+    ipc.overrides.set("check_pack_updates", () => checkResult([...origins, stayTrue]));
+    act(() => nav.replace({ page: "instance", id: ID, tab: "resources" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+      await settle(20);
+    });
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(2);
+    expect(rowStarting(RESOURCES_COPY.resourceTitle, "D.zip").textContent).toContain(RESOURCES_COPY.updateTo("3.0"));
+  });
+
+  it("重查回来仍不在查过之列的文件不再为它重查", async () => {
+    packs.resource_packs = [...packs.resource_packs, resource("E.zip", null)];
+    // 后端读不出 E.zip 的名字，从不在查过之列
+    ipc.overrides.set("check_pack_updates", () => {
+      const result = checkResult(origins);
+      return { ...result, checked: result.checked.filter((c) => c.file_name !== "E.zip") };
+    });
+    await open();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+      await settle(20);
+    });
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(2);
   });
 
   it("查看详情到发现页打开这个工程并选好当前实例；认不出来源的带原因禁用", async () => {

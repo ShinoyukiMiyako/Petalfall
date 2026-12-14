@@ -73,7 +73,7 @@ export default function InstancePage({ route }: PageProps<"instance">) {
   const updates = useModUpdates(modded ? queryId : null);
   // 资源包与光影原版实例也有：与 Mod 一样打开实例页时查一次，「资源」标签挂「N 更新」
   const packUpdates = usePackUpdates(queryId);
-  const packsOutdated = packUpdates.status === "ready" ? packUpdates.data.filter((o) => o.latest !== null).length : 0;
+  const packsOutdated = packUpdates.status === "ready" ? packUpdates.data.origins.filter((o) => o.latest !== null).length : 0;
   // 头图与标签条只靠实例列表就能画：崩溃时刻先取列表里的，不等崩溃报告；报告到了且更新（列表还没重扫）时以报告为准
   const reportAt = crash.status === "ready" && crash.data !== null ? crash.data.at : null;
   const crashAt = inst.lastCrashAt === null ? reportAt : reportAt === null ? inst.lastCrashAt : Math.max(inst.lastCrashAt, reportAt);

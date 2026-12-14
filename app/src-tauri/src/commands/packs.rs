@@ -79,6 +79,23 @@ pub struct PackOriginDto {
     pub latest: Option<ModVersionInfo>,
 }
 
+/// 检查更新查过的一个文件。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CheckedPackDto {
+    /// resource_pack / shader。
+    pub kind: &'static str,
+    pub file_name: String,
+}
+
+/// 一次检查更新的结果。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PackUpdatesDto {
+    /// 这次查过的文件（两个文件夹里的 `.zip`），认不出来源的也在里面；检查之后才放进来的不在。
+    pub checked: Vec<CheckedPackDto>,
+    /// 认出来源的那些。
+    pub origins: Vec<PackOriginDto>,
+}
+
 fn origin_dto(origin: PackOrigin) -> PackOriginDto {
     PackOriginDto {
         kind: pack_kind_name(origin.kind),
@@ -248,16 +265,26 @@ pub(crate) async fn remove_pack_with(
         .map_err(pack_error)
 }
 
-/// 实例的资源包与光影各自来自哪个平台的哪一版，以及适合本实例的新版本。按文件哈希向 Modrinth 与 CurseForge 反查，
-/// 认不出的不在结果里。只读，不占实例。
+/// 实例的资源包与光影各自来自哪个平台的哪一版，以及适合本实例的新版本，连同查过哪些文件。按文件哈希向 Modrinth 与
+/// CurseForge 反查，认不出的不在 `origins` 里。只读，不占实例。
 #[tauri::command]
 pub async fn check_pack_updates(
     id: String,
     facade: State<'_, Facade>,
-) -> Result<Vec<PackOriginDto>, CommandError> {
+) -> Result<PackUpdatesDto, CommandError> {
     let petalfall = facade.snapshot().await;
-    let origins = petalfall.check_pack_updates(&id).await?;
-    Ok(origins.into_iter().map(origin_dto).collect())
+    let updates = petalfall.check_pack_updates(&id).await?;
+    Ok(PackUpdatesDto {
+        checked: updates
+            .checked
+            .into_iter()
+            .map(|(kind, file_name)| CheckedPackDto {
+                kind: pack_kind_name(kind),
+                file_name,
+            })
+            .collect(),
+        origins: updates.origins.into_iter().map(origin_dto).collect(),
+    })
 }
 
 /// 添加本地包时一个文件的结果；失败项带上与命令错误同形状的 `error`。
