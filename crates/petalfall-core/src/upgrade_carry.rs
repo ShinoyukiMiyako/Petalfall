@@ -1,6 +1,6 @@
-//! 升级之前把不隔离的实例转成隔离：共用 `saves` 下玩家选的存档、按键设置与服务器列表复制进实例自己的目录，再把
-//! 隔离设为开启。原版正式版在默认档位下不隔离，装上加载器之后就改用自己的目录，共用目录里的存档看不到了，所以装
-//! 加载器之前先让玩家选要带走哪些。
+//! 升级之前把不隔离的实例转成隔离：共用 `saves` 下玩家选的存档与游戏设置文件复制进实例自己的目录，再把隔离设为
+//! 开启。原版正式版在默认档位下不隔离，装上加载器之后就改用自己的目录，共用目录里的存档看不到了，所以装加载器
+//! 之前先让玩家选要带走哪些。
 //!
 //! 共用目录里的东西只读、不动。升级没成时 [`Petalfall::undo_carry`] 删掉复制进来的存档，放回被换掉的文件与原来的
 //! 隔离设置。进程在中途被结束时不退回这一步：实例照样能用，复制过去的存档在实例里，原件还在共用目录。
@@ -15,9 +15,11 @@ use crate::event::EventSink;
 use crate::facade::Petalfall;
 use crate::game_lang::read_optional;
 use crate::modfs::try_exists;
+use crate::template::TEMPLATE_FILES;
 
-/// 随存档一起带过去的文件：`options.txt` 里是按键设置（连同其他游戏设置），`servers.dat` 是服务器列表。
-const CARRIED_FILES: [&str; 2] = ["options.txt", "servers.dat"];
+/// 随存档一起带过去的游戏设置文件，与切换隔离同一张白名单：同一个实例转成隔离，走哪个入口带过去的设置都该一样，
+/// 少带 OptiFine 的画质与光影设置，转过去之后就回到了默认。
+const CARRIED_FILES: [&str; 4] = TEMPLATE_FILES;
 
 /// 转隔离做过的事，退回时照它收拾。
 #[derive(Debug)]

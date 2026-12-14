@@ -138,8 +138,8 @@ pub struct UpgradeRequest {
     pub disable: Vec<String>,
     /// 动手前逐个备份存档。就地升级为 true；在副本上升级为 false（原实例的存档就是备份）。
     pub backup_worlds: bool,
-    /// 实例不隔离时先转成隔离：把共用 `saves` 下这几个存档（文件夹名，可以一个都不选）连同按键设置与服务器列表复制进
-    /// 实例自己的目录，隔离设为开启，再升级。这时不备份存档：共用目录里的原件不动，就是升级前的那一份。为 None 时
+    /// 实例不隔离时先转成隔离：把共用 `saves` 下这几个存档（文件夹名，可以一个都不选）连同游戏设置文件（与切换隔离
+    /// 同一张白名单）复制进实例自己的目录，隔离设为开启，再升级。这时不备份存档：共用目录里的原件不动，就是升级前的那一份。为 None 时
     /// 不隔离的实例照旧被拦下；实例已经隔离时不看。
     pub carry_worlds: Option<Vec<String>>,
 }
@@ -1682,7 +1682,8 @@ mod tests {
         );
     }
 
-    /// 共用目录里的两个存档、按键设置与服务器列表，再在实例目录里放一份旧的按键设置。返回共用的 saves。
+    /// 共用目录里的两个存档、按键设置、服务器列表与 OptiFine 的两份设置，再在实例目录里放一份旧的按键设置。返回共用的
+    /// saves。
     fn shared_saves_and_settings(petalfall: &Petalfall, instance_dir: &Path) -> PathBuf {
         let game = petalfall.game_dir();
         let saves = game.join("saves");
@@ -1695,6 +1696,8 @@ mod tests {
         }
         std::fs::write(game.join("options.txt"), b"key_key.jump:key.keyboard.space").unwrap();
         std::fs::write(game.join("servers.dat"), b"servers").unwrap();
+        std::fs::write(game.join("optionsof.txt"), b"ofRenderDistanceChunks:12").unwrap();
+        std::fs::write(game.join("optionsshaders.txt"), b"shaderPack=BSL.zip").unwrap();
         std::fs::write(instance_dir.join("options.txt"), b"old options").unwrap();
         saves
     }
@@ -1717,8 +1720,9 @@ mod tests {
         files
     }
 
-    /// 默认档位下原版正式版不隔离：带上选中的存档升级时，先把它们与按键设置、服务器列表复制进实例目录（换掉实例里旧的
-    /// 设置，`session.lock` 不带），隔离设为开启，再装加载器；共用目录里的原样留着，这时不另做备份。
+    /// 默认档位下原版正式版不隔离：带上选中的存档升级时，先把它们与按键设置、服务器列表、OptiFine 的两份设置复制进
+    /// 实例目录（换掉实例里旧的设置，`session.lock` 不带），隔离设为开启，再装加载器；共用目录里的原样留着，这时不另做
+    /// 备份。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn carrying_worlds_isolates_a_shared_vanilla_instance_before_adding_a_loader() {
         let server = MockServer::start().await;
@@ -1773,6 +1777,14 @@ mod tests {
             b"key_key.jump:key.keyboard.space"
         );
         assert_eq!(std::fs::read(dir.join("servers.dat")).unwrap(), b"servers");
+        assert_eq!(
+            std::fs::read(dir.join("optionsof.txt")).unwrap(),
+            b"ofRenderDistanceChunks:12"
+        );
+        assert_eq!(
+            std::fs::read(dir.join("optionsshaders.txt")).unwrap(),
+            b"shaderPack=BSL.zip"
+        );
         assert_eq!(tree(&saves), shared);
 
         use InstallPhase::*;
@@ -1830,6 +1842,8 @@ mod tests {
             b"old options"
         );
         assert!(!dir.join("servers.dat").exists());
+        assert!(!dir.join("optionsof.txt").exists());
+        assert!(!dir.join("optionsshaders.txt").exists());
         assert_eq!(
             petalfall.version_settings("原版").await.unwrap().isolation,
             IsolationOverride::FollowGlobal
