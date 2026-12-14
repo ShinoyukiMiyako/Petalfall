@@ -1014,16 +1014,17 @@ pub(crate) mod tests {
             Self::for_games(&versions).await
         }
 
-        /// 同 [`Updating::new`]，每个版本另给它支持的 MC 版本。
+        /// 同 [`Updating::new`]，每个版本另给它支持的 MC 版本；空串为平台没标。
         async fn for_games(versions: &[(&str, &str, &[u8], &str)]) -> Self {
             let server = MockServer::start().await;
             let mut listed = Vec::new();
             for (age, (id, file, bytes, game)) in versions.iter().enumerate() {
+                let games: &[&str] = if game.is_empty() { &[] } else { &[*game] };
                 // 不标种类：资源包、光影、数据包的用例共用这一份版本列表。
                 let version = serde_json::json!({
                     "id": id, "project_id": "proj", "name": id, "version_number": id,
                     "version_type": "release", "date_published": format!("{}-01-01T00:00:00Z", 2026 - age),
-                    "game_versions": [game], "loaders": [], "dependencies": [],
+                    "game_versions": games, "loaders": [], "dependencies": [],
                     "files": [{"hashes": {"sha1": sha1_hex(bytes)}, "url": format!("{}/{id}/{file}", server.uri()),
                                "filename": file, "primary": true, "size": bytes.len()}]
                 });
@@ -1078,6 +1079,44 @@ pub(crate) mod tests {
 
         fn trash(&self) -> Vec<(String, String)> {
             listing(&self.tmp.path().join("trash"))
+        }
+
+        /// 平台按哈希认得出 `known` 里的文件内容各是哪个版本：Modrinth 认得出，CurseForge 一个都不认得；工程名「材质」。
+        async fn identifies(&self, known: &[(&[u8], &str)]) {
+            let listed: Vec<serde_json::Value> =
+                reqwest::get(format!("{}/project/proj/version", self.server.uri()))
+                    .await
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+            let by_hash: serde_json::Map<String, serde_json::Value> = known
+                .iter()
+                .map(|(bytes, id)| {
+                    let version = listed.iter().find(|version| version["id"] == *id).unwrap();
+                    (sha1_hex(bytes), version.clone())
+                })
+                .collect();
+            Mock::given(method("POST"))
+                .and(path("/version_files"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(by_hash))
+                .mount(&self.server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/v1/fingerprints"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"data": {"exactMatches": []}})),
+                )
+                .mount(&self.server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/projects"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "id": "proj", "title": "材质", "description": "", "project_type": "resourcepack", "downloads": 1
+                }])))
+                .mount(&self.server)
+                .await;
         }
 
         /// 关掉隔离，再放一个同样不隔离的实例：两个实例共用 .minecraft 下的资源包目录与 options.txt。
@@ -1484,6 +1523,32 @@ pub(crate) mod tests {
             })
             .collect();
         assert_eq!(seen, [("dp-1.zip", Some("地形"), "v1", "v3")]);
+    }
+
+    /// 数据包与资源包、光影同一口径：比装着的新、却没标游戏版本（拿不准能不能用）的版本不报；标明支持实例游戏版本的照报。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_pack_updates_need_a_listed_game_version() {
+        for (game, reported) in [("", false), ("1.21.1", true)] {
+            let env = Updating::for_games(&[
+                ("v2", "dp-2.zip", b"two", game),
+                ("v1", "dp-1.zip", b"one", "1.20.1"),
+            ])
+            .await;
+            env.put("saves/甲/datapacks/dp-1.zip", b"one");
+            env.identifies(&[(b"one", "v1")]).await;
+
+            let updates = env
+                .petalfall
+                .check_data_pack_updates("1.21.1", "甲")
+                .await
+                .unwrap();
+            let seen: Vec<_> = updates
+                .iter()
+                .map(|u| (u.file_name.as_str(), u.latest.version_id.as_str()))
+                .collect();
+            let expected: &[(&str, &str)] = if reported { &[("dp-1.zip", "v2")] } else { &[] };
+            assert_eq!(seen, expected, "v2 标的游戏版本：{game:?}");
+        }
     }
 
     /// 资源包与光影按哈希认出来源；新版本只取标明支持实例游戏版本的，装着的已是其中最新的不报。改过名的、认不出的、

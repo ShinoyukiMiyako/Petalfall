@@ -1234,7 +1234,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | `add_data_packs` | `modifying` | 本地 `.zip` 先全部核对，再逐个复制进来；同名的换掉，旧文件移入回收站；出参是落盘的文件名 |
 | `trash_data_pack` | `modifying` | 文件或文件夹移入回收站，level.dat 不动，游戏下次打开存档时自己去掉那一项 |
 | `set_data_pack_enabled` | `modifying` | 改 level.dat 的 `Enabled` 与 `Disabled`：启用的排到最后（游戏对新包也这样排），停用的移进停用列表；没有这份记录时报 `level_dat_unreadable` |
-| `check_data_pack_updates` | 不占 | 按 sha1 向 Modrinth、按指纹向 CurseForge 反查存档里的 `.zip`，盘上文件名与平台记的文件名相同的才算认出，再按落位矩阵的同一口径挑这个实例能用的最新版本；更新走 `install_resource` |
+| `check_data_pack_updates` | 不占 | 按 sha1 向 Modrinth、按指纹向 CurseForge 反查存档里的 `.zip`，盘上文件名与平台记的文件名相同的才算认出，再按落位矩阵的同一口径挑这个实例能用的最新版本，与资源包、光影一样只认标明支持实例游戏版本的；更新走 `install_resource` |
 
 改动的三个命令与装数据包同一套占用：以 `modifying` 占住实例，记下「存档正被写」，游戏开着这个实例或共用这份存档的实例时报 `instance_busy`：开着的游戏会按内存里的状态重写 level.dat。改写 level.dat 只替换两个列表的字节，其余逐字节保留，压回 gzip 后原子写入；同一存档的几次改写在进程内排队。
 
