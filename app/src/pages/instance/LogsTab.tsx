@@ -224,10 +224,17 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
       const outcome = lastData.ended;
       subtitle = lastLaunchLabel(formatRelativeLabel(lastData.started_at, now), outcome !== null && outcome.outcome === "crashed");
     } else {
+      // 最近一次启动的日志不在、卡头的下拉列表里却列着以前各局：不说没有启动记录，提示到下拉列表里选
+      const earlierOnly = picker !== undefined;
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={LOGS_COPY.noRecord} actions={picker} />
-          <EmptyState compact scene="book-pen" title={LOGS_COPY.emptyTitle} body={LOGS_COPY.emptyBody} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={earlierOnly ? LOGS_COPY.noLatestRecord : LOGS_COPY.noRecord} actions={picker} />
+          <EmptyState
+            compact
+            scene="book-pen"
+            title={earlierOnly ? LOGS_COPY.earlierOnlyTitle : LOGS_COPY.emptyTitle}
+            body={earlierOnly ? LOGS_COPY.earlierOnlyBody : LOGS_COPY.emptyBody}
+          />
         </div>
       );
     }
