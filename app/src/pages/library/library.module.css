@@ -534,13 +534,6 @@
 
 /* ---------------------------------------------------------------- 状态 */
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sk-space-10);
-}
-
 /* 修复横幅里修复与旁边的重新扫描：两个按钮在加载层里是同一层内容，间距照横幅按钮位自己的 */
 .repairActions {
   display: flex;

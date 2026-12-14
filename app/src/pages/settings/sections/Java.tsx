@@ -125,7 +125,7 @@ function PinnedMissingNote({ path, onUseAuto, onPickAgain }: { path: string; onU
       announce
       fullText
       action={
-        <span className={s.calloutActions}>
+        <>
           <Button size="sm" variant="ghost" onClick={onUseAuto}>
             {JAVA_COPY.useAuto}
           </Button>
@@ -134,7 +134,7 @@ function PinnedMissingNote({ path, onUseAuto, onPickAgain }: { path: string; onU
               {JAVA_COPY.pickAgain}
             </Button>
           )}
-        </span>
+        </>
       }
     >
       <span className={s.calloutTitle}>{JAVA_COPY.pinnedMissing}</span>

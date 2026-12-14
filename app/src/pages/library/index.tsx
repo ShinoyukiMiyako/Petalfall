@@ -400,7 +400,7 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
                   title={blocked ? LIBRARY_COPY.blockedTitle : LIBRARY_COPY.loadErrorTitle}
                   body={describeError(slice.error)}
                   action={
-                    <div className={styles.actions}>
+                    <>
                       {blocked && (
                         <Button variant="primary" icon="switch" onClick={() => go({ page: "settings", section: "game" })}>
                           {LIBRARY_COPY.changeGameDir}
@@ -410,7 +410,7 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
                       <Button variant="ghost" icon="folder" onClick={() => void run(() => actions.openFolder("game_dir"), ACTION_ERROR.openFolder)}>
                         {LIBRARY_COPY.openGameDir}
                       </Button>
-                    </div>
+                    </>
                   }
                 />
               ) : all.length === 0 ? (
@@ -421,7 +421,7 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
                   title={suggestion === null ? LIBRARY_COPY.emptyTitle : GAME_DIR_SWITCH_COPY.emptyTitle}
                   body={suggestion === null ? LIBRARY_COPY.emptyBody : GAME_DIR_SWITCH_COPY.emptyBody(suggestion.dir.name, suggestion.versions)}
                   action={
-                    <div className={styles.actions}>
+                    <>
                       {suggestion !== null && (
                         <Button variant="primary" icon="folder-open" disabledReason={gameDirSwitchReason(directoryBusy, suggestion.dir.available)} onClick={() => switchDirectory(suggestion.dir)}>
                           {GAME_DIR_SWITCH_COPY.emptyAction(suggestion.dir.name)}
@@ -430,7 +430,7 @@ export default function LibraryPage({ route }: Partial<PageProps<"library">> = {
                       <Button icon="compass" onClick={() => go({ page: "discover", kind: "modpack" })}>
                         {LIBRARY_COPY.emptyAction}
                       </Button>
-                    </div>
+                    </>
                   }
                 />
               ) : (
