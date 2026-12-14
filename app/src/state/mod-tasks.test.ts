@@ -130,6 +130,23 @@ describe("Mod 集合变化后发现页的落位矩阵失效", () => {
 });
 
 describe("装好资源包、光影、数据包的通知照实际发生的写", () => {
+  const world = (dir: string, name: string | null) => ({
+    dir_name: dir,
+    level_status: name === null ? "unreadable" : "ok",
+    level_error: null,
+    name,
+    mode: null,
+    last_played: null,
+    game_version: null,
+    size_bytes: 0,
+    modified_at: null,
+  });
+  const worlds = (...list: ReturnType<typeof world>[]) => ({ resource_packs: [], shader_packs: [], worlds: list });
+
+  beforeEach(() => {
+    ipc.overrides.set("list_instance_content", () => worlds(world("w1", "w1")));
+  });
+
   it.each([
     ["首次安装的资源包要自己启用", "resource_pack", null, [], false, "已安装资源包 X", "请进入游戏后在「选项 → 资源包」中启用"],
     ["换下启用着的资源包", "resource_pack", null, ["old.zip"], true, "已更新资源包 X", "此资源包已启用。旧文件已移至回收站"],
@@ -143,6 +160,24 @@ describe("装好资源包、光影、数据包的通知照实际发生的写", (
     await store.actions.installResource({ resourceType, platform: "modrinth", projectId: "x", name: "X", targets: [{ instanceId: "生存", fileVersionId: "v1", world, optional: [] }] });
     await settle();
     expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => [t.title, t.body])).toEqual([[title, body]]);
+  });
+
+  it("数据包的任务详情与完成通知写游戏里的存档名，读不出名字的存档写文件夹名", async () => {
+    ipc.overrides.set("list_instance_content", () => worlds(world("New World (2)", "樱花岛"), world("w2", null)));
+    ipc.overrides.set("install_resource", (args) => ({ resource_type: "data_pack", world: args.world, file_name: "new.zip", replaced: [], active: null }));
+    await store.actions.installResource({
+      resourceType: "data_pack",
+      platform: "modrinth",
+      projectId: "x",
+      name: "X",
+      targets: [
+        { instanceId: "生存", fileVersionId: "v1", world: "New World (2)", optional: [] },
+        { instanceId: "生存", fileVersionId: "v1", world: "w2", optional: [] },
+      ],
+    });
+    expect(store.getState().tasks.map((t) => t.detail)).toEqual(["到「生存」 · 存档 樱花岛", "到「生存」 · 存档 w2"]);
+    await settle();
+    expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => t.body)).toEqual(["已放入存档「樱花岛」", "已放入存档「w2」"]);
   });
 });
 

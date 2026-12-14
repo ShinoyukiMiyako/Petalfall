@@ -508,7 +508,8 @@ type TaskMeta =
   | { type: "starter"; instanceId: string; count: number }
   /** Mod 页的「安装缺少的前置」：对 count 个缺前置的 Mod 各重装一次当前版本，只补它们缺的前置。 */
   | { type: "dep_repair"; instanceId: string; count: number }
-  | { type: "resource"; instanceId: string; resourceType: InstallableResourceType; name: string }
+  /** worldName：数据包装进的存档在游戏里显示的名字，任务详情与完成通知写它；其余资源为 null。 */
+  | { type: "resource"; instanceId: string; resourceType: InstallableResourceType; name: string; worldName: string | null }
   /** 另存到文件夹：不挂在实例上，完成通知写落盘的文件名，用不着入队时的上下文。 */
   | { type: "saved" }
   | { type: "update"; instanceId: string; name: string }
@@ -2531,6 +2532,16 @@ export class LauncherStore {
     this.pushToast("warning", copy.title, copy.body);
   }
 
+  /**
+   * 存档在游戏里显示的名字（level.dat 里的名字）。与实例页、发现页的存档列表读同一份实例内容，多数时候已在缓存里。
+   * level.dat 读不出名字时界面一向写文件夹名；列表里已没有这个存档时也写文件夹名，存档不在由安装本身报出。
+   */
+  private async worldDisplayName(instanceId: string, dir: string): Promise<string> {
+    const content = await resources.read(`content:${instanceId}`, () => instancesIpc.listInstanceContent(instanceId));
+    const found = content.worlds.find((w) => w.dir_name === dir);
+    return found === undefined || found.name === null ? dir : found.name;
+  }
+
   /** Mod 文件操作的锁：运行中（含加载中）JVM 占着文件，安装中任务在写目录。界面已禁用入口，这里是第二道防线。 */
   private assertModsEditable(instanceId: string): void {
     if (this.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.modsInUse(instanceId));
@@ -3696,7 +3707,7 @@ export class LauncherStore {
             : outcome.resource_type === "shader"
               ? TASK_TOAST.shader(meta.name, meta.instanceId, outcome)
               : outcome.resource_type === "data_pack"
-                ? TASK_TOAST.datapack(meta.name, outcome.world, outcome)
+                ? TASK_TOAST.datapack(meta.name, meta.worldName, outcome)
                 : TASK_TOAST.modInstalled(meta.name, 0, 0, meta.instanceId);
         if (outcome.resource_type === "mod") {
           this.modsChanged(meta.instanceId);
@@ -5612,11 +5623,20 @@ export class LauncherStore {
             if (task !== null) enqueued.push(target.instanceId);
             continue;
           }
+          // 数据包的详情与完成通知写游戏里显示的存档名，不写文件夹名；读不到实例内容时与安装计划失败一样，不挡其余目标
+          const worldName =
+            target.world === null
+              ? null
+              : await store.worldDisplayName(target.instanceId, target.world).catch((error: unknown) => {
+                  failures.push({ instanceId: target.instanceId, error });
+                  return undefined;
+                });
+          if (worldName === undefined) continue;
           const task = store.enqueue(
             {
               kind: RESOURCE_KIND[spec.resourceType],
               title: TASK_TEXT.installTitle(spec.name),
-              detail: target.world === null ? TASK_TEXT.installDetail(target.instanceId, 0) : TASK_TEXT.installWorldDetail(target.instanceId, target.world),
+              detail: worldName === null ? TASK_TEXT.installDetail(target.instanceId, 0) : TASK_TEXT.installWorldDetail(target.instanceId, worldName),
               instanceId: target.instanceId,
               spec: {
                 command: "install_resource",
@@ -5630,7 +5650,7 @@ export class LauncherStore {
                 },
               },
             },
-            { type: "resource", instanceId: target.instanceId, resourceType: spec.resourceType, name: spec.name },
+            { type: "resource", instanceId: target.instanceId, resourceType: spec.resourceType, name: spec.name, worldName },
             spec.name,
           );
           if (task !== null) enqueued.push(target.instanceId);
@@ -6173,7 +6193,7 @@ export class LauncherStore {
           args: { versionId: instanceId, resourceType: origin.kind, world: null, platform: origin.platform, projectId: origin.project_id, fileVersionId: latest.version_id },
         },
       },
-      { type: "resource", instanceId, resourceType: origin.kind, name },
+      { type: "resource", instanceId, resourceType: origin.kind, name, worldName: null },
       name,
     );
   }
