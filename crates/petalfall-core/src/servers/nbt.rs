@@ -34,7 +34,8 @@ const TAG_STRING: u8 = 8;
 /// 嵌套上限：正常的 servers.dat 只有三层，异常数据不该把栈打穿。
 const MAX_DEPTH: usize = 64;
 
-/// 解析 `servers.dat` 的字节内容，返回列表顺序的服务器；缺 `ip` 的条目跳过。
+/// 解析 `servers.dat` 的字节内容，返回列表顺序的服务器；缺 `ip` 的条目跳过。游戏把直连与快速加入过的地址也记在这个
+/// 列表里，带 `hidden` 标记、名字是默认的「Minecraft Server」，多人游戏列表里不显示，这里同样跳过。
 pub fn parse_servers_dat(bytes: &[u8]) -> Result<Vec<ListedServer>, NbtError> {
     let mut reader = Reader { bytes, pos: 0 };
     if reader.u8()? != TAG_COMPOUND {
@@ -53,7 +54,7 @@ pub fn parse_servers_dat(bytes: &[u8]) -> Result<Vec<ListedServer>, NbtError> {
             let count = reader.i32()?.max(0);
             for _ in 0..count {
                 if element == TAG_COMPOUND {
-                    if let Some(server) = read_server(&mut reader)? {
+                    if let (Some(server), false) = read_entry(&mut reader)? {
                         servers.push(server);
                     }
                 } else {
@@ -65,10 +66,6 @@ pub fn parse_servers_dat(bytes: &[u8]) -> Result<Vec<ListedServer>, NbtError> {
         }
     }
     Ok(servers)
-}
-
-fn read_server(reader: &mut Reader<'_>) -> Result<Option<ListedServer>, NbtError> {
-    read_entry(reader).map(|(server, _)| server)
 }
 
 /// 一台服务器与它的 `hidden` 标记。
@@ -465,6 +462,29 @@ pub(crate) mod tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].address, "b.example");
         assert!(parse_servers_dat(&servers_dat(&[])).unwrap().is_empty());
+    }
+
+    /// 直连与快速加入留下的隐藏条目不在多人游戏列表里显示，不读出来；标记为假的照常读出。
+    #[test]
+    fn hidden_entries_are_skipped() {
+        let bytes = servers_dat_flagged(&[
+            ("Minecraft Server", "direct.example", Some(true)),
+            ("朋友", "friend.example", Some(false)),
+            ("Hypixel", "mc.hypixel.net", None),
+        ]);
+        assert_eq!(
+            parse_servers_dat(&bytes).unwrap(),
+            vec![
+                ListedServer {
+                    name: "朋友".to_owned(),
+                    address: "friend.example".to_owned()
+                },
+                ListedServer {
+                    name: "Hypixel".to_owned(),
+                    address: "mc.hypixel.net".to_owned()
+                },
+            ]
+        );
     }
 
     /// 追加的条目按原字节接在列表末尾：原有条目连同跳过的字段一字不改，元素数跟着变，读回来顺序就是先旧后新。
