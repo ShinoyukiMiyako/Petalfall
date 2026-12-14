@@ -3,6 +3,7 @@
 //! - 流式 sha1 / sha256 / sha512：分块读取，不把整文件读进内存；CPU 侧计算丢进 `spawn_blocking`，
 //!   避免阻塞异步 worker。
 //! - 增量 sha1（[`Sha1Hasher`]）：数据边到边算，供下载引擎在写盘的同时校验，省掉写完再读一遍。
+//!   sha256 与 md5 同理（[`Sha256Hasher`]、[`Md5Hasher`]）。
 //! - 原子写入：同目录临时文件写完 fsync 后 rename 覆盖目标，杜绝写一半留下损坏文件。
 //! - 目录定位：数据目录便携优先——可执行文件所在目录可写就用它，否则挂在
 //!   `%LOCALAPPDATA%\Petalfall` 下；目录里已有读得进来的 `config.json` 时写不进去也不换地方
@@ -13,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use md5::Md5;
 use sha1::{Digest, Sha1};
 use sha2::{Sha256, Sha512};
 
@@ -49,6 +51,12 @@ pub async fn verify_sha1(path: impl AsRef<Path>, expected: &str) -> Result<()> {
 pub async fn verify_sha256(path: impl AsRef<Path>, expected: &str) -> Result<()> {
     let actual = sha256_hex(path).await?;
     ensure_match("SHA-256", expected, &actual)
+}
+
+/// 校验文件 MD5 是否等于 `expected`（大小写不敏感）。不符返回 [`Error::HashMismatch`]。
+pub async fn verify_md5(path: impl AsRef<Path>, expected: &str) -> Result<()> {
+    let actual = spawn_hash::<Md5>(path.as_ref().to_owned()).await?;
+    ensure_match("MD5", expected, &actual)
 }
 
 /// 增量 SHA-1：数据一段段喂进来，最后与期望值比对。
@@ -105,6 +113,35 @@ impl Sha256Hasher {
 }
 
 impl Default for Sha256Hasher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// 增量 MD5：数据一段段喂进来，最后与期望值比对。
+///
+/// 只为来源只给 MD5 的文件（BMCLAPI 上较早上传的 OptiFine）而设，供下载引擎在写盘的同时校验。
+pub struct Md5Hasher(Md5);
+
+impl Md5Hasher {
+    /// 空摘要状态。
+    pub fn new() -> Self {
+        Self(Md5::new())
+    }
+
+    /// 追加一段数据。
+    pub fn update(&mut self, bytes: &[u8]) {
+        self.0.update(bytes);
+    }
+
+    /// 与 `expected` 比对（大小写不敏感）。不符返回 [`Error::HashMismatch`]。
+    pub fn verify(self, expected: &str) -> Result<()> {
+        let actual = base16ct::lower::encode_string(&self.0.finalize());
+        ensure_match("MD5", expected, &actual)
+    }
+}
+
+impl Default for Md5Hasher {
     fn default() -> Self {
         Self::new()
     }
@@ -557,6 +594,35 @@ mod tests {
                 assert_eq!(algorithm, "SHA-256");
                 assert_eq!(expected, wrong);
                 assert_eq!(actual, ABC_SHA256);
+            }
+            other => panic!("期望 HashMismatch，得到 {other:?}"),
+        }
+    }
+
+    /// MD5("abc") 的已知向量：整文件与分段两种算法得出同一个值，不符时报 MD5 与两边的值。
+    #[tokio::test]
+    async fn md5_file_and_incremental_hashes_agree_with_known_vector() {
+        const ABC_MD5: &str = "900150983cd24fb0d6963f7d28e17f72";
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("abc.txt");
+        tokio::fs::write(&file, b"abc").await.unwrap();
+        verify_md5(&file, &ABC_MD5.to_uppercase()).await.unwrap();
+
+        let mut hasher = Md5Hasher::new();
+        hasher.update(b"a");
+        hasher.update(b"bc");
+        hasher.verify(ABC_MD5).unwrap();
+
+        let wrong = "0".repeat(32);
+        match verify_md5(&file, &wrong).await {
+            Err(Error::HashMismatch {
+                algorithm,
+                expected,
+                actual,
+            }) => {
+                assert_eq!(algorithm, "MD5");
+                assert_eq!(expected, wrong);
+                assert_eq!(actual, ABC_MD5);
             }
             other => panic!("期望 HashMismatch，得到 {other:?}"),
         }

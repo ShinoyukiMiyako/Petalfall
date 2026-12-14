@@ -35,7 +35,7 @@
 //! 不自动跟随跳转，每一跳在发出前按 [`HostPolicy::admits`] 与局域网地址规则核对（见 [`follow_guarded_redirects`]）；
 //! 与 `credential` 互斥，同时设置时在开工前报 [`Error::PolicyConflict`]。
 //! 大小未知但设了 [`DownloadTask::size_limit`] 的任务按同样方式流式截断并报 [`Error::TooLarge`]。
-//! 校验同时支持 `sha1` 与 `sha256`：边写边算，两者都提供时两个都必须匹配。
+//! 校验同时支持 `sha1`、`sha256` 与 `md5`：边写边算，提供了几种就几种都必须匹配。
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -44,7 +44,7 @@ use std::sync::{Arc, OnceLock};
 
 use petalfall_base::PathLocks;
 use petalfall_base::error_with_causes;
-use petalfall_base::fs::{Sha1Hasher, Sha256Hasher};
+use petalfall_base::fs::{Md5Hasher, Sha1Hasher, Sha256Hasher};
 use petalfall_base::http::HttpConfig;
 use petalfall_base::net_guard::HostPolicy;
 use petalfall_base::proxy::ProxySetting;
@@ -1112,6 +1112,13 @@ impl Downloader {
                 Err(err) => return Err(err.into()),
             }
         }
+        if let Some(md5) = &task.md5 {
+            match petalfall_base::fs::verify_md5(&task.dest, md5).await {
+                Ok(()) => {}
+                Err(petalfall_base::Error::HashMismatch { .. }) => return Ok(None),
+                Err(err) => return Err(err.into()),
+            }
+        }
         Ok(Some(len))
     }
 }
@@ -1174,12 +1181,12 @@ struct Assembled {
     parts: Vec<PathBuf>,
 }
 
-/// 任务是否带了至少一种内容哈希（sha1 或 sha256）。
+/// 任务是否带了至少一种内容哈希（sha1、sha256 或 md5）。
 fn has_hash(task: &DownloadTask) -> bool {
-    task.sha1.is_some() || task.sha256.is_some()
+    task.sha1.is_some() || task.sha256.is_some() || task.md5.is_some()
 }
 
-/// 一次尝试的落盘约定，由任务有没有哈希（sha1 / sha256）决定。
+/// 一次尝试的落盘约定，由任务有没有哈希（sha1 / sha256 / md5）决定。
 ///
 /// 带哈希：边写边算摘要，合并后直接比对，不再把刚写完的文件整份读回来；也不 fsync——掉电后
 /// 留下的残缺文件会在下次 `already_complete` 的哈希校验里被识破并重下，不依赖掉电一致性。
@@ -1188,6 +1195,7 @@ fn has_hash(task: &DownloadTask) -> bool {
 struct Landing<'a> {
     sha1: Option<(&'a str, Sha1Hasher)>,
     sha256: Option<(&'a str, Sha256Hasher)>,
+    md5: Option<(&'a str, Md5Hasher)>,
 }
 
 impl<'a> Landing<'a> {
@@ -1201,12 +1209,16 @@ impl<'a> Landing<'a> {
                 .sha256
                 .as_deref()
                 .map(|expected| (expected, Sha256Hasher::new())),
+            md5: task
+                .md5
+                .as_deref()
+                .map(|expected| (expected, Md5Hasher::new())),
         }
     }
 
     /// 落盘后是否需要 fsync。
     fn durable(&self) -> bool {
-        self.sha1.is_none() && self.sha256.is_none()
+        self.sha1.is_none() && self.sha256.is_none() && self.md5.is_none()
     }
 
     /// 把刚写入临时文件的一段字节同时喂给启用的摘要计算器。
@@ -1217,14 +1229,20 @@ impl<'a> Landing<'a> {
         if let Some((_, hasher)) = &mut self.sha256 {
             hasher.update(bytes);
         }
+        if let Some((_, hasher)) = &mut self.md5 {
+            hasher.update(bytes);
+        }
     }
 
-    /// 比对全部已启用的摘要；sha1 与 sha256 都提供时两个都必须匹配。
+    /// 比对全部已启用的摘要；提供了几种就几种都必须匹配。
     fn verify(self) -> petalfall_base::Result<()> {
         if let Some((expected, hasher)) = self.sha1 {
             hasher.verify(expected)?;
         }
         if let Some((expected, hasher)) = self.sha256 {
+            hasher.verify(expected)?;
+        }
+        if let Some((expected, hasher)) = self.md5 {
             hasher.verify(expected)?;
         }
         Ok(())
@@ -2123,6 +2141,17 @@ mod tests {
             None
         );
 
+        // MD5("abc")
+        let only_md5 = DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest)
+            .with_md5("900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(
+            downloader.already_complete(&only_md5).await.unwrap(),
+            Some(3)
+        );
+        let md5_bad =
+            DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest).with_md5("0".repeat(32));
+        assert_eq!(downloader.already_complete(&md5_bad).await.unwrap(), None);
+
         let only_limit = DownloadTask::new("http://127.0.0.1:9/abc.bin", &dest).with_size_limit(10);
         assert_eq!(
             downloader.already_complete(&only_limit).await.unwrap(),
@@ -2155,6 +2184,17 @@ mod tests {
                 assert_eq!(algorithm, "SHA-256");
             }
             other => panic!("sha1 通过但 sha256 不符时应报 SHA-256 校验失败：{other:?}"),
+        }
+
+        let with_md5 = DownloadTask::new("http://127.0.0.1/a", "a").with_md5("0".repeat(32));
+        let mut landing = Landing::for_task(&with_md5);
+        assert!(!landing.durable());
+        landing.update(b"abc");
+        match landing.verify() {
+            Err(petalfall_base::Error::HashMismatch { algorithm, .. }) => {
+                assert_eq!(algorithm, "MD5");
+            }
+            other => panic!("md5 不符时应报 MD5 校验失败：{other:?}"),
         }
     }
 
