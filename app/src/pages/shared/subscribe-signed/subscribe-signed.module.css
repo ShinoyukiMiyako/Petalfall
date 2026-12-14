@@ -242,13 +242,6 @@
   min-width: 0;
 }
 
-.checkLabel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-2);
-  min-width: 0;
-}
-
 .checkMeta {
   flex-shrink: 0;
   font-size: var(--sk-fs-caption);

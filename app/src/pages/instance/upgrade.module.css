@@ -39,19 +39,6 @@
   align-self: flex-start;
 }
 
-.copyFirstText {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-2);
-  min-width: 0;
-}
-
-.copyFirstHint {
-  color: var(--sk-text-2);
-  font-size: var(--sk-fs-caption);
-  line-height: var(--sk-lh-caption);
-}
-
 /* 预检结果：拦截项与逐个 Mod 的结论 */
 .preview {
   display: flex;

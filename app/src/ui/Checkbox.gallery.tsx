@@ -28,6 +28,9 @@ export const gallery: GalleryEntry = {
       <GalleryRow label="三态">
         <SelectAll />
       </GalleryRow>
+      <GalleryRow label="带说明">
+        <Checkbox checked onChange={() => undefined} label="在副本上升级" description="原实例保持不变，升级在新建的副本上进行" />
+      </GalleryRow>
       <GalleryRow label="错误 · 禁用">
         <Checkbox checked={false} onChange={() => undefined} label="我已阅读并同意" invalid />
         <Checkbox checked onChange={() => undefined} label="原生禁用" disabled />

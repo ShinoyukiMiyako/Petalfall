@@ -84,6 +84,32 @@
   line-height: var(--sk-lh-body);
 }
 
+/*
+ * 带说明时方框对齐标签的第一行，不对着两行文字整体居中。首行 22 的行高上下各留 1px、18 的方框上下各留 3px，
+ * 与不带说明时在 24 高的命中区里居中的位置相同
+ */
+.root[data-described] {
+  align-items: flex-start;
+}
+
+.root[data-described] .box {
+  margin-top: 3px;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-2);
+  min-width: 0;
+  padding-top: 1px;
+}
+
+.description {
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-caption);
+  line-height: var(--sk-lh-caption);
+}
+
 .root:disabled,
 .root[data-disabled] {
   opacity: var(--sk-disabled);
