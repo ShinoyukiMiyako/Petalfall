@@ -2170,6 +2170,7 @@ mod tests {
                 version: "0.15.0".into(),
             }),
             recommended_ram_mb: None,
+            source_format: None,
             files: Vec::new(),
             remote_files: 0,
             override_files: 1,

@@ -6,7 +6,9 @@ use std::sync::Arc;
 
 use petalfall_base::net_guard::HostPolicy;
 use petalfall_modpack::sync_manifest::ReleaseStamp;
-use petalfall_modpack::{OverrideEntry, PackLoader, PackLoaderKind, SafeRelativePath};
+use petalfall_modpack::{
+    OverrideEntry, PackLoader, PackLoaderKind, SafeRelativePath, SourceFormat,
+};
 use petalfall_modplatform::Platform;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
@@ -216,6 +218,9 @@ pub struct DesiredState {
     pub minecraft: String,
     pub loader: Option<PackLoader>,
     pub recommended_ram_mb: Option<u32>,
+    /// 新版本的包本身是哪种启动器的格式（见 [`SourceFormat`]），平台格式与自托管签名档为 `None`。就地更新照它
+    /// 改写 modpack.json：作者换了打包方式时，诊断包里的格式说法跟着换。
+    pub source_format: Option<SourceFormat>,
     /// 按 key 去重：覆盖文件压过同落点的远程文件，叠起来的覆盖层只留最上层。按 key 排序。
     pub files: Vec<DesiredFile>,
     /// 写回 modpack.json 的两个计数。
@@ -856,6 +861,7 @@ mod tests {
             minecraft: "1.21.1".into(),
             loader: None,
             recommended_ram_mb: None,
+            source_format: None,
             files: Vec::new(),
             remote_files: 0,
             override_files: 0,

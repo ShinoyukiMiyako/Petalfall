@@ -23,7 +23,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use petalfall_download::DownloadCredential;
-use petalfall_modpack::{EntryMeta, OverrideEntry, PackFormat, PackLoader, PackManifest};
+use petalfall_modpack::{
+    EntryMeta, OverrideEntry, PackFormat, PackLoader, PackManifest, SourceFormat,
+};
 use petalfall_modplatform::Platform;
 use zip::result::ZipError;
 
@@ -52,6 +54,8 @@ const RANGE_MAX_BYTES: u64 = 2 * MANIFEST_MAX_BYTES;
 const RANGE_TIMEOUT: Duration = Duration::from_secs(20);
 /// 问文件总长用的范围：一个字节，总长在 Content-Range 里。
 const TOTAL_PROBE: &str = "bytes=0-0";
+/// MCBBS 包的清单。根目录有它的包本地读包时认作 MCBBS 格式（`petalfall_modpack` 的 identify），范围读取同样据此认。
+const MCBBS_DOCUMENT: &str = "mcbbs.packmeta";
 
 /// 一个平台整合包版本的清单摘要。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -256,7 +260,13 @@ async fn read_remote_pack(
         .iter()
         .find(|entry| entry.name == manifest_name)
         .ok_or_else(|| remote(url, format!("包中缺少 {manifest_name}")))?;
-    let manifest = parse(&read_entry(http, url, entry, MANIFEST_MAX_BYTES).await?)?;
+    let mut manifest = parse(&read_entry(http, url, entry, MANIFEST_MAX_BYTES).await?)?;
+    // 同时带着 CurseForge 清单的 MCBBS 包照读 manifest.json，包本身的格式仍记 MCBBS，与本地读包认出的一致：
+    // 就地更新按它改写实例记录里包的格式。
+    if platform == Platform::CurseForge && entries.iter().any(|entry| entry.name == MCBBS_DOCUMENT)
+    {
+        manifest.source_format = Some(SourceFormat::Mcbbs);
+    }
     Ok(RemotePackReader {
         http: http.clone(),
         url: url.to_owned(),

@@ -734,6 +734,7 @@ mod tests {
             minecraft: "1.21.1".into(),
             loader: None,
             recommended_ram_mb: None,
+            source_format: None,
             files,
             remote_files: remote.len(),
             override_files,
