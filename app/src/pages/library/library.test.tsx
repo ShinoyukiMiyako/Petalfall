@@ -298,6 +298,7 @@ describe("实例库：列表与页头", () => {
 
   it("新建实例：页头主按钮与新建卡都打开新建流程；导入整合包跳发现页的整合包", async () => {
     await mount();
+    expect(byText("header button", LIBRARY_COPY.create).getAttribute("data-variant")).toBe("primary");
     click(byText("header button", LIBRARY_COPY.create));
     expect(shell.createInstance.open).toBe(true);
     act(() => shell.closeCreateInstance());
@@ -845,6 +846,19 @@ describe("实例库：游戏目录的数据格式不合", () => {
     expect(cardNames()).toEqual([]);
   });
 
+  it("目录被拒时一屏只有一个主按钮：更换游戏目录是主按钮，页头的新建实例降为次按钮；换成别的读取失败时新建实例回到主按钮", async () => {
+    listFailsWith(tooNew("1.1.0-dev.57", "dev"));
+    await mount();
+    expect(byText("button", LIBRARY_COPY.changeGameDir).getAttribute("data-variant")).toBe("primary");
+    expect(byText("header button", LIBRARY_COPY.create).getAttribute("data-variant")).toBe("secondary");
+    listFailsWith(new Error("扫描 versions 目录失败"));
+    click(byText("button", LIBRARY_COPY.retry));
+    await flush();
+    await afterMotion();
+    expect(errorTitles()).toEqual([LIBRARY_COPY.loadErrorTitle]);
+    expect(byText("header button", LIBRARY_COPY.create).getAttribute("data-variant")).toBe("primary");
+  });
+
   it("先读到了列表、窗口回到前台的重扫被拒：实例卡片换成打不开的说明，出路依次是换目录、重试、打开游戏目录", async () => {
     await mount();
     expect(cardNames()).toHaveLength(4);
@@ -959,7 +973,7 @@ describe("实例库：游戏目录", () => {
     ipc.overrides.set("set_game_directory", () => null);
   });
 
-  it("当前目录没有实例、别的目录有版本：空状态点名版本最多的目录和版本数，主按钮切过去，去发现降为次按钮", async () => {
+  it("当前目录没有实例、别的目录有版本：空状态点名版本最多的目录和版本数，主按钮切过去，去发现与页头的新建实例降为次按钮", async () => {
     instances = [];
     dirsAre([home, hmcl, unplugged, pcl]);
     await mount();
@@ -969,6 +983,7 @@ describe("实例库：游戏目录", () => {
     expect(text).not.toContain(LIBRARY_COPY.emptyTitle);
     expect(text).not.toContain(LIBRARY_COPY.emptyBody);
     expect(byText("button", "切换到 PCL2").getAttribute("data-variant")).toBe("primary");
+    expect(byText("header button", LIBRARY_COPY.create).getAttribute("data-variant")).toBe("secondary");
     const discover = byText("button", LIBRARY_COPY.emptyAction);
     expect(discover.getAttribute("data-variant")).toBe("secondary");
     click(discover);
@@ -1064,7 +1079,7 @@ describe("实例库：游戏目录", () => {
     ["别的目录访问不到", [home, unplugged]],
     ["别的目录读不到版本数", [home, directory("无法读取", "D:\\Locked", null)]],
     ["只有当前目录", [home]],
-  ])("%s：空状态还是「实例库为空」，没有切换入口", async (_label, dirs) => {
+  ])("%s：空状态还是「实例库为空」，没有切换入口，页头的新建实例仍是主按钮", async (_label, dirs) => {
     instances = [];
     dirsAre(dirs);
     await mount();
@@ -1073,6 +1088,7 @@ describe("实例库：游戏目录", () => {
     expect(document.body.textContent).not.toContain(GAME_DIR_SWITCH_COPY.emptyTitle);
     expect([...document.querySelectorAll("button")].filter((b) => b.textContent?.startsWith("切换到"))).toEqual([]);
     expect(byText("button", LIBRARY_COPY.emptyAction)).toBeDefined();
+    expect(byText("header button", LIBRARY_COPY.create).getAttribute("data-variant")).toBe("primary");
   });
 
   it("目录列表还没回来：先不下结论，不闪「实例库为空」；回来后直接给切换入口", async () => {
