@@ -242,7 +242,7 @@ export const DISK_USAGE_TEXT = {
   clean: "Clean up",
   nothingToClean: "No files to clean up",
   unresolvedReason: "Can't tell which files some versions use, so nothing can be cleaned up yet",
-  busyReason: "A game or download is in progress. You can clean up once it finishes",
+  busyReason: "A game is running, or an instance is being installed, moved, or duplicated. You can clean up once that finishes",
   unresolvedTitle: "Can't tell which files are unused",
   unresolvedVersionJson: (id: string) => `“${id}”: the version JSON can't be read`,
   unresolvedFiles: (id: string) => `“${id}”: an inherited version is missing or the asset index is damaged`,

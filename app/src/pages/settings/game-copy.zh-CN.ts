@@ -232,7 +232,7 @@ export const DISK_USAGE_TEXT = {
   clean: "清理",
   nothingToClean: "暂无可清理的文件",
   unresolvedReason: "部分版本无法判断使用哪些文件，暂不能清理",
-  busyReason: "有游戏或下载正在进行，结束后才能清理",
+  busyReason: "有游戏正在运行，或有实例正在安装、移动或复制，结束后才能清理",
   unresolvedTitle: "无法判断哪些文件不再使用",
   /** 前几个版本逐行列出，之后的只计数。 */
   unresolvedVersionJson: (id: string) => `「${id}」：版本 JSON 无法读取`,

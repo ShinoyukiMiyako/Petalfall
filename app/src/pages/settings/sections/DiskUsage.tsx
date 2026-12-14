@@ -9,7 +9,7 @@ import { useRunner } from "../../../shell/useRunner";
 import { cleanUnusedFiles, useDiskUsage, type DiskUsageDto, type UnresolvedVersionDto } from "../../../state/disk-usage";
 import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
-import { gameDirectoryBusy } from "../../../state/selectors";
+import { unusedCleanupBusy } from "../../../state/selectors";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
 import { Card } from "../../../ui/Card";
@@ -131,7 +131,7 @@ export function DiskUsageCard(): ReactNode {
     refresh();
   }, [refresh]);
   const gate = useLoadingGate(usage.status === "loading");
-  const busy = useLauncherSelector(gameDirectoryBusy);
+  const busy = useLauncherSelector(unusedCleanupBusy);
   const run = useRunner();
   const actions = useLauncherActions();
   const { confirm } = useShell();

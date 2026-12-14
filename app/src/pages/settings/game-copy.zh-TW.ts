@@ -226,7 +226,7 @@ export const DISK_USAGE_TEXT = {
   clean: "清理",
   nothingToClean: "沒有可清理的檔案",
   unresolvedReason: "部分版本無法判斷使用哪些檔案，暫時無法清理",
-  busyReason: "有遊戲或下載正在進行，結束後才能清理",
+  busyReason: "有遊戲正在執行，或有實例正在安裝、移動或複製，結束後才能清理",
   unresolvedTitle: "無法判斷哪些檔案不再使用",
   unresolvedVersionJson: (id: string) => `「${id}」：無法讀取版本 JSON`,
   unresolvedFiles: (id: string) => `「${id}」：繼承的版本遺失或資源索引已損毀`,

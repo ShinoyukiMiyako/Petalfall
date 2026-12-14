@@ -9,9 +9,11 @@ import {
   COPY_WORLDS_COMMAND,
   copyWorldsTarget,
   DOWNLOADS_WHEN_RUNNING,
+  GAME_DIR_FREE_COMMANDS,
   IMPORT_WORLDS_COMMAND,
   INSTANCE_TASK_COMMANDS,
   isActiveTask,
+  PUBLISH_PACK_COMMAND,
   queuePosition as taskQueuePosition,
   SWITCH_ISOLATION_COMMAND,
   WORLD_TASK_COMMANDS,
@@ -132,6 +134,28 @@ export function microsoftLoginUnavailable(state: LauncherState): boolean {
 /** 游戏在跑或有任务在下时不能换游戏目录。 */
 export function gameDirectoryBusy(state: LauncherState): boolean {
   return anyGameActive(state) || activeTasks(state).length > 0;
+}
+
+/**
+ * 清理不再使用的库文件与资源文件期间照样能做的任务命令，与后端清理时放行的占用同一口径：装、更新 Mod 与资源、导出与发布整合包
+ * 只改实例目录（后端记为 modifying），存档任务只碰存档与备份区（backing_up），Java 与另存为的文件不在游戏目录里。其余任务要读写
+ * 库文件与资源文件，或者挪动、重写版本目录，清理途中会让「哪些文件有版本在用」变得不准，后端拒绝。
+ */
+const CLEANUP_ADMITTED_COMMANDS: ReadonlySet<string> = new Set([
+  ...GAME_DIR_FREE_COMMANDS,
+  ...WORLD_TASK_COMMANDS,
+  "install_mod",
+  "install_mods",
+  "install_resource",
+  "update_mod",
+  "update_mods",
+  "export_modpack",
+  PUBLISH_PACK_COMMAND,
+]);
+
+/** 此刻不能清理游戏目录里不再使用的文件：有游戏在加载或运行，或有排队、进行中的任务会碰共用的文件与版本目录。 */
+export function unusedCleanupBusy(state: LauncherState): boolean {
+  return anyGameActive(state) || state.tasks.some((t) => isActiveTask(t) && !CLEANUP_ADMITTED_COMMANDS.has(t.spec.command));
 }
 
 /** 活动任务里下载类的个数：本地打包与备份不能说成下载。 */
