@@ -5,6 +5,10 @@ export const SHORTCUT_COPY = {
   create: "创建桌面快捷方式",
   /** 主页服务器还没选加入用的实例时，选择面板里的确认键。 */
   pickerAction: "创建快捷方式",
+  /** 同一块选择面板的标题，也是实例单选组与下拉的读屏名称。 */
+  pickerTitle: "选择快捷方式使用的实例",
+  /** 选择面板的读屏名称。 */
+  pickerLabel: (server: string) => `选择「${server}」快捷方式使用的实例`,
   /** 快捷方式的文件名：存档与服务器的写成「实例名 - 存档名」「实例名 - 服务器名」。 */
   worldName: (instance: string, world: string) => `${instance} - ${world}`,
   serverName: (instance: string, server: string) => `${instance} - ${server}`,

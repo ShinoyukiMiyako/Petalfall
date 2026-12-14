@@ -6,6 +6,8 @@ import type * as zh from "./shortcut.zh-CN";
 export const SHORTCUT_COPY = {
   create: "Create desktop shortcut",
   pickerAction: "Create shortcut",
+  pickerTitle: "Choose an instance for the shortcut",
+  pickerLabel: (server: string) => `Choose an instance for the “${server}” shortcut`,
   worldName: (instance: string, world: string) => `${instance} - ${world}`,
   serverName: (instance: string, server: string) => `${instance} - ${server}`,
   created: (name: string) => `Desktop shortcut created for “${name}”`,

@@ -696,14 +696,16 @@ function JoinPicker({ id, open, anchor, server, candidates, selectedInstanceId, 
   const chosen = candidates.find((c) => c.id === current);
   const block = chosen === undefined || purpose === "shortcut" ? null : joinBlock(chosen, busy, savesBusy, admissions);
   const blocked = current === null || block === null ? undefined : blockReason(current, block);
+  const title = purpose === "join" ? HOME_COPY.joinPickerTitle : SHORTCUT_COPY.pickerTitle;
+  const label = purpose === "join" ? HOME_COPY.joinPickerLabel(server) : SHORTCUT_COPY.pickerLabel(server);
   return (
-    <Popover id={id} open={open} anchor={anchor} onClose={onClose} placement="bottom-end" autoFocus aria-label={HOME_COPY.joinPickerLabel(server)} className={s.joinPanel}>
+    <Popover id={id} open={open} anchor={anchor} onClose={onClose} placement="bottom-end" autoFocus aria-label={label} className={s.joinPanel}>
       {current === null ? (
         <EmptyState icon="server" compact title={HOME_COPY.joinEmptyTitle} body={HOME_COPY.joinEmptyBody} />
       ) : (
         <div className={s.joinBody}>
-          <span className={s.joinTitle}>{HOME_COPY.joinPickerTitle}</span>
-          <JoinChoice candidates={candidates} value={current} onChange={setChoice} />
+          <span className={s.joinTitle}>{title}</span>
+          <JoinChoice candidates={candidates} value={current} label={title} onChange={setChoice} />
           {purpose === "join" && <Checkbox checked={remember} onChange={setRemember} label={HOME_COPY.rememberChoice} />}
           <div className={s.joinFoot}>
             <Button variant="primary" size="sm" disabledReason={blocked} onClick={() => onPick(current, remember)}>
@@ -724,7 +726,7 @@ function versionLine(inst: InstanceSummary): string | null {
 /**
  * 候选的单选：单选组只收 2 到 6 项，所以只有一个候选时直接写明用它，7 个以上改用下拉选择（与单选组的用法约定一致）。
  */
-function JoinChoice({ candidates, value, onChange }: { candidates: readonly InstanceSummary[]; value: string; onChange: (id: string) => void }) {
+function JoinChoice({ candidates, value, label, onChange }: { candidates: readonly InstanceSummary[]; value: string; label: string; onChange: (id: string) => void }) {
   if (candidates.length < RADIO_MIN_OPTIONS) {
     const only = candidates[0];
     const version = versionLine(only);
@@ -740,14 +742,14 @@ function JoinChoice({ candidates, value, onChange }: { candidates: readonly Inst
       const version = versionLine(inst);
       return version === null ? { value: inst.id, label: inst.name } : { value: inst.id, label: inst.name, hint: version };
     });
-    return <Select size="sm" block value={value} onChange={onChange} options={options} ariaLabel={HOME_COPY.joinPickerTitle} />;
+    return <Select size="sm" block value={value} onChange={onChange} options={options} ariaLabel={label} />;
   }
   return (
     <RadioGroup
       className={s.joinList}
       value={value}
       onChange={onChange}
-      ariaLabel={HOME_COPY.joinPickerTitle}
+      ariaLabel={label}
       options={candidates.map((inst) => {
         const version = versionLine(inst);
         return {
