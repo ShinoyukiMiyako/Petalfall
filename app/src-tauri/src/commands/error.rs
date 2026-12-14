@@ -188,8 +188,8 @@ pub mod code {
     /// version_id 与 phase（loading | running）是挡住它的那一局，reattaching 时两项都为 null。会话 id（task_id）
     /// 与表里某一局重复时不报这个码，报 invalid_argument，detail 为 `{ field: "taskId" }`。
     pub const BUSY: &str = "busy";
-    /// 实例正在安装、补全、改名、删除、启动、运行、改动、备份或恢复存档，或正被别的实例当作基底，暂时不能做
-    /// 这件事。detail：`{ id, activity, used_by? }`，used_by 只在 activity 为 inherited 时给出。
+    /// 实例正在安装、补全、改名、删除、启动、运行、改动、处理存档、移到其他游戏目录、复制或升级，或正被别的实例当作基底，
+    /// 暂时不能做这件事。detail：`{ id, activity, used_by? }`，used_by 只在 activity 为 inherited 时给出。
     pub const INSTANCE_BUSY: &str = "instance_busy";
     /// 有别的实例经 inheritsFrom 依赖它，不能改名或删除。detail：`{ id, dependents }`。
     pub const INSTANCE_HAS_DEPENDENTS: &str = "instance_has_dependents";
