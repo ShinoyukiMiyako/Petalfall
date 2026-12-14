@@ -405,7 +405,7 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
     expect(textOf(picker())).not.toContain(label(EARLIER));
   });
 
-  it("开了新的一局、对局列表还没重读回来：默认项写这一局的开始时刻与进行中，不沿用列表里上一局的；读回来后上一局排进以前各局", async () => {
+  it("开了新的一局、对局列表还没重读回来：默认项写这一局的开始时刻与进行中，列表里仍标着 latest 的上一局排进以前各局、选得到；读回来后这一局不重复列出", async () => {
     await open();
     expect(textOf(picker())).toContain(label(NOW - DAY));
     // 隔一段再开局，两局的钟点不同
@@ -420,25 +420,25 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
     const start = session.startedAt;
     const now = Date.now();
     const at = (startedAt: number) => `${formatRelativeLabel(startedAt, now)} · ${clock(startedAt)}`;
+    const listedOptions = [`${at(start)}进行中`, `${at(NOW - DAY)}时长 01:00 · 正常退出`, `${at(EARLIER)}时长 1:02:03 · 已崩溃`, `${at(NOW - 3 * DAY)}未记录结束情况`];
     expect(clock(start)).not.toBe(clock(NOW - DAY));
     expect(textOf(picker())).toBe(at(start));
     click(picker());
     await flush();
-    expect(options().map(textOf)).toEqual([`${at(start)}进行中`, `${at(EARLIER)}时长 1:02:03 · 已崩溃`, `${at(NOW - 3 * DAY)}未记录结束情况`]);
-    click(picker());
+    expect(options().map(textOf)).toEqual(listedOptions);
+    click(options()[1]);
     await pass(1000);
+    expect(callsOf(ipc, "launch_log").at(-1)).toEqual({ versionId: ID, startedAt: NOW - DAY });
+    expect(textOf(consoleCard())).toContain("较早的启动 · ");
+    expect(textOf(picker())).toBe(at(NOW - DAY));
 
-    relist.resolve([{ started_at: start, ended: null, latest: true }, ...sessions.map((s) => ({ ...s, latest: false }))]);
+    // 后端在调启动之后才取这一局的开始时刻，比界面记下的晚一点
+    relist.resolve([{ started_at: start + 37, ended: null, latest: true }, ...sessions.map((s) => ({ ...s, latest: false }))]);
     await flush();
-    expect(textOf(picker())).toBe(at(start));
+    expect(textOf(picker())).toBe(at(NOW - DAY));
     click(picker());
     await flush();
-    expect(options().map(textOf)).toEqual([
-      `${at(start)}进行中`,
-      `${at(NOW - DAY)}时长 01:00 · 正常退出`,
-      `${at(EARLIER)}时长 1:02:03 · 已崩溃`,
-      `${at(NOW - 3 * DAY)}未记录结束情况`,
-    ]);
+    expect(options().map(textOf)).toEqual(listedOptions);
   });
 
   it("latest.log 头部写坏、列表里没有它：默认视图报读不出，下拉框显示占位，排第一的那份归档按开始时刻读", async () => {
@@ -467,6 +467,28 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
     click(picker());
     await flush();
     expect(options().map(textOf)).toEqual([`${label(EARLIER)}时长 1:02:03 · 已崩溃`, `${label(NOW - 3 * DAY)}未记录结束情况`]);
+  });
+
+  it("latest.log 没建出来、对局列表比它晚读回来：列表到之前接着占位，不先写暂无启动记录再换成提示到下拉框里选", async () => {
+    const relist = deferred<LaunchSessionDto[]>();
+    ipc.overrides.set("last_launch_log", () => null);
+    ipc.overrides.set("list_launch_logs", () => relist.promise);
+    await open();
+    expect(callsOf(ipc, "last_launch_log")).toEqual([{ versionId: ID }]);
+    const busy = () => consoleCard().querySelector('[aria-busy="true"]');
+    expect(busy()).not.toBeNull();
+    await pass(300);
+    expect(busy()).not.toBeNull();
+    expect(textOf(consoleCard())).not.toContain("暂无启动记录");
+
+    relist.resolve(sessions.slice(1));
+    await flush();
+    await pass(300);
+    expect(busy()).toBeNull();
+    const shown = textOf(consoleCard());
+    expect(shown).toContain("未找到最近一次启动的日志");
+    expect(shown).toContain("可查看以前的启动记录");
+    expect(shown).not.toContain("暂无启动记录");
   });
 
   it("一局都没有：空状态写暂无启动记录与开局后在此处显示输出，不带下拉框", async () => {

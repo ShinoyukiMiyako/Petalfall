@@ -25,6 +25,7 @@ import {
   useRollbackChecks,
   type HistoryEvent,
   type LaunchLogDto,
+  type LaunchSessionDto,
   type RollbackCheck,
 } from "../../state/queries/instance";
 import { sessionOf } from "../../state/selectors";
@@ -134,28 +135,34 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
 
   const lines = earlierShown !== null ? earlierLines : shown !== null ? shown.logs : lastLines;
   const counts = useMemo(() => countLogLevels(lines, source), [lines, source]);
-  // 只有要画默认视图、既没有会话可画、留底又在读的时候才算加载
-  const gate = useLoadingGate(earlierShown === null && earlierError === null && shown === null && lastLog.status === "loading");
+  // 只有要画默认视图、既没有会话可画、留底又在读的时候才算加载。留底读回来却不在（latest.log 没有）时，对局列表第一次还没读回来也算：
+  // 空状态说「暂无启动记录」还是提示到下拉列表里选以前各局要看列表，先画前者、列表到了再换成后者会闪一下
+  const latestMissing = lastLog.status === "ready" && lastLog.data === null;
+  const gate = useLoadingGate(earlierShown === null && earlierError === null && shown === null && (lastLog.status === "loading" || (latestMissing && sessions.status === "loading")));
 
-  // 选项是保留着的各局，新的在前。有在跑的一局时默认项就是它，开始时刻与进行中都取这一局：开局后对局列表重读回来之前，
-  // 列表里标着 latest 的还是上一局。不在跑时默认视图读的是 latest.log，只有标着 latest 的那一局映射成默认项：latest.log 没建出来
-  // 或头部读不懂时列表里没有它，排第一的那份归档仍按开始时刻读。列表里没有 latest.log 时按正在画的那一份写开始时刻
-  // （列表还没读回）；那也没有时没有默认项，下拉框显示占位，只列以前各局
+  // 选项是保留着的各局，新的在前。有在跑的一局时默认项就是它，开始时刻与进行中都取这一局，以前各局按开始时刻认、不按 latest 标记：
+  // 开局后对局列表重读回来之前，列表里标着 latest 的还是上一局，按标记排除的话这段时间里选不到上一局。这一局的日志由后端在开局时建，
+  // 记下的开始时刻不早于这里的（这里在调启动之前取时刻；接回的局两者相同），比它早开始的才是以前各局。
+  // 不在跑时默认视图读的是 latest.log，只有标着 latest 的那一局映射成默认项：latest.log 没建出来或头部读不懂时列表里没有它，
+  // 排第一的那份归档仍按开始时刻读。列表里没有 latest.log 时按正在画的那一份写开始时刻（列表还没读回）；那也没有时没有默认项，
+  // 下拉框显示占位，只列以前各局
   const defaultStart = session !== null ? session.startedAt : lastData !== null ? lastData.started_at : null;
   const liveStart = live && session !== null ? session.startedAt : null;
   const sessionOptions = useMemo((): SelectOption<string>[] => {
     const option = (startedAt: number) => LOGS_COPY.sessionLabel(formatRelativeLabel(startedAt, now), clock(startedAt));
+    const earlierOption = (s: LaunchSessionDto): SelectOption<string> => ({ value: String(s.started_at), label: option(s.started_at), hint: launchSessionHint(s) });
     const kept = listed === null ? [] : listed;
+    if (liveStart !== null) {
+      return [{ value: LATEST_SESSION, label: option(liveStart), hint: LOGS_COPY.sessionRunning }, ...kept.filter((s) => s.started_at < liveStart).map(earlierOption)];
+    }
     const latest = kept.find((s) => s.latest);
     const head: SelectOption<string>[] =
-      liveStart !== null
-        ? [{ value: LATEST_SESSION, label: option(liveStart), hint: LOGS_COPY.sessionRunning }]
-        : latest !== undefined
-          ? [{ value: LATEST_SESSION, label: option(latest.started_at), hint: launchSessionHint(latest) }]
-          : defaultStart === null
-            ? []
-            : [{ value: LATEST_SESSION, label: option(defaultStart) }];
-    return [...head, ...kept.filter((s) => !s.latest).map((s) => ({ value: String(s.started_at), label: option(s.started_at), hint: launchSessionHint(s) }))];
+      latest !== undefined
+        ? [{ value: LATEST_SESSION, label: option(latest.started_at), hint: launchSessionHint(latest) }]
+        : defaultStart === null
+          ? []
+          : [{ value: LATEST_SESSION, label: option(defaultStart) }];
+    return [...head, ...kept.filter((s) => !s.latest).map(earlierOption)];
   }, [listed, defaultStart, liveStart, now]);
   const hasDefault = sessionOptions.some((o) => o.value === LATEST_SESSION);
   const picker =
