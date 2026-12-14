@@ -1395,8 +1395,8 @@ describe("发现页：资源详情与安装", () => {
     await flush();
     // 不过滤的列表带回截断标记，再按实例用到的游戏版本补拉一份；补过仍不全，照样说明
     expect(callsOf(ipc, "list_mod_versions")).toEqual([
-      { platform: "modrinth", projectId: "R1", gameVersions: [], loaders: [] },
-      { platform: "modrinth", projectId: "R1", gameVersions: ["1.21.1"], loaders: [] },
+      { platform: "modrinth", projectId: "R1", gameVersions: [], loaders: [], resourceType: "resource_pack" },
+      { platform: "modrinth", projectId: "R1", gameVersions: ["1.21.1"], loaders: [], resourceType: "resource_pack" },
     ]);
     expect(notes()).toBe(1);
     const versionsTab = [...dialog().querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "版本");

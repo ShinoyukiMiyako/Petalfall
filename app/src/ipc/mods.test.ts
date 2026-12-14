@@ -4,7 +4,7 @@ import { invoke } from "./bridge";
 import { IpcError } from "./errors";
 import { listHistory, rollback, rollbackChecks } from "./history";
 import { resetMocks } from "./mock";
-import { installMod } from "./discover";
+import { installMod, type PlatformId } from "./discover";
 import { clearMockEventListeners, subscribeMockEvent } from "./mock/events";
 import { acquireMockInstance } from "./mock/handlers/instances";
 import {
@@ -38,6 +38,7 @@ import {
   setModUpdateHold,
   updateMod,
   type ModDependency,
+  type ModLoader,
   type PlannedItem,
   type UpdateHold,
 } from "./mods";
@@ -60,7 +61,8 @@ const failure = (p: Promise<unknown>): Promise<IpcError> => p.then(
 );
 
 /** 只看版本、不关心截断的断言用。 */
-const versionsOf = async (...args: Parameters<typeof modVersionList>) => (await modVersionList(...args)).versions;
+const versionsOf = async (platform: PlatformId, projectId: string, gameVersions: string[], loaders: ModLoader[]) =>
+  (await modVersionList(platform, projectId, gameVersions, loaders, null)).versions;
 
 describe("实例 Mod 列表", () => {
   it("按文件名排序，卷宗 join 出来源与图标，来源不明的为 null", async () => {
@@ -586,16 +588,16 @@ describe("下载页：版本列表、落位矩阵与安装计划", () => {
   });
 
   it("版本列表的出参带 truncated：不过滤的列表翻不完时为 true，带过滤的照常为 false", async () => {
-    expect(await modVersionList("modrinth", "AANobbMI", [], [])).toEqual({
+    expect(await modVersionList("modrinth", "AANobbMI", [], [], null)).toEqual({
       versions: await versionsOf("modrinth", "AANobbMI", [], []),
       truncated: false,
     });
     setMockVersionListTruncated("modrinth", "AANobbMI", true);
-    const truncated = await modVersionList("modrinth", "AANobbMI", [], []);
+    const truncated = await modVersionList("modrinth", "AANobbMI", [], [], null);
     expect(truncated.truncated).toBe(true);
     expect(truncated.versions.map((v) => v.version_id)).toEqual(["sodium-121", "sodium-060", "sodium-053"]);
-    expect((await modVersionList("modrinth", "AANobbMI", ["1.20.1"], [])).truncated).toBe(false);
-    expect((await modVersionList("modrinth", "mOgUt4GM", [], [])).truncated).toBe(false);
+    expect((await modVersionList("modrinth", "AANobbMI", ["1.20.1"], [], null)).truncated).toBe(false);
+    expect((await modVersionList("modrinth", "mOgUt4GM", [], [], null)).truncated).toBe(false);
   });
 
   it("矩阵四态按档位排序，不兼容带原因，已装带出已装版本", async () => {

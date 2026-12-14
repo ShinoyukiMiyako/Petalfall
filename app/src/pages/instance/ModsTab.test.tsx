@@ -1710,7 +1710,7 @@ describe("查看详情、更换版本与锁定版本", () => {
     click(button("Sodium 的更多操作"));
     click(menuItem("更换版本…"));
     await flush();
-    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "AANobbMI", gameVersions: ["1.21.1"], loaders: ["fabric"] }]);
+    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "AANobbMI", gameVersions: ["1.21.1"], loaders: ["fabric"], resourceType: null }]);
     const options = () => [...dialog().querySelectorAll<HTMLElement>('[role="option"]')];
     expect(options().map(textOf)).toEqual([
       `0.7.0-beta测试版${formatDate(Date.parse("2026-10-01T00:00:00Z"))} · 1.0 MB`,

@@ -560,12 +560,14 @@ impl From<ModVersionList> for ModVersionListDto {
 }
 
 /// 列出某工程的可用版本（按发布时间倒序）。`game_versions` / `loaders` 为空表示该维度不过滤。
+/// 给了 `resource_type` 时只留能当这种资源装进实例的版本（与落位矩阵挑版本同一口径）；整合包与插件报 `invalid_argument`。
 #[tauri::command]
 pub async fn list_mod_versions(
     platform: String,
     project_id: String,
     game_versions: Vec<String>,
     loaders: Vec<String>,
+    resource_type: Option<String>,
     facade: State<'_, Facade>,
 ) -> Result<ModVersionListDto, CommandError> {
     let platform = parse_platform(&platform)?;
@@ -574,11 +576,19 @@ pub async fn list_mod_versions(
         .iter()
         .map(|name| parse_loader(name))
         .collect::<Result<Vec<_>, _>>()?;
+    let resource_type = resource_type
+        .as_deref()
+        .map(parse_resource_type)
+        .transpose()?;
     let petalfall = facade.snapshot().await;
-    Ok(petalfall
+    let list = petalfall
         .mod_version_list(platform, &project_id, &game_versions, &loaders)
-        .await?
-        .into())
+        .await?;
+    let list = match resource_type {
+        Some(kind) => list.of_kind(kind)?,
+        None => list,
+    };
+    Ok(list.into())
 }
 
 /// 一个实例里已装 Mod 的平台来源；读不出卷宗或 mods 目录时带上与命令错误同形状的 `error`。

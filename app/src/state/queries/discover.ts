@@ -47,10 +47,13 @@ export function useProjectDetail(platform: Platform, projectId: string | null): 
   });
 }
 
-/** mod-versions:<platform>:<projectId>:<过滤 JSON>；两个过滤维度传空数组表示不过滤。truncated 时界面要说明列表不全。 */
-export function useModVersions(platform: Platform, projectId: string, gameVersions: string[], loaders: ModLoader[]): ResourceResult<ModVersionList> {
-  return useResource(`mod-versions:${platform}:${projectId}:${JSON.stringify([gameVersions, loaders])}`, () =>
-    modVersionList(platform, projectId, gameVersions, loaders),
+/**
+ * mod-versions:<platform>:<projectId>:<过滤 JSON>；两个过滤维度传空数组表示不过滤，resourceType 为 null 时不按资源种类筛。
+ * truncated 时界面要说明列表不全。
+ */
+export function useModVersions(platform: Platform, projectId: string, gameVersions: string[], loaders: ModLoader[], resourceType: InstallableResourceType | null): ResourceResult<ModVersionList> {
+  return useResource(`mod-versions:${platform}:${projectId}:${JSON.stringify([gameVersions, loaders, resourceType])}`, () =>
+    modVersionList(platform, projectId, gameVersions, loaders, resourceType),
   );
 }
 
@@ -71,15 +74,17 @@ function mergeVersionLists(all: ModVersionList, byGame: readonly ModVersionList[
 }
 
 /**
- * 详情页的版本列表：不过滤的整份。CurseForge 上文件太多、整份被截断时，再按 mcVersions（各实例的游戏版本）逐个补拉、并进来：
+ * 详情页的版本列表：不按游戏版本与加载器过滤的整份。CurseForge 上文件太多、整份被截断时，再按 mcVersions（各实例的游戏版本）逐个补拉、并进来：
  * 落位矩阵挑候选时就是这样补的，不补的话矩阵判为可安装的较早版本在版本标签与选版本列表里都找不到。补过仍标截断，别的游戏版本的
  * 老文件还是不全。补拉的结果到达前按加载中报，列表不先显示缺了的那份再补上。
+ * resourceType 是要装成的资源种类：平台标明是别种资源的版本不列，与落位矩阵自动挑版本同一口径，界面上选不到别种资源的文件；
+ * 整合包为 null，不按种类筛。
  */
-export function useModVersionsCovering(platform: Platform, projectId: string, mcVersions: readonly string[]): ResourceResult<ModVersionList> {
-  const all = useModVersions(platform, projectId, [], []);
+export function useModVersionsCovering(platform: Platform, projectId: string, mcVersions: readonly string[], resourceType: InstallableResourceType | null): ResourceResult<ModVersionList> {
+  const all = useModVersions(platform, projectId, [], [], resourceType);
   const supplement = all.status === "ready" && all.data.truncated && mcVersions.length > 0;
-  const byGame = useResource(supplement ? `mod-versions-by-game:${platform}:${projectId}:${JSON.stringify(mcVersions)}` : null, () =>
-    Promise.all(mcVersions.map((mc) => modVersionList(platform, projectId, [mc], []))),
+  const byGame = useResource(supplement ? `mod-versions-by-game:${platform}:${projectId}:${JSON.stringify([mcVersions, resourceType])}` : null, () =>
+    Promise.all(mcVersions.map((mc) => modVersionList(platform, projectId, [mc], [], resourceType))),
   );
   const base = all.status === "ready" ? all.data : null;
   const pages = byGame.status === "ready" ? byGame.data : null;
