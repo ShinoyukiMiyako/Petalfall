@@ -2695,13 +2695,13 @@ pub(crate) mod tests {
 
     /// 收下装上订阅器之后当前线程打出的日志（不带颜色）。
     #[derive(Clone)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
+    pub(crate) struct Captured(Arc<Mutex<Vec<u8>>>);
 
     impl Captured {
         /// tracing-core 只登记着一个调度器时，日志点头一回被走到就按走到它的那条线程的默认调度器定兴趣并全局缓存：
         /// 并行的别的用例先走到同一个日志点，会把它缓存成「不启用」。先常驻登记一个级别上限为 OFF 的调度器，兴趣就
         /// 按所有存活的调度器合起来算。
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             use tracing_subscriber::layer::SubscriberExt as _;
             static GATE: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
             GATE.get_or_init(|| {
@@ -2714,7 +2714,7 @@ pub(crate) mod tests {
         }
 
         /// 在当前线程上装一个把日志写到这里的订阅器，守卫放掉时卸下。
-        fn install(&self) -> tracing::subscriber::DefaultGuard {
+        pub(crate) fn install(&self) -> tracing::subscriber::DefaultGuard {
             let writer = self.clone();
             tracing::subscriber::set_default(
                 tracing_subscriber::fmt()
@@ -2725,7 +2725,7 @@ pub(crate) mod tests {
             )
         }
 
-        fn lines_with(&self, needle: &str) -> Vec<String> {
+        pub(crate) fn lines_with(&self, needle: &str) -> Vec<String> {
             String::from_utf8(self.0.lock().unwrap().clone())
                 .unwrap()
                 .lines()
