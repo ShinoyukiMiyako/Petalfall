@@ -31,6 +31,10 @@
 //! （[`Route::get`]）；读响应体时一暂停就断开连接，已写下的字节留在原文件里，继续后从断点发 Range 接着写
 //! （[`stream_to_file`]）。所以暂停不会变成错误，不占重试次数、不换源、不记健康账。
 //!
+//! 每个请求（探测跳转、整文件、每个分片、暂停后的续传）发之前都在下载闸上占一个连接名额，名额跟着响应走，
+//! 响应体读完或放下时让出（[`Route::get`]、[`Reply`]）；限速时同时占着的名额有上限，见 [`crate::gate`]。
+//! 同一个文件的几路一路一路地占，不会一路占着名额再等另一个，各文件、各任务之间也就不会互相卡死。
+//!
 //! 带凭据的任务（[`DownloadTask::credential`]）换用不自动跳转的客户端，跳转由引擎逐跳跟随，
 //! 每一跳各自按凭据作用域决定带不带头（见 [`follow_redirects`]）；带了凭据的那一跳回 401 时，
 //! 不重试、不换源、不回退整文件，直接以 [`Error::CredentialRejected`] 结束。
@@ -62,7 +66,7 @@ use tokio_util::sync::CancellationToken;
 use crate::chunk::{Chunk, ChunkConfig, ChunkPlan};
 use crate::credential::DownloadCredential;
 use crate::error::{Error, Result};
-use crate::gate::DownloadGate;
+use crate::gate::{DownloadGate, Seat};
 use crate::health::SourceHealth;
 use crate::pause::PauseSwitch;
 use crate::progress::{FileProgress, ProgressReporter};
@@ -1134,6 +1138,7 @@ impl Downloader {
         Ok(Route {
             via,
             pause: self.pause.clone(),
+            gate: self.gate.clone(),
         })
     }
 
@@ -1386,12 +1391,34 @@ fn ends_the_download(err: &Error) -> bool {
 /// 逐跳跟随时引擎最多跟随的跳数，与 reqwest 默认跳转策略的上限相同。
 const MAX_REDIRECTS: usize = 10;
 
-/// 一个任务的请求怎么发，以及发之前要看的暂停开关。克隆只是增加引用计数，分片任务各持一份。
+/// 一个任务的请求怎么发，以及发之前要看的暂停开关与要占名额的下载闸。克隆只是增加引用计数，分片任务各持一份。
 #[derive(Clone)]
 struct Route {
     via: Via,
     /// 任务的暂停开关，见 [`Downloader::with_pause`]。
     pause: Option<Arc<PauseSwitch>>,
+    /// 每个请求发之前在这里占一个连接名额，见 [`DownloadGate::seat`]。
+    gate: Arc<DownloadGate>,
+}
+
+/// 占着连接名额的响应：名额跟着它走，响应体读完放下或中途放下时一起让出。
+struct Reply {
+    resp: reqwest::Response,
+    _seat: Seat,
+}
+
+impl std::ops::Deref for Reply {
+    type Target = reqwest::Response;
+
+    fn deref(&self) -> &reqwest::Response {
+        &self.resp
+    }
+}
+
+impl std::ops::DerefMut for Reply {
+    fn deref_mut(&mut self) -> &mut reqwest::Response {
+        &mut self.resp
+    }
 }
 
 /// 请求经哪个客户端、按什么规矩跟随跳转。
@@ -1426,22 +1453,30 @@ impl Route {
 
     /// 发一次 GET，返回跳转链末端的响应；状态码交给调用方判定。`range` 每一跳都带同一个值。
     ///
+    /// 发之前先在下载闸上占一个连接名额，名额跟着返回的响应走；跳转链上的几跳一个接一个发，共用这一个。
+    ///
     /// 任务暂停期间不发，等到继续；发出去还没回响应头就暂停了的那一次作废，继续后重发。暂停因此不会变成这次请求的失败。
+    /// 等名额时暂停了同样不等了：暂停的任务不占名额，也不排在别的任务前面。
     async fn get(
         &self,
         url: &str,
         range: Option<&str>,
         cancel: Option<&CancellationToken>,
-    ) -> Result<reqwest::Response> {
+    ) -> Result<Reply> {
+        let send = || async {
+            let seat = until_cancelled(cancel, self.gate.seat()).await?;
+            let resp = self.via.get(url, range, cancel).await?;
+            Ok(Reply { resp, _seat: seat })
+        };
         let Some(pause) = &self.pause else {
-            return self.via.get(url, range, cancel).await;
+            return send().await;
         };
         loop {
             until_cancelled(cancel, pause.resumed()).await?;
             tokio::select! {
                 biased;
                 () = pause.paused() => {}
-                resp = self.via.get(url, range, cancel) => return resp,
+                reply = send() => return reply,
             }
         }
     }
@@ -1779,7 +1814,7 @@ fn transfer_for(config: &ChunkConfig, url: &str, size: Option<u64>) -> Transfer 
 /// 整文件回退兜住（见 `Downloader::fetch_from`），文件照样装得上。
 ///
 /// 为什么不会把整个文件拉下来：响应体是惰性流，`send()` 返回时只读完了状态行与响应头；
-/// 取到最终 URL 后立即丢弃响应，底层传输随之取消。不用 HEAD 是因为部分 CDN 对 HEAD 直接回
+/// 取到最终 URL 后立即丢弃响应，底层传输随之取消，占的连接名额也随之让出。不用 HEAD 是因为部分 CDN 对 HEAD 直接回
 /// 403/405，会把好源误判成坏源。
 async fn probe_final_url(
     route: &Route,
@@ -1807,7 +1842,7 @@ async fn ranged_get(
     start: u64,
     end: u64,
     cancel: Option<&CancellationToken>,
-) -> Result<reqwest::Response> {
+) -> Result<Reply> {
     let value = format!("bytes={start}-{end}");
     let resp = route.get(url, Some(&value), cancel).await?;
     let status = resp.status();
@@ -1918,13 +1953,13 @@ impl Resume<'_> {
             .is_some_and(|end| self.start.saturating_add(written) > end)
     }
 
-    /// 暂停之后从这条响应体的第 `written` 字节接着取，发请求前等到继续（见 [`Route::get`]）。返回从断点接着的 206，
-    /// 或整文件从头来的 200，后者带着 `true`。
+    /// 暂停之后从这条响应体的第 `written` 字节接着取，发请求前等到继续、再占名额（见 [`Route::get`]）。返回从断点
+    /// 接着的 206，或整文件从头来的 200，后者带着 `true`。
     async fn reopen(
         &mut self,
         written: u64,
         cancel: Option<&CancellationToken>,
-    ) -> Result<(reqwest::Response, bool)> {
+    ) -> Result<(Reply, bool)> {
         let from = self.start.saturating_add(written);
         let range = match self.end {
             Some(end) => format!("bytes={from}-{end}"),
@@ -1951,8 +1986,8 @@ impl Resume<'_> {
     }
 
     /// 续传请求的回应用不用得上：206 从断点接着；整文件的 200 从头来；分片的 200 说明终点不认 Range；
-    /// 别的状态为 `None`，交给调用方换终点或报错。
-    fn accept(&self, resp: reqwest::Response) -> Result<Option<(reqwest::Response, bool)>> {
+    /// 别的状态为 `None`，交给调用方换终点或报错；用不上的响应连同名额就地放下。
+    fn accept(&self, resp: Reply) -> Result<Option<(Reply, bool)>> {
         match resp.status() {
             reqwest::StatusCode::PARTIAL_CONTENT => Ok(Some((resp, false))),
             reqwest::StatusCode::OK if self.whole => Ok(Some((resp, true))),
@@ -1967,8 +2002,9 @@ impl Resume<'_> {
 /// 流式把响应体写入文件（覆盖），逐段累加进度；`landing` 提供时同时喂给启用的摘要（sha1 / sha256），
 /// `durable` 时写完 fsync。返回写入字节数。`from` 是这条响应体的来处，暂停后据它续传。
 ///
-/// 任务暂停时断开这条连接（已写下的字节留在文件里，不算失败），等到继续再按 `from` 从断点接着取；服务器不给分段的
-/// 整文件把已写的清掉从头再写，摘要与已计入的字节一并作废。
+/// 任务暂停时断开这条连接（已写下的字节留在文件里，不算失败），连接名额一起让出，等到继续再按 `from` 从断点
+/// 接着取；服务器不给分段的整文件把已写的清掉从头再写，摘要与已计入的字节一并作废。响应体读完就让出名额，
+/// 不等落盘。
 ///
 /// `cap` 是这条响应体最多该有的字节数：
 /// - [`StreamCap::Exact`]：整文件为任务声明的大小，分片为区间长度；超出时这一段不写盘、不计进度，
@@ -1984,7 +2020,7 @@ impl Resume<'_> {
 /// 清理时不会与那次写赛跑。
 #[allow(clippy::too_many_arguments)]
 async fn stream_to_file(
-    resp: reqwest::Response,
+    resp: Reply,
     from: &mut Resume<'_>,
     path: &Path,
     progress: &FileProgress,
@@ -2066,9 +2102,11 @@ async fn stream_to_file(
                 }
             };
             if ended {
+                // 响应体读完就让出连接名额，落盘不占连接。
+                drop(resp);
                 break;
             }
-            // 暂停：断开这条连接，已写下的留在文件里。
+            // 暂停：断开这条连接，连同名额一起让出，已写下的留在文件里。
             drop(reading);
             drop(resp);
             if from.covered(written) {
