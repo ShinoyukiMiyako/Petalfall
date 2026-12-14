@@ -11,7 +11,8 @@
 //   没有页面收 .jar 时，松开 .jar 说明要到实例的 Mod 页。
 // - 页面同样可以登记资源包与光影的接收方（registerPackDrop，只有实例的资源页这么做）：拖进来的 .mrpack 与 .zip 照样按内容分流，
 //   分流的结果是资源包与光影时直接交给它，添加到这一页的实例，不再问放进哪个实例；它此刻收不了时只说明原因。存档、数据包、
-//   整合包与种类混在一起的，和别的页面一样处理。种类要松开后才认得出，拖动经过时有 .zip 就按这一页最常见的情形提示添加资源包或光影。
+//   整合包与种类混在一起的，和别的页面一样处理。种类要松开后才认得出，拖动经过时有 .zip 就按这一页最常见的情形提示添加资源包或光影；
+//   它此刻收不了时与收 .jar 的页面一样，不提示添加，按 .mrpack、.zip 提示导入：松开后别的种类照常分流。
 // - 拖进外置登录服务器链接（authlib-injector:yggdrasil-server:）显示放置提示，松开后打开外置登录弹窗、
 //   填好地址并自动执行「下一步」。
 // - 拖进整合包链接（平台 HTTPS 网址，或自托管签名整合包的订阅链接，缺了密钥那一段的也算）显示放置提示，松开后导航到实例库并按链接种类分流。
@@ -40,7 +41,10 @@ export interface JarDropTarget {
 
 /** 页面登记的资源包与光影接收方：只会收到拖进来的文件里由外壳按内容认出的资源包与光影。 */
 export interface PackDropTarget {
-  /** 此刻收不了的原因；能收为 undefined。有原因时不显示放置提示，松开后认出的资源包与光影只说明这条原因。 */
+  /**
+   * 此刻收不了的原因；能收为 undefined。有原因时不提示添加资源包或光影，拖进来的 .mrpack、.zip 照样提示导入并分流，松开后认出的
+   * 资源包与光影只说明这条原因。
+   */
   lockReason(): string | undefined;
   onDrop(paths: readonly string[]): void;
 }
@@ -100,14 +104,14 @@ function isZip(path: string): boolean {
 }
 
 /**
- * 拖进来的内容配哪种提示：有页面收 .jar 或 .zip 时它们优先。收 .zip 的页面此刻收不了就不提示；收 .jar 的页面此刻收不了时不为 .jar
- * 提示，一起拖进来的 .mrpack、.zip 松开后照样分流，按它们提示。其余文件里有 .mrpack 或 .zip 才提示，服务器链接与平台整合包链接总是提示。
+ * 拖进来的内容配哪种提示：有页面收 .jar 或 .zip 时它们优先。收 .jar 或 .zip 的页面此刻收不了时不为它们提示添加，一起拖进来的
+ * .mrpack、.zip 松开后照样分流，按它们提示导入。其余文件里有 .mrpack 或 .zip 才提示，服务器链接与平台整合包链接总是提示。
  */
 function hintFor(content: DropContent, jarTarget: JarDropTarget | undefined, packTarget: PackDropTarget | undefined): FileDropHint {
   if (content.kind === "auth_server") return "auth_server";
   if (content.kind === "pack_link") return "pack_link";
   if (jarTarget !== undefined && content.paths.some(isJar) && jarTarget.lockReason() === undefined) return "mods";
-  if (packTarget !== undefined && content.paths.some(isZip)) return packTarget.lockReason() === undefined ? "packs" : null;
+  if (packTarget !== undefined && content.paths.some(isZip) && packTarget.lockReason() === undefined) return "packs";
   return importableFiles(content.paths).length > 0 ? "import" : null;
 }
 

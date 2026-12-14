@@ -1592,7 +1592,7 @@ pub(crate) mod tests {
     }
 
     /// 资源包与光影按哈希认出来源；新版本只取标明支持实例游戏版本的，装着的已是其中最新的不报。改过名的、认不出的、
-    /// 文件夹形式的不列。
+    /// 文件夹形式的不列。各份带上检查时在不在用：资源包看启用列表，光影看当前光影。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pack_origins_are_found_by_hash_and_updates_fit_the_game_version() {
         let env = Updating::for_games(&[
@@ -1609,6 +1609,11 @@ pub(crate) mod tests {
         // 光影文件夹里新版本已经在了：旧的那份不报更新；资源包文件夹里没有，照报
         env.put("shaderpacks/p-1.zip", b"one");
         env.put("shaderpacks/p-3.zip", b"three");
+        env.put(
+            "options.txt",
+            b"resourcePacks:[\"vanilla\",\"file/p-1.zip\"]\n",
+        );
+        env.put("config/iris.properties", b"shaderPack=p-3.zip\n");
         let listed: serde_json::Value =
             reqwest::get(format!("{}/project/proj/version", env.server.uri()))
                 .await
@@ -1677,6 +1682,7 @@ pub(crate) mod tests {
                     o.title.as_deref(),
                     o.current.version_id.as_str(),
                     o.latest.as_ref().map(|v| v.version_id.as_str()),
+                    o.enabled,
                 )
             })
             .collect();
@@ -1688,10 +1694,11 @@ pub(crate) mod tests {
                     "p-1.zip",
                     Some("材质"),
                     "v1",
-                    Some("v3")
+                    Some("v3"),
+                    true
                 ),
-                (PackKind::Shader, "p-1.zip", Some("材质"), "v1", None),
-                (PackKind::Shader, "p-3.zip", Some("材质"), "v3", None),
+                (PackKind::Shader, "p-1.zip", Some("材质"), "v1", None, false),
+                (PackKind::Shader, "p-3.zip", Some("材质"), "v3", None, true),
             ]
         );
     }
@@ -2011,6 +2018,74 @@ pub(crate) mod tests {
                     pairs(&[("Pack-1.21.1.zip", "two")])
                 );
             }
+        }
+    }
+
+    /// 共用目录里按 MC 版本分文件的工程并排放着几份、每一份都是别的实例在用的：一份都换不下，与只有一份时一样照报新版本、
+    /// 标明另装，只报在一份上：启用着的那份，都没启用时最新的那份。装上只是另放一份，几份都留着，设置不动。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn side_by_side_files_all_needed_elsewhere_report_one_alongside() {
+        for (enabled, expected) in [
+            (Some("Pack-1.19.4.zip"), "Pack-1.19.4.zip"),
+            (None, "Pack-1.20.1.zip"),
+        ] {
+            let mut env = Updating::for_games(&[
+                ("v3", "Pack-1.21.1.zip", b"three", "1.21.1"),
+                ("v2", "Pack-1.20.1.zip", b"two", "1.20.1"),
+                ("v1", "Pack-1.19.4.zip", b"one", "1.19.4"),
+            ])
+            .await;
+            env.shared_with("1.20.1").await;
+            env.shared_with("1.19.4").await;
+            env.put("../../resourcepacks/Pack-1.20.1.zip", b"two");
+            env.put("../../resourcepacks/Pack-1.19.4.zip", b"one");
+            let options = match enabled {
+                Some(name) => format!("resourcePacks:[\"vanilla\",\"file/{name}\"]\n"),
+                None => "resourcePacks:[\"vanilla\"]\n".to_owned(),
+            };
+            env.put("../../options.txt", options.as_bytes());
+            env.identifies(&[(b"one", "v1"), (b"two", "v2")]).await;
+
+            let origins = env
+                .petalfall
+                .check_pack_updates("1.21.1")
+                .await
+                .unwrap()
+                .origins;
+            let seen: Vec<_> = origins
+                .iter()
+                .map(|o| {
+                    (
+                        o.file_name.as_str(),
+                        o.latest.as_ref().map(|v| v.version_id.as_str()),
+                        o.keeps_current,
+                    )
+                })
+                .collect();
+            let reported = |name: &'static str| {
+                if name == expected {
+                    (name, Some("v3"), true)
+                } else {
+                    (name, None, false)
+                }
+            };
+            assert_eq!(
+                seen,
+                [reported("Pack-1.19.4.zip"), reported("Pack-1.20.1.zip")],
+                "启用着：{enabled:?}"
+            );
+
+            let outcome = env.install_pack_into("1.21.1", "v3").await.unwrap();
+            assert!(outcome.replaced.is_empty());
+            assert_eq!(
+                env.files("../../resourcepacks"),
+                pairs(&[
+                    ("Pack-1.19.4.zip", "one"),
+                    ("Pack-1.20.1.zip", "two"),
+                    ("Pack-1.21.1.zip", "three")
+                ])
+            );
+            assert_eq!(env.read("../../options.txt"), options);
         }
     }
 

@@ -15,9 +15,9 @@
 // 认不出的只是没有更新信息。检查结果带着它查过哪些文件，列表里有没查过的（玩家在资源管理器里放进来的）就再查一次，
 // 免得把还没查过的说成认不出。有新版本的行标「可更新到 x」并给「更新」，卡头的「检查更新」此时换成「全部更新 · N」；更新与发现页
 // 安装同一条任务，旧文件移至回收站、启用列表与光影设置改指新文件。同一工程并排放着几份时，后端只在更新会换下的那几份上给新版本，
-// 其余几行不标；启停换了其中启用着的那份也再查一次。工程只有一份、又是共用目录的别的实例在用的，装新版本换不下它：这一行标
-// 「可另装 x」、给「另装」，点了先确认，不算更新，不进「全部更新」与标签上的计数。行菜单的「查看详情」到发现页打开这个工程并选好
-// 当前实例，换版本在那里选。
+// 其余几行不标；结果带着检查时各份启用着没有，与列表对不上（在这一页启停，或在游戏里换过）也再查一次。工程的几份（或唯一
+// 一份）都是共用目录的别的实例在用的，装新版本一份都换不下：其中一行（启用着的，都没启用时最新的那份）标「可另装 x」、给「另装」，
+// 点了先确认，不算更新，不进「全部更新」与标签上的计数。行菜单的「查看详情」到发现页打开这个工程并选好当前实例，换版本在那里选。
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "../../art/Icon";
@@ -150,49 +150,41 @@ function checkablePacks(data: InstancePacksDto): Set<string> {
 
 /**
  * 同一工程并排放着几份时，检查结果只在更新会换下的那几份上给新版本，换哪几份看游戏设置里启用着谁（启用着的，一份都没启用时
- * 最新的那份）。这里取出这几份里此刻启用着的，按结果里的先后连成一个键：启停换了它，「更新」就该挪到另一行。
+ * 最新的那份）。结果里带着检查时各份启用着没有，这里与此刻的列表比：这几份里有一份对不上，就是检查之后启停换过（在这一页，
+ * 或在游戏里），「更新」该挪到另一行。
  */
-function sideBySideEnabled(list: InstancePacksDto, origins: readonly PackOriginDto[]): string {
+function sideBySideSwitched(list: InstancePacksDto, origins: readonly PackOriginDto[]): boolean {
   const enabled = new Set([
     ...list.resource_packs.filter((p) => p.load_order !== null).map((p) => originKey("resource_pack", p.file_name)),
     ...list.shader_packs.filter((p) => p.active).map((p) => originKey("shader", p.file_name)),
   ]);
   const sameProject = (a: PackOriginDto, b: PackOriginDto) => a.kind === b.kind && a.platform === b.platform && a.project_id === b.project_id;
-  return origins
-    .filter((o) => origins.some((other) => other !== o && sameProject(o, other)))
-    .map((o) => originKey(o.kind, o.file_name))
-    .filter((key) => enabled.has(key))
-    .join("\n");
+  return origins.some((o) => origins.some((other) => other !== o && sameProject(o, other)) && o.enabled !== enabled.has(originKey(o.kind, o.file_name)));
 }
-
-/**
- * 每份检查结果第一次碰上列表时，并排放着几份的工程里启用着哪几份（sideBySideEnabled），按结果对象记在模块里：离开这一页时标签
- * 卸下，切回来照样认得出是不是换过。
- */
-const sideBySideSeen = new WeakMap<PackUpdatesDto, string>();
 
 /**
  * 来源是按检查那一刻文件夹里的文件查的，列表却在每次切到这一页时重读：玩家在资源管理器里放进的新包会出现在列表里，却不在
  * 检查结果查过的文件里，按「认不出」说是错的。列表里有没查过的文件就再查一次（与「检查更新」同一份，后台重读，已在查时不重发）；
- * 为它重查过、回来仍不在查过之列的（后端读不出名字的那种）不再为它重查，免得一直查下去。同一工程并排的几份里启用着的换了
- * （在这一页启停，或在游戏里换过）也再查一次，「可更新到」与「更新」跟着挪到会被换下的那一行。只在这两种时候查：这一查要算
- * 全部包的哈希、问平台。
+ * 为它重查过、回来仍不在查过之列的（后端读不出名字的那种）不再为它重查，免得一直查下去。同一工程并排的几份里启用着的与检查时
+ * 不一样（在这一页启停，或在游戏里换过，打开实例页之后、第一次进这一页之前换的也算）也再查一次，「可更新到」与「更新」跟着挪到
+ * 会被换下的那一行；每读一次列表只为这个重查一次：列表没重读、检查之后游戏里又换过时，重查多少次也对不上这份旧列表。只在这两种
+ * 时候查：这一查要算全部包的哈希、问平台。
  */
 function useRecheckNewPacks(packs: ResourceResult<InstancePacksDto>, updates: ResourceResult<PackUpdatesDto>) {
   const list = packs.status === "ready" ? packs.data : null;
   const settled = updates.status === "ready" && !updates.refreshing ? updates.data : null;
   const { refresh } = updates;
   const asked = useRef(new Set<string>());
+  const switchedFor = useRef<InstancePacksDto | null>(null);
   useEffect(() => {
     if (list === null || settled === null) return;
     const checked = new Set(settled.checked.map((c) => originKey(c.kind, c.file_name)));
     for (const key of asked.current) if (checked.has(key)) asked.current.delete(key);
     const unchecked = [...checkablePacks(list)].filter((key) => !checked.has(key) && !asked.current.has(key));
-    const sideBySide = sideBySideEnabled(list, settled.origins);
-    const seen = sideBySideSeen.get(settled);
-    if (seen === undefined) sideBySideSeen.set(settled, sideBySide);
-    if (unchecked.length === 0 && (seen === undefined || seen === sideBySide)) return;
+    const switched = switchedFor.current !== list && sideBySideSwitched(list, settled.origins);
+    if (unchecked.length === 0 && !switched) return;
     for (const key of unchecked) asked.current.add(key);
+    if (switched) switchedFor.current = list;
     refresh();
   }, [list, settled, refresh]);
 }
