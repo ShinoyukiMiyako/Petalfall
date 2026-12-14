@@ -24,14 +24,16 @@
 //! 不插队，等着的被取消、被暂停时让出位置。不限速时照样记数、不拦，转为限速时才知道已经占了多少。
 //! 批量池派文件时另按同一个数封顶，见 [`DownloadGate::capped_concurrency`]：排着等名额的文件不必一下子派出几十个。
 //!
-//! 看门狗与卡死检测要分清慢是谁造成的：闸前有读取或请求在等的时长累计在 [`DownloadGate::held`] 里，等过就说明
-//! 那一段是落樱自己在限速。
+//! 看门狗与卡死检测要分清慢是谁造成的：闸前有读取在等的时长累计在 [`DownloadGate::held`] 里，等过就说明
+//! 那一段是落樱自己在限速。等名额的不算进去：占着名额的连接在按限额读时，闸前本来就有读取在等；它们一个字节都
+//! 收不到时（线路挂着），排队等名额的再多也不是限速造成的，算进去的话只要有请求在排队，停滞截止与卡死检测就
+//! 永远不判。排队的那个文件自己不该因此被判慢，看门狗按文件另算（见 `crate::watchdog`）。
 
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::num::NonZeroU64;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
@@ -67,11 +69,11 @@ struct GateState {
     /// 截至 `at` 额度涨到了哪里，单位同 [`NANOS_PER_SEC`]。
     allowance: u128,
     at: Instant,
-    /// 此刻在闸前等着的读取与等名额的请求数。
+    /// 此刻在闸前等着的读取数。
     waiting: usize,
-    /// 从什么时候起闸前一直有读取或请求在等；`waiting` 为 0 时没有意义。
+    /// 从什么时候起闸前一直有读取在等；`waiting` 为 0 时没有意义。
     since: Instant,
-    /// 闸前有读取或请求在等的累计时长，不含正在进行的这一段。
+    /// 闸前有读取在等的累计时长，不含正在进行的这一段。
     held: Duration,
     /// 此刻占着名额的连接数。不限速时照记不拦：转为限速时要知道已经占了多少。
     connections: usize,
@@ -181,10 +183,12 @@ impl DownloadGate {
     /// 发一个请求之前占一个连接名额，等到占上为止；名额随返回的 [`Seat`] 放下而让出。不限速时立刻占上。
     ///
     /// 名额按来的先后发：后来的排在所有等着的后面，限额改高、有连接让出时排在前面的先占。可以随时丢弃：
-    /// 等着的请求被取消或暂停时就这样不等了，排在它后面的随之往前挪。等着的时长计入 [`held`](Self::held)。
-    pub(crate) async fn seat(self: &Arc<Self>) -> Seat {
+    /// 等着的请求被取消或暂停时就这样不等了，排在它后面的随之往前挪。
+    ///
+    /// 等着的时长不计入 [`held`](Self::held)，理由见模块文档；排队期间 `queued` 加一，占上或不等了时减回，
+    /// 看门狗凭它认出一个文件此刻在排队等名额。立刻占上的不算排队。
+    pub(crate) async fn seat(self: &Arc<Self>, queued: &AtomicUsize) -> Seat {
         let mut place: Option<Place<'_>> = None;
-        let mut holding: Option<Holding<'_>> = None;
         loop {
             // 先登记再看数：看完、开始等之前有连接让出或限额改了，也叫得醒。
             let changed = self.changed.notified();
@@ -203,11 +207,13 @@ impl DownloadGate {
                     let number = state.next_number;
                     state.next_number += 1;
                     state.queue.insert(number);
-                    place = Some(Place { gate: self, number });
+                    queued.fetch_add(1, Ordering::Relaxed);
+                    place = Some(Place {
+                        gate: self,
+                        number,
+                        queued,
+                    });
                 }
-            }
-            if holding.is_none() {
-                holding = Some(Holding::start(self));
             }
             tokio::select! {
                 () = changed => {}
@@ -246,8 +252,8 @@ impl DownloadGate {
         self.changed.notify_waiters();
     }
 
-    /// 闸前有读取或等名额的请求在等的累计时长，含此刻仍在进行的这一段。只增不减，两次读数相减即得这段时间里
-    /// 等了多久；不为 0 说明这段时间里落樱的限速拦住过读取或请求。
+    /// 闸前有读取在等的累计时长，含此刻仍在进行的这一段。只增不减，两次读数相减即得这段时间里等了多久；不为 0
+    /// 说明这段时间里落樱的限速拦住过读取。等连接名额的不算，见模块文档。
     pub fn held(&self) -> Duration {
         let state = self.lock();
         if state.waiting == 0 {
@@ -375,11 +381,14 @@ impl Drop for Seat {
 struct Place<'a> {
     gate: &'a DownloadGate,
     number: u64,
+    /// 请求方排队的计数，排上时已加一，见 [`DownloadGate::seat`]。
+    queued: &'a AtomicUsize,
 }
 
 impl Drop for Place<'_> {
     fn drop(&mut self) {
-        // 占上名额时已经出队，这里什么也不用做；没占上就不等了的，排在后面的可能因此轮到。
+        self.queued.fetch_sub(1, Ordering::Relaxed);
+        // 占上名额时已经出队，不用再叫醒谁；没占上就不等了的，排在后面的可能因此轮到。
         let left = self.gate.lock().queue.remove(&self.number);
         if left {
             self.gate.freed.notify_waiters();
@@ -387,7 +396,7 @@ impl Drop for Place<'_> {
     }
 }
 
-/// 一路读取或一个请求正在闸前等着。释放即不再等，所以等的那一路被取消、future 被丢弃时也记得准。
+/// 一路读取正在闸前等着。释放即不再等，所以等的那一路被取消、future 被丢弃时也记得准。
 struct Holding<'a> {
     gate: &'a DownloadGate,
 }
@@ -537,15 +546,26 @@ mod tests {
 
     /// 立刻占得上的名额；要等就是有错。
     async fn seat_now(gate: &Arc<DownloadGate>) -> Seat {
-        tokio::time::timeout(Duration::from_millis(100), gate.seat())
+        let queued = AtomicUsize::new(0);
+        let seat = tokio::time::timeout(Duration::from_millis(100), gate.seat(&queued))
             .await
-            .expect("应立刻占上名额")
+            .expect("应立刻占上名额");
+        assert_eq!(queued.load(Ordering::Relaxed), 0, "立刻占上的不算排队");
+        seat
     }
 
     /// 在后台等一个名额，占上后交回；等到之前任务一直没完成。
     fn wait_for_seat(gate: &Arc<DownloadGate>) -> tokio::task::JoinHandle<Seat> {
+        queue_for_seat(gate, Arc::default())
+    }
+
+    /// 同 [`wait_for_seat`]，排队期间记在 `queued` 上。
+    fn queue_for_seat(
+        gate: &Arc<DownloadGate>,
+        queued: Arc<AtomicUsize>,
+    ) -> tokio::task::JoinHandle<Seat> {
         let gate = gate.clone();
-        tokio::spawn(async move { gate.seat().await })
+        tokio::spawn(async move { gate.seat(&queued).await })
     }
 
     /// 最多等一秒拿到后台等着的那个名额。
@@ -632,20 +652,33 @@ mod tests {
         drop((seats, late));
     }
 
-    /// 等名额的时长计入闸前等着的累计时长，占上之后不再涨：看门狗与停滞截止据此认出是落樱自己在限。
+    /// 占着名额的连接一个字节都没读、别的请求排着队时，闸前等着的累计时长不涨：没有读取被限速拦住，停滞截止与
+    /// 卡死检测照常判。排队的请求记在请求方给的计数上，占上或不等了就减回。
     #[tokio::test]
-    async fn waiting_for_a_seat_counts_as_held() {
+    async fn waiting_for_a_seat_is_not_held() {
         let gate = limited(CONNECTION_FLOOR_BYTES_PER_SEC);
         let only = seat_now(&gate).await;
-        assert_eq!(gate.held(), Duration::ZERO, "立刻占上的不算等");
-        let waiting = wait_for_seat(&gate);
+        let first = Arc::new(AtomicUsize::new(0));
+        let second = Arc::new(AtomicUsize::new(0));
+        let waiting = queue_for_seat(&gate, first.clone());
+        let quitter = queue_for_seat(&gate, second.clone());
         tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(gate.held(), Duration::ZERO, "排队等名额不算在闸前等");
+        assert_eq!(
+            (
+                first.load(Ordering::Relaxed),
+                second.load(Ordering::Relaxed)
+            ),
+            (1, 1)
+        );
+
+        quitter.abort();
+        assert!(quitter.await.unwrap_err().is_cancelled());
+        assert_eq!(second.load(Ordering::Relaxed), 0, "不等了就不算排队");
         drop(only);
         let _seat = seated(waiting, "让出后应轮到它").await;
-        let held = gate.held();
-        assert!(held >= Duration::from_millis(90), "{held:?}");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(gate.held(), held, "占上之后不再涨");
+        assert_eq!(first.load(Ordering::Relaxed), 0, "占上了就不算排队");
+        assert_eq!(gate.held(), Duration::ZERO);
     }
 
     /// 从不限速转为限速时，不限速期间读的字节不追账。

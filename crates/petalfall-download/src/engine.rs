@@ -603,7 +603,7 @@ impl Downloader {
         landing: &mut Landing<'a>,
     ) -> Result<u64> {
         let temp = temp_path(&job.task.dest);
-        let route = self.route_for(job.task)?;
+        let route = self.route_for(job)?;
         let durable = landing.durable();
         let mut target = url.to_owned();
         loop {
@@ -684,7 +684,7 @@ impl Downloader {
         landing: &mut Landing<'a>,
     ) -> Result<Assembled> {
         let task = job.task;
-        let route = self.route_for(task)?;
+        let route = self.route_for(job)?;
         let final_url = match probe_final_url(&route, url, job.cancel).await {
             Ok(resolved) => resolved,
             Err(err) => {
@@ -807,7 +807,7 @@ impl Downloader {
             self.config.chunk.chunk_size,
             self.config.chunk.max_chunks,
         );
-        let route = self.route_for(task)?;
+        let route = self.route_for(job)?;
 
         let rest_from = if resume {
             0
@@ -898,7 +898,7 @@ impl Downloader {
             };
             // 每片各取一次路由：分片轮到不同的客户端，才落在不同的连接上并行。开头已取过一次，这里不会失败；
             // 真失败也不能直接返回，理由同上。
-            let route = match self.route_for(task) {
+            let route = match self.route_for(job) {
                 Ok(route) => route,
                 Err(err) => {
                     first_err = Some(err);
@@ -992,7 +992,7 @@ impl Downloader {
             );
             return Err(slow_endpoint());
         }
-        let route = self.route_for(job.task)?;
+        let route = self.route_for(job)?;
         let next = match probe_final_url(&route, origin, job.cancel).await {
             Ok(next) => next,
             Err(err) => {
@@ -1099,7 +1099,8 @@ impl Downloader {
 
     /// 这个任务的下一个请求怎么发：普通任务走共享客户端，带凭据走不自动跳转的客户端，
     /// 带主机策略走受守卫的不自动跳转客户端。每调一次轮到各自那组的下一个客户端，见 [`Downloader::with_lanes`]。
-    fn route_for(&self, task: &DownloadTask) -> Result<Route> {
+    fn route_for(&self, job: Job<'_>) -> Result<Route> {
+        let task = job.task;
         let via = match (&task.credential, &task.host_policy) {
             (Some(_), Some(_)) => {
                 return Err(Error::PolicyConflict {
@@ -1139,6 +1140,7 @@ impl Downloader {
             via,
             pause: self.pause.clone(),
             gate: self.gate.clone(),
+            queued: job.file.seat_queue(),
         })
     }
 
@@ -1399,6 +1401,8 @@ struct Route {
     pause: Option<Arc<PauseSwitch>>,
     /// 每个请求发之前在这里占一个连接名额，见 [`DownloadGate::seat`]。
     gate: Arc<DownloadGate>,
+    /// 这个文件排队等名额的计数（[`FileProgress::seat_queue`]），看门狗凭它不把排队的那几拍算到终点头上。
+    queued: Arc<AtomicUsize>,
 }
 
 /// 占着连接名额的响应：名额跟着它走，响应体读完放下或中途放下时一起让出。
@@ -1464,7 +1468,7 @@ impl Route {
         cancel: Option<&CancellationToken>,
     ) -> Result<Reply> {
         let send = || async {
-            let seat = until_cancelled(cancel, self.gate.seat()).await?;
+            let seat = until_cancelled(cancel, self.gate.seat(&self.queued)).await?;
             let resp = self.via.get(url, range, cancel).await?;
             Ok(Reply { resp, _seat: seat })
         };

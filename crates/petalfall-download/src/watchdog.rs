@@ -11,6 +11,8 @@
 //!
 //! 慢也可能是落樱自己限速限出来的：窗口里有读取在下载闸前等过（[`crate::gate`]），这个窗口就不判慢。
 //! 限速占满时总速率本来就到不了链路下限，各条的份额也由闸上的排队而不是链路决定，哪一条都算不到终点头上。
+//! 本文件一路也没在读、又有请求在排队等连接名额的窗口同样不判：那时等的是落樱自己的名额。只看本文件自己排没
+//! 排队，别的文件在排队不算：占着名额的连接一个字节都收不到时，排队的再多也不是限速造成的。
 //!
 //! 只盯声明大小超过 [`WATCHDOG_MIN_FILE_SIZE`] 的文件：小文件一个往返就下完了，窗口都攒不满，
 //! 判慢只会白白多发请求。大小未知的文件同样不盯，因为无法排除它是小文件。
@@ -297,7 +299,8 @@ pub(crate) struct Tally {
     own_conns: u64,
     /// 整条链路的连接数之和，见 [`Occupancy::link`]。
     link_conns: u64,
-    /// 下载闸前有读取在等的时长，纳秒，见 [`crate::gate::DownloadGate::held`]。
+    /// 下载闸前有读取在等的时长（见 [`crate::gate::DownloadGate::held`]），加上本传输一路也没在读、又有请求在
+    /// 排队等连接名额的时长，纳秒。
     held: u64,
 }
 
@@ -485,6 +488,8 @@ async fn watch(
     let baseline = file.wire_bytes();
     let link_baseline = file.link_bytes();
     let held_baseline = file.held();
+    // 本文件一路也没在读、又有请求在排队等连接名额的那几拍，按采样间隔累计。
+    let mut queued = Duration::ZERO;
     let mut tally = Tally::default();
     let mut window = ThroughputWindow::new(Instant::now(), config.window);
     // 零周期会让 interval 直接 panic；配置给 0 时按 1 毫秒采样。
@@ -505,8 +510,12 @@ async fn watch(
         tally.link = file.link_bytes().saturating_sub(link_baseline);
         tally.own_conns += own_conns;
         tally.link_conns += seen.link.max(own_conns);
-        tally.held =
-            u64::try_from(file.held().saturating_sub(held_baseline).as_nanos()).unwrap_or(u64::MAX);
+        // 等的是落樱自己的名额，算不到终点头上；只看本文件，理由见模块文档。
+        if seen.streams == 0 && file.queued_for_seat() {
+            queued += tick;
+        }
+        let held = file.held().saturating_sub(held_baseline) + queued;
+        tally.held = u64::try_from(held.as_nanos()).unwrap_or(u64::MAX);
         window.record(now, tally);
         if let Some(slow) = window.verdict(now, &config) {
             // 先记结论再取消：观察到取消的一方读 fired 时它一定已经写好。
@@ -1016,6 +1025,61 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(800)).await;
         assert!(!armed.token().is_cancelled(), "暂停期间没有字节是应当的");
         assert_eq!(armed.disarm(), None);
+    }
+
+    /// 只有一个连接名额的闸。
+    fn one_seat() -> Arc<crate::gate::DownloadGate> {
+        Arc::new(crate::gate::DownloadGate::with_limit(
+            std::num::NonZeroU64::new(crate::gate::CONNECTION_FLOOR_BYTES_PER_SEC),
+        ))
+    }
+
+    /// 在后台替 `file` 排队等一个名额，占上后交回。
+    fn queue_for_seat(
+        gate: &Arc<crate::gate::DownloadGate>,
+        file: &FileProgress,
+    ) -> tokio::task::JoinHandle<crate::gate::Seat> {
+        let gate = gate.clone();
+        let queued = file.seat_queue();
+        tokio::spawn(async move { gate.seat(&queued).await })
+    }
+
+    /// 本文件一路也没在读、请求在排队等连接名额时不开火：等的是落樱自己的名额。占着名额的那条一个字节都没读，
+    /// 闸前没有读取在等，所以这里不是靠闸前等着的时长挡下的。
+    #[tokio::test]
+    async fn a_file_queued_for_a_connection_is_never_judged_slow() {
+        let gate = one_seat();
+        let link = Arc::new(LinkMeter::default());
+        let holder = FileProgress::on_link(None, link.clone(), gate.clone(), None);
+        let file = FileProgress::on_link(None, link, gate.clone(), None);
+        let _taken = gate.seat(&holder.seat_queue()).await;
+        let waiting = queue_for_seat(&gate, &file);
+        let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert!(file.queued_for_seat());
+        assert_eq!(gate.held(), Duration::ZERO);
+        assert!(!armed.token().is_cancelled(), "排队等名额不是终点慢");
+        assert_eq!(armed.disarm(), None);
+        waiting.abort();
+    }
+
+    /// 别的文件在排队等名额时，占着名额、一个字节都收不到的本文件照样判慢：慢的正是占着名额的这条。
+    #[tokio::test]
+    async fn others_queued_for_a_connection_do_not_shield_a_silent_reader() {
+        let gate = one_seat();
+        let link = Arc::new(LinkMeter::default());
+        let file = FileProgress::on_link(None, link.clone(), gate.clone(), None);
+        let other = FileProgress::on_link(None, link, gate.clone(), None);
+        let _taken = gate.seat(&file.seat_queue()).await;
+        let _reading = file.open_stream(Carrier::Dedicated);
+        let waiting = queue_for_seat(&gate, &other);
+        let armed = Armed::arm(quick(Duration::from_millis(100)), &file, None);
+        tokio::time::timeout(secs(2), armed.token().cancelled())
+            .await
+            .expect("占着名额却一个字节都收不到，应判慢");
+        assert!(other.queued_for_seat(), "判慢时别的文件一直在排队");
+        assert_eq!(armed.disarm(), Some(silent()));
+        waiting.abort();
     }
 
     fn quick(window: Duration) -> WatchdogConfig {

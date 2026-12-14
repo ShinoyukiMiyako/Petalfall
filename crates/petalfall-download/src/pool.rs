@@ -500,7 +500,8 @@ impl Batch {
 ///
 /// 没有进展的时长按走过的节拍累计，不看时钟：电脑睡眠一小时再醒来，网络刚要恢复，不能当成等了一小时。
 ///
-/// 下载闸前有读取在等、任务暂停着也不算停住：那是落樱自己在限速、玩家让它停，不是线路不通。
+/// 下载闸前有读取在等、任务暂停着也不算停住：那是落樱自己在限速、玩家让它停，不是线路不通。排队等连接名额的
+/// 不算进展：占着名额的连接一个字节都收不到时，排队的再多也是线路不通，见 [`DownloadGate::held`]。
 async fn stop_when_stalled(batch: Arc<Batch>, cutoff: StallCutoff, downloader: Downloader) {
     let tick = (cutoff.idle / 20).clamp(Duration::from_millis(1), Duration::from_secs(1));
     let progress = || {
