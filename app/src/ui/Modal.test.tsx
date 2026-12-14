@@ -12,6 +12,7 @@ import { Button } from "./Button";
 import { ConfirmDialog } from "./ConfirmDialog";
 import confirmStyles from "./ConfirmDialog.module.css";
 import { isModalExiting, Modal } from "./Modal";
+import styles from "./Modal.module.css";
 import { SearchInput } from "./SearchInput";
 import { TextInput } from "./TextInput";
 
@@ -858,6 +859,37 @@ describe("弹窗样式", () => {
   it("读取中的副标题正好占一行字的高度", () => {
     expect(ruleOf(".subtitle")).toContain("line-height: var(--sk-lh-small);");
     expect(ruleOf(".subtitle[data-pending]")).toContain("height: var(--sk-lh-small);");
+  });
+
+  // 右侧按钮各自是底栏的一项时，窄面板里会第一个留在上一行、第二个落到下一行
+  it("底栏右侧的按钮同在一层、与左侧辅助动作各是底栏的一项：放不下时整组换到下一行，组内靠右", () => {
+    mount(
+      <Modal
+        open
+        onClose={() => undefined}
+        title="暂无账户"
+        footerStart={<Button variant="ghost">添加外置登录账户</Button>}
+        footer={
+          <>
+            <Button>添加离线账户</Button>
+            <Button variant="primary">微软账户登录</Button>
+          </>
+        }
+      >
+        正文
+      </Modal>,
+    );
+    const footer = byText("微软账户登录").closest<HTMLElement>(`.${styles.footer}`);
+    if (footer === null) throw new Error("没有底栏");
+    const [start, end, ...rest] = [...footer.children];
+    expect(rest).toEqual([]);
+    expect(start.className).toBe(styles.footerStart);
+    expect(start.textContent).toBe("添加外置登录账户");
+    expect(end.className).toBe(styles.footerEnd);
+    expect([...end.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["添加离线账户", "微软账户登录"]);
+    expect(ruleOf(".footer")).toContain("flex-wrap: wrap;");
+    expect(ruleOf(".footerEnd")).toContain("flex: 1 1 auto;");
+    expect(ruleOf(".footerEnd")).toContain("justify-content: flex-end;");
   });
 });
 
