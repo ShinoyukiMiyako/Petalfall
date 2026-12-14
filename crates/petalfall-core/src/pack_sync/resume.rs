@@ -13,8 +13,8 @@ use super::model::{FinishMode, PathKey, PendingApply, SyncOutcome, VersionRef};
 use super::policy::strip_disabled;
 use super::steps::{self, INSTANCE_JSON_TARGET, StepContext, StepState};
 use super::store::{
-    self, ApplyJournal, HistoryEntry, HistoryKind, JournalStep, Lenient, SYNC_JOURNAL_FILE,
-    SYNC_STATE_FILE,
+    self, ApplyJournal, HistoryEntry, HistoryKind, JournalKind, JournalStep, Lenient,
+    SYNC_JOURNAL_FILE, SYNC_STATE_FILE,
 };
 use crate::error::{CoreError, Result};
 use crate::modpack::{InstanceModpack, write_instance_modpack};
@@ -81,7 +81,10 @@ async fn complete(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Resu
     settled
         .restored_mod_defaults
         .retain(|relative, _| !dropped.contains(&PathKey::of(relative)));
-    settled.history.kind = Lenient::Known(HistoryKind::Finish);
+    // 改用配置不换版本，两端是同一版：仍记作改用配置。记成「继续完成」的话，更新记录照两端版本写成「a → a」。
+    if journal.kind != Lenient::Known(JournalKind::Adopt) {
+        settled.history.kind = Lenient::Known(HistoryKind::Finish);
+    }
     settled.history.at = now;
     settled.history.unlinked = unlinked.clone();
     settled.history.backup_ids = journal.backup_ids.clone();
@@ -1002,6 +1005,26 @@ mod tests {
                 FinishMode::Revert => assert_reverted(&fx, &second, (2, false)).await,
             }
         }
+    }
+
+    /// 改用配置不换版本：续做完成仍记作改用配置，不记成「继续完成」，更新记录才不会写出两端相同的版本。
+    #[tokio::test]
+    async fn completing_an_adopt_journal_keeps_it_recorded_as_adopt() {
+        let mut fx = Fixture::new().await;
+        fx.journal.kind = Lenient::Known(JournalKind::Adopt);
+        fx.journal.history.kind = Lenient::Known(HistoryKind::Adopt);
+        store::save_journal(&fx.version_dir, &fx.journal)
+            .await
+            .unwrap();
+        fx.interrupt(2, false).await;
+
+        finish_journal(&fx.version_dir, NAME, FinishMode::Complete, NOW)
+            .await
+            .unwrap();
+
+        let history = store::load_history(&fx.version_dir).await.unwrap().entries;
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].kind, Lenient::Known(HistoryKind::Adopt));
     }
 
     /// 完成时账本照日志里的写，不按盘重算：回到上一版放回的玩家文件与账本记的整合包原样不同，完成后账本仍记原样，

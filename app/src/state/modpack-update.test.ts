@@ -107,7 +107,7 @@ describe("入队", () => {
     expect(callsOf(ipc, "rollback_modpack")).toEqual([{ taskId: `${rollback.id}#1`, gameDir: GAME_DIR, id: ID, backupId: "bk-641", allowUnlisted: true }]);
 
     ipc.overrides.set("finish_modpack_update", () => new Promise(() => undefined));
-    await store.actions.finishModpackUpdate({ instanceId: "创造", packName: "Fabulously Optimized", mode: "complete", pendingFrom: "6.4.1", pendingTo: "6.5.0" });
+    await store.actions.finishModpackUpdate({ instanceId: "创造", packName: "Fabulously Optimized", mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" });
     await settle();
     const complete = store.getState().tasks.find((t) => t.instanceId === "创造");
     expect(complete).toMatchObject({ kind: "modpack", title: "继续整合包 Fabulously Optimized 中断的操作", detail: "6.4.1 → 6.5.0 · 「创造」" });
@@ -116,16 +116,24 @@ describe("入队", () => {
 
   it("回到中断前的版本：详情从中断时的目标写回原来的版本", async () => {
     ipc.overrides.set("finish_modpack_update", () => new Promise(() => undefined));
-    await store.actions.finishModpackUpdate({ instanceId: ID, packName: "Fabulously Optimized", mode: "revert", pendingFrom: "6.4.1", pendingTo: null });
+    await store.actions.finishModpackUpdate({ instanceId: ID, packName: "Fabulously Optimized", mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: null });
     await settle();
     expect(onlyTask()).toMatchObject({ title: "回到整合包 Fabulously Optimized 中断前的版本", detail: "版本未知 → 6.4.1 · 「生存」" });
+  });
+
+  it("继续完成中断的改用配置：任务行与完成通知按改用配置说，详情只写一版", async () => {
+    ipc.overrides.set("finish_modpack_update", () => outcome({ version: V641 }));
+    await store.actions.finishModpackUpdate({ instanceId: ID, packName: "Fabulously Optimized", mode: "complete", pendingKind: "adopt", pendingFrom: "6.4.1", pendingTo: "6.4.1" });
+    await settle();
+    expect(onlyTask()).toMatchObject({ title: "改用整合包 Fabulously Optimized 的配置", detail: "6.4.1 · 「生存」", status: "done" });
+    expect([lastToast().title, lastToast().body]).toEqual(["已改用整合包的配置", "「生存」已改用 6.4.1 中的配置"]);
   });
 
   it("同一实例同时只排一个：更新还在进行时再排回滚或处理中断，都不入队，提示的是已在队列里的那个更新", async () => {
     ipc.overrides.set("update_modpack", () => new Promise(() => undefined));
     await store.actions.updateModpack(UPDATE);
     await store.actions.rollbackModpack({ instanceId: ID, packName: "Fabulously Optimized", fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false });
-    await store.actions.finishModpackUpdate({ instanceId: ID, packName: "Fabulously Optimized", mode: "revert", pendingFrom: "6.4.1", pendingTo: "6.5.0" });
+    await store.actions.finishModpackUpdate({ instanceId: ID, packName: "Fabulously Optimized", mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" });
     await settle();
     expect(store.getState().tasks.map((t) => t.spec.command)).toEqual(["update_modpack"]);
     // 文案相同的通知并成一条

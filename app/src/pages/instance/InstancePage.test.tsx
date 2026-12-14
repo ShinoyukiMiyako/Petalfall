@@ -1886,8 +1886,8 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
   it.each([
     ["更新", "update_modpack", update, HERO_COPY.updating],
     ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), HERO_COPY.rollingBack],
-    ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.updating],
-    ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.rollingBack],
+    ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.updating],
+    ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.rollingBack],
     ["补全（照旧）", "repair_instance", () => launcher.actions.repairInstance(ID), HERO_COPY.installing],
   ])("%s在跑：头图标签按任务写，按同一说法的满格占宽", async (_name, command, start, label) => {
     ipc.overrides.set(command, () => new Promise(() => undefined));
@@ -1907,7 +1907,7 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
   it.each([
     ["更新", "update_modpack", update, ["modpack_sync_plan", "modpack_sync_fetch", "modpack_sync_apply"]],
     ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), ["modpack_sync_restore"]],
-    ["中断后的收尾", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), ["modpack_sync_resume"]],
+    ["中断后的收尾", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), ["modpack_sync_resume"]],
   ])("%s的第一步到达、重扫报着 installing：标签照常画，不换成安装说明", async (_name, command, start, plan) => {
     ipc.overrides.set(command, () => new Promise(() => undefined));
     await open("overview");

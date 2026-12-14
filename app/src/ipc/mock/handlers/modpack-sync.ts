@@ -1099,12 +1099,16 @@ function dropUnlinked(state: SyncState, unlinked: readonly string[]): void {
   state.ledger = { ...state.ledger, entries: state.ledger.entries.filter((e) => !keys.has(e.path.toLowerCase())) };
 }
 
-/** 未完成的那次操作照原计划做完；finishing 为真时是玩家点了「继续完成」，记录的种类改为 finish。 */
+/**
+ * 未完成的那次操作照原计划做完；finishing 为真时是玩家点了「继续完成」，记录的种类改为 finish。改用配置不换版本，
+ * 与后端一样仍记作 adopt。
+ */
 function completePending(id: string, state: SyncState, pending: PendingApply, finishing: boolean): ModpackSyncOutcomeDto {
   const before = runtimeOf(id);
   applySide(id, state, pending.after);
   dropUnlinked(state, pending.unlinked);
-  const entry: ModpackHistoryEntryDto = finishing ? { ...pending.entry, id: nextId("finish"), at: Date.now(), kind: "finish", unlinked: [...pending.unlinked] } : pending.entry;
+  const kind = pending.entry.kind === "adopt" ? "adopt" : "finish";
+  const entry: ModpackHistoryEntryDto = finishing ? { ...pending.entry, id: nextId("finish"), at: Date.now(), kind, unlinked: [...pending.unlinked] } : pending.entry;
   record(state, entry);
   state.pending = null;
   return outcomeOf(id, before, pending.after.side, entry);

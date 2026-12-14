@@ -440,6 +440,8 @@ export interface ModpackFinishSpec {
   instanceId: string;
   packName: string;
   mode: FinishMode;
+  /** 中断的是哪种操作（整合包状态 pending 的 kind）：继续完成改用配置的那次时，任务行与完成通知按改用配置说。 */
+  pendingKind: modpackSyncIpc.PendingApplyDto["kind"];
   /** 中断的那次操作从哪版到哪版（整合包状态 pending 的 from、to 的版本号），不知道为 null；任务详情按 mode 定方向。 */
   pendingFrom: string | null;
   pendingTo: string | null;
@@ -5172,11 +5174,18 @@ export class LauncherStore {
         if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         const pack = thirdPartyPlain(spec.packName, "project_name");
         const complete = spec.mode === "complete";
+        const taskSpec = { command: FINISH_MODPACK_UPDATE_COMMAND, args: { id, mode: spec.mode } };
+        // 改用配置不换版本：做完的照改用配置说，详情只写一版，不写成两端相同的「a → a」
+        if (complete && spec.pendingKind === "adopt") {
+          const title = TASK_TEXT.modpackAdoptTitle(pack);
+          const detail = TASK_TEXT.modpackAdoptDetail(packVersion(spec.pendingTo), id);
+          store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, "adopt");
+          return;
+        }
         const title = complete ? TASK_TEXT.modpackResumeTitle(pack) : TASK_TEXT.modpackRevertTitle(pack);
         // 继续完成是去往中断时的目标，回到中断前的版本是反过来
         const [from, to] = complete ? [spec.pendingFrom, spec.pendingTo] : [spec.pendingTo, spec.pendingFrom];
         const detail = TASK_TEXT.modpackUpdateDetail(packVersion(from), packVersion(to), id);
-        const taskSpec = { command: FINISH_MODPACK_UPDATE_COMMAND, args: { id, mode: spec.mode } };
         store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, complete ? "update" : "rollback");
       },
       async adoptModpackFiles(spec) {
