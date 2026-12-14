@@ -73,6 +73,8 @@ export const LAUNCH_COPY = {
   /** 整合包的就地更新与回滚借安装中的占用，启动入口按任务换说法。 */
   updatingTitle: (pct: string) => `正在更新整合包 ${pct}`,
   rollingBackTitle: (pct: string) => `正在回滚整合包 ${pct}`,
+  /** 安装、整合包的更新或回滚在下载中被暂停。 */
+  pausedTitle: (pct: string) => `已暂停 ${pct}`,
   /** 存档备份或恢复进行中，启动入口的禁用原因。 */
   savesBusy: "正在备份或恢复存档，完成后才能启动",
   /** 实例正在移到其他游戏目录（排着的移动任务也算），启动入口的禁用原因。 */
@@ -115,6 +117,8 @@ export const AVATAR_LINE = {
   installing: (pct: string) => `安装中 · ${pct}`,
   updating: (pct: string) => `更新整合包 · ${pct}`,
   rollingBack: (pct: string) => `回滚整合包 · ${pct}`,
+  /** 安装、整合包的更新或回滚在下载中被暂停。 */
+  paused: (pct: string) => `已暂停 · ${pct}`,
   /** 只给修得好的损坏实例。 */
   broken: "需要修复",
   /** 整合包没导入完：补全补不回整合包里的 Mod 与配置，菜单第一项是重新导入。 */
