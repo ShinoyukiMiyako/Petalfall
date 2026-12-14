@@ -6,7 +6,8 @@
 // - 没有接收方时外壳自己处理：拖进 .mrpack / .zip 显示放置提示，松开后交给外壳按内容分流（openFiles）：整合包导航到发现页的
 //   本地整合包导入弹窗，存档、资源包与光影、数据包到实例页问放进哪个实例，认不出的写明原因；松开的不是这两种文件，提示只认哪两种。
 // - 页面可以另外登记 .jar 接收方（registerJarDrop，只有实例的 Mod 页这么做）：它不独占，只拿走拖进来的 .jar，
-//   整合包、别的文件与链接仍按这里的规则走，也和外壳一样受下面第二条限制。.jar 和整合包一起拖进来时 .jar 优先。
+//   整合包、别的文件与链接仍按这里的规则走，也和外壳一样受下面第二条限制。.jar 和 .mrpack、.zip 一起拖进来时 .jar 交给页面
+//   （页面此刻收不了就说明原因），.mrpack 与 .zip 照样交给外壳按内容分流。
 //   没有页面收 .jar 时，松开 .jar 说明要到实例的 Mod 页。
 // - 页面同样可以登记资源包与光影的接收方（registerPackDrop，只有实例的资源页这么做）：拖进来的 .mrpack 与 .zip 照样按内容分流，
 //   分流的结果是资源包与光影时直接交给它，添加到这一页的实例，不再问放进哪个实例；它此刻收不了时只说明原因。存档、数据包、
@@ -207,13 +208,15 @@ export function useFileDrop(port: WindowPort, routing: FileDropRouting): FileDro
             return;
           }
           const jars = content.paths.filter(isJar);
+          const files = importableFiles(content.paths);
           if (jarTarget !== undefined && jars.length > 0) {
             const reason = jarTarget.lockReason();
             if (reason === undefined) jarTarget.onDrop(jars);
             else now.rejectLockedJars(reason);
+            // 页面只收 .jar：一起拖进来的整合包、存档与资源包照常分流，不跟着 .jar 被丢下
+            if (files.length > 0) now.openFiles(files, packTarget);
             return;
           }
-          const files = importableFiles(content.paths);
           if (files.length > 0) now.openFiles(files, packTarget);
           else if (jars.length > 0) now.rejectJars();
           else now.rejectUnsupported();

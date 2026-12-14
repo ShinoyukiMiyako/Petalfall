@@ -399,15 +399,26 @@ describe("窗口级拖放：页面收 .jar", () => {
     expect(target.onDrop).not.toHaveBeenCalled();
   });
 
-  it(".jar 和整合包一起拖到收 .jar 的页面：.jar 优先，只交 .jar，不导入", async () => {
+  it(".jar 和整合包一起拖到收 .jar 的页面：提示添加 Mod；松开后 .jar 交给页面，整合包照常导入", async () => {
     await mount();
     const target = jarTarget();
     act(() => void shell.registerJarDrop(target));
     fire({ type: "enter", content: { kind: "files", paths: [PACK, JAR] } });
     expect(shell.fileDropHint).toBe("mods");
-    fire({ type: "drop", content: { kind: "files", paths: [PACK, JAR] } });
+    await drop([PACK, JAR]);
     expect(target.onDrop.mock.calls).toEqual([[[JAR]]]);
-    expect(nav.route).toEqual({ page: "home" });
+    expect(nav.route).toEqual({ page: "discover", importFile: PACK });
+    expect(toastsNow()).toEqual([]);
+  });
+
+  it(".jar 和整合包一起拖到此刻收不了 .jar 的页面：写明 .jar 为什么没加，整合包照常导入", async () => {
+    await mount();
+    const target = jarTarget("游戏正在运行，Mod 文件被占用");
+    act(() => void shell.registerJarDrop(target));
+    await drop([JAR, PACK]);
+    expect(target.onDrop).not.toHaveBeenCalled();
+    expect(toastsNow()).toEqual([["warning", DROP_COPY.modsLocked, "游戏正在运行，Mod 文件被占用"]]);
+    expect(nav.route).toEqual({ page: "discover", importFile: PACK });
   });
 
   it("有浮层打开或在首次启动向导里：不提示，松开也不交给页面", async () => {
