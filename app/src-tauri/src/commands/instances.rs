@@ -67,8 +67,9 @@ pub enum InstanceActivity {
     /// 抄自它。只经 [`ScopedLocks::acquire_with_bases`] 与 [`ScopedLocks::acquire_with_chain`] 占，占用里记着是哪个
     /// 实例在用。
     Inherited,
-    /// 备份、恢复或导出存档；游戏退出后的自动备份由启动命令把「运行」转成它，备份完才释放，基底在转的时候
-    /// 就放开（[`ChainGuard::into_backup`]）。
+    /// 处理存档：备份、恢复、导出、导入、复制、改名存档或把存档移到回收站，以及改实例的隔离设置（工作目录换位置时
+    /// 要把存档复制过去），都经 [`occupy_saves`] 占。游戏退出后的自动备份由启动命令把「运行」转成它，备份完才释放，
+    /// 基底在转的时候就放开（[`ChainGuard::into_backup`]）。
     BackingUp,
     /// 移到其他游戏目录：整个实例目录连同它的存档备份挪走。继承链上的基底以 inherited 一并占住，只读：要读它们的
     /// 版本 JSON 与客户端 jar 补到目标里。
