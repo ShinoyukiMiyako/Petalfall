@@ -32,7 +32,8 @@ pub struct BlockedFile {
     pub file_name: String,
     /// 文件在 CurseForge 网站上的页面，用户从这里下载。
     pub web_url: String,
-    /// 装进实例后的落点，相对实例目录、正斜杠分隔，如 `mods/foo.jar`。
+    /// 装进实例后的落点，相对实例目录、正斜杠分隔，如 `mods/foo.jar`。不装进实例目录的只写文件名：另存到玩家选的
+    /// 文件夹的文件，以及整合包本体。
     pub destination: String,
     pub sha1: Option<String>,
     /// 平台的 fileFingerprint；0 表示平台没给。
