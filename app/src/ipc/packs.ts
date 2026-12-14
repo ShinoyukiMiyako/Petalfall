@@ -82,6 +82,11 @@ export interface PackOriginDto {
    * 同一工程并排放着几份时只给更新会换下的那几份（设置里启用着的，一份都没启用时最新的那份），其余为 null。
    */
   latest: ModVersionInfo | null;
+  /**
+   * 装 latest 换不下这份文件：工程只有这一份，又是共用工作目录的别的实例在用的（工程按 MC 版本分文件），装上只是在旁边另放一份
+   * 新版本，这份留着。latest 为 null 时为 false。
+   */
+  keeps_current: boolean;
 }
 
 /** 检查更新查过的一个文件。 */

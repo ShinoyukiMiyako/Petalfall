@@ -14,7 +14,7 @@ import type { FinishedItem } from "../../lib/progress-display";
 import type { GpuAdaptersDto, JavaInstallationDto } from "../../state/queries/catalog";
 import type { ModVersionInfo } from "../../state/queries/discover";
 import { sameAdmission } from "../../state/selectors";
-import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
+import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, PackOriginDto, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
 import type { ManagedModDto } from "../../state/queries/modpack";
 import { isActiveTask, isStartedTask, MODPACK_SYNC_COMMANDS, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import type { TableSort } from "../../ui/Table";
@@ -1221,4 +1221,12 @@ export function crashFixKey(fix: CrashFix): string {
 export function packsPlaceholderRows(count: number | null): number {
   if (count === null) return 2;
   return 1 + Math.max(1, count);
+}
+
+/**
+ * 资源包与光影里算作更新的：有新版本、装上会换下旧文件的行。只能另装一份、旧文件留给共用目录别的实例的（keeps_current）
+ * 不算，不进「全部更新」与标签上的「N 更新」，要在行上单独确认。
+ */
+export function updatablePacks(origins: Iterable<PackOriginDto>): PackOriginDto[] {
+  return [...origins].filter((origin) => origin.latest !== null && !origin.keeps_current);
 }

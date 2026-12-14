@@ -1889,7 +1889,7 @@ pub(crate) mod tests {
     }
 
     /// 共用资源包目录时，按 MC 版本分文件的工程各用各的：给 1.21.1 装它那一份，不把 1.20.1 的当成旧版本换掉。没有实例
-    /// 用得上的旧文件照换。
+    /// 用得上的旧文件照换。检查更新照报新版本，旧文件换不下时标明装上是另放一份。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_file_another_sharing_instance_needs_is_kept() {
         for (other, kept) in [("1.20.1", true), ("1.19.4", false)] {
@@ -1902,6 +1902,29 @@ pub(crate) mod tests {
             let options = "resourcePacks:[\"file/Pack-1.20.1.zip\"]\n";
             env.put("../../resourcepacks/Pack-1.20.1.zip", b"one");
             env.put("../../options.txt", options.as_bytes());
+            env.identifies(&[(b"one", "v1")]).await;
+
+            let origins = env
+                .petalfall
+                .check_pack_updates("1.21.1")
+                .await
+                .unwrap()
+                .origins;
+            let seen: Vec<_> = origins
+                .iter()
+                .map(|o| {
+                    (
+                        o.file_name.as_str(),
+                        o.latest.as_ref().map(|v| v.version_id.as_str()),
+                        o.keeps_current,
+                    )
+                })
+                .collect();
+            assert_eq!(
+                seen,
+                [("Pack-1.20.1.zip", Some("v2"), kept)],
+                "共用目录的实例：{other}"
+            );
 
             let outcome = env.install_pack_into("1.21.1", "v2").await.unwrap();
 

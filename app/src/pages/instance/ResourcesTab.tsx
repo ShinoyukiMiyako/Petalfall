@@ -15,7 +15,9 @@
 // 认不出的只是没有更新信息。检查结果带着它查过哪些文件，列表里有没查过的（玩家在资源管理器里放进来的）就再查一次，
 // 免得把还没查过的说成认不出。有新版本的行标「可更新到 x」并给「更新」，卡头的「检查更新」此时换成「全部更新 · N」；更新与发现页
 // 安装同一条任务，旧文件移至回收站、启用列表与光影设置改指新文件。同一工程并排放着几份时，后端只在更新会换下的那几份上给新版本，
-// 其余几行不标；启停换了其中启用着的那份也再查一次。行菜单的「查看详情」到发现页打开这个工程并选好当前实例，换版本在那里选。
+// 其余几行不标；启停换了其中启用着的那份也再查一次。工程只有一份、又是共用目录的别的实例在用的，装新版本换不下它：这一行标
+// 「可另装 x」、给「另装」，点了先确认，不算更新，不进「全部更新」与标签上的计数。行菜单的「查看详情」到发现页打开这个工程并选好
+// 当前实例，换版本在那里选。
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "../../art/Icon";
@@ -54,6 +56,7 @@ import { Tooltip } from "../../ui/Tooltip";
 import { RESOURCES_COPY, RESOURCES_LOCK_REASON } from "./copy";
 import styles from "./instance.module.css";
 import type { InstanceOps } from "./ops";
+import { updatablePacks } from "./model";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
 
 export interface ResourcesTabProps {
@@ -80,6 +83,8 @@ interface UpdatesView {
   installing: ReadonlySet<string>;
   onCheck(): void;
   onUpdate(origins: readonly PackOriginDto[]): void;
+  /** 换不下旧文件的那一行（keeps_current）：确认之后另装一份新版本。 */
+  onAlongside(origin: PackOriginDto): void;
   onDetails(origin: PackOriginDto): void;
 }
 
@@ -351,12 +356,13 @@ export function ResourcesTab({ inst, queryId, ops, updates }: ResourcesTabProps)
 function useUpdatesView(id: string, updates: ResourceResult<PackUpdatesDto>, onDetails: (origin: PackOriginDto) => void): UpdatesView {
   const actions = useLauncherActions();
   const run = useRunner();
+  const { confirm } = useShell();
   const [checking, setChecking] = useState(false);
   useEffect(() => {
     if (!checking) return;
     if (updates.status === "ready" && !updates.refreshing) {
       setChecking(false);
-      if (!updates.data.origins.some((o) => o.latest !== null)) actions.toast("info", RESOURCES_COPY.noUpdates);
+      if (updatablePacks(updates.data.origins).length === 0) actions.toast("info", RESOURCES_COPY.noUpdates);
     } else if (updates.status === "error") {
       setChecking(false);
       if (errorRecord(updates.error).code === NETWORK_FAILED) actions.toast("warning", RESOURCES_COPY.offlineCheck);
@@ -379,6 +385,19 @@ function useUpdatesView(id: string, updates: ResourceResult<PackUpdatesDto>, onD
       updates.reload();
     },
     onUpdate: (picked) => void run(() => actions.updatePacks(id, picked), ACTION_ERROR.install),
+    onAlongside: (origin) => {
+      if (origin.latest === null) throw new Error(`${origin.file_name} 没有可另装的新版本`);
+      const { latest } = origin;
+      void (async () => {
+        const ok = await confirm({
+          title: RESOURCES_COPY.alongsideTitle(origin.title === null ? origin.file_name : origin.title, latest.version_number),
+          tone: "primary",
+          confirmLabel: RESOURCES_COPY.alongsideConfirm,
+          body: <p>{RESOURCES_COPY.alongsideBody(origin.file_name)}</p>,
+        });
+        if (ok) await run(() => actions.updatePacks(id, [origin]), ACTION_ERROR.install);
+      })();
+    },
     onDetails,
   };
 }
@@ -396,10 +415,12 @@ interface CardProps {
  * 一起查；全部更新只排这张卡里的，已在排队的不再排。
  */
 function UpdateAllButton({ kind, listed, lock, updates }: { kind: PackKindDto; listed: readonly string[]; lock: PackLock; updates: UpdatesView }) {
-  const outdated = listed.flatMap((name) => {
-    const origin = originOf(updates, kind, name);
-    return origin === undefined || origin.latest === null ? [] : [origin];
-  });
+  const outdated = updatablePacks(
+    listed.flatMap((name) => {
+      const origin = originOf(updates, kind, name);
+      return origin === undefined ? [] : [origin];
+    }),
+  );
   const label = outdated.length > 0 ? RESOURCES_COPY.updateAll(outdated.length) : RESOURCES_COPY.checkUpdates;
   const queued = outdated.filter((o) => isInstalling(updates, o));
   return (
@@ -418,11 +439,14 @@ function UpdateAllButton({ kind, listed, lock, updates }: { kind: PackKindDto; l
   );
 }
 
-/** 「可更新到 x」：版本号可能很长，放不下截断，悬停看全文。key 挂在最外层，出入场按它认出是同一个标签。 */
-function UpdateTag({ version }: { version: string }) {
-  const label = RESOURCES_COPY.updateTo(version);
+/**
+ * 「可更新到 x」，换不下旧文件的行是「可另装 x」：版本号可能很长，放不下截断，悬停看全文，另装的另说明旧文件为什么留着。
+ * key 挂在最外层，出入场按它认出是同一个标签。
+ */
+function UpdateTag({ version, alongside }: { version: string; alongside: boolean }) {
+  const label = alongside ? RESOURCES_COPY.alongsideTo(version) : RESOURCES_COPY.updateTo(version);
   return (
-    <Tooltip content={label}>
+    <Tooltip content={alongside ? RESOURCES_COPY.alongsideHint(version) : label}>
       <Tag size="sm" tone="accent" icon="sparkle" className={styles.updateTag}>
         <span className={styles.tagText}>{label}</span>
       </Tag>
@@ -430,26 +454,33 @@ function UpdateTag({ version }: { version: string }) {
   );
 }
 
-/** 行的标题：文件名，有新版本时后面跟「可更新到 x」，随检查结果晚到淡入。 */
+/** 行的标题：文件名，有新版本时后面跟「可更新到 x」或「可另装 x」，随检查结果晚到淡入。 */
 function PackTitle({ fileName, origin }: { fileName: string; origin: PackOriginDto | undefined }) {
-  const latest = origin === undefined ? null : origin.latest;
   return (
     <span className={styles.rowTitle}>
       <span className={styles.ellipsis}>{fileName}</span>
-      <Appear itemClassName={styles.appearInline}>{latest !== null && <UpdateTag key="update" version={latest.version_number} />}</Appear>
+      <Appear itemClassName={styles.appearInline}>
+        {origin !== undefined && origin.latest !== null && <UpdateTag key="update" version={origin.latest.version_number} alongside={origin.keeps_current} />}
+      </Appear>
     </span>
   );
 }
 
-/** 行尾的「更新」：随检查结果晚到淡入，排上任务后转圈直到任务结束。 */
+/** 行尾的「更新」，换不下旧文件的行是「另装」：随检查结果晚到淡入，排上任务后转圈直到任务结束。 */
 function UpdateRowButton({ fileName, origin, lock, updates }: { fileName: string; origin: PackOriginDto | undefined; lock: PackLock; updates: UpdatesView }) {
   return (
     <Appear itemClassName={styles.appearInline}>
-      {origin !== undefined && origin.latest !== null && (
-        <Button key="update" size="sm" aria-label={RESOURCES_COPY.updateLabel(fileName)} loading={isInstalling(updates, origin)} disabledReason={lock.edit} onClick={() => updates.onUpdate([origin])}>
-          {RESOURCES_COPY.update}
-        </Button>
-      )}
+      {origin !== undefined &&
+        origin.latest !== null &&
+        (origin.keeps_current ? (
+          <Button key="update" size="sm" aria-label={RESOURCES_COPY.alongsideLabel(fileName)} loading={isInstalling(updates, origin)} disabledReason={lock.edit} onClick={() => updates.onAlongside(origin)}>
+            {RESOURCES_COPY.alongside}
+          </Button>
+        ) : (
+          <Button key="update" size="sm" aria-label={RESOURCES_COPY.updateLabel(fileName)} loading={isInstalling(updates, origin)} disabledReason={lock.edit} onClick={() => updates.onUpdate([origin])}>
+            {RESOURCES_COPY.update}
+          </Button>
+        ))}
     </Appear>
   );
 }
