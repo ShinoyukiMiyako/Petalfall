@@ -247,6 +247,7 @@ export const CONFIRM_COPY = {
   closeWithDownloads: (count: number) => `仍有 ${count} 個下載未完成，關閉後將中斷。下次開啟時可重試。`,
   closeWithTasks: (count: number) => `仍有 ${count} 個任務未完成，關閉後將中斷。下次開啟時可重試。`,
   closeWithPaused: (count: number) => `其中 ${count} 個已暫停，暫停狀態在關閉後不會保留。`,
+  closeAllPaused: (count: number) => (count === 1 ? "該下載已暫停，暫停狀態在關閉後不會保留。" : "這些下載均已暫停，暫停狀態在關閉後不會保留。"),
   closeWithBackups: (count: number) => `有 ${count} 個實例正在自動備份存檔，關閉後此次備份將無法完成。`,
   closeBody: (sentences: readonly string[]) => sentences.join(""),
   closeTitle: `關閉${APP_NAME_ZH_TW}？`,

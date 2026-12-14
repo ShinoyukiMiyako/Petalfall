@@ -211,6 +211,15 @@ describe("关闭确认：暂停着的下载", () => {
     expect(options?.body).toBe("仍有 3 个下载未完成，关闭后将中断。下次打开时可重试。其中 2 个已暂停，暂停状态在关闭后不会保留。");
     expect(options?.cancelLabel).toBe(CONFIRM_COPY.keepDownloading);
   });
+
+  it("没做完的全都暂停着：不说「其中」，只有一个时指它本身", () => {
+    expect(closeConfirmOptions({ sessions: 0, tasks: 1, downloads: 1, paused: 1, backups: 0 })?.body).toBe(
+      "仍有 1 个下载未完成，关闭后将中断。下次打开时可重试。该下载已暂停，暂停状态在关闭后不会保留。",
+    );
+    expect(closeConfirmOptions({ sessions: 0, tasks: 2, downloads: 2, paused: 2, backups: 0 })?.body).toBe(
+      "仍有 2 个下载未完成，关闭后将中断。下次打开时可重试。这些下载均已暂停，暂停状态在关闭后不会保留。",
+    );
+  });
 });
 
 describe("游戏启动后的窗口动作", () => {

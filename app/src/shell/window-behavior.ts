@@ -56,7 +56,7 @@ export function closeConfirmOptions(need: { sessions: number; tasks: number; dow
   const sentences = [
     need.sessions > 0 ? CONFIRM_COPY.closeWithSessions(need.sessions) : "",
     need.tasks > 0 ? CONFIRM_COPY.closeWithTasks(need.tasks, need.downloads) : "",
-    need.paused > 0 ? CONFIRM_COPY.closeWithPaused(need.paused) : "",
+    need.paused > 0 ? CONFIRM_COPY.closeWithPaused(need.paused, need.tasks) : "",
     need.backups > 0 ? CONFIRM_COPY.closeWithBackups(need.backups) : "",
   ].filter((sentence) => sentence !== "");
   return {

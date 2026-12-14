@@ -260,6 +260,8 @@ export const CONFIRM_COPY = {
   closeWithTasks: (count: number) => interrupted(count, "task"),
   closeWithPaused: (count: number) =>
     count === 1 ? "1 of them is paused, and won't stay paused after closing." : `${count} of them are paused, and won't stay paused after closing.`,
+  closeAllPaused: (count: number) =>
+    count === 1 ? "It's paused, and won't stay paused after closing." : "They're all paused, and won't stay paused after closing.",
   closeWithBackups: (count: number) =>
     count === 1
       ? "1 instance is backing up its worlds automatically. If you close now, this backup won't finish."

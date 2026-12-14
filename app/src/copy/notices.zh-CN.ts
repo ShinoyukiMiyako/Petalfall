@@ -268,6 +268,8 @@ export const CONFIRM_COPY = {
   closeWithTasks: (count: number) => `仍有 ${count} 个任务未完成，关闭后将中断。下次打开时可重试。`,
   /** 接在上一句后面：没做完的里有暂停着的。暂停只在本次运行内有效。 */
   closeWithPaused: (count: number) => `其中 ${count} 个已暂停，暂停状态在关闭后不会保留。`,
+  /** 没做完的全都暂停着时换这句：上一句已写了个数，「其中 1 个」在只有一个时读着像还有别的。 */
+  closeAllPaused: (count: number) => (count === 1 ? "该下载已暂停，暂停状态在关闭后不会保留。" : "这些下载均已暂停，暂停状态在关闭后不会保留。"),
   closeWithBackups: (count: number) => `有 ${count} 个实例正在自动备份存档，关闭后此次备份将无法完成。`,
   /** 几件事同时成立时正文由上面几句接成。 */
   closeBody: (sentences: readonly string[]) => sentences.join(""),
