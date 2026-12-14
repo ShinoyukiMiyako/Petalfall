@@ -215,6 +215,7 @@ export const SWITCH_VERSION_COPY = {
   empty: "No versions fit this instance",
   loadFailed: "Couldn't load the version list",
   truncated: "There are too many files on CurseForge, so only some of them are listed here",
+  packNote: "This mod comes from the modpack. After a version change, the next modpack update will switch it back to the modpack's version.",
   cancel: "Cancel",
   confirm: "Change",
   nonePicked: "Select a version",

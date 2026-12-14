@@ -185,6 +185,8 @@ export const SWITCH_VERSION_COPY = {
   empty: "暂无与此实例匹配的版本",
   loadFailed: "无法加载版本列表",
   truncated: "CurseForge 上的文件过多，此处只列出其中一部分",
+  /** 整合包记录里的 Mod：换了版本就成了单独更改，更新整合包时按记录换回。 */
+  packNote: "此 Mod 来自整合包。更换版本后，下次更新整合包时将换回整合包的版本。",
   cancel: "取消",
   confirm: "更换",
   nonePicked: "请选择一个版本",
