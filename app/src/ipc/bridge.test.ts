@@ -112,7 +112,7 @@ describe("浏览器与测试环境走 mock", () => {
     const seed = await loadTaskJournal();
     expect(seed.seq).toBe(0);
     expect(seed.tasks).toHaveLength(1);
-    expect(seed.tasks[0]).toMatchObject({ kind: "java", title: "下载 Java 25", status: "done", spec: { command: "install_java", args: { requiredMajor: 25 } } });
+    expect(seed.tasks[0]).toMatchObject({ kind: "java", title: "下载 Java 25", detail: "Mojang 25.0.1 · 手动", status: "done", spec: { command: "install_java", args: { requiredMajor: 25 } } });
     const record: TaskRecordDto = { ...seed.tasks[0], id: "task-2", status: "failed", error: { code: "network", message: "连接超时" }, finished_at: 1 };
     await saveTaskJournal(1, [record]);
     expect(await loadTaskJournal()).toEqual({ seq: 1, tasks: [record] });

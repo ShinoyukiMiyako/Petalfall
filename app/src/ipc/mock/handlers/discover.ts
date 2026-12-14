@@ -40,6 +40,19 @@ const LOADERS: readonly ModLoader[] = ["fabric", "quilt", "forge", "neoforge", "
 const SORTS: readonly SortField[] = ["relevance", "downloads", "follows", "newest", "updated"];
 const CATEGORY_KEY = /^[a-z0-9-]{1,64}$/;
 
+/**
+ * 各类型下 CurseForge 有同义分类的分类键，与后端的分类对照表（category_map）一致；不在这里的键（含别的类型才有的键）
+ * 换算不到 CurseForge 的分类。
+ */
+const CURSEFORGE_MAPPED_CATEGORIES: Readonly<Record<ResourceType, readonly string[]>> = {
+  mod: ["adventure", "equipment", "food", "library", "magic", "mobs", "optimization", "storage", "technology", "utility", "worldgen"],
+  modpack: ["adventure", "combat", "lightweight", "magic", "multiplayer", "quests", "technology"],
+  resource_pack: ["16x", "32x", "64x", "128x", "256x", "512x+", "fonts", "modded", "realistic"],
+  shader: ["fantasy", "realistic", "vanilla-like"],
+  data_pack: ["adventure", "library", "magic", "technology", "utility"],
+  plugin: [],
+};
+
 function pageUrl(platform: PlatformId, slug: string): string {
   return platform === "modrinth" ? `https://modrinth.com/project/${slug}` : `https://www.curseforge.com/minecraft/${slug}`;
 }
@@ -184,11 +197,22 @@ function searchResources(args: MockArgs): SearchResultDto {
   const only = rawPlatform === null ? null : parsePlatform(rawPlatform);
 
   const wanted: readonly ResourceType[] = types.length === 0 ? DISCOVERABLE : types;
+  // 与后端同序：先记用户筛掉的平台，CurseForge 参与时才换算分类。带分类时 CurseForge 只按第一种类型搜，
+  // 有键换算不到就整次不发往它，按查询里的顺序列出这几个键
+  const skipped: SkippedPlatform[] = [];
+  if (only === "curseforge") skipped.push({ platform: "modrinth", reason: "filtered", categories: [] });
+  if (only === "modrinth") {
+    skipped.push({ platform: "curseforge", reason: "filtered", categories: [] });
+  } else {
+    const unmapped = categories.filter((c) => !CURSEFORGE_MAPPED_CATEGORIES[wanted[0]].includes(c));
+    if (unmapped.length > 0) skipped.push({ platform: "curseforge", reason: "category_unmapped", categories: unmapped });
+  }
+  const searched = PLATFORMS.filter((p) => !skipped.some((s) => s.platform === p));
   const published = new Map<SearchEntry, string>();
   const matched: SearchEntry[] = [];
   for (const project of mockProjects()) {
-    // 只搜一个平台时，合并卡只剩那个平台的一份：卡面、数字、来源都只按它算
-    const sources = only === null ? project.sources : project.sources.filter((s) => s.platform === only);
+    // 只搜到一个平台时，合并卡只剩那个平台的一份：卡面、数字、来源都只按它算
+    const sources = project.sources.filter((s) => searched.includes(s.platform));
     if (sources.length === 0 || !wanted.includes(project.resourceType)) continue;
     if (!categories.every((c) => project.categories.includes(c))) continue;
     if (loaders.length > 0 && !sourcesLoaders(sources).some((l) => loaders.includes(l))) continue;
@@ -208,7 +232,6 @@ function searchResources(args: MockArgs): SearchResultDto {
   const nextOffset = offset + page.length;
   const exhausted = nextOffset >= sorted.length;
   const side = { offset: nextOffset, exhausted, total: sorted.length, absorbed: [] };
-  const skipped: SkippedPlatform[] = only === null ? [] : PLATFORMS.filter((p) => p !== only).map((platform) => ({ platform, reason: "filtered", categories: [] }));
   return {
     hits: page,
     total: sorted.length,

@@ -4,15 +4,19 @@ import type { MockHandlers } from "../types";
 
 const HOUR = 3_600_000;
 
-// 一条已完成的 Java 下载，让下载任务页在浏览器里打开时不是空表。
-function seedJournal(): TaskRecordDto[] {
+/**
+ * 一条已完成的 Java 下载，让下载任务页在浏览器里打开时不是空表。标题与详情与真实下载写下的一样按界面语言取：
+ * 模拟后端在界面语言定下之前就加载了，文案表求值得等到第一次读日志时，所以这里动态引入。
+ */
+async function seedJournal(): Promise<TaskRecordDto[]> {
+  const { TASK_TEXT } = await import("../../../copy/tasks");
   const now = Date.now();
   return [
     {
       id: "task-seed-1",
       kind: "java",
-      title: "下载 Java 25",
-      detail: "Eclipse Adoptium 25.0.1 · 自动下载",
+      title: TASK_TEXT.javaTitle(25),
+      detail: TASK_TEXT.javaDetail("25.0.1"),
       instance_id: null,
       status: "done",
       progress: 1,
@@ -34,8 +38,8 @@ const EARLY_CANCEL_MEMORY = 64;
 /** 记住多少个暂停着的 id，与后端的 PAUSED_MEMORY 一致。 */
 const PAUSED_MEMORY = 64;
 
-// 种子当作加序号之前写下的日志，序号为 0
-let journal: TaskJournalDto = { seq: 0, tasks: seedJournal() };
+/** 种子当作加序号之前写下的日志，序号为 0；null 是还没种：第一次读日志时才种，见 seedJournal。 */
+let journal: TaskJournalDto | null = null;
 /** 运行中的长任务：这一次登记有没有收到取消。 */
 const running = new Map<string, { cancelled: boolean }>();
 /**
@@ -133,16 +137,22 @@ export const handlers: MockHandlers = {
     if (!Array.isArray(args.tasks)) throw new Error("save_task_journal 缺少 tasks 数组");
     if (seq === 0) throw new IpcError("invalid_argument", "任务日志的序号从 1 起，收到 0");
     const tasks = validateJournal(args.tasks);
-    // 与后端一样：不比已落盘那份新的是晚到的旧版本，丢弃不报错
-    if (seq <= journal.seq) return;
+    // 与后端一样：不比已落盘那份新的是晚到的旧版本，丢弃不报错。还没种时盘上是序号 0 的种子，序号从 1 起的都比它新
+    if (journal !== null && seq <= journal.seq) return;
     journal = { seq, tasks };
   },
-  load_task_journal: () => journal,
+  load_task_journal: async () => {
+    if (journal !== null) return journal;
+    const seed = await seedJournal();
+    // 等文案表的这一拍里已经写进来的那份更新，不拿种子盖掉
+    journal ??= { seq: 0, tasks: seed };
+    return journal;
+  },
   discard_export_leftovers: () => null,
 };
 
 export function reset(): void {
-  journal = { seq: 0, tasks: seedJournal() };
+  journal = null;
   running.clear();
   cancelledEarly = [];
   pausedIds = [];

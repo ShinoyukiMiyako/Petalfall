@@ -15,7 +15,7 @@ import {
   type RevocationStatusDto,
   type VersionLinkDto,
 } from "../../pack-gate";
-import type { SignedBlock, SignedStatusDto } from "../../pack-signed";
+import type { SignedBlock, SignedConfirmReason, SignedStatusDto } from "../../pack-signed";
 import { mockProjects } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
 import { mockDownloadRestrictedCurseforgeFiles, tauriArgError } from "./config";
@@ -127,6 +127,9 @@ const EMPTY_SIGNED_SUMMARY: PlanSummaryDto = {
   recently_delisted: false,
 };
 
+/** 迁址状态的签名档里，服主写下的新清单地址。 */
+const MOCK_MOVED_TO = "https://new.lotus.example.org/manifest.json";
+
 /** 清单地址含 restricted 的签名档里，不属于任何可选组的受限的 CurseForge 文件数。 */
 const MOCK_RESTRICTED_UNGROUPED_FILES = 2;
 
@@ -187,12 +190,22 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         notice: null,
         signed: { confirm: [], block: null, notices: [{ kind: "retired" }], update_notes: null },
       };
-    case "moved":
+    case "moved": {
+      // 与后端一致：仅本地检查不联网，照常放行；联网检查时迁址目标当作新主机先经确认，确认后才换用新地址。
+      // 先问模式下确认理由里另有这一版本身
+      if (mode === "local_only") return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } };
+      const confirm: SignedConfirmReason[] = [{ kind: "new_hosts", hosts: [{ host: new URL(MOCK_MOVED_TO).hostname, encrypted: true, lan: false, role: "manifest" }] }];
+      if (status.mode === "ask") confirm.push({ kind: "ask_mode", serial, version: status.seen_version });
       return {
-        kind: "proceed",
-        notice: null,
-        signed: { confirm: [], block: null, notices: [{ kind: "moved", to: "https://new.lotus.example.org/manifest.json" }], update_notes: null },
+        kind: "confirm",
+        version_id: versionId,
+        version_label: versionLabel,
+        plan_digest: `signed-digest-${serial}`,
+        reasons: [],
+        summary: EMPTY_SIGNED_SUMMARY,
+        signed: { confirm, block: null, notices: [{ kind: "moved", to: MOCK_MOVED_TO }], update_notes: status.update_notes },
       };
+    }
     case "update_available":
       if (status.mode === "ask") {
         return {

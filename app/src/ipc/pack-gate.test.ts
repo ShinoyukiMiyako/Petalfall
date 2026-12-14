@@ -155,6 +155,32 @@ describe("假后端默认行为与测试钩子", () => {
     expect(await packGateCheck(id, "local_only")).toMatchObject({ signed: { block: null } });
   });
 
+  it("迁址的签名档：联网检查先要确认新的清单主机，同时提示迁址；先问模式另带这一版；仅本地检查照常放行", async () => {
+    const id = "莲华迁址服";
+    setMockSignedStatus(id, makeMockSignedStatus({ state: "moved", seen_serial: 13, seen_version: "1.5.0" }));
+    expect(await packGateCheck(id, "full")).toEqual({
+      kind: "confirm",
+      version_id: "signed-1-13",
+      version_label: "1.5.0",
+      plan_digest: "signed-digest-13",
+      reasons: [],
+      summary: expect.objectContaining({ added: [], updated: [], removed: [] }),
+      signed: {
+        confirm: [{ kind: "new_hosts", hosts: [{ host: "new.lotus.example.org", encrypted: true, lan: false, role: "manifest" }] }],
+        block: null,
+        notices: [{ kind: "moved", to: "https://new.lotus.example.org/manifest.json" }],
+        update_notes: null,
+      },
+    });
+    expect(await packGateCheck(id, "local_only")).toEqual({ kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } });
+
+    await setSignedMode(id, "ask");
+    expect(await packGateCheck(id, "full")).toMatchObject({
+      kind: "confirm",
+      signed: { confirm: [{ kind: "new_hosts" }, { kind: "ask_mode", serial: 13, version: "1.5.0" }] },
+    });
+  });
+
   it("改选可选组后：自动模式直接更新，先问模式给出增减的组名，改回原样即放行；仅本地检查不判", async () => {
     const id = "莲华可选组服";
     setMockSignedStatus(id, makeMockSignedStatus({ mode: "auto", selected_groups: ["shaders"] }));

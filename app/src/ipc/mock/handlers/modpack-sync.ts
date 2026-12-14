@@ -310,7 +310,7 @@ function keyOf(id: string): string {
   return id.toLowerCase();
 }
 
-function freshState(modpack: InstanceModpackDto): SyncState {
+function freshState(modpack: Pick<InstanceModpackDto, "platform">): SyncState {
   return {
     // 与后端一样：没有跟随设置的平台实例按提示，本地文件导入的不跟随
     level: modpack.platform === null ? "none" : "prompt",
@@ -1592,6 +1592,19 @@ export function seedMockModpackState(id: string, seed: MockModpackSeed): void {
     const pending = updateJournal(id, state, plan);
     state.pending = { ...pending, unlinked: seed.pending.unlinked === undefined ? [] : [...seed.pending.unlinked] };
   }
+}
+
+/**
+ * 给实例种几条更新记录（新的在前），排在已有的记录前面。自托管签名整合包的实例没有平台整合包记录，假后端也不跑它的更新，
+ * 它的记录只能这样来。
+ */
+export function seedMockModpackHistory(id: string, entries: readonly ModpackHistoryEntryDto[]): void {
+  requireMockInstanceId(id);
+  const known = states.get(keyOf(id));
+  const modpack = mockInstanceModpack(id);
+  const state = known === undefined ? freshState({ platform: modpack === null ? null : modpack.platform }) : known;
+  state.history = [...structuredClone(entries), ...state.history].slice(0, HISTORY_MAX);
+  states.set(keyOf(id), state);
 }
 
 /** 同步来自 pack-gate 假后端的自动跟随与 24 小时延迟设置。 */
