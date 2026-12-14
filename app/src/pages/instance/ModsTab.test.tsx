@@ -1653,7 +1653,7 @@ describe("查看详情、更换版本与锁定版本", () => {
     click(menuItem("锁定当前版本"));
     await flush();
     expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "sodium.jar", hold: { kind: "pinned", version_id: "AANobbMI-v1" } }]);
-    expect(toasts()).toContainEqual(["info", "已锁定 Sodium 的版本", "检查更新时将跳过此项，可在更多菜单中取消锁定"]);
+    expect(toasts()).toContainEqual(["info", "已锁定 Sodium 的版本", "检查更新时将跳过此项，可在更多菜单中取消锁定。升级游戏版本与更新整合包时仍将更换此 Mod"]);
 
     click(button("Sodium 的更多操作"));
     expect(menuItems().map(textOf)).toEqual(["查看详情", "依赖关系", "更换版本…", "取消锁定"]);
