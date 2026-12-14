@@ -185,6 +185,8 @@ export function newTask(draft: TaskDraft, now: number): Task {
     phase: null,
     speedBps: 0,
     startedAt: null,
+    pausedMs: 0,
+    pausedAt: null,
     attempt: 1,
     error: null,
     createdAt: now,
@@ -440,7 +442,7 @@ function update(tasks: readonly Task[], id: string, fn: (task: Task) => Task): T
 
 export function markRunning(tasks: readonly Task[], id: string, now: number): Task[] {
   return update(tasks, id, (t) =>
-    t.status === "queued" ? { ...t, status: "running", progress: 0, bytes: 0, totalBytes: null, doneBytes: 0, transferredBytes: 0, batchTransferred: 0, batchFiles: 0, batchId: null, phase: null, speedBps: 0, startedAt: now } : t,
+    t.status === "queued" ? { ...t, status: "running", progress: 0, bytes: 0, totalBytes: null, doneBytes: 0, transferredBytes: 0, batchTransferred: 0, batchFiles: 0, batchId: null, phase: null, speedBps: 0, startedAt: now, pausedMs: 0, pausedAt: null } : t,
   );
 }
 
@@ -781,15 +783,22 @@ export function taskByAttempt(tasks: readonly Task[], attemptId: string): Task |
   return tasks.find((t) => attemptTaskId(t) === attemptId);
 }
 
+/** 正在暂停的这一段到 now 为止（继续，或暂停着就此结束），时长并进 pausedMs；没在暂停的原样返回。 */
+function endPause(task: Task, now: number): Task {
+  if (task.status !== "paused") return task;
+  if (task.pausedAt === null) throw new Error(`暂停着的任务 ${task.id} 没有暂停起点`);
+  return { ...task, pausedMs: task.pausedMs + (now - task.pausedAt), pausedAt: null };
+}
+
 /** 暂停着的命令也可能就此返回：暂停只停下载，不下载的步骤照常做完。 */
 export function markDone(tasks: readonly Task[], id: string, attempt: number, now: number): Task[] {
   return update(tasks, id, (t) =>
-    isStartedTask(t) && t.attempt === attempt ? { ...t, status: "done", progress: 1, speedBps: 0, finishedAt: now } : t,
+    isStartedTask(t) && t.attempt === attempt ? { ...endPause(t, now), status: "done", progress: 1, speedBps: 0, finishedAt: now } : t,
   );
 }
 
 export function markFailed(tasks: readonly Task[], id: string, attempt: number, error: { code: string; message: string }, now: number): Task[] {
-  return update(tasks, id, (t) => (isStartedTask(t) && t.attempt === attempt ? { ...t, status: "failed", speedBps: 0, error, finishedAt: now } : t));
+  return update(tasks, id, (t) => (isStartedTask(t) && t.attempt === attempt ? { ...endPause(t, now), status: "failed", speedBps: 0, error, finishedAt: now } : t));
 }
 
 /**
@@ -805,18 +814,18 @@ export function canPause(task: Task): boolean {
   return task.status === "running" && supportsPause(task);
 }
 
-/** 暂停这一次尝试：速度归零，进度与已下载的字节照旧留着。 */
-export function markPaused(tasks: readonly Task[], id: string, attempt: number): Task[] {
-  return update(tasks, id, (t) => (t.status === "running" && t.attempt === attempt ? { ...t, status: "paused", speedBps: 0 } : t));
+/** 暂停这一次尝试：速度归零，进度与已下载的字节照旧留着；记下暂停的起点，「用时」要扣掉暂停的时长。 */
+export function markPaused(tasks: readonly Task[], id: string, attempt: number, now = Date.now()): Task[] {
+  return update(tasks, id, (t) => (t.status === "running" && t.attempt === attempt ? { ...t, status: "paused", speedBps: 0, pausedAt: now } : t));
 }
 
-export function markResumed(tasks: readonly Task[], id: string, attempt: number): Task[] {
-  return update(tasks, id, (t) => (t.status === "paused" && t.attempt === attempt ? { ...t, status: "running" } : t));
+export function markResumed(tasks: readonly Task[], id: string, attempt: number, now = Date.now()): Task[] {
+  return update(tasks, id, (t) => (t.status === "paused" && t.attempt === attempt ? { ...endPause(t, now), status: "running" } : t));
 }
 
 /** 命令以 cancelled 返回（运行中被取消），或排队中直接取消。 */
 export function markCancelled(tasks: readonly Task[], id: string, now: number): Task[] {
-  return update(tasks, id, (t) => (isActiveTask(t) ? { ...t, status: "cancelled", speedBps: 0, finishedAt: now } : t));
+  return update(tasks, id, (t) => (isActiveTask(t) ? { ...endPause(t, now), status: "cancelled", speedBps: 0, finishedAt: now } : t));
 }
 
 /**
@@ -992,6 +1001,8 @@ export function retryTask(tasks: readonly Task[], id: string): Task[] {
     phase: null,
     speedBps: 0,
     startedAt: null,
+    pausedMs: 0,
+    pausedAt: null,
     finishedAt: null,
   };
   return [...tasks.filter((t) => t.id !== id), retried];

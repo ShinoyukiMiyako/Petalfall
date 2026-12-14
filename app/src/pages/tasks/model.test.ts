@@ -252,6 +252,14 @@ describe("行内元信息", () => {
     expect(rowMeta({ ...done, finishedAt: T0 + 90_000 }, ctx()).left).toBe("50.0 MB · 用时 1 秒");
   });
 
+  it("已完成：用时扣掉暂停的时长", () => {
+    // 跑了 20 秒，其中暂停了 15 秒
+    const done = task("d", { status: "done", startedAt: T0, finishedAt: T0 + 20_000, pausedMs: 15_000, doneBytes: 3 * MB, transferredBytes: 3 * MB });
+    expect(rowMeta(done, ctx()).left).toBe("3.0 MB · 用时 5 秒");
+    // 系统时钟调过、扣掉暂停后为负时同样算不出用时
+    expect(rowMeta({ ...done, pausedMs: 20_001 }, ctx()).left).toBe("3.0 MB");
+  });
+
   it("已完成：补全时跳过的完整文件不算下载量，有效字节再多也只写实际传输的", () => {
     const repaired = task("d", { kind: "repair", status: "done", startedAt: T0, finishedAt: T0 + 2_000, bytes: 701 * MB, totalBytes: 701 * MB, doneBytes: 701 * MB, transferredBytes: 5.5 * MB });
     expect(rowMeta(repaired, ctx()).left).toBe("5.5 MB · 用时 2 秒");

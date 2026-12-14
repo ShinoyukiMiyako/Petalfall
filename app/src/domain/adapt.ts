@@ -676,6 +676,9 @@ export function taskFromRecord(dto: TaskRecordDto): Task {
     phase: null,
     speedBps: dto.speed_bps,
     startedAt: dto.started_at === undefined ? null : dto.started_at,
+    // 较早的日志没有暂停时长：写它们的版本还不能暂停
+    pausedMs: dto.paused_ms === undefined ? 0 : dto.paused_ms,
+    pausedAt: null,
     attempt: dto.attempt,
     error: dto.error,
     createdAt: dto.created_at,
@@ -709,6 +712,7 @@ export function taskToRecord(task: Task): TaskRecordDto {
     transferred_bytes: task.transferredBytes,
     speed_bps: task.speedBps,
     started_at: task.startedAt,
+    paused_ms: task.pausedMs,
     attempt: task.attempt,
     error: task.error,
     created_at: task.createdAt,

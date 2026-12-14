@@ -751,6 +751,25 @@ describe("主页：最近游玩", () => {
       if (ring === null || ring === undefined) throw new Error("「创造」的最近卡上没有进度环");
       expect(ring.getAttribute("aria-label")).toBe(line("40%"));
     });
+
+    it("暂停着：进度环写已暂停，换成 warn 色调", async () => {
+      ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+      await mount();
+      await act(async () => {
+        await launcher.actions.repairInstance("创造");
+        await settle();
+      });
+      const [task] = launcher.state.tasks;
+      act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 10, finished: 0, bytes: 40_000, total_bytes: 100_000, speed: 1_000 }));
+      await act(async () => {
+        await launcher.actions.pauseTask(task.id);
+        await settle();
+      });
+      await flush();
+      const ring = buttonByLabel("打开「创造」").closest<HTMLElement>("[data-clip]")?.querySelector<HTMLElement>('[role="progressbar"]');
+      if (ring === null || ring === undefined) throw new Error("「创造」的最近卡上没有进度环");
+      expect([ring.getAttribute("aria-label"), ring.dataset.tone]).toEqual(["已暂停 · 40%", "warn"]);
+    });
   });
 });
 

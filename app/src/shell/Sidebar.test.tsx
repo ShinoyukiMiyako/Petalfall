@@ -100,6 +100,8 @@ describe("固定实例名称提示的第二行", () => {
     ["整合包回滚写回滚整合包", running("rollback_modpack", { id: "生存" }), AVATAR_LINE.rollingBack("50%")],
     ["继续完成中断的更新算更新", running("finish_modpack_update", { id: "生存", mode: "complete" }), AVATAR_LINE.updating("50%")],
     ["回到中断前的版本算回滚", running("finish_modpack_update", { id: "生存", mode: "revert" }), AVATAR_LINE.rollingBack("50%")],
+    ["安装暂停着写已暂停", { kind: "installing", task: { ...queuedTask, status: "paused", progress: 0.5 }, queuePosition: null }, "已暂停 · 50%"],
+    ["整合包更新暂停着同样写已暂停", { kind: "installing", task: { ...queuedTask, status: "paused", progress: 0.5, spec: { command: "update_modpack", args: { id: "生存" } } }, queuePosition: null }, "已暂停 · 50%"],
     ["损坏、补全修得好", { kind: "broken", reason: "x", reimport: false }, "需要修复"],
   ];
   it.each(cases)("%s", (_name, view, expected) => {

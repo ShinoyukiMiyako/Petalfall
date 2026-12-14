@@ -302,6 +302,8 @@ function task(id: string, status: Task["status"], kind: Task["kind"] = "game"): 
     phase: null,
     speedBps: 0,
     startedAt: null,
+    pausedMs: 0,
+    pausedAt: null,
     attempt: 1,
     error: status === "failed" ? { code: "network_failed", message: "断网" } : null,
     createdAt: 0,

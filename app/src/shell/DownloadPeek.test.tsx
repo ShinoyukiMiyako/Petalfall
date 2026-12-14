@@ -28,6 +28,8 @@ function task(id: string, patch: Partial<Task> = {}): Task {
     phase: null,
     speedBps: 0,
     startedAt: null,
+    pausedMs: 0,
+    pausedAt: null,
     attempt: 1,
     error: null,
     createdAt: 0,
