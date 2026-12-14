@@ -112,9 +112,20 @@ describe("第三方文字过滤", () => {
     // 常用的中文全角标点不折成半角；句点、斜杠与字母照常折，拆开登录地址的写法照样认得
     expect(filterThirdParty("冬季更新，内容如下：（共三项）！？；", "notes")).toEqual(plainText("冬季更新，内容如下：（共三项）！？；"));
     expect(filterThirdParty("说明\n访问 ａｋａ．ｍｓ／ｘ", "notes")).toEqual({ kind: "hidden" });
-    // 其余字段仍把换行合成空格，全角标点照旧折成半角
+    // 其余字段仍把换行合成空格
     expect(filterThirdParty("第一行\n第二行", "description")).toEqual(plainText("第一行 第二行"));
-    expect(filterThirdParty("轻量，联机", "description")).toEqual(plainText("轻量,联机"));
+  });
+
+  it("名称、简介、版本名与成员名同样保留常用的中文全角标点，文件名、路径与版本号照旧折成半角", () => {
+    const prose = "轻量，联机：（生存）！？；";
+    for (const field of ["project_name", "version_name", "mod_title", "member", "description"] as const) {
+      expect(filterThirdParty(prose, field), field).toEqual(plainText(prose));
+    }
+    for (const field of ["version", "file_name", "path"] as const) {
+      expect(filterThirdParty("整合包（正式版），附件：说明", field), field).toEqual(plainText("整合包(正式版),附件:说明"));
+    }
+    // 留着标点不影响判定：全角字母与句点照常折，登录地址照样认得
+    expect(filterThirdParty("领取：ａｋａ．ｍｓ／ｘ", "description")).toEqual({ kind: "hidden" });
   });
 });
 

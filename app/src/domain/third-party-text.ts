@@ -58,9 +58,11 @@ const MASKED_WORD = THIRD_PARTY_COPY.mask.repeat(2);
 /** 「复制这段，按 Win+R 粘贴」一类骗局会提到的系统命令。 */
 const SYSTEM_COMMAND = /powershell|pwsh|mshta|cmd\.exe|wscript|cscript|rundll32|regsvr32|certutil|win\s*\+\s*r/i;
 
-/** 规整时照原样留着的字：后端遮字用的全角星号；更新说明里另加常用的中文全角标点。 */
-const KEPT_EVERYWHERE: ReadonlySet<string> = new Set([THIRD_PARTY_COPY.mask]);
-const KEPT_IN_NOTES: ReadonlySet<string> = new Set([THIRD_PARTY_COPY.mask, "，", "：", "；", "！", "？", "（", "）"]);
+/** 规整时照原样留着的字：后端遮字用的全角星号，加上常用的中文全角标点。 */
+const KEPT: ReadonlySet<string> = new Set([THIRD_PARTY_COPY.mask, "，", "：", "；", "！", "？", "（", "）"]);
+/** 文件名、路径与版本号多是英文与数字，全角标点照常折成半角，只留遮字。 */
+const KEPT_IN_FILE_FIELDS: ReadonlySet<string> = new Set([THIRD_PARTY_COPY.mask]);
+const FILE_FIELDS: ReadonlySet<ThirdPartyField> = new Set(["version", "file_name", "path"]);
 
 /** 逐段做 NFKC，留着的字原样夹在中间。 */
 function nfkcExcept(text: string, kept: ReadonlySet<string>): string {
@@ -78,11 +80,11 @@ function nfkcExcept(text: string, kept: ReadonlySet<string>): string {
 }
 
 // 后端已把冒充字样遮成全角「＊」，NFKC 会把它折成半角「*」，所以遮字不参与规整，照原样显示。
-// 多行的是成段的中文说明：常用的全角标点同样不折（判定用不到它们，折成半角整段都难读），只在行内合并空白，
-// 换行留着，连续的空行只留一行。句点与斜杠照常折，拆开登录地址的写法逃不过判定
-function normalize(raw: string, multiline: boolean): string {
-  const cleaned = nfkcExcept(raw.replace(INVISIBLE, ""), multiline ? KEPT_IN_NOTES : KEPT_EVERYWHERE);
-  if (!multiline) return cleaned.replace(/\s+/g, " ").trim();
+// 名称、简介与说明里常用的全角标点同样不折：判定用不到它们，折成半角中文就难读了。句点与斜杠照常折，拆开登录地址的写法逃不过判定。
+// 多行的是成段的说明：只在行内合并空白，换行留着，连续的空行只留一行
+function normalize(raw: string, field: ThirdPartyField): string {
+  const cleaned = nfkcExcept(raw.replace(INVISIBLE, ""), FILE_FIELDS.has(field) ? KEPT_IN_FILE_FIELDS : KEPT);
+  if (field !== "notes") return cleaned.replace(/\s+/g, " ").trim();
   return cleaned
     .split(/\r\n?|\n/)
     .map((line) => line.replace(/\s+/g, " ").trim())
@@ -104,7 +106,7 @@ function hasLoginCode(text: string, probe: string): boolean {
 
 export function filterThirdParty(raw: string, field: ThirdPartyField): ThirdPartyText {
   // 后端提到系统命令也整段隐藏，不止登录代码，所以不归入 hidden：那一种的说明只讲登录代码
-  const text = raw === THIRD_PARTY_COPY.hiddenByBackend ? THIRD_PARTY_COPY.hidden : normalize(raw, field === "notes");
+  const text = raw === THIRD_PARTY_COPY.hiddenByBackend ? THIRD_PARTY_COPY.hidden : normalize(raw, field);
   const probe = probeOf(text);
   if (LOGIN_ADDRESSES.some((address) => probe.includes(address))) return { kind: "hidden" };
   if (hasLoginCode(text, probe)) return { kind: "hidden" };
