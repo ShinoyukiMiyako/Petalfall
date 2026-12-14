@@ -43,6 +43,9 @@ use super::{
 /// 与未完成标记由导入自己写，复制过来会撞上。
 const SKIPPED_TOP_LEVEL: [&str; 3] = ["logs", "crash-reports", PETALFALL_META_DIR];
 
+/// 存档目录。几个来源实例共用一个游戏文件夹时，调用方只让其中一个带上它（`skip_saves`），同一份存档不复制几遍。
+const SAVES_DIR: &str = "saves";
+
 /// 准备好、还没落盘的一次导入（用途同 PreparedModpack：调用方在建目录之前占住实例名与两个自然版本）。
 #[derive(Debug)]
 pub struct PreparedForeignImport {
@@ -85,12 +88,13 @@ pub struct ForeignImportOutcome {
 
 impl Petalfall {
     /// 导入前确认要看的：按引用重读来源，按导入时的复制规则算出要复制的文件数、字节与不复制的链接，映射启动设置。
-    /// 只读，不动游戏目录。
+    /// `skip_saves` 为真时不算存档目录，与导入时同一口径。只读，不动游戏目录。
     pub async fn preview_foreign_import(
         &self,
         source: &ForeignInstanceRef,
+        skip_saves: bool,
     ) -> Result<ForeignImportPreview> {
-        let instance = self.read_foreign_instance(source).await?;
+        let instance = self.read_for_import(source, skip_saves).await?;
         tokio::task::spawn_blocking(move || {
             // 实例名此时还没定，与新实例版本文件同名的检查留到准备一步。
             let plan = plan_copy(&instance.game_dir, &instance.skip_top_level, &[])?;
@@ -106,16 +110,30 @@ impl Petalfall {
         .await?
     }
 
-    /// 读来源后交给 prepare_foreign_import_from。
+    /// 读来源后交给 prepare_foreign_import_from。`skip_saves` 同预览。
     pub async fn prepare_foreign_import(
         &self,
         source: &ForeignInstanceRef,
         name: &str,
+        skip_saves: bool,
         events: Option<&EventSink>,
     ) -> Result<PreparedForeignImport> {
-        let instance = self.read_foreign_instance(source).await?;
+        let instance = self.read_for_import(source, skip_saves).await?;
         self.prepare_foreign_import_from(instance, name, events)
             .await
+    }
+
+    /// 按引用重读来源；`skip_saves` 为真时把存档目录加进跳过的顶层项。
+    async fn read_for_import(
+        &self,
+        source: &ForeignInstanceRef,
+        skip_saves: bool,
+    ) -> Result<ForeignInstance> {
+        let mut instance = self.read_foreign_instance(source).await?;
+        if skip_saves {
+            instance.skip_top_level.push(SAVES_DIR.to_owned());
+        }
+        Ok(instance)
     }
 
     /// 准备的本体：测试直接拿手造的 ForeignInstance 调它，不依赖各家解析器。不动游戏目录。
@@ -612,6 +630,7 @@ mod tests {
             loader,
             settings: ForeignLaunchSettings::default(),
             unsupported: Vec::new(),
+            profile: None,
         }
     }
 

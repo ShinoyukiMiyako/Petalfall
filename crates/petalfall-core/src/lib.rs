@@ -167,8 +167,9 @@ pub use foreign::{
     ExpectedType, ForeignBroken, ForeignImportOutcome, ForeignImportPreview, ForeignInstance,
     ForeignInstanceRef, ForeignInvalidReason, ForeignLaunchSettings, ForeignLauncher,
     ForeignSource, ForeignUnsupportedReason, IgnoredReason, IgnoredSetting, JsonFault, JsonProblem,
-    LauncherSettingsBroken, LauncherSettingsEntry, LauncherSettingsPreview, MappedSettings,
-    PreparedForeignImport, SettingField, SettingsSource, UnsupportedComponent,
+    LauncherProfile, LauncherSettingsBroken, LauncherSettingsEntry, LauncherSettingsPreview,
+    MappedSettings, PreparedForeignImport, ProfileKind, ProfileLabel, ProfilesFile, SettingField,
+    SettingsSource, UnsupportedComponent,
 };
 pub use history::{History, HistoryEvent, HistoryStore, RollbackBlock, RollbackCheck};
 pub use install::{InstallOutcome, LoaderChoice};

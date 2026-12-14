@@ -8,9 +8,9 @@ use petalfall_core::data_format::GuardMode;
 use petalfall_core::{
     is_safe_file_name, EventSink, FailureReason, ForeignBroken, ForeignImportOutcome,
     ForeignImportPreview, ForeignInstance, ForeignInstanceRef, ForeignLauncher, ForeignSource,
-    IgnoredSetting, InstanceDirCreated, IsolationOverride, LauncherSettingsBroken,
-    LauncherSettingsEntry, LauncherSettingsPreview, MappedSettings, PackLoader, SettingField,
-    SettingsSource, UnsupportedComponent,
+    IgnoredSetting, InstanceDirCreated, IsolationOverride, LauncherProfile, LauncherSettingsBroken,
+    LauncherSettingsEntry, LauncherSettingsPreview, MappedSettings, PackLoader, ProfileLabel,
+    ProfilesFile, SettingField, SettingsSource, UnsupportedComponent,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -26,12 +26,24 @@ use crate::events::CoreEventForwarder;
 use crate::facade::Facade;
 use crate::tasks::TaskRegistry;
 
-/// 前端传来的来源实例：`{ kind: "folder", launcher, dir }` 或 `{ kind: "modrinth_app", data_dir, profile }`。
+/// 前端传来的来源实例：`{ kind: "folder", launcher, dir }`、`{ kind: "modrinth_app", data_dir, profile }` 或
+/// `{ kind: "official", data_dir, file, profile }`。
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ForeignInstanceRefArg {
-    Folder { launcher: String, dir: String },
-    ModrinthApp { data_dir: String, profile: String },
+    Folder {
+        launcher: String,
+        dir: String,
+    },
+    ModrinthApp {
+        data_dir: String,
+        profile: String,
+    },
+    Official {
+        data_dir: String,
+        file: String,
+        profile: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -43,6 +55,11 @@ pub enum ForeignInstanceRefDto {
     },
     ModrinthApp {
         data_dir: String,
+        profile: String,
+    },
+    Official {
+        data_dir: String,
+        file: ProfilesFile,
         profile: String,
     },
 }
@@ -74,12 +91,16 @@ pub struct ForeignInstanceDto {
     pub minecraft: String,
     pub loader: Option<PackLoader>,
     pub unsupported: Vec<UnsupportedComponent>,
+    /// 官方启动器的安装配置才有，别的来源为 null。
+    pub profile: Option<LauncherProfile>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct ForeignBrokenDto {
     pub dir: String,
     pub reason: FailureReason,
+    /// 读不出的是官方启动器的安装配置时指认它，别的为 null。
+    pub profile: Option<ProfileLabel>,
 }
 
 #[derive(Debug, Serialize)]
@@ -141,7 +162,7 @@ pub struct LauncherSettingsAppliedDto {
     pub applied: Vec<String>,
 }
 
-/// 扫 Prism Launcher、MultiMC、Modrinth App、CurseForge 的默认位置。一个来源整体读不出时该来源照样返回，
+/// 扫 Prism Launcher、MultiMC、Modrinth App、CurseForge 与官方启动器的默认位置。一个来源整体读不出时该来源照样返回，
 /// broken 里一条记根目录与原因，不让整次失败。
 #[tauri::command]
 pub async fn scan_foreign_launchers(
@@ -181,23 +202,28 @@ pub(crate) async fn scan_foreign_folder_with(
     Ok(source_dto(petalfall.scan_foreign_folder(&path).await?))
 }
 
-/// 导入前确认：后端按来源重读实例，算要复制的量、不复制的链接与映射后的设置。只读。
+/// 导入前确认：后端按来源重读实例，算要复制的量、不复制的链接与映射后的设置。`skip_saves`（前端传 `skipSaves`，
+/// 可省，缺省为假）为真时不算存档目录，与导入同一口径。只读。
 #[tauri::command]
 pub async fn preview_foreign_import(
     source: ForeignInstanceRefArg,
+    skip_saves: Option<bool>,
     facade: State<'_, Facade>,
 ) -> Result<ForeignImportPreviewDto, CommandError> {
-    preview_foreign_import_with(&facade, source).await
+    preview_foreign_import_with(&facade, source, skip_saves == Some(true)).await
 }
 
 pub(crate) async fn preview_foreign_import_with(
     facade: &Facade,
     source: ForeignInstanceRefArg,
+    skip_saves: bool,
 ) -> Result<ForeignImportPreviewDto, CommandError> {
     let source = parse_source(source)?;
     let petalfall = facade.snapshot().await;
     Ok(preview_dto(
-        petalfall.preview_foreign_import(&source).await?,
+        petalfall
+            .preview_foreign_import(&source, skip_saves)
+            .await?,
     ))
 }
 
@@ -224,7 +250,8 @@ pub(crate) async fn preview_launcher_settings_with(
 /// 占用、清理、游戏目录核对与 install_modpack 相同：实例名一定下来就以「安装」占住，来源要求的原版与加载器版本
 /// 以 inherited 占住，直到导入结束、半成品清理完；动手之前先核对当前游戏目录的数据格式记号。`game_dir`（前端传
 /// `gameDir`）是入队那一刻的游戏目录，当前目录已经不是它就报 `game_dir_changed`，什么都不动。`source` 不合格报
-/// `invalid_argument`（detail.field 指出哪一项），这两种都不登记任务。
+/// `invalid_argument`（detail.field 指出哪一项），这两种都不登记任务。`skip_saves` 同预览：几个配置共用一个游戏
+/// 文件夹时，前端只让其中一个带上存档。
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn import_foreign_instance(
@@ -233,6 +260,7 @@ pub async fn import_foreign_instance(
     game_dir: String,
     source: ForeignInstanceRefArg,
     name: String,
+    skip_saves: Option<bool>,
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
@@ -246,6 +274,7 @@ pub async fn import_foreign_instance(
         &game_dir,
         source,
         &name,
+        skip_saves == Some(true),
         events.sink(),
     )
     .await;
@@ -263,6 +292,7 @@ pub(crate) async fn import_foreign_instance_with(
     game_dir: &str,
     source: ForeignInstanceRefArg,
     name: &str,
+    skip_saves: bool,
     events: &EventSink,
 ) -> Result<ForeignImportOutcomeDto, CommandError> {
     // 先解析入参、核对目录再登记任务：参数非法或目录换了都不该占用任务 id。
@@ -278,7 +308,7 @@ pub(crate) async fn import_foreign_instance_with(
         .run(async {
             petalfall.guard_game_dir(GuardMode::Use).await?;
             let prepared = petalfall
-                .prepare_foreign_import(&source, name, Some(events))
+                .prepare_foreign_import(&source, name, skip_saves, Some(events))
                 .await?;
             // 原版与加载器装进它们的自然版本目录，实例 JSON 要到它们都装完才写出来，删除与改名的依赖检查扫不到，
             // 所以按将要写的 id 一并占住。准备一步没有下载或暂存，占不到时直接返回，没有东西要丢。
@@ -366,9 +396,10 @@ pub(crate) async fn apply_launcher_settings_with(
     Ok(LauncherSettingsAppliedDto { applied })
 }
 
-/// 解析前端传来的来源实例。`launcher` 只收 prism、multimc、curseforge（Modrinth App 走另一种形状）；`dir`、
-/// `data_dir` 去首尾空白后须非空且为绝对路径；`profile` 是 profiles 下的一个文件夹名，不能含路径分隔符或为 `..`。
-/// 不合格的报 invalid_argument，detail：`{ field, reason }`。
+/// 解析前端传来的来源实例。`launcher` 只收 prism、multimc、curseforge（Modrinth App 与官方启动器走另外的形状）；
+/// `dir`、`data_dir` 去首尾空白后须非空且为绝对路径；Modrinth App 的 `profile` 是 profiles 下的一个文件夹名，不能含
+/// 路径分隔符或为 `..`；官方启动器的 `file` 只收 standard、microsoft_store，`profile` 是配置文件里的键，只用来查找、
+/// 不拼路径，须非空。不合格的报 invalid_argument，detail：`{ field, reason }`。
 pub(crate) fn parse_source(
     source: ForeignInstanceRefArg,
 ) -> Result<ForeignInstanceRef, CommandError> {
@@ -401,6 +432,32 @@ pub(crate) fn parse_source(
                 ));
             }
             Ok(ForeignInstanceRef::ModrinthApp { data_dir, profile })
+        }
+        ForeignInstanceRefArg::Official {
+            data_dir,
+            file,
+            profile,
+        } => {
+            let data_dir = absolute_path("data_dir", &data_dir)?;
+            let file = match file.as_str() {
+                "standard" => ProfilesFile::Standard,
+                "microsoft_store" => ProfilesFile::MicrosoftStore,
+                _ => {
+                    return Err(invalid_field(
+                        "file",
+                        "unknown",
+                        format!("未知的配置文件：{file}"),
+                    ))
+                }
+            };
+            if profile.is_empty() {
+                return Err(invalid_field("profile", "empty", "profile 不能为空"));
+            }
+            Ok(ForeignInstanceRef::Official {
+                data_dir,
+                file,
+                profile,
+            })
         }
     }
 }
@@ -438,6 +495,15 @@ fn ref_dto(source: ForeignInstanceRef) -> ForeignInstanceRefDto {
                 profile,
             }
         }
+        ForeignInstanceRef::Official {
+            data_dir,
+            file,
+            profile,
+        } => ForeignInstanceRefDto::Official {
+            data_dir: data_dir.display().to_string(),
+            file,
+            profile,
+        },
     }
 }
 
@@ -449,6 +515,7 @@ fn instance_dto(instance: ForeignInstance) -> ForeignInstanceDto {
         minecraft: instance.minecraft,
         loader: instance.loader,
         unsupported: instance.unsupported,
+        profile: instance.profile,
     }
 }
 
@@ -460,10 +527,17 @@ fn source_dto(source: ForeignSource) -> ForeignSourceDto {
         broken: source
             .broken
             .into_iter()
-            .map(|ForeignBroken { dir, reason }| ForeignBrokenDto {
-                dir: dir.display().to_string(),
-                reason,
-            })
+            .map(
+                |ForeignBroken {
+                     dir,
+                     reason,
+                     profile,
+                 }| ForeignBrokenDto {
+                    dir: dir.display().to_string(),
+                    reason,
+                    profile,
+                },
+            )
             .collect(),
     }
 }
@@ -690,6 +764,27 @@ mod tests {
             }
         );
 
+        // 官方启动器的配置键只用来在文件里查找，不拼路径，带分隔符也照收。
+        let minecraft = absolute(".minecraft");
+        for (file, expected) in [
+            ("standard", ProfilesFile::Standard),
+            ("microsoft_store", ProfilesFile::MicrosoftStore),
+        ] {
+            let arg: ForeignInstanceRefArg = serde_json::from_value(json!({
+                "kind": "official", "data_dir": minecraft.display().to_string(), "file": file,
+                "profile": "a/b"
+            }))
+            .unwrap();
+            assert_eq!(
+                parse_source(arg).unwrap(),
+                ForeignInstanceRef::Official {
+                    data_dir: minecraft.clone(),
+                    file: expected,
+                    profile: "a/b".to_owned(),
+                }
+            );
+        }
+
         assert!(serde_json::from_value::<ForeignInstanceRefArg>(
             json!({ "kind": "pcl", "dir": prism.display().to_string() })
         )
@@ -735,6 +830,33 @@ mod tests {
                 "unsafe",
             );
         }
+        let official = |data_dir: &str, file: &str, profile: &str| {
+            serde_json::from_value::<ForeignInstanceRefArg>(json!({
+                "kind": "official", "data_dir": data_dir, "file": file, "profile": profile
+            }))
+            .unwrap()
+        };
+        assert_invalid(
+            parse_source(official(".minecraft", "standard", "a")).unwrap_err(),
+            "data_dir",
+            "not_absolute",
+        );
+        assert_invalid(
+            parse_source(official(&abs, "launcher_profiles.json", "a")).unwrap_err(),
+            "file",
+            "unknown",
+        );
+        assert_invalid(
+            parse_source(official(&abs, "standard", "")).unwrap_err(),
+            "profile",
+            "empty",
+        );
+        // 官方启动器只走配置的形状，按文件夹传来的不认。
+        assert_invalid(
+            parse_source(folder("official", &abs)).unwrap_err(),
+            "launcher",
+            "unknown",
+        );
     }
 
     #[tokio::test]
@@ -751,6 +873,7 @@ mod tests {
             &current_game_dir(&facade).await,
             folder("prism", "instances/生存"),
             "生存",
+            false,
             &sink,
         )
         .await
@@ -786,6 +909,7 @@ mod tests {
                 &expected,
                 folder("prism", &source.display().to_string()),
                 "生存",
+                false,
                 &sink,
             )
         };
@@ -823,6 +947,7 @@ mod tests {
             &current_game_dir(&facade).await,
             folder("prism", &source.display().to_string()),
             "撞名",
+            false,
             &sink,
         )
         .await
@@ -864,6 +989,7 @@ mod tests {
             &current_game_dir(&facade).await,
             folder("prism", &source.display().to_string()),
             "樱花生存",
+            false,
             &sink,
         )
         .await

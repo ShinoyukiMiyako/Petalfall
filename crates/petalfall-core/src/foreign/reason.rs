@@ -210,6 +210,8 @@ pub enum ForeignUnsupportedReason {
     NotAbsolute,
     #[error("Modrinth App 的实例须按设置目录与实例文件夹名读取")]
     ModrinthByFolder,
+    #[error("官方启动器的安装配置须按配置文件与配置名读取")]
+    OfficialByFolder,
     #[error("缺少游戏版本")]
     NoGameVersion,
     /// CurseForge 实例的加载器，`name` 带版本号（如 `liteloader-1.12.2`）。
@@ -225,6 +227,8 @@ pub enum ForeignUnsupportedReason {
     SeveralLoaders { names: Vec<String> },
     #[error("Modrinth App 中未找到此实例")]
     NotInModrinth,
+    #[error("官方启动器中未找到此安装配置")]
+    ProfileNotFound,
     #[error("Modrinth App 中尚未安装完成")]
     NotInstalled,
     #[error("实例文件夹不存在")]
@@ -583,6 +587,11 @@ mod tests {
                 json!({ "kind": "modrinth_by_folder" }),
             ),
             (
+                OfficialByFolder,
+                "官方启动器的安装配置须按配置文件与配置名读取",
+                json!({ "kind": "official_by_folder" }),
+            ),
+            (
                 NoGameVersion,
                 "缺少游戏版本",
                 json!({ "kind": "no_game_version" }),
@@ -617,6 +626,11 @@ mod tests {
                 NotInModrinth,
                 "Modrinth App 中未找到此实例",
                 json!({ "kind": "not_in_modrinth" }),
+            ),
+            (
+                ProfileNotFound,
+                "官方启动器中未找到此安装配置",
+                json!({ "kind": "profile_not_found" }),
             ),
             (
                 NotInstalled,
