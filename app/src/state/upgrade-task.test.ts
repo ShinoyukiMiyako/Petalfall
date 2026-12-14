@@ -12,6 +12,7 @@ import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, cancelledError, configDto, deferred, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
 import { resources } from "./resource";
 import type { LauncherStore, UpgradePlan } from "./store";
+import { shownKind } from "./tasks";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../ipc/bridge", async (orig) => (await import("../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -241,6 +242,34 @@ describe("原版实例装加载器", () => {
     const toast = store.getState().toasts.at(-1);
     expect([toast?.tone, toast?.title, toast?.body]).toEqual(["success", "「原版」已安装 Fabric 0.16.10", undefined]);
     expect(toast?.action).toMatchObject({ label: "去发现", to: { page: "discover", kind: "mod", forInstance: "原版" } });
+  });
+
+  it("任务行与失败通知按安装加载器写，与开始通知一致；类别归在加载器", async () => {
+    await bootVanilla();
+    ipc.overrides.set("upgrade_instance", () => Promise.reject(new IpcError("install_failed", "安装器退出")));
+    const id = await store.actions.upgradeInstance({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], cloneAs: null, carryWorlds: [] });
+    await settle();
+    const task = store.getState().tasks.find((t) => t.id === id);
+    if (task === undefined) throw new Error("没有安装加载器的任务");
+    expect([task.kind, task.title, task.detail, task.status, shownKind(task)]).toEqual(["instance_upgrade", "为「原版」安装 Fabric", "1.21.1 · Fabric 0.16.10", "failed", "loader"]);
+    expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([
+      ["info", "已开始为「原版」安装 Fabric", "进度见下载任务"],
+      ["error", "为「原版」安装 Fabric 失败", "安装器退出"],
+    ]);
+  });
+
+  it("失败后实例改名：标题照安装加载器写成新名字，不变回升级", async () => {
+    await bootVanilla();
+    ipc.overrides.set("upgrade_instance", () => Promise.reject(new IpcError("install_failed", "安装器退出")));
+    const id = await store.actions.upgradeInstance({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], cloneAs: null, carryWorlds: [] });
+    await settle();
+    ipc.overrides.set("rename_instance", () => {
+      instances = instances.map((i) => (i.id === "原版" ? { ...i, id: "原版二" } : i));
+      return { id: "原版二" };
+    });
+    await store.actions.renameInstance("原版", "原版二");
+    const task = store.getState().tasks.find((t) => t.id === id);
+    expect([task?.instanceId, task?.title]).toEqual(["原版二", "为「原版二」安装 Fabric"]);
   });
 });
 

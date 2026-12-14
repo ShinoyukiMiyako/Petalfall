@@ -6,7 +6,7 @@ import type { Task, TaskStatus } from "../../domain/types";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useDisplayCount, useDisplaySpeed } from "../../lib/progress-display";
 import { cx } from "../../lib/util";
-import { isActiveTask, isPhasedTask, progressTrack, settledOnRestart, stageProgress, supportsPause } from "../../state/tasks";
+import { isActiveTask, isPhasedTask, progressTrack, settledOnRestart, shownKind, stageProgress, supportsPause } from "../../state/tasks";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { ListRow } from "../../ui/ListRow";
@@ -36,9 +36,9 @@ function KindTile({ task, active }: { task: Task; active: boolean }) {
       className={styles.tile}
       data-active={active ? "" : undefined}
       role="img"
-      aria-label={TASKS_COPY.row.tileLabel(TASK_KIND_LABEL[task.kind], taskStatusLabel(task))}
+      aria-label={TASKS_COPY.row.tileLabel(TASK_KIND_LABEL[shownKind(task)], taskStatusLabel(task))}
     >
-      <Icon name={KIND_ICON[task.kind]} size={20} />
+      <Icon name={KIND_ICON[shownKind(task)]} size={20} />
       {badge !== undefined && (
         <span className={styles.badge} data-tone={badge.tone}>
           <Icon name={badge.icon} size={12} />
@@ -139,7 +139,7 @@ export function TaskRow({ task, finishing, meta, hasInstance, retryBlocked, view
             {task.title}
           </span>
           <Tag size="sm" tone="outline">
-            {TASK_KIND_LABEL[task.kind]}
+            {TASK_KIND_LABEL[shownKind(task)]}
           </Tag>
           {task.status === "failed" && (
             <Tag size="sm" tone="danger">

@@ -1557,9 +1557,16 @@ function renamedTo(err: IpcError): string {
 function renamedTitle(task: Task, to: string): string {
   if (task.spec.command === MOVE_TASK_COMMAND) return TASK_TEXT.moveTitle(to);
   if (task.spec.command === CLONE_TASK_COMMAND) return TASK_TEXT.cloneTitle(to);
-  if (task.spec.command === UPGRADE_TASK_COMMAND) return TASK_TEXT.upgradeTitle(to);
+  if (task.spec.command === UPGRADE_TASK_COMMAND) return task.spec.args.addLoader === true ? addLoaderTitle(task, to) : TASK_TEXT.upgradeTitle(to);
   if (task.spec.command !== "repair_instance") return task.title;
   return task.spec.args.reinstallLoader === true ? TASK_TEXT.reinstallLoaderTitle(to) : TASK_TEXT.repairTitle(to);
+}
+
+/** 「安装加载器」发起的升级任务的标题：装的是哪个加载器从参数的目标里读。 */
+function addLoaderTitle(task: Task, instance: string): string {
+  const meta = metaFromSpec(task);
+  if (meta === null || meta.type !== "upgrade" || meta.loader === "vanilla") throw new Error(`任务 ${task.id} 标着安装加载器，目标里却没有加载器`);
+  return TASK_TEXT.addLoaderTitle(instance, LOADER_NAME[meta.loader]);
 }
 
 function renamedTask(task: Task, from: string, to: string): Task {
@@ -4962,8 +4969,10 @@ export class LauncherStore {
         if (store.sessionActiveFor(plan.id)) throw new Error(STATE_ERROR_COPY.gameRunning(plan.id));
         // 在副本上升级：复制排在前面，升级挂在副本名上，等复制做完才开工（见 tasks 的 excludes）；原实例的存档就是备份
         if (plan.cloneAs !== null) store.enqueueClone(plan.id, plan.cloneAs);
-        const title = TASK_TEXT.upgradeTitle(target);
         const loader: LoaderKind = plan.target.loader === null ? "vanilla" : plan.target.loader;
+        const adding = addsLoader(store.instance(plan.id), plan);
+        const title = adding ? TASK_TEXT.addLoaderTitle(target, LOADER_NAME[loader]) : TASK_TEXT.upgradeTitle(target);
+        const detail = adding ? TASK_TEXT.addLoaderDetail(plan.target.mc_version, loader, plan.target.loader_version) : TASK_TEXT.upgradeDetail(plan.target.mc_version, loader, plan.target.loader_version);
         const spec = {
           command: UPGRADE_TASK_COMMAND,
           args: {
@@ -4973,10 +4982,12 @@ export class LauncherStore {
             disable: plan.disable,
             backupWorlds: plan.cloneAs === null && plan.carryWorlds === null,
             ...(plan.carryWorlds === null ? {} : { carryWorlds: plan.carryWorlds }),
+            // 后端不读。改名时重写标题、任务行挑类别都只看命令与参数（从任务日志恢复的任务也一样），靠它认出这是安装加载器
+            ...(adding ? { addLoader: true } : {}),
           },
         };
         const task = store.enqueue(
-          { kind: "instance_upgrade", title, detail: TASK_TEXT.upgradeDetail(plan.target.mc_version, loader, plan.target.loader_version), instanceId: target, spec },
+          { kind: "instance_upgrade", title, detail, instanceId: target, spec },
           { type: "upgrade", instanceId: target, mcVersion: plan.target.mc_version, loader, loaderVersion: plan.target.loader_version },
           title,
         );
@@ -4985,7 +4996,7 @@ export class LauncherStore {
           if (existing === undefined) throw new Error(`${title}没有入队，队列里也没有同样的任务`);
           return existing.id;
         }
-        const copy = addsLoader(store.instance(plan.id), plan) ? TASK_TOAST.loaderStarted(target, LOADER_NAME[loader]) : TASK_TOAST.upgradeStarted(target);
+        const copy = adding ? TASK_TOAST.loaderStarted(target, LOADER_NAME[loader]) : TASK_TOAST.upgradeStarted(target);
         store.pushToast("info", copy.title, copy.body);
         return task.id;
       },

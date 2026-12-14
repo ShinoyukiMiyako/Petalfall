@@ -223,6 +223,14 @@ export const DOWNLOADS_WHEN_RUNNING: Readonly<Record<TaskKind, boolean>> = {
 export const UPGRADE_TASK_COMMAND = "upgrade_instance";
 
 /**
+ * 任务行上标出的类别。原版实例的「安装加载器」走升级任务（参数带 addLoader），按玩家做的事归在「加载器」名下；
+ * 任务本身的种类不变，与升级同样排队与互斥。
+ */
+export function shownKind(task: Pick<Task, "kind" | "spec">): TaskKind {
+  return task.spec.command === UPGRADE_TASK_COMMAND && task.spec.args.addLoader === true ? "loader" : task.kind;
+}
+
+/**
  * 写整个实例目录的命令（新建、导入、从其他启动器导入、补全、升级游戏版本，以及整合包的就地更新、回滚、中断后的收尾与
  * 改用整合包的配置）：
  * 期间实例算「安装中」，后端的实例锁里它与这个实例上的任何别的事都互斥。

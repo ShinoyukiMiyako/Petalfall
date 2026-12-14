@@ -129,6 +129,10 @@ export const TASK_TEXT = {
   upgradeTitle: (instance: string) => `升级${instanceMention(instance)}`,
   /** Fabric、Quilt 的目标可以不指定加载器版本（后端取推荐版），这时只写加载器名。 */
   upgradeDetail: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null) => `升至 ${versionWithKnownLoader(mcVersion, loader, loaderVersion)}`,
+  /** 原版实例的「安装加载器」走升级任务，任务行照玩家做的事写：标题与开始通知一样写装的是哪个加载器。 */
+  addLoaderTitle: (instance: string, loader: string) => `为${instanceMention(instance)}安装 ${loader}`,
+  /** 游戏版本不变，详情只写装好后的游戏版本与加载器。 */
+  addLoaderDetail: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
   queuePosition: (n: number) => `排队中 · 第 ${n} 位`,
   attempt: (k: number) => `第 ${k} 次尝试`,
 } as const;
@@ -425,8 +429,8 @@ export const TASK_TOAST = {
   /** 从任务日志恢复后重试成功、已没有入队时上下文的任务。 */
   finished: (title: string) => ({ title: `已完成：${title}` }),
   failed: (title: string, reason: string) => ({ title: `下载失败：${title}`, body: reason }),
-  /** 补全不止下载：还要解压、校验、跑安装器，标题不说下载。 */
-  repairFailed: (title: string, reason: string) => ({ title: `${title}失败`, body: reason }),
+  /** 补全不止下载：还要解压、校验、跑安装器，标题不说下载。安装加载器的标题以加载器名结尾，接「失败」前要补空格。 */
+  repairFailed: (title: string, reason: string) => ({ title: joinMixed(title, "失败"), body: reason }),
   /** 导入同样不止下载，还可能没开工就被占用拒绝。名字用实例名，与开始、完成通知一致；任务标题写的是整合包自己的名字。 */
   importFailed: (instance: string, reason: string) => ({ title: `导入「${instance}」失败`, body: reason }),
   exportStarted: (name: string) => ({ title: `已开始导出「${name}」`, body: "进度见下载任务" }),

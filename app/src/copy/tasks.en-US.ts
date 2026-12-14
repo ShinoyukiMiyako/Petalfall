@@ -122,6 +122,8 @@ export const TASK_TEXT = {
   cloneDetail: (newName) => `New instance ${instanceMention(newName)}`,
   upgradeTitle: (instance) => `Upgrade ${instanceMention(instance)}`,
   upgradeDetail: (mcVersion, loader, loaderVersion) => `To ${versionWithKnownLoader(mcVersion, loader, loaderVersion)}`,
+  addLoaderTitle: (instance, loader) => `Install ${loader} on ${instanceMention(instance)}`,
+  addLoaderDetail: (mcVersion, loader, loaderVersion) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
   queuePosition: (n) => `Queued · #${n} in line`,
   attempt: (k) => `Attempt ${k}`,
 } satisfies Copy<typeof zh.TASK_TEXT>;

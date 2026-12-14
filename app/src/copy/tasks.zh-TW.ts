@@ -107,6 +107,8 @@ export const TASK_TEXT = {
   cloneDetail: (newName) => `新實例${instanceMention(newName)}`,
   upgradeTitle: (instance) => `升級${instanceMention(instance)}`,
   upgradeDetail: (mcVersion, loader, loaderVersion) => `升級到 ${versionWithKnownLoader(mcVersion, loader, loaderVersion)}`,
+  addLoaderTitle: (instance, loader) => `為${instanceMention(instance)}安裝 ${loader}`,
+  addLoaderDetail: (mcVersion, loader, loaderVersion) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
   queuePosition: (n) => `排隊中 · 第 ${n} 位`,
   attempt: (k) => `第 ${k} 次嘗試`,
 } satisfies Copy<typeof zh.TASK_TEXT>;
@@ -356,7 +358,7 @@ export const TASK_TOAST = {
   }),
   finished: (title) => ({ title: `已完成：${title}` }),
   failed: (title, reason) => ({ title: `下載失敗：${title}`, body: reason }),
-  repairFailed: (title, reason) => ({ title: `${title}失敗`, body: reason }),
+  repairFailed: (title, reason) => ({ title: joinMixed(title, "失敗"), body: reason }),
   importFailed: (instance, reason) => ({ title: `匯入「${instance}」失敗`, body: reason }),
   exportStarted: (name) => ({ title: `已開始匯出「${name}」`, body: SEE_DOWNLOADS }),
   exported: (name, bundled) =>
