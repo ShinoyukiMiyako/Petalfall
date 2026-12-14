@@ -7,7 +7,7 @@ import { listHistory, rollbackChecks, type HistoryEvent, type RollbackCheck } fr
 import { getInstanceSettings, getLaunchHooks, listInstanceContent, previewInstanceMove, type InstanceContentDto, type IsolationOverride, type LaunchHooksDto, type MovePreviewDto } from "../../ipc/instances";
 import { previewModpackExport, type ModpackExportPreviewDto } from "../../ipc/modpack";
 import { checkPackUpdates, listPacks, type InstancePacksDto, type PackUpdatesDto } from "../../ipc/packs";
-import { checkUpdates, listMods, modDependencyReport, modUpdateChangelog, type InstalledMod, type ModChangelog, type ModDependencyReport, type UpdateCandidate } from "../../ipc/mods";
+import { checkUpdates, listMods, modDependencyReport, modUpdateChangelog, type InstalledMod, type ModChangelog, type ModDependencyReport, type ModUpdatesDto } from "../../ipc/mods";
 import { previewIsolationSwitch, type IsolationMoveDto } from "../../ipc/worlds";
 import { invalidate, resources, useResource, type ResourceResult } from "../resource";
 import { wordedMovePreview, wordedRollbackCheck } from "../worded-reasons";
@@ -16,7 +16,7 @@ export type { CrashClueDto, CrashReportDto, CrashSuspectDto, LaunchLogDto, Launc
 export type { HistoryEvent, RollbackCheck } from "../../ipc/history";
 export type { EnvVarDto, InstanceContentDto, LaunchHooksDto, MoveBlockerDto, MovePreviewDto, PackDto, ResourcePackDto, ShaderPackDto, WorldDto } from "../../ipc/instances";
 export type { IsolationMoveDto } from "../../ipc/worlds";
-export type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyNode, ModDependencyReport, ModMetadata, ModSource, RepairTarget, UnresolvedRequirement, UpdateCandidate, UpdateHold } from "../../ipc/mods";
+export type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyNode, ModDependencyReport, ModMetadata, ModSource, ModUpdatesDto, RepairTarget, UnresolvedRequirement, UpdateCandidate, UpdateHold } from "../../ipc/mods";
 /** 补装计划只在点「安装缺少的前置」时联网算一次，结果直接交给确认框，不进资源缓存。 */
 export { planDependencyRepair } from "../../ipc/mods";
 /** 日志页的「打开日志文件」：路径由后端按实例与开始时刻解析，不进资源缓存。 */
@@ -126,8 +126,8 @@ export function useEarlierLaunchLog(id: string | null, startedAt: number | null)
   });
 }
 
-/** mod-updates:<id> —— 平台上有新版本的 Mod；装、更新、移除 Mod 后失效。 */
-export function useModUpdates(id: string | null): ResourceResult<UpdateCandidate[]> {
+/** mod-updates:<id> —— 平台上有新版本的 Mod，连同查过哪些文件；装、更新、移除 Mod 后失效。 */
+export function useModUpdates(id: string | null): ResourceResult<ModUpdatesDto> {
   return useResource(key("mod-updates", id), () => checkUpdates(need(id)));
 }
 

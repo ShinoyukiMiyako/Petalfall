@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcError } from "../ipc/errors";
-import type { InstallPlan, ModUpdateOutcomeDto, ModVersionInfo, SkipNoteDto, UpdateCandidate } from "../ipc/mods";
+import type { InstallPlan, ModUpdateOutcomeDto, ModUpdatesDto, ModVersionInfo, SkipNoteDto, UpdateCandidate } from "../ipc/mods";
 import type { PackOriginDto } from "../ipc/packs";
 import { CORE_EVENT } from "../ipc/tasks";
 import type { IpcRecorder } from "../test/fake-bridge";
@@ -257,6 +257,11 @@ function candidate(projectId: string, current: string, latest: string): UpdateCa
   return { file_name: `${projectId}-${current}.jar`, title: projectId, current_version_id: current, current_version_number: current, latest: version(projectId, latest) };
 }
 
+/** 检查更新的结果：这里只看可更新项，查过哪些文件不相干。 */
+function updatesOf(...candidates: UpdateCandidate[]): ModUpdatesDto {
+  return { checked: [], candidates };
+}
+
 describe("装 Mod 期间实例的状态", () => {
   const inst = (id: string) => store.getState().instances.find((i) => i.id === id);
 
@@ -420,7 +425,7 @@ describe("实例里已有同一个 Mod 的前置", () => {
 
 describe("全部更新", () => {
   it("前面的 Mod 更新时把它指定版本的前置一并换掉：轮到那个前置时跳过，后面的照常更新，通知只算实际更新的", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("iris", "i1", "i2"), candidate("sodium", "s1", "s3"), candidate("zoomify", "z1", "z2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("iris", "i1", "i2"), candidate("sodium", "s1", "s3"), candidate("zoomify", "z1", "z2")));
     ipc.overrides.set("update_mod", (args) => (args.fileName === "sodium-s1.jar" ? null : updated(args)));
     await store.actions.updateAllMods("生存");
     await settle();
@@ -430,7 +435,7 @@ describe("全部更新", () => {
   });
 
   it("重试时，上一次随别的 Mod 换了版本的前置不再往上更新", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("iris", "i1", "i2"), candidate("sodium", "s1", "s3"), candidate("zoomify", "z1", "z2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("iris", "i1", "i2"), candidate("sodium", "s1", "s3"), candidate("zoomify", "z1", "z2")));
     ipc.overrides.set("update_mod", (args) => {
       if (args.fileName === "zoomify-z1.jar") throw new IpcError("download_failed", "下载源暂时不可用");
       return args.fileName === "sodium-s1.jar" ? null : updated(args);
@@ -441,7 +446,7 @@ describe("全部更新", () => {
     expect(task.status).toBe("failed");
 
     // sodium 已随 iris 换成 s2，平台上另有更新的 s3
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s2", "s3"), candidate("zoomify", "z1", "z2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s2", "s3"), candidate("zoomify", "z1", "z2")));
     ipc.overrides.set("update_mod", (args) => updated(args));
     store.actions.retryTask(task.id);
     await settle();
@@ -450,7 +455,7 @@ describe("全部更新", () => {
 
 
   it("多个可更新合成一个任务：标题写个数，逐个调 update_mod 并共用 taskId，完成只弹一条通知", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => updated(args));
     await store.actions.updateAllMods("生存");
     await settle();
@@ -472,7 +477,7 @@ describe("全部更新", () => {
   });
 
   it("只有一个可更新时退回单个 Mod 的任务与文案", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2")));
     ipc.overrides.set("update_mod", (args) => updated(args));
     await store.actions.updateAllMods("生存");
     await settle();
@@ -483,7 +488,7 @@ describe("全部更新", () => {
   });
 
   it("中途失败后重试：已经换过的跳过，其余按现在的文件名接着更新", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => {
       if (args.fileName === "lithium-l1.jar") throw new IpcError("download_failed", "下载源暂时不可用");
       return updated(args);
@@ -496,7 +501,7 @@ describe("全部更新", () => {
 
     // sodium 已是 s2；lithium 被玩家手动换成了另一个文件名；iris 还没动
     const lithiumRenamed = { ...candidate("lithium", "l1", "l2"), file_name: "lithium-fabric-l1.jar" };
-    ipc.overrides.set("check_updates", () => [lithiumRenamed, candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(lithiumRenamed, candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => updated(args));
     store.actions.retryTask(task.id);
     await settle();
@@ -509,7 +514,7 @@ describe("全部更新", () => {
 
   /** 三个可更新，第三个（iris）第一次失败；返回失败的那个任务。 */
   async function failOnIris(): Promise<string> {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => {
       if (args.fileName === "iris-i1.jar") throw new IpcError("history_write_failed", "变更历史写入失败");
       return updated(args);
@@ -526,7 +531,7 @@ describe("全部更新", () => {
 
   it("单个 Mod 的更新还在跑时，全部更新跳过它，只把其余的合成一个任务", async () => {
     const sodium = deferred<unknown>();
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => (args.fileName === "sodium-s1.jar" ? sodium.promise : updated(args)));
     await store.actions.updateMod("生存", "sodium-s1.jar");
     await settle();
@@ -543,13 +548,13 @@ describe("全部更新", () => {
 
   it("组合更新还在跑时又多出一个可更新：只把多出的那个单独排上；都在更新了就提示已在队列里", async () => {
     const pending = deferred<unknown>();
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2")));
     ipc.overrides.set("update_mod", () => pending.promise);
     await store.actions.updateAllMods("生存");
     await settle();
     expect(store.getState().tasks.map((t) => [t.spec.command, t.status])).toEqual([["update_mods", "running"]]);
 
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     await store.actions.updateAllMods("生存");
     await settle();
     expect(store.getState().tasks.map((t) => [t.title, t.spec.command])).toEqual([
@@ -568,7 +573,7 @@ describe("全部更新", () => {
 
   it("重试时上次已经全部换好：这次一个都没更新，提示都已是最新，不报「已更新 3 个」", async () => {
     const id = await failOnIris();
-    ipc.overrides.set("check_updates", () => []);
+    ipc.overrides.set("check_updates", () => updatesOf());
     store.actions.retryTask(id);
     await settle();
     expect(store.getState().tasks[0].status).toBe("done");
@@ -580,7 +585,7 @@ describe("全部更新", () => {
 
   it("重试时只剩一个要换：按这一次实际换的写，单个时写 Mod 名", async () => {
     const id = await failOnIris();
-    ipc.overrides.set("check_updates", () => [candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("iris", "i1", "i2")));
     store.actions.retryTask(id);
     await settle();
     expect(callsOf(ipc, "update_mod").slice(3).map((a) => a.fileName)).toEqual(["iris-i1.jar"]);
@@ -589,7 +594,7 @@ describe("全部更新", () => {
 
   it("重试时剩两个要换：写这一次换的个数", async () => {
     const id = await failOnIris();
-    ipc.overrides.set("check_updates", () => [candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     store.actions.retryTask(id);
     await settle();
     expect(successes()).toEqual([["已更新 2 个 Mod", "「生存」· 旧版本已保留，可回滚"]]);
@@ -624,7 +629,7 @@ describe("全部更新", () => {
         },
       ],
     });
-    ipc.overrides.set("check_updates", () => [candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => updated(args));
     store = await startedStore();
     store.actions.retryTask("task-old");
@@ -645,7 +650,7 @@ describe("更新时没有照办的前置", () => {
   const SUCCESS_BODY = "「生存」· 旧版本已保留，可回滚";
 
   it("单个更新：完成通知之后补一条 warning 写明是哪几个前置并能去下载任务页，任务详情留一份全文", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2")));
     ipc.overrides.set("update_mod", (args) => updated(args, [HELD_NOTE, GONE_NOTE]));
     await store.actions.updateMod("生存", "sodium-s1.jar");
     await settle();
@@ -658,7 +663,7 @@ describe("更新时没有照办的前置", () => {
   });
 
   it("全部更新：几项撞上同一个前置时说明只留一条，合成一条通知", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => updated(args, args.fileName === "lithium-l1.jar" ? [] : args.fileName === "iris-i1.jar" ? [GONE_NOTE, NO_FIT_NOTE] : [GONE_NOTE]));
     await store.actions.updateAllMods("生存");
     await settle();
@@ -670,7 +675,7 @@ describe("更新时没有照办的前置", () => {
   });
 
   it("都照办了：只有完成通知，任务详情不变", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2")));
     ipc.overrides.set("update_mod", (args) => updated(args));
     await store.actions.updateMod("生存", "sodium-s1.jar");
     await settle();
@@ -679,7 +684,7 @@ describe("更新时没有照办的前置", () => {
   });
 
   it("全部更新停在中途：已经换好的那几项的说明不丢，失败通知照常", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     ipc.overrides.set("update_mod", (args) => {
       if (args.fileName === "lithium-l1.jar") throw new IpcError("download_failed", "下载源暂时不可用");
       return updated(args, [GONE_NOTE]);
@@ -694,7 +699,7 @@ describe("更新时没有照办的前置", () => {
 
   it("全部更新中途取消：已经换好的那几项的说明同样不丢", async () => {
     const lithium = deferred<unknown>();
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2")));
     ipc.overrides.set("update_mod", (args) => (args.fileName === "sodium-s1.jar" ? updated(args, [NO_FIT_NOTE]) : lithium.promise));
     ipc.overrides.set("cancel_task", () => true);
     await store.actions.updateAllMods("生存");
@@ -1109,7 +1114,7 @@ describe("组合任务的取消", () => {
   });
 
   it("全部更新：一项在宽限期内换好后不再更新其余的", async () => {
-    ipc.overrides.set("check_updates", () => [candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")]);
+    ipc.overrides.set("check_updates", () => updatesOf(candidate("sodium", "s1", "s2"), candidate("lithium", "l1", "l2"), candidate("iris", "i1", "i2")));
     const first = deferred<unknown>();
     ipc.overrides.set("update_mod", (args) => (callsOf(ipc, "update_mod").length === 1 ? first.promise : updated(args)));
     ipc.overrides.set("cancel_task", () => true);
@@ -1174,7 +1179,7 @@ describe("组合任务的进度按整体累计", () => {
       ...candidate(projectId, current, latest),
       latest: version(projectId, latest, { file_size: size }),
     });
-    ipc.overrides.set("check_updates", () => [sized("sodium", "s1", "s2", 100), sized("lithium", "l1", "l2", 300), sized("iris", "i1", "i2", 600)]);
+    ipc.overrides.set("check_updates", () => updatesOf(sized("sodium", "s1", "s2", 100), sized("lithium", "l1", "l2", 300), sized("iris", "i1", "i2", 600)));
     const calls = pendingCalls("update_mod");
     await store.actions.updateAllMods("生存");
     await settle();
@@ -1308,7 +1313,7 @@ describe("组合任务的进度按整体累计", () => {
   async function updateAll(sizes: readonly (number | null)[]): Promise<{ calls: Deferred<unknown>[]; taskId: string }> {
     const names = ["sodium", "lithium", "iris"];
     ipc.overrides.set("check_updates", () =>
-      sizes.map((size, i) => ({ ...candidate(names[i], `${names[i]}1`, `${names[i]}2`), latest: version(names[i], `${names[i]}2`, { file_size: size }) })),
+      updatesOf(...sizes.map((size, i) => ({ ...candidate(names[i], `${names[i]}1`, `${names[i]}2`), latest: version(names[i], `${names[i]}2`, { file_size: size }) }))),
     );
     const calls = pendingCalls("update_mod");
     await store.actions.updateAllMods("生存");

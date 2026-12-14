@@ -15,9 +15,9 @@ use petalfall_core::mod_health::ModDependencyReport;
 use petalfall_core::modversions::ModVersionList;
 use petalfall_core::{
     is_mod_file_busy, BaseError, BodyFormat, CoreError, Disposer, EventSink, InstallPlan,
-    InstalledSource, InstanceMatch, InstanceMod, ModInstallOutcome, ModLoader, ModVersionInfo,
-    Petalfall, Platform, RecycleBin, SkipNote, StarterGroup, StarterMissingReason, StarterMods,
-    UpdateCandidate, UpdateHold,
+    InstalledSource, InstanceMatch, InstanceMod, ModInstallOutcome, ModLoader, ModUpdates,
+    ModVersionInfo, Petalfall, Platform, RecycleBin, SkipNote, StarterGroup, StarterMissingReason,
+    StarterMods, UpdateHold,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -345,8 +345,9 @@ pub(crate) async fn remove_mod_with(
         .map_err(mods_error)
 }
 
-/// 检查该实例可更新的 Mod（无身份的文件先按哈希反查补身份）。反查到的身份会回写卷宗，所以与其它
-/// Mod 改动一样占住实例：改名、删除进行中报 `instance_busy`，免得卷宗按旧路径写回、建出空目录。
+/// 检查该实例可更新的 Mod（无身份的文件先按哈希反查补身份），返回 `{ checked, candidates }`：`checked` 是这次查过的
+/// 文件（启用态文件名），`candidates` 是可更新项。反查到的身份会回写卷宗，所以与其它 Mod 改动一样占住实例：
+/// 改名、删除进行中报 `instance_busy`，免得卷宗按旧路径写回、建出空目录。
 ///
 /// `game_dir`（前端传 `gameDir`）只有重试「全部更新」前的预检传，是那个任务入队时的游戏目录：当前目录已经不是它
 /// 就报 `game_dir_changed`，不去查、也不给新目录里同名实例写卷宗。Mod 页的检查更新不传，查当前目录。
@@ -356,7 +357,7 @@ pub async fn check_updates(
     game_dir: Option<String>,
     facade: State<'_, Facade>,
     locks: State<'_, InstanceLocks>,
-) -> Result<Vec<UpdateCandidate>, CommandError> {
+) -> Result<ModUpdates, CommandError> {
     check_updates_with(&facade, &locks, &version_id, game_dir.as_deref()).await
 }
 
@@ -365,7 +366,7 @@ pub(crate) async fn check_updates_with(
     locks: &InstanceLocks,
     version_id: &str,
     game_dir: Option<&str>,
-) -> Result<Vec<UpdateCandidate>, CommandError> {
+) -> Result<ModUpdates, CommandError> {
     let petalfall = facade.snapshot().await;
     if let Some(expected) = game_dir {
         ensure_game_dir(&petalfall, expected)?;

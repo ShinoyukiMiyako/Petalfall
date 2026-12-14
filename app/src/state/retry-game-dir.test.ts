@@ -220,7 +220,7 @@ describe("切到别的游戏目录之后", () => {
     // 后端此刻在 B：B 里同名的「生存」没有可更新的 Mod；带着发起时目录来问的，照后端的核对拒绝
     ipc.overrides.set("check_updates", (args) => {
       if (typeof args.gameDir === "string" && args.gameDir !== B) throw new IpcError("game_dir_changed", "当前游戏目录已经换了", { expected: args.gameDir, current: B });
-      return [];
+      return { checked: [], candidates: [] };
     });
     store.actions.retryTask("task-updates");
     await settle();

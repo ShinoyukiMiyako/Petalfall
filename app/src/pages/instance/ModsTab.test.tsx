@@ -9,7 +9,7 @@ import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { formatDate } from "../../domain/format";
 import { IpcError } from "../../ipc/errors";
 import type { InstanceDto } from "../../ipc/instances";
-import type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyReport, ModSource, ModVersionInfo, UpdateCandidate } from "../../ipc/mods";
+import type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyReport, ModSource, ModUpdatesDto, ModVersionInfo, UpdateCandidate } from "../../ipc/mods";
 import { ACTION_ERROR, SLOW_LOADING_HINT } from "../../copy/flows";
 import { DROP_COPY } from "../../copy/shell";
 import { LOADING_DELAY_MS, SLOW_HINT_MS } from "../../domain/limits";
@@ -315,6 +315,11 @@ function candidate(fileName: string, title: string, projectId: string, from: str
   };
 }
 
+/** 后端查的是检查那一刻 mods 目录里的文件：查过的照此刻的列表给（启用态文件名），可更新的是 found。 */
+function checkResult(found: UpdateCandidate[]): ModUpdatesDto {
+  return { checked: [...new Set(mods.map((m) => m.file_name.replace(/\.disabled$/, "")))].sort(), candidates: found };
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   resetRecorder(ipc);
@@ -356,7 +361,7 @@ beforeEach(() => {
   ipc.overrides.set("list_instances", () => instances);
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
   ipc.overrides.set("list_mods", () => mods);
-  ipc.overrides.set("check_updates", () => updates);
+  ipc.overrides.set("check_updates", () => checkResult(updates));
   ipc.overrides.set("mod_dependency_report", () => reportFor(mods));
   ipc.overrides.set("set_mods_enabled", (args) =>
     (args.fileNames as string[]).map((f) => ({ status: "ok", file_name: f, path: args.enabled === true ? f.replace(/\.disabled$/, "") : `${f}.disabled` })),
@@ -651,7 +656,7 @@ describe("工具条不随数据到达变宽", () => {
 
   it("列表读到之前计数槽空着、不写 0；可更新数等更新检查回来才填；「不提示更新」一直在，计数槽按三位数定宽", async () => {
     const listing = deferred<InstalledMod[]>();
-    const checking = deferred<UpdateCandidate[]>();
+    const checking = deferred<ModUpdatesDto>();
     ipc.overrides.set("list_mods", () => listing.promise);
     ipc.overrides.set("check_updates", () => checking.promise);
     await open();
@@ -665,21 +670,21 @@ describe("工具条不随数据到达变宽", () => {
     expect(radioNames()).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新", "不提示更新，1 个"]);
 
     await act(async () => {
-      checking.resolve([candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1")]);
+      checking.resolve(checkResult([candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1")]));
       await settle(20);
     });
     expect(radioNames()).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新，1 个", "不提示更新，1 个"]);
   });
 
   it("「检查更新」与「全部更新 · N」是同一个按钮：查到更新只换文案，按两位数留宽，名称取当前这条", async () => {
-    const checking = deferred<UpdateCandidate[]>();
+    const checking = deferred<ModUpdatesDto>();
     ipc.overrides.set("check_updates", () => checking.promise);
     await open();
     const check = button("检查更新");
     expect(slotOf(check)).toEqual({ options: ["检查更新", "全部更新 · 99"], current: ["检查更新"] });
 
     await act(async () => {
-      checking.resolve([candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1"), candidate("handmade.jar", "Handmade", "hand", "1.0", "2.0")]);
+      checking.resolve(checkResult([candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1"), candidate("handmade.jar", "Handmade", "hand", "1.0", "2.0")]));
       await settle(20);
     });
     const updateAll = button("全部更新 · 2");
@@ -980,11 +985,11 @@ describe("更新检查晚到时行里不跳", () => {
   };
 
   const checkLater = (to = "1.1") => {
-    const checking = deferred<UpdateCandidate[]>();
+    const checking = deferred<ModUpdatesDto>();
     ipc.overrides.set("check_updates", () => checking.promise);
     return async () =>
       act(async () => {
-        checking.resolve([candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", to)]);
+        checking.resolve(checkResult([candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", to)]));
         await settle(20);
       });
   };
@@ -1100,7 +1105,7 @@ describe("更新检查晚到时行里不跳", () => {
   it("紧凑档：状态标签挤掉的第三个标注淡出而不是同一帧消失；Mod 格与文字列都撑满单元格，第二行定宽", async () => {
     vi.stubGlobal("innerWidth", 1024);
     mods = mods.map((m) => (m.file_name === "fabric-api.jar" && m.source !== null ? { ...m, source: { ...m.source, installed_at: Math.floor((NOW - DAY) / 1000) } } : m));
-    const checking = deferred<UpdateCandidate[]>();
+    const checking = deferred<ModUpdatesDto>();
     ipc.overrides.set("check_updates", () => checking.promise);
     await open();
     const sub = () => rowEl("Fabric API").querySelector('[class*="modSub"]');
@@ -1109,7 +1114,7 @@ describe("更新检查晚到时行里不跳", () => {
     const dependency = present()[2];
 
     await act(async () => {
-      checking.resolve([candidate("fabric-api.jar", "Fabric API", "P7dR8mSH", "1.0", "0.93.0")]);
+      checking.resolve(checkResult([candidate("fabric-api.jar", "Fabric API", "P7dR8mSH", "1.0", "0.93.0")]));
       await settle(20);
     });
     expect(present().map(textOf)).toEqual(["Modrinth", "可更新到 0.93.0", "新增"]);
@@ -1128,7 +1133,7 @@ describe("更新检查晚到时行里不跳", () => {
     // jsdom 没有 Web Animations，让位在那里不启动；补上之后才能看到它观察了哪些元素。第二行是 span，装在 span 上就够
     stubSpanAnimations();
     const observers = stubResizeObserver();
-    const checking = deferred<UpdateCandidate[]>();
+    const checking = deferred<ModUpdatesDto>();
     ipc.overrides.set("check_updates", () => checking.promise);
     await open();
     const sub = rowEl("Handmade").querySelector('[class*="modSub"]');
@@ -1136,7 +1141,7 @@ describe("更新检查晚到时行里不跳", () => {
 
     // 更新检查同一次先按哈希给本地文件补身份、再为它查更新；列表要等下次重扫才换来源，这期间仍是「本地文件」
     await act(async () => {
-      checking.resolve([candidate("handmade.jar", "Handmade", "Hm4dE001", "1.0", "1.1")]);
+      checking.resolve(checkResult([candidate("handmade.jar", "Handmade", "Hm4dE001", "1.0", "1.1")]));
       await settle(20);
     });
     const tags = tagsIn(sub).filter((t) => t.closest("[inert]") === null);
@@ -1155,7 +1160,7 @@ describe("更新检查晚到时行里不跳", () => {
     vi.stubGlobal("innerWidth", 1024);
     stubSpanAnimations();
     const observers = stubResizeObserver();
-    const checking = deferred<UpdateCandidate[]>();
+    const checking = deferred<ModUpdatesDto>();
     ipc.overrides.set("check_updates", () => checking.promise);
     await open();
     const watched = () => subs().filter((el) => observers.observed().includes(el));
@@ -1163,7 +1168,7 @@ describe("更新检查晚到时行里不跳", () => {
     expect(watched()).toHaveLength(4);
 
     await act(async () => {
-      checking.resolve([]);
+      checking.resolve(checkResult([]));
       await settle(20);
     });
     // 结果刚到：观察者要到下一帧才报这次变化，同一次提交里摘掉就接不住
@@ -1198,7 +1203,7 @@ describe("更新检查晚到时行里不跳", () => {
       for (let s = this.previousElementSibling; s !== null; s = s.previousElementSibling) if (!s.hasAttribute("data-motion-pop-id")) left += widthOf(s) + 6;
       return left;
     });
-    const checking = deferred<UpdateCandidate[]>();
+    const checking = deferred<ModUpdatesDto>();
     ipc.overrides.set("check_updates", () => checking.promise);
     await open();
     const sub = rowEl("Sodium").querySelector<HTMLElement>('[class*="modSub"]');
@@ -1213,7 +1218,7 @@ describe("更新检查晚到时行里不跳", () => {
     expect(slides).toEqual([]);
 
     await act(async () => {
-      checking.resolve([candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1")]);
+      checking.resolve(checkResult([candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1")]));
       await settle(20);
     });
     const status = tagsIn(sub).find((t) => textOf(t) === "可更新到 1.1")?.closest('[class*="appearInline"]');
@@ -1871,7 +1876,7 @@ describe("更新预览", () => {
 
   it("单个更新还在查可更新项时确认批量更新：那一行继续转圈，批量入队之后也不松开", async () => {
     await open();
-    const checking = deferred<UpdateCandidate[]>();
+    const checking = deferred<ModUpdatesDto>();
     ipc.overrides.set("check_updates", () => checking.promise);
     click(button("更新 Sodium"));
     await flush();
@@ -1886,7 +1891,7 @@ describe("更新预览", () => {
     expect(button("更新 Sodium").getAttribute("aria-busy")).toBe("true");
 
     await act(async () => {
-      checking.resolve(updates);
+      checking.resolve(checkResult(updates));
       await settle(20);
     });
     expect(launcher.state.tasks.map((t) => t.spec.args.fileName).sort()).toEqual(["fabric-api.jar", "sodium.jar"]);
@@ -2316,6 +2321,34 @@ describe("切到 Mod 页与回到前台时重读 mods 目录", () => {
     await away();
     expect(checks()).toBe(2);
     expect(button("全部更新 · 1")).toBeDefined();
+  });
+
+  it("打开实例页后还没进过 Mod 页、期间放进了新 .jar：第一次进来读到的列表里就有它，同样再查一次更新", async () => {
+    const checks = () => callsOf(ipc, "check_updates").length;
+    // 「资源」标签不读 Mod 列表：Mod 页第一次读到的列表已经带着新文件
+    await open("resources");
+    expect(checks()).toBe(1);
+    expect(lists()).toBe(0);
+    dropInJar();
+    updates = [candidate("lithium.jar", "Lithium", "gvQqBUqZ", "1.0", "1.1")];
+    switchTo("mods");
+    await pastFirstFrame();
+    expect(checks()).toBe(2);
+    expect(button("全部更新 · 1")).toBeDefined();
+  });
+
+  it("重查回来仍不在查过之列的文件不再为它重查", async () => {
+    const checks = () => callsOf(ipc, "check_updates").length;
+    dropInJar();
+    // 后端读不出 lithium.jar，从不在查过之列
+    ipc.overrides.set("check_updates", () => {
+      const result = checkResult(updates);
+      return { ...result, checked: result.checked.filter((name) => name !== "lithium.jar") };
+    });
+    await open();
+    await pastFirstFrame();
+    await pastFirstFrame();
+    expect(checks()).toBe(2);
   });
 
   it("每切回来一次读一次；盘上没变时不多扫实例列表", async () => {
