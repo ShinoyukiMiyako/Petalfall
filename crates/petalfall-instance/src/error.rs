@@ -101,7 +101,7 @@ pub enum Error {
     Broken { id: String, reason: String },
 
     /// 存档备份的 zip 读不了（不是 zip、条目坏了、解压后大小对不上等）。只用于读备份，打包时写 zip 失败报 [`Error::Io`]。
-    #[error("存档备份 {path} 读写失败：{reason}")]
+    #[error("存档备份 {path} 读取失败：{reason}")]
     BackupArchive { path: PathBuf, reason: String },
 
     /// 备份里有不能安全解出的条目；`reason` 是稳定的规则码，见 [`crate::world_backup::stage_restore`]。
