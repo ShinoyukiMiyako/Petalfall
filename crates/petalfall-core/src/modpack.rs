@@ -1561,19 +1561,21 @@ impl Petalfall {
     /// 玩家导入没成之后切到别的游戏目录，原目录里留下的 Mod 可能有几个 GB，不能等切回去才清。目录移出列表后就不再
     /// 清，不为这种少见的情形另外记下用过哪些目录。
     ///
-    /// 下载平台整合包时也会清，但用户之后不再导入的话那一处轮不到，导入没成时留进重试位的包与文件（可能几个 GB）
-    /// 就一直占着磁盘，所以启动时再清一次。
+    /// 下载平台整合包时也会清（[`Self::sweep_current_pack_caches`]），但用户之后不再导入的话那一处轮不到，导入没成时
+    /// 留进重试位的包与文件（可能几个 GB）就一直占着磁盘，所以启动时再清一次。
     pub async fn sweep_pack_caches(&self) {
         let now = SystemTime::now();
-        sweep_stale_pack_caches(&self.cache_root().join(PACK_CACHE_DIR), now).await;
-        let extras = self
-            .config()
-            .extra_game_directories
-            .iter()
-            .map(|dir| dir.path.as_path());
-        for game_dir in std::iter::once(self.game_dir()).chain(extras) {
-            sweep_stale_pack_caches(&game_dir_retry_root(game_dir), now).await;
+        self.sweep_current_pack_caches(now).await;
+        for extra in &self.config().extra_game_directories {
+            sweep_stale_pack_caches(&game_dir_retry_root(&extra.path), now).await;
         }
+    }
+
+    /// 只清缓存与当前游戏目录里的那一处，下载平台整合包时用。登记的其他游戏目录可能在断开的网络盘上，读一次要等
+    /// 系统超时，导入不能跟着等，留给启动时的后台清理。
+    async fn sweep_current_pack_caches(&self, now: SystemTime) {
+        sweep_stale_pack_caches(&self.cache_root().join(PACK_CACHE_DIR), now).await;
+        sweep_stale_pack_caches(&game_dir_retry_root(self.game_dir()), now).await;
     }
 
     /// 平台整合包下载到缓存目录，返回包路径与它的缓存。
@@ -1620,7 +1622,7 @@ impl Petalfall {
                 return Ok((staged, None));
             }
         };
-        self.sweep_pack_caches().await;
+        self.sweep_current_pack_caches(SystemTime::now()).await;
         // 随机后缀是 8 位十六进制，「retry」不是，重试位不会与哪次导入的目录同名。
         let cache = PackCache {
             dir,
