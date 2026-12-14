@@ -412,6 +412,8 @@ pub(crate) fn excluded_from_clone(id: &str, relative: &str) -> bool {
             STAGED_VANILLA_JSON,
             UPGRADE_RECORD_FILE,
             UPGRADE_SNAPSHOT_DIR,
+            // 应用游戏设置前留的备份是原实例的：副本没被应用过，恢复它就是把原实例的旧设置写进副本。
+            crate::game_settings::BACKUP_DIR,
         ]
         .contains(&second)
 }
@@ -834,6 +836,8 @@ mod tests {
             ".petalfall/upgrade.json",
             ".petalfall/upgrade",
             ".petalfall/upgrade/client.jar",
+            ".petalfall/settings-backup",
+            ".petalfall/settings-backup/options.txt",
         ];
         for rel in excluded {
             assert!(excluded_from_clone(ID, rel), "{rel} 不应随复制");

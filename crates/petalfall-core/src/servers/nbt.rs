@@ -22,6 +22,8 @@ pub enum NbtError {
     RootNotCompound,
     #[error("嵌套层数超过上限")]
     TooDeep,
+    #[error("servers 列表的元素不是复合标签")]
+    ServersNotCompounds,
 }
 
 const TAG_END: u8 = 0;
@@ -86,6 +88,135 @@ fn read_server(reader: &mut Reader<'_>) -> Result<Option<ListedServer>, NbtError
             name: name.unwrap_or_else(|| address.clone()),
             address,
         }))
+}
+
+/// 列表里一台服务器在文件里的原样字节：复合标签的负载（各个具名标签与结尾的 TAG_END）。合并列表时按原字节搬，
+/// 图标、资源包选项与这里不认识的字段都随行，不经解析再写回。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RawServer<'a> {
+    /// 去掉首尾空白的 `ip`；没有或为空时为 `None`。
+    pub(crate) address: Option<String>,
+    pub(crate) bytes: &'a [u8],
+}
+
+/// 一份 `servers.dat` 与其中 `servers` 列表的位置，往列表末尾追加条目时只改元素数，其余字节原样保留。
+pub(crate) struct RawServerList<'a> {
+    bytes: &'a [u8],
+    /// 第一个 `servers` 列表的位置；根标签里没有这个列表时为 `None`。
+    list: Option<ListSpan>,
+    /// 根复合标签结尾的 TAG_END 所在位置。
+    root_end: usize,
+    servers: Vec<RawServer<'a>>,
+}
+
+struct ListSpan {
+    /// 元素类型那个字节的位置，后面紧跟 4 字节的元素数。
+    element_at: usize,
+    /// 最后一个元素之后的位置。
+    end: usize,
+}
+
+impl<'a> RawServerList<'a> {
+    /// 解析出列表里的每一台服务器（缺 `ip` 的也在，地址为 `None`）。列表的元素不是复合标签时报错：按原字节追加的
+    /// 条目会与它们混在一个类型不同的列表里。
+    pub(crate) fn parse(bytes: &'a [u8]) -> Result<Self, NbtError> {
+        let mut reader = Reader { bytes, pos: 0 };
+        if reader.u8()? != TAG_COMPOUND {
+            return Err(NbtError::RootNotCompound);
+        }
+        reader.string()?;
+        let mut list = None;
+        let mut servers = Vec::new();
+        loop {
+            let at = reader.pos;
+            let tag = reader.u8()?;
+            if tag == TAG_END {
+                return Ok(Self {
+                    bytes,
+                    list,
+                    root_end: at,
+                    servers,
+                });
+            }
+            let name = reader.string()?;
+            if tag != TAG_LIST || name != "servers" || list.is_some() {
+                reader.skip(tag, 1)?;
+                continue;
+            }
+            let element_at = reader.pos;
+            let element = reader.u8()?;
+            let count = reader.i32()?.max(0);
+            if element != TAG_COMPOUND && count > 0 {
+                return Err(NbtError::ServersNotCompounds);
+            }
+            for _ in 0..count {
+                let start = reader.pos;
+                let address = read_server(&mut reader)?.map(|server| server.address);
+                servers.push(RawServer {
+                    address,
+                    bytes: &bytes[start..reader.pos],
+                });
+            }
+            list = Some(ListSpan {
+                element_at,
+                end: reader.pos,
+            });
+        }
+    }
+
+    pub(crate) fn servers(&self) -> &[RawServer<'a>] {
+        &self.servers
+    }
+
+    /// 在列表末尾追加这些条目（复合标签的负载）后的整份内容；根标签里没有列表时在根的末尾新建一个。
+    pub(crate) fn with_appended(&self, extra: &[&[u8]]) -> Vec<u8> {
+        let bytes = self.bytes;
+        let mut out =
+            Vec::with_capacity(bytes.len() + extra.iter().map(|e| e.len()).sum::<usize>() + 16);
+        match &self.list {
+            Some(list) => {
+                out.extend_from_slice(&bytes[..list.element_at]);
+                // 空列表可能记成元素类型 TAG_END，追加之后一律是复合标签。
+                out.push(TAG_COMPOUND);
+                out.extend_from_slice(&list_count(self.servers.len() + extra.len()).to_be_bytes());
+                out.extend_from_slice(&bytes[list.element_at + 5..list.end]);
+                for entry in extra {
+                    out.extend_from_slice(entry);
+                }
+                out.extend_from_slice(&bytes[list.end..]);
+            }
+            None => {
+                out.extend_from_slice(&bytes[..self.root_end]);
+                push_servers_list(&mut out, extra);
+                out.extend_from_slice(&bytes[self.root_end..]);
+            }
+        }
+        out
+    }
+}
+
+/// 只装着这些条目的一份新 `servers.dat`，与游戏写出的结构相同：根复合标签不具名，里面一个 `servers` 列表。
+pub(crate) fn servers_dat_with(entries: &[&[u8]]) -> Vec<u8> {
+    let mut out = vec![TAG_COMPOUND, 0, 0];
+    push_servers_list(&mut out, entries);
+    out.push(TAG_END);
+    out
+}
+
+fn push_servers_list(out: &mut Vec<u8>, entries: &[&[u8]]) {
+    const NAME: &[u8] = b"servers";
+    out.push(TAG_LIST);
+    out.extend_from_slice(&(NAME.len() as u16).to_be_bytes());
+    out.extend_from_slice(NAME);
+    out.push(TAG_COMPOUND);
+    out.extend_from_slice(&list_count(entries.len()).to_be_bytes());
+    for entry in entries {
+        out.extend_from_slice(entry);
+    }
+}
+
+fn list_count(count: usize) -> i32 {
+    i32::try_from(count).expect("列表条目数来自内存里的文件，不会超过 i32")
 }
 
 struct Reader<'a> {
@@ -311,6 +442,71 @@ pub(crate) mod tests {
         assert_eq!(parsed.len(), 1);
         assert_eq!(parsed[0].address, "b.example");
         assert!(parse_servers_dat(&servers_dat(&[])).unwrap().is_empty());
+    }
+
+    /// 追加的条目按原字节接在列表末尾：原有条目连同跳过的字段一字不改，元素数跟着变，读回来顺序就是先旧后新。
+    #[test]
+    fn appended_entries_keep_their_bytes_and_the_count_follows() {
+        let target = servers_dat(&[("家里的服", "192.168.1.8")]);
+        let source = servers_dat(&[("Hypixel", "mc.hypixel.net"), ("空", " ")]);
+        let source = RawServerList::parse(&source).unwrap();
+        assert_eq!(
+            source
+                .servers()
+                .iter()
+                .map(|s| s.address.as_deref())
+                .collect::<Vec<_>>(),
+            vec![Some("mc.hypixel.net"), None]
+        );
+
+        let merged = RawServerList::parse(&target)
+            .unwrap()
+            .with_appended(&[source.servers()[0].bytes]);
+
+        assert_eq!(
+            merged,
+            servers_dat(&[("家里的服", "192.168.1.8"), ("Hypixel", "mc.hypixel.net")])
+        );
+    }
+
+    /// 根标签里还没有列表、或列表是空的且元素类型记成 TAG_END 时，都写成一个复合标签的列表；新建的文件与游戏写出的结构相同。
+    #[test]
+    fn a_missing_or_untyped_empty_list_becomes_a_list_of_compounds() {
+        let entry = servers_dat(&[("Hypixel", "mc.hypixel.net")]);
+        let entry = RawServerList::parse(&entry).unwrap();
+        let entry = entry.servers()[0].bytes;
+        let expected = servers_dat(&[("Hypixel", "mc.hypixel.net")]);
+
+        assert_eq!(servers_dat_with(&[entry]), expected);
+        let no_list = [TAG_COMPOUND, 0, 0, TAG_END];
+        assert_eq!(
+            RawServerList::parse(&no_list)
+                .unwrap()
+                .with_appended(&[entry]),
+            expected
+        );
+        let mut untyped = vec![TAG_COMPOUND, 0, 0, TAG_LIST];
+        put_string(&mut untyped, "servers");
+        untyped.extend_from_slice(&[TAG_END, 0, 0, 0, 0, TAG_END]);
+        assert_eq!(
+            RawServerList::parse(&untyped)
+                .unwrap()
+                .with_appended(&[entry]),
+            expected
+        );
+    }
+
+    #[test]
+    fn a_servers_list_of_other_tags_cannot_take_entries() {
+        let mut bytes = vec![TAG_COMPOUND, 0, 0, TAG_LIST];
+        put_string(&mut bytes, "servers");
+        bytes.extend_from_slice(&[TAG_STRING, 0, 0, 0, 1]);
+        put_string(&mut bytes, "x");
+        bytes.push(TAG_END);
+        assert!(matches!(
+            RawServerList::parse(&bytes),
+            Err(NbtError::ServersNotCompounds)
+        ));
     }
 
     #[test]

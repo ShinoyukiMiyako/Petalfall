@@ -332,6 +332,19 @@ pub enum CoreError {
     /// 要保存为默认设置的实例，工作目录里一个设置文件都没有（还没进过游戏）。
     #[error("实例 {id} 的游戏目录中尚无 options.txt 或服务器列表。请启动一次游戏后再保存")]
     TemplateSourceEmpty { id: String },
+    /// 服务器列表 servers.dat 解析不了。合并时不能把它当成空列表写掉里面的服务器。
+    #[error("无法解析服务器列表 {path}")]
+    ServerListInvalid {
+        path: PathBuf,
+        #[source]
+        source: crate::servers::NbtError,
+    },
+    /// 应用游戏设置的目标与来源共用同一个工作目录（两者都不隔离），写进去改的就是来源自己。
+    #[error("实例 {id} 与来源实例共用同一份游戏设置")]
+    GameSettingsTargetShared { id: String },
+    /// 要恢复游戏设置的实例没有应用之前留下的备份。
+    #[error("无法恢复实例 {id} 的游戏设置：未找到应用之前的备份")]
+    GameSettingsBackupMissing { id: String },
     /// 玩家选了以离线方式进单人，但这个账户此刻不能这样启动。
     #[error("{account} 无法以离线方式进单人：{}", reason.describe())]
     OfflineFallbackRefused {

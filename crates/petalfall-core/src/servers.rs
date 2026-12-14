@@ -4,7 +4,7 @@
 //! 每台单独限时 [`PING_TIMEOUT`]，全部并发。结果按地址缓存 [`STATUS_TTL`]，主页定时刷新不会每次都去敲一遍
 //! 服务器。最近一次连通的时刻与在线人数另记一份落盘，服务器连不上时界面能写「上次 2 小时前在线 1.2 万」。
 
-mod nbt;
+pub(crate) mod nbt;
 pub mod slp;
 pub(crate) mod srv;
 
@@ -45,7 +45,7 @@ pub struct ServerAddress {
 
 impl ServerAddress {
     /// 缓存键：主机名不区分大小写。
-    fn key(&self) -> String {
+    pub(crate) fn key(&self) -> String {
         format!("{}:{}", self.host.to_lowercase(), self.port)
     }
 }
