@@ -7197,10 +7197,15 @@ mod tests {
         let fx = fixture();
         install_version(&fx.root.join(".minecraft"), 17, true);
         let java = fake_java(&fx.root, 17, 0);
+        // 命令一开始就写下这个标记文件，用例据此知道命令确实已在执行
+        let started = fx.root.join("post-exit-started");
         save_hooks(
             &fx,
             &petalfall_instance::LaunchHooks {
-                post_exit: Some("ping -n 30 127.0.0.1 >nul".into()),
+                post_exit: Some(format!(
+                    "echo started>\"{}\"& ping -n 30 127.0.0.1 >nul",
+                    started.display()
+                )),
                 ..Default::default()
             },
         )
@@ -7210,8 +7215,15 @@ mod tests {
         let run = result.unwrap_or_else(|err| panic!("启动应成功：{err:?}"));
         let switch = run.kill_switch();
         let finish = tokio::spawn(run.finish());
-        // 假游戏一起来就退出，这时在执行的是退出后命令
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        // 假游戏一起来就退出，接着执行退出后命令。命令开始之前排着的结束请求按游戏已退出作答，不结束命令，
+        // 所以等标记文件出现、命令确实在执行了再发结束请求
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !started.exists() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("退出后命令应已开始执行");
         assert!(switch.kill().await.unwrap(), "结束请求应由退出后命令接下");
         let finished = tokio::time::timeout(Duration::from_secs(15), finish)
             .await
