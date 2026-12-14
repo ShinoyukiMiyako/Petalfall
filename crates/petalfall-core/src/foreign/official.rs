@@ -19,6 +19,7 @@ use serde::Deserialize;
 
 use crate::error::{CoreError, Result};
 use crate::failure::FailureReason;
+use crate::pack_landing::fold_case;
 
 use super::{
     ForeignBroken, ForeignInstance, ForeignInstanceRef, ForeignInvalidReason,
@@ -145,8 +146,10 @@ pub(super) fn scan_root(data_dir: &Path) -> Result<Scan> {
     let file = pick_file(data_dir)?;
     let mut profiles = Vec::new();
     let mut broken = Vec::new();
-    for (id, json) in read_profiles(data_dir, file)? {
-        let parsed = parse_profile(data_dir, file, id, json);
+    let all = read_profiles(data_dir, file)?;
+    let folders = game_dirs(data_dir, &all);
+    for (id, json) in all {
+        let parsed = parse_profile(data_dir, file, &folders, id, json);
         match parsed.profile {
             Ok(profile) => profiles.push(profile),
             Err(err) => {
@@ -174,13 +177,14 @@ pub(super) fn scan_root(data_dir: &Path) -> Result<Scan> {
 /// 按键读一个配置。配置文件里已没有它时报不支持。阻塞。
 pub(super) fn read_profile(data_dir: &Path, file: ProfilesFile, id: &str) -> Result<Profile> {
     let mut profiles = read_profiles(data_dir, file)?;
+    let folders = game_dirs(data_dir, &profiles);
     let json = profiles
         .remove(id)
         .ok_or_else(|| CoreError::ForeignInstanceUnsupported {
             dir: data_dir.to_owned(),
             reason: ForeignUnsupportedReason::ProfileNotFound,
         })?;
-    parse_profile(data_dir, file, id.to_owned(), json).profile
+    parse_profile(data_dir, file, &folders, id.to_owned(), json).profile
 }
 
 /// 读不出的配置记进 `broken` 的那一条。
@@ -317,7 +321,14 @@ struct Parsed {
     profile: Result<Profile>,
 }
 
-fn parse_profile(data_dir: &Path, file: ProfilesFile, id: String, json: ProfileJson) -> Parsed {
+/// `folders` 是文件里全部配置的游戏文件夹（[`game_dirs`]）。
+fn parse_profile(
+    data_dir: &Path,
+    file: ProfilesFile,
+    folders: &[PathBuf],
+    id: String,
+    json: ProfileJson,
+) -> Parsed {
     let ProfileJson {
         name,
         kind,
@@ -342,15 +353,7 @@ fn parse_profile(data_dir: &Path, file: ProfilesFile, id: String, json: ProfileJ
         (_, Some(LATEST_SNAPSHOT)) => Some(true),
         _ => None,
     };
-    let game_dir = match game_dir
-        .as_deref()
-        .map(str::trim)
-        .filter(|dir| !dir.is_empty())
-    {
-        // 界面上选文件夹写的是绝对路径；万一是相对路径，按 `.minecraft` 解析（绝对路径 join 后原样不变）。
-        Some(dir) => data_dir.join(dir),
-        None => data_dir.to_owned(),
-    };
+    let game_dir = game_dir_of(data_dir, game_dir.as_deref());
     let label = ProfileLabel {
         id: id.clone(),
         name: name.clone(),
@@ -371,7 +374,7 @@ fn parse_profile(data_dir: &Path, file: ProfilesFile, id: String, json: ProfileJ
             id,
             name,
             last_used,
-            skip_top_level: launcher_items(&game_dir)?,
+            skip_top_level: launcher_items(&game_dir, folders)?,
             game_dir: game_dir.clone(),
             settings: launch_settings(java_dir, java_args, resolution),
         };
@@ -527,11 +530,51 @@ fn pick_loader(
     Ok((loader, unsupported))
 }
 
-/// 游戏文件夹里属于官方启动器的顶层项：[`LAUNCHER_DIRS`] 一律算上，另加盘上以 `launcher_` 或 `launcher.` 开头、
-/// 名为 `launcher` 的项（启动器的设置、日志、账户与凭据，旧版启动器本体）与 `treatment_tags.json`（启动器的试验开关）。
-/// 游戏文件夹还不在时只有前一部分。阻塞。
-fn launcher_items(game_dir: &Path) -> Result<Vec<String>> {
+/// 配置的游戏文件夹：`gameDir` 去空白后为空或缺省时是 `.minecraft` 本身。界面上选文件夹写的是绝对路径；万一是相对
+/// 路径，按 `.minecraft` 解析（绝对路径 join 后原样不变）。
+fn game_dir_of(data_dir: &Path, game_dir: Option<&str>) -> PathBuf {
+    match game_dir.map(str::trim).filter(|dir| !dir.is_empty()) {
+        Some(dir) => data_dir.join(dir),
+        None => data_dir.to_owned(),
+    }
+}
+
+/// 文件里全部配置的游戏文件夹。
+fn game_dirs(data_dir: &Path, profiles: &BTreeMap<String, ProfileJson>) -> Vec<PathBuf> {
+    profiles
+        .values()
+        .map(|json| game_dir_of(data_dir, json.game_dir.as_deref()))
+        .collect()
+}
+
+/// `inner` 在 `outer` 里面、又不是同一个文件夹时，它在 `outer` 下的第一级名字。路径按成分比，不分大小写。
+fn nested_top(outer: &Path, inner: &Path) -> Option<String> {
+    let mut rest = inner.components();
+    for part in outer.components() {
+        let next = rest.next()?;
+        if fold_case(&part.as_os_str().to_string_lossy())
+            != fold_case(&next.as_os_str().to_string_lossy())
+        {
+            return None;
+        }
+    }
+    rest.next()
+        .map(|top| top.as_os_str().to_string_lossy().into_owned())
+}
+
+/// 游戏文件夹里不归这个配置的顶层项：[`LAUNCHER_DIRS`] 一律算上；`folders`（全部配置的游戏文件夹）里有套在这个游戏
+/// 文件夹里面的，它所在的那一项归那个配置，否则随共用 `.minecraft` 的配置复制时会把别的配置的存档与 Mod 一并带上；
+/// 另加盘上以 `launcher_` 或 `launcher.` 开头、名为 `launcher` 的项（启动器的设置、日志、账户与凭据，旧版启动器本体）
+/// 与 `treatment_tags.json`（启动器的试验开关）。游戏文件夹还不在时没有最后一部分。阻塞。
+fn launcher_items(game_dir: &Path, folders: &[PathBuf]) -> Result<Vec<String>> {
     let mut items: Vec<String> = LAUNCHER_DIRS.iter().map(|dir| (*dir).to_owned()).collect();
+    for folder in folders {
+        if let Some(top) = nested_top(game_dir, folder)
+            && !items.contains(&top)
+        {
+            items.push(top);
+        }
+    }
     let read = match fs::read_dir(game_dir) {
         Ok(read) => read,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(items),
@@ -1122,6 +1165,55 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn folders_of_other_profiles_inside_the_game_folder_are_left_to_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join(".minecraft");
+        let modded = data.join("installations").join("modded");
+        // 配置里写的大小写与盘上不同，照样认得是套在 `.minecraft` 里面。
+        let written = data.join("Installations").join("modded");
+        write(
+            &data.join("launcher_profiles.json"),
+            json!({ "profiles": {
+                "default": { "name": "", "type": "latest-release" },
+                "modded": { "name": "整合", "type": "custom", "lastVersionId": "1.20.1", "gameDir": written.to_str().unwrap() }
+            } })
+            .to_string()
+            .as_bytes(),
+        );
+        write(
+            &modded.join("saves").join("空岛").join("level.dat"),
+            b"level",
+        );
+        let skipped = |id: &str| {
+            let mut skipped = read_profile(&data, ProfilesFile::Standard, id)
+                .unwrap()
+                .pin(&latest())
+                .unwrap()
+                .skip_top_level;
+            skipped.sort();
+            skipped
+        };
+        assert_eq!(
+            skipped("default"),
+            [
+                "Installations",
+                "assets",
+                "bin",
+                "launcher_profiles.json",
+                "libraries",
+                "runtime",
+                "versions",
+                "webcache",
+                "webcache2",
+            ]
+        );
+        // 套在里面的那个配置只跳过启动器自己的目录。
+        let mut own = LAUNCHER_DIRS.to_vec();
+        own.sort_unstable();
+        assert_eq!(skipped("modded"), own);
     }
 
     #[test]
