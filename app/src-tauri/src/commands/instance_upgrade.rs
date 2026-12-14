@@ -78,6 +78,8 @@ pub struct ModMigrationItemDto {
     pub enabled: bool,
     pub title: Option<String>,
     pub source: Option<ModSource>,
+    /// 这个 jar 是 OptiFine 本身，见 [`ModMigrationItem::optifine`]。
+    pub optifine: bool,
     pub migration: ModMigrationDto,
 }
 
@@ -189,6 +191,7 @@ fn mod_migration_item_dto(item: ModMigrationItem) -> ModMigrationItemDto {
         enabled: item.enabled,
         title: item.title,
         source: item.source,
+        optifine: item.optifine,
         migration,
     }
 }
@@ -518,6 +521,7 @@ mod tests {
                 enabled: false,
                 title: Some("JEI".to_owned()),
                 source: None,
+                optifine: false,
                 migration: ModMigration::LookupFailed { reason },
             };
             serde_json::to_value(mod_migration_item_dto(item)).unwrap()
@@ -529,6 +533,7 @@ mod tests {
                 "enabled": false,
                 "title": "JEI",
                 "source": null,
+                "optifine": false,
                 "migration": { "kind": "lookup_failed", "reason": { "kind": "truncated" } },
             })
         );

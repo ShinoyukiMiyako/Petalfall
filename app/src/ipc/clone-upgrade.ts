@@ -78,6 +78,8 @@ export interface ModMigrationItemDto {
   enabled: boolean;
   title: string | null;
   source: ModSource | null;
+  /** 这个 jar 是 OptiFine 本身（按 jar 的内容认，只认没有来源的）。换了游戏版本时它判未适配：只能在自己那个游戏版本上运行。 */
+  optifine: boolean;
   migration: ModMigrationDto;
 }
 

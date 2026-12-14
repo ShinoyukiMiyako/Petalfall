@@ -76,8 +76,14 @@ function mod(fileName: string, title: string | null, migration: ModMigrationItem
     source: identified
       ? { platform: "modrinth", project_id: fileName, version_id: `${fileName}-v1`, version_number: "1.0.0", title, dependency_of: null, installed_at: 1_700_000_000, update_hold: null }
       : null,
+    optifine: false,
     migration,
   };
+}
+
+/** mods 里没有来源的 OptiFine：换了游戏版本时后端判它未适配。 */
+function optifineMod(fileName: string, title: string | null): ModMigrationItemWire {
+  return { file_name: fileName, enabled: true, title, source: null, optifine: true, migration: { kind: "unadapted" } };
 }
 
 const MODS: ModMigrationItemWire[] = [
@@ -406,6 +412,33 @@ describe("升级游戏版本：选目标与预检", () => {
     expect(button("升级", dialog()).getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("mods 里的 OptiFine 换了游戏版本时列在未适配里、默认停用，这一行写明要另装适用于目标版本的 OptiFine", async () => {
+    await openPage();
+    await openUpgrade();
+    await previewTo(previewDto(TARGET, { mods: [optifineMod("OptiFine_1.20.1_HD_U_I6.jar", "OptiFine"), optifineMod("of.jar", null), mod("old.jar", "Old Mod", { kind: "unadapted" })] }));
+    expect(groupTitles()).toEqual(["未适配 · 3"]);
+    expect(choiceOf("OptiFine")).toEqual({ options: ["停用", "保留"], checked: "停用" });
+    expect(choiceOf("of.jar")).toEqual({ options: ["停用", "保留"], checked: "停用" });
+    const rowText = (name: string) => {
+      const row = choiceGroup(name).closest("li");
+      if (row === null) throw new Error(`${name} 不在列表行里`);
+      return textOf(row);
+    };
+    expect(rowText("OptiFine")).toContain("请另行安装适用于 1.21.1 的 OptiFine");
+    expect(rowText("OptiFine")).not.toContain("OptiFine_1.20.1_HD_U_I6.jar");
+    expect(rowText("of.jar")).toContain("请另行安装适用于 1.21.1 的 OptiFine");
+    // 别的未适配照旧写已安装的版本号
+    expect(rowText("Old Mod")).toContain("1.0.0");
+    expect(rowText("Old Mod")).not.toContain("OptiFine");
+    click(cloneCheckbox());
+    await elapse();
+    click(button("升级", dialog()));
+    await flush();
+    const upgrade = launcher.state.tasks.find((t) => t.kind === "instance_upgrade");
+    if (upgrade === undefined) throw new Error("没有入队升级任务");
+    expect(upgrade.spec.args).toMatchObject({ disable: ["OptiFine_1.20.1_HD_U_I6.jar", "of.jar", "old.jar"] });
+  });
+
   it("预检失败：写出原因并给重试，重试再发一次预检；失败期间主按钮禁用", async () => {
     await openPage();
     await openUpgrade();
@@ -555,7 +588,7 @@ describe("升级游戏版本：不隔离的实例", () => {
     await openShared();
     expect(textOf(dialog())).not.toContain("当前无法升级");
     expect(textOf(dialog())).toContain("副本将使用独立的文件夹，不再与其他实例共用存档。请勾选要复制到副本的存档，游戏目录中的原存档保持不变。");
-    expect(textOf(dialog())).toContain("按键设置、服务器列表与 OptiFine 设置将一并复制。");
+    expect(textOf(dialog())).toContain("游戏设置（键位、视距等）、服务器列表与 OptiFine 设置将一并复制。");
     expect(textOf(dialog())).toContain("共用文件夹里的 Mod、资源包、光影与 config 不会复制。");
     expect(button("升级", dialog()).getAttribute("aria-disabled")).toBeNull();
     click(cloneCheckbox());
@@ -660,6 +693,25 @@ describe("升级游戏版本：从崩溃页更新加载器", () => {
     expect(button("更新加载器")).toBeDefined();
     expect(textOf(document.body)).not.toContain("升级完成后下次启动生效");
   });
+
+  it("Forge 加 OptiFine 的实例：「更新加载器」与头图菜单的「升级游戏版本」一样直接禁用并说明原因，不发预检", async () => {
+    instances[0] = instanceDto(ID, { mc_version: "1.20.1", loaders: [{ kind: "forge", version: "47.0.1" }, { kind: "optifine", version: "1.20.1_HD_U_I6" }], isolated: true });
+    const [clue] = REPORT.diagnoses;
+    ipc.overrides.set("last_crash", () => ({
+      ...REPORT,
+      diagnoses: [{ ...clue, detail: "create", matched: "\tMod ID: 'forge', Requested by: 'create', Expected range: '[47.1.3,)', Actual version: '47.0.1'" }],
+    }));
+    ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID }));
+    await openPage();
+    act(() => nav.go({ page: "instance", id: ID, tab: "crash" }));
+    await flush();
+    const update = button("更新加载器");
+    expect(await reasonOf(update)).toBe("已安装 OptiFine，升级只支持 Fabric、Quilt、Forge 与 NeoForge");
+    click(update);
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(callsOf(ipc, "preview_instance_upgrade")).toEqual([]);
+  });
 });
 
 describe("原版实例安装加载器", () => {
@@ -684,7 +736,7 @@ describe("原版实例安装加载器", () => {
     await pick("加载器", "Fabric");
     expect(textOf(control("加载器版本"))).toContain("0.16.14（推荐）");
     await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, isolated: false, mods: [], blockers: [{ kind: "not_isolated" }] }));
-    expect(textOf(dialog())).toContain("按键设置、服务器列表与 OptiFine 设置将一并复制。");
+    expect(textOf(dialog())).toContain("游戏设置（键位、视距等）、服务器列表与 OptiFine 设置将一并复制。");
     expect(textOf(dialog())).toContain("共用文件夹里的 Mod、资源包、光影与 config 不会复制。");
     // 改成在副本上安装时，转隔离的是副本
     click(cloneCheckbox());
@@ -765,5 +817,31 @@ describe("原版实例安装加载器", () => {
     expect(launcher.state.tasks.map((t) => [t.title, t.detail])).toEqual([["为「原版」安装 Fabric", "1.21.1 · Fabric 0.16.14"]]);
     expect(textOf(document.body)).toContain("安装加载器中 0%");
     expect(textOf(document.body)).not.toContain("升级中");
+  });
+
+  it("单独装着 OptiFine 的实例：概览与 Mod 页的说明换成已安装 OptiFine，安装加载器与升级游戏版本的入口直接禁用，不发预检", async () => {
+    const OPTIFINE = "光影";
+    instances.push(instanceDto(OPTIFINE, { mc_version: "1.21.1", loaders: [{ kind: "optifine", version: "1.21.1_HD_U_J1" }], isolated: true }));
+    await openPage();
+    act(() => nav.go({ page: "instance", id: OPTIFINE, tab: "overview" }));
+    await flush();
+    expect(textOf(document.body)).toContain("此实例已安装 OptiFine，无法再安装其他加载器。如需安装 Sodium、JEI 等 Mod，请新建带加载器的实例。");
+    expect(textOf(document.body)).not.toContain("原版实例不加载 Mod");
+    expect(await reasonOf(button("安装加载器"))).toBe("已安装 OptiFine，无法再安装其他加载器");
+    click(button("更多操作"));
+    const item = menuItem(MENU_LABEL);
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(item)).toBe("已安装 OptiFine，升级只支持 Fabric、Quilt、Forge 与 NeoForge");
+    act(() => nav.go({ page: "instance", id: OPTIFINE, tab: "mods" }));
+    await flush();
+    expect(textOf(document.body)).toContain("此实例无法安装加载器");
+    expect(textOf(document.body)).toContain("「光影」已安装 OptiFine，无法再安装其他加载器。如需使用 Mod，请新建带加载器的实例。");
+    expect(textOf(document.body)).not.toContain("未安装加载器");
+    const add = button("安装加载器");
+    expect(await reasonOf(add)).toBe("已安装 OptiFine，无法再安装其他加载器");
+    click(add);
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(callsOf(ipc, "preview_instance_upgrade")).toEqual([]);
   });
 });

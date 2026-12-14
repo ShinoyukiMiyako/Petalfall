@@ -21,7 +21,8 @@ use std::sync::Arc;
 
 use petalfall_instance::{DiscoveredVersion, RESTORE_SUFFIX, discover_versions};
 use petalfall_modplatform::{
-    ForgeDescriptor, ModLoader, ModVersionInfo, Platform, ResourceType, parse_loader_name,
+    ForgeDescriptor, InstalledMod, ModLoader, ModVersionInfo, Platform, ResourceType,
+    parse_loader_name,
 };
 use petalfall_version::identify_mc_version;
 use serde::Serialize;
@@ -154,6 +155,24 @@ pub const SHADER_LOADER_MOD_IDS: [&str; 3] = ["iris", "oculus", "optifabric"];
 
 /// OptiFine 的 jar 里 mods.toml 写的 mod_id。
 const OPTIFINE_MOD_ID: &str = "optifine";
+
+/// mods 目录里的这个 jar 是不是 OptiFine 本身（与 Forge 一起安装的、手动放进去的）。按 jar 的内容认，改过文件名也认得出：
+/// 1.20.1 这类新版带着 mod_id 为 `optifine` 的 mods.toml；1.12.2 这类老版没有描述文件，读 jar 里 OptiFine 自己写的版本号。
+/// 打不开成 zip 的文件不是 OptiFine；读盘出错照常冒泡。
+pub(crate) async fn is_optifine_jar(jar: &InstalledMod) -> Result<bool> {
+    if let Some(meta) = &jar.metadata {
+        return Ok(meta.mod_id == OPTIFINE_MOD_ID);
+    }
+    match petalfall_install::optifine::jar_version(&jar.path).await {
+        Ok(found) => Ok(found.is_some()),
+        Err(petalfall_install::Error::Zip { source, .. })
+            if !matches!(source, zip::result::ZipError::Io(_)) =>
+        {
+            Ok(false)
+        }
+        Err(err) => Err(err.into()),
+    }
+}
 
 /// 实例里一个已装 Mod 的平台来源。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1142,18 +1161,8 @@ impl Petalfall {
             return Ok(false);
         }
         for jar in installed.iter().filter(|installed| installed.enabled) {
-            match &jar.metadata {
-                Some(meta) if meta.mod_id == OPTIFINE_MOD_ID => return Ok(true),
-                Some(_) => continue,
-                None => {}
-            }
-            match petalfall_install::optifine::jar_version(&jar.path).await {
-                Ok(Some(_)) => return Ok(true),
-                Ok(None) => {}
-                // 打不开成 zip 的文件 Forge 同样加载不了，不是 OptiFine；读盘出错照常冒泡。
-                Err(petalfall_install::Error::Zip { source, .. })
-                    if !matches!(source, zip::result::ZipError::Io(_)) => {}
-                Err(err) => return Err(err.into()),
+            if is_optifine_jar(jar).await? {
+                return Ok(true);
             }
         }
         Ok(false)

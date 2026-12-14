@@ -350,6 +350,8 @@ export const OVERVIEW_COPY = {
   modsCount: (total: number) => `共 ${total} 个`,
   manage: "管理",
   vanillaPeek: "原版实例不加载 Mod。如需安装 Sodium、JEI 等 Mod，请为此实例安装加载器。",
+  /** 只装着 OptiFine 或 LiteLoader 的实例：装不了别的加载器。 */
+  externalPeek: (loader: string) => `此实例已安装 ${loader}，无法再安装其他加载器。如需安装 Sodium、JEI 等 Mod，请新建带加载器的实例。`,
   newInstance: "新建实例",
   noModsPeek: "尚未安装任何 Mod。",
   findMods: "去发现查找 Mod",

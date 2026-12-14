@@ -2,11 +2,11 @@
 // 升级游戏版本、补全、删除与创建桌面快捷方式。
 // 几处入口的锁定判断与反馈都从这里出，保证完全一致（删除确认与实例库共用 delete.tsx）。动作一律经外层统一错误处理执行。
 
-import { ACTION_ERROR, LAUNCH_COPY, lockReason } from "../../copy/flows";
+import { ACTION_ERROR, EXTRA_LOADER_NAME, LAUNCH_COPY, lockReason, upgradeBlockerReason } from "../../copy/flows";
 import { SHORTCUT_COPY } from "../../copy/shortcut";
 import type { InstanceSummary } from "../../domain/adapt";
 import { locksOf, type InstanceLocks } from "../../domain/instance-locks";
-import { instanceNameError, instanceNameNote, repairExit, repairRefusal } from "../../domain/rules";
+import { externalLoader, instanceNameError, instanceNameNote, repairExit, repairRefusal } from "../../domain/rules";
 import { useRunner } from "../../shell/useRunner";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { activeSession } from "../../state/selectors";
@@ -146,6 +146,17 @@ export function cloneReason(inst: InstanceSummary, locks: InstanceLocks): string
  */
 export function upgradeReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
   return upgradeTaskReason(inst, locks, "upgrade");
+}
+
+/**
+ * 头图菜单「升级游戏版本」与崩溃页「更新加载器」两个入口的禁用原因：在 upgradeReason 之外，装着 OptiFine 或 LiteLoader 的实例
+ * 升级装不回它们，预检必定按 external_loader 拦下，入口不等预检直接说。回滚升级退回的是升级前的那一份，不受这一条限制，仍只看
+ * upgradeReason。
+ */
+export function upgradeEntryReason(inst: Pick<InstanceSummary, "extraLoaders">, upgradeReason: string | undefined): string | undefined {
+  if (upgradeReason !== undefined) return upgradeReason;
+  const external = externalLoader(inst);
+  return external === null ? undefined : upgradeBlockerReason({ kind: "external_loader", name: EXTRA_LOADER_NAME[external] });
 }
 
 /** 为原版实例安装加载器：底下就是升级任务，挡它的与升级完全相同，只是原因说的是安装加载器。 */

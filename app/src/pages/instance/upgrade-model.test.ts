@@ -55,7 +55,7 @@ function source(projectId: string, versionNumber: string | null): ModSource {
 }
 
 function item(fileName: string, migration: ModMigrationDto, enabled = true): ModMigrationItemDto {
-  return { file_name: fileName, enabled, title: fileName, source: migration.kind === "unidentified" ? null : source(fileName, "1.0"), migration };
+  return { file_name: fileName, enabled, title: fileName, source: migration.kind === "unidentified" ? null : source(fileName, "1.0"), optifine: false, migration };
 }
 
 const MIGRATE = item("sodium.jar", { kind: "migrate", to: versionInfo("sodium-new", "0.6.0"), unverified: false });
