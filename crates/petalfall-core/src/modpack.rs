@@ -476,7 +476,7 @@ pub enum DiscardedImport {
 }
 
 /// 清单里的远程文件准备成的样子：要下载的，与认领到暂存位、直接复制的；`landed` 是这两类文件的落点与声明的
-/// 校验值（落点被覆盖层盖住、又拿不到的受限文件不落进实例，不在其中）。
+/// 校验值（落点被覆盖层盖住的文件两类都不进，也不在其中）。
 #[derive(Debug, Default)]
 struct RemotePlan {
     downloads: Vec<RemoteDownload>,
@@ -804,7 +804,7 @@ impl Petalfall {
     }
 
     /// 导入的第一步：拿到整合包（平台整合包先下载到缓存目录）、读清单、去掉 `selection` 里跳过的可选
-    /// 文件、定下实例名并查重，把远程文件换成下载任务（CurseForge 禁止分发、落点又没被覆盖层盖住的文件在
+    /// 文件、定下实例名并查重，把远程文件换成下载任务（落点被覆盖层盖住的不下载；CurseForge 禁止分发的文件在
     /// 设置打开时先拼 CDN 地址探测，能下就直接下载；还拿不到、又没认领到副本的文件在这里整体报错，认领到的
     /// 改为从暂存位复制）。
     /// `name` 缺省用整合包自己的名字。本地文件另向平台问一次它是哪个版本（见 `pack_identify`），问不成不影响导入。
@@ -1341,12 +1341,9 @@ impl Petalfall {
                 events,
                 CoreEvent::stage(format!("下载 {downloads} 个整合包文件")),
             );
-            // 落点被覆盖文件盖住的不留：解出覆盖文件之后落点上已经是包里那一份。
-            let covered = override_landings(archive);
             let kept = remote
                 .downloads
                 .iter()
-                .filter(|item| !lands_on(&covered, version_dir, &item.task.dest))
                 .filter_map(|item| KeptFile::of_task(&item.task))
                 .collect();
             self.reuse_kept_files(created, kept).await?;
@@ -1661,7 +1658,8 @@ impl Petalfall {
     }
 
     /// 把清单里的远程文件变成下载任务（落点都在实例目录下）；CurseForge 的受限文件拿不到能下的地址时，
-    /// 认领到了就从暂存位复制，落点在 `covered`（见 [`override_landings`]）里的不用管。
+    /// 认领到了就从暂存位复制。落点在 `covered`（见 [`override_landings`]）里的不下载也不复制，与就地更新一致：
+    /// 覆盖文件在下载之后解出，下了也会被包里那一份盖掉，白花流量与时间，它下载失败还会拖垮整次导入。
     async fn remote_downloads(
         &self,
         remote: &RemoteFiles,
@@ -1674,8 +1672,11 @@ impl Petalfall {
                 let credential = modrinth_cdn_credential(files, &scope, || {
                     self.curseforge_credential(&self.curseforge_client()?)
                 })?;
-                let mut downloads = Vec::with_capacity(files.len());
+                let mut plan = RemotePlan::default();
                 for file in files {
+                    if covered.contains(&file.path.as_str().to_lowercase()) {
+                        continue;
+                    }
                     let Some((first, rest)) = file.urls.split_first() else {
                         return Err(petalfall_modpack::Error::ManifestInvalid {
                             document: "modrinth.index.json",
@@ -1693,16 +1694,13 @@ impl Petalfall {
                     {
                         task = task.with_credential(credential.clone());
                     }
-                    downloads.push(RemoteDownload {
+                    plan.downloads.push(RemoteDownload {
                         task,
                         fallbacks: rest.to_vec(),
                     });
+                    plan.landed.push(RemoteLanding::modrinth(file));
                 }
-                Ok(RemotePlan {
-                    downloads,
-                    claimed: Vec::new(),
-                    landed: files.iter().map(RemoteLanding::modrinth).collect(),
-                })
+                Ok(plan)
             }
             RemoteFiles::CurseForge(refs) if refs.is_empty() => Ok(RemotePlan::default()),
             RemoteFiles::CurseForge(refs) => {
@@ -1713,15 +1711,14 @@ impl Petalfall {
         }
     }
 
-    /// CurseForge 清单里的文件 id 换成下载任务：落点按 [`CurseForgeIndex::locate`]，地址先用文件对象自带的，
-    /// 没给的再问 download-url 端点，这两种任务挂上 CDN 下载凭据。设置 `download_restricted_curseforge_files`
-    /// 打开时，端点也不给、落点又没被覆盖层盖住的再按文件编号与文件名拼出 CDN 地址、探测能下就用（见
-    /// [`curseforge_fallback_url`]），这种任务不挂凭据：作者没把文件开放给第三方分发，不以落樱的 key 去取。
+    /// CurseForge 清单里的文件 id 换成下载任务：落点按 [`CurseForgeIndex::locate`]，落点被覆盖层盖住的直接跳过，
+    /// 不要地址、不探测、不查认领（见 [`Self::remote_downloads`]）。其余的地址先用文件对象自带的，没给的再问
+    /// download-url 端点，这两种任务挂上 CDN 下载凭据。设置 `download_restricted_curseforge_files` 打开时，端点
+    /// 也不给的再按文件编号与文件名拼出 CDN 地址、探测能下就用（见 [`curseforge_fallback_url`]），这种任务不挂
+    /// 凭据：作者没把文件开放给第三方分发，不以落樱的 key 去取。
     ///
-    /// 都拿不到地址的是作者禁止第三方分发的文件：落点被覆盖层盖住的跳过，暂存位里有校验通过的副本就改为复制；
-    /// 还有没认领到的就汇总成一个错误，只列这些。落点被盖住的文件不拼地址、不探测：它导入后反正会被包里自带
-    /// 的那份盖掉，为它探测只会多依赖一次 CDN，探测出错还会让整个导入失败；端点给了地址的被盖住文件照旧下载
-    /// （随后被盖掉）。认领副本排在拼地址之后，所以设置开着时能下的受限文件不再用认领过的副本。
+    /// 都拿不到地址的是作者禁止第三方分发的文件：暂存位里有校验通过的副本就改为复制；还有没认领到的就汇总成
+    /// 一个错误，只列这些。认领副本排在拼地址之后，所以设置开着时能下的受限文件不再用认领过的副本。
     async fn curseforge_downloads(
         &self,
         client: &CurseForgeClient,
@@ -1738,41 +1735,37 @@ impl Petalfall {
         // 设置开着时再多一次 HEAD，并发省不下多少时间。
         for reference in refs {
             let (file, sub) = index.locate(reference)?;
+            if covered.contains(&join_landing(sub, &file.file_name).to_lowercase()) {
+                continue;
+            }
             let dest = version_dir.join(sub).join(&file.file_name);
             let task = match file.to_download_task(&dest) {
                 Some(task) => task.with_credential(credential.clone()),
-                None => {
-                    let landing_covered =
-                        covered.contains(&join_landing(sub, &file.file_name).to_lowercase());
-                    match curseforge_fallback_url(
-                        client,
-                        reference.project_id,
-                        reference.file_id,
-                        &file.file_name,
-                        derive_restricted && !landing_covered,
-                    )
-                    .await?
-                    {
-                        Some(url) => {
-                            url.into_task(|url| task_for_file_url(url, &dest, file), &credential)
-                        }
-                        None => {
-                            let item = index.blocked(reference, file, sub)?;
-                            if landing_covered {
-                                continue;
-                            }
-                            match self.claimed_copy(&item).await? {
-                                Some(staged) => {
-                                    plan.claimed.push(ClaimedCopy { staged, dest });
-                                    plan.landed
-                                        .extend(RemoteLanding::curseforge(reference, file, sub));
-                                }
-                                None => blocked.push(item),
-                            }
-                            continue;
-                        }
+                None => match curseforge_fallback_url(
+                    client,
+                    reference.project_id,
+                    reference.file_id,
+                    &file.file_name,
+                    derive_restricted,
+                )
+                .await?
+                {
+                    Some(url) => {
+                        url.into_task(|url| task_for_file_url(url, &dest, file), &credential)
                     }
-                }
+                    None => {
+                        let item = index.blocked(reference, file, sub)?;
+                        match self.claimed_copy(&item).await? {
+                            Some(staged) => {
+                                plan.claimed.push(ClaimedCopy { staged, dest });
+                                plan.landed
+                                    .extend(RemoteLanding::curseforge(reference, file, sub));
+                            }
+                            None => blocked.push(item),
+                        }
+                        continue;
+                    }
+                },
             };
             plan.downloads.push(RemoteDownload {
                 task,
@@ -2116,20 +2109,13 @@ pub(crate) async fn curseforge_remote_facts(
 }
 
 /// 覆盖文件的落点，已转小写，与 Windows 上落盘的结果一致。覆盖文件在下载之后解出，落点相同的远程文件
-/// 反正会被盖掉，受限的那些不必让用户手动下载。
+/// 反正会被盖掉，导入时不下载，受限的那些也不必让用户手动下载。
 fn override_landings(archive: &PackArchive) -> HashSet<String> {
     archive
         .overrides
         .iter()
         .map(|entry| entry.path.as_str().to_lowercase())
         .collect()
-}
-
-/// 实例目录 `version_dir` 下的 `dest` 在不在 `landings`（见 [`override_landings`]）里。
-fn lands_on(landings: &HashSet<String>, version_dir: &Path, dest: &Path) -> bool {
-    dest.strip_prefix(version_dir).is_ok_and(|relative| {
-        landings.contains(&relative.to_string_lossy().replace('\\', "/").to_lowercase())
-    })
 }
 
 /// 导入落盘后属于整合包的文件，同一落点只留盘上那一份：覆盖文件在下载之后解出，压过同落点的远程文件。CurseForge
@@ -2554,6 +2540,31 @@ pub(crate) mod tests {
         assert!(credential.applies_to(&reqwest::Url::parse(MEDIA).unwrap()));
         assert!(!credential.applies_to(&reqwest::Url::parse(CDN).unwrap()));
         assert_eq!(plan.downloads[2].fallbacks, vec![MEDIA.to_owned()]);
+    }
+
+    /// Modrinth 包里落点被覆盖文件盖住的远程文件（不分大小写）不下载，也不记成远程文件的落点。
+    #[tokio::test]
+    async fn modrinth_files_covered_by_overrides_are_not_downloaded() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), &server);
+        let url = |name: &str| vec![format!("https://cdn.modrinth.com/data/x/{name}")];
+        let remote = RemoteFiles::Modrinth(vec![
+            modrinth_file("mods/Covered.JAR", &url("Covered.JAR"), b"x"),
+            modrinth_file("mods/kept.jar", &url("kept.jar"), b"y"),
+        ]);
+        let covered = HashSet::from(["mods/covered.jar".to_owned()]);
+        let version_dir = Path::new("D:/mc/versions/包");
+
+        let plan = petalfall
+            .remote_downloads(&remote, &covered, version_dir)
+            .await
+            .unwrap();
+
+        let dests: Vec<_> = plan.downloads.iter().map(|d| d.task.dest.clone()).collect();
+        assert_eq!(dests, vec![version_dir.join("mods").join("kept.jar")]);
+        let landed: Vec<_> = plan.landed.iter().map(|l| l.path.as_str()).collect();
+        assert_eq!(landed, vec!["mods/kept.jar"]);
     }
 
     pub(crate) fn petalfall(root: &Path, server: &MockServer) -> Petalfall {
@@ -7488,11 +7499,11 @@ pub(crate) mod tests {
         server.verify().await;
     }
 
-    /// 落点被覆盖层盖住的受限文件，设置开着时导入也不为它拼地址、探测：它反正会被包里自带的那份盖掉。
-    /// download-url 端点照旧要问，端点给了地址的被盖住文件照旧下载（挂凭据），随后被盖掉。预览不知道覆盖层，
-    /// 照样探一次、不列它；准备与导入一次都不探，拼出的地址一次都不下，导入成功，落点都是包里自带的内容。
+    /// 落点被覆盖层盖住的文件，设置开着时导入也不要地址、不探测、不下载：它反正会被包里自带的那份盖掉。预览
+    /// 不知道覆盖层，照样问一次 download-url 端点、探一次，不列它；准备与导入不再问端点、不探，端点给了地址的
+    /// 那个也不下，导入成功，落点都是包里自带的内容。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn covered_restricted_files_are_not_probed_on_import_when_the_setting_is_on() {
+    async fn covered_curseforge_files_are_neither_fetched_nor_probed_on_import() {
         let server = MockServer::start().await;
         mount_vanilla(&server).await;
         let uri = server.uri();
@@ -7516,7 +7527,7 @@ pub(crate) mod tests {
         Mock::given(method("GET"))
             .and(path("/ep/22012"))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(b"ep jar".to_vec()))
-            .expect(1)
+            .expect(0)
             .mount(&server)
             .await;
         mount_probe(&server, 55012, "covered.jar", 200, 1u64).await;
@@ -7559,14 +7570,8 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert!(prepared.claimed.is_empty());
-        assert_eq!(
-            prepared
-                .remote
-                .iter()
-                .map(|d| (d.task.url.clone(), d.task.credential.is_some()))
-                .collect::<Vec<_>>(),
-            vec![(format!("{uri}/ep/22012"), true)]
-        );
+        assert!(prepared.remote.is_empty());
+        assert!(prepared.remote_landed.is_empty());
         let outcome = petalfall
             .import_modpack(prepared, "task-covered-derived", None)
             .await
@@ -7585,13 +7590,16 @@ pub(crate) mod tests {
             vec![None],
             "准备与导入没有再探"
         );
-        assert_eq!(
-            api_keys_sent(&server, "GET", "/v1/mods/5/files/55012/download-url")
-                .await
-                .len(),
-            2,
-            "预览与准备都问过 download-url 端点"
-        );
+        for endpoint in [
+            "/v1/mods/5/files/55012/download-url",
+            "/v1/mods/2/files/22012/download-url",
+        ] {
+            assert_eq!(
+                api_keys_sent(&server, "GET", endpoint).await.len(),
+                1,
+                "只有预览问过 {endpoint}"
+            );
+        }
         server.verify().await;
     }
 
