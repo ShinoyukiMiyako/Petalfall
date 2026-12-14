@@ -336,6 +336,11 @@
   width: 128px;
 }
 
+/* 上限一行包在入场层里，跟在后面的「下载任务」不再与设置行相邻，分隔线在这里补上 */
+.speedLimitItem + .tasksRow {
+  border-top: 1px solid var(--sk-line);
+}
+
 .avatarStack {
   display: inline-flex;
   flex: none;

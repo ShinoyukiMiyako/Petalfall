@@ -139,7 +139,7 @@ function SpeedLimitRows() {
       <SettingRow title={DOWNLOAD_COPY.speedLimit} description={DOWNLOAD_COPY.speedLimitDesc}>
         <Toggle checked={enabled.value} onChange={enabled.set} ariaLabel={DOWNLOAD_COPY.speedLimit} />
       </SettingRow>
-      <Appear>
+      <Appear itemClassName={s.speedLimitItem}>
         {enabled.value && (
           <SettingRow
             key="limit"
@@ -180,7 +180,7 @@ function TasksRow() {
   const busy = useLauncherSelector((s) => activeTasks(s).length);
   const { go } = useNav();
   return (
-    <SettingRow title={DOWNLOAD_COPY.tasks} description={busy > 0 ? DOWNLOAD_COPY.tasksBusy(busy) : DOWNLOAD_COPY.tasksIdle}>
+    <SettingRow className={s.tasksRow} title={DOWNLOAD_COPY.tasks} description={busy > 0 ? DOWNLOAD_COPY.tasksBusy(busy) : DOWNLOAD_COPY.tasksIdle}>
       <Button size="sm" variant="ghost" iconRight="arrow-right" onClick={() => go({ page: "tasks" })}>
         {DOWNLOAD_COPY.viewTasks}
       </Button>
