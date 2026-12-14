@@ -50,8 +50,9 @@ pub struct UnresolvedVersionDto {
     /// `version_json`：版本 JSON 读不出来或解析不了；`missing_parent`：继承的版本不在；`files`：推不出它用到的文件
     /// （继承关系有误、资源索引坏了等）。
     pub reason: &'static str,
-    /// `instance`：实例库列出的实例；`base_version`：依赖版本卡列出的依赖版本；`linked`：以目录联接或符号链接放进
-    /// `versions/` 的版本，实例库与依赖版本卡都不列。
+    /// `instance`：实例库列出的实例；`base_version`：依赖版本卡列出、清理得了的依赖版本；`base_version_in_use`：
+    /// 依赖版本卡列出、却清理不了的依赖版本（不在依赖版本记录里，或有实例继承着），要先处理继承它的实例；`linked`：
+    /// 以目录联接或符号链接放进 `versions/` 的版本，实例库与依赖版本卡都不列。
     pub kind: &'static str,
 }
 
@@ -159,6 +160,7 @@ fn unresolved_dto(unresolved: Vec<UnresolvedVersion>) -> Vec<UnresolvedVersionDt
                 kind: match kind {
                     UnresolvedKind::Instance => "instance",
                     UnresolvedKind::BaseVersion => "base_version",
+                    UnresolvedKind::BaseVersionInUse => "base_version_in_use",
                     UnresolvedKind::Linked => "linked",
                 },
             },

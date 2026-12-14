@@ -2,6 +2,7 @@
 //! 「游戏」分区列出占用与使用者；启动器自己落下、没有实例在用的可以移至回收站。
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use petalfall_base::error_with_causes;
 use petalfall_instance::{Disposer, VersionScan, dir_footprint, discover_versions};
@@ -32,7 +33,7 @@ pub struct HiddenVersion {
     pub recorded: bool,
     /// 沿继承链依赖它、实例库里列出的版本，按 id 不分大小写升序。
     pub used_by: Vec<String>,
-    /// 可以清理：在记录里，且没有要玩家先处理的继承者（`blocking_dependents` 为空）。
+    /// 可以清理：在记录里，且没有要玩家先处理的继承者（`blocking_dependents` 为空），见 `is_removable`。
     pub removable: bool,
 }
 
@@ -62,17 +63,15 @@ impl Petalfall {
         for id in ids {
             let found = scan.versions.iter().find(|version| &version.id == id);
             let (size_bytes, _) = dir_footprint(&self.layout().version_dir(id)).await?;
-            let is_recorded = recorded.iter().any(|name| name == id);
-            let blocking = blocking_dependents(game_dir, &scan, id).await;
             listed.push(HiddenVersion {
                 id: id.clone(),
                 mc_version: found.and_then(|version| identify_mc_version(&version.json).value),
                 loaders: found.map_or_else(Vec::new, |version| version.loaders.clone()),
                 broken: found.is_none(),
                 size_bytes,
-                recorded: is_recorded,
+                recorded: recorded.iter().any(|name| name == id),
                 used_by: visible_users(&scan, &hidden, id),
-                removable: is_recorded && blocking.is_empty(),
+                removable: is_removable(game_dir, &scan, &recorded, id).await,
             });
         }
         Ok(listed)
@@ -112,6 +111,18 @@ impl Petalfall {
         forget_departed_base_version(game_dir, id).await;
         Ok(true)
     }
+}
+
+/// 依赖版本卡能不能清理隐藏的版本 `id`：在依赖版本记录里（`recorded`，读不出来时传空），且没有要玩家先处理的
+/// 继承者（`blocking_dependents` 为空）。磁盘占用卡按同一判定指出推不出用到哪些文件的依赖版本去哪里处理。
+pub(crate) async fn is_removable(
+    game_dir: &Path,
+    scan: &VersionScan,
+    recorded: &[String],
+    id: &str,
+) -> bool {
+    recorded.iter().any(|name| name == id)
+        && blocking_dependents(game_dir, scan, id).await.is_empty()
 }
 
 /// 沿 `inheritsFrom` 依赖 `id` 的整棵子树里、不在 `hidden` 里的版本：实例库里看得见、靠它运行的实例。

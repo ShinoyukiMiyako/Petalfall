@@ -271,6 +271,19 @@ describe("设置 · 游戏：磁盘占用", () => {
     ]);
   });
 
+  it("「依赖版本」卡清理不了的依赖版本指向继承它的实例，不指向「依赖版本」", async () => {
+    usage = usageOf({
+      unused: null,
+      unresolved: [
+        { id: "fabric-loader-0.16.10-1.20.1", reason: "missing_parent", kind: "base_version_in_use" },
+        { id: "PCL 生存", reason: "missing_parent", kind: "instance" },
+      ],
+    });
+    await mountGame();
+    const lines = [...card().querySelectorAll<HTMLElement>('[data-tone="warn"] span')].map((line) => line.textContent);
+    expect(lines.slice(1, 3)).toEqual(["「fabric-loader-0.16.10-1.20.1」：继承的版本缺失，请在实例库中修复或删除继承它的实例", "「PCL 生存」：继承的版本缺失，请在实例库中修复或删除此实例"]);
+  });
+
   it("统计失败：说明块写出原因，重试后显示结果", async () => {
     ipc.overrides.set("disk_usage", () => {
       throw new Error("拒绝访问 libraries");

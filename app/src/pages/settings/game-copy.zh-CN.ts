@@ -246,12 +246,14 @@ export const DISK_USAGE_TEXT = {
   unresolvedMissingParent: (id: string) => `「${id}」：继承的版本缺失`,
   unresolvedFiles: (id: string) => `「${id}」：继承的版本无法读取或资源索引已损坏`,
   /**
-   * 接在上面一句后面，按这个版本是哪一种指出在哪里处理。依赖版本多半是父版本已被删除，在「依赖版本」卡中清理即可解开；
-   * 以目录联接放进来的版本实例库与「依赖版本」卡都不列，只能到文件夹里处理。
+   * 接在上面一句后面，按这个版本是哪一种指出在哪里处理。依赖版本多半是父版本已被删除，「依赖版本」卡清理得了的在那里清理即可
+   * 解开；清理不了的（其他启动器安装的加载器版本，或有实例继承着）要先处理继承它的实例；以目录联接放进来的版本实例库与
+   * 「依赖版本」卡都不列，只能到文件夹里处理。
    */
   unresolvedWhere: {
     instance: (line: string) => `${line}，请在实例库中修复或删除此实例`,
     base_version: (line: string) => `${line}，请先在「依赖版本」中清理此版本`,
+    base_version_in_use: (line: string) => `${line}，请在实例库中修复或删除继承它的实例`,
     linked: (line: string) => `${line}。此版本是 versions 文件夹中的目录联接，实例库中不显示，请在该文件夹中修复或移除`,
   },
   unresolvedMore: (count: number) => `另有 ${count} 个版本`,

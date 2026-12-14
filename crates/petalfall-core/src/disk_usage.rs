@@ -27,12 +27,13 @@ use petalfall_instance::{
 use petalfall_java::managed_runtime_root;
 use petalfall_version::RuntimeContext;
 
+use crate::base_versions::is_removable;
 use crate::blocked::PACK_CACHE_DIR;
 use crate::data_format::{GameDirCheck, GuardMode};
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::folders::same_path;
-use crate::instances::hidden_base_version_ids;
+use crate::instances::{hidden_base_version_ids, read_base_versions};
 use crate::java::RUNTIME_UPDATE_DIR;
 use crate::version_files::{SharedFiles, VersionChain, read_chain, shared_files};
 
@@ -100,8 +101,11 @@ pub struct UnresolvedVersion {
 pub enum UnresolvedKind {
     /// 实例库列出的实例（含版本 JSON 用不了的损坏项）。
     Instance,
-    /// 实例库不列、依赖版本卡列出的依赖版本，判据同依赖版本卡。
+    /// 实例库不列、依赖版本卡列出并且清理得了的依赖版本，判据同依赖版本卡的 `removable`。
     BaseVersion,
+    /// 依赖版本卡列出、却清理不了的依赖版本：不在依赖版本记录里（别的启动器装的加载器版本，正因为有实例继承着
+    /// 才藏起来），或有要玩家先处理的继承者。要先在实例库里修复或删除继承它的实例。
+    BaseVersionInUse,
     /// 以目录联接或符号链接放进 `versions/` 的版本：实例库与依赖版本卡都不列，只能在文件夹里处理。
     Linked,
 }
@@ -110,7 +114,8 @@ pub enum UnresolvedKind {
 pub enum UnresolvedReason {
     /// 它自己的版本 JSON 读不出来或解析不了。
     VersionJson,
-    /// 继承链上有版本不在 `versions/` 里。多半是依赖版本的父版本已被删除，这个版本要在依赖版本卡里清理掉才能解开。
+    /// 继承链上有版本不在 `versions/` 里。多半是依赖版本的父版本已被删除：依赖版本卡清理得了的在那里清理掉，清理
+    /// 不了的要先处理继承它的实例。
     MissingParent,
     /// 版本 JSON 读得出，但继承链合并不了（祖先的 JSON 读不出来、成环、过长），或资源索引、库路径有问题，推不出它
     /// 用到的文件。
@@ -356,6 +361,8 @@ struct Versions {
     scan: VersionScan,
     /// 依赖版本卡列出的版本。实例与依赖版本的划分照实例库，联接进来的版本不参与。
     hidden: HashSet<String>,
+    /// `hidden` 里依赖版本卡清理得了的，判据同依赖版本卡。
+    removable: HashSet<String>,
     /// 联接进来的版本。
     linked: HashSet<String>,
 }
@@ -364,6 +371,8 @@ impl Versions {
     async fn discover(game_dir: &Path) -> Result<Self> {
         let mut scan = discover_versions(game_dir).await?;
         let hidden = hidden_base_version_ids(game_dir, &scan).await;
+        // 依赖版本卡只看 `discover_versions` 扫到的，判谁继承着它也一样：在并入联接进来的版本之前判。
+        let removable = removable_base_versions(game_dir, &scan, &hidden).await;
         let linked_scan = discover_linked_versions(game_dir).await?;
         let linked = linked_scan
             .versions
@@ -376,6 +385,7 @@ impl Versions {
         Ok(Self {
             scan,
             hidden,
+            removable,
             linked,
         })
     }
@@ -383,12 +393,37 @@ impl Versions {
     fn kind(&self, id: &str) -> UnresolvedKind {
         if self.linked.contains(id) {
             UnresolvedKind::Linked
-        } else if self.hidden.contains(id) {
+        } else if self.removable.contains(id) {
             UnresolvedKind::BaseVersion
+        } else if self.hidden.contains(id) {
+            UnresolvedKind::BaseVersionInUse
         } else {
             UnresolvedKind::Instance
         }
     }
+}
+
+/// `hidden` 里依赖版本卡清理得了的。依赖版本记录读不出来时按空记录算，同依赖版本卡：这时一个都清理不了。
+async fn removable_base_versions(
+    game_dir: &Path,
+    scan: &VersionScan,
+    hidden: &HashSet<String>,
+) -> HashSet<String> {
+    let recorded = match read_base_versions(game_dir).await {
+        Ok(recorded) => recorded,
+        Err(err) => {
+            let error = error_with_causes(&err);
+            tracing::warn!(%error, "依赖版本记录读不出来，依赖版本都按清理不了算");
+            Vec::new()
+        }
+    };
+    let mut removable = HashSet::new();
+    for id in hidden {
+        if is_removable(game_dir, scan, &recorded, id).await {
+            removable.insert(id.clone());
+        }
+    }
+    removable
 }
 
 /// `versions/` 下每个版本用到的共用文件。有版本的 JSON 读不出来、或推不出它用到的文件时交回这些版本。
@@ -957,6 +992,7 @@ mod tests {
                 broken: Vec::new(),
             },
             hidden: HashSet::new(),
+            removable: HashSet::new(),
             linked: HashSet::new(),
         };
 
@@ -1036,8 +1072,9 @@ mod tests {
         assert!(!stale.exists());
     }
 
-    /// 挡住清理的版本写明各是哪一种：实例库列出的实例、依赖版本记录里的依赖版本、以目录联接放进来的版本（版本
-    /// JSON 坏了照样列出）。统计与清理交回的一样。
+    /// 挡住清理的版本写明各是哪一种：实例库列出的实例、依赖版本卡清理得了的依赖版本、依赖版本卡清理不了的依赖
+    /// 版本、以目录联接放进来的版本（版本 JSON 坏了照样列出）。清理不了的有两种：别的启动器装的加载器版本（不在
+    /// 依赖版本记录里，有实例继承着才藏起来），与记录里却有玩家的实例继承着的。统计与清理交回的一样。
     #[tokio::test]
     async fn unresolved_versions_tell_instances_base_versions_and_linked_apart() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1053,7 +1090,31 @@ mod tests {
             "neoforge-21.1.1",
             &json!({"id": "neoforge-21.1.1", "inheritsFrom": "1.21.1"}),
         );
-        write_base_record(&game, &["neoforge-21.1.1"]);
+        put_version(
+            &game,
+            "fabric-loader-0.16.10-1.20.1",
+            &json!({
+                "id": "fabric-loader-0.16.10-1.20.1",
+                "inheritsFrom": "1.20.1",
+                "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.10", "url": "https://maven.fabricmc.net/"}]
+            }),
+        );
+        put_version(
+            &game,
+            "PCL 生存",
+            &json!({"id": "PCL 生存", "inheritsFrom": "fabric-loader-0.16.10-1.20.1"}),
+        );
+        put_version(
+            &game,
+            "neoforge-21.4.1",
+            &json!({"id": "neoforge-21.4.1", "inheritsFrom": "1.21.4"}),
+        );
+        put_version(
+            &game,
+            "叠加",
+            &json!({"id": "叠加", "inheritsFrom": "neoforge-21.4.1"}),
+        );
+        write_base_record(&game, &["neoforge-21.1.1", "neoforge-21.4.1"]);
         let elsewhere = tmp.path().join("elsewhere");
         put(&at(&elsewhere, "versions/外部/外部.json"), b"{oops");
         link_dir(
@@ -1062,9 +1123,29 @@ mod tests {
         );
         let unresolved = vec![
             UnresolvedVersion {
+                id: "fabric-loader-0.16.10-1.20.1".to_owned(),
+                reason: UnresolvedReason::MissingParent,
+                kind: UnresolvedKind::BaseVersionInUse,
+            },
+            UnresolvedVersion {
                 id: "neoforge-21.1.1".to_owned(),
                 reason: UnresolvedReason::MissingParent,
                 kind: UnresolvedKind::BaseVersion,
+            },
+            UnresolvedVersion {
+                id: "neoforge-21.4.1".to_owned(),
+                reason: UnresolvedReason::MissingParent,
+                kind: UnresolvedKind::BaseVersionInUse,
+            },
+            UnresolvedVersion {
+                id: "PCL 生存".to_owned(),
+                reason: UnresolvedReason::MissingParent,
+                kind: UnresolvedKind::Instance,
+            },
+            UnresolvedVersion {
+                id: "叠加".to_owned(),
+                reason: UnresolvedReason::MissingParent,
+                kind: UnresolvedKind::Instance,
             },
             UnresolvedVersion {
                 id: "外部".to_owned(),
