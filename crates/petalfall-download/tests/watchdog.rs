@@ -5,6 +5,7 @@
 //! 分发入口（每次请求 302 到某个节点）用 wiremock 扮演：第一次跳到慢节点，之后跳到快节点。
 
 use std::net::SocketAddr;
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,8 +14,8 @@ use petalfall_base::retry::RetryPolicy;
 use petalfall_download::watchdog::WATCHDOG_MIN_FILE_SIZE;
 use petalfall_download::{
     CancellationToken, ChunkConfig, CredentialScope, DownloadConfig, DownloadCredential,
-    DownloadPool, DownloadTask, Downloader, MirrorSource, SourceHealth, SourcePlan, SourceResolver,
-    WatchdogConfig,
+    DownloadGate, DownloadPool, DownloadTask, Downloader, MirrorSource, SourceHealth, SourcePlan,
+    SourceResolver, WatchdogConfig,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -892,6 +893,53 @@ async fn whole_file_stream_switches_endpoint_and_starts_over() {
         "快节点：重取终点的探测与从头重下，都不带 Range"
     );
     assert!(elapsed < Duration::from_secs(10), "耗时 {elapsed:?}");
+    only_dest_left(dir.path(), &dest);
+}
+
+/// 限速比判慢线还低：慢在落樱自己的下载闸上，终点一直在满速送。不放弃终点、不重取终点，照常下完。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_download_held_back_by_the_speed_limit_is_not_slow() {
+    let total = 3 * MIB;
+    let body = payload(total);
+    let sha1 = sha1_of(&body).await;
+    let first = Endpoint::start(body.clone(), probe_then_fast).await;
+    let second = Endpoint::start(body.clone(), probe_then_fast).await;
+    let origin = redirector(
+        "/maven/big.jar",
+        &first.url("/node/big.jar?s=first&e=1"),
+        &second.url("/node/big.jar?s=second&e=2"),
+    )
+    .await;
+    let watchdog = WatchdogConfig {
+        min_bytes_per_sec: 8 * MIB,
+        ..test_watchdog()
+    };
+    let gate = Arc::new(DownloadGate::with_limit(NonZeroU64::new(MIB)));
+    let downloader = Downloader::new(
+        client(),
+        DownloadConfig {
+            watchdog,
+            ..config(one_at_a_time(MIB), single_source())
+        },
+    )
+    .with_gate(gate.clone());
+    let dir = tempfile::tempdir().unwrap();
+    let dest = dir.path().join("big.jar");
+    let task = DownloadTask::new(format!("{}/maven/big.jar", origin.uri()), &dest)
+        .with_size(total)
+        .with_sha1(&sha1);
+
+    let started = Instant::now();
+    downloader.download(&task).await.expect("限速下应照常下完");
+    let elapsed = started.elapsed();
+
+    assert_eq!(sha1_of_file(&dest).await, sha1);
+    assert_eq!(origin_gets(&origin).await, 1, "没有因为慢而重取终点");
+    assert_eq!(first.range_starts(), vec![0, MIB, 2 * MIB]);
+    assert!(second.requests().is_empty(), "另一个节点不该被用到");
+    // 起步有一秒的额度，之后的 2 MiB 按 1 MiB/s 放行。
+    assert!(elapsed >= Duration::from_millis(1500), "耗时 {elapsed:?}");
+    assert!(gate.held() > Duration::ZERO);
     only_dest_left(dir.path(), &dest);
 }
 
