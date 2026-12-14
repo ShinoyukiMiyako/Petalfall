@@ -205,12 +205,14 @@ describe("设置 · 游戏：磁盘占用", () => {
     expect(callsOf(ipc, "disk_usage")).toHaveLength(reads + 1);
   });
 
-  it("确认框写出个数、大小与不经回收站；确认后清理、重新计算，通知写出清理了几个、释放多少", async () => {
+  it("确认框写出个数、大小、不经回收站与联接共用的目录同样受影响；确认后清理、重新计算，通知写出清理了几个、释放多少", async () => {
     await mountGame();
     await click(buttonIn(card(), "清理"));
     const box = dialog();
     expect(box.textContent).toContain("清理不再使用的文件？");
-    expect(box.textContent).toContain("将删除 1200 个库文件与资源文件，共 300 MB。这些文件不移至回收站，之后安装或启动用到时将重新下载。");
+    expect(box.textContent).toContain(
+      "将删除 1200 个库文件与资源文件，共 300 MB。这些文件不移至回收站，之后安装或启动用到时将重新下载。如有其他游戏目录以目录联接共用此处的库文件与资源文件，该目录中的版本用到的文件同样将被删除。",
+    );
     const reads = callsOf(ipc, "disk_usage").length;
     await click(buttonIn(box, "清理 1200 个文件"));
     expect(callsOf(ipc, "clean_unused_files")).toHaveLength(1);

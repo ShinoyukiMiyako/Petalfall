@@ -245,7 +245,8 @@ export const DISK_USAGE_TEXT = {
   unresolvedMore: (count: number) => `另有 ${count} 个版本`,
   unresolvedTail: "请修复或删除这些版本后重新计算。",
   confirmTitle: "清理不再使用的文件？",
-  confirmBody: (files: number, bytes: number) => `将删除 ${files} 个库文件与资源文件，共 ${formatBytes(bytes)}。这些文件不移至回收站，之后安装或启动用到时将重新下载。`,
+  /** 别的游戏目录把自己的库文件或资源文件联接到这里时，那边的版本用到哪些文件查不出，只能在这里写明。 */
+  confirmBody: (files: number, bytes: number) => `将删除 ${files} 个库文件与资源文件，共 ${formatBytes(bytes)}。这些文件不移至回收站，之后安装或启动用到时将重新下载。如有其他游戏目录以目录联接共用此处的库文件与资源文件，该目录中的版本用到的文件同样将被删除。`,
   confirmLabel: (files: number) => `清理 ${files} 个文件`,
   cleanFailed: "无法清理不再使用的文件",
   cleaned: (files: number) => `已清理 ${files} 个文件`,

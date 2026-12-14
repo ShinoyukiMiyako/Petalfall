@@ -63,8 +63,9 @@ pub const PETALFALL_META_DIR: &str = concat!(".", petalfall_base::app_slug!());
 pub use folder::official_minecraft_dir;
 
 pub use discovery::{
-    BrokenReason, BrokenVersion, DiscoveredVersion, VersionProbe, VersionScan, discover_version,
-    discover_versions, list_version_dirs, probe_version,
+    BrokenReason, BrokenVersion, DiscoveredVersion, VersionProbe, VersionScan,
+    discover_linked_versions, discover_version, discover_versions, list_version_dirs,
+    probe_version,
 };
 
 pub use naming::{

@@ -253,7 +253,7 @@ export const DISK_USAGE_TEXT = {
   unresolvedTail: "Repair or delete these versions, then recalculate.",
   confirmTitle: "Clean up unused files?",
   confirmBody: (count: number, bytes: number) =>
-    `${count === 1 ? "1 library or asset file" : `${count} library and asset files`} (${formatBytes(bytes)}) will be deleted. They won't be moved to the Recycle Bin and will be downloaded again when an install or launch needs them.`,
+    `${count === 1 ? "1 library or asset file" : `${count} library and asset files`} (${formatBytes(bytes)}) will be deleted. They won't be moved to the Recycle Bin and will be downloaded again when an install or launch needs them. If another game directory shares these libraries and assets through a directory junction, files its versions use will be deleted as well.`,
   confirmLabel: (count: number) => `Clean up ${files(count)}`,
   cleanFailed: "Couldn't clean up unused files",
   cleaned: (count: number) => `${files(count)} cleaned up`,

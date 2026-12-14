@@ -236,7 +236,7 @@ export const DISK_USAGE_TEXT = {
   unresolvedMore: (count: number) => `另有 ${count} 個版本`,
   unresolvedTail: "請修復或刪除這些版本後重新計算。",
   confirmTitle: "清理不再使用的檔案？",
-  confirmBody: (files: number, bytes: number) => `將刪除 ${files} 個程式庫與資源檔案，共 ${formatBytes(bytes)}。這些檔案不會移至資源回收筒，之後安裝或啟動需要時將重新下載。`,
+  confirmBody: (files: number, bytes: number) => `將刪除 ${files} 個程式庫與資源檔案，共 ${formatBytes(bytes)}。這些檔案不會移至資源回收筒，之後安裝或啟動需要時將重新下載。如有其他遊戲目錄以目錄連接點共用此處的程式庫與資源檔案，該目錄中的版本使用的檔案同樣將被刪除。`,
   confirmLabel: (files: number) => `清理 ${files} 個檔案`,
   cleanFailed: "無法清理不再使用的檔案",
   cleaned: (files: number) => `已清理 ${files} 個檔案`,
