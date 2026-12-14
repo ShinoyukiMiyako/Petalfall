@@ -14,8 +14,8 @@
 // 平台来源与更新：实例页打开时与 Mod 一样查一次（pack-updates:<id>，页面传进来），按文件哈希认出各包来自哪个平台的哪一版，
 // 认不出的只是没有更新信息。切到这一页重读列表时多出了上次检查时没有的文件（玩家在资源管理器里放进来的），就再查一次，
 // 免得把还没查过的说成认不出。有新版本的行标「可更新到 x」并给「更新」，卡头的「检查更新」此时换成「全部更新 · N」；更新与发现页
-// 安装同一条任务，旧文件移至回收站、启用列表与光影设置改指新文件。行菜单的「查看详情」到发现页打开这个工程并选好当前实例，
-// 换版本在那里选。
+// 安装同一条任务，旧文件移至回收站、启用列表与光影设置改指新文件。同一工程并排放着几份时，后端只在更新会换下的那几份上给新版本，
+// 其余几行不标；启停换了其中启用着的那份也再查一次。行菜单的「查看详情」到发现页打开这个工程并选好当前实例，换版本在那里选。
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "../../art/Icon";
@@ -144,15 +144,39 @@ function checkablePacks(data: InstancePacksDto): Set<string> {
 }
 
 /**
+ * 同一工程并排放着几份时，检查结果只在更新会换下的那几份上给新版本，换哪几份看游戏设置里启用着谁（启用着的，一份都没启用时
+ * 最新的那份）。这里取出这几份里此刻启用着的，按结果里的先后连成一个键：启停换了它，「更新」就该挪到另一行。
+ */
+function sideBySideEnabled(list: InstancePacksDto, origins: readonly PackOriginDto[]): string {
+  const enabled = new Set([
+    ...list.resource_packs.filter((p) => p.load_order !== null).map((p) => originKey("resource_pack", p.file_name)),
+    ...list.shader_packs.filter((p) => p.active).map((p) => originKey("shader", p.file_name)),
+  ]);
+  const sameProject = (a: PackOriginDto, b: PackOriginDto) => a.kind === b.kind && a.platform === b.platform && a.project_id === b.project_id;
+  return origins
+    .filter((o) => origins.some((other) => other !== o && sameProject(o, other)))
+    .map((o) => originKey(o.kind, o.file_name))
+    .filter((key) => enabled.has(key))
+    .join("\n");
+}
+
+/** 一份检查结果查过的范围：当时列表里的文件，与并排放着几份的工程里当时启用着哪几份（sideBySideEnabled）。 */
+interface CheckedRange {
+  files: ReadonlySet<string>;
+  sideBySide: string;
+}
+
+/**
  * 每份检查结果查过的范围，按结果对象记在模块里：离开这一页时标签卸下，没人在看的列表缓存还会随实例内容失效被丢掉（游戏退出、
  * 装了 Mod 都会），切回来读到的第一份列表就已带着新放进的文件。记在组件里的话，那份列表会被当作查过的范围。
  */
-const checkedPacks = new WeakMap<PackOriginDto[], ReadonlySet<string>>();
+const checkedPacks = new WeakMap<PackOriginDto[], CheckedRange>();
 
 /**
  * 来源是按检查那一刻文件夹里的文件查的，列表却在每次切到这一页时重读：玩家在资源管理器里放进的新包会出现在列表里，
  * 却不在检查结果里，按「认不出」说是错的。一份检查结果第一次碰上列表时记下列表里的文件，当作它查过的范围；之后重读出范围外的
- * 文件就再查一次（与「检查更新」同一份，后台重读，已在查时不重发）。只在出现新文件时查：这一查要算全部包的哈希、问平台。
+ * 文件就再查一次（与「检查更新」同一份，后台重读，已在查时不重发）。同一工程并排的几份里启用着的换了（在这一页启停，或在游戏里
+ * 换过）也再查一次，「可更新到」与「更新」跟着挪到会被换下的那一行。只在这两种时候查：这一查要算全部包的哈希、问平台。
  */
 function useRecheckNewPacks(packs: ResourceResult<InstancePacksDto>, updates: ResourceResult<PackOriginDto[]>) {
   const list = packs.status === "ready" ? packs.data : null;
@@ -160,13 +184,14 @@ function useRecheckNewPacks(packs: ResourceResult<InstancePacksDto>, updates: Re
   const { refresh } = updates;
   useEffect(() => {
     if (list === null || settled === null) return;
-    const keys = checkablePacks(list);
+    const files = checkablePacks(list);
+    const sideBySide = sideBySideEnabled(list, settled);
     const covered = checkedPacks.get(settled);
     if (covered === undefined) {
-      checkedPacks.set(settled, keys);
+      checkedPacks.set(settled, { files, sideBySide });
       return;
     }
-    if ([...keys].some((key) => !covered.has(key))) refresh();
+    if ([...files].some((key) => !covered.files.has(key)) || sideBySide !== covered.sideBySide) refresh();
   }, [list, settled, refresh]);
 }
 

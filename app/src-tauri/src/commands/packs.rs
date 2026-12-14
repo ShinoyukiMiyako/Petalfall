@@ -74,7 +74,8 @@ pub struct PackOriginDto {
     pub title: Option<String>,
     /// 装着的版本。
     pub current: ModVersionInfo,
-    /// 比装着的新、标明支持实例游戏版本的最新版本；没有、或它的文件已在同一个文件夹里为 null。
+    /// 比装着的新、标明支持实例游戏版本的最新版本；没有、或它的文件已在同一个文件夹里为 null。同一工程并排放着几份时只给
+    /// 更新会换下的那几份。
     pub latest: Option<ModVersionInfo>,
 }
 

@@ -631,7 +631,11 @@ pub(crate) async fn dispose<D: Disposer + 'static>(disposer: &Arc<D>, path: Path
 /// `recognized`（认得出的旧版本，新的在前）里要换掉的：设置里指着的（`selected`）都换掉；一个都没指着时只换最新的
 /// 那个，也就是落位矩阵报成已装的那个。其余留着：同一工程可能分高清、轻量几种文件，玩家有意放着几份。同名的旧文件
 /// 要换下来时（`occupied`），更新的就是它，别的只换设置里指着的。
-fn outdated_packs(recognized: Vec<String>, selected: &[String], occupied: bool) -> Vec<String> {
+pub(crate) fn outdated_packs(
+    recognized: Vec<String>,
+    selected: &[String],
+    occupied: bool,
+) -> Vec<String> {
     let (mut outdated, idle): (Vec<String>, Vec<String>) = recognized
         .into_iter()
         .partition(|name| selected.contains(name));
@@ -1637,6 +1641,61 @@ pub(crate) mod tests {
                 (PackKind::Shader, "p-3.zip", Some("材质"), "v3", None),
             ]
         );
+    }
+
+    /// 同一工程并排放着几份时，新版本只报在更新会换下的那一份上：设置里启用着的；一份都没启用时最新的那份；共用目录的别的
+    /// 实例还要用的不算。随后照报出的新版本更新，换下的正是报了的那一份。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn side_by_side_packs_report_the_update_on_the_file_it_replaces() {
+        for (shared, enabled, expected) in [
+            (None, Some("p-1.zip"), "p-1.zip"),
+            (None, None, "p-2.zip"),
+            (Some("1.20.1"), Some("p-1.zip"), "p-2.zip"),
+        ] {
+            let mut env = Updating::for_games(&[
+                ("v3", "p-3.zip", b"three", "1.21.1"),
+                ("v2", "p-2.zip", b"two", "1.21.1"),
+                ("v1", "p-1.zip", b"one", "1.20.1"),
+            ])
+            .await;
+            let root = match shared {
+                Some(other) => {
+                    env.shared_with(other).await;
+                    "../../"
+                }
+                None => "",
+            };
+            env.put(&format!("{root}resourcepacks/p-1.zip"), b"one");
+            env.put(&format!("{root}resourcepacks/p-2.zip"), b"two");
+            if let Some(name) = enabled {
+                let options = format!("resourcePacks:[\"file/{name}\"]\n");
+                env.put(&format!("{root}options.txt"), options.as_bytes());
+            }
+            env.identifies(&[(b"one", "v1"), (b"two", "v2")]).await;
+
+            let origins = env.petalfall.check_pack_updates("1.21.1").await.unwrap();
+            let seen: Vec<_> = origins
+                .iter()
+                .map(|o| {
+                    (
+                        o.file_name.as_str(),
+                        o.latest.as_ref().map(|v| v.version_id.as_str()),
+                    )
+                })
+                .collect();
+            let reported = |name: &str| (name == expected).then_some("v3");
+            assert_eq!(
+                seen,
+                [
+                    ("p-1.zip", reported("p-1.zip")),
+                    ("p-2.zip", reported("p-2.zip"))
+                ],
+                "共用目录的实例：{shared:?}，启用着：{enabled:?}"
+            );
+
+            let outcome = env.install_pack_into("1.21.1", "v3").await.unwrap();
+            assert_eq!(outcome.replaced, vec![expected.to_owned()]);
+        }
     }
 
     /// 游戏开着时不换：开工前就开着的，一个字节都不下载；下载途中打开的，下好的新文件也不留下。旧文件与设置原样。

@@ -77,7 +77,10 @@ export interface PackOriginDto {
   title: string | null;
   /** 装着的版本。 */
   current: ModVersionInfo;
-  /** 比装着的新、标明支持实例游戏版本的最新版本，与发现页判「可更新」时要装的是同一个；没有、或它的文件已在同一个文件夹里为 null。 */
+  /**
+   * 比装着的新、标明支持实例游戏版本的最新版本，与发现页判「可更新」时要装的是同一个；没有、或它的文件已在同一个文件夹里为 null。
+   * 同一工程并排放着几份时只给更新会换下的那几份（设置里启用着的，一份都没启用时最新的那份），其余为 null。
+   */
   latest: ModVersionInfo | null;
 }
 
