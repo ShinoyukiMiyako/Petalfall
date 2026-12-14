@@ -72,6 +72,8 @@ export function ShareSettingsModal({ inst, lockReason, onClose }: ShareSettingsM
   // 记没勾的部分：读到时默认来源有的全选上；目标默认一个都不勾
   const [offParts, setOffParts] = useState<ReadonlySet<SettingsPart>>(new Set());
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  // 写入期间按钮转圈、不再收点击：后端同一时刻只做一次应用或恢复，连点的第二下会报错
+  const [submitting, setSubmitting] = useState(false);
   const targets = shown === null ? [] : shown.targets;
   const busy = useLauncherSelector((s) => targets.map((t) => targetLock(s, t.id)), shallowArrayEqual);
   const parts = shown === null ? [] : shown.parts.filter((part) => !offParts.has(part));
@@ -95,8 +97,12 @@ export function ShareSettingsModal({ inst, lockReason, onClose }: ShareSettingsM
               : undefined;
 
   const submit = async () => {
+    setSubmitting(true);
     const outcome = await run(() => actions.applyGameSettings(inst.id, chosen, parts), COPY.applyError);
-    if (!outcome.ok) return;
+    if (!outcome.ok) {
+      setSubmitting(false);
+      return;
+    }
     onClose();
     const { changed, backed_up: backedUp, unchanged } = outcome.value;
     if (changed.length === 0) {
@@ -120,7 +126,7 @@ export function ShareSettingsModal({ inst, lockReason, onClose }: ShareSettingsM
       <Button variant="ghost" onClick={onClose}>
         {COPY.cancel}
       </Button>
-      <Button variant="primary" icon="check" disabledReason={submitReason} onClick={() => void submit()}>
+      <Button variant="primary" icon="check" disabledReason={submitReason} loading={submitting} onClick={() => void submit()}>
         {COPY.confirm}
       </Button>
     </>
