@@ -17,11 +17,16 @@ export const LOGS_COPY = {
   lastLaunch: (relative: string) => `最近一次启动 · ${relative}`,
   lastLaunchCrashed: (relative: string) => `最近一次启动 · ${relative} · 以崩溃结束`,
   noRecord: "暂无启动记录",
+  /** 最近一次启动的日志不在、以前各局还在时的副标题。 */
+  noLatestRecord: "未找到最近一次启动的日志",
   levelFilter: "按级别筛选",
   sourceFilter: "按来源筛选",
   noLinesForFilter: "当前筛选下暂无日志行",
   emptyTitle: "暂无日志",
   emptyBody: "游戏启动后，此处将实时滚动显示输出，并在游戏结束后保留完整日志。",
+  /** 同上的空状态：以前各局列在卡头右上角的下拉列表里。 */
+  earlierOnlyTitle: "可查看以前的启动记录",
+  earlierOnlyBody: "请在右上角的下拉列表中选择要查看的启动记录。",
   noOutputTitle: "本次游戏未记录输出",
   noOutputBody: `${APP_NAME}在本次游戏中途退出，此后的输出未在此处记录。游戏自身的日志位于 logs 文件夹中。`,
   error: "无法读取上次的日志",

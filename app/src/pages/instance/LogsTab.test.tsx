@@ -405,6 +405,42 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
     expect(textOf(picker())).not.toContain(label(EARLIER));
   });
 
+  it("开了新的一局、对局列表还没重读回来：默认项写这一局的开始时刻与进行中，不沿用列表里上一局的；读回来后上一局排进以前各局", async () => {
+    await open();
+    expect(textOf(picker())).toContain(label(NOW - DAY));
+    // 隔一段再开局，两局的钟点不同
+    await pass(90 * 60_000);
+    const relist = deferred<LaunchSessionDto[]>();
+    ipc.overrides.set("list_launch_logs", () => relist.promise);
+    await play(ID);
+    act(() => resources.invalidate(`log:${ID}`));
+    await flush();
+    const session = sessionOf(launcher.state, ID);
+    if (session === null) throw new Error("开局后应有会话");
+    const start = session.startedAt;
+    const now = Date.now();
+    const at = (startedAt: number) => `${formatRelativeLabel(startedAt, now)} · ${clock(startedAt)}`;
+    expect(clock(start)).not.toBe(clock(NOW - DAY));
+    expect(textOf(picker())).toBe(at(start));
+    click(picker());
+    await flush();
+    expect(options().map(textOf)).toEqual([`${at(start)}进行中`, `${at(EARLIER)}时长 1:02:03 · 已崩溃`, `${at(NOW - 3 * DAY)}未记录结束情况`]);
+    click(picker());
+    await pass(1000);
+
+    relist.resolve([{ started_at: start, ended: null, latest: true }, ...sessions.map((s) => ({ ...s, latest: false }))]);
+    await flush();
+    expect(textOf(picker())).toBe(at(start));
+    click(picker());
+    await flush();
+    expect(options().map(textOf)).toEqual([
+      `${at(start)}进行中`,
+      `${at(NOW - DAY)}时长 01:00 · 正常退出`,
+      `${at(EARLIER)}时长 1:02:03 · 已崩溃`,
+      `${at(NOW - 3 * DAY)}未记录结束情况`,
+    ]);
+  });
+
   it("latest.log 头部写坏、列表里没有它：默认视图报读不出，下拉框显示占位，排第一的那份归档按开始时刻读", async () => {
     ipc.overrides.set("last_launch_log", () => {
       throw new IpcError("internal", "会话日志 latest.log 第 0 行格式无效");
@@ -418,14 +454,30 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
     expect(textOf(consoleCard())).toContain(`较早的启动 · ${formatRelativeLabel(EARLIER, NOW)} · 以崩溃结束`);
   });
 
-  it("latest.log 没建出来：暂无启动记录的空状态也带下拉框，列出以前各局", async () => {
+  it("latest.log 没建出来、以前各局还在：空状态不说没有启动记录，提示到下拉框里选，下拉框列出以前各局", async () => {
     ipc.overrides.set("last_launch_log", () => null);
     ipc.overrides.set("list_launch_logs", () => sessions.slice(1));
     await open();
-    expect(textOf(consoleCard())).toContain("暂无启动记录");
+    const shown = textOf(consoleCard());
+    expect(shown).toContain("未找到最近一次启动的日志");
+    expect(shown).toContain("可查看以前的启动记录");
+    expect(shown).toContain("请在右上角的下拉列表中选择要查看的启动记录。");
+    expect(shown).not.toContain("暂无启动记录");
+    expect(shown).not.toContain("游戏启动后");
     click(picker());
     await flush();
     expect(options().map(textOf)).toEqual([`${label(EARLIER)}时长 1:02:03 · 已崩溃`, `${label(NOW - 3 * DAY)}未记录结束情况`]);
+  });
+
+  it("一局都没有：空状态写暂无启动记录与开局后在此处显示输出，不带下拉框", async () => {
+    ipc.overrides.set("last_launch_log", () => null);
+    ipc.overrides.set("list_launch_logs", () => []);
+    await open();
+    const shown = textOf(consoleCard());
+    expect(shown).toContain("暂无启动记录");
+    expect(shown).toContain("游戏启动后，此处将实时滚动显示输出，并在游戏结束后保留完整日志。");
+    expect(shown).not.toContain("可查看以前的启动记录");
+    expect(picker()).toBeNull();
   });
 
   it("看着以前的一局时对局列表重读失败：沿用上一份列表，仍停在那一局", async () => {
