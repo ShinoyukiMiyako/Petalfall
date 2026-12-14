@@ -1,6 +1,7 @@
 // 从其他启动器导入实例：选实例 -> 确认两步。
 // 选实例：列出默认位置扫到的各家实例，按来源分组，读不出的单列原因；也可以选一个文件夹现读，读到的来源排在最上面
-// （与默认位置的某个来源是同一个文件夹时只列在最上面这一处）；选的是其他启动器的游戏目录时提示到「游戏目录」中打开。点一个实例进入确认。
+// （与默认位置的某个来源是同一个文件夹时只列在最上面这一处）；选的是其他启动器的游戏目录时提示到「游戏目录」中打开，已是落樱的
+// 游戏目录时说明其中的版本已在实例库里或切换过去即可。点一个实例进入确认。
 // 官方启动器的安装配置不点开，而是勾选：勾好按「下一步」进入批量确认，每个安装配置各导入成一个实例。几个安装配置共用
 // 同一个游戏文件夹时，存档只随其中最近游玩的那个导入，其余的不复制存档，免得同一份存档复制好几遍；Mod、资源包与设置照常各复制一份。
 // 确认：后端按来源重读一遍，给出要复制的量、不复制的链接、迁移与不迁移的设置和组件；名称可改，提交后入队导入任务、
@@ -29,7 +30,7 @@ import {
   foreignBatchKey,
   foreignFolderKey,
   foreignPreviewKey,
-  isGameDirectoryRefusal,
+  gameDirectoryRefusalOf,
   useForeignBatchPreview,
   useForeignFolder,
   useForeignPreview,
@@ -569,7 +570,7 @@ interface ChooseInstanceProps {
   folderFace: FolderFace | null;
   onRetry: () => void;
   onChoose: (instance: ForeignInstanceDto) => void;
-  /** 选的文件夹是其他启动器的游戏目录时，提示里的按钮：去设置页的游戏目录。 */
+  /** 选的文件夹是其他启动器的、或设置里已添加的游戏目录时，提示里的按钮：去设置页的游戏目录。 */
   onGameDir: () => void;
   picks: ProfilePicks;
 }
@@ -618,8 +619,8 @@ interface FolderBlockProps {
 }
 
 /**
- * 用户选的文件夹：读了一阵还没完时一行进度，读不出时报原文，读到时是排在最上面的一组。选的是其他启动器的游戏目录时不算读不出，
- * 用提示说明去处，带去游戏目录的按钮。
+ * 用户选的文件夹：读了一阵还没完时一行进度，读不出时报原文，读到时是排在最上面的一组。选的是游戏目录时不算读不出，用提示说明：
+ * 其他启动器的与设置里已添加的带去游戏目录的按钮；落樱当前的游戏目录只说明其中的版本已在实例库里。
  */
 function FolderBlock({ face, onChoose, onGameDir, picks }: FolderBlockProps) {
   switch (face.kind) {
@@ -630,21 +631,30 @@ function FolderBlock({ face, onChoose, onGameDir, picks }: FolderBlockProps) {
           <span>{COPY.readingFolder(face.path)}</span>
         </div>
       );
-    case "error":
-      if (isGameDirectoryRefusal(face.error)) {
+    case "error": {
+      const refusal = gameDirectoryRefusalOf(face.error);
+      if (refusal !== null) {
+        const [title, body] =
+          refusal === "current_game_directory"
+            ? [COPY.currentGameDirTitle, COPY.currentGameDirBody]
+            : refusal === "added_game_directory"
+              ? [COPY.addedGameDirTitle, COPY.addedGameDirBody(face.path)]
+              : [COPY.gameDirTitle, COPY.gameDirBody(face.path)];
         return (
           <Callout
             tone="info"
             fullText
             announce
             action={
-              <Button size="sm" variant="ghost" onClick={onGameDir}>
-                {COPY.goGameDir}
-              </Button>
+              refusal === "current_game_directory" ? undefined : (
+                <Button size="sm" variant="ghost" onClick={onGameDir}>
+                  {COPY.goGameDir}
+                </Button>
+              )
             }
           >
-            <span className={styles.errorTitle}>{COPY.gameDirTitle}</span>
-            <span className={styles.errorBody}>{COPY.gameDirBody(face.path)}</span>
+            <span className={styles.errorTitle}>{title}</span>
+            <span className={styles.errorBody}>{body}</span>
           </Callout>
         );
       }
@@ -653,6 +663,7 @@ function FolderBlock({ face, onChoose, onGameDir, picks }: FolderBlockProps) {
           <ErrorText title={FOREIGN_ACTION_ERROR.scan} error={face.error} />
         </Callout>
       );
+    }
     case "ready":
       return <SourceGroup source={face.source} onChoose={onChoose} picks={picks} />;
   }
