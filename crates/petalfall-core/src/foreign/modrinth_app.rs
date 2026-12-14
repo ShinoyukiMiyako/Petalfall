@@ -421,22 +421,34 @@ struct Hooks {
 
 impl LaunchOverrides {
     fn into_settings(self) -> ForeignLaunchSettings {
-        let no_counterpart = |key: &str| IgnoredSetting {
+        // 包装命令落樱没有对应的设置项；启动前后命令与环境变量有，但只由玩家本人填写。
+        let not_migrated = |key: &str, reason: IgnoredReason| IgnoredSetting {
             key: key.to_owned(),
-            reason: IgnoredReason::NoCounterpart,
+            reason,
         };
         let mut ignored = Vec::new();
         if self.custom_env_vars.is_some_and(|vars| !vars.is_empty()) {
-            ignored.push(no_counterpart("custom_env_vars"));
+            ignored.push(not_migrated(
+                "custom_env_vars",
+                IgnoredReason::EnterManually,
+            ));
         }
         if let Some(hooks) = self.hooks {
-            for (key, command) in [
-                ("hooks.pre_launch", hooks.pre_launch),
-                ("hooks.wrapper", hooks.wrapper),
-                ("hooks.post_exit", hooks.post_exit),
+            for (key, command, reason) in [
+                (
+                    "hooks.pre_launch",
+                    hooks.pre_launch,
+                    IgnoredReason::EnterManually,
+                ),
+                ("hooks.wrapper", hooks.wrapper, IgnoredReason::NoCounterpart),
+                (
+                    "hooks.post_exit",
+                    hooks.post_exit,
+                    IgnoredReason::EnterManually,
+                ),
             ] {
                 if command.is_some_and(|command| !command.trim().is_empty()) {
-                    ignored.push(no_counterpart(key));
+                    ignored.push(not_migrated(key, reason));
                 }
             }
         }
@@ -705,7 +717,7 @@ mod tests {
                     ignored: vec![
                         IgnoredSetting {
                             key: "custom_env_vars".to_owned(),
-                            reason: IgnoredReason::NoCounterpart,
+                            reason: IgnoredReason::EnterManually,
                         },
                         IgnoredSetting {
                             key: "hooks.wrapper".to_owned(),
@@ -992,7 +1004,7 @@ mod tests {
                 fullscreen: Some(false),
                 ignored: vec![IgnoredSetting {
                     key: "hooks.post_exit".to_owned(),
-                    reason: IgnoredReason::NoCounterpart,
+                    reason: IgnoredReason::EnterManually,
                 }],
                 ..Default::default()
             }

@@ -77,6 +77,7 @@ export const FAILURE_CODES = [
   "path_unsupported",
   "spawn_failed",
   "natives_in_use",
+  "pre_launch_failed",
 ] as const;
 export type FailureCode = (typeof FAILURE_CODES)[number];
 

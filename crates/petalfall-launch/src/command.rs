@@ -67,6 +67,9 @@ pub struct LaunchCommand {
     pub working_dir: PathBuf,
     /// natives 解压目录，游戏进程的 PATH 里要有它，见 [`crate::process::spawn`]。
     pub natives_dir: PathBuf,
+    /// 玩家在实例设置里填的环境变量，在继承来的环境之上设给游戏进程。值不序列化，调试输出也只写名字。
+    #[serde(skip)]
+    pub env: Vec<petalfall_instance::EnvVar>,
 }
 
 impl LaunchCommand {
@@ -495,6 +498,7 @@ impl<'a> CommandBuilder<'a> {
             args: argv,
             working_dir: self.game_dir,
             natives_dir: self.paths.natives_dir,
+            env: Vec::new(),
         })
     }
 }
@@ -533,6 +537,7 @@ mod tests {
             ],
             working_dir: PathBuf::from("D:/mc"),
             natives_dir: PathBuf::from("D:/mc/natives"),
+            env: Vec::new(),
         };
         let line = command.command_line();
         assert!(line.starts_with("\"C:/Program Files/Java/bin/java.exe\""));

@@ -66,11 +66,15 @@ impl<'a> Setup<'a> {
         let isolation = self.isolation()?;
         let java = self.java(&mut ignored)?;
         let jvm_args = self.text("VersionAdvanceJvm").map(str::to_owned);
-        for key in ["VersionAdvanceGame", "VersionAdvanceRun"] {
+        // 游戏参数落樱没有对应的设置项；启动前命令有，但只由玩家本人填写。
+        for (key, reason) in [
+            ("VersionAdvanceGame", IgnoredReason::NoCounterpart),
+            ("VersionAdvanceRun", IgnoredReason::EnterManually),
+        ] {
             if self.text(key).is_some() {
                 ignored.push(IgnoredSetting {
                     key: key.to_owned(),
-                    reason: IgnoredReason::NoCounterpart,
+                    reason,
                 });
             }
         }
@@ -493,7 +497,7 @@ mod tests {
             settings.ignored,
             vec![
                 ignored("VersionAdvanceGame", IgnoredReason::NoCounterpart),
-                ignored("VersionAdvanceRun", IgnoredReason::NoCounterpart),
+                ignored("VersionAdvanceRun", IgnoredReason::EnterManually),
             ]
         );
 

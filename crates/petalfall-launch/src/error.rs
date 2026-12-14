@@ -60,6 +60,18 @@ pub enum LaunchError {
     #[error("无法结束游戏进程")]
     Kill(#[source] std::io::Error),
 
+    /// 启动前或退出后命令拉不起来。
+    #[error("无法执行命令")]
+    HookSpawn(#[source] std::io::Error),
+
+    /// 命令的进程树放不进作业对象，取消时结束不了它拉起的程序，所以没有执行。
+    #[error("无法管理命令的进程")]
+    HookJob(#[source] std::io::Error),
+
+    /// 等命令退出失败。
+    #[error("等待命令结束失败")]
+    HookWait(#[source] std::io::Error),
+
     /// 读取游戏输出或写会话日志的后台任务异常结束，属于程序缺陷。
     #[error("游戏会话的后台任务异常结束")]
     Join(#[source] tokio::task::JoinError),

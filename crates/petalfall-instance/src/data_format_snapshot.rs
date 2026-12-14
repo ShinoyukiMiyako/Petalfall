@@ -1,7 +1,7 @@
 //! 落盘类型的快照守卫：改了写进实例目录的类型，却忘了判断要不要加数据格式号时，这里的测试会挂。
 //!
-//! 覆盖本 crate 写下的四种文件：实例设置 `settings.json`、未完成标记 `incomplete.json`、安装记录
-//! `install-record.json`（三者在 `versions/<id>/.petalfall/` 下），以及存档备份清单 `index.json`（在
+//! 覆盖本 crate 写下的五种文件：实例设置 `settings.json`、启动前后命令 `launch-hooks.json`、未完成标记
+//! `incomplete.json`、安装记录 `install-record.json`（四者在 `versions/<id>/.petalfall/` 下），以及存档备份清单 `index.json`（在
 //! `<游戏目录>/.petalfall/backups/` 下每个存档的备份目录里）。每种文件在 `testdata/data-format/current/`
 //! 下有一份同名样本：每个字段都填上（`Option` 都是 `Some`，集合不空），每个持久化枚举的每个取值都出现。
 //! 一份文件只装得下某个枚举的一个取值时（设置里的卡面背景、标记里的操作类别），样本是若干份内容组成的
@@ -25,6 +25,7 @@ use serde::de::DeserializeOwned;
 use serde_json::json;
 
 use crate::isolation::IsolationOverride;
+use crate::launch_hooks::{EnvVar, LAUNCH_HOOKS_FILE, LaunchHooks};
 use crate::marker::{
     INSTALL_RECORD_FILE, IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec,
     MARKER_FILE, MarkerError,
@@ -232,6 +233,18 @@ fn settings_samples() -> Vec<VersionSettings> {
         .collect()
 }
 
+fn launch_hooks_sample() -> LaunchHooks {
+    LaunchHooks {
+        pre_launch: Some("\"$INST_JAVA\" -jar packwiz-installer-bootstrap.jar".into()),
+        wait_pre_launch: false,
+        post_exit: Some("robocopy saves D:/backup /E".into()),
+        env: vec![EnvVar {
+            name: "MESA_GL_VERSION_OVERRIDE".into(),
+            value: "4.5".into(),
+        }],
+    }
+}
+
 fn install_spec_sample() -> InstallSpec {
     InstallSpec {
         mc_version: "1.21.1".into(),
@@ -283,6 +296,19 @@ fn backup_index_sample() -> BackupIndex {
 #[test]
 fn settings_json_matches_snapshot() {
     assert_matches_snapshot(SETTINGS_FILE, &pretty(&settings_samples()));
+}
+
+#[tokio::test]
+async fn launch_hooks_json_matches_snapshot() {
+    // 走真正的写函数：它在什么都没设时删文件，样本要是有内容的那一份。
+    let dir = tempfile::tempdir().expect("建临时目录");
+    let store = crate::launch_hooks::LaunchHooksStore::for_version_dir(dir.path());
+    store
+        .save(&launch_hooks_sample())
+        .await
+        .expect("写启动前后命令");
+    let written = std::fs::read(store.path()).expect("读回启动前后命令");
+    assert_matches_snapshot(LAUNCH_HOOKS_FILE, &written);
 }
 
 #[test]

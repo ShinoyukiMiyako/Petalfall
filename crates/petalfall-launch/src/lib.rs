@@ -16,6 +16,7 @@
 //! - [`account`]：账户鉴权值摊平与 Authlib-Injector javaagent 拼装。
 //! - [`command`]：门面构造器 [`command::CommandBuilder`] -> [`command::LaunchCommand`]。
 //! - [`process`]：进程 spawn、输出捕获与批量转发、结束游戏、退出报告、崩溃触发判定。
+//! - [`hooks`]：启动前、退出后命令的执行（cmd、作业对象、`INST_*` 变量、输出解码）。
 //! - [`logfile`]：每次启动的会话日志（写入、滚动保留、读尾部）。
 //! - `log4j_xml`：把游戏 stdout 上的 log4j XML 事件还原成普通日志行。
 //! - [`crash`]：崩溃基础检测规则表与结构化诊断。
@@ -33,6 +34,7 @@ pub mod classpath;
 pub mod command;
 pub mod crash;
 pub mod error;
+pub mod hooks;
 mod log4j_xml;
 pub mod logfile;
 pub mod memory;
@@ -56,6 +58,7 @@ pub use crash::{
     suspected_mods,
 };
 pub use error::{LaunchError, Result};
+pub use hooks::{HookEvent, HookLine, HookProcess, HookVars, spawn_hook};
 pub use logfile::{
     LauncherLevel, LogEntry, LogSource, LogTail, SessionClock, SessionEnded, SessionLog,
     SessionOutcome, SessionSummary, game_line_level, list_sessions, read_log_tail,
@@ -75,8 +78,8 @@ pub use precheck::{
     sync_roots_from_env,
 };
 pub use process::{
-    ExitReport, GameSession, KillSwitch, LogBatchSink, LogLine, LogMarker, LogStream, SessionEnd,
-    SessionFailure, detect_crash, spawn,
+    ExitReport, GameSession, KillRequests, KillSwitch, LogBatchSink, LogLine, LogMarker, LogStream,
+    PendingKill, SessionEnd, SessionFailure, detect_crash, spawn,
 };
 pub use quickplay::{
     FEATURE_MULTIPLAYER, FEATURE_SINGLEPLAYER, QuickPlayMode, QuickPlaySupport, QuickPlayTarget,

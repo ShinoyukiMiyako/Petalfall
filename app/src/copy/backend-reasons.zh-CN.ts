@@ -31,6 +31,7 @@ export const EXPECTED_TYPE_COPY = {
 
 export const IGNORED_REASON_COPY = {
   no_counterpart: `${APP_NAME}没有对应的设置项`,
+  enter_manually: "不自动导入，可在实例设置中自行填写",
   max_memory_only: `${APP_NAME}只设置最大内存`,
   maximized_window: `${APP_NAME}不支持以最大化窗口启动`,
   custom_running_dir: `${APP_NAME}不支持自定义运行目录`,

@@ -263,6 +263,8 @@ export interface LaunchPrompt {
   accountName: string;
   /** 确认后这次启动要直达的世界或服务器；普通启动为 null。 */
   quickPlay: launchIpc.QuickPlayArg | null;
+  /** 确认后这次启动不执行实例的启动前命令：失败卡上选了「本次跳过」时为 true。 */
+  skipPreLaunch: boolean;
 }
 
 /** 实例正在执行启动前整合包检查时的状态；不占游戏进程，不计入会话。 */
@@ -693,6 +695,8 @@ export interface LauncherActions {
   deleteInstance(id: string, worldCount: number): Promise<void>;
   renameInstance(id: string, name: string): Promise<string>;
   updateInstanceSettings(id: string, patch: Partial<InstanceSettings>): Promise<InstanceSettings>;
+  /** 改实例的启动前后命令与环境变量：读出整份、合上补丁再整份写回，与 updateInstanceSettings 排同一条读改写链。失败原样抛出。 */
+  updateLaunchHooks(id: string, patch: Partial<instancesIpc.LaunchHooksDto>): Promise<instancesIpc.LaunchHooksDto>;
   /**
    * 把本机一张图片用作卡面背景或封面方块，返回写下的设置（背景位同时把背景设为图片）。与 updateInstanceSettings
    * 排同一条读改写链；完成后实例设置的查询失效、实例列表重扫（取图键只由列表给出）。失败原样抛给调用方。
@@ -3976,6 +3980,7 @@ export class LauncherStore {
     quickPlay: launchIpc.QuickPlayArg | null,
     sameAccountConfirmed: boolean,
     confirmedAccountUuid: string | null,
+    skipPreLaunch: boolean,
   ): { kind: "ready"; inst: InstanceSummary; account: Account } | { kind: "repair" } | { kind: "stop" } {
     const inst = this.instance(id);
     // 同一实例在多个入口上点启动或正在做启动前检查/门禁确认，只有第一次生效
@@ -3997,7 +4002,7 @@ export class LauncherStore {
     if (!confirmedForCurrentAccount) {
       const shared = sameAccountSession(this.raw, account);
       if (shared !== null) {
-        this.set({ launchPrompt: { instanceId: id, sharedWith: shared.instanceId, accountName: account.name, quickPlay } });
+        this.set({ launchPrompt: { instanceId: id, sharedWith: shared.instanceId, accountName: account.name, quickPlay, skipPreLaunch } });
         return { kind: "stop" };
       }
     }
@@ -4005,7 +4010,7 @@ export class LauncherStore {
   }
 
   private async requestLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null, sameAccountConfirmed = false, gateMode: GateMode = "full"): Promise<void> {
-    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, null);
+    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, null, false);
     if (pre.kind === "stop") return;
     if (pre.kind === "repair") {
       await this.actions.repairInstance(id, { launchAfter: true });
@@ -4016,7 +4021,21 @@ export class LauncherStore {
       await this.runPackGate(id, account.uuid, quickPlay, sameAccountConfirmed, gateMode);
       return;
     }
-    await this.startLaunch(id, account, quickPlay, false);
+    await this.startLaunch(id, account, quickPlay, false, false);
+  }
+
+  /**
+   * 失败卡上的「本次跳过」：与重试一样按此刻的当前账户、过同样的准入与同号确认，只是这一局不执行启动前命令。
+   * 不再做整合包的启动前检查：失败的那一次已经过了检查，启动前命令是在那之后才执行的。
+   */
+  private async launchSkippingPreLaunch(id: string, quickPlay: launchIpc.QuickPlayArg | null, sameAccountConfirmed: boolean): Promise<void> {
+    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, null, true);
+    if (pre.kind === "stop") return;
+    if (pre.kind === "repair") {
+      await this.actions.repairInstance(id, { launchAfter: true });
+      return;
+    }
+    await this.startLaunch(id, pre.account, quickPlay, false, true);
   }
 
   /** 门禁检查或门禁卡等待结束后放行启动：重走实例存在/状态/准入/账户与同号校验，绝不沿用等待前的旧实例名或旧账户。 */
@@ -4026,13 +4045,13 @@ export class LauncherStore {
     sameAccountConfirmed: boolean,
     confirmedAccountUuid: string,
   ): Promise<void> {
-    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, confirmedAccountUuid);
+    const pre = this.launchPreflight(id, quickPlay, sameAccountConfirmed, confirmedAccountUuid, false);
     if (pre.kind === "stop") return;
     if (pre.kind === "repair") {
       await this.actions.repairInstance(id, { launchAfter: true });
       return;
     }
-    await this.startLaunch(pre.inst.id, pre.account, quickPlay, false);
+    await this.startLaunch(pre.inst.id, pre.account, quickPlay, false, false);
   }
 
   /** 启动前整合包检查：以 token 隔离取消与跳过，以 renamedSince 追踪在途改名；结果落定后按结论放行、排更新或挂出门禁卡。 */
@@ -4389,8 +4408,17 @@ export class LauncherStore {
     return quickPlay !== null ? LAUNCH_COPY.needsRepair : null;
   }
 
-  /** offlineFallback：失败卡上的「以离线方式进单人」，这一局不刷新登录；能否放行由后端凭它记下的上一次失败判定。 */
-  private async startLaunch(instanceId: string, account: Account, quickPlay: launchIpc.QuickPlayArg | null, offlineFallback: boolean): Promise<void> {
+  /**
+   * offlineFallback：失败卡上的「以离线方式进单人」，这一局不刷新登录；能否放行由后端凭它记下的上一次失败判定。
+   * skipPreLaunch：失败卡上的「本次跳过」，这一局不执行实例的启动前命令。
+   */
+  private async startLaunch(
+    instanceId: string,
+    account: Account,
+    quickPlay: launchIpc.QuickPlayArg | null,
+    offlineFallback: boolean,
+    skipPreLaunch: boolean,
+  ): Promise<void> {
     const taskId = freshId("launch");
     // 会话在调 IPC 之前建好：launch_game 返回前推来的阶段、启动器提醒与游戏输出都按这个会话 id 落进这一局
     const session = startSession(instanceId, taskId, account, Date.now(), quickPlay);
@@ -4400,7 +4428,7 @@ export class LauncherStore {
       this.background(ACTION_ERROR.selectInstance, this.actions.selectInstance(instanceId));
     }
     // 启动的结局（失败码、取消）是会话状态的一部分，不是异常：在这里转成会话；其余错误拿掉这一局的乐观会话后原样抛出
-    await launchIpc.launchGame({ taskId, versionId: instanceId, accountUuid: account.uuid, offlineName: null, offlineFallback, quickPlay }).then(
+    await launchIpc.launchGame({ taskId, versionId: instanceId, accountUuid: account.uuid, offlineName: null, offlineFallback, skipPreLaunch, quickPlay }).then(
       (launched) => {
         this.updateSession(taskId, (s) => sessionLaunched(s, taskId, Date.now()));
         // 启动途中自动下载的托管运行时不经过 Java 任务，本机 Java 列表要在这里失效
@@ -4548,10 +4576,14 @@ export class LauncherStore {
             if (account === undefined) throw new Error(`账户 ${accountUuid} 不存在`);
             // 以离线方式进单人只能玩单人：失败的那一局是直达存档时照旧直达那个存档，直达服务器的目标丢掉，进标题画面
             const quickPlay = s.quickPlay !== null && s.quickPlay.kind === "singleplayer" ? s.quickPlay : null;
-            await this.startLaunch(instanceId, account, quickPlay, true);
+            await this.startLaunch(instanceId, account, quickPlay, true, false);
           },
           errorTitle: ACTION_ERROR.launch(instanceId),
         };
+      }
+      case "skip_pre_launch_once": {
+        const quickPlay = s.quickPlay;
+        return { run: () => this.launchSkippingPreLaunch(instanceId, quickPlay, false), errorTitle: ACTION_ERROR.launch(instanceId) };
       }
       case "open_game_dir":
         return { run: () => this.actions.openFolder("game_dir"), errorTitle: ACTION_ERROR.openFolder };
@@ -5026,6 +5058,14 @@ export class LauncherStore {
         if (LISTED_INSTANCE_SETTINGS.some((key) => key in patch)) await store.fetchInstances();
         return saved;
       },
+      async updateLaunchHooks(id, patch) {
+        const saved = await store.queueInstanceSettings(id, async () => {
+          const current = await instancesIpc.getLaunchHooks(id);
+          return instancesIpc.setLaunchHooks(id, { ...current, ...patch });
+        });
+        invalidateResources(`settings:${id}:hooks`);
+        return saved;
+      },
       async importCoverImage(id, slot, path) {
         // 导入也写实例设置：与设置的读改写交错时，读改写拿导入之前读到的设置写回会冲掉新图的文件名，
         // 后端保存后随即清掉这张不再被引用的新图，所以排进同一条链
@@ -5214,7 +5254,8 @@ export class LauncherStore {
         store.set({ launchPrompt: null });
         if (!accept) return;
         // 确认框开着的工夫别的局可能开始加载、实例可能开始重装：整条拦截链再走一遍，只跳过已经答过的同号这一步
-        await store.requestLaunch(prompt.instanceId, prompt.quickPlay, true);
+        if (prompt.skipPreLaunch) await store.launchSkippingPreLaunch(prompt.instanceId, prompt.quickPlay, true);
+        else await store.requestLaunch(prompt.instanceId, prompt.quickPlay, true);
       },
       async skipPackCheck(id) {
         await store.skipPackCheck(id);

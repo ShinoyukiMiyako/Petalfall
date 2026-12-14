@@ -16,11 +16,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use petalfall_base::error_with_causes;
 use petalfall_instance::{
     BrokenReason, BrokenVersion, DiscoveredVersion, Disposer, FileFault, IncompleteMarker,
-    InstanceContent, MarkerStore, NameViolation, PETALFALL_META_DIR, PinsViolation, VersionProbe,
-    VersionScan, VersionSettings, VersionSettingsStore, WorldEntry, check_instance_name,
-    count_mod_files, count_resource_packs, count_worlds, dir_footprint, discover_versions,
-    has_existing_mods_or_saves, is_backup_file_name, is_safe_instance_id, list_version_dirs,
-    list_worlds, probe_version, read_instance_content, resolve_isolation,
+    InstanceContent, LaunchHooks, LaunchHooksStore, MarkerStore, NameViolation, PETALFALL_META_DIR,
+    PinsViolation, VersionProbe, VersionScan, VersionSettings, VersionSettingsStore, WorldEntry,
+    check_instance_name, count_mod_files, count_resource_packs, count_worlds, dir_footprint,
+    discover_versions, has_existing_mods_or_saves, is_backup_file_name, is_safe_instance_id,
+    list_version_dirs, list_worlds, probe_version, read_instance_content, resolve_isolation,
 };
 use petalfall_launch::{QuickPlaySupport, path_char_outside_code_page, quick_play_support};
 use petalfall_version::{LoaderInfo, VersionJson, identify_mc_version};
@@ -300,6 +300,26 @@ impl Petalfall {
             })?;
         let dir = self.existing_instance_dir(id).await?;
         crate::cover_image::save_settings_and_prune(&dir, &settings).await
+    }
+
+    /// 读取实例的启动前后命令与环境变量；没设过时为默认值。
+    pub async fn launch_hooks(&self, id: &str) -> Result<LaunchHooks> {
+        let dir = self.existing_instance_dir(id).await?;
+        Ok(LaunchHooksStore::for_version_dir(&dir).load().await?)
+    }
+
+    /// 整份写入实例的启动前后命令与环境变量；任一项不合法报 [`InstanceError::InvalidSettings`]，不改动文件。
+    /// 与实例设置一样先以「使用」方式核对游戏目录的数据格式记号。
+    pub async fn set_launch_hooks(&self, id: &str, hooks: &LaunchHooks) -> Result<()> {
+        self.guard_game_dir(GuardMode::Use).await?;
+        hooks
+            .validate()
+            .map_err(|violation| InstanceError::InvalidSettings {
+                field: violation.field,
+                reason: violation.reason,
+            })?;
+        let dir = self.existing_instance_dir(id).await?;
+        Ok(LaunchHooksStore::for_version_dir(&dir).save(hooks).await?)
     }
 
     /// 版本 JSON 可用的实例；目录不在报未安装，JSON 缺失或损坏报 [`InstanceError::Broken`]。

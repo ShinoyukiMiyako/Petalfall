@@ -136,6 +136,7 @@ export const FIX_LABEL = {
   openGameDir: "Open game directory",
   repair: "Repair instance",
   openLogs: "Full log",
+  skipPreLaunchOnce: "Skip this time",
 } satisfies Copy<typeof zh.FIX_LABEL>;
 
 export const FAILURE_TOAST_LABEL = {
@@ -191,6 +192,11 @@ export const LAUNCH_FAILURE = {
     body: (char: string, path: string) => `“${char}” isn't in this computer's system encoding, so Java can't read ${path}. Rename the instance or use a different game directory to avoid this character.`,
   },
   spawn_failed: { title: "Couldn't start the game process", body: (message: string) => `${message}.` },
+  pre_launch_failed: {
+    title: "Pre-launch command failed",
+    body: (exitCode: number) => `The pre-launch command exited with code ${exitCode}. The launch was stopped.`,
+    notRun: "The pre-launch command couldn't run. The launch was stopped.",
+  },
 } satisfies Copy<typeof zh.LAUNCH_FAILURE>;
 
 // ---------------------------------------------------------------- 启动提醒

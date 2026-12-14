@@ -8,7 +8,7 @@ import type { CrashReportDto, LaunchLogDto } from "../../ipc/diagnostics";
 import { IpcError } from "../../ipc/errors";
 import type { HistoryEvent } from "../../ipc/history";
 import type { WorldDataPacksDto } from "../../ipc/data-packs";
-import { loadNameCharset, type InstallResultDto, type InstanceContentDto, type InstanceDto, type InstanceSettingsDto, type RepairResultDto, type TemplateInfoDto, type WorldBackupDto, type WorldBackupListDto } from "../../ipc/instances";
+import { loadNameCharset, type InstallResultDto, type InstanceContentDto, type InstanceDto, type InstanceSettingsDto, type LaunchHooksDto, type RepairResultDto, type TemplateInfoDto, type WorldBackupDto, type WorldBackupListDto } from "../../ipc/instances";
 import type { JavaInstallationDto } from "../../ipc/java";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
 import type { InstalledMod, UpdateCandidate } from "../../ipc/mods";
@@ -3776,6 +3776,42 @@ describe("实例详情：设置", () => {
     expect(button("保存参数").disabled).toBe(false);
   });
 
+  it("启动前后命令与环境变量：两张卡各自保存、只提交自己那几项，另一张没保存的草稿不被冲掉；变量有问题时指出第几行，保存不可用", async () => {
+    let hooks: LaunchHooksDto = { pre_launch: null, wait_pre_launch: true, post_exit: null, env: [] };
+    ipc.overrides.set("get_launch_hooks", () => hooks);
+    ipc.overrides.set("set_launch_hooks", (args) => {
+      hooks = args.hooks as LaunchHooksDto;
+      return hooks;
+    });
+    await open("settings");
+    expect(text()).toContain("请勿粘贴他人提供、自己不理解的命令");
+    expect(text()).toContain("未能重新连接的游戏退出时不执行");
+    const env = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="环境变量"]');
+    if (env === null) throw new Error("没有环境变量框");
+    typeInto(env, "A=1\npath=C:/x");
+    expect(text()).toContain(`第 2 行的 path 由${APP_NAME}管理，不能在此设置`);
+    expect(button("保存变量").disabled).toBe(true);
+    typeInto(env, "A = 1");
+    expect(button("保存变量").disabled).toBe(false);
+
+    const label = [...document.querySelectorAll("label")].find((l) => l.textContent === "启动前命令");
+    if (label === undefined) throw new Error("没有启动前命令框");
+    const pre = document.getElementById(label.htmlFor);
+    if (!(pre instanceof HTMLInputElement)) throw new Error("启动前命令的标签没有指向输入框");
+    typeInto(pre, "  update-pack.bat ");
+    click(button("保存命令"));
+    await flush();
+    expect(callsOf(ipc, "set_launch_hooks")).toEqual([{ id: ID, hooks: { pre_launch: "update-pack.bat", wait_pre_launch: true, post_exit: null, env: [] } }]);
+    expect(env.value).toBe("A = 1");
+
+    click(button("保存变量"));
+    await flush();
+    expect(callsOf(ipc, "set_launch_hooks")[1]).toEqual({ id: ID, hooks: { pre_launch: "update-pack.bat", wait_pre_launch: true, post_exit: null, env: [{ name: "A", value: "1" }] } });
+    expect(toastTitles()).toEqual(expect.arrayContaining(["命令已保存", "环境变量已保存"]));
+    expect(button("保存命令").disabled).toBe(true);
+    expect(button("保存变量").disabled).toBe(true);
+  });
+
   it("Java 下拉：手动添加的写明来源；不完整的禁用、提示写「不完整」，自动选择也跳过它", async () => {
     ipc.overrides.set("detect_java", () => [
       java("C:/Java/jdk-21/bin/java.exe", 21, { missing_files: ["release", "lib/modules"] }),
@@ -3853,21 +3889,21 @@ describe("实例详情：设置", () => {
     expect(area?.value).toBe("-XX:+UseZGC -XX:+ZGenerational");
   });
 
-  it("整页一个加载门：等待期五张卡照常画骨架占位、只是看不见；本机内存读得慢时 300 ms 后一起显出骨架，读到后一起换成内容", async () => {
+  it("整页一个加载门：等待期七张卡照常画骨架占位、只是看不见；本机内存读得慢时 300 ms 后一起显出骨架，读到后一起换成内容", async () => {
     const advice = deferred<MemoryAdviceDto>();
     ipc.overrides.set("memory_advice", () => advice.promise);
     await open("settings");
     // 加载中的卡体：外层 aria-busy，骨架层是它的直接子项；等待期骨架层带 data-pending（占着尺寸、不可见）
     const layers = () => [...document.querySelectorAll<HTMLElement>('[aria-busy="true"] > [aria-hidden="true"]')];
     const hidden = () => layers().filter((layer) => layer.hasAttribute("data-pending")).length;
-    expect(layers()).toHaveLength(5);
-    expect(hidden()).toBe(5);
+    expect(layers()).toHaveLength(7);
+    expect(hidden()).toBe(7);
     expect(layers().every((layer) => layer.querySelector('[class*="_skeleton_"]') !== null)).toBe(true);
     expect(document.querySelector('textarea[aria-label="JVM 参数"]')).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(300);
     });
-    expect(layers()).toHaveLength(5);
+    expect(layers()).toHaveLength(7);
     expect(hidden()).toBe(0);
     await act(async () => {
       advice.resolve(memoryAdviceDto({ version_id: ID }));

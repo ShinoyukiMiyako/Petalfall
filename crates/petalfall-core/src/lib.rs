@@ -330,13 +330,13 @@ pub use instances::{
 };
 pub use loaders::{LoaderEndpoints, LoaderVersionInfo, ManifestOverview, VersionRequirements};
 pub use petalfall_instance::{
-    BackupArgumentProblem, CoverBackground, CoverImageSlot, DataPackEntry, Disposer, FoundWorld,
-    GameMode, IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent,
-    InstancePacks, IsolationOverride, JavaSelection, LevelInfo, LevelSummary, ListedResourcePack,
-    ListedShaderPack, MarkerError, MarkerStore, NameViolation, PackEntry, PackInfo, PackKind,
-    PackMeta, PinsViolation, RecycleBin, Resolution, ResolvedIsolation, ResourcePackEntry,
-    SettingsViolation, ShaderPackEntry, VersionSettings, WorldDataPacks, WorldEntry, WorldProblem,
-    cover_image_dir, is_safe_instance_id,
+    BackupArgumentProblem, CoverBackground, CoverImageSlot, DataPackEntry, Disposer, EnvVar,
+    FoundWorld, GameMode, IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec,
+    InstanceContent, InstancePacks, IsolationOverride, JavaSelection, LaunchHooks, LevelInfo,
+    LevelSummary, ListedResourcePack, ListedShaderPack, MarkerError, MarkerStore, NameViolation,
+    PackEntry, PackInfo, PackKind, PackMeta, PinsViolation, RecycleBin, Resolution,
+    ResolvedIsolation, ResourcePackEntry, SettingsViolation, ShaderPackEntry, VersionSettings,
+    WorldDataPacks, WorldEntry, WorldProblem, cover_image_dir, is_safe_instance_id,
 };
 
 pub use petalfall_instance::{ScreenshotFile, is_screenshot_file_name};

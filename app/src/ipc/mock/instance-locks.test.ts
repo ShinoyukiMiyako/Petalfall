@@ -68,7 +68,7 @@ async function busy(promise: Promise<unknown>): Promise<[string, unknown]> {
   return [error.message, error.detail];
 }
 
-const offline = (versionId: string, taskId: string) => ({ taskId, versionId, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null });
+const offline = (versionId: string, taskId: string) => ({ taskId, versionId, accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null });
 
 async function baseBusyOf(id: string): Promise<unknown> {
   const found = (await listInstances()).find((i) => i.id === id);

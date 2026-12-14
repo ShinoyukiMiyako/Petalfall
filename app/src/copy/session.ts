@@ -54,6 +54,7 @@ export type FailureFixKind =
   | "reinstall_loader"
   | "open_logs"
   | "launch_offline_once"
+  | "skip_pre_launch_once"
   | "open_client_id_settings"
   | "rename_instance"
   | "change_game_dir";
@@ -112,6 +113,8 @@ const PICK_JAVA: FailureFix = { kind: "pick_java", label: FIX_LABEL.pickJava };
 /** 只给验证暂时不可用的两个失败码：同一账户立即重新启动，不刷新登录，只保证单人游戏。 */
 const OFFLINE_ONCE: FailureFix = { kind: "launch_offline_once", label: FIX_LABEL.offlineOnce };
 const OPEN_LOGS: FailureFix = { kind: "open_logs", label: FIX_LABEL.openLogs };
+/** 只给启动前命令失败：同一个实例立即重新启动，这一次不执行启动前命令。 */
+const SKIP_PRE_LAUNCH_ONCE: FailureFix = { kind: "skip_pre_launch_once", label: FIX_LABEL.skipPreLaunchOnce };
 const RENAME_INSTANCE: FailureFix = { kind: "rename_instance", label: LAUNCH_WARNING_ACTION_LABEL.rename_instance };
 const CHANGE_GAME_DIR: FailureFix = { kind: "change_game_dir", label: LAUNCH_WARNING_ACTION_LABEL.change_game_dir };
 
@@ -244,6 +247,12 @@ export function failureCopy(code: FailureCode, params: FailureParams, ctx: Failu
         fix: OPEN_LOGS,
         secondary: ctx.javaPinned ? { kind: "auto_java", label: FIX_LABEL.autoJavaNamed } : null,
       };
+    }
+    // 拉不起来时后端给的 exit_code 是 null，失败卡只收字符串与数字参数，于是没有这一项
+    case "pre_launch_failed": {
+      const text = LAUNCH_FAILURE.pre_launch_failed;
+      const exitCode = params.exit_code;
+      return { title: text.title, body: typeof exitCode === "number" ? text.body(exitCode) : text.notRun, fix: SKIP_PRE_LAUNCH_ONCE, secondary: OPEN_LOGS };
     }
   }
 }

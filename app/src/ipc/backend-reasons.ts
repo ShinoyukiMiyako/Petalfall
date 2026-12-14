@@ -14,6 +14,8 @@ export interface JsonProblemDto {
 /** 其他启动器的一项设置读到了却不迁移的原因。 */
 export type IgnoredReasonDto =
   | { kind: "no_counterpart" }
+  /** 启动前后命令与环境变量：只由玩家本人在实例设置里填写，不从其他启动器带进来。 */
+  | { kind: "enter_manually" }
   | { kind: "max_memory_only" }
   | { kind: "maximized_window" }
   | { kind: "custom_running_dir" }

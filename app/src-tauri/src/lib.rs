@@ -346,6 +346,8 @@ pub fn run() {
             commands::instances::list_instances,
             commands::instances::get_instance_settings,
             commands::instances::set_instance_settings,
+            commands::instances::get_launch_hooks,
+            commands::instances::set_launch_hooks,
             commands::instances::import_cover_image,
             commands::instances::list_instance_content,
             commands::packs::list_packs,

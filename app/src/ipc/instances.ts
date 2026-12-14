@@ -531,6 +531,35 @@ export const getInstanceSettings = (id: string): Promise<InstanceSettingsDto> =>
 export const setInstanceSettings = (id: string, settings: InstanceSettingsDto): Promise<InstanceSettingsDto> =>
   invoke<InstanceSettingsDto>("set_instance_settings", { id, settings });
 
+/** 落樱要自己设、或不让玩家设的环境变量，与后端 RESERVED_ENV_NAMES 一致；Windows 的变量名不分大小写，比较时也不分。 */
+export const RESERVED_ENV_NAMES = ["PATH", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS"] as const;
+
+/** 传给游戏进程的一个环境变量。 */
+export interface EnvVarDto {
+  name: string;
+  value: string;
+}
+
+/** 实例的启动前后命令与环境变量，与实例设置分开存：只由玩家在实例设置里填，复制实例与导出整合包都不带。 */
+export interface LaunchHooksDto {
+  /** 启动前执行的命令；null 为不执行。 */
+  pre_launch: string | null;
+  /** 等启动前命令执行完再启动；它以非 0 退出时中止这次启动（pre_launch_failed）。 */
+  wait_pre_launch: boolean;
+  /** 游戏退出后执行的命令；null 为不执行。 */
+  post_exit: string | null;
+  env: EnvVarDto[];
+}
+
+/** 没设过时为默认值：两条命令为 null、等启动前命令执行完、没有变量。 */
+export const getLaunchHooks = (id: string): Promise<LaunchHooksDto> => invoke<LaunchHooksDto>("get_launch_hooks", { id });
+
+/**
+ * 整份写入，返回写下的内容。取值不合法时整次不生效，报 invalid_argument（detail.field 为 pre_launch、post_exit 或 env），
+ * 校验规则见 domain/launch-hooks；实例忙碌报 instance_busy。
+ */
+export const setLaunchHooks = (id: string, hooks: LaunchHooksDto): Promise<LaunchHooksDto> => invoke<LaunchHooksDto>("set_launch_hooks", { id, hooks });
+
 /**
  * 把本机一张图片用作卡面背景或封面方块：后端解码、重新编码进实例目录，把文件名写进实例设置（背景位同时把
  * background 设为 image），返回写下的设置；被换下的旧图随之删除。只认 PNG、JPEG、WebP，原文件不超过 20 MiB、

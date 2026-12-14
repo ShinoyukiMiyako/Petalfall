@@ -16,6 +16,7 @@
 //! - [`naming`]：实例名称规则与实例 id 的路径安全检查。
 //! - [`screenshots`]：截图的列表。
 //! - [`settings`]：实例设置（介绍 / 封面 / 隔离覆盖 / 内存 / Java / JVM 参数 / 窗口）持久化。
+//! - [`launch_hooks`]：启动前、退出后命令与传给游戏的环境变量，与实例设置分开存。
 //! - [`marker`]：安装与修复的未完成标记。
 //! - [`isolation`]：版本隔离档位、版本级覆盖、已有 mods/saves 强制隔离与工作目录产出。
 //! - [`content`]：存档、资源包、光影包、Mod 文件计数与目录体积。
@@ -37,6 +38,7 @@ pub mod discovery;
 pub mod error;
 pub mod folder;
 pub mod isolation;
+pub mod launch_hooks;
 pub mod level;
 pub mod marker;
 pub mod naming;
@@ -73,6 +75,11 @@ pub use naming::{
 pub use settings::{
     COVER_IMAGE_DIR, CoverBackground, CoverImageSlot, JavaSelection, Resolution, SettingsViolation,
     VersionSettings, VersionSettingsStore, cover_image_dir,
+};
+
+pub use launch_hooks::{
+    EnvVar, LAUNCH_HOOKS_FILE, LaunchHooks, LaunchHooksStore, RESERVED_ENV_NAMES,
+    is_reserved_env_name, is_valid_env_name,
 };
 
 pub use marker::{

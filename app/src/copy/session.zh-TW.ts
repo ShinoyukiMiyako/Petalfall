@@ -130,6 +130,7 @@ export const FIX_LABEL = {
   openGameDir: "開啟遊戲目錄",
   repair: "修復實例",
   openLogs: "完整記錄檔",
+  skipPreLaunchOnce: "本次略過",
 } satisfies Copy<typeof zh.FIX_LABEL>;
 
 export const FAILURE_TOAST_LABEL = {
@@ -182,6 +183,11 @@ export const LAUNCH_FAILURE = {
     body: (char: string, path: string) => `此電腦的系統編碼不含「${char}」，Java 無法讀取 ${path}。請變更實例名稱或更換遊戲目錄，避開該字元。`,
   },
   spawn_failed: { title: "遊戲處理程序無法啟動", body: (message: string) => `${message}。` },
+  pre_launch_failed: {
+    title: "啟動前命令執行失敗",
+    body: (exitCode: number) => `啟動前命令以結束代碼 ${exitCode} 結束，已停止啟動。`,
+    notRun: "無法執行啟動前命令，已停止啟動。",
+  },
 } satisfies Copy<typeof zh.LAUNCH_FAILURE>;
 
 // ---------------------------------------------------------------- 启动提醒

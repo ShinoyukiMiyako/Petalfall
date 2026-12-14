@@ -86,6 +86,7 @@ const PARAMS: Readonly<Record<FailureCode, Record<string, string | number>>> = {
   path_unsupported: { char: "한", path: "D:/Games/versions/한글/한글.jar" },
   spawn_failed: { message: "CreateProcess error=2" },
   natives_in_use: { instance: "生存", dir: "D:/mc/versions/1.21/1.21-natives" },
+  pre_launch_failed: { exit_code: 1 },
 };
 
 const ctx = (accountName: string): FailureContext => ({ accountName, accountKind: "microsoft", javaPinned: false });

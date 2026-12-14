@@ -52,6 +52,8 @@ export type LaunchArgs = {
    * 判据是后端自己记下的那次失败码，不信前端；放行一次即消耗那条记录。普通启动传 false。
    */
   offlineFallback: boolean;
+  /** 这一次不执行实例的启动前命令：它失败（pre_launch_failed）后玩家选「这次跳过」时为 true，其余传 false。 */
+  skipPreLaunch: boolean;
   /** 普通启动显式传 null：入口不能因为漏传而悄悄变成普通启动。 */
   quickPlay: QuickPlayArg | null;
 } & LaunchAccountArgs;
@@ -233,6 +235,7 @@ export const launchGame = (args: LaunchArgs): Promise<LaunchedDto> =>
     versionId: args.versionId,
     accountUuid: args.accountUuid,
     offlineFallback: args.offlineFallback,
+    skipPreLaunch: args.skipPreLaunch,
     offlineName: args.offlineName,
     quickPlay: args.quickPlay,
   });

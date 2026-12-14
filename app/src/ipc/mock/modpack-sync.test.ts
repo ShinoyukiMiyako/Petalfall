@@ -96,7 +96,7 @@ async function snapshot() {
   };
 }
 
-const offline = (taskId: string) => ({ taskId, versionId: FO, accountUuid: null, offlineName: "Steve", offlineFallback: false, quickPlay: null });
+const offline = (taskId: string) => ({ taskId, versionId: FO, accountUuid: null, offlineName: "Steve", offlineFallback: false, skipPreLaunch: false, quickPlay: null });
 
 describe("导入建账与检查", () => {
   it("导入的 Modrinth 整合包带着整合包记录：跟随级别为提示，41 个 Mod 都标为来自整合包，没有备份", async () => {

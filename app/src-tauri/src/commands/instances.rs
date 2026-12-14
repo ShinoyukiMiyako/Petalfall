@@ -20,15 +20,15 @@ use petalfall_core::instance_install::{
 };
 use petalfall_core::{
     is_safe_instance_id, BackupKind, BrokenReason, CoreError, CoverBackground, CoverImageSlot,
-    DeletionPreview, Disposer, EventSink, FailureReason, FileFault, GameSessions, IncompleteKind,
-    IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent, InstanceError,
-    InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion, IsolationOverride,
-    JavaSelection, LevelInfo, LevelSummary, LoaderChoice, LoaderKind, ManifestOverview,
-    MarkerError, MarkerSettlement, MoveFollowUp, MoveFollowUpReason, MoveOutcome, MovePreview,
-    MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable,
-    RecoverableWorlds, RecycleBin, RepairOutcome, Resolution, TemplateInfo, TemplateOutcome,
-    TemplateSkip, TextureService, VersionSettings, WorldBackup, WorldBackupList, WorldEntry,
-    WorldScope,
+    DeletionPreview, Disposer, EnvVar, EventSink, FailureReason, FileFault, GameSessions,
+    IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent,
+    InstanceError, InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion,
+    IsolationOverride, JavaSelection, LaunchHooks, LevelInfo, LevelSummary, LoaderChoice,
+    LoaderKind, ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp, MoveFollowUpReason,
+    MoveOutcome, MovePreview, MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform,
+    PlaySummary, Readable, RecoverableWorlds, RecycleBin, RepairOutcome, Resolution, TemplateInfo,
+    TemplateOutcome, TemplateSkip, TextureService, VersionSettings, WorldBackup, WorldBackupList,
+    WorldEntry, WorldScope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -1061,6 +1061,73 @@ impl From<InstanceSettingsDto> for VersionSettings {
     }
 }
 
+/// 实例的启动前后命令与环境变量。读写同一形状；写入时不认识的字段直接报错。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchHooksDto {
+    /// 启动前执行的命令；null 为不执行。
+    pub pre_launch: Option<String>,
+    /// 等启动前命令执行完再启动；它以非 0 退出时中止这次启动。
+    pub wait_pre_launch: bool,
+    /// 游戏退出后执行的命令；null 为不执行。
+    pub post_exit: Option<String>,
+    /// 传给游戏进程的环境变量，按填写的顺序。
+    pub env: Vec<EnvVarDto>,
+}
+
+/// 一个环境变量。
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnvVarDto {
+    pub name: String,
+    pub value: String,
+}
+
+/// 值常是令牌，调试输出只写名字。
+impl std::fmt::Debug for EnvVarDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnvVarDto")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl From<LaunchHooks> for LaunchHooksDto {
+    fn from(hooks: LaunchHooks) -> Self {
+        Self {
+            pre_launch: hooks.pre_launch,
+            wait_pre_launch: hooks.wait_pre_launch,
+            post_exit: hooks.post_exit,
+            env: hooks
+                .env
+                .into_iter()
+                .map(|var| EnvVarDto {
+                    name: var.name,
+                    value: var.value,
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<LaunchHooksDto> for LaunchHooks {
+    fn from(dto: LaunchHooksDto) -> Self {
+        Self {
+            pre_launch: dto.pre_launch,
+            wait_pre_launch: dto.wait_pre_launch,
+            post_exit: dto.post_exit,
+            env: dto
+                .env
+                .into_iter()
+                .map(|var| EnvVar {
+                    name: var.name,
+                    value: var.value,
+                })
+                .collect(),
+        }
+    }
+}
+
 /// 一个存档。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WorldDto {
@@ -1863,6 +1930,45 @@ pub(crate) async fn set_instance_settings_with(
         .await
         .map_err(instance_error)?;
     Ok(settings.into())
+}
+
+/// 读取实例的启动前后命令与环境变量；没设过时为默认值（两条命令为 null、等启动前命令执行完、没有变量）。
+#[tauri::command]
+pub async fn get_launch_hooks(
+    id: String,
+    facade: State<'_, Facade>,
+) -> Result<LaunchHooksDto, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall
+        .launch_hooks(&id)
+        .await
+        .map_err(instance_error)?
+        .into())
+}
+
+/// 整份写入实例的启动前后命令与环境变量并返回写下的内容。字段缺失或多出报 `invalid_argument`（detail.field
+/// 为 hooks）；取值不合法报 `invalid_argument`，detail.field 为 pre_launch、post_exit 或 env，detail.reason 是原文；
+/// 文件不变。占用与写实例设置相同。游戏运行中可以写，退出后命令按游戏退出那一刻的文件执行。
+#[tauri::command]
+pub async fn set_launch_hooks(
+    id: String,
+    hooks: Value,
+    facade: State<'_, Facade>,
+    locks: State<'_, InstanceLocks>,
+) -> Result<LaunchHooksDto, CommandError> {
+    let dto: LaunchHooksDto = serde_json::from_value(hooks).map_err(|err| {
+        invalid_field("hooks", "malformed", format!("启动前后命令格式无效：{err}"))
+    })?;
+    let petalfall = facade.snapshot().await;
+    let _guard = locks
+        .in_dir(petalfall.game_dir())
+        .acquire(&id, InstanceActivity::Modifying)?;
+    let hooks = LaunchHooks::from(dto);
+    petalfall
+        .set_launch_hooks(&id, &hooks)
+        .await
+        .map_err(instance_error)?;
+    Ok(hooks.into())
 }
 
 /// 把本机一张图片导入成卡面背景（slot 为 background，同时把 background 设为 image）或封面方块（block），

@@ -4,7 +4,7 @@ import { useRef } from "react";
 import { instanceSettingsFromDto, type InstanceSettings } from "../../domain/adapt";
 import { lastCrash, lastLaunchLog, launchLog, listLaunchLogs, type CrashReportDto, type LaunchLogDto, type LaunchSessionDto } from "../../ipc/diagnostics";
 import { listHistory, rollbackChecks, type HistoryEvent, type RollbackCheck } from "../../ipc/history";
-import { getInstanceSettings, listInstanceContent, previewInstanceMove, type InstanceContentDto, type IsolationOverride, type MovePreviewDto } from "../../ipc/instances";
+import { getInstanceSettings, getLaunchHooks, listInstanceContent, previewInstanceMove, type InstanceContentDto, type IsolationOverride, type LaunchHooksDto, type MovePreviewDto } from "../../ipc/instances";
 import { previewModpackExport, type ModpackExportPreviewDto } from "../../ipc/modpack";
 import { checkPackUpdates, listPacks, type InstancePacksDto, type PackOriginDto } from "../../ipc/packs";
 import { checkUpdates, listMods, modDependencyReport, modUpdateChangelog, type InstalledMod, type ModChangelog, type ModDependencyReport, type UpdateCandidate } from "../../ipc/mods";
@@ -14,7 +14,7 @@ import { wordedMovePreview, wordedRollbackCheck } from "../worded-reasons";
 
 export type { CrashClueDto, CrashReportDto, CrashSuspectDto, LaunchLogDto, LaunchSessionDto } from "../../ipc/diagnostics";
 export type { HistoryEvent, RollbackCheck } from "../../ipc/history";
-export type { InstanceContentDto, MoveBlockerDto, MovePreviewDto, PackDto, ResourcePackDto, ShaderPackDto, WorldDto } from "../../ipc/instances";
+export type { EnvVarDto, InstanceContentDto, LaunchHooksDto, MoveBlockerDto, MovePreviewDto, PackDto, ResourcePackDto, ShaderPackDto, WorldDto } from "../../ipc/instances";
 export type { IsolationMoveDto } from "../../ipc/worlds";
 export type { DependencyIssue, DependencyRepairPlan, InstalledMod, ModChangelog, ModDependencyNode, ModDependencyReport, ModMetadata, ModSource, RepairTarget, UnresolvedRequirement, UpdateCandidate, UpdateHold } from "../../ipc/mods";
 /** 补装计划只在点「安装缺少的前置」时联网算一次，结果直接交给确认框，不进资源缓存。 */
@@ -74,6 +74,11 @@ export function useIsolationMove(id: string | null, isolation: IsolationOverride
 /** settings:<id> —— updateInstanceSettings 后失效。 */
 export function useInstanceSettings(id: string | null): ResourceResult<InstanceSettings> {
   return useResource(key("settings", id), async () => instanceSettingsFromDto(await getInstanceSettings(need(id))));
+}
+
+/** settings:<id>:hooks —— 启动前后命令与环境变量；updateLaunchHooks 后失效，也随 settings:<id> 一起失效。 */
+export function useLaunchHooks(id: string | null): ResourceResult<LaunchHooksDto> {
+  return useResource(key("settings", id, "hooks"), () => getLaunchHooks(need(id)));
 }
 
 /** history:<id> —— 事件按时间正序。 */

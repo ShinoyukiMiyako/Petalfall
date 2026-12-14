@@ -25,8 +25,9 @@ sysinfo = { version = "0.39.6", default-features = false, features = ["system"] 
 
 # java.exe 按系统代码页读命令行，启动前要判断路径与世界文件夹名过不过得去。
 # 接回落樱关闭前启动的游戏要按 pid 打开非子进程：核对创建时刻与映像路径、等它退出、取退出码、结束它。
+# 启动前后命令的进程树放进作业对象，取消时整棵结束（建作业对象的函数挂在 Win32_Security 下）。
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Foundation", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Globalization", "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 # 进程 spawn 与隔离解析的异步测试需要真正的运行时；tempfile 提供隔离的临时游戏目录。
