@@ -37,11 +37,12 @@ import {
 } from "./instances";
 import { resetMocks } from "./mock";
 import { clearMockEventListeners } from "./mock/events";
-import { acquireMockInstance, addMockInstance, loseMockCoverImage, loseMockLoaderLibrary, MOCK_INSTALL_STEPS, MOCK_STEP_MS, recordMockPack } from "./mock/handlers/instances";
+import { acquireMockInstance, addMockInstance, loseMockCoverImage, loseMockLoaderLibrary, MOCK_INSTALL_STEPS, MOCK_STEP_MS, recordMockPack, setMockUnreadableBackupIndexes } from "./mock/handlers/instances";
 import { endMockGame, reset as resetLaunchMock, setMockPlayRecordsUnreadable } from "./mock/handlers/launch";
 import { launchGame, playStats } from "./launch";
 import { exportModpack } from "./modpack";
 import { cancelTask, onCoreEvent, type CoreEvent } from "./tasks";
+import { previewIsolationSwitch } from "./worlds";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -323,6 +324,19 @@ describe("mock：列表、内容与元数据", () => {
     expect(await versionRequirements("1.20.1")).toEqual({ java_major: 17, download_bytes: 655 * 1_048_576 });
     expect(await versionRequirements("1.5.2")).toEqual({ java_major: 8, download_bytes: null });
     expect((await rejection(versionRequirements("9.9.9"))).code).toBe("install_failed");
+  });
+
+  it("种子里的原版 1.21 四种加载器都有可装的版本，新的在前", async () => {
+    expect(await listLoaderVersions("fabric", "1.21")).toEqual([
+      { version: "0.16.10", stable: true },
+      { version: "0.15.11", stable: true },
+    ]);
+    expect(await listLoaderVersions("neoforge", "1.21")).toEqual([
+      { version: "21.0.167", stable: true },
+      { version: "21.0.10-beta", stable: false },
+    ]);
+    expect(await listLoaderVersions("forge", "1.21")).toEqual([{ version: "51.0.33", stable: true }]);
+    expect(await listLoaderVersions("quilt", "1.21")).toEqual([{ version: "0.27.1", stable: true }]);
   });
 
   it("打开文件夹的参数校验与后端一致", async () => {
@@ -713,6 +727,30 @@ describe("mock：实例设置", () => {
     expect((await rejection(setInstanceSettings("ghost", next))).code).toBe("version_not_installed");
   });
 
+  it("跟随全局的实例按配置里的全局档位判定隔离，单独安装的 OptiFine 也算加载器；改了档位，列表与切换隔离的预览都跟着变", async () => {
+    vi.useFakeTimers();
+    const done = installVersion("t-optifine", mockGameDir(), "1.20.1", null, null, "光影", false, "HD_U_I6");
+    await vi.advanceTimersByTimeAsync(INSTALL_SPAN_MS);
+    await done;
+    const isolated = async () => Object.fromEntries((await listInstances()).filter((i) => ["1.21.1", "樱花生存", "光影", "RLCraft"].includes(i.id)).map((i) => [i.id, i.isolated]));
+    // 默认档位隔离装了加载器的与非正式版；RLCraft 自己设了开启，不跟档位走
+    expect(await isolated()).toEqual({ "1.21.1": false, 樱花生存: true, 光影: true, RLCraft: true });
+
+    await updateConfig({ isolationPolicy: "non_release_only" });
+    expect(await isolated()).toEqual({ "1.21.1": false, 樱花生存: false, 光影: false, RLCraft: true });
+    // 跟随全局已经不隔离：改成关闭不挪存档，改成开启才把存档从共用的 saves 挪进实例目录
+    const game = mockGameDir().replace(/[\\/]+$/, "");
+    expect(await previewIsolationSwitch("樱花生存", "disabled")).toBeNull();
+    expect(await previewIsolationSwitch("樱花生存", "enabled")).toMatchObject({ from_saves: `${game}\\saves`, to_saves: `${game}\\versions\\樱花生存\\saves` });
+
+    await updateConfig({ isolationPolicy: "all" });
+    expect(await isolated()).toEqual({ "1.21.1": true, 樱花生存: true, 光影: true, RLCraft: true });
+    expect(await previewIsolationSwitch("1.21.1", "enabled")).toBeNull();
+
+    await updateConfig({ isolationPolicy: "disabled" });
+    expect(await isolated()).toEqual({ "1.21.1": false, 樱花生存: false, 光影: false, RLCraft: true });
+  });
+
   it("卡面图片文件名与后端同一条规则：前缀、16 位小写十六进制、各位置认的扩展名；背景设为图片必须有图", async () => {
     const current = await getInstanceSettings("1.21.1");
     const ok: InstanceSettingsDto = { ...current, cover_image: "block-0123456789abcdef.png", background: "image", background_image: "background-fedcba9876543210.jpg" };
@@ -905,6 +943,8 @@ describe("mock：存档备份", () => {
   const MB = 1_048_576;
   const ID = "樱花生存";
   const WORLD = "New World";
+  /** 种子里那份写坏了的备份清单所在的目录。 */
+  const SEEDED_UNREADABLE = "D:/Games/.minecraft/.petalfall/backups/instances/空岛整合包/空岛";
 
   async function backupDone(taskId: string): Promise<Awaited<ReturnType<typeof backupWorld>>> {
     const done = backupWorld(taskId, mockGameDir(), ID, WORLD);
@@ -1145,7 +1185,8 @@ describe("mock：存档备份", () => {
   it("找回：删除实例后它的存档备份列给别的实例，恢复成新存档，撞上同名存档另起名字，备份留在原处", async () => {
     vi.useFakeTimers();
     const TARGET = "RLCraft";
-    expect(await listRecoverableWorlds(ID)).toEqual({ worlds: [], unreadable: [] });
+    // 种子里已删除的「空岛整合包」那份清单写坏了，哪个实例找回都报它
+    expect(await listRecoverableWorlds(ID)).toEqual({ worlds: [], unreadable: [SEEDED_UNREADABLE] });
     const backups = (await listWorldBackups(ID, WORLD)).backups;
     await deleteInstance(ID);
 
@@ -1173,6 +1214,23 @@ describe("mock：存档备份", () => {
       [`${WORLD} (1)`, "樱花村"],
     ]);
     expect((await listRecoverableWorlds(TARGET)).worlds[0].backups).toEqual(backups);
+  });
+
+  it("找回：清单无法解析的存档不列出，备份目录记进 unreadable；登记的整份换掉种子，空表即一个都没有", async () => {
+    await deleteInstance(ID);
+    setMockUnreadableBackupIndexes([
+      { source: { scope: "instance", id: ID }, world: WORLD },
+      { source: { scope: "shared" }, world: "共用" },
+    ]);
+    expect(await listRecoverableWorlds("RLCraft")).toEqual({
+      worlds: [],
+      unreadable: [`D:/Games/.minecraft/.petalfall/backups/instances/${ID}/${WORLD}`, "D:/Games/.minecraft/.petalfall/backups/shared/共用"],
+    });
+
+    setMockUnreadableBackupIndexes([]);
+    const found = await listRecoverableWorlds("RLCraft");
+    expect(found.unreadable).toEqual([]);
+    expect(found.worlds.map((w) => [w.world, w.source])).toEqual([[WORLD, { scope: "instance", id: ID }]]);
   });
 
   it("找回：本实例里已经不在的存档排在别处的前面", async () => {

@@ -1,5 +1,6 @@
 import type { MoveFollowUpReasonDto, StampProblemDto } from "../../backend-reasons";
 import type { ClonePreviewWire, NotReadyReasonDto } from "../../clone-upgrade";
+import type { ConfigDto } from "../../config";
 import { IpcError } from "../../errors";
 import {
   checkInstanceName,
@@ -60,6 +61,7 @@ import {
   addExtraDirectory,
   ensureMockGameDir,
   followMockSelection,
+  handlers as configHandlers,
   isKnownMockGameDirectory,
   isMockPathWithin,
   mockDirectoryVersions,
@@ -550,6 +552,22 @@ function seedBackups(): BackupBook {
   };
 }
 
+/** 备份清单无法解析的一个存档：scope 同 BackupBook 的键，world 是存档文件夹名。 */
+interface UnreadableBackupIndex {
+  scope: string;
+  world: string;
+}
+
+/** 已删除的实例「空岛整合包」留下的备份清单写坏了：浏览器里打开「从备份恢复」就看得到清单无法解析的提示。 */
+function seedUnreadableIndexes(): UnreadableBackupIndex[] {
+  return [{ scope: "空岛整合包", world: "空岛" }];
+}
+
+/** 作用域 scope 下存档 world 的备份目录，与后端的备份目录同一布局。 */
+function scopeDir(scope: string, world: string): string {
+  return scope === SHARED_BACKUPS ? `${MOCK_BACKUPS_ROOT}/shared/${world}` : `${MOCK_BACKUPS_ROOT}/instances/${scope}/${world}`;
+}
+
 interface ManifestSeed {
   id: string;
   type: string;
@@ -573,17 +591,23 @@ const LOADER_VERSIONS: Partial<Record<`${LoaderChoice}:${string}`, LoaderVersion
     { version: "0.16.9", stable: true },
     { version: "0.16.8-beta", stable: false },
   ],
+  "fabric:1.21": [
+    { version: "0.16.10", stable: true },
+    { version: "0.15.11", stable: true },
+  ],
   "fabric:24w14a": [{ version: "0.16.10", stable: true }],
   "fabric:1.20.1": [{ version: "0.16.10", stable: true }],
   "quilt:1.21.1": [
     { version: "0.27.1", stable: true },
     { version: "0.27.2-beta.1", stable: false },
   ],
+  "quilt:1.21": [{ version: "0.27.1", stable: true }],
   "quilt:1.20.1": [{ version: "0.27.1", stable: true }],
   "forge:1.21.1": [
     { version: "52.0.20", stable: true },
     { version: "52.0.2", stable: true },
   ],
+  "forge:1.21": [{ version: "51.0.33", stable: true }],
   "forge:1.20.1": [
     { version: "47.3.0", stable: true },
     { version: "47.2.0", stable: true },
@@ -592,6 +616,10 @@ const LOADER_VERSIONS: Partial<Record<`${LoaderChoice}:${string}`, LoaderVersion
   "neoforge:1.21.1": [
     { version: "21.1.77", stable: true },
     { version: "21.1.9-beta", stable: false },
+  ],
+  "neoforge:1.21": [
+    { version: "21.0.167", stable: true },
+    { version: "21.0.10-beta", stable: false },
   ],
   "neoforge:1.20.1": [{ version: "47.1.106", stable: true }],
 };
@@ -635,6 +663,8 @@ interface MockTemplate {
 }
 let template: MockTemplate | null = null;
 let backups: BackupBook = seedBackups();
+/** 清单无法解析的备份目录。只由种子与 setMockUnreadableBackupIndexes 设定，不随快照存，刷新后回到种子。 */
+let unreadableIndexes: UnreadableBackupIndex[] = seedUnreadableIndexes();
 // 实例上的全部占用，键不分大小写，与后端 InstanceLocks 一致：同一实例可以同时有几件兼容的事。
 // usedBy 只在 inherited 时有：正以这个实例为基底的那个实例；readsOnly 为真时那个实例只读这里（移到其他游戏目录）。
 const holds = new Map<string, { token: number; id: string; activity: InstanceActivity; usedBy: string | null; readsOnly: boolean }[]>();
@@ -926,12 +956,29 @@ function ensureNoDependents(id: string): void {
   }
 }
 
-/** 隔离生效值：实例覆盖优先；跟随全局时按默认档位，装了加载器或不是正式版的隔离。 */
+/**
+ * 隔离生效值：实例覆盖优先；跟随全局时按模拟配置里的全局档位，与后端 policy_isolates 同一张表：装了任一加载器（OptiFine、
+ * LiteLoader 也算）为模组版本，不是正式版为非正式版。后端另有「版本目录的 mods 或 saves 里有内容就强制隔离」，mock 不模拟。
+ */
 function isolatedOf(instance: MockInstance): boolean {
   const { isolation } = instance.settings;
   if (isolation === "enabled") return true;
   if (isolation === "disabled") return false;
-  return instance.dto.loaders.some((l) => l.kind !== "optifine" && l.kind !== "liteloader") || !instance.dto.is_release;
+  const modded = instance.dto.loaders.length > 0;
+  const nonRelease = !instance.dto.is_release;
+  const policy = (configHandlers.get_config({}) as ConfigDto).isolation_policy;
+  switch (policy) {
+    case "disabled":
+      return false;
+    case "mod_loaders_only":
+      return modded;
+    case "non_release_only":
+      return nonRelease;
+    case "mod_loaders_and_non_release":
+      return modded || nonRelease;
+    case "all":
+      return true;
+  }
 }
 
 /** 与后端一致：没有继承别的版本、或隔离的实例，名字落在启动时交给 Java 的路径上；损坏的不算。 */
@@ -1941,9 +1988,7 @@ function pruneBackups(keep: { scope: string; world: string; file: string }): num
 
 function backupDir(instance: MockInstance, world: string): { scope: WorldBackupListDto["scope"]; dir: string } {
   // 与后端一样按隔离生效值分作用域：不隔离的实例共用 .minecraft/saves，备份也放在共用的那一层
-  return isolatedOf(instance)
-    ? { scope: "instance", dir: `${MOCK_BACKUPS_ROOT}/instances/${instance.dto.id}/${world}` }
-    : { scope: "shared", dir: `${MOCK_BACKUPS_ROOT}/shared/${world}` };
+  return isolatedOf(instance) ? { scope: "instance", dir: scopeDir(instance.dto.id, world) } : { scope: "shared", dir: scopeDir(SHARED_BACKUPS, world) };
 }
 
 /** 实例上占着 wanted 里哪一件事；都没有为 null。 */
@@ -2225,13 +2270,25 @@ function sourceArg(args: MockArgs): WorldSourceDto | null {
   throw invalid("source", "unknown", `无法识别的存档来源：${JSON.stringify(raw)}`);
 }
 
-/** 与后端 recoverable_worlds 一致：本实例那份存档里文件夹已不在的在前，别的实例（含已删除的）与共用存档的在后，两组各按最近一份备份从新到旧。 */
+/**
+ * 换掉清单无法解析的备份目录，每项是来源名下的一个存档；给空表即一个都没有。找回时这些存档不列出，备份目录记进 unreadable，
+ * 与后端一致；只影响找回的列表。
+ */
+export function setMockUnreadableBackupIndexes(entries: readonly { source: WorldSourceDto; world: string }[]): void {
+  unreadableIndexes = entries.map(({ source, world }) => ({ scope: source.scope === "shared" ? SHARED_BACKUPS : source.id, world }));
+}
+
+/**
+ * 与后端 recoverable_worlds 一致：本实例那份存档里文件夹已不在的在前，别的实例（含已删除的）与共用存档的在后，两组各按最近一份备份从新到旧。
+ * 清单无法解析的存档不列出，各实例看到的都是同一份 unreadable。
+ */
 function recoverableWorlds(id: string): RecoverableWorldsDto {
   const instance = requireInstance(id);
   const own = backupScope(id).toLowerCase();
   const worlds: RecoverableWorldDto[] = [];
   for (const [scope, book] of Object.entries(backups)) {
     for (const [world, list] of Object.entries(book)) {
+      if (unreadableIndexes.some((u) => u.scope === scope && u.world === world)) continue;
       const missing = scope.toLowerCase() === own;
       if (list.length === 0 || (missing && instance.content.worlds.some((w) => w.dir_name === world))) continue;
       const sorted = [...list].sort((a, b) => b.created_at - a.created_at);
@@ -2247,7 +2304,7 @@ function recoverableWorlds(id: string): RecoverableWorldsDto {
     }
   }
   worlds.sort((a, b) => Number(b.missing) - Number(a.missing) || b.backups[0].created_at - a.backups[0].created_at);
-  return { worlds, unreadable: [] };
+  return { worlds, unreadable: unreadableIndexes.map((u) => scopeDir(u.scope, u.world)) };
 }
 
 /**
@@ -2880,6 +2937,7 @@ export function reset(): void {
   pins = ["樱花生存", "1.21.1"];
   template = null;
   backups = seedBackups();
+  unreadableIndexes = seedUnreadableIndexes();
   holds.clear();
   pendingBackupsMoveFailure = null;
   pendingMoveConfigFailure = null;
