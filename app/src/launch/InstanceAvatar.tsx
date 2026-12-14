@@ -1,6 +1,6 @@
 // 实例头像：art/iso 的身份图形之上叠加启动状态。状态只取 launchView 的判定，不另造状态机。
 //
-// - 状态环（40 及以上）：启动前检查与启动中按强调色；安装中按任务进度、信息色；排队中只画虚线轨道。
+// - 状态环（40 及以上）：启动前检查与启动中按强调色；安装中按任务进度、信息色，下载暂停着时警示色；排队中只画虚线轨道。
 // - 角标（32 及以上）：运行中实心绿点（只在呼吸窗口内呼吸）；启动失败与崩溃为危险色「!」；损坏为警示色「!」。
 // - 24 只画身份图形。头像本身 aria-hidden：宿主控件的名称要写出实例名与状态文字。
 
@@ -38,9 +38,12 @@ export interface InstanceAvatarProps {
 export const RING_OUTSET = 4;
 export const RING_STROKE = 2.5;
 
+/** accent：启动前检查与启动中；info：安装中；warn：安装的下载暂停着。 */
+type RingTone = "accent" | "info" | "warn";
+
 export type AvatarIndicator =
   | { type: "none" }
-  | { type: "ring"; tone: "accent" | "info"; progress: number; track: string }
+  | { type: "ring"; tone: RingTone; progress: number; track: string }
   | { type: "queued" }
   | { type: "badge"; tone: "ok" | "danger" | "warn" };
 
@@ -57,7 +60,7 @@ export function avatarIndicator(view: LaunchView, size: InstanceAvatarSize): Ava
       if (!ringFits) return { type: "none" };
       const task = view.task;
       if (task === null || task.status === "queued") return { type: "queued" };
-      return { type: "ring", tone: "info", progress: task.progress, track: progressTrack(task) };
+      return { type: "ring", tone: task.status === "paused" ? "warn" : "info", progress: task.progress, track: progressTrack(task) };
     }
     case "running":
       return badgeFits ? { type: "badge", tone: "ok" } : { type: "none" };
@@ -133,8 +136,9 @@ export function AvatarIndicatorLayer({ indicator, size }: { indicator: AvatarInd
   return (
     // 退场的环读 custom 得知接下来是什么：进入运行时先补满再走
     <AnimatePresence custom={indicator}>
+      {/* 安装的下载暂停、继续只换色调：同一枚环留着，描边色过渡过去，不淡出再淡入 */}
       {indicator.type === "ring" && (
-        <ProgressRingOverlay key={`ring:${indicator.tone}`} size={size} tone={indicator.tone} progress={indicator.progress} track={indicator.track} appear={appear} />
+        <ProgressRingOverlay key={indicator.tone === "accent" ? "ring:launch" : "ring:install"} size={size} tone={indicator.tone} progress={indicator.progress} track={indicator.track} appear={appear} />
       )}
       {indicator.type === "queued" && <QueuedRing key="queued" size={size} appear={appear} />}
       {indicator.type === "badge" && <Badge key={`badge:${indicator.tone}`} tone={indicator.tone} appear={appear} />}
@@ -142,7 +146,7 @@ export function AvatarIndicatorLayer({ indicator, size }: { indicator: AvatarInd
   );
 }
 
-function ProgressRingOverlay({ size, tone, progress, track, appear }: { size: InstanceAvatarSize; tone: "accent" | "info"; progress: number; track: string; appear: boolean }) {
+function ProgressRingOverlay({ size, tone, progress, track, appear }: { size: InstanceAvatarSize; tone: RingTone; progress: number; track: string; appear: boolean }) {
   const { box, path, length } = ringGeometry(size);
   const present = useIsPresent();
   const next = usePresenceData() as AvatarIndicator | undefined;

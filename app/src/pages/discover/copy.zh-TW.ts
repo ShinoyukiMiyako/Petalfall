@@ -342,6 +342,7 @@ export const MODPACK_COPY = {
   versionsFailed: "無法載入整合包的版本清單，只能安裝最新版本",
   queued: "排隊中，將在前面的任務完成後開始",
   downloading: (pct) => `正在下載 · ${pct}`,
+  paused: (pct) => `已暫停 · ${pct}`,
   background: "已顯示在側邊欄與實例庫中。關閉此視窗不影響下載。",
   backgroundUnpinned: "已顯示在實例庫中。關閉此視窗不影響下載。",
   ready: (name) => `「${name}」已就緒。`,

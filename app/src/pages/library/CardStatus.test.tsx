@@ -204,6 +204,30 @@ describe("卡片底栏的进度文字", () => {
     });
   });
 
+  it("安装面：下载暂停着写已暂停、进度条换成 warn 色调，与头像的环和启动胶囊一致；继续后换回安装中", async () => {
+    await mount("坏掉的");
+    await act(async () => {
+      void launcher.actions.repairInstance("坏掉的");
+      await settle();
+    });
+    const task = launcher.state.tasks.find((t) => t.instanceId === "坏掉的");
+    if (task === undefined) throw new Error("补全后应有任务");
+    act(() => emit(CORE_EVENT, { kind: "download", task_id: `${task.id}#1`, total: 10, finished: 0, bytes: 40_000, total_bytes: 100_000, speed: 1_000 }));
+    await stepFrames(40);
+    const shown = () => [textIn("installing", `.${styles.ellipsis}`), face("installing").querySelector('[role="progressbar"]')?.getAttribute("data-tone")];
+    expect(shown()).toEqual([LAUNCH_COPY.installingTitle("40%"), "info"]);
+    await act(async () => {
+      await launcher.actions.pauseTask(task.id);
+      await settle();
+    });
+    expect(shown()).toEqual([LAUNCH_COPY.pausedTitle("40%"), "warn"]);
+    await act(async () => {
+      await launcher.actions.resumeTask(task.id);
+      await settle();
+    });
+    expect(shown()).toEqual([LAUNCH_COPY.installingTitle("40%"), "info"]);
+  });
+
   it("排队（后端在装、本次运行没有对应任务）：只写等待安装与排队中，没有百分数", async () => {
     await mount("装着的");
     expect(textIn("installing", `.${styles.ellipsis}`)).toBe(LAUNCH_COPY.queuedTitle);

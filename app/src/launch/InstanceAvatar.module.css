@@ -12,6 +12,10 @@
   --ring-fill: var(--sk-info);
 }
 
+.ring[data-tone="warn"] {
+  --ring-fill: var(--sk-warn);
+}
+
 .track {
   stroke: var(--sk-line-2);
 }
@@ -21,8 +25,10 @@
   stroke-dasharray: 3 4;
 }
 
+/* 下载暂停、继续时同一枚环换色调：描边色过渡过去，不在一帧里换色 */
 .fill {
   stroke: var(--ring-fill);
+  transition: stroke var(--sk-dur-hover) var(--sk-ease);
 }
 
 /*

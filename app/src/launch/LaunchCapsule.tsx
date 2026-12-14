@@ -353,17 +353,20 @@ export function LaunchCapsule({ instanceId, size = "md", block = false, relaunch
 /**
  * 进度填充。安装中面在任务完成后、落地重扫回来之前拿到的是那个已完成的任务（launchView 的 installing.task）：文字写着 100%，
  * 填充也按满格留着，沿同一个 track 从完成前的位置走满，到就绪换面时才随面淡出，不在完成那一刻先没掉。
+ * 下载暂停着时与标题一起换成 warn 色调。
  */
-export function fillOf(face: LaunchView, seat: boolean): { value: number; track: string; tone: "loading" | "info" } | null {
+export function fillOf(face: LaunchView, seat: boolean): { value: number; track: string; tone: FillTone } | null {
   if (face.kind === "loading") return { value: seat ? 1 : face.session.progress, track: face.session.taskId, tone: "loading" };
   if (face.kind === "installing" && face.task !== null && (isStartedTask(face.task) || face.task.status === "done")) {
-    return { value: seat || face.task.status === "done" ? 1 : face.task.progress, track: progressTrack(face.task), tone: "info" };
+    return { value: seat || face.task.status === "done" ? 1 : face.task.progress, track: progressTrack(face.task), tone: face.task.status === "paused" ? "warn" : "info" };
   }
   return null;
 }
 
+type FillTone = "loading" | "info" | "warn";
+
 /** appear：胶囊挂载之后才出现（排队的安装开始跑、点了启动），淡入；随胶囊一起挂载的直接显示。 */
-function Fill({ value, track, tone, appear }: { value: number; track: string; tone: "loading" | "info"; appear: boolean }) {
+function Fill({ value, track, tone, appear }: { value: number; track: string; tone: FillTone; appear: boolean }) {
   // 最少显示长度落在平滑的终点上，逐帧的位移不再加下限：从 0 起步时填充一帧帧长出来，不在第一帧冒出那一截
   const { smooth } = useSmoothProgress(value, track, MIN_VISIBLE_PROGRESS);
   const x = useTransform(smooth, fillOffset);
