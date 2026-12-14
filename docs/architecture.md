@@ -1097,7 +1097,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 **资源标签**（`commands/packs.rs`、`crates/petalfall-core/src/packs.rs`、`crates/petalfall-instance/src/packs.rs`、`app/src/pages/instance/ResourcesTab.tsx`）：实例页在 Mod 与设置之间的「资源」标签管理工作目录里的资源包与光影。
 
-- `list_packs(id)` 只读、不占实例锁，给出两张表与两个开关：资源包带 `load_order`（游戏里的加载顺序，从 1 起，越大越优先，未启用为 null），光影带 `active`；每项另带 `description`（`pack.mcmeta` 的 `pack.description` 拼成纯文本、去掉 `§` 格式代码）与 `icon`（包里 `pack.png` 在材质协议上的键）。图标超过 1 MiB、`pack.mcmeta` 超过 64 KiB 不读，包信息读不出时只让那一项没有图标与说明，记一条警告。`resource_settings` 为 `options.txt` 在不在，`shader_settings` 为 Iris、Oculus、OptiFine 的光影设置有没有一份在。
+- `list_packs(id)` 只读、不占实例锁，给出两张表与两个开关：资源包带 `load_order`（游戏里的加载顺序，从 1 起，越大越优先，未启用为 null），光影带 `active`；每项另带 `description`（`pack.mcmeta` 的 `pack.description` 拼成纯文本、去掉 `§` 格式代码，与 `list_data_packs` 同一套解析：翻译键取 `fallback`，没有时显示键本身）与 `icon`（包里 `pack.png` 在材质协议上的键）。图标超过 1 MiB、`pack.mcmeta` 超过 64 KiB 不读，包信息读不出时只让那一项没有图标与说明，`pack.mcmeta` 读不懂时只没有说明，都记一条警告。`resource_settings` 为 `options.txt` 在不在，`shader_settings` 为 Iris、Oculus、OptiFine 的光影设置有没有一份在。
 - `set_resource_packs(id, enabled)` 把 `options.txt` 的启用列表整份换成 `enabled`（按加载顺序，先加载的在前）。列表里不是本地文件的内置包（`vanilla`、加载器自带的 `fabric`、`mod_resources` 等）保持原样：排在第一个本地包之前的仍在最前，其后的接在启用的本地包后面。现有列表里有带 `file/` 前缀的项或 `vanilla` 时按新写法加前缀，否则（1.12.2 及更早，或还没有这一行）只写文件名。启用的包同时写进 `incompatibleResourcePacks`，与玩家在游戏里确认「仍要使用」相同，为别的游戏版本制作的包也留得住；与当前版本相容的包，游戏读到时自己从这一项里去掉。
 - `select_shader(id, fileName)` 切换光影，`null` 为关闭：只改已经在的设置文件。Iris 与 Oculus 选用时写 `enableShaders=true` 与 `shaderPack`，关闭时只把 `enableShaders` 置为 `false`；OptiFine 写 `shaderPack`，关闭时写 `OFF`。缺的项补在文件末尾。
 - 这两条在设置文件不在时报 `pack_settings_missing`（`detail.kind` 为 `resource_pack` 或 `shader`），不新建：游戏或光影 Mod 第一次运行才写出它们，提前新建一份 `options.txt` 会让整合包里默认设置模组要铺的那份不再生效（见启动前补全 `options.txt` 的一段）。

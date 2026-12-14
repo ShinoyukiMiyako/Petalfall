@@ -23,7 +23,7 @@ use crate::level::{
 pub const MAX_ICON_BYTES: u64 = 256 * 1024;
 
 /// `pack.mcmeta` 超过这么大就当读不懂：正常的只有几百字节，不为一份畸形的文件读进几十 MB。
-const MAX_META_BYTES: u64 = 64 * 1024;
+pub(crate) const MAX_META_BYTES: u64 = 64 * 1024;
 
 /// 一个存档里的数据包。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,8 +195,8 @@ fn icon_of(pack: &Path, read: std::io::Result<Limited>) -> Option<Vec<u8>> {
 }
 
 /// `pack.mcmeta` 里的说明。说明是游戏的文本组件：字符串，带 `text`、`extra` 的对象，或它们的数组；拼成纯文本，去掉 `§`
-/// 格式代码。
-fn parse_pack_meta(bytes: &[u8]) -> PackMeta {
+/// 格式代码。资源包列表的说明也用它，两张列表对同一份说明显示的一样。
+pub(crate) fn parse_pack_meta(bytes: &[u8]) -> PackMeta {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
     let value: serde_json::Value = match serde_json::from_slice(bytes) {
         Ok(value) => value,
