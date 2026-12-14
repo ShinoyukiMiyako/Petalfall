@@ -11,7 +11,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use petalfall_base::retry::RetryPolicy;
-use petalfall_modpack::PackFormat;
+use petalfall_modpack::{PackFormat, SourceFormat};
 use petalfall_modplatform::{HashAlgorithm, Platform, hash_mod_file};
 
 use crate::data_format::GuardMode;
@@ -89,10 +89,12 @@ pub struct OriginAnswer {
 
 impl Petalfall {
     /// 导入时定下整合包的来源：从平台装来的照 `source`，本地文件向平台问一次。没问成不算错误，只有文件读不了时报错。
+    /// HMCL 与 MultiMC 的包不是哪个平台收的格式，不问，照认不出来源的本地文件记。
     pub(crate) async fn pack_origin(
         &self,
         source: &ModpackSource,
         format: PackFormat,
+        source_format: Option<SourceFormat>,
     ) -> Result<PackOrigin> {
         let path = match source {
             ModpackSource::Platform {
@@ -108,6 +110,12 @@ impl Petalfall {
             }
             ModpackSource::File { path } => path,
         };
+        if matches!(
+            source_format,
+            Some(SourceFormat::Hmcl | SourceFormat::MultiMc)
+        ) {
+            return Ok(PackOrigin::File { unmatched: false });
+        }
         let answer = match format {
             PackFormat::Modrinth => {
                 let sha512 = petalfall_base::fs::sha512_hex(path).await?;
@@ -270,7 +278,8 @@ async fn answered<T>(request: impl Future<Output = petalfall_modplatform::Result
     }
 }
 
-/// 还能补认来源的实例：从 `.mrpack` 导入、没有平台来源、账本记着包的 sha512，平台也没答复过没有。
+/// 还能补认来源的实例：从 `.mrpack` 导入（借 Modrinth 形状的 HMCL、MultiMC 包不算）、没有平台来源、账本记着包的
+/// sha512，平台也没答复过没有。
 struct Unidentified {
     modpack: InstanceModpack,
     state: SyncState,
@@ -281,7 +290,10 @@ async fn read_unidentified(dir: &Path) -> Result<Option<Unidentified>> {
     let Some(modpack) = read_instance_modpack(dir).await? else {
         return Ok(None);
     };
-    if modpack.platform.is_some() || modpack.format != PackFormat::Modrinth {
+    if modpack.platform.is_some()
+        || modpack.format != PackFormat::Modrinth
+        || modpack.source_format.is_some()
+    {
         return Ok(None);
     }
     let Some(state) = load_state(dir).await? else {
@@ -502,6 +514,43 @@ mod tests {
                 .iter()
                 .all(|file| file.from_version.as_deref() == Some("VerMR001"))
         );
+        assert_eq!(
+            petalfall.look_up_modpack_origin(INSTANCE).await.unwrap(),
+            OriginLookup::NotNeeded
+        );
+    }
+
+    /// HMCL 旧格式的包不是哪个平台收的格式：导入时不问 Modrinth，整合包信息照实记下它的格式，打开整合包卡时也不问。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_local_hmcl_pack_is_recorded_as_hmcl_and_never_looked_up() {
+        let server = MockServer::start().await;
+        mount_vanilla(&server).await;
+        Mock::given(method("POST"))
+            .and(path("/version_files"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let pack = tmp.path().join("旧整合包.zip");
+        write_zip(
+            &pack,
+            "modpack.json",
+            &serde_json::json!({ "name": "樱花", "gameVersion": "test" }),
+        );
+        let petalfall = petalfall(tmp.path(), &server);
+
+        let outcome = import(&petalfall, &pack).await;
+
+        assert_eq!(outcome.modpack.format, PackFormat::Modrinth);
+        assert_eq!(outcome.modpack.source_format, Some(SourceFormat::Hmcl));
+        assert_eq!(outcome.modpack.platform, None);
+        assert_eq!(
+            read_instance_modpack(&outcome.version_dir).await.unwrap(),
+            Some(outcome.modpack.clone())
+        );
+        let state = load_state(&outcome.version_dir).await.unwrap().unwrap();
+        assert!(state.pack.sha512.is_some());
         assert_eq!(
             petalfall.look_up_modpack_origin(INSTANCE).await.unwrap(),
             OriginLookup::NotNeeded

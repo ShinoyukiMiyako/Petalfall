@@ -66,6 +66,21 @@ pub enum PackFormat {
     CurseForge,
 }
 
+/// 整合包文件本身是哪种启动器的格式，只记平台两种格式以外的。这几种导入时借平台格式的形状读：MCBBS 要下载的是
+/// CurseForge 文件，记成 [`PackFormat::CurseForge`]；HMCL 与 MultiMC 的包没有要下载的文件，记成
+/// [`PackFormat::Modrinth`]。`PackFormat` 说的只是这层形状，包实际是什么格式看这里。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceFormat {
+    /// MCBBS 格式：`mcbbs.packmeta`，或带 `addons` 的 `manifest.json`。
+    Mcbbs,
+    /// HMCL 旧格式：`modpack.json`。
+    Hmcl,
+    /// MultiMC、Prism Launcher 导出的实例。
+    #[serde(rename = "multimc")]
+    MultiMc,
+}
+
 /// 整合包要求的加载器。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -183,6 +198,8 @@ impl RemoteFiles {
 pub struct PackManifest {
     /// 格式。
     pub format: PackFormat,
+    /// 包本身的格式不是平台的两种时记下它，见 [`SourceFormat`]。
+    pub source_format: Option<SourceFormat>,
     /// 整合包名。
     pub name: String,
     /// 整合包版本；CurseForge 清单可以不写。
@@ -472,6 +489,7 @@ impl PackManifest {
 
         Ok(PackManifest {
             format: PackFormat::Modrinth,
+            source_format: None,
             name,
             version: Some(version),
             summary: raw.summary.filter(|s| !s.trim().is_empty()),
@@ -539,6 +557,7 @@ impl PackManifest {
 
         Ok(PackManifest {
             format: PackFormat::CurseForge,
+            source_format: None,
             name,
             version: raw.version.filter(|v| !v.trim().is_empty()),
             summary: None,
@@ -558,7 +577,8 @@ impl PackManifest {
     ///
     /// `addons` 里 `game` 是游戏版本；Forge、NeoForge、Fabric、Quilt 是加载器；Cleanroom、Legacy Fabric 也是加载器，
     /// 落樱装不了，没有它包里的 Mod 加载不起来，整体拒收；其余（OptiFine、LiteLoader、Fabric API 一类）记进
-    /// [`LeftOut::Component`]。`files` 里只有 CurseForge 文件要下载，按工程与文件 id 交给上层换地址。
+    /// [`LeftOut::Component`]，其中 Fabric API 一类的 jar 已在覆盖层 `mods/` 里时由读包的一层去掉。`files` 里只有
+    /// CurseForge 文件要下载，按工程与文件 id 交给上层换地址。
     pub fn parse_mcbbs(bytes: &[u8], document: &'static str) -> Result<(Self, Vec<LeftOut>)> {
         let raw: RawMcbbs = serde_json::from_slice(bytes)
             .map_err(|err| Error::invalid(document, err.to_string()))?;
@@ -642,6 +662,7 @@ impl PackManifest {
         Ok((
             PackManifest {
                 format: PackFormat::CurseForge,
+                source_format: Some(SourceFormat::Mcbbs),
                 name,
                 version: non_blank(raw.version),
                 summary: non_blank(raw.description),
@@ -708,6 +729,7 @@ impl PackManifest {
         Ok((
             PackManifest {
                 format: PackFormat::Modrinth,
+                source_format: Some(SourceFormat::Hmcl),
                 name,
                 version: non_blank(raw.version),
                 summary: non_blank(raw.description),
@@ -738,13 +760,57 @@ fn single_loader(
     }
 }
 
-/// MCBBS 组件 id 的显示名：常见的两个给正式名称，其余原样。
+/// MCBBS 里按 Mod 装进 `mods/` 的组件：HMCL 装包时把它们下成 `<id>-<版本>.jar`，平台上的 jar 另有自己的名字。
+/// 导出的包常把这个 jar 一并带在覆盖层里，带着时这个组件不缺，不必列成装不了的组件。
+struct ModComponent {
+    id: &'static str,
+    name: &'static str,
+    /// jar 文件名的开头（小写），后面紧跟 `-` 与版本号。
+    jars: &'static [&'static str],
+}
+
+const MOD_COMPONENTS: [ModComponent; 2] = [
+    ModComponent {
+        id: "fabric-api",
+        name: "Fabric API",
+        jars: &["fabric-api"],
+    },
+    // HMCL 装的是 Modrinth 上 QFAPI 与 QSL 合在一起的那个工程，它的 jar 有过这几种名字。
+    ModComponent {
+        id: "quilt-api",
+        name: "Quilted Fabric API",
+        jars: &["quilt-api", "quilted-fabric-api", "qfapi", "qsl"],
+    },
+];
+
+/// MCBBS 组件 id 的显示名：常见的几个给正式名称，其余原样。
 fn component_name(id: &str) -> String {
+    if let Some(component) = MOD_COMPONENTS.iter().find(|c| c.id == id) {
+        return component.name.to_owned();
+    }
     match id {
         "optifine" => "OptiFine".to_owned(),
         "liteloader" => "LiteLoader".to_owned(),
         other => other.to_owned(),
     }
+}
+
+/// `item` 是按 Mod 装的组件，且 `mod_jars`（`mods/` 下的 jar 文件名，小写）里已经有它的 jar。
+pub(crate) fn component_bundled(item: &LeftOut, mod_jars: &[String]) -> bool {
+    let LeftOut::Component { name } = item else {
+        return false;
+    };
+    MOD_COMPONENTS
+        .iter()
+        .filter(|component| component.name == name)
+        .flat_map(|component| component.jars)
+        .any(|prefix| {
+            mod_jars.iter().any(|jar| {
+                jar.strip_prefix(prefix)
+                    .and_then(|rest| rest.strip_prefix('-'))
+                    .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
+            })
+        })
 }
 
 /// 清单里写的推荐内存：正整数（MiB）才算推荐值，0 是导出时没填。它只影响自动内存的估算，与装出来的实例无关，所以

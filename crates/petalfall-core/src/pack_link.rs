@@ -765,6 +765,7 @@ mod tests {
             override_files: 0,
             installed_at: 1_700_000_000,
             recommended_ram_mb: None,
+            source_format: None,
         };
         write_instance_modpack(&dir, &modpack).await.unwrap();
         if let Some(sha512) = pack_sha512 {

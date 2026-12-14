@@ -46,7 +46,7 @@ use petalfall_auth::AccountType;
 use petalfall_instance::{InstallSpec, IsolationPolicy, PETALFALL_META_DIR};
 use petalfall_launch::{CrashCategory, ExitCodeKind, ExitCodeNote, ProcessIdentity};
 use petalfall_modpack::sync_manifest::{ReleaseStamp, SyncPolicy};
-use petalfall_modpack::{PackFormat, PackLoader, PackLoaderKind};
+use petalfall_modpack::{PackFormat, PackLoader, PackLoaderKind, SourceFormat};
 use petalfall_modplatform::Platform;
 use petalfall_release::data_format::DATA_FORMAT;
 use serde::de::DeserializeOwned;
@@ -503,6 +503,20 @@ fn pack_format_spelling(value: PackFormat) -> &'static str {
     match value {
         PackFormat::Modrinth => "modrinth",
         PackFormat::CurseForge => "curseforge",
+    }
+}
+
+const SOURCE_FORMATS: [SourceFormat; 3] = [
+    SourceFormat::Mcbbs,
+    SourceFormat::Hmcl,
+    SourceFormat::MultiMc,
+];
+
+fn source_format_spelling(value: SourceFormat) -> &'static str {
+    match value {
+        SourceFormat::Mcbbs => "mcbbs",
+        SourceFormat::Hmcl => "hmcl",
+        SourceFormat::MultiMc => "multimc",
     }
 }
 
@@ -1098,7 +1112,8 @@ fn modpack_samples() -> Vec<InstanceModpack> {
     let count = PACK_FORMATS
         .len()
         .max(PLATFORMS.len())
-        .max(PACK_LOADER_KINDS.len());
+        .max(PACK_LOADER_KINDS.len())
+        .max(SOURCE_FORMATS.len());
     (0..count)
         .map(|i| InstanceModpack {
             schema: MODPACK_INFO_SCHEMA,
@@ -1117,6 +1132,7 @@ fn modpack_samples() -> Vec<InstanceModpack> {
             override_files: 35,
             installed_at: 1_767_225_600,
             recommended_ram_mb: Some(6144),
+            source_format: Some(pick(&SOURCE_FORMATS, i)),
         })
         .collect()
 }
@@ -2252,6 +2268,11 @@ fn persisted_enum_arrays_cover_every_variant() {
         "PackFormat",
         PACK_FORMATS.map(pack_format_spelling).to_vec(),
         declared_variants::<PackFormat>(json!("")),
+    );
+    check(
+        "SourceFormat",
+        SOURCE_FORMATS.map(source_format_spelling).to_vec(),
+        declared_variants::<SourceFormat>(json!("")),
     );
     check(
         "Platform",

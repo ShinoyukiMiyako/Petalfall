@@ -341,6 +341,7 @@ pub(crate) fn signed_journal_placeholder(
         override_files: desired.override_files,
         installed_at: now,
         recommended_ram_mb: desired.recommended_ram_mb,
+        source_format: None,
     }
 }
 
@@ -738,6 +739,7 @@ mod tests {
             override_files: 3,
             installed_at: 1_767_225_600,
             recommended_ram_mb: Some(6144),
+            source_format: None,
         }
     }
 

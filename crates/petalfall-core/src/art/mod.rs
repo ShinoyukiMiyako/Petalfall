@@ -35,7 +35,7 @@ pub mod whitelist;
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use petalfall_auth::{CapeRef, SkinModel, SkinRef};
 use petalfall_instance::official_minecraft_dir;
@@ -235,7 +235,8 @@ struct State {
 
 struct Inner {
     cache_root: PathBuf,
-    http: reqwest::Client,
+    /// 改代理设置之后要换成门面的新客户端（见 [`Petalfall::refresh_texture_client`]），所以可替换。
+    http: RwLock<reqwest::Client>,
     panorama: PanoramaSpec,
     opener: JarOpener,
     state: Mutex<State>,
@@ -257,6 +258,16 @@ impl Petalfall {
     /// 用门面的 HTTP 客户端与 `<数据目录>/cache` 建一个材质服务。
     pub fn texture_service(&self) -> TextureService {
         TextureService::new(self.data_dir().join("cache"), self.http())
+    }
+
+    /// 让材质服务改用这个门面此刻的 HTTP 客户端。外壳托管的那个材质服务是启动时用门面当时的客户端建的，改代理设置
+    /// 重建的只是门面的共享客户端；不换的话远程皮肤、披风与缩略图的下载一直走旧线路，要重启才跟上。
+    pub fn refresh_texture_client(&self, textures: &TextureService) {
+        *textures
+            .inner
+            .http
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = self.http();
     }
 
     /// 登记资源介绍正文里的一张配图，见 [`TextureService::body_image_register`]。用的是这个门面此刻的受守卫客户端，
@@ -310,7 +321,7 @@ impl TextureService {
         Self {
             inner: Arc::new(Inner {
                 cache_root,
-                http,
+                http: RwLock::new(http),
                 panorama,
                 opener,
                 state: Mutex::new(State {
@@ -332,6 +343,15 @@ impl TextureService {
                 shot_jobs: tokio::sync::Semaphore::new(shots::thumb_jobs()),
             }),
         }
+    }
+
+    /// 此刻的 HTTP 客户端（克隆廉价：内部 `Arc`）。锁只护着换客户端那一下，不跨 await 持有。
+    fn http(&self) -> reqwest::Client {
+        self.inner
+            .http
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     fn art_root(&self) -> PathBuf {
@@ -807,7 +827,7 @@ impl TextureService {
 
     async fn download_skin(&self, url: &str, path: &Path) -> Option<image::RgbaImage> {
         let bytes = match remote::fetch(
-            &self.inner.http,
+            &self.http(),
             url,
             remote::SKIN_TIMEOUT,
             remote::SKIN_MAX_BYTES,
@@ -903,7 +923,7 @@ impl TextureService {
 
     async fn download_cape(&self, url: &str, path: &Path) -> Option<()> {
         let bytes = match remote::fetch(
-            &self.inner.http,
+            &self.http(),
             url,
             remote::SKIN_TIMEOUT,
             remote::SKIN_MAX_BYTES,
@@ -956,7 +976,7 @@ impl TextureService {
         if self.cached_thumb(&key)? {
             return Ok(key);
         }
-        let bytes = remote::fetch_thumb(&self.inner.http, url).await?;
+        let bytes = remote::fetch_thumb(&self.http(), url).await?;
         self.store_thumb(url, key, &bytes).await
     }
 
@@ -992,16 +1012,26 @@ impl TextureService {
         }
     }
 
-    /// 认过格式再落盘、登记，并按总量上限淘汰。
+    /// 认过格式与宽高再落盘、登记，并按总量上限淘汰。图片头读不出宽高的与认不出格式的同样不收。
     async fn store_thumb(
         &self,
         url: &str,
         key: String,
         bytes: &[u8],
     ) -> Result<String, ThumbError> {
+        let not_image = || ThumbError::NotImage {
+            url: url.to_owned(),
+        };
         if remote::image_mime(bytes).is_none() {
-            return Err(ThumbError::NotImage {
+            return Err(not_image());
+        }
+        let (width, height) = remote::image_dimensions(bytes).ok_or_else(not_image)?;
+        if width > remote::THUMB_MAX_SIDE || height > remote::THUMB_MAX_SIDE {
+            return Err(ThumbError::TooManyPixels {
                 url: url.to_owned(),
+                width,
+                height,
+                limit: remote::THUMB_MAX_SIDE,
             });
         }
         let path = self.thumbs_dir().join(&key);

@@ -36,7 +36,7 @@ pub use error::{Error, Result};
 pub use identify::{ArchiveKind, ManifestFormat, ManifestLayout, identify_archive};
 pub use manifest::{
     CurseForgeFileRef, LeftOut, ModrinthFile, PackFormat, PackLoader, PackLoaderKind, PackManifest,
-    RemoteFiles,
+    RemoteFiles, SourceFormat,
 };
 pub use path::{PathValidationError, SafeRelativePath, validate_relative_path};
 pub use sync_manifest::{

@@ -4223,6 +4223,7 @@ mod tests {
                 override_files: 0,
                 installed_at: 1_700_000_000_000,
                 recommended_ram_mb: None,
+                source_format: None,
             })
             .unwrap(),
         )

@@ -627,6 +627,7 @@ fn signed_pack_placeholder(pack: &PackRecord, instance_name: &str, now: u64) -> 
         override_files: 0,
         installed_at: now,
         recommended_ram_mb: None,
+        source_format: None,
     }
 }
 
@@ -1165,6 +1166,7 @@ mod tests {
             override_files: 2,
             installed_at: 1,
             recommended_ram_mb: None,
+            source_format: None,
         }
     }
 

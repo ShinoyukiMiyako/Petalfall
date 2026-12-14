@@ -46,7 +46,7 @@ use petalfall_instance::{
 };
 use petalfall_modpack::{
     CurseForgeFileRef, LeftOut, ModrinthFile, OverrideEntry, PackArchive, PackFormat, PackLoader,
-    PackLoaderKind, PackManifest, RemoteFiles, SafeRelativePath,
+    PackLoaderKind, PackManifest, RemoteFiles, SafeRelativePath, SourceFormat,
 };
 use petalfall_modplatform::{CurseForgeClient, CurseForgeFile, CurseForgeMod, Platform};
 use petalfall_version::LoaderKind;
@@ -287,6 +287,12 @@ pub struct InstanceModpack {
     /// 是 `None` 时不写出，旧版落樱读新记录不受影响。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended_ram_mb: Option<u32>,
+    /// 包本身的格式不是平台的两种（MCBBS、HMCL、MultiMC）时记下它，`format` 只是导入时借用的形状。早于这一项的
+    /// 记录与平台格式的包都没有，缺省为 `None`、不写出。旧版落樱只在认出平台来源与就地更新时重写这份记录：
+    /// HMCL、MultiMC 的包两样都碰不上；有 CurseForge 来源的 MCBBS 包经旧版本就地更新会丢掉这一项，丢了只是诊断包
+    /// 改写成 CurseForge 格式，所以不为它加数据格式号。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_format: Option<SourceFormat>,
 }
 
 /// 校验导入得到的新实例的名字（不查重），返回去掉首尾空白后的名字。规则与新建、改名是同一套；导入的实例一律隔离，
@@ -847,7 +853,13 @@ impl Petalfall {
                     overrides_from,
                     unwrapped,
                 } = opened;
-                let origin = self.pack_origin(source, archive.manifest.format).await?;
+                let origin = self
+                    .pack_origin(
+                        source,
+                        archive.manifest.format,
+                        archive.manifest.source_format,
+                    )
+                    .await?;
                 let phases = announcer.revise(import_plan(
                     source,
                     archive.manifest.loader.as_ref().map(|loader| loader.kind),
@@ -1442,6 +1454,7 @@ impl Petalfall {
                 .map_err(CoreError::SystemClock)?
                 .as_secs(),
             recommended_ram_mb: manifest.recommended_ram_mb,
+            source_format: manifest.source_format,
         };
         write_instance_modpack(version_dir, &info).await?;
         MarkerStore::for_version_dir(version_dir).clear().await?;

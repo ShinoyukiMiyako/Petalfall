@@ -15,7 +15,8 @@
     "remote_files": 120,
     "override_files": 35,
     "installed_at": 1767225600,
-    "recommended_ram_mb": 6144
+    "recommended_ram_mb": 6144,
+    "source_format": "mcbbs"
   },
   {
     "schema": 1,
@@ -33,7 +34,8 @@
     "remote_files": 120,
     "override_files": 35,
     "installed_at": 1767225600,
-    "recommended_ram_mb": 6144
+    "recommended_ram_mb": 6144,
+    "source_format": "hmcl"
   },
   {
     "schema": 1,
@@ -51,7 +53,8 @@
     "remote_files": 120,
     "override_files": 35,
     "installed_at": 1767225600,
-    "recommended_ram_mb": 6144
+    "recommended_ram_mb": 6144,
+    "source_format": "multimc"
   },
   {
     "schema": 1,
@@ -69,6 +72,7 @@
     "remote_files": 120,
     "override_files": 35,
     "installed_at": 1767225600,
-    "recommended_ram_mb": 6144
+    "recommended_ram_mb": 6144,
+    "source_format": "mcbbs"
   }
 ]
