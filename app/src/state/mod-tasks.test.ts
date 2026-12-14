@@ -211,6 +211,7 @@ describe("资源标签上资源包的更新与另装", () => {
     current: version("faithful", "1.0"),
     latest: version("faithful", "2.0"),
     keeps_current: keepsCurrent,
+    enabled: true,
   });
 
   it("换得下旧文件：任务行按更新写，详情写从哪版到哪版", async () => {
