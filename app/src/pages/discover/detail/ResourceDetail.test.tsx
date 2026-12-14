@@ -711,6 +711,39 @@ describe("资源详情：安装面板", () => {
     expect(shell.createInstance).toEqual({ open: true, preset: { mcVersion: "1.21.1", loaders: ["fabric"], onCreated: expect.any(Function) } });
   });
 
+  it("现有实例只能经 Connector 安装：没勾时提醒说不原生支持、也可经 Connector 安装，仍给新建；勾上后提醒收起", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("创造", { mc_version: "1.20.1", loaders: [{ kind: "forge", version: "47.3.0" }] })], config: configDto({ selected_version: "创造" }) });
+    ipc.overrides.set("list_manifest", () => ({
+      latest: { release: "1.21.1", snapshot: "24w14a" },
+      versions: [{ id: "1.21.1", release_type: "release", release_time: "2024-08-08T00:00:00Z", loaders: ["fabric", "quilt", "forge", "neoforge"] }],
+      loader_errors: [],
+      stale_since: null,
+      fetch_error: null,
+    }));
+    const fabric = modVersion("fabric-1201", { project_id: "AANobbMI", game_versions: ["1.20.1"], loaders: ["fabric"] });
+    ipc.overrides.set("match_instances", () => [
+      match("创造", {
+        mc_version: "1.20.1",
+        loaders: ["forge"],
+        state: "incompatible",
+        compatibility: { kind: "mismatch", reason: { kind: "loader_mismatch", needed: ["fabric"], installed: ["forge"] } },
+        best_version: null,
+        bridge: { version: fabric, connector_installed: false },
+      }),
+    ]);
+    await mount(SINGLE);
+    expect(liveText()).toContain(INSTALL_COPY.noneSuitsBridgeable);
+    expect(liveText()).not.toContain(INSTALL_COPY.noneSuits);
+    expect(buttonsByText(INSTALL_COPY.createForMod)).toHaveLength(1);
+
+    const box = [...dialog().querySelectorAll<HTMLElement>('[role="checkbox"]')].find((el) => el.textContent === INSTALL_COPY.withConnector);
+    if (box === undefined) throw new Error("没有出现「经 Sinytra Connector 安装」");
+    act(() => box.click());
+    await flush();
+    expect(liveText()).not.toContain(INSTALL_COPY.noneSuitsBridgeable);
+    expect(liveText()).not.toContain(INSTALL_COPY.noneSuits);
+  });
+
   it("「另存为…」：「自动」时不可用并说明要先选版本；选定版本后从下载文件夹打开选择框，选好就排一个另存任务", async () => {
     const pickFolder = vi.fn((defaultPath: string, title: string) => Promise.resolve<string | null>(`${defaultPath}\\服务器 Mod|${title}`));
     view = render(

@@ -258,6 +258,9 @@ export const INSTALL_COPY = {
   noneSuits: "现有实例均不支持此 Mod。",
   /** 同上，但选定了具体版本：别的版本可能装得进现有实例，只说这一个版本。 */
   noneSuitsVersion: "现有实例均不支持此版本。",
+  /** 同上两句，但有实例能经 Sinytra Connector 安装、复选框尚未勾上：只说不原生支持，免得与复选框说法矛盾。 */
+  noneSuitsBridgeable: "现有实例均不原生支持此 Mod，也可经 Connector 安装。",
+  noneSuitsVersionBridgeable: "现有实例均不原生支持此版本，也可经 Connector 安装。",
   createForMod: "新建可安装此 Mod 的实例",
   versionLabel: "版本",
   versionAuto: "自动（每个实例取最合适的版本）",

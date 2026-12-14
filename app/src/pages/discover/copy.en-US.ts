@@ -250,6 +250,8 @@ export const INSTALL_COPY = {
   createInstance: "New instance",
   noneSuits: "No existing instances support this mod.",
   noneSuitsVersion: "No existing instances support this version.",
+  noneSuitsBridgeable: "No existing instances support this mod natively. It can also be installed through Connector.",
+  noneSuitsVersionBridgeable: "No existing instances support this version natively. It can also be installed through Connector.",
   createForMod: "New instance for this mod",
   versionLabel: "Version",
   versionAuto: "Automatic (best version for each instance)",
