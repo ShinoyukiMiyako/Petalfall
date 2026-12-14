@@ -136,10 +136,14 @@
   padding: var(--sk-space-14) calc(var(--sk-space-24) - var(--sk-scrollbar-size)) var(--sk-space-20) var(--sk-space-24);
 }
 
-/* 底栏按钮右对齐、间距 10；左侧辅助动作推到最左 */
+/*
+ * 底栏按钮右对齐、间距 10；左侧辅助动作推到最左。一行放不下时换行，不再按右对齐把最左的按钮挤出面板：
+ * 左侧那组留在第一行，放不下的按钮换到下一行靠右；左侧那组单独一行仍放不下时，组内再换行
+ */
 .footer {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--sk-space-10);
@@ -150,7 +154,9 @@
 
 .footerStart {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--sk-space-10);
+  min-width: 0;
   margin-right: auto;
 }
