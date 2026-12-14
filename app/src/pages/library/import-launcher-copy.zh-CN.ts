@@ -2,9 +2,10 @@
 // 失败通知的标题取 FOREIGN_ACTION_ERROR，与写入版本设置的弹窗同一套。
 
 import { FOREIGN_LAUNCHER_LABEL } from "../../copy/common";
+import { OFFICIAL_LAUNCHER_NAME as official } from "../../copy/common.zh-CN";
 import { formatBytes, formatCount, formatMemory } from "../../domain/format";
 
-const { prism, multimc, modrinth_app: modrinthApp, curseforge, official } = FOREIGN_LAUNCHER_LABEL;
+const { prism, multimc, modrinth_app: modrinthApp, curseforge } = FOREIGN_LAUNCHER_LABEL;
 
 export const IMPORT_LAUNCHER_COPY = {
   title: "从其他启动器导入",

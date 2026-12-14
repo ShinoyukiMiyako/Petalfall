@@ -1,11 +1,12 @@
 // 「从其他启动器导入」弹窗文案的英文译表。
 
 import { FOREIGN_LAUNCHER_LABEL } from "../../copy/common";
+import { OFFICIAL_LAUNCHER_NAME as official } from "../../copy/common.en-US";
 import { formatBytes, formatCount, formatMemory } from "../../domain/format";
 import type { Copy } from "../../lib/i18n";
 import type * as zh from "./import-launcher-copy.zh-CN";
 
-const { prism, multimc, modrinth_app: modrinthApp, curseforge, official } = FOREIGN_LAUNCHER_LABEL;
+const { prism, multimc, modrinth_app: modrinthApp, curseforge } = FOREIGN_LAUNCHER_LABEL;
 
 export const IMPORT_LAUNCHER_COPY = {
   title: "Import from another launcher",
