@@ -28,7 +28,7 @@ use crate::modfs::{
 };
 use crate::mods::{discard_staging, new_staging_dir};
 use crate::resources::{
-    SETTINGS_LOCKS, file_names_in, outdated_packs, same_file_slot, versions_of_kind,
+    SETTINGS_LOCKS, file_names_in, is_this_file, outdated_packs, same_file_slot, versions_of_kind,
 };
 
 /// 工作目录下放这种包的文件夹。
@@ -287,12 +287,21 @@ impl Petalfall {
                 .get(&(origin.platform.display_name(), origin.project_id.clone()))
                 .cloned();
             // 新版本已经在文件夹里（共用目录的另一个实例装的，或玩家自己放的）：旧文件留着多半是别的实例还在用，
-            // 再点更新也换不下它，不报。只差大小写的与安装时一样认作同一个文件
-            let installed = origin.latest.as_ref().is_some_and(|latest| {
-                checked.iter().any(|(kind, name)| {
-                    *kind == origin.kind && same_file_slot(name, &latest.file_name)
-                })
+            // 再点更新也换不下它，不报。与安装时同一个判定：只差大小写的名字算同一个文件，内容还要就是新版本；平台上
+            // 新版本沿用旧文件名时，占着这个名字的是旧版本，更新会换掉它，照报
+            let Some(latest) = &origin.latest else {
+                continue;
+            };
+            let occupant = checked.iter().find(|(kind, name)| {
+                *kind == origin.kind && same_file_slot(name, &latest.file_name)
             });
+            let installed = match occupant {
+                Some((kind, name)) => {
+                    let path = working_dir.join(pack_folder(*kind)).join(name);
+                    is_this_file(&path, latest.file_size, latest.sha1.as_deref()).await?
+                }
+                None => false,
+            };
             if installed {
                 origin.latest = None;
             }

@@ -690,7 +690,11 @@ pub(crate) async fn file_names_in(dir: &Path) -> Result<Vec<String>> {
 
 /// `path` 上的文件是不是平台给的这一个：声明了大小与 sha1 的逐项核对，两样都没给时当作不是，与下载引擎跳过已有文件
 /// 的口径一致。
-async fn is_this_file(path: &Path, size: Option<u64>, sha1: Option<&str>) -> Result<bool> {
+pub(crate) async fn is_this_file(
+    path: &Path,
+    size: Option<u64>,
+    sha1: Option<&str>,
+) -> Result<bool> {
     if (size.is_none() && sha1.is_none()) || !try_exists(path).await? {
         return Ok(false);
     }
@@ -1777,6 +1781,38 @@ pub(crate) mod tests {
             })
             .collect();
         assert_eq!(seen, [("Pack-1.zip", None)]);
+    }
+
+    /// 平台上新版本沿用旧版本的文件名（或只差大小写）：占着这个名字的是装着的旧版本，不是新版本已经在了，照报更新；装上
+    /// 换掉的就是它。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_version_reusing_the_old_file_name_is_reported() {
+        for (old, new) in [("Pack.zip", "Pack.zip"), ("pack.zip", "Pack.zip")] {
+            let env = Updating::new(&[("v2", new, b"two"), ("v1", old, b"one")]).await;
+            env.put(&format!("resourcepacks/{old}"), b"one");
+            env.identifies(&[(b"one", "v1")]).await;
+
+            let origins = env
+                .petalfall
+                .check_pack_updates("1.21.1")
+                .await
+                .unwrap()
+                .origins;
+            let seen: Vec<_> = origins
+                .iter()
+                .map(|o| {
+                    (
+                        o.file_name.as_str(),
+                        o.latest.as_ref().map(|v| v.version_id.as_str()),
+                    )
+                })
+                .collect();
+            assert_eq!(seen, [(old, Some("v2"))], "旧文件 {old}，新文件 {new}");
+
+            let outcome = env.install(ResourceType::ResourcePack, None, "v2").await;
+            assert_eq!(outcome.replaced, vec![old.to_owned()]);
+            assert_eq!(env.files("resourcepacks"), pairs(&[(new, "two")]));
+        }
     }
 
     /// 工程另发了数据包版本，资源包文件夹里也放着一份：认要换下的旧资源包时不把它算进来。没启用的几份里该换最新的资源包
