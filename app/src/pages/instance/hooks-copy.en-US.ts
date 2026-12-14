@@ -17,7 +17,7 @@ export const LAUNCH_HOOKS_COPY = {
   postExit: "Post-exit command",
   postExitPlaceholder: "e.g. backup-saves.bat",
   postExitHint: `Runs after the game exits while ${APP_NAME_EN} is open. It also runs for a game reconnected after ${APP_NAME_EN} was closed, but not for a game that couldn't be reconnected.`,
-  variablesNote: "Commands run in the game's working directory and can use the variables INST_NAME, INST_ID, INST_DIR, INST_MC_DIR, and INST_JAVA, written as %INST_JAVA% or $INST_JAVA.",
+  variablesNote: "Commands run in the game's working directory and can use the variables INST_NAME, INST_ID, INST_DIR, INST_MC_DIR, and INST_JAVA, written as \"%INST_JAVA%\" or \"$INST_JAVA\". Add double quotes when a value contains spaces or &.",
   notCarried: "Saved only in this instance. Not included when duplicating the instance or exporting a modpack.",
   enterHint: "Enter to save",
   saveCommands: "Save commands",
