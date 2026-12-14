@@ -2,7 +2,7 @@
 // 两种升级方式（以及要不要带着共用存档转隔离）各自算哪些拦截项、主按钮的禁用原因，以及交给状态层的升级计划。
 // 弹窗只负责把这里的结论画出来。
 
-import { cloneBlockerReason, LOADER_NAME, upgradeBlockerReason } from "../../copy/flows";
+import { addLoaderBlockerReason, cloneBlockerReason, LOADER_NAME, upgradeBlockerReason } from "../../copy/flows";
 import { recommendedLoaderVersion, type GameVersion } from "../../domain/game-versions";
 import type { LoaderKind } from "../../domain/types";
 import type { LoaderChoice, LoaderVersionDto } from "../../state/queries/catalog";
@@ -148,6 +148,11 @@ export function blockersFor(preview: UpgradePreviewDto, cloneFirst: boolean, car
 
 export function blockerReason(item: UpgradeBlockerItem): string {
   return item.source === "upgrade" ? upgradeBlockerReason(item.blocker) : cloneBlockerReason(item.blocker);
+}
+
+/** 安装加载器弹窗里的说法：升级的拦截项按安装加载器说，复制的照旧。 */
+export function addLoaderBlockerItemReason(item: UpgradeBlockerItem): string {
+  return item.source === "upgrade" ? addLoaderBlockerReason(item.blocker) : cloneBlockerReason(item.blocker);
 }
 
 // ---------------------------------------------------------------- 主按钮与计划

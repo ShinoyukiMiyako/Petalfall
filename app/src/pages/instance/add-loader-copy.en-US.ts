@@ -15,6 +15,9 @@ export const ADD_LOADER_COPY = {
   loaderVersion: "Loader version",
   loaderUnsupported: "Doesn't support this game version",
 
+  onCopy: "Install on a copy",
+  onCopyHint: "Duplicates this instance first, then installs the loader on the copy. The original stays unchanged.",
+
   worldsHint:
     "After the loader is installed, this instance uses its own folder and no longer shares worlds with other instances. Select the worlds to copy into this instance. The original worlds in the game directory stay unchanged.",
   worldsHintCopy:

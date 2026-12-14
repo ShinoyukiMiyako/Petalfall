@@ -1160,9 +1160,12 @@ function launchFollowUp(follow: GateFollowUp, choice: PackGateChoice): Extract<G
   return follow;
 }
 
-/** 这次升级是给原版实例就地装上加载器、游戏版本不变：任务行与开工通知按这件事说。 */
+/**
+ * 这次升级是给原版实例装上加载器、游戏版本不变：任务行与开工通知按这件事说。在副本上装也算，副本复制出来与原实例一样是
+ * 原版，完成通知按升级结果判断，本来就说成安装了加载器。
+ */
 function addsLoader(inst: Pick<InstanceSummary, "loader" | "mcVersion">, plan: UpgradePlan): boolean {
-  return plan.cloneAs === null && inst.loader === "vanilla" && plan.target.loader !== null && plan.target.mc_version === inst.mcVersion;
+  return inst.loader === "vanilla" && plan.target.loader !== null && plan.target.mc_version === inst.mcVersion;
 }
 
 /**

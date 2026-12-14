@@ -15,6 +15,9 @@ export const ADD_LOADER_COPY = {
   loaderVersion: "載入器版本",
   loaderUnsupported: "不支援此遊戲版本",
 
+  onCopy: "在副本上安裝",
+  onCopyHint: "先複製此實例，再為副本安裝載入器。原實例保持不變。",
+
   worldsHint: "安裝載入器後，此實例將使用獨立的資料夾，不再與其他實例共用存檔。請勾選要複製到此實例的存檔，遊戲目錄中的原存檔保持不變。",
   worldsHintCopy: "副本將使用獨立的資料夾，不再與其他實例共用存檔。請勾選要複製到副本的存檔，遊戲目錄中的原存檔保持不變。",
   noWorlds: "遊戲目錄中尚無存檔。",

@@ -4,16 +4,20 @@
 //
 // 实例不隔离时（默认档位下的原版正式版）存档与别的实例共用，装上加载器之后实例改用自己的文件夹，共用的存档就看不到了：
 // 列出共用的存档让玩家勾选要带走的（默认全选，见 CarryWorlds），随升级任务复制过去。已经隔离的实例照就地升级先备份存档。
+//
+// 从别处导入的实例常以某个原版实例为基底，给这个原版实例装加载器会弄坏它们，所以被依赖时就地安装被拦下。出路与升级相同：
+// 「在副本上安装」先复制此实例、再给副本装，原实例与依赖它的实例都不动（依赖的是原实例，被依赖不再拦着）。
 
 import { useState } from "react";
-import { ACTION_ERROR, addLoaderBlockerReason, LOADER_NAME } from "../../copy/flows";
+import { ACTION_ERROR, LOADER_NAME } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { gameVersionsFromManifest, recommendedLoaderVersion } from "../../domain/game-versions";
+import { instanceNameError } from "../../domain/rules";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
 import { errorText } from "../../state/errors";
-import { useLauncherActions } from "../../state/launcher";
+import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useLoaderVersions, useManifest, type LoaderChoice } from "../../state/queries/catalog";
 import { useUpgradePreview } from "../../state/queries/clone-upgrade";
 import { Appear } from "../../ui/Appear";
@@ -22,11 +26,14 @@ import { Callout } from "../../ui/Callout";
 import { Field } from "../../ui/Field";
 import { Modal } from "../../ui/Modal";
 import { Select, type SelectOption } from "../../ui/Select";
+import { TextInput } from "../../ui/TextInput";
+import { Toggle } from "../../ui/Toggle";
 import { WarnNote } from "../../ui/WarnNote";
 import { ADD_LOADER_COPY as COPY } from "./add-loader-copy";
 import { CarryWorldsPicker, useCarryWorlds } from "./CarryWorlds";
+import { defaultCloneName } from "./CloneInstanceModal";
 import { UPGRADE_COPY } from "./upgrade-copy";
-import { effectiveLoaderVersion, upgradeTarget, type LoaderVersionPick } from "./upgrade-model";
+import { addLoaderBlockerItemReason, blockersFor, effectiveLoaderVersion, upgradeTarget, type LoaderVersionPick } from "./upgrade-model";
 import { loaderVersionLabel } from "./UpgradeInstanceModal";
 import styles from "./upgrade.module.css";
 
@@ -43,7 +50,7 @@ export interface AddLoaderModalProps {
   inst: InstanceSummary;
   /** 实例此刻不能装加载器的原因（与入口按钮同一条，见 addLoaderReason）；能装为 undefined。 */
   lockReason: string | undefined;
-  /** 已入队，随后弹窗关上。 */
+  /** 就地安装已入队，随后弹窗关上。在副本上安装时不调用：此实例没有变。 */
   onQueued?: () => void;
   onClose: () => void;
 }
@@ -53,6 +60,8 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
   if (mcVersion === null) throw new Error("读不出游戏版本的实例不能打开安装加载器");
   const run = useRunner();
   const actions = useLauncherActions();
+  // 副本名称的校验要全部实例名；只订阅名字，别的实例的进度与状态变化不让弹窗重渲染
+  const ids = useLauncherSelector((s) => s.instances.map((i) => i.id), shallowArrayEqual);
   const manifest = useManifest();
   // 清单没读到或没收录这个版本时都列出来，装不了的由加载器版本列表为空说明
   const listed = manifest.data === undefined ? undefined : gameVersionsFromManifest(manifest.data).find((v) => v.id === mcVersion);
@@ -68,11 +77,14 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
   const checked = checkGate.view === "content" && target !== null ? preview : null;
 
   const carry = useCarryWorlds(inst);
+  const [cloneFirst, setCloneFirst] = useState(false);
+  const [cloneName, setCloneName] = useState(() => defaultCloneName(inst.name, ids));
   const [submitting, setSubmitting] = useState(false);
   const reflow = useReflow<HTMLDivElement>();
 
-  // 带着存档转隔离时，不隔离就不再是拦着的问题
-  const blockers = checked !== null && checked.status === "ready" ? checked.data.blockers.filter((b) => !(carry.carrying && b.kind === "not_isolated")) : [];
+  const trimmedName = cloneName.trim();
+  const nameError = cloneFirst ? instanceNameError(trimmedName, ids) : null;
+  const blockers = checked !== null && checked.status === "ready" ? blockersFor(checked.data, cloneFirst, carry.carrying) : [];
 
   const submitReason = ((): string | undefined => {
     if (lockReason !== undefined) return lockReason;
@@ -84,20 +96,22 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
     }
     if (checked === null || checked.status === "loading") return COPY.checkingReason;
     if (checked.status === "error") return COPY.checkFailedReason;
-    if (blockers.length > 0) return addLoaderBlockerReason(blockers[0]);
+    if (blockers.length > 0) return addLoaderBlockerItemReason(blockers[0]);
     if (carry.status === "error") return COPY.worldsFailedReason;
     if (carry.status === "loading") return COPY.worldsLoadingReason;
+    if (nameError !== null) return nameError;
     return undefined;
   })();
 
   const submit = async () => {
     if (target === null) throw new Error("加载器与版本没选好时不能安装");
+    const cloneAs = cloneFirst ? trimmedName : null;
     const carryWorlds = carry.picked;
     setSubmitting(true);
-    const outcome = await run(() => actions.upgradeInstance({ id: inst.id, target, migrations: [], disable: [], cloneAs: null, carryWorlds }), ACTION_ERROR.addLoader);
+    const outcome = await run(() => actions.upgradeInstance({ id: inst.id, target, migrations: [], disable: [], cloneAs, carryWorlds }), ACTION_ERROR.addLoader);
     setSubmitting(false);
     if (!outcome.ok) return;
-    onQueued?.();
+    if (cloneAs === null) onQueued?.();
     onClose();
   };
 
@@ -109,7 +123,7 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
   const versionOptions: SelectOption<string>[] = available === undefined ? [] : available.map((v) => ({ value: v.version, label: loaderVersionLabel(v, recommended) }));
   const backup = checked !== null && checked.status === "ready" ? COPY.backup(checked.data.worlds.length, checked.data.saves_bytes) : COPY.backupPending;
 
-  const layoutKey = [loader, loaderVersions.status === "error", checked === null ? "none" : checked.status, blockers.length, carry.layoutKey].join("|");
+  const layoutKey = [loader, loaderVersions.status === "error", checked === null ? "none" : checked.status, blockers.length, cloneFirst, nameError === null, carry.layoutKey].join("|");
 
   const footer = (
     <>
@@ -185,9 +199,9 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
             )}
             {blockers.length > 0 && (
               <ul key="blockers" className={styles.blockers} aria-label={COPY.blockedTitle}>
-                {blockers.map((blocker) => (
-                  <li key={blocker.kind}>
-                    <WarnNote>{addLoaderBlockerReason(blocker)}</WarnNote>
+                {blockers.map((item) => (
+                  <li key={`${item.source}:${item.blocker.kind}`}>
+                    <WarnNote>{addLoaderBlockerItemReason(item)}</WarnNote>
                   </li>
                 ))}
               </ul>
@@ -195,12 +209,27 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
           </Appear>
         </div>
 
-        {carry.carrying ? (
+        <div className={styles.block}>
+          <Toggle checked={cloneFirst} onChange={setCloneFirst} label={COPY.onCopy} description={COPY.onCopyHint} />
+          <Appear>
+            {cloneFirst ? (
+              <Field key="copy-name" label={UPGRADE_COPY.copyName} error={nameError === null ? undefined : nameError}>
+                <TextInput value={cloneName} onChange={setCloneName} />
+              </Field>
+            ) : (
+              // 转隔离时不备份：共用文件夹里的原件就是安装前的那一份
+              !carry.carrying && (
+                <p key="backup" className={styles.hint}>
+                  {backup}
+                </p>
+              )
+            )}
+          </Appear>
+        </div>
+        {carry.carrying && (
           <div className={styles.block}>
-            <CarryWorldsPicker carry={carry} hint={COPY.worldsHint} />
+            <CarryWorldsPicker carry={carry} hint={cloneFirst ? COPY.worldsHintCopy : COPY.worldsHint} />
           </div>
-        ) : (
-          <p className={styles.hint}>{backup}</p>
         )}
         <Appear>{inst.modpack !== null && <WarnNote key="modpack">{COPY.modpack}</WarnNote>}</Appear>
         {/* 检查对读屏播报：播报区预先挂好、先空着，加载态亮出才写字 */}

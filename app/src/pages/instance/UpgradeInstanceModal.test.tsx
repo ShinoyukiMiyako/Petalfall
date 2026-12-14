@@ -683,6 +683,13 @@ describe("原版实例安装加载器", () => {
     await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, isolated: false, mods: [], blockers: [{ kind: "not_isolated" }] }));
     expect(textOf(dialog())).toContain("按键设置与服务器列表将一并复制。");
     expect(textOf(dialog())).toContain("共用文件夹里的 Mod、资源包、光影与 config 不会复制。");
+    // 改成在副本上安装时，转隔离的是副本
+    click(cloneSwitch());
+    await elapse();
+    expect(textOf(dialog())).toContain("副本将使用独立的文件夹，不再与其他实例共用存档。");
+    click(cloneSwitch());
+    await elapse();
+    expect(textOf(dialog())).toContain("安装加载器后，此实例将使用独立的文件夹");
     click(button("选择 空岛", dialog()));
     click(button("安装", dialog()));
     await flush();
@@ -705,6 +712,36 @@ describe("原版实例安装加载器", () => {
     await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [], blockers: [{ kind: "has_dependents", dependents: ["甲"] }] }));
     expect(textOf(dialog())).toContain("实例「甲」依赖此实例，无法安装加载器");
     expect(await reasonOf(button("安装", dialog()))).toBe("实例「甲」依赖此实例，无法安装加载器");
+  });
+
+  it("被其他实例依赖时改为在副本上安装：不再拦着，先入队复制、再为副本安装，弹窗关上", async () => {
+    instances.push(instanceDto(VANILLA, { mc_version: "1.21.1", loaders: [], isolated: true }));
+    await openPage();
+    act(() => nav.go({ page: "instance", id: VANILLA, tab: "mods" }));
+    await flush();
+    click(button("安装加载器"));
+    await flush();
+    await elapse();
+    expect(cloneSwitch().getAttribute("aria-checked")).toBe("false");
+    expect(textOf(dialog())).toContain("先复制此实例，再为副本安装加载器。原实例保持不变。");
+    await pick("加载器", "Fabric");
+    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [], blockers: [{ kind: "has_dependents", dependents: ["甲"] }] }));
+    click(cloneSwitch());
+    await elapse();
+    expect(textOf(dialog())).not.toContain("当前无法安装加载器");
+    expect((control("副本名称") as HTMLInputElement).value).toBe("原版 副本");
+    typeInto(control("副本名称") as HTMLInputElement, "创造");
+    expect(await reasonOf(button("安装", dialog()))).toBe("已存在同名实例，请使用其他名称");
+    typeInto(control("副本名称") as HTMLInputElement, "原版 Fabric");
+    click(button("安装", dialog()));
+    await flush();
+    const clone = launcher.state.tasks.find((t) => t.kind === "instance_clone");
+    const upgrade = launcher.state.tasks.find((t) => t.kind === "instance_upgrade");
+    if (clone === undefined || upgrade === undefined) throw new Error("没有入队复制与安装两个任务");
+    expect(clone.spec.args).toEqual({ id: VANILLA, newName: "原版 Fabric" });
+    expect(upgrade.spec.args).toEqual({ id: "原版 Fabric", target: TO_FABRIC, migrations: [], disable: [], backupWorlds: false, addLoader: true });
+    await elapse();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("入队后任务行与头图标签都按安装加载器说", async () => {
