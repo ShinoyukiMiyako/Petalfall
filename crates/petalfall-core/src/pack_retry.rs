@@ -8,7 +8,7 @@
 //! 位置、有效期与清理同整合包本体的重试位：每一次没成的导入在缓存的 `modpacks/` 下留一个目录
 //! `files-<8 位十六进制>-retry`，最后一次动它之后七天没人来取就清掉（见 [`Petalfall::sweep_pack_caches`]）。取消之后命令
 //! 要在一秒内返回，几 GB 的文件只有同卷改名来得及：缓存与游戏目录不在一个卷上时，改放游戏目录元数据区的
-//! `.petalfall/modpacks/`。
+//! `.petalfall/modpacks/`。玩家切到别的游戏目录之后，原目录里的这一处照样按七天清，目录移出设置里的列表后不再管。
 
 use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
@@ -216,19 +216,17 @@ fn rename_into(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::rename(from, to)
 }
 
-impl Petalfall {
-    /// 游戏目录元数据区里的那个根，只在缓存与游戏目录不同卷时用。
-    pub(crate) fn game_dir_retry_root(&self) -> PathBuf {
-        self.game_dir()
-            .join(PETALFALL_META_DIR)
-            .join(PACK_CACHE_DIR)
-    }
+/// 游戏目录 `game_dir` 元数据区里的那个根，只在缓存与游戏目录不同卷时用。
+pub(crate) fn game_dir_retry_root(game_dir: &Path) -> PathBuf {
+    game_dir.join(PETALFALL_META_DIR).join(PACK_CACHE_DIR)
+}
 
+impl Petalfall {
     fn kept_files_root(&self) -> PathBuf {
         let cache = self.cache_root().join(PACK_CACHE_DIR);
         match same_volume(&cache, self.game_dir()) {
             Ok(true) => cache,
-            Ok(false) => self.game_dir_retry_root(),
+            Ok(false) => game_dir_retry_root(self.game_dir()),
             Err(err) => {
                 tracing::warn!(cache = %cache.display(), error = %err, "判断不了缓存与游戏目录是否同卷，整合包文件的重试位放在缓存里");
                 cache

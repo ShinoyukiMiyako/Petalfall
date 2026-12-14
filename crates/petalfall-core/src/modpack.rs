@@ -65,7 +65,7 @@ use crate::instances::java_readable_name;
 use crate::modpack_open::{OpenedPack, UnwrappedPack};
 use crate::pack_identify::PackOrigin;
 use crate::pack_landing::{ProtectedLanding, protected_landing};
-use crate::pack_retry::{KeptBatch, KeptFile};
+use crate::pack_retry::{KeptBatch, KeptFile, game_dir_retry_root};
 use crate::pack_sync::hash::{Checksum, ChecksumAlgo, checksum_file};
 use crate::pack_sync::import_ledger::{ImportFacts, ImportedFile, build_import_ledger};
 use crate::pack_sync::model::PathKey;
@@ -1560,14 +1560,23 @@ impl Petalfall {
     }
 
     /// 清一次平台整合包下载缓存里的残留，口径见 [`sweep_stale_pack_caches`]，清不掉只记日志。缓存与游戏目录不同卷时
-    /// 下好的文件留在游戏目录元数据区里（见 `pack_retry`），当前游戏目录的那一处一并清。
+    /// 下好的文件留在游戏目录元数据区里（见 `pack_retry`），当前游戏目录与设置里登记的其他游戏目录的那一处一并清：
+    /// 玩家导入没成之后切到别的游戏目录，原目录里留下的 Mod 可能有几个 GB，不能等切回去才清。目录移出列表后就不再
+    /// 清，不为这种少见的情形另外记下用过哪些目录。
     ///
     /// 下载平台整合包时也会清，但用户之后不再导入的话那一处轮不到，导入没成时留进重试位的包与文件（可能几个 GB）
     /// 就一直占着磁盘，所以启动时再清一次。
     pub async fn sweep_pack_caches(&self) {
         let now = SystemTime::now();
         sweep_stale_pack_caches(&self.cache_root().join(PACK_CACHE_DIR), now).await;
-        sweep_stale_pack_caches(&self.game_dir_retry_root(), now).await;
+        let extras = self
+            .config()
+            .extra_game_directories
+            .iter()
+            .map(|dir| dir.path.as_path());
+        for game_dir in std::iter::once(self.game_dir()).chain(extras) {
+            sweep_stale_pack_caches(&game_dir_retry_root(game_dir), now).await;
+        }
     }
 
     /// 平台整合包下载到缓存目录，返回包路径与它的缓存。
@@ -4882,6 +4891,36 @@ pub(crate) mod tests {
 
         assert_eq!(pack_cache_entries(tmp.path()), vec!["modrinth-new-retry"]);
         assert!(fresh.join("pack.mrpack").is_file());
+    }
+
+    /// 缓存与游戏目录不同卷时下好的文件留在游戏目录里；玩家切走之后，设置里登记的其他游戏目录里那一处也按七天清。
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn sweeping_at_startup_covers_other_listed_game_directories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let other = tmp.path().join("other-mc");
+        let root = game_dir_retry_root(&other);
+        let stale = root.join("files-0000dead-retry");
+        let fresh = root.join("files-0000beef-retry");
+        for dir in [&stale, &fresh] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("sha1-00"), b"x").unwrap();
+        }
+        backdate_past_stale_age(&stale);
+        let config = PetalfallConfig {
+            extra_game_directories: vec![crate::config::NamedDirectory {
+                name: "other".to_owned(),
+                path: other.clone(),
+            }],
+            ..PetalfallConfig::default()
+        };
+
+        Petalfall::for_test(config, tmp.path().join("data"), tmp.path().join("mc"))
+            .sweep_pack_caches()
+            .await;
+
+        assert!(!stale.exists(), "切走的游戏目录里过期的重试位要清掉");
+        assert!(fresh.join("sha1-00").is_file());
     }
 
     /// 下载平台整合包时顺手清残留：上一次被杀掉的进程留下的目录在这里消失，新近的目录不动。
