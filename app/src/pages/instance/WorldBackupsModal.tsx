@@ -29,7 +29,7 @@ import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { DATA_PACK_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_BLOCKER_LABEL, WORLD_OPS_COPY } from "./copy";
 import styles from "./instance.module.css";
-import { worldName } from "./model";
+import { worldName, type WorkLock } from "./model";
 import type { InstanceOps } from "./ops";
 import { ModuleError, SlowHint, useModuleView } from "./parts";
 
@@ -79,11 +79,7 @@ export function worldLockReasons(input: WorldLockInput): { backup: string | unde
   }
   const blocker =
     input.status === "installing"
-      ? input.activity === "repairing" || input.repairTask
-        ? WORLD_BLOCKER_LABEL.repairing
-        : input.activity === "upgrading" || input.upgradeTask
-          ? WORLD_BLOCKER_LABEL.upgrading
-          : WORLD_BLOCKER_LABEL.installing
+      ? installingBlocker(input)
       : input.activity === "renaming"
         ? WORLD_BLOCKER_LABEL.renaming
         : input.activity === "deleting"
@@ -106,6 +102,23 @@ function gameActive(input: WorldLockInput): boolean {
   return input.sessionActive || input.activity === "launching" || input.activity === "running";
 }
 
+/** 安装类任务进行中时「正在<活动>」的说法：补全与升级游戏版本各有说法，其余是安装。 */
+function installingBlocker(input: Pick<WorldLockInput, "activity" | "repairTask" | "upgradeTask">): string {
+  if (input.activity === "repairing" || input.repairTask) return WORLD_BLOCKER_LABEL.repairing;
+  if (input.activity === "upgrading" || input.upgradeTask) return WORLD_BLOCKER_LABEL.upgrading;
+  return WORLD_BLOCKER_LABEL.installing;
+}
+
+/**
+ * 存档卡头「从备份恢复」此刻打不开的原因，能打开为 undefined。列能找回的存档要先按实例此刻的隔离解析工作目录，安装、改名、
+ * 删除、移动、复制进行中解析不出来，所以与打开存档文件夹同一把锁（ops 的 work）；说法与存档行的备份、恢复相同，安装类任务
+ * 同样细分成修复、升级游戏版本。
+ */
+export function recoverLockReason(input: WorldLockInput, work: WorkLock | null): string | undefined {
+  if (work === null) return undefined;
+  return COPY.blocked(input.name, work === "installing" ? installingBlocker(input) : WORLD_BLOCKER_LABEL[work]);
+}
+
 /**
  * 导入、复制存档（manage）与重命名、移到回收站（replace）此刻做不了的原因。后端分别按备份（只添不换）与恢复（要换掉
  * 存档）的占用办，所以除了游戏开着时的说法，其余与备份、恢复的原因相同。
@@ -125,6 +138,8 @@ export interface WorldOps {
   manageReason: string | undefined;
   /** 「重命名」「移到回收站」此刻做不了的原因（不看是哪个存档）；能做为 undefined。 */
   replaceReason: string | undefined;
+  /** 存档卡头「从备份恢复」此刻打不开的原因；能打开为 undefined。 */
+  recoverReason: string | undefined;
   /** 有备份、导出、恢复或复制任务在排队或进行中的存档文件夹名。 */
   busyWorlds: readonly string[];
   /** 本实例的存档上有任务在排队或进行中（含导入与别的实例往这里复制）。 */
@@ -217,6 +232,7 @@ export function useWorldOps(inst: InstanceSummary, ops: InstanceOps): WorldOps {
     restoreReason: reasons.restore,
     manageReason: manage.manage,
     replaceReason: manage.replace,
+    recoverReason: recoverLockReason(lockInput, ops.work),
     busyWorlds: worlds,
     worldTask,
     backup,

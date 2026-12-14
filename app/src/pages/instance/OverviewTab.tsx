@@ -79,7 +79,7 @@ import { Thumb } from "../../ui/Thumb";
 import { Tooltip } from "../../ui/Tooltip";
 import { AddLoaderModal, addLoaderReason } from "./AddLoaderModal";
 import { ADD_LOADER_COPY } from "./add-loader-copy";
-import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_BLOCKER_LABEL, WORLD_OPS_COPY } from "./copy";
+import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_OPS_COPY } from "./copy";
 import { DataPacksModal } from "./DataPacksModal";
 import { useJavaInfo, useMemoryInfo } from "./hooks";
 import styles from "./instance.module.css";
@@ -635,9 +635,6 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
   const [backupsOf, setBackupsOf] = useState<WorldRef | null>(null);
   const [backupsOpen, setBackupsOpen] = useState(false);
   const [recovering, setRecovering] = useState(false);
-  // 列出能找回的存档要先按实例此刻的隔离解析工作目录，安装、改名、删除、移动、复制进行中解析不出来，打开只会看到读取失败：
-  // 与打开存档文件夹同一把锁，说法与存档行的备份、恢复相同
-  const recoverReason = ops.work === null ? undefined : WORLD_BACKUP_COPY.blocked(inst.name, WORLD_BLOCKER_LABEL[ops.work]);
   // 导入、复制、重命名的弹窗只在打开时挂载，同时只开一个
   const [dialog, setDialog] = useState<{ kind: "import"; source: string } | { kind: "copy"; world: string } | { kind: "rename"; world: WorldRef } | null>(null);
   const [packsOf, setPacksOf] = useState<WorldRef | null>(null);
@@ -679,7 +676,7 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
         actions={
           <>
             <MenuButton items={importItems} placement="bottom-end" trigger={(props) => <IconButton {...props} icon="upload" size="sm" label={WORLD_OPS_COPY.importMenu} />} />
-            <IconButton icon="history" label={RECOVER_WORLD_COPY.open} size="sm" disabledReason={recoverReason} onClick={() => setRecovering(true)} />
+            <IconButton icon="history" label={RECOVER_WORLD_COPY.open} size="sm" disabledReason={worldOps.recoverReason} onClick={() => setRecovering(true)} />
             <FolderButton ops={ops} target="saves" label={OVERVIEW_COPY.openSaves} size="sm" />
           </>
         }
