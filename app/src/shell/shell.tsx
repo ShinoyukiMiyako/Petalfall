@@ -159,7 +159,10 @@ export interface ShellApi {
   placeLocalFiles(place: PlaceRequest, into?: string): void;
   /** 登记收 .jar 的页面：只拿走 .jar，别的拖放仍归外壳；返回注销函数。 */
   registerJarDrop(target: JarDropTarget): () => void;
-  /** 登记收 .zip 的页面（实例的资源页）：只拿走 .zip，当资源包或光影添加，别的拖放仍归外壳；返回注销函数。 */
+  /**
+   * 登记收资源包与光影的页面（实例的资源页）：拖进来的文件仍由外壳按内容分流，认出的资源包与光影交给它添加，
+   * 别的照外壳的规则走；返回注销函数。
+   */
   registerPackDrop(target: PackDropTarget): () => void;
   /** 拖动经过窗口时外壳要显示的放置提示（外壳布局据此绘制）。 */
   fileDropHint: FileDropHint;
@@ -732,9 +735,10 @@ function ShellCore({ children }: { children: ReactNode }) {
     [actions, go, replace],
   );
 
-  // 拖进来的 .mrpack 一定是整合包，不问后端；.zip 逐个认出种类后按 domain/local-files 的规则分流
+  // 拖进来的 .mrpack 一定是整合包，不问后端；.zip 逐个认出种类后按 domain/local-files 的规则分流。资源页登记了接收方时，
+  // 分流到资源包与光影的直接交给它添加到那一页的实例：人已经停在要放的地方，不再问放进哪个实例
   const openLocalFiles = useCallback(
-    (paths: readonly string[]) => {
+    (paths: readonly string[], packs: PackDropTarget | undefined) => {
       void run(async () => {
         const files = await Promise.all(
           paths.map(async (path): Promise<IdentifiedFile> => (fileExtension(path) === "mrpack" ? { path, kind: "modpack", folder: null } : { path, ...(await actions.identifyLocalFile(path)) })),
@@ -745,6 +749,10 @@ function ShellCore({ children }: { children: ReactNode }) {
         if (action !== null && action.kind === "modpack") {
           opened = action.file;
           go({ page: "discover", importFile: action.file });
+        } else if (action !== null && action.kind === "place" && action.place.kind === "packs" && packs !== undefined) {
+          const reason = packs.lockReason();
+          if (reason === undefined) packs.onDrop(action.place.files.map((file) => file.path));
+          else actions.toast("warning", DROP_COPY.packsLocked, reason);
         } else if (action !== null && action.kind === "place") {
           if (action.place.kind === "world") opened = action.place.file;
           placeLocalFiles(action.place);
@@ -771,7 +779,6 @@ function ShellCore({ children }: { children: ReactNode }) {
     rejectUnsupported: () => void actions.toast("warning", DROP_COPY.notImportable.title, DROP_COPY.notImportable.body),
     rejectJars: () => void actions.toast("warning", DROP_COPY.jarElsewhere.title, DROP_COPY.jarElsewhere.body),
     rejectLockedJars: (reason) => void actions.toast("warning", DROP_COPY.modsLocked, reason),
-    rejectLockedPacks: (reason) => void actions.toast("warning", DROP_COPY.packsLocked, reason),
     openAuthServer: (url) => void run(() => actions.openAuthlibServer(url), ACTION_ERROR.authlib),
     reportError: (error) => void run(() => Promise.reject(error), SHELL_ACTION_ERROR.fileDrop),
   });

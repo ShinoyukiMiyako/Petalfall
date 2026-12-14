@@ -471,34 +471,67 @@ describe("窗口级拖放：页面收 .jar", () => {
   });
 });
 
-describe("窗口级拖放：资源页收 .zip", () => {
+describe("窗口级拖放：资源页收资源包与光影", () => {
+  const RES = "D:\\Downloads\\Faithful 32x.zip";
+  const SHADER = "D:\\Downloads\\Complementary.zip";
+  const WRAPPED = "D:\\Downloads\\Wrapped.zip";
+  const WORLD = "D:\\Downloads\\Skyblock.zip";
+  const KINDS: Record<string, LocalFileDto> = {
+    [RES]: { kind: "resource_pack", folder: null },
+    [SHADER]: { kind: "shader", folder: null },
+    [WRAPPED]: { kind: "resource_pack", folder: "Faithful 32x" },
+    [WORLD]: { kind: "world", folder: null },
+  };
   const packTarget = (reason?: string) => ({ lockReason: vi.fn(() => reason), onDrop: vi.fn() });
   const toastsNow = () => launcher.state.toasts.map((t) => [t.tone, t.title, t.body]);
 
-  it("登记期间 .zip 交给资源页、不按内容分流；.mrpack 照常导入；此刻收不了时写明原因", async () => {
+  beforeEach(() => {
+    ipc.overrides.set("identify_local_file", (args) => KINDS[args.path as string]);
+  });
+
+  it("认出的资源包与光影直接交给资源页，不问放进哪个实例；包在下一层文件夹里的写明原因；此刻收不了时只说明原因", async () => {
     await mount();
     const target = packTarget();
     const off = { current: () => {} };
     act(() => void (off.current = shell.registerPackDrop(target)));
-    fire({ type: "enter", content: { kind: "files", paths: [CF_PACK, "D:\\notes.txt"] } });
+    fire({ type: "enter", content: { kind: "files", paths: [RES, "D:\\notes.txt"] } });
     expect(shell.fileDropHint).toBe("packs");
     expect(hintText()).toBe(DROP_COPY.packsHint);
-    fire({ type: "drop", content: { kind: "files", paths: [CF_PACK, "D:\\notes.txt", PACK] } });
-    expect(target.onDrop.mock.calls).toEqual([[[CF_PACK]]]);
+    await drop([RES, "D:\\notes.txt", WRAPPED, SHADER]);
+    expect(target.onDrop.mock.calls).toEqual([[[RES, SHADER]]]);
     expect(nav.route).toEqual({ page: "home" });
-    expect(ipc.calls.some((c) => c.cmd === "identify_local_file")).toBe(false);
-
-    await drop([PACK]);
-    expect(nav.route).toEqual({ page: "discover", importFile: PACK });
+    expect(toastsNow()).toEqual([["warning", DROP_COPY.refusedOne("Wrapped.zip"), LOCAL_FILE_COPY.wrappedResourcePack("Faithful 32x")]]);
     act(() => off.current());
 
     const locked = packTarget("游戏正在运行");
     act(() => void shell.registerPackDrop(locked));
-    fire({ type: "enter", content: { kind: "files", paths: [CF_PACK] } });
+    fire({ type: "enter", content: { kind: "files", paths: [RES] } });
     expect(shell.fileDropHint).toBeNull();
-    fire({ type: "drop", content: { kind: "files", paths: [CF_PACK] } });
+    await drop([RES]);
     expect(locked.onDrop).not.toHaveBeenCalled();
-    expect(toastsNow()).toEqual([["warning", DROP_COPY.packsLocked, "游戏正在运行"]]);
+    expect(toastsNow().at(-1)).toEqual(["warning", DROP_COPY.packsLocked, "游戏正在运行"]);
+  });
+
+  it("不是包的 .zip 与 .mrpack 和别的页面一样分流：存档到概览问放进哪个实例，整合包到发现页导入", async () => {
+    await mount();
+    const target = packTarget();
+    act(() => void shell.registerPackDrop(target));
+    await drop([WORLD]);
+    expect(nav.route).toEqual({ page: "instance", id: launcher.state.instances[0].id, tab: "overview", place: { kind: "world", file: WORLD } });
+    await drop([PACK]);
+    expect(nav.route).toEqual({ page: "discover", importFile: PACK });
+    expect(target.onDrop).not.toHaveBeenCalled();
+    expect(toastsNow()).toEqual([]);
+  });
+
+  it("整合包和资源包一起拖进来：和别的页面一样一个都不处理，写明各是哪种", async () => {
+    await mount();
+    const target = packTarget();
+    act(() => void shell.registerPackDrop(target));
+    await drop([PACK, RES]);
+    expect(target.onDrop).not.toHaveBeenCalled();
+    expect(nav.route).toEqual({ page: "home" });
+    expect(toastsNow()).toEqual([["warning", DROP_COPY.mixedTitle, DROP_COPY.mixedBody([DROP_COPY.groupName.modpack, DROP_COPY.groupName.packs])]]);
   });
 });
 

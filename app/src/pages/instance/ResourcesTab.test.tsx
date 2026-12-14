@@ -308,8 +308,9 @@ it("从本地添加：一次选中的几个 .zip 一起交给添加命令", asyn
   expect(callsOf(ipc, "add_local_packs")).toEqual([{ id: ID, paths: ["D:\\下载\\Faithful.zip", "D:\\下载\\Stay True.zip"] }]);
 });
 
-it("停在资源标签时拖进窗口的 .zip 交给添加命令，按结果给通知", async () => {
-  ipc.overrides.set("add_local_packs", (args) => (args.paths as string[]).map((source) => ({ status: "ok", source, file_name: source.split("\\").at(-1), kind: "resource_pack" })));
+it("停在资源标签时拖进窗口、认出是资源包的 .zip 交给添加命令，按结果给通知", async () => {
+  ipc.overrides.set("identify_local_file", () => ({ kind: "resource_pack", folder: null }));
+  ipc.overrides.set("add_local_packs",(args) => (args.paths as string[]).map((source) => ({ status: "ok", source, file_name: source.split("\\").at(-1), kind: "resource_pack" })));
   await open();
   await act(async () => {
     for (const handler of [...dropHandlers]) handler({ type: "drop", content: { kind: "files", paths: ["D:\\下载\\Faithful.zip", "D:\\下载\\notes.txt"] } });
