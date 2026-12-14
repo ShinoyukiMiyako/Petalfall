@@ -76,6 +76,8 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 type SystemLookup =
     Box<dyn Fn(String) -> BoxFuture<std::io::Result<Vec<SocketAddr>>> + Send + Sync>;
+/// 按主机记的选路。
+type Book = Mutex<HashMap<String, HostState>>;
 
 tokio::task_local! {
     /// 正在建的这条连接。由 [`ConnectLayer`] 设好，解析器往里写查了谁、从哪查到的。
@@ -90,7 +92,10 @@ pub struct DnsFallback(Arc<Inner>);
 struct Inner {
     system: SystemLookup,
     doh: Doh,
-    hosts: Mutex<HashMap<String, HostState>>,
+    hosts: Book,
+    /// 受守卫的客户端改问公共 DNS 的记录，见 [`DnsFallback::resolve_for_guard`]。不记进 `hosts`：系统 DNS 给的本机
+    /// 地址可能正是 hosts 文件指给本机加速工具的，共享客户端连得上，不能因为受守卫的一方拒收就让它也绕开。
+    guard_hosts: Book,
 }
 
 impl Default for DnsFallback {
@@ -120,6 +125,7 @@ impl DnsFallback {
                 client: OnceLock::new(),
             },
             hosts: Mutex::new(HashMap::new()),
+            guard_hosts: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -175,7 +181,8 @@ impl DnsFallback {
                     Ok(_) => std::io::Error::other("系统 DNS 没有给出地址"),
                     Err(err) => err,
                 };
-                match self.system_lookup_failed(&host, Vec::new(), error_with_causes(&error)) {
+                let reason = error_with_causes(&error);
+                match self.system_lookup_failed(&self.0.hosts, &host, Vec::new(), reason) {
                     Some(switch) => (switch, Some(error), Instant::now()),
                     None => return Err(error),
                 }
@@ -183,7 +190,7 @@ impl DnsFallback {
         };
         note(Source::Public(Arc::clone(&switch)), Vec::new(), since);
         let answered = switch.answer.initialized();
-        if let Some(mut addrs) = self.public_addrs(&host, &switch).await {
+        if let Some(mut addrs) = self.public_addrs(&self.0.hosts, &host, &switch).await {
             if !answered {
                 since = Instant::now();
             }
@@ -202,8 +209,9 @@ impl DnsFallback {
         }
     }
 
-    /// 公共 DNS 给这个主机的地址；一次切换只查一次，同时来的几条连接等同一个结果。查不到时撤回到系统 DNS 并返回 `None`。
-    async fn public_addrs(&self, host: &str, switch: &Switch) -> Option<Vec<IpAddr>> {
+    /// 公共 DNS 给这个主机的地址；一次切换只查一次，同时来的几条连接等同一个结果。查不到时在 `book` 里撤回到系统 DNS
+    /// 并返回 `None`。
+    async fn public_addrs(&self, book: &Book, host: &str, switch: &Switch) -> Option<Vec<IpAddr>> {
         switch
             .answer
             .get_or_init(|| async {
@@ -226,7 +234,7 @@ impl DnsFallback {
                             error = %error,
                             "系统 DNS 的结果用不了，公共 DNS 也没有查到，仍用系统 DNS"
                         );
-                        self.pause(host, UNANSWERED_PAUSE);
+                        self.pause(book, host, UNANSWERED_PAUSE);
                         None
                     }
                 }
@@ -244,7 +252,7 @@ impl DnsFallback {
     ///
     /// 有的网络把封锁的域名解析成 0.0.0.0 或 127.0.0.1，公网主机的地址全落在这两类，几乎只可能是这种污染；受守卫的客户端
     /// 拒收这类地址，不改问的话一律被拒。混进了别的地址、或者指向私网段的不改问：那可能是内网自己的解析，照样拒掉。
-    /// 改问的结论记在与共享客户端共用的记录里，一次切换只查一次公共 DNS。
+    /// 改问的结论只记在受守卫的客户端自己的记录里，解析器与发请求前的本地核对共用，一次切换只查一次公共 DNS。
     pub(crate) async fn resolve_for_guard(&self, name: String) -> std::io::Result<Vec<SocketAddr>> {
         let addrs = (self.0.system)(name.clone()).await?;
         let host = host_key(&name);
@@ -252,12 +260,13 @@ impl DnsFallback {
         if !sinkholed || !is_public_name(&host) {
             return Ok(addrs);
         }
+        let book = &self.0.guard_hosts;
         let system_addrs = addrs.iter().map(SocketAddr::ip).collect();
         let reason = "系统 DNS 只给出了未指定地址或本机地址".to_owned();
-        let Some(switch) = self.system_lookup_failed(&host, system_addrs, reason) else {
+        let Some(switch) = self.system_lookup_failed(book, &host, system_addrs, reason) else {
             return Ok(addrs);
         };
-        match self.public_addrs(&host, &switch).await {
+        match self.public_addrs(book, &host, &switch).await {
             Some(public) => Ok(public
                 .into_iter()
                 .map(|ip| SocketAddr::new(ip, 0))
@@ -266,16 +275,17 @@ impl DnsFallback {
         }
     }
 
-    /// 系统 DNS 没给出用得上的地址，换到公共 DNS。`system_addrs` 是它给了却用不上的地址，解析失败时为空。解析期间别的连接
-    /// 已经把这个主机撤回到系统 DNS 时返回 `None`。
+    /// 系统 DNS 没给出用得上的地址，在 `book` 里换到公共 DNS。`system_addrs` 是它给了却用不上的地址，解析失败时为空。
+    /// 解析期间别的连接已经把这个主机撤回到系统 DNS 时返回 `None`。
     fn system_lookup_failed(
         &self,
+        book: &Book,
         host: &str,
         system_addrs: Vec<IpAddr>,
         reason: String,
     ) -> Option<Arc<Switch>> {
         let now = Instant::now();
-        let mut hosts = self.hosts();
+        let mut hosts = lock(book);
         let state = state_of(&mut hosts, host, now);
         match &state.route {
             Route::Public { switch, .. } => Some(Arc::clone(switch)),
@@ -288,9 +298,9 @@ impl DnsFallback {
         }
     }
 
-    fn pause(&self, host: &str, duration: Duration) {
+    fn pause(&self, book: &Book, host: &str, duration: Duration) {
         let now = Instant::now();
-        *state_of(&mut self.hosts(), host, now) = HostState::paused(now + duration);
+        *state_of(&mut lock(book), host, now) = HostState::paused(now + duration);
     }
 
     /// 一条连接连成了。同一批里断掉的往往比连成的先出结果，主机可能已经因此换走，这时换回连成的这一路。
@@ -362,9 +372,13 @@ impl DnsFallback {
     }
 
     fn hosts(&self) -> MutexGuard<'_, HashMap<String, HostState>> {
-        // 锁里只有取值与赋值，中毒了里面的记录也是完整的。
-        self.0.hosts.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.0.hosts)
     }
+}
+
+fn lock(book: &Book) -> MutexGuard<'_, HashMap<String, HostState>> {
+    // 锁里只有取值与赋值，中毒了里面的记录也是完整的。
+    book.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// 主机此刻的记录；过了期的当场还原成先用系统 DNS。
@@ -1186,6 +1200,24 @@ mod tests {
             );
         }
         assert_eq!(rig.doh_asked().await, 1, "刚查不通过，第二次不再问公共 DNS");
+    }
+
+    /// 系统 DNS 给的本机地址可能正是 hosts 文件指给本机加速工具的：受守卫的一方改问了公共 DNS，共享客户端照旧连系统
+    /// DNS 给的地址，不跟着绕开。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_guard_switch_leaves_the_shared_client_on_the_system_answer() {
+        let (_files, url) = file_server().await;
+        let rig = Rig::new(Some(LOOPBACK), "203.0.113.7").await;
+        assert_eq!(
+            rig.fallback
+                .resolve_for_guard(HOST.to_owned())
+                .await
+                .unwrap(),
+            ["203.0.113.7:0".parse::<SocketAddr>().unwrap()]
+        );
+
+        assert_eq!(fetch(&rig.client(PATIENT), &url).await.unwrap(), "jar");
+        assert_eq!(rig.doh_asked().await, 1);
     }
 
     #[test]
