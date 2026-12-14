@@ -114,7 +114,7 @@ pub struct ModpackPreview {
     pub author: Option<String>,
     pub minecraft: String,
     pub loader: Option<PackLoader>,
-    /// 要下载的远程文件数。
+    /// 导入要下载的远程文件数，与 `remote_bytes` 同一批文件：落点被覆盖层盖住的不算。
     pub remote_files: usize,
     /// 导入后落进 `mods/` 的 Mod 数，与平台摘要同一口径（见 `count_pack_mods`）。
     pub mod_files: usize,
@@ -2044,14 +2044,26 @@ impl RemoteFacts {
         self.entries.iter().map(|entry| entry.destination.as_str())
     }
 
-    /// 导入要下载的总字节数。落点在 `covered`（覆盖文件的落点，已转小写，见 [`override_landings`]）里的导入时
-    /// 不下载，不算；其余文件平台没给齐大小时为 `None`，不拿缺了几项的和冒充总量。
+    /// 导入要下载的总字节数，只算 [`Self::downloaded`] 里的文件；这些文件平台没给齐大小时为 `None`，不拿缺了
+    /// 几项的和冒充总量。
     pub(crate) fn download_bytes(&self, covered: &HashSet<String>) -> Option<u64> {
+        self.downloaded(covered).map(|entry| entry.size).sum()
+    }
+
+    /// 导入要下载的文件数，与 [`Self::download_bytes`] 同一批文件，预览与摘要报的文件数和下载量才对得上。
+    pub(crate) fn download_files(&self, covered: &HashSet<String>) -> usize {
+        self.downloaded(covered).count()
+    }
+
+    /// 导入时要下载的远程文件：落点在 `covered`（覆盖文件的落点，已转小写，见 [`override_landings`]）里的导入时
+    /// 不下载，不在其中。
+    fn downloaded<'a>(
+        &'a self,
+        covered: &'a HashSet<String>,
+    ) -> impl Iterator<Item = &'a RemoteEntry> {
         self.entries
             .iter()
             .filter(|entry| !covered.contains(&entry.destination.to_lowercase()))
-            .map(|entry| entry.size)
-            .sum()
     }
 }
 
@@ -2304,6 +2316,7 @@ fn preview_of(
 ) -> ModpackPreview {
     let manifest = &archive.manifest;
     let (mods, optional_extras) = pack_entries(archive, &remote, claimed);
+    let covered = override_landings(archive);
     ModpackPreview {
         format: manifest.format,
         name: manifest.name.clone(),
@@ -2312,12 +2325,12 @@ fn preview_of(
         author: manifest.author.clone(),
         minecraft: manifest.minecraft.clone(),
         loader: manifest.loader.clone(),
-        remote_files: manifest.remote.len(),
+        remote_files: remote.download_files(&covered),
         mod_files: count_pack_mods(
             remote.destinations(),
             archive.overrides.iter().map(|entry| entry.path.as_str()),
         ),
-        remote_bytes: remote.download_bytes(&override_landings(archive)),
+        remote_bytes: remote.download_bytes(&covered),
         override_files: archive.overrides.len(),
         override_bytes: archive.overrides_bytes,
         mods,
@@ -6055,7 +6068,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// 下载量只算导入要下载的：落点被覆盖层盖住（不分大小写）的不算，没给大小的被盖住了也不让总量变成未知。
+    /// 下载量与文件数只算导入要下载的：落点被覆盖层盖住（不分大小写）的不算，没给大小的被盖住了也不让总量
+    /// 变成未知。
     #[test]
     fn download_bytes_leave_out_files_covered_by_overrides() {
         let entry = |destination: &str, size: Option<u64>| RemoteEntry {
@@ -6075,11 +6089,13 @@ pub(crate) mod tests {
         };
 
         assert_eq!(facts.download_bytes(&HashSet::new()), None);
+        assert_eq!(facts.download_files(&HashSet::new()), 3);
         let covered = HashSet::from([
             "mods/covered.jar".to_owned(),
             "config/unsized.json".to_owned(),
         ]);
         assert_eq!(facts.download_bytes(&covered), Some(10));
+        assert_eq!(facts.download_files(&covered), 1, "只剩 mods/Kept.jar");
     }
 
     #[test]
@@ -6195,7 +6211,10 @@ pub(crate) mod tests {
 
         let preview = petalfall.preview_modpack_file(&pack).await.unwrap();
         assert_eq!(preview.format, PackFormat::Modrinth);
-        assert_eq!(preview.remote_files, 3);
+        assert_eq!(
+            preview.remote_files, 2,
+            "清单 3 个文件，sodium.jar 被覆盖层盖住，不下载"
+        );
         assert_eq!(preview.mod_files, 4, "sodium、lithium、extra、zoom");
         assert_eq!(
             preview.remote_bytes,
@@ -6323,7 +6342,10 @@ pub(crate) mod tests {
             .await
             .unwrap();
         let preview = preview_of(&archive, remote, &HashSet::new(), Vec::new());
-        assert_eq!(preview.remote_files, 3);
+        assert_eq!(
+            preview.remote_files, 2,
+            "清单 3 个文件，被覆盖层盖住的 create 不下载"
+        );
         assert_eq!(
             preview.mod_files, 3,
             "create 与 jei 是 Mod、材质包不是；覆盖层的 create 盖掉下载的那份，再加 kubejs-extra"

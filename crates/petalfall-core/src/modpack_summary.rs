@@ -68,7 +68,7 @@ pub struct ModpackSummary {
     pub loader: Option<PackLoader>,
     /// 整合包文件本身的字节数。
     pub pack_bytes: u64,
-    /// 导入时要另外下载的远程文件数。
+    /// 导入时要另外下载的远程文件数，与 `remote_bytes` 同一批文件：落点被覆盖层盖住的不算。
     pub remote_files: usize,
     /// 导入后落进 `mods/` 的 Mod 数，与本地预览同一口径（见 `count_pack_mods`）；CurseForge 的远程
     /// 文件按工程大类认，与导入的落点一致。
@@ -193,7 +193,9 @@ impl Petalfall {
         let remote = self
             .remote_facts(&archive.manifest.remote, BlockedProbe::Skip)
             .await?;
-        let remote_bytes = remote.download_bytes(&override_landings(&archive));
+        let covered = override_landings(&archive);
+        let remote_files = remote.download_files(&covered);
+        let remote_bytes = remote.download_bytes(&covered);
         let mod_files = count_pack_mods(
             remote.destinations(),
             archive.overrides.iter().map(|entry| entry.path.as_str()),
@@ -207,7 +209,7 @@ impl Petalfall {
         let manifest = archive.manifest;
         Ok(ModpackSummary {
             format: manifest.format,
-            remote_files: manifest.remote.len(),
+            remote_files,
             name: manifest.name,
             version: manifest.version,
             minecraft: manifest.minecraft,
@@ -457,8 +459,9 @@ impl RemotePackReader {
                 }
             }
         }
-        // 落点被覆盖文件盖住的远程文件导入时不下载，不算进下载量。
+        // 落点被覆盖文件盖住的远程文件导入时不下载，不算进下载量与文件数。
         let covered: HashSet<String> = landed.keys().cloned().collect();
+        let remote_files = remote.download_files(&covered);
         let remote_bytes = remote.download_bytes(&covered);
         let overrides: Vec<(&RemoteEntry, &str)> = landed.into_values().collect();
         let override_files = overrides.len();
@@ -475,7 +478,7 @@ impl RemotePackReader {
         let manifest = self.manifest;
         ModpackSummary {
             format: manifest.format,
-            remote_files: manifest.remote.len(),
+            remote_files,
             name: manifest.name,
             version: manifest.version,
             minecraft: manifest.minecraft,
@@ -947,7 +950,7 @@ pub(crate) mod tests {
         (server, served, total)
     }
 
-    /// 落点被覆盖文件盖住的远程文件（不分大小写）导入时不下载，摘要报的下载量不算它，远程文件数照清单数。
+    /// 落点被覆盖文件盖住的远程文件（不分大小写）导入时不下载，摘要报的下载量与要下载的文件数都不算它。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn summary_download_bytes_leave_out_remote_files_covered_by_overrides() {
         let mut manifest = manifest();
@@ -964,7 +967,10 @@ pub(crate) mod tests {
             .await
             .unwrap();
 
-        assert_eq!(summary.remote_files, 4);
+        assert_eq!(
+            summary.remote_files, 3,
+            "清单 4 个文件，config/Sodium.json 被覆盖层盖住"
+        );
         assert_eq!(summary.remote_bytes, Some(10_600_000));
     }
 
@@ -1152,6 +1158,12 @@ pub(crate) mod tests {
         let preview = petalfall.preview_modpack_file(&local).await.unwrap();
         assert_eq!(summary.mod_files, 4, "sodium、lithium、extra、zoom");
         assert_eq!(preview.mod_files, summary.mod_files);
+        assert_eq!(
+            summary.remote_files, 2,
+            "覆盖层的 sodium.jar 盖住了下载的那份，只下 lithium 与 faithful"
+        );
+        assert_eq!(preview.remote_files, summary.remote_files);
+        assert_eq!(summary.remote_bytes, Some(9_600_000));
         assert_eq!(preview.remote_bytes, summary.remote_bytes);
         // 覆盖文件按落点计：client-overrides 的 extra.jar 盖掉 overrides 的那份，只留它的 10 字节。
         assert_eq!(
