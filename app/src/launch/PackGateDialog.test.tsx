@@ -821,7 +821,7 @@ describe("门禁弹窗：自托管签名整合包", () => {
 
     expect(heading()).toEqual({ title: "更新依赖一项下载设置", subtitle: null });
     expect(dialog().querySelector('[data-signed-block="restricted_files_disabled"]')?.textContent).toBe(
-      "此整合包有 4 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 → 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。",
+      "此整合包有 4 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 · 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。",
     );
     expect(dialog().querySelector('[data-signed-block="restricted_files_disabled"] [data-tone]')?.getAttribute("data-tone")).toBe("warn");
     expect(dialog().querySelector('[data-tone="danger"]')).toBeNull();

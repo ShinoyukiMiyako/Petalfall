@@ -535,13 +535,13 @@ fn newer_text(older: Older, installed: &str, payload: &str, lang: UiLanguage) ->
             let (ci, cp) = (channel_name(ci, lang), channel_name(cp, lang));
             match lang {
                 UiLanguage::ZhCn => format!(
-                    "已安装{ci} {installed}，此安装包为版本更早的{cp} {payload}，无法以此方式切换。如需切换到{cp}，请在落樱的「设置 · 关于」中将更新通道设为{cp}。{cp}发布比 {installed} 更新的版本后，落樱将提示更新。"
+                    "已安装{ci} {installed}，此安装包为版本更早的{cp} {payload}，无法以此方式切换。如需切换到{cp}，请在落樱的「设置 · 关于」中将更新通道设为{cp}。{cp}发布比 {installed} 更新的版本后，可在落樱中检查更新并安装。"
                 ),
                 UiLanguage::EnUs => format!(
-                    "{ci} {installed} is installed, and this installer is for the earlier {cp} {payload}. You can't switch this way. To move to {cp}, choose {cp} as the update channel in Petalfall under Settings > About. Petalfall will notify you of the update once {cp} has a version newer than {installed}."
+                    "{ci} {installed} is installed, and this installer is for the earlier {cp} {payload}. You can't switch this way. To move to {cp}, choose {cp} as the update channel in Petalfall under Settings > About. Once {cp} has a version newer than {installed}, you can check for updates in Petalfall to install it."
                 ),
                 UiLanguage::ZhTw => format!(
-                    "已安裝{ci} {installed}，此安裝檔為較舊的{cp} {payload}，無法以此方式切換。如需切換至{cp}，請在落櫻的「設定 > 關於」中將更新通道設為{cp}。{cp}發布比 {installed} 新的版本後，落櫻將提示更新。"
+                    "已安裝{ci} {installed}，此安裝檔為較舊的{cp} {payload}，無法以此方式切換。如需切換至{cp}，請在落櫻的「設定 > 關於」中將更新通道設為{cp}。{cp}發布比 {installed} 新的版本後，可在落櫻中檢查更新並安裝。"
                 ),
             }
         }
@@ -1388,9 +1388,9 @@ mod tests {
                     installed: Channel::Stable,
                     payload: Channel::Dev,
                 },
-                "已安装正式版 1.1.0-dev.61，此安装包为版本更早的预览版 1.0.0-beta.5，无法以此方式切换。如需切换到预览版，请在落樱的「设置 · 关于」中将更新通道设为预览版。预览版发布比 1.1.0-dev.61 更新的版本后，落樱将提示更新。",
-                "Stable 1.1.0-dev.61 is installed, and this installer is for the earlier Preview 1.0.0-beta.5. You can't switch this way. To move to Preview, choose Preview as the update channel in Petalfall under Settings > About. Petalfall will notify you of the update once Preview has a version newer than 1.1.0-dev.61.",
-                "已安裝正式版 1.1.0-dev.61，此安裝檔為較舊的預覽版 1.0.0-beta.5，無法以此方式切換。如需切換至預覽版，請在落櫻的「設定 > 關於」中將更新通道設為預覽版。預覽版發布比 1.1.0-dev.61 新的版本後，落櫻將提示更新。",
+                "已安装正式版 1.1.0-dev.61，此安装包为版本更早的预览版 1.0.0-beta.5，无法以此方式切换。如需切换到预览版，请在落樱的「设置 · 关于」中将更新通道设为预览版。预览版发布比 1.1.0-dev.61 更新的版本后，可在落樱中检查更新并安装。",
+                "Stable 1.1.0-dev.61 is installed, and this installer is for the earlier Preview 1.0.0-beta.5. You can't switch this way. To move to Preview, choose Preview as the update channel in Petalfall under Settings > About. Once Preview has a version newer than 1.1.0-dev.61, you can check for updates in Petalfall to install it.",
+                "已安裝正式版 1.1.0-dev.61，此安裝檔為較舊的預覽版 1.0.0-beta.5，無法以此方式切換。如需切換至預覽版，請在落櫻的「設定 > 關於」中將更新通道設為預覽版。預覽版發布比 1.1.0-dev.61 新的版本後，可在落櫻中檢查更新並安裝。",
             ),
             (
                 Older::UnknownChannel,

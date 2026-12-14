@@ -767,7 +767,7 @@ describe("实例设置：默认设置一行", () => {
       (): TemplateInfoDto => ({ present, files: present ? [{ name: "options.txt", size: 2048 }] : [], source_instance: present ? "创造" : null, saved_at: null, enabled: false }),
     );
     await openSettings();
-    expect(textOf(templateLine())).toBe("新建实例时沿用默认设置已关闭。可在设置的「游戏」分区开启。");
+    expect(textOf(templateLine())).toBe("新建实例时沿用默认设置已关闭。可在「设置 · 游戏」中开启。");
   });
 
   it("在设置里关掉、再打开新实例沿用默认设置：第二行跟着换，不用重开实例页", async () => {
@@ -784,7 +784,7 @@ describe("实例设置：默认设置一行", () => {
       await launcher.actions.updateSettings({ newInstanceTemplate: false });
       await settle(20);
     });
-    expect(textOf(templateLine())).toBe("新建实例时沿用默认设置已关闭。可在设置的「游戏」分区开启。");
+    expect(textOf(templateLine())).toBe("新建实例时沿用默认设置已关闭。可在「设置 · 游戏」中开启。");
     await act(async () => {
       await launcher.actions.updateSettings({ newInstanceTemplate: true });
       await settle(20);

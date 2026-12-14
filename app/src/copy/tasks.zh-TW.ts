@@ -335,7 +335,7 @@ export const TASK_TOAST = {
   modpackRolledBack: (instance, version) => ({ title: "整合包已回復", body: `「${instance}」已回到 ${version}` }),
   modpackAdopted: (instance, version) => ({ title: "已改用整合包的設定檔", body: `「${instance}」已改用 ${version} 中的設定檔` }),
   modpackAdoptReverted: (instance) => ({ title: "已回到改用整合包的設定檔之前", body: `「${instance}」已還原改用之前的設定檔` }),
-  modpackBodyWithUnlinked: (body, unlinked) => `${body}；${unlinked}`,
+  modpackBodyWithUnlinked: (body, unlinked) => `${body}。${unlinked}`,
   loaderReinstalled: (name) => ({ title: `「${name}」的載入器已重新安裝` }),
   installFinishedBeforeInterrupt: (name) => ({ title: `「${name}」已安裝完成` }),
   modInstalled: (mod, dependencies, kept, instance) => ({
@@ -346,7 +346,7 @@ export const TASK_TOAST = {
   modsUpdated: (count, instance) => ({ title: `已更新 ${count} 個模組`, body: `「${instance}」· 舊版本已保留，可以回復` }),
   modSwitched: (mod, version, instance) => ({ title: `已將 ${mod} 變更為 ${version}`, body: `「${instance}」· 原版本已保留，可以回復` }),
   modSwitchedBehind: (mod, version, instance) => ({ title: `已將 ${mod} 變更為 ${version}`, body: `「${instance}」· 檢查更新時仍將提示較新的版本` }),
-  updateDepsSkipped: (instance, notes) => ({ title: `「${instance}」有 ${notes.length} 個前置需要注意`, body: notes.join("；") }),
+  updateDepsSkipped: (instance, notes) => ({ title: `「${instance}」有 ${notes.length} 個前置需要注意`, body: notes.join("。") }),
   modsAlreadyLatest: (instance) => ({ title: ALL_MODS_LATEST, body: `「${instance}」` }),
   resourcePack: (name, body) => ({ title: `已安裝資源包 ${name}`, body }),
   resourcePackUpdated: (name, body) => ({ title: `已更新資源包 ${name}`, body }),
@@ -374,7 +374,7 @@ export const TASK_TOAST = {
   exportFailed: (title, reason) => ({ title: `匯出失敗：${title}`, body: reason }),
   moveStarted: (instance) => ({ title: `已開始移動「${instance}」`, body: SEE_DOWNLOADS }),
   moved: (instance, targetName) => ({ title: `已移至「${targetName}」`, body: `「${instance}」已不在目前的遊戲目錄中` }),
-  moveFollowUps: (instance, items) => ({ title: `「${instance}」已移動，有 ${items.length} 項需要注意`, body: items.join("；") }),
+  moveFollowUps: (instance, items) => ({ title: `「${instance}」已移動，有 ${items.length} 項需要注意`, body: items.join("。") }),
   moveQueueCancelled: (instance, titles) => ({
     title: `已取消 ${titles.length} 個排隊中的任務`,
     body: `「${instance}」已不在目前的遊戲目錄中，這些任務開始後也將失敗。請切換過去後重新建立：${titles.join("、")}`,

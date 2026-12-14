@@ -238,7 +238,7 @@ export const handlers: MockHandlers = {
       if (restrictedCount > 0 && !mockDownloadRestrictedCurseforgeFiles()) {
         throw new IpcError(
           PACK_SIGNED_ERROR.restrictedFilesDisabled,
-          `此整合包有 ${restrictedCount} 个文件的作者不允许启动器直接下载，同步依赖「自动下载受限的 CurseForge 文件」。请在「设置 → 下载」中开启后重试。`,
+          `此整合包有 ${restrictedCount} 个文件的作者不允许启动器直接下载，同步依赖「自动下载受限的 CurseForge 文件」。请在「设置 · 下载」中开启后重试。`,
           { count: restrictedCount },
         );
       }

@@ -164,11 +164,7 @@ export const BACKEND_ERROR_TEXT = {
   feed_invalid: withDetail({ url: "text" }, ({ url }) => `${url} 傳回的內容過大或無法解析`, "伺服器傳回的內容過大或無法解析"),
   remote_pack_unreadable: withDetail({ url: "text" }, ({ url }) => `無法讀取 ${url} 的整合包清單`, "無法讀取伺服器上的整合包清單"),
   curseforge_key_missing: "未設定 CurseForge API 金鑰，無法使用 CurseForge。請先設定環境變數 PETALFALL_CURSEFORGE_API_KEY",
-  curseforge_key_rejected: withDetail(
-    { status: "number" },
-    ({ status }) => `CurseForge 拒絕了下載金鑰（HTTP ${status}）。請在環境變數 PETALFALL_CURSEFORGE_API_KEY 中設定可用的金鑰後重試`,
-    "CurseForge 拒絕了下載金鑰。請在環境變數 PETALFALL_CURSEFORGE_API_KEY 中設定可用的金鑰後重試",
-  ),
+  curseforge_key_rejected: `無法連線到 CurseForge，更新${APP_NAME_ZH_TW}後可能恢復`,
   distribution_blocked: withDetail({ files: "files" }, ({ files }) => `部分檔案的作者不允許啟動器下載，請到 CurseForge 網站手動下載：${listed(files)}`, "部分檔案的作者不允許啟動器下載，請到 CurseForge 網站手動下載"),
 
   // ---------------------------------------------------------------- 安装与加载器

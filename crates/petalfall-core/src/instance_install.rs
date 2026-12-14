@@ -2446,7 +2446,7 @@ mod tests {
         );
         assert_eq!(
             template_stage(&TemplateOutcome::Skipped(TemplateSkip::Disabled)),
-            "未沿用默认设置：新建实例时沿用默认设置已在设置的「游戏」分区关闭"
+            "未沿用默认设置：新建实例时沿用默认设置已在「设置 · 游戏」中关闭"
         );
     }
 

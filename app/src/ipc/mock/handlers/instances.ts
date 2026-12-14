@@ -1504,7 +1504,7 @@ function applyTemplate(instance: MockInstance): TemplateOutcomeDto {
 }
 
 const TEMPLATE_SKIP_STAGE: Record<Extract<TemplateOutcomeDto, { status: "skipped" }>["reason"], string> = {
-  disabled: "新建实例时沿用默认设置已在设置的「游戏」分区关闭",
+  disabled: "新建实例时沿用默认设置已在「设置 · 游戏」中关闭",
   empty: "暂无默认设置",
   shared_working_dir: "此实例与其他未隔离的实例共用 .minecraft 中的设置",
 };

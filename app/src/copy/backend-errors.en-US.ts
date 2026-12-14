@@ -200,11 +200,8 @@ export const BACKEND_ERROR_TEXT = {
   feed_invalid: withDetail({ url: "text" }, ({ url }) => `The content returned by ${url} is too large or can't be parsed.`, "The content returned by the server is too large or can't be parsed."),
   remote_pack_unreadable: withDetail({ url: "text" }, ({ url }) => `Couldn't read the manifest of the modpack at ${url}.`, "Couldn't read the manifest of the modpack on the server."),
   curseforge_key_missing: "No CurseForge API key is set, so CurseForge can't be used. Set the PETALFALL_CURSEFORGE_API_KEY environment variable first.",
-  curseforge_key_rejected: withDetail(
-    { status: "number" },
-    ({ status }) => `CurseForge rejected the download key (HTTP ${status}). Set a valid key in the PETALFALL_CURSEFORGE_API_KEY environment variable and try again.`,
-    "CurseForge rejected the download key. Set a valid key in the PETALFALL_CURSEFORGE_API_KEY environment variable and try again.",
-  ),
+  // 官方构建内置了密钥，玩家换不了；与任务失败原因同一说法，状态码与被拒的地址留在「复制错误信息」里
+  curseforge_key_rejected: `Couldn't connect to CurseForge. Updating ${APP_NAME_EN} may fix this.`,
   distribution_blocked: withDetail(
     { files: "files" },
     ({ files }) => `Some files can't be downloaded by launchers because their authors don't allow it. Please download them from the CurseForge website: ${listed(files)}.`,

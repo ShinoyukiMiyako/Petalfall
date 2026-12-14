@@ -296,7 +296,7 @@ describe("完成", () => {
     expect([warning.tone, warning.title, warning.body]).toEqual([
       "warning",
       "「生存」已移动，有 2 项需要注意",
-      "游玩记录未能随实例移动：记录文件被占用；原位置仍留有 D:\\Games\\.minecraft\\.petalfall\\moving\\a1，未能删除：拒绝访问。 (os error 5)",
+      "游玩记录未能随实例移动：记录文件被占用。原位置仍留有 D:\\Games\\.minecraft\\.petalfall\\moving\\a1，未能删除：拒绝访问。 (os error 5)",
     ]);
   });
 

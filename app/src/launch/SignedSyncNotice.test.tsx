@@ -51,7 +51,7 @@ describe("SignedSyncNotice", () => {
     const el = show({ confirm: [], block: { kind: "restricted_files_disabled", count: 3 }, notices: [] });
     const block = el.querySelector('[data-signed-block="restricted_files_disabled"]');
     expect(block?.textContent).toBe(
-      "此整合包有 3 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 → 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。",
+      "此整合包有 3 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 · 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。",
     );
     expect(block?.querySelector("[data-tone]")?.getAttribute("data-tone")).toBe("warn");
   });

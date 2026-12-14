@@ -623,10 +623,10 @@ describe("更新时没有照办的前置", () => {
     await settle();
     expect(toastList()).toEqual([
       ["success", "已更新 sodium", SUCCESS_BODY],
-      ["warning", "「生存」有 2 个前置需要注意", `${HELD}；${GONE}`],
+      ["warning", "「生存」有 2 个前置需要注意", `${HELD}。${GONE}`],
     ]);
     expect(store.getState().toasts[1].action).toMatchObject({ label: "查看", to: { page: "tasks" } });
-    expect(store.getState().tasks[0]).toMatchObject({ status: "done", detail: `s1 → s2 · 「生存」 · ${HELD}；${GONE}` });
+    expect(store.getState().tasks[0]).toMatchObject({ status: "done", detail: `s1 → s2 · 「生存」 · ${HELD}。${GONE}` });
   });
 
   it("全部更新：几项撞上同一个前置时说明只留一条，合成一条通知", async () => {
@@ -636,9 +636,9 @@ describe("更新时没有照办的前置", () => {
     await settle();
     expect(toastList()).toEqual([
       ["success", "已更新 3 个 Mod", SUCCESS_BODY],
-      ["warning", "「生存」有 2 个前置需要注意", `${GONE}；${NO_FIT}`],
+      ["warning", "「生存」有 2 个前置需要注意", `${GONE}。${NO_FIT}`],
     ]);
-    expect(store.getState().tasks[0].detail).toBe(`「生存」 · ${GONE}；${NO_FIT}`);
+    expect(store.getState().tasks[0].detail).toBe(`「生存」 · ${GONE}。${NO_FIT}`);
   });
 
   it("都照办了：只有完成通知，任务详情不变", async () => {
@@ -801,7 +801,7 @@ describe("批量锁定版本", () => {
   ];
   const toastsNow = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
 
-  it("逐项锁在各自的当前版本上，全成功给一条通知；取消锁定逐项写回 null", async () => {
+  it("逐项锁在各自的当前版本上，全成功给一条通知，写明升级与更新整合包时仍会更换；取消锁定逐项写回 null", async () => {
     ipc.overrides.set("set_mod_update_hold", () => null);
     await store.actions.setModsLocked("生存", targets, true);
     expect(callsOf(ipc, "set_mod_update_hold").map((a) => [a.fileName, a.hold])).toEqual([
@@ -809,7 +809,7 @@ describe("批量锁定版本", () => {
       ["lithium.jar.disabled", { kind: "pinned", version_id: "l1" }],
       ["iris.jar", { kind: "pinned", version_id: "i1" }],
     ]);
-    expect(toastsNow()).toEqual([["info", "已锁定 3 个 Mod 的版本", undefined]]);
+    expect(toastsNow()).toEqual([["info", "已锁定 3 个 Mod 的版本", "升级游戏版本与更新整合包时仍将更换已锁定的 Mod"]]);
 
     await store.actions.setModsLocked("生存", targets.slice(0, 2), false);
     expect(callsOf(ipc, "set_mod_update_hold").slice(3).map((a) => [a.fileName, a.hold])).toEqual([

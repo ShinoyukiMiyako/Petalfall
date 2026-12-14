@@ -1129,7 +1129,7 @@ describe("新建实例：确认步的开局选项", () => {
     await toConfirm("关了沿用", "Fabric");
     const off = checkbox(s.template);
     expect([isChecked(off), isBlocked(off)]).toEqual([false, true]);
-    expect(dialog().textContent).toContain("新建实例时沿用默认设置已关闭。可在设置的「游戏」分区开启。");
+    expect(dialog().textContent).toContain("新建实例时沿用默认设置已关闭。可在「设置 · 游戏」中开启。");
     expect(dialog().textContent).not.toContain("取自「樱花生存」");
     click(button(CREATE_COPY.create));
     await flush();

@@ -806,7 +806,7 @@ describe("首次启动向导：第四步「下载」", () => {
     expect(text()).toContain("第 4 步，共 5 步");
     expect(railItem("下载").getAttribute("aria-current")).toBe("step");
     expect(railItem("外观").disabled).toBe(true);
-    expect(text()).toContain(`CurseForge 上部分作者不允许启动器下载自己的文件。默认在遇到时列出清单，需到网页手动下载。也可由${APP_NAME}直接下载。后续可在 设置 > 下载 中更改。`);
+    expect(text()).toContain(`CurseForge 上部分作者不允许启动器下载自己的文件。默认在遇到时列出清单，需到网页手动下载。也可由${APP_NAME}直接下载。后续可在「设置 · 下载」中更改。`);
     expect(text()).toContain(`${APP_NAME}将按文件编号生成地址直接下载。仍无法下载的文件，请到 CurseForge 网页手动下载。`);
     expect(toggle().getAttribute("aria-checked")).toBe("false");
     expect(document.querySelector("[data-step-pane]:not([inert]) [aria-busy='true']")).toBeNull();

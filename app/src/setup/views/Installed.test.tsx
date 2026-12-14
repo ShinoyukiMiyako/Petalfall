@@ -259,7 +259,7 @@ describe("newer 的四种原因", () => {
     [
       "更快通道的旧包",
       newerFaster(),
-      `已安装正式版 1.0.0，此安装包为版本更早的测试版 1.0.0-beta.4，无法以此方式切换。如需切换到测试版，请在${APP_NAME}的「设置 · 关于」中将更新通道设为测试版。测试版发布比 1.0.0 更新的版本后，${APP_NAME}将提示更新。`,
+      `已安装正式版 1.0.0，此安装包为版本更早的测试版 1.0.0-beta.4，无法以此方式切换。如需切换到测试版，请在${APP_NAME}的「设置 · 关于」中将更新通道设为测试版。测试版发布比 1.0.0 更新的版本后，可在${APP_NAME}中检查更新并安装。`,
     ],
     [
       "不带开关的更新模式遇到更慢通道上更早的包",
@@ -284,7 +284,7 @@ describe("newer 的四种原因", () => {
       [newerSame(), "1.0.0-dev.60 is installed. This installer is for the earlier 1.0.0-dev.55, which can't be installed over it."],
       [
         newerFaster(),
-        `Stable 1.0.0 is installed, and this installer is for the earlier Beta 1.0.0-beta.4. You can't switch this way. To move to Beta, choose Beta as the update channel in ${APP_NAME_EN} under Settings > About. ${APP_NAME_EN} will notify you of the update once Beta has a version newer than 1.0.0.`,
+        `Stable 1.0.0 is installed, and this installer is for the earlier Beta 1.0.0-beta.4. You can't switch this way. To move to Beta, choose Beta as the update channel in ${APP_NAME_EN} under Settings > About. Once Beta has a version newer than 1.0.0, you can check for updates in ${APP_NAME_EN} to install it.`,
       ],
       [
         newerSlower(),
