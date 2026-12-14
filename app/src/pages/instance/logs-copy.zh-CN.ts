@@ -76,7 +76,7 @@ export const HISTORY_KIND_LABEL = {
 // ---------------------------------------------------------------- 崩溃诊断
 
 export const CRASH_PAGE_COPY = {
-  copyPath: "复制报告路径",
+  copyPath: "复制日志路径",
   fullLog: "完整日志",
   clueCount: (n: number) => `找到 ${n} 条线索`,
   /** 接在线索数后面的半句。 */

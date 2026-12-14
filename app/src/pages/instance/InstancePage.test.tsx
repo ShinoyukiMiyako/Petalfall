@@ -4423,12 +4423,12 @@ describe("实例详情：崩溃诊断", () => {
     expect(toastTitles()).toContain("Java 22 已就绪");
   });
 
-  it("复制报告路径：写入成功原位换成「已复制」；失败只报一次错，按钮保持原样", async () => {
+  it("复制日志路径：复制的是这一局的会话日志；写入成功原位换成「已复制」；失败只报一次错，按钮保持原样", async () => {
     crash = report([{ category: "out_of_memory" }], NOW - 60_000);
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     await open("crash");
-    click(button("复制报告路径"));
+    click(button("复制日志路径"));
     await flush();
     expect(writeText).toHaveBeenCalledWith(`D:/Games/.minecraft/versions/${ID}/logs/latest.log`);
     expect(button("已复制").getAttribute("aria-label")).toBe("已复制");
@@ -4436,7 +4436,7 @@ describe("实例详情：崩溃诊断", () => {
       vi.advanceTimersByTime(2000);
     });
     writeText.mockImplementation(() => Promise.reject(new Error("剪贴板被占用")));
-    click(button("复制报告路径"));
+    click(button("复制日志路径"));
     await flush();
     expect(toastTitles().filter((t) => t === "复制失败")).toHaveLength(1);
     expect(() => button("已复制")).toThrow();

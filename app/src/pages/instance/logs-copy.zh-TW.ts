@@ -72,7 +72,7 @@ export const HISTORY_KIND_LABEL = {
 // ---------------------------------------------------------------- 崩溃诊断
 
 export const CRASH_PAGE_COPY = {
-  copyPath: "複製報告路徑",
+  copyPath: "複製記錄檔路徑",
   fullLog: "完整記錄檔",
   clueCount: (n) => `找到 ${n} 條線索`,
   clueTail: (labels) => `，${cluePointer(labels)}`,

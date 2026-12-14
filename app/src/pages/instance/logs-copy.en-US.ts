@@ -77,7 +77,7 @@ export const HISTORY_KIND_LABEL = {
 // ---------------------------------------------------------------- 崩溃诊断
 
 export const CRASH_PAGE_COPY = {
-  copyPath: "Copy report path",
+  copyPath: "Copy log path",
   fullLog: "Full log",
   clueCount: (n) => (n === 1 ? "1 finding" : `${n} findings`),
   clueTail: (labels) => `. ${cluePointer(labels)}.`,
