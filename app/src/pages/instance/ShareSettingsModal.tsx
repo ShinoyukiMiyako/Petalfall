@@ -3,7 +3,7 @@
 //
 // 目标的游戏开着（或与它共用设置的不隔离实例开着）时不能勾：开着的游戏退出时会按内存里的状态重写设置，写进去的留不住。
 // 已经勾上的目标之后开了游戏，勾选留着、行变成不可选，提交时只交还能写的那些。键位写法与来源不同的目标照样能勾，行上写明
-// 不应用键位。应用完弹通知，带「撤销」：逐个恢复这次写过的设置。
+// 不应用键位；只勾了键位时它们什么都写不进去，行不可选。应用完弹通知，带「撤销」：逐个恢复这次写过的设置。
 
 import { useState, type JSX } from "react";
 import type { InstanceSummary } from "../../domain/adapt";
@@ -53,6 +53,11 @@ function targetLock(state: Pick<LauncherState, "sessions" | "instances">, id: st
   return shared === null ? null : COPY.targetShared(shared);
 }
 
+/** 带不了键位的目标行上写的原因。 */
+function keysNote(keys: SettingsTargetDto["keys"]): string {
+  return keys === "different" ? COPY.keysDifferent : COPY.keysUnknown;
+}
+
 /** 版本与加载器，与安装面板的目标行同一写法。 */
 function instanceMeta(inst: InstanceSummary): string {
   return [inst.mcVersion === null ? "" : inst.mcVersion, LOADER_NAME[inst.loader]].filter((s) => s !== "").join(" · ");
@@ -68,8 +73,11 @@ export function ShareSettingsModal({ inst, lockReason, onClose }: ShareSettingsM
   const [offParts, setOffParts] = useState<ReadonlySet<SettingsPart>>(new Set());
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const targets = shown === null ? [] : shown.targets;
-  const locks = useLauncherSelector((s) => targets.map((t) => targetLock(s, t.id)), shallowArrayEqual);
+  const busy = useLauncherSelector((s) => targets.map((t) => targetLock(s, t.id)), shallowArrayEqual);
   const parts = shown === null ? [] : shown.parts.filter((part) => !offParts.has(part));
+  // 只勾了键位时，带不了键位的目标什么都写不进去：行不可选，原因就是不应用键位的那一句
+  const keysOnly = parts.length === 1 && parts[0] === "keys";
+  const locks = targets.map((t, i) => (busy[i] !== null ? busy[i] : keysOnly && t.keys !== "same" ? keysNote(t.keys) : null));
   const chosen = targets.filter((t, i) => picked.has(t.id) && locks[i] === null).map((t) => t.id);
   const reflow = useReflow<HTMLDivElement>();
 
@@ -264,7 +272,7 @@ interface TargetRowProps {
 
 /** 一个目标实例：复选框是唯一的交互控件；不能写的行淡化，原因写在元信息位；不带键位的照样能选，原因同样写在元信息位。 */
 function TargetRow({ target, inst, keys, lock, checked, onToggle }: TargetRowProps) {
-  const note = lock !== null ? lock : keys && target.keys !== "same" ? (target.keys === "different" ? COPY.keysDifferent : COPY.keysUnknown) : null;
+  const note = lock !== null ? lock : keys && target.keys !== "same" ? keysNote(target.keys) : null;
   return (
     <ListRow
       title={inst.name}
