@@ -123,10 +123,19 @@ describe("发现 mock", () => {
     expect(modpacks.skipped).toEqual([{ platform: "curseforge", reason: "category_unmapped", categories: ["optimization"] }]);
     expect(modpacks.hits.map((h) => [h.title, h.downloads, h.sources.map((s) => s.platform)])).toEqual([["Fabulously Optimized", 7_400_000, ["modrinth"]]]);
 
-    // 全部类型时按 Mod 换算：optimization 在 Mod 下有对应，合并卡照常带两个平台
+    // 全部类型时按 Mod 换算：optimization 在 Mod 下有对应，Mod 的合并卡照常带两个平台；CurseForge 只搜 Mod，
+    // 整合包的合并卡只剩 Modrinth 那一份
     const all = await searchResources({ ...base, categories: ["optimization"] });
     expect(all.skipped).toEqual([]);
-    expect(all.hits.find((h) => h.title === "Fabulously Optimized")?.sources.map((s) => s.platform)).toEqual(["modrinth", "curseforge"]);
+    const optimized = [
+      ["Sodium", 98_000_000 + 41_000_000, ["modrinth", "curseforge"]],
+      ["Lithium", 45_000_000, ["modrinth"]],
+      ["Fabulously Optimized", 7_400_000, ["modrinth"]],
+    ];
+    expect(all.hits.map((h) => [h.title, h.downloads, h.sources.map((s) => s.platform)])).toEqual(optimized);
+    // 显式选了几种类型时同样只按第一种类型搜 CurseForge
+    const modFirst = await searchResources({ ...base, resourceTypes: ["mod", "modpack"], categories: ["optimization"] });
+    expect(modFirst.hits.map((h) => [h.title, h.downloads, h.sources.map((s) => s.platform)])).toEqual(optimized);
     // 别的类型才有的键在 Mod 下同样换算不到
     expect((await searchResources({ ...base, categories: ["decoration", "utility", "lightweight"] })).skipped).toEqual([
       { platform: "curseforge", reason: "category_unmapped", categories: ["decoration", "lightweight"] },
