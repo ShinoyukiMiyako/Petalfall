@@ -76,10 +76,10 @@ function OthersSkeleton() {
       <div className={s.extraList}>
         <div className={s.extraRow}>
           <span className={s.extraSkeleton}>
-            <Skeleton shape="block" width={18} height={18} radius="xs" />
+            <Skeleton shape="block" width={18} height={18} radius="xs" className={s.extraSkeletonBox} />
             <span className={s.extraSkeletonText}>
-              <Skeleton shape="text" width="30%" className={s.extraName} />
-              <Skeleton shape="text" width="70%" className={s.extraPath} />
+              <Skeleton shape="text" width="30%" className={s.extraSkeletonName} />
+              <Skeleton shape="text" width="70%" className={s.extraSkeletonPath} />
             </span>
           </span>
         </div>
@@ -127,16 +127,7 @@ function ExtraRow({ ref, dir, picked, enter, onToggle }: ExtraRowProps) {
       animate={painted ? item.animate : item.initial}
       exit={item.exit}
     >
-      <Checkbox
-        checked={picked}
-        onChange={(next) => onToggle(dir.path, next)}
-        label={
-          <span className={s.extraText}>
-            <span className={s.extraName}>{dir.name}</span>
-            <span className={s.extraPath}>{dir.path}</span>
-          </span>
-        }
-      />
+      <Checkbox checked={picked} onChange={(next) => onToggle(dir.path, next)} label={dir.name} description={<span className={s.extraPath}>{dir.path}</span>} />
     </motion.li>
   );
 }

@@ -339,7 +339,7 @@ export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
   const layoutKey = loading ? "loading" : preview !== null ? `preview:${preview.digest}:${submitError !== null}` : `error:${previewError !== null}`;
 
   const footer = (
-    <div className={styles.footer}>
+    <>
       <Button variant="ghost" disabled={submitting} onClick={close}>
         {SUBSCRIBE_SIGNED_COPY.cancel}
       </Button>
@@ -360,7 +360,7 @@ export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
           {SUBSCRIBE_SIGNED_COPY.confirmSubscribe}
         </Button>
       )}
-    </div>
+    </>
   );
 
   return (
@@ -420,16 +420,8 @@ export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
                       checked={selection.groups.includes(group.id)}
                       disabled={submitting}
                       onChange={() => setSelection((prev) => ({ ...prev, groups: toggleGroup(prev.groups, group.id) }))}
-                      label={
-                        <span className={styles.checkLabel}>
-                          <ThirdPartyText text={group.name} field="version_name" />
-                          {group.summary !== null && group.summary.trim() !== "" && (
-                            <span className={styles.authoredNote}>
-                              <ThirdPartyText text={group.summary} field="description" />
-                            </span>
-                          )}
-                        </span>
-                      }
+                      label={<ThirdPartyText text={group.name} field="version_name" />}
+                      description={group.summary !== null && group.summary.trim() !== "" ? <ThirdPartyText text={group.summary} field="description" /> : undefined}
                     />
                     <span className={styles.checkMeta}>{SUBSCRIBE_SIGNED_COPY.groupMeta(group.files, group.bytes)}</span>
                   </div>
@@ -449,12 +441,8 @@ export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
                       checked={selection.pinServers.includes(index)}
                       disabled={submitting}
                       onChange={() => setSelection((prev) => ({ ...prev, pinServers: toggleServer(prev.pinServers, index) }))}
-                      label={
-                        <span className={styles.checkLabel}>
-                          <ThirdPartyText text={server.name} field="project_name" />
-                          <span className={styles.monoMuted}>{server.address}</span>
-                        </span>
-                      }
+                      label={<ThirdPartyText text={server.name} field="project_name" />}
+                      description={<span className={styles.serverAddress}>{server.address}</span>}
                     />
                   </div>
                 ))}

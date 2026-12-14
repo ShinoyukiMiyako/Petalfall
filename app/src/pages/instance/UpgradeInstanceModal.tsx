@@ -89,19 +89,7 @@ export function loaderVersionLabel(version: LoaderVersionDto, recommended: strin
  * 说明跟在标签下面，与标签同属一个复选框。
  */
 export function CopyFirstCheckbox({ checked, onChange, label, hint }: { checked: boolean; onChange: (next: boolean) => void; label: string; hint: string }) {
-  return (
-    <Checkbox
-      className={styles.copyFirst}
-      checked={checked}
-      onChange={onChange}
-      label={
-        <span className={styles.copyFirstText}>
-          <span>{label}</span>
-          <span className={styles.copyFirstHint}>{hint}</span>
-        </span>
-      }
-    />
-  );
+  return <Checkbox className={styles.copyFirst} checked={checked} onChange={onChange} label={label} description={hint} />;
 }
 
 export function UpgradeInstanceModal({ inst, lockReason, updateLoader = false, onQueued, onClose }: UpgradeInstanceModalProps) {

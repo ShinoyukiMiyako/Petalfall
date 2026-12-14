@@ -137,16 +137,16 @@ export function ResubscribeSigned({ instanceId, open, onClose, onCompleted }: Re
 
   const footer =
     step === "input" ? (
-      <div className={styles.footer}>
+      <>
         <Button variant="ghost" onClick={close}>
           {SUBSCRIBE_SIGNED_COPY.cancel}
         </Button>
         <Button type="submit" form={formId} variant="primary" icon="link" loading={fetching} disabled={link.trim() === ""}>
           {fetching ? SUBSCRIBE_SIGNED_COPY.resubscribeFetching : SUBSCRIBE_SIGNED_COPY.resubscribeNext}
         </Button>
-      </div>
+      </>
     ) : (
-      <div className={styles.footer}>
+      <>
         <Button
           variant="ghost"
           disabled={submitting}
@@ -169,7 +169,7 @@ export function ResubscribeSigned({ instanceId, open, onClose, onCompleted }: Re
         <Button variant="primary" icon="shield" loading={submitting} disabled={submitting || fetching} onClick={() => void confirm()}>
           {submitting ? SUBSCRIBE_SIGNED_COPY.resubscribing : SUBSCRIBE_SIGNED_COPY.confirmResubscribe}
         </Button>
-      </div>
+      </>
     );
 
   return (

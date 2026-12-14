@@ -111,6 +111,15 @@
   user-select: text;
 }
 
+/* 固定服务器的地址放在复选框说明里，不写字色，沿用说明的次要字色 */
+.serverAddress {
+  font-family: var(--sk-mono);
+  font-size: var(--sk-fs-mono-sm);
+  line-height: var(--sk-lh-mono-sm);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .infoBox {
   display: flex;
   flex-direction: column;
@@ -242,13 +251,6 @@
   min-width: 0;
 }
 
-.checkLabel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sk-space-2);
-  min-width: 0;
-}
-
 .checkMeta {
   flex-shrink: 0;
   font-size: var(--sk-fs-caption);
@@ -307,13 +309,4 @@
   display: block;
   overflow-wrap: anywhere;
   user-select: text;
-}
-
-.footer {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--sk-space-10);
-  min-width: 0;
 }

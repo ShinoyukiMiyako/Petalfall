@@ -46,9 +46,10 @@ describe("换内容时旧的一块叠在原处淡出", () => {
 });
 
 describe("确认步的页脚", () => {
-  it("挂载点撑满页脚、按页脚的间距排开，随确认步出现时淡入一次", () => {
+  it("挂载点撑满页脚、按页脚的间距排开，一行放不下时按钮换到下一行靠右，随确认步出现时淡入一次", () => {
     const host = decls(".footerHost");
     expect([host.get("display"), host.get("flex"), host.get("gap")]).toEqual(["flex", "1", "var(--sk-space-10)"]);
+    expect([host.get("flex-wrap"), host.get("justify-content")]).toEqual(["wrap", "flex-end"]);
     expect(host.get("animation")).toBe("footer-in var(--sk-dur-in) var(--sk-ease-out) backwards");
     expect(css).toMatch(/@keyframes footer-in\s*\{\s*from\s*\{\s*opacity:\s*0;\s*\}\s*\}/);
   });
