@@ -2260,6 +2260,28 @@ describe("单独安装 OptiFine 的实例", () => {
       extraLoaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }],
     });
   });
+
+  it("与 Forge 一起安装的 OptiFine 放进 mods、装好后扫不出：照标记补全期间同样不给 OptiFine 标签", async () => {
+    // 新建 Forge 加 OptiFine 中途失败留下的标记，之后点修复照它补全
+    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "forge" as const, loader_version: "47.2.18", optifine: "HD_U_I6" }, error: null };
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [], incomplete: pending }) : i));
+    await store.actions.reload("instances");
+    await settle();
+    const repair = deferred<unknown>();
+    ipc.overrides.set("repair_instance", () => repair.promise);
+    await store.actions.repairInstance("生存");
+    await settle();
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [], activity: "repairing", incomplete: pending }) : i));
+    await store.actions.reload("instances");
+    await settle();
+    expect(store.getState().instances.find((i) => i.id === "生存")).toMatchObject({
+      status: "installing",
+      mcVersion: "1.20.1",
+      loader: "forge",
+      loaderVersion: "47.2.18",
+      extraLoaders: [],
+    });
+  });
 });
 
 describe("少量资源文件没下完", () => {

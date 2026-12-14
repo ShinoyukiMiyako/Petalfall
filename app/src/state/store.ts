@@ -1698,7 +1698,7 @@ type CreationMeta = Extract<TaskMeta, { type: "create" | "modpack" }>;
  * install 标记里记下的这次要装的内容，换成实例摘要的说法。别的种类的标记、没有标记或标记里没记安装内容时为 null；标记里的加载器
  * 这一版认不出时（降级后读到新版写下的标记）也为 null，由调用方用扫到的内容，不把类型之外的键带进实例摘要。
  * 单独安装的 OptiFine 同样取标记里的：重装它期间盘上是补丁前的原版 JSON，扫不出它。版本号拼成扫描到的那种写法（`1.20.1_HD_U_I6`），
- * 装好重扫后标签不变样。
+ * 装好重扫后标签不变样。与 Forge 一起安装的不给：它放进 mods，不在版本 JSON 里，装好后扫不出这个标签，安装期间也不该有。
  */
 function markedInstall(inst: InstanceSummary): (Pick<InstanceSummary, "loader" | "loaderVersion" | "extraLoaders"> & { mcVersion: string }) | null {
   if (inst.incomplete === null || inst.incomplete.kind !== "install" || inst.incomplete.spec === null) return null;
@@ -1708,7 +1708,7 @@ function markedInstall(inst: InstanceSummary): (Pick<InstanceSummary, "loader" |
     mcVersion: spec.mcVersion,
     loader: spec.loader === null ? "vanilla" : spec.loader,
     loaderVersion: spec.loaderVersion,
-    extraLoaders: spec.optifine === null ? [] : [{ kind: "optifine", version: `${spec.mcVersion}_${spec.optifine}` }],
+    extraLoaders: spec.optifine === null || spec.loader !== null ? [] : [{ kind: "optifine", version: `${spec.mcVersion}_${spec.optifine}` }],
   };
 }
 
