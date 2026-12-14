@@ -40,6 +40,7 @@ import {
   hasManaged,
   instancesNeeding,
   javaNotes,
+  javaVersionText,
   joinMajors,
   majorsInUse,
   manualJavas,
@@ -61,7 +62,7 @@ function RuntimeTitle({ runtime }: { runtime: JavaInstallationDto }) {
     <span className={s.titleWithTag}>
       {JAVA_COPY.runtime(runtime.version.major)}
       <Tag size="sm" tone="outline">
-        {runtime.vendor} {runtime.version.raw}
+        {runtime.vendor} {javaVersionText(runtime.version)}
       </Tag>
       <Tag size="sm" tone={runtime.is_64bit ? "neutral" : "warn"}>
         {runtime.is_64bit ? JAVA_COPY.bits64 : JAVA_COPY.bits32}
@@ -315,7 +316,7 @@ function ManualRow({ entry }: { entry: ManualJava }) {
           </span>
         ) : (
           <span className={s.manualMeta}>
-            {JAVA_COPY.manualDetail(runtime.version.major, runtime.vendor, runtime.version.raw)}
+            {JAVA_COPY.manualDetail(runtime.version.major, runtime.vendor, javaVersionText(runtime.version))}
             {!runtimeComplete(runtime) && (
               <Tag size="sm" tone="warn">
                 {JAVA_COPY.incomplete}
@@ -369,7 +370,7 @@ function useAddJava() {
     setAdding(false);
     if (result.ok) {
       const java = result.value;
-      actions.toast("success", JAVA_COPY.added(java.version.major), JAVA_COPY.addedBody(java.vendor, java.version.raw));
+      actions.toast("success", JAVA_COPY.added(java.version.major), JAVA_COPY.addedBody(java.vendor, javaVersionText(java.version)));
     }
   };
   return { adding, add };
