@@ -116,28 +116,21 @@ pub enum HookEvent {
 pub struct HookProcess {
     child: Child,
     tree: sys::JobTree,
-    /// 两条输出流的行；不收输出、或两条流都读完了为 `None`。
+    /// 两条输出流的行；两条流都读完了为 `None`。没人取的行攒在这里，不挡命令往管道里写。
     lines: Option<mpsc::UnboundedReceiver<HookLine>>,
     readers: Vec<JoinHandle<()>>,
     /// 进程已退出：退出状态与读完剩余输出的期限。
     exited: Option<(ExitStatus, tokio::time::Instant)>,
 }
 
-/// 拉起一条命令。`capture` 为假时不接输出（在后台运行、不等它的启动前命令）。
-pub fn spawn_hook(command: &str, vars: &HookVars, capture: bool) -> Result<HookProcess> {
+/// 拉起一条命令，输出经 [`HookProcess::next`] 逐行取。
+pub fn spawn_hook(command: &str, vars: &HookVars) -> Result<HookProcess> {
     let mut cmd = sys::shell(&vars.expand(command));
     cmd.envs(vars.pairs());
     cmd.current_dir(&vars.game_dir);
     cmd.stdin(Stdio::null());
-    let output = || {
-        if capture {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        }
-    };
-    cmd.stdout(output());
-    cmd.stderr(output());
+    cmd.stdout(Stdio::piped());
+    cmd.stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(LaunchError::HookSpawn)?;
     let tree = match sys::JobTree::adopt(&child) {
         Ok(tree) => tree,
@@ -161,7 +154,7 @@ pub fn spawn_hook(command: &str, vars: &HookVars, capture: bool) -> Result<HookP
     Ok(HookProcess {
         child,
         tree,
-        lines: capture.then_some(rx),
+        lines: Some(rx),
         readers,
         exited: None,
     })
@@ -227,25 +220,6 @@ impl HookProcess {
         self.tree
             .terminate(&mut self.child)
             .map_err(LaunchError::Kill)
-    }
-
-    /// 不等它：在后台等它退出，退出码只记启动器日志。
-    pub fn detach(self, label: &'static str) {
-        let HookProcess {
-            mut child, tree, ..
-        } = self;
-        tokio::spawn(async move {
-            // 作业对象不设「句柄关闭即结束」，留着句柄只是为了让它与进程活得一样久，不影响进程。
-            let _tree = tree;
-            match child.wait().await {
-                Ok(status) => {
-                    tracing::info!(command = label, code = ?status.code(), "后台运行的命令已退出")
-                }
-                Err(err) => {
-                    tracing::warn!(command = label, error = %err, "等后台运行的命令退出失败")
-                }
-            }
-        });
     }
 }
 
@@ -476,7 +450,6 @@ mod tests {
         let mut hook = spawn_hook(
             "echo %INST_ID%& echo %CD%& (echo boom)1>&2& exit /b 3",
             &vars,
-            true,
         )
         .unwrap();
         let (lines, status, cut) = run(&mut hook).await;
@@ -502,8 +475,7 @@ mod tests {
     async fn stop_ends_the_whole_tree() {
         let tmp = tempfile::tempdir().unwrap();
         // 命令自己又拉起一个子 cmd：只结束最外层的话，子进程还占着管道，读不到退出
-        let mut hook =
-            spawn_hook("cmd /c ping -n 30 127.0.0.1 >nul", &vars(tmp.path()), true).unwrap();
+        let mut hook = spawn_hook("cmd /c ping -n 30 127.0.0.1 >nul", &vars(tmp.path())).unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await;
         hook.stop().unwrap();
         let (_, status, cut) = tokio::time::timeout(Duration::from_secs(10), run(&mut hook))

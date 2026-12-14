@@ -340,7 +340,7 @@ async fn run_post_exit(info: &RunInfo, end: &mut SessionEnd) {
         game_dir: info.working_dir.clone(),
         java: PathBuf::from(&info.java.path),
     };
-    let mut hook = match spawn_hook(&command, &vars, true) {
+    let mut hook = match spawn_hook(&command, &vars) {
         Ok(hook) => hook,
         Err(err) => {
             let text = format!("退出后命令未能执行：{}", error_with_causes(&err));

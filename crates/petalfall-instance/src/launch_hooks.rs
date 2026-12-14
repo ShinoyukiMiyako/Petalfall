@@ -51,8 +51,8 @@ impl std::fmt::Debug for EnvVar {
 pub struct LaunchHooks {
     /// 启动前执行的命令；`None` 为不执行。
     pub pre_launch: Option<String>,
-    /// 是否等启动前命令执行完再继续启动。等的时候它以非 0 退出就中止这次启动；不等时它在后台运行，
-    /// 输出与结果都不记录。
+    /// 是否等启动前命令执行完再继续启动。等的时候它以非 0 退出就中止这次启动；不等时它在后台运行、不挡启动，
+    /// 输出与结局在游戏拉起之后记进会话日志。
     pub wait_pre_launch: bool,
     /// 游戏退出后执行的命令；`None` 为不执行。
     pub post_exit: Option<String>,

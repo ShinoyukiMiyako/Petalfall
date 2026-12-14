@@ -13,7 +13,7 @@ export const LAUNCH_HOOKS_COPY = {
   preLaunch: "啟動前命令",
   preLaunchPlaceholder: "例如 update-pack.bat",
   waitPreLaunch: "執行完畢再啟動遊戲",
-  waitPreLaunchNote: "命令以非 0 的結束代碼結束時停止啟動。關閉後命令在背景執行，不記錄輸出。",
+  waitPreLaunchNote: "命令以非 0 的結束代碼結束時停止啟動。關閉後命令在背景執行，不影響啟動，輸出在遊戲啟動後記入記錄檔。",
   postExit: "結束後命令",
   postExitPlaceholder: "例如 backup-saves.bat",
   postExitHint: `${APP_NAME_ZH_TW}執行時，遊戲結束後執行。關閉${APP_NAME_ZH_TW}後重新連接的遊戲同樣執行，未能重新連接的遊戲結束時不執行。`,

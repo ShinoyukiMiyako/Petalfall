@@ -13,7 +13,7 @@ export const LAUNCH_HOOKS_COPY = {
   preLaunch: "Pre-launch command",
   preLaunchPlaceholder: "e.g. update-pack.bat",
   waitPreLaunch: "Wait for it to finish before starting the game",
-  waitPreLaunchNote: "The launch stops if the command exits with a nonzero code. When off, the command runs in the background and its output isn't recorded.",
+  waitPreLaunchNote: "The launch stops if the command exits with a nonzero code. When off, the command runs in the background without affecting the launch, and its output is recorded in the log once the game starts.",
   postExit: "Post-exit command",
   postExitPlaceholder: "e.g. backup-saves.bat",
   postExitHint: `Runs after the game exits while ${APP_NAME_EN} is open. It also runs for a game reconnected after ${APP_NAME_EN} was closed, but not for a game that couldn't be reconnected.`,

@@ -31,12 +31,12 @@ use petalfall_java::{DetectSource, JavaInstallation, select_for_major};
 use petalfall_launch::logfile::{SessionOutcome, logs_dir};
 use petalfall_launch::{
     AuthValues, AuthlibInjector, CommandBuilder, FEATURE_MULTIPLAYER, GamePaths, GameSession,
-    HookEvent, HookVars, JvmMemoryIssue, LaunchCommand, LauncherLevel, LogBatchSink, LogSource,
-    MemoryConfig, PathWarning, QuickPlayMode, QuickPlayTarget, SessionClock, SessionLog,
-    SyncProvider, effective_max_heap_mb, estimate_memory, has_feature_block, jvm_memory_issue,
-    long_player_name, non_ascii_path_at_risk, path_char_outside_code_page, path_warnings,
-    player_name_chars_rejected, quick_play_support, required_java_major, spawn_hook, sync_folder,
-    sync_roots_from_env,
+    HookEvent, HookProcess, HookVars, JvmMemoryIssue, LaunchCommand, LauncherLevel, LogBatchSink,
+    LogMarker, LogSource, MemoryConfig, PathWarning, QuickPlayMode, QuickPlayTarget, SessionClock,
+    SessionLog, SyncProvider, effective_max_heap_mb, estimate_memory, has_feature_block,
+    jvm_memory_issue, long_player_name, non_ascii_path_at_risk, path_char_outside_code_page,
+    path_warnings, player_name_chars_rejected, quick_play_support, required_java_major, spawn_hook,
+    sync_folder, sync_roots_from_env,
 };
 use petalfall_modplatform::depcheck::{DependencyIssue, check_dependencies};
 use petalfall_version::{
@@ -1301,6 +1301,7 @@ impl Petalfall {
             })?;
         // 排在扫描 Mod 之前：启动前命令常用来同步整合包，之后的依赖体检与自动内存要看到它写下的 Mod。崩溃排查的
         // 试跑不执行：它要复现的是玩家那一局的文件，同步一下就不是同一份了。
+        let mut background_pre_launch = None;
         if let (Placement::Instance, Some(command)) = (placement, &hooks.pre_launch) {
             if skip_pre_launch {
                 reporter.info("本次启动跳过启动前命令").await;
@@ -1323,7 +1324,8 @@ impl Petalfall {
                     java: java.path.clone(),
                 };
                 java_plan = JavaPlan::Ready(java);
-                self.run_pre_launch(command, hooks.wait_pre_launch, &vars, reporter)
+                background_pre_launch = self
+                    .run_pre_launch(command, hooks.wait_pre_launch, &vars, reporter)
                     .await?;
             }
         }
@@ -1632,6 +1634,9 @@ impl Petalfall {
         // 拉起之后日志就归运行中的会话了，路径在这之前取。
         let session_log = reporter.log.as_ref().map(|log| log.path().to_owned());
         let session = spawn_game(&command, reporter.clock, &mut reporter.log, game_log)?;
+        if let Some(hook) = background_pre_launch {
+            follow_background_pre_launch(hook, session.log_marker());
+        }
         let pid = session.id();
         let _ = reporter
             .events
@@ -1666,7 +1671,8 @@ impl Petalfall {
     /// 执行实例的启动前命令。命令原文不进日志：里面可能带着令牌或私人路径，日志会随诊断包分享出去。
     ///
     /// 等它执行完时，输出逐行进会话日志与实时日志；以非 0 退出报 [`FailureCode::PreLaunchFailed`]；取消启动时连同
-    /// 它拉起的程序一起结束。不等时拉起就往下走，输出不收。两种方式下拉不起来都报
+    /// 它拉起的程序一起结束。不等时拉起就往下走，交回这条命令，游戏拉起之后由
+    /// [`follow_background_pre_launch`] 把它的输出与结局接着记进会话日志。两种方式下拉不起来都报
     /// [`FailureCode::PreLaunchFailed`]：玩家要它执行，没执行就不该当作没事。
     async fn run_pre_launch(
         &self,
@@ -1674,7 +1680,7 @@ impl Petalfall {
         wait: bool,
         vars: &HookVars,
         reporter: &mut Reporter<'_>,
-    ) -> Result<(), LaunchFailed> {
+    ) -> Result<Option<HookProcess>, LaunchFailed> {
         let not_run = |err: petalfall_launch::LaunchError| -> LaunchFailed {
             LaunchFailure::new(
                 FailureCode::PreLaunchFailed,
@@ -1685,12 +1691,11 @@ impl Petalfall {
             .into()
         };
         if !wait {
-            let hook = spawn_hook(command, vars, false).map_err(not_run)?;
+            let hook = spawn_hook(command, vars).map_err(not_run)?;
             reporter.info("启动前命令已在后台执行，不等它执行完").await;
-            hook.detach("启动前命令");
-            return Ok(());
+            return Ok(Some(hook));
         }
-        let mut hook = spawn_hook(command, vars, true).map_err(not_run)?;
+        let mut hook = spawn_hook(command, vars).map_err(not_run)?;
         reporter.info("执行启动前命令，执行完再继续启动").await;
         let cancelled = async {
             match self.cancel_token() {
@@ -1728,7 +1733,7 @@ impl Petalfall {
         match status.code() {
             Some(0) => {
                 reporter.info("启动前命令执行完毕").await;
-                Ok(())
+                Ok(None)
             }
             code => Err(LaunchFailure::new(
                 FailureCode::PreLaunchFailed,
@@ -2668,6 +2673,58 @@ fn spawn_game(
             .caused_by(err)
             .into()
     })
+}
+
+/// 不等它执行完的启动前命令：游戏拉起之后，把它的输出与结局接着写进这一局的会话日志，它失败时玩家在日志里看得到
+/// 原因。拉起游戏之前它写的行攒在 [`HookProcess`] 里，这时一并补上。会话已经收尾、日志没开成或写不进时改记启动器日志。
+fn follow_background_pre_launch(mut hook: HookProcess, marker: LogMarker) {
+    tokio::spawn(async move {
+        loop {
+            let (level, text) = match hook.next().await {
+                Ok(HookEvent::Line(line)) => {
+                    let text = format!("[启动前命令] {}", line.text);
+                    background_note(&marker, LauncherLevel::Info, &text).await;
+                    continue;
+                }
+                Ok(HookEvent::Exited { status, output_cut }) => {
+                    if output_cut {
+                        let text = format!(
+                            "启动前命令已退出，但它启动的程序在 {} 秒内仍占用输出，之后的输出不再记录",
+                            petalfall_launch::hooks::HOOK_OUTPUT_DRAIN.as_secs()
+                        );
+                        background_note(&marker, LauncherLevel::Warn, &text).await;
+                    }
+                    match status.code() {
+                        Some(0) => (LauncherLevel::Info, "启动前命令执行完毕".to_owned()),
+                        Some(code) => (
+                            LauncherLevel::Warn,
+                            format!("启动前命令以退出码 {code} 结束"),
+                        ),
+                        None => (LauncherLevel::Warn, "启动前命令没有正常结束".to_owned()),
+                    }
+                }
+                Err(err) => (
+                    LauncherLevel::Error,
+                    format!("等待启动前命令结束失败：{}", error_with_causes(&err)),
+                ),
+            };
+            background_note(&marker, level, &text).await;
+            return;
+        }
+    });
+}
+
+/// 后台启动前命令的一行记录：写进会话日志；写不进时记启动器日志。
+async fn background_note(marker: &LogMarker, level: LauncherLevel, text: &str) {
+    // 写失败时汇流那边已经记下原因并停写，这里只管换个地方留下这一行。
+    if let Ok(true) = marker.mark(level, text).await {
+        return;
+    }
+    match level {
+        LauncherLevel::Error => tracing::error!("{text}"),
+        LauncherLevel::Warn => tracing::warn!("{text}"),
+        LauncherLevel::Info => tracing::info!("{text}"),
+    }
 }
 
 /// 读不到验证服务器元数据时，连不上（联网后重试）与服务故障（5xx、429，稍后重试）算玩家能对症处理的
@@ -6994,6 +7051,54 @@ mod tests {
         let run = result.unwrap_or_else(|err| panic!("不等时应照常启动：{err:?}"));
         assert!(started.elapsed() < Duration::from_secs(20));
         run.finish().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_background_pre_launch_command_logs_its_output_once_the_game_is_up() {
+        let fx = fixture();
+        install_version(&fx.root.join(".minecraft"), 17, true);
+        // 游戏多跑两秒：后台命令在拉起游戏之前就结束了，它的输出与结局要等游戏起来后才写进会话日志
+        let java = fx.root.join("lingering-java.cmd");
+        std::fs::write(
+            &java,
+            "@echo off\r\n\
+             if \"%~1\"==\"-version\" goto version\r\n\
+             echo [12:00:00] [main/INFO]: fake game up\r\n\
+             ping -n 3 127.0.0.1 >nul\r\n\
+             exit /b 0\r\n\
+             :version\r\n\
+             >&2 echo openjdk version \"17.0.8\" 2023-07-18\r\n\
+             exit /b 0\r\n",
+        )
+        .unwrap();
+        save_hooks(
+            &fx,
+            &petalfall_instance::LaunchHooks {
+                pre_launch: Some("echo sync failed& exit /b 9".into()),
+                wait_pre_launch: false,
+                ..Default::default()
+            },
+        )
+        .await;
+
+        let (result, _) = launch(&fx.petalfall, java).await;
+        let run = result.unwrap_or_else(|err| panic!("不等时命令失败也照常启动：{err:?}"));
+        let finished = run.finish().await;
+        assert!(finished.problems.is_empty(), "{:?}", finished.problems);
+        let log = fx
+            .petalfall
+            .last_launch_log(VERSION)
+            .await
+            .unwrap()
+            .unwrap();
+        let launcher = launcher_texts(&log);
+        for expected in [
+            "启动前命令已在后台执行，不等它执行完",
+            "[启动前命令] sync failed",
+            "启动前命令以退出码 9 结束",
+        ] {
+            assert!(launcher.contains(&expected), "缺 {expected}：{launcher:?}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

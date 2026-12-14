@@ -12,7 +12,7 @@ export const LAUNCH_HOOKS_COPY = {
   preLaunch: "启动前命令",
   preLaunchPlaceholder: "例如 update-pack.bat",
   waitPreLaunch: "执行完再启动游戏",
-  waitPreLaunchNote: "命令以非 0 的退出码结束时停止启动。关闭后命令在后台执行，不记录输出。",
+  waitPreLaunchNote: "命令以非 0 的退出码结束时停止启动。关闭后命令在后台执行，不影响启动，输出在游戏启动后记入日志。",
   postExit: "退出后命令",
   postExitPlaceholder: "例如 backup-saves.bat",
   postExitHint: `${APP_NAME}运行时，游戏退出后执行。关闭${APP_NAME}后重新连接的游戏同样执行，未能重新连接的游戏退出时不执行。`,
