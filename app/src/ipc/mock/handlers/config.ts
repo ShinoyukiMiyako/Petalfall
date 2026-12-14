@@ -59,6 +59,8 @@ const DEFAULT_JAVA_AUTO = "auto";
 /** 存档备份两项的取值范围，与后端命令层的校验一致。 */
 const KEEP_PER_WORLD_RANGE = { min: 1, max: 50 } as const;
 const MAX_TOTAL_GB_RANGE = { min: 1, max: 1000 } as const;
+/** 下载速度上限的范围（字节/秒），与后端命令层的校验一致。 */
+const SPEED_LIMIT_RANGE = { min: 104_858, max: 1000 * 1024 * 1024 } as const;
 
 function seedConfig(): ConfigDto {
   return {
@@ -68,6 +70,8 @@ function seedConfig(): ConfigDto {
     download_source: "auto",
     version_list_source: "auto",
     download_concurrency: 64,
+    limit_download_speed: false,
+    download_speed_limit: 4 * 1024 * 1024,
     memory: { max_mb: 4096, min_mb: null, auto: true },
     isolation_policy: "mod_loaders_and_non_release",
     has_client_id: true,
@@ -412,6 +416,17 @@ function updateConfig(args: MockArgs): void {
     }
     if (value < 1 || value > 256) throw new IpcError("invalid_argument", `同时下载的文件数须在 1 到 256 之间，收到 ${value}`);
     next.download_concurrency = value;
+  }
+  if (args.limitDownloadSpeed !== undefined) next.limit_download_speed = requireBoolean(args, "limitDownloadSpeed");
+  if (args.downloadSpeedLimit !== undefined) {
+    const value = args.downloadSpeedLimit;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+      throw tauriArgError("update_config", "downloadSpeedLimit", "expected u64");
+    }
+    if (value < SPEED_LIMIT_RANGE.min || value > SPEED_LIMIT_RANGE.max) {
+      throw new IpcError("invalid_argument", `下载速度上限须在 ${SPEED_LIMIT_RANGE.min} 到 ${SPEED_LIMIT_RANGE.max} 字节/秒之间，收到 ${value}`);
+    }
+    next.download_speed_limit = value;
   }
   if (args.memory !== undefined) next.memory = parseMemory(args.memory);
   if (args.isolationPolicy !== undefined) next.isolation_policy = oneOf(args.isolationPolicy, ISOLATION_POLICIES, "隔离档位");

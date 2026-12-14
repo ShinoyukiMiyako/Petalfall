@@ -661,7 +661,7 @@ describe("设置页：下载", () => {
     const skeleton = shapes(layer);
     expect(skeleton).toEqual([
       { subtitle: true, rows: 1 },
-      { subtitle: false, rows: 2 },
+      { subtitle: false, rows: 3 },
       { subtitle: false, rows: 2 },
       { subtitle: true, rows: 1 },
     ]);
@@ -782,6 +782,97 @@ describe("设置页：下载", () => {
       expect(await stored()).toEqual({ watch: true, restricted: true });
       expect(button(WATCH).disabled).toBe(false);
       expect(button(RESTRICTED).disabled).toBe(false);
+    });
+  });
+
+  describe("限制下载速度", () => {
+    const LIMIT = "限制下载速度";
+    const HINT = "可设为 0.1 至 1000 MB/s";
+    const INVALID = "最高速度须为 0.1 至 1000 之间的数值";
+    const stored = async () => {
+      const config = await mockInvoke<{ limit_download_speed: boolean; download_speed_limit: number }>("get_config");
+      return { on: config.limit_download_speed, limit: config.download_speed_limit };
+    };
+    // 收起的那一行在退场中（假定时器下走不完）还留在文档里，只认不在退场中的
+    const speedInput = () => live<HTMLInputElement>('input[aria-label="最高速度"]')[0] as HTMLInputElement | undefined;
+    const type = (value: string) => {
+      const input = speedInput();
+      if (input === undefined) throw new Error("最高速度的输入框没有显示");
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const enter = async () => {
+      const input = speedInput();
+      if (input === undefined) throw new Error("最高速度的输入框没有显示");
+      act(() => void input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      await flush();
+    };
+    const leave = async () => {
+      const input = speedInput();
+      if (input === undefined) throw new Error("最高速度的输入框没有显示");
+      act(() => {
+        input.focus();
+        input.blur();
+      });
+      await flush();
+    };
+
+    it("在「速度」卡里、排在同时下载的文件数之后；默认关，上限一行收起，说明写清管哪些下载、改了对进行中的下载即时生效", async () => {
+      await mount("download");
+      const card = section("速度");
+      const toggle = button(LIMIT);
+      expect(card.contains(toggle)).toBe(true);
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(liveText(card)).toContain(`开启后，游戏文件、Mod、整合包、Java 与${APP_NAME}更新的下载速度合计不超过设定值。修改后，进行中的下载立即按新设置进行。`);
+      expect(speedInput()).toBeUndefined();
+    });
+
+    it("打开只写 limitDownloadSpeed，上限一行显示存下的值；改成 2.5 回车按字节写 downloadSpeedLimit，开关不动", async () => {
+      await mount("download");
+      await click(button(LIMIT));
+      expect(callsOf(ipc, "update_config")).toEqual([{ limitDownloadSpeed: true }]);
+      expect(launcher.state.settings).toMatchObject({ limitDownloadSpeed: true, downloadSpeedLimit: 4 * 1024 * 1024 });
+      expect(speedInput()?.value).toBe("4");
+      expect(liveText(section("速度"))).toContain(HINT);
+
+      type("2.5");
+      await enter();
+      expect(callsOf(ipc, "update_config")).toEqual([{ limitDownloadSpeed: true }, { downloadSpeedLimit: 2.5 * 1024 * 1024 }]);
+      expect(await stored()).toEqual({ on: true, limit: 2.5 * 1024 * 1024 });
+      expect(speedInput()?.value).toBe("2.5");
+
+      // 没改动时离开输入框不再写
+      await leave();
+      expect(callsOf(ipc, "update_config")).toHaveLength(2);
+    });
+
+    it("填的不是数、低于 0.1 或高于 1000 时就地提示、标红、不写；离开输入框退回存下的值", async () => {
+      await mockInvoke("update_config", { limitDownloadSpeed: true, downloadSpeedLimit: 8 * 1024 * 1024 });
+      await mount("download");
+      expect(speedInput()?.value).toBe("8");
+      for (const text of ["abc", "0.05", "1001", "-1", ""]) {
+        type(text);
+        expect(liveText(section("速度")), text).toContain(INVALID);
+        expect(liveText(section("速度")), text).not.toContain(HINT);
+        expect(speedInput()?.getAttribute("aria-invalid"), text).toBe("true");
+        await enter();
+      }
+      expect(callsOf(ipc, "update_config")).toEqual([]);
+      await leave();
+      expect(speedInput()?.value).toBe("8");
+      expect(speedInput()?.getAttribute("aria-invalid")).toBeNull();
+      expect(await stored()).toEqual({ on: true, limit: 8 * 1024 * 1024 });
+    });
+
+    it("关掉只写 limitDownloadSpeed: false，上限一行收起，存下的值留着", async () => {
+      await mockInvoke("update_config", { limitDownloadSpeed: true, downloadSpeedLimit: 8 * 1024 * 1024 });
+      await mount("download");
+      await click(button(LIMIT));
+      expect(callsOf(ipc, "update_config")).toEqual([{ limitDownloadSpeed: false }]);
+      expect(speedInput()).toBeUndefined();
+      expect(await stored()).toEqual({ on: false, limit: 8 * 1024 * 1024 });
     });
   });
 

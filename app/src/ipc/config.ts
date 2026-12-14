@@ -66,6 +66,10 @@ export interface ConfigDto {
   download_source: DownloadSourcePolicy;
   version_list_source: DownloadSourcePolicy;
   download_concurrency: number;
+  /** 限制下载速度，缺省关；较早的 config.json 没有这个键时读成关。 */
+  limit_download_speed: boolean;
+  /** 下载速度上限，字节/秒；限速关着时也照样回传上次的值，缺省 4 MiB/s。 */
+  download_speed_limit: number;
   memory: MemorySettings;
   isolation_policy: IsolationPolicy;
   has_client_id: boolean;
@@ -121,6 +125,10 @@ export interface ConfigPatch {
   versionListSource?: DownloadSourcePolicy;
   /** 1 到 256。 */
   downloadConcurrency?: number;
+  /** 只改开关时沿用存下的上限。 */
+  limitDownloadSpeed?: boolean;
+  /** 字节/秒，104858 到 1048576000（0.1 到 1000 MB/s）；只改上限时不动开关。 */
+  downloadSpeedLimit?: number;
   /** 三个字段都必须给出。 */
   memory?: MemorySettings;
   isolationPolicy?: IsolationPolicy;
