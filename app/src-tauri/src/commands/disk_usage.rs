@@ -46,7 +46,8 @@ pub struct UnusedFilesDto {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct UnresolvedVersionDto {
     pub id: String,
-    /// `version_json`：版本 JSON 读不出来或解析不了；`files`：推不出它用到的文件（继承的版本不在、资源索引坏了等）。
+    /// `version_json`：版本 JSON 读不出来或解析不了；`missing_parent`：继承的版本不在；`files`：推不出它用到的文件
+    /// （继承关系有误、资源索引坏了等）。
     pub reason: &'static str,
 }
 
@@ -147,6 +148,7 @@ fn unresolved_dto(unresolved: Vec<UnresolvedVersion>) -> Vec<UnresolvedVersionDt
             id,
             reason: match reason {
                 UnresolvedReason::VersionJson => "version_json",
+                UnresolvedReason::MissingParent => "missing_parent",
                 UnresolvedReason::Files => "files",
             },
         })

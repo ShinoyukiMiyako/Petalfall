@@ -235,12 +235,15 @@ describe("设置 · 游戏：磁盘占用", () => {
       unused: null,
       unresolved: [
         { id: "坏的", reason: "version_json" },
-        { id: "缺前置", reason: "files" },
+        { id: "缺前置", reason: "missing_parent" },
+        { id: "成环", reason: "files" },
       ],
     });
     await mountGame();
     const warn = card().querySelector<HTMLElement>('[data-tone="warn"]');
-    expect(warn?.textContent).toBe("无法判断哪些文件不再使用「坏的」：版本 JSON 无法读取「缺前置」：继承的版本缺失或资源索引已损坏请修复或删除这些版本后重新计算。");
+    expect(warn?.textContent).toBe(
+      "无法判断哪些文件不再使用「坏的」：版本 JSON 无法读取「缺前置」：继承的版本缺失，请先在「依赖版本」中清理此版本「成环」：继承的版本无法读取或资源索引已损坏请修复或删除这些版本后重新计算。",
+    );
     const clean = buttonIn(card(), "清理");
     expect(clean.getAttribute("aria-disabled")).toBe("true");
     expect(await tooltipOf(clean)).toBe("部分版本无法判断使用哪些文件，暂不能清理");

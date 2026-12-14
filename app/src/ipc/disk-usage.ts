@@ -16,11 +16,11 @@ export interface UnusedFilesDto {
   bytes: number;
 }
 
-export type UnresolvedReason = "version_json" | "files";
+export type UnresolvedReason = "version_json" | "missing_parent" | "files";
 
 export interface UnresolvedVersionDto {
   id: string;
-  /** version_json：版本 JSON 无法读取或解析；files：推不出它用到的文件（继承的版本不存在、资源索引损坏等）。 */
+  /** version_json：版本 JSON 无法读取或解析；missing_parent：继承的版本不存在；files：推不出它用到的文件（继承关系有误、资源索引损坏等）。 */
   reason: UnresolvedReason;
 }
 

@@ -4,7 +4,8 @@
 //! 「在用」与启动、补全、移动实例算文件是同一份规则（[`crate::version_files`]）：`versions/` 下每个读得出版本 JSON
 //! 的版本都算，不论实例库列不列它、是不是别的启动器装的；继承的父版本经继承链合并带上，natives、资源索引与日志配置
 //! 都在其中，加载器处理器产物所在的库目录整目录算在用。有一个版本的 JSON 读不出来、或推不出它用到的文件，就不知道
-//! 它要什么：这时不清理，指明是哪些版本。没有版本 JSON 的目录（导入中断留下的半截目录）不声明任何文件，不拦。
+//! 它要什么：这时不清理，指明是哪些版本，继承的版本不在的单独分出来。没有版本 JSON 的目录（导入中断留下的半截目录）
+//! 不声明任何文件，不拦；目录名不能安全拼进路径的版本只按它自己的版本 JSON 算，也不拦。
 //!
 //! 清理只碰 `libraries/` 与 `assets/` 下启动器写的四处（`objects`、`indexes`、`log_configs`、`virtual`），游戏自己
 //! 写在 `assets/` 下的（如 `skins/`）不碰。符号链接与目录联接不顺着走、也不删：链到别处的库目录可能是另一个游戏
@@ -17,8 +18,8 @@ use std::path::{Component, Path, PathBuf};
 use petalfall_base::error_with_causes;
 use petalfall_install::GameLayout;
 use petalfall_instance::{
-    BACKUPS_DIR, BrokenReason, PETALFALL_META_DIR, VERSIONS_DIR, VersionScan, dir_footprint,
-    discover_versions,
+    BACKUPS_DIR, BrokenReason, DiscoveredVersion, PETALFALL_META_DIR, VERSIONS_DIR, VersionScan,
+    dir_footprint, discover_versions, is_safe_instance_id,
 };
 use petalfall_java::managed_runtime_root;
 use petalfall_version::RuntimeContext;
@@ -30,7 +31,7 @@ use crate::facade::Petalfall;
 use crate::folders::same_path;
 use crate::instances::hidden_base_version_ids;
 use crate::java::RUNTIME_UPDATE_DIR;
-use crate::version_files::{SharedFiles, read_chain, shared_files};
+use crate::version_files::{SharedFiles, VersionChain, read_chain, shared_files};
 
 /// 清理范围在游戏目录下的几处根，相对路径以 `/` 分隔、小写，与 [`path_key`] 同一写法。
 const SWEPT_ROOTS: [&str; 5] = [
@@ -94,7 +95,10 @@ pub struct UnresolvedVersion {
 pub enum UnresolvedReason {
     /// 它自己的版本 JSON 读不出来或解析不了。
     VersionJson,
-    /// 版本 JSON 读得出，但继承链合并不了，或资源索引、库路径有问题，推不出它用到的文件。
+    /// 继承链上有版本不在 `versions/` 里。多半是依赖版本的父版本已被删除，这个版本要在依赖版本卡里清理掉才能解开。
+    MissingParent,
+    /// 版本 JSON 读得出，但继承链合并不了（祖先的 JSON 读不出来、成环、过长），或资源索引、库路径有问题，推不出它
+    /// 用到的文件。
     Files,
 }
 
@@ -353,14 +357,20 @@ async fn files_in_use(
         .collect();
     let mut in_use = InUse::default();
     for version in &scan.versions {
-        match version_files(layout, runtime, &version.id).await {
+        match version_files(layout, runtime, version).await {
             Ok(shared) => in_use.add(layout.root(), shared),
             Err(err) => {
                 let error = error_with_causes(&err);
                 tracing::warn!(id = %version.id, %error, "推不出版本用到的文件，不清理库文件与资源文件");
+                let reason = match err {
+                    CoreError::Version(petalfall_version::Error::MissingInherited { .. }) => {
+                        UnresolvedReason::MissingParent
+                    }
+                    _ => UnresolvedReason::Files,
+                };
                 unresolved.push(UnresolvedVersion {
                     id: version.id.clone(),
-                    reason: UnresolvedReason::Files,
+                    reason,
                 });
             }
         }
@@ -372,13 +382,20 @@ async fn files_in_use(
     Err(unresolved)
 }
 
+/// 目录名以点或空格结尾这类不能安全拼进路径的版本（Windows 按名字找会落到去掉点与空格的另一个目录），
+/// [`read_chain`] 不收，这里只用扫描读到的它自己的版本 JSON 算，不拦清理：它继承的版本在 `versions/` 里时自己照样
+/// 算在用。
 async fn version_files(
     layout: &GameLayout,
     runtime: &RuntimeContext,
-    id: &str,
+    version: &DiscoveredVersion,
 ) -> Result<SharedFiles> {
-    let merged = read_chain(layout, id).await?.merge()?;
-    shared_files(&merged, runtime, layout).await
+    let chain = if is_safe_instance_id(&version.id) {
+        read_chain(layout, &version.id).await?
+    } else {
+        VersionChain::standalone(version.json.clone())
+    };
+    shared_files(&chain.merge()?, runtime, layout).await
 }
 
 /// 全部版本用到的共用文件，键见 [`path_key`]。
@@ -815,8 +832,8 @@ mod tests {
         );
     }
 
-    /// 自己的版本 JSON 读不懂、继承的版本不存在：都推不出它们用到的文件，统计与清理都交回这两个版本，什么都不删。
-    /// 没有版本 JSON 的半截目录不在其中。
+    /// 自己的版本 JSON 读不懂、继承的版本不存在：都推不出它们用到的文件，统计与清理都交回这两个版本，什么都不删；
+    /// 继承的版本不存在的单独记作父版本缺失。没有版本 JSON 的半截目录不在其中。
     #[tokio::test]
     async fn versions_whose_files_are_unknown_block_the_cleanup() {
         let tmp = tempfile::tempdir().unwrap();
@@ -839,7 +856,7 @@ mod tests {
             },
             UnresolvedVersion {
                 id: "缺前置".to_owned(),
-                reason: UnresolvedReason::Files,
+                reason: UnresolvedReason::MissingParent,
             },
         ];
 
@@ -851,6 +868,43 @@ mod tests {
 
         assert_eq!(outcome, CleanupOutcome::Unresolved(unresolved));
         assert!(stale.is_file());
+    }
+
+    /// 目录名以点结尾的版本不按名字读继承链，只按它自己的版本 JSON 算在用的文件，不拦清理；它写的 `inheritsFrom`
+    /// 不去找，父版本不在也不算缺。Windows 上建不出这种目录，扫描结果直接造。
+    #[tokio::test]
+    async fn versions_with_unsafe_names_count_only_their_own_json() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = GameLayout::new(tmp.path());
+        let json: petalfall_version::VersionJson = serde_json::from_value(json!({
+            "id": "怪名.",
+            "inheritsFrom": "不存在",
+            "libraries": [artifact("com.mojang:brigadier:1.3.10", "com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar")]
+        }))
+        .unwrap();
+        let dir = tmp.path().join("versions").join("怪名.");
+        let scan = VersionScan {
+            versions: vec![DiscoveredVersion {
+                id: "怪名.".to_owned(),
+                json_path: dir.join("怪名..json"),
+                jar_path: dir.join("怪名..jar"),
+                dir,
+                loaders: Vec::new(),
+                json,
+            }],
+            broken: Vec::new(),
+        };
+
+        let in_use = files_in_use(
+            &layout,
+            &RuntimeContext::new(petalfall_version::OsName::Windows, "x86_64", 64),
+            &scan,
+        )
+        .await
+        .unwrap_or_else(|unresolved| panic!("不该拦住清理：{unresolved:?}"));
+
+        assert!(in_use.covers("libraries/com/mojang/brigadier/1.3.10/brigadier-1.3.10.jar"));
+        assert!(!in_use.covers("libraries/old/thing/1/thing-1.jar"));
     }
 
     /// 游戏目录按顶层归类：实例库列出的实例各算各的（按占用从大到小），依赖版本记录里的合进依赖版本，元数据区里的

@@ -35,6 +35,16 @@ pub(crate) struct VersionChain {
 }
 
 impl VersionChain {
+    /// 只有 `root` 自己的链：不沿 `inheritsFrom` 往上读，合并时也不找祖先。
+    pub(crate) fn standalone(mut root: VersionJson) -> Self {
+        root.inherits_from = None;
+        Self {
+            root,
+            provider: HashMap::new(),
+            bases: Vec::new(),
+        }
+    }
+
     /// 合并成启动用的版本 JSON，再换掉有问题的库：启动、安装与补全都先换再算文件，算出的才是同一批。
     pub(crate) fn merge(&self) -> Result<VersionJson> {
         let mut merged = resolve(&self.root, &self.provider)?;
