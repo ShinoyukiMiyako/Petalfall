@@ -430,7 +430,7 @@ function HeroContent({ inst, height }: { inst: InstanceSummary; height: number }
         <div ref={actionsRef} className={s.heroActions}>
           <LaunchCapsule instanceId={inst.id} size="lg" onMorphStart={actionsRef.sync} />
           {/* 外面提示气泡的包裹是 display: contents，让位会越过它直接移动按钮，不必再垫一层盒子 */}
-          <Button size="lg" variant="secondary" iconRight="arrow-right" onClick={() => go({ page: "instance", id: inst.id, tab: "overview" })}>
+          <Button size="lg" variant="ghost" className={s.heroDetails} iconRight="arrow-right" onClick={() => go({ page: "instance", id: inst.id, tab: "overview" })}>
             {HOME_COPY.details}
           </Button>
         </div>

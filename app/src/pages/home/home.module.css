@@ -314,6 +314,22 @@
   z-index: 0;
 }
 
+/* 胶囊展开会把透明的「实例详情」推到左侧暗幕渐隐的地方。只在媒体卡面右下补暗，避免白字落在亮图上。 */
+.heroCover::after {
+  content: "";
+  position: absolute;
+  inset: 40% 0 0;
+  background: var(--sk-shade-bottom);
+  mask-image: linear-gradient(to right, transparent 48%, var(--sk-media-ink) 86%);
+  opacity: 0;
+  transition: opacity var(--sk-dur-in) var(--sk-ease-out);
+  pointer-events: none;
+}
+
+.heroCover:is([data-source="texture"], [data-source="remote"])::after {
+  opacity: 1;
+}
+
 .heroInner {
   position: relative;
   z-index: 1;
@@ -335,7 +351,7 @@
   --tag-line: var(--sk-on-media-2);
 }
 
-.heroFace:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) :is(.heroName, .heroWhen, .heroLine) {
+.heroFace:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) :is(.heroName, .heroWhen, .heroLine, .heroDetails) {
   text-shadow: var(--sk-media-text-shadow);
 }
 
@@ -346,7 +362,7 @@
   transition: color var(--sk-dur-in) var(--sk-ease-out);
 }
 
-.heroFace:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) .heroName {
+.heroFace:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) :is(.heroName, .heroActions .heroDetails) {
   color: var(--sk-on-media);
 }
 
@@ -440,6 +456,20 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sk-space-10);
+}
+
+.heroActions button.heroDetails {
+  color: var(--sk-text);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :global(:root:not([data-sk-reduced])) .heroDetails > svg {
+    transition: transform var(--sk-dur-in) var(--sk-ease-out);
+  }
+
+  :global(:root:not([data-sk-reduced])) .heroDetails:hover > svg {
+    transform: translateX(var(--sk-space-2));
+  }
 }
 
 /* 压在底图上面、内容下面：启动胶囊写着崩溃或失败原因时会伸到方块这边，不能被它挡住按钮 */

@@ -261,6 +261,16 @@ describe("主页：问候与继续游玩", () => {
     expect(text()).toContain("3 天连续游玩");
   });
 
+  it("继续游玩的「实例详情」保留大号点击区域，透明底，点击打开当前实例的概览", async () => {
+    await mount();
+    const details = buttonByText("实例详情");
+    expect(details.dataset.variant).toBe("ghost");
+    expect(details.dataset.size).toBe("lg");
+    expect(details.classList.contains(s.heroDetails)).toBe(true);
+    click(details);
+    expect(nav.route).toEqual({ page: "instance", id: "生存", tab: "overview" });
+  });
+
   it("下载行：暂停着的单列，不算下载中；开始了的全都暂停着时总进度条换成 warn", async () => {
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
     await mount();
