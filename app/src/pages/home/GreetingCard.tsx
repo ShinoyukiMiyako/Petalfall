@@ -17,6 +17,7 @@ import { fade } from "../../lib/motion";
 import { useReflow } from "../../lib/reflow";
 import { useMounted } from "../../lib/useMounted";
 import { cx } from "../../lib/util";
+import { allPaused } from "../../shell/DownloadPeek";
 import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
@@ -65,8 +66,11 @@ export function GreetingCard({ span, play }: GreetingCardProps) {
   const mounted = useMounted();
   // 名字一行随账户出没（没有账户、读取出错时不占这一行），下面的账户行沿 settle 滑到新位置
   const bodyRef = useReflow<HTMLDivElement>();
-  // 只订阅活动任务的个数与平均进度：它们随下载进度变是应当的，别的状态变化不让问候卡重渲染
+  // 只订阅活动任务的个数、其中暂停着的个数与平均进度：它们随下载进度变是应当的，别的状态变化不让问候卡重渲染
   const taskCount = useLauncherSelector((s) => activeTasks(s).length);
+  const pausedCount = useLauncherSelector((s) => activeTasks(s).filter((t) => t.status === "paused").length);
+  // 开始了的全都暂停着时进度条换成 warn，与下载入口的总进度环、下载任务页的吞吐卡一致
+  const stalled = useLauncherSelector((s) => allPaused(activeTasks(s)));
   const taskProgress = useLauncherSelector((s) => {
     const tasks = activeTasks(s);
     return tasks.length === 0 ? null : tasks.reduce((t, task) => t + task.progress, 0) / tasks.length;
@@ -167,8 +171,8 @@ export function GreetingCard({ span, play }: GreetingCardProps) {
               <ListRow
                 size="lg"
                 leading={<Icon name="download" size={18} />}
-                title={HOME_COPY.downloads(taskCount)}
-                progress={<ProgressBar value={taskProgress} tone="info" size="sm" label={HOME_COPY.downloadsProgress} />}
+                title={HOME_COPY.downloads(taskCount - pausedCount, pausedCount)}
+                progress={<ProgressBar value={taskProgress} tone={stalled ? "warn" : "info"} size="sm" label={HOME_COPY.downloadsProgress} />}
                 onClick={() => go({ page: "tasks" })}
               />
             </List>
