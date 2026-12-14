@@ -28,12 +28,12 @@ export const TOAST_COPY = {
   packsAddFailed: (added: number, failed: number) => (added === 0 ? `${failed} 个文件添加失败` : `已添加 ${added} 个资源包或光影，${failed} 个文件添加失败`),
   /** 批量动作里失败的几项原因不止一种时的正文；只有一种时直接写后端原文。 */
   mixedReasons: "原因各不相同",
-  updateIgnored: (name: string) => ({ title: `已忽略 ${name} 的更新`, body: "检查更新时将跳过此项，可在更多菜单中恢复" }),
+  updateIgnored: (name: string) => ({ title: `已忽略 ${name} 的更新`, body: "检查更新时将跳过此项，可在「更多操作」菜单中恢复" }),
   updateRestored: (name: string) => `已恢复检查 ${name} 的更新`,
   /** 锁定只管检查更新，升级游戏版本与更新整合包照常换掉它：玩家容易当成锁住了文件，在这里说清楚。 */
   versionLocked: (name: string) => ({
     title: `已锁定 ${name} 的版本`,
-    body: "检查更新时将跳过此项，可在更多菜单中取消锁定。升级游戏版本与更新整合包时仍将更换此 Mod",
+    body: "检查更新时将跳过此项，可在「更多操作」菜单中取消锁定。升级游戏版本与更新整合包时仍将更换此 Mod",
   }),
   /** 批量锁定同样只管检查更新，与 versionLocked 说清同一件事。 */
   modsLocked: (count: number) => ({ title: `已锁定 ${count} 个 Mod 的版本`, body: "升级游戏版本与更新整合包时仍将更换已锁定的 Mod" }),

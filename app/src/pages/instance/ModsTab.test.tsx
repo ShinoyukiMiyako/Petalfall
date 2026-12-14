@@ -1543,7 +1543,7 @@ describe("忽略更新", () => {
     click(ignore);
     await flush();
     expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "sodium.jar", hold: { kind: "ignored" } }]);
-    expect(toasts()).toContainEqual(["info", "已忽略 Sodium 的更新", "检查更新时将跳过此项，可在更多菜单中恢复"]);
+    expect(toasts()).toContainEqual(["info", "已忽略 Sodium 的更新", "检查更新时将跳过此项，可在「更多操作」菜单中恢复"]);
 
     click(button("Handmade 的更多操作"));
     // 上一个菜单还在播退场：取最后打开的那个菜单里的项
@@ -1661,7 +1661,7 @@ describe("查看详情、更换版本与锁定版本", () => {
     click(menuItem("锁定当前版本"));
     await flush();
     expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "sodium.jar", hold: { kind: "pinned", version_id: "AANobbMI-v1" } }]);
-    expect(toasts()).toContainEqual(["info", "已锁定 Sodium 的版本", "检查更新时将跳过此项，可在更多菜单中取消锁定。升级游戏版本与更新整合包时仍将更换此 Mod"]);
+    expect(toasts()).toContainEqual(["info", "已锁定 Sodium 的版本", "检查更新时将跳过此项，可在「更多操作」菜单中取消锁定。升级游戏版本与更新整合包时仍将更换此 Mod"]);
 
     click(button("Sodium 的更多操作"));
     expect(menuItems().map(textOf)).toEqual(["查看详情", "依赖关系", "更换版本…", "取消锁定"]);
