@@ -34,6 +34,7 @@ use serde_json::error::Category;
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::failure::FailureReason;
+use crate::folders::same_path;
 
 pub use import::{ForeignImportOutcome, PreparedForeignImport};
 pub(crate) use prism::{Patches, read_exported_instance};
@@ -733,8 +734,9 @@ fn scan_default_root(launcher: ForeignLauncher, root: &Path) -> Result<Scanned> 
     })
 }
 
-/// 读用户选的文件夹。阻塞。
-fn scan_folder(path: &Path) -> Result<Scanned> {
+/// 读用户选的文件夹。认成游戏目录时报 `game_dir_reason`：其他启动器的游戏目录是 [`ForeignUnsupportedReason::GameDirectory`]，
+/// 落樱自己的由门面换成对应的说法（见 [`Petalfall::scan_foreign_folder`]）。阻塞。
+fn scan_folder(path: &Path, game_dir_reason: ForeignUnsupportedReason) -> Result<Scanned> {
     let shape = classify_folder(path).map_err(|source| petalfall_base::Error::Io {
         path: path.to_owned(),
         source,
@@ -761,7 +763,7 @@ fn scan_folder(path: &Path) -> Result<Scanned> {
         FolderShape::GameDirectory => {
             return Err(CoreError::ForeignInstanceUnsupported {
                 dir: path.to_owned(),
-                reason: ForeignUnsupportedReason::GameDirectory,
+                reason: game_dir_reason,
             });
         }
     })
@@ -995,8 +997,9 @@ impl Petalfall {
     /// 子文件夹里有 `instance.cfg` → Prism 系的实例目录；含 `launcher_profiles.json` 或微软商店版的同类文件 → 官方
     /// 启动器的 `.minecraft`，其中的 `launcher_profiles.json` 是 PCL、HMCL 这类启动器放的占位文件时报
     /// `ForeignInstanceUnsupported`（原因 [`ForeignUnsupportedReason::GameDirectory`]）；没有这两种文件、`versions/`
-    /// 下却有版本 → 同样按那类启动器的游戏目录报。都不是报 `ForeignInstanceUnsupported`（原因「未识别出其他启动器的
-    /// 实例」）。路径须为绝对路径。
+    /// 下却有版本 → 同样按那类启动器的游戏目录报。这样的游戏目录就是落樱当前的、或设置里已添加的游戏目录时，原因换成
+    /// [`ForeignUnsupportedReason::CurrentGameDirectory`]、[`ForeignUnsupportedReason::AddedGameDirectory`]，不称作其他
+    /// 启动器的。都不是报 `ForeignInstanceUnsupported`（原因「未识别出其他启动器的实例」）。路径须为绝对路径。
     pub async fn scan_foreign_folder(&self, path: &Path) -> Result<ForeignSource> {
         if !path.is_absolute() {
             return Err(CoreError::ForeignInstanceUnsupported {
@@ -1004,8 +1007,16 @@ impl Petalfall {
                 reason: ForeignUnsupportedReason::NotAbsolute,
             });
         }
+        let game_dir_reason = if same_path(path, self.game_dir()) {
+            ForeignUnsupportedReason::CurrentGameDirectory
+        } else if self.is_known_game_directory(path) {
+            ForeignUnsupportedReason::AddedGameDirectory
+        } else {
+            ForeignUnsupportedReason::GameDirectory
+        };
         let path = path.to_owned();
-        let scanned = tokio::task::spawn_blocking(move || scan_folder(&path)).await??;
+        let scanned =
+            tokio::task::spawn_blocking(move || scan_folder(&path, game_dir_reason)).await??;
         Ok(sort_instances(self.finish_scan(scanned).await))
     }
 
@@ -1602,7 +1613,7 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("launcher_profiles.json"), pcl).unwrap();
-        let err = scan_folder(temp.path()).unwrap_err();
+        let err = scan_folder(temp.path(), ForeignUnsupportedReason::GameDirectory).unwrap_err();
         assert!(
             matches!(&err, CoreError::ForeignInstanceUnsupported { dir, reason }
                 if dir == temp.path() && *reason == ForeignUnsupportedReason::GameDirectory),
@@ -1632,11 +1643,63 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         touch(temp.path(), "versions/1.21.1/1.21.1.json");
-        let err = scan_folder(temp.path()).unwrap_err();
+        let err = scan_folder(temp.path(), ForeignUnsupportedReason::GameDirectory).unwrap_err();
         assert!(
             matches!(&err, CoreError::ForeignInstanceUnsupported { dir, reason }
                 if dir == temp.path() && *reason == ForeignUnsupportedReason::GameDirectory),
             "{err:?}"
+        );
+    }
+
+    /// 认成游戏目录的文件夹是落樱自己的游戏目录时不称作其他启动器的：当前的说版本已在实例库里，设置里已添加的说切换过去
+    /// 即可。没添加过的照旧按其他启动器的游戏目录报。
+    #[tokio::test]
+    async fn own_game_directories_are_not_called_another_launchers() {
+        let temp = tempfile::tempdir().unwrap();
+        let current = temp.path().join("Petalfall").join(".minecraft");
+        let added = temp.path().join("HMCL").join(".minecraft");
+        let other = temp.path().join("PCL2").join(".minecraft");
+        for dir in [&current, &added, &other] {
+            touch(dir, "versions/1.21.1/1.21.1.json");
+        }
+        let mut petalfall = Petalfall::for_test(
+            crate::config::PetalfallConfig::default(),
+            temp.path().join("data"),
+            current.clone(),
+        );
+        petalfall.add_game_directory("HMCL", added.clone());
+
+        let reason_for = |path: PathBuf| {
+            let petalfall = &petalfall;
+            async move {
+                match petalfall.scan_foreign_folder(&path).await.unwrap_err() {
+                    CoreError::ForeignInstanceUnsupported { dir, reason } if dir == path => reason,
+                    err => panic!("{err:?}"),
+                }
+            }
+        };
+        assert_eq!(
+            reason_for(current).await,
+            ForeignUnsupportedReason::CurrentGameDirectory
+        );
+        assert_eq!(
+            reason_for(added.clone()).await,
+            ForeignUnsupportedReason::AddedGameDirectory
+        );
+        assert_eq!(
+            reason_for(other).await,
+            ForeignUnsupportedReason::GameDirectory
+        );
+        assert_eq!(
+            CoreError::ForeignInstanceUnsupported {
+                dir: added.clone(),
+                reason: ForeignUnsupportedReason::AddedGameDirectory,
+            }
+            .to_string(),
+            format!(
+                "无法导入 {}：此文件夹已是落樱的游戏目录。请在「游戏目录」中切换到此文件夹，其中的版本将直接作为实例显示",
+                added.display()
+            )
         );
     }
 
@@ -1717,7 +1780,7 @@ mod tests {
     #[test]
     fn unrecognised_folder_is_unsupported() {
         let temp = tempfile::tempdir().unwrap();
-        let err = scan_folder(temp.path()).unwrap_err();
+        let err = scan_folder(temp.path(), ForeignUnsupportedReason::GameDirectory).unwrap_err();
         assert!(
             matches!(&err, CoreError::ForeignInstanceUnsupported { dir, reason }
                 if dir == temp.path() && *reason == ForeignUnsupportedReason::Unrecognized),

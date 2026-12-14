@@ -27,6 +27,10 @@ describe("后端原因的简体说法", () => {
     );
     expect(foreignUnsupportedErrorText("D:\\Prism\\a", { kind: "several_loaders", names: ["Fabric Loader", "Forge"] })).toBe("无法导入 D:\\Prism\\a：实例同时使用了多个加载器：Fabric Loader、Forge");
     expect(failureReasonText({ kind: "foreign_unsupported", dir: "D:\\Prism\\a", reason: { kind: "not_installed" } })).toBe("无法导入 D:\\Prism\\a：Modrinth App 中尚未安装完成");
+    expect(foreignUnsupportedErrorText("D:\\mc", { kind: "current_game_directory" })).toBe(`无法导入 D:\\mc：此文件夹已是${APP_NAME}的当前游戏目录，其中的版本已显示在实例库中`);
+    expect(foreignUnsupportedErrorText("D:\\mc", { kind: "added_game_directory" })).toBe(
+      `无法导入 D:\\mc：此文件夹已是${APP_NAME}的游戏目录。请在「游戏目录」中切换到此文件夹，其中的版本将直接作为实例显示`,
+    );
     expect(failureReasonText({ kind: "instance_settings", path: "D:\\a.json", error: "EOF" })).toBe("解析 版本设置 失败: D:\\a.json：EOF");
     expect(failureReasonText({ kind: "other", text: "后端原文" })).toBe("后端原文");
   });

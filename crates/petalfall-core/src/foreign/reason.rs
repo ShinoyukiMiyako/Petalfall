@@ -248,6 +248,14 @@ pub enum ForeignUnsupportedReason {
         "此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示"
     )]
     GameDirectory,
+    /// 本该按 [`Self::GameDirectory`] 报的文件夹就是落樱当前的游戏目录：其中的版本已在实例库里。
+    #[error("此文件夹已是{APP_NAME}的当前游戏目录，其中的版本已显示在实例库中")]
+    CurrentGameDirectory,
+    /// 本该按 [`Self::GameDirectory`] 报的文件夹已添加为落樱的游戏目录、此刻没在用：切换过去即可。
+    #[error(
+        "此文件夹已是{APP_NAME}的游戏目录。请在「游戏目录」中切换到此文件夹，其中的版本将直接作为实例显示"
+    )]
+    AddedGameDirectory,
 }
 
 #[cfg(test)]
@@ -678,6 +686,16 @@ mod tests {
                 GameDirectory,
                 "此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示",
                 json!({ "kind": "game_directory" }),
+            ),
+            (
+                CurrentGameDirectory,
+                "此文件夹已是落樱的当前游戏目录，其中的版本已显示在实例库中",
+                json!({ "kind": "current_game_directory" }),
+            ),
+            (
+                AddedGameDirectory,
+                "此文件夹已是落樱的游戏目录。请在「游戏目录」中切换到此文件夹，其中的版本将直接作为实例显示",
+                json!({ "kind": "added_game_directory" }),
             ),
         ]);
     }

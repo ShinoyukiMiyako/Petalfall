@@ -263,6 +263,42 @@ describe("从其他启动器导入：选实例", () => {
     expect(nav.route).toEqual({ page: "settings", section: "game" });
   });
 
+  it("选择的文件夹已是当前或已添加的游戏目录：当前的只说明版本已在实例库中、没有按钮；已添加的提示切换过去，按钮同样去游戏目录", async () => {
+    const current = "D:\\Games\\Launcher\\.minecraft";
+    const added = "D:\\HMCL\\.minecraft";
+    ipc.overrides.set("scan_foreign_folder", (args) => {
+      const dir = args.path as string;
+      const kind = dir === current ? "current_game_directory" : "added_game_directory";
+      const detail: ForeignInstanceUnsupportedDetail = { dir, reason: { kind } };
+      throw new IpcError(FOREIGN_INSTANCE_UNSUPPORTED, `无法导入 ${dir}`, detail);
+    });
+    await mount();
+    await openDialog();
+
+    vi.mocked(pickFolder).mockResolvedValueOnce(current);
+    click(button(IMPORT_LAUNCHER_COPY.pickFolder));
+    await flush();
+    await afterMotion();
+    expect(live('[role="alert"]')).toEqual([]);
+    expect(live('[role="status"]')[0].textContent).toBe(`此文件夹已是${APP_NAME}的当前游戏目录其中的版本已显示在实例库中，无需导入。`);
+    expect(live<HTMLButtonElement>("button").map((b) => b.textContent)).not.toContain(IMPORT_LAUNCHER_COPY.goGameDir);
+    expect(text()).not.toContain("其他启动器的游戏目录");
+    expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App", "官方启动器"]);
+
+    vi.mocked(pickFolder).mockResolvedValueOnce(added);
+    click(button(IMPORT_LAUNCHER_COPY.pickFolder));
+    await flush();
+    await afterMotion();
+    expect(live('[role="status"]')[0].textContent).toBe(
+      `此文件夹已是${APP_NAME}的游戏目录请在「游戏目录」中切换到 D:\\HMCL\\.minecraft，其中的版本将直接作为实例显示，无需导入。${IMPORT_LAUNCHER_COPY.goGameDir}`,
+    );
+    click(button(IMPORT_LAUNCHER_COPY.goGameDir));
+    await flush();
+    await afterMotion();
+    expect(document.querySelector('[role="dialog"]:not([inert])')).toBeNull();
+    expect(nav.route).toEqual({ page: "settings", section: "game" });
+  });
+
   it("关闭弹窗重开后再次选择同一个文件夹会重新扫描，不复用上次的就绪缓存", async () => {
     const folderPath = "D:\\CustomLauncherData";
     let ready = false;

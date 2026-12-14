@@ -1,6 +1,7 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listen } from "./bridge";
+import { addGameDirectory } from "./config";
 import {
   FOREIGN_INSTANCE_INVALID,
   FOREIGN_INSTANCE_UNSUPPORTED,
@@ -97,6 +98,18 @@ describe("从其他启动器导入的 mock", () => {
     expect(preview.instance).toEqual(source.instances[0]);
     expect(preview.instance.game_dir).toBe("E:\\CurseForge\\Instances\\空岛");
     expect(await scanForeignFolder("Games\\Prism").catch((e: unknown) => e)).toMatchObject({ code: "invalid_argument", detail: { field: "path" } });
+  });
+
+  it("选文件夹：选的已是当前或设置里已添加的游戏目录时不称作其他启动器的，两种分开说", async () => {
+    const current = await scanForeignFolder(`${mockGameDir()}\\`).catch((e: unknown) => e);
+    expect(current).toMatchObject({ code: FOREIGN_INSTANCE_UNSUPPORTED, detail: { reason: { kind: "current_game_directory" } } });
+    expect((current as Error).message).toBe(`无法导入 ${mockGameDir()}\\：此文件夹已是当前游戏目录，其中的版本已显示在实例库中`);
+    await addGameDirectory("HMCL", "D:\\HMCL\\.minecraft");
+    const added = await scanForeignFolder("d:\\hmcl\\.minecraft").catch((e: unknown) => e);
+    expect(added).toMatchObject({ code: FOREIGN_INSTANCE_UNSUPPORTED, detail: { dir: "d:\\hmcl\\.minecraft", reason: { kind: "added_game_directory" } } });
+    // 没添加过的同类文件夹照旧是其他启动器的游戏目录
+    const other = await scanForeignFolder("D:\\PCL2\\.minecraft").catch((e: unknown) => e);
+    expect(other).toMatchObject({ detail: { reason: { kind: "game_directory" } } });
   });
 
   it("引用的取值按命令层的规则校验：未知启动器、相对路径、带分隔符的 profile 报 invalid_argument 并指出哪一项；形状不对是 Tauri 的参数错误", async () => {

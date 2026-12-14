@@ -2080,12 +2080,16 @@ mod tests {
         write(&data, "prismlauncher.cfg", "[General]\nConfigVersion=1.2\n");
         let dir = make_instance(&data.join("instances"), "a", "name=A\n", &fabric_pack());
 
-        let source = super::super::scan_folder(&data).unwrap().done();
+        let source = super::super::scan_folder(&data, ForeignUnsupportedReason::GameDirectory)
+            .unwrap()
+            .done();
         assert_eq!(source.launcher, ForeignLauncher::Prism);
         assert_eq!(names(&source), ["A"]);
 
         // 直接选实例文件夹：按上两级的 cfg 认出启动器。
-        let single = super::super::scan_folder(&dir).unwrap().done();
+        let single = super::super::scan_folder(&dir, ForeignUnsupportedReason::GameDirectory)
+            .unwrap()
+            .done();
         assert_eq!(single.root, dir);
         assert_eq!(names(&single), ["A"]);
     }

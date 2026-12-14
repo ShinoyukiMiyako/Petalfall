@@ -1,7 +1,8 @@
 // 从其他启动器导入实例、读取其他启动器版本设置的假后端。浏览器里没有别的启动器的文件，来源与版本设置都是写死的夹具：
 // 默认位置扫到三个来源（prism 两个实例、两条读不出，其中一条是借 Fabric 组件的 Legacy Fabric；modrinth_app 一个实例；
-// 官方启动器三个安装配置、一条读不出，其中两个共用 .minecraft）；用户选的文件夹以 \empty 结尾时认不出，以 \.minecraft 结尾时
-// 按其他启动器的游戏目录拒绝，其余一律当作一个实例文件夹（路径里带 curseforge、multimc 字样的按那个来源认，别的按 prism），
+// 官方启动器三个安装配置、一条读不出，其中两个共用 .minecraft）；用户选的文件夹以 \empty 结尾时认不出，是当前或已添加的游戏目录时
+// 按落樱自己的游戏目录拒绝，以 \.minecraft 结尾时按其他启动器的游戏目录拒绝，其余一律当作一个实例文件夹（路径里带 curseforge、
+// multimc 字样的按那个来源认，别的按 prism），
 // 选的正好是夹具的根目录时回夹具本身。导入是长任务：校验参数、核对游戏目录、占住实例名与原版、按与后端同一张步骤表报步骤与假进度，
 // 成功后新实例进入实例 mock，再按映射结果写实例设置（隔离一律开启）。写设置要以「改动」占住实例，与导入期间的「安装」
 // 互斥，所以放在导入的占用放开之后。
@@ -33,7 +34,7 @@ import {
 import { checkInstanceName, type InstanceSettingsDto, type NameRule } from "../../instances";
 import type { PackLoader } from "../../modpack";
 import type { MockArgs, MockHandlers } from "../types";
-import { ensureMockGameDir, mockGameDir, mockNewInstanceTemplate, samePath, tauriArgError } from "./config";
+import { ensureMockGameDir, isKnownMockGameDirectory, mockGameDir, mockNewInstanceTemplate, samePath, tauriArgError } from "./config";
 import { argReader, emitCoreEvent, runMockTask } from "./discover";
 import {
   MOCK_INSTALL_STEPS,
@@ -351,6 +352,23 @@ function gameDirectory(dir: string): IpcError {
   );
 }
 
+/**
+ * 选的已是落樱的游戏目录（当前的，或设置里已添加的）：与后端一样不称作其他启动器的，说明它已在用或切换过去即可。后端原文带产品名；
+ * ipc/ 引不到品牌常量，假后端的原文略去它。
+ */
+function ownGameDirectory(dir: string): IpcError {
+  if (samePath(dir, mockGameDir())) {
+    const detail: ForeignInstanceUnsupportedDetail = { dir, reason: { kind: "current_game_directory" } };
+    return new IpcError(FOREIGN_INSTANCE_UNSUPPORTED, `无法导入 ${dir}：此文件夹已是当前游戏目录，其中的版本已显示在实例库中`, detail);
+  }
+  const detail: ForeignInstanceUnsupportedDetail = { dir, reason: { kind: "added_game_directory" } };
+  return new IpcError(
+    FOREIGN_INSTANCE_UNSUPPORTED,
+    `无法导入 ${dir}：此文件夹已在游戏目录中。请在「游戏目录」中切换到此文件夹，其中的版本将直接作为实例显示`,
+    detail,
+  );
+}
+
 function lastSegment(path: string): string {
   const last = path.split(/[\\/]/).filter((s) => s !== "").pop();
   if (last === undefined) throw new Error(`mock：绝对路径 ${path} 至少有一段`);
@@ -442,6 +460,7 @@ function scanFolder(args: MockArgs): RawForeignSource {
   const path = absolutePath("path", argReader("scan_foreign_folder", args).string("path"));
   const seeded = SOURCES.find((s) => samePath(s.root, path));
   if (seeded !== undefined) return sourceDto(seeded);
+  if (isKnownMockGameDirectory(path)) throw ownGameDirectory(path);
   if (/[\\/]\.minecraft$/i.test(path)) throw gameDirectory(path);
   const launcher = launcherOfFolder(path);
   return { launcher, root: path, instances: [folderInstance(launcher, path).dto], broken: [] };
