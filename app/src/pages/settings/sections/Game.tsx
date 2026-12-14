@@ -57,6 +57,7 @@ import { LauncherSettingsEntry } from "../LauncherSettingsModal";
 import { useLoadedSettings } from "../SettingsGate";
 import { useSettingWrite, type SettingWrite } from "../write";
 import s from "../settings.module.css";
+import { DiskUsageCard } from "./DiskUsage";
 import { HiddenVersionsCard } from "./HiddenVersions";
 
 type Isolation = Settings["isolationPolicy"];
@@ -586,6 +587,7 @@ export function GameSection() {
       <NewInstanceCard />
       <GameDirectoryCard />
       <HiddenVersionsCard />
+      <DiskUsageCard />
       <WorldBackupCard />
     </>
   );

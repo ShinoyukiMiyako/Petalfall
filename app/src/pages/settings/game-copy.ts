@@ -7,7 +7,7 @@ import * as zhTW from "./game-copy.zh-TW";
 
 const copy = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
-export const { JAVA_COPY, GPU_COPY, MEMORY_COPY, ISOLATION_COPY, NEW_INSTANCE_COPY, GAME_DIR_COPY, WORLD_BACKUP_COPY, PLUGINS_COPY } = copy;
+export const { JAVA_COPY, GPU_COPY, MEMORY_COPY, ISOLATION_COPY, NEW_INSTANCE_COPY, GAME_DIR_COPY, WORLD_BACKUP_COPY, PLUGINS_COPY, DISK_USAGE_TEXT: DISK_USAGE_COPY } = copy;
 
 /** 「自动选择」的说明：majors 是实例要求的主版本，没有实例时为空；句尾随自动下载的开关换说法。 */
 export function autoJavaDesc(majors: readonly number[], autoDownload: boolean): string {

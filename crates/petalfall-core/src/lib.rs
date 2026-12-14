@@ -47,6 +47,7 @@ mod data_format_snapshot;
 pub mod data_packs;
 pub mod deps;
 pub mod diag_bundle;
+pub mod disk_usage;
 pub mod error;
 pub mod event;
 pub mod export;
@@ -121,6 +122,7 @@ pub mod updates;
 mod upgrade_carry;
 mod upgrade_record;
 pub mod usage_notice;
+mod version_files;
 pub mod versions;
 mod workdir;
 pub mod world_backup;
@@ -151,6 +153,9 @@ pub use crashdiag::{CrashClue, CrashReport, CrashSource, CrashSuspect, LaunchLog
 pub use data_packs::DataPackUpdate;
 pub use deps::{InstallPlan, OptionalDependency, PlannedItem, SkipNote};
 pub use diag_bundle::{DiagnosticBundleOutcome, DiagnosticBundleRequest, HostFacts};
+pub use disk_usage::{
+    CleanupOutcome, DiskUsage, InstanceUsage, UnresolvedReason, UnresolvedVersion, UnusedFiles,
+};
 pub use error::{
     CoreError, GameDirProblem, JavaPathProblem, OfflineFallbackRefusal, Result, SkinChangeRefusal,
 };
