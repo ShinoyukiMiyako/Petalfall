@@ -40,7 +40,7 @@ import {
   validateGameDir,
 } from "./config";
 import { requireMockInstanceId } from "./instances";
-import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
+import { beginMockTask, endMockTask, isMockTaskCancelled, untilMockTaskResumed } from "./tasks";
 
 // ---- 模拟下载 ----
 
@@ -61,6 +61,7 @@ export async function simulateMockDownload(taskId: string, files: number, totalB
   const speed = Math.round(totalBytes / ((DOWNLOAD_STEPS * DOWNLOAD_STEP_MS) / 1000));
   for (let step = 1; step <= DOWNLOAD_STEPS; step++) {
     await sleep(DOWNLOAD_STEP_MS);
+    await untilMockTaskResumed(taskId);
     if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
     emitCore({
       task_id: taskId,

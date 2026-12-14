@@ -7,6 +7,8 @@ import { THROUGHPUT_SAMPLES } from "./constants";
 
 export const TASKS_COPY = {
   subtitleActive: (downloading: number, queued: number) => `${downloading} 个下载中，${queued} 个排队 · 最多 ${MAX_PARALLEL_TASKS} 个并行`,
+  /** 有暂停着的任务时：暂停的照样占着并行名额，单独说出来。 */
+  subtitlePaused: (downloading: number, paused: number, queued: number) => `${downloading} 个下载中，${paused} 个已暂停，${queued} 个排队 · 最多 ${MAX_PARALLEL_TASKS} 个并行`,
   subtitleLocal: (running: number) => `${running} 个任务进行中 · 最多 ${MAX_PARALLEL_TASKS} 个并行`,
   subtitleIdle: "队列空闲 · 新建实例、安装 Mod、导入整合包的任务将在此处排队",
   cancelAll: "全部取消",
@@ -18,6 +20,7 @@ export const TASKS_COPY = {
     ringEmpty: { idle: "暂无进行中的下载", unknown: "任务大小待定，暂无总进度" },
     running: "当前总速度",
     waiting: "等待开始",
+    paused: "下载已暂停",
     idle: "全部下载已完成",
     remaining: (bytes: string, eta: string) => `剩余 ${bytes} · ${eta}`,
     idleSub: "新任务开始后，此处将显示吞吐曲线",
@@ -54,6 +57,8 @@ export const TASKS_COPY = {
     /** 行首图标的读屏名：类别与状态。 */
     tileLabel: (kind: string, status: string) => `${kind}，${status}`,
     cancel: "取消任务",
+    pause: "暂停任务",
+    resume: "继续任务",
     retry: "重试",
     viewBlocked: "查看这些文件",
     viewInstance: "查看实例",

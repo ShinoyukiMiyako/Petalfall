@@ -130,6 +130,8 @@ export const ACTION_ERROR = {
   saveTemplate: "无法保存默认设置",
   clearTemplate: "无法清除默认设置",
   cancelTask: "无法取消任务",
+  pauseTask: "无法暂停任务",
+  resumeTask: "无法继续任务",
   openFolder: "无法打开文件夹",
   backupWorld: "无法开始备份存档",
   restoreWorld: "无法开始恢复存档",
@@ -264,6 +266,8 @@ export const CONFIRM_COPY = {
   /** 没做完的任务：全是下载时说「下载」，混着打包、备份这类本地任务时说「任务」。 */
   closeWithDownloads: (count: number) => `仍有 ${count} 个下载未完成，关闭后将中断。下次打开时可重试。`,
   closeWithTasks: (count: number) => `仍有 ${count} 个任务未完成，关闭后将中断。下次打开时可重试。`,
+  /** 接在上一句后面：没做完的里有暂停着的。暂停只在本次运行内有效。 */
+  closeWithPaused: (count: number) => `其中 ${count} 个已暂停，暂停状态在关闭后不会保留。`,
   closeWithBackups: (count: number) => `有 ${count} 个实例正在自动备份存档，关闭后此次备份将无法完成。`,
   /** 几件事同时成立时正文由上面几句接成。 */
   closeBody: (sentences: readonly string[]) => sentences.join(""),

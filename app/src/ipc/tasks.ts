@@ -4,7 +4,7 @@
 // 按实例名动手的任务命令（新建、导入、补全、装与更新 Mod 和资源、存档的备份恢复与导出、导出整合包）另带 gameDir：
 // 入队那一刻的游戏目录，当前目录已经不是它时后端以 GAME_DIR_CHANGED_ERROR_CODE 拒绝，什么都不动。
 
-import type { TaskKind, TaskStatus } from "../domain/types";
+import type { JournalTaskStatus, TaskKind } from "../domain/types";
 import type { PublishStageDto } from "./backend-reasons";
 import { invoke, listen, type UnlistenFn } from "./bridge";
 import type { MoveBlockerDto } from "./instances";
@@ -98,7 +98,7 @@ export interface TaskRecordDto {
   title: string;
   detail: string;
   instance_id: string | null;
-  status: TaskStatus;
+  status: JournalTaskStatus;
   progress: number;
   bytes: number;
   total_bytes: number | null;
@@ -124,6 +124,16 @@ export interface TaskRecordDto {
  * 在运行的命令在 1000 ms 内以 { code: "cancelled" } 拒绝。
  */
 export const cancelTask = (taskId: string): Promise<boolean> => invoke<boolean>("cancel_task", { taskId });
+
+/**
+ * 暂停一个下载任务，返回它此刻是否在运行。暂停期间不再发起新的下载，在途的连接断开、已下载的部分保留；不下载的步骤
+ * （执行加载器安装器、解压）照常做完，到下一次下载前停住，所以暂停着的命令也可能就此返回。不在运行时后端同样记下，
+ * 组合任务的下一项登记时直接暂停着开始。只在本次运行内有效。
+ */
+export const pauseTask = (taskId: string): Promise<boolean> => invoke<boolean>("pause_task", { taskId });
+
+/** 继续一个暂停的下载任务，从断点接着下载，返回它此刻是否在运行。 */
+export const resumeTask = (taskId: string): Promise<boolean> => invoke<boolean>("resume_task", { taskId });
 
 /** 读回的任务日志。 */
 export interface TaskJournalDto {

@@ -21,7 +21,7 @@ import { useDisplaySpeed } from "../lib/progress-display";
 import { cx } from "../lib/util";
 import { useNow } from "../state/launcher";
 import { DOWNLOAD_STAGE, type SessionState } from "../state/session";
-import { modpackTaskOp, progressTrack } from "../state/tasks";
+import { isStartedTask, modpackTaskOp, progressTrack } from "../state/tasks";
 import { softDisabledProps } from "../ui/Button";
 import { fillOffset, MIN_VISIBLE_PROGRESS, useSmoothProgress } from "../ui/ProgressBar";
 import { Tooltip } from "../ui/Tooltip";
@@ -355,7 +355,7 @@ export function LaunchCapsule({ instanceId, size = "md", block = false, relaunch
  */
 export function fillOf(face: LaunchView, seat: boolean): { value: number; track: string; tone: "loading" | "info" } | null {
   if (face.kind === "loading") return { value: seat ? 1 : face.session.progress, track: face.session.taskId, tone: "loading" };
-  if (face.kind === "installing" && face.task !== null && (face.task.status === "running" || face.task.status === "done")) {
+  if (face.kind === "installing" && face.task !== null && (isStartedTask(face.task) || face.task.status === "done")) {
     return { value: seat || face.task.status === "done" ? 1 : face.task.progress, track: progressTrack(face.task), tone: "info" };
   }
   return null;

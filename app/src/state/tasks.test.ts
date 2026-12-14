@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TASK_INTERRUPTED_CODE } from "../copy/flows";
+import { taskToRecord } from "../domain/adapt";
 import { INSTALL_PHASES, type InstallPhase, type Task } from "../domain/types";
+import { FINISH_MODPACK_UPDATE_COMMAND } from "../ipc/modpack-sync";
 import { CORE_EVENT, type TaskRecordDto } from "../ipc/tasks";
 import { APP_NAME } from "../lib/app-info";
 import type { IpcRecorder } from "../test/fake-bridge";
@@ -20,7 +22,11 @@ import {
   followMove,
   inGameDir,
   isPhasedTask,
+  canPause,
   markDone,
+  markFailed,
+  markPaused,
+  markResumed,
   markRunning,
   modFilesBeingUpdated,
   movingKeys,
@@ -939,6 +945,44 @@ describe("下载队列：纯函数", () => {
     // 已结束的任务不看参数
     expect([...modFilesBeingUpdated([task("h", { kind: "mod", instanceId: "Survival", status: "done", spec: { command: "update_mods", args: {} } })], "Survival")]).toEqual([]);
   });
+
+  describe("暂停与继续", () => {
+    it("只有运行中的下载类任务能暂停：排队的、本地读写的、整合包中断后的收尾不能", () => {
+      expect(canPause(task("j21", { status: "running" }))).toBe(true);
+      expect(canPause(task("j21"))).toBe(false);
+      expect(canPause(task("j21", { status: "paused" }))).toBe(false);
+      expect(canPause(task("b", { status: "running", kind: "world_backup", spec: { command: "backup_world", args: {} } }))).toBe(false);
+      expect(canPause(task("f", { status: "running", kind: "modpack", spec: { command: FINISH_MODPACK_UPDATE_COMMAND, args: {} } }))).toBe(false);
+    });
+
+    it("暂停只认这一次尝试，速度归零、进度与字节留着；继续回到运行中", () => {
+      const before = [task("t", { status: "running", progress: 0.4, bytes: 400, totalBytes: 1000, speedBps: 2048 })];
+      expect(markPaused(before, "t", 2)).toEqual(before);
+      const paused = markPaused(before, "t", 1);
+      expect(paused[0]).toMatchObject({ status: "paused", progress: 0.4, bytes: 400, speedBps: 0 });
+      expect(markResumed(paused, "t", 1)[0]).toMatchObject({ status: "running", progress: 0.4, bytes: 400 });
+    });
+
+    it("暂停着的照样占并行名额，也照样挡着同一实例上排着的任务", () => {
+      const tasks = [task("t1", { status: "paused" }), task("t2", { status: "running" }), task("t3", { status: "paused" }), task("t4")];
+      expect(start(tasks)).toEqual([]);
+      const repair = task("r", { kind: "repair", instanceId: "生存", status: "paused", spec: { command: "repair_instance", args: { id: "生存" } } });
+      const mods = task("m", { kind: "mod", instanceId: "生存", spec: { command: "install_mods", args: { versionId: "生存", items: [] } } });
+      expect(start([repair, mods])).toEqual([]);
+    });
+
+    it("暂停着的仍收进度（速度记 0），也可能就此完成或失败", () => {
+      const paused = [task("t", { status: "paused", totalBytes: 1000 })];
+      const moved = applyTaskDownload(paused, "t#1", { total: 1, finished: 0, bytes: 600, totalBytes: 1000, transferred: 600, speed: 4096 });
+      expect(moved[0]).toMatchObject({ status: "paused", bytes: 600, speedBps: 0 });
+      expect(markDone(paused, "t", 1, T0)[0].status).toBe("done");
+      expect(markFailed(paused, "t", 1, { code: "network_failed", message: "x" }, T0)[0].status).toBe("failed");
+    });
+
+    it("写进任务日志时记为运行中：暂停不跨运行保留，旧版本也读得了", () => {
+      expect(taskToRecord(task("t", { status: "paused" })).status).toBe("running");
+    });
+  });
 });
 
 describe("下载队列：发起时的游戏目录", () => {
@@ -1223,6 +1267,44 @@ describe("下载队列：状态容器", () => {
     expect(callsOf(ipc, "cancel_task")).toEqual([{ taskId: `${t.id}#1` }]);
     expect(store.getState().tasks[0].status).toBe("cancelled");
     store.stop();
+  });
+
+  it("暂停与继续发这一次尝试的 taskId；暂停着的占着名额、排着的不开始，完成后才轮到；暂停着也能取消", async () => {
+    const store = await startedStore();
+    try {
+      for (const major of [8, 17, 21, 25]) await store.actions.installJava(major);
+      await settle();
+      const [first, second] = store.getState().tasks;
+      await store.actions.pauseTask(first.id);
+      expect(callsOf(ipc, "pause_task")).toEqual([{ taskId: `${first.id}#1` }]);
+      expect(store.getState().tasks.map((t) => t.status)).toEqual(["paused", "running", "running", "queued"]);
+      await store.actions.flushTaskJournal();
+      const saved = callsOf(ipc, "save_task_journal").at(-1)?.tasks as TaskRecordDto[];
+      expect(saved.map((r) => r.status)).toEqual(["running", "running", "running", "queued"]);
+
+      await store.actions.resumeTask(first.id);
+      expect(callsOf(ipc, "resume_task")).toEqual([{ taskId: `${first.id}#1` }]);
+      expect(store.getState().tasks[0].status).toBe("running");
+      await expect(store.actions.resumeTask(first.id)).rejects.toThrow("没有暂停");
+
+      // 暂停着就此完成：照常落为完成，空出的名额给排着的
+      await store.actions.pauseTask(first.id);
+      runs.get(`${first.id}#1`)?.resolve(runtime("8.0.432"));
+      await settle();
+      expect(store.getState().tasks.map((t) => t.status)).toEqual(["done", "running", "running", "running"]);
+
+      ipc.overrides.set("cancel_task", (args) => {
+        runs.get(String(args.taskId))?.reject(cancelledError());
+        return true;
+      });
+      await store.actions.pauseTask(second.id);
+      await store.actions.cancelTask(second.id);
+      await settle();
+      expect(callsOf(ipc, "cancel_task")).toEqual([{ taskId: `${second.id}#1` }]);
+      expect(store.getState().tasks[1].status).toBe("cancelled");
+    } finally {
+      store.stop();
+    }
   });
 
   it("失败后重试：排到队尾、换新的 taskId 重新执行", async () => {

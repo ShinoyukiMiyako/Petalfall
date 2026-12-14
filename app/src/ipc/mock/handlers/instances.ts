@@ -73,7 +73,7 @@ import { forgetMockLaunchRecords, mockCrashReport, mockPlayRecordsError, mockPla
 import { forgetMockModpackSync, renameMockModpackSync } from "./modpack-sync";
 import { forgetMockMods, mockInstance as mockModsInstance, mockModFileCount, renameMockMods } from "./mods";
 import { forgetMockPinnedInstance, renameMockPinnedInstance } from "./system";
-import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
+import { beginMockTask, endMockTask, isMockTaskCancelled, untilMockTaskResumed } from "./tasks";
 
 // ipc/ 只能以类型方式引用别的模块，事件名与上限在这里按后端各写一份。
 const CORE_EVENT = "petalfall://core-event";
@@ -1211,10 +1211,11 @@ function phasesAfterLibraries(taskId: string, plan: readonly InstallPhase[]): vo
   for (const key of plan.slice(plan.indexOf("libraries") + 1)) if (key !== "template") phase(taskId, plan, key);
 }
 
-/** 一段假下载：逐步推进度，期间被取消即以 cancelled 拒绝。 */
+/** 一段假下载：逐步推进度，暂停着就停在两步之间，期间被取消即以 cancelled 拒绝。 */
 export async function fakeDownload(taskId: string, files: number, bytesPerFile: number): Promise<void> {
   for (let step = 1; step <= MOCK_INSTALL_STEPS; step++) {
     await sleep(MOCK_STEP_MS);
+    await untilMockTaskResumed(taskId);
     if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
     const finished = Math.round((files * step) / MOCK_INSTALL_STEPS);
     emitMockEvent(CORE_EVENT, {

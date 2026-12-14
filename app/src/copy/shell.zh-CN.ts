@@ -54,6 +54,9 @@ export const PEEK_COPY = {
   activeSummary: (count: number) => `${count} 个进行中 · 最多 ${MAX_PARALLEL_TASKS} 个同时进行`,
   idle: "队列空闲",
   cancel: "取消任务",
+  pause: "暂停任务",
+  resume: "继续任务",
+  /** speed 也可以是状态词：暂停着的行写「已暂停」。 */
   progress: (pct: string, speed: string) => `${pct} · ${speed}`,
   rowProgress: (title: string) => joinMixed(title, "的进度"),
   totalProgress: "下载总进度",

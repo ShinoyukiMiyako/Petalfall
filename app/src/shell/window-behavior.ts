@@ -47,12 +47,16 @@ function enteredRunning(prev: readonly SessionStep[], next: readonly SessionStep
 
 // ---------------------------------------------------------------- 关闭确认
 
-/** 关闭前要不要确认、确认框写什么。几件事同时成立时合并成一个对话框，正文按「会话、任务、自动备份」顺序拼接；会话写局数。 */
-export function closeConfirmOptions(need: { sessions: number; tasks: number; downloads: number; backups: number }): ConfirmOptions | null {
+/**
+ * 关闭前要不要确认、确认框写什么。几件事同时成立时合并成一个对话框，正文按「会话、任务、自动备份」顺序拼接；会话写局数。
+ * 没做完的任务里有暂停着的，接一句暂停不会保留：暂停只在本次运行内有效，下次打开时它们与别的一样按中断处理。
+ */
+export function closeConfirmOptions(need: { sessions: number; tasks: number; downloads: number; paused: number; backups: number }): ConfirmOptions | null {
   if (need.sessions === 0 && need.tasks === 0 && need.backups === 0) return null;
   const sentences = [
     need.sessions > 0 ? CONFIRM_COPY.closeWithSessions(need.sessions) : "",
     need.tasks > 0 ? CONFIRM_COPY.closeWithTasks(need.tasks, need.downloads) : "",
+    need.paused > 0 ? CONFIRM_COPY.closeWithPaused(need.paused) : "",
     need.backups > 0 ? CONFIRM_COPY.closeWithBackups(need.backups) : "",
   ].filter((sentence) => sentence !== "");
   return {
@@ -70,7 +74,10 @@ export function closeConfirmOptions(need: { sessions: number; tasks: number; dow
  * 确认后把下载任务记录立即写一次再销毁窗口。确认退出不结束游戏进程。
  */
 export function useCloseGuard(): void {
-  const need = useLauncherSelector(closeNeedsConfirm, (a, b) => a.sessions === b.sessions && a.tasks === b.tasks && a.downloads === b.downloads && a.backups === b.backups);
+  const need = useLauncherSelector(
+    closeNeedsConfirm,
+    (a, b) => a.sessions === b.sessions && a.tasks === b.tasks && a.downloads === b.downloads && a.paused === b.paused && a.backups === b.backups,
+  );
   const actions = useLauncherActions();
   const { confirm } = useShell();
   const run = useRunner();

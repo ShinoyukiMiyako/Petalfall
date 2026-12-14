@@ -649,6 +649,38 @@ describe("页头副标题", () => {
   it("只有本地任务在跑、后面还排着：照常写下载与排队的数量", () => {
     expect(subtitleOf(bucketTasks([running("modpack_export"), queued("mod")]))).toBe("0 个下载中，1 个排队 · 最多 3 个并行");
   });
+
+  it("有暂停着的：单独说出来，不算下载中", () => {
+    expect(subtitleOf(bucketTasks([running("game"), task("p", { kind: "mod", status: "paused" }), queued("mod")]))).toBe("1 个下载中，1 个已暂停，1 个排队 · 最多 3 个并行");
+    expect(subtitleOf(bucketTasks([task("p", { kind: "mod", status: "paused" })]))).toBe("0 个下载中，1 个已暂停，0 个排队 · 最多 3 个并行");
+  });
+});
+
+describe("暂停着的任务", () => {
+  const paused = task("p", { status: "paused", bytes: 120 * MB, totalBytes: 612 * MB, progress: 0.2 });
+
+  it("留在进行中组里原来的位置，占着并行通道", () => {
+    const b = bucketTasks([task("r", { status: "running" }), paused, task("q")]);
+    expect(b.running.map((t) => t.id)).toEqual(["r", "p"]);
+    expect(laneSlots(NO_LANES, b.running, []).map((t) => (t === null ? null : t.id))).toEqual(["r", "p", null]);
+  });
+
+  it("元信息：左边照写下了多少，右边写已暂停，不写速度与剩余时间", () => {
+    expect(rowMeta(paused, ctx({ bytes: 120 * MB }))).toEqual({ left: "120 MB / 612 MB", right: "已暂停", danger: false });
+  });
+
+  it("总览：开始了的都暂停着时标签写下载已暂停，剩余时间不按近几秒的速度估", () => {
+    const o = overviewOf(bucketTasks([paused, task("q")]));
+    expect(o.label).toBe("paused");
+    expect(TASKS_COPY.flow[o.label]).toBe("下载已暂停");
+    expect(overviewRemaining(o, 120 * MB, 4 * MB)).toBe("剩余 492 MB · 已暂停");
+    expect(overviewOf(bucketTasks([paused, task("r", { status: "running" })])).label).toBe("running");
+  });
+
+  it("取消暂停着的新建同样要确认", () => {
+    const create = task("c", { kind: "game", status: "paused", instanceId: "生存", spec: { command: "install_version", args: {} } });
+    expect(cancelConfirm(create)).not.toBeNull();
+  });
 });
 
 describe("重试要不要联网", () => {

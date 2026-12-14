@@ -30,7 +30,7 @@ export const {
   SHELL_DEFECT_COPY,
 } = copy;
 
-export const PEEK_COPY = { ...copy.PEEK_COPY, queued: TASK_STATUS_LABEL.queued, view: TASK_TOAST.viewAction } as const;
+export const PEEK_COPY = { ...copy.PEEK_COPY, queued: TASK_STATUS_LABEL.queued, paused: TASK_STATUS_LABEL.paused, view: TASK_TOAST.viewAction } as const;
 
 export const SIDEBAR_COPY = { ...copy.SIDEBAR_COPY, waitingInstall: LAUNCH_COPY.queuedTitle } as const;
 

@@ -47,6 +47,8 @@ export const PEEK_COPY = {
   activeSummary: (count: number) => `${count} 個進行中 · 最多同時進行 ${MAX_PARALLEL_TASKS} 個`,
   idle: "佇列中沒有任務",
   cancel: "取消任務",
+  pause: "暫停任務",
+  resume: "繼續任務",
   progress: (pct: string, speed: string) => `${pct} · ${speed}`,
   rowProgress: (title: string) => joinMixed(title, "的進度"),
   totalProgress: "下載總進度",

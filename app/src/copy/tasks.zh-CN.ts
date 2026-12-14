@@ -13,6 +13,7 @@ import { versionWithKnownLoader, versionWithLoader } from "./loader-version";
 export const TASK_STATUS_LABEL: Readonly<Record<TaskStatus, string>> = {
   queued: "排队中",
   running: "下载中",
+  paused: "已暂停",
   done: "已完成",
   failed: "失败",
   cancelled: "已取消",

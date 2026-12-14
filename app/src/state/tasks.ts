@@ -26,7 +26,12 @@ export interface TaskDraft {
 }
 
 export function isActiveTask(task: Task): boolean {
-  return task.status === "queued" || task.status === "running";
+  return task.status === "queued" || isStartedTask(task);
+}
+
+/** 命令已经发出、还没返回的任务：运行中的与暂停着的。暂停着的照样占着并行名额与后端的实例锁。 */
+export function isStartedTask(task: Pick<Task, "status">): boolean {
+  return task.status === "running" || task.status === "paused";
 }
 
 export function isFinishedTask(task: Task): boolean {
@@ -400,9 +405,9 @@ function excludesOn(a: Task, b: Task, sharedSaves: ReadonlySet<string>): boolean
  * （见 sharedSavesKeys），调度时现取：实例的隔离随时能改，从任务日志恢复的任务也没有入队时的实例列表。
  */
 export function tasksToStart(tasks: readonly Task[], sharedSaves: ReadonlySet<string>): Task[] {
-  const free = MAX_PARALLEL_TASKS - tasks.filter((t) => t.status === "running").length;
+  const free = MAX_PARALLEL_TASKS - tasks.filter(isStartedTask).length;
   if (free <= 0) return [];
-  const ahead = tasks.filter((t) => t.status === "running");
+  const ahead = tasks.filter(isStartedTask);
   const start: Task[] = [];
   for (const task of tasks) {
     if (start.length === free) break;
@@ -486,7 +491,7 @@ function transferredAfter(task: Task, added: number): number {
  */
 export function applyTaskDownload(tasks: readonly Task[], attemptId: string, event: DownloadSnapshot): Task[] {
   return tasks.map((t) => {
-    if (t.status !== "running" || attemptTaskId(t) !== attemptId) return t;
+    if (!isStartedTask(t) || attemptTaskId(t) !== attemptId) return t;
     const fraction = snapshotFraction(event);
     const byId = sameBatchById(t.batchId, event);
     const sameBatch = byId === null ? event.totalBytes === t.totalBytes && event.total === t.batchFiles && event.bytes >= t.bytes : byId;
@@ -499,7 +504,8 @@ export function applyTaskDownload(tasks: readonly Task[], attemptId: string, eve
       batchTransferred: event.transferred,
       batchFiles: event.total,
       batchId: batchIdOf(event),
-      speedBps: event.speed,
+      // 速度是平滑过的，暂停后还要过一阵才落到 0；暂停着的直接记 0，合计速度不算它
+      speedBps: t.status === "paused" ? 0 : event.speed,
     };
     if (t.phase === null) return { ...counted, progress: sameBatch ? Math.max(t.progress, fraction) : fraction };
     const phase = phaseBatch(t.phase, event, fraction);
@@ -571,7 +577,7 @@ function phaseProgress(phase: TaskPhase, fraction: number): number {
  */
 export function applyTaskPhase(tasks: readonly Task[], attemptId: string, plan: readonly InstallPhase[], index: number): Task[] {
   return tasks.map((t) => {
-    if (t.status !== "running" || attemptTaskId(t) !== attemptId) return t;
+    if (!isStartedTask(t) || attemptTaskId(t) !== attemptId) return t;
     if (!Number.isInteger(index) || index < 0 || index >= plan.length) throw new Error(`任务 ${t.id} 的步骤表只有 ${plan.length} 步，收到了第 ${index} 步`);
     if (t.phase !== null && index <= t.phase.index) throw new Error(`任务 ${t.id} 已在第 ${t.phase.index} 步，又收到了第 ${index} 步`);
     const walked = t.phase === null ? [] : t.phase.plan.slice(0, t.phase.index + 1);
@@ -702,12 +708,12 @@ function withCompositeProgress(task: Task, cursor: CompositeProgress, fraction: 
 }
 
 function runningAttempt(tasks: readonly Task[], attemptId: string): Task | undefined {
-  return tasks.find((t) => t.status === "running" && attemptTaskId(t) === attemptId);
+  return tasks.find((t) => isStartedTask(t) && attemptTaskId(t) === attemptId);
 }
 
 /** 组合任务开始：总量一开始就按全部项的声明大小给出，进度环与总进度不必等第一条进度事件。 */
 export function startComposite(tasks: readonly Task[], attemptId: string, cursor: CompositeProgress): Task[] {
-  return tasks.map((t) => (t.status === "running" && attemptTaskId(t) === attemptId ? withCompositeProgress(t, cursor, 0, t.doneBytes) : t));
+  return tasks.map((t) => (isStartedTask(t) && attemptTaskId(t) === attemptId ? withCompositeProgress(t, cursor, 0, t.doneBytes) : t));
 }
 
 /**
@@ -743,7 +749,7 @@ export function applyCompositeDownload(
     cursor.totalBytes === null
       ? (before + cursor.weights[step] * snapshotFraction(event)) / whole
       : Math.min(1, (before + itemBytes[step]) / whole);
-  const current: Task = { ...withCompositeProgress(task, cursor, fraction, doneBytes), transferredBytes, speedBps: event.speed };
+  const current: Task = { ...withCompositeProgress(task, cursor, fraction, doneBytes), transferredBytes, speedBps: task.status === "paused" ? 0 : event.speed };
   return { tasks: tasks.map((t) => (t === task ? current : t)), cursor: next };
 }
 
@@ -764,14 +770,37 @@ export function taskByAttempt(tasks: readonly Task[], attemptId: string): Task |
   return tasks.find((t) => attemptTaskId(t) === attemptId);
 }
 
+/** 暂停着的命令也可能就此返回：暂停只停下载，不下载的步骤照常做完。 */
 export function markDone(tasks: readonly Task[], id: string, attempt: number, now: number): Task[] {
   return update(tasks, id, (t) =>
-    t.status === "running" && t.attempt === attempt ? { ...t, status: "done", progress: 1, speedBps: 0, finishedAt: now } : t,
+    isStartedTask(t) && t.attempt === attempt ? { ...t, status: "done", progress: 1, speedBps: 0, finishedAt: now } : t,
   );
 }
 
 export function markFailed(tasks: readonly Task[], id: string, attempt: number, error: { code: string; message: string }, now: number): Task[] {
-  return update(tasks, id, (t) => (t.status === "running" && t.attempt === attempt ? { ...t, status: "failed", speedBps: 0, error, finishedAt: now } : t));
+  return update(tasks, id, (t) => (isStartedTask(t) && t.attempt === attempt ? { ...t, status: "failed", speedBps: 0, error, finishedAt: now } : t));
+}
+
+/**
+ * 这一类任务支不支持暂停：会下载的任务。整合包中断后的收尾只把文件换回去，不下载。启动前补文件不进下载队列，玩家正等着它，
+ * 本就不在这里。
+ */
+export function supportsPause(task: Pick<Task, "kind" | "spec">): boolean {
+  return DOWNLOADS_WHEN_RUNNING[task.kind] && task.spec.command !== FINISH_MODPACK_UPDATE_COMMAND;
+}
+
+/** 此刻能不能暂停：支持暂停、正在运行。 */
+export function canPause(task: Task): boolean {
+  return task.status === "running" && supportsPause(task);
+}
+
+/** 暂停这一次尝试：速度归零，进度与已下载的字节照旧留着。 */
+export function markPaused(tasks: readonly Task[], id: string, attempt: number): Task[] {
+  return update(tasks, id, (t) => (t.status === "running" && t.attempt === attempt ? { ...t, status: "paused", speedBps: 0 } : t));
+}
+
+export function markResumed(tasks: readonly Task[], id: string, attempt: number): Task[] {
+  return update(tasks, id, (t) => (t.status === "paused" && t.attempt === attempt ? { ...t, status: "running" } : t));
 }
 
 /** 命令以 cancelled 返回（运行中被取消），或排队中直接取消。 */

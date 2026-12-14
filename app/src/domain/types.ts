@@ -131,8 +131,14 @@ export interface Session {
 export const TASK_KINDS = ["game", "loader", "mod", "modpack", "java", "resourcepack", "shader", "datapack", "repair", "world_backup", "world_restore", "modpack_export", "instance_move", "instance_clone", "instance_upgrade", "world_import", "world_copy"] as const;
 export type TaskKind = (typeof TASK_KINDS)[number];
 
+/** 任务日志里的任务状态。 */
 export const TASK_STATUSES = ["queued", "running", "done", "failed", "cancelled"] as const;
-export type TaskStatus = (typeof TASK_STATUSES)[number];
+export type JournalTaskStatus = (typeof TASK_STATUSES)[number];
+/**
+ * 任务状态。paused 是进行中的下载被玩家暂停：命令还在跑、占着并行名额与实例锁，只是不再下载。暂停只在本次运行内有效，
+ * 写进任务日志时记为 running（见 adapt.ts 的 taskToRecord），重启后与别的进行中任务一样按「关闭时中断」处理。
+ */
+export type TaskStatus = JournalTaskStatus | "paused";
 
 /**
  * 重试与重启后恢复所需的完整入参：重新调用 command，参数为 args 加上这一次调用专用的 taskId。

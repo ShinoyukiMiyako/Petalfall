@@ -18,6 +18,7 @@ import {
   REINSTALL_LOADER_LABEL,
   REPAIR_EXIT_COPY,
   sentence,
+  TASK_STATUS_LABEL,
   taskPhaseText,
   unreadableHint,
 } from "../../copy/flows";
@@ -53,7 +54,7 @@ import { useModpackSyncStatus } from "../../state/queries/modpack";
 import { invalidate, type ResourceResult } from "../../state/resource";
 import { reimportRoute, type InstanceTab } from "../../state/route";
 import { activeInstallTask, launchAdmission, sameAdmission } from "../../state/selectors";
-import { isActiveTask, progressTrack } from "../../state/tasks";
+import { isActiveTask, isStartedTask, progressTrack } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
 import { Badge } from "../../ui/Badge";
 import { Banner, BannerSlot } from "../../ui/Banner";
@@ -443,7 +444,8 @@ export function InstallingBanner({ instanceId, held }: { instanceId: string; hel
   });
   if (task !== null && isActiveTask(task) && task.id !== seen) setSeen(task.id);
   const finished = task !== null && task.status === "done";
-  const running = task !== null && (task.status === "running" || finished);
+  const running = task !== null && (isStartedTask(task) || finished);
+  const paused = task !== null && task.status === "paused";
   // 完成时后端把速度归零：收尾那一拍接着显示完成前的速度，进度推满的同时文字不跳成 0
   const lastSpeed = useRef(0);
   if (task !== null && task.status === "running") lastSpeed.current = task.speedBps;
@@ -454,13 +456,13 @@ export function InstallingBanner({ instanceId, held }: { instanceId: string; hel
     <Banner tone="info" icon="download" title={title} actions={<Button variant="ghost" onClick={() => go({ page: "tasks" })}>{OVERVIEW_COPY.viewTasks}</Button>}>
       <div className={styles.bannerProgress}>
         {/* 排队可能很久：静态空轨道，不放常驻的不定进度动画 */}
-        <ProgressBar value={progress} tone="info" size="sm" track={track} label={title} />
+        <ProgressBar value={progress} tone={paused ? "warn" : "info"} size="sm" track={track} label={title} />
         <span className={styles.num}>
           {running && track !== undefined ? (
             <>
               {/* 百分数与进度条同一份平滑（同一个 track） */}
               <SmoothPercent value={progress} track={track} />
-              <InstallTail speedBps={finished ? lastSpeed.current : task.speedBps} totalBytes={task.totalBytes} phase={task.phase} />
+              <InstallTail speedBps={finished ? lastSpeed.current : task.speedBps} paused={paused} totalBytes={task.totalBytes} phase={task.phase} />
             </>
           ) : (
             OVERVIEW_COPY.queuedBody
@@ -475,8 +477,10 @@ export function InstallingBanner({ instanceId, held }: { instanceId: string; hel
  * 安装横幅百分数后面的那段：速度与总量，分步的任务写当前步骤与速度。速度按固定间隔换字、带平滑，不随每 100 ms 的上报跳
  * （lib/progress-display 的 useDisplaySpeed）。节拍放在这一小段里：定时器到点补字时只重画这段文字，整条横幅不跟着重渲染。
  */
-function InstallTail({ speedBps, totalBytes, phase }: { speedBps: number; totalBytes: number | null; phase: TaskPhase | null }) {
-  const speed = formatSpeed(useDisplaySpeed(speedBps));
+/** 暂停着时速度那一格写「已暂停」：没有速度可言。 */
+function InstallTail({ speedBps, paused, totalBytes, phase }: { speedBps: number; paused: boolean; totalBytes: number | null; phase: TaskPhase | null }) {
+  const shown = formatSpeed(useDisplaySpeed(speedBps));
+  const speed = paused ? TASK_STATUS_LABEL.paused : shown;
   return phase === null
     ? OVERVIEW_COPY.installProgressTail(speed, totalBytes === null ? null : formatBytes(totalBytes))
     : OVERVIEW_COPY.installStepProgressTail(taskPhaseText(phase, "long"), speed);

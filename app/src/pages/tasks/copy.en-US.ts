@@ -8,6 +8,7 @@ import type * as zh from "./copy.zh-CN";
 
 export const TASKS_COPY = {
   subtitleActive: (downloading, queued) => `${downloading} downloading, ${queued} queued · up to ${MAX_PARALLEL_TASKS} at a time`,
+  subtitlePaused: (downloading, paused, queued) => `${downloading} downloading, ${paused} paused, ${queued} queued · up to ${MAX_PARALLEL_TASKS} at a time`,
   subtitleLocal: (running) => `${running} in progress · up to ${MAX_PARALLEL_TASKS} at a time`,
   subtitleIdle: "Nothing in the queue · New instances, mods, and modpacks are queued here",
   cancelAll: "Cancel all",
@@ -18,6 +19,7 @@ export const TASKS_COPY = {
     ringEmpty: { idle: "No downloads in progress", unknown: "Task sizes aren't known yet, so there's no overall progress" },
     running: "Current total speed",
     waiting: "Waiting to start",
+    paused: "Downloads paused",
     idle: "All downloads are complete",
     remaining: (bytes, eta) => `${bytes} left · ${eta}`,
     idleSub: "Speed will be charted here once a task starts",
@@ -53,6 +55,8 @@ export const TASKS_COPY = {
     listLabel: "Download tasks",
     tileLabel: (kind, status) => `${kind}, ${status}`,
     cancel: "Cancel task",
+    pause: "Pause task",
+    resume: "Resume task",
     retry: "Retry",
     viewBlocked: "View these files",
     viewInstance: "View instance",

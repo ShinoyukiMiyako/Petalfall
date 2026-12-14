@@ -281,7 +281,9 @@ export function ModpackPanel({ detail, origins, versions, pinned, onPin, online,
     switch (task.status) {
       case "queued":
         return { kind: "queued" };
+      // 暂停在下载任务页与快览里操作，这里照样按下载中画进度
       case "running":
+      case "paused":
         return { kind: "downloading", progress: task.progress };
       case "done":
         // 任务完成后还要写封面、固定、重扫实例，实例就绪才算装好
