@@ -920,7 +920,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `world_restore_incomplete` | 原存档已进回收站，恢复出的副本没能放到位 | `{ path, staged }`，`staged` 是唯一解出来的副本，不删 |
 | `world_backups_not_moved` | 改名已完成，只差存档备份没挪过去，前端照成功处理再提示 | `{ id, renamed_to, path }`，`path` 是留在旧名下的备份目录 |
 | `world_unusable` | 要导入或复制的存档用不了：压缩包读不了、来源里没有存档、level.dat 读不懂、有不安全的条目、选中的已经不在；目标里什么都没留下 | `{ path, problem, reason?, world?, entry?, rule? }`，`problem` 取 `archive`、`no_world`、`level`、`entry`、`gone` |
-| `world_entry_unpackable` | 要备份或导出的存档里有打不进包的项：符号链接、目录联接，或名字不是合法的 Unicode；什么都没写 | `{ path, entry, rule }`，`path` 是存档文件夹，`entry` 相对它（认不出的字换成替换字符），`rule` 取 `symlink`、`not_unicode` |
+| `world_entry_unpackable` | 要备份或导出的存档里有打不进包的项：符号链接、目录联接，或名字不是合法的 Unicode（包括存档文件夹自己的名字）；什么都没写 | `{ path, entry, rule }`，`path` 是存档文件夹，`entry` 相对它（认不出的字换成替换字符），`rule` 取 `symlink`、`not_unicode`；存档文件夹自己的名字不合法时 `path` 是它所在的文件夹，`entry` 是文件夹名 |
 | `server_not_pinned` | 要改的服务器不在固定列表里 | `{ address }` |
 | `quick_play_unsupported` | 实例的版本不支持这种直达方式 | `{ version_id, mode }`，`mode` 取 `singleplayer`、`multiplayer` |
 | `busy` | `launch_game` 此刻不收这次启动：另一局正在加载、另一局占着同一个工作目录（同一游戏目录里两个不隔离的实例）、开机接回上次的游戏还没做完，或同时加载与运行的局数到了上限（只在退回单开时出现；见「实例互斥」里 `launch_game` 的占用顺序与准入规则）；被拒的启动不登记任务，已占下的实例与基底一并放开。同一个 `task_id` 已登记过一局时另报 `invalid_argument`，`detail.field` 为 `taskId` | `{ reason, version_id, phase }`，`reason` 取 `loading`、`working_dir`、`reattaching`、`limit`；`version_id` 是挡住它的那一局的实例，`phase` 是那一局此刻的 `loading` 或 `running`；`reattaching` 时这两项为 null |
@@ -1188,7 +1188,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 
 三个长任务开头相同（`begin_world_task`）：占住 `backing_up`，查共用存档有没有被别的实例的游戏占着，恢复还要查有没有导出整合包在读存档，最后登记任务。被拒的调用不占任务 id。
 
-- 打包：一层存档文件夹加其内容，deflate 压缩，跳过 `session.lock`（游戏持有排他锁，读不出来，恢复后游戏也会重建）。存档里有符号链接、目录联接或名字不是合法 Unicode 的项时拒绝打包，报 `world_entry_unpackable`（`rule` 分别为 `symlink`、`not_unicode`），什么都不写。备份先写 `.part`，打包前先确认清单读得懂，打完记不进清单时删掉刚打好的 zip 再报错。存档是否被游戏打开靠试拿 `session.lock` 的排他锁判断（`world_in_use`）：1.16 起游戏持有这把锁，更早的版本探测不到，靠实例互斥兜底。
+- 打包：一层存档文件夹加其内容，deflate 压缩，跳过 `session.lock`（游戏持有排他锁，读不出来，恢复后游戏也会重建）。存档里有符号链接、目录联接或名字不是合法 Unicode 的项（存档文件夹自己的名字也算）时拒绝打包，报 `world_entry_unpackable`（`rule` 分别为 `symlink`、`not_unicode`），什么都不写；写 zip 失败（包括 zip 库自己报的错）按读写失败报，不报 `world_backup_corrupt`。备份先写 `.part`，打包前先确认清单读得懂，打完记不进清单时删掉刚打好的 zip 再报错。存档是否被游戏打开靠试拿 `session.lock` 的排他锁判断（`world_in_use`）：1.16 起游戏持有这把锁，更早的版本探测不到，靠实例互斥兜底。
 - 恢复：先把条目全部校验一遍（越界、绝对路径、盘符、符号链接、以点或空格结尾或含 Windows 不允许字符的名字、这台机器的系统会当成设备的名字、多个顶层目录都拒绝，报 `world_backup_corrupt`；设备名问系统而不按写死的名单，较新的 Windows 11 上 aux.lua、con.txt 都是普通文件），解到同级临时目录 `<saves>/<存档>.petalfall-restore`，确认 level.dat 读得出，再把现在的存档交给回收站，最后改名就位。取消或失败时现在的存档原样不动。原存档已进回收站、改名失败时报 `world_restore_incomplete`，临时目录保留。
 - 自动备份：`world_backup.auto` 开着时，游戏退出后监控任务经 `ChainGuard::into_backup` 把实例的 `running` 原地转成 `backing_up`（基底当即放开），从会话表放开这一局，推 `petalfall://game-exit`，再备份这一局进过的存档（level.dat 修改时刻晚于会话开始，`auto_backup_after_session`），做完才放开实例，推 `petalfall://world-backup`。备份由监控任务在落樱进程里做，所以「游戏启动后」选了关闭落樱、且进程已退出时不会发生（有进行中的任务时关闭降级为最小化，那一局仍会备份，前端按不会算：说少了只是多一句提醒，说多了玩家就没了备份；判定数的是全部活动任务，打包、备份这类本地任务也算）；前端用 `domain/rules.ts` 的 `autoBackupOutcome` 区分 `runs` / `off` / `skipped`，设置页与存档页的说法都按它分支。这条事件每局都推，没进过存档时两个列表都空：前端靠它知道实例已放开。自动备份不是前端发起的任务，不挂取消令牌。单个存档失败只进 `failed`，整场没能开始时 `world` 为 `*`，都记 error 日志。
 - 保留策略（`plan_prune`）：只在自动备份开着时清理，只删自动备份。先按每个存档留最新的 `keep_per_world` 份，全部备份（含手动）总量仍超过 `max_total_gb` 时，按时间从旧到新继续删自动备份，直到不超或没有可删的。刚写成的那一份不删。清理失败只发一条告警，下次再试。`update_config` 收 `worldBackup` 时校验 `keep_per_world` 为 1 到 50、`max_total_gb` 为 1 到 1000，超出报 `invalid_argument`（`detail` 为 `{ field, value }`）。
