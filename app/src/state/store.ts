@@ -136,7 +136,7 @@ import { forgetBisectOutcome } from "./crash-bisect";
 import { describeError, errorRecord, errorRecordText, errorText, gameDirDataRejectionOf, itemFailureReason } from "./errors";
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type LoginState } from "./login";
 import { network as appNetwork, type NetworkMonitor } from "./online";
-import { allowedPackGateChoices, askPackGate, cancelPackGateFor, renamePackGatePrompt, requestAutoFollow, type PackGateChoice } from "./pack-gate";
+import { allowedPackGateChoices, askPackGate, cancelPackGateFor, packGateConfirmedKeys, renamePackGatePrompt, requestAutoFollow, type PackGateChoice } from "./pack-gate";
 import { JAVA_UPDATES_RESOURCE } from "./queries/catalog";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
 import { LAUNCHER_SETTINGS_RESOURCE } from "./queries/foreign";
@@ -4364,7 +4364,7 @@ export class LauncherStore {
           if (choice === "cancel") return follow.kind === "update" ? verdict : null;
           if (choice === "update_and_launch" && verdict.kind === "confirm") {
             if (this.sessionActiveFor(curId)) return null;
-            this.enqueueGateUpdate(curId, verdict.version_id, verdict.version_label, verdict.plan_digest, verdict.reasons.map((r) => r.key), launchAfter);
+            this.enqueueGateUpdate(curId, verdict.version_id, verdict.version_label, verdict.plan_digest, packGateConfirmedKeys(verdict), launchAfter);
             return null;
           }
           if (choice === "launch_current") {
