@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TASK_INTERRUPTED_CODE } from "../copy/flows";
-import { taskToRecord } from "../domain/adapt";
+import { taskFromRecord, taskToRecord } from "../domain/adapt";
 import { INSTALL_PHASES, type InstallPhase, type Task } from "../domain/types";
 import { FINISH_MODPACK_UPDATE_COMMAND } from "../ipc/modpack-sync";
 import { CORE_EVENT, type TaskRecordDto } from "../ipc/tasks";
@@ -23,6 +23,7 @@ import {
   inGameDir,
   isPhasedTask,
   canPause,
+  markCancelled,
   markDone,
   markFailed,
   markPaused,
@@ -972,7 +973,7 @@ describe("下载队列：纯函数", () => {
     });
 
     it("暂停着的仍收进度（速度记 0），也可能就此完成或失败", () => {
-      const paused = [task("t", { status: "paused", totalBytes: 1000 })];
+      const paused = [task("t", { status: "paused", pausedAt: T0, totalBytes: 1000 })];
       const moved = applyTaskDownload(paused, "t#1", { total: 1, finished: 0, bytes: 600, totalBytes: 1000, transferred: 600, speed: 4096 });
       expect(moved[0]).toMatchObject({ status: "paused", bytes: 600, speedBps: 0 });
       expect(markDone(paused, "t", 1, T0)[0].status).toBe("done");
@@ -981,6 +982,28 @@ describe("下载队列：纯函数", () => {
 
     it("写进任务日志时记为运行中：暂停不跨运行保留，旧版本也读得了", () => {
       expect(taskToRecord(task("t", { status: "paused" })).status).toBe("running");
+    });
+
+    it("各段暂停的时长累计起来，暂停着结束时算到结束那一刻；重试从 0 重新计", () => {
+      const running = [task("t", { status: "running", startedAt: T0 })];
+      const resumed = markResumed(markPaused(running, "t", 1, T0 + 1_000), "t", 1, T0 + 4_000);
+      expect(resumed[0]).toMatchObject({ status: "running", pausedMs: 3_000, pausedAt: null });
+      const pausedAgain = markPaused(resumed, "t", 1, T0 + 5_000);
+      expect(pausedAgain[0]).toMatchObject({ status: "paused", pausedMs: 3_000, pausedAt: T0 + 5_000 });
+      expect(markDone(pausedAgain, "t", 1, T0 + 7_000)[0]).toMatchObject({ status: "done", pausedMs: 5_000, pausedAt: null });
+      expect(markCancelled(pausedAgain, "t", T0 + 8_000)[0]).toMatchObject({ status: "cancelled", pausedMs: 6_000, pausedAt: null });
+      const failed = markFailed(pausedAgain, "t", 1, { code: "network_failed", message: "x" }, T0 + 9_000);
+      expect(failed[0]).toMatchObject({ status: "failed", pausedMs: 7_000, pausedAt: null });
+      expect(retryTask(failed, "t")[0]).toMatchObject({ status: "queued", pausedMs: 0, pausedAt: null });
+    });
+
+    it("暂停时长随任务日志落盘；较早的日志没有这一项，读回为 0", () => {
+      const record = taskToRecord(task("t", { status: "done", startedAt: T0, finishedAt: T0 + 9_000, pausedMs: 4_000 }));
+      expect(record.paused_ms).toBe(4_000);
+      expect(taskFromRecord(record)).toMatchObject({ pausedMs: 4_000, pausedAt: null });
+      const older: TaskRecordDto = { ...record };
+      delete older.paused_ms;
+      expect(taskFromRecord(older).pausedMs).toBe(0);
     });
   });
 });

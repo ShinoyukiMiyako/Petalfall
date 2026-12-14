@@ -109,6 +109,8 @@ export interface TaskRecordDto {
   speed_bps: number;
   /** 较早写入的日志没有这一项。 */
   started_at?: number | null;
+  /** 这一次尝试已结束的各段暂停共计多少毫秒，「用时」要扣掉它。较早写入的日志没有这一项。 */
+  paused_ms?: number;
   attempt: number;
   error: TaskErrorDto | null;
   created_at: number;

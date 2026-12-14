@@ -255,8 +255,12 @@ export interface Task {
   /** 新建、补全实例这类分步任务当前在哪一步；别的任务或还没报第一步时为 null。不落盘：读回的任务都已结束。 */
   phase: TaskPhase | null;
   speedBps: number;
-  /** 这一次尝试开始运行的时刻；排队中、还没开始过为 null。「用时」是 finishedAt 减去它，不含排队等待。 */
+  /** 这一次尝试开始运行的时刻；排队中、还没开始过为 null。「用时」是 finishedAt 减去它再扣掉 pausedMs，不含排队等待与暂停。 */
   startedAt: number | null;
+  /** 这一次尝试已结束的各段暂停共计多少毫秒，正在暂停的这一段不在内（见 pausedAt）。较早写入的任务记录没有这一项，那时还不能暂停，为 0。 */
+  pausedMs: number;
+  /** 正在暂停的这一段从何时开始；没在暂停为 null。不落盘：暂停只在本次运行内有效。 */
+  pausedAt: number | null;
   /** 第几次尝试，从 1 计。 */
   attempt: number;
   error: TaskError | null;

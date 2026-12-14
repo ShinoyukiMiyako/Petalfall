@@ -340,15 +340,15 @@ function doneAmount(task: Task): string | null {
 }
 
 /**
- * 完成行左侧的「量 · 用时」。用时从这一次尝试开始运行算起，不含排队等待，也不含之前失败的尝试；
+ * 完成行左侧的「量 · 用时」。用时从这一次尝试开始运行算起，扣掉暂停的时长，不含排队等待，也不含之前失败的尝试；
  * 较早写入的任务记录没有开始时刻，不写用时，而不是拿加入队列的时刻冒充。
- * 运行期间系统时钟往回调过时结束时刻会早于开始时刻：两个时刻都是真实记下的，只是用时无从得知，同样不写；
+ * 运行期间系统时钟往回调过时结束时刻会早于开始时刻（或扣掉暂停后为负）：几个时刻都是真实记下的，只是用时无从得知，同样不写；
  * 任务表会落盘，按契约错误抛出的话下载任务页每次打开都崩，清理已结束任务的按钮也在这一页上。
  */
 function doneSummary(task: Task): string {
   const amount = doneAmount(task);
-  const finishedAt = finishedAtOf(task);
-  const took = task.startedAt === null || finishedAt < task.startedAt ? null : durationText(finishedAt - task.startedAt);
+  const elapsed = task.startedAt === null ? null : finishedAtOf(task) - task.startedAt - task.pausedMs;
+  const took = elapsed === null || elapsed < 0 ? null : durationText(elapsed);
   if (amount !== null && took !== null) return TASKS_COPY.row.doneWithAmount(amount, took);
   if (took !== null) return TASKS_COPY.row.doneNoSize(took);
   if (amount !== null) return amount;
