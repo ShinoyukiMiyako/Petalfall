@@ -1378,6 +1378,22 @@ describe("下载队列：状态容器", () => {
     store.stop();
   });
 
+  it("Java 下载完成后任务说明写装上的版本：Java 8 写成 8u51，与设置页同一写法；9 起照原样", async () => {
+    const store = await startedStore();
+    await store.actions.installJava(8);
+    await store.actions.installJava(21);
+    await settle();
+    const [java8, java21] = store.getState().tasks;
+    runs.get(`${java8.id}#1`)?.resolve({ component: "jre-legacy", version: { major: 8, minor: 0, security: 0, patch: 0, build: 51, raw: "1.8.0_51" }, java_executable: "C:/java8.exe" });
+    runs.get(`${java21.id}#1`)?.resolve(runtime("21.0.5"));
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.status, t.detail])).toEqual([
+      ["done", "Mojang 8u51 · 手动"],
+      ["done", "Mojang 21.0.5 · 手动"],
+    ]);
+    store.stop();
+  });
+
   it("同一件事重复入队只提示，不加任务", async () => {
     const store = await startedStore();
     await store.actions.installJava(21);

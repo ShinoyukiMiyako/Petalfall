@@ -42,7 +42,7 @@ import { PLUGIN_COPY } from "../copy/plugins";
 import { SHORTCUT_COPY } from "../copy/shortcut";
 import { SIGNED_NOTICE_COPY } from "../copy/signed-notices";
 import { STATE_ERROR_COPY } from "../copy/state-errors";
-import { formatDate } from "../domain/format";
+import { formatDate, javaVersionText } from "../domain/format";
 import {
   accountFromDto,
   accountKindFromDto,
@@ -3675,7 +3675,7 @@ export class LauncherStore {
       }
       case "java": {
         const runtime = result as InstalledRuntimeDto;
-        this.set((raw) => ({ tasks: raw.tasks.map((t) => (t.id === task.id ? { ...t, detail: TASK_TEXT.javaDetail(runtime.version.raw) } : t)) }));
+        this.set((raw) => ({ tasks: raw.tasks.map((t) => (t.id === task.id ? { ...t, detail: TASK_TEXT.javaDetail(javaVersionText(runtime.version)) } : t)) }));
         this.scheduleJournal();
         invalidateResources("java");
         // 装进的是已有的托管目录时，那一份换成了清单上的版本
