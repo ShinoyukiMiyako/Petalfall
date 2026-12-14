@@ -19,6 +19,11 @@ const ISOLATION_LEVELS = ["disabled", "mod_loaders_only", "non_release_only", "m
 
 export const ISOLATION_OPTIONS = ISOLATION_LEVELS.map((value) => ({ value, ...copy.ISOLATION_LEVEL[value] }));
 
+/** 隔离档位的名称：实例设置「跟随全局」的说明行也用它，玩家照着名字能在这里的下拉中找到同名选项。 */
+export function isolationLabel(value: (typeof ISOLATION_LEVELS)[number]): string {
+  return copy.ISOLATION_LEVEL[value].label;
+}
+
 export const RECOMMENDED_ISOLATION = "mod_loaders_and_non_release";
 
 /** 改隔离档位的确认框正文：换到自己文件夹的实例在前，换回共用 .minecraft 的在后，没有的那一种不写。 */

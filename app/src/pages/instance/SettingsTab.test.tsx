@@ -632,6 +632,12 @@ describe("实例设置：会换的说明与按钮文案", () => {
     expect([slot.dataset.reserveA, slot.dataset.reserveB]).toEqual([SETTINGS_COPY.isolationOffNote, current]);
   });
 
+  it("跟随全局的说明行写的档位名与设置页「隔离档位」下拉的选项同名", async () => {
+    await openSettings();
+    const slot = description(row(SETTINGS_COPY.isolation, card(SETTINGS_COPY.windowTitle))).firstElementChild as HTMLElement;
+    expect(textOf(slot)).toBe("跟随全局：加载器与非正式版本。此实例与其他未隔离的实例共用存档与配置。");
+  });
+
   it("补全与重装加载器：按钮文案槽另一条画在伪元素里占宽；任务进行中两行都换成「进行中」，说明槽按两条里长的占位", async () => {
     ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
     await openSettings();
