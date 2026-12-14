@@ -101,7 +101,7 @@ function installRecord(id: string, over: Partial<TaskRecordDto> = {}): TaskRecor
 }
 
 const LEFTOVER = instanceDto("新世界", {
-  incomplete: { kind: "install", outcome: "failed", started_at: T0, spec: { mc_version: "1.21.1", loader: null, loader_version: null }, error: { code: "network_failed", message: "连接超时" } },
+  incomplete: { kind: "install", outcome: "failed", started_at: T0, spec: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, error: { code: "network_failed", message: "连接超时" } },
 });
 
 beforeEach(async () => {

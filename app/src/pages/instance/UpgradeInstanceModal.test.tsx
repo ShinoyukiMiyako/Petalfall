@@ -92,8 +92,8 @@ const MODS: ModMigrationItemWire[] = [
 function previewDto(target: UpgradeTargetArg, over: Partial<UpgradePreviewWire> = {}): UpgradePreviewWire {
   return {
     id: ID,
-    current: { mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.10" },
-    target,
+    current: { mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
+    target: { ...target, optifine: null },
     isolated: true,
     worlds: ["主世界", "空岛"],
     saves_bytes: 300 * 1_048_576,
@@ -545,7 +545,7 @@ describe("升级游戏版本：不隔离的实例", () => {
     await openUpgrade();
     // 加载器默认是当前的原版
     await pick("游戏版本", "1.21.1");
-    await answer(TO_RELEASE, previewDto(TO_RELEASE, { id: SHARED, current: { mc_version: "1.20.1", loader: null, loader_version: null }, isolated: false, worlds: ["家", "空岛"], mods: [], blockers: [{ kind: "not_isolated" }] }));
+    await answer(TO_RELEASE, previewDto(TO_RELEASE, { id: SHARED, current: { mc_version: "1.20.1", loader: null, loader_version: null, optifine: null }, isolated: false, worlds: ["家", "空岛"], mods: [], blockers: [{ kind: "not_isolated" }] }));
   }
 
   it("列出共用的存档、默认全选，不隔离不再挡着；说明不会复制哪些，在副本上升级时说的是副本", async () => {
@@ -680,7 +680,7 @@ describe("原版实例安装加载器", () => {
     expect(await reasonOf(button("安装", dialog()))).toBe("请选择加载器");
     await pick("加载器", "Fabric");
     expect(textOf(control("加载器版本"))).toContain("0.16.14（推荐）");
-    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, isolated: false, mods: [], blockers: [{ kind: "not_isolated" }] }));
+    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, isolated: false, mods: [], blockers: [{ kind: "not_isolated" }] }));
     expect(textOf(dialog())).toContain("按键设置与服务器列表将一并复制。");
     expect(textOf(dialog())).toContain("共用文件夹里的 Mod、资源包、光影与 config 不会复制。");
     // 改成在副本上安装时，转隔离的是副本
@@ -709,7 +709,7 @@ describe("原版实例安装加载器", () => {
     await flush();
     await elapse();
     await pick("加载器", "Fabric");
-    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [], blockers: [{ kind: "has_dependents", dependents: ["甲"] }] }));
+    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, mods: [], blockers: [{ kind: "has_dependents", dependents: ["甲"] }] }));
     expect(textOf(dialog())).toContain("实例「甲」依赖此实例，无法安装加载器");
     expect(await reasonOf(button("安装", dialog()))).toBe("实例「甲」依赖此实例，无法安装加载器");
   });
@@ -725,7 +725,7 @@ describe("原版实例安装加载器", () => {
     expect(cloneSwitch().getAttribute("aria-checked")).toBe("false");
     expect(textOf(dialog())).toContain("先复制此实例，再为副本安装加载器。原实例保持不变。");
     await pick("加载器", "Fabric");
-    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [], blockers: [{ kind: "has_dependents", dependents: ["甲"] }] }));
+    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, mods: [], blockers: [{ kind: "has_dependents", dependents: ["甲"] }] }));
     click(cloneSwitch());
     await elapse();
     expect(textOf(dialog())).not.toContain("当前无法安装加载器");
@@ -754,7 +754,7 @@ describe("原版实例安装加载器", () => {
     await flush();
     await elapse();
     await pick("加载器", "Fabric");
-    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [] }));
+    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, mods: [] }));
     click(button("安装", dialog()));
     await flush();
     await elapse();

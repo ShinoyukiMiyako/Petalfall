@@ -54,7 +54,7 @@ const incomplete = (overrides: Partial<IncompleteDto>): IncompleteDto => ({
   kind: "install",
   outcome: "failed",
   started_at: 1_700_000_000_000,
-  spec: { mc_version: "1.20.1", loader: "forge", loader_version: "47.3.0" },
+  spec: { mc_version: "1.20.1", loader: "forge", loader_version: "47.3.0", optifine: null },
   error: { code: "network_failed", message: "连接超时" },
   ...overrides,
 });

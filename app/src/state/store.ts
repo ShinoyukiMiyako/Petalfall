@@ -6129,8 +6129,8 @@ export class LauncherStore {
    *
    * 详情先取 install 标记里记下的安装内容：后端补全见到 install 标记就照它记下的内容重装，而空闲时的实例摘要是扫到的
    * （可能是装到一半留下的原版，见 applyTaskEffect），照它写会说成原版。标记里的加载器认不出时后端照它装不回去，不取它。
-   * 没有这样的标记时，扫到版本就写扫到的，扫不到再看标记里记下的，都没有时写读不出来。OptiFine 只在照扫到的写时带上：
-   * 标记里记着的 OptiFine 后端没有交给前端。
+   * 没有这样的标记时，扫到版本就写扫到的，扫不到再看标记里记下的，都没有时写读不出来。OptiFine 与版本同源：照标记写时取标记里
+   * 记下的，照扫到的写时取扫到的。
    */
   private enqueueRepair(id: string, launchAfter: boolean, starter: StarterPick[], reinstallLoader: boolean): Task | null {
     const inst = this.instance(id);
@@ -6139,12 +6139,17 @@ export class LauncherStore {
     const mcVersion = inst.mcVersion !== null ? inst.mcVersion : spec === null ? null : spec.mcVersion;
     const detail =
       marked !== null
-        ? TASK_TEXT.repairDetail(marked.mcVersion, marked.loader, marked.loaderVersion, null)
+        ? TASK_TEXT.repairDetail(marked.mcVersion, marked.loader, marked.loaderVersion, spec === null ? null : spec.optifine)
         : mcVersion === null
           ? TASK_TEXT.repairDetailUnknown
           : inst.mcVersion !== null
             ? TASK_TEXT.repairDetail(mcVersion, inst.loader, inst.loaderVersion, scannedOptifine(inst))
-            : TASK_TEXT.repairDetail(mcVersion, loaderOfArg(spec === null ? null : spec.loader), spec === null ? null : spec.loaderVersion, null);
+            : TASK_TEXT.repairDetail(
+                mcVersion,
+                loaderOfArg(spec === null ? null : spec.loader),
+                spec === null ? null : spec.loaderVersion,
+                spec === null ? null : spec.optifine,
+              );
     return this.enqueue(
       {
         kind: "repair",

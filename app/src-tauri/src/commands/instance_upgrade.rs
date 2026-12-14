@@ -164,6 +164,7 @@ fn target_dto(target: &UpgradeTarget) -> InstallSpecDto {
         mc_version: target.mc_version.clone(),
         loader: target.loader.map(|choice| choice.key().to_owned()),
         loader_version: target.loader_version.clone(),
+        optifine: None,
     }
 }
 
@@ -888,8 +889,8 @@ mod tests {
             serde_json::to_value(upgrade_record_dto(record)).unwrap(),
             json!({
                 "started_at": 1_764_000_000_000u64,
-                "from": { "mc_version": "1.20.1", "loader": "fabric", "loader_version": "0.15.11" },
-                "to": { "mc_version": "1.21.1", "loader": "fabric", "loader_version": "0.16.9" },
+                "from": { "mc_version": "1.20.1", "loader": "fabric", "loader_version": "0.15.11", "optifine": null },
+                "to": { "mc_version": "1.21.1", "loader": "fabric", "loader_version": "0.16.9", "optifine": null },
                 "stage": "migrating",
                 "migrated": 2,
                 "disabled": 1,

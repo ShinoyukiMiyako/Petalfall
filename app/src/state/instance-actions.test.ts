@@ -1229,7 +1229,7 @@ describe("改名迁移任务", () => {
     ipc.overrides.set("install_version", () => {
       throw new IpcError("network_failed", "连接超时");
     });
-    const incomplete: InstanceDto["incomplete"] = { kind: "install", outcome: "failed", started_at: 1_720_000_000_000, spec: { mc_version: "1.21.1", loader: null, loader_version: null }, error: { code: "network_failed", message: "连接超时" } };
+    const incomplete: InstanceDto["incomplete"] = { kind: "install", outcome: "failed", started_at: 1_720_000_000_000, spec: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, error: { code: "network_failed", message: "连接超时" } };
     await store.actions.createInstance({ name: "新世界", mcVersion: "1.21.1", loader: "vanilla", loaderVersion: null, cover: "c1" });
     instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, incomplete })];
     await settle();
@@ -2060,7 +2060,7 @@ describe("装到一半被重扫扫到半成品目录", () => {
     await store.actions.createInstance({ name: "新世界", mcVersion: "1.20.1", loader: "neoforge", loaderVersion: "47.1.106", cover: "grass" });
     await settle();
     // 处理器在跑：扫到的是给处理器读的那份原版版本 JSON，带着安装标记
-    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "neoforge" as const, loader_version: "47.1.106" }, error: null };
+    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "neoforge" as const, loader_version: "47.1.106", optifine: null }, error: null };
     instances = [...instances, instanceDto("新世界", { mc_version: "1.20.1", loaders: [], activity: "installing", incomplete: pending })];
     await store.actions.reload("instances");
     await settle();
@@ -2080,7 +2080,7 @@ describe("装到一半被重扫扫到半成品目录", () => {
     ipc.overrides.set("repair_instance", () => repair.promise);
     await store.actions.repairInstance("生存");
     await settle();
-    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "forge" as const, loader_version: "47.4.29" }, error: null };
+    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "forge" as const, loader_version: "47.4.29", optifine: null }, error: null };
     instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [], activity: "repairing", incomplete: pending }) : i));
     await store.actions.reload("instances");
     await settle();
@@ -2132,7 +2132,7 @@ describe("装到一半被重扫扫到半成品目录", () => {
 
 describe("带着 install 标记、没有任务在跑的实例", () => {
   // 重装 Forge 途中确认退出：盘上留着只合并了原版的版本 JSON，旁边是记着这次要装 Forge 的 install 标记
-  const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "forge" as const, loader_version: "47.4.29" }, error: null };
+  const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: "forge" as const, loader_version: "47.4.29", optifine: null }, error: null };
   const find = (id: string) => store.getState().instances.find((i) => i.id === id);
 
   beforeEach(async () => {
@@ -2156,7 +2156,7 @@ describe("带着 install 标记、没有任务在跑的实例", () => {
   });
 
   it("新建失败、还没写下版本 JSON：照扫到的显示成没有版本的原版；补全详情写标记里的", async () => {
-    const failed = { kind: "install" as const, outcome: "failed" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.21.4", loader: "neoforge" as const, loader_version: "21.4.120" }, error: { code: "network_failed", message: "连接超时" } };
+    const failed = { kind: "install" as const, outcome: "failed" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.21.4", loader: "neoforge" as const, loader_version: "21.4.120", optifine: null }, error: { code: "network_failed", message: "连接超时" } };
     instances = [...instances, instanceDto("新世界", { status: "broken", broken_reason: { kind: "missing_json" }, mc_version: null, loaders: [], incomplete: failed })];
     await store.actions.reload("instances");
     await settle();
@@ -2173,7 +2173,7 @@ describe("install 标记里的加载器这一版认不出（降级后读到新�
     kind: "install",
     outcome: "pending",
     started_at: 1_700_000_000_000,
-    spec: { mc_version: "1.20.1", loader: "legacyfabric" as never, loader_version: "1.0.0" },
+    spec: { mc_version: "1.20.1", loader: "legacyfabric" as never, loader_version: "1.0.0", optifine: null },
     error: null,
   };
   const find = () => store.getState().instances.find((i) => i.id === "生存");
@@ -2227,6 +2227,18 @@ describe("单独安装 OptiFine 的实例", () => {
     await store.actions.repairInstance("生存", { reinstallLoader: true });
     await settle();
     expect(store.getState().tasks.map((t) => [t.title, t.detail])).toEqual([["重新安装「生存」的加载器", "1.20.1 · OptiFine HD U I6"]]);
+  });
+
+  it("带着 install 标记、盘上还是原版时，补全详情照标记写上 OptiFine", async () => {
+    // 重新安装 OptiFine 途中退出：盘上是补丁前的原版 JSON，标记里记着要装回的 OptiFine
+    const pending = { kind: "install" as const, outcome: "pending" as const, started_at: 1_700_000_000_000, spec: { mc_version: "1.20.1", loader: null, loader_version: null, optifine: "HD_U_I6" }, error: null };
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [], incomplete: pending }) : i));
+    await store.actions.reload("instances");
+    await settle();
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    await store.actions.repairInstance("生存");
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.title, t.detail])).toEqual([["补全「生存」的游戏文件", "1.20.1 · OptiFine HD U I6"]]);
   });
 });
 
@@ -2290,7 +2302,7 @@ describe("重试失败的新建", () => {
       status: "broken",
       broken_reason: { kind: "missing_json" },
       mc_version: null,
-      incomplete: { kind: "install", outcome: "failed", started_at: 1_720_000_000_000, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: { code: "network_failed", message: "连接超时" } },
+      incomplete: { kind: "install", outcome: "failed", started_at: 1_720_000_000_000, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null }, error: { code: "network_failed", message: "连接超时" } },
     });
 
   beforeEach(() => {

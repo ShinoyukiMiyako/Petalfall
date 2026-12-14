@@ -417,7 +417,7 @@ function seedInstances(): MockInstance[] {
           kind: "install",
           outcome: "failed",
           started_at: now - 2 * DAY,
-          spec: { mc_version: "1.20.1", loader: "neoforge", loader_version: "47.1.106" },
+          spec: { mc_version: "1.20.1", loader: "neoforge", loader_version: "47.1.106", optifine: null },
           error: { code: "download_failed", message: "库 阶段有 3/41 个文件下载失败" },
         },
         created_at: now - 2 * DAY,
@@ -504,7 +504,7 @@ function seedInstances(): MockInstance[] {
           kind: "install",
           outcome: "pending",
           started_at: now - 6 * DAY,
-          spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" },
+          spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
           error: null,
         },
         created_at: now - 6 * DAY,
@@ -1216,7 +1216,7 @@ export function mockInstanceSpec(id: string): InstallSpecDto {
   const mc = instance.dto.mc_version;
   if (mc === null) throw new Error(`mock 实例 ${id} 读不出游戏版本`);
   const loader = instance.dto.loaders.find((l): l is { kind: LoaderChoice; version: string | null } => (LOADER_CHOICES as readonly string[]).includes(l.kind));
-  return { mc_version: mc, loader: loader === undefined ? null : loader.kind, loader_version: loader === undefined ? null : loader.version };
+  return { mc_version: mc, loader: loader === undefined ? null : loader.kind, loader_version: loader === undefined ? null : loader.version, optifine: null };
 }
 
 function loaderChoice(raw: string): LoaderChoice {
@@ -1556,7 +1556,7 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
     kind: "install",
     outcome: "pending",
     started_at: createdAt,
-    spec: { mc_version: mcVersion, loader, loader_version: loaderVersionArg },
+    spec: { mc_version: mcVersion, loader, loader_version: loaderVersionArg, optifine },
     error: null,
   };
   const instance: MockInstance = {
@@ -1695,9 +1695,9 @@ function mockLoaderReinstallSpec(instance: MockInstance): NonNullable<Incomplete
   const loader = reinstallableMockLoader(loaders);
   if ("reason" in loader) throw repairRefused(id, loader);
   if (mcVersion === null) throw repairRefused(id, { reason: { kind: "game_version" }, message: "无法读取游戏版本号，不能按原样重新安装" });
-  // 单独安装的 OptiFine 记在后端的安装内容里，前端拿到的安装内容只有游戏版本与加载器
-  if (loader.kind === "optifine") return { mc_version: mcVersion, loader: null, loader_version: null };
-  return { mc_version: mcVersion, loader: loader.kind, loader_version: loader.version };
+  // 单独安装的 OptiFine 没有加载器，记下的是版本 JSON 里 `1.20.1_HD_U_I6` 的 `HD_U_I6` 一段
+  if (loader.kind === "optifine") return { mc_version: mcVersion, loader: null, loader_version: null, optifine: loader.version.slice(loader.version.indexOf("_") + 1) };
+  return { mc_version: mcVersion, loader: loader.kind, loader_version: loader.version, optifine: null };
 }
 
 /** 与后端 broken_reason_text 同文：错误消息是中文原文。 */
@@ -1792,7 +1792,7 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
       : { kind: "repair", outcome: "pending", started_at: startedAt, spec: null, error: null };
     stage(taskId, `补全实例 ${id} 的文件`);
     // 重装在后端就是走一遍新建（不套模板），步骤表也是新建那一份
-    const plan = spec ? mockInstallPlan(spec.loader, false, spec.loader === null && instance.dto.loaders.some((l) => l.kind === "optifine")) : MOCK_COMPLETE_PLAN;
+    const plan = spec ? mockInstallPlan(spec.loader, false, spec.optifine !== null) : MOCK_COMPLETE_PLAN;
     for (const key of plan.slice(0, plan.indexOf("libraries") + 1)) phase(taskId, plan, key);
     try {
       await fakeDownload(taskId, 12, 256 * 1024);
@@ -1815,8 +1815,13 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
         instance.dto.incomplete = { kind: "install", outcome: "failed", started_at: startedAt, spec, error: { code: error.code, message: error.message } };
         throw error;
       }
+      // 与新建一样：单独安装的 OptiFine 与加载器并列认出；与 Forge 一起安装的只是 mods 里的一个 Mod
       const loaders: InstanceDto["loaders"] =
-        spec.loader && spec.loader_version ? [{ kind: spec.loader, version: spec.loader_version }] : instance.dto.loaders.filter((l) => l.kind === "optifine");
+        spec.loader && spec.loader_version
+          ? [{ kind: spec.loader, version: spec.loader_version }]
+          : spec.optifine !== null
+            ? [{ kind: "optifine", version: `${spec.mc_version}_${spec.optifine}` }]
+            : [];
       instance.dto = readyDto(id, spec.mc_version, loaders, entry.java, instance.dto.created_at);
     }
     instance.dto.incomplete = null;

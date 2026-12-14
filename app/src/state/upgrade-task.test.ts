@@ -31,8 +31,8 @@ function plan(cloneAs: string | null): UpgradePlan {
 function upgraded(id: string, over: Partial<UpgradeOutcomeDto> = {}): UpgradeOutcomeDto {
   return {
     id,
-    from: { mc_version: "1.20.1", loader: "fabric", loader_version: "0.15.11" },
-    to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" },
+    from: { mc_version: "1.20.1", loader: "fabric", loader_version: "0.15.11", optifine: null },
+    to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
     backed_up: [],
     migrated: ["sodium-0.6.5.jar"],
     disabled: ["old-lib.jar.disabled"],
@@ -235,7 +235,7 @@ describe("原版实例装加载器", () => {
     await bootVanilla();
     ipc.overrides.set("upgrade_instance", () => {
       instances = [instanceDto("原版", { mc_version: "1.21.1", loaders: [{ kind: "fabric", version: "0.16.10" }], isolated: true })];
-      return upgraded("原版", { from: { mc_version: "1.21.1", loader: null, loader_version: null }, to: FABRIC_SAME, migrated: [], disabled: [] });
+      return upgraded("原版", { from: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, to: { ...FABRIC_SAME, optifine: null }, migrated: [], disabled: [] });
     });
     await store.actions.upgradeInstance({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], cloneAs: null, carryWorlds: [] });
     await settle();

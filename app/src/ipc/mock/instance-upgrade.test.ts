@@ -21,7 +21,7 @@ const MB = 1_048_576;
 const T0 = 1_720_000_000_000;
 /** 种子里装着 Fabric 0.15.11 与几个 Modrinth 来源 Mod 的隔离实例。 */
 const FABRIC = "1.20.1-Fabric";
-const FABRIC_FROM = { mc_version: "1.20.1", loader: "fabric", loader_version: "0.15.11" } as const;
+const FABRIC_FROM = { mc_version: "1.20.1", loader: "fabric", loader_version: "0.15.11", optifine: null } as const;
 const FABRIC_MODS = ["AANobbMI-0.5.3.jar", "P7dR8mSH-0.92.2.jar", "gvQqBUqZ-0.11.2.jar.disabled", "handmade-1.0.jar"];
 const TO_FABRIC_1_21_1: UpgradeTargetArg = { mc_version: "1.21.1", loader: "fabric", loader_version: null };
 /** 一段假进度推完要的时间。 */
@@ -95,7 +95,7 @@ describe("预检", () => {
   it("逐个 Mod 给出结论：能更新的带目标版本，平台上没有适配版本的未适配，查询失败带原因，没有来源的无法识别", async () => {
     setMockMigrationLookupFailure("modrinth", "gvQqBUqZ", "Modrinth 请求失败: HTTP 503");
     const preview = await previewInstanceUpgrade(FABRIC, { mc_version: "1.21.1", loader: "neoforge", loader_version: "21.1.77" });
-    expect([preview.id, preview.current, preview.target]).toEqual([FABRIC, FABRIC_FROM, { mc_version: "1.21.1", loader: "neoforge", loader_version: "21.1.77" }]);
+    expect([preview.id, preview.current, preview.target]).toEqual([FABRIC, FABRIC_FROM, { mc_version: "1.21.1", loader: "neoforge", loader_version: "21.1.77", optifine: null }]);
     expect([preview.isolated, preview.worlds, preview.saves_bytes, preview.blockers]).toEqual([true, [], 0, []]);
     expect(preview.mods.map((m) => [m.file_name, m.enabled, m.title, m.migration.kind])).toEqual([
       ["AANobbMI-0.5.3.jar", true, "Sodium", "migrate"],
@@ -228,7 +228,7 @@ describe("升级", () => {
     expect(outcome).toEqual({
       id: FABRIC,
       from: FABRIC_FROM,
-      to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" },
+      to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
       backed_up: [{ world: "存档一", file: `${backedUpAt}-manual.zip` }],
       migrated: ["AANobbMI-0.6.5.jar", "P7dR8mSH-0.115.0.jar"],
       disabled: ["handmade-1.0.jar.disabled"],
@@ -252,7 +252,7 @@ describe("升级", () => {
     expect(await getUpgradeRecord(FABRIC)).toEqual({
       started_at: backedUpAt,
       from: FABRIC_FROM,
-      to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" },
+      to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
       stage: "done",
       migrated: 2,
       disabled: 1,
@@ -368,9 +368,9 @@ describe("回滚升级", () => {
     vi.useFakeTimers();
     await upgradeFabric("t-pre");
     vi.useRealTimers();
-    const upgraded = { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" } as const;
+    const upgraded = { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null } as const;
 
-    setMockInstanceVersion(FABRIC, { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.9" });
+    setMockInstanceVersion(FABRIC, { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.9", optifine: null });
     const changed = await rejection(revertInstanceUpgrade(FABRIC));
     expect([changed.code, changed.detail]).toEqual(["upgrade_not_revertible", { id: FABRIC, reason: "升级之后游戏版本或加载器已改动，无法回滚" }]);
     setMockInstanceVersion(FABRIC, upgraded);

@@ -7,7 +7,7 @@ const FAILED_INSTALL: IncompleteDto = {
   kind: "install",
   outcome: "failed",
   started_at: 1_700_000_000_000,
-  spec: { mc_version: "1.21.1", loader: null, loader_version: null },
+  spec: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null },
   error: { code: "network_failed", message: "连接超时" },
 };
 
