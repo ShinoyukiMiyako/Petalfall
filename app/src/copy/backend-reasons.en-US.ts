@@ -101,6 +101,7 @@ export const FOREIGN_UNSUPPORTED_COPY = {
   not_installed: "The instance hasn't finished installing in Modrinth App",
   no_instance_folder: "The instance folder doesn't exist",
   version_file_name: ({ name }) => `${name} in the instance folder has the same name as a version file of the new instance. Use a different instance name`,
+  game_directory: "This folder is another launcher's game directory. Switch to it or add it in “Game directory”, and its versions will appear as instances",
 } satisfies Copy<typeof zh.FOREIGN_UNSUPPORTED_COPY>;
 
 export const FOREIGN_ERROR_COPY = {

@@ -82,14 +82,38 @@ pub(super) fn holds_profiles(dir: &Path) -> bool {
         .any(|file| dir.join(file.file_name()).is_file())
 }
 
-/// 默认位置：`%APPDATA%\.minecraft`，有配置文件才算。阻塞。
+/// `dir` 下的 `launcher_profiles.json` 是不是别的启动器为 Forge 安装器放的：一个配置也没有，或带着 PCL、HMCL 写的
+/// 占位配置（[`is_placeholder`]）。在这样的文件夹里跑过的 Forge 安装器还会往里加自己的配置，所以只看占位配置在
+/// 不在。微软商店版的文件只有官方启动器写，有它就不算；文件读不出、读不懂时也不算，留给读配置的一步报错。阻塞。
+pub(super) fn holds_placeholder_profiles(dir: &Path) -> bool {
+    if dir.join(ProfilesFile::MicrosoftStore.file_name()).is_file() {
+        return false;
+    }
+    let Ok(profiles) = read_profiles(dir, ProfilesFile::Standard) else {
+        return false;
+    };
+    profiles.is_empty()
+        || profiles
+            .iter()
+            .any(|(id, profile)| is_placeholder(id, profile))
+}
+
+/// PCL 的占位配置键与名字都是「PCL」，选最新正式版；HMCL 的键与名字都是「(Default)」，只有名字。
+fn is_placeholder(id: &str, profile: &ProfileJson) -> bool {
+    let named =
+        |placeholder: &str| id == placeholder && profile.name.as_deref() == Some(placeholder);
+    (named("PCL") && profile.kind.as_deref() == Some(LATEST_RELEASE))
+        || (named("(Default)") && profile.kind.is_none() && profile.last_version_id.is_none())
+}
+
+/// 默认位置：`%APPDATA%\.minecraft`，有配置文件、且不是别的启动器放的占位文件才算。阻塞。
 pub(super) fn default_roots() -> Vec<PathBuf> {
     default_roots_in(official_minecraft_dir())
 }
 
 /// 环境变量为空串时拼出来的是相对路径，会按落樱自己的工作目录去找，所以只认绝对路径。
 fn default_roots_in(dir: Option<PathBuf>) -> Vec<PathBuf> {
-    dir.filter(|dir| dir.is_absolute() && holds_profiles(dir))
+    dir.filter(|dir| dir.is_absolute() && holds_profiles(dir) && !holds_placeholder_profiles(dir))
         .into_iter()
         .collect()
 }
@@ -1311,5 +1335,13 @@ mod tests {
         );
         assert!(default_roots_in(None).is_empty());
         assert!(default_roots_in(Some(PathBuf::from(".minecraft"))).is_empty());
+
+        // PCL、HMCL 用这个位置当游戏目录时放的占位文件不算。
+        let other = tempfile::tempdir().unwrap();
+        write(
+            &other.path().join("launcher_profiles.json"),
+            br#"{"selectedProfile": "(Default)","profiles": {"(Default)": {"name": "(Default)"}}}"#,
+        );
+        assert!(default_roots_in(Some(other.path().to_owned())).is_empty());
     }
 }

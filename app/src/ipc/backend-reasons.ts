@@ -79,7 +79,8 @@ export type ForeignUnsupportedReasonDto =
   | { kind: "profile_not_found" }
   | { kind: "not_installed" }
   | { kind: "no_instance_folder" }
-  | { kind: "version_file_name"; name: string };
+  | { kind: "version_file_name"; name: string }
+  | { kind: "game_directory" };
 
 /**
  * 一次失败的原因：io 是读写文件失败，json、instance_settings、play_records、crash_report 是启动器自己的文件读不懂，

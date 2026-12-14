@@ -99,6 +99,7 @@ export const FOREIGN_UNSUPPORTED_COPY = {
   not_installed: "Modrinth App 中尚未安裝完成",
   no_instance_folder: "實例資料夾不存在",
   version_file_name: ({ name }) => `實例資料夾中的 ${name} 與新實例的版本檔案同名。請使用其他實例名稱`,
+  game_directory: "此資料夾是其他啟動器的遊戲目錄。請在「遊戲目錄」中切換至或新增此資料夾，其中的版本將直接作為實例顯示",
 } satisfies Copy<typeof zh.FOREIGN_UNSUPPORTED_COPY>;
 
 export const FOREIGN_ERROR_COPY = {

@@ -241,6 +241,12 @@ pub enum ForeignUnsupportedReason {
     NoInstanceFolder,
     #[error("实例文件夹中的 {name} 与新实例的版本文件同名。请使用其他实例名称")]
     VersionFileName { name: String },
+    /// 选的是 PCL、HMCL 这类启动器的游戏目录（`launcher_profiles.json` 是它们为 Forge 安装器放的）：按游戏目录打开，
+    /// 不从这里导入。
+    #[error(
+        "此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示"
+    )]
+    GameDirectory,
 }
 
 #[cfg(test)]
@@ -666,6 +672,11 @@ mod tests {
                 },
                 "实例文件夹中的 生存.json 与新实例的版本文件同名。请使用其他实例名称",
                 json!({ "kind": "version_file_name", "name": "生存.json" }),
+            ),
+            (
+                GameDirectory,
+                "此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示",
+                json!({ "kind": "game_directory" }),
             ),
         ]);
     }
