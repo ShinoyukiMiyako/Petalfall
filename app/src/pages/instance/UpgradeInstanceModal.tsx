@@ -40,7 +40,6 @@ import { Select, type SelectOption } from "../../ui/Select";
 import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { TextInput } from "../../ui/TextInput";
-import { Toggle } from "../../ui/Toggle";
 import { WarnNote } from "../../ui/WarnNote";
 import { ADD_LOADER_COPY } from "./add-loader-copy";
 import { CarryWorldsPicker, useCarryWorlds } from "./CarryWorlds";
@@ -83,6 +82,26 @@ const LOADER_KINDS: readonly LoaderKind[] = ["vanilla", "fabric", "quilt", "forg
 export function loaderVersionLabel(version: LoaderVersionDto, recommended: string | null): string {
   if (version.version === recommended) return UPGRADE_COPY.recommendedOption(version.version);
   return version.stable ? version.version : UPGRADE_COPY.betaOption(version.version);
+}
+
+/**
+ * 「在副本上升级」与安装加载器的「在副本上安装」：点底栏的确认才生效，所以是复选框、不是开关。
+ * 说明跟在标签下面，与标签同属一个复选框。
+ */
+export function CopyFirstCheckbox({ checked, onChange, label, hint }: { checked: boolean; onChange: (next: boolean) => void; label: string; hint: string }) {
+  return (
+    <Checkbox
+      className={styles.copyFirst}
+      checked={checked}
+      onChange={onChange}
+      label={
+        <span className={styles.copyFirstText}>
+          <span>{label}</span>
+          <span className={styles.copyFirstHint}>{hint}</span>
+        </span>
+      }
+    />
+  );
 }
 
 export function UpgradeInstanceModal({ inst, lockReason, updateLoader = false, onQueued, onClose }: UpgradeInstanceModalProps) {
@@ -273,7 +292,7 @@ export function UpgradeInstanceModal({ inst, lockReason, updateLoader = false, o
 
         <section className={styles.block}>
           <SectionTitle level={3}>{UPGRADE_COPY.modeLabel}</SectionTitle>
-          <Toggle checked={cloneFirst} onChange={setCloneFirst} label={UPGRADE_COPY.onCopy} description={UPGRADE_COPY.onCopyHint} />
+          <CopyFirstCheckbox checked={cloneFirst} onChange={setCloneFirst} label={UPGRADE_COPY.onCopy} hint={UPGRADE_COPY.onCopyHint} />
           <Appear>
             {cloneFirst ? (
               <Field key="copy-name" label={UPGRADE_COPY.copyName} error={nameError === null ? undefined : nameError}>

@@ -27,14 +27,13 @@ import { Field } from "../../ui/Field";
 import { Modal } from "../../ui/Modal";
 import { Select, type SelectOption } from "../../ui/Select";
 import { TextInput } from "../../ui/TextInput";
-import { Toggle } from "../../ui/Toggle";
 import { WarnNote } from "../../ui/WarnNote";
 import { ADD_LOADER_COPY as COPY } from "./add-loader-copy";
 import { CarryWorldsPicker, useCarryWorlds } from "./CarryWorlds";
 import { defaultCloneName } from "./CloneInstanceModal";
 import { UPGRADE_COPY } from "./upgrade-copy";
 import { addLoaderBlockerItemReason, blockersFor, effectiveLoaderVersion, upgradeTarget, type LoaderVersionPick } from "./upgrade-model";
-import { loaderVersionLabel } from "./UpgradeInstanceModal";
+import { CopyFirstCheckbox, loaderVersionLabel } from "./UpgradeInstanceModal";
 import styles from "./upgrade.module.css";
 
 /** 下拉里的次序，同升级弹窗。 */
@@ -210,7 +209,7 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
         </div>
 
         <div className={styles.block}>
-          <Toggle checked={cloneFirst} onChange={setCloneFirst} label={COPY.onCopy} description={COPY.onCopyHint} />
+          <CopyFirstCheckbox checked={cloneFirst} onChange={setCloneFirst} label={COPY.onCopy} hint={COPY.onCopyHint} />
           <Appear>
             {cloneFirst ? (
               <Field key="copy-name" label={UPGRADE_COPY.copyName} error={nameError === null ? undefined : nameError}>
