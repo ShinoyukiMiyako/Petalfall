@@ -149,13 +149,14 @@ pub(crate) fn parse_search(
     Ok((query, platform, cursor))
 }
 
-/// 分类键只能是 Modrinth 的小写连字符键；它会被拼进平台的过滤表达式，其余字符一律拒收。
+/// 分类键只能是 Modrinth 分类键用到的字符：小写字母、数字、连字符，以及分辨率档 `512x+` 里的加号。
+/// 它会被拼进平台的过滤表达式，其余字符一律拒收。
 fn validate_category(raw: &str) -> Result<String, CommandError> {
     let ok = !raw.is_empty()
         && raw.len() <= 64
         && raw
             .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '+');
     if ok {
         Ok(raw.to_owned())
     } else {
@@ -1482,6 +1483,30 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(err.code, code::INVALID_ARGUMENT);
+    }
+
+    /// 发现页的分类表与 Modrinth 标签表逐键一致（前端测试对着同一份夹具断言）：表里发现页搜得到的每个键都过得了
+    /// 校验并原样进查询，分辨率档 `512x+` 带着加号。
+    #[test]
+    fn every_modrinth_category_key_passes_validation() {
+        let tags: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../../../crates/petalfall-modplatform/tests/fixtures/modrinth-tag-category.json"
+        ))
+        .unwrap();
+        let keys: Vec<&str> = tags
+            .iter()
+            .filter(|t| t["project_type"] != "minecraft_java_server")
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert!(keys.contains(&"512x+"));
+        for key in keys {
+            let (query, _, _) = parse_search(SearchArgs {
+                categories: vec![key.to_owned()],
+                ..args()
+            })
+            .unwrap_or_else(|err| panic!("分类 {key} 被拒：{}", err.message));
+            assert_eq!(query.categories, vec![key]);
+        }
     }
 
     /// 出参里的跳过原因与平台名都能被前端原样理解：序列化名钉死。
