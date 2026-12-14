@@ -22,6 +22,8 @@ export interface SettingsTargetDto {
 export interface SettingsSharePlanDto {
   /** 来源里有内容可带的部分，按键位、视频、声音、服务器列表的顺序。 */
   parts: SettingsPart[];
+  /** 来源的服务器列表解析不了：servers 不在 parts 里，别的部分照常。 */
+  servers_unreadable: boolean;
   /** 能选的目标，按实例列表的顺序；与来源共用游戏设置的不隔离实例、版本 JSON 用不了的实例不在其中。 */
   targets: SettingsTargetDto[];
 }
@@ -42,13 +44,13 @@ export interface SettingsBackupDto {
   source: string;
 }
 
-/** 来源实例可以应用什么、能应用到哪些实例。只读；来源的服务器列表解析不了时以 server_list_invalid 拒绝，detail 为 { path }。 */
+/** 来源实例可以应用什么、能应用到哪些实例。只读；来源的服务器列表解析不了时 servers_unreadable 为 true，别的部分照常给出。 */
 export const gameSettingsPlan = (id: string): Promise<SettingsSharePlanDto> => invoke<SettingsSharePlanDto>("game_settings_plan", { id });
 
 /**
  * 把来源的这几部分一次写进这些实例：options.txt 按键名合并，服务器列表按地址追加，写之前给每个目标留一份可恢复的备份
- * （只留最近一次）。键位写法不同的目标不带键位，别的部分照带。任何一份服务器列表解析不了时以 server_list_invalid 拒绝，
- * 什么都不写。
+ * （只留最近一次）。键位写法不同的目标不带键位，别的部分照带。选了服务器列表而任何一份服务器列表解析不了时以
+ * server_list_invalid 拒绝，什么都不写。
  */
 export const applyGameSettings = (source: string, targets: string[], parts: SettingsPart[]): Promise<SettingsAppliedDto> =>
   invoke<SettingsAppliedDto>("apply_game_settings", { source, targets, parts });

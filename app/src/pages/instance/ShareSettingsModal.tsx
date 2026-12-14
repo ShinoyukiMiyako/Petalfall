@@ -3,7 +3,8 @@
 //
 // 目标的游戏开着（或与它共用设置的不隔离实例开着）时不能勾：开着的游戏退出时会按内存里的状态重写设置，写进去的留不住。
 // 已经勾上的目标之后开了游戏，勾选留着、行变成不可选，提交时只交还能写的那些。键位写法与来源不同的目标照样能勾，行上写明
-// 不应用键位；只勾了键位时它们什么都写不进去，行不可选。应用完弹通知，带「撤销」：逐个恢复这次写过的设置。
+// 不应用键位；只勾了键位时它们什么都写不进去，行不可选。来源的服务器列表读不了时只有这一项不可选，其余几项照常。
+// 应用完弹通知，带「撤销」：逐个恢复这次写过的设置。
 
 import { useState, type JSX } from "react";
 import type { InstanceSummary } from "../../domain/adapt";
@@ -51,6 +52,12 @@ function targetLock(state: Pick<LauncherState, "sessions" | "instances">, id: st
   if (activeSession(state, id) !== null) return COPY.targetRunning;
   const shared = sharedWorkingDirGame(state, inst);
   return shared === null ? null : COPY.targetShared(shared);
+}
+
+/** 来源没有这一部分可带时复选框上的原因：服务器列表分为空与无法读取两种。 */
+function partMissing(part: SettingsPart, serversUnreadable: boolean): string {
+  if (part !== "servers") return COPY.partMissing;
+  return serversUnreadable ? COPY.serversUnreadable : COPY.serversMissing;
 }
 
 /** 带不了键位的目标行上写的原因。 */
@@ -212,7 +219,8 @@ interface PlanDetailsProps {
 
 function PlanDetails({ source, plan, offParts, onPart, picked, locks, onPick }: PlanDetailsProps) {
   const instances = useLauncherSelector((s) => plan.targets.map((t) => findInstance(s, t.id)), shallowArrayEqual);
-  if (plan.parts.length === 0) return <Callout tone="info">{COPY.emptySource}</Callout>;
+  // 只有一份读不了的服务器列表时不算没有设置：照常列出几部分，让服务器列表那一项写明原因
+  if (plan.parts.length === 0 && !plan.servers_unreadable) return <Callout tone="info">{COPY.emptySource}</Callout>;
   const keys = plan.parts.includes("keys") && !offParts.has("keys");
   const sharedTargets = instances.some((i) => i !== undefined && i.isolated === false);
   return (
@@ -222,13 +230,21 @@ function PlanDetails({ source, plan, offParts, onPart, picked, locks, onPick }: 
         <ul className={exportStyles.extras}>
           {PARTS.map((part) => {
             const present = plan.parts.includes(part);
-            const disabledReason = present ? undefined : part === "servers" ? COPY.serversMissing : COPY.partMissing;
+            const disabledReason = present ? undefined : partMissing(part, plan.servers_unreadable);
+            // 服务器列表读不了是来源文件出了问题，原因直接写在说明位上，不只藏在悬停提示里
+            const unreadable = part === "servers" && plan.servers_unreadable;
             return (
               <li key={part} className={shareStyles.part}>
                 <Checkbox checked={present && !offParts.has(part)} onChange={(on) => onPart(part, on)} label={COPY.part[part]} disabledReason={disabledReason} />
-                <span className={exportStyles.extraHint} data-disabled={present ? undefined : ""}>
-                  {COPY.partHint[part]}
-                </span>
+                {unreadable ? (
+                  <span className={`${exportStyles.extraHint} ${shareStyles.reason}`} data-tone="warn">
+                    {COPY.serversUnreadable}
+                  </span>
+                ) : (
+                  <span className={exportStyles.extraHint} data-disabled={present ? undefined : ""}>
+                    {COPY.partHint[part]}
+                  </span>
+                )}
               </li>
             );
           })}

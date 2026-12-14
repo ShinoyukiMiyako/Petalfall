@@ -25,6 +25,7 @@ export const SHARE_SETTINGS_COPY = {
   },
   partMissing: "This instance's game options don't include this yet",
   serversMissing: "This instance's server list is empty",
+  serversUnreadable: "Couldn't read this instance's server list",
   emptySource: "This instance has no game options yet. Start the game once, then apply them.",
   targetsTitle: "Target instances",
   noTargets: "There are no other instances to apply to.",
