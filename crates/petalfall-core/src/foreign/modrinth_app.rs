@@ -93,6 +93,7 @@ pub(super) fn scan_root(data_dir: &Path) -> Result<ForeignSource> {
             Err(err) => broken.push(ForeignBroken {
                 dir,
                 reason: FailureReason::from(&err),
+                profile: None,
             }),
         }
     }
@@ -386,6 +387,7 @@ impl RawInstance {
             loader,
             settings: overrides.into_settings(),
             unsupported: Vec::new(),
+            profile: None,
         })
     }
 }
@@ -726,6 +728,7 @@ mod tests {
                     ],
                 },
                 unsupported: Vec::new(),
+                profile: None,
             }
         );
 

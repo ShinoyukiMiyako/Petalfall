@@ -62,6 +62,8 @@ export const RELEASE_CHANNEL_LABEL = {
 
 export const VANILLA_NAME = "原版" satisfies Copy<typeof zh.VANILLA_NAME>;
 
+export const OFFICIAL_LAUNCHER_NAME = "Minecraft 啟動器" satisfies Copy<typeof zh.OFFICIAL_LAUNCHER_NAME>;
+
 export const UNKNOWN_MOD_VERSION = "未知" satisfies Copy<typeof zh.UNKNOWN_MOD_VERSION>;
 
 export const FOREIGN_SETTING_FIELD_LABEL = {

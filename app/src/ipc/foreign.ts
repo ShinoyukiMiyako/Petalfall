@@ -6,12 +6,19 @@ import type { FailureReasonDto, ForeignInvalidReasonDto, ForeignUnsupportedReaso
 import { invoke } from "./bridge";
 import type { PackLoader } from "./modpack";
 
-export type ForeignLauncher = "prism" | "multimc" | "modrinth_app" | "curseforge";
+export type ForeignLauncher = "prism" | "multimc" | "modrinth_app" | "curseforge" | "official";
+
+/** 官方启动器的配置文件：普通版写 launcher_profiles.json，微软商店版写 launcher_profiles_microsoft_store.json。 */
+export type ProfilesFile = "standard" | "microsoft_store";
+
+/** 官方启动器里配置选的版本：最新版本、最新快照或指定的版本。 */
+export type ProfileKind = "latest_release" | "latest_snapshot" | "custom";
 
 /** 指向来源启动器里的一个实例；导入时后端按它重读来源。嵌套键是 snake_case。 */
 export type ForeignInstanceRef =
   | { kind: "folder"; launcher: "prism" | "multimc" | "curseforge"; dir: string }
-  | { kind: "modrinth_app"; data_dir: string; profile: string };
+  | { kind: "modrinth_app"; data_dir: string; profile: string }
+  | { kind: "official"; data_dir: string; file: ProfilesFile; profile: string };
 
 /** 读到了、但不迁移的一项设置。 */
 export interface IgnoredSettingDto<Ignored = string> {
@@ -41,11 +48,15 @@ export interface ForeignInstanceDto<Component = string> {
   loader: PackLoader | null;
   /** 来源里有、不导入的组件；不为空时仍可导入。 */
   unsupported: Component[];
+  /** 官方启动器的安装配置才有：选的版本与最近游玩时间（启动器写的 ISO 8601，没玩过为 null）。名称为空时按 kind 称呼。 */
+  profile: { kind: ProfileKind; last_used: string | null } | null;
 }
 
 export interface ForeignBrokenDto<Failure = string> {
   dir: string;
   reason: Failure;
+  /** 读不出的是官方启动器的安装配置时指认它；dir 是它的游戏文件夹。 */
+  profile: { id: string; name: string; kind: ProfileKind } | null;
 }
 
 export interface ForeignSourceDto<Component = string, Failure = string> {
@@ -128,16 +139,16 @@ export const scanForeignLaunchers = (): Promise<RawForeignSource[]> => invoke<Ra
 /** 读用户选的文件夹；认不出时报 foreign_instance_unsupported。 */
 export const scanForeignFolder = (path: string): Promise<RawForeignSource> => invoke<RawForeignSource>("scan_foreign_folder", { path });
 
-/** 导入前确认：要复制的量、不复制的链接、映射后的设置。只读。 */
-export const previewForeignImport = (source: ForeignInstanceRef): Promise<RawForeignImportPreview> =>
-  invoke<RawForeignImportPreview>("preview_foreign_import", { source });
+/** 导入前确认：要复制的量、不复制的链接、映射后的设置。skipSaves 为真时不算存档目录，与导入同一口径。只读。 */
+export const previewForeignImport = (source: ForeignInstanceRef, skipSaves = false): Promise<RawForeignImportPreview> =>
+  invoke<RawForeignImportPreview>("preview_foreign_import", { source, skipSaves });
 
 /**
  * 长任务：导入为新实例。进度经 core-event 推送并带 task_id，可用 cancelTask(taskId) 取消；失败或取消后不留半成品实例。
  * 前端经任务表的通用执行路径调用（state/store.ts），这里的封装供类型与 mock 对照。
  */
-export const importForeignInstance = (taskId: string, gameDir: string, source: ForeignInstanceRef, name: string): Promise<ForeignImportOutcomeDto> =>
-  invoke<ForeignImportOutcomeDto>("import_foreign_instance", { taskId, gameDir, source, name });
+export const importForeignInstance = (taskId: string, gameDir: string, source: ForeignInstanceRef, name: string, skipSaves = false): Promise<ForeignImportOutcomeDto> =>
+  invoke<ForeignImportOutcomeDto>("import_foreign_instance", { taskId, gameDir, source, name, skipSaves });
 
 /** 当前游戏目录里各实例在其他启动器中单独保存的版本设置。只读。 */
 export const previewLauncherSettings = (): Promise<RawLauncherSettingsPreview> => invoke<RawLauncherSettingsPreview>("preview_launcher_settings");

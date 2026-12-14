@@ -134,7 +134,8 @@ export const TASK_TEXT = {
 
 /** 从其他启动器导入的任务行。标题接在「正在」后面也要通顺（见 INSTALL_STAGE_COPY.running）。 */
 export const FOREIGN_TASK_TEXT = {
-  title: (launcher: string, name: string) => `从 ${launcher} 导入 ${name}`,
+  // 来源启动器的叫法有中文（官方启动器）也有英文，与前后的字按混排规则补空格；实例名前总空一格
+  title: (launcher: string, name: string) => `${joinMixed("从", launcher, "导入")} ${name}`,
   detail: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
 } as const;
 

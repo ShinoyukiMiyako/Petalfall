@@ -68,12 +68,14 @@ export type ForeignUnsupportedReasonDto =
   | { kind: "unrecognized" }
   | { kind: "not_absolute" }
   | { kind: "modrinth_by_folder" }
+  | { kind: "official_by_folder" }
   | { kind: "no_game_version" }
   | { kind: "curseforge_loader"; name: string }
   | { kind: "modrinth_loader"; name: string }
   | { kind: "instance_type" }
   | { kind: "several_loaders"; names: string[] }
   | { kind: "not_in_modrinth" }
+  | { kind: "profile_not_found" }
   | { kind: "not_installed" }
   | { kind: "no_instance_folder" }
   | { kind: "version_file_name"; name: string };

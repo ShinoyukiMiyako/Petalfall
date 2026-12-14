@@ -12,7 +12,7 @@ use crate::failure::FailureReason;
 use super::{
     CURSEFORGE_INSTANCES, CURSEFORGE_MANIFEST, ForeignBroken, ForeignInstance, ForeignInstanceRef,
     ForeignInvalidReason, ForeignLaunchSettings, ForeignLauncher, ForeignSource,
-    ForeignUnsupportedReason, IgnoredReason, IgnoredSetting, json_problem,
+    ForeignUnsupportedReason, IgnoredSetting, java_executable, json_problem,
 };
 
 /// `minecraftinstance.json` 里用到的键。文件里还有几十个别的键（整合包信息、已装 Mod 清单等），一概不读。
@@ -86,7 +86,11 @@ pub(super) fn scan_root(root: &Path) -> Result<ForeignSource> {
             Err(err) => {
                 let reason = FailureReason::from(&err);
                 tracing::warn!(dir = %dir.display(), error = %reason, "无法读取 CurseForge 实例");
-                broken.push(ForeignBroken { dir, reason });
+                broken.push(ForeignBroken {
+                    dir,
+                    reason,
+                    profile: None,
+                });
             }
         }
     }
@@ -158,6 +162,7 @@ pub(super) fn read_instance(dir: &Path) -> Result<ForeignInstance> {
         loader,
         settings: launch_settings(&manifest),
         unsupported: Vec::new(),
+        profile: None,
     })
 }
 
@@ -238,36 +243,6 @@ fn launch_settings(manifest: &InstanceManifest) -> ForeignLaunchSettings {
     settings
 }
 
-/// `javaDirOverride` 存的是目录还是可执行文件没有定论：是名为 `java.exe`、`javaw.exe` 的文件就用它；是目录就依次找
-/// `bin\javaw.exe`、`bin\java.exe`。相对路径与不存在的路径原样交回，由映射一步说明为什么不迁移。
-fn java_executable(path: &Path) -> std::result::Result<PathBuf, IgnoredReason> {
-    if !path.is_absolute() {
-        return Ok(path.to_owned());
-    }
-    if path.is_dir() {
-        let bin = path.join("bin");
-        return ["javaw.exe", "java.exe"]
-            .into_iter()
-            .map(|exe| bin.join(exe))
-            .find(|exe| exe.is_file())
-            .ok_or_else(|| IgnoredReason::JavaNotInFolder {
-                path: path.to_owned(),
-            });
-    }
-    if path.is_file() {
-        let is_java = path.file_name().is_some_and(|file| {
-            let file = file.to_string_lossy();
-            file.eq_ignore_ascii_case("java.exe") || file.eq_ignore_ascii_case("javaw.exe")
-        });
-        if !is_java {
-            return Err(IgnoredReason::NotJava {
-                path: path.to_owned(),
-            });
-        }
-    }
-    Ok(path.to_owned())
-}
-
 fn folder_name(dir: &Path) -> String {
     dir.file_name().map_or_else(
         || dir.display().to_string(),
@@ -295,6 +270,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+    use crate::foreign::IgnoredReason;
 
     /// 照公开仓库里一份真实 `minecraftinstance.json`（CurseForge 客户端 2021 年写出）的键形，`installedAddons` 清空，
     /// `baseModLoader` 只留部分键。
@@ -416,6 +392,7 @@ mod tests {
                 // isMemoryOverride 为假：7008 是全局设置的副本，不迁移。
                 settings: ForeignLaunchSettings::default(),
                 unsupported: Vec::new(),
+                profile: None,
             }
         );
     }
@@ -746,6 +723,7 @@ mod tests {
                             name: "liteloader-x".to_owned(),
                         },
                     },
+                    profile: None,
                 }]
             );
         }

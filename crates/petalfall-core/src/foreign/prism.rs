@@ -121,7 +121,11 @@ pub(super) fn scan_root(launcher: ForeignLauncher, root: &Path) -> Result<Foreig
                     error = %reason,
                     "读取其他启动器的实例失败"
                 );
-                broken.push(ForeignBroken { dir, reason });
+                broken.push(ForeignBroken {
+                    dir,
+                    reason,
+                    profile: None,
+                });
             }
         }
     }
@@ -194,6 +198,7 @@ pub(super) fn read_instance(
         loader: pack.loader,
         settings,
         unsupported: pack.unsupported,
+        profile: None,
     })
 }
 
@@ -1035,6 +1040,7 @@ mod tests {
                     ..Default::default()
                 },
                 unsupported: Vec::new(),
+                profile: None,
             }
         );
     }
@@ -1841,12 +1847,12 @@ mod tests {
         write(&data, "prismlauncher.cfg", "[General]\nConfigVersion=1.2\n");
         let dir = make_instance(&data.join("instances"), "a", "name=A\n", &fabric_pack());
 
-        let source = super::super::scan_folder(&data).unwrap();
+        let source = super::super::scan_folder(&data).unwrap().done();
         assert_eq!(source.launcher, ForeignLauncher::Prism);
         assert_eq!(names(&source), ["A"]);
 
         // 直接选实例文件夹：按上两级的 cfg 认出启动器。
-        let single = super::super::scan_folder(&dir).unwrap();
+        let single = super::super::scan_folder(&dir).unwrap().done();
         assert_eq!(single.root, dir);
         assert_eq!(names(&single), ["A"]);
     }

@@ -22,11 +22,13 @@ import {
 import { useResource, type ResourceResult } from "../resource";
 
 export type {
+  ForeignBrokenDto,
   ForeignImportPreviewDto,
   ForeignInstanceDto,
   ForeignInstanceRef,
   ForeignLauncher,
   ForeignSourceDto,
+  ProfileKind,
   IgnoredSettingDto,
   LauncherSettingsEntryDto,
   LauncherSettingsPreviewDto,
@@ -46,7 +48,7 @@ const wordedSettings = (raw: MappedSettingsDto<IgnoredReasonDto>): MappedSetting
 const wordedSource = (raw: RawForeignSource): ForeignSourceDto => ({
   ...raw,
   instances: raw.instances.map(wordedInstance),
-  broken: raw.broken.map(({ dir, reason }) => ({ dir, reason: failureReasonText(reason) })),
+  broken: raw.broken.map((broken) => ({ ...broken, reason: failureReasonText(broken.reason) })),
 });
 
 const wordedImportPreview = (raw: RawForeignImportPreview): ForeignImportPreviewDto => ({ ...raw, instance: wordedInstance(raw.instance), mapped: wordedSettings(raw.mapped) });
@@ -80,6 +82,27 @@ export function foreignPreviewKey(source: ForeignInstanceRef): string {
 /** foreign:preview:<JSON.stringify(source)> —— 导入前确认；source 为 null 时不请求。 */
 export function useForeignPreview(source: ForeignInstanceRef | null): ResourceResult<ForeignImportPreviewDto> {
   return useResource(source === null ? null : foreignPreviewKey(source), async () => wordedImportPreview(await previewForeignImport(need(source))));
+}
+
+/** 批量确认里的一项：来源实例，及是否不算存档目录（共用游戏文件夹、存档随别的实例导入时）。 */
+export interface ForeignBatchItem {
+  source: ForeignInstanceRef;
+  skipSaves: boolean;
+}
+
+/** 批量导入前确认的查询 key：进入批量确认前令其失效，按此刻盘面重读。 */
+export function foreignBatchKey(items: readonly ForeignBatchItem[]): string {
+  return `foreign:batch:${JSON.stringify(items)}`;
+}
+
+/**
+ * foreign:batch:<JSON.stringify(items)> —— 一次勾选的几个来源实例逐个导入前确认，与 items 一一对应；items 为 null 时不请求。
+ * 各项各自成败：一个读不出不连累别的；重试时整批重读。
+ */
+export function useForeignBatchPreview(items: readonly ForeignBatchItem[] | null): ResourceResult<PromiseSettledResult<ForeignImportPreviewDto>[]> {
+  return useResource(items === null ? null : foreignBatchKey(items), () =>
+    Promise.allSettled(need(items).map(async ({ source, skipSaves }) => wordedImportPreview(await previewForeignImport(source, skipSaves)))),
+  );
 }
 
 /** 版本设置预览的查询 key：store 写入后与切换游戏目录时让它失效，弹窗打开前也让它失效，三处共用这一个常量。 */
