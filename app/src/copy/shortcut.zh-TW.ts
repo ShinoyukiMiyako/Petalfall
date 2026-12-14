@@ -8,6 +8,8 @@ export const SHORTCUT_COPY = {
   pickerAction: "建立捷徑",
   pickerTitle: "選擇捷徑使用的實例",
   pickerLabel: (server: string) => `選擇「${server}」捷徑使用的實例`,
+  pickerEmptyTitle: "尚無可供捷徑使用的實例",
+  pickerEmptyBody: "請建立 1.6 或更新版本的實例後再建立捷徑。",
   worldName: (instance: string, world: string) => `${instance} - ${world}`,
   serverName: (instance: string, server: string) => `${instance} - ${server}`,
   created: (name: string) => `已在桌面建立「${name}」的捷徑`,

@@ -684,7 +684,7 @@ interface JoinPickerProps {
 }
 
 /**
- * 选用哪个实例加入：只列能加入服务器的实例；一个都没有时换成紧凑空状态，不给复选框与主按钮。为建快捷方式选实例时不问记不记住，
+ * 选用哪个实例加入：只列能加入服务器的实例；一个都没有时换成紧凑空状态（文案按用途取），不给复选框与主按钮。为建快捷方式选实例时不问记不记住，
  * 正在运行这类一时的占用也不挡：快捷方式要等双击时才启动。
  */
 function JoinPicker({ id, open, anchor, server, candidates, selectedInstanceId, busy, savesBusy, admissions, rememberDefault, purpose, onPick, onClose }: JoinPickerProps) {
@@ -701,7 +701,12 @@ function JoinPicker({ id, open, anchor, server, candidates, selectedInstanceId, 
   return (
     <Popover id={id} open={open} anchor={anchor} onClose={onClose} placement="bottom-end" autoFocus aria-label={label} className={s.joinPanel}>
       {current === null ? (
-        <EmptyState icon="server" compact title={HOME_COPY.joinEmptyTitle} body={HOME_COPY.joinEmptyBody} />
+        <EmptyState
+          icon="server"
+          compact
+          title={purpose === "join" ? HOME_COPY.joinEmptyTitle : SHORTCUT_COPY.pickerEmptyTitle}
+          body={purpose === "join" ? HOME_COPY.joinEmptyBody : SHORTCUT_COPY.pickerEmptyBody}
+        />
       ) : (
         <div className={s.joinBody}>
           <span className={s.joinTitle}>{title}</span>

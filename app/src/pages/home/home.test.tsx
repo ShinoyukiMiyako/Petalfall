@@ -2195,6 +2195,19 @@ describe("主页：固定服务器的「加入」", () => {
     expect(radios(panel)).toHaveLength(0);
     expect([...panel.querySelectorAll("button")].some((b) => b.textContent === "加入服务器")).toBe(false);
   });
+
+  it("为建快捷方式选实例、一个能用的实例都没有：空状态说快捷方式，不说加入，也不给建快捷方式的主按钮", async () => {
+    instances = instances.map((i) => ({ ...i, quick_play: { singleplayer: false, multiplayer: false } }));
+    await mount();
+    await openMenu(buttonByLabel("晨星 的更多操作"));
+    click(menuItem("创建桌面快捷方式"));
+    await flush();
+    const panel = shortcutPicker();
+    if (panel === null) throw new Error("没有弹出实例选择");
+    expect(panel.textContent).toBe("暂无可供快捷方式使用的实例请新建 1.6 及以上版本的实例后创建快捷方式。");
+    expect([...panel.querySelectorAll("button")].some((b) => b.textContent === "创建快捷方式")).toBe(false);
+    expect(callsOf(ipc, "create_desktop_shortcut")).toHaveLength(0);
+  });
 });
 
 describe("主页：账户皮肤", () => {

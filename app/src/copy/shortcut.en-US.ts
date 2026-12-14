@@ -8,6 +8,8 @@ export const SHORTCUT_COPY = {
   pickerAction: "Create shortcut",
   pickerTitle: "Choose an instance for the shortcut",
   pickerLabel: (server: string) => `Choose an instance for the “${server}” shortcut`,
+  pickerEmptyTitle: "No instance can be used for the shortcut yet",
+  pickerEmptyBody: "Create an instance with version 1.6 or later, then create the shortcut.",
   worldName: (instance: string, world: string) => `${instance} - ${world}`,
   serverName: (instance: string, server: string) => `${instance} - ${server}`,
   created: (name: string) => `Desktop shortcut created for “${name}”`,
