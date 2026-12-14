@@ -35,7 +35,6 @@ describe("auditTextures", () => {
       <div data-sk-art="panorama"><div id="bg"></div></div>
       <div data-sk-art="cover"><div id="mask"></div></div>
       <div data-sk-art="skin"><svg><image id="svg" href="http://petalfall-tex.localhost/skin/0a1b.png"></image></svg></div>
-      <img id="modicon" src="http://petalfall-tex.localhost/modicon/My%20Pack/abc.png">
       <img id="thumb" src="http://petalfall-tex.localhost/thumb/def">
       <img id="remote" src="https://cdn.modrinth.com/data/x/icon.png">
       <div id="pseudo"></div>`;

@@ -9,6 +9,7 @@ import {
   getArtStatus,
   NO_ART,
   onArtInvalidated,
+  packIconUrl,
   panoramaUrl,
   setArtStatus,
   skinUrl,
@@ -219,7 +220,8 @@ describe("createThumbResolver", () => {
     const resolve = createThumbResolver(register);
     const inline = "data:image/png;base64,iVBORw0KGgo=";
     await expect(resolve(inline)).resolves.toBe(inline);
-    await expect(resolve(`${ORIGIN}/modicon/a/b.png`)).resolves.toBe(`${ORIGIN}/modicon/a/b.png`);
+    const packIcon = packIconUrl("a".repeat(40));
+    await expect(resolve(packIcon)).resolves.toBe(packIcon);
     expect(register).not.toHaveBeenCalled();
   });
 
