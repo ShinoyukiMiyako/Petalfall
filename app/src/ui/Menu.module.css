@@ -36,20 +36,29 @@
   color: var(--sk-text-2);
 }
 
-/* 裁切框取正文行高：沿用菜单项的单倍行高时，英文 g、p、y 的降部会被切掉 */
+/*
+ * 裁切框取正文行高：沿用菜单项的单倍行高时，英文 g、p、y 的降部会被切掉。
+ * 标签按内容宽排、不伸展，菜单到了宽度上限时先截右侧提示（如完整的服务器地址），标签自己放不下才截标签
+ */
 .label {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   line-height: var(--sk-lh-body);
   text-overflow: ellipsis;
 }
 
+/* 提示的基础宽度为 0、铺满标签之后的余量并靠右：余量不够时提示被截，标签不让出宽度 */
 .hint {
-  flex: none;
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
   color: var(--sk-text-2);
   font-size: var(--sk-fs-caption);
   font-variant-numeric: tabular-nums;
+  line-height: var(--sk-lh-caption);
+  text-align: right;
+  text-overflow: ellipsis;
 }
 
 /*
@@ -61,8 +70,10 @@
   color: var(--sk-text);
 }
 
+/* 标签不再伸展，没有提示的选中项靠这里把勾推到最右 */
 .check {
   flex: none;
+  margin-left: auto;
   color: var(--sk-accent-strong);
 }
 
