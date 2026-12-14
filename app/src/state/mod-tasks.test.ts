@@ -4,7 +4,7 @@ import { IpcError } from "../ipc/errors";
 import type { InstallPlan, ModUpdateOutcomeDto, ModVersionInfo, SkipNoteDto, UpdateCandidate } from "../ipc/mods";
 import { CORE_EVENT } from "../ipc/tasks";
 import type { IpcRecorder } from "../test/fake-bridge";
-import { bootOverrides, callsOf, deferred, emit, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
+import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
 import { resources } from "./resource";
 import type { LauncherStore } from "./store";
 
@@ -82,7 +82,10 @@ afterEach(() => {
 });
 
 describe("Mod 集合变化后发现页的落位矩阵失效", () => {
-  it("装好 Mod 后，这个工程与它前置的矩阵、目标实例的安装计划都要重取；别的实例的计划不受影响", async () => {
+  it("装好 Mod 后，这个工程与它前置的矩阵、目标实例的安装计划都要重取；隔离的实例的计划不受影响", async () => {
+    store.stop();
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造", { isolated: true })] });
+    store = await startedStore();
     ipc.overrides.set("plan_install", () => plan({ projectId: "sodium", versionId: "v2" }, { projectId: "fabric-api", versionId: "f1" }));
     const sodium = await cached("match:modrinth:sodium:mod:auto");
     const api = await cached("match:modrinth:fabric-api:mod:auto");
@@ -111,6 +114,22 @@ describe("Mod 集合变化后发现页的落位矩阵失效", () => {
     const sodium = await cached("match:modrinth:sodium:mod:auto");
     await store.actions.removeMod("生存", "sodium-v2.jar", "Sodium");
     expect(await readAgain("match:modrinth:sodium:mod:auto", sodium)).toBe(2);
+  });
+
+  it("改了不隔离实例的 Mod：共用 mods 目录的不隔离实例的列表、可更新项、安装计划与内存建议一并重取，隔离的实例不受影响", async () => {
+    store.stop();
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造", { isolated: true }), instanceDto("空岛")] });
+    store = await startedStore();
+    ipc.overrides.set("remove_mod", () => null);
+    const shared = ["mods:空岛", "mod-updates:空岛", "plan:空岛:modrinth:lithium:l2", "memory-advice:空岛"];
+    const sharedFetchers = await Promise.all(shared.map(cached));
+    const isolated = ["mods:创造", "mod-updates:创造", "memory-advice:创造"];
+    const isolatedFetchers = await Promise.all(isolated.map(cached));
+
+    await store.actions.removeMod("生存", "lithium-l1.jar", "Lithium");
+
+    for (const [i, key] of shared.entries()) expect(await readAgain(key, sharedFetchers[i]), key).toBe(2);
+    for (const [i, key] of isolated.entries()) expect(await readAgain(key, isolatedFetchers[i]), key).toBe(1);
   });
 
   it("装好资源包后矩阵失效", async () => {
@@ -819,7 +838,10 @@ describe("添加本地 Mod", () => {
   const ok = (source: string, fileName: string) => ({ status: "ok", source, file_name: fileName });
   const refused = (source: string, message: string) => ({ status: "error", source, error: { code: "local_mod_refused", message } });
 
-  it("一个加成：success 通知写落盘的文件名，Mod 列表、历史、可更新项与落位矩阵失效，实例摘要重取", async () => {
+  it("一个加成：success 通知写落盘的文件名，Mod 列表、历史、可更新项与落位矩阵失效，实例摘要重取；隔离的实例的列表不受影响", async () => {
+    store.stop();
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造", { isolated: true })] });
+    store = await startedStore();
     ipc.overrides.set("add_local_mods", () => [ok("D:\\dl\\Sodium.JAR", "Sodium.jar")]);
     const mods = await cached("mods:生存");
     const history = await cached("history:生存");
