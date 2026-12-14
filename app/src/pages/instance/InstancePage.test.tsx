@@ -1083,7 +1083,7 @@ describe("实例详情：新建与导入还没装好", () => {
       mod_count: null,
       world_count: null,
       activity: "installing",
-      incomplete: { kind: "install", outcome: "pending", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: null },
+      incomplete: { kind: "install", outcome: "pending", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null }, error: null },
     });
   let install: Deferred<InstallResultDto>;
 
@@ -1272,7 +1272,7 @@ describe("实例详情：新建与导入还没装好", () => {
             status: "broken",
             mc_version: null,
             java_major: null,
-            incomplete: { kind: "install", outcome: "failed", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: { code: "network_failed", message: "连接超时" } },
+            incomplete: { kind: "install", outcome: "failed", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null }, error: { code: "network_failed", message: "连接超时" } },
           })
         : i,
     );
@@ -1385,7 +1385,7 @@ describe("实例详情：新建与导入还没装好", () => {
         status: "broken",
         mc_version: null,
         java_major: null,
-        incomplete: { kind: "install", outcome: "failed", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: { code: "network_failed", message: "连接超时" } },
+        incomplete: { kind: "install", outcome: "failed", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null }, error: { code: "network_failed", message: "连接超时" } },
       }),
     ];
     await act(async () => {
@@ -1872,7 +1872,7 @@ describe("实例详情：新建与导入还没装好", () => {
           status: "broken",
           mc_version: null,
           java_major: null,
-          incomplete: { kind: "install", outcome: "failed", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: { code: "network_failed", message: "连接超时" } },
+          incomplete: { kind: "install", outcome: "failed", started_at: NOW, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null }, error: { code: "network_failed", message: "连接超时" } },
         }),
       ];
       await act(async () => {
@@ -2457,7 +2457,7 @@ describe("实例详情：补全修不好的损坏实例", () => {
       kind: "install",
       outcome: "pending",
       started_at: NOW - DAY,
-      spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" },
+      spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
       error: null,
     };
     const unreadable = (over: Partial<InstanceDto> = {}) =>

@@ -141,7 +141,7 @@ export interface InstanceIncomplete {
   kind: IncompleteDto["kind"];
   outcome: IncompleteDto["outcome"];
   startedAt: number | null;
-  spec: { mcVersion: string; loader: LoaderChoice | null; loaderVersion: string | null } | null;
+  spec: { mcVersion: string; loader: LoaderChoice | null; loaderVersion: string | null; optifine: string | null } | null;
   error: IncompleteDto["error"];
 }
 
@@ -257,7 +257,7 @@ export function incompleteFromDto(dto: IncompleteDto): InstanceIncomplete {
     kind: oneOf(dto.kind, ["install", "repair", "modpack", "unknown"] as const, "未完成标记类型"),
     outcome: oneOf(dto.outcome, ["pending", "failed", "cancelled", "unknown"] as const, "未完成标记结局"),
     startedAt: dto.started_at,
-    spec: dto.spec === null ? null : { mcVersion: dto.spec.mc_version, loader: dto.spec.loader, loaderVersion: dto.spec.loader_version },
+    spec: dto.spec === null ? null : { mcVersion: dto.spec.mc_version, loader: dto.spec.loader, loaderVersion: dto.spec.loader_version, optifine: dto.spec.optifine },
     error: dto.error,
   };
 }

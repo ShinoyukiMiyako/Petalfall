@@ -361,7 +361,7 @@ function previewUpgrade(args: MockArgs): UpgradePreviewWire {
   return {
     id,
     current: judgement.current,
-    target: { mc_version: target.mc_version, loader: target.loader, loader_version: target.loader_version },
+    target: { mc_version: target.mc_version, loader: target.loader, loader_version: target.loader_version, optifine: null },
     isolated: judgement.isolated,
     worlds: worlds === null ? [] : worlds,
     saves_bytes: savesBytes,
@@ -424,7 +424,7 @@ async function installTarget(taskId: string, plan: readonly InstallPhase[], targ
   phase(taskId, plan, "libraries");
   await fakeDownload(taskId, 40, 512 * 1024);
   for (const key of steps.slice(steps.indexOf("libraries") + 1)) phase(taskId, plan, key);
-  return { mc_version: target.mc_version, loader: target.loader, loader_version: loaderVersion };
+  return { mc_version: target.mc_version, loader: target.loader, loader_version: loaderVersion, optifine: null };
 }
 
 function revertedIds(history: readonly HistoryEvent[]): Set<string> {
@@ -574,7 +574,7 @@ async function upgradeIn(taskId: string, gameDir: string, id: string, hold: Mock
   const record: MockUpgradeRecord = {
     startedAt: Date.now(),
     from,
-    to: { mc_version: target.mc_version, loader: target.loader, loader_version: target.loader_version },
+    to: { mc_version: target.mc_version, loader: target.loader, loader_version: target.loader_version, optifine: null },
     stage: "installing",
     historyMark: mods.history.length,
     events: [],

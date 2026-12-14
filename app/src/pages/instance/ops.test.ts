@@ -14,7 +14,7 @@ const INSTALL_PENDING: InstanceDto["incomplete"] = {
   kind: "install",
   outcome: "pending",
   started_at: 1_700_000_000_000,
-  spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" },
+  spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
   error: null,
 };
 const UNREADABLE = "无法读取版本 JSON：文件 IO 失败: D:\\Games\\.minecraft\\versions\\生存\\生存.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)";

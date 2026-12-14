@@ -28,8 +28,8 @@ let closes: number;
 function record(over: Partial<UpgradeRecordDto> = {}): UpgradeRecordDto {
   return {
     started_at: NOW - 60_000,
-    from: { mc_version: "1.20.1", loader: "fabric", loader_version: "0.15.11" },
-    to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" },
+    from: { mc_version: "1.20.1", loader: "fabric", loader_version: "0.15.11", optifine: null },
+    to: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null },
     stage: "done",
     migrated: 3,
     disabled: 2,
@@ -153,8 +153,8 @@ describe("回滚升级的确认框：正文", () => {
     await open(
       record({
         stage: "installing",
-        from: { mc_version: "1.20.1", loader: null, loader_version: null },
-        to: { mc_version: "1.21.1", loader: "quilt", loader_version: null },
+        from: { mc_version: "1.20.1", loader: null, loader_version: null, optifine: null },
+        to: { mc_version: "1.21.1", loader: "quilt", loader_version: null, optifine: null },
         migrated: 0,
         disabled: 0,
       }),

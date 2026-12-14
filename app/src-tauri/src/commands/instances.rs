@@ -812,6 +812,8 @@ pub struct InstallSpecDto {
     pub mc_version: String,
     pub loader: Option<String>,
     pub loader_version: Option<String>,
+    /// 一起安装的 OptiFine 版本号（如 `HD_U_I6`），没装时为 null；补全照标记重装时界面拿它写任务详情。
+    pub optifine: Option<String>,
 }
 
 /// 安装内容转给前端的形状；`use_template` 只在后端重装时用，不给前端。
@@ -820,6 +822,7 @@ pub(crate) fn install_spec_dto(spec: &InstallSpec) -> InstallSpecDto {
         mc_version: spec.mc_version.clone(),
         loader: spec.loader.clone(),
         loader_version: spec.loader_version.clone(),
+        optifine: spec.optifine.clone(),
     }
 }
 
@@ -5208,6 +5211,7 @@ pub(crate) mod tests {
                 mc_version: "1.21.1".into(),
                 loader: Some("fabric".into()),
                 loader_version: Some("0.16.10".into()),
+                optifine: None,
             })
         );
         assert_eq!(incomplete.error.as_ref().unwrap().code, err.code);
@@ -5225,6 +5229,27 @@ pub(crate) mod tests {
         .await
         .unwrap_err();
         assert_eq!(stage_messages(&mut rx), vec!["查找原版 1.21.1".to_owned()]);
+    }
+
+    /// 安装内容里的 OptiFine 原样交给前端（补全照标记重装时界面拿它写任务详情），`use_template` 不给前端。
+    #[test]
+    fn install_spec_reaches_the_frontend_with_its_optifine() {
+        let spec = InstallSpec {
+            mc_version: "1.20.1".into(),
+            loader: None,
+            loader_version: None,
+            use_template: true,
+            optifine: Some("HD_U_I6".into()),
+        };
+        assert_eq!(
+            serde_json::to_value(install_spec_dto(&spec)).unwrap(),
+            json!({
+                "mc_version": "1.20.1",
+                "loader": null,
+                "loader_version": null,
+                "optifine": "HD_U_I6",
+            })
+        );
     }
 
     /// 普通补全查出加载器自带的库缺失后，再点一次补全不能原样失败：同一个命令这回走重装。

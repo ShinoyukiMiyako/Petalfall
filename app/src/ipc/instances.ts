@@ -39,6 +39,8 @@ export interface InstallSpecDto {
   mc_version: string;
   loader: LoaderChoice | null;
   loader_version: string | null;
+  /** 一起安装的 OptiFine 版本号（如 HD_U_I6），没装时为 null。 */
+  optifine: string | null;
 }
 
 /** 实例的未完成状态：新建或补全中断、失败、被取消。 */

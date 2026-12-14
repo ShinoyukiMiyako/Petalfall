@@ -76,7 +76,7 @@ const unreadable = (id: string, overrides: Partial<InstanceDto> = {}) =>
     status: "broken",
     broken_reason: unreadableJson(`D:\\Games\\Launcher\\.minecraft\\versions\\${id}\\${id}.json`, "另一个程序正在使用此文件，进程无法访问。 (os error 32)"),
     unrepairable: { kind: "unreadable" },
-    incomplete: { kind: "install", outcome: "pending", started_at: null, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10" }, error: null },
+    incomplete: { kind: "install", outcome: "pending", started_at: null, spec: { mc_version: "1.21.1", loader: "fabric", loader_version: "0.16.10", optifine: null }, error: null },
     mc_version: null,
     ...overrides,
   });
