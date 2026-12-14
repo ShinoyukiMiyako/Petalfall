@@ -1057,6 +1057,38 @@ describe("资源详情：安装面板", () => {
     expect(list().closest("[inert]")).toBeNull();
     expect([...list().querySelectorAll('[role="option"]:not([inert])')].map((o) => o.getAttribute("data-value"))).toEqual(["curseforge-v1"]);
   });
+
+  it("CurseForge 的整份列表被截断时按各实例的游戏版本补拉：较早游戏版本的实例能用的版本出现在「只看可安装」的列表里", async () => {
+    const fabric = { loaders: [{ kind: "fabric" as const, version: "0.16.5" }] };
+    bootOverrides(ipc, { instances: [instanceDto("生存", fabric), instanceDto("旧档", { ...fabric, mc_version: "1.20.1" })], config: configDto({ selected_version: "生存" }) });
+    const cf = (id: string, game: string, date: string) => modVersion(id, { platform: "curseforge", project_id: CF_ID, game_versions: [game], date_published: date });
+    const NEW = cf("cf-new", "1.21.1", "2026-10-01T00:00:00Z");
+    const MID = cf("cf-mid", "1.21.1", "2025-06-01T00:00:00Z");
+    const OLD = cf("cf-old", "1.20.1", "2024-01-01T00:00:00Z");
+    ipc.overrides.set("project_detail", () => detail("curseforge", CF_ID, "Sodium"));
+    // 整份只翻到较新的文件；按游戏版本问时平台给得出页外的那些
+    const byGame: Record<string, ModVersionList> = { "1.21.1": { versions: [NEW, MID], truncated: false }, "1.20.1": { versions: [OLD], truncated: false } };
+    ipc.overrides.set("list_mod_versions", (args: IpcArgs) => {
+      const games = args.gameVersions as string[];
+      if (games.length === 0) return { versions: [NEW], truncated: true };
+      const found = byGame[games[0]];
+      if (found === undefined) throw new Error(`没有准备 ${games[0]} 的版本列表`);
+      return found;
+    });
+    ipc.overrides.set("match_instances", () => [match("生存", { best_version: NEW }), match("旧档", { best_version: OLD })]);
+    await mount({ platform: "curseforge", projectId: CF_ID, sources: [], listedType: "mod" });
+    const versionsTab = [...dialog().querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "版本");
+    if (versionsTab === undefined) throw new Error("没有版本标签");
+    act(() => versionsTab.click());
+    await flush();
+
+    expect(callsOf(ipc, "list_mod_versions").map((a) => a.gameVersions)).toEqual([[], ["1.20.1"], ["1.21.1"]]);
+    const list = dialog().querySelector<HTMLElement>('[role="listbox"][aria-label="全部版本"]');
+    if (list === null) throw new Error("版本标签里没有列表");
+    expect([...list.querySelectorAll('[role="option"]:not([inert])')].map((o) => o.getAttribute("data-value"))).toEqual(["cf-new", "cf-mid", "cf-old"]);
+    // 补过仍不全：别的游戏版本的老文件还在页外，截断说明照旧
+    expect(liveText()).toContain(DETAIL_COPY.versionsTruncated);
+  });
 });
 
 describe("资源详情：数据包目标的顺序", () => {

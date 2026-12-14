@@ -421,6 +421,11 @@ export function parsePlatformTime(value: string | null): number | null {
   return ts;
 }
 
+/** 各实例用到的游戏版本，去重后排好：版本列表被截断时按它们补拉，实例的先后变了仍是同一组。认不出游戏版本的实例不算。 */
+export function instanceGameVersions(instances: readonly InstanceSummary[]): string[] {
+  return [...new Set(instances.flatMap((i) => (i.mcVersion === null ? [] : [i.mcVersion])))].sort();
+}
+
 /** 能当「适配实例」的实例：就绪、认得出游戏版本、不是还没扫到目录的占位项。 */
 export function fitCandidates(instances: readonly InstanceSummary[]): InstanceSummary[] {
   return instances.filter((i) => i.status === "ready" && i.mcVersion !== null && !i.placeholder);

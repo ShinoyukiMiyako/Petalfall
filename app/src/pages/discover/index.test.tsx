@@ -1392,8 +1392,11 @@ describe("发现页：资源详情与安装", () => {
     await mount();
     act(() => card("柔光材质").click());
     await flush();
-    // 只请求一份不过滤的列表，截断标记随它一起来
-    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "R1", gameVersions: [], loaders: [] }]);
+    // 不过滤的列表带回截断标记，再按实例用到的游戏版本补拉一份；补过仍不全，照样说明
+    expect(callsOf(ipc, "list_mod_versions")).toEqual([
+      { platform: "modrinth", projectId: "R1", gameVersions: [], loaders: [] },
+      { platform: "modrinth", projectId: "R1", gameVersions: ["1.21.1"], loaders: [] },
+    ]);
     expect(notes()).toBe(1);
     const versionsTab = [...dialog().querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "版本");
     if (versionsTab === undefined) throw new Error("没有版本标签");
