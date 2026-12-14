@@ -79,7 +79,7 @@ import { Thumb } from "../../ui/Thumb";
 import { Tooltip } from "../../ui/Tooltip";
 import { AddLoaderModal, addLoaderReason } from "./AddLoaderModal";
 import { ADD_LOADER_COPY } from "./add-loader-copy";
-import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_OPS_COPY } from "./copy";
+import { HERO_COPY, OVERVIEW_COPY, WORLD_BACKUP_COPY, WORLD_BLOCKER_LABEL, WORLD_OPS_COPY } from "./copy";
 import { DataPacksModal } from "./DataPacksModal";
 import { useJavaInfo, useMemoryInfo } from "./hooks";
 import styles from "./instance.module.css";
@@ -635,6 +635,9 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
   const [backupsOf, setBackupsOf] = useState<WorldRef | null>(null);
   const [backupsOpen, setBackupsOpen] = useState(false);
   const [recovering, setRecovering] = useState(false);
+  // 列出能找回的存档要先按实例此刻的隔离解析工作目录，安装、改名、删除、移动、复制进行中解析不出来，打开只会看到读取失败：
+  // 与打开存档文件夹同一把锁，说法与存档行的备份、恢复相同
+  const recoverReason = ops.work === null ? undefined : WORLD_BACKUP_COPY.blocked(inst.name, WORLD_BLOCKER_LABEL[ops.work]);
   // 导入、复制、重命名的弹窗只在打开时挂载，同时只开一个
   const [dialog, setDialog] = useState<{ kind: "import"; source: string } | { kind: "copy"; world: string } | { kind: "rename"; world: WorldRef } | null>(null);
   const [packsOf, setPacksOf] = useState<WorldRef | null>(null);
@@ -676,7 +679,7 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
         actions={
           <>
             <MenuButton items={importItems} placement="bottom-end" trigger={(props) => <IconButton {...props} icon="upload" size="sm" label={WORLD_OPS_COPY.importMenu} />} />
-            <IconButton icon="history" label={RECOVER_WORLD_COPY.open} size="sm" onClick={() => setRecovering(true)} />
+            <IconButton icon="history" label={RECOVER_WORLD_COPY.open} size="sm" disabledReason={recoverReason} onClick={() => setRecovering(true)} />
             <FolderButton ops={ops} target="saves" label={OVERVIEW_COPY.openSaves} size="sm" />
           </>
         }
@@ -985,7 +988,7 @@ function ModsPeekCard({
   // 「全部更新」先打开更新预览，与 Mod 标签同一个弹窗；key 每次打开递增，勾选从默认全选重新开始
   const [preview, setPreview] = useState<{ key: number; open: boolean } | null>(null);
   const [addingLoader, setAddingLoader] = useState(false);
-  const addLoaderLock = addLoaderReason(inst, ops.upgradeReason);
+  const addLoaderLock = addLoaderReason(inst, ops.addLoaderLockReason);
 
   const loading = load.view === "pending" || load.view === "skeleton";
   // 读到之前先占住副标题那一行（null），卡头不因数量晚到变高；实例列表已说没有 Mod 时读到后也没有这一行，不占
@@ -1016,14 +1019,14 @@ function ModsPeekCard({
         <Callout
           tone="info"
           action={
-            <div className={styles.vanillaActions}>
+            <>
               <Button size="sm" icon="layers" disabledReason={addLoaderLock} onClick={() => setAddingLoader(true)}>
                 {ADD_LOADER_COPY.action}
               </Button>
               <Button variant="ghost" size="sm" icon="plus" onClick={() => openCreateInstance({ mcVersion: inst.mcVersion ?? undefined, loaders: "any" })}>
                 {OVERVIEW_COPY.newInstance}
               </Button>
-            </div>
+            </>
           }
         >
           {OVERVIEW_COPY.vanillaPeek}
@@ -1163,6 +1166,17 @@ function PeekTiles({ rows, total, onOpen }: { rows: readonly ModRow[]; total: nu
 
 // ---------------------------------------------------------------- 资源包与光影
 
+type ContentPack = InstanceContentDto["resource_packs"][number];
+
+/**
+ * 与「资源」标签同一个次序：启用的在前，越靠上越优先，即加载顺序大的（后加载、优先生效）在前，与游戏的资源包界面一致；
+ * 未启用的在后，照列表原序。
+ */
+function packsByPriority(packs: readonly ContentPack[]): ContentPack[] {
+  const enabled = packs.filter((p): p is ContentPack & { load_order: number } => p.load_order !== null).sort((a, b) => b.load_order - a.load_order);
+  return [...enabled, ...packs.filter((p) => p.load_order === null)];
+}
+
 function PacksCard({ inst, content, onTab }: { inst: InstanceSummary; content: ResourceResult<InstanceContentDto>; onTab(tab: InstanceTab): void }) {
   const { go } = useNav();
   const vanilla = inst.loader === "vanilla";
@@ -1227,19 +1241,17 @@ function PacksCard({ inst, content, onTab }: { inst: InstanceSummary; content: R
                     </div>
                   </li>
                 ) : (
-                  [...content.data.resource_packs]
-                    .sort((a, b) => (a.load_order === null ? Infinity : a.load_order) - (b.load_order === null ? Infinity : b.load_order))
-                    .map((p) => (
-                      <li key={p.file_name} className={styles.row}>
-                        <KindTile kind="resource-pack" />
-                        <div className={styles.rowMain}>
-                          <span className={styles.rowTitle}>
-                            <span className={styles.ellipsis}>{p.file_name}</span>
-                          </span>
-                          <span className={styles.rowSub}>{p.load_order === null ? OVERVIEW_COPY.packInactive : OVERVIEW_COPY.packOrder(p.load_order)}</span>
-                        </div>
-                      </li>
-                    ))
+                  packsByPriority(content.data.resource_packs).map((p) => (
+                    <li key={p.file_name} className={styles.row}>
+                      <KindTile kind="resource-pack" />
+                      <div className={styles.rowMain}>
+                        <span className={styles.rowTitle}>
+                          <span className={styles.ellipsis}>{p.file_name}</span>
+                        </span>
+                        <span className={styles.rowSub}>{p.load_order === null ? OVERVIEW_COPY.packInactive : OVERVIEW_COPY.packEnabled}</span>
+                      </div>
+                    </li>
+                  ))
                 )}
               </ul>
             );

@@ -1,5 +1,6 @@
 // 存档导入、复制与重命名弹窗里的判断：版本提醒、重名提示、存档名校验。只看传入的数据，不碰状态与界面。
 
+import type { InstanceSummary } from "../../domain/adapt";
 import type { GameVersion } from "../../domain/game-versions";
 import { WORLD_OPS_COPY } from "./copy";
 import { isDowngrade } from "./upgrade-model";
@@ -36,8 +37,21 @@ export function newerWorldsWarning(versions: readonly GameVersion[], worlds: rea
   return WORLD_OPS_COPY.newerSome(newer.length, target);
 }
 
-/** 勾选的文件夹名里有与已有存档同名的（不分大小写，与 Windows 一致）：后端会给它加序号，界面提一句。 */
-export function collidesWithExisting(folders: readonly string[], existing: readonly string[]): boolean {
+/**
+ * 勾选的文件夹名里有与已有存档同名的，或者勾选的几个彼此同名（不分大小写，与 Windows 一致）：后端会给后到的加序号，
+ * 界面提一句。从压缩包或文件夹导入时，不同子目录下的存档文件夹可以同名。
+ */
+export function foldersCollide(folders: readonly string[], existing: readonly string[]): boolean {
   const taken = new Set(existing.map((name) => name.toLowerCase()));
-  return folders.some((folder) => taken.has(folder.toLowerCase()));
+  return folders.some((folder) => {
+    const key = folder.toLowerCase();
+    if (taken.has(key)) return true;
+    taken.add(key);
+    return false;
+  });
+}
+
+/** 两个实例都不隔离时存档都在游戏目录根下的同一个 saves，复制过去就是复制到本实例。隔离结果读不出的不算。 */
+export function sharesSaves(a: Pick<InstanceSummary, "isolated">, b: Pick<InstanceSummary, "isolated">): boolean {
+  return a.isolated === false && b.isolated === false;
 }

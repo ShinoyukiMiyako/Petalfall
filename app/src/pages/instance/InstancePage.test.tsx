@@ -808,17 +808,18 @@ describe("实例详情：后端正在改动实例", () => {
     expect(byRole("switch", "停用 Sodium").getAttribute("aria-disabled")).toBeNull();
   });
 
-  it("头图状态标签：后端在备份或恢复存档时写「正在备份存档」，改动 Mod 时不写", async () => {
+  it("头图状态标签：后端占着存档时（备份、恢复，也可能是导入、复制存档或切换隔离）写「正在处理存档」，改动 Mod 时不写", async () => {
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "modifying" } : i));
     await open("overview");
     const hero = () => document.querySelector("section");
-    expect(hero()?.textContent).not.toContain("正在备份存档");
+    expect(hero()?.textContent).not.toContain("正在处理存档");
     instances = instances.map((i) => (i.id === ID ? { ...i, activity: "backing_up" } : i));
     await act(async () => {
       await launcher.actions.refreshInstances();
     });
     await flush();
-    expect(hero()?.textContent).toContain("正在备份存档");
+    expect(hero()?.textContent).toContain("正在处理存档…");
+    expect(hero()?.textContent).not.toContain("正在备份存档");
   });
 
   it("后端在备份或恢复存档（含游戏退出后的自动备份）：重命名、删除带备份的原因禁用，Mod 开关照常可用", async () => {
@@ -2806,7 +2807,15 @@ describe("实例详情：概览", () => {
     expect(text()).not.toContain("世界 ·");
   });
 
-  it("存档按最近游玩排序，极限模式标红；资源包与光影按加载顺序列出", async () => {
+  it("存档按最近游玩排序，极限模式标红；资源包与「资源」标签同序，启用的越优先越靠上，未启用的在后", async () => {
+    ipc.overrides.set("list_instance_content", () => ({
+      ...contentDto(),
+      resource_packs: [
+        { file_name: "Faithful.zip", is_dir: false, size_bytes: 10, modified_at: null, load_order: 1 },
+        { file_name: "Old.zip", is_dir: false, size_bytes: 10, modified_at: null, load_order: null },
+        { file_name: "Fresh.zip", is_dir: false, size_bytes: 10, modified_at: null, load_order: 2 },
+      ],
+    }));
     await open("overview");
     const rows = [...document.querySelectorAll("li")].map(textOf);
     const worldRows = rows.filter((r) => r.includes("世界"));
@@ -2816,7 +2825,7 @@ describe("实例详情：概览", () => {
     expect(worldRows[1]).toContain("创造 · 10 天前");
     expect(text()).toContain("2 个存档 · 3.0 MB");
     expect(text()).toContain("Complementary.zip");
-    expect(text()).toContain("资源包 · 加载顺序 1");
+    expect(rows.filter((r) => r.includes("资源包 · "))).toEqual(["Fresh.zip资源包 · 已启用", "Faithful.zip资源包 · 已启用", "Old.zip资源包 · 未启用"]);
   });
 
   it("补全连跑两批下载：安装横幅的进度条第二批从当批进度重新走，不停在上一批的满格", async () => {
@@ -5255,6 +5264,10 @@ describe("实例详情：存档备份", () => {
     if (other === undefined) throw new Error("目标下拉里没有「创造」");
     click(other);
     await flush();
+    // 两个实例都不隔离：复制进的是同一个存档文件夹，按复制到本实例说重名，另说两者共用存档
+    expect(dlg.textContent).toContain("「创造」与此实例均未开启版本隔离，共用同一个存档文件夹。复制的存档将同时出现在两个实例中。");
+    expect(dlg.textContent).toContain("复制的存档将在名称后加序号，不覆盖原存档。");
+    expect(dlg.textContent).not.toContain("目标实例中已有同名的存档文件夹");
     click(button("复制", dlg));
     await flush();
     expect(callsOf(ipc, "copy_worlds")).toEqual([{ gameDir: "D:/Games/.minecraft", id: ID, worlds: ["w2"], target: "创造", taskId: `${launcher.state.tasks[0].id}#1` }]);

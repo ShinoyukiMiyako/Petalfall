@@ -36,8 +36,11 @@ export const HERO_COPY = {
   updating: (pct: string) => `更新中 ${pct}`,
   rollingBack: (pct: string) => `回滚中 ${pct}`,
   installingQueued: "等待安装",
-  /** 后端报告实例在备份、恢复或导出存档（游戏退出后的自动备份也算）。 */
-  backingUp: "正在备份存档…",
+  /**
+   * 后端报告实例的存档正被占着：备份、恢复、导出（游戏退出后的自动备份也算），以及导入、复制存档与切换隔离时带走存档。
+   * 前端分不清是哪一种，所以不说具体动作。
+   */
+  backingUp: "正在处理存档…",
   /** 实例正在移到别的游戏目录，排着的移动任务也算。 */
   moving: "正在移动到其他游戏目录…",
   /** 实例正在被复制，排着的复制任务也算。 */
@@ -121,6 +124,11 @@ export const LOCK_REASON = {
   upgrade: {
     placeholder: "新建的实例尚未安装完成，完成后才能升级",
     broken: "实例文件不完整，修复后才能升级",
+  },
+  /** 为原版实例安装加载器：底下是升级任务，同样两种，说的是安装加载器。 */
+  addLoader: {
+    placeholder: "新建的实例尚未安装完成，完成后才能安装加载器",
+    broken: "实例文件不完整，修复后才能安装加载器",
   },
   /**
    * 后端说补全修不好的损坏实例：导出、移动与进入存档的 broken 那句都承诺修复后就能做，对它兑现不了，改为写明后端给的原因。
@@ -357,7 +365,8 @@ export const OVERVIEW_COPY = {
   shaderActive: "已启用",
   noResourcePack: "未添加资源包",
   vanillaTextures: "使用原版材质",
-  packOrder: (order: number) => `资源包 · 加载顺序 ${order}`,
+  /** 启用的资源包按优先级从上往下排，与「资源」标签一致，不另写序号。 */
+  packEnabled: "资源包 · 已启用",
   packInactive: "资源包 · 未启用",
   packsFoot: (loader: LoaderKind, mc: string) => `${LOADER_NAME[loader]} ${mc} 的资源可在发现页按版本筛选。`,
   packsError: "无法读取资源包与光影",
@@ -446,7 +455,7 @@ export const WORLD_OPS_COPY = {
   /** 来源里只有一个存档时不列勾选表，写一句要导入的是哪个。 */
   importOne: (name: string, size: string) => `将导入存档「${name}」（${size}）。`,
   importConfirm: "导入",
-  /** 后端就位时给重名的文件夹加序号；只在勾选的真与已有存档重名时提一句。 */
+  /** 后端就位时给重名的文件夹加序号；只在勾选的真与已有存档重名、或勾选的几个彼此同名时提一句。 */
   numberedOnCollision: "已有同名的存档文件夹，导入的存档将在名称后加序号，不覆盖已有存档。",
   copyNumberedOnCollision: "目标实例中已有同名的存档文件夹，复制的存档将在名称后加序号，不覆盖已有存档。",
   nonePicked: "请至少勾选一个存档",
@@ -461,6 +470,10 @@ export const WORLD_OPS_COPY = {
   /** 目标下拉里的本实例。 */
   thisInstance: (instance: string) => `${instance}（此实例）`,
   copyConfirm: "复制",
+  /** 复制进同一个存档文件夹（本实例，或与本实例共用存档的实例）：勾选的存档本身就在目标里，一定重名。 */
+  copySameSavesNumbered: "复制的存档将在名称后加序号，不覆盖原存档。",
+  /** 目标与本实例都不隔离：复制进的就是同一个存档文件夹。 */
+  sharedSaves: (target: string) => `「${target}」与此实例均未开启版本隔离，共用同一个存档文件夹。复制的存档将同时出现在两个实例中。`,
 
   /** 存档由比目标实例更新的游戏版本保存过：只有一个时点名，几个时写个数。 */
   newerOne: (world: string, saved: string, version: string) => `「${world}」由 ${saved} 保存，目标实例为 ${version}。在较旧的版本中打开可能损坏存档。`,

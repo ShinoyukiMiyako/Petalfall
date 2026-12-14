@@ -36,7 +36,7 @@ export const HERO_COPY = {
   updating: (pct) => `更新中 ${pct}`,
   rollingBack: (pct) => `回復中 ${pct}`,
   installingQueued: "等待安裝",
-  backingUp: "正在備份存檔…",
+  backingUp: "正在處理存檔…",
   moving: "正在移動到其他遊戲目錄…",
   cloning: "正在複製…",
   upgrading: (pct) => `升級中 ${pct}`,
@@ -109,6 +109,10 @@ export const LOCK_REASON = {
   upgrade: {
     placeholder: "新建立的實例尚未安裝完成，完成後才能升級",
     broken: "實例檔案不完整，修復後才能升級",
+  },
+  addLoader: {
+    placeholder: "新建立的實例尚未安裝完成，完成後才能安裝載入器",
+    broken: "實例檔案不完整，修復後才能安裝載入器",
   },
   unrepairable: (reason) => `實例檔案不完整，無法透過補齊檔案修復：${reason}`,
 } satisfies Copy<typeof zh.LOCK_REASON>;
@@ -324,7 +328,7 @@ export const OVERVIEW_COPY = {
   shaderActive: "已啟用",
   noResourcePack: "未新增資源包",
   vanillaTextures: "使用原版材質",
-  packOrder: (order) => `資源包 · 載入順序 ${order}`,
+  packEnabled: "資源包 · 已啟用",
   packInactive: "資源包 · 未啟用",
   packsFoot: (loader: LoaderKind, mc) => `${LOADER_NAME[loader]} ${mc} 的資源可在探索頁依版本篩選。`,
   packsError: "無法讀取資源包與光影",
@@ -412,6 +416,8 @@ export const WORLD_OPS_COPY = {
   copyTarget: "複製到",
   thisInstance: (instance) => `${instance}（此實例）`,
   copyConfirm: "複製",
+  copySameSavesNumbered: "複製的存檔將在名稱後加上序號，不會覆蓋原存檔。",
+  sharedSaves: (target) => `「${target}」與此實例均未開啟版本隔離，共用同一個存檔資料夾。複製的存檔將同時出現在兩個實例中。`,
 
   newerOne: (world, saved, version) => `「${world}」由 ${saved} 儲存，目標實例為 ${version}。在較舊的版本中開啟可能損毀存檔。`,
   newerSome: (count, version) => `勾選的存檔中有 ${count} 個由比 ${version} 更新的版本儲存。在較舊的版本中開啟可能損毀存檔。`,

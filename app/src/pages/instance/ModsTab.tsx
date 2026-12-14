@@ -151,15 +151,15 @@ function useHeld(active: boolean, holdMs: number): boolean {
 
 export function ModsTab({ inst, queryId, ops, updates }: ModsTabProps) {
   useJarDrop(inst, ops.modsReason);
-  if (inst.loader === "vanilla") return <VanillaMods inst={inst} upgradeReason={ops.upgradeReason} />;
+  if (inst.loader === "vanilla") return <VanillaMods inst={inst} lockReason={ops.addLoaderLockReason} />;
   return <ModdedMods inst={inst} queryId={queryId} ops={ops} updates={updates} />;
 }
 
 /** 原版实例：先给它装上加载器（装好后这一页就换成 Mod 列表），或者另建一个带加载器的实例。 */
-function VanillaMods({ inst, upgradeReason }: { inst: InstanceSummary; upgradeReason: string | undefined }) {
+function VanillaMods({ inst, lockReason }: { inst: InstanceSummary; lockReason: string | undefined }) {
   const { openCreateInstance } = useShell();
   const [adding, setAdding] = useState(false);
-  const reason = addLoaderReason(inst, upgradeReason);
+  const reason = addLoaderReason(inst, lockReason);
   return (
     <Card padding="lg">
       <EmptyState
@@ -168,14 +168,14 @@ function VanillaMods({ inst, upgradeReason }: { inst: InstanceSummary; upgradeRe
         title={MODS_COPY.vanillaTitle}
         body={MODS_COPY.vanillaBody(inst.name)}
         action={
-          <div className={styles.vanillaActions}>
+          <>
             <Button icon="layers" disabledReason={reason} onClick={() => setAdding(true)}>
               {ADD_LOADER_COPY.action}
             </Button>
             <Button variant="ghost" icon="plus" onClick={() => openCreateInstance({ mcVersion: inst.mcVersion ?? undefined, loaders: "any" })}>
               {MODS_COPY.vanillaAction}
             </Button>
-          </div>
+          </>
         }
       />
       <AnimatePresence>{adding && <AddLoaderModal key="add-loader" inst={inst} lockReason={reason} onClose={() => setAdding(false)} />}</AnimatePresence>

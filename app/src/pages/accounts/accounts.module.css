@@ -385,13 +385,6 @@
 
 /* ---------------------------------------------------------------- 空、错、加载 */
 
-.emptyActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sk-space-8);
-}
-
 .errorTitle {
   display: block;
   font-weight: var(--sk-w-title);

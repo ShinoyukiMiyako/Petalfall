@@ -43,7 +43,7 @@ export const HERO_COPY = {
   updating: (pct) => `Updating ${pct}`,
   rollingBack: (pct) => `Rolling back ${pct}`,
   installingQueued: "Waiting to install",
-  backingUp: "Backing up worlds…",
+  backingUp: "Processing worlds…",
   moving: "Moving to another game directory…",
   cloning: "Duplicating…",
   upgrading: (pct) => `Upgrading ${pct}`,
@@ -116,6 +116,10 @@ export const LOCK_REASON = {
   upgrade: {
     placeholder: "Can't upgrade until this new instance finishes installing",
     broken: "This instance has incomplete files. Repair it before upgrading",
+  },
+  addLoader: {
+    placeholder: "Can't install a loader until this new instance finishes installing",
+    broken: "This instance has incomplete files. Repair it before installing a loader",
   },
   unrepairable: (reason) => `This instance has incomplete files that can't be repaired by downloading: ${reason}`,
 } satisfies Copy<typeof zh.LOCK_REASON>;
@@ -340,7 +344,7 @@ export const OVERVIEW_COPY = {
   shaderActive: "Enabled",
   noResourcePack: "No resource packs added",
   vanillaTextures: "Using vanilla textures",
-  packOrder: (order) => `Resource pack · load order ${order}`,
+  packEnabled: "Resource pack · enabled",
   packInactive: "Resource pack · not enabled",
   packsFoot: (loader: LoaderKind, mc) => `Find packs for ${LOADER_NAME[loader]} ${mc} in Discover.`,
   packsError: "Couldn't read resource and shader packs",
@@ -428,6 +432,8 @@ export const WORLD_OPS_COPY = {
   copyTarget: "Copy to",
   thisInstance: (instance) => `${instance} (this instance)`,
   copyConfirm: "Copy",
+  copySameSavesNumbered: "A number will be added to the name of each copy, and the original worlds won't be overwritten.",
+  sharedSaves: (target) => `Version isolation is off for both “${target}” and this instance, so they share one saves folder. The copies will appear in both instances.`,
 
   newerOne: (world, saved, version) => `“${world}” was last saved in ${saved}, and the target instance uses ${version}. Opening it in an older version may damage the world.`,
   newerSome: (count, version) => `${count} of the selected worlds were last saved in a version newer than ${version}. Opening them in an older version may damage the worlds.`,
