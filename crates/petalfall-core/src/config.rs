@@ -1,7 +1,7 @@
 //! 全局配置（config.json）与下载源三档策略。
 //!
 //! 门面持有一份可读写的全局配置：下载源与版本列表源各自的三档策略（对应功能矩阵「文件下载源 /
-//! 版本列表源」两项独立三档设置）、下载并发、默认内存、版本隔离档位、微软 client_id、可选自定义
+//! 版本列表源」两项独立三档设置）、下载并发与限速、默认内存、版本隔离档位、微软 client_id、可选自定义
 //! 游戏/缓存目录，以及启动后窗口行为、默认 Java、主页固定的服务器、并存的游戏目录、首次启动
 //! 是否完成、启动器更新的检查偏好、更新通道与各通道见过的版本、界面语言、前端首帧占位用的界面形状缓存，以及用户确认过的使用须知。
 //! 凭据不进这里（归 petalfall-auth 的加密存储）。
@@ -183,6 +183,10 @@ pub struct PetalfallConfig {
     pub version_list_source: DownloadSourcePolicy,
     /// 批量下载的文件级并发上限（对应功能矩阵「最大下载线程数」，默认 64）。
     pub download_concurrency: usize,
+    /// 是否限制下载速度。默认关；旧配置没有这一项时按关着读入。
+    pub limit_download_speed: bool,
+    /// 限速开着时全部下载共用的速度上限，字节/秒。关着时也留着，再开时沿用；旧配置没有这一项时取 4 MiB/s。
+    pub download_speed_limit: u64,
     /// 内存分配设置。
     pub memory: MemorySettings,
     /// 全局版本隔离档位。
@@ -300,6 +304,8 @@ impl Default for PetalfallConfig {
             download_source: DownloadSourcePolicy::default(),
             version_list_source: DownloadSourcePolicy::default(),
             download_concurrency: 64,
+            limit_download_speed: false,
+            download_speed_limit: DEFAULT_DOWNLOAD_SPEED_LIMIT,
             memory: MemorySettings::default(),
             isolation_policy: IsolationPolicy::default(),
             msa_client_id: None,
@@ -383,7 +389,25 @@ impl PetalfallConfig {
             _ => Err(CoreError::ProxyIncomplete),
         })
     }
+
+    /// 全部下载共用的速度上限，字节/秒；不限速时为 `None`。
+    ///
+    /// 开着限速、上限却是 0，只会出现在手改的配置里（设置页与命令层不放行）：按不限速下载并记一条警告，
+    /// 当成 0 字节每秒的话下载会一直停着。
+    pub fn download_speed_cap(&self) -> Option<std::num::NonZeroU64> {
+        if !self.limit_download_speed {
+            return None;
+        }
+        let cap = std::num::NonZeroU64::new(self.download_speed_limit);
+        if cap.is_none() {
+            tracing::warn!("配置里开着限速，上限却是 0，按不限速下载");
+        }
+        cap
+    }
 }
+
+/// 限速第一次打开时的上限，字节/秒（4 MiB/s）。
+pub const DEFAULT_DOWNLOAD_SPEED_LIMIT: u64 = 4 * 1024 * 1024;
 
 /// 从 config.json 读进来、内存里的设置表示不了、落盘时要原样带回去的内容（多半是更新的版本写的）：
 /// 外观段、内存段、存档备份段里这个版本不认识的键，以及取值不认识、暂用默认值启动的枚举字段的原值。
@@ -847,11 +871,51 @@ mod tests {
             "自动识别下载文件夹中的 CurseForge 文件默认关"
         );
         assert!(c.follow_system_game_language, "游戏语言默认跟随系统语言");
+        assert!(!c.limit_download_speed, "默认不限速");
+        assert_eq!(c.download_speed_limit, 4 * 1024 * 1024);
+        assert_eq!(c.download_speed_cap(), None);
         assert_eq!(
             (c.ui_shape.recent_cards, c.ui_shape.repair_banner),
             (0, false),
             "没记过形状时首帧不画最近游玩与修复横幅的占位"
         );
+    }
+
+    /// 没有限速两项的旧配置按不限速读入；开着限速时上限按存下的值，上限为 0 的手改配置按不限速。
+    #[tokio::test]
+    async fn speed_limit_reads_from_old_and_new_configs() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        tokio::fs::write(&path, br#"{"download_concurrency": 24}"#)
+            .await
+            .unwrap();
+        let old = ConfigStore::at(&path).load().await.unwrap();
+        assert!(!old.limit_download_speed);
+        assert_eq!(old.download_speed_cap(), None);
+
+        tokio::fs::write(
+            &path,
+            br#"{"limit_download_speed": true, "download_speed_limit": 524288}"#,
+        )
+        .await
+        .unwrap();
+        let limited = ConfigStore::at(&path).load().await.unwrap();
+        assert_eq!(
+            limited.download_speed_cap(),
+            std::num::NonZeroU64::new(512 * 1024)
+        );
+
+        let zero = PetalfallConfig {
+            limit_download_speed: true,
+            download_speed_limit: 0,
+            ..PetalfallConfig::default()
+        };
+        assert_eq!(zero.download_speed_cap(), None);
+        let off = PetalfallConfig {
+            download_speed_limit: 524_288,
+            ..PetalfallConfig::default()
+        };
+        assert_eq!(off.download_speed_cap(), None, "关着时存下的上限不生效");
     }
 
     /// 没有手动 Java 与独显偏好两项的旧配置照常读入：两项取默认，其余字段原样保留；写过之后原样读回。

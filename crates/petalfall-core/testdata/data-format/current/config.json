@@ -18,6 +18,7 @@
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "auto",
+    "download_speed_limit": 2097152,
     "extra_game_directories": [
       {
         "name": "PCL2",
@@ -36,6 +37,7 @@
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "disabled",
     "language": "zh-CN",
+    "limit_download_speed": true,
     "memory": {
       "auto": false,
       "max_mb": 6144,
@@ -117,6 +119,7 @@
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "official_first",
+    "download_speed_limit": 2097152,
     "extra_game_directories": [
       {
         "name": "PCL2",
@@ -135,6 +138,7 @@
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "mod_loaders_only",
     "language": "en-US",
+    "limit_download_speed": true,
     "memory": {
       "auto": false,
       "max_mb": 6144,
@@ -216,6 +220,7 @@
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "mirror_first",
+    "download_speed_limit": 2097152,
     "extra_game_directories": [
       {
         "name": "PCL2",
@@ -234,6 +239,7 @@
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "non_release_only",
     "language": "zh-TW",
+    "limit_download_speed": true,
     "memory": {
       "auto": false,
       "max_mb": 6144,
@@ -315,6 +321,7 @@
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "auto",
+    "download_speed_limit": 2097152,
     "extra_game_directories": [
       {
         "name": "PCL2",
@@ -333,6 +340,7 @@
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "mod_loaders_and_non_release",
     "language": "zh-CN",
+    "limit_download_speed": true,
     "memory": {
       "auto": false,
       "max_mb": 6144,
@@ -414,6 +422,7 @@
     "download_concurrency": 32,
     "download_restricted_curseforge_files": true,
     "download_source": "official_first",
+    "download_speed_limit": 2097152,
     "extra_game_directories": [
       {
         "name": "PCL2",
@@ -432,6 +441,7 @@
     "game_directory": "D:/Games/.minecraft",
     "isolation_policy": "all",
     "language": "en-US",
+    "limit_download_speed": true,
     "memory": {
       "auto": false,
       "max_mb": 6144,

@@ -140,6 +140,8 @@ export function configDto(overrides: Partial<ConfigDto> = {}): ConfigDto {
     download_source: "auto",
     version_list_source: "auto",
     download_concurrency: 64,
+    limit_download_speed: false,
+    download_speed_limit: 4 * 1024 * 1024,
     memory: { max_mb: 4096, min_mb: null, auto: true },
     isolation_policy: "mod_loaders_and_non_release",
     has_client_id: true,

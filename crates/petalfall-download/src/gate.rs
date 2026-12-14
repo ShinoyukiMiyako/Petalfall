@@ -1,0 +1,428 @@
+//! 下载闸：每一路下载读下一块响应体之前都经过这里。
+//!
+//! 眼下它只管限速：全部下载连接共用一个总量（每秒多少字节），设置页改了限额，正在读的各路立刻按新限额排。
+//! 读之前要等的条件都收在 [`GateTicket::admit`] 里，以后再有让读取停一停的理由（比如暂停），加在同一处。
+//!
+//! 记账是先读后付：读之前只等前面记下的账还清，读到多少再记多少。读之前不知道这一块有多大（HTTP/1.1 一次能
+//! 读出几十上百 KB，HTTP/2 一帧不超过 16 KB），先付再读只能按猜的大小付，猜错了还得找补。代价是每一路都可能
+//! 先多读一块，总量在几秒之内会略超限额，长期平均不超过。
+//!
+//! 各路排同一条队：一路读完一块就把字节记进总账，记账后的总数就是它的号，额度涨到这个号才放它读下一块；新开的
+//! 一路拿发票那一刻的总账当号，第一块同样要排。号按记账先后排，所以各路轮流读，谁也不会一直排不上；同时读的
+//! 路数越多，每一路两次读取之间隔得越久。读取超时只在等下一块的时候计时，在闸前排队不算。
+//!
+//! 额度按限额匀速涨，用不完的最多攒一秒的量：空闲一阵之后不会一口气放出很多，也不至于每读一块都要等。
+//!
+//! 看门狗与卡死检测要分清慢是谁造成的：闸前有读取在等的时长累计在 [`DownloadGate::held`] 里，等过就说明
+//! 那一段是落樱自己在限速。
+
+use std::future::Future;
+use std::num::NonZeroU64;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, ready};
+use std::time::Duration;
+
+use tokio::sync::Notify;
+use tokio::time::Instant;
+
+/// 一秒的纳秒数。额度以「字节 × 纳秒数」为单位记，按纳秒累加也不丢零头。
+const NANOS_PER_SEC: u128 = 1_000_000_000;
+
+/// 全部下载共用的闸。以 `Arc` 共享：门面一个进程只有一个，各批下载与自更新都经它读。
+#[derive(Debug, Default)]
+pub struct DownloadGate {
+    state: Mutex<GateState>,
+    /// 限额改了就叫醒所有在等的：按新限额算，要等的时长不一样了。
+    changed: Notify,
+}
+
+#[derive(Debug)]
+struct GateState {
+    /// 每秒放行的字节；`None` 不限速。
+    rate: Option<NonZeroU64>,
+    /// 限速期间记过账的字节总数。不限速时不记：没有要等的账。
+    charged: u64,
+    /// 截至 `at` 额度涨到了哪里，单位同 [`NANOS_PER_SEC`]。
+    allowance: u128,
+    at: Instant,
+    /// 此刻在闸前等着的路数。
+    waiting: usize,
+    /// 从什么时候起闸前一直有读取在等；`waiting` 为 0 时没有意义。
+    since: Instant,
+    /// 闸前有读取在等的累计时长，不含正在进行的这一段。
+    held: Duration,
+}
+
+impl Default for GateState {
+    fn default() -> Self {
+        let now = Instant::now();
+        Self {
+            rate: None,
+            charged: 0,
+            allowance: 0,
+            at: now,
+            waiting: 0,
+            since: now,
+            held: Duration::ZERO,
+        }
+    }
+}
+
+impl GateState {
+    /// 把额度涨到 `now`，攒下的最多一秒的量。
+    fn accrue(&mut self, now: Instant) {
+        let elapsed = now.saturating_duration_since(self.at).as_nanos();
+        self.at = self.at.max(now);
+        let Some(rate) = self.rate else {
+            return;
+        };
+        let rate = u128::from(rate.get());
+        let cap = (u128::from(self.charged) + rate) * NANOS_PER_SEC;
+        self.allowance = self.allowance.saturating_add(rate * elapsed).min(cap);
+    }
+
+    /// 号为 `due` 的那一路还要等多久；不用等时为 `None`。
+    fn wait_for(&mut self, due: u64, now: Instant) -> Option<Duration> {
+        let rate = self.rate?;
+        self.accrue(now);
+        let owed = u128::from(due) * NANOS_PER_SEC;
+        let short = owed
+            .checked_sub(self.allowance)
+            .filter(|short| *short > 0)?;
+        let nanos = short.div_ceil(u128::from(rate.get()));
+        Some(Duration::from_nanos(
+            u64::try_from(nanos).unwrap_or(u64::MAX),
+        ))
+    }
+}
+
+impl DownloadGate {
+    /// 不限速的闸。
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 按 `rate`（字节/秒，`None` 不限速）新建。
+    pub fn with_limit(rate: Option<NonZeroU64>) -> Self {
+        let gate = Self::new();
+        gate.set_limit(rate);
+        gate
+    }
+
+    /// 当前限额，字节/秒；不限速时为 `None`。
+    pub fn limit(&self) -> Option<NonZeroU64> {
+        self.lock().rate
+    }
+
+    /// 改限额，正在闸前等的各路按新限额重新算要等多久，不限速了就立刻放行。
+    pub fn set_limit(&self, rate: Option<NonZeroU64>) {
+        {
+            let mut state = self.lock();
+            let now = Instant::now();
+            state.accrue(now);
+            if state.rate.is_none()
+                && let Some(next) = rate
+            {
+                // 从不限速转为限速：此前没有记账，先前的号都算已还清，另给满一秒的额度起步。
+                state.allowance =
+                    (u128::from(state.charged) + u128::from(next.get())) * NANOS_PER_SEC;
+            }
+            state.rate = rate;
+        }
+        self.changed.notify_waiters();
+    }
+
+    /// 闸前有读取在等的累计时长，含此刻仍在进行的这一段。只增不减，两次读数相减即得这段时间里等了多久；
+    /// 不为 0 说明这段时间里落樱的限速拦住过读取。
+    pub fn held(&self) -> Duration {
+        let state = self.lock();
+        if state.waiting == 0 {
+            return state.held;
+        }
+        state.held + Instant::now().saturating_duration_since(state.since)
+    }
+
+    /// 给一路新的读取发一张票：同一条响应体从头到尾用同一张。
+    ///
+    /// 新票的号是此刻的总账，第一块也排在别人已经读的后面：号从 0 起的话每一路的第一块都不用等，一块就读完的
+    /// 小文件（资源文件、库、小 Mod）成批下载时完全不受限。
+    pub fn ticket(self: &Arc<Self>) -> GateTicket {
+        let due = self.lock().charged;
+        GateTicket {
+            gate: self.clone(),
+            due: AtomicU64::new(due),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, GateState> {
+        // 里面只有计数，持锁的人中途 panic 也不会留下拼了一半的结构。
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// 一路读取在闸上的票：读下一块之前 [`admit`](Self::admit)，读到之后 [`charge`](Self::charge)。
+///
+/// 号用原子量存，方法都只要共享引用：自更新的下载由插件自己读，读到一块经回调告知，回调与包着下载的
+/// [`pace`](Self::pace) 要同时拿着这张票。
+#[derive(Debug)]
+pub struct GateTicket {
+    gate: Arc<DownloadGate>,
+    /// 上一次记账后的总数，额度涨到它才放这一路读下一块；还没记过账时是发票那一刻的总数。
+    due: AtomicU64,
+}
+
+impl GateTicket {
+    /// 等到这一路可以读下一块。不限速时立刻返回。
+    ///
+    /// 可以随时丢弃：网络操作要响应取消，外层用取消令牌包着它。
+    pub async fn admit(&self) {
+        let mut holding: Option<Holding<'_>> = None;
+        loop {
+            // 先登记再看账：看完账、开始等之前限额改了，也叫得醒。
+            let changed = self.gate.changed.notified();
+            let mut changed = std::pin::pin!(changed);
+            changed.as_mut().enable();
+            let wait = self
+                .gate
+                .lock()
+                .wait_for(self.due.load(Ordering::Relaxed), Instant::now());
+            let Some(wait) = wait else {
+                return;
+            };
+            if holding.is_none() {
+                holding = Some(Holding::start(&self.gate));
+            }
+            tokio::select! {
+                () = tokio::time::sleep(wait) => {}
+                () = changed => {}
+            }
+        }
+    }
+
+    /// 这一路刚读到 `bytes` 字节。
+    pub fn charge(&self, bytes: u64) {
+        let mut state = self.gate.lock();
+        if state.rate.is_none() {
+            return;
+        }
+        state.accrue(Instant::now());
+        state.charged = state.charged.saturating_add(bytes);
+        self.due.store(state.charged, Ordering::Relaxed);
+    }
+
+    /// 包住一个自己读响应体、每读一块经回调告知字节数的下载（自更新插件就是这样），回调里调
+    /// [`charge`](Self::charge)：每次推进 `download` 之前先过闸，限速时就晚一点再推进它，它也就晚一点再读。
+    ///
+    /// 推进一次可能连读好几块（手头有数据时插件不让出），所以这样接上的下载比经引擎读的那些更容易先多读几块。
+    pub fn pace<F: Future>(&self, download: F) -> Paced<'_, F> {
+        Paced {
+            ticket: self,
+            download: Box::pin(download),
+            admit: None,
+        }
+    }
+}
+
+/// [`GateTicket::pace`] 包好的下载。
+pub struct Paced<'a, F> {
+    ticket: &'a GateTicket,
+    download: Pin<Box<F>>,
+    /// 正在等的那一次过闸；推进过一次下载就作废，下次重新过闸。
+    admit: Option<Pin<Box<dyn Future<Output = ()> + Send + 'a>>>,
+}
+
+impl<F: Future> Future for Paced<'_, F> {
+    type Output = F::Output;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<F::Output> {
+        let this = self.get_mut();
+        let ticket = this.ticket;
+        let admit = this.admit.get_or_insert_with(|| Box::pin(ticket.admit()));
+        ready!(admit.as_mut().poll(cx));
+        this.admit = None;
+        this.download.as_mut().poll(cx)
+    }
+}
+
+/// 一路读取正在闸前等着。释放即不再等，所以等的那一路被取消、future 被丢弃时也记得准。
+struct Holding<'a> {
+    gate: &'a DownloadGate,
+}
+
+impl<'a> Holding<'a> {
+    fn start(gate: &'a DownloadGate) -> Self {
+        let mut state = gate.lock();
+        if state.waiting == 0 {
+            state.since = Instant::now();
+        }
+        state.waiting += 1;
+        Self { gate }
+    }
+}
+
+impl Drop for Holding<'_> {
+    fn drop(&mut self) {
+        let mut state = self.gate.lock();
+        state.waiting -= 1;
+        if state.waiting == 0 {
+            let stretch = Instant::now().saturating_duration_since(state.since);
+            state.held += stretch;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KIB: u64 = 1024;
+
+    /// 按限额约一秒读完时允许的耗时：下限守住限速，上限只排除完全没在限的情形，给忙碌的机器留足余量。
+    const ABOUT_A_SECOND: std::ops::Range<Duration> =
+        Duration::from_millis(900)..Duration::from_millis(2500);
+
+    fn limited(rate: u64) -> Arc<DownloadGate> {
+        Arc::new(DownloadGate::with_limit(NonZeroU64::new(rate)))
+    }
+
+    /// 读 `chunks` 块、每块 `size` 字节要多久：每块读之前过闸，读到即记账。每读一块让出一次，
+    /// 真实的读取等网络时也会让出，几路才轮得开。
+    async fn read(ticket: &GateTicket, chunks: u64, size: u64) -> Duration {
+        let started = Instant::now();
+        for _ in 0..chunks {
+            ticket.admit().await;
+            tokio::task::yield_now().await;
+            ticket.charge(size);
+        }
+        started.elapsed()
+    }
+
+    #[tokio::test]
+    async fn an_unlimited_gate_never_waits_or_holds() {
+        let gate = Arc::new(DownloadGate::new());
+        let ticket = gate.ticket();
+        let took = read(&ticket, 1000, 1 << 20).await;
+        assert!(took < Duration::from_millis(100), "{took:?}");
+        assert_eq!(gate.held(), Duration::ZERO);
+        assert_eq!(gate.limit(), None);
+    }
+
+    /// 起步有一秒的额度，之后按限额放行：限额 400 KiB/s 时读 800 KiB 约一秒（多读的最后一块不等）。
+    #[tokio::test]
+    async fn reads_are_paced_to_the_limit_after_the_first_second() {
+        let gate = limited(400 * KIB);
+        let ticket = gate.ticket();
+        let took = read(&ticket, 50, 16 * KIB).await;
+        assert!(ABOUT_A_SECOND.contains(&took), "800 KiB 用了 {took:?}");
+        assert!(
+            gate.held() > Duration::from_millis(800),
+            "{:?}",
+            gate.held()
+        );
+    }
+
+    /// 一块就读完的小文件每个都拿一张新票，同样按总量走：限额 400 KiB/s 时 50 个 16 KiB 的文件约一秒。
+    #[tokio::test]
+    async fn fresh_tickets_queue_behind_earlier_reads() {
+        let gate = limited(400 * KIB);
+        let started = Instant::now();
+        for _ in 0..50 {
+            read(&gate.ticket(), 1, 16 * KIB).await;
+        }
+        let took = started.elapsed();
+        assert!(
+            ABOUT_A_SECOND.contains(&took),
+            "50 个文件共 800 KiB 用了 {took:?}"
+        );
+    }
+
+    /// 几路共用一个总量：两路各读 800 KiB，总共 1600 KiB，限额 800 KiB/s 时同样约一秒；各路轮流读，
+    /// 不会一路读完另一路才开始。
+    #[tokio::test]
+    async fn concurrent_readers_share_one_total() {
+        let gate = limited(800 * KIB);
+        let first = gate.ticket();
+        let second = gate.ticket();
+        let started = Instant::now();
+        let (a, b) = tokio::join!(read(&first, 50, 16 * KIB), read(&second, 50, 16 * KIB));
+        let took = started.elapsed();
+        assert!(
+            ABOUT_A_SECOND.contains(&took),
+            "两路合计 1600 KiB 用了 {took:?}"
+        );
+        let gap = a.abs_diff(b);
+        assert!(gap < Duration::from_millis(200), "两路先后差了 {gap:?}");
+    }
+
+    /// 限额改宽或取消时，正在等的立刻按新限额走，不必等完旧限额算出的时长。
+    #[tokio::test]
+    async fn changing_the_limit_wakes_waiting_readers() {
+        let gate = limited(16 * KIB);
+        let ticket = gate.ticket();
+        // 一秒的起步额度用掉，再欠下 64 KiB：按 16 KiB/s 要等四秒。
+        ticket.admit().await;
+        ticket.charge(80 * KIB);
+        let started = Instant::now();
+        let waiting = tokio::spawn({
+            let ticket = gate.ticket();
+            async move {
+                ticket.charge(0);
+                ticket.admit().await;
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiting.is_finished(), "限额改之前应在等");
+        gate.set_limit(None);
+        tokio::time::timeout(Duration::from_secs(1), waiting)
+            .await
+            .expect("取消限速后应立即放行")
+            .unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(gate.limit(), None);
+    }
+
+    /// 从不限速转为限速时，不限速期间读的字节不追账。
+    #[tokio::test]
+    async fn turning_the_limit_on_does_not_bill_earlier_reads() {
+        let gate = Arc::new(DownloadGate::new());
+        let ticket = gate.ticket();
+        read(&ticket, 100, 1 << 20).await;
+        gate.set_limit(NonZeroU64::new(16 * KIB));
+        let took = read(&ticket, 1, 16 * KIB).await;
+        assert!(took < Duration::from_millis(100), "{took:?}");
+    }
+
+    /// 在等的那一路被丢弃，等的时长照样收尾，不会一直算下去。
+    #[tokio::test]
+    async fn a_dropped_wait_stops_counting_as_held() {
+        let gate = limited(16 * KIB);
+        let ticket = gate.ticket();
+        ticket.admit().await;
+        ticket.charge(160 * KIB);
+        let _ = tokio::time::timeout(Duration::from_millis(100), ticket.admit()).await;
+        let held = gate.held();
+        assert!(held >= Duration::from_millis(90), "{held:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(gate.held(), held, "没人在等时累计时长不再涨");
+    }
+
+    /// 包住一个自己读的下载：推进它之前先过闸，回调里记账，整体同样按限额走。
+    #[tokio::test]
+    async fn paced_downloads_are_held_back_between_polls() {
+        let gate = limited(400 * KIB);
+        let ticket = gate.ticket();
+        let started = Instant::now();
+        let download = async {
+            for _ in 0..50 {
+                // 每一块都要让出一次，才轮得到外面的闸：真实的下载在等网络时也会让出。
+                tokio::task::yield_now().await;
+                ticket.charge(16 * KIB);
+            }
+        };
+        ticket.pace(download).await;
+        let took = started.elapsed();
+        assert!(ABOUT_A_SECOND.contains(&took), "800 KiB 用了 {took:?}");
+    }
+}

@@ -57,6 +57,7 @@ use tokio_util::sync::CancellationToken;
 use crate::chunk::{Chunk, ChunkConfig, ChunkPlan};
 use crate::credential::DownloadCredential;
 use crate::error::{Error, Result};
+use crate::gate::DownloadGate;
 use crate::health::SourceHealth;
 use crate::progress::{FileProgress, ProgressReporter};
 use crate::source::SourcePlan;
@@ -94,6 +95,8 @@ pub struct Downloader {
     config: Arc<DownloadConfig>,
     /// 跨任务共享的源健康表：克隆出的引擎共用同一份，一个文件学到的教训整批受用。
     health: Arc<SourceHealth>,
+    /// 每一路读响应体之前都要过的闸，见 [`Downloader::with_gate`]。
+    gate: Arc<DownloadGate>,
 }
 
 impl Downloader {
@@ -118,7 +121,19 @@ impl Downloader {
             next_lane: Arc::new(AtomicUsize::new(0)),
             config: Arc::new(config),
             health,
+            gate: Arc::default(),
         }
+    }
+
+    /// 换上共用的下载闸（默认是一个不限速的）。限速要管住全部下载，门面给每批引擎装的是同一个。
+    pub fn with_gate(mut self, gate: Arc<DownloadGate>) -> Self {
+        self.gate = gate;
+        self
+    }
+
+    /// 这个引擎读响应体之前过的闸。
+    pub fn gate(&self) -> &Arc<DownloadGate> {
+        &self.gate
     }
 
     /// 装上不自动跟随跳转的客户端，应由 [`petalfall_base::http::build_manual_redirect_client`] 构建。
@@ -217,7 +232,7 @@ impl Downloader {
         // 还会被记成源的故障。
         self.check_routable(task)?;
         let _dest = lock_dest(&task.dest, cancel).await?;
-        let file = FileProgress::on_link(progress, self.health.link().clone());
+        let file = FileProgress::on_link(progress, self.health.link().clone(), self.gate.clone());
         if let Some(len) = self.already_complete(task).await? {
             tracing::debug!(dest = %task.dest.display(), "目标文件已存在且校验通过，跳过下载");
             // 本就完整的文件也是这一批里已就绪的字节，不计入的话补全类批次的进度会停在 0。
@@ -1746,7 +1761,9 @@ fn stream_cap_for(task: &DownloadTask) -> Option<StreamCap> {
 ///   [`Error::TooLarge`]。
 /// - `None` 不截断。
 ///
-/// 取消只在读下一段响应体时观察；返回任何错误前都先等在途的写完成，半截文件交给调用方清理时
+/// 读每一段之前先过下载闸（见 [`crate::gate`]），读到即记账；在闸前等着时照样响应取消。
+///
+/// 取消只在过闸与读下一段响应体时观察；返回任何错误前都先等在途的写完成，半截文件交给调用方清理时
 /// 不会与那次写赛跑。
 #[allow(clippy::too_many_arguments)]
 async fn stream_to_file(
@@ -1775,10 +1792,13 @@ async fn stream_to_file(
     let mut written = 0u64;
     let pumped: Result<()> = async {
         // 落盘时的 fsync 不占带宽，这条连接只算到响应体读完。
-        let _reading = progress.open_stream(carrier);
+        let reading = progress.open_stream(carrier);
         loop {
+            until_cancelled(cancel, reading.ticket().admit()).await?;
             match until_cancelled(cancel, resp.chunk()).await? {
                 Ok(Some(bytes)) => {
+                    // 读到就记账，下面截断报错的那一段也算：它同样占了带宽。
+                    reading.ticket().charge(bytes.len() as u64);
                     let reached = written + bytes.len() as u64;
                     match cap {
                         Some(StreamCap::Exact(limit)) if reached > limit => {

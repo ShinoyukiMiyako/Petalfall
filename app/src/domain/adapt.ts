@@ -469,6 +469,10 @@ export interface Settings {
   versionListSource: DownloadSourcePolicy;
   /** 同时下载的文件数。 */
   downloadConcurrency: number;
+  /** 限制下载速度：全部下载共用 `downloadSpeedLimit` 这个上限。 */
+  limitDownloadSpeed: boolean;
+  /** 下载速度上限，字节/秒。限速关着时也留着上次填的值。 */
+  downloadSpeedLimit: number;
   memory: { maxMb: number; minMb: number | null; auto: boolean };
   isolationPolicy: IsolationPolicy;
   hasClientId: boolean;
@@ -522,6 +526,8 @@ export function settingsFromDto(dto: ConfigDto): Settings {
     downloadSource: oneOf(dto.download_source, SOURCES, "下载源"),
     versionListSource: oneOf(dto.version_list_source, SOURCES, "版本列表源"),
     downloadConcurrency: dto.download_concurrency,
+    limitDownloadSpeed: dto.limit_download_speed,
+    downloadSpeedLimit: dto.download_speed_limit,
     memory: { maxMb: dto.memory.max_mb, minMb: dto.memory.min_mb, auto: dto.memory.auto },
     isolationPolicy: oneOf(dto.isolation_policy, ISOLATION, "版本隔离策略"),
     hasClientId: dto.has_client_id,
@@ -554,6 +560,9 @@ export interface SettingsPatch {
   downloadSource?: DownloadSourcePolicy;
   versionListSource?: DownloadSourcePolicy;
   downloadConcurrency?: number;
+  /** 开关与上限可以分开写：后端各改各的，只改上限不会把限速打开。 */
+  limitDownloadSpeed?: boolean;
+  downloadSpeedLimit?: number;
   memory?: { maxMb: number; minMb: number | null; auto: boolean };
   isolationPolicy?: IsolationPolicy;
   autoDownloadJava?: boolean;

@@ -26,6 +26,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::engine::Downloader;
 use crate::error::{Error, Result};
+use crate::gate::DownloadGate;
 use crate::progress::{DownloadProgress, ProgressReporter};
 use crate::task::DownloadTask;
 
@@ -186,10 +187,13 @@ impl DownloadPool {
         let Batch {
             tasks, reporter, ..
         } = batch.as_ref();
-        let _stall_watch = self
-            .stall
-            .clone()
-            .map(|cutoff| AbortOnDrop(tokio::spawn(stop_when_stalled(batch.clone(), cutoff))));
+        let _stall_watch = self.stall.clone().map(|cutoff| {
+            AbortOnDrop(tokio::spawn(stop_when_stalled(
+                batch.clone(),
+                cutoff,
+                self.downloader.gate().clone(),
+            )))
+        });
 
         // 守卫保证本 future 被上层丢弃时采样循环也随之停下，不留一个永远在跑的后台任务。
         let _sampler = if reporter.has_sender() {
@@ -433,12 +437,15 @@ impl Batch {
 /// 盯着整批的进展，满足 [`DownloadPool::with_stall_cutoff`] 的条件时叫停这一批。
 ///
 /// 没有进展的时长按走过的节拍累计，不看时钟：电脑睡眠一小时再醒来，网络刚要恢复，不能当成等了一小时。
-async fn stop_when_stalled(batch: Arc<Batch>, cutoff: StallCutoff) {
+///
+/// 下载闸前有读取在等也不算停住：那是落樱自己在限速，字节一直在走，只是排着队。
+async fn stop_when_stalled(batch: Arc<Batch>, cutoff: StallCutoff, gate: Arc<DownloadGate>) {
     let tick = (cutoff.idle / 20).clamp(Duration::from_millis(1), Duration::from_secs(1));
     let progress = || {
         (
             batch.reporter.transferred_bytes(),
             batch.unfinished().count(),
+            gate.held(),
         )
     };
     let mut seen = progress();

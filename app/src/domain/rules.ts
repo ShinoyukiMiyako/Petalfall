@@ -364,3 +364,25 @@ export function checkProxyServer(hostText: string, portText: string): ProxyServe
     portProblem,
   };
 }
+
+// ---------------------------------------------------------------- 下载限速
+
+/** 设置页按 MB/s 填，与任务行的速度读数同一种 MB：1024 × 1024 字节。 */
+const MIB = 1024 * 1024;
+
+/** 下载速度上限的取值范围，MB/s。后端按换算后的字节/秒校验同一个范围。 */
+export const SPEED_LIMIT_MB = { min: 0.1, max: 1000 } as const;
+
+/** 存下的上限（字节/秒）在输入框里的写法：MB/s，最多两位小数，去掉末尾的零。 */
+export function speedLimitField(bytesPerSecond: number): string {
+  return String(Number((bytesPerSecond / MIB).toFixed(2)));
+}
+
+/** 输入框里的字换成字节/秒；不是十进制数或超出范围时为 null。 */
+export function parseSpeedLimit(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(trimmed)) return null;
+  const mb = Number(trimmed);
+  if (mb < SPEED_LIMIT_MB.min || mb > SPEED_LIMIT_MB.max) return null;
+  return Math.round(mb * MIB);
+}

@@ -24,6 +24,9 @@ pub const DEFAULT_JAVA_AUTO: &str = "auto";
 /// 同时下载的文件数的取值范围（设置页滑杆 8-256，步进 8；后端只挡住会让下载池卡死或失控的值）。
 const CONCURRENCY_RANGE: std::ops::RangeInclusive<usize> = 1..=256;
 
+/// 下载速度上限的取值范围，字节/秒，与设置页一致：0.1 到 1000 MB/s（MB 按 1024 × 1024 字节）。
+const SPEED_LIMIT_RANGE: std::ops::RangeInclusive<u64> = 104_858..=1000 * 1024 * 1024;
+
 /// 最大堆的下限（MB），与设置页内存滑杆的最小值一致。
 const MIN_MAX_MEMORY_MB: u32 = 1024;
 
@@ -51,6 +54,10 @@ pub struct ConfigDto {
     pub version_list_source: DownloadSourcePolicy,
     /// 批量下载文件级并发上限。
     pub download_concurrency: usize,
+    /// 是否限制下载速度。
+    pub limit_download_speed: bool,
+    /// 下载速度上限，字节/秒。关着限速时也照样回传，界面打开时显示上次填的值。
+    pub download_speed_limit: u64,
     /// 内存分配设置（含是否自动分配）。
     pub memory: MemorySettings,
     /// 全局版本隔离档位。
@@ -110,6 +117,8 @@ pub(crate) fn config_dto(petalfall: &Petalfall) -> ConfigDto {
         download_source: config.download_source,
         version_list_source: config.version_list_source,
         download_concurrency: config.download_concurrency,
+        limit_download_speed: config.limit_download_speed,
+        download_speed_limit: config.download_speed_limit,
         memory: config.memory,
         isolation_policy: config.isolation_policy,
         has_client_id: config.msa_client_id.is_some(),
@@ -191,6 +200,8 @@ pub(crate) struct ConfigPatch {
     download_source: Option<DownloadSourcePolicy>,
     version_list_source: Option<DownloadSourcePolicy>,
     download_concurrency: Option<usize>,
+    limit_download_speed: Option<bool>,
+    download_speed_limit: Option<u64>,
     memory: Option<MemorySettings>,
     isolation_policy: Option<IsolationPolicy>,
     auto_download_java: Option<bool>,
@@ -223,6 +234,8 @@ pub(crate) struct RawConfigPatch {
     pub download_source: Option<String>,
     pub version_list_source: Option<String>,
     pub download_concurrency: Option<usize>,
+    pub limit_download_speed: Option<bool>,
+    pub download_speed_limit: Option<u64>,
     pub memory: Option<MemoryInput>,
     pub isolation_policy: Option<String>,
     pub auto_download_java: Option<bool>,
@@ -257,6 +270,8 @@ pub async fn update_config(
     download_source: Option<String>,
     version_list_source: Option<String>,
     download_concurrency: Option<usize>,
+    limit_download_speed: Option<bool>,
+    download_speed_limit: Option<u64>,
     memory: Option<MemoryInput>,
     isolation_policy: Option<String>,
     auto_download_java: Option<bool>,
@@ -286,6 +301,8 @@ pub async fn update_config(
         download_source,
         version_list_source,
         download_concurrency,
+        limit_download_speed,
+        download_speed_limit,
         memory,
         isolation_policy,
         auto_download_java,
@@ -343,6 +360,11 @@ async fn parse_patch(raw: RawConfigPatch) -> Result<ConfigPatch, CommandError> {
             .download_concurrency
             .map(validate_concurrency)
             .transpose()?,
+        limit_download_speed: raw.limit_download_speed,
+        download_speed_limit: raw
+            .download_speed_limit
+            .map(validate_speed_limit)
+            .transpose()?,
         memory: raw.memory.map(validate_memory).transpose()?,
         isolation_policy: raw
             .isolation_policy
@@ -393,6 +415,16 @@ fn apply_patch(petalfall: &mut Petalfall, patch: ConfigPatch) -> Result<(), Comm
     }
     if let Some(concurrency) = patch.download_concurrency {
         petalfall.set_download_concurrency(concurrency);
+    }
+    if patch.limit_download_speed.is_some() || patch.download_speed_limit.is_some() {
+        let config = petalfall.config();
+        let enabled = patch
+            .limit_download_speed
+            .unwrap_or(config.limit_download_speed);
+        let limit = patch
+            .download_speed_limit
+            .unwrap_or(config.download_speed_limit);
+        petalfall.set_download_speed_limit(enabled, limit);
     }
     if let Some(memory) = patch.memory {
         petalfall.set_memory(memory);
@@ -575,6 +607,18 @@ fn validate_concurrency(value: usize) -> Result<usize, CommandError> {
             "同时下载的文件数须在 {} 到 {} 之间，收到 {value}",
             CONCURRENCY_RANGE.start(),
             CONCURRENCY_RANGE.end()
+        )))
+    }
+}
+
+fn validate_speed_limit(value: u64) -> Result<u64, CommandError> {
+    if SPEED_LIMIT_RANGE.contains(&value) {
+        Ok(value)
+    } else {
+        Err(CommandError::invalid_argument(format!(
+            "下载速度上限须在 {} 到 {} 字节/秒之间，收到 {value}",
+            SPEED_LIMIT_RANGE.start(),
+            SPEED_LIMIT_RANGE.end()
         )))
     }
 }
@@ -1857,6 +1901,17 @@ mod tests {
             },
             RawConfigPatch {
                 check_updates: Some(false),
+                limit_download_speed: Some(true),
+                download_speed_limit: Some(0),
+                ..RawConfigPatch::default()
+            },
+            RawConfigPatch {
+                check_updates: Some(false),
+                download_speed_limit: Some(1001 * 1024 * 1024),
+                ..RawConfigPatch::default()
+            },
+            RawConfigPatch {
+                check_updates: Some(false),
                 language: Some("english".into()),
                 ..RawConfigPatch::default()
             },
@@ -1866,6 +1921,49 @@ mod tests {
         }
         assert!(read_config(&facade).await.check_updates);
         assert!(!dir.path().join("config.json").exists());
+    }
+
+    /// 限速的开关与上限可以分开改：只改上限不会把关着的限速打开，只开开关沿用存下的上限；改完立刻到门面的闸上。
+    #[tokio::test]
+    async fn speed_limit_toggle_and_value_change_separately() {
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let gate = facade.read().await.download_gate().clone();
+
+        let dto = read_config(&facade).await;
+        assert!(!dto.limit_download_speed);
+        assert_eq!(dto.download_speed_limit, 4 * 1024 * 1024);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                download_speed_limit: Some(512 * 1024),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        let dto = read_config(&facade).await;
+        assert!(!dto.limit_download_speed, "只改上限不打开限速");
+        assert_eq!(dto.download_speed_limit, 512 * 1024);
+        assert_eq!(gate.limit(), None);
+
+        update_config_with(
+            &facade,
+            RawConfigPatch {
+                limit_download_speed: Some(true),
+                ..RawConfigPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(read_config(&facade).await.limit_download_speed);
+        assert_eq!(gate.limit(), std::num::NonZeroU64::new(512 * 1024));
+        let raw: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("config.json")).unwrap())
+                .unwrap();
+        assert_eq!(raw["limit_download_speed"], true);
+        assert_eq!(raw["download_speed_limit"], 512 * 1024);
     }
 
     /// 选默认 Java 时文件已经不在：说得出是哪个文件。

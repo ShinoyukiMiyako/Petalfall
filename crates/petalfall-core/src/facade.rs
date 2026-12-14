@@ -18,8 +18,8 @@ use petalfall_auth::MsaEndpoints;
 use petalfall_base::fs::DataDirResolution;
 use petalfall_base::retry::RetryPolicy;
 use petalfall_download::{
-    CancellationToken, DownloadConfig, DownloadPool, DownloadProgress, DownloadTask, Downloader,
-    MirrorResolver, SourceHealth, SourceResolver, SourceSpeedCache,
+    CancellationToken, DownloadConfig, DownloadGate, DownloadPool, DownloadProgress, DownloadTask,
+    Downloader, MirrorResolver, SourceHealth, SourceResolver, SourceSpeedCache,
 };
 use petalfall_install::{GameLayout, InstallContext, VERSION_MANIFEST_V2};
 use petalfall_instance::IsolationPolicy;
@@ -205,6 +205,8 @@ pub struct Petalfall {
     pub(crate) source_resolver: Arc<dyn SourceResolver>,
     /// 下载源健康表。跨池、跨任务共享：一个任务刚证明某个源不通，紧接着的任务不必把同一轮重试再赔一遍。
     source_health: Arc<SourceHealth>,
+    /// 全部下载读响应体之前都过的闸，限速的总量在这里。随快照共享：改限额时正在跑的任务立刻按新限额走。
+    download_gate: Arc<DownloadGate>,
     /// 启动前补文件没有进展时，为可以先放过的资源文件最多等多久，恒为 [`crate::launch::ASSET_PATIENCE`]；测试调短。
     pub(crate) asset_patience: Duration,
     /// Windows 图形设置里按程序显卡偏好的读写；测试注入替身，不碰真实注册表。
@@ -293,6 +295,7 @@ impl Petalfall {
             .game_directory
             .clone()
             .unwrap_or_else(|| crate::folders::default_game_dir(&data_dir));
+        let download_gate = Arc::new(DownloadGate::with_limit(config.download_speed_cap()));
         Ok(Self {
             config,
             http_config: clients.http_config,
@@ -327,6 +330,7 @@ impl Petalfall {
             source_speed: Arc::new(SourceSpeedCache::new(VERSION_MANIFEST_V2)),
             source_resolver: Arc::new(MirrorResolver),
             source_health: Arc::new(SourceHealth::new()),
+            download_gate,
             asset_patience: crate::launch::ASSET_PATIENCE,
             gpu_preferences: Arc::new(RegistryGpuPreferences),
             system_language: sys_locale::get_locale,
@@ -525,6 +529,29 @@ impl Petalfall {
         self.config.download_concurrency = concurrency;
     }
 
+    /// 设置下载限速：`enabled` 是开不开，`bytes_per_sec` 是上限（关着时也存下，再开时沿用）。只改配置，
+    /// 作用到下载上见 [`sync_download_gate`](Self::sync_download_gate)。
+    pub fn set_download_speed_limit(&mut self, enabled: bool, bytes_per_sec: u64) {
+        self.config.limit_download_speed = enabled;
+        self.config.download_speed_limit = bytes_per_sec;
+    }
+
+    /// 把配置里的限速放到闸上：正在进行的下载立刻按它走，自更新包的下载也在内。
+    ///
+    /// 闸由门面与各份快照共用。改配置是在门面的副本上改、存盘成功才换进门面，在副本上就动了闸的话，存盘失败时
+    /// 界面退回原值，下载却按没存进去的设置限速，所以由改配置的人在换进门面之后调。
+    pub fn sync_download_gate(&self) {
+        let cap = self.config.download_speed_cap();
+        if self.download_gate.limit() != cap {
+            self.download_gate.set_limit(cap);
+        }
+    }
+
+    /// 全部下载读响应体之前都过的闸。外壳下载自更新包时也经它限速。
+    pub fn download_gate(&self) -> &Arc<DownloadGate> {
+        &self.download_gate
+    }
+
     /// 设置内存分配（-Xmx / -Xms）。
     pub fn set_memory(&mut self, memory: MemorySettings) {
         self.config.memory = memory;
@@ -710,7 +737,8 @@ impl Petalfall {
                     self.http_config.clone(),
                     self.guarded_public.clone(),
                     self.guarded_lan.clone(),
-                );
+                )
+                .with_gate(self.download_gate.clone());
         let pool = DownloadPool::new(downloader, self.config.download_concurrency);
         match &self.cancel {
             Some(token) => pool.with_cancel(token.clone()),
@@ -935,6 +963,7 @@ impl Petalfall {
     pub(crate) fn for_test(config: PetalfallConfig, data_dir: PathBuf, game_dir: PathBuf) -> Self {
         let clients =
             SharedClients::build(&http_config(None, &config)).expect("构建测试 HTTP 客户端");
+        let download_gate = Arc::new(DownloadGate::with_limit(config.download_speed_cap()));
         Self {
             config,
             http_config: clients.http_config,
@@ -976,6 +1005,7 @@ impl Petalfall {
             )),
             source_resolver: Arc::new(MirrorResolver),
             source_health: Arc::new(SourceHealth::new()),
+            download_gate,
             asset_patience: crate::launch::ASSET_PATIENCE,
             gpu_preferences: Arc::new(crate::gpu::testing::UnsetGpuPreferences),
             system_language: || None,
@@ -1463,6 +1493,65 @@ mod tests {
             .unwrap()
             .status();
         assert_eq!(default.as_u16(), 404);
+    }
+
+    /// 限速先只写进配置，同步之后才改到门面的闸上：之前拿走的快照用的是同一个闸，正在跑的任务跟着变。
+    /// 关掉时上限照存。
+    #[test]
+    fn speed_limit_reaches_snapshots_already_handed_out() {
+        let mut petalfall = test_petalfall();
+        let snapshot = petalfall.clone();
+        assert_eq!(snapshot.download_gate().limit(), None);
+
+        petalfall.set_download_speed_limit(true, 2 * 1024 * 1024);
+        assert!(petalfall.config().limit_download_speed);
+        assert_eq!(petalfall.config().download_speed_limit, 2 * 1024 * 1024);
+        assert_eq!(snapshot.download_gate().limit(), None, "同步之前不动闸");
+        petalfall.sync_download_gate();
+        assert_eq!(
+            snapshot.download_gate().limit(),
+            std::num::NonZeroU64::new(2 * 1024 * 1024)
+        );
+
+        petalfall.set_download_speed_limit(false, 2 * 1024 * 1024);
+        petalfall.sync_download_gate();
+        assert_eq!(snapshot.download_gate().limit(), None);
+        assert_eq!(petalfall.config().download_speed_limit, 2 * 1024 * 1024);
+    }
+
+    /// 门面装配的下载池经门面的闸读：限额 1 MiB/s 时 3 MiB 的文件要两秒上下（起步有一秒的额度）。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pools_from_the_facade_read_through_its_gate() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        const MIB: u64 = 1024 * 1024;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![7u8; 3 * MIB as usize]))
+            .mount(&server)
+            .await;
+        let mut petalfall = test_petalfall();
+        petalfall.set_download_speed_limit(true, MIB);
+        petalfall.sync_download_gate();
+        let dir = tempfile::tempdir().unwrap();
+        let task = DownloadTask::new(
+            format!("{}/big.bin", server.uri()),
+            dir.path().join("big.bin"),
+        )
+        .with_size(3 * MIB);
+
+        let started = std::time::Instant::now();
+        let report = petalfall
+            .download_pool()
+            .download_all(vec![task], None)
+            .await
+            .unwrap();
+        let elapsed = started.elapsed();
+
+        assert!(report.is_success(), "{:?}", report.failures);
+        assert!(elapsed >= Duration::from_millis(1500), "耗时 {elapsed:?}");
+        assert!(petalfall.download_gate().held() > Duration::ZERO);
     }
 
     /// 改成指定代理后三个共享客户端都经它走，带的仍是应用版本的 UA；改之前拿走的快照照旧直连。代理是一台本地 mock：

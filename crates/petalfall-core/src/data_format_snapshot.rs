@@ -788,6 +788,8 @@ fn config_samples() -> Vec<PetalfallConfig> {
             download_source: pick(&DOWNLOAD_SOURCE_POLICIES, i),
             version_list_source: pick(&DOWNLOAD_SOURCE_POLICIES, i + 1),
             download_concurrency: 32,
+            limit_download_speed: true,
+            download_speed_limit: 2 * 1024 * 1024,
             memory: MemorySettings {
                 max_mb: 6144,
                 min_mb: Some(1024),
