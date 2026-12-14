@@ -13,7 +13,7 @@ import { addMockInstance } from "./handlers/instances";
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 
-const ALL: SearchArgs = { query: null, resourceTypes: [], category: null, platform: null, loaders: [], gameVersions: [], sort: "relevance", limit: 50, cursor: null };
+const ALL: SearchArgs = { query: null, resourceTypes: [], categories: [], platform: null, loaders: [], gameVersions: [], sort: "relevance", limit: 50, cursor: null };
 
 beforeEach(() => {
   resetMocks();

@@ -12,6 +12,9 @@ const instances = (n: number) => count(n, "instance", "instances");
 const mods = (n: number) => count(n, "mod", "mods");
 const files = (n: number) => count(n, "file", "files");
 
+/** 没有对应分类的那几个：英文否定句里并列用 or（has no “A” or “B” category）。 */
+const EITHER = new Intl.ListFormat("en-US", { type: "disjunction" });
+
 const UNKNOWN_AUTHOR = "Unknown author";
 const NO_VERSION = "No versions available";
 
@@ -120,6 +123,15 @@ export const CATEGORY_NAME = {
   worldgen: "Worldgen",
 } satisfies Copy<typeof zh.CATEGORY_NAME>;
 
+export const CATEGORY_GROUP_LABEL = {
+  all: "All categories",
+  style: "Style",
+  content: "Content",
+  features: "Features",
+  resolution: "Resolution",
+  performance: "Performance",
+} satisfies Copy<typeof zh.CATEGORY_GROUP_LABEL>;
+
 export const SORT_LABEL = {
   relevance: "Relevance",
   downloads: "Downloads",
@@ -135,6 +147,9 @@ export const SEARCH_COPY = {
   placeholder: "Search mods, modpacks, resource packs, shader packs…",
   label: "Search content",
   hotCategories: "Popular categories",
+  moreCategories: "Show more",
+  lessCategories: "Show less",
+  clearCategories: "Clear categories",
   kindTabs: "Content type",
   fitLabel: "Compatible with instance",
   fitAny: "For any instance",
@@ -156,7 +171,7 @@ export const SEARCH_COPY = {
   /** 说明行按这几条里最宽的留位：通用的慢提示太长，搜到结果后总数与条件之间会空出一大截。 */
   searchingSlow: "Slower than usual…",
   clearFilters: "Clear filters",
-  onlyModrinthUnmapped: "Modrinth only (no matching category on CurseForge)",
+  onlyModrinthUnmapped: (names) => `Modrinth only (CurseForge has no ${EITHER.format(names.map((name) => `“${name}”`))} category)`,
   onlyModrinthKeyMissing: "Modrinth only (no CurseForge key set up)",
   end: "All results shown",
   tooMany: "Too many results; use more specific keywords",

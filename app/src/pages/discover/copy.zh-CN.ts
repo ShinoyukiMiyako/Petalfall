@@ -119,6 +119,16 @@ export const CATEGORY_NAME = {
   worldgen: "世界生成",
 } as const;
 
+/** 点「更多」展开后各组分类的标题，照 Modrinth 标签表的分组；只有一组的类型写「全部分类」。 */
+export const CATEGORY_GROUP_LABEL = {
+  all: "全部分类",
+  style: "风格",
+  content: "内容",
+  features: "特性",
+  resolution: "分辨率",
+  performance: "性能",
+} as const;
+
 export const SORT_LABEL: Readonly<Record<SortField, string>> = {
   relevance: "相关度",
   downloads: "下载量",
@@ -134,6 +144,10 @@ export const SEARCH_COPY = {
   placeholder: "搜索 Mod、整合包、资源包、光影…",
   label: "搜索资源",
   hotCategories: "热门分类",
+  /** 热门分类那一排末尾的展开键：展开后列出这种类型的全部分类。 */
+  moreCategories: "更多",
+  lessCategories: "收起",
+  clearCategories: "清除分类",
   kindTabs: "资源类型",
   fitLabel: "适配实例",
   fitAny: "适配：不限",
@@ -155,7 +169,8 @@ export const SEARCH_COPY = {
   /** 说明行里接在「搜索中…」后面的慢提示：行宽按它留位，各语言按自己的长短定。 */
   searchingSlow: SLOW_LOADING_HINT,
   clearFilters: "清除筛选",
-  onlyModrinthUnmapped: "仅 Modrinth（CurseForge 无对应分类）",
+  /** 选中的分类里有 CurseForge 没有对应的：列出是哪几个，取消它们即可搜到 CurseForge 的结果。 */
+  onlyModrinthUnmapped: (names: readonly string[]) => `仅 Modrinth（CurseForge 无${names.map((name) => `「${name}」`).join("")}分类）`,
   onlyModrinthKeyMissing: "仅 Modrinth（未配置 CurseForge 密钥）",
   end: "已显示全部结果",
   tooMany: "结果过多，请使用更具体的关键词",

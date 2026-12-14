@@ -46,12 +46,16 @@ pub enum SkipReason {
 }
 
 /// 没有参与本次搜索的平台。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkippedPlatform {
     /// 平台。
     pub platform: Platform,
     /// 原因。
     pub reason: SkipReason,
+    /// 原因为 [`SkipReason::CategoryUnmapped`] 时是没有同义分类的那几个分类键（按查询里的顺序），
+    /// 界面据此说清是哪个分类让这个平台没有参与；其余原因为空。
+    #[serde(default)]
+    pub categories: Vec<String>,
 }
 
 /// CurseForge 一侧的来源：可用的客户端，或不参与的原因。
@@ -370,6 +374,7 @@ pub async fn aggregate_search(
             skipped.push(SkippedPlatform {
                 platform: Platform::Modrinth,
                 reason: SkipReason::Filtered,
+                categories: Vec::new(),
             });
             None
         }
@@ -380,15 +385,17 @@ pub async fn aggregate_search(
             skipped.push(SkippedPlatform {
                 platform: Platform::CurseForge,
                 reason,
+                categories: Vec::new(),
             });
             None
         }
         CurseForgeSource::Enabled(client) => match search_plan(query) {
-            Some(plan) => Some((client, plan)),
-            None => {
+            Ok(plan) => Some((client, plan)),
+            Err(unmapped) => {
                 skipped.push(SkippedPlatform {
                     platform: Platform::CurseForge,
                     reason: SkipReason::CategoryUnmapped,
+                    categories: unmapped,
                 });
                 None
             }
@@ -1176,7 +1183,8 @@ mod tests {
             no_key.skipped,
             vec![SkippedPlatform {
                 platform: Platform::CurseForge,
-                reason: SkipReason::KeyMissing
+                reason: SkipReason::KeyMissing,
+                categories: Vec::new(),
             }]
         );
         assert_eq!(ids(&no_key), vec!["m1"]);
@@ -1188,6 +1196,7 @@ mod tests {
             CurseForgeSource::Enabled(&curseforge),
             &SearchQuery::default()
                 .with_resource_type(ResourceType::Shader)
+                .with_category("realistic")
                 .with_category("potato")
                 .with_paging(4, 0),
             None,
@@ -1198,7 +1207,14 @@ mod tests {
             "CurseForge 不该被请求：{:?}",
             unmapped.errors
         );
-        assert_eq!(unmapped.skipped[0].reason, SkipReason::CategoryUnmapped);
+        assert_eq!(
+            unmapped.skipped,
+            vec![SkippedPlatform {
+                platform: Platform::CurseForge,
+                reason: SkipReason::CategoryUnmapped,
+                categories: vec!["potato".to_owned()],
+            }]
+        );
 
         let only_curseforge = aggregate_search(
             None,

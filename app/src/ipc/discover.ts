@@ -66,6 +66,8 @@ export interface SearchCursor {
 export interface SkippedPlatform {
   platform: PlatformId;
   reason: SkipReason;
+  /** category_unmapped 时是这个平台没有对应的那几个分类键，按查询里的顺序；其余原因为空。 */
+  categories: string[];
 }
 
 export interface SearchResultDto {
@@ -84,8 +86,8 @@ export interface SearchArgs {
   query: string | null;
   /** 空数组表示全部可搜类型。 */
   resourceTypes: DiscoverableType[];
-  /** 分类键（Modrinth 的分类名，小写字母、数字与连字符）；null 表示不限。 */
-  category: string | null;
+  /** 分类键（Modrinth 的分类名，小写字母、数字与连字符），几个之间为「与」；空数组表示不限。 */
+  categories: string[];
   /** 只搜一个平台；null 表示两个都搜。 */
   platform: PlatformId | null;
   loaders: ModLoader[];

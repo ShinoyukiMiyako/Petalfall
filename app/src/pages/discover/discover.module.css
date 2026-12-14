@@ -55,14 +55,37 @@
   max-width: 680px;
 }
 
+/* 分类：收起时一排，展开后按组一排一排往下；排与排之间与同排折行的间距相同 */
+.categories {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
+/* 标题在左、胶囊在右：胶囊折行时从胶囊的起点续排，不钻到标题下面 */
+.categoryRow {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sk-space-6);
+  min-width: 0;
+}
+
 .chips {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--sk-space-6);
+  min-width: 0;
 }
 
+/* 与第一行胶囊（sm 高 30）垂直居中对齐 */
 .chipsLabel {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-height: 30px;
   margin-right: var(--sk-space-4);
   font-size: var(--sk-fs-caption);
   line-height: var(--sk-lh-caption);

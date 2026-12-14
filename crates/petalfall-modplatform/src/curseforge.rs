@@ -609,7 +609,7 @@ fn resolve_api_key(runtime: Option<String>, embedded: Option<&str>) -> Result<St
 pub struct CurseForgeSearchPlan {
     /// 只搜一种类型时带上它的 classId；多类型时不带（CurseForge 只收单个 classId）。
     pub class_id: Option<u32>,
-    /// 分类条件换算出的分类 id（每个 id 只属于一个 class）。
+    /// 分类条件换算出的分类 id，要同时满足（都属于 `class_id` 那一个 class）。
     pub category_ids: Vec<u32>,
     /// 本次请求的类型对应的全部 classId，用于筛掉多类型搜索混进来的其他 class。
     pub accepted_classes: Vec<u32>,
@@ -622,28 +622,30 @@ impl CurseForgeSearchPlan {
     }
 }
 
-/// 把统一查询换算成 CurseForge 的分类参数；分类条件在这些类型下都没有同义分类时返回 `None`，
-/// 表示该次搜索不该发往 CurseForge（发出去只会得到不带分类过滤的无关结果）。
-pub fn search_plan(query: &SearchQuery) -> Option<CurseForgeSearchPlan> {
+/// 把统一查询换算成 CurseForge 的分类参数。选中的分类里有在 CurseForge 一侧没有同义分类的，
+/// 返回这些分类键，表示该次搜索不该发往 CurseForge（发出去只会得到少了这几个条件的结果）。
+///
+/// 带分类条件时只按查询的第一种类型搜（「全部」即 Mod）：`categoryIds` 里的 id 要同时满足，而每个 id
+/// 只属于一个 class，把几种类型各自的 id 放在一起什么都搜不到，见 [`crate::category_map::curseforge_categories`]。
+pub fn search_plan(query: &SearchQuery) -> std::result::Result<CurseForgeSearchPlan, Vec<String>> {
     let types = query.effective_types();
-    let category_ids = match &query.category {
-        Some(key) => {
-            let ids = crate::category_map::curseforge_categories(&types, key);
-            if ids.is_empty() {
-                return None;
-            }
-            ids
-        }
-        None => Vec::new(),
-    };
-    let class_id = match types.as_slice() {
-        [only] => Some(only.curseforge_class_id()),
-        _ => None,
-    };
-    Some(CurseForgeSearchPlan {
-        class_id,
+    if query.categories.is_empty() {
+        let class_id = match types.as_slice() {
+            [only] => Some(only.curseforge_class_id()),
+            _ => None,
+        };
+        return Ok(CurseForgeSearchPlan {
+            class_id,
+            category_ids: Vec::new(),
+            accepted_classes: types.iter().map(|t| t.curseforge_class_id()).collect(),
+        });
+    }
+    let primary = types[0];
+    let category_ids = crate::category_map::curseforge_categories(primary, &query.categories)?;
+    Ok(CurseForgeSearchPlan {
+        class_id: Some(primary.curseforge_class_id()),
         category_ids,
-        accepted_classes: types.iter().map(|t| t.curseforge_class_id()).collect(),
+        accepted_classes: vec![primary.curseforge_class_id()],
     })
 }
 
@@ -1229,7 +1231,9 @@ mod tests {
     }
 
     fn params_of(query: &SearchQuery) -> Option<Vec<(&'static str, String)>> {
-        search_plan(query).map(|plan| build_search_params(query, &plan))
+        search_plan(query)
+            .ok()
+            .map(|plan| build_search_params(query, &plan))
     }
 
     fn param<'a>(params: &'a [(&'static str, String)], key: &str) -> Option<&'a str> {
@@ -1255,18 +1259,23 @@ mod tests {
     }
 
     #[test]
-    fn all_types_drop_class_and_union_category_ids() {
+    fn several_categories_go_out_as_one_list_that_must_all_match() {
         let query = SearchQuery::default()
-            .with_resource_types(Vec::new())
-            .with_category("technology");
-        let plan = search_plan(&query).unwrap();
-        assert_eq!(plan.class_id, None);
-        assert_eq!(plan.category_ids, vec![412, 4472, 6951]);
-        assert_eq!(plan.accepted_classes, vec![6, 4471, 12, 6552, 6945]);
-        let params = build_search_params(&query, &plan);
-        assert_eq!(param(&params, "classId"), None);
-        assert_eq!(param(&params, "categoryIds"), Some("[412,4472,6951]"));
+            .with_resource_type(ResourceType::Mod)
+            .with_category("food")
+            .with_category("storage");
+        let params = params_of(&query).unwrap();
+        assert_eq!(param(&params, "classId"), Some("6"));
+        assert_eq!(param(&params, "categoryIds"), Some("[436,420]"));
         assert_eq!(param(&params, "categoryId"), None);
+    }
+
+    #[test]
+    fn all_types_without_category_drop_class_and_filter_by_class_afterwards() {
+        let plan = search_plan(&SearchQuery::default().with_resource_types(Vec::new())).unwrap();
+        assert_eq!(plan.class_id, None);
+        assert!(plan.category_ids.is_empty());
+        assert_eq!(plan.accepted_classes, vec![6, 4471, 12, 6552, 6945]);
         // 世界（17）与插件（5）不在「全部」里。
         assert!(plan.accepts(Some(6945)));
         assert!(!plan.accepts(Some(17)));
@@ -1275,13 +1284,38 @@ mod tests {
     }
 
     #[test]
-    fn unmapped_category_means_curseforge_is_skipped() {
+    fn all_types_with_category_search_only_the_first_type() {
+        // Mod、整合包、数据包都有 technology，三个 id 一起发出去要同时满足，什么都搜不到；只按 Mod 搜。
+        let query = SearchQuery::default()
+            .with_resource_types(Vec::new())
+            .with_category("technology");
+        let plan = search_plan(&query).unwrap();
+        assert_eq!(plan.class_id, Some(6));
+        assert_eq!(plan.category_ids, vec![412]);
+        assert_eq!(plan.accepted_classes, vec![6]);
+        let params = build_search_params(&query, &plan);
+        assert_eq!(param(&params, "classId"), Some("6"));
+        assert_eq!(param(&params, "categoryId"), Some("412"));
+        assert!(!plan.accepts(Some(4471)));
+    }
+
+    #[test]
+    fn unmapped_category_means_curseforge_is_skipped_naming_the_keys() {
         let query = SearchQuery::default()
             .with_resource_type(ResourceType::ResourcePack)
+            .with_category("32x")
             .with_category("gui");
-        assert_eq!(search_plan(&query), None);
+        assert_eq!(search_plan(&query), Err(vec!["gui".to_owned()]));
         let unknown = SearchQuery::default().with_category("not-a-category");
-        assert_eq!(search_plan(&unknown), None);
+        assert_eq!(
+            search_plan(&unknown),
+            Err(vec!["not-a-category".to_owned()])
+        );
+        // 「全部」按 Mod 查：只有整合包对得上的分类同样不发往 CurseForge。
+        let pack_only = SearchQuery::default()
+            .with_resource_types(Vec::new())
+            .with_category("quests");
+        assert_eq!(search_plan(&pack_only), Err(vec!["quests".to_owned()]));
     }
 
     #[test]

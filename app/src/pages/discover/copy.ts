@@ -13,9 +13,10 @@ import * as zhTW from "./copy.zh-TW";
 
 const TEXT = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
-export const { KIND_LABEL, KIND_TAB_LABEL, CATEGORY_NAME, SORT_LABEL, CARD_COPY, MODPACK_COPY, IMPORT_COPY } = TEXT;
+export const { KIND_LABEL, KIND_TAB_LABEL, CATEGORY_NAME, CATEGORY_GROUP_LABEL, SORT_LABEL, CARD_COPY, MODPACK_COPY, IMPORT_COPY } = TEXT;
 
 export type CategoryKey = keyof typeof CATEGORY_NAME;
+export type CategoryGroupId = keyof typeof CATEGORY_GROUP_LABEL;
 
 /** 整合包里不导入的一项的写法；组件与对组件的自定义修改沿用从其他启动器导入的写法。 */
 export function leftOutText(item: LeftOutDto): string {

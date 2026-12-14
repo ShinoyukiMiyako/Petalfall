@@ -114,6 +114,15 @@ export const CATEGORY_NAME = {
   worldgen: "世界生成",
 } satisfies Copy<typeof zh.CATEGORY_NAME>;
 
+export const CATEGORY_GROUP_LABEL = {
+  all: "全部分類",
+  style: "風格",
+  content: "內容",
+  features: "特性",
+  resolution: "解析度",
+  performance: "效能",
+} satisfies Copy<typeof zh.CATEGORY_GROUP_LABEL>;
+
 export const SORT_LABEL = {
   relevance: "相關性",
   downloads: "下載次數",
@@ -129,6 +138,9 @@ export const SEARCH_COPY = {
   placeholder: "搜尋模組、整合包、資源包、光影…",
   label: "搜尋資源",
   hotCategories: "熱門分類",
+  moreCategories: "更多",
+  lessCategories: "收合",
+  clearCategories: "清除分類",
   kindTabs: "資源類型",
   fitLabel: "適用實例",
   fitAny: "適用：不限",
@@ -149,7 +161,7 @@ export const SEARCH_COPY = {
   searching: "搜尋中…",
   searchingSlow: SLOW_LOADING_HINT,
   clearFilters: "清除篩選",
-  onlyModrinthUnmapped: "僅 Modrinth（CurseForge 沒有對應的分類）",
+  onlyModrinthUnmapped: (names) => `僅 Modrinth（CurseForge 沒有${names.map((name) => `「${name}」`).join("")}分類）`,
   onlyModrinthKeyMissing: "僅 Modrinth（未設定 CurseForge 金鑰）",
   end: "已顯示全部結果",
   tooMany: "結果過多，請使用更具體的關鍵字",

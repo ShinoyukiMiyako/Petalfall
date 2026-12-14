@@ -1,7 +1,7 @@
-// 搜索头图与吸顶工具条：搜索框、热门分类、类型标签、适配实例、筛选浮层、排序。
+// 搜索头图与吸顶工具条：搜索框、热门分类与展开后的全部分类、类型标签、适配实例、筛选浮层、排序。
 
 import { AnimatePresence, motion, useReducedMotionConfig, type Variants } from "framer-motion";
-import { useId, useMemo, useState, type Ref } from "react";
+import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { BlossomBranch } from "../../art/illustrations/BlossomBranch";
 import { useDevicePixelRatio } from "../../art/illustrations/canvas";
 import { Icon } from "../../art/Icon";
@@ -19,14 +19,18 @@ import { Badge } from "../../ui/Badge";
 import { Button } from "../../ui/Button";
 import { Card } from "../../ui/Card";
 import { Checkbox } from "../../ui/Checkbox";
+import { LabelSlot } from "../../ui/LabelSlot";
 import { Popover } from "../../ui/Popover";
 import { SearchInput } from "../../ui/SearchInput";
 import { SegmentedControl } from "../../ui/SegmentedControl";
 import { Select, type SelectOption } from "../../ui/Select";
 import { Tabs } from "../../ui/Tabs";
-import { KIND_TAB_LABEL, PLATFORM_LABEL, SEARCH_COPY, SORT_LABEL } from "./copy";
+import { CATEGORY_GROUP_LABEL, KIND_TAB_LABEL, PLATFORM_LABEL, SEARCH_COPY, SORT_LABEL } from "./copy";
 import styles from "./discover.module.css";
 import {
+  CATEGORY_GROUPS,
+  clearCategories,
+  collapsedCategories,
   DISCOVER_KINDS,
   FILTER_LOADERS,
   HOT_CATEGORIES,
@@ -37,6 +41,7 @@ import {
   toggleCategory,
   withGameVersion,
   withLoader,
+  type CategoryChip,
   type DiscoverFilters,
 } from "./model";
 
@@ -74,11 +79,11 @@ export function SearchHero({ filters, onFilters, onQuery, onSubmit, onImport, in
   const size = BRANCH_SIZE[tier];
   const dpr = useDevicePixelRatio();
   const sway = useMemo(() => branchSway(dpr), [dpr]);
-  // 换资源类型时热门分类整排换一套：两边都有的分类从旧位置滑到新位置，新来的淡入，走掉的原地淡出
-  const chips = useReflow<HTMLDivElement>();
+  // 展开分类时头图变高，贴底的花枝跟着滑下去，不一帧跳到新位置
+  const hero = useReflow<HTMLDivElement>();
   return (
     <Card as="section" padding="lg" className={styles.heroCard}>
-      <motion.div className={styles.hero} initial="rest" animate="rest" whileHover={reduced ? undefined : "hover"}>
+      <motion.div ref={hero} className={styles.hero} initial="rest" animate="rest" whileHover={reduced ? undefined : "hover"}>
         <div className={styles.heroMain}>
           <div className={styles.eyebrowRow}>
             <span className={styles.eyebrow}>
@@ -101,35 +106,139 @@ export function SearchHero({ filters, onFilters, onQuery, onSubmit, onImport, in
             shortcut={["Ctrl", "F"]}
             className={styles.heroSearch}
           />
-          <div ref={chips} className={styles.chips} role="group" aria-label={SEARCH_COPY.hotCategories}>
-            <span className={styles.chipsLabel}>{SEARCH_COPY.hotCategories}</span>
-            <Appear itemClassName={styles.chipItem}>
-              {HOT_CATEGORIES[filters.kind].map((c) => {
-                const on = filters.category === c.key;
-                // 选中态除了按钮变体还带对勾，状态不只靠颜色区分。对勾位每枚都常驻、没选中时透明：
-                // 选中与取消时胶囊不变宽，同排后面的胶囊不被挤动
-                return (
-                  <Button
-                    key={c.key}
-                    size="sm"
-                    variant={on ? "secondary" : "ghost"}
-                    icon="check"
-                    aria-pressed={on}
-                    className={styles.chip}
-                    onClick={() => onFilters(toggleCategory(filters, c.key))}
-                  >
-                    {c.label}
-                  </Button>
-                );
-              })}
-            </Appear>
-          </div>
+          <CategoryPicker filters={filters} onFilters={onFilters} />
         </div>
         <motion.div className={styles.heroArt} variants={sway} style={{ width: size.width, height: size.height }}>
           <BlossomBranch width={size.width} height={size.height} />
         </motion.div>
       </motion.div>
     </Card>
+  );
+}
+
+/** 每一排左边的标题都按其中最宽的那条留位：收起、展开、换类型时各排胶囊的起点不动，几排的胶囊左端对齐。 */
+const ROW_LABELS: readonly string[] = [SEARCH_COPY.hotCategories, ...Object.values(CATEGORY_GROUP_LABEL)];
+const TOGGLE_LABELS: readonly string[] = [SEARCH_COPY.moreCategories, SEARCH_COPY.lessCategories];
+
+interface CategoryRowView {
+  id: string;
+  label: string;
+  chips: readonly CategoryChip[];
+}
+
+/**
+ * 热门分类与「更多」：收起时是一排热门分类，后面接上选中却不在热门里的分类；展开时按组列出这种类型在 Modrinth 上的全部分类。
+ * 第一排一直是同一个节点，只有一组的类型展开、收起时胶囊原地增减，由让位滑到新位置。展开键与「清除分类」接在最后一排末尾：
+ * 分好几组的类型展开、收起时它们换到另一排，换的是节点，焦点由这里交给新的展开键。
+ * 展开与否只在本页这一次停留里记着，离开再回来是收起的，选中的分类照常恢复、在第一排看得到。
+ */
+function CategoryPicker({ filters, onFilters }: { filters: DiscoverFilters; onFilters: (next: DiscoverFilters) => void }) {
+  const [expanded, setExpanded] = useState(false);
+  const catalogId = useId();
+  // 换排时旧的展开键还在退场（留在 DOM 里淡完），卸载时不能把引用清成空：只记挂上来的那一个
+  const toggleEl = useRef<HTMLButtonElement | null>(null);
+  const keepToggle = useCallback((el: HTMLButtonElement | null) => {
+    if (el !== null) toggleEl.current = el;
+  }, []);
+  const focusToggle = () => {
+    const toggle = toggleEl.current;
+    if (toggle === null) throw new Error("分类的展开键尚未挂载");
+    toggle.focus();
+  };
+  const refocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    focusToggle();
+  }, [expanded]);
+  const rows: CategoryRowView[] = expanded
+    ? CATEGORY_GROUPS[filters.kind].map((g) => ({ id: g.id, label: CATEGORY_GROUP_LABEL[g.id], chips: g.categories }))
+    : [{ id: "hot", label: SEARCH_COPY.hotCategories, chips: collapsedCategories(filters.kind, filters.categories) }];
+  const [first, ...rest] = rows;
+  const pick = (key: string) => {
+    onFilters(toggleCategory(filters, key));
+    // 点掉的是收起时接在热门后面的那枚：它随之从这一排撤下，焦点交给展开键，不掉回页面开头
+    const leaves = !expanded && filters.categories.includes(key) && !HOT_CATEGORIES[filters.kind].some((c) => c.key === key);
+    if (leaves) focusToggle();
+  };
+  const tail = (
+    <>
+      <Button
+        ref={keepToggle}
+        size="sm"
+        variant="ghost"
+        iconRight="chevron-down"
+        iconRightFlipped={expanded}
+        aria-expanded={expanded}
+        aria-controls={catalogId}
+        onClick={() => {
+          refocus.current = document.activeElement === toggleEl.current;
+          setExpanded(!expanded);
+        }}
+      >
+        <LabelSlot current={expanded ? SEARCH_COPY.lessCategories : SEARCH_COPY.moreCategories} options={TOGGLE_LABELS} />
+      </Button>
+      <Appear itemClassName={styles.chipItem}>
+        {filters.categories.length > 0 && (
+          <Button
+            key="clear"
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              onFilters(clearCategories(filters));
+              // 「清除分类」随之撤下
+              focusToggle();
+            }}
+          >
+            {SEARCH_COPY.clearCategories}
+          </Button>
+        )}
+      </Appear>
+    </>
+  );
+  // 展开、收起时第一排的高度变了，下面几排跟着滑
+  const stack = useReflow<HTMLDivElement>();
+  return (
+    <div ref={stack} id={catalogId} className={styles.categories}>
+      <CategoryRow row={first} selected={filters.categories} onPick={pick}>
+        {rest.length === 0 && tail}
+      </CategoryRow>
+      <Appear>
+        {rest.map((row, i) => (
+          <CategoryRow key={row.id} row={row} selected={filters.categories} onPick={pick}>
+            {i === rest.length - 1 && tail}
+          </CategoryRow>
+        ))}
+      </Appear>
+    </div>
+  );
+}
+
+function CategoryRow({ row, selected, onPick, children }: { row: CategoryRowView; selected: readonly string[]; onPick: (key: string) => void; children?: ReactNode }) {
+  // 换资源类型、展开收起时这一排换一套：两边都有的分类从旧位置滑到新位置，新来的淡入，走掉的原地淡出
+  const list = useReflow<HTMLDivElement>();
+  return (
+    <div className={styles.categoryRow}>
+      {/* 读屏从分组的名字读到标题，这里只给眼睛看 */}
+      <span className={styles.chipsLabel} aria-hidden="true">
+        <LabelSlot current={row.label} options={ROW_LABELS} align="start" />
+      </span>
+      <div ref={list} className={styles.chips} role="group" aria-label={row.label}>
+        <Appear itemClassName={styles.chipItem}>
+          {row.chips.map((c) => {
+            const on = selected.includes(c.key);
+            // 选中态除了按钮变体还带对勾，状态不只靠颜色区分。对勾位每枚都常驻、没选中时透明：
+            // 选中与取消时胶囊不变宽，同排后面的胶囊不被挤动
+            return (
+              <Button key={c.key} size="sm" variant={on ? "secondary" : "ghost"} icon="check" aria-pressed={on} className={styles.chip} onClick={() => onPick(c.key)}>
+                {c.label}
+              </Button>
+            );
+          })}
+        </Appear>
+        {children}
+      </div>
+    </div>
   );
 }
 

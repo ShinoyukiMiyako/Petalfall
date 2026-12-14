@@ -293,7 +293,7 @@ describe("发现页：搜索", () => {
     expect(lastSearch()).toEqual({
       query: "sod",
       resourceTypes: ["mod"],
-      category: null,
+      categories: [],
       platform: null,
       loaders: [],
       gameVersions: [],
@@ -426,12 +426,12 @@ describe("发现页：搜索", () => {
     await mount();
     act(() => buttonByText("优化").click());
     await flush();
-    expect(lastSearch().category).toBe("optimization");
+    expect(lastSearch().categories).toEqual(["optimization"]);
     expect(buttonByText("优化").getAttribute("aria-pressed")).toBe("true");
     act(() => buttonByText("优化").click());
     await flush();
     expect(buttonByText("优化").getAttribute("aria-pressed")).toBe("false");
-    expect(searchCalls().map((a) => a.category)).toEqual([null, "optimization"]);
+    expect(searchCalls().map((a) => a.categories)).toEqual([[], ["optimization"]]);
     expect(cardTitles()).toEqual(["资源 A，查看详情", "资源 B，查看详情"]);
     act(() => buttonByText("优化").click());
     await flush();
@@ -439,7 +439,86 @@ describe("发现页：搜索", () => {
     if (shaderTab === undefined) throw new Error("找不到光影标签");
     act(() => shaderTab.click());
     await flush();
-    expect([lastSearch().resourceTypes, lastSearch().category]).toEqual([["shader"], null]);
+    expect([lastSearch().resourceTypes, lastSearch().categories]).toEqual([["shader"], []]);
+  });
+
+  it("「更多」展开全部分类并可同时选几个；收起后选中的仍在那一排，「清除分类」一次清掉；CurseForge 没有对应分类时说明行写出是哪几个", async () => {
+    pages = (args) => {
+      const unmapped = (args.categories as string[]).filter((c) => c === "decoration" || c === "cursed");
+      return result([entry("A")], { total: 1, skipped: unmapped.length === 0 ? [] : [{ platform: "curseforge", reason: "category_unmapped", categories: unmapped }] });
+    };
+    await mount({ page: "discover", kind: "mod" });
+    const chipsOf = (label: string) => {
+      const group = [...document.querySelectorAll(`[role="group"][aria-label="${label}"]`)].find((g) => g.closest("[inert]") === null);
+      if (group === undefined) throw new Error(`找不到分类组 ${label}`);
+      return [...group.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].filter((b) => b.closest("[inert]") === null);
+    };
+    const pressed = (label: string) => chipsOf(label).filter((b) => b.getAttribute("aria-pressed") === "true").map(labelOf);
+    const toggle = buttonByText("更多");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(chipsOf("热门分类")).toHaveLength(7);
+
+    act(() => toggle.click());
+    await flush();
+    expect([toggle.getAttribute("aria-expanded"), labelOf(toggle)]).toEqual(["true", "收起"]);
+    expect(chipsOf("全部分类").map(labelOf).slice(0, 9)).toEqual(["优化", "科技", "魔法", "冒险", "装饰", "实用", "世界生成", "食物", "装备"]);
+    expect(chipsOf("全部分类")).toHaveLength(19);
+    act(() => buttonByText("食物").click());
+    await flush();
+    act(() => buttonByText("科技").click());
+    await flush();
+    expect(lastSearch().categories).toEqual(["technology", "food"]);
+
+    // 收起：展开键还是同一个按钮，选中的「食物」接在热门分类后面
+    act(() => toggle.click());
+    await flush();
+    expect(labelOf(toggle)).toBe("更多");
+    expect(chipsOf("热门分类").map(labelOf)).toEqual(["优化", "科技", "魔法", "冒险", "装饰", "实用", "世界生成", "食物"]);
+    expect(pressed("热门分类")).toEqual(["科技", "食物"]);
+
+    act(() => buttonByText("装饰").click());
+    await flush();
+    expect(lastSearch().categories).toEqual(["technology", "decoration", "food"]);
+    expect(liveText()).toContain("仅 Modrinth（CurseForge 无「装饰」分类）");
+
+    // 点掉接在后面的那枚：它从这一排撤下，焦点交给展开键
+    act(() => buttonByText("食物").click());
+    await flush();
+    expect(chipsOf("热门分类")).toHaveLength(7);
+    expect(document.activeElement).toBe(toggle);
+
+    // 回到不带分类的条件：进页时搜过，直接用缓存
+    act(() => buttonByText("清除分类").click());
+    await flush();
+    expect(pressed("热门分类")).toEqual([]);
+    expect(liveText()).not.toContain("仅 Modrinth");
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("资源包与光影展开后按组列出：资源包分风格、内容、分辨率，光影分风格、特性、性能；换类型时保留新类型也有的分类", async () => {
+    await mount({ page: "discover", kind: "resourcepack" });
+    const more = buttonByText("更多");
+    act(() => more.focus());
+    act(() => more.click());
+    await flush();
+    const groups = () => [...document.querySelectorAll('[role="group"]')].filter((g) => g.closest("[inert]") === null).map((g) => g.getAttribute("aria-label"));
+    expect(groups()).toEqual(expect.arrayContaining(["风格", "内容", "分辨率"]));
+    // 展开键换到最后一排的末尾，焦点跟着过去
+    const less = document.activeElement;
+    if (!(less instanceof HTMLButtonElement)) throw new Error("焦点不在按钮上");
+    expect([labelOf(less), less.closest('[role="group"]')?.getAttribute("aria-label")]).toEqual(["收起", "分辨率"]);
+    act(() => buttonByText("64x").click());
+    await flush();
+    act(() => buttonByText("写实").click());
+    await flush();
+    expect(lastSearch().categories).toEqual(["realistic", "64x"]);
+    const shaderTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find((t) => t.textContent === "光影");
+    if (shaderTab === undefined) throw new Error("找不到光影标签");
+    act(() => shaderTab.click());
+    await flush();
+    expect(groups()).toEqual(expect.arrayContaining(["风格", "特性", "性能"]));
+    expect(groups()).not.toContain("分辨率");
+    expect([lastSearch().resourceTypes, lastSearch().categories]).toEqual([["shader"], ["realistic"]]);
     expect(nav.route).toEqual({ page: "discover", kind: "shader" });
   });
 
@@ -466,7 +545,7 @@ describe("发现页：搜索", () => {
 
   it("热门分类每枚都留着对勾位：选中与取消只换对勾的显隐与按钮底色，胶囊不变宽", async () => {
     await mount();
-    const chips = () => [...document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="热门分类"] button')];
+    const chips = () => [...document.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="热门分类"] button[aria-pressed]')];
     const glyphs = () => chips().map((b) => b.querySelector('[data-glyph="check"]') !== null);
     const ALL = [true, true, true, true, true, true, true];
     expect(glyphs()).toEqual(ALL);
@@ -1044,7 +1123,7 @@ describe("发现页：换一组条件时回到结果区顶", () => {
     const scrollTop = scrolledTo(1500);
     act(() => buttonByText("优化").click());
     await flush();
-    expect(lastSearch().category).toBe("optimization");
+    expect(lastSearch().categories).toEqual(["optimization"]);
     expect(scrollTop()).toBe(REVEALED);
   });
 
@@ -1086,7 +1165,7 @@ describe("发现页：换一组条件时回到结果区顶", () => {
     const scrollTop = scrolledTo(120);
     act(() => buttonByText("优化").click());
     await flush();
-    expect(lastSearch().category).toBe("optimization");
+    expect(lastSearch().categories).toEqual(["optimization"]);
     expect(scrollTop()).toBe(120);
   });
 });

@@ -168,8 +168,9 @@ function searchResources(args: MockArgs): SearchResultDto {
   const read = argReader("search_resources", args);
   const limit = read.integer("limit");
   if (limit < 1 || limit > MAX_SEARCH_LIMIT) throw invalid(`每页条数须在 1 到 ${MAX_SEARCH_LIMIT} 之间，收到 ${limit}`);
-  const category = read.nullableString("category");
-  if (category !== null && !CATEGORY_KEY.test(category)) throw invalid(`分类键不合法：${category}`);
+  const categories = read.strings("categories");
+  const badCategory = categories.find((c) => !CATEGORY_KEY.test(c));
+  if (badCategory !== undefined) throw invalid(`分类键不合法：${badCategory}`);
   const gameVersions = read.strings("gameVersions").map((v) => v.trim());
   if (gameVersions.some((v) => v === "" || /\p{Cc}/u.test(v))) throw invalid("游戏版本不能为空或含控制字符");
   const cursor = parseCursor(args.cursor);
@@ -189,7 +190,7 @@ function searchResources(args: MockArgs): SearchResultDto {
     // 只搜一个平台时，合并卡只剩那个平台的一份：卡面、数字、来源都只按它算
     const sources = only === null ? project.sources : project.sources.filter((s) => s.platform === only);
     if (sources.length === 0 || !wanted.includes(project.resourceType)) continue;
-    if (category !== null && !project.categories.includes(category)) continue;
+    if (!categories.every((c) => project.categories.includes(c))) continue;
     if (loaders.length > 0 && !sourcesLoaders(sources).some((l) => loaders.includes(l))) continue;
     if (gameVersions.length > 0 && !sourcesGameVersions(sources).some((v) => gameVersions.includes(v))) continue;
     if (query !== "" && !`${project.title} ${project.description}`.toLowerCase().includes(query)) continue;
@@ -207,7 +208,7 @@ function searchResources(args: MockArgs): SearchResultDto {
   const nextOffset = offset + page.length;
   const exhausted = nextOffset >= sorted.length;
   const side = { offset: nextOffset, exhausted, total: sorted.length, absorbed: [] };
-  const skipped: SkippedPlatform[] = only === null ? [] : PLATFORMS.filter((p) => p !== only).map((platform) => ({ platform, reason: "filtered" }));
+  const skipped: SkippedPlatform[] = only === null ? [] : PLATFORMS.filter((p) => p !== only).map((platform) => ({ platform, reason: "filtered", categories: [] }));
   return {
     hits: page,
     total: sorted.length,

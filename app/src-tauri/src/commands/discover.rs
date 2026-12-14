@@ -78,7 +78,7 @@ fn search_result_dto(result: AggregateResult) -> SearchResultDto {
 pub(crate) struct SearchArgs {
     pub query: Option<String>,
     pub resource_types: Vec<String>,
-    pub category: Option<String>,
+    pub categories: Vec<String>,
     pub platform: Option<String>,
     pub loaders: Vec<String>,
     pub game_versions: Vec<String>,
@@ -97,7 +97,11 @@ pub(crate) fn parse_search(
             args.limit
         )));
     }
-    let category = args.category.map(|c| validate_category(&c)).transpose()?;
+    let categories = args
+        .categories
+        .iter()
+        .map(|c| validate_category(c))
+        .collect::<Result<Vec<_>, _>>()?;
     let game_versions = args
         .game_versions
         .into_iter()
@@ -130,7 +134,7 @@ pub(crate) fn parse_search(
             .iter()
             .map(|t| parse_resource_type(t))
             .collect::<Result<_, _>>()?,
-        category,
+        categories,
         loaders: args
             .loaders
             .iter()
@@ -163,14 +167,14 @@ fn validate_category(raw: &str) -> Result<String, CommandError> {
 
 /// 聚合搜索 Modrinth + CurseForge 一页。前端传字符串枚举，命令内构造 [`SearchQuery`]。
 ///
-/// `resourceTypes` 为空表示全部类型；`category` 取 Modrinth 分类键；`platform` 为 `null` 表示两个
-/// 平台都搜；`cursor` 首页传 `null`，之后原样回传上一页的 `next_cursor`。
+/// `resourceTypes` 为空表示全部类型；`categories` 取 Modrinth 分类键，几个之间为「与」，空表示不限；
+/// `platform` 为 `null` 表示两个平台都搜；`cursor` 首页传 `null`，之后原样回传上一页的 `next_cursor`。
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn search_resources(
     query: Option<String>,
     resource_types: Vec<String>,
-    category: Option<String>,
+    categories: Vec<String>,
     platform: Option<String>,
     loaders: Vec<String>,
     game_versions: Vec<String>,
@@ -182,7 +186,7 @@ pub async fn search_resources(
     let (search_query, only, cursor) = parse_search(SearchArgs {
         query,
         resource_types,
-        category,
+        categories,
         platform,
         loaders,
         game_versions,
@@ -1387,7 +1391,7 @@ mod tests {
         let (query, platform, parsed_cursor) = parse_search(SearchArgs {
             query: Some("  sodium  ".into()),
             resource_types: vec!["mod".into(), "data_pack".into()],
-            category: Some("semi-realistic".into()),
+            categories: vec!["semi-realistic".into(), "low".into()],
             platform: Some("modrinth".into()),
             loaders: vec!["neoforge".into()],
             game_versions: vec![" 1.21.1 ".into()],
@@ -1401,7 +1405,7 @@ mod tests {
             query.resource_types,
             vec![ResourceType::Mod, ResourceType::DataPack]
         );
-        assert_eq!(query.category.as_deref(), Some("semi-realistic"));
+        assert_eq!(query.categories, vec!["semi-realistic", "low"]);
         assert_eq!(query.loaders, vec![ModLoader::NeoForge]);
         assert_eq!(query.game_versions, vec!["1.21.1".to_string()]);
         assert_eq!(query.sort, SortField::Downloads);
@@ -1437,8 +1441,9 @@ mod tests {
         .is_ok());
         assert!(parse_search(SearchArgs { limit: 1, ..args() }).is_ok());
         for category in ["", "Optimization", "a b", "x\"]\"", &"a".repeat(65)] {
+            // 几个分类里只要有一个不合法就整体拒收
             let err = parse_search(SearchArgs {
-                category: Some(category.to_string()),
+                categories: vec!["food".into(), category.to_string()],
                 ..args()
             })
             .unwrap_err();
@@ -1476,10 +1481,11 @@ mod tests {
         let skipped = SkippedPlatform {
             platform: Platform::CurseForge,
             reason: petalfall_core::SkipReason::CategoryUnmapped,
+            categories: vec!["gui".into()],
         };
         assert_eq!(
             serde_json::to_value(skipped).unwrap(),
-            serde_json::json!({"platform": "curseforge", "reason": "category_unmapped"})
+            serde_json::json!({"platform": "curseforge", "reason": "category_unmapped", "categories": ["gui"]})
         );
         for (reason, name) in [
             (petalfall_core::SkipReason::Filtered, "filtered"),
