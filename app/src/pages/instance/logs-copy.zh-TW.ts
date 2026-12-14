@@ -141,7 +141,7 @@ export const CRASH_PAGE_COPY = {
   gpuDone: "已改用獨立顯示卡，下次啟動時生效",
   gpuToast: "已改用獨立顯示卡",
   gpuToastBody: (highPerformance) =>
-    `下次啟動遊戲時將使用 ${highPerformance}。如需改回，請參閱「設定 > ${SETTINGS_SECTION_LABEL.java}」中的「${GPU_COPY.title}」。`,
+    `下次啟動遊戲時將使用 ${highPerformance}。如需改回，請參閱「設定 > ${SETTINGS_SECTION_LABEL.java}」中的「${GPU_COPY.title}」`,
   memoryItem: "記憶體",
   javaItem: "Java",
 

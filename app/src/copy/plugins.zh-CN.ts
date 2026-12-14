@@ -12,6 +12,8 @@ export const PLUGIN_COPY = {
   urlConfirmBody: "将在浏览器中打开以下网址：",
   urlConfirmAction: "打开",
   screenedDeviceCode: "此处文字疑似引导输入微软登录代码，已隐藏。请勿输入他人提供的代码。",
+  /** 同一句用作通知正文：句末不加句号。 */
+  screenedDeviceCodeNotice: "此处文字疑似引导输入微软登录代码，已隐藏。请勿输入他人提供的代码",
   screenedRunCommand: SCREENED_RUN_COMMAND,
   /** 通知正文：警告在前，原文照常跟在后面。 */
   screenedRunCommandNotice: (text: string) => `${SCREENED_RUN_COMMAND}${text}`,

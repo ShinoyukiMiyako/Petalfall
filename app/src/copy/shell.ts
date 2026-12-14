@@ -36,14 +36,18 @@ export const SIDEBAR_COPY = { ...copy.SIDEBAR_COPY, waitingInstall: LAUNCH_COPY.
 
 export const PALETTE_COPY = { ...copy.PALETTE_COPY, stopGame: LAUNCH_COPY.stopGame, cancelLaunch: LAUNCH_COPY.cancel } as const;
 
-/** 本地压缩包不能导入的原因（domain/local-files 列为不能导入的那几种）；能导入的文件没有原因，传进来属调用方用错。 */
-export function localFileRefusal(file: IdentifiedFile): string {
+/**
+ * 本地压缩包不能导入的原因（domain/local-files 列为不能导入的那几种）；能导入的文件没有原因，传进来属调用方用错。
+ * place 是写在哪里：通知正文句末不加句号，导入窗口里照常加。
+ */
+export function localFileRefusal(file: IdentifiedFile, place: "toast" | "dialog"): string {
   if (file.kind === "unknown") return LOCAL_FILE_COPY.unknown;
   if (file.kind === "unreadable") return LOCAL_FILE_COPY.unreadable;
   if (file.folder !== null) {
-    if (file.kind === "resource_pack") return LOCAL_FILE_COPY.wrappedResourcePack(file.folder);
-    if (file.kind === "shader") return LOCAL_FILE_COPY.wrappedShader(file.folder);
-    if (file.kind === "data_pack") return LOCAL_FILE_COPY.wrappedDataPack(file.folder);
+    const toast = place === "toast";
+    if (file.kind === "resource_pack") return toast ? LOCAL_FILE_COPY.wrappedResourcePackToast(file.folder) : LOCAL_FILE_COPY.wrappedResourcePack(file.folder);
+    if (file.kind === "shader") return toast ? LOCAL_FILE_COPY.wrappedShaderToast(file.folder) : LOCAL_FILE_COPY.wrappedShader(file.folder);
+    if (file.kind === "data_pack") return toast ? LOCAL_FILE_COPY.wrappedDataPackToast(file.folder) : LOCAL_FILE_COPY.wrappedDataPack(file.folder);
   }
   throw new Error(`${file.path}（${file.kind}）可以导入，没有不能导入的原因`);
 }

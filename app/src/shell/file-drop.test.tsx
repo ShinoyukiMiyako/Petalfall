@@ -500,7 +500,7 @@ describe("窗口级拖放：资源页收资源包与光影", () => {
     await drop([RES, "D:\\notes.txt", WRAPPED, SHADER]);
     expect(target.onDrop.mock.calls).toEqual([[[RES, SHADER]]]);
     expect(nav.route).toEqual({ page: "home" });
-    expect(toastsNow()).toEqual([["warning", DROP_COPY.refusedOne("Wrapped.zip"), LOCAL_FILE_COPY.wrappedResourcePack("Faithful 32x")]]);
+    expect(toastsNow()).toEqual([["warning", DROP_COPY.refusedOne("Wrapped.zip"), LOCAL_FILE_COPY.wrappedResourcePackToast("Faithful 32x")]]);
     act(() => off.current());
 
     const locked = packTarget("游戏正在运行");
@@ -634,7 +634,7 @@ describe("窗口级拖放：.zip 按内容分流", () => {
 
     await drop([WRAPPED, RES]);
     expect(nav.route).toMatchObject({ page: "instance", place: { kind: "packs", files: [{ path: RES, kind: "resource_pack" }] } });
-    expect(toastsNow().at(-1)).toEqual(["warning", DROP_COPY.refusedOne("Wrapped.zip"), LOCAL_FILE_COPY.wrappedResourcePack("Faithful 32x")]);
+    expect(toastsNow().at(-1)).toEqual(["warning", DROP_COPY.refusedOne("Wrapped.zip"), LOCAL_FILE_COPY.wrappedResourcePackToast("Faithful 32x")]);
 
     await drop([NOTES, BROKEN]);
     expect(toastsNow().at(-1)).toEqual(["warning", DROP_COPY.refusedSome(2), TOAST_COPY.mixedReasons]);

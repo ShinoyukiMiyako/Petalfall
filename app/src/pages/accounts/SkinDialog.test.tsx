@@ -287,7 +287,7 @@ describe("更换皮肤弹窗：结局", () => {
     reply.resolve(CHANGED);
     await flush();
     expect(skinDialogOpen()).toBe(false);
-    expect(toasts()).toEqual([["success", "皮肤已更换", "游戏中需重新进入世界或服务器后才能显示新皮肤。"]]);
+    expect(toasts()).toEqual([["success", "皮肤已更换", "游戏中需重新进入世界或服务器后才能显示新皮肤"]]);
     expect(callsOf(ipc, "skin_info").slice(skinReads)).toContainEqual({ accountUuid: hanami.uuid });
     expect(buttonIn(spot(), "更换皮肤").hasAttribute("aria-busy")).toBe(false);
   });
@@ -306,7 +306,7 @@ describe("更换皮肤弹窗：结局", () => {
     await click(buttonIn(dialogTitled("恢复默认皮肤？"), "恢复默认"));
     expect(callsOf(ipc, "reset_skin")).toEqual([{ accountUuid: hanami.uuid }]);
     expect(skinDialogOpen()).toBe(false);
-    expect(toasts()).toEqual([["success", "已恢复默认皮肤", "游戏中需重新进入世界或服务器后才能显示。"]]);
+    expect(toasts()).toEqual([["success", "已恢复默认皮肤", "游戏中需重新进入世界或服务器后才能显示"]]);
   });
 
   it("闸内续期判定要重新登录：弹窗关掉、重读账户列表，聚光卡换成「重新登录」，不弹通知", async () => {
@@ -572,14 +572,14 @@ describe("更换皮肤弹窗：换好之后的通知", () => {
   it("账户在等回音期间被删：改弹说明，不带动作", async () => {
     await uploadWith({ skin: null, previous: { kind: "skin", key: PREV, model: "wide" }, notes: ["account_removed"] });
     const toast = onlyToast();
-    expect([toast.tone, toast.title, toast.body, toast.action]).toEqual(["info", "皮肤已更换", "服务器上的更换已生效。账户 Hanami 已在更换期间删除。", undefined]);
+    expect([toast.tone, toast.title, toast.body, toast.action]).toEqual(["info", "皮肤已更换", "服务器上的更换已生效。账户 Hanami 已在更换期间删除", undefined]);
   });
 
   it("读回的档案仍是之前的皮肤：成功通知之外另弹一条说明", async () => {
     await uploadWith(changedWith({ kind: "default" }, ["stale"]));
     expect(toasts()).toEqual([
-      ["success", "皮肤已更换", "游戏中需重新进入世界或服务器后才能显示新皮肤。"],
-      ["info", "新皮肤可能稍后才显示", "服务器已接受此次更换，读回的档案仍是之前的皮肤。请稍后刷新账户信息。"],
+      ["success", "皮肤已更换", "游戏中需重新进入世界或服务器后才能显示新皮肤"],
+      ["info", "新皮肤可能稍后才显示", "服务器已接受此次更换，读回的档案仍是之前的皮肤。请稍后刷新账户信息"],
     ]);
   });
 });

@@ -17,8 +17,8 @@ export const SHORTCUT_COPY = {
   placeholder: "新建的实例尚未安装完成，完成后才能创建快捷方式",
   /** 快捷方式的参数认不出来时的通知标题：此时不知道要启动哪个实例。 */
   launchError: "无法从快捷方式启动",
-  invalid: "快捷方式的参数无效。请重新创建快捷方式。",
-  instanceGone: (name: string) => `未找到实例「${name}」，可能已被删除或重命名。请重新创建快捷方式。`,
-  otherDirectoryBusy: "此实例位于其他游戏目录。有游戏或下载正在进行，结束后才能切换。",
+  invalid: "快捷方式的参数无效。请重新创建快捷方式",
+  instanceGone: (name: string) => `未找到实例「${name}」，可能已被删除或重命名。请重新创建快捷方式`,
+  otherDirectoryBusy: "此实例位于其他游戏目录。有游戏或下载正在进行，结束后才能切换",
   readError: "无法读取快捷方式的启动请求",
 } as const;

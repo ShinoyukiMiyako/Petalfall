@@ -206,10 +206,10 @@ function routeProblem(ctx: ChangeContext, problem: AccountProblem): void {
       void run(() => actions.reload("accounts"), ACTION_ERROR.refreshAccounts);
       return;
     case "not_approved":
-      actions.toast("error", APP_NOT_APPROVED.title, APP_NOT_APPROVED.body, { action: { label: APP_NOT_APPROVED.fixLabel, to: CLIENT_ID_SETTINGS } });
+      actions.toast("error", APP_NOT_APPROVED.title, APP_NOT_APPROVED.toastBody, { action: { label: APP_NOT_APPROVED.fixLabel, to: CLIENT_ID_SETTINGS } });
       return;
     case "no_client_id":
-      actions.toast("error", MSA_CLIENT_ID_MISSING.title, MSA_CLIENT_ID_MISSING.body, { action: { label: MSA_CLIENT_ID_MISSING.fixLabel, to: CLIENT_ID_SETTINGS } });
+      actions.toast("error", MSA_CLIENT_ID_MISSING.title, MSA_CLIENT_ID_MISSING.toastBody, { action: { label: MSA_CLIENT_ID_MISSING.fixLabel, to: CLIENT_ID_SETTINGS } });
       return;
   }
 }

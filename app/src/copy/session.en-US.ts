@@ -115,12 +115,14 @@ export const SENTENCE_END = "." satisfies Copy<typeof zh.SENTENCE_END>;
 export const APP_NOT_APPROVED = {
   title: "Sign-in app not approved",
   body: `The Microsoft app (client_id) that ${APP_NAME_EN} uses isn't approved for Minecraft services. Your account and network aren't the cause. You can switch to an approved client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced.`,
+  toastBody: `The Microsoft app (client_id) that ${APP_NAME_EN} uses isn't approved for Minecraft services. Your account and network aren't the cause. You can switch to an approved client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced`,
   fixLabel: "Open Settings",
 } satisfies Copy<typeof zh.APP_NOT_APPROVED>;
 
 export const MSA_CLIENT_ID_MISSING = {
   title: "Microsoft sign-in not included",
   body: `This version of ${APP_NAME_EN} doesn't include a Microsoft app client_id, like all self-built versions and forks. To sign in, register an app, get it approved, and enter its client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced.`,
+  toastBody: `This version of ${APP_NAME_EN} doesn't include a Microsoft app client_id, like all self-built versions and forks. To sign in, register an app, get it approved, and enter its client_id in Settings > ${SETTINGS_SECTION_LABEL.general} > Advanced`,
   reason: "This version doesn't include Microsoft sign-in. Enter a client_id in Settings to use it",
   onboardingReason: "This version doesn't include Microsoft sign-in. Finish the setup wizard first, then enter a client_id in Settings",
   fixLabel: "Open Settings",

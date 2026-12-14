@@ -105,7 +105,7 @@ export const PALETTE_COPY = {
   addOffline: "Add offline account",
   searchDiscover: (query: string) => `Search Discover for “${query}”`,
   pluginsUnreadable: "Couldn't read plugin commands",
-  pluginCrashed: "The plugin ran into an error. Details are in the plugin log.",
+  pluginCrashed: "The plugin ran into an error. Details are in the plugin log",
   footSelect: "Select",
   footRun: "Run",
   footOpen: "Open anytime",
@@ -126,13 +126,13 @@ export const DROP_COPY = {
   packsHint: "Drop to add resource or shader packs",
   packsLocked: "Can't add resource or shader packs right now",
   mixedTitle: "Can't import different kinds of files at once",
-  mixedBody: (kinds) => `The dropped files include ${kinds.length === 2 ? kinds.join(" and ") : `${kinds.slice(0, -1).join(", ")}, and ${kinds[kinds.length - 1]}`}. Drop each kind separately.`,
+  mixedBody: (kinds) => `The dropped files include ${kinds.length === 2 ? kinds.join(" and ") : `${kinds.slice(0, -1).join(", ")}, and ${kinds[kinds.length - 1]}`}. Drop each kind separately`,
   groupName: { modpack: "modpacks", world: "worlds", packs: "resource or shader packs", data_packs: "data packs" },
   oneAtATimeTitle: "Some files weren't imported",
-  oneAtATimeBody: (name) => `Modpacks and worlds are imported one file at a time. Opened “${name}”.`,
+  oneAtATimeBody: (name) => `Modpacks and worlds are imported one file at a time. Opened “${name}”`,
   refusedOne: (name) => `Can't import “${name}”`,
   refusedSome: (count) => (count === 1 ? "1 file can't be imported" : `${count} files can't be imported`),
-  noInstance: { title: "No instances available", body: "Worlds, resource packs, shader packs, and data packs go into an instance. Create an instance first." },
+  noInstance: { title: "No instances available", body: "Worlds, resource packs, shader packs, and data packs go into an instance. Create an instance first" },
 } satisfies Copy<typeof zh.DROP_COPY>;
 
 export const LOCAL_FILE_COPY = {
@@ -141,6 +141,9 @@ export const LOCAL_FILE_COPY = {
   wrappedResourcePack: (folder) => `The resource pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then add that folder on the instance's Resources tab.`,
   wrappedShader: (folder) => `The shader pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then add that folder on the instance's Resources tab.`,
   wrappedDataPack: (folder) => `The data pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then put that folder in the world's datapacks folder.`,
+  wrappedResourcePackToast: (folder) => `The resource pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then add that folder on the instance's Resources tab`,
+  wrappedShaderToast: (folder) => `The shader pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then add that folder on the instance's Resources tab`,
+  wrappedDataPackToast: (folder) => `The data pack is inside the folder “${folder}” in this archive, so the game can't recognize it. Extract the archive, then put that folder in the world's datapacks folder`,
 } satisfies Copy<typeof zh.LOCAL_FILE_COPY>;
 
 export const FILE_PICK_COPY = {

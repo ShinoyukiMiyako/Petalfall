@@ -250,7 +250,7 @@ export function ImportModpackDialog({ request, onClose, online, fitInstance }: I
           placeLocalFiles(action.place, fitInstance === null ? undefined : fitInstance);
         } else if (plan.refused.length > 0) {
           setSorting(null);
-          setRefusal(localFileRefusal(identified));
+          setRefusal(localFileRefusal(identified, "dialog"));
         } else {
           startRead(file);
         }

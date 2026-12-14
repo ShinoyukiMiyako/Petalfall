@@ -2771,7 +2771,7 @@ export class LauncherStore {
     switch (event.kind) {
       case "notify": {
         const title = PLUGIN_COPY.notifyTitle(event.plugin_name);
-        if (event.screened === "device_code") this.pushToast("warning", title, PLUGIN_COPY.screenedDeviceCode);
+        if (event.screened === "device_code") this.pushToast("warning", title, PLUGIN_COPY.screenedDeviceCodeNotice);
         else if (event.screened === "run_command") this.pushToast("warning", title, PLUGIN_COPY.screenedRunCommandNotice(event.text));
         else this.pushToast(event.tone, title, event.text);
         return;
@@ -4707,8 +4707,8 @@ export class LauncherStore {
         await store.fetchAccounts();
         if (outcome === "refreshed") invalidateResources(`skin:${uuid}`);
         // 通用错误通知只有后端原文，玩家看不到换 client_id 的入口
-        if (outcome === "not_approved") store.pushToast("error", APP_NOT_APPROVED.title, APP_NOT_APPROVED.body, { label: APP_NOT_APPROVED.fixLabel, to: { page: "settings", section: "general" } });
-        if (outcome === "no_client_id") store.pushToast("error", MSA_CLIENT_ID_MISSING.title, MSA_CLIENT_ID_MISSING.body, { label: MSA_CLIENT_ID_MISSING.fixLabel, to: { page: "settings", section: "general" } });
+        if (outcome === "not_approved") store.pushToast("error", APP_NOT_APPROVED.title, APP_NOT_APPROVED.toastBody, { label: APP_NOT_APPROVED.fixLabel, to: { page: "settings", section: "general" } });
+        if (outcome === "no_client_id") store.pushToast("error", MSA_CLIENT_ID_MISSING.title, MSA_CLIENT_ID_MISSING.toastBody, { label: MSA_CLIENT_ID_MISSING.fixLabel, to: { page: "settings", section: "general" } });
         return outcome;
       },
       async addOfflineAccount(name) {

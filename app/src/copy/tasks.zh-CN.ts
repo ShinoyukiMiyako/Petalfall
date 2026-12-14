@@ -475,13 +475,13 @@ export const TASK_TOAST = {
   upgraded: (instance: string, to: string, body: string) => ({ title: `「${instance}」已升级到 ${to}`, body }),
   reverted: (instance: string) => ({
     title: `已回滚「${instance}」的升级`,
-    body: "游戏版本、加载器与 Mod 已恢复到升级前。存档未改动，如需恢复，请在存档备份中选择升级前的备份。",
+    body: "游戏版本、加载器与 Mod 已恢复到升级前。存档未改动，如需恢复，请在存档备份中选择升级前的备份",
   }),
   switchAction: "切换过去",
   failedMany: (count: number, body: string) => ({ title: `${count} 个下载失败`, body }),
   cancelled: (title: string) => ({ title: `已取消：${title}` }),
   /** 运行中的整合包导入与首次订阅被取消：已下载的文件留在重试位里，再次安装时先取回。 */
-  cancelledKeeping: (title: string) => ({ title: `已取消：${title}`, body: "已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载。" }),
+  cancelledKeeping: (title: string) => ({ title: `已取消：${title}`, body: "已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载" }),
   /** 备份、导出、恢复存档的任务失败：它们不是下载，不并进「n 个下载失败」。 */
   worldFailed: (title: string, reason: string) => ({ title: `${title}失败`, body: reason }),
   backupStarted: (world: string) => ({ title: `已开始备份「${world}」`, body: "进度见下载任务" }),
