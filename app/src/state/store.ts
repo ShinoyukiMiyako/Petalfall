@@ -328,6 +328,8 @@ export interface ImportForeignSpec {
   mcVersion: string;
   loader: LoaderKind;
   loaderVersion: string | null;
+  /** 不复制存档目录：几个安装配置共用一个游戏文件夹时，只让其中一个带上存档。 */
+  skipSaves?: boolean;
 }
 
 /** 订阅自托管签名整合包的入参：名称就是新实例的 id，入队时即可拿到。 */
@@ -5909,7 +5911,8 @@ export class LauncherStore {
             title: FOREIGN_TASK_TEXT.title(spec.launcherName, spec.name),
             detail: FOREIGN_TASK_TEXT.detail(spec.mcVersion, LOADER_NAME[spec.loader]),
             instanceId: spec.name,
-            spec: { command: "import_foreign_instance", args: { source: spec.source, name: spec.name } },
+            // skipSaves 只在为真时写进任务：旧任务没有这个键，后端按假处理
+            spec: { command: "import_foreign_instance", args: { source: spec.source, name: spec.name, ...(spec.skipSaves === true ? { skipSaves: true } : {}) } },
           },
           { type: "modpack", name: spec.name, cover: spec.cover, modCount: null, mcVersion: spec.mcVersion, loader: spec.loader, loaderVersion: spec.loaderVersion, autoPin },
           spec.name,

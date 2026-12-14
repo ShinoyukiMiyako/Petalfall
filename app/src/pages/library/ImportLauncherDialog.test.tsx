@@ -40,6 +40,8 @@ vi.mock("../../shell/platform", async (orig) => {
 const NOW = Date.UTC(2026, 11, 2, 12);
 /** 假后端里 Prism Launcher 的数据目录。 */
 const PRISM_ROOT = "C:\\Users\\player\\AppData\\Roaming\\PrismLauncher";
+/** 假后端里官方启动器的 .minecraft。 */
+const OFFICIAL_ROOT = "C:\\Users\\player\\AppData\\Roaming\\.minecraft";
 
 let view: Rendered | undefined;
 let launcher: LauncherApi;
@@ -114,6 +116,13 @@ function instanceRow(name: string): HTMLButtonElement {
   return found;
 }
 
+/** 官方启动器一组里某个安装配置的勾选框，按称呼认。 */
+function profileBox(title: string): HTMLButtonElement {
+  const found = live<HTMLButtonElement>('[role="checkbox"]').find((b) => b.getAttribute("aria-label") === title);
+  if (found === undefined) throw new Error(`弹窗里没有安装配置「${title}」的勾选框`);
+  return found;
+}
+
 /** 各组的标题（来源启动器的名字），按显示顺序。 */
 const groupTitles = () => live("h3").map((h) => h.textContent);
 const text = () => dialog().textContent;
@@ -166,7 +175,7 @@ describe("从其他启动器导入：选实例", () => {
   it("按来源分组列出默认位置的实例：版本与加载器、部分组件不导入的标签，读不出的单列原因", async () => {
     await mount();
     await openDialog();
-    expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App"]);
+    expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App", "官方启动器"]);
     expect(text()).toContain(PRISM_ROOT);
     expect(instanceRow("樱花小镇").textContent).toBe("樱花小镇1.21.1 · Fabric");
     // 带标签的行只有标题是按钮，标签在行尾
@@ -182,7 +191,7 @@ describe("从其他启动器导入：选实例", () => {
     await mount();
     await openDialog();
     expect(text()).toContain(IMPORT_LAUNCHER_COPY.emptyTitle);
-    expect(text()).toContain("未在默认位置找到 Prism Launcher、MultiMC、Modrinth App 或 CurseForge 的实例。请选择其他启动器或实例所在的文件夹。");
+    expect(text()).toContain("未在默认位置找到 Prism Launcher、MultiMC、Modrinth App、CurseForge 或官方启动器的实例。请选择其他启动器或实例所在的文件夹。");
     expect(button(IMPORT_LAUNCHER_COPY.pickFolder)).toBeDefined();
   });
 
@@ -195,7 +204,7 @@ describe("从其他启动器导入：选实例", () => {
     await afterMotion();
     expect(vi.mocked(pickFolder)).toHaveBeenCalledWith("选择其他启动器或实例所在的文件夹");
     expect(callsOf(ipc, "scan_foreign_folder")).toEqual([{ path: "D:\\Games\\MultiMC\\instances\\空岛" }]);
-    expect(groupTitles()).toEqual(["MultiMC", "Prism Launcher", "Modrinth App"]);
+    expect(groupTitles()).toEqual(["MultiMC", "Prism Launcher", "Modrinth App", "官方启动器"]);
     expect(instanceRow("空岛").textContent).toBe("空岛1.20.1 · Fabric");
 
     // 再选 Prism 的数据目录：换掉上一个文件夹，Prism 这一组只出现在最上面
@@ -203,7 +212,7 @@ describe("从其他启动器导入：选实例", () => {
     click(button(IMPORT_LAUNCHER_COPY.pickFolder));
     await flush();
     await afterMotion();
-    expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App"]);
+    expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App", "官方启动器"]);
     expect(live<HTMLButtonElement>("li button").filter((b) => b.textContent !== null && b.textContent.startsWith("樱花小镇"))).toHaveLength(1);
   });
 
@@ -216,7 +225,7 @@ describe("从其他启动器导入：选实例", () => {
     await afterMotion();
     const alert = live('[role="alert"]')[0];
     expect(alert.textContent).toBe(`${FOREIGN_ACTION_ERROR.scan}无法导入 D:\\Games\\empty：未识别出其他启动器的实例`);
-    expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App"]);
+    expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App", "官方启动器"]);
   });
 
   it("关闭弹窗重开后再次选择同一个文件夹会重新扫描，不复用上次的就绪缓存", async () => {
@@ -235,6 +244,7 @@ describe("从其他启动器导入：选实例", () => {
                 minecraft: "1.21.1",
                 loader: { kind: "fabric", version: "0.16.9" },
                 unsupported: [],
+                profile: null,
               },
             ],
             broken: [],
@@ -243,7 +253,7 @@ describe("从其他启动器导入：选实例", () => {
             launcher: "modrinth_app",
             root: folderPath,
             instances: [],
-            broken: [{ dir: `${folderPath}\\profiles\\新建整合包`, reason: { kind: "other", text: "尚未安装完成" } }],
+            broken: [{ dir: `${folderPath}\\profiles\\新建整合包`, reason: { kind: "other", text: "尚未安装完成" }, profile: null }],
           },
     );
 
@@ -289,7 +299,7 @@ describe("从其他启动器导入：确认", () => {
     await mount();
     await openDialog();
     await choose("樱花小镇");
-    expect(callsOf(ipc, "preview_foreign_import")).toEqual([{ source: { kind: "folder", launcher: "prism", dir: `${PRISM_ROOT}\\instances\\樱花小镇` } }]);
+    expect(callsOf(ipc, "preview_foreign_import")).toEqual([{ source: { kind: "folder", launcher: "prism", dir: `${PRISM_ROOT}\\instances\\樱花小镇` }, skipSaves: false }]);
     expect(live<HTMLInputElement>("input")[0].value).toBe("樱花小镇");
     expect(text()).toContain("将复制 1,284 个文件，共 412 MB");
     expect(text()).toContain("1 个链接不会复制");
@@ -372,6 +382,7 @@ describe("从其他启动器导入：确认", () => {
               minecraft: "1.21.4",
               loader: { kind: "fabric", version: "0.16.10" },
               unsupported: [],
+              profile: null,
             },
             files: 2_000,
             bytes: 800 * 1_048_576,
@@ -386,6 +397,7 @@ describe("从其他启动器导入：确认", () => {
               minecraft: "1.20.1",
               loader: { kind: "fabric", version: "0.15.0" },
               unsupported: [],
+              profile: null,
             },
             files: 1_284,
             bytes: 412 * 1_048_576,
@@ -418,5 +430,84 @@ describe("从其他启动器导入：确认", () => {
     const task = launcher.state.tasks.find((t) => t.spec.command === "import_foreign_instance");
     expect(task?.detail).toBe("1.21.4 · Fabric");
     expect(launcher.state.instances.find((inst) => inst.id === "樱花小镇")).toMatchObject({ placeholder: true, mcVersion: "1.21.4", loaderVersion: "0.16.10" });
+  });
+});
+
+describe("从其他启动器导入：官方启动器", () => {
+  it("安装配置是勾选行：没有名字的按所选版本称呼，列出游戏文件夹；读不出的按配置名单列；勾选之前「下一步」置灰", async () => {
+    await mount();
+    await openDialog();
+    expect(text()).toContain(IMPORT_LAUNCHER_COPY.profilesHint);
+    expect(profileBox("最新版本").closest("li")?.textContent).toBe("最新版本1.21.4 · 原版 · 默认游戏文件夹");
+    expect(profileBox("fabric-loader-1.21.1").closest("li")?.textContent).toBe("fabric-loader-1.21.11.21.1 · Fabric · 默认游戏文件夹");
+    expect(profileBox("生存服务器").closest("li")?.textContent).toBe("生存服务器1.20.1 · Forge · 生存服务器");
+    const broken = live("li").find((li) => li.textContent !== null && li.textContent.startsWith("混合加载器"));
+    expect(broken?.textContent).toBe(`混合加载器无法读取：无法导入 ${OFFICIAL_ROOT}\\versions\\mixed：实例同时使用了多个加载器：Fabric、Quilt`);
+
+    expect(button(IMPORT_LAUNCHER_COPY.next).disabled).toBe(true);
+    click(profileBox("生存服务器"));
+    expect(profileBox("生存服务器").getAttribute("aria-checked")).toBe("true");
+    expect(button(IMPORT_LAUNCHER_COPY.next).disabled).toBe(false);
+    click(profileBox("生存服务器"));
+    expect(button(IMPORT_LAUNCHER_COPY.next).disabled).toBe(true);
+  });
+
+  it("共用 .minecraft 的两个安装配置：存档只随最近游玩的那个导入，另一个按不复制存档预览与入队；名称互相重名时置灰", async () => {
+    const running = deferred<never>();
+    ipc.overrides.set("import_foreign_instance", () => running.promise);
+    await mount();
+    await openDialog();
+    click(profileBox("最新版本"));
+    click(profileBox("fabric-loader-1.21.1"));
+    click(profileBox("生存服务器"));
+    click(button(IMPORT_LAUNCHER_COPY.next));
+    await flush();
+    await afterMotion();
+
+    const official = (profile: string) => ({ kind: "official", data_dir: OFFICIAL_ROOT, file: "standard", profile });
+    const latest = official("8c4a1e5f0b6d4c2a9e7f3b1d5a6c8e0f");
+    const fabric = official("fabric-loader-1.21.1");
+    const server = official("c0ffee00c0ffee00c0ffee00c0ffee00");
+    expect(callsOf(ipc, "preview_foreign_import")).toEqual([
+      { source: latest, skipSaves: false },
+      { source: fabric, skipSaves: true },
+      { source: server, skipSaves: false },
+    ]);
+    expect(live<HTMLInputElement>("input").map((input) => input.value)).toEqual(["最新版本", "fabric-loader-1.21.1", "生存服务器"]);
+    const block = (title: string) => {
+      const found = live("section").find((el) => el.getAttribute("aria-label") === title);
+      if (found === undefined) throw new Error(`批量确认里没有「${title}」这一块`);
+      return found.textContent;
+    };
+    expect(text()).toContain(IMPORT_LAUNCHER_COPY.sharedNote);
+    expect(block("最新版本")).toContain(IMPORT_LAUNCHER_COPY.latest(false, "1.21.4"));
+    expect(block("最新版本")).toContain(IMPORT_LAUNCHER_COPY.savesHere(["fabric-loader-1.21.1"]));
+    expect(block("最新版本")).toContain("将复制 486 个文件，共 238 MB");
+    expect(block("fabric-loader-1.21.1")).toContain(IMPORT_LAUNCHER_COPY.savesElsewhere("最新版本"));
+    expect(block("fabric-loader-1.21.1")).toContain("将复制 110 个文件，共 47.0 MB");
+    expect(block("生存服务器")).toContain(IMPORT_LAUNCHER_COPY.gameFolder("D:\\Games\\生存服务器"));
+    expect(block("生存服务器")).not.toContain(IMPORT_LAUNCHER_COPY.savesElsewhere("最新版本"));
+    expect(text()).toContain(IMPORT_LAUNCHER_COPY.keepProfiles);
+
+    const submit = button(IMPORT_LAUNCHER_COPY.submitMany(3));
+    expect(submit.disabled).toBe(false);
+    setInput(live<HTMLInputElement>("input")[1], "最新版本");
+    expect(submit.disabled).toBe(true);
+    expect(text()).toContain(INSTANCE_NAME_ERROR.duplicate);
+    setInput(live<HTMLInputElement>("input")[1], "Fabric");
+    expect(submit.disabled).toBe(false);
+
+    click(submit);
+    await flush();
+    await afterMotion();
+    const tasks = launcher.state.tasks.filter((t) => t.spec.command === "import_foreign_instance");
+    expect(tasks.map((t) => t.spec.args)).toEqual([
+      { source: latest, name: "最新版本" },
+      { source: fabric, name: "Fabric", skipSaves: true },
+      { source: server, name: "生存服务器" },
+    ]);
+    expect(tasks.map((t) => t.title)).toEqual(["从官方启动器导入 最新版本", "从官方启动器导入 Fabric", "从官方启动器导入 生存服务器"]);
+    expect(launcher.state.toasts.map((t) => `${t.tone}:${t.title}`)).toContain("info:已开始导入 3 个实例");
+    expect(document.querySelector('[role="dialog"]:not([inert])')).toBeNull();
   });
 });

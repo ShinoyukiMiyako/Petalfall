@@ -103,6 +103,21 @@ describe("从其他启动器导入：入队与落地", () => {
     expect(store.getState().toasts.map((t) => t.title)).toContain(TASK_TOAST.imported(NAME, null).title);
   });
 
+  it("不复制存档时命令参数带上 skipSaves；连着入队的几个名字互不相撞", async () => {
+    ipc.overrides.set("import_foreign_instance", () => new Promise(() => {}));
+    const official: ForeignInstanceRef = { kind: "official", data_dir: "C:\\Users\\player\\AppData\\Roaming\\.minecraft", file: "standard", profile: "fabric" };
+    await store.actions.importForeignInstance({ ...SPEC, source: official, name: "最新版本" });
+    await store.actions.importForeignInstance({ ...SPEC, source: official, name: "Fabric", skipSaves: true });
+    await expect(store.actions.importForeignInstance({ ...SPEC, source: official, name: "fabric" })).rejects.toThrow(INSTANCE_NAME_ERROR.duplicate);
+    await settle();
+
+    expect(store.getState().tasks.map((t) => t.spec.args)).toEqual([
+      { source: official, name: "最新版本" },
+      { source: official, name: "Fabric", skipSaves: true },
+    ]);
+    expect(callsOf(ipc, "import_foreign_instance").map((a) => a.skipSaves)).toEqual([undefined, true]);
+  });
+
   it("与已有实例同名（不分大小写）时不入队，抛出名称校验的原文", async () => {
     await expect(store.actions.importForeignInstance({ ...SPEC, name: "创造" })).rejects.toThrow(INSTANCE_NAME_ERROR.duplicate);
     expect(store.getState().tasks).toEqual([]);

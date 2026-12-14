@@ -72,6 +72,9 @@ export const RELEASE_CHANNEL_LABEL: Readonly<Record<ReleaseChannel, string>> = {
 /** 没有加载器的原版游戏，与各加载器的名称并列。 */
 export const VANILLA_NAME = "原版";
 
+/** Mojang 的官方启动器，与其他启动器的产品名并列。 */
+export const OFFICIAL_LAUNCHER_NAME = "官方启动器";
+
 /** Mod 变更历史里查不到来源的旧文件：写在版本的位置上。后端 mods.rs 把同样的两个字存进了历史文件，改这里就认不出来。 */
 export const UNKNOWN_MOD_VERSION = "未知";
 

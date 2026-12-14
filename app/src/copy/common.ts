@@ -83,12 +83,13 @@ export const EXTRA_LOADER_NAME: Readonly<Record<ExtraLoaderKind, string>> = {
   liteloader: "LiteLoader",
 };
 
-/** 其他启动器的产品名，原样显示。 */
+/** 其他启动器的产品名，原样显示；官方启动器按界面语言称呼。 */
 export const FOREIGN_LAUNCHER_LABEL: Readonly<Record<ForeignLauncher, string>> = {
   prism: "Prism Launcher",
   multimc: "MultiMC",
   modrinth_app: "Modrinth App",
   curseforge: "CurseForge",
+  official: copy.OFFICIAL_LAUNCHER_NAME,
 };
 
 // ---------------------------------------------------------------- 封面预设

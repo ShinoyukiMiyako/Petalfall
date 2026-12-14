@@ -1,6 +1,6 @@
 // 从其他启动器导入实例、读取其他启动器版本设置的假后端。浏览器里没有别的启动器的文件，来源与版本设置都是写死的夹具：
-// 默认位置扫到两个来源（prism 两个实例、一条读不出；modrinth_app 一个实例）；用户选的文件夹以 \empty 结尾时认不出，
-// 其余一律当作一个实例文件夹（路径里带 curseforge、multimc 字样的按那个来源认，别的按 prism），选的正好是夹具的根目录时
+// 默认位置扫到三个来源（prism 两个实例、一条读不出；modrinth_app 一个实例；官方启动器三个安装配置、一条读不出，其中两个
+// 共用 .minecraft）；用户选的文件夹以 \empty 结尾时认不出，其余一律当作一个实例文件夹（路径里带 curseforge、multimc 字样的按那个来源认，别的按 prism），选的正好是夹具的根目录时
 // 回夹具本身。导入是长任务：校验参数、核对游戏目录、占住实例名与原版、按与后端同一张步骤表报步骤与假进度，
 // 成功后新实例进入实例 mock，再按映射结果写实例设置（隔离一律开启）。写设置要以「改动」占住实例，与导入期间的「安装」
 // 互斥，所以放在导入的占用放开之后。
@@ -52,6 +52,7 @@ const MB = 1_048_576;
 const PRISM_ROOT = "C:\\Users\\player\\AppData\\Roaming\\PrismLauncher";
 const PRISM_INSTANCES = `${PRISM_ROOT}\\instances`;
 const MODRINTH_ROOT = "C:\\Users\\player\\AppData\\Roaming\\ModrinthApp";
+const OFFICIAL_ROOT = "C:\\Users\\player\\AppData\\Roaming\\.minecraft";
 
 /** 文件夹形式的来源只有这三种；modrinth_app 的实例按设置目录与库里的 path 列指认。 */
 type FolderLauncher = Extract<ForeignInstanceRef, { kind: "folder" }>["launcher"];
@@ -60,11 +61,12 @@ const FOLDER_LAUNCHERS: readonly FolderLauncher[] = ["prism", "multimc", "cursef
 /** 后端给的映射结果：不迁移的原因是种类加参数。 */
 type RawMappedSettings = MappedSettingsDto<IgnoredReasonDto>;
 
-/** 一个可导入的假实例：列表里的那一行，加上导入前确认要的复制量、不复制的链接与映射结果。 */
+/** 一个可导入的假实例：列表里的那一行，加上导入前确认要的复制量（其中存档占多少）、不复制的链接与映射结果。 */
 interface MockForeignInstance {
   dto: ForeignInstanceDto<UnsupportedComponentDto>;
   files: number;
   bytes: number;
+  saves: { files: number; bytes: number };
   links: string[];
   mapped: RawMappedSettings;
 }
@@ -93,9 +95,11 @@ const SOURCES: readonly MockForeignSource[] = [
           minecraft: "1.21.1",
           loader: { kind: "fabric", version: "0.16.9" },
           unsupported: [],
+          profile: null,
         },
         files: 1_284,
         bytes: 412 * MB,
+        saves: { files: 312, bytes: 96 * MB },
         links: ["resourcepacks/共享资源包"],
         mapped: {
           ...noMapping(),
@@ -114,9 +118,11 @@ const SOURCES: readonly MockForeignSource[] = [
           minecraft: "1.20.1",
           loader: { kind: "forge", version: "47.3.0" },
           unsupported: [{ kind: "component", name: "OptiFine" }],
+          profile: null,
         },
         files: 3_906,
         bytes: 1_236 * MB,
+        saves: { files: 0, bytes: 0 },
         links: [],
         mapped: { ...noMapping(), ignored: [{ key: "LaunchMaximized", reason: { kind: "maximized_window" } }] },
       },
@@ -125,6 +131,7 @@ const SOURCES: readonly MockForeignSource[] = [
       {
         dir: `${PRISM_INSTANCES}\\旧版整合包`,
         reason: { kind: "foreign_invalid", path: `${PRISM_INSTANCES}\\旧版整合包\\mmc-pack.json`, reason: { kind: "pack_format" } },
+        profile: null,
       },
     ],
   },
@@ -140,9 +147,11 @@ const SOURCES: readonly MockForeignSource[] = [
           minecraft: "1.21.1",
           loader: { kind: "neoforge", version: "21.1.77" },
           unsupported: [],
+          profile: null,
         },
         files: 2_517,
         bytes: 860 * MB,
+        saves: { files: 410, bytes: 152 * MB },
         links: [],
         mapped: {
           ...noMapping(),
@@ -153,6 +162,70 @@ const SOURCES: readonly MockForeignSource[] = [
       },
     ],
     broken: [],
+  },
+  {
+    launcher: "official",
+    root: OFFICIAL_ROOT,
+    instances: [
+      {
+        // 官方启动器默认的「最新版本」：名字为空，用 .minecraft 本身，最近玩过
+        dto: {
+          source: { kind: "official", data_dir: OFFICIAL_ROOT, file: "standard", profile: "8c4a1e5f0b6d4c2a9e7f3b1d5a6c8e0f" },
+          name: "",
+          game_dir: OFFICIAL_ROOT,
+          minecraft: "1.21.4",
+          loader: null,
+          unsupported: [],
+          profile: { kind: "latest_release", last_used: "2026-12-10T12:00:00.000Z" },
+        },
+        files: 486,
+        bytes: 238 * MB,
+        saves: { files: 402, bytes: 205 * MB },
+        links: [],
+        mapped: noMapping(),
+      },
+      {
+        // Fabric 安装器加的配置：也用 .minecraft，与上面那个共用存档
+        dto: {
+          source: { kind: "official", data_dir: OFFICIAL_ROOT, file: "standard", profile: "fabric-loader-1.21.1" },
+          name: "fabric-loader-1.21.1",
+          game_dir: OFFICIAL_ROOT,
+          minecraft: "1.21.1",
+          loader: { kind: "fabric", version: "0.16.9" },
+          unsupported: [],
+          profile: { kind: "custom", last_used: "2026-11-20T08:00:00.000Z" },
+        },
+        files: 512,
+        bytes: 252 * MB,
+        saves: { files: 402, bytes: 205 * MB },
+        links: [],
+        mapped: { ...noMapping(), jvm_args: "-Xmx4G -XX:+UseG1GC" },
+      },
+      {
+        // 手建的配置：另设游戏文件夹、Java 与窗口大小
+        dto: {
+          source: { kind: "official", data_dir: OFFICIAL_ROOT, file: "standard", profile: "c0ffee00c0ffee00c0ffee00c0ffee00" },
+          name: "生存服务器",
+          game_dir: "D:\\Games\\生存服务器",
+          minecraft: "1.20.1",
+          loader: { kind: "forge", version: "47.3.0" },
+          unsupported: [],
+          profile: { kind: "custom", last_used: "2026-12-01T08:00:00.000Z" },
+        },
+        files: 1_906,
+        bytes: 734 * MB,
+        saves: { files: 288, bytes: 120 * MB },
+        links: [],
+        mapped: { ...noMapping(), java: "C:\\Program Files\\Java\\jdk-17\\bin\\javaw.exe", jvm_args: "-Xmx6G", resolution: { width: 1600, height: 900 } },
+      },
+    ],
+    broken: [
+      {
+        dir: OFFICIAL_ROOT,
+        reason: { kind: "foreign_unsupported", dir: `${OFFICIAL_ROOT}\\versions\\mixed`, reason: { kind: "several_loaders", names: ["Fabric", "Quilt"] } },
+        profile: { id: "mixed", name: "混合加载器", kind: "custom" },
+      },
+    ],
   },
 ];
 
@@ -243,7 +316,15 @@ function parseRef(cmd: string, raw: unknown): ForeignInstanceRef {
     if (!isSafeFileName(profile)) throw invalidArgument("profile", `profile 不是单个文件夹名：${profile}`);
     return { kind: "modrinth_app", data_dir: dataDir, profile };
   }
-  throw tauriArgError(cmd, "source", `unknown variant \`${String(record.kind)}\`, expected \`folder\` or \`modrinth_app\``);
+  if (record.kind === "official") {
+    const dataDir = absolutePath("data_dir", text("data_dir"));
+    const file = text("file");
+    const profile = text("profile");
+    if (file !== "standard" && file !== "microsoft_store") throw invalidArgument("file", `未知的配置文件：${file}`);
+    if (profile === "") throw invalidArgument("profile", "profile 不能为空");
+    return { kind: "official", data_dir: dataDir, file, profile };
+  }
+  throw tauriArgError(cmd, "source", `unknown variant \`${String(record.kind)}\`, expected one of \`folder\`, \`modrinth_app\`, \`official\``);
 }
 
 // ---------------------------------------------------------------- 来源与实例
@@ -279,9 +360,11 @@ function folderInstance(launcher: FolderLauncher, dir: string): MockForeignInsta
       minecraft: "1.20.1",
       loader: { kind: "fabric", version: "0.15.11" },
       unsupported: [],
+      profile: null,
     },
     files: 640,
     bytes: 180 * MB,
+    saves: { files: 120, bytes: 48 * MB },
     links: [],
     mapped: noMapping(),
   };
@@ -290,6 +373,7 @@ function folderInstance(launcher: FolderLauncher, dir: string): MockForeignInsta
 function sameRef(a: ForeignInstanceRef, b: ForeignInstanceRef): boolean {
   if (a.kind === "folder" && b.kind === "folder") return a.launcher === b.launcher && samePath(a.dir, b.dir);
   if (a.kind === "modrinth_app" && b.kind === "modrinth_app") return samePath(a.data_dir, b.data_dir) && a.profile.toLowerCase() === b.profile.toLowerCase();
+  if (a.kind === "official" && b.kind === "official") return samePath(a.data_dir, b.data_dir) && a.file === b.file && a.profile === b.profile;
   return false;
 }
 
@@ -300,13 +384,37 @@ function instanceAt(ref: ForeignInstanceRef): MockForeignInstance {
     if (found !== undefined) return found;
   }
   if (ref.kind === "folder") return folderInstance(ref.launcher, ref.dir);
+  if (ref.kind === "official") {
+    const detail: ForeignInstanceUnsupportedDetail = { dir: ref.data_dir, reason: { kind: "profile_not_found" } };
+    throw new IpcError(FOREIGN_INSTANCE_UNSUPPORTED, `无法导入 ${ref.data_dir}：官方启动器中未找到此安装配置`, detail);
+  }
   const dir = `${ref.data_dir}\\profiles\\${ref.profile}`;
   const detail: ForeignInstanceUnsupportedDetail = { dir, reason: { kind: "not_in_modrinth" } };
   throw new IpcError(FOREIGN_INSTANCE_UNSUPPORTED, `无法导入 ${dir}：Modrinth App 中未找到此实例`, detail);
 }
 
 function launcherOfRef(ref: ForeignInstanceRef): ForeignLauncher {
-  return ref.kind === "folder" ? ref.launcher : "modrinth_app";
+  switch (ref.kind) {
+    case "folder":
+      return ref.launcher;
+    case "modrinth_app":
+      return "modrinth_app";
+    case "official":
+      return "official";
+  }
+}
+
+/** skipSaves 为真时不算存档目录，与后端同一口径。旧任务没有这个键，按假。 */
+function skipsSaves(cmd: string, args: MockArgs): boolean {
+  const raw = args.skipSaves;
+  if (raw === undefined || raw === null) return false;
+  if (typeof raw !== "boolean") throw tauriArgError(cmd, "skipSaves", "invalid type, expected a boolean");
+  return raw;
+}
+
+/** 要复制的量：不复制存档时减去存档那一份。 */
+function copied(found: MockForeignInstance, skipSaves: boolean): { files: number; bytes: number } {
+  return skipSaves ? { files: found.files - found.saves.files, bytes: found.bytes - found.saves.bytes } : { files: found.files, bytes: found.bytes };
 }
 
 function sourceDto(source: MockForeignSource): RawForeignSource {
@@ -322,8 +430,9 @@ function scanFolder(args: MockArgs): RawForeignSource {
 }
 
 function previewImport(args: MockArgs): RawForeignImportPreview {
-  const found = instanceAt(parseRef("preview_foreign_import", args.source));
-  return { instance: found.dto, files: found.files, bytes: found.bytes, links: found.links, mapped: found.mapped };
+  const cmd = "preview_foreign_import";
+  const found = instanceAt(parseRef(cmd, args.source));
+  return { instance: found.dto, ...copied(found, skipsSaves(cmd, args)), links: found.links, mapped: found.mapped };
 }
 
 // ---------------------------------------------------------------- 映射结果写进实例设置
@@ -476,6 +585,7 @@ function importInstance(args: MockArgs): Promise<ForeignImportOutcomeDto> {
   const taskId = read.string("taskId");
   const source = parseRef(cmd, args.source);
   const requested = read.string("name");
+  const skipSaves = skipsSaves(cmd, args);
   ensureMockGameDir(args, cmd);
   // 与后端一样，占用放在导入主体之外，导入无论怎样结束都在最后放开
   let hold: MockInstanceHold | null = null;
@@ -485,10 +595,11 @@ function importInstance(args: MockArgs): Promise<ForeignImportOutcomeDto> {
     const name = checkedName(requested, minecraft);
     // 实例名一定下来就以「安装」占住，连同将要继承的原版一起占到导入结束
     hold = acquireMockInstanceWithBases(name, "installing", [minecraft]);
+    const copy = copied(found, skipSaves);
     const plan = importPlan(loader);
     for (const key of plan) {
       phase(taskId, plan, key);
-      const batch = key === "foreign_copy" ? { files: found.files, bytes: found.bytes } : RUNTIME_BATCHES[key];
+      const batch = key === "foreign_copy" ? copy : RUNTIME_BATCHES[key];
       if (batch === undefined) {
         for (let i = 0; i < IDLE_STEPS; i++) await tick(taskId);
       } else {
@@ -501,8 +612,8 @@ function importInstance(args: MockArgs): Promise<ForeignImportOutcomeDto> {
       version_id: name,
       version_dir: `${mockGameDir()}\\versions\\${name}`,
       launcher: launcherOfRef(source),
-      copied_files: found.files,
-      copied_bytes: found.bytes,
+      copied_files: copy.files,
+      copied_bytes: copy.bytes,
       skipped_links: [...found.links],
       ignored: found.mapped.ignored,
     };

@@ -4,7 +4,7 @@
 import { FOREIGN_LAUNCHER_LABEL } from "../../copy/common";
 import { formatBytes, formatCount, formatMemory } from "../../domain/format";
 
-const { prism, multimc, modrinth_app: modrinthApp, curseforge } = FOREIGN_LAUNCHER_LABEL;
+const { prism, multimc, modrinth_app: modrinthApp, curseforge, official } = FOREIGN_LAUNCHER_LABEL;
 
 export const IMPORT_LAUNCHER_COPY = {
   title: "从其他启动器导入",
@@ -18,11 +18,20 @@ export const IMPORT_LAUNCHER_COPY = {
   scanningLabel: "正在查找其他启动器的实例",
   retry: "重试",
   emptyTitle: "暂无可导入的实例",
-  emptyBody: `未在默认位置找到 ${prism}、${multimc}、${modrinthApp} 或 ${curseforge} 的实例。请选择其他启动器或实例所在的文件夹。`,
+  emptyBody: `未在默认位置找到 ${prism}、${multimc}、${modrinthApp}、${curseforge} 或${official}的实例。请选择其他启动器或实例所在的文件夹。`,
   instancesLabel: (launcher: string) => `${launcher} 中的实例`,
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "部分组件不导入",
   broken: (reason: string) => `无法读取：${reason}`,
+
+  /** 官方启动器一组的说明：这一组的行是勾选，不是点开。 */
+  profilesHint: "勾选要导入的安装配置，每个安装配置将导入为一个实例。",
+  /** 安装配置没有名字时（官方启动器默认的两个就没有）按所选的版本称呼。 */
+  profileTitle: { latest_release: "最新版本", latest_snapshot: "最新快照", custom: "未命名的安装配置" },
+  profileMeta: (mcVersion: string, loader: string, folder: string) => `${mcVersion} · ${loader} · ${folder}`,
+  /** 安装配置没有另设游戏文件夹，用的是 .minecraft 本身。 */
+  defaultFolder: "默认游戏文件夹",
+  next: "下一步",
 
   name: "名称",
   files: (files: number, bytes: number) => `将复制 ${formatCount(files)} 个文件，共 ${formatBytes(bytes)}`,
@@ -40,6 +49,14 @@ export const IMPORT_LAUNCHER_COPY = {
   keepSource: "导入将复制实例文件，其他启动器中的原实例保持不变。",
   previewFailed: "无法读取此实例",
 
+  /** 批量确认：勾选的安装配置里有共用同一个游戏文件夹的。 */
+  sharedNote: "多个安装配置共用同一个游戏文件夹时，存档只随其中最近游玩的那个导入，其余实例不复制存档；Mod、资源包与设置每个实例各复制一份。",
+  gameFolder: (path: string) => `游戏文件夹：${path}`,
+  savesHere: (others: readonly string[]) => `与${others.map((n) => `「${n}」`).join("、")}共用游戏文件夹，存档随此实例导入`,
+  savesElsewhere: (owner: string) => `存档随「${owner}」导入，此实例不复制存档`,
+  latest: (snapshot: boolean, version: string) => `此安装配置使用${snapshot ? "最新快照" : "最新版本"}，将按当前的 ${version} 导入`,
+  keepProfiles: `导入将复制游戏文件夹中的文件，${official}中的安装配置与原文件保持不变。`,
+
   /** 迁移的设置项的取值；项名取 copy/common 的 FOREIGN_SETTING_FIELD_LABEL。 */
   memory: (mb: number) => formatMemory(mb),
   resolution: (width: number, height: number) => `${width} × ${height}`,
@@ -48,7 +65,10 @@ export const IMPORT_LAUNCHER_COPY = {
   footNote: (launcher: string, mcVersion: string, loader: string) => `${launcher} · ${mcVersion} · ${loader}`,
   back: "返回",
   submit: "导入为新实例",
+  batchFootNote: (launcher: string, n: number) => `${launcher} · ${n} 个安装配置`,
+  submitMany: (n: number) => `导入为 ${n} 个实例`,
   started: (name: string) => `已开始导入「${name}」`,
+  startedMany: (n: number) => `已开始导入 ${n} 个实例`,
   startedBody: "进度见下载任务",
   offline: "无网络连接",
   offlineBody: "导入需要下载游戏本体与加载器。请在网络恢复后导入",

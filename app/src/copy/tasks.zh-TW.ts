@@ -111,7 +111,7 @@ export const TASK_TEXT = {
 } satisfies Copy<typeof zh.TASK_TEXT>;
 
 export const FOREIGN_TASK_TEXT = {
-  title: (launcher, name) => `從 ${launcher} 匯入 ${name}`,
+  title: (launcher, name) => `${joinMixed("從", launcher, "匯入")} ${name}`,
   detail: (mcVersion, loader) => `${mcVersion} · ${loader}`,
 } satisfies Copy<typeof zh.FOREIGN_TASK_TEXT>;
 
