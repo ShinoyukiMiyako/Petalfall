@@ -68,22 +68,28 @@ describe("Tauri 里命令名与参数键与 Rust 形参一致", () => {
 });
 
 describe("从其他启动器导入的 mock", () => {
-  it("默认位置：prism 两个实例与一条读不出，modrinth_app 一个 NeoForge 实例，官方启动器三个安装配置与一条读不出", async () => {
+  it("默认位置：prism 两个实例与两条读不出（一条是 Legacy Fabric），modrinth_app 一个 NeoForge 实例，官方启动器三个安装配置与一条读不出", async () => {
     const sources = await scanForeignLaunchers();
     expect(sources.map((s) => [s.launcher, s.root, s.instances.map((i) => i.name), s.broken.length])).toEqual([
-      ["prism", PRISM_ROOT, ["樱花小镇", "机械动力"], 1],
+      ["prism", PRISM_ROOT, ["樱花小镇", "机械动力"], 2],
       ["modrinth_app", "C:\\Users\\player\\AppData\\Roaming\\ModrinthApp", ["科技生存"], 0],
       ["official", OFFICIAL_ROOT, ["", "fabric-loader-1.21.1", "生存服务器"], 1],
     ]);
     expect(sources[2].instances[0]).toMatchObject({ minecraft: "1.21.4", loader: null, profile: { kind: "latest_release" } });
     expect(sources[2].broken[0].profile).toEqual({ id: "mixed", name: "混合加载器", kind: "custom" });
+    const legacy = `${PRISM_ROOT}\\instances\\怀旧服 1.8.9`;
+    expect(sources[0].broken[1]).toEqual({ dir: legacy, reason: { kind: "foreign_unsupported", dir: legacy, reason: { kind: "prism_loader", name: "Legacy Fabric" } }, profile: null });
     expect(sources[0].instances[1]).toMatchObject({ minecraft: "1.20.1", loader: { kind: "forge", version: "47.3.0" }, unsupported: [{ kind: "component", name: "OptiFine" }] });
     expect(sources[1].instances[0]).toMatchObject({ source: MODRINTH, loader: { kind: "neoforge" } });
   });
 
-  it("选文件夹：以 \\empty 结尾的认不出；别的文件夹是一个实例，预览按同一引用读得到；路径须为绝对路径", async () => {
+  it("选文件夹：以 \\empty 结尾的认不出，以 \\.minecraft 结尾的是其他启动器的游戏目录；别的文件夹是一个实例，预览按同一引用读得到；路径须为绝对路径", async () => {
     const empty = await scanForeignFolder("D:\\Games\\empty").catch((e: unknown) => e);
     expect(empty).toMatchObject({ code: FOREIGN_INSTANCE_UNSUPPORTED, detail: { dir: "D:\\Games\\empty", reason: { kind: "unrecognized" } } });
+    const gameDir = await scanForeignFolder("D:\\PCL2\\.minecraft").catch((e: unknown) => e);
+    expect(gameDir).toMatchObject({ code: FOREIGN_INSTANCE_UNSUPPORTED, detail: { dir: "D:\\PCL2\\.minecraft", reason: { kind: "game_directory" } } });
+    // 选的正好是夹具里官方启动器的 .minecraft 时仍回夹具本身
+    expect(await scanForeignFolder(OFFICIAL_ROOT)).toMatchObject({ launcher: "official", root: OFFICIAL_ROOT });
     const source = await scanForeignFolder("  E:\\CurseForge\\Instances\\空岛  ");
     expect(source).toMatchObject({ launcher: "curseforge", root: "E:\\CurseForge\\Instances\\空岛", broken: [] });
     expect(source.instances).toHaveLength(1);

@@ -190,6 +190,8 @@ describe("从其他启动器导入：选实例", () => {
     expect(instanceRow("科技生存").textContent).toBe("科技生存1.21.1 · NeoForge");
     const broken = live("li").find((li) => li.textContent !== null && li.textContent.startsWith("旧版整合包"));
     expect(broken?.textContent).toBe(`旧版整合包无法读取：无法解析 ${PRISM_ROOT}\\instances\\旧版整合包\\mmc-pack.json：只支持格式版本 1`);
+    const legacy = live("li").find((li) => li.textContent !== null && li.textContent.startsWith("怀旧服 1.8.9"));
+    expect(legacy?.textContent).toBe(`怀旧服 1.8.9无法读取：无法导入 ${PRISM_ROOT}\\instances\\怀旧服 1.8.9：不支持加载器 Legacy Fabric`);
   });
 
   it("默认位置一个实例也没有时给出空状态，指向选择文件夹", async () => {
