@@ -311,14 +311,18 @@ fn check_resolved_ips(
     Ok(())
 }
 
-/// 代理生效时的尽力而为本地解析判定：若 `url` 的主机是局域网 IP 字面量，或经本机 DNS 解析出任一
+/// 发请求前的尽力而为本地解析判定：若 `url` 的主机是局域网 IP 字面量，或经本机 DNS 解析出任一
 /// 局域网地址（[`is_lan_ip`]），返回 [`HostRefusal::LanAddress`]。本机 DNS 给公网主机的地址全是未指定地址或本机
 /// 地址时，与受守卫客户端的解析器一样改问公共 DNS（[`DnsFallback::resolve_for_guard`]），核对查来的地址；
-/// `dns_fallback` 应与发请求的受守卫客户端出自同一份 [`HttpConfig`]。
+/// `dns_fallback` 应与发请求的受守卫客户端出自同一份 [`HttpConfig`]。若本机解析无结果（例如目标仅经代理可达），
+/// 记录调试日志并放行。
 ///
-/// 代理生效时目标域名由代理一侧解析，reqwest 的 `dns_resolver` 看不到目标主机名；发请求前调此函数
-/// 可尽早拦下在本机就指向内网的域名。若本机解析无结果（例如目标仅经代理可达），记录调试日志并放行，
-/// 直连场景仍由 [`build_guarded_client_with`] 内的解析器在建连前强制把关。
+/// 两种场景都会调用：
+/// - 代理生效时：目标域名由代理一侧解析，reqwest 的 `dns_resolver` 看不到目标主机名，发请求前调此函数
+///   可尽早拦下在本机就指向内网的域名。
+/// - 直连时：有的调用方不区分是否走代理，每一跳都调用（例如介绍与更新日志里的配图）。这时建连前
+///   [`build_guarded_client_with`] 内的解析器还会再解析一次并强制把关，同一个域名在本机解析两次；
+///   这里只是提前拦下，放行之后仍要过那一道。
 pub async fn check_host_not_lan(
     url: &url::Url,
     dns_fallback: &DnsFallback,
