@@ -239,6 +239,7 @@ export const DISK_USAGE_TEXT = {
   unresolvedWhere: {
     instance: (line: string) => `${line}，請在實例庫中修復或刪除此實例`,
     base_version: (line: string) => `${line}，請先在「相依版本」中清理此版本`,
+    base_version_in_use: (line: string) => `${line}，請在實例庫中修復或刪除繼承它的實例`,
     linked: (line: string) => `${line}。此版本是 versions 資料夾中的目錄連接點，實例庫中不會顯示，請在該資料夾中修復或移除`,
   },
   unresolvedMore: (count: number) => `另有 ${count} 個版本`,

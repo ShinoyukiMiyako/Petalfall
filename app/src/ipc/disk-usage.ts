@@ -18,8 +18,11 @@ export interface UnusedFilesDto {
 
 export type UnresolvedReason = "version_json" | "missing_parent" | "files";
 
-/** instance：实例库列出的实例；base_version：依赖版本卡列出的依赖版本；linked：以目录联接或符号链接放进 versions 的版本，实例库与依赖版本卡都不列。 */
-export type UnresolvedKind = "instance" | "base_version" | "linked";
+/**
+ * instance：实例库列出的实例；base_version：依赖版本卡列出、清理得了的依赖版本；base_version_in_use：依赖版本卡列出、却清理不了的依赖版本
+ * （不在依赖版本记录里，或有实例继承着），要先处理继承它的实例；linked：以目录联接或符号链接放进 versions 的版本，实例库与依赖版本卡都不列。
+ */
+export type UnresolvedKind = "instance" | "base_version" | "base_version_in_use" | "linked";
 
 export interface UnresolvedVersionDto {
   id: string;

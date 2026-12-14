@@ -257,6 +257,7 @@ export const DISK_USAGE_TEXT = {
   unresolvedWhere: {
     instance: (line: string) => `${line}. Repair or delete this instance in the Library`,
     base_version: (line: string) => `${line}. Clean up this version under “Base versions” first`,
+    base_version_in_use: (line: string) => `${line}. Repair or delete the instances that inherit this version in the Library`,
     linked: (line: string) => `${line}. This version is a directory junction in the versions folder and isn't shown in the Library. Repair or remove it in that folder`,
   },
   unresolvedMore: (count: number) => (count === 1 ? "1 more version" : `${count} more versions`),
