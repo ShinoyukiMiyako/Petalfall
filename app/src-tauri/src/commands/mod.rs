@@ -15,6 +15,7 @@ pub mod crash_bisect;
 pub mod data_packs;
 pub mod diagnostics;
 pub mod discover;
+pub mod disk_usage;
 pub mod error;
 pub mod foreign;
 pub mod hidden_versions;

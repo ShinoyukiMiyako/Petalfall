@@ -403,6 +403,9 @@ pub fn run() {
             // -- hidden_versions --
             commands::hidden_versions::list_hidden_versions,
             commands::hidden_versions::delete_hidden_version,
+            // -- disk_usage --
+            commands::disk_usage::disk_usage,
+            commands::disk_usage::clean_unused_files,
             // -- screenshots --
             commands::screenshots::list_screenshots,
             commands::screenshots::reveal_screenshot,

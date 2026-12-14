@@ -205,6 +205,51 @@ export const HIDDEN_VERSIONS_TEXT = {
   cleanedBody: (bytes: number) => `${formatBytes(bytes)} 已移至回收站`,
 } as const;
 
+// ---------------------------------------------------------------- 磁盘占用
+
+export const DISK_USAGE_TEXT = {
+  title: "磁盘占用",
+  subtitle: `当前游戏目录与${APP_NAME}自身文件占用的空间`,
+  recalc: "重新计算",
+  readFailed: "无法统计磁盘占用",
+  total: (bytes: number) => `共 ${formatBytes(bytes)}`,
+  gameDirTitle: "游戏目录",
+  instances: (count: number) => `实例（${count} 个）`,
+  baseVersions: "依赖版本",
+  libraries: "库文件",
+  assets: "资源文件",
+  other: "其他文件",
+  otherNote: "未开启版本隔离的实例共用的存档与 Mod，以及日志、截图等，计入其他文件",
+  instancesTitle: "实例",
+  launcherTitle: `${APP_NAME}的文件`,
+  java: "Java",
+  worldBackups: "存档备份",
+  cache: "缓存",
+  unusedTitle: "不再使用的文件",
+  unusedDesc: "没有任何版本使用的库文件与资源文件，包括其他启动器安装的版本",
+  unusedSome: (files: number, bytes: number) => `${files} 个文件，共 ${formatBytes(bytes)}`,
+  unusedNone: "暂无不再使用的文件",
+  clean: "清理",
+  nothingToClean: "暂无可清理的文件",
+  unresolvedReason: "部分版本无法判断使用哪些文件，暂不能清理",
+  busyReason: "有游戏或下载正在进行，结束后才能清理",
+  unresolvedTitle: "无法判断哪些文件不再使用",
+  /** 前几个版本逐行列出，之后的只计数。 */
+  unresolvedVersionJson: (id: string) => `「${id}」：版本 JSON 无法读取`,
+  unresolvedFiles: (id: string) => `「${id}」：继承的版本或资源索引缺失`,
+  unresolvedMore: (count: number) => `另有 ${count} 个版本`,
+  unresolvedTail: "请修复或删除这些版本后重新计算。",
+  confirmTitle: "清理不再使用的文件？",
+  confirmBody: (files: number, bytes: number) => `将删除 ${files} 个库文件与资源文件，共 ${formatBytes(bytes)}。这些文件不移至回收站，之后安装或启动用到时将重新下载。`,
+  confirmLabel: (files: number) => `清理 ${files} 个文件`,
+  cleanFailed: "无法清理不再使用的文件",
+  cleaned: (files: number) => `已清理 ${files} 个文件`,
+  cleanedBody: (bytes: number) => `已释放 ${formatBytes(bytes)}`,
+  cleanedWithFailures: (bytes: number, failed: number) => `已释放 ${formatBytes(bytes)}。${failed} 个文件无法删除，已跳过`,
+  notCleaned: "未清理任何文件",
+  notCleanedBody: "部分版本无法判断使用哪些文件",
+} as const;
+
 // ---------------------------------------------------------------- 插件
 
 export const PLUGINS_COPY = {

@@ -1,0 +1,248 @@
+// @vitest-environment jsdom
+// @module-tag heavy-page
+// 设置页游戏分区的「磁盘占用」卡：三组占用与各组合计、实例按占用排列；不再使用的文件写出个数与大小，确认后清理并重新
+// 计算，通知写出清理结果；有版本推不出用到的文件时列出这些版本、「清理」不可用。
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { stubCanvas } from "../../../art/illustrations/test-canvas";
+import type { CleanupOutcomeDto, DiskUsageDto } from "../../../ipc/disk-usage";
+import { resetMocks } from "../../../ipc/mock";
+import { APP_NAME } from "../../../lib/app-info";
+import { OverlayRoot } from "../../../shell/overlay";
+import { ShellProvider, useNav, type NavApi } from "../../../shell/shell";
+import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../../state/appearance";
+import { LauncherProvider, useLauncher, type LauncherApi } from "../../../state/launcher";
+import { render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../../test/dom";
+import type { IpcRecorder } from "../../../test/fake-bridge";
+import { callsOf, resetRecorder, settle } from "../../../test/launcher";
+import kvStyles from "../../../ui/KV.module.css";
+import SettingsPage from "../index";
+
+const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
+vi.mock("../../../ipc/bridge", async (orig) => (await import("../../../test/fake-bridge")).fakeBridge(await orig(), ipc));
+
+const MB = 1024 * 1024;
+
+let view: Rendered | undefined;
+let nav: NavApi;
+let launcher: LauncherApi;
+
+function Probe() {
+  launcher = useLauncher();
+  return null;
+}
+
+function Harness() {
+  nav = useNav();
+  return nav.route.page === "settings" ? <SettingsPage route={nav.route} /> : null;
+}
+
+const flush = () =>
+  act(async () => {
+    await settle(20);
+  });
+
+async function mountGame() {
+  view = render(
+    <AppearanceProvider initial={DEFAULT_APPEARANCE}>
+      <LauncherProvider>
+        <ShellProvider>
+          <Probe />
+          <Harness />
+          <OverlayRoot />
+        </ShellProvider>
+      </LauncherProvider>
+    </AppearanceProvider>,
+  );
+  await flush();
+  act(() => nav.go({ page: "settings", section: "game" }));
+  await flush();
+}
+
+function usageOf(overrides: Partial<DiskUsageDto> = {}): DiskUsageDto {
+  return {
+    instances: [
+      { id: "整合包", bytes: 600 * MB },
+      { id: "生存", bytes: 40 * MB },
+    ],
+    base_versions_bytes: 30 * MB,
+    libraries_bytes: 500 * MB,
+    assets_bytes: 800 * MB,
+    other_bytes: 30 * MB,
+    java_bytes: 200 * MB,
+    world_backups_bytes: 100 * MB,
+    cache_bytes: 12 * MB,
+    unused: { files: 1200, bytes: 300 * MB },
+    unresolved: [],
+    ...overrides,
+  };
+}
+
+let usage: DiskUsageDto;
+let outcome: CleanupOutcomeDto;
+
+function card(): HTMLElement {
+  const heading = [...document.querySelectorAll("h2, h3")].find((h) => h.textContent === "磁盘占用");
+  const found = heading?.closest<HTMLElement>("[data-pad]");
+  if (found === undefined || found === null) throw new Error("找不到「磁盘占用」卡片");
+  return found;
+}
+
+function buttonIn(root: HTMLElement, label: string): HTMLButtonElement {
+  const found = [...root.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label);
+  if (found === undefined) throw new Error(`找不到按钮「${label}」`);
+  return found;
+}
+
+function dialog(): HTMLElement {
+  const found = document.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]');
+  if (found === null) throw new Error("没有弹出确认框");
+  return found;
+}
+
+const click = async (el: HTMLElement) => {
+  act(() => el.click());
+  await flush();
+};
+
+/** 一组的组名、合计与各行键值。 */
+function group(title: string): { head: string; rows: string[][] } {
+  const section = card().querySelector<HTMLElement>(`section[aria-label="${title}"]`);
+  if (section === null) throw new Error(`找不到「${title}」一组`);
+  const pairs = [...section.querySelectorAll(`.${kvStyles.pair}`)];
+  return {
+    head: section.firstElementChild?.textContent ?? "",
+    rows: pairs.map((pair) => [pair.querySelector(`.${kvStyles.key}`)?.textContent ?? "", pair.querySelector(`.${kvStyles.value}`)?.textContent ?? ""]),
+  };
+}
+
+const toasts = () => launcher.state.toasts.map((t) => [t.tone, t.title, t.body]);
+
+async function tooltipOf(el: HTMLElement): Promise<string | null | undefined> {
+  act(() => {
+    el.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1000);
+  });
+  return document.querySelector('[role="tooltip"]')?.textContent;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  resetMocks();
+  resetRecorder(ipc);
+  stubResizeObserver();
+  stubMatchMedia(false);
+  stubCanvas();
+  usage = usageOf();
+  outcome = { deleted_files: 1200, deleted_bytes: 300 * MB, failed_files: 0, unresolved: [] };
+  ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
+  ipc.overrides.set("disk_usage", () => usage);
+  ipc.overrides.set("clean_unused_files", () => {
+    usage = usageOf({ libraries_bytes: 200 * MB, unused: { files: 0, bytes: 0 } });
+    return outcome;
+  });
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  view?.unmount();
+  view = undefined;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("设置 · 游戏：磁盘占用", () => {
+  it("游戏目录、实例与启动器自身的文件三组，各组写出合计；实例按后端给的顺序列出", async () => {
+    await mountGame();
+    expect(group("游戏目录")).toEqual({
+      head: "游戏目录共 2.0 GB",
+      rows: [
+        ["实例（2 个）", "640 MB"],
+        ["依赖版本", "30.0 MB"],
+        ["库文件", "500 MB"],
+        ["资源文件", "800 MB"],
+        ["其他文件", "30.0 MB"],
+      ],
+    });
+    expect(group("实例").rows).toEqual([
+      ["整合包", "600 MB"],
+      ["生存", "40.0 MB"],
+    ]);
+    expect(group(`${APP_NAME}的文件`)).toEqual({
+      head: `${APP_NAME}的文件共 312 MB`,
+      rows: [
+        ["Java", "200 MB"],
+        ["存档备份", "100 MB"],
+        ["缓存", "12.0 MB"],
+      ],
+    });
+    expect(card().textContent).toContain("1200 个文件，共 300 MB");
+  });
+
+  it("「重新计算」再统计一次", async () => {
+    await mountGame();
+    const reads = callsOf(ipc, "disk_usage").length;
+    await click(buttonIn(card(), "重新计算"));
+    expect(callsOf(ipc, "disk_usage")).toHaveLength(reads + 1);
+  });
+
+  it("确认框写出个数、大小与不经回收站；确认后清理、重新计算，通知写出清理了几个、释放多少", async () => {
+    await mountGame();
+    await click(buttonIn(card(), "清理"));
+    const box = dialog();
+    expect(box.textContent).toContain("清理不再使用的文件？");
+    expect(box.textContent).toContain("将删除 1200 个库文件与资源文件，共 300 MB。这些文件不移至回收站，之后安装或启动用到时将重新下载。");
+    const reads = callsOf(ipc, "disk_usage").length;
+    await click(buttonIn(box, "清理 1200 个文件"));
+    expect(callsOf(ipc, "clean_unused_files")).toHaveLength(1);
+    expect(callsOf(ipc, "disk_usage")).toHaveLength(reads + 1);
+    expect(toasts()).toContainEqual(["success", "已清理 1200 个文件", "已释放 300 MB"]);
+    expect(card().textContent).toContain("暂无不再使用的文件");
+    const clean = buttonIn(card(), "清理");
+    expect(clean.getAttribute("aria-disabled")).toBe("true");
+    expect(await tooltipOf(clean)).toBe("暂无可清理的文件");
+  });
+
+  it("有文件删不掉：警告通知写出跳过了几个", async () => {
+    outcome = { deleted_files: 1198, deleted_bytes: 299 * MB, failed_files: 2, unresolved: [] };
+    await mountGame();
+    await click(buttonIn(card(), "清理"));
+    await click(buttonIn(dialog(), "清理 1200 个文件"));
+    expect(toasts()).toContainEqual(["warning", "已清理 1198 个文件", "已释放 299 MB。2 个文件无法删除，已跳过"]);
+  });
+
+  it("有版本推不出用到的文件：列出这些版本与原因，「清理」不可用并说明原因", async () => {
+    usage = usageOf({
+      unused: null,
+      unresolved: [
+        { id: "坏的", reason: "version_json" },
+        { id: "缺前置", reason: "files" },
+      ],
+    });
+    await mountGame();
+    const warn = card().querySelector<HTMLElement>('[data-tone="warn"]');
+    expect(warn?.textContent).toBe("无法判断哪些文件不再使用「坏的」：版本 JSON 无法读取「缺前置」：继承的版本或资源索引缺失请修复或删除这些版本后重新计算。");
+    const clean = buttonIn(card(), "清理");
+    expect(clean.getAttribute("aria-disabled")).toBe("true");
+    expect(await tooltipOf(clean)).toBe("部分版本无法判断使用哪些文件，暂不能清理");
+    await click(clean);
+    expect(callsOf(ipc, "clean_unused_files")).toEqual([]);
+  });
+
+  it("统计失败：说明块写出原因，重试后显示结果", async () => {
+    ipc.overrides.set("disk_usage", () => {
+      throw new Error("拒绝访问 libraries");
+    });
+    await mountGame();
+    const alert = card().querySelector<HTMLElement>('[data-tone="danger"]');
+    expect(alert?.textContent).toBe("无法统计磁盘占用拒绝访问 libraries重试");
+    ipc.overrides.set("disk_usage", () => usage);
+    if (alert === null) throw new Error("没有说明块");
+    await click(buttonIn(alert, "重试"));
+    expect(card().querySelector('[data-tone="danger"]')).toBeNull();
+    expect(group("游戏目录").rows).toHaveLength(5);
+  });
+});

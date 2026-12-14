@@ -1,0 +1,59 @@
+/* 磁盘占用卡：游戏目录、实例与落樱自身文件三组键值，以及不再使用的文件一区 */
+
+/* 加载容器只包一层内容：组与组之间的间距在这里给 */
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-18);
+  min-width: 0;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+  min-width: 0;
+}
+
+/* 组名在左、合计在右，合计与下面键值的值对齐 */
+.groupHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sk-space-12);
+}
+
+.groupTotal {
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  font-weight: var(--sk-w-medium);
+  color: var(--sk-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 实例名作键：键列按内容定宽，名字很长时在这里截断，不把右边的大小挤没 */
+.name {
+  display: block;
+  max-width: 360px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 说明块里的各行：推不出用到哪些文件的版本一行一个，版本名可能很长，不撑破说明块 */
+.line {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-18);
+}
+
+.skeletonGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sk-space-8);
+}

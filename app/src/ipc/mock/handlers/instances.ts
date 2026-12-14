@@ -604,7 +604,7 @@ let template: MockTemplate | null = null;
 let backups: BackupBook = seedBackups();
 // 实例上的全部占用，键不分大小写，与后端 InstanceLocks 一致：同一实例可以同时有几件兼容的事。
 // usedBy 只在 inherited 时有：正以这个实例为基底的那个实例；readsOnly 为真时那个实例只读这里（移到其他游戏目录）。
-const holds = new Map<string, { token: number; activity: InstanceActivity; usedBy: string | null; readsOnly: boolean }[]>();
+const holds = new Map<string, { token: number; id: string; activity: InstanceActivity; usedBy: string | null; readsOnly: boolean }[]>();
 let nextHoldToken = 0;
 
 // ---------------------------------------------------------------- 共用
@@ -825,7 +825,7 @@ function hold(id: string, activity: InstanceActivity, usedBy: string | null, rea
     for (const h of conflicts) if (reportRank(h.activity) < reportRank(conflict.activity)) conflict = h;
     throw busyError(id, conflict.activity, conflict.usedBy);
   }
-  const entry = { token: nextHoldToken, activity, usedBy, readsOnly };
+  const entry = { token: nextHoldToken, id, activity, usedBy, readsOnly };
   nextHoldToken += 1;
   holds.set(key, held === undefined ? [entry] : [...held, entry]);
   const ownEntry = () => {
@@ -845,6 +845,21 @@ function hold(id: string, activity: InstanceActivity, usedBy: string | null, rea
       ownEntry().found.activity = next;
     },
   };
+}
+
+/**
+ * 清理不再使用的文件之前的核对，与后端 ScopedLocks::sweep 一致：游戏目录里有改 Mod、存档备份以外的占用时报
+ * instance_busy，有几处时报列表里也报的那一件。
+ */
+export function assertMockSweepAllowed(): void {
+  let conflict: { id: string; activity: InstanceActivity; usedBy: string | null } | null = null;
+  for (const held of holds.values()) {
+    for (const h of held) {
+      if (h.activity === "modifying" || h.activity === "backing_up") continue;
+      if (conflict === null || reportRank(h.activity) < reportRank(conflict.activity)) conflict = h;
+    }
+  }
+  if (conflict !== null) throw busyError(conflict.id, conflict.activity, conflict.usedBy);
 }
 
 /** 占着实例执行 work，结束（含异步完成与失败）即放开；同步的处理函数仍同步返回。 */
@@ -1103,6 +1118,11 @@ export function mockPackContent(id: string): InstanceContentDto {
 /** 全部实例 id（含损坏的），按种子与新建的先后。 */
 export function mockInstanceIds(): string[] {
   return instances.map((i) => i.dto.id);
+}
+
+/** 各实例的大小，与列表里的 size 同一份，供磁盘占用的假数据用。 */
+export function mockInstanceSizes(): { id: string; bytes: number }[] {
+  return instances.map((i) => ({ id: i.dto.id, bytes: i.sizeBytes }));
 }
 
 /**

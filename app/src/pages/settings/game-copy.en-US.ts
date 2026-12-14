@@ -213,6 +213,53 @@ export const HIDDEN_VERSIONS_TEXT = {
   cleanedBody: (bytes: number) => `${formatBytes(bytes)} moved to the Recycle Bin`,
 } satisfies Copy<typeof zh.HIDDEN_VERSIONS_TEXT>;
 
+// ---------------------------------------------------------------- Disk usage
+
+const files = (n: number) => (n === 1 ? "1 file" : `${n} files`);
+
+export const DISK_USAGE_TEXT = {
+  title: "Disk usage",
+  subtitle: `Space used by the current game directory and by ${APP_NAME_EN} itself`,
+  recalc: "Recalculate",
+  readFailed: "Couldn't calculate disk usage",
+  total: (bytes: number) => `${formatBytes(bytes)} in total`,
+  gameDirTitle: "Game directory",
+  instances: (count: number) => `Instances (${count})`,
+  baseVersions: "Base versions",
+  libraries: "Libraries",
+  assets: "Assets",
+  other: "Other files",
+  otherNote: "Includes worlds and mods shared by instances without version isolation, plus logs, screenshots, and similar files",
+  instancesTitle: "Instances",
+  launcherTitle: `${APP_NAME_EN} files`,
+  java: "Java",
+  worldBackups: "World backups",
+  cache: "Cache",
+  unusedTitle: "Unused files",
+  unusedDesc: "Libraries and assets that no version uses, including versions installed by other launchers",
+  unusedSome: (count: number, bytes: number) => `${files(count)}, ${formatBytes(bytes)} in total`,
+  unusedNone: "No unused files",
+  clean: "Clean up",
+  nothingToClean: "No files to clean up",
+  unresolvedReason: "Can't tell which files some versions use, so nothing can be cleaned up yet",
+  busyReason: "A game or download is in progress. You can clean up once it finishes",
+  unresolvedTitle: "Can't tell which files are unused",
+  unresolvedVersionJson: (id: string) => `“${id}”: the version JSON can't be read`,
+  unresolvedFiles: (id: string) => `“${id}”: an inherited version or the asset index is missing`,
+  unresolvedMore: (count: number) => (count === 1 ? "1 more version" : `${count} more versions`),
+  unresolvedTail: "Repair or delete these versions, then recalculate.",
+  confirmTitle: "Clean up unused files?",
+  confirmBody: (count: number, bytes: number) =>
+    `${count === 1 ? "1 library or asset file" : `${count} library and asset files`} (${formatBytes(bytes)}) will be deleted. They won't be moved to the Recycle Bin and will be downloaded again when an install or launch needs them.`,
+  confirmLabel: (count: number) => `Clean up ${files(count)}`,
+  cleanFailed: "Couldn't clean up unused files",
+  cleaned: (count: number) => `${files(count)} cleaned up`,
+  cleanedBody: (bytes: number) => `${formatBytes(bytes)} freed`,
+  cleanedWithFailures: (bytes: number, failed: number) => `${formatBytes(bytes)} freed. ${files(failed)} couldn't be deleted and ${failed === 1 ? "was" : "were"} skipped`,
+  notCleaned: "No files were cleaned up",
+  notCleanedBody: "Can't tell which files some versions use",
+} satisfies Copy<typeof zh.DISK_USAGE_TEXT>;
+
 // ---------------------------------------------------------------- 插件
 
 export const PLUGINS_COPY = {

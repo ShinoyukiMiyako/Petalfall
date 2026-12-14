@@ -199,6 +199,50 @@ export const HIDDEN_VERSIONS_TEXT = {
   cleanedBody: (bytes: number) => `${formatBytes(bytes)} 已移至資源回收筒`,
 } satisfies Copy<typeof zh.HIDDEN_VERSIONS_TEXT>;
 
+// ---------------------------------------------------------------- 磁碟使用量
+
+export const DISK_USAGE_TEXT = {
+  title: "磁碟使用量",
+  subtitle: `目前遊戲目錄與${APP_NAME_ZH_TW}本身檔案佔用的空間`,
+  recalc: "重新計算",
+  readFailed: "無法統計磁碟使用量",
+  total: (bytes: number) => `共 ${formatBytes(bytes)}`,
+  gameDirTitle: "遊戲目錄",
+  instances: (count: number) => `實例（${count} 個）`,
+  baseVersions: "相依版本",
+  libraries: "程式庫",
+  assets: "資源檔案",
+  other: "其他檔案",
+  otherNote: "未開啟版本隔離的實例共用的存檔與 Mod，以及記錄檔、截圖等，計入其他檔案",
+  instancesTitle: "實例",
+  launcherTitle: `${APP_NAME_ZH_TW}的檔案`,
+  java: "Java",
+  worldBackups: "存檔備份",
+  cache: "快取",
+  unusedTitle: "不再使用的檔案",
+  unusedDesc: "沒有任何版本使用的程式庫與資源檔案，包括其他啟動器安裝的版本",
+  unusedSome: (files: number, bytes: number) => `${files} 個檔案，共 ${formatBytes(bytes)}`,
+  unusedNone: "沒有不再使用的檔案",
+  clean: "清理",
+  nothingToClean: "沒有可清理的檔案",
+  unresolvedReason: "部分版本無法判斷使用哪些檔案，暫時無法清理",
+  busyReason: "有遊戲或下載正在進行，結束後才能清理",
+  unresolvedTitle: "無法判斷哪些檔案不再使用",
+  unresolvedVersionJson: (id: string) => `「${id}」：無法讀取版本 JSON`,
+  unresolvedFiles: (id: string) => `「${id}」：缺少繼承的版本或資源索引`,
+  unresolvedMore: (count: number) => `另有 ${count} 個版本`,
+  unresolvedTail: "請修復或刪除這些版本後重新計算。",
+  confirmTitle: "清理不再使用的檔案？",
+  confirmBody: (files: number, bytes: number) => `將刪除 ${files} 個程式庫與資源檔案，共 ${formatBytes(bytes)}。這些檔案不會移至資源回收筒，之後安裝或啟動需要時將重新下載。`,
+  confirmLabel: (files: number) => `清理 ${files} 個檔案`,
+  cleanFailed: "無法清理不再使用的檔案",
+  cleaned: (files: number) => `已清理 ${files} 個檔案`,
+  cleanedBody: (bytes: number) => `已釋放 ${formatBytes(bytes)}`,
+  cleanedWithFailures: (bytes: number, failed: number) => `已釋放 ${formatBytes(bytes)}。${failed} 個檔案無法刪除，已略過`,
+  notCleaned: "未清理任何檔案",
+  notCleanedBody: "部分版本無法判斷使用哪些檔案",
+} satisfies Copy<typeof zh.DISK_USAGE_TEXT>;
+
 // ---------------------------------------------------------------- 插件
 
 export const PLUGINS_COPY = {
