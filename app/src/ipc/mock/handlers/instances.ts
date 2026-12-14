@@ -108,8 +108,10 @@ const DAY = 86_400_000;
 const MB = 1_048_576;
 const GIB = 1024 * MB;
 
-/** 后端的备份根（<游戏目录>/.petalfall/backups）；ipc/ 引用不到元数据目录名常量，mock 按后端的布局写一份。 */
-const MOCK_BACKUPS_ROOT = "D:/Games/.minecraft/.petalfall/backups";
+/** 后端的备份根（<游戏目录>/.petalfall/backups），按模拟配置的当前游戏目录拼出；ipc/ 引用不到元数据目录名常量，mock 按后端的布局写一份。 */
+function mockBackupsRoot(): string {
+  return `${mockGameDir().replace(/[\\/]+$/, "")}\\.petalfall\\backups`;
+}
 
 export const NAME_MESSAGES: Record<Exclude<NameRule, "unreadable">, string> = {
   empty: "请输入实例名称",
@@ -194,6 +196,12 @@ interface MockInstance {
    * 缺版本 JSON 又没有记录时补全的拒绝据此提改名，实例改成 name 后照它认出版本。
    */
   misnamedJson: MisnamedVersionJson | null;
+  /**
+   * 版本目录的 mods 或 saves 里有没有内容。有就强制隔离，全局档位与实例设置都压不过，与后端 has_existing_mods_or_saves 一致。
+   * 隔离时实例的 Mod 与存档就在版本目录里，占用放开、加存档时按那一刻重记（见 noteVersionDirData）；不隔离时装进去、删掉的
+   * 都在共用目录，这一项不变。
+   */
+  versionDirData: boolean;
 }
 
 interface MisnamedVersionJson {
@@ -276,6 +284,7 @@ function seedInstances(): MockInstance[] {
       fileCount: 4,
       coverFiles: [],
       misnamedJson: null,
+      versionDirData: false,
     },
     {
       dto: readyDto("樱花生存", "1.21.1", [{ kind: "fabric", version: "0.16.10" }], 21, now - 12 * DAY),
@@ -319,6 +328,8 @@ function seedInstances(): MockInstance[] {
       fileCount: 1830,
       coverFiles: [],
       misnamedJson: null,
+      // 隔离着装的 Mod 与存档都在版本目录里：全局档位改成关闭也照样隔离
+      versionDirData: true,
     },
     // 下面四个实例是 Mod、发现与启动各自 mock 里种好数据的实例：浏览器里从实例列表点进去，各页看到的是同一批实例。
     {
@@ -331,6 +342,8 @@ function seedInstances(): MockInstance[] {
       fileCount: 410,
       coverFiles: [],
       misnamedJson: null,
+      // Mod mock 给它种了 Mod
+      versionDirData: true,
     },
     {
       dto: readyDto("1.20.1-Forge", "1.20.1", [{ kind: "forge", version: "47.2.0" }], 17, now - 55 * DAY),
@@ -342,6 +355,7 @@ function seedInstances(): MockInstance[] {
       fileCount: 520,
       coverFiles: [],
       misnamedJson: null,
+      versionDirData: false,
     },
     {
       dto: readyDto("1.21", "1.21", [], 21, now - 50 * DAY),
@@ -353,6 +367,7 @@ function seedInstances(): MockInstance[] {
       fileCount: 4,
       coverFiles: [],
       misnamedJson: null,
+      versionDirData: false,
     },
     {
       dto: readyDto("1.21.1-Fabric", "1.21.1", [{ kind: "fabric", version: "0.16.10" }], 21, now - 20 * DAY),
@@ -391,6 +406,7 @@ function seedInstances(): MockInstance[] {
       fileCount: 900,
       coverFiles: [],
       misnamedJson: null,
+      versionDirData: true,
     },
     {
       dto: readyDto("RLCraft", "1.12.2", [{ kind: "forge", version: "14.23.5.2860" }], 8, now - 90 * DAY),
@@ -402,6 +418,8 @@ function seedInstances(): MockInstance[] {
       fileCount: 9200,
       coverFiles: [],
       misnamedJson: null,
+      // Mod mock 给它种了 Mod
+      versionDirData: true,
     },
     {
       dto: {
@@ -432,6 +450,7 @@ function seedInstances(): MockInstance[] {
       fileCount: 3,
       coverFiles: [],
       misnamedJson: null,
+      versionDirData: false,
     },
     // 从旧电脑拷过来时漏了版本 JSON，启动器也没记下当初装的是什么：补全修不好，与上面那个修得好的损坏实例对照着看
     {
@@ -457,6 +476,7 @@ function seedInstances(): MockInstance[] {
       fileCount: 2100,
       coverFiles: [],
       misnamedJson: null,
+      versionDirData: false,
     },
     // 朋友打包发来时把实例目录改了名，里面的版本 JSON 还叫原来的名字：补全修不好，列表给出改名目标，改回那个名字就认得出来
     {
@@ -482,6 +502,7 @@ function seedInstances(): MockInstance[] {
       fileCount: 1400,
       coverFiles: [],
       misnamedJson: { name: "1.20.1-NeoForge", mcVersion: "1.20.1", loaders: [{ kind: "neoforge", version: "47.1.106" }], javaMajor: 17 },
+      versionDirData: false,
     },
     // 实例放在网盘的同步文件夹里，同步程序正锁着版本 JSON：读不出来，记着当初装的是什么也修不好；文件可能完好，放开占用后重新扫描就读得出来；它还带着安装标记，扫描后还要再修复一次。
     // 路径是种子所在的默认游戏目录，message 与后端 Io 错误的写法一致。
@@ -519,6 +540,7 @@ function seedInstances(): MockInstance[] {
       fileCount: 980,
       coverFiles: [],
       misnamedJson: null,
+      versionDirData: false,
     },
   ];
 }
@@ -565,7 +587,12 @@ function seedUnreadableIndexes(): UnreadableBackupIndex[] {
 
 /** 作用域 scope 下存档 world 的备份目录，与后端的备份目录同一布局。 */
 function scopeDir(scope: string, world: string): string {
-  return scope === SHARED_BACKUPS ? `${MOCK_BACKUPS_ROOT}/shared/${world}` : `${MOCK_BACKUPS_ROOT}/instances/${scope}/${world}`;
+  return scope === SHARED_BACKUPS ? `${mockBackupsRoot()}\\shared\\${world}` : `${instanceBackupsDir(scope)}\\${world}`;
+}
+
+/** 隔离实例 id 名下的备份目录。 */
+function instanceBackupsDir(id: string): string {
+  return `${mockBackupsRoot()}\\instances\\${id}`;
 }
 
 interface ManifestSeed {
@@ -904,6 +931,9 @@ function hold(id: string, activity: InstanceActivity, usedBy: string | null, rea
       const rest = list.filter((h) => h.token !== entry.token);
       if (rest.length === 0) holds.delete(key);
       else holds.set(key, rest);
+      // 占着实例时装、删的 Mod 与存档（含 Mod mock 里的改动）此刻都已落盘；实例已删掉或改了名就不在这个键下了
+      const instance = instances.find((i) => i.dto.id.toLowerCase() === key);
+      if (instance !== undefined) noteVersionDirData(instance);
     },
     setActivity: (next) => {
       ownEntry().found.activity = next;
@@ -958,10 +988,11 @@ function ensureNoDependents(id: string): void {
 }
 
 /**
- * 隔离生效值：实例覆盖优先；跟随全局时按模拟配置里的全局档位，与后端 policy_isolates 同一张表：装了任一加载器（OptiFine、
- * LiteLoader 也算）为模组版本，不是正式版为非正式版。后端另有「版本目录的 mods 或 saves 里有内容就强制隔离」，mock 不模拟。
+ * 隔离生效值，与后端 is_isolated 同一顺序：版本目录的 mods 或 saves 里有内容就强制隔离；其次实例覆盖；跟随全局时按模拟配置里的
+ * 全局档位，与后端 policy_isolates 同一张表：装了任一加载器（OptiFine、LiteLoader 也算）为模组版本，不是正式版为非正式版。
  */
 function isolatedOf(instance: MockInstance): boolean {
+  if (instance.versionDirData) return true;
   const { isolation } = instance.settings;
   if (isolation === "enabled") return true;
   if (isolation === "disabled") return false;
@@ -980,6 +1011,17 @@ function isolatedOf(instance: MockInstance): boolean {
     case "all":
       return true;
   }
+}
+
+/** 隔离时实例的 Mod 与存档都在版本目录里，按此刻有没有重记 versionDirData；不隔离时动的是共用目录，版本目录原样。 */
+function noteVersionDirData(instance: MockInstance): void {
+  if (!isolatedOf(instance)) return;
+  instance.versionDirData = mockModFileCount(instance.dto.id) > 0 || instance.content.worlds.length > 0;
+}
+
+/** 指定版本目录的 mods、saves 里有没有内容；给 false 即实例的 Mod 与存档都放在共用的 .minecraft 里，关掉隔离不再被强制隔离挡住。 */
+export function setMockVersionDirData(id: string, has: boolean): void {
+  requireInstance(id).versionDirData = has;
 }
 
 /** 与后端一致：没有继承别的版本、或隔离的实例，名字落在启动时交给 Java 的路径上；损坏的不算。 */
@@ -1100,6 +1142,8 @@ export function addMockInstance(
     fileCount: 0,
     coverFiles: [],
     misnamedJson: null,
+    // 整合包的 Mod 随后放进来，导入放开实例时记下
+    versionDirData: false,
   });
 }
 
@@ -1125,6 +1169,7 @@ export function addMockWorld(id: string, world: string): void {
   const instance = requireInstance(id);
   const created: WorldDto = { dir_name: world, level_status: "ok", level_error: null, name: world, mode: "survival", last_played: Date.now(), game_version: null, size_bytes: 10 * MB, modified_at: Date.now() };
   instance.content.worlds = [...instance.content.worlds, created];
+  noteVersionDirData(instance);
 }
 
 /** 别的领域 mock 要求实例存在时用：id 不安全报 invalid_argument，不存在报 version_not_installed，与后端同形。 */
@@ -1226,6 +1271,8 @@ export function cloneMockInstance(from: string, to: string): void {
     fileCount: source.fileCount,
     coverFiles: [...source.coverFiles],
     misnamedJson: null,
+    // 版本目录整份复制，里面的 mods、saves 也在
+    versionDirData: source.versionDirData,
   });
 }
 
@@ -1630,6 +1677,7 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
     fileCount: 0,
     coverFiles: [],
     misnamedJson: null,
+    versionDirData: false,
   };
   instances.push(instance);
   // 与后端一样，名字下还留着的记录属于已经不在的同名旧实例（浏览器里刷新后游玩记录重新播种就会这样），新实例从零开始；
@@ -2272,11 +2320,17 @@ function sourceArg(args: MockArgs): WorldSourceDto | null {
 }
 
 /**
- * 换掉清单无法解析的备份目录，每项是来源名下的一个存档；给空表即一个都没有。找回时这些存档不列出，备份目录记进 unreadable，
- * 与后端一致；只影响找回的列表。
+ * 换掉清单无法解析的备份目录，每项是来源名下的一个存档；给空表即一个都没有。与后端一致：找回时这些存档不列出，备份目录记进
+ * unreadable；列这个存档的备份时报 json_file_invalid。
  */
 export function setMockUnreadableBackupIndexes(entries: readonly { source: WorldSourceDto; world: string }[]): void {
   unreadableIndexes = entries.map(({ source, world }) => ({ scope: source.scope === "shared" ? SHARED_BACKUPS : source.id, world }));
+}
+
+/** 与后端 read_backup_index 读到解析不了的清单时同形：码 json_file_invalid，detail.path 是备份目录下的清单文件。 */
+function backupIndexInvalid(dir: string): IpcError {
+  const path = `${dir}\\index.json`;
+  return new IpcError("json_file_invalid", `无法解析存档备份清单 ${path}：expected value at line 1 column 1`, { path });
 }
 
 /**
@@ -2424,8 +2478,10 @@ function insideMockBackups(path: string): boolean {
     if (part === "..") parts.pop();
     else parts.push(part.toLowerCase());
   }
-  return MOCK_BACKUPS_ROOT.toLowerCase()
-    .split("/")
+  return mockBackupsRoot()
+    .toLowerCase()
+    .split(/[\\/]+/)
+    .filter((part) => part !== "")
     .every((part, index) => parts[index] === part);
 }
 
@@ -2761,7 +2817,7 @@ export const handlers: MockHandlers = {
       dependents: dependentsOf(id),
       activity: activityOf(id),
       used_by: usedByOf(id),
-      backups_dir: `${MOCK_BACKUPS_ROOT}/instances/${id}`,
+      backups_dir: instanceBackupsDir(id),
       backup_count: Object.values(backups[id] === undefined ? {} : backups[id]).reduce((sum, list) => sum + list.length, 0),
     };
   },
@@ -2831,7 +2887,7 @@ export const handlers: MockHandlers = {
         throw new IpcError("world_backups_not_moved", `实例已重命名为「${newName}」，但存档备份未能随之移动：${stuck}`, {
           id,
           renamed_to: newName,
-          path: `${MOCK_BACKUPS_ROOT}/instances/${id}`,
+          path: instanceBackupsDir(id),
           causes: [stuck],
         });
       }
@@ -2873,9 +2929,12 @@ export const handlers: MockHandlers = {
     const id = str(args, "id");
     const world = worldArg(args);
     const instance = requireInstance(id);
+    const dir = backupDir(instance, world);
+    const scope = backupScope(id);
+    if (unreadableIndexes.some((u) => u.scope === scope && u.world === world)) throw backupIndexInvalid(dir.dir);
     // 存档文件夹已经不在时照常列出它留下的备份，与后端一致
     const list = [...worldBackups(id, world)].sort((a, b) => b.created_at - a.created_at);
-    return { world, ...backupDir(instance, world), backups: list, total_bytes: list.reduce((sum, b) => sum + b.size_bytes, 0) };
+    return { world, ...dir, backups: list, total_bytes: list.reduce((sum, b) => sum + b.size_bytes, 0) };
   },
 
   list_recoverable_worlds: (args) => recoverableWorlds(str(args, "id")),
@@ -2961,8 +3020,9 @@ interface InstancesSnapshot {
 // 实例此刻在做的事只在进程内有意义：刷新等于启动器重启，不存。默认设置在后端存于数据目录，跟着实例一起存。
 // 版本 4：实例多了直达能力，另存存档备份表与默认设置。版本 5：实例多了卡面图片目录里的文件。
 // 版本 6：实例多了目录里名字对不上的版本 JSON。版本 7：损坏原因由一句话改成种类加参数。
+// 版本 8：实例多了版本目录的 mods、saves 里有没有内容。
 export const persist: MockPersist = {
-  version: 7,
+  version: 8,
   snapshot: (): InstancesSnapshot => ({ instances, pins, template, backups }),
   restore: (data) => {
     const saved = data as InstancesSnapshot;

@@ -7,7 +7,7 @@ import { instanceBusyFromError } from "../domain/instance-busy";
 import { INSTANCE_NAME_MAX_UNITS, deleteInstance, getInstanceSettings, listInstances, previewInstanceDeletion, renameInstance, repairInstance, revealInFolder, setInstanceSettings } from "./instances";
 import { resetMocks } from "./mock";
 import { clearMockEventListeners } from "./mock/events";
-import { acquireMockInstance } from "./mock/handlers/instances";
+import { acquireMockInstance, setMockVersionDirData } from "./mock/handlers/instances";
 import { reset as resetLaunchMock } from "./mock/handlers/launch";
 import { MOCK_DOWNLOADS_DIR, mockBundledJars, seedMockDownloads, setMockModpackPace } from "./mock/handlers/modpack";
 import { mockRevealedPaths } from "./mock/handlers/instances";
@@ -1029,10 +1029,11 @@ describe("导出整合包 mock", () => {
   });
 
   it("共用存档：另一个不隔离的实例在备份或恢复时带存档的报 instance_busy，指向那个实例，不登记任务、不留占用；自己隔离时不挡", async () => {
-    // 1.21.1 是原版正式版，跟随全局时不隔离；关掉 Fabric 实例的隔离后两者共用 .minecraft/saves
+    // 1.21.1 是原版正式版，跟随全局时不隔离；Fabric 实例的 Mod 放在共用的 .minecraft 里时，关掉隔离后两者共用 .minecraft/saves
     const OTHER = "1.21.1";
     const withSaves: ModpackExportOptions = { ...base, extras: ["config", "saves"] };
     const settings = await getInstanceSettings(FABRIC);
+    setMockVersionDirData(FABRIC, false);
     await setInstanceSettings(FABRIC, { ...settings, isolation: "disabled" });
     const backingUp = acquireMockInstance(OTHER, "backing_up");
     expect(await errorOf(exportModpack("t-shared", mockGameDir(), FABRIC, withSaves))).toMatchObject({ code: "instance_busy", detail: { id: OTHER, activity: "backing_up" } });
@@ -1211,9 +1212,10 @@ describe("导出整合包 mock", () => {
     expect(mockRevealedPaths).toEqual([]);
     await exportModpack("t-reveal", mockGameDir(), FABRIC, base);
     await revealInFolder(DEST);
-    await revealInFolder("D:/Games/.minecraft/.petalfall/backups/instances/樱花生存");
-    expect(mockRevealedPaths).toEqual([DEST, "D:/Games/.minecraft/.petalfall/backups/instances/樱花生存"]);
-    expect(await errorOf(revealInFolder("D:/Games/.minecraft/.petalfall/backups/../config.json"))).toMatchObject({ detail: { reason: "not_launcher_output" } });
+    // 备份区在当前游戏目录 D:\Games\Launcher\.minecraft 下，分隔符写成哪种都认
+    await revealInFolder("D:/Games/Launcher/.minecraft/.petalfall/backups/instances/樱花生存");
+    expect(mockRevealedPaths).toEqual([DEST, "D:/Games/Launcher/.minecraft/.petalfall/backups/instances/樱花生存"]);
+    expect(await errorOf(revealInFolder("D:/Games/Launcher/.minecraft/.petalfall/backups/../config.json"))).toMatchObject({ detail: { reason: "not_launcher_output" } });
     expect(await errorOf(revealInFolder("分享/测试包.mrpack"))).toMatchObject({ code: "invalid_argument", detail: { field: "path", reason: "relative" } });
     resetMocks();
     expect(mockRevealedPaths).toEqual([]);
