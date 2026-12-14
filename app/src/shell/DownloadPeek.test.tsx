@@ -7,7 +7,7 @@ import type { LauncherState } from "../state/store";
 import { SUBSCRIBE_SIGNED_COMMAND } from "../state/tasks";
 import { PEEK_COPY } from "../copy/shell";
 import { formatSpeed, percent } from "../domain/format";
-import { cancelTaskConfirm, overallProgress, overallTrack, peekRows, ROW_STATE_WIDEST } from "./DownloadPeek";
+import { allPaused, cancelTaskConfirm, overallProgress, overallTrack, peekRows, ROW_STATE_WIDEST } from "./DownloadPeek";
 
 function task(id: string, patch: Partial<Task> = {}): Task {
   return {
@@ -92,6 +92,14 @@ describe("快览的列表与失败点", () => {
     expect(peekRows(tasks, new Set(["d1", "f1"])).map((t) => t.id)).toEqual(["r1", "d1", "r2", "q1"]);
   });
 
+  it("暂停着的留在运行组里原来的位置；开始了的全都暂停着时入口才换色调", () => {
+    const tasks = [task("r1"), task("q1", { status: "queued" }), task("p1", { status: "paused" })];
+    expect(peekRows(tasks).map((t) => t.id)).toEqual(["r1", "p1", "q1"]);
+    expect(allPaused(tasks)).toBe(false);
+    expect(allPaused([task("p1", { status: "paused" }), task("q1", { status: "queued" })])).toBe(true);
+    expect(allPaused([task("q1", { status: "queued" })])).toBe(false);
+  });
+
   it("入口名称并入计数与失败数", () => {
     expect(PEEK_COPY.button(0, 0)).toBe("下载任务");
     expect(PEEK_COPY.button(2, 1)).toBe("下载任务，2 个进行中，1 个任务失败");
@@ -121,6 +129,10 @@ describe("快览行状态文字的留宽字样", () => {
 
   it("排队中的状态词也在留宽字样里：从排队轮到运行时这一格不变宽", () => {
     expect(ROW_STATE_WIDEST).toContain(PEEK_COPY.queued);
+  });
+
+  it("暂停着的写法也在留宽字样里：暂停、继续时这一格不变宽", () => {
+    expect(ROW_STATE_WIDEST).toContain(PEEK_COPY.progress(percent(1), PEEK_COPY.paused));
   });
 });
 

@@ -177,7 +177,11 @@ pub async fn install_java(
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
     let outcome = async {
         let task = tasks.register(&task_id)?;
-        let petalfall = facade.snapshot().await.with_cancel(task.token().clone());
+        let petalfall = facade
+            .snapshot()
+            .await
+            .with_cancel(task.token().clone())
+            .with_pause(task.pause().clone());
         task.run(async {
             Ok(petalfall
                 .install_java(required_major, Some(events.sink()))
@@ -226,7 +230,11 @@ pub async fn update_java(
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
     let outcome = async {
         let task = tasks.register(&task_id)?;
-        let petalfall = facade.snapshot().await.with_cancel(task.token().clone());
+        let petalfall = facade
+            .snapshot()
+            .await
+            .with_cancel(task.token().clone())
+            .with_pause(task.pause().clone());
         task.run(async {
             Ok(petalfall
                 .update_java(required_major, Some(events.sink()))

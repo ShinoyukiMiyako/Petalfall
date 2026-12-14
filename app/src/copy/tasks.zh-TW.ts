@@ -12,6 +12,7 @@ import type * as zh from "./tasks.zh-CN";
 export const TASK_STATUS_LABEL = {
   queued: "排隊中",
   running: "下載中",
+  paused: "已暫停",
   done: "已完成",
   failed: "失敗",
   cancelled: "已取消",

@@ -289,6 +289,8 @@ pub fn run() {
             commands::ui_shape::set_ui_shape,
             // -- tasks --
             commands::tasks::cancel_task,
+            commands::tasks::pause_task,
+            commands::tasks::resume_task,
             commands::tasks::save_task_journal,
             commands::tasks::load_task_journal,
             commands::tasks::discard_export_leftovers,

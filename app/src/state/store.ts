@@ -187,11 +187,15 @@ import {
   IMPORT_WORLDS_COMMAND,
   inGameDir,
   INSTANCE_TASK_COMMANDS,
+  canPause,
   isActiveTask,
+  isStartedTask,
   KEEPS_DOWNLOADS_COMMANDS,
   markCancelled,
   markDone,
   markFailed,
+  markPaused,
+  markResumed,
   markRunning,
   modFilesBeingUpdated,
   MODPACK_SYNC_COMMANDS,
@@ -894,6 +898,10 @@ export interface LauncherActions {
   revealPath(path: string): Promise<void>;
   // 下载任务
   cancelTask(id: string): Promise<void>;
+  /** 暂停运行中的下载任务（见 canPause）：不再发起新的下载，已下载的部分保留；不下载的步骤照常做完。只在本次运行内有效。 */
+  pauseTask(id: string): Promise<void>;
+  /** 继续暂停着的任务，从断点接着下载。 */
+  resumeTask(id: string): Promise<void>;
   cancelAllTasks(): Promise<void>;
   retryTask(id: string): void;
   /** 把失败的任务重新排进队列（已有同一件事在队列里的跳过；移动、要手动下载的、游戏目录对不上的、原样重试必然同样失败的与实例正在移动的不收，见 batchRetryable），返回重新排进去的个数。 */
@@ -2850,7 +2858,7 @@ export class LauncherStore {
     this.set((raw) => ({ tasks: trimHistory(this.cancelQueued(raw.tasks, pending.filter((t) => t.status === "queued"), now)) }));
     this.tasksChanged();
     const ids = new Set(pending.map((t) => t.id));
-    await Promise.all(this.raw.tasks.filter((t) => ids.has(t.id) && t.status === "running").map((t) => this.requestCancel(t)));
+    await Promise.all(this.raw.tasks.filter((t) => ids.has(t.id) && isStartedTask(t)).map((t) => this.requestCancel(t)));
     await waitUntil(
       this.subscribe,
       () => !this.raw.tasks.some((t) => ids.has(t.id) && isActiveTask(t)),
@@ -3074,7 +3082,7 @@ export class LauncherStore {
 
   private onTaskDone(id: string, attempt: number, result: unknown): void {
     const before = this.findTask(id);
-    if (before.status !== "running" || before.attempt !== attempt) return;
+    if (!isStartedTask(before) || before.attempt !== attempt) return;
     const repaired = before.spec.command === "repair_instance" ? before.instanceId : null;
     // 补全、整合包更新/回滚与升级成功没有占位项，也一样记进 landing：落地重扫回来之前实例照旧按安装中派生
     const synced = MODPACK_SYNC_COMMANDS.has(before.spec.command);
@@ -3148,7 +3156,7 @@ export class LauncherStore {
 
   private onTaskFailed(id: string, attempt: number, error: unknown): void {
     const before = this.findTask(id);
-    if (before.status !== "running" || before.attempt !== attempt) return;
+    if (!isStartedTask(before) || before.attempt !== attempt) return;
     const keep = this.keepsPlaceholder(before);
     const landing = (raw: RawState): Partial<RawState> => (keep ? { landing: [...raw.landing, id] } : {});
     // 副本没建成，挂在新实例名上排着的任务（在副本上升级）开工也做不成（见 strandedByClone）：与失败、取消记在同一次更新里
@@ -5829,9 +5837,22 @@ export class LauncherStore {
           store.tasksChanged();
           return;
         }
-        if (task.status !== "running") throw new Error(`任务 ${id} 已经结束`);
-        // 运行中的任务由命令以 cancelled 返回后落态与通知
+        if (!isStartedTask(task)) throw new Error(`任务 ${id} 已经结束`);
+        // 运行中与暂停着的任务由命令以 cancelled 返回后落态与通知；暂停着的在等继续时照样响应取消
         await store.requestCancel(task);
+      },
+      async pauseTask(id) {
+        const task = store.findTask(id);
+        if (!canPause(task)) throw new Error(`任务 ${id} 此刻不能暂停（${task.status}）`);
+        // 先落态再告诉后端：按钮立刻换成「继续」，这一次尝试晚到的进度也按暂停记（速度记 0）
+        store.set((raw) => ({ tasks: markPaused(raw.tasks, id, task.attempt) }));
+        await tasksIpc.pauseTask(attemptTaskId(task));
+      },
+      async resumeTask(id) {
+        const task = store.findTask(id);
+        if (task.status !== "paused") throw new Error(`任务 ${id} 没有暂停（${task.status}）`);
+        store.set((raw) => ({ tasks: markResumed(raw.tasks, id, task.attempt) }));
+        await tasksIpc.resumeTask(attemptTaskId(task));
       },
       async cancelAllTasks() {
         const active = store.raw.tasks.filter(isActiveTask);

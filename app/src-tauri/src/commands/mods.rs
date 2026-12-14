@@ -441,7 +441,9 @@ pub(crate) async fn update_mod_with(
     ensure_game_dir(&snapshot, game_dir)?;
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
     let task = tasks.register(task_id)?;
-    let petalfall: Petalfall = snapshot.with_cancel(task.token().clone());
+    let petalfall: Petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let outcome = task
         .run(async {
             if in_batch {
@@ -519,7 +521,9 @@ async fn install_missing_dependencies_with(
     ensure_game_dir(&snapshot, game_dir)?;
     let _guard = locks.acquire(version_id, InstanceActivity::Modifying)?;
     let task = tasks.register(task_id)?;
-    let petalfall: Petalfall = snapshot.with_cancel(task.token().clone());
+    let petalfall: Petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let skipped = task
         .run(async {
             petalfall

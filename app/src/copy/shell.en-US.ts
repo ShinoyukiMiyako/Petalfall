@@ -47,6 +47,8 @@ export const PEEK_COPY = {
   activeSummary: (count: number) => `${count} in progress · up to ${MAX_PARALLEL_TASKS} at a time`,
   idle: "Nothing in the queue",
   cancel: "Cancel task",
+  pause: "Pause task",
+  resume: "Resume task",
   progress: (pct: string, speed: string) => `${pct} · ${speed}`,
   rowProgress: (title: string) => `Progress: ${title}`,
   totalProgress: "Overall download progress",

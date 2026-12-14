@@ -700,7 +700,8 @@ export function taskToRecord(task: Task): TaskRecordDto {
     title: task.title,
     detail: task.detail,
     instance_id: task.instanceId,
-    status: task.status,
+    // 暂停不跨运行保留；记成 running 也让旧版本照样读得了这份日志
+    status: task.status === "paused" ? "running" : task.status,
     progress: task.progress,
     bytes: task.bytes,
     total_bytes: task.totalBytes,

@@ -24,7 +24,7 @@ import type { ModVersionInfo } from "../../state/queries/discover";
 import { useInstanceMods, useModDependencies, type InstalledMod, type UpdateCandidate, type UpdateHold } from "../../state/queries/instance";
 import { useModpackSyncStatus } from "../../state/queries/modpack";
 import type { ResourceResult } from "../../state/resource";
-import { modFilesBeingUpdated, progressTrack } from "../../state/tasks";
+import { isStartedTask, modFilesBeingUpdated, progressTrack } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
 import { Banner, BannerSlot } from "../../ui/Banner";
 import { Button } from "../../ui/Button";
@@ -943,7 +943,13 @@ function UpdateProgress({ instanceId }: { instanceId: string }) {
     <Appear itemClassName={styles.modTaskItem}>
       {task !== undefined && (
         <span key="task" className={styles.modTask}>
-          <ProgressBar value={task.status === "running" ? task.progress : 0} size="sm" track={progressTrack(task)} label={task.title} />
+          <ProgressBar
+            value={isStartedTask(task) ? task.progress : 0}
+            tone={task.status === "paused" ? "warn" : "accent"}
+            size="sm"
+            track={progressTrack(task)}
+            label={task.title}
+          />
           <span className={styles.ellipsis}>{task.title}</span>
         </span>
       )}

@@ -27,7 +27,7 @@ import { emitMockEvent } from "../events";
 import type { MockArgs, MockHandlers, MockPersist } from "../types";
 import { ensureMockGameDir } from "./config";
 import { acquireMockInstance, ensureMockGameClosed, ensureMockSavesFreeForWriting, markMockSavesWritten, mockInstanceWorlds, mockPackContent, mockSelectedPacks, recordMockPack } from "./instances";
-import { beginMockTask, endMockTask, isMockTaskCancelled } from "./tasks";
+import { beginMockTask, endMockTask, isMockTaskCancelled, untilMockTaskResumed } from "./tasks";
 
 /** 假游戏目录；只用来拼返回给界面的路径。 */
 export const MOCK_GAME_DIR = "D:/Games/.minecraft";
@@ -306,6 +306,7 @@ export async function simulateDownload(taskId: string, label: string, totalBytes
   const owner = eventOwner(taskId, step);
   emitCoreEvent({ ...owner, kind: "stage", message: `开始下载 ${label}` });
   for (let quarter = 0; quarter <= 4; quarter++) {
+    await untilMockTaskResumed(taskId);
     if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
     const bytes = Math.round((totalBytes * quarter) / 4);
     emitCoreEvent({

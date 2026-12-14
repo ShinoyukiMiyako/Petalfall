@@ -61,7 +61,8 @@ function LaneTask({ task: placed }: { task: Task }) {
         </span>
         <SmoothPercent className={styles.lanePct} value={progress} track={track} />
       </div>
-      <ProgressBar value={progress} size="sm" track={track} label={TASKS_COPY.lanes.progressLabel(task.title)} />
+      {/* 暂停着的与任务行同一色调：通道还占着，只是不在下载 */}
+      <ProgressBar value={progress} tone={task.status === "paused" ? "warn" : "accent"} size="sm" track={track} label={TASKS_COPY.lanes.progressLabel(task.title)} />
     </div>
   );
 }

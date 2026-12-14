@@ -46,4 +46,6 @@ export const CONFIRM_COPY = {
     return count === 1 ? CONFIRM.closeWithOneSession : CONFIRM.closeWithSessions(count);
   },
   closeWithTasks: (count: number, downloads: number): string => (downloads === count ? CONFIRM.closeWithDownloads(count) : CONFIRM.closeWithTasks(count)),
+  /** 没做完的 tasks 个任务里有 paused 个暂停着；全都暂停着时不说「其中」。 */
+  closeWithPaused: (paused: number, tasks: number): string => (paused === tasks ? CONFIRM.closeAllPaused(paused) : CONFIRM.closeWithPaused(paused)),
 };

@@ -16,7 +16,7 @@ import type { ModVersionInfo } from "../../state/queries/discover";
 import { sameAdmission } from "../../state/selectors";
 import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
 import type { ManagedModDto } from "../../state/queries/modpack";
-import { isActiveTask, MODPACK_SYNC_COMMANDS, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
+import { isActiveTask, isStartedTask, MODPACK_SYNC_COMMANDS, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import type { TableSort } from "../../ui/Table";
 import { gpuSummary } from "../settings/java-model";
 import { MODS_COPY, OVERVIEW_COPY } from "./copy";
@@ -282,7 +282,9 @@ export type InstallStage =
   | { kind: "failed"; taskId: string; modpack: boolean; error: TaskError };
 
 export function installStage(inst: Pick<InstanceSummary, "id" | "placeholder" | "activity">, creation: CreationRef | null, modpackSync: boolean): InstallStage {
-  if (creation !== null && (creation.status === "queued" || creation.status === "running")) return { kind: creation.status, title: creation.title };
+  // 暂停着的新建与导入照样是在跑：命令没返回，实例目录还是装了一半的现场
+  if (creation !== null && creation.status === "queued") return { kind: "queued", title: creation.title };
+  if (creation !== null && isStartedTask(creation)) return { kind: "running", title: creation.title };
   if (inst.placeholder) {
     if (creation === null) throw new Error(`占位实例「${inst.id}」没有对应的新建或导入任务`);
     if (creation.status !== "failed") return { kind: "landing" };

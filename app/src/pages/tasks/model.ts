@@ -7,7 +7,7 @@ import { formatBytes, formatPlaytime, formatRelativeLabel, formatSpeed, percent 
 import { MAX_PARALLEL_TASKS } from "../../domain/limits";
 import type { Task, TaskKind } from "../../domain/types";
 import type { RouteOf, TaskFilter } from "../../state/route";
-import { attemptTaskId, batchTrack, DOWNLOADS_WHEN_RUNNING, KEEPS_DOWNLOADS_COMMANDS, modpackTaskOp, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
+import { attemptTaskId, batchTrack, DOWNLOADS_WHEN_RUNNING, isStartedTask, KEEPS_DOWNLOADS_COMMANDS, modpackTaskOp, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import { CHART_CEILING_DECAY, CHART_MIN_CEILING_BPS, CHART_STEP, CHART_VIEW, ETA_WINDOW_SAMPLES, THROUGHPUT_KEPT, THROUGHPUT_SAMPLES } from "./constants";
 import { TASKS_COPY } from "./copy";
 
@@ -56,7 +56,10 @@ export function filterRoute(filter: TaskFilter): RouteOf<"tasks"> {
 // ---------------------------------------------------------------- 分组
 
 export interface TaskBuckets {
-  /** 运行中与排队中都按队列（数组）顺序：入队追加到末尾、重试移到末尾，数组顺序就是加入队列的先后。 */
+  /**
+   * 运行中与排队中都按队列（数组）顺序：入队追加到末尾、重试移到末尾，数组顺序就是加入队列的先后。
+   * 运行中含暂停着的：命令还在跑，照样占着并行通道。
+   */
   running: Task[];
   queued: Task[];
   /** 已结束的三类各自按结束时刻从新到旧。 */
@@ -75,7 +78,7 @@ export function finishedAtOf(task: Task): number {
 const newestFirst = (a: Task, b: Task) => finishedAtOf(b) - finishedAtOf(a);
 
 export function bucketTasks(tasks: readonly Task[]): TaskBuckets {
-  const running = tasks.filter((t) => t.status === "running");
+  const running = tasks.filter(isStartedTask);
   const queued = tasks.filter((t) => t.status === "queued");
   const done = tasks.filter((t) => t.status === "done").sort(newestFirst);
   const ended = tasks.filter((t) => t.status === "failed" || t.status === "cancelled").sort(newestFirst);
@@ -91,10 +94,13 @@ export function filterCounts(b: TaskBuckets): Readonly<Record<TaskFilter, number
 /**
  * 页头副标题。「下载中」只数下载类；排队的都还没开始，不分类别。
  * 只有本地任务在跑、也没有排队的时候，「0 个下载中，0 个排队」读起来像队列是空的，改说进行中的个数。
+ * 有暂停着的任务时单独说出来，它们不算下载中。
  */
 export function subtitleOf(b: TaskBuckets): string {
   if (b.running.length + b.queued.length === 0) return TASKS_COPY.subtitleIdle;
-  const downloading = b.running.filter((t) => DOWNLOADS_WHEN_RUNNING[t.kind]).length;
+  const paused = b.running.filter((t) => t.status === "paused").length;
+  const downloading = b.running.filter((t) => t.status === "running" && DOWNLOADS_WHEN_RUNNING[t.kind]).length;
+  if (paused > 0) return TASKS_COPY.subtitlePaused(downloading, paused, b.queued.length);
   if (downloading === 0 && b.queued.length === 0) return TASKS_COPY.subtitleLocal(b.running.length);
   return TASKS_COPY.subtitleActive(downloading, b.queued.length);
 }
@@ -106,7 +112,7 @@ export function subtitleOf(b: TaskBuckets): string {
 export function listBuckets(tasks: readonly Task[], finishing: ReadonlySet<string>): TaskBuckets {
   const held = (t: Task) => t.status === "done" && finishing.has(t.id);
   const rest = bucketTasks(tasks.filter((t) => !held(t)));
-  return { ...rest, running: tasks.filter((t) => t.status === "running" || held(t)) };
+  return { ...rest, running: tasks.filter((t) => isStartedTask(t) || held(t)) };
 }
 
 export interface TaskGroup {
@@ -302,16 +308,23 @@ function sizeOrPending(bytes: number | null): string {
  * 量与剩余时间都按写出来的已下字节算：剩余时间挨着已下大小，两段字同一拍换，不各跳各的。
  */
 function runningMeta(task: Task, speedForEta: number, shownSpeed: number, shownBytes: number): { left: string; right: string } {
-  if (task.phase !== null && task.phase.batch === null) return { left: taskPhaseText(task.phase, "short"), right: "" };
+  const left = startedLeft(task, shownBytes);
+  if (task.phase !== null && task.phase.batch === null) return { left, right: "" };
   const total = task.totalBytes;
-  const amount =
-    total === null ? (shownBytes > 0 ? TASKS_COPY.row.transferPending(formatBytes(shownBytes)) : TASKS_COPY.row.sizePending) : TASKS_COPY.row.transfer(formatBytes(shownBytes), formatBytes(total));
-  const left = task.phase === null ? amount : `${taskPhaseText(task.phase, "short")} · ${amount}`;
   if (task.speedBps <= 0) return { left, right: TASKS_COPY.row.waitingData };
   // 总量未知时估不出剩余时间，只报速度
   if (total === null) return { left, right: formatSpeed(shownSpeed) };
   const speed = speedForEta > 0 ? speedForEta : task.speedBps;
   return { left, right: TASKS_COPY.row.speedEta(formatSpeed(shownSpeed), etaText(Math.max(0, total - shownBytes) / speed)) };
+}
+
+/** 运行中与暂停着的行左侧：在第几步、下了多少（见 runningMeta）。 */
+function startedLeft(task: Task, shownBytes: number): string {
+  if (task.phase !== null && task.phase.batch === null) return taskPhaseText(task.phase, "short");
+  const total = task.totalBytes;
+  const amount =
+    total === null ? (shownBytes > 0 ? TASKS_COPY.row.transferPending(formatBytes(shownBytes)) : TASKS_COPY.row.sizePending) : TASKS_COPY.row.transfer(formatBytes(shownBytes), formatBytes(total));
+  return task.phase === null ? amount : `${taskPhaseText(task.phase, "short")} · ${amount}`;
 }
 
 /**
@@ -348,6 +361,10 @@ export function rowMeta(task: Task, ctx: RowMetaContext): RowMeta {
     case "running":
       meta = { ...runningMeta(task, ctx.etaSpeed, ctx.speed, ctx.bytes), danger: false };
       break;
+    // 暂停着没有速度可言，剩余时间也就无从估算：右侧只写状态
+    case "paused":
+      meta = { left: startedLeft(task, ctx.bytes), right: TASK_STATUS_LABEL.paused, danger: false };
+      break;
     case "queued": {
       if (ctx.queuePosition === null) throw new Error(`排队中的任务 ${task.id} 没有队列位次`);
       meta = { left: TASK_TEXT.queuePosition(ctx.queuePosition), right: sizeOrPending(task.totalBytes), danger: false };
@@ -371,7 +388,8 @@ export function rowMeta(task: Task, ctx: RowMetaContext): RowMeta {
 
 // ---------------------------------------------------------------- 吞吐总览
 
-export type OverviewLabel = "running" | "waiting" | "idle";
+/** running：有在跑的；paused：没有在跑的，开始了的都暂停着；waiting：只有排队的。 */
+export type OverviewLabel = "running" | "paused" | "waiting" | "idle";
 
 export interface Overview {
   label: OverviewLabel;
@@ -396,7 +414,7 @@ export function overviewOf(b: TaskBuckets): Overview {
     downloaded += Math.min(t.bytes, t.totalBytes);
   }
   const speed = b.running.reduce((sum, t) => sum + t.speedBps, 0);
-  const label: OverviewLabel = b.running.length > 0 ? "running" : active.length > 0 ? "waiting" : "idle";
+  const label: OverviewLabel = b.running.some((t) => t.status === "running") ? "running" : b.running.length > 0 ? "paused" : active.length > 0 ? "waiting" : "idle";
   const localOnly = active.length > 0 && !active.some((t) => DOWNLOADS_WHEN_RUNNING[t.kind]);
   return { label, speed, downloaded, total, fraction: total > 0 ? downloaded / total : null, localOnly };
 }
@@ -417,6 +435,8 @@ export function overviewTrack(active: readonly Task[]): string {
  */
 export function overviewRemaining(o: Overview, downloaded: number, speedForEta: number): string {
   const remaining = Math.max(0, o.total - downloaded);
+  // 开始了的都暂停着：近几秒的平均速度还不是 0，照它估出来的剩余时间不会兑现
+  if (o.label === "paused") return TASKS_COPY.flow.remaining(formatBytes(remaining), TASK_STATUS_LABEL.paused);
   const speed = speedForEta > 0 ? speedForEta : o.speed;
   return TASKS_COPY.flow.remaining(formatBytes(remaining), speed > 0 ? etaText(remaining / speed) : TASKS_COPY.row.waitingData);
 }
@@ -483,7 +503,7 @@ function instanceNameOf(task: Task): string {
  * 回滚只从本机备份放回文件，取消键不写「继续下载」。
  */
 export function cancelConfirm(task: Task): CancelConfirm | null {
-  if (task.status !== "running") return null;
+  if (!isStartedTask(task)) return null;
   const tail = { cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" } as const;
   if (KEEPS_DOWNLOADS_COMMANDS.has(task.spec.command)) return { ...CONFIRM_COPY.cancelImport(task.title, instanceNameOf(task)), ...tail };
   if (CREATE_COMMANDS.has(task.spec.command)) return { ...CONFIRM_COPY.cancelCreate(task.title, instanceNameOf(task)), ...tail };

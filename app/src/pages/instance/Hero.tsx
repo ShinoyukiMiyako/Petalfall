@@ -28,7 +28,7 @@ import { useGameSettingsBackup } from "../../state/queries/game-settings";
 import { useModpackUpdate } from "../../state/queries/modpack-follow";
 import { reimportRoute } from "../../state/route";
 import { canPinMore, installTask, sharedWorkingDirGame } from "../../state/selectors";
-import { MODPACK_SYNC_COMMANDS, modpackTaskOp, UPGRADE_TASK_COMMAND } from "../../state/tasks";
+import { isStartedTask, MODPACK_SYNC_COMMANDS, modpackTaskOp, UPGRADE_TASK_COMMAND } from "../../state/tasks";
 import { Card } from "../../ui/Card";
 import { Cover } from "../../ui/Cover";
 import { IconButton } from "../../ui/IconButton";
@@ -346,7 +346,7 @@ function InstallingTag({ instanceId }: { instanceId: string }) {
   const pct = useLauncherSelector((s) => {
     const task = installTask(s, instanceId);
     if (task === null) return null;
-    if (task.status === "running") return percent(task.progress);
+    if (isStartedTask(task)) return percent(task.progress);
     // 新建、导入与升级做完之后到落地重扫回来之前，实例还是安装中：写满格，与概览推满的横幅、「正在刷新」的说明卡一致，
     // 不翻回「等待安装」（那会在同一格里换成另一宽度的字）。整合包的更新与回滚同样留到重扫回来，也写满格；补全不在其中
     return task.status === "done" && (CREATE_COMMANDS.has(task.spec.command) || MODPACK_SYNC_COMMANDS.has(task.spec.command) || task.spec.command === UPGRADE_TASK_COMMAND) ? percent(1) : null;

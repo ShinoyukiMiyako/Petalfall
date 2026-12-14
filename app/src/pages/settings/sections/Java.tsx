@@ -541,7 +541,7 @@ function DownloadCard() {
   const major = picked !== null && majors.includes(Number(picked)) ? Number(picked) : defaultDownloadMajor(instances, java.data);
   // 同一主版本已在队列里时状态层会自己提示，这里只在真正入队时报「已加入」
   const alreadyQueued = useLauncherSelector((s) =>
-    s.tasks.some((t) => (t.status === "queued" || t.status === "running") && t.spec.command === "install_java" && t.spec.args.requiredMajor === major),
+    s.tasks.some((t) => isActiveTask(t) && t.spec.command === "install_java" && t.spec.args.requiredMajor === major),
   );
   // 更新块出现、移走时下面的内容跟着滑
   const reflow = useReflow<HTMLDivElement>();

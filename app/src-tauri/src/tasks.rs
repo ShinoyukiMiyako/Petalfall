@@ -6,16 +6,20 @@
 //! [`CANCEL_DEADLINE`] 内以 `cancelled` 返回：协作取消通常几毫秒就停（Forge 处理器子进程也会被
 //! 结束并等它退出），个别不观察令牌的阶段（Java 探测）由 [`TaskHandle::run`] 在宽限期满后强行放弃。
 //!
+//! 登记时每个任务还拿到一个暂停开关（[`TaskHandle::pause`]），下载类命令把它挂到快照上（`Petalfall::with_pause`）。
+//! `pause_task` / `resume_task` 拨它；暂停只在本次运行内有效，不进任务日志。组合任务逐项调命令、共用一个 id，
+//! 两项之间没有登记，所以暂停按 id 记着，同 id 下一次登记直接拿到暂停着的开关。
+//!
 //! 任务日志是前端任务表的持久化：后端不解读任务内容，只保证整份原子写入、版本校验，以及按前端给的
 //! 序号只留下更新的那份。
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use petalfall_core::{BaseError, CancellationToken};
+use petalfall_core::{BaseError, CancellationToken, PauseSwitch};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -35,7 +39,10 @@ pub(crate) const CANCEL_GRACE: Duration =
 /// 命令随后登记时直接拿到已取消的令牌。只记最近这么多个，旧的挤掉，内存有界。
 const EARLY_CANCEL_MEMORY: usize = 64;
 
-/// 运行中长任务的登记表：`task_id` 到取消令牌。
+/// 记住多少个暂停着的任务 id。同时在跑的任务最多三个，留着的多是暂停着结束了的，只记最近这么多个，内存有界。
+const PAUSED_MEMORY: usize = 64;
+
+/// 运行中长任务的登记表：`task_id` 到取消令牌与暂停开关。
 #[derive(Default)]
 pub struct TaskRegistry {
     state: Mutex<RegistryState>,
@@ -43,8 +50,15 @@ pub struct TaskRegistry {
 
 #[derive(Default)]
 struct RegistryState {
-    running: HashMap<String, CancellationToken>,
+    running: HashMap<String, Running>,
     cancelled_early: VecDeque<String>,
+    /// 暂停着的 id，不管此刻在不在运行：组合任务两项之间、暂停先于登记到达时，下一次同 id 登记据此直接暂停。
+    paused: VecDeque<String>,
+}
+
+struct Running {
+    token: CancellationToken,
+    pause: Arc<PauseSwitch>,
 }
 
 impl TaskRegistry {
@@ -73,12 +87,55 @@ impl TaskRegistry {
             tracing::info!(task_id, "任务登记前已收到取消");
             token.cancel();
         }
-        state.running.insert(task_id.to_owned(), token.clone());
+        let pause = Arc::new(PauseSwitch::new());
+        if state.paused.iter().any(|id| id == task_id) {
+            tracing::info!(task_id, "任务登记时已是暂停状态");
+            pause.pause();
+        }
+        state.running.insert(
+            task_id.to_owned(),
+            Running {
+                token: token.clone(),
+                pause: pause.clone(),
+            },
+        );
         Ok(TaskHandle {
             registry: self,
             id: task_id.to_owned(),
             token,
+            pause,
         })
+    }
+
+    /// 暂停一个任务。返回该任务此刻是否在运行；不在运行时同样记下，之后同 id 的登记直接暂停。
+    pub fn pause(&self, task_id: &str) -> bool {
+        let mut state = self.state();
+        if !state.paused.iter().any(|id| id == task_id) {
+            if state.paused.len() == PAUSED_MEMORY {
+                state.paused.pop_front();
+            }
+            state.paused.push_back(task_id.to_owned());
+        }
+        let running = state
+            .running
+            .get(task_id)
+            .map(|running| running.pause.clone());
+        drop(state);
+        tracing::info!(task_id, running = running.is_some(), "任务已暂停");
+        running.inspect(|pause| pause.pause()).is_some()
+    }
+
+    /// 继续一个暂停的任务。返回该任务此刻是否在运行。
+    pub fn resume(&self, task_id: &str) -> bool {
+        let mut state = self.state();
+        state.paused.retain(|id| id != task_id);
+        let running = state
+            .running
+            .get(task_id)
+            .map(|running| running.pause.clone());
+        drop(state);
+        tracing::info!(task_id, running = running.is_some(), "任务已继续");
+        running.inspect(|pause| pause.resume()).is_some()
     }
 
     /// 取消一个任务。返回该任务此刻是否在运行。
@@ -87,8 +144,8 @@ impl TaskRegistry {
     /// 因此前端每次调用长命令都应使用新的 id（重试也换新 id）。
     pub fn cancel(&self, task_id: &str) -> bool {
         let mut state = self.state();
-        if let Some(token) = state.running.get(task_id) {
-            token.cancel();
+        if let Some(running) = state.running.get(task_id) {
+            running.token.cancel();
             tracing::info!(task_id, "已发出取消");
             return true;
         }
@@ -114,12 +171,19 @@ pub struct TaskHandle<'a> {
     registry: &'a TaskRegistry,
     id: String,
     token: CancellationToken,
+    pause: Arc<PauseSwitch>,
 }
 
 impl TaskHandle<'_> {
     /// 这个任务的取消令牌，挂到门面快照上：`facade.snapshot().await.with_cancel(task.token().clone())`。
     pub fn token(&self) -> &CancellationToken {
         &self.token
+    }
+
+    /// 这个任务的暂停开关。下载队列里的下载类任务把它挂到门面快照上：`.with_pause(task.pause().clone())`；
+    /// 玩家正等着的下载（启动前补文件）不挂，暂停对它不起作用。
+    pub fn pause(&self) -> &Arc<PauseSwitch> {
+        &self.pause
     }
 
     /// 在取消语义下执行任务主体。
@@ -371,6 +435,37 @@ mod tests {
         drop(handle);
         // 记忆只生效一次：再次登记同 id 是全新的任务。
         assert!(!registry.register("early").unwrap().token().is_cancelled());
+    }
+
+    #[test]
+    fn pause_and_resume_reach_only_the_named_running_task() {
+        let registry = TaskRegistry::default();
+        let a = registry.register("a").unwrap();
+        let b = registry.register("b").unwrap();
+        assert!(registry.pause("a"));
+        assert!(a.pause().is_paused());
+        assert!(!b.pause().is_paused());
+        assert!(registry.resume("a"));
+        assert!(!a.pause().is_paused());
+        assert!(!a.token().is_cancelled(), "暂停与继续不碰取消令牌");
+        assert!(!registry.resume("missing"));
+    }
+
+    /// 组合任务逐项登记同一个 id：前一项暂停着结束，下一项一登记就是暂停着的；继续之后再登记的不再暂停。
+    #[test]
+    fn a_pause_carries_over_to_the_next_registration_of_the_same_id() {
+        let registry = TaskRegistry::default();
+        let first = registry.register("combo").unwrap();
+        assert!(registry.pause("combo"));
+        drop(first);
+        let second = registry.register("combo").unwrap();
+        assert!(second.pause().is_paused());
+        drop(second);
+        assert!(!registry.resume("combo"), "两项之间不在运行");
+        assert!(!registry.register("combo").unwrap().pause().is_paused());
+        // 暂停先于登记到达同样算数。
+        assert!(!registry.pause("early"));
+        assert!(registry.register("early").unwrap().pause().is_paused());
     }
 
     #[test]

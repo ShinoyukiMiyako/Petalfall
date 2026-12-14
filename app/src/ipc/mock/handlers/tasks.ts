@@ -31,6 +31,8 @@ function seedJournal(): TaskRecordDto[] {
 
 /** 记住多少个「取消先于登记到达」的 id，与后端的 EARLY_CANCEL_MEMORY 一致。 */
 const EARLY_CANCEL_MEMORY = 64;
+/** 记住多少个暂停着的 id，与后端的 PAUSED_MEMORY 一致。 */
+const PAUSED_MEMORY = 64;
 
 // 种子当作加序号之前写下的日志，序号为 0
 let journal: TaskJournalDto = { seq: 0, tasks: seedJournal() };
@@ -41,6 +43,27 @@ const running = new Map<string, { cancelled: boolean }>();
  * 取消时正在运行的只作用于那一次登记：它结束后同一个 id 再登记拿到的是全新的状态。
  */
 let cancelledEarly: string[] = [];
+/** 与后端一样按 id 记着暂停着的任务，在不在运行都记：组合任务的下一项、晚到的登记照样暂停着开始。只记最近 64 个。 */
+let pausedIds: string[] = [];
+/** 等着继续（或取消）的假下载：暂停状态与取消一变就叫醒它们，各自再看一眼。 */
+const waiters = new Set<() => void>();
+
+function wakeWaiters(): void {
+  for (const wake of [...waiters]) wake();
+}
+
+/** 假下载每推一步之前等它：暂停着就停在这里，继续或取消后返回，取消由调用方接着检查。 */
+export async function untilMockTaskResumed(taskId: string): Promise<void> {
+  while (pausedIds.includes(taskId) && !isMockTaskCancelled(taskId)) {
+    await new Promise<void>((resolve) => {
+      const wake = () => {
+        waiters.delete(wake);
+        resolve();
+      };
+      waiters.add(wake);
+    });
+  }
+}
 
 /**
  * 长任务 mock 在开始时登记自己，与后端 TaskRegistry::register 同样拒绝空 id 与重复 id。
@@ -85,10 +108,24 @@ export const handlers: MockHandlers = {
     const entry = running.get(taskId);
     if (entry !== undefined) {
       entry.cancelled = true;
+      wakeWaiters();
       return true;
     }
     if (!cancelledEarly.includes(taskId)) cancelledEarly = [...cancelledEarly, taskId].slice(-EARLY_CANCEL_MEMORY);
     return false;
+  },
+  pause_task: (args) => {
+    if (typeof args.taskId !== "string") throw new Error("pause_task 缺少 taskId");
+    const taskId = args.taskId;
+    if (!pausedIds.includes(taskId)) pausedIds = [...pausedIds, taskId].slice(-PAUSED_MEMORY);
+    return running.has(taskId);
+  },
+  resume_task: (args) => {
+    if (typeof args.taskId !== "string") throw new Error("resume_task 缺少 taskId");
+    const taskId = args.taskId;
+    pausedIds = pausedIds.filter((id) => id !== taskId);
+    wakeWaiters();
+    return running.has(taskId);
   },
   save_task_journal: (args) => {
     const seq = args.seq;
@@ -108,4 +145,6 @@ export function reset(): void {
   journal = { seq: 0, tasks: seedJournal() };
   running.clear();
   cancelledEarly = [];
+  pausedIds = [];
+  wakeWaiters();
 }

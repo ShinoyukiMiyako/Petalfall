@@ -293,7 +293,9 @@ pub(crate) async fn install_mod_with(
     ensure_game_dir(&snapshot, target.game_dir)?;
     let _guard = locks.acquire(target.version_id, InstanceActivity::Modifying)?;
     let task = tasks.register(task_id)?;
-    let petalfall = snapshot.with_cancel(task.token().clone());
+    let petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let outcome = task
         .run(async {
             let ModTarget {
@@ -478,7 +480,10 @@ pub(crate) async fn install_resource_with(
         None
     };
     let task = tasks.register(task_id)?;
-    let petalfall = snapshot.clone().with_cancel(task.token().clone());
+    let petalfall = snapshot
+        .clone()
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let target = ResourceTarget {
         version_id: args.version_id,
         resource_type,
@@ -545,7 +550,11 @@ pub async fn save_resource_file(
     }
     let events = CoreEventForwarder::to_app(&app, Some(task_id.clone()));
     let task = tasks.register(&task_id)?;
-    let petalfall = facade.snapshot().await.with_cancel(task.token().clone());
+    let petalfall = facade
+        .snapshot()
+        .await
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let saved = task
         .run(async {
             Ok(petalfall

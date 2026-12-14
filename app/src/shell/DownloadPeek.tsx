@@ -24,7 +24,7 @@ import { usePaintedOnce } from "../lib/usePaintedOnce";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { clearableFinishedCount, findInstance } from "../state/selectors";
 import type { LauncherState } from "../state/store";
-import { batchTrack, isActiveTask, KEEPS_DOWNLOADS_COMMANDS, modpackTaskOp, progressTrack } from "../state/tasks";
+import { batchTrack, isActiveTask, isStartedTask, KEEPS_DOWNLOADS_COMMANDS, modpackTaskOp, progressTrack, supportsPause } from "../state/tasks";
 import { Appear } from "../ui/Appear";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -75,7 +75,14 @@ const NOT_FINISHING: ReadonlySet<string> = new Set();
  */
 export function peekRows(tasks: readonly Task[], finishing: ReadonlySet<string> = NOT_FINISHING): Task[] {
   const held = (t: Task) => t.status === "done" && finishing.has(t.id);
-  return [...tasks.filter((t) => t.status === "running" || held(t)), ...tasks.filter((t) => t.status === "queued")];
+  // 暂停着的命令还在跑，留在运行组里原来的位置，不因暂停挪到排队的后面
+  return [...tasks.filter((t) => isStartedTask(t) || held(t)), ...tasks.filter((t) => t.status === "queued")];
+}
+
+/** 开始了的任务全都暂停着：入口的总进度环换成与暂停的行同一色调，不打开快览也看得出下载停着。 */
+export function allPaused(tasks: readonly Task[]): boolean {
+  const started = tasks.filter(isStartedTask);
+  return started.length > 0 && started.every((t) => t.status === "paused");
 }
 
 /** 已完成的任务与完成时刻：收尾从这一刻算起。失败与取消没有走满这回事，不算。 */
@@ -98,6 +105,7 @@ const PERCENT_SLOT = "\u0000";
  */
 export const ROW_STATE_WIDEST: readonly string[] = [
   ...[0, 1, 2, 3].map((unit) => PEEK_COPY.progress(percent(1), formatSpeed(1023 * 1024 ** unit))),
+  PEEK_COPY.progress(percent(1), PEEK_COPY.paused),
   PEEK_COPY.queued,
 ];
 
@@ -126,7 +134,7 @@ export function peekLayoutKey(rows: readonly Task[], settled: number, failedCoun
  * 回滚只从本机备份放回文件，取消键不写「继续下载」。
  */
 export function cancelTaskConfirm(state: Pick<LauncherState, "instances">, task: Task): ConfirmOptions | null {
-  if (task.status !== "running") return null;
+  if (!isStartedTask(task)) return null;
   if (task.kind !== "game" && task.kind !== "modpack" && task.kind !== "repair") return null;
   if (task.instanceId === null) throw new Error(`任务 ${task.id}（${task.kind}）没有目标实例`);
   // 新建中的实例可能还没进实例列表；实例 id 就是它的目录名，可以直接写进文案
@@ -185,6 +193,8 @@ export function DownloadPeek() {
       if (options !== null && !(await confirm(options))) return;
       await actions.cancelTask(task.id);
     }, ACTION_ERROR.cancelTask);
+  const pause = (task: Task) => void run(() => actions.pauseTask(task.id), ACTION_ERROR.pauseTask);
+  const resume = (task: Task) => void run(() => actions.resumeTask(task.id), ACTION_ERROR.resumeTask);
 
   return (
     <>
@@ -250,7 +260,7 @@ export function DownloadPeek() {
         header={<PeekHead activeCount={active.length} />}
         footer={<PeekFoot failedCount={failedCount} finishedCount={finishedCount} layoutKey={layoutKey} onLeave={leaveTo} onClearFinished={() => actions.clearFinishedTasks()} />}
       >
-        <PeekList rows={rows} finishing={finishing} onCancel={cancel} onSettled={markSettled} />
+        <PeekList rows={rows} finishing={finishing} onCancel={cancel} onPause={pause} onResume={resume} onSettled={markSettled} />
       </Popover>
     </>
   );
@@ -269,7 +279,16 @@ function PeekHead({ activeCount }: { activeCount: number }) {
  * 浮层的主体：任务行或空态。随浮层打开挂载，打开时就在的行不单独播入场，开着期间新来的行淡入。
  * 行与列表的退场播完时调 onSettled：那一刻节点才离开布局，浮层要在那次提交量布局。
  */
-function PeekList({ rows, finishing, onCancel, onSettled }: { rows: readonly Task[]; finishing: ReadonlySet<string>; onCancel: (task: Task) => void; onSettled: () => void }) {
+interface PeekListProps {
+  rows: readonly Task[];
+  finishing: ReadonlySet<string>;
+  onCancel: (task: Task) => void;
+  onPause: (task: Task) => void;
+  onResume: (task: Task) => void;
+  onSettled: () => void;
+}
+
+function PeekList({ rows, finishing, onCancel, onPause, onResume, onSettled }: PeekListProps) {
   const mounted = useMounted();
   // 走 morph：外框、主体下沿与底栏随同一次变化沿 morph 形变，行若走更快的 settle，删中间一行时下面的行先到位、
   // 与还在收的下沿之间空出一道缝，插入时末行先滑出、被主体裁掉半截。
@@ -287,7 +306,7 @@ function PeekList({ rows, finishing, onCancel, onSettled }: { rows: readonly Tas
              */}
             <AnimatePresence onExitComplete={onSettled}>
               {rows.map((task) => (
-                <PeekRow key={task.id} task={task} finishing={finishing.has(task.id)} onCancel={() => onCancel(task)} />
+                <PeekRow key={task.id} task={task} finishing={finishing.has(task.id)} onCancel={() => onCancel(task)} onPause={() => onPause(task)} onResume={() => onResume(task)} />
               ))}
             </AnimatePresence>
           </ul>
@@ -389,7 +408,7 @@ function ActiveGlyph({ tasks }: { tasks: readonly Task[] }) {
           <circle cx={12} cy={12} r={10.75} fill="none" strokeWidth={2.5} strokeDasharray="3 4" />
         </svg>
       ) : (
-        <ProgressRing value={progress} size={24} track={overallTrack(tasks)} label={PEEK_COPY.totalProgress} />
+        <ProgressRing value={progress} size={24} tone={allPaused(tasks) ? "warn" : "accent"} track={overallTrack(tasks)} label={PEEK_COPY.totalProgress} />
       )}
       <span className={styles.glyphIcon}>
         <Icon name="download" size={12} />
@@ -406,7 +425,7 @@ function ActiveGlyph({ tasks }: { tasks: readonly Task[] }) {
  * 任务完成的那一刻行就离开列表，冻结下来的是完成前的样子：运行中、进度停在最后一次上报、取消键可按。所以退场中按任务 id
  * 读实时任务，已完成就按收尾画，详情也取实时任务，与有收尾这一拍时离开前的样子相同。在场的行不读：页面每次都给最新的任务。
  */
-function PeekRow({ task: placed, finishing, onCancel }: { task: Task; finishing: boolean; onCancel: () => void }) {
+function PeekRow({ task: placed, finishing, onCancel, onPause, onResume }: { task: Task; finishing: boolean; onCancel: () => void; onPause: () => void; onResume: () => void }) {
   // ul 的直接子项只能是 li，不能再包一层 Appear；减少动画时进出只留透明度，删掉的行不先缩一下再淡出
   const insert = useInsertItem();
   // 和列表那一层同一刻挂上的（快览打开时就在的、从空态换上来的）跟着整层，之后才来的自己入场。
@@ -431,6 +450,7 @@ function PeekRow({ task: placed, finishing, onCancel }: { task: Task; finishing:
   const task = landed ? live : placed;
   const holding = finishing || landed;
   const queued = task.status === "queued";
+  const paused = task.status === "paused";
   const progress = holding ? 1 : task.progress;
   const track = progressTrack(task);
   return (
@@ -439,9 +459,16 @@ function PeekRow({ task: placed, finishing, onCancel }: { task: Task; finishing:
         <span className={styles.rowTitle} title={task.title}>
           {task.title}
         </span>
+        {/* 排队中不给暂停：快览的行头只有标题与按钮，轮到运行时多出一个键只是标题省略得早一点，下面的进度条不受影响 */}
+        {paused ? (
+          <IconButton icon="play" size="sm" label={PEEK_COPY.resume} tooltipSide="left" onClick={onResume} />
+        ) : (
+          !queued &&
+          supportsPause(task) && <IconButton icon="pause" size="sm" label={PEEK_COPY.pause} tooltipSide="left" disabled={holding} focusableWhenDisabled onClick={onPause} />
+        )}
         <IconButton icon="x" size="sm" label={PEEK_COPY.cancel} tooltipSide="left" disabled={holding} focusableWhenDisabled onClick={onCancel} />
       </div>
-      <ProgressBar value={queued ? 0 : progress} tone={queued ? "muted" : "accent"} size="sm" track={track} label={PEEK_COPY.rowProgress(task.title)} />
+      <ProgressBar value={queued ? 0 : progress} tone={queued ? "muted" : paused ? "warn" : "accent"} size="sm" track={track} label={PEEK_COPY.rowProgress(task.title)} />
       <div className={styles.rowMeta}>
         <span className={styles.rowDetail}>{queued || task.phase === null ? task.detail : taskPhaseText(task.phase, "short")}</span>
         <span className={styles.rowState}>
@@ -470,7 +497,8 @@ function RowStateText({ task, finishing, progress, track }: { task: Task; finish
   if (!finishing && live !== lastLive) setLastLive(live);
   const speed = finishing ? lastLive : live;
   if (task.status === "queued") return <span className={styles.rowStateText}>{PEEK_COPY.queued}</span>;
-  const [beforePercent, afterPercent] = aroundPercent(PEEK_COPY.progress(PERCENT_SLOT, formatSpeed(speed)));
+  // 暂停着没有速度可言，速度那一格写状态
+  const [beforePercent, afterPercent] = aroundPercent(PEEK_COPY.progress(PERCENT_SLOT, task.status === "paused" ? PEEK_COPY.paused : formatSpeed(speed)));
   return (
     <span className={styles.rowStateText}>
       {beforePercent}

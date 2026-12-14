@@ -134,6 +134,8 @@ export const ACTION_ERROR = {
   saveTemplate: "Couldn't save the default settings",
   clearTemplate: "Couldn't clear the default settings",
   cancelTask: "Couldn't cancel the task",
+  pauseTask: "Couldn't pause the task",
+  resumeTask: "Couldn't resume the task",
   openFolder: "Couldn't open the folder",
   backupWorld: "Couldn't start backing up the world",
   restoreWorld: "Couldn't start restoring the world",
@@ -256,6 +258,10 @@ export const CONFIRM_COPY = {
   closeWithSessions: (count: number) => `${count} games will keep running. Reopen ${APP_NAME_EN} before they end to reconnect to them. Otherwise, their playtime and crash diagnosis won't be recorded.`,
   closeWithDownloads: (count: number) => interrupted(count, "download"),
   closeWithTasks: (count: number) => interrupted(count, "task"),
+  closeWithPaused: (count: number) =>
+    count === 1 ? "1 of them is paused, and won't stay paused after closing." : `${count} of them are paused, and won't stay paused after closing.`,
+  closeAllPaused: (count: number) =>
+    count === 1 ? "It's paused, and won't stay paused after closing." : "They're all paused, and won't stay paused after closing.",
   closeWithBackups: (count: number) =>
     count === 1
       ? "1 instance is backing up its worlds automatically. If you close now, this backup won't finish."

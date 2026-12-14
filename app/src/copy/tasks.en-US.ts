@@ -27,6 +27,7 @@ const couldnt = (title: string): string => `Couldn't ${title.charAt(0).toLowerCa
 export const TASK_STATUS_LABEL = {
   queued: "Queued",
   running: "Downloading",
+  paused: "Paused",
   done: "Completed",
   failed: "Failed",
   cancelled: "Canceled",

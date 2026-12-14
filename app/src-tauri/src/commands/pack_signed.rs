@@ -492,7 +492,9 @@ pub(crate) async fn subscribe_signed_with(
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let task = tasks.register(task_id)?;
-    let petalfall = snapshot.with_cancel(task.token().clone());
+    let petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let revocation_list = revocations.current(facade).await;
     let is_revoked = {
         let list = revocation_list.clone();

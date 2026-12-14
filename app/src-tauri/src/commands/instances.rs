@@ -2349,7 +2349,9 @@ pub(crate) async fn install_version_with(
         .in_dir(petalfall.game_dir())
         .acquire(&name, InstanceActivity::Installing)?;
     let task = tasks.register(task_id)?;
-    let petalfall = petalfall.with_cancel(task.token().clone());
+    let petalfall = petalfall
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let marker = petalfall
         .create_instance_dir(&name, &request)
         .await
@@ -2500,7 +2502,9 @@ async fn run_repair(
         })
         .await?;
     let task = tasks.register(task_id)?;
-    let petalfall = petalfall.with_cancel(task.token().clone());
+    let petalfall = petalfall
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     let begun = if reinstall_loader {
         petalfall.begin_loader_reinstall(id).await
     } else {
