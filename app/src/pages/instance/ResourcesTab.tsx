@@ -12,7 +12,8 @@
 // 每次写的都是点下那一刻的完整列表，最后一次为准。
 //
 // 平台来源与更新：实例页打开时与 Mod 一样查一次（pack-updates:<id>，页面传进来），按文件哈希认出各包来自哪个平台的哪一版，
-// 认不出的只是没有更新信息。有新版本的行标「可更新到 x」并给「更新」，卡头的「检查更新」此时换成「全部更新 · N」；更新与发现页
+// 认不出的只是没有更新信息。切到这一页重读列表时多出了上次检查时没有的文件（玩家在资源管理器里放进来的），就再查一次，
+// 免得把还没查过的说成认不出。有新版本的行标「可更新到 x」并给「更新」，卡头的「检查更新」此时换成「全部更新 · N」；更新与发现页
 // 安装同一条任务，旧文件移至回收站、启用列表与光影设置改指新文件。行菜单的「查看详情」到发现页打开这个工程并选好当前实例，
 // 换版本在那里选。
 
@@ -71,7 +72,7 @@ const UPDATE_COUNT_WIDEST = 99;
 interface UpdatesView {
   /** 按 originKey 认出的来源；检查还没回来或失败时为 null。 */
   origins: ReadonlyMap<string, PackOriginDto> | null;
-  /** 认不出来源时为什么：第一次检查还在进行、检查失败，或查过了就是认不出。 */
+  /** 认不出来源时为什么：检查还在进行（第一次查、点了「检查更新」或出现了新文件在重查）、检查失败，或查过了就是认不出。 */
   originMissing: string;
   /** 玩家点了「检查更新」、结果还没回来。 */
   checking: boolean;
@@ -134,6 +135,36 @@ function usePackDrop(id: string, lock: string | undefined) {
   );
 }
 
+/** 来源检查会查到的包：文件夹形式的不算哈希、从不在结果里。按 originKey 记。 */
+function checkablePacks(data: InstancePacksDto): Set<string> {
+  return new Set([
+    ...data.resource_packs.filter((p) => !p.is_dir).map((p) => originKey("resource_pack", p.file_name)),
+    ...data.shader_packs.filter((p) => !p.is_dir).map((p) => originKey("shader", p.file_name)),
+  ]);
+}
+
+/**
+ * 来源是按检查那一刻文件夹里的文件查的，列表却在每次切到这一页时重读：玩家在资源管理器里放进的新包会出现在列表里，
+ * 却不在检查结果里，按「认不出」说是错的。每份检查结果回来时记下此刻列表里的文件，当作它查过的范围；之后重读出范围外的
+ * 文件就再查一次（与「检查更新」同一份，后台重读，已在查时不重发）。只在出现新文件时查：这一查要算全部包的哈希、问平台。
+ */
+function useRecheckNewPacks(packs: ResourceResult<InstancePacksDto>, updates: ResourceResult<PackOriginDto[]>) {
+  const list = packs.status === "ready" ? packs.data : null;
+  const settled = updates.status === "ready" && !updates.refreshing ? updates.data : null;
+  const { refresh } = updates;
+  const covered = useRef<{ result: PackOriginDto[]; keys: ReadonlySet<string> } | null>(null);
+  useEffect(() => {
+    if (list === null || settled === null) return;
+    const keys = checkablePacks(list);
+    const basis = covered.current;
+    if (basis === null || basis.result !== settled) {
+      covered.current = { result: settled, keys };
+      return;
+    }
+    if ([...keys].some((key) => !basis.keys.has(key))) refresh();
+  }, [list, settled, refresh]);
+}
+
 /** 点下开关、换了顺序之后、列表重读回来之前按它画；只对记下时的那份列表有效。 */
 interface Optimistic {
   base: InstancePacksDto | null;
@@ -169,6 +200,7 @@ export function ResourcesTab({ inst, queryId, ops, updates }: ResourcesTabProps)
   const lock = usePackLock(inst, ops);
   const id = inst.id;
   usePackDrop(id, lock.add);
+  useRecheckNewPacks(packs, updates);
   // 横幅插拔、列表长短变化时下面的卡片滑过去而不是跳过去
   const stackRef = useReflow<HTMLDivElement>();
 
@@ -311,7 +343,8 @@ function useUpdatesView(id: string, updates: ResourceResult<PackOriginDto[]>, on
   const origins = useMemo(() => (data === null ? null : new Map(data.map((o) => [originKey(o.kind, o.file_name), o]))), [data]);
   return {
     origins,
-    originMissing: updates.status === "loading" ? RESOURCES_COPY.originPending : updates.status === "error" ? RESOURCES_COPY.originCheckFailed : RESOURCES_COPY.originUnknown,
+    originMissing:
+      updates.status === "loading" || updates.refreshing ? RESOURCES_COPY.originPending : updates.status === "error" ? RESOURCES_COPY.originCheckFailed : RESOURCES_COPY.originUnknown,
     checking: checking || updates.status === "loading" || updates.refreshing,
     installing,
     onCheck: () => {

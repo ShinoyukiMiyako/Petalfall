@@ -281,6 +281,31 @@ describe("来源与更新", () => {
     expect(callsOf(ipc, "install_resource")).toHaveLength(1);
   });
 
+  it("切回这一页时列表里多出上次检查时没有的文件：再查一次来源；文件没变时不重查", async () => {
+    // 切回来之后列表等第一帧画出来才重读：推过一帧
+    const away = async () => {
+      act(() => nav.replace({ page: "instance", id: ID, tab: "overview" }));
+      await flush();
+      act(() => nav.replace({ page: "instance", id: ID, tab: "resources" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+        await settle(20);
+      });
+    };
+    await open();
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(1);
+    await away();
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(1);
+
+    // 在资源管理器里放进 D.zip：重读出的列表里有它，上次的检查没有查过它
+    packs.resource_packs = [...packs.resource_packs, resource("D.zip", null)];
+    const stayTrue: PackOriginDto = { kind: "resource_pack", file_name: "D.zip", platform: "modrinth", project_id: "stay-true", title: "Stay True", current: version("d1", "1.0", "D.zip"), latest: version("d2", "3.0", "D-3.zip") };
+    ipc.overrides.set("check_pack_updates", () => [...structuredClone(origins), stayTrue]);
+    await away();
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(2);
+    expect(rowStarting(RESOURCES_COPY.resourceTitle, "D.zip").textContent).toContain(RESOURCES_COPY.updateTo("3.0"));
+  });
+
   it("查看详情到发现页打开这个工程并选好当前实例；认不出来源的带原因禁用", async () => {
     await open();
     await click(control(MORE_MENU_LABEL, rowStarting(RESOURCES_COPY.resourceTitle, "B.zip")));
