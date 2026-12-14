@@ -10,8 +10,8 @@
 //!
 //! - [`Downloader`]：单文件下载。已知大小的大文件走 Range 分块并发，分片粒度断点续传；每源指数
 //!   退避重试，耗尽后按 [`SourcePlan`] 切换下一个镜像源；合并后强制 sha1/大小校验，不符即重下。
-//! - [`DownloadPool`]：批量并发。信号量控住文件级并发，把上千小文件跑完，进度经 [`DownloadProgress`]
-//!   与 `watch` channel 上报。
+//! - [`DownloadPool`]：批量并发。控住文件级并发（限速较低时按限额再压低），把上千小文件跑完，进度经
+//!   [`DownloadProgress`] 与 `watch` channel 上报。
 //! - [`SourcePlan`] / [`SourceResolver`]：官方源与 BMCLAPI 镜像的优先级调度与 URL 解析，库文件在 BMCLAPI
 //!   取不到时接着试高校镜像站联合（MirrorZ）的副本。
 //! - [`SourceSpeedCache`]：并发测各源首字节时间排出先后，结论在进程内缓存 10 分钟。

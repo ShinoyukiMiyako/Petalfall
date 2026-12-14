@@ -14,6 +14,9 @@
 //!
 //! 额度按限额匀速涨，用不完的最多攒一秒的量：空闲一阵之后不会一口气放出很多，也不至于每读一块都要等。
 //!
+//! 限得低时同时下载的文件数也要跟着压，见 [`DownloadGate::capped_concurrency`]：几十路分一点额度，同一条连接
+//! 要隔几分钟才轮到下一次读，服务器会按发送超时把它断开；自更新包的下载排在这么多路后面，也会等满读取超时。
+//!
 //! 看门狗与卡死检测要分清慢是谁造成的：闸前有读取在等的时长累计在 [`DownloadGate::held`] 里，等过就说明
 //! 那一段是落樱自己在限速。
 
@@ -30,6 +33,12 @@ use tokio::time::Instant;
 
 /// 一秒的纳秒数。额度以「字节 × 纳秒数」为单位记，按纳秒累加也不丢零头。
 const NANOS_PER_SEC: u128 = 1_000_000_000;
+
+/// 限速时每条连接至少分到的速度，字节/秒；同时下载的文件数按限额除以它封顶。
+///
+/// HTTP/1.1 下读取被闸拦住时，内核缓冲里攒满了数据，hyper 的读缓冲随之涨到约 400 KB，一次就读这么多。按这个速度，
+/// 同一条连接十几秒就能读一次，远在常见的发送超时（nginx 默认 60 秒）之内；HTTP/2 一帧不超过 16 KB，读得更勤。
+pub const CONNECTION_FLOOR_BYTES_PER_SEC: u64 = 32 * 1024;
 
 /// 全部下载共用的闸。以 `Arc` 共享：门面一个进程只有一个，各批下载与自更新都经它读。
 #[derive(Debug, Default)]
@@ -115,6 +124,24 @@ impl DownloadGate {
     /// 当前限额，字节/秒；不限速时为 `None`。
     pub fn limit(&self) -> Option<NonZeroU64> {
         self.lock().rate
+    }
+
+    /// 按当前限额，同时下载的文件最多几个：不限速时就是 `wanted`，限速时不超过限额除以
+    /// [`CONNECTION_FLOOR_BYTES_PER_SEC`]，至少 1 个。
+    ///
+    /// 限速本来就是瓶颈，压下来总速度不变，每一路分到的额度多了，两次读取之间隔得也短了。
+    pub fn capped_concurrency(&self, wanted: usize) -> usize {
+        let Some(rate) = self.limit() else {
+            return wanted;
+        };
+        let cap =
+            usize::try_from(rate.get() / CONNECTION_FLOOR_BYTES_PER_SEC).unwrap_or(usize::MAX);
+        wanted.min(cap.max(1))
+    }
+
+    /// 限额改了时完成。要按限额重新算并发的人先拿到它、再读限额：读完到开始等之间改了也叫得醒。
+    pub(crate) fn limit_changed(&self) -> tokio::sync::futures::Notified<'_> {
+        self.changed.notified()
     }
 
     /// 改限额，正在闸前等的各路按新限额重新算要等多久，不限速了就立刻放行。
@@ -382,6 +409,17 @@ mod tests {
             .unwrap();
         assert!(started.elapsed() < Duration::from_secs(1));
         assert_eq!(gate.limit(), None);
+    }
+
+    /// 限得低时同时下载的文件数按限额除以每条连接的最低速度封顶：设置页最低的 0.1 MB/s 只剩 3 个，限得再低也
+    /// 留 1 个；限额够宽或不限速时按原样。
+    #[test]
+    fn a_low_limit_caps_how_many_files_download_at_once() {
+        assert_eq!(limited(104_858).capped_concurrency(64), 3);
+        assert_eq!(limited(1).capped_concurrency(64), 1);
+        assert_eq!(limited(KIB << 10).capped_concurrency(64), 32);
+        assert_eq!(limited(4 * (KIB << 10)).capped_concurrency(64), 64);
+        assert_eq!(DownloadGate::new().capped_concurrency(64), 64);
     }
 
     /// 从不限速转为限速时，不限速期间读的字节不追账。
