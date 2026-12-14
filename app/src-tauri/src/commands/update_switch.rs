@@ -599,11 +599,13 @@ pub async fn download_channel_switch(
         .await?;
 
         let package = unless_cancelled(token, download_plan(&facade, &update)).await?;
+        let gate = facade.read().await.download_gate().clone();
         let (bytes, source) = task
             .run(download_with_progress(
                 &update,
                 &package.sources,
                 package.size,
+                &gate,
                 events.sink(),
                 token,
                 || {
