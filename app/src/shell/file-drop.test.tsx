@@ -504,7 +504,7 @@ describe("窗口级拖放：资源页收资源包与光影", () => {
     ipc.overrides.set("identify_local_file", (args) => KINDS[args.path as string]);
   });
 
-  it("认出的资源包与光影直接交给资源页，不问放进哪个实例；包在下一层文件夹里的写明原因；此刻收不了时只说明原因", async () => {
+  it("认出的资源包与光影直接交给资源页，不问放进哪个实例；包在下一层文件夹里的写明原因；此刻收不了时按导入提示，松开只说明原因", async () => {
     await mount();
     const target = packTarget();
     const off = { current: () => {} };
@@ -521,10 +521,33 @@ describe("窗口级拖放：资源页收资源包与光影", () => {
     const locked = packTarget("游戏正在运行");
     act(() => void shell.registerPackDrop(locked));
     fire({ type: "enter", content: { kind: "files", paths: [RES] } });
-    expect(shell.fileDropHint).toBeNull();
+    expect(shell.fileDropHint).toBe("import");
     await drop([RES]);
     expect(locked.onDrop).not.toHaveBeenCalled();
     expect(toastsNow().at(-1)).toEqual(["warning", DROP_COPY.packsLocked, "游戏正在运行"]);
+  });
+
+  it("资源页此刻收不了：拖动经过时不提示添加，.zip 单独拖或与 .mrpack 一起拖都提示「松开以导入」；松开后存档照常分流", async () => {
+    await mount();
+    const locked = packTarget("正在安装");
+    act(() => void shell.registerPackDrop(locked));
+    fire({ type: "enter", content: { kind: "files", paths: [WORLD] } });
+    expect(shell.fileDropHint).toBe("import");
+    expect(hintText()).toBe(DROP_COPY.importHint);
+    fire({ type: "leave" });
+    fire({ type: "enter", content: { kind: "files", paths: [RES, PACK] } });
+    expect(shell.fileDropHint).toBe("import");
+    expect(hintText()).toBe(DROP_COPY.importHint);
+    fire({ type: "leave" });
+    // 只有 .txt 这类不导入的文件时仍不提示
+    fire({ type: "enter", content: { kind: "files", paths: ["D:\\notes.txt"] } });
+    expect(shell.fileDropHint).toBeNull();
+    fire({ type: "leave" });
+
+    await drop([WORLD]);
+    expect(nav.route).toEqual({ page: "instance", id: launcher.state.instances[0].id, tab: "overview", place: { kind: "world", file: WORLD } });
+    expect(locked.onDrop).not.toHaveBeenCalled();
+    expect(toastsNow()).toEqual([]);
   });
 
   it("不是包的 .zip 与 .mrpack 和别的页面一样分流：存档到概览问放进哪个实例，整合包到发现页导入", async () => {
