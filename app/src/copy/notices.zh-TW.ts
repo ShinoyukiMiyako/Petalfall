@@ -35,7 +35,7 @@ export const TOAST_COPY = {
     title: `已鎖定 ${name} 的版本`,
     body: "檢查更新時將略過此項目，可在「更多動作」選單中取消鎖定。升級遊戲版本與更新整合包時仍將更換此模組",
   }),
-  modsLocked: (count: number) => `已鎖定 ${count} 個模組的版本`,
+  modsLocked: (count: number) => ({ title: `已鎖定 ${count} 個模組的版本`, body: "升級遊戲版本與更新整合包時仍將更換已鎖定的模組" }),
   modsUnlocked: (count: number) => `已取消鎖定 ${count} 個模組`,
   modsLockFailed: (count: number) => `${count} 個模組鎖定失敗`,
   modsUnlockFailed: (count: number) => `${count} 個模組取消鎖定失敗`,

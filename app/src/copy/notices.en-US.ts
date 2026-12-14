@@ -45,7 +45,7 @@ export const TOAST_COPY = {
     title: `Locked the version of ${name}`,
     body: "Update checks will skip this mod. You can unlock it from its “More actions” menu. It will still be replaced when the game version is upgraded or the modpack is updated",
   }),
-  modsLocked: (count: number) => `Locked the version of ${mods(count)}`,
+  modsLocked: (count: number) => ({ title: `Locked the version of ${mods(count)}`, body: "Locked mods will still be replaced when the game version is upgraded or the modpack is updated" }),
   modsUnlocked: (count: number) => `Unlocked ${mods(count)}`,
   modsLockFailed: (count: number) => `Couldn't lock ${mods(count)}`,
   modsUnlockFailed: (count: number) => `Couldn't unlock ${mods(count)}`,

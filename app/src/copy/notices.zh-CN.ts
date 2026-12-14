@@ -35,7 +35,8 @@ export const TOAST_COPY = {
     title: `已锁定 ${name} 的版本`,
     body: "检查更新时将跳过此项，可在更多菜单中取消锁定。升级游戏版本与更新整合包时仍将更换此 Mod",
   }),
-  modsLocked: (count: number) => `已锁定 ${count} 个 Mod 的版本`,
+  /** 批量锁定同样只管检查更新，与 versionLocked 说清同一件事。 */
+  modsLocked: (count: number) => ({ title: `已锁定 ${count} 个 Mod 的版本`, body: "升级游戏版本与更新整合包时仍将更换已锁定的 Mod" }),
   modsUnlocked: (count: number) => `已取消锁定 ${count} 个 Mod`,
   modsLockFailed: (count: number) => `${count} 个 Mod 锁定失败`,
   modsUnlockFailed: (count: number) => `${count} 个 Mod 取消锁定失败`,

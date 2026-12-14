@@ -5604,7 +5604,10 @@ export class LauncherStore {
           store.pushToast("warning", title, batchFailureReason(failed));
           return;
         }
-        store.pushToast("info", locked ? TOAST_COPY.modsLocked(targets.length) : TOAST_COPY.modsUnlocked(targets.length));
+        if (locked) {
+          const copy = TOAST_COPY.modsLocked(targets.length);
+          store.pushToast("info", copy.title, copy.body);
+        } else store.pushToast("info", TOAST_COPY.modsUnlocked(targets.length));
       },
       async switchModVersion(instanceId, change) {
         store.assertModsEditable(instanceId);

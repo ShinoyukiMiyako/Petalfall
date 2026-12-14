@@ -782,7 +782,7 @@ describe("批量锁定版本", () => {
   ];
   const toastsNow = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
 
-  it("逐项锁在各自的当前版本上，全成功给一条通知；取消锁定逐项写回 null", async () => {
+  it("逐项锁在各自的当前版本上，全成功给一条通知，写明升级与更新整合包时仍会更换；取消锁定逐项写回 null", async () => {
     ipc.overrides.set("set_mod_update_hold", () => null);
     await store.actions.setModsLocked("生存", targets, true);
     expect(callsOf(ipc, "set_mod_update_hold").map((a) => [a.fileName, a.hold])).toEqual([
@@ -790,7 +790,7 @@ describe("批量锁定版本", () => {
       ["lithium.jar.disabled", { kind: "pinned", version_id: "l1" }],
       ["iris.jar", { kind: "pinned", version_id: "i1" }],
     ]);
-    expect(toastsNow()).toEqual([["info", "已锁定 3 个 Mod 的版本", undefined]]);
+    expect(toastsNow()).toEqual([["info", "已锁定 3 个 Mod 的版本", "升级游戏版本与更新整合包时仍将更换已锁定的 Mod"]]);
 
     await store.actions.setModsLocked("生存", targets.slice(0, 2), false);
     expect(callsOf(ipc, "set_mod_update_hold").slice(3).map((a) => [a.fileName, a.hold])).toEqual([
