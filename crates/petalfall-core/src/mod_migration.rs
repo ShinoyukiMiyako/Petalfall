@@ -7,7 +7,7 @@ use petalfall_base::error_with_causes;
 use petalfall_instance::discover_versions;
 use petalfall_modplatform::ModVersionInfo;
 
-use crate::compat::{Compatibility, classify};
+use crate::compat::{Compatibility, classify, is_optifine_jar};
 use crate::deps::{InstanceFacts, pick_latest_compatible, project_gone};
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
@@ -52,7 +52,8 @@ pub enum ModMigration {
         to: ModVersionInfo,
         unverified: bool,
     },
-    /// 平台上没有能在目标上用的版本；工程已下架（`deps::project_gone`）、目标是原版也算。
+    /// 平台上没有能在目标上用的版本；工程已下架（`deps::project_gone`）、目标是原版也算。换了游戏版本时，mods 里的
+    /// OptiFine（[`ModMigrationItem::optifine`]）同样算：它只能在自己那个游戏版本上运行，要另装适用于目标版本的那一版。
     Unadapted,
     /// 卷宗里没有来源（手动放进来、未识别），查不了。
     Unidentified,
@@ -78,6 +79,9 @@ pub struct ModMigrationItem {
     /// 卷宗里的工程标题；没有时取 jar 元数据里的名字；都没有为 None。
     pub title: Option<String>,
     pub source: Option<ModSource>,
+    /// 这个 jar 是 OptiFine 本身（与 Forge 一起安装的、手动放进来的，见 [`is_optifine_jar`]）。OptiFine 不在 Modrinth 与
+    /// CurseForge 上分发，只认没有来源的。
+    pub optifine: bool,
     pub migration: ModMigration,
 }
 
@@ -92,27 +96,36 @@ impl Petalfall {
         let installed = self.list_mods(id).await?;
         // 当前装的是什么与预检判「目标与当前相同」取自同一处：叠在改过名的基底上的实例，游戏版本要沿继承链认。
         let scan = discover_versions(self.game_dir()).await?;
-        let only_loader_version = current_install_spec(&scan, id).is_ok_and(|current| {
-            current.mc_version == target.mc_version
-                && current.loader.as_deref() == target.loader.map(|choice| choice.key())
-        });
+        let current = current_install_spec(&scan, id).ok();
+        let same_game = current
+            .as_ref()
+            .is_some_and(|current| current.mc_version == target.mc_version);
+        let only_loader_version = same_game
+            && current.as_ref().is_some_and(|current| {
+                current.loader.as_deref() == target.loader.map(|choice| choice.key())
+            });
+        let mut tagged = Vec::with_capacity(installed.len());
+        for item in installed {
+            let optifine = item.source.is_none() && is_optifine_jar(&item.installed).await?;
+            tagged.push((item, optifine));
+        }
         let mut items = match target.loader {
             // 游戏版本与加载器种类都没变，已装的 Mod 就是在这上面跑着的，全部保持。不按平台的版本列表判：经
             // Connector 运行的 Fabric Mod 没有原生构建，平台上只标了相近游戏版本的 Mod 也筛不出来，都会判成
             // 未适配、默认停用。
-            Some(_) if only_loader_version => installed
+            Some(_) if only_loader_version => tagged
                 .into_iter()
-                .map(|item| migration_item(item, ModMigration::Keep))
+                .map(|(item, optifine)| migration_item(item, optifine, ModMigration::Keep))
                 .collect(),
             // 原版跑不了任何 Mod，有来源的一律未适配，不必问平台。
-            None => installed
+            None => tagged
                 .into_iter()
-                .map(|item| {
+                .map(|(item, optifine)| {
                     let migration = match item.source {
                         Some(_) => ModMigration::Unadapted,
-                        None => ModMigration::Unidentified,
+                        None => unsourced(optifine, same_game),
                     };
-                    migration_item(item, migration)
+                    migration_item(item, optifine, migration)
                 })
                 .collect(),
             Some(loader) => {
@@ -120,20 +133,20 @@ impl Petalfall {
                 let petalfall = self.clone();
                 let mc_version = target.mc_version.clone();
                 // 单个 Mod 的查询错误在闭包里已收成 LookupFailed：bounded_map 遇到第一个 Err 就丢掉整批。
-                bounded_map(installed, NETWORK_CONCURRENCY, move |item| {
+                bounded_map(tagged, NETWORK_CONCURRENCY, move |(item, optifine)| {
                     let petalfall = petalfall.clone();
                     let facts = Arc::clone(&facts);
                     let mc_version = mc_version.clone();
                     async move {
                         let migration = match &item.source {
-                            None => ModMigration::Unidentified,
+                            None => unsourced(optifine, same_game),
                             Some(source) => {
                                 petalfall
                                     .migration_on_target(source, &mc_version, loader, &facts)
                                     .await
                             }
                         };
-                        Ok(migration_item(item, migration))
+                        Ok(migration_item(item, optifine, migration))
                     }
                 })
                 .await?
@@ -211,7 +224,17 @@ fn conclude(
     }
 }
 
-fn migration_item(item: InstanceMod, migration: ModMigration) -> ModMigrationItem {
+/// 没有来源的 Mod 查不了平台，无法识别。OptiFine 例外：它只能在自己那个游戏版本上运行，换了游戏版本时照旧启用多半一启动
+/// 就崩，判未适配、默认停用；游戏版本没变时照常无法识别、默认保留。
+fn unsourced(optifine: bool, same_game: bool) -> ModMigration {
+    if optifine && !same_game {
+        ModMigration::Unadapted
+    } else {
+        ModMigration::Unidentified
+    }
+}
+
+fn migration_item(item: InstanceMod, optifine: bool, migration: ModMigration) -> ModMigrationItem {
     let title = item
         .source
         .as_ref()
@@ -227,6 +250,7 @@ fn migration_item(item: InstanceMod, migration: ModMigration) -> ModMigrationIte
         enabled: item.installed.enabled,
         title,
         source: item.source,
+        optifine,
         migration,
     }
 }
@@ -277,6 +301,19 @@ mod tests {
             r#"{{"schemaVersion":1,"id":"local_thing","version":"1.0.0","name":"{name}"}}"#
         )
         .unwrap();
+        zip.finish().unwrap();
+    }
+
+    /// 往实例的隔离 mods 目录放一个 jar，条目是 (路径, 内容)。
+    fn put_jar(mc: &Path, file_name: &str, entries: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let path = mc.join("versions").join(ID).join("mods").join(file_name);
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        for (name, bytes) in entries {
+            zip.start_file(*name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
+        }
         zip.finish().unwrap();
     }
 
@@ -686,6 +723,107 @@ mod tests {
                 .all(|item| matches!(item.migration, ModMigration::Keep)),
             "{items:?}"
         );
+    }
+
+    /// mods 里的 OptiFine 按 jar 的内容认，改过文件名也认得出：新版看 mods.toml 的 mod_id，老版看 jar 里的版本号。换了
+    /// 游戏版本时判未适配；游戏版本不变、只换加载器种类时照旧无法识别，只换加载器版本时保持。别的没有来源的 jar 照旧无法识别。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn optifine_in_mods_is_unadapted_once_the_game_version_changes() {
+        let server = MockServer::start().await;
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path();
+        put_instance(mc).await;
+        // 与 Forge 一起安装的实例：OptiFine 只是 mods 里一个没有来源的 jar。
+        std::fs::write(
+            mc.join("versions").join(ID).join(format!("{ID}.json")),
+            format!(
+                r#"{{"id":"{ID}","inheritsFrom":"1.20.1","type":"release","mainClass":"M",
+                    "libraries":[{{"name":"net.minecraftforge:forge:1.20.1-47.2.0"}}]}}"#
+            ),
+        )
+        .unwrap();
+        // 照真实的 OptiFine_1.20.1_HD_U_I6.jar：带 mod_id 为 optifine 的 mods.toml，版本号写在 Config 类的常量池里。
+        put_jar(
+            mc,
+            "shaders.jar",
+            &[
+                (
+                    "META-INF/mods.toml",
+                    b"modLoader=\"javafml\"\nloaderVersion=\"[14,)\"\nlicense=\"All rights reserved\"\n\
+                      [[mods]]\nmodId=\"optifine\"\nversion=\"1.0.0\"\ndisplayName=\"OptiFine\"\n",
+                ),
+                (
+                    "notch/net/optifine/Config.class",
+                    b"\x01\x00\x17OptiFine_1.20.1_HD_U_I6\x01",
+                ),
+            ],
+        );
+        // 1.12.2 的老版没有描述文件，只有根上的 Config 类；停用着的也认。
+        put_jar(
+            mc,
+            "legacy.jar.disabled",
+            &[("Config.class", b"\x01\x00\x17OptiFine_1.12.2_HD_U_G5\x01")],
+        );
+        put_named_jar(mc, "local.jar", "Local Thing");
+        put_mod(mc, "broken.jar").await;
+        let petalfall = petalfall_at(mc, &server.uri());
+
+        let target = |mc_version: &str, loader, version: &str| UpgradeTarget {
+            mc_version: mc_version.to_owned(),
+            loader,
+            loader_version: (!version.is_empty()).then(|| version.to_owned()),
+        };
+        let conclusions = |items: &[ModMigrationItem]| {
+            items
+                .iter()
+                .map(|item| {
+                    let kind = match item.migration {
+                        ModMigration::Keep => "keep",
+                        ModMigration::Unadapted => "unadapted",
+                        ModMigration::Unidentified => "unidentified",
+                        _ => "other",
+                    };
+                    (item.file_name.clone(), item.optifine, kind)
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = |optifine_kind: &'static str, rest: &'static str| {
+            vec![
+                ("broken.jar".to_owned(), false, rest),
+                ("legacy.jar.disabled".to_owned(), true, optifine_kind),
+                ("local.jar".to_owned(), false, rest),
+                ("shaders.jar".to_owned(), true, optifine_kind),
+            ]
+        };
+
+        for upgraded in [
+            target("1.21.1", Some(LoaderChoice::Forge), "52.0.20"),
+            target("1.21.1", None, ""),
+        ] {
+            let items = petalfall.plan_mod_migration(ID, &upgraded).await.unwrap();
+            assert_eq!(
+                conclusions(&items),
+                expected("unadapted", "unidentified"),
+                "{upgraded:?}"
+            );
+        }
+        let items = petalfall
+            .plan_mod_migration(
+                ID,
+                &target("1.20.1", Some(LoaderChoice::NeoForge), "47.1.106"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            conclusions(&items),
+            expected("unidentified", "unidentified")
+        );
+        let items = petalfall
+            .plan_mod_migration(ID, &target("1.20.1", Some(LoaderChoice::Forge), "47.3.0"))
+            .await
+            .unwrap();
+        assert_eq!(conclusions(&items), expected("keep", "keep"));
+        assert!(server.received_requests().await.unwrap().is_empty());
     }
 
     /// CurseForge 的文件列表翻到页数上限还没完，按目标又挑不出版本：页外可能有，记查询失败而不是未适配。

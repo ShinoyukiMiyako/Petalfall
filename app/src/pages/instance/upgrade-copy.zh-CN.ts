@@ -58,6 +58,8 @@ export const UPGRADE_COPY = {
   },
   unverified: "未核实",
   unverifiedHint: "标有「未核实」的版本未在平台上注明支持目标游戏版本与加载器。",
+  /** 换了游戏版本时 mods 里的 OptiFine 那一行：它只能在原来的游戏版本上运行。 */
+  optifineMeta: (mcVersion: string) => `请另行安装适用于 ${mcVersion} 的 OptiFine`,
   disabledTag: "已停用",
   versionChange: (from: string | null, to: string) => (from === null ? `更新到 ${to}` : `${from} → ${to}`),
   choice: { update: "更新", disable: "停用", keep: "保留" },

@@ -5,7 +5,7 @@ import { installMod } from "../discover";
 import { IpcError } from "../errors";
 import { listHistory, rollback } from "../history";
 import { deleteInstance, getInstanceSettings, listInstanceContent, listInstances, listWorldBackups, renameInstance, type LoaderChoice } from "../instances";
-import { listMods, removeMod, setModEnabled, updateMod } from "../mods";
+import { addLocalMods, listMods, removeMod, setModEnabled, updateMod } from "../mods";
 import { CORE_EVENT } from "../tasks";
 import { resetMocks } from ".";
 import { clearMockEventListeners, subscribeMockEvent } from "./events";
@@ -130,6 +130,24 @@ describe("预检", () => {
   it("目标是原版：有来源的 Mod 一律未适配", async () => {
     const preview = await previewInstanceUpgrade(FABRIC, { mc_version: "1.20.1", loader: null, loader_version: null });
     expect(preview.mods.map((m) => m.migration.kind)).toEqual(["unadapted", "unadapted", "unadapted", "unidentified"]);
+  });
+
+  it("mods 里没有来源的 OptiFine：换了游戏版本时未适配，游戏版本不变时照旧无法识别，只换加载器版本时保持；别的 Mod 不标", async () => {
+    await addLocalMods(FABRIC, ["D:\\dl\\optifine.jar"]);
+    const kinds = async (target: UpgradeTargetArg) =>
+      (await previewInstanceUpgrade(FABRIC, target)).mods.filter((m) => m.source === null).map((m) => [m.file_name, m.optifine, m.migration.kind]);
+    expect(await kinds(TO_FABRIC_1_21_1)).toEqual([
+      ["handmade-1.0.jar", false, "unidentified"],
+      ["optifine.jar", true, "unadapted"],
+    ]);
+    expect(await kinds({ mc_version: "1.20.1", loader: "quilt", loader_version: null })).toEqual([
+      ["handmade-1.0.jar", false, "unidentified"],
+      ["optifine.jar", true, "unidentified"],
+    ]);
+    expect(await kinds({ mc_version: "1.20.1", loader: "fabric", loader_version: "0.16.10" })).toEqual([
+      ["handmade-1.0.jar", false, "keep"],
+      ["optifine.jar", true, "keep"],
+    ]);
   });
 
   it("挑出的版本平台没标加载器时标为未核实；存档文件夹与总大小照实列出", async () => {

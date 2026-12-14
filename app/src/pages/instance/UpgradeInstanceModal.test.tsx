@@ -76,8 +76,14 @@ function mod(fileName: string, title: string | null, migration: ModMigrationItem
     source: identified
       ? { platform: "modrinth", project_id: fileName, version_id: `${fileName}-v1`, version_number: "1.0.0", title, dependency_of: null, installed_at: 1_700_000_000, update_hold: null }
       : null,
+    optifine: false,
     migration,
   };
+}
+
+/** mods 里没有来源的 OptiFine：换了游戏版本时后端判它未适配。 */
+function optifineMod(fileName: string, title: string | null): ModMigrationItemWire {
+  return { file_name: fileName, enabled: true, title, source: null, optifine: true, migration: { kind: "unadapted" } };
 }
 
 const MODS: ModMigrationItemWire[] = [
@@ -404,6 +410,33 @@ describe("升级游戏版本：选目标与预检", () => {
     const failed = choiceGroup("CF Mod").closest("li");
     expect(failed === null ? "" : textOf(failed)).toContain("未配置 CurseForge API Key");
     expect(button("升级", dialog()).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("mods 里的 OptiFine 换了游戏版本时列在未适配里、默认停用，这一行写明要另装适用于目标版本的 OptiFine", async () => {
+    await openPage();
+    await openUpgrade();
+    await previewTo(previewDto(TARGET, { mods: [optifineMod("OptiFine_1.20.1_HD_U_I6.jar", "OptiFine"), optifineMod("of.jar", null), mod("old.jar", "Old Mod", { kind: "unadapted" })] }));
+    expect(groupTitles()).toEqual(["未适配 · 3"]);
+    expect(choiceOf("OptiFine")).toEqual({ options: ["停用", "保留"], checked: "停用" });
+    expect(choiceOf("of.jar")).toEqual({ options: ["停用", "保留"], checked: "停用" });
+    const rowText = (name: string) => {
+      const row = choiceGroup(name).closest("li");
+      if (row === null) throw new Error(`${name} 不在列表行里`);
+      return textOf(row);
+    };
+    expect(rowText("OptiFine")).toContain("请另行安装适用于 1.21.1 的 OptiFine");
+    expect(rowText("OptiFine")).not.toContain("OptiFine_1.20.1_HD_U_I6.jar");
+    expect(rowText("of.jar")).toContain("请另行安装适用于 1.21.1 的 OptiFine");
+    // 别的未适配照旧写已安装的版本号
+    expect(rowText("Old Mod")).toContain("1.0.0");
+    expect(rowText("Old Mod")).not.toContain("OptiFine");
+    click(cloneCheckbox());
+    await elapse();
+    click(button("升级", dialog()));
+    await flush();
+    const upgrade = launcher.state.tasks.find((t) => t.kind === "instance_upgrade");
+    if (upgrade === undefined) throw new Error("没有入队升级任务");
+    expect(upgrade.spec.args).toMatchObject({ disable: ["OptiFine_1.20.1_HD_U_I6.jar", "of.jar", "old.jar"] });
   });
 
   it("预检失败：写出原因并给重试，重试再发一次预检；失败期间主按钮禁用", async () => {

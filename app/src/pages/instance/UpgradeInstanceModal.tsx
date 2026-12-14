@@ -364,7 +364,7 @@ export function UpgradeInstanceModal({ inst, lockReason, updateLoader = false, o
                           </p>
                         )}
                       </Appear>
-                      {check.shown.mods.length > 0 && <ModGroups mods={check.shown.mods} choices={choices} onChoose={choose} />}
+                      {check.shown.mods.length > 0 && <ModGroups mods={check.shown.mods} targetVersion={check.shown.target.mc_version} choices={choices} onChoose={choose} />}
                     </div>
                   );
                 }}
@@ -400,11 +400,13 @@ function PreviewSkeleton() {
 
 interface ModGroupsProps {
   mods: readonly ModMigrationItemDto[];
+  /** 预检的目标游戏版本。 */
+  targetVersion: string;
   choices: ReadonlyMap<string, ModChoice>;
   onChoose(fileName: string, choice: ModChoice): void;
 }
 
-const ModGroups = memo(function ModGroups({ mods, choices, onChoose }: ModGroupsProps) {
+const ModGroups = memo(function ModGroups({ mods, targetVersion, choices, onChoose }: ModGroupsProps) {
   const groups = useMemo(() => groupMods(mods), [mods]);
   return (
     <div className={styles.groups}>
@@ -414,7 +416,7 @@ const ModGroups = memo(function ModGroups({ mods, choices, onChoose }: ModGroups
           <GroupHint group={group} />
           <List aria-label={UPGRADE_COPY.group[group.kind]}>
             {group.items.map((item) => (
-              <ModRow key={item.file_name} item={item} choice={effectiveChoice(item, choices)} onChoose={onChoose} />
+              <ModRow key={item.file_name} item={item} targetVersion={targetVersion} choice={effectiveChoice(item, choices)} onChoose={onChoose} />
             ))}
           </List>
         </section>
@@ -438,10 +440,10 @@ function GroupHint({ group }: { group: ModGroup }) {
 }
 
 /**
- * 行的第二行：将更新的写从哪个版本到哪个版本，查询失败的写原因，其余写已安装的版本号；没有版本号时写文件名，
- * 标题本身就是文件名（没有工程标题）时不重复写。
+ * 行的第二行：将更新的写从哪个版本到哪个版本，查询失败的写原因，换了游戏版本而未适配的 OptiFine 写要另装适用于目标版本的那一版，
+ * 其余写已安装的版本号；没有版本号时写文件名，标题本身就是文件名（没有工程标题）时不重复写。
  */
-function rowMeta(item: ModMigrationItemDto): string | undefined {
+function rowMeta(item: ModMigrationItemDto, targetVersion: string): string | undefined {
   const installed = item.source === null ? null : item.source.version_number;
   switch (item.migration.kind) {
     case "migrate":
@@ -451,6 +453,7 @@ function rowMeta(item: ModMigrationItemDto): string | undefined {
     case "keep":
     case "unadapted":
     case "unidentified":
+      if (item.migration.kind === "unadapted" && item.optifine) return UPGRADE_COPY.optifineMeta(targetVersion);
       if (installed !== null) return installed;
       return item.title === null ? undefined : item.file_name;
   }
@@ -458,11 +461,12 @@ function rowMeta(item: ModMigrationItemDto): string | undefined {
 
 interface ModRowProps {
   item: ModMigrationItemDto;
+  targetVersion: string;
   choice: ModChoice;
   onChoose(fileName: string, choice: ModChoice): void;
 }
 
-const ModRow = memo(function ModRow({ item, choice, onChoose }: ModRowProps) {
+const ModRow = memo(function ModRow({ item, targetVersion, choice, onChoose }: ModRowProps) {
   const name = item.title === null ? item.file_name : item.title;
   const options = choiceOptions(item);
   const unverified = item.migration.kind === "migrate" && item.migration.unverified;
@@ -479,7 +483,7 @@ const ModRow = memo(function ModRow({ item, choice, onChoose }: ModRowProps) {
           )}
         </span>
       }
-      meta={rowMeta(item)}
+      meta={rowMeta(item, targetVersion)}
       inactive={!item.enabled || choice === "disable"}
       trailing={
         // 只剩「保留」一种（已停用、又没有可更新的版本）时不画控件：没有可选的

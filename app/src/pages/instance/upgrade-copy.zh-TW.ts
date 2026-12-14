@@ -55,6 +55,7 @@ export const UPGRADE_COPY = {
   },
   unverified: "未確認",
   unverifiedHint: "標有「未確認」的版本未在平台上註明支援目標遊戲版本與載入器。",
+  optifineMeta: (mcVersion) => `請另行安裝適用於 ${mcVersion} 的 OptiFine`,
   disabledTag: "已停用",
   versionChange: (from, to) => (from === null ? `更新到 ${to}` : `${from} → ${to}`),
   choice: { update: "更新", disable: "停用", keep: "保留" },
