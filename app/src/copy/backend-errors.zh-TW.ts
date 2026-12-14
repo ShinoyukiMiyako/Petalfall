@@ -305,6 +305,7 @@ export const BACKEND_ERROR_TEXT = {
     instanceBusy("正在使用中"),
   ),
   instance_has_dependents: withDetail({ id: "text", dependents: "names" }, ({ id, dependents }) => `無法重新命名或刪除「${id}」，有其他實例依賴它：${listed(dependents)}`, "無法重新命名或刪除此實例，有其他實例依賴它"),
+  game_dir_cleaning: "正在清理遊戲目錄中不再使用的檔案，請稍後重試",
   instance_name_invalid: byKind("rule", INSTANCE_NAME, withDetail({ name: "text" }, ({ name }) => `實例名稱「${name}」無法使用`, "此實例名稱無法使用")),
   play_records_failed: withDetail({ renamed_to: "text" }, ({ renamed_to }) => `實例已重新命名為「${renamed_to}」，但未能更新遊玩記錄`, "實例已重新命名或刪除，但未能更新遊玩記錄"),
   template_source_empty: withDetail(

@@ -205,12 +205,31 @@ struct SavesMark {
     scope: Scope,
 }
 
+/// 一次「清理游戏目录里不再使用的文件」占着的游戏目录：号与落在哪个游戏目录。
+struct Sweep {
+    token: u64,
+    scope: Scope,
+}
+
+/// 清理不再使用的库文件与资源文件期间，同一游戏目录里还能做的事：只碰实例目录与存档的改动与备份，不写共用的库
+/// 文件与资源文件，也不改 `versions/` 下有哪些版本、版本 JSON 写着什么。其余的事要么下载、解压、读这些文件
+/// （安装、补全、启动、运行、升级、移动），要么挪动或重写版本目录（改名、删除、复制），清理途中会让「哪些文件有
+/// 版本在用」变得不准。
+fn sweep_admits(activity: InstanceActivity) -> bool {
+    matches!(
+        activity,
+        InstanceActivity::Modifying | InstanceActivity::BackingUp
+    )
+}
+
 /// 全部占用，按不分大小写的 id 归在一起，每份各记着落在哪个游戏目录。`next` 给每次占用发一个号，守卫凭号释放
 /// 自己那一份。
 #[derive(Default)]
 struct LockTable {
     next: u64,
     held: HashMap<String, Vec<Hold>>,
+    /// 正在清理不再使用的文件的游戏目录（[`ScopedLocks::sweep`]）。
+    sweeps: Vec<Sweep>,
     /// 存档正被整份读走的实例（导出整合包勾了存档）。与占用分开记：导出对外仍是「改动中」，与备份兼容，只有要替换
     /// 存档的恢复需要看它。
     saves_readers: HashMap<String, Vec<SavesMark>>,
@@ -423,6 +442,14 @@ impl ScopedLocks<'_> {
     ) -> Result<InstanceGuard, CommandError> {
         let key = lock_key(id);
         let mut table = lock_table(&self.locks.table);
+        if !sweep_admits(activity)
+            && table
+                .sweeps
+                .iter()
+                .any(|sweep| sweep.scope.overlaps(&self.scope))
+        {
+            return Err(cleaning());
+        }
         if let Some(conflict) = table
             .held
             .get(&key)
@@ -556,6 +583,40 @@ impl ScopedLocks<'_> {
             .collect()
     }
 
+    /// 占住整个游戏目录去清理不再使用的库文件与资源文件；返回的守卫被丢弃即放开。这个目录里有容不下清理的事在做
+    /// （见 [`sweep_admits`]）时报 `instance_busy`，挑哪一份同 [`ScopedLocks::conflict`]；已有一次清理在做时报
+    /// `game_dir_cleaning`。占住期间同一目录里新来的这类占用都报 `game_dir_cleaning`。
+    pub fn sweep(&self) -> Result<SweepGuard, CommandError> {
+        let mut table = lock_table(&self.locks.table);
+        if let Some(conflict) = table
+            .held
+            .values()
+            .flatten()
+            .filter(|h| h.scope.overlaps(&self.scope) && !sweep_admits(h.activity))
+            .min_by_key(|h| h.activity.report_rank())
+        {
+            return Err(busy_by(&conflict.id, conflict));
+        }
+        if table
+            .sweeps
+            .iter()
+            .any(|sweep| sweep.scope.overlaps(&self.scope))
+        {
+            return Err(cleaning());
+        }
+        let token = table.next;
+        table.next += 1;
+        table.sweeps.push(Sweep {
+            token,
+            scope: self.scope.clone(),
+        });
+        tracing::debug!(scope = ?self.scope, "占用游戏目录，清理不再使用的文件");
+        Ok(SweepGuard {
+            table: self.locks.table.clone(),
+            token,
+        })
+    }
+
     /// 此刻占着 `activity` 的实例（原样的 id，每个实例一次）。
     pub fn holding(&self, activity: InstanceActivity) -> Vec<String> {
         lock_table(&self.locks.table)
@@ -625,6 +686,20 @@ impl Drop for InstanceGuard {
     }
 }
 
+/// 一次清理对游戏目录的占用；丢弃即放开。
+pub struct SweepGuard {
+    table: Arc<Mutex<LockTable>>,
+    token: u64,
+}
+
+impl Drop for SweepGuard {
+    fn drop(&mut self) {
+        lock_table(&self.table)
+            .sweeps
+            .retain(|sweep| sweep.token != self.token);
+    }
+}
+
 /// 一个实例连同它继承链上基底版本的占用：任务期间一起持有，丢弃即一起释放。
 pub struct ChainGuard {
     own: InstanceGuard,
@@ -660,6 +735,14 @@ fn busy_by(id: &str, conflict: &Hold) -> CommandError {
         .with_detail(json!({ "id": id, "activity": conflict.activity, "used_by": user })),
         None => busy(id, conflict.activity),
     }
+}
+
+/// 游戏目录正被清理不再使用的文件占着。
+fn cleaning() -> CommandError {
+    CommandError::new(
+        code::GAME_DIR_CLEANING,
+        "正在清理游戏目录中不再使用的文件，请稍后重试",
+    )
 }
 
 pub(crate) fn busy(id: &str, activity: InstanceActivity) -> CommandError {
@@ -7689,6 +7772,57 @@ pub(crate) mod tests {
         assert_eq!(same_home.writing_saves(), vec!["装包".to_owned()]);
         assert_eq!(locks.holding(BackingUp), vec!["共用".to_owned()]);
         drop(backup);
+    }
+
+    /// 清理不再使用的文件占住整个游戏目录：目录里有游戏在跑（连同它占着的基底）就清理不了，报那一局；改 Mod 与存档
+    /// 备份不挡清理，清理期间也照样能做；其余的事在清理期间报 `game_dir_cleaning`，另一次清理也是。别的游戏目录不受
+    /// 影响，清理完即放开。
+    #[test]
+    fn a_sweep_holds_the_whole_game_dir() {
+        use InstanceActivity::*;
+        let locks = InstanceLocks::default();
+        let home = locks.in_dir(Path::new(r"C:\Games\.minecraft"));
+        let same_home = locks.in_dir(Path::new("c:/games/.MINECRAFT/"));
+        let elsewhere = locks.in_dir(Path::new(r"D:\别处\.minecraft"));
+
+        let game = home
+            .acquire_with_bases("Pack", Running, &["1.20.1".to_owned()])
+            .unwrap();
+        let err = same_home.sweep().err().unwrap();
+        assert_eq!(err.code, code::INSTANCE_BUSY);
+        assert_eq!(
+            err.detail.unwrap(),
+            json!({ "id": "Pack", "activity": "running" })
+        );
+        drop(elsewhere.sweep().unwrap());
+        drop(game);
+
+        let mods = home.acquire("Pack", Modifying).unwrap();
+        let backup = home.acquire("生存", BackingUp).unwrap();
+        let sweep = home.sweep().unwrap();
+        drop(home.acquire("小屋", Modifying).unwrap());
+        drop(home.acquire("小屋", BackingUp).unwrap());
+        for activity in [
+            Installing, Repairing, Launching, Deleting, Renaming, Moving, Cloning,
+        ] {
+            let err = same_home.acquire("新的", activity).err().unwrap();
+            assert_eq!(err.code, code::GAME_DIR_CLEANING, "{activity:?}");
+        }
+        let err = home
+            .acquire_with_bases("小屋", Launching, &["1.20.1".to_owned()])
+            .err()
+            .unwrap();
+        assert_eq!(err.code, code::GAME_DIR_CLEANING);
+        assert_eq!(home.occupancy("小屋"), (None, None), "挡下的不留半份占用");
+        assert_eq!(
+            same_home.sweep().err().unwrap().code,
+            code::GAME_DIR_CLEANING
+        );
+        drop(elsewhere.acquire("新的", Installing).unwrap());
+
+        drop(sweep);
+        drop(home.acquire("新的", Installing).unwrap());
+        drop((mods, backup));
     }
 
     /// 别的游戏目录里的游戏（接回的那一局、切换目录之前开的游戏）占着的是那边的同名实例：当前目录里的这个在列表与

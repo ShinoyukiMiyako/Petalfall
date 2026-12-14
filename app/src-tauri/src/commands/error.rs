@@ -193,6 +193,9 @@ pub mod code {
     pub const INSTANCE_BUSY: &str = "instance_busy";
     /// 有别的实例经 inheritsFrom 依赖它，不能改名或删除。detail：`{ id, dependents }`。
     pub const INSTANCE_HAS_DEPENDENTS: &str = "instance_has_dependents";
+    /// 正在清理这个游戏目录里不再使用的库文件与资源文件，期间不能安装、补全、启动、改名、删除、移动、复制或升级
+    /// 这个目录里的实例。不带 detail。
+    pub const GAME_DIR_CLEANING: &str = "game_dir_cleaning";
     /// 系统没能打开文件夹。detail：`{ path }`。
     pub const OPEN_FAILED: &str = "open_failed";
     /// 写不进系统剪贴板：多是其他程序一直开着剪贴板，或内存不够放下这张图。
