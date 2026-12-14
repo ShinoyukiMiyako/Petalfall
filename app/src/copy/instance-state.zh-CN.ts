@@ -160,6 +160,7 @@ export const INSTANCE_IN_USE_COPY = {
   move: (user: string) => `实例「${user}」正在使用它，结束后才能移动`,
   modpackUpdate: (user: string) => `实例「${user}」正在使用它，结束后才能更新整合包`,
   upgrade: (user: string) => `实例「${user}」正在使用它，结束后才能升级`,
+  addLoader: (user: string) => `实例「${user}」正在使用它，结束后才能安装加载器`,
 } as const;
 
 /** 依赖的实例在做什么，接在「正在」之后。 */
@@ -195,6 +196,8 @@ export const INSTANCE_LOCK_REASON = {
   cloneInstalling: "安装任务正在写入此实例的文件夹，完成后才能复制",
   upgradeRunning: "游戏正在运行，结束后才能升级",
   upgradeInstalling: "安装任务正在写入此实例的文件夹，完成后才能升级",
+  addLoaderRunning: "游戏正在运行，结束后才能安装加载器",
+  addLoaderInstalling: "安装任务正在写入此实例的文件夹，完成后才能安装加载器",
   repairInProgress: "进行中",
   modifying: {
     rename: "正在改动此实例的 Mod、资源或设置，完成后才能重命名",
@@ -205,6 +208,7 @@ export const INSTANCE_LOCK_REASON = {
     modpackUpdate: "正在改动此实例的 Mod、资源或设置，完成后才能更新整合包",
     clone: "正在改动此实例的 Mod、资源或设置，完成后才能复制",
     upgrade: "正在改动此实例的 Mod、资源或设置，完成后才能升级",
+    addLoader: "正在改动此实例的 Mod、资源或设置，完成后才能安装加载器",
   },
   /** 备份、恢复或导出存档进行中，游戏退出后的自动备份也算。 */
   backingUp: {
@@ -216,6 +220,7 @@ export const INSTANCE_LOCK_REASON = {
     modpackUpdate: "正在备份或恢复此实例的存档，完成后才能更新整合包",
     clone: "正在备份或恢复此实例的存档，完成后才能复制",
     upgrade: "正在备份或恢复此实例的存档，完成后才能升级",
+    addLoader: "正在备份或恢复此实例的存档，完成后才能安装加载器",
   },
   /** 移到其他游戏目录进行中（排着的移动任务也算），与一切互斥。 */
   moving: {
@@ -228,6 +233,7 @@ export const INSTANCE_LOCK_REASON = {
     modpackUpdate: "实例正在移动到其他游戏目录，完成后才能更新整合包",
     clone: "实例正在移动到其他游戏目录，完成后才能复制",
     upgrade: "实例正在移动到其他游戏目录，完成后才能升级",
+    addLoader: "实例正在移动到其他游戏目录，完成后才能安装加载器",
   },
   /** 复制进行中（排着的复制任务也算）。另一份复制不被它挡（复制任务在前端排队），所以没有 clone 一项。 */
   cloning: {
@@ -239,6 +245,7 @@ export const INSTANCE_LOCK_REASON = {
     move: "正在复制此实例，完成后才能移动",
     modpackUpdate: "正在复制此实例，完成后才能更新整合包",
     upgrade: "正在复制此实例，完成后才能升级",
+    addLoader: "正在复制此实例，完成后才能安装加载器",
   },
 } as const;
 

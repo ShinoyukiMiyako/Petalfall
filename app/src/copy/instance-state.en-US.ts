@@ -109,6 +109,7 @@ export const INSTANCE_IN_USE_COPY = {
   move: (user) => `Can't move while “${user}” is using this instance`,
   modpackUpdate: (user) => `Can't update the modpack while “${user}” is using this instance`,
   upgrade: (user) => `Can't upgrade while “${user}” is using this instance`,
+  addLoader: (user) => `Can't install a loader while “${user}” is using this instance`,
 } satisfies Copy<typeof zh.INSTANCE_IN_USE_COPY>;
 
 /** 接在 is 之后。 */
@@ -142,6 +143,8 @@ export const INSTANCE_LOCK_REASON = {
   cloneInstalling: "Can't duplicate while an installation is writing to this instance's folder",
   upgradeRunning: "Can't upgrade while the game is running",
   upgradeInstalling: "Can't upgrade while an installation is writing to this instance's folder",
+  addLoaderRunning: "Can't install a loader while the game is running",
+  addLoaderInstalling: "Can't install a loader while an installation is writing to this instance's folder",
   repairInProgress: "In progress",
   modifying: {
     rename: "Can't rename while this instance's mods, resources, or settings are being changed",
@@ -152,6 +155,7 @@ export const INSTANCE_LOCK_REASON = {
     modpackUpdate: "Can't update the modpack while this instance's mods, resources, or settings are being changed",
     clone: "Can't duplicate while this instance's mods, resources, or settings are being changed",
     upgrade: "Can't upgrade while this instance's mods, resources, or settings are being changed",
+    addLoader: "Can't install a loader while this instance's mods, resources, or settings are being changed",
   },
   backingUp: {
     rename: "Can't rename while this instance's worlds are being backed up or restored",
@@ -162,6 +166,7 @@ export const INSTANCE_LOCK_REASON = {
     modpackUpdate: "Can't update the modpack while this instance's worlds are being backed up or restored",
     clone: "Can't duplicate while this instance's worlds are being backed up or restored",
     upgrade: "Can't upgrade while this instance's worlds are being backed up or restored",
+    addLoader: "Can't install a loader while this instance's worlds are being backed up or restored",
   },
   moving: {
     mods: "Can't change mods while this instance is being moved to another game directory",
@@ -173,6 +178,7 @@ export const INSTANCE_LOCK_REASON = {
     modpackUpdate: "Can't update the modpack while this instance is being moved to another game directory",
     clone: "Can't duplicate while this instance is being moved to another game directory",
     upgrade: "Can't upgrade while this instance is being moved to another game directory",
+    addLoader: "Can't install a loader while this instance is being moved to another game directory",
   },
   cloning: {
     mods: "Can't change mods while this instance is being duplicated",
@@ -183,6 +189,7 @@ export const INSTANCE_LOCK_REASON = {
     move: "Can't move while this instance is being duplicated",
     modpackUpdate: "Can't update the modpack while this instance is being duplicated",
     upgrade: "Can't upgrade while this instance is being duplicated",
+    addLoader: "Can't install a loader while this instance is being duplicated",
   },
 } satisfies Copy<typeof zh.INSTANCE_LOCK_REASON>;
 

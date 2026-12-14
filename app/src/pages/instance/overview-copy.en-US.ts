@@ -117,6 +117,10 @@ export const LOCK_REASON = {
     placeholder: "Can't upgrade until this new instance finishes installing",
     broken: "This instance has incomplete files. Repair it before upgrading",
   },
+  addLoader: {
+    placeholder: "Can't install a loader until this new instance finishes installing",
+    broken: "This instance has incomplete files. Repair it before installing a loader",
+  },
   unrepairable: (reason) => `This instance has incomplete files that can't be repaired by downloading: ${reason}`,
 } satisfies Copy<typeof zh.LOCK_REASON>;
 

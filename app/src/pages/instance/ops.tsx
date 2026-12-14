@@ -52,6 +52,8 @@ export interface InstanceOps {
   cloneReason: string | undefined;
   /** 此刻不能升级游戏版本（或回滚升级）的原因；能升级为 undefined。菜单项、升级弹窗与回滚确认框的主按钮共用它。 */
   upgradeReason: string | undefined;
+  /** 实例上的活动挡着安装加载器的原因；没挡着为 undefined。入口按钮与弹窗的确认键再经 addLoaderReason 补上游戏版本那一条。 */
+  addLoaderLockReason: string | undefined;
   /** 此刻不能补全的原因；能补全为 undefined。头图菜单、概览横幅、设置页与崩溃页的补全入口共用它。 */
   repairReason: string | undefined;
   /** 此刻不能创建桌面快捷方式的原因；能创建为 undefined。 */
@@ -143,10 +145,19 @@ export function cloneReason(inst: InstanceSummary, locks: InstanceLocks): string
  * 占位项的目录还没落盘；损坏的实例后端按未就绪拦下。
  */
 export function upgradeReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
-  if (inst.placeholder) return LOCK_REASON.upgrade.placeholder;
-  const locked = lockReason(locks.upgrade, "upgrade");
+  return upgradeTaskReason(inst, locks, "upgrade");
+}
+
+/** 为原版实例安装加载器：底下就是升级任务，挡它的与升级完全相同，只是原因说的是安装加载器。 */
+export function addLoaderLockReason(inst: InstanceSummary, locks: InstanceLocks): string | undefined {
+  return upgradeTaskReason(inst, locks, "addLoader");
+}
+
+function upgradeTaskReason(inst: InstanceSummary, locks: InstanceLocks, kind: "upgrade" | "addLoader"): string | undefined {
+  if (inst.placeholder) return LOCK_REASON[kind].placeholder;
+  const locked = lockReason(locks.upgrade, kind);
   if (locked !== undefined) return locked;
-  return inst.status === "broken" ? brokenBlockReason(inst, LOCK_REASON.upgrade.broken) : undefined;
+  return inst.status === "broken" ? brokenBlockReason(inst, LOCK_REASON[kind].broken) : undefined;
 }
 
 /**
@@ -254,6 +265,7 @@ export function useInstanceOps(inst: InstanceSummary): InstanceOps {
     moveReason: moveReason(inst, locks),
     cloneReason: cloneReason(inst, locks),
     upgradeReason: upgradeReason(inst, locks),
+    addLoaderLockReason: addLoaderLockReason(inst, locks),
     repairReason: repairReason(inst, locks),
     shortcutReason: shortcutReason(inst),
     createShortcut,

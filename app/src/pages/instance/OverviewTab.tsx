@@ -985,7 +985,7 @@ function ModsPeekCard({
   // 「全部更新」先打开更新预览，与 Mod 标签同一个弹窗；key 每次打开递增，勾选从默认全选重新开始
   const [preview, setPreview] = useState<{ key: number; open: boolean } | null>(null);
   const [addingLoader, setAddingLoader] = useState(false);
-  const addLoaderLock = addLoaderReason(inst, ops.upgradeReason);
+  const addLoaderLock = addLoaderReason(inst, ops.addLoaderLockReason);
 
   const loading = load.view === "pending" || load.view === "skeleton";
   // 读到之前先占住副标题那一行（null），卡头不因数量晚到变高；实例列表已说没有 Mod 时读到后也没有这一行，不占

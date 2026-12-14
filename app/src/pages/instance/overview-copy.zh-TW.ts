@@ -110,6 +110,10 @@ export const LOCK_REASON = {
     placeholder: "新建立的實例尚未安裝完成，完成後才能升級",
     broken: "實例檔案不完整，修復後才能升級",
   },
+  addLoader: {
+    placeholder: "新建立的實例尚未安裝完成，完成後才能安裝載入器",
+    broken: "實例檔案不完整，修復後才能安裝載入器",
+  },
   unrepairable: (reason) => `實例檔案不完整，無法透過補齊檔案修復：${reason}`,
 } satisfies Copy<typeof zh.LOCK_REASON>;
 
