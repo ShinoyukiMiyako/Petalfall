@@ -27,6 +27,7 @@ pub enum NbtError {
 }
 
 const TAG_END: u8 = 0;
+const TAG_BYTE: u8 = 1;
 const TAG_LIST: u8 = 9;
 const TAG_COMPOUND: u8 = 10;
 const TAG_STRING: u8 = 8;
@@ -67,8 +68,14 @@ pub fn parse_servers_dat(bytes: &[u8]) -> Result<Vec<ListedServer>, NbtError> {
 }
 
 fn read_server(reader: &mut Reader<'_>) -> Result<Option<ListedServer>, NbtError> {
+    read_entry(reader).map(|(server, _)| server)
+}
+
+/// 一台服务器与它的 `hidden` 标记。
+fn read_entry(reader: &mut Reader<'_>) -> Result<(Option<ListedServer>, bool), NbtError> {
     let mut name = None;
     let mut ip = None;
+    let mut hidden = false;
     loop {
         let tag = reader.u8()?;
         if tag == TAG_END {
@@ -78,16 +85,18 @@ fn read_server(reader: &mut Reader<'_>) -> Result<Option<ListedServer>, NbtError
         match (tag, key.as_str()) {
             (TAG_STRING, "name") => name = Some(reader.string()?),
             (TAG_STRING, "ip") => ip = Some(reader.string()?),
+            (TAG_BYTE, "hidden") => hidden = reader.u8()? != 0,
             _ => reader.skip(tag, 2)?,
         }
     }
-    Ok(ip
+    let server = ip
         .map(|address| address.trim().to_owned())
         .filter(|address| !address.is_empty())
         .map(|address| ListedServer {
             name: name.unwrap_or_else(|| address.clone()),
             address,
-        }))
+        });
+    Ok((server, hidden))
 }
 
 /// 列表里一台服务器在文件里的原样字节：复合标签的负载（各个具名标签与结尾的 TAG_END）。合并列表时按原字节搬，
@@ -96,6 +105,8 @@ fn read_server(reader: &mut Reader<'_>) -> Result<Option<ListedServer>, NbtError
 pub(crate) struct RawServer<'a> {
     /// 去掉首尾空白的 `ip`；没有或为空时为 `None`。
     pub(crate) address: Option<String>,
+    /// 游戏记下的直连与快速加入过的服务器：同在这个列表里，带 `hidden` 标记，多人游戏列表里不显示。
+    pub(crate) hidden: bool,
     pub(crate) bytes: &'a [u8],
 }
 
@@ -151,9 +162,10 @@ impl<'a> RawServerList<'a> {
             }
             for _ in 0..count {
                 let start = reader.pos;
-                let address = read_server(&mut reader)?.map(|server| server.address);
+                let (server, hidden) = read_entry(&mut reader)?;
                 servers.push(RawServer {
-                    address,
+                    address: server.map(|server| server.address),
+                    hidden,
                     bytes: &bytes[start..reader.pos],
                 });
             }
@@ -354,13 +366,19 @@ pub(crate) mod tests {
 
     /// 测试用的最小 NBT 写入器：只写 servers.dat 用得到的标签。
     pub(crate) fn servers_dat(entries: &[(&str, &str)]) -> Vec<u8> {
+        let entries: Vec<_> = entries.iter().map(|&(name, ip)| (name, ip, None)).collect();
+        servers_dat_flagged(&entries)
+    }
+
+    /// 同 [`servers_dat`]，第三项为 `Some` 时在条目末尾写 `hidden` 标记。
+    pub(crate) fn servers_dat_flagged(entries: &[(&str, &str, Option<bool>)]) -> Vec<u8> {
         let mut out = vec![TAG_COMPOUND];
         put_string(&mut out, "");
         out.push(TAG_LIST);
         put_string(&mut out, "servers");
         out.push(TAG_COMPOUND);
         out.extend_from_slice(&(entries.len() as i32).to_be_bytes());
-        for (name, ip) in entries {
+        for (name, ip, hidden) in entries {
             // 前面放一个要跳过的字节标签与图标字符串，验证跳过逻辑。
             out.push(1);
             put_string(&mut out, "acceptTextures");
@@ -374,6 +392,11 @@ pub(crate) mod tests {
             out.push(TAG_STRING);
             put_string(&mut out, "ip");
             put_string(&mut out, ip);
+            if let Some(hidden) = hidden {
+                out.push(TAG_BYTE);
+                put_string(&mut out, "hidden");
+                out.push(u8::from(*hidden));
+            }
             out.push(TAG_END);
         }
         out.push(TAG_END);

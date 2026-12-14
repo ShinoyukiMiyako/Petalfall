@@ -8,6 +8,7 @@
 //!   读成字符串再写回会毁掉别的内容。
 //! - 键位的写法 1.13 前后不同（[`KeyFormat`]），写法不同的目标不带键位，别的部分照带。
 //! - 服务器列表按地址合并：目标里没有的追加在末尾，已有的不动也不删。条目按原字节搬，图标与资源包选项随行。
+//!   只算多人游戏列表里显示的条目，直连与快速加入留下的隐藏条目不算（见 [`merge_servers`]）。
 //! - 写之前把目标原来的两份文件存进工作目录的元数据目录（[`BACKUP_DIR`]），可以整份恢复；只留最近一次。
 //! - 不隔离的实例共用游戏目录根下的设置：与来源同在根下的不算目标，几个不隔离的目标只写一次。
 
@@ -415,7 +416,11 @@ struct Pending {
 }
 
 fn has_servers(bytes: &[u8]) -> bool {
-    RawServerList::parse(bytes).is_ok_and(|list| list.servers().iter().any(|s| s.address.is_some()))
+    RawServerList::parse(bytes).is_ok_and(|list| {
+        list.servers()
+            .iter()
+            .any(|s| !s.hidden && s.address.is_some())
+    })
 }
 
 /// 逐行给出内容与行尾，两者接起来就是原文。
@@ -614,6 +619,9 @@ fn newline_of(bytes: &[u8]) -> Option<&'static [u8]> {
 }
 
 /// 目标服务器列表（不在时从空列表起算）追加来源里地址没出现过的服务器之后的内容；没有要追加的为 `None`。
+///
+/// 两边都只看多人游戏列表里显示的条目：带 `hidden` 标记的是游戏记下的直连与快速加入过的地址，来源的不带过去，
+/// 目标的也不算已有，否则直连过某台服务器的目标永远加不上这台。游戏读的时候显示的与隐藏的各归各，同一地址并存无妨。
 fn merge_servers(
     target: Option<&[u8]>,
     source: &RawServerList<'_>,
@@ -622,12 +630,14 @@ fn merge_servers(
     let mut seen: BTreeSet<String> = existing
         .iter()
         .flat_map(|list| list.servers())
+        .filter(|server| !server.hidden)
         .filter_map(|server| server.address.as_deref())
         .map(address_key)
         .collect();
     let extra: Vec<&[u8]> = source
         .servers()
         .iter()
+        .filter(|server| !server.hidden)
         .filter_map(|server| {
             let key = address_key(server.address.as_deref()?);
             seen.insert(key).then_some(server.bytes)
@@ -726,7 +736,7 @@ mod tests {
     use super::*;
     use crate::config::PetalfallConfig;
     use crate::instances::tests::write_version;
-    use crate::servers::nbt::tests::servers_dat;
+    use crate::servers::nbt::tests::{servers_dat, servers_dat_flagged};
     use crate::servers::parse_servers_dat;
     use petalfall_instance::IsolationPolicy;
 
@@ -824,6 +834,38 @@ mod tests {
             merge_options(None, b"fov:0.1\nfov:0.9\n", &chosen(&[SettingsPart::Video])).unwrap(),
             b"fov:0.9\n"
         );
+    }
+
+    /// 目标直连过的服务器（隐藏条目）不算已有，来源列表里的这台照样加进去；来源直连过的不带过去，只有隐藏条目的来源没有服务器可带。
+    #[test]
+    fn hidden_entries_neither_block_nor_travel() {
+        let target = servers_dat_flagged(&[
+            ("Minecraft Server", "mc.hypixel.net", Some(true)),
+            ("朋友", "other.example", Some(false)),
+        ]);
+        let source = servers_dat_flagged(&[
+            ("Hypixel", "mc.hypixel.net", Some(false)),
+            ("Minecraft Server", "secret.example", Some(true)),
+        ]);
+
+        let merged = merge_servers(Some(&target), &RawServerList::parse(&source).unwrap())
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(
+            merged,
+            servers_dat_flagged(&[
+                ("Minecraft Server", "mc.hypixel.net", Some(true)),
+                ("朋友", "other.example", Some(false)),
+                ("Hypixel", "mc.hypixel.net", Some(false)),
+            ])
+        );
+        assert!(has_servers(&source));
+        assert!(!has_servers(&servers_dat_flagged(&[(
+            "Minecraft Server",
+            "secret.example",
+            Some(true)
+        )])));
     }
 
     #[test]
