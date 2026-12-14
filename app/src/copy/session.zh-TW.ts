@@ -70,7 +70,7 @@ export const LAUNCH_COPY = {
   updatingTitle: (pct: string) => `正在更新整合包 ${pct}`,
   rollingBackTitle: (pct: string) => `正在回復整合包 ${pct}`,
   pausedTitle: (pct: string) => `已暫停 ${pct}`,
-  savesBusy: "正在備份或還原存檔，完成後才能啟動",
+  savesBusy: "正在處理存檔，完成後才能啟動",
   moving: "實例正在移動到其他遊戲目錄，完成後才能啟動",
   cloning: "正在複製此實例，完成後才能啟動",
   needsRepair: "實例需要先修復",

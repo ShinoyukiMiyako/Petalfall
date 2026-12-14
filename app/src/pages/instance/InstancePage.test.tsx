@@ -4882,7 +4882,7 @@ describe("实例详情：存档直达", () => {
     expect(capsule().textContent).toBe("启动游戏");
     expect(capsule().getAttribute("aria-disabled")).toBe("true");
     expect(capsule().disabled).toBe(false);
-    expect(await hoverTip(capsule())).toBe("正在备份或恢复存档，完成后才能启动");
+    expect(await hoverTip(capsule())).toBe("正在处理存档，完成后才能启动");
     click(capsule());
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);

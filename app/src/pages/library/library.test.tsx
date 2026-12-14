@@ -2212,7 +2212,7 @@ describe("实例库：动作", () => {
     if (card === null) throw new Error("找不到卡片");
     const launch = byText<HTMLButtonElement>("button", "启动", card);
     expect(launch.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(launch)).toBe("正在备份或恢复存档，完成后才能启动");
+    expect(await reasonOf(launch)).toBe("正在处理存档，完成后才能启动");
     click(launch);
     await flush();
     expect(callsOf(ipc, "launch_game")).toEqual([]);
