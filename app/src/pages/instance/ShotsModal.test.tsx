@@ -5,18 +5,23 @@ import { MotionGlobalConfig } from "framer-motion";
 import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
+import { instanceFromDto } from "../../domain/adapt";
 import type { ScreenshotDto } from "../../ipc/screenshots";
 import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider } from "../../state/launcher";
 import { resources } from "../../state/resource";
-import { keydown, render, stubMatchMedia, stubResizeObserver } from "../../test/dom";
+import { keydown, render, setRect, stubMatchMedia, stubResizeObserver } from "../../test/dom";
 import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
+import { MODAL_CLOSE_LABEL } from "../../ui/Modal";
+import { useInstanceOps } from "./ops";
 import { shotMoment } from "./shots-copy";
+import { ShotsCard } from "./ShotsCard";
 import { ShotsModal, type ShotsModalStart } from "./ShotsModal";
+import styles from "./shots.module.css";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
@@ -41,9 +46,9 @@ function seed(count: number): ScreenshotDto[] {
   }));
 }
 
-function Providers({ children }: { children: ReactNode }) {
+function Providers({ children, reduced = false }: { children: ReactNode; reduced?: boolean }) {
   return (
-    <AppearanceProvider initial={DEFAULT_APPEARANCE}>
+    <AppearanceProvider initial={reduced ? { ...DEFAULT_APPEARANCE, reduceMotion: true } : DEFAULT_APPEARANCE}>
       <LauncherProvider>
         <ShellProvider>
           <RemoteImageProvider resolve={(url) => Promise.resolve(url)}>
@@ -61,9 +66,9 @@ const flush = () =>
     await settle(20);
   });
 
-async function openModal(start: ShotsModalStart) {
+async function openModal(start: ShotsModalStart, reduced = false) {
   render(
-    <Providers>
+    <Providers reduced={reduced}>
       <ShotsModal instanceId={ID} queryId={ID} start={start} open onClose={() => undefined} />
     </Providers>,
   );
@@ -163,6 +168,125 @@ describe("截图窗口：大图", () => {
     keydown(viewer, "ArrowLeft");
     await flush();
     expect(subtitle()).toMatch(/^2 \/ 3 · /);
+  });
+});
+
+describe("截图窗口：照片展开和返回", () => {
+  const thumbBox = { left: 80, top: 112, width: 208, height: 117 };
+  const fullBox = { left: 260, top: 72, width: 250, height: 500 };
+  const flight = () => document.querySelector<HTMLElement>("[data-shot-flight]");
+
+  beforeEach(() => {
+    shots[0] = { ...shots[0], width: 800, height: 1600 };
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(private callback: IntersectionObserverCallback) {}
+      observe() { this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver); }
+      disconnect() {}
+    });
+    vi.stubGlobal("fetch", vi.fn((url: string) => url.includes("/shot-thumb/")
+      ? Promise.resolve({ ok: true, blob: async () => new Blob() })
+      : new Promise<never>(() => undefined)));
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 240, height: 480, close: vi.fn() })));
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+      if (this.className.includes("gridScroller")) return 600;
+      return this.className.includes("stage") ? 500 : 0;
+    });
+    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
+      return this.classList.contains(styles.gridInner) || this.classList.contains(styles.stage) || this.classList.contains(styles.row) ? 900 : 0;
+    });
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      if (this.hasAttribute("data-shot-full")) return new DOMRect(fullBox.left, fullBox.top, fullBox.width, fullBox.height);
+      return new DOMRect(0, 0, 1024, 700);
+    });
+  });
+
+  async function loadedThumb(reduced = false) {
+    await openModal({ kind: "grid" }, reduced);
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    const tile = button(`查看 ${momentOf(0)} 的截图`);
+    const thumb = tile.querySelector<HTMLElement>('[data-view="image"]');
+    if (thumb === null) throw new Error("缩略图未加载");
+    setRect(thumb, thumbBox);
+    return { tile, thumb };
+  }
+
+  it("原图还没回来时用完整的缩略位图展开，立即返回也落到原来那一格", async () => {
+    const { tile, thumb } = await loadedThumb();
+    act(() => tile.click());
+    const outbound = flight();
+    expect(outbound?.style.left).toBe("260px");
+    expect(outbound?.style.width).toBe("250px");
+    expect(outbound?.style.transform).toContain("translateX(-180px) translateY(40px)");
+    expect(outbound?.querySelector("canvas")?.height).toBe(480);
+    expect(thumb.closest("[inert]")).not.toBeNull();
+    expect(dialog().querySelector("[data-shot-full]")?.hasAttribute("data-shot-in-flight")).toBe(true);
+    if (outbound === null) throw new Error("没有展开中的照片");
+    setRect(outbound, { left: 150, top: 91, width: 228, height: 260 });
+
+    act(() => button("全部截图").click());
+    expect(flight()?.style.left).toBe("80px");
+    expect(flight()?.style.width).toBe("208px");
+    expect(flight()?.style.transform).toContain("translateX(70px) translateY(-21px)");
+    expect(thumb.closest("[inert]")).toBeNull();
+    expect(focused()).toBe(tile);
+  });
+
+  it("翻到视口外的另一张时回到网格，只淡化，不飞向旧缩略图", async () => {
+    const { tile } = await loadedThumb();
+    const nextThumb = button(`查看 ${momentOf(1)} 的截图`).querySelector<HTMLElement>('[data-view="image"]');
+    if (nextThumb === null) throw new Error("下一张缩略图未加载");
+    setRect(nextThumb, { ...thumbBox, top: -thumbBox.height });
+    act(() => tile.click());
+    expect(flight()).not.toBeNull();
+    act(() => button("下一张").click());
+    expect(subtitle()).toMatch(/^2 \/ 3 · /);
+    act(() => button("全部截图").click());
+    expect(flight()).toBeNull();
+    expect(focused().getAttribute("aria-label")).toBe(`查看 ${momentOf(1)} 的截图`);
+  });
+
+  it("减少动画时打开与返回都不移动照片", async () => {
+    const { tile } = await loadedThumb(true);
+    act(() => tile.click());
+    expect(subtitle()).toMatch(/^1 \/ 3 · /);
+    expect(flight()).toBeNull();
+    act(() => button("全部截图").click());
+    expect(flight()).toBeNull();
+    expect(focused()).toBe(tile);
+  });
+
+  it("从概览打开大图，翻阅后关闭时照片回到当前这一张，焦点还给打开窗口的按钮", async () => {
+    function CardFixture() {
+      const ops = useInstanceOps(instanceFromDto(instanceDto(ID), { pins: [], busyTaskInstanceIds: new Set() }));
+      return <ShotsCard instanceId={ID} queryId={ID} ops={ops} />;
+    }
+    render(<Providers><CardFixture /></Providers>);
+    await flush();
+    await act(() => vi.advanceTimersByTimeAsync(150));
+    const tiles = [0, 1].map((index) => {
+      const el = document.querySelector<HTMLButtonElement>(`button[aria-label="查看 ${momentOf(index)} 的截图"]`);
+      if (el === null) throw new Error("概览没有这一张缩略图");
+      const thumb = el.querySelector<HTMLElement>('[data-view="image"]');
+      if (thumb === null) throw new Error("概览的缩略图还未加载");
+      setRect(thumb, { ...thumbBox, left: thumbBox.left + index * 225 });
+      return el;
+    });
+    act(() => {
+      tiles[0].focus();
+      tiles[0].click();
+    });
+    expect(flight()?.style.left).toBe("260px");
+    act(() => button("下一张").click());
+    await flush();
+    act(() => button(MODAL_CLOSE_LABEL).click());
+    expect(flight()?.style.left).toBe("305px");
+    expect(focused()).toBe(tiles[0]);
+    act(() => {
+      window.dispatchEvent(new Event("resize"));
+    });
+    expect(document.querySelector(`.${styles.flightLayer}`)).toBeNull();
+    expect(document.querySelector("[data-shot-in-flight]")).toBeNull();
+    expect(focused()).toBe(tiles[0]);
   });
 });
 

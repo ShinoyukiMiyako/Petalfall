@@ -1,7 +1,8 @@
 // 概览的截图卡：一行最近的缩略图，卡头有「查看全部」与打开截图文件夹。点缩略图直接看那一张的大图，
 // 「查看全部」打开按日期分组的截图窗口；两处是同一个窗口。
 
-import { useState } from "react";
+import { useReducedMotionConfig } from "framer-motion";
+import { useCallback, useRef, useState, type RefObject } from "react";
 import { shotTileHeight } from "../../domain/screenshots";
 import { useScreenshots, type Screenshot } from "../../state/screenshots";
 import { Button } from "../../ui/Button";
@@ -13,6 +14,7 @@ import { Skeleton } from "../../ui/Skeleton";
 import type { InstanceOps } from "./ops";
 import { FolderButton, loadableView, ModuleError, SlowHint, useModuleView } from "./parts";
 import { ShotThumb, useShotColumns } from "./ShotImage";
+import { captureShotOrigin } from "./ShotFlight";
 import { ShotsModal, type ShotsModalStart } from "./ShotsModal";
 import { SHOTS_COPY, shotMoment } from "./shots-copy";
 import styles from "./shots.module.css";
@@ -24,6 +26,8 @@ const CARD_MAX_TILES = 6;
 export function ShotsCard({ instanceId, queryId, ops }: { instanceId: string; queryId: string | null; ops: InstanceOps }) {
   const shots = useScreenshots(queryId);
   const load = useModuleView(shots);
+  const thumbnails = useRef<HTMLDivElement>(null);
+  const reduced = useReducedMotionConfig() === true;
   // 窗口关上后仍记着打开时的那一份：退场动画期间内容不变
   const [modal, setModal] = useState<{ start: ShotsModalStart; open: boolean; key: number } | null>(null);
   const openModal = (start: ShotsModalStart) => setModal((m) => ({ start, open: true, key: m === null ? 0 : m.key + 1 }));
@@ -52,7 +56,17 @@ export function ShotsCard({ instanceId, queryId, ops }: { instanceId: string; qu
           if (shots.status === "loading") throw new Error("加载门已放行，截图列表却还在加载");
           if (shots.status === "error") return <ModuleError title={SHOTS_COPY.error} error={shots.error} onRetry={shots.reload} />;
           if (shots.data.length === 0) return <EmptyState compact scene="photo" title={SHOTS_COPY.emptyTitle} body={SHOTS_COPY.emptyBody} />;
-          return <ShotsRow shots={shots.data} onOpen={(shot) => openModal({ kind: "view", fileName: shot.fileName })} />;
+          return (
+            <ShotsRow
+              shots={shots.data}
+              thumbnails={thumbnails}
+              onOpen={(shot, button) => openModal({
+                kind: "view",
+                fileName: shot.fileName,
+                origin: reduced ? null : captureShotOrigin(button, shot.thumbUrl),
+              })}
+            />
+          );
         }}
       </Loadable>
       <SlowHint slow={load.slow} />
@@ -63,6 +77,7 @@ export function ShotsCard({ instanceId, queryId, ops }: { instanceId: string; qu
           queryId={queryId}
           start={modal.start}
           open={modal.open}
+          thumbnails={thumbnails}
           onClose={() => setModal((m) => (m === null ? m : { ...m, open: false }))}
         />
       )}
@@ -70,13 +85,21 @@ export function ShotsCard({ instanceId, queryId, ops }: { instanceId: string; qu
   );
 }
 
-function ShotsRow({ shots, onOpen }: { shots: readonly Screenshot[]; onOpen(shot: Screenshot): void }) {
+function ShotsRow({ shots, thumbnails, onOpen }: {
+  shots: readonly Screenshot[];
+  thumbnails: RefObject<HTMLDivElement | null>;
+  onOpen(shot: Screenshot, button: HTMLButtonElement): void;
+}) {
   const [ref, { columns, tileWidth }] = useShotColumns(CARD_MIN_TILE, CARD_MAX_TILES);
+  const attach = useCallback((el: HTMLDivElement | null) => {
+    ref.current = el;
+    thumbnails.current = el;
+  }, [ref, thumbnails]);
   const height = shotTileHeight(tileWidth);
   return (
-    <div ref={ref} className={styles.row} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
+    <div ref={attach} className={styles.row} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}>
       {shots.slice(0, columns).map((shot) => (
-        <button key={shot.fileName} type="button" className={styles.tile} aria-label={SHOTS_COPY.open(shotMoment(shot.takenAt))} onClick={() => onOpen(shot)}>
+        <button key={shot.fileName} type="button" className={styles.tile} aria-label={SHOTS_COPY.open(shotMoment(shot.takenAt))} onClick={(event) => onOpen(shot, event.currentTarget)}>
           <ShotThumb url={shot.thumbUrl} width={tileWidth} height={height} />
         </button>
       ))}

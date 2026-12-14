@@ -8,6 +8,7 @@ import { shotColumns } from "../../domain/screenshots";
 import { cx } from "../../lib/util";
 import { useNearViewport, useRemoteImage, type RemoteImageState } from "../../ui/remote-image";
 import { Skeleton } from "../../ui/Skeleton";
+import { shotBitmaps } from "./ShotFlight";
 import styles from "./shots.module.css";
 
 /** 后端缩略图的长边：照原样解码，格子再大再小都不重解，缩放只重画。 */
@@ -28,6 +29,8 @@ function useDrawCover(canvas: RefObject<HTMLCanvasElement | null>, bitmap: Image
     const ctx = prepareDisplayCanvas(el, width, height, dpr, true);
     const r = coverRect(bitmap.width, bitmap.height, el.width, el.height);
     ctx.drawImage(bitmap, r.sx, r.sy, r.sw, r.sh, 0, 0, el.width, el.height);
+    shotBitmaps.set(el, bitmap);
+    return () => { shotBitmaps.delete(el); };
   }, [canvas, bitmap, width, height, dpr]);
 }
 
@@ -68,7 +71,7 @@ export function ShotThumb({ url, width, height, className }: { url: string; widt
   const view = image.status === "failed" ? "fallback" : image.status === "ready" ? "image" : near ? "loading" : "pending";
 
   return (
-    <span ref={ref} className={cx(styles.thumb, className)} data-view={view} aria-hidden="true">
+    <span ref={ref} className={cx(styles.thumb, className)} data-view={view} data-shot-thumb-url={url} aria-hidden="true">
       {(view === "loading" || (view === "image" && !revealed)) && <Skeleton shape="block" width="100%" height="100%" radius="sm" className={styles.shimmer} />}
       {view === "image" && <canvas ref={canvas} className={styles.canvas} onAnimationEnd={() => setRevealed(true)} />}
       {view === "fallback" && <Icon name="image" size={24} />}
@@ -86,6 +89,8 @@ export function ShotFull({
   size,
   box,
   failed,
+  preview,
+  onFrame,
 }: {
   url: string;
   thumbUrl: string;
@@ -93,22 +98,38 @@ export function ShotFull({
   size: { width: number; height: number } | null;
   box: { width: number; height: number };
   failed: string;
+  preview?: HTMLCanvasElement;
+  onFrame?(element: HTMLElement): void;
 }) {
   const dpr = useDevicePixelRatio();
   // 解码上限按 512 一档取整：拖动窗口改尺寸时不每一像素都重新解一遍原图
   const edge = Math.ceil((Math.max(box.width, box.height) * dpr) / 512) * 512;
   const full = useRemoteImage(url, true, edge);
   const thumb = useRemoteImage(thumbUrl, true, THUMB_EDGE);
-  const natural = size ?? (full.status === "ready" ? { width: full.naturalWidth, height: full.naturalHeight } : thumb.status === "ready" ? { width: thumb.naturalWidth, height: thumb.naturalHeight } : { width: 16, height: 9 });
+  const natural = size ?? (full.status === "ready" ? { width: full.naturalWidth, height: full.naturalHeight } : thumb.status === "ready" ? { width: thumb.naturalWidth, height: thumb.naturalHeight } : preview ?? { width: 16, height: 9 });
   const scale = Math.min(box.width / natural.width, box.height / natural.height, 1);
   const width = Math.max(1, Math.round(natural.width * scale));
   const height = Math.max(1, Math.round(natural.height * scale));
   const fullCanvas = useRef<HTMLCanvasElement>(null);
   const thumbCanvas = useRef<HTMLCanvasElement>(null);
+  const previewCanvas = useRef<HTMLCanvasElement>(null);
+  const frame = useRef<HTMLDivElement>(null);
   const [revealed, setRevealed] = useState(false);
+  const waiting = full.status !== "ready" && thumb.status !== "ready";
+  const showPreview = preview !== undefined && thumb.status !== "ready" && !revealed && full.status !== "failed";
   useDrawCover(fullCanvas, readyBitmap(full), width, height, dpr);
   // 原图淡入完就撤掉垫底的缩略图画布，之后不再画它；原图取不到时整块换成说明，缩略图画布不在，同样不画
   useDrawCover(thumbCanvas, revealed || full.status === "failed" ? null : readyBitmap(thumb), width, height, dpr);
+  useLayoutEffect(() => {
+    if (!showPreview) return;
+    const el = previewCanvas.current;
+    if (el === null) throw new Error("截图的预览画布尚未挂载");
+    const ctx = prepareDisplayCanvas(el, width, height, dpr, true);
+    ctx.drawImage(preview, 0, 0, el.width, el.height);
+  }, [dpr, height, preview, showPreview, width]);
+  useLayoutEffect(() => {
+    if (frame.current !== null) onFrame?.(frame.current);
+  }, [height, onFrame, width]);
 
   if (full.status === "failed") {
     return (
@@ -118,10 +139,10 @@ export function ShotFull({
       </div>
     );
   }
-  const waiting = full.status !== "ready" && thumb.status !== "ready";
   return (
-    <div className={styles.full} style={{ width, height }} data-waiting={waiting || undefined}>
-      {waiting && <Skeleton shape="block" width="100%" height="100%" radius="sm" className={styles.shimmer} />}
+    <div ref={frame} className={styles.full} style={{ width, height }} data-shot-full="" data-waiting={waiting || undefined}>
+      {waiting && !showPreview && <Skeleton shape="block" width="100%" height="100%" radius="sm" className={styles.shimmer} />}
+      {showPreview && <canvas ref={previewCanvas} className={styles.fullLayer} />}
       {thumb.status === "ready" && !revealed && <canvas ref={thumbCanvas} className={styles.fullLayer} />}
       {full.status === "ready" && <canvas ref={fullCanvas} className={cx(styles.fullLayer, styles.canvas)} onAnimationEnd={() => setRevealed(true)} />}
     </div>

@@ -96,8 +96,20 @@
   height: 100%;
 }
 
+.content,
+.gridPane,
 .gridLoadable {
   height: 100%;
+}
+
+.content {
+  position: relative;
+}
+
+.gridPane[data-viewing] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
 }
 
 /* 网格自己滚动：虚拟列表要拿到滚动容器。右内边距少给一个滚动条的宽度，与带内边距的弹窗主体一致 */
@@ -255,4 +267,36 @@
 
 .navNext {
   right: var(--sk-space-14);
+}
+
+.flightLayer {
+  position: absolute;
+  inset: 0;
+  z-index: var(--sk-z-modal);
+}
+
+.flightLayer[inert] {
+  pointer-events: none;
+}
+
+.flight {
+  position: fixed;
+  overflow: hidden;
+  border-radius: var(--sk-r-sm);
+  transform-origin: top left;
+}
+
+.flightPicture {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+}
+
+.flightPicture > canvas {
+  display: block;
+}
+
+.thumb[data-shot-in-flight],
+.full[data-shot-in-flight] {
+  opacity: 0;
 }
