@@ -31,6 +31,9 @@ export const UPGRADE_COPY = {
   extras: "資源包、光影與資料包不會隨升級更新。",
   modpack: "升級後將無法再透過整合包更新。",
 
+  worldsLabel: "存檔",
+  worldsHint: "升級後，此實例將使用獨立的資料夾，不再與其他實例共用存檔。請勾選要複製到此實例的存檔，遊戲目錄中的原存檔保持不變。",
+
   modsLabel: "模組",
   checking: "正在檢查模組的可用版本…",
   previewError: (reason) => `升級檢查失敗：${reason}`,
@@ -66,4 +69,6 @@ export const UPGRADE_COPY = {
   noLoaderVersions: (loader, mcVersion) => `尚無適用於 ${mcVersion} 的 ${loader} 版本`,
   checkingReason: "正在檢查升級",
   previewFailedReason: "升級檢查失敗。請重試後再升級",
+  worldsLoadingReason: "正在讀取存檔清單",
+  worldsFailedReason: "無法讀取存檔清單。請重試後再升級",
 } satisfies Copy<typeof zh.UPGRADE_COPY>;

@@ -33,6 +33,10 @@ export const UPGRADE_COPY = {
   extras: "资源包、光影与数据包不随升级更新。",
   modpack: "升级后将无法按整合包更新。",
 
+  /** 实例不隔离时，升级前先带着勾选的共用存档转成隔离。在副本上升级时的说法见 ADD_LOADER_COPY.worldsHintCopy。 */
+  worldsLabel: "存档",
+  worldsHint: "升级后，此实例将使用独立的文件夹，不再与其他实例共用存档。请勾选要复制到此实例的存档，游戏目录中的原存档保持不变。",
+
   modsLabel: "Mod",
   checking: "正在检查 Mod 的可用版本…",
   previewError: (reason: string) => `升级检查失败：${reason}`,
@@ -68,4 +72,6 @@ export const UPGRADE_COPY = {
   noLoaderVersions: (loader: string, mcVersion: string) => `暂无适用于 ${mcVersion} 的 ${loader} 版本`,
   checkingReason: "正在检查升级",
   previewFailedReason: "升级检查失败。请重试后再升级",
+  worldsLoadingReason: "正在读取存档列表",
+  worldsFailedReason: "无法读取存档列表。请重试后再升级",
 } as const;

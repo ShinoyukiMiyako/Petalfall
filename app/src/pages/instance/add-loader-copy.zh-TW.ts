@@ -16,6 +16,7 @@ export const ADD_LOADER_COPY = {
   loaderUnsupported: "不支援此遊戲版本",
 
   worldsHint: "安裝載入器後，此實例將使用獨立的資料夾，不再與其他實例共用存檔。請勾選要複製到此實例的存檔，遊戲目錄中的原存檔保持不變。",
+  worldsHintCopy: "副本將使用獨立的資料夾，不再與其他實例共用存檔。請勾選要複製到副本的存檔，遊戲目錄中的原存檔保持不變。",
   noWorlds: "遊戲目錄中尚無存檔。",
   carriedSettings: "按鍵設定與伺服器清單將一併複製。",
   notCarried: "共用資料夾中的模組、資源包、光影與 config 不會複製。",
