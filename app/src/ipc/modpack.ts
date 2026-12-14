@@ -76,10 +76,11 @@ export interface ModpackPreviewDto {
   author: string | null;
   minecraft: string;
   loader: PackLoader | null;
+  /** 导入要下载的远程文件数，与 remote_bytes 同一批文件：落点被覆盖层盖住的不算。 */
   remote_files: number;
   /** 导入后落进 mods/ 的 Mod 数：落进 mods/ 的远程文件加上覆盖层 mods/ 下的 .jar，与平台摘要同一口径。 */
   mod_files: number;
-  /** 远程文件总字节数；平台没给齐每个文件的大小时为 null。 */
+  /** 导入要下载的远程文件总字节数，落点被覆盖层盖住的不算；平台没给齐每个文件的大小时为 null。 */
   remote_bytes: number | null;
   override_files: number;
   override_bytes: number;
@@ -115,11 +116,11 @@ export interface ModpackSummaryDto {
   loader: PackLoader | null;
   /** 整合包文件本身的字节数。 */
   pack_bytes: number;
-  /** 导入时要另外下载的远程文件数。 */
+  /** 导入时要另外下载的远程文件数，与 remote_bytes 同一批文件：落点被覆盖层盖住的不算。 */
   remote_files: number;
   /** 导入后落进 mods/ 的 Mod 数，与本地预览同一口径；CurseForge 的远程文件按工程大类认，与导入的落点一致。 */
   mod_files: number;
-  /** 远程文件总字节数；平台没给齐每个文件的大小时为 null。 */
+  /** 导入要下载的远程文件总字节数，落点被覆盖层盖住的不算；平台没给齐每个文件的大小时为 null。 */
   remote_bytes: number | null;
   override_files: number;
   override_bytes: number;
