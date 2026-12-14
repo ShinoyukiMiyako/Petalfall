@@ -661,7 +661,7 @@ describe("原版实例安装加载器", () => {
     click(button("安装", dialog()));
     await flush();
     await elapse();
-    expect(launcher.state.tasks.map((t) => [t.title, t.detail])).toEqual([["为「原版」安装加载器", "1.21.1 · Fabric 0.16.14"]]);
+    expect(launcher.state.tasks.map((t) => [t.title, t.detail])).toEqual([["为「原版」安装 Fabric", "1.21.1 · Fabric 0.16.14"]]);
     expect(textOf(document.body)).toContain("安装加载器中 0%");
     expect(textOf(document.body)).not.toContain("升级中");
   });
