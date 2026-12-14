@@ -693,6 +693,25 @@ describe("升级游戏版本：从崩溃页更新加载器", () => {
     expect(button("更新加载器")).toBeDefined();
     expect(textOf(document.body)).not.toContain("升级完成后下次启动生效");
   });
+
+  it("Forge 加 OptiFine 的实例：「更新加载器」与头图菜单的「升级游戏版本」一样直接禁用并说明原因，不发预检", async () => {
+    instances[0] = instanceDto(ID, { mc_version: "1.20.1", loaders: [{ kind: "forge", version: "47.0.1" }, { kind: "optifine", version: "1.20.1_HD_U_I6" }], isolated: true });
+    const [clue] = REPORT.diagnoses;
+    ipc.overrides.set("last_crash", () => ({
+      ...REPORT,
+      diagnoses: [{ ...clue, detail: "create", matched: "\tMod ID: 'forge', Requested by: 'create', Expected range: '[47.1.3,)', Actual version: '47.0.1'" }],
+    }));
+    ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID }));
+    await openPage();
+    act(() => nav.go({ page: "instance", id: ID, tab: "crash" }));
+    await flush();
+    const update = button("更新加载器");
+    expect(await reasonOf(update)).toBe("已安装 OptiFine，升级只支持 Fabric、Quilt、Forge 与 NeoForge");
+    click(update);
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(callsOf(ipc, "preview_instance_upgrade")).toEqual([]);
+  });
 });
 
 describe("原版实例安装加载器", () => {

@@ -149,8 +149,9 @@ export function upgradeReason(inst: InstanceSummary, locks: InstanceLocks): stri
 }
 
 /**
- * 「升级游戏版本」入口的禁用原因：在 upgradeReason 之外，装着 OptiFine 或 LiteLoader 的实例升级装不回它们，预检必定按 external_loader
- * 拦下，入口不等预检直接说。回滚升级退回的是升级前的那一份，不受这一条限制，仍只看 upgradeReason。
+ * 头图菜单「升级游戏版本」与崩溃页「更新加载器」两个入口的禁用原因：在 upgradeReason 之外，装着 OptiFine 或 LiteLoader 的实例
+ * 升级装不回它们，预检必定按 external_loader 拦下，入口不等预检直接说。回滚升级退回的是升级前的那一份，不受这一条限制，仍只看
+ * upgradeReason。
  */
 export function upgradeEntryReason(inst: Pick<InstanceSummary, "extraLoaders">, upgradeReason: string | undefined): string | undefined {
   if (upgradeReason !== undefined) return upgradeReason;
