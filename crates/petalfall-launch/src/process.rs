@@ -108,6 +108,17 @@ impl KillRequests {
         }
         std::future::pending().await
     }
+
+    /// 取走已经排着的结束请求，按会话已经结束作答：请求方的 [`KillSwitch::kill`] 得到 `false`。游戏退出前后那一刻
+    /// 点下的「结束游戏」冲的是游戏，不该落到随后才开始执行的退出后命令上。
+    pub fn dismiss_queued(&mut self) {
+        if let Some(rx) = self.0.as_mut() {
+            while let Ok(ack) = rx.try_recv() {
+                // 放下回执，请求方就知道没有可结束的进程。
+                drop(ack);
+            }
+        }
+    }
 }
 
 /// 一个等着回执的结束请求。

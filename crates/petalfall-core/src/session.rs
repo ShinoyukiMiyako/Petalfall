@@ -315,8 +315,8 @@ struct Closed {
 /// 接不回的游戏退出时没有人在等，也就不执行。
 ///
 /// 输出逐行写进这一局的会话日志，收尾不正常、日志已经关上时只进启动器日志；命令原文不进日志，理由同启动前命令。
-/// 执行期间界面还显示游戏在运行，玩家点「结束游戏」结束的是这条命令。读不出命令文件、命令执行不了都只记日志：
-/// 游戏已经退出，收尾照常往下走。
+/// 执行期间界面还显示游戏在运行，玩家点「结束游戏」结束的是这条命令；命令开始之前就排着的结束请求是冲游戏来的，
+/// 按游戏已经退出作答，不结束命令。读不出命令文件、命令执行不了都只记日志：游戏已经退出，收尾照常往下走。
 async fn run_post_exit(info: &RunInfo, end: &mut SessionEnd) {
     let log = &mut end.log;
     let clock = info.clock;
@@ -340,6 +340,7 @@ async fn run_post_exit(info: &RunInfo, end: &mut SessionEnd) {
         game_dir: info.working_dir.clone(),
         java: PathBuf::from(&info.java.path),
     };
+    end.kill_requests.dismiss_queued();
     let mut hook = match spawn_hook(&command, &vars) {
         Ok(hook) => hook,
         Err(err) => {
@@ -1873,5 +1874,51 @@ mod tests {
         assert_eq!(clues[0]["source"], "hs_err");
         assert_eq!(clues[0]["line"], 3);
         assert_eq!(clues[0]["detail"], "ig9icd64.dll");
+    }
+
+    async fn save_post_exit(version_dir: &Path, command: &str) {
+        LaunchHooksStore::for_version_dir(version_dir)
+            .save(&petalfall_instance::LaunchHooks {
+                post_exit: Some(command.to_owned()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn launcher_texts(version_dir: &Path) -> Vec<String> {
+        read_log_tail(&logs_dir(version_dir).join(LATEST_LOG), 1 << 20, 100)
+            .await
+            .unwrap()
+            .entries
+            .into_iter()
+            .filter(|entry| entry.source == LogSource::Launcher)
+            .map(|entry| entry.text)
+            .collect()
+    }
+
+    /// 游戏自己退出、退出后命令还没开始时点下的「结束游戏」冲的是游戏：按没有可结束的进程作答，命令照常执行完。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_queued_before_the_post_exit_command_starts_leaves_the_command_alone() {
+        let started = start("cmd", &["/C", "exit 0"]).await;
+        save_post_exit(&started.version_dir, "ping -n 2 127.0.0.1 >nul").await;
+        let switch = started.run.kill_switch();
+        let (info, end) = started.run.wait().await;
+        let kill = switch.kill();
+        tokio::pin!(kill);
+        // 先推一下：结束请求在收尾开始之前就排进队列，回执要等收尾来答。
+        tokio::select! {
+            biased;
+            _ = &mut kill => panic!("游戏已退出，收尾开始之前没人作答"),
+            () = std::future::ready(()) => {}
+        }
+
+        let (finished, killed) = tokio::join!(settle(info, end), kill);
+
+        assert!(!killed.unwrap(), "游戏已经退出，没有可结束的进程");
+        assert!(!finished.exit.killed);
+        let texts = launcher_texts(&started.version_dir).await;
+        assert!(texts.iter().any(|t| t == "退出后命令执行完毕"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t == "退出后命令已结束"), "{texts:?}");
     }
 }
