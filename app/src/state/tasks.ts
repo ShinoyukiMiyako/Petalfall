@@ -34,6 +34,12 @@ export function isStartedTask(task: Pick<Task, "status">): boolean {
   return task.status === "running" || task.status === "paused";
 }
 
+/** 开始了的任务全都暂停着：汇总进度换成与暂停的行同一色调，不打开下载任务也看得出下载停着。 */
+export function allPaused(tasks: readonly Task[]): boolean {
+  const started = tasks.filter(isStartedTask);
+  return started.length > 0 && started.every((t) => t.status === "paused");
+}
+
 export function isFinishedTask(task: Task): boolean {
   return !isActiveTask(task);
 }

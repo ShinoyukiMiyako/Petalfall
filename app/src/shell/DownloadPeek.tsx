@@ -24,7 +24,7 @@ import { usePaintedOnce } from "../lib/usePaintedOnce";
 import { useLauncherActions, useLauncherSelector } from "../state/launcher";
 import { clearableFinishedCount, findInstance } from "../state/selectors";
 import type { LauncherState } from "../state/store";
-import { batchTrack, isActiveTask, isStartedTask, KEEPS_DOWNLOADS_COMMANDS, modpackTaskOp, progressTrack, supportsPause } from "../state/tasks";
+import { allPaused, batchTrack, isActiveTask, isStartedTask, KEEPS_DOWNLOADS_COMMANDS, modpackTaskOp, progressTrack, supportsPause } from "../state/tasks";
 import { Appear } from "../ui/Appear";
 import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
@@ -77,12 +77,6 @@ export function peekRows(tasks: readonly Task[], finishing: ReadonlySet<string> 
   const held = (t: Task) => t.status === "done" && finishing.has(t.id);
   // 暂停着的命令还在跑，留在运行组里原来的位置，不因暂停挪到排队的后面
   return [...tasks.filter((t) => isStartedTask(t) || held(t)), ...tasks.filter((t) => t.status === "queued")];
-}
-
-/** 开始了的任务全都暂停着：入口的总进度环换成与暂停的行同一色调，不打开快览也看得出下载停着。 */
-export function allPaused(tasks: readonly Task[]): boolean {
-  const started = tasks.filter(isStartedTask);
-  return started.length > 0 && started.every((t) => t.status === "paused");
 }
 
 /**

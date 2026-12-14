@@ -4,10 +4,10 @@ import { CONFIRM_COPY } from "../copy/flows";
 import type { InstanceSummary } from "../domain/adapt";
 import type { Task } from "../domain/types";
 import type { LauncherState } from "../state/store";
-import { SUBSCRIBE_SIGNED_COMMAND } from "../state/tasks";
+import { allPaused, SUBSCRIBE_SIGNED_COMMAND } from "../state/tasks";
 import { PEEK_COPY } from "../copy/shell";
 import { formatSpeed, percent } from "../domain/format";
-import { allPaused, cancelTaskConfirm, entryLabel, overallProgress, overallTrack, peekRows, ROW_STATE_WIDEST } from "./DownloadPeek";
+import { cancelTaskConfirm, entryLabel, overallProgress, overallTrack, peekRows, ROW_STATE_WIDEST } from "./DownloadPeek";
 
 function task(id: string, patch: Partial<Task> = {}): Task {
   return {
