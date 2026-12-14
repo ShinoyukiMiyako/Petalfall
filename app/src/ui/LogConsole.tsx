@@ -75,6 +75,13 @@ const LIST_PADDING_TOP = 8;
 const LIST_PADDING_BOTTOM = 14;
 /** 当前一处离视口左右边缘不到这么近就算没露全，横向滚到它居中。 */
 const MATCH_EDGE = 32;
+/**
+ * 查找计数槽按这么大的计数预留宽度。日志至多 5000 行，但一行里可以有好几处，单个字母常能查出上万处；
+ * 更大的计数极少见，出现时槽照内容变宽。
+ */
+const MATCH_COUNT_WIDEST = 99_999;
+/** 计数槽里最宽的几种文案，各占一层不可见的占位撑出槽宽。 */
+const MATCH_COUNT_RESERVE = [LOG_COPY.matchCount(MATCH_COUNT_WIDEST, MATCH_COUNT_WIDEST), LOG_COPY.noMatches];
 
 /** 滚动补间途中交给虚拟列表的找补判据：一律不找补（理由见组件里的 glideTo）。 */
 const HOLD_SCROLL_ADJUSTMENT = () => false;
@@ -812,16 +819,23 @@ export function LogConsole({
               className={styles.search}
             />
             <div className={styles.steps}>
-              {/* 计数槽定宽、数字等宽：打字时位数变化不推动后面的两个箭头 */}
-              <span className={styles.matchCount} role="status">
-                {needle === "" ? null : current === null ? (
-                  LOG_COPY.noMatches
-                ) : (
-                  <>
-                    <span aria-hidden="true">{LOG_COPY.matchCount(current + 1, total)}</span>
-                    <span className="sk-sr-only">{LOG_COPY.matchStatus(current + 1, total)}</span>
-                  </>
-                )}
+              {/* 计数槽按最宽的可能文案撑宽、数字等宽：打字时计数变了位数、换成「无结果」都不推动后面的两个箭头 */}
+              <span className={styles.matchSlot}>
+                {MATCH_COUNT_RESERVE.map((text) => (
+                  <span key={text} className={styles.matchReserve} aria-hidden="true">
+                    {text}
+                  </span>
+                ))}
+                <span className={styles.matchCount} role="status">
+                  {needle === "" ? null : current === null ? (
+                    LOG_COPY.noMatches
+                  ) : (
+                    <>
+                      <span aria-hidden="true">{LOG_COPY.matchCount(current + 1, total)}</span>
+                      <span className="sk-sr-only">{LOG_COPY.matchStatus(current + 1, total)}</span>
+                    </>
+                  )}
+                </span>
               </span>
               <IconButton icon="chevron-up" label={LOG_COPY.prevMatch} size="sm" disabled={total === 0} focusableWhenDisabled onClick={() => stepMatch(-1)} />
               <IconButton icon="chevron-down" label={LOG_COPY.nextMatch} size="sm" disabled={total === 0} focusableWhenDisabled onClick={() => stepMatch(1)} />

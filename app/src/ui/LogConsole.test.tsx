@@ -1413,6 +1413,16 @@ describe("搜索", () => {
     expect(count()).toBe("");
   });
 
+  it("计数槽按五位数的计数与无结果撑宽：两层占位与计数在同一个槽里，读屏读不到占位", () => {
+    mount({ lines: lines(3), query: "不存在" });
+    const slot = document.querySelector(`.${styles.matchCount}`)?.parentElement;
+    const reserves = [...document.querySelectorAll<HTMLElement>(`.${styles.matchReserve}`)];
+    expect(reserves.map((r) => [r.textContent, r.getAttribute("aria-hidden"), r.parentElement === slot])).toEqual([
+      ["99999/99999", "true", true],
+      ["无结果", "true", true],
+    ]);
+  });
+
   it("新行进来、头部截掉行时当前一处还是同一处，不跟着下标走", () => {
     const all = [said(0, "x"), said(1, "x"), said(2, "x"), said(3, "x")];
     mount({ lines: all.slice(0, 3), query: "x" });

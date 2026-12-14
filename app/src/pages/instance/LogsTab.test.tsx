@@ -19,6 +19,7 @@ import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
+import { resources } from "../../state/resource";
 import { routeKey } from "../../state/route";
 import { sessionOf } from "../../state/selectors";
 import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
@@ -326,9 +327,9 @@ describe("日志控制台：会话结束与留底的交接", () => {
 describe("日志控制台：对局选择、搜索与打开日志文件", () => {
   const EARLIER = NOW - 2 * DAY;
   const sessions: LaunchSessionDto[] = [
-    { started_at: NOW - DAY, ended: { at: NOW - DAY + 60_000, outcome: "exited" } },
-    { started_at: EARLIER, ended: { at: EARLIER + 3_723_000, outcome: "crashed" } },
-    { started_at: NOW - 3 * DAY, ended: null },
+    { started_at: NOW - DAY, ended: { at: NOW - DAY + 60_000, outcome: "exited" }, latest: true },
+    { started_at: EARLIER, ended: { at: EARLIER + 3_723_000, outcome: "crashed" }, latest: false },
+    { started_at: NOW - 3 * DAY, ended: null, latest: false },
   ];
   beforeEach(() => {
     ipc.overrides.set("list_launch_logs", () => sessions);
@@ -402,6 +403,41 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
     await play(ID);
     expect(textOf(consoleCard())).toContain("实时 · ");
     expect(textOf(picker())).not.toContain(label(EARLIER));
+  });
+
+  it("latest.log 头部写坏、列表里没有它：默认视图报读不出，下拉框显示占位，排第一的那份归档按开始时刻读", async () => {
+    ipc.overrides.set("last_launch_log", () => {
+      throw new IpcError("internal", "会话日志 latest.log 第 0 行格式无效");
+    });
+    ipc.overrides.set("list_launch_logs", () => sessions.slice(1));
+    await open();
+    expect(textOf(consoleCard())).toContain("无法读取上次的日志");
+    expect(textOf(picker())).toBe("选择启动记录");
+    await pick(0);
+    expect(callsOf(ipc, "launch_log").at(-1)).toEqual({ versionId: ID, startedAt: EARLIER });
+    expect(textOf(consoleCard())).toContain(`较早的启动 · ${formatRelativeLabel(EARLIER, NOW)} · 以崩溃结束`);
+  });
+
+  it("latest.log 没建出来：暂无启动记录的空状态也带下拉框，列出以前各局", async () => {
+    ipc.overrides.set("last_launch_log", () => null);
+    ipc.overrides.set("list_launch_logs", () => sessions.slice(1));
+    await open();
+    expect(textOf(consoleCard())).toContain("暂无启动记录");
+    click(picker());
+    await flush();
+    expect(options().map(textOf)).toEqual([`${label(EARLIER)}时长 1:02:03 · 已崩溃`, `${label(NOW - 3 * DAY)}未记录结束情况`]);
+  });
+
+  it("看着以前的一局时对局列表重读失败：沿用上一份列表，仍停在那一局", async () => {
+    await open();
+    await pick(1);
+    ipc.overrides.set("list_launch_logs", () => {
+      throw new IpcError("internal", "读不出会话日志目录");
+    });
+    act(() => resources.invalidate(`log:${ID}`));
+    await flush();
+    expect(textOf(consoleCard())).toContain(`较早的启动 · ${formatRelativeLabel(EARLIER, NOW)} · 以崩溃结束`);
+    expect(textOf(picker())).toContain(label(EARLIER));
   });
 
   it("Ctrl+F 聚焦日志的搜索框；搜索词换一局也保留", async () => {
