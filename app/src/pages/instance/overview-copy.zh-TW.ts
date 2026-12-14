@@ -36,7 +36,7 @@ export const HERO_COPY = {
   updating: (pct) => `更新中 ${pct}`,
   rollingBack: (pct) => `回復中 ${pct}`,
   installingQueued: "等待安裝",
-  backingUp: "正在備份存檔…",
+  backingUp: "正在處理存檔…",
   moving: "正在移動到其他遊戲目錄…",
   cloning: "正在複製…",
   upgrading: (pct) => `升級中 ${pct}`,

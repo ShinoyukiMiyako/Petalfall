@@ -43,7 +43,7 @@ export const HERO_COPY = {
   updating: (pct) => `Updating ${pct}`,
   rollingBack: (pct) => `Rolling back ${pct}`,
   installingQueued: "Waiting to install",
-  backingUp: "Backing up worlds…",
+  backingUp: "Processing worlds…",
   moving: "Moving to another game directory…",
   cloning: "Duplicating…",
   upgrading: (pct) => `Upgrading ${pct}`,
