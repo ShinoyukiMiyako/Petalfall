@@ -73,7 +73,7 @@ describe("任务通知", () => {
   it("装好资源包、光影、数据包：换下旧文件时说明去向，光影没在用时不说成当前光影", () => {
     expect(TASK_TOAST.resourcePack("X", { replaced: ["old.zip"], active: false })).toEqual({
       title: "Updated resource pack X",
-      body: "Enable it in the game under Options > Resource Packs. The old file was moved to the Recycle Bin",
+      body: "Enable it on the instance's Resources tab. The old file was moved to the Recycle Bin",
     });
     expect(TASK_TOAST.shader("X", "Survival", { replaced: [], active: false }).body).toBe("Added to “Survival”. Select it in the shader pack list in the game");
     expect(TASK_TOAST.shader("X", "Survival", { replaced: ["old.zip"], active: true })).toEqual({

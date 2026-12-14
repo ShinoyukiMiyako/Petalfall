@@ -3040,4 +3040,15 @@ describe("整合包记录里的 Mod", () => {
     await flush();
     expect(textOf(dialog())).not.toContain("来自整合包");
   });
+
+  it("CurseForge 整合包在概览 Mod 速览点「全部更新」：预览与 Mod 页一样写出来自整合包的个数", async () => {
+    instances = [instanceDto(ID, { loaders: [{ kind: "fabric", version: "0.16.10" }], mod_count: 4, modpack: { ...PACK, platform: "curseforge", project_id: "396246", version_id: "5880001" } })];
+    bootOverrides(ipc, { instances, config: configDto() });
+    ipc.overrides.set("list_instances", () => instances);
+    updates = [candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1"), candidate("handmade.jar", "Handmade", "Hm4dE001", "1.0", "1.1")];
+    await open("overview");
+    click(button("全部更新"));
+    await flush();
+    expect(presentText(dialog())).toContain(UPDATE_PREVIEW_COPY.packNote(1));
+  });
 });

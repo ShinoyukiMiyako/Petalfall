@@ -628,7 +628,7 @@ describe("原版实例安装加载器", () => {
     await flush();
     const upgrade = launcher.state.tasks.find((t) => t.kind === "instance_upgrade");
     if (upgrade === undefined) throw new Error("没有入队升级任务");
-    expect(upgrade.spec.args).toEqual({ id: VANILLA, target: TO_FABRIC, migrations: [], disable: [], backupWorlds: false, carryWorlds: ["家"] });
+    expect(upgrade.spec.args).toEqual({ id: VANILLA, target: TO_FABRIC, migrations: [], disable: [], backupWorlds: false, carryWorlds: ["家"], addLoader: true });
     await elapse();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });

@@ -459,12 +459,18 @@ function PeekRow({ task: placed, finishing, onCancel, onPause, onResume }: { tas
         <span className={styles.rowTitle} title={task.title}>
           {task.title}
         </span>
-        {/* 排队中不给暂停：快览的行头只有标题与按钮，轮到运行时多出一个键只是标题省略得早一点，下面的进度条不受影响 */}
+        {/* 暂停与继续是同一个位置上的两种样子，与下载任务页的任务行一样从排队起就占着（排队时不可见）：轮到运行时标题的省略位置不变 */}
         {paused ? (
           <IconButton icon="play" size="sm" label={PEEK_COPY.resume} tooltipSide="left" onClick={onResume} />
         ) : (
-          !queued &&
-          supportsPause(task) && <IconButton icon="pause" size="sm" label={PEEK_COPY.pause} tooltipSide="left" disabled={holding} focusableWhenDisabled onClick={onPause} />
+          supportsPause(task) &&
+          (queued ? (
+            <span className={styles.slotReserved} aria-hidden="true">
+              <IconButton icon="pause" size="sm" label={PEEK_COPY.pause} disabled onClick={onPause} />
+            </span>
+          ) : (
+            <IconButton icon="pause" size="sm" label={PEEK_COPY.pause} tooltipSide="left" disabled={holding} focusableWhenDisabled onClick={onPause} />
+          ))
         )}
         <IconButton icon="x" size="sm" label={PEEK_COPY.cancel} tooltipSide="left" disabled={holding} focusableWhenDisabled onClick={onCancel} />
       </div>

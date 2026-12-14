@@ -374,6 +374,7 @@ function PackGateModal({ open, prompt, requestKey, onAnswer, onClose }: PackGate
           <TakedownBody
             version={version}
             launchedWithIt={verdict.launched_with_it}
+            launchAnywayOffered={allowed.has("launch_anyway")}
             onOpenSecurity={() => openExternal(MICROSOFT_ACCOUNT_SECURITY_URL)}
           />
         </>
@@ -562,7 +563,18 @@ function ModChangeGroup({ title, items }: { title: string; items: readonly PlanM
   );
 }
 
-function TakedownBody({ version, launchedWithIt, onOpenSecurity }: { version: string; launchedWithIt: boolean; onOpenSecurity(): void }) {
+function TakedownBody({
+  version,
+  launchedWithIt,
+  launchAnywayOffered,
+  onOpenSecurity,
+}: {
+  version: string;
+  launchedWithIt: boolean;
+  /** 底栏有「仍然按现有文件启动」时才写它的后果；「立即更新」打开的卡没有这个选择。 */
+  launchAnywayOffered: boolean;
+  onOpenSecurity(): void;
+}) {
   return (
     <>
       <Callout tone={launchedWithIt ? "danger" : "warn"} fullText announce>
@@ -577,7 +589,7 @@ function TakedownBody({ version, launchedWithIt, onOpenSecurity }: { version: st
           </div>
         )}
       </Callout>
-      <p className={styles.note}>{PACK_GATE_COPY.takedown.launchAnywayNote}</p>
+      {launchAnywayOffered && <p className={styles.note}>{PACK_GATE_COPY.takedown.launchAnywayNote}</p>}
     </>
   );
 }
