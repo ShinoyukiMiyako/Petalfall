@@ -3,6 +3,9 @@
 import type { Copy } from "../../lib/i18n";
 import type * as zh from "./share-settings-copy.zh-CN";
 
+/** 更多操作菜单里恢复一项的名称。菜单项带省略号，备份说明引用时不带，两处共用以免改了一处漏了另一处。 */
+const RESTORE_ITEM = "還原套用前的遊戲設定";
+
 export const SHARE_SETTINGS_COPY = {
   menu: "將遊戲設定套用到其他實例…",
   title: "將遊戲設定套用到其他實例",
@@ -36,7 +39,7 @@ export const SHARE_SETTINGS_COPY = {
   targetShared: (by) => `「${by}」正在執行，與此實例共用遊戲設定，結束後才能套用`,
   keysDifferent: "按鍵設定的寫法與來源不同，將不套用按鍵設定",
   keysUnknown: "無法辨識按鍵設定的寫法，將不套用按鍵設定",
-  backupNote: "套用前將備份每個目標實例原本的 options.txt 與伺服器清單。如需還原，請在該實例的更多動作選單中操作。",
+  backupNote: `套用前將備份每個目標實例原本的 options.txt 與伺服器清單。如需還原，請在該實例的「更多動作」選單中選擇「${RESTORE_ITEM}」。`,
   cancel: "取消",
   confirm: "套用",
   checkingReason: "正在讀取遊戲設定",
@@ -53,7 +56,7 @@ export const SHARE_SETTINGS_COPY = {
   undoError: "無法還原套用前的遊戲設定",
   undone: "已還原套用前的遊戲設定",
 
-  restoreMenu: "還原套用前的遊戲設定…",
+  restoreMenu: `${RESTORE_ITEM}…`,
   restoreTitle: (name) => `還原「${name}」的遊戲設定？`,
   restoreBody: (moment, source) => `options.txt 與伺服器清單將還原到 ${moment} 套用「${source}」的設定之前的狀態。此後在遊戲中變更的設定將遺失。`,
   restoreShared: "此實例未開啟版本隔離，共用這份設定的其他實例將一併還原。",
