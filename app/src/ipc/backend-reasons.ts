@@ -72,13 +72,15 @@ export type ForeignUnsupportedReasonDto =
   | { kind: "no_game_version" }
   | { kind: "curseforge_loader"; name: string }
   | { kind: "modrinth_loader"; name: string }
+  | { kind: "prism_loader"; name: string }
   | { kind: "instance_type" }
   | { kind: "several_loaders"; names: string[] }
   | { kind: "not_in_modrinth" }
   | { kind: "profile_not_found" }
   | { kind: "not_installed" }
   | { kind: "no_instance_folder" }
-  | { kind: "version_file_name"; name: string };
+  | { kind: "version_file_name"; name: string }
+  | { kind: "game_directory" };
 
 /**
  * 一次失败的原因：io 是读写文件失败，json、instance_settings、play_records、crash_report 是启动器自己的文件读不懂，

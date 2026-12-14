@@ -90,6 +90,7 @@ export const FOREIGN_UNSUPPORTED_COPY = {
   no_game_version: "缺少游戏版本",
   curseforge_loader: ({ name }: { name: string }) => `不支持加载器 ${name}`,
   modrinth_loader: ({ name }: { name: string }) => `不支持的加载器：${name}`,
+  prism_loader: ({ name }: { name: string }) => `不支持加载器 ${name}`,
   instance_type: "不支持此类实例",
   several_loaders: ({ names }: { names: readonly string[] }) => `实例同时使用了多个加载器：${names.join("、")}`,
   not_in_modrinth: "Modrinth App 中未找到此实例",
@@ -97,6 +98,7 @@ export const FOREIGN_UNSUPPORTED_COPY = {
   not_installed: "Modrinth App 中尚未安装完成",
   no_instance_folder: "实例文件夹不存在",
   version_file_name: ({ name }: { name: string }) => `实例文件夹中的 ${name} 与新实例的版本文件同名。请使用其他实例名称`,
+  game_directory: "此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示",
 };
 
 /** 读取、导入其他启动器的实例报错时的整句。简体中文界面直接用后端原文（与这里逐字相同），这两条是译表的底本。 */

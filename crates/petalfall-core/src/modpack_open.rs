@@ -13,11 +13,13 @@ use petalfall_modpack::{
 use crate::blocked::PACK_CACHE_DIR;
 use crate::error::Result;
 use crate::facade::Petalfall;
-use crate::foreign::{UnsupportedComponent, read_exported_instance};
+use crate::foreign::{Patches, UnsupportedComponent, read_exported_instance};
 
 /// MultiMC 实例的配置与组件清单。
 const INSTANCE_CFG: &str = "instance.cfg";
 const MMC_PACK: &str = "mmc-pack.json";
+/// 实例对组件的自定义修改所在的文件夹，也是读它们出错时说的文件名。
+const PATCHES: &str = "patches";
 
 /// 打开好的整合包。
 #[derive(Debug)]
@@ -144,9 +146,7 @@ fn read_multimc(zip: &mut PackZip, root: &str) -> Result<PackArchive> {
         Some(folder) => zip.path().join(folder),
         None => zip.path().to_path_buf(),
     };
-    let instance = read_exported_instance(&cfg, &pack, &dir, &|uid| {
-        zip.has_file(&format!("{root}patches/{uid}.json"))
-    })?;
+    let instance = read_exported_instance(&cfg, &pack, &dir, &mut ZipPatches { zip, root })?;
 
     let has_dir = |dir: &str| {
         let prefix = format!("{root}{dir}/");
@@ -193,6 +193,29 @@ fn read_multimc(zip: &mut PackZip, root: &str) -> Result<PackArchive> {
         recommended_ram_mb: None,
     };
     Ok(zip.pack_with(manifest, left_out)?)
+}
+
+/// 压缩包里实例的 `patches/`，`root` 是实例所在的那一层。
+struct ZipPatches<'a> {
+    zip: &'a mut PackZip,
+    root: &'a str,
+}
+
+impl ZipPatches<'_> {
+    fn entry(&self, uid: &str) -> String {
+        format!("{}{PATCHES}/{uid}.json", self.root)
+    }
+}
+
+impl Patches for ZipPatches<'_> {
+    fn has(&self, uid: &str) -> bool {
+        self.zip.has_file(&self.entry(uid))
+    }
+
+    fn read(&mut self, uid: &str) -> Result<Vec<u8>> {
+        let entry = self.entry(uid);
+        Ok(self.zip.read_document(&entry, PATCHES)?)
+    }
 }
 
 /// cfg 里没写实例名时用外层文件夹名，没有外层文件夹时用压缩包的文件名（与 HMCL 读这类包的取法一致）。
@@ -417,5 +440,43 @@ mod tests {
         assert_eq!(opened.archive.manifest.name, "pack");
         assert!(opened.unwrapped.is_none());
         assert_eq!(opened.overrides_from, path);
+    }
+
+    /// Legacy Fabric 的实例模板借 Fabric 的组件、把中间映射的补丁换成自己的库：落樱装不了，整包拒收，不按 Fabric 导入。
+    #[test]
+    fn a_multimc_export_on_legacy_fabric_is_unsupported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("legacy.zip");
+        let pack = serde_json::json!({
+            "formatVersion": 1,
+            "components": [
+                {"uid": "net.minecraft", "version": "1.8.9", "cachedName": "Minecraft"},
+                {"uid": "net.fabricmc.intermediary", "version": "1.8.9", "cachedName": "Intermediary Mappings"},
+                {"uid": "net.fabricmc.fabric-loader", "version": "0.16.7", "cachedName": "Fabric Loader"}
+            ]
+        });
+        let patch = serde_json::json!({
+            "formatVersion": 1, "uid": "net.fabricmc.intermediary",
+            "+libraries": [{"name": "net.legacyfabric:intermediary:1.8.9", "url": "https://maven.legacyfabric.net/"}]
+        });
+        write_zip(
+            &path,
+            &[
+                ("1.8.9/instance.cfg", b"InstanceType=OneSix\n"),
+                ("1.8.9/mmc-pack.json", &serde_json::to_vec(&pack).unwrap()),
+                (
+                    "1.8.9/patches/net.fabricmc.intermediary.json",
+                    &serde_json::to_vec(&patch).unwrap(),
+                ),
+                ("1.8.9/.minecraft/mods/a.jar", b"jar"),
+            ],
+        );
+        let err = open_blocking(&path, &tmp.path().join("scratch"), &|| false).unwrap_err();
+        assert!(
+            matches!(&err, crate::error::CoreError::ForeignInstanceUnsupported { dir, reason }
+                if *dir == path.join("1.8.9")
+                    && *reason == crate::foreign::ForeignUnsupportedReason::PrismLoader { name: "Legacy Fabric".into() }),
+            "{err:?}"
+        );
     }
 }

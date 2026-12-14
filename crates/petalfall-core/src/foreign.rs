@@ -34,7 +34,7 @@ use crate::facade::Petalfall;
 use crate::failure::FailureReason;
 
 pub use import::{ForeignImportOutcome, PreparedForeignImport};
-pub(crate) use prism::read_exported_instance;
+pub(crate) use prism::{Patches, read_exported_instance};
 pub use reason::{
     ExpectedType, ForeignInvalidReason, ForeignUnsupportedReason, IgnoredReason, JsonFault,
     JsonProblem, UnsupportedComponent,
@@ -594,6 +594,8 @@ enum FolderShape {
     PrismInstances(ForeignLauncher),
     /// 含 launcher_profiles.json 或微软商店版的同类文件：官方启动器的 `.minecraft`。
     OfficialData,
+    /// 含 PCL、HMCL 这类启动器为 Forge 安装器放的 launcher_profiles.json：那个启动器的游戏目录。
+    GameDirectory,
 }
 
 /// 按 [`Petalfall::scan_foreign_folder`] 文档里的顺序认文件夹；都不是为 `Ok(None)`。列不出子文件夹时报错。阻塞。
@@ -632,9 +634,14 @@ fn classify_folder(path: &Path) -> io::Result<Option<FolderShape>> {
             .unwrap_or(ForeignLauncher::Prism);
         return Ok(Some(FolderShape::PrismInstances(launcher)));
     }
-    // 排在最后：别的启动器为了让 Forge 安装器能用，也会在自己的游戏目录里放一份 launcher_profiles.json。
+    // 排在最后：别的启动器为了让 Forge 安装器能用，也会在自己的游戏目录里放一份 launcher_profiles.json。认得出是
+    // 这样放的，就不当作官方启动器：那里的版本切换游戏目录后直接是实例，PCL、HMCL 的版本设置也只在那条路上迁移。
     if official::holds_profiles(path) {
-        return Ok(Some(FolderShape::OfficialData));
+        return Ok(Some(if official::holds_placeholder_profiles(path) {
+            FolderShape::GameDirectory
+        } else {
+            FolderShape::OfficialData
+        }));
     }
     Ok(None)
 }
@@ -726,6 +733,12 @@ fn scan_folder(path: &Path) -> Result<Scanned> {
         }
         FolderShape::CurseForgeRoot => Scanned::Done(curseforge::scan_root(path)?),
         FolderShape::OfficialData => Scanned::Official(official::scan_root(path)?),
+        FolderShape::GameDirectory => {
+            return Err(CoreError::ForeignInstanceUnsupported {
+                dir: path.to_owned(),
+                reason: ForeignUnsupportedReason::GameDirectory,
+            });
+        }
     })
 }
 
@@ -914,7 +927,8 @@ impl Petalfall {
     /// 该来源照样返回，`instances` 为空，`broken` 里一条记根目录与原因。各来源在阻塞线程上并发读；官方启动器里
     /// 选「最新」的配置读完后再取版本清单定版本。
     pub async fn scan_foreign_launchers(&self) -> Vec<ForeignSource> {
-        // 找默认位置只看环境变量与几个文件在不在；它的线程异常结束是程序缺陷，没有可归到的来源，照原样抛出。
+        // 找默认位置只看环境变量、几个文件在不在与官方启动器的配置文件是不是占位文件；它的线程异常结束是程序缺陷，
+        // 没有可归到的来源，照原样抛出。
         let roots = match tokio::task::spawn_blocking(default_roots).await {
             Ok(roots) => roots,
             Err(join) => std::panic::resume_unwind(join.into_panic()),
@@ -954,8 +968,9 @@ impl Petalfall {
     /// CurseForge 单个实例；含 `app.db` → Modrinth App 设置目录；含 `prismlauncher.cfg` / `polymc.cfg` → Prism，
     /// 含 `multimc.cfg` → MultiMC；含 `Instances` 子目录或子文件夹里有 `minecraftinstance.json` → CurseForge；
     /// 子文件夹里有 `instance.cfg` → Prism 系的实例目录；含 `launcher_profiles.json` 或微软商店版的同类文件 → 官方
-    /// 启动器的 `.minecraft`。都不是报 `ForeignInstanceUnsupported`（原因「未识别出其他启动器的实例」）。路径须为
-    /// 绝对路径。
+    /// 启动器的 `.minecraft`，其中的 `launcher_profiles.json` 是 PCL、HMCL 这类启动器放的占位文件时报
+    /// `ForeignInstanceUnsupported`（原因 [`ForeignUnsupportedReason::GameDirectory`]）。都不是报
+    /// `ForeignInstanceUnsupported`（原因「未识别出其他启动器的实例」）。路径须为绝对路径。
     pub async fn scan_foreign_folder(&self, path: &Path) -> Result<ForeignSource> {
         if !path.is_absolute() {
             return Err(CoreError::ForeignInstanceUnsupported {
@@ -1490,6 +1505,57 @@ mod tests {
                 touch(d, "b/minecraftinstance.json");
             }),
             Some(CurseForgeRoot)
+        );
+    }
+
+    /// PCL、HMCL 为 Forge 安装器放的 launcher_profiles.json（PCL 的游戏目录里跑过 Forge 安装器后还会多一个 forge
+    /// 配置）：按那个启动器的游戏目录报，不列成官方启动器的安装配置。官方启动器自己的配置照旧。
+    #[test]
+    fn placeholder_profiles_mark_another_launchers_game_directory() {
+        let pcl = r#"{
+    "profiles":  {
+        "PCL": {
+            "icon": "Grass",
+            "name": "PCL",
+            "lastVersionId": "latest-release",
+            "type": "latest-release",
+            "lastUsed": "2026-12-14T10:00:00.0000Z"
+        }
+    },
+    "selectedProfile": "PCL",
+    "clientToken": "23323323323323323323323323323333"
+}"#;
+        let hmcl = r#"{"selectedProfile": "(Default)","profiles": {"(Default)": {"name": "(Default)"}},"clientToken": "88888888-8888-8888-8888-888888888888"}"#;
+        let pcl_with_forge = serde_json::json!({ "profiles": {
+            "PCL": { "name": "PCL", "type": "latest-release", "lastVersionId": "latest-release" },
+            "forge": { "name": "forge", "type": "custom", "lastVersionId": "1.20.1-forge-47.2.0" }
+        } })
+        .to_string();
+        let official = r#"{"profiles":{"6e1c2a0b":{"name":"","type":"latest-release","lastVersionId":"latest-release","icon":"Grass"}}}"#;
+        let shape = |content: &str| {
+            shape_of(|d| fs::write(d.join("launcher_profiles.json"), content).unwrap())
+        };
+        for content in [
+            pcl,
+            hmcl,
+            pcl_with_forge.as_str(),
+            r#"{"selectedProfile": "PCL"}"#,
+        ] {
+            assert_eq!(
+                shape(content),
+                Some(FolderShape::GameDirectory),
+                "{content}"
+            );
+        }
+        assert_eq!(shape(official), Some(FolderShape::OfficialData));
+
+        let temp = tempfile::tempdir().unwrap();
+        fs::write(temp.path().join("launcher_profiles.json"), pcl).unwrap();
+        let err = scan_folder(temp.path()).unwrap_err();
+        assert!(
+            matches!(&err, CoreError::ForeignInstanceUnsupported { dir, reason }
+                if dir == temp.path() && *reason == ForeignUnsupportedReason::GameDirectory),
+            "{err:?}"
         );
     }
 
