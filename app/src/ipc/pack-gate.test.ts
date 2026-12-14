@@ -181,6 +181,23 @@ describe("假后端默认行为与测试钩子", () => {
     });
   });
 
+  it("仅本地检查：过期、停服、有新版本都直接放行且不带提示；签名者被吊销时照样拦下", async () => {
+    const bare = { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } };
+    setMockSignedStatus("莲华过期服", makeMockSignedStatus({ state: "expired" }));
+    setMockSignedStatus("莲华停服", makeMockSignedStatus({ state: "retired" }));
+    setMockSignedStatus("莲华自动服", makeMockSignedStatus({ seen_serial: 13, state: "update_available", update_notes: "新版说明" }));
+    setMockSignedStatus("莲华先问服", makeMockSignedStatus({ mode: "ask", seen_serial: 13, state: "update_available" }));
+    for (const id of ["莲华过期服", "莲华停服", "莲华自动服", "莲华先问服"]) {
+      expect(await packGateCheck(id, "local_only")).toEqual(bare);
+    }
+    // 联网检查照旧：过期带提示，有新版本排更新
+    expect(await packGateCheck("莲华过期服", "full")).toMatchObject({ kind: "proceed", signed: { notices: [{ kind: "expired" }] } });
+    expect(await packGateCheck("莲华自动服", "full")).toMatchObject({ kind: "update", version_id: "signed-1-13" });
+
+    setMockSignedStatus("莲华吊销服", makeMockSignedStatus({ state: "signer_revoked" }));
+    expect(await packGateCheck("莲华吊销服", "local_only")).toMatchObject({ kind: "blocked", signed: { block: { kind: "signer_revoked" } } });
+  });
+
   it("改选可选组后：自动模式直接更新，先问模式给出增减的组名，改回原样即放行；仅本地检查不判", async () => {
     const id = "莲华可选组服";
     setMockSignedStatus(id, makeMockSignedStatus({ mode: "auto", selected_groups: ["shaders"] }));

@@ -155,8 +155,18 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
   const serial = status.seen_serial ?? status.applied_serial ?? 1;
   const versionId = `signed-${status.epoch}-${serial}`;
   const versionLabel = status.seen_version ?? `#${serial}`;
-  // 与后端一致：只在确有内容要同步、且不是仅本地检查时才判这两项，只给了 http 地址的文件先于受限文件判。
-  if (status.state === "update_available" && mode === "full") {
+  // 与后端一致：签名者被吊销时哪种检查都拦下；此外仅本地检查不联网、不同步，一律直接放行，不带提示
+  if (status.state === "signer_revoked") {
+    return {
+      kind: "blocked",
+      cause: { kind: "revoked_project" },
+      can_roll_back: false,
+      signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [], update_notes: null },
+    };
+  }
+  if (mode === "local_only") return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } };
+  // 与后端一致：只在确有内容要同步时才判这两项，只给了 http 地址的文件先于受限文件判。
+  if (status.state === "update_available") {
     const block = httpOnlyBlock(status) ?? restrictedFilesBlock(status);
     if (block !== null) {
       return {
@@ -171,13 +181,6 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
     }
   }
   switch (status.state) {
-    case "signer_revoked":
-      return {
-        kind: "blocked",
-        cause: { kind: "revoked_project" },
-        can_roll_back: false,
-        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [], update_notes: null },
-      };
     case "expired":
       return {
         kind: "proceed",
@@ -191,9 +194,7 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         signed: { confirm: [], block: null, notices: [{ kind: "retired" }], update_notes: null },
       };
     case "moved": {
-      // 与后端一致：仅本地检查不联网，照常放行；联网检查时迁址目标当作新主机先经确认，确认后才换用新地址。
-      // 先问模式下确认理由里另有这一版本身
-      if (mode === "local_only") return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } };
+      // 与后端一致：迁址目标当作新主机先经确认，确认后才换用新地址。先问模式下确认理由里另有这一版本身
       const confirm: SignedConfirmReason[] = [{ kind: "new_hosts", hosts: [{ host: new URL(MOCK_MOVED_TO).hostname, encrypted: true, lan: false, role: "manifest" }] }];
       if (status.mode === "ask") confirm.push({ kind: "ask_mode", serial, version: status.seen_version });
       return {
@@ -226,7 +227,6 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         signed: { confirm: [], block: null, notices: [], update_notes: status.update_notes },
       };
     case "groups_pending": {
-      if (mode === "local_only") return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } };
       const target = { version_id: versionId, version_label: versionLabel, plan_digest: `signed-digest-${serial}` };
       if (status.mode === "auto") return { kind: "update", ...target, signed: { confirm: [], block: null, notices: [], update_notes: null } };
       return {
