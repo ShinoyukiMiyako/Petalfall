@@ -6597,6 +6597,7 @@ pub(crate) mod tests {
             override_files: 12,
             installed_at: 1,
             recommended_ram_mb: None,
+            source_format: None,
         };
         let settings = VersionSettings {
             memory_mb: Some(6144),

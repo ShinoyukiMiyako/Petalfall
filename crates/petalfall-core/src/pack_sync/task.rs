@@ -1401,6 +1401,7 @@ mod tests {
             override_files: 0,
             installed_at: 0,
             recommended_ram_mb: None,
+            source_format: None,
         }
     }
 
@@ -2284,6 +2285,7 @@ mod tests {
                 override_files: 1,
                 installed_at: 0,
                 recommended_ram_mb: None,
+                source_format: None,
             },
         )
         .await
@@ -2543,6 +2545,7 @@ mod tests {
                 override_files: 0,
                 installed_at: 0,
                 recommended_ram_mb: None,
+                source_format: None,
             },
         )
         .await
@@ -2790,6 +2793,7 @@ mod tests {
                 override_files: 2,
                 installed_at: 0,
                 recommended_ram_mb: None,
+                source_format: None,
             },
         )
         .await

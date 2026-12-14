@@ -303,7 +303,8 @@
       "remote_files": 120,
       "override_files": 35,
       "installed_at": 1767225600,
-      "recommended_ram_mb": 6144
+      "recommended_ram_mb": 6144,
+      "source_format": "mcbbs"
     },
     "modpack_after": {
       "schema": 1,
@@ -321,7 +322,8 @@
       "remote_files": 120,
       "override_files": 35,
       "installed_at": 1767225600,
-      "recommended_ram_mb": 6144
+      "recommended_ram_mb": 6144,
+      "source_format": "hmcl"
     },
     "history": {
       "id": "1767229200000-0",
@@ -794,7 +796,8 @@
       "remote_files": 120,
       "override_files": 35,
       "installed_at": 1767225600,
-      "recommended_ram_mb": 6144
+      "recommended_ram_mb": 6144,
+      "source_format": "mcbbs"
     },
     "modpack_after": {
       "schema": 1,
@@ -812,7 +815,8 @@
       "remote_files": 120,
       "override_files": 35,
       "installed_at": 1767225600,
-      "recommended_ram_mb": 6144
+      "recommended_ram_mb": 6144,
+      "source_format": "hmcl"
     },
     "history": {
       "id": "1767229200000-1",
@@ -1285,7 +1289,8 @@
       "remote_files": 120,
       "override_files": 35,
       "installed_at": 1767225600,
-      "recommended_ram_mb": 6144
+      "recommended_ram_mb": 6144,
+      "source_format": "mcbbs"
     },
     "modpack_after": {
       "schema": 1,
@@ -1303,7 +1308,8 @@
       "remote_files": 120,
       "override_files": 35,
       "installed_at": 1767225600,
-      "recommended_ram_mb": 6144
+      "recommended_ram_mb": 6144,
+      "source_format": "hmcl"
     },
     "history": {
       "id": "1767229200000-2",
@@ -1713,7 +1719,8 @@
       "remote_files": 120,
       "override_files": 35,
       "installed_at": 1767225600,
-      "recommended_ram_mb": 6144
+      "recommended_ram_mb": 6144,
+      "source_format": "mcbbs"
     },
     "modpack_after": {
       "schema": 1,
@@ -1731,7 +1738,8 @@
       "remote_files": 120,
       "override_files": 35,
       "installed_at": 1767225600,
-      "recommended_ram_mb": 6144
+      "recommended_ram_mb": 6144,
+      "source_format": "hmcl"
     },
     "history": {
       "id": "1767229200000-3",

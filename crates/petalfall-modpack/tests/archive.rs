@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use petalfall_modpack::{
     ArchiveKind, CurseForgeFileRef, Error, LeftOut, ManifestFormat, ManifestLayout, OverrideEntry,
     PackFormat, PackLoader, PackLoaderKind, PackZip, PathValidationError, RemoteFiles,
-    extract_entries_to, extract_overrides, identify_archive, read_pack,
+    SourceFormat, extract_entries_to, extract_overrides, identify_archive, read_pack,
 };
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
@@ -837,6 +837,7 @@ fn mcbbs_packmeta_wins_over_the_curseforge_manifest_beside_it() {
     let archive = read_pack(&path).unwrap();
     let manifest = &archive.manifest;
     assert_eq!(manifest.format, PackFormat::CurseForge);
+    assert_eq!(manifest.source_format, Some(SourceFormat::Mcbbs));
     assert_eq!(
         (manifest.name.as_str(), manifest.version.as_deref()),
         ("樱花林", Some("2.1"))
@@ -953,6 +954,10 @@ fn hmcl_packs_read_the_loader_from_their_version_json() {
     let archive = read_pack(&path).unwrap();
     let manifest = &archive.manifest;
     assert_eq!(manifest.name, "旧整合包");
+    assert_eq!(
+        (manifest.format, manifest.source_format),
+        (PackFormat::Modrinth, Some(SourceFormat::Hmcl))
+    );
     assert_eq!(manifest.minecraft, "1.12.2");
     assert_eq!(
         manifest.loader,

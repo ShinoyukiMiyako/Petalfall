@@ -66,6 +66,21 @@ pub enum PackFormat {
     CurseForge,
 }
 
+/// 整合包文件本身是哪种启动器的格式，只记平台两种格式以外的。这几种导入时借平台格式的形状读：MCBBS 要下载的是
+/// CurseForge 文件，记成 [`PackFormat::CurseForge`]；HMCL 与 MultiMC 的包没有要下载的文件，记成
+/// [`PackFormat::Modrinth`]。`PackFormat` 说的只是这层形状，包实际是什么格式看这里。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SourceFormat {
+    /// MCBBS 格式：`mcbbs.packmeta`，或带 `addons` 的 `manifest.json`。
+    Mcbbs,
+    /// HMCL 旧格式：`modpack.json`。
+    Hmcl,
+    /// MultiMC、Prism Launcher 导出的实例。
+    #[serde(rename = "multimc")]
+    MultiMc,
+}
+
 /// 整合包要求的加载器。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -183,6 +198,8 @@ impl RemoteFiles {
 pub struct PackManifest {
     /// 格式。
     pub format: PackFormat,
+    /// 包本身的格式不是平台的两种时记下它，见 [`SourceFormat`]。
+    pub source_format: Option<SourceFormat>,
     /// 整合包名。
     pub name: String,
     /// 整合包版本；CurseForge 清单可以不写。
@@ -472,6 +489,7 @@ impl PackManifest {
 
         Ok(PackManifest {
             format: PackFormat::Modrinth,
+            source_format: None,
             name,
             version: Some(version),
             summary: raw.summary.filter(|s| !s.trim().is_empty()),
@@ -539,6 +557,7 @@ impl PackManifest {
 
         Ok(PackManifest {
             format: PackFormat::CurseForge,
+            source_format: None,
             name,
             version: raw.version.filter(|v| !v.trim().is_empty()),
             summary: None,
@@ -642,6 +661,7 @@ impl PackManifest {
         Ok((
             PackManifest {
                 format: PackFormat::CurseForge,
+                source_format: Some(SourceFormat::Mcbbs),
                 name,
                 version: non_blank(raw.version),
                 summary: non_blank(raw.description),
@@ -708,6 +728,7 @@ impl PackManifest {
         Ok((
             PackManifest {
                 format: PackFormat::Modrinth,
+                source_format: Some(SourceFormat::Hmcl),
                 name,
                 version: non_blank(raw.version),
                 summary: non_blank(raw.description),

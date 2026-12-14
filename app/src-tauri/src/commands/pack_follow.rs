@@ -333,6 +333,7 @@ mod tests {
             override_files: 0,
             installed_at: 1_767_225_600,
             recommended_ram_mb: None,
+            source_format: None,
         };
         tokio::fs::write(
             meta_dir(dir).join("modpack.json"),

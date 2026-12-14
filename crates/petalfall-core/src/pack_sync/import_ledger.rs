@@ -189,6 +189,7 @@ mod tests {
     fn manifest() -> PackManifest {
         PackManifest {
             format: PackFormat::Modrinth,
+            source_format: None,
             name: "樱花整合包".into(),
             version: Some("1.2.0".into()),
             summary: None,

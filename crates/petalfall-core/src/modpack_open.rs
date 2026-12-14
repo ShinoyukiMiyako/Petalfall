@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use petalfall_modpack::{
-    ArchiveKind, LeftOut, PackArchive, PackFormat, PackManifest, PackZip, RemoteFiles,
+    ArchiveKind, LeftOut, PackArchive, PackFormat, PackManifest, PackZip, RemoteFiles, SourceFormat,
 };
 
 use crate::blocked::PACK_CACHE_DIR;
@@ -181,6 +181,7 @@ fn read_multimc(zip: &mut PackZip, root: &str) -> Result<PackArchive> {
 
     let manifest = PackManifest {
         format: PackFormat::Modrinth,
+        source_format: Some(SourceFormat::MultiMc),
         name,
         version: None,
         summary: instance.notes,
@@ -387,6 +388,7 @@ mod tests {
         assert!(!dir.join("instance.cfg").exists());
         assert!(!dir.join("patches").exists());
         assert_eq!(outcome.modpack.name, "樱花林 MMC");
+        assert_eq!(outcome.modpack.source_format, Some(SourceFormat::MultiMc));
     }
 
     /// 只有 `minecraft/` 时用它；两个都有时也用它，与启动器自己的选法一致。

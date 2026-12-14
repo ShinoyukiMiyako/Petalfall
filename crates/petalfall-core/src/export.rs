@@ -1951,6 +1951,7 @@ mod tests {
                 override_files: 0,
                 installed_at: 1,
                 recommended_ram_mb: None,
+                source_format: None,
             };
             std::fs::write(
                 dir.join(PETALFALL_META_DIR).join("modpack.json"),

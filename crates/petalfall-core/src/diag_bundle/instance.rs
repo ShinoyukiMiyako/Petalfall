@@ -8,7 +8,7 @@ use petalfall_instance::{
     FileFault, IncompleteKind, IncompleteMarker, IncompleteOutcome, LaunchHooks,
 };
 use petalfall_launch::logfile::{LATEST_LOG, logs_dir};
-use petalfall_modpack::PackFormat;
+use petalfall_modpack::{PackFormat, SourceFormat};
 use petalfall_version::LoaderInfo;
 use serde::Serialize;
 
@@ -190,9 +190,12 @@ fn modpack_text(modpack: &Readable<Option<InstanceModpack>>) -> String {
         Some(version) => format!("{} {version}", pack.name),
         None => pack.name.clone(),
     };
-    let format = match pack.format {
-        PackFormat::Modrinth => "Modrinth 格式",
-        PackFormat::CurseForge => "CurseForge 格式",
+    let format = match (pack.source_format, pack.format) {
+        (Some(SourceFormat::Mcbbs), _) => "MCBBS 格式",
+        (Some(SourceFormat::Hmcl), _) => "HMCL 格式",
+        (Some(SourceFormat::MultiMc), _) => "MultiMC 格式",
+        (None, PackFormat::Modrinth) => "Modrinth 格式",
+        (None, PackFormat::CurseForge) => "CurseForge 格式",
     };
     // 平台与工程、版本标识能让维护者取到同一个包复现；本地文件导入的三项都没有。
     let origin = match pack.platform {
@@ -736,6 +739,42 @@ mod tests {
         for (_, text) in &bundle.files {
             assert!(!text.contains("SECRET"), "{text}");
         }
+    }
+
+    /// 借 Modrinth 形状导入的 HMCL 包照实写 HMCL 格式，不写成 Modrinth 格式。
+    #[tokio::test]
+    async fn a_pack_imported_from_hmcl_is_named_by_its_own_format() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (petalfall, dir) = fabric_instance(tmp.path());
+        crate::modpack::write_instance_modpack(
+            &dir,
+            &InstanceModpack {
+                schema: crate::modpack::MODPACK_INFO_SCHEMA,
+                format: PackFormat::Modrinth,
+                platform: None,
+                project_id: None,
+                version_id: None,
+                name: "旧整合包".into(),
+                version: Some("1.0".into()),
+                minecraft: "1.20.1".into(),
+                loader: None,
+                remote_files: 0,
+                override_files: 3,
+                installed_at: 1_767_225_600,
+                recommended_ram_mb: None,
+                source_format: Some(SourceFormat::Hmcl),
+            },
+        )
+        .await
+        .unwrap();
+
+        let bundle = collected(&petalfall, FABRIC, &dir).await;
+        assert!(
+            section(&bundle, SECTION)
+                .contains(&"整合包：旧整合包 1.0，HMCL 格式，来自本地文件".to_owned()),
+            "{:?}",
+            section(&bundle, SECTION)
+        );
     }
 
     #[tokio::test]

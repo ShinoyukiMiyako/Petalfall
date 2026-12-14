@@ -517,6 +517,7 @@ mod tests {
             override_files: 2,
             installed_at: 1_767_225_600,
             recommended_ram_mb: None,
+            source_format: None,
         }
     }
 
