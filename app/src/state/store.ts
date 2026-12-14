@@ -5771,7 +5771,7 @@ export class LauncherStore {
         );
       },
       async switchIsolation(instanceId, isolation, worlds, carrySettings) {
-        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningCopyWorlds(instanceId));
+        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningSwitchIsolation(instanceId));
         const names = worlds.map((w) => w.name);
         const title = TASK_TEXT.switchIsolationTitle;
         store.enqueue(
