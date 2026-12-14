@@ -4,7 +4,9 @@
 
 import { failureReasonText, ignoredReasonText, unsupportedComponentText } from "../../copy/backend-reasons";
 import type { IgnoredReasonDto, UnsupportedComponentDto } from "../../ipc/backend-reasons";
+import { isIpcError } from "../../ipc/errors";
 import {
+  FOREIGN_INSTANCE_UNSUPPORTED,
   previewForeignImport,
   previewLauncherSettings,
   scanForeignFolder,
@@ -12,6 +14,7 @@ import {
   type ForeignImportPreviewDto,
   type ForeignInstanceDto,
   type ForeignInstanceRef,
+  type ForeignInstanceUnsupportedDetail,
   type ForeignSourceDto,
   type LauncherSettingsPreviewDto,
   type MappedSettingsDto,
@@ -72,6 +75,16 @@ export function foreignFolderKey(path: string): string {
 /** foreign:folder:<路径> —— 用户选的文件夹；path 为 null 时不请求。 */
 export function useForeignFolder(path: string | null): ResourceResult<ForeignSourceDto> {
   return useResource(path === null ? null : foreignFolderKey(path), async () => wordedSource(await scanForeignFolder(need(path))));
+}
+
+/**
+ * 选的文件夹是 PCL、HMCL 这类启动器的游戏目录：后端以 foreign_instance_unsupported 拒绝、原因为 game_directory。这不是读不出，
+ * 而是该到「游戏目录」中切换到或添加它。前后端同包发布，这个错误码不带原因是违约，抛出。
+ */
+export function isGameDirectoryRefusal(error: unknown): boolean {
+  if (!isIpcError(error) || error.code !== FOREIGN_INSTANCE_UNSUPPORTED) return false;
+  if (typeof error.detail !== "object" || error.detail === null) throw new Error(`后端错误 ${error.code} 没有带原因：${error.message}`);
+  return (error.detail as ForeignInstanceUnsupportedDetail).reason.kind === "game_directory";
 }
 
 /** 单个来源实例导入前确认的查询 key：选中实例进入确认页前令其失效，按此刻盘面重读。 */

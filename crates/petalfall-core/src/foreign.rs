@@ -23,7 +23,9 @@ use petalfall_base::retry::RetryPolicy;
 use petalfall_instance::settings::{
     MEMORY_MIN_MB, MEMORY_STEP_MB, RESOLUTION_HEIGHT, RESOLUTION_WIDTH,
 };
-use petalfall_instance::{IsolationOverride, JavaSelection, Resolution, VersionSettings};
+use petalfall_instance::{
+    IsolationOverride, JavaSelection, Resolution, VERSIONS_DIR, VersionSettings,
+};
 use petalfall_modpack::PackLoader;
 use petalfall_version::LatestVersions;
 use serde::{Deserialize, Serialize};
@@ -594,7 +596,8 @@ enum FolderShape {
     PrismInstances(ForeignLauncher),
     /// 含 launcher_profiles.json 或微软商店版的同类文件：官方启动器的 `.minecraft`。
     OfficialData,
-    /// 含 PCL、HMCL 这类启动器为 Forge 安装器放的 launcher_profiles.json：那个启动器的游戏目录。
+    /// 含 PCL、HMCL 这类启动器为 Forge 安装器放的 launcher_profiles.json，或没有配置文件、`versions/` 下却有版本：
+    /// 那个启动器的游戏目录。
     GameDirectory,
 }
 
@@ -643,7 +646,29 @@ fn classify_folder(path: &Path) -> io::Result<Option<FolderShape>> {
             FolderShape::OfficialData
         }));
     }
+    // PCL 只在装 Forge 或用微软账户启动时才写 launcher_profiles.json，新版 HMCL 已不写：没有它、版本却在的，同样是
+    // 别的启动器的游戏目录（官方启动器总会写配置文件）。
+    if holds_versions(path)? {
+        return Ok(Some(FolderShape::GameDirectory));
+    }
     Ok(None)
+}
+
+/// `dir/versions/` 下有没有版本：子文件夹里有与它同名的版本 JSON。没有 `versions/` 文件夹时为假，列不出时报错。阻塞。
+fn holds_versions(dir: &Path) -> io::Result<bool> {
+    let versions = dir.join(VERSIONS_DIR);
+    if !versions.is_dir() {
+        return Ok(false);
+    }
+    for entry in std::fs::read_dir(&versions)? {
+        let entry = entry?;
+        let child = entry.path();
+        let json = format!("{}.json", entry.file_name().to_string_lossy());
+        if child.is_dir() && child.join(json).is_file() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// 含 Prism 系启动器的全局设置文件时是哪一家。Prism 先认自己的文件名，再认改名前的旧名，所以两种都有时算 Prism。
@@ -969,8 +994,9 @@ impl Petalfall {
     /// 含 `multimc.cfg` → MultiMC；含 `Instances` 子目录或子文件夹里有 `minecraftinstance.json` → CurseForge；
     /// 子文件夹里有 `instance.cfg` → Prism 系的实例目录；含 `launcher_profiles.json` 或微软商店版的同类文件 → 官方
     /// 启动器的 `.minecraft`，其中的 `launcher_profiles.json` 是 PCL、HMCL 这类启动器放的占位文件时报
-    /// `ForeignInstanceUnsupported`（原因 [`ForeignUnsupportedReason::GameDirectory`]）。都不是报
-    /// `ForeignInstanceUnsupported`（原因「未识别出其他启动器的实例」）。路径须为绝对路径。
+    /// `ForeignInstanceUnsupported`（原因 [`ForeignUnsupportedReason::GameDirectory`]）；没有这两种文件、`versions/`
+    /// 下却有版本 → 同样按那类启动器的游戏目录报。都不是报 `ForeignInstanceUnsupported`（原因「未识别出其他启动器的
+    /// 实例」）。路径须为绝对路径。
     pub async fn scan_foreign_folder(&self, path: &Path) -> Result<ForeignSource> {
         if !path.is_absolute() {
             return Err(CoreError::ForeignInstanceUnsupported {
@@ -1576,6 +1602,36 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("launcher_profiles.json"), pcl).unwrap();
+        let err = scan_folder(temp.path()).unwrap_err();
+        assert!(
+            matches!(&err, CoreError::ForeignInstanceUnsupported { dir, reason }
+                if dir == temp.path() && *reason == ForeignUnsupportedReason::GameDirectory),
+            "{err:?}"
+        );
+    }
+
+    /// PCL 没装过 Forge、没用微软账户启动时，新版 HMCL 一直不写 launcher_profiles.json：`versions/` 下有版本就按游戏
+    /// 目录报。只有空的 `versions/`、或里面的文件夹没有同名的版本 JSON 时仍认不出。
+    #[test]
+    fn versions_without_a_profiles_file_mark_a_game_directory() {
+        assert_eq!(
+            shape_of(|d| {
+                touch(d, "versions/1.20.1-Forge/1.20.1-Forge.json");
+                touch(d, "PCL/Setup.ini");
+            }),
+            Some(FolderShape::GameDirectory)
+        );
+        assert_eq!(
+            shape_of(|d| {
+                fs::create_dir(d.join("versions")).unwrap();
+                touch(d, "versions/半成品/natives/lwjgl.dll");
+                touch(d, "versions/readme.json");
+            }),
+            None
+        );
+
+        let temp = tempfile::tempdir().unwrap();
+        touch(temp.path(), "versions/1.21.1/1.21.1.json");
         let err = scan_folder(temp.path()).unwrap_err();
         assert!(
             matches!(&err, CoreError::ForeignInstanceUnsupported { dir, reason }

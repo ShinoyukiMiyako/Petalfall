@@ -8,10 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../art/illustrations/test-canvas";
 import { FOREIGN_ACTION_ERROR, INSTANCE_NAME_ERROR } from "../../copy/flows";
 import type { GameDirectoryDto } from "../../ipc/config";
+import { IpcError } from "../../ipc/errors";
+import { FOREIGN_INSTANCE_UNSUPPORTED, type ForeignInstanceUnsupportedDetail } from "../../ipc/foreign";
 import { APP_NAME } from "../../lib/app-info";
 import { OverlayRoot } from "../../shell/overlay";
 import { pickFolder } from "../../shell/platform";
-import { ShellProvider } from "../../shell/shell";
+import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
 import { DEFAULT_UI_SHAPE, UiShapeProvider } from "../../state/ui-shape";
@@ -45,9 +47,11 @@ const OFFICIAL_ROOT = "C:\\Users\\player\\AppData\\Roaming\\.minecraft";
 
 let view: Rendered | undefined;
 let launcher: LauncherApi;
+let nav: NavApi;
 
 function Probe() {
   launcher = useLauncher();
+  nav = useNav();
   return null;
 }
 
@@ -228,6 +232,33 @@ describe("从其他启动器导入：选实例", () => {
     const alert = live('[role="alert"]')[0];
     expect(alert.textContent).toBe(`${FOREIGN_ACTION_ERROR.scan}无法导入 D:\\Games\\empty：未识别出其他启动器的实例`);
     expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App", "官方启动器"]);
+  });
+
+  it("选择的文件夹是其他启动器的游戏目录：不报查找失败，提示去游戏目录；点按钮关闭弹窗、到设置的游戏分区", async () => {
+    const dir = "D:\\PCL2\\.minecraft";
+    ipc.overrides.set("scan_foreign_folder", () => {
+      const detail: ForeignInstanceUnsupportedDetail = { dir, reason: { kind: "game_directory" } };
+      throw new IpcError(FOREIGN_INSTANCE_UNSUPPORTED, `无法导入 ${dir}：此文件夹是其他启动器的游戏目录。请在「游戏目录」中切换到或添加此文件夹，其中的版本将直接作为实例显示`, detail);
+    });
+    await mount();
+    await openDialog();
+    vi.mocked(pickFolder).mockResolvedValueOnce(dir);
+    click(button(IMPORT_LAUNCHER_COPY.pickFolder));
+    await flush();
+    await afterMotion();
+    expect(live('[role="alert"]')).toEqual([]);
+    const hint = live('[role="status"]')[0];
+    expect(hint.textContent).toBe(
+      `${IMPORT_LAUNCHER_COPY.gameDirTitle}请在「游戏目录」中切换到或添加 D:\\PCL2\\.minecraft，其中的版本将直接作为实例显示，无需导入。${IMPORT_LAUNCHER_COPY.goGameDir}`,
+    );
+    expect(text()).not.toContain(FOREIGN_ACTION_ERROR.scan);
+    expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App", "官方启动器"]);
+
+    click(button(IMPORT_LAUNCHER_COPY.goGameDir));
+    await flush();
+    await afterMotion();
+    expect(document.querySelector('[role="dialog"]:not([inert])')).toBeNull();
+    expect(nav.route).toEqual({ page: "settings", section: "game" });
   });
 
   it("关闭弹窗重开后再次选择同一个文件夹会重新扫描，不复用上次的就绪缓存", async () => {
