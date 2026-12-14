@@ -486,10 +486,13 @@ fn loader_kind(uid: &str) -> Option<PackLoaderKind> {
 }
 
 /// 借用 Forge、Fabric 组件的加载器，按补丁加进来的库的组名认：Cleanroom 的实例模板把自己写成对 Forge 组件的补丁，
-/// Legacy Fabric 的把中间映射的补丁换成自己的库。落樱装不了它们，按 Forge、Fabric 导入出来的实例启动不了。
-const BORROWING_LOADERS: [(&str, &str); 2] = [
+/// Legacy Fabric、Ornithe（安装器生成的实例，配 Fabric 或 Quilt）与 Babric 的把中间映射的补丁换成自己的库。落樱装
+/// 不了它们，按 Forge、Fabric、Quilt 导入出来的实例启动不了。
+const BORROWING_LOADERS: [(&str, &str); 4] = [
     ("com.cleanroommc", "Cleanroom"),
     ("net.legacyfabric", "Legacy Fabric"),
+    ("net.ornithemc", "Ornithe"),
+    ("babric", "Babric"),
 ];
 
 /// 补丁里只读库名：`libraries` 整个换掉组件的库，`+libraries` 往后追加。
@@ -1556,8 +1559,9 @@ mod tests {
         );
     }
 
-    /// 按两家实例模板的样子：Cleanroom 是对 Forge 组件的补丁，Legacy Fabric 把中间映射的补丁换成自己的库。补丁
-    /// 只换了 Forge 自己的库时照常按 Forge 读，只列出自定义修改。
+    /// 按各家实例模板的样子：Cleanroom 是对 Forge 组件的补丁，Legacy Fabric、Ornithe、Babric 把中间映射的补丁换成
+    /// 自己的库（Ornithe 配 Quilt 时同样借 Fabric 的中间映射组件）。补丁只换了 Forge 自己的库时照常按 Forge 读，只列出
+    /// 自定义修改。
     #[test]
     fn loaders_borrowing_forge_or_fabric_components_are_unsupported() {
         let cases = [
@@ -1593,6 +1597,39 @@ mod tests {
                     ]
                 }),
                 "Legacy Fabric",
+            ),
+            (
+                json!([
+                    { "cachedName": "LWJGL 2", "uid": "org.lwjgl", "version": "2.9.4-nightly-20150209", "dependencyOnly": true },
+                    { "cachedName": "Minecraft", "uid": "net.minecraft", "version": "1.12.2" },
+                    { "cachedName": "Intermediary Mappings", "uid": "net.fabricmc.intermediary", "version": "1.12.2", "dependencyOnly": true },
+                    { "cachedName": "Quilt Loader", "uid": "org.quiltmc.quilt-loader", "version": "0.29.2" }
+                ]),
+                "net.fabricmc.intermediary",
+                json!({
+                    "formatVersion": 1, "name": "Intermediary Mappings", "uid": "net.fabricmc.intermediary", "version": "1.12.2",
+                    "libraries": [
+                        { "name": "net.ornithemc:calamus-intermediary-gen2:1.12.2", "url": "https://maven.ornithemc.net/releases" }
+                    ]
+                }),
+                "Ornithe",
+            ),
+            (
+                json!([
+                    { "cachedName": "LWJGL 2", "uid": "org.lwjgl", "version": "2.9.4+legacyfabric.17", "dependencyOnly": true },
+                    { "cachedName": "Minecraft", "uid": "net.minecraft", "version": "b1.7.3" },
+                    { "cachedName": "Babric", "uid": "babric", "cachedVersion": "b1.7.3" },
+                    { "cachedName": "Intermediary Mappings", "uid": "net.fabricmc.intermediary", "version": "b1.7.3", "dependencyOnly": true },
+                    { "cachedName": "Fabric Loader", "uid": "net.fabricmc.fabric-loader", "version": "0.19.5" }
+                ]),
+                "net.fabricmc.intermediary",
+                json!({
+                    "formatVersion": 1, "name": "Intermediary Mappings", "uid": "net.fabricmc.intermediary", "version": "b1.7.3",
+                    "libraries": [
+                        { "name": "babric:intermediary-upstream:b1.7.3", "url": "https://maven.glass-launcher.net/babric" }
+                    ]
+                }),
+                "Babric",
             ),
         ];
         for (components, uid, patch, loader) in cases {
