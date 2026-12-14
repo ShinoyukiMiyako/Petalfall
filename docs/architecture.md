@@ -86,7 +86,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 改设置走 `Petalfall::set_proxy`：
 - 指定代理却缺主机或端口报 `ProxyIncomplete`，主机拼不成代理地址报 `InvalidProxy`，命令层都是 `invalid_argument`（`detail.reason` 见「错误形状」），设置与客户端都不动。
-- 成功后按新设置重建全部共享客户端：之后取客户端的请求立刻按新代理走，已在跑的长任务拿的是快照，照旧用开始时的客户端。外壳门面另存一份当前设置（`Facade::proxy_setting`）给更新插件用，只在配置提交成功后跟着换。
+- 成功后按新设置重建全部共享客户端：之后取客户端的请求立刻按新代理走，已在跑的长任务拿的是快照，照旧用开始时的客户端。外壳门面另存一份当前设置（`Facade::proxy_setting`）给更新插件用，只在配置提交成功后跟着换。外壳托管的材质服务（远程皮肤、披风与缩略图的下载）是启动时按门面当时的客户端建的，`update_config` 改代理成功后经 `Petalfall::refresh_texture_client` 换上门面的新客户端。
 
 读配置时宽松（`PetalfallConfig::proxy_setting`）：手改的配置里指定代理却缺主机或端口、或主机不合法，按跟随系统处理并记 warn，不让启动器因此起不来。
 

@@ -9,7 +9,8 @@ use petalfall_core::folders::{
 };
 use petalfall_core::{
     AfterLaunch, CoreError, DownloadSourcePolicy, GameDirProblem, GameDirectoryEntry,
-    IsolationPolicy, MemorySettings, NamedDirectory, Petalfall, ProxyMode, WorldBackupSettings,
+    IsolationPolicy, MemorySettings, NamedDirectory, Petalfall, ProxyMode, TextureService,
+    WorldBackupSettings,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -296,6 +297,7 @@ pub async fn update_config(
     proxy_host: Option<String>,
     proxy_port: Option<u32>,
     facade: State<'_, Facade>,
+    textures: State<'_, TextureService>,
 ) -> Result<(), CommandError> {
     let raw = RawConfigPatch {
         download_source,
@@ -327,7 +329,22 @@ pub async fn update_config(
         proxy_host,
         proxy_port,
     };
-    update_config_with(&facade, raw).await
+    update_config_and_textures(&facade, &textures, raw).await
+}
+
+/// 同 [`update_config_with`]；改了代理设置时让托管的材质服务换用门面的新客户端，它是启动时按门面当时的客户端建的，
+/// 不会跟着门面换。拿着读锁换：之后再改代理的命令要等它放开，换上的不会是被后来者取代的那个客户端。
+async fn update_config_and_textures(
+    facade: &Facade,
+    textures: &TextureService,
+    raw: RawConfigPatch,
+) -> Result<(), CommandError> {
+    let proxy = raw.proxy_mode.is_some() || raw.proxy_host.is_some() || raw.proxy_port.is_some();
+    update_config_with(facade, raw).await?;
+    if proxy {
+        facade.read().await.refresh_texture_client(textures);
+    }
+    Ok(())
 }
 
 pub(crate) async fn update_config_with(
@@ -1742,6 +1759,46 @@ mod tests {
         assert_eq!(reloaded.proxy_mode, ProxyMode::System);
         assert_eq!(reloaded.proxy_host, None);
         assert_eq!(reloaded.proxy_port, Some(7891));
+    }
+
+    /// 改成指定代理后，启动时建好的材质服务也经它下皮肤，不用重启。皮肤主机用保留的 .invalid 域名：没走代理连 DNS
+    /// 都过不去。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn texture_downloads_follow_a_proxy_change() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let proxy = MockServer::start().await;
+        let mut skin = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([200, 80, 120, 255]))
+            .write_to(&mut skin, image::ImageFormat::Png)
+            .unwrap();
+        Mock::given(method("GET"))
+            .and(path("/skin.png"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(skin.into_inner()))
+            .mount(&proxy)
+            .await;
+        let dir = tempfile::tempdir().unwrap();
+        let facade = facade_in(dir.path());
+        let textures = facade.snapshot().await.texture_service();
+
+        let port = u32::from(proxy.address().port());
+        update_config_and_textures(
+            &facade,
+            &textures,
+            proxy_patch(Some("http"), Some("127.0.0.1"), Some(port)),
+        )
+        .await
+        .unwrap();
+
+        let skin = petalfall_core::SkinRef {
+            url: "http://petalfall-skin-test.invalid/skin.png".into(),
+            model: petalfall_core::SkinModel::Wide,
+        };
+        assert!(textures.skin_info(&skin).await.is_some());
+        let seen = proxy.received_requests().await.unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].url.host_str(), Some("petalfall-skin-test.invalid"));
     }
 
     /// 老配置文件里没有 follow_system_game_language：读回按开着（加开关之前启动前就一直在补语言），改别的设置
