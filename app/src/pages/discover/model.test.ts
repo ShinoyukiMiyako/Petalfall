@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { searchResources } from "../../ipc/discover";
 import { CATEGORY_NAME, curseForgeSkipText } from "./copy";
 import { entry, result, summary } from "./fixtures";
 import {
@@ -13,6 +14,7 @@ import {
   conditionParts,
   curseForgeSkipNote,
   DEFAULT_FILTERS,
+  DISCOVER_KINDS,
   fitCandidates,
   hasConditions,
   hitKey,
@@ -148,6 +150,15 @@ describe("搜索参数", () => {
     expect(shader.platform).toBe("curseforge");
     expect(searchArgsOf({ ...base, kind: "resourcepack" }, "", []).resourceTypes).toEqual(["resource_pack"]);
     expect(searchArgsOf({ ...base, kind: "datapack" }, "", []).resourceTypes).toEqual(["data_pack"]);
+  });
+
+  it("展开后列出的每一枚分类单独选中时都能搜：分类键过得了搜索命令的校验，分辨率档 512x+ 也在内", async () => {
+    const keys = DISCOVER_KINDS.flatMap((kind) => CATEGORY_GROUPS[kind].flatMap((g) => g.categories.map((c) => ({ kind, key: c.key }))));
+    expect(keys).toContainEqual({ kind: "resourcepack", key: "512x+" });
+    for (const { kind, key } of keys) {
+      const args = searchArgsOf(toggleCategory({ ...DEFAULT_FILTERS, kind }, key), "", []);
+      await expect(searchResources(args), `${kind} / ${key}`).resolves.toMatchObject({ errors: [] });
+    }
   });
 
   describe("适配实例时下推实例能跑的全部加载器", () => {

@@ -38,7 +38,7 @@ const RESOURCE_TYPES: readonly ResourceType[] = ["mod", "modpack", "resource_pac
 const DISCOVERABLE: readonly DiscoverableType[] = ["mod", "modpack", "resource_pack", "shader", "data_pack"];
 const LOADERS: readonly ModLoader[] = ["fabric", "quilt", "forge", "neoforge", "liteloader"];
 const SORTS: readonly SortField[] = ["relevance", "downloads", "follows", "newest", "updated"];
-const CATEGORY_KEY = /^[a-z0-9-]{1,64}$/;
+const CATEGORY_KEY = /^[a-z0-9+-]{1,64}$/;
 
 /**
  * 各类型下 CurseForge 有同义分类的分类键，与后端的分类对照表（category_map）一致；不在这里的键（含别的类型才有的键）
