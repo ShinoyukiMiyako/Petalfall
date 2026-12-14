@@ -63,6 +63,18 @@ describe("会话进度：九阶段区间", () => {
     expect(s).toMatchObject({ stageIndex: 4, phase: "downloading", progress: high });
   });
 
+  it("下载阶段之前的下载进度（启动前命令先下的 Java）离开那一步就作废，不带进下载阶段；下载阶段的那份留到之后", () => {
+    const java = phase(phase(s0, 2), 2, dl(1000, 1000, 3, 3));
+    expect(java.download).toEqual(dl(1000, 1000, 3, 3));
+    // 同一步里不带下载的事件照旧留着
+    expect(phase(java, 2).download).toEqual(dl(1000, 1000, 3, 3));
+    const downloading = phase(phase(java, 3), 4);
+    expect(downloading).toMatchObject({ stageIndex: 4, download: null, progress: 0.3 });
+    expect(phase(java, 4)).toMatchObject({ download: null, progress: 0.3 });
+    const files = phase(downloading, 4, dl(500, 1000, 4, 10));
+    expect(phase(files, 5).download).toEqual(dl(500, 1000, 4, 10));
+  });
+
   it("没有缺失文件时从阶段 3 直接跳到 5：进度从 0.2 跳到 0.75", () => {
     const s = phase(phase(s0, 3), 5);
     expect(s).toMatchObject({ stageIndex: 5, phase: "launching", progress: 0.75 });
