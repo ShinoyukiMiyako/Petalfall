@@ -81,7 +81,7 @@ export const TASK_TEXT = {
   modpackUpdateDetail: (from, to, instance) => `${from} → ${to} · ${instanceMention(instance)}`,
   repairTitle: (name) => `Download missing files for “${name}”`,
   reinstallLoaderTitle: (name) => `Reinstall the loader for “${name}”`,
-  repairDetail: (mcVersion, loader, loaderVersion) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
+  repairDetail: (mcVersion, loader, loaderVersion, optifine) => `${versionWithKnownLoader(mcVersion, loader, loaderVersion)}${optifine === null ? "" : ` · ${optifineLabel(optifine)}`}`,
   repairDetailUnknown: "Couldn't read the game version",
   installTitle: (name) => `Install ${name}`,
   installDetail: (instance, count) => (count > 0 ? `To ${instanceMention(instance)}, with ${dependencies(count)}` : `To ${instanceMention(instance)}`),

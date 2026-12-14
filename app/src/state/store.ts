@@ -1669,6 +1669,17 @@ function markedInstall(inst: InstanceSummary): { mcVersion: string; loader: Load
 }
 
 /**
+ * 扫到的 OptiFine 版本号，取新建时选版本的那种写法：版本 JSON 里的 `1.20.1_HD_U_I6` 取 `HD_U_I6`，后端照它装回时取的也是这一段。
+ * 没装，或外部安装器写进来的读不出版本号时为 null。
+ */
+function scannedOptifine(inst: Pick<InstanceSummary, "extraLoaders">): string | null {
+  const found = inst.extraLoaders.find((l) => l.kind === "optifine");
+  if (found === undefined || found.version === null) return null;
+  const cut = found.version.indexOf("_");
+  return cut < 0 ? found.version : found.version.slice(cut + 1);
+}
+
+/**
  * creation：正在新建或导入这个实例的任务的入队上下文。装到一半被重扫扫到的目录里，版本 JSON 说的不是这个实例装好后的样子：
  * 新建时还没写，扫出来既没有版本也没有加载器；装 Forge、NeoForge 期间盘上是只合并了原版的那份（给安装器的处理器读的），
  * 扫出来是原版。新建安装中一律沿用入队时的内容，与占位项说的一致，不写成「原版 · 版本未知」，也不在装到半路时变成原版。
@@ -6087,7 +6098,8 @@ export class LauncherStore {
    *
    * 详情先取 install 标记里记下的安装内容：后端补全见到 install 标记就照它记下的内容重装，而空闲时的实例摘要是扫到的
    * （可能是装到一半留下的原版，见 applyTaskEffect），照它写会说成原版。标记里的加载器认不出时后端照它装不回去，不取它。
-   * 没有这样的标记时，扫到版本就写扫到的，扫不到再看标记里记下的，都没有时写读不出来。
+   * 没有这样的标记时，扫到版本就写扫到的，扫不到再看标记里记下的，都没有时写读不出来。OptiFine 只在照扫到的写时带上：
+   * 标记里记着的 OptiFine 后端没有交给前端。
    */
   private enqueueRepair(id: string, launchAfter: boolean, starter: StarterPick[], reinstallLoader: boolean): Task | null {
     const inst = this.instance(id);
@@ -6096,12 +6108,12 @@ export class LauncherStore {
     const mcVersion = inst.mcVersion !== null ? inst.mcVersion : spec === null ? null : spec.mcVersion;
     const detail =
       marked !== null
-        ? TASK_TEXT.repairDetail(marked.mcVersion, marked.loader, marked.loaderVersion)
+        ? TASK_TEXT.repairDetail(marked.mcVersion, marked.loader, marked.loaderVersion, null)
         : mcVersion === null
           ? TASK_TEXT.repairDetailUnknown
           : inst.mcVersion !== null
-            ? TASK_TEXT.repairDetail(mcVersion, inst.loader, inst.loaderVersion)
-            : TASK_TEXT.repairDetail(mcVersion, loaderOfArg(spec === null ? null : spec.loader), spec === null ? null : spec.loaderVersion);
+            ? TASK_TEXT.repairDetail(mcVersion, inst.loader, inst.loaderVersion, scannedOptifine(inst))
+            : TASK_TEXT.repairDetail(mcVersion, loaderOfArg(spec === null ? null : spec.loader), spec === null ? null : spec.loaderVersion, null);
     return this.enqueue(
       {
         kind: "repair",

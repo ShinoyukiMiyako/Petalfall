@@ -66,7 +66,7 @@ export const TASK_TEXT = {
   modpackUpdateDetail: (from, to, instance) => `${from} → ${to} · ${instanceMention(instance)}`,
   repairTitle: (name) => `補齊「${name}」的遊戲檔案`,
   reinstallLoaderTitle: (name) => `重新安裝「${name}」的載入器`,
-  repairDetail: (mcVersion, loader, loaderVersion) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
+  repairDetail: (mcVersion, loader, loaderVersion, optifine) => `${versionWithKnownLoader(mcVersion, loader, loaderVersion)}${optifine === null ? "" : ` · ${optifineLabel(optifine)}`}`,
   repairDetailUnknown: "無法讀取遊戲版本",
   installTitle: (name) => `安裝 ${name}`,
   installDetail: (instance, dependencies) => (dependencies > 0 ? `到${instanceMention(instance)}，含 ${dependencies} 個前置` : `到${instanceMention(instance)}`),

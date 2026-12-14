@@ -72,8 +72,12 @@ export const TASK_TEXT = {
   modpackUpdateDetail: (from: string, to: string, instance: string) => `${from} → ${to} · ${instanceMention(instance)}`,
   repairTitle: (name: string) => `补全「${name}」的游戏文件`,
   reinstallLoaderTitle: (name: string) => `重新安装「${name}」的加载器`,
-  /** 只靠主类探测到的加载器读不出版本号：有几个写几个，这时修复入口不能因为一句详情而走不通。 */
-  repairDetail: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
+  /**
+   * 只靠主类探测到的加载器读不出版本号：有几个写几个，这时修复入口不能因为一句详情而走不通。optifine 是实例装着的 OptiFine
+   * 版本号（HD_U_I6 这样的写法），单独安装 OptiFine 的实例只写游戏版本的话看不出装回的是什么；没有时为 null。
+   */
+  repairDetail: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null, optifine: string | null) =>
+    `${versionWithKnownLoader(mcVersion, loader, loaderVersion)}${optifine === null ? "" : ` · ${optifineLabel(optifine)}`}`,
   /** 损坏到连游戏版本都读不出来的实例。 */
   repairDetailUnknown: "无法读取游戏版本",
   installTitle: (name: string) => `安装 ${name}`,
