@@ -229,6 +229,8 @@ impl GameRun {
 async fn settle(info: RunInfo, mut end: SessionEnd) -> Finished {
     // 退出时刻取在退出后命令之前：命令执行的那段时间不算游玩时长。
     let exited_at = info.clock.now();
+    // 退出后命令的输出接着写进同一份会话日志，诊断只读到游戏输出的终点，命令输出再多也挤不掉游戏的崩溃行。
+    let game_end = end.log.as_ref().map(SessionLog::byte_len);
     run_post_exit(&info, &mut end).await;
     let Closed {
         exit,
@@ -256,6 +258,7 @@ async fn settle(info: RunInfo, mut end: SessionEnd) -> Finished {
             &report,
             exited_at,
             log_path.as_deref(),
+            game_end,
             &mut problems,
         )
         .await;
@@ -284,6 +287,7 @@ async fn settle_trial(info: RunInfo, end: SessionEnd) -> TrialFinished {
                 &report,
                 exited_at,
                 log_path.as_deref(),
+                None,
                 &mut problems,
             )
             .await,
@@ -315,8 +319,8 @@ struct Closed {
 /// 接不回的游戏退出时没有人在等，也就不执行。
 ///
 /// 输出逐行写进这一局的会话日志，收尾不正常、日志已经关上时只进启动器日志；命令原文不进日志，理由同启动前命令。
-/// 执行期间界面还显示游戏在运行，玩家点「结束游戏」结束的是这条命令。读不出命令文件、命令执行不了都只记日志：
-/// 游戏已经退出，收尾照常往下走。
+/// 执行期间界面还显示游戏在运行，玩家点「结束游戏」结束的是这条命令；命令开始之前就排着的结束请求是冲游戏来的，
+/// 按游戏已经退出作答，不结束命令。读不出命令文件、命令执行不了都只记日志：游戏已经退出，收尾照常往下走。
 async fn run_post_exit(info: &RunInfo, end: &mut SessionEnd) {
     let log = &mut end.log;
     let clock = info.clock;
@@ -340,6 +344,7 @@ async fn run_post_exit(info: &RunInfo, end: &mut SessionEnd) {
         game_dir: info.working_dir.clone(),
         java: PathBuf::from(&info.java.path),
     };
+    end.kill_requests.dismiss_queued();
     let mut hook = match spawn_hook(&command, &vars) {
         Ok(hook) => hook,
         Err(err) => {
@@ -468,18 +473,20 @@ async fn close_session(info: &RunInfo, end: SessionEnd, exited_at: u64) -> Close
 }
 
 /// 诊断这一局的崩溃：会话日志尾部、工作目录里这一局写下的崩溃报告与 JVM 错误日志一并扫。哪一份读不了只跳过
-/// 那一份，原因记进 `problems`。
+/// 那一份，原因记进 `problems`。`game_end` 是会话日志里游戏输出的终点（之后是退出后命令的输出），见
+/// [`read_tail_for_diagnosis`]。
 async fn diagnose_crash(
     info: &RunInfo,
     report: &ExitReport,
     exited_at: u64,
     log_path: Option<&Path>,
+    game_end: Option<u64>,
     problems: &mut Vec<CoreError>,
 ) -> CrashReport {
     // 日志文件在就读文件尾部：崩溃报告本体常有几百行，退出时缓存的 500 行未必装得下。
     // 日志没能建立时退回到缓存的最近几行，那仍是这一局的现场。
     let tail = match log_path {
-        Some(path) => match read_tail_for_diagnosis(path).await {
+        Some(path) => match read_tail_for_diagnosis(path, game_end).await {
             Ok(tail) => Some(tail),
             Err(err) => {
                 problems.push(err);
@@ -1873,5 +1880,91 @@ mod tests {
         assert_eq!(clues[0]["source"], "hs_err");
         assert_eq!(clues[0]["line"], 3);
         assert_eq!(clues[0]["detail"], "ig9icd64.dll");
+    }
+
+    async fn save_post_exit(version_dir: &Path, command: &str) {
+        LaunchHooksStore::for_version_dir(version_dir)
+            .save(&petalfall_instance::LaunchHooks {
+                post_exit: Some(command.to_owned()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn launcher_texts(version_dir: &Path) -> Vec<String> {
+        read_log_tail(&logs_dir(version_dir).join(LATEST_LOG), 1 << 20, 100)
+            .await
+            .unwrap()
+            .entries
+            .into_iter()
+            .filter(|entry| entry.source == LogSource::Launcher)
+            .map(|entry| entry.text)
+            .collect()
+    }
+
+    /// 游戏自己退出、退出后命令还没开始时点下的「结束游戏」冲的是游戏：按没有可结束的进程作答，命令照常执行完。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_queued_before_the_post_exit_command_starts_leaves_the_command_alone() {
+        let started = start("cmd", &["/C", "exit 0"]).await;
+        save_post_exit(&started.version_dir, "ping -n 2 127.0.0.1 >nul").await;
+        let switch = started.run.kill_switch();
+        let (info, end) = started.run.wait().await;
+        let kill = switch.kill();
+        tokio::pin!(kill);
+        // 先推一下：结束请求在收尾开始之前就排进队列，回执要等收尾来答。
+        tokio::select! {
+            biased;
+            _ = &mut kill => panic!("游戏已退出，收尾开始之前没人作答"),
+            () = std::future::ready(()) => {}
+        }
+
+        let (finished, killed) = tokio::join!(settle(info, end), kill);
+
+        assert!(!killed.unwrap(), "游戏已经退出，没有可结束的进程");
+        assert!(!finished.exit.killed);
+        let texts = launcher_texts(&started.version_dir).await;
+        assert!(texts.iter().any(|t| t == "退出后命令执行完毕"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t == "退出后命令已结束"), "{texts:?}");
+    }
+
+    /// 退出后命令的输出比诊断读的日志尾部还多：诊断只读到游戏输出为止，游戏自己的崩溃行照样认得出。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn post_exit_output_does_not_push_the_game_crash_out_of_the_diagnosis() {
+        let started = start(
+            "cmd",
+            &[
+                "/C",
+                "echo java.lang.OutOfMemoryError: Java heap space& exit 1",
+            ],
+        )
+        .await;
+        save_post_exit(
+            &started.version_dir,
+            &format!("for /L %i in (1,1,6000) do @echo {}", "x".repeat(100)),
+        )
+        .await;
+
+        let finished = started.run.finish().await;
+
+        assert!(finished.problems.is_empty(), "{:?}", finished.problems);
+        assert!(finished.exit.crashed);
+        let log = logs_dir(&started.version_dir).join(LATEST_LOG);
+        assert!(
+            std::fs::metadata(&log).unwrap().len()
+                > crate::crashdiag::CRASH_LOG_TAIL_BYTES + 64 * 1024,
+            "退出后命令的输出要比诊断读的尾部多"
+        );
+        let crash = last_crash_of(&started.root)
+            .await
+            .expect("应存下这一局的崩溃");
+        assert_eq!(
+            crash
+                .diagnoses
+                .iter()
+                .map(|clue| clue.category)
+                .collect::<Vec<_>>(),
+            [petalfall_launch::CrashCategory::OutOfMemory]
+        );
     }
 }

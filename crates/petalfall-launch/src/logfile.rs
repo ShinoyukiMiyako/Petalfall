@@ -219,6 +219,8 @@ pub struct SessionLog {
     path: PathBuf,
     started_at: u64,
     lines: u64,
+    /// 已写下的字节数，见 [`Self::byte_len`]。
+    bytes: u64,
 }
 
 impl SessionLog {
@@ -241,6 +243,7 @@ impl SessionLog {
             path: latest,
             started_at,
             lines: 0,
+            bytes: 0,
         };
         let header = format!(
             "{HEADER_MAGIC}\n{HEADER_STARTED_AT}{started_at}\n{HEADER_INSTANCE}{instance_id}\n"
@@ -266,6 +269,12 @@ impl SessionLog {
     /// 已写入的日志行数（不含头部）。
     pub fn lines(&self) -> u64 {
         self.lines
+    }
+
+    /// 已写下的字节数（含头部与还在写缓冲里的），即下一行在文件里的起点。之后接着写的内容不想算进去时记下它，
+    /// 交给 [`read_log_tail_before`]。
+    pub fn byte_len(&self) -> u64 {
+        self.bytes
     }
 
     /// 追加一行。`at` 早于会话开始（调用方时钟错用）按 0 偏移写，不让一行日志毁掉整份文件。
@@ -383,6 +392,7 @@ impl SessionLog {
                 path: path.to_owned(),
                 started_at,
                 lines,
+                bytes: complete_end,
             },
             dropped,
         ))
@@ -403,7 +413,9 @@ impl SessionLog {
         self.writer
             .write_all(bytes)
             .await
-            .map_err(|source| io_error(&self.path, source))
+            .map_err(|source| io_error(&self.path, source))?;
+        self.bytes += bytes.len() as u64;
+        Ok(())
     }
 }
 
@@ -715,6 +727,18 @@ impl LogTail {
 ///
 /// 读出的每行都遮掉访问令牌：游戏输出写入前已经遮过，旧版本写下的日志却没有，日志页与诊断都从这里读。
 pub async fn read_log_tail(path: &Path, max_bytes: u64, max_lines: usize) -> Result<LogTail> {
+    read_log_tail_before(path, u64::MAX, max_bytes, max_lines).await
+}
+
+/// 同 [`read_log_tail`]，只看文件的前 `end` 字节：之后接着写的内容（退出后命令的输出）不读，也不占 `max_bytes`。
+/// `end` 取自 [`SessionLog::byte_len`]，落在行首；超过文件长度时按文件长度算。结局行在 `end` 之后时 `ended` 为
+/// `None`，`total_lines` 也只数到 `end`。
+pub async fn read_log_tail_before(
+    path: &Path,
+    end: u64,
+    max_bytes: u64,
+    max_lines: usize,
+) -> Result<LogTail> {
     let header = read_header(path)
         .await?
         .ok_or_else(|| LaunchError::LogFormat {
@@ -724,12 +748,14 @@ pub async fn read_log_tail(path: &Path, max_bytes: u64, max_lines: usize) -> Res
     let mut file = tokio::fs::File::open(path)
         .await
         .map_err(|source| io_error(path, source))?;
+    let body_start = header.len as u64;
+    // 头部是从这个文件读出来的，文件不短于它；`end` 落在头部之内时只是没有正文可读。
     let len = file
         .metadata()
         .await
         .map_err(|source| io_error(path, source))?
-        .len();
-    let body_start = header.len as u64;
+        .len()
+        .min(end.max(body_start));
     let tail_start = len.saturating_sub(max_bytes).max(body_start);
 
     // 截断点之前的行数。截断点正好落在行首时（前一字节是换行）没有半截行可丢。
@@ -760,7 +786,9 @@ pub async fn read_log_tail(path: &Path, max_bytes: u64, max_lines: usize) -> Res
         .map_err(|source| io_error(path, source))?;
     let mut bytes =
         Vec::with_capacity(usize::try_from(len - tail_start).expect("尾部大小在 usize 内"));
-    file.read_to_end(&mut bytes)
+    (&mut file)
+        .take(len - tail_start)
+        .read_to_end(&mut bytes)
         .await
         .map_err(|source| io_error(path, source))?;
     // 截断点的半截行可能切开一个多字节字符，有损解码只影响被丢弃的那一行。

@@ -18,7 +18,8 @@ use petalfall_launch::logfile::{LATEST_LOG, logs_dir};
 use petalfall_launch::{
     CrashCategory, ExitCodeNote, LogEntry, LogTail, SessionEnded, SessionSummary, analyze_lines,
     exit_code_clue, explain_exit_code, extract_mod_ids, has_crash_marker, jvm_exception_clue,
-    list_sessions, read_log_tail, redact_access_tokens, session_log_path, suspected_mods,
+    list_sessions, read_log_tail, read_log_tail_before, redact_access_tokens, session_log_path,
+    suspected_mods,
 };
 use petalfall_modplatform::{ForgeDescriptor, InstalledMod, scan_mods_dir};
 use serde::{Deserialize, Serialize};
@@ -39,7 +40,7 @@ pub(crate) const CRASH_REPORT_FORMAT: u32 = 2;
 const READABLE_FORMATS: [u32; 2] = [1, CRASH_REPORT_FORMAT];
 /// 诊断时读日志末尾多少字节。崩溃报告本体（含系统信息与 Mod 列表）在百 KB 量级，取两倍余量，
 /// 让读取与扫描的成本和日志总长脱钩。
-const CRASH_LOG_TAIL_BYTES: u64 = 512 * 1024;
+pub(crate) const CRASH_LOG_TAIL_BYTES: u64 = 512 * 1024;
 /// hs_err 与崩溃报告读开头多少字节：原因都写在开头（hs_err 的 Problematic frame、崩溃报告的异常与
 /// 可疑 Mod），尾部是系统信息与 Mod 清单。
 const CRASH_FILE_HEAD_BYTES: u64 = 512 * 1024;
@@ -377,9 +378,13 @@ fn file_name_matches_mod_id(file_name: &str, mod_id: &str) -> bool {
     rest.is_empty() || rest.starts_with(['-', '_', '+', '.', ' '])
 }
 
-/// 读会话日志尾部供诊断。
-pub(crate) async fn read_tail_for_diagnosis(path: &Path) -> Result<LogTail> {
-    Ok(read_log_tail(path, CRASH_LOG_TAIL_BYTES, usize::MAX).await?)
+/// 读会话日志尾部供诊断。`game_end` 是游戏这一局的输出在日志里的终点：退出后命令的输出从那里接着写，命令输出
+/// 多时会把游戏自己的崩溃行挤出读取范围，所以只读到它为止；没有接着写的内容时为 `None`，读到文件末尾。
+pub(crate) async fn read_tail_for_diagnosis(path: &Path, game_end: Option<u64>) -> Result<LogTail> {
+    Ok(match game_end {
+        Some(end) => read_log_tail_before(path, end, CRASH_LOG_TAIL_BYTES, usize::MAX).await?,
+        None => read_log_tail(path, CRASH_LOG_TAIL_BYTES, usize::MAX).await?,
+    })
 }
 
 /// 文件修改时间的 Unix 毫秒。早于 1970 年的时间戳（文件系统或复制工具写坏的）按 0 算，它必然早于

@@ -140,10 +140,17 @@ pub(crate) async fn shared_files(
     if let Some(task) = logging_task(merged, layout)? {
         files.push(task.dest);
     }
-    if let Some(index) = &merged.asset_index {
-        let index_path = layout.asset_index_json(&index.id)?;
+    // 只写了 `assets`、没写 `assetIndex` 的旧式版本 JSON，启动传 `--assetIndex` 与展开旧版资源都退回 `assets`，
+    // 这里也照这个规则取，否则它在用的索引与对象会被当成没人用。
+    let asset_index = merged
+        .asset_index
+        .as_ref()
+        .map(|index| index.id.clone())
+        .or_else(|| merged.assets.clone());
+    if let Some(index_id) = &asset_index {
+        let index_path = layout.asset_index_json(index_id)?;
         if try_exists(&index_path).await? {
-            let objects = read_asset_index(layout, &index.id).await?;
+            let objects = read_asset_index(layout, index_id).await?;
             files.extend(
                 asset_object_tasks(&objects, layout)?
                     .into_iter()
@@ -155,7 +162,7 @@ pub(crate) async fn shared_files(
     Ok(SharedFiles {
         files,
         processor_dirs: processor_output_dirs(merged, layout)?,
-        asset_index: merged.asset_index.as_ref().map(|index| index.id.clone()),
+        asset_index,
     })
 }
 
@@ -195,4 +202,47 @@ fn processor_output_dirs(merged: &VersionJson, layout: &GameLayout) -> Result<Ve
         .iter()
         .map(|dir| layout.library_path(dir));
     Ok(patched_dirs.chain(deobf_dirs).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use petalfall_version::OsName;
+    use serde_json::json;
+
+    /// 只写了 `assets`、没写 `assetIndex` 的旧式版本 JSON：资源索引、索引里的对象与展开目录的索引 id 都按 `assets` 算。
+    #[tokio::test]
+    async fn legacy_assets_without_an_asset_index_still_count_the_index_and_its_objects() {
+        let tmp = tempfile::tempdir().unwrap();
+        let layout = GameLayout::new(tmp.path());
+        let hash: String = std::iter::repeat_n('c', 40).collect();
+        let index_path = layout.asset_index_json("legacy").unwrap();
+        std::fs::create_dir_all(index_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &index_path,
+            json!({"virtual": true, "objects": {"sound/rain.ogg": {"hash": hash, "size": 3}}})
+                .to_string(),
+        )
+        .unwrap();
+        let merged: VersionJson = serde_json::from_value(json!({
+            "id": "a1.2.6",
+            "mainClass": "net.minecraft.client.Minecraft",
+            "assets": "legacy"
+        }))
+        .unwrap();
+
+        let shared = shared_files(
+            &merged,
+            &RuntimeContext::new(OsName::Windows, "x86_64", 64),
+            &layout,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(shared.asset_index.as_deref(), Some("legacy"));
+        assert_eq!(
+            shared.files,
+            vec![layout.asset_object_path(&hash), index_path]
+        );
+    }
 }

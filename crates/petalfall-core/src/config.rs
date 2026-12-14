@@ -392,17 +392,13 @@ impl PetalfallConfig {
 
     /// 全部下载共用的速度上限，字节/秒；不限速时为 `None`。
     ///
-    /// 开着限速、上限却是 0，只会出现在手改的配置里（设置页与命令层不放行）：按不限速下载并记一条警告，
-    /// 当成 0 字节每秒的话下载会一直停着。
+    /// 开着限速、上限却是 0，只会出现在手改的配置里（设置页与命令层不放行）：按不限速下载，当成 0 字节每秒的话
+    /// 下载会一直停着。警告由 [`ConfigStore`] 读入配置时记一次，这里每改一次设置都会被调到，不记。
     pub fn download_speed_cap(&self) -> Option<std::num::NonZeroU64> {
         if !self.limit_download_speed {
             return None;
         }
-        let cap = std::num::NonZeroU64::new(self.download_speed_limit);
-        if cap.is_none() {
-            tracing::warn!("配置里开着限速，上限却是 0，按不限速下载");
-        }
-        cap
+        std::num::NonZeroU64::new(self.download_speed_limit)
     }
 }
 
@@ -728,6 +724,12 @@ impl ConfigStore {
             .map_err(CoreError::ConfigSerialize)?;
         config.carried_over = carried_over;
         settle_java_paths(&mut config);
+        if config.limit_download_speed && config.download_speed_limit == 0 {
+            tracing::warn!(
+                path = %self.path.display(),
+                "配置里开着限速，上限却是 0，按不限速下载"
+            );
+        }
         for reset in &resets {
             tracing::warn!(
                 path = %self.path.display(),

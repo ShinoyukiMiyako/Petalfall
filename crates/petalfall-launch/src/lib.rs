@@ -62,7 +62,7 @@ pub use hooks::{HookEvent, HookLine, HookProcess, HookVars, spawn_hook};
 pub use logfile::{
     LauncherLevel, LogEntry, LogSource, LogTail, SessionClock, SessionEnded, SessionLog,
     SessionOutcome, SessionSummary, game_line_level, list_sessions, read_log_tail,
-    session_log_path, unix_millis,
+    read_log_tail_before, session_log_path, unix_millis,
 };
 pub use memory::{
     DISTANT_HORIZONS_MOD_ID, LimitReason, LoaderClass, MemoryAdvice, MemoryConfig, MemoryEstimate,
