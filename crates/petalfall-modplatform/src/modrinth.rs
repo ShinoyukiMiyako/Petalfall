@@ -389,7 +389,7 @@ fn search_index(query: &SearchQuery) -> &'static str {
 
 /// 构造 Modrinth `facets` 查询串：形如 `[["project_type:mod"],["categories:fabric"],["versions:1.20.1"]]`。
 /// 组内为「或」、组间为「与」。加载器与分类都归入 `categories` facet（Modrinth 搜索约定），
-/// 但分别成组：分类条件与加载器条件是「与」的关系。
+/// 但分别成组：每个分类条件各成一组，彼此之间、与加载器条件之间都是「与」的关系。
 fn build_facets(query: &SearchQuery) -> Result<String> {
     let mut groups: Vec<Vec<String>> = Vec::new();
     groups.push(
@@ -399,7 +399,7 @@ fn build_facets(query: &SearchQuery) -> Result<String> {
             .map(|t| format!("project_type:{}", t.modrinth_project_type()))
             .collect(),
     );
-    if let Some(category) = &query.category {
+    for category in &query.categories {
         groups.push(vec![format!("categories:{category}")]);
     }
     if !query.loaders.is_empty() {
@@ -994,6 +994,14 @@ mod tests {
         assert_eq!(
             build_facets(&query).unwrap(),
             r#"[["project_type:mod","project_type:datapack"],["categories:worldgen"],["categories:fabric"]]"#
+        );
+        // 几个分类同时满足：各成一组，不合进同一组（同组是「或」）
+        let both = SearchQuery::default()
+            .with_category("food")
+            .with_category("storage");
+        assert_eq!(
+            build_facets(&both).unwrap(),
+            r#"[["project_type:mod"],["categories:food"],["categories:storage"]]"#
         );
         let all = SearchQuery::default().with_resource_types(Vec::new());
         assert_eq!(

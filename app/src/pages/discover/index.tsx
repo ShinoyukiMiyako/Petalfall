@@ -360,7 +360,7 @@ function Results({ filters, committedQuery, pages, online, now, instances, insta
           {p}
         </span>
       ))}
-      {skip !== null && <span className={styles.infoPart}>{skip === "category_unmapped" ? SEARCH_COPY.onlyModrinthUnmapped : SEARCH_COPY.onlyModrinthKeyMissing}</span>}
+      {skip !== null && <span className={styles.infoPart}>{skip.reason === "category_unmapped" ? SEARCH_COPY.onlyModrinthUnmapped(skip.names) : SEARCH_COPY.onlyModrinthKeyMissing}</span>}
       {conditional && (
         <Button size="sm" variant="ghost" className={styles.infoClear} onClick={onClearFilters}>
           {SEARCH_COPY.clearFilters}

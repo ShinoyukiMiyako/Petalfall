@@ -16,7 +16,7 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
 const base: SearchArgs = {
   query: null,
   resourceTypes: [],
-  category: null,
+  categories: [],
   platform: null,
   loaders: [],
   gameVersions: [],
@@ -42,7 +42,7 @@ describe("Tauri 里参数键与 Rust 形参一致", () => {
 
   it("搜索、详情、装资源三条命令的参数原样传出", async () => {
     for (let i = 0; i < 3; i++) vi.mocked(tauriInvoke).mockResolvedValueOnce(null);
-    await searchResources({ ...base, resourceTypes: ["shader"], category: "realistic", platform: "modrinth" });
+    await searchResources({ ...base, resourceTypes: ["shader"], categories: ["realistic"], platform: "modrinth" });
     await projectDetail("curseforge", "238222");
     await installResource({
       gameDir: "D:\\Games\\.minecraft",
@@ -60,7 +60,7 @@ describe("Tauri 里参数键与 Rust 形参一致", () => {
         {
           query: null,
           resourceTypes: ["shader"],
-          category: "realistic",
+          categories: ["realistic"],
           platform: "modrinth",
           loaders: [],
           gameVersions: [],
@@ -94,8 +94,11 @@ describe("发现 mock", () => {
     const shaders = await searchResources({ ...base, resourceTypes: ["shader", "resource_pack"] });
     expect(shaders.hits.map((h) => h.title)).toEqual(["Faithful 32x", "Complementary Shaders - Reimagined"]);
 
-    const optimization = await searchResources({ ...base, category: "optimization" });
+    const optimization = await searchResources({ ...base, categories: ["optimization"] });
     expect(optimization.hits.map((h) => h.title)).toEqual(["Sodium", "Lithium", "Fabulously Optimized"]);
+    // 几个分类同时满足
+    expect((await searchResources({ ...base, categories: ["decoration"] })).hits.map((h) => h.title)).toEqual(["Iris Shaders", "Create"]);
+    expect((await searchResources({ ...base, categories: ["decoration", "utility"] })).hits.map((h) => h.title)).toEqual(["Iris Shaders"]);
 
     // 只搜 CurseForge：合并卡只剩 CurseForge 那一份，卡面与数字都按它算
     const curseforge = await searchResources({ ...base, resourceTypes: ["mod"], platform: "curseforge" });
@@ -105,7 +108,7 @@ describe("发现 mock", () => {
       ["Just Enough Items", "curseforge", "238222", 380_000_000],
     ]);
     expect(curseforge.hits[0].sources.map((s) => s.platform)).toEqual(["curseforge"]);
-    expect(curseforge.skipped).toEqual([{ platform: "modrinth", reason: "filtered" }]);
+    expect(curseforge.skipped).toEqual([{ platform: "modrinth", reason: "filtered", categories: [] }]);
 
     const forge = await searchResources({ ...base, loaders: ["forge"] });
     expect(forge.hits.map((h) => h.title)).toEqual(["Create", "Just Enough Items", "RLCraft"]);
@@ -134,8 +137,8 @@ describe("发现 mock", () => {
     for (const bad of [
       { ...base, limit: 0 },
       { ...base, limit: 51 },
-      { ...base, category: "Optimization" },
-      { ...base, category: "a b" },
+      { ...base, categories: ["Optimization"] },
+      { ...base, categories: ["utility", "a b"] },
       { ...base, gameVersions: [" "] },
       { ...base, resourceTypes: ["world" as never] },
       { ...base, platform: "curse_forge" as never },
