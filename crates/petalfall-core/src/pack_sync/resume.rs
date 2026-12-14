@@ -81,7 +81,7 @@ async fn complete(cx: &StepContext<'_>, journal: ApplyJournal, now: u64) -> Resu
     settled
         .restored_mod_defaults
         .retain(|relative, _| !dropped.contains(&PathKey::of(relative)));
-    // 改用配置不换版本，两端是同一版：仍记作改用配置。记成「继续完成」的话，更新记录照两端版本写成「a → a」。
+    // 改用配置不换版本，两端是同一版：仍记作改用配置，更新记录照改用配置说，不说成「继续完成」。
     if journal.kind != Lenient::Known(JournalKind::Adopt) {
         settled.history.kind = Lenient::Known(HistoryKind::Finish);
     }

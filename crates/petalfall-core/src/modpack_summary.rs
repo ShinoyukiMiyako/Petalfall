@@ -18,19 +18,22 @@
 //!
 //! 同一套读法公开为 [`RemotePackReader`]：整合包就地更新靠它列覆盖文件、读个别小文件与文件开头，同样不下载整包。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use petalfall_download::DownloadCredential;
-use petalfall_modpack::{EntryMeta, OverrideEntry, PackFormat, PackLoader, PackManifest};
+use petalfall_modpack::{
+    EntryMeta, OverrideEntry, PackFormat, PackLoader, PackManifest, SourceFormat,
+};
 use petalfall_modplatform::Platform;
 use zip::result::ZipError;
 
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
 use crate::modpack::{
-    BlockedProbe, BundledJar, RemoteFacts, bundled_jars, count_pack_mods, read_pack_blocking,
+    BlockedProbe, BundledJar, RemoteFacts, bundled_jars, count_pack_mods, override_landings,
+    read_pack_blocking,
 };
 
 const EOCD_SIGNATURE: u32 = 0x0605_4b50;
@@ -52,6 +55,8 @@ const RANGE_MAX_BYTES: u64 = 2 * MANIFEST_MAX_BYTES;
 const RANGE_TIMEOUT: Duration = Duration::from_secs(20);
 /// 问文件总长用的范围：一个字节，总长在 Content-Range 里。
 const TOTAL_PROBE: &str = "bytes=0-0";
+/// MCBBS 包的清单。根目录有它的包本地读包时认作 MCBBS 格式（`petalfall_modpack` 的 identify），范围读取同样据此认。
+const MCBBS_DOCUMENT: &str = "mcbbs.packmeta";
 
 /// 一个平台整合包版本的清单摘要。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +73,7 @@ pub struct ModpackSummary {
     /// 导入后落进 `mods/` 的 Mod 数，与本地预览同一口径（见 `count_pack_mods`）；CurseForge 的远程
     /// 文件按工程大类认，与导入的落点一致。
     pub mod_files: usize,
-    /// 远程文件总字节数；平台没给齐每个文件的大小时为 `None`。
+    /// 导入要下载的远程文件总字节数，落点被覆盖层盖住的不算；平台没给齐每个文件的大小时为 `None`。
     pub remote_bytes: Option<u64>,
     /// 包内自带的覆盖文件数。
     pub override_files: usize,
@@ -188,6 +193,7 @@ impl Petalfall {
         let remote = self
             .remote_facts(&archive.manifest.remote, BlockedProbe::Skip)
             .await?;
+        let remote_bytes = remote.download_bytes(&override_landings(&archive));
         let mod_files = count_pack_mods(
             remote.destinations(),
             archive.overrides.iter().map(|entry| entry.path.as_str()),
@@ -208,7 +214,7 @@ impl Petalfall {
             loader: manifest.loader,
             pack_bytes,
             mod_files,
-            remote_bytes: remote.bytes,
+            remote_bytes,
             override_files: archive.overrides.len(),
             override_bytes: archive.overrides_bytes,
             bundled_jars,
@@ -256,7 +262,13 @@ async fn read_remote_pack(
         .iter()
         .find(|entry| entry.name == manifest_name)
         .ok_or_else(|| remote(url, format!("包中缺少 {manifest_name}")))?;
-    let manifest = parse(&read_entry(http, url, entry, MANIFEST_MAX_BYTES).await?)?;
+    let mut manifest = parse(&read_entry(http, url, entry, MANIFEST_MAX_BYTES).await?)?;
+    // 同时带着 CurseForge 清单的 MCBBS 包照读 manifest.json，包本身的格式仍记 MCBBS，与本地读包认出的一致：
+    // 就地更新按它改写实例记录里包的格式。
+    if platform == Platform::CurseForge && entries.iter().any(|entry| entry.name == MCBBS_DOCUMENT)
+    {
+        manifest.source_format = Some(SourceFormat::Mcbbs);
+    }
     Ok(RemotePackReader {
         http: http.clone(),
         url: url.to_owned(),
@@ -445,6 +457,9 @@ impl RemotePackReader {
                 }
             }
         }
+        // 落点被覆盖文件盖住的远程文件导入时不下载，不算进下载量。
+        let covered: HashSet<String> = landed.keys().cloned().collect();
+        let remote_bytes = remote.download_bytes(&covered);
         let overrides: Vec<(&RemoteEntry, &str)> = landed.into_values().collect();
         let override_files = overrides.len();
         let override_bytes = overrides.iter().map(|(entry, _)| entry.uncompressed).sum();
@@ -467,7 +482,7 @@ impl RemotePackReader {
             loader: manifest.loader,
             pack_bytes: self.total,
             mod_files,
-            remote_bytes: remote.bytes,
+            remote_bytes,
             override_files,
             override_bytes,
             bundled_jars,
@@ -930,6 +945,27 @@ pub(crate) mod tests {
             .mount(&server)
             .await;
         (server, served, total)
+    }
+
+    /// 落点被覆盖文件盖住的远程文件（不分大小写）导入时不下载，摘要报的下载量不算它，远程文件数照清单数。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn summary_download_bytes_leave_out_remote_files_covered_by_overrides() {
+        let mut manifest = manifest();
+        manifest["files"].as_array_mut().unwrap().push(serde_json::json!({
+            "path": "config/Sodium.json", "hashes": { "sha1": "9".repeat(40), "sha512": "8".repeat(128) },
+            "downloads": ["https://cdn.modrinth.com/sodium.json"], "fileSize": 5_000_000
+        }));
+        let (server, _, _) = serve(mrpack(&manifest), true).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path()).with_modrinth_base(server.uri());
+
+        let summary = petalfall
+            .summarize_platform_modpack(Platform::Modrinth, "1KVo5zza", "ver1")
+            .await
+            .unwrap();
+
+        assert_eq!(summary.remote_files, 4);
+        assert_eq!(summary.remote_bytes, Some(10_600_000));
     }
 
     /// 真实的 Modrinth CDN 拒绝尾部范围：全程只发带明确起止的范围，第一个问总长，第二个取尾部 64 KiB 多一点。

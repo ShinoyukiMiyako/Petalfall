@@ -398,6 +398,7 @@ fn build_desired_state(
         minecraft: manifest.minecraft.clone(),
         loader: manifest.loader.clone(),
         recommended_ram_mb: manifest.recommended_ram_mb,
+        source_format: manifest.source_format,
         files,
         remote_files,
         override_files,
@@ -592,7 +593,7 @@ mod tests {
     use std::io::Write;
     use std::sync::Arc;
 
-    use petalfall_modpack::{PackLoader, PackLoaderKind};
+    use petalfall_modpack::{PackLoader, PackLoaderKind, SourceFormat};
     use petalfall_modplatform::file_status;
     use serde_json::{Value, json};
     use sha1::{Digest, Sha1};
@@ -894,6 +895,7 @@ mod tests {
         assert_eq!(desired.pack.size, total as u64);
         assert_eq!(desired.remote_files, 3, "required=false 的 3001 已剔除");
         assert_eq!(desired.override_files, 3);
+        assert_eq!(desired.source_format, None, "普通 CurseForge 格式的包");
 
         let paths: Vec<&str> = desired.files.iter().map(|f| f.path.as_str()).collect();
         assert_eq!(
@@ -981,6 +983,33 @@ mod tests {
                 .iter()
                 .all(|req| req.headers.contains_key("range"))
         );
+    }
+
+    /// 根目录带 mcbbs.packmeta 的包（同时带着 CurseForge 清单）按范围读取时同样认作 MCBBS 格式，期望状态
+    /// 带上它，就地更新据此改写实例记录里包的格式。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_pack_with_mcbbs_packmeta_is_desired_as_mcbbs() {
+        let server = MockServer::start().await;
+        let manifest = cf_manifest(json!([]));
+        let pack = cf_pack_zip(&manifest, &[("mcbbs.packmeta", b"{}")]);
+        let url = format!("{}{PACK_ROUTE}", server.uri());
+        mount_pack_file(
+            &server,
+            pack,
+            Some(url),
+            Some(file_status::APPROVED),
+            Some(true),
+        )
+        .await;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let desired = facade(&tmp, &server)
+            .curseforge_pack_desired(PACK_PROJECT, PACK_FILE_ID, DesiredPurpose::Target)
+            .await
+            .unwrap();
+
+        assert_eq!(desired.source_format, Some(SourceFormat::Mcbbs));
+        assert_eq!(desired.version.version_number.as_deref(), Some("2.0.0"));
     }
 
     /// 被引用文件归档时：Target 报 withdrawn 失败，Backfill 容忍并照常入账。

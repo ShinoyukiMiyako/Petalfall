@@ -208,6 +208,7 @@ mod tests {
             minecraft: minecraft.to_owned(),
             loader,
             recommended_ram_mb: None,
+            source_format: None,
             files: Vec::new(),
             remote_files: 0,
             override_files: 0,

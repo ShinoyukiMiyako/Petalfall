@@ -52,6 +52,11 @@ describe("版本的称呼与记录的摘要句", () => {
     expect(historyEntryText({ kind: "adopt", from: V650, to: V650 })).toBe("6.5.0");
   });
 
+  it("回到一次中断的改用配置之前：两端是同一版，只写那一版；回到中断的更新之前照写两版", () => {
+    expect(historyEntryText({ kind: "revert", from: V650, to: V650 })).toBe("6.5.0");
+    expect(historyEntryText(bareRevert())).toBe("6.5.0 → 6.4.1");
+  });
+
   it("种类标签逐个对上文案，更新标强调色，认不出的种类只描边", () => {
     for (const kind of ["update", "rollback", "finish", "revert", "adopt", "unknown"] as const) expect(historyKind(kind).label).toBe(MODPACK_HISTORY_COPY.kind[kind]);
     expect(historyKind("update").tone).toBe("accent");

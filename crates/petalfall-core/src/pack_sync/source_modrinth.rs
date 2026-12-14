@@ -193,6 +193,7 @@ impl Petalfall {
             minecraft: manifest.minecraft.clone(),
             loader: manifest.loader.clone(),
             recommended_ram_mb: manifest.recommended_ram_mb,
+            source_format: manifest.source_format,
             files,
             // 与导入写进 modpack.json 的同一口径：清单里的远程文件数、叠层之后的覆盖文件数。
             remote_files: remote.len(),

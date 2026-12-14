@@ -1195,6 +1195,7 @@ mod tests {
             minecraft: "1.21.1".into(),
             loader: None,
             recommended_ram_mb: None,
+            source_format: None,
             remote_files: files
                 .iter()
                 .filter(|f| f.origin == FileOrigin::Remote)
@@ -1785,6 +1786,7 @@ mod tests {
             minecraft: "1.21.1".into(),
             loader: None,
             recommended_ram_mb: None,
+            source_format: None,
             remote_files: files
                 .iter()
                 .filter(|f| f.origin == FileOrigin::Remote)

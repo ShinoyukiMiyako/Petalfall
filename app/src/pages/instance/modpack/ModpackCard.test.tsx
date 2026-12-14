@@ -554,7 +554,7 @@ describe("Modrinth 整合包卡", () => {
     await click(action);
     const task = launcher.state.tasks.find((t) => t.spec.command === "finish_modpack_update");
     if (task === undefined) throw new Error("没有入队处理中断的任务");
-    expect(task.spec.args).toEqual({ id: ID, mode });
+    expect(task.spec.args).toEqual({ id: ID, mode, pendingKind: "update" });
     expect(task.title).toBe(title);
     expect(task.detail).toContain(direction);
     expect(callsOf(ipc, "finish_modpack_update")).toEqual([expect.objectContaining({ id: ID, mode })]);

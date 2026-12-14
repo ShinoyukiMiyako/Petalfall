@@ -728,6 +728,7 @@ mod tests {
             minecraft: "1.21.1".into(),
             loader: None,
             recommended_ram_mb: None,
+            source_format: None,
             remote_files: files
                 .iter()
                 .filter(|file| file.origin == FileOrigin::Remote)

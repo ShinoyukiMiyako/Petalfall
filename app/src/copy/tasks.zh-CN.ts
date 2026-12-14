@@ -67,6 +67,8 @@ export const TASK_TEXT = {
   modpackResumeTitle: (pack: string) => `继续整合包 ${pack} 中断的操作`,
   modpackRevertTitle: (pack: string) => `回到整合包 ${pack} 中断前的版本`,
   modpackAdoptTitle: (pack: string) => `改用整合包 ${pack} 的配置`,
+  /** 中断的是改用配置时的「回到中断前的版本」：版本没换过，换回的是改用之前的配置。 */
+  modpackAdoptRevertTitle: (pack: string) => `回到改用整合包 ${pack} 的配置之前`,
   /** 改用配置不换版本：只写当前版本。 */
   modpackAdoptDetail: (version: string, instance: string) => `${version} · ${instanceMention(instance)}`,
   modpackUpdateDetail: (from: string, to: string, instance: string) => `${from} → ${to} · ${instanceMention(instance)}`,
@@ -400,6 +402,7 @@ export const TASK_TOAST = {
   modpackUpdated: (instance: string, version: string) => ({ title: "整合包已更新", body: `「${instance}」已更新到 ${version}` }),
   modpackRolledBack: (instance: string, version: string) => ({ title: "整合包已回滚", body: `「${instance}」已回到 ${version}` }),
   modpackAdopted: (instance: string, version: string) => ({ title: "已改用整合包的配置", body: `「${instance}」已改用 ${version} 中的配置` }),
+  modpackAdoptReverted: (instance: string) => ({ title: "已回到改用整合包的配置之前", body: `「${instance}」已恢复改用之前的配置` }),
   /** 上面两条的正文后面接上没处理的文件（copy/modpack-sync 的 unlinkedToast）。 */
   modpackBodyWithUnlinked: (body: string, unlinked: string) => `${body}；${unlinked}`,
   loaderReinstalled: (name: string) => ({ title: `「${name}」的加载器已重新安装` }),

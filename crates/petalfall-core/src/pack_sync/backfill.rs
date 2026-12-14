@@ -262,6 +262,7 @@ mod tests {
                 version: "0.15.11".into(),
             }),
             recommended_ram_mb: None,
+            source_format: None,
             files,
             remote_files: 0,
             override_files: 0,
