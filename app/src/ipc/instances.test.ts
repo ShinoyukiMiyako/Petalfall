@@ -37,7 +37,7 @@ import {
 } from "./instances";
 import { resetMocks } from "./mock";
 import { clearMockEventListeners } from "./mock/events";
-import { acquireMockInstance, addMockInstance, loseMockCoverImage, loseMockLoaderLibrary, MOCK_INSTALL_STEPS, MOCK_STEP_MS, recordMockPack } from "./mock/handlers/instances";
+import { acquireMockInstance, addMockInstance, loseMockCoverImage, loseMockLoaderLibrary, MOCK_INSTALL_STEPS, MOCK_STEP_MS, recordMockPack, setMockUnreadableBackupIndexes } from "./mock/handlers/instances";
 import { endMockGame, reset as resetLaunchMock, setMockPlayRecordsUnreadable } from "./mock/handlers/launch";
 import { launchGame, playStats } from "./launch";
 import { exportModpack } from "./modpack";
@@ -943,6 +943,8 @@ describe("mock：存档备份", () => {
   const MB = 1_048_576;
   const ID = "樱花生存";
   const WORLD = "New World";
+  /** 种子里那份写坏了的备份清单所在的目录。 */
+  const SEEDED_UNREADABLE = "D:/Games/.minecraft/.petalfall/backups/instances/空岛整合包/空岛";
 
   async function backupDone(taskId: string): Promise<Awaited<ReturnType<typeof backupWorld>>> {
     const done = backupWorld(taskId, mockGameDir(), ID, WORLD);
@@ -1183,7 +1185,8 @@ describe("mock：存档备份", () => {
   it("找回：删除实例后它的存档备份列给别的实例，恢复成新存档，撞上同名存档另起名字，备份留在原处", async () => {
     vi.useFakeTimers();
     const TARGET = "RLCraft";
-    expect(await listRecoverableWorlds(ID)).toEqual({ worlds: [], unreadable: [] });
+    // 种子里已删除的「空岛整合包」那份清单写坏了，哪个实例找回都报它
+    expect(await listRecoverableWorlds(ID)).toEqual({ worlds: [], unreadable: [SEEDED_UNREADABLE] });
     const backups = (await listWorldBackups(ID, WORLD)).backups;
     await deleteInstance(ID);
 
@@ -1211,6 +1214,23 @@ describe("mock：存档备份", () => {
       [`${WORLD} (1)`, "樱花村"],
     ]);
     expect((await listRecoverableWorlds(TARGET)).worlds[0].backups).toEqual(backups);
+  });
+
+  it("找回：清单无法解析的存档不列出，备份目录记进 unreadable；登记的整份换掉种子，空表即一个都没有", async () => {
+    await deleteInstance(ID);
+    setMockUnreadableBackupIndexes([
+      { source: { scope: "instance", id: ID }, world: WORLD },
+      { source: { scope: "shared" }, world: "共用" },
+    ]);
+    expect(await listRecoverableWorlds("RLCraft")).toEqual({
+      worlds: [],
+      unreadable: [`D:/Games/.minecraft/.petalfall/backups/instances/${ID}/${WORLD}`, "D:/Games/.minecraft/.petalfall/backups/shared/共用"],
+    });
+
+    setMockUnreadableBackupIndexes([]);
+    const found = await listRecoverableWorlds("RLCraft");
+    expect(found.unreadable).toEqual([]);
+    expect(found.worlds.map((w) => [w.world, w.source])).toEqual([[WORLD, { scope: "instance", id: ID }]]);
   });
 
   it("找回：本实例里已经不在的存档排在别处的前面", async () => {
