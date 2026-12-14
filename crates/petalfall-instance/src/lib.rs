@@ -99,7 +99,7 @@ pub use content::{
 };
 
 pub use pack_settings::{
-    PackKind, is_pack_active, reselect_packs, select_shader, selected_packs,
+    PackKind, is_pack_active, lines, reselect_packs, select_shader, selected_packs,
     set_enabled_resource_packs,
 };
 
