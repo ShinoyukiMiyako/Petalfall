@@ -12,15 +12,17 @@ export const { JAVA_COPY, GPU_COPY, MEMORY_COPY, ISOLATION_COPY, NEW_INSTANCE_CO
 
 export const DISK_USAGE_COPY = {
   ...copy.DISK_USAGE_TEXT,
-  /** 推不出用到哪些文件的一个版本，按原因挑一句。 */
-  unresolvedLine: ({ id, reason }: UnresolvedVersionDto): string => {
+  /** 推不出用到哪些文件的一个版本：按原因挑一句，再按它是实例、依赖版本还是联接进来的写明去哪里处理。 */
+  unresolvedLine: ({ id, reason, kind }: UnresolvedVersionDto): string => {
+    const text = copy.DISK_USAGE_TEXT;
+    const where = text.unresolvedWhere[kind];
     switch (reason) {
       case "version_json":
-        return copy.DISK_USAGE_TEXT.unresolvedVersionJson(id);
+        return where(text.unresolvedVersionJson(id));
       case "missing_parent":
-        return copy.DISK_USAGE_TEXT.unresolvedMissingParent(id);
+        return where(text.unresolvedMissingParent(id));
       case "files":
-        return copy.DISK_USAGE_TEXT.unresolvedFiles(id);
+        return where(text.unresolvedFiles(id));
     }
   },
 } as const;

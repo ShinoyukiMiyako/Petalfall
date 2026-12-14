@@ -155,7 +155,8 @@ pub use data_packs::DataPackUpdate;
 pub use deps::{InstallPlan, OptionalDependency, PlannedItem, SkipNote};
 pub use diag_bundle::{DiagnosticBundleOutcome, DiagnosticBundleRequest, HostFacts};
 pub use disk_usage::{
-    CleanupOutcome, DiskUsage, InstanceUsage, UnresolvedReason, UnresolvedVersion, UnusedFiles,
+    CleanupOutcome, DiskUsage, InstanceUsage, UnresolvedKind, UnresolvedReason, UnresolvedVersion,
+    UnusedFiles,
 };
 pub use error::{
     CoreError, GameDirProblem, JavaPathProblem, OfflineFallbackRefusal, Result, SkinChangeRefusal,

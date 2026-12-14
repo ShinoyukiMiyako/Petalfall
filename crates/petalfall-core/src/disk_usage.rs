@@ -4,7 +4,8 @@
 //! 「在用」与启动、补全、移动实例算文件是同一份规则（[`crate::version_files`]）：`versions/` 下每个读得出版本 JSON
 //! 的版本都算，不论实例库列不列它、是不是别的启动器装的，以目录联接或符号链接放进来的版本文件夹也算；继承的父版本
 //! 经继承链合并带上，natives、资源索引与日志配置都在其中，加载器处理器产物所在的库目录整目录算在用。有一个版本的
-//! JSON 读不出来、或推不出它用到的文件，就不知道它要什么：这时不清理，指明是哪些版本，继承的版本不在的单独分出来。
+//! JSON 读不出来、或推不出它用到的文件，就不知道它要什么：这时不清理，指明是哪些版本，继承的版本不在的单独分出来，
+//! 并写明各是实例、依赖版本还是联接进来的，玩家据此找到处理它的地方。
 //! 没有版本 JSON 的目录（导入中断留下的半截目录）不声明任何文件，不拦；目录名不能安全拼进路径的版本只按它自己的
 //! 版本 JSON 算，也不拦。
 //!
@@ -91,6 +92,18 @@ pub enum UnusedFiles {
 pub struct UnresolvedVersion {
     pub id: String,
     pub reason: UnresolvedReason,
+    pub kind: UnresolvedKind,
+}
+
+/// 推不出用到哪些文件的版本是哪一种：玩家要到不同的地方处理它。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnresolvedKind {
+    /// 实例库列出的实例（含版本 JSON 用不了的损坏项）。
+    Instance,
+    /// 实例库不列、依赖版本卡列出的依赖版本，判据同依赖版本卡。
+    BaseVersion,
+    /// 以目录联接或符号链接放进 `versions/` 的版本：实例库与依赖版本卡都不列，只能在文件夹里处理。
+    Linked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,8 +162,8 @@ impl Petalfall {
             });
         }
         let game_dir = self.game_dir().to_path_buf();
-        let scan = with_linked_versions(&game_dir, discover_versions(&game_dir).await?).await?;
-        let in_use = match files_in_use(&self.layout(), self.runtime(), &scan).await {
+        let versions = Versions::discover(&game_dir).await?;
+        let in_use = match files_in_use(&self.layout(), self.runtime(), &versions).await {
             Ok(in_use) => in_use,
             Err(unresolved) => return Ok(CleanupOutcome::Unresolved(unresolved)),
         };
@@ -184,14 +197,11 @@ impl Petalfall {
             });
         }
         let game_dir = self.game_dir().to_path_buf();
-        let scan = discover_versions(&game_dir).await?;
-        // 实例与依赖版本的划分照实例库，联接进来的版本不参与；算在用的文件时才带上它们。
-        let hidden = hidden_base_version_ids(&game_dir, &scan).await;
-        let scan = with_linked_versions(&game_dir, scan).await?;
+        let versions = Versions::discover(&game_dir).await?;
         let layout = self.layout();
         let (in_use, rest) = tokio::join!(
-            files_in_use(&layout, self.runtime(), &scan),
-            measure_rest(&game_dir, &hidden)
+            files_in_use(&layout, self.runtime(), &versions),
+            measure_rest(&game_dir, &versions.hidden)
         );
         let rest = rest?;
         let (shared, unused) = tokio::task::spawn_blocking(move || {
@@ -339,21 +349,55 @@ async fn footprint(dir: &Path) -> Result<u64> {
     Ok(dir_footprint(dir).await?.0)
 }
 
-/// 在 `scan` 里加上 `versions/` 下以目录联接或符号链接放进来的版本：实例库不列它们，但它们多半仍在用，不算上的话
-/// 它们用到的文件会被当成没人用删掉，再启动就要重新下载。
-async fn with_linked_versions(game_dir: &Path, mut scan: VersionScan) -> Result<VersionScan> {
-    let linked = discover_linked_versions(game_dir).await?;
-    scan.versions.extend(linked.versions);
-    scan.broken.extend(linked.broken);
-    Ok(scan)
+/// `versions/` 下的全部版本，以及其中哪些是依赖版本、哪些是联接进来的。
+struct Versions {
+    /// 实例库扫得到的版本，加上以目录联接或符号链接放进来的版本：实例库不列后者，但它们多半仍在用，不算上的话
+    /// 它们用到的文件会被当成没人用删掉，再启动就要重新下载。
+    scan: VersionScan,
+    /// 依赖版本卡列出的版本。实例与依赖版本的划分照实例库，联接进来的版本不参与。
+    hidden: HashSet<String>,
+    /// 联接进来的版本。
+    linked: HashSet<String>,
+}
+
+impl Versions {
+    async fn discover(game_dir: &Path) -> Result<Self> {
+        let mut scan = discover_versions(game_dir).await?;
+        let hidden = hidden_base_version_ids(game_dir, &scan).await;
+        let linked_scan = discover_linked_versions(game_dir).await?;
+        let linked = linked_scan
+            .versions
+            .iter()
+            .map(|version| version.id.clone())
+            .chain(linked_scan.broken.iter().map(|broken| broken.id.clone()))
+            .collect();
+        scan.versions.extend(linked_scan.versions);
+        scan.broken.extend(linked_scan.broken);
+        Ok(Self {
+            scan,
+            hidden,
+            linked,
+        })
+    }
+
+    fn kind(&self, id: &str) -> UnresolvedKind {
+        if self.linked.contains(id) {
+            UnresolvedKind::Linked
+        } else if self.hidden.contains(id) {
+            UnresolvedKind::BaseVersion
+        } else {
+            UnresolvedKind::Instance
+        }
+    }
 }
 
 /// `versions/` 下每个版本用到的共用文件。有版本的 JSON 读不出来、或推不出它用到的文件时交回这些版本。
 async fn files_in_use(
     layout: &GameLayout,
     runtime: &RuntimeContext,
-    scan: &VersionScan,
+    versions: &Versions,
 ) -> std::result::Result<InUse, Vec<UnresolvedVersion>> {
+    let scan = &versions.scan;
     let mut unresolved: Vec<UnresolvedVersion> = scan
         .broken
         .iter()
@@ -366,6 +410,7 @@ async fn files_in_use(
         .map(|broken| UnresolvedVersion {
             id: broken.id.clone(),
             reason: UnresolvedReason::VersionJson,
+            kind: versions.kind(&broken.id),
         })
         .collect();
     let mut in_use = InUse::default();
@@ -384,6 +429,7 @@ async fn files_in_use(
                 unresolved.push(UnresolvedVersion {
                     id: version.id.clone(),
                     reason,
+                    kind: versions.kind(&version.id),
                 });
             }
         }
@@ -866,10 +912,12 @@ mod tests {
             UnresolvedVersion {
                 id: "坏的".to_owned(),
                 reason: UnresolvedReason::VersionJson,
+                kind: UnresolvedKind::Instance,
             },
             UnresolvedVersion {
                 id: "缺前置".to_owned(),
                 reason: UnresolvedReason::MissingParent,
+                kind: UnresolvedKind::Instance,
             },
         ];
 
@@ -896,22 +944,26 @@ mod tests {
         }))
         .unwrap();
         let dir = tmp.path().join("versions").join("怪名.");
-        let scan = VersionScan {
-            versions: vec![DiscoveredVersion {
-                id: "怪名.".to_owned(),
-                json_path: dir.join("怪名..json"),
-                jar_path: dir.join("怪名..jar"),
-                dir,
-                loaders: Vec::new(),
-                json,
-            }],
-            broken: Vec::new(),
+        let versions = Versions {
+            scan: VersionScan {
+                versions: vec![DiscoveredVersion {
+                    id: "怪名.".to_owned(),
+                    json_path: dir.join("怪名..json"),
+                    jar_path: dir.join("怪名..jar"),
+                    dir,
+                    loaders: Vec::new(),
+                    json,
+                }],
+                broken: Vec::new(),
+            },
+            hidden: HashSet::new(),
+            linked: HashSet::new(),
         };
 
         let in_use = files_in_use(
             &layout,
             &RuntimeContext::new(petalfall_version::OsName::Windows, "x86_64", 64),
-            &scan,
+            &versions,
         )
         .await
         .unwrap_or_else(|unresolved| panic!("不该拦住清理：{unresolved:?}"));
@@ -982,6 +1034,56 @@ mod tests {
         );
         assert!(used.is_file());
         assert!(!stale.exists());
+    }
+
+    /// 挡住清理的版本写明各是哪一种：实例库列出的实例、依赖版本记录里的依赖版本、以目录联接放进来的版本（版本
+    /// JSON 坏了照样列出）。统计与清理交回的一样。
+    #[tokio::test]
+    async fn unresolved_versions_tell_instances_base_versions_and_linked_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path());
+        let game = petalfall.game_dir().to_path_buf();
+        put_version(
+            &game,
+            "缺前置",
+            &json!({"id": "缺前置", "inheritsFrom": "不存在"}),
+        );
+        put_version(
+            &game,
+            "neoforge-21.1.1",
+            &json!({"id": "neoforge-21.1.1", "inheritsFrom": "1.21.1"}),
+        );
+        write_base_record(&game, &["neoforge-21.1.1"]);
+        let elsewhere = tmp.path().join("elsewhere");
+        put(&at(&elsewhere, "versions/外部/外部.json"), b"{oops");
+        link_dir(
+            &at(&game, "versions/外部"),
+            &at(&elsewhere, "versions/外部"),
+        );
+        let unresolved = vec![
+            UnresolvedVersion {
+                id: "neoforge-21.1.1".to_owned(),
+                reason: UnresolvedReason::MissingParent,
+                kind: UnresolvedKind::BaseVersion,
+            },
+            UnresolvedVersion {
+                id: "外部".to_owned(),
+                reason: UnresolvedReason::VersionJson,
+                kind: UnresolvedKind::Linked,
+            },
+            UnresolvedVersion {
+                id: "缺前置".to_owned(),
+                reason: UnresolvedReason::MissingParent,
+                kind: UnresolvedKind::Instance,
+            },
+        ];
+
+        let usage = petalfall.disk_usage().await.unwrap();
+        assert_eq!(usage.unused, UnusedFiles::Unresolved(unresolved.clone()));
+
+        let outcome = petalfall.clean_unused_files().await.unwrap();
+
+        assert_eq!(outcome, CleanupOutcome::Unresolved(unresolved));
     }
 
     /// 游戏目录按顶层归类：实例库列出的实例各算各的（按占用从大到小），依赖版本记录里的合进依赖版本，元数据区里的

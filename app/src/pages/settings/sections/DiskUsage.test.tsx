@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
 // 设置页游戏分区的「磁盘占用」卡：三组占用与各组合计、实例按占用排列；不再使用的文件写出个数与大小，确认后清理并重新
-// 计算，通知写出清理结果；有版本推不出用到的文件时列出这些版本、「清理」不可用。
+// 计算，通知写出清理结果；有版本推不出用到的文件时列出这些版本与各自的去处、「清理」不可用。
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas } from "../../../art/illustrations/test-canvas";
@@ -232,25 +232,43 @@ describe("设置 · 游戏：磁盘占用", () => {
     expect(toasts()).toContainEqual(["warning", "已清理 1198 个文件", "已释放 299 MB。2 个文件无法删除，已跳过"]);
   });
 
-  it("有版本推不出用到的文件：列出这些版本与原因，「清理」不可用并说明原因", async () => {
+  it("有版本推不出用到的文件：列出这些版本、原因与去处，「清理」不可用并说明原因", async () => {
     usage = usageOf({
       unused: null,
       unresolved: [
-        { id: "坏的", reason: "version_json" },
-        { id: "缺前置", reason: "missing_parent" },
-        { id: "成环", reason: "files" },
+        { id: "坏的", reason: "version_json", kind: "instance" },
+        { id: "缺前置", reason: "missing_parent", kind: "base_version" },
+        { id: "成环", reason: "files", kind: "instance" },
       ],
     });
     await mountGame();
     const warn = card().querySelector<HTMLElement>('[data-tone="warn"]');
     expect(warn?.textContent).toBe(
-      "无法判断哪些文件不再使用「坏的」：版本 JSON 无法读取「缺前置」：继承的版本缺失，请先在「依赖版本」中清理此版本「成环」：继承的版本无法读取或资源索引已损坏请修复或删除这些版本后重新计算。",
+      "无法判断哪些文件不再使用「坏的」：版本 JSON 无法读取，请在实例库中修复或删除此实例「缺前置」：继承的版本缺失，请先在「依赖版本」中清理此版本「成环」：继承的版本无法读取或资源索引已损坏，请在实例库中修复或删除此实例请修复或删除这些版本后重新计算。",
     );
     const clean = buttonIn(card(), "清理");
     expect(clean.getAttribute("aria-disabled")).toBe("true");
     expect(await tooltipOf(clean)).toBe("部分版本无法判断使用哪些文件，暂不能清理");
     await click(clean);
     expect(callsOf(ipc, "clean_unused_files")).toEqual([]);
+  });
+
+  it("继承的版本缺失的实例指向实例库，不指向「依赖版本」；以目录联接放进来、版本 JSON 损坏的指向文件夹", async () => {
+    usage = usageOf({
+      unused: null,
+      unresolved: [
+        { id: "外部", reason: "version_json", kind: "linked" },
+        { id: "缺前置", reason: "missing_parent", kind: "instance" },
+        { id: "联接缺前置", reason: "missing_parent", kind: "linked" },
+      ],
+    });
+    await mountGame();
+    const lines = [...card().querySelectorAll<HTMLElement>('[data-tone="warn"] span')].map((line) => line.textContent);
+    expect(lines.slice(1, 4)).toEqual([
+      "「外部」：版本 JSON 无法读取。此版本是 versions 文件夹中的目录联接，实例库中不显示，请在该文件夹中修复或移除",
+      "「缺前置」：继承的版本缺失，请在实例库中修复或删除此实例",
+      "「联接缺前置」：继承的版本缺失。此版本是 versions 文件夹中的目录联接，实例库中不显示，请在该文件夹中修复或移除",
+    ]);
   });
 
   it("统计失败：说明块写出原因，重试后显示结果", async () => {
