@@ -526,13 +526,22 @@ impl Petalfall {
         self.config.download_concurrency = concurrency;
     }
 
-    /// 设置下载限速：`enabled` 是开不开，`bytes_per_sec` 是上限（关着时也存下，再开时沿用）。正在进行的下载
-    /// 立刻按新的设置走，自更新包的下载也在内。
+    /// 设置下载限速：`enabled` 是开不开，`bytes_per_sec` 是上限（关着时也存下，再开时沿用）。只改配置，
+    /// 作用到下载上见 [`sync_download_gate`](Self::sync_download_gate)。
     pub fn set_download_speed_limit(&mut self, enabled: bool, bytes_per_sec: u64) {
         self.config.limit_download_speed = enabled;
         self.config.download_speed_limit = bytes_per_sec;
-        self.download_gate
-            .set_limit(self.config.download_speed_cap());
+    }
+
+    /// 把配置里的限速放到闸上：正在进行的下载立刻按它走，自更新包的下载也在内。
+    ///
+    /// 闸由门面与各份快照共用。改配置是在门面的副本上改、存盘成功才换进门面，在副本上就动了闸的话，存盘失败时
+    /// 界面退回原值，下载却按没存进去的设置限速，所以由改配置的人在换进门面之后调。
+    pub fn sync_download_gate(&self) {
+        let cap = self.config.download_speed_cap();
+        if self.download_gate.limit() != cap {
+            self.download_gate.set_limit(cap);
+        }
     }
 
     /// 全部下载读响应体之前都过的闸。外壳下载自更新包时也经它限速。
@@ -1473,7 +1482,8 @@ mod tests {
         assert_eq!(default.as_u16(), 404);
     }
 
-    /// 限速写进配置，同时改到门面的闸上：之前拿走的快照用的是同一个闸，正在跑的任务跟着变。关掉时上限照存。
+    /// 限速先只写进配置，同步之后才改到门面的闸上：之前拿走的快照用的是同一个闸，正在跑的任务跟着变。
+    /// 关掉时上限照存。
     #[test]
     fn speed_limit_reaches_snapshots_already_handed_out() {
         let mut petalfall = test_petalfall();
@@ -1483,12 +1493,15 @@ mod tests {
         petalfall.set_download_speed_limit(true, 2 * 1024 * 1024);
         assert!(petalfall.config().limit_download_speed);
         assert_eq!(petalfall.config().download_speed_limit, 2 * 1024 * 1024);
+        assert_eq!(snapshot.download_gate().limit(), None, "同步之前不动闸");
+        petalfall.sync_download_gate();
         assert_eq!(
             snapshot.download_gate().limit(),
             std::num::NonZeroU64::new(2 * 1024 * 1024)
         );
 
         petalfall.set_download_speed_limit(false, 2 * 1024 * 1024);
+        petalfall.sync_download_gate();
         assert_eq!(snapshot.download_gate().limit(), None);
         assert_eq!(petalfall.config().download_speed_limit, 2 * 1024 * 1024);
     }
@@ -1507,6 +1520,7 @@ mod tests {
             .await;
         let mut petalfall = test_petalfall();
         petalfall.set_download_speed_limit(true, MIB);
+        petalfall.sync_download_gate();
         let dir = tempfile::tempdir().unwrap();
         let task = DownloadTask::new(
             format!("{}/big.bin", server.uri()),
