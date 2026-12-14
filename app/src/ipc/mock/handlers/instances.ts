@@ -1,5 +1,6 @@
 import type { MoveFollowUpReasonDto, StampProblemDto } from "../../backend-reasons";
 import type { ClonePreviewWire, NotReadyReasonDto } from "../../clone-upgrade";
+import type { ConfigDto } from "../../config";
 import { IpcError } from "../../errors";
 import {
   checkInstanceName,
@@ -60,6 +61,7 @@ import {
   addExtraDirectory,
   ensureMockGameDir,
   followMockSelection,
+  handlers as configHandlers,
   isKnownMockGameDirectory,
   isMockPathWithin,
   mockDirectoryVersions,
@@ -926,12 +928,29 @@ function ensureNoDependents(id: string): void {
   }
 }
 
-/** 隔离生效值：实例覆盖优先；跟随全局时按默认档位，装了加载器或不是正式版的隔离。 */
+/**
+ * 隔离生效值：实例覆盖优先；跟随全局时按模拟配置里的全局档位，与后端 policy_isolates 同一张表：装了任一加载器（OptiFine、
+ * LiteLoader 也算）为模组版本，不是正式版为非正式版。后端另有「版本目录的 mods 或 saves 里有内容就强制隔离」，mock 不模拟。
+ */
 function isolatedOf(instance: MockInstance): boolean {
   const { isolation } = instance.settings;
   if (isolation === "enabled") return true;
   if (isolation === "disabled") return false;
-  return instance.dto.loaders.some((l) => l.kind !== "optifine" && l.kind !== "liteloader") || !instance.dto.is_release;
+  const modded = instance.dto.loaders.length > 0;
+  const nonRelease = !instance.dto.is_release;
+  const policy = (configHandlers.get_config({}) as ConfigDto).isolation_policy;
+  switch (policy) {
+    case "disabled":
+      return false;
+    case "mod_loaders_only":
+      return modded;
+    case "non_release_only":
+      return nonRelease;
+    case "mod_loaders_and_non_release":
+      return modded || nonRelease;
+    case "all":
+      return true;
+  }
 }
 
 /** 与后端一致：没有继承别的版本、或隔离的实例，名字落在启动时交给 Java 的路径上；损坏的不算。 */

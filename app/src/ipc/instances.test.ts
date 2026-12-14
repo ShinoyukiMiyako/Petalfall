@@ -42,6 +42,7 @@ import { endMockGame, reset as resetLaunchMock, setMockPlayRecordsUnreadable } f
 import { launchGame, playStats } from "./launch";
 import { exportModpack } from "./modpack";
 import { cancelTask, onCoreEvent, type CoreEvent } from "./tasks";
+import { previewIsolationSwitch } from "./worlds";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -711,6 +712,30 @@ describe("mock：实例设置", () => {
     }
     expect(await getInstanceSettings("1.21.1")).toEqual(next);
     expect((await rejection(setInstanceSettings("ghost", next))).code).toBe("version_not_installed");
+  });
+
+  it("跟随全局的实例按配置里的全局档位判定隔离，单独安装的 OptiFine 也算加载器；改了档位，列表与切换隔离的预览都跟着变", async () => {
+    vi.useFakeTimers();
+    const done = installVersion("t-optifine", mockGameDir(), "1.20.1", null, null, "光影", false, "HD_U_I6");
+    await vi.advanceTimersByTimeAsync(INSTALL_SPAN_MS);
+    await done;
+    const isolated = async () => Object.fromEntries((await listInstances()).filter((i) => ["1.21.1", "樱花生存", "光影", "RLCraft"].includes(i.id)).map((i) => [i.id, i.isolated]));
+    // 默认档位隔离装了加载器的与非正式版；RLCraft 自己设了开启，不跟档位走
+    expect(await isolated()).toEqual({ "1.21.1": false, 樱花生存: true, 光影: true, RLCraft: true });
+
+    await updateConfig({ isolationPolicy: "non_release_only" });
+    expect(await isolated()).toEqual({ "1.21.1": false, 樱花生存: false, 光影: false, RLCraft: true });
+    // 跟随全局已经不隔离：改成关闭不挪存档，改成开启才把存档从共用的 saves 挪进实例目录
+    const game = mockGameDir().replace(/[\\/]+$/, "");
+    expect(await previewIsolationSwitch("樱花生存", "disabled")).toBeNull();
+    expect(await previewIsolationSwitch("樱花生存", "enabled")).toMatchObject({ from_saves: `${game}\\saves`, to_saves: `${game}\\versions\\樱花生存\\saves` });
+
+    await updateConfig({ isolationPolicy: "all" });
+    expect(await isolated()).toEqual({ "1.21.1": true, 樱花生存: true, 光影: true, RLCraft: true });
+    expect(await previewIsolationSwitch("1.21.1", "enabled")).toBeNull();
+
+    await updateConfig({ isolationPolicy: "disabled" });
+    expect(await isolated()).toEqual({ "1.21.1": false, 樱花生存: false, 光影: false, RLCraft: true });
   });
 
   it("卡面图片文件名与后端同一条规则：前缀、16 位小写十六进制、各位置认的扩展名；背景设为图片必须有图", async () => {
