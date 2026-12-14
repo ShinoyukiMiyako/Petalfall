@@ -5,8 +5,9 @@
 //!
 //! - 只走 https，网址里不能带账户信息，主机直接写成局域网或本机地址的拒掉（[`admit`]）。
 //! - 用受守卫客户端：它不自动跟跳转，每一跳照同样的规矩再核一遍；域名解析出局域网地址的，直连时由它的解析器拒掉，
-//!   走代理时域名由代理解析，发请求前另在本机解析一次（`check_host_not_lan`，尽力而为）。受守卫客户端不装公共 DNS
-//!   兜底：它的地址要先核对才能连。
+//!   走代理时域名由代理解析，发请求前另在本机解析一次（`check_host_not_lan`，尽力而为）。受守卫客户端不因为连不上
+//!   就改用公共 DNS：它的地址要先核对才能连。只有系统 DNS 给的地址全是 0.0.0.0 或本机地址（有的网络这样污染图床的
+//!   域名）时，这两处才改问公共 DNS，查来的地址照样核对。
 //! - 不带 Referer、Cookie 与任何凭据：跳转是这里手动跟的，不会补 Referer，客户端也没有开 Cookie。
 //! - 大小与格式的限额同缩略图：最多 [`THUMB_MAX_BYTES`]，只认 PNG / JPEG / GIF / WebP，SVG 徽章取下来也不显示。
 //!
@@ -17,6 +18,7 @@ use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use petalfall_base::dns_fallback::DnsFallback;
 use petalfall_base::net_guard::{HostRefusal, is_lan_ip};
 use reqwest::Url;
 
@@ -33,15 +35,18 @@ const OUTAGE_HOLD: Duration = Duration::from_secs(5 * 60);
 #[derive(Clone)]
 pub(crate) struct BodyImageNet {
     http: reqwest::Client,
+    /// 发请求前在本机核对域名时用，见 `check_host_not_lan`。
+    dns_fallback: DnsFallback,
     outages: Arc<HostOutages>,
     guard: Guard,
 }
 
 impl BodyImageNet {
-    /// `http` 须是拒收局域网地址的受守卫客户端。
-    pub(crate) fn new(http: reqwest::Client) -> Self {
+    /// `http` 须是拒收局域网地址的受守卫客户端，`dns_fallback` 取自建它的那份配置。
+    pub(crate) fn new(http: reqwest::Client, dns_fallback: DnsFallback) -> Self {
         Self {
             http,
+            dns_fallback,
             outages: Arc::default(),
             guard: Guard::STRICT,
         }
@@ -52,6 +57,7 @@ impl BodyImageNet {
     pub(crate) fn local(http: reqwest::Client) -> Self {
         Self {
             http,
+            dns_fallback: DnsFallback::default(),
             outages: Arc::default(),
             guard: Guard {
                 allow_http: true,
@@ -118,7 +124,7 @@ impl BodyImageNet {
             }
             *connecting = Some(host);
             if !self.guard.allow_lan {
-                petalfall_base::http::check_host_not_lan(&hop)
+                petalfall_base::http::check_host_not_lan(&hop, &self.dns_fallback)
                     .await
                     .map_err(|reason| refused(&hop, reason))?;
             }

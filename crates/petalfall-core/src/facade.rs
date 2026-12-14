@@ -120,7 +120,10 @@ impl SharedClients {
             http_manual,
             http_update: petalfall_base::http::build_https_redirect_client_with(config)?,
             http_gate,
-            body_image: crate::art::BodyImageNet::new(guarded_public[0].clone()),
+            body_image: crate::art::BodyImageNet::new(
+                guarded_public[0].clone(),
+                config.dns_fallback.clone(),
+            ),
             guarded_public,
             guarded_lan: guarded(true)?,
             download: download.into(),

@@ -105,7 +105,9 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 不参与的情形：
 - 连接目标是代理服务器自己。HTTP 代理与 `socks5h` 生效时目标域名由代理解析，也不经过这里。
 - 不带点的主机名，以及 `localhost`、`.local`、`.lan`、`.home.arpa`、`.internal` 这类只在本地有意义或保留的后缀（`PRIVATE_SUFFIXES`）：不把内网的主机名发出去。
-- 受守卫客户端与钉住地址的客户端：它们的地址要先核对才能连。自托管整合包与资源介绍正文配图的下载走受守卫客户端，所以也不参与。更新插件自己的客户端不经工厂，也没有这一层。
+- 受守卫客户端与钉住地址的客户端：它们的地址要先核对才能连。自托管整合包与资源介绍正文配图的下载走受守卫客户端，所以也不参与上面几条。更新插件自己的客户端不经工厂，也没有这一层。
+
+受守卫客户端只有一种情形改问公共 DNS：系统 DNS 给公网主机的地址全是未指定地址（`0.0.0.0`、`::`）或本机地址。有的网络把封锁的域名（例如图床 `raw.githubusercontent.com`）解析成这两类地址，不改问的话这类下载一律当成局域网地址拒掉。受守卫客户端的解析器与发请求前的本地核对（`check_host_not_lan`，走代理时也做）都这样处理（`DnsFallback::resolve_for_guard`）；公共 DNS 给的地址照样逐个核对，任一属于局域网或本机就整次拒绝。混进了别的地址、指向私网段的、上面那些本地后缀的主机名、代理服务器自己都不改问，照系统 DNS 的结果拒掉或放行。改问的结论只记在受守卫客户端自己的记录里，解析器与本地核对共用：一次切换只查一次，10 分钟内这个主机都用这份结果，公共 DNS 查不通时 1 分钟内不再为这个主机问。共享客户端不跟着换：系统 DNS 给的本机地址可能正是 hosts 文件指给本机加速工具的，共享客户端连得上就照旧用它。
 
 公共 DNS 用 HTTPS 的 JSON 接口，先问阿里公共 DNS（`223.5.5.5`），不行再问 DNSPod（`1.12.12.12`），各限 3 秒，只查 IPv4。地址直接写 IP，查询前不用再过一遍系统 DNS；查询不走代理。一次切换只查一次，同时来的连接等同一个结果，之后每条连接打乱地址顺序再用，免得都压在同一个节点上。
 
@@ -1674,7 +1676,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 
 - 主机与局域网判定（`net_guard.rs`）：`HostPolicy` 约束协议（默认仅 `https`，`allow_http` 为真时允许 `http`）、禁止 URL 用户凭据、校验归一化主机名在白名单内，并在 `allow_lan` 为假时拒绝局域网 IP 字面量。`is_lan_ip` 覆盖回环、`10/8`、`172.16/12`、`192.168/16`、`169.254/16`、`100.64/10`、`0.0.0.0/8`、组播、广播、`::1`、`::`、`fc00::/7`、`fe80::/10` 及映射到前述 IPv4 的 IPv6；**故意排除 `198.18.0.0/15`**，避免假 IP 模式代理把域名解析到该段时误杀全部订阅。
 - `DownloadTask` 与流式校验：`petalfall-base::fs` 新增 `Sha256Hasher` 与 `verify_sha256`；`DownloadTask` 新增 `sha256`、`host_policy`、`size_limit`（与 `credential` 互斥，同时设置报 `PolicyConflict`），下载错误新增不可重试终态 `HostRefused`、`TooLarge`、`PolicyConflict`。`Landing` 边写边算 SHA-256（同时提供 SHA-1 与 SHA-256 时两者皆验）；`size_limit` 用于大小未知的清单与签名文件，流式写入超限即中止并删临时文件、报 `TooLarge`。不设上述字段的既有下载任务行为保持不变。
-- `Route::Guarded` 与代理局限：设了 `host_policy` 的任务走 `Route::Guarded`，使用不自动跟随跳转的受保护客户端（`build_guarded_client_with`）逐跳跟随 3xx（上限沿用 `MAX_REDIRECTS`），每跳先过 `HostPolicy::admits`；客户端安装自定义 DNS 解析器，解析结果含 `is_lan_ip` 且不放行局域网时整次拒绝（防 SSRF 与 DNS 重绑定；订阅地址本身为局域网地址时设 `allow_lan = true` 放行）。**代理下的局限**：代理生效时 DNS 解析在代理端完成，本地解析器不可见，仅能对主机名做一次尽力而为的本地解析检查。
+- `Route::Guarded` 与代理局限：设了 `host_policy` 的任务走 `Route::Guarded`，使用不自动跟随跳转的受保护客户端（`build_guarded_client_with`）逐跳跟随 3xx（上限沿用 `MAX_REDIRECTS`），每跳先过 `HostPolicy::admits`；客户端安装自定义 DNS 解析器，解析结果含 `is_lan_ip` 且不放行局域网时整次拒绝（防 SSRF 与 DNS 重绑定；订阅地址本身为局域网地址时设 `allow_lan = true` 放行）；系统 DNS 给的地址全是未指定地址或本机地址时改问公共 DNS，查来的地址照样核对（见「公共 DNS 兜底」）。**代理下的局限**：代理生效时 DNS 解析在代理端完成，本地解析器不可见，仅能对主机名做一次尽力而为的本地解析检查。
 
 **磁盘布局与数据格式号补充（接「磁盘布局」与「数据格式号」，不增加 `DATA_FORMAT`）**：
 
