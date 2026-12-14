@@ -632,4 +632,37 @@ describe("原版实例安装加载器", () => {
     await elapse();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
+
+  it("拦截原因按安装加载器说，不写升级", async () => {
+    instances.push(instanceDto(VANILLA, { mc_version: "1.21.1", loaders: [], isolated: true }));
+    await openPage();
+    act(() => nav.go({ page: "instance", id: VANILLA, tab: "mods" }));
+    await flush();
+    click(button("安装加载器"));
+    await flush();
+    await elapse();
+    await pick("加载器", "Fabric");
+    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [], blockers: [{ kind: "has_dependents", dependents: ["甲"] }] }));
+    expect(textOf(dialog())).toContain("实例「甲」依赖此实例，无法安装加载器");
+    expect(await reasonOf(button("安装", dialog()))).toBe("实例「甲」依赖此实例，无法安装加载器");
+  });
+
+  it("入队后任务行与头图标签都按安装加载器说", async () => {
+    instances.push(instanceDto(VANILLA, { mc_version: "1.21.1", loaders: [], isolated: true }));
+    ipc.overrides.set("upgrade_instance", () => new Promise(() => undefined));
+    await openPage();
+    act(() => nav.go({ page: "instance", id: VANILLA, tab: "mods" }));
+    await flush();
+    click(button("安装加载器"));
+    await flush();
+    await elapse();
+    await pick("加载器", "Fabric");
+    await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null }, mods: [] }));
+    click(button("安装", dialog()));
+    await flush();
+    await elapse();
+    expect(launcher.state.tasks.map((t) => [t.title, t.detail])).toEqual([["为「原版」安装加载器", "1.21.1 · Fabric 0.16.14"]]);
+    expect(textOf(document.body)).toContain("安装加载器中 0%");
+    expect(textOf(document.body)).not.toContain("升级中");
+  });
 });

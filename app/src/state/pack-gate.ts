@@ -32,6 +32,21 @@ export interface PackGatePrompt {
 
 type ConfirmVerdict = Extract<PackGatePrompt["verdict"], { kind: "confirm" }>;
 
+/** update_modpack 的 confirmed 里表示签名档新增主机已经玩家确认的键，与后端的 SIGNED_NEW_HOSTS_CONFIRM_KEY 相同。 */
+const SIGNED_NEW_HOSTS_CONFIRM_KEY = "signed_new_hosts";
+
+/**
+ * 确认卡上点了更新时交给更新任务的确认键：计划列出的各条原因，加上签名档卡上列出的新增主机。后端靠这次检查登记的
+ * 主机确认在任务开工时就用掉了，下载中途失败后重试会报计划已变化；写进任务参数，重试时原样带着。
+ */
+export function packGateConfirmedKeys(verdict: ConfirmVerdict): string[] {
+  const keys = verdict.reasons.map((r) => r.key);
+  const signed = verdict.signed ?? null;
+  // 迁址目标后端一律算作新增主机，列在同一条里，不用另看迁址提示
+  if (signed !== null && signed.confirm.some((c) => c.kind === "new_hosts")) keys.push(SIGNED_NEW_HOSTS_CONFIRM_KEY);
+  return keys;
+}
+
 /**
  * 签名档的确认卡上没有可应用的新版本、只能按上次的内容启动：被拦下（密钥吊销另走吊销卡），或连不上整合包服务器、
  * 服主又要求离线时先确认。

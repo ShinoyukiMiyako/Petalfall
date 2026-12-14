@@ -72,8 +72,12 @@ export const TASK_TEXT = {
   modpackUpdateDetail: (from: string, to: string, instance: string) => `${from} → ${to} · ${instanceMention(instance)}`,
   repairTitle: (name: string) => `补全「${name}」的游戏文件`,
   reinstallLoaderTitle: (name: string) => `重新安装「${name}」的加载器`,
-  /** 只靠主类探测到的加载器读不出版本号：有几个写几个，这时修复入口不能因为一句详情而走不通。 */
-  repairDetail: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
+  /**
+   * 只靠主类探测到的加载器读不出版本号：有几个写几个，这时修复入口不能因为一句详情而走不通。optifine 是实例装着的 OptiFine
+   * 版本号（HD_U_I6 这样的写法），单独安装 OptiFine 的实例只写游戏版本的话看不出装回的是什么；没有时为 null。
+   */
+  repairDetail: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null, optifine: string | null) =>
+    `${versionWithKnownLoader(mcVersion, loader, loaderVersion)}${optifine === null ? "" : ` · ${optifineLabel(optifine)}`}`,
   /** 损坏到连游戏版本都读不出来的实例。 */
   repairDetailUnknown: "无法读取游戏版本",
   installTitle: (name: string) => `安装 ${name}`,
@@ -282,6 +286,13 @@ export const UPGRADE_BLOCKER = {
   same_as_current: "目标与当前版本相同",
 } as const;
 
+/** 拦着在原版实例上安装加载器的原因：与升级同一份预检，说到升级的几条换成安装加载器的说法，其余取 UPGRADE_BLOCKER。 */
+export const ADD_LOADER_BLOCKER = {
+  not_isolated: "此实例未启用版本隔离，Mod 与存档和其他实例共用，无法单独安装加载器",
+  has_dependents: (dependents: readonly string[]) => `实例${namedList(dependents, dependents.length)}依赖此实例，无法安装加载器`,
+  external_loader: (name: string) => `已安装 ${name}，无法再安装其他加载器`,
+} as const;
+
 /** 任务失败原因里能归类的统一说法（行内与通知正文），键取错误码或它的含义。 */
 export const FAILURE_REASON = {
   interrupted: `${APP_NAME}关闭时中断`,
@@ -292,7 +303,8 @@ export const FAILURE_REASON = {
   hashMismatch: "下载的文件与官方记录不一致",
   unsafePath: "版本文件中有指向游戏目录以外的路径，已拒绝写入",
   modFileUnsupported: "要安装的文件不是 .jar，当前版本只支持 .jar 格式的 Mod",
-  curseforgeKeyRejected: "CurseForge 拒绝了下载密钥。请在环境变量 PETALFALL_CURSEFORGE_API_KEY 中设置可用的密钥后重试",
+  // 官方构建内置密钥，玩家改不了；只有不带密钥的自行构建才会走到下面那条缺密钥的说法
+  curseforgeKeyRejected: `无法连接 CurseForge，更新${APP_NAME}后可能恢复`,
   curseforgeKeyMissing: "部分文件只能从 CurseForge 下载。请先设置环境变量 PETALFALL_CURSEFORGE_API_KEY",
   blockedFiles: (count: number) => `有 ${count} 个文件需要到 CurseForge 网页手动下载`,
   unsupportedCompression: "整合包使用了不支持的压缩方式。请使用整合包作者发布的原始文件重试",

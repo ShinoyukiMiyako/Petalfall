@@ -7,7 +7,7 @@
 // 已经隔离的实例照就地升级先备份存档。
 
 import { useState } from "react";
-import { ACTION_ERROR, LOADER_NAME, upgradeBlockerReason } from "../../copy/flows";
+import { ACTION_ERROR, addLoaderBlockerReason, LOADER_NAME } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { gameVersionsFromManifest, recommendedLoaderVersion } from "../../domain/game-versions";
 import { useLoadingGate } from "../../lib/loading-gate";
@@ -96,7 +96,7 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
     }
     if (checked === null || checked.status === "loading") return COPY.checkingReason;
     if (checked.status === "error") return COPY.checkFailedReason;
-    if (blockers.length > 0) return upgradeBlockerReason(blockers[0]);
+    if (blockers.length > 0) return addLoaderBlockerReason(blockers[0]);
     if (carrying && content.status === "error") return COPY.worldsFailedReason;
     if (carrying && worlds === null) return COPY.worldsLoadingReason;
     return undefined;
@@ -199,7 +199,7 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
               <ul key="blockers" className={styles.blockers} aria-label={COPY.blockedTitle}>
                 {blockers.map((blocker) => (
                   <li key={blocker.kind}>
-                    <WarnNote>{upgradeBlockerReason(blocker)}</WarnNote>
+                    <WarnNote>{addLoaderBlockerReason(blocker)}</WarnNote>
                   </li>
                 ))}
               </ul>

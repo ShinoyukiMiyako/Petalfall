@@ -9,6 +9,7 @@ export const ADD_LOADER_COPY = {
   subtitle: (name, mcVersion) => `“${name}” · Game version ${mcVersion}`,
   action: "Install loader",
   versionUnknown: "This instance's game version can't be identified",
+  installing: (pct) => `Installing loader ${pct}`,
 
   loader: "Loader",
   loaderVersion: "Loader version",

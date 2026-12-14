@@ -12,6 +12,7 @@ export const STATE_ERROR_COPY = {
   gameRunningExport: (instance) => `「${instance}」的遊戲正在執行，請結束遊戲後再匯出`,
   gameRunningImportWorlds: (instance) => `「${instance}」的遊戲正在執行，請結束遊戲後再匯入存檔`,
   gameRunningCopyWorlds: (instance) => `「${instance}」的遊戲正在執行，請結束遊戲後再複製存檔`,
+  gameRunningSwitchIsolation: (instance) => `「${instance}」的遊戲正在執行，請結束遊戲後再切換版本隔離`,
   noModpackBackup: (instance) => `實例 ${instance} 沒有可回復的整合包備份`,
   stopTimeout: (seconds) => `遊戲處理程序未在 ${seconds} 秒內結束`,
   cancelTimeout: (instance, count) => `「${instance}」有 ${count} 個任務未能及時取消`,

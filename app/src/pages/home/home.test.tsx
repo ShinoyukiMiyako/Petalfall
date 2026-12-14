@@ -730,8 +730,8 @@ describe("主页：最近游玩", () => {
         AVATAR_LINE.updating,
       ],
       ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), AVATAR_LINE.rollingBack],
-      ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.updating],
-      ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.rollingBack],
+      ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.updating],
+      ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.rollingBack],
       ["补全", "repair_instance", () => launcher.actions.repairInstance("创造"), AVATAR_LINE.installing],
     ];
 

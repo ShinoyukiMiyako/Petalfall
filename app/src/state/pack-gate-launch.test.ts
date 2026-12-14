@@ -7,6 +7,7 @@ import { GAME_EXIT_EVENT } from "../ipc/launch";
 import { DISTRIBUTION_BLOCKED, type BlockedFileDto, type ModpackInstallOutcomeDto } from "../ipc/modpack";
 import type { ModpackSyncOutcomeDto, PlanSummaryDto } from "../ipc/modpack-sync";
 import type { PackGateVerdictDto } from "../ipc/pack-gate";
+import type { SignedCheckDto } from "../ipc/pack-signed";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { accountDto, bootOverrides, callsOf, configDto, deferred, emit, instanceDto, resetRecorder, settle, startedStore } from "../test/launcher";
 import { modpackSyncStatusDto } from "../test/modpack-update";
@@ -615,6 +616,36 @@ describe("更新、确认、下架、吊销与失败通知动作", () => {
       await settle();
       expect(callsOf(ipc, "update_modpack")).toEqual([expect.objectContaining({ id: SIGNED_ID, versionId: "signed-1-13", planDigest: "dig-s13", confirmed: ["large_download"] })]);
       expect(callsOf(ipc, "launch_game")).toEqual([]);
+    });
+
+    it("卡上列出新增主机：点更新后任务带上主机确认，下载失败后重试仍带着", async () => {
+      const signed: SignedCheckDto = {
+        confirm: [{ kind: "new_hosts", hosts: [{ host: "cdn.lianhua.example", encrypted: true, lan: false, role: "files" }] }],
+        block: null,
+        notices: [],
+        update_notes: null,
+      };
+      const verdict: PackGateVerdictDto = { ...askVerdict, signed };
+      let fail = true;
+      ipc.overrides.set("update_modpack", () => {
+        if (fail) throw new IpcError("network_failed", "下载失败：连接超时", { network: "timeout" });
+        return syncOutcome(SIGNED_ID, "1.5.0");
+      });
+
+      const pending = store.actions.updateSignedPackNow(SIGNED_ID, verdict);
+      await settle();
+      answerPackGate("update_and_launch");
+      await pending;
+      await settle();
+      const task = store.getState().tasks.find((t) => t.instanceId === SIGNED_ID);
+      if (task === undefined || task.status !== "failed") throw new Error("更新任务应已失败");
+      fail = false;
+      store.actions.retryTask(task.id);
+      await settle();
+      expect(callsOf(ipc, "update_modpack").map((c) => c.confirmed)).toEqual([
+        ["large_download", "signed_new_hosts"],
+        ["large_download", "signed_new_hosts"],
+      ]);
     });
 
     it("在确认卡上取消：不排任务，结论交回卡上显示", async () => {

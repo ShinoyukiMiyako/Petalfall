@@ -66,7 +66,7 @@ export const TASK_TEXT = {
   modpackUpdateDetail: (from, to, instance) => `${from} → ${to} · ${instanceMention(instance)}`,
   repairTitle: (name) => `補齊「${name}」的遊戲檔案`,
   reinstallLoaderTitle: (name) => `重新安裝「${name}」的載入器`,
-  repairDetail: (mcVersion, loader, loaderVersion) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
+  repairDetail: (mcVersion, loader, loaderVersion, optifine) => `${versionWithKnownLoader(mcVersion, loader, loaderVersion)}${optifine === null ? "" : ` · ${optifineLabel(optifine)}`}`,
   repairDetailUnknown: "無法讀取遊戲版本",
   installTitle: (name) => `安裝 ${name}`,
   installDetail: (instance, dependencies) => (dependencies > 0 ? `到${instanceMention(instance)}，含 ${dependencies} 個前置` : `到${instanceMention(instance)}`),
@@ -235,6 +235,12 @@ export const UPGRADE_BLOCKER = {
   same_as_current: "目標與目前版本相同",
 } satisfies Copy<typeof zh.UPGRADE_BLOCKER>;
 
+export const ADD_LOADER_BLOCKER = {
+  not_isolated: "此實例未開啟版本隔離，模組與存檔和其他實例共用，無法單獨安裝載入器",
+  has_dependents: (dependents) => `實例${namedList(dependents, dependents.length)}依賴此實例，無法安裝載入器`,
+  external_loader: (name) => `已安裝 ${name}，無法再安裝其他載入器`,
+} satisfies Copy<typeof zh.ADD_LOADER_BLOCKER>;
+
 export const FAILURE_REASON = {
   interrupted: `${APP_NAME_ZH_TW}關閉時中斷`,
   moveInterrupted: `${APP_NAME_ZH_TW}關閉時中斷，重新開啟時已自動完成收尾：實例已在目標遊戲目錄，或仍在原處`,
@@ -244,7 +250,7 @@ export const FAILURE_REASON = {
   hashMismatch: "下載的檔案與官方記錄不一致",
   unsafePath: "版本檔案中有指向遊戲目錄以外的路徑，已拒絕寫入",
   modFileUnsupported: "要安裝的檔案不是 .jar，此版本只支援 .jar 格式的模組",
-  curseforgeKeyRejected: "CurseForge 拒絕了下載金鑰。請在環境變數 PETALFALL_CURSEFORGE_API_KEY 中設定可用的金鑰後重試",
+  curseforgeKeyRejected: `無法連線到 CurseForge，更新${APP_NAME_ZH_TW}後可能恢復`,
   curseforgeKeyMissing: "部分檔案只能從 CurseForge 下載。請先設定環境變數 PETALFALL_CURSEFORGE_API_KEY",
   blockedFiles: (count) => `有 ${count} 個檔案需要到 CurseForge 網頁手動下載`,
   unsupportedCompression: "整合包使用了不支援的壓縮方式。請使用整合包作者發布的原始檔案重試",

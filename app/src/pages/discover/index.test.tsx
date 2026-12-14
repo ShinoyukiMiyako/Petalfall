@@ -8,6 +8,7 @@ import { LOCAL_FILE_COPY } from "../../copy/shell";
 import { mockInvoke } from "../../ipc/mock";
 import { MOCK_DOWNLOADS_DIR, reset as resetModpackMock, seedMockDownloads } from "../../ipc/mock/handlers/modpack";
 import type { InstanceSources } from "../../ipc/mods";
+import { APP_NAME } from "../../lib/app-info";
 import { OverlayRoot } from "../../shell/overlay";
 import { pickFile } from "../../shell/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
@@ -2014,7 +2015,7 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
     expect(liveText(dialog())).not.toContain("无法预先读取整合包清单");
   });
 
-  it("CurseForge 拒绝了下载密钥：摘要失败处写出怎么换密钥，不只给后端原文", async () => {
+  it("CurseForge 拒绝了下载密钥：摘要失败处写统一说法，不只给后端原文", async () => {
     const { IpcError } = await import("../../ipc/errors");
     ipc.overrides.set("summarize_platform_modpack", () => {
       throw new IpcError("curseforge_key_rejected", "CurseForge 拒绝了下载密钥（HTTP 401）：https://edge.forgecdn.net/files/1/2/p.zip", {
@@ -2025,7 +2026,7 @@ describe("发现页：平台整合包的清单摘要与同包提醒", () => {
     });
     await openPack();
     expect(dialog().textContent).toContain("无法预先读取整合包清单");
-    expect(dialog().textContent).toContain("CurseForge 拒绝了下载密钥。请在环境变量 PETALFALL_CURSEFORGE_API_KEY 中设置可用的密钥后重试");
+    expect(dialog().textContent).toContain(`无法连接 CurseForge，更新${APP_NAME}后可能恢复`);
     expect(dialog().textContent).not.toContain("HTTP 401");
   });
 

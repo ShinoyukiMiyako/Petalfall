@@ -2218,6 +2218,18 @@ describe("补全失败的通知", () => {
   });
 });
 
+describe("单独安装 OptiFine 的实例", () => {
+  it("补全与重新安装加载器的任务详情带上 OptiFine，写法与新建时选的一样", async () => {
+    instances = instances.map((i) => (i.id === "生存" ? instanceDto("生存", { mc_version: "1.20.1", loaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }] }) : i));
+    await store.actions.reload("instances");
+    await settle();
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    await store.actions.repairInstance("生存", { reinstallLoader: true });
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.title, t.detail])).toEqual([["重新安装「生存」的加载器", "1.20.1 · OptiFine HD U I6"]]);
+  });
+});
+
 describe("少量资源文件没下完", () => {
   const toasts = () => store.getState().toasts.map((t) => [t.tone, t.title, t.body]);
 

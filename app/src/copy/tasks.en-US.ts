@@ -81,7 +81,7 @@ export const TASK_TEXT = {
   modpackUpdateDetail: (from, to, instance) => `${from} → ${to} · ${instanceMention(instance)}`,
   repairTitle: (name) => `Download missing files for “${name}”`,
   reinstallLoaderTitle: (name) => `Reinstall the loader for “${name}”`,
-  repairDetail: (mcVersion, loader, loaderVersion) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
+  repairDetail: (mcVersion, loader, loaderVersion, optifine) => `${versionWithKnownLoader(mcVersion, loader, loaderVersion)}${optifine === null ? "" : ` · ${optifineLabel(optifine)}`}`,
   repairDetailUnknown: "Couldn't read the game version",
   installTitle: (name) => `Install ${name}`,
   installDetail: (instance, count) => (count > 0 ? `To ${instanceMention(instance)}, with ${dependencies(count)}` : `To ${instanceMention(instance)}`),
@@ -250,6 +250,12 @@ export const UPGRADE_BLOCKER = {
   same_as_current: "The target is the same as the current version",
 } satisfies Copy<typeof zh.UPGRADE_BLOCKER>;
 
+export const ADD_LOADER_BLOCKER = {
+  not_isolated: "Version isolation is off for this instance, so it shares mods and worlds with other instances and a loader can't be installed on it alone",
+  has_dependents: (dependents) => `${instances(dependents, dependents.length, "depends", "depend")} on this one, so a loader can't be installed on it`,
+  external_loader: (name) => `${name} is installed, so another loader can't be installed`,
+} satisfies Copy<typeof zh.ADD_LOADER_BLOCKER>;
+
 export const FAILURE_REASON = {
   interrupted: `Interrupted when ${APP_NAME_EN} closed`,
   moveInterrupted: `Interrupted when ${APP_NAME_EN} closed, then resolved automatically when it reopened: the instance is either in the target game directory or still in its original place`,
@@ -259,7 +265,7 @@ export const FAILURE_REASON = {
   hashMismatch: "The downloaded file doesn't match the official record",
   unsafePath: "The version files contain paths outside the game directory, so they weren't written",
   modFileUnsupported: "The file to install isn't a .jar. This version only supports mods in .jar format",
-  curseforgeKeyRejected: "CurseForge rejected the download key. Set a valid key in the PETALFALL_CURSEFORGE_API_KEY environment variable, then retry",
+  curseforgeKeyRejected: `Couldn't connect to CurseForge. Updating ${APP_NAME_EN} may fix this`,
   curseforgeKeyMissing: "Some files can only be downloaded from CurseForge. Set the PETALFALL_CURSEFORGE_API_KEY environment variable first",
   blockedFiles: (count) => `${counted(count, "file has", "files have")} to be downloaded manually from the CurseForge website`,
   unsupportedCompression: "The modpack uses an unsupported compression method. Retry with the original file published by the modpack's author",

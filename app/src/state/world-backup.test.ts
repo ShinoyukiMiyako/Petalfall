@@ -615,7 +615,7 @@ describe("切换版本隔离", () => {
     ipc.overrides.set("launch_game", () => new Promise(() => undefined));
     void store.actions.launch("生存");
     await settle();
-    await expect(store.actions.switchIsolation("生存", "enabled", [{ dir: "w1", name: "旧世界" }], true)).rejects.toThrow("「生存」的游戏正在运行，退出后再复制存档");
+    await expect(store.actions.switchIsolation("生存", "enabled", [{ dir: "w1", name: "旧世界" }], true)).rejects.toThrow("「生存」的游戏正在运行，退出后再切换版本隔离");
     expect(store.getState().tasks).toEqual([]);
   });
 });

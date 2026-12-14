@@ -11,6 +11,7 @@ export const STATE_ERROR_COPY = {
   gameRunningExport: (instance: string) => `「${instance}」的游戏正在运行，退出后再导出`,
   gameRunningImportWorlds: (instance: string) => `「${instance}」的游戏正在运行，退出后再导入存档`,
   gameRunningCopyWorlds: (instance: string) => `「${instance}」的游戏正在运行，退出后再复制存档`,
+  gameRunningSwitchIsolation: (instance: string) => `「${instance}」的游戏正在运行，退出后再切换版本隔离`,
   noModpackBackup: (instance: string) => `实例 ${instance} 没有可回退的整合包备份`,
   stopTimeout: (seconds: number) => `${seconds} 秒内游戏进程没有结束`,
   cancelTimeout: (instance: string, count: number) => `「${instance}」的 ${count} 个任务没能及时取消`,

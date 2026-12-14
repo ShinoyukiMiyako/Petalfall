@@ -136,7 +136,7 @@ import { forgetBisectOutcome } from "./crash-bisect";
 import { describeError, errorRecord, errorRecordText, errorText, gameDirDataRejectionOf, itemFailureReason } from "./errors";
 import { MANUAL_LOGIN, type DeviceLogin, type LoginIntent, type LoginKind, type LoginState } from "./login";
 import { network as appNetwork, type NetworkMonitor } from "./online";
-import { allowedPackGateChoices, askPackGate, cancelPackGateFor, renamePackGatePrompt, requestAutoFollow, type PackGateChoice } from "./pack-gate";
+import { allowedPackGateChoices, askPackGate, cancelPackGateFor, packGateConfirmedKeys, renamePackGatePrompt, requestAutoFollow, type PackGateChoice } from "./pack-gate";
 import { JAVA_UPDATES_RESOURCE } from "./queries/catalog";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
 import { LAUNCHER_SETTINGS_RESOURCE } from "./queries/foreign";
@@ -440,6 +440,8 @@ export interface ModpackFinishSpec {
   instanceId: string;
   packName: string;
   mode: FinishMode;
+  /** 中断的是哪种操作（整合包状态 pending 的 kind）：继续完成改用配置的那次时，任务行与完成通知按改用配置说。 */
+  pendingKind: modpackSyncIpc.PendingApplyDto["kind"];
   /** 中断的那次操作从哪版到哪版（整合包状态 pending 的 from、to 的版本号），不知道为 null；任务详情按 mode 定方向。 */
   pendingFrom: string | null;
   pendingTo: string | null;
@@ -508,7 +510,8 @@ type TaskMeta =
   | { type: "starter"; instanceId: string; count: number }
   /** Mod 页的「安装缺少的前置」：对 count 个缺前置的 Mod 各重装一次当前版本，只补它们缺的前置。 */
   | { type: "dep_repair"; instanceId: string; count: number }
-  | { type: "resource"; instanceId: string; resourceType: InstallableResourceType; name: string }
+  /** worldName：数据包装进的存档在游戏里显示的名字，任务详情与完成通知写它；其余资源为 null。 */
+  | { type: "resource"; instanceId: string; resourceType: InstallableResourceType; name: string; worldName: string | null }
   /** 另存到文件夹：不挂在实例上，完成通知写落盘的文件名，用不着入队时的上下文。 */
   | { type: "saved" }
   | { type: "update"; instanceId: string; name: string }
@@ -1157,9 +1160,17 @@ function launchFollowUp(follow: GateFollowUp, choice: PackGateChoice): Extract<G
   return follow;
 }
 
-/** 这次升级是给原版实例就地装上加载器、游戏版本不变：开工通知按这件事说。 */
+/** 这次升级是给原版实例就地装上加载器、游戏版本不变：任务行与开工通知按这件事说。 */
 function addsLoader(inst: Pick<InstanceSummary, "loader" | "mcVersion">, plan: UpgradePlan): boolean {
   return plan.cloneAs === null && inst.loader === "vanilla" && plan.target.loader !== null && plan.target.mc_version === inst.mcVersion;
+}
+
+/**
+ * 升级任务是不是在给原版实例装加载器。入队时把这件事记在命令参数的 addLoader 里（见 upgradeInstance）：命令参数里没有
+ * 升级前的加载器，实例摘要在任务做完、落地重扫回来之前就可能已是新的加载器，事后推不出来。参数随任务日志保存，重启后照样认得出。
+ */
+export function addsLoaderTask(task: Pick<Task, "spec">): boolean {
+  return task.spec.command === UPGRADE_TASK_COMMAND && task.spec.args.addLoader === true;
 }
 
 /** 重启后恢复的任务没有入队时的上下文，按命令参数推出能推出的部分。 */
@@ -1557,7 +1568,7 @@ function renamedTo(err: IpcError): string {
 function renamedTitle(task: Task, to: string): string {
   if (task.spec.command === MOVE_TASK_COMMAND) return TASK_TEXT.moveTitle(to);
   if (task.spec.command === CLONE_TASK_COMMAND) return TASK_TEXT.cloneTitle(to);
-  if (task.spec.command === UPGRADE_TASK_COMMAND) return task.spec.args.addLoader === true ? addLoaderTitle(task, to) : TASK_TEXT.upgradeTitle(to);
+  if (task.spec.command === UPGRADE_TASK_COMMAND) return addsLoaderTask(task) ? addLoaderTitle(task, to) : TASK_TEXT.upgradeTitle(to);
   if (task.spec.command !== "repair_instance") return task.title;
   return task.spec.args.reinstallLoader === true ? TASK_TEXT.reinstallLoaderTitle(to) : TASK_TEXT.repairTitle(to);
 }
@@ -1672,6 +1683,17 @@ function markedInstall(inst: InstanceSummary): { mcVersion: string; loader: Load
   const spec = inst.incomplete.spec;
   if (!isKnownLoaderKey(spec.loader)) return null;
   return { mcVersion: spec.mcVersion, loader: spec.loader === null ? "vanilla" : spec.loader, loaderVersion: spec.loaderVersion };
+}
+
+/**
+ * 扫到的 OptiFine 版本号，取新建时选版本的那种写法：版本 JSON 里的 `1.20.1_HD_U_I6` 取 `HD_U_I6`，后端照它装回时取的也是这一段。
+ * 没装，或外部安装器写进来的读不出版本号时为 null。
+ */
+function scannedOptifine(inst: Pick<InstanceSummary, "extraLoaders">): string | null {
+  const found = inst.extraLoaders.find((l) => l.kind === "optifine");
+  if (found === undefined || found.version === null) return null;
+  const cut = found.version.indexOf("_");
+  return cut < 0 ? found.version : found.version.slice(cut + 1);
 }
 
 /**
@@ -2538,6 +2560,16 @@ export class LauncherStore {
     this.pushToast("warning", copy.title, copy.body);
   }
 
+  /**
+   * 存档在游戏里显示的名字（level.dat 里的名字）。与实例页、发现页的存档列表读同一份实例内容，多数时候已在缓存里。
+   * level.dat 读不出名字时界面一向写文件夹名；列表里已没有这个存档时也写文件夹名，存档不在由安装本身报出。
+   */
+  private async worldDisplayName(instanceId: string, dir: string): Promise<string> {
+    const content = await resources.read(`content:${instanceId}`, () => instancesIpc.listInstanceContent(instanceId));
+    const found = content.worlds.find((w) => w.dir_name === dir);
+    return found === undefined || found.name === null ? dir : found.name;
+  }
+
   /** Mod 文件操作的锁：运行中（含加载中）JVM 占着文件，安装中任务在写目录。界面已禁用入口，这里是第二道防线。 */
   private assertModsEditable(instanceId: string): void {
     if (this.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.modsInUse(instanceId));
@@ -2669,13 +2701,16 @@ export class LauncherStore {
     invalidateResources(`log:${id}`);
     // 游戏退出时还按内存里的状态写回了资源包与光影设置。不隔离时设置与存档都在共用的工作目录里，别的不隔离实例的列表
     // 也要重读：资源页照旧列表整份写回启用列表，会盖掉这一局在游戏里改的。接回的局可能来自别的游戏目录、不在实例列表里
-    if (this.getState().instances.some((i) => i.id === id)) this.packsChanged(id);
+    const listed = this.getState().instances.some((i) => i.id === id);
+    if (listed) this.packsChanged(id);
     else invalidateResources(`content:${id}`);
     // 玩家常常在资源管理器里往 mods 目录放了文件就直接启动：诊断页要拿日志点名的 Mod 对列表，旧列表里没有它，
-    // 开关与「停用」就都出不来
-    invalidateResources(`mods:${id}`);
-    // 自动内存按启用的 Mod 估算，上面说的手动放进 mods 目录的文件同样改了它；建议里的空闲内存也随游戏退出变了
-    invalidateResources(`memory-advice:${id}`);
+    // 开关与「停用」就都出不来。自动内存按启用的 Mod 估算，手动放进 mods 目录的文件同样改了它；建议里的空闲内存
+    // 也随游戏退出变了。不隔离的实例共用同一个 mods 目录，别的不隔离实例的这两份一并重读
+    for (const affected of listed ? this.sharingPackFolders(id) : [id]) {
+      invalidateResources(`mods:${affected}`);
+      invalidateResources(`memory-advice:${affected}`);
+    }
     invalidateResources("play-stats");
     // 启动时缺 Java，后端也会自己下载运行时
     invalidateResources("java");
@@ -3703,7 +3738,7 @@ export class LauncherStore {
             : outcome.resource_type === "shader"
               ? TASK_TOAST.shader(meta.name, meta.instanceId, outcome)
               : outcome.resource_type === "data_pack"
-                ? TASK_TOAST.datapack(meta.name, outcome.world, outcome)
+                ? TASK_TOAST.datapack(meta.name, meta.worldName, outcome)
                 : TASK_TOAST.modInstalled(meta.name, 0, 0, meta.instanceId);
         if (outcome.resource_type === "mod") {
           this.modsChanged(meta.instanceId);
@@ -4336,7 +4371,7 @@ export class LauncherStore {
           if (choice === "cancel") return follow.kind === "update" ? verdict : null;
           if (choice === "update_and_launch" && verdict.kind === "confirm") {
             if (this.sessionActiveFor(curId)) return null;
-            this.enqueueGateUpdate(curId, verdict.version_id, verdict.version_label, verdict.plan_digest, verdict.reasons.map((r) => r.key), launchAfter);
+            this.enqueueGateUpdate(curId, verdict.version_id, verdict.version_label, verdict.plan_digest, packGateConfirmedKeys(verdict), launchAfter);
             return null;
           }
           if (choice === "launch_current") {
@@ -5148,11 +5183,18 @@ export class LauncherStore {
         if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         const pack = thirdPartyPlain(spec.packName, "project_name");
         const complete = spec.mode === "complete";
+        const taskSpec = { command: FINISH_MODPACK_UPDATE_COMMAND, args: { id, mode: spec.mode } };
+        // 改用配置不换版本：做完的照改用配置说，详情只写一版，不写成两端相同的「a → a」
+        if (complete && spec.pendingKind === "adopt") {
+          const title = TASK_TEXT.modpackAdoptTitle(pack);
+          const detail = TASK_TEXT.modpackAdoptDetail(packVersion(spec.pendingTo), id);
+          store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, "adopt");
+          return;
+        }
         const title = complete ? TASK_TEXT.modpackResumeTitle(pack) : TASK_TEXT.modpackRevertTitle(pack);
         // 继续完成是去往中断时的目标，回到中断前的版本是反过来
         const [from, to] = complete ? [spec.pendingFrom, spec.pendingTo] : [spec.pendingTo, spec.pendingFrom];
         const detail = TASK_TEXT.modpackUpdateDetail(packVersion(from), packVersion(to), id);
-        const taskSpec = { command: FINISH_MODPACK_UPDATE_COMMAND, args: { id, mode: spec.mode } };
         store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, complete ? "update" : "rollback");
       },
       async adoptModpackFiles(spec) {
@@ -5623,11 +5665,20 @@ export class LauncherStore {
             if (task !== null) enqueued.push(target.instanceId);
             continue;
           }
+          // 数据包的详情与完成通知写游戏里显示的存档名，不写文件夹名；读不到实例内容时与安装计划失败一样，不挡其余目标
+          const worldName =
+            target.world === null
+              ? null
+              : await store.worldDisplayName(target.instanceId, target.world).catch((error: unknown) => {
+                  failures.push({ instanceId: target.instanceId, error });
+                  return undefined;
+                });
+          if (worldName === undefined) continue;
           const task = store.enqueue(
             {
               kind: RESOURCE_KIND[spec.resourceType],
               title: TASK_TEXT.installTitle(spec.name),
-              detail: target.world === null ? TASK_TEXT.installDetail(target.instanceId, 0) : TASK_TEXT.installWorldDetail(target.instanceId, target.world),
+              detail: worldName === null ? TASK_TEXT.installDetail(target.instanceId, 0) : TASK_TEXT.installWorldDetail(target.instanceId, worldName),
               instanceId: target.instanceId,
               spec: {
                 command: "install_resource",
@@ -5641,7 +5692,7 @@ export class LauncherStore {
                 },
               },
             },
-            { type: "resource", instanceId: target.instanceId, resourceType: spec.resourceType, name: spec.name },
+            { type: "resource", instanceId: target.instanceId, resourceType: spec.resourceType, name: spec.name, worldName },
             spec.name,
           );
           if (task !== null) enqueued.push(target.instanceId);
@@ -5782,7 +5833,7 @@ export class LauncherStore {
         );
       },
       async switchIsolation(instanceId, isolation, worlds, carrySettings) {
-        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningCopyWorlds(instanceId));
+        if (store.sessionActiveFor(instanceId)) throw new Error(STATE_ERROR_COPY.gameRunningSwitchIsolation(instanceId));
         const names = worlds.map((w) => w.name);
         const title = TASK_TEXT.switchIsolationTitle;
         store.enqueue(
@@ -6075,7 +6126,8 @@ export class LauncherStore {
    *
    * 详情先取 install 标记里记下的安装内容：后端补全见到 install 标记就照它记下的内容重装，而空闲时的实例摘要是扫到的
    * （可能是装到一半留下的原版，见 applyTaskEffect），照它写会说成原版。标记里的加载器认不出时后端照它装不回去，不取它。
-   * 没有这样的标记时，扫到版本就写扫到的，扫不到再看标记里记下的，都没有时写读不出来。
+   * 没有这样的标记时，扫到版本就写扫到的，扫不到再看标记里记下的，都没有时写读不出来。OptiFine 只在照扫到的写时带上：
+   * 标记里记着的 OptiFine 后端没有交给前端。
    */
   private enqueueRepair(id: string, launchAfter: boolean, starter: StarterPick[], reinstallLoader: boolean): Task | null {
     const inst = this.instance(id);
@@ -6084,12 +6136,12 @@ export class LauncherStore {
     const mcVersion = inst.mcVersion !== null ? inst.mcVersion : spec === null ? null : spec.mcVersion;
     const detail =
       marked !== null
-        ? TASK_TEXT.repairDetail(marked.mcVersion, marked.loader, marked.loaderVersion)
+        ? TASK_TEXT.repairDetail(marked.mcVersion, marked.loader, marked.loaderVersion, null)
         : mcVersion === null
           ? TASK_TEXT.repairDetailUnknown
           : inst.mcVersion !== null
-            ? TASK_TEXT.repairDetail(mcVersion, inst.loader, inst.loaderVersion)
-            : TASK_TEXT.repairDetail(mcVersion, loaderOfArg(spec === null ? null : spec.loader), spec === null ? null : spec.loaderVersion);
+            ? TASK_TEXT.repairDetail(mcVersion, inst.loader, inst.loaderVersion, scannedOptifine(inst))
+            : TASK_TEXT.repairDetail(mcVersion, loaderOfArg(spec === null ? null : spec.loader), spec === null ? null : spec.loaderVersion, null);
     return this.enqueue(
       {
         kind: "repair",
@@ -6184,7 +6236,7 @@ export class LauncherStore {
           args: { versionId: instanceId, resourceType: origin.kind, world: null, platform: origin.platform, projectId: origin.project_id, fileVersionId: latest.version_id },
         },
       },
-      { type: "resource", instanceId, resourceType: origin.kind, name },
+      { type: "resource", instanceId, resourceType: origin.kind, name, worldName: null },
       name,
     );
   }

@@ -125,12 +125,15 @@ describe("游戏退出后的缓存失效", () => {
     store.stop();
   });
 
-  it("启动前手动放进 mods 目录的文件，退出后的 Mod 列表里要有：诊断页按它对日志点名的 Mod", async () => {
+  it("启动前手动放进 mods 目录的文件，退出后的 Mod 列表里要有：诊断页按它对日志点名的 Mod；共用 mods 目录的不隔离实例一并重读", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造", { isolated: true }), instanceDto("空岛")] });
     const store = await startedStore();
     let files = ["fabric-api.jar"];
     const mods = () => Promise.resolve([...files]);
+    const shared = () => Promise.resolve([...files]);
     const other = vi.fn(() => Promise.resolve([]));
     expect(await resources.read("mods:生存", mods)).toEqual(["fabric-api.jar"]);
+    expect(await resources.read("mods:空岛", shared)).toEqual(["fabric-api.jar"]);
     await resources.read("mods:创造", other);
 
     files = ["fabric-api.jar", "sodium.jar"];
@@ -138,17 +141,21 @@ describe("游戏退出后的缓存失效", () => {
     await settle();
 
     expect(await resources.read("mods:生存", mods)).toEqual(["fabric-api.jar", "sodium.jar"]);
+    expect(await resources.read("mods:空岛", shared)).toEqual(["fabric-api.jar", "sodium.jar"]);
     await resources.read("mods:创造", other);
     expect(other).toHaveBeenCalledTimes(1);
     store.stop();
   });
 
-  it("启用的 Mod 在这一局前后变了：退出后这个实例的内存建议重新请求，别的实例不受影响", async () => {
+  it("启用的 Mod 在这一局前后变了：退出后这个实例与共用 mods 目录的实例的内存建议重新请求，隔离的实例不受影响", async () => {
+    bootOverrides(ipc, { instances: [instanceDto("生存"), instanceDto("创造", { isolated: true }), instanceDto("空岛")] });
     const store = await startedStore();
     let mods = 2;
     const advice = () => Promise.resolve({ mods });
+    const shared = () => Promise.resolve({ mods });
     const other = vi.fn(() => Promise.resolve({ mods: 2 }));
     expect(await resources.read("memory-advice:生存", advice)).toEqual({ mods: 2 });
+    expect(await resources.read("memory-advice:空岛", shared)).toEqual({ mods: 2 });
     await resources.read("memory-advice:创造", other);
 
     mods = 3;
@@ -156,6 +163,7 @@ describe("游戏退出后的缓存失效", () => {
     await settle();
 
     expect(await resources.read("memory-advice:生存", advice)).toEqual({ mods: 3 });
+    expect(await resources.read("memory-advice:空岛", shared)).toEqual({ mods: 3 });
     await resources.read("memory-advice:创造", other);
     expect(other).toHaveBeenCalledTimes(1);
     store.stop();

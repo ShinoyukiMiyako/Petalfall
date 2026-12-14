@@ -28,6 +28,7 @@ import { useGameSettingsBackup } from "../../state/queries/game-settings";
 import { useModpackUpdate } from "../../state/queries/modpack-follow";
 import { reimportRoute } from "../../state/route";
 import { canPinMore, installTask, sharedWorkingDirGame } from "../../state/selectors";
+import { addsLoaderTask } from "../../state/store";
 import { isStartedTask, MODPACK_SYNC_COMMANDS, modpackTaskOp, UPGRADE_TASK_COMMAND } from "../../state/tasks";
 import { Card } from "../../ui/Card";
 import { Cover } from "../../ui/Cover";
@@ -38,6 +39,7 @@ import type { MenuEntry } from "../../ui/Menu";
 import { MoreMenu } from "../../ui/MoreMenu";
 import { Tag } from "../../ui/Tag";
 import { TextInput } from "../../ui/TextInput";
+import { ADD_LOADER_COPY } from "./add-loader-copy";
 import { CloneInstanceModal } from "./CloneInstanceModal";
 import { HERO_COPY, SOURCE_LABEL } from "./copy";
 import { ExportModpackModal } from "./ExportModpackModal";
@@ -332,15 +334,24 @@ function StatusChip({ ref, appear, children }: { ref?: Ref<HTMLSpanElement>; app
   );
 }
 
-/** 安装标签的模板：整合包的就地更新与回滚（含中断后的收尾）以及升级游戏版本借安装中的占用，标签按任务换说法。 */
-const INSTALLING_LABEL = { install: HERO_COPY.installing, update: HERO_COPY.updating, rollback: HERO_COPY.rollingBack, upgrade: HERO_COPY.upgrading } as const;
+/**
+ * 安装标签的模板：整合包的就地更新与回滚（含中断后的收尾）以及升级游戏版本借安装中的占用，标签按任务换说法。
+ * 给原版实例安装加载器也是升级任务，标签按安装加载器说。
+ */
+const INSTALLING_LABEL = {
+  install: HERO_COPY.installing,
+  update: HERO_COPY.updating,
+  rollback: HERO_COPY.rollingBack,
+  upgrade: HERO_COPY.upgrading,
+  addLoader: ADD_LOADER_COPY.installing,
+} as const;
 
 /** 头图上的安装标签：自己订阅本实例任务的百分比文字，进度怎么走都只换这一枚标签，头图其余部分不重渲染。 */
 function InstallingTag({ instanceId }: { instanceId: string }) {
   const mode = useLauncherSelector((s) => {
     const task = installTask(s, instanceId);
     if (task === null) return "install" as const;
-    if (task.spec.command === UPGRADE_TASK_COMMAND) return "upgrade" as const;
+    if (task.spec.command === UPGRADE_TASK_COMMAND) return addsLoaderTask(task) ? ("addLoader" as const) : ("upgrade" as const);
     return modpackTaskOp(task) ?? ("install" as const);
   });
   const pct = useLauncherSelector((s) => {
