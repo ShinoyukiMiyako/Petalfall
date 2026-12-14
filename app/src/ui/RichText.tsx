@@ -1,7 +1,7 @@
 // 受限富文本的渲染：只画 richtext-parse.ts 节点树里的几种节点，不注入原始 HTML。资源介绍正文、Mod 更新日志、启动器更新说明、使用须知与隐私说明共用。
 // 链接的点击（含中键）一律拦下，交给外壳注入的打开方式：打开外部网址只有一个出口，打开失败有提示。
 // 配图与平台图标走同一条远程取图路径（经外壳登记、解码成位图画进 Canvas）：WebView 不直接请求图床，动图只显示首帧。
-// 资源介绍正文的配图主机不限（imageScope 为 body），其余几处与平台图标一样只认几个图片域名。
+// 资源介绍正文与 Mod 更新日志的配图主机不限（imageScope 为 body），其余几处与平台图标一样只认几个图片域名。
 
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { prepareDisplayCanvas, useDevicePixelRatio } from "../art/illustrations/canvas";
@@ -274,7 +274,7 @@ export interface RichTextProps {
   /** 由 parseMarkdown / parseHtml / parseBody 得到的节点树；解析放在调用方，便于按原文缓存。 */
   blocks: readonly Block[];
   className?: string;
-  /** 配图按哪种来源登记：资源介绍正文传 body（主机不限），其余几处用默认的 thumb（只认几个图片域名）。 */
+  /** 配图按哪种来源登记：资源介绍正文与 Mod 更新日志传 body（主机不限），其余几处用默认的 thumb（只认几个图片域名）。 */
   imageScope?: RemoteImageScope;
 }
 
