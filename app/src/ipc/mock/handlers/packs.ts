@@ -108,7 +108,7 @@ export const handlers: MockHandlers = {
   list_packs: (args): InstancePacksDto => {
     const id = str(args, "id");
     const content = mockPackContent(id);
-    const info = (fileName: string) => ({ description: DESCRIPTIONS[fileName] ?? null, icon: null });
+    const info = (fileName: string) => ({ description: Object.hasOwn(DESCRIPTIONS, fileName) ? DESCRIPTIONS[fileName] : null, icon: null });
     return {
       resource_packs: content.resource_packs.map((p) => ({ ...p, ...info(p.file_name) })),
       shader_packs: content.shader_packs.map((p) => ({ ...p, ...info(p.file_name) })),
