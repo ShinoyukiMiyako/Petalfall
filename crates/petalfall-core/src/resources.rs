@@ -1592,7 +1592,7 @@ pub(crate) mod tests {
     }
 
     /// 资源包与光影按哈希认出来源；新版本只取标明支持实例游戏版本的，装着的已是其中最新的不报。改过名的、认不出的、
-    /// 文件夹形式的不列。
+    /// 文件夹形式的不列。各份带上检查时在不在用：资源包看启用列表，光影看当前光影。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pack_origins_are_found_by_hash_and_updates_fit_the_game_version() {
         let env = Updating::for_games(&[
@@ -1609,6 +1609,11 @@ pub(crate) mod tests {
         // 光影文件夹里新版本已经在了：旧的那份不报更新；资源包文件夹里没有，照报
         env.put("shaderpacks/p-1.zip", b"one");
         env.put("shaderpacks/p-3.zip", b"three");
+        env.put(
+            "options.txt",
+            b"resourcePacks:[\"vanilla\",\"file/p-1.zip\"]\n",
+        );
+        env.put("config/iris.properties", b"shaderPack=p-3.zip\n");
         let listed: serde_json::Value =
             reqwest::get(format!("{}/project/proj/version", env.server.uri()))
                 .await
@@ -1677,6 +1682,7 @@ pub(crate) mod tests {
                     o.title.as_deref(),
                     o.current.version_id.as_str(),
                     o.latest.as_ref().map(|v| v.version_id.as_str()),
+                    o.enabled,
                 )
             })
             .collect();
@@ -1688,10 +1694,11 @@ pub(crate) mod tests {
                     "p-1.zip",
                     Some("材质"),
                     "v1",
-                    Some("v3")
+                    Some("v3"),
+                    true
                 ),
-                (PackKind::Shader, "p-1.zip", Some("材质"), "v1", None),
-                (PackKind::Shader, "p-3.zip", Some("材质"), "v3", None),
+                (PackKind::Shader, "p-1.zip", Some("材质"), "v1", None, false),
+                (PackKind::Shader, "p-3.zip", Some("材质"), "v3", None, true),
             ]
         );
     }

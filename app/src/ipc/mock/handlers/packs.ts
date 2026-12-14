@@ -71,7 +71,7 @@ function addLocalPack(id: string, source: string): { file_name: string; kind: Pa
 /**
  * 与后端一样：查过的是两个文件夹里的 .zip 文件；认出来源的才列，新版本只取标明支持实例游戏版本、又比装着的新、文件还不在同一个
  * 文件夹里的那个；同一工程并排放着几份时只给更新会换下的那几份。假后端的实例各有各的文件夹，没有共用目录的别的实例要留着旧文件，
- * 报出的更新都换得下，keeps_current 恒为 false。
+ * 报出的更新都换得下，keeps_current 恒为 false。enabled 照查的这一刻实例内容里的启用状态给。
  */
 function checkPackUpdates(id: string): PackUpdatesDto {
   const content = mockPackContent(id);
@@ -94,7 +94,8 @@ function checkPackUpdates(id: string): PackUpdatesDto {
         const [compat, best] = pickBest(kind, versions, instance);
         const newer = best !== null && compat.kind === "match" && versions.indexOf(best) < versions.indexOf(current) && !present(kind, best.file_name);
         const replaced = newer && outdatedPacks(id, kind, null, source, best.file_name).includes(pack.file_name);
-        return [{ kind, file_name: pack.file_name, platform: source.platform, project_id: source.projectId, title: project.title, current, latest: replaced ? best : null, keeps_current: false }];
+        const enabled = "load_order" in pack ? pack.load_order !== null : pack.active;
+        return [{ kind, file_name: pack.file_name, platform: source.platform, project_id: source.projectId, title: project.title, current, latest: replaced ? best : null, keeps_current: false, enabled }];
       }
     }
     return [];

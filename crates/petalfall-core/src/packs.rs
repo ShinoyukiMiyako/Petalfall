@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use petalfall_instance::{
     DiscoveredVersion, Disposer, InstancePacks, PackContent, PackKind, identify_pack,
-    read_instance_packs, select_shader, selected_packs, set_enabled_resource_packs,
+    is_pack_active, read_instance_packs, select_shader, selected_packs, set_enabled_resource_packs,
 };
 use petalfall_modplatform::{ModVersionInfo, Platform, ResourceType, hash_mod_file};
 use serde::Serialize;
@@ -86,6 +86,9 @@ pub struct PackOrigin {
     /// 文件），装上只是在旁边另放一份新版本，这份留着。并排几份时只标一份，挑法见 `keep_updates_on_replaced`。`latest` 为
     /// `None` 时为 `false`。
     pub keeps_current: bool,
+    /// 检查时这份在不在用：资源包在启用列表里，光影是当前光影（口径同列表，见 [`is_pack_active`]）。在读设置挑哪份报新版本
+    /// 之前读：之后才换过的，界面拿它与列表一比就知道「更新」该挪到哪一行、要再查一次。
+    pub enabled: bool,
 }
 
 /// 一次检查更新的结果。
@@ -213,7 +216,7 @@ impl Petalfall {
     /// 新版本只认标明支持实例游戏版本的：平台没标游戏版本、认不出实例的游戏版本时不报，拿不准能不能用的版本不当成更新推给
     /// 玩家。新旧按平台版本列表的发布先后比。新版本的文件已经在同一个文件夹里时也不报。只报在更新会换下的那几份上；一份都
     /// 换不下、几份都是共用目录的别的实例在用的时照报在其中一份上，标明装上是另放一份（`keeps_current`）。挑法见
-    /// `keep_updates_on_replaced`。
+    /// `keep_updates_on_replaced`。每份另带检查时在不在用（`enabled`），挑法随它变。
     pub async fn check_pack_updates(&self, version_id: &str) -> Result<PackUpdates> {
         self.guard_game_dir(GuardMode::Use).await?;
         let instance = self.resolve_instance(version_id).await?;
@@ -273,6 +276,7 @@ impl Petalfall {
                         current,
                         latest,
                         keeps_current: false,
+                        enabled: false,
                     })
                 }
             },
@@ -287,6 +291,7 @@ impl Petalfall {
             origin.title = titles
                 .get(&(origin.platform.display_name(), origin.project_id.clone()))
                 .cloned();
+            origin.enabled = is_pack_active(&working_dir, origin.kind, &origin.file_name).await?;
             // 新版本已经在文件夹里（共用目录的另一个实例装的，或玩家自己放的）：旧文件留着多半是别的实例还在用，
             // 再点更新也换不下它，不报。与安装时同一个判定：只差大小写的名字算同一个文件，内容还要就是新版本；平台上
             // 新版本沿用旧文件名时，占着这个名字的是旧版本，更新会换掉它，照报
