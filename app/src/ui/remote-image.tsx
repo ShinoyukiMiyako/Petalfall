@@ -29,21 +29,37 @@ export type RemoteImageState =
 /** 进入视口前这么远就开始加载。 */
 export const PRELOAD_MARGIN_PX = 200;
 
-/** 元素进入（视口外扩 200 px 的）范围后为 true，之后保持 true。 */
-export function useNearViewport(ref: RefObject<Element | null>): boolean {
+/**
+ * 元素进入（视口外扩 200 px 的）范围后为 true，之后保持 true。dwellMs 大于 0 时要在范围里连续停够这么久才算，
+ * 中途离开就重新计时：快速滚过的元素不算进入。
+ */
+export function useNearViewport(ref: RefObject<Element | null>, dwellMs = 0): boolean {
   const [near, setNear] = useState(false);
   useEffect(() => {
     const el = ref.current;
     if (near || !el) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) setNear(true);
+        if (dwellMs === 0) {
+          if (entries.some((e) => e.isIntersecting)) setNear(true);
+          return;
+        }
+        // 只观察这一个元素，同一批里先进后出时以最后一条为准
+        if (entries[entries.length - 1].isIntersecting) timer ??= setTimeout(() => setNear(true), dwellMs);
+        else {
+          clearTimeout(timer);
+          timer = undefined;
+        }
       },
       { rootMargin: `${PRELOAD_MARGIN_PX}px` },
     );
     observer.observe(el);
-    return () => observer.disconnect();
-  }, [ref, near]);
+    return () => {
+      observer.disconnect();
+      clearTimeout(timer);
+    };
+  }, [ref, near, dwellMs]);
   return near;
 }
 
@@ -111,8 +127,9 @@ async function register(resolve: RemoteImageResolver, url: string, scope: Remote
   }
 }
 
-async function decode(src: string, maxEdge: number) {
-  const response = await fetch(src, { mode: "cors" });
+async function decode(src: string, maxEdge: number, signal: AbortSignal) {
+  // 带上中止信号：组件卸载或换了参数时还没取完的请求随之撤掉，不在后面占着连接、排着生成缩略图
+  const response = await fetch(src, { mode: "cors", signal });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const full = await createImageBitmap(await response.blob());
   const naturalWidth = full.width;
@@ -155,7 +172,7 @@ export function useRemoteImage(url: string | null, enabled: boolean, maxEdge: nu
     const keeps = (prev: typeof state) => prev !== null && prev.url === url && prev.value.status === "ready";
     setState((prev) => (keeps(prev) ? prev : { url, value: { status: "loading" } }));
     register(resolve, url, scope, controller.signal)
-      .then((src) => decode(src, maxEdge))
+      .then((src) => decode(src, maxEdge, controller.signal))
       .then(
         (result) => {
           if (controller.signal.aborted) {
@@ -165,7 +182,7 @@ export function useRemoteImage(url: string | null, enabled: boolean, maxEdge: nu
           setState({ url, value: { status: "ready", ...result } });
         },
         (error: unknown) => {
-          // 卸载或换了参数：排队中撤下的、取完没人要的都不算失败
+          // 卸载或换了参数：排队中撤下的、取到一半中止的、取完没人要的都不算失败
           if (controller.signal.aborted) return;
           console.warn(`[thumb] 远程图片加载失败，改用回落图形：${url}`, error);
           const waitedMs = performance.now() - started;
