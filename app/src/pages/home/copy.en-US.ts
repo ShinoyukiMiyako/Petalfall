@@ -32,8 +32,14 @@ export const HOME_COPY = {
   noAccount: "Not signed in",
   addAccount: "Add account",
   manageAccount: "Manage accounts",
-  downloads: (active: number, paused: number) =>
-    paused === 0 ? `${active} ${downloadNoun(active)}` : active === 0 ? `${paused} paused ${downloadNoun(paused)}` : `${active} downloading, ${paused} paused`,
+  downloads: {
+    downloading: (n: number) => `${n} downloading`,
+    running: (n: number) => `${n} ${n === 1 ? "task" : "tasks"} in progress`,
+    paused: (n: number) => `${n} paused`,
+    pausedOnly: (n: number) => `${n} paused ${downloadNoun(n)}`,
+    queued: (n: number) => `${n} queued`,
+    separator: ", ",
+  },
   downloadsProgress: "Overall download progress",
   today: "Today",
   todayNone: "Not yet",

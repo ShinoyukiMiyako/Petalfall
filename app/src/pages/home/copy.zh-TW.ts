@@ -23,8 +23,14 @@ export const HOME_COPY = {
   noAccount: "尚未登入帳號",
   addAccount: "新增帳號",
   manageAccount: "管理帳號",
-  downloads: (active: number, paused: number) =>
-    paused === 0 ? `${active} 個下載中` : active === 0 ? `${paused} 個下載已暫停` : `${active} 個下載中，${paused} 個已暫停`,
+  downloads: {
+    downloading: (n: number) => `${n} 個下載中`,
+    running: (n: number) => `${n} 個任務進行中`,
+    paused: (n: number) => `${n} 個已暫停`,
+    pausedOnly: (n: number) => `${n} 個下載已暫停`,
+    queued: (n: number) => `${n} 個排隊中`,
+    separator: "，",
+  },
   downloadsProgress: "下載總進度",
   today: "今天",
   todayNone: "尚未開始",

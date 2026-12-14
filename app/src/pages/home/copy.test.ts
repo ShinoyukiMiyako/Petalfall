@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HOME_COPY, greeting, mondayIndex } from "./copy";
+import { type DownloadCounts, HOME_COPY, downloadsLine, greeting, mondayIndex } from "./copy";
 
 const at = (h: number, m = 0) => new Date(2026, 9, 30, h, m);
 
@@ -33,9 +33,32 @@ describe("问候与日期行", () => {
     expect(HOME_COPY.calendarSubtitle(2026, 10, 18, 2480)).toBe("2026年10月 · 18 天 · 共 41 小时 20 分钟");
   });
 
-  it("问候卡的下载行把暂停着的单列", () => {
-    expect(HOME_COPY.downloads(2, 0)).toBe("2 个下载中");
-    expect(HOME_COPY.downloads(1, 2)).toBe("1 个下载中，2 个已暂停");
-    expect(HOME_COPY.downloads(0, 2)).toBe("2 个下载已暂停");
+});
+
+describe("问候卡的下载行", () => {
+  const counts = (c: Partial<DownloadCounts>): DownloadCounts => ({ downloading: 0, local: 0, paused: 0, queued: 0, ...c });
+
+  it("下载中只数在跑的下载类任务，暂停着的与排队的各自单列，为 0 的一段不写", () => {
+    expect(downloadsLine(counts({ downloading: 2 }))).toBe("2 个下载中");
+    expect(downloadsLine(counts({ downloading: 1, paused: 2 }))).toBe("1 个下载中，2 个已暂停");
+    expect(downloadsLine(counts({ downloading: 1, queued: 3 }))).toBe("1 个下载中，3 个排队");
+    expect(downloadsLine(counts({ downloading: 1, paused: 1, queued: 1 }))).toBe("1 个下载中，1 个已暂停，1 个排队");
+  });
+
+  it("开始了的全都暂停着：说下载已暂停，排队的另计，不算进下载中", () => {
+    expect(downloadsLine(counts({ paused: 2 }))).toBe("2 个下载已暂停");
+    expect(downloadsLine(counts({ paused: 1, queued: 2 }))).toBe("1 个下载已暂停，2 个排队");
+  });
+
+  it("只有本地任务在跑：说任务进行中，不说成下载；有下载在跑时本地任务不另写", () => {
+    expect(downloadsLine(counts({ local: 1 }))).toBe("1 个任务进行中");
+    expect(downloadsLine(counts({ local: 1, paused: 1 }))).toBe("1 个任务进行中，1 个已暂停");
+    expect(downloadsLine(counts({ local: 2, queued: 1 }))).toBe("2 个任务进行中，1 个排队");
+    expect(downloadsLine(counts({ downloading: 1, local: 1 }))).toBe("1 个下载中");
+  });
+
+  it("只有排队的：只写排队的个数；一个活动任务都没有是调用方的错", () => {
+    expect(downloadsLine(counts({ queued: 2 }))).toBe("2 个排队");
+    expect(() => downloadsLine(counts({}))).toThrow();
   });
 });

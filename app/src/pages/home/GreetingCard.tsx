@@ -12,6 +12,7 @@ import { AccountFigure } from "../../art/skin/AccountFigure";
 import { BOOT_SLICE_ERROR, accountKindLabel } from "../../copy/flows";
 import type { Account } from "../../domain/adapt";
 import { formatPlaytime } from "../../domain/format";
+import type { Task } from "../../domain/types";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { fade } from "../../lib/motion";
 import { useReflow } from "../../lib/reflow";
@@ -22,7 +23,7 @@ import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { skinSource, useSkinInfo } from "../../state/queries/home";
 import { activeAccount, activeTasks } from "../../state/selectors";
-import { allPaused } from "../../state/tasks";
+import { allPaused, DOWNLOADS_WHEN_RUNNING } from "../../state/tasks";
 import type { SliceStatus } from "../../state/store";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
@@ -34,7 +35,7 @@ import { Skeleton } from "../../ui/Skeleton";
 import { Tag } from "../../ui/Tag";
 import { Tooltip } from "../../ui/Tooltip";
 import { minutesOn, streakDays } from "./activity";
-import { HOME_COPY, greeting } from "./copy";
+import { type DownloadCounts, HOME_COPY, downloadsLine, greeting } from "./copy";
 import { SKELETON_SIZE } from "./layout";
 import type { PlayView } from "./play-view";
 import s from "./home.module.css";
@@ -66,9 +67,11 @@ export function GreetingCard({ span, play }: GreetingCardProps) {
   const mounted = useMounted();
   // 名字一行随账户出没（没有账户、读取出错时不占这一行），下面的账户行沿 settle 滑到新位置
   const bodyRef = useReflow<HTMLDivElement>();
-  // 只订阅活动任务的个数、其中暂停着的个数与平均进度：它们随下载进度变是应当的，别的状态变化不让问候卡重渲染
-  const taskCount = useLauncherSelector((s) => activeTasks(s).length);
-  const pausedCount = useLauncherSelector((s) => activeTasks(s).filter((t) => t.status === "paused").length);
+  // 只订阅下载行的文字、是否全都暂停着与平均进度：它们随下载进度变是应当的，别的状态变化不让问候卡重渲染
+  const downloadsTitle = useLauncherSelector((s) => {
+    const tasks = activeTasks(s);
+    return tasks.length === 0 ? null : downloadsLine(downloadCounts(tasks));
+  });
   // 开始了的全都暂停着时进度条换成 warn，与下载入口的总进度环、下载任务页的吞吐卡一致
   const stalled = useLauncherSelector((s) => allPaused(activeTasks(s)));
   const taskProgress = useLauncherSelector((s) => {
@@ -166,12 +169,12 @@ export function GreetingCard({ span, play }: GreetingCardProps) {
       <div className={cx(s.greetFoot, shown !== null && s.greetFootFigure)}>
         {/* 下载开始时这一行淡入、全部结束时淡出；底栏贴底，下面的两个数字不动 */}
         <Appear>
-          {taskProgress !== null && (
+          {downloadsTitle !== null && taskProgress !== null && (
             <List key="downloads">
               <ListRow
                 size="lg"
                 leading={<Icon name="download" size={18} />}
-                title={HOME_COPY.downloads(taskCount - pausedCount, pausedCount)}
+                title={downloadsTitle}
                 progress={<ProgressBar value={taskProgress} tone={stalled ? "warn" : "info"} size="sm" label={HOME_COPY.downloadsProgress} />}
                 onClick={() => go({ page: "tasks" })}
               />
@@ -202,6 +205,17 @@ export function GreetingCard({ span, play }: GreetingCardProps) {
       </Appear>
     </Card>
   );
+}
+
+/** 活动任务按下载行的口径分开数（见 copy.ts 的 downloadsLine）。 */
+function downloadCounts(tasks: readonly Task[]): DownloadCounts {
+  const running = tasks.filter((t) => t.status === "running");
+  return {
+    downloading: running.filter((t) => DOWNLOADS_WHEN_RUNNING[t.kind]).length,
+    local: running.filter((t) => !DOWNLOADS_WHEN_RUNNING[t.kind]).length,
+    paused: tasks.filter((t) => t.status === "paused").length,
+    queued: tasks.filter((t) => t.status === "queued").length,
+  };
 }
 
 /** 今天与连续两个数字的骨架：每块照真实的数值行与说明行画，行高相同。 */
