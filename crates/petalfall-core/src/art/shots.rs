@@ -245,8 +245,9 @@ fn dimensions(path: &Path) -> Option<(u32, u32)> {
 /// 游戏画面本身不透明。
 ///
 /// PNG 逐行解、边解边缩，不受卡面图片的解码上限：按窗口几倍分辨率拍的大截图边长常过 8192（2560 × 1440 下
-/// OptiFine 的 4 倍截图是 10240 × 5760），整幅解码要两百多 MB。JPEG 解码时就按比例缩小，见 [`jpeg_shrink`]。
-/// 隔行扫描的 PNG 取不到逐行的整行像素，仍整幅解码，上限同卡面图片。
+/// OptiFine 的 4 倍截图是 10240 × 5760），整幅解码要两百多 MB。JPEG 解码时就按比例缩小，见 [`jpeg_shrink`]；
+/// 那样解不了的（文件截断或缺结尾标记，jpeg-decoder 读到末尾即报错；估出的内存超过上限）退回整幅解码，image 的
+/// 解码器能补齐截断的部分。隔行扫描的 PNG 取不到逐行的整行像素，仍整幅解码，上限同卡面图片。
 fn thumbnail(path: &Path) -> Result<Vec<u8>, String> {
     let small = match png_rows(path)? {
         Some(mut rows) => {
@@ -259,19 +260,16 @@ fn thumbnail(path: &Path) -> Result<Vec<u8>, String> {
             shrink.finish()
         }
         None => {
-            let mut reader = ImageReader::open(path)
-                .and_then(ImageReader::with_guessed_format)
-                .map_err(|err| err.to_string())?;
+            let reader = open_image(path)?;
             if reader.format() == Some(ImageFormat::Jpeg) {
-                jpeg_shrink(reader.into_inner())?
+                jpeg_shrink(reader.into_inner()).or_else(|scaled| {
+                    tracing::info!(path = %path.display(), reason = %scaled, "JPEG 截图按比例缩小解码不了，改为整幅解码");
+                    whole_shrink(open_image(path)?).map_err(|whole| {
+                        format!("按比例缩小解码失败：{scaled}；整幅解码也失败：{whole}")
+                    })
+                })?
             } else {
-                reader.limits(decode_limits());
-                let image = reader.decode().map_err(|err| err.to_string())?.into_rgb8();
-                let mut shrink = AreaShrink::new(image.width(), image.height());
-                for row in image.as_raw().chunks_exact(image.width() as usize * 3) {
-                    shrink.push_row(row, 3);
-                }
-                shrink.finish()
+                whole_shrink(reader)?
             }
         }
     };
@@ -285,6 +283,23 @@ fn thumbnail(path: &Path) -> Result<Vec<u8>, String> {
         )
         .map_err(|err| err.to_string())?;
     Ok(bytes)
+}
+
+fn open_image(path: &Path) -> Result<ImageReader<BufReader<File>>, String> {
+    ImageReader::open(path)
+        .and_then(ImageReader::with_guessed_format)
+        .map_err(|err| err.to_string())
+}
+
+/// 整幅解码再按面积平均缩小，限额同卡面图片的导入。
+fn whole_shrink(mut reader: ImageReader<BufReader<File>>) -> Result<RgbImage, String> {
+    reader.limits(decode_limits());
+    let image = reader.decode().map_err(|err| err.to_string())?.into_rgb8();
+    let mut shrink = AreaShrink::new(image.width(), image.height());
+    for row in image.as_raw().chunks_exact(image.width() as usize * 3) {
+        shrink.push_row(row, 3);
+    }
+    Ok(shrink.finish())
 }
 
 /// 不隔行的 PNG 交出读到第一行像素之前的解码器，输出统一成每通道 8 位；别的格式与隔行扫描的 PNG 交出 None。
@@ -708,6 +723,38 @@ mod tests {
         for (x, color) in [(10, red), (200, red), (280, blue), (470, blue)] {
             let pixel = thumb.get_pixel(x, 5);
             assert!(near(pixel, color, 10), "({x}, 5) {pixel:?}");
+        }
+    }
+
+    /// 缺结尾标记、或只剩前七成的 JPEG 照样有缩略图：jpeg-decoder 读到文件末尾就报错，退回整幅解码，缺的部分由
+    /// image 的解码器补上。留下的上部颜色照旧。
+    #[tokio::test]
+    async fn truncated_jpeg_screenshots_still_get_a_thumbnail() {
+        let fx = Fixture::new();
+        let red = [200, 40, 40];
+        let pixels: Vec<u8> = (0..1920 * 1080).flat_map(|_| red).collect();
+        let mut whole = Vec::new();
+        JpegEncoder::new(&mut whole)
+            .write_image(&pixels, 1920, 1080, ExtendedColorType::Rgb8)
+            .unwrap();
+        assert!(whole.ends_with(&[0xFF, 0xD9]));
+        let shots = fx
+            .register(vec![
+                fx.put("no-end.jpg", &whole[..whole.len() - 2]),
+                fx.put("cut.jpg", &whole[..whole.len() * 7 / 10]),
+            ])
+            .await;
+
+        for shot in &shots {
+            let (_, body) = found(
+                fx.service
+                    .respond(&format!("/shot-thumb/{}", shot.key), None)
+                    .await,
+            );
+            let thumb = image::load_from_memory(&body).unwrap().to_rgb8();
+            assert_eq!(thumb.dimensions(), (480, 270), "{}", shot.file.file_name);
+            let pixel = thumb.get_pixel(240, 20);
+            assert!(near(pixel, red, 10), "{}：{pixel:?}", shot.file.file_name);
         }
     }
 
