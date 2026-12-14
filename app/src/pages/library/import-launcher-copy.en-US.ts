@@ -30,7 +30,7 @@ export const IMPORT_LAUNCHER_COPY = {
   instancesLabel: (launcher: string) => `Instances in ${launcher}`,
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "Some components skipped",
-  /** 原因自己就是完整的一句（Couldn't parse …），不再加前缀。 */
+  /** 原因自己就是完整的一句（Couldn't parse …；导入不了的只有原因那一段，如 The loader … isn't supported），不再加前缀。 */
   broken: (reason: string) => reason,
 
   profilesHint: "Select the installations to import. Each installation becomes a separate instance.",

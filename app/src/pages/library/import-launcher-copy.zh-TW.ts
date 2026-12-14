@@ -30,7 +30,7 @@ export const IMPORT_LAUNCHER_COPY = {
   instancesLabel: (launcher: string) => joinMixed(launcher, "中的實例"),
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "部分元件不匯入",
-  /** 原因自己就是完整的一句（「無法解析」之类），不再加前缀。 */
+  /** 原因自己就是完整的一句（「無法解析」之类；导入不了的只有原因那一段，如「不支援載入器」），不再加前缀。 */
   broken: (reason: string) => reason,
 
   profilesHint: "勾選要匯入的安裝設定，每個安裝設定將匯入為一個實例。",

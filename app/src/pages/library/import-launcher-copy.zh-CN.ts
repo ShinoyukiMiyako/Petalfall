@@ -35,6 +35,7 @@ export const IMPORT_LAUNCHER_COPY = {
   instancesLabel: (launcher: string) => joinMixed(launcher, "中的实例"),
   instanceMeta: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
   partialTag: "部分组件不导入",
+  /** 读不出的一行，标题已指认实例；导入不了的原因只有原因那一段（不再带「无法导入」与路径），接在前缀后面。 */
   broken: (reason: string) => `无法读取：${reason}`,
 
   /** 官方启动器一组的说明：这一组的行是勾选，不是点开。 */

@@ -2,7 +2,7 @@
 // 写入版本设置后由 store 的动作让 foreign:launcher-settings 失效。都是按需查询：弹窗没开、参数还没定时 key 为 null，不发请求。
 // 后端给的原因与不导入的组件是种类加参数，在这里写成当前语言的句子，组件拿到的都是字符串。
 
-import { failureReasonText, ignoredReasonText, unsupportedComponentText } from "../../copy/backend-reasons";
+import { failureReasonText, foreignBrokenReasonText, ignoredReasonText, unsupportedComponentText } from "../../copy/backend-reasons";
 import type { IgnoredReasonDto, UnsupportedComponentDto } from "../../ipc/backend-reasons";
 import { isIpcError } from "../../ipc/errors";
 import {
@@ -51,7 +51,7 @@ const wordedSettings = (raw: MappedSettingsDto<IgnoredReasonDto>): MappedSetting
 const wordedSource = (raw: RawForeignSource): ForeignSourceDto => ({
   ...raw,
   instances: raw.instances.map(wordedInstance),
-  broken: raw.broken.map((broken) => ({ ...broken, reason: failureReasonText(broken.reason) })),
+  broken: raw.broken.map((broken) => ({ ...broken, reason: foreignBrokenReasonText(broken.reason) })),
 });
 
 const wordedImportPreview = (raw: RawForeignImportPreview): ForeignImportPreviewDto => ({ ...raw, instance: wordedInstance(raw.instance), mapped: wordedSettings(raw.mapped) });

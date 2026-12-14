@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { APP_NAME_ZH_TW } from "../lib/app-info";
-import { failureReasonText, foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, rollbackBlockText, stampProblemText, versionsTruncatedText } from "./backend-reasons";
+import { failureReasonText, foreignBrokenReasonText, foreignInvalidErrorText, foreignUnsupportedErrorText, ignoredReasonText, moveFollowUpReasonText, publishStageText, rollbackBlockText, stampProblemText, versionsTruncatedText } from "./backend-reasons";
 
 const IO = { kind: "io", path: "D:\\mc", error: "存取被拒。 (os error 5)" } as const;
 
@@ -9,6 +9,7 @@ describe("后端原因的繁体说法", () => {
     expect(ignoredReasonText({ kind: "max_memory_only" })).toBe(`${APP_NAME_ZH_TW}只設定最大記憶體`);
     expect(foreignInvalidErrorText("D:\\a.json", { kind: "launch_settings", fault: "syntax", line: 2, column: 7 })).toBe("無法解析 D:\\a.json：實例的啟動設定無效（JSON 格式無效（第 2 行第 7 欄））");
     expect(foreignUnsupportedErrorText("D:\\a", { kind: "several_loaders", names: ["Fabric Loader", "Forge"] })).toBe("無法匯入 D:\\a：實例同時使用了多個載入器：Fabric Loader、Forge");
+    expect(foreignBrokenReasonText({ kind: "foreign_unsupported", dir: "D:\\a", reason: { kind: "several_loaders", names: ["Fabric Loader", "Forge"] } })).toBe("實例同時使用了多個載入器：Fabric Loader、Forge");
   });
 
   it("变更历史不可回滚的原因与升级预检的截断", () => {
