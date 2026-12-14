@@ -186,7 +186,7 @@ describe("取消任务前的确认", () => {
     it("运行中的更新：说明替换开始后会做完，不说实例会被删除，取消键是「继续下载」", () => {
       const update = syncTask("update_modpack", { versionId: "fo-650", planDigest: "d", confirmed: [], choices: { keep_missing: [] } }, "更新整合包 FO");
       expect(cancelTaskConfirm(state, update)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("更新整合包 FO", "优化包"), cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" });
-      expect(cancelTaskConfirm(state, update)?.body).toBe("开始替换文件之前取消，「优化包」保持原样；替换一旦开始，会做完再结束。");
+      expect(cancelTaskConfirm(state, update)?.body).toBe("开始替换文件之前取消，「优化包」将保持原样。替换一旦开始，将完成后再结束。");
     });
 
     it("运行中的回滚：同一句说明，只从备份放回文件，取消键是「不取消」", () => {

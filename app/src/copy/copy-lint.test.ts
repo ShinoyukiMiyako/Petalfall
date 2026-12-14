@@ -322,6 +322,7 @@ const EXCEPTIONS: readonly { file: string; text: string; why: string }[] = [
   { file: "./shell.ts", text: "还原", why: "标题栏窗口按钮沿用 Windows 自己的叫法，与存档的「恢复」不是一回事" },
   { file: "./crash.ts", text: "你认真的吗...?", why: "彩蛋台词，半角的省略号和问号就是这句话的语气" },
   { file: "./common.ts", text: '名称中不能包含 \\\\ / : * ? " < > | 这些字符', why: "列出的就是 Windows 文件名里不能用的字符本身" },
+  { file: "../pages/instance/hooks-copy.ts", text: '命令在游戏的工作目录中执行，可使用变量 INST_NAME、INST_ID、INST_DIR、INST_MC_DIR 与 INST_JAVA，写作 "%INST_JAVA%" 或 "$INST_JAVA"。值含空格或 & 时请加双引号。', why: "双引号是写进命令里的字符本身" },
   { file: "./accounts.ts", text: "请家庭组管理员在 Microsoft 家庭中将此账户加入家庭组，然后重试。", why: "要家庭组管理员在微软那边操作" },
   { file: "./notices.ts", text: `将直接结束「${HOLE}」的游戏进程，未保存的进度可能丢失。如需正常退出，请在游戏菜单中保存并退出。`, why: "要用户在游戏里操作" },
   { file: "./compat-reasons.ts", text: "该实例未安装 Mod 加载器", why: "只装着 OptiFine 的实例也给这一句，它有加载器，只是加载不了 Mod" },

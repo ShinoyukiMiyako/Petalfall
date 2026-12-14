@@ -254,7 +254,7 @@ describe("披风区：正版账户", () => {
       ["不显示披风", null],
     ]);
     expect(tile("未命名披风").hasAttribute("aria-busy")).toBe(false);
-    expect(toasts()).toEqual([["success", "披风已更换", "游戏中需重新进入世界或服务器后才能显示新披风。"]]);
+    expect(toasts()).toEqual([["success", "披风已更换", "游戏中需重新进入世界或服务器后才能显示新披风"]]);
     expect(skinDialogOpen()).toBe(true);
   });
 
@@ -290,8 +290,8 @@ describe("披风区：正版账户", () => {
     await click(tile("不显示披风"));
     expect(capes.setCape.mock.calls).toEqual([[hanami.uuid, null]]);
     expect(toasts()).toEqual([
-      ["success", "已不显示披风", "游戏中需重新进入世界或服务器后才能生效。"],
-      ["info", "更改可能稍后才显示", "服务器已接受此次更改，读回的档案仍是之前的披风。请稍后刷新账户信息。"],
+      ["success", "已不显示披风", "游戏中需重新进入世界或服务器后才能生效"],
+      ["info", "更改可能稍后才显示", "服务器已接受此次更改，读回的档案仍是之前的披风。请稍后刷新账户信息"],
     ]);
   });
 
@@ -300,7 +300,7 @@ describe("披风区：正版账户", () => {
     await mount();
     await openFromSpotlight();
     await click(tile("未命名披风"));
-    expect(toasts()).toEqual([["info", "披风已更换", "服务器上的更换已生效。账户 Hanami 已在更换期间删除。"]]);
+    expect(toasts()).toEqual([["info", "披风已更换", "服务器上的更换已生效。账户 Hanami 已在更换期间删除"]]);
   });
 
   it("一件披风都没有：只写一句说明，没有「不显示披风」", async () => {
@@ -434,7 +434,7 @@ describe("披风区：外置登录账户", () => {
     await click(buttonIn(capeArea(), "上传披风"));
     expect(capes.uploadCape.mock.calls).toEqual([[kumo.uuid, DRAFT.key]]);
     expect(callsOf(ipc, "skin_info").slice(skinReads)).toContainEqual({ accountUuid: kumo.uuid });
-    expect(toasts()).toEqual([["success", "披风已更换", "游戏中需重新进入世界或服务器后才能显示新披风。"]]);
+    expect(toasts()).toEqual([["success", "披风已更换", "游戏中需重新进入世界或服务器后才能显示新披风"]]);
     expect(capeArea().querySelector('[role="img"]')).toBeNull();
     expect(skinDialogOpen()).toBe(true);
   });
@@ -462,7 +462,7 @@ describe("披风区：外置登录账户", () => {
     expect(fetched).toContain(`http://petalfall-tex.localhost/draft/${next.key}.png`);
     reply.resolve(DONE);
     await flush();
-    expect(toasts()).toEqual([["success", "披风已更换", "游戏中需重新进入世界或服务器后才能显示新披风。"]]);
+    expect(toasts()).toEqual([["success", "披风已更换", "游戏中需重新进入世界或服务器后才能显示新披风"]]);
     expect(capeArea().querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("新披风");
 
     await click(buttonIn(capeArea(), "上传披风"));
@@ -498,7 +498,7 @@ describe("披风区：外置登录账户", () => {
     await click(buttonIn(capeArea(), "清除披风"));
     await click(buttonIn(dialogTitled("清除披风？"), "清除披风"));
     expect(capes.resetCape.mock.calls).toEqual([[kumo.uuid]]);
-    expect(toasts()).toEqual([["success", "披风已清除", "游戏中需重新进入世界或服务器后才能生效。"]]);
+    expect(toasts()).toEqual([["success", "披风已清除", "游戏中需重新进入世界或服务器后才能生效"]]);
     expect(skinDialogOpen()).toBe(true);
   });
 });

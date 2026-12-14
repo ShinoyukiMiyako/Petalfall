@@ -105,7 +105,7 @@ export const PALETTE_COPY = {
   addOffline: "新增離線帳號",
   searchDiscover: (query: string) => `在探索頁搜尋「${query}」`,
   pluginsUnreadable: "無法讀取外掛命令",
-  pluginCrashed: "外掛執行時發生錯誤，詳細資訊已寫入外掛記錄檔。",
+  pluginCrashed: "外掛執行時發生錯誤，詳細資訊已寫入外掛記錄檔",
   footSelect: "選擇",
   footRun: "執行",
   footOpen: "隨時開啟",
@@ -126,13 +126,13 @@ export const DROP_COPY = {
   packsHint: "放開以新增資源包或光影",
   packsLocked: "目前無法新增資源包或光影",
   mixedTitle: "無法同時匯入不同種類的檔案",
-  mixedBody: (kinds) => `拖入的檔案包含${kinds.join("、")}。請按種類分別拖入。`,
+  mixedBody: (kinds) => `拖入的檔案包含${kinds.join("、")}。請按種類分別拖入`,
   groupName: { modpack: "整合包", world: "存檔", packs: "資源包或光影", data_packs: "資料包" },
   oneAtATimeTitle: "部分檔案未匯入",
-  oneAtATimeBody: (name) => `整合包與存檔每次只能匯入一個，已開啟「${name}」。`,
+  oneAtATimeBody: (name) => `整合包與存檔每次只能匯入一個，已開啟「${name}」`,
   refusedOne: (name) => `無法匯入「${name}」`,
   refusedSome: (count) => `${count} 個檔案無法匯入`,
-  noInstance: { title: "沒有可用的實例", body: "存檔、資源包、光影與資料包需要放入實例。請先建立實例。" },
+  noInstance: { title: "沒有可用的實例", body: "存檔、資源包、光影與資料包需要放入實例。請先建立實例" },
 } satisfies Copy<typeof zh.DROP_COPY>;
 
 export const LOCAL_FILE_COPY = {
@@ -141,6 +141,9 @@ export const LOCAL_FILE_COPY = {
   wrappedResourcePack: (folder) => `資源包位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，在實例的「資源」分頁中新增此資料夾。`,
   wrappedShader: (folder) => `光影位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，在實例的「資源」分頁中新增此資料夾。`,
   wrappedDataPack: (folder) => `資料包位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，將此資料夾放入存檔的 datapacks 資料夾。`,
+  wrappedResourcePackToast: (folder) => `資源包位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，在實例的「資源」分頁中新增此資料夾`,
+  wrappedShaderToast: (folder) => `光影位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，在實例的「資源」分頁中新增此資料夾`,
+  wrappedDataPackToast: (folder) => `資料包位於壓縮檔內的資料夾「${folder}」中，遊戲無法識別。請解壓縮後，將此資料夾放入存檔的 datapacks 資料夾`,
 } satisfies Copy<typeof zh.LOCAL_FILE_COPY>;
 
 export const FILE_PICK_COPY = {

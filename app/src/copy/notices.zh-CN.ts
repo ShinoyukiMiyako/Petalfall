@@ -235,7 +235,7 @@ export const CONFIRM_COPY = {
   /** 整合包的就地更新、回滚与处理中断：替换文件开始之后不再理会取消，做完才结束。 */
   cancelModpackUpdate: (taskTitle: string, instance: string) => ({
     title: `取消${quoted(taskTitle)}？`,
-    body: `开始替换文件之前取消，「${instance}」保持原样；替换一旦开始，会做完再结束。`,
+    body: `开始替换文件之前取消，「${instance}」将保持原样。替换一旦开始，将完成后再结束。`,
     confirmLabel: "取消任务",
   }),
   cancelAll: (count: number, body: string) => ({ title: `取消全部 ${count} 个任务？`, body, confirmLabel: "全部取消" }),

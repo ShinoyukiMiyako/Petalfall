@@ -109,12 +109,14 @@ export const SENTENCE_END = "。" satisfies Copy<typeof zh.SENTENCE_END>;
 export const APP_NOT_APPROVED = {
   title: "登入應用程式未獲核准",
   body: `${APP_NAME_ZH_TW}使用的 Microsoft 應用程式（client_id）尚未獲准存取 Minecraft 服務，與帳號或網路無關。可在「設定 > ${SETTINGS_SECTION_LABEL.general} > 進階」中更換為已獲核准的 client_id。`,
+  toastBody: `${APP_NAME_ZH_TW}使用的 Microsoft 應用程式（client_id）尚未獲准存取 Minecraft 服務，與帳號或網路無關。可在「設定 > ${SETTINGS_SECTION_LABEL.general} > 進階」中更換為已獲核准的 client_id`,
   fixLabel: "開啟設定",
 } satisfies Copy<typeof zh.APP_NOT_APPROVED>;
 
 export const MSA_CLIENT_ID_MISSING = {
   title: "此版本未內建 Microsoft 登入",
   body: `此版本的${APP_NAME_ZH_TW}未內建 Microsoft 應用程式的 client_id，自行建置與 fork 的版本都是如此。如需登入，請在「設定 > ${SETTINGS_SECTION_LABEL.general} > 進階」中填入自行註冊並獲得核准的 client_id。`,
+  toastBody: `此版本的${APP_NAME_ZH_TW}未內建 Microsoft 應用程式的 client_id，自行建置與 fork 的版本都是如此。如需登入，請在「設定 > ${SETTINGS_SECTION_LABEL.general} > 進階」中填入自行註冊並獲得核准的 client_id`,
   reason: "此版本未內建 Microsoft 登入，在設定中填入 client_id 後即可使用",
   onboardingReason: "此版本未內建 Microsoft 登入，請先完成首次啟動精靈，再到設定中填入 client_id",
   fixLabel: "開啟設定",

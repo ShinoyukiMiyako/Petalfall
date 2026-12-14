@@ -528,7 +528,7 @@ describe("取消前的确认", () => {
     it("运行中的更新要确认：替换开始前取消保持原样、开始后做完，取消键是继续下载", () => {
       expect(cancelConfirm(syncTask("update_modpack", UPDATE_ARGS))).toEqual({
         title: "取消「更新整合包 FO」？",
-        body: "开始替换文件之前取消，「生存整合」保持原样；替换一旦开始，会做完再结束。",
+        body: "开始替换文件之前取消，「生存整合」将保持原样。替换一旦开始，将完成后再结束。",
         confirmLabel: "取消任务",
         cancelLabel: "继续下载",
         tone: "danger",
@@ -537,14 +537,14 @@ describe("取消前的确认", () => {
 
     it("运行中的回滚同样要确认，取消键是不取消", () => {
       expect(cancelConfirm(syncTask("rollback_modpack", { backupId: "b1", allowUnlisted: false }))).toMatchObject({
-        body: "开始替换文件之前取消，「生存整合」保持原样；替换一旦开始，会做完再结束。",
+        body: "开始替换文件之前取消，「生存整合」将保持原样。替换一旦开始，将完成后再结束。",
         cancelLabel: "不取消",
       });
     });
 
     it("中断后的收尾两个方向都要确认：继续完成按更新、回到中断前的版本按回滚", () => {
-      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "complete" }))).toMatchObject({ body: "开始替换文件之前取消，「生存整合」保持原样；替换一旦开始，会做完再结束。", cancelLabel: "继续下载" });
-      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "revert" }))).toMatchObject({ body: "开始替换文件之前取消，「生存整合」保持原样；替换一旦开始，会做完再结束。", cancelLabel: "不取消" });
+      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "complete" }))).toMatchObject({ body: "开始替换文件之前取消，「生存整合」将保持原样。替换一旦开始，将完成后再结束。", cancelLabel: "继续下载" });
+      expect(cancelConfirm(syncTask("finish_modpack_update", { mode: "revert" }))).toMatchObject({ body: "开始替换文件之前取消，「生存整合」将保持原样。替换一旦开始，将完成后再结束。", cancelLabel: "不取消" });
     });
 
     it("排队中的更新直接取消；导入整合包仍写实例将被删除", () => {

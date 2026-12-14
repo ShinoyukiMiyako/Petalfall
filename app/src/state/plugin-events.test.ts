@@ -58,7 +58,7 @@ describe("插件通知", () => {
 
   it("疑似引导输入登录代码：不显示原文，换成警告", async () => {
     await send(notify({ tone: "info", text: "", screened: "device_code" }));
-    expect(toasts(store)).toEqual([["warning", PLUGIN_COPY.notifyTitle("服务器公告板"), PLUGIN_COPY.screenedDeviceCode]]);
+    expect(toasts(store)).toEqual([["warning", PLUGIN_COPY.notifyTitle("服务器公告板"), PLUGIN_COPY.screenedDeviceCodeNotice]]);
   });
 
   it("提到运行命令：原文照显示，警告排在原文前面", async () => {

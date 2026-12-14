@@ -139,6 +139,8 @@ export const SENTENCE_END = "。";
 export const APP_NOT_APPROVED = {
   title: "登录应用未获批准",
   body: `${APP_NAME}使用的微软应用（client_id）尚未获准访问 Minecraft 服务，与账户或网络无关。可在「设置 · 常规 · 高级」中更换为已获批准的 client_id。`,
+  /** 同一句用作通知正文（账户刷新、更换皮肤时的通知）：句末不加句号。 */
+  toastBody: `${APP_NAME}使用的微软应用（client_id）尚未获准访问 Minecraft 服务，与账户或网络无关。可在「设置 · 常规 · 高级」中更换为已获批准的 client_id`,
   fixLabel: "打开设置",
 } as const;
 
@@ -146,6 +148,8 @@ export const APP_NOT_APPROVED = {
 export const MSA_CLIENT_ID_MISSING = {
   title: "此版本未内置微软登录",
   body: `此版本的${APP_NAME}未内置微软应用的 client_id，自行构建与 fork 的版本都是这样。如需登录，请在「设置 · 常规 · 高级」中填入自行注册并获准的 client_id。`,
+  /** 同一句用作通知正文：句末不加句号。 */
+  toastBody: `此版本的${APP_NAME}未内置微软应用的 client_id，自行构建与 fork 的版本都是这样。如需登录，请在「设置 · 常规 · 高级」中填入自行注册并获准的 client_id`,
   reason: "此版本未内置微软登录，在设置中填入 client_id 后可用",
   /** 首次启动向导里设置页还去不了。 */
   onboardingReason: "此版本未内置微软登录，请先完成向导，再到设置中填入 client_id",

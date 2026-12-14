@@ -250,7 +250,7 @@ describe("导入进行中：与新建一样，入队就进侧栏", () => {
     expect(store.getState().tasks.map((t) => t.status)).toEqual(["cancelled"]);
     // 已下载的文件后端留在重试位里，通知写明再次安装时无需重新下载
     expect(store.getState().toasts.filter((t) => t.title === "已取消：导入整合包 周末联机").map((t) => t.body)).toEqual([
-      "已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载。",
+      "已下载的文件将保留 7 天，期间再次安装此整合包时无需重新下载",
     ]);
     expect(entry(PACK.name)).toBeUndefined();
     expect(store.getState().sidebarPins).toEqual(["生存"]);

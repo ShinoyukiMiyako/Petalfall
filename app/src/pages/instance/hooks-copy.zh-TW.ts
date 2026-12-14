@@ -17,7 +17,7 @@ export const LAUNCH_HOOKS_COPY = {
   postExit: "結束後命令",
   postExitPlaceholder: "例如 backup-saves.bat",
   postExitHint: `${APP_NAME_ZH_TW}執行時，遊戲結束後執行。關閉${APP_NAME_ZH_TW}後重新連接的遊戲同樣執行，未能重新連接的遊戲結束時不執行。`,
-  variablesNote: "命令在遊戲的工作目錄中執行，可使用變數 INST_NAME、INST_ID、INST_DIR、INST_MC_DIR 與 INST_JAVA，寫作 %INST_JAVA% 或 $INST_JAVA。",
+  variablesNote: '命令在遊戲的工作目錄中執行，可使用變數 INST_NAME、INST_ID、INST_DIR、INST_MC_DIR 與 INST_JAVA，寫作 "%INST_JAVA%" 或 "$INST_JAVA"。值含空格或 & 時請加上雙引號。',
   notCarried: "只儲存在此實例中，複製實例與匯出整合包時不包含。",
   enterHint: "Enter 儲存",
   saveCommands: "儲存命令",

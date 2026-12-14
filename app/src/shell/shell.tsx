@@ -761,9 +761,9 @@ function ShellCore({ children }: { children: ReactNode }) {
         }
         if (opened !== null && plan.skipped.length > 0) actions.toast("info", DROP_COPY.oneAtATimeTitle, DROP_COPY.oneAtATimeBody(lastSegment(opened)));
         const refused = plan.refused;
-        if (refused.length === 1) actions.toast("warning", DROP_COPY.refusedOne(lastSegment(refused[0].path)), localFileRefusal(refused[0]));
+        if (refused.length === 1) actions.toast("warning", DROP_COPY.refusedOne(lastSegment(refused[0].path)), localFileRefusal(refused[0], "toast"));
         if (refused.length > 1) {
-          const reasons = [...new Set(refused.map(localFileRefusal))];
+          const reasons = [...new Set(refused.map((file) => localFileRefusal(file, "toast")))];
           actions.toast("warning", DROP_COPY.refusedSome(refused.length), reasons.length === 1 ? reasons[0] : TOAST_COPY.mixedReasons);
         }
       }, SHELL_ACTION_ERROR.readDropped);

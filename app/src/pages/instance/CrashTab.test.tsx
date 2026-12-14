@@ -1166,7 +1166,7 @@ describe("崩溃诊断：改用独立显卡", () => {
     expect(toasts()).toContainEqual([
       "success",
       "已改用独立显卡",
-      "下次启动游戏时将使用 NVIDIA GeForce RTX 4060 Laptop GPU。如需改回，请查看设置 Java 分区的「显卡」。",
+      "下次启动游戏时将使用 NVIDIA GeForce RTX 4060 Laptop GPU。如需改回，请查看设置 Java 分区的「显卡」",
     ]);
     expect(text()).toContain("已改用独立显卡，下次启动生效");
     expect(buttons("改用独立显卡")).toHaveLength(0);

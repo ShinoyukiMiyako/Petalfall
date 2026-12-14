@@ -147,7 +147,7 @@ export const CRASH_PAGE_COPY = {
   gpuDone: "Dedicated graphics card selected. Takes effect at next launch",
   gpuToast: "Switched to the dedicated graphics card",
   gpuToastBody: (highPerformance) =>
-    `The game will use ${highPerformance} from the next launch. To change this back, see “${GPU_COPY.title}” in Settings > ${SETTINGS_SECTION_LABEL.java}.`,
+    `The game will use ${highPerformance} from the next launch. To change this back, see “${GPU_COPY.title}” in Settings > ${SETTINGS_SECTION_LABEL.java}`,
   memoryItem: "Memory",
   javaItem: "Java",
 
