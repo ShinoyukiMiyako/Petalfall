@@ -26,9 +26,9 @@ describe("instance_busy 的原因", () => {
   });
 
   it("备份存档挡住的操作读得出来：与后端 busy 同形，不带 used_by，通知照后端原文", () => {
-    const reason = instanceBusyFromError(new IpcError("instance_busy", "实例 生存 正在备份或恢复存档，请稍后重试", { id: "生存", activity: "backing_up" }));
+    const reason = instanceBusyFromError(new IpcError("instance_busy", "实例 生存 正在处理存档，请稍后重试", { id: "生存", activity: "backing_up" }));
     expect(reason).toEqual({ id: "生存", activity: "backing_up", usedBy: null });
-    expect(describeError(new IpcError("instance_busy", "实例 生存 正在备份或恢复存档，请稍后重试", { id: "生存", activity: "backing_up" }))).toBe("实例 生存 正在备份或恢复存档，请稍后重试");
+    expect(describeError(new IpcError("instance_busy", "实例 生存 正在处理存档，请稍后重试", { id: "生存", activity: "backing_up" }))).toBe("实例 生存 正在处理存档，请稍后重试");
   });
 
   it("契约被破坏时抛错，不回落成笼统的忙", () => {

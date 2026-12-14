@@ -770,7 +770,7 @@ const ACTIVITY_LABELS: Record<InstanceActivity, string> = {
   running: "运行",
   modifying: "改动 Mod、资源或设置",
   inherited: "被其他实例使用",
-  backing_up: "备份或恢复存档",
+  backing_up: "处理存档",
   moving: "移动到其他游戏目录",
   cloning: "复制",
   upgrading: "升级游戏版本",

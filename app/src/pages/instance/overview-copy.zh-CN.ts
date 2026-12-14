@@ -385,7 +385,8 @@ export const WORLD_BLOCKER_LABEL = {
   moving: "移动到其他游戏目录",
   cloning: "复制",
   upgrading: "升级游戏版本",
-  backing_up: "备份或恢复存档",
+  /** 后端以 backing_up 占着存档或前端排着存档任务：备份、导出、恢复、导入、复制存档与切换隔离都算，分不清是哪一种。 */
+  backing_up: "处理存档",
   /** 只挡恢复：导出整合包勾了存档时要读整份存档。 */
   exporting: "导出整合包",
 } as const;
@@ -402,7 +403,7 @@ export const WORLD_BACKUP_COPY = {
   runningBackupNoAuto: "游戏退出后才能备份",
   runningRestore: "游戏退出后才能恢复",
   blocked: (instance: string, activity: string) => `「${instance}」正在${activity}，完成后请重试`,
-  worldBusy: "此存档正在备份或恢复",
+  worldBusy: "正在处理此存档",
 
   exportDialogTitle: (world: string) => `导出「${world}」`,
   /** Windows 的类型下拉原样显示过滤名，不会自己补扩展名，所以写进名字里。 */

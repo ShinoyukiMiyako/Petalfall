@@ -345,7 +345,7 @@ export const WORLD_BLOCKER_LABEL = {
   moving: "移動到其他遊戲目錄",
   cloning: "複製",
   upgrading: "升級遊戲版本",
-  backing_up: "備份或還原存檔",
+  backing_up: "處理存檔",
   exporting: "匯出整合包",
 } satisfies Copy<typeof zh.WORLD_BLOCKER_LABEL>;
 
@@ -359,7 +359,7 @@ export const WORLD_BACKUP_COPY = {
   runningBackupNoAuto: "遊戲結束後才能備份",
   runningRestore: "遊戲結束後才能還原",
   blocked: (instance, activity) => `「${instance}」正在${activity}，完成後請重試`,
-  worldBusy: "正在備份或還原此存檔",
+  worldBusy: "正在處理此存檔",
 
   exportDialogTitle: (world) => `匯出「${world}」`,
   exportFilter: "存檔壓縮檔（*.zip）",

@@ -5368,7 +5368,7 @@ describe("实例详情：存档备份", () => {
     expect(launcher.state.tasks).toEqual([]);
   });
 
-  it("这个存档有任务在进行：各行的恢复与删除禁用，原因写此存档正在备份或恢复", async () => {
+  it("这个存档有任务在进行：各行的恢复与删除禁用，原因写正在处理此存档", async () => {
     await openBackups();
     click(button("备份存档", backupsDialog()));
     await flush();
@@ -5377,7 +5377,7 @@ describe("实例详情：存档备份", () => {
     const remove = button("删除 2026年10月31日 10:00 的备份", backupsDialog());
     expect(restore.getAttribute("aria-disabled")).toBe("true");
     expect(remove.getAttribute("aria-disabled")).toBe("true");
-    expect(await hoverReason(restore)).toBe("此存档正在备份或恢复");
+    expect(await hoverReason(restore)).toBe("正在处理此存档");
     expect(button("备份存档", backupsDialog()).getAttribute("aria-disabled")).toBe("true");
     click(remove);
     await flush();
@@ -5425,7 +5425,7 @@ describe("实例详情：存档备份", () => {
     expect(callsOf(ipc, "backup_world")).toHaveLength(1);
   });
 
-  it("别的存档有任务在进行：弹窗里的「备份存档」不转圈，写明实例正在备份或恢复存档", async () => {
+  it("别的存档有任务在进行：弹窗里的「备份存档」不转圈，写明实例正在处理存档", async () => {
     await openBackups();
     await act(async () => {
       await launcher.actions.backupWorld(ID, "w1", "旧世界");
@@ -5433,7 +5433,7 @@ describe("实例详情：存档备份", () => {
     });
     const start = button("备份存档", backupsDialog());
     expect(start.getAttribute("aria-busy")).toBeNull();
-    expect(await hoverReason(start)).toBe("「樱花生存」正在备份或恢复存档，完成后请重试");
+    expect(await hoverReason(start)).toBe("「樱花生存」正在处理存档，完成后请重试");
   });
 
   it("删除请求还没回来：这一行的删除转圈，再按不重复发；失败后恢复可点，错误照常报出", async () => {

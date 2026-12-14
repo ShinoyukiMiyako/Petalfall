@@ -361,7 +361,7 @@ export const WORLD_BLOCKER_LABEL = {
   moving: "being moved to another game directory",
   cloning: "being duplicated",
   upgrading: "being upgraded to another game version",
-  backing_up: "backing up or restoring a world",
+  backing_up: "processing worlds",
   exporting: "being exported as a modpack",
 } satisfies Copy<typeof zh.WORLD_BLOCKER_LABEL>;
 
@@ -375,7 +375,7 @@ export const WORLD_BACKUP_COPY = {
   runningBackupNoAuto: "Can't back up until the game exits",
   runningRestore: "Can't restore until the game exits",
   blocked: (instance, activity) => `“${instance}” is ${activity}. Try again when it finishes`,
-  worldBusy: "This world is being backed up or restored",
+  worldBusy: "This world is being processed",
 
   exportDialogTitle: (world) => `Export “${world}”`,
   exportFilter: "World archive (*.zip)",

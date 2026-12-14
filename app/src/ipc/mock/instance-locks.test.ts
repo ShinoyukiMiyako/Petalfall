@@ -189,7 +189,7 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     const chain = acquireMockInstanceWithBases(FABRIC, "running", ["1.21"]);
     const backup = acquireMockInstance("1.21", "backing_up");
     expect(await activityOf("1.21")).toBe("backing_up");
-    expect(await busy(deleteInstance("1.21"))).toEqual(["实例 1.21 正在备份或恢复存档，请稍后重试", { id: "1.21", activity: "backing_up" }]);
+    expect(await busy(deleteInstance("1.21"))).toEqual(["实例 1.21 正在处理存档，请稍后重试", { id: "1.21", activity: "backing_up" }]);
     backup.release();
     expect(await busy(deleteInstance("1.21"))).toEqual([`实例 1.21 正在被实例 ${FABRIC} 使用，请稍后重试`, { id: "1.21", activity: "inherited", used_by: FABRIC }]);
     chain.release();
@@ -500,7 +500,7 @@ describe("mock 的游戏退出后自动备份与后端同序", () => {
     endMockGame(0, MINUTE);
     expect(order).toEqual(["exit"]);
     expect(await activityOf(ISOLATED)).toBe("backing_up");
-    expect(await busy(renameInstance(ISOLATED, "改个名"))).toEqual([`实例 ${ISOLATED} 正在备份或恢复存档，请稍后重试`, { id: ISOLATED, activity: "backing_up" }]);
+    expect(await busy(renameInstance(ISOLATED, "改个名"))).toEqual([`实例 ${ISOLATED} 正在处理存档，请稍后重试`, { id: ISOLATED, activity: "backing_up" }]);
     expect((await rejection(launchGame(offline(ISOLATED, "t-again")))).detail).toEqual({ id: ISOLATED, activity: "backing_up" });
     expect(events).toEqual([]);
 

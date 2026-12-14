@@ -399,7 +399,7 @@ export const BACKEND_ERROR_TEXT = {
       running: instanceBusy("is running"),
       modifying: instanceBusy("is being changed or exported"),
       inherited: withDetail({ id: "text", used_by: "text" }, ({ id, used_by }) => `“${id}” is being used by “${used_by}”. Try again later.`, instanceBusy("is being used by another instance")),
-      backing_up: instanceBusy("is backing up or restoring a world"),
+      backing_up: instanceBusy("is processing worlds"),
       moving: instanceBusy("is being moved to another game directory"),
       cloning: instanceBusy("is being duplicated"),
       upgrading: instanceBusy("is being upgraded to another game version"),

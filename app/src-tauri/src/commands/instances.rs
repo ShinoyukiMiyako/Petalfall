@@ -91,7 +91,7 @@ impl InstanceActivity {
             InstanceActivity::Running => "运行",
             InstanceActivity::Modifying => "改动 Mod、资源或设置",
             InstanceActivity::Inherited => "被其他实例使用",
-            InstanceActivity::BackingUp => "备份或恢复存档",
+            InstanceActivity::BackingUp => "处理存档",
             InstanceActivity::Moving => "移动到其他游戏目录",
             InstanceActivity::Cloning => "复制",
             InstanceActivity::Upgrading => "升级游戏版本",
@@ -7733,7 +7733,7 @@ pub(crate) mod tests {
                 json!({ "id": "1.20.1", "activity": "backing_up" }),
                 "{activity:?}"
             );
-            assert_eq!(err.message, "实例 1.20.1 正在备份或恢复存档，请稍后重试");
+            assert_eq!(err.message, "实例 1.20.1 正在处理存档，请稍后重试");
         }
         drop(backup);
         let err = locks.acquire("1.20.1", Deleting).err().unwrap();

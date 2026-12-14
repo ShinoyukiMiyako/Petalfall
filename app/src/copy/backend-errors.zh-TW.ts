@@ -321,7 +321,7 @@ export const BACKEND_ERROR_TEXT = {
       running: instanceBusy("正在執行"),
       modifying: instanceBusy("正在變更或匯出"),
       inherited: withDetail({ id: "text", used_by: "text" }, ({ id, used_by }) => `實例「${id}」正由「${used_by}」使用，請稍後重試`, instanceBusy("正由其他實例使用")),
-      backing_up: instanceBusy("正在備份或還原存檔"),
+      backing_up: instanceBusy("正在處理存檔"),
       moving: instanceBusy("正在移動到其他遊戲目錄"),
       cloning: instanceBusy("正在複製"),
       upgrading: instanceBusy("正在升級到其他遊戲版本"),
