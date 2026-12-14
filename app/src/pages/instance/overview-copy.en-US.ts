@@ -43,6 +43,7 @@ export const HERO_COPY = {
   updating: (pct) => `Updating ${pct}`,
   rollingBack: (pct) => `Rolling back ${pct}`,
   restoringConfig: (pct) => `Restoring config files ${pct}`,
+  processing: (pct) => `Processing ${pct}`,
   paused: (pct) => `Paused ${pct}`,
   installingQueued: "Waiting to install",
   backingUp: "Processing worlds…",

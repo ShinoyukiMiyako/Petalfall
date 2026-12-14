@@ -268,6 +268,7 @@ const INSTALLING_TITLE: Readonly<Record<"install" | ModpackTaskOp | "paused", re
   update: aroundPercent(LAUNCH_COPY.updatingTitle(PERCENT_SLOT)),
   rollback: aroundPercent(LAUNCH_COPY.rollingBackTitle(PERCENT_SLOT)),
   adopt_revert: aroundPercent(LAUNCH_COPY.restoringConfigTitle(PERCENT_SLOT)),
+  resolve: aroundPercent(LAUNCH_COPY.processingTitle(PERCENT_SLOT)),
   paused: aroundPercent(LAUNCH_COPY.pausedTitle(PERCENT_SLOT)),
 };
 

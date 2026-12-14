@@ -2282,6 +2282,36 @@ describe("单独安装 OptiFine 的实例", () => {
       extraLoaders: [],
     });
   });
+
+  it("新建时单独安装 OptiFine：安装期间占位项与扫到的半成品目录都带 OptiFine 标签，装好后以扫到的为准", async () => {
+    const install = deferred<{ id: string }>();
+    ipc.overrides.set("install_version", () => install.promise);
+    ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
+    stubInstanceSettings();
+    const find = () => store.getState().instances.find((i) => i.id === "新世界");
+    await store.actions.createInstance({ name: "新世界", mcVersion: "1.20.1", loader: "vanilla", loaderVersion: null, cover: "grass", optifine: "HD_U_I6" });
+    await settle();
+    expect(find()).toMatchObject({ placeholder: true, status: "installing", mcVersion: "1.20.1", loader: "vanilla", extraLoaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }] });
+
+    // 还没打上 OptiFine 的补丁：盘上是原版 JSON，扫不出 OptiFine
+    instances = [...instances, instanceDto("新世界", { mc_version: "1.20.1", loaders: [], activity: "installing" })];
+    await store.actions.reload("instances");
+    await settle();
+    expect(find()).toMatchObject({ placeholder: false, status: "installing", mcVersion: "1.20.1", loader: "vanilla", extraLoaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }] });
+
+    instances = instances.map((i) => (i.id === "新世界" ? instanceDto("新世界", { mc_version: "1.20.1", loaders: [{ kind: "optifine", version: "1.20.1_HD_U_I5" }] }) : i));
+    install.resolve({ id: "新世界" });
+    await settle();
+    expect(find()).toMatchObject({ status: "ready", loader: "vanilla", extraLoaders: [{ kind: "optifine", version: "1.20.1_HD_U_I5" }] });
+  });
+
+  it("新建时与 Forge 一起安装 OptiFine：放进 mods、装好后扫不出，安装期间同样不给 OptiFine 标签", async () => {
+    ipc.overrides.set("install_version", () => new Promise(() => undefined));
+    ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
+    await store.actions.createInstance({ name: "新世界", mcVersion: "1.20.1", loader: "forge", loaderVersion: "47.2.18", cover: "grass", optifine: "HD_U_I6" });
+    await settle();
+    expect(store.getState().instances.find((i) => i.id === "新世界")).toMatchObject({ placeholder: true, status: "installing", loader: "forge", extraLoaders: [] });
+  });
 });
 
 describe("少量资源文件没下完", () => {
@@ -2619,6 +2649,17 @@ describe("重启后重试上次关闭时中断的新建与导入", () => {
     expect(entry("新世界")).toMatchObject({ placeholder: false, status: "ready" });
     expect(store.getState().instances.filter((i) => i.id === "新世界")).toHaveLength(1);
     expect(callsOf(ipc, "set_sidebar_pins")).toEqual([{ pins: ["新世界"] }]);
+  });
+
+  it("新建时单独安装了 OptiFine：重试期间的占位项按参数里的 optifine 带上 OptiFine 标签", async () => {
+    await restartWith(
+      interrupted("t-old", "game", "新世界", "install_version", { id: "1.20.1", loader: null, loaderVersion: null, targetName: "新世界", useTemplate: false, optifine: "HD_U_I6" }),
+    );
+    ipc.overrides.set("install_version", () => new Promise(() => undefined));
+    ipc.overrides.set("set_sidebar_pins", (args) => args.pins);
+    store.actions.retryTask("t-old");
+    await settle();
+    expect(entry("新世界")).toMatchObject({ placeholder: true, status: "installing", mcVersion: "1.20.1", loader: "vanilla", extraLoaders: [{ kind: "optifine", version: "1.20.1_HD_U_I6" }] });
   });
 
   it("中断前其实已经装完：重试撤下这一行并提示，不重跑 install_version 撞名", async () => {

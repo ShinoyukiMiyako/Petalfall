@@ -174,6 +174,13 @@ describe("卡片底栏的进度文字", () => {
         () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "adopt", pendingFrom: "6.4.1", pendingTo: "6.4.1" }),
         LAUNCH_COPY.restoringConfigTitle,
       ],
+      [
+        "不知道中断的是哪种操作",
+        "生存",
+        "finish_modpack_update",
+        () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "unknown", pendingFrom: "6.4.1", pendingTo: "6.5.0" }),
+        LAUNCH_COPY.processingTitle,
+      ],
       ["补全", "坏掉的", "repair_instance", () => launcher.actions.repairInstance("坏掉的"), LAUNCH_COPY.installingTitle],
       [
         "导入整合包",

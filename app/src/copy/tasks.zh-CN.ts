@@ -87,6 +87,8 @@ export const TASK_TEXT = {
     dependencies > 0 ? `到${instanceMention(instance)}，含 ${dependencies} 个前置` : `到${instanceMention(instance)}`,
   /** 数据包装进存档：存档名不加引号，改名时 renamedDetail 不会把与实例同名的存档名也换掉。 */
   installWorldDetail: (instance: string, world: string) => `到${instanceMention(instance)} · 存档 ${world}`,
+  /** 资源标签上的「另装」：换不下旧文件，在旁边另放一份新版本，标题按安装写，详情只写装上的版本。 */
+  installVersionDetail: (version: string, instance: string) => `${version} · ${instanceMention(instance)}`,
   updateTitle: (modName: string) => `更新 ${modName}`,
   updateDetail: (from: string, to: string, instance: string) => `${from} → ${to} · ${instanceMention(instance)}`,
   /** Mod 页「更换版本…」选定版本后的任务；详情与更新同用 updateDetail。 */
@@ -403,6 +405,8 @@ export const TASK_TOAST = {
   modpackRolledBack: (instance: string, version: string) => ({ title: "整合包已回滚", body: `「${instance}」已回到 ${version}` }),
   modpackAdopted: (instance: string, version: string) => ({ title: "已改用整合包的配置", body: `「${instance}」已改用 ${version} 中的配置` }),
   modpackAdoptReverted: (instance: string) => ({ title: "已回到改用整合包的配置之前", body: `「${instance}」已恢复改用之前的配置` }),
+  /** 不知道中断的是哪种操作时的收尾：分不出是更新还是回滚，只写做完后的版本。 */
+  modpackResolved: (instance: string, version: string) => ({ title: "已处理中断的整合包操作", body: `「${instance}」当前版本为 ${version}` }),
   /** 上面两条的正文后面接上没处理的文件（copy/modpack-sync 的 unlinkedToast）。 */
   modpackBodyWithUnlinked: (body: string, unlinked: string) => `${body}。${unlinked}`,
   loaderReinstalled: (name: string) => ({ title: `「${name}」的加载器已重新安装` }),

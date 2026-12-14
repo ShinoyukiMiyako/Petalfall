@@ -994,6 +994,9 @@ describe("安装中面：整合包的更新与回滚换说法", () => {
       () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "adopt", pendingFrom: "6.4.1", pendingTo: "6.4.1" }),
       LAUNCH_COPY.restoringConfigTitle,
     ],
+    ["继续完成中断的回滚", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "rollback", pendingFrom: "6.5.0", pendingTo: "6.4.1" }), LAUNCH_COPY.rollingBackTitle],
+    ["中断的回滚回到中断前", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "rollback", pendingFrom: "6.5.0", pendingTo: "6.4.1" }), LAUNCH_COPY.updatingTitle],
+    ["不知道中断的是哪种操作", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "unknown", pendingFrom: null, pendingTo: "6.5.0" }), LAUNCH_COPY.processingTitle],
     ["补全（照旧）", "repair_instance", () => launcher.actions.repairInstance("生存"), LAUNCH_COPY.installingTitle],
   ];
 
@@ -1013,6 +1016,7 @@ describe("安装中面：整合包的更新与回滚换说法", () => {
       LAUNCH_COPY.updatingTitle("100%"),
       LAUNCH_COPY.rollingBackTitle("100%"),
       LAUNCH_COPY.restoringConfigTitle("100%"),
+      LAUNCH_COPY.processingTitle("100%"),
       LAUNCH_COPY.pausedTitle("100%"),
       LAUNCH_COPY.queuedTitle,
     ]);

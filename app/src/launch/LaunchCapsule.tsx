@@ -105,6 +105,7 @@ export const TEXT_SLOTS = {
     LAUNCH_COPY.updatingTitle(percent(1)),
     LAUNCH_COPY.rollingBackTitle(percent(1)),
     LAUNCH_COPY.restoringConfigTitle(percent(1)),
+    LAUNCH_COPY.processingTitle(percent(1)),
     LAUNCH_COPY.pausedTitle(percent(1)),
     LAUNCH_COPY.queuedTitle,
   ],
@@ -120,6 +121,8 @@ function installingTitleOf(task: Pick<Task, "spec" | "status">): (pct: string) =
       return LAUNCH_COPY.rollingBackTitle;
     case "adopt_revert":
       return LAUNCH_COPY.restoringConfigTitle;
+    case "resolve":
+      return LAUNCH_COPY.processingTitle;
     case null:
       return LAUNCH_COPY.installingTitle;
   }
