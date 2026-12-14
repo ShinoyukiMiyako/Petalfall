@@ -1212,9 +1212,10 @@ describe("导出整合包 mock", () => {
     expect(mockRevealedPaths).toEqual([]);
     await exportModpack("t-reveal", mockGameDir(), FABRIC, base);
     await revealInFolder(DEST);
-    await revealInFolder("D:/Games/.minecraft/.petalfall/backups/instances/樱花生存");
-    expect(mockRevealedPaths).toEqual([DEST, "D:/Games/.minecraft/.petalfall/backups/instances/樱花生存"]);
-    expect(await errorOf(revealInFolder("D:/Games/.minecraft/.petalfall/backups/../config.json"))).toMatchObject({ detail: { reason: "not_launcher_output" } });
+    // 备份区在当前游戏目录 D:\Games\Launcher\.minecraft 下，分隔符写成哪种都认
+    await revealInFolder("D:/Games/Launcher/.minecraft/.petalfall/backups/instances/樱花生存");
+    expect(mockRevealedPaths).toEqual([DEST, "D:/Games/Launcher/.minecraft/.petalfall/backups/instances/樱花生存"]);
+    expect(await errorOf(revealInFolder("D:/Games/Launcher/.minecraft/.petalfall/backups/../config.json"))).toMatchObject({ detail: { reason: "not_launcher_output" } });
     expect(await errorOf(revealInFolder("分享/测试包.mrpack"))).toMatchObject({ code: "invalid_argument", detail: { field: "path", reason: "relative" } });
     resetMocks();
     expect(mockRevealedPaths).toEqual([]);

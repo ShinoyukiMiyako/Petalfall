@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockGameDir } from "./mock/handlers/config";
 import { invoke } from "./bridge";
 import { IpcError, isCancelled } from "./errors";
-import { getConfig, updateConfig } from "./config";
+import { getConfig, setGameDirectory, updateConfig } from "./config";
 import {
   backupWorld,
   checkInstanceName,
@@ -28,6 +28,7 @@ import {
   requiredJava,
   saveInstanceAsTemplate,
   restoreWorldBackup,
+  revealInFolder,
   setInstanceSettings,
   setSidebarPins,
   TEMPLATE_FILES,
@@ -980,7 +981,9 @@ describe("mock：存档备份", () => {
   const ID = "樱花生存";
   const WORLD = "New World";
   /** 种子里那份写坏了的备份清单所在的目录。 */
-  const SEEDED_UNREADABLE = "D:/Games/.minecraft/.petalfall/backups/instances/空岛整合包/空岛";
+  /** 模拟配置的默认游戏目录 D:\Games\Launcher\.minecraft 下的备份根。 */
+  const BACKUPS = "D:\\Games\\Launcher\\.minecraft\\.petalfall\\backups";
+  const SEEDED_UNREADABLE = `${BACKUPS}\\instances\\空岛整合包\\空岛`;
 
   async function backupDone(taskId: string): Promise<Awaited<ReturnType<typeof backupWorld>>> {
     const done = backupWorld(taskId, mockGameDir(), ID, WORLD);
@@ -991,7 +994,7 @@ describe("mock：存档备份", () => {
   it("种子：两份自动一份手动，新的在前；隔离实例的备份在 instances/<id>/<存档> 下", async () => {
     const list = await listWorldBackups(ID, WORLD);
     expect(list.scope).toBe("instance");
-    expect(list.dir).toBe(`D:/Games/.minecraft/.petalfall/backups/instances/${ID}/${WORLD}`);
+    expect(list.dir).toBe(`${BACKUPS}\\instances\\${ID}\\${WORLD}`);
     expect(list.backups.map((b) => b.kind)).toEqual(["auto", "manual", "auto"]);
     const times = list.backups.map((b) => b.created_at);
     expect([...times].sort((a, b) => b - a)).toEqual(times);
@@ -1004,13 +1007,42 @@ describe("mock：存档备份", () => {
     expect(await listWorldBackups("1.21.1-Fabric", "生存")).toMatchObject({ backups: [], total_bytes: 0, scope: "instance" });
     expect((await listWorldBackups(ID, "删掉了的存档")).backups).toEqual([]);
     // 1.21.1 是原版正式版，跟随全局时不隔离
-    expect(await listWorldBackups("1.21.1", "x")).toMatchObject({ scope: "shared", dir: "D:/Games/.minecraft/.petalfall/backups/shared/x" });
+    expect(await listWorldBackups("1.21.1", "x")).toMatchObject({ scope: "shared", dir: `${BACKUPS}\\shared\\x` });
     for (const world of ["../New World", "a/b", "", ".hidden"]) {
       const error = await rejection(listWorldBackups(ID, world));
       expect(error.code, world).toBe("invalid_argument");
       expect(detail(error).field, world).toBe("world");
     }
     expect((await rejection(listWorldBackups("ghost", WORLD))).code).toBe("version_not_installed");
+  });
+
+  it("清单读不懂的存档列备份报 json_file_invalid，detail.path 是清单文件；共用的那一层同样，别的存档照常列出", async () => {
+    setMockUnreadableBackupIndexes([
+      { source: { scope: "instance", id: ID }, world: WORLD },
+      { source: { scope: "shared" }, world: "共用" },
+    ]);
+    const own = await rejection(listWorldBackups(ID, WORLD));
+    expect(own.code).toBe("json_file_invalid");
+    expect(own.message).toBe(`无法解析存档备份清单 ${BACKUPS}\\instances\\${ID}\\${WORLD}\\index.json：expected value at line 1 column 1`);
+    expect(detail(own)).toEqual({ path: `${BACKUPS}\\instances\\${ID}\\${WORLD}\\index.json` });
+    // 1.21.1 不隔离，读的是共用那一层的清单
+    expect(detail(await rejection(listWorldBackups("1.21.1", "共用")))).toEqual({ path: `${BACKUPS}\\shared\\共用\\index.json` });
+    expect((await listWorldBackups(ID, "坏档")).backups).toEqual([]);
+
+    setMockUnreadableBackupIndexes([]);
+    expect((await listWorldBackups(ID, WORLD)).backups).toHaveLength(3);
+  });
+
+  it("备份根跟着当前游戏目录走：切换游戏目录后列备份、删除预览与在资源管理器里选中都按新目录的备份区", async () => {
+    const OFFICIAL = "C:\\Users\\player\\AppData\\Roaming\\.minecraft";
+    await setGameDirectory(OFFICIAL);
+    const root = `${OFFICIAL}\\.petalfall\\backups`;
+    expect((await listWorldBackups(ID, WORLD)).dir).toBe(`${root}\\instances\\${ID}\\${WORLD}`);
+    expect((await previewInstanceDeletion(ID)).backups_dir).toBe(`${root}\\instances\\${ID}`);
+    await revealInFolder(`${root}\\instances\\${ID}`);
+    // 原来那个目录的备份区已不是当前游戏目录的
+    const stale = await rejection(revealInFolder(`${BACKUPS}\\instances\\${ID}`));
+    expect(detail(stale)).toMatchObject({ field: "path", reason: "not_launcher_output" });
   });
 
   it("手动备份：进度事件带 task_id，结束后多一份 manual，记下当时的存档名；不存在的存档报 world_not_found", async () => {
@@ -1264,7 +1296,7 @@ describe("mock：存档备份", () => {
     ]);
     expect(await listRecoverableWorlds("RLCraft")).toEqual({
       worlds: [],
-      unreadable: [`D:/Games/.minecraft/.petalfall/backups/instances/${ID}/${WORLD}`, "D:/Games/.minecraft/.petalfall/backups/shared/共用"],
+      unreadable: [`${BACKUPS}\\instances\\${ID}\\${WORLD}`, `${BACKUPS}\\shared\\共用`],
     });
 
     setMockUnreadableBackupIndexes([]);
@@ -1403,8 +1435,8 @@ describe("mock：存档备份", () => {
   });
 
   it("删除预览带上备份目录与份数；删除实例不动备份，改名时备份跟着挪到新名字下", async () => {
-    expect(await previewInstanceDeletion(ID)).toMatchObject({ backups_dir: `D:/Games/.minecraft/.petalfall/backups/instances/${ID}`, backup_count: 3 });
-    expect(await previewInstanceDeletion("1.21")).toMatchObject({ backups_dir: "D:/Games/.minecraft/.petalfall/backups/instances/1.21", backup_count: 0 });
+    expect(await previewInstanceDeletion(ID)).toMatchObject({ backups_dir: `${BACKUPS}\\instances\\${ID}`, backup_count: 3 });
+    expect(await previewInstanceDeletion("1.21")).toMatchObject({ backups_dir: `${BACKUPS}\\instances\\1.21`, backup_count: 0 });
     await renameInstance(ID, "樱花谷存档");
     expect((await listWorldBackups("樱花谷存档", WORLD)).backups).toHaveLength(3);
     expect((await previewInstanceDeletion("樱花谷存档")).backup_count).toBe(3);

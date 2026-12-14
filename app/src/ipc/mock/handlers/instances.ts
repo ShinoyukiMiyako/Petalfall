@@ -108,8 +108,10 @@ const DAY = 86_400_000;
 const MB = 1_048_576;
 const GIB = 1024 * MB;
 
-/** 后端的备份根（<游戏目录>/.petalfall/backups）；ipc/ 引用不到元数据目录名常量，mock 按后端的布局写一份。 */
-const MOCK_BACKUPS_ROOT = "D:/Games/.minecraft/.petalfall/backups";
+/** 后端的备份根（<游戏目录>/.petalfall/backups），按模拟配置的当前游戏目录拼出；ipc/ 引用不到元数据目录名常量，mock 按后端的布局写一份。 */
+function mockBackupsRoot(): string {
+  return `${mockGameDir().replace(/[\\/]+$/, "")}\\.petalfall\\backups`;
+}
 
 export const NAME_MESSAGES: Record<Exclude<NameRule, "unreadable">, string> = {
   empty: "请输入实例名称",
@@ -585,7 +587,12 @@ function seedUnreadableIndexes(): UnreadableBackupIndex[] {
 
 /** 作用域 scope 下存档 world 的备份目录，与后端的备份目录同一布局。 */
 function scopeDir(scope: string, world: string): string {
-  return scope === SHARED_BACKUPS ? `${MOCK_BACKUPS_ROOT}/shared/${world}` : `${MOCK_BACKUPS_ROOT}/instances/${scope}/${world}`;
+  return scope === SHARED_BACKUPS ? `${mockBackupsRoot()}\\shared\\${world}` : `${instanceBackupsDir(scope)}\\${world}`;
+}
+
+/** 隔离实例 id 名下的备份目录。 */
+function instanceBackupsDir(id: string): string {
+  return `${mockBackupsRoot()}\\instances\\${id}`;
 }
 
 interface ManifestSeed {
@@ -2313,11 +2320,17 @@ function sourceArg(args: MockArgs): WorldSourceDto | null {
 }
 
 /**
- * 换掉清单无法解析的备份目录，每项是来源名下的一个存档；给空表即一个都没有。找回时这些存档不列出，备份目录记进 unreadable，
- * 与后端一致；只影响找回的列表。
+ * 换掉清单无法解析的备份目录，每项是来源名下的一个存档；给空表即一个都没有。与后端一致：找回时这些存档不列出，备份目录记进
+ * unreadable；列这个存档的备份时报 json_file_invalid。
  */
 export function setMockUnreadableBackupIndexes(entries: readonly { source: WorldSourceDto; world: string }[]): void {
   unreadableIndexes = entries.map(({ source, world }) => ({ scope: source.scope === "shared" ? SHARED_BACKUPS : source.id, world }));
+}
+
+/** 与后端 read_backup_index 读到解析不了的清单时同形：码 json_file_invalid，detail.path 是备份目录下的清单文件。 */
+function backupIndexInvalid(dir: string): IpcError {
+  const path = `${dir}\\index.json`;
+  return new IpcError("json_file_invalid", `无法解析存档备份清单 ${path}：expected value at line 1 column 1`, { path });
 }
 
 /**
@@ -2465,8 +2478,10 @@ function insideMockBackups(path: string): boolean {
     if (part === "..") parts.pop();
     else parts.push(part.toLowerCase());
   }
-  return MOCK_BACKUPS_ROOT.toLowerCase()
-    .split("/")
+  return mockBackupsRoot()
+    .toLowerCase()
+    .split(/[\\/]+/)
+    .filter((part) => part !== "")
     .every((part, index) => parts[index] === part);
 }
 
@@ -2802,7 +2817,7 @@ export const handlers: MockHandlers = {
       dependents: dependentsOf(id),
       activity: activityOf(id),
       used_by: usedByOf(id),
-      backups_dir: `${MOCK_BACKUPS_ROOT}/instances/${id}`,
+      backups_dir: instanceBackupsDir(id),
       backup_count: Object.values(backups[id] === undefined ? {} : backups[id]).reduce((sum, list) => sum + list.length, 0),
     };
   },
@@ -2872,7 +2887,7 @@ export const handlers: MockHandlers = {
         throw new IpcError("world_backups_not_moved", `实例已重命名为「${newName}」，但存档备份未能随之移动：${stuck}`, {
           id,
           renamed_to: newName,
-          path: `${MOCK_BACKUPS_ROOT}/instances/${id}`,
+          path: instanceBackupsDir(id),
           causes: [stuck],
         });
       }
@@ -2914,9 +2929,12 @@ export const handlers: MockHandlers = {
     const id = str(args, "id");
     const world = worldArg(args);
     const instance = requireInstance(id);
+    const dir = backupDir(instance, world);
+    const scope = backupScope(id);
+    if (unreadableIndexes.some((u) => u.scope === scope && u.world === world)) throw backupIndexInvalid(dir.dir);
     // 存档文件夹已经不在时照常列出它留下的备份，与后端一致
     const list = [...worldBackups(id, world)].sort((a, b) => b.created_at - a.created_at);
-    return { world, ...backupDir(instance, world), backups: list, total_bytes: list.reduce((sum, b) => sum + b.size_bytes, 0) };
+    return { world, ...dir, backups: list, total_bytes: list.reduce((sum, b) => sum + b.size_bytes, 0) };
   },
 
   list_recoverable_worlds: (args) => recoverableWorlds(str(args, "id")),

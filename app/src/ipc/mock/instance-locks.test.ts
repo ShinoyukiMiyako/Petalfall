@@ -661,7 +661,7 @@ describe("mock 的存档备份按作用域存放，与后端的备份目录一�
     expect(error.detail).toEqual({
       id: ISOLATED,
       renamed_to: "樱花二号",
-      path: `D:/Games/.minecraft/.petalfall/backups/instances/${ISOLATED}`,
+      path: `D:\\Games\\Launcher\\.minecraft\\.petalfall\\backups\\instances\\${ISOLATED}`,
       causes: ["拒绝访问。 (os error 5)"],
     });
     expect((await listInstances()).some((i) => i.id === "樱花二号")).toBe(true);
