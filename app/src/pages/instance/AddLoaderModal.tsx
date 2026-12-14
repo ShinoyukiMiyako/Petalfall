@@ -3,35 +3,37 @@
 // Mod 页与概览的 Mod 卡经 AnimatePresence 只在打开时挂载它。
 //
 // 实例不隔离时（默认档位下的原版正式版）存档与别的实例共用，装上加载器之后实例改用自己的文件夹，共用的存档就看不到了：
-// 列出共用的存档让玩家勾选要带走的（默认全选），随升级任务复制过去，按键设置与服务器列表一并带上；原件不动，所以不另做备份。
-// 已经隔离的实例照就地升级先备份存档。
+// 列出共用的存档让玩家勾选要带走的（默认全选，见 CarryWorlds），随升级任务复制过去。已经隔离的实例照就地升级先备份存档。
+//
+// 从别处导入的实例常以某个原版实例为基底，给这个原版实例装加载器会弄坏它们，所以被依赖时就地安装被拦下。出路与升级相同：
+// 「在副本上安装」先复制此实例、再给副本装，原实例与依赖它的实例都不动（依赖的是原实例，被依赖不再拦着）。
 
 import { useState } from "react";
-import { ACTION_ERROR, addLoaderBlockerReason, LOADER_NAME } from "../../copy/flows";
+import { ACTION_ERROR, LOADER_NAME } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { gameVersionsFromManifest, recommendedLoaderVersion } from "../../domain/game-versions";
+import { instanceNameError } from "../../domain/rules";
 import { useLoadingGate } from "../../lib/loading-gate";
 import { useReflow } from "../../lib/reflow";
 import { useRunner } from "../../shell/useRunner";
 import { errorText } from "../../state/errors";
-import { useLauncherActions } from "../../state/launcher";
+import { shallowArrayEqual, useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import { useLoaderVersions, useManifest, type LoaderChoice } from "../../state/queries/catalog";
 import { useUpgradePreview } from "../../state/queries/clone-upgrade";
-import { useInstanceContent } from "../../state/queries/instance";
 import { Appear } from "../../ui/Appear";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Field } from "../../ui/Field";
-import { Loadable } from "../../ui/Loadable";
 import { Modal } from "../../ui/Modal";
 import { Select, type SelectOption } from "../../ui/Select";
-import { Skeleton } from "../../ui/Skeleton";
+import { TextInput } from "../../ui/TextInput";
+import { Toggle } from "../../ui/Toggle";
 import { WarnNote } from "../../ui/WarnNote";
-import { WorldPicker, type WorldPickerItem } from "../shared/world-picker/WorldPicker";
 import { ADD_LOADER_COPY as COPY } from "./add-loader-copy";
-import { worldName } from "./model";
+import { CarryWorldsPicker, useCarryWorlds } from "./CarryWorlds";
+import { defaultCloneName } from "./CloneInstanceModal";
 import { UPGRADE_COPY } from "./upgrade-copy";
-import { effectiveLoaderVersion, upgradeTarget, type LoaderVersionPick } from "./upgrade-model";
+import { addLoaderBlockerItemReason, blockersFor, effectiveLoaderVersion, upgradeTarget, type LoaderVersionPick } from "./upgrade-model";
 import { loaderVersionLabel } from "./UpgradeInstanceModal";
 import styles from "./upgrade.module.css";
 
@@ -48,7 +50,7 @@ export interface AddLoaderModalProps {
   inst: InstanceSummary;
   /** 实例此刻不能装加载器的原因（与入口按钮同一条，见 addLoaderReason）；能装为 undefined。 */
   lockReason: string | undefined;
-  /** 已入队，随后弹窗关上。 */
+  /** 就地安装已入队，随后弹窗关上。在副本上安装时不调用：此实例没有变。 */
   onQueued?: () => void;
   onClose: () => void;
 }
@@ -58,6 +60,8 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
   if (mcVersion === null) throw new Error("读不出游戏版本的实例不能打开安装加载器");
   const run = useRunner();
   const actions = useLauncherActions();
+  // 副本名称的校验要全部实例名；只订阅名字，别的实例的进度与状态变化不让弹窗重渲染
+  const ids = useLauncherSelector((s) => s.instances.map((i) => i.id), shallowArrayEqual);
   const manifest = useManifest();
   // 清单没读到或没收录这个版本时都列出来，装不了的由加载器版本列表为空说明
   const listed = manifest.data === undefined ? undefined : gameVersionsFromManifest(manifest.data).find((v) => v.id === mcVersion);
@@ -72,19 +76,15 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
   const checkGate = useLoadingGate(loader !== null && (loaderVersions.status === "loading" || (target !== null && preview.status === "loading")));
   const checked = checkGate.view === "content" && target !== null ? preview : null;
 
-  const carrying = inst.isolated === false;
-  const content = useInstanceContent(carrying ? inst.id : null);
-  const worldsGate = useLoadingGate(carrying && content.status === "loading");
-  // 记没勾的：读到时默认全选
-  const [excluded, setExcluded] = useState<ReadonlySet<string>>(new Set());
+  const carry = useCarryWorlds(inst);
+  const [cloneFirst, setCloneFirst] = useState(false);
+  const [cloneName, setCloneName] = useState(() => defaultCloneName(inst.name, ids));
   const [submitting, setSubmitting] = useState(false);
   const reflow = useReflow<HTMLDivElement>();
 
-  const worlds = worldsGate.view === "content" && content.status === "ready" ? content.data.worlds : null;
-  const picked = worlds === null ? [] : worlds.filter((w) => !excluded.has(w.dir_name));
-  const items: WorldPickerItem[] = worlds === null ? [] : worlds.map((w) => ({ key: w.dir_name, name: worldName(w), sizeBytes: w.size_bytes, lastPlayed: w.last_played }));
-  // 带着存档转隔离时，不隔离就不再是拦着的问题
-  const blockers = checked !== null && checked.status === "ready" ? checked.data.blockers.filter((b) => !(carrying && b.kind === "not_isolated")) : [];
+  const trimmedName = cloneName.trim();
+  const nameError = cloneFirst ? instanceNameError(trimmedName, ids) : null;
+  const blockers = checked !== null && checked.status === "ready" ? blockersFor(checked.data, cloneFirst, carry.carrying) : [];
 
   const submitReason = ((): string | undefined => {
     if (lockReason !== undefined) return lockReason;
@@ -96,20 +96,22 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
     }
     if (checked === null || checked.status === "loading") return COPY.checkingReason;
     if (checked.status === "error") return COPY.checkFailedReason;
-    if (blockers.length > 0) return addLoaderBlockerReason(blockers[0]);
-    if (carrying && content.status === "error") return COPY.worldsFailedReason;
-    if (carrying && worlds === null) return COPY.worldsLoadingReason;
+    if (blockers.length > 0) return addLoaderBlockerItemReason(blockers[0]);
+    if (carry.status === "error") return COPY.worldsFailedReason;
+    if (carry.status === "loading") return COPY.worldsLoadingReason;
+    if (nameError !== null) return nameError;
     return undefined;
   })();
 
   const submit = async () => {
     if (target === null) throw new Error("加载器与版本没选好时不能安装");
-    const carryWorlds = carrying ? picked.map((w) => w.dir_name) : null;
+    const cloneAs = cloneFirst ? trimmedName : null;
+    const carryWorlds = carry.picked;
     setSubmitting(true);
-    const outcome = await run(() => actions.upgradeInstance({ id: inst.id, target, migrations: [], disable: [], cloneAs: null, carryWorlds }), ACTION_ERROR.addLoader);
+    const outcome = await run(() => actions.upgradeInstance({ id: inst.id, target, migrations: [], disable: [], cloneAs, carryWorlds }), ACTION_ERROR.addLoader);
     setSubmitting(false);
     if (!outcome.ok) return;
-    onQueued?.();
+    if (cloneAs === null) onQueued?.();
     onClose();
   };
 
@@ -121,7 +123,7 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
   const versionOptions: SelectOption<string>[] = available === undefined ? [] : available.map((v) => ({ value: v.version, label: loaderVersionLabel(v, recommended) }));
   const backup = checked !== null && checked.status === "ready" ? COPY.backup(checked.data.worlds.length, checked.data.saves_bytes) : COPY.backupPending;
 
-  const layoutKey = [loader, loaderVersions.status === "error", checked === null ? "none" : checked.status, blockers.length, worldsGate.view, content.status, items.length].join("|");
+  const layoutKey = [loader, loaderVersions.status === "error", checked === null ? "none" : checked.status, blockers.length, cloneFirst, nameError === null, carry.layoutKey].join("|");
 
   const footer = (
     <>
@@ -197,9 +199,9 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
             )}
             {blockers.length > 0 && (
               <ul key="blockers" className={styles.blockers} aria-label={COPY.blockedTitle}>
-                {blockers.map((blocker) => (
-                  <li key={blocker.kind}>
-                    <WarnNote>{addLoaderBlockerReason(blocker)}</WarnNote>
+                {blockers.map((item) => (
+                  <li key={`${item.source}:${item.blocker.kind}`}>
+                    <WarnNote>{addLoaderBlockerItemReason(item)}</WarnNote>
                   </li>
                 ))}
               </ul>
@@ -207,35 +209,27 @@ export function AddLoaderModal({ inst, lockReason, onQueued, onClose }: AddLoade
           </Appear>
         </div>
 
-        {carrying ? (
+        <div className={styles.block}>
+          <Toggle checked={cloneFirst} onChange={setCloneFirst} label={COPY.onCopy} description={COPY.onCopyHint} />
+          <Appear>
+            {cloneFirst ? (
+              <Field key="copy-name" label={UPGRADE_COPY.copyName} error={nameError === null ? undefined : nameError}>
+                <TextInput value={cloneName} onChange={setCloneName} />
+              </Field>
+            ) : (
+              // 转隔离时不备份：共用文件夹里的原件就是安装前的那一份
+              !carry.carrying && (
+                <p key="backup" className={styles.hint}>
+                  {backup}
+                </p>
+              )
+            )}
+          </Appear>
+        </div>
+        {carry.carrying && (
           <div className={styles.block}>
-            <p className={styles.hint}>{COPY.worldsHint}</p>
-            <Loadable view={worldsGate.view} skeleton={<Skeleton shape="text" lines={3} />} busyLabel={UPGRADE_COPY.reading}>
-              {() => {
-                if (content.status === "error") {
-                  return (
-                    <Callout
-                      tone="danger"
-                      announce
-                      action={
-                        <Button variant="ghost" size="sm" onClick={content.reload}>
-                          {COPY.retry}
-                        </Button>
-                      }
-                    >
-                      {COPY.worldsError(errorText(content.error))}
-                    </Callout>
-                  );
-                }
-                if (worlds === null) throw new Error("加载门已放行，存档列表却还没有结果");
-                if (worlds.length === 0) return <p className={styles.hint}>{COPY.noWorlds}</p>;
-                return <WorldPicker items={items} picked={new Set(picked.map((w) => w.dir_name))} onChange={(next) => setExcluded(new Set(worlds.filter((w) => !next.has(w.dir_name)).map((w) => w.dir_name)))} />;
-              }}
-            </Loadable>
-            <p className={styles.hint}>{COPY.carriedSettings}</p>
+            <CarryWorldsPicker carry={carry} hint={cloneFirst ? COPY.worldsHintCopy : COPY.worldsHint} />
           </div>
-        ) : (
-          <p className={styles.hint}>{backup}</p>
         )}
         <Appear>{inst.modpack !== null && <WarnNote key="modpack">{COPY.modpack}</WarnNote>}</Appear>
         {/* 检查对读屏播报：播报区预先挂好、先空着，加载态亮出才写字 */}

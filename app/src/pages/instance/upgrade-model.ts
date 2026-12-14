@@ -1,7 +1,8 @@
 // 升级游戏版本弹窗的纯逻辑：目标怎么拼、是不是降级、每个 Mod 的去留（默认值与可选项）、按结论分组、
-// 两种升级方式各自算哪些拦截项、主按钮的禁用原因，以及交给状态层的升级计划。弹窗只负责把这里的结论画出来。
+// 两种升级方式（以及要不要带着共用存档转隔离）各自算哪些拦截项、主按钮的禁用原因，以及交给状态层的升级计划。
+// 弹窗只负责把这里的结论画出来。
 
-import { cloneBlockerReason, LOADER_NAME, upgradeBlockerReason } from "../../copy/flows";
+import { addLoaderBlockerReason, cloneBlockerReason, LOADER_NAME, upgradeBlockerReason } from "../../copy/flows";
 import { recommendedLoaderVersion, type GameVersion } from "../../domain/game-versions";
 import type { LoaderKind } from "../../domain/types";
 import type { LoaderChoice, LoaderVersionDto } from "../../state/queries/catalog";
@@ -134,9 +135,10 @@ export type UpgradeBlockerItem = { source: "upgrade"; blocker: UpgradeBlockerDto
 /**
  * 这种升级方式下拦着的问题。就地升级只看升级的；在副本上升级先复制，复制的拦截项排在前面，
  * 别的实例依赖的是原实例而不是副本，has_dependents 不算；两边都报未就绪时只留复制的那一条，免得同一句写两遍。
+ * 带着共用存档转隔离时（carrying）not_isolated 不算：升级任务先转成隔离再升级，副本复制出来同样不隔离，照样先转。
  */
-export function blockersFor(preview: UpgradePreviewDto, cloneFirst: boolean): UpgradeBlockerItem[] {
-  const upgrade = preview.blockers.map((blocker): UpgradeBlockerItem => ({ source: "upgrade", blocker }));
+export function blockersFor(preview: UpgradePreviewDto, cloneFirst: boolean, carrying: boolean): UpgradeBlockerItem[] {
+  const upgrade = preview.blockers.filter((blocker) => !(carrying && blocker.kind === "not_isolated")).map((blocker): UpgradeBlockerItem => ({ source: "upgrade", blocker }));
   if (!cloneFirst) return upgrade;
   const clone = preview.clone.blockers.map((blocker): UpgradeBlockerItem => ({ source: "clone", blocker }));
   const cloneNotReady = preview.clone.blockers.some((b) => b.kind === "not_ready");
@@ -146,6 +148,11 @@ export function blockersFor(preview: UpgradePreviewDto, cloneFirst: boolean): Up
 
 export function blockerReason(item: UpgradeBlockerItem): string {
   return item.source === "upgrade" ? upgradeBlockerReason(item.blocker) : cloneBlockerReason(item.blocker);
+}
+
+/** 安装加载器弹窗里的说法：升级的拦截项按安装加载器说，复制的照旧。 */
+export function addLoaderBlockerItemReason(item: UpgradeBlockerItem): string {
+  return item.source === "upgrade" ? addLoaderBlockerReason(item.blocker) : cloneBlockerReason(item.blocker);
 }
 
 // ---------------------------------------------------------------- 主按钮与计划
@@ -160,25 +167,29 @@ export interface SubmitState {
   cloneFirst: boolean;
   /** 副本名称的校验错误；就地升级时不看。 */
   nameError: string | null;
+  /** 带着共用存档转隔离时存档列表读到哪一步（见 useCarryWorlds）；不转隔离为 null。 */
+  carryWorlds: "loading" | "error" | "ready" | null;
 }
 
-/** 主按钮此刻为什么不能点：实例被锁、目标没选完、预检没回来或失败、有拦截项、副本名不合法，依次取第一条。 */
+/** 主按钮此刻为什么不能点：实例被锁、目标没选完、预检没回来或失败、有拦截项、存档列表没读到、副本名不合法，依次取第一条。 */
 export function upgradeSubmitReason(state: SubmitState): string | undefined {
   if (state.lockReason !== undefined) return state.lockReason;
   if (state.targetReason !== undefined) return state.targetReason;
   if (state.preview.status === "loading") return UPGRADE_COPY.checkingReason;
   if (state.preview.status === "error" || state.preview.data === undefined) return UPGRADE_COPY.previewFailedReason;
-  const blockers = blockersFor(state.preview.data, state.cloneFirst);
+  const blockers = blockersFor(state.preview.data, state.cloneFirst, state.carryWorlds !== null);
   if (blockers.length > 0) return blockerReason(blockers[0]);
+  if (state.carryWorlds === "error") return UPGRADE_COPY.worldsFailedReason;
+  if (state.carryWorlds === "loading") return UPGRADE_COPY.worldsLoadingReason;
   if (state.cloneFirst && state.nameError !== null) return state.nameError;
   return undefined;
 }
 
 /**
  * 交给状态层的升级计划。目标取预检报的那一个（玩家确认的就是它）；选「更新」的进 migrations，选「停用」的进 disable，
- * 每个 Mod 只取一种去留，两边自然不相交。cloneAs 为 null 是就地升级。
+ * 每个 Mod 只取一种去留，两边自然不相交。cloneAs 为 null 是就地升级；carryWorlds 不为 null 时先带着这几个共用存档转成隔离。
  */
-export function planFromChoices(preview: UpgradePreviewDto, choices: ReadonlyMap<string, ModChoice>, cloneAs: string | null): UpgradePlan {
+export function planFromChoices(preview: UpgradePreviewDto, choices: ReadonlyMap<string, ModChoice>, cloneAs: string | null, carryWorlds: string[] | null): UpgradePlan {
   const migrations: UpgradePlan["migrations"] = [];
   const disable: string[] = [];
   for (const item of preview.mods) {
@@ -191,5 +202,5 @@ export function planFromChoices(preview: UpgradePreviewDto, choices: ReadonlyMap
     }
   }
   const { mc_version, loader, loader_version } = preview.target;
-  return { id: preview.id, target: { mc_version, loader, loader_version }, migrations, disable, cloneAs, carryWorlds: null };
+  return { id: preview.id, target: { mc_version, loader, loader_version }, migrations, disable, cloneAs, carryWorlds };
 }

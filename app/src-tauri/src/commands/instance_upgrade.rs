@@ -305,8 +305,8 @@ pub async fn preview_instance_upgrade(
 /// 升级游戏版本（长任务）。migrations 的文件名重复、disable 有重复或与 migrations 相交报 invalid_argument
 /// （detail.field 为 migrations 或 disable）；被拦下报 instance_upgrade_blocked；其余同 clone_instance。
 ///
-/// `carry_worlds`（前端传 `carryWorlds`，可省）给了时，不隔离的实例先把共用存档里这几个（文件夹名）连同按键设置与
-/// 服务器列表复制进自己的目录、开启隔离，再升级，见 [`UpgradeRequest::carry_worlds`]。存档名不是单个路径段报
+/// `carry_worlds`（前端传 `carryWorlds`，可省）给了时，不隔离的实例先把共用存档里这几个（文件夹名）连同游戏设置
+/// 文件复制进自己的目录、开启隔离，再升级，见 [`UpgradeRequest::carry_worlds`]。存档名不是单个路径段报
 /// invalid_argument（detail.field 为 world）；占用规则同复制存档：别的不隔离实例开着游戏、或有实例正往共用存档里写
 /// 时报 instance_busy。
 #[tauri::command]

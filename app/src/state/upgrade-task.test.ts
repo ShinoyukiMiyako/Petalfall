@@ -258,6 +258,19 @@ describe("原版实例装加载器", () => {
     ]);
   });
 
+  it("在副本上装：先入队复制，副本上的任务与开工通知照样按安装加载器写，参数带 addLoader", async () => {
+    await bootVanilla();
+    ipc.overrides.set("clone_instance", () => new Promise(() => undefined));
+    const id = await store.actions.upgradeInstance({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], cloneAs: "原版 副本", carryWorlds: ["家"] });
+    await settle();
+    const task = store.getState().tasks.find((t) => t.id === id);
+    if (task === undefined) throw new Error("没有安装加载器的任务");
+    expect([task.instanceId, task.title, task.detail, shownKind(task)]).toEqual(["原版 副本", "为「原版 副本」安装 Fabric", "1.21.1 · Fabric 0.16.10", "loader"]);
+    expect(task.spec.args).toEqual({ id: "原版 副本", target: FABRIC_SAME, migrations: [], disable: [], backupWorlds: false, carryWorlds: ["家"], addLoader: true });
+    expect(tasksView()[0]).toEqual(["clone_instance", "原版", "running"]);
+    expect(store.getState().toasts.map((t) => t.title)).toEqual(["已开始为「原版 副本」安装 Fabric"]);
+  });
+
   it("失败后实例改名：标题照安装加载器写成新名字，不变回升级", async () => {
     await bootVanilla();
     ipc.overrides.set("upgrade_instance", () => Promise.reject(new IpcError("install_failed", "安装器退出")));

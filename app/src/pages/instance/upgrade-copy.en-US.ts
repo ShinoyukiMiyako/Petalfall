@@ -34,6 +34,10 @@ export const UPGRADE_COPY = {
   extras: "Resource packs, shader packs, and data packs aren't updated as part of the upgrade.",
   modpack: "After the upgrade, this instance can no longer be updated as a modpack.",
 
+  worldsLabel: "Worlds",
+  worldsHint:
+    "After the upgrade, this instance uses its own folder and no longer shares worlds with other instances. Select the worlds to copy into this instance. The original worlds in the game directory stay unchanged.",
+
   modsLabel: "Mods",
   checking: "Checking available mod versions…",
   previewError: (reason) => `Upgrade check failed: ${reason}`,
@@ -69,4 +73,6 @@ export const UPGRADE_COPY = {
   noLoaderVersions: (loader, mcVersion) => `No ${loader} version is available for ${mcVersion} yet`,
   checkingReason: "Checking the upgrade",
   previewFailedReason: "The upgrade check failed. Retry before upgrading",
+  worldsLoadingReason: "Loading the worlds",
+  worldsFailedReason: "Couldn't load the worlds. Retry before upgrading",
 } satisfies Copy<typeof zh.UPGRADE_COPY>;

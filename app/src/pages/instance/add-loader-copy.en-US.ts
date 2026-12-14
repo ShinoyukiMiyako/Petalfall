@@ -15,10 +15,16 @@ export const ADD_LOADER_COPY = {
   loaderVersion: "Loader version",
   loaderUnsupported: "Doesn't support this game version",
 
+  onCopy: "Install on a copy",
+  onCopyHint: "Duplicates this instance first, then installs the loader on the copy. The original stays unchanged.",
+
   worldsHint:
     "After the loader is installed, this instance uses its own folder and no longer shares worlds with other instances. Select the worlds to copy into this instance. The original worlds in the game directory stay unchanged.",
+  worldsHintCopy:
+    "The copy uses its own folder and doesn't share worlds with other instances. Select the worlds to copy into it. The original worlds in the game directory stay unchanged.",
   noWorlds: "There are no worlds in the game directory yet.",
   carriedSettings: "Key binds and the server list are copied as well.",
+  notCarried: "Mods, resource packs, shader packs, and config files in the shared folder aren't copied.",
   worldsError: (reason) => `Couldn't load the worlds: ${reason}`,
   backup: (count, bytes) =>
     count === 0
