@@ -80,7 +80,7 @@ pub struct PackOrigin {
     /// 装着的版本。
     pub current: ModVersionInfo,
     /// 比装着的新、标明支持实例游戏版本的最新版本，与发现页安装面板判「可更新」时要装的是同一个；没有、或它的文件已经在
-    /// 同一个文件夹里时为 `None`。同一工程并排放着几份时只给更新会换下的那几份，其余为 `None`。
+    /// 同一个文件夹里时为 `None`。只给更新会换下的那几份，其余为 `None`；例外见 `keeps_current`。
     pub latest: Option<ModVersionInfo>,
     /// 装 `latest` 换不下这份文件：工程只有这一份，又是共用工作目录的别的实例在用的（工程按 MC 版本分文件），装上只是在
     /// 旁边另放一份新版本，这份留着。`latest` 为 `None` 时为 `false`。
@@ -210,8 +210,8 @@ impl Petalfall {
     /// 按文件名认旧文件，改过名的认不出，装上新版本就成了新旧两份并排，所以也不列。
     ///
     /// 新版本只认标明支持实例游戏版本的：平台没标游戏版本、认不出实例的游戏版本时不报，拿不准能不能用的版本不当成更新推给
-    /// 玩家。新旧按平台版本列表的发布先后比。新版本的文件已经在同一个文件夹里时也不报。同一工程并排放着几份时只报在更新会
-    /// 换下的那几份上；只有一份、更新又换不下它时照报，标明装上是另放一份（`keeps_current`）。挑法见
+    /// 玩家。新旧按平台版本列表的发布先后比。新版本的文件已经在同一个文件夹里时也不报。只报在更新会换下的那几份上；只有
+    /// 一份、又是共用目录的别的实例在用的时照报，标明装上是另放一份（`keeps_current`）。挑法见
     /// `keep_updates_on_replaced`。
     pub async fn check_pack_updates(&self, version_id: &str) -> Result<PackUpdates> {
         self.guard_game_dir(GuardMode::Use).await?;
@@ -345,7 +345,8 @@ impl Petalfall {
     /// 同一工程在一个文件夹里并排放着几份（高清、轻量几种文件，或共用目录时各 MC 版本一份）时，点哪一份的「更新」装的都是
     /// 同一个新版本，换下的也都是同一批：与平台安装换旧版本时同一个认法（[`outdated_packs`]），设置里指着的都换，一份都没
     /// 指着时换最新的那份，共用目录的别的实例还要用的不换。新版本只留在这一批上，其余几份不报，玩家点的就是会被换下的那份。
-    /// 工程只有一份、又是别的实例还要用的时，新版本照报（这个实例也许正缺它那一版），标上 `keeps_current`：装上只是另放一份。
+    /// 只有一份时同样按这个认法：换不下它就不报，唯一的例外是它是共用目录的别的实例还要用的，这时新版本照报（这个实例也许
+    /// 正缺它那一版），标上 `keeps_current`：装上只是另放一份。
     async fn keep_updates_on_replaced(
         &self,
         version_id: &str,
@@ -359,8 +360,6 @@ impl Petalfall {
                 projects.push(project);
             }
         }
-        // 有没有别的实例共用这个文件夹与工程无关：取过一次、没有时，只有一份的工程不会有别的实例要留着它，不用再取。
-        let mut shared = None;
         for (kind, platform, project_id) in projects {
             let rows: Vec<usize> = (0..origins.len())
                 .filter(|&at| {
@@ -373,32 +372,37 @@ impl Petalfall {
             let Some(latest) = rows.iter().find_map(|&at| origins[at].latest.clone()) else {
                 continue;
             };
-            if rows.len() < 2 && shared == Some(false) {
-                continue;
-            }
             let around = self
                 .pack_surroundings(platform, &project_id, version_id, working_dir)
                 .await?;
-            shared = Some(!around.sharing.is_empty());
             let known = versions_of_kind(&around.versions, resource_type_of(kind));
-            let recognized: Vec<String> =
+            let (kept_for_others, recognized): (Vec<_>, Vec<_>) =
                 recognize_packs(&working_dir.join(pack_folder(kind)), &known)
                     .await?
                     .into_iter()
-                    .filter(|old| !around.needed_elsewhere(old, &latest.version_id))
-                    .map(|old| old.file_name.clone())
-                    .collect();
+                    .partition(|old| around.needed_elsewhere(old, &latest.version_id));
+            let recognized = recognized
+                .into_iter()
+                .map(|old| old.file_name.clone())
+                .collect();
             let selected = selected_packs(working_dir, kind).await?;
             let replaced = outdated_packs(recognized, &selected, false);
-            if let &[only] = rows.as_slice()
-                && !replaced.contains(&origins[only].file_name)
-            {
-                origins[only].keeps_current = true;
-                continue;
-            }
+            let single = rows.len() == 1;
             for at in rows {
-                if !replaced.contains(&origins[at].file_name) {
-                    origins[at].latest = None;
+                let origin = &mut origins[at];
+                if replaced.contains(&origin.file_name) {
+                    continue;
+                }
+                // 换不下的只在「唯一一份、别的实例在用」时照报：这个实例也许正缺新版本那一份。其余的不报：并排的另几份，
+                // 新版本已报在会被换下的那份上；认不出是这种资源的旧版本的，点「更新」只会在旁边多放一份。
+                if single
+                    && kept_for_others
+                        .iter()
+                        .any(|old| old.file_name == origin.file_name)
+                {
+                    origin.keeps_current = true;
+                } else {
+                    origin.latest = None;
                 }
             }
         }

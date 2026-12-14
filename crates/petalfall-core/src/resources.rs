@@ -1855,6 +1855,37 @@ pub(crate) mod tests {
         );
     }
 
+    /// 工程在资源包文件夹里只有一份、又认不出是资源包的旧版本（数据包版本）：装新版本换不下它，没有别的实例共用文件夹，
+    /// 也不是留给别的实例的，不报更新，更不标「另装」。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_lone_file_the_update_cannot_replace_is_not_reported() {
+        let env = Updating::tagged(&[
+            ("v2", "p-2.zip", b"two", "1.21.1", "minecraft"),
+            ("d1", "d-1.zip", b"data", "1.21.1", "datapack"),
+        ])
+        .await;
+        env.put("resourcepacks/d-1.zip", b"data");
+        env.identifies(&[(b"data", "d1")]).await;
+
+        let origins = env
+            .petalfall
+            .check_pack_updates("1.21.1")
+            .await
+            .unwrap()
+            .origins;
+        let seen: Vec<_> = origins
+            .iter()
+            .map(|o| {
+                (
+                    o.file_name.as_str(),
+                    o.latest.as_ref().map(|v| v.version_id.as_str()),
+                    o.keeps_current,
+                )
+            })
+            .collect();
+        assert_eq!(seen, [("d-1.zip", None, false)]);
+    }
+
     /// 游戏开着时不换：开工前就开着的，一个字节都不下载；下载途中打开的，下好的新文件也不留下。旧文件与设置原样。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_running_game_stops_the_replacement() {
