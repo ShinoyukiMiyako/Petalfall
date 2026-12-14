@@ -90,6 +90,7 @@ export const FOREIGN_UNSUPPORTED_COPY = {
   no_game_version: "缺少游戏版本",
   curseforge_loader: ({ name }: { name: string }) => `不支持加载器 ${name}`,
   modrinth_loader: ({ name }: { name: string }) => `不支持的加载器：${name}`,
+  prism_loader: ({ name }: { name: string }) => `不支持加载器 ${name}`,
   instance_type: "不支持此类实例",
   several_loaders: ({ names }: { names: readonly string[] }) => `实例同时使用了多个加载器：${names.join("、")}`,
   not_in_modrinth: "Modrinth App 中未找到此实例",

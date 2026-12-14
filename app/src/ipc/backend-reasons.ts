@@ -72,6 +72,7 @@ export type ForeignUnsupportedReasonDto =
   | { kind: "no_game_version" }
   | { kind: "curseforge_loader"; name: string }
   | { kind: "modrinth_loader"; name: string }
+  | { kind: "prism_loader"; name: string }
   | { kind: "instance_type" }
   | { kind: "several_loaders"; names: string[] }
   | { kind: "not_in_modrinth" }

@@ -223,6 +223,9 @@ pub enum ForeignUnsupportedReason {
     /// Modrinth App 实例的加载器，`name` 是它库里的写法。
     #[error("不支持的加载器：{name}")]
     ModrinthLoader { name: String },
+    /// Prism、MultiMC 实例里借用 Forge、Fabric 组件的加载器，`name` 是加载器名（Cleanroom、Legacy Fabric）。
+    #[error("不支持加载器 {name}")]
+    PrismLoader { name: String },
     /// Prism、MultiMC 的旧式实例。
     #[error("不支持此类实例")]
     InstanceType,
@@ -617,6 +620,13 @@ mod tests {
                 },
                 "不支持的加载器：liteloader",
                 json!({ "kind": "modrinth_loader", "name": "liteloader" }),
+            ),
+            (
+                PrismLoader {
+                    name: "Cleanroom".into(),
+                },
+                "不支持加载器 Cleanroom",
+                json!({ "kind": "prism_loader", "name": "Cleanroom" }),
             ),
             (
                 InstanceType,

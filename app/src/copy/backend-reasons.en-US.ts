@@ -93,6 +93,7 @@ export const FOREIGN_UNSUPPORTED_COPY = {
   no_game_version: "The game version is missing",
   curseforge_loader: ({ name }) => `The loader ${name} isn't supported`,
   modrinth_loader: ({ name }) => `The loader ${name} isn't supported`,
+  prism_loader: ({ name }) => `The loader ${name} isn't supported`,
   instance_type: "This type of instance isn't supported",
   several_loaders: ({ names }) => `The instance uses more than one loader: ${names.join(", ")}`,
   not_in_modrinth: "The instance wasn't found in Modrinth App",

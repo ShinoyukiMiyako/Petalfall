@@ -219,12 +219,12 @@ pub(crate) struct ExportedInstance {
 }
 
 /// 读导出的实例：`cfg` 与 `pack` 是 instance.cfg 与 mmc-pack.json 的内容，`dir` 是它们在压缩包里的位置（报错用），
-/// `has_patch` 见 [`parse_pack`]。
+/// `patches` 是压缩包里实例的 `patches/`。
 pub(crate) fn read_exported_instance(
     cfg: &[u8],
     pack: &[u8],
     dir: &Path,
-    has_patch: &dyn Fn(&str) -> bool,
+    patches: &mut dyn Patches,
 ) -> Result<ExportedInstance> {
     let cfg = cfg_from_bytes(cfg);
     if cfg
@@ -236,7 +236,7 @@ pub(crate) fn read_exported_instance(
             reason: ForeignUnsupportedReason::InstanceType,
         });
     }
-    let pack = parse_pack(pack, dir, has_patch)?;
+    let pack = parse_pack(pack, dir, patches)?;
     let settings = launch_settings(&cfg, None);
     let text = |value: Option<&str>| {
         value
@@ -485,18 +485,63 @@ fn loader_kind(uid: &str) -> Option<PackLoaderKind> {
     }
 }
 
+/// 借用 Forge、Fabric 组件的加载器，按补丁加进来的库的组名认：Cleanroom 的实例模板把自己写成对 Forge 组件的补丁，
+/// Legacy Fabric 的把中间映射的补丁换成自己的库。落樱装不了它们，按 Forge、Fabric 导入出来的实例启动不了。
+const BORROWING_LOADERS: [(&str, &str); 2] = [
+    ("com.cleanroommc", "Cleanroom"),
+    ("net.legacyfabric", "Legacy Fabric"),
+];
+
+/// 补丁里只读库名：`libraries` 整个换掉组件的库，`+libraries` 往后追加。
+#[derive(Deserialize)]
+struct RawPatch {
+    #[serde(default)]
+    libraries: Vec<RawLibrary>,
+    #[serde(rename = "+libraries", default)]
+    added_libraries: Vec<RawLibrary>,
+}
+
+#[derive(Deserialize)]
+struct RawLibrary {
+    name: String,
+}
+
+/// 实例对组件的自定义修改（`patches/<uid>.json`）：实例文件夹看盘，导出的压缩包看条目。
+pub(crate) trait Patches {
+    /// 有没有对这个组件的自定义修改。
+    fn has(&self, uid: &str) -> bool;
+    /// 读对这个组件的自定义修改，只对 [`Patches::has`] 为真的组件调用。
+    fn read(&mut self, uid: &str) -> Result<Vec<u8>>;
+}
+
+/// 实例文件夹里的 `patches/`。
+struct PatchDir(PathBuf);
+
+impl PatchDir {
+    fn file(&self, uid: &str) -> PathBuf {
+        self.0.join(format!("{uid}.json"))
+    }
+}
+
+impl Patches for PatchDir {
+    fn has(&self, uid: &str) -> bool {
+        self.file(uid).is_file()
+    }
+
+    fn read(&mut self, uid: &str) -> Result<Vec<u8>> {
+        let path = self.file(uid);
+        std::fs::read(&path).map_err(|err| io_error(&path, err))
+    }
+}
+
 fn read_pack(dir: &Path) -> Result<Pack> {
     let path = dir.join(PACK_FILE);
     let bytes = std::fs::read(&path).map_err(|err| io_error(&path, err))?;
-    let patches = dir.join(PATCHES_DIR);
-    parse_pack(&bytes, dir, &|uid| {
-        patches.join(format!("{uid}.json")).is_file()
-    })
+    parse_pack(&bytes, dir, &mut PatchDir(dir.join(PATCHES_DIR)))
 }
 
-/// 读 `dir` 下 mmc-pack.json 的内容 `bytes`。`has_patch(uid)` 回答实例里有没有对这个组件的自定义修改
-/// （`patches/<uid>.json`）：实例文件夹看盘，导出的压缩包看条目。
-fn parse_pack(bytes: &[u8], dir: &Path, has_patch: &dyn Fn(&str) -> bool) -> Result<Pack> {
+/// 读 `dir` 下 mmc-pack.json 的内容 `bytes`，`patches` 是实例对组件的自定义修改。
+fn parse_pack(bytes: &[u8], dir: &Path, patches: &mut dyn Patches) -> Result<Pack> {
     let path = dir.join(PACK_FILE);
     let format: PackFormat = serde_json::from_slice(bytes)
         .map_err(|err| invalid(&path, ForeignInvalidReason::Json(json_problem(&err))))?;
@@ -505,20 +550,21 @@ fn parse_pack(bytes: &[u8], dir: &Path, has_patch: &dyn Fn(&str) -> bool) -> Res
     }
     let raw: RawPack = serde_json::from_slice(bytes)
         .map_err(|err| invalid(&path, ForeignInvalidReason::Json(json_problem(&err))))?;
-    resolve_pack(&raw.components, dir, &path, has_patch)
+    resolve_pack(&raw.components, dir, &path, patches)
 }
 
 /// 停用的组件不看；随原版与加载器带上的组件不报；其余组件与对已认组件的自定义修改（`patches/<uid>.json`）
-/// 列为不导入。
+/// 列为不导入。加载器与随附组件的补丁换成了借用它们的加载器（[`BORROWING_LOADERS`]）时报不支持。
 fn resolve_pack(
     components: &[RawComponent],
     dir: &Path,
     path: &Path,
-    has_patch: &dyn Fn(&str) -> bool,
+    patches: &mut dyn Patches,
 ) -> Result<Pack> {
     let mut minecraft = None;
     let mut loaders = Vec::new();
     let mut unsupported = Vec::new();
+    let mut patched = Vec::new();
     for component in components.iter().filter(|component| !component.disabled) {
         let uid = component.uid.as_str();
         if uid == MINECRAFT_UID {
@@ -531,9 +577,24 @@ fn resolve_pack(
             });
             continue;
         }
-        if has_patch(uid) {
+        if patches.has(uid) {
             unsupported.push(UnsupportedComponent::Customized {
                 name: component.display_name(),
+            });
+            if uid != MINECRAFT_UID {
+                patched.push(uid);
+            }
+        }
+    }
+    for uid in patched {
+        let bytes = patches.read(uid)?;
+        let file = dir.join(PATCHES_DIR).join(format!("{uid}.json"));
+        if let Some(name) = borrowing_loader(&bytes, &file)? {
+            return Err(CoreError::ForeignInstanceUnsupported {
+                dir: dir.to_owned(),
+                reason: ForeignUnsupportedReason::PrismLoader {
+                    name: name.to_owned(),
+                },
             });
         }
     }
@@ -573,6 +634,23 @@ fn resolve_pack(
         loader,
         unsupported,
     })
+}
+
+/// 补丁 `bytes` 加进来的库属于哪个借用组件的加载器，`file` 是补丁文件（报错用）。
+fn borrowing_loader(bytes: &[u8], file: &Path) -> Result<Option<&'static str>> {
+    let patch: RawPatch = serde_json::from_slice(bytes)
+        .map_err(|err| invalid(file, ForeignInvalidReason::Json(json_problem(&err))))?;
+    Ok(patch
+        .libraries
+        .iter()
+        .chain(&patch.added_libraries)
+        .find_map(|library| {
+            let group = library.name.split(':').next()?;
+            BORROWING_LOADERS
+                .iter()
+                .find(|(loader_group, _)| *loader_group == group)
+                .map(|(_, name)| *name)
+        }))
 }
 
 /// 游戏与加载器的版本号会拼成 `versions/<版本号>` 去读盘、装原版，也会拼进安装器的下载地址，必须是单个安全的路径段。
@@ -1475,6 +1553,91 @@ mod tests {
             matches!(&err, CoreError::ForeignInstanceUnsupported { dir, reason }
                 if dir == temp.path() && reason.to_string() == "实例同时使用了多个加载器：Fabric Loader、Forge"),
             "{err:?}"
+        );
+    }
+
+    /// 按两家实例模板的样子：Cleanroom 是对 Forge 组件的补丁，Legacy Fabric 把中间映射的补丁换成自己的库。补丁
+    /// 只换了 Forge 自己的库时照常按 Forge 读，只列出自定义修改。
+    #[test]
+    fn loaders_borrowing_forge_or_fabric_components_are_unsupported() {
+        let cases = [
+            (
+                json!([
+                    { "cachedName": "LWJGL 3", "uid": "org.lwjgl3", "version": "3.3.1", "dependencyOnly": true },
+                    { "cachedName": "Minecraft", "uid": "net.minecraft", "version": "1.12.2" },
+                    { "cachedName": "Cleanroom", "uid": "net.minecraftforge", "version": "0.2.4-alpha" }
+                ]),
+                "net.minecraftforge",
+                json!({
+                    "formatVersion": 1, "name": "Cleanroom", "uid": "net.minecraftforge", "version": "0.2.4-alpha",
+                    "mainClass": "com.cleanroommc.bouncepad.Bouncepad",
+                    "libraries": [
+                        { "name": "org.ow2.asm:asm:9.6" },
+                        { "name": "com.cleanroommc:cleanroom:0.2.4-alpha-universal", "MMC-hint": "local" }
+                    ]
+                }),
+                "Cleanroom",
+            ),
+            (
+                json!([
+                    { "cachedName": "LWJGL 2", "uid": "org.lwjgl", "version": "2.9.4-nightly-20150209", "dependencyOnly": true },
+                    { "cachedName": "Minecraft", "uid": "net.minecraft", "version": "1.8.9" },
+                    { "cachedName": "Intermediary Mappings", "uid": "net.fabricmc.intermediary", "version": "1.8.9", "dependencyOnly": true },
+                    { "cachedName": "Fabric Loader", "uid": "net.fabricmc.fabric-loader", "version": "0.16.7" }
+                ]),
+                "net.fabricmc.intermediary",
+                json!({
+                    "formatVersion": 1, "name": "Intermediary Mappings", "uid": "net.fabricmc.intermediary", "version": "1.8.9",
+                    "+libraries": [
+                        { "name": "net.legacyfabric:intermediary:1.8.9", "url": "https://maven.legacyfabric.net/" }
+                    ]
+                }),
+                "Legacy Fabric",
+            ),
+        ];
+        for (components, uid, patch, loader) in cases {
+            let temp = tempfile::tempdir().unwrap();
+            write(
+                temp.path(),
+                &format!("patches/{uid}.json"),
+                &patch.to_string(),
+            );
+            let err = pack_of(temp.path(), components).err().unwrap();
+            assert!(
+                matches!(&err, CoreError::ForeignInstanceUnsupported { dir, reason }
+                    if dir == temp.path()
+                        && *reason == ForeignUnsupportedReason::PrismLoader { name: loader.to_owned() }),
+                "{err:?}"
+            );
+        }
+
+        let temp = tempfile::tempdir().unwrap();
+        write(
+            temp.path(),
+            "patches/net.minecraftforge.json",
+            &json!({ "formatVersion": 1, "uid": "net.minecraftforge", "libraries": [{ "name": "net.minecraftforge:forge:1.12.2-14.23.5.2860" }] })
+                .to_string(),
+        );
+        let pack = pack_of(
+            temp.path(),
+            json!([
+                { "uid": "net.minecraft", "version": "1.12.2" },
+                { "cachedName": "Forge", "uid": "net.minecraftforge", "version": "14.23.5.2860" }
+            ]),
+        )
+        .unwrap();
+        assert_eq!(
+            pack.loader,
+            Some(PackLoader {
+                kind: PackLoaderKind::Forge,
+                version: "14.23.5.2860".to_owned()
+            })
+        );
+        assert_eq!(
+            pack.unsupported,
+            vec![UnsupportedComponent::Customized {
+                name: "Forge".into()
+            }]
         );
     }
 

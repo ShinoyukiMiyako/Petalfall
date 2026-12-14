@@ -91,6 +91,7 @@ export const FOREIGN_UNSUPPORTED_COPY = {
   no_game_version: "缺少遊戲版本",
   curseforge_loader: ({ name }) => `不支援載入器 ${name}`,
   modrinth_loader: ({ name }) => `不支援的載入器：${name}`,
+  prism_loader: ({ name }) => `不支援載入器 ${name}`,
   instance_type: "不支援此類實例",
   several_loaders: ({ names }) => `實例同時使用了多個載入器：${names.join("、")}`,
   not_in_modrinth: "Modrinth App 中找不到此實例",

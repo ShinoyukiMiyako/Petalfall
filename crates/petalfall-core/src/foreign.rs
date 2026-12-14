@@ -34,7 +34,7 @@ use crate::facade::Petalfall;
 use crate::failure::FailureReason;
 
 pub use import::{ForeignImportOutcome, PreparedForeignImport};
-pub(crate) use prism::read_exported_instance;
+pub(crate) use prism::{Patches, read_exported_instance};
 pub use reason::{
     ExpectedType, ForeignInvalidReason, ForeignUnsupportedReason, IgnoredReason, JsonFault,
     JsonProblem, UnsupportedComponent,
