@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IpcError } from "../ipc/errors";
 import type { InstallPlan, ModUpdateOutcomeDto, ModVersionInfo, SkipNoteDto, UpdateCandidate } from "../ipc/mods";
+import type { PackOriginDto } from "../ipc/packs";
 import { CORE_EVENT } from "../ipc/tasks";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
@@ -197,6 +198,33 @@ describe("装好资源包、光影、数据包的通知照实际发生的写", (
     expect(store.getState().tasks.map((t) => t.detail)).toEqual(["到「生存」 · 存档 樱花岛", "到「生存」 · 存档 w2"]);
     await settle();
     expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => t.body)).toEqual(["已放入存档「樱花岛」", "已放入存档「w2」"]);
+  });
+});
+
+describe("资源标签上资源包的更新与另装", () => {
+  const origin = (keepsCurrent: boolean): PackOriginDto => ({
+    kind: "resource_pack",
+    file_name: "faithful-1.0.zip",
+    platform: "modrinth",
+    project_id: "faithful",
+    title: "Faithful",
+    current: version("faithful", "1.0"),
+    latest: version("faithful", "2.0"),
+    keeps_current: keepsCurrent,
+  });
+
+  it("换得下旧文件：任务行按更新写，详情写从哪版到哪版", async () => {
+    ipc.overrides.set("install_resource", () => new Promise(() => undefined));
+    await store.actions.updatePacks("生存", [origin(false)]);
+    expect(store.getState().tasks.map((t) => [t.title, t.detail])).toEqual([["更新 Faithful", "1.0 → 2.0 · 「生存」"]]);
+  });
+
+  it("换不下旧文件（另装）：任务行按安装写、详情只写新版本，与完成通知的「已安装」一致", async () => {
+    ipc.overrides.set("install_resource", () => ({ resource_type: "resource_pack", world: null, file_name: "faithful-2.0.zip", replaced: [], active: false }));
+    await store.actions.updatePacks("生存", [origin(true)]);
+    expect(store.getState().tasks.map((t) => [t.title, t.detail])).toEqual([["安装 Faithful", "2.0 · 「生存」"]]);
+    await settle();
+    expect(store.getState().toasts.filter((t) => t.tone === "success").map((t) => t.title)).toEqual(["已安装资源包 Faithful"]);
   });
 });
 

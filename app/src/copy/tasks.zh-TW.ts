@@ -72,6 +72,7 @@ export const TASK_TEXT = {
   installTitle: (name) => `安裝 ${name}`,
   installDetail: (instance, dependencies) => (dependencies > 0 ? `到${instanceMention(instance)}，含 ${dependencies} 個前置` : `到${instanceMention(instance)}`),
   installWorldDetail: (instance, world) => `到${instanceMention(instance)} · 存檔 ${world}`,
+  installVersionDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
   updateTitle: (modName) => `更新 ${modName}`,
   updateDetail: (from, to, instance) => `${from} → ${to} · ${instanceMention(instance)}`,
   switchTitle: (modName) => `變更 ${modName} 的版本`,

@@ -87,6 +87,7 @@ export const TASK_TEXT = {
   installTitle: (name) => `Install ${name}`,
   installDetail: (instance, count) => (count > 0 ? `To ${instanceMention(instance)}, with ${dependencies(count)}` : `To ${instanceMention(instance)}`),
   installWorldDetail: (instance, world) => `To ${instanceMention(instance)} · World ${world}`,
+  installVersionDetail: (version, instance) => `${version} · ${instanceMention(instance)}`,
   updateTitle: (modName) => `Update ${modName}`,
   updateDetail: (from, to, instance) => `${from} → ${to} · ${instanceMention(instance)}`,
   switchTitle: (modName) => `Change the version of ${modName}`,

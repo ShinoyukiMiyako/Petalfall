@@ -6290,14 +6290,19 @@ export class LauncherStore {
     );
   }
 
-  /** 资源包、光影的更新与发现页安装同一条命令：完成后照安装落地，换下了旧文件时通知写「已更新」。 */
+  /**
+   * 资源包、光影的更新与发现页安装同一条命令：完成后照安装落地，换下了旧文件时通知写「已更新」。换不下旧文件的（keeps_current，
+   * 资源标签上的「另装」）只在旁边另放一份新版本，任务行按安装写，与完成通知的「已安装」一致，不说成更新、不写旧版本。
+   */
   private enqueuePackUpdate(instanceId: string, origin: packsIpc.PackOriginDto, latest: modsIpc.ModVersionInfo): void {
     const name = origin.title === null ? origin.file_name : origin.title;
     this.enqueue(
       {
         kind: RESOURCE_KIND[origin.kind],
-        title: TASK_TEXT.updateTitle(name),
-        detail: TASK_TEXT.updateDetail(origin.current.version_number, latest.version_number, instanceId),
+        title: origin.keeps_current ? TASK_TEXT.installTitle(name) : TASK_TEXT.updateTitle(name),
+        detail: origin.keeps_current
+          ? TASK_TEXT.installVersionDetail(latest.version_number, instanceId)
+          : TASK_TEXT.updateDetail(origin.current.version_number, latest.version_number, instanceId),
         instanceId,
         spec: {
           command: "install_resource",

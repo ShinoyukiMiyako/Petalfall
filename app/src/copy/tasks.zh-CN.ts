@@ -87,6 +87,8 @@ export const TASK_TEXT = {
     dependencies > 0 ? `到${instanceMention(instance)}，含 ${dependencies} 个前置` : `到${instanceMention(instance)}`,
   /** 数据包装进存档：存档名不加引号，改名时 renamedDetail 不会把与实例同名的存档名也换掉。 */
   installWorldDetail: (instance: string, world: string) => `到${instanceMention(instance)} · 存档 ${world}`,
+  /** 资源标签上的「另装」：换不下旧文件，在旁边另放一份新版本，标题按安装写，详情只写装上的版本。 */
+  installVersionDetail: (version: string, instance: string) => `${version} · ${instanceMention(instance)}`,
   updateTitle: (modName: string) => `更新 ${modName}`,
   updateDetail: (from: string, to: string, instance: string) => `${from} → ${to} · ${instanceMention(instance)}`,
   /** Mod 页「更换版本…」选定版本后的任务；详情与更新同用 updateDetail。 */
