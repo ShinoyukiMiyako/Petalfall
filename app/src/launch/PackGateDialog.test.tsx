@@ -357,6 +357,26 @@ describe("门禁弹窗：下架卡（takedown）", () => {
     expect(await pending).toBe("cancel");
   });
 
+  it("整合包卡上「立即更新」挂出的下架卡：没有「仍然按现有文件启动」，正文也不写选择它的后果", async () => {
+    const pending = ask({
+      instanceId: "pack-t4",
+      purpose: "update",
+      verdict: {
+        kind: "takedown",
+        version_label: "1.4.0",
+        launched_with_it: false,
+        can_roll_back: true,
+        latest: null,
+      },
+    });
+
+    expect(dialogText()).toContain(PACK_GATE_COPY.takedown.bodyUnused("1.4.0"));
+    expect(choiceButtons().map((b) => b.dataset.gateChoice)).toEqual(["cancel", "roll_back"]);
+    expect(dialogText()).not.toContain(PACK_GATE_COPY.takedown.launchAnywayNote);
+    await click(choiceButton("cancel"));
+    expect(await pending).toBe("cancel");
+  });
+
   it("点击「改用新版本」后向目标实例写入预选版本请求并导航到实例概览页", async () => {
     resetPackLinkRequests();
     view?.unmount();
