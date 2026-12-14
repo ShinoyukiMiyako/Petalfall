@@ -91,4 +91,5 @@ export const NO_ACCOUNT_COPY = {
   addOffline: "新增離線帳號",
   addMicrosoft: "新增 Microsoft 帳號",
   addAuthlib: "外置登入",
+  needsNetwork: "連上網路後才能登入",
 } satisfies Copy<typeof zh.NO_ACCOUNT_COPY>;

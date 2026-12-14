@@ -97,4 +97,5 @@ export const NO_ACCOUNT_COPY = {
   addOffline: "Add offline account",
   addMicrosoft: "Add Microsoft account",
   addAuthlib: "authlib-injector",
+  needsNetwork: "Connect to the internet to sign in",
 } satisfies Copy<typeof zh.NO_ACCOUNT_COPY>;
