@@ -22,7 +22,7 @@ import { mockDownloadRestrictedCurseforgeFiles, tauriArgError } from "./config";
 import { argReader } from "./discover";
 import { mockInstanceFacts, mockInstanceIds, mockInstanceModpack } from "./instances";
 import { syncMockAutoFollowState } from "./modpack-sync";
-import { mockPendingGroups, mockSignedStatus, recordMockSignedCheck } from "./pack-signed-card";
+import { MOCK_SIGNED_MOVED_TO, mockPendingGroups, mockSignedPlanDigest, mockSignedStatus, mockSignedVersionId, recordMockSignedCheck } from "./pack-signed-card";
 
 const TAKEDOWN_ACK_MS = 7 * 24 * 60 * 60 * 1000;
 const PACK_HASH_RE = /^[0-9a-fA-F]{32}$/;
@@ -127,9 +127,6 @@ const EMPTY_SIGNED_SUMMARY: PlanSummaryDto = {
   recently_delisted: false,
 };
 
-/** 迁址状态的签名档里，服主写下的新清单地址。 */
-const MOCK_MOVED_TO = "https://new.lotus.example.org/manifest.json";
-
 /** 清单地址含 restricted 的签名档里，不属于任何可选组的受限的 CurseForge 文件数。 */
 const MOCK_RESTRICTED_UNGROUPED_FILES = 2;
 
@@ -153,10 +150,20 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
   const status = mockSignedStatus(id);
   if (status === null) return null;
   const serial = status.seen_serial ?? status.applied_serial ?? 1;
-  const versionId = `signed-${status.epoch}-${serial}`;
+  const versionId = mockSignedVersionId(status.epoch, serial);
   const versionLabel = status.seen_version ?? `#${serial}`;
-  // 与后端一致：只在确有内容要同步、且不是仅本地检查时才判这两项，只给了 http 地址的文件先于受限文件判。
-  if (status.state === "update_available" && mode === "full") {
+  // 与后端一致：签名者被吊销时哪种检查都拦下；此外仅本地检查不联网、不同步，一律直接放行，不带提示
+  if (status.state === "signer_revoked") {
+    return {
+      kind: "blocked",
+      cause: { kind: "revoked_project" },
+      can_roll_back: false,
+      signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [], update_notes: null },
+    };
+  }
+  if (mode === "local_only") return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } };
+  // 与后端一致：只在确有内容要同步时才判这两项，只给了 http 地址的文件先于受限文件判。
+  if (status.state === "update_available") {
     const block = httpOnlyBlock(status) ?? restrictedFilesBlock(status);
     if (block !== null) {
       return {
@@ -171,13 +178,6 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
     }
   }
   switch (status.state) {
-    case "signer_revoked":
-      return {
-        kind: "blocked",
-        cause: { kind: "revoked_project" },
-        can_roll_back: false,
-        signed: { confirm: [], block: { kind: "signer_revoked" }, notices: [], update_notes: null },
-      };
     case "expired":
       return {
         kind: "proceed",
@@ -191,19 +191,17 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         signed: { confirm: [], block: null, notices: [{ kind: "retired" }], update_notes: null },
       };
     case "moved": {
-      // 与后端一致：仅本地检查不联网，照常放行；联网检查时迁址目标当作新主机先经确认，确认后才换用新地址。
-      // 先问模式下确认理由里另有这一版本身
-      if (mode === "local_only") return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } };
-      const confirm: SignedConfirmReason[] = [{ kind: "new_hosts", hosts: [{ host: new URL(MOCK_MOVED_TO).hostname, encrypted: true, lan: false, role: "manifest" }] }];
+      // 与后端一致：迁址目标当作新主机先经确认，确认后才换用新地址。先问模式下确认理由里另有这一版本身
+      const confirm: SignedConfirmReason[] = [{ kind: "new_hosts", hosts: [{ host: new URL(MOCK_SIGNED_MOVED_TO).hostname, encrypted: true, lan: false, role: "manifest" }] }];
       if (status.mode === "ask") confirm.push({ kind: "ask_mode", serial, version: status.seen_version });
       return {
         kind: "confirm",
         version_id: versionId,
         version_label: versionLabel,
-        plan_digest: `signed-digest-${serial}`,
+        plan_digest: mockSignedPlanDigest(serial),
         reasons: [],
         summary: EMPTY_SIGNED_SUMMARY,
-        signed: { confirm, block: null, notices: [{ kind: "moved", to: MOCK_MOVED_TO }], update_notes: status.update_notes },
+        signed: { confirm, block: null, notices: [{ kind: "moved", to: MOCK_SIGNED_MOVED_TO }], update_notes: status.update_notes },
       };
     }
     case "update_available":
@@ -212,7 +210,7 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
           kind: "confirm",
           version_id: versionId,
           version_label: versionLabel,
-          plan_digest: `signed-digest-${serial}`,
+          plan_digest: mockSignedPlanDigest(serial),
           reasons: [],
           summary: EMPTY_SIGNED_SUMMARY,
           signed: { confirm: [{ kind: "ask_mode", serial, version: status.seen_version }], block: null, notices: [], update_notes: status.update_notes },
@@ -222,12 +220,11 @@ function signedGateVerdictFor(id: string, mode: GateMode): PackGateVerdictDto | 
         kind: "update",
         version_id: versionId,
         version_label: versionLabel,
-        plan_digest: `signed-digest-${serial}`,
+        plan_digest: mockSignedPlanDigest(serial),
         signed: { confirm: [], block: null, notices: [], update_notes: status.update_notes },
       };
     case "groups_pending": {
-      if (mode === "local_only") return { kind: "proceed", notice: null, signed: { confirm: [], block: null, notices: [], update_notes: null } };
-      const target = { version_id: versionId, version_label: versionLabel, plan_digest: `signed-digest-${serial}` };
+      const target = { version_id: versionId, version_label: versionLabel, plan_digest: mockSignedPlanDigest(serial) };
       if (status.mode === "auto") return { kind: "update", ...target, signed: { confirm: [], block: null, notices: [], update_notes: null } };
       return {
         kind: "confirm",

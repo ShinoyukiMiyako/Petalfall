@@ -1,6 +1,7 @@
 // 自托管签名整合包卡片状态与操作的假后端。
 // 覆盖 get_signed_status、set_signed_mode、resume_signed_updates、set_signed_groups、unsubscribe_signed 五条命令，
 // 并提供测试与陈列页钩子（setMockSignedStatus、makeMockSignedStatus）构造全部八种卡片状态。
+// 这里的状态就是后端的绑定：就地更新与回到上一版落地之后经 settleMockSignedApply 结算。
 
 import { IpcError } from "../../errors";
 import {
@@ -8,6 +9,7 @@ import {
   SIGNED_MODES,
   type SignedGroupDto,
   type SignedMode,
+  type SignedState,
   type SignedStatusDto,
   type SignerDto,
 } from "../../pack-signed";
@@ -26,6 +28,25 @@ export const MOCK_SIGNED_GROUPS: readonly SignedGroupDto[] = [
   { id: "shaders", name: "光影支持", summary: "包含光影加载组件与预设", default: true, files: 3, bytes: 4_800_000, restricted_files: 0 },
   { id: "voice", name: "语音聊天", summary: "服务器内置近距离语音", default: false, files: 1, bytes: 1_250_000, restricted_files: 0 },
 ];
+
+/** 迁址状态的签名档里，服主写下的新清单地址。 */
+export const MOCK_SIGNED_MOVED_TO = "https://new.lotus.example.org/manifest.json";
+
+/** 签名档的版本 id，与后端 signed_version_id 同一写法。 */
+export function mockSignedVersionId(epoch: number, serial: number): string {
+  return `signed-${epoch}-${serial}`;
+}
+
+/** 从签名档的版本 id 读回期号与序号；不是这种写法的为 null。 */
+export function parseMockSignedVersionId(versionId: string): { epoch: number; serial: number } | null {
+  const matched = /^signed-(\d+)-(\d+)$/.exec(versionId);
+  return matched === null ? null : { epoch: Number(matched[1]), serial: Number(matched[2]) };
+}
+
+/** 启动前检查交给更新任务的摘要哈希：假后端不算计划，按要更新到的那一版的序号写。 */
+export function mockSignedPlanDigest(serial: number): string {
+  return `signed-digest-${serial}`;
+}
 
 /** 按实例名（小写）存放的签名档状态。 */
 const statuses = new Map<string, SignedStatusDto>();
@@ -85,6 +106,38 @@ export function recordMockSignedCheck(id: string): void {
   const key = id.toLowerCase();
   const current = statuses.get(key);
   if (current !== undefined && !current.paused) statuses.set(key, { ...current, checked_at: Date.now() });
+}
+
+/**
+ * 供整合包就地更新的假后端在更新或回到上一版落地之后结算绑定，与后端同一口径：已应用的换成落地的这一版；更新解除暂停、
+ * 落定改选的可选组，迁址的换用新的清单地址；回到上一版暂停自动更新。
+ */
+export function settleMockSignedApply(id: string, serial: number, kind: "update" | "rollback"): void {
+  const key = id.toLowerCase();
+  const current = statuses.get(key);
+  if (current === undefined) throw new Error(`mock 实例 ${id} 没有签名整合包绑定`);
+  const update = kind === "update";
+  if (update) appliedGroups.delete(key);
+  const next: SignedStatusDto = {
+    ...current,
+    manifest_url: update && current.state === "moved" ? MOCK_SIGNED_MOVED_TO : current.manifest_url,
+    paused: !update,
+    applied_serial: serial,
+    update_notes: null,
+  };
+  statuses.set(key, { ...next, state: settledState(current.state, next) });
+}
+
+/**
+ * 落地之后卡上的状态，按后端 build_status 的先后：吊销、停服、过期看的是签名者与见过的清单，落地改不了；迁址只有更新换用了
+ * 新地址才解除；再往后是暂停、有新版本、正常。可选组在更新时已落定，回到上一版时暂停排在它前面。
+ */
+function settledState(before: SignedState, next: SignedStatusDto): SignedState {
+  if (before === "signer_revoked" || before === "retired" || before === "expired") return before;
+  if (before === "moved" && next.paused) return before;
+  if (next.paused) return "paused";
+  if (next.seen_serial !== null && next.applied_serial !== null && next.seen_serial > next.applied_serial) return "update_available";
+  return "ok";
 }
 
 export function reset(): void {
