@@ -11,6 +11,7 @@ import {
   formatPlaytimeShort,
   formatRelative,
   formatSpeed,
+  javaVersionText,
   percent,
   setDateLocale,
 } from "./format";
@@ -188,5 +189,17 @@ describe("日期与钟点", () => {
     }
     expect(formatDate(ts)).toBe("2026年10月30日");
     expect(formatDateShort(ts)).toBe("2026年10月30日");
+  });
+});
+
+describe("Java 版本号", () => {
+  it("Java 8 及更早的写成 8u51，与托管 Java 更新一行的写法一致", () => {
+    expect(javaVersionText({ major: 8, minor: 0, security: 0, patch: 0, build: 421, raw: "1.8.0_421" })).toBe("8u421");
+    expect(javaVersionText({ major: 7, minor: 0, security: 0, patch: 0, build: 80, raw: "1.7.0_80" })).toBe("7u80");
+  });
+
+  it("9 起照 java -version 答的原样", () => {
+    expect(javaVersionText({ major: 21, minor: 0, security: 13, patch: 1, build: 1, raw: "21.0.13.1" })).toBe("21.0.13.1");
+    expect(javaVersionText({ major: 17, minor: 0, security: 8, patch: 0, build: 7, raw: "17.0.8" })).toBe("17.0.8");
   });
 });
