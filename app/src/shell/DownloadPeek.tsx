@@ -135,7 +135,7 @@ export function peekLayoutKey(rows: readonly Task[], settled: number, failedCoun
  * 已下载的文件会保留），修复取消后实例停在文件不完整的状态，整合包的就地更新、回滚与中断后的收尾在替换文件开始之后不再理会取消，
  * 这几类要确认；其余直接取消。
  * 就地更新与导入同属 modpack 类别，只能按命令分（modpackTaskOp），否则会对更新任务说「实例将被删除」。
- * 回滚只从本机备份放回文件，取消键不写「继续下载」。
+ * 回滚与恢复配置只从本机备份放回文件，取消键不写「继续下载」。
  */
 export function cancelTaskConfirm(state: Pick<LauncherState, "instances">, task: Task): ConfirmOptions | null {
   if (!isStartedTask(task)) return null;
@@ -146,7 +146,7 @@ export function cancelTaskConfirm(state: Pick<LauncherState, "instances">, task:
   const name = inst === undefined ? task.instanceId : inst.name;
   const op = task.kind === "modpack" ? modpackTaskOp(task) : null;
   if (op !== null) {
-    const cancelLabel = op === "rollback" ? CONFIRM_COPY.keepTasks : CONFIRM_COPY.keepDownloading;
+    const cancelLabel = op === "update" ? CONFIRM_COPY.keepDownloading : CONFIRM_COPY.keepTasks;
     return { ...CONFIRM_COPY.cancelModpackUpdate(task.title, name), cancelLabel, tone: "danger" };
   }
   const tail = { cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" } as const;

@@ -35,6 +35,8 @@ export const HERO_COPY = {
   /** 整合包的就地更新与回滚借安装中的占用，标签按任务换说法。 */
   updating: (pct: string) => `更新中 ${pct}`,
   rollingBack: (pct: string) => `回滚中 ${pct}`,
+  /** 中断的是改用整合包的配置时回到中断前：换回的是改用之前的配置，不说成回滚。 */
+  restoringConfig: (pct: string) => `恢复配置中 ${pct}`,
   /** 安装、更新、回滚或升级的下载在下载任务页或下载快览里暂停着，不分是哪一种任务。 */
   paused: (pct: string) => `已暂停 ${pct}`,
   installingQueued: "等待安装",
@@ -385,7 +387,8 @@ export const WORLD_BLOCKER_LABEL = {
   moving: "移动到其他游戏目录",
   cloning: "复制",
   upgrading: "升级游戏版本",
-  backing_up: "备份或恢复存档",
+  /** 后端以 backing_up 占着存档或前端排着存档任务：备份、导出、恢复、导入、复制存档与切换隔离都算，分不清是哪一种。 */
+  backing_up: "处理存档",
   /** 只挡恢复：导出整合包勾了存档时要读整份存档。 */
   exporting: "导出整合包",
 } as const;
@@ -402,7 +405,7 @@ export const WORLD_BACKUP_COPY = {
   runningBackupNoAuto: "游戏退出后才能备份",
   runningRestore: "游戏退出后才能恢复",
   blocked: (instance: string, activity: string) => `「${instance}」正在${activity}，完成后请重试`,
-  worldBusy: "此存档正在备份或恢复",
+  worldBusy: "正在处理此存档",
 
   exportDialogTitle: (world: string) => `导出「${world}」`,
   /** Windows 的类型下拉原样显示过滤名，不会自己补扩展名，所以写进名字里。 */

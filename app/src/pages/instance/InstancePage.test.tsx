@@ -1901,7 +1901,7 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
       choices: { restore_missing: [], keep_missing: [], adopt_pack: [] },
     });
   const live = (el: Element) => el.closest("[inert]") === null;
-  const installChips = () => [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => live(el) && /等待安装|安装中|更新中|回滚中/.test(textOf(el)));
+  const installChips = () => [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => live(el) && /等待安装|安装中|更新中|回滚中|恢复配置中/.test(textOf(el)));
   /** 头图安装标签里的候选：第一条是正在显示的，后面是占宽的满格（同一说法与已暂停）。 */
   const tagOptions = () => {
     const [chip] = installChips();
@@ -1917,6 +1917,12 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
     ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), HERO_COPY.rollingBack],
     ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.updating],
     ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.rollingBack],
+    [
+      "中断的改用配置回到中断前",
+      "finish_modpack_update",
+      () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "adopt", pendingFrom: "6.4.1", pendingTo: "6.4.1" }),
+      HERO_COPY.restoringConfig,
+    ],
     ["补全（照旧）", "repair_instance", () => launcher.actions.repairInstance(ID), HERO_COPY.installing],
   ])("%s在跑：头图标签按任务写，按同一说法与已暂停的满格占宽", async (_name, command, start, label) => {
     ipc.overrides.set(command, () => new Promise(() => undefined));
@@ -5368,7 +5374,7 @@ describe("实例详情：存档备份", () => {
     expect(launcher.state.tasks).toEqual([]);
   });
 
-  it("这个存档有任务在进行：各行的恢复与删除禁用，原因写此存档正在备份或恢复", async () => {
+  it("这个存档有任务在进行：各行的恢复与删除禁用，原因写正在处理此存档", async () => {
     await openBackups();
     click(button("备份存档", backupsDialog()));
     await flush();
@@ -5377,7 +5383,7 @@ describe("实例详情：存档备份", () => {
     const remove = button("删除 2026年10月31日 10:00 的备份", backupsDialog());
     expect(restore.getAttribute("aria-disabled")).toBe("true");
     expect(remove.getAttribute("aria-disabled")).toBe("true");
-    expect(await hoverReason(restore)).toBe("此存档正在备份或恢复");
+    expect(await hoverReason(restore)).toBe("正在处理此存档");
     expect(button("备份存档", backupsDialog()).getAttribute("aria-disabled")).toBe("true");
     click(remove);
     await flush();
@@ -5425,7 +5431,7 @@ describe("实例详情：存档备份", () => {
     expect(callsOf(ipc, "backup_world")).toHaveLength(1);
   });
 
-  it("别的存档有任务在进行：弹窗里的「备份存档」不转圈，写明实例正在备份或恢复存档", async () => {
+  it("别的存档有任务在进行：弹窗里的「备份存档」不转圈，写明实例正在处理存档", async () => {
     await openBackups();
     await act(async () => {
       await launcher.actions.backupWorld(ID, "w1", "旧世界");
@@ -5433,7 +5439,7 @@ describe("实例详情：存档备份", () => {
     });
     const start = button("备份存档", backupsDialog());
     expect(start.getAttribute("aria-busy")).toBeNull();
-    expect(await hoverReason(start)).toBe("「樱花生存」正在备份或恢复存档，完成后请重试");
+    expect(await hoverReason(start)).toBe("「樱花生存」正在处理存档，完成后请重试");
   });
 
   it("删除请求还没回来：这一行的删除转圈，再按不重复发；失败后恢复可点，错误照常报出", async () => {

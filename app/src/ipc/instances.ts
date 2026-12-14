@@ -688,7 +688,8 @@ export const versionRequirements = (mcVersion: string): Promise<VersionRequireme
 
 /**
  * 长任务：把存档打包成一份手动备份，写完按保留规则清理旧的自动备份。实例启动中或游戏中以 instance_busy 拒绝
- * （detail.activity 为 launching / running）；存档正被别的程序打开以 world_in_use 拒绝。
+ * （detail.activity 为 launching / running）；存档正被别的程序打开以 world_in_use 拒绝；存档里有符号链接、目录联接
+ * 或名字不是合法 Unicode 的项时以 world_entry_unpackable 拒绝（detail.rule 为 symlink / not_unicode），什么都不写。
  */
 export const backupWorld = (taskId: string, gameDir: string, id: string, world: string): Promise<BackupResultDto> =>
   invoke<BackupResultDto>("backup_world", { taskId, gameDir, id, world });
@@ -717,7 +718,10 @@ export const restoreWorldBackup = (taskId: string, gameDir: string, id: string, 
 export const deleteWorldBackup = (id: string, world: string, file: string): Promise<void> =>
   invoke<void>("delete_world_backup", { id, world, file });
 
-/** 长任务：把存档打包到 dest（绝对路径、扩展名 .zip、父目录存在）；已有同名文件时覆盖。 */
+/**
+ * 长任务：把存档打包到 dest（绝对路径、扩展名 .zip、父目录存在）；已有同名文件时覆盖。存档里有打不进包的项时
+ * 与备份一样以 world_entry_unpackable 拒绝，什么都不写。
+ */
 export const exportWorld = (taskId: string, gameDir: string, id: string, world: string, dest: string): Promise<ExportResultDto> =>
   invoke<ExportResultDto>("export_world", { taskId, gameDir, id, world, dest });
 

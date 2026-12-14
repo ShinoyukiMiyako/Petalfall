@@ -789,7 +789,7 @@ describe("更换版本", () => {
     expect(action.label).toBe("锁定此版本");
     await action.run();
     expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: "生存", fileName: "sodium-s1.jar", hold: { kind: "pinned", version_id: "s1" } }]);
-    expect(store.getState().toasts.map((t) => [t.title, t.body])).toContainEqual(["已锁定 Sodium 的版本", "检查更新时将跳过此项，可在更多菜单中取消锁定。升级游戏版本与更新整合包时仍将更换此 Mod"]);
+    expect(store.getState().toasts.map((t) => [t.title, t.body])).toContainEqual(["已锁定 Sodium 的版本", "检查更新时将跳过此项，可在「更多操作」菜单中取消锁定。升级游戏版本与更新整合包时仍将更换此 Mod"]);
   });
 });
 
@@ -1032,7 +1032,7 @@ describe("忽略与恢复检查更新", () => {
       { versionId: "生存", fileName: "sodium.jar", hold: null },
     ]);
     expect(store.getState().toasts.map((t) => [t.tone, t.title, t.body])).toEqual([
-      ["info", "已忽略 Sodium 的更新", "检查更新时将跳过此项，可在更多菜单中恢复"],
+      ["info", "已忽略 Sodium 的更新", "检查更新时将跳过此项，可在「更多操作」菜单中恢复"],
       ["info", "已恢复检查 Sodium 的更新", undefined],
     ]);
   });

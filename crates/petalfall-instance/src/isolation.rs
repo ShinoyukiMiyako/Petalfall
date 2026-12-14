@@ -190,16 +190,16 @@ mod tests {
         use IsolationPolicy as P;
         // (policy, override, has_mod_loader, is_release, forced, expected)
         let cases: &[(IsolationPolicy, IsolationOverride, bool, bool, bool, bool)] = &[
-            // 强制隔离：无视一切（连档位关闭 + 版本级关闭也照隔离）。
+            // 强制隔离：无视一切（连「关闭隔离」档位 + 版本级关闭也照隔离）。
             (P::Disabled, O::Disabled, false, true, true, true),
             (P::All, O::Enabled, true, false, true, true),
             // 版本级覆盖优先于全局档位（非强制）。
             (P::Disabled, O::Enabled, false, true, false, true),
             (P::All, O::Disabled, true, false, false, false),
-            // 跟随全局 + 档位「关闭」：永不隔离。
+            // 跟随全局 + 「关闭隔离」：永不隔离。
             (P::Disabled, O::FollowGlobal, true, false, false, false),
             (P::Disabled, O::FollowGlobal, false, true, false, false),
-            // 跟随全局 + 仅 Mod 版本：看 has_mod_loader。
+            // 跟随全局 + 「仅加载器版本」：看 has_mod_loader。
             (P::ModLoadersOnly, O::FollowGlobal, true, true, false, true),
             (
                 P::ModLoadersOnly,
@@ -209,7 +209,7 @@ mod tests {
                 false,
                 false,
             ),
-            // 跟随全局 + 仅非正式版：看 !is_release。
+            // 跟随全局 + 「仅非正式版本」：看 !is_release。
             (
                 P::NonReleaseOnly,
                 O::FollowGlobal,
@@ -227,7 +227,7 @@ mod tests {
                 true,
             ),
             (P::NonReleaseOnly, O::FollowGlobal, true, true, false, false),
-            // 跟随全局 + 两者：并集。
+            // 跟随全局 + 「加载器与非正式版本」：并集。
             (
                 P::ModLoadersAndNonRelease,
                 O::FollowGlobal,
@@ -260,7 +260,7 @@ mod tests {
                 false,
                 true,
             ),
-            // 跟随全局 + 全部：永远隔离。
+            // 跟随全局 + 「全部隔离」：永远隔离。
             (P::All, O::FollowGlobal, false, true, false, true),
             (P::All, O::FollowGlobal, true, false, false, true),
         ];
@@ -302,7 +302,7 @@ mod tests {
             .await
             .unwrap();
 
-        // 即使全局关闭、版本级关闭，仍应被强制隔离到版本目录。
+        // 即使全局档位为「关闭隔离」、版本级关闭，仍应被强制隔离到版本目录。
         let resolved = resolve_isolation(
             mc,
             "1.21",
@@ -327,7 +327,7 @@ mod tests {
             .await
             .unwrap();
 
-        // 正式原版 + 关闭档位 + 跟随全局 -> 不隔离 -> 工作目录为 .minecraft 根。
+        // 正式原版 + 「关闭隔离」档位 + 跟随全局 -> 不隔离 -> 工作目录为 .minecraft 根。
         let resolved = resolve_isolation(
             mc,
             "1.21",
