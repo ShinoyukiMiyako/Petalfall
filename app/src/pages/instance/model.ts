@@ -16,7 +16,7 @@ import type { ModVersionInfo } from "../../state/queries/discover";
 import { sameAdmission } from "../../state/selectors";
 import type { CrashClueDto, CrashReportDto, HistoryEvent, InstalledMod, PackOriginDto, RollbackCheck, UpdateCandidate, UpdateHold, WorldDto } from "../../state/queries/instance";
 import type { ManagedModDto } from "../../state/queries/modpack";
-import { isActiveTask, isStartedTask, MODPACK_SYNC_COMMANDS, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
+import { isActiveTask, isStartedTask, MODPACK_SYNC_COMMANDS, packProjectKey, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import type { TableSort } from "../../ui/Table";
 import { gpuSummary } from "../settings/java-model";
 import { MODS_COPY, OVERVIEW_COPY } from "./copy";
@@ -1224,9 +1224,17 @@ export function packsPlaceholderRows(count: number | null): number {
 }
 
 /**
- * 资源包与光影里算作更新的：有新版本、装上会换下旧文件的行。只能另装一份、旧文件留给共用目录别的实例的（keeps_current）
- * 不算，不进「全部更新」与标签上的「N 更新」，要在行上单独确认。
+ * 资源包与光影里算作更新的：有新版本、装上会换下旧文件的行，同一工程只取第一行。并排几份都启用着时几行都会被换下，点哪一行
+ * 装的都是同一个新版本、排的是同一条任务，「全部更新 · N」与标签上的「N 更新」按工程计。只能另装一份、旧文件留给共用目录别的
+ * 实例的（keeps_current）不算，要在行上单独确认。
  */
 export function updatablePacks(origins: Iterable<PackOriginDto>): PackOriginDto[] {
-  return [...origins].filter((origin) => origin.latest !== null && !origin.keeps_current);
+  const projects = new Set<string>();
+  return [...origins].filter((origin) => {
+    if (origin.latest === null || origin.keeps_current) return false;
+    const project = packProjectKey(origin.platform, origin.project_id);
+    if (projects.has(project)) return false;
+    projects.add(project);
+    return true;
+  });
 }

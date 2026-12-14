@@ -411,8 +411,8 @@ interface CardProps {
 }
 
 /**
- * 卡头的「检查更新」：这张卡里有可更新的行时换成「全部更新 · N」，同一个按钮换文案、按两位数留宽（同 Mod 页）。检查一次就是两张卡
- * 一起查；全部更新只排这张卡里的，已在排队的不再排。
+ * 卡头的「检查更新」：这张卡里有可更新的行时换成「全部更新 · N」，同一个按钮换文案、按两位数留宽（同 Mod 页）。N 按工程计，
+ * 并排几份都会被换下的只算一个（updatablePacks）。检查一次就是两张卡一起查；全部更新只排这张卡里的，已在排队的不再排。
  */
 function UpdateAllButton({ kind, listed, lock, updates }: { kind: PackKindDto; listed: readonly string[]; lock: PackLock; updates: UpdatesView }) {
   const outdated = updatablePacks(

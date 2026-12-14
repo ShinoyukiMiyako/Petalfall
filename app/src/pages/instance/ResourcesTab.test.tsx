@@ -355,6 +355,12 @@ describe("来源与更新", () => {
     expect(callsOf(ipc, "check_pack_updates")).toHaveLength(2);
     expect(rowStarting(RESOURCES_COPY.resourceTitle, "C.zip").textContent).toContain(RESOURCES_COPY.updateTo("2.0"));
     expect(control(RESOURCES_COPY.updateLabel("C.zip"))).toBeDefined();
+    // 两行换下的是同一批、排的是同一条任务：卡头与标签都按工程计
+    expect(control(RESOURCES_COPY.updateAll(1))).toBeDefined();
+    const tab = [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent?.startsWith(INSTANCE_TAB_LABEL.resources));
+    expect(tab?.textContent).toContain(PAGE_COPY.updatesBadge(1));
+    await click(control(RESOURCES_COPY.updateAll(1)));
+    expect(callsOf(ipc, "install_resource")).toHaveLength(1);
   });
 
   it("离开这一页期间列表缓存被丢掉（这个实例的一局退出）：切回来读到的第一份列表里有新文件，同样再查一次来源", async () => {
