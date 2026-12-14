@@ -541,7 +541,7 @@ describe("导出整合包弹窗", () => {
   it.each<[string, InstanceDto["activity"], string]>([
     ["启动中", "launching", "游戏运行时存档随时写入，游戏退出后才能打包存档"],
     ["游戏运行中", "running", "游戏运行时存档随时写入，游戏退出后才能打包存档"],
-    ["正在备份或恢复存档", "backing_up", "正在备份或恢复存档，完成后才能打包存档"],
+    ["正在处理存档", "backing_up", "正在处理存档，完成后才能打包存档"],
   ])("%s：存档这一项带原因禁用，点了勾不上，别的内容照常导出", async (_case, activity, reason) => {
     vi.mocked(pickSaveFile).mockResolvedValueOnce("D:\\分享\\周末包.mrpack");
     instances = instances.map((i) => ({ ...i, activity }));

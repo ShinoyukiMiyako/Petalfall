@@ -104,7 +104,7 @@ export const LOCK_REASON = {
     cloning: "Can't export while this instance is being duplicated",
     broken: "This instance has incomplete files. Repair it before exporting",
     savesInGame: "Worlds can change at any time while the game is running. They can be included after the game exits",
-    savesBackingUp: "Can't include worlds until the world backup or restore finishes",
+    savesBackingUp: "Can't include worlds while they're being processed",
   },
   move: {
     placeholder: "Can't move until this new instance finishes installing",
@@ -283,7 +283,7 @@ export const OVERVIEW_COPY = {
     legacy: "Versions before 1.20 can't launch straight into a world",
     moving: "Can't launch while this instance is being moved to another game directory",
     cloning: "Can't launch while this instance is being duplicated",
-    backingUp: "Can't launch while worlds are being backed up or restored",
+    backingUp: "Can't launch while worlds are being processed",
     launching: "This instance is starting",
     running: "The game is running",
   },

@@ -123,7 +123,7 @@ describe("损坏实例被挡住的原因", () => {
     expect(reason(ready, true)).toBe("游戏正在运行，结束后才能安装加载器");
     expect(upgradeReason(ready, locksOf(ready, true))).toBe("游戏正在运行，结束后才能升级");
     expect(reason({ ...ready, status: "installing" })).toBe("安装任务正在写入此实例的文件夹，完成后才能安装加载器");
-    expect(reason({ ...ready, activity: "backing_up" })).toBe("正在备份或恢复此实例的存档，完成后才能安装加载器");
+    expect(reason({ ...ready, activity: "backing_up" })).toBe("正在处理此实例的存档，完成后才能安装加载器");
     expect(reason({ ...ready, activity: "moving" })).toBe("实例正在移动到其他游戏目录，完成后才能安装加载器");
     expect(reason({ ...ready, usedBy: "整合包" })).toBe("实例「整合包」正在使用它，结束后才能安装加载器");
     expect(reason({ ...ready, placeholder: true })).toBe("新建的实例尚未安装完成，完成后才能安装加载器");
