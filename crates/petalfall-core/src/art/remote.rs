@@ -2,7 +2,7 @@
 //!
 //! 两者都以 `sha1(url)` 为文件名（地址变了就是另一个文件），下载走一次 GET、整体校验后原子写入。
 //! 缩略图只接受固定几个图片域名：任意地址都能下的话，这个接口就成了一个替网页去访问任意主机的代理。
-//! 资源介绍正文里的配图主机不限，另走 `body_image`，落点由那边守住。
+//! 介绍与更新日志里的配图主机不限，另走 `body_image`，落点由那边守住。
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -20,9 +20,9 @@ pub const SKIN_MAX_BYTES: usize = 1024 * 1024;
 pub const THUMB_TIMEOUT: Duration = Duration::from_secs(15);
 /// 单张缩略图的大小上限，挡住把超大文件当图片塞进缓存。
 pub const THUMB_MAX_BYTES: usize = 20 * 1024 * 1024;
-/// 单张缩略图（含介绍配图）宽、高各自的上限（像素）。页面先把整张图解码再缩小，解码要的内存与宽高之积成正比，
-/// 只限文件大小挡不住：几 MB 的 PNG 就能写成几万像素见方，解码要上 GB。8192 见方的 RGBA 是 256 MiB，与卡面图片的
-/// 解码边长上限同一个数。
+/// 单张缩略图（含介绍与更新日志里的配图）宽、高各自的上限（像素）。页面先把整张图解码再缩小，解码要的内存与
+/// 宽高之积成正比，只限文件大小挡不住：几 MB 的 PNG 就能写成几万像素见方，解码要上 GB。8192 见方的 RGBA 是
+/// 256 MiB，与卡面图片的解码边长上限同一个数。
 pub const THUMB_MAX_SIDE: u32 = 8192;
 /// 缩略图缓存的总量上限，超出按最近使用时间淘汰。
 pub const THUMB_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
@@ -75,7 +75,7 @@ pub enum ThumbError {
     },
     #[error("写入缩略图缓存失败")]
     Write(#[from] petalfall_base::Error),
-    /// 介绍配图的某一跳不能发：不是 https、带账户信息，或指向局域网与本机地址。
+    /// 介绍与更新日志里的配图，下载时某一跳不能发：不是 https、带账户信息，或指向局域网与本机地址。
     #[error("不下载介绍配图 {url}")]
     Refused {
         url: String,

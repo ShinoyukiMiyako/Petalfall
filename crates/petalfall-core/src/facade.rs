@@ -73,7 +73,7 @@ struct SharedClients {
     /// 同配置同生命周期。
     guarded_public: Arc<[reqwest::Client]>,
     guarded_lan: Arc<[reqwest::Client]>,
-    /// 下载资源介绍配图用：拒局域网的受守卫客户端，连同刚连不上的主机的记录（换了代理就清空）。
+    /// 下载介绍与更新日志里的配图用：拒局域网的受守卫客户端，连同刚连不上的主机的记录（换了代理就清空）。
     body_image: crate::art::BodyImageNet,
     /// 下载引擎轮流用的客户端，第一个就是 `http`。
     download: Arc<[reqwest::Client]>,
@@ -163,7 +163,7 @@ pub struct Petalfall {
     guarded_public: Arc<[reqwest::Client]>,
     /// 带主机策略的任务轮流用的受守卫客户端（放行局域网地址）。
     guarded_lan: Arc<[reqwest::Client]>,
-    /// 下载资源介绍配图用的受守卫客户端与刚连不上的主机，与共享客户端一起建、一起换。
+    /// 下载介绍与更新日志里的配图用的受守卫客户端与刚连不上的主机，与共享客户端一起建、一起换。
     body_image: crate::art::BodyImageNet,
     /// 下载池轮流用的客户端（同一主机分摊到几条连接），第一个就是 `http`。与三个共享客户端一起建、一起换。
     download_lanes: Arc<[reqwest::Client]>,
@@ -709,7 +709,7 @@ impl Petalfall {
         self.http_update.clone()
     }
 
-    /// 下载资源介绍配图用的受守卫客户端与刚连不上的主机。
+    /// 下载介绍与更新日志里的配图用的受守卫客户端与刚连不上的主机。
     pub(crate) fn body_image_net(&self) -> &crate::art::BodyImageNet {
         &self.body_image
     }
