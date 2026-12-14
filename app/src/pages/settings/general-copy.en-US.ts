@@ -90,7 +90,7 @@ export const DOWNLOAD_COPY = {
   recommended: "Recommended",
   speedTitle: "Speed",
   concurrency: "Files downloaded at once",
-  concurrencyDesc: "How many files a single task downloads at the same time. The queue itself runs up to 3 tasks in parallel, so this setting adjusts the speed of each task.",
+  concurrencyDesc: "How many files a single task downloads at the same time. The queue itself runs up to 3 tasks in parallel, so this setting adjusts the speed of each task. When “Limit download speed” is on with a low maximum speed, fewer files are downloaded at once automatically.",
   concurrencyValue: (n: number) => (n === 1 ? "1 file" : `${n} files`),
   speedLimit: "Limit download speed",
   speedLimitDesc: `When this is on, downloads of game files, mods, modpacks, Java, and ${APP_NAME_EN} updates share this speed cap. Changes apply to downloads in progress right away.`,

@@ -87,7 +87,7 @@ export const DOWNLOAD_COPY = {
   recommended: "建議",
   speedTitle: "速度",
   concurrency: "同時下載的檔案數",
-  concurrencyDesc: "單一任務內同時下載的檔案數。下載佇列本身最多同時進行 3 個任務，此項調整的是每個任務的速度。",
+  concurrencyDesc: "單一任務內同時下載的檔案數。下載佇列本身最多同時進行 3 個任務，此項調整的是每個任務的速度。開啟「限制下載速度」且最高速度較低時，實際同時下載的檔案數會自動減少。",
   concurrencyValue: (n: number) => `${n} 個`,
   speedLimit: "限制下載速度",
   speedLimitDesc: `開啟後，遊戲檔案、Mod、整合包、Java 與${APP_NAME_ZH_TW}更新的下載速度合計不超過設定值。修改後，進行中的下載立即依新設定進行。`,
