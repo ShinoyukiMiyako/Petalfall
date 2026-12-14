@@ -91,6 +91,8 @@ import { exportDiagnosticBundle, lastCrash, lastLaunchLog } from "../ipc/diagnos
 import { installMod, type InstallableResourceType, type ResourceInstallOutcomeDto, type SavedFileDto } from "../ipc/discover";
 import { CANCELLED_ERROR_CODE, IpcError, isCancelled, isIpcError } from "../ipc/errors";
 import * as foreignIpc from "../ipc/foreign";
+import * as gameSettingsIpc from "../ipc/game-settings";
+import type { SettingsAppliedDto, SettingsPart } from "../ipc/game-settings";
 import { listHistory, rollback as rollbackIpc, rollbackChecks } from "../ipc/history";
 import * as dataPacksIpc from "../ipc/data-packs";
 import type { DataPackUpdateDto, WorldDataPacksDto } from "../ipc/data-packs";
@@ -138,6 +140,7 @@ import { allowedPackGateChoices, askPackGate, cancelPackGateFor, renamePackGateP
 import { JAVA_UPDATES_RESOURCE } from "./queries/catalog";
 import { MODPACK_SUMMARY_RESOURCE } from "./queries/discover";
 import { LAUNCHER_SETTINGS_RESOURCE } from "./queries/foreign";
+import { GAME_SETTINGS_BACKUP_KEY } from "./queries/game-settings";
 import { MODPACK_ADOPTABLE_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_PLAN_RESOURCE, MODPACK_VERSIONS_RESOURCE, modpackHistoryKey } from "./queries/modpack";
 import { MODPACK_SYNC_STATUS_RESOURCE, MODPACK_UPDATE_RESOURCE, modpackSyncStatusKey } from "./queries/modpack-follow";
 import { requestModpackVersion } from "./queries/pack-link";
@@ -726,6 +729,10 @@ export interface LauncherActions {
   /** 把实例的设置文件存为新实例的默认设置；成功后默认设置的查询失效并通知。 */
   saveInstanceAsTemplate(id: string): Promise<void>;
   clearTemplate(): Promise<void>;
+  /** 把来源实例的这几部分游戏设置一次写进这些实例；写完（含失败）让备份查询失效。 */
+  applyGameSettings(source: string, targets: readonly string[], parts: readonly SettingsPart[]): Promise<SettingsAppliedDto>;
+  /** 把这些实例的游戏设置逐个恢复成最近一次应用之前的样子；写完（含失败）让备份查询失效。 */
+  restoreGameSettings(ids: readonly string[]): Promise<void>;
   openFolder(target: FolderTarget, id?: string | null, world?: string | null): Promise<void>;
   /** 用系统默认浏览器打开一个 http(s) 网址；别的协议直接抛错。打开失败原样抛出。 */
   openExternal(url: string): Promise<void>;
@@ -3775,6 +3782,8 @@ export class LauncherStore {
         }
         if (meta.op === "isolate") {
           invalidateResources(`settings:${meta.instanceId}`);
+          // 换了工作目录，应用游戏设置前留的备份跟着换成新目录里的那份
+          invalidateResources(`${GAME_SETTINGS_BACKUP_KEY}:${meta.instanceId}`);
           const copy = TASK_TOAST.isolationSwitched(meta.names);
           this.pushToast("success", copy.title, "body" in copy ? copy.body : undefined);
           return;
@@ -5110,6 +5119,21 @@ export class LauncherStore {
         await instancesIpc.clearTemplate();
         invalidateResources("template");
         store.pushToast("info", TOAST_COPY.templateCleared);
+      },
+      async applyGameSettings(source, targets, parts) {
+        try {
+          return await gameSettingsIpc.applyGameSettings(source, [...targets], [...parts]);
+        } finally {
+          invalidateResources(GAME_SETTINGS_BACKUP_KEY);
+        }
+      },
+      async restoreGameSettings(ids) {
+        try {
+          // 逐个恢复，遇到失败就停下报出来：后面的实例备份还在，仍可在各自的菜单里恢复
+          for (const id of ids) await gameSettingsIpc.restoreGameSettings(id);
+        } finally {
+          invalidateResources(GAME_SETTINGS_BACKUP_KEY);
+        }
       },
       async openFolder(target, id = null, world = null) {
         await instancesIpc.openFolder(target, id, world);
