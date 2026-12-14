@@ -44,6 +44,9 @@ zip = { version = "8", default-features = false, features = ["deflate-flate2"] }
 # 皮肤帽层判定要读 PNG 像素；卡面玩家图片要解码 PNG、JPEG、WebP，并重新编码成 PNG 或 JPEG
 # （jpeg 特性同时带解码与编码，webp 特性只用到解码）。其余格式不开，按文件头认出来也解不了。
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# 截图缩略图逐行解 PNG、边解边缩：image 0.25 的解码接口只交出整幅图，边长过万的截图整幅解码太占内存。
+# 与 image 的 png 特性同一版本，不多编一份。
+png = "0.18"
 # 游玩记录按本地日期切分每日时长，需要系统时区（clock）；其余特性用不到。
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # 原版材质服务：校验客户端 jar 与全景对象的哈希、给远程皮肤与缩略图按地址取缓存键。
