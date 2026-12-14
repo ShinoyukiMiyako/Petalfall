@@ -4680,14 +4680,24 @@ pub(crate) mod tests {
         let source = platform_source("pv9");
         let none = ImportSelection::default();
         let import = petalfall.install_modpack(&source, Some("中途取消"), &none, "task-mid", None);
-        let cancel = async {
+        tokio::pin!(import);
+        let requested = async {
             while requests_to(&server, "/files/pv9.mrpack").await == 0 {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
-            token.cancel();
         };
 
-        let (result, ()) = tokio::join!(import, cancel);
+        // 等包本体的请求到了再取消。导入先结束时取消已落不到下载途中，带着导入的结果报失败，不再一直等请求。
+        let result = tokio::select! {
+            result = &mut import => panic!(
+                "导入在取消之前就结束了，包本体收到 {} 次请求：{result:?}",
+                requests_to(&server, "/files/pv9.mrpack").await
+            ),
+            () = requested => {
+                token.cancel();
+                import.await
+            }
+        };
 
         let err = result.unwrap_err();
         assert!(err.is_cancelled(), "{err:?}");
