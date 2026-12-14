@@ -150,7 +150,7 @@ export const HOME_COPY = {
   join: "Join",
   joinRunning: (instance: string) => `“${instance}” is running`,
   joinLaunching: (instance: string) => `“${instance}” is starting`,
-  joinBackingUp: (instance: string) => `Can't join while “${instance}” is backing up or restoring worlds`,
+  joinBackingUp: (instance: string) => `Can't join while worlds in “${instance}” are being processed`,
   joinInherited: (instance: string, user: string) => `Can't join while instance “${user}” is using “${instance}”`,
   joinPickerLabel: (server: string) => `Choose an instance for joining “${server}”`,
   joinPickerTitle: "Choose an instance to join with",

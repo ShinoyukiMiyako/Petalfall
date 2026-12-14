@@ -1965,7 +1965,7 @@ describe("主页：固定服务器的「加入」", () => {
     });
     const tipId = join.getAttribute("aria-describedby");
     if (tipId === null) throw new Error("「加入」悬停后没有关联提示气泡");
-    expect(document.getElementById(tipId)?.textContent).toBe("「创造」正在备份或恢复存档，完成后才能加入");
+    expect(document.getElementById(tipId)?.textContent).toBe("「创造」正在处理存档，完成后才能加入");
     click(join);
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);

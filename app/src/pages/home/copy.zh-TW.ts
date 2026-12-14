@@ -141,7 +141,7 @@ export const HOME_COPY = {
   join: "加入",
   joinRunning: (instance: string) => `「${instance}」正在執行`,
   joinLaunching: (instance: string) => `「${instance}」正在啟動`,
-  joinBackingUp: (instance: string) => `「${instance}」正在備份或還原存檔，完成後才能加入`,
+  joinBackingUp: (instance: string) => `「${instance}」正在處理存檔，完成後才能加入`,
   joinInherited: (instance: string, user: string) => `實例「${user}」正在使用「${instance}」，結束後才能加入`,
   joinPickerLabel: (server: string) => `選擇用來加入「${server}」的實例`,
   joinPickerTitle: "選擇用來加入的實例",
