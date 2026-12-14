@@ -67,7 +67,7 @@ struct SharedClients {
     http: reqwest::Client,
     http_manual: reqwest::Client,
     http_update: reqwest::Client,
-    /// 启动前门禁专用的短连接/首字节超时客户端，不影响常规大文件下载与默认 15s/30s 客户端。
+    /// 启动前门禁与只为定个版本号的清单请求用的短连接/首字节超时客户端，不影响常规大文件下载与默认 15s/30s 客户端。
     http_gate: reqwest::Client,
     /// 带主机策略的下载轮流用的受守卫客户端（`guarded_public` 拒局域网、`guarded_lan` 放行局域网），与其余共享客户端
     /// 同配置同生命周期。
@@ -154,7 +154,7 @@ pub struct Petalfall {
     /// 跳转只跟到 https 的客户端，只给自更新的请求用（给更新包下载源测速）：明文那一跳会泄露在下哪个版本，
     /// 还能被中间人替源站作答。其余请求的下载源可能合法地跳到 http，不跟着收紧。
     http_update: reqwest::Client,
-    /// 启动前门禁专用的短连接/首字节超时客户端，不影响大文件下载与常规 15s/30s 客户端。
+    /// 启动前门禁与只为定个版本号的清单请求用的短连接/首字节超时客户端，不影响大文件下载与常规 15s/30s 客户端。
     http_gate: reqwest::Client,
     /// 带主机策略的任务轮流用的受守卫客户端（拒绝局域网解析结果），与共享客户端一起建、一起换并复用连接池。
     guarded_public: Arc<[reqwest::Client]>,
@@ -200,6 +200,8 @@ pub struct Petalfall {
     pub(crate) mod_versions: crate::modversions::SharedVersionCache,
     /// CurseForge 整合包文件列表的短时缓存，与上一项同样放在门面上。
     pub(crate) pack_lists: Arc<crate::pack_source_curseforge::PackListCache>,
+    /// 给官方启动器里选「最新」的配置定版本用的最新正式版与快照的短时缓存，与上一项同样放在门面上。
+    pub(crate) official_latest: Arc<crate::foreign::LatestVersionsCache>,
     /// 下载源测速结论。放在门面上随快照共享：各长任务生成下载计划时共用一份未过期的结论，
     /// TTL 内不重复探测。改代理时整份换新（见 [`Petalfall::set_proxy`]），之前的快照仍用原来那份。
     pub(crate) source_speed: Arc<SourceSpeedCache>,
@@ -330,6 +332,7 @@ impl Petalfall {
             app_version: None,
             mod_versions: Default::default(),
             pack_lists: Default::default(),
+            official_latest: Default::default(),
             source_speed: Arc::new(SourceSpeedCache::new(VERSION_MANIFEST_V2)),
             source_resolver: Arc::new(MirrorResolver),
             source_health: Arc::new(SourceHealth::new()),
@@ -680,7 +683,8 @@ impl Petalfall {
         self.http.clone()
     }
 
-    /// 启动前门禁请求专用的短连接/首字节超时客户端；生产默认预算直接复用共享池，自定义预算按同 UA/代理构建。
+    /// 短连接/首字节超时客户端，给启动前门禁与只为定个版本号的清单请求用；生产默认预算直接复用共享池，自定义预算按
+    /// 同 UA/代理构建。
     pub(crate) fn gate_http(&self, first_byte_budget: Duration) -> Result<reqwest::Client> {
         if first_byte_budget == crate::pack_gate::GATE_FIRST_BYTE_BUDGET {
             return Ok(self.http_gate.clone());
@@ -1013,6 +1017,7 @@ impl Petalfall {
             app_version: None,
             mod_versions: Default::default(),
             pack_lists: Default::default(),
+            official_latest: Default::default(),
             // 默认测速指向一个不会应答的本机地址且 1 毫秒即超时：走到生成下载计划的既有测试不连真实网络，
             // 也不吃 Windows 上连接被拒要等秒级的延迟；探针全超时即按兜底顺序、不写缓存。
             source_speed: Arc::new(SourceSpeedCache::with_probe(

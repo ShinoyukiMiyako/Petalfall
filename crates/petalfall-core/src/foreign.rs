@@ -16,8 +16,10 @@ mod settings_migrate;
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
+use petalfall_base::retry::RetryPolicy;
 use petalfall_instance::settings::{
     MEMORY_MIN_MB, MEMORY_STEP_MB, RESOLUTION_HEIGHT, RESOLUTION_WIDTH,
 };
@@ -812,10 +814,44 @@ fn read_instance(source: &ForeignInstanceRef) -> Result<Read> {
     })
 }
 
+/// 「最新」配置定版本用的结论留多久。扫描、选文件夹、预览与导入常在几分钟里接连发生，各取一次清单只是重复等；
+/// 新版本按周发布，几分钟的陈旧无碍。
+const LATEST_VERSIONS_TTL: Duration = Duration::from_secs(5 * 60);
+
+/// 版本清单里的最新正式版与最新快照，连同取到的时刻。放在门面上随快照共享；只记取到的，取不到时下次照常再取。
+#[derive(Default)]
+pub(crate) struct LatestVersionsCache(Mutex<Option<(Instant, LatestVersions)>>);
+
+impl LatestVersionsCache {
+    fn get(&self, now: Instant) -> Option<LatestVersions> {
+        // 锁里只有一份可整个换掉的值，中毒时照常读写。
+        let held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        held.as_ref()
+            .filter(|(at, _)| now.saturating_duration_since(*at) < LATEST_VERSIONS_TTL)
+            .map(|(_, latest)| latest.clone())
+    }
+
+    fn put(&self, now: Instant, latest: LatestVersions) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some((now, latest));
+    }
+}
+
 impl Petalfall {
-    /// 版本清单里此刻的最新正式版与最新快照，给官方启动器里选「最新」的配置定版本。要联网。
+    /// 版本清单里此刻的最新正式版与最新快照，给官方启动器里选「最新」的配置定版本。取到的在门面上留
+    /// [`LATEST_VERSIONS_TTL`]，扫描、预览与导入共用。取清单只问一次，连接与首字节各等 3 秒：扫描要等各来源一起返回，
+    /// 离线时按默认的几轮退避重试会把别的来源一起拖住，而取不到只是把这些配置列为读不出。
     async fn latest_versions(&self) -> Result<LatestVersions> {
-        Ok(self.list_manifest().await?.latest)
+        if let Some(latest) = self.official_latest.get(Instant::now()) {
+            return Ok(latest);
+        }
+        let http = self.gate_http(crate::pack_gate::GATE_FIRST_BYTE_BUDGET)?;
+        let once = RetryPolicy {
+            max_attempts: 1,
+            ..RetryPolicy::default()
+        };
+        let latest = self.fetch_manifest_with(&http, &once).await?.latest;
+        self.official_latest.put(Instant::now(), latest.clone());
+        Ok(latest)
     }
 
     /// 给官方启动器的配置定版本：指定了版本的原样交出；选「最新」的按版本清单定，清单取不到时这些配置连同原因列进
@@ -1474,6 +1510,61 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let err = classify_folder(&temp.path().join("gone")).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    /// 给「最新」配置定版本取的清单：取不到时只问一次、不按退避重试，也不留结论；取到之后再扫描与预览共用这一份，
+    /// 不再联网。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn latest_versions_are_fetched_once_without_retrying_then_shared() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        crate::modpack::tests::mount_vanilla(&server).await;
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join(".minecraft");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(
+            data.join("launcher_profiles.json"),
+            r#"{"profiles":{"release":{"name":"","type":"latest-release","lastVersionId":"latest-release"}}}"#,
+        )
+        .unwrap();
+        let petalfall = crate::modpack::tests::petalfall(temp.path(), &server);
+        let manifest_requests = || async {
+            server
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .filter(|request| request.url.path() == "/manifest.json")
+                .count()
+        };
+
+        let offline = petalfall.scan_foreign_folder(&data).await.unwrap();
+        assert!(offline.instances.is_empty(), "{:?}", offline.instances);
+        assert_eq!(offline.broken.len(), 1);
+        assert_eq!(manifest_requests().await, 1);
+
+        let online = petalfall.scan_foreign_folder(&data).await.unwrap();
+        let versions: Vec<&str> = online
+            .instances
+            .iter()
+            .map(|instance| instance.minecraft.as_str())
+            .collect();
+        assert_eq!(versions, ["test"]);
+        let read = petalfall
+            .read_foreign_instance(&online.instances[0].source)
+            .await
+            .unwrap();
+        assert_eq!(read.minecraft, "test");
+        assert_eq!(manifest_requests().await, 2);
     }
 
     #[test]
