@@ -178,7 +178,7 @@ export const FOREIGN_ACTION_ERROR = {
 } satisfies Copy<typeof zh.FOREIGN_ACTION_ERROR>;
 
 export const GAME_DIR_SWITCH_COPY = {
-  busyReason: "A game or download is in progress. You can switch once it finishes",
+  busyReason: "A game is running, or a task is using the current game directory. You can switch once that finishes",
   unavailableReason: "This location can't be accessed, so you can't switch to it",
   bangError: "The path can't contain “!”, or Java won't be able to read the game files there",
   confirmTitle: (name: string) => `Switch to “${name}”?`,

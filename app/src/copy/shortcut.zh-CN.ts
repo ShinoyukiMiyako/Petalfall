@@ -22,6 +22,6 @@ export const SHORTCUT_COPY = {
   launchError: "无法从快捷方式启动",
   invalid: "快捷方式的参数无效。请重新创建快捷方式",
   instanceGone: (name: string) => `未找到实例「${name}」，可能已被删除或重命名。请重新创建快捷方式`,
-  otherDirectoryBusy: "此实例位于其他游戏目录。有游戏或下载正在进行，结束后才能切换",
+  otherDirectoryBusy: "此实例位于其他游戏目录。有游戏正在运行，或有任务正在使用当前游戏目录，结束后才能切换",
   readError: "无法读取快捷方式的启动请求",
 } as const;

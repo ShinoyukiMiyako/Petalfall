@@ -277,7 +277,7 @@ describe("完成", () => {
     await settle();
     await store.actions.moveInstance("创造", SOURCE, TARGET, "HMCL");
     await settle();
-    await expect(runAction(toastOf("已移至「HMCL」"))).rejects.toThrow("有游戏或下载正在进行，结束后才能切换");
+    await expect(runAction(toastOf("已移至「HMCL」"))).rejects.toThrow("有游戏正在运行，或有任务正在使用当前游戏目录，结束后才能切换");
     expect(callsOf(ipc, "set_game_directory")).toEqual([]);
   });
 

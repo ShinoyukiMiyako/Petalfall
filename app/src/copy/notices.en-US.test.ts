@@ -46,7 +46,7 @@ it("关闭确认：一局不写局数，全是下载才说下载，几句之间�
 });
 
 it("切不到目录的原因：先说进行中的游戏与下载", () => {
-  expect(gameDirSwitchReason(true, false)).toBe("A game or download is in progress. You can switch once it finishes");
+  expect(gameDirSwitchReason(true, false)).toBe("A game is running, or a task is using the current game directory. You can switch once that finishes");
   expect(gameDirSwitchReason(false, false)).toBe("This location can't be accessed, so you can't switch to it");
   expect(gameDirSwitchReason(false, true)).toBeUndefined();
 });

@@ -18,6 +18,6 @@ export const SHORTCUT_COPY = {
   launchError: "Couldn't launch from the shortcut",
   invalid: "The shortcut's arguments aren't valid. Create the shortcut again",
   instanceGone: (name: string) => `The instance “${name}” wasn't found. It may have been deleted or renamed. Create the shortcut again`,
-  otherDirectoryBusy: "This instance is in another game directory. A game or download is in progress. You can switch once it finishes",
+  otherDirectoryBusy: "This instance is in another game directory. A game is running, or a task is using the current game directory. You can switch once that finishes",
   readError: "Couldn't read the launch request from the shortcut",
 } satisfies Copy<typeof zh.SHORTCUT_COPY>;

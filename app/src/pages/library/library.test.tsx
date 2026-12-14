@@ -1066,13 +1066,13 @@ describe("实例库：游戏目录", () => {
     });
     await flush();
     expect(primary.getAttribute("aria-disabled")).toBe("true");
-    expect(await reasonOf(primary)).toBe("有游戏或下载正在进行，结束后才能切换");
+    expect(await reasonOf(primary)).toBe("有游戏正在运行，或有任务正在使用当前游戏目录，结束后才能切换");
     click(primary);
     await flush();
     expect(dialogTitle()).toBeUndefined();
     openPicker();
     const target = options()[1];
-    expect(target.textContent).toBe("PCL2有游戏或下载正在进行，结束后才能切换");
+    expect(target.textContent).toBe("PCL2有游戏正在运行，或有任务正在使用当前游戏目录，结束后才能切换");
     expect(target.getAttribute("aria-disabled")).toBe("true");
     click(target);
     await flush();
