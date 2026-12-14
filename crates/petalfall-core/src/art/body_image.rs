@@ -147,7 +147,7 @@ impl BodyImageNet {
                     .and_then(|location| hop.join(location).ok());
                 match next {
                     Some(next) => {
-                        tracing::debug!(from = %hop, to = %next, "介绍配图跳转，逐跳核对");
+                        tracing::debug!(from = %hop, to = %next, "配图跳转，逐跳核对");
                         hop = next;
                         continue;
                     }
@@ -254,7 +254,7 @@ impl HostOutages {
         if host.is_empty() {
             return;
         }
-        tracing::info!(host, "介绍配图的主机连不上，暂停为它下载");
+        tracing::info!(host, "配图的主机连不上，暂停为它下载");
         self.lock().insert(host.to_owned(), now);
     }
 

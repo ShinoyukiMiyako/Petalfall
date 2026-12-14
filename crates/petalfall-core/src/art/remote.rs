@@ -76,18 +76,18 @@ pub enum ThumbError {
     #[error("写入缩略图缓存失败")]
     Write(#[from] petalfall_base::Error),
     /// 介绍与更新日志里的配图，下载时某一跳不能发：不是 https、带账户信息，或指向局域网与本机地址。
-    #[error("不下载介绍配图 {url}")]
+    #[error("不下载配图 {url}")]
     Refused {
         url: String,
         #[source]
         reason: petalfall_base::net_guard::HostRefusal,
     },
-    #[error("介绍配图 {url} 跳转超过 {limit} 次")]
+    #[error("配图 {url} 跳转超过 {limit} 次")]
     TooManyRedirects { url: String, limit: usize },
-    #[error("介绍配图 {url} 在 {seconds} 秒内没有下载完")]
+    #[error("配图 {url} 在 {seconds} 秒内没有下载完")]
     TimedOut { url: String, seconds: u64 },
     /// 同一主机刚有图连不上、超时，这次不再发请求。
-    #[error("主机 {host} 刚才连不上，介绍配图 {url} 暂不下载")]
+    #[error("主机 {host} 刚才连不上，配图 {url} 暂不下载")]
     HostUnreachable { url: String, host: String },
 }
 

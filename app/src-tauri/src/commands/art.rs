@@ -194,9 +194,9 @@ impl From<ThumbError> for CommandError {
 fn body_image_error(err: ThumbError) -> CommandError {
     let (code, detail) = thumb_error_parts(&err);
     if code == code::IO {
-        tracing::warn!(code, message = %err, ?detail, "介绍配图登记失败");
+        tracing::warn!(code, message = %err, ?detail, "配图登记失败");
     } else {
-        tracing::info!(code, message = %err, ?detail, "介绍配图登记失败，界面改写替代文字");
+        tracing::info!(code, message = %err, ?detail, "配图登记失败，界面改写替代文字");
     }
     thumb_command_error(&err, code, detail)
 }
