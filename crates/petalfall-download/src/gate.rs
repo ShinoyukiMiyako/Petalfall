@@ -7,9 +7,9 @@
 //! 读出几十上百 KB，HTTP/2 一帧不超过 16 KB），先付再读只能按猜的大小付，猜错了还得找补。代价是每一路都可能
 //! 先多读一块，总量在几秒之内会略超限额，长期平均不超过。
 //!
-//! 各路排同一条队：一路读完一块就把字节记进总账，记账后的总数就是它的号，额度涨到这个号才放它读下一块。号按
-//! 记账先后排，所以各路轮流读，谁也不会一直排不上；同时读的路数越多，每一路两次读取之间隔得越久。读取超时只在
-//! 等下一块的时候计时，在闸前排队不算。
+//! 各路排同一条队：一路读完一块就把字节记进总账，记账后的总数就是它的号，额度涨到这个号才放它读下一块；新开的
+//! 一路拿发票那一刻的总账当号，第一块同样要排。号按记账先后排，所以各路轮流读，谁也不会一直排不上；同时读的
+//! 路数越多，每一路两次读取之间隔得越久。读取超时只在等下一块的时候计时，在闸前排队不算。
 //!
 //! 额度按限额匀速涨，用不完的最多攒一秒的量：空闲一阵之后不会一口气放出很多，也不至于每读一块都要等。
 //!
@@ -145,10 +145,14 @@ impl DownloadGate {
     }
 
     /// 给一路新的读取发一张票：同一条响应体从头到尾用同一张。
+    ///
+    /// 新票的号是此刻的总账，第一块也排在别人已经读的后面：号从 0 起的话每一路的第一块都不用等，一块就读完的
+    /// 小文件（资源文件、库、小 Mod）成批下载时完全不受限。
     pub fn ticket(self: &Arc<Self>) -> GateTicket {
+        let due = self.lock().charged;
         GateTicket {
             gate: self.clone(),
-            due: AtomicU64::new(0),
+            due: AtomicU64::new(due),
         }
     }
 
@@ -165,7 +169,7 @@ impl DownloadGate {
 #[derive(Debug)]
 pub struct GateTicket {
     gate: Arc<DownloadGate>,
-    /// 上一次记账后的总数，额度涨到它才放这一路读下一块；还没记过账为 0。
+    /// 上一次记账后的总数，额度涨到它才放这一路读下一块；还没记过账时是发票那一刻的总数。
     due: AtomicU64,
 }
 
@@ -316,6 +320,21 @@ mod tests {
             gate.held() > Duration::from_millis(800),
             "{:?}",
             gate.held()
+        );
+    }
+
+    /// 一块就读完的小文件每个都拿一张新票，同样按总量走：限额 400 KiB/s 时 50 个 16 KiB 的文件约一秒。
+    #[tokio::test]
+    async fn fresh_tickets_queue_behind_earlier_reads() {
+        let gate = limited(400 * KIB);
+        let started = Instant::now();
+        for _ in 0..50 {
+            read(&gate.ticket(), 1, 16 * KIB).await;
+        }
+        let took = started.elapsed();
+        assert!(
+            ABOUT_A_SECOND.contains(&took),
+            "50 个文件共 800 KiB 用了 {took:?}"
         );
     }
 
