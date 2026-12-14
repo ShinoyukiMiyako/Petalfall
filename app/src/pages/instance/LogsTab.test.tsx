@@ -405,6 +405,42 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
     expect(textOf(picker())).not.toContain(label(EARLIER));
   });
 
+  it("开了新的一局、对局列表还没重读回来：默认项写这一局的开始时刻与进行中，不沿用列表里上一局的；读回来后上一局排进以前各局", async () => {
+    await open();
+    expect(textOf(picker())).toContain(label(NOW - DAY));
+    // 隔一段再开局，两局的钟点不同
+    await pass(90 * 60_000);
+    const relist = deferred<LaunchSessionDto[]>();
+    ipc.overrides.set("list_launch_logs", () => relist.promise);
+    await play(ID);
+    act(() => resources.invalidate(`log:${ID}`));
+    await flush();
+    const session = sessionOf(launcher.state, ID);
+    if (session === null) throw new Error("开局后应有会话");
+    const start = session.startedAt;
+    const now = Date.now();
+    const at = (startedAt: number) => `${formatRelativeLabel(startedAt, now)} · ${clock(startedAt)}`;
+    expect(clock(start)).not.toBe(clock(NOW - DAY));
+    expect(textOf(picker())).toBe(at(start));
+    click(picker());
+    await flush();
+    expect(options().map(textOf)).toEqual([`${at(start)}进行中`, `${at(EARLIER)}时长 1:02:03 · 已崩溃`, `${at(NOW - 3 * DAY)}未记录结束情况`]);
+    click(picker());
+    await pass(1000);
+
+    relist.resolve([{ started_at: start, ended: null, latest: true }, ...sessions.map((s) => ({ ...s, latest: false }))]);
+    await flush();
+    expect(textOf(picker())).toBe(at(start));
+    click(picker());
+    await flush();
+    expect(options().map(textOf)).toEqual([
+      `${at(start)}进行中`,
+      `${at(NOW - DAY)}时长 01:00 · 正常退出`,
+      `${at(EARLIER)}时长 1:02:03 · 已崩溃`,
+      `${at(NOW - 3 * DAY)}未记录结束情况`,
+    ]);
+  });
+
   it("latest.log 头部写坏、列表里没有它：默认视图报读不出，下拉框显示占位，排第一的那份归档按开始时刻读", async () => {
     ipc.overrides.set("last_launch_log", () => {
       throw new IpcError("internal", "会话日志 latest.log 第 0 行格式无效");
