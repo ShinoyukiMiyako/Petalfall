@@ -3,7 +3,7 @@
 // 网格是虚拟列表：截图成百上千张时只画视口附近的几行，缩略图也只取视口附近的。
 
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { ACTION_ERROR } from "../../copy/flows";
 import { formatDate } from "../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
@@ -17,7 +17,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { IconButton } from "../../ui/IconButton";
 import { LabelSlot } from "../../ui/LabelSlot";
 import { Loadable } from "../../ui/Loadable";
-import { Modal } from "../../ui/Modal";
+import { AUTOFOCUS_ATTR, Modal } from "../../ui/Modal";
 import { Skeleton } from "../../ui/Skeleton";
 import { loadableView, ModuleError, useModuleView } from "./parts";
 import { ShotFull, ShotThumb, useShotColumns } from "./ShotImage";
@@ -33,7 +33,13 @@ const GRID_MAX_COLUMNS = 6;
 /** 日期标题那一行的高度（px），与样式里 .dayRow 的高度一致。 */
 const DAY_ROW = 44;
 
-type Mode = { kind: "grid"; focus: string | null } | { kind: "view"; fileName: string; index: number };
+/**
+ * 网格要把焦点交给的那一张，与它所在的行怎样放进视口。网格按对象认请求：同一张再交一次（从大图回来之后又移走了它前面的）
+ * 也照样交。
+ */
+type GridFocus = { fileName: string; align: "center" | "auto" };
+
+type Mode = { kind: "grid"; focus: GridFocus | null } | { kind: "view"; fileName: string; index: number };
 
 export function ShotsModal({
   instanceId,
@@ -91,6 +97,17 @@ export function ShotsModal({
     if (shot !== undefined) setMode({ kind: "view", fileName: shot.fileName, index });
   };
 
+  // 批量移走后底栏随多选收起，焦点所在的按钮跟着卸载：焦点交给原位置上留下的那一张，即移走的第一张之后留下的第一张，
+  // 之后的都移走了就取它前面那一张。那一行本来就在眼前，不在视口里时才滚
+  const trashChosen = async () => {
+    const gone = new Set(chosen);
+    const first = list.findIndex((s) => gone.has(s.fileName));
+    const next = list.slice(first).find((s) => !gone.has(s.fileName)) ?? (first > 0 ? list[first - 1] : undefined);
+    if (!(await trash(chosen))) return;
+    setSelected(new Set());
+    setMode({ kind: "grid", focus: next === undefined ? null : { fileName: next.fileName, align: "auto" } });
+  };
+
   const total = list.reduce((sum, s) => sum + s.sizeBytes, 0);
   const load = useModuleView(shots);
 
@@ -100,7 +117,7 @@ export function ShotsModal({
         open={open}
         onClose={onClose}
         size="xl"
-        icon="image"
+        icon="camera"
         title={shotMoment(current.takenAt)}
         subtitle={SHOTS_COPY.detail(currentIndex + 1, list.length, current.size, current.sizeBytes)}
         padded={false}
@@ -108,7 +125,7 @@ export function ShotsModal({
         layoutKey="view"
         requestKey="view"
         footerStart={
-          <Button variant="ghost" icon="arrow-left" onClick={() => setMode({ kind: "grid", focus: current.fileName })}>
+          <Button variant="ghost" icon="arrow-left" onClick={() => setMode({ kind: "grid", focus: { fileName: current.fileName, align: "center" } })}>
             {SHOTS_COPY.back}
           </Button>
         }
@@ -126,18 +143,20 @@ export function ShotsModal({
           />
         }
       >
-        <Viewer shot={current} index={currentIndex} count={list.length} active={open} onShow={show} />
+        <Viewer shot={current} index={currentIndex} count={list.length} onShow={show} />
       </Modal>
     );
   }
 
   const selecting = chosen.length > 0;
+  // 列表重读期间先不交焦点：移走之后行要按新列表重新划分，这时交出去的格子会随所在的行重挂，焦点又丢了
+  const gridFocus = mode.kind === "grid" && !shots.refreshing ? mode.focus : null;
   return (
     <Modal
       open={open}
       onClose={onClose}
       size="xl"
-      icon="image"
+      icon="camera"
       title={SHOTS_COPY.title}
       subtitle={load.view === "error" ? undefined : load.view !== "ready" ? null : SHOTS_COPY.summary(list.length, total)}
       padded={false}
@@ -160,11 +179,7 @@ export function ShotsModal({
             variant="danger"
             icon="trash"
             loading={trashing}
-            onClick={() =>
-              void trash(chosen).then((done) => {
-                if (done) setSelected(new Set());
-              })
-            }
+            onClick={() => void trashChosen()}
           >
             {SHOTS_COPY.trash}
           </Button>
@@ -181,7 +196,7 @@ export function ShotsModal({
               shots={shots.data}
               selected={selected}
               selecting={selecting}
-              focus={mode.kind === "grid" ? mode.focus : null}
+              focus={gridFocus}
               onToggle={(name) =>
                 setSelected((prev) => {
                   const next = new Set(prev);
@@ -212,8 +227,8 @@ function ShotsGrid({
   shots: readonly Screenshot[];
   selected: ReadonlySet<string>;
   selecting: boolean;
-  /** 从大图回来时看的那一张：滚到它所在的行，并把焦点交给它。 */
-  focus: string | null;
+  /** 要把焦点交给的那一张（从大图回来时看的那张、批量移走后原位置上留下的那张）：滚到它所在的行，并把焦点交给它。 */
+  focus: GridFocus | null;
   onToggle(name: string): void;
   onOpen(index: number): void;
 }) {
@@ -222,7 +237,7 @@ function ShotsGrid({
   const tileHeight = shotTileHeight(tileWidth);
   const rows = useMemo(() => shotGridRows(groupShotsByDay(shots), columns), [shots, columns]);
   const rowHeight = (row: ShotGridRow) => (row.kind === "day" ? DAY_ROW : tileHeight + SHOT_GAP);
-  const focusIndex = focus === null ? -1 : shots.findIndex((s) => s.fileName === focus);
+  const focusIndex = focus === null ? -1 : shots.findIndex((s) => s.fileName === focus.fileName);
   const focusRow = focusIndex < 0 ? -1 : rows.findIndex((row) => row.kind === "tiles" && focusIndex >= row.first && focusIndex < row.first + row.shots.length);
 
   const virtualizer = useVirtualizer({
@@ -241,13 +256,23 @@ function ShotsGrid({
     virtualizer.measure();
   }, [virtualizer, tileHeight, columns]);
 
-  // 从大图回来：那一张所在的行放到视口里（在可见范围内就不动）
-  const scrolledTo = useRef(false);
+  // 交出焦点：先把那一张所在的行放进视口，等虚拟列表画出这一行再聚焦。行要等量好滚动容器、滚到位之后的那次渲染才画，
+  // 弹窗换内容时按 data-autofocus 做的初始聚焦赶不上它，所以由网格自己来。每个请求只交一次，之后焦点归玩家
+  const scrolledFor = useRef<GridFocus | null>(null);
+  const focusedFor = useRef<GridFocus | null>(null);
   useLayoutEffect(() => {
-    if (scrolledTo.current || focusRow < 0 || tileWidth <= 1) return;
-    scrolledTo.current = true;
-    virtualizer.scrollToIndex(focusRow, { align: "center" });
-  }, [virtualizer, focusRow, tileWidth]);
+    if (focus === null || focusedFor.current === focus || focusRow < 0 || tileWidth <= 1) return;
+    if (scrolledFor.current !== focus) {
+      scrolledFor.current = focus;
+      virtualizer.scrollToIndex(focusRow, { align: focus.align });
+    }
+    const scroller = scrollRef.current;
+    if (scroller === null) throw new Error("截图网格的滚动容器尚未挂载");
+    const tile = scroller.querySelector<HTMLElement>(`[${AUTOFOCUS_ATTR}]`);
+    if (tile === null) return;
+    focusedFor.current = focus;
+    tile.focus();
+  });
 
   return (
     <div ref={scrollRef} className={styles.gridScroller}>
@@ -273,7 +298,7 @@ function ShotsGrid({
                           className={styles.tile}
                           aria-label={selecting ? SHOTS_COPY.select(moment) : SHOTS_COPY.open(moment)}
                           aria-pressed={selecting ? on : undefined}
-                          data-autofocus={shot.fileName === focus ? "" : undefined}
+                          data-autofocus={focus !== null && shot.fileName === focus.fileName ? "" : undefined}
                           onClick={() => (selecting ? onToggle(shot.fileName) : onOpen(row.first + i))}
                         >
                           <ShotThumb url={shot.thumbUrl} width={tileWidth} height={tileHeight} />
@@ -330,30 +355,26 @@ function useBoxSize(ref: RefObject<HTMLElement | null>): { width: number; height
   return box;
 }
 
-function Viewer({ shot, index, count, active, onShow }: { shot: Screenshot; index: number; count: number; active: boolean; onShow(index: number): void }) {
+function Viewer({ shot, index, count, onShow }: { shot: Screenshot; index: number; count: number; onShow(index: number): void }) {
   const stage = useRef<HTMLDivElement>(null);
   const box = useBoxSize(stage);
   const hasPrevious = index > 0;
   const hasNext = index < count - 1;
 
-  // 左右方向键前后翻；焦点在输入控件里或带修饰键时不管
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      const target = event.target;
-      if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select") !== null)) return;
-      if (event.key === "ArrowLeft" && hasPrevious) onShow(index - 1);
-      else if (event.key === "ArrowRight" && hasNext) onShow(index + 1);
-      else return;
-      event.preventDefault();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [active, index, hasPrevious, hasNext, onShow]);
+  // 左右方向键前后翻，只听查看区自己：全局按键归外壳管。打开大图时焦点落在查看区上（data-autofocus），点大图也回到这里；
+  // 焦点在输入控件里或带修饰键时不管
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select") !== null)) return;
+    if (event.key === "ArrowLeft" && hasPrevious) onShow(index - 1);
+    else if (event.key === "ArrowRight" && hasNext) onShow(index + 1);
+    else return;
+    event.preventDefault();
+  };
 
   return (
-    <div className={styles.viewer}>
+    <div className={styles.viewer} tabIndex={-1} data-autofocus="" onKeyDown={onKeyDown}>
       <div ref={stage} className={styles.stage}>
         {box !== null && box.width > 0 && box.height > 0 && (
           <ShotFull key={shot.fileName} url={shot.url} thumbUrl={shot.thumbUrl} size={shot.size} box={box} failed={SHOTS_COPY.imageFailed} />

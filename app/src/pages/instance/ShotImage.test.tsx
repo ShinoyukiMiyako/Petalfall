@@ -2,9 +2,9 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubCanvas, type CanvasStub } from "../../art/illustrations/test-canvas";
-import { render, stubMatchMedia, type Rendered } from "../../test/dom";
+import { render, startFrameClock, stubMatchMedia, type Rendered } from "../../test/dom";
 import { RemoteImageProvider } from "../../ui/remote-image";
-import { ShotFull } from "./ShotImage";
+import { ShotFull, ShotThumb } from "./ShotImage";
 
 const FULL = "http://petalfall-tex.localhost/shot/" + "ab".repeat(20);
 const THUMB = "http://petalfall-tex.localhost/shot-thumb/" + "ab".repeat(20);
@@ -47,5 +47,86 @@ describe("截图大图", () => {
     expect(view.container.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("无法显示此截图");
     expect(view.container.querySelector("canvas")).toBeNull();
     expect(canvas.draws).toEqual([]);
+  });
+});
+
+describe("截图缩略图", () => {
+  let observers: { callback: IntersectionObserverCallback; targets: Element[] }[];
+
+  beforeEach(() => {
+    observers = [];
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        private entry: (typeof observers)[number];
+        constructor(callback: IntersectionObserverCallback) {
+          this.entry = { callback, targets: [] };
+          observers.push(this.entry);
+        }
+        observe(target: Element) {
+          this.entry.targets.push(target);
+        }
+        disconnect() {
+          this.entry.targets = [];
+        }
+      },
+    );
+  });
+
+  /** 缩略图进出（视口外扩 200 px 的）范围。 */
+  function intersect(isIntersecting: boolean) {
+    act(() => {
+      for (const o of observers) for (const target of o.targets) o.callback([{ isIntersecting, target } as IntersectionObserverEntry], {} as IntersectionObserver);
+    });
+  }
+
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+  function renderThumb() {
+    view = render(
+      <RemoteImageProvider resolve={(url) => Promise.resolve(url)}>
+        <ShotThumb url={THUMB} width={320} height={180} />
+      </RemoteImageProvider>,
+    );
+  }
+
+  it("在视口附近停够一小段时间才取图：快速滚过的、停了一下又离开的都不取，离开后再进来重新计时", async () => {
+    await startFrameClock();
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) => new Promise<never>(() => undefined));
+    vi.stubGlobal("fetch", fetchMock);
+    renderThumb();
+    intersect(true);
+    await advance(100);
+    intersect(false);
+    await advance(1000);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    intersect(true);
+    await advance(100);
+    expect(fetchMock).not.toHaveBeenCalled();
+    await advance(1000);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([THUMB]);
+  });
+
+  it("滚出去卸载时，没取完的请求随之中止", async () => {
+    await startFrameClock();
+    const inits: (RequestInit | undefined)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init?: RequestInit) => {
+        inits.push(init);
+        return new Promise<never>(() => undefined);
+      }),
+    );
+    renderThumb();
+    intersect(true);
+    await advance(1000);
+    expect(inits).toHaveLength(1);
+    const signal = inits[0]?.signal;
+    if (!(signal instanceof AbortSignal)) throw new Error("取缩略图时没有带中止信号");
+    expect(signal.aborted).toBe(false);
+    act(() => view?.unmount());
+    view = undefined;
+    expect(signal.aborted).toBe(true);
   });
 });

@@ -13,6 +13,12 @@ import styles from "./shots.module.css";
 /** 后端缩略图的长边：照原样解码，格子再大再小都不重解，缩放只重画。 */
 const THUMB_EDGE = 480;
 
+/**
+ * 缩略图格子在视口附近停够这么久才取。后端第一次取时现做缩略图、同时做的张数有限，截图很多时快速滚动，
+ * 途经的格子一进范围就取的话都排进了队，停下来的那几格要等前面的做完才出图。
+ */
+const THUMB_DWELL_MS = 150;
+
 /** 把位图按 cover 裁切画满 width × height（CSS 像素）；bitmap 为 null 时这块画布不在，不画。 */
 function useDrawCover(canvas: RefObject<HTMLCanvasElement | null>, bitmap: ImageBitmap | null, width: number, height: number, dpr: number): void {
   useLayoutEffect(() => {
@@ -47,14 +53,15 @@ export function useShotColumns(minTile: number, maxColumns: number): [RefObject<
 }
 
 /**
- * 网格里的一张缩略图。进入视口前 200 px 才开始取，视口外的只是静止的底色；取图期间光带横扫，图到了在光带上淡入，
- * 淡完再撤掉光带。取不到时是底色上的图片图标，不显示裂图。
+ * 网格里的一张缩略图。在视口外扩 200 px 的范围里停够 THUMB_DWELL_MS 才开始取，在那之前只是静止的底色；
+ * 取图期间光带横扫，图到了在光带上淡入，淡完再撤掉光带。滚出去卸载时没取完的请求随之中止。
+ * 取不到时是底色上的图片图标，不显示裂图。
  */
 export function ShotThumb({ url, width, height, className }: { url: string; width: number; height: number; className?: string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const dpr = useDevicePixelRatio();
-  const near = useNearViewport(ref);
+  const near = useNearViewport(ref, THUMB_DWELL_MS);
   const image = useRemoteImage(url, near, THUMB_EDGE);
   const [revealed, setRevealed] = useState(false);
   useDrawCover(canvas, readyBitmap(image), width, height, dpr);
