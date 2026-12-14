@@ -376,6 +376,24 @@ const MODRINTH_LOADER_TAGS: &[&str] = &[
     "waterfall",
 ];
 
+/// 版本 `loaders` 里一个标记说明的资源种类，按 `/v2/tag/loader` 里各加载器的 `supported_project_types`；不认识的为
+/// `None`。整合包的版本同样标 Mod 加载器，这里归为 Mod，整合包不按种类挑版本。
+fn loader_tag_kind(tag: &str) -> Option<ResourceType> {
+    if parse_loader_name(tag).is_some() {
+        return Some(ResourceType::Mod);
+    }
+    match tag {
+        "minecraft" => Some(ResourceType::ResourcePack),
+        "datapack" => Some(ResourceType::DataPack),
+        "canvas" | "iris" | "optifine" | "vanilla" => Some(ResourceType::Shader),
+        "babric" | "bta-babric" | "java-agent" | "legacy-fabric" | "modloader" | "nilloader"
+        | "ornithe" | "rift" => Some(ResourceType::Mod),
+        "bukkit" | "bungeecord" | "folia" | "geyser" | "paper" | "purpur" | "spigot" | "sponge"
+        | "velocity" | "waterfall" => Some(ResourceType::Plugin),
+        _ => None,
+    }
+}
+
 /// 搜索排序索引。没有搜索词时相关度无从谈起，按下载量给出热门结果（与 CurseForge 侧的
 /// Popularity 对齐），界面上的排序名不变。
 fn search_index(query: &SearchQuery) -> &'static str {
@@ -779,6 +797,12 @@ impl ModrinthVersion {
     /// 显式跳过，而不是塞个空文件名往下传——空文件名会一路污染卷宗与磁盘 join。
     pub fn to_version_info(&self) -> Option<ModVersionInfo> {
         let file = self.primary_file()?;
+        let mut kinds: Vec<ResourceType> = Vec::new();
+        for kind in self.loaders.iter().filter_map(|tag| loader_tag_kind(tag)) {
+            if !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        }
         Some(ModVersionInfo {
             version_id: self.id.clone(),
             project_id: self.project_id.clone(),
@@ -794,6 +818,7 @@ impl ModrinthVersion {
                 .iter()
                 .filter_map(|name| parse_loader_name(name))
                 .collect(),
+            kinds,
             file_name: file.filename.clone(),
             file_size: Some(file.size),
             sha1: file.hashes.sha1.clone(),
@@ -1655,6 +1680,45 @@ mod tests {
         let info = version.to_version_info().unwrap();
         assert_eq!(info.release_channel, ReleaseChannel::Alpha);
         assert_eq!(info.loaders, vec![ModLoader::Forge]);
+    }
+
+    /// 版本 `loaders` 里的种类标记归成资源类型：资源包、数据包、光影、Mod 各认各的，几个 Mod 加载器只记一次，
+    /// 不认识的标记不算。
+    #[test]
+    fn version_info_keeps_the_resource_kinds_the_tags_name() {
+        let kinds_of = |loaders: serde_json::Value| {
+            version_json(
+                "release",
+                loaders,
+                serde_json::json!([
+                    { "hashes": {"sha1": "aa"}, "url": "https://cdn/a.zip", "filename": "a.zip", "primary": true, "size": 1 }
+                ]),
+            )
+            .to_version_info()
+            .unwrap()
+            .kinds
+        };
+        assert_eq!(
+            kinds_of(serde_json::json!(["minecraft"])),
+            vec![ResourceType::ResourcePack]
+        );
+        assert_eq!(
+            kinds_of(serde_json::json!(["datapack"])),
+            vec![ResourceType::DataPack]
+        );
+        assert_eq!(
+            kinds_of(serde_json::json!(["iris", "optifine"])),
+            vec![ResourceType::Shader]
+        );
+        assert_eq!(
+            kinds_of(serde_json::json!(["fabric", "forge", "rift", "datapack"])),
+            vec![ResourceType::Mod, ResourceType::DataPack]
+        );
+        assert_eq!(
+            kinds_of(serde_json::json!(["paper"])),
+            vec![ResourceType::Plugin]
+        );
+        assert!(kinds_of(serde_json::json!(["某种新标记"])).is_empty());
     }
 
     #[test]

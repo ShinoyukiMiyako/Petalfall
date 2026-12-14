@@ -604,6 +604,9 @@ fn tier(state: MatchState) -> u8 {
 ///
 /// 全部版本都对不上时取「最新那个版本的原因」作为该实例的说明：玩家最可能去试的就是最新版，
 /// 拿一个陈年旧版的失败原因去解释当前状况只会误导。
+///
+/// 平台标明是别种资源的版本不算候选：同一工程下常有几种并存（数据包工程另发 Mod 版本，资源包与数据包各发一份），
+/// 资源包、光影、数据包只判 MC 版本，不先分开就会挑中另一种资源的文件。
 fn pick_best(
     resource_type: ResourceType,
     versions: &[ModVersionInfo],
@@ -617,7 +620,11 @@ fn pick_best(
         .iter()
         .filter_map(|name| parse_loader_name(name))
         .collect();
-    let mut ordered: Vec<&ModVersionInfo> = versions.iter().collect();
+    let candidates: Vec<&ModVersionInfo> = versions
+        .iter()
+        .filter(|version| version.fits_kind(resource_type))
+        .collect();
+    let mut ordered = candidates.clone();
     prefer_own_builds(
         &mut ordered,
         &runnable_loaders(&kinds, instance_mc_version).borrowed,
@@ -652,7 +659,7 @@ fn pick_best(
             // 每个版本的原因只说它自己。工程在这个 MC 版本上一个文件都没有时，最新版的「需要某加载器」
             // 是误导：换了加载器也没得装。
             let reason = match instance_mc_version {
-                Some(mc) if !covers_game_version(versions, mc) => {
+                Some(mc) if !covers_game_version(&candidates, mc) => {
                     CompatReason::GameVersionMismatch {
                         mc_version: mc.to_owned(),
                     }
@@ -672,7 +679,7 @@ fn pick_best(
 }
 
 /// 工程是否可能有这个 MC 版本的文件。平台没标 MC 版本的算可能：不知道不等于没有。
-fn covers_game_version(versions: &[ModVersionInfo], mc: &str) -> bool {
+fn covers_game_version(versions: &[&ModVersionInfo], mc: &str) -> bool {
     versions
         .iter()
         .any(|v| v.game_versions.is_empty() || v.game_versions.iter().any(|g| g == mc))
@@ -912,6 +919,14 @@ impl Petalfall {
         } else {
             versions.clone()
         };
+        // 平台标明是别种资源的版本，与挑版本同一口径排除：不拿来认盘上的文件，也不算作能用的原生构建。
+        let known: Arc<Vec<ModVersionInfo>> = Arc::new(
+            known
+                .iter()
+                .filter(|version| version.fits_kind(resource_type))
+                .cloned()
+                .collect(),
+        );
         let petalfall = self.clone();
         let project = project_id.to_owned();
 
@@ -1444,6 +1459,7 @@ mod tests {
             release_channel: ReleaseChannel::Release,
             game_versions: game_versions.iter().map(|v| (*v).to_owned()).collect(),
             loaders: loaders.to_vec(),
+            kinds: Vec::new(),
             file_name: "sodium.jar".to_owned(),
             file_size: Some(204_800),
             sha1: Some("aabbcc".to_owned()),
@@ -2634,6 +2650,42 @@ mod tests {
         assert_eq!(best.unwrap().version_id, "fits");
     }
 
+    /// 同一工程下平台标明是别种资源的版本不是候选：数据包不挑更新的资源包版本，反过来也一样；只有别种资源的版本时
+    /// 没有可装的。没标种类的（CurseForge）照常算。
+    #[test]
+    fn pick_best_skips_versions_tagged_as_another_kind() {
+        let tagged = |id: &str, year: u16, kinds: &[ResourceType]| ModVersionInfo {
+            kinds: kinds.to_vec(),
+            ..dated(id, year, &[], &["1.20.1"])
+        };
+        let versions = vec![
+            tagged("resource-pack", 2026, &[ResourceType::ResourcePack]),
+            tagged("data-pack", 2025, &[ResourceType::DataPack]),
+            tagged("mod", 2024, &[ResourceType::Mod]),
+        ];
+        let best_of = |resource_type| {
+            let (compat, best) = pick_best(resource_type, &versions, Some("1.20.1"), &[]);
+            (compat, best.map(|version| version.version_id))
+        };
+        assert_eq!(
+            best_of(ResourceType::DataPack),
+            (Compatibility::Match, Some("data-pack".to_owned()))
+        );
+        assert_eq!(
+            best_of(ResourceType::ResourcePack),
+            (Compatibility::Match, Some("resource-pack".to_owned()))
+        );
+        assert_eq!(
+            best_of(ResourceType::Shader),
+            (mismatch(CompatReason::NoVersions), None)
+        );
+
+        let untagged = vec![dated("untagged", 2026, &[], &["1.20.1"])];
+        let (compat, best) = pick_best(ResourceType::DataPack, &untagged, Some("1.20.1"), &[]);
+        assert_eq!(compat, Compatibility::Match);
+        assert_eq!(best.unwrap().version_id, "untagged");
+    }
+
     #[test]
     fn pinned_version_is_judged_alone() {
         let v = dated("pinned", 2020, &[ModLoader::Forge], &["1.20.1"]);
@@ -3597,6 +3649,56 @@ mod tests {
         );
         // 光影文件放进了资源包目录：游戏不会把它当光影读，不算装了。
         assert_eq!(state_of(&shaders, "a-old").state, MatchState::Compatible);
+    }
+
+    /// 同一工程既发资源包又发数据包时，资源包的矩阵按 Modrinth 版本上的种类标记只看资源包版本：更新的数据包版本
+    /// 不是它的最佳版本，装着的资源包认得出、判为最新。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn resource_pack_matrix_ignores_data_pack_versions_of_the_same_project() {
+        let server = MockServer::start().await;
+        mount_project(
+            &server,
+            "tweaks",
+            serde_json::json!([
+                pack_version(
+                    "dp2",
+                    "tweaks",
+                    "2026-03-01T00:00:00Z",
+                    "datapack",
+                    "tweaks-2.zip",
+                    "22",
+                    2
+                ),
+                pack_version(
+                    "rp1",
+                    "tweaks",
+                    "2026-01-01T00:00:00Z",
+                    "minecraft",
+                    "tweaks-1.zip",
+                    "11",
+                    1
+                ),
+            ]),
+        )
+        .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let mc = tmp.path().to_path_buf();
+        put_instance(&mc, "packs", "1.20.1", FABRIC_LIB).await;
+        put_file(mc.join("versions/packs/resourcepacks/tweaks-1.zip"), b"r").await;
+
+        let matches = isolated(&mc, server.uri())
+            .match_instances(
+                Platform::Modrinth,
+                "tweaks",
+                ResourceType::ResourcePack,
+                None,
+            )
+            .await
+            .unwrap();
+        let packs = state_of(&matches, "packs");
+        assert_eq!(packs.state, MatchState::Installed);
+        assert_eq!(packs.installed.as_ref().unwrap().version_id, "rp1");
+        assert_eq!(packs.best_version.as_ref().unwrap().version_id, "rp1");
     }
 
     /// 在 `path` 落一个只含一份描述文件的 jar。

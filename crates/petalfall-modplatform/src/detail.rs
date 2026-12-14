@@ -825,6 +825,7 @@ mod tests {
             release_channel: channel,
             game_versions: vec![],
             loaders: vec![],
+            kinds: vec![],
             file_name: format!("{id}.jar"),
             file_size: None,
             sha1: None,

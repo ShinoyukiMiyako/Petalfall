@@ -830,6 +830,7 @@ mod tests {
             release_channel: ReleaseChannel::Release,
             game_versions: vec!["1.21.1".to_owned()],
             loaders: vec![ModLoader::Fabric],
+            kinds: Vec::new(),
             file_name: format!("{id}.jar"),
             file_size: None,
             sha1: None,

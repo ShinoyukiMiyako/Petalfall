@@ -3361,6 +3361,7 @@ version="1.0.0"
             release_channel: ReleaseChannel::Release,
             game_versions: vec!["1.20.1".to_owned()],
             loaders: Vec::new(),
+            kinds: Vec::new(),
             file_name: format!("{id}.jar"),
             file_size: None,
             sha1: None,
