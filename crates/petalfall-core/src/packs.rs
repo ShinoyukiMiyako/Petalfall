@@ -27,7 +27,9 @@ use crate::modfs::{
     try_exists,
 };
 use crate::mods::{discard_staging, new_staging_dir};
-use crate::resources::{SETTINGS_LOCKS, file_names_in, outdated_packs, versions_of_kind};
+use crate::resources::{
+    SETTINGS_LOCKS, file_names_in, outdated_packs, same_file_slot, versions_of_kind,
+};
 
 /// 工作目录下放这种包的文件夹。
 pub fn pack_folder(kind: PackKind) -> &'static str {
@@ -267,11 +269,11 @@ impl Petalfall {
                 .get(&(origin.platform.display_name(), origin.project_id.clone()))
                 .cloned();
             // 新版本已经在文件夹里（共用目录的另一个实例装的，或玩家自己放的）：旧文件留着多半是别的实例还在用，
-            // 再点更新也换不下它，不报
+            // 再点更新也换不下它，不报。只差大小写的与安装时一样认作同一个文件
             let installed = origin.latest.as_ref().is_some_and(|latest| {
-                present
-                    .iter()
-                    .any(|(kind, name)| *kind == origin.kind && *name == latest.file_name)
+                present.iter().any(|(kind, name)| {
+                    *kind == origin.kind && same_file_slot(name, &latest.file_name)
+                })
             });
             if installed {
                 origin.latest = None;

@@ -278,8 +278,8 @@ impl Petalfall {
     ) -> Result<Placement> {
         let (file_name, size, sha1) = source.identity();
         let dest = at.dir.join(file_name);
-        // Windows 上只差大小写的是同一个文件：按原名当成另一个旧文件的话，换上新文件之后会把它自己移走。
-        let same_slot = |name: &str| name.to_lowercase() == file_name.to_lowercase();
+        // 按原名把只差大小写的当成另一个旧文件的话，换上新文件之后会把它自己移走。
+        let same_slot = |name: &str| same_file_slot(name, file_name);
         let present = file_names_in(&at.dir).await?;
         let occupant = present.iter().find(|name| same_slot(name)).cloned();
         let in_place = occupant.is_some() && is_this_file(&dest, size, sha1).await?;
@@ -646,6 +646,11 @@ pub(crate) fn outdated_packs(
         outdated.extend(idle.into_iter().next());
     }
     outdated
+}
+
+/// 同一个目录里这两个文件名指的是不是同一个文件：Windows 上只差大小写的是同一个。
+pub(crate) fn same_file_slot(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 /// 工程版本列表里能当 `resource_type` 装的版本，拿来认目录里的旧文件。与挑版本同一口径（`compat.rs` 的 `pick_best`）：
@@ -1723,6 +1728,28 @@ pub(crate) mod tests {
             let outcome = env.install_pack_into("1.21.1", "v3").await.unwrap();
             assert_eq!(outcome.replaced, vec![expected.to_owned()]);
         }
+    }
+
+    /// 新版本的文件已经在文件夹里、只是文件名的大小写与平台给的不同：与安装时一样认作同一个文件，不报更新。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_new_version_already_present_under_another_case_is_not_reported() {
+        let env =
+            Updating::new(&[("v2", "Pack-2.zip", b"two"), ("v1", "Pack-1.zip", b"one")]).await;
+        env.put("resourcepacks/Pack-1.zip", b"one");
+        env.put("resourcepacks/PACK-2.ZIP", b"two");
+        env.identifies(&[(b"one", "v1"), (b"two", "v2")]).await;
+
+        let origins = env.petalfall.check_pack_updates("1.21.1").await.unwrap();
+        let seen: Vec<_> = origins
+            .iter()
+            .map(|o| {
+                (
+                    o.file_name.as_str(),
+                    o.latest.as_ref().map(|v| v.version_id.as_str()),
+                )
+            })
+            .collect();
+        assert_eq!(seen, [("Pack-1.zip", None)]);
     }
 
     /// 工程另发了数据包版本，资源包文件夹里也放着一份：认要换下的旧资源包时不把它算进来。没启用的几份里该换最新的资源包
