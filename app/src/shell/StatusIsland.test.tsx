@@ -300,6 +300,14 @@ describe("阶段清单", () => {
     expect(downloadStageNote(session({ stageIndex: 2, download: null }))).toBeNull();
   });
 
+  it("没有缺失文件时后端推的全零进度：在这一步和越过之后都写「无需下载」", () => {
+    const empty = { done: 0, total: 0, bytes: 0, totalBytes: 0, speedBps: 0 };
+    expect(downloadStageNote(session({ phase: "downloading", stageIndex: 4, download: empty }))).toBe(SESSION_COPY.noDownload);
+    expect(downloadStageNote(session({ stageIndex: 6, download: empty }))).toBe(SESSION_COPY.noDownload);
+    // 真下载过的那份越过下载阶段后不写
+    expect(downloadStageNote(session({ stageIndex: 6, download: { done: 40, total: 40, bytes: 0, totalBytes: null, speedBps: 0 } }))).toBeNull();
+  });
+
   it("有启动器提醒的阶段写「N 条提醒」，没有的不写；下载阶段先写下载进度", () => {
     const warned = session({ stageIndex: 6, download: null, stageWarnings: [0, 0, 2, 0, 1, 0, 0, 0, 0] });
     expect([0, 1, 2, 3, 4, 5].map((i) => stageNote(warned, i))).toEqual([null, null, "2 条提醒", null, SESSION_COPY.noDownload, null]);

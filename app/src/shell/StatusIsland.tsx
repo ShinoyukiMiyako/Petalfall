@@ -648,17 +648,20 @@ export function stageState(stageIndex: number, index: number, loading: boolean):
 }
 
 /**
- * 下载阶段那一行的右侧：进行中写「done/total · 速度」，没有缺失文件被跳过时写「无需下载」。
+ * 下载阶段那一行的右侧：进行中写「done/total · 速度」，没有缺失文件时写「无需下载」。
+ * 没有缺失文件时后端在这一步推一份 total 为 0 的进度，而要下的一批是空的时不推进度，所以 total 为 0 只表示整步无需下载。
  * 加载在这一步就结束了（取消、失败）时只写 done/total：那一行已停成 halted，头部写着「已取消」「启动失败」，再写速度就像还在下载。
  */
 export function downloadStageNote(session: SessionState): string | null {
   const d = session.download;
+  const nothing = d !== null && d.total === 0;
   if (session.stageIndex === DOWNLOAD_STAGE) {
+    if (nothing) return SESSION_COPY.noDownload;
     if (d === null || d.total === null) return null;
     const files = `${d.done}/${d.total}`;
     return isLoadingPhase(session.phase) ? `${files} · ${formatSpeed(d.speedBps)}` : files;
   }
-  if (session.stageIndex > DOWNLOAD_STAGE && d === null) return SESSION_COPY.noDownload;
+  if (session.stageIndex > DOWNLOAD_STAGE && (d === null || nothing)) return SESSION_COPY.noDownload;
   return null;
 }
 
