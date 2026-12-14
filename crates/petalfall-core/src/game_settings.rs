@@ -92,6 +92,8 @@ pub enum KeysFit {
 pub struct SettingsSharePlan {
     /// 来源里有内容可带的部分，按 [`SettingsPart::ALL`] 的顺序。
     pub parts: Vec<SettingsPart>,
+    /// 来源的服务器列表解析不了：服务器列表不在 `parts` 里，别的部分照常。
+    pub servers_unreadable: bool,
     /// 能选的目标，按实例列表的顺序。与来源共用工作目录的、版本 JSON 用不了的、工作目录定不下来的不在其中。
     pub targets: Vec<SettingsTarget>,
 }
@@ -168,13 +170,30 @@ enum KeyFormat {
 impl Petalfall {
     /// 来源实例有哪几部分可以应用、能应用到哪些实例，以及各个目标能不能带键位。
     ///
-    /// 来源的服务器列表解析不了时报 [`CoreError::ServerListInvalid`]。
+    /// 来源的服务器列表解析不了时只是服务器列表不可选（[`SettingsSharePlan::servers_unreadable`]）：一份坏掉的列表
+    /// 不该连累键位、视频与声音。
     pub async fn game_settings_plan(&self, source: &str) -> Result<SettingsSharePlan> {
         let from = Source::read(self, source).await?;
         let mut parts: BTreeSet<SettingsPart> =
             from.options.as_deref().map(parts_in).unwrap_or_default();
-        if from.servers.as_deref().is_some_and(has_servers) {
-            parts.insert(SettingsPart::Servers);
+        let mut servers_unreadable = false;
+        if let Some(bytes) = &from.servers {
+            match RawServerList::parse(bytes) {
+                Ok(list) => {
+                    if has_servers(&list) {
+                        parts.insert(SettingsPart::Servers);
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        source,
+                        path = %from.working_dir.join(SERVERS_FILE).display(),
+                        error = %err,
+                        "来源的服务器列表解析不了，这一部分不可应用"
+                    );
+                    servers_unreadable = true;
+                }
+            }
         }
         let mut targets = Vec::new();
         for summary in self.list_instances().await? {
@@ -201,15 +220,16 @@ impl Petalfall {
         }
         Ok(SettingsSharePlan {
             parts: parts.into_iter().collect(),
+            servers_unreadable,
             targets,
         })
     }
 
     /// 把来源的这几部分写进这些实例，写之前各留一份备份。键位写法与来源不同（或认不出）的目标不带键位，别的部分照带。
     ///
-    /// 目标与来源共用工作目录报 [`CoreError::GameSettingsTargetShared`]，任何一边的服务器列表解析不了报
-    /// [`CoreError::ServerListInvalid`]，都在写任何文件之前。调用方负责目标的游戏没开着：开着的游戏退出时会按内存里的
-    /// 状态重写这两份文件。
+    /// 目标与来源共用工作目录报 [`CoreError::GameSettingsTargetShared`]，选了服务器列表而任何一边的服务器列表解析
+    /// 不了报 [`CoreError::ServerListInvalid`]，都在写任何文件之前。调用方负责目标的游戏没开着：开着的游戏退出时会
+    /// 按内存里的状态重写这两份文件。
     pub async fn apply_game_settings(
         &self,
         source: &str,
@@ -376,7 +396,7 @@ impl Petalfall {
     }
 }
 
-/// 来源的工作目录、两份文件与键位写法。
+/// 来源的工作目录、两份文件与键位写法。服务器列表这里不解析，用到时再解析：没选它时，它坏了也不挡别的部分。
 struct Source {
     working_dir: PathBuf,
     options: Option<Vec<u8>>,
@@ -390,12 +410,6 @@ impl Source {
         let mc = instance_mc_version(&petalfall.instance_version(id).await?);
         let options = read_optional(&working_dir.join(OPTIONS_FILE)).await?;
         let servers = read_optional(&working_dir.join(SERVERS_FILE)).await?;
-        if let Some(bytes) = &servers {
-            RawServerList::parse(bytes).map_err(|source| CoreError::ServerListInvalid {
-                path: working_dir.join(SERVERS_FILE),
-                source,
-            })?;
-        }
         let keys = key_format(options.as_deref(), mc.as_deref());
         Ok(Self {
             working_dir,
@@ -415,12 +429,10 @@ struct Pending {
     servers: Option<Vec<u8>>,
 }
 
-fn has_servers(bytes: &[u8]) -> bool {
-    RawServerList::parse(bytes).is_ok_and(|list| {
-        list.servers()
-            .iter()
-            .any(|s| !s.hidden && s.address.is_some())
-    })
+fn has_servers(list: &RawServerList<'_>) -> bool {
+    list.servers()
+        .iter()
+        .any(|s| !s.hidden && s.address.is_some())
 }
 
 /// 一行的键：第一个冒号之前。没有冒号的行游戏不认，这里也不动它。
@@ -851,12 +863,10 @@ mod tests {
                 ("Hypixel", "mc.hypixel.net", Some(false)),
             ])
         );
-        assert!(has_servers(&source));
-        assert!(!has_servers(&servers_dat_flagged(&[(
-            "Minecraft Server",
-            "secret.example",
-            Some(true)
-        )])));
+        assert!(has_servers(&RawServerList::parse(&source).unwrap()));
+        let only_hidden =
+            servers_dat_flagged(&[("Minecraft Server", "secret.example", Some(true))]);
+        assert!(!has_servers(&RawServerList::parse(&only_hidden).unwrap()));
     }
 
     #[test]
@@ -1174,5 +1184,55 @@ mod tests {
         assert!(!good.join(SERVERS_FILE).exists());
         assert!(!good.join(PETALFALL_META_DIR).join(BACKUP_DIR).exists());
         assert!(!bad.join(OPTIONS_FILE).exists());
+    }
+
+    /// 来源的服务器列表解析不了：只有服务器列表不可选，别的部分照常应用；选了服务器列表时报出来源那份文件，什么都不写。
+    #[tokio::test]
+    async fn an_unreadable_source_server_list_blocks_only_the_server_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), IsolationPolicy::All);
+        let source = instance(&petalfall, "源", "1.21.1");
+        std::fs::write(source.join(OPTIONS_FILE), "fov:0.5\n").unwrap();
+        std::fs::write(source.join(SERVERS_FILE), b"\x0a\x00\x00\x09").unwrap();
+        let target = instance(&petalfall, "目标", "1.21.1");
+        std::fs::write(target.join(OPTIONS_FILE), "fov:0.0\n").unwrap();
+
+        let plan = petalfall.game_settings_plan("源").await.unwrap();
+
+        assert_eq!(plan.parts, vec![SettingsPart::Video]);
+        assert!(plan.servers_unreadable);
+        assert_eq!(
+            plan.targets.into_iter().map(|t| t.id).collect::<Vec<_>>(),
+            ids(&["目标"])
+        );
+
+        let err = petalfall
+            .apply_game_settings(
+                "源",
+                &ids(&["目标"]),
+                &[SettingsPart::Video, SettingsPart::Servers],
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, CoreError::ServerListInvalid { path, .. } if *path == source.join(SERVERS_FILE)),
+            "{err:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(target.join(OPTIONS_FILE)).unwrap(),
+            "fov:0.0\n"
+        );
+        assert!(!target.join(PETALFALL_META_DIR).join(BACKUP_DIR).exists());
+
+        let outcome = petalfall
+            .apply_game_settings("源", &ids(&["目标"]), &[SettingsPart::Video])
+            .await
+            .unwrap();
+        assert_eq!(outcome.changed, ids(&["目标"]));
+        assert_eq!(
+            std::fs::read_to_string(target.join(OPTIONS_FILE)).unwrap(),
+            "fov:0.5\n"
+        );
+        assert!(!target.join(SERVERS_FILE).exists());
     }
 }

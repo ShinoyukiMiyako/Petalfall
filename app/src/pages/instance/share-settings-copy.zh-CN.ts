@@ -23,6 +23,8 @@ export const SHARE_SETTINGS_COPY = {
   /** 来源的设置里没有这一部分：复选框禁用时的悬停原因。 */
   partMissing: "此实例的游戏设置中暂无此项",
   serversMissing: "此实例的服务器列表为空",
+  /** 来源的 servers.dat 无法解析：服务器列表一项不可选，其余几项照常。 */
+  serversUnreadable: "此实例的服务器列表无法读取",
   /** 来源还没写出 options.txt 与服务器列表。 */
   emptySource: "此实例尚无游戏设置。请启动一次游戏后再应用。",
   targetsTitle: "目标实例",

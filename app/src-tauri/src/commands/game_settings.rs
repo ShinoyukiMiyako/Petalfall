@@ -23,6 +23,8 @@ use crate::facade::Facade;
 pub struct SettingsSharePlanDto {
     /// 来源里有内容可带的部分：keys / video / sound / servers。
     pub parts: Vec<&'static str>,
+    /// 来源的服务器列表解析不了：servers 不在 parts 里，别的部分照常。
+    pub servers_unreadable: bool,
     pub targets: Vec<SettingsTargetDto>,
 }
 
@@ -84,6 +86,7 @@ impl From<SettingsSharePlan> for SettingsSharePlanDto {
     fn from(plan: SettingsSharePlan) -> Self {
         Self {
             parts: plan.parts.into_iter().map(part_name).collect(),
+            servers_unreadable: plan.servers_unreadable,
             targets: plan.targets.into_iter().map(Into::into).collect(),
         }
     }
@@ -118,7 +121,7 @@ fn ensure_safe_id(id: &str) -> Result<(), CommandError> {
 }
 
 /// 来源实例有哪几部分可以应用、能应用到哪些实例（与来源共用游戏设置的不隔离实例不在其中），以及各个目标能不能
-/// 带键位。只读，不占实例；来源的服务器列表解析不了时报 `server_list_invalid`。
+/// 带键位。只读，不占实例；来源的服务器列表解析不了时 `servers_unreadable` 为 true，别的部分照常给出。
 #[tauri::command]
 pub async fn game_settings_plan(
     id: String,
@@ -297,7 +300,11 @@ mod tests {
         let plan = game_settings_plan_with(&facade, "源").await.unwrap();
         assert_eq!(
             serde_json::to_value(&plan).unwrap(),
-            json!({ "parts": ["video"], "targets": [{ "id": "目标", "keys": "same" }] })
+            json!({
+                "parts": ["video"],
+                "servers_unreadable": false,
+                "targets": [{ "id": "目标", "keys": "same" }]
+            })
         );
 
         let running = locks.acquire("目标", InstanceActivity::Running).unwrap();

@@ -25,6 +25,7 @@ export const SHARE_SETTINGS_COPY = {
   },
   partMissing: "此實例的遊戲設定中暫無此項",
   serversMissing: "此實例的伺服器清單為空",
+  serversUnreadable: "此實例的伺服器清單無法讀取",
   emptySource: "此實例尚無遊戲設定。請先啟動一次遊戲再套用。",
   targetsTitle: "目標實例",
   noTargets: "暫無可套用的其他實例。",

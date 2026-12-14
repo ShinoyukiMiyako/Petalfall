@@ -57,7 +57,7 @@ export const handlers: MockHandlers = {
       if (other === id || facts === null || dirKey(other) === own) return [];
       return [{ id: other, keys: keysFit(source.mc_version, facts.mc_version) }];
     });
-    return { parts: mockPlaySummary(id) === null ? [] : [...PARTS], targets };
+    return { parts: mockPlaySummary(id) === null ? [] : [...PARTS], servers_unreadable: false, targets };
   },
 
   // 与后端同序：先查参数，再占住来源与每个目标，目标开着游戏报 instance_busy，最后才写
