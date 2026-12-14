@@ -1096,6 +1096,9 @@ impl Petalfall {
 
     /// 实例能不能加载光影：版本 JSON 带着 OptiFine，或 mods 目录里启用着能加载光影的 Mod。按 mod_id 认、不按平台
     /// 项目认，从 CurseForge 装的、手动放进来的、整合包自带的都算；Forge 上装的是 Oculus 而不是 Iris。
+    ///
+    /// Forge 实例的 mods 里还可能放着 OptiFine 本身（与 Forge 一起安装的、手动放进去的）：Forge 会加载它，但它没有
+    /// Mod 描述文件、认不出 mod_id，只能读 jar 里 OptiFine 自己写的版本号认。
     async fn has_shader_loader(
         &self,
         discovered: &DiscoveredVersion,
@@ -1105,13 +1108,33 @@ impl Petalfall {
             return Ok(true);
         }
         let dirs = self.instance_dirs(discovered).await?;
-        Ok(scan_installed(&dirs).await?.iter().any(|installed| {
+        let installed = scan_installed(&dirs).await?;
+        if installed.iter().any(|installed| {
             installed.enabled
                 && installed
                     .metadata
                     .as_ref()
                     .is_some_and(|meta| SHADER_LOADER_MOD_IDS.contains(&meta.mod_id.as_str()))
-        }))
+        }) {
+            return Ok(true);
+        }
+        if !loaders.iter().any(|loader| loader == "forge") {
+            return Ok(false);
+        }
+        for jar in installed
+            .iter()
+            .filter(|installed| installed.enabled && installed.metadata.is_none())
+        {
+            match petalfall_install::optifine::jar_version(&jar.path).await {
+                Ok(Some(_)) => return Ok(true),
+                Ok(None) => {}
+                // 打不开成 zip 的文件 Forge 同样加载不了，不是 OptiFine；读盘出错照常冒泡。
+                Err(petalfall_install::Error::Zip { source, .. })
+                    if !matches!(source, zip::result::ZipError::Io(_)) => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        Ok(false)
     }
 
     /// 该工程是否已装在这个实例里，按资源类型去游戏读取它的位置找：Mod 在卷宗与 mods 目录，
@@ -3594,7 +3617,8 @@ mod tests {
     }
 
     /// 光影的矩阵按 mod_id 认能加载光影的 Mod：Forge 上的 Oculus、Fabric 上的 Iris、版本里的 OptiFine 都算，
-    /// 停用的不算，没有卷宗也照样认；别的资源类型不给这一项。
+    /// 停用的不算，没有卷宗也照样认；Forge 的 mods 里放着的 OptiFine 按 jar 里的版本号认，Fabric 不加载它，不算；
+    /// mods 里打不开的 jar 不影响判定。别的资源类型不给这一项。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn shader_matrix_recognises_shader_loaders_by_mod_id() {
         let server = MockServer::start().await;
@@ -3626,7 +3650,18 @@ mod tests {
             "optifine:OptiFine:1.20.1_HD_U_I6",
         )
         .await;
+        put_instance(&mc, "forge-optifine", "1.20.1", FORGE_LIB).await;
+        put_instance(&mc, "fabric-optifine", "1.20.1", FABRIC_LIB).await;
         let mods = |id: &str| mc.join("versions").join(id).join("mods");
+        // OptiFine 的 jar 没有 Mod 描述文件，版本号写在 Config 类的常量池里。
+        let optifine_class: &[u8] = b"\x01\x00\x17OptiFine_1.20.1_HD_U_I6\x01";
+        for id in ["forge-optifine", "fabric-optifine"] {
+            put_jar(
+                &mods(id).join("OptiFine_1.20.1_HD_U_I6.jar"),
+                &[("net/optifine/Config.class", optifine_class)],
+            );
+        }
+        put_file(mods("forge-plain").join("broken.jar"), b"not a zip").await;
         put_descriptor_jar(
             &mods("forge-oculus").join("oculus-mc1.20.1-1.8.0.jar"),
             "META-INF/mods.toml",
@@ -3677,6 +3712,8 @@ version=\"15.0.0\"
             ("fabric-iris-off", false),
             ("forge-plain", false),
             ("optifine", true),
+            ("forge-optifine", true),
+            ("fabric-optifine", false),
         ] {
             assert_eq!(state_of(&shaders, id).shader_loader, Some(expected), "{id}");
         }
