@@ -441,6 +441,32 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
     expect(options().map(textOf)).toEqual(listedOptions);
   });
 
+  it("开局时上一局没能归档、重读回来的列表里它仍标着 latest：游戏运行中选了它，这一局结束后它成了默认项，下拉框回到默认，不重复列出", async () => {
+    await open();
+    await pass(90 * 60_000);
+    const sessionId = await play(ID);
+    // 后端没能把 latest.log 改名归档：重读回来的列表与开局前相同
+    act(() => resources.invalidate(`log:${ID}`));
+    await flush();
+    const now = Date.now();
+    const at = (startedAt: number) => `${formatRelativeLabel(startedAt, now)} · ${clock(startedAt)}`;
+    click(picker());
+    await flush();
+    expect(options().map(textOf)[1]).toBe(`${at(NOW - DAY)}时长 01:00 · 正常退出`);
+    click(options()[1]);
+    await pass(1000);
+    expect(callsOf(ipc, "launch_log").at(-1)).toEqual({ versionId: ID, startedAt: NOW - DAY });
+    expect(textOf(consoleCard())).toContain("较早的启动 · ");
+
+    act(() => emit(GAME_EXIT_EVENT, { session_id: sessionId, version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 }));
+    await flush();
+    expect(textOf(consoleCard())).toContain("本次会话 · 已结束");
+    expect(textOf(picker())).toBe(at(NOW - DAY));
+    click(picker());
+    await flush();
+    expect(options().map(textOf)).toEqual([`${at(NOW - DAY)}时长 01:00 · 正常退出`, `${at(EARLIER)}时长 1:02:03 · 已崩溃`, `${at(NOW - 3 * DAY)}未记录结束情况`]);
+  });
+
   it("latest.log 头部写坏、列表里没有它：默认视图报读不出，下拉框显示占位，排第一的那份归档按开始时刻读", async () => {
     ipc.overrides.set("last_launch_log", () => {
       throw new IpcError("internal", "会话日志 latest.log 第 0 行格式无效");
