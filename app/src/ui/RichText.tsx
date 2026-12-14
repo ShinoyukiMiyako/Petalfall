@@ -37,7 +37,7 @@ export function richImageBox(declared: ImageSize | undefined, natural: { width: 
 
 interface RichImageProps {
   src: string;
-  /** 读屏念的文字。 */
+  /** 读屏念的文字；取不到图、位置还留着时也写在空位中央。 */
   label: string;
   size: ImageSize | undefined;
   /** 取不到图时写在原处的文字；为 null 时整个不画。 */
@@ -55,6 +55,7 @@ export const HOLD_FAILED_AFTER_MS = 1000;
 
 /**
  * 失败得晚、占着位置的配图：正在视口里就先留着这块空位，等它离开视口再收起，当场收起的话下面的内容整片往上跳。
+ * 空位中央写出替代文字，读者看得出这里原本是什么，链接里的横幅也仍能点。
  * 在视口上方收起时浏览器的滚动锚定会把滚动位置补回来，看得见的内容不动。返回 true 表示还留着。
  */
 function useHoldWhileVisible(ref: RefObject<Element | null>, failedInPlace: boolean): boolean {
@@ -107,6 +108,7 @@ function RichImage({ src, label, size, fallback }: RichImageProps) {
       style={box === null ? undefined : { width: box.width, aspectRatio: `${box.width} / ${box.height}` }}
     >
       {ready && <canvas ref={canvasRef} className={styles.canvas} />}
+      {holding && label !== "" && <span className={styles.imageAlt}>{label}</span>}
     </span>
   );
 }

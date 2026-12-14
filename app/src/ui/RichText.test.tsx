@@ -305,32 +305,40 @@ describe("RichText", () => {
     expect(document.querySelector("a")?.textContent).toBe("横幅");
   });
 
-  it("写了宽高的配图过了一阵才取不到：正在视口里就留着位置、撤掉骨架，离开视口才收起成替代文字", async () => {
+  it("写了宽高的配图过了一阵才取不到：正在视口里就留着位置、撤掉骨架，空位中央写出替代文字，离开视口才收起", async () => {
     let clock = 0;
     vi.spyOn(performance, "now").mockImplementation(() => clock);
-    let fail: (error: Error) => void = () => {
-      throw new Error("登记还没开始");
-    };
+    const fails: ((error: Error) => void)[] = [];
     mount(
-      parseHtml('<p>前</p><p><a href="https://x.io"><img src="https://i.imgur.com/slow.png" alt="横幅" width="1000" height="250"></a></p><p>后</p>'),
+      parseHtml(
+        '<p>前</p><p><a href="https://x.io"><img src="https://i.imgur.com/slow.png" alt="横幅" width="1000" height="250"></a></p><p><img src="https://i.imgur.com/slow-2.png" alt="地图预览" width="800" height="400"></p><p>后</p>',
+      ),
       "body",
-      () => new Promise((_, reject) => (fail = reject)),
+      () => new Promise((_, reject) => fails.push(reject)),
     );
     await scrollAllIntoView();
-    const slot = document.querySelector<HTMLElement>("[data-reserved]");
-    if (slot === null) throw new Error("写了宽高的配图应该先占位");
+    const [banner, picture] = [...document.querySelectorAll<HTMLElement>("[data-reserved]")];
+    // 还在取的时候只有骨架，不写字
+    expect([banner.textContent, picture.textContent]).toEqual(["", ""]);
     clock = HOLD_FAILED_AFTER_MS;
-    await act(async () => fail(new Error("连不上")));
+    await act(async () => {
+      for (const fail of fails) fail(new Error("连不上"));
+    });
     for (let i = 0; i < 5; i++) await settle();
-    expect(document.querySelector("[data-reserved]")).toBe(slot);
-    expect(slot.hasAttribute("data-failed")).toBe(true);
-    expect(slot.hasAttribute("data-ready")).toBe(false);
-    expect([slot.style.width, slot.style.aspectRatio]).toEqual(["640px", "640 / 160"]);
-    expect(document.querySelector("a")?.textContent).toBe("");
+    expect([...document.querySelectorAll("[data-reserved]")]).toEqual([banner, picture]);
+    expect(banner.hasAttribute("data-failed")).toBe(true);
+    expect(banner.hasAttribute("data-ready")).toBe(false);
+    expect([banner.style.width, banner.style.aspectRatio]).toEqual(["640px", "640 / 160"]);
+    // 链接里的替代文字写在留着的空位里，仍是这个链接的文字，点得到
+    expect(banner.textContent).toBe("横幅");
+    expect(document.querySelector("a")?.textContent).toBe("横幅");
+    expect(picture.textContent).toBe("地图预览");
 
     await crossViewport(false);
     expect(document.querySelector("[data-reserved]")).toBeNull();
     expect(document.querySelector("a")?.textContent).toBe("横幅");
+    // 不在链接里的图收起后与名单外的图一样不留痕迹
+    expect(document.body.textContent).not.toContain("地图预览");
   });
 
   it("空节点树：只有一个空容器", () => {
