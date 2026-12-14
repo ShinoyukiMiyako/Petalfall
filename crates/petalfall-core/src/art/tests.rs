@@ -1024,7 +1024,7 @@ async fn thumbs_are_limited_to_known_hosts_and_served_from_cache() {
     }
 }
 
-/// 介绍配图：名单外的主机也下，落进缩略图缓存、经 `/thumb/` 取；SVG 这类认不出的格式不落盘；名单外的 http 不下。
+/// 介绍与更新日志里的配图：名单外的主机也下，落进缩略图缓存、经 `/thumb/` 取；SVG 这类认不出的格式不落盘；名单外的 http 不下。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn body_images_from_any_host_share_the_thumb_cache() {
     let fx = fixture();

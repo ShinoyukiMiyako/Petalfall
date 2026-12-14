@@ -1898,6 +1898,11 @@ mod tests {
             matches!(&err, Error::BackupArchive { path, .. } if *path == zip),
             "{err:?}"
         );
+        assert!(
+            err.to_string()
+                .starts_with(&format!("存档备份 {} 读取失败：", zip.display())),
+            "{err}"
+        );
     }
 
     #[test]
