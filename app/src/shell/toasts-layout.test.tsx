@@ -57,14 +57,48 @@ const cornerFade = () => getComputedStyle(region()).animationName;
 /** 正在退场、还挂在文档里的弹窗层。 */
 const exitingModal = () => document.querySelector("[data-sk-modal-layer][data-exiting]");
 
-/** 刚挂上的通知此刻的横向位移：入场动画还没走，就是入场起点。 */
-const enterShift = (title: string) => {
+const toastOf = (title: string) => {
   const toast = [...document.querySelectorAll<HTMLElement>("[data-tone]")].find((el) => el.textContent?.includes(title));
   if (toast === undefined) throw new Error(`没有「${title}」这条通知`);
-  const match = /translateX\((-?[\d.]+)px\)/.exec(toast.style.transform);
-  if (match === null) throw new Error(`「${title}」此刻没有横向位移：${toast.style.transform}`);
-  return Number(match[1]);
+  return toast;
 };
+
+/** 内联样式里 transform 的横向位移；没有 translateX 时为 null（位移与缩放都回到原位时 transform 写成 none）。 */
+const shiftIn = (css: string) => {
+  const match = /translateX\((-?[\d.]+)px\)/.exec(css);
+  return match === null ? null : Number(match[1]);
+};
+
+/** 刚挂上的通知此刻的横向位移：入场动画还没走，就是入场起点。 */
+const enterShift = (title: string) => {
+  const toast = toastOf(title);
+  const shift = shiftIn(toast.style.transform);
+  if (shift === null) throw new Error(`「${title}」此刻没有横向位移：${toast.style.transform}`);
+  return shift;
+};
+
+/** 入场已近走完：弹簧停下时位移回到 0，transform 写成 none，按 0 算。 */
+const entered = (title: string) => expect(Math.abs(shiftIn(toastOf(title).style.transform) ?? 0)).toBeLessThan(1);
+
+/**
+ * 关掉这条通知，返回它从关掉到卸载之间写过的每个横向位移。退场途中的帧在机器忙时可能一帧都轮询不到，
+ * 通知随即被 AnimatePresence 卸载：改用 MutationObserver 记下 style 的每次改动，卸载之后再判断方向。
+ */
+async function exitShifts(title: string, dismiss: () => void) {
+  const toast = toastOf(title);
+  const seen: string[] = [];
+  const record = (records: MutationRecord[]) => {
+    for (const r of records) seen.push(r.oldValue ?? "");
+    seen.push(toast.getAttribute("style") ?? "");
+  };
+  const observer = new MutationObserver(record);
+  observer.observe(toast, { attributes: true, attributeFilter: ["style"], attributeOldValue: true });
+  act(dismiss);
+  await vi.waitFor(() => expect(toast.isConnected).toBe(false), { timeout: 3000, interval: 20 });
+  record(observer.takeRecords());
+  observer.disconnect();
+  return seen.map(shiftIn).filter((shift) => shift !== null);
+}
 
 let view: Rendered | undefined;
 let style: HTMLStyleElement;
@@ -246,9 +280,10 @@ describe("通知栈的落点", () => {
 
     act(() => shell.openCreateInstance());
     await flush();
-    await vi.waitFor(() => expect(Math.abs(enterShift("平时来的"))).toBeLessThan(1), { timeout: 3000, interval: 10 });
-    act(() => launcher.actions.dismissToast(id));
-    await vi.waitFor(() => expect(enterShift("平时来的")).toBeLessThan(-4), { timeout: 2000, interval: 4 });
+    await vi.waitFor(() => entered("平时来的"), { timeout: 3000, interval: 10 });
+    expect(placement()).toEqual(TOP_LEFT);
+    const shifts = await exitShifts("平时来的", () => launcher.actions.dismissToast(id));
+    expect(Math.min(...shifts)).toBeLessThan(-4);
   });
 
   it("弹窗开着时进来的通知，弹窗退场完才关：退场走右侧，栈此刻已回右下角", async () => {
@@ -264,9 +299,10 @@ describe("通知栈的落点", () => {
 
     act(() => shell.closeCreateInstance());
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull(), { timeout: 3000, interval: 20 });
-    await vi.waitFor(() => expect(Math.abs(enterShift("弹窗开着时来的"))).toBeLessThan(1), { timeout: 3000, interval: 10 });
-    act(() => launcher.actions.dismissToast(id));
-    await vi.waitFor(() => expect(enterShift("弹窗开着时来的")).toBeGreaterThan(4), { timeout: 2000, interval: 4 });
+    await vi.waitFor(() => entered("弹窗开着时来的"), { timeout: 3000, interval: 10 });
+    expect(placement()).toEqual(BOTTOM_RIGHT);
+    const shifts = await exitShifts("弹窗开着时来的", () => launcher.actions.dismissToast(id));
+    expect(Math.max(...shifts)).toBeGreaterThan(4);
   });
 
   it("首次启动向导开着时同样从左侧进", async () => {
