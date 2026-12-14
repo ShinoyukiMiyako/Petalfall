@@ -1175,7 +1175,7 @@ describe("设置页：Java", () => {
     });
 
     it("扫描结果里的路径只差大小写：不报找不到，列表里照常选中它", async () => {
-      ipc.overrides.set("detect_java", () => [{ ...jdk21, path: JRE8.toUpperCase(), version: { major: 8, minor: 0, security: 421, patch: 0, build: 9, raw: "1.8.0_421" } }]);
+      ipc.overrides.set("detect_java", () => [{ ...jdk21, path: JRE8.toUpperCase(), version: { major: 8, minor: 0, security: 0, patch: 0, build: 421, raw: "1.8.0_421" } }]);
       await mount("java");
       expect(radio("Java 8").getAttribute("aria-checked")).toBe("true");
       expect(text()).not.toContain(warnTitle);
@@ -1224,7 +1224,7 @@ describe("设置页：Java", () => {
     const X86 = "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe";
     const x86 = {
       path: X86,
-      version: { major: 8, minor: 0, security: 421, patch: 0, build: 9, raw: "1.8.0_421" },
+      version: { major: 8, minor: 0, security: 0, patch: 0, build: 421, raw: "1.8.0_421" },
       is_64bit: false,
       vendor: "Oracle",
       source: "registry",
