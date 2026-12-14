@@ -627,8 +627,12 @@ mod tests {
         let fx = fixture(&["a.jar", "b.jar", BAD, "c.jar"]).await;
         let before = untouched(&fx);
         let java = fake_java(&fx.root, Game::CrashWithBad);
+        // 启用 bad.jar 的轮次要自己崩出来才算复现：按 300 毫秒的余量，满载的机器上晚崩几百毫秒就会被按时间判成通过。
+        // 余量放到排查的总时限之外，崩溃的轮次只看进程自己崩没崩；通过的轮次照旧由就绪标记加宽限判定，不会变慢。
+        let mut options = options(java, Duration::from_secs(30));
+        options.timing.min_margin = BISECT_TIMEOUT;
 
-        let (result, events) = bisect(&fx.petalfall, options(java, Duration::from_secs(30))).await;
+        let (result, events) = bisect(&fx.petalfall, options).await;
         let report = result.unwrap();
 
         assert_eq!(
