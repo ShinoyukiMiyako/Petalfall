@@ -774,7 +774,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
               <FolderButton ops={ops} target="mods" label={MODS_COPY.openFolder} variant="secondary" />
               {/* 「检查更新」与「全部更新 · N」是同一个按钮换文案：按两位数留宽，查到更新时左边的文件夹按钮不被挤动；名称直接给当前这条 */}
               <Button
-                icon="download"
+                icon="refresh"
                 aria-label={updateLabel}
                 loading={counts.outdated > 0 ? pending.size > 0 || updatingNames.length > 0 : checkLoading}
                 disabled={counts.outdated === 0 && queryId === null}
