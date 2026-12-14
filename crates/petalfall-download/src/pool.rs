@@ -6,7 +6,8 @@
 //! [`BatchReport`]，由调用方决定后续处置。
 //!
 //! 挂了取消令牌的池在文件粒度上响应取消：令牌触发后不再派发新文件，进行中的文件在网络等待点上
-//! 停下并清掉自己的临时文件，整批以 [`Error::Cancelled`] 返回。
+//! 停下并清掉自己的临时文件，整批以 [`Error::Cancelled`] 返回。引擎装了暂停开关（[`Downloader::with_pause`]）时，
+//! 暂停期间不再派发新文件，继续后接着派。
 //!
 //! 第一轮跑完若只剩少数文件因网络故障失败，等一会儿再把它们跑几轮（收尾重试），见
 //! [`DownloadPool::download_all`]：几千个文件的一批里，常有几个文件恰好撞上代理或节点的一阵抖动，
@@ -26,7 +27,6 @@ use tokio_util::sync::CancellationToken;
 
 use crate::engine::Downloader;
 use crate::error::{Error, Result};
-use crate::gate::DownloadGate;
 use crate::progress::{DownloadProgress, ProgressReporter};
 use crate::task::DownloadTask;
 
@@ -191,7 +191,7 @@ impl DownloadPool {
             AbortOnDrop(tokio::spawn(stop_when_stalled(
                 batch.clone(),
                 cutoff,
-                self.downloader.gate().clone(),
+                self.downloader.clone(),
             )))
         });
 
@@ -339,6 +339,20 @@ impl DownloadPool {
                 });
                 break;
             };
+            // 任务暂停时不再派新文件：已派出的在各自的请求与读取上停住，没派出的连本地已有文件的校验都不做，
+            // 进度不会在暂停期间往前走。
+            if let Some(pause) = self.downloader.pause_switch() {
+                let resumed = match &batch.stop {
+                    Some(token) => token.run_until_cancelled(pause.resumed()).await.is_some(),
+                    None => {
+                        pause.resumed().await;
+                        true
+                    }
+                };
+                if !resumed {
+                    break;
+                }
+            }
             let downloader = self.downloader.clone();
             let batch = batch.clone();
             set.spawn(async move {
@@ -438,14 +452,14 @@ impl Batch {
 ///
 /// 没有进展的时长按走过的节拍累计，不看时钟：电脑睡眠一小时再醒来，网络刚要恢复，不能当成等了一小时。
 ///
-/// 下载闸前有读取在等也不算停住：那是落樱自己在限速，字节一直在走，只是排着队。
-async fn stop_when_stalled(batch: Arc<Batch>, cutoff: StallCutoff, gate: Arc<DownloadGate>) {
+/// 下载闸前有读取在等、任务暂停着也不算停住：那是落樱自己在限速、玩家让它停，不是线路不通。
+async fn stop_when_stalled(batch: Arc<Batch>, cutoff: StallCutoff, downloader: Downloader) {
     let tick = (cutoff.idle / 20).clamp(Duration::from_millis(1), Duration::from_secs(1));
     let progress = || {
         (
             batch.reporter.transferred_bytes(),
             batch.unfinished().count(),
-            gate.held(),
+            downloader.held(),
         )
     };
     let mut seen = progress();

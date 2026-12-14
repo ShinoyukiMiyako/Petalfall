@@ -26,6 +26,7 @@ use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
 use crate::gate::{DownloadGate, GateTicket};
+use crate::pause::PauseSwitch;
 use crate::watchdog::{Carrier, LinkMeter, Occupancy};
 
 /// 面向前端进度条的进度快照。字段语义见模块文档。
@@ -194,14 +195,17 @@ pub(crate) struct FileProgress {
     link: Arc<LinkMeter>,
     /// 该文件的每一路读下一块之前都要过的闸。
     gate: Arc<DownloadGate>,
+    /// 该文件所属任务的暂停开关；不能暂停的下载为 `None`。
+    pause: Option<Arc<PauseSwitch>>,
 }
 
 impl FileProgress {
-    /// 挂到批次累加器、链路计量与下载闸上；`reporter` 为 `None` 时有效字节记账都是空操作，原始字节照计。
+    /// 挂到批次累加器、链路计量、下载闸与暂停开关上；`reporter` 为 `None` 时有效字节记账都是空操作，原始字节照计。
     pub(crate) fn on_link(
         reporter: Option<&ProgressReporter>,
         link: Arc<LinkMeter>,
         gate: Arc<DownloadGate>,
+        pause: Option<Arc<PauseSwitch>>,
     ) -> Self {
         Self {
             reporter: reporter.cloned(),
@@ -210,24 +214,30 @@ impl FileProgress {
             id: link.enroll(),
             link,
             gate,
+            pause,
         }
     }
 
     /// 独占一条链路、不限速的文件，供不关心链路计量的单元测试用。
     #[cfg(test)]
     pub(crate) fn new(reporter: Option<&ProgressReporter>) -> Self {
-        Self::on_link(reporter, Arc::default(), Arc::default())
+        Self::on_link(reporter, Arc::default(), Arc::default(), None)
     }
 
     /// 挂在 `link` 上、不限速的文件，供关心链路计量、不关心限速的单元测试用。
     #[cfg(test)]
     pub(crate) fn on_test_link(link: Arc<LinkMeter>) -> Self {
-        Self::on_link(None, link, Arc::default())
+        Self::on_link(None, link, Arc::default(), None)
     }
 
-    /// 下载闸前有读取在等的累计时长，见 [`DownloadGate::held`]。
+    /// 落樱自己让读取停着的累计时长：下载闸前等着的（见 [`DownloadGate::held`]）加上任务暂停着的
+    /// （见 [`PauseSwitch::held`]）。
     pub(crate) fn held(&self) -> std::time::Duration {
-        self.gate.held()
+        let paused = self
+            .pause
+            .as_ref()
+            .map_or(std::time::Duration::ZERO, |pause| pause.held());
+        self.gate.held() + paused
     }
 
     /// 该文件迄今在网络上读到的原始字节。

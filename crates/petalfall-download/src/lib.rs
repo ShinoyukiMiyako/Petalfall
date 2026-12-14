@@ -19,6 +19,7 @@
 //! - [`WatchdogConfig`]：大文件的吞吐看门狗，终点慢到窗口平均低于阈值、且不是带宽被大家分走时，
 //!   向原地址换一个终点续传。
 //! - [`DownloadGate`]：每一路读响应体之前都经过的闸，全部下载共用一个限速总量。
+//! - [`PauseSwitch`]：一个任务的暂停开关，挂到引擎上后暂停期间不发新请求、在读的连接断开，继续时从断点接着取。
 //! - [`CancellationToken`]：挂到 [`DownloadPool`] 上，令牌触发后整批在文件粒度停下并清理临时文件。
 //! - [`DownloadCredential`]：挂在任务上的下载凭据（CurseForge CDN 的 `x-api-key`），引擎逐跳跟随跳转，
 //!   只有 [`CredentialScope`] 内的那一跳才带上它。
@@ -49,6 +50,7 @@ pub mod credential;
 pub mod error;
 pub mod gate;
 pub mod health;
+pub mod pause;
 pub mod pool;
 pub mod progress;
 pub mod source;
@@ -65,6 +67,7 @@ pub use engine::{
 pub use error::{Error, Result};
 pub use gate::{DownloadGate, GateTicket};
 pub use health::{SourceHealth, is_host_fault};
+pub use pause::PauseSwitch;
 pub use pool::{BatchReport, DownloadPool, TaskFailure};
 pub use progress::DownloadProgress;
 pub use source::{MirrorResolver, SourcePlan, SourceResolver, order_by_latency, probe_latencies};

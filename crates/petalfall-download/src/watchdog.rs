@@ -985,7 +985,7 @@ mod tests {
         use std::num::NonZeroU64;
 
         let gate = Arc::new(DownloadGate::with_limit(NonZeroU64::new(4 * KIB)));
-        let file = FileProgress::on_link(None, Arc::default(), gate.clone());
+        let file = FileProgress::on_link(None, Arc::default(), gate.clone(), None);
         let reading = file.open_stream(Carrier::Dedicated);
         let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);
         let reader = async {
@@ -1001,6 +1001,20 @@ mod tests {
             !armed.token().is_cancelled(),
             "每秒 4 KiB 远低于判慢线，但慢在闸上"
         );
+        assert_eq!(armed.disarm(), None);
+    }
+
+    /// 任务暂停着、一个字节都不流动时也不开火：停是玩家让停的，不是终点慢。
+    #[tokio::test]
+    async fn a_paused_task_is_never_judged_slow() {
+        use crate::pause::PauseSwitch;
+
+        let pause = Arc::new(PauseSwitch::new());
+        pause.pause();
+        let file = FileProgress::on_link(None, Arc::default(), Arc::default(), Some(pause.clone()));
+        let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert!(!armed.token().is_cancelled(), "暂停期间没有字节是应当的");
         assert_eq!(armed.disarm(), None);
     }
 
