@@ -9,11 +9,6 @@
   padding: var(--sk-space-48) var(--sk-space-24);
 }
 
-.actions {
-  display: flex;
-  gap: var(--sk-space-8);
-}
-
 .detail {
   box-sizing: border-box;
   width: 100%;

@@ -56,7 +56,7 @@ export function PageErrorView({ error, onReload }: { error: unknown; onReload: (
         title={PAGE_ERROR_COPY.title}
         body={PAGE_ERROR_COPY.body}
         action={
-          <div className={styles.actions}>
+          <>
             {/* 两条文案叠在同一格，按钮宽取较长的那条：换成「已复制」时居中的按钮组不左右跳 */}
             <Button variant="secondary" icon={copied ? "check" : "copy"} onClick={copy}>
               <LabelSlot current={copied ? PAGE_ERROR_COPY.copied : PAGE_ERROR_COPY.copy} options={[PAGE_ERROR_COPY.copy, PAGE_ERROR_COPY.copied]} />
@@ -64,7 +64,7 @@ export function PageErrorView({ error, onReload }: { error: unknown; onReload: (
             <Button variant="primary" icon="refresh" onClick={onReload}>
               {PAGE_ERROR_COPY.reload}
             </Button>
-          </div>
+          </>
         }
       />
       <pre className={styles.detail} aria-label={PAGE_ERROR_COPY.detail}>

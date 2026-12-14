@@ -445,11 +445,6 @@
   user-select: text;
 }
 
-.calloutActions {
-  display: flex;
-  gap: var(--sk-space-4);
-}
-
 /* 说明块之外的提醒：文字与说明块的文字对齐，换行不限行数 */
 .noteRows {
   display: flex;
