@@ -19,7 +19,7 @@ import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import { describeError } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
-import { isolationMoveKey, useInstanceSettings, useLaunchHooks } from "../../state/queries/instance";
+import { isolationMoveKey, readIsolationMove, useInstanceSettings, useLaunchHooks } from "../../state/queries/instance";
 import { useTemplateInfo } from "../../state/queries/starter";
 import { invalidate, type ResourceResult } from "../../state/resource";
 import { reimportRoute } from "../../state/route";
@@ -55,7 +55,7 @@ import {
   effectiveJavaMajor,
   hasFlags,
   instanceFolderPath,
-  isolationSwitchNeedsDialog,
+  isolationSwitchStep,
   javaFit,
   JVM_PRESET_KEYS,
   overridesHeap,
@@ -723,17 +723,29 @@ function WindowRows({ inst, editor, ops }: { inst: InstanceSummary; editor: Sett
   // 切换隔离的任务复制完才写设置：期间这一行不可改，原因在页顶横幅
   const switching = useLauncherSelector((state) => isolationSwitching(state, inst.id));
   const worldOps = useWorldOps(inst, ops);
-  // 要从共用的 .minecraft 换到自己的文件夹、原位置有存档时，先弹窗说明去向；弹窗关上后为 null
+  // 要从共用的 .minecraft 换到自己的文件夹、原位置有存档或游戏设置时，先弹窗说明去向；弹窗关上后为 null
   const [switchTo, setSwitchTo] = useState<InstanceSettings["isolation"] | null>(null);
   const s = editor.value;
   const changeIsolation = (isolation: InstanceSettings["isolation"]) => {
-    if (!isolationSwitchNeedsDialog(inst, policy, isolation)) {
+    const step = isolationSwitchStep(inst, policy, isolation);
+    if (step === "save") {
       void editor.save({ isolation });
       return;
     }
     // 每次打开都重新读原位置，不拿上次打开时的
     invalidate(isolationMoveKey(inst.id));
-    setSwitchTo(isolation);
+    if (step === "dialog") {
+      setSwitchTo(isolation);
+      return;
+    }
+    // 共用处没有存档时，原位置什么都不用带才直接切换。读不出时照样弹窗：弹窗订阅同一份结果，错误与重试都在那里
+    void readIsolationMove(inst.id, isolation).then(
+      (moving) => {
+        if (moving === null || (moving.worlds.length === 0 && moving.settings_files.length === 0)) void editor.save({ isolation });
+        else setSwitchTo(isolation);
+      },
+      () => setSwitchTo(isolation),
+    );
   };
   // 跟随全局时说此刻实际隔离与否：列表里后端给的生效值算上了「版本目录的 mods 或 saves 里有内容就强制隔离」，
   // 前端看不到目录、推断不出这一条；后端没给出（实例设置读不出）时才按全局策略推断

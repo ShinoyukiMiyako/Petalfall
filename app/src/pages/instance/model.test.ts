@@ -34,7 +34,7 @@ import {
   historyItems,
   installStage,
   instanceFolderPath,
-  isolationSwitchNeedsDialog,
+  isolationSwitchStep,
   isNewMod,
   isCrashActive,
   isPendingModUpdate,
@@ -350,19 +350,27 @@ describe("切换隔离前要不要先说明存档去向", () => {
   const fabric = { ...vanilla, loader: "fabric" as const };
 
   it("共用 .minecraft、那里有存档、改完要隔离时才弹", () => {
-    expect(isolationSwitchNeedsDialog(vanilla, "mod_loaders_and_non_release", "enabled")).toBe(true);
-    expect(isolationSwitchNeedsDialog(vanilla, "all", "follow_global")).toBe(true);
-    expect(isolationSwitchNeedsDialog(fabric, "disabled", "follow_global")).toBe(false);
-    expect(isolationSwitchNeedsDialog(vanilla, "mod_loaders_and_non_release", "follow_global")).toBe(false);
-    expect(isolationSwitchNeedsDialog(vanilla, "all", "disabled")).toBe(false);
+    expect(isolationSwitchStep(vanilla, "mod_loaders_and_non_release", "enabled")).toBe("dialog");
+    expect(isolationSwitchStep(vanilla, "all", "follow_global")).toBe("dialog");
+    expect(isolationSwitchStep(fabric, "disabled", "follow_global")).toBe("save");
+    expect(isolationSwitchStep(vanilla, "mod_loaders_and_non_release", "follow_global")).toBe("save");
+    expect(isolationSwitchStep(vanilla, "all", "disabled")).toBe("save");
   });
 
-  it("已隔离、读不出、共用处没有存档时都不弹；全局档位还没读到时交给弹窗里的预览", () => {
-    expect(isolationSwitchNeedsDialog({ ...vanilla, isolated: true }, "all", "enabled")).toBe(false);
-    expect(isolationSwitchNeedsDialog({ ...vanilla, isolated: null }, "all", "enabled")).toBe(false);
-    expect(isolationSwitchNeedsDialog({ ...vanilla, worldCount: 0 }, "all", "enabled")).toBe(false);
-    expect(isolationSwitchNeedsDialog({ ...vanilla, worldCount: null }, "all", "enabled")).toBe(false);
-    expect(isolationSwitchNeedsDialog(vanilla, null, "follow_global")).toBe(true);
+  it("共用处没有存档、改完要隔离时先读预览：那里可能只有键位与服务器列表；不换位置时照常直接保存", () => {
+    const empty = { ...vanilla, worldCount: 0 };
+    expect(isolationSwitchStep(empty, "all", "enabled")).toBe("probe");
+    expect(isolationSwitchStep(empty, "all", "follow_global")).toBe("probe");
+    expect(isolationSwitchStep(empty, null, "follow_global")).toBe("probe");
+    expect(isolationSwitchStep(empty, "all", "disabled")).toBe("save");
+    expect(isolationSwitchStep({ ...empty, loader: "fabric" }, "disabled", "follow_global")).toBe("save");
+  });
+
+  it("已隔离、读不出时都不弹；全局档位还没读到时交给弹窗里的预览", () => {
+    expect(isolationSwitchStep({ ...vanilla, isolated: true }, "all", "enabled")).toBe("save");
+    expect(isolationSwitchStep({ ...vanilla, isolated: null }, "all", "enabled")).toBe("save");
+    expect(isolationSwitchStep({ ...vanilla, worldCount: null }, "all", "enabled")).toBe("save");
+    expect(isolationSwitchStep(vanilla, null, "follow_global")).toBe("dialog");
   });
 });
 
