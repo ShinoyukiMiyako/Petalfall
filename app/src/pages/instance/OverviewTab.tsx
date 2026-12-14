@@ -10,6 +10,7 @@ import {
   ACTION_ERROR,
   CRASH_COPY,
   crashCategoryLabel,
+  EXTRA_LOADER_NAME,
   INSTANCE_IN_USE_COPY,
   LAUNCH_COPY,
   lockReason,
@@ -26,7 +27,7 @@ import { PACK_CHECK_COPY } from "../../copy/pack-follow";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatBytes, formatDate, formatMemory, formatRelativeLabel, formatSpeed } from "../../domain/format";
 import type { TaskPhase } from "../../domain/types";
-import { canReinstallLoader, lostLoaderLibrary, repairExit, repairRefusal, type RepairExit } from "../../domain/rules";
+import { canReinstallLoader, externalLoader, lostLoaderLibrary, repairExit, repairRefusal, type RepairExit } from "../../domain/rules";
 import type { LaunchView } from "../../launch/launchView";
 import { useLaunch } from "../../launch/useLaunch";
 import { useMounted } from "../../lib/useMounted";
@@ -986,6 +987,8 @@ function ModsPeekCard({
   const [preview, setPreview] = useState<{ key: number; open: boolean } | null>(null);
   const [addingLoader, setAddingLoader] = useState(false);
   const addLoaderLock = addLoaderReason(inst, ops.addLoaderLockReason);
+  // 只装着 OptiFine 或 LiteLoader 的实例同样算原版（主加载器为原版），但装不了别的加载器，说明换一句
+  const external = externalLoader(inst);
 
   const loading = load.view === "pending" || load.view === "skeleton";
   // 读到之前先占住副标题那一行（null），卡头不因数量晚到变高；实例列表已说没有 Mod 时读到后也没有这一行，不占
@@ -1026,7 +1029,7 @@ function ModsPeekCard({
             </>
           }
         >
-          {OVERVIEW_COPY.vanillaPeek}
+          {external === null ? OVERVIEW_COPY.vanillaPeek : OVERVIEW_COPY.externalPeek(EXTRA_LOADER_NAME[external])}
         </Callout>
       ) : (
         <>

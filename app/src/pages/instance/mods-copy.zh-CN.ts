@@ -52,6 +52,9 @@ export const MODS_COPY = {
   vanillaTitle: "原版实例不加载 Mod",
   vanillaBody: (name: string) => `「${name}」未安装加载器。如需安装 Mod，请为此实例安装加载器，现有存档可继续游玩。`,
   vanillaAction: "新建实例",
+  /** 只装着 OptiFine 或 LiteLoader 的实例：主加载器同样是原版，但装不了别的加载器。 */
+  externalTitle: "此实例无法安装加载器",
+  externalBody: (name: string, loader: string) => `「${name}」已安装 ${loader}，无法再安装其他加载器。如需使用 Mod，请新建带加载器的实例。`,
   emptyTitle: "尚未安装 Mod",
   emptyBody: "请在发现页选择 Mod，安装时选择此实例。前置将自动一并安装。",
   emptyAction: "去发现",

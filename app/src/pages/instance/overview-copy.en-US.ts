@@ -325,6 +325,7 @@ export const OVERVIEW_COPY = {
   modsCount: (total) => count(total, "mod", "mods"),
   manage: "Manage",
   vanillaPeek: "Vanilla doesn't load mods. To use them, install a loader on this instance.",
+  externalPeek: (loader) => `This instance has ${loader} installed, so another loader can't be installed. To use mods, create a new instance with a loader.`,
   newInstance: "New instance",
   noModsPeek: "No mods installed yet.",
   findMods: "Find mods in Discover",

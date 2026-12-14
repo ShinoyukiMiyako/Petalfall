@@ -312,6 +312,7 @@ export const OVERVIEW_COPY = {
   modsCount: (total) => `共 ${total} 個`,
   manage: "管理",
   vanillaPeek: "原版實例不載入模組。如需安裝 Sodium、JEI 等模組，請為此實例安裝載入器。",
+  externalPeek: (loader) => `此實例已安裝 ${loader}，無法再安裝其他載入器。如需安裝 Sodium、JEI 等模組，請建立帶有載入器的實例。`,
   newInstance: "建立實例",
   noModsPeek: "尚未安裝任何模組。",
   findMods: "前往探索頁尋找模組",

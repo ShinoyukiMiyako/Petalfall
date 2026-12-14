@@ -799,4 +799,30 @@ describe("原版实例安装加载器", () => {
     expect(textOf(document.body)).toContain("安装加载器中 0%");
     expect(textOf(document.body)).not.toContain("升级中");
   });
+
+  it("单独装着 OptiFine 的实例：概览与 Mod 页的说明换成已安装 OptiFine，安装加载器与升级游戏版本的入口直接禁用，不发预检", async () => {
+    const OPTIFINE = "光影";
+    instances.push(instanceDto(OPTIFINE, { mc_version: "1.21.1", loaders: [{ kind: "optifine", version: "1.21.1_HD_U_J1" }], isolated: true }));
+    await openPage();
+    act(() => nav.go({ page: "instance", id: OPTIFINE, tab: "overview" }));
+    await flush();
+    expect(textOf(document.body)).toContain("此实例已安装 OptiFine，无法再安装其他加载器。如需安装 Sodium、JEI 等 Mod，请新建带加载器的实例。");
+    expect(textOf(document.body)).not.toContain("原版实例不加载 Mod");
+    expect(await reasonOf(button("安装加载器"))).toBe("已安装 OptiFine，无法再安装其他加载器");
+    click(button("更多操作"));
+    const item = menuItem(MENU_LABEL);
+    expect(item.getAttribute("aria-disabled")).toBe("true");
+    expect(await reasonOf(item)).toBe("已安装 OptiFine，升级只支持 Fabric、Quilt、Forge 与 NeoForge");
+    act(() => nav.go({ page: "instance", id: OPTIFINE, tab: "mods" }));
+    await flush();
+    expect(textOf(document.body)).toContain("此实例无法安装加载器");
+    expect(textOf(document.body)).toContain("「光影」已安装 OptiFine，无法再安装其他加载器。如需使用 Mod，请新建带加载器的实例。");
+    expect(textOf(document.body)).not.toContain("未安装加载器");
+    const add = button("安装加载器");
+    expect(await reasonOf(add)).toBe("已安装 OptiFine，无法再安装其他加载器");
+    click(add);
+    await flush();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(callsOf(ipc, "preview_instance_upgrade")).toEqual([]);
+  });
 });

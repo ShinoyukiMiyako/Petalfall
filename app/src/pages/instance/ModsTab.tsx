@@ -9,9 +9,10 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefCallback } from "react";
 import { hueOf } from "../../art/illustrations/seed";
-import { ACTION_ERROR, TOAST_COPY } from "../../copy/flows";
+import { ACTION_ERROR, EXTRA_LOADER_NAME, TOAST_COPY } from "../../copy/flows";
 import type { InstanceSummary } from "../../domain/adapt";
 import { formatDate } from "../../domain/format";
+import { externalLoader } from "../../domain/rules";
 import { activeLanguage } from "../../lib/i18n";
 import { fade, SPRING_PARAMS } from "../../lib/motion";
 import { observeReflow, useReflow } from "../../lib/reflow";
@@ -186,18 +187,22 @@ export function ModsTab({ inst, queryId, ops, updates }: ModsTabProps) {
   return <ModdedMods inst={inst} queryId={queryId} ops={ops} updates={updates} />;
 }
 
-/** 原版实例：先给它装上加载器（装好后这一页就换成 Mod 列表），或者另建一个带加载器的实例。 */
+/**
+ * 原版实例：先给它装上加载器（装好后这一页就换成 Mod 列表），或者另建一个带加载器的实例。只装着 OptiFine 或 LiteLoader 的实例同样走这里，
+ * 但装不了别的加载器：说明换成已安装什么、请新建实例，安装加载器的按钮由 addLoaderReason 禁用。
+ */
 function VanillaMods({ inst, lockReason }: { inst: InstanceSummary; lockReason: string | undefined }) {
   const { openCreateInstance } = useShell();
   const [adding, setAdding] = useState(false);
   const reason = addLoaderReason(inst, lockReason);
+  const external = externalLoader(inst);
   return (
     <Card padding="lg">
       <EmptyState
         scene="book"
         titleAs="h2"
-        title={MODS_COPY.vanillaTitle}
-        body={MODS_COPY.vanillaBody(inst.name)}
+        title={external === null ? MODS_COPY.vanillaTitle : MODS_COPY.externalTitle}
+        body={external === null ? MODS_COPY.vanillaBody(inst.name) : MODS_COPY.externalBody(inst.name, EXTRA_LOADER_NAME[external])}
         action={
           <>
             <Button icon="layers" disabledReason={reason} onClick={() => setAdding(true)}>
