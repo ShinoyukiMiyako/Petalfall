@@ -339,7 +339,7 @@ export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
   const layoutKey = loading ? "loading" : preview !== null ? `preview:${preview.digest}:${submitError !== null}` : `error:${previewError !== null}`;
 
   const footer = (
-    <div className={styles.footer}>
+    <>
       <Button variant="ghost" disabled={submitting} onClick={close}>
         {SUBSCRIBE_SIGNED_COPY.cancel}
       </Button>
@@ -360,7 +360,7 @@ export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
           {SUBSCRIBE_SIGNED_COPY.confirmSubscribe}
         </Button>
       )}
-    </div>
+    </>
   );
 
   return (

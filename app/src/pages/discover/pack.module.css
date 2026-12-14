@@ -1,8 +1,9 @@
-/* 弹窗页脚的挂载点：撑满页脚，挂进来的说明与按钮照页脚的排法排开。页脚随确认步出现时，
+/* 弹窗页脚的挂载点：撑满页脚，挂进来的说明与按钮照页脚的排法排开，一行放不下时按钮换到下一行靠右。页脚随确认步出现时，
    里面的说明与按钮跟着确认步的内容淡入一次，不在一帧里冒出来 */
 .footerHost {
   display: flex;
   flex: 1;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: var(--sk-space-10);
