@@ -358,7 +358,9 @@ impl Petalfall {
 
     /// 比较托管目录里的各个运行时与 Mojang 清单，列出有新版本的，按主版本排列。没有托管运行时时不联网。
     ///
-    /// 只取总清单、不测下载源：与新建实例页读版本列表一样，沿用已有的测速结论。
+    /// 取清单前与 [`update_java`](Self::update_java) 一样先确保有未过期的测速结论（有效期内不再测）：只读已有结论时，
+    /// 结论一过期这里就按兜底顺序取清单，更新却现测一轮，两边可能落到不同的源；清单滞后的那个源会让更新答「已是
+    /// 最新版本」，与这里报的新版本对不上。
     pub async fn check_java_updates(&self) -> Result<Vec<JavaUpdate>> {
         self.check_java_updates_with(&self.java_env()).await
     }
@@ -368,6 +370,7 @@ impl Petalfall {
         if installed.is_empty() {
             return Ok(Vec::new());
         }
+        self.prepare_sources().await?;
         let manifest = self
             .java_installer(&env.runtime_manifest)
             .fetch_manifest()
@@ -1849,6 +1852,72 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(same, Vec::new());
+    }
+
+    /// 检查更新先测一轮下载源，随后的更新沿用这份结论、不再测：两边按同一个先后取清单。官方答得上、镜像探不通，
+    /// 测出来官方在前；只读已有结论的话，这里按兜底顺序（镜像在前）取清单，更新却现测出官方在前。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn checking_for_updates_measures_the_sources_the_update_then_reuses() {
+        use crate::config::DownloadSourcePolicy;
+        use crate::sources::tests::{Routes, probe_count};
+        use petalfall_base::mirror::MirrorSource;
+
+        let old = MockServer::start().await;
+        let (old_manifest, _) = mount_runtime(&old).await;
+        let dir = tempfile::tempdir().unwrap();
+        // 先装上旧版本；测试门面默认的探针答不上，不留测速结论
+        petalfall_with(PetalfallConfig::default(), dir.path())
+            .install_java_from(17, old_manifest, None)
+            .await
+            .unwrap();
+        // 下载池按源改写文件地址：新版本的文件就放在「官方」那台上
+        let official = MockServer::start().await;
+        let (new_manifest, _) =
+            mount_runtime_version(&official, "17.0.9", RELEASE_17_0_9, JAVA_17_0_9).await;
+        let mirror = MockServer::start().await;
+        for (server, status) in [(&official, 206), (&mirror, 503)] {
+            Mock::given(method("GET"))
+                .and(match_path("/mc/game/version_manifest_v2.json"))
+                .and(wiremock::matchers::header("range", "bytes=0-0"))
+                .respond_with(
+                    ResponseTemplate::new(status).insert_header("content-range", "bytes 0-0/100"),
+                )
+                .mount(server)
+                .await;
+        }
+        let petalfall = petalfall_with(PetalfallConfig::default(), dir.path()).with_source_routes(
+            Arc::new(Routes {
+                official: official.uri(),
+                mirror: mirror.uri(),
+            }),
+            std::time::Duration::from_secs(600),
+            std::time::Duration::from_secs(30),
+        );
+        let env = release_env(new_manifest);
+
+        let updates = petalfall.check_java_updates_with(&env).await.unwrap();
+        assert_eq!(updates.len(), 1, "{updates:?}");
+        assert_eq!(
+            (probe_count(&official).await, probe_count(&mirror).await),
+            (1, 1)
+        );
+        assert_eq!(
+            petalfall.preferred_source(DownloadSourcePolicy::Auto),
+            MirrorSource::Official
+        );
+        let outcome = petalfall
+            .update_java_with(17, None, &env, never_in_use())
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, JavaUpdateOutcome::Updated { .. }),
+            "实际：{outcome:?}"
+        );
+        assert_eq!(
+            (probe_count(&official).await, probe_count(&mirror).await),
+            (1, 1),
+            "更新沿用检查时测出的结论"
+        );
     }
 
     /// 新版本整份就位才替换，路径不变，暂存与换下来的旧版本都不留；再更新一次什么都不做。
