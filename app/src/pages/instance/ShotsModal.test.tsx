@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // @module-tag heavy-page
-// 截图窗口的键盘与焦点：大图的左右方向键只在查看区上生效，打开大图时焦点落在查看区上。
+// 截图窗口的键盘与焦点：大图的左右方向键只在查看区上生效，打开大图时焦点落在查看区上；批量移走后焦点交给原位置上留下的那一张。
 import { MotionGlobalConfig } from "framer-motion";
 import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,9 +12,10 @@ import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider } from "../../state/launcher";
 import { resources } from "../../state/resource";
 import { keydown, render, stubMatchMedia, stubResizeObserver } from "../../test/dom";
-import type { IpcRecorder } from "../../test/fake-bridge";
-import { bootOverrides, instanceDto, resetRecorder, settle } from "../../test/launcher";
+import type { IpcArgs, IpcRecorder } from "../../test/fake-bridge";
+import { bootOverrides, callsOf, deferred, instanceDto, resetRecorder, settle, type Deferred } from "../../test/launcher";
 import { RemoteImageProvider } from "../../ui/remote-image";
+import { shotMoment } from "./shots-copy";
 import { ShotsModal, type ShotsModalStart } from "./ShotsModal";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
@@ -25,6 +26,8 @@ const NOW = new Date(2026, 11, 14, 21, 40, 0).getTime();
 const MINUTE = 60_000;
 
 let shots: ScreenshotDto[];
+/** 不为 null 时列表请求挂在它上面，由用例决定什么时候回来。 */
+let listing: Deferred<ScreenshotDto[]> | null;
 
 /** 同一天里每分钟一张，新的在前。 */
 function seed(count: number): ScreenshotDto[] {
@@ -93,6 +96,8 @@ function focused(): HTMLElement {
   return el;
 }
 
+const momentOf = (index: number) => shotMoment(NOW - index * MINUTE);
+
 beforeEach(() => {
   MotionGlobalConfig.skipAnimations = true;
   vi.useFakeTimers({ now: NOW });
@@ -108,9 +113,23 @@ beforeEach(() => {
       disconnect() {}
     },
   );
+  // jsdom 不做布局：给网格的滚动容器一个视口高、给网格一个宽度，虚拟列表才画得出行。大图的舞台量出来是 0，不取图
+  vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(function (this: Element) {
+    return this instanceof HTMLElement && this.className.includes("gridInner") ? 900 : 0;
+  });
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+    return this instanceof HTMLElement && this.className.includes("gridScroller") ? 600 : 0;
+  });
   shots = seed(3);
+  listing = null;
   bootOverrides(ipc, { instances: [instanceDto(ID)] });
-  ipc.overrides.set("list_screenshots", () => shots.map((s) => ({ ...s })));
+  ipc.overrides.set("list_screenshots", () => (listing === null ? shots.map((s) => ({ ...s })) : listing.promise));
+  ipc.overrides.set("trash_screenshots", (args: IpcArgs) => {
+    const names = args.fileNames as string[];
+    const before = shots.length;
+    shots = shots.filter((s) => !names.includes(s.file_name));
+    return before - shots.length;
+  });
 });
 
 afterEach(() => {
@@ -144,5 +163,30 @@ describe("截图窗口：大图", () => {
     keydown(viewer, "ArrowLeft");
     await flush();
     expect(subtitle()).toMatch(/^2 \/ 3 · /);
+  });
+});
+
+describe("截图窗口：批量移至回收站", () => {
+  it("移走后焦点交给原位置上留下的那一张：等重读的列表回来再交，它挪到上一行也照样交到", async () => {
+    shots = seed(8);
+    await openModal({ kind: "grid" });
+    // 一行 4 张：第一行是 0 到 3。移走第一行末尾的 3，原位置上留下的是 4，重读之后它挪进第一行
+    const check = dialog().querySelector<HTMLElement>(`[role="checkbox"][aria-label="选择 ${momentOf(3)} 的截图"]`);
+    if (check === null) throw new Error("网格里没有第 4 张的复选框");
+    act(() => check.click());
+    await flush();
+
+    listing = deferred<ScreenshotDto[]>();
+    const trash = button("移至回收站");
+    act(() => {
+      trash.focus();
+      trash.click();
+    });
+    await flush();
+    expect(callsOf(ipc, "trash_screenshots").map((args) => args.fileNames)).toEqual([["shot-3.png"]]);
+
+    listing.resolve(shots.map((s) => ({ ...s })));
+    await flush();
+    expect(focused().getAttribute("aria-label")).toBe(`查看 ${momentOf(4)} 的截图`);
   });
 });
