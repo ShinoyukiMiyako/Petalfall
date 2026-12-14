@@ -131,7 +131,7 @@ export const SETUP_COPY: SetupCopy = {
           slower_channel: (ci, installed, cp, payload) =>
             `${ci} ${installed} is installed, and this installer is for the earlier ${cp} ${payload}. Automatic updates don't switch channels this way, so nothing was installed. To move to ${cp}, run a ${cp} installer directly.`,
           faster_channel: (ci, installed, cp, payload) =>
-            `${ci} ${installed} is installed, and this installer is for the earlier ${cp} ${payload}. You can't switch this way. To move to ${cp}, choose ${cp} as the update channel in ${APP_NAME_EN} under Settings > About. The update will be installed automatically once ${cp} has a version newer than ${installed}.`,
+            `${ci} ${installed} is installed, and this installer is for the earlier ${cp} ${payload}. You can't switch this way. To move to ${cp}, choose ${cp} as the update channel in ${APP_NAME_EN} under Settings > About. ${APP_NAME_EN} will notify you of the update once ${cp} has a version newer than ${installed}.`,
           unknown_channel: (installed, payload) => `${installed} is installed. This installer is for ${payload}, and an earlier version can't be installed over it.`,
         },
       },

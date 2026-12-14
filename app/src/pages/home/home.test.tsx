@@ -1666,10 +1666,11 @@ describe("主页：固定服务器的「加入」", () => {
 
   const joinButton = () => buttonByText("加入");
   /** 正在退场的面板还在文档里，取未在退场的那一个。 */
-  const picker = () => {
-    const el = [...document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-exiting])')].find((d) => d.getAttribute("aria-label")?.startsWith("选择用于加入"));
+  const picker = (labelPrefix = "选择用于加入") => {
+    const el = [...document.querySelectorAll<HTMLElement>('[role="dialog"]:not([data-exiting])')].find((d) => d.getAttribute("aria-label")?.startsWith(labelPrefix));
     return el === undefined ? null : el;
   };
+  const shortcutPicker = () => picker("选择「晨星」快捷方式");
   const radios = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>('[role="radio"]')];
   const commandIndex = (cmd: string) => ipc.calls.findIndex((c) => c.cmd === cmd);
 
@@ -1698,14 +1699,19 @@ describe("主页：固定服务器的「加入」", () => {
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
   });
 
-  it("创建桌面快捷方式：还没选加入用的实例时先在面板里选，确认键是建快捷方式、不问记不记住，不启动也不保存选择", async () => {
+  it("创建桌面快捷方式：还没选加入用的实例时先在面板里选，标题与读屏名称说快捷方式，确认键是建快捷方式、不问记不记住，不启动也不保存选择", async () => {
     ipc.overrides.set("create_desktop_shortcut", () => "C:\\Users\\Player\\Desktop\\创造 - 晨星.lnk");
     await mount();
     await openMenu(buttonByLabel("晨星 的更多操作"));
     click(menuItem("创建桌面快捷方式"));
     await flush();
-    const panel = picker();
+    expect(picker()).toBeNull();
+    const panel = shortcutPicker();
     if (panel === null) throw new Error("没有弹出实例选择");
+    expect(panel.getAttribute("aria-label")).toBe("选择「晨星」快捷方式使用的实例");
+    expect(panel.textContent).toContain("选择快捷方式使用的实例");
+    expect(panel.textContent).not.toContain("选择加入用的实例");
+    expect(panel.querySelector('[role="radiogroup"]')?.getAttribute("aria-label")).toBe("选择快捷方式使用的实例");
     expect(panel.querySelector('[role="checkbox"]')).toBeNull();
     click(radios(panel)[1]);
     click(buttonByText("创建快捷方式", panel));
@@ -1713,7 +1719,7 @@ describe("主页：固定服务器的「加入」", () => {
     expect(callsOf(ipc, "create_desktop_shortcut")).toEqual([{ versionId: "创造", quickPlay: SERVER, name: "创造 - 晨星" }]);
     expect(callsOf(ipc, "launch_game")).toHaveLength(0);
     expect(callsOf(ipc, "set_pinned_server_instance")).toHaveLength(0);
-    expect(picker()).toBeNull();
+    expect(shortcutPicker()).toBeNull();
   });
 
   it("没记住：弹出锚在「加入」上的实例选择，只列能加入的实例（按上次游玩倒序），默认选中当前实例", async () => {

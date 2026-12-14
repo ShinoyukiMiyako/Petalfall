@@ -6,6 +6,8 @@ import type * as zh from "./shortcut.zh-CN";
 export const SHORTCUT_COPY = {
   create: "建立桌面捷徑",
   pickerAction: "建立捷徑",
+  pickerTitle: "選擇捷徑使用的實例",
+  pickerLabel: (server: string) => `選擇「${server}」捷徑使用的實例`,
   worldName: (instance: string, world: string) => `${instance} - ${world}`,
   serverName: (instance: string, server: string) => `${instance} - ${server}`,
   created: (name: string) => `已在桌面建立「${name}」的捷徑`,
