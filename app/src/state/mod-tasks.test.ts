@@ -604,10 +604,10 @@ describe("更新时没有照办的前置", () => {
     await settle();
     expect(toastList()).toEqual([
       ["success", "已更新 sodium", SUCCESS_BODY],
-      ["warning", "「生存」有 2 个前置需要注意", `${HELD}；${GONE}`],
+      ["warning", "「生存」有 2 个前置需要注意", `${HELD}。${GONE}`],
     ]);
     expect(store.getState().toasts[1].action).toMatchObject({ label: "查看", to: { page: "tasks" } });
-    expect(store.getState().tasks[0]).toMatchObject({ status: "done", detail: `s1 → s2 · 「生存」 · ${HELD}；${GONE}` });
+    expect(store.getState().tasks[0]).toMatchObject({ status: "done", detail: `s1 → s2 · 「生存」 · ${HELD}。${GONE}` });
   });
 
   it("全部更新：几项撞上同一个前置时说明只留一条，合成一条通知", async () => {
@@ -617,9 +617,9 @@ describe("更新时没有照办的前置", () => {
     await settle();
     expect(toastList()).toEqual([
       ["success", "已更新 3 个 Mod", SUCCESS_BODY],
-      ["warning", "「生存」有 2 个前置需要注意", `${GONE}；${NO_FIT}`],
+      ["warning", "「生存」有 2 个前置需要注意", `${GONE}。${NO_FIT}`],
     ]);
-    expect(store.getState().tasks[0].detail).toBe(`「生存」 · ${GONE}；${NO_FIT}`);
+    expect(store.getState().tasks[0].detail).toBe(`「生存」 · ${GONE}。${NO_FIT}`);
   });
 
   it("都照办了：只有完成通知，任务详情不变", async () => {

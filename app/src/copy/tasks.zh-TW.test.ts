@@ -36,7 +36,7 @@ describe("繁体界面的任务文案", () => {
     expect(TASK_TOAST.importedElsewhere("生存", "D:\\mc", false, true).body).toBe("該實例位於遊戲目錄 D:\\mc，目前已切換至其他目錄，未釘選到側邊欄。請切換回該目錄後啟動");
     expect(TASK_TOAST.moveFollowUps("生存", [{ kind: "play_records", reason: "甲" }, { kind: "cleanup", path: "D:\\a", reason: "乙" }])).toEqual({
       title: "「生存」已移動，有 2 項需要注意",
-      body: "遊玩記錄未能隨實例移動：甲；原位置仍留有 D:\\a，未能刪除：乙",
+      body: "遊玩記錄未能隨實例移動：甲。原位置仍留有 D:\\a，未能刪除：乙",
     });
     expect(TASK_TOAST.upgraded("生存", "1.21.1", 0, 2, 1).body).toBe("已停用 2 個模組，1 個更新失敗");
   });

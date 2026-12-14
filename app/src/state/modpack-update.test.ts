@@ -162,7 +162,7 @@ describe("完成与失败", () => {
     await settle();
     expect(onlyTask().status).toBe("done");
     const toast = lastToast();
-    expect([toast.tone, toast.title, toast.body]).toEqual(["success", "整合包已更新", "「生存」已更新到 已隐藏可疑内容；2 个文件与记录不一致，未做改动"]);
+    expect([toast.tone, toast.title, toast.body]).toEqual(["success", "整合包已更新", "「生存」已更新到 已隐藏可疑内容。2 个文件与记录不一致，未做改动"]);
     expect(toast.action).toEqual({ label: TASK_TOAST.viewAction, to: { page: "instance", id: ID, tab: "overview", open: "modpack-history" } });
     expect(callsOf(ipc, "list_instances").length).toBeGreaterThan(listed);
     // 落地之后不再按安装中派生

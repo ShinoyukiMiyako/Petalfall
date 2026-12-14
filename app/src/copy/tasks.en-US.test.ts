@@ -103,6 +103,12 @@ describe("任务通知", () => {
     });
   });
 
+  it("整合包更新后有没处理的文件：另起一句接在正文后面", () => {
+    expect(TASK_TOAST.modpackBodyWithUnlinked(TASK_TOAST.modpackUpdated("Survival", "1.2.0").body, "2 files didn't match the records and were left unchanged")).toBe(
+      "“Survival” is now on 1.2.0. 2 files didn't match the records and were left unchanged",
+    );
+  });
+
   it("升级结果只有第一项带 mod，按单复数写", () => {
     const body = (migrated: number, disabled: number, failed: number) => TASK_TOAST.upgraded("Survival", "1.21.1", migrated, disabled, failed).body;
     expect(body(3, 2, 1)).toBe("3 mods updated, 2 disabled, 1 failed to update");

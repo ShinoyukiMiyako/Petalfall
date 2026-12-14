@@ -401,7 +401,7 @@ export const TASK_TOAST = {
   modpackRolledBack: (instance: string, version: string) => ({ title: "整合包已回滚", body: `「${instance}」已回到 ${version}` }),
   modpackAdopted: (instance: string, version: string) => ({ title: "已改用整合包的配置", body: `「${instance}」已改用 ${version} 中的配置` }),
   /** 上面两条的正文后面接上没处理的文件（copy/modpack-sync 的 unlinkedToast）。 */
-  modpackBodyWithUnlinked: (body: string, unlinked: string) => `${body}；${unlinked}`,
+  modpackBodyWithUnlinked: (body: string, unlinked: string) => `${body}。${unlinked}`,
   loaderReinstalled: (name: string) => ({ title: `「${name}」的加载器已重新安装` }),
   /** 重试「关闭时中断」的新建时，发现它在中断之前已经装完了。 */
   installFinishedBeforeInterrupt: (name: string) => ({ title: `「${name}」已安装完成` }),
@@ -416,7 +416,7 @@ export const TASK_TOAST = {
   /** 换上的版本比平台上较新的版本旧、又没锁定：检查更新会再报出来，通知带「锁定此版本」。 */
   modSwitchedBehind: (mod: string, version: string, instance: string) => ({ title: `已将 ${mod} 更换为 ${version}`, body: `「${instance}」· 检查更新时仍将提示较新的版本` }),
   /** 更新不走确认计划：新版本要的必需前置没有照办时，完成通知之后补一条，正文写后端原文。 */
-  updateDepsSkipped: (instance: string, notes: readonly string[]) => ({ title: `「${instance}」有 ${notes.length} 个前置需要注意`, body: notes.join("；") }),
+  updateDepsSkipped: (instance: string, notes: readonly string[]) => ({ title: `「${instance}」有 ${notes.length} 个前置需要注意`, body: notes.join("。") }),
   /** 「全部更新」重试时，上一次已经全部换好（或玩家另行更新、移除了），这一次没有要换的。 */
   modsAlreadyLatest: (instance: string) => ({ title: ALL_MODS_LATEST, body: `「${instance}」` }),
   resourcePack: (name: string, body: string) => ({ title: `已安装资源包 ${name}`, body }),
@@ -453,7 +453,7 @@ export const TASK_TOAST = {
   moveStarted: (instance: string) => ({ title: `已开始移动「${instance}」`, body: "进度见下载任务" }),
   moved: (instance: string, targetName: string) => ({ title: `已移至「${targetName}」`, body: `「${instance}」已不在当前游戏目录中` }),
   /** 移动已经完成、有几项没跟过去：完成通知之后补一条，正文逐项写原因。 */
-  moveFollowUps: (instance: string, items: readonly string[]) => ({ title: `「${instance}」已移动，有 ${items.length} 项需要注意`, body: items.join("；") }),
+  moveFollowUps: (instance: string, items: readonly string[]) => ({ title: `「${instance}」已移动，有 ${items.length} 项需要注意`, body: items.join("。") }),
   /**
    * 移动完成时还排在队里、挂在这个实例上的任务开始了也做不成，已随之取消：完成通知之后补一条。正文最多显示三行，
    * 怎么办写在任务标题前面，标题多了被截掉的部分到下载任务里看。
