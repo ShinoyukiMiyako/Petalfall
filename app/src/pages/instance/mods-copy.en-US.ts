@@ -365,15 +365,6 @@ export const SETTINGS_COPY = {
   settingsError: "Couldn't read the instance settings",
 } satisfies Copy<typeof zh.SETTINGS_COPY>;
 
-/** 与设置页「隔离档位」各选项的英文名一致，照着名字能在那里找到。 */
-export const ISOLATION_POLICY_LABEL = {
-  disabled: "No isolation",
-  mod_loaders_only: "Modded only",
-  non_release_only: "Non-release only",
-  mod_loaders_and_non_release: "Modded and non-release",
-  all: "Full isolation",
-} satisfies Copy<typeof zh.ISOLATION_POLICY_LABEL>;
-
 export const JVM_PRESET_LABEL = {
   g1: "G1 collector",
   zgc: "Generational ZGC",

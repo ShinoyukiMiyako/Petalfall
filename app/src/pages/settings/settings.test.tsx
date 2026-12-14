@@ -1947,6 +1947,17 @@ describe("设置页：游戏", () => {
       expect(callsOf(ipc, "update_config")).toEqual([{ isolationPolicy: "all" }]);
     });
 
+    it("按档位隔离、文件夹里没有 Mod 与存档的实例会因此换回共用目录时也先确认，写出个数与不再生效的设置", async () => {
+      ipc.overrides.set("list_instances", () => [instanceDto("Fabric", { loaders: [{ kind: "fabric", version: "0.16.10" }], isolated: true }), instanceDto("原版", { world_count: 2 })]);
+      await mount("game");
+      await choose("关闭隔离");
+      expect(all(OPEN_DIALOG + " h2").map((h) => h.textContent)).toEqual(["更改隔离档位？"]);
+      expect(text()).toContain("1 个实例将改用共用的 .minecraft，该实例文件夹中的 config 与游戏设置将不再生效。");
+      expect(text()).not.toContain("将改用自己的文件夹");
+      await click(dialogButton("更改档位"));
+      expect(callsOf(ipc, "update_config")).toEqual([{ isolationPolicy: "disabled" }]);
+    });
+
     it("没有实例受影响时直接改，不确认", async () => {
       ipc.overrides.set("list_instances", () => [instanceDto("原版", { world_count: 2 })]);
       await mount("game");

@@ -3,7 +3,7 @@ import { instanceFromDto } from "../../domain/adapt";
 import { runtimeComplete } from "../../domain/rules";
 import type { GpuAdapterDto, JavaInstallationDto } from "../../state/queries/catalog";
 import { instanceDto } from "../../test/launcher";
-import { isolationMovers, overAvailable, sharedSavesPath, unrecorded } from "./game-model";
+import { isolationLeavers, isolationMovers, overAvailable, sharedSavesPath, unrecorded } from "./game-model";
 import {
   defaultDownloadMajor,
   gpuSummary,
@@ -250,6 +250,24 @@ describe("游戏目录推导", () => {
     expect(isolationMovers(instances, "all").map((i) => i.id)).toEqual(["原版", "Fabric"]);
     expect(isolationMovers(instances, "mod_loaders_only").map((i) => i.id)).toEqual(["Fabric"]);
     expect(isolationMovers(instances, "disabled")).toEqual([]);
+  });
+
+  it("改隔离档位：换回共用的只数跟随全局、此刻按档位隔离、文件夹里没有 Mod 与存档、新档位不再隔离它的实例", () => {
+    const of = (id: string, overrides: Parameters<typeof instanceDto>[1]) => instanceFromDto(instanceDto(id, overrides), { pins: [], busyTaskInstanceIds: new Set() });
+    const fabric = [{ kind: "fabric" as const, version: "0.16.10" }];
+    const instances = [
+      of("Fabric", { loaders: fabric, isolated: true }),
+      of("快照", { release_type: "snapshot", isolated: true }),
+      of("有 Mod", { loaders: fabric, isolated: true, mod_count: 3 }),
+      of("有存档", { loaders: fabric, isolated: true, world_count: 1 }),
+      of("单独开启", { loaders: fabric, isolated: true, isolation: "enabled" }),
+      of("原版", { isolated: false }),
+    ];
+    expect(isolationLeavers(instances, "mod_loaders_and_non_release", "disabled").map((i) => i.id)).toEqual(["Fabric", "快照"]);
+    expect(isolationLeavers(instances, "mod_loaders_and_non_release", "mod_loaders_only").map((i) => i.id)).toEqual(["快照"]);
+    expect(isolationLeavers(instances, "mod_loaders_and_non_release", "all")).toEqual([]);
+    // 原版正式版在这一档本不隔离：此刻隔离着只能是强制隔离，换档也换不回去
+    expect(isolationLeavers([of("原版", { isolated: true })], "mod_loaders_and_non_release", "disabled")).toEqual([]);
   });
 
   it("共用存档的位置跟着游戏目录的分隔符", () => {

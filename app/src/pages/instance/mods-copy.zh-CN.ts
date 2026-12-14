@@ -347,15 +347,6 @@ export const SETTINGS_COPY = {
   settingsError: "无法读取实例设置",
 } as const;
 
-/** 全局版本隔离策略的说法（实例设置「跟随全局」时引用）。 */
-export const ISOLATION_POLICY_LABEL = {
-  disabled: "不隔离",
-  mod_loaders_only: "Mod 版本隔离",
-  non_release_only: "快照版本隔离",
-  mod_loaders_and_non_release: "Mod 与快照版本隔离",
-  all: "全部版本隔离",
-} as const;
-
 export const JVM_PRESET_LABEL = {
   g1: "G1 回收器",
   zgc: "分代 ZGC",

@@ -5,7 +5,7 @@ import type * as zh from "./isolation-copy.zh-CN";
 
 export const ISOLATION_SWITCH_COPY = {
   title: "切換版本隔離",
-  lead: "切換後，此實例將改用另一個資料夾存放存檔與遊戲設定。原位置的存檔不會移動或刪除，但不再顯示於此實例中。",
+  lead: "切換後，此實例將改用另一個資料夾存放存檔與遊戲設定。原位置的存檔不會移動或刪除，但不再顯示於此實例中。共用資料夾中的模組、資源包、光影與 config 不會複製。",
   from: "原位置",
   to: "新位置",
   checking: "正在讀取存檔…",

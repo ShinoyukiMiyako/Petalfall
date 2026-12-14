@@ -34,19 +34,6 @@ pub enum IsolationPolicy {
     All,
 }
 
-impl IsolationPolicy {
-    /// 档位的中文显示名。
-    pub fn display_name(self) -> &'static str {
-        match self {
-            IsolationPolicy::Disabled => "关闭",
-            IsolationPolicy::ModLoadersOnly => "仅隔离可安装 Mod 的版本",
-            IsolationPolicy::NonReleaseOnly => "仅隔离非正式版",
-            IsolationPolicy::ModLoadersAndNonRelease => "隔离 Mod 版本与非正式版",
-            IsolationPolicy::All => "全部隔离",
-        }
-    }
-}
-
 /// 版本级隔离覆盖：让单个版本无视全局档位强制开/关，或跟随全局。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

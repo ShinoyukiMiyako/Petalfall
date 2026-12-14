@@ -111,12 +111,16 @@ export const ISOLATION_COPY = {
   setting: "隔离档位",
   note: "已有实例的存档不会移动。",
   recommended: "推荐",
-  /** 改档位会让跟随全局、原本共用存档的实例换到自己的文件夹，而共用的 saves 里有存档时先确认。 */
+  /** 改档位会让跟随全局的实例换到自己的文件夹（共用的 saves 里有存档时），或换回共用的 .minecraft 时先确认。 */
   confirmTitle: "更改隔离档位？",
-  confirmBody: (count: number, saves: string) =>
+  confirmIsolated: (count: number, saves: string) =>
     count === 1
       ? `1 个实例将改用自己的文件夹，${saves} 中的存档在该实例中将不再显示。原有存档不会移动，需要时可在该实例的存档卡中导入。`
       : `${count} 个实例将改用各自的文件夹，${saves} 中的存档在这些实例中将不再显示。原有存档不会移动，需要时可在这些实例的存档卡中导入。`,
+  confirmShared: (count: number) =>
+    count === 1 ? "1 个实例将改用共用的 .minecraft，该实例文件夹中的 config 与游戏设置将不再生效。" : `${count} 个实例将改用共用的 .minecraft，这些实例文件夹中的 config 与游戏设置将不再生效。`,
+  /** 两种实例都有时两段接着写。 */
+  confirmBody: (sentences: readonly string[]) => sentences.join(""),
   confirmLabel: "更改档位",
 } as const;
 

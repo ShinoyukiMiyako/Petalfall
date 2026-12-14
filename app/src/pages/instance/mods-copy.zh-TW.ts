@@ -330,14 +330,6 @@ export const SETTINGS_COPY = {
   settingsError: "無法讀取實例設定",
 } satisfies Copy<typeof zh.SETTINGS_COPY>;
 
-export const ISOLATION_POLICY_LABEL = {
-  disabled: "不隔離",
-  mod_loaders_only: "僅隔離載入器版本",
-  non_release_only: "僅隔離非正式版本",
-  mod_loaders_and_non_release: "隔離載入器與非正式版本",
-  all: "隔離全部版本",
-} satisfies Copy<typeof zh.ISOLATION_POLICY_LABEL>;
-
 export const JVM_PRESET_LABEL = {
   g1: "G1 回收器",
   zgc: "分代 ZGC",

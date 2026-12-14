@@ -117,10 +117,15 @@ export const ISOLATION_COPY = {
   note: "Worlds in existing instances won't be moved.",
   recommended: "Recommended",
   confirmTitle: "Change isolation level?",
-  confirmBody: (count, saves) =>
+  confirmIsolated: (count, saves) =>
     count === 1
       ? `1 instance will switch to its own folder, and the worlds in ${saves} will no longer appear in it. Those worlds stay where they are and can be imported from the instance's Worlds card if needed.`
       : `${count} instances will switch to their own folders, and the worlds in ${saves} will no longer appear in them. Those worlds stay where they are and can be imported from each instance's Worlds card if needed.`,
+  confirmShared: (count) =>
+    count === 1
+      ? "1 instance will switch to the shared .minecraft, and the configs and game options in its folder will no longer take effect."
+      : `${count} instances will switch to the shared .minecraft, and the configs and game options in their folders will no longer take effect.`,
+  confirmBody: (sentences) => sentences.join(" "),
   confirmLabel: "Change level",
 } satisfies Copy<typeof zh.ISOLATION_COPY>;
 

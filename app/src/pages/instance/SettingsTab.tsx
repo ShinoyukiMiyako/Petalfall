@@ -41,9 +41,10 @@ import { Tag } from "../../ui/Tag";
 import { Textarea } from "../../ui/Textarea";
 import { TextInput } from "../../ui/TextInput";
 import { Toggle } from "../../ui/Toggle";
+import { isolationLabel } from "../settings/copy";
 import { NoteSlot } from "../shared/NoteSlot";
 import { AppearanceCard } from "./AppearanceCard";
-import { ISOLATION_POLICY_LABEL, JVM_PRESET_LABEL, SETTINGS_COPY } from "./copy";
+import { JVM_PRESET_LABEL, SETTINGS_COPY } from "./copy";
 import { useJavaInfo, useMemoryInfo, type JavaInfo, type JavaInfoSource, type MemoryInfo } from "./hooks";
 import styles from "./instance.module.css";
 import { ISOLATION_SWITCH_COPY } from "./isolation-copy";
@@ -757,8 +758,8 @@ function WindowRows({ inst, editor, ops }: { inst: InstanceSummary; editor: Sett
       ? null
       : // 生效值隔离而策略不隔离，只能是强制隔离：照策略写「独立存放」读起来和「不隔离」自相矛盾，要把原因说出来
         followIsolated && !isolationByPolicy(policy, inst)
-        ? SETTINGS_COPY.isolationFollowForcedNote(ISOLATION_POLICY_LABEL[policy])
-        : SETTINGS_COPY.isolationFollowNote(ISOLATION_POLICY_LABEL[policy], followIsolated);
+        ? SETTINGS_COPY.isolationFollowForcedNote(isolationLabel(policy))
+        : SETTINGS_COPY.isolationFollowNote(isolationLabel(policy), followIsolated);
   const isolationNote = s.isolation === "enabled" ? SETTINGS_COPY.isolationOnNote : s.isolation === "disabled" ? offNote : followNote;
   // 三种说明行数不同：说明槽按最长的那条占位，切换隔离时这一行不变高，分段控件不在指针下跳
   const isolationNotes = followNote === null ? [SETTINGS_COPY.isolationOnNote, offNote] : [SETTINGS_COPY.isolationOnNote, offNote, followNote];

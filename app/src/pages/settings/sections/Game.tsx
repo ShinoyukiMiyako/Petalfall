@@ -43,6 +43,7 @@ import {
   GAME_DIR_COPY,
   ISOLATION_COPY,
   ISOLATION_OPTIONS,
+  isolationConfirmBody,
   KEEP_PER_WORLD_OPTIONS,
   LOAD_COPY,
   MAX_TOTAL_GB_OPTIONS,
@@ -51,7 +52,7 @@ import {
   RECOMMENDED_ISOLATION,
   WORLD_BACKUP_COPY,
 } from "../copy";
-import { isolationMovers, overAvailable, sharedSavesPath, unrecorded } from "../game-model";
+import { isolationLeavers, isolationMovers, overAvailable, sharedSavesPath, unrecorded } from "../game-model";
 import { InstanceStack } from "../InstanceStack";
 import { LauncherSettingsEntry } from "../LauncherSettingsModal";
 import { useLoadedSettings } from "../SettingsGate";
@@ -221,14 +222,15 @@ function IsolationCard() {
   const instances = useLauncherSelector((s) => s.instances);
   const { confirm } = useShell();
   const write = useSettingWrite(settings.isolationPolicy, ISOLATION_COPY.setting, (isolationPolicy: Isolation) => actions.updateSettings({ isolationPolicy }));
-  // 一次影响一批实例，不替它们搬存档：有实例会因此看不到共用的存档时先说清，确认了才改
+  // 一次影响一批实例，不替它们搬存档：有实例会因此看不到共用的存档，或换回共用目录、自己文件夹里的设置不再生效时先说清，确认了才改
   const change = (next: Isolation) => {
-    const movers = isolationMovers(instances, next).length;
-    if (movers === 0) {
+    const isolated = isolationMovers(instances, next).length;
+    const shared = isolationLeavers(instances, write.value, next).length;
+    if (isolated === 0 && shared === 0) {
       write.set(next);
       return;
     }
-    void confirm({ title: ISOLATION_COPY.confirmTitle, body: ISOLATION_COPY.confirmBody(movers, sharedSavesPath(settings.gameDir)), confirmLabel: ISOLATION_COPY.confirmLabel }).then((ok) => {
+    void confirm({ title: ISOLATION_COPY.confirmTitle, body: isolationConfirmBody(isolated, shared, sharedSavesPath(settings.gameDir)), confirmLabel: ISOLATION_COPY.confirmLabel }).then((ok) => {
       if (ok) write.set(next);
     });
   };
