@@ -458,7 +458,9 @@ pub(crate) async fn install_modpack_with_hash(
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let task = tasks.register(task_id)?;
-    let petalfall = snapshot.with_cancel(task.token().clone());
+    let petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     // 占用守卫与实例名放在导入的 future 之外：取消宽限期满时 run 会丢弃 future，实例名得一直占到下面
     // 按名字清理完半成品，否则清理前的空档里别的命令就能动这个目录。一起留着的还有「实例目录是不是这次导入
     // 建的」的记号：future 被丢弃之后只有它说得清名下的目录归谁。

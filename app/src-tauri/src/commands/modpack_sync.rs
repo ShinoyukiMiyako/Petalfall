@@ -1020,6 +1020,7 @@ async fn update_modpack_with_revocations(
     let committed = Arc::new(AtomicBool::new(false));
     let mut petalfall = snapshot
         .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone())
         .with_apply_committed(Arc::clone(&committed));
     if let Some(list) = revocation_list.clone() {
         petalfall = petalfall.with_revocations(list);
@@ -1161,6 +1162,7 @@ async fn rollback_modpack_with_revocations(
     let committed = Arc::new(AtomicBool::new(false));
     let mut petalfall = snapshot
         .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone())
         .with_apply_committed(Arc::clone(&committed));
     if let Some(list) = revocation_list {
         petalfall = petalfall.with_revocations(list);
@@ -1249,6 +1251,7 @@ async fn adopt_modpack_files_with_revocations(
     let committed = Arc::new(AtomicBool::new(false));
     let mut petalfall = snapshot
         .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone())
         .with_apply_committed(Arc::clone(&committed));
     if let Some(list) = revocation_list {
         petalfall = petalfall.with_revocations(list);

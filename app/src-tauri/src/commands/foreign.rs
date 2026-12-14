@@ -270,7 +270,9 @@ pub(crate) async fn import_foreign_instance_with(
     let snapshot = facade.snapshot().await;
     ensure_game_dir(&snapshot, game_dir)?;
     let task = tasks.register(task_id)?;
-    let petalfall = snapshot.with_cancel(task.token().clone());
+    let petalfall = snapshot
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     // 占用守卫、实例名与「实例目录是不是这次导入建的」记号放在导入的 future 之外，理由同 install_modpack_with：
     // 取消宽限期满时 future 被丢弃，名字得一直占到下面按名字清理完半成品。
     let reserved: Mutex<Option<(String, ChainGuard, InstanceDirCreated)>> = Mutex::new(None);

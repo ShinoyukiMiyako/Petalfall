@@ -19,7 +19,7 @@ use petalfall_base::fs::DataDirResolution;
 use petalfall_base::retry::RetryPolicy;
 use petalfall_download::{
     CancellationToken, DownloadConfig, DownloadGate, DownloadPool, DownloadProgress, DownloadTask,
-    Downloader, MirrorResolver, SourceHealth, SourceResolver, SourceSpeedCache,
+    Downloader, MirrorResolver, PauseSwitch, SourceHealth, SourceResolver, SourceSpeedCache,
 };
 use petalfall_install::{GameLayout, InstallContext, VERSION_MANIFEST_V2};
 use petalfall_instance::IsolationPolicy;
@@ -184,6 +184,8 @@ pub struct Petalfall {
     msa_fallback_client_id: Option<String>,
     /// 长任务快照上挂的取消令牌；常驻门面上恒为 `None`。
     cancel: Option<CancellationToken>,
+    /// 长任务快照上挂的暂停开关；常驻门面与不能暂停的任务为 `None`。
+    pause: Option<Arc<PauseSwitch>>,
     /// 整合包更新或回滚任务跨过「写下应用日志」后的单调标记；常驻门面上恒为 `None`。
     apply_committed: Option<Arc<AtomicBool>>,
     /// 挂在任务快照上的当前生效吊销列表；供整合包更新、回滚与续做在落盘前做文件级哈希复核。
@@ -319,6 +321,7 @@ impl Petalfall {
             msa_endpoints: MsaEndpoints::default(),
             msa_fallback_client_id: crate::auth::fallback_msa_client_id(),
             cancel: None,
+            pause: None,
             apply_committed: None,
             revocations: None,
             app_version: None,
@@ -414,6 +417,16 @@ impl Petalfall {
     /// 检查令牌，触发后以「已取消」返回并清掉临时文件。常驻门面不应挂令牌。
     pub fn with_cancel(mut self, token: CancellationToken) -> Self {
         self.cancel = Some(token);
+        self
+    }
+
+    /// 给这份门面挂上任务的暂停开关，返回挂好的门面。
+    ///
+    /// 之后经它装配的下载池（安装、装 Mod、整合包、Java 运行时）都看这个开关：暂停期间不派新文件、不发新请求，
+    /// 在读的连接断开，继续后从断点接着下。不下载的步骤（执行加载器安装器、解压）照常做完，到下一次下载前停住。
+    /// 玩家正等着的下载（启动前补文件）不挂，常驻门面不应挂。
+    pub fn with_pause(mut self, pause: Arc<PauseSwitch>) -> Self {
+        self.pause = Some(pause);
         self
     }
 
@@ -701,7 +714,7 @@ impl Petalfall {
         }
     }
 
-    /// 按当前配置的下载源策略与并发上限装配一个批量下载池；门面挂了取消令牌时池也挂上。
+    /// 按当前配置的下载源策略与并发上限装配一个批量下载池；门面挂了取消令牌、暂停开关时池也挂上。
     pub(crate) fn download_pool(&self) -> DownloadPool {
         let config = self.download_config();
         #[cfg(test)]
@@ -727,6 +740,10 @@ impl Petalfall {
                     self.guarded_lan.clone(),
                 )
                 .with_gate(self.download_gate.clone());
+        let downloader = match &self.pause {
+            Some(pause) => downloader.with_pause(pause.clone()),
+            None => downloader,
+        };
         let pool = DownloadPool::new(downloader, self.config.download_concurrency);
         match &self.cancel {
             Some(token) => pool.with_cancel(token.clone()),
@@ -973,6 +990,7 @@ impl Petalfall {
             msa_endpoints: MsaEndpoints::default(),
             msa_fallback_client_id: None,
             cancel: None,
+            pause: None,
             apply_committed: None,
             revocations: None,
             app_version: None,
@@ -1346,6 +1364,40 @@ mod tests {
             .unwrap_err();
         assert!(err.is_cancelled(), "实际：{err:?}");
         assert!(petalfall.cancel.is_none(), "常驻门面不应被快照的令牌影响");
+    }
+
+    /// 快照挂了暂停开关后装配的下载池：暂停着一个请求都不发，继续后照常下完；常驻门面不受影响。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn snapshot_with_pause_holds_its_download_pools() {
+        use wiremock::matchers::method;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![1u8; 4096]))
+            .mount(&server)
+            .await;
+        let petalfall = test_petalfall();
+        let pause = Arc::new(PauseSwitch::new());
+        pause.pause();
+        let snapshot = petalfall.clone().with_pause(pause.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let task = DownloadTask::new(format!("{}/a.bin", server.uri()), dir.path().join("a.bin"))
+            .with_size(4096);
+
+        let download = tokio::spawn(async move {
+            snapshot
+                .download_pool()
+                .download_all(vec![task], None)
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(server.received_requests().await.unwrap().is_empty());
+        assert!(!download.is_finished());
+        pause.resume();
+        let report = download.await.unwrap().unwrap();
+        assert!(report.is_success(), "{:?}", report.failures);
+        assert!(petalfall.pause.is_none(), "常驻门面不应被快照的开关影响");
     }
 
     /// 进度转发：池里一批下载的快照被节流成 Download 事件，最后一条是完成态且带总字节数；

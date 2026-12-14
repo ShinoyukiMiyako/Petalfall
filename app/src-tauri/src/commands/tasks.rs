@@ -94,6 +94,26 @@ pub async fn cancel_task(
     Ok(tasks.cancel(&task_id))
 }
 
+/// 暂停一个下载任务：不再派新文件、不发新请求，在读的连接断开、已下载的部分留着。返回该任务此刻是否在运行；
+/// 不在运行时同样记下这个 id，组合任务的下一项或晚到的登记直接暂停着开始。不下载的步骤照常做完，到下一次下载前停住；
+/// 没挂暂停开关的命令（启动）不受影响。只在本次运行内有效。
+#[tauri::command]
+pub async fn pause_task(
+    task_id: String,
+    tasks: State<'_, TaskRegistry>,
+) -> Result<bool, CommandError> {
+    Ok(tasks.pause(&task_id))
+}
+
+/// 继续一个暂停的下载任务：各路从断点发 Range 接着下，服务器不支持分段的那个文件从头下。返回该任务此刻是否在运行。
+#[tauri::command]
+pub async fn resume_task(
+    task_id: String,
+    tasks: State<'_, TaskRegistry>,
+) -> Result<bool, CommandError> {
+    Ok(tasks.resume(&task_id))
+}
+
 /// 整份写入前端任务表到 `<数据目录>/tasks.json`。每项必须带非空、互不重复的字符串 `id`。
 ///
 /// `seq` 是前端给这份的序号，从 1 起单调递增。不比已落盘那份的序号大时，这份是晚到的旧版本，

@@ -384,7 +384,9 @@ pub(crate) async fn upgrade_instance_with(
         ensure_shared_saves_readable(&petalfall, locks, sessions, &request.id).await?;
     }
     let task = tasks.register(task_id)?;
-    let petalfall = petalfall.with_cancel(task.token().clone());
+    let petalfall = petalfall
+        .with_cancel(task.token().clone())
+        .with_pause(task.pause().clone());
     // 不走 TaskHandle::run：门面在各阶段自己看令牌，取消或失败时按升级记录退回、退回做完才返回。宽限期满丢弃 future
     // 会让退回停在半途，留下版本 JSON 已换、Mod 未动的实例，实例占用却已放开。
     let outcome = petalfall
