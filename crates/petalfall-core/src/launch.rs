@@ -2376,6 +2376,7 @@ impl Petalfall {
         reporter: &mut Reporter<'_>,
     ) -> Result<JavaInstallation, LaunchFailed> {
         reporter.info(format!("下载 Java {major} 托管运行时")).await;
+        let _turn = self.runtime_turn(major).await?;
         let install_dir = crate::java::runtime_install_dir(self.data_dir(), major);
         self.prepare_sources().await?;
         let plan = self

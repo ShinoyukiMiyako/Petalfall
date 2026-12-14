@@ -18,6 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use petalfall_base::PathLocks;
 use petalfall_download::DownloadTask;
 use petalfall_java::{
     DetectScope, DetectSource, InstalledRuntime, JAVA_EXE, JavaInstallation, JavaRunner,
@@ -37,6 +38,11 @@ const PROBE_CACHE_FILE: &str = "java-probe-cache.json";
 /// `<主版本>.old-<Unix 毫秒>/` 再删除。不放在 `runtime/` 下：托管目录被当作运行时来源扫描，下载到一半或等着
 /// 替换的新版本不能被启动挑中。
 pub(crate) const RUNTIME_UPDATE_DIR: &str = "runtime-update";
+
+/// 同一个托管运行时目录同一时刻只许一件事改它。启动时补齐与下载 Java 直接往 `runtime/<主版本>` 里写，「更新 Java」
+/// 先下到暂存目录再整份换进来；两边交错时，换目录那一步要么改名失败，要么把补到一半的目录换走。前端的任务队列不会
+/// 把 Java 任务与启动排开，只能在这里排队。键是运行时目录，不同数据目录互不相干。
+static RUNTIME_TURNS: PathLocks = PathLocks::new();
 
 /// 托管的一个运行时在 Mojang 清单上有新版本。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -296,6 +302,7 @@ impl Petalfall {
         manifest_url: String,
         events: Option<&EventSink>,
     ) -> Result<InstalledRuntime> {
+        let _turn = self.runtime_turn(required_major).await?;
         let install_dir = runtime_install_dir(self.data_dir(), required_major);
         emit(
             events,
@@ -334,6 +341,21 @@ impl Petalfall {
         Ok(())
     }
 
+    /// 占住 `major` 的托管运行时目录，见 [`RUNTIME_TURNS`]。等的时候响应取消：占着的那一边可能正在下几百兆的运行时。
+    pub(crate) async fn runtime_turn(
+        &self,
+        major: u32,
+    ) -> Result<tokio::sync::OwnedMutexGuard<()>> {
+        let slot = RUNTIME_TURNS.slot(&runtime_install_dir(self.data_dir(), major));
+        match self.cancel_token() {
+            Some(token) => token
+                .run_until_cancelled(slot.lock_owned())
+                .await
+                .ok_or_else(|| petalfall_download::Error::Cancelled.into()),
+            None => Ok(slot.lock_owned().await),
+        }
+    }
+
     /// 比较托管目录里的各个运行时与 Mojang 清单，列出有新版本的，按主版本排列。没有托管运行时时不联网。
     ///
     /// 只取总清单、不测下载源：与新建实例页读版本列表一样，沿用已有的测速结论。
@@ -370,7 +392,8 @@ impl Petalfall {
     /// 新版本先整份下载到 `runtime-update/<主版本>/`，能运行（`java -version` 答得出）且文件齐全后才替换。替换是把
     /// 旧目录移开、新目录移进 `runtime/<主版本>`：路径不变，固定了这个 Java 的实例与显卡偏好照常有效。下载或验证失败时
     /// 旧版本原样留着。旧版本正被进程使用时不替换，返回 [`JavaUpdateOutcome::Deferred`]，已下载的文件留给下一次，
-    /// 那时按 sha1 跳过、不再下载。系统里别处装的 Java 不碰。
+    /// 那时按 sha1 跳过、不再下载。系统里别处装的 Java 不碰。与同一主版本的下载、启动时补齐排队进行（见
+    /// [`RUNTIME_TURNS`]）。
     pub async fn update_java(
         &self,
         required_major: u32,
@@ -392,6 +415,7 @@ impl Petalfall {
         env: &JavaEnv,
         in_use: InUseProbe,
     ) -> Result<JavaUpdateOutcome> {
+        let _turn = self.runtime_turn(required_major).await?;
         let home = runtime_install_dir(self.data_dir(), required_major);
         let staging = self.data_dir().join(RUNTIME_UPDATE_DIR);
         let staged = staging.join(required_major.to_string());
@@ -1943,6 +1967,49 @@ pub(crate) mod tests {
             1,
             "已下载的文件不再下载"
         );
+    }
+
+    /// 同一主版本的运行时目录被占着时，下载与更新都不动手，等它放开才开始。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn downloads_and_updates_of_one_major_wait_their_turn() {
+        let (old, old_manifest, new, new_manifest) = old_and_new_runtimes().await;
+        let dir = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_with(PetalfallConfig::default(), dir.path());
+        let home = runtime_install_dir(dir.path(), 17);
+        let pause = std::time::Duration::from_millis(500);
+
+        let held = petalfall.runtime_turn(17).await.unwrap();
+        let install = tokio::spawn({
+            let petalfall = petalfall.clone();
+            async move { petalfall.install_java_from(17, old_manifest, None).await }
+        });
+        tokio::time::sleep(pause).await;
+        assert!(!install.is_finished(), "目录被占着时下载不该开始");
+        assert_eq!(requests_to(&old, "/all.json").await, 0);
+        drop(held);
+        install.await.unwrap().unwrap();
+        assert_eq!(std::fs::read(java_exe_in_home(&home)).unwrap(), JAVA_17_0_8);
+
+        let held = petalfall.runtime_turn(17).await.unwrap();
+        let update = tokio::spawn({
+            let petalfall = petalfall.clone();
+            async move {
+                let env = release_env(new_manifest);
+                petalfall
+                    .update_java_with(17, None, &env, never_in_use())
+                    .await
+            }
+        });
+        tokio::time::sleep(pause).await;
+        assert!(!update.is_finished(), "目录被占着时更新不该开始");
+        assert_eq!(requests_to(&new, "/all.json").await, 0);
+        drop(held);
+        let outcome = update.await.unwrap().unwrap();
+        assert!(
+            matches!(outcome, JavaUpdateOutcome::Updated { .. }),
+            "实际：{outcome:?}"
+        );
+        assert_eq!(std::fs::read(java_exe_in_home(&home)).unwrap(), JAVA_17_0_9);
     }
 
     /// 下载失败、新版本跑不起来时旧版本原样留着。
