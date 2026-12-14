@@ -24,7 +24,7 @@ export const SUBSCRIBE_SIGNED_COPY = {
   /** 固定风险声明，不可跳过，不提供不再提示选项。 */
   trustWarning: "订阅之后，这位服主今后可以在这台电脑上运行任何程序。请只订阅信任的服务器。",
   /** 第三方文字来源标注。 */
-  ownerAuthoredNote: "以下名称、说明与更新日志由服主提供",
+  ownerAuthoredNote: "以下名称、简介与更新说明由服主提供",
   /** HTTP 不加密提示。 */
   unencryptedWarning: "传输不加密：内容受签名保护，但网络上的其他人能看到下载了哪些文件",
   /** 未能向平台核对时的说明。 */

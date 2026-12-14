@@ -232,7 +232,7 @@ describe("SignedPackCard：交互操作", () => {
     expect(callsOf(ipc, "set_signed_mode")).toEqual([{ id: ID, mode: "auto" }]);
   });
 
-  it("勾选可选组调用 set_signed_groups，状态行改说下次启动时应用；点「用新链接重新订阅」触发回调", async () => {
+  it("勾选可选组调用 set_signed_groups，状态行改说下次启动或立即更新时应用；点「用新链接重新订阅」触发回调", async () => {
     const onResubscribe = vi.fn();
     await mountCard(makeMockSignedStatus({ selected_groups: ["shaders"] }), { onResubscribe });
     const voiceCheckbox = view?.container.querySelector<HTMLButtonElement>('[data-signed-group="voice"] [role="checkbox"]');

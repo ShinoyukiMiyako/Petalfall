@@ -95,4 +95,6 @@ export const NO_ACCOUNT_COPY = {
   addOffline: "添加离线账户",
   addMicrosoft: "添加微软账户",
   addAuthlib: "外置登录",
+  /** 断网时微软与外置登录按钮的禁用原因，与账户页添加卡的说法一致。 */
+  needsNetwork: "联网后才能登录",
 } as const;

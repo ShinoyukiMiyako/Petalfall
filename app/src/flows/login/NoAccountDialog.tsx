@@ -8,6 +8,7 @@ import { ACTION_ERROR, MSA_CLIENT_ID_MISSING, NO_ACCOUNT_COPY } from "../../copy
 import { useRunner } from "../../shell/useRunner";
 import { useLauncherActions, useLauncherSelector } from "../../state/launcher";
 import type { LoginIntent } from "../../state/login";
+import { useOnline } from "../../state/online";
 import { microsoftLoginUnavailable } from "../../state/selectors";
 import { Button } from "../../ui/Button";
 import { LOGIN_ERROR } from "../../copy/login";
@@ -18,6 +19,11 @@ export const NoAccountDialog = memo(function NoAccountDialog({ intent, report }:
   const actions = useLauncherActions();
   const run = useRunner();
   const microsoftUnavailable = useLauncherSelector(microsoftLoginUnavailable);
+  const online = useOnline();
+  // 与账户页的添加卡同一判法：断网时要联网的两种登录提交了也必然失败，先带原因禁用；缺 client_id 的原因优先
+  const networkReason = online ? undefined : NO_ACCOUNT_COPY.needsNetwork;
+  const microsoftReason = microsoftUnavailable ? MSA_CLIENT_ID_MISSING.reason : networkReason;
+  const offlineFirst = microsoftReason !== undefined;
   const close = () => void run(() => actions.closeLogin(), LOGIN_ERROR.close);
   useReportView(report, {
     kind: "no_account",
@@ -29,7 +35,7 @@ export const NoAccountDialog = memo(function NoAccountDialog({ intent, report }:
     onClose: close,
     layoutKey: "",
     footerStart: (
-      <Button variant="ghost" icon="server" onClick={() => void run(() => actions.openLogin("authlib", intent), ACTION_ERROR.authlib)}>
+      <Button variant="ghost" icon="server" disabledReason={networkReason} onClick={() => void run(() => actions.openLogin("authlib", intent), ACTION_ERROR.authlib)}>
         {NO_ACCOUNT_COPY.addAuthlib}
       </Button>
     ),
@@ -37,16 +43,16 @@ export const NoAccountDialog = memo(function NoAccountDialog({ intent, report }:
       // 微软登录用不了时，主按钮与初始焦点让给离线账户，回车落在能用的那个上
       <>
         <Button
-          variant={microsoftUnavailable ? "primary" : "secondary"}
-          data-autofocus={microsoftUnavailable ? "" : undefined}
+          variant={offlineFirst ? "primary" : "secondary"}
+          data-autofocus={offlineFirst ? "" : undefined}
           onClick={() => void run(() => actions.openLogin("offline", intent), ACTION_ERROR.addOffline)}
         >
           {NO_ACCOUNT_COPY.addOffline}
         </Button>
         <Button
-          variant={microsoftUnavailable ? "secondary" : "primary"}
-          data-autofocus={microsoftUnavailable ? undefined : ""}
-          disabledReason={microsoftUnavailable ? MSA_CLIENT_ID_MISSING.reason : undefined}
+          variant={offlineFirst ? "secondary" : "primary"}
+          data-autofocus={offlineFirst ? undefined : ""}
+          disabledReason={microsoftReason}
           onClick={() => void run(() => actions.openLogin("microsoft", intent), ACTION_ERROR.microsoftLogin)}
         >
           {NO_ACCOUNT_COPY.addMicrosoft}

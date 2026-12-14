@@ -243,6 +243,39 @@ describe("暂无账户", () => {
     expect(title()).toBe(NO_ACCOUNT_COPY.title);
     expect(button(NO_ACCOUNT_COPY.addOffline).getAttribute("aria-disabled")).toBeNull();
   });
+
+  it("断网：微软与外置登录带「联网后才能登录」置灰，主按钮与初始焦点让给离线账户，点了不换内容", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    bootOverrides(ipc, { accounts: [], instances: [instanceDto("生存")] });
+    ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
+    await mount();
+    await act(async () => {
+      await launcher.actions.launch("生存");
+    });
+    await flush();
+    expect(title()).toBe(NO_ACCOUNT_COPY.title);
+    const microsoft = button(NO_ACCOUNT_COPY.addMicrosoft);
+    const authlib = button(NO_ACCOUNT_COPY.addAuthlib);
+    const offline = button(NO_ACCOUNT_COPY.addOffline);
+    expect([microsoft.getAttribute("aria-disabled"), authlib.getAttribute("aria-disabled"), offline.getAttribute("aria-disabled")]).toEqual(["true", "true", null]);
+    expect([offline.dataset.variant, microsoft.dataset.variant]).toEqual(["primary", "secondary"]);
+    expect([offline.hasAttribute("data-autofocus"), microsoft.hasAttribute("data-autofocus")]).toEqual([true, false]);
+    const host = microsoft.closest("[data-tooltip-host]");
+    if (host === null) throw new Error("微软登录按钮外面没有提示宿主");
+    act(() => {
+      host.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(NO_ACCOUNT_COPY.needsNetwork);
+    act(() => microsoft.click());
+    act(() => authlib.click());
+    await flush();
+    expect(callsOf(ipc, "microsoft_login")).toEqual([]);
+    expect(launcher.state.login?.kind).toBe("no_account");
+    expect(title()).toBe(NO_ACCOUNT_COPY.title);
+  });
 });
 
 describe("离线账户弹窗", () => {

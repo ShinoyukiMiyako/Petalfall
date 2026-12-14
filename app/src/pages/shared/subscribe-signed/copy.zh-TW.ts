@@ -23,7 +23,7 @@ export const SUBSCRIBE_SIGNED_COPY = {
   resubscribing: "正在更換訂閱…",
   noGameDir: "尚未讀取到目前的遊戲目錄，請稍後重試",
   trustWarning: "訂閱之後，這位服主今後可以在這台電腦上執行任何程式。請只訂閱信任的伺服器。",
-  ownerAuthoredNote: "以下名稱、簡介與更新日誌由服主提供",
+  ownerAuthoredNote: "以下名稱、簡介與更新說明由服主提供",
   unencryptedWarning: "傳輸未加密：內容受簽章保護，但網路上的其他人能看到下載了哪些檔案",
   platformUncheckedWarning: "未能向 Modrinth 或 CurseForge 核對部分檔案的來源，未核對的檔案一律列為服主提供。",
   restrictedConfirm: {
