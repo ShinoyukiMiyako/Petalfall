@@ -552,7 +552,7 @@ describe("升级游戏版本：不隔离的实例", () => {
     await openShared();
     expect(textOf(dialog())).not.toContain("当前无法升级");
     expect(textOf(dialog())).toContain("副本将使用独立的文件夹，不再与其他实例共用存档。请勾选要复制到副本的存档，游戏目录中的原存档保持不变。");
-    expect(textOf(dialog())).toContain("按键设置与服务器列表将一并复制。");
+    expect(textOf(dialog())).toContain("按键设置、服务器列表与 OptiFine 设置将一并复制。");
     expect(textOf(dialog())).toContain("共用文件夹里的 Mod、资源包、光影与 config 不会复制。");
     expect(button("升级", dialog()).getAttribute("aria-disabled")).toBeNull();
     click(cloneSwitch());
@@ -681,7 +681,7 @@ describe("原版实例安装加载器", () => {
     await pick("加载器", "Fabric");
     expect(textOf(control("加载器版本"))).toContain("0.16.14（推荐）");
     await answer(TO_FABRIC, previewDto(TO_FABRIC, { id: VANILLA, current: { mc_version: "1.21.1", loader: null, loader_version: null, optifine: null }, isolated: false, mods: [], blockers: [{ kind: "not_isolated" }] }));
-    expect(textOf(dialog())).toContain("按键设置与服务器列表将一并复制。");
+    expect(textOf(dialog())).toContain("按键设置、服务器列表与 OptiFine 设置将一并复制。");
     expect(textOf(dialog())).toContain("共用文件夹里的 Mod、资源包、光影与 config 不会复制。");
     // 改成在副本上安装时，转隔离的是副本
     click(cloneSwitch());
