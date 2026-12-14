@@ -176,6 +176,8 @@ describe("从其他启动器导入：选实例", () => {
     await mount();
     await openDialog();
     expect(groupTitles()).toEqual(["Prism Launcher", "Modrinth App", "官方启动器"]);
+    // 读屏读到的列表名：名称以字母结尾时与「中的实例」之间留空格，以汉字结尾时不留
+    expect(live("ul[aria-label]").map((ul) => ul.getAttribute("aria-label"))).toEqual(["Prism Launcher 中的实例", "Modrinth App 中的实例", "官方启动器中的实例"]);
     expect(text()).toContain(PRISM_ROOT);
     expect(instanceRow("樱花小镇").textContent).toBe("樱花小镇1.21.1 · Fabric");
     // 带标签的行只有标题是按钮，标签在行尾
