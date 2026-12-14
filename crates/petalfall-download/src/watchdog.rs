@@ -9,6 +9,9 @@
 //! 低于阈值。这时放弃终点只会白丢在途分片，还把正常的主机记成故障，最后全落到恰恰更慢的源上。
 //! 所以 `LinkMeter` 记下整条链路的总字节与各传输占着的连接，判慢前先分清这笔账算谁的（见 `Tally::blame`）。
 //!
+//! 慢也可能是落樱自己限速限出来的：窗口里有读取在下载闸前等过（[`crate::gate`]），这个窗口就不判慢。
+//! 限速占满时总速率本来就到不了链路下限，各条的份额也由闸上的排队而不是链路决定，哪一条都算不到终点头上。
+//!
 //! 只盯声明大小超过 [`WATCHDOG_MIN_FILE_SIZE`] 的文件：小文件一个往返就下完了，窗口都攒不满，
 //! 判慢只会白白多发请求。大小未知的文件同样不盯，因为无法排除它是小文件。
 
@@ -294,6 +297,8 @@ pub(crate) struct Tally {
     own_conns: u64,
     /// 整条链路的连接数之和，见 [`Occupancy::link`]。
     link_conns: u64,
+    /// 下载闸前有读取在等的时长，纳秒，见 [`crate::gate::DownloadGate::held`]。
+    held: u64,
 }
 
 impl Tally {
@@ -303,6 +308,7 @@ impl Tally {
             link: self.link.saturating_sub(anchor.link),
             own_conns: self.own_conns.saturating_sub(anchor.own_conns),
             link_conns: self.link_conns.saturating_sub(anchor.link_conns),
+            held: self.held.saturating_sub(anchor.held),
         }
     }
 
@@ -397,12 +403,15 @@ impl ThroughputWindow {
             .is_some_and(|(seen, elapsed)| below_rate(seen.own, elapsed, min_bytes_per_sec))
     }
 
-    /// 观察满一个窗口后的判定：本传输低于单条阈值，且账能算到谁头上才判慢。
+    /// 观察满一个窗口后的判定：本传输低于单条阈值，窗口里没有读取在下载闸前等过，且账能算到谁头上才判慢。
     pub(crate) fn verdict(&self, now: Instant, config: &WatchdogConfig) -> Option<Slow> {
         if !self.stalled(now, config.min_bytes_per_sec) {
             return None;
         }
         let (seen, elapsed) = self.span(now)?;
+        if seen.held > 0 {
+            return None;
+        }
         let cause = seen.blame(elapsed, config.link_floor_bytes_per_sec)?;
         Some(Slow {
             bytes_per_sec: self.bytes_per_sec(now)?,
@@ -475,6 +484,7 @@ async fn watch(
 ) {
     let baseline = file.wire_bytes();
     let link_baseline = file.link_bytes();
+    let held_baseline = file.held();
     let mut tally = Tally::default();
     let mut window = ThroughputWindow::new(Instant::now(), config.window);
     // 零周期会让 interval 直接 panic；配置给 0 时按 1 毫秒采样。
@@ -495,6 +505,8 @@ async fn watch(
         tally.link = file.link_bytes().saturating_sub(link_baseline);
         tally.own_conns += own_conns;
         tally.link_conns += seen.link.max(own_conns);
+        tally.held =
+            u64::try_from(file.held().saturating_sub(held_baseline).as_nanos()).unwrap_or(u64::MAX);
         window.record(now, tally);
         if let Some(slow) = window.verdict(now, &config) {
             // 先记结论再取消：观察到取消的一方读 fired 时它一定已经写好。
@@ -533,6 +545,7 @@ mod tests {
             link,
             own_conns,
             link_conns,
+            held: 0,
         }
     }
 
@@ -748,10 +761,10 @@ mod tests {
         link: &Arc<LinkMeter>,
         others: impl IntoIterator<Item = usize>,
     ) -> (FileProgress, Vec<OpenStream>) {
-        let big = FileProgress::on_link(None, link.clone());
+        let big = FileProgress::on_test_link(link.clone());
         let mut reading: Vec<_> = (0..8).map(|lane| big.open_stream(h2(lane))).collect();
         for lane in others {
-            reading.push(FileProgress::on_link(None, link.clone()).open_stream(h2(lane)));
+            reading.push(FileProgress::on_test_link(link.clone()).open_stream(h2(lane)));
         }
         assert_eq!(reading.len(), 64);
         (big, reading)
@@ -816,8 +829,8 @@ mod tests {
     #[test]
     fn an_http2_connection_counts_once_and_belongs_to_a_file_only_alone() {
         let link = Arc::new(LinkMeter::default());
-        let file = FileProgress::on_link(None, link.clone());
-        let other = FileProgress::on_link(None, link.clone());
+        let file = FileProgress::on_test_link(link.clone());
+        let other = FileProgress::on_test_link(link.clone());
 
         // 同一个文件的两个分片挤在一条连接上：整条归它，算一条。
         let first = file.open_stream(h2(0));
@@ -934,6 +947,63 @@ mod tests {
         assert_eq!(window.verdict(t0 + secs(2), &config), Some(silent()));
     }
 
+    /// 窗口里有读取在下载闸前等过：总速率见底、独自一条都不判慢，那是落樱自己限出来的。等过的那一段滑出
+    /// 窗口之后照常判。
+    #[test]
+    fn a_window_with_reads_held_at_the_gate_is_never_judged() {
+        let t0 = Instant::now();
+        let config = WatchdogConfig::default();
+        let mut window = ThroughputWindow::new(t0, secs(10));
+        let mut tally = Tally::default();
+        for n in 1..=20 {
+            // 独自一条、每秒只读到 1 KiB；前 3 秒一直有读取在闸前等着。
+            tally.own += KIB;
+            tally.link += KIB;
+            tally.own_conns += 1;
+            tally.link_conns += 1;
+            if n <= 3 {
+                tally.held += 1_000_000_000;
+            }
+            window.record(t0 + secs(n), tally);
+            let verdict = window.verdict(t0 + secs(n), &config);
+            if n <= 12 {
+                assert_eq!(verdict, None, "第 {n} 秒窗口里还有等过的那一段");
+            } else {
+                assert_eq!(
+                    verdict.map(|slow| slow.cause),
+                    Some(SlowCause::Endpoint),
+                    "第 {n} 秒等过的那一段已滑出窗口"
+                );
+            }
+        }
+    }
+
+    /// 限速占满时，独自下载的大文件慢到判慢线以下也不开火。
+    #[tokio::test]
+    async fn reads_held_at_the_gate_keep_the_token_alive() {
+        use crate::gate::DownloadGate;
+        use std::num::NonZeroU64;
+
+        let gate = Arc::new(DownloadGate::with_limit(NonZeroU64::new(4 * KIB)));
+        let file = FileProgress::on_link(None, Arc::default(), gate.clone());
+        let reading = file.open_stream(Carrier::Dedicated);
+        let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);
+        let reader = async {
+            loop {
+                reading.ticket().admit().await;
+                reading.ticket().charge(KIB);
+                file.transferred(KIB);
+            }
+        };
+        let _ = tokio::time::timeout(Duration::from_millis(1500), reader).await;
+        assert!(gate.held() > Duration::ZERO);
+        assert!(
+            !armed.token().is_cancelled(),
+            "每秒 4 KiB 远低于判慢线，但慢在闸上"
+        );
+        assert_eq!(armed.disarm(), None);
+    }
+
     fn quick(window: Duration) -> WatchdogConfig {
         WatchdogConfig {
             window,
@@ -996,8 +1066,8 @@ mod tests {
     #[tokio::test]
     async fn a_transfer_waiting_for_headers_still_counts_as_one_stream() {
         let link = Arc::new(LinkMeter::default());
-        let file = FileProgress::on_link(None, link.clone());
-        let other = FileProgress::on_link(None, link.clone());
+        let file = FileProgress::on_test_link(link.clone());
+        let other = FileProgress::on_test_link(link.clone());
         let _reading = other.open_stream(Carrier::Dedicated);
         let armed = Armed::arm(quick(Duration::from_millis(100)), &file, None);
         let feeder = tokio::spawn(async move {
@@ -1018,7 +1088,7 @@ mod tests {
     async fn sharing_the_link_equally_keeps_the_token_alive() {
         let link = Arc::new(LinkMeter::default());
         let files: Vec<_> = (0..4)
-            .map(|_| FileProgress::on_link(None, link.clone()))
+            .map(|_| FileProgress::on_test_link(link.clone()))
             .collect();
         let _reading: Vec<_> = files
             .iter()
@@ -1065,8 +1135,8 @@ mod tests {
     #[tokio::test]
     async fn a_transfer_starved_on_a_shared_connection_is_not_fired() {
         let link = Arc::new(LinkMeter::default());
-        let file = FileProgress::on_link(None, link.clone());
-        let other = FileProgress::on_link(None, link.clone());
+        let file = FileProgress::on_test_link(link.clone());
+        let other = FileProgress::on_test_link(link.clone());
         let _starved = file.open_stream(h2(0));
         let _served = other.open_stream(h2(0));
         let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);
@@ -1084,8 +1154,8 @@ mod tests {
     #[tokio::test]
     async fn a_transfer_starved_on_its_own_connection_is_fired() {
         let link = Arc::new(LinkMeter::default());
-        let file = FileProgress::on_link(None, link.clone());
-        let other = FileProgress::on_link(None, link.clone());
+        let file = FileProgress::on_test_link(link.clone());
+        let other = FileProgress::on_test_link(link.clone());
         let _starved = file.open_stream(h2(1));
         let _served = other.open_stream(h2(0));
         let armed = Armed::arm(quick(Duration::from_millis(200)), &file, None);

@@ -318,6 +318,8 @@ pub use petalfall_auth::MsaEndpoints;
 pub use petalfall_download::CancellationToken;
 // 下载密钥被拒时命令层按平台给出码与提示。
 pub use petalfall_download::CredentialRealm;
+// 全部下载共用的闸：外壳下载自更新包时经门面取它限速。
+pub use petalfall_download::{DownloadGate, GateTicket};
 
 // 实例管理：列表、设置、内容、删除、改名、侧栏固定；按实例名新建与补全；加载器版本与版本清单概览。
 pub use instance_install::{

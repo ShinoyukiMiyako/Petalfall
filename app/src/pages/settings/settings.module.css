@@ -331,6 +331,11 @@
   width: 84px;
 }
 
+/* 放得下「1000」或「0.25」再加单位 */
+.speedLimitInput {
+  width: 128px;
+}
+
 .avatarStack {
   display: inline-flex;
   flex: none;

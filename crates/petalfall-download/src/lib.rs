@@ -18,6 +18,7 @@
 //! - [`SourceHealth`]：跨文件的源健康表，连续失败的主机熔断沉底，坏源只付一次重试的代价。
 //! - [`WatchdogConfig`]：大文件的吞吐看门狗，终点慢到窗口平均低于阈值、且不是带宽被大家分走时，
 //!   向原地址换一个终点续传。
+//! - [`DownloadGate`]：每一路读响应体之前都经过的闸，全部下载共用一个限速总量。
 //! - [`CancellationToken`]：挂到 [`DownloadPool`] 上，令牌触发后整批在文件粒度停下并清理临时文件。
 //! - [`DownloadCredential`]：挂在任务上的下载凭据（CurseForge CDN 的 `x-api-key`），引擎逐跳跟随跳转，
 //!   只有 [`CredentialScope`] 内的那一跳才带上它。
@@ -46,6 +47,7 @@ mod engine;
 pub mod chunk;
 pub mod credential;
 pub mod error;
+pub mod gate;
 pub mod health;
 pub mod pool;
 pub mod progress;
@@ -61,6 +63,7 @@ pub use engine::{
     is_download_scratch,
 };
 pub use error::{Error, Result};
+pub use gate::{DownloadGate, GateTicket};
 pub use health::{SourceHealth, is_host_fault};
 pub use pool::{BatchReport, DownloadPool, TaskFailure};
 pub use progress::DownloadProgress;
