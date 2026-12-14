@@ -216,7 +216,7 @@ export const CONFIRM_COPY = {
   }),
   cancelModpackUpdate: (taskTitle: string, instance: string) => ({
     title: `取消${quoted(taskTitle)}？`,
-    body: `若在開始取代檔案前取消，「${instance}」會維持原狀；一旦開始取代，將執行到完成為止。`,
+    body: `若在開始取代檔案前取消，「${instance}」將維持原狀。一旦開始取代，將執行到完成為止。`,
     confirmLabel: "取消任務",
   }),
   cancelAll: (count: number, body: string) => ({ title: `取消全部 ${count} 個任務？`, body, confirmLabel: "全部取消" }),
