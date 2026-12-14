@@ -335,6 +335,7 @@ export const TASK_TOAST = {
   modpackRolledBack: (instance, version) => ({ title: "整合包已回復", body: `「${instance}」已回到 ${version}` }),
   modpackAdopted: (instance, version) => ({ title: "已改用整合包的設定檔", body: `「${instance}」已改用 ${version} 中的設定檔` }),
   modpackAdoptReverted: (instance) => ({ title: "已回到改用整合包的設定檔之前", body: `「${instance}」已還原改用之前的設定檔` }),
+  modpackResolved: (instance, version) => ({ title: "已處理中斷的整合包操作", body: `「${instance}」目前版本為 ${version}` }),
   modpackBodyWithUnlinked: (body, unlinked) => `${body}。${unlinked}`,
   loaderReinstalled: (name) => ({ title: `「${name}」的載入器已重新安裝` }),
   installFinishedBeforeInterrupt: (name) => ({ title: `「${name}」已安裝完成` }),

@@ -762,6 +762,9 @@ describe("主页：最近游玩", () => {
       ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.updating],
       ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.rollingBack],
       ["中断的改用配置回到中断前：写恢复配置，不写回滚", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "adopt", pendingFrom: "6.4.1", pendingTo: "6.4.1" }), AVATAR_LINE.restoringConfig],
+      ["继续完成中断的回滚：写回滚", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "rollback", pendingFrom: "6.5.0", pendingTo: "6.4.1" }), AVATAR_LINE.rollingBack],
+      ["中断的回滚回到中断前：写更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "rollback", pendingFrom: "6.5.0", pendingTo: "6.4.1" }), AVATAR_LINE.updating],
+      ["不知道中断的是哪种操作：不分方向", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "unknown", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), AVATAR_LINE.processing],
       ["补全", "repair_instance", () => launcher.actions.repairInstance("创造"), AVATAR_LINE.installing],
     ];
 

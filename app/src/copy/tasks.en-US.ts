@@ -351,6 +351,7 @@ export const TASK_TOAST = {
   modpackRolledBack: (instance, version) => ({ title: "Modpack rolled back", body: `“${instance}” is back on ${version}` }),
   modpackAdopted: (instance, version) => ({ title: "Switched to the modpack's config files", body: `“${instance}” now uses the config files from ${version}` }),
   modpackAdoptReverted: (instance) => ({ title: "Config file switch reverted", body: `“${instance}” is back on the config files it used before the switch` }),
+  modpackResolved: (instance, version) => ({ title: "Interrupted modpack operation resolved", body: `“${instance}” is now on ${version}` }),
   modpackBodyWithUnlinked: (body, unlinked) => `${body}. ${unlinked}`,
   loaderReinstalled: (name) => ({ title: `The loader for “${name}” was reinstalled` }),
   installFinishedBeforeInterrupt: (name) => ({ title: `“${name}” is installed` }),

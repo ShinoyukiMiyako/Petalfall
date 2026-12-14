@@ -182,6 +182,7 @@ import {
   dropSuperseded,
   exportDestination,
   findDuplicate,
+  finishModpackOp,
   followMove,
   GAME_DIR_FREE_COMMANDS,
   IMPORT_WORLDS_COMMAND,
@@ -223,6 +224,7 @@ import {
   type CompositeProgress,
   WORLD_TASK_COMMANDS,
   type DownloadSnapshot,
+  type ModpackTaskOp,
   type TaskDraft,
 } from "./tasks";
 import {
@@ -440,7 +442,10 @@ export interface ModpackFinishSpec {
   instanceId: string;
   packName: string;
   mode: FinishMode;
-  /** 中断的是哪种操作（整合包状态 pending 的 kind）：继续完成改用配置的那次时，任务行与完成通知按改用配置说。 */
+  /**
+   * 中断的是哪种操作（整合包状态 pending 的 kind）：进度与完成通知按它定方向（见 tasks 的 finishModpackOp），继续完成改用配置的那次时，
+   * 任务行与完成通知按改用配置说。
+   */
   pendingKind: modpackSyncIpc.PendingApplyDto["kind"];
   /** 中断的那次操作从哪版到哪版（整合包状态 pending 的 from、to 的版本号），不知道为 null；任务详情按 mode 定方向。 */
   pendingFrom: string | null;
@@ -466,8 +471,11 @@ export type AuthlibLoginOutcome =
   | { status: "logged_in"; account: Account }
   | { status: "select_profile"; pendingId: string; serverName: string; profiles: AuthlibProfile[] };
 
-/** 整合包任务做的是哪件事，决定完成通知的说法；adopt_revert 是回到一次中断的改用配置之前。 */
-type ModpackSyncOp = "update" | "rollback" | "adopt" | "adopt_revert";
+/**
+ * 整合包任务做的是哪件事，决定完成通知的说法：界面上的几种（见 tasks 的 modpackTaskOp）之外，改用配置另记 adopt。adopt_revert 是
+ * 回到一次中断的改用配置之前，resolve 是不知道中断的是哪种操作时的收尾。
+ */
+type ModpackSyncOp = ModpackTaskOp | "adopt";
 
 /** 入队时记下的、完成落地要用的上下文。任务日志不保存它：重启后恢复的任务按命令参数推出能推出的部分。 */
 type TaskMeta =
@@ -3972,6 +3980,7 @@ export class LauncherStore {
       rollback: () => TASK_TOAST.modpackRolledBack(id, version),
       adopt: () => TASK_TOAST.modpackAdopted(id, version),
       adopt_revert: () => TASK_TOAST.modpackAdoptReverted(id),
+      resolve: () => TASK_TOAST.modpackResolved(id, version),
     }[meta.op]();
     const body = outcome.unlinked.length === 0 ? copy.body : TASK_TOAST.modpackBodyWithUnlinked(copy.body, MODPACK_SYNC_COPY.unlinkedToast(outcome.unlinked.length));
     const action: ToastAction | undefined = elsewhere === null ? { label: TASK_TOAST.viewAction, to: { page: "instance", id, tab: "overview", open: "modpack-history" } } : undefined;
@@ -5245,7 +5254,8 @@ export class LauncherStore {
         // 继续完成是去往中断时的目标，回到中断前的版本是反过来
         const [from, to] = complete ? [spec.pendingFrom, spec.pendingTo] : [spec.pendingTo, spec.pendingFrom];
         const detail = TASK_TEXT.modpackUpdateDetail(packVersion(from), packVersion(to), id);
-        store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, complete ? "update" : "rollback");
+        // 完成通知与进度同一个说法：中断的是回滚时继续完成算回滚、回到中断前算更新，不知道中断的是哪种时不分方向
+        store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, finishModpackOp(spec.mode, spec.pendingKind));
       },
       async adoptModpackFiles(spec) {
         const id = spec.instanceId;

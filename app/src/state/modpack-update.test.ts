@@ -186,6 +186,19 @@ describe("完成与失败", () => {
     expect([lastToast().title, lastToast().body]).toEqual(["整合包已回滚", "「生存」已回到 版本未知"]);
   });
 
+  it.each([
+    ["继续完成中断的回滚：算回滚", "complete", "rollback", V641, ["整合包已回滚", "「生存」已回到 6.4.1"]],
+    ["中断的回滚回到中断前：算更新", "revert", "rollback", V650, ["整合包已更新", "「生存」已更新到 6.5.0"]],
+    ["不知道中断的是哪种操作：不说成更新或回滚", "complete", "unknown", V650, ["已处理中断的整合包操作", "「生存」当前版本为 6.5.0"]],
+    ["不知道中断的是哪种操作，回到中断前同样不分方向", "revert", "unknown", V641, ["已处理中断的整合包操作", "「生存」当前版本为 6.4.1"]],
+  ] as const)("处理中断：%s", async (_name, mode, pendingKind, version, toast) => {
+    ipc.overrides.set("finish_modpack_update", () => outcome({ version }));
+    await store.actions.finishModpackUpdate({ instanceId: ID, packName: "Fabulously Optimized", mode, pendingKind, pendingFrom: "6.5.0", pendingTo: "6.4.1" });
+    await settle();
+    expect(onlyTask().status).toBe("done");
+    expect([lastToast().title, lastToast().body]).toEqual(toast);
+  });
+
   it("完成时让 Mod、内容、资源包与光影的可更新项、整合包状态、版本表、更新记录与新版本检查都失效", async () => {
     ipc.overrides.set("update_modpack", () => outcome());
     const keys = ["mods", "content", "pack-updates", "modpack-sync-status", "modpack-versions", "modpack-history", "modpack-update"].map((prefix) => `${prefix}:${ID}`);
@@ -280,6 +293,24 @@ describe("重启与改名", () => {
 
     ipc.overrides.set("finish_modpack_update", () => outcome({ version: V641 }));
     store.actions.retryTask("old-adopt");
+    await settle();
+    expect(onlyTask().status).toBe("done");
+    expect([lastToast().title, lastToast().body]).toEqual(toast);
+  });
+
+  it.each([
+    ["rollback", "complete", V641, ["整合包已回滚", "「生存」已回到 6.4.1"]],
+    ["rollback", "revert", V650, ["整合包已更新", "「生存」已更新到 6.5.0"]],
+    ["unknown", "complete", V650, ["已处理中断的整合包操作", "「生存」当前版本为 6.5.0"]],
+  ] as const)("从任务日志恢复的收尾（中断的是 %s，%s）：按参数里中断的种类定方向", async (pendingKind, mode, version, toast) => {
+    store.stop();
+    resetRecorder(ipc);
+    bootOverrides(ipc, { journal: [interrupted("old-finish", { command: "finish_modpack_update", args: { id: ID, mode, pendingKind } })] });
+    ipc.overrides.set("list_instances", () => instances);
+    store = await startedStore();
+
+    ipc.overrides.set("finish_modpack_update", () => outcome({ version }));
+    store.actions.retryTask("old-finish");
     await settle();
     expect(onlyTask().status).toBe("done");
     expect([lastToast().title, lastToast().body]).toEqual(toast);

@@ -37,6 +37,8 @@ export const HERO_COPY = {
   rollingBack: (pct: string) => `回滚中 ${pct}`,
   /** 中断的是改用整合包的配置时回到中断前：换回的是改用之前的配置，不说成回滚。 */
   restoringConfig: (pct: string) => `恢复配置中 ${pct}`,
+  /** 不知道中断的是哪种整合包操作时继续完成或回到中断前：分不出方向，不说成更新或回滚。 */
+  processing: (pct: string) => `处理中 ${pct}`,
   /** 安装、更新、回滚或升级的下载在下载任务页或下载快览里暂停着，不分是哪一种任务。 */
   paused: (pct: string) => `已暂停 ${pct}`,
   installingQueued: "等待安装",

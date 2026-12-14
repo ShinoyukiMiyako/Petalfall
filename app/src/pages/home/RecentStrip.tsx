@@ -48,6 +48,7 @@ const MODPACK_OP_LINE: Readonly<Record<ModpackTaskOp, (pct: string) => string>> 
   update: AVATAR_LINE.updating,
   rollback: AVATAR_LINE.rollingBack,
   adopt_revert: AVATAR_LINE.restoringConfig,
+  resolve: AVATAR_LINE.processing,
 };
 
 export function RecentStrip({ currentId }: { currentId: string | null }) {

@@ -75,6 +75,7 @@ const MODPACK_OP_LINE: Readonly<Record<ModpackTaskOp, (pct: string) => string>> 
   update: AVATAR_LINE.updating,
   rollback: AVATAR_LINE.rollingBack,
   adopt_revert: AVATAR_LINE.restoringConfig,
+  resolve: AVATAR_LINE.processing,
 };
 
 /** 固定实例名称提示的第二行（也并入按钮的可访问名称）。 */
