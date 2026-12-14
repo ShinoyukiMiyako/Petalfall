@@ -34,7 +34,7 @@ export const SIGNED_PACK_COPY = {
   stateLabel: {
     ok: "Up to date",
     update_available: "Update available",
-    groups_pending: "Group changes apply at next launch",
+    groups_pending: "Group changes apply at next launch or on update",
     paused: "Updates paused",
     expired: "Manifest expired",
     retired: "Modpack retired",

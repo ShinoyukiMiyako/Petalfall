@@ -39,7 +39,7 @@ export const SIGNED_PACK_COPY = {
   stateLabel: {
     ok: "已是最新版本",
     update_available: "有新版本可同步",
-    groups_pending: "可选组已更改，下次启动时应用",
+    groups_pending: "可选组已更改，下次启动或立即更新时应用",
     paused: "更新已暂停",
     expired: "清单已过期",
     retired: "此整合包已停服",
