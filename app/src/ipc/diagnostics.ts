@@ -148,9 +148,14 @@ export interface LaunchSessionDto {
   started_at: number;
   /** 会话还在进行、或启动器在会话中途退出时为 null。 */
   ended: { at: number; outcome: SessionOutcome } | null;
+  /** 这一局是不是 lastLaunchLog 读的 latest.log。 */
+  latest: boolean;
 }
 
-/** 该实例保留着的各局启动日志（至多 5 局），新的在前，第一项就是 lastLaunchLog 读的那一局；从没启动过为空。 */
+/**
+ * 该实例保留着的各局启动日志（至多 5 局），新的在前；从没启动过为空。latest.log 在列时排第一、latest 为 true，
+ * 它不存在或头部读不懂时不列，第一项就是一份归档。
+ */
 export const listLaunchLogs = (versionId: string): Promise<LaunchSessionDto[]> => invoke<LaunchSessionDto[]>("list_launch_logs", { versionId });
 
 /** 开始于 startedAt 的那一局的启动日志；那一局已被较新的启动轮换淘汰时为 null。 */

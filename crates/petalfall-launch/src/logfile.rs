@@ -602,6 +602,9 @@ pub struct SessionSummary {
     pub started_at: u64,
     /// 会话结局；会话还在进行或中途中断时为 `None`。
     pub ended: Option<SessionEnded>,
+    /// 这一份是不是 `latest.log`。`latest.log` 不存在（建会话日志失败）或头部读不懂时列表里没有它，
+    /// 排在第一的就是一份归档，不能按位置认哪一份是最近一次启动。
+    pub latest: bool,
 }
 
 /// 列出保留着的会话日志，新的在前：`latest.log` 按头部记的开始时刻，归档按文件名里的开始时刻。
@@ -615,6 +618,7 @@ pub async fn list_sessions(logs_dir: &Path) -> Result<Vec<SessionSummary>> {
         Ok(Some(header)) => sessions.push(SessionSummary {
             started_at: header.started_at,
             ended: read_trailer(&latest).await?,
+            latest: true,
         }),
         Ok(None) => {}
         Err(LaunchError::LogFormat { .. }) => {
@@ -628,6 +632,7 @@ pub async fn list_sessions(logs_dir: &Path) -> Result<Vec<SessionSummary>> {
         sessions.push(SessionSummary {
             started_at,
             ended: read_trailer(&path).await?,
+            latest: false,
         });
     }
     Ok(sessions)
@@ -1041,29 +1046,35 @@ mod tests {
             vec![
                 SessionSummary {
                     started_at: 600,
-                    ended: None
+                    ended: None,
+                    latest: true
                 },
                 SessionSummary {
                     started_at: 500,
-                    ended: ended(560, SessionOutcome::Failed)
+                    ended: ended(560, SessionOutcome::Failed),
+                    latest: false
                 },
                 SessionSummary {
                     started_at: 400,
-                    ended: ended(460, SessionOutcome::Killed)
+                    ended: ended(460, SessionOutcome::Killed),
+                    latest: false
                 },
                 SessionSummary {
                     started_at: 300,
-                    ended: ended(360, SessionOutcome::Crashed)
+                    ended: ended(360, SessionOutcome::Crashed),
+                    latest: false
                 },
                 SessionSummary {
                     started_at: 200,
-                    ended: ended(260, SessionOutcome::Exited)
+                    ended: ended(260, SessionOutcome::Exited),
+                    latest: false
                 },
             ]
         );
     }
 
-    /// 最后一行比探测范围还长、正文里恰好有结局行的写法，也不当成结局；头部坏了的 latest.log 不列，归档照列。
+    /// 最后一行比探测范围还长、正文里恰好有结局行的写法，也不当成结局；头部坏了的 latest.log 不列，归档照列，
+    /// 排在第一的那份归档不标成最近一次启动。
     #[tokio::test]
     async fn listing_reads_only_a_real_trailer_and_skips_a_corrupt_latest() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1082,7 +1093,8 @@ mod tests {
             list_sessions(&dir).await.unwrap(),
             vec![SessionSummary {
                 started_at: 100,
-                ended: None
+                ended: None,
+                latest: true
             }]
         );
 
@@ -1092,7 +1104,8 @@ mod tests {
             list_sessions(&dir).await.unwrap(),
             vec![SessionSummary {
                 started_at: 100,
-                ended: None
+                ended: None,
+                latest: false
             }]
         );
     }

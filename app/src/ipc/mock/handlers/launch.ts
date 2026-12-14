@@ -673,7 +673,7 @@ export function mockLaunchLog(versionId: string): LaunchLogDto | null {
 
 /** 保留着的各局，新的在前。 */
 export function mockLaunchSessions(versionId: string): LaunchSessionDto[] {
-  return (logs.get(versionId) ?? []).map((log) => ({ started_at: log.started_at, ended: log.ended })).reverse();
+  return (logs.get(versionId) ?? []).map((log) => ({ started_at: log.started_at, ended: log.ended, latest: log.path.endsWith("/latest.log") })).reverse();
 }
 
 /** 开始于 startedAt 的那一局；已被轮换淘汰为 null。 */

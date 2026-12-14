@@ -1821,11 +1821,11 @@ Mod 依赖的三项提醒由 `petalfall_core::launch` 在校验游戏文件阶�
 | 命令 | 说明 |
 | --- | --- |
 | `last_launch_log(versionId)` | 最近一次启动（`latest.log`）的末尾，最多 5000 行；从没启动过为 null |
-| `list_launch_logs(versionId)` | 保留着的各局 `{ started_at, ended }`，新的在前，第一项就是 `last_launch_log` 读的那一局。`ended` 与 `last_launch_log` 出参里的同形，只读每份的头部与末尾 4 KiB 里最后一个完整的行；会话还在进行、或落樱在会话中途退出时为 null。`latest.log` 的头部读不懂时跳过它并记一条 warn |
+| `list_launch_logs(versionId)` | 保留着的各局 `{ started_at, ended, latest }`，新的在前，`latest` 标出 `last_launch_log` 读的那一局（`latest.log`）。`ended` 与 `last_launch_log` 出参里的同形，只读每份的头部与末尾 4 KiB 里最后一个完整的行；会话还在进行、或落樱在会话中途退出时为 null。`latest.log` 不存在（建会话日志失败）时不列它，头部读不懂时也跳过它并记一条 warn，这两种情况下第一项是一份归档 |
 | `launch_log(versionId, startedAt)` | 开始于 `startedAt` 的那一局，出参同 `last_launch_log`；已被轮换淘汰时为 null |
 | `reveal_launch_log(versionId, startedAt)` | 在资源管理器里定位并选中那一份，`startedAt` 为 null 时是 `latest.log`。路径只按实例 id 与开始时刻在会话日志目录里算，前端不传路径；已不再保留报 `invalid_argument`（`field` 为 `started_at`，`reason` 为 `launch_log_missing`），系统打不开报 `open_failed` |
 
-前端按 `log:<id>`（最近一次）、`log:<id>:sessions`（列表）与 `log:<id>:<started_at>`（以前的某一局）缓存，同一前缀整批失效：一局的第一条阶段事件到达时（后端已建好这一局的日志，上一局已归档）、启动被拒（失败与取消也写下了结局）与游戏退出时。日志页的对局选择默认是在跑的这一局或最近一次启动，开了新的一局就回到默认；选中的那一局被轮换淘汰时同样回到默认。搜索只在前端做：在当前筛选下显示的行的正文里找，不分大小写，不筛行。
+前端按 `log:<id>`（最近一次）、`log:<id>:sessions`（列表）与 `log:<id>:<started_at>`（以前的某一局）缓存，同一前缀整批失效：一局的第一条阶段事件到达时（后端已建好这一局的日志，上一局已归档）、启动被拒（失败与取消也写下了结局）与游戏退出时。日志页的对局选择默认是在跑的这一局或最近一次启动，开了新的一局就回到默认；选中的那一局被轮换淘汰时同样回到默认。只有 `latest` 为 true 的那一项映射成默认项，列表里没有它、也没有在跑的这一局时没有默认项，下拉框显示占位、只列以前各局，「暂无启动记录」的空状态同样带着它。搜索只在前端做：在当前筛选下显示的行的正文里找，不分大小写，不筛行。
 
 ### 诊断包与分享前脱敏
 

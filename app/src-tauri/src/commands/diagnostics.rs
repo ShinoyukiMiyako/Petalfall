@@ -89,6 +89,8 @@ pub struct LaunchSessionDto {
     pub started_at: u64,
     /// 会话结局；会话还在进行、或启动器在会话中途退出时为 `null`。
     pub ended: Option<SessionEnded>,
+    /// 这一局是不是 `last_launch_log` 读的 `latest.log`。
+    pub latest: bool,
 }
 
 impl From<SessionSummary> for LaunchSessionDto {
@@ -96,11 +98,13 @@ impl From<SessionSummary> for LaunchSessionDto {
         Self {
             started_at: summary.started_at,
             ended: summary.ended,
+            latest: summary.latest,
         }
     }
 }
 
-/// 该实例保留着的各局启动日志，新的在前（第一项就是 `last_launch_log` 读的那一局）；从没启动过为空数组。
+/// 该实例保留着的各局启动日志，新的在前；`latest.log` 在列时排第一、`latest` 为 true，它不存在或头部读不懂时
+/// 不列，第一项就是一份归档。从没启动过为空数组。
 #[tauri::command]
 pub async fn list_launch_logs(
     version_id: String,
@@ -689,16 +693,18 @@ mod tests {
                 at: 2_000,
                 outcome: SessionOutcome::Crashed,
             }),
+            latest: false,
         });
         let running = LaunchSessionDto::from(SessionSummary {
             started_at: 3_000,
             ended: None,
+            latest: true,
         });
         assert_eq!(
             serde_json::to_value([ended, running]).unwrap(),
             json!([
-                { "started_at": 1_000, "ended": { "at": 2_000, "outcome": "crashed" } },
-                { "started_at": 3_000, "ended": null }
+                { "started_at": 1_000, "ended": { "at": 2_000, "outcome": "crashed" }, "latest": false },
+                { "started_at": 3_000, "ended": null, "latest": true }
             ])
         );
     }

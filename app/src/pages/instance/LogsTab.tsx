@@ -136,20 +136,31 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
   // 只有要画默认视图、既没有会话可画、留底又在读的时候才算加载
   const gate = useLoadingGate(earlierShown === null && earlierError === null && shown === null && lastLog.status === "loading");
 
-  // 选项是保留着的各局，新的在前，第一项就是默认视图；列表还没读回时只有默认这一项，按正在画的那一份写开始时刻
+  // 选项是保留着的各局，新的在前。默认视图读的是 latest.log，只有标着 latest 的那一局映射成默认项：latest.log 没建出来
+  // 或头部读不懂时列表里没有它，排第一的那份归档仍按开始时刻读。列表里没有 latest.log 时按正在画的那一份写开始时刻
+  // （列表还没读回，或这一局在跑却没能建出日志）；那也没有时没有默认项，下拉框显示占位，只列以前各局
   const defaultStart = session !== null ? session.startedAt : lastData !== null ? lastData.started_at : null;
   const sessionOptions = useMemo((): SelectOption<string>[] => {
     const option = (startedAt: number) => LOGS_COPY.sessionLabel(formatRelativeLabel(startedAt, now), clock(startedAt));
-    if (listed === null || listed.length === 0) return defaultStart === null ? [] : [{ value: LATEST_SESSION, label: option(defaultStart) }];
-    return listed.map((s, i) => ({ value: i === 0 ? LATEST_SESSION : String(s.started_at), label: option(s.started_at), hint: launchSessionHint(s, i === 0 && live) }));
+    const kept = listed === null ? [] : listed;
+    const latest = kept.find((s) => s.latest);
+    const head: SelectOption<string>[] =
+      latest !== undefined
+        ? [{ value: LATEST_SESSION, label: option(latest.started_at), hint: launchSessionHint(latest, live) }]
+        : defaultStart === null
+          ? []
+          : [{ value: LATEST_SESSION, label: option(defaultStart) }];
+    return [...head, ...kept.filter((s) => !s.latest).map((s) => ({ value: String(s.started_at), label: option(s.started_at), hint: launchSessionHint(s, false) }))];
   }, [listed, defaultStart, live, now]);
+  const hasDefault = sessionOptions.some((o) => o.value === LATEST_SESSION);
   const picker =
     sessionOptions.length === 0 ? undefined : (
       <Select
         size="sm"
-        value={picked === null ? LATEST_SESSION : String(picked)}
+        value={picked !== null ? String(picked) : hasDefault ? LATEST_SESSION : null}
         onChange={(value) => setPicked(value === LATEST_SESSION ? null : Number(value))}
         options={sessionOptions}
+        placeholder={LOGS_COPY.sessionPicker}
         ariaLabel={LOGS_COPY.sessionPicker}
         className={styles.sessionPicker}
       />
@@ -210,7 +221,7 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
     } else {
       return (
         <div className={styles.consolePad}>
-          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={LOGS_COPY.noRecord} />
+          <CardHeader icon="terminal" title={LOGS_COPY.consoleTitle} subtitle={LOGS_COPY.noRecord} actions={picker} />
           <EmptyState compact scene="book-pen" title={LOGS_COPY.emptyTitle} body={LOGS_COPY.emptyBody} />
         </div>
       );
