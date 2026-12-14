@@ -359,7 +359,7 @@ export const MIXED_REASONS = "原因各不相同";
 /** 资源包、光影、数据包落地通知的正文：此刻在不在用、放在哪。换下了旧文件时由 withReplaced 在后面交代去向。 */
 export const PACK_LANDED = {
   resourcePackActive: "此资源包已启用",
-  resourcePackIdle: "请进入游戏后在「选项 → 资源包」中启用",
+  resourcePackIdle: "请在实例的「资源」标签中启用",
   shaderActive: (instance: string) => `「${instance}」当前使用此光影`,
   shaderIdle: (instance: string) => `已放入「${instance}」，请进入游戏后在光影列表中选择`,
   datapack: (world: string) => `已放入存档「${world}」`,

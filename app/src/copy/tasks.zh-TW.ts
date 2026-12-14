@@ -303,7 +303,7 @@ export const MIXED_REASONS = "原因各不相同" satisfies Copy<typeof zh.MIXED
 
 export const PACK_LANDED = {
   resourcePackActive: "此資源包已啟用",
-  resourcePackIdle: "請進入遊戲後在「選項 > 資源包」中啟用",
+  resourcePackIdle: "請在實例的「資源」分頁中啟用",
   shaderActive: (instance) => `「${instance}」目前使用此光影`,
   shaderIdle: (instance) => `已放入「${instance}」，請進入遊戲後在光影清單中選擇`,
   datapack: (world) => `已放入存檔「${world}」`,

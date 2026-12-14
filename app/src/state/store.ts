@@ -3702,7 +3702,7 @@ export class LauncherStore {
           this.modsChanged(meta.instanceId);
           await this.fetchInstances();
         }
-        // 资源包与光影在运行中的游戏里就能选上，正文也已经说明在游戏里启用，不接「下次启动生效」
+        // 资源包与光影在运行中的游戏里就能选上，不接「下次启动生效」
         const inGame = outcome.resource_type === "resource_pack" || outcome.resource_type === "shader";
         this.pushToast("success", copy.title, inGame ? copy.body : this.withRunningSuffix(meta.instanceId, copy.body));
         return;

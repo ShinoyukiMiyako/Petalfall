@@ -318,7 +318,7 @@ export const MIXED_REASONS = "They failed for different reasons" satisfies Copy<
 
 export const PACK_LANDED = {
   resourcePackActive: "This resource pack is enabled",
-  resourcePackIdle: "Enable it in the game under Options > Resource Packs",
+  resourcePackIdle: "Enable it on the instance's Resources tab",
   shaderActive: (instance) => `It's the active shader pack in “${instance}”`,
   shaderIdle: (instance) => `Added to “${instance}”. Select it in the shader pack list in the game`,
   datapack: (world) => `Added to the world “${world}”`,
