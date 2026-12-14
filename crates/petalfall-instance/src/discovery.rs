@@ -3,6 +3,8 @@
 //! 约定每个版本占一个子目录，目录名即版本 id，版本 JSON 为 `<id>/<id>.json`（原版启动器约定）。扫描把
 //! 每个 JSON 解析为 [`VersionJson`] 并探测其加载器，产出 [`DiscoveredVersion`]；解析不了的目录（缺 JSON、
 //! JSON 损坏或读不出来）不静默丢弃，而是作为 [`BrokenVersion`] 单独列出，供上层归入「出错」类展示。
+//! 以符号链接或目录联接放进 `versions/` 的文件夹不算版本目录，实例库不列；清理不再使用的文件要算它们用到的文件，
+//! 另经 [`discover_linked_versions`] 读。
 //!
 //! 加载器探测与版本类型都取自「独立 JSON」本身（不解继承链）：加载器 JSON 自带其加载器库与 mainClass，
 //! 探测成立；`type` 字段一般由加载器从原版拷入。继承解析与可用性检查归 petalfall-version / petalfall-launch。
@@ -106,21 +108,45 @@ pub async fn discover_versions(mc_dir: &Path) -> Result<VersionScan> {
     let Some(names) = list_version_dirs(mc_dir).await? else {
         return Ok(VersionScan::default());
     };
+    let scan = scan_versions(&versions_dir, names).await?;
 
+    let live: HashSet<PathBuf> = scan
+        .versions
+        .iter()
+        .map(|v| v.json_path.clone())
+        .chain(scan.broken.iter().map(|b| json_path_of(&b.dir, &b.id)))
+        .collect();
+    prune_cache(&versions_dir, &live);
+    Ok(scan)
+}
+
+/// `versions/` 下以目录联接或符号链接放进来、指向文件夹的版本，按 [`discover_versions`] 同一口径解析。实例库不列
+/// 它们，[`discover_versions`] 也不扫；清理不再使用的库文件与资源文件时它们多半仍在用，要知道它们用到哪些文件。
+/// 链接指向的地方已经不在的跳过。
+pub async fn discover_linked_versions(mc_dir: &Path) -> Result<VersionScan> {
+    let versions_dir = mc_dir.join(VERSIONS_DIR);
+    let Some(names) = list_linked_version_dirs(mc_dir).await? else {
+        return Ok(VersionScan::default());
+    };
+    scan_versions(&versions_dir, names).await
+}
+
+/// 在阻塞线程池上有界并发地解析 `versions/` 下的这些版本，结果按 id 升序。
+async fn scan_versions(versions_dir: &Path, names: Vec<String>) -> Result<VersionScan> {
     let mut probes = Vec::with_capacity(names.len());
     let mut pending = names.into_iter();
     let mut running = JoinSet::new();
     loop {
         while running.len() < SCAN_CONCURRENCY {
             let Some(id) = pending.next() else { break };
-            let dir = versions_dir.clone();
+            let dir = versions_dir.to_path_buf();
             running.spawn_blocking(move || scan_version_blocking(&dir, id));
         }
         let Some(joined) = running.join_next().await else {
             break;
         };
         let probe = joined.map_err(|join| Error::Io {
-            path: versions_dir.clone(),
+            path: versions_dir.to_path_buf(),
             source: std::io::Error::other(format!("版本解析任务异常结束: {join}")),
         })?;
         probes.push(probe);
@@ -136,14 +162,6 @@ pub async fn discover_versions(mc_dir: &Path) -> Result<VersionScan> {
     // 稳定顺序：并发解析的完成顺序不确定，按 id 排序让结果对展示/测试都可复现。
     scan.versions.sort_unstable_by(|a, b| a.id.cmp(&b.id));
     scan.broken.sort_unstable_by(|a, b| a.id.cmp(&b.id));
-
-    let live: HashSet<PathBuf> = scan
-        .versions
-        .iter()
-        .map(|v| v.json_path.clone())
-        .chain(scan.broken.iter().map(|b| json_path_of(&b.dir, &b.id)))
-        .collect();
-    prune_cache(&versions_dir, &live);
     Ok(scan)
 }
 
@@ -177,9 +195,18 @@ pub async fn probe_version(mc_dir: &Path, id: &str) -> Result<VersionProbe> {
         })?
 }
 
-/// 列出 `mc_dir/versions/` 下的版本目录名（跳过普通文件与点开头的隐藏项），按名升序。
+/// 列出 `mc_dir/versions/` 下的版本目录名（跳过普通文件、符号链接、目录联接与点开头的隐藏项），按名升序。
 /// `versions/` 不存在返回 `None`；其它 IO 故障向上冒泡。
 pub async fn list_version_dirs(mc_dir: &Path) -> Result<Option<Vec<String>>> {
+    list_version_entries(mc_dir, false).await
+}
+
+/// 同 [`list_version_dirs`]，列的是以符号链接或目录联接放进来、指向文件夹的项；指向的地方已经不在的跳过。
+async fn list_linked_version_dirs(mc_dir: &Path) -> Result<Option<Vec<String>>> {
+    list_version_entries(mc_dir, true).await
+}
+
+async fn list_version_entries(mc_dir: &Path, linked: bool) -> Result<Option<Vec<String>>> {
     let versions_dir = mc_dir.join(VERSIONS_DIR);
     let mut read = match tokio::fs::read_dir(&versions_dir).await {
         Ok(read) => read,
@@ -201,7 +228,13 @@ pub async fn list_version_dirs(mc_dir: &Path) -> Result<Option<Vec<String>>> {
             path: entry.path(),
             source,
         })?;
-        if !file_type.is_dir() {
+        // Windows 上目录联接与符号链接一样算链接，不算文件夹。
+        let wanted = if linked {
+            file_type.is_symlink() && links_to_dir(&entry.path()).await?
+        } else {
+            file_type.is_dir()
+        };
+        if !wanted {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -213,6 +246,18 @@ pub async fn list_version_dirs(mc_dir: &Path) -> Result<Option<Vec<String>>> {
     }
     names.sort_unstable();
     Ok(Some(names))
+}
+
+/// 链接顺着走到的是不是文件夹；指向的地方已经不在为否。
+async fn links_to_dir(link: &Path) -> Result<bool> {
+    match tokio::fs::metadata(link).await {
+        Ok(meta) => Ok(meta.is_dir()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(Error::Io {
+            path: link.to_path_buf(),
+            source,
+        }),
+    }
 }
 
 fn json_path_of(dir: &Path, id: &str) -> PathBuf {

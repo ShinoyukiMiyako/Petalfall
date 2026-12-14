@@ -86,7 +86,7 @@ function UnresolvedCallout({ versions }: { versions: readonly UnresolvedVersionD
       <span className={s.calloutTitle}>{c.unresolvedTitle}</span>
       {shown.map((version) => (
         <span key={version.id} className={styles.line}>
-          {version.reason === "version_json" ? c.unresolvedVersionJson(version.id) : c.unresolvedFiles(version.id)}
+          {c.unresolvedLine(version)}
         </span>
       ))}
       {more > 0 && <span className={styles.line}>{c.unresolvedMore(more)}</span>}

@@ -1,13 +1,29 @@
 // 设置页的文案：Java 与显卡、游戏、依赖版本与插件。按界面语言选表；挑句子的逻辑与选项的取值只写这一份。
 
 import { selectCopy } from "../../lib/i18n";
+import type { UnresolvedVersionDto } from "../../state/disk-usage";
 import * as enUS from "./game-copy.en-US";
 import * as zhCN from "./game-copy.zh-CN";
 import * as zhTW from "./game-copy.zh-TW";
 
 const copy = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
-export const { JAVA_COPY, GPU_COPY, MEMORY_COPY, ISOLATION_COPY, NEW_INSTANCE_COPY, GAME_DIR_COPY, WORLD_BACKUP_COPY, PLUGINS_COPY, DISK_USAGE_TEXT: DISK_USAGE_COPY } = copy;
+export const { JAVA_COPY, GPU_COPY, MEMORY_COPY, ISOLATION_COPY, NEW_INSTANCE_COPY, GAME_DIR_COPY, WORLD_BACKUP_COPY, PLUGINS_COPY } = copy;
+
+export const DISK_USAGE_COPY = {
+  ...copy.DISK_USAGE_TEXT,
+  /** 推不出用到哪些文件的一个版本，按原因挑一句。 */
+  unresolvedLine: ({ id, reason }: UnresolvedVersionDto): string => {
+    switch (reason) {
+      case "version_json":
+        return copy.DISK_USAGE_TEXT.unresolvedVersionJson(id);
+      case "missing_parent":
+        return copy.DISK_USAGE_TEXT.unresolvedMissingParent(id);
+      case "files":
+        return copy.DISK_USAGE_TEXT.unresolvedFiles(id);
+    }
+  },
+} as const;
 
 /** 「自动选择」的说明：majors 是实例要求的主版本，没有实例时为空；句尾随自动下载的开关换说法。 */
 export function autoJavaDesc(majors: readonly number[], autoDownload: boolean): string {

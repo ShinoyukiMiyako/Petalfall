@@ -243,11 +243,14 @@ export const DISK_USAGE_TEXT = {
   unresolvedTitle: "无法判断哪些文件不再使用",
   /** 前几个版本逐行列出，之后的只计数。 */
   unresolvedVersionJson: (id: string) => `「${id}」：版本 JSON 无法读取`,
-  unresolvedFiles: (id: string) => `「${id}」：继承的版本缺失或资源索引已损坏`,
+  /** 多半是依赖版本的父版本已被删除，在「依赖版本」卡中清理此版本即可解开。 */
+  unresolvedMissingParent: (id: string) => `「${id}」：继承的版本缺失，请先在「依赖版本」中清理此版本`,
+  unresolvedFiles: (id: string) => `「${id}」：继承的版本无法读取或资源索引已损坏`,
   unresolvedMore: (count: number) => `另有 ${count} 个版本`,
   unresolvedTail: "请修复或删除这些版本后重新计算。",
   confirmTitle: "清理不再使用的文件？",
-  confirmBody: (files: number, bytes: number) => `将删除 ${files} 个库文件与资源文件，共 ${formatBytes(bytes)}。这些文件不移至回收站，之后安装或启动用到时将重新下载。`,
+  /** 别的游戏目录把自己的库文件或资源文件联接到这里时，那边的版本用到哪些文件查不出，只能在这里写明。 */
+  confirmBody: (files: number, bytes: number) => `将删除 ${files} 个库文件与资源文件，共 ${formatBytes(bytes)}。这些文件不移至回收站，之后安装或启动用到时将重新下载。如有其他游戏目录以目录联接共用此处的库文件与资源文件，该目录中的版本用到的文件同样将被删除。`,
   confirmLabel: (files: number) => `清理 ${files} 个文件`,
   cleanFailed: "无法清理不再使用的文件",
   cleaned: (files: number) => `已清理 ${files} 个文件`,

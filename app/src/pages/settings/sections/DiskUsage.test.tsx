@@ -205,12 +205,14 @@ describe("设置 · 游戏：磁盘占用", () => {
     expect(callsOf(ipc, "disk_usage")).toHaveLength(reads + 1);
   });
 
-  it("确认框写出个数、大小与不经回收站；确认后清理、重新计算，通知写出清理了几个、释放多少", async () => {
+  it("确认框写出个数、大小、不经回收站与联接共用的目录同样受影响；确认后清理、重新计算，通知写出清理了几个、释放多少", async () => {
     await mountGame();
     await click(buttonIn(card(), "清理"));
     const box = dialog();
     expect(box.textContent).toContain("清理不再使用的文件？");
-    expect(box.textContent).toContain("将删除 1200 个库文件与资源文件，共 300 MB。这些文件不移至回收站，之后安装或启动用到时将重新下载。");
+    expect(box.textContent).toContain(
+      "将删除 1200 个库文件与资源文件，共 300 MB。这些文件不移至回收站，之后安装或启动用到时将重新下载。如有其他游戏目录以目录联接共用此处的库文件与资源文件，该目录中的版本用到的文件同样将被删除。",
+    );
     const reads = callsOf(ipc, "disk_usage").length;
     await click(buttonIn(box, "清理 1200 个文件"));
     expect(callsOf(ipc, "clean_unused_files")).toHaveLength(1);
@@ -235,12 +237,15 @@ describe("设置 · 游戏：磁盘占用", () => {
       unused: null,
       unresolved: [
         { id: "坏的", reason: "version_json" },
-        { id: "缺前置", reason: "files" },
+        { id: "缺前置", reason: "missing_parent" },
+        { id: "成环", reason: "files" },
       ],
     });
     await mountGame();
     const warn = card().querySelector<HTMLElement>('[data-tone="warn"]');
-    expect(warn?.textContent).toBe("无法判断哪些文件不再使用「坏的」：版本 JSON 无法读取「缺前置」：继承的版本缺失或资源索引已损坏请修复或删除这些版本后重新计算。");
+    expect(warn?.textContent).toBe(
+      "无法判断哪些文件不再使用「坏的」：版本 JSON 无法读取「缺前置」：继承的版本缺失，请先在「依赖版本」中清理此版本「成环」：继承的版本无法读取或资源索引已损坏请修复或删除这些版本后重新计算。",
+    );
     const clean = buttonIn(card(), "清理");
     expect(clean.getAttribute("aria-disabled")).toBe("true");
     expect(await tooltipOf(clean)).toBe("部分版本无法判断使用哪些文件，暂不能清理");
