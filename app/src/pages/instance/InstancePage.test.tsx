@@ -2807,7 +2807,15 @@ describe("实例详情：概览", () => {
     expect(text()).not.toContain("世界 ·");
   });
 
-  it("存档按最近游玩排序，极限模式标红；资源包与光影按加载顺序列出", async () => {
+  it("存档按最近游玩排序，极限模式标红；资源包与「资源」标签同序，启用的越优先越靠上，未启用的在后", async () => {
+    ipc.overrides.set("list_instance_content", () => ({
+      ...contentDto(),
+      resource_packs: [
+        { file_name: "Faithful.zip", is_dir: false, size_bytes: 10, modified_at: null, load_order: 1 },
+        { file_name: "Old.zip", is_dir: false, size_bytes: 10, modified_at: null, load_order: null },
+        { file_name: "Fresh.zip", is_dir: false, size_bytes: 10, modified_at: null, load_order: 2 },
+      ],
+    }));
     await open("overview");
     const rows = [...document.querySelectorAll("li")].map(textOf);
     const worldRows = rows.filter((r) => r.includes("世界"));
@@ -2817,7 +2825,7 @@ describe("实例详情：概览", () => {
     expect(worldRows[1]).toContain("创造 · 10 天前");
     expect(text()).toContain("2 个存档 · 3.0 MB");
     expect(text()).toContain("Complementary.zip");
-    expect(text()).toContain("资源包 · 加载顺序 1");
+    expect(rows.filter((r) => r.includes("资源包 · "))).toEqual(["Fresh.zip资源包 · 已启用", "Faithful.zip资源包 · 已启用", "Old.zip资源包 · 未启用"]);
   });
 
   it("补全连跑两批下载：安装横幅的进度条第二批从当批进度重新走，不停在上一批的满格", async () => {

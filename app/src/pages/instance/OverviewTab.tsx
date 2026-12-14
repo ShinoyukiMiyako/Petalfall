@@ -1166,6 +1166,17 @@ function PeekTiles({ rows, total, onOpen }: { rows: readonly ModRow[]; total: nu
 
 // ---------------------------------------------------------------- 资源包与光影
 
+type ContentPack = InstanceContentDto["resource_packs"][number];
+
+/**
+ * 与「资源」标签同一个次序：启用的在前，越靠上越优先，即加载顺序大的（后加载、优先生效）在前，与游戏的资源包界面一致；
+ * 未启用的在后，照列表原序。
+ */
+function packsByPriority(packs: readonly ContentPack[]): ContentPack[] {
+  const enabled = packs.filter((p): p is ContentPack & { load_order: number } => p.load_order !== null).sort((a, b) => b.load_order - a.load_order);
+  return [...enabled, ...packs.filter((p) => p.load_order === null)];
+}
+
 function PacksCard({ inst, content, onTab }: { inst: InstanceSummary; content: ResourceResult<InstanceContentDto>; onTab(tab: InstanceTab): void }) {
   const { go } = useNav();
   const vanilla = inst.loader === "vanilla";
@@ -1230,19 +1241,17 @@ function PacksCard({ inst, content, onTab }: { inst: InstanceSummary; content: R
                     </div>
                   </li>
                 ) : (
-                  [...content.data.resource_packs]
-                    .sort((a, b) => (a.load_order === null ? Infinity : a.load_order) - (b.load_order === null ? Infinity : b.load_order))
-                    .map((p) => (
-                      <li key={p.file_name} className={styles.row}>
-                        <KindTile kind="resource-pack" />
-                        <div className={styles.rowMain}>
-                          <span className={styles.rowTitle}>
-                            <span className={styles.ellipsis}>{p.file_name}</span>
-                          </span>
-                          <span className={styles.rowSub}>{p.load_order === null ? OVERVIEW_COPY.packInactive : OVERVIEW_COPY.packOrder(p.load_order)}</span>
-                        </div>
-                      </li>
-                    ))
+                  packsByPriority(content.data.resource_packs).map((p) => (
+                    <li key={p.file_name} className={styles.row}>
+                      <KindTile kind="resource-pack" />
+                      <div className={styles.rowMain}>
+                        <span className={styles.rowTitle}>
+                          <span className={styles.ellipsis}>{p.file_name}</span>
+                        </span>
+                        <span className={styles.rowSub}>{p.load_order === null ? OVERVIEW_COPY.packInactive : OVERVIEW_COPY.packEnabled}</span>
+                      </div>
+                    </li>
+                  ))
                 )}
               </ul>
             );

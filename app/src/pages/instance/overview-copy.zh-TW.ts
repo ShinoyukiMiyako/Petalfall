@@ -328,7 +328,7 @@ export const OVERVIEW_COPY = {
   shaderActive: "已啟用",
   noResourcePack: "未新增資源包",
   vanillaTextures: "使用原版材質",
-  packOrder: (order) => `資源包 · 載入順序 ${order}`,
+  packEnabled: "資源包 · 已啟用",
   packInactive: "資源包 · 未啟用",
   packsFoot: (loader: LoaderKind, mc) => `${LOADER_NAME[loader]} ${mc} 的資源可在探索頁依版本篩選。`,
   packsError: "無法讀取資源包與光影",

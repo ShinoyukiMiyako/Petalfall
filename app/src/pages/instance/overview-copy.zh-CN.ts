@@ -365,7 +365,8 @@ export const OVERVIEW_COPY = {
   shaderActive: "已启用",
   noResourcePack: "未添加资源包",
   vanillaTextures: "使用原版材质",
-  packOrder: (order: number) => `资源包 · 加载顺序 ${order}`,
+  /** 启用的资源包按优先级从上往下排，与「资源」标签一致，不另写序号。 */
+  packEnabled: "资源包 · 已启用",
   packInactive: "资源包 · 未启用",
   packsFoot: (loader: LoaderKind, mc: string) => `${LOADER_NAME[loader]} ${mc} 的资源可在发现页按版本筛选。`,
   packsError: "无法读取资源包与光影",

@@ -344,7 +344,7 @@ export const OVERVIEW_COPY = {
   shaderActive: "Enabled",
   noResourcePack: "No resource packs added",
   vanillaTextures: "Using vanilla textures",
-  packOrder: (order) => `Resource pack · load order ${order}`,
+  packEnabled: "Resource pack · enabled",
   packInactive: "Resource pack · not enabled",
   packsFoot: (loader: LoaderKind, mc) => `Find packs for ${LOADER_NAME[loader]} ${mc} in Discover.`,
   packsError: "Couldn't read resource and shader packs",
