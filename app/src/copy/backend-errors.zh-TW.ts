@@ -174,7 +174,33 @@ export const BACKEND_ERROR_TEXT = {
   install_failed: byKind(
     "network",
     unreachable("下載來源"),
-    byKind("stage", { metadata: "下載來源未傳回可用的內容" }, "安裝未完成：部分檔案無法下載或處理，或載入器的安裝程式執行失敗。如有使用相同載入器版本的遊戲正在執行，請結束該遊戲後重試"),
+    byKind(
+      "reason",
+      {
+        optifine_build_not_found: withDetail(
+          { mc_version: "text", edition: "text" },
+          ({ mc_version, edition }) => `找不到適用於 Minecraft ${mc_version} 的 OptiFine ${edition}`,
+          "找不到所選的 OptiFine 版本",
+        ),
+        optifine_loader_unsupported: withDetail(
+          { loader: "text" },
+          ({ loader }) => `OptiFine 無法與 ${loader} 一起安裝，只能單獨安裝或與 Forge 一起安裝`,
+          "OptiFine 只能單獨安裝或與 Forge 一起安裝",
+        ),
+        optifine_forge_incompatible: withDetail(
+          { edition: "text", forge_version: "text" },
+          ({ edition, forge_version }) => `OptiFine ${edition} 不支援 Forge ${forge_version}`,
+          "此 OptiFine 版本不支援所選的 Forge 版本",
+        ),
+        optifine_jar_mismatch: withDetail(
+          { expected: "text", found: "text" },
+          ({ expected, found }) => `OptiFine 檔案與所選版本不符：應為 ${expected}，實際為 ${found}`,
+          withDetail({ expected: "text" }, ({ expected }) => `OptiFine 檔案與所選版本不符：應為 ${expected}，無法讀取檔案中的版本`, "OptiFine 檔案與所選版本不符"),
+        ),
+        optifine_patch_failed: withDetail({ exit_code: "number" }, ({ exit_code }) => `OptiFine 修補程式執行失敗（結束代碼 ${exit_code}）`, "OptiFine 修補程式執行失敗"),
+      },
+      byKind("stage", { metadata: "下載來源未傳回可用的內容" }, "安裝未完成：部分檔案無法下載或處理，或載入器的安裝程式執行失敗。如有使用相同載入器版本的遊戲正在執行，請結束該遊戲後重試"),
+    ),
   ),
   install_unsafe_path: withDetail({ path: "text" }, ({ path }) => `版本檔案中的路徑「${path}」指向遊戲目錄以外的位置，已拒絕寫入`, "版本檔案中有指向遊戲目錄以外的路徑，已拒絕寫入"),
   loader_version_not_found: "載入器尚無適用於此遊戲版本的版本",

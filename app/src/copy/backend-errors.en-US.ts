@@ -214,11 +214,41 @@ export const BACKEND_ERROR_TEXT = {
   install_failed: byKind(
     "network",
     unreachable("the download source"),
-    // 列版本、列加载器时也会报，那时没有在安装什么
     byKind(
-      "stage",
-      { metadata: "The download source didn't return a usable response." },
-      "The installation didn't finish. Some files couldn't be downloaded or processed, or the loader's installer failed. If a game with the same loader version is running, close it and try again.",
+      "reason",
+      {
+        optifine_build_not_found: withDetail(
+          { mc_version: "text", edition: "text" },
+          ({ mc_version, edition }) => `OptiFine ${edition} for Minecraft ${mc_version} wasn't found.`,
+          "The selected version of OptiFine wasn't found.",
+        ),
+        optifine_loader_unsupported: withDetail(
+          { loader: "text" },
+          ({ loader }) => `OptiFine can't be installed with ${loader}. It can only be installed on its own or with Forge.`,
+          "OptiFine can only be installed on its own or with Forge.",
+        ),
+        optifine_forge_incompatible: withDetail(
+          { edition: "text", forge_version: "text" },
+          ({ edition, forge_version }) => `OptiFine ${edition} doesn't support Forge ${forge_version}.`,
+          "This version of OptiFine doesn't support the selected Forge version.",
+        ),
+        optifine_jar_mismatch: withDetail(
+          { expected: "text", found: "text" },
+          ({ expected, found }) => `The OptiFine file doesn't match the selected version. Expected ${expected}, but found ${found}.`,
+          withDetail(
+            { expected: "text" },
+            ({ expected }) => `The OptiFine file doesn't match the selected version. Expected ${expected}, but the version in the file couldn't be read.`,
+            "The OptiFine file doesn't match the selected version.",
+          ),
+        ),
+        optifine_patch_failed: withDetail({ exit_code: "number" }, ({ exit_code }) => `The OptiFine patcher failed (exit code ${exit_code}).`, "The OptiFine patcher failed."),
+      },
+      // 列版本、列加载器时也会报，那时没有在安装什么
+      byKind(
+        "stage",
+        { metadata: "The download source didn't return a usable response." },
+        "The installation didn't finish. Some files couldn't be downloaded or processed, or the loader's installer failed. If a game with the same loader version is running, close it and try again.",
+      ),
     ),
   ),
   install_unsafe_path: withDetail(

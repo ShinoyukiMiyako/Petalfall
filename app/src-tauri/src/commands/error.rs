@@ -1546,6 +1546,38 @@ fn core_detail(err: &CoreError) -> Map<String, Value> {
         ) => {
             detail.insert("path".to_owned(), json!(path.display().to_string()));
         }
+        // OptiFine 装不上的几种原因同归 install_failed，界面按 reason 写出是哪一种。
+        CoreError::Install(InstallError::OptiFineBuildNotFound {
+            mc_version,
+            edition,
+        }) => {
+            detail.insert("reason".to_owned(), json!("optifine_build_not_found"));
+            detail.insert("mc_version".to_owned(), json!(mc_version));
+            detail.insert("edition".to_owned(), json!(edition));
+        }
+        CoreError::Install(InstallError::OptiFineLoaderUnsupported { loader }) => {
+            detail.insert("reason".to_owned(), json!("optifine_loader_unsupported"));
+            detail.insert("loader".to_owned(), json!(loader));
+        }
+        CoreError::Install(InstallError::OptiFineForgeIncompatible {
+            edition,
+            forge_version,
+        }) => {
+            detail.insert("reason".to_owned(), json!("optifine_forge_incompatible"));
+            detail.insert("edition".to_owned(), json!(edition));
+            detail.insert("forge_version".to_owned(), json!(forge_version));
+        }
+        CoreError::Install(InstallError::OptiFineJarMismatch {
+            expected, found, ..
+        }) => {
+            detail.insert("reason".to_owned(), json!("optifine_jar_mismatch"));
+            detail.insert("expected".to_owned(), json!(expected));
+            detail.insert("found".to_owned(), json!(found));
+        }
+        CoreError::Install(InstallError::OptiFinePatchFailed { status, .. }) => {
+            detail.insert("reason".to_owned(), json!("optifine_patch_failed"));
+            detail.insert("exit_code".to_owned(), json!(status));
+        }
         // 版本清单、加载器列表、版本 JSON 这类元数据没取到。列版本时也会报，那时没有在安装什么，
         // 界面的译文不能照 install_failed 的通用说法写成「安装未完成」。
         CoreError::Install(
@@ -2648,6 +2680,53 @@ mod tests {
         assert_eq!(
             missing.detail,
             Some(json!({ "path": dir.display().to_string() }))
+        );
+    }
+
+    /// OptiFine 装不上的几种原因同归 install_failed，detail.reason 分出是哪一种，并带上句子要写的版本与退出码。
+    #[test]
+    fn optifine_install_failures_carry_their_reason() {
+        let detail_of = |err: InstallError| {
+            let mapped: CommandError = err.into();
+            assert_eq!(mapped.code, code::INSTALL_FAILED);
+            let mut detail = mapped.detail.unwrap();
+            detail.as_object_mut().unwrap().remove("causes");
+            detail
+        };
+
+        assert_eq!(
+            detail_of(InstallError::OptiFineBuildNotFound {
+                mc_version: "1.20.1".into(),
+                edition: "HD_U_I6".into(),
+            }),
+            json!({ "reason": "optifine_build_not_found", "mc_version": "1.20.1", "edition": "HD_U_I6" })
+        );
+        assert_eq!(
+            detail_of(InstallError::OptiFineLoaderUnsupported { loader: "Fabric" }),
+            json!({ "reason": "optifine_loader_unsupported", "loader": "Fabric" })
+        );
+        assert_eq!(
+            detail_of(InstallError::OptiFineForgeIncompatible {
+                edition: "HD_U_I6".into(),
+                forge_version: "47.1.0".into(),
+            }),
+            json!({ "reason": "optifine_forge_incompatible", "edition": "HD_U_I6", "forge_version": "47.1.0" })
+        );
+        assert_eq!(
+            detail_of(InstallError::OptiFineJarMismatch {
+                path: PathBuf::from("C:/mc/versions/光影/mods/OptiFine_1.20.1_HD_U_I6.jar"),
+                expected: "OptiFine_1.20.1_HD_U_I6".into(),
+                found: None,
+            }),
+            json!({ "reason": "optifine_jar_mismatch", "expected": "OptiFine_1.20.1_HD_U_I6", "found": null })
+        );
+        let patch = detail_of(InstallError::OptiFinePatchFailed {
+            status: Some(1),
+            output: Default::default(),
+        });
+        assert_eq!(
+            patch,
+            json!({ "reason": "optifine_patch_failed", "exit_code": 1 })
         );
     }
 
