@@ -1710,7 +1710,7 @@ describe("查看详情、更换版本与锁定版本", () => {
     click(button("Sodium 的更多操作"));
     click(menuItem("更换版本…"));
     await flush();
-    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "AANobbMI", gameVersions: ["1.21.1"], loaders: ["fabric"] }]);
+    expect(callsOf(ipc, "list_mod_versions")).toEqual([{ platform: "modrinth", projectId: "AANobbMI", gameVersions: ["1.21.1"], loaders: ["fabric"], resourceType: null }]);
     const options = () => [...dialog().querySelectorAll<HTMLElement>('[role="option"]')];
     expect(options().map(textOf)).toEqual([
       `0.7.0-beta测试版${formatDate(Date.parse("2026-10-01T00:00:00Z"))} · 1.0 MB`,
@@ -2289,6 +2289,33 @@ describe("切到 Mod 页与回到前台时重读 mods 目录", () => {
     expect(lists()).toBe(2);
     expect(gridNames()).toContain("Lithium");
     expect(find("switch", "停用 Sodium").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("切回 Mod 页时列表里多出上次检查时没有的 .jar：再查一次更新；文件没变、只是启停改了文件名时不重查", async () => {
+    const checks = () => callsOf(ipc, "check_updates").length;
+    const away = async () => {
+      switchTo("overview");
+      await flush();
+      switchTo("mods");
+      await pastFirstFrame();
+    };
+    await open();
+    await pastFirstFrame();
+    expect(checks()).toBe(1);
+    await away();
+    expect(checks()).toBe(1);
+
+    // 在启动器外停用了 Iris：盘上的文件名多了 .disabled，还是查过的那个文件
+    mods = mods.map((m) => (m.file_name === "iris.jar" ? { ...m, file_name: "iris.jar.disabled", enabled: false } : m));
+    await away();
+    expect(checks()).toBe(1);
+
+    // 在资源管理器里放进 lithium.jar：重读出的列表里有它，上次的检查没有查过它
+    dropInJar();
+    updates = [candidate("lithium.jar", "Lithium", "gvQqBUqZ", "1.0", "1.1")];
+    await away();
+    expect(checks()).toBe(2);
+    expect(button("全部更新 · 1")).toBeDefined();
   });
 
   it("每切回来一次读一次；盘上没变时不多扫实例列表", async () => {

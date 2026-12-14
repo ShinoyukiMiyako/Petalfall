@@ -322,13 +322,17 @@ export interface ModVersionList {
   truncated: boolean;
 }
 
-/** 工程的可用版本（发布时间倒序），连同列表是否截断；两个过滤维度传空数组表示不过滤。 */
+/**
+ * 工程的可用版本（发布时间倒序），连同列表是否截断；两个过滤维度传空数组表示不过滤。给了 resourceType 时只留能当这种资源
+ * 装进实例的版本：平台标明是别种资源的不列（与落位矩阵挑版本同一口径），没标种类的照列；null 为不按种类筛（整合包）。
+ */
 export const modVersionList = (
   platform: PlatformId,
   projectId: string,
   gameVersions: string[],
   loaders: ModLoader[],
-): Promise<ModVersionList> => invoke<ModVersionList>("list_mod_versions", { platform, projectId, gameVersions, loaders });
+  resourceType: InstallableResourceType | null,
+): Promise<ModVersionList> => invoke<ModVersionList>("list_mod_versions", { platform, projectId, gameVersions, loaders, resourceType });
 
 /**
  * 工程对全部已装实例的落位矩阵；给出 modVersionId 时只按这个版本判定。

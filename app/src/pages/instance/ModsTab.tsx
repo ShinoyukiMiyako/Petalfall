@@ -3,6 +3,7 @@
 // 游戏运行中（含加载中）与安装中禁用全部 Mod 文件操作：JVM 占着文件，Windows 下改名、替换、删除都会失败。
 // 忽略更新只改记录、不碰 jar，游戏运行不挡；但写卷宗要占住实例，安装、补全、改名、删除进行中禁用。
 // 把 .jar 拖进这一页就是添加本地 Mod：锁定规则与上面的文件操作同一条，只在这一页收。
+// 可更新项在实例页打开时查一次；切到这一页重读列表时多出了上次检查时没有的文件（玩家在资源管理器里放进来的），就再查一次。
 // Modrinth 整合包实例按整合包记录给 Mod 标「来自整合包」：删除的下次更新整合包时会被补回，移除确认与更新预览都说明这一点。
 
 import { AnimatePresence, motion } from "framer-motion";
@@ -133,6 +134,36 @@ function useJarDrop(inst: InstanceSummary, modsReason: string | undefined) {
   );
 }
 
+/**
+ * 每份更新检查结果查过的文件（启用态文件名），按结果对象记在模块里：离开这一页时标签卸下，没人在看的列表缓存还会随
+ * 回到前台、游戏退出被丢掉，切回来读到的第一份列表就已带着新放进的文件。记在组件里的话，那份列表会被当作查过的范围。
+ */
+const checkedMods = new WeakMap<UpdateCandidate[], ReadonlySet<string>>();
+
+/**
+ * 更新检查按检查那一刻 mods 目录里的文件查，列表却在每次切到这一页时重读：玩家在资源管理器里放进的 .jar 出现在列表里，
+ * 却没被查过。一份检查结果第一次碰上列表时记下列表里的文件，当作它查过的范围；之后重读出范围外的文件就再查一次（与「检查
+ * 更新」同一份，后台重读，已在查时不重发）。按启用态文件名记：启停只给文件改名，不算新文件。只在这时查：这一查要算哈希、问平台。
+ */
+function useRecheckNewMods(mods: ResourceResult<InstalledMod[]>, updates: ResourceResult<UpdateCandidate[]>) {
+  const list = mods.status === "ready" ? mods.data : null;
+  const settled = updates.status === "ready" && !updates.refreshing ? updates.data : null;
+  const { refresh } = updates;
+  useEffect(() => {
+    if (list === null || settled === null) return;
+    const files = new Set(list.map((m) => enabledFileName(m.file_name)));
+    const covered = checkedMods.get(settled);
+    if (covered === undefined) {
+      checkedMods.set(settled, files);
+      return;
+    }
+    if ([...files].every((name) => covered.has(name))) return;
+    // 重查回来的是另一份结果，第一次碰上列表时重新记；这一份记成已含当前文件，同一份结果不会反复触发重查
+    checkedMods.set(settled, files);
+    refresh();
+  }, [list, settled, refresh]);
+}
+
 /** active 为真时为真，转假之后再保持 holdMs 毫秒；保持期间又转真，下一次转假从头算。 */
 function useHeld(active: boolean, holdMs: number): boolean {
   const [held, setHeld] = useState(false);
@@ -190,6 +221,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
   const run = useRunner();
   const now = useNow(NEW_TAG_TICK_MS);
   const mods = useInstanceMods(queryId);
+  useRecheckNewMods(mods, updates);
   const deps = useModDependencies(queryId);
   // 整合包记录只有平台整合包与自托管签名整合包才有；读不出时不标，也不报错：标记只是附加说明，Mod 页照常可用
   const packQueryId = (inst.modpack !== null && inst.modpack.platform !== null) || inst.signedPack === true ? queryId : null;

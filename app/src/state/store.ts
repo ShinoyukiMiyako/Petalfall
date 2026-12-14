@@ -2524,9 +2524,14 @@ export class LauncherStore {
    * 它的 key 按工程而不是按实例划分，装上的前置也会改变别的工程的判定，所以整个 match 前缀一起失效。
    * 「已安装到 n 个实例」一次读全部实例的已装来源，同样整个前缀失效。自动内存按启用的 Mod 估算，内存建议跟着失效。
    * 整合包状态里记着整合包带来的 Mod 有没有被单独改过（Mod 页据此标注），也要重读。
+   * 不隔离的实例共用同一个 mods 目录，别的不隔离实例的这几份同样过时。换游戏目录之后才落地的任务，实例不在当前列表里，
+   * 只失效它自己的。
    */
   private modsChanged(instanceId: string): void {
-    for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE, SIGNED_STATUS_RESOURCE]) invalidateResources(`${prefix}:${instanceId}`);
+    const listed = this.getState().instances.some((i) => i.id === instanceId);
+    for (const id of listed ? this.sharingPackFolders(instanceId) : [instanceId]) {
+      for (const prefix of ["mods", "history", "mod-updates", "plan", "memory-advice", MODPACK_SYNC_STATUS_RESOURCE, SIGNED_STATUS_RESOURCE]) invalidateResources(`${prefix}:${id}`);
+    }
     invalidateResources("match");
     invalidateResources("installed-sources");
   }

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use petalfall_modplatform::{
     CurseForgeClient, CurseForgeFile, ModLoader, ModVersionInfo, ModrinthClient, ModrinthVersion,
-    Platform,
+    Platform, ResourceType,
 };
 use serde::Serialize;
 
@@ -59,6 +59,29 @@ pub struct ModVersionList {
     pub versions: Vec<ModVersionInfo>,
     /// 平台上的文件太多、只取到了页数上限：页外的版本不在 `versions` 里。只有 CurseForge 会出现。
     pub truncated: bool,
+}
+
+impl ModVersionList {
+    /// 只留能当 `resource_type` 这种资源装进实例的版本（[`ModVersionInfo::fits_kind`]），与落位矩阵自动挑版本同一口径：
+    /// 同一工程下几种资源并存时，选版本的列表里不出现别种资源的文件。截断标记照旧。
+    ///
+    /// 整合包的版本同样标 Mod 加载器，按种类筛会筛空；整合包与插件不装进已有实例，传入即报
+    /// [`CoreError::InvalidResourceTarget`]。
+    pub fn of_kind(self, resource_type: ResourceType) -> Result<Self> {
+        if matches!(resource_type, ResourceType::Modpack | ResourceType::Plugin) {
+            return Err(CoreError::InvalidResourceTarget(format!(
+                "{resource_type:?} 不装进已有实例，不按资源种类筛选版本"
+            )));
+        }
+        Ok(Self {
+            versions: self
+                .versions
+                .into_iter()
+                .filter(|version| version.fits_kind(resource_type))
+                .collect(),
+            truncated: self.truncated,
+        })
+    }
 }
 
 impl Petalfall {
@@ -767,6 +790,42 @@ mod tests {
             tagged("b", "2026-01-03T00:00:00Z", &[], &[]),
         ];
         assert_eq!(ids(&refine(list, &[], &[])), vec!["b", "a"]);
+    }
+
+    // ---- 按资源种类 ----
+
+    /// 数据包工程另发了资源包与 Mod 版本：数据包的版本下拉只列标着数据包的与没标种类的，顺序与截断标记照旧。
+    #[test]
+    fn of_kind_keeps_versions_of_that_kind_and_untagged_ones() {
+        let kinded = |id: &str, kinds: &[ResourceType]| ModVersionInfo {
+            kinds: kinds.to_vec(),
+            ..version(id, "2026-01-01T00:00:00Z")
+        };
+        let list = ModVersionList {
+            versions: vec![
+                kinded("pack", &[ResourceType::ResourcePack]),
+                kinded("both", &[ResourceType::DataPack, ResourceType::Mod]),
+                kinded("jar", &[ResourceType::Mod]),
+                kinded("untagged", &[]),
+                kinded("data", &[ResourceType::DataPack]),
+            ],
+            truncated: true,
+        };
+
+        let data_packs = list.clone().of_kind(ResourceType::DataPack).unwrap();
+        assert_eq!(ids(&data_packs.versions), vec!["both", "untagged", "data"]);
+        assert!(data_packs.truncated);
+        let mods = list.clone().of_kind(ResourceType::Mod).unwrap();
+        assert_eq!(ids(&mods.versions), vec!["both", "jar", "untagged"]);
+        let packs = list.clone().of_kind(ResourceType::ResourcePack).unwrap();
+        assert_eq!(ids(&packs.versions), vec!["pack", "untagged"]);
+
+        for unplaced in [ResourceType::Modpack, ResourceType::Plugin] {
+            assert!(matches!(
+                list.clone().of_kind(unplaced),
+                Err(CoreError::InvalidResourceTarget(_))
+            ));
+        }
     }
 
     // ---- 缓存 ----

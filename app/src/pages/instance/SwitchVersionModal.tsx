@@ -40,7 +40,7 @@ export function SwitchVersionModal({ open, inst, row, lock, onClose, onConfirm }
   const { platform, projectId, versionId } = row;
   if (platform === null || projectId === null || versionId === null) throw new Error(`${row.fileName} 没有平台来源，不能更换版本`);
   const mc = inst.mcVersion;
-  const versions = useModVersions(platform, projectId, mc === null ? [] : [mc], runnableLoaders(inst.loader, mc));
+  const versions = useModVersions(platform, projectId, mc === null ? [] : [mc], runnableLoaders(inst.loader, mc), null);
   const load = useModuleView(versions);
   // 只列装得进实例的：页面拿这份判断换上后检查更新还会不会报出较新的版本，混进不匹配的当前版本就会误报
   const listed = versions.status === "ready" ? versions.data.versions.filter((v) => fitsInstance(v, inst, "mod")) : null;
