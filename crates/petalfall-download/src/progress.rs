@@ -1,6 +1,6 @@
 //! 下载进度上报。
 //!
-//! [`DownloadProgress`] 是暴露给前端进度条的快照结构；[`ProgressReporter`] 是引擎内部的
+//! [`DownloadProgress`] 是暴露给前端进度条的快照结构；`ProgressReporter` 是引擎内部的
 //! 累加器（原子计数 + 采样器），通过 [`tokio::sync::watch`] 把快照推给观察者。
 //!
 //! 字节有两套计数，各司其职：
