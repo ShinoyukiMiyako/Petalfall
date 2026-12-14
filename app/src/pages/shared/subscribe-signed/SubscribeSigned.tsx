@@ -442,7 +442,7 @@ export function SubscribeSigned({ open, link, onClose }: SubscribeSignedProps) {
                       disabled={submitting}
                       onChange={() => setSelection((prev) => ({ ...prev, pinServers: toggleServer(prev.pinServers, index) }))}
                       label={<ThirdPartyText text={server.name} field="project_name" />}
-                      description={<span className={styles.monoMuted}>{server.address}</span>}
+                      description={<span className={styles.serverAddress}>{server.address}</span>}
                     />
                   </div>
                 ))}
