@@ -13,7 +13,7 @@ use crate::error::{Error, Result};
 use crate::identify::{ArchiveKind, ManifestFormat, ManifestLayout};
 use crate::manifest::{
     CURSEFORGE_DOCUMENT, HMCL_DOCUMENT, HMCL_VERSION_DOCUMENT, LeftOut, MCBBS_DOCUMENT,
-    MODRINTH_DOCUMENT, PackManifest,
+    MODRINTH_DOCUMENT, PackManifest, component_bundled,
 };
 use crate::path::SafeRelativePath;
 
@@ -196,7 +196,23 @@ impl PackZip {
             ManifestFormat::Hmcl => &["pack.json"],
             _ => &[],
         };
-        self.archive_of(manifest, left_out, skip)
+        let mut archive = self.archive_of(manifest, left_out, skip)?;
+        // MCBBS 的 Fabric API 一类组件是当 Mod 装的，覆盖层 mods/ 里已带着它的 jar 时不缺，不列成装不了的组件。
+        if layout.format == ManifestFormat::Mcbbs {
+            let mod_jars: Vec<String> = archive
+                .overrides
+                .iter()
+                .filter_map(|entry| {
+                    let path = entry.path.as_str().to_ascii_lowercase();
+                    let name = path.strip_prefix("mods/")?;
+                    (!name.contains('/') && name.ends_with(".jar")).then(|| name.to_owned())
+                })
+                .collect();
+            archive
+                .left_out
+                .retain(|item| !component_bundled(item, &mod_jars));
+        }
+        Ok(archive)
     }
 
     /// 按 `manifest` 的覆盖层从这个压缩包列出覆盖文件，拼成 [`PackArchive`]。清单由上层读出来的格式（MultiMC 实例）

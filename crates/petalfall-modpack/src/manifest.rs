@@ -577,7 +577,8 @@ impl PackManifest {
     ///
     /// `addons` 里 `game` 是游戏版本；Forge、NeoForge、Fabric、Quilt 是加载器；Cleanroom、Legacy Fabric 也是加载器，
     /// 落樱装不了，没有它包里的 Mod 加载不起来，整体拒收；其余（OptiFine、LiteLoader、Fabric API 一类）记进
-    /// [`LeftOut::Component`]。`files` 里只有 CurseForge 文件要下载，按工程与文件 id 交给上层换地址。
+    /// [`LeftOut::Component`]，其中 Fabric API 一类的 jar 已在覆盖层 `mods/` 里时由读包的一层去掉。`files` 里只有
+    /// CurseForge 文件要下载，按工程与文件 id 交给上层换地址。
     pub fn parse_mcbbs(bytes: &[u8], document: &'static str) -> Result<(Self, Vec<LeftOut>)> {
         let raw: RawMcbbs = serde_json::from_slice(bytes)
             .map_err(|err| Error::invalid(document, err.to_string()))?;
@@ -759,13 +760,57 @@ fn single_loader(
     }
 }
 
-/// MCBBS 组件 id 的显示名：常见的两个给正式名称，其余原样。
+/// MCBBS 里按 Mod 装进 `mods/` 的组件：HMCL 装包时把它们下成 `<id>-<版本>.jar`，平台上的 jar 另有自己的名字。
+/// 导出的包常把这个 jar 一并带在覆盖层里，带着时这个组件不缺，不必列成装不了的组件。
+struct ModComponent {
+    id: &'static str,
+    name: &'static str,
+    /// jar 文件名的开头（小写），后面紧跟 `-` 与版本号。
+    jars: &'static [&'static str],
+}
+
+const MOD_COMPONENTS: [ModComponent; 2] = [
+    ModComponent {
+        id: "fabric-api",
+        name: "Fabric API",
+        jars: &["fabric-api"],
+    },
+    // HMCL 装的是 Modrinth 上 QFAPI 与 QSL 合在一起的那个工程，它的 jar 有过这几种名字。
+    ModComponent {
+        id: "quilt-api",
+        name: "Quilted Fabric API",
+        jars: &["quilt-api", "quilted-fabric-api", "qfapi", "qsl"],
+    },
+];
+
+/// MCBBS 组件 id 的显示名：常见的几个给正式名称，其余原样。
 fn component_name(id: &str) -> String {
+    if let Some(component) = MOD_COMPONENTS.iter().find(|c| c.id == id) {
+        return component.name.to_owned();
+    }
     match id {
         "optifine" => "OptiFine".to_owned(),
         "liteloader" => "LiteLoader".to_owned(),
         other => other.to_owned(),
     }
+}
+
+/// `item` 是按 Mod 装的组件，且 `mod_jars`（`mods/` 下的 jar 文件名，小写）里已经有它的 jar。
+pub(crate) fn component_bundled(item: &LeftOut, mod_jars: &[String]) -> bool {
+    let LeftOut::Component { name } = item else {
+        return false;
+    };
+    MOD_COMPONENTS
+        .iter()
+        .filter(|component| component.name == name)
+        .flat_map(|component| component.jars)
+        .any(|prefix| {
+            mod_jars.iter().any(|jar| {
+                jar.strip_prefix(prefix)
+                    .and_then(|rest| rest.strip_prefix('-'))
+                    .is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
+            })
+        })
 }
 
 /// 清单里写的推荐内存：正整数（MiB）才算推荐值，0 是导出时没填。它只影响自动内存的估算，与装出来的实例无关，所以

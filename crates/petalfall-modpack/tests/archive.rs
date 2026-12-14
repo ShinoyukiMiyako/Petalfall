@@ -927,6 +927,68 @@ fn mcbbs_packs_needing_a_loader_petalfall_cannot_install_are_refused() {
     ));
 }
 
+/// MCBBS 里的 Fabric API 一类组件是当 Mod 装的：覆盖层 mods/ 里已带着它的 jar 时不列；没带着的照列，名字写正式名称。
+#[test]
+fn mcbbs_api_components_bundled_in_mods_are_not_left_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let packmeta = MCBBS_PACKMETA.replace(
+        r#"{"id": "forge", "version": "47.2.0"},"#,
+        r#"{"id": "fabric", "version": "0.15.11"},
+    {"id": "fabric-api", "version": "0.92.2+1.20.1"},
+    {"id": "quilt-api", "version": "7.6.0+0.92.2-1.20.1"},"#,
+    );
+    let bundled = pack(
+        tmp.path(),
+        "bundled.zip",
+        &[
+            Entry::File("mcbbs.packmeta", packmeta.as_bytes()),
+            Entry::File("overrides/mods/Fabric-API-0.92.2+1.20.1.jar", b"jar"),
+            Entry::File("overrides/mods/fabric-api-base-0.4.31.jar", b"jar"),
+        ],
+    );
+    let left_out = read_pack(&bundled).unwrap().left_out;
+    assert_eq!(
+        left_out
+            .iter()
+            .filter(|item| matches!(item, LeftOut::Component { .. }))
+            .collect::<Vec<_>>(),
+        vec![
+            &LeftOut::Component {
+                name: "Quilted Fabric API".into()
+            },
+            &LeftOut::Component {
+                name: "OptiFine".into()
+            },
+        ]
+    );
+
+    // 只带着 Fabric API 的一个模块，不算带着 Fabric API。
+    let partial = pack(
+        tmp.path(),
+        "partial.zip",
+        &[
+            Entry::File("mcbbs.packmeta", packmeta.as_bytes()),
+            Entry::File("overrides/mods/fabric-api-base-0.4.31.jar", b"jar"),
+            Entry::File("overrides/mods/qsl-6.1.2+1.20.1.jar", b"jar"),
+        ],
+    );
+    let left_out = read_pack(&partial).unwrap().left_out;
+    assert_eq!(
+        left_out
+            .iter()
+            .filter(|item| matches!(item, LeftOut::Component { .. }))
+            .collect::<Vec<_>>(),
+        vec![
+            &LeftOut::Component {
+                name: "Fabric API".into()
+            },
+            &LeftOut::Component {
+                name: "OptiFine".into()
+            },
+        ]
+    );
+}
+
 const HMCL_MODPACK: &str = r#"{"name": "旧整合包", "author": "某人", "version": "1.0", "gameVersion": "1.12.2", "description": "HMCL 旧格式"}"#;
 const HMCL_VERSION_JSON: &str = r#"{
   "id": "旧整合包", "jar": "1.12.2", "mainClass": "net.minecraft.launchwrapper.Launch",
