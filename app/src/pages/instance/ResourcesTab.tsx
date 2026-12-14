@@ -144,24 +144,29 @@ function checkablePacks(data: InstancePacksDto): Set<string> {
 }
 
 /**
+ * 每份检查结果查过的范围，按结果对象记在模块里：离开这一页时标签卸下，没人在看的列表缓存还会随实例内容失效被丢掉（游戏退出、
+ * 装了 Mod 都会），切回来读到的第一份列表就已带着新放进的文件。记在组件里的话，那份列表会被当作查过的范围。
+ */
+const checkedPacks = new WeakMap<PackOriginDto[], ReadonlySet<string>>();
+
+/**
  * 来源是按检查那一刻文件夹里的文件查的，列表却在每次切到这一页时重读：玩家在资源管理器里放进的新包会出现在列表里，
- * 却不在检查结果里，按「认不出」说是错的。每份检查结果回来时记下此刻列表里的文件，当作它查过的范围；之后重读出范围外的
+ * 却不在检查结果里，按「认不出」说是错的。一份检查结果第一次碰上列表时记下列表里的文件，当作它查过的范围；之后重读出范围外的
  * 文件就再查一次（与「检查更新」同一份，后台重读，已在查时不重发）。只在出现新文件时查：这一查要算全部包的哈希、问平台。
  */
 function useRecheckNewPacks(packs: ResourceResult<InstancePacksDto>, updates: ResourceResult<PackOriginDto[]>) {
   const list = packs.status === "ready" ? packs.data : null;
   const settled = updates.status === "ready" && !updates.refreshing ? updates.data : null;
   const { refresh } = updates;
-  const covered = useRef<{ result: PackOriginDto[]; keys: ReadonlySet<string> } | null>(null);
   useEffect(() => {
     if (list === null || settled === null) return;
     const keys = checkablePacks(list);
-    const basis = covered.current;
-    if (basis === null || basis.result !== settled) {
-      covered.current = { result: settled, keys };
+    const covered = checkedPacks.get(settled);
+    if (covered === undefined) {
+      checkedPacks.set(settled, keys);
       return;
     }
-    if ([...keys].some((key) => !basis.keys.has(key))) refresh();
+    if ([...keys].some((key) => !covered.has(key))) refresh();
   }, [list, settled, refresh]);
 }
 

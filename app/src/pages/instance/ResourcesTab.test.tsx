@@ -306,6 +306,28 @@ describe("来源与更新", () => {
     expect(rowStarting(RESOURCES_COPY.resourceTitle, "D.zip").textContent).toContain(RESOURCES_COPY.updateTo("3.0"));
   });
 
+  it("离开这一页期间列表缓存被丢掉（这个实例的一局退出）：切回来读到的第一份列表里有新文件，同样再查一次来源", async () => {
+    await open();
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(1);
+    act(() => nav.replace({ page: "instance", id: ID, tab: "overview" }));
+    await flush();
+    // 游戏退出让实例内容失效：没人在看的资源列表直接丢掉，来源检查不失效
+    await act(async () => {
+      emit(GAME_EXIT_EVENT, { session_id: "launch-here", version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 });
+      await settle(20);
+    });
+    packs.resource_packs = [...packs.resource_packs, resource("D.zip", null)];
+    const stayTrue: PackOriginDto = { kind: "resource_pack", file_name: "D.zip", platform: "modrinth", project_id: "stay-true", title: "Stay True", current: version("d1", "1.0", "D.zip"), latest: version("d2", "3.0", "D-3.zip") };
+    ipc.overrides.set("check_pack_updates", () => [...structuredClone(origins), stayTrue]);
+    act(() => nav.replace({ page: "instance", id: ID, tab: "resources" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+      await settle(20);
+    });
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(2);
+    expect(rowStarting(RESOURCES_COPY.resourceTitle, "D.zip").textContent).toContain(RESOURCES_COPY.updateTo("3.0"));
+  });
+
   it("查看详情到发现页打开这个工程并选好当前实例；认不出来源的带原因禁用", async () => {
     await open();
     await click(control(MORE_MENU_LABEL, rowStarting(RESOURCES_COPY.resourceTitle, "B.zip")));
