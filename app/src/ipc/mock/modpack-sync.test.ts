@@ -25,6 +25,7 @@ import { cancelTask, onCoreEvent } from "../tasks";
 import { resetMocks } from ".";
 import { clearMockEventListeners } from "./events";
 import { mockGameDir } from "./handlers/config";
+import { setMockVersionDirData } from "./handlers/instances";
 import { checkMockModpackUpdate, FO_CF_PROJECT_ID, persist, reset as resetSync, seedMockModpackState, setMockModpackFault } from "./handlers/modpack-sync";
 import { FO_PROJECT_ID, mockPackModPath } from "./modpack-sync-fixtures";
 
@@ -216,6 +217,8 @@ describe("计划", () => {
     setMockModpackFault(null);
     expect((await rejection(plan("fo-999"))).detail).toEqual({ version_id: "fo-999" });
     const settings = await getInstanceSettings(FO);
+    // 整合包的 Mod 放在共用的 .minecraft 里，关掉隔离不被版本目录里的 Mod 强制隔离挡住
+    setMockVersionDirData(FO, false);
     await setInstanceSettings(FO, { ...settings, isolation: "disabled" });
     expect((await rejection(plan("fo-650"))).code).toBe("modpack_sync_isolation_off");
   });

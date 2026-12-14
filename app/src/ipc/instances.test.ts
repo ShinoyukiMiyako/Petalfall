@@ -37,12 +37,12 @@ import {
 } from "./instances";
 import { resetMocks } from "./mock";
 import { clearMockEventListeners } from "./mock/events";
-import { acquireMockInstance, addMockInstance, loseMockCoverImage, loseMockLoaderLibrary, MOCK_INSTALL_STEPS, MOCK_STEP_MS, recordMockPack, setMockUnreadableBackupIndexes } from "./mock/handlers/instances";
+import { acquireMockInstance, addMockInstance, loseMockCoverImage, loseMockLoaderLibrary, MOCK_INSTALL_STEPS, MOCK_STEP_MS, recordMockPack, setMockUnreadableBackupIndexes, setMockVersionDirData } from "./mock/handlers/instances";
 import { endMockGame, reset as resetLaunchMock, setMockPlayRecordsUnreadable } from "./mock/handlers/launch";
 import { launchGame, playStats } from "./launch";
 import { exportModpack } from "./modpack";
 import { cancelTask, onCoreEvent, type CoreEvent } from "./tasks";
-import { previewIsolationSwitch } from "./worlds";
+import { importWorlds, previewIsolationSwitch, trashWorld } from "./worlds";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
@@ -732,23 +732,59 @@ describe("mock：实例设置", () => {
     const done = installVersion("t-optifine", mockGameDir(), "1.20.1", null, null, "光影", false, "HD_U_I6");
     await vi.advanceTimersByTimeAsync(INSTALL_SPAN_MS);
     await done;
-    const isolated = async () => Object.fromEntries((await listInstances()).filter((i) => ["1.21.1", "樱花生存", "光影", "RLCraft"].includes(i.id)).map((i) => [i.id, i.isolated]));
-    // 默认档位隔离装了加载器的与非正式版；RLCraft 自己设了开启，不跟档位走
-    expect(await isolated()).toEqual({ "1.21.1": false, 樱花生存: true, 光影: true, RLCraft: true });
+    const isolated = async () => Object.fromEntries((await listInstances()).filter((i) => ["1.21.1", "1.20.1-Forge", "樱花生存", "光影", "RLCraft"].includes(i.id)).map((i) => [i.id, i.isolated]));
+    // 默认档位隔离装了加载器的与非正式版；RLCraft 自己设了开启，不跟档位走；樱花生存的版本目录里有 Mod 和存档，强制隔离
+    expect(await isolated()).toEqual({ "1.21.1": false, "1.20.1-Forge": true, 樱花生存: true, 光影: true, RLCraft: true });
 
     await updateConfig({ isolationPolicy: "non_release_only" });
-    expect(await isolated()).toEqual({ "1.21.1": false, 樱花生存: false, 光影: false, RLCraft: true });
+    expect(await isolated()).toEqual({ "1.21.1": false, "1.20.1-Forge": false, 樱花生存: true, 光影: false, RLCraft: true });
     // 跟随全局已经不隔离：改成关闭不挪存档，改成开启才把存档从共用的 saves 挪进实例目录
     const game = mockGameDir().replace(/[\\/]+$/, "");
-    expect(await previewIsolationSwitch("樱花生存", "disabled")).toBeNull();
-    expect(await previewIsolationSwitch("樱花生存", "enabled")).toMatchObject({ from_saves: `${game}\\saves`, to_saves: `${game}\\versions\\樱花生存\\saves` });
+    expect(await previewIsolationSwitch("1.20.1-Forge", "disabled")).toBeNull();
+    expect(await previewIsolationSwitch("1.20.1-Forge", "enabled")).toMatchObject({ from_saves: `${game}\\saves`, to_saves: `${game}\\versions\\1.20.1-Forge\\saves` });
 
     await updateConfig({ isolationPolicy: "all" });
-    expect(await isolated()).toEqual({ "1.21.1": true, 樱花生存: true, 光影: true, RLCraft: true });
+    expect(await isolated()).toEqual({ "1.21.1": true, "1.20.1-Forge": true, 樱花生存: true, 光影: true, RLCraft: true });
     expect(await previewIsolationSwitch("1.21.1", "enabled")).toBeNull();
 
     await updateConfig({ isolationPolicy: "disabled" });
-    expect(await isolated()).toEqual({ "1.21.1": false, 樱花生存: false, 光影: false, RLCraft: true });
+    expect(await isolated()).toEqual({ "1.21.1": false, "1.20.1-Forge": false, 樱花生存: true, 光影: false, RLCraft: true });
+  });
+
+  it("版本目录的 mods 或 saves 里有内容就强制隔离，档位与实例设置都压不过；隔离时放进去的存档算在版本目录里，删光了才不再强制", async () => {
+    vi.useFakeTimers();
+    const isolated = async (id: string) => (await listInstances()).find((i) => i.id === id)?.isolated;
+    await updateConfig({ isolationPolicy: "disabled" });
+    // 种子里樱花生存的 Mod 与存档、1.20.1-Fabric 的 Mod 都在版本目录里
+    expect(await isolated("樱花生存")).toBe(true);
+    expect(await isolated("1.20.1-Fabric")).toBe(true);
+    const sakura = await getInstanceSettings("樱花生存");
+    await setInstanceSettings("樱花生存", { ...sakura, isolation: "disabled" });
+    expect(await isolated("樱花生存")).toBe(true);
+    // 生效值没变：改成关闭不挪存档，游戏照旧读写版本目录
+    expect(await previewIsolationSwitch("樱花生存", "follow_global")).toBeNull();
+
+    // 空的 Forge 实例开着隔离导入一个存档，存档落进版本目录：改回跟随关闭档位也照样隔离
+    const FORGE = "1.20.1-Forge";
+    const forge = await getInstanceSettings(FORGE);
+    await setInstanceSettings(FORGE, { ...forge, isolation: "enabled" });
+    const imported = importWorlds("t-import", mockGameDir(), FORGE, "D:\\下载\\空岛", [""]);
+    await vi.advanceTimersByTimeAsync(MOCK_STEP_MS * (MOCK_INSTALL_STEPS + 1));
+    expect(await imported).toEqual({ folders: ["空岛"] });
+    await setInstanceSettings(FORGE, { ...forge, isolation: "follow_global" });
+    expect(await isolated(FORGE)).toBe(true);
+    // 存档删光了，版本目录的 saves 是空的，回到档位的结论
+    await trashWorld(FORGE, "空岛");
+    expect(await isolated(FORGE)).toBe(false);
+
+    // 不隔离时放进去的存档在共用的 saves 里：档位改成全部隔离再改回关闭，照样不隔离
+    const shared = importWorlds("t-shared", mockGameDir(), "1.21.1", "D:\\下载\\共用", [""]);
+    await vi.advanceTimersByTimeAsync(MOCK_STEP_MS * (MOCK_INSTALL_STEPS + 1));
+    await shared;
+    await updateConfig({ isolationPolicy: "all" });
+    expect(await isolated("1.21.1")).toBe(true);
+    await updateConfig({ isolationPolicy: "disabled" });
+    expect(await isolated("1.21.1")).toBe(false);
   });
 
   it("卡面图片文件名与后端同一条规则：前缀、16 位小写十六进制、各位置认的扩展名；背景设为图片必须有图", async () => {
@@ -1048,10 +1084,11 @@ describe("mock：存档备份", () => {
 
   it("共用存档跨实例互斥：另一个不隔离的实例开着游戏时备份、恢复、导出报 instance_busy（指向那个实例），不占任务 id；任一方隔离就不挡", async () => {
     vi.useFakeTimers();
-    // 1.21.1 是原版正式版，跟随全局时不隔离；樱花生存是 Fabric 实例，关掉隔离后与它共用存档
+    // 1.21.1 是原版正式版，跟随全局时不隔离；樱花生存是 Fabric 实例，Mod 与存档放在共用的 .minecraft 里时，关掉隔离后与它共用存档
     const OTHER = "1.21.1";
     const settings = await getInstanceSettings(ID);
     const [first] = (await listWorldBackups(ID, WORLD)).backups;
+    setMockVersionDirData(ID, false);
     await setInstanceSettings(ID, { ...settings, isolation: "disabled" });
     for (const activity of ["launching", "running"] as const) {
       const game = acquireMockInstance(OTHER, activity);
@@ -1089,9 +1126,10 @@ describe("mock：存档备份", () => {
     await vi.advanceTimersByTimeAsync(1000);
     await exporting;
 
-    // 共用存档：另一个不隔离的实例在导出带存档的整合包时，恢复同样被挡
+    // 共用存档：另一个不隔离的实例在导出带存档的整合包时，恢复同样被挡（樱花生存的 Mod 与存档放在共用的 .minecraft 里）
     const OTHER = "1.21.1";
     const settings = await getInstanceSettings(ID);
+    setMockVersionDirData(ID, false);
     await setInstanceSettings(ID, { ...settings, isolation: "disabled" });
     // 关了隔离就换到共用的那一层备份：先备一份共用的再恢复它
     const sharedBackup = backupWorld("bk-shared", mockGameDir(), ID, WORLD);
@@ -1110,6 +1148,8 @@ describe("mock：存档备份", () => {
     vi.useFakeTimers();
     const OTHER = "1.21.1";
     const settings = await getInstanceSettings(ID);
+    // 樱花生存的 Mod 与存档放在共用的 .minecraft 里
+    setMockVersionDirData(ID, false);
     await setInstanceSettings(ID, { ...settings, isolation: "disabled" });
     const shared = backupWorld("b-shared", mockGameDir(), ID, WORLD);
     await vi.advanceTimersByTimeAsync(MOCK_STEP_MS);
