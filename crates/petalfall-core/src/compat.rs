@@ -19,7 +19,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use petalfall_instance::{DiscoveredVersion, discover_versions};
+use petalfall_instance::{DiscoveredVersion, RESTORE_SUFFIX, discover_versions};
 use petalfall_modplatform::{
     ForgeDescriptor, ModLoader, ModVersionInfo, Platform, ResourceType, parse_loader_name,
 };
@@ -1360,7 +1360,8 @@ pub(crate) async fn recognize_packs<'v>(
 }
 
 /// 数据包按存档生效：逐个存档认 `datapacks/` 里装着哪个版本，每个装着的存档一份，按存档目录名排序，同一份盘面每次给出
-/// 同一个答案。
+/// 同一个答案。恢复备份、导入存档时解出的暂存目录（以 [`RESTORE_SUFFIX`] 结尾）不是存档，与存档列表同一口径跳过：
+/// 安装面板只能往存档列表里的存档装，认出这里的一份会让实例判成已装、却说不出装在哪个存档。
 async fn find_data_packs(saves: &Path, known: &[ModVersionInfo]) -> Result<Vec<InstalledCopy>> {
     let io = |source| -> CoreError {
         petalfall_base::Error::Io {
@@ -1380,6 +1381,9 @@ async fn find_data_packs(saves: &Path, known: &[ModVersionInfo]) -> Result<Vec<I
         let Ok(world) = entry.file_name().into_string() else {
             continue;
         };
+        if world.ends_with(RESTORE_SUFFIX) {
+            continue;
+        }
         if entry.metadata().await.map_err(io)?.is_dir() {
             worlds.push(world);
         }
@@ -4062,7 +4066,8 @@ version=\"1.0.0-beta.49+1.20.1\"
         );
     }
 
-    /// 数据包装在存档里：逐个存档认出装着的那一份，任一存档有它实例即判已装。
+    /// 数据包装在存档里：逐个存档认出装着的那一份，任一存档有它实例即判已装。恢复与导入留下的暂存目录不是存档，
+    /// 里面的那一份不算。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn data_packs_are_found_in_every_world() {
         let server = MockServer::start().await;
@@ -4083,7 +4088,7 @@ version=\"1.0.0-beta.49+1.20.1\"
 
         let tmp = tempfile::tempdir().unwrap();
         let mc = tmp.path().to_path_buf();
-        for id in ["in-world", "other-pack", "no-saves"] {
+        for id in ["in-world", "other-pack", "no-saves", "restoring"] {
             put_instance(&mc, id, "1.20.1", FABRIC_LIB).await;
         }
         let saves = |id: &str| mc.join("versions").join(id).join("saves");
@@ -4102,6 +4107,16 @@ version=\"1.0.0-beta.49+1.20.1\"
         .await;
         put_file(
             saves("other-pack").join("Alpha/datapacks/other.zip"),
+            b"ttttttt",
+        )
+        .await;
+        put_file(
+            saves("in-world").join(format!("Delta{RESTORE_SUFFIX}/datapacks/Terralith_2.5.zip")),
+            b"ttttttt",
+        )
+        .await;
+        put_file(
+            saves("restoring").join(format!("Alpha{RESTORE_SUFFIX}/datapacks/Terralith_2.5.zip")),
             b"ttttttt",
         )
         .await;
@@ -4133,6 +4148,9 @@ version=\"1.0.0-beta.49+1.20.1\"
         assert_eq!(other.state, MatchState::Compatible);
         assert_eq!(other.world_copies, Some(Vec::new()));
         assert_eq!(state_of(&matches, "no-saves").state, MatchState::Compatible);
+        let restoring = state_of(&matches, "restoring");
+        assert_eq!(restoring.state, MatchState::Compatible);
+        assert_eq!(restoring.world_copies, Some(Vec::new()));
 
         let json = serde_json::to_value(in_world).unwrap();
         assert_eq!(json["world_copies"][1]["world"], "Gamma");
