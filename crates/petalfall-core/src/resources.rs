@@ -631,7 +631,11 @@ pub(crate) async fn dispose<D: Disposer + 'static>(disposer: &Arc<D>, path: Path
 /// `recognized`（认得出的旧版本，新的在前）里要换掉的：设置里指着的（`selected`）都换掉；一个都没指着时只换最新的
 /// 那个，也就是落位矩阵报成已装的那个。其余留着：同一工程可能分高清、轻量几种文件，玩家有意放着几份。同名的旧文件
 /// 要换下来时（`occupied`），更新的就是它，别的只换设置里指着的。
-fn outdated_packs(recognized: Vec<String>, selected: &[String], occupied: bool) -> Vec<String> {
+pub(crate) fn outdated_packs(
+    recognized: Vec<String>,
+    selected: &[String],
+    occupied: bool,
+) -> Vec<String> {
     let (mut outdated, idle): (Vec<String>, Vec<String>) = recognized
         .into_iter()
         .partition(|name| selected.contains(name));
@@ -1014,16 +1018,17 @@ pub(crate) mod tests {
             Self::for_games(&versions).await
         }
 
-        /// 同 [`Updating::new`]，每个版本另给它支持的 MC 版本。
+        /// 同 [`Updating::new`]，每个版本另给它支持的 MC 版本；空串为平台没标。
         async fn for_games(versions: &[(&str, &str, &[u8], &str)]) -> Self {
             let server = MockServer::start().await;
             let mut listed = Vec::new();
             for (age, (id, file, bytes, game)) in versions.iter().enumerate() {
+                let games: &[&str] = if game.is_empty() { &[] } else { &[*game] };
                 // 不标种类：资源包、光影、数据包的用例共用这一份版本列表。
                 let version = serde_json::json!({
                     "id": id, "project_id": "proj", "name": id, "version_number": id,
                     "version_type": "release", "date_published": format!("{}-01-01T00:00:00Z", 2026 - age),
-                    "game_versions": [game], "loaders": [], "dependencies": [],
+                    "game_versions": games, "loaders": [], "dependencies": [],
                     "files": [{"hashes": {"sha1": sha1_hex(bytes)}, "url": format!("{}/{id}/{file}", server.uri()),
                                "filename": file, "primary": true, "size": bytes.len()}]
                 });
@@ -1078,6 +1083,44 @@ pub(crate) mod tests {
 
         fn trash(&self) -> Vec<(String, String)> {
             listing(&self.tmp.path().join("trash"))
+        }
+
+        /// 平台按哈希认得出 `known` 里的文件内容各是哪个版本：Modrinth 认得出，CurseForge 一个都不认得；工程名「材质」。
+        async fn identifies(&self, known: &[(&[u8], &str)]) {
+            let listed: Vec<serde_json::Value> =
+                reqwest::get(format!("{}/project/proj/version", self.server.uri()))
+                    .await
+                    .unwrap()
+                    .json()
+                    .await
+                    .unwrap();
+            let by_hash: serde_json::Map<String, serde_json::Value> = known
+                .iter()
+                .map(|(bytes, id)| {
+                    let version = listed.iter().find(|version| version["id"] == *id).unwrap();
+                    (sha1_hex(bytes), version.clone())
+                })
+                .collect();
+            Mock::given(method("POST"))
+                .and(path("/version_files"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(by_hash))
+                .mount(&self.server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/v1/fingerprints"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(serde_json::json!({"data": {"exactMatches": []}})),
+                )
+                .mount(&self.server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/projects"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "id": "proj", "title": "材质", "description": "", "project_type": "resourcepack", "downloads": 1
+                }])))
+                .mount(&self.server)
+                .await;
         }
 
         /// 关掉隔离，再放一个同样不隔离的实例：两个实例共用 .minecraft 下的资源包目录与 options.txt。
@@ -1486,6 +1529,32 @@ pub(crate) mod tests {
         assert_eq!(seen, [("dp-1.zip", Some("地形"), "v1", "v3")]);
     }
 
+    /// 数据包与资源包、光影同一口径：比装着的新、却没标游戏版本（拿不准能不能用）的版本不报；标明支持实例游戏版本的照报。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_pack_updates_need_a_listed_game_version() {
+        for (game, reported) in [("", false), ("1.21.1", true)] {
+            let env = Updating::for_games(&[
+                ("v2", "dp-2.zip", b"two", game),
+                ("v1", "dp-1.zip", b"one", "1.20.1"),
+            ])
+            .await;
+            env.put("saves/甲/datapacks/dp-1.zip", b"one");
+            env.identifies(&[(b"one", "v1")]).await;
+
+            let updates = env
+                .petalfall
+                .check_data_pack_updates("1.21.1", "甲")
+                .await
+                .unwrap();
+            let seen: Vec<_> = updates
+                .iter()
+                .map(|u| (u.file_name.as_str(), u.latest.version_id.as_str()))
+                .collect();
+            let expected: &[(&str, &str)] = if reported { &[("dp-1.zip", "v2")] } else { &[] };
+            assert_eq!(seen, expected, "v2 标的游戏版本：{game:?}");
+        }
+    }
+
     /// 资源包与光影按哈希认出来源；新版本只取标明支持实例游戏版本的，装着的已是其中最新的不报。改过名的、认不出的、
     /// 文件夹形式的不列。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1572,6 +1641,61 @@ pub(crate) mod tests {
                 (PackKind::Shader, "p-3.zip", Some("材质"), "v3", None),
             ]
         );
+    }
+
+    /// 同一工程并排放着几份时，新版本只报在更新会换下的那一份上：设置里启用着的；一份都没启用时最新的那份；共用目录的别的
+    /// 实例还要用的不算。随后照报出的新版本更新，换下的正是报了的那一份。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn side_by_side_packs_report_the_update_on_the_file_it_replaces() {
+        for (shared, enabled, expected) in [
+            (None, Some("p-1.zip"), "p-1.zip"),
+            (None, None, "p-2.zip"),
+            (Some("1.20.1"), Some("p-1.zip"), "p-2.zip"),
+        ] {
+            let mut env = Updating::for_games(&[
+                ("v3", "p-3.zip", b"three", "1.21.1"),
+                ("v2", "p-2.zip", b"two", "1.21.1"),
+                ("v1", "p-1.zip", b"one", "1.20.1"),
+            ])
+            .await;
+            let root = match shared {
+                Some(other) => {
+                    env.shared_with(other).await;
+                    "../../"
+                }
+                None => "",
+            };
+            env.put(&format!("{root}resourcepacks/p-1.zip"), b"one");
+            env.put(&format!("{root}resourcepacks/p-2.zip"), b"two");
+            if let Some(name) = enabled {
+                let options = format!("resourcePacks:[\"file/{name}\"]\n");
+                env.put(&format!("{root}options.txt"), options.as_bytes());
+            }
+            env.identifies(&[(b"one", "v1"), (b"two", "v2")]).await;
+
+            let origins = env.petalfall.check_pack_updates("1.21.1").await.unwrap();
+            let seen: Vec<_> = origins
+                .iter()
+                .map(|o| {
+                    (
+                        o.file_name.as_str(),
+                        o.latest.as_ref().map(|v| v.version_id.as_str()),
+                    )
+                })
+                .collect();
+            let reported = |name: &str| (name == expected).then_some("v3");
+            assert_eq!(
+                seen,
+                [
+                    ("p-1.zip", reported("p-1.zip")),
+                    ("p-2.zip", reported("p-2.zip"))
+                ],
+                "共用目录的实例：{shared:?}，启用着：{enabled:?}"
+            );
+
+            let outcome = env.install_pack_into("1.21.1", "v3").await.unwrap();
+            assert_eq!(outcome.replaced, vec![expected.to_owned()]);
+        }
     }
 
     /// 游戏开着时不换：开工前就开着的，一个字节都不下载；下载途中打开的，下好的新文件也不留下。旧文件与设置原样。

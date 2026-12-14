@@ -384,7 +384,7 @@ function recordPackFile(versionId: string, file: MockPackFile, replaced: readonl
  * 装 fileName 时要换下来的旧版本，挑法与后端一致：认得出的里面，存档中的数据包全换；资源包与光影换启用着的那些，一个都没启用时
  * 只换最新的那个。
  */
-function outdatedPacks(versionId: string, type: MockPackFile["type"], world: string | null, source: MockSource, fileName: string): string[] {
+export function outdatedPacks(versionId: string, type: MockPackFile["type"], world: string | null, source: MockSource, fileName: string): string[] {
   const present = (type === "data_pack" ? mockPackFiles(versionId).filter((f) => f.type === type && f.world === world) : mockPresentPacks(versionId, type)).filter(
     (f) => f.file_name !== fileName,
   );

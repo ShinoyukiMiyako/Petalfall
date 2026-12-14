@@ -139,8 +139,10 @@ impl Petalfall {
     /// 存档里哪些数据包有新版本。
     ///
     /// 数据包没有卷宗，按文件的哈希向平台反查：先 Modrinth（SHA-1），认不出的再问 CurseForge（指纹）；都认不出的（本地做的、
-    /// 改过内容的）不报。认出来的按实例挑最合适的版本，与发现页判「可更新」同一口径。盘上的文件名要与平台给的一致：更新时
-    /// 按文件名认旧文件，改过名的认不出，装上新版本就成了新旧两份同时生效。文件夹形式的包不是从平台下的，不查。
+    /// 改过内容的）不报。认出来的按实例挑最合适的版本，与发现页判「可更新」同一口径，但与资源包、光影一样只认标明支持实例
+    /// 游戏版本的：平台没标游戏版本、认不出实例的游戏版本时不报，拿不准能不能用的版本不当成更新推给玩家。盘上的文件名要与
+    /// 平台给的一致：更新时按文件名认旧文件，改过名的认不出，装上新版本就成了新旧两份同时生效。文件夹形式的包不是从平台下的，
+    /// 不查。
     pub async fn check_data_pack_updates(
         &self,
         version_id: &str,
@@ -183,9 +185,7 @@ impl Petalfall {
                     ResourceType::DataPack,
                 )
                 .await?;
-            let Some(latest) =
-                best.filter(|_| !matches!(compatibility, Compatibility::Mismatch { .. }))
-            else {
+            let Some(latest) = best.filter(|_| compatibility == Compatibility::Match) else {
                 continue;
             };
             // 列表按发布时间倒序：装着的比挑出来的还新（玩家装了别的 MC 版本的包、或更新的测试版）时不算有更新。

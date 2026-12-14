@@ -13,12 +13,12 @@ use std::sync::Arc;
 
 use petalfall_instance::{
     DiscoveredVersion, Disposer, InstancePacks, PackContent, PackKind, identify_pack,
-    read_instance_packs, select_shader, set_enabled_resource_packs,
+    read_instance_packs, select_shader, selected_packs, set_enabled_resource_packs,
 };
 use petalfall_modplatform::{ModVersionInfo, Platform, ResourceType, hash_mod_file};
 use serde::Serialize;
 
-use crate::compat::Compatibility;
+use crate::compat::{Compatibility, recognize_packs};
 use crate::data_format::GuardMode;
 use crate::error::{CoreError, Result};
 use crate::facade::Petalfall;
@@ -27,7 +27,7 @@ use crate::modfs::{
     try_exists,
 };
 use crate::mods::{discard_staging, new_staging_dir};
-use crate::resources::{SETTINGS_LOCKS, file_names_in};
+use crate::resources::{SETTINGS_LOCKS, file_names_in, outdated_packs};
 
 /// 工作目录下放这种包的文件夹。
 pub fn pack_folder(kind: PackKind) -> &'static str {
@@ -70,7 +70,7 @@ pub struct PackOrigin {
     /// 装着的版本。
     pub current: ModVersionInfo,
     /// 比装着的新、标明支持实例游戏版本的最新版本，与发现页安装面板判「可更新」时要装的是同一个；没有、或它的文件已经在
-    /// 同一个文件夹里时为 `None`。
+    /// 同一个文件夹里时为 `None`。同一工程并排放着几份时只给更新会换下的那几份，其余为 `None`。
     pub latest: Option<ModVersionInfo>,
 }
 
@@ -187,7 +187,8 @@ impl Petalfall {
     /// 按文件名认旧文件，改过名的认不出，装上新版本就成了新旧两份并排，所以也不列。
     ///
     /// 新版本只认标明支持实例游戏版本的：平台没标游戏版本、认不出实例的游戏版本时不报，拿不准能不能用的版本不当成更新推给
-    /// 玩家。新旧按平台版本列表的发布先后比。新版本的文件已经在同一个文件夹里时也不报。
+    /// 玩家。新旧按平台版本列表的发布先后比。新版本的文件已经在同一个文件夹里时也不报。同一工程并排放着几份时只报在更新会
+    /// 换下的那几份上，挑法见 `keep_updates_on_replaced`。
     pub async fn check_pack_updates(&self, version_id: &str) -> Result<Vec<PackOrigin>> {
         self.guard_game_dir(GuardMode::Use).await?;
         let instance = self.resolve_instance(version_id).await?;
@@ -268,6 +269,8 @@ impl Petalfall {
                 origin.latest = None;
             }
         }
+        self.keep_updates_on_replaced(version_id, &working_dir, &mut origins)
+            .await?;
         origins.sort_by(|a, b| {
             (a.kind == PackKind::Shader, &a.file_name)
                 .cmp(&(b.kind == PackKind::Shader, &b.file_name))
@@ -304,6 +307,58 @@ impl Petalfall {
             _ => latest.version_id != current.version_id,
         };
         Ok(newer.then_some(latest))
+    }
+
+    /// 同一工程在一个文件夹里并排放着几份（高清、轻量几种文件，或共用目录时各 MC 版本一份）时，点哪一份的「更新」装的都是
+    /// 同一个新版本，换下的也都是同一批：与平台安装换旧版本时同一个认法（[`outdated_packs`]），设置里指着的都换，一份都没
+    /// 指着时换最新的那份，共用目录的别的实例还要用的不换。新版本只留在这一批上，其余几份不报，玩家点的就是会被换下的那份。
+    async fn keep_updates_on_replaced(
+        &self,
+        version_id: &str,
+        working_dir: &Path,
+        origins: &mut [PackOrigin],
+    ) -> Result<()> {
+        let mut projects: Vec<(PackKind, Platform, String)> = Vec::new();
+        for origin in origins.iter() {
+            let project = (origin.kind, origin.platform, origin.project_id.clone());
+            if !projects.contains(&project) {
+                projects.push(project);
+            }
+        }
+        for (kind, platform, project_id) in projects {
+            let rows: Vec<usize> = (0..origins.len())
+                .filter(|&at| {
+                    let origin = &origins[at];
+                    origin.kind == kind
+                        && origin.platform == platform
+                        && origin.project_id == project_id
+                })
+                .collect();
+            let Some(latest) = rows.iter().find_map(|&at| origins[at].latest.clone()) else {
+                continue;
+            };
+            if rows.len() < 2 {
+                continue;
+            }
+            let around = self
+                .pack_surroundings(platform, &project_id, version_id, working_dir)
+                .await?;
+            let recognized: Vec<String> =
+                recognize_packs(&working_dir.join(pack_folder(kind)), &around.versions)
+                    .await?
+                    .into_iter()
+                    .filter(|old| !around.needed_elsewhere(old, &latest.version_id))
+                    .map(|old| old.file_name.clone())
+                    .collect();
+            let selected = selected_packs(working_dir, kind).await?;
+            let replaced = outdated_packs(recognized, &selected, false);
+            for at in rows {
+                if !replaced.contains(&origins[at].file_name) {
+                    origins[at].latest = None;
+                }
+            }
+        }
+        Ok(())
     }
 }
 

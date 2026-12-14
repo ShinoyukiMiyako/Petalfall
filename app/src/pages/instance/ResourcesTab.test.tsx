@@ -306,6 +306,25 @@ describe("来源与更新", () => {
     expect(rowStarting(RESOURCES_COPY.resourceTitle, "D.zip").textContent).toContain(RESOURCES_COPY.updateTo("3.0"));
   });
 
+  it("同一工程并排放着几份：启停换了其中启用着的就再查一次，「更新」跟着新结果挪到会被换下的行；别的包启停不重查", async () => {
+    // C.zip 与 A.zip 是同一工程的另一份文件，没启用：更新换下的是启用着的 A.zip，后端只在它上面报
+    const lite: PackOriginDto = { kind: "resource_pack", file_name: "C.zip", platform: "modrinth", project_id: "faithful", title: "Faithful 32x", current: version("v0", "0.9", "C.zip"), latest: null };
+    ipc.overrides.set("check_pack_updates", () => [...structuredClone(origins), structuredClone(lite)]);
+    await open();
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(1);
+    expect(rowStarting(RESOURCES_COPY.resourceTitle, "C.zip").textContent).not.toContain(RESOURCES_COPY.updateTo("2.0"));
+
+    await click(control(RESOURCES_COPY.toggleLabel("B.zip", true)));
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(1);
+
+    // 两份都启用着时更新两份都换下，后端两份都报
+    ipc.overrides.set("check_pack_updates", () => [...structuredClone(origins), { ...structuredClone(lite), latest: origins[0].latest }]);
+    await click(control(RESOURCES_COPY.toggleLabel("C.zip", false)));
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(2);
+    expect(rowStarting(RESOURCES_COPY.resourceTitle, "C.zip").textContent).toContain(RESOURCES_COPY.updateTo("2.0"));
+    expect(control(RESOURCES_COPY.updateLabel("C.zip"))).toBeDefined();
+  });
+
   it("离开这一页期间列表缓存被丢掉（这个实例的一局退出）：切回来读到的第一份列表里有新文件，同样再查一次来源", async () => {
     await open();
     expect(callsOf(ipc, "check_pack_updates")).toHaveLength(1);

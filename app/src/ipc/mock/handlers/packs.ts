@@ -6,6 +6,7 @@ import { IpcError } from "../../errors";
 import type { InstancePacksDto, LocalPackResult, PackKindDto, PackOriginDto } from "../../packs";
 import { byCodeUnit, mockProjects, newestFirst, sourceVersions } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
+import { outdatedPacks } from "./discover";
 import { ensureMockGameClosed, mockPackContent, withMockInstance } from "./instances";
 import { mockInstance, pickBest } from "./mods";
 
@@ -67,7 +68,10 @@ function addLocalPack(id: string, source: string): { file_name: string; kind: Pa
   return { file_name: fileName, kind: guessed };
 }
 
-/** 与后端一样：认出来源的才列，新版本只取标明支持实例游戏版本、又比装着的新、文件还不在同一个文件夹里的那个。 */
+/**
+ * 与后端一样：认出来源的才列，新版本只取标明支持实例游戏版本、又比装着的新、文件还不在同一个文件夹里的那个；同一工程并排放着几份时
+ * 只给更新会换下的那几份。
+ */
 function checkPackUpdates(id: string): PackOriginDto[] {
   const content = mockPackContent(id);
   const instance = mockInstance(id);
@@ -87,7 +91,8 @@ function checkPackUpdates(id: string): PackOriginDto[] {
         if (current === undefined) continue;
         const [compat, best] = pickBest(kind, versions, instance);
         const newer = best !== null && compat.kind === "match" && versions.indexOf(best) < versions.indexOf(current) && !present(kind, best.file_name);
-        return [{ kind, file_name: pack.file_name, platform: source.platform, project_id: source.projectId, title: project.title, current, latest: newer ? best : null }];
+        const replaced = newer && outdatedPacks(id, kind, null, source, best.file_name).includes(pack.file_name);
+        return [{ kind, file_name: pack.file_name, platform: source.platform, project_id: source.projectId, title: project.title, current, latest: replaced ? best : null }];
       }
     }
     return [];

@@ -121,7 +121,7 @@ function setDataPackEnabled(args: MockArgs): void {
   });
 }
 
-/** 与后端一样按文件认出工程，挑版本与落位矩阵同一口径，只报比装着的更新的。 */
+/** 与后端一样按文件认出工程，挑版本与落位矩阵同一口径，只报标明支持实例游戏版本、又比装着的更新的。 */
 function checkDataPackUpdates(args: MockArgs): DataPackUpdateDto[] {
   const { id, world } = target("check_data_pack_updates", args);
   const instance = mockInstance(id);
@@ -132,7 +132,7 @@ function checkDataPackUpdates(args: MockArgs): DataPackUpdateDto[] {
       if (known === null) return [];
       const versions = newestFirst(sourceVersions(known.source));
       const [compat, best] = pickBest("data_pack", versions, instance);
-      if (best === null || compat.kind === "mismatch") return [];
+      if (best === null || compat.kind !== "match") return [];
       const at = (versionId: string) => versions.findIndex((v) => v.version_id === versionId);
       if (at(best.version_id) >= at(known.version.version_id)) return [];
       return [{ file_name: file.file_name, platform: known.source.platform, project_id: known.source.projectId, title: known.project.title, current: known.version, latest: best }];
