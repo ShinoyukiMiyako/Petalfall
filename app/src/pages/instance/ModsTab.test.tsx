@@ -2021,7 +2021,7 @@ describe("更新预览", () => {
     expect(textOf(dialog())).toContain("已勾选 3/3");
   });
 
-  it("更新日志里的配图与资源介绍一样不限主机：图床上的图按介绍配图登记", async () => {
+  it("更新日志里的配图与资源介绍里的一样不限主机：图床上的图按 body 登记", async () => {
     // 配图一挂上就算进了视口；这里只看登记，取回的地址一律 404
     vi.stubGlobal(
       "IntersectionObserver",

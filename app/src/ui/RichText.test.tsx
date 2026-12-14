@@ -265,7 +265,7 @@ describe("RichText", () => {
     expect(slot.style.aspectRatio).toBe("");
   });
 
-  it("配图默认按缩略图登记，资源介绍正文传 body 时按介绍配图登记", async () => {
+  it("配图默认按缩略图登记，传 body 时按介绍与更新日志里的配图登记", async () => {
     mount(parseMarkdown("![甲](https://cdn.io/a.png)"));
     await scrollAllIntoView();
     view?.unmount();
@@ -276,7 +276,7 @@ describe("RichText", () => {
     expect(scopes).toEqual(["thumb", "body"]);
   });
 
-  it(`介绍配图同时至多登记 ${BODY_IMAGE_SLOTS} 张，登记完一张才放下一张；卸载时还在排队的不再登记`, async () => {
+  it(`介绍与更新日志里的配图同时至多登记 ${BODY_IMAGE_SLOTS} 张，登记完一张才放下一张；卸载时还在排队的不再登记`, async () => {
     const calls: { url: string; finish: () => void }[] = [];
     const resolve: RemoteImageResolver = (url) => new Promise((done) => calls.push({ url, finish: () => done(`asset://${url}`) }));
     const urls = Array.from({ length: BODY_IMAGE_SLOTS + 2 }, (_, i) => `https://i.imgur.com/${i}.png`);
