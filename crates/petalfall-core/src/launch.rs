@@ -1301,7 +1301,7 @@ impl Petalfall {
             })?;
         // 排在扫描 Mod 之前：启动前命令常用来同步整合包，之后的依赖体检与自动内存要看到它写下的 Mod。崩溃排查的
         // 试跑不执行：它要复现的是玩家那一局的文件，同步一下就不是同一份了。
-        let mut background_pre_launch = None;
+        let mut background_pre_launch = BackgroundPreLaunch(None);
         if let (Placement::Instance, Some(command)) = (placement, &hooks.pre_launch) {
             if skip_pre_launch {
                 reporter.info("本次启动跳过启动前命令").await;
@@ -1324,9 +1324,10 @@ impl Petalfall {
                     java: java.path.clone(),
                 };
                 java_plan = JavaPlan::Ready(java);
-                background_pre_launch = self
-                    .run_pre_launch(command, hooks.wait_pre_launch, &vars, reporter)
-                    .await?;
+                background_pre_launch = BackgroundPreLaunch(
+                    self.run_pre_launch(command, hooks.wait_pre_launch, &vars, reporter)
+                        .await?,
+                );
             }
         }
         let paths = GamePaths::standard(self.game_dir(), &chain.base_id);
@@ -1634,9 +1635,7 @@ impl Petalfall {
         // 拉起之后日志就归运行中的会话了，路径在这之前取。
         let session_log = reporter.log.as_ref().map(|log| log.path().to_owned());
         let session = spawn_game(&command, reporter.clock, &mut reporter.log, game_log)?;
-        if let Some(hook) = background_pre_launch {
-            follow_background_pre_launch(hook, session.log_marker());
-        }
+        background_pre_launch.follow(session.log_marker());
         let pid = session.id();
         let _ = reporter
             .events
@@ -2675,15 +2674,38 @@ fn spawn_game(
     })
 }
 
+/// 不等它执行完的启动前命令，拉起游戏之前由它看着。游戏拉起后经 [`Self::follow`] 记进这一局的会话日志。启动中途失败
+/// 或取消时命令照样在执行（它的作业对象不随句柄关闭结束进程），放掉时同样跟到它结束，只是没有会话日志可写，改记
+/// 启动器日志：不跟的话读输出的任务发不出去，之后的输出与退出码就无处可查。
+struct BackgroundPreLaunch(Option<HookProcess>);
+
+impl BackgroundPreLaunch {
+    fn follow(mut self, marker: LogMarker) {
+        if let Some(hook) = self.0.take() {
+            follow_background_pre_launch(hook, Some(marker));
+        }
+    }
+}
+
+impl Drop for BackgroundPreLaunch {
+    fn drop(&mut self) {
+        if let Some(hook) = self.0.take() {
+            tracing::info!("启动没有完成，后台执行的启动前命令之后的输出与结局记在启动器日志里");
+            follow_background_pre_launch(hook, None);
+        }
+    }
+}
+
 /// 不等它执行完的启动前命令：游戏拉起之后，把它的输出与结局接着写进这一局的会话日志，它失败时玩家在日志里看得到
-/// 原因。拉起游戏之前它写的行攒在 [`HookProcess`] 里，这时一并补上。会话已经收尾、日志没开成或写不进时改记启动器日志。
-fn follow_background_pre_launch(mut hook: HookProcess, marker: LogMarker) {
+/// 原因。拉起游戏之前它写的行攒在 [`HookProcess`] 里，这时一并补上。没有会话（启动没有完成）、会话已经收尾、日志
+/// 没开成或写不进时改记启动器日志。
+fn follow_background_pre_launch(mut hook: HookProcess, marker: Option<LogMarker>) {
     tokio::spawn(async move {
         loop {
             let (level, text) = match hook.next().await {
                 Ok(HookEvent::Line(line)) => {
                     let text = format!("[启动前命令] {}", line.text);
-                    background_note(&marker, LauncherLevel::Info, &text).await;
+                    background_note(marker.as_ref(), LauncherLevel::Info, &text).await;
                     continue;
                 }
                 Ok(HookEvent::Exited { status, output_cut }) => {
@@ -2692,7 +2714,7 @@ fn follow_background_pre_launch(mut hook: HookProcess, marker: LogMarker) {
                             "启动前命令已退出，但它启动的程序在 {} 秒内仍占用输出，之后的输出不再记录",
                             petalfall_launch::hooks::HOOK_OUTPUT_DRAIN.as_secs()
                         );
-                        background_note(&marker, LauncherLevel::Warn, &text).await;
+                        background_note(marker.as_ref(), LauncherLevel::Warn, &text).await;
                     }
                     match status.code() {
                         Some(0) => (LauncherLevel::Info, "启动前命令执行完毕".to_owned()),
@@ -2708,16 +2730,18 @@ fn follow_background_pre_launch(mut hook: HookProcess, marker: LogMarker) {
                     format!("等待启动前命令结束失败：{}", error_with_causes(&err)),
                 ),
             };
-            background_note(&marker, level, &text).await;
+            background_note(marker.as_ref(), level, &text).await;
             return;
         }
     });
 }
 
-/// 后台启动前命令的一行记录：写进会话日志；写不进时记启动器日志。
-async fn background_note(marker: &LogMarker, level: LauncherLevel, text: &str) {
+/// 后台启动前命令的一行记录：写进会话日志；没有会话或写不进时记启动器日志。
+async fn background_note(marker: Option<&LogMarker>, level: LauncherLevel, text: &str) {
     // 写失败时汇流那边已经记下原因并停写，这里只管换个地方留下这一行。
-    if let Ok(true) = marker.mark(level, text).await {
+    if let Some(marker) = marker
+        && let Ok(true) = marker.mark(level, text).await
+    {
         return;
     }
     match level {
@@ -3109,7 +3133,9 @@ mod tests {
     use std::sync::Arc;
 
     use crate::data_format::testing::with_fixture;
-    use crate::instances::tests::{NEWER_STAMP, NEWER_WRITER, disk_state, own_format, write_stamp};
+    use crate::instances::tests::{
+        Captured, NEWER_STAMP, NEWER_WRITER, disk_state, own_format, write_stamp,
+    };
     use crate::mods::InstanceDirs;
 
     const VERSION: &str = "1.20.1";
@@ -7099,6 +7125,38 @@ mod tests {
         ] {
             assert!(launcher.contains(&expected), "缺 {expected}：{launcher:?}");
         }
+    }
+
+    /// 不等执行完的启动前命令拉起之后启动失败：命令照样执行完，它的输出与结局改记进启动器日志。用单线程运行时：
+    /// 跟随它的任务与用例在同一条线程上，装在这条线程上的订阅器才收得到那几行。
+    #[tokio::test]
+    async fn a_background_pre_launch_command_is_still_followed_when_the_launch_fails() {
+        let captured = Captured::new();
+        let _subscriber = captured.install();
+        let fx = fixture();
+        // 没有客户端 jar、版本 JSON 也没给下载地址：拉起命令之后，校验游戏文件这一步失败
+        install_version(&fx.root.join(".minecraft"), 17, false);
+        let java = fake_java(&fx.root, 17, 0);
+        save_hooks(
+            &fx,
+            &petalfall_instance::LaunchHooks {
+                pre_launch: Some("echo sync failed& exit /b 9".into()),
+                wait_pre_launch: false,
+                ..Default::default()
+            },
+        )
+        .await;
+
+        let (result, _) = launch(&fx.petalfall, java).await;
+        assert_eq!(expect_failure(result).code, FailureCode::FilesFailed);
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while captured.lines_with("启动前命令以退出码 9 结束").is_empty() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("命令结束后应记下它的退出码");
+        assert_eq!(captured.lines_with("[启动前命令] sync failed").len(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
