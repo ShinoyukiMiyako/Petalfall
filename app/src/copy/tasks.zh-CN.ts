@@ -133,6 +133,9 @@ export const TASK_TEXT = {
   upgradeTitle: (instance: string) => `升级${instanceMention(instance)}`,
   /** Fabric、Quilt 的目标可以不指定加载器版本（后端取推荐版），这时只写加载器名。 */
   upgradeDetail: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null) => `升至 ${versionWithKnownLoader(mcVersion, loader, loaderVersion)}`,
+  /** 原版实例就地安装加载器（游戏版本不变）：同一个升级任务，任务行按玩家做的事说，失败通知接在标题后面。 */
+  addLoaderTitle: (instance: string) => `为${instanceMention(instance)}安装加载器`,
+  addLoaderDetail: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
   queuePosition: (n: number) => `排队中 · 第 ${n} 位`,
   attempt: (k: number) => `第 ${k} 次尝试`,
 } as const;
@@ -280,6 +283,13 @@ export const UPGRADE_BLOCKER = {
   external_loader: (name: string) => `已安装 ${name}，升级只支持 Fabric、Quilt、Forge 与 NeoForge`,
   current_unknown: (reason: string) => `无法读取当前的游戏版本或加载器：${reason}`,
   same_as_current: "目标与当前版本相同",
+} as const;
+
+/** 拦着在原版实例上安装加载器的原因：与升级同一份预检，说到升级的几条换成安装加载器的说法，其余取 UPGRADE_BLOCKER。 */
+export const ADD_LOADER_BLOCKER = {
+  not_isolated: "此实例未启用版本隔离，Mod 与存档和其他实例共用，无法单独安装加载器",
+  has_dependents: (dependents: readonly string[]) => `实例${namedList(dependents, dependents.length)}依赖此实例，无法安装加载器`,
+  external_loader: (name: string) => `已安装 ${name}，无法再安装其他加载器`,
 } as const;
 
 /** 任务失败原因里能归类的统一说法（行内与通知正文），键取错误码或它的含义。 */

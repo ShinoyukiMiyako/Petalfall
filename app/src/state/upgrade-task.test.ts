@@ -242,6 +242,22 @@ describe("原版实例装加载器", () => {
     expect([toast?.tone, toast?.title, toast?.body]).toEqual(["success", "「原版」已安装 Fabric 0.16.10", undefined]);
     expect(toast?.action).toMatchObject({ label: "去发现", to: { page: "discover", kind: "mod", forInstance: "原版" } });
   });
+
+  it("失败通知与改名后的任务行都按安装加载器说", async () => {
+    await bootVanilla();
+    ipc.overrides.set("upgrade_instance", () => Promise.reject(new IpcError("network_failed", "连接超时")));
+    await store.actions.upgradeInstance({ id: "原版", target: FABRIC_SAME, migrations: [], disable: [], cloneAs: null, carryWorlds: [] });
+    await settle();
+    expect(store.getState().tasks.map((t) => [t.title, t.detail, t.status])).toEqual([["为「原版」安装加载器", "1.21.1 · Fabric 0.16.10", "failed"]]);
+    expect(store.getState().toasts.at(-1)?.title).toBe("为「原版」安装加载器失败");
+
+    ipc.overrides.set("rename_instance", () => {
+      instances = instances.map((i) => (i.id === "原版" ? { ...i, id: "原版二" } : i));
+      return { id: "原版二" };
+    });
+    await store.actions.renameInstance("原版", "原版二");
+    expect(store.getState().tasks.map((t) => [t.instanceId, t.title])).toEqual([["原版二", "为「原版二」安装加载器"]]);
+  });
 });
 
 describe("任务日志", () => {

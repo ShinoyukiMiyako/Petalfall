@@ -122,6 +122,8 @@ export const TASK_TEXT = {
   cloneDetail: (newName) => `New instance ${instanceMention(newName)}`,
   upgradeTitle: (instance) => `Upgrade ${instanceMention(instance)}`,
   upgradeDetail: (mcVersion, loader, loaderVersion) => `To ${versionWithKnownLoader(mcVersion, loader, loaderVersion)}`,
+  addLoaderTitle: (instance) => `Install a loader on ${instanceMention(instance)}`,
+  addLoaderDetail: (mcVersion, loader, loaderVersion) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
   queuePosition: (n) => `Queued · #${n} in line`,
   attempt: (k) => `Attempt ${k}`,
 } satisfies Copy<typeof zh.TASK_TEXT>;
@@ -247,6 +249,12 @@ export const UPGRADE_BLOCKER = {
   current_unknown: (reason) => `Couldn't read the current game version or loader: ${reason}`,
   same_as_current: "The target is the same as the current version",
 } satisfies Copy<typeof zh.UPGRADE_BLOCKER>;
+
+export const ADD_LOADER_BLOCKER = {
+  not_isolated: "Version isolation is off for this instance, so it shares mods and worlds with other instances and a loader can't be installed on it alone",
+  has_dependents: (dependents) => `${instances(dependents, dependents.length, "depends", "depend")} on this one, so a loader can't be installed on it`,
+  external_loader: (name) => `${name} is installed, so another loader can't be installed`,
+} satisfies Copy<typeof zh.ADD_LOADER_BLOCKER>;
 
 export const FAILURE_REASON = {
   interrupted: `Interrupted when ${APP_NAME_EN} closed`,

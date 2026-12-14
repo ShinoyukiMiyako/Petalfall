@@ -107,6 +107,8 @@ export const TASK_TEXT = {
   cloneDetail: (newName) => `新實例${instanceMention(newName)}`,
   upgradeTitle: (instance) => `升級${instanceMention(instance)}`,
   upgradeDetail: (mcVersion, loader, loaderVersion) => `升級到 ${versionWithKnownLoader(mcVersion, loader, loaderVersion)}`,
+  addLoaderTitle: (instance) => `為${instanceMention(instance)}安裝載入器`,
+  addLoaderDetail: (mcVersion, loader, loaderVersion) => versionWithKnownLoader(mcVersion, loader, loaderVersion),
   queuePosition: (n) => `排隊中 · 第 ${n} 位`,
   attempt: (k) => `第 ${k} 次嘗試`,
 } satisfies Copy<typeof zh.TASK_TEXT>;
@@ -232,6 +234,12 @@ export const UPGRADE_BLOCKER = {
   current_unknown: (reason) => `無法讀取目前的遊戲版本或載入器：${reason}`,
   same_as_current: "目標與目前版本相同",
 } satisfies Copy<typeof zh.UPGRADE_BLOCKER>;
+
+export const ADD_LOADER_BLOCKER = {
+  not_isolated: "此實例未開啟版本隔離，模組與存檔和其他實例共用，無法單獨安裝載入器",
+  has_dependents: (dependents) => `實例${namedList(dependents, dependents.length)}依賴此實例，無法安裝載入器`,
+  external_loader: (name) => `已安裝 ${name}，無法再安裝其他載入器`,
+} satisfies Copy<typeof zh.ADD_LOADER_BLOCKER>;
 
 export const FAILURE_REASON = {
   interrupted: `${APP_NAME_ZH_TW}關閉時中斷`,

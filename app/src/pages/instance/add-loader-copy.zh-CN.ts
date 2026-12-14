@@ -9,6 +9,8 @@ export const ADD_LOADER_COPY = {
   action: "安装加载器",
   /** 入口按钮的禁用原因：读不出游戏版本时不知道该装哪一版加载器。 */
   versionUnknown: "无法识别此实例的游戏版本",
+  /** 头图上的安装标签：底下是升级任务，标签按玩家做的事说。 */
+  installing: (pct: string) => `安装加载器中 ${pct}`,
 
   loader: "加载器",
   loaderVersion: "加载器版本",
