@@ -290,6 +290,41 @@ describe("主页：问候与继续游玩", () => {
     expect(bar().dataset.tone).toBe("warn");
   });
 
+  it("下载行：只有存档备份这类本地任务在跑时说任务进行中，不说成下载", async () => {
+    ipc.overrides.set("backup_world", () => new Promise(() => undefined));
+    await mount();
+    await act(async () => {
+      await launcher.actions.backupWorld("生存", "New World", "海岛据点");
+      await settle();
+    });
+    expect(launcher.state.tasks.map((t) => t.status)).toEqual(["running"]);
+    expect(text()).toContain("1 个任务进行中");
+    expect(text()).not.toContain("个下载中");
+  });
+
+  it("下载行：开始了的全都暂停着、另有任务在排队时，排队的单列，不算进下载中", async () => {
+    ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+    ipc.overrides.set("backup_world", () => new Promise(() => undefined));
+    await mount();
+    // 补全占着「生存」，同一实例上的备份只能排队
+    await act(async () => {
+      await launcher.actions.repairInstance("生存");
+      await launcher.actions.backupWorld("生存", "New World", "海岛据点");
+      await settle();
+    });
+    const [repair] = launcher.state.tasks;
+    expect(launcher.state.tasks.map((t) => t.status)).toEqual(["running", "queued"]);
+    expect(text()).toContain("1 个下载中，1 个排队");
+
+    await act(async () => {
+      await launcher.actions.pauseTask(repair.id);
+      await settle();
+    });
+    expect(text()).toContain("1 个下载已暂停，1 个排队");
+    expect(text()).not.toContain("个下载中");
+    expect(buttonByLabel("下载总进度").dataset.tone).toBe("warn");
+  });
+
   it("大卡显示当前实例的名称、版本、加载器、Mod 数、累计时长与最近玩的存档", async () => {
     await mount();
     expect(document.querySelector("h2")?.textContent).toBe("生存");

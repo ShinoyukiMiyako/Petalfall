@@ -7,7 +7,7 @@ import { formatBytes, formatPlaytime, formatRelativeLabel, formatSpeed, percent 
 import { MAX_PARALLEL_TASKS } from "../../domain/limits";
 import type { Task, TaskKind } from "../../domain/types";
 import type { RouteOf, TaskFilter } from "../../state/route";
-import { attemptTaskId, batchTrack, DOWNLOADS_WHEN_RUNNING, isStartedTask, KEEPS_DOWNLOADS_COMMANDS, modpackTaskDownloads, modpackTaskOp, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
+import { allPaused, attemptTaskId, batchTrack, DOWNLOADS_WHEN_RUNNING, isStartedTask, KEEPS_DOWNLOADS_COMMANDS, modpackTaskDownloads, modpackTaskOp, SUBSCRIBE_SIGNED_COMMAND } from "../../state/tasks";
 import { CHART_CEILING_DECAY, CHART_MIN_CEILING_BPS, CHART_STEP, CHART_VIEW, ETA_WINDOW_SAMPLES, THROUGHPUT_KEPT, THROUGHPUT_SAMPLES } from "./constants";
 import { TASKS_COPY } from "./copy";
 
@@ -414,7 +414,7 @@ export function overviewOf(b: TaskBuckets): Overview {
     downloaded += Math.min(t.bytes, t.totalBytes);
   }
   const speed = b.running.reduce((sum, t) => sum + t.speedBps, 0);
-  const label: OverviewLabel = b.running.some((t) => t.status === "running") ? "running" : b.running.length > 0 ? "paused" : active.length > 0 ? "waiting" : "idle";
+  const label: OverviewLabel = allPaused(b.running) ? "paused" : b.running.length > 0 ? "running" : active.length > 0 ? "waiting" : "idle";
   const localOnly = active.length > 0 && !active.some((t) => DOWNLOADS_WHEN_RUNNING[t.kind]);
   return { label, speed, downloaded, total, fraction: total > 0 ? downloaded / total : null, localOnly };
 }
