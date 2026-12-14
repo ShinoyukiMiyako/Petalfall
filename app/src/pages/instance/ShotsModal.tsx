@@ -100,7 +100,7 @@ export function ShotsModal({
         open={open}
         onClose={onClose}
         size="xl"
-        icon="image"
+        icon="camera"
         title={shotMoment(current.takenAt)}
         subtitle={SHOTS_COPY.detail(currentIndex + 1, list.length, current.size, current.sizeBytes)}
         padded={false}
@@ -137,7 +137,7 @@ export function ShotsModal({
       open={open}
       onClose={onClose}
       size="xl"
-      icon="image"
+      icon="camera"
       title={SHOTS_COPY.title}
       subtitle={load.view === "error" ? undefined : load.view !== "ready" ? null : SHOTS_COPY.summary(list.length, total)}
       padded={false}

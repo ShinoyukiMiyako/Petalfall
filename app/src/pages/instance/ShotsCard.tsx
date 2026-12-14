@@ -33,7 +33,7 @@ export function ShotsCard({ instanceId, queryId, ops }: { instanceId: string; qu
   return (
     <Card>
       <CardHeader
-        icon="image"
+        icon="camera"
         title={SHOTS_COPY.title}
         subtitle={subtitle}
         actions={
