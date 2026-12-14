@@ -1228,7 +1228,7 @@ impl fmt::Display for LoaderRefusal {
         match self {
             LoaderRefusal::External(kind) => write!(
                 f,
-                "已安装 {}。重新安装只支持 Fabric、Quilt、Forge、NeoForge 与单独安装的 OptiFine，该加载器将丢失",
+                "已安装 {}。重新安装只支持 Fabric、Quilt、Forge、NeoForge 与单独安装的 OptiFine 正式版，该加载器将丢失",
                 kind.as_str()
             ),
             LoaderRefusal::NotInstalled => f.write_str("未安装加载器，无需重新安装"),
@@ -1274,15 +1274,18 @@ pub(crate) fn reinstallable_loader(
     }
 }
 
-/// 单独安装的 OptiFine（版本 JSON 里只探出它一个、读得出版本）能原样装回，交回它的版本号（`1.20.1_HD_U_I6` 里的
-/// `HD_U_I6`）。叠在其他加载器上的不算：那是外部安装器的产物，这里装不回原样。
+/// 单独安装的 OptiFine 正式版（版本 JSON 里只探出它一个、读得出版本）能原样装回，交回它的版本号（`1.20.1_HD_U_I6` 里的
+/// `HD_U_I6`）。叠在其他加载器上的不算：那是外部安装器的产物，这里装不回原样。预览版也不算：安装只从列表里找正式版，
+/// 照它重装注定失败，实例还会因此一直留着重装没完成的标记。
 pub(crate) fn reinstallable_optifine(loaders: &[LoaderInfo]) -> Option<String> {
     match loaders {
         [only] if only.kind == LoaderKind::OptiFine => only
             .version
             .as_deref()?
             .split_once('_')
-            .map(|(_, edition)| edition.to_owned()),
+            .map(|(_, edition)| edition)
+            .filter(|edition| petalfall_install::optifine::is_release_edition(edition))
+            .map(str::to_owned),
         _ => None,
     }
 }
@@ -3502,6 +3505,13 @@ mod tests {
                 "光影无版本号",
                 r#"{"id":"光影无版本号","type":"release","clientVersion":"1.12.2","mainClass":"M",
                     "minecraftArguments":"--tweakClass optifine.OptiFineTweaker"}"#,
+                "OptiFine",
+            ),
+            // 预览版不在可安装的列表里，照它重装注定失败。
+            (
+                "光影预览版",
+                r#"{"id":"光影预览版","type":"release","clientVersion":"1.20.1","mainClass":"M",
+                    "libraries":[{"name":"optifine:OptiFine:1.20.1_HD_U_I7_pre1"}]}"#,
                 "OptiFine",
             ),
             (

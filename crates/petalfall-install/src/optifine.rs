@@ -217,6 +217,17 @@ fn release_build(raw: RawBuild) -> Option<OptiFineBuild> {
     })
 }
 
+/// 版本号是不是 [`parse_builds`] 会留下的正式版写法（`HD_U_I6`）。预览版（`HD_U_I7_pre1`）与其他写法在列表里找不到，
+/// 照它重装只会失败。
+pub fn is_release_edition(edition: &str) -> bool {
+    edition
+        .strip_prefix(RELEASE_TYPE)
+        .and_then(|rest| rest.strip_prefix('_'))
+        .is_some_and(|patch| {
+            !patch.is_empty() && patch.chars().all(|c| c.is_ascii_alphanumeric() || c == '.')
+        })
+}
+
 /// BMCLAPI 与 OptiFine 的 `1.8.0`、`1.9.0` 就是版本清单里的 `1.8`、`1.9`；版本清单里没有以 `.0` 结尾的三段版本号。
 fn game_version(raw: &str) -> String {
     match raw.strip_suffix(".0") {

@@ -271,11 +271,17 @@ export function repairExit(inst: Pick<InstanceSummary, "status" | "incomplete" |
 
 /**
  * 这个实例的加载器能原样装回。LiteLoader 与叠在别的加载器上的 OptiFine 是外部安装器写进来的，装不了，重装也会把它们丢掉；
- * 单独安装的 OptiFine 装回同一版。占位项的目录还没落盘。与后端的判定是同一件事，读不出版本号这类只有盘上才看得出的情况由后端报不可补全。
+ * 单独安装的 OptiFine 正式版装回同一版，预览版与读不出版本号的不在可安装的列表里。占位项的目录还没落盘。与后端的判定是同一件事，
+ * 读不出版本号这类只有盘上才看得出的情况由后端报不可补全。
  */
 export function canReinstallLoader(inst: Pick<InstanceSummary, "loader" | "extraLoaders" | "placeholder">): boolean {
   if (inst.placeholder) return false;
-  if (inst.loader === "vanilla") return inst.extraLoaders.length === 1 && inst.extraLoaders[0].kind === "optifine";
+  if (inst.loader === "vanilla") {
+    if (inst.extraLoaders.length !== 1) return false;
+    const [only] = inst.extraLoaders;
+    // 版本形如 1.20.1_HD_U_I6；预览版是 1.20.1_HD_U_I7_pre1
+    return only.kind === "optifine" && only.version !== null && /^[^_]+_HD_U_[A-Za-z0-9.]+$/.test(only.version);
+  }
   return inst.extraLoaders.length === 0;
 }
 

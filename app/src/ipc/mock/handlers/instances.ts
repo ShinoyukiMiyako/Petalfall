@@ -1586,14 +1586,14 @@ interface MockRefusal {
 
 const repairRefused = (id: string, refusal: MockRefusal): IpcError => new IpcError("instance_failed", `实例 ${id} 无法补全：${refusal.message}`, { id, reason: refusal.reason });
 
-/** 能原样装回的加载器，与后端 reinstallable_optifine、reinstallable_loader 同一套判定：单独安装、读得出版本号的 OptiFine 装回同一版；装不回时给原因。 */
+/** 能原样装回的加载器，与后端 reinstallable_optifine、reinstallable_loader 同一套判定：单独安装的 OptiFine 正式版装回同一版；装不回时给原因。 */
 function reinstallableMockLoader(loaders: InstanceDto["loaders"]): { kind: LoaderChoice | "optifine"; version: string } | MockRefusal {
   const only = loaders.length === 1 ? loaders[0] : undefined;
-  if (only !== undefined && only.kind === "optifine" && only.version !== null) return { kind: "optifine", version: only.version };
+  if (only !== undefined && only.kind === "optifine" && only.version !== null && /^[^_]+_HD_U_[A-Za-z0-9.]+$/.test(only.version)) return { kind: "optifine", version: only.version };
   const external = loaders.find((l) => l.kind === "optifine" || l.kind === "liteloader");
   if (external !== undefined) {
     const loader = external.kind === "optifine" ? "OptiFine" : "LiteLoader";
-    return { reason: { kind: "external_loader", loader }, message: `已安装 ${loader}。重新安装只支持 Fabric、Quilt、Forge、NeoForge 与单独安装的 OptiFine，该加载器将丢失` };
+    return { reason: { kind: "external_loader", loader }, message: `已安装 ${loader}。重新安装只支持 Fabric、Quilt、Forge、NeoForge 与单独安装的 OptiFine 正式版，该加载器将丢失` };
   }
   const primary = (["neoforge", "forge", "fabric", "quilt"] as const).flatMap((kind) => {
     const found = loaders.find((l) => l.kind === kind);

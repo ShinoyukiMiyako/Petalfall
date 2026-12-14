@@ -23,8 +23,12 @@ describe("重新安装加载器", () => {
     expect(canReinstallLoader(inst("vanilla", ["optifine", "liteloader"]))).toBe(false);
   });
 
-  it("单独安装的 OptiFine 装回同一版", () => {
-    expect(canReinstallLoader(inst("vanilla", ["optifine"]))).toBe(true);
+  it("单独安装的 OptiFine 正式版装回同一版；预览版与读不出版本号的不在可安装的列表里", () => {
+    const optifine = (version: string | null) => ({ loader: "vanilla" as const, extraLoaders: [{ kind: "optifine" as const, version }], placeholder: false });
+    expect(canReinstallLoader(optifine("1.20.1_HD_U_I6"))).toBe(true);
+    expect(canReinstallLoader(optifine("1.8_HD_U_I7"))).toBe(true);
+    expect(canReinstallLoader(optifine("1.20.1_HD_U_I7_pre1"))).toBe(false);
+    expect(canReinstallLoader(inst("vanilla", ["optifine"]))).toBe(false);
   });
 
   it("新建还没落盘的占位项没有版本 JSON 可读", () => {
