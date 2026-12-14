@@ -408,7 +408,7 @@ function UpdateAllButton({ kind, listed, lock, updates }: { kind: PackKindDto; l
   return (
     <Button
       size="sm"
-      icon="download"
+      icon="refresh"
       aria-label={label}
       loading={outdated.length > 0 ? queued.length > 0 : updates.checking}
       disabledReason={outdated.length > 0 ? lock.edit : undefined}
