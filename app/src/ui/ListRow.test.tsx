@@ -11,6 +11,7 @@ import { OverlayProvider, OverlayRoot } from "../shell/overlay";
 import { fakeAnimate, keydown, render, setRect, stubResizeObserver, waitForFrames, type Rendered } from "../test/dom";
 import { IconButton } from "./IconButton";
 import { appendsOnly, EVERY_ROW, List, ListRow, measuredRowWindow, ROW_MOTION_LIMIT, ROW_WINDOW_MARGIN, rowsInWindow, rowWindow } from "./ListRow";
+import styles from "./ListRow.module.css";
 
 let view: Rendered | undefined;
 afterEach(() => {
@@ -85,6 +86,20 @@ describe("List / ListRow", () => {
     act(() => title.click());
     expect(open).toHaveBeenCalledTimes(1);
     expect(container.querySelector<HTMLElement>("li > div")?.dataset.overlay).toBe("");
+  });
+
+  // 第二行单行省略，被截掉的后半段只能悬停看
+  it("元信息是一段文字时带上同样内容的 title；传的是节点时不带", () => {
+    const container = mount(
+      <List>
+        <ListRow key="text" title="生存 1.21" meta="Fabric 0.16.9 · 共 214 个 Mod · 上次游玩于 2 小时前" />
+        <ListRow key="node" title="创造" meta={<span>备份于 3 天前</span>} />
+      </List>,
+    );
+    const [text, node] = [...container.querySelectorAll<HTMLElement>(`.${styles.meta}`)];
+    expect(text.title).toBe("Fabric 0.16.9 · 共 214 个 Mod · 上次游玩于 2 小时前");
+    expect(node.textContent).toBe("备份于 3 天前");
+    expect(node.hasAttribute("title")).toBe(false);
   });
 
   it("禁用的可点行：按钮原生禁用", () => {
