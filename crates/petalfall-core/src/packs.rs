@@ -27,13 +27,21 @@ use crate::modfs::{
     try_exists,
 };
 use crate::mods::{discard_staging, new_staging_dir};
-use crate::resources::{SETTINGS_LOCKS, file_names_in, outdated_packs};
+use crate::resources::{SETTINGS_LOCKS, file_names_in, outdated_packs, versions_of_kind};
 
 /// 工作目录下放这种包的文件夹。
 pub fn pack_folder(kind: PackKind) -> &'static str {
     match kind {
         PackKind::ResourcePack => "resourcepacks",
         PackKind::Shader => "shaderpacks",
+    }
+}
+
+/// 这种包在平台上算哪一种资源。
+fn resource_type_of(kind: PackKind) -> ResourceType {
+    match kind {
+        PackKind::ResourcePack => ResourceType::ResourcePack,
+        PackKind::Shader => ResourceType::Shader,
     }
 }
 
@@ -285,16 +293,12 @@ impl Petalfall {
         kind: PackKind,
         current: &ModVersionInfo,
     ) -> Result<Option<ModVersionInfo>> {
-        let resource_type = match kind {
-            PackKind::ResourcePack => ResourceType::ResourcePack,
-            PackKind::Shader => ResourceType::Shader,
-        };
         let (versions, compatibility, best) = self
             .best_for_instance(
                 instance,
                 current.platform,
                 &current.project_id,
-                resource_type,
+                resource_type_of(kind),
             )
             .await?;
         let Some(latest) = best.filter(|_| compatibility == Compatibility::Match) else {
@@ -343,8 +347,9 @@ impl Petalfall {
             let around = self
                 .pack_surroundings(platform, &project_id, version_id, working_dir)
                 .await?;
+            let known = versions_of_kind(&around.versions, resource_type_of(kind));
             let recognized: Vec<String> =
-                recognize_packs(&working_dir.join(pack_folder(kind)), &around.versions)
+                recognize_packs(&working_dir.join(pack_folder(kind)), &known)
                     .await?
                     .into_iter()
                     .filter(|old| !around.needed_elsewhere(old, &latest.version_id))

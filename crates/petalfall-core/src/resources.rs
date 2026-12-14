@@ -21,7 +21,9 @@ use petalfall_instance::{
     Disposer, PackKind, is_dos_short_name, is_pack_active, reselect_data_packs, reselect_packs,
     selected_packs,
 };
-use petalfall_modplatform::{CurseForgeClient, ModrinthClient, Platform, ResourceType};
+use petalfall_modplatform::{
+    CurseForgeClient, ModVersionInfo, ModrinthClient, Platform, ResourceType,
+};
 
 use crate::blocked::{BlockedFile, ClaimedCopy, place_claimed, single_blocked};
 use crate::compat::recognize_packs;
@@ -288,7 +290,8 @@ impl Petalfall {
             let around = self
                 .pack_surroundings(platform, project_id, target.version_id, &at.working_dir)
                 .await?;
-            let recognized: Vec<String> = recognize_packs(&at.dir, &around.versions)
+            let known = versions_of_kind(&around.versions, target.resource_type);
+            let recognized: Vec<String> = recognize_packs(&at.dir, &known)
                 .await?
                 .into_iter()
                 // 存档里的数据包同时生效，留着两份比缺一份更糟，不看别的实例。
@@ -643,6 +646,19 @@ pub(crate) fn outdated_packs(
         outdated.extend(idle.into_iter().next());
     }
     outdated
+}
+
+/// 工程版本列表里能当 `resource_type` 装的版本，拿来认目录里的旧文件。与挑版本同一口径（`compat.rs` 的 `pick_best`）：
+/// 同一工程常有资源包、数据包几种并存，别种资源的文件与这一种的同名同大小时，不能当成它的旧版本换掉。
+pub(crate) fn versions_of_kind(
+    versions: &[ModVersionInfo],
+    resource_type: ResourceType,
+) -> Vec<ModVersionInfo> {
+    versions
+        .iter()
+        .filter(|version| version.fits_kind(resource_type))
+        .cloned()
+        .collect()
 }
 
 /// 目录里普通文件的名字；目录不存在即没有。转不成 UTF-8 的名字与平台给的对不上，不列。
@@ -1020,15 +1036,26 @@ pub(crate) mod tests {
 
         /// 同 [`Updating::new`]，每个版本另给它支持的 MC 版本；空串为平台没标。
         async fn for_games(versions: &[(&str, &str, &[u8], &str)]) -> Self {
+            // 不标种类：资源包、光影、数据包的用例共用这一份版本列表。
+            let versions: Vec<_> = versions
+                .iter()
+                .map(|(id, file, bytes, game)| (*id, *file, *bytes, *game, ""))
+                .collect();
+            Self::tagged(&versions).await
+        }
+
+        /// 同 [`Updating::for_games`]，每个版本再给 Modrinth 写在 `loaders` 里的种类标记（`minecraft` 是资源包、`datapack`
+        /// 是数据包）；空串为不标。
+        async fn tagged(versions: &[(&str, &str, &[u8], &str, &str)]) -> Self {
             let server = MockServer::start().await;
             let mut listed = Vec::new();
-            for (age, (id, file, bytes, game)) in versions.iter().enumerate() {
+            for (age, (id, file, bytes, game, tag)) in versions.iter().enumerate() {
                 let games: &[&str] = if game.is_empty() { &[] } else { &[*game] };
-                // 不标种类：资源包、光影、数据包的用例共用这一份版本列表。
+                let tags: &[&str] = if tag.is_empty() { &[] } else { &[*tag] };
                 let version = serde_json::json!({
                     "id": id, "project_id": "proj", "name": id, "version_number": id,
                     "version_type": "release", "date_published": format!("{}-01-01T00:00:00Z", 2026 - age),
-                    "game_versions": games, "loaders": [], "dependencies": [],
+                    "game_versions": games, "loaders": tags, "dependencies": [],
                     "files": [{"hashes": {"sha1": sha1_hex(bytes)}, "url": format!("{}/{id}/{file}", server.uri()),
                                "filename": file, "primary": true, "size": bytes.len()}]
                 });
@@ -1696,6 +1723,41 @@ pub(crate) mod tests {
             let outcome = env.install_pack_into("1.21.1", "v3").await.unwrap();
             assert_eq!(outcome.replaced, vec![expected.to_owned()]);
         }
+    }
+
+    /// 工程另发了数据包版本，资源包文件夹里也放着一份：认要换下的旧资源包时不把它算进来。没启用的几份里该换最新的资源包
+    /// 版本，检查更新报在它上面，装新版本换下的也是它，数据包那份留着。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn files_of_another_kind_are_not_taken_for_old_versions() {
+        let env = Updating::tagged(&[
+            ("v2", "p-2.zip", b"two", "1.21.1", "minecraft"),
+            ("d1", "d-1.zip", b"data", "1.21.1", "datapack"),
+            ("v1", "p-1.zip", b"one", "1.21.1", "minecraft"),
+        ])
+        .await;
+        env.put("resourcepacks/p-1.zip", b"one");
+        env.put("resourcepacks/d-1.zip", b"data");
+        env.put("options.txt", b"resourcePacks:[\"vanilla\"]\n");
+        env.identifies(&[(b"one", "v1"), (b"data", "d1")]).await;
+
+        let origins = env.petalfall.check_pack_updates("1.21.1").await.unwrap();
+        let seen: Vec<_> = origins
+            .iter()
+            .map(|o| {
+                (
+                    o.file_name.as_str(),
+                    o.latest.as_ref().map(|v| v.version_id.as_str()),
+                )
+            })
+            .collect();
+        assert_eq!(seen, [("d-1.zip", None), ("p-1.zip", Some("v2"))]);
+
+        let outcome = env.install(ResourceType::ResourcePack, None, "v2").await;
+        assert_eq!(outcome.replaced, vec!["p-1.zip".to_owned()]);
+        assert_eq!(
+            env.files("resourcepacks"),
+            pairs(&[("d-1.zip", "data"), ("p-2.zip", "two")])
+        );
     }
 
     /// 游戏开着时不换：开工前就开着的，一个字节都不下载；下载途中打开的，下好的新文件也不留下。旧文件与设置原样。
