@@ -12,7 +12,9 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use crate::content::{PACK_FILE_PREFIX, active_shader, blocking, unescape_property};
+use crate::content::{
+    PACK_FILE_PREFIX, active_shader, blocking, is_pack, read_dir_entries, unescape_property,
+};
 use crate::error::{Error, Result};
 
 /// 启用状态记在设置文件里的两种包。
@@ -150,14 +152,17 @@ pub(crate) fn has_settings(working_dir: &Path, kind: PackKind) -> Result<bool> {
 /// `options.txt` 不在时什么都不写、返回 `false`：游戏还没运行过，这时新建一份会让整合包里默认设置模组要铺的那份不再生效。
 ///
 /// 列表里不是本地文件的包（`vanilla`、加载器自带的 `fabric`、`mod_resources` 等）保持原样：排在第一个本地包之前的仍在最前，
-/// 其后的接在启用的本地包后面。启用的包同时写进 `incompatibleResourcePacks`：游戏读设置时会去掉为别的游戏版本制作、又不在
+/// 其后的接在启用的本地包后面。资源包列表不列出的本地包（经符号链接或目录联接放进来的）界面上启停不到，`enabled` 里不会有它，
+/// 同样保持原样。启用的包同时写进 `incompatibleResourcePacks`：游戏读设置时会去掉为别的游戏版本制作、又不在
 /// 这一项里的包，写进去与玩家在游戏里确认「仍要使用」相同；与当前版本相容的包，游戏读到时自己从这一项里去掉。
 pub async fn set_enabled_resource_packs(working_dir: &Path, enabled: &[String]) -> Result<bool> {
     let path = working_dir.join(PackKind::ResourcePack.settings_files()[0]);
     let Some(bytes) = read_optional(&path).await? else {
         return Ok(false);
     };
-    let written = with_enabled_packs(&bytes, enabled);
+    let packs_dir = working_dir.join("resourcepacks");
+    let unlisted = blocking(working_dir, move || unlisted_in(&packs_dir)).await?;
+    let written = with_enabled_packs(&bytes, enabled, &unlisted);
     if written != bytes {
         petalfall_base::fs::atomic_write(&path, &written).await?;
         tracing::info!(path = %path.display(), ?enabled, "改写资源包的启用列表");
@@ -244,8 +249,9 @@ fn with_property(bytes: &[u8], key: &str, value: &str) -> Vec<u8> {
     }
 }
 
-/// `options.txt` 的启用列表与「仍要使用」列表按 [`set_enabled_resource_packs`] 的规则换成 `enabled`。
-fn with_enabled_packs(bytes: &[u8], enabled: &[String]) -> Vec<u8> {
+/// `options.txt` 的启用列表与「仍要使用」列表按 [`set_enabled_resource_packs`] 的规则换成 `enabled`。`unlisted` 是资源包
+/// 文件夹里资源包列表不列出的名字，见 [`unlisted_in`]。
+fn with_enabled_packs(bytes: &[u8], enabled: &[String], unlisted: &[String]) -> Vec<u8> {
     let current: Vec<&[u8]> = lines(bytes)
         .find_map(|(line, _)| line.strip_prefix(ENABLED_PACKS))
         .map(list_items)
@@ -260,19 +266,26 @@ fn with_enabled_packs(bytes: &[u8], enabled: &[String]) -> Vec<u8> {
         id.as_deref()
             .is_some_and(|id| !prefixed || id.starts_with(PACK_FILE_PREFIX))
     };
+    // 由 `enabled` 整份决定的本地包；列表不列出的，界面发回的 `enabled` 里本来就不会有。
+    let is_managed = |id: &Option<String>| {
+        is_local(id)
+            && id
+                .as_deref()
+                .is_some_and(|id| !unlisted.iter().any(|name| name == file_name_of(id)))
+    };
     let prefix = if prefixed { PACK_FILE_PREFIX } else { "" };
     let quoted: Vec<String> = enabled
         .iter()
         .map(|name| json_string(&format!("{prefix}{name}")))
         .collect();
-    let first_local = ids.iter().position(is_local).unwrap_or(ids.len());
-    let builtin = |at: usize| !is_local(&ids[at]);
-    let below: Vec<&[u8]> = (0..first_local)
-        .filter(|at| builtin(*at))
+    let first_managed = ids.iter().position(is_managed).unwrap_or(ids.len());
+    let kept = |at: usize| !is_managed(&ids[at]);
+    let below: Vec<&[u8]> = (0..first_managed)
+        .filter(|at| kept(*at))
         .map(|at| current[at])
         .collect();
-    let above: Vec<&[u8]> = (first_local..ids.len())
-        .filter(|at| builtin(*at))
+    let above: Vec<&[u8]> = (first_managed..ids.len())
+        .filter(|at| kept(*at))
         .map(|at| current[at])
         .collect();
     let enabled_list = list_of(
@@ -282,15 +295,15 @@ fn with_enabled_packs(bytes: &[u8], enabled: &[String]) -> Vec<u8> {
             .chain(above),
     );
 
-    let accepted_builtins = lines(bytes)
+    let accepted_kept = lines(bytes)
         .find_map(|(line, _)| line.strip_prefix(ACCEPTED_INCOMPATIBLE_PACKS))
         .map(list_items)
         .unwrap_or_default()
         .into_iter()
-        .filter(|item| !is_local(&pack_id(item)))
+        .filter(|item| !is_managed(&pack_id(item)))
         .collect::<Vec<_>>();
     let accepted_list = list_of(
-        accepted_builtins
+        accepted_kept
             .into_iter()
             .chain(quoted.iter().map(String::as_bytes)),
     );
@@ -327,6 +340,30 @@ fn with_enabled_packs(bytes: &[u8], enabled: &[String]) -> Vec<u8> {
 fn list_of<'a>(items: impl Iterator<Item = &'a [u8]>) -> Vec<u8> {
     let items: Vec<&[u8]> = items.collect();
     [b"[", items.join(&b',').as_slice(), b"]"].concat()
+}
+
+/// 资源包文件夹 `dir` 里在、却按 [`is_pack`] 不算包的各项名字：资源包列表不列它们，经符号链接或目录联接放进来的包就在
+/// 其中。文件夹不在即没有。
+fn unlisted_in(dir: &Path) -> Result<Vec<String>> {
+    let Some(entries) = read_dir_entries(dir)? else {
+        return Ok(Vec::new());
+    };
+    let mut unlisted = Vec::new();
+    for entry in entries {
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        match entry.file_type() {
+            Ok(file_type) if !is_pack(&file_name, file_type) => unlisted.push(file_name),
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(Error::Io {
+                    path: entry.path(),
+                    source,
+                });
+            }
+        }
+    }
+    Ok(unlisted)
 }
 
 async fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {
@@ -613,7 +650,7 @@ mod tests {
     }
 
     fn enabled(text: &str, list: &[&str]) -> String {
-        String::from_utf8(with_enabled_packs(text.as_bytes(), &names(list))).unwrap()
+        String::from_utf8(with_enabled_packs(text.as_bytes(), &names(list), &[])).unwrap()
     }
 
     /// 启用列表整份换掉：内置包留在原处，第一个本地包之前的仍在最前、之后的接在后面；「仍要使用」列表只留内置包，
@@ -687,6 +724,47 @@ mod tests {
         assert_eq!(
             order,
             vec![("A.zip", Some(2)), ("B.zip", None), ("C.zip", Some(1))]
+        );
+    }
+
+    /// 经目录联接（别的系统上是符号链接）放进 resourcepacks 的包不在资源包列表里，启停别的包时它在启用列表与「仍要使用」
+    /// 列表里都留在原处；已经不在盘上的照旧去掉。
+    #[tokio::test]
+    async fn linked_packs_stay_enabled_when_others_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let packs = dir.join("resourcepacks");
+        let target = dir.join("outside").join("Linked");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::create_dir_all(&packs).unwrap();
+        std::fs::write(packs.join("A.zip"), b"PK").unwrap();
+        std::fs::write(packs.join("B.zip"), b"PK").unwrap();
+        #[cfg(windows)]
+        {
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(packs.join("Linked"))
+                .arg(&target)
+                .output()
+                .unwrap();
+            assert!(made.status.success(), "{made:?}");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, packs.join("Linked")).unwrap();
+        std::fs::write(
+            dir.join("options.txt"),
+            "resourcePacks:[\"vanilla\",\"file/Linked\",\"file/A.zip\",\"file/Gone.zip\"]\nincompatibleResourcePacks:[\"file/Linked\"]\n",
+        )
+        .unwrap();
+
+        assert!(
+            set_enabled_resource_packs(dir, &names(&["A.zip", "B.zip"]))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("options.txt")).unwrap(),
+            "resourcePacks:[\"vanilla\",\"file/Linked\",\"file/A.zip\",\"file/B.zip\"]\nincompatibleResourcePacks:[\"file/Linked\",\"file/A.zip\",\"file/B.zip\"]\n"
         );
     }
 
