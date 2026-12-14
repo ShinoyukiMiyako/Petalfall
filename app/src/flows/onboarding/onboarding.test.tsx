@@ -336,6 +336,23 @@ describe("首次启动向导：推进与收尾", () => {
     ]);
   });
 
+  it("第二步的 Java 列表里 Java 8 的版本号写成 8u421，与设置页 Java 分区的写法一致", async () => {
+    ipc.overrides.set("detect_java", () => [
+      {
+        path: "C:\\Program Files\\Java\\jre1.8.0_421\\bin\\java.exe",
+        version: { major: 8, minor: 0, security: 0, patch: 0, build: 421, raw: "1.8.0_421" },
+        is_64bit: true,
+        vendor: "Oracle",
+        source: "registry",
+        missing_files: [],
+      },
+    ]);
+    await mount();
+    await click(button("下一步"));
+    const caption = [...document.querySelectorAll("li > span")].map((el) => el.textContent).find((t) => t?.startsWith("Oracle"));
+    expect(caption).toBe("Oracle 8u421");
+  });
+
   it("第二步的 Java 扫描：300ms 内只占位不显示，超过才淡入扫描行；结果回来后换成列表，开关行一直在", async () => {
     let found: (list: unknown[]) => void = () => undefined;
     ipc.overrides.set("detect_java", () => new Promise((resolve) => (found = resolve)));

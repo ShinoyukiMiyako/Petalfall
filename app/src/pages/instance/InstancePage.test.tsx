@@ -3875,6 +3875,19 @@ describe("实例详情：设置", () => {
     expect(callsOf(ipc, "set_instance_settings")).toEqual([]);
   });
 
+  it("Java 下拉：Java 8 的版本号写成 8u421，与设置页 Java 分区的写法一致", async () => {
+    const legacy = { major: 8, minor: 0, security: 0, patch: 0, build: 421, raw: "1.8.0_421" };
+    ipc.overrides.set("detect_java", () => [
+      java("C:/Java/jre-8/bin/java.exe", 8, { version: legacy }),
+      java("D:/Broken/jre-8/bin/java.exe", 8, { version: legacy, vendor: "Oracle", missing_files: ["release"] }),
+    ]);
+    await open("settings");
+    click(byRole("combobox", "Java 运行时"));
+    await flush();
+    const hints = [...document.querySelectorAll<HTMLElement>('[role="option"]')].filter((o) => textOf(o).startsWith("Java 8")).map(textOf);
+    expect(hints).toEqual(["Java 8 · Microsoft8u421 · 注册表 · 版本过低", "Java 8 · Oracle8u421 · 不完整"]);
+  });
+
   it("全局关了自动下载 Java、本机又没有要求的版本：自动选择项的提示写自动下载已关闭，与下面的说明一致，不说启动时下载", async () => {
     bootOverrides(ipc, { instances, config: configDto({ auto_download_java: false, memory: { max_mb: 4096, min_mb: null, auto: false } }) });
     ipc.overrides.set("list_instances", () => instances);

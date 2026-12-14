@@ -8,7 +8,7 @@ import { ACTION_ERROR, lockReason, MODPACK_REIMPORT_COPY, REINSTALL_LOADER_LABEL
 import { MEMORY_BASIS_COPY } from "../../copy/memory";
 import { JAVA_SOURCE_LABEL } from "../../copy/settings";
 import { JAVA_AUTO, type InstanceSettings, type InstanceSummary } from "../../domain/adapt";
-import { formatMemory } from "../../domain/format";
+import { formatMemory, javaVersionText } from "../../domain/format";
 import { memoryBasis } from "../../domain/memory";
 import { canReinstallLoader, isolationByPolicy, needsReimport, runtimeComplete } from "../../domain/rules";
 import { useLoadingGate, type LoadingView } from "../../lib/loading-gate";
@@ -481,13 +481,13 @@ function JavaBody({ editor, java }: { editor: SettingsEditor; java: ReturnType<t
         const label = SETTINGS_COPY.javaOption(r.version.major, r.vendor);
         // 缺运行时文件的不让选；已经固定成它的照常显示为当前值，让人看清现状
         if (!runtimeComplete(r)) {
-          return { value: r.path, label, hint: SETTINGS_COPY.javaIncomplete(r.version.raw), icon: FIT_ICON[fit], disabled: r.path !== value };
+          return { value: r.path, label, hint: SETTINGS_COPY.javaIncomplete(javaVersionText(r.version)), icon: FIT_ICON[fit], disabled: r.path !== value };
         }
         const suffix = fit === "match" ? SETTINGS_COPY.javaFitMatch : fit === "lower" ? SETTINGS_COPY.javaFitLower : "";
         return {
           value: r.path,
           label,
-          hint: `${r.version.raw} · ${JAVA_SOURCE_LABEL[r.source]}${suffix}`,
+          hint: `${javaVersionText(r.version)} · ${JAVA_SOURCE_LABEL[r.source]}${suffix}`,
           icon: FIT_ICON[fit],
         };
       }),
