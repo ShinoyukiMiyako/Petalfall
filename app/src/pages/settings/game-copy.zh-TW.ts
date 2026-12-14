@@ -111,10 +111,13 @@ export const ISOLATION_COPY = {
   note: "既有實例的存檔不會移動。",
   recommended: "建議",
   confirmTitle: "變更隔離等級？",
-  confirmBody: (count, saves) =>
+  confirmIsolated: (count, saves) =>
     count === 1
       ? `1 個實例將改用自己的資料夾，${saves} 中的存檔在該實例中將不再顯示。原有存檔不會移動，需要時可在該實例的存檔卡中匯入。`
       : `${count} 個實例將改用各自的資料夾，${saves} 中的存檔在這些實例中將不再顯示。原有存檔不會移動，需要時可在這些實例的存檔卡中匯入。`,
+  confirmShared: (count) =>
+    count === 1 ? "1 個實例將改用共用的 .minecraft，該實例資料夾中的 config 與遊戲設定將不再生效。" : `${count} 個實例將改用共用的 .minecraft，這些實例資料夾中的 config 與遊戲設定將不再生效。`,
+  confirmBody: (sentences) => sentences.join(""),
   confirmLabel: "變更等級",
 } satisfies Copy<typeof zh.ISOLATION_COPY>;
 
