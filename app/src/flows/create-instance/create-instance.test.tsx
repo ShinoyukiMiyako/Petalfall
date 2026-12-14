@@ -1014,7 +1014,7 @@ describe("新建实例：确认步的开局选项", () => {
   const isBlocked = (el: HTMLElement) => el.getAttribute("aria-disabled") === "true";
 
   /** 走到 1.21.1 的确认步；loader 为 null 时停在原版。 */
-  async function toConfirm(name: string, loader: "Fabric" | "Quilt" | "NeoForge" | null) {
+  async function toConfirm(name: string, loader: "Fabric" | "Quilt" | "Forge" | "NeoForge" | null) {
     await mount();
     await fillName(name);
     await next();
@@ -1073,7 +1073,7 @@ describe("新建实例：确认步的开局选项", () => {
     bootOverrides(ipc);
     ipc.overrides.set("install_version", () => deferred<never>().promise);
     await toConfirm("原版", null);
-    expect(checkboxLabels()).toEqual([s.template, CREATE_COPY.confirm.openAfter]);
+    expect(checkboxLabels()).toEqual([s.template, s.optifine, CREATE_COPY.confirm.openAfter]);
     expect(dialog().textContent).not.toContain(s.footnote);
     expect(callsOf(ipc, "starter_mods")).toEqual([]);
   });
@@ -1176,6 +1176,48 @@ describe("新建实例：确认步的开局选项", () => {
     // 这个版本一项都装不了：两项仍禁用，原因换成缺版本
     expect(isBlocked(checkbox("同时安装 Fabric API"))).toBe(true);
     expect(isBlocked(checkbox("安装性能优化组合"))).toBe(true);
+  });
+
+  it("原版与 Forge 多一项 OptiFine：默认不勾，说明写出要装的那一版；勾上后提交它的版本号，Forge 时按所选 Forge 查并写明放进 mods", async () => {
+    await toConfirm("光影", null);
+    const optifine = checkbox(s.optifine);
+    expect([isChecked(optifine), isBlocked(optifine)]).toEqual([false, false]);
+    expect(dialog().textContent).toContain("将安装 OptiFine HD U J1");
+    expect(callsOf(ipc, "list_optifine_builds")).toEqual([{ mcVersion: "1.21.1", forgeVersion: null }]);
+    click(optifine);
+    expect(isChecked(optifine)).toBe(true);
+    const spy = vi.spyOn(launcher.actions, "createInstance");
+    click(button(CREATE_COPY.create));
+    await flush();
+    expect(spy.mock.calls[0][0].optifine).toBe("HD_U_J1");
+    view?.unmount();
+    view = undefined;
+
+    resetRecorder(ipc);
+    bootOverrides(ipc);
+    ipc.overrides.set("install_version", () => deferred<never>().promise);
+    await toConfirm("锻造光影", "Forge");
+    expect(isBlocked(checkbox(s.optifine))).toBe(false);
+    expect(dialog().textContent).toContain("将安装 OptiFine HD U J1，作为 Mod 放入 mods 文件夹");
+    // 停在原版的前几步已经按原版查过一次；到了确认步按所选的 Forge 版本查
+    expect(callsOf(ipc, "list_optifine_builds").at(-1)).toEqual({ mcVersion: "1.21.1", forgeVersion: "52.0.20" });
+  });
+
+  it("OptiFine 用不上时不勾并写出原因：都要更新的 Forge 时点名所选的 Forge 版本；Fabric 没有这一项", async () => {
+    ipc.overrides.set("list_optifine_builds", () => [{ edition: "HD_U_J1", forge_fit: "needs_newer" }]);
+    await toConfirm("旧锻造", "Forge");
+    const optifine = checkbox(s.optifine);
+    expect([isChecked(optifine), isBlocked(optifine)]).toEqual([false, true]);
+    expect(dialog().textContent).toContain("OptiFine 不支持 Forge 52.0.20。请在「加载器版本」一步选择更新的版本");
+    click(optifine);
+    expect(isChecked(optifine)).toBe(false);
+    view?.unmount();
+    view = undefined;
+
+    resetRecorder(ipc);
+    bootOverrides(ipc);
+    await toConfirm("织布", "Fabric");
+    expect(checkboxLabels()).not.toContain(s.optifine);
   });
 });
 

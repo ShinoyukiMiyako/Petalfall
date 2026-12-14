@@ -25,8 +25,8 @@ use petalfall_base::error_with_causes;
 use petalfall_install::forge::ForgeTurn;
 use petalfall_install::instance::place_json_for_processors;
 use petalfall_install::{
-    LoaderFlavor, LoaderInstaller, VanillaInstaller, ensure_complete, forge_installer_url,
-    merge_for_instance, neoforge_installer_url, write_instance_json,
+    ForgeFit, LoaderFlavor, LoaderInstaller, OptiFineInstaller, VanillaInstaller, ensure_complete,
+    forge_installer_url, merge_for_instance, neoforge_installer_url, write_instance_json,
 };
 use petalfall_instance::{
     BrokenReason, BrokenVersion, DiscoveredVersion, FileFault, IncompleteKind, IncompleteMarker,
@@ -60,6 +60,9 @@ pub struct InstanceRequest {
     pub loader_version: Option<String>,
     /// 装好后把默认设置补进实例。
     pub use_template: bool,
+    /// 一起安装的 OptiFine 版本号（如 `HD_U_I6`，取自 BMCLAPI 的版本列表）。没有加载器时单独安装，加载器是 Forge 时
+    /// 作为 Mod 放进 mods；不能与其他加载器一起安装。
+    pub optifine: Option<String>,
 }
 
 impl InstanceRequest {
@@ -70,6 +73,7 @@ impl InstanceRequest {
             loader: self.loader.map(|choice| choice.key().to_owned()),
             loader_version: self.loader_version.clone(),
             use_template: self.use_template,
+            optifine: self.optifine.clone(),
         }
     }
 
@@ -96,11 +100,13 @@ impl InstanceRequest {
             loader,
             loader_version: spec.loader_version.clone(),
             use_template: spec.use_template,
+            optifine: spec.optifine.clone(),
         })
     }
 
     /// 不碰网络就能判断的问题：Forge / NeoForge 没有「推荐版」可查，版本号必须给出；版本号来自远端版本
-    /// 列表，会原样拼进安装器地址、缓存文件名与版本 id，必须是单个安全的路径段。
+    /// 列表，会原样拼进安装器地址、缓存文件名与版本 id，必须是单个安全的路径段。OptiFine 只能单独安装或与 Forge
+    /// 一起安装，它的版本号拿去与列表逐字比对，只认字母、数字与下划线。
     pub fn validate(&self) -> Result<()> {
         if let Some(choice @ (LoaderChoice::Forge | LoaderChoice::NeoForge)) = self.loader
             && self.loader_version.is_none()
@@ -119,6 +125,28 @@ impl InstanceRequest {
                     problem,
                 }
             })?;
+        }
+        if let Some(edition) = &self.optifine {
+            if let Some(
+                choice @ (LoaderChoice::Fabric | LoaderChoice::Quilt | LoaderChoice::NeoForge),
+            ) = self.loader
+            {
+                return Err(petalfall_install::Error::OptiFineLoaderUnsupported {
+                    loader: choice.display_name(),
+                }
+                .into());
+            }
+            if edition.is_empty()
+                || !edition
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                return Err(petalfall_install::Error::OptiFineBuildNotFound {
+                    mc_version: self.mc_version.clone(),
+                    edition: edition.clone(),
+                }
+                .into());
+            }
         }
         Ok(())
     }
@@ -331,9 +359,69 @@ impl Petalfall {
         let vanilla = vanilla_installer
             .download_version_json(&entry, &staged)
             .await?;
+        let manual = self.http_manual();
+        let optifine_installer =
+            OptiFineInstaller::new(cx, &manual).with_base_url(self.optifine_base());
+        // OptiFine 先在列表里认出要装的这一版：列表里没有、与所选 Forge 合不来时，不必先下完整套游戏文件才失败。
+        let optifine = match &request.optifine {
+            None => None,
+            Some(edition) => {
+                emit(events, CoreEvent::stage(format!("查找 OptiFine {edition}")));
+                let build = optifine_installer.find_build(mc, edition).await?;
+                if let (Some(LoaderChoice::Forge), Some(forge)) =
+                    (request.loader, &request.loader_version)
+                    && build.forge.fit(forge) != ForgeFit::Fits
+                {
+                    return Err(petalfall_install::Error::OptiFineForgeIncompatible {
+                        edition: edition.clone(),
+                        forge_version: forge.clone(),
+                    }
+                    .into());
+                }
+                Some(build)
+            }
+        };
 
         let (merged, loader, placed) = match request.loader {
-            None => (merge_for_instance(id, &vanilla, None)?, None, None),
+            None => match &optifine {
+                None => (merge_for_instance(id, &vanilla, None)?, None, None),
+                Some(build) => {
+                    // 补丁程序以实例目录里的游戏本体为底，先把原版补齐。
+                    emit(events, CoreEvent::stage(format!("补全原版 {mc} 的文件")));
+                    let base = merge_for_instance(id, &vanilla, None)?;
+                    ensure_complete(cx, &base, id).await?;
+                    // 下到实例自己的元数据目录，重试时校验通过的旧文件直接复用。不放共用的缓存目录：两个实例同时装
+                    // 同一版时，先装完的会把后一个还要读的那份删掉。
+                    let jar = dir.join(PETALFALL_META_DIR).join(&build.file_name);
+                    emit(
+                        events,
+                        CoreEvent::stage(format!("下载 OptiFine：{}", build.file_name)),
+                    );
+                    let version = optifine_installer.download(build, &jar).await?;
+                    announcer.enter(InstallPhase::Java);
+                    let major = vanilla
+                        .java_version
+                        .as_ref()
+                        .map_or(LEGACY_JAVA_MAJOR, |java| java.major_version);
+                    let (_, java) = self.resolve_java(major, events).await?;
+                    emit(events, CoreEvent::stage("运行 OptiFine 补丁程序"));
+                    let profile = optifine_installer
+                        .install_standalone(
+                            &java,
+                            &vanilla,
+                            &layout.version_jar(id),
+                            &jar,
+                            &version,
+                        )
+                        .await?;
+                    discard_optifine_jar(&jar).await;
+                    (
+                        merge_for_instance(id, &vanilla, Some(&profile))?,
+                        None,
+                        None,
+                    )
+                }
+            },
             Some(choice @ (LoaderChoice::Fabric | LoaderChoice::Quilt)) => {
                 let (flavor, base) = match choice {
                     LoaderChoice::Fabric => (LoaderFlavor::Fabric, self.fabric_base()),
@@ -419,27 +507,45 @@ impl Petalfall {
             placed.keep();
         }
         // 记实际装上的版本：Fabric / Quilt 没指定版本时装的是当时的推荐版，日后修复时推荐版可能已经变了。
-        // 默认设置不记：重装时实例里已经有玩家自己的设置。
+        // 默认设置不记：重装时实例里已经有玩家自己的设置。与 Forge 一起装的 OptiFine 不记：它是 mods 里的一个 Mod，
+        // 玩家删掉以后，照记录重装不该把它放回来。
         InstallRecordStore::for_version_dir(&dir)
             .save(&InstallSpec {
                 mc_version: request.mc_version.clone(),
                 loader: request.loader.map(|choice| choice.key().to_owned()),
                 loader_version: loader.as_ref().map(|l| l.version.clone()),
                 use_template: false,
+                optifine: request
+                    .optifine
+                    .clone()
+                    .filter(|_| request.loader.is_none()),
             })
             .await?;
         emit(events, CoreEvent::stage("补全库、资源与 natives"));
-        // Forge / NeoForge 的原版文件与加载器的库在这之前都已下好，这一遍照合并后的版本 JSON 再核一遍：整遍合成
-        // 「校验」一步报，库、资源与 natives 这几步前面已经报过，不再报。
+        // Forge / NeoForge 与单独安装的 OptiFine，原版文件与加载器的库在这之前都已下好，这一遍照合并后的版本 JSON
+        // 再核一遍：整遍合成「校验」一步报，库、资源与 natives 这几步前面已经报过，不再报。
         let report = if matches!(
             request.loader,
             Some(LoaderChoice::Forge | LoaderChoice::NeoForge)
-        ) {
+        ) || optifine.is_some()
+        {
             announcer.enter(InstallPhase::Verify);
             ensure_complete(cx.with_phases(None), &merged, id).await?
         } else {
             ensure_complete(cx, &merged, id).await?
         };
+        // 与 Forge 一起安装：Forge 从 mods 目录加载 OptiFine，原样放进去。mods 在哪要看实例隔离不隔离，版本 JSON 写好
+        // 之后才定得下来。
+        if let (Some(LoaderChoice::Forge), Some(build)) = (request.loader, &optifine) {
+            let mods = self.resolve_working_dir(id).await?.working_dir.join("mods");
+            emit(
+                events,
+                CoreEvent::stage(format!("将 OptiFine 放入 {}", mods.display())),
+            );
+            optifine_installer
+                .download(build, &mods.join(&build.file_name))
+                .await?;
+        }
         tokio::fs::remove_file(&staged)
             .await
             .map_err(|source| petalfall_base::Error::Io {
@@ -783,7 +889,9 @@ pub(crate) async fn decide_repair(
             .map(RepairPlan::Reinstall)
             .map_err(|refusal| refusal.into_error(id, None));
     }
-    if reinstall_loader || (stuck && reinstallable_loader(&version.loaders).is_ok()) {
+    let reinstallable = reinstallable_loader(&version.loaders).is_ok()
+        || reinstallable_optifine(&version.loaders).is_some();
+    if reinstall_loader || (stuck && reinstallable) {
         Ok(RepairPlan::Reinstall(
             loader_reinstall_request(game_dir, &version).await?,
         ))
@@ -1064,8 +1172,14 @@ async fn loader_reinstall_request(
     version: &DiscoveredVersion,
 ) -> Result<InstanceRequest> {
     let id = version.id.as_str();
-    let (loader, loader_version) = reinstallable_loader(&version.loaders)
-        .map_err(|refusal| not_repairable(id, RepairRefusal::Loader(refusal)))?;
+    let (loader, loader_version, optifine) = match reinstallable_optifine(&version.loaders) {
+        Some(edition) => (None, None, Some(edition)),
+        None => {
+            let (loader, version) = reinstallable_loader(&version.loaders)
+                .map_err(|refusal| not_repairable(id, RepairRefusal::Loader(refusal)))?;
+            (Some(loader), Some(version), None)
+        }
+    };
     // 看继承链根而不是 inheritsFrom：加载器版本可能叠在另一个加载器版本上，改过名的原版基底 id 是玩家起的
     // 名字，版本号只在 clientVersion 里。基底已经不在时只剩 inheritsFrom 写的那个 id 可用。
     let scan = discover_versions(game_dir).await?;
@@ -1082,9 +1196,10 @@ async fn loader_reinstall_request(
         .ok_or_else(|| not_repairable(id, RepairRefusal::GameVersion))?;
     let request = InstanceRequest {
         mc_version,
-        loader: Some(loader),
-        loader_version: Some(loader_version),
+        loader,
+        loader_version,
         use_template: false,
+        optifine,
     };
     request.validate()?;
     Ok(request)
@@ -1114,7 +1229,7 @@ impl fmt::Display for LoaderRefusal {
         match self {
             LoaderRefusal::External(kind) => write!(
                 f,
-                "已安装 {}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失",
+                "已安装 {}。重新安装只支持 Fabric、Quilt、Forge、NeoForge 与单独安装的 OptiFine 正式版，该加载器将丢失",
                 kind.as_str()
             ),
             LoaderRefusal::NotInstalled => f.write_str("未安装加载器，无需重新安装"),
@@ -1129,7 +1244,8 @@ impl fmt::Display for LoaderRefusal {
 
 /// 能原样装回的加载器与它的版本号。
 ///
-/// OptiFine、LiteLoader 是外部安装器写进版本 JSON 的，这里装不了，叠在别的加载器上时重装也会把它们丢掉。
+/// OptiFine、LiteLoader 是外部安装器写进版本 JSON 的，这里装不了，叠在别的加载器上时重装也会把它们丢掉。单独安装的
+/// OptiFine 另由 [`reinstallable_optifine`] 认。
 /// 读不出版本号的同样不装：Fabric / Quilt 缺版本号时安装器会改装推荐版，版本号就变了。
 pub(crate) fn reinstallable_loader(
     loaders: &[LoaderInfo],
@@ -1159,12 +1275,38 @@ pub(crate) fn reinstallable_loader(
     }
 }
 
+/// 单独安装的 OptiFine 正式版（版本 JSON 里只探出它一个、读得出版本）能原样装回，交回它的版本号（`1.20.1_HD_U_I6` 里的
+/// `HD_U_I6`）。叠在其他加载器上的不算：那是外部安装器的产物，这里装不回原样。预览版也不算：安装只从列表里找正式版，
+/// 照它重装注定失败，实例还会因此一直留着重装没完成的标记。
+pub(crate) fn reinstallable_optifine(loaders: &[LoaderInfo]) -> Option<String> {
+    match loaders {
+        [only] if only.kind == LoaderKind::OptiFine => only
+            .version
+            .as_deref()?
+            .split_once('_')
+            .map(|(_, edition)| edition)
+            .filter(|edition| petalfall_install::optifine::is_release_edition(edition))
+            .map(str::to_owned),
+        _ => None,
+    }
+}
+
 /// 新建要走的各步。Forge / NeoForge 的处理器要读实例目录里的客户端 jar，先把原版补齐；加载器装好后照合并后的
-/// 版本 JSON 再补一遍，这一遍合成「校验」一步报。
+/// 版本 JSON 再补一遍，这一遍合成「校验」一步报。单独安装 OptiFine 同样先补齐原版（补丁程序以游戏本体为底），
+/// 与 Forge 一起安装的 OptiFine 在校验之后放进 mods。
 pub(crate) fn install_plan(request: &InstanceRequest) -> Vec<InstallPhase> {
     use InstallPhase::*;
     let mut plan = vec![Metadata];
     match request.loader {
+        None if request.optifine.is_some() => plan.extend([
+            Libraries,
+            Assets,
+            Natives,
+            OptiFineDownload,
+            Java,
+            OptiFinePatch,
+            Verify,
+        ]),
         None => plan.extend([Libraries, Assets, Natives]),
         Some(LoaderChoice::Fabric | LoaderChoice::Quilt) => {
             plan.extend([LoaderProfile, Libraries, Assets, Natives]);
@@ -1181,10 +1323,20 @@ pub(crate) fn install_plan(request: &InstanceRequest) -> Vec<InstallPhase> {
             Verify,
         ]),
     }
+    if request.loader.is_some() && request.optifine.is_some() {
+        plan.push(OptiFineDownload);
+    }
     if request.use_template {
         plan.push(Template);
     }
     plan
+}
+
+/// 补丁打完，OptiFine 文件就用不上了。删不掉不影响安装结果，只记日志。
+async fn discard_optifine_jar(jar: &Path) {
+    if let Err(err) = tokio::fs::remove_file(jar).await {
+        tracing::warn!(path = %jar.display(), %err, "删除已用完的 OptiFine 文件失败");
+    }
 }
 
 /// 按开工时排定的步骤表报步骤。报来的步骤不在表里、比上一步靠前或报了两遍，说明表排错了，是程序缺陷：前端
@@ -1386,6 +1538,7 @@ mod tests {
             loader,
             loader_version: version.map(str::to_owned),
             use_template: false,
+            optifine: None,
         }
     }
 
@@ -1817,6 +1970,86 @@ mod tests {
                     ])
                 );
             }
+        }
+    }
+
+    /// 单独安装的 OptiFine 先补齐原版再下载、打补丁，最后整遍校验；与 Forge 一起安装的在 Forge 校验之后放进 mods。
+    #[test]
+    fn optifine_steps_follow_the_vanilla_files_or_the_forge_install() {
+        use InstallPhase::*;
+        let with_optifine = |loader, version: Option<&str>| {
+            install_plan(&InstanceRequest {
+                optifine: Some("HD_U_I6".into()),
+                use_template: true,
+                ..request("1.20.1", loader, version)
+            })
+        };
+        assert_eq!(
+            with_optifine(None, None),
+            [
+                Metadata,
+                Libraries,
+                Assets,
+                Natives,
+                OptiFineDownload,
+                Java,
+                OptiFinePatch,
+                Verify,
+                Template
+            ]
+        );
+        assert_eq!(
+            with_optifine(Some(LoaderChoice::Forge), Some("47.2.18")),
+            [
+                Metadata,
+                Libraries,
+                Assets,
+                Natives,
+                LoaderQueue,
+                Java,
+                LoaderInstaller,
+                LoaderLibraries,
+                LoaderProcessors,
+                Verify,
+                OptiFineDownload,
+                Template
+            ]
+        );
+    }
+
+    /// OptiFine 只能单独安装或与 Forge 一起安装；版本号只认字母、数字与下划线。
+    #[test]
+    fn optifine_goes_alone_or_with_forge_and_needs_a_plain_edition() {
+        let with = |loader, version: Option<&str>, edition: &str| InstanceRequest {
+            optifine: Some(edition.to_owned()),
+            ..request("1.20.1", loader, version)
+        };
+        with(None, None, "HD_U_I6").validate().unwrap();
+        with(Some(LoaderChoice::Forge), Some("47.2.18"), "HD_U_I6")
+            .validate()
+            .unwrap();
+        for (choice, version) in [
+            (LoaderChoice::Fabric, Some("0.16.10")),
+            (LoaderChoice::Quilt, None),
+            (LoaderChoice::NeoForge, Some("21.1.77")),
+        ] {
+            match with(Some(choice), version, "HD_U_I6").validate() {
+                Err(CoreError::Install(petalfall_install::Error::OptiFineLoaderUnsupported {
+                    loader,
+                })) => assert_eq!(loader, choice.display_name()),
+                other => panic!("{choice:?} 应拒绝一起安装 OptiFine，实际：{other:?}"),
+            }
+        }
+        for edition in ["", "HD_U_I6/../x", "HD U I6"] {
+            assert!(
+                matches!(
+                    with(None, None, edition).validate(),
+                    Err(CoreError::Install(
+                        petalfall_install::Error::OptiFineBuildNotFound { .. }
+                    ))
+                ),
+                "{edition}"
+            );
         }
     }
 
@@ -2491,6 +2724,7 @@ mod tests {
                 loader: Some("fabric".into()),
                 loader_version: Some("0.16.10".into()),
                 use_template: false,
+                optifine: None,
             })
         );
     }
@@ -3212,6 +3446,24 @@ mod tests {
                 "{id}"
             );
         }
+
+        // 单独安装的 OptiFine：库坐标里的版本是「jar 里写的游戏版本_版本号」，1.8 的 jar 写的是 1.8。
+        write_version(
+            &game,
+            "光影",
+            r#"{"id":"光影","type":"release","clientVersion":"1.8","mainClass":"net.minecraft.launchwrapper.Launch",
+                "minecraftArguments":"--tweakClass optifine.OptiFineTweaker",
+                "libraries":[{"name":"optifine:OptiFine:1.8_HD_U_I7"},
+                             {"name":"optifine:launchwrapper-of:2.2"}]}"#,
+        );
+        let (plan, _) = petalfall.begin_loader_reinstall("光影").await.unwrap();
+        assert_eq!(
+            plan,
+            RepairPlan::Reinstall(InstanceRequest {
+                optifine: Some("HD_U_I7".into()),
+                ..request("1.8", None, None)
+            })
+        );
     }
 
     /// 定不出能原样装回的内容时报不可补全，动手之前就停下，原有的标记不被覆盖：实例不会因为点了一下就多出
@@ -3228,16 +3480,24 @@ mod tests {
                 "未安装加载器",
             ),
             (
-                "光影",
-                r#"{"id":"光影","type":"release","clientVersion":"1.21.1","mainClass":"M",
-                    "libraries":[{"name":"optifine:OptiFine:1.21.1_HD_U_J1"}]}"#,
-                "OptiFine",
-            ),
-            (
                 "叠层",
                 r#"{"id":"叠层","type":"release","clientVersion":"1.20.1","mainClass":"M",
                     "libraries":[{"name":"net.minecraftforge:forge:1.20.1-47.2.0"},
                                  {"name":"optifine:OptiFine:1.20.1_HD_U_I6"}]}"#,
+                "OptiFine",
+            ),
+            // 只认得出 tweaker、读不出版本号的 OptiFine 不知道该装哪一版。
+            (
+                "光影无版本号",
+                r#"{"id":"光影无版本号","type":"release","clientVersion":"1.12.2","mainClass":"M",
+                    "minecraftArguments":"--tweakClass optifine.OptiFineTweaker"}"#,
+                "OptiFine",
+            ),
+            // 预览版不在可安装的列表里，照它重装注定失败。
+            (
+                "光影预览版",
+                r#"{"id":"光影预览版","type":"release","clientVersion":"1.20.1","mainClass":"M",
+                    "libraries":[{"name":"optifine:OptiFine:1.20.1_HD_U_I7_pre1"}]}"#,
                 "OptiFine",
             ),
             (
@@ -3399,7 +3659,7 @@ mod tests {
             ))
         );
 
-        // 装不回的加载器照旧补全：玩家把文件放回去之后，这是清掉标记的唯一办法。
+        // 单独安装的 OptiFine 缺了补丁程序生成的库，同样重装：游戏版本照旧，OptiFine 装回同一版。
         let optifine = write_version(
             petalfall.game_dir(),
             "光影",
@@ -3411,6 +3671,27 @@ mod tests {
             .await
             .unwrap();
         let (plan, _) = petalfall.begin_repair("光影").await.unwrap();
+        assert_eq!(
+            plan,
+            RepairPlan::Reinstall(InstanceRequest {
+                optifine: Some("HD_U_J1".into()),
+                ..request("1.21.1", None, None)
+            })
+        );
+
+        // 装不回的加载器照旧补全：玩家把文件放回去之后，这是清掉标记的唯一办法。
+        let layered = write_version(
+            petalfall.game_dir(),
+            "叠层",
+            r#"{"id":"叠层","type":"release","clientVersion":"1.20.1","mainClass":"M",
+                "libraries":[{"name":"net.minecraftforge:forge:1.20.1-47.2.0"},
+                             {"name":"optifine:OptiFine:1.20.1_HD_U_I6"}]}"#,
+        );
+        MarkerStore::for_version_dir(&layered)
+            .save(&failed_with("loader_library_missing"))
+            .await
+            .unwrap();
+        let (plan, _) = petalfall.begin_repair("叠层").await.unwrap();
         assert_eq!(plan, RepairPlan::Complete);
     }
 
@@ -3639,6 +3920,7 @@ mod tests {
             loader: Some("rift".into()),
             loader_version: None,
             use_template: false,
+            optifine: None,
         };
         let err = InstanceRequest::from_spec("x", &spec).unwrap_err();
         assert!(
@@ -3661,6 +3943,7 @@ mod tests {
             loader: Some(key.clone()),
             loader_version: Some("1.0".into()),
             use_template: fastrand::bool(),
+            optifine: None,
         };
         for (source, file) in [
             (SpecSource::Marker, "未完成标记"),
@@ -3705,6 +3988,7 @@ mod tests {
                 loader: Some(choice),
                 loader_version: Some(version.into()),
                 use_template: false,
+                optifine: None,
             };
             match request.validate() {
                 Err(CoreError::Install(petalfall_install::Error::UnsafePath {
@@ -3728,6 +4012,7 @@ mod tests {
                 loader: Some(choice),
                 loader_version: Some(version.into()),
                 use_template: false,
+                optifine: None,
             }
             .validate()
             .unwrap();

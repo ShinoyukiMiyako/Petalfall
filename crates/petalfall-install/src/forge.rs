@@ -939,7 +939,7 @@ fn read_zip_entry(archive: &Path, entry: &str) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-async fn read_zip_entry_async(archive: &Path, entry: &str) -> Result<Vec<u8>> {
+pub(crate) async fn read_zip_entry_async(archive: &Path, entry: &str) -> Result<Vec<u8>> {
     let archive = archive.to_path_buf();
     let entry = entry.to_owned();
     tokio::task::spawn_blocking(move || read_zip_entry(&archive, &entry))
@@ -968,7 +968,7 @@ async fn extract_universal_jar(installer: &Path, entry: &str, dest: &Path) -> Re
 /// 把 installer 里的库文件写到落点。盘上已经是这些字节时不写：同一 Forge 版本的游戏可能正开着，
 /// Windows 上覆盖被占用的 jar 会失败，而这里常常没有 sha1 可比。写不进去时看落点是不是被占着，
 /// 是就指认文件，否则照原样报 IO 失败。
-async fn write_library(dest: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) async fn write_library(dest: &Path, bytes: &[u8]) -> Result<()> {
     if tokio::fs::read(dest)
         .await
         .is_ok_and(|current| current == bytes)
@@ -1294,7 +1294,7 @@ const OUTPUT_DRAIN_GRACE: std::time::Duration = std::time::Duration::from_secs(2
 
 /// 收集处理器的 stdout 与 stderr：各起一个读取任务，按到达顺序合进同一份末尾缓冲。管道必须一直有人
 /// 读，否则输出多的处理器写满管道缓冲后会卡住不动。
-struct OutputCapture {
+pub(crate) struct OutputCapture {
     tail: std::sync::Arc<std::sync::Mutex<OutputTail>>,
     readers: Vec<tokio::task::JoinHandle<()>>,
 }
@@ -1306,7 +1306,7 @@ struct OutputTail {
 }
 
 impl OutputCapture {
-    fn start(child: &mut Child) -> Self {
+    pub(crate) fn start(child: &mut Child) -> Self {
         let tail = std::sync::Arc::new(std::sync::Mutex::new(OutputTail::default()));
         let mut readers = Vec::with_capacity(2);
         if let Some(stdout) = child.stdout.take() {
@@ -1319,14 +1319,14 @@ impl OutputCapture {
     }
 
     /// 不要输出了：结束读取任务。
-    fn abandon(self) {
+    pub(crate) fn abandon(self) {
         for reader in self.readers {
             reader.abort();
         }
     }
 
     /// 等读取任务读完（两路共用一个 [`OUTPUT_DRAIN_GRACE`] 的时限），交出收集到的输出。
-    async fn finish(self) -> ProcessorOutput {
+    pub(crate) async fn finish(self) -> ProcessorOutput {
         // 截止时刻只算一次：两路都卡住时一共等一个时限。排在后面的那一路过了截止时刻才轮到时，
         // timeout_at 仍会先看它读完没有，已经读完的不算超时。
         let deadline = tokio::time::Instant::now() + OUTPUT_DRAIN_GRACE;
@@ -1507,7 +1507,7 @@ fn push_line(tail: &std::sync::Mutex<OutputTail>, line: String) {
 /// 已经放开之后继续往共享的 libraries 目录写产物，和紧接着的重试互相踩。不弹控制台：java.exe 是
 /// 控制台程序，从没有控制台的启动器里起它，Windows 会给每个处理器开一个黑框，玩家顺手关掉就等于
 /// 杀掉处理器。stdout 与 stderr 接成管道，由 [`OutputCapture`] 收集。
-fn processor_command(java_path: &Path) -> Command {
+pub(crate) fn processor_command(java_path: &Path) -> Command {
     let mut command = Command::new(java_path);
     command
         .kill_on_drop(true)
@@ -1530,7 +1530,7 @@ fn configure_no_window(_command: &mut Command) {}
 /// 等子进程退出并返回退出状态；取消令牌先触发时结束它，等它真正退出后返回 `None`。
 ///
 /// 只发结束信号就返回是不够的：调用方随后会释放实例锁，那一刻处理器必须已经不在了。
-async fn wait_or_kill(
+pub(crate) async fn wait_or_kill(
     child: &mut Child,
     cancel: Option<&CancellationToken>,
 ) -> std::io::Result<Option<ExitStatus>> {

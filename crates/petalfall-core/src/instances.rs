@@ -1769,6 +1769,7 @@ pub(crate) mod tests {
                         loader: None,
                         loader_version: None,
                         use_template: false,
+                        optifine: None,
                     },
                 },
                 42,
@@ -2364,6 +2365,7 @@ pub(crate) mod tests {
                 loader: Some("fabric".into()),
                 loader_version: Some("0.16.10".into()),
                 use_template: false,
+                optifine: None,
             })
             .await
             .unwrap();
@@ -2489,6 +2491,7 @@ pub(crate) mod tests {
                 loader: None,
                 loader_version: None,
                 use_template: false,
+                optifine: None,
             })
             .await
             .unwrap();

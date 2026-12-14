@@ -786,6 +786,7 @@ pub(crate) fn current_install_spec(
         loader,
         loader_version,
         use_template: false,
+        optifine: None,
     })
 }
 
@@ -810,6 +811,7 @@ fn installed_spec(outcome: &InstanceInstallOutcome) -> InstallSpec {
             .map(|loader| loader.choice.key().to_owned()),
         loader_version: outcome.loader.as_ref().map(|loader| loader.version.clone()),
         use_template: false,
+        optifine: None,
     }
 }
 
@@ -848,6 +850,7 @@ mod tests {
             loader: loader.map(str::to_owned),
             loader_version: version.map(str::to_owned),
             use_template: false,
+            optifine: None,
         }
     }
 

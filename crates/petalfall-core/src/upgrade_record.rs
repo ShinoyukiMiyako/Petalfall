@@ -531,6 +531,7 @@ mod tests {
             loader: Some("fabric".to_owned()),
             loader_version: Some(loader_version.to_owned()),
             use_template: false,
+            optifine: None,
         }
     }
 

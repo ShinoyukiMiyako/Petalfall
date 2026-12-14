@@ -36,7 +36,7 @@ describe("通知正文与原位正文", () => {
     expect(refused({ kind: "unrepairable", unrepairable: { kind: "modpack" }, broken_reason: null })).toBe(
       "“Survival” can't be repaired: The modpack import didn't finish, and a repair can't restore the missing mods and config files. Delete this instance and import the modpack again.",
     );
-    expect(refused({ kind: "external_loader", loader: "OptiFine" })).toBe("“Survival” can't be repaired: OptiFine is installed. Only Fabric, Quilt, Forge, and NeoForge can be reinstalled, so OptiFine would be lost.");
+    expect(refused({ kind: "external_loader", loader: "OptiFine" })).toBe("“Survival” can't be repaired: OptiFine is installed. Only Fabric, Quilt, Forge, NeoForge, and OptiFine releases installed on their own can be reinstalled, so OptiFine would be lost.");
     expect(refused({ kind: "no_loader" })).toBe("“Survival” can't be repaired: No loader is installed, so there's nothing to reinstall.");
     expect(refused("缺少版本 JSON")).toBe("The version files of “Survival” are missing or damaged, so it can't be used.");
   });

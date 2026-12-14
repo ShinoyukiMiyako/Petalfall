@@ -17,6 +17,8 @@ thiserror = "2"
 sha1 = "0.11"
 # authlib-injector 的发布清单只给 SHA-256，下载后据此校验。
 sha2 = "0.11"
+# BMCLAPI 给较早上传的 OptiFine 文件只标 MD5，下载时据此校验；与 sha1 同一个 RustCrypto 0.11 系。
+md-5 = "0.11"
 base16ct = { version = "1", features = ["alloc"] }
 url = "2"
 fastrand = "2"

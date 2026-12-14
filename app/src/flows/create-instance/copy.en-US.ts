@@ -167,6 +167,11 @@ export const CREATE_COPY = {
       apiNote: (loader) => `Most ${LOADER_NAME[loader]} mods need it`,
       apiMissing: (name, mcVersion) => `No ${name} version for ${mcVersion} yet`,
       apiNotFound: (name) => `${name} wasn't found on Modrinth`,
+      optifine: "Also install OptiFine",
+      optifineNote: (label, withForge) => (withForge ? `Installs ${label} into the mods folder as a mod` : `Installs ${label}`),
+      optifineNone: (mcVersion) => `No OptiFine release for ${mcVersion} yet`,
+      optifineForgeUnsupported: (mcVersion) => `OptiFine for ${mcVersion} can't be installed with Forge`,
+      optifineForgeNewer: (forge) => `OptiFine doesn't support Forge ${forge}. Choose a newer version in the “${STEP_LABEL.loaderVersion}” step.`,
       performance: (names) =>
         names.length === 0
           ? "Install performance mods"

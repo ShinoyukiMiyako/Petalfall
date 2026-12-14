@@ -201,6 +201,42 @@ pub enum Error {
         file_label(path)
     )]
     LoaderOutputDirMissing { path: PathBuf },
+
+    /// BMCLAPI 的 OptiFine 版本列表里没有要装的这一版（只认正式版）。
+    #[error("未找到适用于 Minecraft {mc_version} 的 OptiFine {edition}")]
+    OptiFineBuildNotFound { mc_version: String, edition: String },
+
+    /// OptiFine 只能单独安装，或作为 Mod 与 Forge 一起安装。
+    #[error("OptiFine 无法与 {loader} 一起安装，只能单独安装或与 Forge 一起安装")]
+    OptiFineLoaderUnsupported { loader: &'static str },
+
+    /// 这一版 OptiFine 声明的 Forge 要求，所选的 Forge 版本达不到（或这一版不支持 Forge）。
+    #[error("OptiFine {edition} 不支持 Forge {forge_version}")]
+    OptiFineForgeIncompatible {
+        edition: String,
+        forge_version: String,
+    },
+
+    /// OptiFine 文件里读出的版本与要装的不一致，或读不出版本：多半是下载源给错了文件。
+    #[error(
+        "OptiFine 文件 {} 与所选版本不符：应为 {expected}，实际为 {}",
+        file_label(path),
+        found.as_deref().unwrap_or("无法读取的版本")
+    )]
+    OptiFineJarMismatch {
+        path: PathBuf,
+        expected: String,
+        found: Option<String>,
+    },
+
+    /// OptiFine 自带的补丁程序以非零码退出。
+    #[error("OptiFine 补丁程序执行失败（退出码 {status:?}）")]
+    OptiFinePatchFailed {
+        status: Option<i32>,
+        /// 补丁程序自己的输出，java 抛出的异常就在这里面。
+        #[source]
+        output: ProcessorOutput,
+    },
 }
 
 /// 报错正文里只写文件名：完整路径太长，放进错误详情。
@@ -356,6 +392,12 @@ impl RetryableError for Error {
             Error::UnsafePath { .. }
             | Error::LoaderLibraryMissing { .. }
             | Error::LoaderOutputDirMissing { .. } => false,
+            // 列表里没有、组合不支持、文件不符与补丁程序失败，同样的输入再来一遍结果不变。
+            Error::OptiFineBuildNotFound { .. }
+            | Error::OptiFineLoaderUnsupported { .. }
+            | Error::OptiFineForgeIncompatible { .. }
+            | Error::OptiFineJarMismatch { .. }
+            | Error::OptiFinePatchFailed { .. } => false,
         }
     }
 }

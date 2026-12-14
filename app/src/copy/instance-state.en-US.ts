@@ -43,7 +43,7 @@ export const UNREPAIRABLE_COPY = {
 
 export const REPAIR_REFUSED_COPY = {
   sentence: (id, reason) => `“${id}” can't be repaired: ${reason}.`,
-  externalLoader: (loader) => `${loader} is installed. Only Fabric, Quilt, Forge, and NeoForge can be reinstalled, so ${loader} would be lost`,
+  externalLoader: (loader) => `${loader} is installed. Only Fabric, Quilt, Forge, NeoForge, and OptiFine releases installed on their own can be reinstalled, so ${loader} would be lost`,
   noLoader: "No loader is installed, so there's nothing to reinstall",
   loaderVersion: (loader) => `Couldn't read the ${loader} version, so the same version can't be reinstalled`,
   gameVersion: "Couldn't read the game version, so the loader can't be reinstalled as it was",

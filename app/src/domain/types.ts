@@ -161,6 +161,8 @@ export const INSTALL_PHASES = [
   "loader_installer",
   "loader_libraries",
   "loader_processors",
+  "optifine_download",
+  "optifine_patch",
   "verify",
   "template",
   "modpack_download",

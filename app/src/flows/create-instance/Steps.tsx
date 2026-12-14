@@ -8,6 +8,7 @@ import { COVER_PRESETS, type InstanceCover } from "../../art/iso/covers";
 import { InstanceBlock } from "../../art/iso/InstanceBlock";
 import { LoaderTile } from "../../art/illustrations/FeatureTile";
 import { coverLabel, LOADER_NAME, SLOW_LOADING_HINT } from "../../copy/flows";
+import { optifineLabel } from "../../copy/loader-version";
 import type { Settings } from "../../domain/adapt";
 import { instanceNameError } from "../../domain/rules";
 import type { LoaderKind } from "../../domain/types";
@@ -16,7 +17,7 @@ import { fade, insertItem, shake } from "../../lib/motion";
 import { observeReflow, REFLOW_PAUSED_ATTR } from "../../lib/reflow";
 import { playTrack, playTween, scaleTrack } from "../../lib/slide";
 import { describeError } from "../../state/errors";
-import { useJavaRuntimes, type LoaderVersionDto, type VersionRequirementsDto } from "../../state/queries/catalog";
+import { useJavaRuntimes, type LoaderVersionDto, type OptiFineBuildDto, type VersionRequirementsDto } from "../../state/queries/catalog";
 import type { StarterModsDto, TemplateInfoDto } from "../../state/queries/starter";
 import type { ResourceResult } from "../../state/resource";
 import { Appear } from "../../ui/Appear";
@@ -46,10 +47,12 @@ import {
   instancePath,
   loaderOptions,
   loaderVersionNote,
+  offersOptiFine,
   STARTER_API,
   starterGroup,
   type ConfirmJava,
   type GameVersion,
+  type OptiFineBlock,
   type StarterBlock,
   type StarterPicks,
   type TemplateBlock,
@@ -762,6 +765,13 @@ export interface StarterOptionsProps {
   starter: ResourceResult<StarterModsDto>;
   apiBlock: StarterBlock | null;
   performanceBlock: StarterBlock | null;
+  /** OptiFine 的查询；只有原版与 Forge 出现这一项。 */
+  optifine: ResourceResult<OptiFineBuildDto[]>;
+  optifineBlock: OptiFineBlock | null;
+  /** 勾选时要装的那一版；用不上为 null。 */
+  optifineEdition: string | null;
+  /** 所选的 Forge 版本，OptiFine 要求更新的 Forge 时写进原因；不是 Forge 为 null。 */
+  forgeVersion: string | null;
   checked: Readonly<Record<keyof StarterPicks, boolean>>;
   onPick: (key: keyof StarterPicks, value: boolean) => void;
   now: number;
@@ -780,10 +790,25 @@ function StarterOption({ label, checked, onChange, reason, children }: { label: 
 }
 
 /**
- * 确认步的「开局选项」：沿用默认设置一律出现；Fabric 与 Quilt 多一项 API；装了加载器的再多一项性能组合。
- * 用不上的项悬停与键盘高亮都能看到原因；沿用默认设置用不上时说明行直接写原因，告诉用户怎样才能用上。
+ * 确认步的「开局选项」：沿用默认设置一律出现；原版与 Forge 多一项 OptiFine；Fabric 与 Quilt 多一项 API；装了加载器的再多一项性能组合。
+ * 用不上的项悬停与键盘高亮都能看到原因；沿用默认设置与 OptiFine 用不上时说明行直接写原因，告诉用户怎样才能用上。
  */
-export function StarterOptions({ loader, mcVersion, template, templateBlock, starter, apiBlock, performanceBlock, checked, onPick, now }: StarterOptionsProps) {
+export function StarterOptions({
+  loader,
+  mcVersion,
+  template,
+  templateBlock,
+  starter,
+  apiBlock,
+  performanceBlock,
+  optifine,
+  optifineBlock,
+  optifineEdition,
+  forgeVersion,
+  checked,
+  onPick,
+  now,
+}: StarterOptionsProps) {
   const s = CREATE_COPY.confirm.starter;
   const apiName = STARTER_API[loader];
   const modded = loader !== "vanilla";
@@ -825,6 +850,25 @@ export function StarterOptions({ loader, mcVersion, template, templateBlock, sta
           return apiMissing.reason === "not_found" ? s.apiNotFound(apiName) : s.apiMissing(apiName, mcVersion);
         });
   const performanceReason = starterReason(performanceBlock, () => s.noneAvailable(mcVersion));
+
+  const optifineReason = ((): string | undefined => {
+    switch (optifineBlock) {
+      case null:
+        return undefined;
+      case "loading":
+        return s.loading;
+      case "error":
+        if (optifine.status !== "error") throw new Error("OptiFine 的查询没有失败，却按失败禁用");
+        return s.loadError(describeError(optifine.error));
+      case "none":
+        return s.optifineNone(mcVersion);
+      case "forgeUnsupported":
+        return s.optifineForgeUnsupported(mcVersion);
+      case "forgeNewer":
+        if (forgeVersion === null) throw new Error("没有选 Forge，OptiFine 却要求更新的 Forge");
+        return s.optifineForgeNewer(forgeVersion);
+    }
+  })();
   const performanceNames = performance === null ? [] : performance.available.map((m) => m.name);
   const footnoteHidden = !checked.api && !checked.performance;
 
@@ -840,6 +884,22 @@ export function StarterOptions({ loader, mcVersion, template, templateBlock, sta
       <StarterOption label={s.template} checked={checked.template} onChange={(v) => onPick("template", v)} reason={templateReason}>
         <span className={styles.optionLine}>{templateNote}</span>
       </StarterOption>
+      {offersOptiFine(loader) && (
+        <StarterOption label={s.optifine} checked={checked.optifine} onChange={(v) => onPick("optifine", v)} reason={optifineReason}>
+          {optifineBlock === "loading" ? (
+            <Skeleton shape="text" width={NOTE_SKELETON_WIDTH} />
+          ) : optifine.status === "error" ? (
+            <span className={styles.optionLine}>
+              {optifineReason}
+              <Button size="sm" variant="ghost" onClick={optifine.reload}>
+                {CREATE_COPY.retry}
+              </Button>
+            </span>
+          ) : (
+            <span className={styles.optionLine}>{optifineEdition === null ? optifineReason : s.optifineNote(optifineLabel(optifineEdition), loader === "forge")}</span>
+          )}
+        </StarterOption>
+      )}
       {apiName !== undefined && (
         <StarterOption label={s.api(apiName)} checked={checked.api} onChange={(v) => onPick("api", v)} reason={apiReason}>
           {starter.status === "loading" ? <Skeleton shape="text" width={NOTE_SKELETON_WIDTH} /> : <span className={styles.optionLine}>{s.apiNote(loader)}</span>}

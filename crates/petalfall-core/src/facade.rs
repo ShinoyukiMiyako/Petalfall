@@ -177,6 +177,8 @@ pub struct Petalfall {
     curseforge_base: String,
     fabric_base: String,
     quilt_base: String,
+    /// OptiFine 的版本列表与文件所在的 BMCLAPI。
+    optifine_base: String,
     java_runtime_url: String,
     msa_endpoints: MsaEndpoints,
     /// 配置之外的微软登录 client_id（运行期环境变量或构建时内嵌），构造时取一次，见
@@ -312,6 +314,7 @@ impl Petalfall {
             curseforge_base: petalfall_modplatform::CURSEFORGE_BASE.to_owned(),
             fabric_base: "https://meta.fabricmc.net".to_owned(),
             quilt_base: "https://meta.quiltmc.org".to_owned(),
+            optifine_base: petalfall_base::mirror::BMCL_BASE.to_owned(),
             java_runtime_url: petalfall_java::MOJANG_JAVA_RUNTIME_ALL.to_owned(),
             msa_endpoints: MsaEndpoints::default(),
             msa_fallback_client_id: crate::auth::fallback_msa_client_id(),
@@ -794,6 +797,10 @@ impl Petalfall {
         &self.quilt_base
     }
 
+    pub(crate) fn optifine_base(&self) -> &str {
+        &self.optifine_base
+    }
+
     pub(crate) fn java_runtime_url(&self) -> &str {
         &self.java_runtime_url
     }
@@ -949,6 +956,7 @@ impl Petalfall {
             curseforge_base: petalfall_modplatform::CURSEFORGE_BASE.to_owned(),
             fabric_base: "https://meta.fabricmc.net".to_owned(),
             quilt_base: "https://meta.quiltmc.org".to_owned(),
+            optifine_base: petalfall_base::mirror::BMCL_BASE.to_owned(),
             java_runtime_url: petalfall_java::MOJANG_JAVA_RUNTIME_ALL.to_owned(),
             msa_endpoints: MsaEndpoints::default(),
             msa_fallback_client_id: None,
@@ -1019,6 +1027,11 @@ impl Petalfall {
 
     pub(crate) fn with_fabric_base(mut self, url: impl Into<String>) -> Self {
         self.fabric_base = url.into();
+        self
+    }
+
+    pub(crate) fn with_optifine_base(mut self, url: impl Into<String>) -> Self {
+        self.optifine_base = url.into();
         self
     }
 

@@ -367,6 +367,7 @@ pub fn run() {
             commands::instances::move_instance,
             commands::instances::list_manifest,
             commands::instances::list_loader_versions,
+            commands::instances::list_optifine_builds,
             commands::instances::required_java,
             commands::instances::version_requirements,
             commands::instances::open_folder,

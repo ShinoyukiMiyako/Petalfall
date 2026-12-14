@@ -251,6 +251,7 @@ fn install_spec_sample() -> InstallSpec {
         loader: Some("fabric".into()),
         loader_version: Some("0.16.10".into()),
         use_template: true,
+        optifine: None,
     }
 }
 

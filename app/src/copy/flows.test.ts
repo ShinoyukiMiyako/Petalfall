@@ -286,7 +286,7 @@ describe("取消实例级任务的确认", () => {
     const copy = CONFIRM_COPY.cancelRepair(TASK_TEXT.repairTitle("生存"), "生存");
     expect(copy.title).toBe("取消「补全『生存』的游戏文件」？");
     expect(copy.body).toBe("「生存」的文件将保持不完整。之后可再次点击「修复实例」。");
-    expect(CONFIRM_COPY.cancelCreate(TASK_TEXT.createTitle("1.21.1", "vanilla", null), "周末生存").title).toBe("取消「安装 1.21.1」？");
+    expect(CONFIRM_COPY.cancelCreate(TASK_TEXT.createTitle("1.21.1", "vanilla", null, null), "周末生存").title).toBe("取消「安装 1.21.1」？");
     expect(CONFIRM_COPY.cancelCreate(TASK_TEXT.modpackTitle("RLCraft"), "RLCraft").title).toBe("取消「导入整合包 RLCraft」？");
   });
 });

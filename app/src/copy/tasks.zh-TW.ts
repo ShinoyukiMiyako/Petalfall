@@ -6,7 +6,7 @@ import { APP_NAME_ZH_TW } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
 import { joinMixed } from "./common";
 import { SETTINGS_SECTION_LABEL } from "./common.zh-TW";
-import { versionWithKnownLoader, versionWithLoader } from "./loader-version";
+import { optifineLabel, versionWithKnownLoader, versionWithLoader } from "./loader-version";
 import type * as zh from "./tasks.zh-CN";
 
 export const TASK_STATUS_LABEL = {
@@ -51,7 +51,7 @@ export const TASK_KIND_LABEL = {
 const instanceMention = (name: string): string => `「${name}」`;
 
 export const TASK_TEXT = {
-  createTitle: (mcVersion, loader, loaderVersion) => `安裝 ${versionWithLoader(mcVersion, loader, loaderVersion, " + ")}`,
+  createTitle: (mcVersion, loader, loaderVersion, optifine) => `安裝 ${versionWithLoader(mcVersion, loader, loaderVersion, " + ")}${optifine === null ? "" : ` + ${optifineLabel(optifine)}`}`,
   createDetail: (name) => `新實例${instanceMention(name)}`,
   modpackTitle: (name) => `匯入整合包 ${name}`,
   subscribeTitle: (name) => `訂閱整合包 ${name}`,
@@ -126,6 +126,8 @@ export const INSTALL_PHASE_LABEL = {
   loader_installer: "下載載入器安裝程式",
   loader_libraries: "下載載入器的程式庫",
   loader_processors: "執行載入器安裝程式",
+  optifine_download: "下載 OptiFine",
+  optifine_patch: "安裝 OptiFine",
   verify: "驗證遊戲檔案",
   template: "沿用預設設定",
   modpack_download: "下載整合包",

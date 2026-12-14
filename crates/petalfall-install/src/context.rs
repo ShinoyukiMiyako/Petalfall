@@ -43,6 +43,10 @@ pub enum InstallPhase {
     LoaderInstaller,
     LoaderLibraries,
     LoaderProcessors,
+    /// OptiFine：下载它的文件。单独安装时下到实例的元数据目录、打完补丁即删；与 Forge 一起安装时直接放进 mods。
+    OptiFineDownload,
+    /// 单独安装 OptiFine：运行它自带的补丁程序生成库文件，写出版本 JSON。
+    OptiFinePatch,
     Verify,
     Template,
     /// 移动：把目标游戏目录里缺的共用文件（库、资源、基底版本）补过去。
@@ -117,6 +121,8 @@ impl InstallPhase {
             Self::LoaderInstaller => "loader_installer",
             Self::LoaderLibraries => "loader_libraries",
             Self::LoaderProcessors => "loader_processors",
+            Self::OptiFineDownload => "optifine_download",
+            Self::OptiFinePatch => "optifine_patch",
             Self::Verify => "verify",
             Self::Template => "template",
             Self::MoveDependencies => "move_dependencies",

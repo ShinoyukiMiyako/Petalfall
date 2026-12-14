@@ -862,6 +862,7 @@ mod tests {
             loader: loader.map(str::to_owned),
             loader_version: version.map(str::to_owned),
             use_template: false,
+            optifine: None,
         };
         let record = UpgradeRecord {
             version: 1,
