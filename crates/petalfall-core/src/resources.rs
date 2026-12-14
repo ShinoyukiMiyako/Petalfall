@@ -1019,10 +1019,11 @@ pub(crate) mod tests {
             let server = MockServer::start().await;
             let mut listed = Vec::new();
             for (age, (id, file, bytes, game)) in versions.iter().enumerate() {
+                // 不标种类：资源包、光影、数据包的用例共用这一份版本列表。
                 let version = serde_json::json!({
                     "id": id, "project_id": "proj", "name": id, "version_number": id,
                     "version_type": "release", "date_published": format!("{}-01-01T00:00:00Z", 2026 - age),
-                    "game_versions": [game], "loaders": ["minecraft"], "dependencies": [],
+                    "game_versions": [game], "loaders": [], "dependencies": [],
                     "files": [{"hashes": {"sha1": sha1_hex(bytes)}, "url": format!("{}/{id}/{file}", server.uri()),
                                "filename": file, "primary": true, "size": bytes.len()}]
                 });

@@ -1074,6 +1074,8 @@ impl CurseForgeFile {
                 .unwrap_or(ReleaseChannel::Alpha),
             game_versions,
             loaders,
+            // 一个工程只属于一个分类，文件不另标种类。
+            kinds: Vec::new(),
             file_name: self.file_name.clone(),
             file_size: self.file_length,
             sha1: self.sha1().map(|value| value.to_string()),

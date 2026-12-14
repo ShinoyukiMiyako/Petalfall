@@ -90,6 +90,20 @@ describe("同一个码下的几种情形", () => {
     expect(text("TextureUploadNotAllowed", { texture: "cape" })).toBe(`The authentication server doesn't allow uploading capes from ${APP_NAME_EN}.`);
   });
 
+  it("OptiFine 装不上时按原因写出是哪一种", () => {
+    expect(text("install_failed", { reason: "optifine_build_not_found", mc_version: "1.20.1", edition: "HD_U_I6" })).toBe("OptiFine HD_U_I6 for Minecraft 1.20.1 wasn't found.");
+    expect(text("install_failed", { reason: "optifine_loader_unsupported", loader: "Fabric" })).toBe("OptiFine can't be installed with Fabric. It can only be installed on its own or with Forge.");
+    expect(text("install_failed", { reason: "optifine_forge_incompatible", edition: "HD_U_I6", forge_version: "47.1.0" })).toBe("OptiFine HD_U_I6 doesn't support Forge 47.1.0.");
+    expect(text("install_failed", { reason: "optifine_jar_mismatch", expected: "OptiFine_1.20.1_HD_U_I6", found: "OptiFine_1.20.1_HD_U_I5" })).toBe(
+      "The OptiFine file doesn't match the selected version. Expected OptiFine_1.20.1_HD_U_I6, but found OptiFine_1.20.1_HD_U_I5.",
+    );
+    expect(text("install_failed", { reason: "optifine_jar_mismatch", expected: "OptiFine_1.20.1_HD_U_I6", found: null })).toBe(
+      "The OptiFine file doesn't match the selected version. Expected OptiFine_1.20.1_HD_U_I6, but the version in the file couldn't be read.",
+    );
+    expect(text("install_failed", { reason: "optifine_patch_failed", exit_code: 1, causes: ["处理器无任何输出"] })).toBe("The OptiFine patcher failed (exit code 1).");
+    expect(text("install_failed", { reason: "optifine_patch_failed", exit_code: null })).toBe("The OptiFine patcher failed.");
+  });
+
   it.each([
     [{ field: "ui_scale", reason: "scale_too_large", percent: 150 }, "The display doesn't have enough room to show the interface at 150%. Choose a smaller scale."],
     [{ field: "url", reason: "bad_auth_server", url: "ftp://x" }, "“ftp://x” isn't a valid web address."],
