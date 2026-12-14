@@ -607,11 +607,12 @@ fn resolve_api_key(runtime: Option<String>, embedded: Option<&str>) -> Result<St
 /// CurseForge 单次搜索请求的分类参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurseForgeSearchPlan {
-    /// 只搜一种类型时带上它的 classId；多类型时不带（CurseForge 只收单个 classId）。
+    /// 只搜一种类型时带上它的 classId；多类型时不带（CurseForge 只收单个 classId）。带分类条件时只按第一种类型搜，
+    /// 多类型也带上第一种类型的 classId。
     pub class_id: Option<u32>,
     /// 分类条件换算出的分类 id，要同时满足（都属于 `class_id` 那一个 class）。
     pub category_ids: Vec<u32>,
-    /// 本次请求的类型对应的全部 classId，用于筛掉多类型搜索混进来的其他 class。
+    /// 本次请求的类型对应的全部 classId，用于筛掉多类型搜索混进来的其他 class。带分类条件时只有第一种类型的 classId。
     pub accepted_classes: Vec<u32>,
 }
 
