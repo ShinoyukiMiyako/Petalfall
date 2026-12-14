@@ -95,6 +95,16 @@ describe("从快捷方式启动", () => {
     expect(callsOf(ipc, "set_game_directory")).toEqual([]);
     expect(callsOf(ipc, "launch_game")).toMatchObject([{ versionId: "创造" }]);
   });
+
+  it("只有 Java 在下载：不碰游戏目录，照常切到快捷方式的目录再启动", async () => {
+    const s = await boot();
+    ipc.overrides.set("install_java", () => new Promise(() => undefined));
+    await s.actions.installJava(21);
+    expect(s.getState().tasks.map((t) => t.spec.command)).toEqual(["install_java"]);
+    await s.actions.launchFromShortcut({ kind: "instance", version_id: "生存", game_dir: OTHER, quick_play: null });
+    expect(callsOf(ipc, "set_game_directory")).toEqual([{ path: OTHER }]);
+    expect(callsOf(ipc, "launch_game")).toMatchObject([{ versionId: "生存" }]);
+  });
 });
 
 describe("创建桌面快捷方式", () => {

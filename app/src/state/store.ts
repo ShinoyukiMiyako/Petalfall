@@ -148,7 +148,7 @@ import { SIGNED_STATUS_RESOURCE, signedStatusKey } from "./queries/pack-signed-c
 import { invalidatePluginOverview, PLUGIN_PANEL_RESOURCE } from "./queries/plugins";
 import { invalidate as invalidateResources, resources } from "./resource";
 import type { Route } from "./route";
-import { activeSession, gameDirectoryBusy, launchAdmission, sessionById, sessionOf } from "./selectors";
+import { activeSession, gameDirInUse, launchAdmission, sessionById, sessionOf } from "./selectors";
 import {
   appendSessionLogs,
   applyPhase,
@@ -3989,11 +3989,11 @@ export class LauncherStore {
   }
 
   /**
-   * 移动完成通知上的「切换过去」。通知里已经说清楚实例在那边，点它就是要切，不再弹页面上那一步确认；游戏或任务在进行时
-   * 照页面上的规矩不切，原因经通知动作的统一错误处理报出来。
+   * 移动完成通知上的「切换过去」。通知里已经说清楚实例在那边，点它就是要切，不再弹页面上那一步确认；有游戏或读写游戏目录的
+   * 任务在进行时照页面上的规矩不切，原因经通知动作的统一错误处理报出来。
    */
   private async switchToMoved(target: string): Promise<void> {
-    if (gameDirectoryBusy(this.getState())) throw new Error(GAME_DIR_SWITCH_COPY.busyReason);
+    if (gameDirInUse(this.getState())) throw new Error(GAME_DIR_SWITCH_COPY.busyReason);
     await this.actions.setGameDirectory(target);
     invalidateResources(GAME_DIRS_RESOURCE);
   }
@@ -5339,7 +5339,7 @@ export class LauncherStore {
         const gone = () => !store.getState().instances.some((i) => i.id === request.version_id);
         // 几个游戏目录里可以有同名实例：先回到快捷方式记下的那个目录再找实例
         if (!sameGameDir(current, request.game_dir)) {
-          if (gameDirectoryBusy(store.getState())) throw new Error(SHORTCUT_COPY.otherDirectoryBusy);
+          if (gameDirInUse(store.getState())) throw new Error(SHORTCUT_COPY.otherDirectoryBusy);
           await store.actions.setGameDirectory(request.game_dir);
           invalidateResources(GAME_DIRS_RESOURCE);
           // 实例已从那个目录删除、改名或移走时切回原来的目录：失效的快捷方式不该换掉玩家当前用的游戏目录

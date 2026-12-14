@@ -1049,16 +1049,22 @@ describe("实例库：游戏目录", () => {
     expect(callsOf(ipc, "set_game_directory")).toEqual([]);
   });
 
-  it("有下载在进行：主按钮带原因禁用，点了不弹确认；目录选择里别的目录也切不了", async () => {
+  it("Java 下载不挡切换；有读写游戏目录的任务在进行时主按钮带原因禁用，点了不弹确认，目录选择里别的目录也切不了", async () => {
     instances = [];
     dirsAre([home, pcl]);
     ipc.overrides.set("install_java", () => new Promise(() => undefined));
+    ipc.overrides.set("backup_world", () => new Promise(() => undefined));
     await mount();
     await act(async () => {
       await launcher.actions.installJava(17);
     });
     await flush();
     const primary = byText<HTMLButtonElement>("button", "切换到 PCL2");
+    expect(primary.hasAttribute("aria-disabled")).toBe(false);
+    await act(async () => {
+      await launcher.actions.backupWorld("生存", "w1", "新的世界");
+    });
+    await flush();
     expect(primary.getAttribute("aria-disabled")).toBe("true");
     expect(await reasonOf(primary)).toBe("有游戏或下载正在进行，结束后才能切换");
     click(primary);

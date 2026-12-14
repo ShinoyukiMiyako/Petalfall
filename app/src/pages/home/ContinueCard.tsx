@@ -24,7 +24,7 @@ import { describeError } from "../../state/errors";
 import { useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
 import { useGameDirectories } from "../../state/queries/catalog";
 import { useInstanceContent } from "../../state/queries/instance";
-import { findInstance, gameDirectoryBusy } from "../../state/selectors";
+import { findInstance, gameDirInUse } from "../../state/selectors";
 import type { SliceStatus } from "../../state/store";
 import { Button } from "../../ui/Button";
 import { Card, type ResponsiveValue } from "../../ui/Card";
@@ -165,7 +165,7 @@ function HeroError({ error, retrying }: { error: Error; retrying: boolean }) {
 function NoInstances() {
   const { openCreateInstance } = useShell();
   const { go } = useNav();
-  const busy = useLauncherSelector(gameDirectoryBusy);
+  const busy = useLauncherSelector(gameDirInUse);
   const dirs = useGameDirectories();
   const switchTo = useSwitchDirectory();
   // 说法取决于目录列表：等它回来再定，不先闪一下「暂无可继续的实例」
