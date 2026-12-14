@@ -117,6 +117,35 @@ describe("发现 mock", () => {
     expect(keyword.hits.map((h) => h.title)).toEqual(["Iris Shaders", "Complementary Shaders - Reimagined"]);
   });
 
+  it("选了 CurseForge 没有对应的分类时不搜 CurseForge，记 category_unmapped 并按查询顺序列出这几个键", async () => {
+    // 带分类时 CurseForge 只按第一种类型换算：整合包下 optimization 没有对应，lightweight 有
+    const modpacks = await searchResources({ ...base, resourceTypes: ["modpack"], categories: ["lightweight", "optimization"] });
+    expect(modpacks.skipped).toEqual([{ platform: "curseforge", reason: "category_unmapped", categories: ["optimization"] }]);
+    expect(modpacks.hits.map((h) => [h.title, h.downloads, h.sources.map((s) => s.platform)])).toEqual([["Fabulously Optimized", 7_400_000, ["modrinth"]]]);
+
+    // 全部类型时按 Mod 换算：optimization 在 Mod 下有对应，合并卡照常带两个平台
+    const all = await searchResources({ ...base, categories: ["optimization"] });
+    expect(all.skipped).toEqual([]);
+    expect(all.hits.find((h) => h.title === "Fabulously Optimized")?.sources.map((s) => s.platform)).toEqual(["modrinth", "curseforge"]);
+    // 别的类型才有的键在 Mod 下同样换算不到
+    expect((await searchResources({ ...base, categories: ["decoration", "utility", "lightweight"] })).skipped).toEqual([
+      { platform: "curseforge", reason: "category_unmapped", categories: ["decoration", "lightweight"] },
+    ]);
+
+    // 只搜 CurseForge 时 Modrinth 先记 filtered，CurseForge 再按分类跳过：两边都没搜，没有结果
+    const onlyCurseForge = await searchResources({ ...base, resourceTypes: ["modpack"], categories: ["optimization"], platform: "curseforge" });
+    expect(onlyCurseForge.skipped).toEqual([
+      { platform: "modrinth", reason: "filtered", categories: [] },
+      { platform: "curseforge", reason: "category_unmapped", categories: ["optimization"] },
+    ]);
+    expect(onlyCurseForge.hits).toEqual([]);
+
+    // 只搜 Modrinth 时 CurseForge 本来就不参与，只记 filtered
+    expect((await searchResources({ ...base, resourceTypes: ["modpack"], categories: ["optimization"], platform: "modrinth" })).skipped).toEqual([
+      { platform: "curseforge", reason: "filtered", categories: [] },
+    ]);
+  });
+
   it("按下载量降序；翻页游标原样回传直到 null", async () => {
     const first = await searchResources({ ...base, sort: "downloads", limit: 3 });
     const downloads = first.hits.map((h) => h.downloads);
