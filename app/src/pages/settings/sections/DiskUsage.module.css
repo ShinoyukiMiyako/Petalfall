@@ -40,6 +40,12 @@
   text-overflow: ellipsis;
 }
 
+/* 实例一组的展开键靠左，不随组的纵向排布撑满整行 */
+.foldToggle {
+  display: flex;
+  justify-content: flex-start;
+}
+
 /* 说明块里的各行：推不出用到哪些文件的版本一行一个，版本名可能很长，不撑破说明块 */
 .line {
   display: block;

@@ -231,6 +231,8 @@ export const DISK_USAGE_TEXT = {
   other: "Other files",
   otherNote: "Includes worlds and mods shared by instances without version isolation, plus logs, screenshots, and similar files",
   instancesTitle: "Instances",
+  instancesShowAll: (count: number) => `Show all ${count}`,
+  instancesShowLess: "Show less",
   launcherTitle: `${APP_NAME_EN} files`,
   java: "Java",
   worldBackups: "World backups",

@@ -4,17 +4,20 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { formatBytes } from "../../../domain/format";
 import { useLoadingGate } from "../../../lib/loading-gate";
+import { useReflow } from "../../../lib/reflow";
 import { useShell } from "../../../shell/shell";
 import { useRunner } from "../../../shell/useRunner";
 import { cleanUnusedFiles, useDiskUsage, type DiskUsageDto, type UnresolvedVersionDto } from "../../../state/disk-usage";
 import { errorText } from "../../../state/errors";
 import { useLauncherActions, useLauncherSelector } from "../../../state/launcher";
 import { unusedCleanupBusy } from "../../../state/selectors";
+import { Appear } from "../../../ui/Appear";
 import { Button } from "../../../ui/Button";
 import { Callout } from "../../../ui/Callout";
 import { Card } from "../../../ui/Card";
 import { CardHeader } from "../../../ui/CardHeader";
 import { KV, type KVRow } from "../../../ui/KV";
+import { LabelSlot } from "../../../ui/LabelSlot";
 import { Loadable } from "../../../ui/Loadable";
 import { Skeleton } from "../../../ui/Skeleton";
 import { DISK_USAGE_COPY as c, LOAD_COPY } from "../copy";
@@ -25,9 +28,14 @@ import styles from "./DiskUsage.module.css";
 /** 推不出用到哪些文件的版本逐行列出的上限，再多的只计数。 */
 const UNRESOLVED_SHOWN = 5;
 
+/** 实例一组默认列出的行数。后端已按占用从大到小排好，其余收起，展开后再列。 */
+const INSTANCES_SHOWN = 5;
+
+type InstanceUsage = DiskUsageDto["instances"][number];
+
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
 
-function Group({ title, total, rows }: { title: string; total?: number; rows: readonly KVRow[] }) {
+function Group({ title, total, rows, children }: { title: string; total?: number; rows: readonly KVRow[]; children?: ReactNode }) {
   return (
     <section className={styles.group} aria-label={title}>
       <div className={styles.groupHead}>
@@ -35,7 +43,38 @@ function Group({ title, total, rows }: { title: string; total?: number; rows: re
         {total !== undefined && <span className={styles.groupTotal}>{c.total(total)}</span>}
       </div>
       <KV rows={rows} />
+      {children}
     </section>
+  );
+}
+
+function instanceRow(instance: InstanceUsage): KVRow {
+  return {
+    label: (
+      <span className={styles.name} title={instance.id}>
+        {instance.id}
+      </span>
+    ),
+    value: formatBytes(instance.bytes),
+  };
+}
+
+function InstancesGroup({ instances }: { instances: readonly InstanceUsage[] }) {
+  const [expanded, setExpanded] = useState(false);
+  const rest = instances.slice(INSTANCES_SHOWN);
+  const showAll = c.instancesShowAll(instances.length);
+  const label = expanded ? c.instancesShowLess : showAll;
+  return (
+    <Group title={c.instancesTitle} rows={instances.slice(0, INSTANCES_SHOWN).map(instanceRow)}>
+      <Appear>{expanded && rest.length > 0 && <KV key="rest" rows={rest.map(instanceRow)} />}</Appear>
+      {rest.length > 0 && (
+        <span className={styles.foldToggle}>
+          <Button variant="ghost" size="sm" aria-expanded={expanded} aria-label={label} iconRight="chevron-down" iconRightFlipped={expanded} onClick={() => setExpanded((v) => !v)}>
+            <LabelSlot current={label} options={[showAll, c.instancesShowLess]} />
+          </Button>
+        </span>
+      )}
+    </Group>
   );
 }
 
@@ -72,25 +111,15 @@ function UsageBody({ usage, cleanButton }: { usage: DiskUsageDto; cleanButton: R
   ];
   const gameDirBytes = instancesBytes + usage.base_versions_bytes + usage.libraries_bytes + usage.assets_bytes + usage.other_bytes;
   const unusedNote = usage.unused === null ? null : usage.unused.files > 0 ? c.unusedSome(usage.unused.files, usage.unused.bytes) : c.unusedNone;
+  // 实例一组展开、收起时，下面的组滑过去
+  const reflow = useReflow<HTMLDivElement>();
   return (
-    <div className={styles.body}>
+    <div ref={reflow} className={styles.body}>
       <div className={styles.group}>
         <Group title={c.gameDirTitle} total={gameDirBytes} rows={gameDirRows} />
         <p className={s.mutedText}>{c.otherNote}</p>
       </div>
-      {usage.instances.length > 0 && (
-        <Group
-          title={c.instancesTitle}
-          rows={usage.instances.map((instance) => ({
-            label: (
-              <span className={styles.name} title={instance.id}>
-                {instance.id}
-              </span>
-            ),
-            value: formatBytes(instance.bytes),
-          }))}
-        />
-      )}
+      {usage.instances.length > 0 && <InstancesGroup instances={usage.instances} />}
       <Group title={c.launcherTitle} total={usage.java_bytes + usage.world_backups_bytes + usage.cache_bytes} rows={launcherRows} />
       <div className={styles.group}>
         <div className={s.subsectionHead}>

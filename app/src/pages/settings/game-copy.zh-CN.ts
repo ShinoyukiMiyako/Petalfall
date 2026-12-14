@@ -221,6 +221,9 @@ export const DISK_USAGE_TEXT = {
   other: "其他文件",
   otherNote: "未开启版本隔离的实例共用的存档与 Mod，以及日志、截图等，计入其他文件",
   instancesTitle: "实例",
+  /** 实例多时只列占用最大的几个，其余收起。 */
+  instancesShowAll: (count: number) => `显示全部 ${count} 个`,
+  instancesShowLess: "收起",
   launcherTitle: `${APP_NAME}的文件`,
   java: "Java",
   worldBackups: "存档备份",

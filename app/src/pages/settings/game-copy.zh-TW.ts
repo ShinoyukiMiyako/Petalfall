@@ -215,6 +215,8 @@ export const DISK_USAGE_TEXT = {
   other: "其他檔案",
   otherNote: "未開啟版本隔離的實例共用的存檔與 Mod，以及記錄檔、截圖等，計入其他檔案",
   instancesTitle: "實例",
+  instancesShowAll: (count: number) => `顯示全部 ${count} 個`,
+  instancesShowLess: "收合",
   launcherTitle: `${APP_NAME_ZH_TW}的檔案`,
   java: "Java",
   worldBackups: "存檔備份",
