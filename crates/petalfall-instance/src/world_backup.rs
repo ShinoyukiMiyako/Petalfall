@@ -717,6 +717,7 @@ pub fn unsafe_entry_text(reason: &str) -> &'static str {
         "trailing_dot_or_space" => "以点或空格结尾",
         "symlink" => "是符号链接",
         "multiple_roots" => "不在同一个存档文件夹里",
+        "not_unicode" => "的名称不是合法的 Unicode",
         _ => "不合规则",
     }
 }

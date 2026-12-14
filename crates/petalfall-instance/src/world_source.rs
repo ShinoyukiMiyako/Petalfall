@@ -186,6 +186,16 @@ pub fn find_worlds_in_dir(source: &Path) -> Result<Vec<FoundWorld>> {
     require_some(source, found, unreadable)
 }
 
+/// `path` 相对存档文件夹 `world` 的条目名，以 `/` 连接；不是合法 Unicode 的名字换上替换字符，界面上照样认得出是哪一项。
+fn relative_entry(world: &Path, path: &Path) -> String {
+    path.strip_prefix(world)
+        .unwrap_or(path)
+        .components()
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 fn dir_source_name(source: &Path) -> String {
     source
         .file_name()
@@ -195,8 +205,8 @@ fn dir_source_name(source: &Path) -> String {
 
 /// 把文件夹 `source` 里的 `worlds`（[`FoundWorld::path`]，以 `/` 连接）复制到 `staged` 下，第 i 个落在
 /// `<staged>/<i>`；进度按它们的总量算。`staged` 必须已经存在。先把全部存档列一遍再写第一个字节：选中的文件夹
-/// 已经不在报 [`WorldProblem::Gone`]，正被游戏打开报 [`Error::WorldInUse`]，里面有符号链接或目录联接报
-/// [`WorldProblem::Entry`]。任何层级的 `session.lock` 都不复制。失败与取消时不清理 `staged`，由调用方整个删掉。
+/// 已经不在报 [`WorldProblem::Gone`]，正被游戏打开报 [`Error::WorldInUse`]，里面有符号链接、目录联接或名字不是合法
+/// Unicode 的项报 [`WorldProblem::Entry`]。任何层级的 `session.lock` 都不复制。失败与取消时不清理 `staged`，由调用方整个删掉。
 ///
 /// 不要求有 `level.dat`：存档列表里照样列出没有它的文件夹（存盘中途崩溃时只剩 `level.dat_old`，游戏能从它读回），
 /// 备份与导出都能做，复制也得能做。
@@ -230,6 +240,14 @@ pub fn stage_folder_worlds(
                 WorldProblem::Entry {
                     entry,
                     rule: reason,
+                },
+            ),
+            // 列存档内容时报这一种只因为文件名不是合法的 Unicode：是来源里的一项复制不了，不是备份坏了。
+            Error::BackupArchive { path, .. } => unusable(
+                &dir,
+                WorldProblem::Entry {
+                    entry: relative_entry(&dir, &path),
+                    rule: "not_unicode",
                 },
             ),
             other => other,
@@ -923,6 +941,41 @@ mod tests {
             fs::read(slot.join("0").join("level.dat_old")).unwrap(),
             level
         );
+    }
+
+    /// 存档里有名字不是合法 Unicode 的文件（落单的代理项）时按条目不安全拒绝，带出能认的条目名，不当成备份坏了。
+    #[cfg(windows)]
+    #[test]
+    fn folder_worlds_with_a_non_unicode_name_are_refused_as_an_entry() {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("from");
+        let world = source.join("a");
+        fs::create_dir_all(world.join("data")).unwrap();
+        fs::write(world.join("level.dat"), level_dat("a", 0, false, 1)).unwrap();
+        let odd = OsString::from_wide(&[u16::from(b'x'), 0xD800, u16::from(b'y')]);
+        fs::write(world.join("data").join(&odd), b"x").unwrap();
+        let staged = tmp.path().join("staged");
+        fs::create_dir_all(&staged).unwrap();
+
+        let err = stage_folder_worlds(&source, &["a".to_owned()], &staged, &|| false, &mut |_| {})
+            .unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                Error::WorldUnusable {
+                    path,
+                    problem: WorldProblem::Entry {
+                        entry,
+                        rule: "not_unicode"
+                    },
+                } if *path == world && entry == "data/x\u{FFFD}y"
+            ),
+            "{err:?}"
+        );
+        assert_eq!(fs::read_dir(&staged).unwrap().count(), 0);
     }
 
     #[test]
