@@ -20,7 +20,6 @@ export const RECOVER_WORLD_COPY = {
   emptyTitle: "No worlds to restore",
   emptyBody: "Deleted worlds and worlds from other instances appear here when they have backups.",
   loadError: "Couldn't read the worlds that can be restored",
-  retry: "Retry",
   unreadable: (n) => `Couldn't read the backup list of ${count(n, "world", "worlds")}, so ${n === 1 ? "it isn't" : "they aren't"} listed.`,
   confirm: (world, moment, instance) => ({
     title: `Restore “${world}”?`,

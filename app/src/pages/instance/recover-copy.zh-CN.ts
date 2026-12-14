@@ -19,7 +19,6 @@ export const RECOVER_WORLD_COPY = {
   emptyTitle: "暂无可恢复的存档",
   emptyBody: "已删除的存档与其他实例的存档有备份时，将显示在此处。",
   loadError: "无法读取可恢复的存档",
-  retry: "重试",
   /** 有的存档备份清单无法解析，那些存档没有列出。 */
   unreadable: (n: number) => `无法解析 ${n} 个存档的备份清单，这些存档未列出。`,
   /** moment 为备份时刻「2026年10月31日 14:02」，标题限 20 字，所以时刻写在正文里。 */

@@ -18,7 +18,6 @@ export const RECOVER_WORLD_COPY = {
   emptyTitle: "尚無可還原的存檔",
   emptyBody: "已刪除的存檔與其他實例的存檔有備份時，將顯示在此處。",
   loadError: "無法讀取可還原的存檔",
-  retry: "重試",
   unreadable: (n) => `無法解析 ${n} 個存檔的備份清單，這些存檔未列出。`,
   confirm: (world, moment, instance) => ({
     title: `還原「${world}」？`,
