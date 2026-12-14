@@ -755,7 +755,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
         ) : (
           <motion.div key="tools" className={styles.toolbarRow} initial={barFade} animate={{ opacity: 1, transition: fade.in }}>
             <SearchInput ref={searchRef} value={query} onChange={setQuery} placeholder={MODS_COPY.search} shortcut={["Ctrl", "F"]} size="md" className={styles.toolSearch} />
-            {/* 「不检查更新」常驻：它随忽略、恢复或列表晚到来去的话，整段插进拔出会把搜索框挤窄、分段左移 */}
+            {/* 「不提示更新」常驻：它随忽略、锁定、恢复或列表晚到来去的话，整段插进拔出会把搜索框挤窄、分段左移 */}
             <SegmentedControl
               size="sm"
               value={filter}
@@ -767,7 +767,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
                 { value: "enabled", label: MODS_COPY.enabled, count: listedCount(counts.enabled) },
                 { value: "disabled", label: MODS_COPY.disabled, count: listedCount(counts.disabled) },
                 { value: "outdated", label: MODS_COPY.outdated, count: outdatedCount },
-                { value: "ignored", label: MODS_COPY.ignoredFilter, count: listedCount(counts.ignored) },
+                { value: "silenced", label: MODS_COPY.silencedFilter, count: listedCount(counts.silenced) },
               ]}
             />
             <div className={styles.toolRight}>

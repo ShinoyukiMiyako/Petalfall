@@ -540,8 +540,7 @@ export function modRows(mods: readonly InstalledMod[], updates: readonly UpdateC
     const depProject = source === null ? null : source.dependency_of;
     const depName = depProject === null ? undefined : nameByProject.get(depProject);
     const hold = source === null ? null : source.update_hold;
-    // 锁在当前版本上与忽略一样没有可报的更新，后端也不查它
-    const silenced = hold !== null && (hold.kind === "ignored" || (source !== null && hold.version_id === source.version_id));
+    const silenced = silencesUpdates(hold, source === null ? null : source.version_id);
     const update = updates === null || silenced ? undefined : updates.find((u) => u.file_name === enabledFileName(m.file_name));
     const version = meta !== null && meta.version !== null ? meta.version : source !== null ? source.version_number : null;
     return {
@@ -598,10 +597,15 @@ export function modTotals(inst: Pick<InstanceSummary, "modCount" | "modpack">, l
   return { total, partial: total > listed };
 }
 
-export type ModFilter = "all" | "enabled" | "disabled" | "outdated" | "ignored";
+export type ModFilter = "all" | "enabled" | "disabled" | "outdated" | "silenced";
 
-function isIgnored(row: ModRow): boolean {
-  return row.hold !== null && row.hold.kind === "ignored";
+/** 忽略更新与锁在当前版本上一样没有可报的更新，后端也不查这两种；锁在别的版本上的仍会报出不晚于上限的新版本。 */
+function silencesUpdates(hold: UpdateHold | null, versionId: string | null): boolean {
+  return hold !== null && (hold.kind === "ignored" || hold.version_id === versionId);
+}
+
+function isSilenced(row: ModRow): boolean {
+  return silencesUpdates(row.hold, row.versionId);
 }
 
 export function modCounts(rows: readonly ModRow[]): Readonly<Record<ModFilter, number>> {
@@ -611,7 +615,7 @@ export function modCounts(rows: readonly ModRow[]): Readonly<Record<ModFilter, n
     enabled,
     disabled: rows.length - enabled,
     outdated: rows.filter((r) => r.update !== null).length,
-    ignored: rows.filter(isIgnored).length,
+    silenced: rows.filter(isSilenced).length,
   };
 }
 
@@ -622,7 +626,7 @@ export function filterMods(rows: readonly ModRow[], query: string, filter: ModFi
     if (filter === "enabled" && !r.enabled) return false;
     if (filter === "disabled" && r.enabled) return false;
     if (filter === "outdated" && r.update === null) return false;
-    if (filter === "ignored" && !isIgnored(r)) return false;
+    if (filter === "silenced" && !isSilenced(r)) return false;
     if (q === "") return true;
     return [r.name, r.author, r.fileName, r.summary].some((field) => field !== null && field.toLowerCase().includes(q));
   });
