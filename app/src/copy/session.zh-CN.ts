@@ -73,6 +73,8 @@ export const LAUNCH_COPY = {
   /** 整合包的就地更新与回滚借安装中的占用，启动入口按任务换说法。 */
   updatingTitle: (pct: string) => `正在更新整合包 ${pct}`,
   rollingBackTitle: (pct: string) => `正在回滚整合包 ${pct}`,
+  /** 中断的是改用整合包的配置时回到中断前：版本没换过，换回的是改用之前的配置，不说成回滚。 */
+  restoringConfigTitle: (pct: string) => `正在恢复配置 ${pct}`,
   /** 安装、整合包的更新或回滚在下载中被暂停。 */
   pausedTitle: (pct: string) => `已暂停 ${pct}`,
   /** 存档正被占用（备份、恢复、导出、导入或复制存档、切换隔离）时启动入口的禁用原因；分不清是哪一种，只说「正在处理」。 */
@@ -117,6 +119,7 @@ export const AVATAR_LINE = {
   installing: (pct: string) => `安装中 · ${pct}`,
   updating: (pct: string) => `更新整合包 · ${pct}`,
   rollingBack: (pct: string) => `回滚整合包 · ${pct}`,
+  restoringConfig: (pct: string) => `恢复配置 · ${pct}`,
   /** 安装、整合包的更新或回滚在下载中被暂停。 */
   paused: (pct: string) => `已暂停 · ${pct}`,
   /** 只给修得好的损坏实例。 */

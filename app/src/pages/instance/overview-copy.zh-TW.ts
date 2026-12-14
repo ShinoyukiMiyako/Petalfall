@@ -35,6 +35,7 @@ export const HERO_COPY = {
   installing: (pct) => `安裝中 ${pct}`,
   updating: (pct) => `更新中 ${pct}`,
   rollingBack: (pct) => `回復中 ${pct}`,
+  restoringConfig: (pct) => `還原設定檔中 ${pct}`,
   paused: (pct) => `已暫停 ${pct}`,
   installingQueued: "等待安裝",
   backingUp: "正在處理存檔…",

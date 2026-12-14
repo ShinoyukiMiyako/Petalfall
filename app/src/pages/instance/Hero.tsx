@@ -342,6 +342,7 @@ const INSTALLING_LABEL = {
   install: HERO_COPY.installing,
   update: HERO_COPY.updating,
   rollback: HERO_COPY.rollingBack,
+  adopt_revert: HERO_COPY.restoringConfig,
   upgrade: HERO_COPY.upgrading,
   addLoader: ADD_LOADER_COPY.installing,
 } as const;

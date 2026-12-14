@@ -1901,7 +1901,7 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
       choices: { restore_missing: [], keep_missing: [], adopt_pack: [] },
     });
   const live = (el: Element) => el.closest("[inert]") === null;
-  const installChips = () => [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => live(el) && /等待安装|安装中|更新中|回滚中/.test(textOf(el)));
+  const installChips = () => [...document.querySelectorAll<HTMLElement>('section [class*="_heroChip_"]')].filter((el) => live(el) && /等待安装|安装中|更新中|回滚中|恢复配置中/.test(textOf(el)));
   /** 头图安装标签里的候选：第一条是正在显示的，后面是占宽的满格（同一说法与已暂停）。 */
   const tagOptions = () => {
     const [chip] = installChips();
@@ -1917,6 +1917,12 @@ describe("实例详情：整合包的更新与回滚借安装中的占用", () =
     ["回滚", "rollback_modpack", () => launcher.actions.rollbackModpack({ ...PACK, fromVersion: "6.5.0", toVersion: "6.4.1", backupId: "bk-641", allowUnlisted: false }), HERO_COPY.rollingBack],
     ["继续完成中断的更新", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "complete", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.updating],
     ["回到中断前的版本", "finish_modpack_update", () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "update", pendingFrom: "6.4.1", pendingTo: "6.5.0" }), HERO_COPY.rollingBack],
+    [
+      "中断的改用配置回到中断前",
+      "finish_modpack_update",
+      () => launcher.actions.finishModpackUpdate({ ...PACK, mode: "revert", pendingKind: "adopt", pendingFrom: "6.4.1", pendingTo: "6.4.1" }),
+      HERO_COPY.restoringConfig,
+    ],
     ["补全（照旧）", "repair_instance", () => launcher.actions.repairInstance(ID), HERO_COPY.installing],
   ])("%s在跑：头图标签按任务写，按同一说法与已暂停的满格占宽", async (_name, command, start, label) => {
     ipc.overrides.set(command, () => new Promise(() => undefined));

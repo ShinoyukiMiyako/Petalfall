@@ -259,17 +259,21 @@ export const KEEPS_DOWNLOADS_COMMANDS: ReadonlySet<string> = new Set(["install_m
 /** 整合包就地更新的四条任务命令：任务类别同导入（modpack），入队上下文与界面说法另算，见 modpackTaskOp。 */
 export const MODPACK_SYNC_COMMANDS: ReadonlySet<string> = new Set([UPDATE_MODPACK_COMMAND, ROLLBACK_MODPACK_COMMAND, FINISH_MODPACK_UPDATE_COMMAND, ADOPT_MODPACK_FILES_COMMAND]);
 
+export type ModpackTaskOp = "update" | "rollback" | "adopt_revert";
+
 /**
- * 整合包任务在界面上算更新还是回滚，不是就地更新的任务为 null。中断后的收尾按方向算：继续完成（complete）是更新，
- * 回到中断前的版本（revert）是回滚。改用整合包的配置同样取整合包的文件换掉实例里的，算更新。启动入口、取消确认等处都只经它判断，只看命令与参数，重启后从任务日志恢复的任务同样认得。
+ * 整合包任务在界面上算更新、回滚还是恢复配置，不是就地更新的任务为 null。中断后的收尾按方向算：继续完成（complete）是更新，
+ * 回到中断前的版本（revert）是回滚；中断的是改用配置时（参数 pendingKind 为 adopt）版本没换过，回到中断前换回的是改用之前的配置，
+ * 算恢复配置（adopt_revert），不说成回滚。改用整合包的配置同样取整合包的文件换掉实例里的，算更新。启动入口、取消确认等处都只经它判断，
+ * 只看命令与参数，重启后从任务日志恢复的任务同样认得；较早写入任务日志、参数里没有 pendingKind 的按 mode 推。
  */
-export function modpackTaskOp(task: Pick<Task, "spec">): "update" | "rollback" | null {
+export function modpackTaskOp(task: Pick<Task, "spec">): ModpackTaskOp | null {
   const { command, args } = task.spec;
   if (command === UPDATE_MODPACK_COMMAND || command === ADOPT_MODPACK_FILES_COMMAND) return "update";
   if (command === ROLLBACK_MODPACK_COMMAND) return "rollback";
   if (command !== FINISH_MODPACK_UPDATE_COMMAND) return null;
   if (args.mode === "complete") return "update";
-  if (args.mode === "revert") return "rollback";
+  if (args.mode === "revert") return args.pendingKind === "adopt" ? "adopt_revert" : "rollback";
   throw new Error(`${FINISH_MODPACK_UPDATE_COMMAND} 任务的参数 mode 不认识：${JSON.stringify(args.mode)}`);
 }
 
