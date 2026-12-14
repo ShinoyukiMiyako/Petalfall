@@ -3194,6 +3194,7 @@ dependencies = [
  "petalfall-release",
  "petalfall-setup-payload",
  "petalfall-version",
+ "png",
  "reqwest",
  "rusqlite",
  "semver",

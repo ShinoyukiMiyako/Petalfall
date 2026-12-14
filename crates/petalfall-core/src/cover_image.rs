@@ -206,13 +206,18 @@ fn decode(path: &Path, bytes: &[u8]) -> std::result::Result<DynamicImage, CoverI
 
 /// 只缩不放：长边超过 [`BACKGROUND_MAX_SIDE`] 时等比缩到正好这么长，短边四舍五入、至少 1。
 fn background_size(width: u32, height: u32) -> (u32, u32) {
+    fit_long_side(width, height, BACKGROUND_MAX_SIDE)
+}
+
+/// 只缩不放：长边超过 `max_side` 时等比缩到正好这么长，短边四舍五入、至少 1。
+pub(crate) fn fit_long_side(width: u32, height: u32, max_side: u32) -> (u32, u32) {
     let long = width.max(height);
-    if long <= BACKGROUND_MAX_SIDE {
+    if long <= max_side {
         return (width, height);
     }
     let scale = |side: u32| {
-        let scaled = (u64::from(side) * u64::from(BACKGROUND_MAX_SIDE) + u64::from(long) / 2)
-            / u64::from(long);
+        let scaled =
+            (u64::from(side) * u64::from(max_side) + u64::from(long) / 2) / u64::from(long);
         (scaled as u32).max(1)
     };
     (scale(width), scale(height))
@@ -351,7 +356,7 @@ fn write_png(image: &RgbaImage, out: &mut Vec<u8>) -> std::result::Result<(), Co
 
 /// 一条轴上每个输出格覆盖到的源像素与覆盖长度。坐标放大 `out` 倍后全是整数：源像素 j 占
 /// `[j·out, (j+1)·out)`，输出格 i 占 `[i·src, (i+1)·src)`，两段的重叠就是权重，每格权重和恒为 `src`。
-fn axis_coverage(src: u32, out: u32) -> Vec<Vec<(u32, u64)>> {
+pub(crate) fn axis_coverage(src: u32, out: u32) -> Vec<Vec<(u32, u64)>> {
     let (src, out) = (u64::from(src), u64::from(out));
     (0..out)
         .map(|i| {

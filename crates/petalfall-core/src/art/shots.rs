@@ -3,16 +3,17 @@
 //! 键是 `sha1(路径、大小、修改时刻)`：协议响应按不可变缓存，文件换了内容键就跟着换。`/shot/<键>` 给原文件，
 //! `/shot-thumb/<键>` 给缩小的 JPEG，落在 `<缓存目录>/shots/<键>.jpg`；没登记过的键一律 404，路径不经过前端。
 
-use std::io::Cursor;
+use std::fs::File;
+use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, RgbImage};
+use image::{ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, Rgb, RgbImage};
 use petalfall_instance::ScreenshotFile;
 
 use super::{TexResponse, TextureService, image_rules, lock, remote};
-use crate::cover_image::{CoverImageError, decode_limits};
+use crate::cover_image::{CoverImageError, axis_coverage, decode_limits, fit_long_side};
 use crate::error::CoreError;
 
 /// 缩略图的长边（像素）：截图窗口里一格约 214 宽，界面缩放与显示缩放合计 2.25 倍时仍是一比一。
@@ -40,7 +41,7 @@ pub struct RegisteredShot {
     pub dimensions: Option<(u32, u32)>,
 }
 
-/// 同时出几张缩略图。一张 4K 截图解码出来有 33 MB，全部核心一起上会让界面与正在跑的游戏都变慢。
+/// 同时出几张缩略图。一张 4K 截图要解八百多万个像素，全部核心一起上会让界面与正在跑的游戏都变慢。
 pub(super) fn thumb_jobs() -> usize {
     std::thread::available_parallelism().map_or(1, |cores| (cores.get() / 2).clamp(1, 4))
 }
@@ -241,16 +242,33 @@ fn dimensions(path: &Path) -> Option<(u32, u32)> {
 
 /// 等比缩到长边 [`THUMB_SIDE`] 以内存成 JPEG，本来就小的不放大。透明度直接丢掉：有的光影会把它写进截图，
 /// 游戏画面本身不透明。
+///
+/// PNG 逐行解、边解边缩，不受卡面图片的解码上限：按窗口几倍分辨率拍的大截图边长常过 8192（2560 × 1440 下
+/// OptiFine 的 4 倍截图是 10240 × 5760），整幅解码要两百多 MB。JPEG 与隔行扫描的 PNG 取不到逐行的整行像素，
+/// 仍整幅解码，上限同卡面图片。
 fn thumbnail(path: &Path) -> Result<Vec<u8>, String> {
-    let mut reader = ImageReader::open(path)
-        .and_then(ImageReader::with_guessed_format)
-        .map_err(|err| err.to_string())?;
-    reader.limits(decode_limits());
-    let image = reader.decode().map_err(|err| err.to_string())?;
-    let small = if image.width().max(image.height()) > THUMB_SIDE {
-        image.thumbnail(THUMB_SIDE, THUMB_SIDE).into_rgb8()
-    } else {
-        image.into_rgb8()
+    let small = match png_rows(path)? {
+        Some(mut rows) => {
+            let (width, height) = rows.info().size();
+            let channels = rows.output_color_type().0.samples();
+            let mut shrink = AreaShrink::new(width, height);
+            while let Some(row) = rows.next_row().map_err(|err| err.to_string())? {
+                shrink.push_row(row.data(), channels);
+            }
+            shrink.finish()
+        }
+        None => {
+            let mut reader = ImageReader::open(path)
+                .and_then(ImageReader::with_guessed_format)
+                .map_err(|err| err.to_string())?;
+            reader.limits(decode_limits());
+            let image = reader.decode().map_err(|err| err.to_string())?.into_rgb8();
+            let mut shrink = AreaShrink::new(image.width(), image.height());
+            for row in image.as_raw().chunks_exact(image.width() as usize * 3) {
+                shrink.push_row(row, 3);
+            }
+            shrink.finish()
+        }
     };
     let mut bytes = Vec::new();
     JpegEncoder::new_with_quality(&mut bytes, THUMB_QUALITY)
@@ -262,6 +280,106 @@ fn thumbnail(path: &Path) -> Result<Vec<u8>, String> {
         )
         .map_err(|err| err.to_string())?;
     Ok(bytes)
+}
+
+/// 不隔行的 PNG 交出读到第一行像素之前的解码器，输出统一成每通道 8 位；别的格式与隔行扫描的 PNG 交出 None。
+fn png_rows(path: &Path) -> Result<Option<png::Reader<BufReader<File>>>, String> {
+    let reader = ImageReader::open(path)
+        .and_then(ImageReader::with_guessed_format)
+        .map_err(|err| err.to_string())?;
+    if reader.format() != Some(ImageFormat::Png) {
+        return Ok(None);
+    }
+    let mut decoder = png::Decoder::new(reader.into_inner());
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    // 隔行扫描逐「行」交出的是七遍里某一遍隔开取样的像素，落不回整行
+    if decoder
+        .read_header_info()
+        .map_err(|err| err.to_string())?
+        .interlaced
+    {
+        return Ok(None);
+    }
+    decoder.read_info().map(Some).map_err(|err| err.to_string())
+}
+
+/// 把逐行送来的源图按面积平均缩到 [`THUMB_SIDE`] 以内，算法同卡面图片的面积平均：每个输出像素取它覆盖的源区域的
+/// 平均，边上只盖住一部分的源像素按覆盖面积计权。只留输出大小的累加，不留源图。不看透明度，见 [`thumbnail`]。
+struct AreaShrink {
+    width: u32,
+    height: u32,
+    out_width: u32,
+    out_height: u32,
+    /// 横向每个输出格覆盖到的源列与权重，见 [`axis_coverage`]。
+    columns: Vec<Vec<(u32, u64)>>,
+    /// 每个输出像素三个通道的加权和，权重是横竖两条轴覆盖长度的乘积。
+    sums: Vec<[u64; 3]>,
+    /// 当前源行按横向覆盖累加出的一行，再按纵向权重摊进 `sums`。
+    line: Vec<[u64; 3]>,
+    /// 下一行源像素的行号。
+    y: u32,
+}
+
+impl AreaShrink {
+    fn new(width: u32, height: u32) -> Self {
+        let (out_width, out_height) = fit_long_side(width, height, THUMB_SIDE);
+        Self {
+            width,
+            height,
+            out_width,
+            out_height,
+            columns: axis_coverage(width, out_width),
+            sums: vec![[0; 3]; out_width as usize * out_height as usize],
+            line: vec![[0; 3]; out_width as usize],
+            y: 0,
+        }
+    }
+
+    /// 送入下一行源像素，`channels` 个字节一个像素：一或两个通道是灰度（另一个是透明度），三或四个通道取前三个
+    /// 作 RGB。
+    fn push_row(&mut self, row: &[u8], channels: usize) {
+        for (cell, cover) in self.line.iter_mut().zip(&self.columns) {
+            *cell = [0; 3];
+            for &(sx, wx) in cover {
+                let pixel = &row[sx as usize * channels..];
+                let rgb = if channels < 3 {
+                    [pixel[0]; 3]
+                } else {
+                    [pixel[0], pixel[1], pixel[2]]
+                };
+                for (sum, channel) in cell.iter_mut().zip(rgb) {
+                    *sum += u64::from(channel) * wx;
+                }
+            }
+        }
+        // 纵向与 axis_coverage 同一套坐标：源行 y 占 [y·out, (y+1)·out)，输出行 i 占 [i·src, (i+1)·src)
+        let (src, out, y) = (
+            u64::from(self.height),
+            u64::from(self.out_height),
+            u64::from(self.y),
+        );
+        let (lo, hi) = (y * out, (y + 1) * out);
+        let width = self.out_width as usize;
+        for oy in lo / src..=(hi - 1) / src {
+            let wy = hi.min((oy + 1) * src) - lo.max(oy * src);
+            let start = oy as usize * width;
+            for (sum, cell) in self.sums[start..start + width].iter_mut().zip(&self.line) {
+                for (total, part) in sum.iter_mut().zip(cell) {
+                    *total += part * wy;
+                }
+            }
+        }
+        self.y += 1;
+    }
+
+    /// 每格两条轴的权重和分别是源宽、源高，除以两者之积就是平均。
+    fn finish(self) -> RgbImage {
+        let area = u64::from(self.width) * u64::from(self.height);
+        RgbImage::from_fn(self.out_width, self.out_height, |x, y| {
+            let sum = self.sums[(y * self.out_width + x) as usize];
+            Rgb(sum.map(|total| ((total + area / 2) / area) as u8))
+        })
+    }
 }
 
 /// 放进系统剪贴板的一张截图。
@@ -431,6 +549,90 @@ mod tests {
                     .await,
                 TexResponse::Failed(_)
             ));
+        }
+    }
+
+    /// 宽过 8192 的 PNG 也有缩略图：逐行缩，不受卡面图片的解码上限。左半红、右半蓝，缩成 480 × 10 后两半颜色
+    /// 照旧（JPEG 有损，按接近断言）。复制仍按那个上限报错。
+    #[tokio::test]
+    async fn screenshots_wider_than_the_decode_limit_still_get_a_thumbnail() {
+        let fx = Fixture::new();
+        let red = [200, 40, 40];
+        let blue = [40, 40, 200];
+        let huge = png(9600, 200, |x, _| {
+            let [r, g, b] = if x < 4800 { red } else { blue };
+            [r, g, b, 255]
+        });
+        let shots = fx.register(vec![fx.put("huge.png", &huge)]).await;
+        assert_eq!(shots[0].dimensions, Some((9600, 200)));
+
+        let (mime, body) = found(
+            fx.service
+                .respond(&format!("/shot-thumb/{}", shots[0].key), None)
+                .await,
+        );
+        assert_eq!(mime, "image/jpeg");
+        let thumb = image::load_from_memory(&body).unwrap().to_rgb8();
+        assert_eq!(thumb.dimensions(), (480, 10));
+        let near = |pixel: &Rgb<u8>, color: [u8; 3]| {
+            pixel.0.iter().zip(color).all(|(&a, b)| a.abs_diff(b) <= 8)
+        };
+        for (x, color) in [(10, red), (200, red), (280, blue), (470, blue)] {
+            let pixel = thumb.get_pixel(x, 5);
+            assert!(near(pixel, color), "({x}, 5) {pixel:?}");
+        }
+
+        let err = clipboard_image(&shots[0].path).unwrap_err();
+        assert!(
+            matches!(
+                &err,
+                CoverImageError::Decode {
+                    source: image::ImageError::Limits(_),
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    /// 720 × 3 缩成 480 × 2：每格横竖各盖住一个整像素加半个，按面积 1 : 0.5 计权。灰度值是列、行两部分相加，
+    /// 列按 0、30、60 循环，行是 0、90、180：左上格 (0 + 15) / 1.5 + (0 + 45) / 1.5 = 40，余下几格同理。
+    /// 灰度带透明度与 RGBA 两种排法结果相同，透明度不看。
+    #[test]
+    fn area_shrink_weights_partially_covered_rows_and_columns() {
+        let value = |x: usize, y: usize| (x % 3 * 30 + y * 90) as u8;
+        for channels in [2, 4] {
+            let mut shrink = AreaShrink::new(720, 3);
+            for y in 0..3 {
+                let row: Vec<u8> = (0..720)
+                    .flat_map(|x| {
+                        let v = value(x, y);
+                        // 透明度故意乱填
+                        let alpha = (x * 7 % 256) as u8;
+                        if channels == 2 {
+                            vec![v, alpha]
+                        } else {
+                            vec![v, v, v, alpha]
+                        }
+                    })
+                    .collect();
+                shrink.push_row(&row, channels);
+            }
+            let small = shrink.finish();
+            assert_eq!(small.dimensions(), (480, 2));
+            for (x, y, expected) in [
+                (0, 0, 40),
+                (1, 0, 80),
+                (0, 1, 160),
+                (1, 1, 200),
+                (478, 1, 160),
+            ] {
+                assert_eq!(
+                    small.get_pixel(x, y),
+                    &Rgb([expected; 3]),
+                    "{channels} 通道 ({x}, {y})"
+                );
+            }
         }
     }
 
