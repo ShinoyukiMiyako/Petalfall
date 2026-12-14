@@ -466,6 +466,9 @@ export type AuthlibLoginOutcome =
   | { status: "logged_in"; account: Account }
   | { status: "select_profile"; pendingId: string; serverName: string; profiles: AuthlibProfile[] };
 
+/** 整合包任务做的是哪件事，决定完成通知的说法；adopt_revert 是回到一次中断的改用配置之前。 */
+type ModpackSyncOp = "update" | "rollback" | "adopt" | "adopt_revert";
+
 /** 入队时记下的、完成落地要用的上下文。任务日志不保存它：重启后恢复的任务按命令参数推出能推出的部分。 */
 type TaskMeta =
   | {
@@ -534,13 +537,14 @@ type TaskMeta =
   | { type: "move"; instanceId: string }
   /**
    * 整合包的就地更新、回滚、中断后的收尾与改用整合包的配置。与导入同属 modpack 类别，但不是新建：不生占位实例，实例页也不换成
-   * 安装视图。op 由命令与参数推出（见 tasks 的 modpackTaskOp，改用配置另记 adopt），决定完成通知的说法。
+   * 安装视图。op 由命令与参数推出（见 tasks 的 modpackTaskOp，改用配置另记 adopt，回到一次中断的改用配置之前记 adopt_revert），
+   * 决定完成通知的说法。
    * launchAfter：启动前自动对齐或回滚触发的任务，落地后以本地模式再核对一次并带着同一份直达目标启动。
    */
   | {
       type: "modpack_update";
       instanceId: string;
-      op: "update" | "rollback" | "adopt";
+      op: ModpackSyncOp;
       launchAfter?: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean };
     }
   /** 复制实例：instanceId 是源实例，newName 是新实例的名字。 */
@@ -1252,6 +1256,10 @@ function metaFromSpec(task: Task): TaskMeta | null {
     case FINISH_MODPACK_UPDATE_COMMAND: {
       const op = modpackTaskOp(task);
       if (op === null) throw new Error(`任务 ${command} 推不出整合包操作的方向`);
+      // 收尾的参数记着中断的是哪种操作：改用配置的收尾按改用配置说。较早写入任务日志的记录没有这一项，按方向说
+      if (command === FINISH_MODPACK_UPDATE_COMMAND && pendingKindArg(args, command) === "adopt") {
+        return { type: "modpack_update", instanceId: strArg(args, "id", command), op: op === "update" ? "adopt" : "adopt_revert" };
+      }
       return { type: "modpack_update", instanceId: strArg(args, "id", command), op };
     }
     case ADOPT_MODPACK_FILES_COMMAND:
@@ -1277,6 +1285,15 @@ function metaFromSpec(task: Task): TaskMeta | null {
     default:
       return null;
   }
+}
+
+/** 收尾任务参数里中断的操作种类。较早写入任务日志的记录没有这个键，为 null。 */
+function pendingKindArg(args: Record<string, unknown>, command: string): modpackSyncIpc.PendingApplyDto["kind"] | null {
+  if (!("pendingKind" in args)) return null;
+  const kind = args.pendingKind;
+  const known: readonly unknown[] = modpackSyncIpc.PENDING_KINDS;
+  if (!known.includes(kind)) throw new Error(`任务 ${command} 的 pendingKind 不认识：${JSON.stringify(kind)}`);
+  return kind as modpackSyncIpc.PendingApplyDto["kind"];
 }
 
 interface ModItem {
@@ -2862,7 +2879,7 @@ export class LauncherStore {
    */
   private enqueueModpackSync(
     draft: Omit<TaskDraft, "id" | "gameDir">,
-    op: "update" | "rollback" | "adopt",
+    op: ModpackSyncOp,
     launchAfter?: { quickPlay: launchIpc.QuickPlayArg | null; sameAccountConfirmed: boolean },
   ): Task | null {
     const instanceId = draft.instanceId;
@@ -3926,7 +3943,12 @@ export class LauncherStore {
       if (outcome.unlinked.length === 0) return;
     }
     const version = packVersion(outcome.version.version_number);
-    const copy = meta.op === "update" ? TASK_TOAST.modpackUpdated(id, version) : meta.op === "adopt" ? TASK_TOAST.modpackAdopted(id, version) : TASK_TOAST.modpackRolledBack(id, version);
+    const copy = {
+      update: () => TASK_TOAST.modpackUpdated(id, version),
+      rollback: () => TASK_TOAST.modpackRolledBack(id, version),
+      adopt: () => TASK_TOAST.modpackAdopted(id, version),
+      adopt_revert: () => TASK_TOAST.modpackAdoptReverted(id),
+    }[meta.op]();
     const body = outcome.unlinked.length === 0 ? copy.body : TASK_TOAST.modpackBodyWithUnlinked(copy.body, MODPACK_SYNC_COPY.unlinkedToast(outcome.unlinked.length));
     const action: ToastAction | undefined = elsewhere === null ? { label: TASK_TOAST.viewAction, to: { page: "instance", id, tab: "overview", open: "modpack-history" } } : undefined;
     this.pushToast("success", copy.title, body, action);
@@ -5186,12 +5208,13 @@ export class LauncherStore {
         if (store.sessionActiveFor(id)) throw new Error(STATE_ERROR_COPY.gameRunning(id));
         const pack = thirdPartyPlain(spec.packName, "project_name");
         const complete = spec.mode === "complete";
-        const taskSpec = { command: FINISH_MODPACK_UPDATE_COMMAND, args: { id, mode: spec.mode } };
-        // 改用配置不换版本：做完的照改用配置说，详情只写一版，不写成两端相同的「a → a」
-        if (complete && spec.pendingKind === "adopt") {
-          const title = TASK_TEXT.modpackAdoptTitle(pack);
-          const detail = TASK_TEXT.modpackAdoptDetail(packVersion(spec.pendingTo), id);
-          store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, "adopt");
+        // 中断的种类一并记进参数（后端不读它）：重启后从任务日志恢复的任务据此认出改用配置，见 metaFromSpec
+        const taskSpec = { command: FINISH_MODPACK_UPDATE_COMMAND, args: { id, mode: spec.mode, pendingKind: spec.pendingKind } };
+        // 改用配置不换版本：做完的照改用配置说，回到中断前的说成回到改用之前，不说成回滚；详情都只写一版，不写成两端相同的「a → a」
+        if (spec.pendingKind === "adopt") {
+          const title = complete ? TASK_TEXT.modpackAdoptTitle(pack) : TASK_TEXT.modpackAdoptRevertTitle(pack);
+          const detail = TASK_TEXT.modpackAdoptDetail(packVersion(complete ? spec.pendingTo : spec.pendingFrom), id);
+          store.enqueueModpackSync({ kind: "modpack", title, detail, instanceId: id, spec: taskSpec }, complete ? "adopt" : "adopt_revert");
           return;
         }
         const title = complete ? TASK_TEXT.modpackResumeTitle(pack) : TASK_TEXT.modpackRevertTitle(pack);
