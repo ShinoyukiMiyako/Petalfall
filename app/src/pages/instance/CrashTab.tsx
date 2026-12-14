@@ -115,12 +115,12 @@ export function CrashTab({ inst, queryId, ops, view, crash, crashActive, onTab, 
                   title={CRASH_PAGE_COPY.emptyTitle}
                   body={CRASH_PAGE_COPY.emptyBody}
                   action={
-                    <div className={styles.emptyActions}>
+                    <>
                       <Button icon="terminal" onClick={() => onTab("logs")}>
                         {CRASH_PAGE_COPY.viewLogs}
                       </Button>
                       <ExportBundleButton instanceId={inst.id} />
-                    </div>
+                    </>
                   }
                 />
               </Card>

@@ -190,7 +190,7 @@ function NoInstances() {
                 title={suggestion === null ? HOME_COPY.continueEmptyTitle : GAME_DIR_SWITCH_COPY.emptyTitle}
                 body={suggestion === null ? HOME_COPY.continueEmptyBody : GAME_DIR_SWITCH_COPY.emptyBody(suggestion.dir.name, suggestion.versions)}
                 action={
-                  <div className={s.emptyActions}>
+                  <>
                     {suggestion !== null && (
                       <Button
                         variant="primary"
@@ -210,7 +210,7 @@ function NoInstances() {
                         {HOME_COPY.importModpack}
                       </Button>
                     )}
-                  </div>
+                  </>
                 }
               />
             </div>

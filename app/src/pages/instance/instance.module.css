@@ -109,14 +109,6 @@
   margin-right: auto;
 }
 
-/* 原版实例的 Mod 入口：安装加载器在前，新建实例在后；空状态里居中，提示条里靠右 */
-.vanillaActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sk-space-8);
-}
-
 /* ---------------------------------------------------------------- 头图 */
 
 .hero {
@@ -1815,14 +1807,6 @@
   flex-direction: column;
   align-items: stretch;
   gap: var(--sk-space-6);
-}
-
-/* 空状态里两个按钮并排；窄窗口放不下时折到下一行，仍居中 */
-.emptyActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sk-space-8);
 }
 
 /* 数据包行的第二行：包里的说明，单行省略、悬停看全文；游戏不会加载的包写原因，用警示色 */

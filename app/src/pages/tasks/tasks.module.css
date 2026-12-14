@@ -482,13 +482,6 @@
 
 /* ---------------------------------------------------------------- 空状态与错误 */
 
-.emptyActions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--sk-space-8);
-}
-
 .errorLine {
   display: block;
 }

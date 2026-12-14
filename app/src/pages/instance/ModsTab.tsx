@@ -168,14 +168,14 @@ function VanillaMods({ inst, lockReason }: { inst: InstanceSummary; lockReason: 
         title={MODS_COPY.vanillaTitle}
         body={MODS_COPY.vanillaBody(inst.name)}
         action={
-          <div className={styles.vanillaActions}>
+          <>
             <Button icon="layers" disabledReason={reason} onClick={() => setAdding(true)}>
               {ADD_LOADER_COPY.action}
             </Button>
             <Button variant="ghost" icon="plus" onClick={() => openCreateInstance({ mcVersion: inst.mcVersion ?? undefined, loaders: "any" })}>
               {MODS_COPY.vanillaAction}
             </Button>
-          </div>
+          </>
         }
       />
       <AnimatePresence>{adding && <AddLoaderModal key="add-loader" inst={inst} lockReason={reason} onClose={() => setAdding(false)} />}</AnimatePresence>

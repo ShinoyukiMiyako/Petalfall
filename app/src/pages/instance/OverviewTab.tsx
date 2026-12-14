@@ -1019,14 +1019,14 @@ function ModsPeekCard({
         <Callout
           tone="info"
           action={
-            <div className={styles.vanillaActions}>
+            <>
               <Button size="sm" icon="layers" disabledReason={addLoaderLock} onClick={() => setAddingLoader(true)}>
                 {ADD_LOADER_COPY.action}
               </Button>
               <Button variant="ghost" size="sm" icon="plus" onClick={() => openCreateInstance({ mcVersion: inst.mcVersion ?? undefined, loaders: "any" })}>
                 {OVERVIEW_COPY.newInstance}
               </Button>
-            </div>
+            </>
           }
         >
           {OVERVIEW_COPY.vanillaPeek}

@@ -251,14 +251,14 @@ export default function TasksPage({ route }: PageProps<"tasks">) {
           title={TASKS_COPY.empty.title}
           body={TASKS_COPY.empty.body}
           action={
-            <div className={styles.emptyActions}>
+            <>
               <Button variant="secondary" icon="compass" onClick={() => nav.go({ page: "discover" })}>
                 {TASKS_COPY.empty.discover}
               </Button>
               <Button variant="secondary" icon="plus" onClick={() => openCreateInstance()}>
                 {TASKS_COPY.empty.create}
               </Button>
-            </div>
+            </>
           }
         />
       </Card>
