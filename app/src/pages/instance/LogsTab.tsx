@@ -111,7 +111,8 @@ function ConsoleCard({ inst, queryId, ops }: LogsTabProps) {
 
   // 对局选择：null 是默认（在跑的这一局，或最近一次启动），否则是选中的以前那一局的开始时刻
   const sessions = useLaunchSessions(queryId);
-  const listed = sessions.status === "ready" ? sessions.data : null;
+  // 重读失败时 data 仍是上一次读到的列表：接着用它，选着的以前那一局还在选项里（下拉框的当前值不在选项里会直接抛错）
+  const listed = sessions.data === undefined ? null : sessions.data;
   const [picked, setPicked] = useState<number | null>(null);
   // 开了新的一局就回到默认，看它的实时输出
   const liveTask = live && session !== null ? session.taskId : null;

@@ -19,6 +19,7 @@ import { OverlayRoot } from "../../shell/overlay";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
 import { LauncherProvider, useLauncher, type LauncherApi } from "../../state/launcher";
+import { resources } from "../../state/resource";
 import { routeKey } from "../../state/route";
 import { sessionOf } from "../../state/selectors";
 import { keydown, render, stubMatchMedia, stubResizeObserver, type Rendered } from "../../test/dom";
@@ -425,6 +426,18 @@ describe("日志控制台：对局选择、搜索与打开日志文件", () => {
     click(picker());
     await flush();
     expect(options().map(textOf)).toEqual([`${label(EARLIER)}时长 1:02:03 · 已崩溃`, `${label(NOW - 3 * DAY)}未记录结束情况`]);
+  });
+
+  it("看着以前的一局时对局列表重读失败：沿用上一份列表，仍停在那一局", async () => {
+    await open();
+    await pick(1);
+    ipc.overrides.set("list_launch_logs", () => {
+      throw new IpcError("internal", "读不出会话日志目录");
+    });
+    act(() => resources.invalidate(`log:${ID}`));
+    await flush();
+    expect(textOf(consoleCard())).toContain(`较早的启动 · ${formatRelativeLabel(EARLIER, NOW)} · 以崩溃结束`);
+    expect(textOf(picker())).toContain(label(EARLIER));
   });
 
   it("Ctrl+F 聚焦日志的搜索框；搜索词换一局也保留", async () => {
