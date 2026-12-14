@@ -3,10 +3,11 @@ import { ISLAND_COPY, PEEK_COPY, SIDEBAR_COPY, STARTUP_NOTICE_COPY, USAGE_NOTICE
 
 describe("英文界面的外壳文案", () => {
   it("下载入口的名称只写有的那几段", () => {
-    expect(PEEK_COPY.button(0, 0)).toBe("Downloads");
-    expect(PEEK_COPY.button(2, 0)).toBe("Downloads, 2 in progress");
-    expect(PEEK_COPY.button(0, 1)).toBe("Downloads, 1 failed");
-    expect(PEEK_COPY.button(3, 1)).toBe("Downloads, 3 in progress, 1 failed");
+    expect(PEEK_COPY.button(0, 0, 0)).toBe("Downloads");
+    expect(PEEK_COPY.button(2, 0, 0)).toBe("Downloads, 2 in progress");
+    expect(PEEK_COPY.button(0, 0, 1)).toBe("Downloads, 1 failed");
+    expect(PEEK_COPY.button(3, 0, 1)).toBe("Downloads, 3 in progress, 1 failed");
+    expect(PEEK_COPY.button(2, 1, 1)).toBe("Downloads, 2 in progress, 1 paused, 1 failed");
   });
 
   it("数量按单复数写", () => {

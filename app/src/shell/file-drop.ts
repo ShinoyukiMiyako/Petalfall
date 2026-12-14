@@ -8,8 +8,9 @@
 // - 页面可以另外登记 .jar 接收方（registerJarDrop，只有实例的 Mod 页这么做）：它不独占，只拿走拖进来的 .jar，
 //   整合包、别的文件与链接仍按这里的规则走，也和外壳一样受下面第二条限制。.jar 和整合包一起拖进来时 .jar 优先。
 //   没有页面收 .jar 时，松开 .jar 说明要到实例的 Mod 页。
-// - 页面同样可以登记 .zip 接收方（registerPackDrop，只有实例的资源页这么做）：登记期间拖进来的 .zip 当资源包或光影交给它，
-//   不再按内容分流（.mrpack 仍按上一条处理）；由后端按内容认出种类，整合包 .zip 在那里被拒并说明要到发现页导入。
+// - 页面同样可以登记资源包与光影的接收方（registerPackDrop，只有实例的资源页这么做）：拖进来的 .mrpack 与 .zip 照样按内容分流，
+//   分流的结果是资源包与光影时直接交给它，添加到这一页的实例，不再问放进哪个实例；它此刻收不了时只说明原因。存档、数据包、
+//   整合包与种类混在一起的，和别的页面一样处理。种类要松开后才认得出，拖动经过时有 .zip 就按这一页最常见的情形提示添加资源包或光影。
 // - 拖进外置登录服务器链接（authlib-injector:yggdrasil-server:）显示放置提示，松开后打开外置登录弹窗、
 //   填好地址并自动执行「下一步」。
 // - 拖进整合包链接（平台 HTTPS 网址，或自托管签名整合包的订阅链接，缺了密钥那一段的也算）显示放置提示，松开后导航到实例库并按链接种类分流。
@@ -33,9 +34,9 @@ export interface JarDropTarget {
   onDrop(paths: readonly string[]): void;
 }
 
-/** 页面登记的 .zip 接收方：只会收到拖进来的文件里的 .zip。 */
+/** 页面登记的资源包与光影接收方：只会收到拖进来的文件里由外壳按内容认出的资源包与光影。 */
 export interface PackDropTarget {
-  /** 此刻收不了的原因；能收为 undefined。有原因时不显示放置提示，松开后只说明这条原因。 */
+  /** 此刻收不了的原因；能收为 undefined。有原因时不显示放置提示，松开后认出的资源包与光影只说明这条原因。 */
   lockReason(): string | undefined;
   onDrop(paths: readonly string[]): void;
 }
@@ -110,16 +111,17 @@ export interface FileDropRouting {
   /** 外壳自己处理拖放时，不可处理的时刻（首次启动向导、有浮层打开）。 */
   blocked(): boolean;
   go(route: Route): void;
-  /** 松开的 .mrpack 与 .zip（按拖进来的顺序）：按内容认出种类再分流，见文件头。 */
-  openFiles(paths: readonly string[]): void;
+  /**
+   * 松开的 .mrpack 与 .zip（按拖进来的顺序）：按内容认出种类再分流，见文件头。packs 是此刻登记着的资源包与光影接收方，
+   * 分流的结果是资源包与光影时交给它。
+   */
+  openFiles(paths: readonly string[], packs: PackDropTarget | undefined): void;
   /** 松开的文件里既没有 .mrpack、.zip，也没有 .jar。 */
   rejectUnsupported(): void;
   /** 松开了 .jar，但当前页面不收它。 */
   rejectJars(): void;
   /** 松开了 .jar，收它的页面此刻收不了；reason 是这个原因。 */
   rejectLockedJars(reason: string): void;
-  /** 松开了 .zip，收它的资源页此刻收不了；reason 是这个原因。 */
-  rejectLockedPacks(reason: string): void;
   /** 松开的是外置登录服务器链接：打开外置登录弹窗，填好这个地址并自动执行「下一步」。 */
   openAuthServer(url: string): void;
   /** 订阅失败交给外层统一处理。 */
@@ -211,15 +213,8 @@ export function useFileDrop(port: WindowPort, routing: FileDropRouting): FileDro
             else now.rejectLockedJars(reason);
             return;
           }
-          const zips = content.paths.filter(isZip);
-          if (packTarget !== undefined && zips.length > 0) {
-            const reason = packTarget.lockReason();
-            if (reason === undefined) packTarget.onDrop(zips);
-            else now.rejectLockedPacks(reason);
-            return;
-          }
           const files = importableFiles(content.paths);
-          if (files.length > 0) now.openFiles(files);
+          if (files.length > 0) now.openFiles(files, packTarget);
           else if (jars.length > 0) now.rejectJars();
           else now.rejectUnsupported();
           return;

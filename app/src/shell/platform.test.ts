@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { callsOf, resetRecorder } from "../test/launcher";
-import { gameDirectoryCommands, launcherFolderCommands, pickDirectory, pickFile, pickFolder, pickSaveFile, withExtension } from "./platform";
+import { gameDirectoryCommands, launcherFolderCommands, pickDirectory, pickFile, pickFiles, pickFolder, pickSaveFile, withExtension } from "./platform";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 const dialog = vi.hoisted(() => ({ open: vi.fn(), save: vi.fn() }));
@@ -96,7 +96,17 @@ describe("选择文件", () => {
 
   it("浏览器预览里没有系统对话框：明确拒绝，不当作用户取消，也不去调对话框", async () => {
     await expect(pickFile({ title: "选择整合包文件", filter })).rejects.toThrow("浏览器预览里没有系统的选择文件对话框");
+    await expect(pickFiles({ title: "选择数据包", filter })).rejects.toThrow("浏览器预览里没有系统的选择文件对话框");
     expect(dialog.open).not.toHaveBeenCalled();
+  });
+
+  it("多选：对话框允许一次选几个文件，选中的全部给出，取消为 null", async () => {
+    vi.stubGlobal("__TAURI_INTERNALS__", {});
+    const datapacks = { name: "数据包（*.zip）", extensions: ["zip"] };
+    dialog.open.mockResolvedValueOnce(["D:\\下载\\Terralith.zip", "D:\\下载\\Incendium.zip"]).mockResolvedValueOnce(null);
+    await expect(pickFiles({ title: "选择数据包", filter: datapacks })).resolves.toEqual(["D:\\下载\\Terralith.zip", "D:\\下载\\Incendium.zip"]);
+    await expect(pickFiles({ title: "选择数据包", filter: datapacks })).resolves.toBeNull();
+    expect(dialog.open).toHaveBeenNthCalledWith(1, { title: "选择数据包", multiple: true, directory: false, filters: [{ name: "数据包（*.zip）", extensions: ["zip"] }] });
   });
 });
 

@@ -7,7 +7,7 @@ import type { LauncherState } from "../state/store";
 import { SUBSCRIBE_SIGNED_COMMAND } from "../state/tasks";
 import { PEEK_COPY } from "../copy/shell";
 import { formatSpeed, percent } from "../domain/format";
-import { allPaused, cancelTaskConfirm, overallProgress, overallTrack, peekRows, ROW_STATE_WIDEST } from "./DownloadPeek";
+import { allPaused, cancelTaskConfirm, entryLabel, overallProgress, overallTrack, peekRows, ROW_STATE_WIDEST } from "./DownloadPeek";
 
 function task(id: string, patch: Partial<Task> = {}): Task {
   return {
@@ -103,8 +103,15 @@ describe("快览的列表与失败点", () => {
   });
 
   it("入口名称并入计数与失败数", () => {
-    expect(PEEK_COPY.button(0, 0)).toBe("下载任务");
-    expect(PEEK_COPY.button(2, 1)).toBe("下载任务，2 个进行中，1 个任务失败");
+    expect(PEEK_COPY.button(0, 0, 0)).toBe("下载任务");
+    expect(PEEK_COPY.button(2, 0, 1)).toBe("下载任务，2 个进行中，1 个任务失败");
+  });
+
+  it("入口名称把暂停着的单列，不算作进行中；已结束的不算", () => {
+    const tasks = [task("r1"), task("q1", { status: "queued" }), task("p1", { status: "paused" }), task("d1", { status: "done" })];
+    expect(entryLabel(tasks, 1)).toBe("下载任务，2 个进行中，1 个已暂停，1 个任务失败");
+    expect(entryLabel([task("p1", { status: "paused" }), task("p2", { status: "paused" })], 0)).toBe("下载任务，2 个已暂停");
+    expect(entryLabel([], 0)).toBe("下载任务");
   });
 });
 

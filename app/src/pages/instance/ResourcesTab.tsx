@@ -1,5 +1,6 @@
 // 实例的「资源」标签：资源包与光影两张卡，列出工作目录里的包，可启用、停用、调整资源包顺序、切换光影、移至回收站，
-// 段头可打开文件夹、去发现页、从本地添加（.zip 或文件夹）。停在这一页时拖进窗口的 .zip 当资源包或光影添加，由后端按内容分辨。
+// 段头可打开文件夹、去发现页、从本地添加（.zip 或文件夹）。停在这一页时拖进窗口的文件由外壳按内容分流，认出的资源包与光影
+// 直接添加到这个实例，存档、数据包与整合包和别的页面一样处理。
 //
 // 资源包照游戏资源包界面的样子排：启用的在前，越靠上越优先；未启用的在后，按名称。启用一个时它排到最上面，与游戏里选中一样。
 // 后端收的是加载顺序（先加载的在前），发出去之前反过来。光影同一时刻最多启用一个，打开一个即关掉原来那个。
@@ -11,7 +12,8 @@
 // 每次写的都是点下那一刻的完整列表，最后一次为准。
 //
 // 平台来源与更新：实例页打开时与 Mod 一样查一次（pack-updates:<id>，页面传进来），按文件哈希认出各包来自哪个平台的哪一版，
-// 认不出的只是没有更新信息。有新版本的行标「可更新到 x」并给「更新」，卡头的「检查更新」此时换成「全部更新 · N」；更新与发现页
+// 认不出的只是没有更新信息。切到这一页重读列表时多出了上次检查时没有的文件（玩家在资源管理器里放进来的），就再查一次，
+// 免得把还没查过的说成认不出。有新版本的行标「可更新到 x」并给「更新」，卡头的「检查更新」此时换成「全部更新 · N」；更新与发现页
 // 安装同一条任务，旧文件移至回收站、启用列表与光影设置改指新文件。行菜单的「查看详情」到发现页打开这个工程并选好当前实例，
 // 换版本在那里选。
 
@@ -70,7 +72,7 @@ const UPDATE_COUNT_WIDEST = 99;
 interface UpdatesView {
   /** 按 originKey 认出的来源；检查还没回来或失败时为 null。 */
   origins: ReadonlyMap<string, PackOriginDto> | null;
-  /** 认不出来源时为什么：第一次检查还在进行、检查失败，或查过了就是认不出。 */
+  /** 认不出来源时为什么：检查还在进行（第一次查、点了「检查更新」或出现了新文件在重查）、检查失败，或查过了就是认不出。 */
   originMissing: string;
   /** 玩家点了「检查更新」、结果还没回来。 */
   checking: boolean;
@@ -114,7 +116,7 @@ function usePackLock(inst: InstanceSummary, ops: InstanceOps): PackLock {
   return { edit: undefined, add, banner: null };
 }
 
-/** 登记这一页收 .zip。只登记一次，锁经 ref 取最新的：实例状态一变就重登的话，拖动途中接收方会换人。 */
+/** 登记这一页收拖进来的资源包与光影。只登记一次，锁经 ref 取最新的：实例状态一变就重登的话，拖动途中接收方会换人。 */
 function usePackDrop(id: string, lock: string | undefined) {
   const { registerPackDrop } = useShell();
   const actions = useLauncherActions();
@@ -131,6 +133,41 @@ function usePackDrop(id: string, lock: string | undefined) {
       }),
     [actions, id, registerPackDrop, run],
   );
+}
+
+/** 来源检查会查到的包：文件夹形式的不算哈希、从不在结果里。按 originKey 记。 */
+function checkablePacks(data: InstancePacksDto): Set<string> {
+  return new Set([
+    ...data.resource_packs.filter((p) => !p.is_dir).map((p) => originKey("resource_pack", p.file_name)),
+    ...data.shader_packs.filter((p) => !p.is_dir).map((p) => originKey("shader", p.file_name)),
+  ]);
+}
+
+/**
+ * 每份检查结果查过的范围，按结果对象记在模块里：离开这一页时标签卸下，没人在看的列表缓存还会随实例内容失效被丢掉（游戏退出、
+ * 装了 Mod 都会），切回来读到的第一份列表就已带着新放进的文件。记在组件里的话，那份列表会被当作查过的范围。
+ */
+const checkedPacks = new WeakMap<PackOriginDto[], ReadonlySet<string>>();
+
+/**
+ * 来源是按检查那一刻文件夹里的文件查的，列表却在每次切到这一页时重读：玩家在资源管理器里放进的新包会出现在列表里，
+ * 却不在检查结果里，按「认不出」说是错的。一份检查结果第一次碰上列表时记下列表里的文件，当作它查过的范围；之后重读出范围外的
+ * 文件就再查一次（与「检查更新」同一份，后台重读，已在查时不重发）。只在出现新文件时查：这一查要算全部包的哈希、问平台。
+ */
+function useRecheckNewPacks(packs: ResourceResult<InstancePacksDto>, updates: ResourceResult<PackOriginDto[]>) {
+  const list = packs.status === "ready" ? packs.data : null;
+  const settled = updates.status === "ready" && !updates.refreshing ? updates.data : null;
+  const { refresh } = updates;
+  useEffect(() => {
+    if (list === null || settled === null) return;
+    const keys = checkablePacks(list);
+    const covered = checkedPacks.get(settled);
+    if (covered === undefined) {
+      checkedPacks.set(settled, keys);
+      return;
+    }
+    if ([...keys].some((key) => !covered.has(key))) refresh();
+  }, [list, settled, refresh]);
 }
 
 /** 点下开关、换了顺序之后、列表重读回来之前按它画；只对记下时的那份列表有效。 */
@@ -168,6 +205,7 @@ export function ResourcesTab({ inst, queryId, ops, updates }: ResourcesTabProps)
   const lock = usePackLock(inst, ops);
   const id = inst.id;
   usePackDrop(id, lock.add);
+  useRecheckNewPacks(packs, updates);
   // 横幅插拔、列表长短变化时下面的卡片滑过去而不是跳过去
   const stackRef = useReflow<HTMLDivElement>();
 
@@ -310,7 +348,8 @@ function useUpdatesView(id: string, updates: ResourceResult<PackOriginDto[]>, on
   const origins = useMemo(() => (data === null ? null : new Map(data.map((o) => [originKey(o.kind, o.file_name), o]))), [data]);
   return {
     origins,
-    originMissing: updates.status === "loading" ? RESOURCES_COPY.originPending : updates.status === "error" ? RESOURCES_COPY.originCheckFailed : RESOURCES_COPY.originUnknown,
+    originMissing:
+      updates.status === "loading" || updates.refreshing ? RESOURCES_COPY.originPending : updates.status === "error" ? RESOURCES_COPY.originCheckFailed : RESOURCES_COPY.originUnknown,
     checking: checking || updates.status === "loading" || updates.refreshing,
     installing,
     onCheck: () => {
@@ -411,16 +450,20 @@ function detailsItem(updates: UpdatesView, origin: PackOriginDto | undefined, fi
 /** 段头的三个操作：打开文件夹、去发现页、从本地添加（压缩包或文件夹）。 */
 function PackActions({ inst, ops, lock, kind }: Omit<CardProps, "packs" | "updates"> & { kind: PackKindDto }) {
   const { go } = useNav();
-  const { pickFile, pickFolder } = useShell();
+  const { pickFiles, pickFolder } = useShell();
   const actions = useLauncherActions();
   const run = useRunner();
-  const add = async (pick: () => Promise<string | null>) => {
+  const add = async (pick: () => Promise<readonly string[] | null>) => {
     const picked = await run(pick, ACTION_ERROR.addPack);
-    if (picked.ok && picked.value !== null) await run(() => actions.addLocalPacks(inst.id, [picked.value as string]), ACTION_ERROR.addPack);
+    if (picked.ok && picked.value !== null) await run(() => actions.addLocalPacks(inst.id, picked.value as readonly string[]), ACTION_ERROR.addPack);
+  };
+  const pickFolderPack = async () => {
+    const folder = await pickFolder("pack");
+    return folder === null ? null : [folder];
   };
   const items: MenuEntry[] = [
-    { label: RESOURCES_COPY.addZip, icon: "file", onSelect: () => void add(() => pickFile("pack")) },
-    { label: RESOURCES_COPY.addFolder, icon: "folder", onSelect: () => void add(() => pickFolder("pack")) },
+    { label: RESOURCES_COPY.addZip, icon: "file", onSelect: () => void add(() => pickFiles("pack")) },
+    { label: RESOURCES_COPY.addFolder, icon: "folder", onSelect: () => void add(pickFolderPack) },
   ];
   const resource = kind === "resource_pack";
   return (

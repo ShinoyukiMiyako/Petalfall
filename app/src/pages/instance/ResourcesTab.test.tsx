@@ -9,6 +9,7 @@ import { GAME_EXIT_EVENT } from "../../ipc/launch";
 import type { ModVersionInfo } from "../../ipc/mods";
 import type { InstancePacksDto, ListedResourcePackDto, ListedShaderPackDto, PackOriginDto } from "../../ipc/packs";
 import { OverlayRoot } from "../../shell/overlay";
+import { pickFiles } from "../../shell/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
 import { WindowPortProvider, browserWindowPort, type WindowDropEvent, type WindowPort } from "../../shell/window";
 import { AppearanceProvider, DEFAULT_APPEARANCE } from "../../state/appearance";
@@ -24,6 +25,11 @@ import InstancePage from "./index";
 
 const ipc = vi.hoisted((): IpcRecorder => ({ calls: [], overrides: new Map() }));
 vi.mock("../../ipc/bridge", async (orig) => (await import("../../test/fake-bridge")).fakeBridge(await orig(), ipc));
+// 系统选择文件对话框的替身：用例按需给出选中的文件
+vi.mock("../../shell/platform", async (orig) => {
+  const actual = await orig<typeof import("../../shell/platform")>();
+  return { ...actual, pickFiles: vi.fn(actual.pickFiles) };
+});
 
 const ID = "樱花生存";
 
@@ -275,6 +281,53 @@ describe("来源与更新", () => {
     expect(callsOf(ipc, "install_resource")).toHaveLength(1);
   });
 
+  it("切回这一页时列表里多出上次检查时没有的文件：再查一次来源；文件没变时不重查", async () => {
+    // 切回来之后列表等第一帧画出来才重读：推过一帧
+    const away = async () => {
+      act(() => nav.replace({ page: "instance", id: ID, tab: "overview" }));
+      await flush();
+      act(() => nav.replace({ page: "instance", id: ID, tab: "resources" }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+        await settle(20);
+      });
+    };
+    await open();
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(1);
+    await away();
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(1);
+
+    // 在资源管理器里放进 D.zip：重读出的列表里有它，上次的检查没有查过它
+    packs.resource_packs = [...packs.resource_packs, resource("D.zip", null)];
+    const stayTrue: PackOriginDto = { kind: "resource_pack", file_name: "D.zip", platform: "modrinth", project_id: "stay-true", title: "Stay True", current: version("d1", "1.0", "D.zip"), latest: version("d2", "3.0", "D-3.zip") };
+    ipc.overrides.set("check_pack_updates", () => [...structuredClone(origins), stayTrue]);
+    await away();
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(2);
+    expect(rowStarting(RESOURCES_COPY.resourceTitle, "D.zip").textContent).toContain(RESOURCES_COPY.updateTo("3.0"));
+  });
+
+  it("离开这一页期间列表缓存被丢掉（这个实例的一局退出）：切回来读到的第一份列表里有新文件，同样再查一次来源", async () => {
+    await open();
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(1);
+    act(() => nav.replace({ page: "instance", id: ID, tab: "overview" }));
+    await flush();
+    // 游戏退出让实例内容失效：没人在看的资源列表直接丢掉，来源检查不失效
+    await act(async () => {
+      emit(GAME_EXIT_EVENT, { session_id: "launch-here", version_id: ID, exit_code: 0, crashed: false, killed: false, duration_ms: 60_000 });
+      await settle(20);
+    });
+    packs.resource_packs = [...packs.resource_packs, resource("D.zip", null)];
+    const stayTrue: PackOriginDto = { kind: "resource_pack", file_name: "D.zip", platform: "modrinth", project_id: "stay-true", title: "Stay True", current: version("d1", "1.0", "D.zip"), latest: version("d2", "3.0", "D-3.zip") };
+    ipc.overrides.set("check_pack_updates", () => [...structuredClone(origins), stayTrue]);
+    act(() => nav.replace({ page: "instance", id: ID, tab: "resources" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+      await settle(20);
+    });
+    expect(callsOf(ipc, "check_pack_updates")).toHaveLength(2);
+    expect(rowStarting(RESOURCES_COPY.resourceTitle, "D.zip").textContent).toContain(RESOURCES_COPY.updateTo("3.0"));
+  });
+
   it("查看详情到发现页打开这个工程并选好当前实例；认不出来源的带原因禁用", async () => {
     await open();
     await click(control(MORE_MENU_LABEL, rowStarting(RESOURCES_COPY.resourceTitle, "B.zip")));
@@ -291,8 +344,20 @@ describe("来源与更新", () => {
   });
 });
 
-it("停在资源标签时拖进窗口的 .zip 交给添加命令，按结果给通知", async () => {
+it("从本地添加：一次选中的几个 .zip 一起交给添加命令", async () => {
   ipc.overrides.set("add_local_packs", (args) => (args.paths as string[]).map((source) => ({ status: "ok", source, file_name: source.split("\\").at(-1), kind: "resource_pack" })));
+  vi.mocked(pickFiles).mockClear();
+  vi.mocked(pickFiles).mockResolvedValueOnce(["D:\\下载\\Faithful.zip", "D:\\下载\\Stay True.zip"]);
+  await open();
+  await click(control(RESOURCES_COPY.addLocal));
+  await click(control(RESOURCES_COPY.addZip));
+  expect(vi.mocked(pickFiles)).toHaveBeenCalledTimes(1);
+  expect(callsOf(ipc, "add_local_packs")).toEqual([{ id: ID, paths: ["D:\\下载\\Faithful.zip", "D:\\下载\\Stay True.zip"] }]);
+});
+
+it("停在资源标签时拖进窗口、认出是资源包的 .zip 交给添加命令，按结果给通知", async () => {
+  ipc.overrides.set("identify_local_file", () => ({ kind: "resource_pack", folder: null }));
+  ipc.overrides.set("add_local_packs",(args) => (args.paths as string[]).map((source) => ({ status: "ok", source, file_name: source.split("\\").at(-1), kind: "resource_pack" })));
   await open();
   await act(async () => {
     for (const handler of [...dropHandlers]) handler({ type: "drop", content: { kind: "files", paths: ["D:\\下载\\Faithful.zip", "D:\\下载\\notes.txt"] } });

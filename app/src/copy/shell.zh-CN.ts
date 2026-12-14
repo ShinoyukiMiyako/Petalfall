@@ -48,9 +48,12 @@ export const ISLAND_COPY = {
 
 export const PEEK_COPY = {
   title: PAGE_LABEL.tasks,
-  /** 入口按钮的可访问名称：角标的计数与失败点并入名称，读屏不会念出孤零零的数字。 */
-  button: (active: number, failed: number) =>
-    [PAGE_LABEL.tasks, active > 0 ? `${active} 个进行中` : null, failed > 0 ? `${failed} 个任务失败` : null].filter((part) => part !== null).join("，"),
+  /**
+   * 入口按钮的可访问名称：角标的计数与失败点并入名称，读屏不会念出孤零零的数字。角标数的是进行中与已暂停的总和，
+   * 名称里分开说，暂停着的不算作进行中。
+   */
+  button: (active: number, paused: number, failed: number) =>
+    [PAGE_LABEL.tasks, active > 0 ? `${active} 个进行中` : null, paused > 0 ? `${paused} 个已暂停` : null, failed > 0 ? `${failed} 个任务失败` : null].filter((part) => part !== null).join("，"),
   activeSummary: (count: number) => `${count} 个进行中 · 最多 ${MAX_PARALLEL_TASKS} 个同时进行`,
   idle: "队列空闲",
   cancel: "取消任务",

@@ -16,7 +16,7 @@ import type { MemoryAdviceDto } from "../../ipc/system";
 import { APP_NAME } from "../../lib/app-info";
 import { COMPLETION_HOLD_S, SPEED_REFRESH_MS } from "../../lib/progress-display";
 import { OverlayRoot } from "../../shell/overlay";
-import { pickFile, pickSaveFile } from "../../shell/platform";
+import { pickFile, pickFiles, pickSaveFile } from "../../shell/platform";
 import { MOCK_DOWNLOADS_DIR, reset as resetModpackMock, seedMockDownloads } from "../../ipc/mock/handlers/modpack";
 import { PickFolderProvider } from "../discover/platform";
 import { ShellProvider, useNav, type NavApi } from "../../shell/shell";
@@ -70,7 +70,7 @@ vi.mock("../../lib/reflow", async (orig) => {
 // 系统保存、选择文件对话框的替身：各用例按需改写返回值
 vi.mock("../../shell/platform", async (orig) => {
   const actual = await orig<typeof import("../../shell/platform")>();
-  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile), pickFile: vi.fn(actual.pickFile) };
+  return { ...actual, pickSaveFile: vi.fn(actual.pickSaveFile), pickFile: vi.fn(actual.pickFile), pickFiles: vi.fn(actual.pickFiles) };
 });
 // 按可访问名称数进度条的渲染次数：计数外壳直接调用原组件函数，父级带来的重渲染都记在它上面。进度条的平滑走动画值，不自己重渲染
 const barRenders = vi.hoisted(() => new Map<string, number>());
@@ -5713,6 +5713,18 @@ describe("实例详情：存档备份", () => {
       // 新版本可能与旧文件同名，装好后还是这一行：排上任务就不再标「可更新」
       expect(packRows()[0].textContent).not.toContain("可更新到 2.0");
       expect(packsDialog().querySelector('[aria-label="更新 a.zip"]')).toBeNull();
+    });
+
+    it("从本地添加：一次选中的几个文件一起交给后端，逐个通知", async () => {
+      ipc.overrides.set("add_data_packs", (args) => (args.paths as string[]).map((p) => p.split("/").at(-1)));
+      vi.mocked(pickFiles).mockClear();
+      vi.mocked(pickFiles).mockResolvedValueOnce(["D:/下载/Terralith.zip", "D:/下载/Incendium.zip"]);
+      await openPacks();
+      click(button("添加数据包"));
+      await flush();
+      expect(vi.mocked(pickFiles).mock.calls).toEqual([[{ title: "选择数据包", filter: { name: "数据包（*.zip）", extensions: ["zip"] } }]]);
+      expect(callsOf(ipc, "add_data_packs")).toEqual([{ id: ID, world: "w2", paths: ["D:/下载/Terralith.zip", "D:/下载/Incendium.zip"] }]);
+      expect(toastTitles()).toEqual(expect.arrayContaining(["已添加数据包 Terralith.zip", "已添加数据包 Incendium.zip"]));
     });
   });
 

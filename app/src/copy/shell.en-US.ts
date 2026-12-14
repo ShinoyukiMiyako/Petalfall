@@ -42,8 +42,8 @@ export const ISLAND_COPY = {
 
 export const PEEK_COPY = {
   title: PAGE_LABEL.tasks,
-  button: (active: number, failed: number) =>
-    [PAGE_LABEL.tasks, active > 0 ? `${active} in progress` : null, failed > 0 ? `${failed} failed` : null].filter((part) => part !== null).join(", "),
+  button: (active: number, paused: number, failed: number) =>
+    [PAGE_LABEL.tasks, active > 0 ? `${active} in progress` : null, paused > 0 ? `${paused} paused` : null, failed > 0 ? `${failed} failed` : null].filter((part) => part !== null).join(", "),
   activeSummary: (count: number) => `${count} in progress · up to ${MAX_PARALLEL_TASKS} at a time`,
   idle: "Nothing in the queue",
   cancel: "Cancel task",
@@ -151,8 +151,8 @@ export const FILE_PICK_COPY = {
   cape: { title: "Choose a cape image", filter: "PNG images" },
   plugin: { title: "Choose a plugin package", filter: `${APP_NAME_EN} plugin packages` },
   world: { title: "Choose a world archive", filter: "World archive (*.zip)" },
-  pack: { title: "Choose a resource or shader pack", filter: "Resource or shader packs (*.zip)" },
-  datapack: { title: "Choose a data pack", filter: "Data packs (*.zip)" },
+  pack: { title: "Choose resource or shader packs", filter: "Resource or shader packs (*.zip)" },
+  datapack: { title: "Choose data packs", filter: "Data packs (*.zip)" },
 } satisfies Copy<typeof zh.FILE_PICK_COPY>;
 
 export const FOLDER_PICK_COPY = {
