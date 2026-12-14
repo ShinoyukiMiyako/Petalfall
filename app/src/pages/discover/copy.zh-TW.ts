@@ -163,6 +163,8 @@ export const SEARCH_COPY = {
   clearFilters: "清除篩選",
   onlyModrinthUnmapped: (names) => `僅 Modrinth（CurseForge 沒有${names.map((name) => `「${name}」`).join("")}分類）`,
   onlyModrinthKeyMissing: "僅 Modrinth（未設定 CurseForge 金鑰）",
+  curseForgeUnmapped: (names) => `CurseForge 沒有${names.map((name) => `「${name}」`).join("")}分類`,
+  curseForgeKeyMissing: "未設定 CurseForge 金鑰",
   end: "已顯示全部結果",
   tooMany: "結果過多，請使用更具體的關鍵字",
   nextFailed: (reason) => `無法載入下一頁：${reason}`,

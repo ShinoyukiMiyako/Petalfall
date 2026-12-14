@@ -26,7 +26,7 @@ import { EntranceBlock, numberEntrance, Page, useEntranceIndex } from "../../ui/
 import { TabPanel } from "../../ui/Tabs";
 import { Spinner } from "../../art/Spinner";
 import { tabStep } from "../instance/model";
-import { PLATFORM_LABEL, SEARCH_COPY } from "./copy";
+import { curseForgeSkipText, PLATFORM_LABEL, SEARCH_COPY } from "./copy";
 import { ResourceDetail, type DetailTarget } from "./detail/ResourceDetail";
 import styles from "./discover.module.css";
 import { useOnline } from "../../state/online";
@@ -360,7 +360,7 @@ function Results({ filters, committedQuery, pages, online, now, instances, insta
           {p}
         </span>
       ))}
-      {skip !== null && <span className={styles.infoPart}>{skip.reason === "category_unmapped" ? SEARCH_COPY.onlyModrinthUnmapped(skip.names) : SEARCH_COPY.onlyModrinthKeyMissing}</span>}
+      {skip !== null && <span className={styles.infoPart}>{curseForgeSkipText(skip)}</span>}
       {conditional && (
         <Button size="sm" variant="ghost" className={styles.infoClear} onClick={onClearFilters}>
           {SEARCH_COPY.clearFilters}

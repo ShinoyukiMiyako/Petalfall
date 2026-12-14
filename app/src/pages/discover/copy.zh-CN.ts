@@ -172,6 +172,9 @@ export const SEARCH_COPY = {
   /** 选中的分类里有 CurseForge 没有对应的：列出是哪几个，取消它们即可搜到 CurseForge 的结果。 */
   onlyModrinthUnmapped: (names: readonly string[]) => `仅 Modrinth（CurseForge 无${names.map((name) => `「${name}」`).join("")}分类）`,
   onlyModrinthKeyMissing: "仅 Modrinth（未配置 CurseForge 密钥）",
+  /** 平台只选了 CurseForge、它又没有参与：结果是空的，只写原因。 */
+  curseForgeUnmapped: (names: readonly string[]) => `CurseForge 无${names.map((name) => `「${name}」`).join("")}分类`,
+  curseForgeKeyMissing: "未配置 CurseForge 密钥",
   end: "已显示全部结果",
   tooMany: "结果过多，请使用更具体的关键词",
   nextFailed: (reason: string) => `无法加载下一页：${reason}`,

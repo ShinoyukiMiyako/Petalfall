@@ -173,6 +173,8 @@ export const SEARCH_COPY = {
   clearFilters: "Clear filters",
   onlyModrinthUnmapped: (names) => `Modrinth only (CurseForge has no ${EITHER.format(names.map((name) => `“${name}”`))} category)`,
   onlyModrinthKeyMissing: "Modrinth only (no CurseForge key set up)",
+  curseForgeUnmapped: (names) => `CurseForge has no ${EITHER.format(names.map((name) => `“${name}”`))} category`,
+  curseForgeKeyMissing: "No CurseForge key set up",
   end: "All results shown",
   tooMany: "Too many results; use more specific keywords",
   nextFailed: (reason) => `Couldn't load the next page: ${reason}`,

@@ -345,7 +345,8 @@ export function allPlatformsFailed(result: SearchResultDto): boolean {
   return (["modrinth", "curseforge"] as const).every((p) => failed.has(p) || skipped.has(p)) && result.hits.length === 0;
 }
 
-export type CurseForgeSkip = { reason: "key_missing" } | { reason: "category_unmapped"; names: string[] };
+/** modrinthOnly：Modrinth 照常参与，结果只来自它。用户只选了 CurseForge 时 Modrinth 也没参与，结果是空的，说明里不能写「仅 Modrinth」。 */
+export type CurseForgeSkip = { reason: "key_missing"; modrinthOnly: boolean } | { reason: "category_unmapped"; names: string[]; modrinthOnly: boolean };
 
 /**
  * CurseForge 因换算不到分类或缺少密钥没有参与时的说明；用户自己只选 Modrinth（filtered）不说明。
@@ -354,7 +355,8 @@ export type CurseForgeSkip = { reason: "key_missing" } | { reason: "category_unm
 export function curseForgeSkipNote(result: SearchResultDto): CurseForgeSkip | null {
   const skip = result.skipped.find((s) => s.platform === "curseforge");
   if (skip === undefined || skip.reason === "filtered") return null;
-  if (skip.reason === "key_missing") return { reason: "key_missing" };
+  const modrinthOnly = !result.skipped.some((s) => s.platform === "modrinth");
+  if (skip.reason === "key_missing") return { reason: "key_missing", modrinthOnly };
   if (skip.categories.length === 0) throw new Error("CurseForge 因分类没有参与搜索，却没有列出是哪几个分类");
   const names = skip.categories.map((key) => {
     // 键是这一页请求自己带上的分类，都有显示名；不按当前类型查：换类型之后、新结果到之前，旧的一页还在显示
@@ -362,7 +364,7 @@ export function curseForgeSkipNote(result: SearchResultDto): CurseForgeSkip | nu
     if (name === null) throw new Error(`CurseForge 没有对应的分类 ${key} 不是发现页能选的分类`);
     return name;
   });
-  return { reason: "category_unmapped", names };
+  return { reason: "category_unmapped", names, modrinthOnly };
 }
 
 /** 一个工程在各平台上的身份：合并卡有两个来源，单平台卡与从路由直接打开的只有自己。 */

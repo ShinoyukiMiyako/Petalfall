@@ -10,6 +10,7 @@ import { DOWNLOAD_COPY } from "../settings/general-copy";
 import * as enUS from "./copy.en-US";
 import * as zhCN from "./copy.zh-CN";
 import * as zhTW from "./copy.zh-TW";
+import type { CurseForgeSkip } from "./model";
 
 const TEXT = selectCopy({ "zh-CN": zhCN, "en-US": enUS, "zh-TW": zhTW });
 
@@ -40,6 +41,12 @@ export const SEARCH_COPY = {
   emptyWithQuery: (query: string, kind: DiscoverKind) => TEXT.EMPTY_WITH_QUERY[kind](query),
   emptyNoQuery: (kind: DiscoverKind) => TEXT.EMPTY_NO_QUERY[kind],
 } as const;
+
+/** 说明行里 CurseForge 没有参与的那一段：Modrinth 照常参与时写明结果只来自它，它也没参与时只写原因。 */
+export function curseForgeSkipText(skip: CurseForgeSkip): string {
+  if (skip.reason === "category_unmapped") return skip.modrinthOnly ? SEARCH_COPY.onlyModrinthUnmapped(skip.names) : SEARCH_COPY.curseForgeUnmapped(skip.names);
+  return skip.modrinthOnly ? SEARCH_COPY.onlyModrinthKeyMissing : SEARCH_COPY.curseForgeKeyMissing;
+}
 
 export const DETAIL_COPY = {
   ...TEXT.DETAIL_COPY,
