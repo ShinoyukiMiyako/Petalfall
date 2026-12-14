@@ -5,7 +5,7 @@ import type * as zh from "./isolation-copy.zh-CN";
 
 export const ISOLATION_SWITCH_COPY = {
   title: "Change version isolation",
-  lead: "After the change, this instance will store its worlds and game settings in a different folder. Worlds in the current location won't be moved or deleted, but they'll no longer appear in this instance. Mods, resource packs, shader packs, and configs in the shared folder won't be copied.",
+  lead: "After the change, this instance will store its worlds and game settings in a different folder. Worlds in the current location won't be moved or deleted, but they'll no longer appear in this instance. Mods, resource packs, shader packs, and config files in the shared folder won't be copied.",
   from: "Current location",
   to: "New location",
   checking: "Reading worlds…",

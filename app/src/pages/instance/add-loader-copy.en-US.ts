@@ -24,7 +24,7 @@ export const ADD_LOADER_COPY = {
     "The copy uses its own folder and doesn't share worlds with other instances. Select the worlds to copy into it. The original worlds in the game directory stay unchanged.",
   noWorlds: "There are no worlds in the game directory yet.",
   carriedSettings: "Key binds and the server list are copied as well.",
-  notCarried: "Mods, resource packs, shader packs, and config files in the shared folder aren't copied.",
+  notCarried: "Mods, resource packs, shader packs, and config files in the shared folder won't be copied.",
   worldsError: (reason) => `Couldn't load the worlds: ${reason}`,
   backup: (count, bytes) =>
     count === 0
