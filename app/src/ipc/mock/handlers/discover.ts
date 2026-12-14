@@ -208,11 +208,15 @@ function searchResources(args: MockArgs): SearchResultDto {
     if (unmapped.length > 0) skipped.push({ platform: "curseforge", reason: "category_unmapped", categories: unmapped });
   }
   const searched = PLATFORMS.filter((p) => !skipped.some((s) => s.platform === p));
+  // 带分类时 CurseForge 只搜第一种类型，别的类型的工程在 CurseForge 一侧搜不到
+  const curseforgeTypes: readonly ResourceType[] = categories.length > 0 ? [wanted[0]] : wanted;
   const published = new Map<SearchEntry, string>();
   const matched: SearchEntry[] = [];
   for (const project of mockProjects()) {
     // 只搜到一个平台时，合并卡只剩那个平台的一份：卡面、数字、来源都只按它算
-    const sources = project.sources.filter((s) => searched.includes(s.platform));
+    const sources = project.sources.filter(
+      (s) => searched.includes(s.platform) && (s.platform !== "curseforge" || curseforgeTypes.includes(project.resourceType)),
+    );
     if (sources.length === 0 || !wanted.includes(project.resourceType)) continue;
     if (!categories.every((c) => project.categories.includes(c))) continue;
     if (loaders.length > 0 && !sourcesLoaders(sources).some((l) => loaders.includes(l))) continue;
