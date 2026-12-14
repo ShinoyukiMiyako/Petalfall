@@ -1697,12 +1697,19 @@ type CreationMeta = Extract<TaskMeta, { type: "create" | "modpack" }>;
 /**
  * install 标记里记下的这次要装的内容，换成实例摘要的说法。别的种类的标记、没有标记或标记里没记安装内容时为 null；标记里的加载器
  * 这一版认不出时（降级后读到新版写下的标记）也为 null，由调用方用扫到的内容，不把类型之外的键带进实例摘要。
+ * 单独安装的 OptiFine 同样取标记里的：重装它期间盘上是补丁前的原版 JSON，扫不出它。版本号拼成扫描到的那种写法（`1.20.1_HD_U_I6`），
+ * 装好重扫后标签不变样。与 Forge 一起安装的不给：它放进 mods，不在版本 JSON 里，装好后扫不出这个标签，安装期间也不该有。
  */
-function markedInstall(inst: InstanceSummary): { mcVersion: string; loader: LoaderKind; loaderVersion: string | null } | null {
+function markedInstall(inst: InstanceSummary): (Pick<InstanceSummary, "loader" | "loaderVersion" | "extraLoaders"> & { mcVersion: string }) | null {
   if (inst.incomplete === null || inst.incomplete.kind !== "install" || inst.incomplete.spec === null) return null;
   const spec = inst.incomplete.spec;
   if (!isKnownLoaderKey(spec.loader)) return null;
-  return { mcVersion: spec.mcVersion, loader: spec.loader === null ? "vanilla" : spec.loader, loaderVersion: spec.loaderVersion };
+  return {
+    mcVersion: spec.mcVersion,
+    loader: spec.loader === null ? "vanilla" : spec.loader,
+    loaderVersion: spec.loaderVersion,
+    extraLoaders: spec.optifine === null || spec.loader !== null ? [] : [{ kind: "optifine", version: `${spec.mcVersion}_${spec.optifine}` }],
+  };
 }
 
 /**
@@ -1722,7 +1729,8 @@ function scannedOptifine(inst: Pick<InstanceSummary, "extraLoaders">): string | 
  * 扫出来是原版。新建安装中一律沿用入队时的内容，与占位项说的一致，不写成「原版 · 版本未知」，也不在装到半路时变成原版。
  * 导入整合包不经换原版 JSON 那一步，版本 JSON 在下载 Mod 之前就写成了真实内容，入队上下文反而不一定准（重启后恢复的导入不知道
  * 版本与加载器，发现页没读到清单摘要时不知道加载器版本），所以只在扫描项还没有版本时沿用。
- * 补全里照记录重装、重新安装加载器没有入队上下文，沿用未完成标记里记下的这次要装的内容；标记里的加载器认不出时保持扫到的。
+ * 补全里照记录重装、重新安装加载器没有入队上下文，沿用未完成标记里记下的这次要装的内容（连同单独安装的 OptiFine 标签）；标记里的加载器
+ * 认不出时保持扫到的。
  *
  * 没有任务在跑（以及别的 effect）时，版本与加载器一律是扫到的，即便带着 install 标记、盘上是装到一半留下的原版 JSON 也不按标记显示。
  * 实例页与设置页的 Mod 列表、拖放、启停、删除、检查更新、重新安装加载器等入口按这里的 loader 是不是原版放开，后端的 Mod 命令却按
