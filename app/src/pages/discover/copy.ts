@@ -60,6 +60,11 @@ export const INSTALL_COPY = {
   blockedAutoTry: TEXT.INSTALL_COPY.blockedAutoTry(DOWNLOAD_COPY.restricted),
 } as const;
 
+/** 整合包安装取消后的说明：开始下载过的才有已下载的文件留着，排队时就取消的不提。 */
+export function modpackCancelledText(started: boolean): string {
+  return started ? MODPACK_COPY.cancelled : MODPACK_COPY.cancelledQueued;
+}
+
 const { off, offSave, on } = TEXT.BLOCKED_COPY.restrictedSetting;
 
 /** 说到设置项的几句，设置项与分区的名字取自设置页，两处改名时一起变。 */

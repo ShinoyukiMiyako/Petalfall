@@ -376,6 +376,8 @@ export const MODPACK_COPY = {
   backgroundUnpinned: "已显示在实例库中。关闭此窗口不影响下载。",
   ready: (name: string) => `「${name}」已就绪。`,
   cancelled: "安装已取消，已移除未完成的实例。已下载的文件将保留 7 天，期间再次安装时无需重新下载。",
+  /** 排队时就取消了：还没下载任何文件。 */
+  cancelledQueued: "安装已取消，已移除未完成的实例。",
   failed: (reason: string) => `安装失败：${reason}`,
   footNote: (mcVersion: string | null, loader: string, modCount: number | null) =>
     [mcVersion, loader, modCount === null ? null : `${modCount} 个 Mod`].filter((part): part is string => part !== null).join(" · "),
