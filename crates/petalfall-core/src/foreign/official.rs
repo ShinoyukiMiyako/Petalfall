@@ -83,8 +83,9 @@ pub(super) fn holds_profiles(dir: &Path) -> bool {
 }
 
 /// `dir` 下的 `launcher_profiles.json` 是不是别的启动器为 Forge 安装器放的：一个配置也没有，或带着 PCL、HMCL 写的
-/// 占位配置（[`is_placeholder`]）。在这样的文件夹里跑过的 Forge 安装器还会往里加自己的配置，所以只看占位配置在
-/// 不在。微软商店版的文件只有官方启动器写，有它就不算；文件读不出、读不懂时也不算，留给读配置的一步报错。阻塞。
+/// 占位配置（[`is_placeholder`]），此外只有在这样的文件夹里跑过的 Forge、NeoForge 安装器加的配置
+/// （[`is_installer_profile`]）。还有别的配置时是装过官方启动器、与那个启动器共用了 `.minecraft`，按官方启动器读。
+/// 微软商店版的文件只有官方启动器写，有它就不算；文件读不出、读不懂时也不算，留给读配置的一步报错。阻塞。
 pub(super) fn holds_placeholder_profiles(dir: &Path) -> bool {
     if dir.join(ProfilesFile::MicrosoftStore.file_name()).is_file() {
         return false;
@@ -93,9 +94,12 @@ pub(super) fn holds_placeholder_profiles(dir: &Path) -> bool {
         return false;
     };
     profiles.is_empty()
-        || profiles
+        || (profiles
             .iter()
             .any(|(id, profile)| is_placeholder(id, profile))
+            && profiles.iter().all(|(id, profile)| {
+                is_placeholder(id, profile) || is_installer_profile(id, profile)
+            }))
 }
 
 /// PCL 的占位配置键与名字都是「PCL」，选最新正式版；HMCL 的键与名字都是「(Default)」，只有名字。
@@ -104,6 +108,14 @@ fn is_placeholder(id: &str, profile: &ProfileJson) -> bool {
         |placeholder: &str| id == placeholder && profile.name.as_deref() == Some(placeholder);
     (named("PCL") && profile.kind.as_deref() == Some(LATEST_RELEASE))
         || (named("(Default)") && profile.kind.is_none() && profile.last_version_id.is_none())
+}
+
+/// Forge 安装器加的配置：键与名字都取安装器里写的配置名，Forge 是「forge」，NeoForge（沿用 Forge 安装器）是
+/// 「NeoForge」。
+fn is_installer_profile(id: &str, profile: &ProfileJson) -> bool {
+    ["forge", "NeoForge"]
+        .iter()
+        .any(|name| id == *name && profile.name.as_deref() == Some(*name))
 }
 
 /// 默认位置：`%APPDATA%\.minecraft`，有配置文件、且不是别的启动器放的占位文件才算。阻塞。
@@ -1338,10 +1350,26 @@ mod tests {
 
         // PCL、HMCL 用这个位置当游戏目录时放的占位文件不算。
         let other = tempfile::tempdir().unwrap();
+        let profiles = other.path().join("launcher_profiles.json");
         write(
-            &other.path().join("launcher_profiles.json"),
+            &profiles,
             br#"{"selectedProfile": "(Default)","profiles": {"(Default)": {"name": "(Default)"}}}"#,
         );
         assert!(default_roots_in(Some(other.path().to_owned())).is_empty());
+
+        // 之后又装了官方启动器：它的配置与占位配置同在一份文件里，按官方启动器读。
+        write(
+            &profiles,
+            json!({ "profiles": {
+                "(Default)": { "name": "(Default)" },
+                "c0ffee00": { "name": "生存", "type": "custom", "lastVersionId": "1.20.1", "javaArgs": "-Xmx6G" }
+            } })
+            .to_string()
+            .as_bytes(),
+        );
+        assert_eq!(
+            default_roots_in(Some(other.path().to_owned())),
+            [other.path().to_owned()]
+        );
     }
 }
