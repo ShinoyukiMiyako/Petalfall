@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::{ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, Rgb, RgbImage};
+use jpeg_decoder::{CodingProcess, PixelFormat};
 use petalfall_instance::ScreenshotFile;
 
 use super::{TexResponse, TextureService, image_rules, lock, remote};
@@ -244,8 +245,9 @@ fn dimensions(path: &Path) -> Option<(u32, u32)> {
 /// 游戏画面本身不透明。
 ///
 /// PNG 逐行解、边解边缩，不受卡面图片的解码上限：按窗口几倍分辨率拍的大截图边长常过 8192（2560 × 1440 下
-/// OptiFine 的 4 倍截图是 10240 × 5760），整幅解码要两百多 MB。JPEG 与隔行扫描的 PNG 取不到逐行的整行像素，
-/// 仍整幅解码，上限同卡面图片。
+/// OptiFine 的 4 倍截图是 10240 × 5760），整幅解码要两百多 MB。JPEG 解码时就按比例缩小，见 [`jpeg_shrink`]；
+/// 那样解不了的（文件截断或缺结尾标记，jpeg-decoder 读到末尾即报错；估出的内存超过上限）退回整幅解码，image 的
+/// 解码器能补齐截断的部分。隔行扫描的 PNG 取不到逐行的整行像素，仍整幅解码，上限同卡面图片。
 fn thumbnail(path: &Path) -> Result<Vec<u8>, String> {
     let small = match png_rows(path)? {
         Some(mut rows) => {
@@ -258,16 +260,17 @@ fn thumbnail(path: &Path) -> Result<Vec<u8>, String> {
             shrink.finish()
         }
         None => {
-            let mut reader = ImageReader::open(path)
-                .and_then(ImageReader::with_guessed_format)
-                .map_err(|err| err.to_string())?;
-            reader.limits(decode_limits());
-            let image = reader.decode().map_err(|err| err.to_string())?.into_rgb8();
-            let mut shrink = AreaShrink::new(image.width(), image.height());
-            for row in image.as_raw().chunks_exact(image.width() as usize * 3) {
-                shrink.push_row(row, 3);
+            let reader = open_image(path)?;
+            if reader.format() == Some(ImageFormat::Jpeg) {
+                jpeg_shrink(reader.into_inner()).or_else(|scaled| {
+                    tracing::info!(path = %path.display(), reason = %scaled, "JPEG 截图按比例缩小解码不了，改为整幅解码");
+                    whole_shrink(open_image(path)?).map_err(|whole| {
+                        format!("按比例缩小解码失败：{scaled}；整幅解码也失败：{whole}")
+                    })
+                })?
+            } else {
+                whole_shrink(reader)?
             }
-            shrink.finish()
         }
     };
     let mut bytes = Vec::new();
@@ -280,6 +283,23 @@ fn thumbnail(path: &Path) -> Result<Vec<u8>, String> {
         )
         .map_err(|err| err.to_string())?;
     Ok(bytes)
+}
+
+fn open_image(path: &Path) -> Result<ImageReader<BufReader<File>>, String> {
+    ImageReader::open(path)
+        .and_then(ImageReader::with_guessed_format)
+        .map_err(|err| err.to_string())
+}
+
+/// 整幅解码再按面积平均缩小，限额同卡面图片的导入。
+fn whole_shrink(mut reader: ImageReader<BufReader<File>>) -> Result<RgbImage, String> {
+    reader.limits(decode_limits());
+    let image = reader.decode().map_err(|err| err.to_string())?.into_rgb8();
+    let mut shrink = AreaShrink::new(image.width(), image.height());
+    for row in image.as_raw().chunks_exact(image.width() as usize * 3) {
+        shrink.push_row(row, 3);
+    }
+    Ok(shrink.finish())
 }
 
 /// 不隔行的 PNG 交出读到第一行像素之前的解码器，输出统一成每通道 8 位；别的格式与隔行扫描的 PNG 交出 None。
@@ -301,6 +321,78 @@ fn png_rows(path: &Path) -> Result<Option<png::Reader<BufReader<File>>>, String>
         return Ok(None);
     }
     decoder.read_info().map(Some).map_err(|err| err.to_string())
+}
+
+/// JPEG 解码时就按 1/2、1/4、1/8 缩小：每个 8 × 8 块只算低频部分，1/8 时只取直流分量，正是块内的平均。取长边仍不短于
+/// [`THUMB_SIDE`] 的最小一档，余下交给面积平均。解码器的各分量平面与输出都按缩小后的尺寸分配，边长过 8192 的也解得了；
+/// 渐进式的另要按原尺寸存下全部系数。这几样合计按 [`jpeg_decode_bytes`] 估，超过卡面图片的解码内存上限就不解。
+/// 无损 JPEG 不支持，同 image 的解码器。
+fn jpeg_shrink(source: BufReader<File>) -> Result<RgbImage, String> {
+    let mut decoder = jpeg_decoder::Decoder::new(source);
+    decoder.read_info().map_err(|err| err.to_string())?;
+    let info = decoder.info().expect("读完文件头就有图片信息");
+    if info.coding_process == CodingProcess::Lossless {
+        return Err("不支持无损 JPEG".to_owned());
+    }
+    let side = u16::try_from(THUMB_SIDE).expect("缩略图的长边放得进 u16");
+    let (width, height) = decoder.scale(side, side).map_err(|err| err.to_string())?;
+    let channels = match info.pixel_format {
+        PixelFormat::L8 => 1,
+        PixelFormat::RGB24 => 3,
+        PixelFormat::CMYK32 => 4,
+        PixelFormat::L16 => unreachable!("16 位样本只出现在无损 JPEG"),
+    };
+    let needed = jpeg_decode_bytes(
+        (info.width, info.height),
+        (width, height),
+        channels,
+        info.coding_process == CodingProcess::DctProgressive,
+    );
+    let limit = decode_limits()
+        .max_alloc
+        .expect("卡面图片的解码上限含内存上限");
+    if needed > limit {
+        return Err(format!(
+            "{} × {} 的 JPEG 解码约需 {needed} 字节，超过 {limit} 字节的上限",
+            info.width, info.height
+        ));
+    }
+    let pixels = decoder.decode().map_err(|err| err.to_string())?;
+    let mut shrink = AreaShrink::new(u32::from(width), u32::from(height));
+    let mut rgb = Vec::with_capacity(usize::from(width) * 3);
+    for row in pixels.chunks_exact(usize::from(width) * channels as usize) {
+        if channels == 4 {
+            rgb.clear();
+            rgb.extend(row.as_chunks::<4>().0.iter().flat_map(cmyk_to_rgb));
+            shrink.push_row(&rgb, 3);
+        } else {
+            shrink.push_row(row, channels as usize);
+        }
+    }
+    Ok(shrink.finish())
+}
+
+/// [`jpeg_shrink`] 解码一张 JPEG 要分配的字节数上界，各分量都按全分辨率算（色度减采样的只会更少）。分量按整个 MCU
+/// 分配，MCU 至多 32 像素见方，所以每个分量的平面不超过缩小后的宽高各加 32；交错后的输出每像素 `channels` 字节；
+/// 渐进式另按原尺寸给每个分量存系数，每像素两字节。
+fn jpeg_decode_bytes(
+    full: (u16, u16),
+    scaled: (u16, u16),
+    channels: u64,
+    progressive: bool,
+) -> u64 {
+    let area = |(width, height): (u16, u16), pad: u64| {
+        (u64::from(width) + pad) * (u64::from(height) + pad)
+    };
+    let coefficients = if progressive { area(full, 32) * 2 } else { 0 };
+    channels * (area(scaled, 32) + area(scaled, 0) + coefficients)
+}
+
+/// 四通道的 JPEG 转成 RGB，与 image 的解码器同一换算。jpeg-decoder 交出的四个通道取反之后，CMYK 是文件里的存放值，
+/// YCCK 是按 libjpeg 的办法换回的 CMYK；Adobe 写的这两种都取反存放，各通道的存放值乘上黑版的存放值就是 RGB。
+fn cmyk_to_rgb(pixel: &[u8; 4]) -> [u8; 3] {
+    let [c, m, y, k] = pixel.map(|channel| 255 - u16::from(channel));
+    [c, m, y].map(|stored| ((stored * k + 127) / 255) as u8)
 }
 
 /// 把逐行送来的源图按面积平均缩到 [`THUMB_SIDE`] 以内，算法同卡面图片的面积平均：每个输出像素取它覆盖的源区域的
@@ -593,6 +685,175 @@ mod tests {
             ),
             "{err:?}"
         );
+    }
+
+    fn near(pixel: &Rgb<u8>, color: [u8; 3], tolerance: u8) -> bool {
+        pixel
+            .0
+            .iter()
+            .zip(color)
+            .all(|(&a, b)| a.abs_diff(b) <= tolerance)
+    }
+
+    /// JPEG 解码时就按比例缩小，宽过 8192 的也有缩略图：左半红、右半蓝，缩成 480 × 10 后两半颜色照旧（JPEG 有损，
+    /// 按接近断言）。
+    #[tokio::test]
+    async fn jpeg_screenshots_wider_than_the_decode_limit_still_get_a_thumbnail() {
+        let fx = Fixture::new();
+        let red = [200, 40, 40];
+        let blue = [40, 40, 200];
+        let pixels: Vec<u8> = (0..200)
+            .flat_map(|_| (0..9600).flat_map(move |x| if x < 4800 { red } else { blue }))
+            .collect();
+        let mut huge = Vec::new();
+        JpegEncoder::new(&mut huge)
+            .write_image(&pixels, 9600, 200, ExtendedColorType::Rgb8)
+            .unwrap();
+        let shots = fx.register(vec![fx.put("huge.jpg", &huge)]).await;
+        assert_eq!(shots[0].dimensions, Some((9600, 200)));
+
+        let (mime, body) = found(
+            fx.service
+                .respond(&format!("/shot-thumb/{}", shots[0].key), None)
+                .await,
+        );
+        assert_eq!(mime, "image/jpeg");
+        let thumb = image::load_from_memory(&body).unwrap().to_rgb8();
+        assert_eq!(thumb.dimensions(), (480, 10));
+        for (x, color) in [(10, red), (200, red), (280, blue), (470, blue)] {
+            let pixel = thumb.get_pixel(x, 5);
+            assert!(near(pixel, color, 10), "({x}, 5) {pixel:?}");
+        }
+    }
+
+    /// 缺结尾标记、或只剩前七成的 JPEG 照样有缩略图：jpeg-decoder 读到文件末尾就报错，退回整幅解码，缺的部分由
+    /// image 的解码器补上。留下的上部颜色照旧。
+    #[tokio::test]
+    async fn truncated_jpeg_screenshots_still_get_a_thumbnail() {
+        let fx = Fixture::new();
+        let red = [200, 40, 40];
+        let pixels: Vec<u8> = (0..1920 * 1080).flat_map(|_| red).collect();
+        let mut whole = Vec::new();
+        JpegEncoder::new(&mut whole)
+            .write_image(&pixels, 1920, 1080, ExtendedColorType::Rgb8)
+            .unwrap();
+        assert!(whole.ends_with(&[0xFF, 0xD9]));
+        let shots = fx
+            .register(vec![
+                fx.put("no-end.jpg", &whole[..whole.len() - 2]),
+                fx.put("cut.jpg", &whole[..whole.len() * 7 / 10]),
+            ])
+            .await;
+
+        for shot in &shots {
+            let (_, body) = found(
+                fx.service
+                    .respond(&format!("/shot-thumb/{}", shot.key), None)
+                    .await,
+            );
+            let thumb = image::load_from_memory(&body).unwrap().to_rgb8();
+            assert_eq!(thumb.dimensions(), (480, 270), "{}", shot.file.file_name);
+            let pixel = thumb.get_pixel(240, 20);
+            assert!(near(pixel, red, 10), "{}：{pixel:?}", shot.file.file_name);
+        }
+    }
+
+    /// 解码内存按缩小后的尺寸估：65535 见方的基线 JPEG 缩到 1/8 仍有 8192 见方，超过上限，60000 × 40000 的放行；
+    /// 渐进式另按原尺寸存系数，10240 × 5760 的超过上限。
+    #[test]
+    fn jpeg_decode_memory_follows_the_scaled_size() {
+        let limit = decode_limits().max_alloc.unwrap();
+        assert!(jpeg_decode_bytes((65535, 65535), (8192, 8192), 3, false) > limit);
+        assert!(jpeg_decode_bytes((60000, 40000), (7500, 5000), 3, false) <= limit);
+        assert!(jpeg_decode_bytes((10240, 5760), (1280, 720), 3, false) <= limit);
+        assert!(jpeg_decode_bytes((10240, 5760), (1280, 720), 3, true) > limit);
+    }
+
+    /// 8 × 8 的单色四通道 JPEG：每个分量一块，只有直流分量。量化表全是 1，直流系数就是 8 ×（存放值 − 128）；
+    /// 直流的哈夫曼表把类别 0 到 11 依次编成 4 位，交流的只有一个 1 位的块结束码。`transform` 写进 Adobe 段：
+    /// 0 是 CMYK，2 是 YCCK。image 的编码器写不出四通道的 JPEG。
+    fn four_channel_jpeg(stored: [u8; 4], transform: u8) -> Vec<u8> {
+        fn segment(bytes: &mut Vec<u8>, marker: u8, body: &[u8]) {
+            bytes.extend([0xFF, marker]);
+            bytes.extend((body.len() as u16 + 2).to_be_bytes());
+            bytes.extend(body);
+        }
+        let mut bytes = vec![0xFF, 0xD8];
+        segment(
+            &mut bytes,
+            0xEE,
+            &[b"Adobe".as_slice(), &[0, 100, 0, 0, 0, 0, transform]].concat(),
+        );
+        segment(&mut bytes, 0xDB, &[[0].as_slice(), &[1; 64]].concat());
+        let mut frame = vec![8, 0, 8, 0, 8, 4];
+        let mut scan = vec![4];
+        for id in 1..=4 {
+            frame.extend([id, 0x11, 0]);
+            scan.extend([id, 0]);
+        }
+        scan.extend([0, 63, 0]);
+        segment(&mut bytes, 0xC0, &frame);
+        let mut tables = vec![0x00, 0, 0, 0, 12];
+        tables.extend([0; 12]);
+        tables.extend(0..12);
+        tables.extend([0x10, 1]);
+        tables.extend([0; 15]);
+        tables.push(0x00);
+        segment(&mut bytes, 0xC4, &tables);
+        segment(&mut bytes, 0xDA, &scan);
+
+        let mut bits = Vec::new();
+        let mut put =
+            |value: i32, len: u32| bits.extend((0..len).rev().map(|i| value >> i & 1 == 1));
+        for sample in stored {
+            let dc = 8 * (i32::from(sample) - 128);
+            let category = 32 - dc.unsigned_abs().leading_zeros();
+            put(category as i32, 4);
+            put(if dc < 0 { dc + (1 << category) - 1 } else { dc }, category);
+            put(0, 1);
+        }
+        bits.resize(bits.len().div_ceil(8) * 8, true);
+        for byte in bits
+            .chunks(8)
+            .map(|bits| bits.iter().fold(0u8, |acc, &bit| acc << 1 | u8::from(bit)))
+        {
+            bytes.push(byte);
+            if byte == 0xFF {
+                bytes.push(0);
+            }
+        }
+        bytes.extend([0xFF, 0xD9]);
+        bytes
+    }
+
+    /// CMYK 与 YCCK 的 JPEG 换成 RGB 与 image 的解码器一致。Adobe 的约定是取反存放：CMYK 存 (55, 215, 105, 205)
+    /// 约是 (44, 173, 84)；YCCK 存 (150, 100, 170, 205)，前三个先换成 RGB (209, 130, 100)，取反后同样乘黑版，
+    /// 约是 (37, 100, 125)。本来就小的不放大。
+    #[tokio::test]
+    async fn cmyk_jpeg_thumbnails_match_the_image_decoder() {
+        let fx = Fixture::new();
+        for (name, stored, transform, rgb) in [
+            ("cmyk.jpg", [55, 215, 105, 205], 0, [44, 173, 84]),
+            ("ycck.jpg", [150, 100, 170, 205], 2, [37, 100, 125]),
+        ] {
+            let bytes = four_channel_jpeg(stored, transform);
+            let shots = fx.register(vec![fx.put(name, &bytes)]).await;
+            let (_, body) = found(
+                fx.service
+                    .respond(&format!("/shot-thumb/{}", shots[0].key), None)
+                    .await,
+            );
+            let thumb = image::load_from_memory(&body).unwrap().to_rgb8();
+            assert_eq!(thumb.dimensions(), (8, 8), "{name}");
+            let pixel = thumb.get_pixel(4, 4);
+            let reference = image::load_from_memory(&bytes).unwrap().to_rgb8();
+            let expected = reference.get_pixel(4, 4);
+            assert!(
+                near(pixel, expected.0, 3),
+                "{name}：{pixel:?}，image 解出 {expected:?}"
+            );
+            assert!(near(pixel, rgb, 4), "{name}：{pixel:?}");
+        }
     }
 
     /// 720 × 3 缩成 480 × 2：每格横竖各盖住一个整像素加半个，按面积 1 : 0.5 计权。灰度值是列、行两部分相加，
