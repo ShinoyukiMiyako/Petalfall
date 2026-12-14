@@ -305,6 +305,14 @@ export function finishModpackOp(mode: unknown, pendingKind: unknown): ModpackTas
   }
 }
 
+/**
+ * 整合包任务运行中会不会下载：就地更新与改用配置要取整合包的文件；回滚从本机备份放回文件，中断后的收尾只照日志把文件挪到位，
+ * 两个方向都不下载，modpackTaskOp 把它算作更新时也一样。取消确认的取消键按它写「继续下载」或「不取消」。
+ */
+export function modpackTaskDownloads(task: Pick<Task, "spec">): boolean {
+  return task.spec.command === UPDATE_MODPACK_COMMAND || task.spec.command === ADOPT_MODPACK_FILES_COMMAND;
+}
+
 /** 往实例里导入存档的任务命令，带着 id（实例）、source（压缩包或文件夹）与 worlds（来源里选中的存档位置）。 */
 export const IMPORT_WORLDS_COMMAND = "import_worlds";
 

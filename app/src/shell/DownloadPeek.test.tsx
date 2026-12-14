@@ -194,10 +194,15 @@ describe("取消任务前的确认", () => {
       expect(cancelTaskConfirm(state, rollback)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("回滚整合包 FO", "优化包"), cancelLabel: CONFIRM_COPY.keepTasks, tone: "danger" });
     });
 
-    it("中断后的收尾：继续完成按更新、回到中断前的版本按回滚", () => {
+    it("中断后的收尾：只照日志把文件挪到位、不下载，两个方向的取消键都是「不取消」", () => {
       const complete = syncTask("finish_modpack_update", { mode: "complete" }, "继续整合包 FO 中断的操作");
       const revert = syncTask("finish_modpack_update", { mode: "revert" }, "回到整合包 FO 中断前的版本");
-      expect(cancelTaskConfirm(state, complete)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("继续整合包 FO 中断的操作", "优化包"), cancelLabel: CONFIRM_COPY.keepDownloading, tone: "danger" });
+      expect(cancelTaskConfirm(state, complete)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("继续整合包 FO 中断的操作", "优化包"), cancelLabel: CONFIRM_COPY.keepTasks, tone: "danger" });
+      expect(cancelTaskConfirm(state, revert)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("回到整合包 FO 中断前的版本", "优化包"), cancelLabel: CONFIRM_COPY.keepTasks, tone: "danger" });
+    });
+
+    it("中断的回滚回到中断前：进度算更新，取消键仍是「不取消」", () => {
+      const revert = syncTask("finish_modpack_update", { mode: "revert", pendingKind: "rollback" }, "回到整合包 FO 中断前的版本");
       expect(cancelTaskConfirm(state, revert)).toEqual({ ...CONFIRM_COPY.cancelModpackUpdate("回到整合包 FO 中断前的版本", "优化包"), cancelLabel: CONFIRM_COPY.keepTasks, tone: "danger" });
     });
 
