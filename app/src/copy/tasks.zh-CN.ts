@@ -288,7 +288,8 @@ export const FAILURE_REASON = {
   hashMismatch: "下载的文件与官方记录不一致",
   unsafePath: "版本文件中有指向游戏目录以外的路径，已拒绝写入",
   modFileUnsupported: "要安装的文件不是 .jar，当前版本只支持 .jar 格式的 Mod",
-  curseforgeKeyRejected: "CurseForge 拒绝了下载密钥。请在环境变量 PETALFALL_CURSEFORGE_API_KEY 中设置可用的密钥后重试",
+  // 官方构建内置密钥，玩家改不了；只有不带密钥的自行构建才会走到下面那条缺密钥的说法
+  curseforgeKeyRejected: `无法连接 CurseForge，更新${APP_NAME}后可能恢复`,
   curseforgeKeyMissing: "部分文件只能从 CurseForge 下载。请先设置环境变量 PETALFALL_CURSEFORGE_API_KEY",
   blockedFiles: (count: number) => `有 ${count} 个文件需要到 CurseForge 网页手动下载`,
   unsupportedCompression: "整合包使用了不支持的压缩方式。请使用整合包作者发布的原始文件重试",

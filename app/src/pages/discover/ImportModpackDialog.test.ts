@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { IpcError } from "../../ipc/errors";
 import type { ModpackPreviewDto, PackModDto } from "../../ipc/modpack";
+import { APP_NAME } from "../../lib/app-info";
 import { claimStatuses, destinationDir } from "./BlockedFilesModal";
 import { droppedFile, excludedPaths, importLayoutKey, previewErrorText, readFace, shownChooseError, typedPath } from "./ImportModpackDialog";
 
@@ -52,7 +53,7 @@ describe("previewErrorText", () => {
     expect(previewErrorText(new IpcError("curseforge_key_missing", "CurseForge API key 未配置"))).toBe(
       "部分文件只能从 CurseForge 下载。请先设置环境变量 PETALFALL_CURSEFORGE_API_KEY",
     );
-    expect(previewErrorText(new IpcError("curseforge_key_rejected", "403"))).toContain("CurseForge 拒绝了下载密钥");
+    expect(previewErrorText(new IpcError("curseforge_key_rejected", "403"))).toBe(`无法连接 CurseForge，更新${APP_NAME}后可能恢复`);
     expect(previewErrorText(new IpcError("io", "读文件失败"))).toBe("读文件失败");
   });
 

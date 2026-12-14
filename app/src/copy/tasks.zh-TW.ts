@@ -242,7 +242,7 @@ export const FAILURE_REASON = {
   hashMismatch: "下載的檔案與官方記錄不一致",
   unsafePath: "版本檔案中有指向遊戲目錄以外的路徑，已拒絕寫入",
   modFileUnsupported: "要安裝的檔案不是 .jar，此版本只支援 .jar 格式的模組",
-  curseforgeKeyRejected: "CurseForge 拒絕了下載金鑰。請在環境變數 PETALFALL_CURSEFORGE_API_KEY 中設定可用的金鑰後重試",
+  curseforgeKeyRejected: `無法連線到 CurseForge，更新${APP_NAME_ZH_TW}後可能恢復`,
   curseforgeKeyMissing: "部分檔案只能從 CurseForge 下載。請先設定環境變數 PETALFALL_CURSEFORGE_API_KEY",
   blockedFiles: (count) => `有 ${count} 個檔案需要到 CurseForge 網頁手動下載`,
   unsupportedCompression: "整合包使用了不支援的壓縮方式。請使用整合包作者發布的原始檔案重試",

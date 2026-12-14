@@ -614,7 +614,7 @@ describe("任务失败原因与后端码表对齐", () => {
     );
     expect(mapped).toEqual({
       hash_mismatch: "下载的文件与官方记录不一致",
-      curseforge_key_rejected: "CurseForge 拒绝了下载密钥。请在环境变量 PETALFALL_CURSEFORGE_API_KEY 中设置可用的密钥后重试",
+      curseforge_key_rejected: `无法连接 CurseForge，更新${APP_NAME}后可能恢复`,
       curseforge_key_missing: "部分文件只能从 CurseForge 下载。请先设置环境变量 PETALFALL_CURSEFORGE_API_KEY",
       distribution_blocked: "有 0 个文件需要到 CurseForge 网页手动下载",
       modpack_unsupported_compression: "整合包使用了不支持的压缩方式。请使用整合包作者发布的原始文件重试",

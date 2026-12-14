@@ -257,7 +257,7 @@ export const FAILURE_REASON = {
   hashMismatch: "The downloaded file doesn't match the official record",
   unsafePath: "The version files contain paths outside the game directory, so they weren't written",
   modFileUnsupported: "The file to install isn't a .jar. This version only supports mods in .jar format",
-  curseforgeKeyRejected: "CurseForge rejected the download key. Set a valid key in the PETALFALL_CURSEFORGE_API_KEY environment variable, then retry",
+  curseforgeKeyRejected: `Couldn't connect to CurseForge. Updating ${APP_NAME_EN} may fix this`,
   curseforgeKeyMissing: "Some files can only be downloaded from CurseForge. Set the PETALFALL_CURSEFORGE_API_KEY environment variable first",
   blockedFiles: (count) => `${counted(count, "file has", "files have")} to be downloaded manually from the CurseForge website`,
   unsupportedCompression: "The modpack uses an unsupported compression method. Retry with the original file published by the modpack's author",

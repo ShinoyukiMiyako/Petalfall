@@ -7,6 +7,7 @@ import { mockInvoke, resetMocks } from "../ipc/mock";
 import type { BlockedFileDto } from "../ipc/modpack";
 import { CORE_EVENT, type TaskJournalDto, type TaskRecordDto } from "../ipc/tasks";
 import { TASK_JOURNAL_DEBOUNCE_MS } from "../domain/limits";
+import { APP_NAME } from "../lib/app-info";
 import type { IpcRecorder } from "../test/fake-bridge";
 import { bootOverrides, callsOf, deferred, emit, instanceDto, resetRecorder, settle, startedStore, type Deferred } from "../test/launcher";
 import type { LauncherStore } from "./store";
@@ -378,7 +379,7 @@ describe("需要手动下载的文件清单随失败记录进任务日志", () =
     await settle();
     const [failed] = store.getState().tasks;
     expect(failed.error).toEqual({ code: "curseforge_key_rejected", message: "CurseForge 拒绝了下载密钥（HTTP 401）：https://edge.forgecdn.net/files/1/2/a.jar" });
-    expect(store.getState().toasts.map((t) => t.body)).toContain("CurseForge 拒绝了下载密钥。请在环境变量 PETALFALL_CURSEFORGE_API_KEY 中设置可用的密钥后重试");
+    expect(store.getState().toasts.map((t) => t.body)).toContain(`无法连接 CurseForge，更新${APP_NAME}后可能恢复`);
   });
 });
 
