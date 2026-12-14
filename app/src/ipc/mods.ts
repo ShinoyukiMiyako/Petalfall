@@ -112,6 +112,17 @@ export interface UpdateCandidate {
   latest: ModVersionInfo;
 }
 
+/** 一次检查更新的结果。 */
+export interface ModUpdatesDto {
+  /**
+   * 这次查过的 Mod 文件（启用态文件名，按字典序）：检查那一刻 mods 目录里的，认不出来源、忽略更新、受签名整合包管的也在里面；
+   * 检查之后才放进来的不在。实例没有 Mod 加载器或认不出游戏版本时为空。
+   */
+  checked: string[];
+  /** 可更新项，按文件名排。 */
+  candidates: UpdateCandidate[];
+}
+
 /**
  * 一条前置没有照办的说明：种类加参数，句子由 copy/dep-notes 按界面语言写。project 是工程标题，平台没给出标题时是工程标识；为 null 的是
  * 声明里没有工程标识。file_name 是声明它的那个文件。requirer_changed 只出自补装前置：name 在动手之前已更换版本或已移除。
@@ -254,14 +265,14 @@ export const setModEnabled = (versionId: string, fileName: string, enabled: bool
 export const removeMod = (versionId: string, fileName: string): Promise<void> => invoke<void>("remove_mod", { versionId, fileName });
 
 /**
- * 忽略更新的 Mod 不出现；锁定版本的不报晚于锁定版本的候选；按当前版本的发布通道过滤：
+ * 可更新的 Mod，连同查过哪些文件。忽略更新的 Mod 不在 candidates 里；锁定版本的不报晚于锁定版本的候选；按当前版本的发布通道过滤：
  * 正式版只报正式版，测试版报正式版或测试版，预览版三种都报。
  *
  * gameDir 只有重试「全部更新」前的预检传，是那个任务入队时的游戏目录：当前目录已经不是它时后端报 game_dir_changed，
  * 不去查新目录里的同名实例。Mod 页的检查更新不传，查当前目录。
  */
-export const checkUpdates = (versionId: string, gameDir?: string): Promise<UpdateCandidate[]> =>
-  invoke<UpdateCandidate[]>("check_updates", gameDir === undefined ? { versionId } : { versionId, gameDir });
+export const checkUpdates = (versionId: string, gameDir?: string): Promise<ModUpdatesDto> =>
+  invoke<ModUpdatesDto>("check_updates", gameDir === undefined ? { versionId } : { versionId, gameDir });
 
 /** 批量启停里一个文件的结果：成功给改名后的路径，失败给这一项的命令错误，其余文件不受影响。 */
 export type ModToggleResult =

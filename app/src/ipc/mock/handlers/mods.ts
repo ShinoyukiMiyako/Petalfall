@@ -26,6 +26,7 @@ import type {
   ModChangelog,
   ModDependency,
   ModToggleResult,
+  ModUpdatesDto,
   ModVersionInfo,
   ModVersionList,
   OptionalDependency,
@@ -974,10 +975,11 @@ function pickUpdate(versions: readonly ModVersionInfo[], currentId: string, hold
   return picked === undefined ? null : picked;
 }
 
-function checkUpdates(instance: MockInstance): UpdateCandidate[] {
+/** 与后端一样：查过的是检查那一刻 mods 目录里的 .jar（按启用态文件名），没有 Mod 加载器或认不出游戏版本时什么都不查。 */
+function checkUpdates(instance: MockInstance): ModUpdatesDto {
   const kinds = instance.loaders.filter(isModLoader);
   const mc = instance.mc_version;
-  if (kinds.length === 0 || mc === null) return [];
+  if (kinds.length === 0 || mc === null) return { checked: [], candidates: [] };
   const keys = [...new Set(instance.files.filter((f) => ledgerKey(f.file_name).endsWith(".jar")).map((f) => ledgerKey(f.file_name)))].sort();
   const found: UpdateCandidate[] = [];
   for (const key of keys) {
@@ -990,7 +992,7 @@ function checkUpdates(instance: MockInstance): UpdateCandidate[] {
     if (latest === null) continue;
     found.push({ file_name: key, title: row.title, current_version_id: row.version_id, current_version_number: row.version_number, latest });
   }
-  return found;
+  return { checked: keys, candidates: found };
 }
 
 /** 落位：同工程的旧文件改名为 `.old`，新文件放进来，卷宗换身份，历史记事件。 */

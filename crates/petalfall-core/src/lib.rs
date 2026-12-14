@@ -257,7 +257,7 @@ pub use starter::{
 };
 pub use template::{TEMPLATE_FILES, TemplateFile, TemplateInfo, TemplateOutcome, TemplateSkip};
 pub use ui_shape::{MAX_RECENT_CARDS, UiShape, UiShapePatch};
-pub use updates::{ModChangelog, UpdateCandidate};
+pub use updates::{ModChangelog, ModUpdates, UpdateCandidate};
 pub use upgrade_record::{
     RecordedBackup, RevertOutcome, SnapshotItem, UpgradeRecord, UpgradeStage,
 };

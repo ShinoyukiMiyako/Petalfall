@@ -117,11 +117,11 @@ export default function InstancePage({ route }: PageProps<"instance">) {
   const badgeOf = (tab: InstanceTab) => {
     if (tab === "mods" && modded) {
       // 计数换成「N 更新」时那一格换了一件事：新标签弹出来；标签变宽挤开的后面几个标签由标签条的让位滑过去
-      if (updates.status === "ready" && updates.data.length > 0)
+      if (updates.status === "ready" && updates.data.candidates.length > 0)
         return (
           <motion.span key="updates" className={styles.tabBadge} initial={modsBadged.current ? chip.initial : false} animate={chip.animate}>
             <Tag tone="accent" size="sm">
-              {PAGE_COPY.updatesBadge(updates.data.length)}
+              {PAGE_COPY.updatesBadge(updates.data.candidates.length)}
             </Tag>
           </motion.span>
         );

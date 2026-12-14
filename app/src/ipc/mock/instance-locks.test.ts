@@ -172,7 +172,7 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
 
     const settings = await getInstanceSettings(FABRIC);
     await expect(setInstanceSettings(FABRIC, { ...settings, jvm_args: "-XX:+UseG1GC" })).resolves.toMatchObject({ jvm_args: "-XX:+UseG1GC" });
-    await expect(checkUpdates(FABRIC)).resolves.toBeInstanceOf(Array);
+    await expect(checkUpdates(FABRIC)).resolves.toHaveProperty("candidates");
     await expect(openFolder("mods", FABRIC)).resolves.toBeUndefined();
 
     expect(await busy(renameInstance(FABRIC, "改个名"))).toEqual([`实例 ${FABRIC} 正在运行，请稍后重试`, { id: FABRIC, activity: "running" }]);
@@ -315,7 +315,7 @@ describe("mock 的实例占用与后端同一张兼容表", () => {
     expect(await activityOf(FABRIC)).toBe("modifying");
     const settings = await getInstanceSettings(FABRIC);
     await expect(setInstanceSettings(FABRIC, settings)).resolves.toEqual(settings);
-    await expect(checkUpdates(FABRIC)).resolves.toBeInstanceOf(Array);
+    await expect(checkUpdates(FABRIC)).resolves.toHaveProperty("candidates");
     expect((await busy(renameInstance(FABRIC, "x")))[1]).toEqual({ id: FABRIC, activity: "modifying" });
     // 运行中的游戏与改动并存时报运行，界面关心的是它
     await launchGame(offline(FABRIC, "t-launch"));

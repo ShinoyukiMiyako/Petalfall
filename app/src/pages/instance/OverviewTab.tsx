@@ -47,7 +47,7 @@ import {
   type CrashReportDto,
   type InstalledMod,
   type InstanceContentDto,
-  type UpdateCandidate,
+  type ModUpdatesDto,
   type WorldDto,
 } from "../../state/queries/instance";
 import { useModpackSyncStatus } from "../../state/queries/modpack";
@@ -124,7 +124,7 @@ export interface OverviewTabProps {
   /** 上次崩溃的时刻：实例列表与崩溃报告里较晚的那个，报告没到时取列表里的。 */
   crashAt: number | null;
   crashActive: boolean;
-  updates: ResourceResult<UpdateCandidate[]>;
+  updates: ResourceResult<ModUpdatesDto>;
   onTab(tab: InstanceTab): void;
   /** 路由要求打开整合包卡的更新记录（整合包更新、回滚完成通知的「查看」）。 */
   openModpackHistory: boolean;
@@ -137,7 +137,7 @@ export function OverviewTab({ inst, queryId, ops, view, crash, crashAt, crashAct
   const content = useInstanceContent(queryId);
   const mods = useInstanceMods(modded ? queryId : null);
   const banner = overviewBanner(view.kind, crashActive);
-  const outdated = updates.status === "ready" ? updates.data.length : null;
+  const outdated = updates.status === "ready" ? updates.data.candidates.length : null;
   // 横幅出现、消失与各模块数据晚到撑高时，下面的卡片从原位置滑过去（标签面板里的栈不在页面一级，要自己挂）
   const stack = useReflow<HTMLDivElement>();
   const grid = useReflow<HTMLDivElement>();
@@ -963,7 +963,7 @@ function ModsPeekCard({
   inst: InstanceSummary;
   queryId: string | null;
   mods: ResourceResult<InstalledMod[]>;
-  updates: ResourceResult<UpdateCandidate[]>;
+  updates: ResourceResult<ModUpdatesDto>;
   ops: InstanceOps;
   onTab(tab: InstanceTab): void;
 }) {
@@ -978,7 +978,7 @@ function ModsPeekCard({
   const packStatus = useModpackSyncStatus(
     (inst.modpack !== null && inst.modpack.platform !== null) || inst.signedPack === true ? queryId : null,
   );
-  const listed: ModRow[] = mods.status === "ready" ? modRows(mods.data, updates.status === "ready" ? updates.data : null) : [];
+  const listed: ModRow[] = mods.status === "ready" ? modRows(mods.data, updates.status === "ready" ? updates.data.candidates : null) : [];
   const rows = packStatus.data === undefined ? listed : markPackRows(listed, packStatus.data.managed_mods);
   const { total, partial } = modTotals(inst, rows.length);
   const outdated = rows.filter((r) => r.update !== null);

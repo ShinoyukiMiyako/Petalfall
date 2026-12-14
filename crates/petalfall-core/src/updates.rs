@@ -23,7 +23,7 @@
 //! 玩家的更新设置在这里生效：忽略更新的 Mod 不进任何查询；锁定版本的只报不晚于锁定版本的更新；推给
 //! 玩家的候选只能与当前装的同一发布通道或更稳定（装正式版只报正式版）。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use petalfall_modplatform::depcheck::check_dependencies;
@@ -66,6 +66,17 @@ pub struct UpdateCandidate {
     pub current_version_number: Option<String>,
     /// 该实例可用的最新版本。
     pub latest: ModVersionInfo,
+}
+
+/// 一次检查更新的结果。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ModUpdates {
+    /// 这次查过的 Mod 文件：检查那一刻 mods 目录里扫到的，按启用态文件名记、按字典序排。认不出来源的、忽略更新的、
+    /// 受签名整合包管的也在里面；检查之后才放进来的不在，界面据此分清「还没查过」与「查过、没有更新」。实例没有 Mod
+    /// 加载器或认不出游戏版本时不扫目录，为空。
+    pub checked: Vec<String>,
+    /// 可更新项，按文件名排。
+    pub candidates: Vec<UpdateCandidate>,
 }
 
 /// 某个版本的更新日志。
@@ -124,14 +135,14 @@ struct Identified {
 }
 
 impl Petalfall {
-    /// 检查该实例可更新的 Mod。
+    /// 检查该实例可更新的 Mod，连同查过哪些文件。
     ///
-    /// 有身份走精确查，无身份先做一轮哈希反查补身份（补上的身份写回卷宗，下次不必再查）。返回顺序按
+    /// 有身份走精确查，无身份先做一轮哈希反查补身份（补上的身份写回卷宗，下次不必再查）。可更新项按
     /// 文件名字典序，保证 UI 列表稳定。新旧一律按发布时间比，绝不比版本号字符串：两个平台的版本号
     /// 各家一套格式，字典序比出来的「更新」随时可能是一次降级。
     ///
     /// 补身份会写卷宗，所以与其它改实例的入口一样，先以「使用」方式核对游戏目录的数据格式记号，再扫盘、发请求。
-    pub async fn check_updates(&self, version_id: &str) -> Result<Vec<UpdateCandidate>> {
+    pub async fn check_updates(&self, version_id: &str) -> Result<ModUpdates> {
         self.guard_game_dir(GuardMode::Use).await?;
         self.check_updates_with(version_id, || self.curseforge_client())
             .await
@@ -144,31 +155,46 @@ impl Petalfall {
         &self,
         version_id: &str,
         curseforge: impl FnOnce() -> Result<CurseForgeClient>,
-    ) -> Result<Vec<UpdateCandidate>> {
+    ) -> Result<ModUpdates> {
         let instance = self.resolve_instance(version_id).await?;
         // 只装了 OptiFine 的实例同样没有 Mod 加载器：OptiFine 不认 mods 目录里的 Mod。
         let loaders = instance_mod_loaders(&instance);
         if loaders.all.is_empty() {
-            return Ok(Vec::new());
+            return Ok(ModUpdates::default());
         }
         // 认不出实例的 MC 版本就没有兼容判定的基准，任何「最新版」都只是猜测。宁可不报，也不推一个
         // 可能启动不了的包。
         let Some(mc_version) = instance_mc_version(&instance) else {
-            return Ok(Vec::new());
+            return Ok(ModUpdates::default());
         };
         let dirs = self.instance_dirs(&instance).await?;
         let mut installed = scan_installed(&dirs).await?;
+        // 下面跳过的（受签名整合包管的）也算查过：它们在这里有了定论，界面不该当成还没查过的新文件再查一遍。
+        let checked: Vec<String> = installed
+            .iter()
+            .map(|item| ledger_key(&item.file_name).to_owned())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
         let managed = signed_pack_managed_mods(&instance.dir).await?;
         if !managed.is_empty() {
             installed.retain(|item| !managed.contains(&fold_case(strip_disabled(&item.file_name))));
         }
         if installed.is_empty() {
-            return Ok(Vec::new());
+            return Ok(ModUpdates {
+                checked,
+                candidates: Vec::new(),
+            });
         }
-        self.check_scanned(
-            version_id, &dirs, &installed, loaders, mc_version, curseforge,
-        )
-        .await
+        let candidates = self
+            .check_scanned(
+                version_id, &dirs, &installed, loaders, mc_version, curseforge,
+            )
+            .await?;
+        Ok(ModUpdates {
+            checked,
+            candidates,
+        })
     }
 
     /// 拿一次扫描结果查更新。扫描与这里之间隔着时间，`installed` 里的文件此刻不一定还在。
@@ -1157,7 +1183,13 @@ mod tests {
         )
         .await;
 
-        let found = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        let updates = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        assert_eq!(
+            updates.checked,
+            ["lithium.jar", "sodium-0.5.3.jar"],
+            "没有更新的也算查过"
+        );
+        let found = updates.candidates;
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].file_name, "sodium-0.5.3.jar");
         assert_eq!(found[0].title.as_deref(), Some("Sodium"));
@@ -1313,7 +1345,7 @@ mod tests {
             )],
         )
         .await;
-        let found = petalfall.check_updates(instance).await.unwrap();
+        let found = petalfall.check_updates(instance).await.unwrap().candidates;
         let requests = server.received_requests().await.unwrap();
         let listing = "/project/AANobbMI/version";
         assert!(
@@ -1971,7 +2003,11 @@ mod tests {
             )],
         )
         .await;
-        let found = petalfall.check_updates("1.20.1-forge").await.unwrap();
+        let found = petalfall
+            .check_updates("1.20.1-forge")
+            .await
+            .unwrap()
+            .candidates;
         let requests = server.received_requests().await.unwrap();
         (found, count_requests(&requests, "/version_files/update"))
     }
@@ -2102,7 +2138,7 @@ version="1.0.0"
         let petalfall = petalfall_at(mc, &server.uri());
         save_ledger(&petalfall, "my-pack", entries).await;
 
-        let found = petalfall.check_updates("my-pack").await.unwrap();
+        let found = petalfall.check_updates("my-pack").await.unwrap().candidates;
 
         expected.sort();
         assert_eq!(
@@ -2216,7 +2252,7 @@ version="1.0.0"
         let petalfall = petalfall_at(mc, &server.uri());
         save_ledger(&petalfall, "my-pack", entries).await;
 
-        let found = petalfall.check_updates("my-pack").await.unwrap();
+        let found = petalfall.check_updates("my-pack").await.unwrap().candidates;
 
         assert_eq!(
             found
@@ -2302,6 +2338,7 @@ version="1.0.0"
                 .check_updates("1.20.1-fabric")
                 .await
                 .unwrap()
+                .candidates
                 .is_empty()
         );
     }
@@ -2350,6 +2387,7 @@ version="1.0.0"
                 .check_updates("1.20.1-fabric")
                 .await
                 .unwrap()
+                .candidates
                 .is_empty()
         );
     }
@@ -2378,6 +2416,7 @@ version="1.0.0"
                 .check_updates("1.20.1-fabric")
                 .await
                 .unwrap()
+                .candidates
                 .is_empty()
         );
     }
@@ -2398,7 +2437,10 @@ version="1.0.0"
         )
         .await;
 
-        assert!(petalfall.check_updates("1.20.1").await.unwrap().is_empty());
+        assert_eq!(
+            petalfall.check_updates("1.20.1").await.unwrap(),
+            ModUpdates::default()
+        );
         assert!(server.received_requests().await.unwrap().is_empty());
     }
 
@@ -2470,9 +2512,11 @@ version="1.0.0"
             .await;
 
         let petalfall = petalfall_at(mc, &server.uri());
-        let found = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        let updates = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        // 禁用态文件按启用态名字报出（卷宗的 join 键），查过的文件也按它记。
+        assert_eq!(updates.checked, ["mystery.jar"]);
+        let found = updates.candidates;
         assert_eq!(found.len(), 1);
-        // 禁用态文件按启用态名字报出（卷宗的 join 键）。
         assert_eq!(found[0].file_name, "mystery.jar");
         assert_eq!(found[0].current_version_id, "old1");
         assert_eq!(found[0].title.as_deref(), Some("Sodium"));
@@ -2806,6 +2850,7 @@ version="1.0.0"
                 .check_updates("1.20.1-fabric")
                 .await
                 .unwrap()
+                .candidates
                 .is_empty()
         );
         let ledger_path = petalfall.ledger_store("1.20.1-fabric").path().to_path_buf();
@@ -2991,7 +3036,8 @@ version="1.0.0"
         let found = petalfall
             .check_updates_with("1.20.1-fabric", key_missing)
             .await
-            .unwrap();
+            .unwrap()
+            .candidates;
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].file_name, "sodium-0.5.3.jar");
         assert_eq!(found[0].current_version_id, "old1");
@@ -3051,7 +3097,8 @@ version="1.0.0"
         let found = petalfall
             .check_updates_with("1.20.1-fabric", key_missing)
             .await
-            .unwrap();
+            .unwrap()
+            .candidates;
 
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].file_name, "sodium.jar");
@@ -3120,7 +3167,11 @@ version="1.0.0"
             .await
             .with_curseforge_key("test-key");
 
-        let found = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        let found = petalfall
+            .check_updates("1.20.1-fabric")
+            .await
+            .unwrap()
+            .candidates;
         let names: Vec<(&str, &str)> = found
             .iter()
             .map(|c| (c.file_name.as_str(), c.latest.version_id.as_str()))
@@ -3220,7 +3271,7 @@ version="1.0.0"
         )
         .await;
 
-        let found = petalfall.check_updates("my-pack").await.unwrap();
+        let found = petalfall.check_updates("my-pack").await.unwrap().candidates;
 
         let names: Vec<(&str, &str)> = found
             .iter()
@@ -3273,7 +3324,7 @@ version="1.0.0"
         )
         .await;
 
-        let found = petalfall.check_updates("my-pack").await.unwrap();
+        let found = petalfall.check_updates("my-pack").await.unwrap().candidates;
 
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].current_version_id, "100");
@@ -3312,7 +3363,11 @@ version="1.0.0"
         });
         store.save(&ledger).await.unwrap();
 
-        let found = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        let found = petalfall
+            .check_updates("1.20.1-fabric")
+            .await
+            .unwrap()
+            .candidates;
 
         let names: Vec<&str> = found.iter().map(|c| c.file_name.as_str()).collect();
         assert_eq!(names, vec!["sodium-0.5.3.jar"]);
@@ -3647,7 +3702,11 @@ version="1.0.0"
         )
         .await;
 
-        let found = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        let found = petalfall
+            .check_updates("1.20.1-fabric")
+            .await
+            .unwrap()
+            .candidates;
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].file_name, "lithium.jar");
         assert_eq!(found[0].latest.version_id, "l2");
@@ -3674,6 +3733,7 @@ version="1.0.0"
                 .check_updates("1.20.1-fabric")
                 .await
                 .unwrap()
+                .candidates
                 .is_empty()
         );
         assert!(server.received_requests().await.unwrap().is_empty());
@@ -3730,7 +3790,11 @@ version="1.0.0"
         };
         save_ledger(&petalfall, "1.20.1-fabric", vec![pinned("v2")]).await;
 
-        let found = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        let found = petalfall
+            .check_updates("1.20.1-fabric")
+            .await
+            .unwrap()
+            .candidates;
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].current_version_id, "v1");
         assert_eq!(found[0].latest.version_id, "v2");
@@ -3747,6 +3811,7 @@ version="1.0.0"
                 .check_updates("1.20.1-fabric")
                 .await
                 .unwrap()
+                .candidates
                 .is_empty()
         );
         let requests = server.received_requests().await.unwrap();
@@ -3893,7 +3958,11 @@ version="1.0.0"
             .mount(&server)
             .await;
 
-        let found = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        let found = petalfall
+            .check_updates("1.20.1-fabric")
+            .await
+            .unwrap()
+            .candidates;
         assert_eq!(
             found
                 .iter()
@@ -4012,7 +4081,11 @@ version="1.0.0"
         )
         .await;
 
-        let found = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        let found = petalfall
+            .check_updates("1.20.1-fabric")
+            .await
+            .unwrap()
+            .candidates;
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].file_name, "iris.jar");
         assert_eq!(found[0].latest.version_id, "i2");
@@ -4086,6 +4159,7 @@ version="1.0.0"
                 .check_updates("1.20.1-fabric")
                 .await
                 .unwrap()
+                .candidates
                 .is_empty()
         );
     }
@@ -4443,8 +4517,10 @@ version="1.0.0"
         .await;
         let server = MockServer::start().await;
         let petalfall = petalfall_at(mc, &server.uri());
-        let candidates = petalfall.check_updates("1.20.1-fabric").await.unwrap();
-        assert!(candidates.is_empty());
+        let updates = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        assert!(updates.candidates.is_empty());
+        // 跳过的受管 Mod 也算查过，界面不把它当成还没查过的新文件
+        assert_eq!(updates.checked, ["SODIUM.jar"]);
         assert_eq!(server.received_requests().await.unwrap().len(), 0);
 
         // 2. 玩家额外放入一个不在账本受管集合里的 Mod：受管 Mod 仍被跳过，玩家自装 Mod 正常报出更新。
@@ -4490,7 +4566,9 @@ version="1.0.0"
         )
         .await;
 
-        let candidates = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        let updates = petalfall.check_updates("1.20.1-fabric").await.unwrap();
+        assert_eq!(updates.checked, ["SODIUM.jar", "lithium.jar"]);
+        let candidates = updates.candidates;
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].file_name, "lithium.jar");
         assert_eq!(candidates[0].latest.version_id, "lit-new");

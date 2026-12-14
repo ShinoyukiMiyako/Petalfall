@@ -11,7 +11,7 @@ import type { WorldDataPacksDto } from "../../ipc/data-packs";
 import { loadNameCharset, type InstallResultDto, type InstanceContentDto, type InstanceDto, type InstanceSettingsDto, type LaunchHooksDto, type RepairResultDto, type TemplateInfoDto, type WorldBackupDto, type WorldBackupListDto } from "../../ipc/instances";
 import type { JavaInstallationDto } from "../../ipc/java";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
-import type { InstalledMod, UpdateCandidate } from "../../ipc/mods";
+import type { InstalledMod, ModUpdatesDto, UpdateCandidate } from "../../ipc/mods";
 import type { MemoryAdviceDto } from "../../ipc/system";
 import { APP_NAME } from "../../lib/app-info";
 import { COMPLETION_HOLD_S, SPEED_REFRESH_MS } from "../../lib/progress-display";
@@ -265,6 +265,11 @@ beforeAll(async () => {
   await import("../../ipc/mock");
 });
 
+/** 后端查的是检查那一刻 mods 目录里的文件：查过的照此刻的列表给（启用态文件名），可更新的是 found。 */
+function checkResult(found: UpdateCandidate[]): ModUpdatesDto {
+  return { checked: [...new Set(mods.map((m) => m.file_name.replace(/\.disabled$/, "")))].sort(), candidates: found };
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   resetRecorder(ipc);
@@ -316,7 +321,7 @@ beforeEach(() => {
     return settings;
   });
   ipc.overrides.set("list_mods", () => mods);
-  ipc.overrides.set("check_updates", () => updates);
+  ipc.overrides.set("check_updates", () => checkResult(updates));
   ipc.overrides.set("list_instance_content", () => contentDto());
   ipc.overrides.set("detect_java", () => [java("C:/Java/jdk-21/bin/java.exe", 21), java("C:/Java/jdk-17/bin/java.exe", 17)]);
   ipc.overrides.set("memory_advice", () => memoryAdviceDto({ version_id: ID }));
@@ -426,14 +431,14 @@ describe("实例详情：头图与标签", () => {
     });
     /** 「N 更新」那一层挂载时的起点：弹出的从透明起，不弹的一挂上就是终态。 */
     const chipOpacity = async (modCount: number | null) => {
-      const pending = deferred<UpdateCandidate[]>();
+      const pending = deferred<ModUpdatesDto>();
       ipc.overrides.set("check_updates", () => pending.promise);
       instances = instances.map((i) => (i.id === ID ? { ...i, mod_count: modCount } : i));
       resetRecorderKeepOverrides();
       await open("overview");
       expect(byRole("tab", /^Mod/).textContent).toBe(modCount === null ? "Mod" : `Mod${modCount}`);
       await act(async () => {
-        pending.resolve([sodiumUpdate()]);
+        pending.resolve(checkResult([sodiumUpdate()]));
         await settle(20);
       });
       expect(byRole("tab", /^Mod/).textContent).toBe("Mod1 更新");

@@ -228,15 +228,17 @@ describe("移除", () => {
 });
 
 describe("更新检查与更新", () => {
-  it("只报本实例 MC 版本与加载器下真正更新的版本，按文件名排序", async () => {
-    const found = await checkUpdates(MOCK_MOD_INSTANCE);
+  it("只报本实例 MC 版本与加载器下真正更新的版本，按文件名排序；查过的文件按启用态文件名列全", async () => {
+    const { checked, candidates: found } = await checkUpdates(MOCK_MOD_INSTANCE);
+    // 没有更新的、停用的、没有来源的也算查过
+    expect(checked).toEqual(["AANobbMI-0.5.3.jar", "P7dR8mSH-0.92.2.jar", "gvQqBUqZ-0.11.2.jar", "handmade-1.0.jar"]);
     expect(found.map((c) => [c.file_name, c.current_version_id, c.latest.version_id])).toEqual([
       ["AANobbMI-0.5.3.jar", "sodium-053", "sodium-060"],
       ["P7dR8mSH-0.92.2.jar", "fapi-0922", "fapi-0927"],
     ]);
     expect(found[0]).toMatchObject({ title: "Sodium", current_version_number: "0.5.3", latest: { version_number: "0.6.0" } });
     // 原版实例没有加载器，一个都不查。
-    expect(await checkUpdates("1.21")).toEqual([]);
+    expect(await checkUpdates("1.21")).toEqual({ checked: [], candidates: [] });
   });
 
   it("更新留 .old 备份并记更新事件；可回滚，回滚后旧版与卷宗身份复原", async () => {
@@ -427,7 +429,7 @@ describe("批量启停", () => {
 
 describe("忽略与锁定更新", () => {
   const SODIUM = "AANobbMI-0.5.3.jar";
-  const updatable = async () => (await checkUpdates(MOCK_MOD_INSTANCE)).map((c) => [c.file_name, c.latest.version_id]);
+  const updatable = async () => (await checkUpdates(MOCK_MOD_INSTANCE)).candidates.map((c) => [c.file_name, c.latest.version_id]);
   const holdOf = async (fileName: string) => (await listMods(MOCK_MOD_INSTANCE)).find((m) => m.file_name === fileName)?.source?.update_hold;
 
   it("忽略后检查更新不再含这一项，列表出参带上设置；恢复后重新出现", async () => {
@@ -506,7 +508,7 @@ describe("忽略与锁定更新", () => {
 });
 
 describe("更新候选按发布通道过滤", () => {
-  const sodium = async () => (await checkUpdates(MOCK_MOD_INSTANCE)).find((c) => c.file_name === "AANobbMI-0.5.3.jar");
+  const sodium = async () => (await checkUpdates(MOCK_MOD_INSTANCE)).candidates.find((c) => c.file_name === "AANobbMI-0.5.3.jar");
 
   it("当前是正式版、候选只有测试版：不报", async () => {
     setMockVersionChannel("modrinth", "sodium-060", "beta");

@@ -3112,7 +3112,7 @@ export class LauncherStore {
    * 还会给它反查身份写卷宗；那边没有可更新的，组合任务就零项做完，原任务被误记为完成。
    */
   private async pendingUpdates(versionId: string, gameDir: string, items: UpdateItem[]): Promise<UpdateItem[]> {
-    const candidates = await modsIpc.checkUpdates(versionId, gameDir);
+    const { candidates } = await modsIpc.checkUpdates(versionId, gameDir);
     return items.flatMap((item) => {
       const current = candidates.find((c) => c.latest.platform === item.platform && c.latest.project_id === item.projectId);
       if (current === undefined || current.current_version_id === item.modVersionId) return [];
@@ -5411,7 +5411,7 @@ export class LauncherStore {
       },
       async updateMod(instanceId, fileName) {
         store.assertModsEditable(instanceId);
-        const candidate = (await modsIpc.checkUpdates(instanceId)).find((c) => c.file_name === fileName);
+        const candidate = (await modsIpc.checkUpdates(instanceId)).candidates.find((c) => c.file_name === fileName);
         if (candidate === undefined) throw new Error(`${fileName} 没有可用的更新`);
         store.enqueueUpdate(instanceId, candidate);
       },
@@ -5451,7 +5451,7 @@ export class LauncherStore {
         store.assertModsEditable(instanceId);
         let found: readonly modsIpc.UpdateCandidate[];
         if (picked === undefined) {
-          found = await modsIpc.checkUpdates(instanceId);
+          found = (await modsIpc.checkUpdates(instanceId)).candidates;
           if (found.length === 0) {
             store.pushToast("info", TOAST_COPY.allModsLatest);
             return;
