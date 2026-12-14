@@ -1069,7 +1069,10 @@ async fn body_images_from_any_host_share_the_thumb_cache() {
     ));
 
     // 生产的规矩：名单外只认 https，不发请求
-    let strict = BodyImageNet::new(petalfall_base::http::build_guarded_client(false).unwrap());
+    let strict = BodyImageNet::new(
+        petalfall_base::http::build_guarded_client(false).unwrap(),
+        petalfall_base::dns_fallback::DnsFallback::default(),
+    );
     let err = fx
         .service
         .body_image_register("http://i.imgur.com/a.png", &strict)

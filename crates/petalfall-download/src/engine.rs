@@ -47,6 +47,7 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use petalfall_base::PathLocks;
+use petalfall_base::dns_fallback::DnsFallback;
 use petalfall_base::error_with_causes;
 use petalfall_base::fs::{Md5Hasher, Sha1Hasher, Sha256Hasher};
 use petalfall_base::http::HttpConfig;
@@ -1124,8 +1125,9 @@ impl Downloader {
                     client: clients[lane].clone(),
                     policy: Arc::clone(policy),
                     lane,
-                    check_local_dns: !policy.allow_lan()
-                        && !matches!(self.guarded_http.proxy, ProxySetting::Direct),
+                    check_local_dns: (!policy.allow_lan()
+                        && !matches!(self.guarded_http.proxy, ProxySetting::Direct))
+                    .then(|| self.guarded_http.dns_fallback.clone()),
                 }
             }
         };
@@ -1411,8 +1413,8 @@ enum Via {
         client: reqwest::Client,
         policy: Arc<HostPolicy>,
         lane: usize,
-        /// 代理可能生效且不放行局域网时，发请求前先做一次尽力而为的本地解析判定。
-        check_local_dns: bool,
+        /// 代理可能生效且不放行局域网时，发请求前先做一次尽力而为的本地解析判定，用这份公共 DNS 兜底的记录。
+        check_local_dns: Option<DnsFallback>,
     },
 }
 
@@ -1497,7 +1499,15 @@ impl Via {
                 check_local_dns,
                 ..
             } => {
-                follow_guarded_redirects(client, policy, *check_local_dns, url, range, cancel).await
+                follow_guarded_redirects(
+                    client,
+                    policy,
+                    check_local_dns.as_ref(),
+                    url,
+                    range,
+                    cancel,
+                )
+                .await
             }
         }
     }
@@ -1509,7 +1519,7 @@ impl Via {
 async fn follow_guarded_redirects(
     client: &reqwest::Client,
     policy: &HostPolicy,
-    check_local_dns: bool,
+    check_local_dns: Option<&DnsFallback>,
     url: &str,
     range: Option<&str>,
     cancel: Option<&CancellationToken>,
@@ -1528,13 +1538,16 @@ async fn follow_guarded_redirects(
                 reason,
             });
         }
-        if check_local_dns {
-            until_cancelled(cancel, petalfall_base::http::check_host_not_lan(&hop))
-                .await?
-                .map_err(|reason| Error::HostRefused {
-                    url: hop.as_str().to_owned(),
-                    reason,
-                })?;
+        if let Some(dns_fallback) = check_local_dns {
+            until_cancelled(
+                cancel,
+                petalfall_base::http::check_host_not_lan(&hop, dns_fallback),
+            )
+            .await?
+            .map_err(|reason| Error::HostRefused {
+                url: hop.as_str().to_owned(),
+                reason,
+            })?;
         }
         let mut request = client.get(hop.clone());
         if let Some(range) = range {
