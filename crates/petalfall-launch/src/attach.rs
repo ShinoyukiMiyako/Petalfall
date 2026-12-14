@@ -711,6 +711,7 @@ mod tests {
         assert!(end.report.terminated_by_launcher);
         assert_eq!(end.report.code, Some(1));
         assert!(!crate::process::detect_crash(&end.report));
+        drop(end);
         assert!(!switch.kill().await.unwrap());
     }
 

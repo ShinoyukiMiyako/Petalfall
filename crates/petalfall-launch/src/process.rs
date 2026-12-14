@@ -88,7 +88,8 @@ pub struct SessionEnd {
     /// 收尾正常时保持打开交还调用方；收尾不正常时日志已在这里写完结局关闭，为 `None`。
     pub log: Option<SessionLog>,
     pub failure: Option<SessionFailure>,
-    /// 进程退出之后仍会到达的结束请求，调用方收尾期间（执行退出后命令时）照样要响应。
+    /// 进程退出之后仍会到达的结束请求，调用方收尾期间（执行退出后命令时）照样要响应。放下它之前，
+    /// [`KillSwitch::kill`] 一直等着回执；放下之后才报告没有可结束的进程。
     pub kill_requests: KillRequests,
 }
 
@@ -1677,7 +1678,8 @@ mod tests {
             .unwrap();
         assert!(end.report.terminated_by_launcher);
         assert!(!detect_crash(&end.report));
-        // 会话结束后句柄还能用，只是报告没有可结束的进程。
+        // 收尾的一方放下结束产物之后句柄还能用，只是报告没有可结束的进程。
+        drop(end);
         assert!(!switch.kill().await.unwrap());
     }
 
