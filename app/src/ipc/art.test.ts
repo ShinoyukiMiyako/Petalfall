@@ -188,13 +188,13 @@ describe("材质 mock", () => {
     expect((await rejection(thumbRegister("not a url"))).code).toBe("invalid_argument");
   });
 
-  it("介绍配图：任意 https 主机返回地址的 SHA-1 作键，名单内主机照缩略图也认 http", async () => {
+  it("介绍与更新日志里的配图：任意 https 主机返回地址的 SHA-1 作键，名单内主机照缩略图也认 http", async () => {
     for (const url of ["https://i.imgur.com/YTuxxOL.png", "https://raw.githubusercontent.com/a/b/main/c.png", "http://media.forgecdn.net/attachments/1/2/a.png"]) {
       expect(await bodyImageRegister(url)).toBe(createHash("sha1").update(url).digest("hex"));
     }
   });
 
-  it("介绍配图：名单外的 http、带账户信息、写成局域网或本机地址的报 invalid_argument", async () => {
+  it("介绍与更新日志里的配图：名单外的 http、带账户信息、写成局域网或本机地址的报 invalid_argument", async () => {
     for (const url of ["http://i.imgur.com/a.png", "https://user:pass@i.imgur.com/a.png", "https://127.0.0.1/a.png", "https://192.168.1.10/a.png", "https://[::1]/a.png", "not a url"]) {
       expect((await rejection(bodyImageRegister(url))).code, url).toBe("invalid_argument");
     }

@@ -116,7 +116,7 @@ function createSlots(limit: number): Slots {
 
 const bodySlots = createSlots(BODY_IMAGE_SLOTS);
 
-/** 经外壳登记，拿到可直接 fetch 的地址。介绍配图要先排到名额，登记完（不论成败）就归还：取协议地址与解码都在本机。 */
+/** 经外壳登记，拿到可直接 fetch 的地址。介绍与更新日志里的配图要先排到名额，登记完（不论成败）就归还：取协议地址与解码都在本机。 */
 async function register(resolve: RemoteImageResolver, url: string, scope: RemoteImageScope, signal: AbortSignal): Promise<string> {
   if (scope === "thumb") return resolve(url, scope);
   const release = await bodySlots.acquire(signal);
@@ -149,7 +149,7 @@ async function decode(src: string, maxEdge: number, signal: AbortSignal) {
 
 /**
  * 加载一张远程图。url 为 null 或 enabled 为 false 时不加载（idle）。maxEdge 为解码后保留的最长边（设备像素）。
- * scope 决定后端认哪些主机，介绍配图（body）还要排名额，见 BODY_IMAGE_SLOTS。
+ * scope 决定后端认哪些主机，介绍与更新日志里的配图（body）还要排名额，见 BODY_IMAGE_SLOTS。
  * 失败（解析、网络、解码任一步）记一条 warn 并返回 failed，调用方显示回落图形，不显示裂图。
  * 同一张图已经就绪后 maxEdge 变了（窗口缩放跨档、换到 dpr 不同的屏幕）：照旧给出旧位图，按新上限解好再换上，
  * 不回到 loading，卡面不闪回占位；这次重解失败也留着旧位图。
