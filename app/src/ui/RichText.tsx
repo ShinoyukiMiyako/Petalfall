@@ -1,7 +1,7 @@
 // 受限富文本的渲染：只画 richtext-parse.ts 节点树里的几种节点，不注入原始 HTML。资源介绍正文、Mod 更新日志、启动器更新说明、使用须知与隐私说明共用。
 // 链接的点击（含中键）一律拦下，交给外壳注入的打开方式：打开外部网址只有一个出口，打开失败有提示。
 // 配图与平台图标走同一条远程取图路径（经外壳登记、解码成位图画进 Canvas）：WebView 不直接请求图床，动图只显示首帧。
-// 资源介绍正文的配图主机不限（imageScope 为 body），其余几处与平台图标一样只认几个图片域名。
+// 资源介绍正文与 Mod 更新日志的配图主机不限（imageScope 为 body），其余几处与平台图标一样只认几个图片域名。
 
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { prepareDisplayCanvas, useDevicePixelRatio } from "../art/illustrations/canvas";
@@ -37,7 +37,7 @@ export function richImageBox(declared: ImageSize | undefined, natural: { width: 
 
 interface RichImageProps {
   src: string;
-  /** 读屏念的文字。 */
+  /** 读屏念的文字；取不到图、位置还留着时也写在空位中央。 */
   label: string;
   size: ImageSize | undefined;
   /** 取不到图时写在原处的文字；为 null 时整个不画。 */
@@ -55,6 +55,7 @@ export const HOLD_FAILED_AFTER_MS = 1000;
 
 /**
  * 失败得晚、占着位置的配图：正在视口里就先留着这块空位，等它离开视口再收起，当场收起的话下面的内容整片往上跳。
+ * 空位中央写出替代文字，读者看得出这里原本是什么，链接里的横幅也仍能点。
  * 在视口上方收起时浏览器的滚动锚定会把滚动位置补回来，看得见的内容不动。返回 true 表示还留着。
  */
 function useHoldWhileVisible(ref: RefObject<Element | null>, failedInPlace: boolean): boolean {
@@ -107,6 +108,7 @@ function RichImage({ src, label, size, fallback }: RichImageProps) {
       style={box === null ? undefined : { width: box.width, aspectRatio: `${box.width} / ${box.height}` }}
     >
       {ready && <canvas ref={canvasRef} className={styles.canvas} />}
+      {holding && label !== "" && <span className={styles.imageAlt}>{label}</span>}
     </span>
   );
 }
@@ -272,7 +274,7 @@ export interface RichTextProps {
   /** 由 parseMarkdown / parseHtml / parseBody 得到的节点树；解析放在调用方，便于按原文缓存。 */
   blocks: readonly Block[];
   className?: string;
-  /** 配图按哪种来源登记：资源介绍正文传 body（主机不限），其余几处用默认的 thumb（只认几个图片域名）。 */
+  /** 配图按哪种来源登记：资源介绍正文与 Mod 更新日志传 body（主机不限），其余几处用默认的 thumb（只认几个图片域名）。 */
   imageScope?: RemoteImageScope;
 }
 

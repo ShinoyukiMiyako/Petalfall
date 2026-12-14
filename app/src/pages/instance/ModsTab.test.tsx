@@ -24,7 +24,7 @@ import type { IpcRecorder } from "../../test/fake-bridge";
 import { bootOverrides, callsOf, configDto, deferred, instanceDto, resetRecorder, settle } from "../../test/launcher";
 import { modpackSyncStatusDto, modpackUpdateCheckDto } from "../../test/modpack-update";
 import type { ManagedModDto } from "../../state/queries/modpack";
-import { RemoteImageProvider } from "../../ui/remote-image";
+import { RemoteImageProvider, type RemoteImageResolver, type RemoteImageScope } from "../../ui/remote-image";
 import { ROW_HEIGHT } from "../../ui/Table";
 import { MODS_COPY, UPDATE_PREVIEW_COPY } from "./copy";
 import InstancePage from "./index";
@@ -101,6 +101,13 @@ let mods: InstalledMod[];
 let updates: UpdateCandidate[];
 /** 依赖体检的问题；关系图与孤儿由 reportFor 按 mods 现算。 */
 let depIssues: DependencyIssue[];
+/** 经外壳登记的远程图片：地址与按哪种来源登记。 */
+let imageRequests: { url: string; scope: RemoteImageScope }[];
+
+const resolveImage: RemoteImageResolver = (url, scope) => {
+  imageRequests.push({ url, scope });
+  return Promise.resolve(url);
+};
 
 function Probe() {
   nav = useNav();
@@ -120,7 +127,7 @@ function Providers({ children }: { children: ReactNode }) {
       <AppearanceProvider initial={DEFAULT_APPEARANCE}>
         <LauncherProvider>
           <ShellProvider>
-            <RemoteImageProvider resolve={(url) => Promise.resolve(url)}>
+            <RemoteImageProvider resolve={resolveImage}>
               {children}
               <OverlayRoot />
             </RemoteImageProvider>
@@ -344,6 +351,7 @@ beforeEach(() => {
   ];
   updates = [];
   depIssues = [];
+  imageRequests = [];
   bootOverrides(ipc, { instances, config: configDto() });
   ipc.overrides.set("list_instances", () => instances);
   ipc.overrides.set("art_status", () => ({ source: null, panorama: false }));
@@ -2006,6 +2014,32 @@ describe("更新预览", () => {
     expect(textOf(dialog())).not.toContain("无法获取更新日志");
     // 日志失败不影响勾选与确认
     expect(textOf(dialog())).toContain("已勾选 3/3");
+  });
+
+  it("更新日志里的配图与资源介绍一样不限主机：图床上的图按介绍配图登记", async () => {
+    // 配图一挂上就算进了视口；这里只看登记，取回的地址一律 404
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        private readonly callback: IntersectionObserverCallback;
+        constructor(callback: IntersectionObserverCallback) {
+          this.callback = callback;
+        }
+        observe(target: Element) {
+          this.callback([{ isIntersecting: true, target } as unknown as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+        }
+        disconnect() {}
+      },
+    );
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 404 })));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    ipc.overrides.set("mod_update_changelog", () => ({ version_id: "AANobbMI-1.1", format: "markdown", body: "- 修好了夜视闪烁\n\n![对比](https://i.imgur.com/night-vision.png)" }));
+    await open();
+    click(button("全部更新 · 3"));
+    await flush();
+    click(button("Sodium 的更新日志", dialog()));
+    await flush();
+    expect(imageRequests.filter((r) => r.url.startsWith("https://i.imgur.com/"))).toEqual([{ url: "https://i.imgur.com/night-vision.png", scope: "body" }]);
   });
 
   /** 定宽文案槽里叠着的全部候选与当前这条。 */

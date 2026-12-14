@@ -36,8 +36,14 @@ const PAGE = parseBody(
   "markdown",
 );
 
+// 写了宽高、过了一阵才取不到的横幅与配图：一直摆在视口里，留着位置，空位中央写出替代文字
+const SLOW = parseHtml(
+  `<p><a href="https://example.com/server"><img src="https://example.com/banner.png" alt="加入服务器" width="1000" height="200"></a></p><p><img src="https://example.com/map.png" alt="出生点地图预览" width="800" height="300"></p>`,
+);
+
 // 陈列里没有外壳登记取图的通道：配图一律当取不到，不显示
 const noImages = () => Promise.reject(new Error("陈列不取远程图"));
+const slowNoImages = () => new Promise<string>((_, reject) => setTimeout(() => reject(new Error("陈列不取远程图")), 1500));
 
 // 陈列跑在开发服务器的浏览器页里，链接直接开新标签页即可
 const openInTab = (url: string) => {
@@ -66,6 +72,13 @@ export const gallery: GalleryEntry = {
             <RichText blocks={PAGE} />
           </div>
         </GalleryRow>
+        <RemoteImageProvider resolve={slowNoImages}>
+          <GalleryRow label="过了一阵才取不到的配图">
+            <div style={{ width: 480 }}>
+              <RichText blocks={SLOW} imageScope="body" />
+            </div>
+          </GalleryRow>
+        </RemoteImageProvider>
       </ExternalLinkProvider>
     </RemoteImageProvider>
   ),

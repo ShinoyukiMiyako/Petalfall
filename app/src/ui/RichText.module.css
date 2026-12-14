@@ -78,6 +78,29 @@
   opacity: 0;
 }
 
+/* 留着的空位中央写出替代文字，盖在空位上、不撑开它；字比正文小一档，长的在空位里折行，放不下的裁掉 */
+.imageAlt {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sk-space-6);
+  overflow: hidden;
+  color: var(--sk-text-2);
+  font-size: var(--sk-fs-small);
+  line-height: var(--sk-lh-small);
+  text-align: center;
+  animation: reveal var(--sk-dur-reveal) var(--sk-ease-out);
+}
+
+/* 链接里的写成链接文字：行内块挡住了链接下划线的传递，这里补上 */
+.link .imageAlt {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* 只动透明度：减少动画时照样淡入，与缩略图、封面的远程图一致 */
 .canvas {
   position: relative;
