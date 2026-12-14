@@ -5513,7 +5513,7 @@ describe("实例详情：存档备份", () => {
     ipc.overrides.set("list_instances", () => instances);
     await openBackups();
     const dlg = backupsDialog();
-    expect(dlg.textContent).toContain(`「游戏启动后」已选择「关闭${APP_NAME}」，游戏退出时将不会自动备份存档。可在设置 · 常规中更改。`);
+    expect(dlg.textContent).toContain(`「游戏启动后」已选择「关闭${APP_NAME}」，游戏退出时将不会自动备份存档。可在「设置 · 常规」中更改。`);
     expect(dlg.textContent).toContain("可立即备份一份。");
     expect(dlg.textContent).not.toContain("将自动备份游玩过的存档");
     click(button("去设置", dlg));
@@ -5550,7 +5550,7 @@ describe("实例详情：存档备份", () => {
     bootOverrides(ipc, { instances, config: configDto({ memory: { max_mb: 4096, min_mb: null, auto: false }, world_backup: { auto: false, keep_per_world: 5, max_total_gb: 20 } }) });
     ipc.overrides.set("list_instances", () => instances);
     await openBackups();
-    expect(backupsDialog().textContent).toContain("自动备份已关闭，可在设置 · 游戏中开启。");
+    expect(backupsDialog().textContent).toContain("自动备份已关闭，可在「设置 · 游戏」中开启。");
     click(button("去设置", backupsDialog()));
     await flush();
     expect(nav.route).toEqual({ page: "settings", section: "game" });

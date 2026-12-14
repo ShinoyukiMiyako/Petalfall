@@ -26,12 +26,12 @@ export const STEP_COPY: Readonly<Record<StepId, { name: string; title: string; d
   download: {
     name: "下载",
     title: "如何处理受限的 CurseForge 文件",
-    desc: `CurseForge 上部分作者不允许启动器下载自己的文件。默认在遇到时列出清单，需到网页手动下载。也可由${APP_NAME}直接下载。后续可在 设置 > 下载 中更改。`,
+    desc: `CurseForge 上部分作者不允许启动器下载自己的文件。默认在遇到时列出清单，需到网页手动下载。也可由${APP_NAME}直接下载。后续可在「设置 · 下载」中更改。`,
   },
   appearance: {
     name: "外观",
     title: "选择外观",
-    desc: "可随时在 设置 > 外观 中更改。",
+    desc: "可随时在「设置 · 外观」中更改。",
   },
 };
 

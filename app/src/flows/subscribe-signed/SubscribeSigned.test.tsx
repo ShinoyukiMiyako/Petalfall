@@ -504,7 +504,7 @@ describe("SubscribeSigned 首次订阅确认页", () => {
       const box = restrictedConfirmDialog();
       expect(titleOf(box)).toBe("此整合包依赖一项下载设置");
       expect(box.textContent).toContain(
-        `此整合包有 3 个文件的作者不允许启动器直接下载，下载这些文件依赖「设置 → 下载」中的「自动下载受限的 CurseForge 文件」，此设置目前未开启。开启后，${APP_NAME}将按文件编号生成地址直接下载。是否开启并继续订阅？`,
+        `此整合包有 3 个文件的作者不允许启动器直接下载，下载这些文件依赖「设置 · 下载」中的「自动下载受限的 CurseForge 文件」，此设置目前未开启。开启后，${APP_NAME}将按文件编号生成地址直接下载。是否开启并继续订阅？`,
       );
       expect(buttonIn(box, "开启并订阅")).toBeTruthy();
 

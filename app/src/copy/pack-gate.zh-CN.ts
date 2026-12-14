@@ -62,7 +62,7 @@ export const SIGNED_SYNC_NOTICE_COPY = {
     needs_newer_launcher: (capabilities: readonly string[]) =>
       `此整合包清单需要更高版本的${APP_NAME}才能应用（要求能力：${capabilities.join("、")}）。请先更新${APP_NAME}。`,
     restricted_files_disabled: (count: number) =>
-      `此整合包有 ${count} 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 → 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。`,
+      `此整合包有 ${count} 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 · 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。`,
     http_only_downloads: (path: string) =>
       `整合包清单使用 HTTPS，但文件「${path}」只提供不加密的 http 下载地址。HTTPS 订阅不会以不加密的方式下载文件，未应用本次更新。请联系服主改用 HTTPS 地址。`,
   },

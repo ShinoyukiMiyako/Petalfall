@@ -149,7 +149,7 @@ export const CRASH_PAGE_COPY = {
   gpuToast: "已改用独立显卡",
   gpuToastBody: (highPerformance: string) =>
     // 关掉开关只是以后不再写，已经写进 Windows 的那一条要另外改回，办法写在设置的显卡卡片里
-    `下次启动游戏时将使用 ${highPerformance}。如需改回，请查看设置 ${SETTINGS_SECTION_LABEL.java} 分区的「${GPU_COPY.title}」`,
+    `下次启动游戏时将使用 ${highPerformance}。如需改回，请查看「设置 · ${SETTINGS_SECTION_LABEL.java}」中的「${GPU_COPY.title}」`,
   memoryItem: "内存",
   javaItem: "Java",
 

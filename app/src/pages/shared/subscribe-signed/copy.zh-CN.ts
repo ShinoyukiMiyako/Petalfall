@@ -33,7 +33,7 @@ export const SUBSCRIBE_SIGNED_COPY = {
   restrictedConfirm: {
     title: "此整合包依赖一项下载设置",
     body: (count: number) =>
-      `此整合包有 ${count} 个文件的作者不允许启动器直接下载，下载这些文件依赖「设置 → 下载」中的「自动下载受限的 CurseForge 文件」，此设置目前未开启。开启后，${APP_NAME}将按文件编号生成地址直接下载。是否开启并继续订阅？`,
+      `此整合包有 ${count} 个文件的作者不允许启动器直接下载，下载这些文件依赖「设置 · 下载」中的「自动下载受限的 CurseForge 文件」，此设置目前未开启。开启后，${APP_NAME}将按文件编号生成地址直接下载。是否开启并继续订阅？`,
     confirm: "开启并订阅",
   },
   /** 清单过期提示。 */

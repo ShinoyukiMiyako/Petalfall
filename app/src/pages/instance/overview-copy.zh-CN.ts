@@ -423,8 +423,8 @@ export const WORLD_BACKUP_COPY = {
   remove: "删除",
   removeLabel: (moment: string) => `删除 ${moment} 的备份`,
   autoOnNote: (keep: number) => `游戏退出后将自动备份游玩过的存档。每个存档保留 ${keep} 份自动备份。`,
-  autoOffNote: "自动备份已关闭，可在设置 · 游戏中开启。",
-  autoSkippedNote: `「游戏启动后」已选择「关闭${APP_NAME}」，游戏退出时将不会自动备份存档。可在设置 · 常规中更改。`,
+  autoOffNote: "自动备份已关闭，可在「设置 · 游戏」中开启。",
+  autoSkippedNote: `「游戏启动后」已选择「关闭${APP_NAME}」，游戏退出时将不会自动备份存档。可在「设置 · 常规」中更改。`,
   goSettings: "去设置",
   openFolder: "打开备份文件夹",
   /** 一份备份都还没写过时备份目录还不存在，文件管理器打不开它。 */

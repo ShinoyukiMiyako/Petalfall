@@ -327,7 +327,7 @@ export const SETTINGS_COPY = {
    * 关了沿用时的第二行，存没存过都这样写：新建与整合包导入一律不套，再写「取自某实例」就成了假话。
    * 开关在设置的「游戏」分区，点名分区，让人找得到在哪里打开。
    */
-  templateDisabled: "新建实例时沿用默认设置已关闭。可在设置的「游戏」分区开启。",
+  templateDisabled: "新建实例时沿用默认设置已关闭。可在「设置 · 游戏」中开启。",
   templateError: (message: string) => `无法读取默认设置：${message}`,
   templateSave: "保存为默认",
   templateClear: "清除",

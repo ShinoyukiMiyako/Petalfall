@@ -877,7 +877,7 @@ describe("mock：新实例的默认设置", () => {
     await onCoreEvent((e) => events.push(e));
     expect((await install("关了沿用", "1.21.1", "fabric", true)).template).toEqual({ status: "skipped", reason: "disabled" });
     const stages = events.flatMap((e) => (e.kind === "stage" && e.task_id === "t-关了沿用" ? [e.message] : []));
-    expect(stages).toContain("未沿用默认设置：新建实例时沿用默认设置已在设置的「游戏」分区关闭");
+    expect(stages).toContain("未沿用默认设置：新建实例时沿用默认设置已在「设置 · 游戏」中关闭");
   });
 
   it("useTemplate 只收布尔：别的类型在登记任务之前就以 invalid_argument 拒绝", async () => {

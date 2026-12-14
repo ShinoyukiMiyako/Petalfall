@@ -44,5 +44,5 @@ export const PACK_SOURCE_COPY = {
 export const PACK_UPDATE_BLOCKED_COPY = {
   reupdate: "重新更新",
   restrictedOn: `已开启「自动下载受限的 CurseForge 文件」。清单中只保留${APP_NAME}无法直接下载的文件。如清单在开启此项前生成，点击「重新更新」将再次尝试。`,
-  restrictedOff: `在「设置 → 下载」中开启「自动下载受限的 CurseForge 文件」后，重新更新时${APP_NAME}将先尝试直接下载。`,
+  restrictedOff: `在「设置 · 下载」中开启「自动下载受限的 CurseForge 文件」后，重新更新时${APP_NAME}将先尝试直接下载。`,
 } as const;

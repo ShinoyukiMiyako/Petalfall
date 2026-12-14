@@ -465,9 +465,9 @@ export const BLOCKED_COPY = {
    * 开着时按入口说：失败任务的清单可能是打开这一项之前留下的，底栏另给「重新安装」再试；导入时的清单来自刚读的预览，已经试过直接下载。
    */
   restrictedSetting: {
-    off: (section: string, setting: string) => `在「设置 → ${section}」中开启「${setting}」后，重新安装或重新导入时${APP_NAME}将先尝试直接下载。`,
+    off: (section: string, setting: string) => `在「设置 · ${section}」中开启「${setting}」后，重新安装或重新导入时${APP_NAME}将先尝试直接下载。`,
     /** 另存任务失败后的清单：文件不装进实例，说「重新下载」。 */
-    offSave: (section: string, setting: string) => `在「设置 → ${section}」中开启「${setting}」后，重新下载时${APP_NAME}将先尝试直接下载。`,
+    offSave: (section: string, setting: string) => `在「设置 · ${section}」中开启「${setting}」后，重新下载时${APP_NAME}将先尝试直接下载。`,
     on: {
       failed: (setting: string) => `已开启「${setting}」。清单中只保留${APP_NAME}无法直接下载的文件。如清单在开启此项前生成，点击「重新安装」将再次尝试。`,
       save_failed: (setting: string) => `已开启「${setting}」。清单中只保留${APP_NAME}无法直接下载的文件。如清单在开启此项前生成，点击「重新下载」将再次尝试。`,

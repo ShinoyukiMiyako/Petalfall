@@ -355,7 +355,7 @@ describe("SignedPackCard：交互操作", () => {
     const enable = block?.querySelector<HTMLButtonElement>('[data-signed-action="enable-restricted"]');
     expect(enable?.textContent).toBe(SIGNED_SYNC_NOTICE_COPY.enableRestrictedAndUpdate);
     expect(block?.querySelector("p")?.textContent).toBe(
-      "此整合包有 5 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 → 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。",
+      "此整合包有 5 个文件的作者不允许启动器直接下载，同步这些文件依赖「设置 · 下载」中的「自动下载受限的 CurseForge 文件」。此设置目前未开启，未应用本次更新。",
     );
 
     await click('[data-signed-action="enable-restricted"]');
