@@ -100,7 +100,7 @@ pub enum Error {
     #[error("实例 {id} 的版本 JSON 不可用：{reason}")]
     Broken { id: String, reason: String },
 
-    /// 存档备份的 zip 读不了或写不成（不是 zip、条目坏了、解压后大小对不上等）。
+    /// 存档备份的 zip 读不了（不是 zip、条目坏了、解压后大小对不上等）。只用于读备份，打包时写 zip 失败报 [`Error::Io`]。
     #[error("存档备份 {path} 读写失败：{reason}")]
     BackupArchive { path: PathBuf, reason: String },
 
@@ -141,6 +141,7 @@ pub enum Error {
 
     /// 要备份或导出的存档里有打不进包的项：符号链接、目录联接，或名字不是合法的 Unicode。`path` 是存档文件夹，
     /// `entry` 是那一项相对它的路径（以 `/` 连接，认不出的字换成替换字符），`rule` 取 `symlink` 或 `not_unicode`。
+    /// 存档文件夹自己的名字不是合法的 Unicode 时，`path` 是它所在的文件夹，`entry` 是存档文件夹名。
     #[error("{} 中的条目「{entry}」{}，无法打包", .path.display(), crate::world_backup::unsafe_entry_text(.rule))]
     WorldEntryUnpackable {
         path: PathBuf,

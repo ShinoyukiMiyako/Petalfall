@@ -188,8 +188,8 @@ pub mod code {
     /// version_id 与 phase（loading | running）是挡住它的那一局，reattaching 时两项都为 null。会话 id（task_id）
     /// 与表里某一局重复时不报这个码，报 invalid_argument，detail 为 `{ field: "taskId" }`。
     pub const BUSY: &str = "busy";
-    /// 实例正在安装、补全、改名、删除、启动、运行、改动、备份或恢复存档，或正被别的实例当作基底，暂时不能做
-    /// 这件事。detail：`{ id, activity, used_by? }`，used_by 只在 activity 为 inherited 时给出。
+    /// 实例正在安装、补全、改名、删除、启动、运行、改动、处理存档、移到其他游戏目录、复制或升级，或正被别的实例当作基底，
+    /// 暂时不能做这件事。detail：`{ id, activity, used_by? }`，used_by 只在 activity 为 inherited 时给出。
     pub const INSTANCE_BUSY: &str = "instance_busy";
     /// 有别的实例经 inheritsFrom 依赖它，不能改名或删除。detail：`{ id, dependents }`。
     pub const INSTANCE_HAS_DEPENDENTS: &str = "instance_has_dependents";
@@ -244,7 +244,8 @@ pub mod code {
     /// gone（选中的存档已经不在，world 为它在来源里的路径）。
     pub const WORLD_UNUSABLE: &str = "world_unusable";
     /// 要备份或导出的存档里有打不进包的项，什么都没写。detail：`{ path, entry, rule }`：path 是存档文件夹，entry 是那一项
-    /// 相对它的路径，rule 为 symlink（符号链接或目录联接）、not_unicode（名字不是合法的 Unicode）。
+    /// 相对它的路径，rule 为 symlink（符号链接或目录联接）、not_unicode（名字不是合法的 Unicode）。存档文件夹自己的名字
+    /// 不是合法的 Unicode 时，path 是它所在的文件夹，entry 是存档文件夹名。
     pub const WORLD_ENTRY_UNPACKABLE: &str = "world_entry_unpackable";
     /// 读写数据包的启用状态时，存档的 level.dat 读不懂，或里面没有这份记录（存档没被 1.13 及以后的版本打开过）。
     /// detail：`{ path, reason }`。
