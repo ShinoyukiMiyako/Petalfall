@@ -3,7 +3,7 @@
 // 网格是虚拟列表：截图成百上千张时只画视口附近的几行，缩略图也只取视口附近的。
 
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { ACTION_ERROR } from "../../copy/flows";
 import { formatDate } from "../../domain/format";
 import { COPY_FEEDBACK_MS } from "../../domain/limits";
@@ -126,7 +126,7 @@ export function ShotsModal({
           />
         }
       >
-        <Viewer shot={current} index={currentIndex} count={list.length} active={open} onShow={show} />
+        <Viewer shot={current} index={currentIndex} count={list.length} onShow={show} />
       </Modal>
     );
   }
@@ -330,30 +330,26 @@ function useBoxSize(ref: RefObject<HTMLElement | null>): { width: number; height
   return box;
 }
 
-function Viewer({ shot, index, count, active, onShow }: { shot: Screenshot; index: number; count: number; active: boolean; onShow(index: number): void }) {
+function Viewer({ shot, index, count, onShow }: { shot: Screenshot; index: number; count: number; onShow(index: number): void }) {
   const stage = useRef<HTMLDivElement>(null);
   const box = useBoxSize(stage);
   const hasPrevious = index > 0;
   const hasNext = index < count - 1;
 
-  // 左右方向键前后翻；焦点在输入控件里或带修饰键时不管
-  useEffect(() => {
-    if (!active) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-      const target = event.target;
-      if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select") !== null)) return;
-      if (event.key === "ArrowLeft" && hasPrevious) onShow(index - 1);
-      else if (event.key === "ArrowRight" && hasNext) onShow(index + 1);
-      else return;
-      event.preventDefault();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [active, index, hasPrevious, hasNext, onShow]);
+  // 左右方向键前后翻，只听查看区自己：全局按键归外壳管。打开大图时焦点落在查看区上（data-autofocus），点大图也回到这里；
+  // 焦点在输入控件里或带修饰键时不管
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const target = event.target;
+    if (target instanceof HTMLElement && (target.isContentEditable || target.closest("input, textarea, select") !== null)) return;
+    if (event.key === "ArrowLeft" && hasPrevious) onShow(index - 1);
+    else if (event.key === "ArrowRight" && hasNext) onShow(index + 1);
+    else return;
+    event.preventDefault();
+  };
 
   return (
-    <div className={styles.viewer}>
+    <div className={styles.viewer} tabIndex={-1} data-autofocus="" onKeyDown={onKeyDown}>
       <div ref={stage} className={styles.stage}>
         {box !== null && box.width > 0 && box.height > 0 && (
           <ShotFull key={shot.fileName} url={shot.url} thumbUrl={shot.thumbUrl} size={shot.size} box={box} failed={SHOTS_COPY.imageFailed} />
