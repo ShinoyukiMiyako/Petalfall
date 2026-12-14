@@ -20,12 +20,12 @@ use petalfall_core::instance_install::{
 };
 use petalfall_core::{
     is_safe_instance_id, BackupKind, BrokenReason, CoreError, CoverBackground, CoverImageSlot,
-    DeletionPreview, Disposer, EventSink, FailureReason, FileFault, GameSessions, IncompleteKind,
-    IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent, InstanceError,
-    InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion, IsolationOverride,
-    JavaSelection, LevelInfo, LevelSummary, LoaderChoice, LoaderKind, ManifestOverview,
-    MarkerError, MarkerSettlement, MoveFollowUp, MoveFollowUpReason, MoveOutcome, MovePreview,
-    MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable,
+    DeletionPreview, Disposer, EventSink, FailureReason, FileFault, ForgeFit, GameSessions,
+    IncompleteKind, IncompleteMarker, IncompleteOutcome, InstallSpec, InstanceContent,
+    InstanceError, InstanceInstallOutcome, InstanceRequest, InstanceSummary, InstanceVersion,
+    IsolationOverride, JavaSelection, LevelInfo, LevelSummary, LoaderChoice, LoaderKind,
+    ManifestOverview, MarkerError, MarkerSettlement, MoveFollowUp, MoveFollowUpReason, MoveOutcome,
+    MovePreview, MoveRecovery, MoveRequest, PackEntry, Petalfall, Platform, PlaySummary, Readable,
     RecoverableWorlds, RecycleBin, RepairOutcome, Resolution, TemplateInfo, TemplateOutcome,
     TemplateSkip, TextureService, VersionSettings, WorldBackup, WorldBackupList, WorldEntry,
     WorldScope,
@@ -1322,6 +1322,25 @@ pub struct LoaderVersionDto {
     pub stable: bool,
 }
 
+/// 一个可选的 OptiFine 正式版。
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OptiFineBuildDto {
+    /// 版本号，如 `HD_U_I6`；新建时原样交回。
+    pub edition: String,
+    /// 查询时给了 Forge 版本才有：这一版能不能与它一起安装。
+    pub forge_fit: Option<ForgeFitDto>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForgeFitDto {
+    Fits,
+    /// 要求的 Forge 比所选的新。
+    NeedsNewer,
+    /// 这一版不支持 Forge。
+    Unsupported,
+}
+
 /// 版本清单里的单个版本。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ManifestVersionDto {
@@ -2062,6 +2081,7 @@ pub async fn install_version(
     loader_version: Option<String>,
     target_name: String,
     use_template: Option<bool>,
+    optifine: Option<String>,
     facade: State<'_, Facade>,
     tasks: State<'_, TaskRegistry>,
     locks: State<'_, InstanceLocks>,
@@ -2079,6 +2099,7 @@ pub async fn install_version(
             loader_version,
             target_name,
             use_template: use_template.unwrap_or(false),
+            optifine,
         },
         events.sink(),
     )
@@ -2095,6 +2116,8 @@ pub(crate) struct InstallArgs {
     pub loader_version: Option<String>,
     pub target_name: String,
     pub use_template: bool,
+    /// 一起安装的 OptiFine 版本号；没有加载器时单独安装，加载器是 Forge 时放进 mods。
+    pub optifine: Option<String>,
 }
 
 pub(crate) async fn install_version_with(
@@ -2115,6 +2138,7 @@ pub(crate) async fn install_version_with(
             .transpose()?,
         loader_version: args.loader_version,
         use_template: args.use_template,
+        optifine: args.optifine,
     };
     request.validate()?;
     let name = args.target_name;
@@ -2914,6 +2938,32 @@ pub async fn list_loader_versions(
         .map(|v| LoaderVersionDto {
             version: v.version,
             stable: v.stable,
+        })
+        .collect())
+}
+
+/// 某游戏版本能安装的 OptiFine 正式版，新的在前。给了 `forge_version` 时附上每一版能否与这个 Forge 版本一起安装。
+/// 断网时退回上次的缓存，没有缓存时报错。
+#[tauri::command]
+pub async fn list_optifine_builds(
+    mc_version: String,
+    forge_version: Option<String>,
+    facade: State<'_, Facade>,
+) -> Result<Vec<OptiFineBuildDto>, CommandError> {
+    let petalfall = facade.snapshot().await;
+    Ok(petalfall
+        .list_optifine_builds(&mc_version)
+        .await?
+        .into_iter()
+        .map(|build| OptiFineBuildDto {
+            forge_fit: forge_version
+                .as_deref()
+                .map(|forge| match build.forge.fit(forge) {
+                    ForgeFit::Fits => ForgeFitDto::Fits,
+                    ForgeFit::NeedsNewer => ForgeFitDto::NeedsNewer,
+                    ForgeFit::Unsupported => ForgeFitDto::Unsupported,
+                }),
+            edition: build.edition,
         })
         .collect())
 }
@@ -4142,6 +4192,7 @@ pub(crate) mod tests {
             loader_version: None,
             target_name: name.into(),
             use_template: false,
+            optifine: None,
         }
     }
 
@@ -6546,6 +6597,7 @@ pub(crate) mod tests {
                         loader: None,
                         loader_version: None,
                         use_template: false,
+                        optifine: None,
                     },
                 },
                 1_761_800_000_000,

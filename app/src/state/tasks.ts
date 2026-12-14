@@ -486,6 +486,9 @@ export const PHASE_WEIGHT: Readonly<Record<InstallPhase, number>> = {
   loader_installer: 1,
   loader_libraries: 3,
   loader_processors: 6,
+  optifine_download: 2,
+  // 补丁程序要把游戏本体逐个类比对一遍，耗时与 Forge 的处理器相近
+  optifine_patch: 4,
   verify: 2,
   template: 1,
   modpack_download: 2,

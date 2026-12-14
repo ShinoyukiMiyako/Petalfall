@@ -6,7 +6,7 @@ import type { BaseConflictReason, TemplateSkipReason } from "../ipc/instances";
 import { APP_NAME_EN } from "../lib/app-info";
 import type { Copy } from "../lib/i18n";
 import { SETTINGS_SECTION_LABEL } from "./common.en-US";
-import { versionWithKnownLoader, versionWithLoader } from "./loader-version";
+import { optifineLabel, versionWithKnownLoader, versionWithLoader } from "./loader-version";
 import type * as zh from "./tasks.zh-CN";
 
 const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
@@ -66,7 +66,7 @@ export const TASK_KIND_LABEL = {
 const instanceMention = (name: string): string => `“${name}”`;
 
 export const TASK_TEXT = {
-  createTitle: (mcVersion, loader, loaderVersion) => `Install ${versionWithLoader(mcVersion, loader, loaderVersion, " + ")}`,
+  createTitle: (mcVersion, loader, loaderVersion, optifine) => `Install ${versionWithLoader(mcVersion, loader, loaderVersion, " + ")}${optifine === null ? "" : ` + ${optifineLabel(optifine)}`}`,
   createDetail: (name) => `New instance ${instanceMention(name)}`,
   modpackTitle: (name) => `Import modpack ${name}`,
   subscribeTitle: (name) => `Subscribe to modpack ${name}`,
@@ -140,6 +140,8 @@ export const INSTALL_PHASE_LABEL = {
   loader_installer: "Downloading loader installer",
   loader_libraries: "Downloading loader libraries",
   loader_processors: "Running the loader installer",
+  optifine_download: "Downloading OptiFine",
+  optifine_patch: "Installing OptiFine",
   verify: "Verifying game files",
   template: "Applying default settings",
   modpack_download: "Downloading the modpack",

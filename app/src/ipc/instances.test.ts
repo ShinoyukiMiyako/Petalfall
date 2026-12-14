@@ -402,6 +402,11 @@ describe("mock：新建与补全", () => {
     expect(steps("t-vanilla")).toEqual(["metadata", "libraries", "assets", "natives", "template"]);
     await run(installVersion("t-forge", mockGameDir(), "1.20.1", "forge", "47.2.0", "锻造"));
     expect(steps("t-forge")).toEqual(["metadata", "libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"]);
+    // 单独安装的 OptiFine 补齐原版后打补丁；与 Forge 一起安装的在校验之后放进 mods
+    await run(installVersion("t-optifine", mockGameDir(), "1.20.1", null, null, "光影", false, "HD_U_I6"));
+    expect(steps("t-optifine")).toEqual(["metadata", "libraries", "assets", "natives", "optifine_download", "java", "optifine_patch", "verify"]);
+    await run(installVersion("t-forge-optifine", mockGameDir(), "1.20.1", "forge", "47.3.0", "锻造光影", false, "HD_U_I6"));
+    expect(steps("t-forge-optifine").slice(-2)).toEqual(["verify", "optifine_download"]);
     // 只补全的实例走三步；照未完成标记重装的走新建那一份表，不套模板
     await run(repairInstance("t-complete", mockGameDir(), "樱花生存"));
     expect(steps("t-complete")).toEqual(["libraries", "assets", "natives"]);

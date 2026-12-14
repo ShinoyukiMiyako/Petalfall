@@ -42,7 +42,7 @@ export const UNREPAIRABLE_COPY = {
 
 export const REPAIR_REFUSED_COPY = {
   sentence: (id, reason) => `實例「${id}」無法補齊：${reason}`,
-  externalLoader: (loader) => `已安裝 ${loader}。重新安裝只支援 Fabric、Quilt、Forge 或 NeoForge，該載入器將會遺失`,
+  externalLoader: (loader) => `已安裝 ${loader}。重新安裝只支援 Fabric、Quilt、Forge、NeoForge 與單獨安裝的 OptiFine，該載入器將會遺失`,
   noLoader: "未安裝載入器，不需要重新安裝",
   loaderVersion: (loader) => `無法讀取 ${loader} 的版本號碼，不能依原樣重新安裝`,
   gameVersion: "無法讀取遊戲版本號碼，不能依原樣重新安裝",

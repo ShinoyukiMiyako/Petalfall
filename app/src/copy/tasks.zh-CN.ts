@@ -6,7 +6,7 @@ import type { InstallPhase, LoaderKind, TaskKind, TaskStatus } from "../domain/t
 import type { BaseConflictReason, TemplateSkipReason } from "../ipc/instances";
 import { APP_NAME } from "../lib/app-info";
 import { joinMixed } from "./common";
-import { versionWithKnownLoader, versionWithLoader } from "./loader-version";
+import { optifineLabel, versionWithKnownLoader, versionWithLoader } from "./loader-version";
 
 // ---------------------------------------------------------------- 下载任务
 
@@ -54,7 +54,8 @@ export const TASK_KIND_LABEL: Readonly<Record<TaskKind, string>> = {
 const instanceMention = (name: string): string => `「${name}」`;
 
 export const TASK_TEXT = {
-  createTitle: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null) => `安装 ${versionWithLoader(mcVersion, loader, loaderVersion, " + ")}`,
+  createTitle: (mcVersion: string, loader: LoaderKind, loaderVersion: string | null, optifine: string | null) =>
+    `安装 ${versionWithLoader(mcVersion, loader, loaderVersion, " + ")}${optifine === null ? "" : ` + ${optifineLabel(optifine)}`}`,
   createDetail: (name: string) => `新实例${instanceMention(name)}`,
   modpackTitle: (name: string) => `导入整合包 ${name}`,
   subscribeTitle: (name: string) => `订阅整合包 ${name}`,
@@ -149,6 +150,9 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   loader_installer: "下载加载器安装器",
   loader_libraries: "下载加载器的库文件",
   loader_processors: "执行加载器安装器",
+  optifine_download: "下载 OptiFine",
+  // 单独安装时运行 OptiFine 自带的补丁程序，生成它的库文件
+  optifine_patch: "安装 OptiFine",
   verify: "校验游戏文件",
   template: "沿用默认设置",
   modpack_download: "下载整合包",

@@ -290,6 +290,8 @@ export interface CreateInstanceSpec {
   useTemplate?: boolean;
   /** 实例就绪后接着装的开局 Mod，按勾选的顺序、API 在前；不给与空列表相同。 */
   starterMods?: StarterPick[];
+  /** 一起安装的 OptiFine 版本号（listOptiFineBuilds 给出的 edition）：原版时单独安装，Forge 时放进 mods。不给与 null 相同。 */
+  optifine?: string | null;
 }
 
 /** 导入整合包的入参：名称就是新实例的 id，入队时即可拿到。 */
@@ -4702,13 +4704,19 @@ export class LauncherStore {
         const autoPin = store.getState().sidebarPins.length < SIDEBAR_PIN_LIMIT;
         const useTemplate = spec.useTemplate === true;
         const starter = spec.starterMods === undefined ? [] : spec.starterMods;
+        const optifine = spec.optifine === undefined ? null : spec.optifine;
+        if (optifine !== null && spec.loader !== "vanilla" && spec.loader !== "forge") throw new Error(`OptiFine 不能与 ${spec.loader} 一起安装`);
         const task = store.enqueue(
           {
             kind: "game",
-            title: TASK_TEXT.createTitle(spec.mcVersion, spec.loader, spec.loaderVersion),
+            title: TASK_TEXT.createTitle(spec.mcVersion, spec.loader, spec.loaderVersion, optifine),
             detail: TASK_TEXT.createDetail(spec.name),
             instanceId: spec.name,
-            spec: { command: "install_version", args: { id: spec.mcVersion, loader, loaderVersion: loader === null ? null : spec.loaderVersion, targetName: spec.name, useTemplate, ...starterArgs(starter) } },
+            spec: {
+              command: "install_version",
+              // 不装 OptiFine 时不写这个键，命令参数与之前的版本一样
+              args: { id: spec.mcVersion, loader, loaderVersion: loader === null ? null : spec.loaderVersion, targetName: spec.name, useTemplate, ...starterArgs(starter), ...(optifine === null ? {} : { optifine }) },
+            },
           },
           { type: "create", name: spec.name, mcVersion: spec.mcVersion, loader: spec.loader, loaderVersion: spec.loaderVersion, cover: spec.cover, autoPin, starter },
           spec.name,

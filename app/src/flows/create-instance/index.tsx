@@ -9,8 +9,9 @@
 // 创建只是把安装任务放进下载队列：成功后通知「开始安装」、把新实例设为当前实例、关闭弹窗，
 // 勾选了「创建后打开」就进实例详情；失败时弹窗停在确认步，顶部给出原因。
 //
-// 确认步的开局选项（沿用默认设置、加载器的 API、性能组合）的勾选记在这里而不是确认步里：跳回前面改了加载器或版本
-// 再回来，用户动过的勾选还在。默认设置与开局 Mod 从选定加载器起就开始查，到确认步时多半已经查好。
+// 确认步的开局选项（沿用默认设置、加载器的 API、性能组合、OptiFine）的勾选记在这里而不是确认步里：跳回前面改了加载器或版本
+// 再回来，用户动过的勾选还在。默认设置、开局 Mod 与 OptiFine 从选定加载器起就开始查，到确认步时多半已经查好。
+// OptiFine 只在原版（单独安装）与 Forge（放进 mods）时出现，装的是能装的最新正式版。
 
 import { AnimatePresence, motion, useComposedRefs, useIsPresent, useReducedMotionConfig, type AnimationDefinition } from "framer-motion";
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref } from "react";
@@ -29,7 +30,7 @@ import { useNav, useShell } from "../../shell/shell";
 import { useRunner } from "../../shell/useRunner";
 import type { FlowProps } from "../../state/flows";
 import { shallowArrayEqual, useLauncherActions, useLauncherSelector, useNow } from "../../state/launcher";
-import { useLoaderVersions, useManifest, useVersionRequirements } from "../../state/queries/catalog";
+import { useLoaderVersions, useManifest, useOptiFineBuilds, useVersionRequirements } from "../../state/queries/catalog";
 import { useStarterMods, useTemplateInfo } from "../../state/queries/starter";
 import { canPinMore } from "../../state/selectors";
 import { Appear } from "../../ui/Appear";
@@ -50,6 +51,9 @@ import {
   manifestProblem,
   newInstanceIsolated,
   NO_PICKS,
+  offersOptiFine,
+  optifineBlock,
+  optifineChoice,
   optionChecked,
   recommendedLoaderVersion,
   STARTER_API,
@@ -254,7 +258,13 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
   // ---- 开局选项
   const template = useTemplateInfo();
   const starter = useStarterMods(loader, version === null ? null : version.id);
-  const isolated = settings === null || version === null ? null : newInstanceIsolated(settings.isolationPolicy, loader, version.type);
+  // Forge 要等版本号定下来才知道哪一版 OptiFine 合得来
+  const optifineOffered = offersOptiFine(loader);
+  const optifineBuilds = useOptiFineBuilds(optifineOffered && version !== null && (loader === "vanilla" || loaderVersion !== null) ? version.id : null, loader === "forge" ? loaderVersion : null);
+  const optifineUnavailable = optifineOffered ? optifineBlock(optifineBuilds) : null;
+  const optifine = optifineBuilds.status === "ready" ? optifineChoice(optifineBuilds.data) : null;
+  const optifineChecked = optifineOffered && optionChecked(optifineUnavailable, picks.optifine, false);
+  const isolated = settings === null || version === null ? null : newInstanceIsolated(settings.isolationPolicy, loader, version.type, optifineChecked);
   const templateUnavailable = templateBlock(template, isolated);
   const hasApi = STARTER_API[loader] !== undefined;
   const apiUnavailable = hasApi ? starterBlock(starter, "api") : null;
@@ -263,6 +273,7 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
     template: optionChecked(templateUnavailable, picks.template, true),
     api: hasApi && optionChecked(apiUnavailable, picks.api, true),
     performance: loader !== "vanilla" && optionChecked(performanceUnavailable, picks.performance, false),
+    optifine: optifineChecked,
   };
 
   const visible = visibleSteps(loader);
@@ -337,8 +348,10 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
     setCreating(true);
     // 上一次的失败横幅留到这一次有结果：先清空再插回，整步内容会上跳再被推下
     const starterMods = starter.status === "ready" ? starterSelection(starter.data, checked.api, checked.performance) : [];
+    if (checked.optifine && optifine === null) throw new Error("勾选了 OptiFine 却没有能装的版本");
+    const optifineEdition = checked.optifine && optifine !== null ? optifine.edition : null;
     const result = await run(
-      () => actions.createInstance({ name: trimmed, mcVersion: version.id, loader, loaderVersion, cover: cover.block, useTemplate: checked.template, starterMods }),
+      () => actions.createInstance({ name: trimmed, mcVersion: version.id, loader, loaderVersion, cover: cover.block, useTemplate: checked.template, starterMods, optifine: optifineEdition }),
       ACTION_ERROR.createInstance,
     );
     if (!result.ok) {
@@ -437,6 +450,10 @@ export default function CreateInstanceFlow({ preset, onClose }: FlowProps<"creat
               starter,
               apiBlock: apiUnavailable,
               performanceBlock: performanceUnavailable,
+              optifine: optifineBuilds,
+              optifineBlock: optifineUnavailable,
+              optifineEdition: optifine === null ? null : optifine.edition,
+              forgeVersion: loader === "forge" ? loaderVersion : null,
               checked,
               onPick: (key, value) => setPicks((p) => ({ ...p, [key]: value })),
               now,

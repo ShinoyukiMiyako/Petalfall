@@ -62,7 +62,7 @@ export const UNREPAIRABLE_COPY = {
 /** 补全、重新安装加载器被拒的整句与加载器不能原样装回的原因。简体中文界面直接用后端原文（与这里逐字相同），这几条是译表的底本。 */
 export const REPAIR_REFUSED_COPY = {
   sentence: (id: string, reason: string) => `实例 ${id} 无法补全：${reason}`,
-  externalLoader: (loader: string) => `已安装 ${loader}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失`,
+  externalLoader: (loader: string) => `已安装 ${loader}。重新安装只支持 Fabric、Quilt、Forge、NeoForge 与单独安装的 OptiFine，该加载器将丢失`,
   noLoader: "未安装加载器，无需重新安装",
   loaderVersion: (loader: string) => `无法读取 ${loader} 的版本号，不能按原样重新安装`,
   gameVersion: "无法读取游戏版本号，不能按原样重新安装",

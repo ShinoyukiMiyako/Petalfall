@@ -11,6 +11,11 @@ export function versionWithLoader(mcVersion: string, loader: LoaderKind, loaderV
   return `${mcVersion}${sep}${LOADER_NAME[loader]} ${loaderVersion}`;
 }
 
+/** OptiFine 的一版按它自己的写法显示：HD_U_I6 写作 OptiFine HD U I6。 */
+export function optifineLabel(edition: string): string {
+  return `OptiFine ${edition.replaceAll("_", " ")}`;
+}
+
 /** 加载器的版本号可能不知道：知道几项写几项，用间隔号隔开。 */
 export function versionWithKnownLoader(mcVersion: string, loader: LoaderKind, loaderVersion: string | null): string {
   return loader !== "vanilla" && loaderVersion === null ? `${mcVersion} · ${LOADER_NAME[loader]}` : versionWithLoader(mcVersion, loader, loaderVersion, " · ");

@@ -16,10 +16,15 @@ describe("重新安装加载器", () => {
     expect(canReinstallLoader(inst("vanilla"))).toBe(false);
   });
 
-  it("叠着 OptiFine 或 LiteLoader 时重装会把它们丢掉，只有它们的实例也装不了", () => {
+  it("叠着 OptiFine 或 LiteLoader 时重装会把它们丢掉；只有 LiteLoader 的实例也装不了", () => {
     expect(canReinstallLoader(inst("forge", ["optifine"]))).toBe(false);
     expect(canReinstallLoader(inst("fabric", ["liteloader"]))).toBe(false);
-    expect(canReinstallLoader(inst("vanilla", ["optifine"]))).toBe(false);
+    expect(canReinstallLoader(inst("vanilla", ["liteloader"]))).toBe(false);
+    expect(canReinstallLoader(inst("vanilla", ["optifine", "liteloader"]))).toBe(false);
+  });
+
+  it("单独安装的 OptiFine 装回同一版", () => {
+    expect(canReinstallLoader(inst("vanilla", ["optifine"]))).toBe(true);
   });
 
   it("新建还没落盘的占位项没有版本 JSON 可读", () => {

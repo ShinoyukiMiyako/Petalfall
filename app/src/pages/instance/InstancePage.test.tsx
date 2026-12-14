@@ -3902,13 +3902,23 @@ describe("实例详情：设置", () => {
 
     it.each<[string, Partial<InstanceDto>]>([
       ["原版实例没有加载器可装", { loaders: [] }],
-      ["只有 OptiFine", { loaders: [{ kind: "optifine", version: "1.21.1_HD_U_J1" }] }],
+      ["Forge 上叠着 OptiFine，重装会把它丢掉", { loaders: [{ kind: "forge", version: "52.0.20" }, { kind: "optifine", version: "1.21.1_HD_U_J1" }] }],
       ["Fabric 上叠着 LiteLoader，重装会把它丢掉", { loaders: [{ kind: "fabric", version: "0.16.10" }, { kind: "liteloader", version: "1.12.2" }] }],
     ])("%s：没有这一行，补全照常", async (_name, patch) => {
       patchInstance(patch);
       await open("settings");
       expect(text()).not.toContain("重新安装加载器");
       expect(button("补全").disabled).toBe(false);
+    });
+
+    it("单独安装的 OptiFine 也能重新安装：排的是同一个带 reinstallLoader 的补全任务", async () => {
+      ipc.overrides.set("repair_instance", () => new Promise(() => undefined));
+      patchInstance({ loaders: [{ kind: "optifine", version: "1.21.1_HD_U_J1" }] });
+      await open("settings");
+      expect(text()).toContain("重新安装加载器");
+      click(button("重新安装"));
+      await flush();
+      expect(callsOf(ipc, "repair_instance")).toMatchObject([{ id: ID, reinstallLoader: true }]);
     });
 
     it("整合包没导入完：这里只给重新导入，重装加载器补不回缺的 Mod", async () => {

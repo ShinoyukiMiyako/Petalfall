@@ -1160,6 +1160,7 @@ mod tests {
                         loader: None,
                         loader_version: None,
                         use_template: false,
+                        optifine: None,
                     },
                 },
                 42,
@@ -1222,6 +1223,7 @@ mod tests {
                 loader: None,
                 loader_version: None,
                 use_template: false,
+                optifine: None,
             },
         };
         let cases = [

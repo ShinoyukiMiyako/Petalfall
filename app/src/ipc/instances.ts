@@ -80,7 +80,8 @@ export type UnrepairableDto =
 
 /**
  * 补全或重新安装加载器被拒的原因（instance_failed 的 detail.reason）。unrepairable 与列表上的 unrepairable、broken_reason 同形状，
- * broken_reason 在判定用不上版本 JSON 时为 null；其余是加载器不能原样装回：external_loader 装着 OptiFine 或 LiteLoader，no_loader 没有装
+ * broken_reason 在判定用不上版本 JSON 时为 null；其余是加载器不能原样装回：external_loader 装着 LiteLoader、叠在其他加载器上或读不出版本号的
+ * OptiFine（单独安装、读得出版本号的照原样重装），no_loader 没有装
  * 加载器，loader_version、game_version 读不出版本号。loader 是加载器显示名。
  */
 export type RepairRefusalDto =
@@ -416,6 +417,17 @@ export interface LoaderVersionDto {
   stable: boolean;
 }
 
+/** OptiFine 的一版能否与所选 Forge 一起安装：needs_newer 要求更新的 Forge，unsupported 这一版不支持 Forge。 */
+export type OptiFineForgeFit = "fits" | "needs_newer" | "unsupported";
+
+/** BMCLAPI 收录的一个 OptiFine 正式版。 */
+export interface OptiFineBuildDto {
+  /** 版本号，如 HD_U_I6；新建时原样交回。 */
+  edition: string;
+  /** 查询时给了 Forge 版本才有。 */
+  forge_fit: OptiFineForgeFit | null;
+}
+
 export interface ManifestVersionDto {
   id: string;
   /** release / snapshot / old_beta / old_alpha。 */
@@ -554,6 +566,7 @@ export const setSidebarPins = (pins: string[]): Promise<string[]> => invoke<stri
  * 原版安装时 loader 与 loaderVersion 都传 null；Forge / NeoForge 必须给 loaderVersion。
  * useTemplate 为 true 时装好后沿用默认设置（只补实例里没有的文件），结果见 InstallResultDto.template；
  * 不传与 false 相同，后端对旧任务表里重放的、没有这个键的新建任务也这样处理。
+ * optifine 是 listOptiFineBuilds 给出的版本号：原版时单独安装 OptiFine，Forge 时作为 Mod 放进 mods；其他加载器以 install_failed 拒绝。
  */
 export const installVersion = (
   taskId: string,
@@ -563,8 +576,9 @@ export const installVersion = (
   loaderVersion: string | null,
   targetName: string,
   useTemplate?: boolean,
+  optifine?: string,
 ): Promise<InstallResultDto> =>
-  invoke<InstallResultDto>("install_version", { taskId, gameDir, id, loader, loaderVersion, targetName, useTemplate });
+  invoke<InstallResultDto>("install_version", { taskId, gameDir, id, loader, loaderVersion, targetName, useTemplate, optifine });
 
 /** 默认设置的现状：有哪些文件、取自哪个实例、配置里开没开。只读。 */
 export const templateInfo = (): Promise<TemplateInfoDto> => invoke<TemplateInfoDto>("template_info");
@@ -581,7 +595,8 @@ export const clearTemplate = (): Promise<TemplateInfoDto> => invoke<TemplateInfo
 
 /**
  * 长任务：补全实例文件；新建没装完的实例照当初的内容重装。可取消。reinstallLoader 把版本 JSON 里读出的加载器原样重装一遍，
- * 版本号、Mod、配置与存档不变；读不出能原样装回的内容（原版、叠着 OptiFine 或 LiteLoader、版本号读不出来）时报 instance_failed。
+ * 版本号、Mod、配置与存档不变，单独安装的 OptiFine 同样装回同一版；读不出能原样装回的内容（原版、叠着 OptiFine 或 LiteLoader、版本号读不出来）
+ * 时报 instance_failed。
  * 上次补全败在 loader_library_missing 时，不带它也走重装。列表上补全修不好的实例（unrepairable 非空，含版本 JSON 读不出来的）
  * 补全与重装加载器都以 instance_failed 拒绝，detail 见 RepairRefusedDetail，判定与列表给的是同一个（读不出来时再读了一次盘，系统给的
  * 那段可能与列表上的不同）。
@@ -619,6 +634,10 @@ export const listManifest = (): Promise<ManifestWire> => invoke<ManifestWire>("l
 /** 某加载器对某游戏版本的全部可用版本，新的在前。 */
 export const listLoaderVersions = (loader: LoaderChoice, mcVersion: string): Promise<LoaderVersionDto[]> =>
   invoke<LoaderVersionDto[]>("list_loader_versions", { loader, mcVersion });
+
+/** 某游戏版本能安装的 OptiFine 正式版，新的在前；给了 forgeVersion 时每一版带上能否与它一起安装。断网时退回缓存。 */
+export const listOptiFineBuilds = (mcVersion: string, forgeVersion: string | null): Promise<OptiFineBuildDto[]> =>
+  invoke<OptiFineBuildDto[]>("list_optifine_builds", { mcVersion, forgeVersion });
 
 /** 新建这个游戏版本的实例需要的 Java 主版本。 */
 export const requiredJava = (mcVersion: string): Promise<number> => invoke<number>("required_java", { mcVersion });

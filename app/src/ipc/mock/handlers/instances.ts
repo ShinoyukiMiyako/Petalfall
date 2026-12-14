@@ -23,6 +23,7 @@ import {
   type LoaderChoice,
   type LoaderVersionDto,
   type ManifestWire,
+  type OptiFineBuildDto,
   type ManifestVersionDto,
   type NameRule,
   type RepairRefusalDto,
@@ -588,6 +589,34 @@ const LOADER_VERSIONS: Partial<Record<`${LoaderChoice}:${string}`, LoaderVersion
   ],
   "neoforge:1.20.1": [{ version: "47.1.106", stable: true }],
 };
+
+/** BMCLAPI 收录的 OptiFine 正式版，新的在前；forgeMin 是它声明需要的最低 Forge 版本，null 为不支持 Forge。 */
+const OPTIFINE_BUILDS: Partial<Record<string, { edition: string; forgeMin: string | null }[]>> = {
+  "1.21.1": [{ edition: "HD_U_J1", forgeMin: "52.0.16" }],
+  "1.20.1": [
+    { edition: "HD_U_I6", forgeMin: "47.2.18" },
+    { edition: "HD_U_I5", forgeMin: "47.0.35" },
+  ],
+  "1.12.2": [{ edition: "HD_U_G5", forgeMin: "14.23.5.2847" }],
+};
+
+/** 点分数字版本号逐段比较，只给假后端比 Forge 版本用。 */
+function compareDotted(a: string, b: string): number {
+  const left = a.split(".").map(Number);
+  const right = b.split(".").map(Number);
+  for (let i = 0; i < Math.max(left.length, right.length); i++) {
+    const diff = (left[i] ?? 0) - (right[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+function mockOptiFineBuilds(mcVersion: string, forgeVersion: string | null): OptiFineBuildDto[] {
+  return (OPTIFINE_BUILDS[mcVersion] ?? []).map((build) => ({
+    edition: build.edition,
+    forge_fit: forgeVersion === null ? null : build.forgeMin === null ? "unsupported" : compareDotted(forgeVersion, build.forgeMin) >= 0 ? "fits" : "needs_newer",
+  }));
+}
 
 let instances: MockInstance[] = seedInstances();
 let pins: string[] = ["樱花生存", "1.21.1"];
@@ -1177,13 +1206,15 @@ function stage(taskId: string, message: string): void {
 
 /**
  * 与后端 install_plan 同一份步骤表：Forge / NeoForge 先补齐原版，排到队（同一时刻只装一个）再准备 Java、装加载器，
- * 装好后照合并后的版本 JSON 再校验一遍。
+ * 装好后照合并后的版本 JSON 再校验一遍。单独安装的 OptiFine 补齐原版后下载、打补丁再校验；与 Forge 一起安装的在校验之后放进 mods。
  */
-export function mockInstallPlan(loader: LoaderChoice | null, useTemplate: boolean): InstallPhase[] {
+export function mockInstallPlan(loader: LoaderChoice | null, useTemplate: boolean, optifine = false): InstallPhase[] {
   const plan: InstallPhase[] = ["metadata"];
   if (loader === "fabric" || loader === "quilt") plan.push("loader_profile", "libraries", "assets", "natives");
   else if (loader === "forge" || loader === "neoforge") plan.push("libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify");
+  else if (optifine) plan.push("libraries", "assets", "natives", "optifine_download", "java", "optifine_patch", "verify");
   else plan.push("libraries", "assets", "natives");
+  if (loader !== null && optifine) plan.push("optifine_download");
   if (useTemplate) plan.push("template");
   return plan;
 }
@@ -1417,8 +1448,17 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
   const loaderVersionArg = optStr(args, "loaderVersion");
   const name = str(args, "targetName");
   const useTemplate = useTemplateArg(args);
+  const optifine = optStr(args, "optifine");
   if ((loader === "forge" || loader === "neoforge") && loaderVersionArg === null) {
     throw new IpcError("loader_version_not_found", `${LOADER_NAMES[loader]} 暂无适用于 ${mcVersion} 的可用 loader 版本`);
+  }
+  if (optifine !== null && loader !== null && loader !== "forge") {
+    throw new IpcError("install_failed", `OptiFine 无法与 ${LOADER_NAMES[loader]} 一起安装，只能单独安装或与 Forge 一起安装`);
+  }
+  if (optifine !== null) {
+    const build = mockOptiFineBuilds(mcVersion, loader === "forge" ? loaderVersionArg : null).find((b) => b.edition === optifine);
+    if (build === undefined) throw new IpcError("install_failed", `未找到适用于 Minecraft ${mcVersion} 的 OptiFine ${optifine}`);
+    if (build.forge_fit !== null && build.forge_fit !== "fits") throw new IpcError("install_failed", `OptiFine ${optifine} 不支持 Forge ${String(loaderVersionArg)}`);
   }
   ensureMockGameDir(args, "install_version");
   checkMockName(name, null, null);
@@ -1465,7 +1505,7 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
   // 与后端一样，名字下还留着的记录属于已经不在的同名旧实例（浏览器里刷新后游玩记录重新播种就会这样），新实例从零开始；
   // 会话日志与崩溃报告在后端存于实例目录，新目录里本来就没有。
   forgetMockLaunchRecords(name);
-  const plan = mockInstallPlan(loader, useTemplate);
+  const plan = mockInstallPlan(loader, useTemplate, optifine !== null);
   try {
     if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
     phase(taskId, plan, "metadata");
@@ -1489,8 +1529,11 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
     phase(taskId, plan, "libraries");
     await fakeDownload(taskId, 40, 512 * 1024);
     phasesAfterLibraries(taskId, plan);
+    // 单独安装的 OptiFine 与加载器并列认出；与 Forge 一起安装的只是 mods 里的一个 Mod
+    const loaders: InstanceDto["loaders"] =
+      loader && loaderVersion ? [{ kind: loader, version: loaderVersion }] : optifine !== null ? [{ kind: "optifine", version: `${mcVersion}_${optifine}` }] : [];
     instance.dto = {
-      ...readyDto(name, mcVersion, loader && loaderVersion ? [{ kind: loader, version: loaderVersion }] : [], entry.java, createdAt),
+      ...readyDto(name, mcVersion, loaders, entry.java, createdAt),
       release_type: entry.type,
       is_release: entry.type === "release",
     };
@@ -1543,12 +1586,14 @@ interface MockRefusal {
 
 const repairRefused = (id: string, refusal: MockRefusal): IpcError => new IpcError("instance_failed", `实例 ${id} 无法补全：${refusal.message}`, { id, reason: refusal.reason });
 
-/** 能原样装回的加载器，与后端 reinstallable_loader 同一套判定；装不回时给原因。 */
-function reinstallableMockLoader(loaders: InstanceDto["loaders"]): { kind: LoaderChoice; version: string } | MockRefusal {
+/** 能原样装回的加载器，与后端 reinstallable_optifine、reinstallable_loader 同一套判定：单独安装、读得出版本号的 OptiFine 装回同一版；装不回时给原因。 */
+function reinstallableMockLoader(loaders: InstanceDto["loaders"]): { kind: LoaderChoice | "optifine"; version: string } | MockRefusal {
+  const only = loaders.length === 1 ? loaders[0] : undefined;
+  if (only !== undefined && only.kind === "optifine" && only.version !== null) return { kind: "optifine", version: only.version };
   const external = loaders.find((l) => l.kind === "optifine" || l.kind === "liteloader");
   if (external !== undefined) {
     const loader = external.kind === "optifine" ? "OptiFine" : "LiteLoader";
-    return { reason: { kind: "external_loader", loader }, message: `已安装 ${loader}。重新安装只支持 Fabric、Quilt、Forge 或 NeoForge，该加载器将丢失` };
+    return { reason: { kind: "external_loader", loader }, message: `已安装 ${loader}。重新安装只支持 Fabric、Quilt、Forge、NeoForge 与单独安装的 OptiFine，该加载器将丢失` };
   }
   const primary = (["neoforge", "forge", "fabric", "quilt"] as const).flatMap((kind) => {
     const found = loaders.find((l) => l.kind === kind);
@@ -1568,6 +1613,8 @@ function mockLoaderReinstallSpec(instance: MockInstance): NonNullable<Incomplete
   const loader = reinstallableMockLoader(loaders);
   if ("reason" in loader) throw repairRefused(id, loader);
   if (mcVersion === null) throw repairRefused(id, { reason: { kind: "game_version" }, message: "无法读取游戏版本号，不能按原样重新安装" });
+  // 单独安装的 OptiFine 记在后端的安装内容里，前端拿到的安装内容只有游戏版本与加载器
+  if (loader.kind === "optifine") return { mc_version: mcVersion, loader: null, loader_version: null };
   return { mc_version: mcVersion, loader: loader.kind, loader_version: loader.version };
 }
 
@@ -1663,7 +1710,7 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
       : { kind: "repair", outcome: "pending", started_at: startedAt, spec: null, error: null };
     stage(taskId, `补全实例 ${id} 的文件`);
     // 重装在后端就是走一遍新建（不套模板），步骤表也是新建那一份
-    const plan = spec ? mockInstallPlan(spec.loader, false) : MOCK_COMPLETE_PLAN;
+    const plan = spec ? mockInstallPlan(spec.loader, false, spec.loader === null && instance.dto.loaders.some((l) => l.kind === "optifine")) : MOCK_COMPLETE_PLAN;
     for (const key of plan.slice(0, plan.indexOf("libraries") + 1)) phase(taskId, plan, key);
     try {
       await fakeDownload(taskId, 12, 256 * 1024);
@@ -1686,7 +1733,8 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
         instance.dto.incomplete = { kind: "install", outcome: "failed", started_at: startedAt, spec, error: { code: error.code, message: error.message } };
         throw error;
       }
-      const loaders = spec.loader && spec.loader_version ? [{ kind: spec.loader, version: spec.loader_version }] : [];
+      const loaders: InstanceDto["loaders"] =
+        spec.loader && spec.loader_version ? [{ kind: spec.loader, version: spec.loader_version }] : instance.dto.loaders.filter((l) => l.kind === "optifine");
       instance.dto = readyDto(id, spec.mc_version, loaders, entry.java, instance.dto.created_at);
     }
     instance.dto.incomplete = null;
@@ -2615,6 +2663,8 @@ export const handlers: MockHandlers = {
   },
 
   list_manifest: () => manifestDto(),
+
+  list_optifine_builds: (args): OptiFineBuildDto[] => mockOptiFineBuilds(str(args, "mcVersion"), optStr(args, "forgeVersion")),
 
   list_loader_versions: (args) => {
     const loader = loaderChoice(str(args, "loader"));

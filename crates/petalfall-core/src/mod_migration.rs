@@ -35,6 +35,7 @@ impl UpgradeTarget {
             loader: self.loader,
             loader_version: self.loader_version.clone(),
             use_template: false,
+            optifine: None,
         }
     }
 }
@@ -373,6 +374,7 @@ mod tests {
                 loader: Some(LoaderChoice::NeoForge),
                 loader_version: Some("47.1.106".to_owned()),
                 use_template: false,
+                optifine: None,
             }
         );
     }
