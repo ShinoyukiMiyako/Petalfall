@@ -208,6 +208,28 @@ describe("从备份恢复", () => {
     expect(dialogs().some((d) => d.querySelector("h2")?.textContent === "从备份恢复")).toBe(false);
   });
 
+  it("实例正在重命名时入口不可用并写明原因，点了不去读能找回的存档", async () => {
+    instances = [{ ...instances[0], activity: "renaming" }];
+    bootOverrides(ipc, { instances });
+    await openRecover();
+    const entry = button("从备份恢复");
+    expect(entry.getAttribute("aria-disabled")).toBe("true");
+    expect(dialogs().some((d) => d.querySelector("h2")?.textContent === "从备份恢复")).toBe(false);
+    expect(callsOf(ipc, "list_recoverable_worlds")).toHaveLength(0);
+    act(() => {
+      entry.dispatchEvent(new PointerEvent("pointerover", { bubbles: true, relatedTarget: document.body }));
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const tipId = entry.getAttribute("aria-describedby");
+    // 气泡第一行是按钮名，第二行是原因
+    expect(tipId === null ? null : document.getElementById(tipId)?.textContent).toBe("从备份恢复「樱花生存」正在重命名，完成后请重试");
+    act(() => entry.click());
+    await flush();
+    expect(callsOf(ipc, "list_recoverable_worlds")).toHaveLength(0);
+  });
+
   it("什么都找不回：空状态说明会列出哪些存档", async () => {
     found = { worlds: [], unreadable: [] };
     await openRecover();
