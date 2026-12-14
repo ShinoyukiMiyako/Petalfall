@@ -3,7 +3,7 @@
 // 检查更新读不到真文件的哈希，按文件名与大小对 mock 目录里的版本认来源。
 
 import { IpcError } from "../../errors";
-import type { InstancePacksDto, LocalPackResult, PackKindDto, PackOriginDto } from "../../packs";
+import type { InstancePacksDto, LocalPackResult, PackKindDto, PackOriginDto, PackUpdatesDto } from "../../packs";
 import { byCodeUnit, mockProjects, newestFirst, sourceVersions } from "../catalog";
 import type { MockArgs, MockHandlers } from "../types";
 import { outdatedPacks } from "./discover";
@@ -69,10 +69,11 @@ function addLocalPack(id: string, source: string): { file_name: string; kind: Pa
 }
 
 /**
- * 与后端一样：认出来源的才列，新版本只取标明支持实例游戏版本、又比装着的新、文件还不在同一个文件夹里的那个；同一工程并排放着几份时
- * 只给更新会换下的那几份。
+ * 与后端一样：查过的是两个文件夹里的 .zip 文件；认出来源的才列，新版本只取标明支持实例游戏版本、又比装着的新、文件还不在同一个
+ * 文件夹里的那个；同一工程并排放着几份时只给更新会换下的那几份。假后端的实例各有各的文件夹，没有共用目录的别的实例要留着旧文件，
+ * 报出的更新都换得下，keeps_current 恒为 false。
  */
-function checkPackUpdates(id: string): PackOriginDto[] {
+function checkPackUpdates(id: string): PackUpdatesDto {
   const content = mockPackContent(id);
   const instance = mockInstance(id);
   const byName = (a: { file_name: string }, b: { file_name: string }) => byCodeUnit(a.file_name, b.file_name);
@@ -81,7 +82,8 @@ function checkPackUpdates(id: string): PackOriginDto[] {
     ...[...content.shader_packs].sort(byName).map((p) => ({ kind: "shader" as const, pack: p })),
   ];
   const present = (kind: PackKindDto, fileName: string) => packs.some((p) => p.kind === kind && p.pack.file_name === fileName);
-  return packs.flatMap(({ kind, pack }): PackOriginDto[] => {
+  const checked = packs.filter(({ pack }) => !pack.is_dir).map(({ kind, pack }) => ({ kind, file_name: pack.file_name }));
+  const origins = packs.flatMap(({ kind, pack }): PackOriginDto[] => {
     if (pack.is_dir) return [];
     for (const project of mockProjects()) {
       if (project.resourceType !== kind) continue;
@@ -92,20 +94,21 @@ function checkPackUpdates(id: string): PackOriginDto[] {
         const [compat, best] = pickBest(kind, versions, instance);
         const newer = best !== null && compat.kind === "match" && versions.indexOf(best) < versions.indexOf(current) && !present(kind, best.file_name);
         const replaced = newer && outdatedPacks(id, kind, null, source, best.file_name).includes(pack.file_name);
-        return [{ kind, file_name: pack.file_name, platform: source.platform, project_id: source.projectId, title: project.title, current, latest: replaced ? best : null }];
+        return [{ kind, file_name: pack.file_name, platform: source.platform, project_id: source.projectId, title: project.title, current, latest: replaced ? best : null, keeps_current: false }];
       }
     }
     return [];
   });
+  return { checked, origins };
 }
 
 export const handlers: MockHandlers = {
-  check_pack_updates: (args): PackOriginDto[] => checkPackUpdates(str(args, "id")),
+  check_pack_updates: (args): PackUpdatesDto => checkPackUpdates(str(args, "id")),
 
   list_packs: (args): InstancePacksDto => {
     const id = str(args, "id");
     const content = mockPackContent(id);
-    const info = (fileName: string) => ({ description: DESCRIPTIONS[fileName] ?? null, icon: null });
+    const info = (fileName: string) => ({ description: Object.hasOwn(DESCRIPTIONS, fileName) ? DESCRIPTIONS[fileName] : null, icon: null });
     return {
       resource_packs: content.resource_packs.map((p) => ({ ...p, ...info(p.file_name) })),
       shader_packs: content.shader_packs.map((p) => ({ ...p, ...info(p.file_name) })),

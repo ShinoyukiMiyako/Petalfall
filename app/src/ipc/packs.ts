@@ -82,10 +82,30 @@ export interface PackOriginDto {
    * 同一工程并排放着几份时只给更新会换下的那几份（设置里启用着的，一份都没启用时最新的那份），其余为 null。
    */
   latest: ModVersionInfo | null;
+  /**
+   * 装 latest 换不下这份文件：工程只有这一份，又是共用工作目录的别的实例在用的（工程按 MC 版本分文件），装上只是在旁边另放一份
+   * 新版本，这份留着。latest 为 null 时为 false。
+   */
+  keeps_current: boolean;
+}
+
+/** 检查更新查过的一个文件。 */
+export interface CheckedPackDto {
+  kind: PackKindDto;
+  file_name: string;
+}
+
+/** 一次检查更新的结果。 */
+export interface PackUpdatesDto {
+  /** 这次查过的文件（两个文件夹里的 .zip），认不出来源的也在里面；检查之后才放进文件夹的不在。 */
+  checked: CheckedPackDto[];
+  /** 认出来源的那些。 */
+  origins: PackOriginDto[];
 }
 
 /**
- * 实例的资源包与光影各自来自哪个平台的哪一版，以及适合本实例的新版本：按文件哈希向 Modrinth 与 CurseForge 反查，认不出的
- * （本地做的、改过名的、文件夹形式的）不在结果里。联网、只读，不占实例。资源包在前、光影在后，各按文件名排。
+ * 实例的资源包与光影各自来自哪个平台的哪一版，以及适合本实例的新版本，连同查过哪些文件：按文件哈希向 Modrinth 与 CurseForge
+ * 反查，认不出的（本地做的、改过名的、文件夹形式的）不在 origins 里。联网、只读，不占实例。两份清单都是资源包在前、光影在后，
+ * 各按文件名排。
  */
-export const checkPackUpdates = (id: string): Promise<PackOriginDto[]> => invoke<PackOriginDto[]>("check_pack_updates", { id });
+export const checkPackUpdates = (id: string): Promise<PackUpdatesDto> => invoke<PackUpdatesDto>("check_pack_updates", { id });
