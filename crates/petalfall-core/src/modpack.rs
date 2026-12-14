@@ -288,8 +288,9 @@ pub struct InstanceModpack {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended_ram_mb: Option<u32>,
     /// 包本身的格式不是平台的两种（MCBBS、HMCL、MultiMC）时记下它，`format` 只是导入时借用的形状。早于这一项的
-    /// 记录与平台格式的包都没有，缺省为 `None`、不写出。旧版落樱只在认出平台来源与就地更新时重写这份记录，
-    /// 这几种包两样都碰不上，所以这一项不会被旧版本丢掉。
+    /// 记录与平台格式的包都没有，缺省为 `None`、不写出。旧版落樱只在认出平台来源与就地更新时重写这份记录：
+    /// HMCL、MultiMC 的包两样都碰不上；有 CurseForge 来源的 MCBBS 包经旧版本就地更新会丢掉这一项，丢了只是诊断包
+    /// 改写成 CurseForge 格式，所以不为它加数据格式号。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_format: Option<SourceFormat>,
 }
