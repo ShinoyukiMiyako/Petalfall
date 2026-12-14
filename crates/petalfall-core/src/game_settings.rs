@@ -15,7 +15,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use petalfall_instance::PETALFALL_META_DIR;
+use petalfall_instance::{PETALFALL_META_DIR, lines};
 use serde::{Deserialize, Serialize};
 
 use crate::compat::instance_mc_version;
@@ -420,15 +420,6 @@ fn has_servers(bytes: &[u8]) -> bool {
         list.servers()
             .iter()
             .any(|s| !s.hidden && s.address.is_some())
-    })
-}
-
-/// 逐行给出内容与行尾，两者接起来就是原文。
-fn lines(bytes: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
-    bytes.split_inclusive(|byte| *byte == b'\n').map(|line| {
-        let content = line.strip_suffix(b"\n").unwrap_or(line);
-        let content = content.strip_suffix(b"\r").unwrap_or(content);
-        line.split_at(content.len())
     })
 }
 

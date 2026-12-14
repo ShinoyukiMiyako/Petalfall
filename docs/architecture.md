@@ -1097,8 +1097,8 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 
 **资源标签**（`commands/packs.rs`、`crates/petalfall-core/src/packs.rs`、`crates/petalfall-instance/src/packs.rs`、`app/src/pages/instance/ResourcesTab.tsx`）：实例页在 Mod 与设置之间的「资源」标签管理工作目录里的资源包与光影。
 
-- `list_packs(id)` 只读、不占实例锁，给出两张表与两个开关：资源包带 `load_order`（游戏里的加载顺序，从 1 起，越大越优先，未启用为 null），光影带 `active`；每项另带 `description`（`pack.mcmeta` 的 `pack.description` 拼成纯文本、去掉 `§` 格式代码）与 `icon`（包里 `pack.png` 在材质协议上的键）。图标超过 1 MiB、`pack.mcmeta` 超过 64 KiB 不读，包信息读不出时只让那一项没有图标与说明，记一条警告。`resource_settings` 为 `options.txt` 在不在，`shader_settings` 为 Iris、Oculus、OptiFine 的光影设置有没有一份在。
-- `set_resource_packs(id, enabled)` 把 `options.txt` 的启用列表整份换成 `enabled`（按加载顺序，先加载的在前）。列表里不是本地文件的内置包（`vanilla`、加载器自带的 `fabric`、`mod_resources` 等）保持原样：排在第一个本地包之前的仍在最前，其后的接在启用的本地包后面。现有列表里有带 `file/` 前缀的项或 `vanilla` 时按新写法加前缀，否则（1.12.2 及更早，或还没有这一行）只写文件名。启用的包同时写进 `incompatibleResourcePacks`，与玩家在游戏里确认「仍要使用」相同，为别的游戏版本制作的包也留得住；与当前版本相容的包，游戏读到时自己从这一项里去掉。
+- `list_packs(id)` 只读、不占实例锁，给出两张表与两个开关：资源包带 `load_order`（游戏里的加载顺序，从 1 起，越大越优先，未启用为 null），光影带 `active`；每项另带 `description`（`pack.mcmeta` 的 `pack.description` 拼成纯文本、去掉 `§` 格式代码，与 `list_data_packs` 同一套解析：翻译键取 `fallback`，没有时显示键本身）与 `icon`（包里 `pack.png` 在材质协议上的键）。图标超过 1 MiB、`pack.mcmeta` 超过 64 KiB 不读，包信息读不出时只让那一项没有图标与说明，`pack.mcmeta` 读不懂时只没有说明，都记一条警告。`resource_settings` 为 `options.txt` 在不在，`shader_settings` 为 Iris、Oculus、OptiFine 的光影设置有没有一份在。
+- `set_resource_packs(id, enabled)` 把 `options.txt` 的启用列表整份换成 `enabled`（按加载顺序，先加载的在前）。列表里不是本地文件的内置包（`vanilla`、加载器自带的 `fabric`、`mod_resources` 等）保持原样：排在第一个本地包之前的仍在最前，其后的接在启用的本地包后面。经符号链接或目录联接放进 `resourcepacks/` 的包不在 `list_packs` 里，界面启停不到，在列表里时同样保持原样，「仍要使用」里的那一项也留着。现有列表里有带 `file/` 前缀的项或 `vanilla` 时按新写法加前缀，否则（1.12.2 及更早，或还没有这一行）只写文件名。启用的包同时写进 `incompatibleResourcePacks`，与玩家在游戏里确认「仍要使用」相同，为别的游戏版本制作的包也留得住；与当前版本相容的包，游戏读到时自己从这一项里去掉。
 - `select_shader(id, fileName)` 切换光影，`null` 为关闭：只改已经在的设置文件。Iris 与 Oculus 选用时写 `enableShaders=true` 与 `shaderPack`，关闭时只把 `enableShaders` 置为 `false`；OptiFine 写 `shaderPack`，关闭时写 `OFF`。缺的项补在文件末尾。
 - 这两条在设置文件不在时报 `pack_settings_missing`（`detail.kind` 为 `resource_pack` 或 `shader`），不新建：游戏或光影 Mod 第一次运行才写出它们，提前新建一份 `options.txt` 会让整合包里默认设置模组要铺的那份不再生效（见启动前补全 `options.txt` 的一段）。
 - `remove_pack(id, kind, fileName)` 把一个包（文件或文件夹）移至回收站，游戏设置里指着它的那一项不改，游戏读设置时自己去掉已经不在的包；文件被别的程序占着时报 `mod_file_busy`。
@@ -1204,7 +1204,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 | `switch_isolation` | 是 | `backing_up` | 先把选中的存档（`worlds`，文件夹名）从原位置复制到新位置，`carry_settings` 为真时把原位置的游戏设置文件一并复制（覆盖新位置的同名文件），都成了才写隔离设置；复制失败时设置不动。出参 `{ folders }` |
 
 - 导入与复制都先写暂存目录 `<目标 saves>/import-<毫秒>.petalfall-restore`（存档列表藏起以这个后缀结尾的条目），全部写完再逐个改名就位。目标里已有同名的（不分大小写，查不了的也算占用）时依次试 `<名字> (1)`、`<名字> (2)`，不覆盖。暂存目录不论成败都删掉；就位到一半失败时已放好的留着。取消在写暂存期间生效。
-- 压缩包的条目沿用恢复备份的校验（越界、绝对路径、盘符、符号链接、Windows 不允许的名字），条目名按整合包导入的同一套解码认出 GBK 等旧编码。文件夹来源逐段校验路径，存档被游戏打开着报 `world_in_use`，存档里有符号链接按条目不安全拒绝。`session.lock` 一律不带过去。
+- 压缩包的条目沿用恢复备份的校验（越界、绝对路径、盘符、符号链接、Windows 不允许的名字），条目名按整合包导入的同一套解码认出 GBK 等旧编码。文件夹来源逐段校验路径，存档被游戏打开着报 `world_in_use`，存档里有符号链接、或名字不是合法 Unicode 的项，按条目不安全拒绝（`rule` 分别为 `symlink`、`not_unicode`）。`session.lock` 一律不带过去。
 - 来源用不了报 `world_unusable`，`detail.problem` 为 `archive`（压缩包读不了）、`no_world`（没有 level.dat）、`level`（level.dat 读不懂）、`entry`（有不安全的条目）、`gone`（选中的已经不在）。
 - `Petalfall::copy_worlds(from_saves, worlds, to_saves, events)` 是公开的复制接口，只做文件复制、不占实例，调用方自己占锁；`copy_worlds` 命令经 `copy_worlds_between` 调它。
 - 切换隔离：只有从共用的 `.minecraft` 换到实例自己的文件夹时原位置才可能有存档（隔离着的实例文件夹里有存档时强制隔离，换不回去）。原位置的存档与设置文件只复制、不删。设置在复制完之后重读，只改 `isolation` 一项。实例列表的 `InstanceDto.isolation` 是设置里的值（不是生效值，生效值见 `isolated`），设置读不出时为 null。

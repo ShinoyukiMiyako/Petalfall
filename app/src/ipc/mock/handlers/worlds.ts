@@ -164,7 +164,7 @@ function renameWorld(args: MockArgs): void {
   const world = str(command, args, "world");
   const name = str(command, args, "name");
   if (name.trim() === "") throw invalid("level_name", "empty", "请输入存档名称");
-  if (name.length > LEVEL_NAME_MAX) throw invalid("level_name", "too_long", `存档名称最多 ${LEVEL_NAME_MAX} 个字`);
+  if (name.length > LEVEL_NAME_MAX) throw invalid("level_name", "too_long", `存档名称最多 ${LEVEL_NAME_MAX} 个字符`);
   if (/[\u0000-\u001f\u007f-\u009f]/.test(name)) throw invalid("level_name", "control_char", "存档名称中不能包含换行等控制字符");
   const release = occupyMockSaves(id, true);
   try {

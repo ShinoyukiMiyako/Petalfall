@@ -292,7 +292,7 @@ impl std::fmt::Display for BackupArgumentProblem {
             BackupArgumentProblem::LevelNameEmpty => f.write_str("请输入存档名称"),
             BackupArgumentProblem::LevelNameTooLong => write!(
                 f,
-                "存档名称最多 {} 个字",
+                "存档名称最多 {} 个字符",
                 crate::level::MAX_LEVEL_NAME_UNITS
             ),
             BackupArgumentProblem::LevelNameControlChar => {

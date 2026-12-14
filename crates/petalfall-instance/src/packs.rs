@@ -10,13 +10,12 @@ use std::path::Path;
 use crate::content::{
     ResourcePackEntry, ShaderPackEntry, blocking, resource_packs_in, shader_packs_in,
 };
+use crate::data_packs::{MAX_META_BYTES, PackMeta, parse_pack_meta};
 use crate::error::{Error, Result};
 use crate::pack_settings::{PackKind, has_settings};
 
 /// 图标超过这个大小就不读：列表里只画 40px，几 MB 的图读进来既占内存又拖慢列表。
 const MAX_ICON_BYTES: u64 = 1024 * 1024;
-/// `pack.mcmeta` 超过这个大小就不读，正常的只有几百字节。
-const MAX_META_BYTES: u64 = 64 * 1024;
 
 /// 包里自带的说明与图标；没有或读不出的为 `None`。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -120,8 +119,7 @@ fn dir_info(dir: &Path) -> std::result::Result<PackInfo, String> {
     };
     Ok(PackInfo {
         description: read("pack.mcmeta", MAX_META_BYTES)?
-            .as_deref()
-            .and_then(description_of),
+            .and_then(|bytes| description_of(dir, &bytes)),
         icon: read("pack.png", MAX_ICON_BYTES)?,
     })
 }
@@ -150,56 +148,21 @@ fn zip_info(path: &Path) -> std::result::Result<PackInfo, String> {
     let meta = read("pack.mcmeta", MAX_META_BYTES)?;
     let icon = read("pack.png", MAX_ICON_BYTES)?;
     Ok(PackInfo {
-        description: meta.as_deref().and_then(description_of),
+        description: meta.and_then(|bytes| description_of(path, &bytes)),
         icon,
     })
 }
 
-/// `pack.mcmeta` 里的说明。不是 JSON 或没有这一项为 `None`：游戏遇到这样的包照样列出，只是没有说明。
-fn description_of(bytes: &[u8]) -> Option<String> {
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    let meta: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    let text = strip_formatting(&component_text(meta.get("pack")?.get("description")?));
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_owned())
-}
-
-/// 文本组件拼成纯文本：字符串原样，数组逐项拼接，对象取 `text`（翻译键取 `fallback`，没有就不写）再接 `extra`。
-fn component_text(value: &serde_json::Value) -> String {
-    use serde_json::Value;
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Array(items) => items.iter().map(component_text).collect(),
-        Value::Object(fields) => {
-            let own = match (fields.get("text"), fields.get("fallback")) {
-                (Some(Value::String(text)), _) => text.clone(),
-                (_, Some(Value::String(fallback))) => fallback.clone(),
-                _ => String::new(),
-            };
-            let extra: String = match fields.get("extra") {
-                Some(Value::Array(items)) => items.iter().map(component_text).collect(),
-                _ => String::new(),
-            };
-            own + &extra
-        }
-        Value::Number(number) => number.to_string(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Null => String::new(),
-    }
-}
-
-/// 去掉 `§` 加一个字符的颜色与样式代码。
-fn strip_formatting(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars();
-    while let Some(c) = chars.next() {
-        if c == '§' {
-            chars.next();
-        } else {
-            out.push(c);
+/// `pack.mcmeta` 里的说明，与数据包列表同一套解析。读不懂时这一项没有说明，图标照常给。
+fn description_of(pack: &Path, bytes: &[u8]) -> Option<String> {
+    match parse_pack_meta(bytes) {
+        PackMeta::Read { description } => description,
+        PackMeta::Missing => None,
+        PackMeta::Unreadable(reason) => {
+            tracing::warn!(path = %pack.display(), %reason, "包里的 pack.mcmeta 读不懂，列表里不显示说明");
+            None
         }
     }
-    out
 }
 
 /// 一个本地文件或文件夹按内容认出来是什么。
@@ -401,24 +364,26 @@ mod tests {
         assert!(read_instance_packs(wd).await.unwrap().shader_settings);
     }
 
-    /// 说明是翻译键时取 fallback，没有就当没有说明；不是 JSON 的 pack.mcmeta 同样没有说明。
+    /// 说明是翻译键时取 fallback，没有时与数据包列表一样显示键本身；不是 JSON 的 pack.mcmeta 没有说明。
     #[test]
     fn descriptions_from_odd_metadata() {
+        let pack = Path::new("pack.zip");
         assert_eq!(
             description_of(
+                pack,
                 br#"{"pack":{"description":{"translate":"pack.x","fallback":"Mod resources"}}}"#
             ),
             Some("Mod resources".to_owned())
         );
         assert_eq!(
-            description_of(br#"{"pack":{"description":{"translate":"pack.x"}}}"#),
-            None
+            description_of(pack, br#"{"pack":{"description":{"translate":"pack.x"}}}"#),
+            Some("pack.x".to_owned())
         );
         assert_eq!(
-            description_of(r#"{"pack":{"description":"  §r  "}}"#.as_bytes()),
+            description_of(pack, r#"{"pack":{"description":"  §r  "}}"#.as_bytes()),
             None
         );
-        assert_eq!(description_of(b"pack_format=3"), None);
+        assert_eq!(description_of(pack, b"pack_format=3"), None);
     }
 
     /// 只看根上的条目：shaders/ 是光影；pack.mcmeta 加 assets/ 或什么都没有是资源包，只有 data/ 的是数据包；
