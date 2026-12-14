@@ -904,6 +904,8 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `modpack_export_unsupported` | 这个实例写不成 `.mrpack` | `{ id, reason, loader? }`，`reason` 取 `version_unknown`、`loader_unsupported`、`loader_version_unknown`、`multiple_loaders`、`incomplete` |
 | `modpack_export_check_failed` | 导出的包没通过回读校验，产物已删除 | `{ path, reason }` |
 | `template_source_empty` | 实例工作目录里没有可保存的设置文件 | `{ id, files }`，`files` 为白名单 |
+| `server_list_invalid` | 把游戏设置应用到其他实例时，来源或某个目标的 `servers.dat` 解析不了；什么都没写 | `{ path }` |
+| `game_settings_backup_missing` | 要恢复游戏设置的实例没有应用之前留下的备份 | `{ id }` |
 | `world_backup_not_found` | 要恢复或删除的备份不在清单里，或已不在盘上 | `{ id, world, file }` |
 | `world_backup_corrupt` | 备份读不出、有越界或符号链接条目、解出来没有可读的 level.dat；现在的存档没动 | `{ path, reason, entry? }` |
 | `world_in_use` | 存档正被游戏打开（`session.lock` 被占着） | `{ path }` |
@@ -998,7 +1000,7 @@ beta 的发布链路（`.github/workflows/beta-release.yml`）把签名与发布
 | `upgrading` | 升级游戏版本（`upgrade_instance`）与回滚升级（`revert_instance_upgrade`）：重写版本 JSON、客户端 jar 与 Mod；只占实例本身，不占基底 | 互斥 |
 | `launching` -> `running` | 启动命令（Quick Play 直达同样走 `launch_game`），从启动一直持有到游戏退出 | 只与 `modifying` 兼容 |
 | `backing_up` | 备份、导出、恢复、导入存档，存档改名与移到回收站，复制存档（源与目标两个实例都占）（都不占基底，基底的删除、改名由依赖检查挡着）；开着自动备份时，游戏退出后由启动命令把 `running` 转成它，基底当即放开（备份只读实例自己的版本 JSON、设置与存档，不碰基底的目录），备份做完才放开实例 | 只与 `modifying`、`inherited` 兼容 |
-| `modifying` | 装、删、启停、更新、回滚 Mod，批量启停、添加本地 Mod、更新检查设置，装资源包、光影、数据包，添加、移除与启停存档里的数据包，写实例设置，检查 Mod 更新（会回写卷宗），打开文件夹时创建缺失的工作子目录，导出整合包，删除存档备份，把实例存为新实例的默认设置，写入 PCL、HMCL 的版本设置（逐个实例占） | 与自身、`launching`、`running`、`backing_up`、`inherited` 兼容 |
+| `modifying` | 装、删、启停、更新、回滚 Mod，批量启停、添加本地 Mod、更新检查设置，装资源包、光影、数据包，添加、移除与启停存档里的数据包，写实例设置，检查 Mod 更新（会回写卷宗），打开文件夹时创建缺失的工作子目录，导出整合包，删除存档备份，把实例存为新实例的默认设置，把游戏设置应用到其他实例（来源与每个目标都占）、恢复应用前的游戏设置，写入 PCL、HMCL 的版本设置（逐个实例占） | 与自身、`launching`、`running`、`backing_up`、`inherited` 兼容 |
 | `inherited` | 继承链上的基底版本：别的实例启动到游戏退出（之后的自动备份不再占）、补全、移到其他游戏目录、导入整合包与从其他启动器导入期间（导入时占将要继承的原版与要写的加载器自然版本目录），以那个实例的名义占住 | 与 `backing_up`、`modifying`、`cloning` 及别的 `inherited` 兼容，与基底自己的 `launching`、`running` 互斥：游戏映射着 natives，补全或导入要重写它们时会中途报 IO 错误，提前报 `instance_busy` 比让任务半路失败好 |
 
 写成集合就是五条：`modifying` 与 `{modifying, launching, running, backing_up, inherited}` 兼容；`inherited` 与 `{modifying, backing_up, inherited, cloning}` 兼容，移动占的只读 `inherited` 另与基底自己的 `running` 兼容；`backing_up` 与 `{modifying, inherited}` 兼容；`cloning` 与 `{cloning, inherited}` 兼容（基底占用只在启动、补全、导入时写 natives 与客户端 jar，natives 不随复制，客户端 jar 写到一半时副本启动会照常核对并补下）；`launching`、`running` 只与 `modifying` 兼容；`installing`、`repairing`、`renaming`、`deleting`、`moving`、`upgrading` 与一切互斥。这张表在后端（`InstanceActivity::compatible_with`）、前端的禁用判断（`domain/instance-locks.ts` 的 `instanceLocks`）与模拟后端（`ipc/mock/handlers/instances.ts` 的 `compatible`）三处保持一致。
@@ -1148,7 +1150,7 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 
 ### 复制实例与升级游戏版本
 
-复制实例（`preview_instance_clone`、`clone_instance`）在同一游戏目录内整份复制实例目录：先复制到 `<游戏目录>/.petalfall/cloning/<token>/instance`，在暂存里把 `<id>.json` 的版本 id 改成新名字并改名为 `<新名字>.json`、`<id>.jar` 改名为 `<新名字>.jar`，把暂存目录的创建时间改成此刻（实例库按复制时刻排序），再以不覆盖的改名换位到 `versions/<新名字>`。卷宗、Mod 历史、实例设置、封面与整合包记录随目录复制。不随复制的全部规则在 `instance_clone::excluded_from_clone`：`<id>-natives`（启动时重建）、`.petalfall/logs`、`.petalfall/last-crash.json`、`.petalfall/incomplete.json`、`.petalfall/staging`、`.petalfall/vanilla.json`（安装暂存）、`.petalfall/upgrade.json` 与 `.petalfall/upgrade/`（升级记录与快照只属于原实例）、`.petalfall/launch-hooks.json`（启动前后命令与环境变量只由玩家为这个实例亲手填写，复制出的实例要另填），以及以改名暂存后缀结尾的条目。游玩记录与存档备份在实例目录之外，同样不随复制。预检列出拦截项：实例未就绪（有未完成标记或版本 JSON 读不出来）、要复制的部分里有符号链接或目录联接、游戏目录所在盘剩余空间不够（含 256 MiB 余量）。未隔离的实例也能复制，副本与原实例共用游戏目录根下的 mods 与 saves。复制失败或取消时删掉暂存，`versions/` 下不留新目录；进程被硬杀留下的暂存在下一次复制开工时清掉。复制成功后去掉配置里与新名字同名的旧侧栏固定。
+复制实例（`preview_instance_clone`、`clone_instance`）在同一游戏目录内整份复制实例目录：先复制到 `<游戏目录>/.petalfall/cloning/<token>/instance`，在暂存里把 `<id>.json` 的版本 id 改成新名字并改名为 `<新名字>.json`、`<id>.jar` 改名为 `<新名字>.jar`，把暂存目录的创建时间改成此刻（实例库按复制时刻排序），再以不覆盖的改名换位到 `versions/<新名字>`。卷宗、Mod 历史、实例设置、封面与整合包记录随目录复制。不随复制的全部规则在 `instance_clone::excluded_from_clone`：`<id>-natives`（启动时重建）、`.petalfall/logs`、`.petalfall/last-crash.json`、`.petalfall/incomplete.json`、`.petalfall/staging`、`.petalfall/vanilla.json`（安装暂存）、`.petalfall/upgrade.json` 与 `.petalfall/upgrade/`（升级记录与快照只属于原实例）、`.petalfall/launch-hooks.json`（启动前后命令与环境变量只由玩家为这个实例亲手填写，复制出的实例要另填）、`.petalfall/settings-backup/`（应用游戏设置前留的备份只属于原实例），以及以改名暂存后缀结尾的条目。游玩记录与存档备份在实例目录之外，同样不随复制。预检列出拦截项：实例未就绪（有未完成标记或版本 JSON 读不出来）、要复制的部分里有符号链接或目录联接、游戏目录所在盘剩余空间不够（含 256 MiB 余量）。未隔离的实例也能复制，副本与原实例共用游戏目录根下的 mods 与 saves。复制失败或取消时删掉暂存，`versions/` 下不留新目录；进程被硬杀留下的暂存在下一次复制开工时清掉。复制成功后去掉配置里与新名字同名的旧侧栏固定。
 
 升级游戏版本（`preview_instance_upgrade`、`upgrade_instance`）把实例就地换成新的游戏版本或加载器（含原版与加载器互换），并按玩家的选择更新、停用 Mod。预检先判不联网的拦截项（未就绪、未隔离、有别的实例以它为基底、装着 OptiFine 或 LiteLoader、读不出当前的版本、目标与当前完全相同），再逐个 Mod 向平台查目标上的版本（`mod_migration::plan_mod_migration`）；不隔离的实例不查，共用的 mods 不属于它；游戏版本与加载器种类都不变、只换加载器版本时不查，全部保持不变：已装的 Mod 就是在这上面跑着的，而经 Connector 运行的 Fabric Mod、平台上只标了相近游戏版本的 Mod 按目标筛不出来，会判成未适配、默认停用。结论分保持不变、更新到某版本（不完全匹配时标未核实）、未适配、无法识别（卷宗里没有来源）与查询失败；单个 Mod 查询失败不让整次失败，原因是 `{ kind: "truncated" }`（平台上的版本过多，未能全部读取，读到的部分里没有适配目标的）或 `{ kind: "error", error }`（查询报错，`error` 与命令错误同形状）。界面默认「在副本上升级」：前端先入队复制、再在副本名上入队升级，升级与复制互斥、排在它后面，复制失败或取消时随之取消（`state/tasks.ts` 的 `strandedByClone`）。从崩溃页的「更新加载器」打开时，目标预选为当前游戏版本与推荐的加载器版本，并改为就地升级。就地升级时（`backup_worlds` 为 true）开工前逐个存档做一份手动种类的备份，任一失败整次不开工、什么都没改。
 
@@ -1241,6 +1243,17 @@ Mod 页的移除（单个、批量与「移除这些前置」）都调 `remove_m
 - 套用（`Petalfall::apply_template`）只补缺：实例里已有的文件原样不动，键位也不逐行合并。`install_version` 带 `useTemplate: true` 时在实例装好后套用，结果在出参的 `template` 里；缺省按 false，旧任务表里重放的新建任务没有这个键。整合包导入在解出覆盖文件之后套一次，包里自带的 `options.txt` 以包为准（`follow_system_game_language` 开着时，其中写着游戏默认语言的那一行在这之前已经去掉，见启动前补全 `options.txt` 的一段），缺的文件由模板补上。整合包经模组带来的默认文件同样以包为准：实例里还没有某个白名单文件、但 `config/yosbr/`、`config/defaultoptions/` 或 `config/defaultoptions/extra/` 下有同名且不是空的文件时，模板的那份不补，留给模组第一次启动时去铺（结果的 `left_to_mods` 一栏；导入时只要补了文件或有文件留给了模组，进度里就写一条，写明哪些留给了模组）。同名文件全是空的（只有空白的；开头的一个 UTF-8 BOM 不算内容，只有 BOM 或 BOM 加空白的也算空）不算，模板的那份照补：它多半是 YOSBR 自动建的占位，为它让路只会让模板白白落空；这几个目录下只要有一份有内容，就照旧留给模组。这两个模组只在目标不存在时才铺默认设置，先把模板的补进去，作者的那份就整份作废了；只看同名文件在不在、有没有内容，不管这个版本的模组认不认它。不隔离的实例共用游戏目录根下的设置，跳过；`new_instance_template` 关掉时一律跳过。
 
 `starter_mods(loader, mcVersion)` 按 `starter.rs` 里每个加载器一张的小表（前置 API 与性能优化，只记 Modrinth 工程 id）逐项查适配版本，出参 `{ loader, mc_version, available, missing }`，两张表都按开局表的顺序。版本走 5 分钟的版本缓存，只收兼容判定为确凿匹配的版本。列表只按实例自己的加载器过滤，Quilt 实例不收只标 fabric 的版本，比发现页严一档：开局 Mod 是替玩家决定要装的，不因为跑得起来就放宽。工程在平台上不存在（404）或没有适配版本时进 `missing` 并写明原因；其他失败让整个调用失败，不交回半张表。认不出的加载器、LiteLoader 与空的 MC 版本报 `invalid_argument`。勾选的开局 Mod 在实例就绪后由组合任务 `install_mods` 安装，这一步失败不影响实例本身。
+
+### 把游戏设置应用到其他实例
+
+实例菜单的「将游戏设置应用到其他实例…」把一个实例工作目录里的游戏设置写进别的实例（`game_settings.rs`）。玩家勾选几部分与目标实例，一次写完。与默认设置（模板）不同：模板只在新实例装好时整份补缺，这里写进已经玩过的实例，所以按行合并。
+
+- `game_settings_plan(id)` 只读、不占实例，给出 `{ parts, targets }`：`parts` 是来源里有内容可带的部分（`keys`、`video`、`sound`、`servers`），`targets` 是能选的实例与各自的 `keys`（`same`、`different`、`unknown`）。版本 JSON 用不了、隔离生效值定不下来的实例不列；与来源共用工作目录的不列（来源不隔离时，其他不隔离的实例都是它自己）。
+- `options.txt` 按键名合并，不整份覆盖：来源里属于所选部分的行换掉目标里同名的行（来源里一个键写了几行时取最后一行，与游戏读法一致），目标没有的按来源的顺序追加在末尾，换行跟随目标文件；目标独有的行原样留着。键位是 `key_` 开头的行，声音是 `soundCategory_` 开头的行与 `soundDevice`、`showSubtitles`、`directionalAudio`、`musicFrequency`、`musicToast`、`showNowPlayingToast`，其余都归视频、界面与其他设置。与实例绑定的键不带：`version`、`resourcePacks`、`incompatibleResourcePacks`、`lastServer`、`startedCleanly`。目标没有声明数据版本（文件不在、是空的或没有这一行）时带上来源的 `version:` 行：游戏按声明的版本迁移旧写法，不声明的按最老的版本算。按字节读写，老版本按系统代码页写这份文件。
+- 键位只在写法相同时带：17w43a（1.13）起写按键名（`key.keyboard.space`），之前写按键编号。写法先看目标文件里已有的键位行（升级过游戏版本、还没启动过的实例仍是旧写法），没有再按游戏版本推断；认不出的不带。写法不同或认不出的目标只是不带键位，别的部分照带，界面在目标行上写明。
+- 服务器列表按地址合并：来源里地址（主机不分大小写，没写端口按 25565）不在目标里的服务器，按原字节追加到目标列表末尾，图标与资源包选项随行；目标已有的不动也不删。两边都只看多人游戏列表里显示的条目：游戏把直连与快速加入过的地址记成带 `hidden` 标记的隐藏条目，来源的不带过去，目标的也不算已有。任何一边的 `servers.dat` 解析不了时报 `server_list_invalid`，什么都不写，不当成空列表写掉里面的服务器。
+- `apply_game_settings(source, targets, parts)` 以 `modifying` 占住来源与每个目标；目标或与它共用工作目录的不隔离实例在启动或运行时报 `instance_busy`（开着的游戏退出时会按内存里的状态重写这两份文件），来源开着游戏可以。几个不隔离的目标共用游戏目录根下的一份设置，只写一次；键位要所有落在那里的目标都能带才带。出参 `{ changed, backed_up, unchanged }`：`backed_up` 是每份写过的设置取一个目标，撤销时逐个恢复它们。目标为空、部分为空、目标里有来源自己或重复的实例、目标与来源共用工作目录都报 `invalid_argument`。同一时刻只做一次应用或恢复。
+- 写之前把目标原来的文件存进工作目录元数据目录下的 `settings-backup/`：改了的那份原样拷进去，记录 `backup.json`（`{ applied_at, source, saved, absent }`，`saved` 是拷进去的文件、`absent` 是应用时新建的文件，取值 `options`、`servers`）最后写。只留最近一次：再应用一次且真有改动时整份换掉，所选内容已与来源一致的目标什么都不写，备份也不动。`game_settings_backup(id)` 给出 `{ applied_at, source }` 或 null。`restore_game_settings(id)` 同样占 `modifying`、游戏开着时拒绝，把拷进去的文件写回、删掉应用时新建的，再删备份；没有备份报 `game_settings_backup_missing`。中途失败时备份还在，再做一次结果相同。复制实例时备份不随复制，导出整合包随元数据目录一起跳过。
 
 ### 直达游戏（Quick Play）
 
@@ -2209,6 +2222,7 @@ versions/<实例名>/
     ├── sync-backups/      就地更新换下来的文件：<备份 id>/backup.json 加 blobs/<序号>.bak
     ├── sync-staging/      就地更新的暂存区：<版本 id>-<包 sha512 前 8 位>/，7 天没动过的清掉
     ├── filled-options.json 启动前补进模组默认设置的行，导出整合包时据此去掉（不隔离的实例这份在游戏目录下的 .petalfall/filled-options.json）
+    ├── settings-backup/   把别的实例的游戏设置应用过来之前的 options.txt、servers.dat 与记录 backup.json，只留最近一次（不隔离的实例在游戏目录下的 .petalfall/settings-backup/）
     ├── last-crash.json    最近一次崩溃报告
     ├── upgrade.json       最近一次升级游戏版本的记录（整次回滚升级的凭据，见「复制实例与升级游戏版本」；复制实例时不随复制）
     ├── upgrade/           升级前的 version.json、client.jar、install-record.json 三份快照，留到下次升级或回滚为止
@@ -2324,7 +2338,7 @@ versions/<实例名>/
 **防忘守卫：**
 
 - 快照绊线：每种落盘类型都有一份完整的样本（每个字段都填上非默认值，每个持久化枚举的每个取值都出现），按生产代码的写法序列化，与所在包根下 `testdata/data-format/current/` 里的样本逐字节比对。落盘形状一变测试就挂，失败信息里写着上面的判断规则与新内容：不需要加号就把新内容存进样本，需要就按上面的步骤做。很多落盘类型是私有的，所以快照都写在各自包内的测试模块里，共五处：
-  - `crates/petalfall-core/src/data_format_snapshot.rs`：`config.json`、`playtime.json`、`running-game.json`、模板元数据 `template.json`、移动日志、`.petalfall/base-versions.json`，实例元数据里的 `last-crash.json`、`modpack.json`、`ledger.json`、`history.json`、`upgrade.json`，整合包就地更新的 `subscription.json`、`sync-state.json`、`sync-journal.json`、`sync-history.json` 与备份记录 `backup.json`（样本名 `sync-backup.json`），以及工作目录 `.petalfall/` 下的补行记账 `filled-options.json`；
+  - `crates/petalfall-core/src/data_format_snapshot.rs`：`config.json`、`playtime.json`、`running-game.json`、模板元数据 `template.json`、移动日志、`.petalfall/base-versions.json`，实例元数据里的 `last-crash.json`、`modpack.json`、`ledger.json`、`history.json`、`upgrade.json`，整合包就地更新的 `subscription.json`、`sync-state.json`、`sync-journal.json`、`sync-history.json` 与备份记录 `backup.json`（样本名 `sync-backup.json`），以及工作目录 `.petalfall/` 下的补行记账 `filled-options.json` 与应用游戏设置前的备份记录 `settings-backup/backup.json`（样本名 `settings-backup.json`）；
   - `crates/petalfall-auth/src/data_format_snapshot.rs`：凭据库（比对的是 DPAPI 加密之前的明文）与 `offline_accounts.json`；
   - `crates/petalfall-instance/src/data_format_snapshot.rs`：实例设置、启动前后命令 `launch-hooks.json`、未完成标记、安装记录与存档备份清单 `index.json`；
   - `app/src-tauri/src/tasks.rs` 测试模块里的 `data_format_snapshot`：`tasks.json`；

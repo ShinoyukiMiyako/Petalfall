@@ -1,6 +1,7 @@
 // 实例头图：代码绘制的实例封面为底，左侧等距方块与名称，右侧图钉、更多菜单与启动胶囊（本页唯一的主按钮）。
 // 名称就地改名：点改名或按 F2，回车保存、Esc 只取消改名；校验与新建、设置页共用一套规则。
-// 更多菜单的「导出整合包」「移动到其他游戏目录」「复制实例」「升级游戏版本」「回滚升级」各打开一个弹窗，弹窗只在打开期间挂载。
+// 更多菜单的「导出整合包」「移动到其他游戏目录」「复制实例」「将游戏设置应用到其他实例」「恢复应用前的游戏设置」「升级游戏版本」
+// 「回滚升级」各打开一个弹窗，弹窗只在打开期间挂载。
 
 import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from "framer-motion";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from "react";
@@ -23,9 +24,10 @@ import { useNav, useShell } from "../../shell/shell";
 import { errorText } from "../../state/errors";
 import { useLauncherSelector } from "../../state/launcher";
 import { useUpgradeRecord } from "../../state/queries/clone-upgrade";
+import { useGameSettingsBackup } from "../../state/queries/game-settings";
 import { useModpackUpdate } from "../../state/queries/modpack-follow";
 import { reimportRoute } from "../../state/route";
-import { canPinMore, installTask } from "../../state/selectors";
+import { canPinMore, installTask, sharedWorkingDirGame } from "../../state/selectors";
 import { MODPACK_SYNC_COMMANDS, modpackTaskOp, UPGRADE_TASK_COMMAND } from "../../state/tasks";
 import { Card } from "../../ui/Card";
 import { Cover } from "../../ui/Cover";
@@ -43,10 +45,13 @@ import styles from "./instance.module.css";
 import { CREATE_COMMANDS } from "./model";
 import { MODPACK_CARD_COPY } from "./modpack/copy";
 import { MoveInstanceModal } from "./MoveInstanceModal";
-import type { InstanceOps } from "./ops";
+import { brokenBlockReason, type InstanceOps } from "./ops";
 import { PUBLISH_MENU_COPY } from "./publish-copy";
 import { PublishPackModal } from "./PublishPackModal";
+import { RestoreSettingsDialog } from "./RestoreSettingsDialog";
 import { RevertUpgradeDialog } from "./RevertUpgradeDialog";
+import { SHARE_SETTINGS_COPY } from "./share-settings-copy";
+import { ShareSettingsModal } from "./ShareSettingsModal";
 import { UpgradeInstanceModal } from "./UpgradeInstanceModal";
 
 /** 头图高度：wide 档多给 20，方块 compact 档缩到 64。 */
@@ -86,9 +91,29 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
   const [cloning, setCloning] = useState(false);
   const [upgrading, setUpgrading] = useState(false);
   const [reverting, setReverting] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [restoringSettings, setRestoringSettings] = useState(false);
   // 有升级记录才给「回滚升级」；占位项的目录还没落盘，不问。记录读不出来时菜单项照样在、禁用并说明原因
   const upgradeRecord = useUpgradeRecord(inst.placeholder ? null : inst.id);
   const record = upgradeRecord.status === "ready" ? upgradeRecord.data : null;
+  // 应用游戏设置留下了备份才给「恢复应用前的游戏设置」；占位项与损坏的实例定不下工作目录，不问。读不出来时同样禁用并说明原因
+  const settingsBackup = useGameSettingsBackup(inst.placeholder || inst.status === "broken" ? null : inst.id);
+  const backup = settingsBackup.status === "ready" ? settingsBackup.data : null;
+  const sharedGame = useLauncherSelector((s) => sharedWorkingDirGame(s, inst));
+  const shareReason = inst.placeholder
+    ? SHARE_SETTINGS_COPY.placeholder
+    : inst.status === "broken"
+      ? brokenBlockReason(inst, SHARE_SETTINGS_COPY.broken)
+      : ops.settingsReason;
+  // 恢复要写回设置文件：开着的游戏（或共用这份设置的不隔离实例开着的游戏）退出时会按内存里的状态重写，写回的留不住
+  const restoreReason =
+    ops.settingsReason !== undefined
+      ? ops.settingsReason
+      : ops.busy
+        ? SHARE_SETTINGS_COPY.restoreRunning
+        : sharedGame !== null
+          ? SHARE_SETTINGS_COPY.restoreSharedRunning(sharedGame)
+          : undefined;
   // 方块、文字列、图钉、更多钮与启动胶囊同在一行，整行挂让位，走胶囊同一条 morph 弹簧：胶囊换面变宽变窄（自己按布局动画形变）时，
   // 图钉与更多钮跟着它的左缘滑过去，不再一帧瞬移、也不被还没缩回的胶囊盖住；文字列变高变矮时滑到新的居中位置。
   // 行本身是定宽的：只挂在动作那一小段上不行，那一段随胶囊变宽，让位会把它当成容器尺寸变化而不动。
@@ -124,6 +149,12 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
     { label: HERO_COPY.exportModpack, icon: "modpack", disabled: exportReason !== undefined, disabledReason: exportReason, onSelect: () => setExporting(true) },
     { label: HERO_COPY.moveInstance, icon: "folder-open", disabled: moveReason !== undefined, disabledReason: moveReason, onSelect: () => setMoving(true) },
     { label: HERO_COPY.cloneInstance, icon: "copy", disabled: cloneReason !== undefined, disabledReason: cloneReason, onSelect: () => setCloning(true) },
+    { label: SHARE_SETTINGS_COPY.menu, icon: "sliders", disabled: shareReason !== undefined, disabledReason: shareReason, onSelect: () => setSharing(true) },
+    ...(settingsBackup.status === "error"
+      ? [{ label: SHARE_SETTINGS_COPY.restoreMenu, icon: "history" as const, disabled: true, disabledReason: errorText(settingsBackup.error), onSelect: () => setRestoringSettings(true) }]
+      : backup !== null
+        ? [{ label: SHARE_SETTINGS_COPY.restoreMenu, icon: "history" as const, disabled: restoreReason !== undefined, disabledReason: restoreReason, onSelect: () => setRestoringSettings(true) }]
+        : []),
     { label: HERO_COPY.upgradeInstance, icon: "arrow-up", disabled: upgradeReason !== undefined, disabledReason: upgradeReason, onSelect: () => setUpgrading(true) },
     ...(upgradeRecord.status === "error"
       ? [{ label: HERO_COPY.revertUpgrade, icon: "rollback" as const, disabled: true, disabledReason: errorText(upgradeRecord.error), onSelect: () => setReverting(true) }]
@@ -275,6 +306,10 @@ export function Hero({ inst, ops, view, crashActive, renaming, onRenamingChange 
           />
         )}
         {cloning && <CloneInstanceModal key="clone" inst={inst} lockReason={cloneReason} onClose={() => setCloning(false)} />}
+        {sharing && <ShareSettingsModal key="share-settings" inst={inst} lockReason={shareReason} onClose={() => setSharing(false)} />}
+        {restoringSettings && backup !== null && (
+          <RestoreSettingsDialog key="restore-settings" inst={inst} backup={backup} lockReason={restoreReason} onClose={() => setRestoringSettings(false)} />
+        )}
         {upgrading && <UpgradeInstanceModal key="upgrade" inst={inst} lockReason={upgradeReason} onClose={() => setUpgrading(false)} />}
         {reverting && record !== null && <RevertUpgradeDialog key="revert" inst={inst} record={record} lockReason={upgradeReason} onClose={() => setReverting(false)} />}
       </AnimatePresence>

@@ -18,6 +18,7 @@ pub mod discover;
 pub mod disk_usage;
 pub mod error;
 pub mod foreign;
+pub mod game_settings;
 pub mod hidden_versions;
 pub mod history;
 pub mod instance_clone;

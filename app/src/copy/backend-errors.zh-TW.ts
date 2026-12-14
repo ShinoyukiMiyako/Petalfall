@@ -314,6 +314,12 @@ export const BACKEND_ERROR_TEXT = {
     ({ id }) => `「${id}」的遊戲資料夾中尚無 options.txt 或伺服器清單。請先啟動一次遊戲再儲存`,
     "此實例的遊戲資料夾中尚無 options.txt 或伺服器清單。請先啟動一次遊戲再儲存",
   ),
+  server_list_invalid: withDetail({ path: "text" }, ({ path }) => `無法解析伺服器清單 ${path}`, "無法解析伺服器清單"),
+  game_settings_backup_missing: withDetail(
+    { id: "text" },
+    ({ id }) => `無法還原「${id}」的遊戲設定：找不到套用之前的備份`,
+    "無法還原遊戲設定：找不到套用之前的備份",
+  ),
   server_not_pinned: withDetail({ address: "text" }, ({ address }) => `伺服器「${address}」未釘選`, "此伺服器未釘選"),
   instance_move_blocked: within(
     "blocker",

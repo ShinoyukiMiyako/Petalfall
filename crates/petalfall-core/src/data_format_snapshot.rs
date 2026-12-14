@@ -1,6 +1,6 @@
 //! 落盘类型的快照守卫：改了写进数据目录或游戏目录的类型，却忘了判断要不要加数据格式号时，这里的测试会挂。
 //!
-//! 覆盖本 crate 写下的二十一种文件，每种在 `testdata/data-format/current/` 下有一份样本：
+//! 覆盖本 crate 写下的二十二种文件，每种在 `testdata/data-format/current/` 下有一份样本：
 //! - 数据目录：全局配置 `config.json`、游玩记录 `playtime.json`、运行中游戏的记录 `running-game.json`、
 //!   模板元数据 `templates/default/template.json`、移动日志 `moves/<token>.json`（文件名随每次移动变，样本叫
 //!   `move-journal.json`）、吊销列表拉取时刻 `revocations/fetched.json`（样本叫 `revocations-fetched.json`）、
@@ -11,7 +11,8 @@
 //!   `sync-state.json`、应用日志 `sync-journal.json`、更新记录 `sync-history.json`、备份记录
 //!   `sync-backups/<备份 id>/backup.json`（样本叫 `sync-backup.json`），以及自托管签名整合包的订阅绑定
 //!   `pack-sync-signed.json` 与实例发布选项 `publish.json`（样本叫 `instance-publish.json`）；工作目录
-//!   `.petalfall/` 下补进模组默认设置的行的记账 `filled-options.json`（隔离实例在实例目录下，不隔离的在游戏目录下）。
+//!   `.petalfall/` 下补进模组默认设置的行的记账 `filled-options.json`、应用游戏设置之前留的备份记录
+//!   `settings-backup/backup.json`（样本叫 `settings-backup.json`；隔离实例在实例目录下，不隔离的在游戏目录下）。
 //!
 //! 就地更新的五种文件各带自己的格式号、永远是 1，读到不认识的键与取值原样写回：样本里另放一份不认识的取值
 //! （`future_value`）与不认识的键，读回再写出要与盘上逐字节相同。
@@ -62,6 +63,7 @@ use crate::crashdiag::{
 };
 use crate::facade::Petalfall;
 use crate::game_lang::{FilledLines, record_filled_lines};
+use crate::game_settings::{BACKUP_DIR, BACKUP_RECORD, SettingsBackup, SettingsFile, write_backup};
 use crate::history::{HistoryEvent, HistoryStore};
 use crate::instances::record_base_versions_in;
 use crate::launch::LaunchWarning;
@@ -469,6 +471,15 @@ fn upgrade_stage_spelling(value: UpgradeStage) -> &'static str {
         UpgradeStage::Installing => "installing",
         UpgradeStage::Migrating => "migrating",
         UpgradeStage::Done => "done",
+    }
+}
+
+const SETTINGS_FILES: [SettingsFile; 2] = [SettingsFile::Options, SettingsFile::Servers];
+
+fn settings_file_spelling(value: SettingsFile) -> &'static str {
+    match value {
+        SettingsFile::Options => "options",
+        SettingsFile::Servers => "servers",
     }
 }
 
@@ -991,6 +1002,16 @@ fn crash_report_sample() -> CrashReport {
                 path: "hs_err_pid4242.log".into(),
             },
         ],
+    }
+}
+
+/// 两份文件各在一栏：应用之前就在的 options.txt 存进了备份，servers.dat 是应用时新建的。
+fn settings_backup_sample() -> SettingsBackup {
+    SettingsBackup {
+        applied_at: 1_767_225_600_000,
+        source: INSTANCE_ID.into(),
+        saved: vec![SettingsFile::Options],
+        absent: vec![SettingsFile::Servers],
     }
 }
 
@@ -1788,6 +1809,26 @@ async fn template_json_matches_snapshot() {
 }
 
 #[tokio::test]
+async fn settings_backup_json_matches_snapshot() {
+    let dir = tempfile::tempdir().expect("建临时目录");
+    // 交给应用游戏设置时写备份的同一个函数，只写记录、不拷文件。记录的位置也是落盘形状的一部分：恢复按这个位置找它。
+    write_backup(dir.path(), &settings_backup_sample(), &[])
+        .await
+        .expect("写游戏设置备份");
+    let written = read_written(
+        &dir.path()
+            .join(PETALFALL_META_DIR)
+            .join(BACKUP_DIR)
+            .join(BACKUP_RECORD),
+    );
+    assert_matches_snapshot(
+        "settings-backup/backup.json",
+        "settings-backup.json",
+        &written,
+    );
+}
+
+#[tokio::test]
 async fn move_journal_matches_snapshot() {
     let dir = tempfile::tempdir().expect("建临时目录");
     // 日志的位置也是落盘形状的一部分：挪了位置旧版本就找不到它，这里读不回来同样会挂。
@@ -2201,6 +2242,11 @@ fn persisted_enum_arrays_cover_every_variant() {
         "SnapshotItem",
         SNAPSHOT_ITEMS.map(snapshot_item_spelling).to_vec(),
         declared_variants::<SnapshotItem>(json!("")),
+    );
+    check(
+        "SettingsFile",
+        SETTINGS_FILES.map(settings_file_spelling).to_vec(),
+        declared_variants::<SettingsFile>(json!("")),
     );
     check(
         "PackFormat",

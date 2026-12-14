@@ -56,6 +56,7 @@ mod failure;
 pub mod folders;
 pub mod foreign;
 mod game_lang;
+mod game_settings;
 mod gpu;
 pub mod history;
 pub mod install;
@@ -174,6 +175,9 @@ pub use foreign::{
     ForeignSource, ForeignUnsupportedReason, IgnoredReason, IgnoredSetting, JsonFault, JsonProblem,
     LauncherSettingsBroken, LauncherSettingsEntry, LauncherSettingsPreview, MappedSettings,
     PreparedForeignImport, SettingField, SettingsSource, UnsupportedComponent,
+};
+pub use game_settings::{
+    KeysFit, SettingsApplied, SettingsBackupInfo, SettingsPart, SettingsSharePlan, SettingsTarget,
 };
 pub use history::{History, HistoryEvent, HistoryStore, RollbackBlock, RollbackCheck};
 pub use install::{InstallOutcome, LoaderChoice};

@@ -395,6 +395,12 @@ export const BACKEND_ERROR_TEXT = {
     ({ id }) => `The game folder of “${id}” has no options.txt or server list yet. Start the game once, then save again.`,
     "The game folder of the instance has no options.txt or server list yet. Start the game once, then save again.",
   ),
+  server_list_invalid: withDetail({ path: "text" }, ({ path }) => `Couldn't parse the server list ${path}.`, "Couldn't parse the server list."),
+  game_settings_backup_missing: withDetail(
+    { id: "text" },
+    ({ id }) => `Couldn't restore the game options of “${id}”: no backup from before the options were applied was found.`,
+    "Couldn't restore the game options: no backup from before the options were applied was found.",
+  ),
   server_not_pinned: withDetail({ address: "text" }, ({ address }) => `The server “${address}” isn't pinned.`, "This server isn't pinned."),
   instance_move_blocked: within(
     "blocker",
