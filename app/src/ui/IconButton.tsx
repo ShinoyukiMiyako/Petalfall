@@ -3,6 +3,7 @@
 
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { Icon, type IconName } from "../art/Icon";
+import { Spinner } from "../art/Spinner";
 import { cx } from "../lib/util";
 import { CONTROL_ICON_SIZE, GlyphSlot, softDisabledProps, type ControlSize } from "./Button";
 import styles from "./IconButton.module.css";
@@ -22,6 +23,8 @@ export interface IconButtonProps extends NativeButton {
    * 触发菜单时不用它，把 aria-haspopup / aria-expanded / data-open 直接传进来，展开中同样显示「开」态。
    */
   pressed?: boolean;
+  /** 进行中：图标原位换成加载指示，按钮保持可聚焦但不能重复触发。 */
+  loading?: boolean;
   disabled?: boolean;
   /**
    * 与 disabled 同用，语义同 Button：不可用但保持可聚焦，用 aria-disabled 代替原生禁用，外观同禁用，点击与
@@ -53,6 +56,7 @@ export function IconButton({
   variant = "ghost",
   size = "md",
   pressed,
+  loading = false,
   disabled = false,
   focusableWhenDisabled = false,
   disabledReason,
@@ -70,8 +74,8 @@ export function IconButton({
   if (disabledReason !== undefined && disabledReason.trim() === "") throw new Error(`IconButton「${label}」的 disabledReason 不能为空：说不出原因时用 disabled`);
   // 不可用而保持可聚焦：带原因的禁用，或要求禁用时留住焦点；只传 disabled 时以原生禁用为准，原因也不显示
   const softDisabled = disabled ? focusableWhenDisabled : disabledReason !== undefined;
-  const guard = softDisabledProps(softDisabled, onClick);
-  const ariaDisabled = softDisabled ? true : rest["aria-disabled"];
+  const guard = softDisabledProps(loading || softDisabled, onClick);
+  const ariaDisabled = guard["aria-disabled"] ?? rest["aria-disabled"];
   // 调用方自己标 aria-disabled 的按钮（侧栏满时的图钉：点了由状态层弹上限提示）外观同样是禁用：变淡、不铺悬停叠层、按下不缩。
   // 点击照常交给调用方，不在这里挡
   const looksDisabled = ariaDisabled === true || ariaDisabled === "true";
@@ -83,16 +87,18 @@ export function IconButton({
       className={cx(styles.button, className)}
       data-variant={variant}
       data-size={size}
+      data-loading={loading || undefined}
       data-disabled={looksDisabled || undefined}
       disabled={disabled && !focusableWhenDisabled}
       aria-label={label}
       aria-pressed={pressed}
       aria-disabled={ariaDisabled}
+      aria-busy={loading || rest["aria-busy"]}
       onClick={guard.onClick}
     >
       {/* 换图标（复制换成已复制、固定换成取消固定）时新图标弹出、旧图标淡出，不在同一帧硬切 */}
-      <GlyphSlot glyph={icon}>
-        <Icon name={icon} size={CONTROL_ICON_SIZE[size]} />
+      <GlyphSlot glyph={loading ? "spinner" : icon} enter={loading ? "tap" : "pop"}>
+        {loading ? <Spinner size={CONTROL_ICON_SIZE[size]} tone={variant === "danger" ? "current" : "accent"} decorative /> : <Icon name={icon} size={CONTROL_ICON_SIZE[size]} />}
       </GlyphSlot>
       {badge !== undefined && <span className={styles.badge}>{badge}</span>}
     </button>

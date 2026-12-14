@@ -81,6 +81,7 @@ function state(overrides: Partial<LauncherState>): LauncherState {
     login: null,
     launchPrompt: null,
     packChecks: {},
+    packSyncLaunches: new Map(),
     packEntryHints: {},
     lastRename: null,
     lastMove: null,

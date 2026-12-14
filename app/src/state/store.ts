@@ -663,6 +663,8 @@ export interface LauncherState {
   launchPrompt: LaunchPrompt | null;
   /** 正在做启动前检查的实例，键为实例 id。检查不是会话：不占游戏进程。 */
   packChecks: Readonly<Record<string, PackCheckState>>;
+  /** 当前游戏目录里正在自动对齐、完成后会继续启动的实例及其直达目标。 */
+  packSyncLaunches: ReadonlyMap<string, launchIpc.QuickPlayArg | null>;
   /** 实例入口下方的一行提示（选了「仍然按现有文件启动」之后七天内），键为实例 id。 */
   packEntryHints: Readonly<Record<string, string>>;
   /** 最近一次重命名：外壳据此把历史里的旧 id 换成新 id，而不是当成实例被删除。 */
@@ -1851,6 +1853,7 @@ class StateDeriver {
   derive(raw: RawState): LauncherState {
     const { instances, sidebarPins, unsavedPins } = this.instancesView(raw);
     const selected = raw.settings === null ? null : raw.settings.selectedVersion;
+    let packSyncLaunches: LauncherState["packSyncLaunches"] | undefined;
     return {
       status: raw.status,
       settings: raw.settings,
@@ -1869,6 +1872,10 @@ class StateDeriver {
       login: raw.login,
       launchPrompt: raw.launchPrompt,
       packChecks: raw.packChecks,
+      get packSyncLaunches() {
+        packSyncLaunches ??= pendingPackSyncLaunches(raw);
+        return packSyncLaunches;
+      },
       packEntryHints: raw.packEntryHints,
       lastRename: raw.lastRename,
       lastMove: raw.lastMove,
@@ -2006,6 +2013,17 @@ class StateDeriver {
 
 function sameItems<T>(a: readonly T[], b: readonly T[]): boolean {
   return a.length === b.length && a.every((item, i) => item === b[i]);
+}
+
+function pendingPackSyncLaunches(raw: RawState): LauncherState["packSyncLaunches"] {
+  const launches = new Map<string, launchIpc.QuickPlayArg | null>();
+  if (raw.settings === null) return launches;
+  for (const task of raw.tasks) {
+    const meta = raw.taskMeta[task.id];
+    if (meta?.type !== "modpack_update" || meta.launchAfter === undefined || task.gameDir === null || !sameGameDir(task.gameDir, raw.settings.gameDir)) continue;
+    if (isActiveTask(task) || (task.status === "done" && raw.landing.includes(task.id))) launches.set(meta.instanceId, meta.launchAfter.quickPlay);
+  }
+  return launches;
 }
 
 // ---------------------------------------------------------------- 容器
@@ -3958,7 +3976,7 @@ export class LauncherStore {
 
   /**
    * 整合包的更新、回滚或收尾做完：Mod、资源（连同资源包与光影的可更新项）、整合包状态、版本表、更新记录与新版本检查都换了，
-   * 一并失效；撤下 landing 与新的列表在同一次更新里（同补全）。通知标题固定，正文里的版本号是第三方文字，先过滤；「查看」跳到
+   * 一并失效；普通更新撤下 landing 与新的列表在同一次更新里（同补全）。通知标题固定，正文里的版本号是第三方文字，先过滤；「查看」跳到
    * 整合包卡的更新记录。做的途中切了游戏目录时不给「查看」：它按实例名跳，会落到当前目录里的同名实例上。
    */
   private async landModpackSync(task: Task, meta: Extract<TaskMeta, { type: "modpack_update" }>, outcome: ModpackSyncOutcomeDto): Promise<void> {
@@ -3966,7 +3984,9 @@ export class LauncherStore {
     this.modsChanged(meta.instanceId);
     for (const prefix of ["content", "pack-updates", MODPACK_VERSIONS_RESOURCE, MODPACK_HISTORY_RESOURCE, MODPACK_ADOPTABLE_RESOURCE, MODPACK_UPDATE_RESOURCE]) invalidateResources(`${prefix}:${meta.instanceId}`);
     const mark = this.renames.length;
-    await this.fetchInstances((raw) => this.withoutLanding(raw, task.id));
+    // 启动前自动对齐时，让撤下 landing 与接续启动发生在同一轮，存档入口不会短暂失去直达目标。
+    await this.fetchInstances(meta.launchAfter === undefined ? (raw) => this.withoutLanding(raw, task.id) : undefined);
+    if (meta.launchAfter !== undefined) this.endLanding(task.id);
     const id = this.renamedSince(meta.instanceId, mark);
     const elsewhere = this.landedElsewhere(task);
     if (meta.launchAfter !== undefined && elsewhere === null && activeSession(this.raw, id) === null && launchAdmission(this.getState(), this.instance(id)) === null) {

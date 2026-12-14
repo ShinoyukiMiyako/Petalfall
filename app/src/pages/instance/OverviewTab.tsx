@@ -54,7 +54,8 @@ import {
 import { useModpackSyncStatus } from "../../state/queries/modpack";
 import { invalidate, type ResourceResult } from "../../state/resource";
 import { reimportRoute, type InstanceTab } from "../../state/route";
-import { activeInstallTask, launchAdmission, sameAdmission } from "../../state/selectors";
+import { activeInstallTask, launchAdmission, sameAdmission, sessionOf } from "../../state/selectors";
+import { isLoadingPhase } from "../../state/session";
 import { isActiveTask, isStartedTask, progressTrack } from "../../state/tasks";
 import { Appear } from "../../ui/Appear";
 import { Badge } from "../../ui/Badge";
@@ -630,7 +631,20 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
   const { pickFile, pickFolder } = useShell();
   // 页面的启动视图只在就绪时带着准入，失败、已结束的会话视图没有：单独订阅一份，别的局阶段推进时结果不变就不重渲染
   const admission = useLauncherSelector((s) => launchAdmission(s, inst), sameAdmission);
-  const block = enterWorldBlock(inst, view.kind, worldOps.worldTask, admission);
+  // 已结束的会话仍可能占着页面视图，整合包预检、自动对齐和直达目标按当前状态订阅。
+  const preflight = useLauncherSelector((s) => {
+    if (s.packChecks[inst.id] !== undefined) return "checking";
+    return s.packSyncLaunches.has(inst.id) ? "installing" : null;
+  });
+  const launchingWorld = useLauncherSelector((s) => {
+    const session = sessionOf(s, inst.id);
+    const check = s.packChecks[inst.id];
+    const quickPlay = session !== null && isLoadingPhase(session.phase)
+      ? session.quickPlay
+      : (check === undefined ? s.packSyncLaunches.get(inst.id) : check.quickPlay);
+    return quickPlay?.kind === "singleplayer" ? quickPlay.world_dir_name : null;
+  });
+  const block = enterWorldBlock(inst, preflight ?? view.kind, worldOps.worldTask, admission);
   const enterReason = block === null ? undefined : enterWorldReason(inst, block);
   // 弹窗关上后仍记着最近看的那个存档：退场动画期间标题与列表不变成空的
   const [backupsOf, setBackupsOf] = useState<WorldRef | null>(null);
@@ -720,7 +734,14 @@ function WorldsCard({ inst, view, content, ops }: { inst: InstanceSummary; view:
                         </span>
                       </div>
                       <span className={cx(styles.rowMeta, styles.worldSize)}>{formatBytes(w.size_bytes)}</span>
-                      <IconButton icon="play" label={OVERVIEW_COPY.enterWorld(name)} size="sm" disabledReason={enterReason} onClick={() => enter(w.dir_name)} />
+                      <IconButton
+                        icon="play"
+                        label={OVERVIEW_COPY.enterWorld(name)}
+                        size="sm"
+                        loading={launchingWorld === w.dir_name}
+                        disabledReason={enterReason}
+                        onClick={() => enter(w.dir_name)}
+                      />
                       <IconButton icon="folder" label={OVERVIEW_COPY.openWorld(name)} size="sm" onClick={() => ops.openFolder("world", w.dir_name)} />
                       <MoreMenu
                         size="sm"

@@ -12,6 +12,7 @@ import { loadNameCharset, type InstallResultDto, type InstanceContentDto, type I
 import type { JavaInstallationDto } from "../../ipc/java";
 import { GAME_EXIT_EVENT } from "../../ipc/launch";
 import type { InstalledMod, ModUpdatesDto, UpdateCandidate } from "../../ipc/mods";
+import type { PackGateVerdictDto } from "../../ipc/pack-gate";
 import type { MemoryAdviceDto } from "../../ipc/system";
 import { APP_NAME } from "../../lib/app-info";
 import { COMPLETION_HOLD_S, SPEED_REFRESH_MS } from "../../lib/progress-display";
@@ -4948,16 +4949,143 @@ describe("实例详情：存档直达", () => {
     const launched = deferred<{ pid: number }>();
     ipc.overrides.set("launch_game", () => launched.promise);
     await open("overview");
-    click(playButton("新世界"));
+    const play = playButton("新世界");
+    focusByKeyboard(play);
+    click(play);
     await flush();
+    expect(play.getAttribute("aria-busy")).toBe("true");
+    expect(play.querySelector('[data-glyph="spinner"]')).not.toBeNull();
+    expect(playButton("旧世界").querySelector('[data-glyph="play"]')).not.toBeNull();
+    expect(playButton("旧世界").getAttribute("aria-busy")).toBeNull();
+    expect(document.activeElement).toBe(play);
     expect(await hoverTip(playButton("旧世界"))).toContain("正在启动此实例");
+    click(play);
     click(playButton("旧世界"));
     launched.resolve({ pid: 1 });
     await flush();
+    expect(play.getAttribute("aria-busy")).toBeNull();
+    expect(play.querySelector('[data-glyph="play"]')).not.toBeNull();
+    expect(play.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(play);
     expect(await hoverTip(playButton("旧世界"))).toContain("游戏正在运行");
     click(playButton("旧世界"));
     await flush();
     expect(callsOf(ipc, "launch_game")).toHaveLength(1);
+  });
+
+  it("存档直达的整合包预检只在目标行显示进度，取消后恢复且不启动游戏", async () => {
+    const check = deferred<{ kind: "proceed"; notice: null }>();
+    instances = instances.map((i) =>
+      i.id === ID ? { ...i, modpack: { platform: "modrinth", project_id: "rlc", version_id: "v1", name: "RLCraft", version: "2.9.3" } } : i,
+    );
+    ipc.overrides.set("pack_gate_check", () => check.promise);
+    await open("overview");
+    click(playButton("旧世界"));
+    await flush();
+    expect(callsOf(ipc, "pack_gate_check")).toEqual([{ id: ID, mode: "full" }]);
+    expect(playButton("旧世界").querySelector('[data-glyph="spinner"]')).not.toBeNull();
+    expect(playButton("新世界").querySelector('[data-glyph="play"]')).not.toBeNull();
+    expect(playButton("新世界").getAttribute("aria-disabled")).toBe("true");
+
+    act(() => launcher.actions.cancelPackCheck(ID));
+    check.resolve({ kind: "proceed", notice: null });
+    await flush();
+    expect(playButton("旧世界").getAttribute("aria-busy")).toBeNull();
+    expect(playButton("旧世界").querySelector('[data-glyph="play"]')).not.toBeNull();
+    expect(playButton("新世界").getAttribute("aria-disabled")).toBeNull();
+    expect(callsOf(ipc, "launch_game")).toEqual([]);
+  });
+
+  it.each(["成功", "失败"])("存档直达在整合包自动对齐后的重扫%s时续接或恢复进度标记", async (scanResult) => {
+    const check = deferred<PackGateVerdictDto>();
+    const checkLocal = deferred<PackGateVerdictDto>();
+    const synced = deferred<ModpackSyncOutcomeDto>();
+    const scan = deferred<InstanceDto[]>();
+    const launched = deferred<{ pid: number }>();
+    instances = instances.map((i) =>
+      i.id === ID ? { ...i, modpack: { platform: "modrinth", project_id: "rlc", version_id: "v1", name: "RLCraft", version: "2.9.3" } } : i,
+    );
+    ipc.overrides.set("pack_gate_check", ({ mode }) => (mode === "full" ? check.promise : checkLocal.promise));
+    ipc.overrides.set("update_modpack", () => synced.promise);
+    ipc.overrides.set("launch_game", () => launched.promise);
+    await open("overview");
+    const progress = () => playButton("新世界").querySelector('[data-glyph="spinner"]');
+    click(playButton("新世界"));
+    await flush();
+    const marker = progress();
+    expect(marker).not.toBeNull();
+
+    check.resolve({ kind: "update", version_id: "v2", version_label: "3.0", plan_digest: "digest" });
+    await flush();
+    expect(callsOf(ipc, "update_modpack")).toEqual([expect.objectContaining({ id: ID, versionId: "v2" })]);
+    expect(progress()).toBe(marker);
+    expect(playButton("旧世界").getAttribute("aria-busy")).toBeNull();
+    expect(playButton("旧世界").getAttribute("aria-disabled")).toBe("true");
+
+    ipc.overrides.set("list_instances", () => scan.promise);
+    synced.resolve(modpackSyncOutcomeDto({ instance_id: ID }));
+    await flush();
+    expect(launcher.state.tasks.find((task) => task.instanceId === ID)?.status).toBe("done");
+    expect(progress()).toBe(marker);
+    if (scanResult === "失败") {
+      scan.reject(new IpcError("network_failed", "重扫实例失败"));
+      await flush();
+      expect(progress()).toBeNull();
+      expect(playButton("新世界").querySelector('[data-glyph="play"]')).not.toBeNull();
+      expect(launcher.state.landingTaskIds).toEqual([]);
+      expect(callsOf(ipc, "launch_game")).toEqual([]);
+      return;
+    }
+    scan.resolve(instances);
+    await flush();
+    expect(callsOf(ipc, "pack_gate_check")).toEqual([{ id: ID, mode: "full" }, { id: ID, mode: "local_only" }]);
+    expect(progress()).toBe(marker);
+
+    checkLocal.resolve({ kind: "proceed", notice: null });
+    await flush();
+    expect(callsOf(ipc, "launch_game")).toEqual([expect.objectContaining({ quickPlay: { kind: "singleplayer", world_dir_name: "w2" } })]);
+    expect(progress()).toBe(marker);
+    launched.resolve({ pid: 1 });
+    await flush();
+    expect(progress()).toBeNull();
+    expect(playButton("新世界").querySelector('[data-glyph="play"]')).not.toBeNull();
+  });
+
+  it.each(["普通启动", "另一个实例直达同名存档"])("%s时，本实例的存档按钮仍显示播放图标", async (kind) => {
+    const launched = deferred<{ pid: number }>();
+    ipc.overrides.set("launch_game", () => launched.promise);
+    await open("overview");
+    act(() => {
+      if (kind === "普通启动") void launcher.actions.launch(ID);
+      else void launcher.actions.quickPlay("创造", { kind: "singleplayer", world_dir_name: "w2" });
+    });
+    await flush();
+    expect(callsOf(ipc, "launch_game")).toHaveLength(1);
+    const play = playButton("新世界");
+    expect(play.getAttribute("aria-disabled")).toBe("true");
+    expect(play.getAttribute("aria-busy")).toBeNull();
+    expect(play.querySelector('[data-glyph="play"]')).not.toBeNull();
+    launched.resolve({ pid: 1 });
+    await flush();
+  });
+
+  it.each([
+    ["spawn_failed", "failed"],
+    ["cancelled", "stopped"],
+  ])("存档直达以 %s 结束后，目标行恢复播放图标并可再次启动", async (code, phase) => {
+    const launched = deferred<{ pid: number }>();
+    ipc.overrides.set("launch_game", () => launched.promise);
+    await open("overview");
+    click(playButton("新世界"));
+    await flush();
+    expect(playButton("新世界").getAttribute("aria-busy")).toBe("true");
+
+    launched.reject(new IpcError(code, "启动结束", code === "spawn_failed" ? { message: "进程未能启动" } : undefined));
+    await flush();
+    expect(sessionOf(launcher.state, ID)?.phase).toBe(phase);
+    expect(playButton("新世界").getAttribute("aria-busy")).toBeNull();
+    expect(playButton("新世界").querySelector('[data-glyph="play"]')).not.toBeNull();
+    expect(playButton("新世界").getAttribute("aria-disabled")).toBeNull();
   });
 
   it("另一个实例在运行、此实例隔离：「进入」照常可点，以这次的 quickPlay 再开一局，两局并存", async () => {
