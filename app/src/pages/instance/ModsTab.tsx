@@ -755,7 +755,7 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
         ) : (
           <motion.div key="tools" className={styles.toolbarRow} initial={barFade} animate={{ opacity: 1, transition: fade.in }}>
             <SearchInput ref={searchRef} value={query} onChange={setQuery} placeholder={MODS_COPY.search} shortcut={["Ctrl", "F"]} size="md" className={styles.toolSearch} />
-            {/* 「不检查更新」常驻：它随忽略、恢复或列表晚到来去的话，整段插进拔出会把搜索框挤窄、分段左移 */}
+            {/* 「不提示更新」常驻：它随忽略、锁定、恢复或列表晚到来去的话，整段插进拔出会把搜索框挤窄、分段左移 */}
             <SegmentedControl
               size="sm"
               value={filter}
@@ -767,14 +767,14 @@ function ModdedMods({ inst, queryId, ops, updates }: ModsTabProps) {
                 { value: "enabled", label: MODS_COPY.enabled, count: listedCount(counts.enabled) },
                 { value: "disabled", label: MODS_COPY.disabled, count: listedCount(counts.disabled) },
                 { value: "outdated", label: MODS_COPY.outdated, count: outdatedCount },
-                { value: "ignored", label: MODS_COPY.ignoredFilter, count: listedCount(counts.ignored) },
+                { value: "silenced", label: MODS_COPY.silencedFilter, count: listedCount(counts.silenced) },
               ]}
             />
             <div className={styles.toolRight}>
               <FolderButton ops={ops} target="mods" label={MODS_COPY.openFolder} variant="secondary" />
               {/* 「检查更新」与「全部更新 · N」是同一个按钮换文案：按两位数留宽，查到更新时左边的文件夹按钮不被挤动；名称直接给当前这条 */}
               <Button
-                icon="download"
+                icon="refresh"
                 aria-label={updateLabel}
                 loading={counts.outdated > 0 ? pending.size > 0 || updatingNames.length > 0 : checkLoading}
                 disabled={counts.outdated === 0 && queryId === null}

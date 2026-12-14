@@ -240,6 +240,8 @@ export const INSTALL_COPY = {
   createInstance: "建立實例",
   noneSuits: "現有實例均不支援此模組。",
   noneSuitsVersion: "現有實例均不支援此版本。",
+  noneSuitsBridgeable: "現有實例均不原生支援此模組，也可透過 Connector 安裝。",
+  noneSuitsVersionBridgeable: "現有實例均不原生支援此版本，也可透過 Connector 安裝。",
   createForMod: "建立可安裝此模組的實例",
   versionLabel: "版本",
   versionAuto: "自動（為每個實例選擇最合適的版本）",

@@ -83,7 +83,7 @@ export const MODS_COPY = {
       : `Dependencies added by this mod will be kept: ${list(names)}. If you no longer need them, remove them separately.`,
   removeConfirm: "Remove",
 
-  ignoredFilter: "Ignored",
+  silencedFilter: "Held back",
   colInstalled: "Installed",
   newTag: "New",
   ignoredTag: "Updates ignored",

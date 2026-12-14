@@ -45,7 +45,7 @@ import { SearchInput } from "../../../ui/SearchInput";
 import { Select, type SelectOption } from "../../../ui/Select";
 import { Tag } from "../../../ui/Tag";
 import { Tooltip } from "../../../ui/Tooltip";
-import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, SEARCH_COPY } from "../copy";
+import { BLOCKED_COPY, DETAIL_COPY, INSTALL_COPY, noneSuitsText, SEARCH_COPY } from "../copy";
 import { usePickFolder } from "../platform";
 import { PROBE_CONCURRENCY, probeWindow, useCollected, WorldsProbe, worldsProgress } from "../probes";
 import {
@@ -451,7 +451,8 @@ export function InstallPanel({ detail, versions, pinned, onPin, fitInstance, onl
     notices.push({
       key: "none-suits",
       tone: "info",
-      text: pinned === null ? INSTALL_COPY.noneSuits : INSTALL_COPY.noneSuitsVersion,
+      // 复选框勾上后仍没有一个装得了，说明经 Connector 也不行，回到「均不支持」
+      text: noneSuitsText(pinned !== null, connectorOffered && !withConnector),
       reason: null,
       action: { label: INSTALL_COPY.createForMod, run: createInstance },
     });

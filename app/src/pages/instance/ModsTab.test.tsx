@@ -649,26 +649,26 @@ describe("工具条不随数据到达变宽", () => {
     return { options: options.map(textOf), current };
   };
 
-  it("列表读到之前计数槽空着、不写 0；可更新数等更新检查回来才填；「不检查更新」一直在，计数槽按三位数定宽", async () => {
+  it("列表读到之前计数槽空着、不写 0；可更新数等更新检查回来才填；「不提示更新」一直在，计数槽按三位数定宽", async () => {
     const listing = deferred<InstalledMod[]>();
     const checking = deferred<UpdateCandidate[]>();
     ipc.overrides.set("list_mods", () => listing.promise);
     ipc.overrides.set("check_updates", () => checking.promise);
     await open();
-    expect(radioNames()).toEqual(["全部", "已启用", "已停用", "可更新", "不检查更新"]);
+    expect(radioNames()).toEqual(["全部", "已启用", "已停用", "可更新", "不提示更新"]);
     expect(document.querySelector<HTMLElement>('[role="radiogroup"]')?.style.getPropertyValue("--segment-count-digits")).toBe("3");
 
     await act(async () => {
       listing.resolve(mods);
       await settle(20);
     });
-    expect(radioNames()).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新", "不检查更新，1 个"]);
+    expect(radioNames()).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新", "不提示更新，1 个"]);
 
     await act(async () => {
       checking.resolve([candidate("sodium.jar", "Sodium", "AANobbMI", "1.0", "1.1")]);
       await settle(20);
     });
-    expect(radioNames()).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新，1 个", "不检查更新，1 个"]);
+    expect(radioNames()).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新，1 个", "不提示更新，1 个"]);
   });
 
   it("「检查更新」与「全部更新 · N」是同一个按钮：查到更新只换文案，按两位数留宽，名称取当前这条", async () => {
@@ -1509,10 +1509,10 @@ describe("批量操作与启停窗口", () => {
 });
 
 describe("忽略更新", () => {
-  it("被忽略的行带「不检查更新」，筛选里按它数；更多菜单恢复检查，本地文件的忽略项禁用", async () => {
+  it("被忽略的行带「不检查更新」，「不提示更新」筛选里按它数；更多菜单恢复检查，本地文件的忽略项禁用", async () => {
     await open();
     expect(textOf(grid())).toContain("不检查更新");
-    click(find("radio", "不检查更新，1 个"));
+    click(find("radio", "不提示更新，1 个"));
     expect(gridNames()).toEqual(["Iris"]);
 
     click(button("Iris 的更多操作"));
@@ -1524,9 +1524,9 @@ describe("忽略更新", () => {
     await flush();
     expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "iris.jar", hold: null }]);
     expect(toasts()).toContainEqual(["info", "已恢复检查 Iris 的更新", undefined]);
-    // 不检查更新数到 0：筛选项留在原位（工具条不变宽），和别的筛选数到 0 一样留在空结果上
-    expect([...document.querySelectorAll('[role="radio"]')].map(nameOf)).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新，0 个", "不检查更新，0 个"]);
-    expect(find("radio", "不检查更新，0 个").getAttribute("aria-checked")).toBe("true");
+    // 不提示更新数到 0：筛选项留在原位（工具条不变宽），和别的筛选数到 0 一样留在空结果上
+    expect([...document.querySelectorAll('[role="radio"]')].map(nameOf)).toEqual(["全部，4 个", "已启用，4 个", "已停用，0 个", "可更新，0 个", "不提示更新，0 个"]);
+    expect(find("radio", "不提示更新，0 个").getAttribute("aria-checked")).toBe("true");
     expect(gridNames()).toEqual([]);
     click(find("radio", "全部，4 个"));
     expect(gridNames()).toEqual(["Fabric API", "Handmade", "Iris", "Sodium"]);
@@ -1661,7 +1661,7 @@ describe("查看详情、更换版本与锁定版本", () => {
     click(menuItem("锁定当前版本"));
     await flush();
     expect(callsOf(ipc, "set_mod_update_hold")).toEqual([{ versionId: ID, fileName: "sodium.jar", hold: { kind: "pinned", version_id: "AANobbMI-v1" } }]);
-    expect(toasts()).toContainEqual(["info", "已锁定 Sodium 的版本", "检查更新时将跳过此项，可在更多菜单中取消锁定"]);
+    expect(toasts()).toContainEqual(["info", "已锁定 Sodium 的版本", "检查更新时将跳过此项，可在更多菜单中取消锁定。升级游戏版本与更新整合包时仍将更换此 Mod"]);
 
     click(button("Sodium 的更多操作"));
     expect(menuItems().map(textOf)).toEqual(["查看详情", "依赖关系", "更换版本…", "取消锁定"]);

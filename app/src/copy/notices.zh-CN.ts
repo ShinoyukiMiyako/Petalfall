@@ -30,7 +30,11 @@ export const TOAST_COPY = {
   mixedReasons: "原因各不相同",
   updateIgnored: (name: string) => ({ title: `已忽略 ${name} 的更新`, body: "检查更新时将跳过此项，可在更多菜单中恢复" }),
   updateRestored: (name: string) => `已恢复检查 ${name} 的更新`,
-  versionLocked: (name: string) => ({ title: `已锁定 ${name} 的版本`, body: "检查更新时将跳过此项，可在更多菜单中取消锁定" }),
+  /** 锁定只管检查更新，升级游戏版本与更新整合包照常换掉它：玩家容易当成锁住了文件，在这里说清楚。 */
+  versionLocked: (name: string) => ({
+    title: `已锁定 ${name} 的版本`,
+    body: "检查更新时将跳过此项，可在更多菜单中取消锁定。升级游戏版本与更新整合包时仍将更换此 Mod",
+  }),
   modsLocked: (count: number) => `已锁定 ${count} 个 Mod 的版本`,
   modsUnlocked: (count: number) => `已取消锁定 ${count} 个 Mod`,
   modsLockFailed: (count: number) => `${count} 个 Mod 锁定失败`,

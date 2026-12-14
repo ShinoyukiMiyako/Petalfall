@@ -41,7 +41,10 @@ export const TOAST_COPY = {
   mixedReasons: "They failed for different reasons",
   updateIgnored: (name: string) => ({ title: `Ignoring updates for ${name}`, body: "Update checks will skip this mod. You can resume them from its “More actions” menu" }),
   updateRestored: (name: string) => `Resumed update checks for ${name}`,
-  versionLocked: (name: string) => ({ title: `Locked the version of ${name}`, body: "Update checks will skip this mod. You can unlock it from its “More actions” menu" }),
+  versionLocked: (name: string) => ({
+    title: `Locked the version of ${name}`,
+    body: "Update checks will skip this mod. You can unlock it from its “More actions” menu. It will still be replaced when the game version is upgraded or the modpack is updated",
+  }),
   modsLocked: (count: number) => `Locked the version of ${mods(count)}`,
   modsUnlocked: (count: number) => `Unlocked ${mods(count)}`,
   modsLockFailed: (count: number) => `Couldn't lock ${mods(count)}`,

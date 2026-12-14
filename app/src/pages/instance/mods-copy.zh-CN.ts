@@ -68,7 +68,8 @@ export const MODS_COPY = {
   removeBroughtIn: (names: readonly string[]) => `由此 Mod 带入的前置 ${names.join("、")} 将保留。如不再需要，可单独移除。`,
   removeConfirm: "移除",
 
-  ignoredFilter: "不检查更新",
+  /** 忽略更新的与锁在当前版本上的都算：两种都不会报出新版本，行上的标签仍各写各的。 */
+  silencedFilter: "不提示更新",
   colInstalled: "安装时间",
   newTag: "新增",
   ignoredTag: "不检查更新",

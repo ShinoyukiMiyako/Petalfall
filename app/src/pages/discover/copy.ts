@@ -60,6 +60,12 @@ export const INSTALL_COPY = {
   blockedAutoTry: TEXT.INSTALL_COPY.blockedAutoTry(DOWNLOAD_COPY.restricted),
 } as const;
 
+/** 现有实例都装不了时的提醒：选定了版本只说这一个版本；有实例能经 Connector 安装、复选框尚未勾上时写明还有这条路。 */
+export function noneSuitsText(versionPinned: boolean, bridgeable: boolean): string {
+  if (bridgeable) return versionPinned ? INSTALL_COPY.noneSuitsVersionBridgeable : INSTALL_COPY.noneSuitsBridgeable;
+  return versionPinned ? INSTALL_COPY.noneSuitsVersion : INSTALL_COPY.noneSuits;
+}
+
 /** 整合包安装取消后的说明：开始下载过的才有已下载的文件留着，排队时就取消的不提。 */
 export function modpackCancelledText(started: boolean): string {
   return started ? MODPACK_COPY.cancelled : MODPACK_COPY.cancelledQueued;

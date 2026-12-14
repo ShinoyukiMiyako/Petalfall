@@ -719,7 +719,7 @@ describe("Mod 列表", () => {
     const apiRow = rows.find((r) => r.fileName === api.file_name);
     expect(apiRow?.dependencyOf).toBe("Sodium");
     expect(apiRow?.update?.latest.version_number).toBe("0.2");
-    expect(modCounts(rows)).toEqual({ all: 2, enabled: 1, disabled: 1, outdated: 1, ignored: 0 });
+    expect(modCounts(rows)).toEqual({ all: 2, enabled: 1, disabled: 1, outdated: 1, silenced: 0 });
   });
 
   it("搜索不分大小写，匹配作者与文件名，并叠加状态筛选", () => {
@@ -854,7 +854,7 @@ describe("Mod 安装时间、新增标注与更新检查设置", () => {
     expect(isNewMod({ addedAt: NOW + DAY }, NOW)).toBe(true);
   });
 
-  it("忽略更新：筛选与计数只算 ignored，锁定的不算；被忽略与锁在当前版本上的行即使还拿着旧的可更新项也不给更新", () => {
+  it("不提示更新：筛选与计数算忽略的与锁在当前版本上的，锁在别的版本上的仍可更新、不算；这两种行即使还拿着旧的可更新项也不给更新", () => {
     const rows = modRows(
       [
         named("a.jar", "Alpha", { source: source("pa", 1, { kind: "ignored" }) }),
@@ -865,9 +865,9 @@ describe("Mod 安装时间、新增标注与更新检查设置", () => {
       ],
       [candidate("a.jar", "2.0"), candidate("b.jar", "1.1"), candidate("e.jar", "1.1")],
     );
-    expect(modCounts(rows)).toEqual({ all: 5, enabled: 4, disabled: 1, outdated: 1, ignored: 2 });
-    expect(filterMods(rows, "", "ignored").map((r) => r.name)).toEqual(["Alpha", "Charlie"]);
-    expect(filterMods(rows, "char", "ignored").map((r) => r.name)).toEqual(["Charlie"]);
+    expect(modCounts(rows)).toEqual({ all: 5, enabled: 4, disabled: 1, outdated: 1, silenced: 3 });
+    expect(filterMods(rows, "", "silenced").map((r) => r.name)).toEqual(["Alpha", "Charlie", "Echo"]);
+    expect(filterMods(rows, "char", "silenced").map((r) => r.name)).toEqual(["Charlie"]);
     expect(rows.map((r) => [r.name, r.hold === null ? null : r.hold.kind, r.versionId, r.update === null ? null : r.update.latest.version_number])).toEqual([
       ["Alpha", "ignored", "pa-v1", null],
       ["Bravo", "pinned", "pb-v1", "1.1"],

@@ -69,7 +69,7 @@ export const MODS_COPY = {
   removeBroughtIn: (names: readonly string[]) => `隨此模組安裝的前置 ${names.join("、")} 將保留。如不再需要，可單獨移除。`,
   removeConfirm: "移除",
 
-  ignoredFilter: "不檢查更新",
+  silencedFilter: "不提示更新",
   colInstalled: "安裝時間",
   newTag: "新加入",
   ignoredTag: "不檢查更新",
