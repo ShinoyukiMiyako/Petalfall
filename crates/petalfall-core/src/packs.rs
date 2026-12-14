@@ -82,8 +82,9 @@ pub struct PackOrigin {
     /// 比装着的新、标明支持实例游戏版本的最新版本，与发现页安装面板判「可更新」时要装的是同一个；没有、或它的文件已经在
     /// 同一个文件夹里时为 `None`。只给更新会换下的那几份，其余为 `None`；例外见 `keeps_current`。
     pub latest: Option<ModVersionInfo>,
-    /// 装 `latest` 换不下这份文件：工程只有这一份，又是共用工作目录的别的实例在用的（工程按 MC 版本分文件），装上只是在
-    /// 旁边另放一份新版本，这份留着。`latest` 为 `None` 时为 `false`。
+    /// 装 `latest` 换不下这份文件：工程在文件夹里的几份（或唯一一份）都是共用工作目录的别的实例在用的（工程按 MC 版本分
+    /// 文件），装上只是在旁边另放一份新版本，这份留着。并排几份时只标一份，挑法见 `keep_updates_on_replaced`。`latest` 为
+    /// `None` 时为 `false`。
     pub keeps_current: bool,
 }
 
@@ -210,8 +211,8 @@ impl Petalfall {
     /// 按文件名认旧文件，改过名的认不出，装上新版本就成了新旧两份并排，所以也不列。
     ///
     /// 新版本只认标明支持实例游戏版本的：平台没标游戏版本、认不出实例的游戏版本时不报，拿不准能不能用的版本不当成更新推给
-    /// 玩家。新旧按平台版本列表的发布先后比。新版本的文件已经在同一个文件夹里时也不报。只报在更新会换下的那几份上；只有
-    /// 一份、又是共用目录的别的实例在用的时照报，标明装上是另放一份（`keeps_current`）。挑法见
+    /// 玩家。新旧按平台版本列表的发布先后比。新版本的文件已经在同一个文件夹里时也不报。只报在更新会换下的那几份上；一份都
+    /// 换不下、几份都是共用目录的别的实例在用的时照报在其中一份上，标明装上是另放一份（`keeps_current`）。挑法见
     /// `keep_updates_on_replaced`。
     pub async fn check_pack_updates(&self, version_id: &str) -> Result<PackUpdates> {
         self.guard_game_dir(GuardMode::Use).await?;
@@ -345,8 +346,9 @@ impl Petalfall {
     /// 同一工程在一个文件夹里并排放着几份（高清、轻量几种文件，或共用目录时各 MC 版本一份）时，点哪一份的「更新」装的都是
     /// 同一个新版本，换下的也都是同一批：与平台安装换旧版本时同一个认法（[`outdated_packs`]），设置里指着的都换，一份都没
     /// 指着时换最新的那份，共用目录的别的实例还要用的不换。新版本只留在这一批上，其余几份不报，玩家点的就是会被换下的那份。
-    /// 只有一份时同样按这个认法：换不下它就不报，唯一的例外是它是共用目录的别的实例还要用的，这时新版本照报（这个实例也许
-    /// 正缺它那一版），标上 `keeps_current`：装上只是另放一份。
+    /// 只有一份时同样按这个认法：换不下它就不报。例外是一份都换不下、而几份（或唯一一份）是共用目录的别的实例还要用的：这时
+    /// 新版本照报（这个实例也许正缺它那一版），报在其中一份上并标上 `keeps_current`（装上只是另放一份）：启用着的那份，都没
+    /// 启用时最新的那份。
     async fn keep_updates_on_replaced(
         &self,
         version_id: &str,
@@ -387,19 +389,36 @@ impl Petalfall {
                 .collect();
             let selected = selected_packs(working_dir, kind).await?;
             let replaced = outdated_packs(recognized, &selected, false);
-            let single = rows.len() == 1;
+            // 一份都换不下、又有别的实例在用的那几份时，新版本照报在其中一份上：这个实例也许正缺新版本那一份。挑法与换哪份
+            // 同一个次序：启用着的，都没启用时最新的那份（`kept_for_others` 按发布新的在前）。装着的比新版本还新的那份不挑。
+            let alongside = if rows
+                .iter()
+                .any(|&at| replaced.contains(&origins[at].file_name))
+            {
+                None
+            } else {
+                let kept: Vec<&str> = kept_for_others
+                    .iter()
+                    .map(|old| old.file_name.as_str())
+                    .filter(|name| {
+                        rows.iter().any(|&at| {
+                            origins[at].file_name == *name && origins[at].latest.is_some()
+                        })
+                    })
+                    .collect();
+                kept.iter()
+                    .find(|name| selected.iter().any(|enabled| enabled == **name))
+                    .or(kept.first())
+                    .map(|name| name.to_string())
+            };
             for at in rows {
                 let origin = &mut origins[at];
                 if replaced.contains(&origin.file_name) {
                     continue;
                 }
-                // 换不下的只在「唯一一份、别的实例在用」时照报：这个实例也许正缺新版本那一份。其余的不报：并排的另几份，
-                // 新版本已报在会被换下的那份上；认不出是这种资源的旧版本的，点「更新」只会在旁边多放一份。
-                if single
-                    && kept_for_others
-                        .iter()
-                        .any(|old| old.file_name == origin.file_name)
-                {
+                // 其余的不报：并排的另几份，新版本已报在会被换下或另装时挑中的那份上；认不出是这种资源的旧版本的，点「更新」
+                // 只会在旁边多放一份。
+                if alongside.as_deref() == Some(origin.file_name.as_str()) {
                     origin.keeps_current = true;
                 } else {
                     origin.latest = None;

@@ -2014,6 +2014,74 @@ pub(crate) mod tests {
         }
     }
 
+    /// 共用目录里按 MC 版本分文件的工程并排放着几份、每一份都是别的实例在用的：一份都换不下，与只有一份时一样照报新版本、
+    /// 标明另装，只报在一份上：启用着的那份，都没启用时最新的那份。装上只是另放一份，几份都留着，设置不动。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn side_by_side_files_all_needed_elsewhere_report_one_alongside() {
+        for (enabled, expected) in [
+            (Some("Pack-1.19.4.zip"), "Pack-1.19.4.zip"),
+            (None, "Pack-1.20.1.zip"),
+        ] {
+            let mut env = Updating::for_games(&[
+                ("v3", "Pack-1.21.1.zip", b"three", "1.21.1"),
+                ("v2", "Pack-1.20.1.zip", b"two", "1.20.1"),
+                ("v1", "Pack-1.19.4.zip", b"one", "1.19.4"),
+            ])
+            .await;
+            env.shared_with("1.20.1").await;
+            env.shared_with("1.19.4").await;
+            env.put("../../resourcepacks/Pack-1.20.1.zip", b"two");
+            env.put("../../resourcepacks/Pack-1.19.4.zip", b"one");
+            let options = match enabled {
+                Some(name) => format!("resourcePacks:[\"vanilla\",\"file/{name}\"]\n"),
+                None => "resourcePacks:[\"vanilla\"]\n".to_owned(),
+            };
+            env.put("../../options.txt", options.as_bytes());
+            env.identifies(&[(b"one", "v1"), (b"two", "v2")]).await;
+
+            let origins = env
+                .petalfall
+                .check_pack_updates("1.21.1")
+                .await
+                .unwrap()
+                .origins;
+            let seen: Vec<_> = origins
+                .iter()
+                .map(|o| {
+                    (
+                        o.file_name.as_str(),
+                        o.latest.as_ref().map(|v| v.version_id.as_str()),
+                        o.keeps_current,
+                    )
+                })
+                .collect();
+            let reported = |name: &'static str| {
+                if name == expected {
+                    (name, Some("v3"), true)
+                } else {
+                    (name, None, false)
+                }
+            };
+            assert_eq!(
+                seen,
+                [reported("Pack-1.19.4.zip"), reported("Pack-1.20.1.zip")],
+                "启用着：{enabled:?}"
+            );
+
+            let outcome = env.install_pack_into("1.21.1", "v3").await.unwrap();
+            assert!(outcome.replaced.is_empty());
+            assert_eq!(
+                env.files("../../resourcepacks"),
+                pairs(&[
+                    ("Pack-1.19.4.zip", "one"),
+                    ("Pack-1.20.1.zip", "two"),
+                    ("Pack-1.21.1.zip", "three")
+                ])
+            );
+            assert_eq!(env.read("../../options.txt"), options);
+        }
+    }
+
     /// 回收站收不下旧文件时照实报错；重试接着做完，不再多下载一份。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_retry_finishes_what_the_recycle_bin_refused() {

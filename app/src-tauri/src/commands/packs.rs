@@ -77,8 +77,8 @@ pub struct PackOriginDto {
     /// 比装着的新、标明支持实例游戏版本的最新版本；没有、或它的文件已在同一个文件夹里为 null。同一工程并排放着几份时只给
     /// 更新会换下的那几份。
     pub latest: Option<ModVersionInfo>,
-    /// 装 `latest` 换不下这份文件：工程只有这一份，又是共用工作目录的别的实例在用的，装上只是在旁边另放一份新版本。
-    /// `latest` 为 null 时为 false。
+    /// 装 `latest` 换不下这份文件：工程在文件夹里的几份（或唯一一份）都是共用工作目录的别的实例在用的，装上只是在旁边另放
+    /// 一份新版本。并排几份时只标一份：启用着的，都没启用时最新的那份。`latest` 为 null 时为 false。
     pub keeps_current: bool,
 }
 

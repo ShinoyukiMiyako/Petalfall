@@ -83,8 +83,8 @@ export interface PackOriginDto {
    */
   latest: ModVersionInfo | null;
   /**
-   * 装 latest 换不下这份文件：工程只有这一份，又是共用工作目录的别的实例在用的（工程按 MC 版本分文件），装上只是在旁边另放一份
-   * 新版本，这份留着。latest 为 null 时为 false。
+   * 装 latest 换不下这份文件：工程在文件夹里的几份（或唯一一份）都是共用工作目录的别的实例在用的（工程按 MC 版本分文件），装上
+   * 只是在旁边另放一份新版本，这几份都留着。并排几份时只标一份：启用着的，都没启用时最新的那份。latest 为 null 时为 false。
    */
   keeps_current: boolean;
 }
