@@ -299,6 +299,14 @@ describe("升级", () => {
     expect((await getInstanceSettings("原版二")).isolation).toBe("follow_global");
   });
 
+  it("种子里的原版 1.21 装加载器：版本清单里有 1.21，装上 Fabric 推荐版", async () => {
+    vi.useFakeTimers();
+    const pending = upgradeInstance("t-vanilla-121", mockGameDir(), "1.21", { mc_version: "1.21", loader: "fabric", loader_version: null }, [], [], false, []);
+    await vi.advanceTimersByTimeAsync(10 * PROGRESS_MS);
+    expect(await pending).toMatchObject({ from: { mc_version: "1.21", loader: null }, to: { mc_version: "1.21", loader: "fabric", loader_version: "0.16.10" } });
+    expect(await listed("1.21")).toEqual({ mc_version: "1.21", loaders: [{ kind: "fabric", version: "0.16.10" }], activity: null });
+  });
+
   it("安装失败：报原来的错，版本与 Mod 都没动，不留升级记录", async () => {
     vi.useFakeTimers();
     const pending = rejection(upgradeInstance("t-fail", mockGameDir(), FABRIC, { mc_version: "1.19.4", loader: "fabric", loader_version: null }, [], ["handmade-1.0.jar"], true));
