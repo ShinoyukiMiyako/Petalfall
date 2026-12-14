@@ -470,6 +470,10 @@ export const WORLD_OPS_COPY = {
   /** 目标下拉里的本实例。 */
   thisInstance: (instance: string) => `${instance}（此实例）`,
   copyConfirm: "复制",
+  /** 复制进同一个存档文件夹（本实例，或与本实例共用存档的实例）：勾选的存档本身就在目标里，一定重名。 */
+  copySameSavesNumbered: "复制的存档将在名称后加序号，不覆盖原存档。",
+  /** 目标与本实例都不隔离：复制进的就是同一个存档文件夹。 */
+  sharedSaves: (target: string) => `「${target}」与此实例均未开启版本隔离，共用同一个存档文件夹。复制的存档将同时出现在两个实例中。`,
 
   /** 存档由比目标实例更新的游戏版本保存过：只有一个时点名，几个时写个数。 */
   newerOne: (world: string, saved: string, version: string) => `「${world}」由 ${saved} 保存，目标实例为 ${version}。在较旧的版本中打开可能损坏存档。`,

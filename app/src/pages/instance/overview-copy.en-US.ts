@@ -432,6 +432,8 @@ export const WORLD_OPS_COPY = {
   copyTarget: "Copy to",
   thisInstance: (instance) => `${instance} (this instance)`,
   copyConfirm: "Copy",
+  copySameSavesNumbered: "A number will be added to the name of each copy, and the original worlds won't be overwritten.",
+  sharedSaves: (target) => `Version isolation is off for both “${target}” and this instance, so they share one saves folder. The copies will appear in both instances.`,
 
   newerOne: (world, saved, version) => `“${world}” was last saved in ${saved}, and the target instance uses ${version}. Opening it in an older version may damage the world.`,
   newerSome: (count, version) => `${count} of the selected worlds were last saved in a version newer than ${version}. Opening them in an older version may damage the worlds.`,

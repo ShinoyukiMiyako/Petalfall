@@ -416,6 +416,8 @@ export const WORLD_OPS_COPY = {
   copyTarget: "複製到",
   thisInstance: (instance) => `${instance}（此實例）`,
   copyConfirm: "複製",
+  copySameSavesNumbered: "複製的存檔將在名稱後加上序號，不會覆蓋原存檔。",
+  sharedSaves: (target) => `「${target}」與此實例均未開啟版本隔離，共用同一個存檔資料夾。複製的存檔將同時出現在兩個實例中。`,
 
   newerOne: (world, saved, version) => `「${world}」由 ${saved} 儲存，目標實例為 ${version}。在較舊的版本中開啟可能損毀存檔。`,
   newerSome: (count, version) => `勾選的存檔中有 ${count} 個由比 ${version} 更新的版本儲存。在較舊的版本中開啟可能損毀存檔。`,

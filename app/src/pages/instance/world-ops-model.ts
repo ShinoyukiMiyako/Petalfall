@@ -1,5 +1,6 @@
 // 存档导入、复制与重命名弹窗里的判断：版本提醒、重名提示、存档名校验。只看传入的数据，不碰状态与界面。
 
+import type { InstanceSummary } from "../../domain/adapt";
 import type { GameVersion } from "../../domain/game-versions";
 import { WORLD_OPS_COPY } from "./copy";
 import { isDowngrade } from "./upgrade-model";
@@ -48,4 +49,9 @@ export function foldersCollide(folders: readonly string[], existing: readonly st
     taken.add(key);
     return false;
   });
+}
+
+/** 两个实例都不隔离时存档都在游戏目录根下的同一个 saves，复制过去就是复制到本实例。隔离结果读不出的不算。 */
+export function sharesSaves(a: Pick<InstanceSummary, "isolated">, b: Pick<InstanceSummary, "isolated">): boolean {
+  return a.isolated === false && b.isolated === false;
 }

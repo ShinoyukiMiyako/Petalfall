@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GameVersion } from "../../domain/game-versions";
-import { foldersCollide, LEVEL_NAME_MAX, levelNameError, newerWorldsWarning } from "./world-ops-model";
+import { foldersCollide, LEVEL_NAME_MAX, levelNameError, newerWorldsWarning, sharesSaves } from "./world-ops-model";
 
 // 清单从新到旧排
 const VERSIONS: GameVersion[] = ["1.21.4", "1.21.1", "1.20.1"].map((id, i) => ({ id, type: "release", releasedAt: 1_700_000_000_000 - i, loaders: [] }));
@@ -52,5 +52,14 @@ describe("重名", () => {
   it("勾选的几个彼此同名（不分大小写）也算，目标里没有存档时同样提", () => {
     expect(foldersCollide(["world", "World"], [])).toBe(true);
     expect(foldersCollide(["world", "Sky"], ["w1"])).toBe(false);
+  });
+});
+
+describe("共用存档", () => {
+  it("两个实例都不隔离才算共用；任一方隔离或读不出隔离结果都不算", () => {
+    expect(sharesSaves({ isolated: false }, { isolated: false })).toBe(true);
+    expect(sharesSaves({ isolated: false }, { isolated: true })).toBe(false);
+    expect(sharesSaves({ isolated: true }, { isolated: false })).toBe(false);
+    expect(sharesSaves({ isolated: false }, { isolated: null })).toBe(false);
   });
 });

@@ -32,7 +32,7 @@ import { WORLD_OPS_COPY as COPY } from "./copy";
 import { worldName } from "./model";
 import styles from "./move.module.css";
 import type { WorldRef } from "./WorldBackupsModal";
-import { foldersCollide, levelNameError, newerWorldsWarning } from "./world-ops-model";
+import { foldersCollide, levelNameError, newerWorldsWarning, sharesSaves } from "./world-ops-model";
 
 /** 找存档的查询键前缀：每次选完来源都先让它失效，同一个文件改过之后再选不会拿到上次的结果。 */
 export const IMPORTABLE_WORLDS_RESOURCE = "importable-worlds";
@@ -183,9 +183,12 @@ export function CopyWorldsModal({ inst, worlds, initial, lockReason, onClose }: 
   const reflow = useReflow<HTMLDivElement>();
   const toSelf = target === inst.id;
   const targetInst = instances.find((i) => i.id === target);
+  // 目标与本实例都不隔离时复制进的是同一个存档文件夹，按复制到本实例处理，另说一句两者共用存档
+  const shared = !toSelf && targetInst !== undefined && sharesSaves(inst, targetInst);
+  const sameSaves = toSelf || shared;
   // 复制到别的实例时要看那边已有哪些存档：读不到时不提重名，后端照样加序号
-  const targetContent = useInstanceContent(toSelf ? null : target);
-  const targetWorlds = toSelf ? worlds : targetContent.status === "ready" ? targetContent.data.worlds : [];
+  const targetContent = useInstanceContent(sameSaves ? null : target);
+  const targetWorlds = sameSaves ? worlds : targetContent.status === "ready" ? targetContent.data.worlds : [];
 
   // 正在安装的实例没有可放存档的地方；本实例总在第一个
   const options: SelectOption<string>[] = [
@@ -195,8 +198,8 @@ export function CopyWorldsModal({ inst, worlds, initial, lockReason, onClose }: 
 
   const chosen = worlds.filter((w) => picked.has(w.dir_name));
   const items: WorldPickerItem[] = worlds.map((w) => ({ key: w.dir_name, name: worldName(w), sizeBytes: w.size_bytes, lastPlayed: w.last_played }));
-  // 复制到本实例时版本一样，不提醒
-  const warning = toSelf
+  // 复制进同一个存档文件夹时，目标原本就能打开这些存档，复制不改变什么，不提醒
+  const warning = sameSaves
     ? null
     : newerWorldsWarning(
         versions,
@@ -236,7 +239,7 @@ export function CopyWorldsModal({ inst, worlds, initial, lockReason, onClose }: 
       subtitle={COPY.copySubtitle(inst.name)}
       size="md"
       footer={footer}
-      layoutKey={`${warning !== null}:${collision}`}
+      layoutKey={`${warning !== null}:${collision}:${shared}`}
     >
       <div ref={reflow} className={styles.body}>
         <Field label={COPY.copyTarget}>
@@ -245,9 +248,14 @@ export function CopyWorldsModal({ inst, worlds, initial, lockReason, onClose }: 
         <WorldPicker items={items} picked={picked} onChange={setPicked} />
         <Appear>
           {warning !== null && <WarnNote key="newer">{warning}</WarnNote>}
+          {shared && targetInst !== undefined && (
+            <p key="shared" className={styles.hint}>
+              {COPY.sharedSaves(targetInst.name)}
+            </p>
+          )}
           {collision && (
             <p key="collision" className={styles.hint}>
-              {toSelf ? COPY.numberedOnCollision : COPY.copyNumberedOnCollision}
+              {sameSaves ? COPY.copySameSavesNumbered : COPY.copyNumberedOnCollision}
             </p>
           )}
         </Appear>

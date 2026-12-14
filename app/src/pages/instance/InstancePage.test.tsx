@@ -5264,6 +5264,10 @@ describe("实例详情：存档备份", () => {
     if (other === undefined) throw new Error("目标下拉里没有「创造」");
     click(other);
     await flush();
+    // 两个实例都不隔离：复制进的是同一个存档文件夹，按复制到本实例说重名，另说两者共用存档
+    expect(dlg.textContent).toContain("「创造」与此实例均未开启版本隔离，共用同一个存档文件夹。复制的存档将同时出现在两个实例中。");
+    expect(dlg.textContent).toContain("复制的存档将在名称后加序号，不覆盖原存档。");
+    expect(dlg.textContent).not.toContain("目标实例中已有同名的存档文件夹");
     click(button("复制", dlg));
     await flush();
     expect(callsOf(ipc, "copy_worlds")).toEqual([{ gameDir: "D:/Games/.minecraft", id: ID, worlds: ["w2"], target: "创造", taskId: `${launcher.state.tasks[0].id}#1` }]);
