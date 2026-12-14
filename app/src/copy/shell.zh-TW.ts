@@ -42,8 +42,8 @@ export const ISLAND_COPY = {
 
 export const PEEK_COPY = {
   title: PAGE_LABEL.tasks,
-  button: (active: number, failed: number) =>
-    [PAGE_LABEL.tasks, active > 0 ? `${active} 個進行中` : null, failed > 0 ? `${failed} 個任務失敗` : null].filter((part) => part !== null).join("，"),
+  button: (active: number, paused: number, failed: number) =>
+    [PAGE_LABEL.tasks, active > 0 ? `${active} 個進行中` : null, paused > 0 ? `${paused} 個已暫停` : null, failed > 0 ? `${failed} 個任務失敗` : null].filter((part) => part !== null).join("，"),
   activeSummary: (count: number) => `${count} 個進行中 · 最多同時進行 ${MAX_PARALLEL_TASKS} 個`,
   idle: "佇列中沒有任務",
   cancel: "取消任務",

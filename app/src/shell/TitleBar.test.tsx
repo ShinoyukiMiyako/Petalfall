@@ -212,7 +212,7 @@ describe("账户胶囊", () => {
       return seen;
     };
     const search = track(byLabel(TITLEBAR_COPY.searchLabel));
-    const download = track(byLabel(PEEK_COPY.button(0, 0)));
+    const download = track(byLabel(PEEK_COPY.button(0, 0, 0)));
     act(() => capsule.click());
     await flush();
     ipc.overrides.set("current_account", () => ALEX);
@@ -267,7 +267,7 @@ describe("账户胶囊", () => {
 describe("下载入口", () => {
   it("空闲时名称就是「下载任务」；点开后能去全部任务", async () => {
     await mount();
-    act(() => byLabel(PEEK_COPY.button(0, 0)).click());
+    act(() => byLabel(PEEK_COPY.button(0, 0, 0)).click());
     await flush();
     const all = [...document.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === PEEK_COPY.allTasks);
     if (all === undefined) throw new Error("快览里没有「全部任务」");
@@ -279,7 +279,7 @@ describe("下载入口", () => {
   // 面板 portal 在文档末尾：焦点不进面板的话 Tab 从入口走到账户胶囊，面板一直开着，键盘到不了快览里的按钮
   it("打开快览：面板可见之后焦点进入面板容器，隐藏时一次也不聚焦；Esc 关闭后焦点回到入口", async () => {
     await mount();
-    const entry = byLabel(PEEK_COPY.button(0, 0));
+    const entry = byLabel(PEEK_COPY.button(0, 0, 0));
     act(() => entry.focus());
     const calls = refuseHiddenFocus();
     act(() => entry.click());

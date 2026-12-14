@@ -42,8 +42,8 @@ export const ISLAND_COPY = {
 
 export const PEEK_COPY = {
   title: PAGE_LABEL.tasks,
-  button: (active: number, failed: number) =>
-    [PAGE_LABEL.tasks, active > 0 ? `${active} in progress` : null, failed > 0 ? `${failed} failed` : null].filter((part) => part !== null).join(", "),
+  button: (active: number, paused: number, failed: number) =>
+    [PAGE_LABEL.tasks, active > 0 ? `${active} in progress` : null, paused > 0 ? `${paused} paused` : null, failed > 0 ? `${failed} failed` : null].filter((part) => part !== null).join(", "),
   activeSummary: (count: number) => `${count} in progress · up to ${MAX_PARALLEL_TASKS} at a time`,
   idle: "Nothing in the queue",
   cancel: "Cancel task",

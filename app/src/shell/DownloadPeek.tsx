@@ -85,6 +85,16 @@ export function allPaused(tasks: readonly Task[]): boolean {
   return started.length > 0 && started.every((t) => t.status === "paused");
 }
 
+/**
+ * 入口的可访问名称：角标数的是进行中的任务（排队、运行与暂停着的都算，它们都占着并行名额），名称里把暂停着的单列，
+ * 读屏不会把停着的下载也念成进行中。unseen 是还没看过的失败数。
+ */
+export function entryLabel(tasks: readonly Task[], unseen: number): string {
+  const active = tasks.filter(isActiveTask);
+  const paused = active.filter((t) => t.status === "paused").length;
+  return PEEK_COPY.button(active.length - paused, paused, unseen);
+}
+
 /** 已完成的任务与完成时刻：收尾从这一刻算起。失败与取消没有走满这回事，不算。 */
 function completions(tasks: readonly Task[]): FinishedItem[] {
   return tasks
@@ -203,7 +213,7 @@ export function DownloadPeek() {
         type="button"
         {...SLIDES_WITH_CAPSULE}
         className={styles.entry}
-        aria-label={PEEK_COPY.button(active.length, unseen)}
+        aria-label={entryLabel(tasks, unseen)}
         aria-haspopup="dialog"
         aria-expanded={open}
         data-open={open || undefined}
