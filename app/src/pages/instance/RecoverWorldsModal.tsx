@@ -84,6 +84,21 @@ export function RecoverWorldsModal({ inst, worldOps, onClose }: RecoverWorldsMod
   );
 }
 
+/**
+ * 别处存档行的第二行：来源在前、放不下时截成省略号，悬停看全名；最近一份备份的时刻在后、不截。
+ * 整行一起省略时，英文的来源与时刻都长，末尾的相对时间先被截掉。
+ */
+function ElsewhereMeta({ source, moment }: { source: string; moment: string }) {
+  return (
+    <span className={recoverStyles.meta}>
+      <span className={recoverStyles.source} title={source}>
+        {source}
+      </span>
+      <span className={recoverStyles.moment}>{moment}</span>
+    </span>
+  );
+}
+
 /** 读取中的占位：典型的 2 行存档，行高、分隔线与贴边列表的中号行一致。 */
 function RecoverSkeleton() {
   return (
@@ -155,7 +170,7 @@ function RecoverBody({
               <span className={styles.ellipsis}>{name}</span>
             </span>
           }
-          meta={w.missing ? moment(newest) : COPY.rowMeta(sourceLabel(w), moment(newest))}
+          meta={w.missing ? moment(newest) : <ElsewhereMeta source={sourceLabel(w)} moment={moment(newest)} />}
           trailing={
             <span className={styles.rowActions}>
               <span className={styles.rowMeta}>{formatBytes(newest.size_bytes)}</span>

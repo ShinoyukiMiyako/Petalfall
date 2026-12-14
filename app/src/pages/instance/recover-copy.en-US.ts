@@ -13,7 +13,6 @@ export const RECOVER_WORLD_COPY = {
   sourceInstance: (instance) => `Instance “${instance}”`,
   sourceDeleted: (instance) => `Deleted instance “${instance}”`,
   sourceShared: "Shared worlds",
-  rowMeta: (source, moment) => `${source} · ${moment}`,
   showOlder: (n) => `Show ${count(n, "older backup", "older backups")}`,
   hideOlder: "Hide older backups",
   restore: "Restore",

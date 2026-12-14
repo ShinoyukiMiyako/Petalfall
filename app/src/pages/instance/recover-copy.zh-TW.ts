@@ -11,7 +11,6 @@ export const RECOVER_WORLD_COPY = {
   sourceInstance: (instance) => `實例「${instance}」`,
   sourceDeleted: (instance) => `已刪除的實例「${instance}」`,
   sourceShared: "共用存檔",
-  rowMeta: (source, moment) => `${source} · ${moment}`,
   showOlder: (n) => `顯示較早的 ${n} 份備份`,
   hideOlder: "收合較早的備份",
   restore: "還原",

@@ -12,8 +12,6 @@ export const RECOVER_WORLD_COPY = {
   sourceDeleted: (instance: string) => `已删除的实例「${instance}」`,
   /** 不隔离的实例共用的 .minecraft/saves。 */
   sourceShared: "共用存档",
-  /** 存档行的第二行：来源 + 最近一份备份的时刻（WORLD_BACKUP_COPY.moment）。 */
-  rowMeta: (source: string, moment: string) => `${source} · ${moment}`,
   showOlder: (n: number) => `显示较早的 ${n} 份备份`,
   hideOlder: "收起较早的备份",
   restore: "恢复",
