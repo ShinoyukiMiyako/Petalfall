@@ -1,7 +1,6 @@
 // 下载任务页的纯函数：分组与筛选、行内元信息、剩余时间与用时、吞吐总览、曲线几何、取消前的确认判定。
 // 页面组件只负责把这些结果画出来，规则都在这里，便于不挂界面直接测。
 
-import type { IconName } from "../../art/Icon";
 import { CONFIRM_COPY, TASK_STATUS_LABEL, TASK_TEXT, taskFailureReason, taskPhaseText } from "../../copy/flows";
 import { formatBytes, formatPlaytime, formatRelativeLabel, formatSpeed, percent } from "../../domain/format";
 import { MAX_PARALLEL_TASKS } from "../../domain/limits";
@@ -11,26 +10,7 @@ import { allPaused, attemptTaskId, batchTrack, DOWNLOADS_WHEN_RUNNING, isStarted
 import { CHART_CEILING_DECAY, CHART_MIN_CEILING_BPS, CHART_STEP, CHART_VIEW, ETA_WINDOW_SAMPLES, THROUGHPUT_KEPT, THROUGHPUT_SAMPLES } from "./constants";
 import { TASKS_COPY } from "./copy";
 
-/** 任务类别的线性图标。修复补的是游戏文件，与新建实例同用「游戏本体」的图标。 */
-export const KIND_ICON: Readonly<Record<TaskKind, IconName>> = {
-  game: "box",
-  loader: "layers",
-  mod: "mod",
-  modpack: "modpack",
-  java: "java",
-  resourcepack: "resource-pack",
-  shader: "shader",
-  datapack: "datapack",
-  repair: "box",
-  world_backup: "world",
-  world_restore: "world",
-  modpack_export: "modpack",
-  instance_move: "folder-open",
-  instance_clone: "copy",
-  instance_upgrade: "arrow-up",
-  world_import: "world",
-  world_copy: "world",
-};
+export { KIND_ICON } from "../../domain/task-icons";
 
 /** 备份、恢复、导入与复制存档、移到别的游戏目录、复制实例只碰本机文件，断网时重试照样能成；导出要向平台反查 Mod，其余都要下载。 */
 const OFFLINE_RETRY_KINDS: ReadonlySet<TaskKind> = new Set(["world_backup", "world_restore", "world_import", "world_copy", "instance_move", "instance_clone"]);

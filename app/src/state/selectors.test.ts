@@ -201,12 +201,12 @@ describe("会话选择器", () => {
     };
   };
 
-  it("零局：查哪个实例都没有会话，没有活动的局，收起时什么都不显示", () => {
+  it("零局：查哪个实例都没有会话，没有活动的局，也没有当前那一局", () => {
     expect(all([])).toEqual({ sessionOf: [null, null], activeSession: [null, null], activeSessions: [], anyGameActive: false, loadingSession: null, focusSession: null });
     expect(sessionById({ sessions: [] }, "launch-1")).toBeNull();
   });
 
-  it("一局在加载：它是这个实例的会话、活动的局、加载中的局与收起时显示的局，交回的是表里的原对象", () => {
+  it("一局在加载：它是这个实例的会话、活动的局、加载中的局与当前那一局，交回的是表里的原对象", () => {
     const a = loading("A", "launch-a");
     const got = all([a]);
     expect(got).toEqual({ sessionOf: [a, null], activeSession: [a, null], activeSessions: [a], anyGameActive: true, loadingSession: a, focusSession: a });
@@ -216,12 +216,12 @@ describe("会话选择器", () => {
     expect(sessionById({ sessions: [a] }, "launch-b")).toBeNull();
   });
 
-  it("一局已崩溃：仍是这个实例的会话，但不算活动的局，收起时照样显示它", () => {
+  it("一局已崩溃：仍是这个实例的会话，但不算活动的局，当前那一局照样是它", () => {
     const a = crashedAt(running("A", "launch-a"), T0 + 5000);
     expect(all([a])).toEqual({ sessionOf: [a, null], activeSession: [null, null], activeSessions: [], anyGameActive: false, loadingSession: null, focusSession: a });
   });
 
-  it("A 崩溃后才启动 B：B 加载中与进入运行后，收起时都显示 B，A 的崩溃卡不抢回来", () => {
+  it("A 崩溃后才启动 B：B 加载中与进入运行后，当前那一局都是 B，A 的崩溃卡不抢回来", () => {
     const a = crashedAt(running("A", "launch-a"), T0 + 5000);
     const b = loading("B", "launch-b", T0 + 6000);
     expect(all([a, b])).toEqual({ sessionOf: [a, b], activeSession: [null, b], activeSessions: [b], anyGameActive: true, loadingSession: b, focusSession: b });
@@ -229,7 +229,7 @@ describe("会话选择器", () => {
     expect(all([a, bRunning])).toMatchObject({ activeSessions: [bRunning], loadingSession: null, focusSession: bRunning });
   });
 
-  it("B 开局之后 A 才崩溃：收起时显示 A 的崩溃卡，排在运行中的 B 前面", () => {
+  it("B 开局之后 A 才崩溃：当前那一局是 A 的崩溃卡，排在运行中的 B 前面", () => {
     const a = crashedAt(running("A", "reattach-1-1"), T0 + 5000);
     const b = running("B", "launch-b", T0 + 2000);
     expect(all([a, b])).toMatchObject({ activeSessions: [b], loadingSession: null, focusSession: a });

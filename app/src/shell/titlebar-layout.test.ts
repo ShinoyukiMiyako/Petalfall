@@ -4,6 +4,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { TITLEBAR_COPY } from "../copy/shell";
+import { GAP, ISLAND_GEO, LEAD, PADL, PADR } from "../lib/island/constants";
 import { TIER_REGULAR_MIN } from "./tier";
 
 const stripComments = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -93,7 +94,9 @@ describe("标题栏搜索入口的宽度", () => {
   });
 
   it("最窄的 regular 窗口、状态岛开到最宽时，左列放得下两个历史键和四个字的页面名", () => {
-    const ISLAND_MAX = 280;
+    // 单岛按内容定宽、封顶 singleMax；分成两座时总宽固定是主岛加缝加副岛，比单岛上限还宽
+    const geo = ISLAND_GEO.regular;
+    const ISLAND_MAX = Math.max(geo.singleMax, geo.dualMain + geo.gap + geo.dualSide);
     expect(START_AND_ISLAND - ISLAND_MAX).toBeGreaterThanOrEqual(HISTORY + token("space-8") + 4 * token("fs-heading"));
   });
 });
@@ -109,10 +112,11 @@ describe("面包屑与状态岛的让位", () => {
     expect(ruleBody(titleBar, ".bar")).toMatch(/\sgrid-template-columns:\s*minmax\(auto, 1fr\) auto minmax\(max-content, 1fr\);/);
   });
 
-  it("左列占到下限时，状态岛剩下的宽度仍放得下方块、最长的第二段与状态点", () => {
-    /** 真机量出来的英文「Running for 00:00」。 */
+  it("左列占到下限时，状态岛剩下的宽度仍放得下方块与最长的第二段", () => {
+    /** 真机量出来的英文「Running for 00:00」，游戏面独占一座岛时的状态文字。 */
     const LONGEST_SECOND = 108;
-    const needed = BORDERS + token("space-6") + 22 + token("space-8") + token("space-8") + LONGEST_SECOND + token("space-8") + 8 + token("space-12");
+    // 轮廓是逐帧画的路径，没有盒子边框；「刚刚」的圆点画在右上角，不占这一行的宽度
+    const needed = PADL + LEAD + GAP + LONGEST_SECOND + PADR;
     expect(START_AND_ISLAND - startMin).toBeGreaterThanOrEqual(needed);
   });
 });

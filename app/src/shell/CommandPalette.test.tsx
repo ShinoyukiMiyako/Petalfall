@@ -282,7 +282,7 @@ describe("命令面板", () => {
     expect(labels.some((l) => l !== null && l.startsWith("生存") && l.includes(PALETTE_COPY.currentHint))).toBe(true);
   });
 
-  it("两局并存：当前实例取状态岛收起时显示的那一局，崩溃之后才开的一局进入运行后排在没收起的崩溃卡前面，不看选中的实例", async () => {
+  it("两局并存：当前实例取当前那一局，崩溃之后才开的一局进入运行后排在没收起的崩溃卡前面，不看选中的实例", async () => {
     ipc.overrides.set("launch_game", () => ({ pid: 1 }));
     ipc.overrides.set("last_crash", () => null);
     await mount();
@@ -301,7 +301,7 @@ describe("命令面板", () => {
       ["生存", "crashed"],
       ["创造", "running"],
     ]);
-    // 选中崩溃的那个实例：当前实例仍取状态岛显示的那一局，不跟着选中的走
+    // 选中崩溃的那个实例：当前实例仍取当前那一局，不跟着选中的走
     await act(async () => {
       await launcher.actions.selectInstance("生存");
       await settle();

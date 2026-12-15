@@ -24,9 +24,9 @@ export const TITLEBAR_COPY = {
 export const ISLAND_COPY = {
   label: (name: string, second: string) => `${name}：${second}，檢視詳細資訊`,
   labelWithOthers: (name: string, second: string, others: number) => `${name}：${second}，另有 ${others} 個遊戲工作階段，檢視詳細資訊`,
-  more: (others: number) => `+${others}`,
   listLabel: "遊戲工作階段",
   listTitle: (count: number) => `${count} 個遊戲工作階段`,
+  taskListTitle: (count: number) => `${count} 個下載任務`,
   rowAction: (action: string, name: string) => `${action}「${name}」`,
   backToList: "返回清單",
   announce: (name: string, phase: string) => `${name}：${phase}`,
@@ -36,8 +36,8 @@ export const ISLAND_COPY = {
   logLabel: "最新記錄",
   fullLog: "完整記錄檔",
   stageWarnings: (count: number) => `${count} 則提醒`,
-  shortCancelled: "已取消",
-  shortEnded: "已結束",
+  recentTitle: "剛剛",
+  taskRowLabel: (title: string, status: string) => `${title}：${status}，查看全部任務`,
 } satisfies Copy<typeof zh.ISLAND_COPY>;
 
 export const PEEK_COPY = {

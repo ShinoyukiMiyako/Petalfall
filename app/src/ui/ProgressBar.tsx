@@ -61,7 +61,7 @@ function springEnd(target: number, minVisible: number): number {
  * 固定的下限不能加在逐帧平滑之后（smooth 大于 0 的帧取 max(p, 下限)），那样弹簧离开 0 的第一帧就一下冒出那一截。
  * 放进终点的代价是 smooth 自己带着下限：同一条 smooth 还要写百分数时，真实进度不到下限也写成下限。
  * 这时 smooth 不传 minVisible，下限单独起一条平滑（目标大于 0 时为 MIN_VISIBLE_PROGRESS、否则为 0，track 相同，换标识时与 smooth 一起跳），
- * 条取两者的较大者，字读不带下限的 smooth（shell/StatusIsland 的 useIslandProgress）。
+ * 条取两者的较大者，字读不带下限的 smooth。
  */
 export function useSmoothProgress(value: number, track?: string, minVisible = 0): { smooth: MotionValue<number>; target: number } {
   const reduced = useReducedMotionConfig() === true;
@@ -71,7 +71,7 @@ export function useSmoothProgress(value: number, track?: string, minVisible = 0)
   const smooth = useSpring(springEnd(next.target, minVisible), springs.settle as SpringOptions);
 
   // 提交之后再推目标，不放在布局 effect 里：调用方接着用 useTransform 由它派生位移与文字，通常就在同一组件里
-  // （状态岛的 useIslandProgress 在同一个钩子里把它与下限那条平滑一起交给 useTransform）。
+  // （如本文件的 DeterminateBar）。
   // useTransform 每次渲染都在布局阶段先退订、再按 hook 顺序重订（framer-motion 的 useCombineMotionValues），
   // 同一组件里排在后面的订阅这时还没重订：jump 放在布局 effect 里会落在退订与重订之间，没人收到，
   // 减少动画下显示总慢一次上报，换了标识后停在上一个任务的进度上。

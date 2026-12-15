@@ -115,7 +115,7 @@ function checkingInstanceId(state: LauncherState): string | null {
 }
 
 /**
- * 当前实例：有会话时是状态岛收起时显示的那一局的实例（结束、取消、诊断总能从这里做），
+ * 当前实例：有会话时是 focusSession 选出的那一局的实例（加载中的优先，结束、取消、诊断总能从这里做），
  * 其次是正在做启动前检查的实例（便于直接跳过或取消检查），否则是选中的实例；都不在实例列表里时为 null。
  */
 export function currentInstanceId(state: LauncherState): string | null {
