@@ -8,8 +8,9 @@ use petalfall_modpack::PackLoader;
 use super::hash::mark_bytes;
 use super::model::{DesiredState, LineChange, LoaderPrep, PackLine, StagingDir};
 use super::store::PackRecord;
+use crate::download_stage::{DownloadStage, StageHold};
 use crate::error::{CoreError, Result};
-use crate::event::{EventSink, InstallPhase};
+use crate::event::EventSink;
 use crate::facade::Petalfall;
 use crate::modpack::{loader_choice, natural_versions_of, strip_minecraft_prefix};
 
@@ -52,15 +53,16 @@ pub fn natural_versions_for(desired: &DesiredState) -> Vec<String> {
 impl Petalfall {
     /// 装目标的原版与加载器（与导入同一条路径、同一套依赖版本记录），按导入的规则生成实例版本 JSON 写进暂存区。
     ///
-    /// 实例本身一个字节不动：版本 JSON 只写进暂存区，由应用日志换进实例。`phases` 原样交给安装，报原版四步与
-    /// 加载器各步；为 `None` 时一步都不报。
-    pub async fn prepare_pack_loader(
+    /// 实例本身一个字节不动：版本 JSON 只写进暂存区，由应用日志换进实例。`self`、`stage` 与 `hold` 的口径同
+    /// [`Petalfall::install_base`]：与整合包文件同时下时，调用方先把两路的 `hold` 都拿好再开跑。
+    pub(crate) async fn prepare_pack_loader(
         &self,
         instance: &str,
         desired: &DesiredState,
         staging: &StagingDir,
         events: Option<&EventSink>,
-        phases: Option<&(dyn Fn(InstallPhase) + Send + Sync)>,
+        stage: &DownloadStage<'_>,
+        hold: Option<StageHold<'_>>,
     ) -> Result<LoaderPrep> {
         // 实例目录已经在了：自然版本 id 与实例同名时，安装会直接把原版或加载器的 JSON 写进实例目录、盖掉它现在的
         // 版本 JSON。导入是装完再查（目录是自己刚建的，失败时整个删掉），这里必须装之前就拦。
@@ -85,12 +87,13 @@ impl Petalfall {
         self.record_base_versions(&landing).await?;
         let loader = desired.loader.as_ref();
         let installed = self
-            .install_reporting(
+            .install_base(
                 &desired.minecraft,
                 loader.map(|loader| loader_choice(loader.kind)),
                 loader.map(|loader| strip_minecraft_prefix(&loader.version, &desired.minecraft)),
                 events,
-                phases,
+                stage,
+                hold,
             )
             .await;
         if let Err(err) = self.forget_unlanded_base_versions(&landing).await {
@@ -156,6 +159,7 @@ mod tests {
 
     use super::*;
     use crate::config::PetalfallConfig;
+    use crate::event::InstallPhase;
     use crate::modpack::{ImportSelection, ModpackSource};
     use crate::pack_sync::model::{Binding, PackFile, VersionRef};
     use crate::pack_sync::store::{HashSource, Lenient};
@@ -428,6 +432,21 @@ mod tests {
         StagingDir::for_target(&petalfall.game_dir().join("versions").join(name), target)
     }
 
+    /// 单独一路装目标加载器，步骤不报。
+    async fn prepare(
+        petalfall: &Petalfall,
+        name: &str,
+        target: &DesiredState,
+        staging: &StagingDir,
+    ) -> Result<LoaderPrep> {
+        let grouped = petalfall.group_downloads(None);
+        let stage = grouped.stage(None);
+        grouped
+            .petalfall()
+            .prepare_pack_loader(name, target, staging, None, &stage, None)
+            .await
+    }
+
     /// 同线升加载器：暂存区里的实例版本 JSON 与直接导入目标版本时写进实例的逐字节相同；实例自己的版本 JSON
     /// 不动；新落下的加载器目录记进依赖版本记录，不当实例列出；步骤照安装实际报的顺序报出。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -448,9 +467,12 @@ mod tests {
         let staging = staging_for(&petalfall, "周末包", &target);
         let reported = Mutex::new(Vec::new());
         let report = |phase: InstallPhase| reported.lock().unwrap().push(phase);
+        let grouped = petalfall.group_downloads(None);
+        let stage = grouped.stage(Some(&report));
 
-        let prep = petalfall
-            .prepare_pack_loader("周末包", &target, &staging, None, Some(&report))
+        let prep = grouped
+            .petalfall()
+            .prepare_pack_loader("周末包", &target, &staging, None, &stage, None)
             .await
             .unwrap();
 
@@ -476,17 +498,7 @@ mod tests {
             .collect();
         assert_eq!(listed, ["周末包"]);
         use InstallPhase::*;
-        assert_eq!(
-            *reported.lock().unwrap(),
-            [
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
-                LoaderProfile,
-                LoaderLibraries
-            ]
-        );
+        assert_eq!(*reported.lock().unwrap(), [Metadata, Downloads]);
     }
 
     /// 换线到另一个游戏版本：装上新的原版与它上面的加载器，实例版本 JSON 继承新的原版。
@@ -500,8 +512,7 @@ mod tests {
         let target = desired("test2", fabric("0.16.0"));
         let staging = staging_for(&petalfall, "周末包", &target);
 
-        let prep = petalfall
-            .prepare_pack_loader("周末包", &target, &staging, None, None)
+        let prep = prepare(&petalfall, "周末包", &target, &staging)
             .await
             .unwrap();
 
@@ -544,8 +555,7 @@ mod tests {
         let target = desired("test", fabric("0.16.0"));
         let staging = staging_for(&petalfall, "周末包", &target);
 
-        let err = petalfall
-            .prepare_pack_loader("周末包", &target, &staging, None, None)
+        let err = prepare(&petalfall, "周末包", &target, &staging)
             .await
             .unwrap_err();
 
@@ -571,8 +581,7 @@ mod tests {
         let target = desired("test", fabric("0.16.0"));
         let staging = staging_for(&petalfall, NAME, &target);
 
-        let err = petalfall
-            .prepare_pack_loader(NAME, &target, &staging, None, None)
+        let err = prepare(&petalfall, NAME, &target, &staging)
             .await
             .unwrap_err();
 

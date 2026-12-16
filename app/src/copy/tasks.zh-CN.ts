@@ -152,18 +152,12 @@ export const FOREIGN_TASK_TEXT = {
   detail: (mcVersion: string, loader: string) => `${mcVersion} · ${loader}`,
 } as const;
 
-/** 新建、补全、导入、移动、复制与升级实例，导出与就地更新整合包，恢复存档备份的各步；键与后端 InstallPhase::key 一致。「校验游戏文件」「解压本地库」与启动阶段表同一说法，「包内自带」与导入预览同一说法。 */
+/** 新建、补全、导入、移动、复制与升级实例，导出与就地更新整合包，恢复存档备份的各步；键与后端 InstallPhase::key 一致。「校验游戏文件」与启动阶段表同一说法，「包内自带」与导入预览同一说法。 */
 export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   metadata: "获取版本信息",
-  loader_profile: "获取加载器信息",
-  libraries: "下载游戏本体与库文件",
-  assets: "下载资源文件",
-  natives: "解压本地库",
+  downloads: "下载所需文件",
   // Forge 与 NeoForge 同一时刻只装一个；前面没有在装的时候这一步转眼就过
   loader_queue: "等待前一个 Forge / NeoForge 安装完成",
-  java: "准备 Java",
-  loader_installer: "下载加载器安装器",
-  loader_libraries: "下载加载器的库文件",
   loader_processors: "执行加载器安装器",
   optifine_download: "下载 OptiFine",
   // 单独安装时运行 OptiFine 自带的补丁程序，生成它的库文件
@@ -172,8 +166,6 @@ export const INSTALL_PHASE_LABEL: Readonly<Record<InstallPhase, string>> = {
   template: "沿用默认设置",
   modpack_download: "下载整合包",
   modpack_read: "读取整合包",
-  // 这一步除了下载远程文件，也放入认领过的手动下载文件；全都认领过时一个都不下载
-  modpack_files: "获取 Mod 与其他文件",
   modpack_overrides: "解压包内自带的文件",
   move_dependencies: "补齐共用的游戏文件",
   move_copy: "复制实例与存档备份",

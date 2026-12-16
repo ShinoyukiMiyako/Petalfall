@@ -25,8 +25,9 @@ use petalfall_base::error_with_causes;
 use petalfall_install::forge::ForgeTurn;
 use petalfall_install::instance::place_json_for_processors;
 use petalfall_install::{
-    ForgeFit, LoaderFlavor, LoaderInstaller, OptiFineInstaller, VanillaInstaller, ensure_complete,
-    forge_installer_url, merge_for_instance, neoforge_installer_url, write_instance_json,
+    ForgeFit, LoaderFlavor, LoaderInstaller, OptiFineInstaller, VanillaInstaller, download_forge,
+    ensure_complete, ensure_complete_signalling, forge_installer_url, merge_for_instance,
+    neoforge_installer_url, write_instance_json,
 };
 use petalfall_instance::{
     BrokenReason, BrokenVersion, DiscoveredVersion, FileFault, IncompleteKind, IncompleteMarker,
@@ -332,42 +333,69 @@ impl Petalfall {
         // create_instance_dir 补记号。
         self.guard_game_dir(GuardMode::Use).await?;
         let dir = self.existing_instance_dir(id).await?;
-        let report_phase = |phase| announcer.enter(phase);
         announcer.enter(InstallPhase::Metadata);
         self.prepare_sources().await?;
         let layout = self.layout();
-        let pool = self.download_pool_reporting(events);
+        let meta_pool = self.download_pool_reporting(events);
         let policy = self.retry_policy();
         let http = self.http();
-        let cx = make_context(
+        let meta_cx = make_context(
             &http,
-            &pool,
+            &meta_pool,
             &layout,
             self.runtime(),
             &policy,
             self.cancel_token(),
-        )
-        .with_phases(Some(&report_phase));
+        );
         let mc = request.mc_version.as_str();
 
         emit(events, CoreEvent::stage(format!("查找原版 {mc}")));
-        let vanilla_installer = VanillaInstaller::new(cx)
+        let vanilla_installer = VanillaInstaller::new(meta_cx)
             .with_manifest_url(self.manifest_url())
             .with_sources(self.source_plan(self.config().version_list_source));
-        let entry = vanilla_installer.find_entry(mc).await?;
         let staged = dir.join(PETALFALL_META_DIR).join(STAGED_VANILLA_JSON);
-        let vanilla = vanilla_installer
-            .download_version_json(&entry, &staged)
-            .await?;
+        // 先认出这个版本：清单里没有的话，加载器的信息也不必去取。
+        let entry = vanilla_installer.find_entry(mc).await?;
+        let vanilla_json = async {
+            Ok::<_, CoreError>(
+                vanilla_installer
+                    .download_version_json(&entry, &staged)
+                    .await?,
+            )
+        };
+        // Fabric / Quilt 的 profile 不依赖原版 JSON，与它同时取。
+        let loader_profile = async {
+            let Some(choice @ (LoaderChoice::Fabric | LoaderChoice::Quilt)) = request.loader else {
+                return Ok::<_, CoreError>(None);
+            };
+            let (flavor, base) = match choice {
+                LoaderChoice::Fabric => (LoaderFlavor::Fabric, self.fabric_base()),
+                _ => (LoaderFlavor::Quilt, self.quilt_base()),
+            };
+            emit(
+                events,
+                CoreEvent::stage(format!("获取 {} 加载器信息", choice.display_name())),
+            );
+            let (_, profile, version) = LoaderInstaller::with_flavor(meta_cx, flavor)
+                .with_base_url(base)
+                .with_sources(self.source_plan(self.config().version_list_source))
+                .fetch_profile(mc, request.loader_version.as_deref())
+                .await?;
+            Ok(Some((choice, profile, version)))
+        };
+        // 几路的状态机都很大，装箱放到堆上：整个安装的 future 在调用方的栈上，嵌着它们会把栈撑爆。
+        let (vanilla, loader_profile) =
+            Box::pin(async { tokio::try_join!(vanilla_json, loader_profile) }).await?;
         let manual = self.http_manual();
-        let optifine_installer =
-            OptiFineInstaller::new(cx, &manual).with_base_url(self.optifine_base());
         // OptiFine 先在列表里认出要装的这一版：列表里没有、与所选 Forge 合不来时，不必先下完整套游戏文件才失败。
         let optifine = match &request.optifine {
             None => None,
             Some(edition) => {
                 emit(events, CoreEvent::stage(format!("查找 OptiFine {edition}")));
-                let build = optifine_installer.find_build(mc, edition).await?;
+                let build = OptiFineInstaller::new(meta_cx, &manual)
+                    .with_base_url(self.optifine_base())
+                    .find_build(mc, edition)
+                    .await?;
                 if let (Some(LoaderChoice::Forge), Some(forge)) =
                     (request.loader, &request.loader_version)
                     && build.forge.fit(forge) != ForgeFit::Fits
@@ -382,28 +410,181 @@ impl Petalfall {
             }
         };
 
-        let (merged, loader, placed) = match request.loader {
-            None => match &optifine {
-                None => (merge_for_instance(id, &vanilla, None)?, None, None),
-                Some(build) => {
-                    // 补丁程序以实例目录里的游戏本体为底，先把原版补齐。
-                    emit(events, CoreEvent::stage(format!("补全原版 {mc} 的文件")));
-                    let base = merge_for_instance(id, &vanilla, None)?;
-                    ensure_complete(cx, &base, id).await?;
+        let major = vanilla
+            .java_version
+            .as_ref()
+            .map_or(LEGACY_JAVA_MAJOR, |java| java.major_version);
+        let base = merge_for_instance(id, &vanilla, None)?;
+        let loader = match (&loader_profile, request.loader) {
+            (Some((choice, _, version)), _) => Some(InstalledLoader {
+                choice: *choice,
+                version: version.clone(),
+            }),
+            (None, Some(choice @ (LoaderChoice::Forge | LoaderChoice::NeoForge))) => {
+                Some(InstalledLoader {
+                    choice,
+                    version: request
+                        .loader_version
+                        .clone()
+                        .expect("validate 已保证 Forge / NeoForge 带版本号"),
+                })
+            }
+            _ => None,
+        };
+        // 记实际装上的版本：Fabric / Quilt 没指定版本时装的是当时的推荐版，日后修复时推荐版可能已经变了。
+        // 默认设置不记：重装时实例里已经有玩家自己的设置。与 Forge 一起装的 OptiFine 不记：它是 mods 里的一个 Mod，
+        // 玩家删掉以后，照记录重装不该把它放回来。
+        let record = InstallSpec {
+            mc_version: request.mc_version.clone(),
+            loader: request.loader.map(|choice| choice.key().to_owned()),
+            loader_version: loader.as_ref().map(|l| l.version.clone()),
+            use_template: false,
+            optifine: request
+                .optifine
+                .clone()
+                .filter(|_| request.loader.is_none()),
+        };
+
+        // 游戏本体、加载器、Java 与 OptiFine 文件合用一份名额同时下，界面上合成「下载」一步；一路失败另一路停下收尾。
+        let (merged, placed, downloaded) = {
+            let grouped = self.group_downloads(events);
+            let petalfall = grouped.petalfall();
+            let report_phase = |phase| announcer.enter(phase);
+            let stage = grouped.stage(Some(&report_phase));
+            let stage_phase = |phase| stage.enter(phase);
+            let pool = petalfall.download_pool();
+            let cx = make_context(
+                &http,
+                &pool,
+                &layout,
+                self.runtime(),
+                &policy,
+                Some(grouped.stop()),
+            )
+            .with_phases(Some(&stage_phase));
+            match (request.loader, &optifine) {
+                (Some(choice @ (LoaderChoice::Forge | LoaderChoice::NeoForge)), _) => {
+                    let version = request
+                        .loader_version
+                        .as_deref()
+                        .expect("validate 已保证 Forge / NeoForge 带版本号");
+                    let url = match choice {
+                        LoaderChoice::Forge => forge_installer_url(mc, version),
+                        _ => neoforge_installer_url(version),
+                    };
+                    emit(
+                        events,
+                        CoreEvent::stage(format!(
+                            "补全原版 {mc} 的文件，同时下载 {} 安装器：{url}",
+                            choice.display_name()
+                        )),
+                    );
+                    // 有的老安装器处理器要从客户端 jar 旁边的版本 JSON 里读原版的库清单，实例自己的那份要到装完才合并
+                    // 落盘，在的话也给不了处理器：先换成原版的。守卫活到下面写好合并结果才放下，中途失败、任务被丢弃
+                    // 或 panic 都会还原。进程被硬杀时留下原版那份，未完成标记里记着这次要装的内容（新建由
+                    // create_instance_dir、重装由 begin_repair / begin_loader_reinstall 在这之前写下），补全照它重装。
+                    let placed = place_json_for_processors(&layout, &base)?;
+                    let sources = self.source_plan(self.config().download_source);
+                    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+                    let vanilla_hold = stage.hold();
+                    let forge_hold = stage.hold();
+                    let vanilla_files = async {
+                        let _hold = vanilla_hold;
+                        Ok::<_, CoreError>(
+                            ensure_complete_signalling(cx, &base, id, Some(ready_tx)).await?,
+                        )
+                    };
+                    let forge = async {
+                        let (downloads, (found, java)) = {
+                            let _hold = forge_hold;
+                            let installer = async {
+                                Ok::<_, CoreError>(download_forge(cx, Some(&sources), &url).await?)
+                            };
+                            petalfall_download::join_or_stop(
+                                grouped.stop(),
+                                CoreError::is_cancelled,
+                                installer,
+                                petalfall.resolve_java(major, events),
+                            )
+                            .await?
+                        };
+                        // 处理器读客户端 jar、库与 natives，不读资源：这几样就绪就开跑，不等资源下完。没等到说明补全原版
+                        // 那一路失败了，交回取消，让它的真错误报出去。
+                        if ready_rx.await.is_err() {
+                            return Err(CoreError::Download(petalfall_download::Error::Cancelled));
+                        }
+                        // 同一时刻只装一个 Forge / NeoForge。处理器不看下载池的令牌，取消看的是上下文上挂的那个：
+                        // 取消时正在跑的处理器要被结束，不能等宽限期满被丢下。
+                        let turn = ForgeTurn::acquire(&cx).await?;
+                        let java_major = found.first().map(|picked| picked.version.major);
+                        Ok(petalfall
+                            .forge_installer(cx, major, java, java_major, events)
+                            .with_turn(turn)
+                            .finish_for_instance(downloads, id)
+                            .await?)
+                    };
+                    let (_, (embedded, summary)) = Box::pin(petalfall_download::join_or_stop(
+                        grouped.stop(),
+                        CoreError::is_cancelled,
+                        vanilla_files,
+                        forge,
+                    ))
+                    .await?;
+                    emit(
+                        events,
+                        CoreEvent::stage(format!(
+                            "{} 安装器执行完成：库 {} / 处理器 {}",
+                            choice.display_name(),
+                            summary.libraries,
+                            summary.processors
+                        )),
+                    );
+                    (
+                        merge_for_instance(id, &vanilla, Some(&embedded))?,
+                        Some(placed),
+                        None,
+                    )
+                }
+                (None, Some(build)) => {
                     // 下到实例自己的元数据目录，重试时校验通过的旧文件直接复用。不放共用的缓存目录：两个实例同时装
                     // 同一版时，先装完的会把后一个还要读的那份删掉。
                     let jar = dir.join(PETALFALL_META_DIR).join(&build.file_name);
                     emit(
                         events,
-                        CoreEvent::stage(format!("下载 OptiFine：{}", build.file_name)),
+                        CoreEvent::stage(format!(
+                            "补全原版 {mc} 的文件，同时下载 OptiFine：{}",
+                            build.file_name
+                        )),
                     );
-                    let version = optifine_installer.download(build, &jar).await?;
-                    announcer.enter(InstallPhase::Java);
-                    let major = vanilla
-                        .java_version
-                        .as_ref()
-                        .map_or(LEGACY_JAVA_MAJOR, |java| java.major_version);
-                    let (_, java) = self.resolve_java(major, events).await?;
+                    let optifine_installer =
+                        OptiFineInstaller::new(cx, &manual).with_base_url(self.optifine_base());
+                    let (vanilla_hold, file_hold, java_hold) =
+                        (stage.hold(), stage.hold(), stage.hold());
+                    // 补丁程序以实例目录里的游戏本体为底，原版要补齐。
+                    let vanilla_files = async {
+                        let _hold = vanilla_hold;
+                        Ok::<_, CoreError>(ensure_complete(cx, &base, id).await?)
+                    };
+                    let file = async {
+                        let _hold = file_hold;
+                        Ok::<_, CoreError>(optifine_installer.download(build, &jar).await?)
+                    };
+                    let java = async {
+                        let _hold = java_hold;
+                        petalfall.resolve_java(major, events).await
+                    };
+                    let (_, (jar_version, (_, java))) = Box::pin(petalfall_download::join_or_stop(
+                        grouped.stop(),
+                        CoreError::is_cancelled,
+                        vanilla_files,
+                        petalfall_download::join_or_stop(
+                            grouped.stop(),
+                            CoreError::is_cancelled,
+                            file,
+                            java,
+                        ),
+                    ))
+                    .await?;
                     emit(events, CoreEvent::stage("运行 OptiFine 补丁程序"));
                     let profile = optifine_installer
                         .install_standalone(
@@ -411,7 +592,7 @@ impl Petalfall {
                             &vanilla,
                             &layout.version_jar(id),
                             &jar,
-                            &version,
+                            &jar_version,
                         )
                         .await?;
                     discard_optifine_jar(&jar).await;
@@ -421,128 +602,64 @@ impl Petalfall {
                         None,
                     )
                 }
-            },
-            Some(choice @ (LoaderChoice::Fabric | LoaderChoice::Quilt)) => {
-                let (flavor, base) = match choice {
-                    LoaderChoice::Fabric => (LoaderFlavor::Fabric, self.fabric_base()),
-                    _ => (LoaderFlavor::Quilt, self.quilt_base()),
-                };
-                announcer.enter(InstallPhase::LoaderProfile);
-                emit(
-                    events,
-                    CoreEvent::stage(format!("获取 {} 加载器信息", choice.display_name())),
-                );
-                let (_, profile, version) = LoaderInstaller::with_flavor(cx, flavor)
-                    .with_base_url(base)
-                    .with_sources(self.source_plan(self.config().version_list_source))
-                    .fetch_profile(mc, request.loader_version.as_deref())
-                    .await?;
-                (
-                    merge_for_instance(id, &vanilla, Some(&profile))?,
-                    Some(InstalledLoader { choice, version }),
-                    None,
-                )
-            }
-            Some(choice) => {
-                let version = request
-                    .loader_version
-                    .clone()
-                    .expect("validate 已保证 Forge / NeoForge 带版本号");
-                // 处理器要读实例目录里的客户端 jar 与原版库，先把原版补齐。
-                emit(events, CoreEvent::stage(format!("补全原版 {mc} 的文件")));
-                let base = merge_for_instance(id, &vanilla, None)?;
-                ensure_complete(cx, &base, id).await?;
-                let major = vanilla
-                    .java_version
-                    .as_ref()
-                    .map_or(LEGACY_JAVA_MAJOR, |java| java.major_version);
-                // 同一时刻只装一个 Forge / NeoForge：先排到队再准备 Java，排队的时间报成单独一步，不算在 Java 上
-                let turn = ForgeTurn::acquire(&cx).await?;
-                announcer.enter(InstallPhase::Java);
-                let (found, java) = self.resolve_java(major, events).await?;
-                let url = match choice {
-                    LoaderChoice::Forge => forge_installer_url(mc, &version),
-                    _ => neoforge_installer_url(&version),
-                };
-                emit(
-                    events,
-                    CoreEvent::stage(format!(
-                        "下载并执行 {} 安装器：{url}",
-                        choice.display_name()
-                    )),
-                );
-                // 有的老安装器处理器要从客户端 jar 旁边的版本 JSON 里读原版的库清单，实例自己的那份要到装完才合并
-                // 落盘，在的话也给不了处理器：先换成原版的。守卫活到下面写好合并结果才放下，中途失败、任务被丢弃
-                // 或 panic 都会还原。进程被硬杀时留下原版那份，未完成标记里记着这次要装的内容（新建由
-                // create_instance_dir、重装由 begin_repair / begin_loader_reinstall 在这之前写下），补全照它重装。
-                let placed = place_json_for_processors(&layout, &base)?;
-                // 处理器不看下载池的令牌，取消看的是上下文上挂的那个（make_context 已挂上）：
-                // 取消时正在跑的处理器要被结束，不能等宽限期满被丢下。
-                let java_major = found.first().map(|picked| picked.version.major);
-                let (embedded, summary) = self
-                    .forge_installer(cx, major, java, java_major, events)
-                    .with_turn(turn)
-                    .install_for_instance(&url, id)
-                    .await?;
-                emit(
-                    events,
-                    CoreEvent::stage(format!(
-                        "{} 安装器执行完成：库 {} / 处理器 {}",
-                        choice.display_name(),
-                        summary.libraries,
-                        summary.processors
-                    )),
-                );
-                (
-                    merge_for_instance(id, &vanilla, Some(&embedded))?,
-                    Some(InstalledLoader { choice, version }),
-                    Some(placed),
-                )
+                _ => {
+                    let merged = match &loader_profile {
+                        Some((_, profile, _)) => merge_for_instance(id, &vanilla, Some(profile))?,
+                        None => base.clone(),
+                    };
+                    write_instance_json(&layout, &merged).await?;
+                    InstallRecordStore::for_version_dir(&dir)
+                        .save(&record)
+                        .await?;
+                    let hold = stage.hold();
+                    emit(events, CoreEvent::stage("补全库、资源与 natives"));
+                    let report = Box::pin(ensure_complete(cx, &merged, id)).await?;
+                    drop(hold);
+                    (merged, None, Some(report))
+                }
             }
         };
 
-        write_instance_json(&layout, &merged).await?;
-        if let Some(placed) = placed {
-            // 合并结果已经盖掉了给处理器换上的那份。
-            placed.keep();
-        }
-        // 记实际装上的版本：Fabric / Quilt 没指定版本时装的是当时的推荐版，日后修复时推荐版可能已经变了。
-        // 默认设置不记：重装时实例里已经有玩家自己的设置。与 Forge 一起装的 OptiFine 不记：它是 mods 里的一个 Mod，
-        // 玩家删掉以后，照记录重装不该把它放回来。
-        InstallRecordStore::for_version_dir(&dir)
-            .save(&InstallSpec {
-                mc_version: request.mc_version.clone(),
-                loader: request.loader.map(|choice| choice.key().to_owned()),
-                loader_version: loader.as_ref().map(|l| l.version.clone()),
-                use_template: false,
-                optifine: request
-                    .optifine
-                    .clone()
-                    .filter(|_| request.loader.is_none()),
-            })
-            .await?;
-        emit(events, CoreEvent::stage("补全库、资源与 natives"));
-        // Forge / NeoForge 与单独安装的 OptiFine，原版文件与加载器的库在这之前都已下好，这一遍照合并后的版本 JSON
-        // 再核一遍：整遍合成「校验」一步报，库、资源与 natives 这几步前面已经报过，不再报。
-        let report = if matches!(
-            request.loader,
-            Some(LoaderChoice::Forge | LoaderChoice::NeoForge)
-        ) || optifine.is_some()
-        {
-            announcer.enter(InstallPhase::Verify);
-            ensure_complete(cx.with_phases(None), &merged, id).await?
-        } else {
-            ensure_complete(cx, &merged, id).await?
+        let report = match downloaded {
+            Some(report) => report,
+            None => {
+                write_instance_json(&layout, &merged).await?;
+                if let Some(placed) = placed {
+                    // 合并结果已经盖掉了给处理器换上的那份。
+                    placed.keep();
+                }
+                InstallRecordStore::for_version_dir(&dir)
+                    .save(&record)
+                    .await?;
+                // Forge / NeoForge 与单独安装的 OptiFine，原版文件与加载器的库在这之前都已下好，这一遍照合并后的版本
+                // JSON 再核一遍，合成「校验」一步报。
+                announcer.enter(InstallPhase::Verify);
+                emit(events, CoreEvent::stage("补全库、资源与 natives"));
+                // 库与资源是两批同时核的，合成一组才只报一份进度。
+                let grouped = self.group_downloads(events);
+                let pool = grouped.petalfall().download_pool();
+                let cx = make_context(
+                    &http,
+                    &pool,
+                    &layout,
+                    self.runtime(),
+                    &policy,
+                    Some(grouped.stop()),
+                );
+                Box::pin(ensure_complete(cx, &merged, id)).await?
+            }
         };
         // 与 Forge 一起安装：Forge 从 mods 目录加载 OptiFine，原样放进去。mods 在哪要看实例隔离不隔离，版本 JSON 写好
         // 之后才定得下来。
         if let (Some(LoaderChoice::Forge), Some(build)) = (request.loader, &optifine) {
+            announcer.enter(InstallPhase::OptiFineDownload);
             let mods = self.resolve_working_dir(id).await?.working_dir.join("mods");
             emit(
                 events,
                 CoreEvent::stage(format!("将 OptiFine 放入 {}", mods.display())),
             );
-            optifine_installer
+            OptiFineInstaller::new(meta_cx, &manual)
+                .with_base_url(self.optifine_base())
                 .download(build, &mods.join(&build.file_name))
                 .await?;
         }
@@ -732,29 +849,26 @@ impl Petalfall {
                 petalfall_install::complete::reject_missing_processor_outputs(&merged, &layout)
                     .await?;
                 self.prepare_sources().await?;
-                let pool = self.download_pool_reporting(events);
                 let policy = self.retry_policy();
                 let http = self.http();
-                let announcer = PhaseAnnouncer::new(
-                    events,
-                    vec![
-                        InstallPhase::Libraries,
-                        InstallPhase::Assets,
-                        InstallPhase::Natives,
-                    ],
-                );
-                let report_phase = |phase| announcer.enter(phase);
-                let cx = make_context(
-                    &http,
-                    &pool,
-                    &layout,
-                    self.runtime(),
-                    &policy,
-                    self.cancel_token(),
-                )
-                .with_phases(Some(&report_phase));
-                emit(events, CoreEvent::stage(format!("补全实例 {id} 的文件")));
-                let report = ensure_complete(cx, &merged, &root).await?;
+                let announcer = PhaseAnnouncer::new(events, vec![InstallPhase::Downloads]);
+                let report = {
+                    let grouped = self.group_downloads(events);
+                    let report_phase = |phase| announcer.enter(phase);
+                    let stage = grouped.stage(Some(&report_phase));
+                    let pool = grouped.petalfall().download_pool();
+                    let cx = make_context(
+                        &http,
+                        &pool,
+                        &layout,
+                        self.runtime(),
+                        &policy,
+                        Some(grouped.stop()),
+                    );
+                    let _hold = stage.hold();
+                    emit(events, CoreEvent::stage(format!("补全实例 {id} 的文件")));
+                    ensure_complete(cx, &merged, &root).await?
+                };
                 announcer.check()?;
                 emit(
                     events,
@@ -1291,37 +1405,18 @@ pub(crate) fn reinstallable_optifine(loaders: &[LoaderInfo]) -> Option<String> {
     }
 }
 
-/// 新建要走的各步。Forge / NeoForge 的处理器要读实例目录里的客户端 jar，先把原版补齐；加载器装好后照合并后的
-/// 版本 JSON 再补一遍，这一遍合成「校验」一步报。单独安装 OptiFine 同样先补齐原版（补丁程序以游戏本体为底），
-/// 与 Forge 一起安装的 OptiFine 在校验之后放进 mods。
+/// 新建要走的各步。游戏本体、加载器、Java 与 OptiFine 文件同时下，合成「下载」一步。Forge / NeoForge 的处理器在
+/// 客户端 jar、库与 natives 就绪后就排队开跑，加载器装好后照合并后的版本 JSON 再补一遍，这一遍合成「校验」一步报。
+/// 单独安装 OptiFine 的补丁程序以游戏本体为底，下载都完了才跑；与 Forge 一起安装的 OptiFine 在校验之后放进 mods。
 pub(crate) fn install_plan(request: &InstanceRequest) -> Vec<InstallPhase> {
     use InstallPhase::*;
-    let mut plan = vec![Metadata];
+    let mut plan = vec![Metadata, Downloads];
     match request.loader {
-        None if request.optifine.is_some() => plan.extend([
-            Libraries,
-            Assets,
-            Natives,
-            OptiFineDownload,
-            Java,
-            OptiFinePatch,
-            Verify,
-        ]),
-        None => plan.extend([Libraries, Assets, Natives]),
-        Some(LoaderChoice::Fabric | LoaderChoice::Quilt) => {
-            plan.extend([LoaderProfile, Libraries, Assets, Natives]);
+        None if request.optifine.is_some() => plan.extend([OptiFinePatch, Verify]),
+        None | Some(LoaderChoice::Fabric | LoaderChoice::Quilt) => {}
+        Some(LoaderChoice::Forge | LoaderChoice::NeoForge) => {
+            plan.extend([LoaderQueue, LoaderProcessors, Verify]);
         }
-        Some(LoaderChoice::Forge | LoaderChoice::NeoForge) => plan.extend([
-            Libraries,
-            Assets,
-            Natives,
-            LoaderQueue,
-            Java,
-            LoaderInstaller,
-            LoaderLibraries,
-            LoaderProcessors,
-            Verify,
-        ]),
     }
     if request.loader.is_some() && request.optifine.is_some() {
         plan.push(OptiFineDownload);
@@ -1636,6 +1731,72 @@ mod tests {
         assert!(list[0].incomplete.is_none());
     }
 
+    /// 加载器的库与资源一起下：资源索引的响应被拖住时，Fabric 加载器的库照样先下到，安装等资源到了才完成。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn fabric_libraries_land_while_the_asset_index_is_held_back() {
+        use sha1::{Digest, Sha1};
+        let server = MockServer::start().await;
+        let base = server.uri();
+        mock_meta(&server).await;
+        let index = br#"{"objects":{}}"#.to_vec();
+        let index_sha1: String = Sha1::digest(&index)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let mut version: serde_json::Value = serde_json::from_str(&vanilla_json("1.21.1")).unwrap();
+        version["assetIndex"] = serde_json::json!({
+            "id": "17", "sha1": index_sha1, "size": index.len(), "url": format!("{base}/17.json"),
+        });
+        // 比 mock_meta 里那份先挂上的同路由优先：换成带资源索引的原版 JSON。
+        Mock::given(method("GET"))
+            .and(path("/1.21.1.json"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(version.to_string()))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/17.json"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(index)
+                    .set_delay(std::time::Duration::from_secs(3)),
+            )
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall_at(tmp.path())
+            .with_manifest_url(format!("{base}/manifest.json"))
+            .with_fabric_base(server.uri());
+        let req = request("1.21.1", Some(LoaderChoice::Fabric), Some("0.16.10"));
+        petalfall.create_instance_dir("织布", &req).await.unwrap();
+        let library = petalfall
+            .layout()
+            .libraries_dir()
+            .join("net/example/loader/0.16.10/loader-0.16.10.jar");
+
+        let installing = tokio::spawn({
+            let petalfall = petalfall.clone();
+            let req = req.clone();
+            async move { petalfall.install_instance("织布", &req, None).await }
+        });
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !library.is_file() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "资源索引被拖住时加载器的库也没下到"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        assert!(
+            !installing.is_finished(),
+            "资源索引还没到，安装不该已经完成"
+        );
+
+        let outcome = installing.await.unwrap().unwrap();
+        assert_eq!(std::fs::read(&library).unwrap(), b"loader");
+        assert_eq!(outcome.libraries, 1);
+    }
+
     /// 十个资源文件里有一个下不动：新建照常完成并报出缺了几个；源上有了以后，补全把它补上。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_missing_asset_is_reported_and_filled_in_by_a_repair() {
@@ -1892,7 +2053,7 @@ mod tests {
             (
                 "织布",
                 request("1.21.1", Some(LoaderChoice::Fabric), Some("0.16.10")),
-                vec![Metadata, LoaderProfile, Libraries, Assets, Natives],
+                vec![Metadata, Downloads],
             ),
             (
                 "原版",
@@ -1900,7 +2061,7 @@ mod tests {
                     use_template: true,
                     ..request("1.21.1", None, None)
                 },
-                vec![Metadata, Libraries, Assets, Natives, Template],
+                vec![Metadata, Downloads, Template],
             ),
         ];
 
@@ -1942,12 +2103,12 @@ mod tests {
             let expect = |steps: &[InstallPhase]| [steps, tail].concat();
             assert_eq!(
                 plan(None, None, use_template),
-                expect(&[Metadata, Libraries, Assets, Natives])
+                expect(&[Metadata, Downloads])
             );
             for choice in [LoaderChoice::Fabric, LoaderChoice::Quilt] {
                 assert_eq!(
                     plan(Some(choice), None, use_template),
-                    expect(&[Metadata, LoaderProfile, Libraries, Assets, Natives])
+                    expect(&[Metadata, Downloads])
                 );
             }
             for (choice, version) in [
@@ -1956,24 +2117,13 @@ mod tests {
             ] {
                 assert_eq!(
                     plan(Some(choice), Some(version), use_template),
-                    expect(&[
-                        Metadata,
-                        Libraries,
-                        Assets,
-                        Natives,
-                        LoaderQueue,
-                        Java,
-                        LoaderInstaller,
-                        LoaderLibraries,
-                        LoaderProcessors,
-                        Verify,
-                    ])
+                    expect(&[Metadata, Downloads, LoaderQueue, LoaderProcessors, Verify])
                 );
             }
         }
     }
 
-    /// 单独安装的 OptiFine 先补齐原版再下载、打补丁，最后整遍校验；与 Forge 一起安装的在 Forge 校验之后放进 mods。
+    /// 单独安装的 OptiFine 与原版文件一起下，下完打补丁，最后整遍校验；与 Forge 一起安装的在 Forge 校验之后放进 mods。
     #[test]
     fn optifine_steps_follow_the_vanilla_files_or_the_forge_install() {
         use InstallPhase::*;
@@ -1986,29 +2136,14 @@ mod tests {
         };
         assert_eq!(
             with_optifine(None, None),
-            [
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
-                OptiFineDownload,
-                Java,
-                OptiFinePatch,
-                Verify,
-                Template
-            ]
+            [Metadata, Downloads, OptiFinePatch, Verify, Template]
         );
         assert_eq!(
             with_optifine(Some(LoaderChoice::Forge), Some("47.2.18")),
             [
                 Metadata,
-                Libraries,
-                Assets,
-                Natives,
+                Downloads,
                 LoaderQueue,
-                Java,
-                LoaderInstaller,
-                LoaderLibraries,
                 LoaderProcessors,
                 Verify,
                 OptiFineDownload,
@@ -2057,16 +2192,16 @@ mod tests {
     #[should_panic(expected = "报了两遍")]
     fn announcing_a_phase_twice_panics() {
         let announcer =
-            PhaseAnnouncer::new(None, vec![InstallPhase::Metadata, InstallPhase::Libraries]);
-        announcer.enter(InstallPhase::Libraries);
-        announcer.enter(InstallPhase::Libraries);
+            PhaseAnnouncer::new(None, vec![InstallPhase::Metadata, InstallPhase::Downloads]);
+        announcer.enter(InstallPhase::Downloads);
+        announcer.enter(InstallPhase::Downloads);
     }
 
     #[test]
     #[should_panic(expected = "不在这次的步骤表")]
     fn announcing_a_phase_outside_the_plan_panics() {
         let announcer =
-            PhaseAnnouncer::new(None, vec![InstallPhase::Metadata, InstallPhase::Libraries]);
+            PhaseAnnouncer::new(None, vec![InstallPhase::Metadata, InstallPhase::Downloads]);
         announcer.enter(InstallPhase::Template);
     }
 
@@ -2081,14 +2216,14 @@ mod tests {
     #[test]
     fn a_lenient_announcer_stops_reporting_and_fails_on_the_first_violation() {
         use InstallPhase::*;
-        let plan = vec![Metadata, Libraries, Assets];
+        let plan = vec![Metadata, Downloads, LoaderQueue];
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let announcer = PhaseAnnouncer::new(Some(&tx), plan.clone()).lenient();
         announcer.enter(Metadata);
         announcer.check().expect("还没违约");
         announcer.enter(Template);
-        announcer.enter(Libraries);
-        announcer.enter(Libraries);
+        announcer.enter(Downloads);
+        announcer.enter(Downloads);
         assert_eq!(
             phase_order_message(announcer.check()),
             format!("步骤 Template 不在这次的步骤表 {plan:?} 里")
@@ -2102,7 +2237,7 @@ mod tests {
     #[test]
     fn a_lenient_announcer_names_each_kind_of_violation() {
         use InstallPhase::*;
-        let plan = vec![Metadata, Libraries, Assets];
+        let plan = vec![Metadata, Downloads, LoaderQueue];
         for (steps, expected, reported) in [
             (
                 vec![Metadata, Metadata],
@@ -2110,8 +2245,8 @@ mod tests {
                 vec![0],
             ),
             (
-                vec![Metadata, Assets, Libraries],
-                format!("步骤 Libraries 报在了它后面的步骤之后：步骤表 {plan:?}"),
+                vec![Metadata, LoaderQueue, Downloads],
+                format!("步骤 Downloads 报在了它后面的步骤之后：步骤表 {plan:?}"),
                 vec![0, 2],
             ),
         ] {
@@ -2150,7 +2285,7 @@ mod tests {
         let cursor = announcer.revise(revised.clone());
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let resumed = PhaseAnnouncer::resume(Some(&tx), cursor);
-        resumed.enter(Libraries);
+        resumed.enter(Downloads);
         assert_eq!(
             phase_order_message(resumed.check()),
             format!(
@@ -2169,16 +2304,7 @@ mod tests {
     /// 导入整合包开工时预排的表（加载器、远程文件与覆盖文件都还不知道）。
     fn prelude_plan() -> Vec<InstallPhase> {
         use InstallPhase::*;
-        vec![
-            ModpackDownload,
-            ModpackRead,
-            Metadata,
-            Libraries,
-            Assets,
-            Natives,
-            ModpackFiles,
-            ModpackOverrides,
-        ]
+        vec![ModpackDownload, ModpackRead, Downloads, ModpackOverrides]
     }
 
     /// 改写本身不发事件；改写之后的每一条步骤事件都带新表，下标按新表算，跳过的步骤不占事件。
@@ -2192,13 +2318,8 @@ mod tests {
         let exact = vec![
             ModpackDownload,
             ModpackRead,
-            Metadata,
-            Libraries,
-            Assets,
-            Natives,
-            Java,
-            LoaderInstaller,
-            LoaderLibraries,
+            Downloads,
+            LoaderQueue,
             LoaderProcessors,
             ModpackOverrides,
             Template,
@@ -2211,14 +2332,14 @@ mod tests {
         );
 
         let resumed = PhaseAnnouncer::resume(Some(&tx), cursor);
-        resumed.enter(Metadata);
+        resumed.enter(Downloads);
         resumed.enter(LoaderProcessors);
         resumed.enter(Template);
         drop(resumed);
         drop(tx);
         assert_eq!(
             phases_of(&drain(rx)),
-            vec![(exact.clone(), 2), (exact.clone(), 9), (exact, 11)]
+            vec![(exact.clone(), 2), (exact.clone(), 4), (exact, 6)]
         );
     }
 
@@ -2236,16 +2357,16 @@ mod tests {
         drop(tx);
         assert_eq!(phases_of(&drain(rx)), vec![(vec![Verify, Template], 0)]);
 
-        // 紧挨着已报前缀的那一步（ModpackRead）被删掉，Metadata 顶到下标 1。
+        // 紧挨着已报前缀的那一步（ModpackRead）被删掉，Downloads 顶到下标 1。
         let announcer = PhaseAnnouncer::new(None, prelude_plan());
         announcer.enter(ModpackDownload);
-        let cursor = announcer.revise(vec![ModpackDownload, Metadata, Libraries]);
+        let cursor = announcer.revise(vec![ModpackDownload, Downloads, ModpackOverrides]);
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        PhaseAnnouncer::resume(Some(&tx), cursor).enter(Metadata);
+        PhaseAnnouncer::resume(Some(&tx), cursor).enter(Downloads);
         drop(tx);
         assert_eq!(
             phases_of(&drain(rx)),
-            vec![(vec![ModpackDownload, Metadata, Libraries], 1)]
+            vec![(vec![ModpackDownload, Downloads, ModpackOverrides], 1)]
         );
 
         // 整张表都报完了：新表原样保留全部旧步骤，再接一步。
@@ -2264,11 +2385,11 @@ mod tests {
         let prelude = prelude_plan();
         let cut = fastrand::usize(0..=prelude.len());
         let mut tail = vec![
-            Java,
-            LoaderProfile,
-            LoaderInstaller,
-            LoaderLibraries,
+            Metadata,
+            LoaderQueue,
             LoaderProcessors,
+            OptiFineDownload,
+            OptiFinePatch,
             Verify,
             Template,
         ];
@@ -2304,19 +2425,25 @@ mod tests {
         for phase in prelude_plan() {
             assert!(announcer.plans(phase), "{phase:?}");
         }
-        for phase in [Template, Verify, Java, LoaderProfile, LoaderProcessors] {
+        for phase in [Template, Verify, Metadata, LoaderQueue, LoaderProcessors] {
             assert!(!announcer.plans(phase), "{phase:?}");
         }
         announcer.enter(ModpackDownload);
         announcer.enter(ModpackRead);
         assert!(announcer.plans(ModpackDownload), "报过的步骤仍在表里");
 
-        let revised = vec![ModpackDownload, ModpackRead, Metadata, Natives, Template];
+        let revised = vec![
+            ModpackDownload,
+            ModpackRead,
+            Downloads,
+            LoaderQueue,
+            Template,
+        ];
         let resumed = PhaseAnnouncer::resume(None, announcer.revise(revised.clone()));
         for phase in &revised {
             assert!(resumed.plans(*phase), "{phase:?}");
         }
-        for phase in [Libraries, Assets, ModpackFiles, ModpackOverrides, Verify] {
+        for phase in [ModpackOverrides, Metadata, Verify] {
             assert!(!resumed.plans(phase), "{phase:?}");
         }
     }
@@ -2364,7 +2491,7 @@ mod tests {
         use InstallPhase::*;
         let announcer = PhaseAnnouncer::new(None, prelude_plan());
         announcer.enter(ModpackDownload);
-        announcer.enter(Metadata);
+        announcer.enter(Downloads);
         announcer.revise(vec![ModpackDownload, ModpackRead]);
     }
 
@@ -2614,14 +2741,9 @@ mod tests {
         drop(tx);
         assert!(!outcome.reinstalled);
         assert_eq!(outcome.libraries, 0);
-        let steps = vec![
-            InstallPhase::Libraries,
-            InstallPhase::Assets,
-            InstallPhase::Natives,
-        ];
         assert_eq!(
             phases_of(&drain(rx)),
-            vec![(steps.clone(), 0), (steps.clone(), 1), (steps, 2)]
+            vec![(vec![InstallPhase::Downloads], 0)]
         );
         petalfall
             .settle_instance_marker("1.21.1", marker.clone(), MarkerSettlement::Succeeded)

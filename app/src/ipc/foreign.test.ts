@@ -159,8 +159,15 @@ describe("从其他启动器导入的 mock", () => {
       ignored: [{ key: "MinMemAlloc", reason: { kind: "max_memory_only" } }],
     });
     const phases = events.filter((e) => e.kind === "phase");
-    expect(phases[0]).toMatchObject({ task_id: "t-1", plan: ["foreign_read", "metadata", "libraries", "assets", "natives", "loader_profile", "loader_libraries", "foreign_copy", "template"], index: 0 });
-    expect(phases.map((e) => (e.kind === "phase" ? e.index : -1))).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(phases[0]).toMatchObject({ task_id: "t-1", plan: ["foreign_read", "metadata", "downloads", "foreign_copy", "template"], index: 0 });
+    expect(phases.map((e) => (e.kind === "phase" ? e.index : -1))).toEqual([0, 1, 2, 3, 4]);
+    // 原版与 Fabric 的库在下载那一步合成一批，进度从头到尾是同一份总量
+    const start = events.findIndex((e) => e.kind === "phase" && e.index === 2);
+    const end = events.findIndex((e) => e.kind === "phase" && e.index === 3);
+    const downloads = events.slice(start + 1, end);
+    expect(downloads.length).toBeGreaterThan(0);
+    expect(downloads.every((e) => e.kind === "download" && e.total === 1_264 && e.total_bytes === 53_411_840)).toBe(true);
+    expect(downloads.at(-1)).toMatchObject({ finished: 1_264, bytes: 53_411_840 });
     expect(events.every((e) => e.task_id === "t-1")).toBe(true);
     expect((await listInstances()).find((i) => i.id === "樱花小镇")).toMatchObject({ mc_version: "1.21.1", loaders: [{ kind: "fabric", version: "0.16.9" }], modpack: null });
     expect(await getInstanceSettings("樱花小镇")).toMatchObject({
@@ -182,7 +189,14 @@ describe("从其他启动器导入的 mock", () => {
     expect(await cancelTask("t-cancel")).toBe(true);
     expect(await running).toMatchObject({ code: "cancelled" });
     expect((await listInstances()).some((i) => i.id === "科技生存")).toBe(false);
+    const events: CoreEvent[] = [];
+    const off = await listen<CoreEvent>(CORE_EVENT, (e) => events.push(e));
     expect((await importForeignInstance("t-retry", mockGameDir(), MODRINTH, "科技生存")).version_id).toBe("科技生存");
+    off();
+    // NeoForge 下载完还要排队、跑处理器
+    expect(events.find((e) => e.kind === "phase")).toMatchObject({
+      plan: ["foreign_read", "metadata", "downloads", "loader_queue", "loader_processors", "foreign_copy", "template"],
+    });
     expect(await getInstanceSettings("科技生存")).toMatchObject({ memory_mb: 8192, resolution: { width: 1600, height: 900 }, isolation: "enabled" });
   });
 });

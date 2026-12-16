@@ -10,7 +10,7 @@
 //! 经它装配的下载池与 Java 下载都会响应取消。
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -18,8 +18,9 @@ use petalfall_auth::MsaEndpoints;
 use petalfall_base::fs::DataDirResolution;
 use petalfall_base::retry::RetryPolicy;
 use petalfall_download::{
-    CancellationToken, DownloadConfig, DownloadGate, DownloadPool, DownloadProgress, DownloadTask,
-    Downloader, MirrorResolver, PauseSwitch, SourceHealth, SourceResolver, SourceSpeedCache,
+    CancellationToken, DownloadConfig, DownloadGate, DownloadGroup, DownloadPool, DownloadProgress,
+    DownloadTask, Downloader, MirrorResolver, PauseSwitch, SourceHealth, SourceResolver,
+    SourceSpeedCache,
 };
 use petalfall_install::{GameLayout, InstallContext, VERSION_MANIFEST_V2};
 use petalfall_instance::IsolationPolicy;
@@ -196,6 +197,8 @@ pub struct Petalfall {
     cancel: Option<CancellationToken>,
     /// 长任务快照上挂的暂停开关；常驻门面与不能暂停的任务为 `None`。
     pause: Option<Arc<PauseSwitch>>,
+    /// 几路下载合用文件名额时挂的组，见 [`crate::download_stage`]；常驻门面上恒为 `None`。
+    download_group: Option<Arc<DownloadGroup>>,
     /// 整合包更新或回滚任务跨过「写下应用日志」后的单调标记；常驻门面上恒为 `None`。
     apply_committed: Option<Arc<AtomicBool>>,
     /// 挂在任务快照上的当前生效吊销列表；供整合包更新、回滚与续做在落盘前做文件级哈希复核。
@@ -335,6 +338,7 @@ impl Petalfall {
             msa_fallback_client_id: crate::auth::fallback_msa_client_id(),
             cancel: None,
             pause: None,
+            download_group: None,
             apply_committed: None,
             revocations: None,
             app_version: None,
@@ -441,6 +445,12 @@ impl Petalfall {
     /// 玩家正等着的下载（启动前补文件）不挂，常驻门面不应挂。
     pub fn with_pause(mut self, pause: Arc<PauseSwitch>) -> Self {
         self.pause = Some(pause);
+        self
+    }
+
+    /// 这份门面装配的下载池都加入 `group`，见 [`crate::download_stage`]。
+    pub(crate) fn with_download_group(mut self, group: Arc<DownloadGroup>) -> Self {
+        self.download_group = Some(group);
         self
     }
 
@@ -779,6 +789,10 @@ impl Petalfall {
             None => downloader,
         };
         let pool = DownloadPool::new(downloader, self.config.download_concurrency);
+        let pool = match &self.download_group {
+            Some(group) => pool.with_group(group.clone()),
+            None => pool,
+        };
         match &self.cancel {
             Some(token) => pool.with_cancel(token.clone()),
             None => pool,
@@ -800,8 +814,26 @@ impl Petalfall {
         let (tx, rx) = watch::channel(DownloadProgress::default());
         ReportingPool {
             pool: pool.with_progress(tx),
-            _forward: Some(ProgressForward::start(rx, sink)),
+            _forward: Some(ProgressForward::start(rx, sink, ForwardAs::Batch)),
         }
+    }
+
+    /// 一组合用文件名额的下载：并发上限取设置里的，合并后的进度节流成 [`CoreEvent::GroupDownload`] 投进 `events`。
+    /// 转发器放下时补发最后一份快照，同 [`ReportingPool`]。
+    pub(crate) fn download_group(
+        &self,
+        events: Option<&EventSink>,
+    ) -> (Arc<DownloadGroup>, Option<ProgressForward>) {
+        let concurrency = self.config.download_concurrency;
+        let Some(sink) = events.cloned() else {
+            return (DownloadGroup::new(concurrency, None), None);
+        };
+        let (tx, rx) = watch::channel(DownloadProgress::default());
+        let group = NEXT_DOWNLOAD_GROUP.fetch_add(1, Ordering::Relaxed);
+        (
+            DownloadGroup::new(concurrency, Some(tx)),
+            Some(ProgressForward::start(rx, sink, ForwardAs::Group(group))),
+        )
     }
 
     /// 按当前下载源策略装配 Java 运行时安装器；门面挂了取消令牌时安装器也挂上。
@@ -932,8 +964,29 @@ impl std::ops::Deref for ReportingPool {
     }
 }
 
-/// 节流转发一个池的进度快照。放下时补发还没转出去的那份，之后不再转发。
-struct ProgressForward {
+/// 下载组的编号，见 [`CoreEvent::GroupDownload`]。从 1 起，进程内不重复。
+static NEXT_DOWNLOAD_GROUP: AtomicU64 = AtomicU64::new(1);
+
+/// 转发出去的快照算哪一种事件。
+#[derive(Clone, Copy)]
+enum ForwardAs {
+    /// 单独一批，[`CoreEvent::Download`]。
+    Batch,
+    /// 一组合并后的进度，[`CoreEvent::GroupDownload`]，带组号。
+    Group(u64),
+}
+
+impl ForwardAs {
+    fn event(self, progress: DownloadProgress) -> CoreEvent {
+        match self {
+            Self::Batch => CoreEvent::Download(progress),
+            Self::Group(group) => CoreEvent::GroupDownload { group, progress },
+        }
+    }
+}
+
+/// 节流转发一个池或一组的进度快照。放下时补发还没转出去的那份，之后不再转发。
+pub(crate) struct ProgressForward {
     /// 转发任务与放下时的补发共用；补发时取走，任务见到 `None` 就不再转发。
     state: Arc<Mutex<Option<ForwardState>>>,
     task: tokio::task::JoinHandle<()>,
@@ -943,6 +996,7 @@ struct ForwardState {
     /// 记着哪份快照已经转出去。
     latest: watch::Receiver<DownloadProgress>,
     sink: EventSink,
+    kind: ForwardAs,
 }
 
 impl ForwardState {
@@ -955,15 +1009,19 @@ impl ForwardState {
             }
             *latest
         };
-        self.sink.send(CoreEvent::Download(snapshot)).is_ok()
+        self.sink.send(self.kind.event(snapshot)).is_ok()
     }
 }
 
 impl ProgressForward {
-    fn start(rx: watch::Receiver<DownloadProgress>, sink: EventSink) -> Self {
+    fn start(rx: watch::Receiver<DownloadProgress>, sink: EventSink, kind: ForwardAs) -> Self {
         // 任务另用一个接收端等新快照，转没转过由共用状态里的那个记。
         let mut wake = rx.clone();
-        let state = Arc::new(Mutex::new(Some(ForwardState { latest: rx, sink })));
+        let state = Arc::new(Mutex::new(Some(ForwardState {
+            latest: rx,
+            sink,
+            kind,
+        })));
         let shared = Arc::clone(&state);
         let task = tokio::spawn(async move {
             while wake.changed().await.is_ok() {
@@ -1030,6 +1088,7 @@ impl Petalfall {
             msa_fallback_client_id: None,
             cancel: None,
             pause: None,
+            download_group: None,
             apply_committed: None,
             revocations: None,
             app_version: None,
@@ -1502,7 +1561,7 @@ mod tests {
     async fn dropping_the_pool_sends_the_pending_snapshot_before_later_events() {
         let (tx, rx) = watch::channel(DownloadProgress::default());
         let (sink, mut events) = tokio::sync::mpsc::unbounded_channel();
-        let forward = ProgressForward::start(rx, sink.clone());
+        let forward = ProgressForward::start(rx, sink.clone(), ForwardAs::Batch);
 
         let first = DownloadProgress {
             total: 2,
@@ -1531,6 +1590,77 @@ mod tests {
             rest,
             [CoreEvent::Download(last), CoreEvent::stage("下一步")]
         );
+    }
+
+    /// 一组的进度转成带组号的 `GroupDownload`；放下时同样补发最后一份，之后不再转发。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn group_forward_sends_group_events_and_flushes_on_drop() {
+        let (tx, rx) = watch::channel(DownloadProgress::default());
+        let (sink, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let forward = ProgressForward::start(rx, sink.clone(), ForwardAs::Group(7));
+
+        let first = DownloadProgress {
+            total: 3,
+            ..DownloadProgress::default()
+        };
+        tx.send_replace(first);
+        assert_eq!(
+            events.recv().await,
+            Some(CoreEvent::GroupDownload {
+                group: 7,
+                progress: first,
+            })
+        );
+        let last = DownloadProgress {
+            total: 5,
+            finished: 5,
+            ..first
+        };
+        tx.send_replace(last);
+        drop(forward);
+        sink.send(CoreEvent::stage("下一步")).unwrap();
+        tx.send_replace(DownloadProgress::default());
+        drop(sink);
+
+        let mut rest = Vec::new();
+        while let Some(event) = events.recv().await {
+            rest.push(event);
+        }
+        assert_eq!(
+            rest,
+            [
+                CoreEvent::GroupDownload {
+                    group: 7,
+                    progress: last,
+                },
+                CoreEvent::stage("下一步"),
+            ]
+        );
+    }
+
+    /// 有事件通道时每一组拿到各自的编号（从 1 起、不重复），按组转发；没有通道时不转发。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn download_groups_get_distinct_numbers_and_forward_only_with_events() {
+        let petalfall = test_petalfall();
+        let (sink, _events) = tokio::sync::mpsc::unbounded_channel();
+        let group_of = |forward: &ProgressForward| match lock_forward(&forward.state)
+            .as_ref()
+            .expect("转发还没停")
+            .kind
+        {
+            ForwardAs::Group(group) => group,
+            ForwardAs::Batch => panic!("下载组的进度应按组转发"),
+        };
+
+        let (_first_group, first) = petalfall.download_group(Some(&sink));
+        let (_second_group, second) = petalfall.download_group(Some(&sink));
+        let first = group_of(first.as_ref().expect("有事件通道时应转发"));
+        let second = group_of(second.as_ref().expect("有事件通道时应转发"));
+        assert!(first >= 1);
+        assert_ne!(first, second);
+
+        let (_group, forward) = petalfall.download_group(None);
+        assert!(forward.is_none());
     }
 
     /// 门面发出的请求带应用版本的 User-Agent，不自动跳转的与跳转只跟 https 的客户端也一样；快照（克隆）共用

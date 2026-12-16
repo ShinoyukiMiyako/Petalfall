@@ -392,7 +392,7 @@ describe("mock：新建与补全", () => {
     expect(last).toMatchObject({ finished: 40, total: 40 });
   });
 
-  it("新建与补全按后端的步骤表逐步报出：每条都带整份表，本体与库那一步在下载之前，之后各步在下载之后", async () => {
+  it("新建与补全按后端的步骤表逐步报出：每条都带整份表，下载所需文件那一步在下载之前，之后各步在下载之后", async () => {
     vi.useFakeTimers();
     const events: CoreEvent[] = [];
     await onCoreEvent((e) => events.push(e));
@@ -408,25 +408,45 @@ describe("mock：新建与补全", () => {
       return phases.map((e) => e.plan[e.index]);
     };
     await run(installVersion("t-fabric", mockGameDir(), "1.21.1", "fabric", null, "周末生存"));
-    expect(steps("t-fabric")).toEqual(["metadata", "loader_profile", "libraries", "assets", "natives"]);
+    expect(steps("t-fabric")).toEqual(["metadata", "downloads"]);
     const order = events.flatMap((e) => (e.task_id !== "t-fabric" ? [] : e.kind === "phase" ? [e.plan[e.index]] : e.kind === "download" ? ["download"] : []));
-    expect(order.indexOf("libraries")).toBeLessThan(order.indexOf("download"));
-    expect(order.lastIndexOf("download")).toBeLessThan(order.indexOf("assets"));
+    expect(order.indexOf("downloads")).toBeLessThan(order.indexOf("download"));
 
     await run(installVersion("t-vanilla", mockGameDir(), "1.21.1", null, null, "原版", true));
-    expect(steps("t-vanilla")).toEqual(["metadata", "libraries", "assets", "natives", "template"]);
+    expect(steps("t-vanilla")).toEqual(["metadata", "downloads", "template"]);
     await run(installVersion("t-forge", mockGameDir(), "1.20.1", "forge", "47.2.0", "锻造"));
-    expect(steps("t-forge")).toEqual(["metadata", "libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"]);
-    // 单独安装的 OptiFine 补齐原版后打补丁；与 Forge 一起安装的在校验之后放进 mods
+    expect(steps("t-forge")).toEqual(["metadata", "downloads", "loader_queue", "loader_processors", "verify"]);
+    const forgeOrder = events.flatMap((e) => (e.task_id !== "t-forge" ? [] : e.kind === "phase" ? [e.plan[e.index]] : e.kind === "download" ? ["download"] : []));
+    expect(forgeOrder.lastIndexOf("download")).toBeLessThan(forgeOrder.indexOf("loader_queue"));
+    // 单独安装的 OptiFine 下完打补丁；与 Forge 一起安装的在校验之后放进 mods
     await run(installVersion("t-optifine", mockGameDir(), "1.20.1", null, null, "光影", false, "HD_U_I6"));
-    expect(steps("t-optifine")).toEqual(["metadata", "libraries", "assets", "natives", "optifine_download", "java", "optifine_patch", "verify"]);
+    expect(steps("t-optifine")).toEqual(["metadata", "downloads", "optifine_patch", "verify"]);
     await run(installVersion("t-forge-optifine", mockGameDir(), "1.20.1", "forge", "47.3.0", "锻造光影", false, "HD_U_I6"));
-    expect(steps("t-forge-optifine").slice(-2)).toEqual(["verify", "optifine_download"]);
-    // 只补全的实例走三步；照未完成标记重装的走新建那一份表，不套模板
+    expect(steps("t-forge-optifine")).toEqual(["metadata", "downloads", "loader_queue", "loader_processors", "verify", "optifine_download"]);
+    // 只补全的实例只有下载一步；照未完成标记重装的走新建那一份表，不套模板
     await run(repairInstance("t-complete", mockGameDir(), "樱花生存"));
-    expect(steps("t-complete")).toEqual(["libraries", "assets", "natives"]);
+    expect(steps("t-complete")).toEqual(["downloads"]);
     await run(repairInstance("t-reinstall", mockGameDir(), "没装完"));
-    expect(steps("t-reinstall")).toEqual(["metadata", "libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"]);
+    expect(steps("t-reinstall")).toEqual(["metadata", "downloads", "loader_queue", "loader_processors", "verify"]);
+  });
+
+  it("下载所需文件一步只报一批：同一个批次号，先认下库、再加上资源，总量变大后下完", async () => {
+    vi.useFakeTimers();
+    const events: CoreEvent[] = [];
+    await onCoreEvent((e) => events.push(e));
+    const done = installVersion("t-batch", mockGameDir(), "1.21.1", null, null, "合并下载");
+    await vi.advanceTimersByTimeAsync(INSTALL_SPAN_MS);
+    await done;
+    const downloads = events.flatMap((e) => (e.kind === "download" && e.task_id === "t-batch" ? [e] : []));
+    expect(downloads).toHaveLength(MOCK_INSTALL_STEPS);
+    expect(new Set(downloads.map((e) => e.batch))).toEqual(new Set([0]));
+    expect([...new Set(downloads.map((e) => e.total))]).toEqual([28, 40]);
+    expect(downloads.at(-1)).toMatchObject({ total: 40, finished: 40, bytes: 40 * 512 * 1024, total_bytes: 40 * 512 * 1024 });
+    for (const [prev, next] of downloads.slice(1).map((e, i) => [downloads[i], e] as const)) {
+      expect(next.finished).toBeGreaterThanOrEqual(prev.finished);
+      expect(next.bytes).toBeGreaterThanOrEqual(prev.bytes);
+    }
+    expect(downloads.every((e) => e.finished <= e.total && e.total_bytes !== null && e.bytes <= e.total_bytes)).toBe(true);
   });
 
   it("新建的实例不继承已经不在的同名旧实例留下的游玩记录，别的实例的记录不动", async () => {

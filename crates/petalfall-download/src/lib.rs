@@ -20,6 +20,7 @@
 //!   向原地址换一个终点续传。
 //! - [`DownloadGate`]：每一路读响应体之前都经过的闸，全部下载共用一个限速总量；限速时全部下载同时占着的
 //!   连接（每个分片各算一条）也按限额封顶。
+//! - [`DownloadGroup`]：同时跑的几批合用文件名额、进度合成一份；[`join_or_stop`] 让一路失败时另一路停下收尾。
 //! - [`PauseSwitch`]：一个任务的暂停开关，挂到引擎上后暂停期间不发新请求、在读的连接断开，继续时从断点接着取。
 //! - [`CancellationToken`]：挂到 [`DownloadPool`] 上，令牌触发后整批在文件粒度停下并清理临时文件。
 //! - [`DownloadCredential`]：挂在任务上的下载凭据（CurseForge CDN 的 `x-api-key`），引擎逐跳跟随跳转，
@@ -45,12 +46,15 @@
 //! ```
 
 mod engine;
+mod merge;
 
 pub mod chunk;
 pub mod credential;
 pub mod error;
 pub mod gate;
+pub mod group;
 pub mod health;
+pub mod join;
 pub mod pause;
 pub mod pool;
 pub mod progress;
@@ -67,9 +71,11 @@ pub use engine::{
 };
 pub use error::{Error, Result};
 pub use gate::{DownloadGate, GateTicket};
+pub use group::{BatchPriority, BlockingReserve, DownloadGroup};
 pub use health::{SourceHealth, is_host_fault};
+pub use join::join_or_stop;
 pub use pause::PauseSwitch;
-pub use pool::{BatchReport, DownloadPool, TaskFailure};
+pub use pool::{BatchOptions, BatchReport, DownloadPool, TaskFailure};
 pub use progress::DownloadProgress;
 pub use source::{MirrorResolver, SourcePlan, SourceResolver, order_by_latency, probe_latencies};
 pub use speed::SourceSpeedCache;

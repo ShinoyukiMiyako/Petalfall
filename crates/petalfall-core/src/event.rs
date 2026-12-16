@@ -29,6 +29,12 @@ pub enum CoreEvent {
     Warning(String),
     /// 批量下载进度快照。
     Download(DownloadProgress),
+    /// 几批同时跑的下载合并后的进度快照（见 [`DownloadGroup`](petalfall_download::DownloadGroup)）。与单独一批不同，文件数与声明大小
+    /// 会随着后开工的批变大；`group` 是这一组的编号，同一组的快照同一个号，进程内不重复。
+    GroupDownload {
+        group: u64,
+        progress: DownloadProgress,
+    },
     /// 进入多步任务（新建、补全、导入与移动实例，导出整合包，恢复存档备份）的某一步。`plan` 是这次的整份步骤表，
     /// `index` 是这一步在表里的下标，严格变大。表在开工时排定；开工时还排不准的任务（导入整合包读到包之前不知道
     /// 加载器）后来的事件可以带一份改写过的表，已经走过的步骤（下标不大于上一条的 `index`）原样不变。

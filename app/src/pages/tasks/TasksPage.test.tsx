@@ -1205,7 +1205,7 @@ describe("下载任务页：进行中", () => {
 
 describe("下载任务页：分步任务的两条进度条", () => {
   const TITLE = "安装 1.21.1";
-  const VANILLA = ["metadata", "libraries", "assets", "natives"];
+  const VANILLA = ["metadata", "downloads", "template"];
 
   /** 行里在场的进度条，按 DOM 顺序：整体在前，这一步在后。 */
   const bars = (title: string) => [...row(title).querySelectorAll<HTMLElement>('[role="progressbar"]')].filter(live);
@@ -1236,25 +1236,25 @@ describe("下载任务页：分步任务的两条进度条", () => {
     await step(attempt, 0);
     await step(attempt, 1);
     await batch(attempt, 40, 10, 15 * MB, 60 * MB);
-    // 权重 1、7、11、1：第 2 步走了四分之一，整体 (1 + 7 × 0.25) / 20 = 13.75%
-    expect(nowOf(TITLE)).toEqual(["14", "25"]);
-    expect(row(TITLE).textContent).toContain("下载游戏本体与库文件 · 第 2/4 步");
+    // 权重 1、30、1：第 2 步走了四分之一，整体 (1 + 30 × 0.25) / 32 ≈ 26.6%
+    expect(nowOf(TITLE)).toEqual(["27", "25"]);
+    expect(row(TITLE).textContent).toContain("下载所需文件 · 第 2/3 步");
   });
 
   it("进到下一步：下面那条从头走，整体那条不倒退", async () => {
     const { attempt } = await creating();
+    await step(attempt, 0);
+    await batch(attempt, 1, 0, 0.5 * MB, 1 * MB);
+    expect(nowOf(TITLE)).toEqual(["2", "50"]);
     await step(attempt, 1);
-    await batch(attempt, 40, 30, 45 * MB, 60 * MB);
-    expect(nowOf(TITLE)).toEqual(["31", "75"]);
-    await step(attempt, 2);
-    // 第 3 步刚开始：前两步的份额 (1 + 7) / 20 记满，这一步还没有批次
-    expect(nowOf(TITLE)).toEqual(["40", "0"]);
-    expect(row(TITLE).textContent).toContain("下载资源文件 · 第 3/4 步");
+    // 第 2 步刚开始：第 1 步的份额 1 / 32 记满，这一步还没有批次
+    expect(nowOf(TITLE)).toEqual(["3", "0"]);
+    expect(row(TITLE).textContent).toContain("下载所需文件 · 第 2/3 步");
     // 上一步晚到的已下完快照不算进这一步
-    await batch(attempt, 40, 40, 60 * MB, 60 * MB);
-    expect(nowOf(TITLE)).toEqual(["40", "0"]);
+    await batch(attempt, 1, 1, 1 * MB, 1 * MB);
+    expect(nowOf(TITLE)).toEqual(["3", "0"]);
     await batch(attempt, 3000, 600, 20 * MB, 100 * MB);
-    expect(nowOf(TITLE)).toEqual(["51", "20"]);
+    expect(nowOf(TITLE)).toEqual(["22", "20"]);
   });
 
   /** 下面那条此刻是不是不定进度。 */
@@ -1262,17 +1262,17 @@ describe("下载任务页：分步任务的两条进度条", () => {
 
   it("这一步给不出进度：等过加载延迟才换成不定进度，不报百分数；整体那条照常", async () => {
     const { attempt } = await creating();
-    await step(attempt, 3);
+    await step(attempt, 2);
     // 刚进这一步先不换：多数步骤紧跟着就有第一条快照，换过去再换回来只是闪一下
-    expect(nowOf(TITLE)).toEqual(["95", "0"]);
+    expect(nowOf(TITLE)).toEqual(["97", "0"]);
     await advance(LOADING_DELAY_MS - 1);
     expect(sweeping(TITLE)).toBe(false);
     await advance(1);
     const [total, stage] = bars(TITLE);
-    expect(total.getAttribute("aria-valuenow")).toBe("95");
+    expect(total.getAttribute("aria-valuenow")).toBe("97");
     expect(stage.hasAttribute("data-indeterminate")).toBe(true);
     expect(stage.hasAttribute("aria-valuenow")).toBe(false);
-    expect(row(TITLE).textContent).toContain("解压本地库 · 第 4/4 步");
+    expect(row(TITLE).textContent).toContain("沿用默认设置 · 第 3/3 步");
   });
 
   it("延迟之内就来了这一步的快照：直接画比例，不经过不定进度", async () => {
@@ -1280,9 +1280,9 @@ describe("下载任务页：分步任务的两条进度条", () => {
     await step(attempt, 1);
     await advance(LOADING_DELAY_MS - 50);
     await batch(attempt, 40, 10, 15 * MB, 60 * MB);
-    expect(nowOf(TITLE)).toEqual(["14", "25"]);
+    expect(nowOf(TITLE)).toEqual(["27", "25"]);
     await advance(LOADING_DELAY_MS);
-    expect(nowOf(TITLE)).toEqual(["14", "25"]);
+    expect(nowOf(TITLE)).toEqual(["27", "25"]);
   });
 
   it("接连两步都给不出：一直是不定进度，不逐步重新等；等到有快照的一步，停够最短时长再换回比例", async () => {
@@ -1295,7 +1295,7 @@ describe("下载任务页：分步任务的两条进度条", () => {
     // 不定进度已经显示了不止最短时长：快照一到就换回比例
     await advance(LOADING_DELAY_MS);
     await batch(attempt, 40, 20, 30 * MB, 60 * MB);
-    expect(nowOf(TITLE)).toEqual(["23", "50"]);
+    expect(nowOf(TITLE)).toEqual(["50", "50"]);
   });
 
   it("认下的那批只有一个没声明大小的文件：下面那条仍是不定进度，不画成一条不动的 0%", async () => {

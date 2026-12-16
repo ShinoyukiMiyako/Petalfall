@@ -48,6 +48,7 @@ pub mod data_packs;
 pub mod deps;
 pub mod diag_bundle;
 pub mod disk_usage;
+mod download_stage;
 pub mod error;
 pub mod event;
 pub mod export;

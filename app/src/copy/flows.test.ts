@@ -146,33 +146,27 @@ describe("进行中的状态", () => {
 });
 
 describe("分步任务的步骤", () => {
-  const VANILLA = ["metadata", "libraries", "assets", "natives"] as const;
-  const FORGE = ["metadata", "libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify"] as const;
+  const VANILLA = ["metadata", "downloads", "template"] as const;
+  const FORGE = ["metadata", "downloads", "loader_queue", "loader_processors", "verify"] as const;
 
   it("横幅写整句，胶囊与任务行这类窄处写短的；首末两步与长表一样", () => {
-    expect(taskPhaseText({ plan: VANILLA, index: 2 }, "long")).toBe("第 3 步，共 4 步：下载资源文件");
-    expect(taskPhaseText({ plan: VANILLA, index: 2 }, "short")).toBe("下载资源文件 · 第 3/4 步");
-    expect(taskPhaseText({ plan: VANILLA, index: 0 }, "short")).toBe("获取版本信息 · 第 1/4 步");
-    expect(taskPhaseText({ plan: VANILLA, index: 3 }, "long")).toBe("第 4 步，共 4 步：解压本地库");
-    expect(taskPhaseText({ plan: FORGE, index: 9 }, "long")).toBe("第 10 步，共 10 步：校验游戏文件");
-    expect(taskPhaseText({ plan: FORGE, index: 5 }, "short")).toBe("准备 Java · 第 6/10 步");
-    // 等别的 Forge / NeoForge 安装时停在排队这一步，不停在准备 Java 上
-    expect(taskPhaseText({ plan: FORGE, index: 4 }, "long")).toBe("第 5 步，共 10 步：等待前一个 Forge / NeoForge 安装完成");
+    expect(taskPhaseText({ plan: VANILLA, index: 1 }, "long")).toBe("第 2 步，共 3 步：下载所需文件");
+    expect(taskPhaseText({ plan: VANILLA, index: 1 }, "short")).toBe("下载所需文件 · 第 2/3 步");
+    expect(taskPhaseText({ plan: VANILLA, index: 0 }, "short")).toBe("获取版本信息 · 第 1/3 步");
+    expect(taskPhaseText({ plan: VANILLA, index: 2 }, "long")).toBe("第 3 步，共 3 步：沿用默认设置");
+    expect(taskPhaseText({ plan: FORGE, index: 4 }, "long")).toBe("第 5 步，共 5 步：校验游戏文件");
+    expect(taskPhaseText({ plan: FORGE, index: 3 }, "short")).toBe("执行加载器安装器 · 第 4/5 步");
+    // 等别的 Forge / NeoForge 安装时停在排队这一步，不停在下载上
+    expect(taskPhaseText({ plan: FORGE, index: 2 }, "long")).toBe("第 3 步，共 5 步：等待前一个 Forge / NeoForge 安装完成");
   });
 
   it("下标越出步骤表是调用方的错，不写出一句缺了步骤名的话", () => {
-    expect(() => taskPhaseText({ plan: VANILLA, index: 4 }, "long")).toThrow("超出步骤表");
+    expect(() => taskPhaseText({ plan: VANILLA, index: 3 }, "long")).toThrow("超出步骤表");
     expect(() => taskPhaseText({ plan: VANILLA, index: -1 }, "short")).toThrow("超出步骤表");
   });
 
   it("各步的文案不含禁用词", () => {
     expect(bannedIn(Object.values(INSTALL_PHASE_LABEL))).toEqual([]);
-  });
-
-  it("整合包文件这一步也放入认领过的手动下载文件，全认领时不下载任何东西：步骤名不说下载", () => {
-    const PACK = ["modpack_read", "metadata", "libraries", "assets", "natives", "modpack_files", "modpack_overrides"] as const;
-    expect(taskPhaseText({ plan: PACK, index: 5 }, "long")).toBe("第 6 步，共 7 步：获取 Mod 与其他文件");
-    expect(INSTALL_PHASE_LABEL.modpack_files).not.toContain("下载");
   });
 });
 

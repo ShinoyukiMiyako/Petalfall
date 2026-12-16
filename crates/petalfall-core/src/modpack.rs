@@ -37,7 +37,9 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use petalfall_download::{CredentialScope, DownloadCredential, DownloadTask};
+use petalfall_download::{
+    BatchOptions, BatchPriority, CredentialScope, DownloadCredential, DownloadTask,
+};
 use petalfall_install::GameLayout;
 use petalfall_instance::{
     DiscoveredVersion, IncompleteKind, IncompleteMarker, IsolationOverride, MarkerStore,
@@ -54,6 +56,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::blocked::{BlockedFile, CLAIMS_DIR, ClaimedCopy, PACK_CACHE_DIR, place_claimed};
 use crate::data_format::{GameDirCheck, GuardMode};
+use crate::download_stage::{DownloadStage, StageHold};
 use crate::error::{CoreError, Result};
 use crate::event::{CoreEvent, EventSink, InstallPhase, emit};
 use crate::facade::Petalfall;
@@ -484,13 +487,6 @@ struct RemotePlan {
     landed: Vec<RemoteLanding>,
 }
 
-impl RemotePlan {
-    /// 导入时有没有文件要放进实例：排步骤表与报这一步看的是同一个条件，两处不能各算各的。
-    fn places_files(&self) -> bool {
-        !self.downloads.is_empty() || !self.claimed.is_empty()
-    }
-}
-
 impl PreparedModpack {
     /// 导入后的实例名（也是版本 id）。
     pub fn name(&self) -> &str {
@@ -545,41 +541,32 @@ fn pack_phases(source: &ModpackSource) -> Vec<InstallPhase> {
     plan
 }
 
-/// 开工时预排的步骤表：包还没读，加载器不知道，先按原版包排，放文件与解覆盖文件都算上。读完包由
+/// 开工时预排的步骤表：包还没读，加载器不知道，先按原版包排，下载所需文件之后算上解覆盖文件。读完包由
 /// [`import_plan`] 改写成确切的。
 fn import_prelude_plan(source: &ModpackSource) -> Vec<InstallPhase> {
     use InstallPhase::*;
     let mut plan = pack_phases(source);
-    plan.extend([
-        Metadata,
-        Libraries,
-        Assets,
-        Natives,
-        ModpackFiles,
-        ModpackOverrides,
-    ]);
+    plan.extend([Downloads, ModpackOverrides]);
     plan
 }
 
-/// 读完包之后确切的步骤表。装游戏走的是 [`Petalfall::install_reporting`]，原版与加载器的几步照它实际报的顺序
-/// 排：原版四步在前，加载器各步在后（Fabric / Quilt 是 LoaderProfile、LoaderLibraries，Forge / NeoForge 是
-/// LoaderQueue、Java、LoaderInstaller、LoaderLibraries、LoaderProcessors），没有 Verify。新建实例的表（`install_plan`）走的是
-/// 另一条路，不能照搬：那里 Fabric / Quilt 的 LoaderProfile 排在 Libraries 之前、没有 LoaderLibraries，
-/// Forge / NeoForge 末尾还有 Verify。没有文件要放、包里没有覆盖文件、配置没开默认设置时，对应的一步不排，
-/// 免得前端画出一步永远走不到的步骤。
+/// 读完包之后确切的步骤表。游戏本体、加载器与整合包的文件合成一步下载，Forge / NeoForge 再排队、执行安装器，
+/// 见 [`base_install_phases`]；没有元数据一步：清单在下载那一步里与 Mod 同时取。新建实例的表（`install_plan`）
+/// 不能照搬：那里有元数据，Forge / NeoForge 末尾还有 Verify。包里没有覆盖文件、配置没开默认设置时，对应的一步
+/// 不排，免得前端画出一步永远走不到的步骤。
 fn import_plan(
     source: &ModpackSource,
     loader: Option<PackLoaderKind>,
-    places_files: bool,
     has_overrides: bool,
     template: bool,
 ) -> Vec<InstallPhase> {
     use InstallPhase::*;
     let mut plan = pack_phases(source);
-    plan.extend(base_and_loader_phases(loader));
-    if places_files {
-        plan.push(ModpackFiles);
-    }
+    plan.extend(
+        base_install_phases(loader)
+            .into_iter()
+            .filter(|phase| *phase != Metadata),
+    );
     if has_overrides {
         plan.push(ModpackOverrides);
     }
@@ -589,29 +576,13 @@ fn import_plan(
     plan
 }
 
-/// 装原版与加载器的各步，按 [`Petalfall::install_reporting`] 实际报的顺序：原版四步在前，加载器各步在后。
-/// 整合包导入、从其他启动器导入与就地更新换加载器共用这一段。
+/// 装原版与加载器的各步：元数据，下载所需文件（游戏本体、加载器、Java 与同时下的别的文件合成一步），Forge /
+/// NeoForge 再排队、执行安装器。整合包导入、从其他启动器导入、签名订阅与就地更新换加载器共用这一段。
 pub(crate) fn base_install_phases(loader: Option<PackLoaderKind>) -> Vec<InstallPhase> {
-    base_and_loader_phases(loader)
-}
-
-pub(crate) fn base_and_loader_phases(loader: Option<PackLoaderKind>) -> Vec<InstallPhase> {
     use InstallPhase::*;
-    let mut plan = vec![Metadata, Libraries, Assets, Natives];
-    match loader {
-        None => {}
-        Some(PackLoaderKind::Fabric | PackLoaderKind::Quilt) => {
-            plan.extend([LoaderProfile, LoaderLibraries]);
-        }
-        Some(PackLoaderKind::Forge | PackLoaderKind::NeoForge) => {
-            plan.extend([
-                LoaderQueue,
-                Java,
-                LoaderInstaller,
-                LoaderLibraries,
-                LoaderProcessors,
-            ]);
-        }
+    let mut plan = vec![Metadata, Downloads];
+    if let Some(PackLoaderKind::Forge | PackLoaderKind::NeoForge) = loader {
+        plan.extend([LoaderQueue, LoaderProcessors]);
     }
     plan
 }
@@ -863,7 +834,6 @@ impl Petalfall {
                 let phases = announcer.revise(import_plan(
                     source,
                     archive.manifest.loader.as_ref().map(|loader| loader.kind),
-                    remote.places_files(),
                     !archive.overrides.is_empty(),
                     self.config().new_instance_template,
                 ));
@@ -1216,14 +1186,16 @@ impl Petalfall {
 
     /// 记依赖版本、装原版与加载器（步骤经 `announcer` 报）、在实例目录写以实例名为 id 的版本 JSON。整合包与
     /// 其他启动器的导入共用：实例目录与未完成标记由调用方先建好、写好。返回没下完、先放过的资源文件数。
+    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn install_instance_base(
         &self,
         name: &str,
         version_dir: &Path,
         minecraft: &str,
         loader: Option<&PackLoader>,
-        announcer: &PhaseAnnouncer,
         events: Option<&EventSink>,
+        stage: &DownloadStage<'_>,
+        hold: Option<StageHold<'_>>,
     ) -> Result<usize> {
         let loader_version = loader.map(|l| strip_minecraft_prefix(&l.version, minecraft));
         // 在安装之前看目录在不在：装完就分不出哪些是这次落下的。先记后装，下载途中的目录不露出来，装到一半被杀、
@@ -1240,14 +1212,14 @@ impl Petalfall {
             .filter(is_new)
             .collect();
         self.record_base_versions(&landing).await?;
-        let report_phase = |phase| announcer.enter(phase);
         let installed = self
-            .install_reporting(
+            .install_base(
                 minecraft,
                 loader.map(|l| loader_choice(l.kind)),
                 loader_version,
                 events,
-                Some(&report_phase),
+                stage,
+                hold,
             )
             .await;
         // 成败都核对一遍：装失败时后面的目录没落下；早期 Forge 的 legacy 安装器不一定按算出的 id 落目录。
@@ -1298,17 +1270,6 @@ impl Petalfall {
         events: Option<&EventSink>,
     ) -> Result<(InstanceModpack, usize)> {
         let manifest = &archive.manifest;
-        let missing_assets = self
-            .install_instance_base(
-                name,
-                version_dir,
-                &manifest.minecraft,
-                manifest.loader.as_ref(),
-                announcer,
-                events,
-            )
-            .await?;
-
         VersionSettingsStore::for_version_dir(version_dir)
             .save(&VersionSettings {
                 isolation: IsolationOverride::Enabled,
@@ -1325,30 +1286,55 @@ impl Petalfall {
                 source,
             })?;
 
-        if remote.places_files() {
-            announcer.enter(InstallPhase::ModpackFiles);
-        }
-        if !remote.claimed.is_empty() {
-            emit(
-                events,
-                CoreEvent::stage(format!("放入 {} 个手动下载的文件", remote.claimed.len())),
-            );
-            place_claimed(&remote.claimed).await?;
-        }
-        let downloads = remote.downloads.len();
-        if downloads > 0 {
-            emit(
-                events,
-                CoreEvent::stage(format!("下载 {downloads} 个整合包文件")),
-            );
-            let kept = remote
-                .downloads
-                .iter()
-                .filter_map(|item| KeptFile::of_task(&item.task))
-                .collect();
-            self.reuse_kept_files(created, kept).await?;
-            self.download_remote(remote.downloads, events).await?;
-        }
+        // 整合包的文件不依赖游戏本体与加载器，两路合用一份名额同时下；一路失败另一路停下收尾。
+        let report_phase = |phase| announcer.enter(phase);
+        let grouped = self.group_downloads(events);
+        let petalfall = grouped.petalfall();
+        let stage = grouped.stage(Some(&report_phase));
+        let base_hold = stage.hold();
+        let files_hold = (!remote.downloads.is_empty()).then(|| stage.hold());
+        // 两路同时挂在一个 future 里，大小是两路相加：装游戏本体的那一路很大，放到堆上，未优化构建下导入的 future
+        // 才不会撑爆线程栈。
+        let base = Box::pin(petalfall.install_instance_base(
+            name,
+            version_dir,
+            &manifest.minecraft,
+            manifest.loader.as_ref(),
+            events,
+            &stage,
+            Some(base_hold),
+        ));
+        let files = Box::pin(async {
+            let _hold = files_hold;
+            if !remote.claimed.is_empty() {
+                emit(
+                    events,
+                    CoreEvent::stage(format!("放入 {} 个手动下载的文件", remote.claimed.len())),
+                );
+                place_claimed(&remote.claimed).await?;
+            }
+            let downloads = remote.downloads.len();
+            if downloads > 0 {
+                emit(
+                    events,
+                    CoreEvent::stage(format!("下载 {downloads} 个整合包文件")),
+                );
+                let kept = remote
+                    .downloads
+                    .iter()
+                    .filter_map(|item| KeptFile::of_task(&item.task))
+                    .collect();
+                petalfall.reuse_kept_files(created, kept).await?;
+                petalfall.download_remote(remote.downloads, events).await?;
+            }
+            Ok::<(), CoreError>(())
+        });
+        let (missing_assets, ()) =
+            petalfall_download::join_or_stop(grouped.stop(), CoreError::is_cancelled, base, files)
+                .await?;
+        // 放下时补发合并进度的最后一份快照：排在后面几步的事件之前。
+        drop(stage);
+        drop(grouped);
         // 跳过的可选文件已从清单里去掉，记的是这个实例实际装进来的远程文件数（含手动下载的）。
         let remote_files = manifest.remote.len();
 
@@ -1848,7 +1834,16 @@ impl Petalfall {
                     }
                 })
                 .collect();
-            let report = pool.download_all(tasks, None).await?;
+            // Mod 下完没有哪一步单等它，与游戏本体同组时让着后者。
+            let report = pool
+                .download_batch(
+                    tasks,
+                    BatchOptions {
+                        priority: BatchPriority::Bulk,
+                        ..BatchOptions::default()
+                    },
+                )
+                .await?;
             if report.failures.is_empty() {
                 return Ok(());
             }
@@ -6998,7 +6993,7 @@ pub(crate) mod tests {
             .await
             .unwrap();
         drop(tx);
-        // 用暂存副本也照报下载整合包一步；包里没有远程文件，放文件一步读包之后从表里去掉，不报。
+        // 用暂存副本也照报下载整合包一步；包里没有远程文件，下载所需文件一步照报，下的是游戏本体。
         let phases = drain_phases(&mut rx);
         let prelude = import_prelude_plan(&source);
         let exact = {
@@ -7006,16 +7001,13 @@ pub(crate) mod tests {
             vec![
                 ModpackDownload,
                 ModpackRead,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
+                Downloads,
                 ModpackOverrides,
                 Template,
             ]
         };
         assert_eq!(phases[..2], [(prelude.clone(), 0), (prelude, 1)]);
-        // 读包之后的每一条都带改写后的表本身：放文件一步真的从表里去掉了，不只是没报。
+        // 读包之后的每一条都带改写后的表本身：套默认设置一步是读包之后才排进表里的，不只是报到了。
         assert!(
             phases[2..].iter().all(|(plan, _)| *plan == exact),
             "{phases:?}"
@@ -8559,8 +8551,8 @@ pub(crate) mod tests {
         }
     }
 
-    /// 两张表逐项照契约的顺序：预排的表按原版包排、放文件与解覆盖文件都算上；确切的表在原版四步之后接加载器各步，
-    /// 没有的步骤不排。
+    /// 两张表逐项照契约的顺序：预排的表按原版包排、解覆盖文件算上；确切的表没有元数据，下载所需文件之后只有
+    /// Forge / NeoForge 接排队与执行安装器，没有的步骤不排。
     #[test]
     fn import_plans_list_the_steps_in_contract_order() {
         use InstallPhase::*;
@@ -8570,90 +8562,144 @@ pub(crate) mod tests {
         let platform = platform_source("pv");
         assert_eq!(
             import_prelude_plan(&local),
-            [
-                ModpackRead,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
-                ModpackFiles,
-                ModpackOverrides
-            ]
+            [ModpackRead, Downloads, ModpackOverrides]
         );
         assert_eq!(
             import_prelude_plan(&platform),
+            [ModpackDownload, ModpackRead, Downloads, ModpackOverrides]
+        );
+        assert_eq!(
+            import_plan(&local, None, true, false),
+            [ModpackRead, Downloads, ModpackOverrides]
+        );
+        assert_eq!(
+            import_plan(&platform, Some(PackLoaderKind::Fabric), true, true),
             [
                 ModpackDownload,
                 ModpackRead,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
-                ModpackFiles,
-                ModpackOverrides
-            ]
-        );
-        assert_eq!(
-            import_plan(&local, None, false, true, false),
-            [
-                ModpackRead,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
-                ModpackOverrides
-            ]
-        );
-        assert_eq!(
-            import_plan(&platform, Some(PackLoaderKind::Fabric), true, true, true),
-            [
-                ModpackDownload,
-                ModpackRead,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
-                LoaderProfile,
-                LoaderLibraries,
-                ModpackFiles,
+                Downloads,
                 ModpackOverrides,
                 Template
             ]
         );
         assert_eq!(
-            import_plan(&local, Some(PackLoaderKind::NeoForge), true, false, true),
+            import_plan(&local, Some(PackLoaderKind::NeoForge), false, true),
             [
                 ModpackRead,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
+                Downloads,
                 LoaderQueue,
-                Java,
-                LoaderInstaller,
-                LoaderLibraries,
                 LoaderProcessors,
-                ModpackFiles,
                 Template
             ]
         );
-        // 没有文件要放、没有覆盖文件、不套默认设置：只剩拿包、读包与装原版。
+        // 没有覆盖文件、不套默认设置：只剩拿包、读包与下载。
         assert_eq!(
-            import_plan(&platform, None, false, false, false),
-            [
-                ModpackDownload,
-                ModpackRead,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives
-            ]
+            import_plan(&platform, None, false, false),
+            [ModpackDownload, ModpackRead, Downloads]
         );
     }
 
-    /// 每种来源、加载器与有无文件、覆盖文件、模板的组合：确切的表与预排的表在拿包、读包一段相同（平台 2 步、
-    /// 本地 1 步），其后是原版四步、加载器各步与按有无排的收尾几步；读包之后改写得了，改写后整张表能按顺序
-    /// 报完（某步重复出现或改动了走过的步骤都会在这里崩）。
+    /// 准备好一个本地包，里面一个 Mod 的下载地址换到 mock 的 `/cdn/core.jar`。
+    async fn prepared_with_one_mod(
+        petalfall: &Petalfall,
+        tmp: &Path,
+        server: &MockServer,
+    ) -> PreparedModpack {
+        let mut manifest = index(serde_json::json!({"minecraft": "test"}));
+        manifest["files"] = serde_json::json!([{
+            "path": "mods/core.jar", "hashes": { "sha1": sha1_hex(b"core") },
+            "downloads": ["https://cdn.modrinth.com/data/x/core.jar"], "fileSize": 4
+        }]);
+        let built = tmp.join("built.mrpack");
+        write_pack(&built, &manifest, &[("overrides/config/a.txt", b"cfg")]);
+        let source = ModpackSource::File { path: built };
+        let mut prepared = petalfall
+            .prepare_modpack(&source, Some("同时下"), &ImportSelection::default(), None)
+            .await
+            .unwrap();
+        for download in &mut prepared.remote {
+            download.task.url = format!("{}/cdn/core.jar", server.uri());
+        }
+        prepared
+    }
+
+    /// 版本清单迟迟不回时，Mod 的请求不等它，照样先发出去。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mods_are_requested_while_the_version_manifest_is_still_pending() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/manifest.json"))
+            .respond_with(ResponseTemplate::new(200).set_delay(Duration::from_secs(60)))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/cdn/core.jar"))
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"core".to_vec()))
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let token = petalfall_download::CancellationToken::new();
+        let petalfall = petalfall(tmp.path(), &server).with_cancel(token.clone());
+        let prepared = prepared_with_one_mod(&petalfall, tmp.path(), &server).await;
+        let import = petalfall.import_modpack(prepared, "task-together", None);
+        tokio::pin!(import);
+        // 两个请求谁先发出去不定，等两个都到：清单一直没回，导入却没先结束，Mod 的请求就是在清单悬着时发的。
+        let requested = async {
+            while requests_to(&server, "/cdn/core.jar").await == 0
+                || requests_to(&server, "/manifest.json").await == 0
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+
+        tokio::select! {
+            result = &mut import => panic!("清单被拖住时导入不该先结束：{result:?}"),
+            () = requested => {}
+        }
+        assert_eq!(requests_to(&server, "/manifest.json").await, 1);
+        token.cancel();
+        let err = import.await.unwrap_err();
+        assert!(err.is_cancelled(), "{err:?}");
+    }
+
+    /// 装游戏本体失败时 Mod 那一路停下：报的是本体的错误，不是被叫停的取消，实例目录删掉。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_base_install_stops_the_mods_and_reports_its_own_error() {
+        let server = MockServer::start().await;
+        // 不挂版本清单：取清单失败。Mod 回得足够慢，一定是被叫停的。
+        Mock::given(method("GET"))
+            .and(path("/cdn/core.jar"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(b"core".to_vec())
+                    .set_delay(Duration::from_secs(60)),
+            )
+            .mount(&server)
+            .await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = petalfall(tmp.path(), &server);
+        let prepared = prepared_with_one_mod(&petalfall, tmp.path(), &server).await;
+        let created = prepared.dir_created();
+
+        let err = petalfall
+            .import_modpack(prepared, "task-base-fails", None)
+            .await
+            .unwrap_err();
+
+        assert!(!err.is_cancelled(), "{err:?}");
+        assert!(
+            !petalfall
+                .game_dir()
+                .join("versions")
+                .join("同时下")
+                .exists()
+        );
+        assert!(created.removed_by_import());
+    }
+
+    /// 每种来源、加载器与有无覆盖文件、模板的组合：确切的表与预排的表在拿包、读包一段相同（平台 2 步、本地 1 步），
+    /// 其后是下载、加载器各步与按有无排的收尾几步；读包之后改写得了，改写后整张表能按顺序报完（某步重复出现或
+    /// 改动了走过的步骤都会在这里崩）。
     #[test]
     fn import_plans_keep_the_prelude_prefix_for_every_pack_shape() {
         use InstallPhase::*;
@@ -8675,39 +8721,27 @@ pub(crate) mod tests {
             let prelude = import_prelude_plan(source);
             assert_eq!(prelude[..fetched.len()], fetched[..]);
             for loader in loaders {
-                for shape in 0..8u8 {
-                    let (files, overrides, template) =
-                        (shape & 1 != 0, shape & 2 != 0, shape & 4 != 0);
-                    let plan = import_plan(source, loader, files, overrides, template);
-                    let case = format!(
-                        "{source:?} {loader:?} files={files} overrides={overrides} template={template}"
-                    );
+                for shape in 0..4u8 {
+                    let (overrides, template) = (shape & 1 != 0, shape & 2 != 0);
+                    let plan = import_plan(source, loader, overrides, template);
+                    let case =
+                        format!("{source:?} {loader:?} overrides={overrides} template={template}");
                     assert_eq!(plan[..fetched.len()], prelude[..fetched.len()], "{case}");
                     let rest = &plan[fetched.len()..];
-                    assert_eq!(rest[..4], [Metadata, Libraries, Assets, Natives], "{case}");
+                    assert_eq!(rest[..1], [Downloads], "{case}");
                     let loader_steps: &[InstallPhase] = match loader {
-                        None => &[],
-                        Some(PackLoaderKind::Fabric | PackLoaderKind::Quilt) => {
-                            &[LoaderProfile, LoaderLibraries]
+                        None | Some(PackLoaderKind::Fabric | PackLoaderKind::Quilt) => &[],
+                        Some(PackLoaderKind::Forge | PackLoaderKind::NeoForge) => {
+                            &[LoaderQueue, LoaderProcessors]
                         }
-                        Some(PackLoaderKind::Forge | PackLoaderKind::NeoForge) => &[
-                            LoaderQueue,
-                            Java,
-                            LoaderInstaller,
-                            LoaderLibraries,
-                            LoaderProcessors,
-                        ],
                     };
-                    let tail: Vec<InstallPhase> = [
-                        (files, ModpackFiles),
-                        (overrides, ModpackOverrides),
-                        (template, Template),
-                    ]
-                    .into_iter()
-                    .filter_map(|(on, phase)| on.then_some(phase))
-                    .collect();
+                    let tail: Vec<InstallPhase> =
+                        [(overrides, ModpackOverrides), (template, Template)]
+                            .into_iter()
+                            .filter_map(|(on, phase)| on.then_some(phase))
+                            .collect();
                     assert_eq!(
-                        rest[4..],
+                        rest[1..],
                         [loader_steps, tail.as_slice()].concat()[..],
                         "{case}"
                     );
@@ -8777,16 +8811,7 @@ pub(crate) mod tests {
         let phases = drain_phases(&mut rx);
 
         let prelude = import_prelude_plan(&source);
-        let exact = vec![
-            ModpackRead,
-            Metadata,
-            Libraries,
-            Assets,
-            Natives,
-            ModpackFiles,
-            ModpackOverrides,
-            Template,
-        ];
+        let exact = vec![ModpackRead, Downloads, ModpackOverrides, Template];
         assert_ne!(
             prelude, exact,
             "确切的表要与预排的不同，才看得出读包之后改写了"
@@ -8834,8 +8859,8 @@ pub(crate) mod tests {
         );
     }
 
-    /// 准备与落盘分两步调：准备一步只报下载整合包、读包（带预排的表），落盘一步带确切的表从装原版接着报，不从头
-    /// 报；Fabric 的两步排在原版四步之后，一直报到套默认设置。
+    /// 准备与落盘分两步调：准备一步只报下载整合包、读包（带预排的表），落盘一步带确切的表从下载所需文件接着报，
+    /// 不从头报；Fabric 的文件并在下载所需文件一步里，之后一直报到套默认设置。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn prepare_then_import_continues_the_steps_instead_of_restarting() {
         use InstallPhase::*;
@@ -8889,13 +8914,7 @@ pub(crate) mod tests {
         let exact = vec![
             ModpackDownload,
             ModpackRead,
-            Metadata,
-            Libraries,
-            Assets,
-            Natives,
-            LoaderProfile,
-            LoaderLibraries,
-            ModpackFiles,
+            Downloads,
             ModpackOverrides,
             Template,
         ];
@@ -8906,7 +8925,7 @@ pub(crate) mod tests {
         assert_eq!(
             imported.iter().map(|(_, index)| *index).collect::<Vec<_>>(),
             (2..exact.len()).collect::<Vec<_>>(),
-            "落盘一步从装原版接着报"
+            "落盘一步从下载所需文件接着报"
         );
         let all: Vec<_> = prepared_phases.into_iter().chain(imported).collect();
         assert_phase_protocol(&all);
@@ -8949,7 +8968,7 @@ pub(crate) mod tests {
     }
 
     /// 导入 Forge 包走真实的安装链路（旧式安装器，见 [`legacy_forge_installer`]）：读包一步带预排的表，之后带确切的
-    /// 表从装原版一路报到套默认设置，Forge 的 Java、安装器、库、处理器四步排在原版四步之后、解覆盖文件之前；实例的
+    /// 表从下载所需文件一路报到套默认设置，Forge 的排队、执行安装器两步排在下载所需文件之后、解覆盖文件之前；实例的
     /// 版本 JSON 抄自装出的 Forge 版本，通用 jar 落在库目录里。安装器的 Maven 地址经下载源方案落到 mock；设置里固定的
     /// 假 Java 8 预先记进识别缓存，取 Java 时不拉起它。
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -9035,14 +9054,8 @@ pub(crate) mod tests {
 
         let exact = vec![
             ModpackRead,
-            Metadata,
-            Libraries,
-            Assets,
-            Natives,
+            Downloads,
             LoaderQueue,
-            Java,
-            LoaderInstaller,
-            LoaderLibraries,
             LoaderProcessors,
             ModpackOverrides,
             Template,
@@ -9127,14 +9140,7 @@ pub(crate) mod tests {
         assert_eq!(template, off.template_dir());
         std::fs::create_dir_all(&template).unwrap();
         std::fs::write(template.join("servers.dat"), &servers).unwrap();
-        let without_template = vec![
-            ModpackRead,
-            Metadata,
-            Libraries,
-            Assets,
-            Natives,
-            ModpackOverrides,
-        ];
+        let without_template = vec![ModpackRead, Downloads, ModpackOverrides];
         let with_template = [&without_template[..], &[Template][..]].concat();
 
         for (prepare_with, import_with, name, exact, applied) in [

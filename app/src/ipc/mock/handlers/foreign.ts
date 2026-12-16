@@ -553,16 +553,32 @@ interface MockBatch {
 }
 
 /**
- * 装原版与加载器各步的假下载，没列出的步骤不报下载；数目与整合包 mock 相同。同一次导入里任意两批的文件数与总字节不会都相同：
- * 前端按这两项认批次（复制那一批取实例自己的量，夹具里都与这几批不同）。
+ * 版本元数据那一步的假下载。同一次导入里任意两批的文件数与总字节不会都相同：前端按这两项认批次（复制那一批取实例自己的量，
+ * 夹具里都与这几批不同）。
  */
-const RUNTIME_BATCHES: Partial<Readonly<Record<InstallPhase, MockBatch>>> = {
-  metadata: { files: 2, bytes: 196_608 },
-  libraries: { files: 40, bytes: 20_971_520 },
-  assets: { files: 1_200, bytes: 24_576_000 },
-  loader_installer: { files: 1, bytes: 6_291_456 },
-  loader_libraries: { files: 24, bytes: 7_864_320 },
-};
+const METADATA_BATCH: MockBatch = { files: 2, bytes: 196_608 };
+
+/** 原版要下的本体、库与资源文件。 */
+const VANILLA_FILES: MockBatch = { files: 1_240, bytes: 45_547_520 };
+
+/** 加载器要下的：Fabric、Quilt 只有库，Forge、NeoForge 另有安装器。Java 按本机已有合适的版本走，不下载。 */
+function loaderFiles(loader: PackLoader | null): MockBatch {
+  if (loader === null) return { files: 0, bytes: 0 };
+  switch (loader.kind) {
+    case "fabric":
+    case "quilt":
+      return { files: 24, bytes: 7_864_320 };
+    case "forge":
+    case "neoforge":
+      return { files: 25, bytes: 14_155_776 };
+  }
+}
+
+/** 后端把原版与加载器要下的文件合用一份文件名额同时下载，进度是一整批。 */
+function downloadsBatch(loader: PackLoader | null): MockBatch {
+  const extra = loaderFiles(loader);
+  return { files: VANILLA_FILES.files + extra.files, bytes: VANILLA_FILES.bytes + extra.bytes };
+}
 
 /** 一批假进度：MOCK_INSTALL_STEPS 条快照，每条之前等一拍，最后一条才全部完成。复制是本地任务，传输字节恒为 0。 */
 async function fakeBatch(taskId: string, batch: MockBatch, local: boolean): Promise<void> {
@@ -575,24 +591,38 @@ async function fakeBatch(taskId: string, batch: MockBatch, local: boolean): Prom
   }
 }
 
-/** 与整合包导入同一顺序：Fabric、Quilt 先取 profile 再下库；Forge、NeoForge 先排队、再找 Java，再下安装器、下库、跑处理器。 */
+/** Forge、NeoForge 下载完还要排队跑处理器；Fabric、Quilt 的库已在下载那一步里，之后没有加载器的步骤。 */
 function loaderSteps(loader: PackLoader | null): InstallPhase[] {
   if (loader === null) return [];
   switch (loader.kind) {
     case "fabric":
     case "quilt":
-      return ["loader_profile", "loader_libraries"];
+      return [];
     case "forge":
     case "neoforge":
-      return ["loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors"];
+      return ["loader_queue", "loader_processors"];
   }
 }
 
-/** 与后端同一张步骤表：读来源、原版四步、加载器各步、复制，开着默认设置时最后套默认设置。 */
+/** 与后端同一张步骤表：读来源、取元数据、下载所需文件、加载器后续各步、复制，开着默认设置时最后套默认设置。 */
 function importPlan(loader: PackLoader | null): InstallPhase[] {
-  const plan: InstallPhase[] = ["foreign_read", "metadata", "libraries", "assets", "natives", ...loaderSteps(loader), "foreign_copy"];
+  const plan: InstallPhase[] = ["foreign_read", "metadata", "downloads", ...loaderSteps(loader), "foreign_copy"];
   if (mockNewInstanceTemplate()) plan.push("template");
   return plan;
+}
+
+/** 这一步的假进度；不报进度的步骤为 null。 */
+function batchOf(key: InstallPhase, loader: PackLoader | null, copy: MockBatch): MockBatch | null {
+  switch (key) {
+    case "metadata":
+      return METADATA_BATCH;
+    case "downloads":
+      return downloadsBatch(loader);
+    case "foreign_copy":
+      return copy;
+    default:
+      return null;
+  }
 }
 
 function nameError(name: string, rule: NameRule): IpcError {
@@ -636,8 +666,8 @@ function importInstance(args: MockArgs): Promise<ForeignImportOutcomeDto> {
     const plan = importPlan(loader);
     for (const key of plan) {
       phase(taskId, plan, key);
-      const batch = key === "foreign_copy" ? copy : RUNTIME_BATCHES[key];
-      if (batch === undefined) {
+      const batch = batchOf(key, loader, copy);
+      if (batch === null) {
         for (let i = 0; i < IDLE_STEPS; i++) await tick(taskId);
       } else {
         await fakeBatch(taskId, batch, key === "foreign_copy");

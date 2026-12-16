@@ -33,6 +33,7 @@ use tokio_util::sync::CancellationToken;
 use crate::engine::Downloader;
 use crate::error::{Error, Result};
 use crate::gate::DownloadGate;
+use crate::group::{BatchPriority, DownloadGroup, GroupSlot};
 use crate::progress::{DownloadProgress, ProgressReporter};
 use crate::task::DownloadTask;
 
@@ -77,6 +78,17 @@ impl BatchReport {
     }
 }
 
+/// 跑一批时可以另外交代的几件事，见 [`DownloadPool::download_batch`]。
+#[derive(Default)]
+pub struct BatchOptions {
+    /// 这一批的进度快照送往哪里；`None` 时回落到池上挂的观察者。池在一组里时不看它，进度并进组里。
+    pub sender: Option<watch::Sender<DownloadProgress>>,
+    /// 只停这一批的令牌；`None` 时看池上挂的那个。给了就只看它，所以要传池上那个令牌的子令牌。
+    pub cancel: Option<CancellationToken>,
+    /// 在组里排在哪一档。
+    pub priority: BatchPriority,
+}
+
 /// 判断还没下完的这些文件能不能都先放过。
 type MayLeave = dyn Fn(&[&DownloadTask]) -> bool + Send + Sync;
 
@@ -95,6 +107,8 @@ pub struct DownloadPool {
     progress: Option<watch::Sender<DownloadProgress>>,
     cancel: Option<CancellationToken>,
     stall: Option<StallCutoff>,
+    /// 与别的池合用的文件名额与进度，见 [`DownloadPool::with_group`]。
+    group: Option<Arc<DownloadGroup>>,
     /// 每轮收尾重试前的等待，恒为 `RETRY_DELAY`；单元测试调短。
     retry_delay: Duration,
 }
@@ -109,6 +123,7 @@ impl DownloadPool {
             progress: None,
             cancel: None,
             stall: None,
+            group: None,
             retry_delay: RETRY_DELAY,
         }
     }
@@ -132,6 +147,17 @@ impl DownloadPool {
     pub fn with_cancel(mut self, token: CancellationToken) -> Self {
         self.cancel = Some(token);
         self
+    }
+
+    /// 加入一组：与组里别的批合用文件名额，进度并进组里那一份，不再另报。
+    pub fn with_group(mut self, group: Arc<DownloadGroup>) -> Self {
+        self.group = Some(group);
+        self
+    }
+
+    /// 所在的组；没加入组时为 `None`。
+    pub fn group(&self) -> Option<&Arc<DownloadGroup>> {
+        self.group.as_ref()
     }
 
     /// 连续 `idle` 没有任何下载进展，而还没下完的文件按 `may_leave` 判断都可以先放过时，不再等它们：停下进行中的，
@@ -169,6 +195,28 @@ impl DownloadPool {
         tasks: Vec<DownloadTask>,
         sender: Option<watch::Sender<DownloadProgress>>,
     ) -> Result<BatchReport> {
+        self.download_batch(
+            tasks,
+            BatchOptions {
+                sender,
+                ..BatchOptions::default()
+            },
+        )
+        .await
+    }
+
+    /// 同 [`download_all`](Self::download_all)，另可给这一批单独的取消令牌与它在组里的档次。
+    pub async fn download_batch(
+        &self,
+        tasks: Vec<DownloadTask>,
+        options: BatchOptions,
+    ) -> Result<BatchReport> {
+        let BatchOptions {
+            sender,
+            cancel,
+            priority,
+        } = options;
+        let cancel = cancel.or_else(|| self.cancel.clone());
         let started = Instant::now();
         let mut tasks = dedup_by_dest(tasks);
         order_largest_first(&mut tasks);
@@ -176,10 +224,15 @@ impl DownloadPool {
         // 任一任务大小未知即无总量：拿部分和冒充总量，进度条会在最后一刻倒退。
         let total_bytes = tasks.iter().map(|t| t.size).sum::<Option<u64>>();
         let sender = sender.or_else(|| self.progress.clone());
-        let reporter = ProgressReporter::new(total as u64, total_bytes, sender);
+        let reporter = match &self.group {
+            Some(group) => {
+                ProgressReporter::joined(total as u64, total_bytes, sender, group.progress())
+            }
+            None => ProgressReporter::new(total as u64, total_bytes, sender),
+        };
         reporter.publish(); // 先把 total 发出去，前端立刻能画出「0/total」。
         // 不再等剩下的文件时只停这一批：另起一个令牌，用户的取消仍会传下来。
-        let stop = match (&self.stall, &self.cancel) {
+        let stop = match (&self.stall, &cancel) {
             (None, cancel) => cancel.clone(),
             (Some(_), Some(cancel)) => Some(cancel.child_token()),
             (Some(_), None) => Some(CancellationToken::new()),
@@ -210,7 +263,12 @@ impl DownloadPool {
         };
 
         let first = self
-            .run_round(&batch, (0..total).collect(), self.file_concurrency)
+            .run_round(
+                &batch,
+                (0..total).collect(),
+                self.file_concurrency,
+                priority,
+            )
             .await;
         let mut succeeded = first.succeeded;
         let mut failures = first.failures;
@@ -250,7 +308,7 @@ impl DownloadPool {
                 let indices: Vec<usize> = retry.into_iter().map(|(index, _)| index).collect();
                 // 一轮只派一波：每多分一波，这一轮就多一次完整换源重试的时间。
                 let concurrency = indices.len().min(self.file_concurrency);
-                let round = self.run_round(&batch, indices, concurrency).await;
+                let round = self.run_round(&batch, indices, concurrency, priority).await;
                 succeeded += round.succeeded;
                 rescued += round.succeeded;
                 failures.extend(round.failures);
@@ -264,10 +322,7 @@ impl DownloadPool {
         // 停下来却不是用户取消，就是不再等剩下的文件了：它们算失败，整批照常交报告。
         if let Some(cutoff) = &self.stall
             && (stopped || any_cancelled(&failures))
-            && !self
-                .cancel
-                .as_ref()
-                .is_some_and(CancellationToken::is_cancelled)
+            && !cancel.as_ref().is_some_and(CancellationToken::is_cancelled)
         {
             failures = batch.give_up_on_rest(failures, cutoff.idle);
             stopped = false;
@@ -313,7 +368,8 @@ impl DownloadPool {
         })
     }
 
-    /// 以 `concurrency` 为文件并发上限（限速时再按下载闸封顶），把 `indices` 指向的文件各跑一遍。
+    /// 以 `concurrency` 为文件并发上限（限速时再按下载闸封顶），把 `indices` 指向的文件各跑一遍。池在一组里时
+    /// 名额改用组里合用的那份，上限再按组的并发封顶，`priority` 定这一批在组里排哪一档，见 [`DownloadGroup::take`]。
     ///
     /// 可能在收尾重试里重跑的失败文件（见 [`may_retry`]）不计入进度的已结束数：先计了再重下，已结束数就会
     /// 超过总数；由 [`download_all`](Self::download_all) 在结局定了以后补记。
@@ -322,12 +378,17 @@ impl DownloadPool {
         batch: &Arc<Batch>,
         indices: Vec<usize>,
         concurrency: usize,
+        priority: BatchPriority,
     ) -> Round {
         let gate = self.downloader.gate();
-        let capped = gate.capped_concurrency(concurrency);
-        if capped < concurrency {
+        // 组里的上限管的是各批合计：收尾重试轮只剩几个文件，拿这几个当上限，就要等整组几乎下空才派得出去。
+        let wanted = self.group.as_ref().map_or(concurrency, |group| {
+            group.concurrency().min(self.file_concurrency)
+        });
+        let capped = gate.capped_concurrency(wanted);
+        if capped < wanted {
             tracing::info!(
-                concurrency,
+                concurrency = wanted,
                 capped,
                 limit = gate.limit().map(|rate| rate.get()),
                 "限速较低，压低同时下载的文件数"
@@ -341,7 +402,12 @@ impl DownloadPool {
         for index in indices {
             // 先占位置再 spawn：在下的文件满了就在此等，起到「文件级并发上限」的节流作用。
             // 等位置期间取消即停止派发：没开始的文件不产生任何临时文件，无需清理。
-            let take = slots.take(gate, concurrency);
+            let take = async {
+                match &self.group {
+                    Some(group) => FileSlot::Group(group.take(gate, wanted, priority).await),
+                    None => FileSlot::Own(slots.take(gate, concurrency).await),
+                }
+            };
             let slot = match &batch.stop {
                 Some(token) => match token.run_until_cancelled(take).await {
                     Some(slot) => slot,
@@ -440,6 +506,13 @@ impl Slots {
 
 /// 一个在下的文件占着的位置，放下即让出。
 struct Slot(Arc<Slots>);
+
+/// 一个在下的文件占着的名额：池不在组里时占自己这一轮的位置，在组里时占组里合用的名额。
+#[expect(dead_code, reason = "只拿着它，放下时归还名额")]
+enum FileSlot {
+    Own(Slot),
+    Group(GroupSlot),
+}
 
 impl Drop for Slot {
     fn drop(&mut self) {

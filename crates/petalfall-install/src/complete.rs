@@ -9,6 +9,10 @@
 //! 时两者相同；加载器版本（已合并解析）则复用其原版的 jar 与 natives 目录，故传原版 id；按实例名
 //! 安装的实例则落到实例自己的目录。
 //!
+//! 库与资源分两路同时下：一路是客户端 jar、库与日志配置，下完解压 natives；另一路先下 assetIndex，读出来再下
+//! 它列的资源文件。加载器的处理器只用得到前一路的产物（见 [`ensure_complete_signalling`]），资源文件多、线路慢时
+//! 不必陪着等。一路失败另一路随即停下收尾，报的是失败那一路的错误。
+//!
 //! 资源文件没下完的不超过一成时先放过，别的文件缺一个都算没补全，见 [`crate::missing_assets`]。
 //!
 //! 已知有问题的库按 [`replace_libraries`] 换成 Mojang 的修正版再算计划，与启动时用的是同一批文件；磁盘上的版本
@@ -22,8 +26,9 @@ use std::path::{Path, PathBuf};
 
 use petalfall_download::{CancellationToken, DownloadTask};
 use petalfall_version::{AssetLayout, AssetObjectsIndex, VersionJson, replace_libraries};
+use tokio::sync::oneshot;
 
-use crate::context::{InstallContext, InstallPhase};
+use crate::context::InstallContext;
 use crate::dir_lock::lock_dir;
 use crate::error::{Error, Result, io_err};
 use crate::layout::{GameLayout, checked_segment, materialized_asset_path};
@@ -55,14 +60,24 @@ pub async fn ensure_complete(
     version: &VersionJson,
     target_id: &str,
 ) -> Result<CompletionReport> {
+    ensure_complete_signalling(cx, version, target_id, None).await
+}
+
+/// 同 [`ensure_complete`]，客户端 jar、库与 natives 就绪时先往 `ready` 发一声，不等资源文件：加载器的处理器只用得到
+/// 前面这些。没发出就失败时 `ready` 随库那一路一起放下，不等资源那一路收尾，等它的一方凭此知道不必再等。
+pub async fn ensure_complete_signalling(
+    cx: InstallContext<'_>,
+    version: &VersionJson,
+    target_id: &str,
+    ready: Option<oneshot::Sender<()>>,
+) -> Result<CompletionReport> {
     // 原版安装时 target_id 就是远端版本 JSON 里的 id，客户端 jar 与 natives 目录都按它落盘。
     checked_segment(target_id, || "版本 id".to_owned())?;
     let mut version = version.clone();
     replace_libraries(&mut version);
     let version = &version;
-    cx.enter(InstallPhase::Libraries);
 
-    // 第一批：库 + 日志配置 + 客户端 jar + assetIndex（都并入一池）。
+    // 两路的下载计划先算完再开工：落点越界、加载器自带的库缺失这类错误在发出任何请求之前就报。
     let library_tasks = plan::library_tasks(version, cx.runtime, cx.layout)?;
     let libraries = library_tasks.len();
     let library_tasks = settle_bundled_libraries(library_tasks).await?;
@@ -83,29 +98,21 @@ pub async fn ensure_complete(
     if let Some(log) = plan::logging_task(version, cx.layout)? {
         primary.push(log);
     }
-    let has_assets = version.asset_index.is_some();
-    if has_assets {
-        primary.push(plan::asset_index_task(version, cx.layout)?);
-    }
-    cx.run_batch(primary, "补全本体与库", None).await?;
-    // 没有 assetIndex 也报：步骤表开工前就排定了，跳过一步前端的步号会断档。
-    cx.enter(InstallPhase::Assets);
-
-    // 第二批：资源对象全量补全（仅当版本带 assetIndex）。
-    let (assets, missing_assets) = if has_assets {
-        let index = read_asset_index(cx, version).await?;
-        let object_tasks = plan::asset_object_tasks(&index, cx.layout)?;
-        let (ready, missing) = cx.run_asset_batch(object_tasks, "补全资源").await?;
-        materialize_assets(cx, version, &index, &missing).await?;
-        (ready, missing.len())
-    } else {
-        (0, 0)
+    let asset_index = match version.asset_index {
+        Some(_) => Some(plan::asset_index_task(version, cx.layout)?),
+        None => None,
     };
 
-    // natives 解压到 target 版本的 natives 目录。
-    cx.enter(InstallPhase::Natives);
-    let natives =
-        natives::extract_all_natives(version, cx.runtime, cx.layout, target_id, cx.cancel).await?;
+    // 子令牌只管这两路：一路失败时叫停另一路，不连带调用方后面的步骤。
+    let stop = cx.child_cancel();
+    let lanes = cx.with_cancel(Some(&stop));
+    let (natives, (assets, missing_assets)) = petalfall_download::join_or_stop(
+        &stop,
+        Error::is_cancelled,
+        library_lane(lanes, version, target_id, primary, ready),
+        asset_lane(lanes, version, asset_index),
+    )
+    .await?;
 
     Ok(CompletionReport {
         client_jar,
@@ -114,6 +121,44 @@ pub async fn ensure_complete(
         missing_assets,
         natives,
     })
+}
+
+/// 库那一路：客户端 jar、库与日志配置一批下完，natives 解压到 `target_id` 版本的 natives 目录，然后往 `ready` 发一声。
+///
+/// `ready` 按值收进来，失败时这一路一返回就放下，不跟着资源那一路的收尾。
+async fn library_lane(
+    cx: InstallContext<'_>,
+    version: &VersionJson,
+    target_id: &str,
+    tasks: Vec<DownloadTask>,
+    ready: Option<oneshot::Sender<()>>,
+) -> Result<u32> {
+    cx.run_batch(tasks, "补全本体与库", None).await?;
+    let natives =
+        natives::extract_all_natives(version, cx.runtime, cx.layout, target_id, cx.cancel).await?;
+    if let Some(ready) = ready {
+        // 等的一方已经不在（它那一路先失败了）时发不出去，不影响补全。
+        let _ = ready.send(());
+    }
+    Ok(natives)
+}
+
+/// 资源那一路：先下 assetIndex，读出来再下它列的全部资源，旧布局的再按逻辑名铺开。返回就绪的个数与没下完、先放过的
+/// 个数；版本没有 assetIndex（`index_task` 为 `None`）时什么都不做。
+async fn asset_lane(
+    cx: InstallContext<'_>,
+    version: &VersionJson,
+    index_task: Option<DownloadTask>,
+) -> Result<(usize, usize)> {
+    let Some(index_task) = index_task else {
+        return Ok((0, 0));
+    };
+    cx.run_batch(vec![index_task], "补全资源索引", None).await?;
+    let index = read_asset_index(cx, version).await?;
+    let object_tasks = plan::asset_object_tasks(&index, cx.layout)?;
+    let (ready, missing) = cx.run_asset_batch(object_tasks, "补全资源").await?;
+    materialize_assets(cx, version, &index, &missing).await?;
+    Ok((ready, missing.len()))
 }
 
 /// 去掉落点上已有文件、却既无 sha1 也无大小可比的任务。
@@ -639,58 +684,103 @@ mod tests {
         );
     }
 
-    /// 每一步都在上一批下载返回之后才报：报「资源」时库那一批的快照已经下完，前端凭这一点把晚到的快照算回
-    /// 上一步。没有资源索引的版本照样报「资源」，步号不断档。
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn each_phase_is_entered_after_the_previous_batch_returned() {
-        use wiremock::matchers::method;
-        use wiremock::{Mock, MockServer, ResponseTemplate};
+    /// 带一个库与一份资源索引的版本，索引的响应拖住不回。
+    async fn version_with_stalled_index(
+        server: &wiremock::MockServer,
+        library: wiremock::ResponseTemplate,
+    ) -> VersionJson {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, ResponseTemplate};
 
-        let server = MockServer::start().await;
+        const INDEX: &[u8] = br#"{"objects":{}}"#;
         Mock::given(method("GET"))
-            .respond_with(ResponseTemplate::new(200).set_body_bytes(b"jar".to_vec()))
-            .expect(2)
-            .mount(&server)
+            .and(path("/com/example/lib/1.0/lib-1.0.jar"))
+            .respond_with(library)
+            .mount(server)
             .await;
-        let base = format!("{}/", server.uri());
-        let version: VersionJson = serde_json::from_value(serde_json::json!({
+        Mock::given(method("GET"))
+            .and(path("/index.json"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_bytes(INDEX.to_vec())
+                    .set_delay(std::time::Duration::from_secs(60)),
+            )
+            .mount(server)
+            .await;
+        serde_json::from_value(serde_json::json!({
             "id": "1.21.1",
-            "libraries": [
-                {"name": "com.example:a:1.0", "url": base},
-                {"name": "com.example:b:1.0", "url": base}
-            ]
+            "assetIndex": {
+                "id": "17", "sha1": sha1_of(INDEX), "size": INDEX.len(),
+                "url": format!("{}/index.json", server.uri())
+            },
+            "libraries": [{"name": "com.example:lib:1.0", "url": format!("{}/", server.uri())}]
         }))
-        .unwrap();
+        .unwrap()
+    }
 
-        let dir = tempfile::tempdir().unwrap();
-        let layout = crate::layout::GameLayout::new(dir.path());
-        let client = petalfall_base::http::build_client().unwrap();
-        let (tx, rx) = tokio::sync::watch::channel(petalfall_download::DownloadProgress::default());
-        let pool =
-            DownloadPool::new(Downloader::with_defaults(client.clone()), 2).with_progress(tx);
-        let runtime = RuntimeContext::new(OsName::Windows, "x86_64", 64);
-        let policy = RetryPolicy::default();
-        let entered = std::sync::Mutex::new(Vec::new());
-        let record = |phase: InstallPhase| {
-            let seen = *rx.borrow();
-            entered
-                .lock()
-                .unwrap()
-                .push((phase, seen.finished, seen.total));
-        };
-        let cx = InstallContext::new(&client, &pool, &layout, &runtime, &policy)
-            .with_phases(Some(&record));
+    /// 资源索引迟迟不回时库照样下完，加载器那边等的 `ready` 先到，不陪着等资源。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn libraries_finish_and_ready_arrives_while_the_asset_index_stalls() {
+        let server = wiremock::MockServer::start().await;
+        let version = version_with_stalled_index(
+            &server,
+            wiremock::ResponseTemplate::new(200).set_body_bytes(b"lib".to_vec()),
+        )
+        .await;
+        let sandbox = Sandbox::new();
+        let cancel = CancellationToken::new();
+        let cx = sandbox.cx().with_cancel(Some(&cancel));
+        let (ready_tx, ready_rx) = oneshot::channel();
 
-        ensure_complete(cx, &version, "1.21.1").await.unwrap();
+        let completing = ensure_complete_signalling(cx, &version, "1.21.1", Some(ready_tx));
+        tokio::pin!(completing);
+        tokio::select! {
+            result = &mut completing => panic!("资源索引还没回来，补全不该结束：{result:?}"),
+            ready = ready_rx => ready.expect("库那一路应发出 ready"),
+        }
 
-        assert_eq!(
-            entered.into_inner().unwrap(),
-            vec![
-                (InstallPhase::Libraries, 0, 0),
-                (InstallPhase::Assets, 2, 2),
-                (InstallPhase::Natives, 2, 2),
-            ]
+        let library = sandbox
+            .layout
+            .library_path_for_coordinate("com.example:lib:1.0")
+            .unwrap();
+        assert_eq!(std::fs::read(library).unwrap(), b"lib");
+        assert!(!sandbox.layout.asset_index_json("17").unwrap().exists());
+
+        cancel.cancel();
+        let err = completing.await.unwrap_err();
+        assert!(err.is_cancelled(), "实际：{err:?}");
+    }
+
+    /// 库下载失败时资源那一路随即停下，不等拖住的索引；报的是库的错误，`ready` 随库那一路放下。
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_failed_library_stops_the_asset_lane_and_is_the_error_reported() {
+        let server = wiremock::MockServer::start().await;
+        let version =
+            version_with_stalled_index(&server, wiremock::ResponseTemplate::new(404)).await;
+        let sandbox = Sandbox::new();
+        let (ready_tx, ready_rx) = oneshot::channel();
+
+        let err = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            ensure_complete_signalling(sandbox.cx(), &version, "1.21.1", Some(ready_tx)),
+        )
+        .await
+        .expect("资源那一路应随库的失败停下")
+        .unwrap_err();
+
+        assert!(
+            matches!(
+                &err,
+                Error::BatchIncomplete {
+                    stage: "补全本体与库",
+                    total: 1,
+                    failed: 1,
+                    ..
+                }
+            ),
+            "实际：{err:?}"
         );
+        assert!(ready_rx.await.is_err(), "失败时 ready 应放下而不是发出");
     }
 
     /// virtual 布局却既没有 assetIndex 也没有 assets 字段：报缺少资源索引，而不是物化到

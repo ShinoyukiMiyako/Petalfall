@@ -60,7 +60,7 @@ import {
   withMockInstance,
   type MockChainHold,
 } from "./instances";
-import { fakeBatch, idleStep, paceTick, paceWait, runtimeSteps, walkRuntimeStep } from "./modpack";
+import { fakeBatch, fakeGroupedBatch, idleStep, loaderTail, paceTick, paceWait, runtimeFiles, walkIdle } from "./modpack";
 import { DISABLED_SUFFIX, ledgerKey, mockInstance, replaceMockPackMods } from "./mods";
 import { mockSignedPlanDigest, mockSignedStatus, mockSignedVersionId, parseMockSignedVersionId, settleMockSignedApply } from "./pack-signed-card";
 
@@ -72,7 +72,8 @@ const PACK_BACKUPS_KEPT = 2;
 /** 落地那一步（不看取消）等几拍：浏览器预览里看得见这一步。 */
 const APPLY_TICKS = 2;
 
-const SYNC_STEPS = ["modpack_sync_plan", "modpack_sync_fetch", "modpack_sync_apply", "modpack_sync_restore", "modpack_sync_resume"] as const;
+// 换了游戏版本或加载器的更新以 downloads 顶替 modpack_sync_fetch，同一个故障点
+const SYNC_STEPS = ["modpack_sync_plan", "modpack_sync_fetch", "downloads", "modpack_sync_apply", "modpack_sync_restore", "modpack_sync_resume"] as const;
 type SyncStep = (typeof SYNC_STEPS)[number];
 
 /** CurseForge 版本的 Fabulously Optimized 工程号（与 catalog.ts 同一条）。 */
@@ -1411,6 +1412,33 @@ function basesFor(id: string, minecraft: readonly string[]): string[] {
   return [...mockInheritanceChain(id), ...minecraft];
 }
 
+/**
+ * 更新的步骤表，与后端同一口径：没换游戏版本与加载器时只下整合包文件（modpack_sync_fetch）；换了的，整合包文件与游戏本体、
+ * 加载器合成一批同时下（downloads），Forge、NeoForge 下完再排队、跑处理器。
+ */
+function updateSteps(runtimeChanged: boolean, loader: PackLoader | null): InstallPhase[] {
+  if (!runtimeChanged) return ["modpack_sync_plan", "modpack_sync_fetch", "modpack_sync_apply"];
+  return ["modpack_sync_plan", "downloads", ...loaderTail(loader), "modpack_sync_apply"];
+}
+
+/** 步骤表里拿文件的那一步，紧跟在算计划之后。 */
+function fetchStepOf(steps: readonly InstallPhase[]): "modpack_sync_fetch" | "downloads" {
+  const key = steps[1];
+  if (key !== "modpack_sync_fetch" && key !== "downloads") throw new Error(`更新的步骤表 ${steps.join()} 第二步不是拿文件`);
+  return key;
+}
+
+/** 走拿文件那一步：只有整合包文件时单独一批；换了游戏版本或加载器时与游戏本体、加载器合成一批，下完再走加载器余下的几步。 */
+async function fetchFiles(taskId: string, steps: readonly InstallPhase[], loader: PackLoader | null, files: { files: number; bytes: number }): Promise<void> {
+  if (fetchStepOf(steps) === "modpack_sync_fetch") {
+    await fakeBatch(taskId, files);
+    return;
+  }
+  // 更新这条命令里这是头一批下载
+  await fakeGroupedBatch(taskId, 0, files, runtimeFiles(loader));
+  for (const key of loaderTail(loader)) await walkIdle(taskId, steps, key);
+}
+
 function updateModpack(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
   const read = argReader("update_modpack", args);
   const taskId = read.string("taskId");
@@ -1450,18 +1478,17 @@ function updateModpack(args: MockArgs): Promise<ModpackSyncOutcomeDto> {
       const available = Math.floor(needed / 4);
       throw new IpcError("modpack_sync_disk_space", `磁盘空间不足：需要 ${needed} 字节，可用 ${available} 字节`, { needed, available });
     }
-    const steps: InstallPhase[] =
-      plan.dto.line.change === "same" ? prelude : ["modpack_sync_plan", "modpack_sync_fetch", ...runtimeSteps(plan.target.loader), "modpack_sync_apply"];
-    phase(taskId, steps, "modpack_sync_fetch");
-    failAt("modpack_sync_fetch");
+    const steps = updateSteps(plan.dto.line.change !== "same", plan.target.loader);
+    const fetch = fetchStepOf(steps);
+    phase(taskId, steps, fetch);
+    failAt(fetch);
     if (faultIs("distribution_blocked")) {
       throw new IpcError(DISTRIBUTION_BLOCKED, `有 ${MOCK_UPDATE_BLOCKED_FILES.length} 个文件需要到 CurseForge 网页手动下载`, {
         files: MOCK_UPDATE_BLOCKED_FILES.map((file) => ({ ...file })),
       });
     }
     const downloads = plan.items.filter((i) => writes(i) && (i.desired as MockSyncFile).provenance === "platform").length;
-    await fakeBatch(taskId, { files: downloads + 1, bytes: needed });
-    for (const key of steps.slice(2, -1)) await walkRuntimeStep(taskId, steps, key);
+    await fetchFiles(taskId, steps, plan.target.loader, { files: downloads + 1, bytes: needed });
     phase(taskId, steps, "modpack_sync_apply");
     // 从这里起应用日志已经写下：不再理会取消，中途出错留下未完成
     const pending = updateJournal(id, state, plan);
@@ -1488,7 +1515,7 @@ function signedTarget(id: string, binding: SignedStatusDto, versionId: string): 
 
 /**
  * 签名整合包的更新：步骤与平台整合包相同，不算计划，摘要哈希对不上启动前检查交出的那份即报 plan_changed。换了游戏版本或
- * 加载器版本时多走装原版与加载器的几步；更新说明只在目标比已应用的那一版新时才有，与后端一致。
+ * 加载器版本时游戏本体与加载器的文件同整合包文件一起下；更新说明只在目标比已应用的那一版新时才有，与后端一致。
  */
 async function updateSigned(taskId: string, id: string, binding: SignedStatusDto, target: MockSignedRelease, planDigest: string): Promise<ModpackSyncOutcomeDto> {
   const prelude: InstallPhase[] = ["modpack_sync_plan", "modpack_sync_fetch", "modpack_sync_apply"];
@@ -1506,14 +1533,12 @@ async function updateSigned(taskId: string, id: string, binding: SignedStatusDto
   if (planDigest !== digest) throw new IpcError("modpack_sync_plan_changed", "要更新的内容与确认时不同，请重新查看后再确认", { digest, unconfirmed: [] });
   const current = appliedVersion(id, state);
   const runtime = releaseRuntime(target);
-  const steps: InstallPhase[] = sameRuntime(runtimeOf(id), runtime)
-    ? prelude
-    : ["modpack_sync_plan", "modpack_sync_fetch", ...(runtime.loader === null ? (["metadata", "libraries", "assets", "natives"] as const) : runtimeSteps(runtime.loader)), "modpack_sync_apply"];
-  phase(taskId, steps, "modpack_sync_fetch");
-  failAt("modpack_sync_fetch");
+  const steps = updateSteps(!sameRuntime(runtimeOf(id), runtime), runtime.loader);
+  const fetch = fetchStepOf(steps);
+  phase(taskId, steps, fetch);
+  failAt(fetch);
   const fetched = differing(ledgerIndex(releaseLedger(target)), ledgerIndex(state.ledger)).map(([, e]) => e);
-  await fakeBatch(taskId, { files: fetched.length + 1, bytes: sumSizes(fetched) });
-  for (const key of steps.slice(2, -1)) await walkRuntimeStep(taskId, steps, key);
+  await fetchFiles(taskId, steps, runtime.loader, { files: fetched.length + 1, bytes: sumSizes(fetched) });
   phase(taskId, steps, "modpack_sync_apply");
   // 从这里起应用日志已经写下：不再理会取消，中途出错留下未完成
   const newer = binding.applied_serial === null || parsed.serial > binding.applied_serial;

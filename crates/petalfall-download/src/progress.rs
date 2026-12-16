@@ -19,13 +19,14 @@
 //! 速度由独立采样任务按固定间隔对传输字节增量做 EWMA 平滑得到。
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::time::MissedTickBehavior;
 
 use crate::gate::{DownloadGate, GateTicket};
+use crate::merge::MergedProgress;
 use crate::pause::PauseSwitch;
 use crate::watchdog::{Carrier, LinkMeter, Occupancy};
 
@@ -54,16 +55,45 @@ pub(crate) struct ProgressReporter {
 }
 
 struct ReporterInner {
+    tally: Arc<Tally>,
+    sink: Sink,
+}
+
+/// 一批的快照推到哪里。
+enum Sink {
+    /// 没有观察者：推送皆为空操作。
+    Silent,
+    /// 这一批自己的观察者。
+    Own(watch::Sender<DownloadProgress>),
+    /// 并进组里的合并进度，由组加总后推给组的观察者。
+    Group(Arc<MergedProgress>),
+}
+
+/// 一批的计数。单独成块是为了让组的合并进度只持有计数、不持有推送目标，两边不互相引用。
+pub(crate) struct Tally {
     total: u64,
     total_bytes: Option<u64>,
     finished: AtomicU64,
     effective: AtomicU64,
     transferred: AtomicU64,
     speed: AtomicU64,
-    sender: Option<watch::Sender<DownloadProgress>>,
+    /// 这一批已收尾，计数不会再变。
+    closed: AtomicBool,
 }
 
-impl ReporterInner {
+impl Tally {
+    fn new(total: u64, total_bytes: Option<u64>) -> Self {
+        Self {
+            total,
+            total_bytes,
+            finished: AtomicU64::new(0),
+            effective: AtomicU64::new(0),
+            transferred: AtomicU64::new(0),
+            speed: AtomicU64::new(0),
+            closed: AtomicBool::new(false),
+        }
+    }
+
     fn snapshot(&self) -> DownloadProgress {
         DownloadProgress {
             total: self.total,
@@ -75,10 +105,36 @@ impl ReporterInner {
         }
     }
 
+    /// 这一批在组的合并进度里占的那一份，`total_bytes` 恒有值。
+    ///
+    /// 没声明总量的批按此刻的有效字节算，合并的总量才能一直有值。收尾之后总量与文件数改按最终结果算：
+    /// 失败的文件不再占着声明的大小，换备用地址另起一批重下它时就不会被算两遍。
+    pub(crate) fn share(&self) -> DownloadProgress {
+        let own = self.snapshot();
+        if self.closed.load(Ordering::Acquire) {
+            DownloadProgress {
+                total: own.finished,
+                total_bytes: Some(own.bytes),
+                ..own
+            }
+        } else {
+            DownloadProgress {
+                total_bytes: Some(own.total_bytes.unwrap_or(own.bytes)),
+                ..own
+            }
+        }
+    }
+}
+
+impl ReporterInner {
     fn publish(&self) {
-        if let Some(sender) = &self.sender {
+        match &self.sink {
+            Sink::Silent => {}
             // send_replace 无视有无接收者都成功；观察者随时能借到最新快照。
-            let _ = sender.send_replace(self.snapshot());
+            Sink::Own(sender) => {
+                let _ = sender.send_replace(self.tally.snapshot());
+            }
+            Sink::Group(merge) => merge.publish(),
         }
     }
 }
@@ -90,28 +146,43 @@ impl ProgressReporter {
         total_bytes: Option<u64>,
         sender: Option<watch::Sender<DownloadProgress>>,
     ) -> Self {
+        let sink = sender.map_or(Sink::Silent, Sink::Own);
+        Self::with_sink(Arc::new(Tally::new(total, total_bytes)), sink)
+    }
+
+    /// 新建组里一批的累加器：组还没 seal 时并进组的合并进度，不看 `sender`；已 seal 时同 [`new`](Self::new)。
+    pub(crate) fn joined(
+        total: u64,
+        total_bytes: Option<u64>,
+        sender: Option<watch::Sender<DownloadProgress>>,
+        merge: &Arc<MergedProgress>,
+    ) -> Self {
+        let tally = Arc::new(Tally::new(total, total_bytes));
+        let sink = if !merge.enlist(&tally) {
+            sender.map_or(Sink::Silent, Sink::Own)
+        } else if merge.has_sender() {
+            Sink::Group(merge.clone())
+        } else {
+            Sink::Silent
+        };
+        Self::with_sink(tally, sink)
+    }
+
+    fn with_sink(tally: Arc<Tally>, sink: Sink) -> Self {
         Self {
-            inner: Arc::new(ReporterInner {
-                total,
-                total_bytes,
-                finished: AtomicU64::new(0),
-                effective: AtomicU64::new(0),
-                transferred: AtomicU64::new(0),
-                speed: AtomicU64::new(0),
-                sender,
-            }),
+            inner: Arc::new(ReporterInner { tally, sink }),
         }
     }
 
     /// 网络上读到 `n` 字节：传输与有效两套计数同时前进。
     fn transferred(&self, n: u64) {
-        self.inner.transferred.fetch_add(n, Ordering::Relaxed);
-        self.inner.effective.fetch_add(n, Ordering::Relaxed);
+        self.inner.tally.transferred.fetch_add(n, Ordering::Relaxed);
+        self.inner.tally.effective.fetch_add(n, Ordering::Relaxed);
     }
 
     /// 计入 `n` 个不经网络就已就绪的字节（跳过的完整文件、复用的分片）。
     fn credit(&self, n: u64) {
-        self.inner.effective.fetch_add(n, Ordering::Relaxed);
+        self.inner.tally.effective.fetch_add(n, Ordering::Relaxed);
     }
 
     /// 退回 `n` 个有效字节。传输计数不动——那笔流量真的走过网线。
@@ -121,17 +192,16 @@ impl ProgressReporter {
         if n == 0 {
             return;
         }
-        let _ =
-            self.inner
-                .effective
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-                    Some(current.saturating_sub(n))
-                });
+        let _ = self.inner.tally.effective.fetch_update(
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+            |current| Some(current.saturating_sub(n)),
+        );
     }
 
     /// 标记一个文件任务结束（成功或最终失败），并立即推送一次快照。
     pub(crate) fn finish_file(&self) {
-        self.inner.finished.fetch_add(1, Ordering::Relaxed);
+        self.inner.tally.finished.fetch_add(1, Ordering::Relaxed);
         self.inner.publish();
     }
 
@@ -140,7 +210,7 @@ impl ProgressReporter {
         if n == 0 {
             return;
         }
-        self.inner.finished.fetch_add(n, Ordering::Relaxed);
+        self.inner.tally.finished.fetch_add(n, Ordering::Relaxed);
         self.inner.publish();
     }
 
@@ -151,17 +221,23 @@ impl ProgressReporter {
 
     /// 是否配置了观察者。无观察者则无需起采样任务。
     pub(crate) fn has_sender(&self) -> bool {
-        self.inner.sender.is_some()
+        !matches!(self.inner.sink, Sink::Silent)
     }
 
     /// 本批累计的有效字节。
     pub(crate) fn effective_bytes(&self) -> u64 {
-        self.inner.effective.load(Ordering::Relaxed)
+        self.inner.tally.effective.load(Ordering::Relaxed)
     }
 
     /// 本批累计的传输字节（含重传）。
     pub(crate) fn transferred_bytes(&self) -> u64 {
-        self.inner.transferred.load(Ordering::Relaxed)
+        self.inner.tally.transferred.load(Ordering::Relaxed)
+    }
+
+    /// 本批采样器最近一次算出的速度。
+    #[cfg(test)]
+    pub(crate) fn speed(&self) -> u64 {
+        self.inner.tally.speed.load(Ordering::Relaxed)
     }
 
     /// 起一个后台采样任务，按 `interval` 计算并推送速度。返回句柄供池在结束时 abort。
@@ -172,7 +248,8 @@ impl ProgressReporter {
 
     /// 收尾：速度归零并推送最终快照（此时 `finished` 应已达 `total`）。
     pub(crate) fn finalize(&self) {
-        self.inner.speed.store(0, Ordering::Relaxed);
+        self.inner.tally.speed.store(0, Ordering::Relaxed);
+        self.inner.tally.closed.store(true, Ordering::Release);
         self.inner.publish();
     }
 }
@@ -353,16 +430,16 @@ async fn sample_loop(inner: Arc<ReporterInner>, interval: Duration) {
     // 采样滞后时直接跳到当前时刻，不追赶补发，避免速度尖刺。
     ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let per_second = 1000.0 / interval.as_millis().max(1) as f64;
-    let mut last_bytes = inner.transferred.load(Ordering::Relaxed);
+    let mut last_bytes = inner.tally.transferred.load(Ordering::Relaxed);
     let mut ewma = 0.0f64;
     loop {
         ticker.tick().await;
-        let current = inner.transferred.load(Ordering::Relaxed);
+        let current = inner.tally.transferred.load(Ordering::Relaxed);
         let delta = current.saturating_sub(last_bytes);
         last_bytes = current;
         let instant = delta as f64 * per_second;
         ewma = 0.5 * instant + 0.5 * ewma;
-        inner.speed.store(ewma as u64, Ordering::Relaxed);
+        inner.tally.speed.store(ewma as u64, Ordering::Relaxed);
         inner.publish();
     }
 }

@@ -158,14 +158,8 @@ export interface TaskSpec {
  */
 export const INSTALL_PHASES = [
   "metadata",
-  "loader_profile",
-  "libraries",
-  "assets",
-  "natives",
+  "downloads",
   "loader_queue",
-  "java",
-  "loader_installer",
-  "loader_libraries",
   "loader_processors",
   "optifine_download",
   "optifine_patch",
@@ -173,7 +167,6 @@ export const INSTALL_PHASES = [
   "template",
   "modpack_download",
   "modpack_read",
-  "modpack_files",
   "modpack_overrides",
   "move_dependencies",
   "move_copy",

@@ -243,16 +243,23 @@ impl Petalfall {
 
         let populated = async {
             write_marker(&version_dir, task_id).await?;
-            let missing_assets = self
+            let report_phase = |phase| announcer.enter(phase);
+            let grouped = self.group_downloads(events);
+            let stage = grouped.stage(Some(&report_phase));
+            let missing_assets = grouped
+                .petalfall()
                 .install_instance_base(
                     &name,
                     &version_dir,
                     &instance.minecraft,
                     instance.loader.as_ref(),
-                    &announcer,
                     events,
+                    &stage,
+                    None,
                 )
                 .await?;
+            drop(stage);
+            drop(grouped);
             write_settings(&version_dir, &mapped).await?;
 
             announcer.enter(InstallPhase::ForeignCopy);
@@ -893,17 +900,7 @@ mod tests {
             .collect();
         assert_eq!(
             phases,
-            [
-                ForeignRead,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
-                LoaderProfile,
-                LoaderLibraries,
-                ForeignCopy,
-                Template
-            ]
+            [ForeignRead, Metadata, Downloads, ForeignCopy, Template]
         );
         let copy_step = events
             .iter()
@@ -1195,27 +1192,15 @@ mod tests {
         use InstallPhase::*;
         assert_eq!(
             import_phases(None, false),
-            [
-                ForeignRead,
-                Metadata,
-                Libraries,
-                Assets,
-                Natives,
-                ForeignCopy
-            ]
+            [ForeignRead, Metadata, Downloads, ForeignCopy]
         );
         assert_eq!(
             import_phases(Some(PackLoaderKind::NeoForge), true),
             [
                 ForeignRead,
                 Metadata,
-                Libraries,
-                Assets,
-                Natives,
+                Downloads,
                 LoaderQueue,
-                Java,
-                LoaderInstaller,
-                LoaderLibraries,
                 LoaderProcessors,
                 ForeignCopy,
                 Template

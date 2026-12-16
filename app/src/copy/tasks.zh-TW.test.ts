@@ -5,8 +5,8 @@ import { moveBlockerReason, TASK_TEXT, TASK_TOAST, taskFailureReason, taskPhaseT
 describe("繁体界面的任务文案", () => {
   it("状态标签与分步名", () => {
     expect(taskStatusLabel({ kind: "world_restore", status: "running" })).toBe("還原中");
-    expect(taskPhaseText({ plan: ["metadata", "assets"], index: 1 }, "long")).toBe("第 2 步，共 2 步：下載資源檔案");
-    expect(taskPhaseText({ plan: ["metadata", "assets"], index: 1 }, "short")).toBe("下載資源檔案 · 第 2/2 步");
+    expect(taskPhaseText({ plan: ["metadata", "downloads"], index: 1 }, "long")).toBe("第 2 步，共 2 步：下載所需檔案");
+    expect(taskPhaseText({ plan: ["metadata", "downloads"], index: 1 }, "short")).toBe("下載所需檔案 · 第 2/2 步");
   });
 
   it("改名时换掉详情里的实例名，用英文界面写下的旧详情也认得", () => {

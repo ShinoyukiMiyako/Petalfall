@@ -72,14 +72,24 @@ describe("下载入口的总进度", () => {
   });
 
   it("环的标识：分步任务换批次也变，并行时加权值往下走，环跟得下来", () => {
-    const plan = ["metadata", "libraries", "assets", "natives"] as const;
-    const libraries = task("a", { totalBytes: 60, batchFiles: 40, progress: 0.2, phase: { plan, index: 1, batch: { id: null, total: 40, totalBytes: 60 }, fraction: 0.5 } });
-    const assets = task("a", { totalBytes: 900, batchFiles: 3000, progress: 0.4, phase: { plan, index: 2, batch: { id: null, total: 3000, totalBytes: 900 }, fraction: 0 } });
+    const plan = ["metadata", "downloads", "template"] as const;
+    const metadata = task("a", { totalBytes: 60, batchFiles: 1, progress: 0.02, phase: { plan, index: 0, batch: { id: null, total: 1, totalBytes: 60 }, fraction: 0.5 } });
+    const downloads = task("a", { totalBytes: 900, batchFiles: 3000, progress: 0.04, phase: { plan, index: 1, batch: { id: null, total: 3000, totalBytes: 900 }, fraction: 0.01 } });
     const other = task("b", { totalBytes: 100, progress: 1 });
-    // 另一个任务已经下完：分步任务的批次从 60 变成 900，它在加权里的份额变大，总进度从 0.7 掉到 0.46
-    expect(overallProgress([libraries, other])).toBeCloseTo(0.7);
-    expect(overallProgress([assets, other])).toBeCloseTo(0.46);
-    expect(overallTrack([assets, other])).not.toBe(overallTrack([libraries, other]));
+    // 另一个任务已经下完：分步任务的批次从 60 变成 900，它在加权里的份额变大，总进度从 0.6325 掉到 0.136
+    expect(overallProgress([metadata, other])).toBeCloseTo(0.6325);
+    expect(overallProgress([downloads, other])).toBeCloseTo(0.136);
+    expect(overallTrack([downloads, other])).not.toBe(overallTrack([metadata, other]));
+  });
+
+  it("环的标识：同一批号的总量途中变大时不变，并行时加权值往下走，环停在原处不退", () => {
+    const early = task("a", { totalBytes: 100, batchFiles: 10, batchId: 0, progress: 0.5 });
+    const grown = task("a", { totalBytes: 900, batchFiles: 3000, batchId: 0, progress: 0.5 });
+    const other = task("b", { totalBytes: 100, progress: 1 });
+    // 后开工的下载并进同一批：这个任务的权重从 100 变成 900，总进度从 0.75 掉到 0.55
+    expect(overallProgress([early, other])).toBeCloseTo(0.75);
+    expect(overallProgress([grown, other])).toBeCloseTo(0.55);
+    expect(overallTrack([grown, other])).toBe(overallTrack([early, other]));
   });
 });
 

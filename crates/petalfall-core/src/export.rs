@@ -2271,7 +2271,10 @@ mod tests {
                 CoreEvent::Stage(s) => stages.push(s),
                 CoreEvent::Warning(w) => warnings.push(w),
                 CoreEvent::Download(p) => downloads.push(p),
-                CoreEvent::Phase { .. } | CoreEvent::Source { .. } | CoreEvent::Publish(_) => {}
+                CoreEvent::GroupDownload { .. }
+                | CoreEvent::Phase { .. }
+                | CoreEvent::Source { .. }
+                | CoreEvent::Publish(_) => {}
             }
         }
         assert_eq!(

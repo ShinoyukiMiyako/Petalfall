@@ -1333,22 +1333,21 @@ function stage(taskId: string, message: string): void {
 }
 
 /**
- * 与后端 install_plan 同一份步骤表：Forge / NeoForge 先补齐原版，排到队（同一时刻只装一个）再准备 Java、装加载器，
- * 装好后照合并后的版本 JSON 再校验一遍。单独安装的 OptiFine 补齐原版后下载、打补丁再校验；与 Forge 一起安装的在校验之后放进 mods。
+ * 与后端 install_plan 同一份步骤表：本体、库、资源、natives、Java 与加载器自带的文件在「下载所需文件」一步里一起下；
+ * Forge / NeoForge 下完排到队（同一时刻只装一个）再跑处理器，装好后照合并后的版本 JSON 再校验一遍。
+ * 单独安装的 OptiFine 下完打补丁再校验；与 Forge 一起安装的在校验之后放进 mods。
  */
 export function mockInstallPlan(loader: LoaderChoice | null, useTemplate: boolean, optifine = false): InstallPhase[] {
-  const plan: InstallPhase[] = ["metadata"];
-  if (loader === "fabric" || loader === "quilt") plan.push("loader_profile", "libraries", "assets", "natives");
-  else if (loader === "forge" || loader === "neoforge") plan.push("libraries", "assets", "natives", "loader_queue", "java", "loader_installer", "loader_libraries", "loader_processors", "verify");
-  else if (optifine) plan.push("libraries", "assets", "natives", "optifine_download", "java", "optifine_patch", "verify");
-  else plan.push("libraries", "assets", "natives");
+  const plan: InstallPhase[] = ["metadata", "downloads"];
+  if (loader === "forge" || loader === "neoforge") plan.push("loader_queue", "loader_processors", "verify");
+  else if (loader === null && optifine) plan.push("optifine_patch", "verify");
   if (loader !== null && optifine) plan.push("optifine_download");
   if (useTemplate) plan.push("template");
   return plan;
 }
 
 /** 只补全、不重装时的步骤表，与后端 repair_instance 的 Complete 一致。 */
-const MOCK_COMPLETE_PLAN: readonly InstallPhase[] = ["libraries", "assets", "natives"];
+const MOCK_COMPLETE_PLAN: readonly InstallPhase[] = ["downloads"];
 
 export function phase(taskId: string, plan: readonly InstallPhase[], key: InstallPhase): void {
   const index = plan.indexOf(key);
@@ -1356,9 +1355,57 @@ export function phase(taskId: string, plan: readonly InstallPhase[], key: Instal
   emitMockEvent(CORE_EVENT, { kind: "phase", task_id: taskId, plan: [...plan], index });
 }
 
-/** 假后端只在「本体与库」那一步真的推下载进度，之后各步（模板除外，它跟着套模板报）接着报出来，进度条照样按步走。 */
-function phasesAfterLibraries(taskId: string, plan: readonly InstallPhase[]): void {
-  for (const key of plan.slice(plan.indexOf("libraries") + 1)) if (key !== "template") phase(taskId, plan, key);
+/** 假后端只在「下载所需文件」那一步真的推下载进度，之后各步（模板除外，它跟着套模板报）接着报出来，进度条照样按步走。 */
+export function phasesAfterDownloads(taskId: string, plan: readonly InstallPhase[]): void {
+  for (const key of plan.slice(plan.indexOf("downloads") + 1)) if (key !== "template") phase(taskId, plan, key);
+}
+
+/** 合并下载里先后认下的一份文件，如先认下的库与 Mod、后加上的资源。 */
+export interface MockDownloadPart {
+  files: number;
+  bytes: number;
+}
+
+/** 合并下载在一次命令里的批次号：安装只有「下载所需文件」这一批。 */
+export const MOCK_DOWNLOAD_BATCH = 0;
+
+/**
+ * 一批合并的假下载：各份文件按顺序在进度推进途中认下，总量随之变大，总时长与 fakeDownload 一样。
+ * 与后端一样每条快照带同一个批次号，前端靠它把总量变大的快照认作同一批。
+ */
+export async function fakeGroupedDownload(taskId: string, parts: readonly MockDownloadPart[]): Promise<void> {
+  if (parts.length === 0) throw new Error("合并下载至少要有一份文件");
+  const allFiles = parts.reduce((sum, p) => sum + p.files, 0);
+  const allBytes = parts.reduce((sum, p) => sum + p.bytes, 0);
+  for (let step = 1; step <= MOCK_INSTALL_STEPS; step++) {
+    await sleep(MOCK_STEP_MS);
+    await untilMockTaskResumed(taskId);
+    if (isMockTaskCancelled(taskId)) throw new IpcError("cancelled", "已取消");
+    const known = parts.slice(0, 1 + Math.floor(((step - 1) * parts.length) / MOCK_INSTALL_STEPS));
+    const total = known.reduce((sum, p) => sum + p.files, 0);
+    const totalBytes = known.reduce((sum, p) => sum + p.bytes, 0);
+    const bytes = Math.min(totalBytes, Math.round((allBytes * step) / MOCK_INSTALL_STEPS));
+    emitMockEvent(CORE_EVENT, {
+      kind: "download",
+      task_id: taskId,
+      batch: MOCK_DOWNLOAD_BATCH,
+      total,
+      finished: Math.min(total, Math.round((allFiles * step) / MOCK_INSTALL_STEPS)),
+      bytes,
+      total_bytes: totalBytes,
+      transferred: bytes,
+      speed: Math.round(allBytes / ((MOCK_INSTALL_STEPS * MOCK_STEP_MS) / 1000)),
+    });
+  }
+}
+
+/** 先认下库再加上资源的一批：files 个文件、每个 bytesPerFile 字节，约七成是库。 */
+export function mockLibrariesThenAssets(files: number, bytesPerFile: number): MockDownloadPart[] {
+  const libraries = Math.round(files * 0.7);
+  return [
+    { files: libraries, bytes: libraries * bytesPerFile },
+    { files: files - libraries, bytes: (files - libraries) * bytesPerFile },
+  ];
 }
 
 /** 一段假下载：逐步推进度，暂停着就停在两步之间，期间被取消即以 cancelled 拒绝。 */
@@ -1693,7 +1740,6 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
     if (!entry) throw new IpcError("install_failed", `installer jar 内缺少条目: 版本清单中的 ${mcVersion}`);
     let loaderVersion: string | null = null;
     if (loader) {
-      if (plan.includes("loader_profile")) phase(taskId, plan, "loader_profile");
       const available = LOADER_VERSIONS[`${loader}:${mcVersion}`] ?? [];
       // 没给版本号时与后端一样取推荐版：最新稳定版，没有稳定版取最新的。
       const recommended = available.find((v) => v.stable) ?? available[0];
@@ -1704,9 +1750,9 @@ async function installVersion(args: MockArgs): Promise<InstallResultDto> {
       stage(taskId, `获取 ${LOADER_NAMES[loader]} 加载器信息`);
     }
     stage(taskId, "补全库、资源与 natives");
-    phase(taskId, plan, "libraries");
-    await fakeDownload(taskId, 40, 512 * 1024);
-    phasesAfterLibraries(taskId, plan);
+    phase(taskId, plan, "downloads");
+    await fakeGroupedDownload(taskId, mockLibrariesThenAssets(40, 512 * 1024));
+    phasesAfterDownloads(taskId, plan);
     // 单独安装的 OptiFine 与加载器并列认出；与 Forge 一起安装的只是 mods 里的一个 Mod
     const loaders: InstanceDto["loaders"] =
       loader && loaderVersion ? [{ kind: loader, version: loaderVersion }] : optifine !== null ? [{ kind: "optifine", version: `${mcVersion}_${optifine}` }] : [];
@@ -1889,9 +1935,9 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
     stage(taskId, `补全实例 ${id} 的文件`);
     // 重装在后端就是走一遍新建（不套模板），步骤表也是新建那一份
     const plan = spec ? mockInstallPlan(spec.loader, false, spec.optifine !== null) : MOCK_COMPLETE_PLAN;
-    for (const key of plan.slice(0, plan.indexOf("libraries") + 1)) phase(taskId, plan, key);
+    for (const key of plan.slice(0, plan.indexOf("downloads") + 1)) phase(taskId, plan, key);
     try {
-      await fakeDownload(taskId, 12, 256 * 1024);
+      await fakeGroupedDownload(taskId, mockLibrariesThenAssets(12, 256 * 1024));
     } catch (error) {
       if (error instanceof IpcError && instance.dto.incomplete) {
         const cancelled = error.code === "cancelled";
@@ -1903,7 +1949,7 @@ async function repairInstance(args: MockArgs): Promise<RepairResultDto> {
       }
       throw error;
     }
-    phasesAfterLibraries(taskId, plan);
+    phasesAfterDownloads(taskId, plan);
     if (spec) {
       const entry = MANIFEST.find((v) => v.id === spec.mc_version);
       if (!entry) {

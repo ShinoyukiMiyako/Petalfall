@@ -62,6 +62,8 @@ export function overallProgress(tasks: readonly Task[]): number | null {
  * 环直接跳到按新集合加权的值，不从旧值倒退着动画过去；标识不变时只增不减。
  * 权重是各任务当前这一批的大小，所以分步任务也按批次认（batchTrack），不用它整次尝试不变的 progressTrack：
  * 它换批次时权重跟着变，几个任务并行时加权值可能往下走，标识不变的话环就停在偏高的旧值上。
+ * 有批次号时同一批的总量会在途中变大（后开工的下载并进来），标识不变：这个任务的权重变大、自身进度停住不退，几个任务并行时
+ * 加权值会往下走，环停在原处等追上来再走，与单任务同一批总量变大时的规矩（phaseBatch）一致，不从高处倒退。
  */
 export function overallTrack(tasks: readonly Task[]): string {
   return tasks.filter(isActiveTask).map(batchTrack).sort().join("\n");

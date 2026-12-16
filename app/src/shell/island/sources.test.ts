@@ -105,7 +105,7 @@ describe("readActivities：任务", () => {
       startedAt: 8000,
       progress: 0.42,
       speedBps: 2_500_000,
-      phase: { plan: ["metadata", "libraries", "assets"], index: 1, batch: null, fraction: 0 },
+      phase: { plan: ["modpack_read", "downloads", "modpack_overrides"], index: 1, batch: null, fraction: 0 },
     });
     const plain = task("t-1", { kind: "java", title: "Java 21", detail: "下载运行时", status: "running", startedAt: 3000, progress: 0.1, speedBps: 0 });
     const paused = task("t-3", { status: "paused", startedAt: 1000, pausedAt: 6000 });
@@ -116,7 +116,7 @@ describe("readActivities：任务", () => {
         taskId: "t-2",
         title: "导入 ATM10",
         icon: KIND_ICON.modpack,
-        label: taskPhaseText({ plan: ["metadata", "libraries", "assets"], index: 1 }, "short"),
+        label: taskPhaseText({ plan: ["modpack_read", "downloads", "modpack_overrides"], index: 1 }, "short"),
         doneLabel: TASK_STATUS_LABEL.done,
         progress: 0.42,
         speed: 2_500_000,

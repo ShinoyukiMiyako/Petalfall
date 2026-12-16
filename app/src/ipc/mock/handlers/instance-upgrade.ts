@@ -42,11 +42,13 @@ import {
   checkMockWorldName,
   ensureMockSharedSavesReadable,
   fakeDownload,
+  fakeGroupedDownload,
   handlers as instancesHandlers,
   MOCK_STEP_MS,
   mockClonePreview,
   mockInheritanceChain,
   mockInstallPlan,
+  mockLibrariesThenAssets,
   mockInstanceIds,
   mockInstanceSpec,
   mockFakePack,
@@ -408,7 +410,7 @@ function toggleFailure(result: ModToggleResult): IpcError | null {
 
 /**
  * 按目标装加载器：与新建实例同样的校验与假下载，返回实际装上的版本（Fabric、Quilt 没给版本时取推荐版）。
- * 假后端只在「本体与库」那一步推下载进度，之后的安装步骤接着报出来，进度条照样按步走。
+ * 假后端只在「下载所需文件」那一步推下载进度，之后的安装步骤接着报出来，进度条照样按步走。
  */
 async function installTarget(taskId: string, plan: readonly InstallPhase[], target: UpgradeTargetArg): Promise<InstallSpecDto> {
   // 装加载器那几步与新建实例（不套模板）同一份步骤表
@@ -420,7 +422,6 @@ async function installTarget(taskId: string, plan: readonly InstallPhase[], targ
   if (!manifest.versions.some((v) => v.id === target.mc_version)) throw new IpcError("install_failed", `installer jar 内缺少条目: 版本清单中的 ${target.mc_version}`);
   let loaderVersion: string | null = null;
   if (target.loader !== null) {
-    if (plan.includes("loader_profile")) phase(taskId, plan, "loader_profile");
     const available = instancesHandlers.list_loader_versions({ loader: target.loader, mcVersion: target.mc_version }) as LoaderVersionDto[];
     const stable = available.find((v) => v.stable);
     const recommended = stable !== undefined ? stable : available.length > 0 ? available[0] : null;
@@ -429,9 +430,9 @@ async function installTarget(taskId: string, plan: readonly InstallPhase[], targ
       throw new IpcError("loader_version_not_found", `${LOADER_NAMES[target.loader]} 暂无适用于 ${target.mc_version} 的可用 loader 版本`);
     }
   }
-  phase(taskId, plan, "libraries");
-  await fakeDownload(taskId, 40, 512 * 1024);
-  for (const key of steps.slice(steps.indexOf("libraries") + 1)) phase(taskId, plan, key);
+  phase(taskId, plan, "downloads");
+  await fakeGroupedDownload(taskId, mockLibrariesThenAssets(40, 512 * 1024));
+  for (const key of steps.slice(steps.indexOf("downloads") + 1)) phase(taskId, plan, key);
   return { mc_version: target.mc_version, loader: target.loader, loader_version: loaderVersion, optifine: null };
 }
 
