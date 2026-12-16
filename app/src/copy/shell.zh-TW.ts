@@ -25,6 +25,7 @@ export const ISLAND_COPY = {
   label: (name: string, second: string) => `${name}：${second}，檢視詳細資訊`,
   labelWithOthers: (name: string, second: string, others: number) => `${name}：${second}，另有 ${others} 個遊戲工作階段，檢視詳細資訊`,
   listLabel: "遊戲工作階段",
+  taskListLabel: "下載任務",
   listTitle: (count: number) => `${count} 個遊戲工作階段`,
   taskListTitle: (count: number) => `${count} 個下載任務`,
   rowAction: (action: string, name: string) => `${action}「${name}」`,

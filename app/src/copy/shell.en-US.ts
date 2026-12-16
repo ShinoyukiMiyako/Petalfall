@@ -25,6 +25,7 @@ export const ISLAND_COPY = {
   label: (name: string, second: string) => `${name}: ${second}. View details`,
   labelWithOthers: (name: string, second: string, others: number) => `${name}: ${second}. ${others} more game ${others === 1 ? "session" : "sessions"}. View details`,
   listLabel: "Game sessions",
+  taskListLabel: "Download tasks",
   listTitle: (count: number) => `${count} game ${count === 1 ? "session" : "sessions"}`,
   taskListTitle: (count: number) => `${count} download ${count === 1 ? "task" : "tasks"}`,
   rowAction: (action: string, name: string) => `${action}: “${name}”`,

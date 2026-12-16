@@ -26,6 +26,8 @@ export const ISLAND_COPY = {
   labelWithOthers: (name: string, second: string, others: number) => `${name}：${second}，另有 ${others} 个游戏会话，查看详情`,
   /** 多于一局时详情里的列表。 */
   listLabel: "游戏会话",
+  /** 面板里没有游戏会话、只有下载任务时详情与列表的读屏名称。 */
+  taskListLabel: "下载任务",
   listTitle: (count: number) => `${count} 个游戏会话`,
   /** 面板里没有游戏会话、只有下载任务时列表的标题。 */
   taskListTitle: (count: number) => `${count} 个下载任务`,

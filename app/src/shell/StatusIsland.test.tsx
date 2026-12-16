@@ -36,6 +36,7 @@ import type { IslandOutlineProps } from "./island/IslandOutline";
 import {
   downloadStageNote,
   islandSecond,
+  islandListLabel,
   islandSecondText,
   islandTone,
   loadingFinished,
@@ -150,6 +151,14 @@ describe("列表一行的阶段文字（islandSecond）", () => {
     expect(islandTone(session({ phase: "failed" }))).toBe("danger");
     expect(islandTone(session({ phase: "crashed" }))).toBe("danger");
     expect(islandTone(session({ phase: "stopped" }))).toBe("neutral");
+  });
+});
+
+describe("列表的读屏名称（islandListLabel）", () => {
+  it("只有下载任务时念「下载任务」，有游戏会话时念「游戏会话」", () => {
+    expect(islandListLabel(0)).toBe("下载任务");
+    expect(islandListLabel(1)).toBe("游戏会话");
+    expect(islandListLabel(3)).toBe("游戏会话");
   });
 });
 

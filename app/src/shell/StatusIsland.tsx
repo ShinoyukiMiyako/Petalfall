@@ -325,7 +325,7 @@ function Island({ sessions, tasks, instances }: { sessions: readonly SessionStat
         engine={engine}
         tier={tier}
         label={label}
-        panelLabel={detail === null ? ISLAND_COPY.listLabel : ISLAND_COPY.detailsLabel(detail.name)}
+        panelLabel={detail === null ? islandListLabel(sessions.length) : ISLAND_COPY.detailsLabel(detail.name)}
         open={open && hasContent}
         onOpenChange={onOpenChange}
         renderLead={renderLead}
@@ -586,6 +586,11 @@ interface LoadingProgress {
   progress: MotionValue<number>;
 }
 
+/** 列表的读屏名称：面板里只有下载任务时不能念「游戏会话」，改用任务的叫法，与列表标题（listTitle、taskListTitle）同一个分法。 */
+export function islandListLabel(sessionCount: number): string {
+  return sessionCount > 0 ? ISLAND_COPY.listLabel : ISLAND_COPY.taskListLabel;
+}
+
 /**
  * 详情里的列表：按视图里面板的行排，各局与下载任务混在一起，崩溃、启动失败降级成「刚刚」的那几行在最后，前面带一个小标题。
  * 会话一行是实例名与阶段（运行中写已运行时长），点它进入那一局的详情，行尾是这一局的动作；任务一行点了去下载任务页。
@@ -626,7 +631,7 @@ function SessionList({
     <>
       {/* 只有下载任务时不能写「0 个游戏会话」：改用任务的叫法 */}
       <p className={styles.listTitle}>{sessions.length > 0 ? ISLAND_COPY.listTitle(sessions.length) : ISLAND_COPY.taskListTitle(rows.filter((row) => row.sessionId === null).length)}</p>
-      <ul ref={list} className={styles.sessions} aria-label={ISLAND_COPY.listLabel}>
+      <ul ref={list} className={styles.sessions} aria-label={islandListLabel(sessions.length)}>
         <AnimatePresence>
           {drawn.flatMap((row, i) => {
             const items = i === firstRecent ? [<GroupTitle key="title:recent" enter={mounted.current} text={ISLAND_COPY.recentTitle} />] : [];
