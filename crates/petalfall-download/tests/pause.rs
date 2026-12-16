@@ -302,6 +302,7 @@ async fn chunks_resume_at_their_own_offsets() {
         chunk_size: 1024 * KIB,
         max_chunks: 16,
         chunk_concurrency: 2,
+        split_below_requests: petalfall_download::chunk::SPLIT_BELOW_REQUESTS,
         excluded_hosts: Vec::new(),
     };
 

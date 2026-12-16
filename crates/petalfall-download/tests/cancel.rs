@@ -98,8 +98,8 @@ fn stall_after_prefix(mut stream: TcpStream) {
     std::thread::sleep(STALL);
 }
 
-/// 支持 Range：起点为 0 的分片完整返回，其余分片只发一半就卡住。
-/// 不带 Range 的请求是分片前的解跳转探测，只回响应头即关连接（引擎不读探测的响应体）。
+/// 支持 Range：起点为 0 的分片完整返回，其余分片只发一半就卡住。分片前解终点的 `bytes=0-0` 起点也是 0，
+/// 照首片回 206 即可：引擎只看它的状态码，不读响应体。不带 Range 的请求只回响应头即关连接。
 fn ranged_stall(mut stream: TcpStream) {
     let Some(start) = read_request(&mut stream) else {
         let head = format!(
@@ -187,6 +187,7 @@ async fn cancel_mid_chunked_download_removes_every_part() {
         chunk_size: CHUNK,
         max_chunks: 4,
         chunk_concurrency: 3,
+        split_below_requests: petalfall_download::chunk::SPLIT_BELOW_REQUESTS,
         excluded_hosts: Vec::new(),
     };
 

@@ -22,6 +22,14 @@ fn without_range(request: &Request) -> bool {
     !request.headers.contains_key("range")
 }
 
+/// 分片前解终点发的 `bytes=0-0`。
+fn is_probe(request: &Request) -> bool {
+    request
+        .headers
+        .get("range")
+        .is_some_and(|value| value == "bytes=0-0")
+}
+
 fn client() -> reqwest::Client {
     petalfall_base::http::build_client().expect("构建共享客户端")
 }
@@ -54,6 +62,7 @@ fn small_chunks() -> ChunkConfig {
         chunk_size: 300,
         max_chunks: 8,
         chunk_concurrency: 4,
+        split_below_requests: petalfall_download::chunk::SPLIT_BELOW_REQUESTS,
         excluded_hosts: Vec::new(),
     }
 }
@@ -134,7 +143,26 @@ async fn mount_ranges(server: &MockServer, route: &str, payload: &[u8], with_key
     }
 }
 
-/// 作用域内的整文件 GET、分片前的探测与每一个 Range GET 都带上密钥。
+/// 给解终点的 `bytes=0-0` 挂 206 与首字节：引擎见 206 才认这台服务器认分段、按分片下；
+/// `with_key` 时只认带密钥的请求。
+async fn mount_probe(server: &MockServer, route: &str, payload: &[u8], with_key: bool) {
+    let mut mock = Mock::given(method("GET"))
+        .and(path(route))
+        .and(header("range", "bytes=0-0"));
+    if with_key {
+        mock = mock.and(header(KEY_HEADER, KEY));
+    }
+    mock.respond_with(
+        ResponseTemplate::new(206)
+            .insert_header("content-range", format!("bytes 0-0/{}", payload.len()))
+            .set_body_string(text(&payload[..1])),
+    )
+    .expect(1)
+    .mount(server)
+    .await;
+}
+
+/// 作用域内的整文件 GET、分片前解终点的 `bytes=0-0` 与每一个分片的 Range GET 都带上密钥。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_request_to_the_scoped_host_carries_the_key() {
     let server = MockServer::start().await;
@@ -158,16 +186,9 @@ async fn every_request_to_the_scoped_host_carries_the_key() {
         .unwrap();
     assert_eq!(std::fs::read(&small).unwrap(), b"small-body");
 
-    // 分片：1000 字节切 4 块，先探测再发 4 个 Range。
+    // 分片：1000 字节切 4 块，先解终点再发 4 个 Range。
     let payload = ascii_payload(1000);
-    Mock::given(method("GET"))
-        .and(path("/big.jar"))
-        .and(without_range)
-        .and(header(KEY_HEADER, KEY))
-        .respond_with(ResponseTemplate::new(200).set_body_string(text(&payload)))
-        .expect(1)
-        .mount(&server)
-        .await;
+    mount_probe(&server, "/big.jar", &payload, true).await;
     mount_ranges(&server, "/big.jar", &payload, true).await;
     let big = dir.path().join("big.jar");
     downloader(small_chunks(), single_source())
@@ -184,15 +205,19 @@ async fn every_request_to_the_scoped_host_carries_the_key() {
     assert_eq!(small_requests.len(), 1);
     assert_eq!(key_of(&small_requests[0]), Some(KEY));
     let big_requests = requests_to(&server, "/big.jar").await;
-    assert_eq!(big_requests.len(), 5, "1 次探测加 4 个分片");
+    assert_eq!(big_requests.len(), 5, "1 次解终点加 4 个分片");
     assert_eq!(
-        big_requests.iter().filter(|r| without_range(r)).count(),
+        big_requests.iter().filter(|r| is_probe(r)).count(),
         1,
-        "只有探测不带 Range"
+        "只解一次终点"
+    );
+    assert!(
+        !big_requests.iter().any(without_range),
+        "解终点与分片都带 Range"
     );
     assert!(
         big_requests.iter().all(|r| key_of(r) == Some(KEY)),
-        "探测与分片都要带密钥"
+        "解终点与分片都要带密钥"
     );
 }
 
@@ -219,12 +244,7 @@ async fn redirect_to_an_out_of_scope_host_drops_the_key() {
         .respond_with(ResponseTemplate::new(200).set_body_string("from-cdn"))
         .mount(&cdn)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/big.jar"))
-        .and(without_range)
-        .respond_with(ResponseTemplate::new(200).set_body_string(text(&payload)))
-        .mount(&cdn)
-        .await;
+    mount_probe(&cdn, "/big.jar", &payload, false).await;
     mount_ranges(&cdn, "/big.jar", &payload, false).await;
 
     let engine = downloader(small_chunks(), single_source());
@@ -252,11 +272,12 @@ async fn redirect_to_an_out_of_scope_host_drops_the_key() {
     assert_eq!(
         origin_requests.len(),
         2,
-        "起点只被整文件请求与探测各打一次，分片直接打终点"
+        "起点只被整文件请求与解终点各打一次，分片直接打终点"
     );
     assert!(origin_requests.iter().all(|r| key_of(r) == Some(KEY)));
+    assert_eq!(origin_requests.iter().filter(|r| is_probe(r)).count(), 1);
     let cdn_requests = cdn.received_requests().await.unwrap();
-    assert_eq!(cdn_requests.len(), 1 + 1 + 4, "整文件、探测、4 个分片");
+    assert_eq!(cdn_requests.len(), 1 + 1 + 4, "整文件、解终点、4 个分片");
     for request in &cdn_requests {
         assert!(
             !request.headers.contains_key(KEY_HEADER),
@@ -309,22 +330,18 @@ async fn redirect_within_scope_keeps_the_key_on_every_hop() {
     assert_eq!(std::fs::read(&dest).unwrap(), b"both-hops");
 }
 
-/// 只有 Range 请求会跳转的源：分片打在探测解出的原地址上，跳转后的那一跳带着同一个 Range 值、不带密钥。
+/// 解终点的 `bytes=0-0` 由原地址自己答、分片的 Range 请求才跳转的源：分片打在解出的原地址上，
+/// 跳转后的那一跳带着同一个 Range 值、不带密钥。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn range_header_is_resent_on_every_hop() {
     let origin = MockServer::start().await;
     let cdn = MockServer::start().await;
     let payload = ascii_payload(1000);
-    Mock::given(method("GET"))
-        .and(path("/big.jar"))
-        .and(without_range)
-        .respond_with(ResponseTemplate::new(200).set_body_string(text(&payload)))
-        .mount(&origin)
-        .await;
+    mount_probe(&origin, "/big.jar", &payload, true).await;
     let target = format!("{}/big.jar", cdn.uri());
     Mock::given(method("GET"))
         .and(path("/big.jar"))
-        .and(|r: &Request| r.headers.contains_key("range"))
+        .and(|r: &Request| !without_range(r) && !is_probe(r))
         .respond_with(ResponseTemplate::new(307).insert_header("location", target.as_str()))
         .mount(&origin)
         .await;
@@ -347,8 +364,8 @@ async fn range_header_is_resent_on_every_hop() {
         .await
         .unwrap()
         .iter()
-        .filter(|r| !without_range(r))
         .inspect(|r| assert_eq!(key_of(r), Some(KEY)))
+        .filter(|r| !is_probe(r))
         .map(|r| r.headers["range"].to_str().unwrap().to_owned())
         .collect();
     let mut cdn_ranges: Vec<String> = cdn
@@ -648,12 +665,7 @@ async fn tasks_without_credential_still_follow_redirects_automatically() {
         .respond_with(ResponseTemplate::new(200).set_body_string("followed"))
         .mount(&cdn)
         .await;
-    Mock::given(method("GET"))
-        .and(path("/big.jar"))
-        .and(without_range)
-        .respond_with(ResponseTemplate::new(200).set_body_string(text(&payload)))
-        .mount(&cdn)
-        .await;
+    mount_probe(&cdn, "/big.jar", &payload, false).await;
     mount_ranges(&cdn, "/big.jar", &payload, false).await;
 
     let dir = tempfile::tempdir().unwrap();

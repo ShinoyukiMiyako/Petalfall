@@ -1,7 +1,7 @@
 //! 声明了大小的任务按声明值截断响应体的集成测试。
 //!
 //! 覆盖：单流响应体超长时中止并报 `SizeMismatch`、不留目标与临时文件、进度不超过声明大小；
-//! 分片的 Range 响应体超出区间时同样失败（首片与其余分片两条路径各一次），超长的分片文件不留；
+//! 分片的 Range 响应体超出区间时同样失败（首片与中间的分片各一次），超长的分片文件不留；
 //! 恰好等于声明大小的照常成功；没声明大小的照常下完。全部走 wiremock 本地端口。
 
 use std::path::Path;
@@ -56,6 +56,7 @@ fn small_chunk_config() -> ChunkConfig {
         chunk_size: 300,
         max_chunks: 8,
         chunk_concurrency: 4,
+        split_below_requests: petalfall_download::chunk::SPLIT_BELOW_REQUESTS,
         excluded_hosts: Vec::new(),
     }
 }
@@ -92,7 +93,8 @@ async fn mount_whole(server: &MockServer, route: &str, body: Vec<u8>) -> Arc<Ato
     hits
 }
 
-/// 给每个分片挂 206 应答；`overlong` 指定的那一片在区间之后多带 `extra` 个字节。
+/// 给每个分片挂 206 应答；`overlong` 指定的那一片在区间之后多带 `extra` 个字节。分片前解终点的
+/// `bytes=0-0` 也回 206：引擎见 206 才按分片下，否则整个文件一次取，分片的路径就验不到。
 async fn mount_ranges(
     server: &MockServer,
     route: &str,
@@ -101,6 +103,16 @@ async fn mount_ranges(
     overlong: Option<(usize, usize)>,
 ) {
     let total = content.len();
+    Mock::given(method("GET"))
+        .and(path(route))
+        .and(header("range", "bytes=0-0"))
+        .respond_with(
+            ResponseTemplate::new(206)
+                .insert_header("content-range", format!("bytes 0-0/{total}").as_str())
+                .set_body_bytes(content[..1].to_vec()),
+        )
+        .mount(server)
+        .await;
     for chunk in &plan.chunks {
         let mut body = content[chunk.start as usize..=chunk.end as usize].to_vec();
         if let Some((index, extra)) = overlong
@@ -173,8 +185,8 @@ async fn overlong_single_stream_is_cut_at_the_declared_size() {
     assert_eq!(snap.bytes, 0, "失败的文件不计有效字节");
 }
 
-/// 分片：Range 响应体比请求的区间长时这一片失败，报大小不符而不是写完了再比。首片（兼任 Range 探测）
-/// 与其余分片走两条路径，各验一次。整文件回退同样超长，最终两个阶段都是大小不符。
+/// 分片：Range 响应体比请求的区间长时这一片失败，报大小不符而不是写完了再比。首片（起点与解终点的
+/// `bytes=0-0` 相同）与中间的分片各验一次。整文件回退同样超长，最终两个阶段都是大小不符。
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn overlong_range_response_fails_the_chunk() {
     for overlong in [0usize, 2] {
@@ -183,7 +195,7 @@ async fn overlong_range_response_fails_the_chunk() {
         let content = payload(total as usize);
         let plan = ChunkPlan::compute(total, 300, 8);
         assert_eq!(plan.chunks.len(), 4, "预期切成 4 块");
-        // 探测与整文件回退都打这一条：服务器整体多送 500 字节。
+        // 整文件回退打这一条：服务器整体多送 500 字节。
         let mut whole = content.clone();
         whole.extend(std::iter::repeat_n(0xCD, 500));
         mount_whole(&server, "/file", whole).await;

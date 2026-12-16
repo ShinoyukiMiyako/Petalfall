@@ -263,6 +263,15 @@ impl FileProgress {
         self.link.wire_bytes()
     }
 
+    /// 整条链路最近 `horizon` 里每条在读的连接分到的速度峰值，见 [`LinkMeter::share_peak`]。
+    pub(crate) fn link_share_peak(
+        &self,
+        every: std::time::Duration,
+        horizon: std::time::Duration,
+    ) -> Option<u64> {
+        self.link.share_peak(every, horizon)
+    }
+
     /// 该文件此刻在链路上占着的连接，与整条链路的连接数。
     pub(crate) fn occupancy(&self) -> Occupancy {
         self.link.occupancy(self.id)

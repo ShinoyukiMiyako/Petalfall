@@ -54,12 +54,17 @@ fn http_config(
     }
 }
 
-/// 下载引擎每一组轮流用的客户端个数，也就是同一个 HTTP/2 主机上的连接数（见 `Downloader::with_lanes`）。
+/// 下载引擎每一组的客户端个数，也就是同一个 HTTP/2 主机上最多的连接数（见 `Downloader::with_lanes`）。
 ///
-/// 取值来自 2026-11-28 在大陆家宽上直连实测（各约 50 个热门 Mod，64 路并发，每档 120 秒）：Modrinth（Fastly）与
+/// 要多条连接：2026-11-28 在大陆家宽上直连实测（各约 50 个热门 Mod，64 路并发，每档 120 秒），Modrinth（Fastly）与
 /// CurseForge（CloudFront）的吞吐都随连接数上升。一条连接时 Modrinth 只有 0.02 MiB/s，32 条时 0.36，
-/// 与 32、64 条 HTTP/1.1 持平；CurseForge 在 16 条以后不再明显提速。再多连接测不出收益，只多占对方的连接。
-const DOWNLOAD_LANES: usize = 32;
+/// 与 32、64 条 HTTP/1.1 持平；CurseForge 在 16 条以后不再明显提速。
+///
+/// 取 64 而不是 32：默认同时最多 64 个请求（文件并发 64，大文件多开分片也只到合计 64），引擎按请求在下载闸上占的
+/// 名额的号选客户端，64 个客户端时每个在途请求各占一条连接，新请求不落到正忙的连接上。落到正忙的连接上时，新响应
+/// 的头排在对方已缓冲的几 MB 数据后面，单条连接只有几十 KB/s 的线路上要等几十秒，等响应头超时。请求少时号都小，
+/// 只用到前几个客户端，不多建连接。
+const DOWNLOAD_LANES: usize = 64;
 
 /// 门面上的几个共享客户端，一起建、一起换：漏掉一个，同一个应用就会发出两种 UA、走两套代理。
 struct SharedClients {
@@ -69,15 +74,15 @@ struct SharedClients {
     http_update: reqwest::Client,
     /// 启动前门禁与只为定个版本号的清单请求用的短连接/首字节超时客户端，不影响常规大文件下载与默认 15s/30s 客户端。
     http_gate: reqwest::Client,
-    /// 带主机策略的下载轮流用的受守卫客户端（`guarded_public` 拒局域网、`guarded_lan` 放行局域网），与其余共享客户端
+    /// 带主机策略的下载按名额的号选用的受守卫客户端（`guarded_public` 拒局域网、`guarded_lan` 放行局域网），与其余共享客户端
     /// 同配置同生命周期。
     guarded_public: Arc<[reqwest::Client]>,
     guarded_lan: Arc<[reqwest::Client]>,
     /// 下载介绍与更新日志里的配图用：拒局域网的受守卫客户端，连同刚连不上的主机的记录（换了代理就清空）。
     body_image: crate::art::BodyImageNet,
-    /// 下载引擎轮流用的客户端，第一个就是 `http`。
+    /// 下载引擎按名额的号选用的客户端，第一个就是 `http`。
     download: Arc<[reqwest::Client]>,
-    /// 带凭据的下载轮流用的不跳转客户端，第一个就是 `http_manual`。
+    /// 带凭据的下载按名额的号选用的不跳转客户端，第一个就是 `http_manual`。
     download_manual: Arc<[reqwest::Client]>,
 }
 
@@ -757,6 +762,16 @@ impl Petalfall {
                     self.http_config.clone(),
                     self.guarded_public.clone(),
                     self.guarded_lan.clone(),
+                )
+                .with_fresh_clients(
+                    {
+                        let http = self.http_config.clone();
+                        move || petalfall_base::http::build_client_with(&http)
+                    },
+                    {
+                        let http = self.http_config.clone();
+                        move || petalfall_base::http::build_manual_redirect_client_with(&http)
+                    },
                 )
                 .with_gate(self.download_gate.clone());
         let downloader = match &self.pause {
@@ -1676,7 +1691,7 @@ mod tests {
             "快照没换客户端"
         );
 
-        // 下载池轮流用的那组客户端也换了：一批文件不论轮到哪个客户端，都经代理走。
+        // 下载池选用的那组客户端也换了：一批文件不论用到哪个客户端，都经代理走。
         Mock::given(method("GET"))
             .and(path("/lane"))
             .and(header("user-agent", APP_UA))
