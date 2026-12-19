@@ -269,6 +269,6 @@ export const ABOUT_COPY = {
   // 字标只是用第三方字体排出的产品名，素材许可不把它列为素材，只受附加条款的商标一节约束，这里不能把它算进去
   assetsNotice: `应用图标、像素花瓣徽记等列于素材许可中的美术素材另按 ${ASSET_LICENSE} 授权：可非商业地原样转发并署名，不可商用，也不可改作后发布。`,
   brandNotice: `「${APP_NAME}」「${APP_NAME_EN}」的名称与徽记不授予商标权。向他人提供修改版的构建产物时，须改用不会混淆的名称与图标，并注明该版本不出自原作者。`,
-  disclaimer: `Minecraft 是 Mojang Studios 的商标。实例图标、皮肤与全景图等原版图案读取自本机的游戏文件，不随${APP_NAME}分发。Mod 与整合包的信息和文件来自 Modrinth 与 CurseForge。${APP_NAME}是社区开源项目，与 Mojang Studios 和 Microsoft 无关联。`,
+  disclaimer: `Minecraft 是 Mojang Studios 的商标。实例图标、皮肤与全景图等原版图案读取自本机的游戏文件，不随${APP_NAME}分发。Mod 与整合包的信息和文件来自 Modrinth 与 CurseForge。Mod 的中文名整理自 MC 百科（mcmod.cn，CC BY-NC-SA 3.0 CN）。${APP_NAME}是社区开源项目，与 Mojang Studios 和 Microsoft 无关联。`,
   infoFailed: "无法读取版本信息",
 } as const;

@@ -248,6 +248,6 @@ export const ABOUT_COPY = {
   freeSoftware: `${APP_NAME_ZH_TW}的程式碼是自由軟體，可依 ${APP_LICENSE} 及附加條款散布與修改。程式碼依現狀提供，不提供任何擔保。`,
   assetsNotice: `應用程式圖示、像素花瓣徽記等列於素材授權中的美術素材另依 ${ASSET_LICENSE} 授權：標示作者姓名後即可依原樣散布，但不可用於商業用途，也不可散布改作後的版本。`,
   brandNotice: `「${APP_NAME_ZH_TW}」「${APP_NAME_EN}」的名稱與徽記不授予商標權。向他人提供修改版的組建產物時，須改用不會混淆的名稱與圖示，並註明該版本並非出自原作者。`,
-  disclaimer: `Minecraft 是 Mojang Studios 的商標。實例圖示、皮膚與全景圖等原版圖案讀取自本機的遊戲檔案，不隨${APP_NAME_ZH_TW}散布。模組與整合包的資訊和檔案來自 Modrinth 與 CurseForge。${APP_NAME_ZH_TW}是社群開源專案，與 Mojang Studios 和 Microsoft 無關聯。`,
+  disclaimer: `Minecraft 是 Mojang Studios 的商標。實例圖示、皮膚與全景圖等原版圖案讀取自本機的遊戲檔案，不隨${APP_NAME_ZH_TW}散布。模組與整合包的資訊和檔案來自 Modrinth 與 CurseForge。模組的中文名稱整理自 MC 百科（mcmod.cn，CC BY-NC-SA 3.0 CN）。${APP_NAME_ZH_TW}是社群開源專案，與 Mojang Studios 和 Microsoft 無關聯。`,
   infoFailed: "無法讀取版本資訊",
 } satisfies Copy<typeof zh.ABOUT_COPY>;

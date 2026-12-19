@@ -3009,7 +3009,8 @@ describe("设置页：关于与启动器更新", () => {
       "应用图标、像素花瓣徽记等列于素材许可中的美术素材另按 CC BY-NC-ND 4.0 授权：可非商业地原样转发并署名，不可商用，也不可改作后发布。",
       `「${APP_NAME}」「${APP_NAME_EN}」的名称与徽记不授予商标权。向他人提供修改版的构建产物时，须改用不会混淆的名称与图标，并注明该版本不出自原作者。`,
       `Minecraft 是 Mojang Studios 的商标。实例图标、皮肤与全景图等原版图案读取自本机的游戏文件，不随${APP_NAME}分发。` +
-        `Mod 与整合包的信息和文件来自 Modrinth 与 CurseForge。${APP_NAME}是社区开源项目，与 Mojang Studios 和 Microsoft 无关联。`,
+        "Mod 与整合包的信息和文件来自 Modrinth 与 CurseForge。Mod 的中文名整理自 MC 百科（mcmod.cn，CC BY-NC-SA 3.0 CN）。" +
+        `${APP_NAME}是社区开源项目，与 Mojang Studios 和 Microsoft 无关联。`,
     ]);
   });
 
