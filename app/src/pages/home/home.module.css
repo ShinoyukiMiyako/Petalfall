@@ -495,9 +495,14 @@
   color: var(--sk-on-media-2);
 }
 
-/* 「继续游玩」标签与序号标签的柔色底是半透明的，压在深色压暗上读不清：垫一层表面色，字照常用各自的颜色 */
+/* 「继续游玩」与序号标签压在图片或平铺底图上时垫一层表面色；序号是描边标签，字色与描边要从媒体白换回表面上的二级色，否则日樱下白底配白字 */
 .slotClip:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) :is(.heroTag, .deckBadge) {
   background-color: var(--sk-surface);
+}
+
+.slotClip:has(> .heroCover:is([data-source="texture"], [data-source="remote"])) .deckBadge {
+  --tag-ink: var(--sk-text-2);
+  --tag-line: var(--sk-line-2);
 }
 
 .heroTop {
