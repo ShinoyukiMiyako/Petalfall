@@ -128,6 +128,16 @@ jobs:
             exit 1
           fi
 
+      # 只读 RAM 子用户的凭据只给检查与拉取两步用，不放作业级 env（第三方依赖的安装与 build.rs 无需见到它）
+      - name: 检查中文名对照表读取凭据
+        env:
+          PETALFALL_MOD_NAMES_KEY: ${{ secrets.PETALFALL_MOD_NAMES_KEY }}
+        run: |
+          if ! [[ "$PETALFALL_MOD_NAMES_KEY" =~ ^[^[:space:]:]+:[^[:space:]:]+$ ]]; then
+            echo "::error::仓库 secret PETALFALL_MOD_NAMES_KEY 没有配置或不是 <AccessKeyId>:<AccessKeySecret> 格式，无法拉取中文名对照表"
+            exit 1
+          fi
+
       # 同一块盘上还有别的项目的 Runner，余量不够就在这里失败，不能把盘写满。
       # 依赖升级后旧产物不会自己清掉，缓存超过 15G 就直接重来。一次完整的缓存约 3 到 4G，门槛贴着它时，
       # 依赖一变旧产物叠上去就超线，隔几次就冷编一回；根分区还有一百多 G，留出几轮的余地。
@@ -163,6 +173,15 @@ jobs:
       # 许可清单用 cargo metadata --frozen 现取，crate 必须先下好。
       - name: 下载 Rust 依赖
         run: cargo fetch --locked
+
+      # 从私有桶按仓库里钉住的 SHA-256 拉取中文名对照表，核对摘要与 TSV 格式后写入编译目录。
+      # 排在前端质量门与工作流脚本测试之后：保证这两套检查在无 TSV 的干净检出下也能通过。
+      - name: 拉取中文名对照表
+        env:
+          PETALFALL_MOD_NAMES_KEY: ${{ secrets.PETALFALL_MOD_NAMES_KEY }}
+        run: |
+          node .github/scripts/fetch-mod-names.mjs
+          test -s crates/petalfall-modplatform/data/mcmod-names.tsv
 
       # 安装包和前端显示的版本号都以 tauri.conf.json 为准，只改这一处两边才一致。版本号由 release-heads 算好、查过，
       # 这里原样写入，不再自己算：写进包里的必须就是过了版本先后检查的那一个。
@@ -240,6 +259,11 @@ jobs:
           fi
           if ! grep -qF -e "$PETALFALL_CURSEFORGE_API_KEY" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
             echo "::error::Petalfall.exe 里没有内嵌 CurseForge API key"
+            exit 1
+          fi
+          # 正式对照表首行固定带生成脚本路径，未注入时的空表注释没有这一串；核对产物确已编入完整对照表
+          if ! grep -qF -e ".github/scripts/mod-names.mjs" -- "$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Petalfall.exe"; then
+            echo "::error::Petalfall.exe 里没有内嵌中文名对照表"
             exit 1
           fi
           # aws-lc 的 CPU 抖动熵源初始化失败会直接终止进程，.cargo/config.toml 把它关了。它编进来时 exe 会导出一组

@@ -1100,4 +1100,32 @@ mod tests {
             Some((ZhKind::Mod, 2785, "钠".to_owned()))
         );
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn empty_table_skips_chinese_rewrite_and_naming() {
+        let server = MockServer::start().await;
+        mount_modrinth_search(&server, 0, modrinth_page(&[("c1", "create", "mod")], 1)).await;
+        let tmp = tempfile::tempdir().unwrap();
+        let petalfall = mock_petalfall(tmp.path(), &server);
+        let empty: &'static ZhIndex = Box::leak(Box::new(ZhIndex::default()));
+
+        let page = petalfall
+            .search_page_with(
+                empty,
+                &SearchQuery::new("机械动力"),
+                Some(Platform::Modrinth),
+                None,
+                ZhMode::Auto,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            sent_param(&server, "/search", "query").await,
+            [some("机械动力")]
+        );
+        assert_eq!(page.zh_query, None);
+        assert_eq!(page.result.hits.len(), 1);
+        assert_eq!(page.result.hits[0].zh_name, None);
+    }
 }

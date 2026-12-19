@@ -1,7 +1,9 @@
 //! 模组与整合包的中文名：内置对照表的索引、中文查询改写、按平台 slug 反查中文名。
 //!
-//! 对照表 `data/mcmod-names.tsv` 由 `.github/scripts/mod-names.mjs` 生成并随安装包内嵌，运行时只读这份表，
-//! 不发任何网络请求。表的解析在 [`table`]，查询打分与关键词生成在 [`matcher`]。
+//! 对照表 `data/mcmod-names.tsv` 由 `.github/scripts/mod-names.mjs` 生成，存放在私有存储并在官方构建前由
+//! `.github/scripts/fetch-mod-names.mjs` 按 `data/mcmod-names.sha256` 拉取核对，经 `build.rs` 内嵌进二进制；
+//! 未注入该文件的自行构建由 `build.rs` 回退为空表。运行时只读这份内嵌表，不发任何网络请求。表的解析在 [`table`]，
+//! 查询打分与关键词生成在 [`matcher`]。
 
 use std::collections::HashMap;
 

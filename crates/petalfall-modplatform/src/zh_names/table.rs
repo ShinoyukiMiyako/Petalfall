@@ -7,8 +7,8 @@ use std::sync::OnceLock;
 
 use super::{Entry, ZhIndex, ZhKind, ZhTableError, has_han, normalize};
 
-/// 内嵌的对照表原文。
-const TABLE: &str = include_str!("../../data/mcmod-names.tsv");
+/// 编译期内嵌的对照表原文（由 `build.rs` 写入 `OUT_DIR`：未注入数据表时为只含注释的空表）。
+const TABLE: &str = include_str!(concat!(env!("OUT_DIR"), "/mcmod-names.tsv"));
 
 /// 每行的列，按顺序。
 const COLUMNS: [&str; 7] = ["kind", "mcmod_id", "cf", "mr", "zh", "en", "abbr"];
@@ -462,6 +462,13 @@ mod tests {
     #[test]
     fn embedded_table_parses_and_is_not_truncated() {
         let index = embedded().unwrap();
+        if index.is_empty() {
+            assert!(
+                option_env!("PETALFALL_OFFICIAL_BUILD").is_none(),
+                "官方构建不应出现空的中文名对照表"
+            );
+            return;
+        }
         let mods = index.count(ZhKind::Mod);
         assert!(mods >= MIN_EMBEDDED_MODS, "模组只有 {mods} 条");
         for platform in [Platform::CurseForge, Platform::Modrinth] {

@@ -34,8 +34,8 @@ pub struct ZhPlan {
     pub order: Vec<(ZhKind, u32)>,
 }
 
-/// 生成中文查询的改写计划。`input` 不含汉字或 `kinds` 为空时返回 `Ok(None)`，不做任何中文处理；
-/// `Pick` 指向表里没有的条目时报 [`crate::Error::ZhPickUnknown`]。
+/// 生成中文查询的改写计划。`input` 不含汉字、`kinds` 为空，或对照表为空（未注入数据表的自行构建）时
+/// 返回 `Ok(None)`，不做任何中文处理；`Pick` 指向表里没有的条目时报 [`crate::Error::ZhPickUnknown`]。
 pub fn plan(
     index: &ZhIndex,
     input: &str,
@@ -44,6 +44,15 @@ pub fn plan(
 ) -> crate::Result<Option<ZhPlan>> {
     if kinds.is_empty() || !has_han(input) {
         return Ok(None);
+    }
+    if index.is_empty() {
+        return match mode {
+            ZhMode::Pick { kind, mcmod_id } => Err(Error::ZhPickUnknown {
+                kind: kind.as_str(),
+                mcmod_id,
+            }),
+            ZhMode::Auto | ZhMode::Raw => Ok(None),
+        };
     }
     let ranking = index.ranked(input, kinds);
     let (outcome, used, others): (ZhOutcome, Option<usize>, Vec<usize>) = match mode {
@@ -655,6 +664,24 @@ mod tests {
     #[test]
     fn plan_skips_empty_kinds() {
         assert_eq!(plan(&table(), "机械动力", &[], ZhMode::Auto).unwrap(), None);
+    }
+
+    #[test]
+    fn plan_skips_when_table_is_empty() {
+        let empty = ZhIndex::default();
+        assert_eq!(plan(&empty, "机械动力", BOTH, ZhMode::Auto).unwrap(), None);
+        assert_eq!(plan(&empty, "机械动力", BOTH, ZhMode::Raw).unwrap(), None);
+        let pick = ZhMode::Pick {
+            kind: Mod,
+            mcmod_id: 2021,
+        };
+        assert!(matches!(
+            plan(&empty, "机械动力", BOTH, pick),
+            Err(Error::ZhPickUnknown {
+                kind: "mod",
+                mcmod_id: 2021
+            })
+        ));
     }
 
     #[test]

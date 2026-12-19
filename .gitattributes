@@ -1,2 +1,3 @@
-# 中文名对照表按 LF 检出：生成工具与解析器都按 LF 定义格式，Windows 上的 autocrlf 不该改它。
+# 中文名对照表与摘要文件按 LF 检出：生成工具、拉取校验与解析器都按 LF 定义格式，Windows 上的 autocrlf 不该改它。
 crates/petalfall-modplatform/data/*.tsv text eol=lf
+crates/petalfall-modplatform/data/*.sha256 text eol=lf

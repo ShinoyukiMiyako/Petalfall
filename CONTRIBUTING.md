@@ -113,7 +113,7 @@ cargo clippy --workspace --all-targets
 
 ## 模组中文名对照表
 
-内置的模组中文名对照表 `crates/petalfall-modplatform/data/mcmod-names.tsv` 由 `.github/scripts/mod-names.mjs` 从 MC 百科条目页生成（按 CC BY-NC-SA 3.0 CN 署名并共享），不接受手动修改该表的 PR；模组中文译名有误或缺失请前往 MC 百科对应条目页补充修改。
+官方构建内嵌的模组中文名对照表由 `.github/scripts/mod-names.mjs` 从 MC 百科条目页生成（按 CC BY-NC-SA 3.0 CN 署名并共享），存放在私有存储并在官方构建时按 `crates/petalfall-modplatform/data/mcmod-names.sha256` 拉取核对后注入，公开仓库不存放 `mcmod-names.tsv`；贡献者在本地未放置该文件时，启动器以空表正常编译并通过测试。不接受修改对照表数据或其摘要的 PR；模组中文译名有误或缺失请前往 MC 百科对应条目页补充修改。
 
 ## 贡献者许可协议（CLA）
 

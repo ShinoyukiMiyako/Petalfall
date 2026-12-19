@@ -30,6 +30,7 @@ const NOT_REPO_PATHS = new Set([
   "actions/github-script",
   "plugin-runtime/out/petalfall-js.wasm",
   "plugin-runtime/.cache/",
+  "crates/petalfall-modplatform/data/mcmod-names.tsv",
 ]);
 
 // Windows 工作区检出的是 CRLF，内容按仓库里存的 LF 处理

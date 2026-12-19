@@ -386,7 +386,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
 
 ### 资源的中文名
 
-模组与整合包的中文名来自对照表 `crates/petalfall-modplatform/data/mcmod-names.tsv`，内容整理自 MC 百科（mcmod.cn）的模组与整合包条目。表由 `.github/scripts/mod-names.mjs` 生成，不要手改。它经 `include_str!` 内嵌进 `petalfall-modplatform` 的 `zh_names` 模块，第一次用到时解析成索引（`zh_names::embedded`）；表里有不合格的行按构建缺陷报错（`ZhTableError`，带行号）。
+模组与整合包的中文名来自对照表 `crates/petalfall-modplatform/data/mcmod-names.tsv`，内容整理自 MC 百科（mcmod.cn）的模组与整合包条目。表由 `.github/scripts/mod-names.mjs` 生成，不要手改。公开仓库不存放 `mcmod-names.tsv` 本体（已列入 `.gitignore`），只存放其 64 位小写十六进制摘要 `crates/petalfall-modplatform/data/mcmod-names.sha256`：官方构建在编译前由 `.github/scripts/fetch-mod-names.mjs` 用只读 RAM 凭据（`PETALFALL_MOD_NAMES_KEY`）从私有桶 `petalfall-private` 拉取 `mcmod-names/<sha256>.tsv`，核对 SHA-256 与 TSV 格式后落盘；`crates/petalfall-modplatform/build.rs` 把它拷进 `OUT_DIR` 供 `zh_names` 模块经 `include_str!` 内嵌（设了 `PETALFALL_OFFICIAL_BUILD` 时缺失或为空表直接在编译期报错，打包后还在 `Petalfall.exe` 里核对内嵌表头；外部贡献者或干净克隆未放置该文件时，`build.rs` 写出只含注释的空表，启动器以空索引运行，不做中文改写与挂名）。第一次用到时解析成索引（`zh_names::embedded`）；表里有不合格的行按构建缺陷报错（`ZhTableError`，带行号）。
 
 格式：
 
@@ -410,7 +410,7 @@ petalfall-launch / petalfall-install / petalfall-instance / petalfall-modplatfor
    - 从地址取 slug：CurseForge 认 `/minecraft/<分区>/<slug>` 与旧站的 `/projects/<slug>`，Modrinth 认 `/<类型>/<slug 或 id>`，分区与类型要和条目种类对得上。每个平台取页面上第一个合格的地址，不合格的丢掉并记进报告。
    - 不收主名不含汉字的条目，也不收两个平台都没有合格地址的条目。同一种类里一个 slug 对应多个条目时归条目号最小的，其余条目的那一列留空并记进报告。
    - 写完按上面的格式把整张表重新校验一遍，任何一行不合格就报出行号并以非零退出；`node .github/scripts/mod-names.mjs check --tsv <文件>` 单独做这一步。
-3. 看过报告与 diff 后提交这份表。
+3. 看过报告与 diff 后，算好 `mcmod-names.tsv` 的 SHA-256，按对象键 `mcmod-names/<sha256>.tsv` 传进私有桶 `petalfall-private`（桶开了阻止公共访问与 `mcmod-names/` 前缀禁止覆盖写），再更新 `crates/petalfall-modplatform/data/mcmod-names.sha256` 提交。
 
 运行时只读这份内嵌的表，不发任何新的网络请求。表有两个用途：
 
