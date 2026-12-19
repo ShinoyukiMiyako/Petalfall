@@ -35,7 +35,7 @@ impl ZhIndex {
         let mut entry_lines: Vec<usize> = Vec::new();
         for (i, raw) in text.split('\n').enumerate() {
             let line = i + 1;
-            // Windows 检出的表是 CRLF。
+            // 内嵌表固定用 LF，另行提供的表也允许 CRLF。
             let row = raw.strip_suffix('\r').unwrap_or(raw);
             if row.is_empty() || row.starts_with('#') {
                 continue;
@@ -235,10 +235,8 @@ mod tests {
     use crate::model::Platform;
     use crate::zh_names::{ZhCandidate, ZhName};
 
-    /// 防止表被截断后提交；重新生成数据后按条数的 95% 更新。
-    const MIN_EMBEDDED_MODS: usize = 20;
-    /// 同上，整合包部分。
-    const MIN_EMBEDDED_MODPACKS: usize = 5;
+    /// 防止表被截断后提交。首批数据尚未收录整合包，暂不设整合包条数下限。
+    const MIN_EMBEDDED_MODS: usize = 3000;
 
     const SAMPLE: &str = "# 手写样本\r\n\
         # 列：kind\tmcmod_id\tcf\tmr\tzh\ten\tabbr\r\n\
@@ -465,11 +463,11 @@ mod tests {
     fn embedded_table_parses_and_is_not_truncated() {
         let index = embedded().unwrap();
         let mods = index.count(ZhKind::Mod);
-        let modpacks = index.count(ZhKind::Modpack);
         assert!(mods >= MIN_EMBEDDED_MODS, "模组只有 {mods} 条");
-        assert!(
-            modpacks >= MIN_EMBEDDED_MODPACKS,
-            "整合包只有 {modpacks} 条"
-        );
+        for platform in [Platform::CurseForge, Platform::Modrinth] {
+            let name = index.lookup(ZhKind::Mod, platform, "create").unwrap();
+            assert_eq!(name.mcmod_id, 2021);
+            assert_eq!(name.zh, "机械动力");
+        }
     }
 }
